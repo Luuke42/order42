@@ -1,6 +1,8 @@
 import { Game } from './game';
 import { loadAvatarAssets } from './entities/avatar';
 
+(window as unknown as { __MERIDIAN_BOOTED__?: boolean }).__MERIDIAN_BOOTED__ = true;
+
 const status = document.getElementById('loading')!;
 const progWrap = document.getElementById('progressWrap')!;
 const progFill = document.getElementById('progressFill')!;
@@ -34,8 +36,9 @@ updatePadStatus();
 (async () => {
   let game: Game;
   try {
+    const assetBase = (window as unknown as { __ASSET_BASE__?: string }).__ASSET_BASE__ ?? '';
     setProgress(4, 'Loading animated character (CC0 glTF)…');
-    await loadAvatarAssets('assets/ual/AnimationLibrary_Godot_Standard.gltf', (r) => {
+    await loadAvatarAssets(`${assetBase}assets/ual/AnimationLibrary_Godot_Standard.gltf`, (r) => {
       setProgress(4 + r * 26, 'Loading animated character (CC0 glTF)…');
     });
     game = await Game.create(document.getElementById('game') as HTMLCanvasElement, setProgress);

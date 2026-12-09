@@ -1,5 +1,8 @@
 node_modules/
-dist/
+dist/*
+!dist/assets/
+dist/assets/*
+!dist/assets/game.js
 *.log
 .DS_Store
 .vscode/

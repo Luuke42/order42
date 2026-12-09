@@ -50,7 +50,6 @@
     </div>
     <div id="pause" class="overlay"><div class="card" style="text-align:center"><h1>Paused</h1><div class="sub">Tap / Click or press Start / A to resume · H for controls</div></div></div>
     <script>
-      // Catch any early script/module error so the loading screen never hangs silently.
       (function () {
         function showErr(msg) {
           var el = document.getElementById('loading');
@@ -58,10 +57,31 @@
           if (el) { el.textContent = 'Error: ' + msg; el.style.color = '#ff7878'; }
           if (fill) { fill.style.background = '#ff5050'; }
         }
-        window.addEventListener('error', function (e) { showErr(e.message || 'Script failed to load'); });
+        window.addEventListener('error', function (e) { if (e.message) showErr(e.message); });
         window.addEventListener('unhandledrejection', function (e) { showErr((e.reason && e.reason.message) || String(e.reason)); });
+        if (location.protocol === 'file:') {
+          showErr('Open via http://localhost:4173 or GitHub Pages — browsers block 3D modules over file://.');
+          return;
+        }
+        var fallbackTried = false;
+        window.__loadStaticBundle = function () {
+          if (fallbackTried || window.__MERIDIAN_BOOTED__) return;
+          fallbackTried = true;
+          window.__ASSET_BASE__ = './public/';
+          var s = document.createElement('script');
+          s.type = 'module';
+          s.src = './dist/assets/game.js';
+          s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
+          document.body.appendChild(s);
+        };
+        // Safety net in case a host serves /src/main.ts as 404 or plain text without firing onerror
+        setTimeout(function () {
+          if (!window.__MERIDIAN_BOOTED__ && location.hostname.indexOf('github.io') !== -1) {
+            window.__loadStaticBundle();
+          }
+        }, 600);
       })();
     </script>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/main.ts" onerror="window.__loadStaticBundle && window.__loadStaticBundle()"></script>
   </body>
 </html>
