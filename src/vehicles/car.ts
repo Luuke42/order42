@@ -4,6 +4,7 @@ import { PAD } from '../core/input';
 import { clamp, damp } from '../core/math';
 import { Surface } from '../world/terrain';
 import { TRACK_WIDTH } from '../world/layout';
+import { createV5RCarMesh } from '../entities/v5rCarMesh';
 
 /**
  * GT3-style car: planar two-axle (bicycle) model with a Pacejka-like tyre curve,
@@ -59,7 +60,46 @@ export class Car {
   // timing
   lap = { active: false, start: 0, sector: 0, splits: [] as number[], last: 0, best: 0, valid: true, offT: 0, idx: -1, count: 0, delta: 0, bestSplits: [] as number[] };
 
-  constructor(private game: Game, color: number, x: number, z: number, yaw: number, public name: string) {
+  constructor(private game: Game, color: number, x: number, z: number, yaw: number, public name: string, originalLivery = false) {
+    this.flameOuterMat = new THREE.MeshBasicMaterial({
+      color: 0xff7b1a,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const flameCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xfff0a8,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const flameOuterG = new THREE.ConeGeometry(0.085, 0.44, 8).translate(0, 0.22, 0).rotateX(-Math.PI / 2);
+    const flameCoreG = new THREE.ConeGeometry(0.048, 0.26, 8).translate(0, 0.13, 0).rotateX(-Math.PI / 2);
+
+    const v5r = createV5RCarMesh(originalLivery ? undefined : color);
+    if (v5r) {
+      this.brakeMat = v5r.brakeMat;
+      this.chassis.add(v5r.bodyGroup);
+      for (const w of v5r.wheels) {
+        this.chassis.add(w);
+        this.wheels.push(w);
+      }
+      for (const ex of [-0.17, 0.17]) {
+        const flamePivot = new THREE.Group();
+        flamePivot.position.set(ex, 0.26, -2.35);
+        flamePivot.add(new THREE.Mesh(flameOuterG, this.flameOuterMat), new THREE.Mesh(flameCoreG, flameCoreMat));
+        flamePivot.visible = false;
+        this.chassis.add(flamePivot);
+        this.exhaustFlames.push(flamePivot);
+      }
+      this.group.add(this.chassis);
+      game.scene.add(this.group);
+      this.reset(x, z, yaw);
+      return;
+    }
+
     const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.28, metalness: 0.46 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.58, metalness: 0.22 });
     const glass = new THREE.MeshStandardMaterial({ color: 0x15222e, roughness: 0.08, metalness: 0.85 });
@@ -76,20 +116,6 @@ export class Car {
       emissive: 0x990808,
       emissiveIntensity: 0.45,
       roughness: 0.2,
-    });
-    this.flameOuterMat = new THREE.MeshBasicMaterial({
-      color: 0xff7b1a,
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const flameCoreMat = new THREE.MeshBasicMaterial({
-      color: 0xfff0a8,
-      transparent: true,
-      opacity: 0.95,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
     });
 
     // Core lower tub & sculpted mid-body waist
@@ -224,8 +250,6 @@ export class Car {
     // Twin rear exhaust pipes + additive backfire flame cones
     const pipeOuterG = new THREE.CylinderGeometry(0.062, 0.062, 0.26, 12).rotateX(Math.PI / 2);
     const pipeInnerG = new THREE.CylinderGeometry(0.046, 0.046, 0.27, 10).rotateX(Math.PI / 2);
-    const flameOuterG = new THREE.ConeGeometry(0.085, 0.44, 8).translate(0, 0.22, 0).rotateX(-Math.PI / 2);
-    const flameCoreG = new THREE.ConeGeometry(0.048, 0.26, 8).translate(0, 0.13, 0).rotateX(-Math.PI / 2);
     for (const ex of [-0.19, 0.19]) {
       const pipe = new THREE.Mesh(pipeOuterG, rimM);
       pipe.position.set(ex, 0.31, -2.24);

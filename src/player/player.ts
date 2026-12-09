@@ -7,7 +7,7 @@ import { bladePose, poseAvatarToSaber, STANCES, Swing, swingFromInput } from '..
 import { WATER_LEVEL } from '../world/terrain';
 import type { GroundEnemy } from '../ai/enemies';
 
-export type Mode = 'foot' | 'skate' | 'car' | 'ship';
+export type Mode = 'foot' | 'skate' | 'car' | 'ship' | 'hover';
 
 const _g = { h: 0, normal: new THREE.Vector3(), structure: false };
 const _h = new THREE.Vector3(), _d = new THREE.Vector3();

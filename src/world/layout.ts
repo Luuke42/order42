@@ -74,6 +74,8 @@ export const SPAWNS = {
   player: { x: 0, z: 330, yaw: Math.PI },
   townCar: { x: -60, z: 380, yaw: Math.PI / 2 },
   trackCar: { x: 300, z: 40, yaw: Math.PI },
+  speeder: { x: 311, z: 54, yaw: Math.PI },
+  podracer: { x: 300, z: 72, yaw: Math.PI },
   ship: { x: -480, z: 300, yaw: Math.PI * 0.75 },
 };
 

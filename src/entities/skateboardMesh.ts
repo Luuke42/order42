@@ -1378,7 +1378,7 @@ export class SkateboardMesh {
     const maxSteerYaw = 0.16; // ~9.2 deg axle counter-steer per truck
     const maxHangerTilt = 0.14; // Counter-tilts axles flat to ground against deck carve roll
 
-    this.frontHangerPivot.rotation.set(0, -clamped * maxSteerYaw, clamped * maxHangerTilt);
-    this.rearHangerPivot.rotation.set(0, clamped * maxSteerYaw, clamped * maxHangerTilt);
+    this.frontHangerPivot.rotation.set(0, -clamped * maxSteerYaw, -clamped * maxHangerTilt);
+    this.rearHangerPivot.rotation.set(0, clamped * maxSteerYaw, -clamped * maxHangerTilt);
   }
 }

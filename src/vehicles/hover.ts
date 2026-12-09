@@ -1,0 +1,1934 @@
+import * as THREE from 'three';
+import type { Game } from '../game';
+import { PAD } from '../core/input';
+import { clamp, damp, lerp } from '../core/math';
+import { addInkOutline, toonMat } from '../core/toon';
+import type { Avatar } from '../entities/avatar';
+import { Surface, WATER_LEVEL } from '../world/terrain';
+import { TRACK_WIDTH } from '../world/layout';
+import { fmt } from './car';
+
+export interface HoverCraft {
+  readonly kind: 'speeder' | 'podracer';
+  readonly name: string;
+  group: THREE.Group;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  yaw: number;
+  readonly speed: number;
+  boost: number; // 0..100
+  heat: number;  // 0..1
+  boosting: boolean;
+  occupied: boolean;
+  readonly forward: THREE.Vector3;
+  lap: {
+    active: boolean;
+    start: number;
+    sector: number;
+    splits: number[];
+    last: number;
+    best: number;
+    valid: boolean;
+    offT: number;
+    idx: number;
+    count: number;
+    delta: number;
+    bestSplits: number[];
+  };
+  reset(x: number, z: number, yaw: number): void;
+  pre(): void;
+  fixed(h: number): void;
+  syncVisual(dt: number): void;
+  poseRider(avatar: Avatar, dt: number): void;
+}
+
+interface HoverConfig {
+  hoverHeight: number;
+  normalTopSpeed: number;
+  boostTopSpeed: number;
+  normalAccel: number;
+  boostAccel: number;
+  brakeDecel: number;
+  reverseTopSpeed: number;
+  reverseAccel: number;
+  coastDrag: number;
+  baseTurnRate: number;
+  turnTaperSpeed: number;
+  steerResponse: number;
+  latGrip: number;
+  carveLatGrip: number;
+  carveTurnMult: number;
+  maxBank: number;
+  pitchAccelScale: number;
+  boostDrain: number;
+  boostRegen: number;
+  heatRise: number;
+  heatCool: number;
+  overheatCooldown: number;
+  colliderRadius: number;
+  frontProbeZ: number;
+  frontProbeRadius: number;
+}
+
+const G = 9.81;
+const UP = new THREE.Vector3(0, 1, 0);
+const _g = { h: 0, normal: new THREE.Vector3(), structure: false };
+const _n = new THREE.Vector3();
+const _probe = new THREE.Vector3();
+const _vA = new THREE.Vector3();
+const _vB = new THREE.Vector3();
+const _vC = new THREE.Vector3();
+const _vD = new THREE.Vector3();
+const _hipsW = new THREE.Vector3();
+const _seatW = new THREE.Vector3();
+const _handLW = new THREE.Vector3();
+const _handRW = new THREE.Vector3();
+const _poleLW = new THREE.Vector3();
+const _poleRW = new THREE.Vector3();
+const _footLW = new THREE.Vector3();
+const _footRW = new THREE.Vector3();
+const _kneeLW = new THREE.Vector3();
+const _kneeRW = new THREE.Vector3();
+const _eHL = new THREE.Vector3();
+const _eHR = new THREE.Vector3();
+const _pHL = new THREE.Vector3();
+const _pHR = new THREE.Vector3();
+const _tipL = new THREE.Vector3();
+const _tipR = new THREE.Vector3();
+const _qChassis = new THREE.Quaternion();
+const _qTmp = new THREE.Quaternion();
+
+function enableToonShadows(root: THREE.Object3D) {
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+    if (!mat) return;
+    if (mat.side === THREE.BackSide || mat.transparent || m.userData.noShadow) {
+      m.castShadow = false;
+    } else {
+      m.castShadow = true;
+      m.receiveShadow = true;
+    }
+  });
+}
+
+abstract class HoverBase implements HoverCraft {
+  abstract readonly kind: 'speeder' | 'podracer';
+  group = new THREE.Group();
+  protected chassis = new THREE.Group();
+  pos = new THREE.Vector3();
+  vel = new THREE.Vector3(); // horizontal world velocity (x, z)
+  protected vy = 0;
+  yaw = 0;
+  protected yawRate = 0;
+  protected steer = 0;       // smoothed steer input in [-1, 1], +1 = right, -1 = left
+  protected throttle = 0;
+  protected brake = 0;
+  protected carving = false;
+  protected ax = 0;
+  protected pitch = 0;
+  protected roll = 0;
+  protected airborne = false;
+  protected overheated = false;
+  protected overheatT = 0;
+  protected boostVis = 0;
+  protected rumbleCD = 0;
+  protected fxAcc = 0;
+  protected phaseSeed = Math.random() * Math.PI * 2;
+
+  boost = 100;
+  heat = 0;
+  boosting = false;
+  occupied = false;
+
+  lap = {
+    active: false,
+    start: 0,
+    sector: 0,
+    splits: [] as number[],
+    last: 0,
+    best: 0,
+    valid: true,
+    offT: 0,
+    idx: -1,
+    count: 0,
+    delta: 0,
+    bestSplits: [] as number[],
+  };
+
+  constructor(
+    protected game: Game,
+    protected readonly cfg: HoverConfig,
+    public readonly name: string,
+  ) {
+    this.group.add(this.chassis);
+  }
+
+  get forward(): THREE.Vector3 {
+    return new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+  }
+
+  get speed(): number {
+    return Math.hypot(this.vel.x, this.vel.z);
+  }
+
+  protected surfaceHeightAt(x: number, z: number, fromY: number): number {
+    const g = this.game.phys.ground(x, z, fromY, _g);
+    return Math.max(g.h, WATER_LEVEL);
+  }
+
+  reset(x: number, z: number, yaw: number): void {
+    const surfH = this.surfaceHeightAt(x, z, 500);
+    this.pos.set(x, surfH + this.cfg.hoverHeight, z);
+    this.vel.set(0, 0, 0);
+    this.vy = 0;
+    this.yaw = yaw;
+    this.yawRate = 0;
+    this.steer = 0;
+    this.throttle = 0;
+    this.brake = 0;
+    this.carving = false;
+    this.ax = 0;
+    this.pitch = 0;
+    this.roll = 0;
+    this.airborne = false;
+    this.boosting = false;
+    this.overheated = false;
+    this.overheatT = 0;
+    this.boostVis = 0;
+    this.boost = 100;
+    this.heat = 0;
+    this.syncVisual(0);
+  }
+
+  pre(): void {
+    if (!this.occupied) return;
+    const inp = this.game.input;
+    if (inp.pressed('KeyR') || inp.padPressed(PAD.X)) {
+      this.resetToTrack();
+    }
+  }
+
+  protected resetToTrack(): void {
+    const t = this.game.terrain.track;
+    let best = 1e9;
+    let bi = -1;
+    for (let i = 0; i < t.length; i++) {
+      const s = t[i];
+      const d = Math.hypot(s.x - this.pos.x, s.z - this.pos.z);
+      if (d < best) {
+        best = d;
+        bi = i;
+      }
+    }
+    if (best < 75 && bi >= 0) {
+      const s = t[bi];
+      this.reset(s.x, s.z, Math.atan2(s.hx, s.hz));
+    } else {
+      this.reset(this.pos.x, this.pos.z, this.yaw);
+    }
+    this.lap.valid = false;
+  }
+
+  fixed(h: number): void {
+    const sub = 2;
+    const dt = h / sub;
+    const inp = this.game.input;
+    this.rumbleCD = Math.max(0, this.rumbleCD - h);
+
+    const kbSteer =
+      (inp.down('KeyD') || inp.down('ArrowRight') ? 1 : 0) -
+      (inp.down('KeyA') || inp.down('ArrowLeft') ? 1 : 0);
+    const steerIn = this.occupied
+      ? inp.pad.connected && Math.abs(inp.pad.lx) > 0.01
+        ? inp.pad.lx
+        : kbSteer
+      : 0;
+
+    const kbTh = inp.down('KeyW') || inp.down('ArrowUp') ? 1 : 0;
+    const kbBr = inp.down('KeyS') || inp.down('ArrowDown') ? 1 : 0;
+    let thIn = this.occupied ? Math.max(kbTh, inp.pad.connected ? inp.pad.rt : 0) : 0;
+    const brIn = this.occupied ? Math.max(kbBr, inp.pad.connected ? inp.pad.lt : 0) : 0.65;
+
+    const carveIn =
+      this.occupied && (inp.down('Space') || inp.padDown(PAD.A) || inp.padDown(PAD.B));
+    const boostHeld =
+      this.occupied &&
+      (inp.down('ShiftLeft') ||
+        inp.down('ShiftRight') ||
+        inp.padDown(PAD.L3) ||
+        inp.padDown(PAD.RB));
+
+    if (this.overheated) {
+      this.overheatT = Math.max(0, this.overheatT - h);
+      if (this.overheatT <= 0 && this.heat <= 0.25) {
+        this.overheated = false;
+      }
+    }
+
+    const vLongNow = this.vel.x * Math.sin(this.yaw) + this.vel.z * Math.cos(this.yaw);
+    const wasBoosting = this.boosting;
+    const canBoost =
+      boostHeld && !this.overheated && this.boost > (wasBoosting ? 0.5 : 8) && vLongNow > -3;
+    this.boosting = canBoost;
+    if (this.boosting) {
+      thIn = Math.max(thIn, 1);
+      this.boost = Math.max(0, this.boost - this.cfg.boostDrain * h);
+      this.heat = Math.min(1, this.heat + this.cfg.heatRise * h);
+      if (!wasBoosting) this.onBoostStart();
+      if (this.heat >= 1) {
+        this.heat = 1;
+        this.boosting = false;
+        this.overheated = true;
+        this.overheatT = this.cfg.overheatCooldown;
+        this.onOverheat();
+      }
+    } else {
+      const regenMult = carveIn && this.speed > 10 ? 1.35 : 1;
+      this.boost = Math.min(100, this.boost + this.cfg.boostRegen * regenMult * h);
+      this.heat = Math.max(0, this.heat - this.cfg.heatCool * h);
+    }
+
+    this.carving = carveIn;
+    this.throttle = damp(this.throttle, thIn, 14, h);
+    this.brake = damp(this.brake, brIn, 16, h);
+
+    for (let i = 0; i < sub; i++) {
+      this.step(dt, steerIn, carveIn);
+    }
+  }
+
+  protected onBoostStart(): void {
+    if (!this.occupied) return;
+    this.game.input.rumble(75, 0.32, 0.45);
+    this.game.cam.shake(this.kind === 'podracer' ? 0.2 : 0.13);
+  }
+
+  protected onOverheat(): void {
+    if (this.occupied) {
+      this.game.hud.toast('Engines overheating!', '#ff7830');
+      this.game.audio.backfire();
+      this.game.input.rumble(190, 0.55, 0.8);
+      this.game.cam.shake(0.24);
+    }
+  }
+
+  private step(dt: number, steerIn: number, carve: boolean): void {
+    const cfg = this.cfg;
+    const phys = this.game.phys;
+    const inp = this.game.input;
+
+    const sy = Math.sin(this.yaw);
+    const cy = Math.cos(this.yaw);
+    const fx = sy;
+    const fz = cy;
+    const lx = cy;
+    const lz = -sy;
+
+    let vLong = this.vel.x * fx + this.vel.z * fz;
+    let vLat = this.vel.x * lx + this.vel.z * lz;
+    const v = Math.hypot(vLong, vLat);
+
+    // Steering & repulsor carving
+    const steerRate =
+      Math.abs(steerIn) < Math.abs(this.steer) || steerIn * this.steer < 0
+        ? cfg.steerResponse * 1.35
+        : cfg.steerResponse;
+    this.steer = damp(this.steer, steerIn, steerRate, dt);
+
+    const lowSpeedAuthority = 0.44 + 0.56 * clamp(v / 11, 0, 1);
+    const highSpeedTaper = 1 / (1 + v / cfg.turnTaperSpeed);
+    const carveMult = carve ? cfg.carveTurnMult : 1;
+    const revSign = vLong < -2.2 ? -1 : 1;
+    const targetYawRate =
+      -this.steer * cfg.baseTurnRate * lowSpeedAuthority * highSpeedTaper * carveMult * revSign;
+    this.yawRate = damp(this.yawRate, this.airborne ? targetYawRate * 0.55 : targetYawRate, 13, dt);
+
+    const dYaw = this.yawRate * dt;
+    this.yaw += dYaw;
+
+    // Vector a fraction of horizontal velocity with nose rotation for crisp high-speed cornering,
+    // while releasing lateral lock during drift/airbrake carves so the tail swings out cleanly.
+    const vectorFactor = this.airborne ? 0.12 : carve ? 0.18 : 0.62;
+    if (Math.abs(dYaw) > 1e-6) {
+      const rot = dYaw * vectorFactor;
+      const cr = Math.cos(rot);
+      const sr = Math.sin(rot);
+      const vx = this.vel.x;
+      const vz = this.vel.z;
+      this.vel.x = vx * cr + vz * sr;
+      this.vel.z = -vx * sr + vz * cr;
+    }
+
+    const nfx = Math.sin(this.yaw);
+    const nfz = Math.cos(this.yaw);
+    const nlx = Math.cos(this.yaw);
+    const nlz = -Math.sin(this.yaw);
+    vLong = this.vel.x * nfx + this.vel.z * nfz;
+    vLat = this.vel.x * nlx + this.vel.z * nlz;
+
+    // Thrust, airbrake, reverse & drag
+    const surf = this.game.terrain.surfaceAt(this.pos.x, this.pos.z);
+    const overWater =
+      surf === Surface.Water || this.game.terrain.heightAt(this.pos.x, this.pos.z) < WATER_LEVEL;
+    const topMult = overWater ? 0.97 : 1.0;
+
+    let accelLong = 0;
+    if (this.boosting) {
+      const dragK = cfg.boostAccel / (cfg.boostTopSpeed * topMult);
+      accelLong += cfg.boostAccel - dragK * Math.max(0, vLong);
+    } else if (this.throttle > 0.01) {
+      const dragK = cfg.normalAccel / (cfg.normalTopSpeed * topMult);
+      accelLong += this.throttle * cfg.normalAccel - dragK * Math.max(0, vLong);
+    } else {
+      accelLong -= cfg.coastDrag * vLong;
+    }
+
+    if (this.brake > 0.01) {
+      if (vLong > 1.1) {
+        accelLong -= this.brake * cfg.brakeDecel;
+      } else if (this.occupied && this.throttle < 0.1) {
+        const revDrag = cfg.reverseAccel / cfg.reverseTopSpeed;
+        accelLong -= this.brake * cfg.reverseAccel + revDrag * Math.min(0, vLong);
+      } else {
+        accelLong -= vLong * 5.5;
+      }
+    }
+
+    if (carve && vLong > 6) {
+      accelLong -= 0.16 * vLong;
+    }
+
+    // Subtle slope gravity influence along forward axis
+    const hAhead = this.surfaceHeightAt(this.pos.x + nfx * 1.8, this.pos.z + nfz * 1.8, this.pos.y + 3);
+    const hBehind = this.surfaceHeightAt(this.pos.x - nfx * 1.8, this.pos.z - nfz * 1.8, this.pos.y + 3);
+    const slope = clamp((hAhead - hBehind) / 3.6, -0.55, 0.55);
+    if (!this.airborne) {
+      accelLong -= G * slope * 0.42;
+    }
+
+    vLong += accelLong * dt;
+    const latDamp = this.airborne ? 0.55 : carve ? cfg.carveLatGrip : cfg.latGrip;
+    vLat *= Math.exp(-latDamp * dt);
+
+    if (!this.occupied && Math.hypot(vLong, vLat) < 0.22) {
+      vLong = 0;
+      vLat = 0;
+      this.yawRate = 0;
+    }
+
+    this.ax = damp(this.ax, accelLong, 10, dt);
+    this.vel.x = nfx * vLong + nlx * vLat;
+    this.vel.z = nfz * vLong + nlz * vLat;
+
+    this.pos.x += this.vel.x * dt;
+    this.pos.z += this.vel.z * dt;
+
+    // Repulsorlift spring-damper vertical hover over terrain & water
+    const gHit = phys.ground(this.pos.x, this.pos.z, this.pos.y + 2.4, _g);
+    const isWater = gHit.h < WATER_LEVEL;
+    const surfH = Math.max(gHit.h, WATER_LEVEL);
+    const targetY = surfH + cfg.hoverHeight;
+    const clearance = this.pos.y - surfH;
+    const wasAirborne = this.airborne;
+    const prevVy = this.vy;
+
+    let slopeVy = 0;
+    if (!isWater && gHit.normal.y > 0.35) {
+      slopeVy = clamp(
+        -(this.vel.x * gHit.normal.x + this.vel.z * gHit.normal.z) / gHit.normal.y,
+        -26,
+        26,
+      );
+    }
+
+    if (clearance <= cfg.hoverHeight + 1.55) {
+      this.airborne = false;
+      const err = targetY - this.pos.y;
+      const kSpring = 72;
+      const kDamp = 11.8;
+      const repulsorAcc = Math.max(-G * 1.25, err * kSpring + (slopeVy - this.vy) * kDamp);
+      this.vy += repulsorAcc * dt;
+      if (wasAirborne && prevVy < -3.8 && this.occupied) {
+        const jolt = clamp(-prevVy / 16, 0.16, 0.62);
+        inp.rumble(85, jolt * 0.55, jolt);
+        this.rumbleCD = 0.09;
+      }
+    } else {
+      this.airborne = true;
+      this.vy -= G * 1.42 * dt;
+    }
+
+    this.pos.y += this.vy * dt;
+
+    // Bottom-out repulsor cushion floor
+    const minClear = surfH + cfg.hoverHeight * 0.34;
+    if (this.pos.y < minClear) {
+      if (this.vy < -4.5) {
+        this.game.fx.burst(
+          _vA.set(this.pos.x, surfH + 0.25, this.pos.z),
+          isWater ? 0x9ef0ff : 0x70e8ff,
+          10,
+          4.2,
+          { life: 0.28, gravity: 2, drag: 3 },
+        );
+      }
+      this.pos.y = minClear;
+      this.vy = Math.max(0, -this.vy * 0.24);
+      this.airborne = false;
+    }
+
+    // OBB wall collisions
+    this.collideWalls(inp);
+
+    // World bounds
+    this.pos.x = clamp(this.pos.x, -1350, 1350);
+    this.pos.z = clamp(this.pos.z, -1350, 1350);
+
+    // Subtle continuous haptic feedback (boost roar, airbrake carve, curbs)
+    if (this.occupied && this.rumbleCD <= 0) {
+      let weak = 0;
+      let strong = 0;
+      if (this.boosting) {
+        weak = Math.max(weak, this.kind === 'podracer' ? 0.26 : 0.19);
+        strong = Math.max(strong, this.kind === 'podracer' ? 0.18 : 0.11);
+      }
+      if (!this.airborne && surf === Surface.Curb && v > 4) {
+        const f = clamp(v / 45, 0.14, 0.42);
+        weak = Math.max(weak, f);
+        strong = Math.max(strong, f * 0.4);
+      }
+      const slideMag = clamp((Math.abs(vLat) - 3.5) / 14, 0, 1);
+      if (carve && slideMag > 0.12 && v > 6) {
+        weak = Math.max(weak, 0.12 + slideMag * 0.22);
+        strong = Math.max(strong, 0.06 + slideMag * 0.12);
+      }
+      if (weak > 0.05 || strong > 0.05) {
+        inp.rumble(60, weak, strong);
+        this.rumbleCD = 0.058;
+      }
+    }
+
+    this.timing(dt);
+  }
+
+  protected collideWalls(inp: Game['input']): void {
+    this.resolveWallProbe(0, 0, this.cfg.colliderRadius, inp);
+    if (this.cfg.frontProbeZ > 0.1) {
+      this.resolveWallProbe(0, this.cfg.frontProbeZ, this.cfg.frontProbeRadius, inp);
+    }
+  }
+
+  protected resolveWallProbe(
+    xOffset: number,
+    zOffset: number,
+    radius: number,
+    inp: Game['input'],
+  ): void {
+    const fx = Math.sin(this.yaw);
+    const fz = Math.cos(this.yaw);
+    const lx = Math.cos(this.yaw);
+    const lz = -Math.sin(this.yaw);
+    const probeY = this.pos.y - this.cfg.hoverHeight * 0.55;
+    _probe.set(
+      this.pos.x + fx * zOffset + lx * xOffset,
+      probeY,
+      this.pos.z + fz * zOffset + lz * xOffset,
+    );
+    const beforeX = _probe.x;
+    const beforeZ = _probe.z;
+    if (this.game.phys.pushOut(_probe, radius, 1.45, 0.38, _n)) {
+      this.pos.x += _probe.x - beforeX;
+      this.pos.z += _probe.z - beforeZ;
+      const vn = this.vel.x * _n.x + this.vel.z * _n.z;
+      if (vn < 0) {
+        this.vel.x -= 1.32 * vn * _n.x;
+        this.vel.z -= 1.32 * vn * _n.z;
+        this.yawRate *= 0.5;
+        if (this.occupied && vn < -2.5) {
+          const hitMag = clamp(-vn / 22, 0.2, 0.95);
+          inp.rumble(135, hitMag * 0.7, hitMag);
+          this.rumbleCD = 0.13;
+        }
+        if (vn < -8.5) {
+          this.game.fx.burst(
+            _vB.set(_probe.x, this.pos.y + 0.25, _probe.z),
+            0xffd080,
+            22,
+            6.5,
+            { life: 0.35 },
+          );
+          this.game.audio.hit();
+        }
+      }
+    }
+  }
+
+  // Meridian Ring lap + sector timing (matches Car.timing)
+  protected timing(dt: number): void {
+    if (!this.occupied) return;
+    const T = this.game.terrain;
+    const track = T.track;
+    const n = track.length;
+    const lap = this.lap;
+
+    let best = 1e9;
+    let bi = lap.idx;
+    const scan = (i: number) => {
+      const idx = ((i % n) + n) % n;
+      const s = track[idx];
+      const d = (s.x - this.pos.x) ** 2 + (s.z - this.pos.z) ** 2;
+      if (d < best) {
+        best = d;
+        bi = idx;
+      }
+    };
+    if (lap.idx < 0) {
+      for (let i = 0; i < n; i++) scan(i);
+    } else {
+      for (let k = -32; k <= 32; k++) scan(lap.idx + k);
+    }
+    if (Math.sqrt(best) > 60) {
+      lap.idx = -1;
+      lap.active = false;
+      return;
+    }
+
+    const start = this.game.world.trackStart;
+    const rel = (i: number) => (i - start + n) % n;
+    const prev = lap.idx;
+    lap.idx = bi;
+    if (prev < 0) return;
+
+    const r0 = rel(prev);
+    const r1 = rel(bi);
+    const now = this.game.time;
+
+    const surf = T.surfaceAt(this.pos.x, this.pos.z);
+    if (surf !== Surface.Track && surf !== Surface.Curb && Math.sqrt(best) > TRACK_WIDTH / 2 + 1) {
+      lap.offT += dt;
+      if (lap.offT > 0.5 && lap.valid && lap.active) {
+        lap.valid = false;
+        this.game.hud.toast('Track limits \u2013 lap invalidated', '#ff6060');
+        this.game.research.log('track_limits', { lap: lap.count, vehicle: this.kind });
+      }
+    } else {
+      lap.offT = 0;
+    }
+
+    if (r0 > n - 45 && r1 < 45) {
+      if (lap.active && lap.sector >= 2) {
+        const t = now - lap.start;
+        lap.last = t;
+        lap.count++;
+        const isBest = lap.valid && (lap.best === 0 || t < lap.best);
+        if (isBest) {
+          lap.best = t;
+          lap.bestSplits = [...lap.splits, t];
+        }
+        this.game.hud.toast(
+          `Lap ${lap.count}: ${fmt(t)}${lap.valid ? '' : ' (invalid)'}${isBest ? ' \u2013 best!' : ''}`,
+          isBest ? '#b06cff' : '#ffffff',
+        );
+        this.game.research.log('lap_complete', {
+          time: t,
+          valid: lap.valid,
+          lap: lap.count,
+          vehicle: this.kind,
+        });
+      }
+      lap.active = true;
+      lap.start = now;
+      lap.sector = 0;
+      lap.splits = [];
+      lap.valid = true;
+    } else if (lap.active) {
+      const sectors: [number, number][] = [
+        [Math.floor(n / 3), 0],
+        [Math.floor((2 * n) / 3), 1],
+      ];
+      for (const [s, si] of sectors) {
+        if (lap.sector === si && r0 < s && r1 >= s && r1 - r0 < 45) {
+          const t = now - lap.start;
+          lap.splits.push(t);
+          lap.sector++;
+          const ref = lap.bestSplits[si];
+          lap.delta = ref ? t - ref : 0;
+        }
+      }
+    }
+  }
+
+  protected emitRepulsorSurfaceFX(dt: number, backOffset: number): void {
+    if (dt <= 0 || this.airborne) return;
+    const spd = this.speed;
+    if (spd < 6 && !this.boosting) return;
+
+    this.fxAcc += dt * (8 + spd * 0.38);
+    if (this.fxAcc < 1) return;
+    this.fxAcc -= Math.floor(this.fxAcc);
+
+    const fx = Math.sin(this.yaw);
+    const fz = Math.cos(this.yaw);
+    const wx = this.pos.x - fx * backOffset;
+    const wz = this.pos.z - fz * backOffset;
+    const th = this.game.terrain.heightAt(wx, wz);
+    const surf = this.game.terrain.surfaceAt(wx, wz);
+
+    if (th < WATER_LEVEL + 0.05 || surf === Surface.Water) {
+      this.game.fx.burst(
+        _vC.set(wx, WATER_LEVEL + 0.1, wz),
+        0xa8f2ff,
+        2,
+        2.6 + spd * 0.05,
+        { life: 0.45, gravity: 2.5, drag: 2.5, up: 1.4 },
+      );
+    } else if (surf === Surface.Sand || surf === Surface.Grass) {
+      this.game.fx.burst(
+        _vC.set(wx, th + 0.15, wz),
+        surf === Surface.Sand ? 0xd9b382 : 0xa59d84,
+        2,
+        2.0 + spd * 0.04,
+        { life: 0.55, gravity: -0.4, drag: 2.2, up: 0.8 },
+      );
+    } else if (this.carving && spd > 14) {
+      this.game.fx.burst(
+        _vC.set(wx, th + 0.14, wz),
+        0x66e8ff,
+        2,
+        2.4,
+        { life: 0.25, gravity: 0, drag: 3.5, up: 0.5 },
+      );
+    }
+  }
+
+  abstract syncVisual(dt: number): void;
+  abstract poseRider(avatar: Avatar, dt: number): void;
+}
+
+// ============================================================================
+// SPEEDER BIKE (2003 Clone Wars Lancer / 74-Z Inspired)
+// ============================================================================
+
+const SPEEDER_CFG: HoverConfig = {
+  hoverHeight: 1.1,
+  normalTopSpeed: 50,
+  boostTopSpeed: 68,
+  normalAccel: 35,
+  boostAccel: 53,
+  brakeDecel: 44,
+  reverseTopSpeed: 14,
+  reverseAccel: 22,
+  coastDrag: 0.36,
+  baseTurnRate: 2.8,
+  turnTaperSpeed: 62,
+  steerResponse: 16,
+  latGrip: 10.2,
+  carveLatGrip: 3.1,
+  carveTurnMult: 1.46,
+  maxBank: 0.65,
+  pitchAccelScale: 0.0046,
+  boostDrain: 25,
+  boostRegen: 19,
+  heatRise: 0.23,
+  heatCool: 0.58,
+  overheatCooldown: 1.2,
+  colliderRadius: 0.95,
+  frontProbeZ: 1.45,
+  frontProbeRadius: 0.6,
+};
+
+export class SpeederBike extends HoverBase {
+  readonly kind = 'speeder' as const;
+
+  readonly handleL = new THREE.Object3D();
+  readonly handleR = new THREE.Object3D();
+  private readonly handlePivot = new THREE.Group();
+  private readonly seatAnchor = new THREE.Object3D();
+  private readonly pegL = new THREE.Object3D();
+  private readonly pegR = new THREE.Object3D();
+  private readonly elbowPoleL = new THREE.Object3D();
+  private readonly elbowPoleR = new THREE.Object3D();
+
+  private readonly frontVanes: THREE.Group[] = [];
+  private readonly airbrakeFlaps: THREE.Mesh[] = [];
+  private readonly exhaustPlume = new THREE.Group();
+  private readonly plumeOuterMat: THREE.MeshBasicMaterial;
+  private readonly plumeCoreMat: THREE.MeshBasicMaterial;
+  private readonly nozzleGlowMat: THREE.MeshToonMaterial;
+  private readonly brakeLightMat: THREE.MeshToonMaterial;
+
+  constructor(game: Game, x = 0, z = 0, yaw = 0, name = 'Speeder Bike') {
+    super(game, SPEEDER_CFG, name);
+
+    const ivoryM = toonMat(0xf3efe4);
+    const crimsonM = toonMat(0xc92626);
+    const charcoalM = toonMat(0x1d222b);
+    const slateM = toonMat(0x4d5766);
+    const saddleM = toonMat(0x2b2527);
+    const cyanCoilM = toonMat(0x52ecff, { emissive: 0x16b8ff, emissiveIntensity: 1.25 });
+    this.nozzleGlowMat = toonMat(0x6cf4ff, { emissive: 0x22d4ff, emissiveIntensity: 1.4 });
+    this.brakeLightMat = toonMat(0x881414, { emissive: 0x990c0c, emissiveIntensity: 0.5 });
+
+    this.plumeOuterMat = new THREE.MeshBasicMaterial({
+      color: 0x1fd8ff,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.plumeCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xe6ffff,
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    // ---- Central structural spine & repulsor belly (~3.8 m total: z = -1.62 .. +2.20) ----
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 2.38), charcoalM);
+    spine.position.set(0, -0.02, -0.15);
+    addInkOutline(spine, 1.04);
+
+    const bellySkid = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.08, 1.85), slateM);
+    bellySkid.position.set(0, -0.17, -0.08);
+
+    const ventralGlow = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.03, 1.38), cyanCoilM);
+    ventralGlow.position.set(0, -0.215, 0.02);
+
+    // ---- Sculpted forward armored cowling (ivory + crimson military stripe) ----
+    const mainCowl = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.25, 1.24), ivoryM);
+    mainCowl.position.set(0, 0.16, 0.44);
+    mainCowl.rotation.x = 0.12;
+    addInkOutline(mainCowl, 1.038);
+
+    const dorsalStripe = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.035, 1.22), crimsonM);
+    dorsalStripe.position.set(0, 0.282, 0.44);
+    dorsalStripe.rotation.x = 0.12;
+
+    const noseWedge = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.62), ivoryM);
+    noseWedge.position.set(0, 0.07, 1.18);
+    noseWedge.rotation.x = 0.19;
+    addInkOutline(noseWedge, 1.04);
+
+    const noseStripe = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.03, 0.58), crimsonM);
+    noseStripe.position.set(0, 0.148, 1.18);
+    noseStripe.rotation.x = 0.19;
+
+    const noseSensor = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.065, 0.14), cyanCoilM);
+    noseSensor.position.set(0, 0.02, 1.46);
+
+    // ---- Slim contoured saddle seat & rear armored tail cowling ----
+    const saddleBase = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.11, 0.72), saddleM);
+    saddleBase.position.set(0, 0.14, -0.44);
+    const saddleBolster = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.13, 0.18), saddleM);
+    saddleBolster.position.set(0, 0.21, -0.78);
+    saddleBolster.rotation.x = -0.25;
+
+    const tailCowl = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.84), ivoryM);
+    tailCowl.position.set(0, 0.16, -1.16);
+    tailCowl.rotation.x = -0.1;
+    addInkOutline(tailCowl, 1.038);
+
+    const tailStripe = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.035, 0.8), crimsonM);
+    tailStripe.position.set(0, 0.278, -1.16);
+    tailStripe.rotation.x = -0.1;
+
+    const dorsalFin = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.22, 0.54), crimsonM);
+    dorsalFin.position.set(0, 0.36, -1.28);
+    dorsalFin.rotation.x = -0.22;
+    addInkOutline(dorsalFin, 1.05);
+
+    const brakeBar = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.055, 0.05), this.brakeLightMat);
+    brakeBar.position.set(0, 0.22, -1.58);
+
+    this.chassis.add(
+      spine,
+      bellySkid,
+      ventralGlow,
+      mainCowl,
+      dorsalStripe,
+      noseWedge,
+      noseStripe,
+      noseSensor,
+      saddleBase,
+      saddleBolster,
+      tailCowl,
+      tailStripe,
+      dorsalFin,
+      brakeBar,
+    );
+
+    // ---- Elongated twin front outrigger steering forks + pivoting forward vanes ----
+    const crossBrace = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.055, 0.1), charcoalM);
+    crossBrace.position.set(0, 0.02, 1.62);
+    this.chassis.add(crossBrace);
+
+    for (const side of [1, -1]) {
+      // side = +1 is Left (+X), side = -1 is Right (-X)
+      const cowlFlank = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.18, 0.96), crimsonM);
+      cowlFlank.position.set(side * 0.28, 0.11, 0.36);
+      cowlFlank.rotation.set(0.1, side * 0.04, 0);
+
+      // Angled twin-spar outrigger fork booms reaching to z = +2.18
+      const upperBoom = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.065, 1.38), charcoalM);
+      upperBoom.position.set(side * 0.25, 0.06, 1.42);
+      upperBoom.rotation.set(0.05, side * 0.055, 0);
+
+      const lowerBoom = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.05, 1.34), slateM);
+      lowerBoom.position.set(side * 0.23, -0.04, 1.4);
+      lowerBoom.rotation.set(0.09, side * 0.055, 0);
+
+      const boomShield = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, 0.88), ivoryM);
+      boomShield.position.set(side * 0.27, 0.075, 1.46);
+      boomShield.rotation.set(0.05, side * 0.055, 0);
+      addInkOutline(boomShield, 1.045);
+
+      // Forward outrigger steering vane pivot at nose tip (z = +2.02 .. +2.22)
+      const vanePivot = new THREE.Group();
+      vanePivot.position.set(side * 0.31, 0.06, 2.04);
+
+      const vaneMain = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.26, 0.36), ivoryM);
+      vaneMain.position.set(0, 0.03, 0.02);
+      vaneMain.rotation.z = side * -0.24;
+      addInkOutline(vaneMain, 1.05);
+
+      const vaneAccent = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.09, 0.32), crimsonM);
+      vaneAccent.position.set(side * 0.02, 0.11, 0.04);
+      vaneAccent.rotation.z = side * -0.24;
+
+      const canardBlade = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.035, 0.26), charcoalM);
+      canardBlade.position.set(side * 0.08, -0.04, 0.04);
+      canardBlade.rotation.z = side * 0.14;
+
+      vanePivot.add(vaneMain, vaneAccent, canardBlade);
+      this.frontVanes.push(vanePivot);
+
+      // Side thruster pods, louvered vents & flaring airbrake flaps
+      const sidePod = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.2, 0.86), ivoryM);
+      sidePod.position.set(side * 0.31, 0.05, -0.84);
+      addInkOutline(sidePod, 1.04);
+
+      const intakeThroat = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.12), charcoalM);
+      intakeThroat.position.set(side * 0.32, 0.05, -0.4);
+
+      const ventGlow = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.09, 0.52), cyanCoilM);
+      ventGlow.position.set(side * 0.405, 0.05, -0.86);
+
+      const airFlap = new THREE.Mesh(
+        new THREE.BoxGeometry(0.035, 0.17, 0.34).translate(0, 0, -0.17),
+        crimsonM,
+      );
+      airFlap.position.set(side * 0.4, 0.07, -0.87);
+      this.airbrakeFlaps.push(airFlap);
+
+      // Rear-set footpeg strut & peg anchor
+      const pegStrut = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.045, 0.07), charcoalM);
+      pegStrut.position.set(side * 0.21, -0.22, -0.3);
+      const pegTip = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.022, 0.022, 0.11, 8).rotateZ(Math.PI / 2),
+        slateM,
+      );
+      pegTip.position.set(side * 0.25, -0.22, -0.3);
+
+      this.chassis.add(
+        cowlFlank,
+        upperBoom,
+        lowerBoom,
+        boomShield,
+        vanePivot,
+        sidePod,
+        intakeThroat,
+        ventGlow,
+        airFlap,
+        pegStrut,
+        pegTip,
+      );
+    }
+
+    // ---- Steering column, holo-gauge & handlebars with handleL / handleR anchors ----
+    const riser = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.26, 0.1), charcoalM);
+    riser.position.set(0, 0.35, 0.24);
+    riser.rotation.x = -0.24;
+
+    const holoScreen = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 0.03), cyanCoilM);
+    holoScreen.position.set(0, 0.42, 0.31);
+    holoScreen.rotation.x = -0.46;
+
+    this.handlePivot.position.set(0, 0.47, 0.21);
+    const barCenter = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.024, 0.024, 0.36, 8).rotateZ(Math.PI / 2),
+      charcoalM,
+    );
+    this.handlePivot.add(barCenter);
+
+    for (const side of [1, -1]) {
+      const gripTube = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.024, 0.024, 0.18, 8).rotateZ(Math.PI / 2),
+        saddleM,
+      );
+      gripTube.position.set(side * 0.25, -0.01, -0.03);
+      gripTube.rotation.y = side * -0.22;
+
+      const handGuard = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.055, 0.04), ivoryM);
+      handGuard.position.set(side * 0.27, 0.0, 0.04);
+      handGuard.rotation.y = side * -0.22;
+
+      this.handlePivot.add(gripTube, handGuard);
+    }
+
+    // Exact hand grip anchors (+X = Left hand, -X = Right hand)
+    this.handleL.position.set(0.26, -0.01, -0.04);
+    this.handleR.position.set(-0.26, -0.01, -0.04);
+    this.handlePivot.add(this.handleL, this.handleR);
+    this.chassis.add(riser, holoScreen, this.handlePivot);
+
+    // Rider IK anchors in chassis space
+    this.seatAnchor.position.set(0, 0.25, -0.44);
+    this.pegL.position.set(0.25, -0.22, -0.3);
+    this.pegR.position.set(-0.25, -0.22, -0.3);
+    this.elbowPoleL.position.set(0.58, 0.28, -0.24);
+    this.elbowPoleR.position.set(-0.58, 0.28, -0.24);
+    this.chassis.add(this.seatAnchor, this.pegL, this.pegR, this.elbowPoleL, this.elbowPoleR);
+
+    // ---- Rear repulsor nozzle & glowing cyan exhaust cone ----
+    const nozzleShroud = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.19, 0.23, 0.26, 10).rotateX(Math.PI / 2),
+      charcoalM,
+    );
+    nozzleShroud.position.set(0, 0.08, -1.52);
+    addInkOutline(nozzleShroud, 1.05);
+
+    const nozzleRing = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14, 0.16, 0.14, 10).rotateX(Math.PI / 2),
+      this.nozzleGlowMat,
+    );
+    nozzleRing.position.set(0, 0.08, -1.61);
+
+    this.exhaustPlume.position.set(0, 0.08, -1.64);
+    const coneOuterG = new THREE.ConeGeometry(0.2, 1.35, 12, 1, true)
+      .translate(0, 0.675, 0)
+      .rotateX(-Math.PI / 2);
+    const coneCoreG = new THREE.ConeGeometry(0.11, 0.88, 10)
+      .translate(0, 0.44, 0)
+      .rotateX(-Math.PI / 2);
+    const coneOuter = new THREE.Mesh(coneOuterG, this.plumeOuterMat);
+    const coneCore = new THREE.Mesh(coneCoreG, this.plumeCoreMat);
+    coneOuter.userData.noShadow = true;
+    coneCore.userData.noShadow = true;
+    this.exhaustPlume.add(coneOuter, coneCore);
+
+    this.chassis.add(nozzleShroud, nozzleRing, this.exhaustPlume);
+
+    enableToonShadows(this.group);
+    game.scene.add(this.group);
+    this.reset(x, z, yaw);
+  }
+
+  syncVisual(dt: number): void {
+    const t = this.game.time + this.phaseSeed;
+    const idleBob = Math.sin(t * 3.4) * 0.038;
+
+    this.group.position.set(this.pos.x, this.pos.y + idleBob, this.pos.z);
+    this.group.rotation.set(0, this.yaw, 0);
+
+    const fx = Math.sin(this.yaw);
+    const fz = Math.cos(this.yaw);
+    const spd = this.speed;
+
+    // Terrain pitch alignment + acceleration squat / airbrake nose-dive
+    let terrainPitch = 0;
+    if (!this.airborne) {
+      const hF = this.surfaceHeightAt(this.pos.x + fx * 1.4, this.pos.z + fz * 1.4, this.pos.y + 2);
+      const hB = this.surfaceHeightAt(this.pos.x - fx * 1.4, this.pos.z - fz * 1.4, this.pos.y + 2);
+      terrainPitch = -Math.atan2(hF - hB, 2.8) * 0.72;
+    }
+    const accelPitch = clamp(-this.ax * this.cfg.pitchAccelScale, -0.14, 0.16);
+    const boostPitch = this.boosting ? -0.05 : 0;
+    const targetPitch = clamp(terrainPitch + accelPitch + boostPitch, -0.45, 0.45);
+
+    // Deep motorcycle-style banking into corners (roll up to ±0.65 rad; +roll leans top right -X)
+    const speedBankFactor = clamp(spd / 20, 0.12, 1);
+    const carveBoost = this.carving ? 1.18 : 1.0;
+    const targetRoll = clamp(
+      (this.steer * 0.52 * speedBankFactor - this.yawRate * 0.14 * speedBankFactor) * carveBoost,
+      -this.cfg.maxBank,
+      this.cfg.maxBank,
+    );
+
+    this.pitch = dt > 0 ? damp(this.pitch, targetPitch, 11, dt) : targetPitch;
+    this.roll = dt > 0 ? damp(this.roll, targetRoll, 12, dt) : targetRoll;
+    this.chassis.rotation.set(this.pitch, 0, this.roll);
+
+    // Handlebar & forward outrigger steering vane deflection
+    const barAngle = -this.steer * 0.34;
+    this.handlePivot.rotation.y = barAngle;
+    for (const v of this.frontVanes) {
+      v.rotation.y = -this.steer * 0.42;
+      v.rotation.z = this.steer * 0.18;
+    }
+
+    // Flaring side airbrake flaps (hinged at leading edge so trailing edges swing outward)
+    const flapOpen = clamp(this.brake * 0.55 + (this.carving ? 0.45 : 0), 0, 0.85);
+    this.airbrakeFlaps[0].rotation.y = -flapOpen;
+    this.airbrakeFlaps[1].rotation.y = flapOpen;
+
+    // Brake light strip
+    const braking = this.brake > 0.12 || this.carving;
+    this.brakeLightMat.color.setHex(braking ? 0xff3224 : 0x7c1212);
+    this.brakeLightMat.emissive.setHex(braking ? 0xff2210 : 0x880808);
+    this.brakeLightMat.emissiveIntensity = braking ? 2.8 : 0.45;
+
+    // Glowing cyan rear repulsor exhaust cone (flares bright white-blue during boost)
+    this.boostVis = dt > 0 ? damp(this.boostVis, this.boosting ? 1 : 0, 14, dt) : this.boosting ? 1 : 0;
+    const thrustLoad = clamp(0.28 + this.throttle * 0.62 + this.boostVis * 0.95, 0.22, 1.85);
+    const flicker = 0.92 + Math.sin(t * 43) * 0.08 + (dt > 0 ? (Math.random() - 0.5) * 0.1 : 0);
+
+    this.plumeOuterMat.color.setHex(this.boostVis > 0.45 ? 0x86f6ff : 0x1fd8ff);
+    this.plumeOuterMat.opacity = clamp(0.46 + thrustLoad * 0.28, 0.4, 0.95);
+    this.plumeCoreMat.color.setHex(this.boostVis > 0.3 ? 0xffffff : 0xd6fcff);
+    this.nozzleGlowMat.emissiveIntensity = 1.1 + this.boostVis * 1.9;
+
+    const xyScale = (0.78 + this.boostVis * 0.52) * (0.95 + ( flicker - 0.92 ) * 0.5);
+    const zScale = thrustLoad * (1 + this.boostVis * 0.65) * flicker;
+    this.exhaustPlume.scale.set(xyScale, xyScale, zScale);
+    this.group.updateMatrixWorld(true);
+
+    // Boost exhaust sparks + surface repulsor wake
+    if (this.boosting && dt > 0 && Math.random() < 0.65) {
+      this.exhaustPlume.getWorldPosition(_vD);
+      this.game.fx.burst(_vD, 0x7ef6ff, 2, 4.5, { life: 0.18, gravity: 0, drag: 3.5 });
+    }
+    this.emitRepulsorSurfaceFX(dt, 1.1);
+  }
+
+  poseRider(avatar: Avatar, dt: number): void {
+    this.group.updateMatrixWorld(true);
+    avatar.setVisible(true);
+    avatar.saber.on = false;
+
+    const clip = avatar.has('Driving_Loop') ? 'Driving_Loop' : 'Crouch_Idle_Loop';
+    avatar.play(clip, 0.14);
+
+    this.chassis.getWorldQuaternion(_qChassis);
+    avatar.root.quaternion.copy(_qChassis);
+    avatar.root.position.copy(this.pos);
+
+    // Aggressive forward speeder-tuck lean + subtle cornering body shift
+    const tuck = 0.38 + this.boostVis * 0.11 + clamp(this.speed / 85, 0, 0.08);
+    avatar.body.position.set(-this.steer * 0.045, 0, 0);
+    avatar.body.rotation.set(tuck, 0, this.steer * 0.12);
+    avatar.update(dt);
+
+    // Seat DEF-hips flush onto the speeder saddle
+    avatar.boneWorld(avatar.hips, _hipsW);
+    this.seatAnchor.getWorldPosition(_seatW);
+    avatar.root.position.add(_seatW).sub(_hipsW);
+    avatar.root.updateMatrixWorld(true);
+
+    // Lock both hands onto the handlebars
+    this.handleL.getWorldPosition(_handLW);
+    this.handleR.getWorldPosition(_handRW);
+    this.elbowPoleL.getWorldPosition(_poleLW);
+    this.elbowPoleR.getWorldPosition(_poleRW);
+    avatar.reachWorld('L', _handLW, _poleLW, 1);
+    avatar.reachWorld('R', _handRW, _poleRW, 1);
+
+    // Plant both feet onto the rear-set footpegs with knees tucked forward gripping the cowling
+    this.pegL.getWorldPosition(_footLW);
+    this.pegR.getWorldPosition(_footRW);
+    _kneeLW.set(0.28, 0.32, 0.9).applyQuaternion(_qChassis).normalize();
+    _kneeRW.set(-0.28, 0.32, 0.9).applyQuaternion(_qChassis).normalize();
+    avatar.plantFoot('L', _footLW, _kneeLW, 1);
+    avatar.plantFoot('R', _footRW, _kneeRW, 1);
+
+    // Raise chin slightly to counter torso tuck and look into the turn
+    avatar.look(-this.steer * 0.28, -0.24);
+    avatar.saber.update(dt, false, false);
+  }
+}
+
+// ============================================================================
+// PODRACER (Twin-Turbine Hover Racer with Crackling Energy Binders)
+// ============================================================================
+
+const PODRACER_CFG: HoverConfig = {
+  hoverHeight: 1.25,
+  normalTopSpeed: 74,
+  boostTopSpeed: 102,
+  normalAccel: 42,
+  boostAccel: 64,
+  brakeDecel: 54,
+  reverseTopSpeed: 16,
+  reverseAccel: 24,
+  coastDrag: 0.32,
+  baseTurnRate: 2.25,
+  turnTaperSpeed: 78,
+  steerResponse: 12.5,
+  latGrip: 9.4,
+  carveLatGrip: 2.9,
+  carveTurnMult: 1.48,
+  maxBank: 0.46,
+  pitchAccelScale: 0.0032,
+  boostDrain: 18,
+  boostRegen: 22,
+  heatRise: 0.35,
+  heatCool: 0.52,
+  overheatCooldown: 1.65,
+  colliderRadius: 1.35,
+  frontProbeZ: 3.85,
+  frontProbeRadius: 2.1,
+};
+
+interface TurbineNacelle {
+  side: 1 | -1; // +1 = Left (+X), -1 = Right (-X)
+  root: THREE.Group;
+  fan: THREE.Group;
+  radFlaps: THREE.Group[];
+  plume: THREE.Group;
+  binderTip: THREE.Object3D;
+  cableHitch: THREE.Object3D;
+  exhaustOrigin: THREE.Object3D;
+}
+
+const BINDER_SEGS = 16;
+
+export class Podracer extends HoverBase {
+  readonly kind = 'podracer' as const;
+
+  private readonly podGroup = new THREE.Group();
+  private readonly nacelles: [TurbineNacelle, TurbineNacelle];
+  private readonly cables: [THREE.Group, THREE.Group];
+  private readonly podHitchL = new THREE.Object3D();
+  private readonly podHitchR = new THREE.Object3D();
+
+  // Cockpit rider IK anchors
+  private readonly seatAnchor = new THREE.Object3D();
+  private readonly leverPivotL = new THREE.Group();
+  private readonly leverPivotR = new THREE.Group();
+  readonly leverL = new THREE.Object3D();
+  readonly leverR = new THREE.Object3D();
+  private readonly pedalL = new THREE.Object3D();
+  private readonly pedalR = new THREE.Object3D();
+  private readonly elbowPoleL = new THREE.Object3D();
+  private readonly elbowPoleR = new THREE.Object3D();
+
+  // Crackling energy binder between front engine noses (z = +5.1)
+  private readonly binderArcA: THREE.Line;
+  private readonly binderArcB: THREE.Line;
+  private readonly binderArcPosA = new Float32Array((BINDER_SEGS + 1) * 3);
+  private readonly binderArcPosB = new Float32Array((BINDER_SEGS + 1) * 3);
+  private readonly binderBeam = new THREE.Group();
+  private readonly binderCoreMat: THREE.MeshBasicMaterial;
+  private readonly binderHaloMat: THREE.MeshBasicMaterial;
+
+  // Shared turbine plasma & heat materials
+  private readonly plasmaOuterMat: THREE.MeshBasicMaterial;
+  private readonly plasmaCyanMat: THREE.MeshBasicMaterial;
+  private readonly plasmaCoreMat: THREE.MeshBasicMaterial;
+  private readonly turbineHeatMat: THREE.MeshToonMaterial;
+  private readonly heatGaugeMat: THREE.MeshToonMaterial;
+  private fanAngle = 0;
+
+  constructor(game: Game, x = 0, z = 0, yaw = 0, name = 'Podracer') {
+    super(game, PODRACER_CFG, name);
+
+    // 2003 Clone Wars graphic color blocks: Cobalt / Gold / Charcoal / Crisp White
+    const cobaltM = toonMat(0x1e5cd4);
+    const goldM = toonMat(0xf2b62c);
+    const charcoalM = toonMat(0x1b2029);
+    const gunmetalM = toonMat(0x4a5362);
+    const whiteM = toonMat(0xeef2f7);
+    const seatM = toonMat(0x282326);
+    const cyanGlowM = toonMat(0x52eeff, { emissive: 0x18c4ff, emissiveIntensity: 1.3 });
+    const binderEmitterM = toonMat(0xff52f2, { emissive: 0xd91eff, emissiveIntensity: 1.8 });
+    const glassM = toonMat(0x204668, { transparent: true, opacity: 0.55 });
+
+    this.turbineHeatMat = toonMat(0x46e6ff, { emissive: 0x1aaeff, emissiveIntensity: 1.35 });
+    this.heatGaugeMat = toonMat(0x3ce8ff, { emissive: 0x18b8ff, emissiveIntensity: 1.2 });
+
+    this.plasmaOuterMat = new THREE.MeshBasicMaterial({
+      color: 0xff7b1c,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.plasmaCyanMat = new THREE.MeshBasicMaterial({
+      color: 0x28e8ff,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.plasmaCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xf4ffff,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    // ---- Two Massive Front Turbine Nacelles (x = ±1.75, z = +3.8; spans z = +2.1 .. +5.4) ----
+    const buildNacelle = (side: 1 | -1): TurbineNacelle => {
+      const root = new THREE.Group();
+      root.position.set(side * 1.75, 0.14, 3.8);
+
+      // Main octagonal engine drum (3.0 m core)
+      const barrel = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.6, 0.52, 2.75, 8).rotateX(Math.PI / 2),
+        cobaltM,
+      );
+      barrel.position.z = -0.05;
+      addInkOutline(barrel, 1.036);
+
+      // Gold armored forward cowling band & flared intake lip
+      const goldBand = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.67, 0.61, 0.62, 8).rotateX(Math.PI / 2),
+        goldM,
+      );
+      goldBand.position.z = 1.02;
+      addInkOutline(goldBand, 1.036);
+
+      const intakeFlare = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.76, 0.67, 0.44, 8, 1, true).rotateX(Math.PI / 2),
+        cobaltM,
+      );
+      intakeFlare.position.z = 1.44;
+
+      const intakeRim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.73, 0.055, 6, 8),
+        goldM,
+      );
+      intakeRim.position.z = 1.62;
+
+      const throatDark = new THREE.Mesh(
+        new THREE.CircleGeometry(0.66, 8),
+        new THREE.MeshBasicMaterial({ color: 0x0b0e14 }),
+      );
+      throatDark.position.z = 1.24;
+
+      // Dorsal & ventral charcoal mechanical supercharger ridges
+      const topRidge = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 2.2), charcoalM);
+      topRidge.position.set(0, 0.58, -0.1);
+      addInkOutline(topRidge, 1.04);
+
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.04, 1.95), whiteM);
+      stripe.position.set(0, 0.69, -0.08);
+
+      // Spinning turbine fan ring + central gold spinner cone
+      const fan = new THREE.Group();
+      fan.position.z = 1.34;
+      const spinner = new THREE.Mesh(
+        new THREE.ConeGeometry(0.2, 0.48, 8).rotateX(Math.PI / 2),
+        goldM,
+      );
+      spinner.position.z = 0.14;
+      fan.add(spinner);
+      for (let b = 0; b < 8; b++) {
+        const ang = (b / 8) * Math.PI * 2;
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.46, 0.03), whiteM);
+        blade.position.set(Math.cos(ang) * 0.39, Math.sin(ang) * 0.39, 0);
+        blade.rotation.z = ang + Math.PI / 2;
+        blade.rotation.y = 0.38;
+        fan.add(blade);
+      }
+
+      // Three bold angular radiator / airbrake fins (cobalt/gold/charcoal color blocks)
+      const radFlaps: THREE.Group[] = [];
+      const finAngles = [side * 0.55, side * 1.57, side * 2.45];
+      for (let fi = 0; fi < finAngles.length; fi++) {
+        const a = finAngles[fi];
+        const finPivot = new THREE.Group();
+        finPivot.position.set(Math.sin(a) * 0.64, Math.cos(a) * 0.64, 0.72);
+        finPivot.rotation.z = -a;
+
+        const finPlate = new THREE.Mesh(
+          new THREE.BoxGeometry(0.07, 0.52, 1.18),
+          fi === 1 ? goldM : cobaltM,
+        );
+        finPlate.position.set(0, 0.24, -0.28);
+        addInkOutline(finPlate, 1.045);
+
+        const finTip = new THREE.Mesh(
+          new THREE.BoxGeometry(0.08, 0.13, 1.06),
+          fi === 1 ? cobaltM : goldM,
+        );
+        finTip.position.set(0, 0.46, -0.26);
+
+        const finGrille = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.26, 0.72), charcoalM);
+        finGrille.position.set(0, 0.18, -0.34);
+
+        finPivot.add(finPlate, finTip, finGrille);
+        root.add(finPivot);
+        radFlaps.push(finPivot);
+      }
+
+      // Inboard energy-binder emitter boom reaching to z_world = +5.1 (z_local = +1.30)
+      const prongArm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.92), charcoalM);
+      prongArm.position.set(-side * 0.5, 0.0, 1.02);
+      prongArm.rotation.y = -side * 0.24;
+
+      const emitterPod = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.14, 0.32, 8).rotateZ(Math.PI / 2),
+        gunmetalM,
+      );
+      emitterPod.position.set(-side * 0.64, 0.0, 1.3);
+
+      const emitterOrb = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), binderEmitterM);
+      emitterOrb.position.set(-side * 0.78, 0.0, 1.3);
+
+      const binderTip = new THREE.Object3D();
+      binderTip.position.set(-side * 0.82, 0.0, 1.3); // world: x ≈ ±0.93, z = +5.1
+
+      // Aft inboard tether cable hitch pylon
+      const hitchPylon = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.36), charcoalM);
+      hitchPylon.position.set(-side * 0.44, -0.14, -1.24);
+      const hitchCoil = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), cyanGlowM);
+      hitchCoil.position.set(-side * 0.54, -0.14, -1.36);
+      const cableHitch = new THREE.Object3D();
+      cableHitch.position.set(-side * 0.54, -0.14, -1.36);
+
+      // Rear afterburner nozzle & huge roaring cyan-orange plasma exhaust cone
+      const exhaustCan = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.5, 0.44, 0.46, 8).rotateX(Math.PI / 2),
+        charcoalM,
+      );
+      exhaustCan.position.z = -1.52;
+      addInkOutline(exhaustCan, 1.04);
+
+      const heatRing = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.41, 0.45, 0.18, 8).rotateX(Math.PI / 2),
+        this.turbineHeatMat,
+      );
+      heatRing.position.z = -1.72;
+
+      const plume = new THREE.Group();
+      plume.position.set(0, 0, -1.75);
+      const outerG = new THREE.ConeGeometry(0.46, 2.45, 12, 1, true)
+        .translate(0, 1.225, 0)
+        .rotateX(-Math.PI / 2);
+      const cyanG = new THREE.ConeGeometry(0.31, 1.95, 10, 1, true)
+        .translate(0, 0.975, 0)
+        .rotateX(-Math.PI / 2);
+      const coreG = new THREE.ConeGeometry(0.17, 1.3, 8)
+        .translate(0, 0.65, 0)
+        .rotateX(-Math.PI / 2);
+
+      const mOuter = new THREE.Mesh(outerG, this.plasmaOuterMat);
+      const mCyan = new THREE.Mesh(cyanG, this.plasmaCyanMat);
+      const mCore = new THREE.Mesh(coreG, this.plasmaCoreMat);
+      mOuter.userData.noShadow = true;
+      mCyan.userData.noShadow = true;
+      mCore.userData.noShadow = true;
+      plume.add(mOuter, mCyan, mCore);
+
+      const exhaustOrigin = new THREE.Object3D();
+      exhaustOrigin.position.set(0, 0, -1.85);
+
+      root.add(
+        barrel,
+        goldBand,
+        intakeFlare,
+        intakeRim,
+        throatDark,
+        topRidge,
+        stripe,
+        fan,
+        prongArm,
+        emitterPod,
+        emitterOrb,
+        binderTip,
+        hitchPylon,
+        hitchCoil,
+        cableHitch,
+        exhaustCan,
+        heatRing,
+        plume,
+        exhaustOrigin,
+      );
+
+      this.group.add(root);
+      return { side, root, fan, radFlaps, plume, binderTip, cableHitch, exhaustOrigin };
+    };
+
+    this.nacelles = [buildNacelle(1), buildNacelle(-1)];
+
+    // ---- Crackling Magenta/Violet Energy Binders (snapping at z = +5.1) ----
+    const makeArcLine = (arr: Float32Array, color: number, opacity: number) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+      const mat = new THREE.LineBasicMaterial({
+        color,
+        transparent: true,
+        opacity,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const line = new THREE.Line(geo, mat);
+      line.frustumCulled = false;
+      return line;
+    };
+    this.binderArcA = makeArcLine(this.binderArcPosA, 0xff42fa, 0.96);
+    this.binderArcB = makeArcLine(this.binderArcPosB, 0x9b4dff, 0.82);
+
+    this.binderHaloMat = new THREE.MeshBasicMaterial({
+      color: 0xd926ff,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.binderCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xffc8ff,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const beamHalo = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 1, 8), this.binderHaloMat);
+    const beamCore = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1, 6), this.binderCoreMat);
+    beamHalo.userData.noShadow = true;
+    beamCore.userData.noShadow = true;
+    this.binderBeam.add(beamHalo, beamCore);
+    this.group.add(this.binderBeam, this.binderArcA, this.binderArcB);
+
+    // ---- Two Taut Glowing Steel / Energy Tether Cables ----
+    const cableSteelM = toonMat(0x6e7b8f);
+    const cableGlowM = new THREE.MeshBasicMaterial({
+      color: 0x4ae8ff,
+      transparent: true,
+      opacity: 0.52,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const makeCable = () => {
+      const g = new THREE.Group();
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 1, 6), cableSteelM);
+      const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 1, 6), cableGlowM);
+      glow.userData.noShadow = true;
+      g.add(core, glow);
+      this.group.add(g);
+      return g;
+    };
+    this.cables = [makeCable(), makeCable()];
+
+    // ---- Low-Slung Open Angular Cockpit Pod (centered around z = -2.2, spans -0.9 .. -4.1) ----
+    this.podGroup.position.set(0, 0, -2.2);
+
+    // Main sculpted hull tub + sharp angular prow
+    const podHull = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.42, 2.25), cobaltM);
+    podHull.position.set(0, -0.04, -0.1);
+    addInkOutline(podHull, 1.038);
+
+    const podProw = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.3, 0.95), goldM);
+    podProw.position.set(0, -0.02, 1.12);
+    podProw.rotation.x = 0.14;
+    addInkOutline(podProw, 1.04);
+
+    const prowStripe = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.04, 1.55), whiteM);
+    prowStripe.position.set(0, 0.16, 0.85);
+    prowStripe.rotation.x = 0.1;
+
+    const podBelly = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.12, 2.35), charcoalM);
+    podBelly.position.set(0, -0.28, -0.05);
+
+    const bellyRepulsor = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.035, 1.4), cyanGlowM);
+    bellyRepulsor.position.set(0, -0.345, -0.1);
+
+    // Open cockpit tub, high-backed bucket seat, wind screen & steering/telemetry console
+    const cockpitWell = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.22, 1.18), charcoalM);
+    cockpitWell.position.set(0, 0.12, -0.12);
+
+    const windScreen = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.24, 0.05), glassM);
+    windScreen.position.set(0, 0.31, 0.48);
+    windScreen.rotation.x = -0.52;
+
+    const consoleBox = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.22, 0.32), charcoalM);
+    consoleBox.position.set(0, 0.22, 0.36);
+    consoleBox.rotation.x = -0.24;
+
+    const holoGauge = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.11, 0.04), this.heatGaugeMat);
+    holoGauge.position.set(0, 0.31, 0.22);
+    holoGauge.rotation.x = -0.45;
+
+    const seatCushion = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.46), seatM);
+    seatCushion.position.set(0, 0.02, -0.28);
+
+    const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.56, 0.13), seatM);
+    seatBack.position.set(0, 0.3, -0.52);
+    seatBack.rotation.x = -0.18;
+
+    const headrest = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 0.12), goldM);
+    headrest.position.set(0, 0.62, -0.58);
+    headrest.rotation.x = -0.18;
+
+    // Rear tail taper, swept stabilizer fins & trim thruster
+    const tailCone = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.32, 0.92), cobaltM);
+    tailCone.position.set(0, 0.04, -1.42);
+    tailCone.rotation.x = -0.08;
+    addInkOutline(tailCone, 1.04);
+
+    const tailVent = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14, 0.17, 0.2, 8).rotateX(Math.PI / 2),
+      cyanGlowM,
+    );
+    tailVent.position.set(0, 0.04, -1.88);
+
+    this.podGroup.add(
+      podHull,
+      podProw,
+      prowStripe,
+      podBelly,
+      bellyRepulsor,
+      cockpitWell,
+      windScreen,
+      consoleBox,
+      holoGauge,
+      seatCushion,
+      seatBack,
+      headrest,
+      tailCone,
+      tailVent,
+    );
+
+    for (const side of [1, -1]) {
+      // Cockpit side coaming sills
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.18, 1.24), whiteM);
+      sill.position.set(side * 0.45, 0.22, -0.12);
+
+      // Forward cable-anchor outrigger booms (z_pod = +1.15 -> z_world = -1.05)
+      const boom = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.72), charcoalM);
+      boom.position.set(side * 0.48, 0.02, 0.92);
+      boom.rotation.y = side * 0.24;
+
+      const tensionCoil = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.08, 0.08, 0.18, 8).rotateX(Math.PI / 2),
+        cyanGlowM,
+      );
+      tensionCoil.position.set(side * 0.58, 0.02, 1.22);
+
+      // Swept angular rear dorsal & horizontal stabilizer fins (reaching z_pod = -1.9 -> z_world = -4.1)
+      const dorsalStab = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.52, 0.78), cobaltM);
+      dorsalStab.position.set(side * 0.34, 0.36, -1.52);
+      dorsalStab.rotation.set(-0.26, 0, side * -0.34);
+      addInkOutline(dorsalStab, 1.05);
+
+      const stabTip = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.14, 0.68), goldM);
+      stabTip.position.set(side * 0.43, 0.56, -1.56);
+      stabTip.rotation.set(-0.26, 0, side * -0.34);
+
+      const horizWinglet = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.055, 0.54), goldM);
+      horizWinglet.position.set(side * 0.62, 0.02, -1.38);
+      horizWinglet.rotation.set(0, side * -0.25, side * 0.12);
+      addInkOutline(horizWinglet, 1.05);
+
+      this.podGroup.add(sill, boom, tensionCoil, dorsalStab, stabTip, horizWinglet);
+    }
+
+    this.podHitchL.position.set(0.58, 0.02, 1.26);
+    this.podHitchR.position.set(-0.58, 0.02, 1.26);
+    this.podGroup.add(this.podHitchL, this.podHitchR);
+
+    // ---- Dual Cockpit Throttle Levers (leverL at +X, leverR at -X) ----
+    const buildThrottleLever = (side: 1 | -1, pivot: THREE.Group, gripAnchor: THREE.Object3D) => {
+      pivot.position.set(side * 0.23, 0.14, 0.16);
+      const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.24, 0.035), gunmetalM);
+      stalk.position.set(0, 0.11, 0);
+      const tGrip = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.024, 0.024, 0.12, 8).rotateZ(Math.PI / 2),
+        goldM,
+      );
+      tGrip.position.set(0, 0.23, 0);
+      gripAnchor.position.set(0, 0.23, 0);
+      pivot.add(stalk, tGrip, gripAnchor);
+      this.podGroup.add(pivot);
+    };
+    buildThrottleLever(1, this.leverPivotL, this.leverL);
+    buildThrottleLever(-1, this.leverPivotR, this.leverR);
+
+    // Cockpit seat, pedal & elbow pole anchors (in podGroup local space)
+    this.seatAnchor.position.set(0, 0.08, -0.28);
+    this.pedalL.position.set(0.16, -0.15, 0.36);
+    this.pedalR.position.set(-0.16, -0.15, 0.36);
+    this.elbowPoleL.position.set(0.52, 0.18, -0.12);
+    this.elbowPoleR.position.set(-0.52, 0.18, -0.12);
+    this.podGroup.add(
+      this.seatAnchor,
+      this.pedalL,
+      this.pedalR,
+      this.elbowPoleL,
+      this.elbowPoleR,
+    );
+
+    this.chassis.add(this.podGroup);
+    enableToonShadows(this.group);
+    game.scene.add(this.group);
+    this.reset(x, z, yaw);
+  }
+
+  protected override collideWalls(inp: Game['input']): void {
+    // Cockpit pod (-2.2), mid tether envelope (+0.8), and twin front turbine nacelles (±1.75, +3.8)
+    this.resolveWallProbe(0, -2.2, 0.95, inp);
+    this.resolveWallProbe(0, 0.8, 1.1, inp);
+    this.resolveWallProbe(1.75, 3.8, 0.92, inp);
+    this.resolveWallProbe(-1.75, 3.8, 0.92, inp);
+  }
+
+  protected override onOverheat(): void {
+    super.onOverheat();
+    // Burst sparks & smoke puffs directly from both front turbine nacelles!
+    this.group.updateMatrixWorld(true);
+    for (const nac of this.nacelles) {
+      nac.root.getWorldPosition(_vA);
+      _vA.y += 0.35;
+      this.game.fx.flash(_vA, 0xff9430, 1.35, 0.22);
+      this.game.fx.burst(_vA, 0xffa838, 24, 9.5, { life: 0.45, gravity: 6, drag: 2.2, up: 2.2 });
+      this.game.fx.burst(_vA, 0x555860, 12, 4.2, { life: 0.9, gravity: -1.2, drag: 1.5, up: 1.5 });
+    }
+  }
+
+  syncVisual(dt: number): void {
+    const t = this.game.time + this.phaseSeed;
+    const spd = this.speed;
+
+    const podBob = Math.sin(t * 2.9) * 0.042;
+    this.group.position.set(this.pos.x, this.pos.y, this.pos.z);
+    this.group.rotation.set(0, this.yaw, 0);
+
+    const fx = Math.sin(this.yaw);
+    const fz = Math.cos(this.yaw);
+    const lx = Math.cos(this.yaw);
+    const lz = -Math.sin(this.yaw);
+
+    // Cockpit pod pitch & trailing pendulum bank
+    let terrainPitch = 0;
+    if (!this.airborne) {
+      const hF = this.surfaceHeightAt(this.pos.x + fx * 2.5, this.pos.z + fz * 2.5, this.pos.y + 3);
+      const hB = this.surfaceHeightAt(this.pos.x - fx * 2.5, this.pos.z - fz * 2.5, this.pos.y + 3);
+      terrainPitch = -Math.atan2(hF - hB, 5.0) * 0.7;
+    }
+    const accelPitch = clamp(-this.ax * this.cfg.pitchAccelScale, -0.1, 0.12);
+    const targetPitch = clamp(terrainPitch + accelPitch, -0.4, 0.4);
+    const speedBank = clamp(spd / 26, 0.15, 1);
+    const targetRoll = clamp(
+      (this.steer * 0.38 * speedBank - this.yawRate * 0.14 * speedBank) * (this.carving ? 1.2 : 1),
+      -this.cfg.maxBank,
+      this.cfg.maxBank,
+    );
+
+    this.pitch = dt > 0 ? damp(this.pitch, targetPitch, 9.5, dt) : targetPitch;
+    this.roll = dt > 0 ? damp(this.roll, targetRoll, 10, dt) : targetRoll;
+
+    this.chassis.position.set(-this.steer * 0.12 * speedBank, podBob, 0);
+    this.chassis.rotation.set(this.pitch, this.steer * 0.05 * speedBank, this.roll);
+
+    // Dual cockpit throttle levers tilt forward with throttle & differentially with steering
+    const baseTilt = lerp(-0.22, 0.36, clamp(this.throttle + (this.boosting ? 0.25 : 0), 0, 1.2));
+    // Turning right (+steer): left engine pulls harder (+tilt), right engine eases back (-tilt)
+    this.leverPivotL.rotation.x = clamp(baseTilt + this.steer * 0.18 - this.brake * 0.28, -0.42, 0.48);
+    this.leverPivotR.rotation.x = clamp(baseTilt - this.steer * 0.18 - this.brake * 0.28, -0.42, 0.48);
+
+    // Spin front turbine fan rings
+    this.boostVis = dt > 0 ? damp(this.boostVis, this.boosting ? 1 : 0, 13, dt) : this.boosting ? 1 : 0;
+    const fanOmega = 9 + this.throttle * 24 + spd * 0.35 + this.boostVis * 28;
+    this.fanAngle += fanOmega * dt;
+
+    // Heat color glow on turbine rings & cockpit telemetry gauge
+    const heatT = clamp(this.heat, 0, 1);
+    const heatHex = this.overheated || heatT > 0.78 ? 0xff4a1c : heatT > 0.45 ? 0xffa828 : 0x3ce8ff;
+    this.turbineHeatMat.color.setHex(heatHex);
+    this.turbineHeatMat.emissive.setHex(heatHex);
+    this.turbineHeatMat.emissiveIntensity = 1.2 + heatT * 2.0;
+    this.heatGaugeMat.color.setHex(heatHex);
+    this.heatGaugeMat.emissive.setHex(heatHex);
+
+    // Independent bobbing, differential surge, terrain contour & sway on the two front engines
+    const airFlapAngle = clamp(this.brake * 0.42 + (this.carving ? 0.32 : 0), 0, 0.65);
+    const plumeLoad = clamp(0.32 + this.throttle * 0.65 + this.boostVis * 0.95, 0.24, 1.9);
+
+    for (let i = 0; i < 2; i++) {
+      const nac = this.nacelles[i];
+      const s = nac.side; // +1 Left, -1 Right
+      const phase = i === 0 ? 0 : 2.15;
+
+      // Sample terrain directly beneath each front nacelle so they ride undulations independently
+      const wx = this.pos.x + fx * 3.8 + lx * (s * 1.75);
+      const wz = this.pos.z + fz * 3.8 + lz * (s * 1.75);
+      let localGroundDelta = 0;
+      if (!this.airborne) {
+        const engSurf = this.surfaceHeightAt(wx, wz, this.pos.y + 3.5);
+        localGroundDelta = clamp(engSurf + this.cfg.hoverHeight - this.pos.y, -0.55, 0.65) * 0.55;
+      }
+
+      const bobY =
+        Math.sin(t * 4.3 + phase) * 0.065 +
+        Math.sin(t * 17.5 + phase) * (0.008 + this.boostVis * 0.015) +
+        localGroundDelta;
+      // Outer engine surges forward slightly in turns; both sway slightly into the turn direction
+      const swayX = s * 1.75 - this.steer * 0.28;
+      const surgeZ = 3.8 + s * this.steer * 0.22 + this.boostVis * 0.14;
+
+      nac.root.position.set(swayX, 0.14 + bobY, surgeZ);
+      nac.root.rotation.set(
+        this.pitch * 0.75 + Math.sin(t * 3.6 + phase) * 0.025,
+        -this.steer * 0.14,
+        this.roll * 1.15 + s * Math.sin(t * 3.1 + phase) * 0.03,
+      );
+
+      nac.fan.rotation.z = this.fanAngle * s;
+      for (const rf of nac.radFlaps) {
+        rf.rotation.x = airFlapAngle;
+      }
+
+      // Roaring cyan-orange plasma exhaust cones
+      const flicker = 0.9 + Math.sin(t * 51 + phase) * 0.1 + (dt > 0 ? (Math.random() - 0.5) * 0.12 : 0);
+      const xyS = (0.84 + this.boostVis * 0.44) * (0.96 + (flicker - 0.9) * 0.4);
+      const zS = plumeLoad * (1 + this.boostVis * 0.7) * flicker;
+      nac.plume.scale.set(xyS, xyS, zS);
+    }
+
+    this.plasmaOuterMat.opacity = clamp(0.5 + plumeLoad * 0.26, 0.45, 0.94);
+    this.plasmaCyanMat.opacity = clamp(0.62 + this.boostVis * 0.3, 0.55, 0.96);
+
+    // Update matrices inside group so binder & cable endpoints align with live bobbing nacelles
+    this.group.updateMatrixWorld(true);
+
+    // ---- Stretch taut tether cables between live engine hitches and cockpit forward booms ----
+    const alignSpan = (meshGroup: THREE.Group, aLocal: THREE.Vector3, bLocal: THREE.Vector3) => {
+      _vA.copy(aLocal).add(bLocal).multiplyScalar(0.5);
+      _vB.copy(bLocal).sub(aLocal);
+      const len = Math.max(0.05, _vB.length());
+      meshGroup.position.copy(_vA);
+      _qTmp.setFromUnitVectors(UP, _vB.divideScalar(len));
+      meshGroup.quaternion.copy(_qTmp);
+      meshGroup.scale.set(1, len, 1);
+    };
+
+    const eHitchL = this.group.worldToLocal(this.nacelles[0].cableHitch.getWorldPosition(_eHL));
+    const eHitchR = this.group.worldToLocal(this.nacelles[1].cableHitch.getWorldPosition(_eHR));
+    const pHitchL = this.group.worldToLocal(this.podHitchL.getWorldPosition(_pHL));
+    const pHitchR = this.group.worldToLocal(this.podHitchR.getWorldPosition(_pHR));
+    alignSpan(this.cables[0], pHitchL, eHitchL);
+    alignSpan(this.cables[1], pHitchR, eHitchR);
+
+    // ---- Crackling jagged magenta/violet energy binder + additive core beam (z ≈ +5.1) ----
+    const tipL = this.group.worldToLocal(this.nacelles[0].binderTip.getWorldPosition(_tipL));
+    const tipR = this.group.worldToLocal(this.nacelles[1].binderTip.getWorldPosition(_tipR));
+    alignSpan(this.binderBeam, tipL, tipR);
+    const beamPulse = 0.78 + Math.sin(t * 58) * 0.22 + (dt > 0 ? Math.random() * 0.3 : 0);
+    this.binderBeam.scale.x = beamPulse;
+    this.binderBeam.scale.z = beamPulse;
+    this.binderCoreMat.opacity = clamp(0.75 + beamPulse * 0.2, 0.65, 1);
+    this.binderHaloMat.opacity = clamp(0.38 + beamPulse * 0.22, 0.3, 0.75);
+
+    this.updateBinderArc(this.binderArcA, this.binderArcPosA, tipL, tipR, t * 38, 0.14);
+    this.updateBinderArc(this.binderArcB, this.binderArcPosB, tipL, tipR, t * 53 + 1.9, 0.19);
+    this.group.updateMatrixWorld(true);
+
+    // Particle FX: boost plasma sparks, high-heat warning wisps & surface repulsor wake
+    if (dt > 0) {
+      if (this.boosting && Math.random() < 0.75) {
+        const nac = this.nacelles[Math.random() < 0.5 ? 0 : 1];
+        nac.exhaustOrigin.getWorldPosition(_vA);
+        this.game.fx.burst(
+          _vA,
+          Math.random() < 0.55 ? 0x4ef0ff : 0xff8c2a,
+          2,
+          5.8,
+          { life: 0.2, gravity: 0, drag: 3.2 },
+        );
+      }
+      if ((this.overheated || this.heat > 0.78) && Math.random() < 0.45) {
+        const nac = this.nacelles[Math.random() < 0.5 ? 0 : 1];
+        nac.root.getWorldPosition(_vA);
+        _vA.y += 0.4;
+        this.game.fx.burst(
+          _vA,
+          this.overheated ? 0x666a72 : 0xff9630,
+          2,
+          3.2,
+          { life: 0.4, gravity: this.overheated ? -1.5 : 3, drag: 2, up: 1.2 },
+        );
+      }
+    }
+    this.emitRepulsorSurfaceFX(dt, 2.4);
+  }
+
+  private updateBinderArc(
+    line: THREE.Line,
+    buf: Float32Array,
+    a: THREE.Vector3,
+    b: THREE.Vector3,
+    phase: number,
+    amp: number,
+  ): void {
+    for (let i = 0; i <= BINDER_SEGS; i++) {
+      const u = i / BINDER_SEGS;
+      const env = Math.sin(u * Math.PI); // pinned tightly at both emitter tips
+      let x = lerp(a.x, b.x, u);
+      let y = lerp(a.y, b.y, u);
+      let z = lerp(a.z, b.z, u);
+      if (i > 0 && i < BINDER_SEGS) {
+        const waveY = Math.sin(u * 13 + phase) * 0.5 + (Math.random() - 0.5) * 1.35;
+        const waveZ = Math.cos(u * 17 - phase * 1.2) * 0.5 + (Math.random() - 0.5) * 1.35;
+        y += waveY * amp * env;
+        z += waveZ * amp * env;
+        x += (Math.random() - 0.5) * 0.05 * env;
+      }
+      const o = i * 3;
+      buf[o] = x;
+      buf[o + 1] = y;
+      buf[o + 2] = z;
+    }
+    (line.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  poseRider(avatar: Avatar, dt: number): void {
+    this.group.updateMatrixWorld(true);
+    avatar.setVisible(true);
+    avatar.saber.on = false;
+
+    const clip = avatar.has('Driving_Loop') ? 'Driving_Loop' : 'Crouch_Idle_Loop';
+    avatar.play(clip, 0.14);
+
+    this.podGroup.getWorldQuaternion(_qChassis);
+    avatar.root.quaternion.copy(_qChassis);
+    avatar.root.position.copy(this.pos);
+
+    // Seated inside the open cockpit pod leaning forward onto the dual throttle levers
+    const cockpitLean = 0.16 + this.boostVis * 0.08;
+    avatar.body.position.set(0, 0, 0);
+    avatar.body.rotation.set(cockpitLean, 0, this.steer * 0.08);
+    avatar.update(dt);
+
+    // Lock DEF-hips directly onto the open cockpit bucket seat
+    avatar.boneWorld(avatar.hips, _hipsW);
+    this.seatAnchor.getWorldPosition(_seatW);
+    avatar.root.position.add(_seatW).sub(_hipsW);
+    avatar.root.updateMatrixWorld(true);
+
+    // Reach both hands onto the pivoting dual cockpit throttle levers
+    this.leverL.getWorldPosition(_handLW);
+    this.leverR.getWorldPosition(_handRW);
+    this.elbowPoleL.getWorldPosition(_poleLW);
+    this.elbowPoleR.getWorldPosition(_poleRW);
+    avatar.reachWorld('L', _handLW, _poleLW, 1);
+    avatar.reachWorld('R', _handRW, _poleRW, 1);
+
+    // Tuck feet cleanly onto the cockpit footwell pedals so legs stay inside the low-slung pod
+    this.pedalL.getWorldPosition(_footLW);
+    this.pedalR.getWorldPosition(_footRW);
+    _kneeLW.set(0.16, 0.88, 0.44).applyQuaternion(_qChassis).normalize();
+    _kneeRW.set(-0.16, 0.88, 0.44).applyQuaternion(_qChassis).normalize();
+    avatar.plantFoot('L', _footLW, _kneeLW, 1);
+    avatar.plantFoot('R', _footRW, _kneeRW, 1);
+
+    avatar.look(-this.steer * 0.24, -0.06);
+    avatar.saber.update(dt, false, false);
+  }
+}

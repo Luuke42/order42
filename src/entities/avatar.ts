@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { Saber } from './humanoid';
+import { toonGradient } from '../core/toon';
 
 /**
  * Animated humanoid based on Quaternius' Universal Animation Library mannequin (CC0).
@@ -81,10 +82,10 @@ export class Avatar {
       const m = o as THREE.SkinnedMesh;
       if (m.isSkinnedMesh) {
         const recolor = (mat: THREE.Material) => {
-          const c = (mat as THREE.MeshStandardMaterial).clone();
-          c.color.setHex(/joint/i.test(mat.name) ? colors.joints : colors.main);
-          c.roughness = 0.52; c.metalness = 0.08;
-          return c;
+          return new THREE.MeshToonMaterial({
+            color: /joint/i.test(mat.name) ? colors.joints : colors.main,
+            gradientMap: toonGradient(),
+          });
         };
         m.material = Array.isArray(m.material) ? m.material.map(recolor) : recolor(m.material);
         m.castShadow = true; m.frustumCulled = false;

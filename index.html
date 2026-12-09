@@ -10,7 +10,7 @@
       html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1320; font-family: system-ui, Segoe UI, Roboto, sans-serif; touch-action: none; overscroll-behavior: none; }
       #game { display: block; width: 100vw; height: 100vh; touch-action: none; }
       .overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 14px; background: rgba(6, 10, 18, 0.78); color: #fff; z-index: 10; }
-      .card { max-width: 700px; max-height: 92vh; overflow: auto; padding: 24px 30px; background: rgba(18, 26, 38, 0.94); border-radius: 14px; box-shadow: 0 10px 40px rgba(0,0,0,.55); line-height: 1.48; border: 1px solid rgba(255,255,255,.1); }
+      .card { max-width: 720px; width: min(720px, 94vw); max-height: 92vh; overflow: auto; padding: 24px 28px; background: rgba(18, 26, 38, 0.95); border-radius: 14px; box-shadow: 0 10px 40px rgba(0,0,0,.6); line-height: 1.48; border: 1px solid rgba(255,255,255,.12); box-sizing: border-box; }
       .card h1 { margin: 0 0 4px; font-size: clamp(22px, 4vw, 30px); letter-spacing: .4px; }
       .card .sub { opacity: .78; margin-bottom: 12px; font-size: 14px; }
       .card ul { padding-left: 18px; margin: 8px 0; font-size: 14px; }
@@ -21,9 +21,19 @@
       .progRow { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px; color: #dbe9ff; }
       .progTrack { height: 10px; background: rgba(255,255,255,.12); border-radius: 6px; overflow: hidden; }
       #progressFill { height: 100%; width: 2%; background: linear-gradient(90deg, #5ff0ff, #ffd84f); border-radius: 6px; transition: width 0.16s ease-out; }
-      button { font-size: 17px; padding: 11px 28px; border: 0; border-radius: 9px; background: #ffd84f; color: #111; cursor: pointer; font-weight: 700; }
-      button:hover { background: #ffe57f; }
-      #pause { display: none; cursor: pointer; }
+      button.primary { font-size: 17px; padding: 11px 28px; border: 0; border-radius: 9px; background: #ffd84f; color: #111; cursor: pointer; font-weight: 700; }
+      button.primary:hover { background: #ffe57f; }
+      #pause { display: none; }
+      .pauseCard { max-width: 480px; width: min(480px, 94vw); }
+      .menuSection { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; opacity: .65; margin: 12px 0 6px; }
+      .menuGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+      .menuBtn { width: 100%; text-align: left; padding: 9px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 6px; transition: background .1s, border-color .1s, transform .08s; }
+      .menuBtn span.key { font-size: 11px; opacity: .65; font-weight: 500; }
+      .menuBtn:hover, .menuBtn.sel { background: rgba(255, 216, 79, 0.22); border-color: #ffd84f; color: #fff; transform: translateY(-1px); }
+      .menuBtn.full { grid-column: 1 / -1; justify-content: center; background: #ffd84f; color: #111; border-color: #ffd84f; font-size: 16px; }
+      .menuBtn.full:hover, .menuBtn.full.sel { background: #ffe888; color: #111; }
+      .menuFoot { margin-top: 10px; font-size: 12px; opacity: .7; text-align: center; }
+      @media (max-width: 520px) { .menuGrid { grid-template-columns: 1fr; } }
     </style>
   </head>
   <body>
@@ -31,13 +41,13 @@
     <div id="start" class="overlay">
       <div class="card">
         <h1>Meridian Isle</h1>
-        <div class="sub">Open-world sandbox prototype · blade duels · dual-stick skateboarding · GT3 racing · starfighter flight</div>
+        <div class="sub">Open-world sandbox prototype · blade duels · Skater XL dual-stick skating · GT3 / Speeder / Podracer · starfighter</div>
         <ul>
-          <li><b>Meridian Town &amp; Concrete Plaza Skatepark</b> (start): press <b>B</b> / <b>D-pad ↓</b> for Skater XL dual-stick skateboarding</li>
-          <li><b>Meridian Ring</b> GT3 circuit to the east: a GT3 car waits on the grid, plus a street car in town (<b>F</b> / <b>Y</b>)</li>
-          <li><b>Skyport</b> to the west: your starfighter (interceptors patrol <b>Red Canyon</b> and <b>Corsair Rock</b>)</li>
-          <li><b>Old Temple Ruins</b> in the north-west highlands: sentry droids &amp; rogue duelists (<b>Q</b> / <b>D-pad →</b> ignites blade)</li>
-          <li>12 <b>data shards</b> hidden across the island</li>
+          <li><b>Meridian Town &amp; Concrete Plaza Skatepark</b> (start): press <b>B</b> / <b>D-pad ↓</b> for Skater XL dual-stick tricks &amp; grabs</li>
+          <li><b>Meridian Ring</b> track (east): <b>GT3 car</b>, <b>Speeder Bike</b> &amp; <b>Podracer</b> waiting on the grid (<b>F</b> / <b>Y</b>)</li>
+          <li><b>Skyport</b> (west): your <b>Starfighter</b> (interceptors patrol <b>Red Canyon</b> and <b>Corsair Rock</b>)</li>
+          <li><b>Old Temple Ruins</b> (north-west): sentry droids &amp; rogue duelists (<b>Q</b> / <b>D-pad →</b> ignites blade)</li>
+          <li>Press <b>Esc</b> or <b>Start / Options</b> anytime to open the <b>Debug Spawn &amp; Teleport Menu</b></li>
         </ul>
         <div class="notice">Research prototype. <b>No data is collected, stored or transmitted.</b> Animated character: Quaternius UAL (CC0). Press <b>H</b> for all controls and <b>M</b> / <b>Back</b> for the map.</div>
         <div id="padStatus"></div>
@@ -45,10 +55,36 @@
           <div class="progRow"><span id="loading">Starting…</span><span id="progressPct">0%</span></div>
           <div class="progTrack"><div id="progressFill"></div></div>
         </div>
-        <button id="startBtn" style="display:none">Play</button>
+        <button id="startBtn" class="primary" style="display:none">Play</button>
       </div>
     </div>
-    <div id="pause" class="overlay"><div class="card" style="text-align:center"><h1>Paused</h1><div class="sub">Tap / Click or press Start / A to resume · H for controls</div></div></div>
+
+    <div id="pause" class="overlay">
+      <div class="card pauseCard">
+        <h1 style="margin-bottom:2px">Menu &amp; Debug Spawner</h1>
+        <div class="sub" style="margin-bottom:10px">Spawn vehicles right next to you or fast-travel around Meridian Isle</div>
+        <div class="menuGrid" id="pauseMenu">
+          <button class="menuBtn full sel" data-act="resume">▶ Resume Game</button>
+          <div class="menuSection" style="grid-column:1/-1;margin-bottom:0">Spawn Vehicle Nearby</div>
+          <button class="menuBtn" data-act="spawn:car">GT3 Car <span class="key">F1</span></button>
+          <button class="menuBtn" data-act="spawn:ship">Starfighter <span class="key">F2</span></button>
+          <button class="menuBtn" data-act="spawn:speeder">Speeder Bike <span class="key">F3</span></button>
+          <button class="menuBtn" data-act="spawn:podracer">Podracer <span class="key">F4</span></button>
+          <div class="menuSection" style="grid-column:1/-1;margin-bottom:0">Fast Travel</div>
+          <button class="menuBtn" data-act="tp:skatepark">Skatepark</button>
+          <button class="menuBtn" data-act="tp:circuit">Meridian Ring</button>
+          <button class="menuBtn" data-act="tp:skyport">Skyport</button>
+          <button class="menuBtn" data-act="tp:temple">Temple Ruins</button>
+          <div class="menuSection" style="grid-column:1/-1;margin-bottom:0">Options &amp; Overlays</div>
+          <button class="menuBtn" id="btnSkateMode" data-act="skateMode">Skate: Skater XL <span class="key">2-Stick</span></button>
+          <button class="menuBtn" id="btnMute" data-act="mute">Audio: On <span class="key">N</span></button>
+          <button class="menuBtn" data-act="help">Controls Help <span class="key">H</span></button>
+          <button class="menuBtn" data-act="map">Island Map <span class="key">M</span></button>
+        </div>
+        <div class="menuFoot">D-pad / ↑↓ select · A / Enter / Click confirm · B / Start / Esc resume</div>
+      </div>
+    </div>
+
     <script>
       (function () {
         function showErr(msg) {
@@ -74,7 +110,6 @@
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };
-        // Safety net in case a host serves /src/main.ts as 404 or plain text without firing onerror
         setTimeout(function () {
           if (!window.__MERIDIAN_BOOTED__ && location.hostname.indexOf('github.io') !== -1) {
             window.__loadStaticBundle();

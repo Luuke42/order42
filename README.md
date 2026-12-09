@@ -9,8 +9,8 @@ You control one animated humanoid avatar on a procedurally generated island and 
 | Activity | Inspired by | Where |
 |---|---|---|
 | Energy-blade combat (3 stances, 8-directional swings, lunge, dodge roll, Perfect Parry, lock-on, bolt deflection, force push) | *Jedi Knight: Jedi Academy* ([jka-web](https://github.com/Virtastic/jka-web)) | Old Temple Ruins |
-| Dual-stick skateboarding (Skater XL left/right foot sticks, Skate 3 look & feel, flip/shuv/360-flip combos, manuals, directional grinds, grabs, bails) | *Skate 3* ([skate-3-rust-engine](https://github.com/SK8-ENGINE/skate-3-rust-engine)) & *Skater XL* | Concrete Plaza Skatepark (and anywhere) |
-| GT3 driving (tyre-slip handling, 6-speed gearbox, lap/sector timing, track limits, haptics) | [LibreCorsa](https://github.com/librecorsa/librecorsa) | Meridian Ring circuit (and coastal/mountain roads) |
+| Full Skater XL dual-stick skateboarding (Single/Double/Triple flips, Shuvs, Varial, 360 Tre Flip, Laser, Hardflip, Inward Heel, Impossible, Dolphin, Hospital, Late Flips, Bigspin/Bigflip, Manuals, 6 Grind styles, 12 Grabs with IK poses) | *Skate 3* ([skate-3-rust-engine](https://github.com/SK8-ENGINE/skate-3-rust-engine)) & *Skater XL* | Concrete Plaza Skatepark (and anywhere) |
+| GT3 car, Speeder Bike & Podracer (tyre-slip GT3 handling + spring-damper hovercraft + crackling podracer energy binders + lap/sector timing) | [LibreCorsa](https://github.com/librecorsa/librecorsa) & 2003 *Clone Wars* stylized racers | Meridian Ring circuit (or spawn anywhere via `Esc` / `Start` Menu!) |
 | Starfighter flight (arcade 6-DoF, auto-banking, alternating lasers + overheat, lock-on missiles, enemy patrols) | *Rogue Squadron* ([red_two](https://github.com/gminustwo/red_two)) / *Battlefront II (2017)* | Skyport, Red Canyon, Corsair Rock |
 
 > **Status: prototype.** Character model and animations use Quaternius' **Universal Animation Library (CC0)**. All other geometry and WebAudio sound effects are procedural. **No data is collected.** See [docs/RESEARCH.md](docs/RESEARCH.md).
@@ -56,10 +56,11 @@ src/
   fx/                particles, projectiles
   ui/                responsive HUD, dual-stick widget, minimap, full map, mobile quick bar
   research/          event hooks (disabled; NullSink)
-docs/
-  DESIGN.md          how the features fit together, world design, licence analysis
-  ASSETS.md          open-licence assets used & how to add more
-  RESEARCH.md        ethics and data-collection plan
+  docs/
+    DESIGN.md          how the features fit together, world design, licence analysis
+    ART_STYLE.md       2003 Clone Wars cel-shaded art direction & migration plan
+    ASSETS.md          open-licence assets used & verified downloadable Sketchfab models (Podracer, GT3, X-Wing, TIE, Speeder)
+    RESEARCH.md        ethics and data-collection plan
 ```
 
 ## Licence

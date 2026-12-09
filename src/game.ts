@@ -6,16 +6,20 @@ import { distPointSeg3, segSegDist } from './core/math';
 import { Terrain } from './world/terrain';
 import { Physics } from './world/physics';
 import { WorldBuild, WorldBuilder } from './world/builders';
-import { SPAWNS, TEMPLE } from './world/layout';
+import { SKATEPARK, SPAWNS, TEMPLE } from './world/layout';
 import { FX } from './fx/fx';
 import { Bolt, Bolts } from './fx/bolts';
 import { Player } from './player/player';
 import { Skate } from './player/skate';
 import { Car } from './vehicles/car';
 import { Ship } from './vehicles/ship';
+import { HoverCraft, Podracer, SpeederBike } from './vehicles/hover';
 import { Duelist, EnemyManager } from './ai/enemies';
 import { HUD } from './ui/hud';
 import { ResearchLog } from './research/events';
+
+export type SpawnKind = 'car' | 'ship' | 'speeder' | 'podracer';
+export type TeleportZone = 'skatepark' | 'circuit' | 'skyport' | 'temple';
 
 const FIXED = 1 / 120;
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _v = new THREE.Vector3();
@@ -39,14 +43,18 @@ export class Game {
   skate!: Skate;
   cars: Car[] = [];
   activeCar: Car | null = null;
+  hovers: HoverCraft[] = [];
+  activeHover: HoverCraft | null = null;
   ship!: Ship;
   enemies!: EnemyManager;
   time = 0;
   started = false;
   paused = false;
   onPauseChange?: (paused: boolean) => void;
+  onPauseNav?: (dir: number, confirm: boolean, cancel: boolean) => void;
   onStartRequest?: () => void;
   private hitStopT = 0;
+  private menuNavCD = 0;
   private last = performance.now();
   private lastArea = '';
   private sunOffset = new THREE.Vector3();
@@ -78,8 +86,10 @@ export class Game {
     this.hud = new HUD(this, this.terrain);
     this.player = new Player(this);
     this.skate = new Skate(this);
-    this.cars.push(new Car(this, 0xd23b2f, SPAWNS.townCar.x, SPAWNS.townCar.z, SPAWNS.townCar.yaw, 'Street GT'));
-    this.cars.push(new Car(this, 0x2f6fd2, SPAWNS.trackCar.x, SPAWNS.trackCar.z, SPAWNS.trackCar.yaw, 'GT3 #7'));
+    this.cars.push(new Car(this, 0xe84838, SPAWNS.townCar.x, SPAWNS.townCar.z, SPAWNS.townCar.yaw, 'Vulture V5.R Street', false));
+    this.cars.push(new Car(this, 0xffffff, SPAWNS.trackCar.x, SPAWNS.trackCar.z, SPAWNS.trackCar.yaw, 'Corvette C5.R (V5.R)', true));
+    this.hovers.push(new SpeederBike(this, SPAWNS.speeder.x, SPAWNS.speeder.z, SPAWNS.speeder.yaw));
+    this.hovers.push(new Podracer(this, SPAWNS.podracer.x, SPAWNS.podracer.z, SPAWNS.podracer.yaw));
     this.ship = new Ship(this, SPAWNS.ship.x, SPAWNS.ship.z, SPAWNS.ship.yaw);
     this.enemies = new EnemyManager(this);
     this.player.place(SPAWNS.player.x, SPAWNS.player.z, SPAWNS.player.yaw);
@@ -95,7 +105,7 @@ export class Game {
     const terrain = await Terrain.createAsync((ratio, label) => {
       onProgress?.(32 + Math.round(ratio * 34), label);
     });
-    onProgress?.(70, 'Building town, skatepark, GT3 circuit, skyport & temple…');
+    onProgress?.(70, 'Building town, skatepark, circuit, speeder & podracer…');
     await yieldFrame();
     const game = new Game(canvas, terrain);
     onProgress?.(92, 'Warming up renderer & shaders…');
@@ -106,10 +116,7 @@ export class Game {
     return game;
   }
 
-  /** Brief freeze-frame on heavy saber clashes & impacts for tactile combat juice. */
-  hitStop(dur: number) {
-    this.hitStopT = Math.max(this.hitStopT, dur);
-  }
+  hitStop(dur: number) { this.hitStopT = Math.max(this.hitStopT, dur); }
 
   setPaused(p: boolean) {
     if (this.paused === p) return;
@@ -118,11 +125,65 @@ export class Game {
     this.onPauseChange?.(p);
   }
 
-  /** True when the simulation should actively advance. */
   get isRunning(): boolean {
     if (!this.started || this.paused) return false;
-    // Desktop mouse+keyboard uses Pointer Lock; gamepad or mobile runs freely without Pointer Lock!
     return this.input.locked || this.input.usingGamepad || this.input.pad.connected || this.input.isMobile;
+  }
+
+  // ------------------------------------------------------------------ debug spawn & fast-travel
+  /** Spawn (relocate) a GT3 car, starfighter, speeder bike or podracer right next to the player. */
+  spawnNear(kind: SpawnKind) {
+    const yaw = this.cam.yaw;
+    const fp = this.focusPos().clone();
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    const rx = -Math.cos(yaw), rz = Math.sin(yaw);
+    const btn = this.input.usingGamepad ? 'Y' : 'F';
+
+    // Put player on foot if currently inside the vehicle being respawned
+    if (this.player.mode === 'ship' && kind === 'ship') this.forceFoot();
+    if (this.player.mode === 'car' && kind === 'car') this.forceFoot();
+    if (this.player.mode === 'hover' && (kind === 'speeder' || kind === 'podracer')) this.forceFoot();
+
+    if (kind === 'car') {
+      const car = this.cars[0];
+      car.reset(fp.x + fx * 5.5 + rx * 2, fp.z + fz * 5.5 + rz * 2, yaw);
+      this.fx.burst(car.pos.clone().setY(car.pos.y + 1), 0xffd84f, 30, 5, { life: 0.45 });
+      this.hud.toast(`GT3 Car spawned nearby \u2014 press ${btn} to drive`, '#ffd84f');
+    } else if (kind === 'ship') {
+      const x = fp.x + fx * 12, z = fp.z + fz * 12;
+      const g = this.phys.ground(x, z, 500);
+      this.ship.occupied = false;
+      this.ship.state = 'landed';
+      this.ship.speed = 0; this.ship.hull = 100; this.ship.shields = 100; this.ship.heat = 0; this.ship.boost = 100;
+      this.ship.pos.set(x, Math.max(g.h, 0) + 1.5, z);
+      this.ship.q.setFromAxisAngle(UP, yaw);
+      this.ship.group.visible = true;
+      this.ship.sync();
+      this.fx.burst(this.ship.pos.clone(), 0x70d8ff, 40, 7, { life: 0.5, gravity: 0 });
+      this.hud.toast(`Starfighter spawned nearby \u2014 press ${btn} to board`, '#70d8ff');
+    } else {
+      const craft = this.hovers.find((h) => h.kind === kind);
+      if (!craft) return;
+      const dist = kind === 'podracer' ? 9.5 : 5.0;
+      craft.reset(fp.x + fx * dist + rx * 2, fp.z + fz * dist + rz * 2, yaw);
+      this.fx.burst(craft.pos.clone().setY(craft.pos.y + 1.2), kind === 'podracer' ? 0xff60f0 : 0x5ff0ff, 35, 6, { life: 0.45 });
+      this.hud.toast(`${craft.name} spawned nearby \u2014 press ${btn} to ride`, kind === 'podracer' ? '#ff80ff' : '#5ff0ff');
+    }
+    this.research.log('debug_spawn', { kind });
+  }
+
+  teleportTo(zone: TeleportZone) {
+    this.forceFoot();
+    const targets: Record<TeleportZone, [number, number, number, string]> = {
+      skatepark: [SKATEPARK.x - 10, SKATEPARK.z + 18, Math.PI / 2, 'Concrete Plaza Skatepark'],
+      circuit: [305, 58, Math.PI, 'Meridian Ring Grid'],
+      skyport: [SPAWNS.ship.x + 15, SPAWNS.ship.z + 8, Math.PI * 1.4, 'Skyport'],
+      temple: [TEMPLE.x, TEMPLE.z + 55, Math.PI, 'Old Temple Ruins'],
+    };
+    const [x, z, yaw, label] = targets[zone];
+    this.player.place(x, z, yaw);
+    this.hud.toast(`Teleported to ${label}`, '#9fd8ff');
+    this.research.log('debug_teleport', { zone });
   }
 
   // ------------------------------------------------------------------ helpers
@@ -130,6 +191,7 @@ export class Game {
     switch (this.player.mode) {
       case 'skate': return this.skate.pos;
       case 'car': return this.activeCar!.pos;
+      case 'hover': return this.activeHover!.pos;
       case 'ship': return this.ship.pos;
       default: return this.player.pos;
     }
@@ -139,6 +201,7 @@ export class Game {
     switch (this.player.mode) {
       case 'skate': return Math.atan2(this.skate.heading.x, this.skate.heading.z);
       case 'car': return this.activeCar!.yaw;
+      case 'hover': return this.activeHover!.yaw;
       case 'ship': { const f = this.ship.forward; return Math.atan2(f.x, f.z); }
       default: return this.player.yaw;
     }
@@ -147,6 +210,16 @@ export class Game {
   private nearestCar(maxD: number): Car | null {
     let best: Car | null = null, bd = maxD;
     for (const c of this.cars) { const d = c.pos.distanceTo(this.player.pos); if (d < bd) { bd = d; best = c; } }
+    return best;
+  }
+
+  private nearestHover(maxD: number): HoverCraft | null {
+    let best: HoverCraft | null = null, bd = maxD;
+    for (const h of this.hovers) {
+      const reach = h.kind === 'podracer' ? maxD + 3 : maxD;
+      const d = h.pos.distanceTo(this.player.pos);
+      if (d < reach && d < bd + 3) { bd = d; best = h; }
+    }
     return best;
   }
 
@@ -161,11 +234,15 @@ export class Game {
     const btnLift = gp ? 'A / RT' : 'Space';
     if (p.dead) return 'You were defeated \u2013 respawning\u2026';
     switch (p.mode) {
-      case 'foot':
+      case 'foot': {
+        const hover = this.nearestHover(4.5);
+        if (hover) return `Press <b>${btnEnter}</b> to ride ${hover.name}`;
         if (this.nearestCar(4.5)) return `Press <b>${btnEnter}</b> to drive`;
         if (this.nearShip()) return `Press <b>${btnEnter}</b> to board the starfighter`;
         return '';
+      }
       case 'car': return this.activeCar!.speed < 4 ? `Press <b>${btnEnter}</b> to get out` : '';
+      case 'hover': return this.activeHover!.speed < 8 ? `Press <b>${btnEnter}</b> to dismount` : '';
       case 'ship':
         if (this.ship.state === 'landed') return `<b>${btnLift}</b> lift off \u00b7 <b>${btnEnter}</b> get out`;
         if (this.ship.state === 'flying' && this.ship.speed < 90 && this.ship.altitude < 45) return `Press <b>${btnEnter}</b> to land`;
@@ -187,7 +264,15 @@ export class Game {
     const p = this.player;
     if (p.mode === 'skate') this.skate.exit();
     if (p.mode === 'car' && this.activeCar) { this.activeCar.occupied = false; p.pos.copy(this.activeCar.pos); this.activeCar = null; }
-    if (p.mode === 'ship') { this.ship.occupied = false; p.place(SPAWNS.ship.x + 14, SPAWNS.ship.z + 8, p.yaw); }
+    if (p.mode === 'hover' && this.activeHover) {
+      this.activeHover.occupied = false;
+      p.place(this.activeHover.pos.x + 2.5, this.activeHover.pos.z, this.activeHover.yaw);
+      this.activeHover = null;
+    }
+    if (p.mode === 'ship') { this.ship.occupied = false; p.place(this.ship.pos.x + 8, this.ship.pos.z + 6, p.yaw); }
+    p.avatar.root.quaternion.identity();
+    p.avatar.body.position.set(0, 0, 0);
+    p.avatar.body.rotation.set(0, 0, 0);
     this.setMode('foot');
   }
 
@@ -199,6 +284,19 @@ export class Game {
     switch (p.mode) {
       case 'foot': {
         if (f) {
+          const hover = this.nearestHover(4.5);
+          if (hover) {
+            this.activeHover = hover; hover.occupied = true; hover.lap.idx = -1; hover.lap.active = false;
+            p.avatar.saber.on = false;
+            this.setMode('hover');
+            this.hud.toast(
+              inp.usingGamepad
+                ? `${hover.name} \u2013 RT throttle · LT brake · LS steer · RB/L3 boost · Y exit`
+                : `${hover.name} \u2013 W/S throttle/brake · A/D steer · Shift boost · F exit`,
+              hover.kind === 'podracer' ? '#ff90ff' : '#70f0ff',
+            );
+            return;
+          }
           const car = this.nearestCar(4.5);
           if (car) {
             this.activeCar = car; car.occupied = true; car.gear = 2; car.lap.idx = -1; car.lap.active = false;
@@ -231,6 +329,20 @@ export class Game {
           car.occupied = false;
           this.activeCar = null;
           p.place(car.pos.x + lx * 2.4, car.pos.z + lz * 2.4, car.yaw);
+          this.setMode('foot');
+        }
+        break;
+      }
+      case 'hover': {
+        const craft = this.activeHover!;
+        if (f && craft.speed < 8) {
+          const lx = Math.cos(craft.yaw), lz = -Math.sin(craft.yaw);
+          craft.occupied = false;
+          this.activeHover = null;
+          p.avatar.root.quaternion.identity();
+          p.avatar.body.position.set(0, 0, 0);
+          p.avatar.body.rotation.set(0, 0, 0);
+          p.place(craft.pos.x + lx * 2.8, craft.pos.z + lz * 2.8, craft.yaw);
           this.setMode('foot');
         }
         break;
@@ -340,18 +452,39 @@ export class Game {
   private frame(dt: number) {
     const inp = this.input;
     inp.beginFrame();
+    this.menuNavCD = Math.max(0, this.menuNavCD - dt);
 
-    // Gamepad start/resume right from overlays (essential on mobile & living-room gamepad!)
-    if (!this.started && (inp.padPressed(PAD.A) || inp.padPressed(PAD.START))) {
-      this.onStartRequest?.();
-    } else if (this.started && this.paused && (inp.padPressed(PAD.START) || inp.padPressed(PAD.A) || inp.pressed('Escape'))) {
-      this.setPaused(false);
-    } else if (this.started && !this.paused && (inp.padPressed(PAD.START) || (inp.pressed('Escape') && !inp.locked))) {
-      this.setPaused(true);
+    if (!this.started) {
+      if (inp.padPressed(PAD.A) || inp.padPressed(PAD.START)) this.onStartRequest?.();
+    } else if (this.paused) {
+      // Navigate the Pause & Debug Spawn Menu via Gamepad or Keyboard!
+      let dir = 0;
+      if (inp.pressed('ArrowDown') || inp.pressed('KeyS') || inp.padPressed(PAD.DOWN)) dir = 1;
+      else if (inp.pressed('ArrowUp') || inp.pressed('KeyW') || inp.padPressed(PAD.UP)) dir = -1;
+      else if (this.menuNavCD <= 0 && Math.abs(inp.pad.ly) > 0.55) {
+        dir = inp.pad.ly > 0 ? 1 : -1;
+        this.menuNavCD = 0.22;
+      }
+      const confirm = inp.pressed('Enter') || inp.pressed('Space') || inp.padPressed(PAD.A);
+      const cancel = inp.pressed('Escape') || inp.padPressed(PAD.START) || inp.padPressed(PAD.B);
+      if (dir !== 0 || confirm || cancel) this.onPauseNav?.(dir, confirm, cancel);
+    } else {
+      if (inp.padPressed(PAD.START) || (inp.pressed('Escape') && !inp.locked)) {
+        this.setPaused(true);
+      }
+      // Instant debug spawn hotkeys while playing
+      if (inp.pressed('F1')) this.spawnNear('car');
+      if (inp.pressed('F2')) this.spawnNear('ship');
+      if (inp.pressed('F3')) this.spawnNear('speeder');
+      if (inp.pressed('F4')) this.spawnNear('podracer');
     }
 
     if (inp.pressed('KeyH')) this.hud.toggleHelp();
     if (inp.pressed('KeyM') || inp.padPressed(PAD.BACK)) this.hud.toggleMap();
+    if (inp.pressed('KeyN')) {
+      this.audio.setMuted(!this.audio.muted);
+      this.hud.toast(this.audio.muted ? 'Audio muted (N)' : 'Audio unmuted (N)');
+    }
 
     const running = this.isRunning;
     if (running) {
@@ -375,6 +508,7 @@ export class Game {
       case 'foot': this.cam.mouseLook(inp, this.time, true, dt, true); p.footPre(dt); break;
       case 'skate': this.skate.pre(dt); break;
       case 'car': this.cam.mouseLook(inp, this.time, true, dt, true); this.activeCar!.pre(); break;
+      case 'hover': this.cam.mouseLook(inp, this.time, true, dt, true); this.activeHover!.pre(); break;
       case 'ship': this.ship.pre(dt); break;
     }
     const steps = Math.max(1, Math.ceil(dt / FIXED - 1e-6));
@@ -384,9 +518,11 @@ export class Game {
         case 'foot': p.footFixed(h); break;
         case 'skate': this.skate.fixed(h); p.pos.copy(this.skate.pos); break;
         case 'car': p.pos.copy(this.activeCar!.pos); break;
+        case 'hover': p.pos.copy(this.activeHover!.pos); break;
         case 'ship': p.pos.copy(this.ship.pos); break;
       }
       for (const c of this.cars) if (c.occupied || c.speed > 0.05 || c.airborne) c.fixed(h);
+      for (const hv of this.hovers) hv.fixed(h);
       this.ship.fixed(h);
     }
     if (p.mode !== 'foot') {
@@ -422,9 +558,20 @@ export class Game {
         this.cam.chase(c.pos, c.forward, UP, 7.2, 2.25, 9, dt || 1 / 60, 9);
         break;
       }
+      case 'hover': {
+        const hv = this.activeHover!;
+        hv.poseRider(av, dt || 1 / 60);
+        const isPod = hv.kind === 'podracer';
+        const wantFov = THREE.MathUtils.clamp(72 + hv.speed * 0.22 + (hv.boosting ? 9 : 0), 72, 92);
+        this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, wantFov, 1 - Math.exp(-4 * (dt || 1 / 60)));
+        this.camera.updateProjectionMatrix();
+        this.cam.chase(hv.pos, hv.forward, UP, isPod ? 9.5 : 5.4, isPod ? 2.6 : 1.9, isPod ? 18 : 11, dt || 1 / 60, 8.5);
+        break;
+      }
       case 'ship': av.root.visible = false; this.ship.frame(dt || 1 / 60); break;
     }
     for (const c of this.cars) c.syncVisual(dt);
+    for (const hv of this.hovers) hv.syncVisual(dt);
     this.ship.sync();
 
     const fp = this.focusPos();
@@ -444,7 +591,9 @@ export class Game {
     this.audio.engine(!!car && dt > 0, car ? car.rpm : 0, car ? car.throttle : 0);
     this.audio.hum(p.mode === 'foot' && dt > 0 ? av.saber.extended : 0, av.saber.tipSpeed);
     this.audio.grind(p.mode === 'skate' && !!this.skate.grind && dt > 0);
-    this.audio.shipEngine(p.mode === 'ship' && this.ship.state === 'flying' && dt > 0, this.ship.speed, this.ship.boosting);
+    const hv = p.mode === 'hover' ? this.activeHover : null;
+    const jetOn = (p.mode === 'ship' && this.ship.state === 'flying') || !!hv;
+    this.audio.shipEngine(jetOn && dt > 0, hv ? hv.speed * 1.8 : this.ship.speed, hv ? hv.boosting : this.ship.boosting);
     if (p.mode !== 'skate' || dt === 0) {
       this.audio.skateRoll(0, false);
       this.audio.powerslide(0);
@@ -454,7 +603,7 @@ export class Game {
 
   private collectShards() {
     const fp = this.focusPos();
-    const r = this.player.mode === 'ship' ? 12 : this.player.mode === 'car' ? 4 : 2.3;
+    const r = this.player.mode === 'ship' ? 12 : this.player.mode === 'car' || this.player.mode === 'hover' ? 4.5 : 2.3;
     for (const s of this.world.shards) {
       if (s.taken) continue;
       if (s.pos.distanceTo(fp) < r + (this.player.mode === 'foot' ? 0.6 : 0)) {

@@ -170,10 +170,12 @@ export class HUD {
     const area = NAMED_AREAS.find((a) => Math.hypot(pos.x - a.x, pos.z - a.z) < a.r);
     this.zone = area ? area.name : 'Meridian Isle';
     this.set('zoneName', this.zone);
+    const skMode = (game.skate as unknown as { controlScheme?: string }).controlScheme === 'skate3' ? 'Skate 3' : 'Skater XL';
     const modeNames = {
       foot: p.saberOn ? 'On foot \u00b7 blade lit' : 'On foot',
-      skate: `Skateboarding \u00b7 ${game.skate.goofy ? 'Goofy' : 'Regular'}`,
+      skate: `${skMode} \u00b7 ${game.skate.goofy ? 'Goofy' : 'Regular'}`,
       car: 'Driving',
+      hover: game.activeHover ? game.activeHover.name : 'Hovercraft',
       ship: 'Flying',
     };
     this.set('modeName', modeNames[mode]);
@@ -225,8 +227,9 @@ export class HUD {
     this.vignetteT -= dt;
     this.el['vignette'].style.opacity = this.vignetteT > 0 ? String(Math.min(1, this.vignetteT * 3)) : '0';
 
-    this.show('vehicle', mode === 'car' || mode === 'ship');
+    this.show('vehicle', mode === 'car' || mode === 'ship' || mode === 'hover');
     if (mode === 'car' && game.activeCar) this.carPanel();
+    if (mode === 'hover' && game.activeHover) this.hoverPanel();
     if (mode === 'ship') this.shipPanel();
     this.shipReticle(mode === 'ship' && game.ship.state === 'flying');
 
@@ -240,17 +243,24 @@ export class HUD {
     const m = this.game.player.mode;
     const gp = this.game.input.usingGamepad;
     if (gp) {
-      if (m === 'skate') return 'LS/RS feet (pop/flip/shuv/manual) · LT/RT carve/spin · A push · B brake · LB/RB grab · X stance · Y/↓ off · Back map';
-      if (m === 'car') return 'RT gas · LT brake · LS steer · A handbrake · LB/RB shift · X reset · ↑ auto/man · ↓ TC · Y exit';
-      if (m === 'ship') return 'LS steer · LB/RB roll · ↑/↓ throttle · A/L3 boost · RT lasers · hold/rel LT missile · Y land/exit';
+      if (m === 'skate') {
+        const isOne = (this.game.skate as unknown as { controlScheme?: string }).controlScheme === 'skate3';
+        return isOne
+          ? 'Skate 3 mode: LS carve/spin · RS flick-it tricks & manual · LT/RT grabs · A push · B brake · ← toggle XL/S3 · Start menu'
+          : 'Skater XL mode: LS/RS feet · LT/RT carve/spin · LB/RB+stick grabs · A push · B brake · ← toggle XL/S3 · Start menu';
+      }
+      if (m === 'car') return 'RT gas · LT brake · LS steer · A handbrake · LB/RB shift · X reset · Y exit · Start menu';
+      if (m === 'hover') return 'RT throttle · LT airbrake · LS steer · A/B drift · RB/L3 boost · X reset · Y dismount · Start menu';
+      if (m === 'ship') return 'LS steer · LB/RB roll · ↑/↓ throttle · A/L3 boost · RT lasers · hold/rel LT missile · Y land/exit · Start menu';
       return this.game.player.saberOn
-        ? 'X/RT attack · LT block/parry · LB stance · RB push · B roll · R3 lock-on · → holster · ↓ board · Back map'
-        : 'LS move · RS look · A jump · L3 sprint · → blade · ↓ skateboard · Y enter vehicle · Back map · Start pause';
+        ? 'X/RT attack · LT block/parry · LB stance · RB push · B roll · R3 lock-on · → holster · ↓ board · Start menu'
+        : 'LS move · RS look · A jump · L3 sprint · → blade · ↓ skateboard · Y enter vehicle · Back map · Start spawn menu';
     }
-    if (m === 'skate') return 'W push · S brake · A/D carve · Space ollie · Q/E kick/heelflip · R 360 flip · RMB+flick · B step off · H help';
-    if (m === 'car') return 'W/S throttle/brake · A/D steer · Space handbrake · E/Q shift · T auto · C TC · R reset · F exit · H help';
-    if (m === 'ship') return 'Space lift off · Mouse steer · A/D roll · W/S throttle · Shift boost · LMB lasers · RMB missile · F land';
-    return 'WASD move · Q blade · LMB swing · RMB block/parry · C roll · Tab lock-on · B skateboard · F vehicle · M map · H help';
+    if (m === 'skate') return 'W push · S brake · A/D carve · Space ollie · Q/E/R/T/Y/U/I/O/P flips · Z/C/V+WASD grabs · B step off · Esc menu';
+    if (m === 'car') return 'W/S gas/brake · A/D steer · Space handbrake · E/Q shift · R reset · F exit · Esc spawn menu';
+    if (m === 'hover') return 'W/S throttle/airbrake · A/D steer · Space drift · Shift boost · R reset · F dismount · Esc spawn menu';
+    if (m === 'ship') return 'Space lift off · Mouse steer · A/D roll · W/S throttle · Shift boost · LMB lasers · RMB missile · F land · Esc menu';
+    return 'WASD move · Q blade · B skateboard · F vehicle · F1–F4 spawn vehicles · M map · H help · Esc menu';
   }
 
   private carPanel() {
@@ -265,6 +275,21 @@ export class HUD {
       <div id="rpm"><i style="width:${rpmPct.toFixed(0)}%;background:${col}"></i></div>
       <div style="font-size:11px;opacity:.8">${c.auto ? 'AUTO' : 'MANUAL'} \u00b7 TC ${c.tc ? 'ON' : 'OFF'} \u00b7 ABS ON</div>
       ${lap.idx >= 0 ? `<div style="margin-top:6px;font-size:13px">Lap ${lap.count + 1} ${lap.active ? fmt(cur) : 'cross the line'} ${lap.valid ? '' : '<span style="color:#ff6060">INVALID</span>'} ${delta}<br>Last ${fmt(lap.last)} \u00b7 Best <span style="color:#c08cff">${fmt(lap.best)}</span></div>` : '<div style="font-size:11px;opacity:.7;margin-top:5px">Drive to Meridian Ring for lap timing</div>'}`, true);
+  }
+
+  private hoverPanel() {
+    const hv = this.game.activeHover!;
+    const kmh = Math.round(hv.speed * 3.6);
+    const lap = hv.lap;
+    const cur = lap.active ? this.game.time - lap.start : 0;
+    const delta = lap.delta ? `<span style="color:${lap.delta < 0 ? '#60ff80' : '#ff7070'}">${lap.delta > 0 ? '+' : ''}${lap.delta.toFixed(3)}</span>` : '';
+    const heatRow = hv.kind === 'podracer'
+      ? `<div style="font-size:11px">ENGINE HEAT</div><div class="bar"><i style="width:${Math.round(hv.heat * 100)}%;background:${hv.heat > 0.8 ? '#ff4040' : '#ff80f0'}"></i></div>`
+      : '';
+    this.set('vehicle', `<span class="gear" style="font-size:18px;color:${hv.kind === 'podracer' ? '#ff80ff' : '#5ff0ff'}">${hv.kind === 'podracer' ? 'POD' : 'BIKE'}</span><div class="big">${kmh}<span style="font-size:14px"> km/h</span></div>
+      <div style="font-size:11px;margin-top:4px">BOOST${hv.boosting ? ' \u00b7 ACTIVE' : ''}</div><div class="bar"><i style="width:${Math.round(hv.boost)}%;background:#5ff0ff"></i></div>
+      ${heatRow}
+      ${lap.idx >= 0 ? `<div style="margin-top:6px;font-size:13px">Lap ${lap.count + 1} ${lap.active ? fmt(cur) : 'cross the line'} ${lap.valid ? '' : '<span style="color:#ff6060">INVALID</span>'} ${delta}<br>Last ${fmt(lap.last)} \u00b7 Best <span style="color:#c08cff">${fmt(lap.best)}</span></div>` : '<div style="font-size:11px;opacity:.7;margin-top:4px">Race on Meridian Ring for lap timing</div>'}`, true);
   }
 
   private shipPanel() {
@@ -320,9 +345,11 @@ export class HUD {
       g.fillStyle = 'rgba(255,255,255,.85)'; g.font = 'bold 10px system-ui'; g.textAlign = 'center';
       g.fillText(label, cx, 83);
     };
-    drawOne(46, sk.leftStick, sk.leftTrail, sk.goofy ? 'L · BACK' : 'L · FRONT', '#5ff0ff');
-    drawOne(138, sk.rightStick, sk.rightTrail, sk.goofy ? 'R · FRONT' : 'R · BACK', '#ffd84f');
-    this.set('stickLabel', sk.manual !== 'none' ? (sk.manual === 'manual' ? 'MANUAL' : 'NOSE MANUAL') : sk.grind ? sk.grind.kind : '');
+    const isOne = (sk as unknown as { controlScheme?: string }).controlScheme === 'skate3';
+    drawOne(46, sk.leftStick, sk.leftTrail, isOne ? 'L · STEER' : sk.goofy ? 'L · BACK' : 'L · FRONT', '#5ff0ff');
+    drawOne(138, sk.rightStick, sk.rightTrail, isOne ? 'R · FLICK-IT' : sk.goofy ? 'R · FRONT' : 'R · BACK', '#ffd84f');
+    const grabText = sk.grab !== 'none' ? `GRAB: ${sk.grab.toUpperCase()}` : '';
+    this.set('stickLabel', grabText || (sk.manual !== 'none' ? (sk.manual === 'manual' ? 'MANUAL' : 'NOSE MANUAL') : sk.grind ? sk.grind.kind : (isOne ? 'SKATE 3 (1-STICK)' : 'SKATER XL (2-STICK)')));
   }
 
   private markers(g: CanvasRenderingContext2D, toPx: (x: number, z: number) => [number, number], scale: number) {
@@ -331,6 +358,7 @@ export class HUD {
     for (const e of game.enemies.ground) if (e.alive) { const [x, y] = toPx(e.pos.x, e.pos.z); g.fillStyle = '#ff4040'; g.beginPath(); g.arc(x, y, 2.5 * scale, 0, 7); g.fill(); }
     for (const f of game.enemies.fighters) if (f.alive) { const [x, y] = toPx(f.pos.x, f.pos.z); g.fillStyle = '#ff8a3a'; g.beginPath(); g.arc(x, y, 3 * scale, 0, 7); g.fill(); }
     for (const c of game.cars) { const [x, y] = toPx(c.pos.x, c.pos.z); g.fillStyle = '#ffd84f'; g.fillRect(x - 3 * scale, y - 3 * scale, 6 * scale, 6 * scale); }
+    for (const hv of game.hovers) { const [x, y] = toPx(hv.pos.x, hv.pos.z); g.fillStyle = hv.kind === 'podracer' ? '#ff70ff' : '#5ff0ff'; g.fillRect(x - 3 * scale, y - 3 * scale, 6 * scale, 6 * scale); }
     { const s = game.ship; const [x, y] = toPx(s.pos.x, s.pos.z); g.fillStyle = '#9fd0ff'; g.beginPath(); g.moveTo(x, y - 5 * scale); g.lineTo(x + 4 * scale, y + 4 * scale); g.lineTo(x - 4 * scale, y + 4 * scale); g.fill(); }
     const pos = game.focusPos();
     const [px, py] = toPx(pos.x, pos.z);
@@ -372,9 +400,10 @@ const HELP_HTML = `<h3 style="margin:0 0 8px">Meridian Isle \u2013 Controls (Key
 <table>
 <tr><td>On foot</td><td><b>KB:</b> WASD move · Mouse look · Shift sprint · Space jump · F vehicle · B board<br><b>Pad:</b> LS move · RS look · L3 sprint · A jump · Y vehicle · D-pad ↓ board</td></tr>
 <tr><td>Energy blade</td><td><b>KB:</b> Q ignite · LMB swing (movement key picks direction) · RMB block / timed <b>Perfect Parry</b> / aimed deflect · E stance · G force push · C dodge roll · Tab lock-on · LMB+RMB spin · Strong+Jump+W+LMB Death From Above<br><b>Pad:</b> D-pad → ignite · X/RT swing · LT block/parry · LB stance · RB push · B roll · R3 lock-on</td></tr>
-<tr><td>Skateboard<br>(Dual-Stick!)</td><td><b>Pad (Skater XL style):</b> <b>LS = Left Foot</b>, <b>RS = Right Foot</b> · <b>LT/RT</b> carve &amp; air-spin · <b>A</b> push · <b>B</b> brake/powerslide · <b>Pull back foot down &amp; release</b> = Ollie (+ flick front foot L/R = Kickflip/Heelflip, scoop back foot = Shuv / Varial / 360 Tre Flip / Hardflip) · <b>Push front foot up &amp; release</b> = Nollie · Hold stick halfway = Manual / Nose Manual · Stick tilt on rails = 50-50, 5-0, Nosegrind, Crooked, Smith, Boardslide · LB/RB Melon/Indy grab · X Regular/Goofy · Y or ↓ step off<br><b>KB:</b> W push · S brake · A/D carve · Space ollie · Q/E kickflip/heelflip · R 360 flip · RMB+mouse flick · G stance · B step off</td></tr>
+<tr><td>Skateboard<br>(Full Skater XL!)</td><td><b>Pad:</b> <b>LS = Left Foot</b>, <b>RS = Right Foot</b> · <b>LT/RT</b> carve &amp; spin · <b>A</b> push · <b>B</b> brake/powerslide · <b>Flips:</b> pull back foot down &amp; release (Ollie) / push front foot up (Nollie) + flick sideways for Kickflip/Heelflip (hold for Double/Triple!), scoop for Shuv/360 Shuv/Varial/360 Tre Flip/Laser/Hardflip/Inward Heel/Impossible/Dolphin/Hospital/Late Flip! · <b>Grabs (12):</b> hold <b>LB</b> (front: Melon/Nose/Mute/Method/Japan), <b>RB</b> (back: Indy/Tail/Stalefish/Benihana/Christ Air), or <b>LB+RB</b> (Cannonball/Rocket Air) + stick direction · <b>Grinds:</b> 50-50, 5-0, Nosegrind, Crooked, Smith, Boardslide · X stance · Y/↓ off<br><b>KB:</b> W/S push/brake · A/D carve · Space ollie · Q/E kick/heel (hold=double/triple) · R 360 flip · T hardflip · Y impossible · U dolphin · I laser · O varial · P inward heel · Z/C/V + WASD grabs · B step off</td></tr>
 <tr><td>GT3 car</td><td><b>KB:</b> W/S gas/brake · A/D steer · Space handbrake · E/Q shift · T auto · C TC · R reset · F exit<br><b>Pad:</b> RT gas · LT brake · LS steer · A/B handbrake · RB/LB shift · ↑ auto/manual · ↓ TC · X reset · Y exit</td></tr>
+<tr><td>Speeder &amp; Podracer</td><td><b>KB:</b> W/S throttle/airbrake · A/D steer · Space drift · Shift boost · R reset · F dismount<br><b>Pad:</b> RT throttle · LT airbrake · LS steer · A/B drift · RB/L3 boost · X reset · Y dismount (parked at Meridian Ring, or spawn via Menu!)</td></tr>
 <tr><td>Starfighter</td><td><b>KB:</b> Space lift off · Mouse steer · A/D roll · W/S throttle · Shift boost · LMB lasers · hold/release RMB missile · F land/exit<br><b>Pad:</b> A/RT lift off · LS steer · LB/RB or RS-X roll · ↑/↓ or RS-Y throttle · A/L3 boost · RT/X lasers · hold/release LT missile · Y land/exit</td></tr>
-<tr><td>General</td><td><b>KB:</b> M map · H controls · Esc pause &nbsp;|&nbsp; <b>Pad:</b> Back/Select map · Start/Menu pause (works on mobile without Pointer Lock!)</td></tr>
+<tr><td>Menu &amp; Debug</td><td><b>Esc</b> or <b>Start / Options</b> opens the Menu &amp; Debug Spawner (spawn GT3 Car / Starfighter / Speeder Bike / Podracer nearby + Fast Travel) · Hotkeys: <b>F1–F4</b> spawn vehicles · <b>M / Back</b> map · <b>H</b> help</td></tr>
 </table>
 <p style="margin:8px 0 0;opacity:.78">Research prototype \u2013 no data is collected. Character: Quaternius Universal Animation Library (CC0).</p>`;
