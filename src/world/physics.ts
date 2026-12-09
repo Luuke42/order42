@@ -1,0 +1,106 @@
+import * as THREE from 'three';
+import { Terrain, WATER_LEVEL } from './terrain';
+
+/** Box collider with yaw rotation (vertical extent minY..maxY). */
+export interface OBB { cx: number; cz: number; hx: number; hz: number; cos: number; sin: number; minY: number; maxY: number }
+
+export interface Rail { a: THREE.Vector3; b: THREE.Vector3; name: string }
+
+export interface GroundHit { h: number; normal: THREE.Vector3; structure: boolean }
+
+const _ray = new THREE.Raycaster();
+const _o = new THREE.Vector3(), _dn = new THREE.Vector3(0, -1, 0);
+const _nm = new THREE.Matrix3();
+
+export class Physics {
+  obbs: OBB[] = [];
+  walkables: THREE.Mesh[] = [];
+  rails: Rail[] = [];
+  constructor(public terrain: Terrain) {}
+
+  addOBB(cx: number, cz: number, hx: number, hz: number, yaw: number, minY: number, maxY: number) {
+    // rotation convention matches THREE rotation.y
+    this.obbs.push({ cx, cz, hx, hz, cos: Math.cos(yaw), sin: Math.sin(yaw), minY, maxY });
+  }
+
+  /** Highest support surface under (x,z) starting the downward probe at fromY. */
+  ground(x: number, z: number, fromY: number, out: GroundHit = { h: 0, normal: new THREE.Vector3(), structure: false }): GroundHit {
+    const th = this.terrain.heightAt(x, z);
+    out.h = th;
+    out.structure = false;
+    this.terrain.normalAt(x, z, out.normal);
+    if (fromY > th) {
+      _o.set(x, fromY, z);
+      _ray.set(_o, _dn);
+      _ray.far = fromY - th + 0.01;
+      const hits = _ray.intersectObjects(this.walkables, false);
+      if (hits.length) {
+        const hit = hits[0];
+        if (hit.point.y > th && hit.face) {
+          out.h = hit.point.y;
+          out.structure = true;
+          _nm.getNormalMatrix(hit.object.matrixWorld);
+          out.normal.copy(hit.face.normal).applyMatrix3(_nm).normalize();
+          if (out.normal.y < 0) out.normal.negate();
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Terrain + water, ignoring structures (cheap; used by flying things). */
+  floorAt(x: number, z: number) {
+    return Math.max(this.terrain.heightAt(x, z), WATER_LEVEL);
+  }
+
+  /**
+   * Push a vertical cylinder (radius r, feet at y, height ht) out of OBBs.
+   * Obstacles whose top is within `step` of the feet are ignored (they are stepped onto).
+   * Returns the accumulated push normal (zero if no contact).
+   */
+  pushOut(p: THREE.Vector3, r: number, ht: number, step: number, outNormal?: THREE.Vector3): boolean {
+    let hit = false;
+    if (outNormal) outNormal.set(0, 0, 0);
+    for (const b of this.obbs) {
+      if (p.y >= b.maxY - step || p.y + ht <= b.minY) continue;
+      const dx = p.x - b.cx, dz = p.z - b.cz;
+      const reach = Math.max(b.hx, b.hz) + r;
+      if (Math.abs(dx) > reach * 1.42 || Math.abs(dz) > reach * 1.42) continue;
+      const lx = dx * b.cos - dz * b.sin;
+      const lz = dx * b.sin + dz * b.cos;
+      const qx = Math.max(-b.hx, Math.min(b.hx, lx));
+      const qz = Math.max(-b.hz, Math.min(b.hz, lz));
+      let nx = lx - qx, nz = lz - qz;
+      let d = Math.hypot(nx, nz);
+      let pen: number;
+      if (d > 1e-6) {
+        if (d >= r) continue;
+        nx /= d; nz /= d; pen = r - d;
+      } else {
+        // centre inside the box: exit along the shallowest axis
+        const px = b.hx - Math.abs(lx), pz = b.hz - Math.abs(lz);
+        if (px < pz) { nx = Math.sign(lx) || 1; nz = 0; pen = px + r; }
+        else { nx = 0; nz = Math.sign(lz) || 1; pen = pz + r; }
+      }
+      // local -> world
+      const wx = nx * b.cos + nz * b.sin;
+      const wz = -nx * b.sin + nz * b.cos;
+      p.x += wx * pen; p.z += wz * pen;
+      if (outNormal) { outNormal.x += wx; outNormal.z += wz; }
+      hit = true;
+    }
+    if (hit && outNormal) outNormal.normalize();
+    return hit;
+  }
+
+  /** True if point is inside any OBB (used by fast movers for crash detection). */
+  insideOBB(p: THREE.Vector3, margin = 0): boolean {
+    for (const b of this.obbs) {
+      if (p.y > b.maxY + margin || p.y < b.minY - margin) continue;
+      const dx = p.x - b.cx, dz = p.z - b.cz;
+      const lx = dx * b.cos - dz * b.sin, lz = dx * b.sin + dz * b.cos;
+      if (Math.abs(lx) <= b.hx + margin && Math.abs(lz) <= b.hz + margin) return true;
+    }
+    return false;
+  }
+}
