@@ -1,6 +1,13 @@
-# Open assets to replace the placeholders
+# Open assets used & how to add more
 
-Everything in the prototype is procedural geometry, so the repo is 100 % shareable. When you add real assets, **prefer CC0** (no conditions). CC-BY is fine but needs a credit in `ASSETS_CREDITS.md`. **Avoid** CC-BY-NC / CC-BY-ND (not "open" for GitHub redistribution and derivative works), "Standard/Editorial" licences, Mixamo-derived files (Adobe terms forbid redistributing raw files), and any fan-art of Star Wars ships, characters or blades (trademark/copyright).
+## Currently included open assets
+
+| Asset | Source | Licence | Location |
+|---|---|---|---|
+| Animated humanoid character + 46 clips (walk/jog/sprint/jump/swim/roll/hit/death/sword) | **Quaternius – Universal Animation Library (Standard)** via [J-Ponzo/gltf-universal-animation-library](https://github.com/J-Ponzo/gltf-universal-animation-library) | **CC0 1.0** | `public/assets/ual/` |
+| Concave popsicle skateboard, trucks, graphic, vehicles, world, sound effects | Procedural Three.js geometry + CanvasTexture + WebAudio | **CC0** | `src/` |
+
+When you add more external assets, **prefer CC0** (no conditions). CC-BY is fine but needs a credit in `ASSETS_CREDITS.md`. **Avoid** CC-BY-NC / CC-BY-ND (not "open" for GitHub redistribution and derivative works), "Standard/Editorial" licences, Mixamo-derived files (Adobe terms forbid redistributing raw files), and any fan-art of Star Wars ships, characters or blades (trademark/copyright).
 
 ## Recommended CC0 packs (verified licences)
 

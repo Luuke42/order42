@@ -6,36 +6,49 @@ import { STANCES } from '../combat/saber';
 import { fmt } from '../vehicles/car';
 
 const css = `
-#hud{position:fixed;inset:0;pointer-events:none;font-family:system-ui,Segoe UI,Roboto,sans-serif;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.7);user-select:none}
-#hud .panel{position:absolute;background:rgba(10,14,20,.45);border-radius:8px;padding:8px 12px;backdrop-filter:blur(3px)}
-#zone{top:14px;left:14px;font-size:15px}
-#zone b{font-size:19px;display:block}
-#mapwrap{top:14px;right:14px;padding:6px}
-#minimap{width:200px;height:200px;border-radius:6px;display:block}
-#shards{font-size:13px;margin-top:4px;text-align:center}
-#vitals{bottom:16px;left:16px;width:230px}
-.bar{height:9px;background:rgba(255,255,255,.15);border-radius:5px;margin:4px 0 7px;overflow:hidden}
-.bar>i{display:block;height:100%;border-radius:5px;transition:width .1s}
-#prompt{bottom:110px;left:50%;transform:translateX(-50%);font-size:17px;display:none}
+#hud{position:fixed;inset:0;pointer-events:none;font-family:system-ui,Segoe UI,Roboto,sans-serif;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.75);user-select:none;-webkit-user-select:none}
+#hud .panel{position:absolute;background:rgba(10,14,20,.5);border-radius:10px;padding:8px 12px;backdrop-filter:blur(4px);border:1px solid rgba(255,255,255,.08)}
+#zone{top:max(12px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));font-size:14px}
+#zone b{font-size:18px;display:block}
+#padBadge{display:inline-block;margin-top:3px;font-size:11px;padding:2px 6px;border-radius:4px;background:rgba(95,240,255,.18);color:#8df6ff}
+#mapwrap{top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));padding:6px}
+#minimap{width:190px;height:190px;border-radius:6px;display:block}
+#shards{font-size:12px;margin-top:4px;text-align:center}
+#vitals{bottom:max(14px,env(safe-area-inset-bottom));left:max(14px,env(safe-area-inset-left));width:225px}
+.bar{height:8px;background:rgba(255,255,255,.16);border-radius:5px;margin:4px 0 7px;overflow:hidden}
+.bar>i{display:block;height:100%;border-radius:5px;transition:width .08s}
+#prompt{bottom:118px;left:50%;transform:translateX(-50%);font-size:16px;display:none}
 #cross{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border:2px solid rgba(160,255,190,.85);border-radius:50%;display:none}
 #cross:after{content:'';position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;background:#aff;border-radius:2px}
 #lead{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border:2px solid #ffd060;transform:rotate(45deg);display:none}
 #lockbox{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border:2px dashed #ff9040;display:none}
-#vehicle{bottom:16px;right:16px;min-width:240px;font-variant-numeric:tabular-nums;display:none}
-#vehicle .big{font-size:38px;font-weight:700;line-height:1}
-#vehicle .gear{font-size:38px;font-weight:700;float:right;line-height:1;color:#ffd84f}
-#rpm{height:10px;margin:8px 0;background:rgba(255,255,255,.15);border-radius:4px;overflow:hidden}
+#vehicle{bottom:max(14px,env(safe-area-inset-bottom));right:max(14px,env(safe-area-inset-right));min-width:230px;font-variant-numeric:tabular-nums;display:none}
+#vehicle .big{font-size:36px;font-weight:700;line-height:1}
+#vehicle .gear{font-size:36px;font-weight:700;float:right;line-height:1;color:#ffd84f}
+#rpm{height:10px;margin:8px 0;background:rgba(255,255,255,.16);border-radius:4px;overflow:hidden}
 #rpm>i{display:block;height:100%}
-#trick{top:70px;left:50%;transform:translateX(-50%);font-size:22px;font-weight:700;text-align:center;transition:opacity .4s;opacity:0}
-#toasts{position:absolute;top:120px;left:50%;transform:translateX(-50%);text-align:center}
-#toasts div{font-size:16px;margin:4px 0;padding:4px 12px;background:rgba(0,0,0,.35);border-radius:6px;transition:opacity .5s}
+#trick{top:68px;left:50%;transform:translateX(-50%);font-size:21px;font-weight:700;text-align:center;transition:opacity .35s;opacity:0}
+#toasts{position:absolute;top:124px;left:50%;transform:translateX(-50%);text-align:center}
+#toasts div{font-size:15px;margin:4px 0;padding:4px 12px;background:rgba(0,0,0,.45);border-radius:6px;transition:opacity .5s}
 #vignette{position:absolute;inset:0;box-shadow:inset 0 0 160px rgba(255,0,0,.85);opacity:0;transition:opacity .25s}
-#stick{bottom:16px;left:50%;transform:translateX(-50%);display:none;padding:6px}
-#stick canvas{display:block}
-#bigmap{position:absolute;inset:5vh 50% auto auto;transform:translateX(50%);width:90vh;height:90vh;display:none;border-radius:10px;background:#0b1320;box-shadow:0 0 40px rgba(0,0,0,.6)}
-#help{left:50%;top:50%;transform:translate(-50%,-50%);max-width:760px;font-size:14px;line-height:1.5;display:none;background:rgba(10,14,20,.85)}
-#help table{border-collapse:collapse}#help td{padding:2px 10px;vertical-align:top}#help td:first-child{color:#ffd84f;white-space:nowrap}
-#hint{bottom:16px;left:50%;transform:translateX(-50%);font-size:12px;opacity:.75}
+#stick{bottom:max(28px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:none;padding:6px 10px;text-align:center}
+#stick canvas{display:block;margin:0 auto}
+#stickLabel{font-size:11px;opacity:.85;margin-top:2px}
+#bigmap{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:min(88vh,88vw);height:min(88vh,88vw);display:none;border-radius:10px;background:#0b1320;box-shadow:0 0 40px rgba(0,0,0,.65)}
+#help{left:50%;top:50%;transform:translate(-50%,-50%);width:min(840px,92vw);max-height:84vh;overflow:auto;font-size:13px;line-height:1.45;display:none;background:rgba(10,14,20,.92);pointer-events:auto}
+#help table{border-collapse:collapse;width:100%}#help td{padding:3px 8px;vertical-align:top;border-bottom:1px solid rgba(255,255,255,.08)}#help td:first-child{color:#ffd84f;white-space:nowrap;font-weight:600}
+#hint{position:absolute;bottom:max(6px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:11px;opacity:.82;white-space:nowrap;background:rgba(0,0,0,.35);padding:3px 10px;border-radius:6px}
+#mobileBar{position:absolute;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:none;gap:6px;pointer-events:auto}
+#mobileBar button{background:rgba(12,18,28,.65);color:#fff;border:1px solid rgba(255,255,255,.22);border-radius:8px;padding:6px 10px;font-size:13px;font-weight:600;backdrop-filter:blur(4px)}
+@media (max-width: 820px), (max-height: 500px){
+  #minimap{width:118px;height:118px}
+  #vitals{width:155px;padding:6px 8px}
+  #vehicle{min-width:168px;padding:6px 9px}
+  #vehicle .big,#vehicle .gear{font-size:26px}
+  #zone{padding:6px 9px;font-size:12px}#zone b{font-size:14px}
+  #stick{bottom:4px;transform:translateX(-50%) scale(0.72);transform-origin:bottom center}
+  #hint{display:none}
+}
 `;
 
 export class HUD {
@@ -57,22 +70,28 @@ export class HUD {
     const root = document.createElement('div'); root.id = 'hud';
     root.innerHTML = `
       <div id="vignette"></div>
-      <div id="zone" class="panel"><b id="zoneName">Meridian Isle</b><span id="modeName"></span></div>
+      <div id="zone" class="panel"><b id="zoneName">Meridian Isle</b><span id="modeName"></span><div id="padBadge" style="display:none"></div></div>
+      <div id="mobileBar">
+        <button id="mbPause">Pause</button>
+        <button id="mbMap">Map</button>
+        <button id="mbBoard">Board</button>
+        <button id="mbHelp">Controls</button>
+      </div>
       <div id="mapwrap" class="panel"><canvas id="minimap" width="200" height="200"></canvas><div id="shards"></div></div>
       <div id="vitals" class="panel">
-        <div id="vitalsLabel" style="font-size:12px;opacity:.85">HEALTH</div><div class="bar"><i id="hp" style="background:#5fe07a;width:100%"></i></div>
-        <div id="forceLabel" style="font-size:12px;opacity:.85">FORCE</div><div class="bar"><i id="force" style="background:#6fb7ff;width:100%"></i></div>
-        <div id="stance" style="font-size:13px"></div>
+        <div id="vitalsLabel" style="font-size:11px;opacity:.85">HEALTH</div><div class="bar"><i id="hp" style="background:#5fe07a;width:100%"></i></div>
+        <div id="forceLabel" style="font-size:11px;opacity:.85">FORCE</div><div class="bar"><i id="force" style="background:#6fb7ff;width:100%"></i></div>
+        <div id="stance" style="font-size:12px"></div>
       </div>
       <div id="trick" class="panel"></div>
       <div id="toasts"></div>
       <div id="prompt" class="panel"></div>
       <div id="cross"></div><div id="lead"></div><div id="lockbox"></div>
       <div id="vehicle" class="panel"></div>
-      <div id="stick" class="panel"><canvas width="90" height="90"></canvas></div>
+      <div id="stick" class="panel"><canvas width="184" height="86"></canvas><div id="stickLabel"></div></div>
       <canvas id="bigmap" width="900" height="900"></canvas>
       <div id="help" class="panel"></div>
-      <div id="hint">H help · M map · Esc pause</div>`;
+      <div id="hint">H controls · M map · Esc pause</div>`;
     document.body.appendChild(root);
     root.querySelectorAll<HTMLElement>('[id]').forEach((e) => { this.el[e.id] = e; });
     this.mini = this.el['minimap'] as HTMLCanvasElement;
@@ -81,6 +100,14 @@ export class HUD {
     this.stickC = this.el['stick'].querySelector('canvas')!;
     this.mapImg = this.renderMap(terrain);
     this.el['help'].innerHTML = HELP_HTML;
+
+    if (game.input.isTouch) {
+      this.el['mobileBar'].style.display = 'flex';
+      this.el['mbPause'].addEventListener('click', () => game.setPaused(!game.paused));
+      this.el['mbMap'].addEventListener('click', () => this.toggleMap());
+      this.el['mbBoard'].addEventListener('click', () => game.input.virtualPress('KeyB'));
+      this.el['mbHelp'].addEventListener('click', () => this.toggleHelp());
+    }
   }
 
   private renderMap(T: Terrain): HTMLCanvasElement {
@@ -90,7 +117,7 @@ export class HUD {
     const img = g.createImageData(S, S);
     for (let j = 0; j < S; j++) {
       for (let i = 0; i < S; i++) {
-        const x = -WORLD_HALF + (i + 0.5) * (2 * WORLD_HALF / S), z = -WORLD_HALF + (j + 0.5) * (2 * WORLD_HALF / S);
+        const x = -WORLD_HALF + (i + 0.5) * ((2 * WORLD_HALF) / S), z = -WORLD_HALF + (j + 0.5) * ((2 * WORLD_HALF) / S);
         const h = T.heightAt(x, z), s = T.surfaceAt(x, z);
         let r: number, gg: number, b: number;
         if (h < 0) { const d = Math.min(1, -h / 25); r = 30 - d * 15; gg = 95 - d * 40; b = 130 - d * 30; }
@@ -122,8 +149,8 @@ export class HUD {
     d.textContent = text; d.style.color = color;
     this.el['toasts'].appendChild(d);
     while (this.el['toasts'].children.length > 4) this.el['toasts'].firstChild!.remove();
-    setTimeout(() => { d.style.opacity = '0'; }, 2200);
-    setTimeout(() => d.remove(), 2800);
+    setTimeout(() => { d.style.opacity = '0'; }, 2300);
+    setTimeout(() => d.remove(), 2900);
   }
 
   hurt() { this.vignetteT = 0.35; }
@@ -137,17 +164,28 @@ export class HUD {
   toggleMap() { this.showBig = !this.showBig; this.show('bigmap', this.showBig); }
 
   update(dt: number) {
-    const game = this.game, p = game.player, mode = p.mode;
+    const game = this.game, p = game.player, mode = p.mode, inp = game.input;
     const pos = game.focusPos();
-    // zone
+
     const area = NAMED_AREAS.find((a) => Math.hypot(pos.x - a.x, pos.z - a.z) < a.r);
     this.zone = area ? area.name : 'Meridian Isle';
     this.set('zoneName', this.zone);
-    const modeNames = { foot: p.saberOn ? 'On foot \u00b7 blade lit' : 'On foot', skate: 'Skateboarding', car: 'Driving', ship: 'Flying' };
+    const modeNames = {
+      foot: p.saberOn ? 'On foot \u00b7 blade lit' : 'On foot',
+      skate: `Skateboarding \u00b7 ${game.skate.goofy ? 'Goofy' : 'Regular'}`,
+      car: 'Driving',
+      ship: 'Flying',
+    };
     this.set('modeName', modeNames[mode]);
+
+    // Gamepad connected badge
+    this.show('padBadge', inp.pad.connected);
+    if (inp.pad.connected) this.set('padBadge', '\ud83c\udfae Gamepad active');
+
     const taken = game.world.shards.filter((s) => s.taken).length;
-    this.set('shards', `\u25c6 Data shards ${taken}/${game.world.shards.length}`);
-    // vitals
+    this.set('shards', `\u25c6 Shards ${taken}/${game.world.shards.length}`);
+
+    // Vitals
     if (mode === 'ship') {
       const s = game.ship;
       this.set('vitalsLabel', 'SHIELDS / HULL');
@@ -162,30 +200,57 @@ export class HUD {
       (this.el['hp'] as HTMLElement).style.background = p.health > 35 ? '#5fe07a' : '#ff5050';
       this.set('forceLabel', 'FORCE');
       (this.el['force'] as HTMLElement).style.width = `${p.force}%`;
-      if (mode === 'skate') this.set('stance', `Skate score ${game.skate.totalScore}`);
-      else if (mode === 'foot' && p.saberOn) { const st = STANCES[p.stance]; this.set('stance', `<span style="color:${st.color}">\u25cf ${st.name} stance</span> (E)`, true); }
-      else this.set('stance', '');
+      if (mode === 'skate') {
+        const sk = game.skate;
+        const extra = sk.grind ? ` \u00b7 ${sk.grind.kind}` : sk.manual !== 'none' ? ` \u00b7 ${sk.manual === 'manual' ? 'Manual' : 'Nose Manual'}` : '';
+        this.set('stance', `Score ${sk.totalScore}${extra}`);
+      } else if (mode === 'foot' && p.saberOn) {
+        const st = STANCES[p.stance];
+        const lk = p.lockTarget ? ' \u00b7 LOCKED' : '';
+        this.set('stance', `<span style="color:${st.color}">\u25cf ${st.name} stance</span> (${inp.usingGamepad ? 'LB' : 'E'})${lk}`, true);
+      } else {
+        this.set('stance', '');
+      }
     }
-    // prompt
+
+    // Dynamic footer controls hint
+    this.set('hint', this.contextHint());
+
     const prompt = game.interactPrompt();
     this.show('prompt', !!prompt);
     if (prompt) this.set('prompt', prompt, true);
-    // trick feed
+
     this.trickT -= dt;
     this.el['trick'].style.opacity = this.trickT > 0 ? '1' : '0';
-    // damage vignette
     this.vignetteT -= dt;
     this.el['vignette'].style.opacity = this.vignetteT > 0 ? String(Math.min(1, this.vignetteT * 3)) : '0';
-    // vehicle panel
+
     this.show('vehicle', mode === 'car' || mode === 'ship');
     if (mode === 'car' && game.activeCar) this.carPanel();
     if (mode === 'ship') this.shipPanel();
     this.shipReticle(mode === 'ship' && game.ship.state === 'flying');
-    // skate stick
+
     this.show('stick', mode === 'skate');
-    if (mode === 'skate') this.drawStick();
+    if (mode === 'skate') this.drawDualStick();
     this.drawMinimap(pos);
-    if (this.showBig) this.drawBig(pos);
+    if (this.showBig) this.drawBig();
+  }
+
+  private contextHint(): string {
+    const m = this.game.player.mode;
+    const gp = this.game.input.usingGamepad;
+    if (gp) {
+      if (m === 'skate') return 'LS/RS feet (pop/flip/shuv/manual) · LT/RT carve/spin · A push · B brake · LB/RB grab · X stance · Y/↓ off · Back map';
+      if (m === 'car') return 'RT gas · LT brake · LS steer · A handbrake · LB/RB shift · X reset · ↑ auto/man · ↓ TC · Y exit';
+      if (m === 'ship') return 'LS steer · LB/RB roll · ↑/↓ throttle · A/L3 boost · RT lasers · hold/rel LT missile · Y land/exit';
+      return this.game.player.saberOn
+        ? 'X/RT attack · LT block/parry · LB stance · RB push · B roll · R3 lock-on · → holster · ↓ board · Back map'
+        : 'LS move · RS look · A jump · L3 sprint · → blade · ↓ skateboard · Y enter vehicle · Back map · Start pause';
+    }
+    if (m === 'skate') return 'W push · S brake · A/D carve · Space ollie · Q/E kick/heelflip · R 360 flip · RMB+flick · B step off · H help';
+    if (m === 'car') return 'W/S throttle/brake · A/D steer · Space handbrake · E/Q shift · T auto · C TC · R reset · F exit · H help';
+    if (m === 'ship') return 'Space lift off · Mouse steer · A/D roll · W/S throttle · Shift boost · LMB lasers · RMB missile · F land';
+    return 'WASD move · Q blade · LMB swing · RMB block/parry · C roll · Tab lock-on · B skateboard · F vehicle · M map · H help';
   }
 
   private carPanel() {
@@ -198,17 +263,18 @@ export class HUD {
     const delta = lap.delta ? `<span style="color:${lap.delta < 0 ? '#60ff80' : '#ff7070'}">${lap.delta > 0 ? '+' : ''}${lap.delta.toFixed(3)}</span>` : '';
     this.set('vehicle', `<span class="gear">${c.gearLabel}</span><div class="big">${kmh}<span style="font-size:14px"> km/h</span></div>
       <div id="rpm"><i style="width:${rpmPct.toFixed(0)}%;background:${col}"></i></div>
-      <div style="font-size:12px;opacity:.8">${c.auto ? 'AUTO' : 'MANUAL'} \u00b7 TC ${c.tc ? 'ON' : 'OFF'} \u00b7 ABS ON</div>
-      ${lap.idx >= 0 ? `<div style="margin-top:6px;font-size:14px">Lap ${lap.count + 1} ${lap.active ? fmt(cur) : 'cross the line'} ${lap.valid ? '' : '<span style="color:#ff6060">INVALID</span>'} ${delta}<br>Last ${fmt(lap.last)} \u00b7 Best <span style="color:#c08cff">${fmt(lap.best)}</span></div>` : '<div style="font-size:12px;opacity:.7;margin-top:6px">Drive to the Meridian Ring for lap timing</div>'}`, true);
+      <div style="font-size:11px;opacity:.8">${c.auto ? 'AUTO' : 'MANUAL'} \u00b7 TC ${c.tc ? 'ON' : 'OFF'} \u00b7 ABS ON</div>
+      ${lap.idx >= 0 ? `<div style="margin-top:6px;font-size:13px">Lap ${lap.count + 1} ${lap.active ? fmt(cur) : 'cross the line'} ${lap.valid ? '' : '<span style="color:#ff6060">INVALID</span>'} ${delta}<br>Last ${fmt(lap.last)} \u00b7 Best <span style="color:#c08cff">${fmt(lap.best)}</span></div>` : '<div style="font-size:11px;opacity:.7;margin-top:5px">Drive to Meridian Ring for lap timing</div>'}`, true);
   }
 
   private shipPanel() {
     const s = this.game.ship;
-    const st = s.state === 'landed' ? 'LANDED \u2013 Space to lift off' : s.state === 'flying' ? `${Math.round(s.speed * 3.6)} km/h \u00b7 ALT ${Math.round(s.altitude)} m` : s.state.toUpperCase();
-    this.set('vehicle', `<div style="font-size:20px;font-weight:700">${st}</div>
-      <div style="font-size:12px;margin-top:4px">THROTTLE</div><div class="bar"><i style="width:${(s.throttle * 100).toFixed(0)}%;background:#ffd84f"></i></div>
-      <div style="font-size:12px">LASER HEAT</div><div class="bar"><i style="width:${(s.heat * 100).toFixed(0)}%;background:${s.overheated ? '#ff4040' : '#ff9a40'}"></i></div>
-      <div style="font-size:12px">${s.missileCD > 0 ? 'Missile reloading\u2026' : s.lock.target ? (s.lock.t >= 1 ? '<b style="color:#ff6030">LOCKED \u2013 release RMB</b>' : 'Locking\u2026') : 'Hold RMB on a target to lock'}</div>`, true);
+    const gp = this.game.input.usingGamepad;
+    const st = s.state === 'landed' ? `LANDED \u2013 ${gp ? 'A' : 'Space'} to lift off` : s.state === 'flying' ? `${Math.round(s.speed * 3.6)} km/h \u00b7 ALT ${Math.round(s.altitude)} m` : s.state.toUpperCase();
+    this.set('vehicle', `<div style="font-size:18px;font-weight:700">${st}</div>
+      <div style="font-size:11px;margin-top:4px">THROTTLE</div><div class="bar"><i style="width:${(s.throttle * 100).toFixed(0)}%;background:#ffd84f"></i></div>
+      <div style="font-size:11px">LASER HEAT</div><div class="bar"><i style="width:${(s.heat * 100).toFixed(0)}%;background:${s.overheated ? '#ff4040' : '#ff9a40'}"></i></div>
+      <div style="font-size:11px">${s.missileCD > 0 ? 'Missile reloading\u2026' : s.lock.target ? (s.lock.t >= 1 ? `<b style="color:#ff6030">LOCKED \u2013 release ${gp ? 'LT' : 'RMB'}</b>` : 'Locking\u2026') : `Hold ${gp ? 'LT' : 'RMB'} on a target to lock`}</div>`, true);
   }
 
   private project(v: THREE.Vector3): { x: number; y: number; vis: boolean } {
@@ -236,16 +302,27 @@ export class HUD {
     }
   }
 
-  private drawStick() {
+  /** Dual-stick Skater XL visualiser (Left Foot + Right Foot). */
+  private drawDualStick() {
     const g = this.stickC.getContext('2d')!;
     const sk = this.game.skate;
-    g.clearRect(0, 0, 90, 90);
-    g.strokeStyle = 'rgba(255,255,255,.5)'; g.lineWidth = 2;
-    g.beginPath(); g.arc(45, 45, 38, 0, Math.PI * 2); g.stroke();
-    g.strokeStyle = 'rgba(255,216,79,.8)'; g.beginPath();
-    sk.stickTrail.forEach((s, i) => { const x = 45 + s.x * 38, y = 45 + s.y * 38; if (i) g.lineTo(x, y); else g.moveTo(x, y); });
-    g.stroke();
-    g.fillStyle = '#fff'; g.beginPath(); g.arc(45 + sk.stick.x * 38, 45 + sk.stick.y * 38, 6, 0, Math.PI * 2); g.fill();
+    g.clearRect(0, 0, 184, 86);
+    const drawOne = (cx: number, vec: THREE.Vector2, trail: THREE.Vector2[], label: string, accent: string) => {
+      const cy = 40, r = 32;
+      g.strokeStyle = 'rgba(255,255,255,.4)'; g.lineWidth = 2;
+      g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke();
+      g.strokeStyle = 'rgba(255,255,255,.12)'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(cx - r, cy); g.lineTo(cx + r, cy); g.moveTo(cx, cy - r); g.lineTo(cx, cy + r); g.stroke();
+      g.strokeStyle = accent; g.lineWidth = 2; g.beginPath();
+      trail.forEach((s, i) => { const x = cx + s.x * r, y = cy + s.y * r; if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+      g.stroke();
+      g.fillStyle = '#fff'; g.beginPath(); g.arc(cx + vec.x * r, cy + vec.y * r, 5, 0, Math.PI * 2); g.fill();
+      g.fillStyle = 'rgba(255,255,255,.85)'; g.font = 'bold 10px system-ui'; g.textAlign = 'center';
+      g.fillText(label, cx, 83);
+    };
+    drawOne(46, sk.leftStick, sk.leftTrail, sk.goofy ? 'L · BACK' : 'L · FRONT', '#5ff0ff');
+    drawOne(138, sk.rightStick, sk.rightTrail, sk.goofy ? 'R · FRONT' : 'R · BACK', '#ffd84f');
+    this.set('stickLabel', sk.manual !== 'none' ? (sk.manual === 'manual' ? 'MANUAL' : 'NOSE MANUAL') : sk.grind ? sk.grind.kind : '');
   }
 
   private markers(g: CanvasRenderingContext2D, toPx: (x: number, z: number) => [number, number], scale: number) {
@@ -255,7 +332,6 @@ export class HUD {
     for (const f of game.enemies.fighters) if (f.alive) { const [x, y] = toPx(f.pos.x, f.pos.z); g.fillStyle = '#ff8a3a'; g.beginPath(); g.arc(x, y, 3 * scale, 0, 7); g.fill(); }
     for (const c of game.cars) { const [x, y] = toPx(c.pos.x, c.pos.z); g.fillStyle = '#ffd84f'; g.fillRect(x - 3 * scale, y - 3 * scale, 6 * scale, 6 * scale); }
     { const s = game.ship; const [x, y] = toPx(s.pos.x, s.pos.z); g.fillStyle = '#9fd0ff'; g.beginPath(); g.moveTo(x, y - 5 * scale); g.lineTo(x + 4 * scale, y + 4 * scale); g.lineTo(x - 4 * scale, y + 4 * scale); g.fill(); }
-    // player arrow
     const pos = game.focusPos();
     const [px, py] = toPx(pos.x, pos.z);
     const yaw = game.focusYaw();
@@ -277,7 +353,7 @@ export class HUD {
     g.fillStyle = 'rgba(255,255,255,.8)'; g.font = '10px sans-serif'; g.fillText('N', W / 2 - 3, 11);
   }
 
-  private drawBig(pos: THREE.Vector3) {
+  private drawBig() {
     const g = this.big.getContext('2d')!, W = this.big.width;
     g.drawImage(this.mapImg, 0, 0, W, W);
     const toPx = (x: number, z: number): [number, number] => [((x + WORLD_HALF) / (2 * WORLD_HALF)) * W, ((z + WORLD_HALF) / (2 * WORLD_HALF)) * W];
@@ -292,13 +368,13 @@ export class HUD {
   }
 }
 
-const HELP_HTML = `<h3 style="margin:0 0 6px">Meridian Isle \u2013 controls</h3>
+const HELP_HTML = `<h3 style="margin:0 0 8px">Meridian Isle \u2013 Controls (Keyboard+Mouse &amp; Gamepad)</h3>
 <table>
-<tr><td>On foot</td><td>WASD move \u00b7 mouse look \u00b7 Shift sprint \u00b7 Space jump \u00b7 F enter car / ship \u00b7 B skateboard</td></tr>
-<tr><td>Energy blade</td><td>Q ignite/holster \u00b7 LMB attack \u2013 direction comes from the movement key you hold (W overhead, A/D sideways, S uppercut, diagonals) \u00b7 hold RMB = block / aimed deflection \u00b7 E stance (fast/medium/strong) \u00b7 G force push \u00b7 LMB+RMB spin attack \u00b7 strong stance: jump + W + attack = death from above</td></tr>
-<tr><td>Skateboard</td><td>W push \u00b7 S brake \u00b7 A/D carve (spin in the air) \u00b7 <b>hold RMB and flick the mouse</b>: down\u2192up ollie, down\u2192up-left kickflip, down\u2192up-right heelflip, down\u2192left/right shove-it, up\u2192down nollie \u00b7 Space quick ollie \u00b7 land on rails/ledges/coping to grind \u00b7 B step off</td></tr>
-<tr><td>GT3 car</td><td>W throttle \u00b7 S brake (hold at standstill for reverse) \u00b7 A/D steer \u00b7 Space handbrake \u00b7 E/Q shift \u00b7 T auto/manual \u00b7 C traction control \u00b7 R reset \u00b7 F exit</td></tr>
-<tr><td>Starfighter</td><td>Space/W lift off \u00b7 mouse pitch/yaw \u00b7 A/D roll \u00b7 W/S throttle \u00b7 Shift boost \u00b7 LMB lasers \u00b7 hold RMB to lock, release to fire a missile \u00b7 F land (slow, low) / exit</td></tr>
-<tr><td>General</td><td>M map \u00b7 H this help \u00b7 Esc pause \u00b7 gamepad partially supported</td></tr>
+<tr><td>On foot</td><td><b>KB:</b> WASD move · Mouse look · Shift sprint · Space jump · F vehicle · B board<br><b>Pad:</b> LS move · RS look · L3 sprint · A jump · Y vehicle · D-pad ↓ board</td></tr>
+<tr><td>Energy blade</td><td><b>KB:</b> Q ignite · LMB swing (movement key picks direction) · RMB block / timed <b>Perfect Parry</b> / aimed deflect · E stance · G force push · C dodge roll · Tab lock-on · LMB+RMB spin · Strong+Jump+W+LMB Death From Above<br><b>Pad:</b> D-pad → ignite · X/RT swing · LT block/parry · LB stance · RB push · B roll · R3 lock-on</td></tr>
+<tr><td>Skateboard<br>(Dual-Stick!)</td><td><b>Pad (Skater XL style):</b> <b>LS = Left Foot</b>, <b>RS = Right Foot</b> · <b>LT/RT</b> carve &amp; air-spin · <b>A</b> push · <b>B</b> brake/powerslide · <b>Pull back foot down &amp; release</b> = Ollie (+ flick front foot L/R = Kickflip/Heelflip, scoop back foot = Shuv / Varial / 360 Tre Flip / Hardflip) · <b>Push front foot up &amp; release</b> = Nollie · Hold stick halfway = Manual / Nose Manual · Stick tilt on rails = 50-50, 5-0, Nosegrind, Crooked, Smith, Boardslide · LB/RB Melon/Indy grab · X Regular/Goofy · Y or ↓ step off<br><b>KB:</b> W push · S brake · A/D carve · Space ollie · Q/E kickflip/heelflip · R 360 flip · RMB+mouse flick · G stance · B step off</td></tr>
+<tr><td>GT3 car</td><td><b>KB:</b> W/S gas/brake · A/D steer · Space handbrake · E/Q shift · T auto · C TC · R reset · F exit<br><b>Pad:</b> RT gas · LT brake · LS steer · A/B handbrake · RB/LB shift · ↑ auto/manual · ↓ TC · X reset · Y exit</td></tr>
+<tr><td>Starfighter</td><td><b>KB:</b> Space lift off · Mouse steer · A/D roll · W/S throttle · Shift boost · LMB lasers · hold/release RMB missile · F land/exit<br><b>Pad:</b> A/RT lift off · LS steer · LB/RB or RS-X roll · ↑/↓ or RS-Y throttle · A/L3 boost · RT/X lasers · hold/release LT missile · Y land/exit</td></tr>
+<tr><td>General</td><td><b>KB:</b> M map · H controls · Esc pause &nbsp;|&nbsp; <b>Pad:</b> Back/Select map · Start/Menu pause (works on mobile without Pointer Lock!)</td></tr>
 </table>
-<p style="margin:8px 0 0;opacity:.8">Research prototype \u2013 no data is collected. Placeholder art only.</p>`;
+<p style="margin:8px 0 0;opacity:.78">Research prototype \u2013 no data is collected. Character: Quaternius Universal Animation Library (CC0).</p>`;

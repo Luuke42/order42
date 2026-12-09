@@ -1,9 +1,11 @@
 import * as THREE from 'three';
-import { clamp, damp } from '../core/math';
+import { clamp, damp, dampAngle } from '../core/math';
 import { Input } from '../core/input';
 import { Physics } from '../world/physics';
 
-/** Third-person camera: orbit (foot/skate) and chase (vehicles). */
+const _v = new THREE.Vector3();
+
+/** Third-person camera: orbit (foot/combat), low Skate-3 follow, and smooth vehicle chase, with trauma shake. */
 export class CameraRig {
   yaw = Math.PI;
   pitch = 0.25;
@@ -12,27 +14,57 @@ export class CameraRig {
   private lookTarget = new THREE.Vector3();
   private chasePos = new THREE.Vector3();
   private chaseInit = false;
+  private shakeMag = 0;
+  private shakeTime = 0;
+  private skateRoll = 0;
   lastMouseTime = 0;
   sensitivity = 0.0022;
+  padSensitivity = 2.6; // rad/s at full deflection
 
   constructor(public camera: THREE.PerspectiveCamera, private phys: Physics) {}
 
-  mouseLook(input: Input, time: number, allow = true) {
-    if (!allow) return;
-    let dx = input.mouseDX, dy = input.mouseDY;
-    if (input.pad.connected) { dx += input.pad.rx * 14; dy += input.pad.ry * 10; }
-    if (dx !== 0 || dy !== 0) this.lastMouseTime = time;
-    this.yaw -= dx * this.sensitivity;
-    this.pitch = clamp(this.pitch + dy * this.sensitivity, -0.9, 1.25);
+  shake(amount: number) {
+    this.shakeMag = Math.min(1.0, Math.max(this.shakeMag, amount));
   }
 
-  /** Orbit around target with smoothed distance and ground clearance. */
-  orbit(target: THREE.Vector3, dist: number, dt: number, shoulder = 0) {
+  private applyShake(dt: number) {
+    if (this.shakeMag <= 0.001) { this.shakeMag = 0; return; }
+    this.shakeTime += dt * 42;
+    const s = this.shakeMag * this.shakeMag * 0.28;
+    this.camera.position.x += Math.sin(this.shakeTime * 1.3) * s;
+    this.camera.position.y += Math.cos(this.shakeTime * 1.9) * s;
+    this.camera.position.z += Math.sin(this.shakeTime * 2.3) * s * 0.6;
+    this.shakeMag = Math.max(0, this.shakeMag - dt * 2.6);
+  }
+
+  mouseLook(input: Input, time: number, allow = true, dt = 1 / 60, allowPadRightStick = true) {
+    if (!allow) return;
+    const dx = input.mouseDX, dy = input.mouseDY;
+    if (dx !== 0 || dy !== 0) {
+      this.lastMouseTime = time;
+      this.yaw -= dx * this.sensitivity;
+      this.pitch = clamp(this.pitch + dy * this.sensitivity, -0.85, 1.25);
+    }
+    if (allowPadRightStick && input.pad.connected && (Math.abs(input.pad.rx) > 0.01 || Math.abs(input.pad.ry) > 0.01)) {
+      this.lastMouseTime = time;
+      this.yaw -= input.pad.rx * this.padSensitivity * dt;
+      this.pitch = clamp(this.pitch + input.pad.ry * this.padSensitivity * 0.72 * dt, -0.85, 1.25);
+    }
+  }
+
+  /** Orbit around target with smoothed distance, optional over-shoulder offset & lock-on target framing. */
+  orbit(target: THREE.Vector3, dist: number, dt: number, shoulder = 0, lockTarget?: THREE.Vector3 | null) {
+    if (lockTarget) {
+      const toT = _v.copy(lockTarget).sub(target);
+      const wantYaw = Math.atan2(toT.x, toT.z);
+      this.yaw = dampAngle(this.yaw, wantYaw, 8, dt);
+      this.pitch = damp(this.pitch, 0.22, 6, dt);
+    }
     this.curDist = damp(this.curDist, dist, 6, dt);
     const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
     const fx = Math.sin(this.yaw) * cp, fz = Math.cos(this.yaw) * cp;
     const rx = -Math.cos(this.yaw), rz = Math.sin(this.yaw);
-    this.lookTarget.lerp(target, 1 - Math.exp(-25 * dt));
+    this.lookTarget.lerp(target, 1 - Math.exp(-22 * dt));
     if (this.lookTarget.distanceToSquared(target) > 100) this.lookTarget.copy(target);
     const cam = this.camera.position;
     cam.set(
@@ -40,13 +72,57 @@ export class CameraRig {
       this.lookTarget.y + sp * this.curDist,
       this.lookTarget.z - fz * this.curDist + rz * shoulder,
     );
-    const floor = this.phys.floorAt(cam.x, cam.z) + 0.4;
+    const floor = this.phys.floorAt(cam.x, cam.z) + 0.35;
     if (cam.y < floor) cam.y = floor;
-    this.camera.lookAt(this.lookTarget.x + rx * shoulder, this.lookTarget.y, this.lookTarget.z + rz * shoulder);
+    this.camera.up.set(0, 1, 0);
+    this.applyShake(dt);
+    const lx = lockTarget ? THREE.MathUtils.lerp(this.lookTarget.x, lockTarget.x, 0.32) : this.lookTarget.x + rx * shoulder;
+    const ly = lockTarget ? THREE.MathUtils.lerp(this.lookTarget.y, lockTarget.y + 1.0, 0.25) : this.lookTarget.y;
+    const lz = lockTarget ? THREE.MathUtils.lerp(this.lookTarget.z, lockTarget.z, 0.32) : this.lookTarget.z + rz * shoulder;
+    this.camera.lookAt(lx, ly, lz);
     this.chaseInit = false;
   }
 
-  /** Smooth chase camera behind an object. */
+  /**
+   * Skate 3 / Skater XL low-angle dynamic follow camera:
+   * sits slightly low behind the board so feet, deck flips, and upcoming rails frame cleanly,
+   * widens FOV slightly with speed, and leans subtly into carves.
+   */
+  skateCam(boardPos: THREE.Vector3, travelDir: THREE.Vector3, speed: number, carveLean: number, inAir: boolean, dt: number) {
+    const wantFov = clamp(72 + speed * 0.9 + (inAir ? 3 : 0), 72, 86);
+    if (Math.abs(this.camera.fov - wantFov) > 0.05) {
+      this.camera.fov = damp(this.camera.fov, wantFov, 4, dt);
+      this.camera.updateProjectionMatrix();
+    }
+    const dist = clamp(2.9 + speed * 0.055 + (inAir ? 0.35 : 0), 2.9, 4.1);
+    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    const fx = Math.sin(this.yaw) * cp, fz = Math.cos(this.yaw) * cp;
+    // Slight forward lead so upcoming rails/ledges are always visible
+    const lead = clamp(speed * 0.06, 0, 0.85);
+    const target = _v.set(
+      boardPos.x + travelDir.x * lead,
+      boardPos.y + (inAir ? 0.92 : 0.84),
+      boardPos.z + travelDir.z * lead,
+    );
+    this.lookTarget.lerp(target, 1 - Math.exp(-16 * dt));
+    if (this.lookTarget.distanceToSquared(target) > 100) this.lookTarget.copy(target);
+    this.curDist = damp(this.curDist, dist, 6, dt);
+    const cam = this.camera.position;
+    cam.set(
+      this.lookTarget.x - fx * this.curDist,
+      this.lookTarget.y + Math.max(0.18, sp * this.curDist * 0.72),
+      this.lookTarget.z - fz * this.curDist,
+    );
+    const floor = this.phys.floorAt(cam.x, cam.z) + 0.32;
+    if (cam.y < floor) cam.y = floor;
+    this.skateRoll = damp(this.skateRoll, clamp(carveLean * 0.06, -0.07, 0.07), 5, dt);
+    this.camera.up.set(Math.sin(this.skateRoll), Math.cos(this.skateRoll), 0);
+    this.applyShake(dt);
+    this.camera.lookAt(this.lookTarget.x, this.lookTarget.y + 0.12, this.lookTarget.z);
+    this.chaseInit = false;
+  }
+
+  /** Smooth chase camera behind a car or ship. */
   chase(pos: THREE.Vector3, fwd: THREE.Vector3, up: THREE.Vector3, back: number, height: number, look: number, dt: number, stiffness = 8) {
     const desired = new THREE.Vector3().copy(pos).addScaledVector(fwd, -back).addScaledVector(up, height);
     if (!this.chaseInit) { this.chasePos.copy(desired); this.chaseInit = true; }
@@ -56,13 +132,12 @@ export class CameraRig {
     const floor = this.phys.floorAt(cam.x, cam.z) + 0.5;
     if (cam.y < floor) cam.y = floor;
     this.camera.up.lerp(up, 1 - Math.exp(-4 * dt)).normalize();
+    this.applyShake(dt);
     this.camera.lookAt(pos.x + fwd.x * look, pos.y + fwd.y * look + height * 0.25, pos.z + fwd.z * look);
-    // keep orbit yaw roughly aligned so leaving a vehicle feels natural
     this.yaw = Math.atan2(fwd.x, fwd.z);
   }
 
   resetUp() { this.camera.up.set(0, 1, 0); }
 
-  /** Camera forward vector (world). */
   forward(out = new THREE.Vector3()) { return this.camera.getWorldDirection(out); }
 }

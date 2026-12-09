@@ -101,13 +101,54 @@ export class Terrain {
   track: PathSample[] = [];
   trackY = 0;
 
-  constructor() {
+  constructor(defer = false) {
+    if (!defer) this.generateSync();
+  }
+
+  private generateSync() {
     const t0 = performance.now();
+    this.initZoneHeights();
+    this.sampleRows(0, N + 1);
+    this.buildRoadSamples();
+    this.carveRoads();
+    this.buildTrack();
+    this.rasterSurface();
+    console.info(`[terrain] generated in ${(performance.now() - t0).toFixed(0)} ms`);
+  }
+
+  /** Non-blocking terrain generator that yields between slices so the loading bar animates smoothly. */
+  static async createAsync(onProgress?: (ratio: number, label: string) => void): Promise<Terrain> {
+    const t0 = performance.now();
+    const T = new Terrain(true);
+    const yieldFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+    T.initZoneHeights();
     const S = N + 1;
-    // 1. raw + zones
+    const step = 64;
+    for (let j0 = 0; j0 < S; j0 += step) {
+      T.sampleRows(j0, Math.min(S, j0 + step));
+      onProgress?.((Math.min(S, j0 + step) / S) * 0.65, 'Sculpting island terrain & canyon…');
+      await yieldFrame();
+    }
+    T.buildRoadSamples();
+    T.carveRoads();
+    onProgress?.(0.82, 'Carving coastal & mountain roads…');
+    await yieldFrame();
+    T.buildTrack();
+    T.rasterSurface();
+    onProgress?.(1.0, 'Surfacing GT3 circuit & plazas…');
+    await yieldFrame();
+    console.info(`[terrain] generated async in ${(performance.now() - t0).toFixed(0)} ms`);
+    return T;
+  }
+
+  private initZoneHeights() {
     for (const zn of FLATTEN_ZONES) this.zoneHeight[zn.id] = zn.height === 'auto' ? Math.max(3, rawHeight(zn.cx, zn.cz)) : zn.height;
+  }
+
+  private sampleRows(jStart: number, jEnd: number) {
+    const S = N + 1;
     const tmp = { canyon: 0 };
-    for (let j = 0; j < S; j++) {
+    for (let j = jStart; j < jEnd; j++) {
       for (let i = 0; i < S; i++) {
         const x = -WORLD_HALF + i * CELL, z = -WORLD_HALF + j * CELL;
         let h = rawHeight(x, z, tmp);
@@ -123,7 +164,9 @@ export class Terrain {
         this.zoneW[k] = paved;
       }
     }
-    // 2. roads: sample, take smoothed heights, then carve
+  }
+
+  private buildRoadSamples() {
     for (const rd of ROADS) {
       const samples = samplePath(rd.points, false, 4);
       for (const s of samples) s.y = this.heightAt(s.x, s.z);
@@ -139,7 +182,6 @@ export class Terrain {
           samples[i].y = sum / cnt;
         }
       }
-      // keep exact heights inside flattened zones (so roads meet plazas cleanly)
       for (let i = 0; i < samples.length; i++) {
         const s = samples[i];
         let zm = 0;
@@ -149,13 +191,12 @@ export class Terrain {
       }
       this.roads.push({ id: rd.id, width: rd.width, samples });
     }
-    this.carveRoads();
-    // 3. track
+  }
+
+  private buildTrack() {
     this.trackY = this.zoneHeight['circuit'];
     this.track = samplePath(TRACK_POINTS, true, 3);
     for (const s of this.track) s.y = this.trackY;
-    this.rasterSurface();
-    console.info(`[terrain] generated in ${(performance.now() - t0).toFixed(0)} ms`);
   }
 
   private carveRoads() {

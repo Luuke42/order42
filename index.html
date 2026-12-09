@@ -2,18 +2,26 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Meridian Isle – open-world research sandbox (prototype)</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <title>Meridian Isle – open-world research sandbox</title>
     <style>
-      html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1320; font-family: system-ui, Segoe UI, Roboto, sans-serif; }
-      #game { display: block; width: 100vw; height: 100vh; }
-      .overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(6, 10, 18, 0.78); color: #fff; z-index: 10; }
-      .card { max-width: 680px; padding: 28px 34px; background: rgba(20, 28, 40, 0.92); border-radius: 14px; box-shadow: 0 10px 40px rgba(0,0,0,.5); line-height: 1.5; }
-      .card h1 { margin: 0 0 4px; font-size: 30px; letter-spacing: .5px; }
-      .card .sub { opacity: .75; margin-bottom: 14px; }
-      .card ul { padding-left: 20px; margin: 8px 0; }
-      .notice { background: rgba(95, 240, 255, .1); border-left: 3px solid #5ff0ff; padding: 8px 12px; margin: 14px 0; font-size: 14px; }
-      button { font-size: 18px; padding: 10px 26px; border: 0; border-radius: 8px; background: #ffd84f; color: #111; cursor: pointer; font-weight: 700; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1320; font-family: system-ui, Segoe UI, Roboto, sans-serif; touch-action: none; overscroll-behavior: none; }
+      #game { display: block; width: 100vw; height: 100vh; touch-action: none; }
+      .overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 14px; background: rgba(6, 10, 18, 0.78); color: #fff; z-index: 10; }
+      .card { max-width: 700px; max-height: 92vh; overflow: auto; padding: 24px 30px; background: rgba(18, 26, 38, 0.94); border-radius: 14px; box-shadow: 0 10px 40px rgba(0,0,0,.55); line-height: 1.48; border: 1px solid rgba(255,255,255,.1); }
+      .card h1 { margin: 0 0 4px; font-size: clamp(22px, 4vw, 30px); letter-spacing: .4px; }
+      .card .sub { opacity: .78; margin-bottom: 12px; font-size: 14px; }
+      .card ul { padding-left: 18px; margin: 8px 0; font-size: 14px; }
+      .card li { margin: 4px 0; }
+      .notice { background: rgba(95, 240, 255, .1); border-left: 3px solid #5ff0ff; padding: 8px 12px; margin: 12px 0; font-size: 13px; }
+      #padStatus { font-size: 13px; margin: 8px 0 14px; font-weight: 600; }
+      #progressWrap { margin-top: 10px; }
+      .progRow { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px; color: #dbe9ff; }
+      .progTrack { height: 10px; background: rgba(255,255,255,.12); border-radius: 6px; overflow: hidden; }
+      #progressFill { height: 100%; width: 2%; background: linear-gradient(90deg, #5ff0ff, #ffd84f); border-radius: 6px; transition: width 0.16s ease-out; }
+      button { font-size: 17px; padding: 11px 28px; border: 0; border-radius: 9px; background: #ffd84f; color: #111; cursor: pointer; font-weight: 700; }
       button:hover { background: #ffe57f; }
       #pause { display: none; cursor: pointer; }
     </style>
@@ -23,20 +31,37 @@
     <div id="start" class="overlay">
       <div class="card">
         <h1>Meridian Isle</h1>
-        <div class="sub">Open-world sandbox prototype · blade duels · skateboarding · GT3 racing · starfighter flight</div>
+        <div class="sub">Open-world sandbox prototype · blade duels · dual-stick skateboarding · GT3 racing · starfighter flight</div>
         <ul>
-          <li><b>Meridian Town</b> (start) with the <b>Concrete Plaza Skatepark</b>: press <b>B</b> for your board</li>
-          <li><b>Meridian Ring</b> GT3 circuit to the east: a car waits on the grid, and one more in town</li>
+          <li><b>Meridian Town &amp; Concrete Plaza Skatepark</b> (start): press <b>B</b> / <b>D-pad ↓</b> for Skater XL dual-stick skateboarding</li>
+          <li><b>Meridian Ring</b> GT3 circuit to the east: a GT3 car waits on the grid, plus a street car in town (<b>F</b> / <b>Y</b>)</li>
           <li><b>Skyport</b> to the west: your starfighter (interceptors patrol <b>Red Canyon</b> and <b>Corsair Rock</b>)</li>
-          <li><b>Old Temple Ruins</b> in the north-west highlands: sentry droids and rogue duelists (<b>Q</b> ignites your blade)</li>
-          <li>12 <b>data shards</b> hidden around the island</li>
+          <li><b>Old Temple Ruins</b> in the north-west highlands: sentry droids &amp; rogue duelists (<b>Q</b> / <b>D-pad →</b> ignites blade)</li>
+          <li>12 <b>data shards</b> hidden across the island</li>
         </ul>
-        <div class="notice">Research prototype. <b>No data is collected, stored or transmitted.</b> All art is procedural placeholder geometry. Press <b>H</b> in game for all controls and <b>M</b> for the map.</div>
-        <div id="loading">Generating island…</div>
-        <button id="startBtn" style="display:none">Click to play</button>
+        <div class="notice">Research prototype. <b>No data is collected, stored or transmitted.</b> Animated character: Quaternius UAL (CC0). Press <b>H</b> for all controls and <b>M</b> / <b>Back</b> for the map.</div>
+        <div id="padStatus"></div>
+        <div id="progressWrap">
+          <div class="progRow"><span id="loading">Starting…</span><span id="progressPct">0%</span></div>
+          <div class="progTrack"><div id="progressFill"></div></div>
+        </div>
+        <button id="startBtn" style="display:none">Play</button>
       </div>
     </div>
-    <div id="pause" class="overlay"><div class="card" style="text-align:center"><h1>Paused</h1><div class="sub">Click to resume · H for controls</div></div></div>
+    <div id="pause" class="overlay"><div class="card" style="text-align:center"><h1>Paused</h1><div class="sub">Tap / Click or press Start / A to resume · H for controls</div></div></div>
+    <script>
+      // Catch any early script/module error so the loading screen never hangs silently.
+      (function () {
+        function showErr(msg) {
+          var el = document.getElementById('loading');
+          var fill = document.getElementById('progressFill');
+          if (el) { el.textContent = 'Error: ' + msg; el.style.color = '#ff7878'; }
+          if (fill) { fill.style.background = '#ff5050'; }
+        }
+        window.addEventListener('error', function (e) { showErr(e.message || 'Script failed to load'); });
+        window.addEventListener('unhandledrejection', function (e) { showErr((e.reason && e.reason.message) || String(e.reason)); });
+      })();
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
