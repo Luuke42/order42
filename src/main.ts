@@ -78,6 +78,7 @@ updatePadStatus();
   };
 
   const btnSkateMode = document.getElementById('btnSkateMode');
+  const btnFlightY = document.getElementById('btnFlightY');
   const btnMute = document.getElementById('btnMute');
   const syncMenuLabels = () => {
     const isOne = (game.skate as unknown as { controlScheme?: string }).controlScheme === 'skate3';
@@ -85,6 +86,11 @@ updatePadStatus();
       btnSkateMode.innerHTML = isOne
         ? 'Skate: Skate 3 <span class="key">1-Stick</span>'
         : 'Skate: Skater XL <span class="key">2-Stick</span>';
+    }
+    if (btnFlightY) {
+      btnFlightY.innerHTML = game.invertFlightY
+        ? 'Flight Pitch: Inverted <span class="key">Y-Axis</span>'
+        : 'Flight Pitch: Normal <span class="key">Y-Axis</span>';
     }
     if (btnMute) {
       btnMute.innerHTML = game.audio.muted
@@ -108,6 +114,12 @@ updatePadStatus();
     if (act === 'skateMode') {
       const sk = game.skate as unknown as { toggleControlScheme?: () => void };
       sk.toggleControlScheme?.();
+      syncMenuLabels();
+      return;
+    }
+    if (act === 'flightY') {
+      game.invertFlightY = !game.invertFlightY;
+      game.hud.toast(game.invertFlightY ? 'Flight pitch: Inverted (pull back = climb)' : 'Flight pitch: Normal (push up = climb)', '#7fd8ff');
       syncMenuLabels();
       return;
     }
@@ -145,7 +157,7 @@ updatePadStatus();
 
   document.addEventListener('pointerlockchange', () => {
     const locked = document.pointerLockElement != null;
-    if (game.started && !locked && !game.input.usingGamepad && !game.input.pad.connected && !game.input.isMobile) {
+    if (game.started && !locked && !game.hud.showBig && !game.input.usingGamepad && !game.input.pad.connected && !game.input.isMobile) {
       game.setPaused(true);
     }
   });

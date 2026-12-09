@@ -23,9 +23,9 @@ export interface Stance {
 }
 
 export const STANCES: Stance[] = [
-  { name: 'Fast', color: '#4fd8ff', hex: 0x4fd8ff, dur: 0.28, dmg: 17, chain: 5, recover: 0.06, moveMul: 0.9, blockBreak: 0.12, lunge: 4.0, twoHanded: false },
-  { name: 'Medium', color: '#ffd84f', hex: 0xffd84f, dur: 0.42, dmg: 30, chain: 3, recover: 0.13, moveMul: 0.72, blockBreak: 0.38, lunge: 5.2, twoHanded: true },
-  { name: 'Strong', color: '#ff5a4f', hex: 0xff5a4f, dur: 0.64, dmg: 56, chain: 1, recover: 0.26, moveMul: 0.48, blockBreak: 0.85, lunge: 6.8, twoHanded: true },
+  { name: 'Fast', color: '#4fd8ff', hex: 0x4fd8ff, dur: 0.27, dmg: 17, chain: 5, recover: 0.10, moveMul: 0.92, blockBreak: 0.12, lunge: 4.0, twoHanded: false },
+  { name: 'Medium', color: '#ffd84f', hex: 0xffd84f, dur: 0.40, dmg: 30, chain: 4, recover: 0.16, moveMul: 0.74, blockBreak: 0.38, lunge: 5.2, twoHanded: true },
+  { name: 'Strong', color: '#ff5a4f', hex: 0xff5a4f, dur: 0.60, dmg: 54, chain: 3, recover: 0.28, moveMul: 0.50, blockBreak: 0.85, lunge: 6.8, twoHanded: true },
 ];
 
 export type SwingKind = 'normal' | 'spin' | 'dfa';
@@ -51,22 +51,36 @@ const DIAGS: [number, number, string][] = [
   [0.0, -1.0, 'overhead cleave'],
 ];
 
-/** mx: +1 = right, my: +1 = forward. Local +X is the character's LEFT. */
+/**
+ * mx: +1 = right, my: +1 = forward. Local +X is the character's LEFT.
+ * In Jedi Academy, holding attack flows through alternating return-slashes:
+ * odd chain links reverse the blade sweep naturally back across the body!
+ */
 export function swingFromInput(mx: number, my: number, chain: number): { u: THREE.Vector3; name: string } {
   const sx = Math.abs(mx) > 0.25 ? Math.sign(mx) : 0;
   const sy = Math.abs(my) > 0.25 ? Math.sign(my) : 0;
+  const flip = chain % 2 === 1 ? -1 : 1;
   let ux: number, uy: number, name: string;
   if (sx === 0 && sy === 0) {
     const d = DIAGS[chain % DIAGS.length];
     ux = d[0]; uy = d[1]; name = d[2];
   } else if (sx === 0) {
-    ux = 0; uy = -sy; name = sy > 0 ? 'overhead cleave' : 'rising uppercut';
+    // Holding forward/back chains: Overhead -> Right-to-Left -> Left-to-Right -> Rising Uppercut
+    const mod = chain % 4;
+    if (mod === 0) { ux = 0; uy = -sy; name = sy > 0 ? 'overhead cleave' : 'rising uppercut'; }
+    else if (mod === 1) { ux = 0.76; uy = -0.65 * sy; name = 'diagonal follow-through'; }
+    else if (mod === 2) { ux = -0.76; uy = -0.65 * sy; name = 'reverse diagonal'; }
+    else { ux = 0; uy = sy; name = sy > 0 ? 'rising finisher' : 'overhead cleave'; }
   } else if (sy === 0) {
-    ux = -sx; uy = 0.08 * (chain % 2 === 0 ? -1 : 1);
-    name = sx < 0 ? 'left slash' : 'right slash';
+    // Holding left/right chains alternating back-and-forth horizontal return cuts (classic JKA!)
+    ux = -sx * flip;
+    uy = (chain % 3 === 2 ? -0.34 : 0.12 * flip);
+    name = ux > 0 ? 'left-to-right return slash' : 'right-to-left slash';
   } else {
-    ux = -sx * 0.72; uy = -sy * 0.69;
-    name = (sy > 0 ? 'high ' : 'low ') + (sx < 0 ? 'left' : 'right') + ' diagonal';
+    // Diagonal hold alternates between high/low opposing diagonals
+    ux = -sx * 0.74 * flip;
+    uy = -sy * 0.67 * (chain % 3 === 2 ? -0.85 : 1);
+    name = (uy < 0 ? 'high ' : 'low ') + (ux > 0 ? 'left' : 'right') + ' diagonal';
   }
   return { u: new THREE.Vector3(ux, uy, 0).normalize(), name };
 }
@@ -77,11 +91,12 @@ const _off = new THREE.Vector3();
 
 // Stance guards (Fast = agile low one-hand, Medium = classic two-hand ready, Strong = high overhead ready)
 const IDLE: { hilt: THREE.Vector3; dir: THREE.Vector3 }[] = [
-  { hilt: new THREE.Vector3(-0.28, 1.04, 0.34), dir: new THREE.Vector3(-0.25, 0.62, 0.74).normalize() },
-  { hilt: new THREE.Vector3(-0.08, 1.06, 0.38), dir: new THREE.Vector3(0.22, 0.82, 0.52).normalize() },
-  { hilt: new THREE.Vector3(-0.18, 1.46, 0.22), dir: new THREE.Vector3(0.25, 0.85, -0.45).normalize() },
+  { hilt: new THREE.Vector3(-0.24, 1.04, 0.36), dir: new THREE.Vector3(-0.18, 0.62, 0.76).normalize() },
+  { hilt: new THREE.Vector3(-0.08, 1.08, 0.40), dir: new THREE.Vector3(0.24, 0.82, 0.52).normalize() },
+  { hilt: new THREE.Vector3(-0.16, 1.44, 0.24), dir: new THREE.Vector3(0.24, 0.85, -0.45).normalize() },
 ];
-const BLOCK = { hilt: new THREE.Vector3(-0.26, 1.24, 0.44), dir: new THREE.Vector3(0.95, 0.38, 0.18).normalize() };
+// Crisp diagonal defensive Jedi guard across the chest (stable, centered, zero awkward twist)
+const BLOCK = { hilt: new THREE.Vector3(-0.20, 1.18, 0.46), dir: new THREE.Vector3(0.82, 0.54, 0.18).normalize() };
 
 /** Whip-through curve: short windup (0..0.2), explosive strike (0.2..0.72), smooth settle (0.72..1). */
 function swingCurve(p: number): number {
@@ -136,11 +151,11 @@ export function bladePose(
   }
 
   const idle = IDLE[stance] ?? IDLE[1];
-  const b = Math.sin(breathT * 2.2) * 0.025;
+  const b = Math.sin(breathT * 2.2) * 0.02 * (1 - blocking * 0.8);
   hilt.copy(idle.hilt).lerp(BLOCK.hilt, blocking);
   hilt.y += b;
   dir.copy(idle.dir).lerp(BLOCK.dir, blocking).normalize();
-  return { active: false, twistYaw: blocking * 0.22, twistPitch: 0.05 };
+  return { active: false, twistYaw: blocking * 0.10, twistPitch: 0.04 + blocking * 0.06 };
 }
 
 /** Pose the Avatar's torso & hands to hold the energy blade naturally. */

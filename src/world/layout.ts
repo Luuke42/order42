@@ -79,6 +79,8 @@ export const SPAWNS = {
   ship: { x: -480, z: 300, yaw: Math.PI * 0.75 },
   awing: { x: -410, z: 360, yaw: Math.PI * 0.75 },
   tieInterceptor: { x: -560, z: 360, yaw: Math.PI * 0.75 },
+  ywing: { x: -430, z: 255, yaw: Math.PI * 0.75 },
+  tieBomber: { x: -535, z: 255, yaw: Math.PI * 0.75 },
 };
 
 export const SKATEPARK = { x: 140, z: 310, w: 100, d: 80 };

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { Saber } from './humanoid';
+import { DenimJeans } from './jeansCloth';
 import { toonGradient } from '../core/toon';
 
 /**
@@ -53,7 +54,7 @@ function rotateBoneWorld(bone: THREE.Object3D, from: THREE.Vector3, to: THREE.Ve
   bone.updateMatrixWorld(true);
 }
 
-export interface AvatarColors { main: number; joints: number; blade?: number; bladeLight?: boolean }
+export interface AvatarColors { main: number; joints: number; blade?: number; bladeLight?: boolean; jeans?: boolean }
 
 export class Avatar {
   root = new THREE.Group();
@@ -61,8 +62,10 @@ export class Avatar {
   model: THREE.Object3D;
   mixer: THREE.AnimationMixer;
   saber: Saber;
+  jeans: DenimJeans | null = null;
   private actions = new Map<string, THREE.AnimationAction>();
   private bones = new Map<string, THREE.Bone>();
+  private savedQuats = new Map<THREE.Bone, THREE.Quaternion>();
   private baseName = '';
   private shot: THREE.AnimationAction | null = null;
   private shotT = 0;
@@ -115,6 +118,34 @@ export class Avatar {
     this.saber = new Saber(colors.blade ?? 0x4fd8ff, !!colors.bladeLight);
     this.root.add(this.saber.group);
     this.play('Idle_Loop', 0);
+    // Snapshot initial bind/idle quaternions so procedural IK/twist/look never accumulate across frames
+    this.snapshotProceduralBones();
+    if (colors.jeans) this.jeans = new DenimJeans(this);
+  }
+
+  updateJeans(dt: number) {
+    if (this.jeans) this.jeans.update(dt);
+  }
+
+  private get proceduralBones(): THREE.Bone[] {
+    return [
+      ...this.spine,
+      this.head,
+      ...this.arm.L, ...this.arm.R,
+      ...this.leg.L, ...this.leg.R,
+    ];
+  }
+
+  private restoreProceduralBones() {
+    for (const [b, q] of this.savedQuats) b.quaternion.copy(q);
+  }
+
+  private snapshotProceduralBones() {
+    for (const b of this.proceduralBones) {
+      let q = this.savedQuats.get(b);
+      if (!q) { q = new THREE.Quaternion(); this.savedQuats.set(b, q); }
+      q.copy(b.quaternion);
+    }
   }
 
   has(name: string) { return this.actions.has(name); }
@@ -149,23 +180,44 @@ export class Avatar {
 
   clearShot(fade = 0.18) { if (this.shot) { this.shot.fadeOut(fade); this.shot = null; } }
 
-  locomotion(speed: number, grounded: boolean, swimming: boolean, vy = 0, armed = false) {
+  locomotion(speed: number, grounded: boolean, swimming: boolean, vy = 0, armed = false, blocking = false, localFwd = 1, localRight = 0) {
     this.body.position.set(0, 0, 0);
     this.body.rotation.set(0, 0, 0);
     if (swimming) { this.play(speed > 0.5 ? 'Swim_Fwd_Loop' : 'Swim_Idle_Loop', 0.25); return; }
     if (!grounded) { this.play(vy > 1.5 ? 'Jump_Start' : 'Jump_Loop', 0.14); return; }
-    if (speed < 0.25) this.play(armed && this.has('Sword_Idle') ? 'Sword_Idle' : 'Idle_Loop', 0.2);
-    else if (speed < 2.8) this.play('Walk_Loop', 0.18, Math.max(0.55, speed / 1.55));
+    if (speed < 0.25) {
+      // Use stable Idle_Loop when blocking so the torso stays planted firmly in guard (no swaying/spinning!)
+      const idleClip = !blocking && armed && this.has('Sword_Idle') ? 'Sword_Idle' : 'Idle_Loop';
+      this.play(idleClip, 0.16, blocking ? 0.45 : 1);
+      return;
+    }
+    // Directional combat footwork when lightsaber is ignited
+    if (armed && speed < 6.2) {
+      const back = localFwd < -0.35;
+      const clip = speed < 3.1 ? 'Walk_Loop' : 'Jog_Fwd_Loop';
+      const rate = Math.max(0.65, speed / (speed < 3.1 ? 1.7 : 4.1));
+      // Reverse stride playback smoothly when backpedaling in a duel!
+      this.play(clip, 0.14, back ? -rate : rate);
+      // Athletic combat strafe lean (tilt slightly into movement direction)
+      const leanX = THREE.MathUtils.clamp(localFwd * 0.08, -0.09, 0.11);
+      const leanZ = THREE.MathUtils.clamp(-localRight * 0.10, -0.12, 0.12);
+      this.body.rotation.set(leanX, 0, leanZ);
+      return;
+    }
+    if (speed < 2.8) this.play('Walk_Loop', 0.18, Math.max(0.55, speed / 1.55));
     else if (speed < 6.4) this.play('Jog_Fwd_Loop', 0.16, Math.max(0.75, speed / 4.0));
     else this.play('Sprint_Loop', 0.15, Math.max(0.85, speed / 6.8));
   }
 
   update(dt: number) {
+    // Restore pre-IK/pre-twist bone quaternions BEFORE updating the mixer so procedural rotations NEVER accumulate!
+    this.restoreProceduralBones();
     this.mixer.update(dt);
     if (this.shot) {
       this.shotT -= dt;
       if (this.shotT <= 0) { this.shot.fadeOut(0.18); this.shot = null; }
     }
+    this.snapshotProceduralBones();
     this.root.updateMatrixWorld(true);
   }
 
@@ -236,5 +288,8 @@ export class Avatar {
     this.head.updateMatrixWorld(true);
   }
 
-  setVisible(v: boolean) { this.root.visible = v; }
+  setVisible(v: boolean) {
+    this.root.visible = v;
+    if (this.jeans) this.jeans.setVisible(v);
+  }
 }

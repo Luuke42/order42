@@ -37,6 +37,12 @@ export class Audio {
   private boostGain!: GainNode;
   private boostFilter!: BiquadFilterNode;
 
+  // Flash Speed Force rushing wind + electric hum
+  private flashGain!: GainNode;
+  private flashFilter!: BiquadFilterNode;
+  private flashOsc!: OscillatorNode;
+  private flashOscGain!: GainNode;
+
   listener = new THREE.Vector3();
   muted = false;
 
@@ -139,6 +145,18 @@ export class Audio {
     this.boostGain = this.ctx.createGain(); this.boostGain.gain.value = 0;
     boostSrc.connect(this.boostFilter); this.boostFilter.connect(this.boostGain); this.boostGain.connect(this.master);
     boostSrc.start();
+
+    // ---- Flash Speed Force (rushing wind + high-energy electric pulse) ----
+    const flashSrc = this.ctx.createBufferSource(); flashSrc.buffer = this.pinkBuf; flashSrc.loop = true;
+    this.flashFilter = this.ctx.createBiquadFilter(); this.flashFilter.type = 'bandpass'; this.flashFilter.frequency.value = 520; this.flashFilter.Q.value = 0.9;
+    this.flashGain = this.ctx.createGain(); this.flashGain.gain.value = 0;
+    flashSrc.connect(this.flashFilter); this.flashFilter.connect(this.flashGain); this.flashGain.connect(this.master);
+    flashSrc.start();
+
+    this.flashOsc = this.ctx.createOscillator(); this.flashOsc.type = 'triangle'; this.flashOsc.frequency.value = 185;
+    this.flashOscGain = this.ctx.createGain(); this.flashOscGain.gain.value = 0;
+    this.flashOsc.connect(this.flashOscGain); this.flashOscGain.connect(this.master);
+    this.flashOsc.start();
   }
 
   setMuted(m: boolean) {
@@ -278,6 +296,26 @@ export class Audio {
   blaster(at: THREE.Vector3) {
     if (!this.ctx) return;
     this.tone('triangle', 840, 175, 0.16, 0.14, at);
+  }
+  lightningZap() {
+    if (!this.ctx) return;
+    this.noise(this.pinkBuf, 2800 + Math.random() * 1400, 3.2, 0.11, 0.055);
+    this.tone('triangle', 920 + Math.random() * 480, 260, 0.06, 0.05);
+  }
+  repairPulse() {
+    if (!this.ctx) return;
+    this.tone('sine', 520, 880, 0.065, 0.08);
+    this.noise(this.pinkBuf, 2400, 3.0, 0.06, 0.05);
+  }
+
+  speedForce(intensity: number) {
+    if (!this.ctx || !this.flashGain || !this.flashOscGain) return;
+    const t = this.ctx.currentTime;
+    const lvl = Math.max(0, Math.min(1, intensity));
+    this.flashFilter.frequency.setTargetAtTime(340 + lvl * 920, t, 0.07);
+    this.flashGain.gain.setTargetAtTime(lvl * 0.16, t, 0.07);
+    this.flashOsc.frequency.setTargetAtTime(140 + lvl * 210, t, 0.07);
+    this.flashOscGain.gain.setTargetAtTime(lvl * 0.045, t, 0.07);
   }
 
   grind(on: boolean) {

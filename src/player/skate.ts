@@ -125,8 +125,8 @@ const GRAB_META: Record<Exclude<GrabType, 'none'>, { label: string; basePts: num
   rocket:     { label: 'Rocket Air',  basePts: 235, ratePts: 360 },
 };
 
-const FLIP_SINGLE_DUR = 0.39;
-const FLIP_ROLL_SPEED = (Math.PI * 2) / FLIP_SINGLE_DUR; // ~16.11 rad/s real-time board flip rate
+const FLIP_SINGLE_DUR = 0.29;
+const FLIP_ROLL_SPEED = (Math.PI * 2) / FLIP_SINGLE_DUR; // ~21.7 rad/s crisp realistic street flip rate
 
 const _g = { h: 0, normal: new THREE.Vector3(), structure: false };
 const _tmp = new THREE.Vector3(), _tmp2 = new THREE.Vector3(), _tmp3 = new THREE.Vector3(), _c = new THREE.Vector3();
@@ -138,7 +138,7 @@ const _poleA = new THREE.Vector3(), _poleB = new THREE.Vector3();
 const _kneeFront = new THREE.Vector3(), _kneeBack = new THREE.Vector3();
 const _footFront = new THREE.Vector3(), _footBack = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0), FWD = new THREE.Vector3(0, 0, 1), RIGHT = new THREE.Vector3(1, 0, 0);
-const G = 10.6; // slightly snappy Skate-3 gravity
+const G = 20.5; // realistic grounded street-skate gravity (zero floatiness!)
 
 export class Skate {
   deck = new SkateboardMesh();
@@ -161,6 +161,8 @@ export class Skate {
   private boardShove = 0;
   private boardPitch = 0;
   private landSquash = 0;
+  private landSquashVis = 0;
+  private catchPopVis = 0;
   private carveVisual = 0;
   private powerslideVisual = 0;
   private powersliding = false;
@@ -192,6 +194,7 @@ export class Skate {
 
   private pushT = 0;
   private pushCD = 0;
+  private pushFoot: 'back' | 'front' = 'back';
 
   // Dual-stick state (exposed for HUD dual-stick widget!)
   leftStick = new THREE.Vector2();
@@ -348,8 +351,8 @@ export class Skate {
     const inp = this.game.input;
     if (this.bail > 0) return;
 
-    // Toggle Regular / Goofy (Switch) stance
-    if (inp.padPressed(PAD.X) || inp.pressed('KeyG')) {
+    // Toggle Regular / Goofy (Switch) stance on D-pad Right or G (so Cross/A and Square/X push with the two feet!)
+    if (inp.padPressed(PAD.RIGHT) || inp.pressed('KeyG')) {
       this.goofy = !this.goofy;
       this.game.hud.toast(
         this.goofy
@@ -860,7 +863,7 @@ export class Skate {
       this.queuePop({
         kind: 'dolphin', baseName: 'Dolphin Flip',
         roll: flipSign * Math.PI, shove: 0, pitch: 0,
-        pitchSpin: nollie ? -Math.PI : Math.PI, dur: 0.50, pts: 500,
+        pitchSpin: nollie ? -Math.PI : Math.PI, dur: 0.36, pts: 500,
         nollie, isKick: true,
       });
       return;
@@ -870,7 +873,7 @@ export class Skate {
       this.queuePop({
         kind: 'impossible', baseName: 'Impossible',
         roll: 0, shove: 0, pitch: 0,
-        pitchSpin: nollie ? Math.PI * 2 : -Math.PI * 2, dur: 0.54, pts: 520,
+        pitchSpin: nollie ? Math.PI * 2 : -Math.PI * 2, dur: 0.38, pts: 520,
         nollie,
       });
       return;
@@ -884,7 +887,7 @@ export class Skate {
           kind: isKick ? 'treflip' : 'laser',
           baseName: isKick ? '360 Flip' : 'Laser Flip',
           roll, shove: -scoopDir * Math.PI * 2,
-          dur: 0.56, pts: isKick ? 550 : 580,
+          dur: 0.38, pts: isKick ? 550 : 580,
           nollie, isKick,
         });
       } else if (sameDir) {
@@ -892,7 +895,7 @@ export class Skate {
           kind: isKick ? 'varialKick' : 'varialHeel',
           baseName: isKick ? 'Varial Kickflip' : 'Varial Heelflip',
           roll, shove: -scoopDir * Math.PI,
-          dur: 0.48, pts: 400,
+          dur: 0.34, pts: 400,
           nollie, isKick,
         });
       } else if (bigScoop) {
@@ -902,7 +905,7 @@ export class Skate {
           baseName: isKick ? '360 Hardflip' : '360 Inward Heelflip',
           roll, shove: -scoopDir * Math.PI * 2,
           pitch: nollie ? 0.98 : -0.98,
-          dur: 0.60, pts: 650,
+          dur: 0.42, pts: 650,
           nollie, isKick,
         });
       } else {
@@ -912,7 +915,7 @@ export class Skate {
           baseName: isKick ? 'Hardflip' : 'Inward Heelflip',
           roll, shove: -scoopDir * Math.PI,
           pitch: nollie ? 1.05 : -1.05,
-          dur: 0.50, pts: 480,
+          dur: 0.36, pts: 480,
           nollie, isKick,
         });
       }
@@ -932,12 +935,12 @@ export class Skate {
         kind: bigScoop ? 'shuv360' : 'shuv',
         baseName: side + (bigScoop ? '360 Shuv' : 'Pop Shove-it'),
         roll: 0, shove: -scoopDir * turns,
-        dur: bigScoop ? 0.50 : 0.42, pts: bigScoop ? 420 : 260,
+        dur: bigScoop ? 0.36 : 0.30, pts: bigScoop ? 420 : 260,
         nollie,
       });
     } else {
       this.queuePop({ kind: 'ollie', baseName: 'Ollie', roll: 0, shove: 0, dur: 0, pts: 100, nollie });
-      this.flickWindow = 0.15;
+      this.flickWindow = 0.13;
     }
   }
 
@@ -973,7 +976,7 @@ export class Skate {
       kind === 'lateHeel' ? -flipSign * Math.PI * 2 :
       0;
     const shove = kind === 'lateShuv' ? shuvSign * Math.PI : 0;
-    const dur = kind === 'lateShuv' ? 0.34 : 0.36;
+    const dur = kind === 'lateShuv' ? 0.25 : 0.27;
     const pts = (kind === 'lateShuv' ? 380 : 430) + bonus;
 
     this.trick = {
@@ -1128,7 +1131,8 @@ export class Skate {
   // ---------------------------------------------------------------- physics
   fixed(h: number) {
     const game = this.game, inp = game.input, phys = game.phys;
-    this.landSquash = Math.max(0, this.landSquash - h * 4.5);
+    this.landSquash = Math.max(0, this.landSquash - h * 2.8);
+    this.catchPopVis = Math.max(0, this.catchPopVis - h * 5.0);
 
     if (this.bail > 0) {
       this.bail -= h;
@@ -1158,7 +1162,10 @@ export class Skate {
 
     this.pushCD -= h; this.pushT = Math.max(0, this.pushT - h); this.grindCooldown -= h;
     const carve = this.carveInput();
-    const pushing = inp.down('KeyW') || inp.padDown(PAD.A);
+    // Dual-foot pushing: Cross/A (or W) pushes with back foot; Square/X pushes with front foot!
+    const pushBack = inp.down('KeyW') || inp.padDown(PAD.A);
+    const pushFront = inp.padDown(PAD.X);
+    const pushing = pushBack || pushFront;
     const braking = inp.down('KeyS') || inp.padDown(PAD.B) || this.powersliding;
 
     if (this.pendingPop) { this.pop(this.pendingPop); this.pendingPop = null; }
@@ -1170,10 +1177,11 @@ export class Skate {
       _tmp.addScaledVector(n, -_tmp.dot(n));
       this.vel.addScaledVector(_tmp, h);
 
-      // Push rhythm (pushes in current rolling direction so Fakie riding accelerates smoothly too!)
+      // Dual-foot push rhythm (A/Cross = back foot, X/Square = front foot / mongo; works in Fakie too!)
       const sp = this.vel.length();
       if (pushing && !braking && this.pushCD <= 0 && sp < 10.8) {
         if (sp < 0.45) this.fakie = false;
+        this.pushFoot = pushFront && !pushBack ? 'front' : 'back';
         const pushDir = this.fakie ? -1 : 1;
         this.vel.addScaledVector(this.heading, pushDir * (sp < 1.2 ? 3.1 : 2.2));
         this.pushCD = 0.56; this.pushT = 0.44;
@@ -1332,6 +1340,7 @@ export class Skate {
       this.boardShove = Math.round(tr.shove / Math.PI) * Math.PI;
       this.boardPitch = 0;
     }
+    this.catchPopVis = 1;
     this.game.audio.catchBoard();
     this.game.input.rumble(40, 0.25, 0.15);
   }
@@ -1429,14 +1438,16 @@ export class Skate {
 
     if (this.grind) {
       this.vel.copy(this.grind.dirV).multiplyScalar(this.grind.speed);
-      this.vel.y = 4.6;
-      this.grind = null; this.grindCooldown = 0.28;
+      this.vel.y = 5.65;
+      this.grind = null; this.grindCooldown = 0.26;
       this.game.audio.grind(false);
       this.startAir();
     } else if (this.grounded) {
-      const pop = 4.55;
-      this.vel.addScaledVector(this.normal, pop * 0.65);
-      this.vel.y += pop * 0.52;
+      // Realistic street ollie height (~0.92 m tap to ~1.16 m full crouch pop under G=20.5)
+      const charge = clamp(Math.max(this.backLoad, this.frontLoad, 0.55), 0.55, 1.0);
+      const pop = 5.35 + charge * 1.45;
+      this.vel.addScaledVector(this.normal, pop * 0.58);
+      this.vel.y += pop * 0.45;
       this.startAir();
     } else return;
 
@@ -1592,17 +1603,19 @@ export class Skate {
 
     this.scoreAirTricks(true);
 
+    const impactVy = Math.abs(this.vel.y);
     this.pos.y = h;
     this.normal.copy(n);
     this.vel.addScaledVector(n, -this.vel.dot(n));
     this.grounded = true;
-    this.landSquash = clamp(this.airT * 1.15, 0.25, 1.0);
+    // Deep, realistic impact crouch scaled directly by downward landing velocity (stair drops compress deeply!)
+    this.landSquash = clamp(impactVy / 8.8, 0.44, 1.35);
     this.trick = null; this.boardRoll = 0; this.boardShove = 0; this.boardPitch = 0;
     this.grab = 'none'; this.grabT = 0; this.scoredGrab = 'none'; this.grabTimes = {};
-    this.game.fx.burst(this.pos.clone().setY(this.pos.y + 0.05), 0xd8d2c8, 10, 2.2, { life: 0.35 });
+    this.game.fx.burst(this.pos.clone().setY(this.pos.y + 0.05), 0xd8d2c8, Math.round(8 + impactVy * 1.1), 2.5, { life: 0.32 });
     this.game.audio.land();
-    this.game.input.rumble(75, 0.3, 0.45);
-    this.game.cam.shake(clamp(this.airT * 0.14, 0.05, 0.24));
+    this.game.input.rumble(Math.round(55 + impactVy * 5), clamp(impactVy / 14, 0.25, 0.6), clamp(impactVy / 12, 0.3, 0.75));
+    this.game.cam.shake(clamp(impactVy * 0.022, 0.04, 0.28));
 
     // If holding manual position on landing, chain directly into manual instead of banking!
     const back = this.backFootStick, front = this.frontFootStick;
@@ -1860,33 +1873,41 @@ export class Skate {
     }
     this.deck.group.updateMatrixWorld(true);
 
-    // Posture crouch & torso arch/lean per trick & grab
+    // Smooth spring-damped landing impact absorption (snaps down fast on touchdown, springs back smoothly!)
+    const squashRate = this.landSquash > this.landSquashVis ? 28 : 6.2;
+    this.landSquashVis = damp(this.landSquashVis, this.landSquash, squashRate, dt);
+
+    // Expressive realistic skater posture: pre-pop coil, mid-air knee tuck, and deep landing crouch!
+    const prePopCoil = this.grounded ? Math.max(this.backLoad, this.frontLoad, Math.max(0, this.stick.y) * 0.75) : 0;
+    const airKneeTuck = !this.grounded ? clamp(0.45 + Math.max(0, 1 - Math.abs(this.vel.y) / 6.5) * 0.38, 0.35, 0.85) : 0;
     const baseCrouch = clamp(
-      Math.max(this.backLoad, this.frontLoad, this.landSquash * 0.9, Math.max(0, this.stick.y) * 0.7) +
-      (this.grind ? 0.35 : 0) + (!this.grounded ? 0.45 : 0) + (this.powersliding ? 0.45 : 0),
-      0, 1,
+      Math.max(prePopCoil * 0.92, this.landSquashVis * 1.05, airKneeTuck) +
+      (this.grind ? 0.36 : 0) + (this.powersliding ? 0.48 : 0) + this.catchPopVis * 0.14,
+      0, 1.25,
     );
     const grabExtraCrouch =
       this.grab === 'cannonball' ? 0.45 :
       this.grab === 'method' || this.grab === 'japan' ? 0.25 :
       this.grab === 'rocket' ? 0.22 :
       this.grab === 'christ' ? -0.38 : 0;
-    const crouch = clamp(baseCrouch + grabExtraCrouch * this.grabBlend, 0, 1);
+    const crouch = clamp(baseCrouch + grabExtraCrouch * this.grabBlend, 0, 1.25);
 
     av.play('Idle_Loop', 0.15);
-    av.root.position.copy(this.pos).addScaledVector(up, 0.08 + lift * (1 - this.christBlend) * 0.42);
+    av.root.position.copy(this.pos).addScaledVector(up, 0.08 + lift * (1 - this.christBlend) * 0.35);
 
     const torsoPitch =
       this.grab === 'method' ? -0.16 * this.grabBlend :
       this.grab === 'christ' ? -0.10 * this.christBlend :
       this.grab === 'cannonball' ? 0.50 * this.grabBlend :
       this.grab === 'rocket' ? 0.44 * this.grabBlend :
-      0.14 + crouch * 0.24 + this.carveVisual * (this.goofy ? -0.22 : 0.22);
-    const torsoRoll =
+      0.13 + crouch * 0.28 + this.landSquashVis * 0.22 + this.carveVisual * (this.goofy ? -0.22 : 0.22);
+    const coilShiftRoll = this.grounded ? (this.backLoad * 0.14 - this.frontLoad * 0.14) * flipSign : 0;
+    const torsoRoll = coilShiftRoll +
       (this.grab === 'nosegrab' ? -0.18 * flipSign * this.grabBlend :
        this.grab === 'tailgrab' || this.grab === 'benihana' ? 0.18 * flipSign * this.grabBlend : 0);
 
-    av.body.position.set(0, -crouch * 0.26 + (flipping ? 0.12 : 0), 0);
+    const hipDrop = -crouch * 0.33 + (flipping ? 0.16 : 0);
+    av.body.position.set(0, hipDrop, 0);
     av.body.rotation.set(torsoPitch, 0, torsoRoll);
     av.update(dt);
 
@@ -1917,8 +1938,15 @@ export class Skate {
     const tailW = deckSwapped ? rawNoseW : rawTailW;
     const deckEndSign = deckSwapped ? -1 : 1;
     if (flipping) {
-      noseW.addScaledVector(up, 0.22);
-      tailW.addScaledVector(up, 0.22);
+      // Realistic flick & mid-air knee tuck: front foot kicks forward/outward off nose while back foot hovers ready to catch!
+      const flickPhase = Math.sin(Math.min(1, this.trick!.t / Math.max(0.22, this.trick!.dur)) * Math.PI);
+      noseW.addScaledVector(up, 0.18 + flickPhase * 0.16).addScaledVector(fwd, flickPhase * 0.18);
+      tailW.addScaledVector(up, 0.16 + flickPhase * 0.12);
+    } else if (!this.grounded && this.airT < 0.12 && this.trick && !this.trick.nollie) {
+      // Crisp tail-pop snap right off takeoff!
+      const popSnap = 1 - this.airT / 0.12;
+      tailW.addScaledVector(up, -popSnap * 0.10);
+      noseW.addScaledVector(up, popSnap * 0.12);
     }
 
     // Outward athletic knee bend poles
@@ -1945,22 +1973,29 @@ export class Skate {
       const p = 1 - this.pushT / 0.44;
       const swing = Math.sin(p * Math.PI);
       const pushTravel = this.fakie ? -1 : 1;
-      const pushFoot = _grabWorldB.copy(this.pos)
+      const pushFootPos = _grabWorldB.copy(this.pos)
         .addScaledVector(riderFwd, 0.28)
         .addScaledVector(fwd, (0.28 - p * 0.75) * pushTravel)
         .addScaledVector(up, (1 - swing) * 0.16);
-      av.plantFoot(frontSide, noseW, _kneeFront, 1);
-      av.plantFoot(backSide, pushFoot, _kneeBack, 1);
+      if (this.pushFoot === 'front') {
+        // Front-foot (Square / X) push: back foot stays planted on tail while front foot swings alongside!
+        av.plantFoot(frontSide, pushFootPos, _kneeFront, 1);
+        av.plantFoot(backSide, tailW, _kneeBack, 1);
+      } else {
+        // Back-foot (Cross / A) push: front foot stays planted on nose while back foot swings alongside!
+        av.plantFoot(frontSide, noseW, _kneeFront, 1);
+        av.plantFoot(backSide, pushFootPos, _kneeBack, 1);
+      }
     } else {
       av.plantFoot(frontSide, noseW, _kneeFront, 1);
       av.plantFoot(backSide, tailW, _kneeBack, 1);
     }
 
-    // ---- Dynamic Skate-3 balance arms & exact two-bone IK for all 12 Grabs ----
+    // ---- Dynamic realistic balance arms (flare outward & drop slightly to absorb landing impacts!) ----
     const sway = Math.sin(this.game.time * (this.grind || this.manual !== 'none' ? 5.5 : 2.2)) *
       (this.grind || this.manual !== 'none' ? 0.18 : 0.04);
-    const armOut = 0.52 + crouch * 0.14 + (this.grind || !this.grounded ? 0.16 : 0);
-    const armY = 1.05 - crouch * 0.22;
+    const armOut = 0.50 + crouch * 0.14 + this.landSquashVis * 0.16 + (this.grind || !this.grounded ? 0.16 : 0);
+    const armY = 1.06 - crouch * 0.26 - this.landSquashVis * 0.12 + (!this.grounded ? 0.12 : 0);
     const armLTarget = new THREE.Vector3(armOut, armY + sway, 0.16 - this.carveVisual * 0.12);
     const armRTarget = new THREE.Vector3(-armOut, armY - sway, 0.14 + this.carveVisual * 0.12);
     // High expressive counterbalance free-arm targets during one-hand grabs

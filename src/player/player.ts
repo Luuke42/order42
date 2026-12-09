@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Game } from '../game';
 import { Avatar } from '../entities/avatar';
 import { PAD } from '../core/input';
-import { clamp, dampAngle, segSegDist } from '../core/math';
+import { clamp, damp, dampAngle, segSegDist } from '../core/math';
 import { bladePose, poseAvatarToSaber, STANCES, Swing, swingFromInput } from '../combat/saber';
 import { WATER_LEVEL } from '../world/terrain';
 import type { GroundEnemy } from '../ai/enemies';
@@ -36,7 +36,21 @@ export class Player {
   private chain = 0;
   private recoverT = 0;
   private queued = false;
+  private attackHeld = false;
   blockHeld = false;
+
+  // "The Flash" Super Speed (Speed Force)
+  flashActive = false;
+  flashIntensity = 0; // 0..1 smooth visual/audio/FOV intensity
+  private flashCharge = 0;
+  private flashBank = 0;
+  private flashWaterRun = false;
+  private flashZapCD = 0;
+  private flashSparkAcc = 0;
+  private flashBoltTimer = 0;
+  private flashBolts: { line: THREE.Line; pts: Float32Array }[] = [];
+  private flashLight: THREE.PointLight;
+  private blockBlend = 0;
   private blockStartTime = -99;
   private autoBlock = 0;
   private spinCD = 0;
@@ -52,9 +66,44 @@ export class Player {
   readonly bladeB = new THREE.Vector3();
 
   constructor(private game: Game) {
-    this.avatar = new Avatar({ main: 0xdce3ec, joints: 0x2a4d7c, blade: 0x4fd8ff, bladeLight: true });
+    this.avatar = new Avatar({ main: 0xdce3ec, joints: 0x2a4d7c, blade: 0x4fd8ff, bladeLight: true, jeans: true });
     game.scene.add(this.avatar.root);
     game.scene.add(this.avatar.saber.trail);
+
+    // 3D Speed Force golden lightning streams around the player
+    const boltColors = [0xffe44d, 0xffaa22, 0xfff6b8, 0xffc830, 0xff8818];
+    const segs = 12;
+    for (let i = 0; i < boltColors.length; i++) {
+      const pts = new Float32Array((segs + 1) * 3);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+      const mat = new THREE.LineBasicMaterial({
+        color: boltColors[i],
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const line = new THREE.Line(geo, mat);
+      line.frustumCulled = false;
+      line.visible = false;
+      game.scene.add(line);
+      this.flashBolts.push({ line, pts });
+    }
+    this.flashLight = new THREE.PointLight(0xffcb38, 0, 11, 2);
+    game.scene.add(this.flashLight);
+  }
+
+  /** Hide Speed Force visuals immediately (e.g. when entering a vehicle or dying). */
+  clearFlashVisuals() {
+    this.flashActive = false;
+    this.flashIntensity = 0;
+    this.flashCharge = 0;
+    this.flashBank = 0;
+    this.flashWaterRun = false;
+    for (const b of this.flashBolts) b.line.visible = false;
+    this.flashLight.intensity = 0;
+    this.avatar.body.rotation.set(0, 0, 0);
   }
 
   /** Backward-compatible alias for any callers referencing `.humanoid`. */
@@ -194,9 +243,22 @@ export class Player {
     this.blockHeld = sab.on && (inp.mouseDown(2) || inp.pad.lt > 0.45);
     if (this.blockHeld && !prevBlock) this.blockStartTime = this.game.time;
 
+    // "The Flash" Super Speed: hold Ctrl on keyboard, or hold LT / LB (when blade holstered) on gamepad
+    const padFlash = !sab.on && (inp.pad.lt > 0.35 || inp.padDown(PAD.LB));
+    const kbFlash = inp.down('ControlLeft') || inp.down('ControlRight');
+    const wasFlash = this.flashActive;
+    this.flashActive = (kbFlash || padFlash) && !this.isRolling && !this.blockHeld && !this.swing;
+    if (this.flashActive && !wasFlash) {
+      this.game.audio.lightningZap();
+      this.game.input.rumble(110, 0.35, 0.45);
+    }
+
     const attackPressed = inp.mousePressed(0) || inp.padPressed(PAD.X) || inp.rtPressed(0.45);
     const attackHeld = inp.mouseDown(0) || inp.padDown(PAD.X) || inp.pad.rt > 0.45;
-    const spinCombo = (inp.mouseDown(2) || inp.mousePressed(2) || inp.pad.lt > 0.45 || inp.padDown(PAD.LB));
+    this.attackHeld = attackHeld;
+    // Spin attack triggers when tapping LMB+RMB together (<0.16s), or RB+X on gamepad — holding RMB to block and then clicking LMB performs a crisp counter-slash instead of accidental spinning!
+    const freshBlockTap = this.blockHeld && (this.game.time - this.blockStartTime) < 0.16;
+    const spinCombo = freshBlockTap || inp.mousePressed(2) || (inp.padDown(PAD.RB) && inp.padPressed(PAD.X));
 
     if (attackPressed && !this.isRolling) {
       if (!sab.on) {
@@ -211,8 +273,8 @@ export class Player {
       }
     }
 
-    // Hold-to-chain in Fast/Medium stance
-    if (sab.on && !this.swing && !this.isRolling && this.recoverT <= 0 && attackHeld && this.chain > 0 && this.chain < STANCES[this.stance].chain) {
+    // Jedi Academy hold-to-combo: holding attack repeats a fluid multi-hit combo chain!
+    if (sab.on && !this.swing && !this.isRolling && !this.blockHeld && this.recoverT <= 0 && attackHeld) {
       this.startSwing('normal');
     }
   }
@@ -245,7 +307,13 @@ export class Player {
       this.vel.y = Math.max(this.vel.y, 7.6);
     } else {
       const { u, name } = swingFromInput(mv.x, mv.y, this.chain);
-      this.swing = { u, t: 0, dur: st.dur, dmg: st.dmg, kind, hit: new Set(), chain: this.chain, name, lungeDone: false, whooshed: false };
+      const isFinisher = this.chain === st.chain - 1;
+      this.swing = {
+        u, t: 0,
+        dur: st.dur * (isFinisher ? 1.08 : 1.0),
+        dmg: Math.round(st.dmg * (isFinisher ? 1.18 : 1.0)),
+        kind, hit: new Set(), chain: this.chain, name, lungeDone: false, whooshed: false,
+      };
       this.chain++;
     }
     this.queued = false;
@@ -304,42 +372,75 @@ export class Player {
       const ml = Math.hypot(wx, wz);
       if (ml > 1) { wx /= ml; wz /= ml; }
       const sprint = inp.down('ShiftLeft') || inp.padDown(PAD.L3);
+      if (this.flashActive) this.flashCharge = Math.min(1, this.flashCharge + h * 3.1);
+      else this.flashCharge = Math.max(0, this.flashCharge - h * 4.5);
+
       let speed = sprint ? 8.6 : 5.3;
-      if (this.saberOn) speed = sprint ? 7.2 : 4.8;
-      if (this.swing) speed *= this.swing.kind === 'spin' ? 0.55 : STANCES[this.stance].moveMul;
-      if (this.blockHeld) speed *= 0.55;
-      if (this.swimming) speed = 2.8;
+      if (this.saberOn) speed = sprint ? 7.8 : 5.5;
+      if (this.flashCharge > 0.01 && !this.swing && !this.blockHeld) {
+        // The Flash super speed ramp up to 48 m/s (~173 km/h)
+        const flashTop = 18 + 30 * (this.flashCharge * this.flashCharge * (3 - 2 * this.flashCharge));
+        speed = Math.max(speed, flashTop);
+      }
+      if (this.swing) speed *= this.swing.kind === 'spin' ? 0.60 : STANCES[this.stance].moveMul;
+      if (this.blockHeld) speed *= 0.68;
+      if (this.swimming && !this.flashWaterRun) speed = 2.8;
       const tx = wx * speed, tz = wz * speed;
-      const acc = this.grounded || this.swimming ? 46 : 9;
+      const acc = this.flashCharge > 0.15 ? 115 : this.saberOn && this.grounded ? 68 : (this.grounded || this.swimming ? 46 : 9);
       const dvx = tx - this.vel.x, dvz = tz - this.vel.z;
       const dl = Math.hypot(dvx, dvz), maxD = acc * h;
       if (dl > maxD) { this.vel.x += (dvx / dl) * maxD; this.vel.z += (dvz / dl) * maxD; }
       else { this.vel.x = tx; this.vel.z = tz; }
 
-      // Forward lunge during swing windup -> strike
+      // Forward lunge during swing windup -> strike (with soft melee magnetic aim toward nearby enemy!)
       if (this.swing && !this.swing.lungeDone && this.swing.t >= this.swing.dur * 0.16) {
         this.swing.lungeDone = true;
+        let aimTarget: GroundEnemy | null = this.lockTarget?.alive ? this.lockTarget : null;
+        if (!aimTarget) {
+          let bestD = 5.5;
+          for (const e of game.enemies.ground) {
+            if (!e.alive) continue;
+            const d = e.pos.distanceTo(this.pos);
+            if (d < bestD) { bestD = d; aimTarget = e; }
+          }
+        }
+        if (aimTarget) {
+          const toE = _d.copy(aimTarget.pos).sub(this.pos);
+          if (toE.lengthSq() > 0.25) {
+            this.yaw = Math.atan2(toE.x, toE.z);
+          }
+        }
         const f = this.forward;
         const lunge = this.swing.kind === 'spin' ? 4.5 : STANCES[this.stance].lunge;
-        this.vel.x += f.x * lunge;
-        this.vel.z += f.z * lunge;
+        const distToTarget = aimTarget ? aimTarget.pos.distanceTo(this.pos) : 99;
+        const clampedLunge = distToTarget < 1.85 ? lunge * 0.25 : lunge;
+        this.vel.x += f.x * clampedLunge;
+        this.vel.z += f.z * clampedLunge;
       }
 
       // Facing: locked onto duel target > strafe-locked to camera when blade lit > movement direction
-      if (this.lockTarget && this.lockTarget.alive) {
+      const prevYaw = this.yaw;
+      if (this.lockTarget && this.lockTarget.alive && !this.flashActive) {
         const toT = _d.copy(this.lockTarget.pos).sub(this.pos);
         this.yaw = dampAngle(this.yaw, Math.atan2(toT.x, toT.z), 18, h);
-      } else if (this.saberOn) {
+      } else if (this.saberOn && !this.flashActive) {
         this.yaw = dampAngle(this.yaw, camYaw, 18, h);
       } else if (ml > 0.1) {
-        this.yaw = dampAngle(this.yaw, Math.atan2(wx, wz), 12, h);
+        this.yaw = dampAngle(this.yaw, Math.atan2(wx, wz), this.flashActive ? 16 : 12, h);
       }
+      // Compute banking lean into turns at super speed
+      let dyaw = this.yaw - prevYaw;
+      if (dyaw > Math.PI) dyaw -= Math.PI * 2;
+      if (dyaw < -Math.PI) dyaw += Math.PI * 2;
+      const wantBank = this.flashCharge > 0.1 && ml > 0.1 ? clamp(-(dyaw / Math.max(h, 0.001)) * 0.085, -0.48, 0.48) : 0;
+      this.flashBank = damp(this.flashBank, wantBank, 10, h);
     }
 
     if (this.jumpQueued) {
-      if (this.grounded && !this.swimming && !this.isRolling) {
-        this.vel.y = this.saberOn ? 7.2 : 6.4;
+      if ((this.grounded || this.flashWaterRun) && !this.swimming && !this.isRolling) {
+        this.vel.y = this.flashCharge > 0.35 ? 11.4 : (this.saberOn ? 7.2 : 6.4);
         this.grounded = false;
+        this.flashWaterRun = false;
       }
       this.jumpQueued = false;
     }
@@ -350,13 +451,14 @@ export class Player {
     phys.pushOut(this.pos, 0.35, 1.7, 0.55);
 
     const g = phys.ground(this.pos.x, this.pos.z, oldY + 0.65, _g);
-    if (this.grounded && g.h > oldY + 0.6) {
+    const stepCap = this.flashCharge > 0.25 ? 1.15 : 0.6;
+    if (this.grounded && g.h > oldY + stepCap) {
       this.pos.x = oldX; this.pos.z = oldZ;
-    } else if (g.structure && g.normal.y < 0.55 && g.h > oldY + 0.05 && this.grounded) {
+    } else if (g.structure && g.normal.y < 0.55 && g.h > oldY + 0.05 && this.grounded && this.flashCharge < 0.25) {
       this.pos.x = oldX; this.pos.z = oldZ;
     }
-    const g2 = phys.ground(this.pos.x, this.pos.z, Math.max(oldY, this.pos.y) + 0.65, _g);
-    const snap = this.grounded ? 0.35 : 0;
+    const g2 = phys.ground(this.pos.x, this.pos.z, Math.max(oldY, this.pos.y) + 0.85, _g);
+    const snap = this.grounded ? (this.flashCharge > 0.25 ? 0.65 : 0.35) : 0;
     if (this.pos.y <= g2.h + snap && this.vel.y <= 0.01) {
       if (!this.grounded && this.swing?.kind === 'dfa') this.dfaImpact();
       this.pos.y = g2.h; this.vel.y = 0; this.grounded = true;
@@ -364,25 +466,40 @@ export class Player {
       this.grounded = false;
     }
 
+    // Flash hydroplane: run right across the ocean surface when moving fast!
+    const horizSpd = Math.hypot(this.vel.x, this.vel.z);
     this.swimming = false;
-    if (g2.h < WATER_LEVEL - 1.4 && this.pos.y < WATER_LEVEL - 1.4) {
+    this.flashWaterRun = false;
+    if (g2.h < WATER_LEVEL - 0.1 && this.flashCharge > 0.2 && horizSpd > 13 && this.pos.y <= WATER_LEVEL + 0.35 && this.vel.y <= 0.1) {
+      this.pos.y = WATER_LEVEL + 0.04;
+      this.vel.y = 0;
+      this.grounded = true;
+      this.flashWaterRun = true;
+    } else if (g2.h < WATER_LEVEL - 1.4 && this.pos.y < WATER_LEVEL - 1.4) {
       this.pos.y = WATER_LEVEL - 1.4; this.vel.y = Math.max(0, this.vel.y); this.swimming = true; this.grounded = false;
     }
     this.clampWorld();
 
-    // Swing progression
+    // Swing progression + authentic Jedi Academy hold-to-chain transition window
     if (this.swing) {
       this.swing.t += h;
       if (!this.swing.whooshed && this.swing.t >= this.swing.dur * 0.18) {
         this.swing.whooshed = true;
-        game.audio.swing(this.stance === 2 ? 1.45 : this.stance === 0 ? 0.9 : 1.15);
+        const basePitch = this.stance === 2 ? 1.42 : this.stance === 0 ? 0.90 : 1.12;
+        game.audio.swing(basePitch + this.swing.chain * 0.06);
       }
+      const st = STANCES[this.stance];
+      const wantsChain = this.swing.kind === 'normal' && (this.queued || this.attackHeld) && this.chain < st.chain;
+      // In JKA, chained attacks blend smoothly out of the strike follow-through (~78% of duration)
+      const chainReady = wantsChain && this.swing.t >= this.swing.dur * 0.78;
       const done = this.swing.kind === 'dfa' ? this.grounded && this.swing.t > 0.25 : this.swing.t >= this.swing.dur;
-      if (done) {
-        const st = STANCES[this.stance];
+      if (chainReady) {
+        this.swing = null;
+        this.startSwing('normal');
+      } else if (done) {
         const kind = this.swing.kind;
         this.swing = null;
-        if (kind === 'normal' && this.queued && this.chain < st.chain) this.startSwing('normal');
+        if (kind === 'normal' && wantsChain) this.startSwing('normal');
         else { this.chain = 0; this.recoverT = st.recover; this.queued = false; }
       }
     } else if (this.recoverT < -0.45) {
@@ -481,11 +598,12 @@ export class Player {
   // ------------------------------------------------------------------ render-rate visuals
   footFrame(dt: number) {
     const av = this.avatar, sab = av.saber;
-    av.root.visible = true;
+    av.setVisible(true);
     av.root.position.copy(this.pos);
     av.root.rotation.set(0, this.yaw, 0);
 
     if (this.dead) {
+      this.clearFlashVisuals();
       av.update(dt);
       sab.on = false;
       sab.update(dt, true, false);
@@ -494,19 +612,115 @@ export class Player {
 
     const horiz = Math.hypot(this.vel.x, this.vel.z);
     this.autoBlock = Math.max(0, this.autoBlock - dt * 3.5);
+    const wantBlock = this.blockHeld ? 1 : this.autoBlock;
+    this.blockBlend = dt > 0 ? damp(this.blockBlend, wantBlock, 18, dt) : wantBlock;
     const armed = sab.on || sab.extended > 0;
 
+    // Smooth Flash intensity driven by charge + movement speed
+    const speedRatio = clamp((horiz - 9) / 34, 0, 1);
+    const targetFlash = this.flashActive ? Math.max(0.28, this.flashCharge * (0.42 + 0.58 * speedRatio)) : 0;
+    this.flashIntensity = dt > 0 ? damp(this.flashIntensity, targetFlash, 10, dt) : targetFlash;
+
+    // Compute movement relative to character facing for crisp combat strafing & backpedaling
+    const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
+    const localFwd = horiz > 0.15 ? (this.vel.x * sinY + this.vel.z * cosY) / horiz : 0;
+    const localRight = horiz > 0.15 ? (-this.vel.x * cosY + this.vel.z * sinY) / horiz : 0;
+
     if (!this.isRolling) {
-      av.locomotion(horiz, this.grounded, this.swimming, this.vel.y, armed);
+      // Cap locomotion speed arg at 21 so Flash runs at a fierce ~3.1x cadence without jittering
+      av.locomotion(Math.min(horiz, 21), this.grounded, this.swimming, this.vel.y, armed && !this.flashActive, this.blockHeld, localFwd, localRight);
     }
+
+    // Layer athletic Flash forward lean / cornering bank OR grounded defensive block brace
+    if (this.flashIntensity > 0.05 && horiz > 6) {
+      const fwdLean = 0.24 * this.flashIntensity * speedRatio;
+      av.body.rotation.set(fwdLean, 0, this.flashBank);
+    } else if (armed && !this.isRolling && this.grounded) {
+      av.body.position.y = -this.blockBlend * 0.06;
+    }
+
     av.update(dt);
 
+    // Update 3D Speed Force lightning bolts, golden trail sparks, water-run spray & camera FOV warp
+    this.updateFlashFX(dt, horiz, speedRatio);
+
     if (armed && !this.isRolling) {
-      const pose = bladePose(this.swing, this.stance, Math.max(this.blockHeld ? 1 : 0, this.autoBlock), _h, _d, this.game.time);
+      const pose = bladePose(this.swing, this.stance, this.blockBlend, _h, _d, this.game.time);
       sab.pose(_h, _d);
-      const twoHanded = STANCES[this.stance].twoHanded || !!this.swing || this.blockHeld;
+      const twoHanded = STANCES[this.stance].twoHanded || !!this.swing || this.blockBlend > 0.25;
       poseAvatarToSaber(av, twoHanded, pose.twistYaw, pose.twistPitch);
     }
     sab.update(dt, armed && !this.isRolling, !!this.swing && this.bladeActive);
+  }
+
+  private updateFlashFX(dt: number, horiz: number, speedRatio: number) {
+    const inten = this.flashIntensity;
+    const active = inten > 0.06;
+
+    // Dynamic FOV warp (70° -> 94°)
+    const wantFov = 70 + inten * (10 + speedRatio * 15);
+    this.game.camera.fov = dt > 0 ? damp(this.game.camera.fov, wantFov, 7, dt) : wantFov;
+    this.game.camera.updateProjectionMatrix();
+
+    if (!active) {
+      for (const b of this.flashBolts) b.line.visible = false;
+      this.flashLight.intensity = 0;
+      return;
+    }
+
+    this.flashLight.position.set(this.pos.x, this.pos.y + 1.15, this.pos.z);
+    this.flashLight.intensity = (1.6 + Math.sin(this.game.time * 48) * 0.6) * inten;
+
+    // Re-jagged the 5 Speed Force lightning ribbons ~30 times/sec
+    this.flashBoltTimer -= dt;
+    if (this.flashBoltTimer <= 0) {
+      this.flashBoltTimer = 0.032;
+      const trailLen = 1.6 + speedRatio * 5.8;
+      const vx = horiz > 1.5 ? -this.vel.x / horiz : -Math.sin(this.yaw);
+      const vz = horiz > 1.5 ? -this.vel.z / horiz : -Math.cos(this.yaw);
+      const rx = -vz, rz = vx;
+      for (let bi = 0; bi < this.flashBolts.length; bi++) {
+        const b = this.flashBolts[bi];
+        b.line.visible = true;
+        const pts = b.pts;
+        const segs = pts.length / 3 - 1;
+        const startY = 0.35 + (bi / this.flashBolts.length) * 1.25 + (Math.random() - 0.5) * 0.25;
+        const startSide = (bi % 2 === 0 ? 1 : -1) * (0.28 + Math.random() * 0.24);
+        for (let s = 0; s <= segs; s++) {
+          const u = s / segs;
+          const dist = u * trailLen * (0.7 + (bi % 3) * 0.22);
+          const jitter = (0.14 + u * 0.55) * (0.5 + inten * 0.7);
+          const side = startSide * (1 - u * 0.4) + (Math.random() - 0.5) * 2 * jitter;
+          const yOff = startY + (Math.random() - 0.5) * 2 * jitter * 0.75 + u * 0.25;
+          pts[s * 3] = this.pos.x + vx * dist + rx * side;
+          pts[s * 3 + 1] = Math.max(this.pos.y + 0.08, this.pos.y + yOff);
+          pts[s * 3 + 2] = this.pos.z + vz * dist + rz * side;
+        }
+        (b.line.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      }
+    }
+
+    // Golden sparks + boot dust / water hydroplane spray + periodic lightning crackle
+    if (dt > 0) {
+      this.flashSparkAcc += dt;
+      if (this.flashSparkAcc >= 0.022) {
+        this.flashSparkAcc = 0;
+        const backX = horiz > 1 ? -this.vel.x / horiz : -Math.sin(this.yaw);
+        const backZ = horiz > 1 ? -this.vel.z / horiz : -Math.cos(this.yaw);
+        const origin = _a.set(this.pos.x + backX * 0.5, this.pos.y + 0.85, this.pos.z + backZ * 0.5);
+        this.game.fx.burst(origin, Math.random() < 0.5 ? 0xffdc40 : 0xff9820, 2 + Math.floor(speedRatio * 3), 3.5 + speedRatio * 4, { life: 0.28, gravity: 0, drag: 3.5 });
+        if (this.flashWaterRun) {
+          this.game.fx.burst(_b.set(this.pos.x, WATER_LEVEL + 0.1, this.pos.z), 0xc8f0ff, 5, 7, { life: 0.35, gravity: 11 });
+        } else if (this.grounded && speedRatio > 0.35) {
+          this.game.fx.burst(_b.set(this.pos.x, this.pos.y + 0.12, this.pos.z), 0xffc860, 2, 4.5, { life: 0.22, gravity: 6 });
+        }
+      }
+      this.flashZapCD -= dt;
+      if (this.flashZapCD <= 0) {
+        this.flashZapCD = 0.26 + Math.random() * 0.35;
+        this.game.audio.lightningZap();
+        if (speedRatio > 0.4) this.game.input.rumble(45, 0.18, 0.12);
+      }
+    }
   }
 }

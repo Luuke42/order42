@@ -10,6 +10,8 @@ export interface Shard { mesh: THREE.Mesh; pos: THREE.Vector3; taken: boolean }
 export interface WorldBuild {
   shards: Shard[];
   sun: THREE.DirectionalLight;
+  hemi: THREE.HemisphereLight;
+  sky: Sky;
   trackStart: number;
   water: THREE.Mesh;
 }
@@ -68,7 +70,8 @@ export class WorldBuilder {
     su['sunPosition'].value.copy(sunDir);
     scene.add(sky);
     scene.fog = new THREE.Fog(0xbcd3e6, 400, 3200);
-    scene.add(new THREE.HemisphereLight(0xd6ecff, 0x7a6a55, 2.0));
+    const hemi = new THREE.HemisphereLight(0xd6ecff, 0x7a6a55, 2.0);
+    scene.add(hemi);
     const sun = new THREE.DirectionalLight(0xfff1dc, 2.8);
     sun.position.copy(sunDir).multiplyScalar(200);
     sun.castShadow = true;
@@ -98,7 +101,7 @@ export class WorldBuilder {
     this.buildVegetation();
     this.buildClouds();
     const shards = this.buildShards();
-    return { shards, sun, trackStart, water };
+    return { shards, sun, hemi, sky, trackStart, water };
   }
 
   // ---------------------------------------------------------------- roads & circuit

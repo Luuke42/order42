@@ -3,9 +3,10 @@ import { Input, PAD } from './core/input';
 import { CameraRig } from './core/camera';
 import { Audio } from './core/audio';
 import { distPointSeg3, segSegDist } from './core/math';
-import { Terrain } from './world/terrain';
+import { Terrain, WATER_LEVEL, WORLD_HALF } from './world/terrain';
 import { Physics } from './world/physics';
 import { WorldBuild, WorldBuilder } from './world/builders';
+import { ORBIT_Y, SpaceSector } from './world/space';
 import { SKATEPARK, SPAWNS, TEMPLE } from './world/layout';
 import { FX } from './fx/fx';
 import { Bolt, Bolts } from './fx/bolts';
@@ -18,8 +19,8 @@ import { Duelist, EnemyManager } from './ai/enemies';
 import { HUD } from './ui/hud';
 import { ResearchLog } from './research/events';
 
-export type SpawnKind = 'car' | 'ship' | 'awing' | 'tie_interceptor' | 'speeder' | 'podracer';
-export type TeleportZone = 'skatepark' | 'circuit' | 'skyport' | 'temple';
+export type SpawnKind = 'car' | 'ship' | 'awing' | 'tie_interceptor' | 'ywing' | 'tie_bomber' | 'speeder' | 'podracer';
+export type TeleportZone = 'skatepark' | 'circuit' | 'skyport' | 'temple' | 'space';
 
 const FIXED = 1 / 120;
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _v = new THREE.Vector3();
@@ -49,6 +50,8 @@ export class Game {
   activeShip: Ship | null = null;
   get ship(): Ship { return this.activeShip ?? this.ships[0]; }
   enemies!: EnemyManager;
+  space!: SpaceSector;
+  invertFlightY = true;
   time = 0;
   started = false;
   paused = false;
@@ -95,7 +98,10 @@ export class Game {
     this.ships.push(new Ship(this, SPAWNS.ship.x, SPAWNS.ship.z, SPAWNS.ship.yaw, 'starfighter'));
     this.ships.push(new Ship(this, SPAWNS.awing.x, SPAWNS.awing.z, SPAWNS.awing.yaw, 'awing'));
     this.ships.push(new Ship(this, SPAWNS.tieInterceptor.x, SPAWNS.tieInterceptor.z, SPAWNS.tieInterceptor.yaw, 'tie_interceptor'));
+    this.ships.push(new Ship(this, SPAWNS.ywing.x, SPAWNS.ywing.z, SPAWNS.ywing.yaw, 'ywing'));
+    this.ships.push(new Ship(this, SPAWNS.tieBomber.x, SPAWNS.tieBomber.z, SPAWNS.tieBomber.yaw, 'tie_bomber'));
     this.enemies = new EnemyManager(this);
+    this.space = new SpaceSector(this);
     this.player.place(SPAWNS.player.x, SPAWNS.player.z, SPAWNS.player.yaw);
     this.player.respawnPoint.set(SPAWNS.player.x, 0, SPAWNS.player.z);
     this.research.log('session_start', { condition: this.research.condition, mobile: this.input.isMobile });
@@ -144,7 +150,7 @@ export class Game {
     const btn = this.input.usingGamepad ? 'Y' : 'F';
 
     // Put player on foot if currently inside the vehicle being respawned
-    const isShipKind = kind === 'ship' || kind === 'awing' || kind === 'tie_interceptor';
+    const isShipKind = kind === 'ship' || kind === 'awing' || kind === 'tie_interceptor' || kind === 'ywing' || kind === 'tie_bomber';
     if (this.player.mode === 'ship' && isShipKind) this.forceFoot();
     if (this.player.mode === 'car' && kind === 'car') this.forceFoot();
     if (this.player.mode === 'hover' && (kind === 'speeder' || kind === 'podracer')) this.forceFoot();
@@ -157,10 +163,11 @@ export class Game {
     } else if (isShipKind) {
       const variant: ShipVariant = kind === 'ship' ? 'starfighter' : kind;
       const targetShip = this.ships.find((s) => s.variant === variant) ?? this.ships[0];
-      targetShip.placeLanded(fp.x + fx * 11.5, fp.z + fz * 11.5, yaw);
-      const col = variant === 'awing' ? 0xff6060 : variant === 'tie_interceptor' ? 0x52ff72 : 0x70d8ff;
+      targetShip.placeLanded(fp.x + fx * 12.5, fp.z + fz * 12.5, yaw);
+      const col = variant === 'awing' ? 0xff6060 : variant === 'ywing' ? 0xffc838 : (variant === 'tie_interceptor' || variant === 'tie_bomber') ? 0x52ff72 : 0x70d8ff;
+      const hexStr = variant === 'awing' ? '#ff8080' : variant === 'ywing' ? '#ffd860' : (variant === 'tie_interceptor' || variant === 'tie_bomber') ? '#70ff88' : '#70d8ff';
       this.fx.burst(targetShip.pos.clone(), col, 40, 7, { life: 0.5, gravity: 0 });
-      this.hud.toast(`${targetShip.name} spawned nearby \u2014 press ${btn} to board`, variant === 'awing' ? '#ff8080' : variant === 'tie_interceptor' ? '#70ff88' : '#70d8ff');
+      this.hud.toast(`${targetShip.name} spawned nearby \u2014 press ${btn} to board`, hexStr);
     } else {
       const craft = this.hovers.find((h) => h.kind === kind);
       if (!craft) return;
@@ -173,8 +180,12 @@ export class Game {
   }
 
   teleportTo(zone: TeleportZone) {
+    if (zone === 'space') {
+      this.launchToSpace();
+      return;
+    }
     this.forceFoot();
-    const targets: Record<TeleportZone, [number, number, number, string]> = {
+    const targets: Record<Exclude<TeleportZone, 'space'>, [number, number, number, string]> = {
       skatepark: [SKATEPARK.x - 10, SKATEPARK.z + 18, Math.PI / 2, 'Concrete Plaza Skatepark'],
       circuit: [305, 58, Math.PI, 'Meridian Ring Grid'],
       skyport: [SPAWNS.ship.x + 15, SPAWNS.ship.z + 8, Math.PI * 1.4, 'Skyport'],
@@ -184,6 +195,62 @@ export class Game {
     this.player.place(x, z, yaw);
     this.hud.toast(`Teleported to ${label}`, '#9fd8ff');
     this.research.log('debug_teleport', { zone });
+  }
+
+  /** Fast-travel directly to any clicked world coordinate (from Minimap or Full Map). */
+  fastTravelTo(rawX: number, rawZ: number) {
+    const x = THREE.MathUtils.clamp(rawX, -WORLD_HALF + 40, WORLD_HALF - 40);
+    const z = THREE.MathUtils.clamp(rawZ, -WORLD_HALF + 40, WORLD_HALF - 40);
+    const mode = this.player.mode;
+    const g = this.phys.ground(x, z, 600);
+    if (mode === 'ship' && this.activeShip) {
+      const s = this.activeShip;
+      if (s.state === 'flying') {
+        s.pos.set(x, Math.max(s.pos.y, Math.max(g.h, WATER_LEVEL) + 65), z);
+        s.sync();
+      } else {
+        s.placeLanded(x, z, this.focusYaw());
+        s.occupied = true;
+      }
+    } else if (mode === 'car' && this.activeCar) {
+      const car = this.activeCar;
+      car.reset(x, z, car.yaw);
+      car.occupied = true;
+    } else if (mode === 'hover' && this.activeHover) {
+      const hv = this.activeHover;
+      hv.reset(x, z, hv.yaw);
+      hv.occupied = true;
+    } else if (mode === 'skate') {
+      this.skate.pos.set(x, Math.max(g.h, WATER_LEVEL + 0.5), z);
+      this.skate.vel.set(0, 0, 0);
+      this.skate.grounded = true;
+      this.skate.grind = null;
+      this.skate.trick = null;
+      this.player.pos.copy(this.skate.pos);
+    } else {
+      this.player.place(x, z, this.player.yaw);
+    }
+    this.fx.burst(this.focusPos().clone().add(new THREE.Vector3(0, 1.2, 0)), 0x5ff0ff, 26, 5.5, { life: 0.4, gravity: 0 });
+    this.hud.toast(`Fast-traveled to (${Math.round(x)}, ${Math.round(z)})`, '#9fd8ff');
+    this.research.log('map_fast_travel', { x: Math.round(x), z: Math.round(z), mode });
+  }
+
+  /** Jump straight into Meridian Orbit in your current (or default) starfighter facing the Star Destroyer battle! */
+  launchToSpace() {
+    const s = this.activeShip ?? this.ships[0];
+    if (this.player.mode !== 'ship') {
+      this.forceFoot();
+      this.activeShip = s;
+      s.occupied = true;
+      this.player.avatar.saber.on = false;
+      this.setMode('ship');
+    }
+    // Position heading north-west straight toward the Star Destroyer & Fleet Battle at ORBIT_Y!
+    s.placeFlying(80, ORBIT_Y - 15, 290, Math.PI + 0.16, 95);
+    this.player.pos.copy(s.pos);
+    this.space.updateEnvironment(s.altitude, 0, s.speed, 0);
+    this.hud.toast('Meridian Orbit \u2014 Capital Fleet Battle!', '#7fd8ff');
+    this.research.log('launch_to_space', { ship: s.variant });
   }
 
   // ------------------------------------------------------------------ helpers
@@ -262,6 +329,7 @@ export class Game {
     const from = this.player.mode;
     this.player.mode = m;
     this.player.lockTarget = null;
+    if (m !== 'foot') this.player.clearFlashVisuals();
     this.research.log('mode_change', { from, to: m });
     this.cam.resetUp();
     this.camera.fov = 70; this.camera.updateProjectionMatrix();
@@ -424,6 +492,7 @@ export class Game {
       if (!f.alive) continue;
       if (distPointSeg3(f.pos, from, to).d < (b.kind === 'missile' ? 9.5 : 5.8)) { f.damage(b.damage); return true; }
     }
+    if (this.space?.hitTestBolt(b, from, to)) return true;
     return false;
   };
 
@@ -494,6 +563,8 @@ export class Game {
       if (inp.pressed('F4')) this.spawnNear('podracer');
       if (inp.pressed('F5')) this.spawnNear('awing');
       if (inp.pressed('F6')) this.spawnNear('tie_interceptor');
+      if (inp.pressed('F7')) this.spawnNear('ywing');
+      if (inp.pressed('F8')) this.spawnNear('tie_bomber');
     }
 
     if (inp.pressed('KeyH')) this.hud.toggleHelp();
@@ -547,6 +618,7 @@ export class Game {
       p.force = Math.min(100, p.force + 12 * dt);
     }
     this.enemies.update(dt);
+    this.space.update(dt);
     this.bolts.update(dt, this.boltCollide, (b) => this.fx.burst(b.pos, b.team === 'enemy' ? 0xff6040 : 0x80ff90, 6, 3, { life: 0.3 }));
     this.fx.update(dt);
     this.collectShards();
@@ -568,9 +640,9 @@ export class Game {
         this.cam.orbit(t, p.saberOn ? 3.5 : 4.2, dt || 1 / 60, p.saberOn ? 0.25 : 0, p.lockTarget?.alive ? p.lockTarget.pos : null);
         break;
       }
-      case 'skate': av.root.visible = true; this.skate.frame(dt || 1 / 60); break;
+      case 'skate': av.setVisible(true); this.skate.frame(dt || 1 / 60); break;
       case 'car': {
-        av.root.visible = false;
+        av.setVisible(false);
         const c = this.activeCar!;
         this.cam.chase(c.pos, c.forward, UP, 7.2, 2.25, 9, dt || 1 / 60, 9);
         break;
@@ -585,13 +657,20 @@ export class Game {
         this.cam.chase(hv.pos, hv.forward, UP, isPod ? 9.5 : 5.4, isPod ? 2.6 : 1.9, isPod ? 18 : 11, dt || 1 / 60, 8.5);
         break;
       }
-      case 'ship': av.root.visible = false; this.ship.frame(dt || 1 / 60); break;
+      case 'ship': av.setVisible(false); this.ship.frame(dt || 1 / 60); break;
     }
     for (const c of this.cars) c.syncVisual(dt);
     for (const hv of this.hovers) hv.syncVisual(dt);
     for (const s of this.ships) s.sync();
+    // Update Verlet cloth-physics denim jeans AFTER all mode animations & two-bone leg IK have run!
+    av.updateJeans(dt);
 
     const fp = this.focusPos();
+    // Seamless atmosphere -> orbit transition (works naturally whenever flying up in any starfighter!)
+    const climbRate = p.mode === 'ship' && this.ship.state === 'flying' ? this.ship.forward.y * this.ship.speed : 0;
+    const shipSpd = p.mode === 'ship' ? this.ship.speed : 0;
+    this.space.updateEnvironment(fp.y, dt, shipSpd, climbRate);
+
     const sun = this.world.sun;
     sun.target.position.copy(fp);
     sun.position.copy(fp).add(this.sunOffset);
@@ -611,6 +690,7 @@ export class Game {
     const hv = p.mode === 'hover' ? this.activeHover : null;
     const jetOn = (p.mode === 'ship' && this.ship.state === 'flying') || !!hv;
     this.audio.shipEngine(jetOn && dt > 0, hv ? hv.speed * 1.8 : this.ship.speed, hv ? hv.boosting : this.ship.boosting);
+    this.audio.speedForce(p.mode === 'foot' && dt > 0 ? p.flashIntensity : 0);
     if (p.mode !== 'skate' || dt === 0) {
       this.audio.skateRoll(0, false);
       this.audio.powerslide(0);

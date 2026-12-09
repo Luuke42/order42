@@ -45,9 +45,9 @@
         <ul>
           <li><b>Meridian Town &amp; Concrete Plaza Skatepark</b> (start): press <b>B</b> / <b>D-pad ↓</b> for Skater XL dual-stick tricks &amp; grabs</li>
           <li><b>Meridian Ring</b> track (east): <b>GT3 car</b>, <b>Speeder Bike</b> &amp; <b>Podracer</b> waiting on the grid (<b>F</b> / <b>Y</b>)</li>
-          <li><b>Skyport</b> (west): <b>Starfighter</b>, <b>A-Wing</b> &amp; <b>TIE Interceptor</b> on the pads (enemy TIE Interceptors patrol <b>Red Canyon</b> &amp; <b>Corsair Rock</b>)</li>
-          <li><b>Old Temple Ruins</b> (north-west): sentry droids &amp; rogue duelists (<b>Q</b> / <b>D-pad →</b> ignites blade)</li>
-          <li>Press <b>Esc</b> or <b>Start / Options</b> anytime to open the <b>Debug Spawn &amp; Teleport Menu</b></li>
+          <li><b>Skyport &amp; Meridian Orbit</b> (west / fly up!): <b>X-Wing (S-foils)</b>, <b>A-Wing</b>, <b>Y-Wing</b>, <b>TIE Interceptor</b> &amp; <b>TIE Bomber</b> — climb past 650 m straight into an ongoing <b>Orbital Star Destroyer Fleet Battle</b>!</li>
+          <li><b>Old Temple Ruins</b> (north-west): sentry droids &amp; rogue duelists (<b>Q</b> ignites blade · <b>hold LMB / X</b> for Jedi Academy combos · <b>hold Ctrl / LT</b> for Flash Super Speed!)</li>
+          <li>Click anywhere on the <b>Minimap</b> or press <b>M</b> to <b>Fast Travel</b> · <b>Esc / Start</b> opens the <b>Debug Spawn &amp; Space Menu</b></li>
         </ul>
         <div class="notice">Research prototype. <b>No data is collected, stored or transmitted.</b> Animated character: Quaternius UAL (CC0). Press <b>H</b> for all controls and <b>M</b> / <b>Back</b> for the map.</div>
         <div id="padStatus"></div>
@@ -67,18 +67,22 @@
           <button class="menuBtn full sel" data-act="resume">▶ Resume Game</button>
           <div class="menuSection" style="grid-column:1/-1;margin-bottom:0">Spawn Vehicle Nearby</div>
           <button class="menuBtn" data-act="spawn:car">GT3 Car <span class="key">F1</span></button>
-          <button class="menuBtn" data-act="spawn:ship">Starfighter <span class="key">F2</span></button>
+          <button class="menuBtn" data-act="spawn:ship">X-Wing Starfighter <span class="key">F2</span></button>
           <button class="menuBtn" data-act="spawn:speeder">Speeder Bike <span class="key">F3</span></button>
           <button class="menuBtn" data-act="spawn:podracer">Podracer <span class="key">F4</span></button>
           <button class="menuBtn" data-act="spawn:awing">A-Wing <span class="key">F5</span></button>
           <button class="menuBtn" data-act="spawn:tie_interceptor">TIE Interceptor <span class="key">F6</span></button>
+          <button class="menuBtn" data-act="spawn:ywing">Y-Wing Bomber <span class="key">F7</span></button>
+          <button class="menuBtn" data-act="spawn:tie_bomber">TIE Bomber <span class="key">F8</span></button>
           <div class="menuSection" style="grid-column:1/-1;margin-bottom:0">Fast Travel</div>
           <button class="menuBtn" data-act="tp:skatepark">Skatepark</button>
           <button class="menuBtn" data-act="tp:circuit">Meridian Ring</button>
           <button class="menuBtn" data-act="tp:skyport">Skyport</button>
           <button class="menuBtn" data-act="tp:temple">Temple Ruins</button>
+          <button class="menuBtn" style="grid-column:1/-1;border-color:rgba(95,240,255,.45);background:rgba(40,120,180,.22)" data-act="tp:space">🚀 Launch to Space Battle (Star Destroyer Orbit) <span class="key">Orbit</span></button>
           <div class="menuSection" style="grid-column:1/-1;margin-bottom:0">Options &amp; Overlays</div>
           <button class="menuBtn" id="btnSkateMode" data-act="skateMode">Skate: Skater XL <span class="key">2-Stick</span></button>
+          <button class="menuBtn" id="btnFlightY" data-act="flightY">Flight Pitch: Inverted <span class="key">Y-Axis</span></button>
           <button class="menuBtn" id="btnMute" data-act="mute">Audio: On <span class="key">N</span></button>
           <button class="menuBtn" data-act="help">Controls Help <span class="key">H</span></button>
           <button class="menuBtn" data-act="map">Island Map <span class="key">M</span></button>

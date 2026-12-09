@@ -18,7 +18,12 @@ export interface HoverCraft {
   readonly speed: number;
   boost: number; // 0..100
   heat: number;  // 0..1
+  integrity: number; // 0..100
   boosting: boolean;
+  repairing: boolean;
+  onFire: boolean;
+  destroyed: boolean;
+  tilt: number; // -1..1 sideways roll amount
   occupied: boolean;
   readonly forward: THREE.Vector3;
   lap: {
@@ -97,6 +102,8 @@ const _tipL = new THREE.Vector3();
 const _tipR = new THREE.Vector3();
 const _qChassis = new THREE.Quaternion();
 const _qTmp = new THREE.Quaternion();
+const _cPlumeA = new THREE.Color();
+const _cPlumeB = new THREE.Color();
 
 function enableToonShadows(root: THREE.Object3D) {
   root.traverse((o) => {
@@ -139,7 +146,12 @@ abstract class HoverBase implements HoverCraft {
 
   boost = 100;
   heat = 0;
+  integrity = 100;
   boosting = false;
+  repairing = false;
+  onFire = false;
+  destroyed = false;
+  tilt = 0;
   occupied = false;
 
   lap = {
@@ -199,6 +211,12 @@ abstract class HoverBase implements HoverCraft {
     this.boostVis = 0;
     this.boost = 100;
     this.heat = 0;
+    this.integrity = 100;
+    this.repairing = false;
+    this.onFire = false;
+    this.destroyed = false;
+    this.tilt = 0;
+    this.chassis.visible = true;
     this.syncVisual(0);
   }
 
@@ -314,7 +332,15 @@ abstract class HoverBase implements HoverCraft {
     }
   }
 
-  private step(dt: number, steerIn: number, carve: boolean): void {
+  protected getTurnMultiplier(carve: boolean): number {
+    return carve ? this.cfg.carveTurnMult : 1;
+  }
+
+  protected getLatGrip(carve: boolean): number {
+    return carve ? this.cfg.carveLatGrip : this.cfg.latGrip;
+  }
+
+  protected step(dt: number, steerIn: number, carve: boolean): void {
     const cfg = this.cfg;
     const phys = this.game.phys;
     const inp = this.game.input;
@@ -339,7 +365,7 @@ abstract class HoverBase implements HoverCraft {
 
     const lowSpeedAuthority = 0.44 + 0.56 * clamp(v / 11, 0, 1);
     const highSpeedTaper = 1 / (1 + v / cfg.turnTaperSpeed);
-    const carveMult = carve ? cfg.carveTurnMult : 1;
+    const carveMult = this.getTurnMultiplier(carve);
     const revSign = vLong < -2.2 ? -1 : 1;
     const targetYawRate =
       -this.steer * cfg.baseTurnRate * lowSpeedAuthority * highSpeedTaper * carveMult * revSign;
@@ -385,6 +411,13 @@ abstract class HoverBase implements HoverCraft {
       accelLong -= cfg.coastDrag * vLong;
     }
 
+    if (this.repairing) {
+      const repairTop = cfg.normalTopSpeed * 0.45 * topMult;
+      if (vLong > repairTop) {
+        accelLong -= (vLong - repairTop) * 2.4;
+      }
+    }
+
     if (this.brake > 0.01) {
       if (vLong > 1.1) {
         accelLong -= this.brake * cfg.brakeDecel;
@@ -409,7 +442,7 @@ abstract class HoverBase implements HoverCraft {
     }
 
     vLong += accelLong * dt;
-    const latDamp = this.airborne ? 0.55 : carve ? cfg.carveLatGrip : cfg.latGrip;
+    const latDamp = this.airborne ? 0.55 : this.getLatGrip(carve);
     vLat *= Math.exp(-latDamp * dt);
 
     if (!this.occupied && Math.hypot(vLong, vLat) < 0.22) {
@@ -1154,28 +1187,30 @@ export class SpeederBike extends HoverBase {
 // PODRACER (Twin-Turbine Hover Racer with Crackling Energy Binders)
 // ============================================================================
 
+const PODRACER_MAX_TILT = 1.35; // ~77.3 deg dramatic Episode I: Racer sideways canyon squeeze!
+
 const PODRACER_CFG: HoverConfig = {
   hoverHeight: 1.25,
-  normalTopSpeed: 74,
-  boostTopSpeed: 102,
-  normalAccel: 42,
-  boostAccel: 64,
-  brakeDecel: 54,
+  normalTopSpeed: 76,
+  boostTopSpeed: 117,
+  normalAccel: 45,
+  boostAccel: 134,
+  brakeDecel: 58,
   reverseTopSpeed: 16,
   reverseAccel: 24,
   coastDrag: 0.32,
-  baseTurnRate: 2.25,
-  turnTaperSpeed: 78,
-  steerResponse: 12.5,
-  latGrip: 9.4,
+  baseTurnRate: 2.32,
+  turnTaperSpeed: 84,
+  steerResponse: 13.5,
+  latGrip: 9.6,
   carveLatGrip: 2.9,
-  carveTurnMult: 1.48,
+  carveTurnMult: 1.5,
   maxBank: 0.46,
   pitchAccelScale: 0.0032,
-  boostDrain: 18,
-  boostRegen: 22,
-  heatRise: 0.35,
-  heatCool: 0.52,
+  boostDrain: 26,
+  boostRegen: 36,
+  heatRise: 0.34,
+  heatCool: 0.48,
   overheatCooldown: 1.65,
   colliderRadius: 1.35,
   frontProbeZ: 3.85,
@@ -1231,6 +1266,16 @@ export class Podracer extends HoverBase {
   private readonly turbineHeatMat: THREE.MeshToonMaterial;
   private readonly heatGaugeMat: THREE.MeshToonMaterial;
   private fanAngle = 0;
+
+  // Episode I: Racer mouse steering / sideways tilt, overheat fire & destruction state
+  private mouseSteer = 0;
+  private mouseTilt = 0;
+  private manualTilt = 0;
+  private respawnT = 0;
+  private fxBoostAcc = 0;
+  private fxWarnAcc = 0;
+  private fxFireAcc = 0;
+  private fxRepairAcc = 0;
 
   constructor(game: Game, x = 0, z = 0, yaw = 0, name = 'Podracer') {
     super(game, PODRACER_CFG, name);
@@ -1452,7 +1497,7 @@ export class Podracer extends HoverBase {
         exhaustOrigin,
       );
 
-      this.group.add(root);
+      this.chassis.add(root);
       return { side, root, fan, radFlaps, plume, binderTip, cableHitch, exhaustOrigin };
     };
 
@@ -1495,7 +1540,7 @@ export class Podracer extends HoverBase {
     beamHalo.userData.noShadow = true;
     beamCore.userData.noShadow = true;
     this.binderBeam.add(beamHalo, beamCore);
-    this.group.add(this.binderBeam, this.binderArcA, this.binderArcB);
+    this.chassis.add(this.binderBeam, this.binderArcA, this.binderArcB);
 
     // ---- Two Taut Glowing Steel / Energy Tether Cables ----
     const cableSteelM = toonMat(0x6e7b8f);
@@ -1512,7 +1557,7 @@ export class Podracer extends HoverBase {
       const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 1, 6), cableGlowM);
       glow.userData.noShadow = true;
       g.add(core, glow);
-      this.group.add(g);
+      this.chassis.add(g);
       return g;
     };
     this.cables = [makeCable(), makeCable()];
@@ -1671,41 +1716,169 @@ export class Podracer extends HoverBase {
     this.reset(x, z, yaw);
   }
 
-  protected override collideWalls(inp: Game['input']): void {
-    // Cockpit pod (-2.2), mid tether envelope (+0.8), and twin front turbine nacelles (±1.75, +3.8)
-    this.resolveWallProbe(0, -2.2, 0.95, inp);
-    this.resolveWallProbe(0, 0.8, 1.1, inp);
-    this.resolveWallProbe(1.75, 3.8, 0.92, inp);
-    this.resolveWallProbe(-1.75, 3.8, 0.92, inp);
+  override reset(x: number, z: number, yaw: number): void {
+    this.mouseSteer = 0;
+    this.mouseTilt = 0;
+    this.manualTilt = 0;
+    this.respawnT = 0;
+    this.fxBoostAcc = 0;
+    this.fxWarnAcc = 0;
+    this.fxFireAcc = 0;
+    this.fxRepairAcc = 0;
+    super.reset(x, z, yaw);
   }
 
-  protected override onOverheat(): void {
-    super.onOverheat();
-    // Burst sparks & smoke puffs directly from both front turbine nacelles!
-    this.group.updateMatrixWorld(true);
-    for (const nac of this.nacelles) {
-      nac.root.getWorldPosition(_vA);
-      _vA.y += 0.35;
-      this.game.fx.flash(_vA, 0xff9430, 1.35, 0.22);
-      this.game.fx.burst(_vA, 0xffa838, 24, 9.5, { life: 0.45, gravity: 6, drag: 2.2, up: 2.2 });
-      this.game.fx.burst(_vA, 0x555860, 12, 4.2, { life: 0.9, gravity: -1.2, drag: 1.5, up: 1.5 });
+  protected override resetToTrack(): void {
+    const wasDestroyed = this.destroyed;
+    super.resetToTrack();
+    if (wasDestroyed) {
+      this.game.fx.burst(
+        _vA.set(this.pos.x, this.pos.y + 0.6, this.pos.z),
+        0x50f0ff,
+        30,
+        6.2,
+        { life: 0.42, gravity: 0, drag: 2.5 },
+      );
+      if (this.occupied) {
+        this.game.input.rumble(110, 0.28, 0.38);
+      }
     }
   }
 
-  syncVisual(dt: number): void {
-    const t = this.game.time + this.phaseSeed;
-    const spd = this.speed;
+  override pre(): void {
+    super.pre();
+    if (!this.occupied || this.destroyed) return;
+    const inp = this.game.input;
+    if (inp.locked && inp.mouseDX !== 0) {
+      if (inp.mouseDown(2)) {
+        // Holding RMB + moving mouse X tilts the entire Podracer sideways (+mouseDX = right = +tilt)
+        this.mouseTilt = clamp(this.mouseTilt + inp.mouseDX * 0.0085, -1, 1);
+      } else {
+        // Subtle mouse X blends smoothly into steering (+mouseDX = right = +steer)
+        this.mouseSteer = clamp(this.mouseSteer + inp.mouseDX * 0.0052, -1, 1);
+      }
+    }
+  }
 
-    const podBob = Math.sin(t * 2.9) * 0.042;
-    this.group.position.set(this.pos.x, this.pos.y, this.pos.z);
-    this.group.rotation.set(0, this.yaw, 0);
+  override fixed(h: number): void {
+    const inp = this.game.input;
+    this.rumbleCD = Math.max(0, this.rumbleCD - h);
 
+    if (this.destroyed) {
+      this.vel.set(0, 0, 0);
+      this.vy = 0;
+      this.yawRate = 0;
+      this.throttle = 0;
+      this.brake = 0;
+      this.boosting = false;
+      this.repairing = false;
+      this.onFire = false;
+      this.chassis.visible = false;
+      this.respawnT -= h;
+      if (this.respawnT <= 0) {
+        this.resetToTrack();
+      }
+      return;
+    }
+
+    // Smoothly decay mouse steering impulse; level mouse-tilt once RMB is released
+    const steerDecay = this.occupied && inp.locked && !inp.mouseDown(2) ? 5.4 : 13;
+    this.mouseSteer *= Math.exp(-steerDecay * h);
+    if (Math.abs(this.mouseSteer) < 1e-4) this.mouseSteer = 0;
+
+    if (!this.occupied || !inp.locked || !inp.mouseDown(2)) {
+      this.mouseTilt = damp(this.mouseTilt, 0, 8.5, h);
+      if (Math.abs(this.mouseTilt) < 1e-4) this.mouseTilt = 0;
+    }
+
+    // Left-stick / A-D / Mouse X steering (+1 = right, -1 = left)
+    const kbSteer =
+      (inp.down('KeyD') || inp.down('ArrowRight') ? 1 : 0) -
+      (inp.down('KeyA') || inp.down('ArrowLeft') ? 1 : 0);
+    const padSteer = inp.pad.connected && Math.abs(inp.pad.lx) > 0.01 ? inp.pad.lx : 0;
+    const baseSteer = Math.abs(padSteer) > 0.01 ? padSteer : kbSteer;
+    const steerIn = this.occupied ? clamp(baseSteer + this.mouseSteer, -1, 1) : 0;
+
+    // Dramatic Episode I: Racer sideways tilt: Q/E, LB/RB, RS-X, or RMB + Mouse X (+1 = right -> +roll leans top -X)
+    const kbTilt = (inp.down('KeyE') ? 1 : 0) - (inp.down('KeyQ') ? 1 : 0);
+    const padShoulderTilt = (inp.padDown(PAD.RB) ? 1 : 0) - (inp.padDown(PAD.LB) ? 1 : 0);
+    const padStickTilt = inp.pad.connected && Math.abs(inp.pad.rx) > 0.01 ? inp.pad.rx : 0;
+    const tiltTarget = this.occupied
+      ? clamp(kbTilt + padShoulderTilt + padStickTilt + this.mouseTilt, -1, 1)
+      : 0;
+    this.manualTilt = damp(this.manualTilt, tiltTarget, 12, h);
+
+    // Throttle / Brake / Airbrake Carve / Repair / Push-your-luck Boost
+    const kbTh = inp.down('KeyW') || inp.down('ArrowUp') ? 1 : 0;
+    const kbBr = inp.down('KeyS') || inp.down('ArrowDown') ? 1 : 0;
+    let thIn = this.occupied ? Math.max(kbTh, inp.pad.connected ? inp.pad.rt : 0) : 0;
+    const brIn = this.occupied ? Math.max(kbBr, inp.pad.connected ? inp.pad.lt : 0) : 0.65;
+
+    // Keep Space (or R3 on pad) as airbrake carve/drift; PAD.A/L3 is Boost, PAD.B/KeyC is Repair, LB/RB is Tilt
+    const carveIn = this.occupied && (inp.down('Space') || inp.padDown(PAD.R3));
+    const repairHeld = this.occupied && (inp.down('KeyC') || inp.padDown(PAD.B));
+    const boostHeld =
+      this.occupied &&
+      !repairHeld &&
+      (inp.down('ShiftLeft') ||
+        inp.down('ShiftRight') ||
+        inp.padDown(PAD.A) ||
+        inp.padDown(PAD.L3));
+
+    if (repairHeld) {
+      // Dedicated Repair droids: cancels boost, caps throttle/speed to ~45%, rapidly cools & welds integrity
+      this.repairing = true;
+      this.boosting = false;
+      this.onFire = false;
+      thIn = Math.min(thIn, 0.45);
+      this.heat = Math.max(0, this.heat - 0.9 * h);
+      this.integrity = Math.min(100, this.integrity + 44 * h);
+      this.boost = Math.min(100, this.boost + this.cfg.boostRegen * h);
+    } else {
+      this.repairing = false;
+      const vLongNow = this.vel.x * Math.sin(this.yaw) + this.vel.z * Math.cos(this.yaw);
+      const wasBoosting = this.boosting;
+      // Episode I: Racer push-your-luck boost: do NOT auto-cancel before heat = 1.0!
+      this.boosting = boostHeld && vLongNow > -3;
+
+      if (this.boosting) {
+        thIn = Math.max(thIn, 1);
+        this.boost = Math.max(0, this.boost - this.cfg.boostDrain * h);
+        this.heat = Math.min(1, this.heat + this.cfg.heatRise * h);
+        if (!wasBoosting) this.onBoostStart();
+      } else {
+        const regenMult = carveIn && this.speed > 10 ? 1.35 : 1;
+        this.boost = Math.min(100, this.boost + this.cfg.boostRegen * regenMult * h);
+        this.heat = Math.max(0, this.heat - this.cfg.heatCool * h);
+      }
+
+      // Overheat -> Engine Fire hysteresis (ignites > 0.82, clears once cooled < 0.72)
+      const wasOnFire = this.onFire;
+      if (this.heat > 0.82) {
+        this.onFire = true;
+      } else if (this.heat < 0.72) {
+        this.onFire = false;
+      }
+
+      if (this.onFire) {
+        if (!wasOnFire) this.onCatchFire();
+        this.integrity = Math.max(0, this.integrity - 34 * h);
+      }
+    }
+
+    // Catastrophic turbine explosion if boosted to heat >= 1.0 or integrity drained to 0!
+    if (this.heat >= 1.0 || this.integrity <= 0) {
+      this.destroyPodracer();
+      return;
+    }
+
+    this.carving = carveIn;
+    this.throttle = damp(this.throttle, thIn, 14, h);
+    this.brake = damp(this.brake, brIn, 16, h);
+
+    // Update pitch & dramatic sideways roll (±1.35 rad) before substeps so collision footprint & bite stay synced
     const fx = Math.sin(this.yaw);
     const fz = Math.cos(this.yaw);
-    const lx = Math.cos(this.yaw);
-    const lz = -Math.sin(this.yaw);
-
-    // Cockpit pod pitch & trailing pendulum bank
     let terrainPitch = 0;
     if (!this.airborne) {
       const hF = this.surfaceHeightAt(this.pos.x + fx * 2.5, this.pos.z + fz * 2.5, this.pos.y + 3);
@@ -1713,71 +1886,254 @@ export class Podracer extends HoverBase {
       terrainPitch = -Math.atan2(hF - hB, 5.0) * 0.7;
     }
     const accelPitch = clamp(-this.ax * this.cfg.pitchAccelScale, -0.1, 0.12);
-    const targetPitch = clamp(terrainPitch + accelPitch, -0.4, 0.4);
-    const speedBank = clamp(spd / 26, 0.15, 1);
-    const targetRoll = clamp(
+    const boostPitch = this.boosting ? -0.035 : 0;
+    const targetPitch = clamp(terrainPitch + accelPitch + boostPitch, -0.4, 0.4);
+
+    const speedBank = clamp(this.speed / 26, 0.15, 1);
+    const autoBank = clamp(
       (this.steer * 0.38 * speedBank - this.yawRate * 0.14 * speedBank) * (this.carving ? 1.2 : 1),
       -this.cfg.maxBank,
       this.cfg.maxBank,
     );
+    const manualRoll = this.manualTilt * PODRACER_MAX_TILT;
+    const targetRoll = clamp(
+      manualRoll + autoBank * (1 - Math.abs(this.manualTilt) * 0.78),
+      -PODRACER_MAX_TILT,
+      PODRACER_MAX_TILT,
+    );
 
-    this.pitch = dt > 0 ? damp(this.pitch, targetPitch, 9.5, dt) : targetPitch;
-    this.roll = dt > 0 ? damp(this.roll, targetRoll, 10, dt) : targetRoll;
+    this.pitch = damp(this.pitch, targetPitch, 9.5, h);
+    this.roll = damp(this.roll, targetRoll, 11.5, h);
+    this.tilt = clamp(this.roll / PODRACER_MAX_TILT, -1, 1);
 
-    this.chassis.position.set(-this.steer * 0.12 * speedBank, podBob, 0);
-    this.chassis.rotation.set(this.pitch, this.steer * 0.05 * speedBank, this.roll);
+    const sub = 2;
+    const dt = h / sub;
+    for (let i = 0; i < sub; i++) {
+      this.step(dt, steerIn, carveIn);
+    }
+
+    // Urgent haptic rumble during engine fire or gentle pulsing arc-weld rumble while repairing
+    if (this.occupied) {
+      if (this.onFire) {
+        this.game.cam.shake(0.08);
+        if (this.rumbleCD <= 0) {
+          inp.rumble(75, 0.52, 0.68);
+          this.rumbleCD = 0.065;
+        }
+      } else if (this.repairing && this.rumbleCD <= 0) {
+        const pulse = 0.5 + 0.5 * Math.sin(this.game.time * 22);
+        inp.rumble(65, 0.09 + pulse * 0.17, 0.04 + pulse * 0.1);
+        this.rumbleCD = 0.07;
+      }
+    }
+  }
+
+  protected override getTurnMultiplier(carve: boolean): number {
+    const absTilt = Math.abs(this.tilt);
+    const align = this.tilt * this.steer >= 0 ? 1.0 : 0.45;
+    const tiltBite = 1 + absTilt * 0.22 * align;
+    const baseMult = carve ? this.cfg.carveTurnMult + absTilt * 0.18 : 1;
+    return baseMult * tiltBite;
+  }
+
+  protected override getLatGrip(carve: boolean): number {
+    const base = carve ? this.cfg.carveLatGrip : this.cfg.latGrip;
+    return base * (1 + Math.abs(this.tilt) * (carve ? 0.08 : 0.18));
+  }
+
+  protected override collideWalls(inp: Game['input']): void {
+    // Sideways roll stacks the twin engines vertically, narrowing the horizontal collision footprint!
+    const absTilt = Math.abs(this.tilt);
+    const cosRoll = Math.abs(Math.cos(this.roll));
+    const nacX = 1.75 * cosRoll;
+    const podRad = lerp(0.95, 0.74, absTilt);
+    const midRad = lerp(1.1, 0.72, absTilt);
+    const nacRad = lerp(0.92, 0.72, absTilt);
+
+    this.resolveWallProbe(0, -2.2, podRad, inp);
+    this.resolveWallProbe(0, 0.8, midRad, inp);
+    this.resolveWallProbe(nacX, 3.8, nacRad, inp);
+    this.resolveWallProbe(-nacX, 3.8, nacRad, inp);
+  }
+
+  private onCatchFire(): void {
+    this.group.updateMatrixWorld(true);
+    for (const nac of this.nacelles) {
+      nac.root.getWorldPosition(_vA);
+      _vA.y += 0.35;
+      this.game.fx.flash(_vA, 0xff5418, 1.4, 0.2);
+      this.game.fx.burst(_vA, 0xff7020, 20, 8.5, { life: 0.42, gravity: 4.5, drag: 2.1, up: 2.4 });
+    }
+    this.game.audio.backfire();
+    if (this.occupied) {
+      const btn = this.game.input.usingGamepad ? 'B' : 'C';
+      this.game.hud.toast(`ENGINES ON FIRE! Release boost or hold ${btn} to repair!`, '#ff7428');
+      this.game.input.rumble(180, 0.6, 0.82);
+      this.game.cam.shake(0.26);
+    }
+  }
+
+  private destroyPodracer(): void {
+    this.group.updateMatrixWorld(true);
+    for (const nac of this.nacelles) {
+      nac.root.getWorldPosition(_vA);
+      this.game.fx.explosion(_vA, 1.45);
+    }
+
+    this.destroyed = true;
+    this.respawnT = 2.2;
+    this.onFire = false;
+    this.repairing = false;
+    this.boosting = false;
+    this.boostVis = 0;
+    this.vel.set(0, 0, 0);
+    this.vy = 0;
+    this.yawRate = 0;
+    this.throttle = 0;
+    this.brake = 0;
+    this.chassis.visible = false;
+
+    this.game.fx.explosion(this.pos, 2.3);
+    this.game.audio.explosion();
+    this.game.cam.shake(0.85);
+    this.game.input.rumble(450, 0.9, 1.0);
+    this.game.hud.toast('PODRACER DESTROYED! Overheated engines \u2014 respawning\u2026', '#ff4848');
+  }
+
+  private syncChassisPose(t: number): void {
+    const spd = this.speed;
+    const speedBank = clamp(spd / 26, 0.15, 1);
+    const podBob = Math.sin(t * 2.9) * 0.042;
+    // Lift the shared roll axis slightly as |roll| approaches 77 deg so the lower stacked turbine skims above ground
+    const rollLift = Math.abs(Math.sin(this.roll)) * 1.22;
+
+    this.group.position.set(this.pos.x, this.pos.y, this.pos.z);
+    this.group.rotation.set(0, this.yaw, 0);
+
+    this.chassis.position.set(0, rollLift, 0);
+    this.chassis.rotation.set(this.pitch, 0, this.roll);
+
+    this.podGroup.position.set(-this.steer * 0.12 * speedBank, podBob, -2.2);
+    this.podGroup.rotation.set(0, this.steer * 0.05 * speedBank, 0);
 
     // Dual cockpit throttle levers tilt forward with throttle & differentially with steering
-    const baseTilt = lerp(-0.22, 0.36, clamp(this.throttle + (this.boosting ? 0.25 : 0), 0, 1.2));
+    const baseTilt = lerp(-0.22, 0.38, clamp(this.throttle + (this.boosting ? 0.3 : 0), 0, 1.25));
     // Turning right (+steer): left engine pulls harder (+tilt), right engine eases back (-tilt)
-    this.leverPivotL.rotation.x = clamp(baseTilt + this.steer * 0.18 - this.brake * 0.28, -0.42, 0.48);
-    this.leverPivotR.rotation.x = clamp(baseTilt - this.steer * 0.18 - this.brake * 0.28, -0.42, 0.48);
+    this.leverPivotL.rotation.x = clamp(baseTilt + this.steer * 0.18 - this.brake * 0.28, -0.42, 0.5);
+    this.leverPivotR.rotation.x = clamp(baseTilt - this.steer * 0.18 - this.brake * 0.28, -0.42, 0.5);
+  }
+
+  syncVisual(dt: number): void {
+    const t = this.game.time + this.phaseSeed;
+
+    if (this.destroyed) {
+      this.chassis.visible = false;
+      this.group.position.copy(this.pos);
+      this.group.rotation.set(0, this.yaw, 0);
+      if (dt > 0 && this.respawnT > 0.25 && Math.random() < Math.min(1, dt * 14)) {
+        this.game.fx.burst(
+          _vA.set(
+            this.pos.x + (Math.random() - 0.5) * 2.4,
+            this.pos.y + 0.2,
+            this.pos.z + (Math.random() - 0.5) * 2.4,
+          ),
+          0x383c44,
+          2,
+          2.6,
+          { life: 0.9, gravity: -1.4, drag: 1.5, up: 1.6 },
+        );
+      }
+      return;
+    }
+
+    this.chassis.visible = true;
+    const spd = this.speed;
+    this.syncChassisPose(t);
+
+    const fx = Math.sin(this.yaw);
+    const fz = Math.cos(this.yaw);
+    const lx = Math.cos(this.yaw);
+    const lz = -Math.sin(this.yaw);
 
     // Spin front turbine fan rings
-    this.boostVis = dt > 0 ? damp(this.boostVis, this.boosting ? 1 : 0, 13, dt) : this.boosting ? 1 : 0;
-    const fanOmega = 9 + this.throttle * 24 + spd * 0.35 + this.boostVis * 28;
+    this.boostVis = dt > 0 ? damp(this.boostVis, this.boosting ? 1 : 0, 14, dt) : this.boosting ? 1 : 0;
+    const fanOmega = 9 + this.throttle * 24 + spd * 0.35 + this.boostVis * 34;
     this.fanAngle += fanOmega * dt;
 
-    // Heat color glow on turbine rings & cockpit telemetry gauge
+    // Heat / fire / repair color glow on turbine rings & cockpit telemetry gauge
     const heatT = clamp(this.heat, 0, 1);
-    const heatHex = this.overheated || heatT > 0.78 ? 0xff4a1c : heatT > 0.45 ? 0xffa828 : 0x3ce8ff;
-    this.turbineHeatMat.color.setHex(heatHex);
-    this.turbineHeatMat.emissive.setHex(heatHex);
-    this.turbineHeatMat.emissiveIntensity = 1.2 + heatT * 2.0;
-    this.heatGaugeMat.color.setHex(heatHex);
-    this.heatGaugeMat.emissive.setHex(heatHex);
+    let ringHex = 0x3ce8ff;
+    if (this.onFire) {
+      ringHex = Math.sin(t * 32) > 0 ? 0xff2810 : 0xff7a18;
+    } else if (heatT > 0.65) {
+      ringHex = 0xff6e20;
+    } else if (heatT > 0.42) {
+      ringHex = 0xffae28;
+    }
+    this.turbineHeatMat.color.setHex(ringHex);
+    this.turbineHeatMat.emissive.setHex(ringHex);
+    this.turbineHeatMat.emissiveIntensity = this.onFire ? 3.2 : 1.2 + heatT * 2.0;
 
-    // Independent bobbing, differential surge, terrain contour & sway on the two front engines
-    const airFlapAngle = clamp(this.brake * 0.42 + (this.carving ? 0.32 : 0), 0, 0.65);
-    const plumeLoad = clamp(0.32 + this.throttle * 0.65 + this.boostVis * 0.95, 0.24, 1.9);
+    const gaugeHex = this.repairing ? 0x50f0ff : ringHex;
+    this.heatGaugeMat.color.setHex(gaugeHex);
+    this.heatGaugeMat.emissive.setHex(gaugeHex);
+    this.heatGaugeMat.emissiveIntensity = this.repairing ? 2.2 : this.onFire ? 3.0 : 1.2 + heatT * 1.6;
+
+    // Fiery white-cyan boost exhaust cones (shifting fiery red-orange if engines are on fire)
+    if (this.onFire) {
+      this.plasmaOuterMat.color.setHex(0xff3410);
+      this.plasmaCyanMat.color.setHex(0xffa838);
+      this.plasmaCoreMat.color.setHex(0xfff4d0);
+    } else {
+      _cPlumeA.setHex(0xff7b1c).lerp(_cPlumeB.setHex(0x5ef6ff), this.boostVis);
+      this.plasmaOuterMat.color.copy(_cPlumeA);
+      _cPlumeA.setHex(0x28e8ff).lerp(_cPlumeB.setHex(0xd6ffff), this.boostVis);
+      this.plasmaCyanMat.color.copy(_cPlumeA);
+      this.plasmaCoreMat.color.setHex(this.boostVis > 0.25 ? 0xffffff : 0xf4ffff);
+    }
+
+    // Independent bobbing, differential surge, terrain contour & sway on the two front engines (in chassis space)
+    const airFlapAngle = clamp(
+      this.brake * 0.42 + (this.carving ? 0.32 : 0) + (this.repairing ? 0.38 : 0),
+      0,
+      0.68,
+    );
+    const plumeLoad = clamp(0.32 + this.throttle * 0.65 + this.boostVis * 1.1, 0.24, 2.05);
+    const flatWeight = Math.max(0, Math.cos(this.roll));
 
     for (let i = 0; i < 2; i++) {
       const nac = this.nacelles[i];
       const s = nac.side; // +1 Left, -1 Right
       const phase = i === 0 ? 0 : 2.15;
 
-      // Sample terrain directly beneath each front nacelle so they ride undulations independently
-      const wx = this.pos.x + fx * 3.8 + lx * (s * 1.75);
-      const wz = this.pos.z + fz * 3.8 + lz * (s * 1.75);
+      // Sample terrain beneath each front nacelle when relatively flat; fade out as engines stack vertically
       let localGroundDelta = 0;
-      if (!this.airborne) {
+      if (!this.airborne && flatWeight > 0.1) {
+        const wx = this.pos.x + fx * 3.8 + lx * (s * 1.75);
+        const wz = this.pos.z + fz * 3.8 + lz * (s * 1.75);
         const engSurf = this.surfaceHeightAt(wx, wz, this.pos.y + 3.5);
-        localGroundDelta = clamp(engSurf + this.cfg.hoverHeight - this.pos.y, -0.55, 0.65) * 0.55;
+        const pitchAtNac = -Math.sin(this.pitch) * 3.8;
+        localGroundDelta =
+          clamp(engSurf + this.cfg.hoverHeight - (this.pos.y + pitchAtNac), -0.45, 0.55) *
+          0.42 *
+          flatWeight;
       }
 
+      const fireJitter = this.onFire ? (Math.random() - 0.5) * 0.05 : 0;
       const bobY =
-        Math.sin(t * 4.3 + phase) * 0.065 +
-        Math.sin(t * 17.5 + phase) * (0.008 + this.boostVis * 0.015) +
-        localGroundDelta;
+        Math.sin(t * 4.3 + phase) * 0.06 +
+        Math.sin(t * 17.5 + phase) * (0.008 + this.boostVis * 0.018) +
+        localGroundDelta +
+        fireJitter;
       // Outer engine surges forward slightly in turns; both sway slightly into the turn direction
-      const swayX = s * 1.75 - this.steer * 0.28;
-      const surgeZ = 3.8 + s * this.steer * 0.22 + this.boostVis * 0.14;
+      const swayX = s * 1.75 - this.steer * 0.24 * flatWeight;
+      const surgeZ = 3.8 + s * this.steer * 0.22 + this.boostVis * 0.16;
 
       nac.root.position.set(swayX, 0.14 + bobY, surgeZ);
       nac.root.rotation.set(
-        this.pitch * 0.75 + Math.sin(t * 3.6 + phase) * 0.025,
-        -this.steer * 0.14,
-        this.roll * 1.15 + s * Math.sin(t * 3.1 + phase) * 0.03,
+        Math.sin(t * 3.6 + phase) * 0.025,
+        -this.steer * 0.12,
+        s * Math.sin(t * 3.1 + phase) * 0.03,
       );
 
       nac.fan.rotation.z = this.fanAngle * s;
@@ -1785,17 +2141,17 @@ export class Podracer extends HoverBase {
         rf.rotation.x = airFlapAngle;
       }
 
-      // Roaring cyan-orange plasma exhaust cones
-      const flicker = 0.9 + Math.sin(t * 51 + phase) * 0.1 + (dt > 0 ? (Math.random() - 0.5) * 0.12 : 0);
-      const xyS = (0.84 + this.boostVis * 0.44) * (0.96 + (flicker - 0.9) * 0.4);
-      const zS = plumeLoad * (1 + this.boostVis * 0.7) * flicker;
+      // Roaring plasma exhaust cones
+      const flicker = 0.9 + Math.sin(t * 51 + phase) * 0.1 + (dt > 0 ? (Math.random() - 0.5) * 0.14 : 0);
+      const xyS = (0.84 + this.boostVis * 0.54) * (0.96 + (flicker - 0.9) * 0.4);
+      const zS = plumeLoad * (1 + this.boostVis * 0.85) * flicker;
       nac.plume.scale.set(xyS, xyS, zS);
     }
 
-    this.plasmaOuterMat.opacity = clamp(0.5 + plumeLoad * 0.26, 0.45, 0.94);
-    this.plasmaCyanMat.opacity = clamp(0.62 + this.boostVis * 0.3, 0.55, 0.96);
+    this.plasmaOuterMat.opacity = clamp(0.52 + plumeLoad * 0.26, 0.45, 0.96);
+    this.plasmaCyanMat.opacity = clamp(0.65 + this.boostVis * 0.32, 0.55, 0.98);
 
-    // Update matrices inside group so binder & cable endpoints align with live bobbing nacelles
+    // Update matrices so binder & cable endpoints align with live bobbing/rolled nacelles in chassis space
     this.group.updateMatrixWorld(true);
 
     // ---- Stretch taut tether cables between live engine hitches and cockpit forward booms ----
@@ -1809,16 +2165,16 @@ export class Podracer extends HoverBase {
       meshGroup.scale.set(1, len, 1);
     };
 
-    const eHitchL = this.group.worldToLocal(this.nacelles[0].cableHitch.getWorldPosition(_eHL));
-    const eHitchR = this.group.worldToLocal(this.nacelles[1].cableHitch.getWorldPosition(_eHR));
-    const pHitchL = this.group.worldToLocal(this.podHitchL.getWorldPosition(_pHL));
-    const pHitchR = this.group.worldToLocal(this.podHitchR.getWorldPosition(_pHR));
+    const eHitchL = this.chassis.worldToLocal(this.nacelles[0].cableHitch.getWorldPosition(_eHL));
+    const eHitchR = this.chassis.worldToLocal(this.nacelles[1].cableHitch.getWorldPosition(_eHR));
+    const pHitchL = this.chassis.worldToLocal(this.podHitchL.getWorldPosition(_pHL));
+    const pHitchR = this.chassis.worldToLocal(this.podHitchR.getWorldPosition(_pHR));
     alignSpan(this.cables[0], pHitchL, eHitchL);
     alignSpan(this.cables[1], pHitchR, eHitchR);
 
     // ---- Crackling jagged magenta/violet energy binder + additive core beam (z ≈ +5.1) ----
-    const tipL = this.group.worldToLocal(this.nacelles[0].binderTip.getWorldPosition(_tipL));
-    const tipR = this.group.worldToLocal(this.nacelles[1].binderTip.getWorldPosition(_tipR));
+    const tipL = this.chassis.worldToLocal(this.nacelles[0].binderTip.getWorldPosition(_tipL));
+    const tipR = this.chassis.worldToLocal(this.nacelles[1].binderTip.getWorldPosition(_tipR));
     alignSpan(this.binderBeam, tipL, tipR);
     const beamPulse = 0.78 + Math.sin(t * 58) * 0.22 + (dt > 0 ? Math.random() * 0.3 : 0);
     this.binderBeam.scale.x = beamPulse;
@@ -1830,32 +2186,124 @@ export class Podracer extends HoverBase {
     this.updateBinderArc(this.binderArcB, this.binderArcPosB, tipL, tipR, t * 53 + 1.9, 0.19);
     this.group.updateMatrixWorld(true);
 
-    // Particle FX: boost plasma sparks, high-heat warning wisps & surface repulsor wake
+    // ---- Episode I: Racer Particle FX: Boost Plasma, Heat Warning, Engine Fire & Repair Welding ----
     if (dt > 0) {
-      if (this.boosting && Math.random() < 0.75) {
-        const nac = this.nacelles[Math.random() < 0.5 ? 0 : 1];
-        nac.exhaustOrigin.getWorldPosition(_vA);
-        this.game.fx.burst(
-          _vA,
-          Math.random() < 0.55 ? 0x4ef0ff : 0xff8c2a,
-          2,
-          5.8,
-          { life: 0.2, gravity: 0, drag: 3.2 },
-        );
+      // 1. Fiery white-cyan boost exhaust sparks
+      if (this.boosting) {
+        this.fxBoostAcc += dt * 38;
+        while (this.fxBoostAcc >= 1) {
+          this.fxBoostAcc -= 1;
+          const nac = this.nacelles[Math.random() < 0.5 ? 0 : 1];
+          nac.exhaustOrigin.getWorldPosition(_vA);
+          this.game.fx.burst(
+            _vA,
+            Math.random() < 0.55 ? 0xe8ffff : 0x54f4ff,
+            2,
+            7.2,
+            { life: 0.2, gravity: 0, drag: 3.0 },
+          );
+        }
+      } else {
+        this.fxBoostAcc = 0;
       }
-      if ((this.overheated || this.heat > 0.78) && Math.random() < 0.45) {
-        const nac = this.nacelles[Math.random() < 0.5 ? 0 : 1];
-        nac.root.getWorldPosition(_vA);
-        _vA.y += 0.4;
-        this.game.fx.burst(
-          _vA,
-          this.overheated ? 0x666a72 : 0xff9630,
-          2,
-          3.2,
-          { life: 0.4, gravity: this.overheated ? -1.5 : 3, drag: 2, up: 1.2 },
-        );
+
+      // 2. Engine Fire (heat > 0.82 -> until < 0.72): heavy orange-red flame + bright spark bursts on BOTH nacelles
+      if (this.onFire) {
+        this.fxFireAcc += dt * 30;
+        while (this.fxFireAcc >= 1) {
+          this.fxFireAcc -= 1;
+          for (const nac of this.nacelles) {
+            nac.root.getWorldPosition(_vA);
+            _vA.x += (Math.random() - 0.5) * 0.55;
+            _vA.y += 0.25 + (Math.random() - 0.5) * 0.35;
+            _vA.z += (Math.random() - 0.5) * 1.3;
+            this.game.fx.burst(
+              _vA,
+              Math.random() < 0.55 ? 0xff3610 : 0xff7818,
+              3,
+              5.4,
+              { life: 0.38, gravity: -2.4, drag: 2.0, up: 2.4 },
+            );
+            this.game.fx.burst(
+              _vA,
+              Math.random() < 0.5 ? 0xffe060 : 0xffa024,
+              2,
+              9.5,
+              { life: 0.32, gravity: 6.2, drag: 2.2, up: 2.0 },
+            );
+            if (Math.random() < 0.45) {
+              this.game.fx.burst(_vA, 0x2a2d34, 1, 3.4, {
+                life: 0.8,
+                gravity: -1.6,
+                drag: 1.5,
+                up: 1.8,
+              });
+            }
+            if (Math.random() < 0.16) {
+              this.game.fx.flash(_vA, 0xff4c14, 0.85, 0.08);
+            }
+          }
+        }
+      } else {
+        this.fxFireAcc = 0;
+      }
+
+      // 3. High-heat warning (heat > 0.65): dark smoke + orange warning sparks from BOTH nacelles
+      if (this.heat > 0.65 && !this.onFire) {
+        const warnRate = 12 + ((this.heat - 0.65) / 0.17) * 14;
+        this.fxWarnAcc += dt * warnRate;
+        while (this.fxWarnAcc >= 1) {
+          this.fxWarnAcc -= 1;
+          for (const nac of this.nacelles) {
+            nac.root.getWorldPosition(_vA);
+            _vA.x += (Math.random() - 0.5) * 0.45;
+            _vA.y += 0.32;
+            _vA.z += (Math.random() - 0.5) * 1.1;
+            this.game.fx.burst(_vA, 0x353942, 2, 3.2, {
+              life: 0.68,
+              gravity: -1.4,
+              drag: 1.7,
+              up: 1.5,
+            });
+            this.game.fx.burst(_vA, 0xff9628, 2, 6.8, {
+              life: 0.28,
+              gravity: 4.8,
+              drag: 2.4,
+              up: 1.6,
+            });
+          }
+        }
+      } else {
+        this.fxWarnAcc = 0;
+      }
+
+      // 4. Repair Droids welding (KeyC / PAD.B): bright cyan-electric & white sparks on BOTH nacelles
+      if (this.repairing) {
+        this.fxRepairAcc += dt * 26;
+        while (this.fxRepairAcc >= 1) {
+          this.fxRepairAcc -= 1;
+          for (const nac of this.nacelles) {
+            nac.root.getWorldPosition(_vA);
+            _vA.x += (Math.random() - 0.5) * 0.65;
+            _vA.y += 0.28 + (Math.random() - 0.5) * 0.35;
+            _vA.z += (Math.random() - 0.5) * 1.5;
+            this.game.fx.burst(
+              _vA,
+              Math.random() < 0.62 ? 0x50f0ff : 0xffffff,
+              3,
+              6.2,
+              { life: 0.22, gravity: 5.5, drag: 2.8, up: 1.6 },
+            );
+            if (Math.random() < 0.22) {
+              this.game.fx.flash(_vA, 0x50f0ff, 0.44, 0.07);
+            }
+          }
+        }
+      } else {
+        this.fxRepairAcc = 0;
       }
     }
+
     this.emitRepulsorSurfaceFX(dt, 2.4);
   }
 
@@ -1889,6 +2337,13 @@ export class Podracer extends HoverBase {
   }
 
   poseRider(avatar: Avatar, dt: number): void {
+    if (this.destroyed) {
+      avatar.setVisible(false);
+      avatar.saber.on = false;
+      return;
+    }
+
+    this.syncChassisPose(this.game.time + this.phaseSeed);
     this.group.updateMatrixWorld(true);
     avatar.setVisible(true);
     avatar.saber.on = false;
@@ -1901,9 +2356,9 @@ export class Podracer extends HoverBase {
     avatar.root.position.copy(this.pos);
 
     // Seated inside the open cockpit pod leaning forward onto the dual throttle levers
-    const cockpitLean = 0.16 + this.boostVis * 0.08;
+    const cockpitLean = 0.16 + this.boostVis * 0.09;
     avatar.body.position.set(0, 0, 0);
-    avatar.body.rotation.set(cockpitLean, 0, this.steer * 0.08);
+    avatar.body.rotation.set(cockpitLean, 0, this.steer * 0.08 + this.tilt * 0.06);
     avatar.update(dt);
 
     // Lock DEF-hips directly onto the open cockpit bucket seat
@@ -1928,7 +2383,7 @@ export class Podracer extends HoverBase {
     avatar.plantFoot('L', _footLW, _kneeLW, 1);
     avatar.plantFoot('R', _footRW, _kneeRW, 1);
 
-    avatar.look(-this.steer * 0.24, -0.06);
+    avatar.look(-this.steer * 0.24 - this.tilt * 0.1, -0.06);
     avatar.saber.update(dt, false, false);
   }
 }
