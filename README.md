@@ -1,4 +1,6 @@
-# Meridian Isle
+# openworldresearch – Meridian Isle
+
+*A virtual playground to study human behaviour, disguised as a video game (very early WIP / prototype).*
 
 **An open-source, browser-based open-world sandbox for research on human behaviour in virtual worlds.**
 
