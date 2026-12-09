@@ -11,7 +11,7 @@ You control one animated humanoid avatar on a procedurally generated island and 
 | Energy-blade combat (3 stances, 8-directional swings, lunge, dodge roll, Perfect Parry, lock-on, bolt deflection, force push) | *Jedi Knight: Jedi Academy* ([jka-web](https://github.com/Virtastic/jka-web)) | Old Temple Ruins |
 | Full Skater XL dual-stick skateboarding (Single/Double/Triple flips, Shuvs, Varial, 360 Tre Flip, Laser, Hardflip, Inward Heel, Impossible, Dolphin, Hospital, Late Flips, Bigspin/Bigflip, Manuals, 6 Grind styles, 12 Grabs with IK poses) | *Skate 3* ([skate-3-rust-engine](https://github.com/SK8-ENGINE/skate-3-rust-engine)) & *Skater XL* | Concrete Plaza Skatepark (and anywhere) |
 | GT3 car, Speeder Bike & Podracer (tyre-slip GT3 handling + spring-damper hovercraft + crackling podracer energy binders + lap/sector timing) | [LibreCorsa](https://github.com/librecorsa/librecorsa) & 2003 *Clone Wars* stylized racers | Meridian Ring circuit (or spawn anywhere via `Esc` / `Start` Menu!) |
-| Starfighter flight (arcade 6-DoF, auto-banking, alternating lasers + overheat, lock-on missiles, enemy patrols) | *Rogue Squadron* ([red_two](https://github.com/gminustwo/red_two)) / *Battlefront II (2017)* | Skyport, Red Canyon, Corsair Rock |
+| Starfighter flight — **Vanguard Starfighter**, **A-Wing Interceptor** & **TIE Interceptor** (arcade 6-DoF, auto-banking, red/green twin & quad lasers + overheat, lock-on missiles, enemy TIE Interceptor patrols) | *Rogue Squadron* ([red_two](https://github.com/gminustwo/red_two)) / *Battlefront II (2017)* | Skyport (3 pads), Red Canyon, Corsair Rock, or `F2`/`F5`/`F6` |
 
 > **Status: prototype.** Character model and animations use Quaternius' **Universal Animation Library (CC0)**. All other geometry and WebAudio sound effects are procedural. **No data is collected.** See [docs/RESEARCH.md](docs/RESEARCH.md).
 
@@ -39,6 +39,7 @@ Works in modern WebGL2 browsers on desktop and mobile. On **mobile with a gamepa
 * **Blade:** `Q` ignite, `LMB` attack (movement key picks direction), `RMB` block/parry/deflect, `E` stance, `G` force push, `C` roll, `Tab` lock-on, `LMB+RMB` spin
 * **Skate:** `W` push, `S` brake, `A/D` carve/spin, `Space` ollie, `Q/E` kickflip/heelflip, `R` 360 flip, hold `RMB` + flick mouse, `G` Regular/Goofy, `B` step off
 * **Car:** `W/S`, `A/D`, `Space` handbrake, `E/Q` shift, `T` auto/manual, `C` TC, `R` reset, `F` exit
+* **Quick spawn / Debug menu (`Esc` or `Start`):** `F1` GT3 Car · `F2` Starfighter · `F3` Speeder Bike · `F4` Podracer · `F5` A-Wing · `F6` TIE Interceptor · Toggle **Skater XL (2-Stick)** / **Skate 3 (1-Stick)**
 * **Ship:** `Space` lift off, mouse steer, `A/D` roll, `W/S` throttle, `Shift` boost, `LMB` lasers, hold/release `RMB` missile, `F` land/exit
 
 ## Project layout
@@ -67,6 +68,7 @@ src/
 
 * Code: **GNU AGPL-3.0-or-later** (see [LICENSE](LICENSE)).
 * Character model & animations: **CC0 1.0** (Quaternius Universal Animation Library, see `public/assets/ual/LICENSE`).
+* GT3 Corvette C5.R (`Vulture V5.R`) body mesh: **Free Art License 1.3** (Speed Dreams / `luuke42/omegasim`, see `public/assets/v5r/LICENSE`).
 * Documentation: CC-BY-4.0. Procedural geometry & audio: CC0.
 
 The reference projects are used **only as design references**. No code or proprietary assets were copied from them. In-game names avoid third-party trademarks.

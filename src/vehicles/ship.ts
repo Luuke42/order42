@@ -4,6 +4,51 @@ import { PAD } from '../core/input';
 import { clamp, damp } from '../core/math';
 import { WATER_LEVEL } from '../world/terrain';
 import type { Fighter } from '../ai/enemies';
+import { buildAWingMesh, buildTieInterceptorMesh } from '../entities/shipMeshes';
+
+export type ShipVariant = 'starfighter' | 'awing' | 'tie_interceptor';
+
+interface ShipSpec {
+  name: string;
+  cruiseMin: number;
+  cruiseSpan: number;
+  boostSpeed: number;
+  agility: number;
+  maxShields: number;
+  shieldRegen: number;
+  maxHull: number;
+  fireCD: number;
+  heatPerShot: number;
+  laserColor: number;
+  laserDmg: number;
+  missileCD: number;
+  camDist: number;
+  camHeight: number;
+}
+
+export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
+  starfighter: {
+    name: 'Vanguard Starfighter',
+    cruiseMin: 35, cruiseSpan: 105, boostSpeed: 210, agility: 1.0,
+    maxShields: 100, shieldRegen: 12, maxHull: 100,
+    fireCD: 0.11, heatPerShot: 0.055, laserColor: 0x50ff70, laserDmg: 10, missileCD: 3.5,
+    camDist: 14, camHeight: 3.6,
+  },
+  awing: {
+    name: 'A-Wing Interceptor',
+    cruiseMin: 44, cruiseSpan: 126, boostSpeed: 258, agility: 1.38,
+    maxShields: 80, shieldRegen: 15, maxHull: 80,
+    fireCD: 0.085, heatPerShot: 0.045, laserColor: 0xff4c4c, laserDmg: 9, missileCD: 2.5,
+    camDist: 11.5, camHeight: 3.0,
+  },
+  tie_interceptor: {
+    name: 'TIE Interceptor',
+    cruiseMin: 42, cruiseSpan: 122, boostSpeed: 248, agility: 1.34,
+    maxShields: 55, shieldRegen: 20, maxHull: 105,
+    fireCD: 0.072, heatPerShot: 0.036, laserColor: 0x3eff5c, laserDmg: 8.5, missileCD: 3.0,
+    camDist: 12.2, camHeight: 3.2,
+  },
+};
 
 /**
  * Arcade starfighter in the spirit of Rogue Squadron / Battlefront II (2017) starfighter assault:
@@ -18,6 +63,9 @@ const UP = new THREE.Vector3(0, 1, 0);
 const _g = { h: 0, normal: new THREE.Vector3(), structure: false };
 
 export class Ship {
+  readonly variant: ShipVariant;
+  readonly spec: ShipSpec;
+  get name() { return this.spec.name; }
   group = new THREE.Group();
   private model = new THREE.Group();
   private engines: THREE.Mesh[] = [];
@@ -25,7 +73,14 @@ export class Ship {
   private plumeOuterMat: THREE.MeshBasicMaterial;
   private plumeCoreMat: THREE.MeshBasicMaterial;
   private muzzleFlashes: THREE.Group[] = [];
-  private muzzleFlashT = [0, 0];
+  private muzzleOffsets: THREE.Vector3[] = [];
+  private contrailOffsets: THREE.Vector3[] = [];
+  private muzzleFlashT: number[] = [];
+  private gearHeight = 1.5;
+  private baseGlowHex = 0x74c4ff;
+  private boostGlowHex = 0xffffff;
+  private plumeOuterHex = 0x3ba4ff;
+  private plumeCoreHex = 0xace6ff;
   private boostVis = 0;
   private contrailAcc = 0;
   private engineSoundOn = false;
@@ -51,8 +106,36 @@ export class Ship {
   private lastHit = -99;
   private home = { x: 0, z: 0, yaw: 0 };
 
-  constructor(private game: Game, x: number, z: number, yaw: number) {
+  constructor(private game: Game, x: number, z: number, yaw: number, variant: ShipVariant = 'starfighter') {
+    this.variant = variant;
+    this.spec = SHIP_SPECS[variant];
     this.home = { x, z, yaw };
+
+    if (variant === 'awing' || variant === 'tie_interceptor') {
+      const built = variant === 'awing' ? buildAWingMesh() : buildTieInterceptorMesh({ eliteStripe: false });
+      this.model = built.model;
+      this.engines = built.engines;
+      this.plumes = built.plumes;
+      this.plumeOuterMat = built.plumeOuterMat;
+      this.plumeCoreMat = built.plumeCoreMat;
+      this.muzzleFlashes = built.muzzleFlashes;
+      this.muzzleOffsets = built.muzzleOffsets;
+      this.contrailOffsets = built.contrailOffsets;
+      this.muzzleFlashT = new Array(this.muzzleFlashes.length).fill(0);
+      this.gearHeight = built.gearHeight;
+      this.baseGlowHex = built.baseGlowHex;
+      this.boostGlowHex = built.boostGlowHex;
+      this.plumeOuterHex = built.plumeOuterHex;
+      this.plumeCoreHex = built.plumeCoreHex;
+      this.group.add(this.model);
+      game.scene.add(this.group);
+      this.resetHome();
+      return;
+    }
+
+    this.muzzleFlashT = [0, 0];
+    this.muzzleOffsets = [new THREE.Vector3(-3.9, 0.25, 1.68), new THREE.Vector3(3.9, 0.25, 1.68)];
+    this.contrailOffsets = [new THREE.Vector3(-4.02, 0.20, -1.95), new THREE.Vector3(4.02, 0.20, -1.95)];
     const hullM = new THREE.MeshStandardMaterial({ color: 0xdbe0e6, roughness: 0.42, metalness: 0.52 });
     const panelM = new THREE.MeshStandardMaterial({ color: 0x9aa4b0, roughness: 0.48, metalness: 0.55 });
     const accent = new THREE.MeshStandardMaterial({ color: 0xd85a2b, roughness: 0.48, metalness: 0.2 });
@@ -255,11 +338,25 @@ export class Ship {
 
   resetHome() {
     const g = this.game.phys.ground(this.home.x, this.home.z, 500, _g);
-    this.pos.set(this.home.x, g.h + 1.5, this.home.z);
+    this.pos.set(this.home.x, g.h + this.gearHeight, this.home.z);
     this.q.setFromAxisAngle(UP, this.home.yaw);
-    this.state = 'landed'; this.speed = 0; this.throttle = 0.4; this.hull = 100; this.shields = 100; this.heat = 0; this.boost = 100;
-    this.boosting = false; this.boostVis = 0; this.muzzleFlashT[0] = 0; this.muzzleFlashT[1] = 0;
+    this.state = 'landed'; this.speed = 0; this.throttle = 0.4;
+    this.hull = this.spec.maxHull; this.shields = this.spec.maxShields; this.heat = 0; this.boost = 100;
+    this.boosting = false; this.boostVis = 0; this.muzzleFlashT.fill(0);
     if (this.engineSoundOn) { this.game.audio.shipEngine(false, 0, false); this.engineSoundOn = false; }
+    this.group.visible = true;
+    this.sync();
+  }
+
+  /** Relocate this ship landed at (x, z, yaw) — used by the Debug Spawner. */
+  placeLanded(x: number, z: number, yaw: number) {
+    const g = this.game.phys.ground(x, z, 500, _g);
+    this.occupied = false;
+    this.state = 'landed'; this.speed = 0; this.throttle = 0.4;
+    this.hull = this.spec.maxHull; this.shields = this.spec.maxShields; this.heat = 0; this.boost = 100;
+    this.boosting = false; this.boostVis = 0; this.muzzleFlashT.fill(0);
+    this.pos.set(x, Math.max(g.h, WATER_LEVEL) + this.gearHeight, z);
+    this.q.setFromAxisAngle(UP, yaw);
     this.group.visible = true;
     this.sync();
   }
@@ -350,7 +447,7 @@ export class Ship {
     this.fireCD -= h; this.missileCD -= h;
     this.heat = Math.max(0, this.heat - (this.overheated ? 0.35 : 0.22) * h);
     if (this.overheated && this.heat < 0.25) this.overheated = false;
-    if (game.time - this.lastHit > 4) this.shields = Math.min(100, this.shields + 12 * h);
+    if (game.time - this.lastHit > 4) this.shields = Math.min(this.spec.maxShields, this.shields + this.spec.shieldRegen * h);
 
     switch (this.state) {
       case 'destroyed':
@@ -373,7 +470,7 @@ export class Ship {
         this.pos.addScaledVector(this.forward, this.speed * h);
         this.levelOut(h, 3);
         const g = game.phys.ground(this.pos.x, this.pos.z, this.pos.y + 1, _g);
-        const target = g.h + 1.5;
+        const target = g.h + this.gearHeight;
         this.pos.y = Math.max(target, this.pos.y - Math.max(2, (this.pos.y - target) * 1.2) * h);
         if (this.pos.y <= target + 0.02 && this.speed < 2) {
           this.state = 'landed'; this.speed = 0;
@@ -403,8 +500,8 @@ export class Ship {
     if (this.boosting) this.boost = Math.max(0, this.boost - 28 * h);
     else this.boost = Math.min(100, this.boost + 9 * h);
 
-    const target = this.boosting ? 210 : 35 + this.throttle * 105;
-    this.speed = damp(this.speed, target, this.boosting ? 1.5 : 1.0, h);
+    const target = this.boosting ? this.spec.boostSpeed : this.spec.cruiseMin + this.throttle * this.spec.cruiseSpan;
+    this.speed = damp(this.speed, target, this.boosting ? 1.8 : 1.15, h);
 
     // Roll: A/D, LB/RB, or right stick X (leaves LS strictly for smooth pitch & yaw + auto-bank)
     const kbRoll = (inp.down('KeyD') || inp.down('ArrowRight') ? 1 : 0) - (inp.down('KeyA') || inp.down('ArrowLeft') ? 1 : 0);
@@ -413,7 +510,7 @@ export class Ship {
     const rollIn = clamp(kbRoll + padBtnRoll + padStickRoll, -1, 1);
 
     // rotation rates (local)
-    const agility = clamp(1.25 - this.speed / 400, 0.7, 1.2);
+    const agility = clamp(1.25 - this.speed / 460, 0.72, 1.25) * this.spec.agility;
     const pitchRate = this.stick.y * 1.7 * agility;
     const yawRate = -this.stick.x * 0.8 * agility;
     let rollRate = rollIn * 2.6;
@@ -459,23 +556,29 @@ export class Ship {
   }
 
   private fireLaser() {
-    this.fireCD = 0.11;
-    this.wing ^= 1;
-    const side = this.wing ? 1 : -1;
-    const muzzle = new THREE.Vector3(side * 3.9, 0.25, 1.68).applyQuaternion(this.q).add(this.pos);
+    this.fireCD = this.spec.fireCD;
+    const count = Math.max(1, this.muzzleOffsets.length);
+    this.wing = (this.wing + 1) % count;
+    const muzzle = this.muzzleOffsets[this.wing].clone().applyQuaternion(this.q).add(this.pos);
     // converge on a point 250 m ahead (slight aim assist toward the lead marker if close)
     let aim = this.pos.clone().addScaledVector(this.forward, 250);
     const lead = this.game.enemies.leadPoint(this.pos, this.forward, 560 + this.speed);
     if (lead && lead.angle < 0.05) aim = lead.point;
     const dir = aim.sub(muzzle).normalize();
-    this.game.bolts.fire(muzzle, dir.multiplyScalar(560 + this.speed), 'player', { color: 0x50ff70, damage: 10, life: 1.6, length: 5, width: 1.6 });
+    this.game.bolts.fire(muzzle, dir.multiplyScalar(560 + this.speed), 'player', {
+      color: this.spec.laserColor,
+      damage: this.spec.laserDmg,
+      life: 1.6,
+      length: 5,
+      width: 1.6,
+    });
 
     // Muzzle flash on active cannon + subtle spark + very light haptic tick
     this.muzzleFlashT[this.wing] = 0.055;
-    this.game.fx.burst(muzzle, 0x70ff90, 3, 4.5, { life: 0.09, gravity: 0, drag: 5 });
+    this.game.fx.burst(muzzle, this.spec.laserColor, 3, 4.5, { life: 0.09, gravity: 0, drag: 5 });
     if (this.occupied) this.game.input.rumble(40, 0.13, 0.05);
 
-    this.heat += 0.055;
+    this.heat += this.spec.heatPerShot;
     if (this.heat >= 1) { this.overheated = true; this.heat = 1; this.game.hud.toast('Lasers overheated!', '#ff8040'); }
     this.game.audio.laser();
   }
@@ -499,7 +602,7 @@ export class Ship {
   }
 
   private fireMissile(t: Fighter) {
-    this.missileCD = 3.5;
+    this.missileCD = this.spec.missileCD;
     const muzzle = new THREE.Vector3(0, -0.6, 2).applyQuaternion(this.q).add(this.pos);
     this.game.bolts.fire(muzzle, this.forward.multiplyScalar(this.speed + 120), 'player', { kind: 'missile', damage: 100, life: 7, homing: { target: t, turn: 2.8 } });
     if (this.occupied) this.game.input.rumble(220, 0.45, 0.72);
@@ -544,14 +647,14 @@ export class Ship {
       }
       for (const p of this.plumes) p.visible = false;
     } else {
-      _cA.setHex(0x74c4ff).lerp(_cB.setHex(0xffffff), this.boostVis);
+      _cA.setHex(this.baseGlowHex).lerp(_cB.setHex(this.boostGlowHex), this.boostVis);
       for (const e of this.engines) {
         (e.material as THREE.MeshBasicMaterial).color.copy(_cA);
         e.scale.setScalar(1 + this.boostVis * 0.36);
       }
-      this.plumeOuterMat.color.setHex(0x3ba4ff).lerp(_cB.setHex(0xb4eeff), this.boostVis);
+      this.plumeOuterMat.color.setHex(this.plumeOuterHex).lerp(_cB.setHex(this.boostGlowHex), this.boostVis * 0.65);
       this.plumeOuterMat.opacity = 0.48 + this.boostVis * 0.36;
-      this.plumeCoreMat.color.setHex(0xace6ff).lerp(_cB.setHex(0xffffff), this.boostVis);
+      this.plumeCoreMat.color.setHex(this.plumeCoreHex).lerp(_cB.setHex(0xffffff), this.boostVis);
       this.plumeCoreMat.opacity = 0.78 + this.boostVis * 0.22;
 
       const plumeLen = (0.55 + this.throttle * 0.75 + this.boostVis * 1.65) * flick;
@@ -563,7 +666,7 @@ export class Ship {
     }
 
     // Laser muzzle flash decay
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < this.muzzleFlashes.length; i++) {
       if (this.muzzleFlashT[i] > 0) {
         this.muzzleFlashT[i] = Math.max(0, this.muzzleFlashT[i] - dt);
         const f = this.muzzleFlashes[i];
@@ -581,8 +684,8 @@ export class Ship {
       this.contrailAcc = Math.min(0.06, this.contrailAcc + dt);
       while (this.contrailAcc >= 0.018) {
         this.contrailAcc -= 0.018;
-        for (const side of [-1, 1]) {
-          _v2.set(side * 4.02, 0.20, -1.95).applyQuaternion(this.q).add(this.pos);
+        for (const off of this.contrailOffsets) {
+          _v2.copy(off).applyQuaternion(this.q).add(this.pos);
           this.game.fx.burst(
             _v2,
             this.boosting ? 0x9ee4ff : 0xddeeff,
@@ -601,13 +704,13 @@ export class Ship {
     if (this.state === 'landed' || this.state === 'destroyed') {
       cam.mouseLook(this.game.input, this.game.time);
       cam.resetUp();
-      cam.orbit(this.pos.clone().setY(this.pos.y + 1.5), 16, dt);
+      cam.orbit(this.pos.clone().setY(this.pos.y + 1.5), this.spec.camDist + 1.5, dt);
     } else {
       const fwd = this.forward, up = this.up;
-      const fov = 70 + (this.boosting ? 12 : 0) + this.speed * 0.03;
+      const fov = 70 + (this.boosting ? 13 : 0) + this.speed * 0.032;
       cam.camera.fov = damp(cam.camera.fov, fov, 4, dt);
       cam.camera.updateProjectionMatrix();
-      cam.chase(this.pos, fwd, up, 14 + this.speed * 0.015, 3.6, 40, dt, 7);
+      cam.chase(this.pos, fwd, up, this.spec.camDist + this.speed * 0.014, this.spec.camHeight, 40, dt, 7.5);
     }
   }
 }

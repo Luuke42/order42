@@ -77,6 +77,8 @@ export const SPAWNS = {
   speeder: { x: 311, z: 54, yaw: Math.PI },
   podracer: { x: 300, z: 72, yaw: Math.PI },
   ship: { x: -480, z: 300, yaw: Math.PI * 0.75 },
+  awing: { x: -410, z: 360, yaw: Math.PI * 0.75 },
+  tieInterceptor: { x: -560, z: 360, yaw: Math.PI * 0.75 },
 };
 
 export const SKATEPARK = { x: 140, z: 310, w: 100, d: 80 };

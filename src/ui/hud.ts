@@ -176,7 +176,7 @@ export class HUD {
       skate: `${skMode} \u00b7 ${game.skate.goofy ? 'Goofy' : 'Regular'}`,
       car: 'Driving',
       hover: game.activeHover ? game.activeHover.name : 'Hovercraft',
-      ship: 'Flying',
+      ship: game.activeShip ? game.activeShip.name : 'Flying',
     };
     this.set('modeName', modeNames[mode]);
 
@@ -191,9 +191,9 @@ export class HUD {
     if (mode === 'ship') {
       const s = game.ship;
       this.set('vitalsLabel', 'SHIELDS / HULL');
-      (this.el['hp'] as HTMLElement).style.width = `${Math.max(0, s.shields)}%`;
+      (this.el['hp'] as HTMLElement).style.width = `${Math.max(0, (s.shields / s.spec.maxShields) * 100)}%`;
       (this.el['hp'] as HTMLElement).style.background = '#6fd0ff';
-      this.set('forceLabel', `HULL ${Math.max(0, Math.round(s.hull))}% \u00b7 BOOST`);
+      this.set('forceLabel', `HULL ${Math.max(0, Math.round((s.hull / s.spec.maxHull) * 100))}% \u00b7 BOOST`);
       (this.el['force'] as HTMLElement).style.width = `${s.boost}%`;
       this.set('stance', `Laser heat ${Math.round(s.heat * 100)}%${s.overheated ? ' \u2013 OVERHEATED' : ''}`);
     } else {
@@ -260,7 +260,7 @@ export class HUD {
     if (m === 'car') return 'W/S gas/brake · A/D steer · Space handbrake · E/Q shift · R reset · F exit · Esc spawn menu';
     if (m === 'hover') return 'W/S throttle/airbrake · A/D steer · Space drift · Shift boost · R reset · F dismount · Esc spawn menu';
     if (m === 'ship') return 'Space lift off · Mouse steer · A/D roll · W/S throttle · Shift boost · LMB lasers · RMB missile · F land · Esc menu';
-    return 'WASD move · Q blade · B skateboard · F vehicle · F1–F4 spawn vehicles · M map · H help · Esc menu';
+    return 'WASD move · Q blade · B skateboard · F vehicle · F1–F6 spawn vehicles · M map · H help · Esc menu';
   }
 
   private carPanel() {
@@ -359,7 +359,11 @@ export class HUD {
     for (const f of game.enemies.fighters) if (f.alive) { const [x, y] = toPx(f.pos.x, f.pos.z); g.fillStyle = '#ff8a3a'; g.beginPath(); g.arc(x, y, 3 * scale, 0, 7); g.fill(); }
     for (const c of game.cars) { const [x, y] = toPx(c.pos.x, c.pos.z); g.fillStyle = '#ffd84f'; g.fillRect(x - 3 * scale, y - 3 * scale, 6 * scale, 6 * scale); }
     for (const hv of game.hovers) { const [x, y] = toPx(hv.pos.x, hv.pos.z); g.fillStyle = hv.kind === 'podracer' ? '#ff70ff' : '#5ff0ff'; g.fillRect(x - 3 * scale, y - 3 * scale, 6 * scale, 6 * scale); }
-    { const s = game.ship; const [x, y] = toPx(s.pos.x, s.pos.z); g.fillStyle = '#9fd0ff'; g.beginPath(); g.moveTo(x, y - 5 * scale); g.lineTo(x + 4 * scale, y + 4 * scale); g.lineTo(x - 4 * scale, y + 4 * scale); g.fill(); }
+    for (const s of game.ships) {
+      const [x, y] = toPx(s.pos.x, s.pos.z);
+      g.fillStyle = s.variant === 'awing' ? '#ff6464' : s.variant === 'tie_interceptor' ? '#70ff88' : '#9fd0ff';
+      g.beginPath(); g.moveTo(x, y - 5 * scale); g.lineTo(x + 4 * scale, y + 4 * scale); g.lineTo(x - 4 * scale, y + 4 * scale); g.fill();
+    }
     const pos = game.focusPos();
     const [px, py] = toPx(pos.x, pos.z);
     const yaw = game.focusYaw();

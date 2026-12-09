@@ -12,13 +12,13 @@ import { Bolt, Bolts } from './fx/bolts';
 import { Player } from './player/player';
 import { Skate } from './player/skate';
 import { Car } from './vehicles/car';
-import { Ship } from './vehicles/ship';
+import { Ship, ShipVariant } from './vehicles/ship';
 import { HoverCraft, Podracer, SpeederBike } from './vehicles/hover';
 import { Duelist, EnemyManager } from './ai/enemies';
 import { HUD } from './ui/hud';
 import { ResearchLog } from './research/events';
 
-export type SpawnKind = 'car' | 'ship' | 'speeder' | 'podracer';
+export type SpawnKind = 'car' | 'ship' | 'awing' | 'tie_interceptor' | 'speeder' | 'podracer';
 export type TeleportZone = 'skatepark' | 'circuit' | 'skyport' | 'temple';
 
 const FIXED = 1 / 120;
@@ -45,7 +45,9 @@ export class Game {
   activeCar: Car | null = null;
   hovers: HoverCraft[] = [];
   activeHover: HoverCraft | null = null;
-  ship!: Ship;
+  ships: Ship[] = [];
+  activeShip: Ship | null = null;
+  get ship(): Ship { return this.activeShip ?? this.ships[0]; }
   enemies!: EnemyManager;
   time = 0;
   started = false;
@@ -90,7 +92,9 @@ export class Game {
     this.cars.push(new Car(this, 0xffffff, SPAWNS.trackCar.x, SPAWNS.trackCar.z, SPAWNS.trackCar.yaw, 'Corvette C5.R (V5.R)', true));
     this.hovers.push(new SpeederBike(this, SPAWNS.speeder.x, SPAWNS.speeder.z, SPAWNS.speeder.yaw));
     this.hovers.push(new Podracer(this, SPAWNS.podracer.x, SPAWNS.podracer.z, SPAWNS.podracer.yaw));
-    this.ship = new Ship(this, SPAWNS.ship.x, SPAWNS.ship.z, SPAWNS.ship.yaw);
+    this.ships.push(new Ship(this, SPAWNS.ship.x, SPAWNS.ship.z, SPAWNS.ship.yaw, 'starfighter'));
+    this.ships.push(new Ship(this, SPAWNS.awing.x, SPAWNS.awing.z, SPAWNS.awing.yaw, 'awing'));
+    this.ships.push(new Ship(this, SPAWNS.tieInterceptor.x, SPAWNS.tieInterceptor.z, SPAWNS.tieInterceptor.yaw, 'tie_interceptor'));
     this.enemies = new EnemyManager(this);
     this.player.place(SPAWNS.player.x, SPAWNS.player.z, SPAWNS.player.yaw);
     this.player.respawnPoint.set(SPAWNS.player.x, 0, SPAWNS.player.z);
@@ -140,7 +144,8 @@ export class Game {
     const btn = this.input.usingGamepad ? 'Y' : 'F';
 
     // Put player on foot if currently inside the vehicle being respawned
-    if (this.player.mode === 'ship' && kind === 'ship') this.forceFoot();
+    const isShipKind = kind === 'ship' || kind === 'awing' || kind === 'tie_interceptor';
+    if (this.player.mode === 'ship' && isShipKind) this.forceFoot();
     if (this.player.mode === 'car' && kind === 'car') this.forceFoot();
     if (this.player.mode === 'hover' && (kind === 'speeder' || kind === 'podracer')) this.forceFoot();
 
@@ -149,18 +154,13 @@ export class Game {
       car.reset(fp.x + fx * 5.5 + rx * 2, fp.z + fz * 5.5 + rz * 2, yaw);
       this.fx.burst(car.pos.clone().setY(car.pos.y + 1), 0xffd84f, 30, 5, { life: 0.45 });
       this.hud.toast(`GT3 Car spawned nearby \u2014 press ${btn} to drive`, '#ffd84f');
-    } else if (kind === 'ship') {
-      const x = fp.x + fx * 12, z = fp.z + fz * 12;
-      const g = this.phys.ground(x, z, 500);
-      this.ship.occupied = false;
-      this.ship.state = 'landed';
-      this.ship.speed = 0; this.ship.hull = 100; this.ship.shields = 100; this.ship.heat = 0; this.ship.boost = 100;
-      this.ship.pos.set(x, Math.max(g.h, 0) + 1.5, z);
-      this.ship.q.setFromAxisAngle(UP, yaw);
-      this.ship.group.visible = true;
-      this.ship.sync();
-      this.fx.burst(this.ship.pos.clone(), 0x70d8ff, 40, 7, { life: 0.5, gravity: 0 });
-      this.hud.toast(`Starfighter spawned nearby \u2014 press ${btn} to board`, '#70d8ff');
+    } else if (isShipKind) {
+      const variant: ShipVariant = kind === 'ship' ? 'starfighter' : kind;
+      const targetShip = this.ships.find((s) => s.variant === variant) ?? this.ships[0];
+      targetShip.placeLanded(fp.x + fx * 11.5, fp.z + fz * 11.5, yaw);
+      const col = variant === 'awing' ? 0xff6060 : variant === 'tie_interceptor' ? 0x52ff72 : 0x70d8ff;
+      this.fx.burst(targetShip.pos.clone(), col, 40, 7, { life: 0.5, gravity: 0 });
+      this.hud.toast(`${targetShip.name} spawned nearby \u2014 press ${btn} to board`, variant === 'awing' ? '#ff8080' : variant === 'tie_interceptor' ? '#70ff88' : '#70d8ff');
     } else {
       const craft = this.hovers.find((h) => h.kind === kind);
       if (!craft) return;
@@ -223,8 +223,14 @@ export class Game {
     return best;
   }
 
-  private nearShip() {
-    return this.ship.state === 'landed' && this.ship.pos.distanceTo(this.player.pos) < 10;
+  private nearestShip(maxD = 10): Ship | null {
+    let best: Ship | null = null, bd = maxD;
+    for (const s of this.ships) {
+      if (s.state !== 'landed') continue;
+      const d = s.pos.distanceTo(this.player.pos);
+      if (d < bd) { bd = d; best = s; }
+    }
+    return best;
   }
 
   interactPrompt(): string {
@@ -238,7 +244,8 @@ export class Game {
         const hover = this.nearestHover(4.5);
         if (hover) return `Press <b>${btnEnter}</b> to ride ${hover.name}`;
         if (this.nearestCar(4.5)) return `Press <b>${btnEnter}</b> to drive`;
-        if (this.nearShip()) return `Press <b>${btnEnter}</b> to board the starfighter`;
+        const ship = this.nearestShip(10);
+        if (ship) return `Press <b>${btnEnter}</b> to board ${ship.name}`;
         return '';
       }
       case 'car': return this.activeCar!.speed < 4 ? `Press <b>${btnEnter}</b> to get out` : '';
@@ -269,7 +276,12 @@ export class Game {
       p.place(this.activeHover.pos.x + 2.5, this.activeHover.pos.z, this.activeHover.yaw);
       this.activeHover = null;
     }
-    if (p.mode === 'ship') { this.ship.occupied = false; p.place(this.ship.pos.x + 8, this.ship.pos.z + 6, p.yaw); }
+    if (p.mode === 'ship' && this.activeShip) {
+      const s = this.activeShip;
+      s.occupied = false;
+      this.activeShip = null;
+      p.place(s.pos.x + 8, s.pos.z + 6, p.yaw);
+    }
     p.avatar.root.quaternion.identity();
     p.avatar.body.position.set(0, 0, 0);
     p.avatar.body.rotation.set(0, 0, 0);
@@ -309,10 +321,11 @@ export class Game {
             );
             return;
           }
-          if (this.nearShip()) {
-            this.ship.occupied = true; p.avatar.saber.on = false;
+          const ship = this.nearestShip(10);
+          if (ship) {
+            this.activeShip = ship; ship.occupied = true; p.avatar.saber.on = false;
             this.setMode('ship');
-            this.hud.toast(inp.usingGamepad ? 'Starfighter \u2013 Press A to lift off' : 'Starfighter \u2013 Space to lift off');
+            this.hud.toast(inp.usingGamepad ? `${ship.name} \u2013 Press A to lift off` : `${ship.name} \u2013 Space to lift off`);
             return;
           }
         }
@@ -348,14 +361,16 @@ export class Game {
         break;
       }
       case 'ship': {
-        if (!f) break;
-        if (this.ship.state === 'landed') {
-          const s = this.ship, fw = s.forward;
+        if (!f || !this.activeShip) break;
+        const s = this.activeShip;
+        if (s.state === 'landed') {
+          const fw = s.forward;
           const lx = fw.z, lz = -fw.x;
           s.occupied = false;
+          this.activeShip = null;
           p.place(s.pos.x + lx * 6, s.pos.z + lz * 6, Math.atan2(fw.x, fw.z));
           this.setMode('foot');
-        } else this.ship.tryLand();
+        } else s.tryLand();
         break;
       }
     }
@@ -477,6 +492,8 @@ export class Game {
       if (inp.pressed('F2')) this.spawnNear('ship');
       if (inp.pressed('F3')) this.spawnNear('speeder');
       if (inp.pressed('F4')) this.spawnNear('podracer');
+      if (inp.pressed('F5')) this.spawnNear('awing');
+      if (inp.pressed('F6')) this.spawnNear('tie_interceptor');
     }
 
     if (inp.pressed('KeyH')) this.hud.toggleHelp();
@@ -523,7 +540,7 @@ export class Game {
       }
       for (const c of this.cars) if (c.occupied || c.speed > 0.05 || c.airborne) c.fixed(h);
       for (const hv of this.hovers) hv.fixed(h);
-      this.ship.fixed(h);
+      for (const s of this.ships) s.fixed(h);
     }
     if (p.mode !== 'foot') {
       if (this.time - p.lastHurt > 5) p.health = Math.min(100, p.health + 5 * dt);
@@ -572,7 +589,7 @@ export class Game {
     }
     for (const c of this.cars) c.syncVisual(dt);
     for (const hv of this.hovers) hv.syncVisual(dt);
-    this.ship.sync();
+    for (const s of this.ships) s.sync();
 
     const fp = this.focusPos();
     const sun = this.world.sun;

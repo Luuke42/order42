@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Game } from '../game';
 import { Avatar } from '../entities/avatar';
+import { buildTieInterceptorMesh } from '../entities/shipMeshes';
 import { bladePose, poseAvatarToSaber, STANCES, Swing, swingFromInput } from '../combat/saber';
 import { clamp, dampAngle, mulberry32, segSegDist } from '../core/math';
 import { TEMPLE } from '../world/layout';
@@ -377,14 +378,14 @@ export class Duelist implements GroundEnemy {
   }
 }
 
-// ======================================================================= interceptor
+// ======================================================================= TIE Interceptor enemy
 export class Fighter {
   group = new THREE.Group();
   pos = new THREE.Vector3();
   fwd = new THREE.Vector3(1, 0, 0);
   vel = new THREE.Vector3();
-  speed = 95;
-  hp = 30;
+  speed = 105;
+  hp = 35;
   alive = true;
   private mode: 'patrol' | 'attack' | 'evade' = 'patrol';
   private modeT = 0;
@@ -393,25 +394,21 @@ export class Fighter {
   private respawnT = 0;
   private phase: number;
   private bankV = 0;
+  private plumes: THREE.Group[] = [];
 
-  constructor(private game: Game, private cx: number, private cz: number, private radius: number, private alt: number, phase: number) {
+  constructor(private game: Game, private cx: number, private cz: number, private radius: number, private alt: number, phase: number, elite = false) {
     this.phase = phase;
-    const hull = new THREE.MeshStandardMaterial({ color: 0x30343a, roughness: 0.45, metalness: 0.55 });
-    const red = new THREE.MeshStandardMaterial({ color: 0x9a2020, roughness: 0.5 });
-    const body = new THREE.Mesh(new THREE.ConeGeometry(1.2, 6, 4).rotateX(Math.PI / 2).scale(1.6, 0.45, 1), hull);
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.12, 1.8), hull); wing.position.set(0, 0, -1.5);
-    const finL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.6, 1.6), red); finL.position.set(2.75, 0.5, -1.6);
-    const finR = finL.clone(); finR.position.x = -2.75;
-    const glow = new THREE.Mesh(new THREE.CircleGeometry(0.5, 10), new THREE.MeshBasicMaterial({ color: 0xff5530 }));
-    glow.position.set(0, 0, -3.05); glow.rotation.y = Math.PI;
-    this.group.add(body, wing, finL, finR, glow);
-    this.group.traverse((o) => { o.castShadow = true; });
+    const built = buildTieInterceptorMesh({ eliteStripe: elite });
+    built.model.children.forEach((c) => { if (c.name === 'gear') c.visible = false; });
+    for (const p of built.plumes) { p.visible = true; p.scale.set(0.95, 0.95, 0.9); }
+    this.plumes = built.plumes;
+    this.group.add(built.model);
     game.scene.add(this.group);
     this.respawn();
   }
 
   respawn() {
-    this.alive = true; this.hp = 30; this.mode = 'patrol';
+    this.alive = true; this.hp = 35; this.mode = 'patrol';
     this.pos.set(this.cx + Math.cos(this.phase) * this.radius, this.alt, this.cz + Math.sin(this.phase) * this.radius);
     this.fwd.set(-Math.sin(this.phase), 0, Math.cos(this.phase));
     this.group.visible = true;
@@ -428,8 +425,8 @@ export class Fighter {
       this.game.fx.explosion(this.pos, 1.6);
       this.game.audio.explosion();
       this.game.input.rumble(180, 0.7, 0.9);
-      this.game.hud.toast('Interceptor destroyed', '#ffd080');
-      this.game.research.log('enemy_defeated', { kind: 'interceptor' });
+      this.game.hud.toast('TIE Interceptor destroyed', '#ffd080');
+      this.game.research.log('enemy_defeated', { kind: 'tie_interceptor' });
     }
   }
 
@@ -490,9 +487,9 @@ export class Fighter {
 
   private fire() {
     const ship = this.game.ship;
-    const muzzle = this.pos.clone().addScaledVector(this.fwd, 3.5);
+    const muzzle = this.pos.clone().addScaledVector(this.fwd, 3.8);
     const dir = ship.pos.clone().add(new THREE.Vector3((rnd() - 0.5) * 6, (rnd() - 0.5) * 6, (rnd() - 0.5) * 6)).sub(muzzle).normalize();
-    this.game.bolts.fire(muzzle, dir.multiplyScalar(380), 'enemy', { damage: 6, life: 2.2, length: 4, width: 1.6, color: 0xff3a2a });
+    this.game.bolts.fire(muzzle, dir.multiplyScalar(400), 'enemy', { damage: 6, life: 2.2, length: 4.5, width: 1.6, color: 0x3eff5c });
     this.game.audio.blaster(this.pos);
   }
 }
@@ -523,8 +520,8 @@ export class EnemyManager {
       const d = new Duelist(game, new THREE.Vector3(x + dx, tY, z + dz));
       this.ground.push(d); this.duelists.push(d);
     }
-    for (let i = 0; i < 4; i++) this.fighters.push(new Fighter(game, 300, -1150, 320, 160, (i / 4) * Math.PI * 2));
-    for (let i = 0; i < 3; i++) this.fighters.push(new Fighter(game, -160, -480, 300, 130, (i / 3) * Math.PI * 2));
+    for (let i = 0; i < 4; i++) this.fighters.push(new Fighter(game, 300, -1150, 320, 160, (i / 4) * Math.PI * 2, true));
+    for (let i = 0; i < 3; i++) this.fighters.push(new Fighter(game, -160, -480, 300, 130, (i / 3) * Math.PI * 2, false));
   }
 
   update(dt: number) {
