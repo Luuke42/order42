@@ -27,6 +27,9 @@ export interface GroundEnemy {
   damage(n: number, from?: THREE.Vector3): void;
   knockback(v: THREE.Vector3): void;
   stagger?(dur?: number): void;
+  beginForceGrab?(): void;
+  updateForceGrab?(pos: THREE.Vector3, vel: THREE.Vector3): void;
+  releaseForceGrab?(throwVel: THREE.Vector3, isThrow: boolean): void;
   update(dt: number): void;
   isAttacking(): boolean;
 }
@@ -139,6 +142,315 @@ function stepRagdoll(
   av.twist(0.26 * rd.dirSign * flop, -0.22 * flop, 0.18 * rd.dirSign * flop);
 }
 
+/**
+ * Force Unleashed-style humanoid Force Grab lifecycle:
+ *  - 'held': suspended mid-air spinning with ragdolly inertia tilt & frantic flailing arms/legs
+ *  - 'thrown': ballistic ragdoll tumble, dealing real impact damage on wall slams / floor impacts
+ *  - 'down': lying dazed & flat on the floor (~1.05 s)
+ *  - 'getup': smooth 3-stage push-up -> low kneel -> stand-up recovery (~1.15 s)
+ */
+type GrabPhase = 'none' | 'held' | 'thrown' | 'down' | 'getup';
+
+const _wallNorm = new THREE.Vector3();
+const _footL = new THREE.Vector3(), _footR = new THREE.Vector3();
+const _kneeL = new THREE.Vector3(), _kneeR = new THREE.Vector3();
+
+class ForceGrabRig {
+  phase: GrabPhase = 'none';
+  t = 0;
+  pitch = 0;
+  roll = 0;
+  pitchV = 0;
+  rollV = 0;
+  yawV = 0;
+  private spinSign = 1;
+  private grabVel = new THREE.Vector3();
+  private throwVel = new THREE.Vector3();
+  private isThrow = false;
+  private wallHitCD = 0;
+  private hitOthers = new Set<object>();
+  private startPitch = -1.48;
+  private startRoll = 0;
+
+  get active(): boolean { return this.phase !== 'none'; }
+
+  begin() {
+    this.phase = 'held';
+    this.t = 0;
+    this.spinSign = rnd() < 0.5 ? 1 : -1;
+    this.yawV = this.spinSign * (2.6 + rnd() * 1.4);
+    this.pitchV = 0;
+    this.rollV = 0;
+    this.grabVel.set(0, 0, 0);
+    this.hitOthers.clear();
+  }
+
+  trackHeld(vel: THREE.Vector3) {
+    if (this.phase !== 'held') this.begin();
+    this.grabVel.copy(vel);
+  }
+
+  release(vel: THREE.Vector3, isThrow: boolean) {
+    this.phase = 'thrown';
+    this.t = 0;
+    this.isThrow = isThrow;
+    this.throwVel.copy(vel);
+    this.wallHitCD = 0;
+    this.hitOthers.clear();
+    const spd = vel.length();
+    if (isThrow) {
+      this.pitchV = -5.5 - Math.min(5, spd * 0.16);
+      this.rollV = this.spinSign * (3.2 + Math.min(4, spd * 0.12));
+      this.yawV = this.spinSign * (4.5 + Math.min(5, spd * 0.15));
+    } else {
+      this.pitchV = -2.8;
+      this.rollV = this.spinSign * 1.5;
+      this.yawV = this.spinSign * 1.8;
+    }
+  }
+
+  reset() {
+    this.phase = 'none';
+    this.t = 0;
+    this.pitch = 0;
+    this.roll = 0;
+  }
+
+  /** Step active Force Grab / Throw / Down / Get-Up animation & physics. Returns true while controlling the enemy. */
+  step(
+    owner: GroundEnemy,
+    av: Avatar,
+    game: Game,
+    dt: number,
+    onDamage: (dmg: number, from?: THREE.Vector3) => void,
+  ): boolean {
+    if (this.phase === 'none') return false;
+    this.t += dt;
+    this.wallHitCD = Math.max(0, this.wallHitCD - dt);
+
+    if (this.phase === 'held') {
+      // Mid-air Force Unleashed spin + ragdolly inertia sway driven by player's whip velocity
+      owner.yaw += this.yawV * dt;
+      const gSpd = this.grabVel.length();
+      const targetPitch = clamp(-0.22 - this.grabVel.y * 0.04 + Math.sin(this.t * 4.2) * 0.24, -0.95, 0.72);
+      const targetRoll = clamp(Math.sin(this.t * 3.1) * 0.34 + clamp(gSpd * 0.025, 0, 0.38) * this.spinSign, -0.78, 0.78);
+      const k = 1 - Math.exp(-7 * dt);
+      this.pitch += (targetPitch - this.pitch) * k;
+      this.roll += (targetRoll - this.roll) * k;
+
+      av.root.position.copy(owner.pos);
+      av.root.rotation.set(0, owner.yaw, 0);
+      av.body.position.set(0, Math.sin(this.t * 6.5) * 0.06, 0);
+      av.body.rotation.set(this.pitch, 0, this.roll);
+      av.play('Idle_Loop', 0.06, 0.5);
+      av.update(dt);
+
+      // Frantic ragdolly flailing arms + kicking dangling legs + panicking spine/head twist!
+      const flL = Math.sin(this.t * 11.5);
+      const flR = Math.cos(this.t * 10.2 + 0.9);
+      av.reach('L', new THREE.Vector3(0.42 + flL * 0.26, 1.38 + Math.cos(this.t * 9.3) * 0.28, 0.22 + flR * 0.22), 0.92);
+      av.reach('R', new THREE.Vector3(-0.42 + flR * 0.26, 1.34 + Math.sin(this.t * 8.7) * 0.28, 0.20 - flL * 0.22), 0.92);
+      // Dangling kicking feet in world space
+      const kickL = Math.sin(this.t * 13.0);
+      const kickR = Math.sin(this.t * 12.2 + Math.PI);
+      _footL.set(0.18 + kickL * 0.14, 0.14 + Math.max(0, kickL) * 0.22, 0.18 * kickL);
+      _footR.set(-0.18 + kickR * 0.14, 0.14 + Math.max(0, -kickR) * 0.22, 0.18 * kickR);
+      av.root.localToWorld(_footL);
+      av.root.localToWorld(_footR);
+      _kneeL.set(Math.sin(owner.yaw), 0.1, Math.cos(owner.yaw));
+      _kneeR.copy(_kneeL);
+      av.plantFoot('L', _footL, _kneeL, 0.72);
+      av.plantFoot('R', _footR, _kneeR, 0.72);
+      av.twist(Math.sin(this.t * 7.8) * 0.32, Math.cos(this.t * 5.6) * 0.18, Math.sin(this.t * 6.4) * 0.22);
+      av.look(Math.sin(this.t * 8.5) * 0.48, -0.25 + Math.sin(this.t * 6.0) * 0.22);
+      return true;
+    }
+
+    if (this.phase === 'thrown') {
+      this.throwVel.y -= 22 * dt;
+      owner.pos.addScaledVector(this.throwVel, dt);
+      owner.vel.copy(this.throwVel);
+
+      // Wall / obstacle slam detection while flying!
+      if (game.phys.pushOut(owner.pos, 0.44, 1.3, 0.35, _wallNorm) && this.wallHitCD <= 0) {
+        const impactSpd = this.throwVel.length();
+        if (impactSpd > 7.0) {
+          this.wallHitCD = 0.28;
+          const wallDmg = Math.round(clamp(16 + impactSpd * 1.15, 22, 46));
+          game.fx.burst(owner.pos.clone().setY(owner.pos.y + 0.9), 0xffe098, 28, 8, { life: 0.42 });
+          game.audio.hit();
+          game.cam.shake(0.28);
+          game.input.rumble(110, 0.5, 0.6);
+          // Bounce off wall
+          const vn = this.throwVel.dot(_wallNorm);
+          if (vn < 0) this.throwVel.addScaledVector(_wallNorm, -1.45 * vn);
+          this.throwVel.multiplyScalar(0.55);
+          onDamage(wallDmg, owner.pos.clone().sub(_wallNorm));
+          if (!owner.alive) { this.reset(); return false; }
+        }
+      }
+
+      // Bowling into OTHER live enemies mid-flight!
+      const curSpd = this.throwVel.length();
+      if (curSpd > 8.5) {
+        for (const other of game.enemies.ground) {
+          if (other === owner || !other.alive || this.hitOthers.has(other)) continue;
+          if (other.pos.distanceTo(owner.pos) < owner.radius + other.radius + 0.55) {
+            this.hitOthers.add(other);
+            other.damage(34, owner.pos);
+            other.knockback(this.throwVel.clone().setY(4.5).clampLength(9, 18));
+            game.fx.burst(other.pos.clone().setY(other.pos.y + 1), 0xffb870, 22, 7, { life: 0.38 });
+            game.audio.hit();
+          }
+        }
+      }
+
+      // Tumbling ragdoll rotation in flight
+      this.pitch = clamp(this.pitch + this.pitchV * dt, -Math.PI * 0.49, Math.PI * 0.49);
+      this.roll = clamp(this.roll + this.rollV * dt, -0.92, 0.92);
+      owner.yaw += this.yawV * dt;
+
+      // Ground impact check
+      const g = game.phys.ground(owner.pos.x, owner.pos.z, owner.pos.y + 1.4, _g);
+      if (owner.pos.y <= g.h) {
+        owner.pos.y = g.h;
+        const impactSpd = Math.hypot(this.throwVel.x, this.throwVel.z) * 0.55 + Math.abs(this.throwVel.y);
+        const floorDmg = this.isThrow
+          ? Math.round(clamp(22 + impactSpd * 1.25, 32, 54))
+          : (impactSpd > 6.5 ? Math.round(clamp((impactSpd - 5) * 2.4, 10, 24)) : 0);
+
+        game.fx.burst(owner.pos.clone().setY(g.h + 0.15), 0xd8cdb8, this.isThrow ? 32 : 16, this.isThrow ? 7.5 : 4.2, { life: 0.45 });
+        game.audio.hit();
+        if (this.isThrow) {
+          game.cam.shake(0.24);
+          game.input.rumble(95, 0.45, 0.55);
+        }
+
+        if (floorDmg > 0) {
+          onDamage(floorDmg, game.player.pos);
+          if (!owner.alive) { this.reset(); return false; }
+        }
+
+        // Survived the slam -> bounce softly & enter 'down' state lying flat on the floor!
+        this.phase = 'down';
+        this.t = 0;
+        this.throwVel.y = 0;
+        this.throwVel.x *= 0.32;
+        this.throwVel.z *= 0.32;
+        this.pitch = this.pitch <= 0 ? -Math.PI * 0.47 : Math.PI * 0.47;
+        this.roll = clamp(this.roll, -0.42, 0.42);
+      }
+
+      const tiltFrac = Math.min(1, Math.abs(this.pitch) / (Math.PI * 0.46));
+      av.root.position.copy(owner.pos);
+      av.root.rotation.set(0, owner.yaw, 0);
+      av.body.position.set(0, 0.14 * tiltFrac, 0);
+      av.body.rotation.set(this.pitch, 0, this.roll);
+      av.update(dt * 0.35);
+      // Sprawled flailing limbs during ballistic tumble
+      av.reach('L', new THREE.Vector3(0.60, 1.18 + Math.sin(this.t * 14) * 0.18, 0.20), 0.85);
+      av.reach('R', new THREE.Vector3(-0.60, 1.14 + Math.cos(this.t * 14) * 0.18, -0.18), 0.85);
+      return true;
+    }
+
+    if (this.phase === 'down') {
+      // Slide to a gentle stop while lying flat & dazed on the floor (~1.05 s)
+      const damp = Math.exp(-8.5 * dt);
+      this.throwVel.x *= damp;
+      this.throwVel.z *= damp;
+      owner.pos.addScaledVector(this.throwVel, dt);
+      game.phys.pushOut(owner.pos, 0.42, 0.8, 0.35);
+      const g = game.phys.ground(owner.pos.x, owner.pos.z, owner.pos.y + 1.0, _g);
+      owner.pos.y = g.h;
+      owner.vel.set(0, 0, 0);
+
+      const targetPitch = this.pitch <= 0 ? -Math.PI * 0.47 : Math.PI * 0.47;
+      this.pitch += (targetPitch - this.pitch) * Math.min(1, 10 * dt);
+      av.root.position.copy(owner.pos);
+      av.root.rotation.set(0, owner.yaw, 0);
+      av.body.position.set(0, 0.15, 0);
+      av.body.rotation.set(this.pitch, 0, this.roll);
+      av.update(dt * 0.15);
+
+      // Subtle dazed groan/twitch while sprawled on the ground
+      const groan = Math.sin(this.t * 5.2) * 0.05;
+      av.reach('L', new THREE.Vector3(0.54 + groan, 0.82, 0.26), 0.85);
+      av.reach('R', new THREE.Vector3(-0.52 - groan, 0.86, 0.18), 0.85);
+      av.look(Math.sin(this.t * 3.8) * 0.25, -0.18);
+
+      if (this.t >= 1.05) {
+        this.phase = 'getup';
+        this.t = 0;
+        this.startPitch = this.pitch;
+        this.startRoll = this.roll;
+      }
+      return true;
+    }
+
+    // 'getup': Smooth 3-stage cinematic push-up -> low athletic kneel -> stand-up recovery (1.15 s)
+    const dur = 1.15;
+    const u = clamp(this.t / dur, 0, 1);
+    const smooth = (a: number, b: number, x: number) => {
+      const k = clamp((x - a) / (b - a), 0, 1);
+      return k * k * (3 - 2 * k);
+    };
+    const g = game.phys.ground(owner.pos.x, owner.pos.z, owner.pos.y + 1.0, _g);
+    owner.pos.y = g.h;
+    owner.vel.set(0, 0, 0);
+
+    let pitch: number, roll: number, bodyY: number;
+    if (u < 0.36) {
+      // Stage 1: Roll from back/side onto hands & knees
+      const s = smooth(0, 0.36, u);
+      pitch = this.startPitch * (1 - s) + (-0.78) * s;
+      roll = this.startRoll * (1 - s) + (this.spinSign * 0.18) * s;
+      bodyY = 0.15 * (1 - s) + (-0.08) * s;
+    } else if (u < 0.72) {
+      // Stage 2: Push up off the floor into a low combat kneel/crouch
+      const s = smooth(0.36, 0.72, u);
+      pitch = -0.78 * (1 - s) + (-0.22) * s;
+      roll = (this.spinSign * 0.18) * (1 - s);
+      bodyY = -0.08 * (1 - s) + (-0.26) * s;
+    } else {
+      // Stage 3: Rise smoothly from low crouch to upright combat stance!
+      const s = smooth(0.72, 1.0, u);
+      pitch = -0.22 * (1 - s);
+      roll = 0;
+      bodyY = -0.26 * (1 - s);
+    }
+
+    av.root.position.copy(owner.pos);
+    av.root.rotation.set(0, owner.yaw, 0);
+    av.body.position.set(0, bodyY, 0);
+    av.body.rotation.set(pitch, 0, roll);
+    av.play('Idle_Loop', 0.12, 0.7);
+    av.update(dt);
+
+    // Expressive arm/leg IK for push-up & knee-brace!
+    if (u < 0.55) {
+      const pushW = 1 - smooth(0.38, 0.55, u);
+      // Plant both palms downward to push off the floor
+      av.reach('L', new THREE.Vector3(0.30, 0.52, 0.42), 0.9 * pushW);
+      av.reach('R', new THREE.Vector3(-0.30, 0.52, 0.42), 0.9 * pushW);
+      av.twist(this.spinSign * 0.20 * pushW, 0.25 * pushW, 0);
+    } else {
+      const riseW = 1 - smooth(0.75, 1.0, u);
+      // Left foot planted forward, right hand pushing off knee as torso straightens
+      av.reach('R', new THREE.Vector3(-0.22, 0.76 + (1 - riseW) * 0.3, 0.34), 0.85 * riseW);
+      av.reach('L', new THREE.Vector3(0.32, 0.95 + (1 - riseW) * 0.15, 0.22), 0.75 * riseW);
+      av.twist(0, 0.18 * riseW, 0);
+    }
+
+    if (u >= 1) {
+      av.body.position.set(0, 0, 0);
+      av.body.rotation.set(0, 0, 0);
+      this.reset();
+      return false;
+    }
+    return true;
+  }
+}
+
 // ======================================================================= Imperial Stormtrooper (animated CC0 Avatar + helmet + blaster)
 export class Droid implements GroundEnemy {
   kind = 'droid' as const;
@@ -160,6 +472,7 @@ export class Droid implements GroundEnemy {
   private respawnT = 0;
   private bob = rnd() * 10;
   private ragdoll: RagdollState | null = null;
+  private grabRig = new ForceGrabRig();
   private bar = makeHealthBar('#ff5248');
 
   constructor(private game: Game, private patrol: THREE.Vector3[], private noRespawn = false) {
@@ -216,6 +529,18 @@ export class Droid implements GroundEnemy {
     this.avatar.play('Idle_Loop', 0.04);
     this.avatar.oneShot('Hit_Chest', { timeScale: 0.9 });
   }
+  beginForceGrab() {
+    this.grabRig.begin();
+    this.stun = 0;
+    this.vel.set(0, 0, 0);
+  }
+  updateForceGrab(pos: THREE.Vector3, vel: THREE.Vector3) {
+    this.pos.copy(pos);
+    this.grabRig.trackHeld(vel);
+  }
+  releaseForceGrab(throwVel: THREE.Vector3, isThrow: boolean) {
+    this.grabRig.release(throwVel, isThrow);
+  }
 
   damage(n: number, from?: THREE.Vector3) {
     if (!this.alive) return;
@@ -228,6 +553,7 @@ export class Droid implements GroundEnemy {
     }
     if (this.hp <= 0) {
       this.alive = false;
+      this.grabRig.reset();
       this.dyingT = 3.6;
       this.respawnT = this.noRespawn ? 99999 : 40;
       this.rifle.visible = false;
@@ -264,7 +590,11 @@ export class Droid implements GroundEnemy {
     if (this.alive) {
       av.arm.R[2].getWorldPosition(_handP);
       this.rifle.position.copy(_handP);
-      this.rifle.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw);
+      if (this.grabRig.active) {
+        av.arm.R[2].getWorldQuaternion(this.rifle.quaternion);
+      } else {
+        this.rifle.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw);
+      }
     }
   }
 
@@ -313,7 +643,16 @@ export class Droid implements GroundEnemy {
     }
     av.setVisible(true);
     this.helmet.visible = true;
-    this.rifle.visible = true;
+    this.rifle.visible = !this.grabRig.active || this.grabRig.phase === 'getup';
+
+    if (this.grabRig.active) {
+      this.bar.spr.visible = true;
+      this.bar.draw(this.hp / this.maxHp);
+      if (this.grabRig.step(this, av, game, dt, (dmg, from) => this.damage(dmg, from))) {
+        this.syncGearTransforms();
+        return;
+      }
+    }
 
     const engaged = (player.mode === 'foot' || player.mode === 'skate' || player.mode === 'hover') && !player.dead && dist < 52;
     this.bar.spr.visible = engaged && this.hp < this.maxHp;
@@ -406,6 +745,7 @@ export class Duelist implements GroundEnemy {
   private stanceT = 4;
   private home: THREE.Vector3;
   private ragdoll: RagdollState | null = null;
+  private grabRig = new ForceGrabRig();
   private bar = makeHealthBar('#ff4858');
 
   constructor(private game: Game, at: THREE.Vector3) {
@@ -440,6 +780,20 @@ export class Duelist implements GroundEnemy {
     this.avatar.oneShot('Hit_Chest');
   }
   stagger(dur = 0.95) { this.vel.x *= 0.1; this.vel.z *= 0.1; this.recoil = Math.max(this.recoil, dur); this.swing = null; this.avatar.oneShot('Hit_Chest', { timeScale: 0.7 }); }
+  beginForceGrab() {
+    this.grabRig.begin();
+    this.swing = null;
+    this.stun = 0;
+    this.aggro = true;
+    this.vel.set(0, 0, 0);
+  }
+  updateForceGrab(pos: THREE.Vector3, vel: THREE.Vector3) {
+    this.pos.copy(pos);
+    this.grabRig.trackHeld(vel);
+  }
+  releaseForceGrab(throwVel: THREE.Vector3, isThrow: boolean) {
+    this.grabRig.release(throwVel, isThrow);
+  }
 
   tryBlock(from: THREE.Vector3, blockBreak: number): boolean {
     this.aggro = true;
@@ -473,7 +827,7 @@ export class Duelist implements GroundEnemy {
       this.avatar.oneShot('Hit_Chest', { timeScale: 1.15 });
     }
     if (this.hp <= 0) {
-      this.alive = false; this.dyingT = 3.6; this.respawnT = 45;
+      this.alive = false; this.grabRig.reset(); this.dyingT = 3.6; this.respawnT = 45;
       this.swing = null;
       this.vel.set(0, 0, 0);
       this.avatar.saber.on = false;
@@ -518,6 +872,16 @@ export class Duelist implements GroundEnemy {
     const dist = toP.length();
     if (dist > 150) { av.root.visible = false; return; }
     av.root.visible = true;
+
+    if (this.grabRig.active) {
+      this.bar.spr.visible = true;
+      this.bar.draw(this.hp / this.maxHp);
+      av.saber.on = false;
+      if (this.grabRig.step(this, av, game, dt, (dmg, from) => this.damage(dmg, from))) {
+        av.saber.update(dt, av.saber.extended > 0, false);
+        return;
+      }
+    }
 
     const canFight = player.mode === 'foot' && !player.dead;
     const wasAggro = this.aggro;

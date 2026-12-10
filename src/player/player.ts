@@ -680,12 +680,13 @@ export class Player {
     this.gripThrowDir.set(0, 0, 0);
     const tPos = pick.kind === 'prop' ? pick.prop.pos : pick.enemy.pos;
     if (pick.kind === 'prop') { pick.prop.held = true; pick.prop.thrown = false; }
+    else { pick.enemy.beginForceGrab?.(); }
     this.gripDist = clamp(tPos.distanceTo(this.pos), 4.0, 13.0);
     this.gripHeightOff = clamp(tPos.y - this.pos.y + 1.4, 1.4, 4.5);
     this.gripPrevPos.copy(tPos);
     this.game.audio.forceGripHum();
     this.game.input.rumble(75, 0.3, 0.25);
-    this.game.hud.toast(pick.kind === 'prop' ? `Force Grip: ${pick.prop.name}` : 'Force Grip: Enemy levitated!', '#6fd8ff');
+    this.game.hud.toast(pick.kind === 'prop' ? `Force Grab: ${pick.prop.name}` : 'Force Grab: Enemy suspended!', '#6fd8ff');
   }
 
   private releaseForceGrip(allowThrow: boolean, forcedSpeed = 0) {
@@ -717,8 +718,12 @@ export class Player {
       tgt.prop.vel.copy(releaseVel);
       tgt.prop.angVel.set((Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8);
     } else if (tgt.enemy.alive) {
-      tgt.enemy.knockback(hasDirThrow ? releaseVel : new THREE.Vector3(0, -1, 0));
-      if (hasDirThrow) tgt.enemy.damage(36, this.pos);
+      if (tgt.enemy.releaseForceGrab) {
+        tgt.enemy.releaseForceGrab(hasDirThrow ? releaseVel : new THREE.Vector3(releaseVel.x * 0.4, -1.5, releaseVel.z * 0.4), hasDirThrow);
+      } else {
+        tgt.enemy.knockback(hasDirThrow ? releaseVel : new THREE.Vector3(0, -1, 0));
+        if (hasDirThrow) tgt.enemy.damage(36, this.pos);
+      }
     }
   }
 
@@ -763,7 +768,11 @@ export class Player {
           this.gripTarget.prop.mesh.rotation.y += h * 2.1;
         } else {
           this.gripTarget.enemy.vel.set(0, 0, 0);
-          this.gripTarget.enemy.stagger?.(0.3);
+          if (this.gripTarget.enemy.updateForceGrab) {
+            this.gripTarget.enemy.updateForceGrab(tgtPos, this.gripVel);
+          } else {
+            this.gripTarget.enemy.stagger?.(0.3);
+          }
         }
       }
     }
@@ -1368,7 +1377,9 @@ export class Player {
       av.reachWorld('L', handTarget, pole, 1);
 
       if (this.gripTarget) {
-        const tgtPos = this.gripTarget.kind === 'prop' ? this.gripTarget.prop.pos : this.gripTarget.enemy.pos;
+        const tgtPos = this.gripTarget.kind === 'prop'
+          ? this.gripTarget.prop.pos
+          : _a.copy(this.gripTarget.enemy.pos).setY(this.gripTarget.enemy.pos.y + 1.0);
         this.gripBeam.setArc(handTarget, tgtPos, this.gripBeamPts, 0.16, 0.28, 1.0);
         this.gripBeam.visible = true;
         this.gripRing.position.copy(tgtPos);
