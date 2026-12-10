@@ -1,6 +1,18 @@
 import * as THREE from 'three';
 
-/** Cheap pooled particle system for sparks, explosions and dust. */
+interface SmokePuff {
+  sprite: THREE.Sprite;
+  mat: THREE.SpriteMaterial;
+  vel: THREE.Vector3;
+  age: number;
+  life: number;
+  startSize: number;
+  endSize: number;
+  baseOpacity: number;
+  active: boolean;
+}
+
+/** Cheap pooled particle system for sparks, explosions, dust, and volumetric smoke. */
 export class FX {
   private max = 3000;
   private pos = new Float32Array(this.max * 3);
@@ -14,6 +26,10 @@ export class FX {
   points: THREE.Points;
   private flashes: { m: THREE.Mesh; t: number; dur: number; size: number }[] = [];
   private flashPool: THREE.Mesh[] = [];
+  private smokePool: SmokePuff[] = [];
+  private smokeNext = 0;
+  private smokeTex: THREE.CanvasTexture;
+  private readonly maxSmoke = 160;
 
   constructor(private scene: THREE.Scene) {
     const g = new THREE.BufferGeometry();
@@ -32,6 +48,82 @@ export class FX {
     this.points.frustumCulled = false;
     scene.add(this.points);
     for (let i = 0; i < this.max; i++) this.pos[i * 3 + 1] = -9999;
+
+    // Soft billowy normal-blended smoke puff texture (reads clearly against both bright Hoth snow and dark space!)
+    this.smokeTex = (() => {
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      const x = c.getContext('2d')!;
+      const gr = x.createRadialGradient(32, 32, 4, 32, 32, 31);
+      gr.addColorStop(0, 'rgba(255,255,255,0.92)');
+      gr.addColorStop(0.45, 'rgba(235,238,242,0.58)');
+      gr.addColorStop(0.78, 'rgba(210,214,220,0.18)');
+      gr.addColorStop(1, 'rgba(200,204,210,0)');
+      x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+      return new THREE.CanvasTexture(c);
+    })();
+    for (let i = 0; i < this.maxSmoke; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: this.smokeTex,
+        color: 0x262a30,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.visible = false;
+      sprite.frustumCulled = false;
+      scene.add(sprite);
+      this.smokePool.push({
+        sprite,
+        mat,
+        vel: new THREE.Vector3(),
+        age: 0,
+        life: 1,
+        startSize: 1,
+        endSize: 3,
+        baseOpacity: 0.6,
+        active: false,
+      });
+    }
+  }
+
+  /** Spawn normal-blended expanding dark/grey smoke puffs for battle-damaged engines & hulls. */
+  smoke(
+    p: THREE.Vector3,
+    driftVel: THREE.Vector3 | null,
+    count = 1,
+    opts: { color?: THREE.ColorRepresentation; life?: number; startSize?: number; endSize?: number; opacity?: number; spread?: number } = {},
+  ) {
+    const spread = opts.spread ?? 2.2;
+    for (let k = 0; k < count; k++) {
+      const s = this.smokePool[this.smokeNext];
+      this.smokeNext = (this.smokeNext + 1) % this.maxSmoke;
+      s.active = true;
+      s.age = 0;
+      s.life = (opts.life ?? 0.9) * (0.78 + Math.random() * 0.44);
+      s.startSize = (opts.startSize ?? 1.0) * (0.85 + Math.random() * 0.3);
+      s.endSize = (opts.endSize ?? 3.8) * (0.85 + Math.random() * 0.3);
+      s.baseOpacity = opts.opacity ?? 0.62;
+      s.mat.color.set(opts.color ?? 0x20242a);
+      s.mat.opacity = s.baseOpacity;
+      s.mat.rotation = Math.random() * Math.PI * 2;
+      s.sprite.position.set(
+        p.x + (Math.random() - 0.5) * 0.45,
+        p.y + (Math.random() - 0.5) * 0.45,
+        p.z + (Math.random() - 0.5) * 0.45,
+      );
+      s.sprite.scale.setScalar(s.startSize);
+      s.sprite.visible = true;
+      if (driftVel) {
+        s.vel.set(
+          driftVel.x + (Math.random() - 0.5) * spread,
+          driftVel.y + (Math.random() - 0.5) * spread + 0.8,
+          driftVel.z + (Math.random() - 0.5) * spread,
+        );
+      } else {
+        s.vel.set((Math.random() - 0.5) * spread, 1.4 + Math.random() * spread * 0.5, (Math.random() - 0.5) * spread);
+      }
+    }
   }
 
   burst(p: THREE.Vector3, color: THREE.ColorRepresentation, count: number, speed: number, opts: { life?: number; gravity?: number; drag?: number; up?: number } = {}) {
@@ -87,6 +179,26 @@ export class FX {
       if (a >= 1) { f.m.visible = false; this.flashPool.push(f.m); this.flashes.splice(k, 1); continue; }
       f.m.scale.setScalar(f.size * (0.4 + a * 0.8));
       (f.m.material as THREE.MeshBasicMaterial).opacity = 1 - a;
+    }
+    for (let i = 0; i < this.smokePool.length; i++) {
+      const s = this.smokePool[i];
+      if (!s.active) continue;
+      s.age += dt;
+      const t = s.age / s.life;
+      if (t >= 1) {
+        s.active = false;
+        s.sprite.visible = false;
+        continue;
+      }
+      const drag = Math.exp(-1.6 * dt);
+      s.vel.multiplyScalar(drag);
+      s.sprite.position.addScaledVector(s.vel, dt);
+      const sz = s.startSize + (s.endSize - s.startSize) * Math.sqrt(t);
+      s.sprite.scale.setScalar(sz);
+      // Smooth quick fade-in then gradual billowy dissipation
+      const fade = t < 0.12 ? t / 0.12 : 1 - (t - 0.12) / 0.88;
+      s.mat.opacity = s.baseOpacity * fade * fade;
+      s.mat.rotation += dt * 0.45;
     }
   }
 }

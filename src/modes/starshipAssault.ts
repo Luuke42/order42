@@ -7256,12 +7256,38 @@ export class StarshipAssaultMode {
       f.group.position.copy(f.pos);
       f.group.quaternion.copy(f.quat);
 
-      // Scale AI thruster plumes with live speed & boost state (break-offs / evades flare visibly!)
+      // Scale AI thruster plumes with live speed & boost state + sputter/smoke when heavily wounded!
+      const aiHullFrac = f.hp / Math.max(1, f.maxHp);
       const aiThrust = clamp((f.speed - 75) / 80, 0.15, 1.25);
       const aiPlumeLen = (0.45 + aiThrust * 1.15) * (0.94 + Math.sin(this.elapsed * 44 + i) * 0.06);
       const aiPlumeRad = 0.85 + aiThrust * 0.24;
+      const aiSputter = aiHullFrac < 0.48 && Math.sin(this.elapsed * 21 + i * 2.7) * Math.sin(this.elapsed * 8.3 + i) < 0.1;
       for (let p = 0; p < f.built.plumes.length; p++) {
-        f.built.plumes[p].scale.set(aiPlumeRad, aiPlumeRad, aiPlumeLen);
+        if (p === 0 && aiSputter) {
+          f.built.plumes[p].visible = false;
+        } else {
+          f.built.plumes[p].visible = true;
+          f.built.plumes[p].scale.set(aiPlumeRad, aiPlumeRad, aiPlumeLen);
+        }
+      }
+      // Wounded AI fighters near the player trail visible dark smoke & fire embers!
+      if (aiHullFrac < 0.48 && playerAlive && f.pos.distanceToSquared(playerShip!.pos) < 460 * 460) {
+        const smokeChance = (aiHullFrac < 0.25 ? 16 : 9) * dt;
+        if (this.rnd() < smokeChance) {
+          _v5.copy(f.pos).addScaledVector(_v3, -2.8);
+          _v6.copy(f.vel).multiplyScalar(0.14);
+          this.game.fx.smoke(_v5, _v6, 1, {
+            color: aiHullFrac < 0.25 ? 0x16181c : 0x262b33,
+            life: 0.9,
+            startSize: 1.0,
+            endSize: 4.2,
+            opacity: aiHullFrac < 0.25 ? 0.72 : 0.48,
+            spread: 2.8,
+          });
+          if (aiHullFrac < 0.30) {
+            this.game.fx.burst(_v5, 0xff7e24, 2, 7, { life: 0.28, gravity: 0, drag: 3 });
+          }
+        }
       }
 
       // Update 3D ion contrail ribbon (shift vertices backward, zero allocations)

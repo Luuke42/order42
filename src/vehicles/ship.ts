@@ -120,11 +120,30 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
  * lasers with overheat, lock-on missiles, vertical take-off and landing. Clean-room implementation.
  */
 type State = 'landed' | 'takeoff' | 'flying' | 'landing' | 'destroyed';
-const _v = new THREE.Vector3(), _v2 = new THREE.Vector3();
+const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
 const _q = new THREE.Quaternion(), _e = new THREE.Euler();
-const _cA = new THREE.Color(), _cB = new THREE.Color();
+const _cA = new THREE.Color(), _cB = new THREE.Color(), _cDmg = new THREE.Color();
 const UP = new THREE.Vector3(0, 1, 0);
+const FWD = new THREE.Vector3(0, 0, 1);
 const _g = { h: 0, normal: new THREE.Vector3(), structure: false };
+
+let _shipFireTex: THREE.CanvasTexture | null = null;
+function getShipFireTex(): THREE.CanvasTexture {
+  if (_shipFireTex) return _shipFireTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const x = c.getContext('2d')!;
+  const g = x.createRadialGradient(32, 32, 2, 32, 32, 31);
+  g.addColorStop(0, 'rgba(255,252,220,1)');
+  g.addColorStop(0.28, 'rgba(255,168,48,0.92)');
+  g.addColorStop(0.62, 'rgba(235,64,16,0.48)');
+  g.addColorStop(1, 'rgba(120,20,0,0)');
+  x.fillStyle = g;
+  x.fillRect(0, 0, 64, 64);
+  _shipFireTex = new THREE.CanvasTexture(c);
+  _shipFireTex.colorSpace = THREE.SRGBColorSpace;
+  return _shipFireTex;
+}
 
 export class Ship {
   readonly variant: ShipVariant;
@@ -153,6 +172,12 @@ export class Ship {
   private thrustVis = 0.4;
   private throttleInput = 0;
   private contrailAcc = 0;
+  private dmgSmokeAcc = 0;
+  private dmgSparkAcc = 0;
+  private dmgShudderCD = 0;
+  private damagedEngineIdx = -1;
+  private damageFireSprite: THREE.Sprite;
+  private damageFireMat: THREE.SpriteMaterial;
   private engineSoundOn = false;
   pos = new THREE.Vector3();
   q = new THREE.Quaternion();
@@ -197,6 +222,10 @@ export class Ship {
     // Realistic sleek fighter scale relative to capital ships, AT-ATs, and Death Star trench
     this.model.scale.setScalar(0.82);
     this.engines = built.engines;
+    // Clone per-engine nozzle material so a failing turbine can char/sputter independently of healthy engines
+    for (let i = 0; i < this.engines.length; i++) {
+      this.engines[i].material = (this.engines[i].material as THREE.MeshBasicMaterial).clone();
+    }
     this.plumes = built.plumes;
     this.plumeOuterMat = built.plumeOuterMat;
     this.plumeCoreMat = built.plumeCoreMat;
@@ -210,6 +239,21 @@ export class Ship {
     this.boostGlowHex = built.boostGlowHex;
     this.plumeOuterHex = built.plumeOuterHex;
     this.plumeCoreHex = built.plumeCoreHex;
+
+    // Flickering 3D fire-tongue sprite mounted dynamically on the damaged turbine at critical hull
+    this.damageFireMat = new THREE.SpriteMaterial({
+      map: getShipFireTex(),
+      color: 0xff8c2a,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.damageFireSprite = new THREE.Sprite(this.damageFireMat);
+    this.damageFireSprite.visible = false;
+    this.damageFireSprite.frustumCulled = false;
+    game.scene.add(this.damageFireSprite);
+
     this.group.add(this.model);
     game.scene.add(this.group);
     this.resetHome();
@@ -222,6 +266,7 @@ export class Ship {
     this.state = 'landed'; this.speed = 0; this.throttle = 0.4;
     this.hull = this.spec.maxHull; this.shields = this.spec.maxShields; this.heat = 0; this.boost = 100;
     this.boosting = false; this.boostVis = 0; this.thrustVis = 0; this.throttleInput = 0; this.muzzleFlashT.fill(0);
+    this.damagedEngineIdx = -1; this.dmgSmokeAcc = 0; this.dmgSparkAcc = 0; this.damageFireSprite.visible = false;
     this.sfoilTarget = 0; this.sfoilOpen = 0;
     this.applyFoils();
     if (this.engineSoundOn) { this.game.audio.shipEngine(false, 0, false); this.engineSoundOn = false; }
@@ -236,6 +281,7 @@ export class Ship {
     this.state = 'landed'; this.speed = 0; this.throttle = 0.4;
     this.hull = this.spec.maxHull; this.shields = this.spec.maxShields; this.heat = 0; this.boost = 100;
     this.boosting = false; this.boostVis = 0; this.thrustVis = 0; this.throttleInput = 0; this.muzzleFlashT.fill(0);
+    this.damagedEngineIdx = -1; this.dmgSmokeAcc = 0; this.dmgSparkAcc = 0; this.damageFireSprite.visible = false;
     this.sfoilTarget = 0; this.sfoilOpen = 0;
     this.applyFoils();
     this.pos.set(x, (this.game.phys.suppressIsland ? g.h : Math.max(g.h, WATER_LEVEL)) + this.gearHeight, z);
@@ -256,6 +302,10 @@ export class Ship {
     this.overheated = false;
     this.boost = 100;
     this.boosting = false;
+    this.damagedEngineIdx = -1;
+    this.dmgSmokeAcc = 0;
+    this.dmgSparkAcc = 0;
+    this.damageFireSprite.visible = false;
     this.sfoilTarget = 1; this.sfoilOpen = 1;
     this.applyFoils();
     this.stick.set(0, 0);
@@ -342,11 +392,16 @@ export class Ship {
       }
     }
     if (this.hull <= 0) this.destroy();
+    else if (this.hull / this.spec.maxHull < 0.45 && this.damagedEngineIdx < 0 && this.engines.length > 0) {
+      // Lock a specific visible turbine to begin sputtering/failing as hull drops below 45%
+      this.damagedEngineIdx = Math.floor(Math.random() * this.engines.length);
+    }
   }
 
   private destroy() {
     this.state = 'destroyed'; this.stateT = 0;
     this.boosting = false;
+    this.damageFireSprite.visible = false;
     if (this.engineSoundOn) { this.game.audio.shipEngine(false, 0, false); this.engineSoundOn = false; }
     if (this.occupied) this.game.input.rumble(420, 0.88, 1.0);
     this.game.fx.explosion(this.pos, 2);
@@ -689,16 +744,20 @@ export class Ship {
         e.scale.setScalar(1);
       }
       for (const p of this.plumes) p.visible = false;
+      this.damageFireSprite.visible = false;
     } else {
+      const hullFrac = clamp(this.hull / Math.max(1, this.spec.maxHull), 0, 1);
+      if (hullFrac >= 0.65) {
+        this.damagedEngineIdx = -1;
+      } else if (hullFrac < 0.45 && this.damagedEngineIdx < 0 && this.engines.length > 0) {
+        this.damagedEngineIdx = 0;
+      }
+
       const tNorm = clamp(this.thrustVis, 0, 1);
       // Cool dim glow at low/braking throttle -> vibrant base glow at cruise -> hot boost core
       _cA.setHex(0x1f2e42).lerp(_cB.setHex(this.baseGlowHex), 0.35 + tNorm * 0.65);
       _cA.lerp(_cB.setHex(this.boostGlowHex), clamp(this.boostVis * 0.92 + Math.max(0, this.thrustVis - 0.75) * 0.45, 0, 1));
       const nozzleScale = 0.82 + tNorm * 0.32 + this.boostVis * 0.28;
-      for (const e of this.engines) {
-        (e.material as THREE.MeshBasicMaterial).color.copy(_cA);
-        e.scale.setScalar(nozzleScale);
-      }
 
       this.plumeOuterMat.color
         .setHex(this.plumeOuterHex)
@@ -713,9 +772,153 @@ export class Ship {
       // Wide dynamic range: short subtle idle ember (~0.18) -> roaring full cruise (~1.65) -> huge boost cone (~3.0)
       const plumeLen = Math.max(0.14, (0.18 + Math.pow(this.thrustVis, 1.15) * 1.42 + this.boostVis * 1.48) * flick);
       const plumeRad = 0.76 + tNorm * 0.36 + this.boostVis * 0.28;
-      for (const p of this.plumes) {
-        p.visible = true;
-        p.scale.set(plumeRad, plumeRad, plumeLen);
+
+      // Erratic sputter oscillators for failing turbine(s) at low hull
+      const gt = this.game.time;
+      const sputterWave1 = Math.sin(gt * 18.5) * Math.sin(gt * 7.1 + 1.3) + Math.sin(gt * 31.4) * 0.38;
+      const sputterWave2 = Math.sin(gt * 14.2 + 2.4) * Math.sin(gt * 5.9) + Math.cos(gt * 26.7) * 0.35;
+      const secondDamagedIdx =
+        hullFrac < 0.24 && this.engines.length >= 3 && this.damagedEngineIdx >= 0
+          ? (this.damagedEngineIdx + 2) % this.engines.length
+          : -1;
+      let primaryEngineCough = false;
+
+      for (let i = 0; i < this.engines.length; i++) {
+        const e = this.engines[i];
+        const p = this.plumes[i];
+        const mat = e.material as THREE.MeshBasicMaterial;
+
+        if (i === this.damagedEngineIdx && hullFrac < 0.45) {
+          if (hullFrac < 0.24) {
+            // Critical hull: primary turbine completely dead & charred ember-red, plume off!
+            const ember = 0.25 + Math.max(0, Math.sin(gt * 24)) * 0.45;
+            _cDmg.setHex(0x1a1414).lerp(_cB.setHex(0xff5218), ember);
+            mat.color.copy(_cDmg);
+            e.scale.setScalar(0.86);
+            if (p) p.visible = false;
+            primaryEngineCough = sputterWave1 > 0.55;
+          } else {
+            // Heavy damage (24..45% hull): turbine cuts out ~48% of the time & sputters dim orange-blue
+            const aliveBurst = sputterWave1 > 0.08;
+            if (!aliveBurst) {
+              mat.color.setHex(0x282022);
+              e.scale.setScalar(0.78);
+              if (p) p.visible = false;
+              primaryEngineCough = sputterWave1 < -0.52;
+            } else {
+              const frac = clamp((sputterWave1 - 0.08) * 1.15, 0.15, 0.72);
+              _cDmg.setHex(0xff6b24).lerp(_cA, frac * 0.65);
+              mat.color.copy(_cDmg);
+              e.scale.setScalar(0.82 + frac * 0.24);
+              if (p) {
+                p.visible = true;
+                p.scale.set(plumeRad * (0.55 + frac * 0.35), plumeRad * (0.55 + frac * 0.35), plumeLen * (0.18 + frac * 0.52));
+              }
+            }
+          }
+        } else if (i === secondDamagedIdx) {
+          // Critical hull on 3+ engine fighters: a 2nd turbine starts struggling & flickering too!
+          const ok = sputterWave2 > -0.18;
+          if (!ok) {
+            mat.color.setHex(0x2e262c);
+            e.scale.setScalar(0.82);
+            if (p) p.visible = false;
+          } else {
+            const frac = clamp(0.42 + sputterWave2 * 0.45, 0.25, 0.9);
+            _cDmg.setHex(0xff8438).lerp(_cA, frac);
+            mat.color.copy(_cDmg);
+            e.scale.setScalar(nozzleScale * (0.85 + frac * 0.15));
+            if (p) {
+              p.visible = true;
+              p.scale.set(plumeRad * 0.82, plumeRad * 0.82, plumeLen * frac);
+            }
+          }
+        } else {
+          mat.color.copy(_cA);
+          e.scale.setScalar(nozzleScale);
+          if (p) {
+            p.visible = true;
+            p.scale.set(plumeRad, plumeRad, plumeLen);
+          }
+        }
+      }
+
+      // Progressive Diegetic Hull Damage VFX: volumetric smoke, active turbine fire, electrical sparks & sputter shudder
+      if (hullFrac < 0.65 && dt > 0 && this.state === 'flying') {
+        const dmgSeverity = clamp((0.65 - hullFrac) / 0.65, 0, 1); // 0 at 65% hull -> 1 at 0% hull
+        this.group.updateMatrixWorld(true);
+
+        // Anchor smoke/fire directly to the failing turbine nozzle (tracks S-foil wings live!)
+        const srcIdx = this.damagedEngineIdx >= 0 && this.damagedEngineIdx < this.engines.length ? this.damagedEngineIdx : 0;
+        if (this.engines[srcIdx]) {
+          this.engines[srcIdx].getWorldPosition(_v2);
+        } else {
+          _v2.copy(this.pos).addScaledVector(this.forward, -2.5);
+        }
+
+        // Active flickering 3D flame licking from the dead/burning turbine at low hull (< 34%)
+        if (hullFrac < 0.34) {
+          const fireStrength = clamp((0.34 - hullFrac) / 0.28, 0.25, 1.0);
+          const fireFlick = 0.72 + Math.sin(gt * 38) * 0.18 + Math.cos(gt * 57) * 0.14;
+          this.damageFireSprite.visible = true;
+          this.damageFireSprite.position.copy(_v2).addScaledVector(this.forward, -0.45);
+          const fSz = (1.15 + fireStrength * 1.45) * fireFlick;
+          this.damageFireSprite.scale.set(fSz, fSz * 1.15, 1);
+          this.damageFireMat.opacity = clamp((0.45 + fireStrength * 0.5) * fireFlick, 0.2, 0.96);
+        } else {
+          this.damageFireSprite.visible = false;
+        }
+
+        // Volumetric billowing dark smoke trail streaming backward from damaged turbine
+        const smokeRate = 9 + dmgSeverity * 26; // puffs per second
+        this.dmgSmokeAcc = Math.min(0.18, this.dmgSmokeAcc + dt);
+        const smokeStep = 1 / smokeRate;
+        _v3.copy(this.forward).multiplyScalar(this.speed * 0.18);
+        while (this.dmgSmokeAcc >= smokeStep) {
+          this.dmgSmokeAcc -= smokeStep;
+          const darkHex = hullFrac < 0.26 ? 0x16181c : hullFrac < 0.45 ? 0x242830 : 0x424852;
+          this.game.fx.smoke(_v2, _v3, 1, {
+            color: darkHex,
+            life: 0.72 + dmgSeverity * 0.58,
+            startSize: 0.65 + dmgSeverity * 0.65,
+            endSize: 2.5 + dmgSeverity * 2.8,
+            opacity: 0.34 + dmgSeverity * 0.42,
+            spread: 2.0 + dmgSeverity * 2.4,
+          });
+          // Hot orange-yellow fire embers trailing inside the smoke when heavily damaged/critical
+          if (hullFrac < 0.42) {
+            this.game.fx.burst(_v2, hullFrac < 0.24 ? 0xff7c22 : 0xff9b38, hullFrac < 0.24 ? 3 : 1, 5.5 + dmgSeverity * 5, {
+              life: 0.22 + dmgSeverity * 0.18,
+              gravity: 0,
+              drag: 3.4,
+            });
+          }
+        }
+
+        // Intermittent blue-white electrical arcs & golden hull sparks snapping off the fuselage
+        this.dmgSparkAcc -= dt;
+        if (this.dmgSparkAcc <= 0) {
+          this.dmgSparkAcc = lerp(0.55, 0.12, dmgSeverity) * (0.65 + Math.random() * 0.7);
+          const sparkCol = Math.random() < 0.48 ? 0x7ae8ff : 0xffb844;
+          this.game.fx.burst(_v2, sparkCol, hullFrac < 0.26 ? 6 : 3, 9 + dmgSeverity * 8, {
+            life: 0.16 + Math.random() * 0.14,
+            gravity: 0,
+            drag: 4.5,
+          });
+        }
+
+        // Tactile asymmetric engine-cough shudder & gentle rumble tick when the damaged turbine misfires
+        this.dmgShudderCD = Math.max(0, this.dmgShudderCD - dt);
+        if (primaryEngineCough && this.dmgShudderCD <= 0 && this.occupied) {
+          this.dmgShudderCD = hullFrac < 0.24 ? 0.38 : 0.65;
+          const kickSide = this.damagedEngineIdx % 2 === 0 ? 1 : -1;
+          _q.setFromAxisAngle(FWD, kickSide * (hullFrac < 0.24 ? 0.018 : 0.011));
+          this.q.multiply(_q);
+          this.game.input.rumble(55, 0.16, 0.24);
+        }
+      } else {
+        this.damageFireSprite.visible = false;
+        this.dmgSmokeAcc = 0;
       }
     }
 
