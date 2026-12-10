@@ -1,12 +1,12 @@
 /**
- * OW Research Auto-Updater
+ * Escape Order 42 Auto-Updater
  * Checks GitHub Releases API for newer versions of the app / Android APK.
  * Inside the Android WebView wrapper, delegates one-tap download & install to `window.OWResearchNative`.
  * In mobile/desktop browsers, offers a direct APK download or live reload banner.
  */
 
-export const APP_VERSION = '0.5.0';
-const REPO_API = 'https://api.github.com/repos/LukasRoeseler/openworldresearch/releases/latest';
+export const APP_VERSION = '0.6.0';
+const REPO_API = 'https://api.github.com/repos/Luuke42/order42/releases/latest';
 
 export interface UpdateInfo {
   available: boolean;
@@ -60,7 +60,7 @@ export async function checkForUpdates(): Promise<UpdateInfo> {
     currentVersion: current,
     latestVersion: current,
     apkUrl: null,
-    releaseUrl: 'https://github.com/LukasRoeseler/openworldresearch/releases/latest',
+    releaseUrl: 'https://github.com/Luuke42/order42/releases/latest',
     notes: '',
   };
   try {

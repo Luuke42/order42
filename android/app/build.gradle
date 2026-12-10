@@ -2,15 +2,15 @@ plugins {
     id 'com.android.application'
 }
 
-def appVersionName = System.getenv("APP_VERSION") ?: "0.5.0"
-def appVersionCode = (System.getenv("APP_VERSION_CODE") ?: "5").toInteger()
+def appVersionName = System.getenv("APP_VERSION") ?: "0.6.0"
+def appVersionCode = (System.getenv("APP_VERSION_CODE") ?: "6").toInteger()
 
 android {
     namespace 'io.github.lukasroeseler.owresearch'
     compileSdk 34
 
     defaultConfig {
-        applicationId "io.github.lukasroeseler.owresearch"
+        applicationId "io.github.luuke42.order42"
         minSdk 26
         targetSdk 34
         versionCode appVersionCode

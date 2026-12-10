@@ -55,6 +55,90 @@ function makeHealthBar(color = '#ff4848') {
   return { spr, draw };
 }
 
+/** Procedural ragdoll-like collapse state for defeated humanoids. */
+interface RagdollState {
+  vel: THREE.Vector3;
+  pitch: number;
+  roll: number;
+  pitchV: number;
+  rollV: number;
+  yawV: number;
+  dirSign: number;
+  age: number;
+}
+
+function initRagdoll(pos: THREE.Vector3, from?: THREE.Vector3, impulse?: THREE.Vector3): RagdollState {
+  const vel = new THREE.Vector3();
+  if (impulse && impulse.lengthSq() > 0.5) {
+    vel.copy(impulse);
+  } else if (from) {
+    vel.copy(pos).sub(from).setY(0);
+    if (vel.lengthSq() < 1e-4) vel.set(0, 0, -1);
+    vel.normalize().multiplyScalar(5.8).setY(3.4);
+  } else {
+    vel.set((rnd() - 0.5) * 3, 2.8, (rnd() - 0.5) * 3);
+  }
+  const dirSign = rnd() < 0.5 ? 1 : -1;
+  return {
+    vel,
+    pitch: 0,
+    roll: 0,
+    pitchV: -4.2 - rnd() * 2.4, // pitch backward off feet
+    rollV: dirSign * (1.8 + rnd() * 2.2),
+    yawV: (rnd() - 0.5) * 3.8,
+    dirSign,
+    age: 0,
+  };
+}
+
+function stepRagdoll(
+  rd: RagdollState,
+  pos: THREE.Vector3,
+  yawRef: { yaw: number },
+  av: Avatar,
+  game: Game,
+  dt: number,
+) {
+  rd.age += dt;
+  rd.vel.y -= 22 * dt;
+  pos.addScaledVector(rd.vel, dt);
+  game.phys.pushOut(pos, 0.36, 0.9, 0.35);
+  const g = game.phys.ground(pos.x, pos.z, pos.y + 1.1, _g);
+  if (pos.y <= g.h) {
+    pos.y = g.h;
+    if (rd.vel.y < -2.2) {
+      rd.vel.y = -rd.vel.y * 0.24;
+      rd.pitchV *= 0.55;
+      rd.rollV *= 0.55;
+    } else {
+      rd.vel.y = 0;
+    }
+    const damp = Math.exp(-7.5 * dt);
+    rd.vel.x *= damp;
+    rd.vel.z *= damp;
+    rd.yawV *= Math.exp(-6.5 * dt);
+  }
+  rd.pitch = clamp(rd.pitch + rd.pitchV * dt, -Math.PI * 0.49, Math.PI * 0.49);
+  rd.roll = clamp(rd.roll + rd.rollV * dt, -0.85, 0.85);
+  rd.pitchV *= Math.exp(-3.8 * dt);
+  rd.rollV *= Math.exp(-4.2 * dt);
+  yawRef.yaw += rd.yawV * dt;
+
+  // Settle flat onto the ground as the torso rotates horizontal
+  const tiltFrac = Math.min(1, Math.abs(rd.pitch) / (Math.PI * 0.46));
+  av.root.position.copy(pos);
+  av.root.rotation.set(0, yawRef.yaw, 0);
+  av.body.position.set(0, 0.14 * tiltFrac, 0);
+  av.body.rotation.set(rd.pitch, 0, rd.roll);
+  av.update(dt * 0.25);
+
+  // Floppy ragdoll limb sprawl (arms flung wide, knees relaxed & crooked)
+  const flop = Math.min(1, rd.age * 4.5);
+  av.reach('L', new THREE.Vector3(0.62 * flop, 0.88 - 0.2 * flop, 0.28 * rd.dirSign), 0.85 * flop);
+  av.reach('R', new THREE.Vector3(-0.58 * flop, 0.96 - 0.15 * flop, -0.22 * rd.dirSign), 0.85 * flop);
+  av.twist(0.26 * rd.dirSign * flop, -0.22 * flop, 0.18 * rd.dirSign * flop);
+}
+
 // ======================================================================= Imperial Stormtrooper (animated CC0 Avatar + helmet + blaster)
 export class Droid implements GroundEnemy {
   kind = 'droid' as const;
@@ -64,8 +148,8 @@ export class Droid implements GroundEnemy {
   pos = new THREE.Vector3();
   vel = new THREE.Vector3();
   yaw = 0;
-  hp = 55;
-  maxHp = 55;
+  hp = 90;
+  maxHp = 90;
   alive = true;
   enabled = true;
   radius = 0.42;
@@ -75,6 +159,7 @@ export class Droid implements GroundEnemy {
   private dyingT = 0;
   private respawnT = 0;
   private bob = rnd() * 10;
+  private ragdoll: RagdollState | null = null;
   private bar = makeHealthBar('#ff5248');
 
   constructor(private game: Game, private patrol: THREE.Vector3[], private noRespawn = false) {
@@ -112,27 +197,45 @@ export class Droid implements GroundEnemy {
   tryBlock() { return false; }
   isAttacking() { return false; }
   knockback(v: THREE.Vector3) {
-    this.vel.add(v);
-    this.stun = Math.max(this.stun, 1.25);
-    this.avatar.oneShot('Hit_Chest');
+    if (!this.alive) {
+      if (this.ragdoll) {
+        this.ragdoll.vel.copy(v);
+        this.ragdoll.pitchV = -7.2;
+      }
+      return;
+    }
+    // Replace residual walk velocity immediately so dash/Force hits never let enemies keep walking!
+    this.vel.copy(v);
+    this.stun = Math.max(this.stun, 1.35);
+    this.avatar.play('Idle_Loop', 0.04);
+    this.avatar.oneShot('Hit_Chest', { timeScale: 1.25 });
   }
-  stagger(dur = 0.9) {
+  stagger(dur = 0.95) {
+    this.vel.set(0, this.vel.y, 0);
     this.stun = Math.max(this.stun, dur);
-    this.avatar.oneShot('Hit_Chest', { timeScale: 0.8 });
+    this.avatar.play('Idle_Loop', 0.04);
+    this.avatar.oneShot('Hit_Chest', { timeScale: 0.9 });
   }
 
-  damage(n: number, _from?: THREE.Vector3) {
+  damage(n: number, from?: THREE.Vector3) {
     if (!this.alive) return;
     this.hp -= n;
     this.bar.draw(this.hp / this.maxHp);
-    if (n >= 16 && this.hp > 0) this.avatar.oneShot('Hit_Chest', { timeScale: 1.1 });
+    if (this.hp > 0 && n >= 16) {
+      this.vel.x *= 0.15; this.vel.z *= 0.15;
+      this.stun = Math.max(this.stun, 0.36);
+      this.avatar.oneShot('Hit_Chest', { timeScale: 1.2 });
+    }
     if (this.hp <= 0) {
       this.alive = false;
-      this.dyingT = 2.2;
+      this.dyingT = 3.6;
       this.respawnT = this.noRespawn ? 99999 : 40;
       this.rifle.visible = false;
       this.bar.spr.visible = false;
-      this.avatar.oneShot('Death01', { hold: true });
+      this.vel.set(0, 0, 0);
+      this.avatar.clearShot(0);
+      this.avatar.play('Idle_Loop', 0.03);
+      this.ragdoll = initRagdoll(this.pos, from);
       this.game.fx.burst(this.pos.clone().setY(this.pos.y + 1.1), 0xff7040, 32, 5.5, { life: 0.65 });
       this.game.audio.hit();
       this.game.research.log('enemy_defeated', { kind: 'stormtrooper' });
@@ -171,11 +274,18 @@ export class Droid implements GroundEnemy {
     if (!this.alive) {
       if (this.dyingT > 0) {
         this.dyingT -= dt;
-        av.update(dt);
+        if (this.ragdoll) {
+          stepRagdoll(this.ragdoll, this.pos, this, av, game, dt);
+        } else {
+          av.update(dt);
+        }
         this.syncGearTransforms();
         if (this.dyingT <= 0) {
+          av.body.position.set(0, 0, 0);
+          av.body.rotation.set(0, 0, 0);
           av.setVisible(false);
           this.helmet.visible = false;
+          this.ragdoll = null;
         }
         return;
       }
@@ -183,9 +293,11 @@ export class Droid implements GroundEnemy {
       this.respawnT -= dt;
       if (this.respawnT <= 0 && player.pos.distanceTo(this.patrol[0]) > 80) {
         this.alive = true; this.hp = this.maxHp; this.pos.copy(this.patrol[0]);
+        av.body.position.set(0, 0, 0); av.body.rotation.set(0, 0, 0);
         av.setVisible(true); av.clearShot(0); av.play('Idle_Loop', 0);
         this.helmet.visible = true; this.rifle.visible = true;
         this.vel.set(0, 0, 0);
+        this.ragdoll = null;
       }
       return;
     }
@@ -293,6 +405,7 @@ export class Duelist implements GroundEnemy {
   private hitPlayer = false;
   private stanceT = 4;
   private home: THREE.Vector3;
+  private ragdoll: RagdollState | null = null;
   private bar = makeHealthBar('#ff4858');
 
   constructor(private game: Game, at: THREE.Vector3) {
@@ -314,8 +427,19 @@ export class Duelist implements GroundEnemy {
 
   capsule(a: THREE.Vector3, b: THREE.Vector3) { a.copy(this.pos).y += 0.25; b.copy(this.pos).y += 1.65; }
   isAttacking() { return !!this.swing; }
-  knockback(v: THREE.Vector3) { this.vel.add(v); this.stun = 1.05; this.swing = null; this.aggro = true; this.avatar.oneShot('Hit_Chest'); }
-  stagger(dur = 0.95) { this.recoil = Math.max(this.recoil, dur); this.swing = null; this.avatar.oneShot('Hit_Chest', { timeScale: 0.7 }); }
+  knockback(v: THREE.Vector3) {
+    if (!this.alive) {
+      if (this.ragdoll) { this.ragdoll.vel.copy(v); this.ragdoll.pitchV = -7.0; }
+      return;
+    }
+    this.vel.copy(v);
+    this.stun = Math.max(this.stun, 1.15);
+    this.swing = null;
+    this.aggro = true;
+    this.avatar.play('Idle_Loop', 0.04);
+    this.avatar.oneShot('Hit_Chest');
+  }
+  stagger(dur = 0.95) { this.vel.x *= 0.1; this.vel.z *= 0.1; this.recoil = Math.max(this.recoil, dur); this.swing = null; this.avatar.oneShot('Hit_Chest', { timeScale: 0.7 }); }
 
   tryBlock(from: THREE.Vector3, blockBreak: number): boolean {
     this.aggro = true;
@@ -338,7 +462,7 @@ export class Duelist implements GroundEnemy {
     return _d.dot(new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw))) > 0.2 && Math.random() < 0.72;
   }
 
-  damage(n: number, _from?: THREE.Vector3) {
+  damage(n: number, from?: THREE.Vector3) {
     if (!this.alive) return;
     this.aggro = true;
     this.hp -= n;
@@ -349,11 +473,14 @@ export class Duelist implements GroundEnemy {
       this.avatar.oneShot('Hit_Chest', { timeScale: 1.15 });
     }
     if (this.hp <= 0) {
-      this.alive = false; this.dyingT = 2.4; this.respawnT = 45;
+      this.alive = false; this.dyingT = 3.6; this.respawnT = 45;
       this.swing = null;
+      this.vel.set(0, 0, 0);
       this.avatar.saber.on = false;
       this.bar.spr.visible = false;
-      this.avatar.oneShot('Death01', { hold: true });
+      this.avatar.clearShot(0);
+      this.avatar.play('Idle_Loop', 0.03);
+      this.ragdoll = initRagdoll(this.pos, from);
       this.game.fx.burst(this.pos.clone().setY(this.pos.y + 1), 0xff6040, 55, 6.5, { life: 0.8 });
       this.game.research.log('enemy_defeated', { kind: 'duelist' });
     }
@@ -365,16 +492,24 @@ export class Duelist implements GroundEnemy {
     if (!this.alive) {
       if (this.dyingT > 0) {
         this.dyingT -= dt;
-        av.update(dt);
+        if (this.ragdoll) stepRagdoll(this.ragdoll, this.pos, this, av, game, dt);
+        else av.update(dt);
         av.saber.update(dt, av.saber.extended > 0, false);
-        if (this.dyingT <= 0) av.root.visible = false;
+        if (this.dyingT <= 0) {
+          av.body.position.set(0, 0, 0);
+          av.body.rotation.set(0, 0, 0);
+          av.root.visible = false;
+          this.ragdoll = null;
+        }
         return;
       }
       this.respawnT -= dt;
       if (this.respawnT <= 0 && player.pos.distanceTo(this.home) > 80) {
         this.alive = true; this.hp = this.maxHp; this.pos.copy(this.home);
+        av.body.position.set(0, 0, 0); av.body.rotation.set(0, 0, 0);
         av.root.visible = true; av.clearShot(0); av.play('Idle_Loop', 0);
         this.aggro = false;
+        this.ragdoll = null;
       }
       return;
     }

@@ -1,6 +1,7 @@
 import { Game, SpawnKind, TeleportZone } from './game';
 import { loadAvatarAssets } from './entities/avatar';
 import { loadV5RCarAssets } from './entities/v5rCarMesh';
+import { Order66Mission } from './missions/order66';
 import { checkForUpdates, getInstalledVersion, triggerUpdateInstall, UpdateInfo } from './core/updater';
 
 (window as unknown as { __MERIDIAN_BOOTED__?: boolean }).__MERIDIAN_BOOTED__ = true;
@@ -9,17 +10,20 @@ const status = document.getElementById('loading')!;
 const progWrap = document.getElementById('progressWrap')!;
 const progFill = document.getElementById('progressFill')!;
 const progPct = document.getElementById('progressPct')!;
-const startActions = document.getElementById('startActions')!;
-const startBtn = document.getElementById('startBtn') as HTMLButtonElement;
-const startO66Btn = document.getElementById('startO66Btn') as HTMLButtonElement;
-const overlay = document.getElementById('start')!;
-const pause = document.getElementById('pause')!;
+const menuOverlay = document.getElementById('menuOverlay')!;
+const menuBody = document.getElementById('menuBody')!;
+const btnResume = document.getElementById('btnResume') as HTMLButtonElement;
+const btnO66Continue = document.getElementById('btnO66Continue') as HTMLButtonElement;
+const o66CpLabel = document.getElementById('o66CpLabel')!;
+const btnDebugToggle = document.getElementById('btnDebugToggle') as HTMLButtonElement;
+const debugArrow = document.getElementById('debugArrow')!;
+const debugBody = document.getElementById('debugBody')!;
 const missionComplete = document.getElementById('missionComplete')!;
 const mcReplayBtn = document.getElementById('mcReplayBtn') as HTMLButtonElement;
 const mcReturnBtn = document.getElementById('mcReturnBtn') as HTMLButtonElement;
 const padNote = document.getElementById('padStatus')!;
-const menuBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('#pauseMenu .menuBtn'));
-const sandboxOnlyEls = Array.from(document.querySelectorAll<HTMLElement>('#pauseMenu [data-sandbox-only="1"]'));
+const menuBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('#menuBody .menuBtn'));
+const sandboxOnlyEls = Array.from(document.querySelectorAll<HTMLElement>('#menuBody [data-sandbox-only="1"]'));
 
 function setProgress(pct: number, label: string) {
   const clamped = Math.max(0, Math.min(100, Math.round(pct)));
@@ -31,11 +35,11 @@ function setProgress(pct: number, label: string) {
 function updatePadStatus() {
   const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
   if (pads.length) {
-    padNote.textContent = `\ud83c\udfae Gamepad connected (${pads[0]!.id.slice(0, 36)}) \u2014 press A / Start or click Play!`;
+    padNote.textContent = `\ud83c\udfae Controller connected (${pads[0]!.id.slice(0, 32)}) — Cross/A confirm · Options/Start menu`;
     padNote.style.color = '#80ffaa';
   } else {
-    padNote.textContent = 'Gamepad & mobile-with-gamepad supported (connect any Bluetooth/USB controller, or play with keyboard + mouse).';
-    padNote.style.color = '#a8d8ff';
+    padNote.textContent = 'DualShock / Xbox gamepad, keyboard+mouse & mobile touch supported.';
+    padNote.style.color = '#9ad8ff';
   }
 }
 window.addEventListener('gamepadconnected', updatePadStatus);
@@ -50,7 +54,7 @@ updatePadStatus();
     await loadAvatarAssets(`${assetBase}assets/ual/AnimationLibrary_Godot_Standard.gltf`, (r) => {
       setProgress(4 + r * 22, 'Loading animated character (CC0 glTF)…');
     });
-    setProgress(28, 'Loading Vulture V5.R / Corvette C5.R (Speed Dreams)…');
+    setProgress(28, 'Loading GT3 Corvette C5.R (Speed Dreams)…');
     try { await loadV5RCarAssets(`${assetBase}assets/v5r/`); } catch (e) { console.warn('V5R load fallback:', e); }
     game = await Game.create(document.getElementById('game') as HTMLCanvasElement, setProgress);
   } catch (err) {
@@ -64,9 +68,21 @@ updatePadStatus();
   (window as unknown as { game: Game }).game = game;
   game.start();
   progWrap.style.display = 'none';
-  startActions.style.display = 'flex';
+  menuBody.style.display = 'block';
 
-  const visibleMenuBtns = () => menuBtns.filter((b) => b.style.display !== 'none');
+  let debugOpen = false;
+  const setDebugOpen = (open: boolean) => {
+    debugOpen = open;
+    debugBody.classList.toggle('open', open);
+    debugArrow.textContent = open ? '▾ HIDE' : '▸ OPEN';
+  };
+
+  const visibleMenuBtns = () => menuBtns.filter((b) => {
+    if (b.style.display === 'none') return false;
+    if (b.closest('#debugBody') && !debugOpen) return false;
+    return true;
+  });
+
   let menuIdx = 0;
   const selectMenu = (idx: number) => {
     const vis = visibleMenuBtns();
@@ -82,14 +98,12 @@ updatePadStatus();
     if (!game.input.isMobile && !game.input.usingGamepad && !game.input.pad.connected) {
       game.input.requestLock();
     }
-    overlay.style.display = 'none';
-    pause.style.display = 'none';
+    menuOverlay.style.display = 'none';
     missionComplete.style.display = 'none';
     game.started = true;
     game.setPaused(false);
   };
 
-  const btnOrder66 = document.getElementById('btnOrder66');
   const btnSkateMode = document.getElementById('btnSkateMode');
   const btnFlightY = document.getElementById('btnFlightY');
   const btnTouchCtrl = document.getElementById('btnTouchCtrl');
@@ -103,7 +117,7 @@ updatePadStatus();
   const showUpdatePrompt = (info: UpdateInfo) => {
     latestUpdate = info;
     if (info.available && updateBanner && updateText) {
-      updateText.textContent = `OW Research v${info.latestVersion} available (installed: v${info.currentVersion})`;
+      updateText.textContent = `Escape Order 42 v${info.latestVersion} available (v${info.currentVersion})`;
       updateBanner.style.display = 'flex';
       if (btnUpdate) btnUpdate.innerHTML = `Install Update v${info.latestVersion} <span class="key">NEW</span>`;
       game.hud.toast(`Update v${info.latestVersion} available — open Menu to install`, '#ffd84f');
@@ -113,17 +127,21 @@ updatePadStatus();
     e.stopPropagation();
     if (latestUpdate) triggerUpdateInstall(latestUpdate);
   });
-  // Silent startup auto-update check against GitHub Releases
   checkForUpdates().then(showUpdatePrompt).catch(() => {});
 
   const syncMenuLabels = () => {
     const inO66 = !!game.order66?.active;
+    btnResume.style.display = game.started ? 'flex' : 'none';
     sandboxOnlyEls.forEach((el) => { el.style.display = inO66 ? 'none' : ''; });
-    if (btnOrder66) {
-      btnOrder66.innerHTML = inO66
-        ? '🏝 Return to Meridian Isle (Open World) <span class="key">MAP 1</span>'
-        : '🔥 Map 2: Order 66 — Escape to the Ice Moon <span class="key">STORY</span>';
+
+    const saved = Order66Mission.getSavedCheckpoint();
+    if (saved && saved.cp > 0) {
+      btnO66Continue.style.display = 'flex';
+      o66CpLabel.textContent = `ACT ${saved.act}`;
+    } else {
+      btnO66Continue.style.display = 'none';
     }
+
     const isOne = (game.skate as unknown as { controlScheme?: string }).controlScheme === 'skate3';
     if (btnSkateMode) {
       btnSkateMode.innerHTML = isOne
@@ -132,12 +150,12 @@ updatePadStatus();
     }
     if (btnFlightY) {
       btnFlightY.innerHTML = game.invertFlightY
-        ? 'Flight Pitch: Inverted <span class="key">Y-Axis</span>'
-        : 'Flight Pitch: Normal <span class="key">Y-Axis</span>';
+        ? 'Flight Pitch: Inverted <span class="key">Y</span>'
+        : 'Flight Pitch: Normal <span class="key">Y</span>';
     }
     if (btnTouchCtrl) {
       const m = game.input.touchControlsMode;
-      btnTouchCtrl.innerHTML = `Touch Controls: ${m === 'on' ? 'On' : m === 'off' ? 'Off' : 'Auto'} <span class="key">Mobile</span>`;
+      btnTouchCtrl.innerHTML = `Touch UI: ${m === 'on' ? 'On' : m === 'off' ? 'Off' : 'Auto'} <span class="key">Mobile</span>`;
     }
     if (btnMute) {
       btnMute.innerHTML = game.audio.muted
@@ -149,20 +167,40 @@ updatePadStatus();
     }
   };
 
+  syncMenuLabels();
+  selectMenu(0);
+
   const runAction = (act: string) => {
     if (act === 'resume') { resume(); return; }
-    if (act === 'toggleOrder66') {
-      if (game.order66?.active) game.returnToMeridianIsle();
-      else game.startOrder66Mission();
+    if (act === 'level:o66_continue') {
+      game.startOrder66Mission(true);
       resume();
       return;
     }
+    if (act === 'level:o66_new') {
+      game.startOrder66Mission(false);
+      resume();
+      return;
+    }
+    if (act === 'level:meridian') {
+      if (game.order66?.active) game.returnToMeridianIsle();
+      resume();
+      return;
+    }
+    if (act === 'toggleDebug') {
+      setDebugOpen(!debugOpen);
+      const idx = visibleMenuBtns().indexOf(btnDebugToggle);
+      if (idx >= 0) selectMenu(idx);
+      return;
+    }
     if (act.startsWith('spawn:')) {
+      if (!game.started) game.started = true;
       game.spawnNear(act.slice(6) as SpawnKind);
       resume();
       return;
     }
     if (act.startsWith('tp:')) {
+      if (!game.started) game.started = true;
       game.teleportTo(act.slice(3) as TeleportZone);
       resume();
       return;
@@ -175,7 +213,7 @@ updatePadStatus();
     }
     if (act === 'flightY') {
       game.invertFlightY = !game.invertFlightY;
-      game.hud.toast(game.invertFlightY ? 'Flight pitch: Inverted (pull back = climb)' : 'Flight pitch: Normal (push up = climb)', '#7fd8ff');
+      game.hud.toast(game.invertFlightY ? 'Flight pitch: Inverted' : 'Flight pitch: Normal', '#7fd8ff');
       syncMenuLabels();
       return;
     }
@@ -195,7 +233,7 @@ updatePadStatus();
       checkForUpdates().then((info) => {
         showUpdatePrompt(info);
         if (!info.available) {
-          game.hud.toast(`OW Research v${info.currentVersion} is up to date`, '#70ffaa');
+          game.hud.toast(`Escape Order 42 v${info.currentVersion} is up to date`, '#70ffaa');
           syncMenuLabels();
         }
       });
@@ -221,36 +259,34 @@ updatePadStatus();
     });
   });
 
-  game.onStartRequest = resume;
+  game.onStartRequest = () => {
+    // On start screen, confirm the currently highlighted level button
+    runAction(visibleMenuBtns()[menuIdx]?.dataset.act || 'level:o66_new');
+  };
   game.onMissionComplete = () => {
     game.input.exitLock();
     missionComplete.style.display = 'flex';
   };
   game.onPauseChange = (isPaused) => {
-    pause.style.display = game.started && isPaused ? 'flex' : 'none';
+    menuOverlay.style.display = !game.started || isPaused ? 'flex' : 'none';
     if (isPaused) { syncMenuLabels(); selectMenu(0); }
   };
   game.onPauseNav = (dir, confirm, cancel) => {
-    if (cancel) { resume(); return; }
+    if (cancel && game.started) { resume(); return; }
     if (dir !== 0) selectMenu(menuIdx + dir);
     if (confirm) runAction(visibleMenuBtns()[menuIdx]?.dataset.act || 'resume');
   };
 
-  startBtn.addEventListener('click', resume);
-  startO66Btn.addEventListener('click', () => {
-    game.startOrder66Mission();
-    resume();
-  });
   mcReplayBtn.addEventListener('click', () => {
-    game.startOrder66Mission();
+    game.startOrder66Mission(false);
     resume();
   });
   mcReturnBtn.addEventListener('click', () => {
     game.returnToMeridianIsle();
     resume();
   });
-  // Clicking the dark backdrop around the pause card resumes cleanly
-  pause.addEventListener('click', (e) => { if (e.target === pause) resume(); });
+  // Clicking the clear right-side viewport resumes cleanly when paused
+  menuOverlay.addEventListener('click', (e) => { if (e.target === menuOverlay && game.started) resume(); });
 
   document.addEventListener('pointerlockchange', () => {
     const locked = document.pointerLockElement != null;

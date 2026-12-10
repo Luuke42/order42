@@ -24,6 +24,30 @@ export interface Order66Objective {
   completed: boolean;
 }
 
+export interface Order66Checkpoint {
+  cp: number;
+  act: number;
+  label: string;
+  elapsed: number;
+}
+
+interface CheckpointDef {
+  readonly cp: number;
+  readonly act: number;
+  readonly label: string;
+}
+
+const CHECKPOINT_STORAGE_KEY = 'escape_order42_o66_cp';
+
+const CHECKPOINT_DEFS: readonly CheckpointDef[] = [
+  { cp: 0, act: 1, label: 'Act 1 — Burning Jedi Temple' },
+  { cp: 1, act: 2, label: 'Act 2 — Neon Lower City (Speeder Bike)' },
+  { cp: 2, act: 3, label: 'Act 3 — Bioluminescent Jungle Canyon' },
+  { cp: 3, act: 3, label: 'Act 3 — Republic Landing Pad (ARC-170)' },
+  { cp: 4, act: 4, label: 'Act 4 — Orbital Space Battle' },
+  { cp: 5, act: 5, label: 'Act 5 — Abandoned Ice Moon Plateau' },
+];
+
 interface FireSite {
   pos: THREE.Vector3;
   outer: THREE.Mesh;
@@ -40,6 +64,23 @@ interface AuroraRibbon {
   phase: number;
   amp: number;
 }
+
+interface LightningChain {
+  readonly ptCount: number;
+  readonly pts: Float32Array;
+  readonly widths: Float32Array;
+  active: boolean;
+  isBranch: boolean;
+  violetMix: number;
+}
+
+const LIGHTNING_TRUNKS = 3;
+const LIGHTNING_TRUNK_PTS = 15;
+const LIGHTNING_BRANCHES_PER_TRUNK = 2;
+const LIGHTNING_BRANCH_PTS = 7;
+const LIGHTNING_TOTAL_PTS =
+  LIGHTNING_TRUNKS * LIGHTNING_TRUNK_PTS +
+  LIGHTNING_TRUNKS * LIGHTNING_BRANCHES_PER_TRUNK * LIGHTNING_BRANCH_PTS;
 
 const ACT_OBJECTIVES: readonly [string, string, string][] = [
   [
@@ -84,7 +125,14 @@ const ICE_MOON_RADIUS = 190;
 // Scratch vectors/colors (zero per-frame heap allocations)
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
+const _rainPlayerVel = new THREE.Vector3();
+const _rainRelVel = new THREE.Vector3();
+const _boltTan = new THREE.Vector3();
+const _boltToCam = new THREE.Vector3();
+const _boltSide = new THREE.Vector3();
+const _prevBoltSide = new THREE.Vector3();
 const _cA = new THREE.Color();
+const _cB = new THREE.Color();
 const _mat4 = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
@@ -103,6 +151,18 @@ const COL_HEMI_GND_SPACE = new THREE.Color(0x1b2844);
 const COL_SUN_RED = new THREE.Color(0xff7252);
 const COL_SUN_FLASH = new THREE.Color(0xffc2ba);
 const COL_SUN_DEFAULT = new THREE.Color(0xfff1dc);
+
+// Act 3 Bioluminescent Alien Jungle atmosphere palette
+const COL_JUNGLE_FOG = new THREE.Color(0x1c2d32);
+const COL_JUNGLE_FLASH_FOG = new THREE.Color(0x467a8a);
+const COL_JUNGLE_HEMI_SKY = new THREE.Color(0x4b7a78);
+const COL_JUNGLE_HEMI_GND = new THREE.Color(0x263c38);
+const COL_JUNGLE_SUN = new THREE.Color(0xff9c70);
+const COL_STORM_FLASH_SKY = new THREE.Color(0x9ee8ff);
+const COL_LIGHTNING_CYAN = new THREE.Color(0x3cf4ff);
+const COL_LIGHTNING_VIOLET = new THREE.Color(0xa85cff);
+const COL_LIGHTNING_CORE_WHITE = new THREE.Color(0xffffff);
+const COL_LIGHTNING_CORE_TINT = new THREE.Color(0xdcf8ff);
 
 function formatElapsed(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -152,6 +212,8 @@ export class Order66Mission {
   onComplete?: (elapsed: number) => void;
 
   private act = 1;
+  private currentCp = 0;
+  private shipDestroyedT = 0;
   private built = false;
   private firstUpdatePending = false;
   private ownedArc170: Ship | null = null;
@@ -168,19 +230,27 @@ export class Order66Mission {
   private readonly stairFootWp = new THREE.Vector3(0, 12.5, 226);
   private readonly cityGateWp = new THREE.Vector3(0, 13.5, -140);
 
-  // Sky, weather & atmosphere visuals
+  // Sky, weather & multi-layer glowing storm lightning visuals
+  private readonly weatherRnd = mulberry32(660777);
   private skyDome!: THREE.Mesh;
   private skyDomeMat!: THREE.MeshBasicMaterial;
   private rainLines!: THREE.LineSegments;
   private rainMat!: THREE.LineBasicMaterial;
   private rainGeo!: THREE.BufferGeometry;
   private rainOffsets = new Float32Array(RAIN_COUNT * 3);
-  private lightningLine!: THREE.Line;
-  private lightningMat!: THREE.LineBasicMaterial;
-  private lightningPts = new Float32Array(14 * 3);
+  private lightningGroup = new THREE.Group();
+  private lightningCoreMesh!: THREE.Mesh;
+  private lightningHaloMesh!: THREE.Mesh;
+  private lightningCoreGeo!: THREE.BufferGeometry;
+  private lightningHaloGeo!: THREE.BufferGeometry;
+  private lightningCoreMat!: THREE.MeshBasicMaterial;
+  private lightningHaloMat!: THREE.MeshBasicMaterial;
+  private readonly lightningChains: LightningChain[] = [];
+  private readonly lightningCloudSprites: THREE.Sprite[] = [];
   private lightningFlash = 0;
   private lightningBoltT = 0;
-  private lightningCD = 3.6;
+  private lightningBoltMaxT = 0.34;
+  private lightningCD = 0.65;
 
   // Snow on Abandoned Ice Moon
   private snowPoints!: THREE.Points;
@@ -206,6 +276,8 @@ export class Order66Mission {
   private moonBeamCoreMat!: THREE.MeshBasicMaterial;
   private readonly moonPulseRings: THREE.Mesh[] = [];
   private readonly padBeacons: THREE.MeshBasicMaterial[] = [];
+  private junglePylonLampMat?: THREE.MeshBasicMaterial;
+  private junglePylonHaloMat?: THREE.MeshBasicMaterial;
 
   // Ice Moon Aurora, Holocron & Completion shockwave
   private readonly auroras: AuroraRibbon[] = [];
@@ -227,9 +299,79 @@ export class Order66Mission {
   }
 
   // ---------------------------------------------------------------------------
-  // Lifecycle: enter() / exit()
+  // Static Checkpoint Persistence Helpers (`localStorage` key `'escape_order42_o66_cp'`)
   // ---------------------------------------------------------------------------
-  enter(): void {
+  static getSavedCheckpoint(): { cp: number; act: number; label: string; elapsed: number } | null {
+    try {
+      if (typeof localStorage === 'undefined') return null;
+      const raw = localStorage.getItem(CHECKPOINT_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<Order66Checkpoint> | null;
+      if (!parsed || typeof parsed.cp !== 'number' || !Number.isFinite(parsed.cp)) return null;
+      const cp = clamp(Math.floor(parsed.cp), 0, CHECKPOINT_DEFS.length - 1);
+      const def = CHECKPOINT_DEFS[cp];
+      const act =
+        typeof parsed.act === 'number' && Number.isFinite(parsed.act)
+          ? clamp(Math.floor(parsed.act), 1, 5)
+          : def.act;
+      const label = typeof parsed.label === 'string' && parsed.label.length > 0 ? parsed.label : def.label;
+      const elapsed =
+        typeof parsed.elapsed === 'number' && Number.isFinite(parsed.elapsed) && parsed.elapsed >= 0
+          ? parsed.elapsed
+          : 0;
+      return { cp, act, label, elapsed };
+    } catch {
+      return null;
+    }
+  }
+
+  static clearCheckpoint(): void {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(CHECKPOINT_STORAGE_KEY);
+      }
+    } catch {
+      // Guarded against privacy / sandboxed storage modes
+    }
+  }
+
+  private saveCheckpoint(cp: number, showToast: boolean): void {
+    const clampedCp = clamp(cp, 0, CHECKPOINT_DEFS.length - 1);
+    const def = CHECKPOINT_DEFS[clampedCp];
+    this.currentCp = clampedCp;
+    const payload: Order66Checkpoint = {
+      cp: def.cp,
+      act: def.act,
+      elapsed: Number(this.elapsed.toFixed(2)),
+      label: def.label,
+    };
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(CHECKPOINT_STORAGE_KEY, JSON.stringify(payload));
+      }
+    } catch {
+      // Guarded against privacy / quota errors
+    }
+    if (showToast) {
+      this.game.hud?.toast(`✓ CHECKPOINT SAVED — ${def.label}`, '#ffd84f');
+      this.game.research?.log('order66_checkpoint', {
+        cp: payload.cp,
+        act: payload.act,
+        elapsed: payload.elapsed,
+        label: payload.label,
+      });
+    }
+  }
+
+  private advanceCheckpoint(nextCp: number): void {
+    if (nextCp <= this.currentCp || nextCp >= CHECKPOINT_DEFS.length) return;
+    this.saveCheckpoint(nextCp, true);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Lifecycle: enter() / respawnAtCheckpoint() / exit()
+  // ---------------------------------------------------------------------------
+  enter(useCheckpoint = false): void {
     if (!this.built) {
       this.buildScene();
       this.built = true;
@@ -238,15 +380,27 @@ export class Order66Mission {
       this.game.scene.add(this.group);
     }
 
+    const saved = useCheckpoint ? Order66Mission.getSavedCheckpoint() : null;
+    const resumeCp = saved && saved.cp > 0 ? saved.cp : 0;
+
     const wasActive = this.active;
     this.active = true;
     this.completed = false;
-    this.elapsed = 0;
-    this.act = 1;
     this.claimAnimT = 0;
-    this.lightningFlash = 0.35;
-    this.lightningCD = 3.2;
+    this.shipDestroyedT = 0;
+    this.lightningFlash = 0.45;
+    this.lightningCD = 0.45;
     this.firstUpdatePending = true;
+
+    if (resumeCp > 0 && saved) {
+      this.currentCp = resumeCp;
+      this.act = CHECKPOINT_DEFS[resumeCp].act;
+      this.elapsed = saved.elapsed;
+    } else {
+      this.currentCp = 0;
+      this.act = 1;
+      this.elapsed = 0;
+    }
 
     this.group.visible = true;
     this.group.updateMatrixWorld(true);
@@ -276,7 +430,7 @@ export class Order66Mission {
       }
     }
 
-    // Chain scene.onBeforeRender so our blood-red sunset fog/hemi blend always applies after space.updateEnvironment
+    // Chain scene.onBeforeRender so our blood-red sunset / jungle fog & hemi blend always applies after space.updateEnvironment
     if (!wasActive) {
       this.savedSceneBeforeRender = this.game.scene.onBeforeRender;
       const prevHook = this.savedSceneBeforeRender;
@@ -298,19 +452,37 @@ export class Order66Mission {
     this.padBeaconGroup.visible = true;
     this.moonBeaconGroup.visible = true;
 
-    // Enforce vehicle constraint (no skateboard, car, or podracer) & stage mission vehicles
-    const p = this.game.player;
-    if (
-      p &&
-      (p.mode === 'skate' ||
-        p.mode === 'car' ||
-        (p.mode === 'hover' && this.game.activeHover?.kind === 'podracer'))
-    ) {
-      this.game.forceFoot();
+    if (resumeCp === 0) {
+      this.saveCheckpoint(0, false);
     }
 
-    this.stageVehiclesAndPlayer();
+    this.stageAtCheckpoint(this.currentCp);
+    if (resumeCp > 0) {
+      this.game.hud?.toast(`Resumed Checkpoint — ${CHECKPOINT_DEFS[resumeCp].label}`, '#ffd84f');
+    }
     this.applyAtmosphereOverrides();
+  }
+
+  /** Seamlessly respawn the player at their latest saved Order 66 checkpoint with full HP & properly staged vehicle. */
+  respawnAtCheckpoint(): void {
+    if (!this.active) {
+      this.enter(true);
+      return;
+    }
+    const saved = Order66Mission.getSavedCheckpoint();
+    const cp = clamp(saved ? saved.cp : this.currentCp, 0, CHECKPOINT_DEFS.length - 1);
+    this.currentCp = cp;
+    this.act = CHECKPOINT_DEFS[cp].act;
+    this.shipDestroyedT = 0;
+
+    if (this.game.world?.forceProps === this.missionForceProps) {
+      this.resetMissionForceProps();
+    }
+
+    this.stageAtCheckpoint(cp);
+    this.applyAtmosphereOverrides();
+    this.game.hud?.toast(`Respawned — ${CHECKPOINT_DEFS[cp].label}`, '#ffd84f');
+    this.game.research?.log('order66_respawn', { cp, act: this.act, elapsed: Number(this.elapsed.toFixed(2)) });
   }
 
   exit(): void {
@@ -321,7 +493,7 @@ export class Order66Mission {
 
     if (this.rainLines) this.rainLines.visible = false;
     if (this.snowPoints) this.snowPoints.visible = false;
-    if (this.lightningLine) this.lightningLine.visible = false;
+    if (this.lightningGroup) this.lightningGroup.visible = false;
     if (this.skyDome) this.skyDome.visible = false;
 
     // Restore Meridian Isle physics
@@ -367,28 +539,194 @@ export class Order66Mission {
     }
   }
 
-  private stageVehiclesAndPlayer(): void {
-    // Position stolen Speeder Bike at (0, 12, 130) facing north (yaw = Math.PI)
+  private ensureVehiclesExist() {
     const speeder = this.game.hovers?.find((h) => h.kind === 'speeder');
-    if (speeder && !speeder.occupied) {
+    let arc = this.game.ships?.find((s) => s.variant === 'arc170');
+    if (!arc && this.game.ships) {
+      arc = new Ship(this.game, this.arc170Pos.x, this.arc170Pos.z, Math.PI, 'arc170');
+      this.game.ships.push(arc);
+      this.ownedArc170 = arc;
+    }
+    return { speeder, arc };
+  }
+
+  private stageAtCheckpoint(cp: number): void {
+    const p = this.game.player;
+    if (p) {
+      this.game.forceFoot();
+      p.dead = false;
+      p.deadT = 0;
+      p.health = 100;
+      p.force = 100;
+      p.lastHurt = -99;
+      p.swing = null;
+      p.lockTarget = null;
+      p.clearFlashVisuals();
+      p.avatar.clearShot(0);
+      p.avatar.play('Idle_Loop', 0);
+      p.avatar.root.quaternion.identity();
+      p.avatar.body.position.set(0, 0, 0);
+      p.avatar.body.rotation.set(0, 0, 0);
+    }
+
+    const { speeder, arc } = this.ensureVehiclesExist();
+    if (speeder) {
+      speeder.occupied = false;
       speeder.reset(this.speederPos.x, this.speederPos.z, Math.PI);
       speeder.group.visible = true;
     }
-
-    // Position stolen ARC-170 Starfighter at Republic Landing Pad (0, 12, -880) facing north
-    const arc = this.game.ships?.find((s) => s.variant === 'arc170');
-    if (arc && !arc.occupied) {
-      arc.placeLanded(this.arc170Pos.x, this.arc170Pos.z, Math.PI);
+    if (arc) {
+      arc.occupied = false;
+      arc.placeLanded(this.arc170Pos.x, this.arc170Pos.z, Math.PI, 60);
+      arc.group.visible = true;
     }
 
-    // Place Jedi player at Burning Temple courtyard (0, 22.1, 375), facing north, blade ignited
-    const p = this.game.player;
-    if (p && p.mode === 'foot') {
-      p.place(this.startPos.x, this.startPos.z, Math.PI);
-      p.pos.y = 22.1;
-      p.vel.set(0, 0, 0);
-      p.respawnPoint.set(this.startPos.x, 22.1, this.startPos.z);
-      p.avatar.saber.on = true;
+    let camSnapY = 25;
+    let camSnapX = 0;
+    let camSnapZ = 380;
+    let snapYaw = Math.PI;
+
+    switch (cp) {
+      case 0:
+      default: {
+        // Checkpoint 0: Act 1 — Burning Jedi Temple (foot at startPos)
+        if (p) {
+          p.place(this.startPos.x, this.startPos.z, Math.PI, 60);
+          p.pos.y = 22.1;
+          p.vel.set(0, 0, 0);
+          p.respawnPoint.set(this.startPos.x, 22.1, this.startPos.z);
+          p.avatar.setVisible(true);
+          p.avatar.saber.on = true;
+        }
+        camSnapX = this.startPos.x;
+        camSnapY = 24.8;
+        camSnapZ = this.startPos.z + 4.2;
+        break;
+      }
+
+      case 1: {
+        // Checkpoint 1: Act 2 — Neon Lower City (foot right beside Speeder at (0, 12, 138), Speeder staged at (0, 12, 130))
+        if (p) {
+          p.place(0, 138, Math.PI, 60);
+          p.pos.y = 12.1;
+          p.vel.set(0, 0, 0);
+          p.respawnPoint.set(0, 12.1, 138);
+          p.avatar.setVisible(true);
+          p.avatar.saber.on = true;
+        }
+        camSnapX = 0;
+        camSnapY = 14.8;
+        camSnapZ = 142.2;
+        break;
+      }
+
+      case 2: {
+        // Checkpoint 2: Act 3 — Bioluminescent Jungle Canyon (on/beside Speeder at (0, 12, -148) facing north)
+        if (speeder) {
+          speeder.reset(0, -148, Math.PI);
+          speeder.group.visible = true;
+        }
+        if (p && speeder) {
+          p.place(0, -148, Math.PI, 60);
+          p.respawnPoint.set(0, 12.1, -148);
+          this.game.activeHover = speeder;
+          speeder.occupied = true;
+          speeder.lap.idx = -1;
+          speeder.lap.active = false;
+          p.avatar.setVisible(true);
+          p.avatar.saber.on = false;
+          p.mode = 'hover';
+          p.pos.copy(speeder.pos);
+        } else if (p) {
+          p.place(0, -148, Math.PI, 60);
+          p.pos.y = 12.1;
+          p.vel.set(0, 0, 0);
+          p.respawnPoint.set(0, 12.1, -148);
+          p.avatar.setVisible(true);
+          p.avatar.saber.on = true;
+        }
+        camSnapX = 0;
+        camSnapY = 14.5;
+        camSnapZ = -142.5;
+        break;
+      }
+
+      case 3: {
+        // Checkpoint 3: Act 3 — Republic Landing Pad (foot beside ARC-170 at (0, 12, -858), ARC-170 staged at (0, 12, -880))
+        if (p) {
+          p.place(0, -858, Math.PI, 60);
+          p.pos.y = 12.1;
+          p.vel.set(0, 0, 0);
+          p.respawnPoint.set(0, 12.1, -858);
+          p.avatar.setVisible(true);
+          p.avatar.saber.on = true;
+        }
+        camSnapX = 0;
+        camSnapY = 14.8;
+        camSnapZ = -853.8;
+        break;
+      }
+
+      case 4: {
+        // Checkpoint 4: Act 4 — Orbital Space Battle (flying ARC-170 at (60, 1075, 220) heading north toward Ice Moon)
+        const yawToMoon = Math.atan2(this.iceMoonPos.x - 60, this.iceMoonPos.z - 220);
+        snapYaw = yawToMoon;
+        if (arc && p) {
+          arc.placeFlying(60, 1075, 220, yawToMoon, 95);
+          this.game.activeShip = arc;
+          arc.occupied = true;
+          p.avatar.saber.on = false;
+          p.avatar.setVisible(false);
+          p.mode = 'ship';
+          p.pos.copy(arc.pos);
+          p.vel.set(0, 0, 0);
+          p.respawnPoint.set(60, 1075, 220);
+        } else if (p) {
+          p.place(60, 220, yawToMoon, 60);
+          p.pos.y = 1075;
+          p.respawnPoint.set(60, 1075, 220);
+        }
+        camSnapX = 60 - Math.sin(yawToMoon) * 16.5;
+        camSnapY = 1079.2;
+        camSnapZ = 220 - Math.cos(yawToMoon) * 16.5;
+        break;
+      }
+
+      case 5: {
+        // Checkpoint 5: Act 5 — Abandoned Ice Moon Plateau (foot at (0, 1180, -1525) with ARC-170 landed at (-14, 1180, -1530))
+        if (arc) {
+          arc.placeLanded(-14, -1530, Math.PI, 1250);
+          arc.group.visible = true;
+        }
+        if (p) {
+          p.place(0, -1525, Math.PI, 1250);
+          p.pos.y = 1180.1;
+          p.vel.set(0, 0, 0);
+          p.respawnPoint.set(0, 1180.1, -1525);
+          p.avatar.setVisible(true);
+          p.avatar.saber.on = true;
+        }
+        camSnapX = 0;
+        camSnapY = 1182.8;
+        camSnapZ = -1520.8;
+        break;
+      }
+    }
+
+    if (this.game.cam) {
+      this.game.cam.resetUp();
+      this.game.cam.yaw = snapYaw;
+      this.game.cam.pitch = 0.22;
+    }
+    if (this.game.camera) {
+      this.game.camera.fov = 70;
+      this.game.camera.updateProjectionMatrix();
+      this.game.camera.position.set(camSnapX, camSnapY, camSnapZ);
+    }
+    if (this.game.space && p) {
+      const fp = this.game.focusPos();
+      const shipSpd = p.mode === 'ship' && arc ? arc.speed : 0;
+      this.game.space.updateEnvironment(fp.y, 0, shipSpd, 0);
     }
   }
 
@@ -542,7 +880,7 @@ export class Order66Mission {
 
     if (this.firstUpdatePending) {
       this.firstUpdatePending = false;
-      this.ensureMissionVehiclesReady();
+      this.ensureVehiclesExist();
     }
 
     if (!this.completed) {
@@ -560,6 +898,21 @@ export class Order66Mission {
         this.game.forceFoot();
         this.game.hud?.toast('Order 66 Escape — Only Jedi On-Foot, Speeder Bike & ARC-170!', '#ff8066');
       }
+
+      // Seamless checkpoint respawn safety net on player defeat or ARC-170 destruction
+      if (p.dead && p.deadT <= 0.12) {
+        this.respawnAtCheckpoint();
+        return;
+      }
+      if (p.mode === 'ship' && this.game.ship?.state === 'destroyed') {
+        this.shipDestroyedT += dt;
+        if (this.shipDestroyedT >= 2.1) {
+          this.respawnAtCheckpoint();
+          return;
+        }
+      } else {
+        this.shipDestroyedT = 0;
+      }
     }
 
     this.updateActProgression();
@@ -569,25 +922,6 @@ export class Order66Mission {
     this.updateBeaconsAndAurora(dt);
     this.updateHolocron(dt);
     this.applyAtmosphereOverrides();
-  }
-
-  private ensureMissionVehiclesReady(): void {
-    // Guarantee an ARC-170 Starfighter is parked at (0, 12, -880) even if Game hasn't spawned one yet
-    let arc = this.game.ships.find((s) => s.variant === 'arc170');
-    if (!arc) {
-      arc = new Ship(this.game, this.arc170Pos.x, this.arc170Pos.z, Math.PI, 'arc170');
-      this.game.ships.push(arc);
-      this.ownedArc170 = arc;
-    }
-    if (!arc.occupied && arc.state === 'landed') {
-      arc.placeLanded(this.arc170Pos.x, this.arc170Pos.z, Math.PI);
-    }
-
-    const speeder = this.game.hovers.find((h) => h.kind === 'speeder');
-    if (speeder && !speeder.occupied) {
-      speeder.reset(this.speederPos.x, this.speederPos.z, Math.PI);
-      speeder.group.visible = true;
-    }
   }
 
   private advanceAct(nextAct: number): void {
@@ -604,15 +938,16 @@ export class Order66Mission {
     if (!p) return;
     const fp = this.game.focusPos();
 
-    // Keep player respawn anchored to the active Order 66 stage (overriding Meridian Town's default radius check)
+    // Keep player respawn anchored to the active Order 66 checkpoint
     if (p.mode === 'foot' && !p.dead) {
-      if (fp.y > 950 && Math.hypot(fp.x - this.iceMoonPos.x, fp.z - this.iceMoonPos.z) <= ICE_MOON_RADIUS) {
-        p.respawnPoint.set(0, 1180.2, -1565);
-      } else if (this.act >= 3 && fp.z < -130) {
-        if (fp.z < -780) p.respawnPoint.set(0, 12.1, -845);
-        else p.respawnPoint.set(0, 12.1, -155);
-      } else if (this.act >= 2 || fp.z < 245) {
-        p.respawnPoint.set(0, 12.1, 142);
+      if (this.currentCp >= 5 || (fp.y > 950 && Math.hypot(fp.x - this.iceMoonPos.x, fp.z - this.iceMoonPos.z) <= ICE_MOON_RADIUS)) {
+        p.respawnPoint.set(0, 1180.1, -1525);
+      } else if (this.currentCp >= 3 || (this.act >= 3 && fp.z < -780)) {
+        p.respawnPoint.set(0, 12.1, -858);
+      } else if (this.currentCp >= 2 || (this.act >= 3 && fp.z < -130)) {
+        p.respawnPoint.set(0, 12.1, -148);
+      } else if (this.currentCp >= 1 || this.act >= 2 || fp.z < 245) {
+        p.respawnPoint.set(0, 12.1, 138);
       } else {
         p.respawnPoint.set(0, 22.1, 375);
       }
@@ -623,22 +958,43 @@ export class Order66Mission {
         this.advanceAct(2);
       }
     }
+    if (this.currentCp < 1 && (this.act >= 2 || fp.z <= 236 || p.mode === 'hover')) {
+      this.advanceCheckpoint(1);
+    }
+
     if (this.act === 2) {
       if (fp.z <= -135 || p.mode === 'ship') {
         this.advanceAct(3);
       }
     }
+    if (this.currentCp < 2 && (this.act >= 3 || fp.z <= -135)) {
+      this.advanceCheckpoint(2);
+    }
+
+    // Checkpoint 3: Reaching the Floodlit Republic Landing Pad clearing or boarding ARC-170
+    if (this.currentCp < 3 && ((fp.z <= -795 && fp.y <= 580) || (p.mode === 'ship' && fp.y <= 580))) {
+      if (this.act < 3) this.advanceAct(3);
+      this.advanceCheckpoint(3);
+    }
+
     if (this.act <= 3) {
       if (fp.y > 580) {
         this.advanceAct(4);
       }
     }
+    if (this.currentCp < 4 && (this.act >= 4 || fp.y > 580)) {
+      this.advanceCheckpoint(4);
+    }
+
     if (this.act <= 4) {
       const dMoon3D = fp.distanceTo(this.iceMoonPos);
       const dMoonXZ = Math.hypot(fp.x - this.iceMoonPos.x, fp.z - this.iceMoonPos.z);
       if (fp.y > 950 && (dMoon3D < 255 || dMoonXZ <= ICE_MOON_RADIUS + 15)) {
         this.advanceAct(5);
       }
+    }
+    if (this.currentCp < 5 && this.act >= 5) {
+      this.advanceCheckpoint(5);
     }
   }
 
@@ -670,95 +1026,67 @@ export class Order66Mission {
     const camPos = this.game.camera.position;
     const sf = clamp(this.game.space?.spaceFactor ?? smoothstep(300, 720, camPos.y), 0, 1);
 
-    // 1. Stormy Blood-Red Sunset Sky Dome (fades out cleanly as player climbs into space battle)
+    // 1. Stormy Blood-Red Sunset Sky Dome (illuminates vividly with storm lightning flashes!)
     const domeAlpha = 1 - smoothstep(0.06, 0.80, sf);
     this.skyDome.visible = domeAlpha > 0.004;
     if (this.skyDome.visible) {
       this.skyDome.position.copy(camPos);
       this.skyDomeMat.opacity = domeAlpha;
-      const flashBoost = 1 + this.lightningFlash * 0.65;
+      const fl = this.lightningFlash;
       this.skyDomeMat.color.setRGB(
-        Math.min(1.6, flashBoost),
-        Math.min(1.3, 1 + this.lightningFlash * 0.25),
-        Math.min(1.3, 1 + this.lightningFlash * 0.30),
+        Math.min(1.85, 1 + fl * 0.72),
+        Math.min(1.85, 1 + fl * 0.78),
+        Math.min(2.05, 1 + fl * 0.95),
       );
     }
 
-    // 2. Occasional eerie crimson lightning flashes below 560 m
+    // 2. Frequent Multi-Layered Glowing Storm Lightning across Acts 1–3 (below 560 m)
+    const rnd = this.weatherRnd;
     if (camPos.y < 560 && dt > 0) {
       this.lightningCD -= dt;
       if (this.lightningCD <= 0) {
-        this.lightningCD = 4.2 + Math.random() * 5.6;
-        this.lightningFlash = 0.85 + Math.random() * 0.35;
-        this.lightningBoltT = 0.22;
-        this.spawnSkyLightningBolt(camPos);
+        this.lightningCD = 0.55 + rnd() * 1.25;
+        this.lightningFlash = 0.82 + rnd() * 0.38;
+        this.lightningBoltMaxT = 0.28 + rnd() * 0.12;
+        this.lightningBoltT = this.lightningBoltMaxT;
+        this.spawnSkyLightningBolts(camPos);
       }
     }
     if (this.lightningFlash > 0) {
-      this.lightningFlash = Math.max(0, this.lightningFlash - dt * 2.8);
+      this.lightningFlash = Math.max(0, this.lightningFlash - dt * 3.1);
     }
     if (this.lightningBoltT > 0) {
       this.lightningBoltT = Math.max(0, this.lightningBoltT - dt);
-      this.lightningLine.visible = this.lightningBoltT > 0 && camPos.y < 580;
-      this.lightningMat.opacity = clamp(this.lightningBoltT / 0.22, 0, 1) * 0.92;
-    } else {
-      this.lightningLine.visible = false;
-    }
-
-    // 3. Driving 3D Rain Streaks (650 falling lines wrapped around camera; stops completely past y = 580 m!)
-    const rainAlpha = 1 - smoothstep(410, 580, camPos.y);
-    this.rainLines.visible = rainAlpha > 0.01;
-    if (this.rainLines.visible) {
-      this.rainMat.opacity = 0.44 * rainAlpha;
-      const attr = this.rainGeo.getAttribute('position') as THREE.BufferAttribute;
-      const arr = attr.array as Float32Array;
-      const fallY = 38 * dt;
-      const windX = -3.2 * dt;
-      const windZ = -5.4 * dt;
-      const streakDx = -0.18;
-      const streakDy = -2.15;
-      const streakDz = -0.30;
-
-      const halfX = RAIN_BOX_X * 0.5;
-      const halfY = RAIN_BOX_Y * 0.5;
-      const halfZ = RAIN_BOX_Z * 0.5;
-
-      for (let i = 0; i < RAIN_COUNT; i++) {
-        const i3 = i * 3;
-        let ox = this.rainOffsets[i3] + windX;
-        let oy = this.rainOffsets[i3 + 1] - fallY;
-        let oz = this.rainOffsets[i3 + 2] + windZ;
-
-        // Wrap relative to camera in [-half, +half]
-        let wx = camPos.x + ox;
-        let wy = camPos.y + oy;
-        let wz = camPos.z + oz;
-
-        if (wx - camPos.x < -halfX) ox += RAIN_BOX_X;
-        else if (wx - camPos.x > halfX) ox -= RAIN_BOX_X;
-        if (wy - camPos.y < -halfY) oy += RAIN_BOX_Y;
-        else if (wy - camPos.y > halfY) oy -= RAIN_BOX_Y;
-        if (wz - camPos.z < -halfZ) oz += RAIN_BOX_Z;
-        else if (wz - camPos.z > halfZ) oz -= RAIN_BOX_Z;
-
-        this.rainOffsets[i3] = ox;
-        this.rainOffsets[i3 + 1] = oy;
-        this.rainOffsets[i3 + 2] = oz;
-
-        wx = camPos.x + ox;
-        wy = camPos.y + oy;
-        wz = camPos.z + oz;
-
-        const vIdx = i * 6;
-        arr[vIdx] = wx;
-        arr[vIdx + 1] = wy;
-        arr[vIdx + 2] = wz;
-        arr[vIdx + 3] = wx + streakDx;
-        arr[vIdx + 4] = wy + streakDy;
-        arr[vIdx + 5] = wz + streakDz;
+      const vis = this.lightningBoltT > 0 && camPos.y < 580;
+      this.lightningGroup.visible = vis;
+      if (vis) {
+        this.updateLightningRibbons(camPos);
+        // Realistic double-stroke plasma flicker envelope (initial strike -> dip -> restrike -> afterglow)
+        const u = 1 - clamp(this.lightningBoltT / Math.max(0.05, this.lightningBoltMaxT), 0, 1);
+        const restrike =
+          u < 0.34
+            ? 1.0
+            : u < 0.48
+              ? lerp(1.0, 0.38, (u - 0.34) / 0.14)
+              : u < 0.62
+                ? lerp(0.38, 0.96, (u - 0.48) / 0.14)
+                : Math.pow(1 - (u - 0.62) / 0.38, 1.35);
+        const env = clamp(restrike, 0, 1);
+        this.lightningCoreMat.opacity = env * 0.98;
+        this.lightningHaloMat.opacity = env * 0.84;
+        for (let i = 0; i < this.lightningCloudSprites.length; i++) {
+          const sp = this.lightningCloudSprites[i];
+          if (sp.visible) {
+            (sp.material as THREE.SpriteMaterial).opacity = env * 0.62;
+          }
+        }
       }
-      attr.needsUpdate = true;
+    } else {
+      this.lightningGroup.visible = false;
     }
+
+    // 3. Velocity-Aligned 3D Rain Streaks (whip backward at 60-100+ m/s on Speeder Bike & ARC-170!)
+    this.updateRain(dt);
 
     // 4. Gently Drifting 3D Snow Particles when close to the Abandoned Ice Moon
     const distToMoon = camPos.distanceTo(this.iceMoonPos);
@@ -794,38 +1122,315 @@ export class Order66Mission {
     }
   }
 
-  private spawnSkyLightningBolt(camPos: THREE.Vector3): void {
-    const angle = Math.PI + (Math.random() - 0.5) * 1.4;
-    const dist = 240 + Math.random() * 140;
-    const bx = camPos.x + Math.sin(angle) * dist;
-    const bz = camPos.z + Math.cos(angle) * dist;
-    const topY = camPos.y + 185;
-    const botY = Math.max(14, camPos.y - 15);
-    const n = 14;
+  /** Spawns 2–3 jagged branching multi-layer plasma lightning bolts arcing down from the storm clouds. */
+  private spawnSkyLightningBolts(camPos: THREE.Vector3): void {
+    const rnd = this.weatherRnd;
+    this.game.camera.getWorldDirection(_v1);
+    const lookAngle = _v1.x * _v1.x + _v1.z * _v1.z > 1e-4 ? Math.atan2(_v1.x, _v1.z) : Math.PI;
 
-    let curX = bx;
-    let curZ = bz;
-    for (let i = 0; i < n; i++) {
-      const f = i / (n - 1);
-      if (i > 0 && i < n - 1) {
-        curX += (Math.random() - 0.5) * 18;
-        curZ += (Math.random() - 0.5) * 12;
-      }
-      this.lightningPts[i * 3] = curX;
-      this.lightningPts[i * 3 + 1] = lerp(topY, botY, f);
-      this.lightningPts[i * 3 + 2] = curZ;
+    const boltCount = 2 + (rnd() < 0.58 ? 1 : 0); // 2 or 3 simultaneous jagged bolts
+    for (let c = 0; c < this.lightningChains.length; c++) {
+      this.lightningChains[c].active = false;
     }
-    const attr = this.lightningLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let s = 0; s < this.lightningCloudSprites.length; s++) {
+      this.lightningCloudSprites[s].visible = false;
+    }
+
+    for (let t = 0; t < boltCount; t++) {
+      const trunk = this.lightningChains[t];
+      trunk.active = true;
+      trunk.violetMix = t === 0 ? 0.22 + rnd() * 0.25 : t === 1 ? 0.65 + rnd() * 0.3 : 0.4 + rnd() * 0.35;
+
+      // Distribute bolts across the camera's forward skyline so they always frame the Temple, City & Jungle
+      const sectorOffset =
+        t === 0
+          ? (rnd() - 0.5) * 0.58
+          : t === 1
+            ? (rnd() < 0.5 ? -1 : 1) * (0.34 + rnd() * 0.55)
+            : (rnd() - 0.5) * 1.35;
+      const angle = lookAngle + sectorOffset;
+      const dist = 145 + rnd() * 195;
+      const startX = camPos.x + Math.sin(angle) * dist;
+      const startZ = camPos.z + Math.cos(angle) * dist;
+      const topY = camPos.y + 150 + rnd() * 65;
+      const botY = Math.max(11.5, camPos.y - 14 + (rnd() - 0.35) * 24);
+
+      const driftX = (rnd() - 0.5) * 44;
+      const driftZ = (rnd() - 0.5) * 34;
+      let jx = 0;
+      let jz = 0;
+      const n = trunk.ptCount;
+      const baseTrunkW = 0.52 + rnd() * 0.22;
+
+      for (let i = 0; i < n; i++) {
+        const f = i / (n - 1);
+        if (i > 0 && i < n - 1) {
+          jx = jx * 0.82 + (rnd() - 0.5) * 19;
+          jz = jz * 0.82 + (rnd() - 0.5) * 15;
+        } else if (i === n - 1) {
+          jx *= 0.4;
+          jz *= 0.4;
+        }
+        trunk.pts[i * 3] = startX + driftX * f + jx;
+        trunk.pts[i * 3 + 1] = lerp(topY, botY, f);
+        trunk.pts[i * 3 + 2] = startZ + driftZ * f + jz;
+        trunk.widths[i] = baseTrunkW * lerp(1.12, 0.52, f);
+      }
+
+      // Position storm-cloud origin glow flare at top of bolt
+      const cloudSprite = this.lightningCloudSprites[t];
+      if (cloudSprite) {
+        cloudSprite.visible = true;
+        cloudSprite.position.set(trunk.pts[0], trunk.pts[1] - 4, trunk.pts[2]);
+        const flareScale = 34 + rnd() * 18;
+        cloudSprite.scale.set(flareScale, flareScale * 0.62, 1);
+        _cA.copy(COL_LIGHTNING_CYAN).lerp(COL_LIGHTNING_VIOLET, trunk.violetMix);
+        (cloudSprite.material as THREE.SpriteMaterial).color.copy(_cA);
+      }
+
+      // Spawn 1–2 jagged branching forks off each active main trunk
+      const branchBaseIdx = LIGHTNING_TRUNKS + t * LIGHTNING_BRANCHES_PER_TRUNK;
+      const numBranches = rnd() < 0.82 ? 2 : 1;
+      for (let b = 0; b < numBranches; b++) {
+        const branch = this.lightningChains[branchBaseIdx + b];
+        branch.active = true;
+        branch.violetMix = clamp(trunk.violetMix + (b === 0 ? 0.18 : -0.15), 0, 1);
+
+        const forkNode = b === 0 ? 3 + Math.floor(rnd() * 4) : 7 + Math.floor(rnd() * 4);
+        const ox = trunk.pts[forkNode * 3];
+        const oy = trunk.pts[forkNode * 3 + 1];
+        const oz = trunk.pts[forkNode * 3 + 2];
+
+        const sideSign = (b + t) % 2 === 0 ? 1 : -1;
+        const bAng = angle + Math.PI * 0.5 * sideSign + (rnd() - 0.5) * 0.55;
+        const bSpan = 24 + rnd() * 28;
+        const bDrop = 46 + rnd() * 44;
+        const bn = branch.ptCount;
+        let bjx = 0;
+        let bjz = 0;
+        const startW = trunk.widths[forkNode] * 0.72;
+
+        for (let k = 0; k < bn; k++) {
+          const bf = k / (bn - 1);
+          if (k > 0) {
+            bjx = bjx * 0.76 + (rnd() - 0.5) * 10.5;
+            bjz = bjz * 0.76 + (rnd() - 0.5) * 9.5;
+          }
+          branch.pts[k * 3] = ox + Math.sin(bAng) * bSpan * bf + bjx;
+          branch.pts[k * 3 + 1] = Math.max(12, oy - bDrop * bf);
+          branch.pts[k * 3 + 2] = oz + Math.cos(bAng) * bSpan * bf + bjz;
+          branch.widths[k] = startW * lerp(1.0, 0.12, bf);
+        }
+      }
+    }
+
+    this.updateLightningRibbons(camPos);
+  }
+
+  /** Rebuilds camera-facing multi-layer plasma ribbon vertices (white-hot core + wide cyan/violet aura halo). */
+  private updateLightningRibbons(camPos: THREE.Vector3): void {
+    const corePos = (this.lightningCoreGeo.getAttribute('position') as THREE.BufferAttribute).array as Float32Array;
+    const coreCol = (this.lightningCoreGeo.getAttribute('color') as THREE.BufferAttribute).array as Float32Array;
+    const haloPos = (this.lightningHaloGeo.getAttribute('position') as THREE.BufferAttribute).array as Float32Array;
+    const haloCol = (this.lightningHaloGeo.getAttribute('color') as THREE.BufferAttribute).array as Float32Array;
+
+    let ptCursor = 0;
+    for (let c = 0; c < this.lightningChains.length; c++) {
+      const chain = this.lightningChains[c];
+      const n = chain.ptCount;
+
+      if (!chain.active) {
+        for (let i = 0; i < n; i++) {
+          const vBase = (ptCursor + i) * 6;
+          corePos[vBase] = 0;
+          corePos[vBase + 1] = -9999;
+          corePos[vBase + 2] = 0;
+          corePos[vBase + 3] = 0;
+          corePos[vBase + 4] = -9999;
+          corePos[vBase + 5] = 0;
+
+          haloPos[vBase] = 0;
+          haloPos[vBase + 1] = -9999;
+          haloPos[vBase + 2] = 0;
+          haloPos[vBase + 3] = 0;
+          haloPos[vBase + 4] = -9999;
+          haloPos[vBase + 5] = 0;
+        }
+        ptCursor += n;
+        continue;
+      }
+
+      for (let i = 0; i < n; i++) {
+        const px = chain.pts[i * 3];
+        const py = chain.pts[i * 3 + 1];
+        const pz = chain.pts[i * 3 + 2];
+
+        const iPrev = Math.max(0, i - 1) * 3;
+        const iNext = Math.min(n - 1, i + 1) * 3;
+        _boltTan.set(
+          chain.pts[iNext] - chain.pts[iPrev],
+          chain.pts[iNext + 1] - chain.pts[iPrev + 1],
+          chain.pts[iNext + 2] - chain.pts[iPrev + 2],
+        );
+        _boltToCam.set(camPos.x - px, camPos.y - py, camPos.z - pz);
+        _boltSide.crossVectors(_boltTan, _boltToCam);
+        if (_boltSide.lengthSq() < 1e-6) {
+          _boltSide.set(1, 0, 0);
+        } else {
+          _boltSide.normalize();
+        }
+        if (i > 0 && _boltSide.dot(_prevBoltSide) < 0) {
+          _boltSide.negate();
+        }
+        _prevBoltSide.copy(_boltSide);
+
+        const f = i / (n - 1);
+        const coreHalfW = chain.widths[i];
+        const haloHalfW = coreHalfW * (chain.isBranch ? 5.2 : 5.8);
+
+        const vBase = (ptCursor + i) * 6;
+        // Bright white-hot inner plasma core quad vertices
+        corePos[vBase] = px - _boltSide.x * coreHalfW;
+        corePos[vBase + 1] = py - _boltSide.y * coreHalfW;
+        corePos[vBase + 2] = pz - _boltSide.z * coreHalfW;
+        corePos[vBase + 3] = px + _boltSide.x * coreHalfW;
+        corePos[vBase + 4] = py + _boltSide.y * coreHalfW;
+        corePos[vBase + 5] = pz + _boltSide.z * coreHalfW;
+
+        // Wide glowing electric cyan/violet outer aura halo quad vertices
+        haloPos[vBase] = px - _boltSide.x * haloHalfW;
+        haloPos[vBase + 1] = py - _boltSide.y * haloHalfW;
+        haloPos[vBase + 2] = pz - _boltSide.z * haloHalfW;
+        haloPos[vBase + 3] = px + _boltSide.x * haloHalfW;
+        haloPos[vBase + 4] = py + _boltSide.y * haloHalfW;
+        haloPos[vBase + 5] = pz + _boltSide.z * haloHalfW;
+
+        const inten = chain.isBranch ? lerp(0.92, 0.35, f) : lerp(1.0, 0.72, f);
+        _cA.copy(COL_LIGHTNING_CORE_WHITE).lerp(COL_LIGHTNING_CORE_TINT, f * 0.45);
+        coreCol[vBase] = _cA.r * inten;
+        coreCol[vBase + 1] = _cA.g * inten;
+        coreCol[vBase + 2] = _cA.b * inten;
+        coreCol[vBase + 3] = _cA.r * inten;
+        coreCol[vBase + 4] = _cA.g * inten;
+        coreCol[vBase + 5] = _cA.b * inten;
+
+        const vBlend = clamp(chain.violetMix + (0.35 - f * 0.55) * 0.45, 0, 1);
+        _cB.copy(COL_LIGHTNING_CYAN).lerp(COL_LIGHTNING_VIOLET, vBlend);
+        haloCol[vBase] = _cB.r * inten;
+        haloCol[vBase + 1] = _cB.g * inten;
+        haloCol[vBase + 2] = _cB.b * inten;
+        haloCol[vBase + 3] = _cB.r * inten;
+        haloCol[vBase + 4] = _cB.g * inten;
+        haloCol[vBase + 5] = _cB.b * inten;
+      }
+
+      ptCursor += n;
+    }
+
+    (this.lightningCoreGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    (this.lightningCoreGeo.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+    (this.lightningHaloGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    (this.lightningHaloGeo.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  /** Velocity-aligned 3D rain streaks wrapped around the camera volume. */
+  private updateRain(dt: number): void {
+    const camPos = this.game.camera.position;
+    const rainAlpha = 1 - smoothstep(410, 580, camPos.y);
+    this.rainLines.visible = rainAlpha > 0.01;
+    if (!this.rainLines.visible) return;
+
+    const p = this.game.player;
+    if (p?.mode === 'hover' && this.game.activeHover) {
+      const hv = this.game.activeHover;
+      _rainPlayerVel.copy(hv.forward).multiplyScalar(hv.speed);
+    } else if (p?.mode === 'ship' && this.game.activeShip) {
+      const sh = this.game.activeShip;
+      _rainPlayerVel.copy(sh.forward).multiplyScalar(sh.speed);
+    } else if (p) {
+      _rainPlayerVel.copy(p.vel);
+    } else {
+      _rainPlayerVel.set(0, 0, 0);
+    }
+
+    // Apparent rain velocity relative to moving vehicle: (0, -24, 0) + subtle storm wind (1.8, 0, 1.2) - vPlayer
+    _rainRelVel.set(
+      1.8 - _rainPlayerVel.x,
+      -24 - _rainPlayerVel.y,
+      1.2 - _rainPlayerVel.z,
+    );
+
+    const streakTime = 0.042;
+    let tailDx = -_rainRelVel.x * streakTime;
+    let tailDy = -_rainRelVel.y * streakTime;
+    let tailDz = -_rainRelVel.z * streakTime;
+    const rawLen = Math.hypot(tailDx, tailDy, tailDz);
+    if (rawLen > 1e-5) {
+      const clampedLen = clamp(rawLen, 0.9, 5.5);
+      const scale = clampedLen / rawLen;
+      tailDx *= scale;
+      tailDy *= scale;
+      tailDz *= scale;
+    } else {
+      tailDx = 0;
+      tailDy = 0.9;
+      tailDz = 0;
+    }
+
+    const spdBoost = clamp((rawLen - 1.1) / 4.4, 0, 1) * 0.14;
+    this.rainMat.opacity = clamp((0.46 + spdBoost + this.lightningFlash * 0.16) * rainAlpha, 0, 0.86);
+
+    const stepX = _rainRelVel.x * dt;
+    const stepY = _rainRelVel.y * dt;
+    const stepZ = _rainRelVel.z * dt;
+
+    const halfX = RAIN_BOX_X * 0.5;
+    const halfY = RAIN_BOX_Y * 0.5;
+    const halfZ = RAIN_BOX_Z * 0.5;
+
+    const attr = this.rainGeo.getAttribute('position') as THREE.BufferAttribute;
+    const arr = attr.array as Float32Array;
+
+    for (let i = 0; i < RAIN_COUNT; i++) {
+      const i3 = i * 3;
+      let ox = this.rainOffsets[i3] + stepX;
+      let oy = this.rainOffsets[i3 + 1] + stepY;
+      let oz = this.rainOffsets[i3 + 2] + stepZ;
+
+      if (ox < -halfX) ox += RAIN_BOX_X * Math.ceil((-halfX - ox) / RAIN_BOX_X);
+      else if (ox > halfX) ox -= RAIN_BOX_X * Math.ceil((ox - halfX) / RAIN_BOX_X);
+      if (oy < -halfY) oy += RAIN_BOX_Y * Math.ceil((-halfY - oy) / RAIN_BOX_Y);
+      else if (oy > halfY) oy -= RAIN_BOX_Y * Math.ceil((oy - halfY) / RAIN_BOX_Y);
+      if (oz < -halfZ) oz += RAIN_BOX_Z * Math.ceil((-halfZ - oz) / RAIN_BOX_Z);
+      else if (oz > halfZ) oz -= RAIN_BOX_Z * Math.ceil((oz - halfZ) / RAIN_BOX_Z);
+
+      this.rainOffsets[i3] = ox;
+      this.rainOffsets[i3 + 1] = oy;
+      this.rainOffsets[i3 + 2] = oz;
+
+      const wx = camPos.x + ox;
+      const wy = camPos.y + oy;
+      const wz = camPos.z + oz;
+
+      const vIdx = i * 6;
+      arr[vIdx] = wx;
+      arr[vIdx + 1] = wy;
+      arr[vIdx + 2] = wz;
+      arr[vIdx + 3] = wx + tailDx;
+      arr[vIdx + 4] = wy + tailDy;
+      arr[vIdx + 5] = wz + tailDz;
+    }
     attr.needsUpdate = true;
   }
 
-  /** Blends blood-red stormy sunset fog & lighting cleanly into SpaceSector as spaceFactor -> 1. */
+  /** Blends stormy sunset, Act 3 bioluminescent jungle, and SpaceSector fog & lighting seamlessly. */
   private applyAtmosphereOverrides(): void {
     if (!this.active) return;
-    const camY = this.game.camera.position.y;
+    const camPos = this.game.camera.position;
+    const camY = camPos.y;
     const sf = clamp(this.game.space?.spaceFactor ?? smoothstep(300, 720, camY), 0, 1);
 
-    // Hide Meridian Isle's blue daytime Sky shader while inside our blood-red sunset atmosphere
+    // Hide Meridian Isle's blue daytime Sky shader while inside our storm/jungle atmosphere
     if (this.game.world?.sky && sf < 0.78) {
       this.game.world.sky.visible = false;
     }
@@ -834,33 +1439,51 @@ export class Order66Mission {
 
     const flash = clamp(this.lightningFlash, 0, 1) * (1 - sf);
 
-    // Background color blend: blood-red sunset -> space black
-    _cA.copy(COL_SUNSET_BG).lerp(COL_FLASH_BG, flash * 0.7).lerp(COL_SPACE_BG, sf);
+    // Smooth Act 3 Bioluminescent Alien Jungle shift when z < -120 && y < 280
+    const jZ = smoothstep(-105, -155, camPos.z);
+    const jY = 1 - smoothstep(215, 285, camY);
+    const jMix = jZ * jY;
+
+    // Background color blend: blood-red sunset / bioluminescent jungle mist -> space black
+    _cA
+      .copy(COL_SUNSET_BG)
+      .lerp(COL_JUNGLE_FOG, jMix * 0.85)
+      .lerp(jMix > 0.5 ? COL_JUNGLE_FLASH_FOG : COL_FLASH_BG, flash * 0.72)
+      .lerp(COL_SPACE_BG, sf);
     if (this.game.scene.background instanceof THREE.Color) {
       this.game.scene.background.copy(_cA);
     } else {
       this.game.scene.background = _cA.clone();
     }
 
-    // Dense red-grey rain fog: Fog(0x281016, 45, 520) -> deep space fog
+    // Rain fog: pushes out in Act 3 Jungle (near: 65, far: 640, color: #1c2d32) for clear 60 m/s S-curve sightlines
     const fog = this.game.scene.fog;
     if (fog instanceof THREE.Fog) {
-      fog.color.copy(COL_RAIN_FOG).lerp(COL_FLASH_FOG, flash * 0.55).lerp(COL_SPACE_BG, sf);
-      fog.near = lerp(45, 3800, sf);
-      fog.far = lerp(520, 15000, sf);
+      _cB.copy(COL_FLASH_FOG).lerp(COL_JUNGLE_FLASH_FOG, jMix);
+      fog.color.copy(COL_RAIN_FOG).lerp(COL_JUNGLE_FOG, jMix).lerp(_cB, flash * 0.6).lerp(COL_SPACE_BG, sf);
+      fog.near = lerp(lerp(45, 65, jMix), 3800, sf);
+      fog.far = lerp(lerp(520, 640, jMix), 15000, sf);
     }
 
-    // Brooding crimson storm hemisphere & directional sunset lighting
+    // Hemisphere lighting: lifts from brooding storm (~0.98) up to 1.85 in Act 3 Jungle (#4b7a78 sky / #263c38 ground)
     const hemi = this.game.world?.hemi;
     if (hemi) {
-      hemi.color.copy(COL_HEMI_SKY).lerp(COL_HEMI_SKY_SPACE, sf);
-      hemi.groundColor.copy(COL_HEMI_GND).lerp(COL_HEMI_GND_SPACE, sf);
-      hemi.intensity = lerp(1.32 + flash * 0.95, 0.85, sf);
+      hemi.color
+        .copy(COL_HEMI_SKY)
+        .lerp(COL_JUNGLE_HEMI_SKY, jMix)
+        .lerp(COL_STORM_FLASH_SKY, flash * 0.48)
+        .lerp(COL_HEMI_SKY_SPACE, sf);
+      hemi.groundColor.copy(COL_HEMI_GND).lerp(COL_JUNGLE_HEMI_GND, jMix).lerp(COL_HEMI_GND_SPACE, sf);
+      const surfHemi = lerp(0.95, 1.85, jMix);
+      hemi.intensity = lerp(surfHemi + flash * 1.15, 0.85, sf);
     }
+
+    // Directional sun: moody crimson-amber break-through (#ff9c70) at intensity 1.9 in the jungle
     const sun = this.game.world?.sun;
     if (sun) {
-      sun.color.copy(COL_SUN_RED).lerp(COL_SUN_FLASH, flash).lerp(COL_SUN_DEFAULT, sf);
-      sun.intensity = lerp(1.75 + flash * 2.1, 2.8, sf);
+      sun.color.copy(COL_SUN_RED).lerp(COL_JUNGLE_SUN, jMix).lerp(COL_SUN_FLASH, flash).lerp(COL_SUN_DEFAULT, sf);
+      const surfSun = lerp(1.75, 1.9, jMix);
+      sun.intensity = lerp(surfSun + flash * 2.25, 2.8, sf);
     }
   }
 
@@ -973,6 +1596,11 @@ export class Order66Mission {
       const wave = 0.65 + 0.35 * Math.sin(t * 5.2 + i * 0.78);
       this.padBeacons[i].color.setRGB(1.0 * wave, 0.64 * wave, 0.14 * wave);
     }
+    if (this.junglePylonLampMat && this.junglePylonHaloMat) {
+      const pWave = 0.86 + 0.14 * Math.sin(t * 3.8);
+      this.junglePylonLampMat.color.setRGB(1.0 * pWave, 0.78 * pWave, 0.36 * pWave);
+      this.junglePylonHaloMat.opacity = 0.28 + 0.1 * Math.sin(t * 3.8);
+    }
 
     // Pulsing 3D Ice Moon Orbital Beacon Beam (visible across entire space battle!)
     const landedOnMoon =
@@ -1072,6 +1700,7 @@ export class Order66Mission {
     this.act = 5;
     this.claimAnimT = 1.35;
     this.moonBeaconGroup.visible = false;
+    Order66Mission.clearCheckpoint();
 
     const burstOrigin = this.holocronGroup.position.clone();
     // Blazing golden-cyan Force burst!
@@ -1284,21 +1913,175 @@ export class Order66Mission {
     this.rainLines.renderOrder = 8;
     this.group.add(this.rainLines);
 
-    // 3. Eerie Crimson Sky Lightning Bolt
-    const boltGeo = new THREE.BufferGeometry();
-    boltGeo.setAttribute('position', new THREE.BufferAttribute(this.lightningPts, 3));
-    this.lightningMat = new THREE.LineBasicMaterial({
-      color: 0xff858e,
+    // 3. Multi-Layered Glowing Additive Storm Lightning Bolts (White-Hot Core + Wide Cyan/Violet Aura Halo)
+    this.lightningChains.length = 0;
+    for (let t = 0; t < LIGHTNING_TRUNKS; t++) {
+      this.lightningChains.push({
+        ptCount: LIGHTNING_TRUNK_PTS,
+        pts: new Float32Array(LIGHTNING_TRUNK_PTS * 3),
+        widths: new Float32Array(LIGHTNING_TRUNK_PTS),
+        active: false,
+        isBranch: false,
+        violetMix: 0.35,
+      });
+    }
+    for (let b = 0; b < LIGHTNING_TRUNKS * LIGHTNING_BRANCHES_PER_TRUNK; b++) {
+      this.lightningChains.push({
+        ptCount: LIGHTNING_BRANCH_PTS,
+        pts: new Float32Array(LIGHTNING_BRANCH_PTS * 3),
+        widths: new Float32Array(LIGHTNING_BRANCH_PTS),
+        active: false,
+        isBranch: true,
+        violetMix: 0.55,
+      });
+    }
+
+    const totalVerts = LIGHTNING_TOTAL_PTS * 2;
+    const totalSegs =
+      LIGHTNING_TRUNKS * (LIGHTNING_TRUNK_PTS - 1) +
+      LIGHTNING_TRUNKS * LIGHTNING_BRANCHES_PER_TRUNK * (LIGHTNING_BRANCH_PTS - 1);
+    const sharedIndices = new Uint16Array(totalSegs * 6);
+    const sharedUvs = new Float32Array(totalVerts * 2);
+
+    let vCursor = 0;
+    let idxCursor = 0;
+    for (let c = 0; c < this.lightningChains.length; c++) {
+      const n = this.lightningChains[c].ptCount;
+      for (let i = 0; i < n; i++) {
+        const vL = (vCursor + i) * 2;
+        const vFrac = i / (n - 1);
+        sharedUvs[vL * 2] = 0;
+        sharedUvs[vL * 2 + 1] = vFrac;
+        sharedUvs[(vL + 1) * 2] = 1;
+        sharedUvs[(vL + 1) * 2 + 1] = vFrac;
+
+        if (i < n - 1) {
+          const a = vL;
+          const b = vL + 1;
+          const cNext = vL + 2;
+          const dNext = vL + 3;
+          sharedIndices[idxCursor++] = a;
+          sharedIndices[idxCursor++] = b;
+          sharedIndices[idxCursor++] = cNext;
+          sharedIndices[idxCursor++] = cNext;
+          sharedIndices[idxCursor++] = b;
+          sharedIndices[idxCursor++] = dNext;
+        }
+      }
+      vCursor += n;
+    }
+
+    const makeRibbonGlowTex = (tightCore: boolean): THREE.CanvasTexture => {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 8;
+      const g = c.getContext('2d')!;
+      const grd = g.createLinearGradient(0, 0, 64, 0);
+      if (tightCore) {
+        grd.addColorStop(0.0, 'rgba(255,255,255,0)');
+        grd.addColorStop(0.24, 'rgba(235,250,255,0.22)');
+        grd.addColorStop(0.42, 'rgba(255,255,255,0.92)');
+        grd.addColorStop(0.5, 'rgba(255,255,255,1.0)');
+        grd.addColorStop(0.58, 'rgba(255,255,255,0.92)');
+        grd.addColorStop(0.76, 'rgba(235,250,255,0.22)');
+        grd.addColorStop(1.0, 'rgba(255,255,255,0)');
+      } else {
+        grd.addColorStop(0.0, 'rgba(255,255,255,0)');
+        grd.addColorStop(0.16, 'rgba(255,255,255,0.24)');
+        grd.addColorStop(0.36, 'rgba(255,255,255,0.74)');
+        grd.addColorStop(0.5, 'rgba(255,255,255,1.0)');
+        grd.addColorStop(0.64, 'rgba(255,255,255,0.74)');
+        grd.addColorStop(0.84, 'rgba(255,255,255,0.24)');
+        grd.addColorStop(1.0, 'rgba(255,255,255,0)');
+      }
+      g.fillStyle = grd;
+      g.fillRect(0, 0, 64, 8);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    };
+
+    const idxAttr = new THREE.BufferAttribute(sharedIndices, 1);
+    const uvAttr = new THREE.BufferAttribute(sharedUvs, 2);
+
+    this.lightningHaloGeo = new THREE.BufferGeometry();
+    this.lightningHaloGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(totalVerts * 3), 3));
+    this.lightningHaloGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(totalVerts * 3), 3));
+    this.lightningHaloGeo.setAttribute('uv', uvAttr);
+    this.lightningHaloGeo.setIndex(idxAttr);
+
+    this.lightningCoreGeo = new THREE.BufferGeometry();
+    this.lightningCoreGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(totalVerts * 3), 3));
+    this.lightningCoreGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(totalVerts * 3), 3));
+    this.lightningCoreGeo.setAttribute('uv', uvAttr);
+    this.lightningCoreGeo.setIndex(idxAttr);
+
+    this.lightningHaloMat = new THREE.MeshBasicMaterial({
+      map: makeRibbonGlowTex(false),
+      vertexColors: true,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      side: THREE.DoubleSide,
       fog: false,
     });
-    this.lightningLine = new THREE.Line(boltGeo, this.lightningMat);
-    this.lightningLine.frustumCulled = false;
-    this.lightningLine.visible = false;
-    this.group.add(this.lightningLine);
+    this.lightningCoreMat = new THREE.MeshBasicMaterial({
+      map: makeRibbonGlowTex(true),
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+
+    this.lightningHaloMesh = new THREE.Mesh(this.lightningHaloGeo, this.lightningHaloMat);
+    this.lightningHaloMesh.frustumCulled = false;
+    this.lightningHaloMesh.renderOrder = 9;
+
+    this.lightningCoreMesh = new THREE.Mesh(this.lightningCoreGeo, this.lightningCoreMat);
+    this.lightningCoreMesh.frustumCulled = false;
+    this.lightningCoreMesh.renderOrder = 10;
+
+    this.lightningGroup.add(this.lightningHaloMesh, this.lightningCoreMesh);
+
+    // Storm-cloud plasma discharge glow flares at the upper cloud origin of each main bolt
+    const flareCanvas = document.createElement('canvas');
+    flareCanvas.width = flareCanvas.height = 64;
+    const fctx = flareCanvas.getContext('2d')!;
+    const fgrad = fctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    fgrad.addColorStop(0.0, 'rgba(255,255,255,1)');
+    fgrad.addColorStop(0.32, 'rgba(180,235,255,0.65)');
+    fgrad.addColorStop(0.7, 'rgba(135,110,255,0.22)');
+    fgrad.addColorStop(1.0, 'rgba(110,80,255,0)');
+    fctx.fillStyle = fgrad;
+    fctx.fillRect(0, 0, 64, 64);
+    const flareTex = new THREE.CanvasTexture(flareCanvas);
+    flareTex.colorSpace = THREE.SRGBColorSpace;
+
+    this.lightningCloudSprites.length = 0;
+    for (let t = 0; t < LIGHTNING_TRUNKS; t++) {
+      const spMat = new THREE.SpriteMaterial({
+        map: flareTex,
+        color: 0x6ce8ff,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      });
+      const sp = new THREE.Sprite(spMat);
+      sp.frustumCulled = false;
+      sp.visible = false;
+      sp.renderOrder = 8;
+      this.lightningGroup.add(sp);
+      this.lightningCloudSprites.push(sp);
+    }
+
+    this.lightningGroup.visible = false;
+    this.group.add(this.lightningGroup);
 
     // 4. Gently Drifting 3D Snow Particles around the Abandoned Ice Moon
     for (let i = 0; i < SNOW_COUNT; i++) {
@@ -1980,22 +2763,38 @@ export class Order66Mission {
   }
 
   // ---------------------------------------------------------------------------
-  // ACT 3 — Dark Rainy Alien Jungle Canyon & Republic Landing Pad (z ∈ [-940, -140], y = 12)
+  // ACT 3 — Atmospheric Bioluminescent Alien Jungle Canyon & Republic Landing Pad (z ∈ [-940, -140], y = 12)
   // ---------------------------------------------------------------------------
   private buildAct3JungleCanyonAndPad(rnd: () => number): void {
     const jungle = new THREE.Group();
     this.group.add(jungle);
 
-    const jungleFloorM = toonMat(0x111d18);
-    const trailMudM = toonMat(0x1e221c);
-    const cliffRockM = toonMat(0x1b2129);
-    const barkM = toonMat(0x1e1918);
-    const canopyDarkM = toonMat(0x0f2d25);
-    const frondM = toonMat(0x18473a);
-    const bioCyanM = new THREE.MeshBasicMaterial({ color: 0x2cf4ff });
-    const bioVioletM = new THREE.MeshBasicMaterial({ color: 0xb84dff });
-    const bioSeafoamM = new THREE.MeshBasicMaterial({ color: 0x38ffc0 });
-    const stemM = toonMat(0x283644);
+    const jungleFloorM = toonMat(0x233a34, { emissive: 0x0a1c19, emissiveIntensity: 0.32 });
+    const trailMudM = toonMat(0x2d443c, { emissive: 0x0d201c, emissiveIntensity: 0.26 });
+    const cliffRockM = toonMat(0x2f453f, { emissive: 0x0b1e1b, emissiveIntensity: 0.28 });
+    const barkM = toonMat(0x2b2422);
+    const canopyDarkM = toonMat(0x1b5446, { emissive: 0x12846c, emissiveIntensity: 0.68 });
+    const frondM = toonMat(0x24725e, { emissive: 0x18a888, emissiveIntensity: 0.82 });
+    const canopyUnderGlowM = new THREE.MeshBasicMaterial({
+      color: 0x2cffd4,
+      transparent: true,
+      opacity: 0.25,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const vineTendrilGlowM = new THREE.MeshBasicMaterial({
+      color: 0x42ffe0,
+      transparent: true,
+      opacity: 0.68,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const bioCyanM = new THREE.MeshBasicMaterial({ color: 0x3cf8ff });
+    const bioVioletM = new THREE.MeshBasicMaterial({ color: 0xc864ff });
+    const bioSeafoamM = new THREE.MeshBasicMaterial({ color: 0x3effc2 });
+    const stemM = toonMat(0x365466, { emissive: 0x164458, emissiveIntensity: 0.55 });
 
     // Jungle Canyon Walkable Floor Deck (x ∈ [-220, 220], z ∈ [-965, -140], y = 12)
     const canyonFloor = new THREE.Mesh(new THREE.BoxGeometry(440, 0.5, 830), jungleFloorM);
@@ -2020,6 +2819,72 @@ export class Order66Mission {
     }
     trailInst.instanceMatrix.needsUpdate = true;
     jungle.add(trailInst);
+
+    // Warm Glowing Trail Marker Pylons lining both S-curve canyon banks!
+    const pylonRows = 30;
+    const pylonTotal = pylonRows * 2;
+    const pylonPostGeo = new THREE.CylinderGeometry(0.18, 0.30, 2.5, 6);
+    const pylonPostM = toonMat(0x3d4c58, { emissive: 0x1c150c, emissiveIntensity: 0.3 });
+    this.junglePylonLampMat = new THREE.MeshBasicMaterial({ color: 0xffca62 });
+    this.junglePylonHaloMat = new THREE.MeshBasicMaterial({
+      color: 0xff9e2c,
+      transparent: true,
+      opacity: 0.32,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const pylonPoolM = new THREE.MeshBasicMaterial({
+      color: 0xffa838,
+      transparent: true,
+      opacity: 0.19,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const pylonLampGeo = new THREE.BoxGeometry(0.32, 0.92, 0.32);
+    const pylonHaloGeo = new THREE.SphereGeometry(0.95, 8, 6);
+    const pylonPoolGeo = new THREE.CircleGeometry(2.3, 12).rotateX(-Math.PI / 2);
+
+    const pylonPostInst = new THREE.InstancedMesh(pylonPostGeo, pylonPostM, pylonTotal);
+    const pylonLampInst = new THREE.InstancedMesh(pylonLampGeo, this.junglePylonLampMat, pylonTotal);
+    const pylonHaloInst = new THREE.InstancedMesh(pylonHaloGeo, this.junglePylonHaloMat, pylonTotal);
+    const pylonPoolInst = new THREE.InstancedMesh(pylonPoolGeo, pylonPoolM, pylonTotal);
+
+    for (let i = 0; i < pylonRows; i++) {
+      const pz = lerp(-150, -836, i / (pylonRows - 1));
+      const cx = canyonCenterX(pz);
+      const tyaw = canyonTangentYaw(pz);
+      // Perpendicular normal across trail so paired pylons sit cleanly along the curved banks
+      const nx = -Math.cos(tyaw);
+      const nz = Math.sin(tyaw);
+      for (let sIdx = 0; sIdx < 2; sIdx++) {
+        const side = sIdx === 0 ? -1 : 1;
+        const bankDist = 13.6;
+        const px = cx + nx * side * bankDist;
+        const pzz = pz + nz * side * bankDist;
+        const idx = i * 2 + sIdx;
+
+        _pos.set(px, 12 + 1.25, pzz);
+        _quat.setFromAxisAngle(_v1.set(0, 1, 0), tyaw);
+        _scale.set(1, 1, 1);
+        _mat4.compose(_pos, _quat, _scale);
+        pylonPostInst.setMatrixAt(idx, _mat4);
+
+        _pos.set(px, 12 + 2.55, pzz);
+        _mat4.compose(_pos, _quat, _scale);
+        pylonLampInst.setMatrixAt(idx, _mat4);
+        pylonHaloInst.setMatrixAt(idx, _mat4);
+
+        _pos.set(px, 12.05, pzz);
+        _quat.identity();
+        _mat4.compose(_pos, _quat, _scale);
+        pylonPoolInst.setMatrixAt(idx, _mat4);
+      }
+    }
+    pylonPostInst.instanceMatrix.needsUpdate = true;
+    pylonLampInst.instanceMatrix.needsUpdate = true;
+    pylonHaloInst.instanceMatrix.needsUpdate = true;
+    pylonPoolInst.instanceMatrix.needsUpdate = true;
+    jungle.add(pylonPostInst, pylonLampInst, pylonHaloInst, pylonPoolInst);
 
     // Jagged Rock Canyon Walls on Left & Right + Northern Clearing Rim (InstancedMesh + OBBs)
     interface CliffPillar {
@@ -2083,15 +2948,19 @@ export class Order66Mission {
     cliffInst.instanceMatrix.needsUpdate = true;
     jungle.add(cliffInst);
 
-    // Towering Dark Moss-Bark Trees & Giant Overhanging Alien Fronds (InstancedMesh for 60 FPS mobile!)
+    // Towering Moss-Bark Trees, Glowing Cyan/Emerald Canopy Undersides & Hanging Bioluminescent Fronds
     const treeCount = 112;
     const trunkGeo = new THREE.CylinderGeometry(0.55, 1.25, 1, 7);
     const crownGeo = new THREE.ConeGeometry(1, 1, 7);
+    const underCrownGeo = new THREE.ConeGeometry(1.06, 0.55, 8, 1, true);
     const frondGeo = new THREE.BoxGeometry(1.8, 0.22, 11.5).translate(0, 0, 5.5);
+    const vineGeo = new THREE.PlaneGeometry(0.55, 5.2).translate(0, -2.6, 7.2);
 
     const trunkInst = new THREE.InstancedMesh(trunkGeo, barkM, treeCount);
     const crownInst = new THREE.InstancedMesh(crownGeo, canopyDarkM, treeCount);
+    const underCrownInst = new THREE.InstancedMesh(underCrownGeo, canopyUnderGlowM, treeCount);
     const frondInst = new THREE.InstancedMesh(frondGeo, frondM, treeCount * 2);
+    const vineInst = new THREE.InstancedMesh(vineGeo, vineTendrilGlowM, treeCount * 2);
 
     for (let i = 0; i < treeCount; i++) {
       const tz = lerp(-152, -835, (i + rnd() * 0.8) / treeCount);
@@ -2114,65 +2983,114 @@ export class Order66Mission {
         this.addOBB(tx, tz, 1.05, 1.05, 0, 12, 12 + th * 0.7);
       }
 
-      // Layered alien canopy crown
+      // Layered alien canopy crown + glowing cyan/emerald underside aura shell
       const crownR = 6.5 + rnd() * 4.5;
       const crownH = 8.5 + rnd() * 5.5;
-      _pos.set(tx - side * th * 0.08, 12 + th + crownH * 0.22, tz);
-      _quat.setFromAxisAngle(_v1.set(0, 1, 0), rnd() * Math.PI * 2);
+      const crownX = tx - side * th * 0.08;
+      const crownY = 12 + th + crownH * 0.22;
+      const crownYaw = rnd() * Math.PI * 2;
+      _pos.set(crownX, crownY, tz);
+      _quat.setFromAxisAngle(_v1.set(0, 1, 0), crownYaw);
       _scale.set(crownR, crownH, crownR);
       _mat4.compose(_pos, _quat, _scale);
       crownInst.setMatrixAt(i, _mat4);
 
-      // 2 giant overhanging alien fronds arching inward over the misty canyon trail
+      _pos.set(crownX, crownY - crownH * 0.24, tz);
+      _scale.set(crownR * 0.96, crownH * 0.6, crownR * 0.96);
+      _mat4.compose(_pos, _quat, _scale);
+      underCrownInst.setMatrixAt(i, _mat4);
+
+      // 2 giant overhanging alien fronds + glowing bioluminescent hanging tendrils arching over the trail
       const inwardYaw = side < 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
       for (let f = 0; f < 2; f++) {
         const fy = 12 + th * (0.56 + f * 0.24);
+        const fYaw = inwardYaw + (rnd() - 0.5) * 0.7;
         _pos.set(tx, fy, tz);
-        _euler.set(0.28 + f * 0.12, inwardYaw + (rnd() - 0.5) * 0.7, 0);
+        _euler.set(0.28 + f * 0.12, fYaw, 0);
         _quat.setFromEuler(_euler);
         const fScale = 0.85 + rnd() * 0.65;
         _scale.set(fScale, 1, fScale);
         _mat4.compose(_pos, _quat, _scale);
         frondInst.setMatrixAt(i * 2 + f, _mat4);
+
+        _euler.set(0, fYaw, 0);
+        _quat.setFromEuler(_euler);
+        _scale.set(1, 0.75 + rnd() * 0.6, fScale);
+        _mat4.compose(_pos, _quat, _scale);
+        vineInst.setMatrixAt(i * 2 + f, _mat4);
       }
     }
     trunkInst.instanceMatrix.needsUpdate = true;
     crownInst.instanceMatrix.needsUpdate = true;
+    underCrownInst.instanceMatrix.needsUpdate = true;
     frondInst.instanceMatrix.needsUpdate = true;
-    jungle.add(trunkInst, crownInst, frondInst);
+    vineInst.instanceMatrix.needsUpdate = true;
+    jungle.add(trunkInst, crownInst, underCrownInst, frondInst, vineInst);
 
-    // Glowing Cyan, Violet & Seafoam Bioluminescent Mushrooms & Spore Pods (InstancedMesh)
-    const mushPerColor = 46;
-    const capGeo = new THREE.ConeGeometry(1.15, 0.95, 8);
-    const stemGeo = new THREE.CylinderGeometry(0.18, 0.30, 1, 6);
+    // Bright Glowing Bioluminescent Mushroom Clusters & Spore Light Pools (Cyan, Violet & Emerald Seafoam)
+    const clustersPerColor = 32;
+    const mushPerCluster = 3;
+    const mushPerColor = clustersPerColor * mushPerCluster;
+    const capGeo = new THREE.ConeGeometry(1.22, 0.98, 8);
+    const stemGeo = new THREE.CylinderGeometry(0.18, 0.32, 1, 6);
+    const sporePoolGeo = new THREE.CircleGeometry(3.4, 12).rotateX(-Math.PI / 2);
     const capMats = [bioCyanM, bioVioletM, bioSeafoamM];
+    const poolColors = [0x2cf4ff, 0xb858ff, 0x36ffb8];
     const stemInst = new THREE.InstancedMesh(stemGeo, stemM, mushPerColor * 3);
 
     let mGlobal = 0;
     for (let cIdx = 0; cIdx < 3; cIdx++) {
       const capInst = new THREE.InstancedMesh(capGeo, capMats[cIdx], mushPerColor);
-      for (let i = 0; i < mushPerColor; i++) {
-        const mz = lerp(-150, -842, rnd());
-        const cx = canyonCenterX(mz);
-        const side = rnd() < 0.5 ? -1 : 1;
-        const mx = cx + side * (12.5 + rnd() * 22);
-        const mh = 1.2 + rnd() * 3.4;
-        const capScale = 0.65 + mh * 0.42;
+      const poolInst = new THREE.InstancedMesh(
+        sporePoolGeo,
+        new THREE.MeshBasicMaterial({
+          color: poolColors[cIdx],
+          transparent: true,
+          opacity: 0.24,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+        clustersPerColor,
+      );
+      let capIdx = 0;
+      for (let cl = 0; cl < clustersPerColor; cl++) {
+        const baseZ = lerp(-150, -842, (cl + rnd() * 0.85) / clustersPerColor);
+        const cx = canyonCenterX(baseZ);
+        const side = (cl + cIdx) % 2 === 0 ? -1 : 1;
+        const baseX = cx + side * (14.5 + rnd() * 21);
+        const groundY = this.floorAt(baseX, baseZ, 30) ?? 12;
 
-        _pos.set(mx, 12 + mh * 0.5, mz);
-        _euler.set((rnd() - 0.5) * 0.18, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.18);
-        _quat.setFromEuler(_euler);
-        _scale.set(1, mh, 1);
+        _pos.set(baseX, groundY + 0.05, baseZ);
+        _quat.identity();
+        _scale.set(0.85 + rnd() * 0.65, 1, 0.85 + rnd() * 0.65);
         _mat4.compose(_pos, _quat, _scale);
-        stemInst.setMatrixAt(mGlobal++, _mat4);
+        poolInst.setMatrixAt(cl, _mat4);
 
-        _pos.set(mx, 12 + mh + 0.22 * capScale, mz);
-        _scale.set(capScale, capScale * 0.85, capScale);
-        _mat4.compose(_pos, _quat, _scale);
-        capInst.setMatrixAt(i, _mat4);
+        for (let m = 0; m < mushPerCluster; m++) {
+          const ang = (m / mushPerCluster) * Math.PI * 2 + rnd() * 1.2;
+          const rad = m === 0 ? 0.25 : 0.9 + rnd() * 1.45;
+          const mx = baseX + Math.cos(ang) * rad;
+          const mz = baseZ + Math.sin(ang) * rad;
+          const my = this.floorAt(mx, mz, 30) ?? groundY;
+          const mh = (m === 0 ? 2.4 : 1.1) + rnd() * 2.5;
+          const capScale = 0.72 + mh * 0.44;
+
+          _pos.set(mx, my + mh * 0.5, mz);
+          _euler.set((rnd() - 0.5) * 0.22, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.22);
+          _quat.setFromEuler(_euler);
+          _scale.set(1, mh, 1);
+          _mat4.compose(_pos, _quat, _scale);
+          stemInst.setMatrixAt(mGlobal++, _mat4);
+
+          _pos.set(mx, my + mh + 0.22 * capScale, mz);
+          _scale.set(capScale, capScale * 0.85, capScale);
+          _mat4.compose(_pos, _quat, _scale);
+          capInst.setMatrixAt(capIdx++, _mat4);
+        }
       }
       capInst.instanceMatrix.needsUpdate = true;
-      jungle.add(capInst);
+      poolInst.instanceMatrix.needsUpdate = true;
+      jungle.add(poolInst, capInst);
     }
     stemInst.instanceMatrix.needsUpdate = true;
     jungle.add(stemInst);

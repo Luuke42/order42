@@ -111,6 +111,10 @@ export class Game {
     this.ships.push(new Ship(this, SPAWNS.ship.x - 16, SPAWNS.ship.z + 22, SPAWNS.ship.yaw, 'arc170'));
     this.enemies = new EnemyManager(this);
     this.space = new SpaceSector(this);
+    this.phys.hangarFloorHook = (x, z, fromY) => {
+      const sp = this.space as unknown as { hangarFloorAt?: (x: number, z: number, fromY: number) => number | null };
+      return sp?.hangarFloorAt?.(x, z, fromY) ?? null;
+    };
     this.order66 = new Order66Mission(this);
     this.order66.onComplete = () => this.onMissionComplete?.();
     this.player.place(SPAWNS.player.x, SPAWNS.player.z, SPAWNS.player.yaw);
@@ -152,7 +156,7 @@ export class Game {
   }
 
   // ------------------------------------------------------------------ Map 2: Order 66 Story Mission
-  startOrder66Mission() {
+  startOrder66Mission(useCheckpoint = false) {
     this.forceFoot();
     this.hud.toggleMap(false);
     // Hide Meridian Isle surface geometry, cars, podracer, and non-ARC-170 starfighters
@@ -161,8 +165,8 @@ export class Game {
     for (const c of this.cars) c.group.visible = false;
     for (const hv of this.hovers) hv.group.visible = hv.kind === 'speeder';
     for (const s of this.ships) s.group.visible = s.variant === 'arc170';
-    this.order66.enter();
-    this.research.log('order66_start', {});
+    this.order66.enter(useCheckpoint);
+    this.research.log('order66_start', { useCheckpoint });
   }
 
   returnToMeridianIsle() {
@@ -356,6 +360,24 @@ export class Game {
     return best;
   }
 
+  private nearestHangarPad(maxD = 9.5) {
+    if (!this.space?.hangarPads) return null;
+    let best = null as (typeof this.space.hangarPads)[number] | null;
+    let bd = maxD;
+    for (const spot of this.space.hangarPads) {
+      if (spot.taken || !spot.mesh.visible) continue;
+      const d = spot.pos.distanceTo(this.player.pos);
+      if (d < bd) { bd = d; best = spot; }
+    }
+    return best;
+  }
+
+  /** True if player on foot is right beside a boardable vehicle, ship, or hangar faction fighter. */
+  hasNearbyInteractable(): boolean {
+    if (this.player.mode !== 'foot') return false;
+    return !!(this.nearestHover(4.5) || this.nearestCar(4.5) || this.nearestShip(10) || this.nearestHangarPad(9.5));
+  }
+
   interactPrompt(): string {
     const p = this.player;
     const gp = this.input.usingGamepad;
@@ -369,14 +391,24 @@ export class Game {
         if (this.nearestCar(4.5)) return `Press <b>${btnEnter}</b> to drive`;
         const ship = this.nearestShip(10);
         if (ship) return `Press <b>${btnEnter}</b> to board ${ship.name}`;
+        const pad = this.nearestHangarPad(9.5);
+        if (pad) {
+          const shipObj = this.ships.find((s) => s.variant === pad.variant);
+          return `Press <b>${btnEnter}</b> to board ${pad.faction === 'empire' ? 'Imperial' : 'Alliance'} ${shipObj?.name ?? pad.variant}`;
+        }
         return '';
       }
       case 'car': return this.activeCar!.speed < 4 ? `Press <b>${btnEnter}</b> to get out` : '';
       case 'hover': return this.activeHover!.speed < 8 ? `Press <b>${btnEnter}</b> to dismount` : '';
-      case 'ship':
+      case 'ship': {
         if (this.ship.state === 'landed') return `<b>${btnLift}</b> lift off \u00b7 <b>${btnEnter}</b> get out`;
+        const hg = this.space?.getHangarAt(this.ship.pos);
+        if (this.ship.state === 'flying' && hg && this.ship.speed < 95) {
+          return `Press <b>${btnEnter}</b> to land in ${hg.shipName} Hangar`;
+        }
         if (this.ship.state === 'flying' && this.ship.speed < 90 && this.ship.altitude < 45) return `Press <b>${btnEnter}</b> to land`;
         return '';
+      }
       case 'skate': return this.skate.bail > 0 ? 'Bail!' : '';
     }
   }
@@ -450,6 +482,19 @@ export class Game {
             this.activeShip = ship; ship.occupied = true; p.avatar.saber.on = false;
             this.setMode('ship');
             this.hud.toast(inp.usingGamepad ? `${ship.name} \u2013 Press A to lift off` : `${ship.name} \u2013 Space to lift off`);
+            return;
+          }
+          const pad = this.nearestHangarPad(9.5);
+          if (pad) {
+            const targetShip = this.ships.find((s) => s.variant === pad.variant) ?? this.ships[0];
+            pad.taken = true;
+            pad.mesh.visible = false;
+            targetShip.placeLanded(pad.pos.x, pad.pos.z, pad.yaw, pad.pos.y + 8);
+            targetShip.occupied = true;
+            this.activeShip = targetShip;
+            p.avatar.saber.on = false;
+            this.setMode('ship');
+            this.hud.toast(`${targetShip.name} ready in hangar \u2014 ${inp.usingGamepad ? 'A' : 'Space'} to launch!`, '#70f0ff');
             return;
           }
         }
@@ -570,7 +615,7 @@ export class Game {
     }
     b.vel.copy(dir).multiplyScalar(speed);
     b.pos.copy(chest).addScaledVector(dir, 0.95);
-    b.team = 'player'; b.deflected = true; b.damage = 28;
+    b.team = 'player'; b.deflected = true; b.damage = 32;
     this.fx.burst(b.pos, 0xfff2b0, 18, 6, { life: 0.28 });
     this.fx.flash(b.pos, 0x80f0ff, 0.55, 0.1);
     this.audio.deflect();
@@ -594,10 +639,8 @@ export class Game {
     inp.beginFrame();
     this.menuNavCD = Math.max(0, this.menuNavCD - dt);
 
-    if (!this.started) {
-      if (inp.padPressed(PAD.A) || inp.padPressed(PAD.START)) this.onStartRequest?.();
-    } else if (this.paused) {
-      // Navigate the Pause & Debug Spawn Menu via Gamepad or Keyboard!
+    if (!this.started || this.paused) {
+      // Navigate the centered-left Main / Pause & Debug Menu via Gamepad or Keyboard!
       let dir = 0;
       if (inp.pressed('ArrowDown') || inp.pressed('KeyS') || inp.padPressed(PAD.DOWN)) dir = 1;
       else if (inp.pressed('ArrowUp') || inp.pressed('KeyW') || inp.padPressed(PAD.UP)) dir = -1;
@@ -697,7 +740,8 @@ export class Game {
       case 'foot': {
         p.footFrame(dt);
         const t = p.pos.clone(); t.y += 1.5;
-        this.cam.orbit(t, p.saberOn ? 3.5 : 4.2, dt || 1 / 60, p.saberOn ? 0.25 : 0, p.lockTarget?.alive ? p.lockTarget.pos : null);
+        const orbitDist = (p.saberOn ? 3.5 : 4.2) - p.blockZoom * 0.85;
+        this.cam.orbit(t, orbitDist, dt || 1 / 60, p.saberOn ? 0.28 + p.blockZoom * 0.16 : 0, p.lockTarget?.alive ? p.lockTarget.pos : null);
         break;
       }
       case 'skate': av.setVisible(true); this.skate.frame(dt || 1 / 60); break;

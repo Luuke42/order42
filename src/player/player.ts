@@ -4,11 +4,26 @@ import { Avatar } from '../entities/avatar';
 import { PAD } from '../core/input';
 import { clamp, damp, dampAngle, segSegDist } from '../core/math';
 import { bladePose, poseAvatarToSaber, STANCES, Swing, swingFromInput } from '../combat/saber';
+import { GlowingBolt } from '../fx/lightning';
 import { WATER_LEVEL } from '../world/terrain';
 import type { ForceProp } from '../world/builders';
 import type { GroundEnemy } from '../ai/enemies';
 
 export type Mode = 'foot' | 'skate' | 'car' | 'ship' | 'hover';
+
+export interface ForcePowerDef {
+  id: 'push' | 'grip' | 'lightning' | 'speed';
+  name: string;
+  short: string;
+  color: string;
+}
+
+export const FORCE_POWERS: ForcePowerDef[] = [
+  { id: 'push', name: 'Force Push', short: 'PUSH', color: '#5fe0ff' },
+  { id: 'grip', name: 'Force Grip', short: 'GRIP', color: '#78f4ff' },
+  { id: 'lightning', name: 'Force Lightning', short: 'BOLT', color: '#9eb8ff' },
+  { id: 'speed', name: 'Force Speed', short: 'SPEED', color: '#ffe44d' },
+];
 
 const _g = { h: 0, normal: new THREE.Vector3(), structure: false };
 const _h = new THREE.Vector3(), _d = new THREE.Vector3();
@@ -32,15 +47,19 @@ export class Player {
 
   // combat
   stance = 1;
+  forcePower = 0; // 0: Push, 1: Grip, 2: Lightning, 3: Speed
   swing: Swing | null = null;
   lockTarget: GroundEnemy | null = null;
+  private arkhamTarget: GroundEnemy | null = null;
+  private arkhamDashT = 0;
   private chain = 0;
   private recoverT = 0;
   private queued = false;
   private attackHeld = false;
   blockHeld = false;
+  blockZoom = 0;
 
-  // "The Flash" Super Speed (Speed Force)
+  // "The Flash" Super Speed (Speed Force) & Glowing Lightning
   flashActive = false;
   flashIntensity = 0; // 0..1 smooth visual/audio/FOV intensity
   private flashCharge = 0;
@@ -49,14 +68,20 @@ export class Player {
   private flashZapCD = 0;
   private flashSparkAcc = 0;
   private flashBoltTimer = 0;
-  private flashBolts: { line: THREE.Line; pts: Float32Array }[] = [];
+  private flashBolts: { bolt: GlowingBolt; pts: Float32Array }[] = [];
   private flashLight: THREE.PointLight;
   private flashAttackCD = 0;
   private flashStrikeT = 0;
   private flashStrikeOrigin = new THREE.Vector3();
   private flashStrikeTargets: THREE.Vector3[] = [];
-  private flashStrikeBolts: { line: THREE.Line; pts: Float32Array }[] = [];
+  private flashStrikeBolts: { bolt: GlowingBolt; pts: Float32Array }[] = [];
   private flashShockRing: THREE.Mesh;
+
+  // Sustained Force Lightning power (4 glowing plasma arcs from outstretched hand!)
+  private forceLightningActive = false;
+  private forceLightningBolts: { bolt: GlowingBolt; pts: Float32Array }[] = [];
+  private forceLightningTickCD = 0;
+  private forceLightningLight: THREE.PointLight;
 
   // Force Unleashed Telekinesis (Force Grip & Throw)
   gripTarget: { kind: 'prop'; prop: ForceProp } | { kind: 'enemy'; enemy: GroundEnemy } | null = null;
@@ -69,11 +94,9 @@ export class Player {
   private gripPrevPos = new THREE.Vector3();
   private gripThrowDir = new THREE.Vector3();
   private gripRing: THREE.Mesh;
-  private gripBeam: THREE.Line;
+  private gripBeam: GlowingBolt;
   private gripBeamPts = new Float32Array(11 * 3);
   private gripAudioCD = 0;
-  private rbHoldT = 0;
-  private rbWasDown = false;
   private blockBlend = 0;
   private blockStartTime = -99;
   private autoBlock = 0;
@@ -94,75 +117,70 @@ export class Player {
     game.scene.add(this.avatar.root);
     game.scene.add(this.avatar.saber.trail);
 
-    // 3D Speed Force golden lightning streams around the player
+    // 3D Speed Force glowing golden plasma lightning streams around the player
     const boltColors = [0xffe44d, 0xffaa22, 0xfff6b8, 0xffc830, 0xff8818];
     const segs = 12;
     for (let i = 0; i < boltColors.length; i++) {
       const pts = new Float32Array((segs + 1) * 3);
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
-      const mat = new THREE.LineBasicMaterial({
-        color: boltColors[i],
-        transparent: true,
-        opacity: 0.92,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const line = new THREE.Line(geo, mat);
-      line.frustumCulled = false;
-      line.visible = false;
-      game.scene.add(line);
-      this.flashBolts.push({ line, pts });
+      const bolt = new GlowingBolt(segs, boltColors[i], 0.042, 0.24, 0xffffff);
+      game.scene.add(bolt.group);
+      this.flashBolts.push({ bolt, pts });
     }
-    this.flashLight = new THREE.PointLight(0xffcb38, 0, 11, 2);
+    this.flashLight = new THREE.PointLight(0xffcb38, 0, 14, 2);
     game.scene.add(this.flashLight);
 
-    // Spectacular Flash Sprint Lightning Strike web (8 branching bolts + expanding shockwave ring)
-    const strikeCols = [0xffffff, 0xffe44d, 0x5ff0ff, 0xffaa22, 0x9ef6ff, 0xfff4a8, 0x45d8ff, 0xffc830];
+    // Spectacular Flash Sprint Lightning Strike web (8 crisp glowing plasma arcs + expanding shockwave ring)
+    const strikeCols = [0x68f0ff, 0xffe44d, 0x48d8ff, 0xffaa22, 0x9ef6ff, 0xfff088, 0x45d8ff, 0xffc830];
     for (let i = 0; i < strikeCols.length; i++) {
       const pts = new Float32Array(15 * 3);
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
-      const mat = new THREE.LineBasicMaterial({ color: strikeCols[i], transparent: true, opacity: 0.96, blending: THREE.AdditiveBlending, depthWrite: false });
-      const line = new THREE.Line(geo, mat);
-      line.frustumCulled = false; line.visible = false;
-      game.scene.add(line);
-      this.flashStrikeBolts.push({ line, pts });
+      const bolt = new GlowingBolt(14, strikeCols[i], 0.055, 0.24, 0xffffff);
+      game.scene.add(bolt.group);
+      this.flashStrikeBolts.push({ bolt, pts });
     }
     this.flashShockRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.75, 1.0, 36).rotateX(-Math.PI / 2),
+      new THREE.RingGeometry(0.72, 1.0, 36).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0xffe870, transparent: true, opacity: 0, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
     );
     this.flashShockRing.visible = false;
     game.scene.add(this.flashShockRing);
 
-    // Force Unleashed Telekinesis aura ring + cyan-violet energy tether beam
+    // Sustained Force Lightning power arcs (blazing electric blue-violet plasma bolts!)
+    const flCols = [0x58c8ff, 0x90a8ff, 0x48e0ff, 0x7098ff];
+    for (let i = 0; i < flCols.length; i++) {
+      const pts = new Float32Array(13 * 3);
+      const bolt = new GlowingBolt(12, flCols[i], 0.068, 0.34, 0xffffff);
+      game.scene.add(bolt.group);
+      this.forceLightningBolts.push({ bolt, pts });
+    }
+    this.forceLightningLight = new THREE.PointLight(0x70c8ff, 0, 15, 2);
+    game.scene.add(this.forceLightningLight);
+
+    // Force Unleashed Telekinesis aura ring + glowing cyan energy tether beam
     this.gripRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.95, 0.055, 8, 28).rotateX(Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0x58d8ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }),
+      new THREE.TorusGeometry(0.95, 0.06, 8, 28).rotateX(Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x58d8ff, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false }),
     );
     this.gripRing.visible = false;
     game.scene.add(this.gripRing);
-    const gripGeo = new THREE.BufferGeometry();
-    gripGeo.setAttribute('position', new THREE.BufferAttribute(this.gripBeamPts, 3));
-    this.gripBeam = new THREE.Line(
-      gripGeo,
-      new THREE.LineBasicMaterial({ color: 0x86c8ff, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-    this.gripBeam.frustumCulled = false;
-    this.gripBeam.visible = false;
-    game.scene.add(this.gripBeam);
+    this.gripBeam = new GlowingBolt(10, 0x58d8ff, 0.036, 0.20, 0xd8f8ff);
+    game.scene.add(this.gripBeam.group);
   }
 
-  /** Hide Speed Force & Force Grip visuals immediately (e.g. when entering a vehicle or dying). */
+  /** Hide Speed Force, Force Lightning & Force Grip visuals immediately. */
   clearFlashVisuals() {
     this.flashActive = false;
     this.flashIntensity = 0;
     this.flashCharge = 0;
     this.flashBank = 0;
     this.flashWaterRun = false;
-    for (const b of this.flashBolts) b.line.visible = false;
+    this.forceLightningActive = false;
+    this.blockZoom = 0;
+    this.arkhamTarget = null;
+    this.arkhamDashT = 0;
+    for (const b of this.flashBolts) b.bolt.visible = false;
+    for (const b of this.forceLightningBolts) b.bolt.visible = false;
     this.flashLight.intensity = 0;
+    this.forceLightningLight.intensity = 0;
     this.releaseForceGrip(false);
     this.avatar.body.rotation.set(0, 0, 0);
   }
@@ -257,18 +275,69 @@ export class Player {
     if (best) this.game.hud.toast('Locked onto target', '#ffd84f');
   }
 
+  cycleStance(dir = 1) {
+    const sab = this.avatar.saber;
+    if (!sab.on) {
+      sab.on = true;
+      this.game.audio.ignite(true);
+    }
+    this.stance = (this.stance + dir + STANCES.length) % STANCES.length;
+    sab.staffMode = !!STANCES[this.stance].isStaff;
+    this.game.audio.ignite(true);
+    this.game.input.rumble(65, 0.25, 0.2);
+    this.game.hud.toast(sab.staffMode ? 'Dual-Blade Lightsaber Staff!' : `${STANCES[this.stance].name} stance`, STANCES[this.stance].color);
+  }
+
+  cycleForcePower(dir = 1) {
+    this.forcePower = (this.forcePower + dir + FORCE_POWERS.length) % FORCE_POWERS.length;
+    const fp = FORCE_POWERS[this.forcePower];
+    this.game.input.rumble(45, 0.15, 0.12);
+    this.game.hud.toast(`Force Power: ${fp.name}`, fp.color);
+  }
+
+  /** Batman Arkham Knight freeflow target selector (prefers nearest enemy within 9.8 m along input/camera dir). */
+  private findArkhamTarget(mx: number, my: number): GroundEnemy | null {
+    if (this.lockTarget && this.lockTarget.alive && this.lockTarget.pos.distanceTo(this.pos) <= 10.5) {
+      return this.lockTarget;
+    }
+    const camYaw = this.game.cam.yaw;
+    const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
+    const rx = -Math.cos(camYaw), rz = Math.sin(camYaw);
+    let aimX = fx, aimZ = fz;
+    if (Math.hypot(mx, my) > 0.2) {
+      aimX = fx * my + rx * mx;
+      aimZ = fz * my + rz * mx;
+      const l = Math.hypot(aimX, aimZ) || 1;
+      aimX /= l; aimZ /= l;
+    }
+    let best: GroundEnemy | null = null;
+    let bestScore = 1e9;
+    for (const e of this.game.enemies.ground) {
+      if (!e.alive) continue;
+      const dx = e.pos.x - this.pos.x, dz = e.pos.z - this.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 9.8 || Math.abs(e.pos.y - this.pos.y) > 3.5) continue;
+      const dot = d > 0.2 ? (dx * aimX + dz * aimZ) / d : 1;
+      if (dot < -0.35 && d > 3.2) continue;
+      const score = d - dot * 3.2;
+      if (score < bestScore) { bestScore = score; best = e; }
+    }
+    return best;
+  }
+
   // ------------------------------------------------------------------ per-frame input
   footPre(_dt: number) {
     const inp = this.game.input;
     const sab = this.avatar.saber;
     if (this.dead) return;
+    const dt = Math.max(_dt, 1 / 60);
 
     if (this.lockTarget && (!this.lockTarget.alive || this.lockTarget.pos.distanceTo(this.pos) > 34)) {
       this.lockTarget = null;
     }
 
-    // Ignite / holster blade: Q or D-pad Right
-    if (inp.pressed('KeyQ') || inp.padPressed(PAD.RIGHT)) {
+    // Ignite / holster blade: KeyT, Digit1, or D-pad Right
+    if (inp.pressed('KeyT') || inp.pressed('Digit1') || inp.padPressed(PAD.RIGHT)) {
       sab.on = !sab.on;
       this.game.audio.ignite(sab.on);
       this.game.input.rumble(70, 0.25, 0.2);
@@ -276,45 +345,52 @@ export class Player {
       this.game.research.log('blade_toggle', { on: sab.on });
     }
 
-    // Cycle stance: E or LB (Fast -> Medium -> Strong -> Dual-Blade Staff!)
-    if (sab.on && (inp.pressed('KeyE') || inp.padPressed(PAD.LB))) {
-      this.stance = (this.stance + 1) % STANCES.length;
-      sab.staffMode = !!STANCES[this.stance].isStaff;
-      this.game.audio.ignite(true);
-      this.game.hud.toast(sab.staffMode ? 'Dual-Blade Lightsaber Staff!' : `${STANCES[this.stance].name} stance`, STANCES[this.stance].color);
+    // Change stance (Fast -> Medium -> Strong -> Dual-Blade Staff!): Mouse Wheel OR Right Stick Press (R3)!
+    if (inp.wheel !== 0) {
+      this.cycleStance(inp.wheel > 0 ? 1 : -1);
+    } else if (inp.padPressed(PAD.R3)) {
+      this.cycleStance(1);
     }
-    // Quick toggle Dual-Blade Staff on KeyU or D-pad Left when saber is lit
-    if (sab.on && (inp.pressed('KeyU') || inp.padPressed(PAD.LEFT))) {
+    // Quick toggle Dual-Blade Staff on KeyU or D-pad Left
+    if (inp.pressed('KeyU') || inp.padPressed(PAD.LEFT)) {
+      if (!sab.on) { sab.on = true; }
       if (STANCES[this.stance].isStaff) { this.stance = 1; sab.staffMode = false; }
       else { this.stance = 3; sab.staffMode = true; }
       this.game.audio.ignite(true);
       this.game.hud.toast(sab.staffMode ? 'Dual-Blade Lightsaber Staff!' : 'Single Blade (Medium)', STANCES[this.stance].color);
     }
 
-    // Lock-on: Tab or R3
-    if (inp.pressed('Tab') || inp.padPressed(PAD.R3)) {
+    // Lock-on: Tab
+    if (inp.pressed('Tab')) {
       this.toggleLockOn();
     }
 
-    // Force Push (tap G / tap RB) & Force Unleashed Telekinesis Grip (hold V / MMB / hold RB while saber equipped!)
+    // Choose Force Power: Q & E (Keyboard) / L1 (LB) & R1 (RB) (DualShock)!
+    if (inp.pressed('KeyQ') || inp.padPressed(PAD.LB)) {
+      this.cycleForcePower(-1);
+    } else if (inp.pressed('KeyE') || inp.padPressed(PAD.RB)) {
+      this.cycleForcePower(1);
+    }
+
+    // Activate selected Force Power: F (when not right next to a vehicle) / V / DualShock R2 (RT)!
     const mv = inp.move();
     const moving = Math.hypot(mv.x, mv.y) > 0.25;
-    const rbDown = inp.padDown(PAD.RB);
-    if (sab.on && rbDown) {
-      this.rbHoldT += Math.max(_dt, 1 / 60);
-    } else {
-      if (this.rbWasDown && this.rbHoldT > 0 && this.rbHoldT < 0.22 && !this.gripTarget) {
-        this.forcePush();
-      }
-      this.rbHoldT = 0;
-    }
-    this.rbWasDown = rbDown;
-    if (inp.pressed('KeyG') || (!sab.on && inp.padPressed(PAD.RB))) {
+    const nearVehicle = this.game.hasNearbyInteractable();
+    const forceKeyPressed = (!nearVehicle && inp.pressed('KeyF')) || inp.pressed('KeyV') || inp.rtPressed(0.45);
+    const forceKeyHeld = (!nearVehicle && inp.down('KeyF')) || inp.down('KeyV') || inp.pad.rt > 0.45;
+    const selectedPower = FORCE_POWERS[this.forcePower].id;
+
+    // Quick legacy Force Push key (KeyG)
+    if (inp.pressed('KeyG')) this.forcePush();
+
+    // 1. Force Push (instant blast on press when selected)
+    if (selectedPower === 'push' && forceKeyPressed && !this.isRolling) {
       this.forcePush();
     }
 
-    const wantGrip = sab.on && !this.isRolling && !this.dead && (
-      inp.down('KeyV') || inp.mouseDown(1) || (rbDown && this.rbHoldT >= 0.16)
+    // 2. Force Grip (Telekinesis: hold F / V / R2 when Force Grip is selected, or MMB anytime!)
+    const wantGrip = !this.isRolling && !this.dead && (
+      inp.mouseDown(1) || (selectedPower === 'grip' && forceKeyHeld)
     );
     if (wantGrip && !this.gripHeld) {
       this.tryStartForceGrip();
@@ -323,78 +399,86 @@ export class Player {
     }
     this.gripHeld = wantGrip;
     if (this.gripTarget) {
-      this.gripHoldT += Math.max(_dt, 1 / 60);
-      // Track active directional push/whip input for Force Throw!
+      this.gripHoldT += dt;
       const camYaw = this.game.cam.yaw;
       const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
       const rx = -Math.cos(camYaw), rz = Math.sin(camYaw);
       const stickX = inp.pad.connected ? inp.pad.lx : mv.x;
       const stickY = inp.pad.connected ? -inp.pad.ly : mv.y;
       if (Math.hypot(stickX, stickY) > 0.18) {
-        this.gripDist = clamp(this.gripDist + stickY * 9.0 * Math.max(_dt, 1 / 60), 3.2, 16.5);
-        this.gripSideOff = clamp(this.gripSideOff + stickX * 8.5 * Math.max(_dt, 1 / 60), -5.5, 5.5);
+        this.gripDist = clamp(this.gripDist + stickY * 9.0 * dt, 3.2, 16.5);
+        this.gripSideOff = clamp(this.gripSideOff + stickX * 8.5 * dt, -5.5, 5.5);
         this.gripThrowDir.set(fx * stickY + rx * stickX, clamp(-this.game.cam.pitch * 0.7 + 0.15, -0.4, 0.75), fz * stickY + rz * stickX).normalize();
       } else {
-        this.gripSideOff = damp(this.gripSideOff, 0, 2.5, Math.max(_dt, 1 / 60));
+        this.gripSideOff = damp(this.gripSideOff, 0, 2.5, dt);
         this.gripThrowDir.set(0, 0, 0);
       }
       if (inp.pad.connected && Math.abs(inp.pad.ry) > 0.12) {
-        this.gripHeightOff = clamp(this.gripHeightOff - inp.pad.ry * 7.5 * Math.max(_dt, 1 / 60), 0.7, 7.5);
+        this.gripHeightOff = clamp(this.gripHeightOff - inp.pad.ry * 7.5 * dt, 0.7, 7.5);
       }
     }
 
-    // Dodge roll: KeyC / AltLeft or B on gamepad while moving
-    if ((inp.pressed('KeyC') || inp.pressed('AltLeft') || (inp.padPressed(PAD.B) && moving)) && this.grounded && !this.swimming && this.rollCD <= 0 && !this.isRolling) {
+    // 3. Force Lightning (hold F / V / R2 when Force Lightning is selected)
+    const wasFL = this.forceLightningActive;
+    this.forceLightningActive = selectedPower === 'lightning' && forceKeyHeld && !this.isRolling && !this.gripTarget && this.force > 4;
+    if (this.forceLightningActive && !wasFL) {
+      this.game.audio.lightningZap();
+      this.game.input.rumble(110, 0.4, 0.55);
+    }
+
+    // Dodge roll: KeyC / AltLeft or Circle (B) on gamepad
+    if ((inp.pressed('KeyC') || inp.pressed('AltLeft') || inp.padPressed(PAD.B)) && this.grounded && !this.swimming && this.rollCD <= 0 && !this.isRolling) {
       this.startRoll(mv.x, mv.y);
-    } else if (inp.padPressed(PAD.B) && !moving && !this.gripTarget) {
-      this.forcePush();
     }
 
     if (inp.pressed('Space') || inp.padPressed(PAD.A)) this.jumpQueued = true;
 
+    // Right Mouse / DualShock L2 (LT): Saber Block + slight zoom!
     const prevBlock = this.blockHeld;
-    this.blockHeld = sab.on && !this.gripTarget && (inp.mouseDown(2) || inp.pad.lt > 0.45);
+    this.blockHeld = sab.on && !this.gripTarget && !this.forceLightningActive && (inp.mouseDown(2) || inp.pad.lt > 0.45);
     if (this.blockHeld && !prevBlock) this.blockStartTime = this.game.time;
 
-    // "The Flash" Super Speed: hold Ctrl on keyboard, or hold LT / LB (when blade holstered) on gamepad
-    const padFlash = !sab.on && (inp.pad.lt > 0.35 || inp.padDown(PAD.LB));
+    // 4. "The Flash" Super Speed: hold Ctrl on keyboard, OR hold F/R2 when Force Speed is selected, OR hold L2 when blade holstered!
+    const powerFlash = selectedPower === 'speed' && forceKeyHeld;
+    const padFlash = !sab.on && inp.pad.lt > 0.35;
     const kbFlash = inp.down('ControlLeft') || inp.down('ControlRight');
     const wasFlash = this.flashActive;
-    this.flashActive = (kbFlash || padFlash) && !this.isRolling && !this.blockHeld && !this.swing && !this.gripTarget;
+    this.flashActive = (kbFlash || padFlash || powerFlash) && !this.isRolling && !this.blockHeld && !this.swing && !this.gripTarget && !this.forceLightningActive;
     if (this.flashActive && !wasFlash) {
       this.game.audio.lightningZap();
       this.game.input.rumble(110, 0.35, 0.45);
     }
 
-    const attackPressed = inp.mousePressed(0) || inp.padPressed(PAD.X) || inp.rtPressed(0.45);
-    const attackHeld = inp.mouseDown(0) || inp.padDown(PAD.X) || inp.pad.rt > 0.45;
+    // Left Mouse / DualShock Square (PAD.X): Saber Attack (Arkham Knight magnetism + JKA 3-hit directional combo!)
+    const attackPressed = inp.mousePressed(0) || inp.padPressed(PAD.X);
+    const attackHeld = inp.mouseDown(0) || inp.padDown(PAD.X);
     this.attackHeld = attackHeld;
-    // Spin attack triggers when tapping LMB+RMB together (<0.16s), or RB+X on gamepad — holding RMB to block and then clicking LMB performs a crisp counter-slash instead of accidental spinning!
     const freshBlockTap = this.blockHeld && (this.game.time - this.blockStartTime) < 0.16;
-    const spinCombo = freshBlockTap || inp.mousePressed(2) || (inp.padDown(PAD.RB) && inp.padPressed(PAD.X));
+    const spinCombo = freshBlockTap || (inp.mousePressed(2) && attackPressed);
 
     if (attackPressed && !this.isRolling) {
-      // SPECTACULAR FLASH SPRINT LIGHTNING ATTACK when attacking out of Flash super-speed!
       if ((this.flashActive || this.flashIntensity > 0.32) && this.flashAttackCD <= 0) {
         this.triggerFlashLightningAttack();
       } else if (this.gripTarget) {
-        // Pressing attack while gripping blasts the held object forward like Force Throw!
         this.gripThrowDir.copy(this.game.cam.forward(new THREE.Vector3())).setY(0.18).normalize();
-        this.releaseForceGrip(true, 34);
-      } else if (!sab.on) {
-        sab.on = true;
-        this.game.audio.ignite(true);
-      } else if (spinCombo && this.spinCD <= 0 && this.force >= 25 && !this.swing) {
-        this.startSwing('spin');
-      } else if (this.swing) {
-        this.queued = true;
-      } else if (this.recoverT <= 0) {
-        this.startSwing('normal');
+        this.releaseForceGrip(true, 36);
+      } else {
+        if (!sab.on) {
+          sab.on = true;
+          this.game.audio.ignite(true);
+        }
+        if (spinCombo && this.spinCD <= 0 && this.force >= 25 && !this.swing) {
+          this.startSwing('spin');
+        } else if (this.swing) {
+          this.queued = true;
+        } else if (this.recoverT <= 0) {
+          this.startSwing('normal');
+        }
       }
     }
 
-    // Jedi Academy hold-to-combo: holding attack repeats a fluid multi-hit combo chain!
-    if (sab.on && !this.swing && !this.isRolling && !this.blockHeld && !this.gripTarget && !this.flashActive && this.recoverT <= 0 && attackHeld) {
+    // Jedi Academy hold-to-combo: holding LMB/Square chains cleanly through the 3-hit directional sequence!
+    if (sab.on && !this.swing && !this.isRolling && !this.blockHeld && !this.gripTarget && !this.flashActive && !this.forceLightningActive && this.recoverT <= 0 && attackHeld) {
       this.startSwing('normal');
     }
   }
@@ -419,30 +503,51 @@ export class Player {
     const st = STANCES[this.stance];
     const mv = this.game.input.move();
     if (kind === 'normal' && this.stance === 2 && !this.grounded && mv.y > 0.25 && this.vel.y > -2) kind = 'dfa';
+
+    // Batman Arkham Knight Freeflow Magnetism: pull toward nearest enemy within 9.8 m!
+    const target = this.findArkhamTarget(mv.x, mv.y);
+    if (target) {
+      const dist = target.pos.distanceTo(this.pos);
+      const toE = _d.copy(target.pos).sub(this.pos);
+      if (toE.lengthSq() > 0.09) this.yaw = Math.atan2(toE.x, toE.z);
+      if (dist > 1.75 && dist <= 9.8) {
+        this.arkhamTarget = target;
+        this.arkhamDashT = clamp((dist - 1.5) / 22, 0.08, 0.26);
+        this.game.fx.burst(this.pos.clone().setY(this.pos.y + 0.9), st.hex, 12, 5.5, { life: 0.22, gravity: 0 });
+      } else {
+        this.arkhamTarget = null;
+        this.arkhamDashT = 0;
+      }
+    } else {
+      this.arkhamTarget = null;
+      this.arkhamDashT = 0;
+    }
+
     if (kind === 'spin') {
       this.force -= 25; this.spinCD = 2.6;
-      this.swing = { u: new THREE.Vector3(), t: 0, dur: 0.56, dmg: 38, kind, hit: new Set(), chain: 0, name: 'spin attack', lungeDone: false, whooshed: false };
+      this.swing = { u: new THREE.Vector3(), t: 0, dur: 0.54, dmg: 44, kind, hit: new Set(), chain: 0, name: 'spin attack', lungeDone: false, whooshed: false };
     } else if (kind === 'dfa') {
-      this.swing = { u: new THREE.Vector3(0, -1, 0), t: 0, dur: 0.62, dmg: 75, kind, hit: new Set(), chain: 0, name: 'death from above', lungeDone: false, whooshed: false };
+      this.swing = { u: new THREE.Vector3(0, -1, 0), t: 0, dur: 0.60, dmg: 95, kind, hit: new Set(), chain: 0, name: 'death from above', lungeDone: false, whooshed: false };
       this.vel.y = Math.max(this.vel.y, 7.6);
     } else {
-      const { u, name } = swingFromInput(mv.x, mv.y, this.chain);
-      const isFinisher = this.chain === st.chain - 1;
+      const { u, name, stepX, stepZ, spinFinisher } = swingFromInput(mv.x, mv.y, this.chain);
+      const stepIdx = this.chain % 3;
       this.swing = {
         u, t: 0,
-        dur: st.dur * (isFinisher ? 1.08 : 1.0),
-        dmg: Math.round(st.dmg * (isFinisher ? 1.18 : 1.0)),
-        kind, hit: new Set(), chain: this.chain, name, lungeDone: false, whooshed: false,
+        dur: st.dur * (spinFinisher ? 1.12 : 1.0),
+        dmg: Math.round(st.dmg * (spinFinisher ? 1.25 : 1.0)),
+        kind, hit: new Set(), chain: stepIdx, name, lungeDone: false, whooshed: false,
+        stepX, stepZ, spinFinisher,
       };
-      this.chain++;
+      this.chain = (stepIdx + 1) % 3;
     }
     this.queued = false;
     this.game.research.log('blade_attack', { kind, stance: st.name, dir: this.swing.name });
   }
 
   private triggerFlashLightningAttack() {
-    this.flashAttackCD = 1.5;
-    this.flashStrikeT = 0.48;
+    this.flashAttackCD = 1.4;
+    this.flashStrikeT = 0.52;
     const f = this.forward;
     const strikeCenter = this.pos.clone().addScaledVector(f, 4.2).setY(this.pos.y + 1.15);
     this.flashStrikeOrigin.copy(this.pos).setY(this.pos.y + 1.2);
@@ -451,23 +556,29 @@ export class Player {
     // Blazing forward lightning dash burst!
     this.vel.x = f.x * 26;
     this.vel.z = f.z * 26;
-    this.vel.y = Math.max(this.vel.y, 4.2);
+    this.vel.y = Math.max(this.vel.y, 4.0);
     this.avatar.oneShot('Spell_Simple_Shoot', { timeScale: 2.2 });
 
-    // Chain lightning into nearby enemies (up to 13 m!) + radial ground impact bolts
+    // Chain lightning into nearby enemies (115 dmg = instant 1-hit KO + immediate ragdoll launch on standard Stormtroopers!)
     let hits = 0;
     for (const e of this.game.enemies.ground) {
       if (!e.alive) continue;
       const dist = e.pos.distanceTo(strikeCenter);
-      if (dist < 13.5) {
-        e.damage(78, this.pos);
-        const kb = _d.copy(e.pos).sub(this.pos).setY(0).normalize().multiplyScalar(18).setY(6.5);
+      if (dist < 14.0) {
+        const kb = _d.copy(e.pos).sub(this.pos).setY(0);
+        if (kb.lengthSq() < 0.01) kb.copy(f);
+        kb.normalize().multiplyScalar(19).setY(7.2);
+        e.damage(115, this.pos);
         e.knockback(kb);
         this.flashStrikeTargets.push(e.pos.clone().setY(e.pos.y + 1.1));
-        this.game.fx.burst(e.pos.clone().setY(e.pos.y + 1.1), 0xffe860, 26, 9, { life: 0.42, gravity: 4 });
+        this.game.fx.burst(e.pos.clone().setY(e.pos.y + 1.1), 0xffe860, 30, 10, { life: 0.45, gravity: 4 });
         hits++;
       }
     }
+    // Also damage capital ship hangar Blast Doors / Reactors if inside a hangar!
+    const spaceAny = this.game.space as unknown as { hitHangarRadius?: (c: THREE.Vector3, r: number, d: number) => number };
+    hits += spaceAny?.hitHangarRadius?.(strikeCenter, 12, 85) ?? 0;
+
     // Also blast nearby Force props outward!
     const props = (this.game.world as { forceProps?: ForceProp[] }).forceProps;
     if (props) {
@@ -493,9 +604,9 @@ export class Player {
     this.flashShockRing.scale.setScalar(0.8);
     this.flashShockRing.visible = true;
 
-    this.game.fx.burst(strikeCenter, 0xffe44d, 75, 16, { life: 0.52, gravity: 5 });
-    this.game.fx.burst(strikeCenter, 0x5ff0ff, 55, 14, { life: 0.48, gravity: 2 });
-    this.game.fx.flash(strikeCenter, 0xfff4a0, 3.2, 0.28);
+    this.game.fx.burst(strikeCenter, 0xffe44d, 55, 14, { life: 0.48, gravity: 5 });
+    this.game.fx.burst(strikeCenter, 0x5ff0ff, 40, 12, { life: 0.44, gravity: 2 });
+    this.game.fx.flash(strikeCenter, 0xfff4a0, 1.35, 0.22);
     this.game.audio.lightningStrike();
     this.game.hitStop(0.058);
     this.game.cam.shake(0.72);
@@ -704,9 +815,46 @@ export class Player {
     for (const b of this.game.bolts.list) {
       if (!b.active || b.team !== 'enemy') continue;
       _d.copy(b.pos).sub(chest); const dist = _d.length(); _d.normalize();
-      if (dist < 13 && _d.dot(f) > 0.35) { b.vel.reflect(_d).multiplyScalar(1.2); b.team = 'player'; b.deflected = true; }
+      if (dist < 13 && _d.dot(f) > 0.35) { b.vel.reflect(_d).multiplyScalar(1.2); b.team = 'player'; b.deflected = true; b.damage = 32; }
     }
+    const spaceAny = this.game.space as unknown as { hitHangarRadius?: (c: THREE.Vector3, r: number, d: number) => number };
+    spaceAny?.hitHangarRadius?.(chest.clone().addScaledVector(f, 3.2), 6.5, 45);
     this.game.research.log('force_push', { affected: n });
+  }
+
+  private updateForceLightning(h: number) {
+    if (!this.forceLightningActive) {
+      this.forceLightningTickCD = 0;
+      return;
+    }
+    this.force = Math.max(0, this.force - 24 * h);
+    if (this.force <= 1) {
+      this.forceLightningActive = false;
+      return;
+    }
+    this.forceLightningTickCD -= h;
+    if (this.forceLightningTickCD <= 0) {
+      this.forceLightningTickCD = 0.16;
+      const f = this.forward;
+      const origin = this.pos.clone().setY(this.pos.y + 1.32).addScaledVector(f, 0.7);
+      let hits = 0;
+      for (const e of this.game.enemies.ground) {
+        if (!e.alive) continue;
+        _d.copy(e.pos).sub(this.pos);
+        const dist = _d.length();
+        _d.y = 0; _d.normalize();
+        if (dist < 15.5 && _d.dot(f) > 0.42) {
+          e.stagger?.(0.32);
+          e.damage(18, this.pos);
+          this.game.fx.burst(e.pos.clone().setY(e.pos.y + 1.1), 0x80d8ff, 8, 5, { life: 0.24, gravity: 2 });
+          hits++;
+        }
+      }
+      const spaceAny = this.game.space as unknown as { hitHangarRadius?: (c: THREE.Vector3, r: number, d: number) => number };
+      spaceAny?.hitHangarRadius?.(origin.clone().addScaledVector(f, 5.5), 6.5, 18);
+      if (hits > 0 || Math.random() < 0.35) this.game.audio.lightningZap();
+      if (hits > 0) this.game.input.rumble(55, 0.25, 0.35);
+    }
   }
 
   // ------------------------------------------------------------------ fixed-step physics
@@ -722,13 +870,32 @@ export class Player {
     this.force = Math.min(100, this.force + 12 * h);
     if (game.time - this.lastHurt > 4.5) this.health = Math.min(100, this.health + 6 * h);
     this.updateForceProps(h);
+    this.updateForceLightning(h);
 
     if (this.rollT > 0) {
       this.rollT -= h;
       const spd = 9.2 * (0.55 + 0.45 * (this.rollT / 0.46));
       this.vel.x = this.rollDir.x * spd;
       this.vel.z = this.rollDir.z * spd;
+    } else if (this.arkhamDashT > 0 && this.arkhamTarget && this.arkhamTarget.alive) {
+      // Batman Arkham Knight Freeflow magnetic glide straight into striking distance!
+      this.arkhamDashT -= h;
+      const toE = _d.copy(this.arkhamTarget.pos).sub(this.pos);
+      toE.y = 0;
+      const dist = toE.length();
+      if (dist <= 1.65) {
+        this.arkhamDashT = 0;
+        this.vel.x *= 0.25;
+        this.vel.z *= 0.25;
+      } else {
+        toE.divideScalar(dist);
+        this.yaw = Math.atan2(toE.x, toE.z);
+        const glideSpd = clamp(dist * 11, 14, 24);
+        this.vel.x = toE.x * glideSpd;
+        this.vel.z = toE.z * glideSpd;
+      }
     } else {
+      this.arkhamDashT = 0;
       const mv = inp.move();
       const camYaw = game.cam.yaw;
       const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
@@ -748,7 +915,7 @@ export class Player {
         speed = Math.max(speed, flashTop);
       }
       if (this.swing) speed *= this.swing.kind === 'spin' ? 0.60 : STANCES[this.stance].moveMul;
-      if (this.blockHeld) speed *= 0.68;
+      if (this.blockHeld || this.forceLightningActive) speed *= 0.58;
       if (this.swimming && !this.flashWaterRun) speed = 2.8;
       const tx = wx * speed, tz = wz * speed;
       const acc = this.flashCharge > 0.15 ? 115 : this.saberOn && this.grounded ? 68 : (this.grounded || this.swimming ? 46 : 9);
@@ -757,30 +924,23 @@ export class Player {
       if (dl > maxD) { this.vel.x += (dvx / dl) * maxD; this.vel.z += (dvz / dl) * maxD; }
       else { this.vel.x = tx; this.vel.z = tz; }
 
-      // Forward lunge during swing windup -> strike (with soft melee magnetic aim toward nearby enemy!)
-      if (this.swing && !this.swing.lungeDone && this.swing.t >= this.swing.dur * 0.16) {
+      // Directional Jedi Academy step impulse during swing windup -> strike!
+      if (this.swing && !this.swing.lungeDone && this.swing.t >= this.swing.dur * 0.15) {
         this.swing.lungeDone = true;
-        let aimTarget: GroundEnemy | null = this.lockTarget?.alive ? this.lockTarget : null;
-        if (!aimTarget) {
-          let bestD = 5.5;
-          for (const e of game.enemies.ground) {
-            if (!e.alive) continue;
-            const d = e.pos.distanceTo(this.pos);
-            if (d < bestD) { bestD = d; aimTarget = e; }
-          }
-        }
+        const aimTarget = this.arkhamTarget?.alive ? this.arkhamTarget : (this.lockTarget?.alive ? this.lockTarget : null);
         if (aimTarget) {
           const toE = _d.copy(aimTarget.pos).sub(this.pos);
-          if (toE.lengthSq() > 0.25) {
-            this.yaw = Math.atan2(toE.x, toE.z);
-          }
+          if (toE.lengthSq() > 0.2) this.yaw = Math.atan2(toE.x, toE.z);
         }
         const f = this.forward;
-        const lunge = this.swing.kind === 'spin' ? 4.5 : STANCES[this.stance].lunge;
+        const leftX = Math.cos(this.yaw), leftZ = -Math.sin(this.yaw);
+        const lunge = (this.swing.kind === 'spin' ? 4.5 : STANCES[this.stance].lunge) * (this.swing.spinFinisher ? 1.18 : 1.0);
         const distToTarget = aimTarget ? aimTarget.pos.distanceTo(this.pos) : 99;
-        const clampedLunge = distToTarget < 1.85 ? lunge * 0.25 : lunge;
-        this.vel.x += f.x * clampedLunge;
-        this.vel.z += f.z * clampedLunge;
+        const scale = distToTarget < 1.8 ? 0.25 : 1.0;
+        const sX = this.swing.stepX ?? 0;
+        const sZ = this.swing.stepZ ?? 1;
+        this.vel.x += (f.x * sZ + leftX * sX) * lunge * scale;
+        this.vel.z += (f.z * sZ + leftZ * sX) * lunge * scale;
       }
 
       // Facing: locked onto duel target > strafe-locked to camera when blade lit > movement direction
@@ -814,6 +974,8 @@ export class Player {
     const oldX = this.pos.x, oldZ = this.pos.z, oldY = this.pos.y;
     this.pos.addScaledVector(this.vel, h);
     phys.pushOut(this.pos, 0.35, 1.7, 0.55);
+    const spaceHangarPush = game.space as unknown as { hangarPushOut?: (p: THREE.Vector3, r: number, ht: number) => boolean };
+    spaceHangarPush?.hangarPushOut?.(this.pos, 0.38, 1.7);
 
     const g = phys.ground(this.pos.x, this.pos.z, oldY + 0.65, _g);
     const stepCap = this.flashCharge > 0.25 ? 1.15 : 0.6;
@@ -854,9 +1016,9 @@ export class Player {
         game.audio.swing(basePitch + this.swing.chain * 0.06);
       }
       const st = STANCES[this.stance];
-      const wantsChain = this.swing.kind === 'normal' && (this.queued || this.attackHeld) && this.chain < st.chain;
-      // In JKA, chained attacks blend smoothly out of the strike follow-through (~78% of duration)
-      const chainReady = wantsChain && this.swing.t >= this.swing.dur * 0.78;
+      const wantsChain = this.swing.kind === 'normal' && (this.queued || this.attackHeld) && this.swing.chain < st.chain - 1;
+      // In JKA, chained attacks blend smoothly out of the strike follow-through (~76% of duration)
+      const chainReady = wantsChain && this.swing.t >= this.swing.dur * 0.76;
       const done = this.swing.kind === 'dfa' ? this.grounded && this.swing.t > 0.25 : this.swing.t >= this.swing.dur;
       if (chainReady) {
         this.swing = null;
@@ -864,10 +1026,15 @@ export class Player {
       } else if (done) {
         const kind = this.swing.kind;
         this.swing = null;
-        if (kind === 'normal' && wantsChain) this.startSwing('normal');
-        else { this.chain = 0; this.recoverT = st.recover; this.queued = false; }
+        if (kind === 'normal' && (this.queued || this.attackHeld)) {
+          if (wantsChain) this.startSwing('normal');
+          else { this.chain = 0; this.recoverT = st.recover; this.queued = false; }
+        } else {
+          this.recoverT = st.recover;
+          this.queued = false;
+        }
       }
-    } else if (this.recoverT < -0.45) {
+    } else if (this.recoverT < -0.55) {
       this.chain = 0;
     }
 
@@ -949,6 +1116,24 @@ export class Player {
         this.game.input.rumble(this.stance === 2 ? 150 : 85, 0.5, this.stance === 2 ? 0.85 : 0.45);
       }
     }
+
+    // Also check lightsaber hits against capital ship hangar Blast Doors & Reactor Cores!
+    const spaceHangar = this.game.space as unknown as {
+      hitHangarSegment?: (a: THREE.Vector3, b: THREE.Vector3, dmg: number) => { hit: boolean; point: THREE.Vector3; label: string; destroyed: boolean } | null;
+    };
+    const hangarHitKey = this.game.space;
+    if (spaceHangar?.hitHangarSegment && !this.swing.hit.has(hangarHitKey)) {
+      const hh = spaceHangar.hitHangarSegment(this.bladeA, this.bladeB, this.swing.dmg)
+        ?? (rearTip ? spaceHangar.hitHangarSegment(this.bladeA, rearTip, this.swing.dmg) : null);
+      if (hh?.hit) {
+        this.swing.hit.add(hangarHitKey);
+        this.game.fx.burst(hh.point, hh.destroyed ? 0xffa030 : 0xffe490, hh.destroyed ? 50 : 24, 8, { life: 0.45 });
+        this.game.fx.flash(hh.point, 0xffffff, 1.0, 0.14);
+        this.game.audio.clash();
+        this.game.cam.shake(hh.destroyed ? 0.55 : 0.22);
+        this.game.input.rumble(120, 0.55, 0.65);
+      }
+    }
   }
 
   private respawn() {
@@ -956,6 +1141,11 @@ export class Player {
     this.health = 100; this.force = 100;
     this.avatar.clearShot(0);
     this.avatar.play('Idle_Loop', 0);
+    const o66 = this.game.order66 as unknown as { active?: boolean; respawnAtCheckpoint?: () => void };
+    if (o66?.active && o66.respawnAtCheckpoint) {
+      o66.respawnAtCheckpoint();
+      return;
+    }
     this.place(this.respawnPoint.x, this.respawnPoint.z, this.yaw);
   }
 
@@ -984,6 +1174,8 @@ export class Player {
     this.autoBlock = Math.max(0, this.autoBlock - dt * 3.5);
     const wantBlock = this.blockHeld ? 1 : this.autoBlock;
     this.blockBlend = dt > 0 ? damp(this.blockBlend, wantBlock, 18, dt) : wantBlock;
+    const wantZoom = this.blockHeld ? 1 : 0;
+    this.blockZoom = dt > 0 ? damp(this.blockZoom, wantZoom, 12, dt) : wantZoom;
     const armed = sab.on || sab.extended > 0;
 
     // Smooth Flash intensity driven by charge + movement speed
@@ -1011,32 +1203,26 @@ export class Player {
 
     av.update(dt);
 
-    // Update 3D Speed Force lightning bolts, lightning strike web, Force Grip visuals & FOV warp
+    // Update 3D Speed Force glowing bolts, lightning strike web, Force Lightning, Force Grip visuals & FOV warp/block zoom
     this.updateFlashFX(dt, horiz, speedRatio);
     this.updateStrikeAndGripFX(dt);
 
+    const castingLeft = !!this.gripTarget || this.forceLightningActive;
     if (armed && !this.isRolling) {
       const pose = bladePose(this.swing, this.stance, this.blockBlend, _h, _d, this.game.time);
       sab.pose(_h, _d);
-      const twoHanded = !this.gripTarget && (STANCES[this.stance].twoHanded || !!this.swing || this.blockBlend > 0.25);
+      const twoHanded = !castingLeft && (STANCES[this.stance].twoHanded || !!this.swing || this.blockBlend > 0.25);
       poseAvatarToSaber(av, twoHanded, pose.twistYaw, pose.twistPitch);
-      // Iconic Force Unleashed raised left palm telekinesis pose while gripping!
+    }
+    // Iconic raised left palm pose while channeling Force Grip or Force Lightning!
+    if (castingLeft && !this.isRolling) {
+      const handTarget = this.pos.clone().setY(this.pos.y + 1.38).addScaledVector(this.forward, 0.70).add(_d.set(Math.cos(this.yaw) * 0.22, 0, -Math.sin(this.yaw) * 0.22));
+      const pole = this.pos.clone().setY(this.pos.y + 1.05).addScaledVector(this.forward, -0.3);
+      av.reachWorld('L', handTarget, pole, 1);
+
       if (this.gripTarget) {
         const tgtPos = this.gripTarget.kind === 'prop' ? this.gripTarget.prop.pos : this.gripTarget.enemy.pos;
-        const handTarget = this.pos.clone().setY(this.pos.y + 1.38).addScaledVector(this.forward, 0.68).add(_d.set(Math.cos(this.yaw) * 0.24, 0, -Math.sin(this.yaw) * 0.24));
-        const pole = this.pos.clone().setY(this.pos.y + 1.05).addScaledVector(this.forward, -0.3);
-        av.reachWorld('L', handTarget, pole, 1);
-        // Update cyan Force tether from raised left hand to floating object!
-        const pts = this.gripBeamPts;
-        const segs = pts.length / 3 - 1;
-        for (let s = 0; s <= segs; s++) {
-          const u = s / segs;
-          const arch = Math.sin(u * Math.PI) * 0.25;
-          pts[s * 3] = handTarget.x + (tgtPos.x - handTarget.x) * u + (Math.random() - 0.5) * 0.14 * arch;
-          pts[s * 3 + 1] = handTarget.y + (tgtPos.y - handTarget.y) * u + arch + (Math.random() - 0.5) * 0.14 * arch;
-          pts[s * 3 + 2] = handTarget.z + (tgtPos.z - handTarget.z) * u + (Math.random() - 0.5) * 0.14 * arch;
-        }
-        (this.gripBeam.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+        this.gripBeam.setArc(handTarget, tgtPos, this.gripBeamPts, 0.16, 0.28, 1.0);
         this.gripBeam.visible = true;
         this.gripRing.position.copy(tgtPos);
         this.gripRing.rotation.z += dt * 4.5;
@@ -1048,6 +1234,33 @@ export class Player {
           if (Math.random() < 0.35) this.game.fx.burst(tgtPos, 0x62d8ff, 2, 2.5, { life: 0.28, gravity: -2 });
         }
       }
+
+      if (this.forceLightningActive) {
+        const f = this.forward;
+        const targets: THREE.Vector3[] = [];
+        for (const e of this.game.enemies.ground) {
+          if (!e.alive) continue;
+          _d.copy(e.pos).sub(this.pos);
+          const dist = _d.length();
+          _d.y = 0; _d.normalize();
+          if (dist < 15.5 && _d.dot(f) > 0.38) targets.push(e.pos.clone().setY(e.pos.y + 1.15));
+        }
+        this.forceLightningLight.position.copy(handTarget).addScaledVector(f, 1.2);
+        this.forceLightningLight.intensity = 3.2 + Math.sin(this.game.time * 55) * 1.1;
+        for (let i = 0; i < this.forceLightningBolts.length; i++) {
+          const b = this.forceLightningBolts[i];
+          const aim = targets[i % Math.max(1, targets.length)] ?? handTarget.clone()
+            .addScaledVector(f, 8.5 + (i % 2) * 3.5)
+            .add(new THREE.Vector3((Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 1.4 - 0.35, (Math.random() - 0.5) * 2.2));
+          b.bolt.setArc(handTarget, aim, b.pts, 0.55, 0.25, 1.05);
+          b.bolt.setOpacity(0.95);
+          b.bolt.visible = true;
+        }
+      }
+    }
+    if (!this.forceLightningActive) {
+      for (const b of this.forceLightningBolts) b.bolt.visible = false;
+      this.forceLightningLight.intensity = 0;
     }
     sab.update(dt, armed && !this.isRolling, !!this.swing && this.bladeActive);
   }
@@ -1059,33 +1272,24 @@ export class Player {
     }
     if (this.flashStrikeT > 0) {
       this.flashStrikeT = Math.max(0, this.flashStrikeT - dt);
-      const life = this.flashStrikeT / 0.48;
+      const life = this.flashStrikeT / 0.52;
       // Expanding golden-cyan electric ground shockwave ring
-      const sc = 0.8 + (1 - life) * 14.5;
+      const sc = 0.8 + (1 - life) * 15.5;
       this.flashShockRing.scale.setScalar(sc);
-      (this.flashShockRing.material as THREE.MeshBasicMaterial).opacity = life * 0.9;
+      (this.flashShockRing.material as THREE.MeshBasicMaterial).opacity = life * 0.92;
       this.flashShockRing.visible = life > 0.02;
-      // Re-jagged the 8 branching chain-lightning bolts
+      // Re-jagged the 8 thick glowing plasma chain-lightning bolts
       for (let i = 0; i < this.flashStrikeBolts.length; i++) {
         const b = this.flashStrikeBolts[i];
         const tgt = this.flashStrikeTargets[i];
-        b.line.visible = life > 0.02 && !!tgt;
+        b.bolt.visible = life > 0.02 && !!tgt;
         if (!tgt) continue;
-        (b.line.material as THREE.LineBasicMaterial).opacity = Math.min(1, life * 1.6);
-        const pts = b.pts;
-        const segs = pts.length / 3 - 1;
-        for (let s = 0; s <= segs; s++) {
-          const u = s / segs;
-          const amp = Math.sin(u * Math.PI) * 1.15;
-          pts[s * 3] = this.flashStrikeOrigin.x + (tgt.x - this.flashStrikeOrigin.x) * u + (Math.random() - 0.5) * amp;
-          pts[s * 3 + 1] = this.flashStrikeOrigin.y + (tgt.y - this.flashStrikeOrigin.y) * u + Math.sin(u * Math.PI) * 1.2 + (Math.random() - 0.5) * amp * 0.7;
-          pts[s * 3 + 2] = this.flashStrikeOrigin.z + (tgt.z - this.flashStrikeOrigin.z) * u + (Math.random() - 0.5) * amp;
-        }
-        (b.line.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+        b.bolt.setOpacity(Math.min(1, life * 1.7));
+        b.bolt.setArc(this.flashStrikeOrigin, tgt, b.pts, 0.95, 1.25, 0.7 + life * 0.65);
       }
     } else if (this.flashShockRing.visible) {
       this.flashShockRing.visible = false;
-      for (const b of this.flashStrikeBolts) b.line.visible = false;
+      for (const b of this.flashStrikeBolts) b.bolt.visible = false;
     }
   }
 
@@ -1093,31 +1297,32 @@ export class Player {
     const inten = this.flashIntensity;
     const active = inten > 0.06;
 
-    // Dynamic FOV warp (70° -> 94°)
-    const wantFov = 70 + inten * (10 + speedRatio * 15);
-    this.game.camera.fov = dt > 0 ? damp(this.game.camera.fov, wantFov, 7, dt) : wantFov;
+    // Dynamic FOV: widens to 94° during Flash Super-Speed, or zooms smoothly to 58° while blocking with RMB/L2!
+    const wantFov = 70 + inten * (10 + speedRatio * 15) - this.blockZoom * 12;
+    this.game.camera.fov = dt > 0 ? damp(this.game.camera.fov, wantFov, 9, dt) : wantFov;
     this.game.camera.updateProjectionMatrix();
 
     if (!active) {
-      for (const b of this.flashBolts) b.line.visible = false;
+      for (const b of this.flashBolts) b.bolt.visible = false;
       this.flashLight.intensity = 0;
       return;
     }
 
     this.flashLight.position.set(this.pos.x, this.pos.y + 1.15, this.pos.z);
-    this.flashLight.intensity = (1.6 + Math.sin(this.game.time * 48) * 0.6) * inten;
+    this.flashLight.intensity = (2.6 + Math.sin(this.game.time * 48) * 0.9) * inten;
 
-    // Re-jagged the 5 Speed Force lightning ribbons ~30 times/sec
+    // Re-jagged the 5 glowing Speed Force plasma lightning ribbons ~30 times/sec
     this.flashBoltTimer -= dt;
     if (this.flashBoltTimer <= 0) {
       this.flashBoltTimer = 0.032;
-      const trailLen = 1.6 + speedRatio * 5.8;
+      const trailLen = 1.8 + speedRatio * 6.0;
       const vx = horiz > 1.5 ? -this.vel.x / horiz : -Math.sin(this.yaw);
       const vz = horiz > 1.5 ? -this.vel.z / horiz : -Math.cos(this.yaw);
       const rx = -vz, rz = vx;
       for (let bi = 0; bi < this.flashBolts.length; bi++) {
         const b = this.flashBolts[bi];
-        b.line.visible = true;
+        b.bolt.visible = true;
+        b.bolt.setOpacity(0.65 + inten * 0.35);
         const pts = b.pts;
         const segs = pts.length / 3 - 1;
         const startY = 0.35 + (bi / this.flashBolts.length) * 1.25 + (Math.random() - 0.5) * 0.25;
@@ -1132,7 +1337,7 @@ export class Player {
           pts[s * 3 + 1] = Math.max(this.pos.y + 0.08, this.pos.y + yOff);
           pts[s * 3 + 2] = this.pos.z + vz * dist + rz * side;
         }
-        (b.line.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+        b.bolt.setPath(pts, 0.8 + inten * 0.55);
       }
     }
 

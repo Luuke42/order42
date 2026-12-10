@@ -1,9 +1,16 @@
 import * as THREE from 'three';
 import type { Game } from '../game';
 import type { Bolt } from '../fx/bolts';
+import type { ShipVariant } from '../vehicles/ship';
 import { addInkOutline, toonMat } from '../core/toon';
 import { clamp, distPointSeg3, lerp, mulberry32, smoothstep } from '../core/math';
-import { buildAWingMesh, buildTieInterceptorMesh } from '../entities/shipMeshes';
+import {
+  buildAWingMesh,
+  buildTieBomberMesh,
+  buildTieInterceptorMesh,
+  buildXWingMesh,
+} from '../entities/shipMeshes';
+import { buildArc170Mesh } from '../entities/arc170Mesh';
 
 export const SPACE_START_ALT = 300;
 export const SPACE_FULL_ALT = 720;
@@ -19,6 +26,27 @@ export interface SpaceTarget {
   damage(n: number): void;
 }
 
+export interface HangarShipSpot {
+  id: string;
+  hangarId: string;
+  pos: THREE.Vector3;
+  yaw: number;
+  variant: ShipVariant;
+  faction: 'empire' | 'alliance';
+  mesh: THREE.Object3D;
+  taken: boolean;
+}
+
+export interface HangarZoneInfo {
+  id: string;
+  shipName: string;
+  faction: 'empire' | 'alliance';
+  floorY: number;
+  exitPos: THREE.Vector3;
+  exitDir: THREE.Vector3;
+  meltdownT: number;
+}
+
 export interface SpaceBattleStatus {
   enemyFighters: number;
   friendlyFighters: number;
@@ -29,6 +57,7 @@ export interface SpaceBattleStatus {
   sdDestroyed: boolean;
   frigatesAlive: number;
   frigatesTotal: number;
+  activeMeltdown: { shipName: string; timeLeft: number; inside: boolean } | null;
 }
 
 // Reusable scratch math objects (isolated per subsystem so nested calls never alias!)
@@ -37,6 +66,9 @@ const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
 const _colLocal = new THREE.Vector3();
 const _frigLocal = new THREE.Vector3();
+const _hangarLocalA = new THREE.Vector3();
+const _hangarLocalB = new THREE.Vector3();
+const _hangarHitPt = new THREE.Vector3();
 const _boltDir = new THREE.Vector3();
 const _rayEnd = new THREE.Vector3();
 const _hitNorm = new THREE.Vector3();
@@ -68,7 +100,207 @@ const COL_HEMI_SKY_SPACE = new THREE.Color(0x88b4ff);
 const COL_HEMI_GND_LOW = new THREE.Color(0x7a6a55);
 const COL_HEMI_GND_SPACE = new THREE.Color(0x1b2844);
 
+// Shared geometries & materials for mobile performance across all capital ships & hangars
+interface SharedCapitalAssets {
+  impHullLight: THREE.Material;
+  impHullMid: THREE.Material;
+  impDreadMid: THREE.Material;
+  impSlate: THREE.Material;
+  darkMetal: THREE.Material;
+  scorched: THREE.Material;
+  impCrimson: THREE.Material;
+  allCream: THREE.Material;
+  allCrimson: THREE.Material;
+  allCobalt: THREE.Material;
+  allSlate: THREE.Material;
+  deckDark: THREE.Material;
+  deckPlate: THREE.Material;
+  deckStripeYellow: THREE.Material;
+  crateOrange: THREE.Material;
+  crateOlive: THREE.Material;
+  hazardYellow: THREE.MeshBasicMaterial;
+  cyanWindow: THREE.MeshBasicMaterial;
+  warmWindow: THREE.MeshBasicMaterial;
+  shieldCyan: THREE.MeshBasicMaterial;
+  turboGreen: THREE.MeshBasicMaterial;
+  turboRed: THREE.MeshBasicMaterial;
+  ionDiscMat: THREE.MeshBasicMaterial;
+  amberBeaconMat: THREE.MeshBasicMaterial;
+  cyanBeaconMat: THREE.MeshBasicMaterial;
+  whiteCoreMat: THREE.MeshBasicMaterial;
+  moltenMat: THREE.MeshBasicMaterial;
+  sdHullGeo: THREE.BufferGeometry;
+  sdBridgeGeo: THREE.BufferGeometry;
+  cruiserHullGeo: THREE.BufferGeometry;
+  ionConeOuterGeo: THREE.BufferGeometry;
+  ionConeCoreGeo: THREE.BufferGeometry;
+}
+
+let _sharedAssets: SharedCapitalAssets | null = null;
+
+function getSharedCapitalAssets(): SharedCapitalAssets {
+  if (_sharedAssets) return _sharedAssets;
+
+  // 1. Shared 360m Star Destroyer Wedge Hull Geometry (clamped >= -5.4 so ventral hangar ceiling at -6.0 is 100% clear)
+  const wedgeShape = new THREE.Shape();
+  wedgeShape.moveTo(0, 185);
+  wedgeShape.lineTo(112, -135);
+  wedgeShape.lineTo(86, -175);
+  wedgeShape.lineTo(-86, -175);
+  wedgeShape.lineTo(-112, -135);
+  wedgeShape.closePath();
+
+  const sdHullGeo = new THREE.ExtrudeGeometry(wedgeShape, {
+    depth: 28,
+    bevelEnabled: true,
+    bevelThickness: 3.0,
+    bevelSize: 2.2,
+    bevelSegments: 1,
+  });
+  sdHullGeo.rotateX(Math.PI / 2);
+  sdHullGeo.translate(0, 14, 0);
+
+  const sdp = sdHullGeo.attributes.position;
+  for (let i = 0; i < sdp.count; i++) {
+    const x = sdp.getX(i);
+    const y = sdp.getY(i);
+    const z = sdp.getZ(i);
+    const u = clamp((z + 175) / 360, 0, 1);
+    const maxEdgeX = z < -135 ? lerp(86, 112, (z + 175) / 40) : Math.max(2.5, lerp(112, 1.5, (z + 135) / 320));
+    const latFrac = clamp(Math.abs(x) / maxEdgeX, 0, 1);
+    const longScale = lerp(1.08, 0.14, Math.pow(u, 0.92));
+    const latScale = 1.0 - 0.56 * Math.pow(latFrac, 0.9);
+    sdp.setY(i, Math.max(-5.4, y * longScale * latScale));
+  }
+  sdHullGeo.computeVertexNormals();
+
+  // 2. Shared Star Destroyer Wide Hammerhead Bridge Geometry
+  const bridgeShape = new THREE.Shape();
+  bridgeShape.moveTo(-22, 6.5);
+  bridgeShape.lineTo(22, 6.5);
+  bridgeShape.lineTo(29, 1.2);
+  bridgeShape.lineTo(29, -2.5);
+  bridgeShape.lineTo(23, -6.5);
+  bridgeShape.lineTo(-23, -6.5);
+  bridgeShape.lineTo(-29, -2.5);
+  bridgeShape.lineTo(-29, 1.2);
+  bridgeShape.closePath();
+  const sdBridgeGeo = new THREE.ExtrudeGeometry(bridgeShape, {
+    depth: 16,
+    bevelEnabled: true,
+    bevelThickness: 1.2,
+    bevelSize: 1.0,
+    bevelSegments: 1,
+  });
+  sdBridgeGeo.translate(0, 0, -8);
+
+  // 3. Shared 250m Alliance Capital Cruiser Spearhead Upper Hull Geometry (clamped >= -3.9 so ventral hangar ceiling at -4.5 is 100% clear)
+  const cruiserShape = new THREE.Shape();
+  cruiserShape.moveTo(0, 128);
+  cruiserShape.lineTo(14, 112);
+  cruiserShape.lineTo(33, 52);
+  cruiserShape.lineTo(37, -42);
+  cruiserShape.lineTo(27, -114);
+  cruiserShape.lineTo(-27, -114);
+  cruiserShape.lineTo(-37, -42);
+  cruiserShape.lineTo(-33, 52);
+  cruiserShape.lineTo(-14, 112);
+  cruiserShape.closePath();
+
+  const cruiserHullGeo = new THREE.ExtrudeGeometry(cruiserShape, {
+    depth: 18,
+    bevelEnabled: true,
+    bevelThickness: 2.5,
+    bevelSize: 2.2,
+    bevelSegments: 1,
+  });
+  cruiserHullGeo.rotateX(Math.PI / 2);
+  cruiserHullGeo.translate(0, 13.5, 0);
+
+  const chp = cruiserHullGeo.attributes.position;
+  for (let i = 0; i < chp.count; i++) {
+    const x = chp.getX(i);
+    const y = chp.getY(i);
+    const z = chp.getZ(i);
+    const fwdT = smoothstep(38, 128, z);
+    const latT = clamp(Math.abs(x) / 39, 0, 1);
+    const scaledY = y * (1 - 0.44 * fwdT) * (1 - 0.30 * latT);
+    chp.setY(i, Math.max(-3.9, scaledY));
+  }
+  cruiserHullGeo.computeVertexNormals();
+
+  const ionConeOuterGeo = new THREE.ConeGeometry(1, 1, 14, 1, true).translate(0, 0.5, 0).rotateX(-Math.PI / 2);
+  const ionConeCoreGeo = new THREE.ConeGeometry(0.56, 0.65, 12).translate(0, 0.325, 0).rotateX(-Math.PI / 2);
+
+  _sharedAssets = {
+    impHullLight: toonMat(0xd0d7e0),
+    impHullMid: toonMat(0xa5b0be),
+    impDreadMid: toonMat(0x909dad),
+    impSlate: toonMat(0x556070),
+    darkMetal: toonMat(0x232a35),
+    scorched: toonMat(0x1a1d22),
+    impCrimson: toonMat(0x8c2228),
+    allCream: toonMat(0xe8e2d5),
+    allCrimson: toonMat(0xc2272c),
+    allCobalt: toonMat(0x285ea8),
+    allSlate: toonMat(0x5b6675),
+    deckDark: toonMat(0x28303c),
+    deckPlate: toonMat(0x3a4556),
+    deckStripeYellow: toonMat(0xd8a628),
+    crateOrange: toonMat(0xc86428),
+    crateOlive: toonMat(0x4d5d4e),
+    hazardYellow: new THREE.MeshBasicMaterial({ color: 0xffc832 }),
+    cyanWindow: new THREE.MeshBasicMaterial({ color: 0x92f4ff }),
+    warmWindow: new THREE.MeshBasicMaterial({ color: 0xffe9b0 }),
+    shieldCyan: new THREE.MeshBasicMaterial({ color: 0x56f0ff }),
+    turboGreen: new THREE.MeshBasicMaterial({ color: 0x52ff74 }),
+    turboRed: new THREE.MeshBasicMaterial({ color: 0xff5248 }),
+    ionDiscMat: new THREE.MeshBasicMaterial({ color: 0xbaf6ff }),
+    amberBeaconMat: new THREE.MeshBasicMaterial({ color: 0xffb838 }),
+    cyanBeaconMat: new THREE.MeshBasicMaterial({ color: 0x52f2ff }),
+    whiteCoreMat: new THREE.MeshBasicMaterial({ color: 0xf4ffff }),
+    moltenMat: new THREE.MeshBasicMaterial({ color: 0xff7a22 }),
+    sdHullGeo,
+    sdBridgeGeo,
+    cruiserHullGeo,
+    ionConeOuterGeo,
+    ionConeCoreGeo,
+  };
+  return _sharedAssets;
+}
+
+let _sharedIonOuterMat: THREE.MeshBasicMaterial | null = null;
+let _sharedIonCoreMat: THREE.MeshBasicMaterial | null = null;
+
 function createIonPlume(radius: number, length: number, coreHex = 0xdffbff, outerHex = 0x2ec4ff): THREE.Mesh {
+  const assets = getSharedCapitalAssets();
+  if (coreHex === 0xdffbff && outerHex === 0x2ec4ff) {
+    if (!_sharedIonOuterMat) {
+      _sharedIonOuterMat = new THREE.MeshBasicMaterial({
+        color: outerHex,
+        transparent: true,
+        opacity: 0.56,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+    }
+    if (!_sharedIonCoreMat) {
+      _sharedIonCoreMat = new THREE.MeshBasicMaterial({
+        color: coreHex,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+    }
+    const outer = new THREE.Mesh(assets.ionConeOuterGeo, _sharedIonOuterMat);
+    outer.scale.set(radius, radius, length);
+    const core = new THREE.Mesh(assets.ionConeCoreGeo, _sharedIonCoreMat);
+    outer.add(core);
+    return outer;
+  }
+
   const outerMat = new THREE.MeshBasicMaterial({
     color: outerHex,
     transparent: true,
@@ -84,14 +316,9 @@ function createIonPlume(radius: number, length: number, coreHex = 0xdffbff, oute
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const outer = new THREE.Mesh(
-    new THREE.ConeGeometry(radius, length, 14, 1, true).translate(0, length / 2, 0).rotateX(-Math.PI / 2),
-    outerMat,
-  );
-  const core = new THREE.Mesh(
-    new THREE.ConeGeometry(radius * 0.56, length * 0.65, 12).translate(0, (length * 0.65) / 2, 0).rotateX(-Math.PI / 2),
-    coreMat,
-  );
+  const outer = new THREE.Mesh(assets.ionConeOuterGeo, outerMat);
+  outer.scale.set(radius, radius, length);
+  const core = new THREE.Mesh(assets.ionConeCoreGeo, coreMat);
   outer.add(core);
   return outer;
 }
@@ -129,9 +356,73 @@ function createRadialShockRingGeo(innerR = 0.56, outerR = 1.0, segs = 64): THREE
   return g;
 }
 
+/** Closest point from a 3D segment (a -> b) to an axis-aligned box [minX..maxX, minY..maxY, minZ..maxZ]. */
+function segIntersectsLocalAABB(
+  a: THREE.Vector3,
+  b: THREE.Vector3,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+  minZ: number,
+  maxZ: number,
+  pad: number,
+  outPt: THREE.Vector3,
+): boolean {
+  const bx0 = minX - pad;
+  const bx1 = maxX + pad;
+  const by0 = minY - pad;
+  const by1 = maxY + pad;
+  const bz0 = minZ - pad;
+  const bz1 = maxZ + pad;
+
+  let t0 = 0;
+  let t1 = 1;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const dz = b.z - a.z;
+
+  const clip = (p: number, q: number): boolean => {
+    if (Math.abs(p) < 1e-8) return q >= 0;
+    const r = q / p;
+    if (p < 0) {
+      if (r > t1) return false;
+      if (r > t0) t0 = r;
+    } else {
+      if (r < t0) return false;
+      if (r < t1) t1 = r;
+    }
+    return true;
+  };
+
+  if (
+    !clip(-dx, a.x - bx0) ||
+    !clip(dx, bx1 - a.x) ||
+    !clip(-dy, a.y - by0) ||
+    !clip(dy, by1 - a.y) ||
+    !clip(-dz, a.z - bz0) ||
+    !clip(dz, bz1 - a.z)
+  ) {
+    return false;
+  }
+
+  const tm = 0.5 * (t0 + t1);
+  outPt.set(a.x + dx * tm, a.y + dy * tm, a.z + dz * tm);
+  return true;
+}
+
+const _tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+function _debrisRotEuler(x: number, y: number, z: number): THREE.Euler {
+  return _tmpEuler.set(x, y, z, 'YXZ');
+}
+
 // ============================================================================
 // Expanding 3D Plasma / Hyperspace Shockwave Sphere + Tilted Shockwave Ring
 // ============================================================================
+let _sharedShockSphereGeo: THREE.SphereGeometry | null = null;
+let _sharedShockRingGeo: THREE.RingGeometry | null = null;
+let _sharedShockTorusGeo: THREE.TorusGeometry | null = null;
+
 class ShockwaveEffect {
   readonly group = new THREE.Group();
   private readonly coreSphere: THREE.Mesh;
@@ -154,6 +445,10 @@ class ShockwaveEffect {
   private mode: 'plasma' | 'hyperspace' = 'plasma';
 
   constructor(parent: THREE.Group) {
+    if (!_sharedShockSphereGeo) _sharedShockSphereGeo = new THREE.SphereGeometry(1, 24, 18);
+    if (!_sharedShockRingGeo) _sharedShockRingGeo = createRadialShockRingGeo(0.55, 1.0, 64);
+    if (!_sharedShockTorusGeo) _sharedShockTorusGeo = new THREE.TorusGeometry(0.86, 0.026, 10, 64);
+
     this.coreMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
@@ -162,7 +457,7 @@ class ShockwaveEffect {
       depthWrite: false,
       fog: false,
     });
-    this.coreSphere = new THREE.Mesh(new THREE.SphereGeometry(1, 22, 16), this.coreMat);
+    this.coreSphere = new THREE.Mesh(_sharedShockSphereGeo, this.coreMat);
     this.coreSphere.frustumCulled = false;
 
     this.plasmaMat = new THREE.MeshBasicMaterial({
@@ -174,7 +469,7 @@ class ShockwaveEffect {
       side: THREE.DoubleSide,
       fog: false,
     });
-    this.plasmaSphere = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 20), this.plasmaMat);
+    this.plasmaSphere = new THREE.Mesh(_sharedShockSphereGeo, this.plasmaMat);
     this.plasmaSphere.frustumCulled = false;
 
     this.ringMat = new THREE.MeshBasicMaterial({
@@ -187,7 +482,7 @@ class ShockwaveEffect {
       side: THREE.DoubleSide,
       fog: false,
     });
-    this.ringMesh = new THREE.Mesh(createRadialShockRingGeo(0.55, 1.0, 64), this.ringMat);
+    this.ringMesh = new THREE.Mesh(_sharedShockRingGeo, this.ringMat);
     this.ringMesh.frustumCulled = false;
 
     this.rimMat = new THREE.MeshBasicMaterial({
@@ -198,7 +493,7 @@ class ShockwaveEffect {
       depthWrite: false,
       fog: false,
     });
-    this.rimTorus = new THREE.Mesh(new THREE.TorusGeometry(0.86, 0.026, 10, 64), this.rimMat);
+    this.rimTorus = new THREE.Mesh(_sharedShockTorusGeo, this.rimMat);
     this.rimTorus.frustumCulled = false;
 
     this.ringPivot.add(this.ringMesh, this.rimTorus);
@@ -255,7 +550,6 @@ class ShockwaveEffect {
   }
 
   private applyFrame(u: number) {
-    // Fast explosive expansion curve (decelerating smoothly like a blast front in vacuum)
     const expand = 1 - Math.pow(1 - u, 2.35);
     const fade = Math.pow(Math.max(0, 1 - u), 1.45);
     const coreFade = Math.pow(Math.max(0, 1 - Math.min(1, u * 1.65)), 1.7);
@@ -268,7 +562,6 @@ class ShockwaveEffect {
     this.ringPivot.scale.setScalar(Math.max(0.1, ringR));
 
     if (this.mode === 'plasma') {
-      // Blinding white-gold -> incandescent gold -> fiery plasma orange
       if (u < 0.35) {
         _swColA.setHex(0xfffef2).lerp(_swColB.setHex(0xffcf56), u / 0.35);
       } else {
@@ -283,7 +576,6 @@ class ShockwaveEffect {
       this.rimMat.color.setHex(u < 0.3 ? 0xffffff : 0xffb848);
       this.rimMat.opacity = fade * 0.92;
     } else {
-      // Crisp cyan-white hyperspace exit shockwave
       _swColA.setHex(0xf2ffff).lerp(_swColB.setHex(0x36dcff), u);
       this.coreMat.color.setHex(0xeaffff);
       this.coreMat.opacity = coreFade * 0.88;
@@ -307,11 +599,6 @@ class ShockwaveEffect {
     }
     this.applyFrame(u);
   }
-
-  hide() {
-    this.active = false;
-    this.group.visible = false;
-  }
 }
 
 // ============================================================================
@@ -331,7 +618,7 @@ class ShieldRipplePool {
   private readonly slots: ShieldRippleSlot[] = [];
   private cursor = 0;
 
-  constructor(parent: THREE.Group, capacity = 10) {
+  constructor(parent: THREE.Group, capacity = 12) {
     const discGeo = new THREE.CircleGeometry(1, 24);
     const ringGeo = new THREE.TorusGeometry(0.95, 0.06, 8, 28);
     for (let i = 0; i < capacity; i++) {
@@ -398,7 +685,7 @@ class ShieldRipplePool {
 }
 
 // ============================================================================
-// Spinning Cel-Shaded Hull Debris Chunk (Frigate & Star Destroyer Breakup)
+// Spinning Cel-Shaded Hull Debris Chunk (Frigate, Star Destroyer & Cruiser Breakup)
 // ============================================================================
 interface HullDebrisChunk {
   group: THREE.Group;
@@ -469,12 +756,10 @@ function updateDebrisChunks(
       continue;
     }
 
-    // Gentle vacuum drag + outward drift & heavy tumble
     c.vel.multiplyScalar(Math.exp(-0.14 * dt));
     c.group.position.addScaledVector(c.vel, dt);
     c.group.rotateOnAxis(c.rotAxis, c.rotSpeed * dt);
 
-    // Shrink smoothly over the final 0.75 s as burning plates break up
     if (c.life < 0.75) {
       c.group.scale.setScalar(Math.max(0.05, c.life / 0.75));
     }
@@ -489,7 +774,6 @@ function updateDebrisChunks(
           c.group.position.y + (Math.random() - 0.5) * spread,
           c.group.position.z + (Math.random() - 0.5) * spread,
         );
-        // Blazing fire & glowing embers + dark trailing smoke plume
         game.fx.burst(_debrisPos, i % 2 === 0 ? 0xff8828 : 0xffcb52, 4, 8 + spread * 0.4, {
           life: 0.52,
           gravity: 0,
@@ -520,22 +804,2326 @@ class StarDestroyerCoreTarget implements SpaceTarget {
   readonly pos = new THREE.Vector3();
   readonly vel = new THREE.Vector3(0, 0, 0);
   readonly radius = 44;
-  readonly name = 'Star Destroyer Bridge';
   alive = true;
 
   constructor(
-    private readonly sector: SpaceSector,
+    public readonly owner: CapitalShip,
+    public readonly name: string,
     private readonly onDamage: (n: number) => void,
   ) {}
 
   syncWorldPos() {
-    // Centered on the forward command bridge tower & upper superstructure core
-    this.sector.sdLocalToWorld(0, 44, -96, this.pos);
+    this.owner.localToWorld(0, 44, -96, this.pos);
   }
 
   damage(n: number) {
     if (!this.alive) return;
     this.onDamage(n);
+  }
+}
+
+// ============================================================================
+// Hangar Interior Destructible Targets: Heavy Blast Door & Capital Reactor Core
+// ============================================================================
+class HangarBlastDoorTarget implements SpaceTarget {
+  readonly isCapitalPart = true;
+  readonly isHangarInterior = true;
+  readonly pos = new THREE.Vector3();
+  readonly vel = new THREE.Vector3(0, 0, 0);
+  readonly radius = 6.2;
+  readonly maxHp = 90;
+  hp = 90;
+  alive = true;
+
+  constructor(
+    public readonly owner: CapitalShip,
+    public readonly name: string,
+    public readonly intactGroup: THREE.Group,
+    public readonly wreckGroup: THREE.Group,
+    public readonly crackMat: THREE.MeshBasicMaterial,
+    private readonly onHit: (destroyed: boolean) => void,
+  ) {
+    this.wreckGroup.visible = false;
+    this.crackMat.opacity = 0;
+  }
+
+  syncWorldPos() {
+    this.owner.localToWorld(0, this.owner.hangarFloorLocalY + 5.0, this.owner.hangarRearZ, this.pos);
+  }
+
+  damage(n: number) {
+    if (!this.alive || !this.owner.alive) return;
+    this.hp = Math.max(0, this.hp - n);
+    const dmgFrac = 1 - this.hp / this.maxHp;
+    this.crackMat.opacity = clamp(dmgFrac * 1.15, 0.18, 1.0);
+    if (this.hp <= 0) {
+      this.alive = false;
+      this.intactGroup.visible = false;
+      this.wreckGroup.visible = true;
+      this.onHit(true);
+    } else {
+      this.onHit(false);
+    }
+  }
+
+  forceDisable() {
+    this.alive = false;
+  }
+
+  restore() {
+    this.hp = this.maxHp;
+    this.alive = true;
+    this.intactGroup.visible = true;
+    this.wreckGroup.visible = false;
+    this.crackMat.opacity = 0;
+    this.syncWorldPos();
+  }
+}
+
+class HangarReactorCoreTarget implements SpaceTarget {
+  readonly isCapitalPart = true;
+  readonly isHangarInterior = true;
+  readonly pos = new THREE.Vector3();
+  readonly vel = new THREE.Vector3(0, 0, 0);
+  readonly radius = 5.4;
+  readonly maxHp = 120;
+  hp = 120;
+  /** True only when the Blast Door is breached AND the Reactor Core still has > 0 HP! */
+  alive = false;
+  destroyed = false;
+
+  constructor(
+    public readonly owner: CapitalShip,
+    public readonly name: string,
+    public readonly intactGroup: THREE.Group,
+    public readonly wreckGroup: THREE.Group,
+    public readonly plasmaRings: THREE.Mesh[],
+    public readonly coreColumnMat: THREE.MeshBasicMaterial,
+    private readonly onHit: (destroyed: boolean) => void,
+  ) {
+    this.wreckGroup.visible = false;
+  }
+
+  syncWorldPos() {
+    this.owner.localToWorld(0, this.owner.hangarFloorLocalY + 7.5, this.owner.reactorCenterZ, this.pos);
+  }
+
+  expose() {
+    if (!this.destroyed && this.owner.alive) {
+      this.alive = true;
+      this.syncWorldPos();
+    }
+  }
+
+  damage(n: number) {
+    if (this.destroyed || !this.owner.alive || this.owner.blastDoor.alive) return;
+    this.hp = Math.max(0, this.hp - n);
+    if (this.hp <= 0) {
+      this.destroyed = true;
+      this.alive = false;
+      this.intactGroup.visible = false;
+      this.wreckGroup.visible = true;
+      this.onHit(true);
+    } else {
+      this.onHit(false);
+    }
+  }
+
+  forceDisable() {
+    this.alive = false;
+  }
+
+  restore() {
+    this.hp = this.maxHp;
+    this.destroyed = false;
+    this.alive = false; // Sealed behind the restored Blast Door until breached!
+    this.intactGroup.visible = true;
+    this.wreckGroup.visible = false;
+    this.syncWorldPos();
+  }
+}
+
+// ============================================================================
+// Destructible Capital-Ship Subsystem (Shield Domes & Heavy Turbolasers)
+// ============================================================================
+class CapitalSubsystem implements SpaceTarget {
+  readonly isCapitalPart = true;
+  readonly pos = new THREE.Vector3();
+  readonly vel = new THREE.Vector3(0, 0, 0);
+  alive = true;
+  hp: number;
+
+  constructor(
+    public readonly owner: CapitalShip,
+    public readonly kind: 'shield_dome' | 'turbolaser',
+    public readonly name: string,
+    public readonly maxHp: number,
+    public readonly radius: number,
+    public readonly root: THREE.Group,
+    public readonly intactGroup: THREE.Group,
+    public readonly wreckGroup: THREE.Group,
+    public readonly turretPivot: THREE.Group | null,
+    public readonly localMuzzle: THREE.Vector3,
+    public readonly pulseMesh: THREE.Mesh | null,
+    private readonly onHit: (sub: CapitalSubsystem, destroyed: boolean) => void,
+  ) {
+    this.hp = maxHp;
+    this.wreckGroup.visible = false;
+  }
+
+  syncWorldPos() {
+    this.root.getWorldPosition(this.pos);
+  }
+
+  getWorldMuzzle(out: THREE.Vector3): THREE.Vector3 {
+    out.copy(this.localMuzzle);
+    if (this.turretPivot) {
+      this.turretPivot.updateWorldMatrix(true, false);
+      return out.applyMatrix4(this.turretPivot.matrixWorld);
+    }
+    this.root.updateWorldMatrix(true, false);
+    return out.applyMatrix4(this.root.matrixWorld);
+  }
+
+  damage(n: number) {
+    if (!this.alive) return;
+    this.hp -= n;
+    if (this.hp <= 0) {
+      this.hp = 0;
+      this.alive = false;
+      this.intactGroup.visible = false;
+      this.wreckGroup.visible = true;
+      this.onHit(this, true);
+    } else {
+      this.onHit(this, false);
+    }
+  }
+
+  forceDestroyVisual() {
+    this.hp = 0;
+    this.alive = false;
+    this.intactGroup.visible = false;
+    this.wreckGroup.visible = true;
+  }
+
+  restore() {
+    this.hp = this.maxHp;
+    this.alive = true;
+    this.intactGroup.visible = true;
+    this.wreckGroup.visible = false;
+  }
+}
+
+// ============================================================================
+// Giant Capital Ship (Imperial Star Destroyer OR Alliance Capital Cruiser)
+// Includes Open Landable Hangar Bay, Parked Ships, Blast Door, Reactor & Meltdown!
+// ============================================================================
+class CapitalShip {
+  readonly rootGroup = new THREE.Group();
+  readonly quat = new THREE.Quaternion();
+  readonly invQuat = new THREE.Quaternion();
+  readonly cosYaw: number;
+  readonly sinYaw: number;
+
+  // Hangar & Reactor Room local bounds (~52 m wide x 18 m high x 72 m deep hangar + 24x16x26 reactor room)
+  readonly hangarHalfW = 26.0;
+  readonly hangarHeight = 18.0;
+  readonly hangarFloorLocalY: number;
+  readonly hangarRearZ: number;
+  readonly hangarMouthZ: number;
+  readonly reactorHalfW = 12.0;
+  readonly reactorHeight = 16.0;
+  readonly reactorRearZ: number;
+  readonly reactorCenterZ: number;
+  readonly doorHalfW = 5.5;
+  readonly doorHeight = 10.0;
+
+  readonly exitPosWorld = new THREE.Vector3();
+  readonly exitDirWorld = new THREE.Vector3();
+  private readonly hangarCenterWorld = new THREE.Vector3();
+
+  readonly subsystems: CapitalSubsystem[] = [];
+  readonly localTurretMuzzles: THREE.Vector3[] = [];
+  readonly enginePlumes: THREE.Mesh[] = [];
+  readonly hangarSpots: HangarShipSpot[] = [];
+  private readonly spotLocalCoords: { x: number; y: number; z: number; localYaw: number }[] = [];
+  private readonly debrisChunks: HullDebrisChunk[] = [];
+  private readonly shockwave: ShockwaveEffect;
+
+  bridgeTarget: StarDestroyerCoreTarget | null = null;
+  blastDoor!: HangarBlastDoorTarget;
+  reactorCore!: HangarReactorCoreTarget;
+
+  private hangarLight!: THREE.PointLight;
+  private alarmStripMat!: THREE.MeshBasicMaterial;
+  private ceilingGlowMat!: THREE.MeshBasicMaterial;
+  private fieldRimMat!: THREE.MeshBasicMaterial;
+  private fieldCurtainMat!: THREE.MeshBasicMaterial;
+  private shieldAuraMat: THREE.MeshBasicMaterial | null = null;
+  private readonly baseAlarmHex: number;
+  private readonly baseCeilingHex: number;
+  private readonly baseFieldHex: number;
+
+  readonly maxHull = 1200;
+  hull = 1200;
+  alive = true;
+  get destroyed(): boolean {
+    return !this.alive;
+  }
+
+  // 20-Second Reactor Meltdown & Multi-Stage Catastrophic Destruction State
+  meltdownT = 0;
+  private meltdownSparkCD = 0;
+  private deathTimer = 0;
+  private deathDuration = 4.5;
+  private coreDetonated = false;
+  private echoTimer = 0;
+  private hyperspaceSnapT = 0;
+  private damageSmokeCD = 0;
+  private laserBlastCount = 0;
+  private chainIdx = 0;
+  private readonly chainSchedule: { time: number; x: number; y: number; z: number; scale: number }[];
+  private readonly rollDir: number;
+
+  constructor(
+    private readonly sector: SpaceSector,
+    private readonly game: Game,
+    public readonly id: 'sd1' | 'sd2' | 'ac1' | 'ac2',
+    public readonly name: string,
+    public readonly faction: 'empire' | 'alliance',
+    public readonly kind: 'star_destroyer' | 'alliance_cruiser',
+    public readonly variantIdx: number,
+    public readonly homePos: THREE.Vector3,
+    public readonly yaw: number,
+    private readonly rnd: () => number,
+  ) {
+    this.cosYaw = Math.cos(yaw);
+    this.sinYaw = Math.sin(yaw);
+    this.rollDir = variantIdx % 2 === 0 ? 1 : -1;
+
+    if (kind === 'star_destroyer') {
+      this.hangarFloorLocalY = -24.0;
+      this.hangarRearZ = -16.0;
+      this.hangarMouthZ = 56.0; // 72m deep
+      this.reactorRearZ = -42.0; // 26m deep
+      this.reactorCenterZ = -29.0;
+      this.baseCeilingHex = 0xd6f6ff;
+      this.baseAlarmHex = 0x58e8ff;
+      this.baseFieldHex = 0x4ef2ff;
+      this.chainSchedule = [
+        { time: 0.08, x: -42, y: 1.5, z: -186, scale: 4.6 },
+        { time: 0.30, x: 42, y: 1.5, z: -186, scale: 4.6 },
+        { time: 0.52, x: 0, y: 2.5, z: -188, scale: 5.0 },
+        { time: 0.76, x: -32, y: 9.0, z: -160, scale: 4.5 },
+        { time: 1.00, x: 36, y: 16.5, z: -138, scale: 4.6 },
+        { time: 1.24, x: -60, y: 10.5, z: -106, scale: 4.5 },
+        { time: 1.48, x: 56, y: 10.5, z: -84, scale: 4.6 },
+        { time: 1.72, x: 0, y: -16.0, z: -32, scale: 5.4 },
+        { time: 1.96, x: 0, y: 23.0, z: -50, scale: 4.7 },
+        { time: 2.20, x: -36, y: 17.5, z: -28, scale: 4.5 },
+        { time: 2.44, x: 34, y: 17.0, z: -8, scale: 4.5 },
+        { time: 2.68, x: -18, y: 20.5, z: 24, scale: 4.6 },
+        { time: 2.92, x: 16, y: 14.5, z: 58, scale: 4.5 },
+        { time: 3.18, x: -12, y: 9.5, z: 98, scale: 4.5 },
+        { time: 3.44, x: 0, y: 6.5, z: 146, scale: 4.7 },
+        { time: 3.72, x: 0, y: 39.0, z: -112, scale: 4.9 },
+        { time: 4.02, x: -24, y: 59.0, z: -108, scale: 5.0 },
+        { time: 4.30, x: 0, y: 61.5, z: -106, scale: 5.6 },
+      ];
+    } else {
+      this.hangarFloorLocalY = -22.5;
+      this.hangarRearZ = -18.0;
+      this.hangarMouthZ = 54.0; // 72m deep
+      this.reactorRearZ = -44.0; // 26m deep
+      this.reactorCenterZ = -31.0;
+      this.baseCeilingHex = 0xfff0d4;
+      this.baseAlarmHex = 0xffbe46;
+      this.baseFieldHex = 0x56ecff;
+      this.chainSchedule = [
+        { time: 0.08, x: -14, y: 1.5, z: -112, scale: 4.2 },
+        { time: 0.34, x: 14, y: 1.5, z: -112, scale: 4.2 },
+        { time: 0.62, x: 0, y: -14.0, z: -31, scale: 5.2 },
+        { time: 0.90, x: -32, y: 4.5, z: -64, scale: 4.3 },
+        { time: 1.18, x: 32, y: 4.5, z: -38, scale: 4.3 },
+        { time: 1.48, x: 0, y: 24.0, z: -58, scale: 4.8 },
+        { time: 1.78, x: -28, y: 5.0, z: 6, scale: 4.4 },
+        { time: 2.08, x: 28, y: 5.0, z: 26, scale: 4.4 },
+        { time: 2.40, x: 0, y: -12.0, z: 20, scale: 4.7 },
+        { time: 2.74, x: -16, y: 6.5, z: 62, scale: 4.3 },
+        { time: 3.10, x: 16, y: 6.5, z: 86, scale: 4.3 },
+        { time: 3.52, x: 0, y: 4.0, z: 112, scale: 4.6 },
+        { time: 3.92, x: 0, y: 28.0, z: -58, scale: 5.1 },
+        { time: 4.28, x: 0, y: 2.0, z: -10, scale: 5.5 },
+      ];
+    }
+
+    this.rootGroup.position.copy(homePos);
+    this.rootGroup.rotation.set(0, yaw, 0, 'YXZ');
+    this.sector.group.add(this.rootGroup);
+    this.syncTransforms();
+
+    if (kind === 'star_destroyer') {
+      this.buildStarDestroyerHull();
+      this.buildStarDestroyerDebris();
+      this.bridgeTarget = new StarDestroyerCoreTarget(this, `${this.name} Bridge`, (n) => {
+        this.bridgeTarget!.syncWorldPos();
+        this.localDirToWorld(0, 0.55, 0.83, _hitNorm).normalize();
+        this.damageHull(n, this.bridgeTarget!.pos, n >= 45, _hitNorm);
+      });
+    } else {
+      this.buildAllianceCruiserHull();
+      this.buildAllianceCruiserDebris();
+    }
+
+    this.buildOpenHangarAndReactor();
+    this.buildParkedHangarShips();
+    this.shockwave = new ShockwaveEffect(this.sector.group);
+    this.syncTransforms();
+  }
+
+  syncTransforms() {
+    this.rootGroup.updateMatrixWorld(true);
+    this.quat.copy(this.rootGroup.quaternion);
+    this.invQuat.copy(this.quat).invert();
+
+    this.localToWorld(0, this.hangarFloorLocalY + 8.0, this.hangarMouthZ + 16.0, this.exitPosWorld);
+    this.exitDirWorld.set(this.sinYaw, 0, this.cosYaw).normalize();
+    this.localToWorld(0, this.hangarFloorLocalY + 9.0, this.hangarRearZ + 28.0, this.hangarCenterWorld);
+
+    if (this.blastDoor) this.blastDoor.syncWorldPos();
+    if (this.reactorCore) this.reactorCore.syncWorldPos();
+    if (this.bridgeTarget) this.bridgeTarget.syncWorldPos();
+    for (let i = 0; i < this.subsystems.length; i++) {
+      this.subsystems[i].syncWorldPos();
+    }
+    for (let i = 0; i < this.hangarSpots.length; i++) {
+      const c = this.spotLocalCoords[i];
+      this.localToWorld(c.x, c.y, c.z, this.hangarSpots[i].pos);
+      this.hangarSpots[i].yaw = this.yaw + c.localYaw;
+    }
+  }
+
+  localToWorld(lx: number, ly: number, lz: number, out = new THREE.Vector3()): THREE.Vector3 {
+    return out.set(lx, ly, lz).applyQuaternion(this.quat).add(this.rootGroup.position);
+  }
+
+  localDirToWorld(dx: number, dy: number, dz: number, out = new THREE.Vector3()): THREE.Vector3 {
+    return out.set(dx, dy, dz).applyQuaternion(this.quat);
+  }
+
+  worldToLocal(p: THREE.Vector3, out = new THREE.Vector3()): THREE.Vector3 {
+    return out.copy(p).sub(this.rootGroup.position).applyQuaternion(this.invQuat);
+  }
+
+  /** Fast exact horizontal world -> local when intact (zero pitch/roll). */
+  worldXZToLocal(wx: number, wz: number, out: { x: number; z: number }) {
+    const dx = wx - this.homePos.x;
+    const dz = wz - this.homePos.z;
+    out.x = dx * this.cosYaw - dz * this.sinYaw;
+    out.z = dx * this.sinYaw + dz * this.cosYaw;
+  }
+
+  // --------------------------------------------------------------------------
+  // Exterior Hull Builders
+  // --------------------------------------------------------------------------
+  private buildStarDestroyerHull() {
+    const a = getSharedCapitalAssets();
+    const primaryHullMat = this.variantIdx === 1 ? a.impHullMid : a.impHullLight;
+    const secondaryHullMat = this.variantIdx === 1 ? a.impDreadMid : a.impHullMid;
+
+    this.shieldAuraMat = new THREE.MeshBasicMaterial({
+      color: 0x38d6ff,
+      transparent: true,
+      opacity: 0.24,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    // 1. Main 360m Triangular Wedge Hull
+    const mainHull = new THREE.Mesh(a.sdHullGeo, primaryHullMat);
+    addInkOutline(mainHull, 1.014);
+    this.rootGroup.add(mainHull);
+
+    // Dreadnought wingmate (sd2) crimson Imperial guard command trim along the dorsal spine
+    const spine = new THREE.Mesh(
+      new THREE.BoxGeometry(10, 4.2, 265),
+      this.variantIdx === 1 ? a.impCrimson : secondaryHullMat,
+    );
+    spine.position.set(0, 12.2, 12);
+    spine.rotation.x = 0.042;
+    this.rootGroup.add(spine);
+
+    for (const side of [-1, 1]) {
+      const trenchLen = 336;
+      const trenchAngle = Math.atan2(112, 320);
+      const trench = new THREE.Mesh(new THREE.BoxGeometry(5.5, 5.2, trenchLen), a.darkMetal);
+      trench.position.set(side * 55, 0.2, 24);
+      trench.rotation.y = side * -trenchAngle;
+      this.rootGroup.add(trench);
+
+      for (let k = 0; k < 10; k++) {
+        const f = (k + 0.5) / 10;
+        const wz = lerp(-124, 162, f);
+        const wx = side * lerp(108, 9, f);
+        const lit = new THREE.Mesh(
+          new THREE.BoxGeometry(1.4, 0.95, 9.5),
+          k % 3 === 0 ? a.warmWindow : a.cyanWindow,
+        );
+        lit.position.set(wx, 0.5, wz);
+        lit.rotation.y = side * -trenchAngle;
+        this.rootGroup.add(lit);
+      }
+    }
+
+    // Aft ventral solar ionization reactor bulb (positioned behind the z = -42 reactor chamber)
+    const reactorDome = new THREE.Mesh(
+      new THREE.SphereGeometry(21, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55).rotateX(Math.PI),
+      secondaryHullMat,
+    );
+    reactorDome.position.set(0, -10.5, -96);
+    addInkOutline(reactorDome, 1.025);
+    const aftBellyKeel = new THREE.Mesh(new THREE.BoxGeometry(64, 15, 76), a.impSlate);
+    aftBellyKeel.position.set(0, -12.5, -88);
+    addInkOutline(aftBellyKeel, 1.02);
+    this.rootGroup.add(reactorDome, aftBellyKeel);
+
+    // 2. Stepped Dorsal Command Superstructure Terraces
+    const tiers: [number, number, number, number, number, number][] = [
+      [54, 18, -148, 42, 13.5, 6.5],
+      [38, 12, -138, 14, 20.0, 5.8],
+      [24, 8, -128, -18, 25.8, 5.2],
+    ];
+    tiers.forEach(([rw, fw, zr, zf, yb, th], idx) => {
+      const ts = new THREE.Shape();
+      ts.moveTo(-fw, zf);
+      ts.lineTo(fw, zf);
+      ts.lineTo(rw, zr);
+      ts.lineTo(-rw, zr);
+      ts.closePath();
+      const tg = new THREE.ExtrudeGeometry(ts, {
+        depth: th,
+        bevelEnabled: true,
+        bevelThickness: 0.8,
+        bevelSize: 0.8,
+        bevelSegments: 1,
+      });
+      tg.rotateX(Math.PI / 2);
+      tg.translate(0, yb + th, 0);
+      const tm = new THREE.Mesh(tg, idx % 2 === 0 ? secondaryHullMat : primaryHullMat);
+      addInkOutline(tm, 1.02);
+      this.rootGroup.add(tm);
+
+      const fascia = new THREE.Mesh(new THREE.BoxGeometry(fw * 1.65, th * 0.55, 1.8), a.impSlate);
+      fascia.position.set(0, yb + th * 0.48, zf + 0.3);
+      const slit = new THREE.Mesh(new THREE.BoxGeometry(fw * 1.25, 0.85, 2.0), a.cyanWindow);
+      slit.position.set(0, yb + th * 0.52, zf + 0.35);
+      this.rootGroup.add(fascia, slit);
+    });
+
+    // 3. Tall Bridge Neck + Hammerhead Bridge Tower
+    const bridgeNeck = new THREE.Mesh(new THREE.BoxGeometry(17, 25, 13), a.impSlate);
+    bridgeNeck.position.set(0, 41.5, -112);
+    bridgeNeck.rotation.x = -0.10;
+    addInkOutline(bridgeNeck, 1.028);
+
+    const neckSpine = new THREE.Mesh(new THREE.BoxGeometry(6.5, 26, 15.5), secondaryHullMat);
+    neckSpine.position.set(0, 41.5, -112);
+    neckSpine.rotation.x = -0.10;
+
+    const bridgeTower = new THREE.Mesh(a.sdBridgeGeo, primaryHullMat);
+    bridgeTower.position.set(0, 58, -110);
+    addInkOutline(bridgeTower, 1.022);
+
+    const bridgeVisorRecess = new THREE.Mesh(new THREE.BoxGeometry(34, 4.4, 2.2), a.darkMetal);
+    bridgeVisorRecess.position.set(0, 58.4, -101.2);
+    const mainBridgeSlit = new THREE.Mesh(new THREE.BoxGeometry(28, 1.35, 2.5), a.cyanWindow);
+    mainBridgeSlit.position.set(0, 59.0, -101.0);
+    const lowerBridgeSlit = new THREE.Mesh(new THREE.BoxGeometry(20, 0.75, 2.5), a.cyanWindow);
+    lowerBridgeSlit.position.set(0, 57.1, -101.0);
+    this.rootGroup.add(bridgeNeck, neckSpine, bridgeTower, bridgeVisorRecess, mainBridgeSlit, lowerBridgeSlit);
+
+    // 4. Two Destructible Deflector Shield Generator Domes atop the Bridge (hp = 160 each)
+    const domeGeo = new THREE.IcosahedronGeometry(6.8, 1);
+    const eqRingGeo = new THREE.TorusGeometry(7.5, 0.52, 8, 24).rotateX(Math.PI / 2);
+    const vaneGeo = new THREE.TorusGeometry(7.1, 0.25, 6, 18);
+    const auraGeo = new THREE.SphereGeometry(9.4, 14, 10);
+
+    for (const side of [-1, 1]) {
+      const label = `${this.name} ${side > 0 ? 'Port' : 'Starboard'} Shield Dome`;
+      const root = new THREE.Group();
+      root.position.set(side * 20, 69.5, -110);
+      this.rootGroup.add(root);
+
+      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 4.6, 5.2, 8), a.impSlate);
+      pedestal.position.y = -3.8;
+      root.add(pedestal);
+
+      const intact = new THREE.Group();
+      const dome = new THREE.Mesh(domeGeo, primaryHullMat);
+      addInkOutline(dome, 1.035);
+      const eqRing = new THREE.Mesh(eqRingGeo, a.shieldCyan);
+      const vertVane1 = new THREE.Mesh(vaneGeo, a.shieldCyan);
+      const aura = new THREE.Mesh(auraGeo, this.shieldAuraMat);
+      intact.add(dome, eqRing, vertVane1, aura);
+
+      const wreck = new THREE.Group();
+      const crater = new THREE.Mesh(new THREE.DodecahedronGeometry(4.2, 0), a.scorched);
+      crater.scale.set(1.1, 0.55, 1.1);
+      crater.position.y = -1.5;
+      const shard1 = new THREE.Mesh(new THREE.BoxGeometry(1.2, 4.2, 1.0), a.darkMetal);
+      shard1.position.set(1.2, 0.4, 0.5);
+      shard1.rotation.z = -0.4;
+      wreck.add(crater, shard1);
+
+      root.add(intact, wreck);
+
+      this.subsystems.push(
+        new CapitalSubsystem(
+          this,
+          'shield_dome',
+          label,
+          160,
+          12.5,
+          root,
+          intact,
+          wreck,
+          null,
+          new THREE.Vector3(0, 0, 0),
+          aura,
+          (sub, destroyed) => this.handleSubsystemHit(sub, destroyed),
+        ),
+      );
+    }
+
+    // 5. Six Destructible Heavy Turbolaser Batteries along the Dorsal Trenches (hp = 90 each)
+    const batteryCoords: [number, number, number][] = [
+      [44, 16.5, -88],
+      [-44, 16.5, -88],
+      [35, 15.8, -36],
+      [-35, 15.8, -36],
+      [25, 14.8, 16],
+      [-25, 14.8, 16],
+    ];
+    const barbGeo = new THREE.CylinderGeometry(4.8, 5.8, 3.6, 8);
+    const houseGeo = new THREE.BoxGeometry(6.8, 3.6, 7.6);
+    const capRingGeo = new THREE.TorusGeometry(3.8, 0.28, 6, 16).rotateX(Math.PI / 2);
+    const barrelGeo = new THREE.CylinderGeometry(0.42, 0.58, 9.2, 8).rotateX(Math.PI / 2);
+    const tipGeo = new THREE.CylinderGeometry(0.56, 0.56, 1.1, 8).rotateX(Math.PI / 2);
+
+    batteryCoords.forEach(([bx, by, bz], idx) => {
+      const side = bx >= 0 ? 1 : -1;
+      const root = new THREE.Group();
+      root.position.set(bx, by, bz);
+      this.rootGroup.add(root);
+
+      const barbette = new THREE.Mesh(barbGeo, a.impSlate);
+      barbette.position.y = -1.2;
+      addInkOutline(barbette, 1.03);
+      root.add(barbette);
+
+      const intact = new THREE.Group();
+      const pivot = new THREE.Group();
+      pivot.rotation.y = side > 0 ? 0.38 : -0.18;
+
+      const house = new THREE.Mesh(houseGeo, secondaryHullMat);
+      house.position.y = 1.6;
+      addInkOutline(house, 1.035);
+
+      const capRing = new THREE.Mesh(capRingGeo, a.turboGreen);
+      capRing.position.y = 0.2;
+
+      for (const gx of [-1.85, 1.85]) {
+        const barrel = new THREE.Mesh(barrelGeo, a.darkMetal);
+        barrel.position.set(gx, 2.1, 5.2);
+        barrel.rotation.x = -0.12;
+        const tip = new THREE.Mesh(tipGeo, a.turboGreen);
+        tip.position.set(gx, 2.6, 9.6);
+        pivot.add(barrel, tip);
+      }
+      pivot.add(house, capRing);
+      intact.add(pivot);
+
+      const wreck = new THREE.Group();
+      const burnt = new THREE.Mesh(new THREE.DodecahedronGeometry(3.5, 0), a.scorched);
+      burnt.scale.set(1.2, 0.6, 1.2);
+      burnt.position.y = 0.8;
+      const bentBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.5, 5.5, 6).rotateX(Math.PI / 2), a.scorched);
+      bentBarrel.position.set(0.8, 1.4, 2.6);
+      bentBarrel.rotation.set(0.35, 0.4, 0);
+      wreck.add(burnt, bentBarrel);
+
+      root.add(intact, wreck);
+
+      this.subsystems.push(
+        new CapitalSubsystem(
+          this,
+          'turbolaser',
+          `${this.name} Turbolaser #${idx + 1}`,
+          90,
+          9.5,
+          root,
+          intact,
+          wreck,
+          pivot,
+          new THREE.Vector3(0, 2.5, 10.2),
+          capRing,
+          (sub, destroyed) => this.handleSubsystemHit(sub, destroyed),
+        ),
+      );
+    });
+
+    // 6. Stern Bulkhead: 3 Massive Glowing Cyan Main Ion Engines + 4 Auxiliary Nozzles
+    const sternPlate = new THREE.Mesh(new THREE.BoxGeometry(162, 22, 6), a.darkMetal);
+    sternPlate.position.set(0, 0.5, -174);
+    this.rootGroup.add(sternPlate);
+
+    for (const mx of [-42, 0, 42]) {
+      const bell = new THREE.Mesh(new THREE.CylinderGeometry(12.5, 14.8, 18, 16).rotateX(Math.PI / 2), a.impSlate);
+      bell.position.set(mx, 1.0, -181);
+      addInkOutline(bell, 1.028);
+      const inner = new THREE.Mesh(new THREE.CircleGeometry(11.4, 18), a.ionDiscMat);
+      inner.position.set(mx, 1.0, -190.2);
+      inner.rotation.y = Math.PI;
+      const plume = createIonPlume(12.2, 46);
+      plume.position.set(mx, 1.0, -190);
+      this.rootGroup.add(bell, inner, plume);
+      this.enginePlumes.push(plume);
+    }
+    for (const [ax, ay] of [
+      [-68, 2.5],
+      [-21, -3.5],
+      [21, -3.5],
+      [68, 2.5],
+    ]) {
+      const auxBell = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 7.6, 12, 12).rotateX(Math.PI / 2), a.darkMetal);
+      auxBell.position.set(ax, ay, -179);
+      addInkOutline(auxBell, 1.03);
+      const auxDisc = new THREE.Mesh(new THREE.CircleGeometry(5.5, 14), a.ionDiscMat);
+      auxDisc.position.set(ax, ay, -185.2);
+      auxDisc.rotation.y = Math.PI;
+      const auxPlume = createIonPlume(5.8, 24);
+      auxPlume.position.set(ax, ay, -185);
+      this.rootGroup.add(auxBell, auxDisc, auxPlume);
+      this.enginePlumes.push(auxPlume);
+    }
+  }
+
+  private buildAllianceCruiserHull() {
+    const a = getSharedCapitalAssets();
+    const liveryAccent = this.variantIdx === 1 ? a.allCobalt : a.allCrimson;
+
+    // 1. Sleek 250m Republic / Alliance Capital Cruiser Spearhead Upper Hull (-114..+128)
+    const hull = new THREE.Mesh(a.cruiserHullGeo, a.allCream);
+    addInkOutline(hull, 1.016);
+    this.rootGroup.add(hull);
+
+    // Bold Republic/Alliance prow armor & dorsal flight-command stripe (strictly >= -3.6 above hangar ceiling!)
+    const prowCap = new THREE.Mesh(new THREE.BoxGeometry(19.5, 9.5, 48), liveryAccent);
+    prowCap.position.set(0, 2.8, 96);
+    addInkOutline(prowCap, 1.024);
+
+    const dorsalStripe = new THREE.Mesh(new THREE.BoxGeometry(14.5, 3.4, 198), liveryAccent);
+    dorsalStripe.position.set(0, 13.8, 6);
+
+    // Aft ventral engineering hull & sensor keel fin (behind the z = -44 reactor chamber)
+    const aftEngineering = new THREE.Mesh(new THREE.BoxGeometry(46, 17.5, 62), a.allSlate);
+    aftEngineering.position.set(0, -12.5, -78);
+    addInkOutline(aftEngineering, 1.02);
+    const keelFin = new THREE.Mesh(new THREE.BoxGeometry(7.5, 11.5, 52), liveryAccent);
+    keelFin.position.set(0, -23.5, -78);
+    addInkOutline(keelFin, 1.024);
+    this.rootGroup.add(prowCap, dorsalStripe, aftEngineering, keelFin);
+
+    // 2. Broadside Gun Decks + Heavy Outrigger Sponsons (10 dual-turbolaser muzzles)
+    const turGeo = new THREE.BoxGeometry(4.6, 3.0, 5.2);
+    const barGeo = new THREE.CylinderGeometry(0.35, 0.45, 7.0, 6).rotateX(Math.PI / 2);
+
+    for (const side of [-1, 1]) {
+      const sponson = new THREE.Mesh(new THREE.BoxGeometry(10.5, 8.2, 108), a.allSlate);
+      sponson.position.set(side * 36.5, 2.5, -6);
+      addInkOutline(sponson, 1.026);
+      const accentBand = new THREE.Mesh(new THREE.BoxGeometry(11.0, 2.4, 86), liveryAccent);
+      accentBand.position.set(side * 36.6, 3.2, -4);
+      const viewport = new THREE.Mesh(new THREE.BoxGeometry(11.1, 0.9, 64), a.cyanWindow);
+      viewport.position.set(side * 36.6, 5.0, -4);
+      this.rootGroup.add(sponson, accentBand, viewport);
+
+      for (const gz of [-46, -20, 6, 32, 58]) {
+        const turret = new THREE.Mesh(turGeo, a.allCream);
+        turret.position.set(side * 33.5, 8.2, gz);
+        addInkOutline(turret, 1.035);
+        const barrelL = new THREE.Mesh(barGeo, a.darkMetal);
+        barrelL.position.set(side * 34.2, 8.6, gz + 3.8);
+        const barrelR = new THREE.Mesh(barGeo, a.darkMetal);
+        barrelR.position.set(side * 35.4, 8.6, gz + 3.8);
+        this.rootGroup.add(turret, barrelL, barrelR);
+        this.localTurretMuzzles.push(new THREE.Vector3(side * 34.8, 8.8, gz + 7.2));
+      }
+    }
+
+    // 3. Dorsal Command Spire(s) — Twin Venator-style Carrier Bridges for ac2, Flagship Command Spire for ac1
+    const bridgeOffsets = this.variantIdx === 1 ? [-11.5, 11.5] : [0];
+    for (const bx of bridgeOffsets) {
+      const spireNeck = new THREE.Mesh(new THREE.BoxGeometry(8.5, 15, 14), a.allSlate);
+      spireNeck.position.set(bx, 20.5, -62);
+      spireNeck.rotation.x = -0.14;
+      addInkOutline(spireNeck, 1.03);
+
+      const spireBridge = new THREE.Mesh(
+        new THREE.BoxGeometry(this.variantIdx === 1 ? 16 : 26, 6.2, 12.5),
+        a.allCream,
+      );
+      spireBridge.position.set(bx, 29.2, -64);
+      addInkOutline(spireBridge, 1.03);
+
+      const spireCap = new THREE.Mesh(
+        new THREE.BoxGeometry(this.variantIdx === 1 ? 12 : 19, 2.0, 10.5),
+        liveryAccent,
+      );
+      spireCap.position.set(bx, 33.0, -64.5);
+
+      const bridgeSlit = new THREE.Mesh(
+        new THREE.BoxGeometry(this.variantIdx === 1 ? 13 : 21, 1.25, 13.0),
+        a.cyanWindow,
+      );
+      bridgeSlit.position.set(bx, 29.6, -63.8);
+      this.rootGroup.add(spireNeck, spireBridge, spireCap, bridgeSlit);
+    }
+
+    // 4. Four Massive Glowing Cyan Rear Cruiser Engines
+    for (const side of [-1, 1]) {
+      const mainPod = new THREE.Mesh(new THREE.CylinderGeometry(8.0, 9.2, 24, 14).rotateX(Math.PI / 2), a.allSlate);
+      mainPod.position.set(side * 12.5, 2.2, -112);
+      addInkOutline(mainPod, 1.03);
+      const glow = new THREE.Mesh(new THREE.CircleGeometry(7.2, 16), a.ionDiscMat);
+      glow.position.set(side * 12.5, 2.2, -124.2);
+      glow.rotation.y = Math.PI;
+      const plume = createIonPlume(7.5, 34);
+      plume.position.set(side * 12.5, 2.2, -124);
+
+      const trimPod = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 5.2, 16, 12).rotateX(Math.PI / 2), a.darkMetal);
+      trimPod.position.set(side * 24.5, 0.2, -109);
+      const trimGlow = new THREE.Mesh(new THREE.CircleGeometry(3.8, 12), a.ionDiscMat);
+      trimGlow.position.set(side * 24.5, 0.2, -117.2);
+      trimGlow.rotation.y = Math.PI;
+      const trimPlume = createIonPlume(4.0, 19);
+      trimPlume.position.set(side * 24.5, 0.2, -117);
+
+      this.rootGroup.add(mainPod, glow, plume, trimPod, trimGlow, trimPlume);
+      this.enginePlumes.push(plume, trimPlume);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // Spacious Landable Interior Hangar Bay (52m x 18m x 72m) + Blast Door + Reactor Chamber
+  // --------------------------------------------------------------------------
+  private buildOpenHangarAndReactor() {
+    const a = getSharedCapitalAssets();
+    const isEmpire = this.faction === 'empire';
+    const outerArmorMat = isEmpire ? a.impSlate : a.allSlate;
+    const trimArmorMat = isEmpire ? a.impHullMid : (this.variantIdx === 1 ? a.allCobalt : a.allCrimson);
+
+    const floorY = this.hangarFloorLocalY;
+    const ceilY = floorY + this.hangarHeight; // -6.0 (SD) or -4.5 (AC)
+    const rearZ = this.hangarRearZ;
+    const mouthZ = this.hangarMouthZ;
+    const hangarDepth = mouthZ - rearZ; // 72.0 m
+    const hangarMidZ = 0.5 * (rearZ + mouthZ);
+    const reacRearZ = this.reactorRearZ;
+    const reacDepth = rearZ - reacRearZ; // 26.0 m
+    const reacMidZ = 0.5 * (reacRearZ + rearZ);
+
+    // Per-ship dynamic materials for red-alert 3Hz/6Hz meltdown flashing & force-field pulse
+    this.alarmStripMat = new THREE.MeshBasicMaterial({ color: this.baseAlarmHex, fog: false });
+    this.ceilingGlowMat = new THREE.MeshBasicMaterial({ color: this.baseCeilingHex, fog: false });
+    this.fieldRimMat = new THREE.MeshBasicMaterial({ color: this.baseFieldHex, fog: false });
+    this.fieldCurtainMat = new THREE.MeshBasicMaterial({
+      color: this.baseFieldHex,
+      transparent: true,
+      opacity: 0.14,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+
+    const hangarGroup = new THREE.Group();
+    this.rootGroup.add(hangarGroup);
+
+    // 1. Solid Flat Cel-Shaded Hangar Deck Floor + 10m Exterior Approach Landing Apron
+    const totalDeckLen = hangarDepth + 10.0; // 82m (extends +10m forward as illuminated landing lip)
+    const deckSlab = new THREE.Mesh(new THREE.BoxGeometry(60.0, 2.4, totalDeckLen), outerArmorMat);
+    deckSlab.position.set(0, floorY - 1.2, rearZ + totalDeckLen * 0.5);
+    addInkOutline(deckSlab, 1.016);
+
+    const deckTopSurface = new THREE.Mesh(new THREE.BoxGeometry(52.4, 0.18, totalDeckLen - 0.6), a.deckDark);
+    deckTopSurface.position.set(0, floorY - 0.08, rearZ + totalDeckLen * 0.5);
+
+    // Central landing runway plates & approach guide centerline
+    const centerRunway = new THREE.Mesh(new THREE.BoxGeometry(14.5, 0.08, totalDeckLen - 3.0), a.deckPlate);
+    centerRunway.position.set(0, floorY + 0.01, rearZ + totalDeckLen * 0.5);
+    hangarGroup.add(deckSlab, deckTopSurface, centerRunway);
+
+    // Runway approach threshold chevrons & twin glowing beacon strips extending out onto the apron!
+    const beaconMat = isEmpire ? a.cyanBeaconMat : a.amberBeaconMat;
+    const altBeaconMat = isEmpire ? a.amberBeaconMat : a.cyanBeaconMat;
+    const beaconBarGeo = new THREE.BoxGeometry(2.8, 0.22, 0.85);
+    for (let k = 0; k < 9; k++) {
+      const bz = mouthZ + 8.5 - k * 8.8;
+      for (const side of [-1, 1]) {
+        const bMesh = new THREE.Mesh(beaconBarGeo, k < 2 ? altBeaconMat : beaconMat);
+        bMesh.position.set(side * 8.4, floorY + 0.08, bz);
+        hangarGroup.add(bMesh);
+      }
+      // Centerline dash
+      const dash = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.09, 3.4), a.deckStripeYellow);
+      dash.position.set(0, floorY + 0.04, bz);
+      hangarGroup.add(dash);
+    }
+
+    // Twin protruding approach guide arms flanking the landing apron so pilots spot the entrance from afar!
+    for (const side of [-1, 1]) {
+      const pylon = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.6, 14.0), trimArmorMat);
+      pylon.position.set(side * 28.4, floorY + 0.5, mouthZ + 6.0);
+      addInkOutline(pylon, 1.03);
+      const beaconTip = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.8, 3.0), altBeaconMat);
+      beaconTip.position.set(side * 28.4, floorY + 1.2, mouthZ + 12.6);
+      hangarGroup.add(pylon, beaconTip);
+    }
+
+    // 2. Side Bulkhead Walls (x = +-26..30) & Hangar Ceiling Slab
+    const ceilSlab = new THREE.Mesh(new THREE.BoxGeometry(60.0, 1.4, hangarDepth + 2.0), a.darkMetal);
+    ceilSlab.position.set(0, ceilY + 0.7, hangarMidZ);
+    hangarGroup.add(ceilSlab);
+
+    for (const side of [-1, 1]) {
+      const sideWall = new THREE.Mesh(new THREE.BoxGeometry(4.0, this.hangarHeight + 2.4, hangarDepth + 2.0), outerArmorMat);
+      sideWall.position.set(side * 28.0, floorY + this.hangarHeight * 0.5, hangarMidZ);
+      addInkOutline(sideWall, 1.018);
+
+      // Exterior trim stripe along the ventral hangar pod
+      const extStripe = new THREE.Mesh(new THREE.BoxGeometry(0.6, 3.2, hangarDepth - 6), trimArmorMat);
+      extStripe.position.set(side * 30.1, floorY + 9.0, hangarMidZ);
+
+      // Interior wall alarm strip running the full 72m depth (flashes red during 20s meltdown!)
+      const wallAlarm = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.85, hangarDepth - 4), this.alarmStripMat);
+      wallAlarm.position.set(side * 25.85, floorY + 13.2, hangarMidZ);
+
+      // Lower deck illumination dado strip
+      const dadoLight = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.45, hangarDepth - 6), this.ceilingGlowMat);
+      dadoLight.position.set(side * 25.85, floorY + 2.2, hangarMidZ);
+
+      hangarGroup.add(sideWall, extStripe, wallAlarm, dadoLight);
+    }
+
+    // 3. Six Illuminated Overhead Structural Ribs + Alarm Strips
+    const legGeo = new THREE.BoxGeometry(1.8, this.hangarHeight, 2.2);
+    const crossBeamGeo = new THREE.BoxGeometry(52.0, 1.8, 2.4);
+    const ceilPanelGeo = new THREE.BoxGeometry(34.0, 0.35, 1.5);
+    const ribAlarmGeo = new THREE.BoxGeometry(8.0, 0.45, 1.6);
+
+    for (let r = 0; r < 6; r++) {
+      const rz = rearZ + 7.0 + r * 12.2;
+      const crossBeam = new THREE.Mesh(crossBeamGeo, a.darkMetal);
+      crossBeam.position.set(0, ceilY - 0.9, rz);
+      const lightPanel = new THREE.Mesh(ceilPanelGeo, this.ceilingGlowMat);
+      lightPanel.position.set(0, ceilY - 1.82, rz);
+      hangarGroup.add(crossBeam, lightPanel);
+
+      for (const side of [-1, 1]) {
+        const ribLeg = new THREE.Mesh(legGeo, a.darkMetal);
+        ribLeg.position.set(side * 25.1, floorY + this.hangarHeight * 0.5, rz);
+        const ribAlarm = new THREE.Mesh(ribAlarmGeo, this.alarmStripMat);
+        ribAlarm.position.set(side * 20.5, ceilY - 1.85, rz);
+        hangarGroup.add(ribLeg, ribAlarm);
+      }
+    }
+
+    // 4. Hangar Control Alcove (Elevated Port Bulkhead Observation Booth) & Stacked Cargo Crates
+    const controlBooth = new THREE.Mesh(new THREE.BoxGeometry(3.4, 5.2, 14.0), a.darkMetal);
+    controlBooth.position.set(-24.3, floorY + 10.5, rearZ + 22.0);
+    addInkOutline(controlBooth, 1.03);
+    const boothWindow = new THREE.Mesh(new THREE.BoxGeometry(0.4, 2.0, 11.2), isEmpire ? a.cyanWindow : a.warmWindow);
+    boothWindow.position.set(-22.5, floorY + 10.8, rearZ + 22.0);
+    const boothConsole = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.9, 8.0), beaconMat);
+    boothConsole.position.set(-23.4, floorY + 9.4, rearZ + 22.0);
+    hangarGroup.add(controlBooth, boothWindow, boothConsole);
+
+    const crateBigGeo = new THREE.BoxGeometry(2.6, 2.2, 3.2);
+    const crateSmGeo = new THREE.BoxGeometry(1.8, 1.6, 2.0);
+    const crateCoords: [number, number, boolean][] = [
+      [-23.4, rearZ + 8.0, true],
+      [-23.6, rearZ + 12.2, false],
+      [23.4, rearZ + 9.0, true],
+      [23.5, mouthZ - 10.0, false],
+      [-23.4, mouthZ - 9.5, true],
+    ];
+    for (const [cx, cz, big] of crateCoords) {
+      const cm = new THREE.Mesh(
+        big ? crateBigGeo : crateSmGeo,
+        isEmpire ? a.impSlate : (big ? a.crateOrange : a.crateOlive),
+      );
+      cm.position.set(cx, floorY + (big ? 1.1 : 0.8), cz);
+      addInkOutline(cm, 1.035);
+      hangarGroup.add(cm);
+    }
+
+    // 5. Glowing Force-Field Containment Rim & Shimmering Magnetic Curtain at Hangar Entrance (z = mouthZ)
+    const topRim = new THREE.Mesh(new THREE.BoxGeometry(54.0, 1.35, 1.6), this.fieldRimMat);
+    topRim.position.set(0, ceilY - 0.5, mouthZ);
+    const botRim = new THREE.Mesh(new THREE.BoxGeometry(54.0, 0.55, 1.6), this.fieldRimMat);
+    botRim.position.set(0, floorY + 0.12, mouthZ);
+    const leftRim = new THREE.Mesh(new THREE.BoxGeometry(1.4, this.hangarHeight, 1.6), this.fieldRimMat);
+    leftRim.position.set(-25.8, floorY + this.hangarHeight * 0.5, mouthZ);
+    const rightRim = new THREE.Mesh(new THREE.BoxGeometry(1.4, this.hangarHeight, 1.6), this.fieldRimMat);
+    rightRim.position.set(25.8, floorY + this.hangarHeight * 0.5, mouthZ);
+
+    // Entrance top/side red-alert alarm bars visible from outside & inside!
+    const mouthAlarmTop = new THREE.Mesh(new THREE.BoxGeometry(46.0, 0.9, 1.9), this.alarmStripMat);
+    mouthAlarmTop.position.set(0, ceilY + 0.45, mouthZ + 0.2);
+
+    const curtain = new THREE.Mesh(new THREE.PlaneGeometry(51.2, this.hangarHeight - 0.8), this.fieldCurtainMat);
+    curtain.position.set(0, floorY + this.hangarHeight * 0.5, mouthZ);
+    curtain.renderOrder = 4;
+    hangarGroup.add(topRim, botRim, leftRim, rightRim, mouthAlarmTop, curtain);
+
+    // 6. Rear Hangar Bulkhead Wall (z = rearZ) framing the 11m x 10m Blast Doorway
+    const sideWallW = (52.0 - this.doorHalfW * 2) * 0.5; // 20.5m each side
+    for (const side of [-1, 1]) {
+      const rwPanel = new THREE.Mesh(new THREE.BoxGeometry(sideWallW, this.hangarHeight, 2.2), a.darkMetal);
+      rwPanel.position.set(side * (this.doorHalfW + sideWallW * 0.5), floorY + this.hangarHeight * 0.5, rearZ);
+      addInkOutline(rwPanel, 1.02);
+      const jamb = new THREE.Mesh(new THREE.BoxGeometry(1.4, this.doorHeight + 1.2, 2.8), trimArmorMat);
+      jamb.position.set(side * (this.doorHalfW + 0.5), floorY + (this.doorHeight + 1.2) * 0.5, rearZ);
+      hangarGroup.add(rwPanel, jamb);
+    }
+    const headerH = this.hangarHeight - this.doorHeight; // 8.0m above doorway
+    const rwHeader = new THREE.Mesh(new THREE.BoxGeometry(this.doorHalfW * 2 + 2.0, headerH, 2.4), a.darkMetal);
+    rwHeader.position.set(0, floorY + this.doorHeight + headerH * 0.5, rearZ);
+    const doorAlarmHeader = new THREE.Mesh(new THREE.BoxGeometry(12.0, 1.1, 2.9), this.alarmStripMat);
+    doorAlarmHeader.position.set(0, floorY + this.doorHeight + 1.5, rearZ);
+    hangarGroup.add(rwHeader, doorAlarmHeader);
+
+    // 7. Destructible Heavy Armored Blast Door (hp = 90)
+    const doorIntact = new THREE.Group();
+    doorIntact.position.set(0, floorY, rearZ);
+    for (const side of [-1, 1]) {
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(this.doorHalfW - 0.12, this.doorHeight, 1.5), outerArmorMat);
+      leaf.position.set(side * (this.doorHalfW * 0.5), this.doorHeight * 0.5, 0);
+      addInkOutline(leaf, 1.03);
+      doorIntact.add(leaf);
+
+      // Emissive yellow/amber hazard stripes across both armored door leaves
+      for (const hy of [2.0, 5.0, 8.0]) {
+        const hBar = new THREE.Mesh(new THREE.BoxGeometry(this.doorHalfW - 0.9, 0.55, 1.66), a.hazardYellow);
+        hBar.position.set(side * (this.doorHalfW * 0.5), hy, 0);
+        doorIntact.add(hBar);
+      }
+    }
+    const centerLock = new THREE.Mesh(new THREE.BoxGeometry(0.75, this.doorHeight, 1.75), a.darkMetal);
+    centerLock.position.set(0, this.doorHeight * 0.5, 0);
+    const lockCore = new THREE.Mesh(new THREE.BoxGeometry(0.45, 2.4, 1.85), a.amberBeaconMat);
+    lockCore.position.set(0, this.doorHeight * 0.5, 0);
+
+    const crackMat = new THREE.MeshBasicMaterial({
+      color: 0xff6218,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
+    const crackVeinA = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.34, 1.92), crackMat);
+    crackVeinA.position.set(0, 4.8, 0);
+    crackVeinA.rotation.z = 0.36;
+    const crackVeinB = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.30, 1.92), crackMat);
+    crackVeinB.position.set(0.3, 5.6, 0);
+    crackVeinB.rotation.z = -0.48;
+    doorIntact.add(centerLock, lockCore, crackVeinA, crackVeinB);
+
+    const doorWreck = new THREE.Group();
+    doorWreck.position.set(0, floorY, rearZ);
+    for (const side of [-1, 1]) {
+      const jaggedStub = new THREE.Mesh(new THREE.BoxGeometry(1.3, 4.5, 1.6), a.scorched);
+      jaggedStub.position.set(side * (this.doorHalfW - 0.55), 2.2, 0);
+      jaggedStub.rotation.z = side * 0.14;
+      const moltenEdge = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.8, 1.7), a.moltenMat);
+      moltenEdge.position.set(side * (this.doorHalfW - 1.1), 2.1, 0);
+      doorWreck.add(jaggedStub, moltenEdge);
+    }
+    hangarGroup.add(doorIntact, doorWreck);
+
+    this.blastDoor = new HangarBlastDoorTarget(
+      this,
+      `${this.name} Blast Door`,
+      doorIntact,
+      doorWreck,
+      crackMat,
+      (destroyed) => this.handleBlastDoorHit(destroyed),
+    );
+
+    // 8. Main Reactor Chamber (~24 m wide x 16 m high x 26 m deep) behind the Blast Door
+    const reacFloor = new THREE.Mesh(new THREE.BoxGeometry(28.0, 2.4, reacDepth + 2.0), outerArmorMat);
+    reacFloor.position.set(0, floorY - 1.2, reacMidZ);
+    const reacDeck = new THREE.Mesh(new THREE.BoxGeometry(24.2, 0.18, reacDepth), a.deckDark);
+    reacDeck.position.set(0, floorY - 0.08, reacMidZ);
+    const reacCeil = new THREE.Mesh(new THREE.BoxGeometry(28.0, 1.8, reacDepth + 2.0), a.darkMetal);
+    reacCeil.position.set(0, floorY + this.reactorHeight + 0.9, reacMidZ);
+    const reacBackWall = new THREE.Mesh(new THREE.BoxGeometry(28.0, this.reactorHeight + 2.4, 2.4), outerArmorMat);
+    reacBackWall.position.set(0, floorY + this.reactorHeight * 0.5, reacRearZ - 1.0);
+    addInkOutline(reacBackWall, 1.02);
+
+    // Glowing floor power conduit leading from doorway straight to the Reactor Core
+    const floorConduit = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.1, reacDepth - 3.0), beaconMat);
+    floorConduit.position.set(0, floorY + 0.03, reacMidZ);
+    hangarGroup.add(reacFloor, reacDeck, reacCeil, reacBackWall, floorConduit);
+
+    for (const side of [-1, 1]) {
+      const rWall = new THREE.Mesh(new THREE.BoxGeometry(2.4, this.reactorHeight + 2.4, reacDepth + 2.0), outerArmorMat);
+      rWall.position.set(side * (this.reactorHalfW + 1.2), floorY + this.reactorHeight * 0.5, reacMidZ);
+      addInkOutline(rWall, 1.02);
+      const rAlarm = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.8, reacDepth - 3.0), this.alarmStripMat);
+      rAlarm.position.set(side * (this.reactorHalfW - 0.1), floorY + 11.5, reacMidZ);
+      hangarGroup.add(rWall, rAlarm);
+    }
+
+    // 9. Towering Glowing Capital Reactor Core (hp = 120, spinning plasma rings + humming energy column)
+    const coreRoot = new THREE.Group();
+    coreRoot.position.set(0, floorY, this.reactorCenterZ);
+    hangarGroup.add(coreRoot);
+
+    const basePedestal = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 3.6, 1.8, 8), a.darkMetal);
+    basePedestal.position.y = 0.9;
+    addInkOutline(basePedestal, 1.03);
+    const topInjector = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 2.6, 2.2, 8), a.darkMetal);
+    topInjector.position.y = this.reactorHeight - 1.1;
+    addInkOutline(topInjector, 1.03);
+    coreRoot.add(basePedestal, topInjector);
+
+    const coreIntact = new THREE.Group();
+    const coreColumnMat = new THREE.MeshBasicMaterial({
+      color: isEmpire ? 0x46f4ff : 0xffb838,
+      transparent: true,
+      opacity: 0.84,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
+    const innerBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 13.2, 14), a.whiteCoreMat);
+    innerBeam.position.y = 8.0;
+    const outerSheath = new THREE.Mesh(new THREE.CylinderGeometry(1.85, 1.85, 13.2, 16), coreColumnMat);
+    outerSheath.position.y = 8.0;
+    coreIntact.add(innerBeam, outerSheath);
+
+    const plasmaRings: THREE.Mesh[] = [];
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: isEmpire ? 0x7ef8ff : 0x58f2ff,
+      fog: false,
+    });
+    const ringRadii = [3.1, 3.7, 3.1];
+    const ringHeights = [4.8, 8.0, 11.2];
+    for (let i = 0; i < 3; i++) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(ringRadii[i], 0.24, 8, 28), i === 1 && !isEmpire ? a.amberBeaconMat : ringMat);
+      ring.position.y = ringHeights[i];
+      ring.rotation.set(0.55 + i * 0.4, i * 0.8, 0.35 * (i - 1));
+      coreIntact.add(ring);
+      plasmaRings.push(ring);
+    }
+
+    const coreWreck = new THREE.Group();
+    const lowerStub = new THREE.Mesh(new THREE.DodecahedronGeometry(2.1, 0), a.scorched);
+    lowerStub.position.y = 2.0;
+    const moltenHeart = new THREE.Mesh(new THREE.IcosahedronGeometry(1.4, 0), a.moltenMat);
+    moltenHeart.position.y = 2.4;
+    const upperStub = new THREE.Mesh(new THREE.DodecahedronGeometry(1.9, 0), a.scorched);
+    upperStub.position.y = this.reactorHeight - 2.3;
+    coreWreck.add(lowerStub, moltenHeart, upperStub);
+    coreRoot.add(coreIntact, coreWreck);
+
+    this.reactorCore = new HangarReactorCoreTarget(
+      this,
+      `${this.name} Reactor Core`,
+      coreIntact,
+      coreWreck,
+      plasmaRings,
+      coreColumnMat,
+      (destroyed) => this.handleReactorCoreHit(destroyed),
+    );
+
+    // 10. Mobile-Friendly Hangar Interior PointLight (toggled ON only when camera is near/inside!)
+    this.hangarLight = new THREE.PointLight(isEmpire ? 0x88eeff : 0xffe4b8, 2.4, 92, 1.5);
+    this.hangarLight.position.set(0, floorY + 13.5, rearZ + 20.0);
+    this.hangarLight.visible = false;
+    hangarGroup.add(this.hangarLight);
+  }
+
+  // --------------------------------------------------------------------------
+  // Parked Faction Starfighters inside each Hangar (Boardable HangarShipSpots!)
+  // --------------------------------------------------------------------------
+  private buildParkedHangarShips() {
+    const a = getSharedCapitalAssets();
+    const specs: { variant: ShipVariant; lx: number; lz: number; localYaw: number }[] =
+      this.faction === 'empire'
+        ? [
+            { variant: 'tie_interceptor', lx: -17.5, lz: 20.0, localYaw: 0.15 },
+            { variant: 'tie_bomber', lx: 17.5, lz: 18.0, localYaw: -0.15 },
+          ]
+        : [
+            { variant: 'starfighter', lx: -17.5, lz: 24.0, localYaw: 0.15 },
+            { variant: 'awing', lx: 18.0, lz: 28.0, localYaw: -0.15 },
+            { variant: 'arc170', lx: 17.0, lz: 1.0, localYaw: -0.10 },
+          ];
+
+    for (let i = 0; i < specs.length; i++) {
+      const sp = specs[i];
+      const built =
+        sp.variant === 'tie_interceptor'
+          ? buildTieInterceptorMesh({ eliteStripe: this.variantIdx === 1 })
+          : sp.variant === 'tie_bomber'
+            ? buildTieBomberMesh()
+            : sp.variant === 'awing'
+              ? buildAWingMesh()
+              : sp.variant === 'arc170'
+                ? buildArc170Mesh()
+                : buildXWingMesh();
+
+      // Configure parked landed visual state (landing gear extended, plumes off, S-foils closed flat)
+      built.model.children.forEach((c) => {
+        if (c.name === 'gear') c.visible = true;
+      });
+      for (const p of built.plumes) p.visible = false;
+      for (const f of built.muzzleFlashes) f.visible = false;
+      for (const e of built.engines) {
+        (e.material as THREE.MeshBasicMaterial).color.setHex(0x2d3f52);
+      }
+      if (built.foilPivots) {
+        for (const fp of built.foilPivots) {
+          fp.group.rotation.z = fp.closedAngle;
+        }
+      }
+
+      const ly = this.hangarFloorLocalY + built.gearHeight;
+      const holder = new THREE.Group();
+      holder.position.set(sp.lx, ly, sp.lz);
+      holder.rotation.y = sp.localYaw;
+      holder.add(built.model);
+      this.rootGroup.add(holder);
+
+      // Subtle painted landing pad circle under each parked starfighter
+      const padRing = new THREE.Mesh(
+        new THREE.RingGeometry(4.4, 5.0, 24).rotateX(-Math.PI / 2),
+        this.faction === 'empire' ? a.cyanBeaconMat : a.amberBeaconMat,
+      );
+      padRing.position.set(sp.lx, this.hangarFloorLocalY + 0.05, sp.lz);
+      this.rootGroup.add(padRing);
+
+      const worldPos = this.localToWorld(sp.lx, ly, sp.lz, new THREE.Vector3());
+      const spot: HangarShipSpot = {
+        id: `${this.id}_pad_${i + 1}`,
+        hangarId: this.id,
+        pos: worldPos,
+        yaw: this.yaw + sp.localYaw,
+        variant: sp.variant,
+        faction: this.faction,
+        mesh: holder,
+        taken: false,
+      };
+
+      this.spotLocalCoords.push({ x: sp.lx, y: ly, z: sp.lz, localYaw: sp.localYaw });
+      this.hangarSpots.push(spot);
+      this.sector.hangarPads.push(spot);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // Hull Debris Chunk Builders for Catastrophic Breakup
+  // --------------------------------------------------------------------------
+  private buildStarDestroyerDebris() {
+    const a = getSharedCapitalAssets();
+    const hullMat = this.variantIdx === 1 ? a.impHullMid : a.impHullLight;
+
+    const plateSpecs: {
+      offset: [number, number, number];
+      outDir: [number, number, number];
+      size: [number, number, number];
+      mat: THREE.Material;
+      subSize: [number, number, number];
+      subMat: THREE.Material;
+      isEngine?: boolean;
+      speed: number;
+      spread: number;
+    }[] = [
+      { offset: [-19, 58, -110], outDir: [-0.65, 0.68, -0.32], size: [24, 10, 15], mat: hullMat, subSize: [14, 4, 12], subMat: a.impSlate, speed: 58, spread: 12 },
+      { offset: [19, 55, -110], outDir: [0.66, 0.65, -0.28], size: [24, 13, 15], mat: hullMat, subSize: [10, 14, 11], subMat: a.impSlate, speed: 56, spread: 12 },
+      { offset: [-42, 1, -180], outDir: [-0.48, 0.16, -0.86], size: [22, 18, 22], mat: a.impSlate, subSize: [16, 12, 10], subMat: a.scorched, isEngine: true, speed: 52, spread: 14 },
+      { offset: [0, 1, -182], outDir: [0.05, -0.22, -0.97], size: [24, 18, 22], mat: a.impSlate, subSize: [18, 12, 10], subMat: a.scorched, isEngine: true, speed: 48, spread: 14 },
+      { offset: [42, 1, -180], outDir: [0.48, 0.18, -0.85], size: [22, 18, 22], mat: a.impSlate, subSize: [16, 12, 10], subMat: a.scorched, isEngine: true, speed: 53, spread: 14 },
+      { offset: [0, -14, -92], outDir: [0.12, -0.94, -0.25], size: [28, 14, 28], mat: a.impHullMid, subSize: [18, 8, 18], subMat: a.scorched, speed: 46, spread: 15 },
+      { offset: [0, 3, 150], outDir: [0.04, 0.15, 0.98], size: [22, 8, 46], mat: hullMat, subSize: [12, 5, 32], subMat: a.scorched, speed: 64, spread: 14 },
+      { offset: [-26, 5, 96], outDir: [-0.76, 0.25, 0.58], size: [30, 7.5, 44], mat: hullMat, subSize: [8, 6, 36], subMat: a.scorched, speed: 55, spread: 15 },
+      { offset: [26, 5, 96], outDir: [0.76, 0.22, 0.58], size: [30, 7.5, 44], mat: hullMat, subSize: [8, 6, 36], subMat: a.scorched, speed: 54, spread: 15 },
+      { offset: [-56, 4, 18], outDir: [-0.90, 0.20, 0.18], size: [36, 9, 50], mat: hullMat, subSize: [10, 6, 44], subMat: a.impSlate, speed: 50, spread: 17 },
+      { offset: [56, 4, 18], outDir: [0.90, 0.24, 0.18], size: [36, 9, 50], mat: hullMat, subSize: [10, 6, 44], subMat: a.impSlate, speed: 51, spread: 17 },
+      { offset: [0, -18, 22], outDir: [-0.15, -0.88, 0.42], size: [38, 9, 44], mat: a.scorched, subSize: [24, 5, 30], subMat: a.impSlate, speed: 44, spread: 15 },
+      { offset: [-28, 18, -72], outDir: [-0.62, 0.72, -0.22], size: [30, 10, 46], mat: a.impHullMid, subSize: [18, 6, 32], subMat: a.scorched, speed: 49, spread: 15 },
+      { offset: [28, 18, -72], outDir: [0.62, 0.70, -0.20], size: [30, 10, 46], mat: a.impHullMid, subSize: [18, 6, 32], subMat: a.scorched, speed: 48, spread: 15 },
+      { offset: [0, 26, -88], outDir: [0.08, 0.92, -0.32], size: [28, 10, 40], mat: hullMat, subSize: [16, 6, 28], subMat: a.impSlate, speed: 54, spread: 14 },
+      { offset: [-78, 5, -118], outDir: [-0.84, -0.18, -0.50], size: [40, 11, 48], mat: hullMat, subSize: [22, 7, 34], subMat: a.scorched, speed: 45, spread: 18 },
+      { offset: [78, 5, -118], outDir: [0.84, -0.15, -0.50], size: [40, 11, 48], mat: hullMat, subSize: [22, 7, 34], subMat: a.scorched, speed: 46, spread: 18 },
+      { offset: [0, 13, 14], outDir: [-0.08, 0.86, 0.48], size: [16, 8, 56], mat: a.impHullMid, subSize: [10, 5, 44], subMat: a.scorched, speed: 57, spread: 15 },
+    ];
+
+    this.populateDebrisChunks(plateSpecs);
+  }
+
+  private buildAllianceCruiserDebris() {
+    const a = getSharedCapitalAssets();
+    const accent = this.variantIdx === 1 ? a.allCobalt : a.allCrimson;
+
+    const plateSpecs: {
+      offset: [number, number, number];
+      outDir: [number, number, number];
+      size: [number, number, number];
+      mat: THREE.Material;
+      subSize: [number, number, number];
+      subMat: THREE.Material;
+      isEngine?: boolean;
+      speed: number;
+      spread: number;
+    }[] = [
+      { offset: [0, 4, 96], outDir: [0.06, 0.22, 0.97], size: [20, 10, 42], mat: accent, subSize: [14, 6, 28], subMat: a.allCream, speed: 56, spread: 12 },
+      { offset: [-22, 5, 52], outDir: [-0.78, 0.28, 0.55], size: [24, 9, 38], mat: a.allCream, subSize: [12, 5, 28], subMat: accent, speed: 50, spread: 13 },
+      { offset: [22, 5, 52], outDir: [0.78, 0.25, 0.55], size: [24, 9, 38], mat: a.allCream, subSize: [12, 5, 28], subMat: accent, speed: 51, spread: 13 },
+      { offset: [-35, 3, -6], outDir: [-0.92, 0.22, 0.12], size: [14, 9, 48], mat: a.allSlate, subSize: [10, 4, 36], subMat: accent, speed: 48, spread: 13 },
+      { offset: [35, 3, -6], outDir: [0.92, 0.20, 0.12], size: [14, 9, 48], mat: a.allSlate, subSize: [10, 4, 36], subMat: accent, speed: 49, spread: 13 },
+      { offset: [0, 13, 8], outDir: [0.04, 0.92, 0.32], size: [16, 7, 52], mat: accent, subSize: [12, 4, 38], subMat: a.scorched, speed: 53, spread: 13 },
+      { offset: [0, 28, -62], outDir: [0.15, 0.90, -0.35], size: [24, 8, 14], mat: a.allCream, subSize: [14, 6, 10], subMat: a.allSlate, speed: 55, spread: 10 },
+      { offset: [-26, -12, 16], outDir: [-0.84, -0.45, 0.26], size: [12, 16, 42], mat: a.allSlate, subSize: [8, 10, 30], subMat: a.scorched, speed: 44, spread: 13 },
+      { offset: [26, -12, 16], outDir: [0.84, -0.42, 0.26], size: [12, 16, 42], mat: a.allSlate, subSize: [8, 10, 30], subMat: a.scorched, speed: 45, spread: 13 },
+      { offset: [0, -21, 18], outDir: [-0.10, -0.92, 0.36], size: [36, 6, 44], mat: a.scorched, subSize: [24, 4, 32], subMat: a.allSlate, speed: 42, spread: 14 },
+      { offset: [-14, 2, -110], outDir: [-0.42, 0.18, -0.89], size: [18, 16, 22], mat: a.allSlate, subSize: [12, 10, 12], subMat: a.scorched, isEngine: true, speed: 47, spread: 12 },
+      { offset: [14, 2, -110], outDir: [0.42, 0.16, -0.89], size: [18, 16, 22], mat: a.allSlate, subSize: [12, 10, 12], subMat: a.scorched, isEngine: true, speed: 48, spread: 12 },
+    ];
+
+    this.populateDebrisChunks(plateSpecs);
+  }
+
+  private populateDebrisChunks(
+    plateSpecs: {
+      offset: [number, number, number];
+      outDir: [number, number, number];
+      size: [number, number, number];
+      mat: THREE.Material;
+      subSize: [number, number, number];
+      subMat: THREE.Material;
+      isEngine?: boolean;
+      speed: number;
+      spread: number;
+    }[],
+  ) {
+    const a = getSharedCapitalAssets();
+    for (const s of plateSpecs) {
+      const g = new THREE.Group();
+      const mainMesh = s.isEngine
+        ? new THREE.Mesh(new THREE.CylinderGeometry(9.5, 11.5, 18, 14).rotateX(Math.PI / 2), s.mat)
+        : new THREE.Mesh(new THREE.BoxGeometry(s.size[0], s.size[1], s.size[2]), s.mat);
+      addInkOutline(mainMesh, 1.028);
+
+      const girder = new THREE.Mesh(new THREE.BoxGeometry(s.subSize[0], s.subSize[1], s.subSize[2]), s.subMat);
+      girder.position.set(1.5, -1.8, -1.5);
+      girder.rotation.set(0.08, -0.12, 0.06);
+
+      const moltenEdge = new THREE.Mesh(
+        new THREE.BoxGeometry(s.size[0] * 0.76, Math.max(1.6, s.size[1] * 0.3), Math.max(2.2, s.size[2] * 0.2)),
+        a.moltenMat,
+      );
+      moltenEdge.position.set(0, -s.size[1] * 0.28, -s.size[2] * 0.36);
+
+      g.add(mainMesh, girder, moltenEdge);
+      g.visible = false;
+      this.sector.group.add(g);
+
+      this.debrisChunks.push({
+        group: g,
+        homeOffset: new THREE.Vector3(s.offset[0], s.offset[1], s.offset[2]),
+        outDir: new THREE.Vector3(s.outDir[0], s.outDir[1], s.outDir[2]).normalize(),
+        vel: new THREE.Vector3(),
+        rotAxis: new THREE.Vector3(0, 1, 0),
+        rotSpeed: 1,
+        baseSpeed: s.speed,
+        trailSpread: s.spread,
+        trailAcc: 0,
+        life: 0,
+        maxLife: 4.5,
+        active: false,
+      });
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // Hangar Interior & Outer Hull Spatial Queries
+  // --------------------------------------------------------------------------
+  /** True if a world position is inside this alive capital ship's hangar bay, landing apron, or reactor chamber. */
+  isWorldPointInsideHangar(pos: THREE.Vector3, extraMargin = 0): boolean {
+    if (!this.alive) return false;
+    const floorY = this.homePos.y + this.hangarFloorLocalY;
+    const ceilY = floorY + this.hangarHeight;
+    if (pos.y < floorY - 3.5 - extraMargin || pos.y > ceilY + 4.5 + extraMargin) return false;
+
+    const dx = pos.x - this.homePos.x;
+    const dz = pos.z - this.homePos.z;
+    const lx = dx * this.cosYaw - dz * this.sinYaw;
+    const lz = dx * this.sinYaw + dz * this.cosYaw;
+
+    const inMainBay =
+      Math.abs(lx) <= this.hangarHalfW + 1.0 + extraMargin &&
+      lz >= this.hangarRearZ - 1.5 - extraMargin &&
+      lz <= this.hangarMouthZ + 10.0 + extraMargin;
+    if (inMainBay) return true;
+
+    const inReactor =
+      Math.abs(lx) <= this.reactorHalfW + 1.0 + extraMargin &&
+      lz >= this.reactorRearZ - 1.0 - extraMargin &&
+      lz <= this.hangarRearZ + 1.0 + extraMargin;
+    return inReactor;
+  }
+
+  /** Returns exact world Y of the hangar floor deck if (x, z, fromY) is inside this alive ship's hangar/reactor! */
+  hangarFloorAt(x: number, z: number, fromY: number): number | null {
+    if (!this.alive) return null;
+    const floorY = this.homePos.y + this.hangarFloorLocalY;
+    const ceilY = floorY + this.hangarHeight;
+    if (fromY < floorY - 4.0 || fromY > ceilY + 6.0) return null;
+
+    const dx = x - this.homePos.x;
+    const dz = z - this.homePos.z;
+    const lx = dx * this.cosYaw - dz * this.sinYaw;
+    const lz = dx * this.sinYaw + dz * this.cosYaw;
+
+    const inMainBay =
+      Math.abs(lx) <= this.hangarHalfW + 0.8 &&
+      lz >= this.hangarRearZ - 1.2 &&
+      lz <= this.hangarMouthZ + 10.5;
+    const inReactor =
+      Math.abs(lx) <= this.reactorHalfW + 0.8 &&
+      lz >= this.reactorRearZ - 0.8 &&
+      lz <= this.hangarRearZ + 1.2;
+
+    return inMainBay || inReactor ? floorY : null;
+  }
+
+  /** Keeps the on-foot player cleanly inside the hangar walls and blocked by the Blast Door until destroyed! */
+  hangarPushOut(p: THREE.Vector3, r: number, _ht: number): boolean {
+    if (!this.alive) return false;
+    const floorY = this.homePos.y + this.hangarFloorLocalY;
+    const ceilY = floorY + this.hangarHeight;
+    if (p.y < floorY - 3.5 || p.y > ceilY + 3.5) return false;
+
+    const dx = p.x - this.homePos.x;
+    const dz = p.z - this.homePos.z;
+    let lx = dx * this.cosYaw - dz * this.sinYaw;
+    let lz = dx * this.sinYaw + dz * this.cosYaw;
+
+    // Only constrain players actually inside the hangar / reactor footprint
+    if (Math.abs(lx) > this.hangarHalfW + 5.0 || lz < this.reactorRearZ - 5.0 || lz > this.hangarMouthZ + 8.0) {
+      return false;
+    }
+
+    let pushed = false;
+    const rearZ = this.hangarRearZ;
+    const doorOpen = !this.blastDoor.alive;
+    const doorClearW = this.doorHalfW - 0.35;
+
+    if (lz >= rearZ - 0.25) {
+      // 1. Inside Main Hangar Bay: Left & Right Side Bulkhead Walls
+      const maxX = this.hangarHalfW - 0.7 - r;
+      if (lx > maxX) {
+        lx = maxX;
+        pushed = true;
+      } else if (lx < -maxX) {
+        lx = -maxX;
+        pushed = true;
+      }
+
+      // Magnetic containment shield rim prevents on-foot player from walking off into the 1,080m void
+      const maxMouthZ = this.hangarMouthZ + 1.2 - r;
+      if (lz > maxMouthZ) {
+        lz = maxMouthZ;
+        pushed = true;
+      }
+
+      // Rear Bulkhead Wall + Blast Door collision
+      if (!doorOpen || Math.abs(lx) > doorClearW - r) {
+        const wallZ = rearZ + (doorOpen ? 1.1 : 0.85) + r;
+        if (lz < wallZ) {
+          // If door is open and player clips the doorway corner, slide smoothly inward toward the opening
+          if (doorOpen && Math.abs(lx) < doorClearW + 0.85) {
+            const penZ = wallZ - lz;
+            const targetX = Math.sign(lx) * (doorClearW - r);
+            const penX = Math.abs(lx - targetX);
+            if (penX < penZ) {
+              lx = targetX;
+            } else {
+              lz = wallZ;
+            }
+          } else {
+            lz = wallZ;
+          }
+          pushed = true;
+        }
+      }
+    } else {
+      // 2. Inside Main Reactor Chamber (behind Blast Door)
+      if (!doorOpen) {
+        lz = rearZ + 0.85 + r;
+        pushed = true;
+      } else {
+        // If still within the doorway tunnel (rearZ - 1.1 .. rearZ), constrain X to doorway width
+        if (lz > rearZ - 1.1 - r && Math.abs(lx) > doorClearW - r) {
+          const penX = Math.abs(lx) - (doorClearW - r);
+          const penZ = lz - (rearZ - 1.1 - r);
+          if (penX < penZ) {
+            lx = Math.sign(lx) * (doorClearW - r);
+          } else {
+            lz = rearZ - 1.1 - r;
+          }
+          pushed = true;
+        }
+
+        // Reactor Chamber Side & Back Walls
+        const maxRX = this.reactorHalfW - 0.35 - r;
+        if (lx > maxRX) {
+          lx = maxRX;
+          pushed = true;
+        } else if (lx < -maxRX) {
+          lx = -maxRX;
+          pushed = true;
+        }
+
+        const minRZ = this.reactorRearZ + 0.4 + r;
+        if (lz < minRZ) {
+          lz = minRZ;
+          pushed = true;
+        }
+
+        // Central Reactor Core Pedestal Column push-out
+        const coreR = (this.reactorCore.destroyed ? 1.8 : 2.65) + r;
+        const cdz = lz - this.reactorCenterZ;
+        const cDist = Math.hypot(lx, cdz);
+        if (cDist < coreR) {
+          if (cDist > 1e-4) {
+            const s = coreR / cDist;
+            lx *= s;
+            lz = this.reactorCenterZ + cdz * s;
+          } else {
+            lz = this.reactorCenterZ + coreR;
+          }
+          pushed = true;
+        }
+      }
+    }
+
+    if (pushed) {
+      p.x = this.homePos.x + lx * this.cosYaw + lz * this.sinYaw;
+      p.z = this.homePos.z - lx * this.sinYaw + lz * this.cosYaw;
+    }
+    return pushed;
+  }
+
+  /**
+   * Outer hull collision test with the Open Hangar Bay entrance & interior volume carved out
+   * so starfighters fly straight into the hangar bay without colliding with the outer hull!
+   */
+  containsHullPoint(pos: THREE.Vector3, radius = 3.5, outNormal?: THREE.Vector3): boolean {
+    if (!this.rootGroup.visible || this.coreDetonated) return false;
+    const boundR = this.kind === 'star_destroyer' ? 235 + radius : 165 + radius;
+    if (pos.distanceToSquared(this.rootGroup.position) > boundR * boundR) return false;
+
+    const loc = this.worldToLocal(pos, _colLocal);
+
+    // CARVE OUT Open Hangar Bay interior & straight-ahead approach corridor!
+    const inHangarCarveout =
+      this.alive &&
+      Math.abs(loc.x) < this.hangarHalfW - 1.5 &&
+      loc.y > this.hangarFloorLocalY - 1.6 &&
+      loc.y < this.hangarFloorLocalY + this.hangarHeight - 1.2 &&
+      loc.z > this.hangarRearZ + 2.2 &&
+      loc.z < this.hangarMouthZ + 85.0;
+    if (inHangarCarveout) return false;
+
+    // Also carve out Reactor Chamber air for bolts/projectiles when the Blast Door is breached
+    const inOpenReactorAir =
+      this.alive &&
+      !this.blastDoor.alive &&
+      radius <= 1.6 &&
+      Math.abs(loc.x) < this.reactorHalfW - 0.8 &&
+      loc.y > this.hangarFloorLocalY + 0.2 &&
+      loc.y < this.hangarFloorLocalY + this.reactorHeight - 0.6 &&
+      loc.z > this.reactorRearZ + 0.8 &&
+      loc.z <= this.hangarRearZ + 2.5;
+    if (inOpenReactorAir) return false;
+
+    // Ventral Hangar & Reactor Exterior Armor Casing (walls, roof/floor exterior & aft wall)
+    if (
+      Math.abs(loc.x) <= 30.5 + radius &&
+      loc.y >= this.hangarFloorLocalY - 2.6 - radius &&
+      loc.y <= this.hangarFloorLocalY + this.hangarHeight + 1.0 &&
+      loc.z >= this.reactorRearZ - 2.5 - radius &&
+      loc.z <= this.hangarMouthZ + radius
+    ) {
+      if (outNormal) {
+        this.localDirToWorld(Math.sign(loc.x) * 0.7, loc.y < this.hangarFloorLocalY ? -1 : 0.2, -0.3, outNormal).normalize();
+      }
+      return true;
+    }
+
+    if (this.kind === 'star_destroyer') {
+      if (Math.abs(loc.x) <= 125 + radius && Math.abs(loc.y) <= 85 + radius && loc.z >= -196 - radius && loc.z <= 192 + radius) {
+        // Main triangular wedge (bottom clamped at y = -5.4 above the hangar ceiling!)
+        if (loc.z >= -184 - radius && loc.z <= 185 + radius) {
+          const u = clamp((loc.z + 175) / 360, 0, 1);
+          const halfW =
+            loc.z < -135
+              ? lerp(84, 110, clamp((loc.z + 175) / 40, 0, 1))
+              : lerp(110, 2, clamp((loc.z + 135) / 320, 0, 1));
+          if (Math.abs(loc.x) <= halfW + radius) {
+            const latFrac = clamp(Math.abs(loc.x) / Math.max(4, halfW), 0, 1);
+            const topY = Math.max(2.0, 14.5 * lerp(1.05, 0.14, Math.pow(u, 0.92)) * (1.0 - 0.55 * latFrac));
+            const botY = -5.4;
+            if (loc.y >= botY - radius && loc.y <= topY + radius) {
+              if (outNormal) this.localDirToWorld(Math.sign(loc.x) * 0.25, loc.y >= 4 ? 1 : -1, 0.1, outNormal).normalize();
+              return true;
+            }
+          }
+        }
+        // Aft ventral reactor dome (at z = -96)
+        const rdx = loc.x;
+        const rdy = loc.y + 11.5;
+        const rdz = loc.z + 96;
+        if (rdx * rdx + rdy * rdy + rdz * rdz <= (20.5 + radius) * (20.5 + radius)) {
+          if (outNormal) this.localDirToWorld(rdx, rdy, rdz, outNormal).normalize();
+          return true;
+        }
+        // Stepped dorsal command terraces
+        if (loc.z >= -146 - radius && loc.z <= 38 + radius && loc.y >= 11 && loc.y <= 30 + radius) {
+          const terrW = lerp(46, 14, clamp((loc.z + 146) / 184, 0, 1));
+          if (Math.abs(loc.x) <= terrW + radius) {
+            if (outNormal) this.localDirToWorld(Math.sign(loc.x) * 0.4, 1, 0.2, outNormal).normalize();
+            return true;
+          }
+        }
+        // Tall bridge neck
+        if (Math.abs(loc.x) <= 9.5 + radius && loc.y >= 28 && loc.y <= 53 && loc.z >= -121 - radius && loc.z <= -103 + radius) {
+          if (outNormal) this.localDirToWorld(Math.sign(loc.x) || 1, 0.2, 0.4, outNormal).normalize();
+          return true;
+        }
+        // Wide horizontal hammerhead bridge tower
+        if (Math.abs(loc.x) <= 29 + radius && loc.y >= 51 - radius && loc.y <= 64.5 + radius && loc.z >= -119 - radius && loc.z <= -101 + radius) {
+          if (outNormal) this.localDirToWorld(0, loc.y >= 58 ? 1 : -0.5, 0.6, outNormal).normalize();
+          return true;
+        }
+      }
+    } else {
+      // Alliance Capital Cruiser upper spearhead hull (y = -3.9 .. +14.5, z = -118 .. +126)
+      if (loc.z >= -120 - radius && loc.z <= 126 + radius) {
+        const t = clamp((loc.z + 42) / 168, 0, 1);
+        const hw = lerp(37, 7.5, t);
+        const topY = lerp(14.0, 6.2, t);
+        if (Math.abs(loc.x) <= hw + radius && loc.y >= -3.9 - radius && loc.y <= topY + radius) {
+          if (outNormal) this.localDirToWorld(Math.sign(loc.x) * 0.45, loc.y >= 4 ? 1 : -1, 0.15, outNormal).normalize();
+          return true;
+        }
+      }
+      // Aft engineering keel behind reactor room
+      if (Math.abs(loc.x) <= 23 + radius && loc.y >= -24 - radius && loc.y <= -3.5 && loc.z >= -110 - radius && loc.z <= -46 + radius) {
+        if (outNormal) this.localDirToWorld(Math.sign(loc.x) * 0.5, -0.7, -0.3, outNormal).normalize();
+        return true;
+      }
+      // Dorsal command spire(s)
+      if (Math.abs(loc.x) <= 20 + radius && loc.y >= 13 && loc.y <= 34 + radius && loc.z >= -72 - radius && loc.z <= -54 + radius) {
+        if (outNormal) this.localDirToWorld(0, 1, 0.15, outNormal).normalize();
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  // --------------------------------------------------------------------------
+  // Melee / Force / Projectile Hangar Destructibles Hit Detection
+  // --------------------------------------------------------------------------
+  hitSegment(
+    aWorld: THREE.Vector3,
+    bWorld: THREE.Vector3,
+    damage: number,
+    pad = 0.85,
+  ): { hit: boolean; point: THREE.Vector3; label: string; destroyed: boolean } | null {
+    if (!this.alive) return null;
+    if (aWorld.distanceToSquared(this.homePos) > 220 * 220) return null;
+
+    const la = this.worldToLocal(aWorld, _hangarLocalA);
+    const lb = this.worldToLocal(bWorld, _hangarLocalB);
+
+    // 1. Heavy Armored Blast Door at rear hangar wall
+    if (this.blastDoor.alive) {
+      if (
+        segIntersectsLocalAABB(
+          la,
+          lb,
+          -this.doorHalfW,
+          this.doorHalfW,
+          this.hangarFloorLocalY,
+          this.hangarFloorLocalY + this.doorHeight,
+          this.hangarRearZ - 1.0,
+          this.hangarRearZ + 1.0,
+          pad,
+          _hangarHitPt,
+        )
+      ) {
+        const worldHit = this.localToWorld(_hangarHitPt.x, _hangarHitPt.y, _hangarHitPt.z, new THREE.Vector3());
+        this.blastDoor.damage(damage);
+        if (this.sector.group.visible) {
+          this.game.fx.burst(worldHit, 0xffa838, 16, 10, { life: 0.35, gravity: 0 });
+        }
+        return {
+          hit: true,
+          point: worldHit,
+          label: this.blastDoor.name,
+          destroyed: !this.blastDoor.alive,
+        };
+      }
+    }
+
+    // 2. Exposed Capital Reactor Core inside the Main Reactor Chamber
+    if (!this.blastDoor.alive && !this.reactorCore.destroyed) {
+      if (
+        segIntersectsLocalAABB(
+          la,
+          lb,
+          -3.4,
+          3.4,
+          this.hangarFloorLocalY + 0.2,
+          this.hangarFloorLocalY + 15.2,
+          this.reactorCenterZ - 3.4,
+          this.reactorCenterZ + 3.4,
+          pad,
+          _hangarHitPt,
+        )
+      ) {
+        const worldHit = this.localToWorld(_hangarHitPt.x, _hangarHitPt.y, _hangarHitPt.z, new THREE.Vector3());
+        this.reactorCore.damage(damage);
+        if (this.sector.group.visible) {
+          this.game.fx.burst(worldHit, 0x5ef4ff, 20, 12, { life: 0.38, gravity: 0 });
+        }
+        return {
+          hit: true,
+          point: worldHit,
+          label: this.reactorCore.name,
+          destroyed: this.reactorCore.destroyed,
+        };
+      }
+    }
+
+    return null;
+  }
+
+  hitRadius(centerWorld: THREE.Vector3, radius: number, damage: number): number {
+    if (!this.alive) return 0;
+    if (centerWorld.distanceToSquared(this.homePos) > (220 + radius) * (220 + radius)) return 0;
+
+    const lc = this.worldToLocal(centerWorld, _hangarLocalA);
+    let hits = 0;
+
+    if (this.blastDoor.alive) {
+      const qx = clamp(lc.x, -this.doorHalfW, this.doorHalfW);
+      const qy = clamp(lc.y, this.hangarFloorLocalY, this.hangarFloorLocalY + this.doorHeight);
+      const qz = clamp(lc.z, this.hangarRearZ - 0.9, this.hangarRearZ + 0.9);
+      const dSq = (lc.x - qx) ** 2 + (lc.y - qy) ** 2 + (lc.z - qz) ** 2;
+      if (dSq <= radius * radius) {
+        this.blastDoor.damage(damage);
+        hits++;
+      }
+    } else if (!this.reactorCore.destroyed) {
+      const qy = clamp(lc.y, this.hangarFloorLocalY + 0.5, this.hangarFloorLocalY + 15.0);
+      const dHoriz = Math.max(0, Math.hypot(lc.x, lc.z - this.reactorCenterZ) - 3.2);
+      const dy = lc.y - qy;
+      if (dHoriz * dHoriz + dy * dy <= radius * radius) {
+        this.reactorCore.damage(damage);
+        hits++;
+      }
+    }
+
+    return hits;
+  }
+
+  isOriginInHangarApproach(originWorld: THREE.Vector3): boolean {
+    if (!this.alive) return false;
+    const loc = this.worldToLocal(originWorld, _hangarLocalA);
+    return (
+      Math.abs(loc.x) <= 38 &&
+      loc.y >= this.hangarFloorLocalY - 12 &&
+      loc.y <= this.hangarFloorLocalY + this.hangarHeight + 12 &&
+      loc.z >= this.reactorRearZ - 6 &&
+      loc.z <= this.hangarMouthZ + 125
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // Damage, 20-Second Red-Alert Reactor Meltdown & Multi-Stage Explosion
+  // --------------------------------------------------------------------------
+  private handleBlastDoorHit(destroyed: boolean) {
+    this.blastDoor.syncWorldPos();
+    if (!destroyed) {
+      if (this.sector.group.visible) {
+        this.game.fx.flash(this.blastDoor.pos, 0xff9a36, 5.5, 0.16);
+        this.game.fx.burst(this.blastDoor.pos, 0xffc248, 22, 14, { life: 0.36, gravity: 0, drag: 1.5 });
+      }
+      this.game.input.rumble(85, 0.32, 0.38);
+      return;
+    }
+
+    // Blast Door breached -> expose Main Reactor Core!
+    this.reactorCore.expose();
+
+    if (this.sector.group.visible) {
+      this.game.fx.explosion(this.blastDoor.pos, 2.6);
+      this.game.fx.flash(this.blastDoor.pos, 0xffd078, 18, 0.42);
+      this.game.fx.burst(this.blastDoor.pos, 0xff9428, 65, 24, { life: 0.85, gravity: 0, drag: 1.2 });
+      this.game.audio.explosion();
+      this.game.cam.shake(0.42);
+    }
+    this.game.input.rumble(260, 0.78, 0.9);
+    this.game.hud.toast(`Blast Door breached — destroy ${this.name}'s Reactor Core!`, '#ffd84f');
+    this.game.research.log('hangar_blast_door_destroyed', { shipId: this.id, shipName: this.name });
+  }
+
+  private handleReactorCoreHit(destroyed: boolean) {
+    this.reactorCore.syncWorldPos();
+    if (!destroyed) {
+      if (this.sector.group.visible) {
+        this.game.fx.flash(this.reactorCore.pos, 0x62f6ff, 6.8, 0.18);
+        this.game.fx.burst(this.reactorCore.pos, 0x58f2ff, 26, 16, { life: 0.4, gravity: 0, drag: 1.4 });
+      }
+      this.game.input.rumble(95, 0.38, 0.45);
+      return;
+    }
+
+    // Reactor Core hits 0 HP -> explode core & start 20.0-second Red-Alert Meltdown!
+    this.meltdownT = 20.0;
+    this.meltdownSparkCD = 0.15;
+
+    if (this.sector.group.visible) {
+      this.game.fx.explosion(this.reactorCore.pos, 3.8);
+      this.game.fx.flash(this.reactorCore.pos, 0xffffff, 28, 0.55);
+      this.game.fx.burst(this.reactorCore.pos, 0x52f4ff, 95, 32, { life: 1.15, gravity: 0, drag: 1.0 });
+      this.game.fx.burst(this.reactorCore.pos, 0xff8824, 80, 28, { life: 1.25, gravity: 0, drag: 0.95 });
+      this.game.audio.explosion();
+      this.game.cam.shake(0.75);
+    }
+    this.game.input.rumble(480, 0.95, 1.0);
+    this.game.hud.toast(
+      `\u26a0 ${this.name.toUpperCase()} REACTOR DESTROYED \u2014 EVACUATE HANGAR IN 20 SECONDS!`,
+      '#ff4848',
+    );
+    this.game.research.log('capital_reactor_destroyed', { shipId: this.id, shipName: this.name });
+  }
+
+  countAliveShieldDomes(): number {
+    let domes = 0;
+    for (let i = 0; i < this.subsystems.length; i++) {
+      if (this.subsystems[i].alive && this.subsystems[i].kind === 'shield_dome') domes++;
+    }
+    return domes;
+  }
+
+  areShieldsUp(): boolean {
+    return this.alive && this.kind === 'star_destroyer' && this.countAliveShieldDomes() > 0;
+  }
+
+  private handleSubsystemHit(sub: CapitalSubsystem, destroyed: boolean) {
+    if (!this.alive) return;
+    sub.syncWorldPos();
+    if (!destroyed) {
+      if (this.sector.group.visible) {
+        this.game.fx.burst(sub.pos, sub.kind === 'shield_dome' ? 0x62f0ff : 0x70ff88, 16, 12, {
+          life: 0.35,
+          gravity: 0,
+        });
+      }
+      return;
+    }
+
+    this.sector.kills++;
+    const isDome = sub.kind === 'shield_dome';
+    if (this.sector.group.visible) {
+      this.game.fx.explosion(sub.pos, isDome ? 3.9 : 2.7);
+      this.game.fx.flash(sub.pos, isDome ? 0x58f0ff : 0x60ff80, isDome ? 20 : 12, 0.44);
+      this.game.fx.burst(sub.pos, isDome ? 0x58f0ff : 0xffb858, isDome ? 90 : 58, 30, {
+        life: 1.15,
+        gravity: 0,
+        drag: 1.05,
+      });
+      this.game.audio.explosion();
+      if (this.sector.inSpace) {
+        this.game.cam.shake(isDome ? 0.55 : 0.36);
+      }
+    }
+    this.game.input.rumble(280, 0.85, 0.96);
+
+    const bonusHullDmg = isDome ? 150 : 65;
+    this.hull = Math.max(0, this.hull - bonusHullDmg);
+
+    const remaining = this.subsystems.filter((s) => s.alive).length;
+    this.game.research.log('capital_subsystem_destroyed', {
+      shipId: this.id,
+      kind: sub.kind,
+      remaining,
+      sdHull: Math.round(this.hull),
+    });
+
+    if (this.hull <= 0) {
+      this.triggerDestruction(false);
+      return;
+    }
+
+    if (isDome) {
+      const domesAlive = this.countAliveShieldDomes();
+      if (domesAlive === 0) {
+        if (this.sector.group.visible) {
+          this.localToWorld(0, 58, -108, _v1);
+          this.game.fx.flash(_v1, 0x58f6ff, 42, 0.65);
+          this.shockwave.triggerHyperspace(_v1, this.yaw, 120, 0.52);
+        }
+        this.game.hud.toast(`${this.name} shields DOWN — attack the hull & bridge!`, '#6ff4ff');
+      } else {
+        this.game.hud.toast(`${this.name} Shield Dome Destroyed! (1 dome left)`, '#6ff4ff');
+      }
+    } else {
+      const turretsLeft = this.subsystems.filter((s) => s.alive && s.kind === 'turbolaser').length;
+      this.game.hud.toast(`${this.name} Turbolaser Destroyed! (${turretsLeft}/6 left)`, '#ffd268');
+    }
+  }
+
+  damageHull(rawDamage: number, hitPos: THREE.Vector3, isHeavyHit: boolean, hitNormal?: THREE.Vector3) {
+    if (!this.alive) return;
+
+    const shieldsUp = this.areShieldsUp();
+    const effectiveDmg = shieldsUp ? rawDamage * 0.45 : rawDamage;
+    this.hull = Math.max(0, this.hull - effectiveDmg);
+
+    if (this.sector.group.visible) {
+      if (shieldsUp) {
+        if (hitNormal) {
+          this.sector.spawnShieldRipple(hitPos, hitNormal, isHeavyHit ? 28 : 13.5, isHeavyHit ? 0.42 : 0.30);
+        }
+        this.game.fx.flash(hitPos, 0x4cf4ff, isHeavyHit ? 14.5 : 5.4, isHeavyHit ? 0.34 : 0.18);
+        this.game.fx.burst(hitPos, 0x64f6ff, isHeavyHit ? 42 : 15, isHeavyHit ? 22 : 12, {
+          life: 0.34,
+          gravity: 0,
+          drag: 1.8,
+        });
+        if (isHeavyHit) this.game.audio.explosion();
+      } else {
+        this.laserBlastCount++;
+        if (isHeavyHit) {
+          this.game.fx.explosion(hitPos, 2.65);
+          this.game.fx.flash(hitPos, 0xff561c, 15.5, 0.38);
+          this.game.fx.burst(hitPos, 0xff6e22, 60, 28, { life: 0.88, gravity: 0, drag: 1.05 });
+          this.game.audio.explosion();
+          if (this.sector.inSpace) this.game.cam.shake(0.35);
+        } else {
+          this.game.fx.flash(hitPos, 0xff521a, 5.6, 0.22);
+          this.game.fx.burst(hitPos, 0xff6820, 22, 16, { life: 0.5, gravity: 0, drag: 1.3 });
+          this.game.fx.burst(hitPos, 0xffc84e, 9, 11, { life: 0.32, gravity: 0, drag: 1.6 });
+          if (this.laserBlastCount % 4 === 0) {
+            this.game.fx.explosion(hitPos, 1.3);
+          }
+        }
+      }
+    }
+
+    if (this.hull <= 0) {
+      this.triggerDestruction(false);
+    }
+  }
+
+  triggerDestruction(fromMeltdown: boolean) {
+    if (!this.alive) return;
+
+    // Check if the player is still inside this hangar when the capital ship blows!
+    const playerFocus = this.game.focusPos();
+    const playerInside =
+      this.isWorldPointInsideHangar(playerFocus, 2.5) ||
+      (this.game.player ? this.isWorldPointInsideHangar(this.game.player.pos, 2.5) : false);
+
+    this.hull = 0;
+    this.meltdownT = 0;
+    this.alive = false;
+    this.deathTimer = 0;
+    this.deathDuration = fromMeltdown ? 2.1 : 4.5;
+    this.coreDetonated = false;
+    this.chainIdx = 0;
+    this.echoTimer = 0;
+    this.hangarLight.visible = false;
+
+    if (this.faction === 'empire' || fromMeltdown) {
+      this.sector.kills++;
+    }
+
+    // Disable targets & hide boardable hangar spots while destroyed
+    if (this.bridgeTarget) this.bridgeTarget.alive = false;
+    this.blastDoor.forceDisable();
+    this.reactorCore.forceDisable();
+    for (let i = 0; i < this.subsystems.length; i++) {
+      this.subsystems[i].forceDestroyVisual();
+    }
+    for (let i = 0; i < this.hangarSpots.length; i++) {
+      this.hangarSpots[i].taken = true;
+      this.hangarSpots[i].mesh.visible = false;
+    }
+
+    if (this.sector.group.visible) {
+      this.localToWorld(0, this.kind === 'star_destroyer' ? 54 : 26, -88, _v1);
+      this.game.fx.explosion(_v1, 5.6);
+      this.game.fx.flash(_v1, 0xfff0a8, 42, 0.7);
+      this.localToWorld(0, this.hangarFloorLocalY + 6, this.reactorCenterZ, _v2);
+      this.game.fx.explosion(_v2, 6.2);
+      this.game.fx.flash(_v2, 0xffffff, 54, 0.75);
+      this.game.audio.explosion();
+      if (this.sector.inSpace) {
+        this.game.cam.shake(1.0);
+      }
+    }
+
+    this.game.input.rumble(720, 1.0, 1.0);
+    this.game.hud.toast(`\u2605 ${this.name.toUpperCase()} DESTROYED! \u2605`, '#ffd84f');
+    this.game.research.log('capital_ship_destroyed', {
+      shipId: this.id,
+      shipName: this.name,
+      fromMeltdown,
+      kills: this.sector.kills,
+    });
+
+    if (playerInside) {
+      if (this.game.player?.mode === 'ship' && this.game.activeShip) {
+        this.game.activeShip.damage(999);
+      } else {
+        this.game.player?.takeDamage(999);
+      }
+    }
+  }
+
+  private triggerCoreDetonation() {
+    this.coreDetonated = true;
+
+    const corePos = this.localToWorld(0, 8, -28, new THREE.Vector3());
+    const sternPos = this.localToWorld(0, 4, this.kind === 'star_destroyer' ? -148 : -102, new THREE.Vector3());
+    const topPos = this.localToWorld(0, this.kind === 'star_destroyer' ? 52 : 28, -68, new THREE.Vector3());
+    const bowPos = this.localToWorld(0, 6, 86, new THREE.Vector3());
+
+    launchDebrisChunks(this.debrisChunks, this.rootGroup, this.rnd, 4.1, 4.8);
+    this.rootGroup.visible = false;
+
+    if (this.sector.group.visible) {
+      this.game.fx.explosion(corePos, 9.5);
+      this.game.fx.explosion(sternPos, 6.2);
+      this.game.fx.explosion(topPos, 6.5);
+      this.game.fx.explosion(bowPos, 5.8);
+
+      this.game.fx.flash(corePos, 0xffffff, 98, 0.85);
+      this.game.fx.flash(corePos, 0xffc84a, 138, 1.2);
+
+      this.game.fx.burst(corePos, 0xfff5cc, 220, 88, { life: 2.3, gravity: 0, drag: 0.52 });
+      this.game.fx.burst(corePos, 0xff7420, 210, 68, { life: 2.7, gravity: 0, drag: 0.44 });
+      this.game.fx.burst(corePos, 0x5ef2ff, 120, 96, { life: 1.7, gravity: 0, drag: 0.62 });
+
+      const maxR = this.kind === 'star_destroyer' ? 340 : 250;
+      this.shockwave.triggerPlasma(corePos, {
+        minSphere: 20,
+        maxSphere: maxR * 0.76,
+        minRing: 20,
+        maxRing: maxR,
+        duration: 3.0,
+        tiltX: 0.21 * this.rollDir,
+        tiltY: this.yaw + 0.06,
+        tiltZ: 0.35 * this.rollDir,
+      });
+
+      this.game.audio.explosion();
+      this.echoTimer = 0.24;
+      if (this.sector.inSpace) {
+        this.game.cam.shake(1.0);
+      }
+    }
+    this.game.input.rumble(820, 1.0, 1.0);
+  }
+
+  respawnFromHyperspace() {
+    this.alive = true;
+    this.hull = this.maxHull;
+    this.meltdownT = 0;
+    this.deathTimer = 0;
+    this.coreDetonated = false;
+    this.chainIdx = 0;
+    this.echoTimer = 0;
+    this.hyperspaceSnapT = 0.35;
+
+    hideDebrisChunks(this.debrisChunks);
+
+    this.alarmStripMat.color.setHex(this.baseAlarmHex);
+    this.ceilingGlowMat.color.setHex(this.baseCeilingHex);
+    this.fieldRimMat.color.setHex(this.baseFieldHex);
+    this.fieldCurtainMat.color.setHex(this.baseFieldHex);
+    this.fieldCurtainMat.opacity = 0.14;
+
+    this.rootGroup.rotation.set(0, this.yaw, 0, 'YXZ');
+    this.rootGroup.position.copy(this.homePos);
+    this.syncTransforms();
+
+    this.localDirToWorld(0, 0, -230, _v1);
+    this.rootGroup.position.copy(this.homePos).add(_v1);
+    this.rootGroup.scale.set(1, 1, 2.05);
+    this.rootGroup.visible = true;
+    this.syncTransforms();
+
+    for (let i = 0; i < this.enginePlumes.length; i++) {
+      this.enginePlumes[i].visible = true;
+    }
+    for (let i = 0; i < this.subsystems.length; i++) {
+      this.subsystems[i].restore();
+      this.subsystems[i].syncWorldPos();
+    }
+    if (this.bridgeTarget) {
+      this.bridgeTarget.alive = true;
+      this.bridgeTarget.syncWorldPos();
+    }
+    this.blastDoor.restore();
+    this.reactorCore.restore();
+    for (let i = 0; i < this.hangarSpots.length; i++) {
+      this.hangarSpots[i].taken = false;
+      this.hangarSpots[i].mesh.visible = true;
+    }
+
+    if (this.sector.group.visible) {
+      this.game.fx.flash(this.homePos, 0xdcffff, 88, 0.7);
+      this.game.fx.burst(this.homePos, 0x5ef4ff, 165, 74, { life: 0.92, gravity: 0, drag: 1.4 });
+      this.shockwave.triggerHyperspace(this.homePos, this.yaw, this.kind === 'star_destroyer' ? 215 : 165, 0.68);
+      if (this.sector.inSpace) {
+        this.game.cam.shake(0.42);
+      }
+      this.game.hud.toast(`Reinforcement ${this.name} jumped into Meridian Orbit!`, '#78f6ff');
+    }
+    this.game.input.rumble(300, 0.68, 0.82);
+  }
+
+  // --------------------------------------------------------------------------
+  // Per-Frame Update
+  // --------------------------------------------------------------------------
+  update(dt: number, t: number) {
+    this.shockwave.update(dt);
+    updateDebrisChunks(this.debrisChunks, dt, this.game, this.sector.group.visible, 0.065);
+
+    if (this.echoTimer > 0) {
+      this.echoTimer -= dt;
+      if (this.echoTimer <= 0 && this.sector.group.visible) {
+        this.game.audio.explosion();
+      }
+    }
+
+    // Hyperspace arrival deceleration snap
+    if (this.alive && this.hyperspaceSnapT > 0) {
+      this.hyperspaceSnapT = Math.max(0, this.hyperspaceSnapT - dt);
+      const u = this.hyperspaceSnapT / 0.35;
+      const ease = u * u;
+      this.rootGroup.rotation.set(0, this.yaw, 0, 'YXZ');
+      this.rootGroup.position.copy(this.homePos);
+      this.syncTransforms();
+      this.localDirToWorld(0, 0, -230 * ease, _v1);
+      this.rootGroup.position.copy(this.homePos).add(_v1);
+      this.rootGroup.scale.set(1, 1, 1 + 1.05 * ease);
+      this.syncTransforms();
+    }
+
+    if (this.alive) {
+      // Sync parked hangar ship visibility with `spot.taken`
+      for (let i = 0; i < this.hangarSpots.length; i++) {
+        const sp = this.hangarSpots[i];
+        sp.mesh.visible = !sp.taken;
+      }
+
+      // Engine plume pulse
+      const pulse = 0.92 + Math.sin(t * 27 + this.variantIdx * 1.7) * 0.08;
+      for (let i = 0; i < this.enginePlumes.length; i++) {
+        const pl = this.enginePlumes[i];
+        pl.visible = true;
+        // Preserve base radius/length set on creation via userData
+        if (!pl.userData.baseZ) pl.userData.baseZ = pl.scale.z;
+        pl.scale.z = (pl.userData.baseZ as number) * pulse;
+      }
+
+      // Spin Reactor Core plasma rings & hum while intact
+      if (!this.reactorCore.destroyed) {
+        const dmgBoost = 1 + (1 - this.reactorCore.hp / this.reactorCore.maxHp) * 2.2;
+        const rings = this.reactorCore.plasmaRings;
+        for (let i = 0; i < rings.length; i++) {
+          const dir = i % 2 === 0 ? 1 : -1;
+          rings[i].rotation.y += dt * (1.8 + i * 0.55) * dir * dmgBoost;
+          rings[i].rotation.x += dt * 0.95 * -dir * dmgBoost;
+        }
+        this.reactorCore.coreColumnMat.opacity = 0.74 + 0.18 * Math.sin(t * 14 * dmgBoost);
+      }
+
+      // Toggle hangar interior PointLight ONLY when camera/player is near or inside (< 165 m)!
+      const camNearHangar =
+        this.sector.group.visible &&
+        this.game.camera.position.distanceToSquared(this.hangarCenterWorld) < 165 * 165;
+      this.hangarLight.visible = camNearHangar;
+
+      // 20-Second Red Blinking Warning Lights & Meltdown Countdown!
+      if (this.meltdownT > 0) {
+        this.meltdownT = Math.max(0, this.meltdownT - dt);
+        const urgent = this.meltdownT <= 5.0;
+        const freq = urgent ? 6.0 : 3.0; // 3 Hz -> 6 Hz in final 5 seconds!
+        const blink = 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * freq);
+        const sharp = blink > 0.38 ? 1.0 : 0.12;
+
+        _c1.setRGB(1.0 * sharp, 0.08 * sharp, 0.10 * sharp);
+        this.alarmStripMat.color.copy(_c1);
+        this.ceilingGlowMat.color.setRGB(0.25 + 0.75 * sharp, 0.06 * sharp, 0.08 * sharp);
+        this.fieldRimMat.color.setRGB(0.4 + 0.6 * sharp, 0.12, 0.16);
+        this.fieldCurtainMat.color.setHex(0xff2430);
+        this.fieldCurtainMat.opacity = 0.10 + 0.16 * sharp;
+
+        if (camNearHangar) {
+          this.hangarLight.color.setHex(0xff1a22);
+          this.hangarLight.intensity = 0.6 + 3.4 * sharp;
+        }
+
+        // Periodic dramatic spark showers & screen rumble while inside!
+        this.meltdownSparkCD -= dt;
+        if (this.meltdownSparkCD <= 0) {
+          this.meltdownSparkCD = urgent ? 0.22 + this.rnd() * 0.14 : 0.42 + this.rnd() * 0.22;
+          if (this.sector.group.visible && camNearHangar) {
+            const sparkZ = lerp(this.reactorRearZ + 3, this.hangarMouthZ - 4, this.rnd());
+            const sparkX = (this.rnd() * 2 - 1) * (sparkZ < this.hangarRearZ ? 10 : 23);
+            const sparkY = this.hangarFloorLocalY + 12 + this.rnd() * 5.5;
+            this.localToWorld(sparkX, sparkY, sparkZ, _v1);
+            this.game.fx.burst(_v1, 0xff7220, urgent ? 24 : 15, 16, { life: 0.55, gravity: 14, drag: 1.1 });
+            this.game.fx.burst(_v1, 0x5ef4ff, urgent ? 12 : 7, 13, { life: 0.36, gravity: 6, drag: 1.5 });
+            this.game.fx.flash(_v1, 0xff2a2a, 8.5, 0.14);
+          }
+          if (this.isWorldPointInsideHangar(this.game.focusPos(), 4.0)) {
+            this.game.cam.shake(urgent ? 0.24 : 0.13);
+            this.game.input.rumble(115, urgent ? 0.46 : 0.26, urgent ? 0.62 : 0.34);
+          }
+        }
+
+        if (this.meltdownT <= 0) {
+          this.triggerDestruction(true);
+          return;
+        }
+      } else {
+        // Normal crisp hangar & force-field illumination
+        this.fieldCurtainMat.opacity = 0.12 + 0.03 * Math.sin(t * 3.5 + this.variantIdx);
+        if (camNearHangar) {
+          this.hangarLight.color.setHex(this.faction === 'empire' ? 0x88eeff : 0xffe4b8);
+          this.hangarLight.intensity = 2.3;
+        }
+      }
+
+      // Star Destroyer subsystems animation & hull battle smoke
+      for (let i = 0; i < this.subsystems.length; i++) {
+        const sub = this.subsystems[i];
+        if (!sub.alive) continue;
+        if (sub.kind === 'shield_dome') {
+          sub.intactGroup.rotation.y += dt * 0.55;
+          if (sub.pulseMesh) {
+            const mat = sub.pulseMesh.material as THREE.MeshBasicMaterial;
+            mat.opacity = 0.18 + 0.10 * Math.sin(t * 4.2 + i);
+          }
+        } else if (sub.turretPivot) {
+          const baseYaw = sub.root.position.x >= 0 ? 0.36 : -0.16;
+          sub.turretPivot.rotation.y = baseYaw + Math.sin(t * 0.8 + i * 1.3) * 0.22;
+        }
+      }
+
+      if (this.hull < this.maxHull * 0.55 && this.sector.group.visible) {
+        this.damageSmokeCD -= dt;
+        if (this.damageSmokeCD <= 0) {
+          this.damageSmokeCD = 0.20 + this.rnd() * 0.24;
+          const f = this.rnd();
+          const maxW = lerp(this.kind === 'star_destroyer' ? 74 : 32, 10, f);
+          this.localToWorld((this.rnd() * 2 - 1) * maxW, 14 + this.rnd() * 14, lerp(-110, 110, f), _v1);
+          this.game.fx.burst(_v1, 0xff7424, 9, 14, { life: 0.55, gravity: 0, drag: 1.4 });
+          this.game.fx.burst(_v1, 0x383c46, 6, 9, { life: 1.0, gravity: 0, drag: 1.0 });
+        }
+      }
+      return;
+    }
+
+    // Multi-Stage Catastrophic Destruction Sequence!
+    this.deathTimer += dt;
+    if (!this.coreDetonated) {
+      const p1 = clamp(this.deathTimer / this.deathDuration, 0, 1);
+      const ease = p1 * p1 * (3 - 2 * p1);
+      this.rootGroup.rotation.set(
+        ease * 0.21,
+        this.yaw + ease * 0.06 * this.rollDir,
+        ease * 0.35 * this.rollDir,
+        'YXZ',
+      );
+      this.rootGroup.position.set(this.homePos.x, this.homePos.y - ease * 18, this.homePos.z);
+      this.syncTransforms();
+
+      const engFade = Math.max(0, 1 - p1 * 1.3);
+      const flicker = engFade * (0.55 + 0.45 * Math.sin(this.deathTimer * 38));
+      for (let i = 0; i < this.enginePlumes.length; i++) {
+        const pl = this.enginePlumes[i];
+        pl.visible = flicker > 0.04;
+        const bz = (pl.userData.baseZ as number) || 30;
+        pl.scale.z = Math.max(0.5, bz * flicker);
+      }
+
+      const timeScale = this.deathDuration / 4.5;
+      while (
+        this.chainIdx < this.chainSchedule.length &&
+        this.deathTimer >= this.chainSchedule[this.chainIdx].time * timeScale
+      ) {
+        const step = this.chainSchedule[this.chainIdx++];
+        if (this.sector.group.visible) {
+          this.localToWorld(step.x, step.y, step.z, _v1);
+          this.game.fx.explosion(_v1, step.scale);
+          this.game.fx.flash(_v1, this.chainIdx % 3 === 0 ? 0x72f4ff : 0xffbe50, 25, 0.44);
+          this.game.fx.burst(_v1, 0xffd268, 72, 34, { life: 1.2, gravity: 0, drag: 0.95 });
+          this.game.audio.explosion();
+          if (this.sector.inSpace) {
+            this.game.cam.shake(0.3);
+          }
+        }
+        if (this.sector.inSpace) {
+          this.game.input.rumble(110, 0.34, 0.45);
+        }
+      }
+
+      if (this.deathTimer >= this.deathDuration) {
+        this.triggerCoreDetonation();
+      }
+    } else if (this.deathTimer >= 38.0) {
+      this.respawnFromHyperspace();
+    }
+  }
+
+  getRandomWorldTurbolaserMuzzle(out: THREE.Vector3): THREE.Vector3 | null {
+    if (!this.alive) return null;
+    if (this.kind === 'star_destroyer') {
+      const aliveTurrets = this.subsystems.filter((s) => s.alive && s.kind === 'turbolaser');
+      if (aliveTurrets.length === 0) return null;
+      const tur = aliveTurrets[Math.floor(this.rnd() * aliveTurrets.length)];
+      return tur.getWorldMuzzle(out);
+    }
+    if (this.localTurretMuzzles.length === 0) return null;
+    const lm = this.localTurretMuzzles[Math.floor(this.rnd() * this.localTurretMuzzles.length)];
+    return this.localToWorld(lm.x, lm.y, lm.z, out);
   }
 }
 
@@ -561,7 +3149,6 @@ class ImperialFrigate implements SpaceTarget {
   private readonly debrisChunks: HullDebrisChunk[] = [];
   private readonly shockwave: ShockwaveEffect;
 
-  // 5-second multi-stage destruction & 35-second reinforcement respawn state
   private destroying = false;
   private fractured = false;
   private deathTimer = 0;
@@ -600,62 +3187,50 @@ class ImperialFrigate implements SpaceTarget {
     this.syncTransforms();
   }
 
-  get isHullSolid(): boolean {
-    return this.hullGroup.visible;
-  }
-
   private syncTransforms() {
     this.rootGroup.updateMatrixWorld(true);
     this.invQuat.copy(this.rootGroup.quaternion).invert();
   }
 
   private buildHull() {
-    const impLight = toonMat(0xc0c8d4);
-    const impMid = toonMat(0x8894a4);
-    const impSlate = toonMat(0x525d6d);
-    const darkSteel = toonMat(0x222934);
-    const impCrimson = toonMat(0x8c2228);
-    const cyanWindow = new THREE.MeshBasicMaterial({ color: 0x8ef4ff });
-    const turboGreen = new THREE.MeshBasicMaterial({ color: 0x52ff74 });
-    const ionDiscMat = new THREE.MeshBasicMaterial({ color: 0xbaf6ff });
+    const a = getSharedCapitalAssets();
 
     if (this.variant === 'escort') {
-      // Port Flank: ~114m Imperial Escort Frigate (armored hammerhead prow + deep sensor keel blade + spinal spar + aft reactor)
-      const prow = new THREE.Mesh(new THREE.BoxGeometry(22, 16, 44), impLight);
+      const prow = new THREE.Mesh(new THREE.BoxGeometry(22, 16, 44), a.impHullLight);
       prow.position.set(0, 1, 33);
       addInkOutline(prow, 1.024);
 
-      const noseBevel = new THREE.Mesh(new THREE.BoxGeometry(16, 10, 13), impSlate);
+      const noseBevel = new THREE.Mesh(new THREE.BoxGeometry(16, 10, 13), a.impSlate);
       noseBevel.position.set(0, 1, 53.5);
       addInkOutline(noseBevel, 1.03);
 
-      const impFlankStripe = new THREE.Mesh(new THREE.BoxGeometry(22.7, 2.8, 24), impCrimson);
+      const impFlankStripe = new THREE.Mesh(new THREE.BoxGeometry(22.7, 2.8, 24), a.impCrimson);
       impFlankStripe.position.set(0, 3.8, 32);
 
-      const trenchBand = new THREE.Mesh(new THREE.BoxGeometry(22.9, 2.2, 40), darkSteel);
+      const trenchBand = new THREE.Mesh(new THREE.BoxGeometry(22.9, 2.2, 40), a.darkMetal);
       trenchBand.position.set(0, 0.2, 32);
 
-      const ventralBlade = new THREE.Mesh(new THREE.BoxGeometry(5.4, 24, 24), impSlate);
+      const ventralBlade = new THREE.Mesh(new THREE.BoxGeometry(5.4, 24, 24), a.impSlate);
       ventralBlade.position.set(0, -17, 30);
       addInkOutline(ventralBlade, 1.03);
 
-      const bladeWindow = new THREE.Mesh(new THREE.BoxGeometry(5.8, 6.5, 1.8), cyanWindow);
+      const bladeWindow = new THREE.Mesh(new THREE.BoxGeometry(5.8, 6.5, 1.8), a.cyanWindow);
       bladeWindow.position.set(0, -21, 42.1);
 
-      const spine = new THREE.Mesh(new THREE.BoxGeometry(9.0, 8.6, 42), impMid);
+      const spine = new THREE.Mesh(new THREE.BoxGeometry(9.0, 8.6, 42), a.impHullMid);
       spine.position.set(0, 1.5, -8);
       addInkOutline(spine, 1.03);
 
-      const aftBlock = new THREE.Mesh(new THREE.BoxGeometry(25, 15, 32), impLight);
+      const aftBlock = new THREE.Mesh(new THREE.BoxGeometry(25, 15, 32), a.impHullLight);
       aftBlock.position.set(0, 2, -39);
       addInkOutline(aftBlock, 1.024);
 
-      const bridgeNeck = new THREE.Mesh(new THREE.BoxGeometry(6.5, 6.5, 7), impSlate);
+      const bridgeNeck = new THREE.Mesh(new THREE.BoxGeometry(6.5, 6.5, 7), a.impSlate);
       bridgeNeck.position.set(0, 11.2, -36);
-      const bridgePod = new THREE.Mesh(new THREE.BoxGeometry(15, 5.2, 11), impLight);
+      const bridgePod = new THREE.Mesh(new THREE.BoxGeometry(15, 5.2, 11), a.impHullLight);
       bridgePod.position.set(0, 15.2, -36);
       addInkOutline(bridgePod, 1.035);
-      const podSlit = new THREE.Mesh(new THREE.BoxGeometry(11.5, 1.0, 11.4), cyanWindow);
+      const podSlit = new THREE.Mesh(new THREE.BoxGeometry(11.5, 1.0, 11.4), a.cyanWindow);
       podSlit.position.set(0, 15.6, -35.8);
 
       this.hullGroup.add(
@@ -672,50 +3247,45 @@ class ImperialFrigate implements SpaceTarget {
         podSlit,
       );
     } else {
-      // Starboard Flank: ~118m Imperial Arquitens-Style Light Assault Frigate (twin assault mandibles + sloped wedge deck + command tower)
-      const mainDeck = new THREE.Mesh(new THREE.BoxGeometry(26, 13.5, 68), impLight);
+      const mainDeck = new THREE.Mesh(new THREE.BoxGeometry(26, 13.5, 68), a.impHullLight);
       mainDeck.position.set(0, 1.5, -16);
       addInkOutline(mainDeck, 1.022);
 
-      const dorsalSuper = new THREE.Mesh(new THREE.BoxGeometry(16, 5.5, 48), impMid);
+      const dorsalSuper = new THREE.Mesh(new THREE.BoxGeometry(16, 5.5, 48), a.impHullMid);
       dorsalSuper.position.set(0, 10.2, -20);
       addInkOutline(dorsalSuper, 1.026);
 
-      // Twin forward Imperial assault prongs (+16..+56)
       for (const side of [-1, 1]) {
-        const prong = new THREE.Mesh(new THREE.BoxGeometry(8.2, 9.5, 42), impLight);
+        const prong = new THREE.Mesh(new THREE.BoxGeometry(8.2, 9.5, 42), a.impHullLight);
         prong.position.set(side * 8.4, 1.2, 36);
         addInkOutline(prong, 1.028);
-        const prongTip = new THREE.Mesh(new THREE.BoxGeometry(5.8, 6.2, 9), impSlate);
+        const prongTip = new THREE.Mesh(new THREE.BoxGeometry(5.8, 6.2, 9), a.impSlate);
         prongTip.position.set(side * 8.4, 1.0, 58);
-        const prongStripe = new THREE.Mesh(new THREE.BoxGeometry(8.6, 2.0, 26), impCrimson);
+        const prongStripe = new THREE.Mesh(new THREE.BoxGeometry(8.6, 2.0, 26), a.impCrimson);
         prongStripe.position.set(side * 8.5, 3.0, 34);
-        const sideSponson = new THREE.Mesh(new THREE.BoxGeometry(5.5, 6.4, 46), impSlate);
+        const sideSponson = new THREE.Mesh(new THREE.BoxGeometry(5.5, 6.4, 46), a.impSlate);
         sideSponson.position.set(side * 15.2, 0.8, -14);
         addInkOutline(sideSponson, 1.03);
-        const viewport = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.9, 28), cyanWindow);
+        const viewport = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.9, 28), a.cyanWindow);
         viewport.position.set(side * 15.3, 1.5, -12);
         this.hullGroup.add(prong, prongTip, prongStripe, sideSponson, viewport);
       }
 
-      // Ventral sensor & reactor keel fin
-      const keelPod = new THREE.Mesh(new THREE.BoxGeometry(7.2, 16, 28), impSlate);
+      const keelPod = new THREE.Mesh(new THREE.BoxGeometry(7.2, 16, 28), a.impSlate);
       keelPod.position.set(0, -11.5, 6);
       addInkOutline(keelPod, 1.03);
 
-      // Imperial hammerhead mini-bridge tower
-      const neck = new THREE.Mesh(new THREE.BoxGeometry(7.5, 9, 8), impSlate);
+      const neck = new THREE.Mesh(new THREE.BoxGeometry(7.5, 9, 8), a.impSlate);
       neck.position.set(0, 16.5, -34);
-      const bridge = new THREE.Mesh(new THREE.BoxGeometry(19, 5.2, 10.5), impLight);
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(19, 5.2, 10.5), a.impHullLight);
       bridge.position.set(0, 22.2, -34);
       addInkOutline(bridge, 1.032);
-      const bridgeSlit = new THREE.Mesh(new THREE.BoxGeometry(14.5, 1.05, 11.0), cyanWindow);
+      const bridgeSlit = new THREE.Mesh(new THREE.BoxGeometry(14.5, 1.05, 11.0), a.cyanWindow);
       bridgeSlit.position.set(0, 22.6, -33.8);
 
       this.hullGroup.add(mainDeck, dorsalSuper, keelPod, neck, bridge, bridgeSlit);
     }
 
-    // 4 Imperial Green Dual-Turbolaser Turrets along the flanks/dorsal deck
     const turretCoords: [number, number, number][] =
       this.variant === 'escort'
         ? [
@@ -731,25 +3301,24 @@ class ImperialFrigate implements SpaceTarget {
             [14.0, 7.2, -10],
           ];
     for (const [tx, ty, tz] of turretCoords) {
-      const house = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.5, 4.4), impSlate);
+      const house = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.5, 4.4), a.impSlate);
       house.position.set(tx, ty, tz);
       addInkOutline(house, 1.035);
-      const barrelL = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 5.6, 6).rotateX(Math.PI / 2), darkSteel);
+      const barrelL = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 5.6, 6).rotateX(Math.PI / 2), a.darkMetal);
       barrelL.position.set(tx - 0.8, ty + 0.4, tz + 3.2);
-      const barrelR = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 5.6, 6).rotateX(Math.PI / 2), darkSteel);
+      const barrelR = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 5.6, 6).rotateX(Math.PI / 2), a.darkMetal);
       barrelR.position.set(tx + 0.8, ty + 0.4, tz + 3.2);
-      const tip = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.7, 0.9), turboGreen);
+      const tip = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.7, 0.9), a.turboGreen);
       tip.position.set(tx, ty + 0.4, tz + 6.1);
       this.hullGroup.add(house, barrelL, barrelR, tip);
       this.localMuzzles.push(new THREE.Vector3(tx, ty + 0.4, tz + 6.6));
     }
 
-    // 3 Glowing Cyan-Blue Rear Imperial Ion Thrusters
     const engineZ = this.variant === 'escort' ? -55 : -51;
     for (const ex of [-8.2, 0, 8.2]) {
-      const pod = new THREE.Mesh(new THREE.CylinderGeometry(3.7, 4.4, 10, 12).rotateX(Math.PI / 2), darkSteel);
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(3.7, 4.4, 10, 12).rotateX(Math.PI / 2), a.darkMetal);
       pod.position.set(ex, 2, engineZ);
-      const disc = new THREE.Mesh(new THREE.CircleGeometry(3.3, 12), ionDiscMat);
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(3.3, 12), a.ionDiscMat);
       disc.position.set(ex, 2, engineZ - 5.2);
       disc.rotation.y = Math.PI;
       const plume = createIonPlume(3.5, 19);
@@ -760,13 +3329,7 @@ class ImperialFrigate implements SpaceTarget {
   }
 
   private buildDebrisChunks() {
-    // 6 distinct cel-shaded hull sections with scorched girders & glowing molten fracture seams
-    const hullGrey = toonMat(0xbcc5d2);
-    const slate = toonMat(0x525d6d);
-    const scorched = toonMat(0x1d222b);
-    const crimson = toonMat(0x8c2228);
-    const molten = new THREE.MeshBasicMaterial({ color: 0xff7820 });
-
+    const a = getSharedCapitalAssets();
     const specs: {
       offset: [number, number, number];
       outDir: [number, number, number];
@@ -777,18 +3340,12 @@ class ImperialFrigate implements SpaceTarget {
       speed: number;
       spread: number;
     }[] = [
-      // 1. Forward armored hammerhead prow / bow mandible
-      { offset: [0, 2, 38], outDir: [0.18, 0.22, 0.95], box: [18, 12, 24], mat: hullGrey, accent: [18.4, 2.6, 14], accentMat: crimson, speed: 28, spread: 8 },
-      // 2. Deep ventral sensor/keel blade
-      { offset: [0, -15, 24], outDir: [-0.15, -0.88, 0.42], box: [5.6, 20, 20], mat: slate, accent: [6.2, 4, 8], accentMat: scorched, speed: 25, spread: 6 },
-      // 3. Port forward hull & turret sponson plate
-      { offset: [-10, 3, 12], outDir: [-0.92, 0.28, 0.25], box: [10, 9, 24], mat: hullGrey, accent: [4, 4, 18], accentMat: scorched, speed: 31, spread: 7 },
-      // 4. Starboard spinal armor & turret plate
-      { offset: [10, 2, -6], outDir: [0.92, 0.22, 0.12], box: [10, 9, 24], mat: slate, accent: [4.5, 4.5, 18], accentMat: hullGrey, speed: 30, spread: 7 },
-      // 5. Dorsal command bridge pod
-      { offset: [0, 14, -34], outDir: [0.22, 0.92, -0.25], box: [15, 5.5, 11], mat: hullGrey, accent: [7, 6, 7], accentMat: slate, speed: 33, spread: 5 },
-      // 6. Aft reactor & triple ion thruster block
-      { offset: [0, 2, -43], outDir: [-0.14, -0.18, -0.96], box: [22, 13, 20], mat: hullGrey, accent: [18, 6, 6], accentMat: scorched, speed: 24, spread: 9 },
+      { offset: [0, 2, 38], outDir: [0.18, 0.22, 0.95], box: [18, 12, 24], mat: a.impHullLight, accent: [18.4, 2.6, 14], accentMat: a.impCrimson, speed: 28, spread: 8 },
+      { offset: [0, -15, 24], outDir: [-0.15, -0.88, 0.42], box: [5.6, 20, 20], mat: a.impSlate, accent: [6.2, 4, 8], accentMat: a.scorched, speed: 25, spread: 6 },
+      { offset: [-10, 3, 12], outDir: [-0.92, 0.28, 0.25], box: [10, 9, 24], mat: a.impHullLight, accent: [4, 4, 18], accentMat: a.scorched, speed: 31, spread: 7 },
+      { offset: [10, 2, -6], outDir: [0.92, 0.22, 0.12], box: [10, 9, 24], mat: a.impSlate, accent: [4.5, 4.5, 18], accentMat: a.impHullLight, speed: 30, spread: 7 },
+      { offset: [0, 14, -34], outDir: [0.22, 0.92, -0.25], box: [15, 5.5, 11], mat: a.impHullLight, accent: [7, 6, 7], accentMat: a.impSlate, speed: 33, spread: 5 },
+      { offset: [0, 2, -43], outDir: [-0.14, -0.18, -0.96], box: [22, 13, 20], mat: a.impHullLight, accent: [18, 6, 6], accentMat: a.scorched, speed: 24, spread: 9 },
     ];
 
     for (const s of specs) {
@@ -799,7 +3356,7 @@ class ImperialFrigate implements SpaceTarget {
       sub.position.set(0.8, 0.9, -1.2);
       const seam = new THREE.Mesh(
         new THREE.BoxGeometry(s.box[0] * 0.72, Math.max(1.2, s.box[1] * 0.28), Math.max(1.4, s.box[2] * 0.22)),
-        molten,
+        a.moltenMat,
       );
       seam.position.set(0, -s.box[1] * 0.32, -s.box[2] * 0.38);
       g.add(main, sub, seam);
@@ -865,7 +3422,6 @@ class ImperialFrigate implements SpaceTarget {
     return false;
   }
 
-  /** Friendly Alliance Cruiser chip damage — softens the Frigate down to ~15% HP so the player delivers the decisive blow! */
   chipDamageFromAlly(n: number) {
     if (!this.alive) return;
     if (this.hp > 65) {
@@ -873,7 +3429,6 @@ class ImperialFrigate implements SpaceTarget {
     }
   }
 
-  /** Player laser / auto-target rocket damage. */
   damage(n: number) {
     if (!this.alive) return;
     this.hp -= n;
@@ -896,7 +3451,6 @@ class ImperialFrigate implements SpaceTarget {
     this.secondaryIdx = 0;
     this.sector.kills++;
 
-    // Immediate massive core detonation + HUD toast + camera shake + +1 kill!
     if (this.sector.group.visible) {
       this.game.fx.explosion(this.pos, 4.5);
       this.game.fx.flash(this.pos, 0xfff2b8, 30, 0.58);
@@ -908,7 +3462,7 @@ class ImperialFrigate implements SpaceTarget {
       }
     }
     this.game.input.rumble(400, 0.92, 1.0);
-    this.game.hud.toast('★ IMPERIAL FRIGATE DESTROYED! ★', '#ffd84f');
+    this.game.hud.toast('\u2605 IMPERIAL FRIGATE DESTROYED! \u2605', '#ffd84f');
     this.game.research.log('imperial_frigate_destroyed', {
       index: this.index,
       variant: this.variant,
@@ -940,7 +3494,6 @@ class ImperialFrigate implements SpaceTarget {
       });
     }
 
-    // Fracture into 6 spinning blazing cel-shaded hull debris chunks (t = 1.15 .. 5.0 s)!
     launchDebrisChunks(this.debrisChunks, this.rootGroup, this.rnd, 3.35, 3.85);
   }
 
@@ -956,14 +3509,12 @@ class ImperialFrigate implements SpaceTarget {
     hideDebrisChunks(this.debrisChunks);
     this.pos.copy(this.homePos);
     this.rootGroup.quaternion.copy(this.baseQuat);
-    // Start 150m back along local -Z for a crisp hyperspace arrival snap!
     _frigLocal.set(0, 0, -150).applyQuaternion(this.baseQuat);
     this.rootGroup.position.copy(this.homePos).add(_frigLocal);
     this.rootGroup.scale.set(1, 1, 1.9);
     this.hullGroup.visible = true;
     for (let i = 0; i < this.enginePlumes.length; i++) {
       this.enginePlumes[i].visible = true;
-      this.enginePlumes[i].scale.set(1, 1, 1);
     }
     this.syncTransforms();
 
@@ -981,10 +3532,9 @@ class ImperialFrigate implements SpaceTarget {
     this.shockwave.update(dt);
     updateDebrisChunks(this.debrisChunks, dt, this.game, this.sector.group.visible, 0.07);
 
-    // Hyperspace micro-jump arrival deceleration snap
     if (this.hyperspaceSnapT > 0) {
       this.hyperspaceSnapT = Math.max(0, this.hyperspaceSnapT - dt);
-      const u = this.hyperspaceSnapT / 0.32; // 1 -> 0
+      const u = this.hyperspaceSnapT / 0.32;
       const ease = u * u;
       _frigLocal.set(0, 0, -150 * ease).applyQuaternion(this.baseQuat);
       this.rootGroup.position.copy(this.homePos).add(_frigLocal);
@@ -994,10 +3544,11 @@ class ImperialFrigate implements SpaceTarget {
 
     if (this.alive) {
       for (let i = 0; i < this.enginePlumes.length; i++) {
-        this.enginePlumes[i].visible = true;
-        this.enginePlumes[i].scale.set(1, 1, enginePulse);
+        const pl = this.enginePlumes[i];
+        pl.visible = true;
+        if (!pl.userData.baseZ) pl.userData.baseZ = pl.scale.z;
+        pl.scale.z = (pl.userData.baseZ as number) * enginePulse;
       }
-      // Vent warning smoke & sparks when heavily damaged (< 42% hull)
       if (this.hp < this.maxHp * 0.42 && this.sector.group.visible) {
         this.damageSmokeCD -= dt;
         if (this.damageSmokeCD <= 0) {
@@ -1013,10 +3564,8 @@ class ImperialFrigate implements SpaceTarget {
     }
 
     if (!this.destroying) return;
-
     this.deathTimer += dt;
 
-    // Stage 1 (0 .. 1.15 s): Dramatic listing tilt + 5 rapid secondary explosions racing along the hull!
     if (!this.fractured) {
       const p = clamp(this.deathTimer / 1.15, 0, 1);
       _q1.setFromEuler(_debrisRotEuler(p * 0.24, 0, p * 0.42 * this.rollDir));
@@ -1024,14 +3573,14 @@ class ImperialFrigate implements SpaceTarget {
       this.rootGroup.position.set(this.homePos.x, this.homePos.y - p * 6.5, this.homePos.z);
       this.syncTransforms();
 
-      // Sputter out rear ion engines
       const sputter = Math.max(0, 1 - p * 1.25) * (0.5 + 0.5 * Math.sin(this.deathTimer * 48));
       for (let i = 0; i < this.enginePlumes.length; i++) {
-        this.enginePlumes[i].visible = sputter > 0.05;
-        this.enginePlumes[i].scale.set(1, 1, Math.max(0.05, sputter));
+        const pl = this.enginePlumes[i];
+        pl.visible = sputter > 0.05;
+        const bz = (pl.userData.baseZ as number) || 19;
+        pl.scale.z = Math.max(0.5, bz * sputter);
       }
 
-      // Fire 5 rapid secondary explosions along the Frigate's length
       while (
         this.secondaryIdx < this.secondarySchedule.length &&
         this.deathTimer >= this.secondarySchedule[this.secondaryIdx].time
@@ -1052,85 +3601,9 @@ class ImperialFrigate implements SpaceTarget {
       return;
     }
 
-    // Stage 3 (after 35 s): Respawn fresh reinforcement Frigate with cyan hyperspace flash!
     if (this.deathTimer >= 35.0) {
       this.respawnFromHyperspace(true);
     }
-  }
-}
-
-const _tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
-function _debrisRotEuler(x: number, y: number, z: number): THREE.Euler {
-  return _tmpEuler.set(x, y, z, 'YXZ');
-}
-
-// ============================================================================
-// Destructible Capital-Ship Subsystem (Shield Domes & Heavy Turbolasers)
-// ============================================================================
-class CapitalSubsystem implements SpaceTarget {
-  readonly isCapitalPart = true;
-  readonly pos = new THREE.Vector3();
-  readonly vel = new THREE.Vector3(0, 0, 0);
-  alive = true;
-  hp: number;
-
-  constructor(
-    public readonly kind: 'shield_dome' | 'turbolaser',
-    public readonly name: string,
-    public readonly maxHp: number,
-    public readonly radius: number,
-    public readonly root: THREE.Group,
-    public readonly intactGroup: THREE.Group,
-    public readonly wreckGroup: THREE.Group,
-    public readonly turretPivot: THREE.Group | null,
-    public readonly localMuzzle: THREE.Vector3,
-    public readonly pulseMesh: THREE.Mesh | null,
-    private readonly onHit: (sub: CapitalSubsystem, destroyed: boolean) => void,
-  ) {
-    this.hp = maxHp;
-    this.wreckGroup.visible = false;
-  }
-
-  syncWorldPos() {
-    this.root.getWorldPosition(this.pos);
-  }
-
-  getWorldMuzzle(out: THREE.Vector3): THREE.Vector3 {
-    out.copy(this.localMuzzle);
-    if (this.turretPivot) {
-      this.turretPivot.updateWorldMatrix(true, false);
-      return out.applyMatrix4(this.turretPivot.matrixWorld);
-    }
-    this.root.updateWorldMatrix(true, false);
-    return out.applyMatrix4(this.root.matrixWorld);
-  }
-
-  damage(n: number) {
-    if (!this.alive) return;
-    this.hp -= n;
-    if (this.hp <= 0) {
-      this.hp = 0;
-      this.alive = false;
-      this.intactGroup.visible = false;
-      this.wreckGroup.visible = true;
-      this.onHit(this, true);
-    } else {
-      this.onHit(this, false);
-    }
-  }
-
-  forceDestroyVisual() {
-    this.hp = 0;
-    this.alive = false;
-    this.intactGroup.visible = false;
-    this.wreckGroup.visible = true;
-  }
-
-  restore() {
-    this.hp = this.maxHp;
-    this.alive = true;
-    this.intactGroup.visible = true;
-    this.wreckGroup.visible = false;
   }
 }
 
@@ -1156,7 +3629,7 @@ class SpaceVisualBoltPool {
   private readonly geo = new THREE.CylinderGeometry(0.08, 0.08, 1, 6).rotateX(Math.PI / 2);
   private readonly mats = new Map<number, THREE.MeshBasicMaterial>();
 
-  constructor(private readonly parent: THREE.Group, capacity = 96) {
+  constructor(private readonly parent: THREE.Group, capacity = 168) {
     const defaultMat = this.getMat(0x42ff64);
     for (let i = 0; i < capacity; i++) {
       const mesh = new THREE.Mesh(this.geo, defaultMat);
@@ -1242,7 +3715,7 @@ class SpaceVisualBoltPool {
 }
 
 // ============================================================================
-// 3D Orbital AI Dogfighter (8 Friendly A-Wings + 10 Hostile TIE Interceptors)
+// 3D Orbital AI Dogfighter (10 Friendly A-Wings + 12 Hostile TIE Interceptors)
 // ============================================================================
 class SpaceFighter implements SpaceTarget {
   readonly group = new THREE.Group();
@@ -1306,13 +3779,14 @@ class SpaceFighter implements SpaceTarget {
   private spawnInitial() {
     this.alive = true;
     this.hp = this.maxHp;
-    const angle = (this.index / (this.team === 'ally' ? 8 : 10)) * Math.PI * 2 + (this.team === 'ally' ? 0.4 : 2.1);
-    const r = 160 + this.rnd() * 210;
-    const cx = this.team === 'ally' ? 110 : -45;
-    const cz = this.team === 'ally' ? 40 : -200;
+    const total = this.team === 'ally' ? 10 : 12;
+    const angle = (this.index / total) * Math.PI * 2 + (this.team === 'ally' ? 0.4 : 2.1);
+    const r = 175 + this.rnd() * 250;
+    const cx = this.team === 'ally' ? 10 : -110;
+    const cz = this.team === 'ally' ? 90 : -240;
     this.pos.set(
       cx + Math.cos(angle) * r,
-      ORBIT_Y + (this.rnd() - 0.5) * 150,
+      ORBIT_Y + (this.rnd() - 0.5) * 165,
       cz + Math.sin(angle) * r,
     );
     this.fwd.set(-Math.sin(angle), (this.rnd() - 0.5) * 0.2, Math.cos(angle)).normalize();
@@ -1336,14 +3810,12 @@ class SpaceFighter implements SpaceTarget {
     this.group.visible = true;
 
     if (this.team === 'enemy') {
-      if (!this.sector.isStarDestroyerDestroyed()) {
-        // Launch directly out of the Star Destroyer's illuminated ventral hangar bay!
-        const spreadX = ((this.index % 3) - 1) * 9 + (this.rnd() - 0.5) * 4;
-        const spreadZ = 34 + (this.index % 2) * 16;
-        this.sector.sdLocalToWorld(spreadX, -15, spreadZ, this.pos);
-        this.sector.sdLocalDirToWorld((this.rnd() - 0.5) * 0.25, -0.36, 0.92, this.fwd).normalize();
+      const carrier = this.sector.pickAliveStarDestroyer();
+      if (carrier) {
+        const spreadX = ((this.index % 3) - 1) * 7 + (this.rnd() - 0.5) * 3;
+        carrier.localToWorld(spreadX, carrier.hangarFloorLocalY + 9.0, carrier.hangarMouthZ + 12.0, this.pos);
+        carrier.localDirToWorld((this.rnd() - 0.5) * 0.22, -0.14, 0.96, this.fwd).normalize();
       } else {
-        // Star Destroyer is destroyed — jump in alongside an alive Imperial Escort Frigate or Imperial flank!
         const escort = this.sector.pickAliveFrigatePos();
         const side = this.index % 2 === 0 ? 1 : -1;
         if (escort) {
@@ -1353,7 +3825,7 @@ class SpaceFighter implements SpaceTarget {
             escort.z + 24,
           );
         } else {
-          this.pos.set((this.rnd() - 0.5) * 160, ORBIT_Y + 55 + (this.rnd() - 0.5) * 30, -410);
+          this.pos.set((this.rnd() - 0.5) * 200 - 120, ORBIT_Y + 55 + (this.rnd() - 0.5) * 30, -420);
         }
         this.fwd.copy(this.sector.allianceCruiserPos).sub(this.pos).normalize();
         if (this.sector.group.visible) {
@@ -1364,15 +3836,16 @@ class SpaceFighter implements SpaceTarget {
       this.modeT = 1.6;
       this.evadeOffset.copy(this.fwd);
     } else {
-      // Arrive in fresh reinforcement formation alongside the Alliance Flagship Cruiser!
-      const side = this.index % 2 === 0 ? 1 : -1;
-      const rank = Math.floor(this.index / 2);
-      this.pos.set(
-        this.sector.allianceCruiserPos.x + side * (42 + rank * 8),
-        this.sector.allianceCruiserPos.y + 18 + (this.rnd() - 0.5) * 20,
-        this.sector.allianceCruiserPos.z + 75 + rank * 14,
-      );
-      this.fwd.copy(this.sector.starDestroyerPos).sub(this.pos).normalize();
+      const cruiser = this.sector.pickAliveAllianceCruiser();
+      if (cruiser) {
+        const spreadX = ((this.index % 3) - 1) * 7 + (this.rnd() - 0.5) * 3;
+        cruiser.localToWorld(spreadX, cruiser.hangarFloorLocalY + 9.0, cruiser.hangarMouthZ + 14.0, this.pos);
+        cruiser.localDirToWorld((this.rnd() - 0.5) * 0.22, 0.08, 0.97, this.fwd).normalize();
+      } else {
+        const side = this.index % 2 === 0 ? 1 : -1;
+        this.pos.set(side * (160 + (this.index % 4) * 20), ORBIT_Y + (this.rnd() - 0.5) * 40, 260);
+        this.fwd.copy(this.sector.starDestroyerPos).sub(this.pos).normalize();
+      }
       this.mode = 'engage';
       this.modeT = 3.5;
     }
@@ -1381,12 +3854,10 @@ class SpaceFighter implements SpaceTarget {
     this.syncTransform();
   }
 
-  /** Player / SpaceTarget damage callback (awards player kill credit & HUD toast). */
   damage(n: number) {
     this.applyDamage(n, true);
   }
 
-  /** AI-on-AI dogfight damage (explodes dramatically without inflating player kill score). */
   damageFromAI(n: number) {
     this.applyDamage(n, false);
   }
@@ -1407,7 +3878,7 @@ class SpaceFighter implements SpaceTarget {
       this.alive = false;
       this.hp = 0;
       this.group.visible = false;
-      this.respawnT = 13 + this.rnd() * 8;
+      this.respawnT = 12 + this.rnd() * 7;
       for (const f of this.muzzleFlashes) f.visible = false;
 
       if (this.sector.group.visible) {
@@ -1442,14 +3913,13 @@ class SpaceFighter implements SpaceTarget {
       .normalize();
   }
 
-  private pickTarget(opponents: SpaceFighter[], playerInSpace: boolean, activePlayerChasers: number): boolean {
+  private pickTarget(opponents: SpaceFighter[], playerOutInSpace: boolean, activePlayerChasers: number): boolean {
     this.chasingPlayer = false;
     this.targetFighter = null;
 
-    // Up to 3 hostile TIEs actively hunt the player when the player is dogfighting in orbit
-    if (this.team === 'enemy' && playerInSpace && activePlayerChasers < 3) {
+    if (this.team === 'enemy' && playerOutInSpace && activePlayerChasers < 3) {
       const dPlayer = this.pos.distanceTo(this.game.ship.pos);
-      if (dPlayer < 900 && (this.index % 3 === 0 || dPlayer < 360)) {
+      if (dPlayer < 920 && (this.index % 3 === 0 || dPlayer < 360)) {
         this.chasingPlayer = true;
         this.mode = 'engage';
         this.modeT = 4 + this.rnd() * 3;
@@ -1457,27 +3927,22 @@ class SpaceFighter implements SpaceTarget {
       }
     }
 
-    // 25% chance to perform a dramatic trench/broadside strafing run on an opposing capital ship
-    if (this.rnd() < 0.24) {
+    if (this.rnd() < 0.25) {
       this.mode = 'strafe';
       this.modeT = 4.5 + this.rnd() * 2.5;
       if (this.team === 'ally') {
         this.sector.pickAllyStrafeGoal(this.strafeGoal);
       } else {
-        this.strafeGoal.copy(this.sector.allianceCruiserPos).add(
-          _sfTmpA.set((this.rnd() - 0.5) * 70, 18 + this.rnd() * 24, (this.rnd() - 0.5) * 70),
-        );
+        this.sector.pickEnemyStrafeGoal(this.strafeGoal);
       }
       return false;
     }
 
-    // Pick closest/best opposing AI starfighter
     let best: SpaceFighter | null = null;
     let bestScore = 1e9;
     for (let i = 0; i < opponents.length; i++) {
       const opp = opponents[i];
       if (!opp.alive) continue;
-      // Friendly A-Wings prioritize peeling TIEs off the player's tail!
       const peelBonus = this.team === 'ally' && opp.chasingPlayer ? -260 : 0;
       const score = this.pos.distanceTo(opp.pos) + peelBonus + this.rnd() * 140;
       if (score < bestScore) {
@@ -1494,7 +3959,7 @@ class SpaceFighter implements SpaceTarget {
       this.mode = 'strafe';
       this.modeT = 3.5;
       this.strafeGoal.copy(this.sector.center).add(
-        _sfTmpA.set((this.rnd() - 0.5) * 320, (this.rnd() - 0.5) * 110, (this.rnd() - 0.5) * 320),
+        _sfTmpA.set((this.rnd() - 0.5) * 420, (this.rnd() - 0.5) * 120, (this.rnd() - 0.5) * 420),
       );
     }
     return false;
@@ -1504,7 +3969,7 @@ class SpaceFighter implements SpaceTarget {
     dt: number,
     opponents: SpaceFighter[],
     boltPool: SpaceVisualBoltPool,
-    playerInSpace: boolean,
+    playerOutInSpace: boolean,
     activePlayerChasers: number,
   ): boolean {
     if (!this.alive) {
@@ -1517,7 +3982,6 @@ class SpaceFighter implements SpaceTarget {
     this.retargetT -= dt;
     this.fireCD -= dt;
 
-    // Decay wingtip/side laser muzzle flashes
     for (let i = 0; i < this.muzzleTimers.length; i++) {
       if (this.muzzleTimers[i] > 0) {
         this.muzzleTimers[i] = Math.max(0, this.muzzleTimers[i] - dt);
@@ -1525,7 +3989,7 @@ class SpaceFighter implements SpaceTarget {
       }
     }
 
-    if (this.chasingPlayer && !playerInSpace) {
+    if (this.chasingPlayer && !playerOutInSpace) {
       this.chasingPlayer = false;
       this.retargetT = 0;
     }
@@ -1534,7 +3998,7 @@ class SpaceFighter implements SpaceTarget {
     }
     if (this.retargetT <= 0 || this.modeT <= 0) {
       this.retargetT = 2.6 + this.rnd() * 2.4;
-      this.pickTarget(opponents, playerInSpace, activePlayerChasers);
+      this.pickTarget(opponents, playerOutInSpace, activePlayerChasers);
     }
 
     const desired = _sfDesired.copy(this.fwd);
@@ -1548,14 +4012,14 @@ class SpaceFighter implements SpaceTarget {
     } else if (this.mode === 'strafe') {
       _sfTmpA.copy(this.strafeGoal).sub(this.pos);
       const d = _sfTmpA.length();
-      if (d < 85) {
+      if (d < 88) {
         this.enterEvade(1.8 + this.rnd());
       } else {
         desired.copy(_sfTmpA).divideScalar(d);
         targetPos = this.strafeGoal;
       }
       this.speed = lerp(this.speed, 138, 1 - Math.exp(-2.5 * dt));
-    } else if (this.chasingPlayer && playerInSpace) {
+    } else if (this.chasingPlayer && playerOutInSpace) {
       const ship = this.game.ship;
       targetPos = ship.pos;
       targetVel = _sfPlayerVel.copy(ship.forward).multiplyScalar(ship.speed);
@@ -1582,27 +4046,24 @@ class SpaceFighter implements SpaceTarget {
       }
     }
 
-    // Keep dogfighters inside the orbital battle sphere and safely above atmosphere
     const fromCenter = _sfTmpA.copy(this.pos).sub(this.sector.center);
     const radialDist = fromCenter.length();
-    if (radialDist > 620) {
-      desired.lerp(fromCenter.negate().normalize(), clamp((radialDist - 620) / 220, 0, 0.85)).normalize();
+    if (radialDist > 780) {
+      desired.lerp(fromCenter.negate().normalize(), clamp((radialDist - 780) / 240, 0, 0.85)).normalize();
     }
-    if (this.pos.y < ORBIT_Y - 210) {
+    if (this.pos.y < ORBIT_Y - 220) {
       desired.y = Math.max(desired.y, 0.55);
       desired.normalize();
-    } else if (this.pos.y > ORBIT_Y + 250) {
+    } else if (this.pos.y > ORBIT_Y + 260) {
       desired.y = Math.min(desired.y, -0.45);
       desired.normalize();
     }
 
-    // Capital-ship & asteroid hull avoidance so fighters bank cleanly around the Star Destroyer bridge & trenches
     _sfTmpA.copy(this.pos).addScaledVector(this.fwd, 88);
     if (this.sector.shipCollision(_sfTmpA, 20, _sfAvoid)) {
       desired.addScaledVector(_sfAvoid, 2.2).normalize();
     }
 
-    // Smooth angular turn + dynamic Clone Wars banking roll
     _prevFwd.copy(this.fwd);
     const maxTurn = (this.team === 'ally' ? 1.85 : 1.72) * dt;
     const ang = this.fwd.angleTo(desired);
@@ -1615,13 +4076,11 @@ class SpaceFighter implements SpaceTarget {
     this.vel.copy(this.fwd).multiplyScalar(this.speed);
     this.pos.addScaledVector(this.vel, dt);
 
-    // Push out if a fighter still grazes a hull boundary
     if (this.sector.shipCollision(this.pos, 7, _sfAvoid)) {
       this.pos.addScaledVector(_sfAvoid, 14 * dt + 1.2);
       this.fwd.addScaledVector(_sfAvoid, 0.5).normalize();
     }
 
-    // Engine plume pulse
     const plumeScale = 0.88 + (this.speed / 155) * 0.42 + Math.sin(this.game.time * 42 + this.index) * 0.06;
     for (let i = 0; i < this.plumes.length; i++) {
       this.plumes[i].scale.set(0.95, 0.95, plumeScale);
@@ -1629,11 +4088,10 @@ class SpaceFighter implements SpaceTarget {
 
     this.syncTransform();
 
-    // Fire rapid laser bursts when lined up on target
     if (targetPos && this.fireCD <= 0 && this.sector.group.visible) {
       _sfTmpA.copy(targetPos).sub(this.pos);
       const dist = _sfTmpA.length();
-      if (dist > 25 && dist < 560) {
+      if (dist > 25 && dist < 580) {
         const aimAng = this.fwd.angleTo(_sfTmpA.divideScalar(dist));
         if (aimAng < (this.mode === 'strafe' ? 0.22 : 0.14)) {
           this.fireLaser(targetPos, targetVel, firingAtPlayer, boltPool);
@@ -1671,7 +4129,6 @@ class SpaceFighter implements SpaceTarget {
     const color = this.team === 'ally' ? 0xff4646 : 0x3eff5c;
 
     if (firingAtPlayer && this.team === 'enemy') {
-      // Real enemy projectile so player shields/hull & deflection/HUD warnings react natively
       this.game.bolts.fire(muzzle, vel, 'enemy', {
         color,
         damage: this.elite ? 7 : 5,
@@ -1698,11 +4155,7 @@ class SpaceFighter implements SpaceTarget {
   }
 
   private syncTransform() {
-    _mat4.lookAt(
-      _sfOrigin,
-      _sfTmpA.copy(this.fwd).negate(),
-      _upUnit,
-    );
+    _mat4.lookAt(_sfOrigin, _sfTmpA.copy(this.fwd).negate(), _upUnit);
     _q1.setFromRotationMatrix(_mat4);
     _q2.setFromAxisAngle(_fwdUnit, this.bankV);
     this.group.quaternion.copy(_q1).multiply(_q2);
@@ -1711,7 +4164,7 @@ class SpaceFighter implements SpaceTarget {
 }
 
 // ============================================================================
-// SpaceSector — Seamless Atmosphere-to-Orbit Transition & Capital Fleet Battle
+// SpaceSector — Multi-Capital-Ship Space Battle, Landable Hangars & Meltdowns
 // ============================================================================
 interface OrbitalAsteroid {
   mesh: THREE.Mesh;
@@ -1724,19 +4177,31 @@ interface OrbitalAsteroid {
 export class SpaceSector {
   /** Orbital capital-ship & dogfight battle container (visible whenever altitude > 220 m). */
   readonly group = new THREE.Group();
-  readonly center = new THREE.Vector3(0, ORBIT_Y, -120);
+  readonly center = new THREE.Vector3(-40, ORBIT_Y, -135);
+
+  // Empire Capital Fleet Positions & Yaws
   readonly starDestroyerPos = new THREE.Vector3(0, ORBIT_Y + 25, -340);
   readonly starDestroyerYaw = 0.25;
-  readonly allianceCruiserPos = new THREE.Vector3(230, ORBIT_Y - 25, 190);
+  readonly starDestroyer2Pos = new THREE.Vector3(-360, ORBIT_Y + 55, -490);
+  readonly starDestroyer2Yaw = 0.55;
   readonly escortFrigatePos = new THREE.Vector3(-240, ORBIT_Y + 75, -140);
   readonly assaultFrigatePos = new THREE.Vector3(260, ORBIT_Y + 60, -240);
+
+  // Republic / Alliance Capital Fleet Positions & Yaws
+  readonly allianceCruiserPos = new THREE.Vector3(240, ORBIT_Y - 20, 210);
+  readonly allianceCruiserYaw = -2.4;
+  readonly allianceCruiser2Pos = new THREE.Vector3(-250, ORBIT_Y + 15, 220);
+  readonly allianceCruiser2Yaw = 2.6;
 
   spaceFactor = 0;
   inSpace = false;
   kills = 0;
 
-  /** All enemy space TIE Interceptors + destructible Imperial Escort Frigates + Star Destroyer subsystems & bridge. */
+  /** Enemy TIEs + Imperial Frigates + Star Destroyer subsystems/bridges + alive Blast Doors & exposed Reactor Cores. */
   readonly targets: SpaceTarget[] = [];
+
+  /** Interactive boardable parked starfighters inside all 4 Capital Ship Hangar Bays! */
+  readonly hangarPads: HangarShipSpot[] = [];
 
   private readonly rnd = mulberry32(2003077);
   private readonly bgColor = new THREE.Color(0x9cc6e8);
@@ -1751,7 +4216,6 @@ export class SpaceSector {
   private planetLimbGroup = new THREE.Group();
   private planetLimbMats: { mat: THREE.Material; baseOpacity: number }[] = [];
 
-  // Cached scene references (safe fallback if WorldBuild sky/hemi are added or present in scene)
   private cachedSky: THREE.Object3D | null = null;
   private cachedHemi: THREE.HemisphereLight | null = null;
 
@@ -1762,65 +4226,26 @@ export class SpaceSector {
   private orbitToasted = false;
   private visitedSpace = false;
 
-  // Capital ship transforms & animated elements
-  private readonly sdGroup = new THREE.Group();
-  private readonly sdQuat = new THREE.Quaternion();
-  private readonly sdInvQuat = new THREE.Quaternion();
-  private readonly cruiserGroup = new THREE.Group();
-  private readonly cruiserInvQuat = new THREE.Quaternion();
-
-  private readonly subsystems: CapitalSubsystem[] = [];
-  private readonly sdEnginePlumes: THREE.Mesh[] = [];
-  private readonly cruiserMuzzles: THREE.Vector3[] = [];
-  private readonly cruiserEnginePlumes: THREE.Mesh[] = [];
+  // 4 Big Capital Ships + 2 Escort Frigates + Asteroids
+  private readonly sd1: CapitalShip;
+  private readonly sd2: CapitalShip;
+  private readonly ac1: CapitalShip;
+  private readonly ac2: CapitalShip;
+  private readonly capitalShips: CapitalShip[];
+  private readonly starDestroyers: CapitalShip[];
+  private readonly allianceCruisers: CapitalShip[];
   private readonly frigates: ImperialFrigate[] = [];
   private readonly asteroids: OrbitalAsteroid[] = [];
-
-  // Star Destroyer hull HP, shield ripple FX & 3-phase catastrophic destruction state
-  private readonly sdMaxHull = 1200;
-  private sdHull = 1200;
-  private sdDestroyed = false;
-  private sdDeathTimer = 0;
-  private sdCoreDetonated = false;
-  private sdEchoTimer = 0;
-  private sdHyperspaceSnapT = 0;
-  private sdDamageSmokeCD = 0;
-  private sdLaserBlastCount = 0;
-  private sdChainIdx = 0;
-  private readonly sdBridgeTarget: StarDestroyerCoreTarget;
-  private readonly sdShockwave: ShockwaveEffect;
   private readonly shieldRipples: ShieldRipplePool;
-  private readonly sdDebrisChunks: HullDebrisChunk[] = [];
-  private readonly sdChainSchedule: { time: number; x: number; y: number; z: number; scale: number }[] = [
-    // 18 massive cascading chain-reaction explosions racing from the 3 rear ion engines up the dorsal trench to the towering bridge!
-    { time: 0.08, x: -42, y: 1.5, z: -186, scale: 4.6 },
-    { time: 0.32, x: 42, y: 1.5, z: -186, scale: 4.6 },
-    { time: 0.56, x: 0, y: 2.5, z: -188, scale: 5.0 },
-    { time: 0.80, x: -32, y: 9.0, z: -160, scale: 4.5 },
-    { time: 1.04, x: 36, y: 16.5, z: -138, scale: 4.6 },
-    { time: 1.28, x: -60, y: 10.5, z: -106, scale: 4.5 },
-    { time: 1.52, x: 56, y: 10.5, z: -84, scale: 4.6 },
-    { time: 1.76, x: 0, y: -16.0, z: -58, scale: 5.2 },
-    { time: 2.00, x: 0, y: 23.0, z: -50, scale: 4.7 },
-    { time: 2.24, x: -36, y: 17.5, z: -28, scale: 4.5 },
-    { time: 2.48, x: 34, y: 17.0, z: -8, scale: 4.5 },
-    { time: 2.72, x: -18, y: 20.5, z: 24, scale: 4.6 },
-    { time: 2.96, x: 16, y: 14.5, z: 58, scale: 4.5 },
-    { time: 3.20, x: -12, y: 9.5, z: 98, scale: 4.5 },
-    { time: 3.44, x: 0, y: 6.5, z: 146, scale: 4.7 },
-    { time: 3.72, x: 0, y: 39.0, z: -112, scale: 4.9 },
-    { time: 4.02, x: -24, y: 59.0, z: -108, scale: 5.0 },
-    { time: 4.30, x: 0, y: 61.5, z: -106, scale: 5.6 },
-  ];
 
-  // Battle pools, AI squadrons & timers
+  // Battle pools, AI squadrons (10 friendly A-Wings + 12 hostile TIE Interceptors) & salvo timers
   private readonly visualBolts: SpaceVisualBoltPool;
   private readonly friendlyFighters: SpaceFighter[] = [];
   private readonly enemyFighters: SpaceFighter[] = [];
-  private sdSalvoCD = 0.2;
-  private frigateSalvoCD = 0.34;
-  private allianceSalvoCD = 0.25;
-  private flakCD = 1.0;
+  private sdSalvoCD = 0.14;
+  private frigateSalvoCD = 0.30;
+  private allianceSalvoCD = 0.14;
+  private flakCD = 0.9;
 
   constructor(private readonly game: Game) {
     this.game.scene.background = this.bgColor;
@@ -1831,54 +4256,143 @@ export class SpaceSector {
     this.group.visible = false;
     this.game.scene.add(this.group);
 
-    this.buildStarDestroyer();
-    this.buildStarDestroyerDebris();
-    this.buildAllianceCruiser();
-    this.buildOrbitalAsteroids();
+    this.shieldRipples = new ShieldRipplePool(this.group, 12);
+
+    // 1. Build ALL 4 Big Capital Ships (2 Imperial Star Destroyers + 2 Alliance Capital Cruisers)
+    this.sd1 = new CapitalShip(
+      this,
+      this.game,
+      'sd1',
+      'Imperial Star Destroyer I',
+      'empire',
+      'star_destroyer',
+      0,
+      this.starDestroyerPos,
+      this.starDestroyerYaw,
+      this.rnd,
+    );
+    this.sd2 = new CapitalShip(
+      this,
+      this.game,
+      'sd2',
+      'Imperial Star Destroyer II',
+      'empire',
+      'star_destroyer',
+      1,
+      this.starDestroyer2Pos,
+      this.starDestroyer2Yaw,
+      this.rnd,
+    );
+    this.ac1 = new CapitalShip(
+      this,
+      this.game,
+      'ac1',
+      'Alliance Flagship Cruiser I',
+      'alliance',
+      'alliance_cruiser',
+      0,
+      this.allianceCruiserPos,
+      this.allianceCruiserYaw,
+      this.rnd,
+    );
+    this.ac2 = new CapitalShip(
+      this,
+      this.game,
+      'ac2',
+      'Alliance Carrier Cruiser II',
+      'alliance',
+      'alliance_cruiser',
+      1,
+      this.allianceCruiser2Pos,
+      this.allianceCruiser2Yaw,
+      this.rnd,
+    );
+
+    this.starDestroyers = [this.sd1, this.sd2];
+    this.allianceCruisers = [this.ac1, this.ac2];
+    this.capitalShips = [this.sd1, this.sd2, this.ac1, this.ac2];
+
     this.buildImperialFrigates();
+    this.buildOrbitalAsteroids();
 
-    this.sdShockwave = new ShockwaveEffect(this.group);
-    this.shieldRipples = new ShieldRipplePool(this.group, 10);
-    this.sdBridgeTarget = new StarDestroyerCoreTarget(this, (n) => {
-      this.sdBridgeTarget.syncWorldPos();
-      this.sdLocalDirToWorld(0, 0.55, 0.83, _hitNorm).normalize();
-      this.damageStarDestroyerHull(n, this.sdBridgeTarget.pos, n >= 45, _hitNorm);
-    });
-
-    // Update world matrices once so subsystem, frigate & bridge positions + inverse transforms are immediately valid
-    this.syncSdTransform();
     this.group.updateMatrixWorld(true);
-    for (const sub of this.subsystems) {
-      sub.syncWorldPos();
-      this.targets.push(sub);
+    for (const cap of this.capitalShips) {
+      cap.syncTransforms();
+    }
+
+    // Register Hangar Blast Doors & Reactor Cores first so shots inside hangars always hit them cleanly!
+    for (const cap of this.capitalShips) {
+      this.targets.push(cap.blastDoor, cap.reactorCore);
+    }
+
+    // Register Star Destroyer external subsystems & Imperial Escort Frigates
+    for (const sd of this.starDestroyers) {
+      for (const sub of sd.subsystems) {
+        sub.syncWorldPos();
+        this.targets.push(sub);
+      }
     }
     for (const frig of this.frigates) {
       this.targets.push(frig);
     }
 
-    this.visualBolts = new SpaceVisualBoltPool(this.group, 112);
+    this.visualBolts = new SpaceVisualBoltPool(this.group, 168);
 
-    // 8 Friendly Alliance A-Wings
-    for (let i = 0; i < 8; i++) {
+    // 10 Friendly Alliance A-Wings
+    for (let i = 0; i < 10; i++) {
       this.friendlyFighters.push(new SpaceFighter(this, this.game, 'ally', i, false, this.rnd));
     }
-    // 10 Hostile Imperial TIE Interceptors (first 3 with crimson elite squadron stripes!)
-    for (let i = 0; i < 10; i++) {
-      const tie = new SpaceFighter(this, this.game, 'enemy', i, i < 3, this.rnd);
+    // 12 Hostile Imperial TIE Interceptors (first 4 with crimson elite squadron stripes!)
+    for (let i = 0; i < 12; i++) {
+      const tie = new SpaceFighter(this, this.game, 'enemy', i, i < 4, this.rnd);
       this.enemyFighters.push(tie);
       this.targets.push(tie);
     }
 
-    // Add Star Destroyer Bridge / Main Hull Core target after subsystems & fighters so specific sub-targets always test first!
-    this.sdBridgeTarget.syncWorldPos();
-    this.targets.push(this.sdBridgeTarget);
+    // Add both Star Destroyer Bridge / Main Hull Core targets last so specific sub-targets always test first!
+    for (const sd of this.starDestroyers) {
+      if (sd.bridgeTarget) {
+        sd.bridgeTarget.syncWorldPos();
+        this.targets.push(sd.bridgeTarget);
+      }
+    }
   }
 
   // --------------------------------------------------------------------------
-  // Coordinate & Battle-State Helpers for the Imperial Star Destroyer
+  // Backward-Compatible & Fleet Helpers
   // --------------------------------------------------------------------------
+  spawnShieldRipple(pos: THREE.Vector3, normal: THREE.Vector3, maxScale: number, dur: number) {
+    this.shieldRipples.spawn(pos, normal, maxScale, dur);
+  }
+
   isStarDestroyerDestroyed(): boolean {
-    return this.sdDestroyed;
+    return this.sd1.destroyed && this.sd2.destroyed;
+  }
+
+  areSdShieldsUp(): boolean {
+    return this.sd1.areShieldsUp() || this.sd2.areShieldsUp();
+  }
+
+  sdLocalToWorld(lx: number, ly: number, lz: number, out = new THREE.Vector3()): THREE.Vector3 {
+    return this.sd1.localToWorld(lx, ly, lz, out);
+  }
+
+  sdLocalDirToWorld(dx: number, dy: number, dz: number, out = new THREE.Vector3()): THREE.Vector3 {
+    return this.sd1.localDirToWorld(dx, dy, dz, out);
+  }
+
+  pickAliveStarDestroyer(): CapitalShip | null {
+    const a = this.sd1.alive ? this.sd1 : null;
+    const b = this.sd2.alive ? this.sd2 : null;
+    if (a && b) return this.rnd() < 0.5 ? a : b;
+    return a ?? b;
+  }
+
+  pickAliveAllianceCruiser(): CapitalShip | null {
+    const a = this.ac1.alive ? this.ac1 : null;
+    const b = this.ac2.alive ? this.ac2 : null;
+    if (a && b) return this.rnd() < 0.5 ? a : b;
+    return a ?? b;
   }
 
   pickAliveFrigatePos(): THREE.Vector3 | null {
@@ -1889,34 +4403,88 @@ export class SpaceSector {
   }
 
   pickAllyStrafeGoal(out: THREE.Vector3) {
+    const sd = this.pickAliveStarDestroyer();
     const aliveFrigPos = this.pickAliveFrigatePos();
-    if (!this.sdDestroyed && (!aliveFrigPos || this.rnd() < 0.68)) {
-      this.sdLocalToWorld((this.rnd() - 0.5) * 85, 28 + this.rnd() * 28, -95 + this.rnd() * 160, out);
+    if (sd && (!aliveFrigPos || this.rnd() < 0.72)) {
+      sd.localToWorld((this.rnd() - 0.5) * 85, 28 + this.rnd() * 28, -95 + this.rnd() * 160, out);
       return;
     }
     if (aliveFrigPos) {
       out.copy(aliveFrigPos).add(_v1.set((this.rnd() - 0.5) * 34, 10 + this.rnd() * 16, (this.rnd() - 0.5) * 34));
       return;
     }
-    out.copy(this.center).add(_v1.set((this.rnd() - 0.5) * 240, (this.rnd() - 0.5) * 80, (this.rnd() - 0.5) * 240));
+    out.copy(this.center).add(_v1.set((this.rnd() - 0.5) * 260, (this.rnd() - 0.5) * 80, (this.rnd() - 0.5) * 260));
   }
 
-  private syncSdTransform() {
-    this.sdGroup.updateMatrixWorld(true);
-    this.sdQuat.copy(this.sdGroup.quaternion);
-    this.sdInvQuat.copy(this.sdQuat).invert();
+  pickEnemyStrafeGoal(out: THREE.Vector3) {
+    const ac = this.pickAliveAllianceCruiser();
+    if (ac) {
+      ac.localToWorld((this.rnd() - 0.5) * 62, 16 + this.rnd() * 22, -75 + this.rnd() * 140, out);
+      return;
+    }
+    out.copy(this.allianceCruiserPos).add(_v1.set((this.rnd() - 0.5) * 90, 18 + this.rnd() * 24, (this.rnd() - 0.5) * 90));
   }
 
-  sdLocalToWorld(lx: number, ly: number, lz: number, out = new THREE.Vector3()): THREE.Vector3 {
-    return out.set(lx, ly, lz).applyQuaternion(this.sdQuat).add(this.sdGroup.position);
+  // --------------------------------------------------------------------------
+  // Hangar Physics, Landing & Melee/Force Sabotage Public Hooks
+  // --------------------------------------------------------------------------
+  /** Returns exact world Y of the hangar floor deck if (x, z, fromY) is inside any alive capital ship's hangar/reactor! */
+  hangarFloorAt(x: number, z: number, fromY: number): number | null {
+    for (let i = 0; i < this.capitalShips.length; i++) {
+      const fy = this.capitalShips[i].hangarFloorAt(x, z, fromY);
+      if (fy !== null) return fy;
+    }
+    return null;
   }
 
-  sdLocalDirToWorld(dx: number, dy: number, dz: number, out = new THREE.Vector3()): THREE.Vector3 {
-    return out.set(dx, dy, dz).applyQuaternion(this.sdQuat);
+  /** Returns hangar metadata if `pos` is inside any alive capital ship's hangar bay, landing apron, or reactor chamber. */
+  getHangarAt(pos: THREE.Vector3): HangarZoneInfo | null {
+    for (let i = 0; i < this.capitalShips.length; i++) {
+      const cap = this.capitalShips[i];
+      if (cap.isWorldPointInsideHangar(pos, 0)) {
+        return {
+          id: cap.id,
+          shipName: cap.name,
+          faction: cap.faction,
+          floorY: cap.homePos.y + cap.hangarFloorLocalY,
+          exitPos: cap.exitPosWorld.clone(),
+          exitDir: cap.exitDirWorld.clone(),
+          meltdownT: cap.meltdownT,
+        };
+      }
+    }
+    return null;
   }
 
-  private worldToSdLocal(p: THREE.Vector3, out = new THREE.Vector3()): THREE.Vector3 {
-    return out.copy(p).sub(this.sdGroup.position).applyQuaternion(this.sdInvQuat);
+  /** Keeps the on-foot player cleanly inside the hangar walls and blocked by the Blast Door until destroyed! */
+  hangarPushOut(p: THREE.Vector3, r: number, ht: number): boolean {
+    let hit = false;
+    for (let i = 0; i < this.capitalShips.length; i++) {
+      if (this.capitalShips[i].hangarPushOut(p, r, ht)) hit = true;
+    }
+    return hit;
+  }
+
+  /** Melee / Lightsaber segment slash test against any capital ship's Blast Door or exposed Reactor Core! */
+  hitHangarSegment(
+    a: THREE.Vector3,
+    b: THREE.Vector3,
+    damage: number,
+  ): { hit: boolean; point: THREE.Vector3; label: string; destroyed: boolean } | null {
+    for (let i = 0; i < this.capitalShips.length; i++) {
+      const res = this.capitalShips[i].hitSegment(a, b, damage, 0.9);
+      if (res) return res;
+    }
+    return null;
+  }
+
+  /** Radial Force Push / Flash Lightning / thrown-prop damage test against Blast Doors & exposed Reactor Cores! */
+  hitHangarRadius(center: THREE.Vector3, radius: number, damage: number): number {
+    let count = 0;
+    for (let i = 0; i < this.capitalShips.length; i++) {
+      count += this.capitalShips[i].hitRadius(center, radius, damage);
+    }
+    return count;
   }
 
   // --------------------------------------------------------------------------
@@ -1939,7 +4507,6 @@ export class SpaceSector {
   }
 
   private buildAtmosphereAndCelestialSphere() {
-    // 1. Translucent atmospheric horizon dome (seamless bridge from Sky shader -> deep black space)
     const domeGeo = new THREE.SphereGeometry(6800, 36, 24);
     const posAttr = domeGeo.attributes.position;
     const domeColors = new Float32Array(posAttr.count * 3);
@@ -1949,7 +4516,7 @@ export class SpaceSector {
     const cNadir = new THREE.Color(0x061124);
 
     for (let i = 0; i < posAttr.count; i++) {
-      const ny = posAttr.getY(i) / 6800; // -1..+1
+      const ny = posAttr.getY(i) / 6800;
       if (ny >= 0.30) {
         _c1.copy(cUpper).lerp(cZenith, smoothstep(0.30, 0.72, ny));
       } else if (ny >= -0.02) {
@@ -1977,7 +4544,6 @@ export class SpaceSector {
     this.atmosphereDome.visible = false;
     this.game.scene.add(this.atmosphereDome);
 
-    // 2. 3D Starfield (~2,400 crisp stars in spherical shell radius 2600..4200: white, pale cyan, warm gold)
     const starTex = this.makeGlowTexture('rgba(255,255,255,1)', 'rgba(220,242,255,0.58)', 'rgba(255,255,255,0)', 32);
     const palette = [
       new THREE.Color(0xffffff),
@@ -1992,11 +4558,10 @@ export class SpaceSector {
       const colors = new Float32Array(count * 3);
       for (let i = 0; i < count; i++) {
         const u = this.rnd() * 2 - 1;
-        // Bias slightly toward upper & orbital sky while keeping full 3D sphere coverage
         const yNorm = u < -0.35 ? lerp(u, Math.abs(u), 0.35) : u;
         const theta = this.rnd() * Math.PI * 2;
         const rPlanar = Math.sqrt(Math.max(0, 1 - yNorm * yNorm));
-        const rad = 2600 + this.rnd() * 1600; // 2600..4200
+        const rad = 2600 + this.rnd() * 1600;
         positions[i * 3] = rPlanar * Math.cos(theta) * rad;
         positions[i * 3 + 1] = yNorm * rad;
         positions[i * 3 + 2] = rPlanar * Math.sin(theta) * rad;
@@ -2031,7 +4596,6 @@ export class SpaceSector {
     this.starFineMat = buildStarLayer(1960, 22, -8);
     this.starBrightMat = buildStarLayer(440, 38, -7);
 
-    // 3. Subtle translucent additive blue-violet nebula clouds
     const nebulaSpecs: [string, string, number, number, number, number][] = [
       ['rgba(68,128,255,0.42)', 'rgba(42,68,190,0.14)', -1500, 950, -2500, 1750],
       ['rgba(132,74,255,0.36)', 'rgba(64,38,165,0.12)', -650, 1280, -2850, 1550],
@@ -2064,7 +4628,6 @@ export class SpaceSector {
   }
 
   private buildPlanetHorizonLimb() {
-    // Soft radial ring texture so Meridian Isle's planetary limb at (y = 580, radius = 1800) glows with zero hard edges
     const c = document.createElement('canvas');
     c.width = 256;
     c.height = 16;
@@ -2080,7 +4643,6 @@ export class SpaceSector {
     const ringTex = new THREE.CanvasTexture(c);
     ringTex.colorSpace = THREE.SRGBColorSpace;
 
-    // Orient radial UVs from inner->outer radius on RingGeometry
     const ringGeo = new THREE.RingGeometry(1360, 2280, 96, 1);
     const pos = ringGeo.attributes.position;
     const uv = ringGeo.attributes.uv;
@@ -2104,7 +4666,6 @@ export class SpaceSector {
     this.planetLimbGroup.add(limbDisk);
     this.planetLimbMats.push({ mat: ringMat, baseOpacity: 0.58 });
 
-    // Crisp bright cyan atmospheric curvature rim torus at exact radius 1800
     const rimMat = new THREE.MeshBasicMaterial({
       color: 0x6ef0ff,
       transparent: true,
@@ -2118,7 +4679,6 @@ export class SpaceSector {
     this.planetLimbGroup.add(rimTorus);
     this.planetLimbMats.push({ mat: rimMat, baseOpacity: 0.36 });
 
-    // Outer deep azure scattering wall cylinder for vertical depth when viewing horizon obliquely
     const wallGeo = new THREE.CylinderGeometry(1820, 1920, 115, 72, 1, true);
     const wallMat = new THREE.MeshBasicMaterial({
       color: 0x2a96ff,
@@ -2140,570 +4700,7 @@ export class SpaceSector {
     this.game.scene.add(this.planetLimbGroup);
   }
 
-  // --------------------------------------------------------------------------
-  // 2003 Clone Wars Cel-Shaded Capital Ships & Orbital Asteroids
-  // --------------------------------------------------------------------------
-  private buildIonPlume(radius: number, length: number, coreHex = 0xdffbff, outerHex = 0x2ec4ff): THREE.Mesh {
-    return createIonPlume(radius, length, coreHex, outerHex);
-  }
-
-  private buildStarDestroyer() {
-    this.sdGroup.position.copy(this.starDestroyerPos);
-    this.sdGroup.rotation.y = this.starDestroyerYaw;
-    this.group.add(this.sdGroup);
-
-    const hullLight = toonMat(0xd0d7e0);
-    const hullMid = toonMat(0xa5b0be);
-    const trenchSlate = toonMat(0x556070);
-    const darkMetal = toonMat(0x232a35);
-    const scorched = toonMat(0x1a1d22);
-    const cyanWindow = new THREE.MeshBasicMaterial({ color: 0x92f4ff });
-    const warmWindow = new THREE.MeshBasicMaterial({ color: 0xffe9b0 });
-    const hangarField = new THREE.MeshBasicMaterial({ color: 0x62e6ff });
-    const shieldCyan = new THREE.MeshBasicMaterial({ color: 0x56f0ff });
-    const shieldAuraMat = new THREE.MeshBasicMaterial({
-      color: 0x38d6ff,
-      transparent: true,
-      opacity: 0.24,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const turboGreen = new THREE.MeshBasicMaterial({ color: 0x52ff74 });
-
-    // 1. Sculpted 360m Triangular Wedge Hull (+Z bow at +185, -Z stern at -175, beam 224m)
-    const wedgeShape = new THREE.Shape();
-    wedgeShape.moveTo(0, 185);
-    wedgeShape.lineTo(112, -135);
-    wedgeShape.lineTo(86, -175);
-    wedgeShape.lineTo(-86, -175);
-    wedgeShape.lineTo(-112, -135);
-    wedgeShape.closePath();
-
-    const hullGeo = new THREE.ExtrudeGeometry(wedgeShape, {
-      depth: 28,
-      bevelEnabled: true,
-      bevelThickness: 3.0,
-      bevelSize: 2.2,
-      bevelSegments: 1,
-    });
-    hullGeo.rotateX(Math.PI / 2);
-    hullGeo.translate(0, 14, 0);
-
-    // Taper wedge vertically toward the razor bow AND laterally toward the port/starboard trenches
-    const hp = hullGeo.attributes.position;
-    for (let i = 0; i < hp.count; i++) {
-      const x = hp.getX(i);
-      const y = hp.getY(i);
-      const z = hp.getZ(i);
-      const u = clamp((z + 175) / 360, 0, 1); // 0 at stern -> 1 at nose
-      const maxEdgeX = z < -135 ? lerp(86, 112, (z + 175) / 40) : Math.max(2.5, lerp(112, 1.5, (z + 135) / 320));
-      const latFrac = clamp(Math.abs(x) / maxEdgeX, 0, 1);
-      const longScale = lerp(1.08, 0.14, Math.pow(u, 0.92));
-      const latScale = 1.0 - 0.56 * Math.pow(latFrac, 0.9);
-      hp.setY(i, y * longScale * latScale);
-    }
-    hullGeo.computeVertexNormals();
-
-    const mainHull = new THREE.Mesh(hullGeo, hullLight);
-    addInkOutline(mainHull, 1.014);
-    this.sdGroup.add(mainHull);
-
-    // Dorsal armor spine ridge & lateral dark mechanical side trenches
-    const spine = new THREE.Mesh(new THREE.BoxGeometry(10, 4.2, 265), hullMid);
-    spine.position.set(0, 12.2, 12);
-    spine.rotation.x = 0.042;
-    this.sdGroup.add(spine);
-
-    for (const side of [-1, 1]) {
-      const trenchLen = 336;
-      const trenchAngle = Math.atan2(112, 320); // ~0.337 rad
-      const trench = new THREE.Mesh(new THREE.BoxGeometry(5.5, 5.2, trenchLen), darkMetal);
-      trench.position.set(side * 55, 0, 24);
-      trench.rotation.y = side * -trenchAngle;
-      this.sdGroup.add(trench);
-
-      // Micro city-light viewport clusters along the lateral trenches for colossal scale
-      for (let k = 0; k < 10; k++) {
-        const f = (k + 0.5) / 10;
-        const wz = lerp(-124, 162, f);
-        const wx = side * lerp(108, 9, f);
-        const lit = new THREE.Mesh(
-          new THREE.BoxGeometry(1.4, 0.95, 9.5),
-          k % 3 === 0 ? warmWindow : cyanWindow,
-        );
-        lit.position.set(wx, 0.3, wz);
-        lit.rotation.y = side * -trenchAngle;
-        this.sdGroup.add(lit);
-      }
-    }
-
-    // 2. Ventral Illuminated Main Hangar Bay Recess + Secondary Forward Bay + Aft Reactor Bulb
-    const hangarFrame = new THREE.Mesh(new THREE.BoxGeometry(46, 7.5, 78), darkMetal);
-    hangarFrame.position.set(0, -8.5, 46);
-    addInkOutline(hangarFrame, 1.022);
-    const hangarVoid = new THREE.Mesh(new THREE.BoxGeometry(36, 4.5, 68), scorched);
-    hangarVoid.position.set(0, -10.8, 46);
-    const hangarGlowMesh = new THREE.Mesh(new THREE.PlaneGeometry(33, 64).rotateX(Math.PI / 2), hangarField);
-    hangarGlowMesh.position.set(0, -12.8, 46);
-    // Secondary forward launch bay
-    const fwdBay = new THREE.Mesh(new THREE.BoxGeometry(20, 5.2, 24), darkMetal);
-    fwdBay.position.set(0, -6.5, 108);
-    const fwdBayGlow = new THREE.Mesh(new THREE.PlaneGeometry(15, 19).rotateX(Math.PI / 2), hangarField);
-    fwdBayGlow.position.set(0, -9.2, 108);
-    // Aft ventral solar ionization reactor bulb
-    const reactorDome = new THREE.Mesh(
-      new THREE.SphereGeometry(21, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55).rotateX(Math.PI),
-      hullMid,
-    );
-    reactorDome.position.set(0, -12.5, -58);
-    addInkOutline(reactorDome, 1.025);
-    this.sdGroup.add(hangarFrame, hangarVoid, hangarGlowMesh, fwdBay, fwdBayGlow, reactorDome);
-
-    // 3. Stepped Dorsal Command Superstructure Terraces (3 graphic cel-shaded tiers)
-    const tiers: [number, number, number, number, number, number][] = [
-      // [rearHalfW, frontHalfW, zRear, zFront, yBase, height]
-      [54, 18, -148, 42, 13.5, 6.5],
-      [38, 12, -138, 14, 20.0, 5.8],
-      [24, 8, -128, -18, 25.8, 5.2],
-    ];
-    tiers.forEach(([rw, fw, zr, zf, yb, th], idx) => {
-      const ts = new THREE.Shape();
-      ts.moveTo(-fw, zf);
-      ts.lineTo(fw, zf);
-      ts.lineTo(rw, zr);
-      ts.lineTo(-rw, zr);
-      ts.closePath();
-      const tg = new THREE.ExtrudeGeometry(ts, { depth: th, bevelEnabled: true, bevelThickness: 0.8, bevelSize: 0.8, bevelSegments: 1 });
-      tg.rotateX(Math.PI / 2);
-      tg.translate(0, yb + th, 0);
-      const tm = new THREE.Mesh(tg, idx % 2 === 0 ? hullMid : hullLight);
-      addInkOutline(tm, 1.02);
-      this.sdGroup.add(tm);
-
-      // Recessed dark greeble fascia & glowing command window slits on each step
-      const fascia = new THREE.Mesh(new THREE.BoxGeometry(fw * 1.65, th * 0.55, 1.8), trenchSlate);
-      fascia.position.set(0, yb + th * 0.48, zf + 0.3);
-      const slit = new THREE.Mesh(new THREE.BoxGeometry(fw * 1.25, 0.85, 2.0), cyanWindow);
-      slit.position.set(0, yb + th * 0.52, zf + 0.35);
-      this.sdGroup.add(fascia, slit);
-    });
-
-    // 4. Tall Bridge Neck + Wide Horizontal Hammerhead Bridge Tower + Glowing Cyan Slit Windows
-    const bridgeNeck = new THREE.Mesh(new THREE.BoxGeometry(17, 25, 13), trenchSlate);
-    bridgeNeck.position.set(0, 41.5, -112);
-    bridgeNeck.rotation.x = -0.10;
-    addInkOutline(bridgeNeck, 1.028);
-
-    const neckSpine = new THREE.Mesh(new THREE.BoxGeometry(6.5, 26, 15.5), hullMid);
-    neckSpine.position.set(0, 41.5, -112);
-    neckSpine.rotation.x = -0.10;
-
-    // Wide horizontal hammerhead bridge module (58m wide!)
-    const bridgeShape = new THREE.Shape();
-    bridgeShape.moveTo(-22, 6.5);
-    bridgeShape.lineTo(22, 6.5);
-    bridgeShape.lineTo(29, 1.2);
-    bridgeShape.lineTo(29, -2.5);
-    bridgeShape.lineTo(23, -6.5);
-    bridgeShape.lineTo(-23, -6.5);
-    bridgeShape.lineTo(-29, -2.5);
-    bridgeShape.lineTo(-29, 1.2);
-    bridgeShape.closePath();
-    const bridgeGeo = new THREE.ExtrudeGeometry(bridgeShape, {
-      depth: 16,
-      bevelEnabled: true,
-      bevelThickness: 1.2,
-      bevelSize: 1.0,
-      bevelSegments: 1,
-    });
-    bridgeGeo.translate(0, 0, -8);
-    const bridgeTower = new THREE.Mesh(bridgeGeo, hullLight);
-    bridgeTower.position.set(0, 58, -110);
-    addInkOutline(bridgeTower, 1.022);
-
-    // Forward recessed command viewport bay + glowing cyan bridge slit windows
-    const bridgeVisorRecess = new THREE.Mesh(new THREE.BoxGeometry(34, 4.4, 2.2), darkMetal);
-    bridgeVisorRecess.position.set(0, 58.4, -101.2);
-    const mainBridgeSlit = new THREE.Mesh(new THREE.BoxGeometry(28, 1.35, 2.5), cyanWindow);
-    mainBridgeSlit.position.set(0, 59.0, -101.0);
-    const lowerBridgeSlit = new THREE.Mesh(new THREE.BoxGeometry(20, 0.75, 2.5), cyanWindow);
-    lowerBridgeSlit.position.set(0, 57.1, -101.0);
-    this.sdGroup.add(bridgeNeck, neckSpine, bridgeTower, bridgeVisorRecess, mainBridgeSlit, lowerBridgeSlit);
-
-    // 5. Two Destructible Deflector Shield Generator Domes atop the Bridge (hp = 160 each)
-    for (const side of [-1, 1]) {
-      const label = side > 0 ? 'Star Destroyer Port Shield Dome' : 'Star Destroyer Starboard Shield Dome';
-      const root = new THREE.Group();
-      root.position.set(side * 20, 69.5, -110);
-      this.sdGroup.add(root);
-
-      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 4.6, 5.2, 8), trenchSlate);
-      pedestal.position.y = -3.8;
-      root.add(pedestal);
-
-      const intact = new THREE.Group();
-      const dome = new THREE.Mesh(new THREE.IcosahedronGeometry(6.8, 1), hullLight);
-      addInkOutline(dome, 1.035);
-      const eqRing = new THREE.Mesh(new THREE.TorusGeometry(7.5, 0.52, 8, 24).rotateX(Math.PI / 2), shieldCyan);
-      const vertVane1 = new THREE.Mesh(new THREE.TorusGeometry(7.1, 0.25, 6, 18), shieldCyan);
-      const aura = new THREE.Mesh(new THREE.SphereGeometry(9.4, 14, 10), shieldAuraMat);
-      intact.add(dome, eqRing, vertVane1, aura);
-
-      const wreck = new THREE.Group();
-      const crater = new THREE.Mesh(new THREE.DodecahedronGeometry(4.2, 0), scorched);
-      crater.scale.set(1.1, 0.55, 1.1);
-      crater.position.y = -1.5;
-      const shard1 = new THREE.Mesh(new THREE.BoxGeometry(1.2, 4.2, 1.0), darkMetal);
-      shard1.position.set(1.2, 0.4, 0.5);
-      shard1.rotation.z = -0.4;
-      wreck.add(crater, shard1);
-
-      root.add(intact, wreck);
-
-      this.subsystems.push(
-        new CapitalSubsystem(
-          'shield_dome',
-          label,
-          160,
-          12.5,
-          root,
-          intact,
-          wreck,
-          null,
-          new THREE.Vector3(0, 0, 0),
-          aura,
-          (sub, destroyed) => this.handleSubsystemHit(sub, destroyed),
-        ),
-      );
-    }
-
-    // 6. Six Destructible Heavy Turbolaser Batteries along the Dorsal Trenches (hp = 90 each)
-    const batteryCoords: [number, number, number][] = [
-      [44, 16.5, -88],
-      [-44, 16.5, -88],
-      [35, 15.8, -36],
-      [-35, 15.8, -36],
-      [25, 14.8, 16],
-      [-25, 14.8, 16],
-    ];
-    batteryCoords.forEach(([bx, by, bz], idx) => {
-      const side = bx >= 0 ? 1 : -1;
-      const root = new THREE.Group();
-      root.position.set(bx, by, bz);
-      this.sdGroup.add(root);
-
-      const barbette = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 5.8, 3.6, 8), trenchSlate);
-      barbette.position.y = -1.2;
-      addInkOutline(barbette, 1.03);
-      root.add(barbette);
-
-      const intact = new THREE.Group();
-      const pivot = new THREE.Group();
-      pivot.rotation.y = side > 0 ? 0.38 : -0.18;
-
-      const house = new THREE.Mesh(new THREE.BoxGeometry(6.8, 3.6, 7.6), hullMid);
-      house.position.y = 1.6;
-      addInkOutline(house, 1.035);
-
-      const capRing = new THREE.Mesh(new THREE.TorusGeometry(3.8, 0.28, 6, 16).rotateX(Math.PI / 2), turboGreen);
-      capRing.position.y = 0.2;
-
-      for (const gx of [-1.85, 1.85]) {
-        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.58, 9.2, 8).rotateX(Math.PI / 2), darkMetal);
-        barrel.position.set(gx, 2.1, 5.2);
-        barrel.rotation.x = -0.12;
-        const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 1.1, 8).rotateX(Math.PI / 2), turboGreen);
-        tip.position.set(gx, 2.6, 9.6);
-        pivot.add(barrel, tip);
-      }
-      pivot.add(house, capRing);
-      intact.add(pivot);
-
-      const wreck = new THREE.Group();
-      const burnt = new THREE.Mesh(new THREE.DodecahedronGeometry(3.5, 0), scorched);
-      burnt.scale.set(1.2, 0.6, 1.2);
-      burnt.position.y = 0.8;
-      const bentBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.5, 5.5, 6).rotateX(Math.PI / 2), scorched);
-      bentBarrel.position.set(0.8, 1.4, 2.6);
-      bentBarrel.rotation.set(0.35, 0.4, 0);
-      wreck.add(burnt, bentBarrel);
-
-      root.add(intact, wreck);
-
-      this.subsystems.push(
-        new CapitalSubsystem(
-          'turbolaser',
-          `Heavy Turbolaser Battery #${idx + 1}`,
-          90,
-          9.5,
-          root,
-          intact,
-          wreck,
-          pivot,
-          new THREE.Vector3(0, 2.5, 10.2),
-          capRing,
-          (sub, destroyed) => this.handleSubsystemHit(sub, destroyed),
-        ),
-      );
-    });
-
-    // 7. Stern Bulkhead: 3 Massive Glowing Cyan Main Ion Engines + 4 Auxiliary Engine Nozzles
-    const sternPlate = new THREE.Mesh(new THREE.BoxGeometry(162, 22, 6), darkMetal);
-    sternPlate.position.set(0, 0.5, -174);
-    this.sdGroup.add(sternPlate);
-
-    const ionDiscMat = new THREE.MeshBasicMaterial({ color: 0xbaf6ff });
-    for (const mx of [-42, 0, 42]) {
-      const bell = new THREE.Mesh(new THREE.CylinderGeometry(12.5, 14.8, 18, 16).rotateX(Math.PI / 2), trenchSlate);
-      bell.position.set(mx, 1.0, -181);
-      addInkOutline(bell, 1.028);
-      const inner = new THREE.Mesh(new THREE.CircleGeometry(11.4, 18), ionDiscMat);
-      inner.position.set(mx, 1.0, -190.2);
-      inner.rotation.y = Math.PI;
-      const plume = this.buildIonPlume(12.2, 46);
-      plume.position.set(mx, 1.0, -190);
-      this.sdGroup.add(bell, inner, plume);
-      this.sdEnginePlumes.push(plume);
-    }
-    for (const [ax, ay] of [
-      [-68, 2.5],
-      [-21, -3.5],
-      [21, -3.5],
-      [68, 2.5],
-    ]) {
-      const auxBell = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 7.6, 12, 12).rotateX(Math.PI / 2), darkMetal);
-      auxBell.position.set(ax, ay, -179);
-      addInkOutline(auxBell, 1.03);
-      const auxDisc = new THREE.Mesh(new THREE.CircleGeometry(5.5, 14), ionDiscMat);
-      auxDisc.position.set(ax, ay, -185.2);
-      auxDisc.rotation.y = Math.PI;
-      const auxPlume = this.buildIonPlume(5.8, 24);
-      auxPlume.position.set(ax, ay, -185);
-      this.sdGroup.add(auxBell, auxDisc, auxPlume);
-      this.sdEnginePlumes.push(auxPlume);
-    }
-  }
-
-  private buildAllianceCruiser() {
-    // ~190m long 2003 Clone Wars cel-shaded Republic/Alliance Flagship Cruiser (crimson & cream livery)
-    this.cruiserGroup.position.copy(this.allianceCruiserPos);
-    this.cruiserGroup.rotation.set(0.03, -2.52, -0.08, 'YXZ');
-    this.cruiserGroup.updateMatrixWorld(true);
-    this.cruiserInvQuat.copy(this.cruiserGroup.quaternion).invert();
-    this.group.add(this.cruiserGroup);
-
-    const cream = toonMat(0xe8e2d5);
-    const crimson = toonMat(0xc2272c);
-    const slate = toonMat(0x5b6675);
-    const dark = toonMat(0x232934);
-    const bridgeCyan = new THREE.MeshBasicMaterial({ color: 0x8ff5ff });
-    const ionDiscMat = new THREE.MeshBasicMaterial({ color: 0xbef7ff });
-
-    // Sleek 190m spearhead cruiser hull (-95..+95)
-    const hullShape = new THREE.Shape();
-    hullShape.moveTo(0, 95);
-    hullShape.lineTo(10, 84);
-    hullShape.lineTo(25, 18);
-    hullShape.lineTo(28, -32);
-    hullShape.lineTo(20, -90);
-    hullShape.lineTo(-20, -90);
-    hullShape.lineTo(-28, -32);
-    hullShape.lineTo(-25, 18);
-    hullShape.lineTo(-10, 84);
-    hullShape.closePath();
-
-    const hullGeo = new THREE.ExtrudeGeometry(hullShape, {
-      depth: 18,
-      bevelEnabled: true,
-      bevelThickness: 2.6,
-      bevelSize: 2.2,
-      bevelSegments: 1,
-    });
-    hullGeo.rotateX(Math.PI / 2);
-    hullGeo.translate(0, 9, 0);
-
-    const hp = hullGeo.attributes.position;
-    for (let i = 0; i < hp.count; i++) {
-      const x = hp.getX(i);
-      const y = hp.getY(i);
-      const z = hp.getZ(i);
-      const fwdT = smoothstep(20, 95, z);
-      const latT = clamp(Math.abs(x) / 30, 0, 1);
-      hp.setY(i, y * (1 - 0.48 * fwdT) * (1 - 0.34 * latT));
-    }
-    hullGeo.computeVertexNormals();
-
-    const hull = new THREE.Mesh(hullGeo, cream);
-    addInkOutline(hull, 1.018);
-    this.cruiserGroup.add(hull);
-
-    // Bold crimson Clone Wars Republic/Alliance prow armor & dorsal command stripe
-    const prowCap = new THREE.Mesh(new THREE.BoxGeometry(15.5, 10.5, 36), crimson);
-    prowCap.position.set(0, 0.5, 72);
-    addInkOutline(prowCap, 1.025);
-    const dorsalStripe = new THREE.Mesh(new THREE.BoxGeometry(11.5, 3.2, 148), crimson);
-    dorsalStripe.position.set(0, 10.2, 4);
-    const keelFin = new THREE.Mesh(new THREE.BoxGeometry(6.5, 7.5, 86), slate);
-    keelFin.position.set(0, -10.8, -10);
-    addInkOutline(keelFin, 1.024);
-    this.cruiserGroup.add(prowCap, dorsalStripe, keelFin);
-
-    // Broadside Gun Decks + Heavy Sponsons (store world muzzles for broadside salvos!)
-    const localMuzzles: THREE.Vector3[] = [];
-    for (const side of [-1, 1]) {
-      const sponson = new THREE.Mesh(new THREE.BoxGeometry(8.5, 7.2, 74), slate);
-      sponson.position.set(side * 28.5, 0.5, -8);
-      addInkOutline(sponson, 1.028);
-      const crimsonBand = new THREE.Mesh(new THREE.BoxGeometry(9.0, 2.2, 54), crimson);
-      crimsonBand.position.set(side * 28.6, 1.2, -6);
-      this.cruiserGroup.add(sponson, crimsonBand);
-
-      for (const gz of [-30, -8, 16, 42]) {
-        const turret = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.8, 4.8), cream);
-        turret.position.set(side * 25, 6.2, gz);
-        addInkOutline(turret, 1.035);
-        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 6.4, 6).rotateX(Math.PI / 2), dark);
-        barrel.position.set(side * 26.2, 6.6, gz + 3.4);
-        this.cruiserGroup.add(turret, barrel);
-        localMuzzles.push(new THREE.Vector3(side * 26.5, 6.8, gz + 6.5));
-      }
-    }
-
-    // Dorsal Command Spire with glowing cyan bridge windows
-    const spireNeck = new THREE.Mesh(new THREE.BoxGeometry(9.5, 14, 15), slate);
-    spireNeck.position.set(0, 16.5, -46);
-    spireNeck.rotation.x = -0.14;
-    addInkOutline(spireNeck, 1.03);
-
-    const spireBridge = new THREE.Mesh(new THREE.BoxGeometry(24, 6.2, 12), cream);
-    spireBridge.position.set(0, 24.8, -48);
-    addInkOutline(spireBridge, 1.03);
-
-    const spireCap = new THREE.Mesh(new THREE.BoxGeometry(18, 2.0, 10), crimson);
-    spireCap.position.set(0, 28.5, -48.5);
-    const bridgeSlit = new THREE.Mesh(new THREE.BoxGeometry(19, 1.2, 12.6), bridgeCyan);
-    bridgeSlit.position.set(0, 25.2, -47.9);
-    this.cruiserGroup.add(spireNeck, spireBridge, spireCap, bridgeSlit);
-
-    // Twin Massive Glowing Cyan Rear Engines + 2 Outboard Trim Nozzles
-    for (const side of [-1, 1]) {
-      const mainPod = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 8.4, 22, 14).rotateX(Math.PI / 2), slate);
-      mainPod.position.set(side * 10.5, 1.2, -89);
-      addInkOutline(mainPod, 1.03);
-      const glow = new THREE.Mesh(new THREE.CircleGeometry(6.5, 16), ionDiscMat);
-      glow.position.set(side * 10.5, 1.2, -100.2);
-      glow.rotation.y = Math.PI;
-      const plume = this.buildIonPlume(6.8, 30);
-      plume.position.set(side * 10.5, 1.2, -100);
-
-      const trimPod = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 4.4, 15, 12).rotateX(Math.PI / 2), dark);
-      trimPod.position.set(side * 21.5, -0.5, -87);
-      const trimGlow = new THREE.Mesh(new THREE.CircleGeometry(3.3, 12), ionDiscMat);
-      trimGlow.position.set(side * 21.5, -0.5, -94.7);
-      trimGlow.rotation.y = Math.PI;
-      const trimPlume = this.buildIonPlume(3.5, 16);
-      trimPlume.position.set(side * 21.5, -0.5, -94.6);
-
-      this.cruiserGroup.add(mainPod, glow, plume, trimPod, trimGlow, trimPlume);
-      this.cruiserEnginePlumes.push(plume, trimPlume);
-    }
-
-    this.cruiserGroup.updateMatrixWorld(true);
-    for (const lm of localMuzzles) {
-      this.cruiserMuzzles.push(lm.applyMatrix4(this.cruiserGroup.matrixWorld));
-    }
-  }
-
-  private buildStarDestroyerDebris() {
-    // 18 massive cel-shaded hull plate fragments (armor wedges, bridge wings, ion engine bells, reactor dome & dorsal terraces)
-    const hullLight = toonMat(0xd0d7e0);
-    const hullMid = toonMat(0xa5b0be);
-    const slate = toonMat(0x556070);
-    const scorched = toonMat(0x1b2029);
-    const molten = new THREE.MeshBasicMaterial({ color: 0xff7a22 });
-
-    const plateSpecs: {
-      offset: [number, number, number];
-      outDir: [number, number, number];
-      size: [number, number, number];
-      mat: THREE.Material;
-      subSize: [number, number, number];
-      subMat: THREE.Material;
-      isEngine?: boolean;
-      speed: number;
-      spread: number;
-    }[] = [
-      // 1-2: Towering Hammerhead Bridge Wings
-      { offset: [-19, 58, -110], outDir: [-0.65, 0.68, -0.32], size: [24, 10, 15], mat: hullLight, subSize: [14, 4, 12], subMat: slate, speed: 58, spread: 12 },
-      { offset: [19, 55, -110], outDir: [0.66, 0.65, -0.28], size: [24, 13, 15], mat: hullLight, subSize: [10, 14, 11], subMat: slate, speed: 56, spread: 12 },
-      // 3-5: Three Massive Stern Main Ion Engine Bells
-      { offset: [-42, 1, -180], outDir: [-0.48, 0.16, -0.86], size: [22, 18, 22], mat: slate, subSize: [16, 12, 10], subMat: scorched, isEngine: true, speed: 52, spread: 14 },
-      { offset: [0, 1, -182], outDir: [0.05, -0.22, -0.97], size: [24, 18, 22], mat: slate, subSize: [18, 12, 10], subMat: scorched, isEngine: true, speed: 48, spread: 14 },
-      { offset: [42, 1, -180], outDir: [0.48, 0.18, -0.85], size: [22, 18, 22], mat: slate, subSize: [16, 12, 10], subMat: scorched, isEngine: true, speed: 53, spread: 14 },
-      // 6: Ventral Solar Ionization Reactor Bulb Section
-      { offset: [0, -13, -58], outDir: [0.12, -0.94, -0.25], size: [28, 14, 28], mat: hullMid, subSize: [18, 8, 18], subMat: scorched, speed: 46, spread: 15 },
-      // 7: Razor Bow Prow Wedge Tip
-      { offset: [0, 3, 150], outDir: [0.04, 0.15, 0.98], size: [22, 8, 46], mat: hullLight, subSize: [12, 5, 32], subMat: scorched, speed: 64, spread: 14 },
-      // 8-9: Forward Port & Starboard Sloped Wedge Armor Plates
-      { offset: [-26, 5, 96], outDir: [-0.76, 0.25, 0.58], size: [30, 7.5, 44], mat: hullLight, subSize: [8, 6, 36], subMat: scorched, speed: 55, spread: 15 },
-      { offset: [26, 5, 96], outDir: [0.76, 0.22, 0.58], size: [30, 7.5, 44], mat: hullLight, subSize: [8, 6, 36], subMat: scorched, speed: 54, spread: 15 },
-      // 10-11: Mid-Ship Port & Starboard Trench Hull Wings
-      { offset: [-56, 4, 18], outDir: [-0.90, 0.20, 0.18], size: [36, 9, 50], mat: hullLight, subSize: [10, 6, 44], subMat: slate, speed: 50, spread: 17 },
-      { offset: [56, 4, 18], outDir: [0.90, 0.24, 0.18], size: [36, 9, 50], mat: hullLight, subSize: [10, 6, 44], subMat: slate, speed: 51, spread: 17 },
-      // 12: Ventral Main Hangar Bay Frame Girder
-      { offset: [0, -8, 46], outDir: [-0.15, -0.88, 0.42], size: [34, 8, 42], mat: scorched, subSize: [24, 5, 30], subMat: slate, speed: 44, spread: 15 },
-      // 13-14: Stepped Dorsal Superstructure Terraces (Port & Starboard)
-      { offset: [-28, 18, -72], outDir: [-0.62, 0.72, -0.22], size: [30, 10, 46], mat: hullMid, subSize: [18, 6, 32], subMat: scorched, speed: 49, spread: 15 },
-      { offset: [28, 18, -72], outDir: [0.62, 0.70, -0.20], size: [30, 10, 46], mat: hullMid, subSize: [18, 6, 32], subMat: scorched, speed: 48, spread: 15 },
-      // 15: Upper Command Terrace Spine Block
-      { offset: [0, 26, -88], outDir: [0.08, 0.92, -0.32], size: [28, 10, 40], mat: hullLight, subSize: [16, 6, 28], subMat: slate, speed: 54, spread: 14 },
-      // 16-17: Colossal Aft Quarter Hull Wings
-      { offset: [-78, 5, -118], outDir: [-0.84, -0.18, -0.50], size: [40, 11, 48], mat: hullLight, subSize: [22, 7, 34], subMat: scorched, speed: 45, spread: 18 },
-      { offset: [78, 5, -118], outDir: [0.84, -0.15, -0.50], size: [40, 11, 48], mat: hullLight, subSize: [22, 7, 34], subMat: scorched, speed: 46, spread: 18 },
-      // 18: Central Dorsal Armor Spine Ridge
-      { offset: [0, 13, 14], outDir: [-0.08, 0.86, 0.48], size: [16, 8, 56], mat: hullMid, subSize: [10, 5, 44], subMat: scorched, speed: 57, spread: 15 },
-    ];
-
-    for (const s of plateSpecs) {
-      const g = new THREE.Group();
-      const mainMesh = s.isEngine
-        ? new THREE.Mesh(new THREE.CylinderGeometry(11.5, 14, 18, 14).rotateX(Math.PI / 2), s.mat)
-        : new THREE.Mesh(new THREE.BoxGeometry(s.size[0], s.size[1], s.size[2]), s.mat);
-      addInkOutline(mainMesh, 1.028);
-
-      const girder = new THREE.Mesh(new THREE.BoxGeometry(s.subSize[0], s.subSize[1], s.subSize[2]), s.subMat);
-      girder.position.set(1.5, -1.8, -1.5);
-      girder.rotation.set(0.08, -0.12, 0.06);
-
-      const moltenEdge = new THREE.Mesh(
-        new THREE.BoxGeometry(s.size[0] * 0.76, Math.max(1.6, s.size[1] * 0.3), Math.max(2.2, s.size[2] * 0.2)),
-        molten,
-      );
-      moltenEdge.position.set(0, -s.size[1] * 0.28, -s.size[2] * 0.36);
-
-      g.add(mainMesh, girder, moltenEdge);
-      g.visible = false;
-      this.group.add(g);
-
-      this.sdDebrisChunks.push({
-        group: g,
-        homeOffset: new THREE.Vector3(s.offset[0], s.offset[1], s.offset[2]),
-        outDir: new THREE.Vector3(s.outDir[0], s.outDir[1], s.outDir[2]).normalize(),
-        vel: new THREE.Vector3(),
-        rotAxis: new THREE.Vector3(0, 1, 0),
-        rotSpeed: 1,
-        baseSpeed: s.speed,
-        trailSpread: s.spread,
-        trailAcc: 0,
-        life: 0,
-        maxLife: 4.5,
-        active: false,
-      });
-    }
-  }
-
   private buildImperialFrigates() {
-    // 1. Port Flank Hostile Imperial Escort Frigate at (-240, ORBIT_Y + 75, -140)
     this.frigates.push(
       new ImperialFrigate(
         this,
@@ -2715,7 +4712,6 @@ export class SpaceSector {
         this.rnd,
       ),
     );
-    // 2. Starboard Flank Hostile Imperial Assault Frigate at (260, ORBIT_Y + 60, -240)
     this.frigates.push(
       new ImperialFrigate(
         this,
@@ -2735,11 +4731,10 @@ export class SpaceSector {
 
     for (let i = 0; i < 14; i++) {
       const angle = (i / 14) * Math.PI * 2 + this.rnd() * 0.32;
-      const dist = 365 + this.rnd() * 310;
+      const dist = 480 + this.rnd() * 340;
       const radius = 9 + this.rnd() * 19;
       const geo = new THREE.IcosahedronGeometry(radius, 1);
       const pos = geo.attributes.position;
-      // Deterministic faceted perturbation so every asteroid is an angular Clone Wars rock
       const sx = 0.78 + this.rnd() * 0.5;
       const sy = 0.65 + this.rnd() * 0.5;
       const sz = 0.78 + this.rnd() * 0.5;
@@ -2759,13 +4754,23 @@ export class SpaceSector {
         ORBIT_Y + (this.rnd() - 0.5) * 230,
         this.center.z + Math.sin(angle) * dist,
       );
-      // Keep safe clearance around both flanking Imperial Frigates & Alliance Cruiser
-      for (const capPos of [this.escortFrigatePos, this.assaultFrigatePos, this.allianceCruiserPos]) {
-        if (worldPos.distanceTo(capPos) < 105) {
-          _v1.copy(worldPos).sub(this.center).setY(0).normalize();
-          worldPos.addScaledVector(_v1, 115);
+
+      // Keep wide clearance around ALL 4 Big Capital Ships, Hangar Approaches, and Both Frigates!
+      for (const cap of this.capitalShips) {
+        if (worldPos.distanceTo(cap.homePos) < 230 || worldPos.distanceTo(cap.exitPosWorld) < 165) {
+          _v1.copy(worldPos).sub(this.center).setY(0);
+          if (_v1.lengthSq() < 1e-3) _v1.set(1, 0, 0);
+          _v1.normalize();
+          worldPos.addScaledVector(_v1, 210);
         }
       }
+      for (const frigPos of [this.escortFrigatePos, this.assaultFrigatePos]) {
+        if (worldPos.distanceTo(frigPos) < 115) {
+          _v1.copy(worldPos).sub(this.center).setY(0).normalize();
+          worldPos.addScaledVector(_v1, 125);
+        }
+      }
+
       mesh.position.copy(worldPos);
       mesh.rotation.set(this.rnd() * 6, this.rnd() * 6, this.rnd() * 6);
       this.group.add(mesh);
@@ -2781,359 +4786,26 @@ export class SpaceSector {
   }
 
   // --------------------------------------------------------------------------
-  // Star Destroyer Shields, Subsystems, Hull Damage & 3-Phase Catastrophic Destruction
+  // Bounding Wedge / Hull / Asteroid Collision Test (Hangar Bays Carved Out!)
   // --------------------------------------------------------------------------
-  private countAliveShieldDomes(): number {
-    let domes = 0;
-    for (let i = 0; i < this.subsystems.length; i++) {
-      if (this.subsystems[i].alive && this.subsystems[i].kind === 'shield_dome') domes++;
-    }
-    return domes;
-  }
-
-  areSdShieldsUp(): boolean {
-    return !this.sdDestroyed && this.countAliveShieldDomes() > 0;
-  }
-
-  private handleSubsystemHit(sub: CapitalSubsystem, destroyed: boolean) {
-    if (this.sdDestroyed) return;
-    sub.syncWorldPos();
-    if (!destroyed) {
-      if (this.group.visible) {
-        this.game.fx.burst(sub.pos, sub.kind === 'shield_dome' ? 0x62f0ff : 0x70ff88, 16, 12, { life: 0.35, gravity: 0 });
-      }
-      return;
-    }
-
-    this.kills++;
-    const isDome = sub.kind === 'shield_dome';
-    if (this.group.visible) {
-      this.game.fx.explosion(sub.pos, isDome ? 3.9 : 2.7);
-      this.game.fx.flash(sub.pos, isDome ? 0x58f0ff : 0x60ff80, isDome ? 20 : 12, 0.44);
-      this.game.fx.burst(sub.pos, isDome ? 0x58f0ff : 0xffb858, isDome ? 90 : 58, 30, {
-        life: 1.15,
-        gravity: 0,
-        drag: 1.05,
-      });
-      this.game.audio.explosion();
-      if (this.inSpace) {
-        this.game.cam.shake(isDome ? 0.55 : 0.36);
-      }
-    }
-    this.game.input.rumble(280, 0.85, 0.96);
-
-    // Bonus hull damage: +150 per Shield Generator Dome, +65 per Heavy Turbolaser Battery!
-    const bonusHullDmg = isDome ? 150 : 65;
-    this.sdHull = Math.max(0, this.sdHull - bonusHullDmg);
-
-    const remaining = this.subsystems.filter((s) => s.alive).length;
-    this.game.research.log('capital_subsystem_destroyed', {
-      kind: sub.kind,
-      remaining,
-      sdHull: Math.round(this.sdHull),
-    });
-
-    if (this.sdHull <= 0) {
-      this.triggerStarDestroyerDestruction();
-      return;
-    }
-
-    if (isDome) {
-      const domesAlive = this.countAliveShieldDomes();
-      if (domesAlive === 0) {
-        if (this.group.visible) {
-          this.sdLocalToWorld(0, 58, -108, _v1);
-          this.game.fx.flash(_v1, 0x58f6ff, 42, 0.65);
-          this.sdShockwave.triggerHyperspace(_v1, this.starDestroyerYaw, 120, 0.52);
-        }
-        this.game.hud.toast('Star Destroyer shields DOWN — attack the hull & bridge!', '#6ff4ff');
-      } else {
-        this.game.hud.toast('Star Destroyer Shield Dome Destroyed! (1 shield dome left)', '#6ff4ff');
-      }
-    } else {
-      const turretsLeft = this.subsystems.filter((s) => s.alive && s.kind === 'turbolaser').length;
-      this.game.hud.toast(
-        `Star Destroyer Turbolaser Destroyed! (${turretsLeft}/6 batteries left)`,
-        '#ffd268',
-      );
-    }
-  }
-
-  private damageStarDestroyerHull(
-    rawDamage: number,
-    hitPos: THREE.Vector3,
-    isHeavyHit: boolean,
-    hitNormal?: THREE.Vector3,
-  ) {
-    if (this.sdDestroyed) return;
-
-    const shieldsUp = this.areSdShieldsUp();
-    const effectiveDmg = shieldsUp ? rawDamage * 0.45 : rawDamage;
-    this.sdHull = Math.max(0, this.sdHull - effectiveDmg);
-
-    if (this.group.visible) {
-      if (shieldsUp) {
-        // Deflector shields active (45% hull bleed-through): bright cyan shield ripple flash!
-        if (hitNormal) {
-          this.shieldRipples.spawn(hitPos, hitNormal, isHeavyHit ? 28 : 13.5, isHeavyHit ? 0.42 : 0.30);
-        }
-        this.game.fx.flash(hitPos, 0x4cf4ff, isHeavyHit ? 14.5 : 5.4, isHeavyHit ? 0.34 : 0.18);
-        this.game.fx.burst(hitPos, 0x64f6ff, isHeavyHit ? 42 : 15, isHeavyHit ? 22 : 12, {
-          life: 0.34,
-          gravity: 0,
-          drag: 1.8,
-        });
-        if (isHeavyHit) this.game.audio.explosion();
-      } else {
-        // Deflector shields DOWN (100% full hull damage): fiery orange-red armor explosions!
-        this.sdLaserBlastCount++;
-        if (isHeavyHit) {
-          this.game.fx.explosion(hitPos, 2.65);
-          this.game.fx.flash(hitPos, 0xff561c, 15.5, 0.38);
-          this.game.fx.burst(hitPos, 0xff6e22, 60, 28, { life: 0.88, gravity: 0, drag: 1.05 });
-          this.game.audio.explosion();
-          if (this.inSpace) this.game.cam.shake(0.35);
-        } else {
-          this.game.fx.flash(hitPos, 0xff521a, 5.6, 0.22);
-          this.game.fx.burst(hitPos, 0xff6820, 22, 16, { life: 0.5, gravity: 0, drag: 1.3 });
-          this.game.fx.burst(hitPos, 0xffc84e, 9, 11, { life: 0.32, gravity: 0, drag: 1.6 });
-          if (this.sdLaserBlastCount % 4 === 0) {
-            this.game.fx.explosion(hitPos, 1.3);
-          }
-        }
-      }
-    }
-
-    if (this.sdHull <= 0) {
-      this.triggerStarDestroyerDestruction();
-    }
-  }
-
-  private triggerStarDestroyerDestruction() {
-    if (this.sdDestroyed) return;
-    this.sdHull = 0;
-    this.sdDestroyed = true;
-    this.sdDeathTimer = 0;
-    this.sdCoreDetonated = false;
-    this.sdChainIdx = 0;
-    this.sdEchoTimer = 0;
-    this.kills++;
-
-    // Disable bridge & all subsystems immediately so homing locks clear cleanly
-    this.sdBridgeTarget.alive = false;
-    for (let i = 0; i < this.subsystems.length; i++) {
-      this.subsystems[i].forceDestroyVisual();
-    }
-
-    if (this.group.visible) {
-      this.sdLocalToWorld(0, 58, -108, _v1);
-      this.game.fx.explosion(_v1, 5.4);
-      this.game.fx.flash(_v1, 0xfff0a8, 36, 0.65);
-      this.sdLocalToWorld(0, 14, -40, _v2);
-      this.game.fx.explosion(_v2, 4.8);
-      this.game.audio.explosion();
-      if (this.inSpace) {
-        this.game.cam.shake(0.95);
-      }
-    }
-
-    this.game.input.rumble(680, 1.0, 1.0);
-    this.game.hud.toast('★ STAR DESTROYER DESTROYED! ★', '#ffd84f');
-    this.game.research.log('star_destroyer_destroyed', { kills: this.kills });
-  }
-
-  private triggerStarDestroyerCoreDetonation() {
-    this.sdCoreDetonated = true;
-
-    // Capture world blast centers along the listing dreadnought right before hiding intact hull
-    const corePos = this.sdLocalToWorld(0, 10, -34, new THREE.Vector3());
-    const sternPos = this.sdLocalToWorld(0, 4, -148, new THREE.Vector3());
-    const bridgePos = this.sdLocalToWorld(0, 52, -108, new THREE.Vector3());
-    const bowPos = this.sdLocalToWorld(0, 6, 88, new THREE.Vector3());
-
-    // Launch 18 huge cel-shaded hull plate fragments spinning outward with fiery trails!
-    launchDebrisChunks(this.sdDebrisChunks, this.sdGroup, this.rnd, 4.1, 4.8);
-    this.sdGroup.visible = false;
-
-    if (this.group.visible) {
-      this.game.fx.explosion(corePos, 9.5);
-      this.game.fx.explosion(sternPos, 6.2);
-      this.game.fx.explosion(bridgePos, 6.5);
-      this.game.fx.explosion(bowPos, 5.8);
-
-      this.game.fx.flash(corePos, 0xffffff, 98, 0.85);
-      this.game.fx.flash(corePos, 0xffc84a, 138, 1.2);
-
-      this.game.fx.burst(corePos, 0xfff5cc, 220, 88, { life: 2.3, gravity: 0, drag: 0.52 });
-      this.game.fx.burst(corePos, 0xff7420, 210, 68, { life: 2.7, gravity: 0, drag: 0.44 });
-      this.game.fx.burst(corePos, 0x5ef2ff, 120, 96, { life: 1.7, gravity: 0, drag: 0.62 });
-
-      // Phase 2 (4.5..7.5 s): Plasma Shockwave Sphere (20 -> 260 m) + Tilted Shockwave Ring (20 -> 340 m)!
-      this.sdShockwave.triggerPlasma(corePos, {
-        minSphere: 20,
-        maxSphere: 260,
-        minRing: 20,
-        maxRing: 340,
-        duration: 3.0,
-        tiltX: 0.21,
-        tiltY: this.starDestroyerYaw + 0.06,
-        tiltZ: 0.35,
-      });
-
-      this.game.audio.explosion();
-      this.sdEchoTimer = 0.24;
-      if (this.inSpace) {
-        this.game.cam.shake(1.0);
-      }
-    }
-    this.game.input.rumble(820, 1.0, 1.0);
-  }
-
-  private respawnStarDestroyerBattlegroup() {
-    this.sdDestroyed = false;
-    this.sdHull = this.sdMaxHull;
-    this.sdDeathTimer = 0;
-    this.sdCoreDetonated = false;
-    this.sdChainIdx = 0;
-    this.sdEchoTimer = 0;
-    this.sdHyperspaceSnapT = 0.35;
-
-    hideDebrisChunks(this.sdDebrisChunks);
-
-    this.sdGroup.rotation.set(0, this.starDestroyerYaw, 0, 'YXZ');
-    this.sdGroup.position.copy(this.starDestroyerPos);
-    this.syncSdTransform();
-
-    // Start 230m back along local -Z for a dramatic hyperspace deceleration snap-in!
-    this.sdLocalDirToWorld(0, 0, -230, _v1);
-    this.sdGroup.position.copy(this.starDestroyerPos).add(_v1);
-    this.sdGroup.scale.set(1, 1, 2.05);
-    this.sdGroup.visible = true;
-    this.syncSdTransform();
-
-    for (let i = 0; i < this.sdEnginePlumes.length; i++) {
-      this.sdEnginePlumes[i].visible = true;
-      this.sdEnginePlumes[i].scale.set(1, 1, 1);
-    }
-    for (let i = 0; i < this.subsystems.length; i++) {
-      this.subsystems[i].restore();
-      this.subsystems[i].syncWorldPos();
-    }
-    this.sdBridgeTarget.alive = true;
-    this.sdBridgeTarget.syncWorldPos();
-
-    // Bring in fresh Escort Frigates & TIE wave if any were destroyed!
-    for (let i = 0; i < this.frigates.length; i++) {
-      if (!this.frigates[i].alive) {
-        this.frigates[i].respawnFromHyperspace(false);
-      }
-    }
-    for (let i = 0; i < this.enemyFighters.length; i++) {
-      this.enemyFighters[i].forceLaunchIfWaiting();
-    }
-
-    if (this.group.visible) {
-      this.game.fx.flash(this.starDestroyerPos, 0xdcffff, 92, 0.72);
-      this.game.fx.burst(this.starDestroyerPos, 0x5ef4ff, 180, 78, { life: 0.95, gravity: 0, drag: 1.4 });
-      this.sdShockwave.triggerHyperspace(this.starDestroyerPos, this.starDestroyerYaw, 215, 0.68);
-      if (this.inSpace) {
-        this.game.cam.shake(0.45);
-      }
-    }
-    this.game.input.rumble(320, 0.7, 0.85);
-    if (this.group.visible) {
-      this.game.hud.toast('New Imperial Star Destroyer entering Meridian Orbit!', '#78f6ff');
-    }
-    this.game.research.log('star_destroyer_respawned', {});
-  }
-
-  // --------------------------------------------------------------------------
-  // Bounding Wedge / Hull / Asteroid Collision Test
-  // --------------------------------------------------------------------------
-  private containsStarDestroyerPoint(pos: THREE.Vector3, radius = 3.5, outNormal?: THREE.Vector3): boolean {
-    if (!this.sdGroup.visible) return false;
-    const sd = this.worldToSdLocal(pos, _colLocal);
-    if (Math.abs(sd.x) <= 125 + radius && Math.abs(sd.y) <= 85 + radius && sd.z >= -196 - radius && sd.z <= 192 + radius) {
-      // Main triangular wedge core
-      if (sd.z >= -184 - radius && sd.z <= 185 + radius) {
-        const u = clamp((sd.z + 175) / 360, 0, 1);
-        const halfW = sd.z < -135 ? lerp(84, 110, clamp((sd.z + 175) / 40, 0, 1)) : lerp(110, 2, clamp((sd.z + 135) / 320, 0, 1));
-        if (Math.abs(sd.x) <= halfW + radius) {
-          const latFrac = clamp(Math.abs(sd.x) / Math.max(4, halfW), 0, 1);
-          const halfH = Math.max(2.0, 13.5 * lerp(1.05, 0.14, Math.pow(u, 0.92)) * (1.0 - 0.55 * latFrac));
-          // Allow flying cleanly inside the recessed ventral hangar mouth
-          const inHangarPocket = sd.z > 12 && sd.z < 80 && Math.abs(sd.x) < 18 && sd.y < -3.5;
-          if (!inHangarPocket && Math.abs(sd.y) <= halfH + radius) {
-            if (outNormal) this.sdLocalDirToWorld(Math.sign(sd.x) * 0.25, sd.y >= 0 ? 1 : -1, 0.1, outNormal).normalize();
-            return true;
-          }
-        }
-      }
-      // Aft ventral reactor dome
-      const rdx = sd.x;
-      const rdy = sd.y + 12.5;
-      const rdz = sd.z + 58;
-      if (rdx * rdx + rdy * rdy + rdz * rdz <= (18.5 + radius) * (18.5 + radius)) {
-        if (outNormal) this.sdLocalDirToWorld(rdx, rdy, rdz, outNormal).normalize();
-        return true;
-      }
-      // Stepped dorsal command terraces
-      if (sd.z >= -146 - radius && sd.z <= 38 + radius && sd.y >= 11 && sd.y <= 30 + radius) {
-        const terrW = lerp(46, 14, clamp((sd.z + 146) / 184, 0, 1));
-        if (Math.abs(sd.x) <= terrW + radius) {
-          if (outNormal) this.sdLocalDirToWorld(Math.sign(sd.x) * 0.4, 1, 0.2, outNormal).normalize();
-          return true;
-        }
-      }
-      // Tall bridge neck
-      if (Math.abs(sd.x) <= 9.5 + radius && sd.y >= 28 && sd.y <= 53 && sd.z >= -121 - radius && sd.z <= -103 + radius) {
-        if (outNormal) this.sdLocalDirToWorld(Math.sign(sd.x) || 1, 0.2, 0.4, outNormal).normalize();
-        return true;
-      }
-      // Wide horizontal hammerhead bridge tower
-      if (Math.abs(sd.x) <= 29 + radius && sd.y >= 51 - radius && sd.y <= 64.5 + radius && sd.z >= -119 - radius && sd.z <= -101 + radius) {
-        if (outNormal) this.sdLocalDirToWorld(0, sd.y >= 58 ? 1 : -0.5, 0.6, outNormal).normalize();
-        return true;
-      }
-    }
-    return false;
-  }
-
   shipCollision(pos: THREE.Vector3, radius = 3.5, outNormal?: THREE.Vector3): boolean {
-    if (pos.y < ORBIT_Y - 260 || pos.y > ORBIT_Y + 320) return false;
+    if (pos.y < ORBIT_Y - 280 || pos.y > ORBIT_Y + 360) return false;
 
-    // 1. Imperial Star Destroyer (only solid while intact/listing prior to Phase 2 core breakup)
-    if (this.containsStarDestroyerPoint(pos, radius, outNormal)) {
-      return true;
-    }
-
-    // 2. Alliance Flagship Cruiser
-    if (pos.distanceToSquared(this.allianceCruiserPos) <= (112 + radius) * (112 + radius)) {
-      _colLocal.copy(pos).sub(this.allianceCruiserPos).applyQuaternion(this.cruiserInvQuat);
-      if (_colLocal.z >= -96 - radius && _colLocal.z <= 94 + radius) {
-        const t = clamp((_colLocal.z + 40) / 134, 0, 1);
-        const hw = lerp(26, 5.5, t);
-        const hh = lerp(10.5, 4.2, t);
-        if (Math.abs(_colLocal.x) <= hw + radius && Math.abs(_colLocal.y) <= hh + radius) {
-          if (outNormal) outNormal.copy(pos).sub(this.allianceCruiserPos).normalize();
-          return true;
-        }
-      }
-      // Cruiser dorsal spire
-      if (Math.abs(_colLocal.x) <= 12 + radius && _colLocal.y >= 9 && _colLocal.y <= 29 + radius && _colLocal.z >= -56 - radius && _colLocal.z <= -39 + radius) {
-        if (outNormal) outNormal.set(0, 1, 0);
+    // 1. All 4 Big Capital Ships (sd1, sd2, ac1, ac2) — open hangar entrances & interiors carved out!
+    for (let i = 0; i < this.capitalShips.length; i++) {
+      if (this.capitalShips[i].containsHullPoint(pos, radius, outNormal)) {
         return true;
       }
     }
 
-    // 3. Hostile Imperial Escort & Assault Frigates (port & starboard flanks)
+    // 2. Hostile Imperial Escort & Assault Frigates
     for (let i = 0; i < this.frigates.length; i++) {
       if (this.frigates[i].containsWorldPoint(pos, radius, outNormal)) {
         return true;
       }
     }
 
-    // 4. Peripheral Orbital Asteroids
+    // 3. Peripheral Orbital Asteroids
     for (let i = 0; i < this.asteroids.length; i++) {
       const ast = this.asteroids[i];
       const hitR = ast.radius * 0.78 + radius;
@@ -3179,10 +4851,8 @@ export class SpaceSector {
     this.inSpace = altitude > 580;
     if (this.inSpace) this.visitedSpace = true;
 
-    // Keep orbital capital battle visible from upper-atmosphere ascent (altitude > 220 m)
     this.group.visible = altitude > 220;
 
-    // 1. Scene background color: #9cc6e8 -> #0b1634 -> #02040a
     if (this.spaceFactor < 0.55) {
       this.bgColor.copy(COL_SKY_LOW).lerp(COL_SKY_MID, this.spaceFactor / 0.55);
     } else {
@@ -3190,7 +4860,6 @@ export class SpaceSector {
     }
     this.game.scene.background = this.bgColor;
 
-    // 2. Sky shader + translucent atmospheric horizon dome (zero pop across spaceFactor = 0.72!)
     const sf = this.spaceFactor;
     if (this.cachedSky) {
       this.cachedSky.visible = sf <= 0.72;
@@ -3214,7 +4883,6 @@ export class SpaceSector {
     this.atmosphereDome.visible = domeOpacity > 0.004;
     this.atmosphereDomeMat.opacity = domeOpacity;
 
-    // 3. Scene Fog: color #bcd3e6 -> #02040a, near 400 -> 3800, far 3200 -> 15000
     const fog = this.game.scene.fog;
     if (fog instanceof THREE.Fog) {
       fog.color.copy(COL_FOG_LOW).lerp(COL_SKY_SPACE, sf);
@@ -3222,14 +4890,12 @@ export class SpaceSector {
       fog.far = lerp(3200, 15000, sf);
     }
 
-    // 4. Hemisphere light: intensity 2.0 -> 0.85, tint toward cool starlight 0x88b4ff
     if (this.cachedHemi) {
       this.cachedHemi.intensity = lerp(2.0, 0.85, sf);
       this.cachedHemi.color.copy(COL_HEMI_SKY_LOW).lerp(COL_HEMI_SKY_SPACE, sf);
       this.cachedHemi.groundColor.copy(COL_HEMI_GND_LOW).lerp(COL_HEMI_GND_SPACE, sf);
     }
 
-    // 5. 3D Starfield + Nebula Clouds (fades smoothly 0 -> 1 as spaceFactor goes 0.12 -> 0.92)
     const starAlpha = smoothstep(0.12, 0.92, sf);
     this.starGroup.visible = starAlpha > 0.003;
     if (this.starGroup.visible) {
@@ -3241,7 +4907,6 @@ export class SpaceSector {
       }
     }
 
-    // 6. Planetary Atmosphere Limb Ring far below (y = 580, radius 1800)
     const limbAlpha = smoothstep(0.32, 0.94, sf);
     this.planetLimbGroup.visible = limbAlpha > 0.004;
     if (this.planetLimbGroup.visible) {
@@ -3251,7 +4916,6 @@ export class SpaceSector {
       }
     }
 
-    // 7. Atmospheric Ascent & Fiery Re-Entry Wind/Plasma Streaks (altitude 320..660, shipSpeed > 40)
     const flyingShip = this.game.player?.mode === 'ship' && this.game.ship?.state === 'flying';
     if (flyingShip && dt > 0 && altitude >= 320 && altitude <= 660 && effectiveSpeed > 40) {
       const rate = clamp(effectiveSpeed / 85, 0.55, 2.5);
@@ -3264,7 +4928,7 @@ export class SpaceSector {
         const ship = this.game.ship;
         const fwd = ship.forward;
         const up = ship.up;
-        _v2.crossVectors(up, fwd).normalize(); // local +X left
+        _v2.crossVectors(up, fwd).normalize();
         _v1
           .copy(ship.pos)
           .addScaledVector(fwd, 9 + this.rnd() * 9)
@@ -3280,7 +4944,6 @@ export class SpaceSector {
       this.streakAcc = 0;
     }
 
-    // 8. Clean One-Shot HUD Toasts across Atmospheric & Orbital Boundaries
     if (altitude < 260) {
       this.upperAtmoToasted = false;
     }
@@ -3290,274 +4953,159 @@ export class SpaceSector {
     if (flyingShip) {
       if (altitude >= 350 && altitude < 620 && !this.upperAtmoToasted && !this.visitedSpace) {
         this.upperAtmoToasted = true;
-        this.game.hud.toast('Upper Atmosphere — Keep climbing toward Meridian Orbit!', '#9fd8ff');
+        this.game.hud.toast('Upper Atmosphere \u2014 Keep climbing toward Meridian Orbit!', '#9fd8ff');
       }
       if (altitude >= 660 && !this.orbitToasted) {
         this.orbitToasted = true;
         this.visitedSpace = true;
-        this.game.hud.toast('Meridian Orbit — Capital Fleet Battle!', '#6ff4ff');
+        this.game.hud.toast('Meridian Orbit \u2014 Multi-Capital Fleet Battle!', '#6ff4ff');
       }
     }
     if (altitude < 330 && this.visitedSpace) {
       this.visitedSpace = false;
       this.upperAtmoToasted = false;
       this.orbitToasted = false;
-      this.game.hud.toast('Atmospheric Re-Entry — Returning to Meridian Isle', '#ffb068');
+      this.game.hud.toast('Atmospheric Re-Entry \u2014 Returning to Meridian Isle', '#ffb068');
     }
   }
 
   // --------------------------------------------------------------------------
-  // Ongoing Space Battle Update (Capital Salvos, Destruction Sequences, 18 AI Starfighters)
+  // Ongoing Space Battle Update (4 Capital Ships, 2 Frigates, 22 AI Starfighters)
   // --------------------------------------------------------------------------
   update(dt: number) {
     if (dt <= 0) return;
 
     const t = this.game.time;
-
-    // 1. Update shockwaves, shield-impact ripples, Star Destroyer debris & both Imperial Frigates
-    this.sdShockwave.update(dt);
     this.shieldRipples.update(dt);
-    updateDebrisChunks(this.sdDebrisChunks, dt, this.game, this.group.visible, 0.065);
 
-    if (this.sdEchoTimer > 0) {
-      this.sdEchoTimer -= dt;
-      if (this.sdEchoTimer <= 0 && this.group.visible) {
-        this.game.audio.explosion();
-      }
+    // 1. Update ALL 4 Big Capital Ships (hangar lights, reactor rings, 20s meltdowns & explosions)
+    for (let i = 0; i < this.capitalShips.length; i++) {
+      this.capitalShips[i].update(dt, t);
     }
 
+    // 2. Update both Imperial Escort Frigates & rotating asteroids
     const alPulse = 0.92 + Math.sin(t * 31 + 1.4) * 0.08;
-    for (let i = 0; i < this.cruiserEnginePlumes.length; i++) {
-      this.cruiserEnginePlumes[i].scale.set(1, 1, alPulse);
-    }
     for (let i = 0; i < this.frigates.length; i++) {
       this.frigates[i].update(dt, alPulse);
     }
-
-    // Star Destroyer hyperspace arrival deceleration snap
-    if (!this.sdDestroyed && this.sdHyperspaceSnapT > 0) {
-      this.sdHyperspaceSnapT = Math.max(0, this.sdHyperspaceSnapT - dt);
-      const u = this.sdHyperspaceSnapT / 0.35; // 1 -> 0
-      const ease = u * u;
-      this.sdGroup.rotation.set(0, this.starDestroyerYaw, 0, 'YXZ');
-      this.sdGroup.position.copy(this.starDestroyerPos);
-      this.syncSdTransform();
-      this.sdLocalDirToWorld(0, 0, -230 * ease, _v1);
-      this.sdGroup.position.copy(this.starDestroyerPos).add(_v1);
-      this.sdGroup.scale.set(1, 1, 1 + 1.05 * ease);
-      this.syncSdTransform();
-      for (let i = 0; i < this.subsystems.length; i++) {
-        this.subsystems[i].syncWorldPos();
-      }
-      this.sdBridgeTarget.syncWorldPos();
-    }
-
-    // 2. Star Destroyer active animation OR 3-Phase Catastrophic Destruction Sequence!
-    if (!this.sdDestroyed) {
-      const sdPulse = 0.92 + Math.sin(t * 26) * 0.08;
-      for (let i = 0; i < this.sdEnginePlumes.length; i++) {
-        this.sdEnginePlumes[i].visible = true;
-        this.sdEnginePlumes[i].scale.set(1, 1, sdPulse);
-      }
-
-      for (let i = 0; i < this.subsystems.length; i++) {
-        const sub = this.subsystems[i];
-        if (!sub.alive) continue;
-        if (sub.kind === 'shield_dome') {
-          sub.intactGroup.rotation.y += dt * 0.55;
-          if (sub.pulseMesh) {
-            const mat = sub.pulseMesh.material as THREE.MeshBasicMaterial;
-            mat.opacity = 0.18 + 0.10 * Math.sin(t * 4.2 + i);
-          }
-        } else if (sub.turretPivot) {
-          const baseYaw = sub.root.position.x >= 0 ? 0.36 : -0.16;
-          sub.turretPivot.rotation.y = baseYaw + Math.sin(t * 0.8 + i * 1.3) * 0.22;
-        }
-      }
-
-      // Vent battle-damage fires & smoke across the dorsal hull when SD hull drops below 55%
-      if (this.sdHull < this.sdMaxHull * 0.55 && this.group.visible) {
-        this.sdDamageSmokeCD -= dt;
-        if (this.sdDamageSmokeCD <= 0) {
-          this.sdDamageSmokeCD = 0.18 + this.rnd() * 0.22;
-          const f = this.rnd();
-          const maxW = lerp(74, 10, f);
-          this.sdLocalToWorld((this.rnd() * 2 - 1) * maxW, 14 + this.rnd() * 18, lerp(-125, 120, f), _v1);
-          this.game.fx.burst(_v1, 0xff7424, 9, 14, { life: 0.55, gravity: 0, drag: 1.4 });
-          this.game.fx.burst(_v1, 0x383c46, 6, 9, { life: 1.0, gravity: 0, drag: 1.0 });
-        }
-      }
-    } else {
-      this.sdDeathTimer += dt;
-
-      // Phase 1 (0 .. 4.5 s): 18 cascading chain-reaction explosions + slowly listing (+0.35 rad) & pitching downward + dying engines!
-      if (!this.sdCoreDetonated) {
-        const p1 = clamp(this.sdDeathTimer / 4.5, 0, 1);
-        const ease = p1 * p1 * (3 - 2 * p1);
-        this.sdGroup.rotation.set(
-          ease * 0.21,
-          this.starDestroyerYaw + ease * 0.06,
-          ease * 0.35,
-          'YXZ',
-        );
-        this.sdGroup.position.set(
-          this.starDestroyerPos.x,
-          this.starDestroyerPos.y - ease * 18,
-          this.starDestroyerPos.z,
-        );
-        this.syncSdTransform();
-
-        // Ion engine glow flickers & dies out completely before core detonation
-        const engFade = Math.max(0, 1 - this.sdDeathTimer / 3.4);
-        const flicker = engFade * (0.55 + 0.45 * Math.sin(this.sdDeathTimer * 38));
-        for (let i = 0; i < this.sdEnginePlumes.length; i++) {
-          this.sdEnginePlumes[i].visible = flicker > 0.04;
-          this.sdEnginePlumes[i].scale.set(1, 1, Math.max(0.05, flicker));
-        }
-
-        // Fire 18 cascading chain-reaction explosions from the 3 rear engines up the trench to the bridge!
-        while (
-          this.sdChainIdx < this.sdChainSchedule.length &&
-          this.sdDeathTimer >= this.sdChainSchedule[this.sdChainIdx].time
-        ) {
-          const step = this.sdChainSchedule[this.sdChainIdx++];
-          if (this.group.visible) {
-            this.sdLocalToWorld(step.x, step.y, step.z, _v1);
-            this.game.fx.explosion(_v1, step.scale);
-            this.game.fx.flash(_v1, this.sdChainIdx % 3 === 0 ? 0x72f4ff : 0xffbe50, 25, 0.44);
-            this.game.fx.burst(_v1, 0xffd268, 72, 34, { life: 1.2, gravity: 0, drag: 0.95 });
-            this.game.audio.explosion();
-            if (this.inSpace) {
-              this.game.cam.shake(0.28);
-            }
-          }
-          if (this.inSpace) {
-            this.game.input.rumble(110, 0.34, 0.45);
-          }
-        }
-
-        if (this.sdDeathTimer >= 4.5) {
-          this.triggerStarDestroyerCoreDetonation();
-        }
-      } else if (this.sdDeathTimer >= 38.0) {
-        // Phase 3 (after 38 s): Fresh Imperial Star Destroyer & escort battlegroup jumps back in!
-        this.respawnStarDestroyerBattlegroup();
-      }
-    }
-
     for (let i = 0; i < this.asteroids.length; i++) {
       const ast = this.asteroids[i];
       ast.mesh.rotateOnAxis(ast.rotAxis, ast.rotSpeed * dt);
     }
 
-    // 3. Capital-Ship Heavy Turbolaser Exchanges (only emit visual bolts when orbital group is visible)
+    // 3. Heavy Capital-Ship Turbolaser Salvos firing back and forth between BOTH Star Destroyers & BOTH Cruisers!
     const playerFlying = this.game.player?.mode === 'ship' && this.game.ship?.state === 'flying';
-    const playerInOrbit = playerFlying && this.inSpace;
+    const playerInsideAnyHangar = this.getHangarAt(this.game.focusPos()) !== null;
+    const playerOutInOrbit = playerFlying && this.inSpace && !playerInsideAnyHangar;
 
     if (this.group.visible) {
-      if (!this.sdDestroyed) {
-        this.sdSalvoCD -= dt;
-        if (this.sdSalvoCD <= 0) {
-          this.fireStarDestroyerTurbolaser();
-        }
+      this.sdSalvoCD -= dt;
+      if (this.sdSalvoCD <= 0) {
+        this.fireStarDestroyerTurbolaser();
       }
 
       this.frigateSalvoCD -= dt;
       if (this.frigateSalvoCD <= 0) {
         this.fireImperialFrigateTurbolaser();
-        this.frigateSalvoCD = 0.28 + this.rnd() * 0.24;
+        this.frigateSalvoCD = 0.26 + this.rnd() * 0.22;
       }
 
       this.allianceSalvoCD -= dt;
       if (this.allianceSalvoCD <= 0) {
         this.fireAllianceTurbolaser();
-        this.allianceSalvoCD = 0.20 + this.rnd() * 0.17;
+        this.allianceSalvoCD = 0.12 + this.rnd() * 0.12;
       }
     }
 
-    // Occasional threatening green flak bolt when player flies close to an active Star Destroyer with live batteries
-    if (playerInOrbit && !this.sdDestroyed) {
+    // Threatening green anti-starfighter flak bolts when flying close to either alive Star Destroyer
+    if (playerOutInOrbit) {
       this.flakCD -= dt;
       if (this.flakCD <= 0) {
-        this.flakCD = 0.9 + this.rnd() * 0.55;
+        this.flakCD = 0.85 + this.rnd() * 0.55;
         const ship = this.game.ship;
-        const distToSD = ship.pos.distanceTo(this.starDestroyerPos);
-        if (distToSD < 540) {
-          const activeTurrets = this.subsystems.filter((s) => s.alive && s.kind === 'turbolaser');
-          if (activeTurrets.length > 0) {
-            const tur = activeTurrets[Math.floor(this.rnd() * activeTurrets.length)];
-            const muzzle = tur.getWorldMuzzle(_v1);
-            const boltSpd = 415;
-            const d = muzzle.distanceTo(ship.pos);
-            const aim = _v2
-              .copy(ship.pos)
-              .addScaledVector(ship.forward, ship.speed * (d / boltSpd) * 0.75)
-              .add(_v3.set((this.rnd() - 0.5) * 14, (this.rnd() - 0.5) * 14, (this.rnd() - 0.5) * 14));
-            const vel = aim.sub(muzzle).normalize().multiplyScalar(boltSpd);
-            this.game.bolts.fire(muzzle, vel, 'enemy', {
-              color: 0x42ff64,
-              damage: 8,
-              life: 2.1,
-              length: 10,
-              width: 2.2,
-            });
-            this.game.fx.flash(muzzle, 0x4eff70, 3.2, 0.12);
-            if (d < 420) this.game.audio.blaster(muzzle);
+        let nearestSd: CapitalShip | null = null;
+        let nearestD = 540;
+        for (let i = 0; i < this.starDestroyers.length; i++) {
+          const sd = this.starDestroyers[i];
+          if (!sd.alive) continue;
+          const d = ship.pos.distanceTo(sd.homePos);
+          if (d < nearestD) {
+            nearestD = d;
+            nearestSd = sd;
           }
+        }
+        if (nearestSd && nearestSd.getRandomWorldTurbolaserMuzzle(_v1)) {
+          const boltSpd = 415;
+          const d = _v1.distanceTo(ship.pos);
+          const aim = _v2
+            .copy(ship.pos)
+            .addScaledVector(ship.forward, ship.speed * (d / boltSpd) * 0.75)
+            .add(_v3.set((this.rnd() - 0.5) * 14, (this.rnd() - 0.5) * 14, (this.rnd() - 0.5) * 14));
+          const vel = aim.sub(_v1).normalize().multiplyScalar(boltSpd);
+          this.game.bolts.fire(_v1, vel, 'enemy', {
+            color: 0x42ff64,
+            damage: 8,
+            life: 2.1,
+            length: 10,
+            width: 2.2,
+          });
+          this.game.fx.flash(_v1, 0x4eff70, 3.2, 0.12);
+          if (d < 420) this.game.audio.blaster(_v1);
         }
       }
     }
 
-    // 4. Update all 18 AI Dogfighting Starfighters
+    // 4. Update all 22 AI Dogfighting Starfighters (10 Friendly A-Wings + 12 Hostile TIE Interceptors)
     for (let i = 0; i < this.friendlyFighters.length; i++) {
-      this.friendlyFighters[i].update(dt, this.enemyFighters, this.visualBolts, playerInOrbit, 0);
+      this.friendlyFighters[i].update(dt, this.enemyFighters, this.visualBolts, playerOutInOrbit, 0);
     }
     let chasers = 0;
     for (let i = 0; i < this.enemyFighters.length; i++) {
-      if (this.enemyFighters[i].update(dt, this.friendlyFighters, this.visualBolts, playerInOrbit, chasers)) {
+      if (this.enemyFighters[i].update(dt, this.friendlyFighters, this.visualBolts, playerOutInOrbit, chasers)) {
         chasers++;
       }
     }
 
-    // 5. Advance pooled capital & AI dogfight bolts + AI-vs-AI hit detection & shield-impact flashes
+    // 5. Advance pooled capital & AI dogfight bolts
     this.updateVisualBolts(dt);
   }
 
   private fireStarDestroyerTurbolaser() {
-    if (this.sdDestroyed) return;
-    const aliveTurrets = this.subsystems.filter((s) => s.alive && s.kind === 'turbolaser');
-    if (aliveTurrets.length === 0) {
-      // All 6 heavy turbolaser batteries silenced!
-      this.sdSalvoCD = 0.5;
+    const shooter = this.pickAliveStarDestroyer();
+    const targetCruiser = this.pickAliveAllianceCruiser();
+    if (!shooter || !targetCruiser) {
+      this.sdSalvoCD = 0.35;
       return;
     }
 
-    this.sdSalvoCD = 0.18 + this.rnd() * 0.17;
-    const tur = aliveTurrets[Math.floor(this.rnd() * aliveTurrets.length)];
-    tur.getWorldMuzzle(_v1);
+    if (!shooter.getRandomWorldTurbolaserMuzzle(_v1)) {
+      this.sdSalvoCD = 0.35;
+      return;
+    }
+    this.sdSalvoCD = 0.11 + this.rnd() * 0.12;
 
-    // Target the Alliance Flagship Cruiser
-    _v2.set(
-      this.allianceCruiserPos.x + (this.rnd() - 0.5) * 64,
-      this.allianceCruiserPos.y + (this.rnd() - 0.5) * 18,
-      this.allianceCruiserPos.z + (this.rnd() - 0.5) * 64,
+    targetCruiser.localToWorld(
+      (this.rnd() - 0.5) * 58,
+      (this.rnd() - 0.5) * 16 + 4,
+      (this.rnd() - 0.5) * 160,
+      _v2,
     );
 
     const dist = _v1.distanceTo(_v2);
-    const speed = 530;
+    const speed = 540;
     const vel = _v3.copy(_v2).sub(_v1).divideScalar(Math.max(1, dist)).multiplyScalar(speed);
 
     this.visualBolts.spawn(_v1, vel, {
       color: 0x42ff64,
-      length: 22,
-      width: 3.2,
+      length: 23,
+      width: 3.3,
       life: dist / speed,
       role: 'cap_imp',
       impactOnExpire: true,
       impactColor: 0x5ee6ff,
     });
 
-    if (this.game.camera.position.distanceToSquared(_v1) < 1900 * 1900) {
+    if (this.game.camera.position.distanceToSquared(_v1) < 2000 * 2000) {
       this.game.fx.flash(_v1, 0x4eff72, 3.6, 0.11);
     }
   }
@@ -3565,15 +5113,17 @@ export class SpaceSector {
   private fireImperialFrigateTurbolaser() {
     const f0 = this.frigates[0]?.alive ? this.frigates[0] : null;
     const f1 = this.frigates[1]?.alive ? this.frigates[1] : null;
-    if (!f0 && !f1) return;
+    const targetCruiser = this.pickAliveAllianceCruiser();
+    if ((!f0 && !f1) || !targetCruiser) return;
 
     const shooter = f0 && f1 ? (this.rnd() < 0.5 ? f0 : f1) : (f0 ?? f1)!;
     if (!shooter.getRandomWorldMuzzle(_v1)) return;
 
-    _v2.set(
-      this.allianceCruiserPos.x + (this.rnd() - 0.5) * 58,
-      this.allianceCruiserPos.y + (this.rnd() - 0.5) * 16,
-      this.allianceCruiserPos.z + (this.rnd() - 0.5) * 58,
+    targetCruiser.localToWorld(
+      (this.rnd() - 0.5) * 52,
+      (this.rnd() - 0.5) * 14 + 3,
+      (this.rnd() - 0.5) * 140,
+      _v2,
     );
 
     const dist = _v1.distanceTo(_v2);
@@ -3590,26 +5140,25 @@ export class SpaceSector {
       impactColor: 0x5ee6ff,
     });
 
-    if (this.game.camera.position.distanceToSquared(_v1) < 1900 * 1900) {
+    if (this.game.camera.position.distanceToSquared(_v1) < 2000 * 2000) {
       this.game.fx.flash(_v1, 0x4eff72, 3.0, 0.10);
     }
   }
 
   private fireAllianceTurbolaser() {
-    if (this.cruiserMuzzles.length === 0) return;
+    const shooter = this.pickAliveAllianceCruiser();
+    if (!shooter || !shooter.getRandomWorldTurbolaserMuzzle(_v1)) return;
 
-    const sdIntact = !this.sdDestroyed;
+    const targetSd = this.pickAliveStarDestroyer();
     const aliveFrigateIndices: number[] = [];
     for (let i = 0; i < this.frigates.length; i++) {
       if (this.frigates[i].alive) aliveFrigateIndices.push(i);
     }
-    if (!sdIntact && aliveFrigateIndices.length === 0) return;
+    if (!targetSd && aliveFrigateIndices.length === 0) return;
 
-    _v1.copy(this.cruiserMuzzles[Math.floor(this.rnd() * this.cruiserMuzzles.length)]);
-
-    // Friendly Alliance Cruiser exchanges broadsides with the Star Destroyer AND chips away lightly at the Imperial Frigates!
     let targetFrigateIdx = -1;
-    if (aliveFrigateIndices.length > 0 && (!sdIntact || this.rnd() < 0.34)) {
+    let sdShielded = false;
+    if (aliveFrigateIndices.length > 0 && (!targetSd || this.rnd() < 0.28)) {
       targetFrigateIdx = aliveFrigateIndices[Math.floor(this.rnd() * aliveFrigateIndices.length)];
       const frig = this.frigates[targetFrigateIdx];
       _v2.set(
@@ -3617,31 +5166,31 @@ export class SpaceSector {
         frig.pos.y + (this.rnd() - 0.5) * 12,
         frig.pos.z + (this.rnd() - 0.5) * 28,
       );
-    } else {
+    } else if (targetSd) {
       const f = this.rnd();
       const maxW = lerp(82, 12, f);
-      this.sdLocalToWorld((this.rnd() * 2 - 1) * maxW, 6 + this.rnd() * 22, lerp(-130, 145, f), _v2);
+      targetSd.localToWorld((this.rnd() * 2 - 1) * maxW, 6 + this.rnd() * 22, lerp(-130, 145, f), _v2);
+      sdShielded = targetSd.areShieldsUp();
     }
 
     const dist = _v1.distanceTo(_v2);
-    const speed = 510;
+    const speed = 520;
     const vel = _v3.copy(_v2).sub(_v1).divideScalar(Math.max(1, dist)).multiplyScalar(speed);
     const boltColor = this.rnd() < 0.68 ? 0xff443a : 0x46c8ff;
-    const sdShielded = this.areSdShieldsUp();
 
     this.visualBolts.spawn(_v1, vel, {
       color: boltColor,
-      length: 21,
+      length: 22,
       width: 3.1,
       life: dist / speed,
       role: 'cap_all',
-      damage: targetFrigateIdx >= 0 ? 2.2 : 0,
+      damage: targetFrigateIdx >= 0 ? 2.0 : 0,
       impactOnExpire: true,
       impactColor: targetFrigateIdx >= 0 ? 0xff9a48 : sdShielded ? 0x62f2ff : 0xff7830,
       targetFrigateIdx,
     });
 
-    if (this.game.camera.position.distanceToSquared(_v1) < 1900 * 1900) {
+    if (this.game.camera.position.distanceToSquared(_v1) < 2000 * 2000) {
       this.game.fx.flash(_v1, boltColor, 3.3, 0.11);
     }
   }
@@ -3658,7 +5207,6 @@ export class SpaceSector {
       b.pos.addScaledVector(b.vel, dt);
       b.life -= dt;
 
-      // AI-vs-AI fighter dogfight hit detection
       if (b.role === 'ai_ally' || b.role === 'ai_enemy') {
         const pool = b.role === 'ai_ally' ? this.enemyFighters : this.friendlyFighters;
         let consumed = false;
@@ -3680,7 +5228,6 @@ export class SpaceSector {
         b.active = false;
         b.mesh.visible = false;
 
-        // Apply light friendly Alliance Cruiser chip damage to targeted Imperial Escort Frigates
         if (b.targetFrigateIdx >= 0 && b.targetFrigateIdx < this.frigates.length) {
           const frig = this.frigates[b.targetFrigateIdx];
           if (frig.alive) {
@@ -3690,7 +5237,7 @@ export class SpaceSector {
           }
         }
 
-        if (b.impactOnExpire && this.group.visible && camPos.distanceToSquared(b.pos) < 2100 * 2100) {
+        if (b.impactOnExpire && this.group.visible && camPos.distanceToSquared(b.pos) < 2200 * 2200) {
           this.game.fx.flash(b.pos, b.impactColor, b.role.startsWith('cap') ? 5.6 : 2.5, 0.17);
           this.game.fx.burst(b.pos, b.impactColor, b.role.startsWith('cap') ? 10 : 5, 16, {
             life: 0.32,
@@ -3716,6 +5263,13 @@ export class SpaceSector {
     for (let i = 0; i < this.targets.length; i++) {
       const t = this.targets[i];
       if (!t.alive) continue;
+
+      // Only lock onto interior Hangar Blast Doors / Reactor Cores when flying/standing in that hangar's approach!
+      if ((t as { isHangarInterior?: boolean }).isHangarInterior) {
+        const owner = (t as unknown as { owner: CapitalShip }).owner;
+        if (!owner.isOriginInHangarApproach(origin)) continue;
+      }
+
       _v1.copy(t.pos).sub(origin);
       const d = _v1.length();
       if (d > maxDist || d < 1e-3) continue;
@@ -3748,10 +5302,22 @@ export class SpaceSector {
 
     const isMissile = b.kind === 'missile';
 
-    // 1. Test Star Destroyer subsystems, hostile Imperial Escort Frigates & enemy space TIE Interceptors first
+    // 1. Exact 3D box/cylinder hit test against Hangar Blast Doors & exposed Reactor Cores first!
+    for (let i = 0; i < this.capitalShips.length; i++) {
+      const hit = this.capitalShips[i].hitSegment(from, to, b.damage, isMissile ? 2.2 : 0.65);
+      if (hit) return true;
+    }
+
+    // 2. Test Star Destroyer subsystems, hostile Imperial Escort Frigates & enemy space TIE Interceptors
     for (let i = 0; i < this.targets.length; i++) {
       const t = this.targets[i];
-      if (!t.alive || t === this.sdBridgeTarget) continue;
+      if (!t.alive) continue;
+      if (t === this.sd1.bridgeTarget || t === this.sd2.bridgeTarget) continue;
+      if ((t as { isHangarInterior?: boolean }).isHangarInterior) {
+        const owner = (t as unknown as { owner: CapitalShip }).owner;
+        if (!owner.isOriginInHangarApproach(from) && !owner.isOriginInHangarApproach(to)) continue;
+      }
+
       const hitRadius = t.isCapitalPart
         ? t.radius + (isMissile ? 5.5 : 1.5)
         : isMissile
@@ -3767,17 +5333,21 @@ export class SpaceSector {
       }
     }
 
-    // 2. Test Star Destroyer Bridge / Main Hull Core target (yielding cleanly if bolt is aimed straight at an alive Shield Dome or Turbolaser)
-    if (this.sdBridgeTarget.alive) {
+    // 3. Test BOTH Star Destroyer Bridge / Main Hull Core targets
+    for (let s = 0; s < this.starDestroyers.length; s++) {
+      const sd = this.starDestroyers[s];
+      const bridge = sd.bridgeTarget;
+      if (!bridge || !bridge.alive) continue;
+
       let aimedAtSpecificSub = false;
-      if (b.homing?.target && b.homing.target !== this.sdBridgeTarget && b.homing.target.alive) {
+      if (b.homing?.target && b.homing.target !== bridge && b.homing.target.alive) {
         aimedAtSpecificSub = true;
       } else if (!isMissile) {
         const spdSq = b.vel.lengthSq();
         if (spdSq > 1e-3) {
           _rayEnd.copy(to).addScaledVector(_boltDir.copy(b.vel).divideScalar(Math.sqrt(spdSq)), 68);
-          for (let k = 0; k < this.subsystems.length; k++) {
-            const sub = this.subsystems[k];
+          for (let k = 0; k < sd.subsystems.length; k++) {
+            const sub = sd.subsystems[k];
             if (sub.alive && distPointSeg3(sub.pos, from, _rayEnd).d <= sub.radius + 2.2) {
               aimedAtSpecificSub = true;
               break;
@@ -3787,20 +5357,20 @@ export class SpaceSector {
       }
 
       if (!aimedAtSpecificSub) {
-        const bridgeHitR = this.sdBridgeTarget.radius + (isMissile ? 5.5 : 1.5);
-        if (distPointSeg3(this.sdBridgeTarget.pos, from, to).d <= bridgeHitR) {
-          _hitNorm.copy(to).sub(this.sdBridgeTarget.pos);
+        const bridgeHitR = bridge.radius + (isMissile ? 5.5 : 1.5);
+        if (distPointSeg3(bridge.pos, from, to).d <= bridgeHitR) {
+          _hitNorm.copy(to).sub(bridge.pos);
           if (_hitNorm.lengthSq() < 1e-3) {
-            this.sdLocalDirToWorld(0, 0.55, 0.83, _hitNorm);
+            sd.localDirToWorld(0, 0.55, 0.83, _hitNorm);
           }
           _hitNorm.normalize();
-          this.damageStarDestroyerHull(b.damage, to, isMissile, _hitNorm);
+          sd.damageHull(b.damage, to, isMissile, _hitNorm);
           return true;
         }
       }
     }
 
-    // 3. Allow hits anywhere along an alive Imperial Escort / Assault Frigate's hull to damage that Frigate!
+    // 4. Direct hull hits along either alive Imperial Escort / Assault Frigate
     for (let i = 0; i < this.frigates.length; i++) {
       const frig = this.frigates[i];
       if (frig.alive && frig.containsWorldPoint(to, isMissile ? 3.5 : 1.2)) {
@@ -3810,13 +5380,16 @@ export class SpaceSector {
       }
     }
 
-    // 4. Allow hits anywhere on the 360m Star Destroyer hull wedge, reactor bulb, terraces & bridge to damage sdHull!
-    if (!this.sdDestroyed && this.containsStarDestroyerPoint(to, isMissile ? 3.5 : 1.0, _hitNorm)) {
-      this.damageStarDestroyerHull(b.damage, to, isMissile, _hitNorm);
-      return true;
+    // 5. Direct hull hits anywhere on EITHER Imperial Star Destroyer (with hangar bays carved out!)
+    for (let s = 0; s < this.starDestroyers.length; s++) {
+      const sd = this.starDestroyers[s];
+      if (sd.alive && sd.containsHullPoint(to, isMissile ? 3.5 : 1.0, _hitNorm)) {
+        sd.damageHull(b.damage, to, isMissile, _hitNorm);
+        return true;
+      }
     }
 
-    // 5. Stop player bolts cleanly with armor sparks when striking the friendly Alliance Cruiser or orbital asteroids
+    // 6. Stop player bolts cleanly with armor sparks when striking Alliance Cruiser hulls or orbital asteroids
     if (this.shipCollision(to, 0.6)) {
       this.game.fx.burst(to, 0x82dcff, 9, 9, { life: 0.24, gravity: 0 });
       return true;
@@ -3834,31 +5407,62 @@ export class SpaceSector {
     for (let i = 0; i < this.friendlyFighters.length; i++) {
       if (this.friendlyFighters[i].alive) friendlyAlive++;
     }
-    let sdAlive = 0;
-    if (!this.sdDestroyed) {
-      for (let i = 0; i < this.subsystems.length; i++) {
-        if (this.subsystems[i].alive) sdAlive++;
+
+    let sdSystems = 0;
+    let sdSystemsTotal = 0;
+    let sdHullSum = 0;
+    let sdHullMaxSum = 0;
+    for (let i = 0; i < this.starDestroyers.length; i++) {
+      const sd = this.starDestroyers[i];
+      sdSystemsTotal += sd.subsystems.length;
+      sdHullMaxSum += sd.maxHull;
+      if (sd.alive) {
+        sdHullSum += sd.hull;
+        for (let k = 0; k < sd.subsystems.length; k++) {
+          if (sd.subsystems[k].alive) sdSystems++;
+        }
       }
     }
+
     let frigatesAlive = 0;
     for (let i = 0; i < this.frigates.length; i++) {
       if (this.frigates[i].alive) frigatesAlive++;
     }
+
+    const bothSdDestroyed = this.isStarDestroyerDestroyed();
     const sdHullPct =
-      this.sdDestroyed || this.sdHull <= 0
+      bothSdDestroyed || sdHullSum <= 0
         ? 0
-        : Math.max(1, Math.min(100, Math.round((this.sdHull / this.sdMaxHull) * 100)));
+        : Math.max(1, Math.min(100, Math.round((sdHullSum / sdHullMaxSum) * 100)));
+
+    // Expose active 20-second reactor meltdown status (prioritizing any hangar the player is currently inside!)
+    let activeMeltdown: { shipName: string; timeLeft: number; inside: boolean } | null = null;
+    const focus = this.game.focusPos();
+    for (let i = 0; i < this.capitalShips.length; i++) {
+      const cap = this.capitalShips[i];
+      if (cap.alive && cap.meltdownT > 0) {
+        const inside = cap.isWorldPointInsideHangar(focus, 1.5);
+        if (!activeMeltdown || inside || (!activeMeltdown.inside && cap.meltdownT < activeMeltdown.timeLeft)) {
+          activeMeltdown = {
+            shipName: cap.name,
+            timeLeft: cap.meltdownT,
+            inside,
+          };
+        }
+      }
+    }
 
     return {
       enemyFighters: enemyAlive,
       friendlyFighters: friendlyAlive,
-      sdSystems: sdAlive,
-      sdSystemsTotal: this.subsystems.length,
+      sdSystems,
+      sdSystemsTotal,
       kills: this.kills,
       sdHullPct,
-      sdDestroyed: this.sdDestroyed,
+      sdDestroyed: bothSdDestroyed,
       frigatesAlive,
       frigatesTotal: this.frigates.length,
+      activeMeltdown,
     };
   }
 }

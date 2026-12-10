@@ -4,6 +4,7 @@ import { PAD } from '../core/input';
 import { NAMED_AREAS } from '../world/layout';
 import { Surface, Terrain, WORLD_HALF } from '../world/terrain';
 import { STANCES } from '../combat/saber';
+import { FORCE_POWERS } from '../player/player';
 import { fmt } from '../vehicles/car';
 import { TouchControls } from './touchControls';
 
@@ -33,6 +34,10 @@ const css = `
 .bar{height:5px;background:rgba(255,255,255,.10);margin:3px 0 6px;overflow:hidden;border:1px solid rgba(255,255,255,.06)}
 .bar>i{display:block;height:100%;transition:width .07s;box-shadow:0 0 8px currentColor}
 #stance{font-size:10.5px !important;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+#forcePowers{display:flex;gap:3px;margin-top:5px}
+#forcePowers span{flex:1;text-align:center;font-size:8.5px;font-weight:800;letter-spacing:.06em;padding:2px 2px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.10);color:rgba(220,238,255,.55)}
+#forcePowers span.on{background:rgba(56,212,255,.26);border-color:#5ff0ff;color:#fff;box-shadow:0 0 8px rgba(88,224,255,.45)}
+#meltdownBanner{position:absolute;top:112px;left:50%;transform:translateX(-50%);display:none;padding:7px 18px;font-size:12.5px;font-weight:900;letter-spacing:.09em;text-transform:uppercase;color:#fff;background:rgba(165,16,24,.90);border:1.5px solid #ff5858;box-shadow:0 0 26px rgba(255,35,35,.72);clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);white-space:nowrap}
 #prompt{bottom:96px;left:50%;transform:translateX(-50%);font-size:11.5px;padding:5px 14px;display:none;letter-spacing:.05em;text-transform:uppercase;border-left:2.5px solid #ffd84f}
 #cross{position:absolute;width:24px;height:24px;margin:-12px 0 0 -12px;border:1.5px solid rgba(110,240,255,.88);border-radius:50%;display:none;box-shadow:0 0 6px rgba(95,240,255,.45)}
 #cross:after{content:'';position:absolute;left:50%;top:50%;width:3px;height:3px;margin:-1.5px;background:#fff;border-radius:2px}
@@ -119,9 +124,11 @@ export class HUD {
         <div id="vitalsLabel" style="font-size:11px;opacity:.85">HEALTH</div><div class="bar"><i id="hp" style="background:#5fe07a;width:100%"></i></div>
         <div id="forceLabel" style="font-size:11px;opacity:.85">FORCE</div><div class="bar"><i id="force" style="background:#6fb7ff;width:100%"></i></div>
         <div id="stance" style="font-size:12px"></div>
+        <div id="forcePowers"></div>
       </div>
       <div id="trick" class="panel"></div>
       <div id="toasts"></div>
+      <div id="meltdownBanner"></div>
       <div id="prompt" class="panel"></div>
       <div id="cross"></div><div id="lead"></div><div id="lockbox"></div>
       <div id="missionObj" class="panel"></div>
@@ -318,13 +325,35 @@ export class HUD {
         const sk = game.skate;
         const extra = sk.grind ? ` \u00b7 ${sk.grind.kind}` : sk.manual !== 'none' ? ` \u00b7 ${sk.manual === 'manual' ? 'Manual' : 'Nose Manual'}` : '';
         this.set('stance', `Score ${sk.totalScore}${extra}`);
-      } else if (mode === 'foot' && p.saberOn) {
-        const st = STANCES[p.stance];
-        const lk = p.gripTarget ? ' \u00b7 FORCE GRIP' : p.lockTarget ? ' \u00b7 LOCKED' : '';
-        this.set('stance', `<span style="color:${st.color}">\u00ab ${st.name} \u00bb</span> <span style="opacity:.6">(${inp.usingGamepad ? 'LB' : 'E'})</span>${lk}`, true);
+        this.show('forcePowers', false);
+      } else if (mode === 'foot') {
+        if (p.saberOn) {
+          const st = STANCES[p.stance];
+          const lk = p.gripTarget ? ' \u00b7 GRIP' : p.lockTarget ? ' \u00b7 LOCK' : '';
+          this.set('stance', `<span style="color:${st.color}">\u00ab ${st.name} \u00bb</span> <span style="opacity:.6">(${inp.usingGamepad ? 'R3' : 'Wheel'})</span>${lk}`, true);
+        } else {
+          this.set('stance', p.flashIntensity > 0.2 ? '<span style="color:#ffe44d">\u26a1 SPEED FORCE</span>' : '<span style="opacity:.65">BLADE HOLSTERED (T / \u2192)</span>', true);
+        }
+        this.el['forcePowers'].style.display = 'flex';
+        const fpHtml = FORCE_POWERS.map((fp, i) => `<span class="${i === p.forcePower ? 'on' : ''}" style="${i === p.forcePower ? `border-color:${fp.color};color:${fp.color}` : ''}">${fp.short}</span>`).join('');
+        this.set('forcePowers', fpHtml, true);
       } else {
-        this.set('stance', p.flashIntensity > 0.2 ? '<span style="color:#ffe44d">\u26a1 SPEED FORCE</span>' : '', true);
+        this.set('stance', '', true);
+        this.show('forcePowers', false);
       }
+    }
+    if (mode === 'ship') this.show('forcePowers', false);
+
+    // Capital ship 20-second Reactor Meltdown flashing red alert banner (visible while in orbit/hangar)
+    const bsAny = game.space?.getBattleStatus() as { activeMeltdown?: { shipName: string; timeLeft: number; inside: boolean } | null } | undefined;
+    const md = game.space?.inSpace ? bsAny?.activeMeltdown : null;
+    if (md && md.timeLeft > 0) {
+      const pulse = Math.sin(game.time * (md.timeLeft < 6 ? 26 : 14)) > 0;
+      this.show('meltdownBanner', true);
+      this.el['meltdownBanner'].style.opacity = pulse ? '1' : '0.45';
+      this.set('meltdownBanner', `\u26a0 ${md.shipName} REACTOR CRITICAL — ${md.inside ? 'EVACUATE HANGAR!' : 'DETONATION IN'} ${md.timeLeft.toFixed(1)}s`);
+    } else {
+      this.show('meltdownBanner', false);
     }
 
     // Dynamic footer controls hint
@@ -423,19 +452,19 @@ export class HUD {
       }
       if (m === 'ship') return 'LS throttle/roll · RS pitch/yaw · LT zoom · LB boost · RB auto-rockets · RT lasers · ← S-foils';
       return this.game.player.saberOn
-        ? 'Hold X/RT combo · LT block/parry · LB stance · ← staff · Hold RB Force Grip · B roll · → holster · Start menu'
-        : 'LS move · RS look · hold LT Flash Speed · A jump · → blade · ← staff · ↓ board · Y vehicle · Start menu';
+        ? 'Square/X attack · L2 block+zoom · R3 stance (Staff!) · L1/R1 Force · R2 cast · Circle roll · → holster · Options menu'
+        : 'LS move · RS look · Square attack · L1/R1 Force · R2 cast · Triangle vehicle · ↓ board · Options menu';
     }
     if (m === 'skate') return 'W push · S brake · A/D carve · Space ollie · Q/E/R/T/Y/U/I/O/P flips · Z/C/V+WASD grabs · B step off · Esc menu';
-    if (m === 'car') return 'W/S gas/brake · A/D steer · Space handbrake · E/Q shift · R reset · F exit · Esc spawn menu';
+    if (m === 'car') return 'W/S gas/brake · A/D steer · Space handbrake · E/Q shift · R reset · F exit · Esc menu';
     if (m === 'hover') {
       const isPod = this.game.activeHover?.kind === 'podracer';
       return isPod
         ? 'W/S gas/brake · A/D or Mouse steer · Q/E (or RMB+Mouse) tilt · Shift boost · hold C repair · R reset · F exit'
-        : 'W/S throttle/airbrake · A/D steer · Space drift · Shift boost · R reset · F dismount · Esc spawn menu';
+        : 'W/S throttle/airbrake · A/D steer · Space drift · Shift boost · R reset · F dismount · Esc menu';
     }
-    if (m === 'ship') return 'Space lift off · Mouse steer · A/D roll · W/S throttle · RMB zoom · Shift boost · E rockets · X S-foils · LMB lasers';
-    return 'WASD move · Ctrl Flash (+LMB Lightning!) · Q blade · U Staff · Hold V Force Grip · B board · F vehicle · Esc menu';
+    if (m === 'ship') return 'Space lift off · Mouse steer · A/D roll · W/S throttle · RMB zoom · Shift boost · E rockets · X S-foils · F land/hangar';
+    return 'LMB attack (3-hit dir combo) · RMB block+zoom · Wheel stance (Staff!) · Q/E Force · F/V cast · Ctrl Flash · Esc menu';
   }
 
   private carPanel() {
@@ -635,14 +664,14 @@ export class HUD {
   }
 }
 
-const HELP_HTML = `<h3 style="margin:0 0 8px;letter-spacing:.06em;text-transform:uppercase">OW Research \u2013 Controls (Keyboard+Mouse, Gamepad &amp; Mobile Touch)</h3>
+const HELP_HTML = `<h3 style="margin:0 0 8px;letter-spacing:.06em;text-transform:uppercase">Escape Order 42 \u2013 Controls (Keyboard+Mouse, DualShock/Xbox &amp; Mobile Touch)</h3>
 <table>
-<tr><td>On foot &amp; Flash</td><td><b>KB:</b> WASD move · Mouse look · Shift sprint · <b>Hold Ctrl = Flash Super Speed</b> (run on water + lightning trail; <b>press LMB while sprinting for Lightning Strike!</b>) · Space jump · F vehicle · B board<br><b>Pad:</b> LS move · RS look · L3 sprint · <b>Hold LT (blade off) = Flash Super Speed (+ X/RT = Lightning Strike!)</b> · A jump · Y vehicle · D-pad ↓ board</td></tr>
-<tr><td>Energy blade &amp; Force</td><td><b>KB:</b> Q ignite · <b>Hold LMB = Jedi Academy combo chains</b> · RMB block / <b>Perfect Parry</b> / deflect · <b>Hold V or MMB = Force Unleashed Grip</b> (move with WASD/Mouse, release still to drop, whip &amp; release to THROW!) · E stance · G force push · C roll · Tab lock-on<br><b>Pad:</b> D-pad → ignite · <b>Hold X/RT = combos</b> · LT block/parry · <b>Hold RB = Force Grip &amp; Throw</b> (tap RB = Push) · LB stance · B roll · R3 lock-on</td></tr>
-<tr><td>Skateboard<br>(Full Skater XL!)</td><td><b>Pad:</b> <b>LS = Left Foot</b>, <b>RS = Right Foot</b> · <b>LT/RT</b> carve &amp; spin · <b>A/✕</b> back-foot push · <b>X/□</b> front-foot push · <b>B</b> brake/powerslide · <b>Flips:</b> pull back foot down &amp; release (Ollie) / push front foot up (Nollie) + flick sideways for Kickflip/Heelflip (hold for Double/Triple!), scoop for Shuv/360 Shuv/Varial/360 Tre Flip/Laser/Hardflip/Inward Heel/Impossible/Dolphin/Hospital/Late Flip! · <b>Grabs (12):</b> hold <b>LB</b>, <b>RB</b>, or <b>LB+RB</b> + stick direction · D-pad → stance · D-pad ← toggle Skater XL / Skate 3 · Y/↓ off<br><b>KB:</b> W/S push/brake · A/D carve · Space ollie · Q/E kick/heel · R/T/Y/U/I/O/P flips · Z/C/V + WASD grabs · B step off</td></tr>
-<tr><td>GT3 car</td><td><b>KB:</b> W/S gas/brake · A/D steer · Space handbrake · E/Q shift · T auto · C TC · R reset · F exit<br><b>Pad:</b> RT gas · LT brake · LS steer · A/B handbrake · RB/LB shift · ↑ auto/manual · ↓ TC · X reset · Y exit</td></tr>
-<tr><td>Podracer &amp; Speeder</td><td><b>KB:</b> W/S throttle/brake · A/D or Mouse steer · <b>Q/E (or RMB+Mouse) sideways tilt</b> · <b>Shift boost</b> (watch engine heat — overheat explodes!) · <b>Hold C to repair</b> · Space drift · R reset · F exit<br><b>Pad:</b> RT throttle · LT brake · LS steer · <b>LB/RB or RS sideways tilt</b> · <b>A/L3 boost</b> · <b>Hold B to repair</b> · X reset · Y dismount</td></tr>
-<tr><td>Starfighters &amp; Space Battle</td><td><b>KB:</b> Space lift off · Mouse steer (inverted Y, toggle in Esc Menu) · A/D roll · W/S throttle · <b>RMB zoom</b> · <b>Shift boost</b> · <b>E auto-targeting rockets</b> · <b>X</b> toggle X-Wing S-foils · LMB lasers · <b>Fly straight UP past 650 m into Meridian Orbit!</b> · F land/exit<br><b>Pad:</b> A lift off · <b>LS throttle &amp; roll</b> · <b>RS pitch &amp; yaw (inverted)</b> · <b>LT zoom in</b> · <b>LB boost</b> · <b>RB auto-targeting rockets</b> · <b>RT lasers</b> · D-pad ← X-Wing S-foils · Y land/exit</td></tr>
-<tr><td>Fast Travel &amp; Menu</td><td>Click anywhere on the <b>Minimap</b> or press <b>M / Back</b> to open the Fast-Travel Map (click or LS+A to teleport, or launch straight to Space Orbit!) · <b>Esc / Start</b> opens the Debug Spawner · Hotkeys: <b>F1–F8</b> spawn GT3 / X-Wing / Speeder / Podracer / A-Wing / TIE Interceptor / Y-Wing / TIE Bomber</td></tr>
+<tr><td>Lightsaber &amp; Arkham/JKA Combat</td><td><b>KB/Mouse:</b> <b>LMB = Attack</b> (Arkham magnetic leap + 3-hit directional combo based on WASD!) · <b>RMB = Block + Zoom</b> / Perfect Parry / Deflect · <b>Mouse Wheel = Change Stance</b> (Fast / Medium / Strong / <b>Dual-Blade Staff</b>) · <b>U = Quick Staff</b> · T ignite/holster · C roll · Tab lock-on<br><b>DualShock/Pad:</b> <b>Square (X) = Attack</b> · <b>L2 (LT) = Block + Zoom</b> · <b>R3 = Change Stance (includes Dual-Blade Staff!)</b> · D-pad ← Quick Staff · D-pad → ignite/holster · Circle (B) roll</td></tr>
+<tr><td>Force Powers &amp; Flash Speed</td><td><b>KB/Mouse:</b> <b>Q / E = Select Force Power</b> (Push · Grip · Lightning · Speed) · <b>F (or V) = Activate Force Power</b> (hold for Grip/Lightning/Speed!) · <b>Ctrl + LMB = Flash Lightning Dash (1-hit KO!)</b><br><b>DualShock/Pad:</b> <b>L1 / R1 (LB / RB) = Select Force Power</b> · <b>R2 (RT) = Activate Force Power</b> · Hold L2 (blade off) or Force Speed + Square = Flash Lightning Dash!</td></tr>
+<tr><td>Space Hangars &amp; Capital Ships</td><td>Fly straight UP into Meridian Orbit (or launch from Debug menu) — <b>2 Imperial Star Destroyers + 2 Alliance Cruisers + Escort Frigates!</b> Fly into any glowing open <b>Hangar Bay</b> and press <b>F / Triangle (Y)</b> to land, board parked faction fighters (TIE Interceptor/Bomber or X-Wing/A-Wing/ARC-170), slash through the <b>Blast Door</b>, destroy the <b>Reactor Core</b>, and <b>evacuate within 20 seconds</b> before the red-alert self-destruct explosion!</td></tr>
+<tr><td>Order 66 Campaign</td><td>5-act story mission with <b>auto-saving checkpoints</b>: Burning Jedi Temple → Rainy Cyberpunk City (Speeder Bike) → Bioluminescent Alien Jungle (ARC-170) → Orbital Space Battle → Abandoned Ice Moon Temple &amp; Holocron.</td></tr>
+<tr><td>Skateboard (Meridian Isle)</td><td><b>Pad:</b> <b>LS = Left Foot</b>, <b>RS = Right Foot</b> · <b>LT/RT</b> carve · <b>A/X</b> dual-foot push · <b>LB/RB</b> 12 grabs · D-pad ← Skater XL / Skate 3 · Y/↓ off<br><b>KB:</b> W/S push/brake · A/D carve · Space ollie · Q/E/R/T/Y/U/I/O/P flips · Z/C/V + WASD grabs · B off</td></tr>
+<tr><td>Vehicles &amp; Starfighters</td><td><b>Car / Speeder / Podracer:</b> WASD / RT+LT+LS · Podracer Q/E or L1/R1 tilt, Shift/A boost, hold C/B repair · F / Triangle exit<br><b>Starfighters:</b> Space/A lift off · Mouse/RS pitch &amp; yaw · A/D &amp; LS roll/throttle · RMB/L2 zoom · Shift/L1 boost · E/R1 auto-rockets · LMB/R2 lasers · X/← S-foils · F/Triangle land</td></tr>
+<tr><td>Menu &amp; Debug</td><td><b>Esc / Options (Start)</b> opens the centered-left menu (Level Selection · Options · Debug Vehicle Spawner) · Hotkeys: <b>F1–F9</b> spawn vehicles · <b>M / Share</b> Fast-Travel Map</td></tr>
 </table>
-<p style="margin:8px 0 0;opacity:.78">Research prototype \u2013 no data is collected. Character: Quaternius Universal Animation Library (CC0).</p>`;
+<p style="margin:8px 0 0;opacity:.78">Escape Order 42 \u2013 open-source prototype, no data collected. Character: Quaternius UAL (CC0).</p>`;

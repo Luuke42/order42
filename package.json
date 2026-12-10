@@ -1,8 +1,8 @@
 {
-  "name": "ow-research",
-  "version": "0.5.0",
+  "name": "escape-order-42",
+  "version": "0.6.0",
   "private": true,
-  "description": "Open-source, browser-based open-world sandbox for research on human behaviour in virtual worlds (prototype).",
+  "description": "Escape Order 42 — Open-source browser & Android 3D open-world action sandbox and story prototype.",
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {

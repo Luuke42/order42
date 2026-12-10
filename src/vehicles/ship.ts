@@ -272,11 +272,13 @@ export class Ship {
 
   tryLand(): boolean {
     if (this.state !== 'flying') return false;
-    const g = this.game.phys.ground(this.pos.x, this.pos.z, this.pos.y, _g);
-    if (this.speed < 90 && this.pos.y - Math.max(g.h, WATER_LEVEL) < 45 && g.h > WATER_LEVEL + 0.5 && g.normal.y > 0.9) {
+    const hg = this.game.space?.getHangarAt(this.pos);
+    const g = this.game.phys.ground(this.pos.x, this.pos.z, this.pos.y + 2, _g);
+    const maxSpd = hg ? 96 : 90;
+    if (this.speed < maxSpd && this.pos.y - Math.max(g.h, WATER_LEVEL) < 45 && g.h > WATER_LEVEL + 0.5 && g.normal.y > 0.9) {
       this.state = 'landing'; this.stateT = 0;
       this.boosting = false;
-      this.game.hud.toast('Landing\u2026');
+      this.game.hud.toast(hg ? `Landing in ${hg.shipName} Hangar\u2026` : 'Landing\u2026');
       return true;
     }
     this.game.hud.toast('Too fast or too high to land (slow down, < 45 m above flat ground)', '#ffb060');
@@ -329,10 +331,20 @@ export class Ship {
         this.boosting = false;
         return;
       case 'takeoff': {
-        this.pos.y += 7 * h;
-        this.levelOut(h, 3);
-        if (this.stateT > 1.1 && this.foilPivots.length > 0) this.sfoilTarget = 1;
-        if (this.stateT > 3.5) { this.state = 'flying'; this.speed = 45; this.throttle = 0.35; }
+        const hg = game.space?.getHangarAt(this.pos);
+        if (hg) {
+          // Smooth low-hover hangar bay launch so ships glide cleanly out the hangar mouth instead of hitting the ceiling!
+          const hoverY = hg.floorY + this.gearHeight + 2.8;
+          this.pos.y = damp(this.pos.y, hoverY, 4.5, h);
+          this.levelOut(h, 5);
+          if (this.stateT > 0.65 && this.foilPivots.length > 0) this.sfoilTarget = 1;
+          if (this.stateT > 1.05) { this.state = 'flying'; this.speed = 46; this.throttle = 0.45; }
+        } else {
+          this.pos.y += 7 * h;
+          this.levelOut(h, 3);
+          if (this.stateT > 1.1 && this.foilPivots.length > 0) this.sfoilTarget = 1;
+          if (this.stateT > 3.5) { this.state = 'flying'; this.speed = 45; this.throttle = 0.35; }
+        }
         this.sync();
         return;
       }

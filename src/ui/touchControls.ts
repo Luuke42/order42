@@ -206,28 +206,29 @@ export class TouchControls {
 
     if (mode === 'foot') {
       const main: BtnDef[] = saber ? [
-        { label: 'Grip\nForce', cls: 'cyan', key: 'KeyV' },
-        { label: 'Block', cls: 'cyan', mouse: 2 },
-        { label: 'Slash\nCombo', cls: 'hot', mouse: 0 },
-        { label: 'Push', key: 'KeyG', tap: true },
+        { label: 'Force\nCast', cls: 'cyan', key: 'KeyV' },
+        { label: 'Block\nZoom', cls: 'cyan', mouse: 2 },
+        { label: 'Saber\nCombo', cls: 'hot', mouse: 0 },
+        { label: 'Force\nNext', key: 'KeyE', tap: true },
         { label: 'Roll', key: 'KeyC', tap: true },
         { label: 'Jump', cls: 'gold', key: 'Space', tap: true },
       ] : [
-        { label: 'Blade', cls: 'cyan', key: 'KeyQ', tap: true },
-        { label: 'Flash\nSpeed', cls: 'gold', key: 'ControlLeft' },
+        { label: 'Blade', cls: 'cyan', key: 'KeyT', tap: true },
+        { label: 'Force\nCast', cls: 'gold', key: 'KeyV' },
         { label: 'Jump', key: 'Space', tap: true },
         inO66 ? { label: 'Staff', cls: 'cyan', key: 'KeyU', tap: true } : { label: 'Board', key: 'KeyB', tap: true },
         { label: 'Sprint', key: 'ShiftLeft' },
         { label: 'Enter', cls: 'cyan', key: 'KeyF', tap: true },
       ];
       const sub: BtnDef[] = saber ? [
-        { label: 'Stance', key: 'KeyE', tap: true },
+        { label: 'Force\nPrev', key: 'KeyQ', tap: true },
         { label: 'Staff', cls: 'cyan', key: 'KeyU', tap: true },
-        { label: 'Holster', key: 'KeyQ', tap: true },
+        { label: 'Holster', key: 'KeyT', tap: true },
         { label: 'Flash', cls: 'gold', key: 'ControlLeft' },
       ] : [
+        { label: 'Force\nNext', key: 'KeyE', tap: true },
         { label: 'Staff', cls: 'cyan', key: 'KeyU', tap: true },
-        { label: 'Bolt\nAttack', cls: 'hot', mouse: 0 },
+        { label: 'Attack', cls: 'hot', mouse: 0 },
       ];
       this.renderButtons(main, sub);
     } else if (mode === 'skate') {

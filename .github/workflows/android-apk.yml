@@ -1,4 +1,4 @@
-name: Build & Release OW Research Android APK
+name: Build & Release Escape Order 42 Android APK
 
 on:
   push:
@@ -91,15 +91,15 @@ jobs:
       - name: Package release artifacts
         run: |
           mkdir -p release-out
-          cp android/app/build/outputs/apk/release/app-release.apk "release-out/OW-Research-${{ steps.ver.outputs.tag }}.apk"
-          cp android/app/build/outputs/apk/release/app-release.apk "release-out/OW-Research.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "release-out/Escape-Order-42-${{ steps.ver.outputs.tag }}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "release-out/Escape-Order-42.apk"
           cat > release-out/version.json <<EOF
           {
-            "name": "OW Research",
+            "name": "Escape Order 42",
             "version": "${{ steps.ver.outputs.version }}",
             "tag": "${{ steps.ver.outputs.tag }}",
             "versionCode": ${{ steps.ver.outputs.code }},
-            "apk": "OW-Research.apk"
+            "apk": "Escape-Order-42.apk"
           }
           EOF
 
@@ -107,12 +107,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
-          name: OW Research ${{ steps.ver.outputs.tag }}
+          name: Escape Order 42 ${{ steps.ver.outputs.tag }}
           body: |
-            Automated Android APK build for **OW Research** (`${{ steps.ver.outputs.tag }}`).
-            Install `OW-Research.apk` on Android (or update directly from inside the app via Auto-Update).
+            Automated Android APK build for **Escape Order 42** (`${{ steps.ver.outputs.tag }}`).
+            Install `Escape-Order-42.apk` on Android (or update directly from inside the app via Auto-Update).
           files: |
-            release-out/OW-Research.apk
-            release-out/OW-Research-${{ steps.ver.outputs.tag }}.apk
+            release-out/Escape-Order-42.apk
+            release-out/Escape-Order-42-${{ steps.ver.outputs.tag }}.apk
             release-out/version.json
           make_latest: true

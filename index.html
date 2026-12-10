@@ -5,137 +5,162 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="theme-color" content="#0a0f18" />
+    <meta name="theme-color" content="#080d16" />
     <link rel="manifest" href="./manifest.webmanifest" />
-    <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./favicon.png" />
+    <link rel="shortcut icon" type="image/png" href="./icons/icon-192.png" />
     <link rel="apple-touch-icon" href="./icons/icon-512.png" />
-    <title>OW Research – Open-World Sandbox</title>
+    <title>Escape Order 42</title>
     <style>
-      html, body { margin: 0; height: 100%; overflow: hidden; background: #070b12; font-family: 'Segoe UI', Inter, system-ui, Roboto, sans-serif; touch-action: none; overscroll-behavior: none; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #060a12 url('./icons/saber-bg.jpg') center/cover no-repeat; font-family: 'Segoe UI', Inter, system-ui, Roboto, sans-serif; touch-action: none; overscroll-behavior: none; }
       #game { display: block; width: 100vw; height: 100vh; touch-action: none; }
-      /* Jedi Academy + Assetto Corsa Competizione hybrid overlay aesthetic */
-      .overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 14px; background: radial-gradient(circle at 50% 45%, rgba(12, 22, 38, 0.78), rgba(4, 7, 13, 0.90)); color: #eaf2ff; z-index: 10; backdrop-filter: blur(6px); }
-      .card { max-width: 720px; width: min(720px, 94vw); max-height: 92vh; overflow: auto; padding: 22px 26px; background: linear-gradient(165deg, rgba(13, 19, 30, 0.96), rgba(8, 12, 19, 0.98)); border-radius: 4px; clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px); box-shadow: 0 16px 48px rgba(0,0,0,.72), inset 0 1px 0 rgba(95, 224, 255, 0.25); line-height: 1.46; border: 1px solid rgba(95, 210, 255, 0.24); border-left: 3px solid #e63946; box-sizing: border-box; }
-      .brandRow { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
-      .brandRow img { width: 42px; height: 42px; border-radius: 8px; border: 1px solid rgba(95, 224, 255, 0.45); box-shadow: 0 0 14px rgba(56, 212, 255, 0.35); }
-      .card h1 { margin: 0; font-size: clamp(20px, 3.6vw, 28px); letter-spacing: .08em; text-transform: uppercase; font-weight: 800; color: #fff; }
-      .card .sub { opacity: .72; margin-bottom: 12px; font-size: 12.5px; letter-spacing: .04em; text-transform: uppercase; color: #9fd8ff; }
-      .card ul { padding-left: 18px; margin: 8px 0; font-size: 13px; color: #d5e2f2; }
-      .card li { margin: 4px 0; }
-      .notice { background: rgba(56, 180, 255, .08); border-left: 3px solid #38d4ff; padding: 8px 12px; margin: 10px 0; font-size: 12px; color: #cde8ff; }
-      #padStatus { font-size: 12px; margin: 8px 0 12px; font-weight: 600; }
-      #updateBanner { display: none; align-items: center; justify-content: space-between; gap: 10px; background: rgba(230, 57, 70, 0.16); border: 1px solid rgba(255, 110, 110, 0.48); border-left: 3px solid #ffd84f; padding: 8px 12px; margin-bottom: 10px; font-size: 12px; }
-      #updateBanner button { background: #ffd84f; color: #0c1018; border: 0; padding: 5px 12px; font-weight: 800; font-size: 11.5px; letter-spacing: .04em; text-transform: uppercase; cursor: pointer; clip-path: polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px); }
-      #progressWrap { margin-top: 10px; }
-      .progRow { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 5px; color: #9fd8ff; letter-spacing: .04em; text-transform: uppercase; font-variant-numeric: tabular-nums; }
-      .progTrack { height: 7px; background: rgba(255,255,255,.1); overflow: hidden; border: 1px solid rgba(95,216,255,.22); }
+      /* Centered-left translucent overlay so the live 3D scene / saber backdrop stays clearly visible on the right */
+      .overlay {
+        position: fixed; inset: 0; display: flex; align-items: center; justify-content: flex-start;
+        padding: clamp(14px, 3vh, 32px) clamp(18px, 4.5vw, 60px);
+        background: linear-gradient(90deg, rgba(4, 8, 15, 0.84) 0%, rgba(5, 10, 18, 0.56) 38%, rgba(4, 8, 15, 0.14) 70%, rgba(4, 8, 15, 0) 100%);
+        color: #eaf2ff; z-index: 10; box-sizing: border-box;
+      }
+      .overlay.centerModal {
+        justify-content: center;
+        background: radial-gradient(circle at 50% 45%, rgba(10, 18, 32, 0.72), rgba(4, 7, 13, 0.88));
+        backdrop-filter: blur(5px);
+      }
+      .menuPanel {
+        width: min(400px, 90vw); max-height: 92vh; overflow-y: auto; overflow-x: hidden;
+        padding: 20px 22px;
+        background: linear-gradient(165deg, rgba(10, 16, 26, 0.82), rgba(6, 10, 17, 0.88));
+        backdrop-filter: blur(9px); -webkit-backdrop-filter: blur(9px);
+        clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+        box-shadow: 0 16px 46px rgba(0,0,0,.62), inset 0 1px 0 rgba(95, 224, 255, 0.25);
+        border: 1px solid rgba(95, 210, 255, 0.24); border-left: 3px solid #38d4ff;
+        box-sizing: border-box;
+      }
+      .menuPanel::-webkit-scrollbar { width: 5px; }
+      .menuPanel::-webkit-scrollbar-thumb { background: rgba(95, 210, 255, 0.32); }
+      .brandRow { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+      .brandRow img { width: 44px; height: 44px; border-radius: 7px; border: 1px solid rgba(95, 224, 255, 0.55); box-shadow: 0 0 16px rgba(56, 212, 255, 0.45); object-fit: cover; }
+      .menuPanel h1 { margin: 0; font-size: clamp(20px, 2.8vw, 26px); letter-spacing: .09em; text-transform: uppercase; font-weight: 900; color: #fff; line-height: 1.05; }
+      .menuPanel .sub { opacity: .76; margin-top: 3px; font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase; color: #8ad8ff; font-weight: 700; }
+      #padStatus { font-size: 11px; margin: 6px 0 8px; font-weight: 600; opacity: .88; }
+      #updateBanner { display: none; align-items: center; justify-content: space-between; gap: 8px; background: rgba(230, 57, 70, 0.18); border: 1px solid rgba(255, 110, 110, 0.48); border-left: 3px solid #ffd84f; padding: 7px 10px; margin-bottom: 10px; font-size: 11.5px; }
+      #updateBanner button { background: #ffd84f; color: #0c1018; border: 0; padding: 4px 10px; font-weight: 800; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
+      #progressWrap { margin: 12px 0 6px; }
+      .progRow { display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 5px; color: #9fd8ff; letter-spacing: .05em; text-transform: uppercase; font-variant-numeric: tabular-nums; }
+      .progTrack { height: 7px; background: rgba(255,255,255,.10); overflow: hidden; border: 1px solid rgba(95,216,255,.24); }
       #progressFill { height: 100%; width: 2%; background: linear-gradient(90deg, #e63946, #ffd84f, #38e8ff); transition: width 0.16s ease-out; }
-      button.primary { font-size: 14.5px; padding: 11px 24px; border: 0; clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); background: linear-gradient(90deg, #e63946, #ff5c4d); color: #fff; cursor: pointer; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; box-shadow: 0 4px 18px rgba(230, 57, 70, 0.42); }
-      button.primary:hover { filter: brightness(1.15); }
-      button.secondary { font-size: 14px; padding: 11px 22px; border: 1px solid rgba(95, 224, 255, 0.52); clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); background: linear-gradient(90deg, rgba(18, 42, 74, 0.92), rgba(26, 72, 114, 0.92)); color: #d8f4ff; cursor: pointer; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; box-shadow: 0 4px 16px rgba(24, 140, 220, 0.30); }
-      button.secondary:hover { filter: brightness(1.18); border-color: #78f2ff; }
-      .startActions { display: none; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
-      #pause, #missionComplete { display: none; }
-      .pauseCard { max-width: 510px; width: min(510px, 95vw); }
-      .menuSection { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: #67d8ff; margin: 11px 0 4px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+      .menuSection { font-size: 10px; letter-spacing: .13em; text-transform: uppercase; color: #67d8ff; margin: 13px 0 6px; font-weight: 800; display: flex; align-items: center; gap: 7px; }
       .menuSection::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(95,216,255,.35), transparent); }
+      .menuStack { display: flex; flex-direction: column; gap: 6px; }
       .menuGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-      .menuBtn { width: 100%; text-align: left; padding: 8px 11px; clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px); border: 1px solid rgba(120, 195, 255, 0.18); background: rgba(18, 28, 44, 0.72); color: #edf5ff; font-size: 12.5px; font-weight: 700; letter-spacing: .02em; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 6px; transition: background .1s, border-color .1s, transform .08s; }
-      .menuBtn span.key { font-size: 10px; opacity: .72; font-weight: 600; color: #9ad8ff; font-variant-numeric: tabular-nums; }
-      .menuBtn:hover, .menuBtn.sel { background: rgba(56, 185, 255, 0.24); border-color: #5ff0ff; color: #fff; transform: translateY(-1px); }
-      .menuBtn.full { grid-column: 1 / -1; justify-content: center; background: linear-gradient(90deg, #e63946, #d93848); color: #fff; border-color: #ff6b72; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; }
-      .menuBtn.full:hover, .menuBtn.full.sel { background: linear-gradient(90deg, #ff4b58, #e63946); color: #fff; }
-      .menuFoot { margin-top: 10px; font-size: 11px; opacity: .65; text-align: center; letter-spacing: .03em; }
+      .menuBtn {
+        width: 100%; text-align: left; padding: 8px 11px;
+        clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px);
+        border: 1px solid rgba(120, 195, 255, 0.20); background: rgba(16, 26, 42, 0.74);
+        color: #edf5ff; font-size: 12px; font-weight: 700; letter-spacing: .03em; cursor: pointer;
+        display: flex; justify-content: space-between; align-items: center; gap: 6px;
+        transition: background .1s, border-color .1s, transform .08s; box-sizing: border-box;
+      }
+      .menuBtn span.key { font-size: 9.5px; opacity: .76; font-weight: 700; color: #9ad8ff; text-transform: uppercase; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .menuBtn:hover, .menuBtn.sel { background: rgba(56, 185, 255, 0.26); border-color: #5ff0ff; color: #fff; transform: translateX(2px); }
+      .menuBtn.primary { background: linear-gradient(90deg, #d83140, #f05344); border-color: #ff7880; color: #fff; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; padding: 10px 13px; }
+      .menuBtn.primary:hover, .menuBtn.primary.sel { background: linear-gradient(90deg, #ee3d4c, #ff6354); border-color: #ffd0d4; }
+      .menuBtn.story { background: linear-gradient(90deg, rgba(165, 36, 38, 0.78), rgba(112, 24, 34, 0.82)); border-color: rgba(255, 118, 92, 0.62); color: #fff; padding: 10px 13px; }
+      .menuBtn.story:hover, .menuBtn.story.sel { background: linear-gradient(90deg, rgba(205, 48, 48, 0.88), rgba(145, 32, 42, 0.90)); border-color: #ffd84f; }
+      .menuBtn.sandbox { background: linear-gradient(90deg, rgba(18, 56, 94, 0.82), rgba(16, 40, 72, 0.86)); border-color: rgba(88, 210, 255, 0.48); padding: 10px 13px; }
+      .menuBtn.sandbox:hover, .menuBtn.sandbox.sel { border-color: #78f2ff; background: linear-gradient(90deg, rgba(28, 86, 138, 0.90), rgba(22, 60, 104, 0.92)); }
+      .debugBody { display: none; margin-top: 6px; }
+      .debugBody.open { display: grid; }
+      .menuFoot { margin-top: 10px; font-size: 10px; opacity: .62; letter-spacing: .04em; text-transform: uppercase; line-height: 1.4; }
+      #missionComplete { display: none; }
+      .mcActions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+      button.mcPrimary { font-size: 13.5px; padding: 10px 22px; border: 0; clip-path: polygon(9px 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%, 0 9px); background: linear-gradient(90deg, #e63946, #ff5c4d); color: #fff; cursor: pointer; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
+      button.mcSecondary { font-size: 13.5px; padding: 10px 20px; border: 1px solid rgba(95, 224, 255, 0.52); clip-path: polygon(9px 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%, 0 9px); background: rgba(18, 42, 74, 0.92); color: #d8f4ff; cursor: pointer; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
       @media (max-width: 520px) { .menuGrid { grid-template-columns: 1fr; } }
     </style>
   </head>
   <body>
     <canvas id="game"></canvas>
-    <div id="start" class="overlay">
-      <div class="card">
+
+    <!-- Unified Centered-Left Main / Pause Menu Overlay (live 3D scene stays visible on the right!) -->
+    <div id="menuOverlay" class="overlay">
+      <div class="menuPanel">
         <div class="brandRow">
-          <img src="./icons/icon-192.png" alt="OW Research" onerror="this.style.display='none'" />
+          <img src="./icons/icon-192.png" alt="Escape Order 42" onerror="this.style.display='none'" />
           <div>
-            <h1>OW Research</h1>
-            <div class="sub" style="margin:2px 0 0">Meridian Isle · Open-World Behavioral Sandbox</div>
+            <h1>Escape Order 42</h1>
+            <div class="sub">Jedi Action · Capital Ship Hangars · Open World</div>
           </div>
         </div>
+
         <div id="updateBanner">
           <span id="updateText">New version available!</span>
-          <button id="updateInstallBtn">Update Now</button>
+          <button id="updateInstallBtn">Update</button>
         </div>
-        <ul>
-          <li><b>Town &amp; Skatepark</b>: <b>B</b> / <b>D-pad ↓</b> for Skater XL / Skate 3 tricks, dual-foot push (`A/X`), 12 grabs &amp; cloth-physics jeans</li>
-          <li><b>Meridian Ring</b> (east): <b>Corvette C5.R GT3</b>, <b>Speeder Bike</b> &amp; <b>Podracer</b> (sideways tilt, boost overheat/explosion &amp; hold <b>C/B</b> repair)</li>
-          <li><b>Skyport &amp; Meridian Orbit</b>: <b>X-Wing (S-foils)</b>, <b>A-Wing</b>, <b>Y-Wing</b>, <b>TIE Interceptor</b> &amp; <b>TIE Bomber</b> — fly UP past 650 m to destroy the <b>Star Destroyer</b> &amp; escort frigates!</li>
-          <li><b>Grand Temple Ruins</b>: Stormtrooper patrols &amp; Duelists · <b>Hold LMB/X</b> JKA combos · <b>U / D-pad ←</b> Dual-Blade Saber Staff · <b>Hold V/RB</b> Force Unleashed Grip &amp; Throw · <b>Ctrl/LT + Attack</b> Flash Lightning Strike!</li>
-          <li><b>Map 2: Order 66 — Escape</b>: Burning Jedi Temple in rain &amp; red sunset → Cyberpunk City + Speeder Bike → Jungle + <b>ARC-170 Starfighter</b> → Space Battle → Abandoned Ice Moon Temple &amp; <b>Holocron</b>!</li>
-        </ul>
-        <div class="notice">Research prototype. <b>No data is collected, stored or transmitted.</b> Animated character: Quaternius UAL (CC0). Press <b>H</b> for controls and <b>M / Back</b> for Fast-Travel Map.</div>
-        <div id="padStatus"></div>
+
         <div id="progressWrap">
           <div class="progRow"><span id="loading">Starting…</span><span id="progressPct">0%</span></div>
           <div class="progTrack"><div id="progressFill"></div></div>
         </div>
-        <div id="startActions" class="startActions">
-          <button id="startBtn" class="primary">Enter Meridian Isle</button>
-          <button id="startO66Btn" class="secondary">▶ Map 2: Order 66 Escape</button>
-        </div>
-      </div>
-    </div>
 
-    <div id="pause" class="overlay">
-      <div class="card pauseCard">
-        <div class="brandRow" style="margin-bottom:4px">
-          <img src="./icons/icon-192.png" alt="OW Research" style="width:32px;height:32px" onerror="this.style.display='none'" />
-          <div>
-            <h1 style="font-size:18px">OW Research · Systems</h1>
-            <div class="sub" style="margin:0;font-size:10.5px">Maps · Vehicle Spawner · Fast Travel · Controls · Updates</div>
+        <div id="menuBody" style="display:none">
+          <!-- 1. LEVEL SELECTION (Top!) -->
+          <div class="menuSection">Level Selection</div>
+          <div class="menuStack" id="levelSection">
+            <button class="menuBtn primary sel" id="btnResume" data-act="resume" style="display:none">▶ Resume Session <span class="key">ESC / START</span></button>
+            <button class="menuBtn story" id="btnO66Continue" data-act="level:o66_continue" style="display:none">🔥 Continue Order 66 <span class="key" id="o66CpLabel">CHECKPOINT</span></button>
+            <button class="menuBtn story" id="btnO66New" data-act="level:o66_new">🔥 Order 66: Escape to the Ice Moon <span class="key">STORY</span></button>
+            <button class="menuBtn sandbox" id="btnMeridian" data-act="level:meridian">🏝 Meridian Isle — Open World <span class="key">SANDBOX</span></button>
+          </div>
+
+          <!-- 2. OPTIONS -->
+          <div class="menuSection">Options</div>
+          <div class="menuGrid">
+            <button class="menuBtn" id="btnFlightY" data-act="flightY">Flight Pitch: Inverted <span class="key">Y</span></button>
+            <button class="menuBtn" id="btnTouchCtrl" data-act="touchCtrl">Touch UI: Auto <span class="key">Mobile</span></button>
+            <button class="menuBtn" data-sandbox-only="1" id="btnSkateMode" data-act="skateMode">Skate: Skater XL <span class="key">2-Stick</span></button>
+            <button class="menuBtn" id="btnMute" data-act="mute">Audio: On <span class="key">N</span></button>
+            <button class="menuBtn" data-act="help">Controls Help <span class="key">H</span></button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="map">Fast-Travel Map <span class="key">M</span></button>
+            <button class="menuBtn" style="grid-column:1/-1" id="btnUpdate" data-act="checkUpdate">Check for App Update <span class="key">v0.6.0</span></button>
+          </div>
+
+          <!-- 3. DEBUG (Vehicle Spawner & Teleports) -->
+          <div class="menuSection">Debug</div>
+          <button class="menuBtn" id="btnDebugToggle" data-act="toggleDebug">🛠 Debug: Spawn Vehicles &amp; Teleports <span class="key" id="debugArrow">▸ OPEN</span></button>
+          <div class="menuGrid debugBody" id="debugBody">
+            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:car">GT3 Corvette C5.R <span class="key">F1</span></button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:ship">X-Wing Fighter <span class="key">F2</span></button>
+            <button class="menuBtn" data-act="spawn:speeder">Speeder Bike <span class="key">F3</span></button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:podracer">Podracer <span class="key">F4</span></button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:awing">A-Wing <span class="key">F5</span></button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:tie_interceptor">TIE Interceptor <span class="key">F6</span></button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:ywing">Y-Wing Bomber <span class="key">F7</span></button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:tie_bomber">TIE Bomber <span class="key">F8</span></button>
+            <button class="menuBtn" data-act="spawn:arc170">ARC-170 Fighter <span class="key">F9</span></button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="tp:temple">TP: Grand Temple</button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="tp:skatepark">TP: Skatepark</button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="tp:circuit">TP: Race Circuit</button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="tp:skyport">TP: Skyport</button>
+            <button class="menuBtn" style="grid-column:1/-1;border-color:rgba(95,240,255,.55);background:rgba(24,86,144,.42)" data-act="tp:space">🚀 Launch to Space Hangar Battle <span class="key">ORBIT</span></button>
           </div>
         </div>
-        <div class="menuGrid" id="pauseMenu">
-          <button class="menuBtn full sel" data-act="resume">▶ Resume Session</button>
-          <div class="menuSection" style="grid-column:1/-1;margin-bottom:0">Maps &amp; Story Mission</div>
-          <button class="menuBtn" id="btnOrder66" style="grid-column:1/-1;border-color:rgba(255,104,72,.55);background:rgba(130,30,34,.38)" data-act="toggleOrder66">🔥 Map 2: Order 66 — Escape to the Ice Moon <span class="key">STORY</span></button>
-          <div class="menuSection" data-sandbox-only="1" style="grid-column:1/-1;margin-bottom:0">Spawn Vehicle Nearby</div>
-          <button class="menuBtn" data-sandbox-only="1" data-act="spawn:car">GT3 Corvette C5.R <span class="key">F1</span></button>
-          <button class="menuBtn" data-sandbox-only="1" data-act="spawn:ship">X-Wing Starfighter <span class="key">F2</span></button>
-          <button class="menuBtn" data-act="spawn:speeder">Speeder Bike <span class="key">F3</span></button>
-          <button class="menuBtn" data-sandbox-only="1" data-act="spawn:podracer">Podracer <span class="key">F4</span></button>
-          <button class="menuBtn" data-sandbox-only="1" data-act="spawn:awing">A-Wing <span class="key">F5</span></button>
-          <button class="menuBtn" data-sandbox-only="1" data-act="spawn:tie_interceptor">TIE Interceptor <span class="key">F6</span></button>
-          <button class="menuBtn" data-sandbox-only="1" data-act="spawn:ywing">Y-Wing Bomber <span class="key">F7</span></button>
-          <button class="menuBtn" data-sandbox-only="1" data-act="spawn:tie_bomber">TIE Bomber <span class="key">F8</span></button>
-          <button class="menuBtn" data-act="spawn:arc170">ARC-170 Heavy Fighter <span class="key">F9</span></button>
-          <div class="menuSection" data-sandbox-only="1" style="grid-column:1/-1;margin-bottom:0">Fast Travel</div>
-          <button class="menuBtn" data-sandbox-only="1" data-act="tp:skatepark">Skatepark</button>
-          <button class="menuBtn" data-sandbox-only="1" data-act="tp:circuit">Meridian Ring</button>
-          <button class="menuBtn" data-sandbox-only="1" data-act="tp:skyport">Skyport</button>
-          <button class="menuBtn" data-sandbox-only="1" data-act="tp:temple">Grand Temple Ruins</button>
-          <button class="menuBtn" data-sandbox-only="1" style="grid-column:1/-1;border-color:rgba(95,240,255,.5);background:rgba(28,96,156,.34)" data-act="tp:space">🚀 Launch to Space Battle (Star Destroyer Orbit) <span class="key">ORBIT</span></button>
-          <div class="menuSection" style="grid-column:1/-1;margin-bottom:0">Options &amp; Updates</div>
-          <button class="menuBtn" data-sandbox-only="1" id="btnSkateMode" data-act="skateMode">Skate: Skater XL <span class="key">2-Stick</span></button>
-          <button class="menuBtn" id="btnFlightY" data-act="flightY">Flight Pitch: Inverted <span class="key">Y-Axis</span></button>
-          <button class="menuBtn" id="btnTouchCtrl" data-act="touchCtrl">Touch Controls: Auto <span class="key">Mobile</span></button>
-          <button class="menuBtn" id="btnMute" data-act="mute">Audio: On <span class="key">N</span></button>
-          <button class="menuBtn" data-act="help">Controls Help <span class="key">H</span></button>
-          <button class="menuBtn" data-sandbox-only="1" data-act="map">Island Map <span class="key">M</span></button>
-          <button class="menuBtn" style="grid-column:1/-1" id="btnUpdate" data-act="checkUpdate">Check for App Update <span class="key">v0.5.0</span></button>
-        </div>
-        <div class="menuFoot">D-pad / ↑↓ select · A / Enter / Click confirm · B / Start / Esc resume</div>
+
+        <div id="padStatus"></div>
+        <div class="menuFoot">LMB/Square attack · RMB/L2 block · Wheel/R3 stance · Q/E or L1/R1 Force · F/R2 cast · No data collected</div>
       </div>
     </div>
 
-    <div id="missionComplete" class="overlay">
-      <div class="card pauseCard" style="text-align:center;border-left:3px solid #38e8ff">
-        <div class="sub" style="color:#ffd84f;margin-bottom:4px">ORDER 66 · ESCAPE COMPLETE</div>
-        <h1 style="font-size:26px;margin-bottom:8px;color:#fff">HOLOCRON RECOVERED</h1>
-        <p style="font-size:13.5px;color:#cde4ff;margin:8px 0 18px">
-          You survived the fall of the Burning Temple, raced through the Neon Lower City &amp; Rainy Jungle, broke through the orbital fleet battle in an ARC-170, and secured the ancient Jedi Holocron on the Abandoned Ice Moon.
+    <div id="missionComplete" class="overlay centerModal">
+      <div class="menuPanel" style="text-align:center;width:min(480px,92vw);border-left:3px solid #38e8ff">
+        <div class="sub" style="color:#ffd84f;margin-bottom:6px">ESCAPE ORDER 42 · MISSION COMPLETE</div>
+        <h1 style="font-size:25px;margin-bottom:8px;color:#fff">HOLOCRON RECOVERED</h1>
+        <p style="font-size:13px;color:#cde4ff;margin:8px 0 12px;line-height:1.45">
+          You escaped the Burning Jedi Temple, blasted through the Rainy Cyberpunk City and Alien Jungle, broke through the multi-capital-ship Space Battle, and secured the Jedi Holocron on the Abandoned Ice Moon.
         </p>
-        <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap">
-          <button id="mcReplayBtn" class="secondary">↻ Replay Order 66</button>
-          <button id="mcReturnBtn" class="primary">Return to Meridian Isle</button>
+        <div class="mcActions">
+          <button id="mcReplayBtn" class="mcSecondary">↻ Replay Order 66</button>
+          <button id="mcReturnBtn" class="mcPrimary">Enter Meridian Isle</button>
         </div>
       </div>
     </div>
@@ -151,7 +176,7 @@
         window.addEventListener('error', function (e) { if (e.message) showErr(e.message); });
         window.addEventListener('unhandledrejection', function (e) { showErr((e.reason && e.reason.message) || String(e.reason)); });
         if (location.protocol === 'file:') {
-          showErr('Open via http://localhost:4173, GitHub Pages, or the OW Research Android app.');
+          showErr('Open via http://localhost:4173, GitHub Pages, or the Escape Order 42 Android app.');
           return;
         }
         var fallbackTried = false;

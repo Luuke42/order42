@@ -1,7 +1,7 @@
 {
-  "name": "OW Research",
-  "short_name": "OW Research",
-  "description": "Open-world 3D behavioral research sandbox — lightsaber combat, skateboarding, GT3 & podracing, and orbital starfighter battles.",
+  "name": "Escape Order 42",
+  "short_name": "Order 42",
+  "description": "Escape Order 42 — Jedi saber combat, Force powers, Order 66 escape campaign, multi-capital-ship space hangar battles, skating & racing.",
   "start_url": "./",
   "display": "fullscreen",
   "orientation": "landscape",

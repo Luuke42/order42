@@ -83,6 +83,14 @@ let sharedCloakMat: THREE.MeshToonMaterial | null = null;
 let sharedMantleMat: THREE.MeshToonMaterial | null = null;
 let sharedBronzeMat: THREE.MeshToonMaterial | null = null;
 
+let sharedTunicTex: THREE.Texture | null = null;
+let sharedTunicMat: THREE.MeshToonMaterial | null = null;
+let sharedCollarWrapMat: THREE.MeshToonMaterial | null = null;
+let sharedCollarUnderMat: THREE.MeshToonMaterial | null = null;
+let sharedCuffTrimMat: THREE.MeshToonMaterial | null = null;
+let sharedStrapMat: THREE.MeshToonMaterial | null = null;
+let sharedStrapSteelMat: THREE.MeshToonMaterial | null = null;
+
 function hash2D(x: number, y: number): number {
   let n = (x * 374761393 + y * 668265263) | 0;
   n = (n ^ (n >>> 13)) * 1274126177;
@@ -227,6 +235,241 @@ function getCloakMaterials() {
     mantleMat: sharedMantleMat,
     bronzeMat: sharedBronzeMat,
   };
+}
+
+/**
+ * Procedural 256x256 Jedi / Tactical Tunic woven cloth CanvasTexture (#2a364a base):
+ * - Dark charcoal-navy / slate-teal athletic linen-twill crosshatch weave
+ * - Subtle warp & weft slub yarn variation and soft vertical athletic drape sheen
+ * - Tailored #1d2636 felled panel seam grooves along side seams (u ~ 0.0 & u ~ 0.5)
+ */
+function getTunicTexture(): THREE.Texture {
+  if (sharedTunicTex) return sharedTunicTex;
+
+  if (typeof document === 'undefined') {
+    const fallback = new THREE.DataTexture(new Uint8Array([42, 54, 74, 255]), 1, 1, THREE.RGBAFormat);
+    fallback.wrapS = THREE.RepeatWrapping;
+    fallback.wrapT = THREE.RepeatWrapping;
+    fallback.colorSpace = THREE.SRGBColorSpace;
+    fallback.needsUpdate = true;
+    sharedTunicTex = fallback;
+    return fallback;
+  }
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+
+  // Base #2a364a = rgb(42, 54, 74)
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    const warpSlub = (hash2D(y & 255, 41) - 0.5) * 5.0;
+
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const weftSlub = (hash2D(x & 255, 89) - 0.5) * 4.5;
+      const microNoise = (hash2D(x & 255, y & 255) - 0.5) * 5.5;
+
+      // Crisp fine woven Jedi linen-twill basket crosshatch
+      const twillA = (x + y * 2) & 3;
+      const basket = ((x >> 1) ^ (y >> 1)) & 1;
+      let r = 42;
+      let g = 54;
+      let b = 74;
+      if (twillA === 0) {
+        r = 35; g = 46; b = 64; // #232e40 deep weave shadow thread
+      } else if (twillA === 2) {
+        r = 50; g = 65; b = 88; // #324158 slate-teal raised thread
+      } else if (basket === 1) {
+        r = 45; g = 58; b = 79;
+      }
+
+      // Subtle vertical athletic compression-panel sheen & gentle upward chest highlight
+      const panelWave = Math.sin(u * Math.PI * 8) * 2.2;
+      const upperSheen = (1 - v) * 2.5;
+      r += panelWave + upperSheen * 0.75;
+      g += panelWave + upperSheen * 0.9;
+      b += panelWave * 1.15 + upperSheen;
+
+      // Tailored felled side-seam grooves around u = 0/1 (left +X) and u = 0.5 (right -X)
+      const seamDistA = Math.min(x, size - x);
+      const seamDistB = Math.abs(x - (size >> 1));
+      const seamDist = Math.min(seamDistA, seamDistB);
+      let seamDelta = 0;
+      if (seamDist <= 1) {
+        seamDelta = -11; // crisp #1d2636 felled seam channel
+      } else if (seamDist === 4 && ((y >> 2) & 1) === 0) {
+        seamDelta = 6; // subtle slate-teal topstitch tick
+      }
+
+      const delta = warpSlub * 0.45 + weftSlub * 0.45 + microNoise * 0.6 + seamDelta;
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.max(0, Math.min(255, Math.round(r + delta)));
+      data[idx + 1] = Math.max(0, Math.min(255, Math.round(g + delta)));
+      data[idx + 2] = Math.max(0, Math.min(255, Math.round(b + delta)));
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  sharedTunicTex = tex;
+  return tex;
+}
+
+function getTunicMaterials() {
+  if (!sharedTunicMat) {
+    sharedTunicMat = new THREE.MeshToonMaterial({
+      map: getTunicTexture(),
+      gradientMap: toonGradient(),
+    });
+  }
+  if (!sharedCollarWrapMat) {
+    sharedCollarWrapMat = toonMat(0xdfd8c8);
+  }
+  if (!sharedCollarUnderMat) {
+    sharedCollarUnderMat = toonMat(0xc7beab);
+  }
+  if (!sharedCuffTrimMat) {
+    sharedCuffTrimMat = toonMat(0x1d2636);
+  }
+  if (!sharedStrapMat) {
+    sharedStrapMat = toonMat(0x261d17);
+  }
+  if (!sharedStrapSteelMat) {
+    sharedStrapSteelMat = toonMat(0x94a0b0);
+  }
+  return {
+    tunicMat: sharedTunicMat,
+    collarWrapMat: sharedCollarWrapMat,
+    collarUnderMat: sharedCollarUnderMat,
+    cuffTrimMat: sharedCuffTrimMat,
+    strapMat: sharedStrapMat,
+    strapSteelMat: sharedStrapSteelMat,
+  };
+}
+
+// ============================================================================
+// JEDI TACTICAL TUNIC & 3/4 SLEEVE PRECOMPUTED TOPOLOGY CONSTANTS
+// ============================================================================
+
+const TUNIC_SEGS = 28;
+const TUNIC_COLS = TUNIC_SEGS + 1;
+const TUNIC_ROWS = 11;
+const TUNIC_VERTS = TUNIC_ROWS * TUNIC_COLS;
+
+const COLLAR_UNDER_ROWS = 6;
+const COLLAR_UNDER_COLS = 9;
+const COLLAR_UNDER_VERTS = COLLAR_UNDER_ROWS * COLLAR_UNDER_COLS;
+
+const COLLAR_BAND_STATIONS = 10;
+const COLLAR_BAND_COLS = 4; // 3D beveled cross-section (inner bevel -> raised face -> outer bevel)
+const COLLAR_BAND_VERTS = COLLAR_BAND_STATIONS * COLLAR_BAND_COLS;
+
+const LAPEL_STATIONS = 12;
+const LAPEL_COLS = 4;
+const LAPEL_VERTS = LAPEL_STATIONS * LAPEL_COLS;
+
+const WAIST_BAND_ROWS = 4;
+const WAIST_BAND_VERTS = WAIST_BAND_ROWS * TUNIC_COLS;
+
+const STRAP_SEGS = 28;
+const STRAP_STATIONS = STRAP_SEGS + 1;
+const STRAP_COLS = 4;
+const STRAP_VERTS = STRAP_STATIONS * STRAP_COLS;
+
+const SLEEVE_SEGS = 18;
+const SLEEVE_COLS = SLEEVE_SEGS + 1;
+const SLEEVE_ROWS = 9;
+const SLEEVE_VERTS = SLEEVE_ROWS * SLEEVE_COLS;
+
+const CUFF_ROWS = 5;
+const CUFF_VERTS = CUFF_ROWS * SLEEVE_COLS;
+
+const TUNIC_COS = new Float32Array(TUNIC_COLS);
+const TUNIC_SIN = new Float32Array(TUNIC_COLS);
+const TUNIC_POW_X = new Float32Array(TUNIC_COLS);
+const TUNIC_POW_Z = new Float32Array(TUNIC_COLS);
+for (let j = 0; j < TUNIC_COLS; j++) {
+  const a = (j / TUNIC_SEGS) * Math.PI * 2;
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  TUNIC_COS[j] = c;
+  TUNIC_SIN[j] = s;
+  TUNIC_POW_X[j] = Math.sign(c) * Math.pow(Math.abs(c), 0.80);
+  TUNIC_POW_Z[j] = Math.sign(s) * Math.pow(Math.abs(s), 0.82);
+}
+
+const SLEEVE_COS = new Float32Array(SLEEVE_COLS);
+const SLEEVE_SIN = new Float32Array(SLEEVE_COLS);
+for (let j = 0; j < SLEEVE_COLS; j++) {
+  const a = (j / SLEEVE_SEGS) * Math.PI * 2;
+  SLEEVE_COS[j] = Math.cos(a);
+  SLEEVE_SIN[j] = Math.sin(a);
+}
+
+function buildGridIndices(rows: number, cols: number, flipWinding = false): number[] {
+  const idx: number[] = [];
+  const segs = cols - 1;
+  for (let r = 0; r < rows - 1; r++) {
+    const rA = r * cols;
+    const rB = (r + 1) * cols;
+    for (let j = 0; j < segs; j++) {
+      const v00 = rA + j;
+      const v01 = v00 + 1;
+      const v10 = rB + j;
+      const v11 = v10 + 1;
+      if (flipWinding) {
+        idx.push(v00, v01, v11, v00, v11, v10);
+      } else {
+        idx.push(v00, v10, v11, v00, v11, v01);
+      }
+    }
+  }
+  return idx;
+}
+
+function createDynamicMesh(
+  vertCount: number,
+  indices: number[],
+  uvs: Float32Array | null,
+  mat: THREE.Material,
+  outlineScale = 0,
+): {
+  mesh: THREE.Mesh;
+  geo: THREE.BufferGeometry;
+  posAttr: THREE.BufferAttribute;
+  buf: Float32Array;
+} {
+  const buf = new Float32Array(vertCount * 3);
+  const geo = new THREE.BufferGeometry();
+  const posAttr = new THREE.BufferAttribute(buf, 3);
+  posAttr.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('position', posAttr);
+  if (uvs) {
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  }
+  geo.setIndex(indices);
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 0.9);
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  if (outlineScale > 1.0) {
+    const outline = addInkOutline(mesh, outlineScale);
+    outline.frustumCulled = false;
+  }
+  return { mesh, geo, posAttr, buf };
 }
 
 // ============================================================================
@@ -581,14 +824,14 @@ function buildShoulderMantleGeometry(): THREE.BufferGeometry {
   const idx: number[] = [];
 
   // Angle convention: 0 = Left (+X), PI/2 = Front (+Z), PI = Right (-X), 3PI/2 = Back (-Z)
-  // Rings sweep from inner collar lip -> upturned high collar cowl -> shoulder top -> draped lower hem
+  // Rings sweep from inner collar lip -> upturned high collar cowl -> trapezius/shoulder top -> draped lower hem
   const ringDefs = [
-    { kind: 'collar_in', rScale: 0.94, yBase: 0.016, cowlLift: 0.040 },
-    { kind: 'collar_top', rScale: 1.0, yBase: 0.020, cowlLift: 0.046 },
-    { kind: 'neck_seam', rScale: 1.06, yBase: 0.014, cowlLift: 0.008 },
-    { kind: 'mid_shoulder', rScale: 1.56, yBase: 0.004, cowlLift: 0.0 },
-    { kind: 'outer_drape', rScale: 2.08, yBase: -0.036, cowlLift: 0.0 },
-    { kind: 'under_lip', rScale: 1.96, yBase: -0.044, cowlLift: 0.0 },
+    { kind: 'collar_in', rScale: 0.95, yBase: 0.044, cowlLift: 0.048 },
+    { kind: 'collar_top', rScale: 1.01, yBase: 0.050, cowlLift: 0.050 },
+    { kind: 'neck_seam', rScale: 1.10, yBase: 0.045, cowlLift: 0.042 },
+    { kind: 'mid_shoulder', rScale: 1.58, yBase: 0.032, cowlLift: 0.026 },
+    { kind: 'outer_drape', rScale: 2.14, yBase: -0.032, cowlLift: 0.0 },
+    { kind: 'under_lip', rScale: 2.02, yBase: -0.041, cowlLift: 0.0 },
   ] as const;
 
   for (let r = 0; r < ringDefs.length; r++) {
@@ -598,27 +841,32 @@ function buildShoulderMantleGeometry(): THREE.BufferGeometry {
       const c = Math.cos(angle); // +X left, -X right
       const s = Math.sin(angle); // +Z front, -Z back
 
-      // Base neck ring half-axes: rx=0.114 (clears 0.098 neck), rzFront=0.094, rzBack=0.132
-      let rx = 0.114 * rd.rScale;
-      let rz = (s >= 0 ? 0.072 : 0.088) * rd.rScale;
+      // Base neck ring half-axes clearing neck + inner Jedi tunic collar wrap cleanly
+      let rx = 0.116 * rd.rScale;
+      let rz = (s >= 0 ? 0.088 : 0.104) * rd.rScale;
 
       if (rd.rScale > 1.2) {
-        // Expand cleanly over deltoids (+-0.238 m), upper chest (+0.146 m), and upper back (-0.184 m)
-        const tOut = (rd.rScale - 1.06) / (2.08 - 1.06);
-        rx = THREE.MathUtils.lerp(0.121, 0.238, tOut);
+        // Expand cleanly over tunic shoulders/deltoids (+-0.256 m), upper chest (+0.180 m), and upper back (-0.194 m)
+        const tOut = (rd.rScale - 1.10) / (2.14 - 1.10);
+        rx = THREE.MathUtils.lerp(0.132, 0.256, tOut);
         rz = s >= 0
-          ? THREE.MathUtils.lerp(0.086, 0.146, tOut)
-          : THREE.MathUtils.lerp(0.112, 0.184, tOut);
+          ? THREE.MathUtils.lerp(0.110, 0.180, tOut)
+          : THREE.MathUtils.lerp(0.132, 0.194, tOut);
       }
 
-      const sx = Math.sign(c) * Math.pow(Math.abs(c), 0.88);
-      const sz = Math.sign(s) * Math.pow(Math.abs(s), 0.90);
+      const sx = Math.sign(c) * Math.pow(Math.abs(c), 0.86);
+      const sz = Math.sign(s) * Math.pow(Math.abs(s), 0.88);
 
       // Upturned collar cowl rises around sides and back of neck, dipping into a V-notch in front (+Z)
-      const cowlMask = Math.max(0, 1 - Math.max(0, s) * 0.85);
-      // Outer drape dips lower across the back & chest V-clasp while curving smoothly over the deltoid caps
-      const shoulderArch = rd.rScale > 1.3 ? Math.pow(Math.abs(c), 1.6) * 0.016 : 0;
-      const backTailDrop = rd.rScale > 1.7 && s < 0 ? Math.pow(-s, 1.5) * 0.022 : 0;
+      const cowlMask = Math.max(0, 1 - Math.max(0, s) * 0.88);
+      // Smooth trapezius/deltoid arch clears upper shoulder & sleeve deltoid caps while front/rear hems drape low
+      const shoulderArch =
+        rd.rScale > 1.3 && rd.rScale < 1.8
+          ? Math.pow(Math.abs(c), 1.35) * 0.032
+          : rd.rScale >= 1.8
+            ? Math.pow(Math.abs(c), 1.45) * 0.096
+            : 0;
+      const backTailDrop = rd.rScale > 1.7 && s < 0 ? Math.pow(-s, 1.5) * 0.025 : 0;
       const chestVDrop = rd.rScale > 1.7 && s > 0 ? Math.pow(s, 1.8) * 0.014 : 0;
 
       const x = rx * sx;
@@ -1193,12 +1441,40 @@ export interface CharacterGearOptions {
   stripeColor?: THREE.ColorRepresentation;
 }
 
+interface TorsoStation {
+  center: THREE.Vector3;
+  left: THREE.Vector3;
+  up: THREE.Vector3;
+  fwd: THREE.Vector3;
+  rx: number;
+  rzFront: number;
+  rzBack: number;
+  shoulderLift: number;
+}
+
+interface DynamicMeshHandle {
+  mesh: THREE.Mesh;
+  geo: THREE.BufferGeometry;
+  posAttr: THREE.BufferAttribute;
+  buf: Float32Array;
+}
+
+interface SleeveRig {
+  side: 'L' | 'R';
+  group: THREE.Group;
+  body: DynamicMeshHandle;
+  cuff: DynamicMeshHandle;
+}
+
 /**
  * Attaches 2003 Clone Wars cel-shaded gear to an `Avatar`:
  * 1. Phase I 501st Clone Trooper Helmet tracked cleanly via world-space `head` + `spine[2]` basis
  *    (100% immune to bone local-axis quirks — never floats or faces backward).
  * 2. Sculpted shoulder mantle & upturned collar cowl with bronze clasps over `spine[2]` / `upper_arm.L/R`.
- * 3. Flowing real-time 7x9 (63-vertex) Verlet cloth-physics cloak/cape with wind billow, cloth flutter,
+ * 3. Contoured cel-shaded Jedi / Tactical Tunic Shirt (`shirtGroup`: `#2a364a` woven cloth + `#dfd8c8`
+ *    cream-ivory inner V-neck collar wrap + `#1d2636` surplice lapel & waist belt tuck + 3D diagonal
+ *    tactical chest strap) & fitted 3/4 upper-arm sleeves (`sleeveL`, `sleeveR` with `#1d2636` cuffs).
+ * 4. Flowing real-time 7x9 (63-vertex) Verlet cloth-physics cloak/cape with wind billow, cloth flutter,
  *    3 iterations of structural + shear + bend constraints, >2.0 m teleport auto-reset, and live
  *    multi-capsule torso/hips/back/legs collision.
  */
@@ -1207,7 +1483,23 @@ export class CharacterGear {
   readonly worldGroup = new THREE.Group();
   readonly helmetGroup: THREE.Group;
   readonly mantleGroup = new THREE.Group();
+  readonly shirtGroup = new THREE.Group();
+  readonly sleeveL = new THREE.Group();
+  readonly sleeveR = new THREE.Group();
   readonly capeMesh: THREE.Mesh;
+
+  private readonly tunicBody: DynamicMeshHandle;
+  private readonly collarUnder: DynamicMeshHandle;
+  private readonly collarBandR: DynamicMeshHandle;
+  private readonly collarBandL: DynamicMeshHandle;
+  private readonly lapelR: DynamicMeshHandle;
+  private readonly lapelL: DynamicMeshHandle;
+  private readonly waistBand: DynamicMeshHandle;
+  private readonly tacticalStrap: DynamicMeshHandle;
+  private readonly strapBuckleGroup = new THREE.Group();
+  private readonly sleeveRigL: SleeveRig;
+  private readonly sleeveRigR: SleeveRig;
+  private readonly torsoStations: TorsoStation[];
 
   private readonly capeGeo: THREE.BufferGeometry;
   private readonly capePosAttr: THREE.BufferAttribute;
@@ -1231,6 +1523,10 @@ export class CharacterGear {
   private readonly _headPos = new THREE.Vector3();
   private readonly _armLPos = new THREE.Vector3();
   private readonly _armRPos = new THREE.Vector3();
+  private readonly _forearmLPos = new THREE.Vector3();
+  private readonly _forearmRPos = new THREE.Vector3();
+  private readonly _handLPos = new THREE.Vector3();
+  private readonly _handRPos = new THREE.Vector3();
   private readonly _thighL = new THREE.Vector3();
   private readonly _thighR = new THREE.Vector3();
   private readonly _shinL = new THREE.Vector3();
@@ -1240,6 +1536,16 @@ export class CharacterGear {
   private readonly _midThigh = new THREE.Vector3();
   private readonly _midArm = new THREE.Vector3();
   private readonly _shoulderAnchor = new THREE.Vector3();
+
+  private readonly _pelvisAnchor = new THREE.Vector3();
+  private readonly _pelvisOrigin = new THREE.Vector3();
+  private readonly _pelvisLeft = new THREE.Vector3();
+  private readonly _pelvisUp = new THREE.Vector3();
+  private readonly _pelvisFwd = new THREE.Vector3();
+
+  private readonly _torsoLeft = new THREE.Vector3();
+  private readonly _torsoUp = new THREE.Vector3();
+  private readonly _torsoFwd = new THREE.Vector3();
 
   private readonly _chestLeft = new THREE.Vector3();
   private readonly _chestUp = new THREE.Vector3();
@@ -1253,6 +1559,34 @@ export class CharacterGear {
   private readonly _colY = new THREE.Vector3();
   private readonly _colZ = new THREE.Vector3();
   private readonly _basisMat = new THREE.Matrix4();
+
+  // Preallocated scratch vectors for zero-GC live tunic & 3/4 sleeve surface evaluation
+  private readonly _surfWorld = new THREE.Vector3();
+  private readonly _surfCenter = new THREE.Vector3();
+  private readonly _surfLeft = new THREE.Vector3();
+  private readonly _surfUp = new THREE.Vector3();
+  private readonly _surfFwd = new THREE.Vector3();
+  private readonly _buckleP0 = new THREE.Vector3();
+  private readonly _buckleP1 = new THREE.Vector3();
+  private readonly _buckleP2 = new THREE.Vector3();
+  private readonly _buckleTan = new THREE.Vector3();
+  private readonly _buckleBit = new THREE.Vector3();
+  private readonly _buckleNrm = new THREE.Vector3();
+
+  private readonly _upperDir = new THREE.Vector3();
+  private readonly _foreDir = new THREE.Vector3();
+  private readonly _elbowDir = new THREE.Vector3();
+  private readonly _armE0 = new THREE.Vector3();
+  private readonly _armSum = new THREE.Vector3();
+  private readonly _upperR1 = new THREE.Vector3();
+  private readonly _upperR2 = new THREE.Vector3();
+  private readonly _foreR1 = new THREE.Vector3();
+  private readonly _foreR2 = new THREE.Vector3();
+  private readonly _elbowR1 = new THREE.Vector3();
+  private readonly _elbowR2 = new THREE.Vector3();
+  private readonly _sleeveOrigin = new THREE.Vector3();
+  private readonly _sleeveRingC = new THREE.Vector3();
+  private readonly _sleevePt = new THREE.Vector3();
 
   private readonly _pinL = new THREE.Vector3();
   private readonly _pinC = new THREE.Vector3();
@@ -1269,6 +1603,26 @@ export class CharacterGear {
     this.worldGroup.name = 'CharacterGear';
 
     const { cloakMat, mantleMat, bronzeMat } = getCloakMaterials();
+    const {
+      tunicMat,
+      collarWrapMat,
+      collarUnderMat,
+      cuffTrimMat,
+      strapMat,
+      strapSteelMat,
+    } = getTunicMaterials();
+
+    // Preallocate 11 live torso spline stations (zero per-frame heap allocations)
+    this.torsoStations = Array.from({ length: TUNIC_ROWS }, () => ({
+      center: new THREE.Vector3(),
+      left: new THREE.Vector3(1, 0, 0),
+      up: new THREE.Vector3(0, 1, 0),
+      fwd: new THREE.Vector3(0, 0, 1),
+      rx: 0.15,
+      rzFront: 0.12,
+      rzBack: 0.12,
+      shoulderLift: 0,
+    }));
 
     // 1. 2003 Clone Wars 501st Clone Trooper Helmet
     this.helmetGroup = buildCloneTrooperHelmet(opts.stripeColor ?? 0x2a5ec4);
@@ -1287,8 +1641,8 @@ export class CharacterGear {
     claspGeo.rotateX(Math.PI * 0.5);
     for (const s of [-1, 1] as const) {
       const clasp = new THREE.Mesh(claspGeo, bronzeMat);
-      clasp.position.set(s * 0.104, -0.012, 0.126);
-      clasp.rotation.set(0.28, s * 0.28, 0);
+      clasp.position.set(s * 0.106, -0.006, 0.153);
+      clasp.rotation.set(0.26, s * 0.28, 0);
       clasp.castShadow = true;
       clasp.frustumCulled = false;
       addInkOutline(clasp, 1.07);
@@ -1296,8 +1650,8 @@ export class CharacterGear {
     }
 
     // Subtle draped bronze clasp cord across upper chest connecting the two clasps
-    const cord = new THREE.Mesh(new THREE.BoxGeometry(0.184, 0.008, 0.009), bronzeMat);
-    cord.position.set(0, -0.018, 0.135);
+    const cord = new THREE.Mesh(new THREE.BoxGeometry(0.188, 0.008, 0.009), bronzeMat);
+    cord.position.set(0, -0.012, 0.162);
     cord.rotation.x = 0.22;
     cord.castShadow = true;
     cord.frustumCulled = false;
@@ -1305,7 +1659,133 @@ export class CharacterGear {
 
     this.worldGroup.add(this.mantleGroup);
 
-    // 3. 7x9 = 63-vertex DoubleSide Toon Verlet Cloak / Cape Mesh
+    // 3. Fitted Cel-Shaded Jedi / Tactical Tunic Shirt (`shirtGroup`)
+    this.shirtGroup.name = 'JediTacticalTunic';
+    const tunicUvs = new Float32Array(TUNIC_VERTS * 2);
+    for (let r = 0; r < TUNIC_ROWS; r++) {
+      const v = (r / (TUNIC_ROWS - 1)) * 1.6;
+      for (let j = 0; j < TUNIC_COLS; j++) {
+        const o = (r * TUNIC_COLS + j) * 2;
+        tunicUvs[o] = (j / TUNIC_SEGS) * 2.0;
+        tunicUvs[o + 1] = v;
+      }
+    }
+    this.tunicBody = createDynamicMesh(
+      TUNIC_VERTS,
+      buildGridIndices(TUNIC_ROWS, TUNIC_COLS, false),
+      tunicUvs,
+      tunicMat,
+      1.022,
+    );
+    this.tunicBody.mesh.name = 'JediTunicBody';
+    this.shirtGroup.add(this.tunicBody.mesh);
+
+    // #dfd8c8 Cream-ivory inner V-neck Jedi collar wrap (layered under-shield + left-over-right surplice folds)
+    this.collarUnder = createDynamicMesh(
+      COLLAR_UNDER_VERTS,
+      buildGridIndices(COLLAR_UNDER_ROWS, COLLAR_UNDER_COLS, false),
+      null,
+      collarUnderMat,
+      0,
+    );
+    this.collarUnder.mesh.name = 'JediCollarWrapUnder';
+
+    this.collarBandR = createDynamicMesh(
+      COLLAR_BAND_VERTS,
+      buildGridIndices(COLLAR_BAND_STATIONS, COLLAR_BAND_COLS, false),
+      null,
+      collarWrapMat,
+      0,
+    );
+    this.collarBandR.mesh.name = 'JediCollarWrapRight';
+
+    this.collarBandL = createDynamicMesh(
+      COLLAR_BAND_VERTS,
+      buildGridIndices(COLLAR_BAND_STATIONS, COLLAR_BAND_COLS, false),
+      null,
+      collarWrapMat,
+      0,
+    );
+    this.collarBandL.mesh.name = 'JediCollarWrapLeft';
+    this.shirtGroup.add(this.collarUnder.mesh, this.collarBandR.mesh, this.collarBandL.mesh);
+
+    // #1d2636 Outer Jedi surplice V-lapel trim + contoured waist belt-tuck trim meeting DenimJeans waistband
+    this.lapelR = createDynamicMesh(
+      LAPEL_VERTS,
+      buildGridIndices(LAPEL_STATIONS, LAPEL_COLS, false),
+      null,
+      cuffTrimMat,
+      0,
+    );
+    this.lapelR.mesh.name = 'JediSurpliceLapelRight';
+
+    this.lapelL = createDynamicMesh(
+      LAPEL_VERTS,
+      buildGridIndices(LAPEL_STATIONS, LAPEL_COLS, false),
+      null,
+      cuffTrimMat,
+      0,
+    );
+    this.lapelL.mesh.name = 'JediSurpliceLapelLeft';
+
+    this.waistBand = createDynamicMesh(
+      WAIST_BAND_VERTS,
+      buildGridIndices(WAIST_BAND_ROWS, TUNIC_COLS, false),
+      null,
+      cuffTrimMat,
+      1.018,
+    );
+    this.waistBand.mesh.name = 'JediWaistTuckBand';
+    this.shirtGroup.add(this.lapelR.mesh, this.lapelL.mesh, this.waistBand.mesh);
+
+    // 3D Diagonal Tactical Chest Strap + Cel-Shaded Bronze/Gunmetal Chest Buckle
+    this.tacticalStrap = createDynamicMesh(
+      STRAP_VERTS,
+      buildGridIndices(STRAP_COLS, STRAP_STATIONS, false),
+      null,
+      strapMat,
+      1.016,
+    );
+    this.tacticalStrap.mesh.name = 'JediDiagonalChestStrap';
+    this.shirtGroup.add(this.tacticalStrap.mesh);
+
+    this.strapBuckleGroup.name = 'TacticalChestStrapBuckle';
+    const bFrameHoriz = new THREE.BoxGeometry(0.044, 0.0065, 0.009);
+    const bFrameVert = new THREE.BoxGeometry(0.0065, 0.042, 0.009);
+    const bTop = new THREE.Mesh(bFrameHoriz, bronzeMat);
+    bTop.position.set(0, 0.0175, 0.003);
+    const bBot = new THREE.Mesh(bFrameHoriz, bronzeMat);
+    bBot.position.set(0, -0.0175, 0.003);
+    const bLeft = new THREE.Mesh(bFrameVert, bronzeMat);
+    bLeft.position.set(0.0188, 0, 0.003);
+    const bRight = new THREE.Mesh(bFrameVert, bronzeMat);
+    bRight.position.set(-0.0188, 0, 0.003);
+    const bPinBar = new THREE.Mesh(new THREE.BoxGeometry(0.0055, 0.036, 0.0105), strapSteelMat);
+    bPinBar.position.set(0, 0, 0.004);
+    const bProng = new THREE.Mesh(new THREE.BoxGeometry(0.019, 0.0048, 0.011), strapSteelMat);
+    bProng.position.set(-0.007, 0, 0.005);
+    const bKeeper = new THREE.Mesh(new THREE.BoxGeometry(0.010, 0.040, 0.010), cuffTrimMat);
+    bKeeper.position.set(0.034, 0, 0.002);
+    addInkOutline(bKeeper, 1.07);
+    this.strapBuckleGroup.add(bTop, bBot, bLeft, bRight, bPinBar, bProng, bKeeper);
+    this.strapBuckleGroup.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        if ((m.material as THREE.Material).side !== THREE.BackSide) m.castShadow = true;
+        m.frustumCulled = false;
+      }
+    });
+    this.shirtGroup.add(this.strapBuckleGroup);
+    this.worldGroup.add(this.shirtGroup);
+
+    // 4. Fitted 3/4 Upper-Arm -> Upper-Forearm Sleeves (`sleeveL`, `sleeveR`) with #1d2636 Cuff Trim
+    this.sleeveL.name = 'JediTunicSleeve_L';
+    this.sleeveR.name = 'JediTunicSleeve_R';
+    this.sleeveRigL = this.createSleeveRig('L', this.sleeveL, tunicMat, cuffTrimMat);
+    this.sleeveRigR = this.createSleeveRig('R', this.sleeveR, tunicMat, cuffTrimMat);
+    this.worldGroup.add(this.sleeveL, this.sleeveR);
+
+    // 5. 7x9 = 63-vertex DoubleSide Toon Verlet Cloak / Cape Mesh
     const uvs = new Float32Array(CAPE_VERTS * 2);
     for (let r = 0; r < CAPE_ROWS; r++) {
       // v = 1.0 at top shoulder (Canvas y=0), v = 0.0 at bottom hem (Canvas y=255 -> bronze hem border stripe!)
@@ -1372,15 +1852,37 @@ export class CharacterGear {
     this.userVisible = v;
     const vis = v && this.avatar.root.visible;
     this.worldGroup.visible = vis;
+    this.helmetGroup.visible = vis;
+    this.mantleGroup.visible = vis;
+    this.shirtGroup.visible = vis;
+    this.sleeveL.visible = vis;
+    this.sleeveR.visible = vis;
+    this.capeMesh.visible = vis;
     if (!vis) this.needsReset = true;
   }
 
   dispose(): void {
+    this.shirtGroup.removeFromParent();
+    this.sleeveL.removeFromParent();
+    this.sleeveR.removeFromParent();
+    this.helmetGroup.removeFromParent();
+    this.mantleGroup.removeFromParent();
+    this.capeMesh.removeFromParent();
     this.worldGroup.removeFromParent();
-    this.worldGroup.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.isMesh && m.geometry) m.geometry.dispose();
-    });
+    for (const root of [
+      this.shirtGroup,
+      this.sleeveL,
+      this.sleeveR,
+      this.helmetGroup,
+      this.mantleGroup,
+      this.capeMesh,
+      this.worldGroup,
+    ]) {
+      root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh && m.geometry) m.geometry.dispose();
+      });
+    }
   }
 
   /** Snaps helmet, shoulder mantle, and all 63 cloak vertices cleanly to the current animated pose. */
@@ -1402,6 +1904,12 @@ export class CharacterGear {
 
     const vis = this.userVisible && this.avatar.root.visible;
     this.worldGroup.visible = vis;
+    this.helmetGroup.visible = vis;
+    this.mantleGroup.visible = vis;
+    this.shirtGroup.visible = vis;
+    this.sleeveL.visible = vis;
+    this.sleeveR.visible = vis;
+    this.capeMesh.visible = vis;
     if (!vis) {
       this.needsReset = true;
       return;
@@ -1478,6 +1986,10 @@ export class CharacterGear {
     this.avatar.head.getWorldPosition(this._headPos);
     this.avatar.arm.L[0].getWorldPosition(this._armLPos);
     this.avatar.arm.R[0].getWorldPosition(this._armRPos);
+    this.avatar.arm.L[1].getWorldPosition(this._forearmLPos);
+    this.avatar.arm.R[1].getWorldPosition(this._forearmRPos);
+    this.avatar.arm.L[2].getWorldPosition(this._handLPos);
+    this.avatar.arm.R[2].getWorldPosition(this._handRPos);
     this.avatar.leg.L[0].getWorldPosition(this._thighL);
     this.avatar.leg.R[0].getWorldPosition(this._thighR);
     this.avatar.leg.L[1].getWorldPosition(this._shinL);
@@ -1577,7 +2089,727 @@ export class CharacterGear {
       .addScaledVector(this._headFwd, -0.005 * scale);
     this.helmetGroup.scale.setScalar(scale);
 
+    // 3. Live world-space Jedi Tunic (`shirtGroup`) & 3/4 Upper-Arm Sleeves (`sleeveL`, `sleeveR`)
+    this.syncTunicAndSleeves(scale);
+
     return scale;
+  }
+
+  private createSleeveRig(
+    side: 'L' | 'R',
+    group: THREE.Group,
+    tunicMat: THREE.Material,
+    cuffMat: THREE.Material,
+  ): SleeveRig {
+    const uvs = new Float32Array(SLEEVE_VERTS * 2);
+    for (let r = 0; r < SLEEVE_ROWS; r++) {
+      const v = (r / (SLEEVE_ROWS - 1)) * 1.15;
+      for (let j = 0; j < SLEEVE_COLS; j++) {
+        const o = (r * SLEEVE_COLS + j) * 2;
+        uvs[o] = j / SLEEVE_SEGS;
+        uvs[o + 1] = v;
+      }
+    }
+    // Rings advance distally along +D where (R1, R2, D) is right-handed (R1 x R2 = +D),
+    // so flipWinding=true ((v00, v01, v11) & (v00, v11, v10)) yields outward CCW normals on both L & R!
+    const body = createDynamicMesh(
+      SLEEVE_VERTS,
+      buildGridIndices(SLEEVE_ROWS, SLEEVE_COLS, true),
+      uvs,
+      tunicMat,
+      1.028,
+    );
+    body.mesh.name = `JediTunicSleeveBody_${side}`;
+
+    const cuff = createDynamicMesh(
+      CUFF_VERTS,
+      buildGridIndices(CUFF_ROWS, SLEEVE_COLS, true),
+      null,
+      cuffMat,
+      1.030,
+    );
+    cuff.mesh.name = `JediTunicSleeveCuff_${side}`;
+
+    group.add(body.mesh, cuff.mesh);
+    return { side, group, body, cuff };
+  }
+
+  private setBlendedBasis(
+    outLeft: THREE.Vector3,
+    outUp: THREE.Vector3,
+    outFwd: THREE.Vector3,
+    leftA: THREE.Vector3,
+    upA: THREE.Vector3,
+    leftB: THREE.Vector3,
+    upB: THREE.Vector3,
+    t: number,
+  ): void {
+    outUp.copy(upA).multiplyScalar(1 - t).addScaledVector(upB, t);
+    if (outUp.lengthSq() < 1e-8) outUp.set(0, 1, 0);
+    else outUp.normalize();
+
+    outLeft.copy(leftA).multiplyScalar(1 - t).addScaledVector(leftB, t);
+    outLeft.addScaledVector(outUp, -outLeft.dot(outUp));
+    if (outLeft.lengthSq() < 1e-8) outLeft.set(1, 0, 0);
+    else outLeft.normalize();
+
+    outFwd.crossVectors(outLeft, outUp);
+    if (outFwd.lengthSq() < 1e-8) outFwd.set(0, 0, 1);
+    else outFwd.normalize();
+    outUp.crossVectors(outFwd, outLeft).normalize();
+  }
+
+  /**
+   * Evaluates a point `(rowFloat, angle, radialLift)` on the live 11-station spine-tracked torso
+   * surface and writes its `shirtGroup`-local coordinates directly into `buf[vertIdx * 3]`.
+   */
+  private writeTorsoLocalPoint(
+    buf: Float32Array,
+    vertIdx: number,
+    rowFloat: number,
+    angle: number,
+    radialLift: number,
+    scale: number,
+  ): void {
+    const clamped = THREE.MathUtils.clamp(rowFloat, 0, TUNIC_ROWS - 1);
+    const r0 = Math.min(TUNIC_ROWS - 2, Math.floor(clamped));
+    const r1 = r0 + 1;
+    const f = clamped - r0;
+
+    const st0 = this.torsoStations[r0];
+    const st1 = this.torsoStations[r1];
+
+    this._surfCenter.lerpVectors(st0.center, st1.center, f);
+    this.setBlendedBasis(
+      this._surfLeft,
+      this._surfUp,
+      this._surfFwd,
+      st0.left,
+      st0.up,
+      st1.left,
+      st1.up,
+      f,
+    );
+
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    const sx = Math.sign(c) * Math.pow(Math.abs(c), 0.80);
+    const sz = Math.sign(s) * Math.pow(Math.abs(s), 0.82);
+
+    const rx = (THREE.MathUtils.lerp(st0.rx, st1.rx, f) + radialLift) * scale;
+    const baseRz =
+      s >= 0
+        ? THREE.MathUtils.lerp(st0.rzFront, st1.rzFront, f)
+        : THREE.MathUtils.lerp(st0.rzBack, st1.rzBack, f);
+    const rz = (baseRz + radialLift) * scale;
+    const shLift = THREE.MathUtils.lerp(st0.shoulderLift, st1.shoulderLift, f) * scale;
+    const archMask = Math.max(0, 1 - Math.max(0, s) * 0.85);
+
+    this._surfWorld
+      .copy(this._surfCenter)
+      .addScaledVector(this._surfLeft, rx * sx)
+      .addScaledVector(this._surfUp, shLift * archMask)
+      .addScaledVector(this._surfFwd, rz * sz);
+
+    const dx = this._surfWorld.x - this._spine1Pos.x;
+    const dy = this._surfWorld.y - this._spine1Pos.y;
+    const dz = this._surfWorld.z - this._spine1Pos.z;
+    const invScale = 1 / scale;
+
+    const o = vertIdx * 3;
+    buf[o] = (dx * this._torsoLeft.x + dy * this._torsoLeft.y + dz * this._torsoLeft.z) * invScale;
+    buf[o + 1] = (dx * this._torsoUp.x + dy * this._torsoUp.y + dz * this._torsoUp.z) * invScale;
+    buf[o + 2] = (dx * this._torsoFwd.x + dy * this._torsoFwd.y + dz * this._torsoFwd.z) * invScale;
+  }
+
+  /**
+   * Updates `shirtGroup` (`hips -> spine[0] -> spine[1] -> spine[2] -> shoulderAnchor`) and
+   * `sleeveL` / `sleeveR` (`upper_arm -> forearm -> hand`) in world space with zero heap allocations.
+   */
+  private syncTunicAndSleeves(scale: number): void {
+    // 1. Pelvis / DenimJeans waistband basis (100% matched to DenimJeans.computePelvisPose)
+    this._pelvisLeft.subVectors(this._thighL, this._thighR);
+    if (this._pelvisLeft.lengthSq() > 1e-8) this._pelvisLeft.normalize();
+    else this._pelvisLeft.copy(this._chestLeft);
+
+    this._pelvisAnchor.copy(this._hipsPos).multiplyScalar(0.35).addScaledVector(this._midThigh, 0.65);
+    this._pelvisUp.subVectors(this._spine0Pos, this._pelvisAnchor);
+    if (this._pelvisUp.lengthSq() < 1e-8) this._pelvisUp.set(0, 1, 0);
+    else this._pelvisUp.normalize();
+
+    this._pelvisFwd.crossVectors(this._pelvisLeft, this._pelvisUp);
+    if (this._pelvisFwd.lengthSq() < 1e-8) this._pelvisFwd.copy(this._chestFwd);
+    else this._pelvisFwd.normalize();
+    this._pelvisUp.crossVectors(this._pelvisFwd, this._pelvisLeft).normalize();
+
+    this._pelvisOrigin
+      .copy(this._midThigh)
+      .addScaledVector(this._pelvisUp, 0.022 * scale)
+      .addScaledVector(this._pelvisFwd, -0.003 * scale);
+
+    // 2. Mid-torso reference basis for shirtGroup (anchored at geometric torso center `_spine1Pos`)
+    this._torsoUp.subVectors(this._spine2Pos, this._spine0Pos);
+    if (this._torsoUp.lengthSq() < 1e-8) this._torsoUp.copy(this._chestUp);
+    else this._torsoUp.normalize();
+
+    this._torsoLeft
+      .copy(this._pelvisLeft)
+      .multiplyScalar(0.45)
+      .addScaledVector(this._chestLeft, 0.55);
+    this._torsoLeft.addScaledVector(this._torsoUp, -this._torsoLeft.dot(this._torsoUp));
+    if (this._torsoLeft.lengthSq() < 1e-8) this._torsoLeft.copy(this._chestLeft);
+    else this._torsoLeft.normalize();
+
+    this._torsoFwd.crossVectors(this._torsoLeft, this._torsoUp);
+    if (this._torsoFwd.lengthSq() < 1e-8) this._torsoFwd.copy(this._chestFwd);
+    else this._torsoFwd.normalize();
+    this._torsoUp.crossVectors(this._torsoFwd, this._torsoLeft).normalize();
+
+    this._basisMat.makeBasis(this._torsoLeft, this._torsoUp, this._torsoFwd);
+    this.shirtGroup.quaternion.setFromRotationMatrix(this._basisMat);
+    this.shirtGroup.position.copy(this._spine1Pos);
+    this.shirtGroup.scale.setScalar(scale);
+
+    // 3. Populate 11 live spine stations from deep inside DenimJeans belt up to helmet neck seal
+    const st = this.torsoStations;
+
+    // r=0: Closed inner waist-tuck bottom cap inside DenimJeans pelvis yoke
+    st[0].left.copy(this._pelvisLeft);
+    st[0].up.copy(this._pelvisUp);
+    st[0].fwd.copy(this._pelvisFwd);
+    st[0].center.copy(this._pelvisOrigin).addScaledVector(this._pelvisUp, 0.068 * scale);
+    st[0].rx = 0.072; st[0].rzFront = 0.056; st[0].rzBack = 0.056; st[0].shoulderLift = 0;
+
+    // r=1: Deep belt tuck inside DenimJeans leather belt (belt rx=0.161..0.166, rz=0.122..0.124)
+    st[1].left.copy(this._pelvisLeft);
+    st[1].up.copy(this._pelvisUp);
+    st[1].fwd.copy(this._pelvisFwd);
+    st[1].center
+      .copy(this._pelvisOrigin)
+      .addScaledVector(this._pelvisUp, 0.072 * scale)
+      .addScaledVector(this._pelvisFwd, 0.003 * scale);
+    st[1].rx = 0.139; st[1].rzFront = 0.106; st[1].rzBack = 0.106; st[1].shoulderLift = 0;
+
+    // r=2: DenimJeans top waistband entry (pelvisYoke top lip y=0.110, rx=0.154, rz=0.116)
+    st[2].left.copy(this._pelvisLeft);
+    st[2].up.copy(this._pelvisUp);
+    st[2].fwd.copy(this._pelvisFwd);
+    st[2].center
+      .copy(this._pelvisOrigin)
+      .addScaledVector(this._pelvisUp, 0.109 * scale)
+      .addScaledVector(this._pelvisFwd, 0.002 * scale);
+    st[2].rx = 0.147; st[2].rzFront = 0.111; st[2].rzBack = 0.110; st[2].shoulderLift = 0;
+
+    // r=3: Bloused Jedi tunic waist fold right above DenimJeans waistband
+    this.setBlendedBasis(st[3].left, st[3].up, st[3].fwd, this._pelvisLeft, this._pelvisUp, this._torsoLeft, this._torsoUp, 0.25);
+    this._tmp.lerpVectors(this._spine0Pos, this._spine1Pos, 0.28);
+    st[3].center
+      .copy(this._pelvisOrigin)
+      .addScaledVector(this._pelvisUp, 0.130 * scale)
+      .multiplyScalar(0.66)
+      .addScaledVector(this._tmp, 0.34)
+      .addScaledVector(st[3].fwd, 0.010 * scale);
+    st[3].rx = 0.156; st[3].rzFront = 0.126; st[3].rzBack = 0.112; st[3].shoulderLift = 0;
+
+    // r=4: Lower abdomen & obliques
+    this.setBlendedBasis(st[4].left, st[4].up, st[4].fwd, this._pelvisLeft, this._pelvisUp, this._torsoLeft, this._torsoUp, 0.65);
+    st[4].center
+      .lerpVectors(this._spine0Pos, this._spine1Pos, 0.62)
+      .addScaledVector(st[4].fwd, 0.018 * scale);
+    st[4].rx = 0.152; st[4].rzFront = 0.128; st[4].rzBack = 0.114; st[4].shoulderLift = 0;
+
+    // r=5: Mid-torso / solar plexus
+    st[5].left.copy(this._torsoLeft);
+    st[5].up.copy(this._torsoUp);
+    st[5].fwd.copy(this._torsoFwd);
+    st[5].center
+      .lerpVectors(this._spine1Pos, this._spine2Pos, 0.22)
+      .addScaledVector(this._torsoFwd, 0.014 * scale);
+    st[5].rx = 0.165; st[5].rzFront = 0.132; st[5].rzBack = 0.128; st[5].shoulderLift = 0;
+
+    // r=6: Athletic pectoral chest & latissimus back
+    this.setBlendedBasis(st[6].left, st[6].up, st[6].fwd, this._torsoLeft, this._torsoUp, this._chestLeft, this._chestUp, 0.62);
+    st[6].center
+      .lerpVectors(this._spine1Pos, this._spine2Pos, 0.88)
+      .addScaledVector(st[6].fwd, -0.004 * scale);
+    st[6].rx = 0.184; st[6].rzFront = 0.144; st[6].rzBack = 0.162; st[6].shoulderLift = 0;
+
+    // r=7: Upper chest & armpit / deltoid junction (just below mantleGroup hem)
+    st[7].left.copy(this._chestLeft);
+    st[7].up.copy(this._chestUp);
+    st[7].fwd.copy(this._chestFwd);
+    st[7].center
+      .copy(this._shoulderAnchor)
+      .addScaledVector(this._chestUp, -0.048 * scale)
+      .addScaledVector(this._chestFwd, -0.006 * scale);
+    st[7].rx = 0.206; st[7].rzFront = 0.156; st[7].rzBack = 0.170; st[7].shoulderLift = 0;
+
+    // r=8: Clavicle & trapezius shoulder arch tucked cleanly inside mantleGroup
+    st[8].left.copy(this._chestLeft);
+    st[8].up.copy(this._chestUp);
+    st[8].fwd.copy(this._chestFwd);
+    st[8].center
+      .copy(this._shoulderAnchor)
+      .addScaledVector(this._chestUp, 0.016 * scale)
+      .addScaledVector(this._chestFwd, -0.008 * scale);
+    st[8].rx = 0.194; st[8].rzFront = 0.132; st[8].rzBack = 0.156; st[8].shoulderLift = 0.052;
+
+    // r=9: Upper neck collar ring tucked into Clone Trooper helmet dark neck gasket
+    st[9].left.copy(this._chestLeft);
+    st[9].up.copy(this._chestUp);
+    st[9].fwd.copy(this._chestFwd);
+    st[9].center
+      .copy(this._shoulderAnchor)
+      .addScaledVector(this._chestUp, 0.052 * scale)
+      .addScaledVector(this._chestFwd, -0.010 * scale);
+    st[9].rx = 0.105; st[9].rzFront = 0.082; st[9].rzBack = 0.108; st[9].shoulderLift = 0.038;
+
+    // r=10: Closed inner top neck cap
+    st[10].left.copy(this._chestLeft);
+    st[10].up.copy(this._chestUp);
+    st[10].fwd.copy(this._chestFwd);
+    st[10].center
+      .copy(this._shoulderAnchor)
+      .addScaledVector(this._chestUp, 0.076 * scale)
+      .addScaledVector(this._chestFwd, -0.008 * scale);
+    st[10].rx = 0.044; st[10].rzFront = 0.036; st[10].rzBack = 0.046; st[10].shoulderLift = 0.014;
+
+    // 4. Write main contoured #2a364a Jedi Tunic vertices in shirtGroup local space
+    const invScale = 1 / scale;
+    const tBuf = this.tunicBody.buf;
+    for (let r = 0; r < TUNIC_ROWS; r++) {
+      const s = st[r];
+      const rxS = s.rx * scale;
+      const rzFS = s.rzFront * scale;
+      const rzBS = s.rzBack * scale;
+      const shLiftS = s.shoulderLift * scale;
+
+      for (let j = 0; j < TUNIC_COLS; j++) {
+        const sinA = TUNIC_SIN[j];
+        const sx = TUNIC_POW_X[j];
+        const sz = TUNIC_POW_Z[j];
+        const rz = sinA >= 0 ? rzFS : rzBS;
+        const archMask = shLiftS > 0 ? Math.max(0, 1 - Math.max(0, sinA) * 0.85) : 0;
+
+        this._surfWorld
+          .copy(s.center)
+          .addScaledVector(s.left, rxS * sx)
+          .addScaledVector(s.up, shLiftS * archMask)
+          .addScaledVector(s.fwd, rz * sz);
+
+        const dx = this._surfWorld.x - this._spine1Pos.x;
+        const dy = this._surfWorld.y - this._spine1Pos.y;
+        const dz = this._surfWorld.z - this._spine1Pos.z;
+        const o = (r * TUNIC_COLS + j) * 3;
+        tBuf[o] = (dx * this._torsoLeft.x + dy * this._torsoLeft.y + dz * this._torsoLeft.z) * invScale;
+        tBuf[o + 1] = (dx * this._torsoUp.x + dy * this._torsoUp.y + dz * this._torsoUp.z) * invScale;
+        tBuf[o + 2] = (dx * this._torsoFwd.x + dy * this._torsoFwd.y + dz * this._torsoFwd.z) * invScale;
+      }
+    }
+    this.finalizeDynamicMesh(this.tunicBody);
+
+    // 5. #dfd8c8 Cream-Ivory Inner V-Neck Collar Wrap (under-shield + left-over-right surplice folds)
+    const halfPI = Math.PI * 0.5;
+    for (let r = 0; r < COLLAR_UNDER_ROWS; r++) {
+      const tr = r / (COLLAR_UNDER_ROWS - 1); // 0 at sternum V-point -> 1 at upper neck
+      const rowF = THREE.MathUtils.lerp(5.15, 9.0, tr);
+      const halfAng = THREE.MathUtils.lerp(0.03, 1.02, Math.pow(tr, 0.86));
+      for (let c = 0; c < COLLAR_UNDER_COLS; c++) {
+        const u = c / (COLLAR_UNDER_COLS - 1);
+        const ang = halfPI + THREE.MathUtils.lerp(-halfAng, halfAng, u);
+        this.writeTorsoLocalPoint(
+          this.collarUnder.buf,
+          r * COLLAR_UNDER_COLS + c,
+          rowF,
+          ang,
+          0.0022,
+          scale,
+        );
+      }
+    }
+    this.finalizeDynamicMesh(this.collarUnder);
+
+    // Right inner cream-ivory collar wrap band (tucks beneath left band at sternum V)
+    this.writeSurfaceRibbon(
+      this.collarBandR.buf,
+      COLLAR_BAND_STATIONS,
+      5.25,
+      9.0,
+      halfPI - 0.03,
+      halfPI + 0.96,
+      0.13,
+      0.24,
+      0.0018,
+      0.0036,
+      scale,
+    );
+    this.finalizeDynamicMesh(this.collarBandR);
+
+    // Left overlapping cream-ivory collar wrap band (classic Jedi left-over-right surplice V)
+    this.writeSurfaceRibbon(
+      this.collarBandL.buf,
+      COLLAR_BAND_STATIONS,
+      5.05,
+      9.0,
+      halfPI + 0.11,
+      halfPI - 0.96,
+      0.13,
+      0.24,
+      0.0024,
+      0.0046,
+      scale,
+    );
+    this.finalizeDynamicMesh(this.collarBandL);
+
+    // 6. #1d2636 Outer Jedi Surplice V-Lapel Edging & Waist Belt-Tuck Sash Band
+    this.writeSurfaceRibbon(
+      this.lapelR.buf,
+      LAPEL_STATIONS,
+      5.22,
+      8.85,
+      halfPI + 0.07,
+      halfPI + 1.05,
+      0.085,
+      0.13,
+      0.0020,
+      0.0050,
+      scale,
+    );
+    this.finalizeDynamicMesh(this.lapelR);
+
+    this.writeSurfaceRibbon(
+      this.lapelL.buf,
+      LAPEL_STATIONS,
+      2.65,
+      8.85,
+      halfPI + 0.32,
+      halfPI - 1.05,
+      0.075,
+      0.13,
+      0.0022,
+      0.0055,
+      scale,
+    );
+    this.finalizeDynamicMesh(this.lapelL);
+
+    // Contoured #1d2636 waist belt-tuck trim band right where tunic meets DenimJeans waistband
+    const waistRows = [2.02, 2.08, 2.66, 2.74];
+    const waistLifts = [0.0008, 0.0032, 0.0032, 0.0008];
+    for (let r = 0; r < WAIST_BAND_ROWS; r++) {
+      for (let j = 0; j < TUNIC_COLS; j++) {
+        const ang = (j / TUNIC_SEGS) * Math.PI * 2;
+        this.writeTorsoLocalPoint(
+          this.waistBand.buf,
+          r * TUNIC_COLS + j,
+          waistRows[r],
+          ang,
+          waistLifts[r],
+          scale,
+        );
+      }
+    }
+    this.finalizeDynamicMesh(this.waistBand);
+
+    // 7. 3D Beveled Diagonal Tactical Chest Strap (left shoulder -> sternum -> right hip -> back)
+    const strapRowOffsets = [-0.24, -0.19, 0.19, 0.24];
+    const strapLifts = [0.0018, 0.0068, 0.0068, 0.0018];
+    for (let i = 0; i < STRAP_STATIONS; i++) {
+      const ang = (i / STRAP_SEGS) * Math.PI * 2;
+      const rowCenter = 5.28 + 2.32 * Math.cos(ang);
+      for (let k = 0; k < STRAP_COLS; k++) {
+        // Store layout: row=k (bottom->top across strap width), col=i (around torso 0..2PI)
+        this.writeTorsoLocalPoint(
+          this.tacticalStrap.buf,
+          k * STRAP_STATIONS + i,
+          rowCenter + strapRowOffsets[k],
+          ang,
+          strapLifts[k],
+          scale,
+        );
+      }
+    }
+    this.finalizeDynamicMesh(this.tacticalStrap);
+
+    // Orient & place 3D bronze/gunmetal tactical strap buckle on front-left pectoral
+    const bAng = Math.PI * 0.34;
+    const bAngNext = bAng + 0.08;
+    const bRow0 = 5.28 + 2.32 * Math.cos(bAng);
+    const bRow1 = 5.28 + 2.32 * Math.cos(bAngNext);
+    this.sampleLocalVec(bRow0, bAng, 0.0070, scale, this._buckleP0);
+    this.sampleLocalVec(bRow1, bAngNext, 0.0070, scale, this._buckleP1);
+    this.sampleLocalVec(bRow0 + 0.22, bAng, 0.0070, scale, this._buckleP2);
+
+    this._buckleTan.subVectors(this._buckleP1, this._buckleP0).normalize();
+    this._buckleBit.subVectors(this._buckleP2, this._buckleP0);
+    this._buckleBit.addScaledVector(this._buckleTan, -this._buckleBit.dot(this._buckleTan)).normalize();
+    this._buckleNrm.crossVectors(this._buckleTan, this._buckleBit).normalize();
+    this._buckleBit.crossVectors(this._buckleNrm, this._buckleTan).normalize();
+
+    this._basisMat.makeBasis(this._buckleTan, this._buckleBit, this._buckleNrm);
+    this.strapBuckleGroup.quaternion.setFromRotationMatrix(this._basisMat);
+    this.strapBuckleGroup.position.copy(this._buckleP0);
+
+    // 8. Update Fitted 3/4 Upper-Arm -> Upper-Forearm Sleeves (`sleeveL`, `sleeveR`)
+    this.updateSleeveRig(this.sleeveRigL, this._armLPos, this._forearmLPos, this._handLPos, 1, scale);
+    this.updateSleeveRig(this.sleeveRigR, this._armRPos, this._forearmRPos, this._handRPos, -1, scale);
+  }
+
+  private sampleLocalVec(
+    rowFloat: number,
+    angle: number,
+    lift: number,
+    scale: number,
+    out: THREE.Vector3,
+  ): void {
+    // Reuse scratch slot 0 via temporary 3-float read without allocating
+    const tmpArr = this._buckleScratch;
+    this.writeTorsoLocalPoint(tmpArr, 0, rowFloat, angle, lift, scale);
+    out.set(tmpArr[0], tmpArr[1], tmpArr[2]);
+  }
+  private readonly _buckleScratch = new Float32Array(3);
+
+  /**
+   * Writes a 4-column 3D beveled ribbon along `(rowStart, angStart) -> (rowEnd, angEnd)`
+   * with outward CCW front normals (`c = 0..3` increasing angle from left `+X` toward right `-X`).
+   */
+  private writeSurfaceRibbon(
+    buf: Float32Array,
+    stations: number,
+    rowStart: number,
+    rowEnd: number,
+    angStart: number,
+    angEnd: number,
+    halfAngStart: number,
+    halfAngEnd: number,
+    edgeLift: number,
+    faceLift: number,
+    scale: number,
+  ): void {
+    const colOffsets = [-1.0, -0.74, 0.74, 1.0];
+    const colLifts = [edgeLift, faceLift, faceLift, edgeLift];
+    for (let r = 0; r < stations; r++) {
+      const t = r / (stations - 1);
+      const rowF = THREE.MathUtils.lerp(rowStart, rowEnd, t);
+      const angC = THREE.MathUtils.lerp(angStart, angEnd, t);
+      const halfW = THREE.MathUtils.lerp(halfAngStart, halfAngEnd, t);
+      for (let c = 0; c < 4; c++) {
+        this.writeTorsoLocalPoint(
+          buf,
+          r * 4 + c,
+          rowF,
+          angC + colOffsets[c] * halfW,
+          colLifts[c],
+          scale,
+        );
+      }
+    }
+  }
+
+  /**
+   * Parallel-transported twist-free 3/4 sleeve tracking from live `upper_arm -> forearm -> hand`
+   * world positions with mitered elbow bend & live shoulder-mantle ceiling clearance clamp.
+   */
+  private updateSleeveRig(
+    rig: SleeveRig,
+    upperPos: THREE.Vector3,
+    forearmPos: THREE.Vector3,
+    handPos: THREE.Vector3,
+    sideSign: 1 | -1,
+    scale: number,
+  ): void {
+    this._upperDir.subVectors(forearmPos, upperPos);
+    let upperLen = this._upperDir.length();
+    if (upperLen < 1e-5) {
+      this._upperDir.copy(this._chestUp).negate();
+      upperLen = 0.267 * scale;
+    } else {
+      this._upperDir.divideScalar(upperLen);
+    }
+
+    this._foreDir.subVectors(handPos, forearmPos);
+    let foreLen = this._foreDir.length();
+    if (foreLen < 1e-5) {
+      this._foreDir.copy(this._upperDir);
+      foreLen = 0.265 * scale;
+    } else {
+      this._foreDir.divideScalar(foreLen);
+    }
+
+    // Closed-form minimal-arc parallel transport from bind arm axis `e0 = sideSign * chestLeft` -> `upperDir`
+    // Guarantees (R1, R2, D) is right-handed (R1 x R2 = +D) with zero twist pop on both L & R arms!
+    this._armE0.copy(this._chestLeft).multiplyScalar(sideSign);
+    // Notice: for sideSign = +1 (e0 = +chestLeft), chestUp x chestFwd = +chestLeft = e0.
+    // For sideSign = -1 (e0 = -chestLeft), (-chestUp) x chestFwd = -chestLeft = e0!
+    const baseR1 = this._tmp.copy(this._chestUp).multiplyScalar(sideSign);
+    const baseR2 = this._chestFwd;
+
+    const dotE0 = this._armE0.dot(this._upperDir);
+    if (dotE0 > -0.94) {
+      this._armSum.addVectors(this._armE0, this._upperDir);
+      const invDen = 1 / (1 + dotE0);
+      this._upperR1
+        .copy(baseR1)
+        .addScaledVector(this._armSum, -this._upperDir.dot(baseR1) * invDen)
+        .normalize();
+      this._upperR2.crossVectors(this._upperDir, this._upperR1).normalize();
+    } else {
+      this._upperR2.copy(this._chestFwd).addScaledVector(this._upperDir, -this._chestFwd.dot(this._upperDir));
+      if (this._upperR2.lengthSq() < 1e-6) this._upperR2.copy(this._chestUp);
+      this._upperR2.normalize();
+      this._upperR1.crossVectors(this._upperR2, this._upperDir).normalize();
+    }
+
+    // Parallel-transport radial frame across elbow bend `upperDir -> foreDir`
+    const dotElbow = THREE.MathUtils.clamp(this._upperDir.dot(this._foreDir), -0.85, 1.0);
+    this._armSum.addVectors(this._upperDir, this._foreDir);
+    const invElbowDen = 1 / Math.max(0.15, 1 + dotElbow);
+    this._foreR1
+      .copy(this._upperR1)
+      .addScaledVector(this._armSum, -this._foreDir.dot(this._upperR1) * invElbowDen)
+      .normalize();
+    this._foreR2.crossVectors(this._foreDir, this._foreR1).normalize();
+
+    // Mitered elbow bisector frame + anti-pinch radial expansion on sharp saber guard bends
+    this._elbowDir.addVectors(this._upperDir, this._foreDir);
+    if (this._elbowDir.lengthSq() < 1e-6) this._elbowDir.copy(this._upperDir);
+    else this._elbowDir.normalize();
+    this._elbowR1
+      .copy(this._upperR1)
+      .add(this._foreR1)
+      .addScaledVector(this._elbowDir, -(this._upperR1.dot(this._elbowDir) + this._foreR1.dot(this._elbowDir)));
+    if (this._elbowR1.lengthSq() < 1e-6) this._elbowR1.copy(this._upperR1);
+    else this._elbowR1.normalize();
+    this._elbowR2.crossVectors(this._elbowDir, this._elbowR1).normalize();
+
+    const cosHalfElbow = Math.sqrt(Math.max(0.25, (1 + dotElbow) * 0.5));
+    const elbowMiter = Math.min(1 / cosHalfElbow, 1.26);
+
+    // Anchor sleeve group right at mid-sleeve (70% down upper arm) so addInkOutline scales symmetrically
+    this._sleeveOrigin.copy(upperPos).addScaledVector(this._upperDir, upperLen * 0.70);
+    this._basisMat.makeBasis(this._elbowR1, this._elbowR2, this._elbowDir);
+    rig.group.quaternion.setFromRotationMatrix(this._basisMat);
+    rig.group.position.copy(this._sleeveOrigin);
+    rig.group.scale.setScalar(scale);
+
+    // 9 tapered 3/4 sleeve rings: inner shoulder socket -> full deltoid cap -> bicep -> mitered elbow -> 36% forearm
+    const segKinds = [0, 0, 0, 0, 0, 0, 1, 2, 2] as const; // 0=upperArm, 1=elbow, 2=forearm
+    const segT = [-0.28, -0.18, -0.04, 0.25, 0.55, 0.83, 1.0, 0.18, 0.355] as const;
+    const baseRadii = [0.042, 0.095, 0.097, 0.088, 0.083, 0.073, 0.070, 0.0765, 0.0795] as const;
+    const medialPull = [0.024, 0.004, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] as const;
+
+    const invScale = 1 / scale;
+    const bBuf = rig.body.buf;
+    for (let r = 0; r < SLEEVE_ROWS; r++) {
+      const kind = segKinds[r];
+      const t = segT[r];
+      let r1 = this._upperR1;
+      let r2 = this._upperR2;
+      let rad = baseRadii[r] * scale;
+
+      if (kind === 0) {
+        this._sleeveRingC
+          .copy(upperPos)
+          .addScaledVector(this._upperDir, upperLen * t)
+          .addScaledVector(this._chestLeft, -sideSign * medialPull[r] * scale);
+      } else if (kind === 1) {
+        this._sleeveRingC.copy(forearmPos);
+        r1 = this._elbowR1;
+        r2 = this._elbowR2;
+        rad *= elbowMiter;
+      } else {
+        this._sleeveRingC.copy(forearmPos).addScaledVector(this._foreDir, foreLen * t);
+        r1 = this._foreR1;
+        r2 = this._foreR2;
+      }
+
+      const clampUnderMantle = r <= 2;
+      for (let j = 0; j < SLEEVE_COLS; j++) {
+        const ca = SLEEVE_COS[j];
+        const sa = SLEEVE_SIN[j];
+        this._sleevePt
+          .copy(this._sleeveRingC)
+          .addScaledVector(r1, rad * ca)
+          .addScaledVector(r2, rad * sa);
+
+        if (clampUnderMantle) {
+          this.clampPointUnderMantle(this._sleevePt, scale);
+        }
+
+        this.writeSleeveLocal(bBuf, r * SLEEVE_COLS + j, this._sleevePt, invScale);
+      }
+    }
+    this.finalizeDynamicMesh(rig.body);
+
+    // 5-ring sculpted #1d2636 3/4 sleeve cuff trim band (u = 0.285 .. 0.385 along forearm -> hand)
+    const cuffU = [0.285, 0.294, 0.378, 0.386, 0.365] as const;
+    const cuffRadii = [0.0785, 0.083, 0.0825, 0.0785, 0.048] as const;
+    const cBuf = rig.cuff.buf;
+    for (let r = 0; r < CUFF_ROWS; r++) {
+      this._sleeveRingC.copy(forearmPos).addScaledVector(this._foreDir, foreLen * cuffU[r]);
+      const rad = cuffRadii[r] * scale;
+      for (let j = 0; j < SLEEVE_COLS; j++) {
+        this._sleevePt
+          .copy(this._sleeveRingC)
+          .addScaledVector(this._foreR1, rad * SLEEVE_COS[j])
+          .addScaledVector(this._foreR2, rad * SLEEVE_SIN[j]);
+        this.writeSleeveLocal(cBuf, r * SLEEVE_COLS + j, this._sleevePt, invScale);
+      }
+    }
+    this.finalizeDynamicMesh(rig.cuff);
+  }
+
+  /**
+   * Softly clamps proximal shoulder-cap sleeve vertices beneath `mantleGroup`'s sculpted canopy
+   * so high overhead lightsaber slashes or Force grips never clip through the shoulder mantle.
+   */
+  private clampPointUnderMantle(worldPt: THREE.Vector3, scale: number): void {
+    const dx = worldPt.x - this._shoulderAnchor.x;
+    const dy = worldPt.y - this._shoulderAnchor.y;
+    const dz = worldPt.z - this._shoulderAnchor.z;
+
+    const lx = (dx * this._chestLeft.x + dy * this._chestLeft.y + dz * this._chestLeft.z) / scale;
+    const ly = (dx * this._chestUp.x + dy * this._chestUp.y + dz * this._chestUp.z) / scale;
+    const lz = (dx * this._chestFwd.x + dy * this._chestFwd.y + dz * this._chestFwd.z) / scale;
+
+    const nx = Math.abs(lx) / 0.244;
+    const nz = (lz + 0.012) / (lz >= -0.012 ? 0.170 : 0.184);
+    const radialNorm = Math.hypot(nx, nz);
+    if (radialNorm < 0.90) {
+      // Angularly-aware ceiling strictly beneath buildShoulderMantleGeometry()'s solid canopy
+      const ang = Math.atan2(lz + 0.012, lx);
+      const absCos = Math.abs(Math.cos(ang));
+      const sinA = Math.sin(ang);
+      const outerEdgeLy =
+        -0.032 +
+        Math.pow(absCos, 1.45) * 0.096 -
+        (sinA < 0 ? Math.pow(-sinA, 1.5) * 0.025 : Math.pow(sinA, 1.8) * 0.014);
+      const innerNeckLy = 0.045 + 0.042 * Math.max(0, 1 - Math.max(0, sinA) * 0.88);
+      const ceilingLy = THREE.MathUtils.lerp(innerNeckLy, outerEdgeLy, Math.pow(radialNorm, 1.25)) - 0.005;
+      if (ly > ceilingLy) {
+        const weight = radialNorm > 0.78 ? 1 - (radialNorm - 0.78) / 0.12 : 1.0;
+        worldPt.addScaledVector(this._chestUp, (ceilingLy - ly) * weight * scale);
+      }
+    }
+  }
+
+  private writeSleeveLocal(
+    buf: Float32Array,
+    vertIdx: number,
+    worldPt: THREE.Vector3,
+    invScale: number,
+  ): void {
+    const dx = worldPt.x - this._sleeveOrigin.x;
+    const dy = worldPt.y - this._sleeveOrigin.y;
+    const dz = worldPt.z - this._sleeveOrigin.z;
+    const o = vertIdx * 3;
+    buf[o] = (dx * this._elbowR1.x + dy * this._elbowR1.y + dz * this._elbowR1.z) * invScale;
+    buf[o + 1] = (dx * this._elbowR2.x + dy * this._elbowR2.y + dz * this._elbowR2.z) * invScale;
+    buf[o + 2] = (dx * this._elbowDir.x + dy * this._elbowDir.y + dz * this._elbowDir.z) * invScale;
+  }
+
+  private finalizeDynamicMesh(handle: DynamicMeshHandle): void {
+    handle.posAttr.needsUpdate = true;
+    handle.geo.computeVertexNormals();
   }
 
   /**

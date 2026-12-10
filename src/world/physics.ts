@@ -21,6 +21,8 @@ export class Physics {
   extraObbs: OBB[] = [];
   extraWalkables: THREE.Mesh[] = [];
   floorOverride: ((x: number, z: number, fromY: number) => number | null) | null = null;
+  /** Optional orbital capital-ship hangar deck floor hook (active at space altitudes). */
+  hangarFloorHook: ((x: number, z: number, fromY: number) => number | null) | null = null;
   constructor(public terrain: Terrain) {}
 
   addOBB(cx: number, cz: number, hx: number, hz: number, yaw: number, minY: number, maxY: number) {
@@ -30,6 +32,15 @@ export class Physics {
 
   /** Highest support surface under (x,z) starting the downward probe at fromY. */
   ground(x: number, z: number, fromY: number, out: GroundHit = { h: 0, normal: new THREE.Vector3(), structure: false }): GroundHit {
+    if (this.hangarFloorHook && fromY > 750) {
+      const hh = this.hangarFloorHook(x, z, fromY);
+      if (hh !== null) {
+        out.h = hh;
+        out.structure = true;
+        out.normal.set(0, 1, 0);
+        return out;
+      }
+    }
     if (this.suppressIsland && this.floorOverride) {
       const oh = this.floorOverride(x, z, fromY);
       const th = oh ?? 0;
@@ -79,6 +90,10 @@ export class Physics {
 
   /** Terrain + water, ignoring structures (cheap; used by flying things). */
   floorAt(x: number, z: number, fromY = 600) {
+    if (this.hangarFloorHook && fromY > 750) {
+      const hh = this.hangarFloorHook(x, z, fromY);
+      if (hh !== null) return hh;
+    }
     if (this.suppressIsland && this.floorOverride) {
       return this.floorOverride(x, z, fromY) ?? 0;
     }
