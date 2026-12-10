@@ -378,7 +378,7 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
         foilPivots.push({
           group: piv,
           openAngle: 0,
-          closedAngle: -ws.side * ws.vert * 0.22,
+          closedAngle: -ws.side * ws.vert * 0.2618, // Exact canonical FotG 15.0 deg fold
           muzzleObj,
           contrailObj,
         });
@@ -420,7 +420,8 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
         foilPivots.push({
           group: piv,
           openAngle: 0,
-          closedAngle: -ws.side * ws.vert * 0.25,
+          // Exact canonical FotG fotg-anim.tbm S-foil angles: top foils fold 24.8 deg (0.4328 rad), bottom foils 15.3 deg (0.2670 rad) flush onto Wing_A!
+          closedAngle: -ws.side * ws.vert * (ws.vert > 0 ? 0.4328 : 0.2670),
           muzzleObj,
           contrailObj,
         });
