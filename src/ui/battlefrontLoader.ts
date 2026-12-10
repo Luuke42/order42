@@ -27,7 +27,10 @@ export const GALAXY_IMAGE = './assets/maps/galaxy.jpg';
 
 /** Per-map orbital planet artwork (add new planets here as images are provided). */
 export const PLANET_IMAGES: Partial<Record<BattlefrontDestId, string>> = {
+  coruscant: './assets/maps/coruscant.jpg',
   hoth: './assets/maps/hoth.jpg',
+  scarif: './assets/maps/scarif.jpg',
+  order66: './assets/maps/coruscant.jpg',
 };
 
 const DESTS: Record<BattlefrontDestId, DestSpec> = {
@@ -39,8 +42,8 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     coords: 'GRID L-09 / 00.00 N 00.00 E',
     gx: 0.49,
     gy: 0.45,
-    px: 0.12,
-    py: -0.18,
+    px: 0.10,
+    py: 0.14,
     accent: '#78d8ff',
     planetHue: ['#16263d', '#243c5c', '#e6a856'],
   },
@@ -65,8 +68,8 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     coords: 'GRID S-15 / 11.08 N 84.30 E',
     gx: 0.73,
     gy: 0.67,
-    px: 0.18,
-    py: 0.08,
+    px: 0.04,
+    py: 0.18,
     accent: '#5ce8dc',
     planetHue: ['#0e4a62', '#1d8ea2', '#42e0c8'],
   },
@@ -104,8 +107,8 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     coords: 'GRID L-09 / PRIORITY DIRECTIVE 66',
     gx: 0.49,
     gy: 0.45,
-    px: -0.10,
-    py: -0.10,
+    px: -0.22,
+    py: -0.14,
     accent: '#ff7a68',
     planetHue: ['#26141a', '#522428', '#d46448'],
   },
