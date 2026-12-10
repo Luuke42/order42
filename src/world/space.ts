@@ -47,6 +47,12 @@ export interface HangarZoneInfo {
   meltdownT: number;
 }
 
+export interface SpaceRadarContact {
+  pos: THREE.Vector3;
+  team: 'enemy' | 'ally' | 'capital';
+  name: string;
+}
+
 export interface SpaceBattleStatus {
   enemyFighters: number;
   friendlyFighters: number;
@@ -3717,12 +3723,29 @@ class SpaceVisualBoltPool {
 // ============================================================================
 // 3D Orbital AI Dogfighter (10 Friendly A-Wings + 12 Hostile TIE Interceptors)
 // ============================================================================
+let _fighterGlowTex: THREE.CanvasTexture | null = null;
+function getFighterGlowTex(): THREE.CanvasTexture {
+  if (_fighterGlowTex) return _fighterGlowTex;
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 64;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+  grad.addColorStop(0, 'rgba(255,255,255,1.0)');
+  grad.addColorStop(0.28, 'rgba(255,255,255,0.78)');
+  grad.addColorStop(0.62, 'rgba(255,255,255,0.22)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  _fighterGlowTex = new THREE.CanvasTexture(c);
+  return _fighterGlowTex;
+}
+
 class SpaceFighter implements SpaceTarget {
   readonly group = new THREE.Group();
   readonly pos = new THREE.Vector3();
   readonly vel = new THREE.Vector3();
   readonly fwd = new THREE.Vector3(0, 0, 1);
-  readonly radius = 5.8;
+  readonly radius = 6.8;
   readonly name: string;
   alive = true;
   hp: number;
@@ -3745,6 +3768,10 @@ class SpaceFighter implements SpaceTarget {
   private readonly muzzleFlashes: THREE.Group[];
   private readonly muzzleOffsets: THREE.Vector3[];
   private readonly muzzleTimers: number[];
+  private readonly trailLine: THREE.Line;
+  private readonly trailPts: Float32Array;
+  private trailSampleAcc = 0;
+  private static readonly TRAIL_N = 10;
 
   constructor(
     private readonly sector: SpaceSector,
@@ -3762,18 +3789,59 @@ class SpaceFighter implements SpaceTarget {
     built.model.children.forEach((c) => {
       if (c.name === 'gear') c.visible = false;
     });
+    // Slightly boost orbital scale & engine plumes so fighters read sharply across vast space!
+    const shipScale = team === 'enemy' ? 1.42 : 1.26;
+    built.model.scale.setScalar(shipScale);
     for (const p of built.plumes) {
       p.visible = true;
-      p.scale.set(0.95, 0.95, 1.05);
+      p.scale.set(1.35, 1.35, 1.55);
     }
     this.plumes = built.plumes;
     this.muzzleFlashes = built.muzzleFlashes;
     this.muzzleOffsets = built.muzzleOffsets;
     this.muzzleTimers = new Array(built.muzzleFlashes.length).fill(0);
 
-    this.group.add(built.model);
+    // Bright additive engine glow halo so enemy TIEs pop sharply against the dark starfield!
+    const beaconMat = new THREE.SpriteMaterial({
+      map: getFighterGlowTex(),
+      color: team === 'enemy' ? (elite ? 0xff3048 : 0xff5438) : 0x48e4ff,
+      transparent: true,
+      opacity: team === 'enemy' ? 0.92 : 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const beacon = new THREE.Sprite(beaconMat);
+    beacon.position.set(0, 0, -2.6);
+    const bSize = team === 'enemy' ? (elite ? 9.5 : 8.2) : 5.8;
+    beacon.scale.set(bSize, bSize, 1);
+    this.group.add(built.model, beacon);
     this.sector.group.add(this.group);
+
+    // Glowing 3D ion flight trail ribbon behind each fighter in orbit
+    this.trailPts = new Float32Array(SpaceFighter.TRAIL_N * 3);
+    const trailGeo = new THREE.BufferGeometry();
+    trailGeo.setAttribute('position', new THREE.BufferAttribute(this.trailPts, 3));
+    const trailMat = new THREE.LineBasicMaterial({
+      color: team === 'enemy' ? 0xff4836 : 0x48d8ff,
+      transparent: true,
+      opacity: team === 'enemy' ? 0.68 : 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.trailLine = new THREE.Line(trailGeo, trailMat);
+    this.trailLine.frustumCulled = false;
+    this.sector.group.add(this.trailLine);
+
     this.spawnInitial();
+  }
+
+  private resetTrail() {
+    for (let i = 0; i < SpaceFighter.TRAIL_N; i++) {
+      this.trailPts[i * 3] = this.pos.x;
+      this.trailPts[i * 3 + 1] = this.pos.y;
+      this.trailPts[i * 3 + 2] = this.pos.z;
+    }
+    (this.trailLine.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
   }
 
   private spawnInitial() {
@@ -3793,6 +3861,7 @@ class SpaceFighter implements SpaceTarget {
     this.vel.copy(this.fwd).multiplyScalar(this.speed);
     this.fireCD = this.rnd() * 1.1;
     this.retargetT = this.rnd() * 1.5;
+    this.resetTrail();
     this.syncTransform();
   }
 
@@ -3808,6 +3877,7 @@ class SpaceFighter implements SpaceTarget {
     this.chasingPlayer = false;
     this.targetFighter = null;
     this.group.visible = true;
+    this.trailLine.visible = true;
 
     if (this.team === 'enemy') {
       const carrier = this.sector.pickAliveStarDestroyer();
@@ -3973,10 +4043,12 @@ class SpaceFighter implements SpaceTarget {
     activePlayerChasers: number,
   ): boolean {
     if (!this.alive) {
+      this.trailLine.visible = false;
       this.respawnT -= dt;
-      if (this.respawnT <= 0) this.respawnWave();
+      if (this.respawnT <= 0) { this.respawnWave(); this.resetTrail(); }
       return false;
     }
+    this.trailSampleAcc += dt;
 
     this.modeT -= dt;
     this.retargetT -= dt;
@@ -4160,6 +4232,19 @@ class SpaceFighter implements SpaceTarget {
     _q2.setFromAxisAngle(_fwdUnit, this.bankV);
     this.group.quaternion.copy(_q1).multiply(_q2);
     this.group.position.copy(this.pos);
+
+    if (this.trailSampleAcc >= 0.045) {
+      this.trailSampleAcc = 0;
+      for (let i = SpaceFighter.TRAIL_N - 1; i > 0; i--) {
+        this.trailPts[i * 3] = this.trailPts[(i - 1) * 3];
+        this.trailPts[i * 3 + 1] = this.trailPts[(i - 1) * 3 + 1];
+        this.trailPts[i * 3 + 2] = this.trailPts[(i - 1) * 3 + 2];
+      }
+    }
+    this.trailPts[0] = this.pos.x - this.fwd.x * 2.8;
+    this.trailPts[1] = this.pos.y - this.fwd.y * 2.8;
+    this.trailPts[2] = this.pos.z - this.fwd.z * 2.8;
+    (this.trailLine.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
   }
 }
 
@@ -5396,6 +5481,29 @@ export class SpaceSector {
     }
 
     return false;
+  }
+
+  getRadarContacts(): SpaceRadarContact[] {
+    const out: SpaceRadarContact[] = [];
+    for (let i = 0; i < this.enemyFighters.length; i++) {
+      const f = this.enemyFighters[i];
+      if (f.alive) out.push({ pos: f.pos, team: 'enemy', name: f.name });
+    }
+    for (let i = 0; i < this.friendlyFighters.length; i++) {
+      const f = this.friendlyFighters[i];
+      if (f.alive) out.push({ pos: f.pos, team: 'ally', name: f.name });
+    }
+    for (let i = 0; i < this.frigates.length; i++) {
+      const fr = this.frigates[i];
+      if (fr.alive) out.push({ pos: fr.pos, team: 'capital', name: fr.name });
+    }
+    for (let i = 0; i < this.starDestroyers.length; i++) {
+      const sd = this.starDestroyers[i];
+      if (sd.alive && sd.bridgeTarget?.alive) {
+        out.push({ pos: sd.bridgeTarget.pos, team: 'capital', name: sd.name });
+      }
+    }
+    return out;
   }
 
   getBattleStatus(): SpaceBattleStatus {

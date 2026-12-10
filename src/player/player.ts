@@ -111,6 +111,8 @@ export class Player {
   private gripBeam: GlowingBolt;
   private gripBeamPts = new Float32Array(11 * 3);
   private gripAudioCD = 0;
+  private gripWallCD = 0;
+  private gripHitCD = new Map<object, number>();
   private blockBlend = 0;
   private blockStartTime = -99;
   private autoBlock = 0;
@@ -786,11 +788,13 @@ export class Player {
     this.gripSideOff = 0;
     this.gripVel.set(0, 0, 0);
     this.gripThrowDir.set(0, 0, 0);
+    this.gripHitCD.clear();
+    this.gripWallCD = 0;
     const tPos = pick.kind === 'prop' ? pick.prop.pos : pick.enemy.pos;
     if (pick.kind === 'prop') { pick.prop.held = true; pick.prop.thrown = false; }
     else { pick.enemy.beginForceGrab?.(); }
     this.gripDist = clamp(tPos.distanceTo(this.pos), 4.0, 13.0);
-    this.gripHeightOff = clamp(tPos.y - this.pos.y + 1.4, 1.4, 4.5);
+    this.gripHeightOff = clamp(tPos.y - this.pos.y + 0.72, 1.05, 3.2);
     this.gripPrevPos.copy(tPos);
     this.game.audio.forceGripHum();
     this.game.input.rumble(75, 0.3, 0.25);
@@ -842,8 +846,13 @@ export class Player {
     if (!props) return;
     const phys = this.game.phys;
     this.propBumpCD = Math.max(0, this.propBumpCD - h);
+    this.gripWallCD = Math.max(0, this.gripWallCD - h);
+    for (const [key, rem] of this.gripHitCD) {
+      if (rem - h <= 0) this.gripHitCD.delete(key);
+      else this.gripHitCD.set(key, rem - h);
+    }
 
-    // Move actively gripped object / enemy smoothly to target air anchor!
+    // Move actively gripped object / enemy smoothly to target air anchor + live collisions!
     if (this.mode === 'foot' && this.gripTarget) {
       this.force = Math.max(0, this.force - 6 * h);
       if (this.force <= 1 || (this.gripTarget.kind === 'enemy' && !this.gripTarget.enemy.alive)) {
@@ -855,9 +864,12 @@ export class Player {
         const pitchLift = clamp(-this.game.cam.pitch * this.gripDist * 0.85, -1.2, 6.5);
         const goalX = this.pos.x + fx * this.gripDist + rx * this.gripSideOff;
         const goalZ = this.pos.z + fz * this.gripDist + rz * this.gripSideOff;
+        const heldProp = this.gripTarget.kind === 'prop' ? this.gripTarget.prop : null;
+        const heldEnemy = this.gripTarget.kind === 'enemy' ? this.gripTarget.enemy : null;
+        const heldR = heldProp ? heldProp.radius : 0.62;
         const floorY = phys.floorAt(goalX, goalZ);
-        const goalY = Math.max(floorY + 1.1, this.pos.y + this.gripHeightOff + pitchLift);
-        const tgtPos = this.gripTarget.kind === 'prop' ? this.gripTarget.prop.pos : this.gripTarget.enemy.pos;
+        const goalY = Math.max(floorY + Math.max(1.0, heldR + 0.15), this.pos.y + this.gripHeightOff + pitchLift);
+        const tgtPos = heldProp ? heldProp.pos : heldEnemy!.pos;
         const k = 1 - Math.exp(-11 * h);
         const nx = tgtPos.x + (goalX - tgtPos.x) * k;
         const ny = tgtPos.y + (goalY - tgtPos.y) * k;
@@ -871,18 +883,100 @@ export class Player {
           damp(this.gripVel.z, instVz, 10, h),
         );
         tgtPos.set(nx, ny, nz);
-        this.gripPrevPos.set(nx, ny, nz);
-        if (this.gripTarget.kind === 'prop') {
-          this.gripTarget.prop.vel.set(0, 0, 0);
-          this.gripTarget.prop.mesh.position.copy(tgtPos);
-          this.gripTarget.prop.mesh.rotation.x += h * 1.4;
-          this.gripTarget.prop.mesh.rotation.y += h * 2.1;
-        } else {
-          this.gripTarget.enemy.vel.set(0, 0, 0);
-          if (this.gripTarget.enemy.updateForceGrab) {
-            this.gripTarget.enemy.updateForceGrab(tgtPos, this.gripVel);
+
+        // 1. Keep held object from clipping through terrain or walls; slamming into walls sparks & damages gripped enemies!
+        const gripSpd = this.gripVel.length();
+        const curFloor = phys.floorAt(tgtPos.x, tgtPos.z, tgtPos.y + 1.5);
+        if (tgtPos.y < curFloor + heldR) tgtPos.y = curFloor + heldR;
+        if (phys.pushOut(tgtPos, heldR * 0.92, heldR * 1.8, 0.35) && gripSpd > 6.0 && this.gripWallCD <= 0) {
+          this.gripWallCD = 0.24;
+          this.game.fx.burst(tgtPos.clone().setY(tgtPos.y + (heldEnemy ? 0.9 : 0)), 0xffe098, 18, 6.5, { life: 0.34 });
+          (this.game.audio as unknown as { coverBlock?: (p?: THREE.Vector3) => void }).coverBlock?.(tgtPos);
+          this.game.cam.shake(0.18);
+          this.game.input.rumble(55, 0.3, 0.35);
+          if (heldEnemy && heldEnemy.alive) {
+            heldEnemy.damage(Math.round(clamp(12 + gripSpd * 1.15, 14, 34)), this.pos);
+            if (!heldEnemy.alive) { this.releaseForceGrip(false); }
+          }
+        }
+
+        // 2. Held object physically collides with & scatters OTHER ForceProps (barrels, crates, barriers)!
+        const heldCenterY = tgtPos.y + (heldEnemy ? 0.95 : 0);
+        for (let pi = 0; pi < props.length; pi++) {
+          const other = props[pi];
+          if (other === heldProp || other.held) continue;
+          const ox = other.pos.x - tgtPos.x;
+          const oy = other.pos.y - heldCenterY;
+          const oz = other.pos.z - tgtPos.z;
+          const minHoriz = heldR + other.radius + 0.14;
+          const hSq = ox * ox + oz * oz;
+          if (hSq < minHoriz * minHoriz && Math.abs(oy) < heldR + other.radius + 0.65) {
+            const hd = Math.sqrt(hSq) || 0.001;
+            const onx = ox / hd, onz = oz / hd;
+            const overlap = minHoriz - hd;
+            other.pos.x += onx * (overlap + 0.05);
+            other.pos.z += onz * (overlap + 0.05);
+            const invMass = 1 / Math.sqrt(Math.max(0.5, other.mass));
+            const kick = Math.max(4.2, (gripSpd * 1.15 + 2.8) * invMass);
+            other.vel.x = other.vel.x * 0.2 + onx * kick + this.gripVel.x * 0.35;
+            other.vel.z = other.vel.z * 0.2 + onz * kick + this.gripVel.z * 0.35;
+            other.vel.y = Math.max(other.vel.y, clamp(kick * 0.28, 0.9, 5.2));
+            const rollRate = clamp(kick / Math.max(0.35, other.radius), 3, 14);
+            other.angVel.x += onz * rollRate * 0.75;
+            other.angVel.z -= onx * rollRate * 0.75;
+            other.angVel.y += (Math.random() - 0.5) * 4;
+            if (kick > 8.5) other.thrown = true;
+            other.mesh.position.copy(other.pos);
+            if (!this.gripHitCD.has(other)) {
+              this.gripHitCD.set(other, 0.22);
+              this.game.fx.burst(other.pos.clone(), 0xdcd2be, 10, 4.5, { life: 0.32 });
+              (this.game.audio as unknown as { coverBlock?: (p?: THREE.Vector3) => void }).coverBlock?.(other.pos);
+              if (gripSpd > 5) this.game.input.rumble(45, 0.22, 0.28);
+            }
+          }
+        }
+
+        // 3. Held object (or gripped enemy!) physically bashes & knocks back live enemies when swung into them!
+        for (const e of this.game.enemies.ground) {
+          if (!e.alive || e === heldEnemy) continue;
+          const ex = e.pos.x - tgtPos.x;
+          const ey = (e.pos.y + 0.95) - heldCenterY;
+          const ez = e.pos.z - tgtPos.z;
+          const hitHoriz = heldR + e.radius + 0.42;
+          const ehSq = ex * ex + ez * ez;
+          if (ehSq < hitHoriz * hitHoriz && Math.abs(ey) < heldR + 1.15) {
+            const hd = Math.sqrt(ehSq) || 0.001;
+            const enx = ex / hd, enz = ez / hd;
+            const pen = Math.max(0.14, (heldR + e.radius + 0.18) - hd);
+            e.pos.x += enx * pen;
+            e.pos.z += enz * pen;
+            if (!this.gripHitCD.has(e)) {
+              this.gripHitCD.set(e, 0.38);
+              const dmg = Math.round(clamp(16 + gripSpd * 2.1, 18, 68));
+              const kbSpd = clamp(7.5 + gripSpd * 0.95, 8.5, 22);
+              const kb = new THREE.Vector3(enx * kbSpd + this.gripVel.x * 0.35, clamp(3.5 + gripSpd * 0.18, 3.8, 7.2), enz * kbSpd + this.gripVel.z * 0.35);
+              e.damage(dmg, tgtPos);
+              e.knockback(kb);
+              this.game.fx.burst(e.pos.clone().setY(e.pos.y + 1.05), 0xffe090, 24, 7.5, { life: 0.38 });
+              if (gripSpd > 8) this.game.audio.clash(); else this.game.audio.hit();
+              this.game.cam.shake(gripSpd > 8 ? 0.30 : 0.18);
+              this.game.input.rumble(90, 0.45, 0.58);
+            }
+          }
+        }
+
+        this.gripPrevPos.copy(tgtPos);
+        if (heldProp) {
+          heldProp.vel.set(0, 0, 0);
+          heldProp.mesh.position.copy(tgtPos);
+          heldProp.mesh.rotation.x += h * 1.4;
+          heldProp.mesh.rotation.y += h * 2.1;
+        } else if (heldEnemy && heldEnemy.alive) {
+          heldEnemy.vel.set(0, 0, 0);
+          if (heldEnemy.updateForceGrab) {
+            heldEnemy.updateForceGrab(tgtPos, this.gripVel);
           } else {
-            this.gripTarget.enemy.stagger?.(0.3);
+            heldEnemy.stagger?.(0.3);
           }
         }
       }

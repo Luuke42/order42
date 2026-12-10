@@ -92,6 +92,9 @@ export class HUD {
   private cache: Record<string, string> = {};
   private mini: HTMLCanvasElement;
   private miniCtx: CanvasRenderingContext2D;
+  private spaceCanvas: HTMLCanvasElement;
+  private spaceCtx: CanvasRenderingContext2D;
+  private spaceDirty = false;
   private mapImg: HTMLCanvasElement;
   private big: HTMLCanvasElement;
   private stickC: HTMLCanvasElement;
@@ -132,6 +135,7 @@ export class HUD {
       <div id="toasts"></div>
       <div id="meltdownBanner"></div>
       <div id="prompt" class="panel"></div>
+      <canvas id="spaceHud" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1"></canvas>
       <div id="cross"></div><div id="lead"></div><div id="lockbox"></div>
       <div id="missionObj" class="panel"></div>
       <div id="waypoint"><div class="wpDia"></div><div class="wpDist" id="wpDist"></div></div>
@@ -154,6 +158,14 @@ export class HUD {
     root.querySelectorAll<HTMLElement>('[id]').forEach((e) => { this.el[e.id] = e; });
     this.mini = this.el['minimap'] as HTMLCanvasElement;
     this.miniCtx = this.mini.getContext('2d')!;
+    this.spaceCanvas = this.el['spaceHud'] as HTMLCanvasElement;
+    this.spaceCtx = this.spaceCanvas.getContext('2d')!;
+    const sizeSpaceCanvas = () => {
+      this.spaceCanvas.width = innerWidth;
+      this.spaceCanvas.height = innerHeight;
+    };
+    sizeSpaceCanvas();
+    window.addEventListener('resize', sizeSpaceCanvas);
     this.big = this.el['bigmap'] as HTMLCanvasElement;
     this.stickC = this.el['stick'].querySelector('canvas')!;
     this.mapImg = this.renderMap(terrain);
@@ -566,7 +578,7 @@ export class HUD {
 
   private shipReticle(on: boolean) {
     this.show('cross', on);
-    if (!on) { this.show('lead', false); this.show('lockbox', false); return; }
+    if (!on) { this.show('lead', false); this.show('lockbox', false); this.drawSpaceTactical(false); return; }
     const s = this.game.ship;
     const aim = this.project(s.pos.clone().addScaledVector(s.forward, 250));
     this.el['cross'].style.left = `${aim.x}px`; this.el['cross'].style.top = `${aim.y}px`;
@@ -583,6 +595,122 @@ export class HUD {
       this.el['lockbox'].style.left = `${lb.x}px`; this.el['lockbox'].style.top = `${lb.y}px`;
       this.el['lockbox'].style.borderStyle = s.lock.t >= 1 ? 'solid' : 'dashed';
       this.el['lockbox'].style.transform = `scale(${s.lock.t >= 1 ? 1 : 1.6 - s.lock.t * 0.6})`;
+    }
+    this.drawSpaceTactical(on);
+  }
+
+  /** Crisp tactical target brackets & off-screen directional chevrons for starfighters in space & sky! */
+  private drawSpaceTactical(on: boolean) {
+    const ctx = this.spaceCtx;
+    const w = this.spaceCanvas.width, h = this.spaceCanvas.height;
+    if (!on) {
+      if (this.spaceDirty) { ctx.clearRect(0, 0, w, h); this.spaceDirty = false; }
+      return;
+    }
+    ctx.clearRect(0, 0, w, h);
+    this.spaceDirty = true;
+
+    const cam = this.game.camera;
+    const camPos = cam.position;
+    const lockedTarget = this.game.ship.lock.target;
+    const inSpace = !!this.game.space?.inSpace;
+
+    type Contact = { pos: THREE.Vector3; team: 'enemy' | 'ally' | 'capital'; name: string; dist: number };
+    const contacts: Contact[] = [];
+    if (inSpace && this.game.space) {
+      for (const c of this.game.space.getRadarContacts()) {
+        const d = c.pos.distanceTo(camPos);
+        if (d < 1900) contacts.push({ ...c, dist: d });
+      }
+    } else {
+      for (const f of this.game.enemies.fighters) {
+        if (!f.alive) continue;
+        const d = f.pos.distanceTo(camPos);
+        if (d < 1700) contacts.push({ pos: f.pos, team: 'enemy', name: 'TIE Interceptor', dist: d });
+      }
+    }
+    contacts.sort((a, b) => a.dist - b.dist);
+
+    const tmp = new THREE.Vector3();
+    const camFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+    let labeledEnemies = 0;
+    let edgeArrows = 0;
+
+    for (let i = 0; i < contacts.length; i++) {
+      const c = contacts[i];
+      tmp.copy(c.pos).project(cam);
+      const inFront = camFwd.dot(c.pos.clone().sub(camPos)) > 0;
+      const sx = (tmp.x * 0.5 + 0.5) * w;
+      const sy = (-tmp.y * 0.5 + 0.5) * h;
+      const onScreen = inFront && sx >= 24 && sx <= w - 24 && sy >= 24 && sy <= h - 24;
+
+      if (onScreen) {
+        if (c.team === 'enemy') {
+          const isLocked = !!(lockedTarget && lockedTarget.pos.distanceToSquared(c.pos) < 4);
+          const sz = isLocked ? 14 : c.dist < 420 ? 11 : 8;
+          ctx.strokeStyle = isLocked ? '#ff9640' : '#ff4848';
+          ctx.lineWidth = isLocked ? 2.2 : 1.6;
+          // Crisp corner bracket box around enemy fighter!
+          const b = sz * 0.45;
+          ctx.beginPath();
+          ctx.moveTo(sx - sz, sy - sz + b); ctx.lineTo(sx - sz, sy - sz); ctx.lineTo(sx - sz + b, sy - sz);
+          ctx.moveTo(sx + sz - b, sy - sz); ctx.lineTo(sx + sz, sy - sz); ctx.lineTo(sx + sz, sy - sz + b);
+          ctx.moveTo(sx - sz, sy + sz - b); ctx.lineTo(sx - sz, sy + sz); ctx.lineTo(sx - sz + b, sy + sz);
+          ctx.moveTo(sx + sz - b, sy + sz); ctx.lineTo(sx + sz, sy + sz); ctx.lineTo(sx + sz, sy + sz - b);
+          ctx.stroke();
+
+          if (labeledEnemies < 8) {
+            labeledEnemies++;
+            ctx.fillStyle = isLocked ? '#ffd080' : 'rgba(255,150,150,0.92)';
+            ctx.font = 'bold 10px Segoe UI, system-ui, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(`${Math.round(c.dist)}m`, sx, sy + sz + 11);
+          }
+        } else if (c.team === 'ally') {
+          ctx.strokeStyle = 'rgba(78, 220, 255, 0.56)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - 6); ctx.lineTo(sx + 5.5, sy + 4.5); ctx.lineTo(sx - 5.5, sy + 4.5); ctx.closePath();
+          ctx.stroke();
+        } else {
+          // Hostile Capital Ship / Frigate diamond marker
+          ctx.strokeStyle = 'rgba(255, 198, 72, 0.85)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - 9); ctx.lineTo(sx + 9, sy); ctx.lineTo(sx, sy + 9); ctx.lineTo(sx - 9, sy); ctx.closePath();
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(255, 224, 130, 0.85)';
+          ctx.font = 'bold 9.5px Segoe UI, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(`${Math.round(c.dist)}m`, sx, sy + 20);
+        }
+      } else if (c.team === 'enemy' && edgeArrows < 4) {
+        // Off-screen directional chevron arrow pointing to nearest enemy fighters!
+        edgeArrows++;
+        let dx = sx - w * 0.5;
+        let dy = sy - h * 0.5;
+        if (!inFront) { dx = -dx; dy = -dy; }
+        const ang = Math.atan2(dy, dx);
+        const padX = w * 0.5 - 32;
+        const padY = h * 0.5 - 32;
+        const cosA = Math.cos(ang), sinA = Math.sin(ang);
+        const scale = Math.min(Math.abs(padX / (cosA || 1e-4)), Math.abs(padY / (sinA || 1e-4)));
+        const ex = w * 0.5 + cosA * scale;
+        const ey = h * 0.5 + sinA * scale;
+
+        ctx.save();
+        ctx.translate(ex, ey);
+        ctx.rotate(ang);
+        ctx.fillStyle = 'rgba(255, 72, 72, 0.88)';
+        ctx.beginPath();
+        ctx.moveTo(10, 0);
+        ctx.lineTo(-7, -6.5);
+        ctx.lineTo(-3.5, 0);
+        ctx.lineTo(-7, 6.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
     }
   }
 
