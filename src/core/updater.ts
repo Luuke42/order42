@@ -1,23 +1,26 @@
 /**
  * Escape Order 42 Auto-Updater
- * Checks GitHub Releases API for newer versions of the app / Android APK.
- * Inside the Android WebView wrapper, delegates one-tap download & install to `window.OWResearchNative`.
- * In mobile/desktop browsers, offers a direct APK download or live reload banner.
+ * Checks GitHub Releases API for newer versions of Escape Order 42.
+ * Inside the Android app, downloads and applies `web-bundle.zip` seamlessly in-app
+ * (no APK reinstall, no Android Package Installer, and no disabling Secure Mode / Auto Blocker).
  */
 
-export const APP_VERSION = '0.8.0';
+export const APP_VERSION = '0.9.0';
 const REPO_API = 'https://api.github.com/repos/Luuke42/order42/releases/latest';
 
 export interface UpdateInfo {
   available: boolean;
   currentVersion: string;
   latestVersion: string;
+  bundleUrl: string | null;
   apkUrl: string | null;
   releaseUrl: string;
   notes: string;
 }
 
 interface NativeBridge {
+  supportsWebOta?: () => boolean;
+  installWebUpdate?: (bundleUrl: string, version: string) => void;
   installApk?: (url: string, version: string) => void;
   getAppVersion?: () => string;
 }
@@ -26,17 +29,22 @@ function getNativeBridge(): NativeBridge | null {
   return (window as unknown as { OWResearchNative?: NativeBridge }).OWResearchNative ?? null;
 }
 
-function parseSemver(v: string): [number, number, number] {
-  const clean = v.replace(/^v/i, '').split('-')[0];
-  const parts = clean.split('.').map((n) => parseInt(n, 10) || 0);
-  return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0];
+function parseVersionParts(v: string): number[] {
+  return v
+    .replace(/^v/i, '')
+    .split('-')[0]
+    .split('.')
+    .map((n) => parseInt(n, 10) || 0);
 }
 
 function isNewer(latest: string, current: string): boolean {
-  const a = parseSemver(latest);
-  const b = parseSemver(current);
-  for (let i = 0; i < 3; i++) {
-    if (a[i] !== b[i]) return a[i] > b[i];
+  const a = parseVersionParts(latest);
+  const b = parseVersionParts(current);
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const va = a[i] ?? 0;
+    const vb = b[i] ?? 0;
+    if (va !== vb) return va > vb;
   }
   return false;
 }
@@ -50,7 +58,8 @@ export function getInstalledVersion(): string {
 }
 
 export function isAndroidApp(): boolean {
-  return !!getNativeBridge()?.installApk;
+  const n = getNativeBridge();
+  return !!(n?.installWebUpdate || n?.installApk);
 }
 
 export async function checkForUpdates(): Promise<UpdateInfo> {
@@ -59,6 +68,7 @@ export async function checkForUpdates(): Promise<UpdateInfo> {
     available: false,
     currentVersion: current,
     latestVersion: current,
+    bundleUrl: null,
     apkUrl: null,
     releaseUrl: 'https://github.com/Luuke42/order42/releases/latest',
     notes: '',
@@ -73,11 +83,13 @@ export async function checkForUpdates(): Promise<UpdateInfo> {
       assets?: { name?: string; browser_download_url?: string }[];
     };
     const latest = (data.tag_name || current).replace(/^v/i, '');
+    const bundle = data.assets?.find((a) => a.name && a.name.toLowerCase() === 'web-bundle.zip')?.browser_download_url ?? null;
     const apk = data.assets?.find((a) => a.name && a.name.toLowerCase().endsWith('.apk'))?.browser_download_url ?? null;
     return {
       available: isNewer(latest, current),
       currentVersion: current,
       latestVersion: latest,
+      bundleUrl: bundle,
       apkUrl: apk,
       releaseUrl: data.html_url || fallback.releaseUrl,
       notes: (data.body || '').slice(0, 260),
@@ -89,6 +101,11 @@ export async function checkForUpdates(): Promise<UpdateInfo> {
 
 export function triggerUpdateInstall(info: UpdateInfo): void {
   const native = getNativeBridge();
+  // Preferred path: seamless in-app HTTPS OTA web bundle update (zero Secure Mode / APK prompts!)
+  if (native?.installWebUpdate && info.bundleUrl) {
+    native.installWebUpdate(info.bundleUrl, info.latestVersion);
+    return;
+  }
   if (native?.installApk && info.apkUrl) {
     native.installApk(info.apkUrl, info.latestVersion);
     return;

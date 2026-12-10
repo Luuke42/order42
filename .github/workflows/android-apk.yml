@@ -93,26 +93,29 @@ jobs:
           mkdir -p release-out
           cp android/app/build/outputs/apk/release/app-release.apk "release-out/Escape-Order-42-${{ steps.ver.outputs.tag }}.apk"
           cp android/app/build/outputs/apk/release/app-release.apk "release-out/Escape-Order-42.apk"
+          (cd dist && zip -qr ../release-out/web-bundle.zip .)
           cat > release-out/version.json <<EOF
           {
             "name": "Escape Order 42",
             "version": "${{ steps.ver.outputs.version }}",
             "tag": "${{ steps.ver.outputs.tag }}",
             "versionCode": ${{ steps.ver.outputs.code }},
-            "apk": "Escape-Order-42.apk"
+            "apk": "Escape-Order-42.apk",
+            "bundle": "web-bundle.zip"
           }
           EOF
 
-      - name: Publish GitHub Release with APK
+      - name: Publish GitHub Release with APK & OTA Web Bundle
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: Escape Order 42 ${{ steps.ver.outputs.tag }}
           body: |
-            Automated Android APK build for **Escape Order 42** (`${{ steps.ver.outputs.tag }}`).
-            Install `Escape-Order-42.apk` on Android (or update directly from inside the app via Auto-Update).
+            Automated build for **Escape Order 42** (`${{ steps.ver.outputs.tag }}`).
+            Install `Escape-Order-42.apk` once on Android; all future updates apply seamlessly inside the app via `web-bundle.zip` (no APK sideloading or Secure Mode changes needed).
           files: |
             release-out/Escape-Order-42.apk
             release-out/Escape-Order-42-${{ steps.ver.outputs.tag }}.apk
+            release-out/web-bundle.zip
             release-out/version.json
           make_latest: true

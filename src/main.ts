@@ -153,9 +153,20 @@ updatePadStatus();
     }
   };
 
+  const hyperspaceFlash = document.getElementById('hyperspaceFlash');
+  const triggerHyperspace = () => {
+    if (!hyperspaceFlash) return;
+    hyperspaceFlash.style.transition = 'none';
+    hyperspaceFlash.style.opacity = '0.92';
+    void hyperspaceFlash.offsetWidth;
+    hyperspaceFlash.style.transition = 'opacity 0.55s ease-out';
+    hyperspaceFlash.style.opacity = '0';
+  };
+
   const launchAssault = () => {
     showAssaultSetup(false);
     assaultResult.style.display = 'none';
+    triggerHyperspace();
     game.startStarshipAssault(selectedMap, selectedFaction, selectedShip);
     resume();
   };
@@ -272,11 +283,13 @@ updatePadStatus();
       return;
     }
     if (act === 'level:o66_continue') {
+      triggerHyperspace();
       game.startOrder66Mission(true);
       resume();
       return;
     }
     if (act === 'level:o66_new') {
+      triggerHyperspace();
       game.startOrder66Mission(false);
       resume();
       return;
@@ -300,7 +313,9 @@ updatePadStatus();
     }
     if (act.startsWith('tp:')) {
       if (!game.started) game.started = true;
-      game.teleportTo(act.slice(3) as TeleportZone);
+      const zone = act.slice(3) as TeleportZone;
+      if (zone === 'space') triggerHyperspace();
+      game.teleportTo(zone);
       resume();
       return;
     }

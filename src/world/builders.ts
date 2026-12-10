@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { mulberry32, smoothstep } from '../core/math';
-import { addInkOutline, toonMat } from '../core/toon';
+import { addInkOutline, toonGradient, toonMat } from '../core/toon';
 import { FLATTEN_ZONES, SHARDS, SKATEPARK, TEMPLE, TRACK_WIDTH } from './layout';
 import { Physics } from './physics';
 import { PathSample, Surface, Terrain, WATER_LEVEL } from './terrain';
@@ -326,6 +326,419 @@ function getForceMandalaTexture(): THREE.CanvasTexture {
   });
 }
 
+/** Merge multiple BufferGeometries into a single non-indexed geometry for low-draw-call InstancedMesh use. */
+function mergeGeos(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const expanded = geos.map((g) => {
+    const ni = g.index ? g.toNonIndexed() : g.clone();
+    if (!ni.getAttribute('normal')) ni.computeVertexNormals();
+    return ni;
+  });
+  let totalVerts = 0;
+  for (const g of expanded) totalVerts += g.getAttribute('position').count;
+  const pos = new Float32Array(totalVerts * 3);
+  const norm = new Float32Array(totalVerts * 3);
+  let off = 0;
+  for (const g of expanded) {
+    const p = g.getAttribute('position') as THREE.BufferAttribute;
+    const n = g.getAttribute('normal') as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) {
+      const idx = (off + i) * 3;
+      pos[idx] = p.getX(i);
+      pos[idx + 1] = p.getY(i);
+      pos[idx + 2] = p.getZ(i);
+      norm[idx] = n.getX(i);
+      norm[idx + 1] = n.getY(i);
+      norm[idx + 2] = n.getZ(i);
+    }
+    off += p.count;
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+  out.computeBoundingSphere();
+  return out;
+}
+
+/** Star Wars Outer Rim plaster/sandstone wall with horizontal recessed visor slits & circular portholes. */
+function getStarWarsWallTexture(): THREE.CanvasTexture {
+  return makeCanvas256('sw_wall_facade', true, (g) => {
+    const rnd = mulberry32(5519);
+    // warm weathered Tatooine / Naboo stucco base over subtle sandstone grain
+    g.drawImage(getSandstoneMasonryTexture().image as HTMLCanvasElement, 0, 0);
+    g.fillStyle = 'rgba(232,222,202,0.72)';
+    g.fillRect(0, 0, 256, 256);
+
+    // brushed adobe / limestone plaster weathering streaks
+    for (let i = 0; i < 1400; i++) {
+      const x = Math.floor(rnd() * 256);
+      const y = Math.floor(rnd() * 256);
+      g.fillStyle = rnd() < 0.5 ? 'rgba(138,118,92,0.16)' : 'rgba(255,250,238,0.18)';
+      g.fillRect(x, y, 2 + Math.floor(rnd() * 8), 1 + (rnd() < 0.25 ? 1 : 0));
+    }
+
+    // horizontal architectural panel expansion bands & slate trim groove
+    g.fillStyle = 'rgba(84,96,112,0.45)';
+    g.fillRect(0, 0, 256, 9);
+    g.fillRect(0, 124, 256, 5);
+    g.fillRect(0, 246, 256, 10);
+    g.fillStyle = 'rgba(255,250,240,0.45)';
+    g.fillRect(0, 9, 256, 2);
+    g.fillRect(0, 129, 256, 2);
+
+    // Helper: chamfered Star Wars horizontal recessed visor slit viewport
+    const drawVisorSlit = (vx: number, vy: number, vw: number, vh: number, glowCol: string) => {
+      const ch = Math.min(10, vh * 0.34);
+      // outer recessed plaster shadow bevel
+      g.fillStyle = '#4a5666';
+      g.beginPath();
+      g.moveTo(vx + ch, vy);
+      g.lineTo(vx + vw - ch, vy);
+      g.lineTo(vx + vw, vy + ch);
+      g.lineTo(vx + vw, vy + vh - ch);
+      g.lineTo(vx + vw - ch, vy + vh);
+      g.lineTo(vx + ch, vy + vh);
+      g.lineTo(vx, vy + vh - ch);
+      g.lineTo(vx, vy + ch);
+      g.closePath();
+      g.fill();
+
+      // overhanging metallic brow lip
+      g.fillStyle = '#2c3542';
+      g.fillRect(vx - 4, vy - 5, vw + 8, 7);
+      g.fillStyle = 'rgba(235,245,255,0.35)';
+      g.fillRect(vx - 4, vy - 5, vw + 8, 2);
+
+      // deep armored tinted visor interior
+      const inset = 5;
+      const grd = g.createLinearGradient(vx, vy + inset, vx, vy + vh - inset);
+      grd.addColorStop(0, '#131d28');
+      grd.addColorStop(0.55, '#21364a');
+      grd.addColorStop(1, '#101924');
+      g.fillStyle = grd;
+      g.fillRect(vx + inset, vy + inset, vw - inset * 2, vh - inset * 2);
+
+      // subtle warm amber or cyan interior accent strip
+      g.fillStyle = glowCol;
+      g.fillRect(vx + inset + 6, vy + vh - inset - 5, vw - inset * 2 - 12, 3);
+
+      // angled vertical armored mullions (Star Wars bunker / cantina style)
+      g.fillStyle = '#3c4858';
+      g.fillRect(vx + vw * 0.34, vy + 3, 5, vh - 6);
+      g.fillRect(vx + vw * 0.66, vy + 3, 5, vh - 6);
+    };
+
+    // Upper wide Star Wars horizontal visor slit
+    drawVisorSlit(24, 42, 208, 44, 'rgba(84,236,255,0.45)');
+    // Lower offset visor slit + circular armored porthole vent
+    drawVisorSlit(22, 162, 146, 38, 'rgba(255,176,64,0.52)');
+
+    // Circular Star Wars bulkhead porthole & moisture louver on lower right
+    const pcx = 208, pcy = 181;
+    g.fillStyle = '#4c5969';
+    g.beginPath();
+    g.arc(pcx, pcy, 22, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#1b2633';
+    g.beginPath();
+    g.arc(pcx, pcy, 15, 0, Math.PI * 2);
+    g.fill();
+    // porthole cyan shimmer crescent
+    g.strokeStyle = 'rgba(98,234,255,0.58)';
+    g.lineWidth = 2.4;
+    g.beginPath();
+    g.arc(pcx, pcy, 11, -2.3, -0.5);
+    g.stroke();
+    // diagonal louver bars
+    g.strokeStyle = '#384452';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(pcx - 12, pcy);
+    g.lineTo(pcx + 12, pcy);
+    g.stroke();
+  });
+}
+
+/** Procedural 256x256 Star Wars Aurebesh-style glowing holo-sign / cantina banner texture. */
+function getAurebeshSignTexture(variant: 'cyan' | 'amber' | 'crimson'): THREE.CanvasTexture {
+  return makeCanvas256(`sw_aurebesh_${variant}`, true, (g) => {
+    const accent = variant === 'cyan' ? '#54f0ff' : variant === 'amber' ? '#ffaa32' : '#ff4850';
+    const soft = variant === 'cyan' ? 'rgba(84,240,255,0.22)' : variant === 'amber' ? 'rgba(255,170,50,0.22)' : 'rgba(255,72,80,0.22)';
+    const alt = variant === 'cyan' ? '#ffaa32' : '#54f0ff';
+
+    // dark charcoal armored holo-plate
+    g.fillStyle = '#151922';
+    g.fillRect(0, 0, 256, 256);
+
+    // faint horizontal holographic scanlines
+    g.fillStyle = soft;
+    for (let y = 0; y < 256; y += 6) g.fillRect(0, y, 256, 1.5);
+
+    // outer chamfered neon frame
+    g.strokeStyle = accent;
+    g.lineWidth = 6;
+    g.beginPath();
+    g.moveTo(22, 14);
+    g.lineTo(234, 14);
+    g.lineTo(242, 22);
+    g.lineTo(242, 234);
+    g.lineTo(234, 242);
+    g.lineTo(22, 242);
+    g.lineTo(14, 234);
+    g.lineTo(14, 22);
+    g.closePath();
+    g.stroke();
+
+    // secondary corner accent ticks
+    g.fillStyle = alt;
+    g.fillRect(24, 26, 48, 8);
+    g.fillRect(184, 222, 48, 8);
+
+    // left geometric Star Wars cantina / spaceport emblem box
+    g.strokeStyle = alt;
+    g.lineWidth = 3.5;
+    g.strokeRect(24, 58, 56, 140);
+    g.fillStyle = alt;
+    g.beginPath();
+    g.moveTo(52, 74);
+    g.lineTo(68, 128);
+    g.lineTo(52, 182);
+    g.lineTo(36, 128);
+    g.closePath();
+    g.fill();
+    g.fillStyle = '#151922';
+    g.beginPath();
+    g.arc(52, 128, 10, 0, Math.PI * 2);
+    g.fill();
+
+    // angular geometric Aurebesh-inspired glyphs (two crisp rows)
+    const drawGlyph = (gx: number, gy: number, idx: number, sz: number) => {
+      g.strokeStyle = accent;
+      g.fillStyle = accent;
+      g.lineWidth = 5;
+      g.lineCap = 'square';
+      g.lineJoin = 'miter';
+      g.beginPath();
+      switch (idx % 7) {
+        case 0: // Aurek-like wedge
+          g.moveTo(gx, gy + sz);
+          g.lineTo(gx + sz * 0.85, gy + sz * 0.45);
+          g.lineTo(gx, gy);
+          g.moveTo(gx + sz * 0.35, gy + sz * 0.5);
+          g.lineTo(gx + sz * 0.9, gy + sz * 0.95);
+          break;
+        case 1: // Besh-like notched bracket
+          g.moveTo(gx, gy);
+          g.lineTo(gx + sz * 0.85, gy);
+          g.lineTo(gx + sz * 0.85, gy + sz);
+          g.lineTo(gx, gy + sz);
+          g.moveTo(gx + sz * 0.35, gy + sz * 0.5);
+          g.lineTo(gx + sz * 0.85, gy + sz * 0.5);
+          break;
+        case 2: // Cresh-like split angle
+          g.moveTo(gx + sz * 0.85, gy);
+          g.lineTo(gx + sz * 0.15, gy + sz * 0.35);
+          g.lineTo(gx + sz * 0.15, gy + sz);
+          g.moveTo(gx + sz * 0.15, gy + sz * 0.65);
+          g.lineTo(gx + sz * 0.85, gy + sz);
+          break;
+        case 3: // Dorn-like slanted chevron
+          g.moveTo(gx, gy);
+          g.lineTo(gx + sz * 0.9, gy);
+          g.lineTo(gx + sz * 0.25, gy + sz);
+          g.moveTo(gx + sz * 0.55, gy + sz * 0.55);
+          g.lineTo(gx + sz * 0.9, gy + sz);
+          break;
+        case 4: // Esk-like stepped bar
+          g.moveTo(gx + sz * 0.1, gy);
+          g.lineTo(gx + sz * 0.1, gy + sz);
+          g.moveTo(gx + sz * 0.1, gy + sz * 0.2);
+          g.lineTo(gx + sz * 0.85, gy + sz * 0.2);
+          g.moveTo(gx + sz * 0.35, gy + sz * 0.78);
+          g.lineTo(gx + sz * 0.9, gy + sz * 0.78);
+          break;
+        case 5: // Forn-like split triangle
+          g.moveTo(gx, gy + sz);
+          g.lineTo(gx + sz * 0.5, gy);
+          g.lineTo(gx + sz * 0.92, gy + sz);
+          g.moveTo(gx + sz * 0.22, gy + sz * 0.62);
+          g.lineTo(gx + sz * 0.72, gy + sz * 0.62);
+          break;
+        default: // Grek-like twin parallel diagonal slashes
+          g.moveTo(gx + sz * 0.15, gy);
+          g.lineTo(gx + sz * 0.85, gy + sz * 0.45);
+          g.lineTo(gx + sz * 0.15, gy + sz * 0.95);
+          g.moveTo(gx + sz * 0.85, gy);
+          g.lineTo(gx + sz * 0.85, gy + sz);
+          break;
+      }
+      g.stroke();
+    };
+
+    const seedShift = variant === 'cyan' ? 0 : variant === 'amber' ? 2 : 4;
+    for (let i = 0; i < 4; i++) {
+      drawGlyph(96 + i * 34, 62, i + seedShift, 26);
+      drawGlyph(96 + i * 34, 146, i + seedShift + 3, 26);
+    }
+
+    // glowing horizontal divider bar
+    g.fillStyle = accent;
+    g.fillRect(94, 118, 134, 5);
+    g.fillStyle = alt;
+    g.fillRect(94, 200, 92, 4);
+  });
+}
+
+/** Vertical Star Wars Outer Rim / Republic hanging cloth-and-holo street banner. */
+function getOutpostBannerTexture(): THREE.CanvasTexture {
+  return makeCanvas256('sw_outpost_banner', true, (g) => {
+    // deep weathered slate-indigo banner fabric
+    g.fillStyle = '#253142';
+    g.fillRect(0, 0, 256, 256);
+    // crimson & desert-gold vertical border stripes
+    g.fillStyle = '#b93f32';
+    g.fillRect(16, 0, 18, 256);
+    g.fillRect(222, 0, 18, 256);
+    g.fillStyle = '#e8b94c';
+    g.fillRect(42, 0, 6, 256);
+    g.fillRect(208, 0, 6, 256);
+
+    // stylized Republic / Jedi sunburst cog emblem in center
+    const cx = 128, cy = 104;
+    g.strokeStyle = '#f2d388';
+    g.lineWidth = 6;
+    g.beginPath();
+    g.arc(cx, cy, 48, 0, Math.PI * 2);
+    g.stroke();
+    g.fillStyle = '#f2d388';
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      g.beginPath();
+      g.moveTo(cx + Math.cos(a) * 16, cy + Math.sin(a) * 16);
+      g.lineTo(cx + Math.cos(a - 0.18) * 44, cy + Math.sin(a - 0.18) * 44);
+      g.lineTo(cx + Math.cos(a + 0.18) * 44, cy + Math.sin(a + 0.18) * 44);
+      g.closePath();
+      g.fill();
+    }
+    g.fillStyle = '#253142';
+    g.beginPath();
+    g.arc(cx, cy, 18, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#54f0ff';
+    g.beginPath();
+    g.arc(cx, cy, 9, 0, Math.PI * 2);
+    g.fill();
+
+    // lower geometric Aurebesh chevron trim
+    g.fillStyle = '#e8b94c';
+    g.beginPath();
+    g.moveTo(74, 182);
+    g.lineTo(128, 218);
+    g.lineTo(182, 182);
+    g.lineTo(182, 198);
+    g.lineTo(128, 234);
+    g.lineTo(74, 198);
+    g.closePath();
+    g.fill();
+  });
+}
+
+/** Cel-shaded pale ivory, ochre, and dusty-teal banded texture for the Outer Rim Gas Giant. */
+function getGasGiantTexture(): THREE.CanvasTexture {
+  return makeCanvas256('sw_gas_giant', true, (g) => {
+    const rnd = mulberry32(8831);
+    // pale daytime-washed atmospheric bands (Yavin IV / Scarif / Lothal palette)
+    const bands: [number, number, string][] = [
+      [0, 26, '#e6e0cf'],
+      [26, 48, '#d9c39e'],
+      [48, 72, '#e8dfd0'],
+      [72, 100, '#c8a984'],
+      [100, 122, '#9ebdc4'],
+      [122, 152, '#efe7d6'],
+      [152, 178, '#d6b68d'],
+      [178, 202, '#a7c4c9'],
+      [202, 228, '#e3d5ba'],
+      [228, 256, '#d9cebc'],
+    ];
+    for (const [y0, y1, col] of bands) {
+      g.fillStyle = col;
+      g.fillRect(0, y0, 256, y1 - y0);
+    }
+    // stylized wavy cloud shear ribbons
+    for (let i = 0; i < 24; i++) {
+      const yBase = 16 + rnd() * 224;
+      const amp = 2 + rnd() * 4.5;
+      const freq = 1 + Math.floor(rnd() * 3);
+      const ph = rnd() * Math.PI * 2;
+      g.strokeStyle = rnd() < 0.5 ? 'rgba(255,252,244,0.34)' : 'rgba(138,118,95,0.22)';
+      g.lineWidth = 2 + rnd() * 3.5;
+      g.beginPath();
+      for (let x = 0; x <= 256; x += 8) {
+        const yy = yBase + Math.sin((x / 256) * Math.PI * 2 * freq + ph) * amp;
+        if (x === 0) g.moveTo(x, yy);
+        else g.lineTo(x, yy);
+      }
+      g.stroke();
+    }
+    // iconic soft ochre-ivory anticyclonic storm oval
+    g.save();
+    g.translate(158, 138);
+    g.scale(1.65, 0.72);
+    const storm = g.createRadialGradient(0, 0, 2, 0, 0, 18);
+    storm.addColorStop(0, '#f7efe0');
+    storm.addColorStop(0.55, '#d9ab7e');
+    storm.addColorStop(1, 'rgba(217,171,126,0)');
+    g.fillStyle = storm;
+    g.beginPath();
+    g.arc(0, 0, 18, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  });
+}
+
+/** Radial-strip translucent planetary ring band texture (U = inner to outer radius). */
+function getPlanetRingTexture(): THREE.CanvasTexture {
+  return makeCanvas256('sw_planet_rings', true, (g) => {
+    g.clearRect(0, 0, 256, 256);
+    const grd = g.createLinearGradient(0, 0, 256, 0);
+    grd.addColorStop(0.0, 'rgba(230,222,202,0.0)');
+    grd.addColorStop(0.08, 'rgba(224,212,188,0.42)');
+    grd.addColorStop(0.22, 'rgba(242,235,218,0.72)');
+    grd.addColorStop(0.36, 'rgba(205,186,154,0.55)');
+    grd.addColorStop(0.44, 'rgba(235,228,210,0.82)');
+    grd.addColorStop(0.53, 'rgba(180,198,204,0.12)'); // Cassini-style ring division
+    grd.addColorStop(0.59, 'rgba(180,198,204,0.08)');
+    grd.addColorStop(0.65, 'rgba(238,229,208,0.68)');
+    grd.addColorStop(0.78, 'rgba(212,196,170,0.48)');
+    grd.addColorStop(0.88, 'rgba(196,214,220,0.34)');
+    grd.addColorStop(1.0, 'rgba(230,222,202,0.0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, 256, 256);
+
+    // crisp concentric ringlets
+    for (let x = 18; x < 244; x += 6) {
+      if (x > 132 && x < 154) continue;
+      g.fillStyle = x % 12 === 0 ? 'rgba(255,252,244,0.22)' : 'rgba(155,140,118,0.14)';
+      g.fillRect(x, 0, 2, 256);
+    }
+  });
+}
+
+/** Soft radial glow sprite texture for the Twin Binary Suns. */
+function getSunGlowTexture(key: string, coreHex: string, midHex: string, outerRgba: string): THREE.CanvasTexture {
+  return makeCanvas256(key, true, (g) => {
+    g.clearRect(0, 0, 256, 256);
+    const grd = g.createRadialGradient(128, 128, 4, 128, 128, 126);
+    grd.addColorStop(0.0, coreHex);
+    grd.addColorStop(0.24, coreHex);
+    grd.addColorStop(0.46, midHex);
+    grd.addColorStop(0.75, outerRgba);
+    grd.addColorStop(1.0, 'rgba(255,220,160,0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, 256, 256);
+  });
+}
+
 const MAT = {
   concrete: new THREE.MeshStandardMaterial({ color: 0xc2bfb7, roughness: 0.86, side: THREE.DoubleSide }),
   concreteDark: new THREE.MeshStandardMaterial({ color: 0x8d8a83, roughness: 0.88, side: THREE.DoubleSide }),
@@ -348,10 +761,35 @@ const MAT = {
   hangar: new THREE.MeshStandardMaterial({ color: 0x9aa7b3, roughness: 0.6, metalness: 0.3 }),
   dark: new THREE.MeshStandardMaterial({ color: 0x22262d, roughness: 0.78 }),
   rust: new THREE.MeshStandardMaterial({ color: 0x7a4a30, roughness: 0.9 }),
+  swSlate: new THREE.MeshStandardMaterial({ color: 0x4a5a6e, roughness: 0.52, metalness: 0.35 }),
+  swSlateDark: new THREE.MeshStandardMaterial({ color: 0x2c3645, roughness: 0.56, metalness: 0.42 }),
+  swBronze: new THREE.MeshStandardMaterial({ color: 0xb68448, roughness: 0.36, metalness: 0.72 }),
+  swPlaster: new THREE.MeshStandardMaterial({ color: 0xdfd3be, roughness: 0.88 }),
+  swPlasterWarm: new THREE.MeshStandardMaterial({ color: 0xd1c2a8, roughness: 0.88 }),
+  swDomeSand: new THREE.MeshStandardMaterial({ color: 0xd8cab2, roughness: 0.72, metalness: 0.1 }),
+  swDomeTeal: new THREE.MeshStandardMaterial({ color: 0x4e747a, roughness: 0.48, metalness: 0.32 }),
+  swDomeCopper: new THREE.MeshStandardMaterial({ color: 0xa6784e, roughness: 0.44, metalness: 0.46 }),
+  swGlowCyan: new THREE.MeshStandardMaterial({ color: 0xa4faff, emissive: 0x38e8ff, emissiveIntensity: 2.5, roughness: 0.16 }),
+  swGlowAmber: new THREE.MeshStandardMaterial({ color: 0xffe4a0, emissive: 0xffa628, emissiveIntensity: 2.4, roughness: 0.18 }),
+  swGlowCrimson: new THREE.MeshStandardMaterial({ color: 0xffa8ac, emissive: 0xff3b48, emissiveIntensity: 2.2, roughness: 0.2 }),
 };
 
 export class WorldBuilder {
   private waterTex: THREE.CanvasTexture | null = null;
+  private skyRef: Sky | null = null;
+  private skyBodiesGroup: THREE.Group | null = null;
+  private gasGiantMesh: THREE.Mesh | null = null;
+  private skyFadeMats: { mat: THREE.Material & { opacity: number }; base: number }[] = [];
+  private plazaHoloGroup: THREE.Group | null = null;
+  private plazaHoloBaseY = 0;
+  private plazaHoloRings: THREE.Mesh[] = [];
+  private plazaHoloCore: THREE.Object3D | null = null;
+  private plazaHoloMat: THREE.MeshBasicMaterial | null = null;
+  private plazaHoloBeamMat: THREE.MeshBasicMaterial | null = null;
+  private radarDishes: { obj: THREE.Object3D; speed: number; phase: number }[] = [];
+  private blinkCyanMat: THREE.MeshStandardMaterial | null = null;
+  private blinkAmberMat: THREE.MeshStandardMaterial | null = null;
+  private approachChevrons: { mat: THREE.MeshBasicMaterial; phase: number }[] = [];
   private kyberGroup: THREE.Group | null = null;
   private kyberBaseY = 0;
   private kyberCrystalMat: THREE.MeshStandardMaterial | null = null;
@@ -418,7 +856,7 @@ export class WorldBuilder {
     return m;
   }
 
-  private runFX(time: number, _dt: number) {
+  private runFX(time: number, dt: number) {
     // 1. Subtle coastal water ripple shimmer
     if (this.waterTex) {
       this.waterTex.offset.set(
@@ -426,6 +864,59 @@ export class WorldBuilder {
         (time * 0.014 + Math.sin(time * 0.35) * 0.025) % 1,
       );
     }
+    // 1b. Star Wars Twin Binary Suns + Giant Ringed Gas Giant daytime fade & slow rotation
+    if (this.skyBodiesGroup && this.skyRef) {
+      const rayleigh = (this.skyRef.material.uniforms['rayleigh']?.value as number | undefined) ?? 1.25;
+      const skyAlpha = this.skyRef.visible ? smoothstep(0.26, 1.05, rayleigh) : 0;
+      this.skyBodiesGroup.visible = skyAlpha > 0.01;
+      if (this.skyBodiesGroup.visible) {
+        for (const item of this.skyFadeMats) {
+          item.mat.opacity = item.base * skyAlpha;
+        }
+        if (this.gasGiantMesh) {
+          this.gasGiantMesh.rotation.y = 0.65 + time * 0.008;
+        }
+      }
+    }
+    // 1c. Town Plaza Jedi / Republic Holo-Monument animation
+    if (this.plazaHoloGroup) {
+      const bob = Math.sin(time * 1.55) * 0.16;
+      const shimmer = 0.5 + 0.5 * Math.sin(time * 5.2);
+      this.plazaHoloGroup.position.y = this.plazaHoloBaseY + bob;
+      if (this.plazaHoloCore) {
+        this.plazaHoloCore.rotation.y = time * 0.65;
+      }
+      if (this.plazaHoloRings.length >= 3) {
+        this.plazaHoloRings[0].rotation.set(0.35, time * 0.9, 0.22);
+        this.plazaHoloRings[1].rotation.set(-0.42, -time * 0.62, 0.55);
+        this.plazaHoloRings[2].rotation.set(0.18, time * 0.4, -0.32);
+      }
+      if (this.plazaHoloMat) {
+        this.plazaHoloMat.opacity = 0.72 + shimmer * 0.16;
+      }
+      if (this.plazaHoloBeamMat) {
+        this.plazaHoloBeamMat.opacity = 0.12 + shimmer * 0.06;
+      }
+    }
+    // 1d. Scanning Star Wars rooftop radar dishes, vaporator LEDs & spaceport approach chevrons
+    for (const d of this.radarDishes) {
+      d.obj.rotation.y = d.phase + Math.sin(time * d.speed + d.phase) * 0.85;
+    }
+    if (this.blinkCyanMat) {
+      const p = 0.5 + 0.5 * Math.sin(time * 3.8);
+      this.blinkCyanMat.emissiveIntensity = 1.2 + p * 2.1;
+    }
+    if (this.blinkAmberMat) {
+      const p = 0.5 + 0.5 * Math.sin(time * 2.7 + 1.4);
+      this.blinkAmberMat.emissiveIntensity = 1.1 + p * 2.2;
+    }
+    if (this.approachChevrons.length) {
+      for (const ch of this.approachChevrons) {
+        const wave = 0.5 + 0.5 * Math.sin(time * 4.2 - ch.phase);
+        ch.mat.opacity = 0.18 + wave * 0.52;
+      }
+    }
+    void dt;
     // 2. Giant levitating Kyber monolith crystal, satellite shards, point light & sky beam
     if (this.kyberGroup) {
       const bob = Math.sin(time * 1.35) * 0.72;
@@ -488,17 +979,166 @@ export class WorldBuilder {
     }
   }
 
+  private buildStarWarsSky(sunDir: THREE.Vector3) {
+    const grp = new THREE.Group();
+    this.skyBodiesGroup = grp;
+    this.skyFadeMats = [];
+
+    const trackFade = <T extends THREE.Material & { opacity: number }>(mat: T, base: number): T => {
+      this.skyFadeMats.push({ mat, base });
+      return mat;
+    };
+
+    // ---- 1. Tatooine-style Twin Binary Suns (upper-left sky from spawn & main menu) ----
+    const sun1Pos = sunDir.clone().normalize().multiplyScalar(2600);
+    const sun1CoreMat = trackFade(
+      new THREE.MeshBasicMaterial({ color: 0xfff8e2, transparent: true, opacity: 0.98, fog: false, depthWrite: false }),
+      0.98,
+    );
+    const sun1Core = new THREE.Mesh(new THREE.SphereGeometry(76, 20, 14), sun1CoreMat);
+    sun1Core.position.copy(sun1Pos);
+
+    const sun1GlowMat = trackFade(
+      new THREE.SpriteMaterial({
+        map: getSunGlowTexture('sw_sun1_glow', '#ffffff', '#ffdf92', 'rgba(255,205,112,0.34)'),
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+        depthWrite: false,
+      }),
+      0.92,
+    );
+    const sun1Glow = new THREE.Sprite(sun1GlowMat);
+    sun1Glow.position.copy(sun1Pos);
+    sun1Glow.scale.set(540, 540, 1);
+
+    const sun1HaloMat = trackFade(
+      new THREE.SpriteMaterial({
+        map: getSunGlowTexture('sw_sun1_halo', '#fff4cc', '#ffd27a', 'rgba(255,190,100,0.16)'),
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.42,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+        depthWrite: false,
+      }),
+      0.42,
+    );
+    const sun1Halo = new THREE.Sprite(sun1HaloMat);
+    sun1Halo.position.copy(sun1Pos);
+    sun1Halo.scale.set(1040, 1040, 1);
+
+    // Companion pale-orange sun nestled beside primary sun
+    const sun2Dir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(70.5), THREE.MathUtils.degToRad(198.5));
+    const sun2Pos = sun2Dir.multiplyScalar(2600);
+    const sun2CoreMat = trackFade(
+      new THREE.MeshBasicMaterial({ color: 0xffc87a, transparent: true, opacity: 0.96, fog: false, depthWrite: false }),
+      0.96,
+    );
+    const sun2Core = new THREE.Mesh(new THREE.SphereGeometry(52, 18, 12), sun2CoreMat);
+    sun2Core.position.copy(sun2Pos);
+
+    const sun2GlowMat = trackFade(
+      new THREE.SpriteMaterial({
+        map: getSunGlowTexture('sw_sun2_glow', '#ffe6b3', '#ff9d4a', 'rgba(255,136,52,0.28)'),
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.86,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+        depthWrite: false,
+      }),
+      0.86,
+    );
+    const sun2Glow = new THREE.Sprite(sun2GlowMat);
+    sun2Glow.position.copy(sun2Pos);
+    sun2Glow.scale.set(380, 380, 1);
+
+    grp.add(sun1Core, sun1Glow, sun1Halo, sun2Core, sun2Glow);
+
+    // ---- 2. Colossal Pale Ringed Outer Rim Gas Giant Moon (upper-right daytime sky!) ----
+    const planetPos = new THREE.Vector3().setFromSphericalCoords(2500, THREE.MathUtils.degToRad(68), THREE.MathUtils.degToRad(154));
+    const planetGrp = new THREE.Group();
+    planetGrp.position.copy(planetPos);
+
+    const planetMat = trackFade(
+      new THREE.MeshToonMaterial({
+        color: 0xf7f2e8,
+        map: getGasGiantTexture(),
+        gradientMap: toonGradient(),
+        emissive: new THREE.Color(0x8bb6d8),
+        emissiveIntensity: 0.46,
+        transparent: true,
+        opacity: 0.84,
+        fog: false,
+      }),
+      0.84,
+    );
+    const planet = new THREE.Mesh(new THREE.SphereGeometry(320, 36, 24), planetMat);
+    planet.rotation.z = -0.24;
+    this.gasGiantMesh = planet;
+
+    // Soft atmospheric limb veil so planet blends naturally through daytime sky
+    const limbMat = trackFade(
+      new THREE.MeshBasicMaterial({
+        color: 0xbfe0f5,
+        transparent: true,
+        opacity: 0.16,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+        depthWrite: false,
+      }),
+      0.16,
+    );
+    const limb = new THREE.Mesh(new THREE.SphereGeometry(330, 28, 18), limbMat);
+
+    // Tilted translucent planetary rings with radial UVs
+    const innerR = 415, outerR = 735;
+    const ringGeo = new THREE.RingGeometry(innerR, outerR, 72, 1);
+    const rPos = ringGeo.getAttribute('position') as THREE.BufferAttribute;
+    const rUv = ringGeo.getAttribute('uv') as THREE.BufferAttribute;
+    for (let i = 0; i < rPos.count; i++) {
+      const vx = rPos.getX(i), vy = rPos.getY(i);
+      const rad = Math.hypot(vx, vy);
+      rUv.setXY(i, (rad - innerR) / (outerR - innerR), (Math.atan2(vy, vx) + Math.PI) / (Math.PI * 2));
+    }
+    rUv.needsUpdate = true;
+
+    const ringMat = trackFade(
+      new THREE.MeshBasicMaterial({
+        map: getPlanetRingTexture(),
+        color: 0xf6efe0,
+        transparent: true,
+        opacity: 0.56,
+        side: THREE.DoubleSide,
+        fog: false,
+        depthWrite: false,
+      }),
+      0.56,
+    );
+    const rings = new THREE.Mesh(ringGeo, ringMat);
+    rings.rotation.set(Math.PI * 0.4, 0.24, -0.34);
+
+    planetGrp.add(planet, limb, rings);
+    grp.add(planetGrp);
+    this.scene.add(grp);
+  }
+
   build(): WorldBuild {
     this.initSharedTextures();
     const scene = this.scene, terrain = this.terrain;
-    // ---- environment (warm golden-hour sunlight + crisp sky hemisphere balance) ----
+    // ---- environment (warm golden-hour binary-sun lighting + crisp sky hemisphere balance) ----
     const sky = new Sky();
     sky.scale.setScalar(20000);
     const su = sky.material.uniforms;
-    su['turbidity'].value = 3.0; su['rayleigh'].value = 1.25; su['mieCoefficient'].value = 0.0044; su['mieDirectionalG'].value = 0.82;
-    const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(52), THREE.MathUtils.degToRad(212));
+    su['turbidity'].value = 3.2; su['rayleigh'].value = 1.25; su['mieCoefficient'].value = 0.0046; su['mieDirectionalG'].value = 0.82;
+    const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(64), THREE.MathUtils.degToRad(205));
     su['sunPosition'].value.copy(sunDir);
     scene.add(sky);
+    this.skyRef = sky;
+    this.buildStarWarsSky(sunDir);
     scene.fog = new THREE.Fog(0xbcd3e6, 400, 3200);
     const hemi = new THREE.HemisphereLight(0xd6ecff, 0x7a6a55, 2.05);
     scene.add(hemi);
@@ -708,14 +1348,101 @@ export class WorldBuilder {
     return start;
   }
 
-  // ---------------------------------------------------------------- town
+  // ---------------------------------------------------------------- town (Star Wars Outer Rim Outpost)
+  private makeRibbedDomeGeo(): THREE.BufferGeometry {
+    const parts: THREE.BufferGeometry[] = [];
+    // Smooth cel-friendly Naboo / Tatooine hemisphere shell
+    const hemi = new THREE.SphereGeometry(1, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.52);
+    parts.push(hemi);
+    // 8 raised architectural meridian ribs wrapping the dome
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const rib = new THREE.TorusGeometry(1.015, 0.032, 5, 14, Math.PI * 0.5);
+      rib.rotateY(a);
+      parts.push(rib);
+    }
+    // Base collar flange
+    const rim = new THREE.CylinderGeometry(1.04, 1.07, 0.12, 16);
+    rim.translate(0, 0.04, 0);
+    parts.push(rim);
+    return mergeGeos(parts);
+  }
+
   private buildTown() {
     const rnd = mulberry32(1234);
+    const dRnd = mulberry32(6161);
     const base = this.terrain.zoneHeight['town'];
-    const tex = this.windowTexture();
+    const swWallTex = getStarWarsWallTexture();
     const town = FLATTEN_ZONES.find((z) => z.id === 'town')!;
     const placed: { x: number; z: number; r: number }[] = [];
-    const colors = [0xe9dcc3, 0xd7a87e, 0xc9d3d9, 0xf1efe6, 0xb7c7a3, 0xe0b9a8];
+    const swPalette = [0xdfd3be, 0xd1c2a8, 0xd8d5cc, 0xd4be9b, 0xcbc4b6, 0xceb392];
+
+    this.radarDishes = [];
+    this.blinkCyanMat = new THREE.MeshStandardMaterial({
+      color: 0xa6f9ff,
+      emissive: 0x38e8ff,
+      emissiveIntensity: 2.2,
+      roughness: 0.15,
+    });
+    this.blinkAmberMat = new THREE.MeshStandardMaterial({
+      color: 0xffe09a,
+      emissive: 0xff9f24,
+      emissiveIntensity: 2.2,
+      roughness: 0.15,
+    });
+
+    // Shared geometries & materials for Star Wars Outer Rim architecture
+    const domeGeo = this.makeRibbedDomeGeo();
+    const cupolaGeo = new THREE.CylinderGeometry(0.18, 0.42, 0.55, 8);
+    const finialGeo = new THREE.CylinderGeometry(0.03, 0.07, 1.5, 6);
+    const pipeGeo = new THREE.CylinderGeometry(0.16, 0.16, 1, 8);
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
+
+    const signCyanMat = new THREE.MeshStandardMaterial({
+      map: getAurebeshSignTexture('cyan'),
+      emissive: 0x54f0ff,
+      emissiveMap: getAurebeshSignTexture('cyan'),
+      emissiveIntensity: 1.15,
+      roughness: 0.3,
+    });
+    const signAmberMat = new THREE.MeshStandardMaterial({
+      map: getAurebeshSignTexture('amber'),
+      emissive: 0xffaa32,
+      emissiveMap: getAurebeshSignTexture('amber'),
+      emissiveIntensity: 1.15,
+      roughness: 0.3,
+    });
+    const signCrimsonMat = new THREE.MeshStandardMaterial({
+      map: getAurebeshSignTexture('crimson'),
+      emissive: 0xff4850,
+      emissiveMap: getAurebeshSignTexture('crimson'),
+      emissiveIntensity: 1.05,
+      roughness: 0.3,
+    });
+    const signMats = [signCyanMat, signAmberMat, signCrimsonMat];
+    const bannerMat = new THREE.MeshStandardMaterial({
+      map: getOutpostBannerTexture(),
+      roughness: 0.78,
+      side: THREE.DoubleSide,
+    });
+    const domeMats = [MAT.swDomeSand, MAT.swDomeTeal, MAT.swDomeCopper];
+
+    // Batched instance buckets for low draw calls on mobile
+    type Xform = { x: number; y: number; z: number; sx: number; sy: number; sz: number; rx?: number; ry?: number; rz?: number };
+    const slateInst: Xform[] = [];
+    const slateDarkInst: Xform[] = [];
+    const plasterInst: Xform[] = [];
+    const bronzeInst: Xform[] = [];
+    const pipeInst: Xform[] = [];
+    const glowCyanInst: Xform[] = [];
+    const glowAmberInst: Xform[] = [];
+
+    const dishBowlGeo = new THREE.SphereGeometry(1.15, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.46);
+    const dishFeedGeo = new THREE.CylinderGeometry(0.04, 0.09, 0.95, 6);
+    const dishPostGeo = new THREE.CylinderGeometry(0.16, 0.24, 1.35, 8);
+    const signGeo = new THREE.BoxGeometry(3.4, 1.55, 0.16);
+    const bannerGeo = new THREE.PlaneGeometry(1.35, 3.6);
+
     let tries = 0;
     while (placed.length < 30 && tries++ < 800) {
       const w = 10 + rnd() * 14, d = 10 + rnd() * 12, h = 6 + rnd() * 18;
@@ -727,19 +1454,211 @@ export class WorldBuilder {
       if (Math.hypot(x - 0, z - 320) < 34 + r) continue; // plaza
       if (placed.some((p) => Math.hypot(p.x - x, p.z - z) < p.r + r + 5)) continue;
       placed.push({ x, z, r });
-      const mat = new THREE.MeshStandardMaterial({ color: colors[Math.floor(rnd() * colors.length)], map: tex.clone(), roughness: 0.85 });
-      mat.map!.needsUpdate = true;
-      mat.map!.repeat.set(Math.max(1, Math.round(w / 4)), Math.max(1, Math.round(h / 3.5)));
+
+      const wallColor = swPalette[Math.floor(rnd() * swPalette.length)];
+      const wallTex = swWallTex.clone();
+      wallTex.needsUpdate = true;
+      wallTex.repeat.set(Math.max(1, Math.round(w / 6.2)), Math.max(1, Math.round(h / 5.2)));
+      const mat = new THREE.MeshStandardMaterial({ color: wallColor, map: wallTex, roughness: 0.86 });
+
+      // Core walkable & collidable building hull (exact original OBB footprint preserved!)
       this.box(w, h, d, mat, x, base, z, 0);
-      this.box(w * 0.92, 0.52, d * 0.92, MAT.concreteDark, x, base + h, z, 0, { collide: false });
-      this.box(w + 0.28, 0.36, d + 0.28, MAT.stoneDark, x, base, z, 0, { collide: false, walk: false });
+
+      // Tapered / stepped Star Wars plaster foundation skirt & battered corner buttresses
+      plasterInst.push({ x, y: base + 0.55, z, sx: w + 0.72, sy: 1.1, sz: d + 0.72 });
+      slateInst.push({ x, y: base + 1.18, z, sx: w + 0.42, sy: 0.24, sz: d + 0.42 });
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          // angled corner buttress pilaster tapering outward at base
+          plasterInst.push({
+            x: x + sx * (w * 0.5 + 0.08),
+            y: base + h * 0.36,
+            z: z + sz * (d * 0.5 + 0.08),
+            sx: 1.05,
+            sy: h * 0.72,
+            sz: 1.05,
+            ry: Math.PI / 4,
+          });
+        }
+      }
+
+      // Stepped Star Wars parapet collar + overhanging slate-blue roof trim
+      this.box(w * 0.94, 0.55, d * 0.94, MAT.swSlate, x, base + h, z, 0, { collide: false });
+      plasterInst.push({ x, y: base + h + 0.62, z, sx: w * 0.88, sy: 0.34, sz: d * 0.88 });
+      // Mid-height architectural belt band on taller outpost buildings
+      if (h > 11) {
+        slateInst.push({ x, y: base + h * 0.52, z, sx: w + 0.36, sy: 0.34, sz: d + 0.36 });
+      }
+
+      // Iconic Ribbed Naboo / Tatooine Hemisphere Dome + metallic cupola finial
+      const domeR = Math.min(w, d) * (0.33 + dRnd() * 0.11);
+      const domeH = domeR * (0.64 + dRnd() * 0.22);
+      const domeMat = domeMats[Math.floor(dRnd() * domeMats.length)];
+      const domeOffX = (w > d + 2.5 ? (dRnd() < 0.5 ? -1 : 1) * w * 0.14 : 0);
+      const domeOffZ = (d > w + 2.5 ? (dRnd() < 0.5 ? -1 : 1) * d * 0.14 : 0);
+      const domeY = base + h + 0.76;
+      const dome = new THREE.Mesh(domeGeo, domeMat);
+      dome.position.set(x + domeOffX, domeY, z + domeOffZ);
+      dome.scale.set(domeR, domeH, domeR);
+      dome.castShadow = true;
+      dome.receiveShadow = true;
+      const cupola = new THREE.Mesh(cupolaGeo, MAT.swBronze);
+      cupola.position.set(x + domeOffX, domeY + domeH + 0.16, z + domeOffZ);
+      cupola.scale.setScalar(Math.max(0.7, domeR * 0.24));
+      const finial = new THREE.Mesh(finialGeo, MAT.metal);
+      finial.position.set(x + domeOffX, domeY + domeH + 0.78, z + domeOffZ);
+      this.scene.add(dome, cupola, finial);
+
+      // Secondary side turret dome on wide cantina / guild halls
+      if (Math.max(w, d) > 15.5) {
+        const subR = domeR * 0.55;
+        const subH = subR * 0.78;
+        const sxOff = w >= d ? -Math.sign(domeOffX || 1) * w * 0.28 : 0;
+        const szOff = d > w ? -Math.sign(domeOffZ || 1) * d * 0.28 : 0;
+        const subDome = new THREE.Mesh(domeGeo, domeMats[(Math.floor(dRnd() * 3))]);
+        subDome.position.set(x + sxOff, domeY, z + szOff);
+        subDome.scale.set(subR, subH, subR);
+        subDome.castShadow = true;
+        this.scene.add(subDome);
+      }
+
+      // Determine primary street/plaza-facing side for entry portal, visor awning & holo-sign
+      const toPlazaX = 0 - x, toPlazaZ = 320 - z;
+      const faceZ = Math.abs(toPlazaZ) >= Math.abs(toPlazaX);
+      const dirSign = faceZ ? (toPlazaZ >= 0 ? 1 : -1) : (toPlazaX >= 0 ? 1 : -1);
+      const faceYaw = faceZ ? (dirSign > 0 ? 0 : Math.PI) : (dirSign > 0 ? Math.PI / 2 : -Math.PI / 2);
+      const fx = x + (faceZ ? 0 : dirSign * (w * 0.5 + 0.08));
+      const fz = z + (faceZ ? dirSign * (d * 0.5 + 0.08) : 0);
+      const nx = faceZ ? 0 : dirSign;
+      const nz = faceZ ? dirSign : 0;
+
+      // Recessed glowing Star Wars entry portal + sloped angled visor awning
+      const doorW = Math.min(3.8, (faceZ ? w : d) * 0.34);
+      slateDarkInst.push({ x: fx + nx * 0.14, y: base + 1.9, z: fz + nz * 0.14, sx: doorW + 0.85, sy: 3.8, sz: 0.45, ry: faceYaw });
+      (dRnd() < 0.55 ? glowAmberInst : glowCyanInst).push({
+        x: fx + nx * 0.28,
+        y: base + 1.75,
+        z: fz + nz * 0.28,
+        sx: doorW,
+        sy: 3.1,
+        sz: 0.16,
+        ry: faceYaw,
+      });
+      // Sloped overhanging visor awning over the doorway
+      slateInst.push({
+        x: fx + nx * 0.95,
+        y: base + 3.85,
+        z: fz + nz * 0.95,
+        sx: doorW + 1.8,
+        sy: 0.22,
+        sz: 1.9,
+        rx: 0.28,
+        ry: faceYaw,
+      });
+      // Protruding horizontal armored brow hood over upper visor slit
+      if (h > 8.5) {
+        const slitW = (faceZ ? w : d) * 0.62;
+        slateDarkInst.push({
+          x: fx + nx * 0.28,
+          y: base + Math.min(h - 1.6, 6.8),
+          z: fz + nz * 0.28,
+          sx: slitW,
+          sy: 0.32,
+          sz: 0.68,
+          ry: faceYaw,
+        });
+      }
+
+      // Exterior cylindrical conduit pipes & armored power junction box
+      const pipeSide = dRnd() < 0.5 ? -1 : 1;
+      const px = x + (faceZ ? pipeSide * (w * 0.36) : -nx * (w * 0.5 + 0.22));
+      const pz = z + (faceZ ? -nz * (d * 0.5 + 0.22) : pipeSide * (d * 0.36));
+      pipeInst.push({ x: px, y: base + h * 0.48, z: pz, sx: 1, sy: h * 0.92, sz: 1 });
+      pipeInst.push({ x: px + (faceZ ? 0.42 * pipeSide : 0), y: base + h * 0.42, z: pz + (faceZ ? 0 : 0.42 * pipeSide), sx: 0.72, sy: h * 0.8, sz: 0.72 });
+      slateDarkInst.push({ x: px, y: base + 2.1, z: pz, sx: 1.15, sy: 1.45, sz: 0.72, ry: faceYaw });
+      (dRnd() < 0.5 ? glowCyanInst : glowAmberInst).push({ x: px + nx * 0.1, y: base + 2.42, z: pz + nz * 0.1, sx: 0.55, sy: 0.14, sz: 0.78, ry: faceYaw });
+
+      // Glowing Aurebesh Holo-Sign mounted on facade
+      if (dRnd() < 0.78) {
+        const signH = Math.min(base + h - 1.2, base + 5.2 + dRnd() * 2.2);
+        const signMat = signMats[Math.floor(dRnd() * signMats.length)];
+        const sign = new THREE.Mesh(signGeo, signMat);
+        sign.position.set(fx + nx * 0.48, signH, fz + nz * 0.48);
+        sign.rotation.y = faceYaw;
+        this.scene.add(sign);
+        bronzeInst.push({ x: fx + nx * 0.24, y: signH, z: fz + nz * 0.24, sx: 3.55, sy: 1.68, sz: 0.14, ry: faceYaw });
+      }
+
+      // Vertical Republic / Outer Rim Banner on plaza-side buildings
+      if (Math.hypot(x, z - 320) < 95 && dRnd() < 0.7) {
+        const sideShift = (faceZ ? w : d) * 0.34 * (dRnd() < 0.5 ? -1 : 1);
+        const bx = fx + nx * 0.55 + (faceZ ? sideShift : 0);
+        const bz = fz + nz * 0.55 + (faceZ ? 0 : sideShift);
+        const by = base + Math.min(h - 2.2, 5.4);
+        const banner = new THREE.Mesh(bannerGeo, bannerMat);
+        banner.position.set(bx, by, bz);
+        banner.rotation.y = faceYaw;
+        this.scene.add(banner);
+        bronzeInst.push({ x: bx, y: by + 1.85, z: bz, sx: 1.55, sy: 0.12, sz: 0.18, ry: faceYaw });
+      }
+
+      // Rooftop angled / spinning Star Wars radar comm dish
+      if (dRnd() < 0.62) {
+        const rx = x + (dRnd() < 0.5 ? -1 : 1) * (w * 0.32);
+        const rz = z + (dRnd() < 0.5 ? -1 : 1) * (d * 0.32);
+        const ry = base + h + 0.55;
+        const dishGrp = new THREE.Group();
+        dishGrp.position.set(rx, ry, rz);
+        const post = new THREE.Mesh(dishPostGeo, MAT.swSlateDark);
+        post.position.y = 0.68;
+        const head = new THREE.Group();
+        head.position.y = 1.45;
+        const bowl = new THREE.Mesh(dishBowlGeo, MAT.metal);
+        bowl.rotation.x = Math.PI * 0.68;
+        const feed = new THREE.Mesh(dishFeedGeo, MAT.swBronze);
+        feed.position.set(0, 0.35, 0.42);
+        feed.rotation.x = Math.PI * 0.22;
+        const tip = new THREE.Mesh(new THREE.SphereGeometry(0.11, 6, 6), dRnd() < 0.5 ? this.blinkCyanMat : this.blinkAmberMat);
+        tip.position.set(0, 0.7, 0.68);
+        head.add(bowl, feed, tip);
+        dishGrp.add(post, head);
+        this.scene.add(dishGrp);
+        this.radarDishes.push({ obj: head, speed: 0.32 + dRnd() * 0.45, phase: dRnd() * Math.PI * 2 });
+      }
     }
-    // architectural concrete slab & expansion-joint Town Plaza court
+
+    // Flush batched building details into ultra-fast InstancedMeshes
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), eul = new THREE.Euler(), pv = new THREE.Vector3(), sv = new THREE.Vector3();
+    const flushTownBatch = (geo: THREE.BufferGeometry, items: Xform[], mat: THREE.Material, shadow: boolean) => {
+      if (!items.length) return;
+      const im = new THREE.InstancedMesh(geo, mat, items.length);
+      im.castShadow = shadow;
+      im.receiveShadow = shadow;
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        eul.set(it.rx ?? 0, it.ry ?? 0, it.rz ?? 0);
+        q.setFromEuler(eul);
+        m4.compose(pv.set(it.x, it.y, it.z), q, sv.set(it.sx, it.sy, it.sz));
+        im.setMatrixAt(i, m4);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      im.computeBoundingSphere();
+      this.scene.add(im);
+    };
+    flushTownBatch(unitBox, slateInst, MAT.swSlate, true);
+    flushTownBatch(unitBox, slateDarkInst, MAT.swSlateDark, true);
+    flushTownBatch(unitBox, plasterInst, MAT.swPlaster, true);
+    flushTownBatch(unitBox, bronzeInst, MAT.swBronze, false);
+    flushTownBatch(pipeGeo, pipeInst, MAT.metal, true);
+    flushTownBatch(unitBox, glowCyanInst, MAT.swGlowCyan, false);
+    flushTownBatch(unitBox, glowAmberInst, MAT.swGlowAmber, false);
+
+    // ---- Architectural Town Plaza Court with Star Wars Naboo / Republic Inlaid Rings ----
     const plazaTex = tileTex(getConcreteGridTexture(), 16, 16);
     const plazaCourt = new THREE.Mesh(
       new THREE.CylinderGeometry(30, 30.3, 0.04, 40),
       new THREE.MeshStandardMaterial({
-        color: 0xd8d4ca,
+        color: 0xddd4c2,
         map: plazaTex,
         bumpMap: plazaTex,
         bumpScale: 0.018,
@@ -748,146 +1667,292 @@ export class WorldBuilder {
     );
     plazaCourt.position.set(0, base, 320);
     plazaCourt.receiveShadow = true;
-    const plazaRim = new THREE.Mesh(
-      new THREE.RingGeometry(29.4, 30.6, 40).rotateX(-Math.PI / 2),
-      MAT.stoneDark,
-    );
+    const plazaRim = new THREE.Mesh(new THREE.RingGeometry(29.2, 30.6, 40).rotateX(-Math.PI / 2), MAT.swSlate);
     plazaRim.position.set(0, base + 0.025, 320);
     plazaRim.receiveShadow = true;
-    const plazaInnerRing = new THREE.Mesh(
-      new THREE.RingGeometry(8.8, 9.45, 36).rotateX(-Math.PI / 2),
-      MAT.stone,
-    );
-    plazaInnerRing.position.set(0, base + 0.026, 320);
-    plazaInnerRing.receiveShadow = true;
-    this.scene.add(plazaCourt, plazaRim, plazaInnerRing);
-    // 4 diagonal carved plaza benches around the fountain promenade
+    const plazaBronzeRing = new THREE.Mesh(new THREE.RingGeometry(18.2, 18.85, 40).rotateX(-Math.PI / 2), MAT.swBronze);
+    plazaBronzeRing.position.set(0, base + 0.026, 320);
+    const plazaCyanRing = new THREE.Mesh(new THREE.RingGeometry(8.9, 9.35, 32).rotateX(-Math.PI / 2), MAT.swGlowCyan);
+    plazaCyanRing.position.set(0, base + 0.028, 320);
+    this.scene.add(plazaCourt, plazaRim, plazaBronzeRing, plazaCyanRing);
+
+    // 4 diagonal carved Star Wars plaza benches with slate-blue & bronze accents
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
       const bx = Math.cos(a) * 16.5, bz = 320 + Math.sin(a) * 16.5;
       const byaw = -a + Math.PI / 2;
       this.box(3.8, 0.44, 0.76, MAT.stone, bx, base, bz, byaw);
-      this.box(3.9, 0.08, 0.82, MAT.concreteTrim, bx, base + 0.37, bz, byaw, { collide: false, walk: false });
+      this.box(3.92, 0.09, 0.84, MAT.swSlate, bx, base + 0.37, bz, byaw, { collide: false, walk: false });
+      this.box(3.6, 0.05, 0.88, MAT.swGlowCyan, bx, base + 0.16, bz, byaw, { collide: false, walk: false, shadow: false });
     }
-    // plaza: fountain + benches
-    const fountain = new THREE.Mesh(new THREE.CylinderGeometry(6, 6.5, 0.8, 32), MAT.concrete);
-    fountain.position.set(0, base + 0.4, 320);
-    this.scene.add(fountain);
-    this.phys.walkables.push(fountain); fountain.updateMatrixWorld();
-    const pool = new THREE.Mesh(new THREE.CylinderGeometry(5.4, 5.4, 0.1, 32), new THREE.MeshStandardMaterial({ color: 0x3b8fb0, roughness: 0.1 }));
+
+    // ---- Iconic Jedi / Republic Plaza Holo-Monument (exact fountain OBB & walkable preserved!) ----
+    // Tiered octagonal sandstone-and-slate stepped basin
+    const basinLower = new THREE.Mesh(new THREE.CylinderGeometry(6.3, 6.8, 0.44, 8), MAT.stone);
+    basinLower.position.set(0, base + 0.22, 320);
+    basinLower.receiveShadow = true;
+    basinLower.castShadow = true;
+    const basinUpper = new THREE.Mesh(new THREE.CylinderGeometry(5.85, 6.15, 0.38, 8), MAT.swSlate);
+    basinUpper.position.set(0, base + 0.62, 320);
+    basinUpper.receiveShadow = true;
+    basinUpper.castShadow = true;
+    this.scene.add(basinLower, basinUpper);
+    this.phys.walkables.push(basinLower, basinUpper);
+    basinLower.updateMatrixWorld();
+    basinUpper.updateMatrixWorld();
+    this.phys.addOBB(0, 320, 6, 6, 0, base, base + 0.8);
+
+    // 8 octagonal corner bronze emitter bollards ringing the stepped basin
+    const bollardG = new THREE.CylinderGeometry(0.22, 0.3, 0.92, 6);
+    const bollardCapG = new THREE.CylinderGeometry(0.18, 0.22, 0.12, 6);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const bx = Math.cos(a) * 6.02, bz = 320 + Math.sin(a) * 6.02;
+      const bol = new THREE.Mesh(bollardG, MAT.swSlateDark);
+      bol.position.set(bx, base + 0.72, bz);
+      bol.castShadow = true;
+      const cap = new THREE.Mesh(bollardCapG, MAT.swGlowCyan);
+      cap.position.set(bx, base + 1.2, bz);
+      this.scene.add(bol, cap);
+    }
+
+    // Glowing cyan water pool + luminous concentric water energy rings
+    const holoPoolMat = new THREE.MeshStandardMaterial({
+      color: 0x24b9dc,
+      emissive: 0x0d8eb8,
+      emissiveIntensity: 0.75,
+      roughness: 0.12,
+      metalness: 0.2,
+    });
+    const pool = new THREE.Mesh(new THREE.CylinderGeometry(5.3, 5.3, 0.1, 8), holoPoolMat);
     pool.position.set(0, base + 0.76, 320);
     this.scene.add(pool);
-    const statue = this.box(1.2, 3.5, 1.2, MAT.stone, 0, base + 0.8, 320);
-    statue.castShadow = true;
-    this.phys.addOBB(0, 320, 6, 6, 0, base, base + 0.8);
-    // fountain water jet & pool ripples
-    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.68, 0.24, 16), MAT.stoneDark);
-    nozzle.position.set(0, base + 4.42, 320);
-    this.scene.add(nozzle);
-    const jetCoreMat = new THREE.MeshStandardMaterial({
-      color: 0xe8fbff,
-      emissive: 0x6fd4f5,
-      emissiveIntensity: 0.48,
-      roughness: 0.15,
+    const poolRingMat = new THREE.MeshBasicMaterial({ color: 0x7df9ff, transparent: true, opacity: 0.5, depthWrite: false });
+    for (const [r0, r1] of [[2.2, 2.42], [3.8, 3.98]] as const) {
+      const rip = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 8).rotateX(-Math.PI / 2), poolRingMat);
+      rip.position.set(0, base + 0.83, 320);
+      this.scene.add(rip);
+    }
+
+    // Chamfered obelisk holo-projector pedestal (keeps exact 1.2x3.5x1.2 collider)
+    const pedestal = this.box(1.2, 3.5, 1.2, MAT.obsidian, 0, base + 0.8, 320);
+    pedestal.castShadow = true;
+    const obeliskBody = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 1.16, 3.35, 8), MAT.stone);
+    obeliskBody.position.set(0, base + 2.48, 320);
+    obeliskBody.castShadow = true;
+    obeliskBody.receiveShadow = true;
+    this.scene.add(obeliskBody);
+    for (const [ry, rad] of [[1.05, 1.24], [2.45, 1.06], [3.95, 0.94]] as const) {
+      const ring = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad * 1.04, 0.22, 8), MAT.swBronze);
+      ring.position.set(0, base + ry, 320);
+      this.scene.add(ring);
+    }
+    // 4 diagonal sculpted bronze & slate emitter buttress fins
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.6, 0.95), MAT.swSlateDark);
+      fin.position.set(Math.cos(a) * 1.05, base + 2.0, 320 + Math.sin(a) * 1.05);
+      fin.rotation.y = -a + Math.PI / 2;
+      fin.castShadow = true;
+      this.scene.add(fin);
+    }
+    // Projector emitter lens dish at top of pedestal
+    const emitterDish = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 0.72, 0.34, 8), MAT.swSlateDark);
+    emitterDish.position.set(0, base + 4.35, 320);
+    const emitterLens = new THREE.Mesh(new THREE.CylinderGeometry(0.86, 0.86, 0.1, 16), MAT.swGlowCyan);
+    emitterLens.position.set(0, base + 4.53, 320);
+    this.scene.add(emitterDish, emitterLens);
+
+    // Floating Translucent Cyan Holographic Jedi Order / Galactic Star-Map Projection
+    this.plazaHoloBeamMat = new THREE.MeshBasicMaterial({
+      color: 0x38e8ff,
       transparent: true,
-      opacity: 0.66,
-      depthWrite: false,
-    });
-    const sprayMat = new THREE.MeshBasicMaterial({
-      color: 0xd9f6ff,
-      transparent: true,
-      opacity: 0.22,
+      opacity: 0.16,
+      blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const jetGrp = new THREE.Group();
-    jetGrp.position.set(0, base + 4.5, 320);
-    const plume = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.22, 1.85, 12), jetCoreMat);
-    plume.position.y = 0.92;
-    const crest = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8).scale(1, 1.35, 1), jetCoreMat);
-    crest.position.y = 1.82;
-    const bellTop = new THREE.Mesh(new THREE.ConeGeometry(1.45, 2.2, 20, 1, true), sprayMat);
-    bellTop.position.y = 0.65;
-    const bellDrop = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 2.15, 3.1, 20, 1, true), sprayMat);
-    bellDrop.position.y = -2.0;
-    plume.onBeforeRender = () => {
-      const t = performance.now() * 0.001;
-      jetGrp.scale.y = 1 + Math.sin(t * 6.5) * 0.045;
-      jetGrp.rotation.y = t * 0.6;
-    };
-    jetGrp.add(plume, crest, bellTop, bellDrop);
-    this.scene.add(jetGrp);
-    const foamMat = new THREE.MeshBasicMaterial({ color: 0xe2f8ff, transparent: true, opacity: 0.34, depthWrite: false });
-    for (const [r0, r1] of [[1.95, 2.35], [3.35, 3.58]] as const) {
-      const rip = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 28).rotateX(-Math.PI / 2), foamMat);
-      rip.position.set(0, base + 0.825, 320);
-      this.scene.add(rip);
-    }
-    // street lamps along the coastal road with warm glowing lanterns
-    const collarG = new THREE.BoxGeometry(0.4, 0.1, 0.4);
-    const lanternGlassG = new THREE.CylinderGeometry(0.25, 0.19, 0.52, 6);
-    const lanternCapG = new THREE.ConeGeometry(0.36, 0.26, 6);
-    const lanternHaloG = new THREE.SphereGeometry(0.95, 10, 8);
-    const lanternMat = new THREE.MeshStandardMaterial({ color: 0xffebb5, emissive: 0xffa630, emissiveIntensity: 2.3, roughness: 0.2 });
-    const lanternHaloMat = new THREE.MeshBasicMaterial({ color: 0xffc46b, transparent: true, opacity: 0.16, depthWrite: false });
-    for (let x = -160; x <= 220; x += 30) {
-      for (const zz of [372, 388]) {
-        this.box(0.25, 6, 0.25, MAT.dark, x, base, zz, 0, { walk: false });
-        const collar = new THREE.Mesh(collarG, MAT.dark);
-        collar.position.set(x, base + 6.05, zz);
-        const glass = new THREE.Mesh(lanternGlassG, lanternMat);
-        glass.position.set(x, base + 6.36, zz);
-        const cap = new THREE.Mesh(lanternCapG, MAT.dark);
-        cap.position.set(x, base + 6.74, zz);
-        const halo = new THREE.Mesh(lanternHaloG, lanternHaloMat);
-        halo.position.set(x, base + 6.36, zz);
-        this.scene.add(collar, glass, cap, halo);
+    const holoBeam = new THREE.Mesh(new THREE.CylinderGeometry(2.55, 0.68, 3.6, 16, 1, true), this.plazaHoloBeamMat);
+    holoBeam.position.set(0, base + 6.3, 320);
+    this.scene.add(holoBeam);
+
+    this.plazaHoloBaseY = base + 6.55;
+    this.plazaHoloGroup = new THREE.Group();
+    this.plazaHoloGroup.position.set(0, this.plazaHoloBaseY, 320);
+
+    this.plazaHoloMat = new THREE.MeshBasicMaterial({
+      color: 0x54f4ff,
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const holoGoldMat = new THREE.MeshBasicMaterial({
+      color: 0xffd66b,
+      transparent: true,
+      opacity: 0.76,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    // 3 concentric rotating Galactic Star-Map holographic rings + orbiting star nodes
+    this.plazaHoloRings = [];
+    const holoRingSpecs: [number, number, number][] = [
+      [1.55, 0.045, 4],
+      [2.15, 0.04, 6],
+      [2.75, 0.035, 8],
+    ];
+    const starNodeG = new THREE.SphereGeometry(0.095, 8, 6);
+    for (const [rr, tube, nodes] of holoRingSpecs) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(rr, tube, 8, 36).rotateX(Math.PI / 2), this.plazaHoloMat);
+      for (let n = 0; n < nodes; n++) {
+        const na = (n / nodes) * Math.PI * 2;
+        const star = new THREE.Mesh(starNodeG, n % 2 === 0 ? holoGoldMat : this.plazaHoloMat);
+        star.position.set(Math.cos(na) * rr, 0, Math.sin(na) * rr);
+        ring.add(star);
       }
+      this.plazaHoloGroup.add(ring);
+      this.plazaHoloRings.push(ring);
+    }
+
+    // Central spinning Holocron Crystal + Stylized Winged Jedi Order Emblem
+    const coreGrp = new THREE.Group();
+    const holocron = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), this.plazaHoloMat);
+    const holocronHeart = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), holoGoldMat);
+    // Vertical lightsaber crest blade
+    const crest = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.14, 2.35, 6), this.plazaHoloMat);
+    crest.position.y = 0.25;
+    coreGrp.add(holocron, holocronHeart, crest);
+    // 3 pairs of swept stylized Jedi wings flanking the central crest
+    const wingSpecs: [number, number, number, number][] = [
+      [0.62, 0.28, 1.05, 0.42],
+      [0.88, -0.05, 1.32, 0.56],
+      [0.72, -0.4, 0.92, 0.7],
+    ];
+    for (const side of [-1, 1]) {
+      for (const [wx, wy, wLen, tilt] of wingSpecs) {
+        const feather = new THREE.Mesh(new THREE.BoxGeometry(wLen, 0.13, 0.06), this.plazaHoloMat);
+        feather.position.set(side * wx, wy, 0);
+        feather.rotation.z = side * tilt;
+        coreGrp.add(feather);
+      }
+    }
+    this.plazaHoloCore = coreGrp;
+    this.plazaHoloGroup.add(coreGrp);
+    this.scene.add(this.plazaHoloGroup);
+
+    // ---- Iconic Star Wars Street Dressing: Moisture Vaporators ----
+    const vaporatorSpots: [number, number][] = [
+      [-23, 304], [23, 304], [-25, 336], [25, 336],
+      [-74, 368], [-22, 368], [32, 368], [76, 368],
+      [-118, 344], [62, 274],
+    ];
+    this.buildMoistureVaporators(vaporatorSpots, base);
+
+    // ---- Star Wars Curved / Angled Sci-Fi Street Lamp Pylons (Coastal Road + Plaza Ring) ----
+    const lampSpots: { x: number; z: number; yaw: number; cyan: boolean }[] = [];
+    for (let x = -160; x <= 220; x += 30) {
+      lampSpots.push({ x, z: 372, yaw: 0, cyan: Math.abs(x) % 60 === 0 });
+      lampSpots.push({ x, z: 388, yaw: Math.PI, cyan: Math.abs(x) % 60 !== 0 });
+    }
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const lx = Math.cos(a) * 23.2;
+      const lz = 320 + Math.sin(a) * 23.2;
+      // Face inward toward the Holo-Monument
+      lampSpots.push({ x: lx, z: lz, yaw: Math.atan2(-lx, 320 - lz), cyan: i % 2 === 0 });
+    }
+    this.buildStarWarsLampPylons(lampSpots, base);
+  }
+
+  private buildMoistureVaporators(spots: [number, number][], base: number) {
+    const baseG = new THREE.CylinderGeometry(0.46, 0.64, 0.9, 6);
+    const poleG = new THREE.CylinderGeometry(0.11, 0.24, 5.4, 8);
+    const drumG = new THREE.CylinderGeometry(0.36, 0.36, 1.05, 8);
+    const vaneG = new THREE.BoxGeometry(0.08, 2.35, 0.56);
+    const podG = new THREE.BoxGeometry(0.32, 0.42, 0.28);
+    const tipG = new THREE.SphereGeometry(0.11, 6, 6);
+
+    for (let i = 0; i < spots.length; i++) {
+      const [vx, vz] = spots[i];
+      const grp = new THREE.Group();
+      grp.position.set(vx, base, vz);
+      grp.rotation.y = i * 0.85;
+
+      const plinth = new THREE.Mesh(baseG, MAT.swSlateDark);
+      plinth.position.y = 0.45;
+      plinth.castShadow = true;
+      const pole = new THREE.Mesh(poleG, MAT.metal);
+      pole.position.y = 3.4;
+      pole.castShadow = true;
+      const drum = new THREE.Mesh(drumG, MAT.swPlasterWarm);
+      drum.position.y = 2.65;
+      drum.castShadow = true;
+      grp.add(plinth, pole, drum);
+
+      // Tri-vane moisture condenser fins
+      for (let v = 0; v < 3; v++) {
+        const va = (v / 3) * Math.PI * 2;
+        const vane = new THREE.Mesh(vaneG, MAT.swSlate);
+        vane.position.set(Math.cos(va) * 0.34, 4.75, Math.sin(va) * 0.34);
+        vane.rotation.y = -va + Math.PI / 2;
+        vane.castShadow = true;
+        grp.add(vane);
+      }
+      // Twin sensor pods + blinking LED
+      for (const sd of [-1, 1]) {
+        const pod = new THREE.Mesh(podG, MAT.swSlateDark);
+        pod.position.set(sd * 0.36, 1.55, 0);
+        grp.add(pod);
+      }
+      const led = new THREE.Mesh(tipG, i % 2 === 0 ? (this.blinkCyanMat ?? MAT.swGlowCyan) : (this.blinkAmberMat ?? MAT.swGlowAmber));
+      led.position.y = 6.22;
+      grp.add(led);
+
+      this.scene.add(grp);
+      this.phys.addOBB(vx, vz, 0.55, 0.55, 0, base, base + 6.2);
     }
   }
 
-  private windowTexture(): THREE.CanvasTexture {
-    return makeCanvas256('town_window_facade', true, (g) => {
-      // weathered sandstone/stucco masonry background
-      g.drawImage(getSandstoneMasonryTexture().image as HTMLCanvasElement, 0, 0);
-      g.fillStyle = 'rgba(248,245,238,0.68)';
-      g.fillRect(0, 0, 256, 256);
-      // subtle horizontal cornice & floor band
-      g.fillStyle = 'rgba(135,122,102,0.32)';
-      g.fillRect(0, 0, 256, 12);
-      g.fillRect(0, 244, 256, 12);
-      // cel-framed recessed casement window
-      g.fillStyle = '#2d3540';
-      g.fillRect(46, 50, 164, 132);
-      // stone lintel & projecting sill
-      g.fillStyle = '#cfc4ae';
-      g.fillRect(38, 38, 180, 14);
-      g.fillRect(36, 180, 184, 14);
-      g.fillStyle = 'rgba(255,252,244,0.75)';
-      g.fillRect(38, 38, 180, 3);
-      g.fillStyle = 'rgba(72,64,52,0.45)';
-      g.fillRect(36, 192, 184, 4);
-      // twin glazed sky-reflective window panes
-      for (const px of [56, 132]) {
-        const grd = g.createLinearGradient(px, 60, px + 68, 172);
-        grd.addColorStop(0, '#6a879e');
-        grd.addColorStop(0.55, '#92b0c7');
-        grd.addColorStop(1, '#587186');
-        g.fillStyle = grd;
-        g.fillRect(px, 60, 68, 112);
-        // crisp cel diagonal highlight slash
-        g.fillStyle = 'rgba(226,244,255,0.36)';
-        g.beginPath();
-        g.moveTo(px + 8, 60);
-        g.lineTo(px + 30, 60);
-        g.lineTo(px + 8, 108);
-        g.closePath();
-        g.fill();
-        // horizontal muntin bar
-        g.fillStyle = '#2d3540';
-        g.fillRect(px, 112, 68, 6);
-      }
-    });
+  private buildStarWarsLampPylons(spots: { x: number; z: number; yaw: number; cyan: boolean }[], base: number) {
+    const plinthG = new THREE.CylinderGeometry(0.28, 0.4, 0.72, 6);
+    const shaftG = new THREE.CylinderGeometry(0.11, 0.18, 5.2, 6);
+    const armG = new THREE.BoxGeometry(0.16, 0.16, 1.35);
+    const headCapG = new THREE.ConeGeometry(0.38, 0.24, 6);
+    const headLensG = new THREE.CylinderGeometry(0.24, 0.17, 0.44, 6);
+    const haloG = new THREE.SphereGeometry(0.95, 8, 6);
+
+    const cyanHaloMat = new THREE.MeshBasicMaterial({ color: 0x54f0ff, transparent: true, opacity: 0.15, depthWrite: false });
+    const amberHaloMat = new THREE.MeshBasicMaterial({ color: 0xffba54, transparent: true, opacity: 0.16, depthWrite: false });
+
+    for (const s of spots) {
+      const grp = new THREE.Group();
+      grp.position.set(s.x, base, s.z);
+      grp.rotation.y = s.yaw;
+
+      const plinth = new THREE.Mesh(plinthG, MAT.swSlateDark);
+      plinth.position.y = 0.36;
+      const shaft = new THREE.Mesh(shaftG, MAT.swSlate);
+      shaft.position.set(0, 3.2, -0.18);
+      shaft.rotation.x = 0.08;
+      shaft.castShadow = true;
+
+      const arm = new THREE.Mesh(armG, MAT.swSlateDark);
+      arm.position.set(0, 5.95, 0.52);
+      arm.rotation.x = -0.22;
+
+      const cap = new THREE.Mesh(headCapG, MAT.swSlateDark);
+      cap.position.set(0, 6.26, 1.05);
+      const lens = new THREE.Mesh(headLensG, s.cyan ? MAT.swGlowCyan : MAT.swGlowAmber);
+      lens.position.set(0, 5.95, 1.05);
+      const halo = new THREE.Mesh(haloG, s.cyan ? cyanHaloMat : amberHaloMat);
+      halo.position.set(0, 5.95, 1.05);
+
+      grp.add(plinth, shaft, arm, cap, lens, halo);
+      this.scene.add(grp);
+      this.phys.addOBB(s.x, s.z, 0.26, 0.26, 0, base, base + 6.0);
+    }
   }
 
   // ---------------------------------------------------------------- skatepark
@@ -1234,18 +2299,49 @@ export class WorldBuilder {
     );
   }
 
-  // ---------------------------------------------------------------- skyport
+  // ---------------------------------------------------------------- skyport (Star Wars Spaceport Docking Bay)
   private buildSkyport() {
     const y = this.terrain.zoneHeight['skyport'];
     const cx = -480, cz = 300;
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(18, 18, 0.3, 48), MAT.pad);
+    this.approachChevrons = [];
+
+    const padGeo = new THREE.CylinderGeometry(18, 18.6, 0.3, 48);
+    const pad = new THREE.Mesh(padGeo, MAT.pad);
     pad.position.set(cx, y + 0.15, cz);
     pad.receiveShadow = true;
     this.scene.add(pad); pad.updateMatrixWorld(); this.phys.walkables.push(pad);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(12, 13, 48).rotateX(-Math.PI / 2), MAT.stripe);
-    ring.position.set(cx, y + 0.32, cz);
-    this.scene.add(ring);
-    // pulsing/emissive cyan guide lights around the main landing pad ring
+
+    const allPads: [number, number][] = [[cx, cz], [-410, 360], [-560, 360]];
+    for (let i = 1; i < allPads.length; i++) {
+      const [px, pz] = allPads[i];
+      const p2 = pad.clone();
+      p2.position.set(px, y + 0.15, pz);
+      this.scene.add(p2); p2.updateMatrixWorld(); this.phys.walkables.push(p2);
+    }
+
+    // Crisp glowing cyan & amber docking pad perimeter markings on all 3 pads
+    const outerAmberRingG = new THREE.RingGeometry(16.8, 17.45, 48).rotateX(-Math.PI / 2);
+    const midStripeRingG = new THREE.RingGeometry(12.0, 12.95, 48).rotateX(-Math.PI / 2);
+    const innerCyanRingG = new THREE.RingGeometry(7.6, 7.95, 36).rotateX(-Math.PI / 2);
+    const tickG = new THREE.BoxGeometry(0.42, 0.04, 2.3);
+    for (const [px, pz] of allPads) {
+      const rOuter = new THREE.Mesh(outerAmberRingG, MAT.swGlowAmber);
+      rOuter.position.set(px, y + 0.315, pz);
+      const rMid = new THREE.Mesh(midStripeRingG, MAT.stripe);
+      rMid.position.set(px, y + 0.318, pz);
+      const rInner = new THREE.Mesh(innerCyanRingG, MAT.swGlowCyan);
+      rInner.position.set(px, y + 0.32, pz);
+      this.scene.add(rOuter, rMid, rInner);
+      for (let t = 0; t < 8; t++) {
+        const a = (t / 8) * Math.PI * 2;
+        const tick = new THREE.Mesh(tickG, t % 2 === 0 ? MAT.swGlowCyan : MAT.swGlowAmber);
+        tick.position.set(px + Math.cos(a) * 14.8, y + 0.325, pz + Math.sin(a) * 14.8);
+        tick.rotation.y = -a + Math.PI / 2;
+        this.scene.add(tick);
+      }
+    }
+
+    // Pulsing emissive cyan guide lights around the main landing pad ring
     const guideHousingG = new THREE.CylinderGeometry(0.32, 0.44, 0.08, 10);
     const guideLensG = new THREE.CylinderGeometry(0.22, 0.26, 0.05, 10);
     const guideHaloG = new THREE.SphereGeometry(0.75, 10, 8);
@@ -1256,7 +2352,7 @@ export class WorldBuilder {
     let driverHooked = false;
     for (let i = 0; i < 16; i++) {
       const a = (i / 16) * Math.PI * 2;
-      const gx = cx + Math.cos(a) * 16.6, gz = cz + Math.sin(a) * 16.6;
+      const gx = cx + Math.cos(a) * 16.4, gz = cz + Math.sin(a) * 16.4;
       const even = i % 2 === 0;
       const hs = new THREE.Mesh(guideHousingG, MAT.dark);
       hs.position.set(gx, y + 0.34, gz);
@@ -1278,32 +2374,195 @@ export class WorldBuilder {
       }
       this.scene.add(hs, ln, hl);
     }
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-      const pip = new THREE.Mesh(guideLensG, i % 2 === 0 ? cyanMatA : cyanMatB);
-      pip.position.set(cx + Math.cos(a) * 12.5, y + 0.33, cz + Math.sin(a) * 12.5);
-      this.scene.add(pip);
+
+    // Floating holographic cyan approach guide chevrons along the SE docking corridor
+    const chevArmG = new THREE.BoxGeometry(3.4, 0.16, 0.48);
+    for (let c = 0; c < 4; c++) {
+      const dist = 24 + c * 9.5;
+      const chMat = new THREE.MeshBasicMaterial({
+        color: 0x54f4ff,
+        transparent: true,
+        opacity: 0.52,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const chGrp = new THREE.Group();
+      chGrp.position.set(cx + dist * 0.55, y + 0.65 + c * 0.55, cz + dist * 0.83);
+      chGrp.rotation.y = Math.atan2(-0.55, -0.83);
+      for (const sd of [-1, 1]) {
+        const arm = new THREE.Mesh(chevArmG, chMat);
+        arm.position.set(sd * 1.15, 0, 0);
+        arm.rotation.y = sd * 0.58;
+        chGrp.add(arm);
+      }
+      this.scene.add(chGrp);
+      this.approachChevrons.push({ mat: chMat, phase: c * 1.1 });
     }
-    for (const [px, pz] of [[-410, 360], [-560, 360]]) {
-      const p2 = pad.clone(); p2.position.set(px, y + 0.15, pz); this.scene.add(p2); p2.updateMatrixWorld(); this.phys.walkables.push(p2);
+
+    // Angled metallic Star Wars blast deflectors behind each docking bay
+    const deflectSpecs: [number, number, number][] = [
+      [-494, 283, Math.PI * 0.25],   // NW rim of main pad (clear of ARC-170 & Y-Wing/Bomber)
+      [-394, 376, -Math.PI * 0.75],  // SE rim of east A-Wing pad
+      [-576, 376, Math.PI * 0.75],   // SW rim of west TIE Interceptor pad
+    ];
+    const plateG = new THREE.BoxGeometry(11.5, 4.6, 0.55);
+    const ribG = new THREE.BoxGeometry(0.45, 4.9, 0.85);
+    const strutG = new THREE.BoxGeometry(0.38, 3.8, 0.38);
+    const lampG = new THREE.SphereGeometry(0.24, 8, 6);
+    for (const [dx, dz, dyaw] of deflectSpecs) {
+      const grp = new THREE.Group();
+      grp.position.set(dx, y, dz);
+      grp.rotation.y = dyaw;
+      const baseBeam = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.6, 2.2), MAT.swSlateDark);
+      baseBeam.position.set(0, 0.3, -0.4);
+      baseBeam.castShadow = baseBeam.receiveShadow = true;
+      const shield = new THREE.Mesh(plateG, MAT.swSlate);
+      shield.position.set(0, 2.2, 0.35);
+      shield.rotation.x = -0.58;
+      shield.castShadow = shield.receiveShadow = true;
+      grp.add(baseBeam, shield);
+      for (let r = -2; r <= 2; r++) {
+        const rib = new THREE.Mesh(ribG, MAT.dark);
+        rib.position.set(r * 2.4, 2.25, 0.32);
+        rib.rotation.x = -0.58;
+        grp.add(rib);
+        if (Math.abs(r) <= 1) {
+          const strut = new THREE.Mesh(strutG, MAT.metal);
+          strut.position.set(r * 3.4, 1.55, -0.95);
+          strut.rotation.x = 0.42;
+          grp.add(strut);
+        }
+      }
+      // amber warning beacons at top corners of blast deflector
+      for (const sx of [-5.2, 5.2]) {
+        const lamp = new THREE.Mesh(lampG, this.blinkAmberMat ?? MAT.swGlowAmber);
+        lamp.position.set(sx, 4.25, -0.75);
+        grp.add(lamp);
+      }
+      this.scene.add(grp);
+      this.phys.addOBB(dx, dz, 5.8, 1.4, dyaw, y, y + 4.3);
     }
-    // hangar
+
+    // Glowing landing beacon spires framing the docking apron
+    const spireSpots: [number, number][] = [
+      [-456, 290], [-456, 326], [-505, 344], [-428, 332], [-538, 332],
+    ];
+    const spireBaseG = new THREE.CylinderGeometry(0.45, 0.72, 1.1, 6);
+    const spireShaftG = new THREE.CylinderGeometry(0.14, 0.36, 7.2, 6);
+    const spireOrbG = new THREE.SphereGeometry(0.32, 8, 6);
+    const spireHaloG = new THREE.SphereGeometry(0.95, 8, 6);
+    const spireHaloMat = new THREE.MeshBasicMaterial({ color: 0x3ef0ff, transparent: true, opacity: 0.2, depthWrite: false });
+    for (let i = 0; i < spireSpots.length; i++) {
+      const [sx, sz] = spireSpots[i];
+      const baseM = new THREE.Mesh(spireBaseG, MAT.swSlateDark);
+      baseM.position.set(sx, y + 0.55, sz);
+      const shaftM = new THREE.Mesh(spireShaftG, MAT.swSlate);
+      shaftM.position.set(sx, y + 4.6, sz);
+      shaftM.castShadow = true;
+      const orbM = new THREE.Mesh(spireOrbG, i % 2 === 0 ? (this.blinkCyanMat ?? MAT.swGlowCyan) : (this.blinkAmberMat ?? MAT.swGlowAmber));
+      orbM.position.set(sx, y + 8.45, sz);
+      const haloM = new THREE.Mesh(spireHaloG, spireHaloMat);
+      haloM.position.copy(orbM.position);
+      this.scene.add(baseM, shaftM, orbM, haloM);
+      this.phys.addOBB(sx, sz, 0.6, 0.6, 0, y, y + 8.4);
+    }
+
+    // ---- Star Wars Armored Hangar Bay (exact 46x16x34 OBB preserved!) ----
     this.box(46, 16, 34, MAT.hangar, -555, y, 220, 0.3);
     this.box(30, 12, 0.5, MAT.dark, -547, y, 237.5, 0.3, { collide: false, walk: false });
-    // control tower + illuminated rooftop beacon
-    this.box(5, 26, 5, MAT.concrete, -405, y, 215, 0);
-    this.box(10, 5, 10, new THREE.MeshStandardMaterial({ color: 0x5c7c96, roughness: 0.2, metalness: 0.6 }), -405, y + 26, 215, Math.PI / 4);
-    this.box(3.2, 0.6, 3.2, MAT.dark, -405, y + 31, 215, Math.PI / 4, { collide: false, walk: false });
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.28, 4.8, 8), MAT.metal);
-    mast.position.set(-405, y + 34.0, 215);
+    // Armored roof ribs, glowing cyan docking bay force-field frame & Aurebesh bay sign
+    const hYaw = 0.3;
+    const hCos = Math.cos(hYaw), hSin = Math.sin(hYaw);
+    for (let r = -2; r <= 2; r++) {
+      const lx = r * 8.6;
+      this.box(1.6, 1.45, 35.4, MAT.swSlateDark, -555 + lx * hCos, y + 15.8, 220 - lx * hSin, hYaw, { collide: false, walk: false });
+    }
+    // Glowing cyan bay mouth surround strips
+    this.box(31.2, 0.48, 0.75, MAT.swGlowCyan, -547, y + 12.1, 237.6, hYaw, { collide: false, walk: false, shadow: false });
+    for (const sd of [-15.2, 15.2]) {
+      this.box(0.55, 12.2, 0.75, MAT.swGlowCyan, -547 + sd * hCos, y, 237.6 - sd * hSin, hYaw, { collide: false, walk: false, shadow: false });
+    }
+    const baySign = new THREE.Mesh(
+      new THREE.BoxGeometry(9.2, 2.6, 0.25),
+      new THREE.MeshStandardMaterial({
+        map: getAurebeshSignTexture('cyan'),
+        emissive: 0x54f0ff,
+        emissiveMap: getAurebeshSignTexture('cyan'),
+        emissiveIntensity: 1.25,
+        roughness: 0.28,
+      }),
+    );
+    baySign.position.set(-547, y + 14.1, 238.1);
+    baySign.rotation.y = hYaw;
+    this.scene.add(baySign);
+
+    // ---- Sculpted Imperial / Republic Spaceport Control Tower (Yavin IV / Scarif / Coruscant style!) ----
+    const tx = -405, tz = 215;
+    // Exact base tower shaft collider preserved
+    this.box(5, 26, 5, MAT.swSlate, tx, y, tz, 0);
+    // Brutalist sloped base bunker & tapered vertical tower fins
+    const bunker = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 6.2, 5.2, 8), MAT.swSlateDark);
+    bunker.position.set(tx, y + 2.6, tz);
+    bunker.castShadow = bunker.receiveShadow = true;
+    const shaftCore = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 3.9, 21.5, 8), MAT.hangar);
+    shaftCore.position.set(tx, y + 15.5, tz);
+    shaftCore.castShadow = shaftCore.receiveShadow = true;
+    this.scene.add(bunker, shaftCore);
+    for (let f = 0; f < 4; f++) {
+      const fa = (f / 4) * Math.PI * 2 + Math.PI / 4;
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.95, 22.5, 2.4), MAT.swSlateDark);
+      fin.position.set(tx + Math.cos(fa) * 3.15, y + 14.2, tz + Math.sin(fa) * 3.15);
+      fin.rotation.y = -fa + Math.PI / 2;
+      fin.castShadow = true;
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.22, 18.5, 0.22), MAT.swGlowCyan);
+      strip.position.set(tx + Math.cos(fa) * 4.35, y + 14.8, tz + Math.sin(fa) * 4.35);
+      this.scene.add(fin, strip);
+    }
+    // Sloped overhanging angular Star Wars bridge head
+    const bridgeLower = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 3.6, 3.6, 8), MAT.swSlateDark);
+    bridgeLower.position.set(tx, y + 26.8, tz);
+    bridgeLower.castShadow = true;
+    const bridgeVisor = new THREE.Mesh(
+      new THREE.CylinderGeometry(7.55, 7.1, 2.1, 8),
+      new THREE.MeshStandardMaterial({
+        color: 0x3b8ea8,
+        emissive: 0x1ca8cc,
+        emissiveIntensity: 0.95,
+        roughness: 0.15,
+        metalness: 0.65,
+      }),
+    );
+    bridgeVisor.position.set(tx, y + 29.55, tz);
+    // Overhanging cantilevered sloped bridge roof cap
+    const bridgeRoof = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 8.6, 2.1, 8), MAT.swSlate);
+    bridgeRoof.position.set(tx, y + 31.55, tz);
+    bridgeRoof.castShadow = true;
+    // Flanking lateral sensor wings protruding from the control bridge
+    const sensorWing = new THREE.Mesh(new THREE.BoxGeometry(19.5, 1.4, 3.2), MAT.swSlateDark);
+    sensorWing.position.set(tx, y + 28.4, tz);
+    sensorWing.rotation.y = Math.PI / 4;
+    sensorWing.castShadow = true;
+    this.scene.add(bridgeLower, bridgeVisor, bridgeRoof, sensorWing);
+
+    // Rooftop scanning comm dish + glowing landing beacon spire
+    const towerDish = new THREE.Group();
+    towerDish.position.set(tx + 3.2, y + 32.8, tz + 1.8);
+    const tBowl = new THREE.Mesh(new THREE.SphereGeometry(1.75, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.45), MAT.metal);
+    tBowl.rotation.x = Math.PI * 0.65;
+    towerDish.add(tBowl);
+    this.scene.add(towerDish);
+    this.radarDishes.push({ obj: towerDish, speed: 0.35, phase: 0.8 });
+
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.34, 6.2, 8), MAT.metal);
+    mast.position.set(tx, y + 35.5, tz);
     const beaconMat = new THREE.MeshStandardMaterial({ color: 0xc8ffff, emissive: 0x00e5ff, emissiveIntensity: 3.4, roughness: 0.1 });
     const beaconInnerMat = new THREE.MeshBasicMaterial({ color: 0x5ff4ff, transparent: true, opacity: 0.32, depthWrite: false });
     const beaconOuterMat = new THREE.MeshBasicMaterial({ color: 0x1fd8ff, transparent: true, opacity: 0.14, depthWrite: false });
-    const beaconCore = new THREE.Mesh(new THREE.SphereGeometry(0.62, 14, 10), beaconMat);
-    beaconCore.position.set(-405, y + 36.7, 215);
-    const beaconInner = new THREE.Mesh(new THREE.SphereGeometry(1.45, 12, 8), beaconInnerMat);
+    const beaconCore = new THREE.Mesh(new THREE.SphereGeometry(0.66, 14, 10), beaconMat);
+    beaconCore.position.set(tx, y + 38.8, tz);
+    const beaconInner = new THREE.Mesh(new THREE.SphereGeometry(1.55, 12, 8), beaconInnerMat);
     beaconInner.position.copy(beaconCore.position);
-    const beaconOuter = new THREE.Mesh(new THREE.SphereGeometry(3.2, 12, 8), beaconOuterMat);
+    const beaconOuter = new THREE.Mesh(new THREE.SphereGeometry(3.4, 12, 8), beaconOuterMat);
     beaconOuter.position.copy(beaconCore.position);
     beaconCore.onBeforeRender = () => {
       const s = 0.5 + 0.5 * Math.sin(performance.now() * 0.0045);
@@ -1312,18 +2571,41 @@ export class WorldBuilder {
       beaconOuterMat.opacity = 0.08 + s * 0.11;
     };
     this.scene.add(mast, beaconCore, beaconInner, beaconOuter);
-    // fuel tanks & crates
+
+    // ---- Upgraded Rhydonium Fuel Silos + Overhead Fuel Hose Conduits ----
+    const tankDomeG = new THREE.SphereGeometry(4, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    const tankBandG = new THREE.CylinderGeometry(4.16, 4.16, 0.52, 20);
     for (let i = 0; i < 4; i++) {
-      const t = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 9, 20), MAT.white);
-      t.position.set(-380 + i * 10, y + 4.5, 380);
+      const fx = -380 + i * 10;
+      const t = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 8.6, 20), MAT.white);
+      t.position.set(fx, y + 4.3, 380);
       t.castShadow = true;
-      this.scene.add(t);
-      this.phys.addOBB(-380 + i * 10, 380, 3.6, 3.6, 0, y, y + 9);
+      const dome = new THREE.Mesh(tankDomeG, MAT.swSlate);
+      dome.position.set(fx, y + 8.6, 380);
+      dome.scale.y = 0.45;
+      const bandA = new THREE.Mesh(tankBandG, MAT.stripe);
+      bandA.position.set(fx, y + 6.4, 380);
+      const bandB = new THREE.Mesh(tankBandG, MAT.swSlateDark);
+      bandB.position.set(fx, y + 2.4, 380);
+      this.scene.add(t, dome, bandA, bandB);
+      this.phys.addOBB(fx, 380, 3.6, 3.6, 0, y, y + 9);
     }
+    // Overhead manifold fuel conduit bridging all 4 tanks & running west toward the east docking pad
+    const fuelPipeMain = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 42, 10).rotateZ(Math.PI / 2), MAT.swSlate);
+    fuelPipeMain.position.set(-372, y + 9.4, 380);
+    const fuelPipeDrop = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 9.4, 10), MAT.swSlateDark);
+    fuelPipeDrop.position.set(-393, y + 4.7, 380);
+    const fuelGauge = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.4, 1.1), MAT.swGlowAmber);
+    fuelGauge.position.set(-393, y + 2.6, 380);
+    this.scene.add(fuelPipeMain, fuelPipeDrop, fuelGauge);
+
+    // Armored Star Wars spaceport cargo crates (exact original RNG placement & OBBs!)
     const rnd = mulberry32(77);
     for (let i = 0; i < 14; i++) {
       const s = 1.5 + rnd() * 1.5;
-      this.box(s, s, s, MAT.rust, -520 + rnd() * 40, y, 330 + rnd() * 30, rnd() * 3);
+      const bx = -520 + rnd() * 40, bz = 330 + rnd() * 30, byaw = rnd() * 3;
+      this.box(s, s, s, i % 2 === 0 ? MAT.swSlateDark : MAT.swPlasterWarm, bx, y, bz, byaw);
+      this.box(s * 1.05, s * 0.16, s * 1.05, i % 3 === 0 ? MAT.swGlowAmber : MAT.swGlowCyan, bx, y + s * 0.65, bz, byaw, { collide: false, walk: false, shadow: false });
     }
   }
 
@@ -2098,9 +3380,11 @@ export class WorldBuilder {
     const matRuneCyan = toonMat(0x8cf8ff, { emissive: 0x38e8ff, emissiveIntensity: 1.9 });
     const matRuneGold = toonMat(0xffe799, { emissive: 0xffae26, emissiveIntensity: 1.7 });
 
-    const matImpHull = toonMat(0x3b4452);
+    const matImpHull = toonMat(0x3a4452);
+    const matImpTan = toonMat(0xc8b594);
     const matImpRib = toonMat(0x637082);
-    const matCanisterBody = toonMat(0xd0d8e2);
+    const matCanisterBody = toonMat(0xcfd7e0);
+    const matCanisterTan = toonMat(0xd4be96);
     const matPlasmaAmber = toonMat(0xffcb58, { emissive: 0xff8418, emissiveIntensity: 1.9 });
 
     const matBarrierConc = toonMat(0xcac7be);
@@ -2119,14 +3403,31 @@ export class WorldBuilder {
     drumGeo.translate(0, -0.65, 0);
     const drumCollarG = new THREE.CylinderGeometry(0.675, 0.675, 0.18, 16);
 
-    const impCrateHullG = new THREE.BoxGeometry(1.32, 1.2, 1.16);
-    const impCrateRibHG = new THREE.BoxGeometry(1.36, 0.18, 1.2);
-    const impCrateRibVG = new THREE.BoxGeometry(0.22, 1.24, 1.2);
-    const impCrateLedG = new THREE.BoxGeometry(0.72, 0.12, 1.19);
+    // Chamfered / beveled hexagonal-profile Star Wars Imperial & Rebel cargo crate hull
+    const crateShape = new THREE.Shape();
+    crateShape.moveTo(-0.52, -0.6);
+    crateShape.lineTo(0.52, -0.6);
+    crateShape.lineTo(0.68, -0.44);
+    crateShape.lineTo(0.68, 0.44);
+    crateShape.lineTo(0.52, 0.6);
+    crateShape.lineTo(-0.52, 0.6);
+    crateShape.lineTo(-0.68, 0.44);
+    crateShape.lineTo(-0.68, -0.44);
+    crateShape.closePath();
+    const impCrateHullG = new THREE.ExtrudeGeometry(crateShape, { depth: 1.12, bevelEnabled: false });
+    impCrateHullG.center();
+    impCrateHullG.computeVertexNormals();
+    const impCrateRibHG = new THREE.BoxGeometry(1.4, 0.18, 1.18);
+    const impCrateRibVG = new THREE.BoxGeometry(0.2, 1.24, 1.18);
+    const impCrateLedG = new THREE.BoxGeometry(0.76, 0.12, 1.17);
+    const impCrateLockG = new THREE.BoxGeometry(0.18, 0.44, 1.2);
 
-    const canisterBodyG = new THREE.CylinderGeometry(0.44, 0.44, 1.16, 14);
-    const canisterCapG = new THREE.CylinderGeometry(0.48, 0.48, 0.18, 14);
-    const canisterCoreG = new THREE.CylinderGeometry(0.46, 0.46, 0.3, 14);
+    // Rhydonium / Imperial fuel cylinder drum with domed end-caps & sight gauge
+    const canisterBodyG = new THREE.CylinderGeometry(0.44, 0.44, 0.96, 12);
+    const canisterDomeG = new THREE.SphereGeometry(0.44, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    const canisterCapG = new THREE.CylinderGeometry(0.49, 0.49, 0.14, 12);
+    const canisterCoreG = new THREE.CylinderGeometry(0.465, 0.465, 0.28, 12);
+    const canisterGaugeG = new THREE.BoxGeometry(0.12, 0.62, 0.92);
 
     const barrierShape = new THREE.Shape();
     barrierShape.moveTo(-0.38, -0.62);
@@ -2217,7 +3518,7 @@ export class WorldBuilder {
       registerProp(grp, px, pz, yaw, 0.65, 2.25, 'Broken Pillar Drum', onSide ? Math.PI / 2 : 0);
     });
 
-    // ---- B. 6 Imperial Supply Crates & Volatile Energy Canisters in Meridian Town Plaza ----
+    // ---- B. 6 Armored Star Wars Supply Crates & Rhydonium Fuel Cylinders in Meridian Town Plaza ----
     const townCrates: [number, number, number][] = [
       [-11.4, 324.2, 0.32],
       [11.8, 316.4, -0.45],
@@ -2225,20 +3526,21 @@ export class WorldBuilder {
     ];
     townCrates.forEach(([px, pz, yaw], idx) => {
       const grp = new THREE.Group();
-      const hull = new THREE.Mesh(impCrateHullG, matImpHull);
+      const hull = new THREE.Mesh(impCrateHullG, idx === 1 ? matImpTan : matImpHull);
       hull.castShadow = hull.receiveShadow = true;
       addInkOutline(hull, 1.03);
-      const ribH = new THREE.Mesh(impCrateRibHG, matImpRib);
+      const ribH = new THREE.Mesh(impCrateRibHG, idx === 1 ? matObsidianTrim : matImpRib);
       ribH.castShadow = true;
-      const ribL = new THREE.Mesh(impCrateRibVG, matImpRib);
-      ribL.position.x = -0.42;
+      const ribL = new THREE.Mesh(impCrateRibVG, idx === 1 ? matObsidianTrim : matImpRib);
+      ribL.position.x = -0.38;
       ribL.castShadow = true;
-      const ribR = new THREE.Mesh(impCrateRibVG, matImpRib);
-      ribR.position.x = 0.42;
+      const ribR = new THREE.Mesh(impCrateRibVG, idx === 1 ? matObsidianTrim : matImpRib);
+      ribR.position.x = 0.38;
       ribR.castShadow = true;
+      const lock = new THREE.Mesh(impCrateLockG, matObsidianTrim);
       const led = new THREE.Mesh(impCrateLedG, idx % 2 === 0 ? matRuneCyan : matPlasmaAmber);
       led.position.y = 0.28;
-      grp.add(hull, ribH, ribL, ribR, led);
+      grp.add(hull, ribH, ribL, ribR, lock, led);
       registerProp(grp, px, pz, yaw, 0.6, 1.6, 'Imperial Supply Crate');
     });
 
@@ -2249,18 +3551,26 @@ export class WorldBuilder {
     ];
     townCanisters.forEach(([px, pz, yaw], idx) => {
       const grp = new THREE.Group();
-      const hull = new THREE.Mesh(canisterBodyG, matCanisterBody);
+      const hull = new THREE.Mesh(canisterBodyG, idx === 2 ? matCanisterTan : matCanisterBody);
       hull.castShadow = hull.receiveShadow = true;
       addInkOutline(hull, 1.032);
+      const domeTop = new THREE.Mesh(canisterDomeG, matObsidianTrim);
+      domeTop.position.y = 0.48;
+      domeTop.scale.y = 0.36;
+      const domeBot = new THREE.Mesh(canisterDomeG, matObsidianTrim);
+      domeBot.position.y = -0.48;
+      domeBot.scale.y = -0.36;
       const capTop = new THREE.Mesh(canisterCapG, matObsidianTrim);
-      capTop.position.y = 0.49;
+      capTop.position.y = 0.42;
       capTop.castShadow = true;
       const capBot = new THREE.Mesh(canisterCapG, matObsidianTrim);
-      capBot.position.y = -0.49;
+      capBot.position.y = -0.42;
       capBot.castShadow = true;
-      const core = new THREE.Mesh(canisterCoreG, idx === 1 ? matRuneCyan : matPlasmaAmber);
-      grp.add(hull, capTop, capBot, core);
-      registerProp(grp, px, pz, yaw, 0.58, 1.15, 'Energy Canister');
+      const glowMat = idx === 1 ? matRuneCyan : matPlasmaAmber;
+      const core = new THREE.Mesh(canisterCoreG, glowMat);
+      const gauge = new THREE.Mesh(canisterGaugeG, glowMat);
+      grp.add(hull, domeTop, domeBot, capTop, capBot, core, gauge);
+      registerProp(grp, px, pz, yaw, 0.58, 1.15, 'Rhydonium Fuel Cylinder');
     });
 
     // ---- C. 6 Movable Concrete Barriers & Skate Supply Crates near Skatepark Perimeter ----
@@ -2352,33 +3662,213 @@ export class WorldBuilder {
     return props;
   }
 
-  // ---------------------------------------------------------------- vegetation & sky clouds
+  // ---------------------------------------------------------------- alien Star Wars flora & sandstone formations
+  private makeAlienUmbrellaTrunkGeo(): THREE.BufferGeometry {
+    const parts: THREE.BufferGeometry[] = [];
+    // Flared root base + gently bent gnarled lower trunk
+    const root = new THREE.CylinderGeometry(0.32, 0.58, 2.0, 6);
+    root.translate(0, 1.0, 0);
+    parts.push(root);
+    const mid = new THREE.CylinderGeometry(0.24, 0.34, 2.4, 6);
+    mid.rotateZ(0.11);
+    mid.translate(-0.14, 2.95, 0.04);
+    parts.push(mid);
+    // 3 splayed upper canopy boughs (Lothal / Kashyyyk / Naboo silhouette)
+    const boughs: [number, number, number, number][] = [
+      [0.45, 0.0, 0.42, 0.15],
+      [-0.52, 2.2, 0.48, -0.18],
+      [0.38, -2.1, 0.44, 0.22],
+    ];
+    for (const [tiltZ, yaw, tx, tz] of boughs) {
+      const b = new THREE.CylinderGeometry(0.11, 0.2, 1.85, 5);
+      b.rotateZ(tiltZ);
+      b.rotateY(yaw);
+      b.translate(tx, 4.4, tz);
+      parts.push(b);
+    }
+    return mergeGeos(parts);
+  }
+
+  private makeAlienUmbrellaCanopyGeo(): THREE.BufferGeometry {
+    const parts: THREE.BufferGeometry[] = [];
+    // Multi-tiered stylized 2003 Clone Wars umbrella foliage pads
+    const tier1 = new THREE.CylinderGeometry(2.65, 1.95, 0.92, 7);
+    tier1.translate(0, 4.85, 0);
+    parts.push(tier1);
+    const lobe1 = new THREE.CylinderGeometry(1.65, 1.25, 0.76, 7);
+    lobe1.translate(1.38, 4.45, 0.65);
+    parts.push(lobe1);
+    const tier2 = new THREE.CylinderGeometry(2.2, 2.55, 1.04, 7);
+    tier2.translate(-0.22, 5.75, -0.14);
+    parts.push(tier2);
+    const lobe2 = new THREE.CylinderGeometry(1.5, 1.18, 0.72, 7);
+    lobe2.translate(-1.35, 5.25, -0.62);
+    parts.push(lobe2);
+    const crown = new THREE.CylinderGeometry(1.15, 1.78, 0.84, 7);
+    crown.translate(0.12, 6.58, 0.1);
+    parts.push(crown);
+    return mergeGeos(parts);
+  }
+
+  private makeAlienCypressTrunkGeo(): THREE.BufferGeometry {
+    const g = new THREE.CylinderGeometry(0.18, 0.36, 2.6, 6);
+    g.translate(0, 1.3, 0);
+    return g;
+  }
+
+  private makeAlienCypressCanopyGeo(): THREE.BufferGeometry {
+    const parts: THREE.BufferGeometry[] = [];
+    // 3 stacked sculptural spindle / cypress spire clusters (Naboo Theed / Dantooine)
+    const low = new THREE.ConeGeometry(1.55, 3.2, 7);
+    low.translate(0, 3.7, 0);
+    parts.push(low);
+    const lowCap = new THREE.CylinderGeometry(1.55, 0.72, 1.0, 7);
+    lowCap.translate(0, 1.65, 0);
+    parts.push(lowCap);
+    const mid = new THREE.ConeGeometry(1.22, 3.3, 7);
+    mid.translate(0.08, 5.65, -0.05);
+    parts.push(mid);
+    const top = new THREE.ConeGeometry(0.78, 2.8, 7);
+    top.translate(-0.05, 7.65, 0.04);
+    parts.push(top);
+    return mergeGeos(parts);
+  }
+
+  private makeAlienPalmTrunkGeo(): THREE.BufferGeometry {
+    const parts: THREE.BufferGeometry[] = [];
+    const seg1 = new THREE.CylinderGeometry(0.24, 0.36, 2.1, 6);
+    seg1.rotateZ(0.12);
+    seg1.translate(-0.1, 1.0, 0);
+    parts.push(seg1);
+    const seg2 = new THREE.CylinderGeometry(0.17, 0.24, 2.3, 6);
+    seg2.rotateZ(0.24);
+    seg2.translate(-0.48, 3.05, 0);
+    parts.push(seg2);
+    return mergeGeos(parts);
+  }
+
+  private makeAlienPalmCrownGeo(): THREE.BufferGeometry {
+    const parts: THREE.BufferGeometry[] = [];
+    const hub = new THREE.DodecahedronGeometry(0.45, 0);
+    hub.translate(-0.78, 4.15, 0);
+    parts.push(hub);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const frond = new THREE.BoxGeometry(2.85, 0.14, 0.72);
+      frond.rotateZ(-0.28);
+      frond.translate(1.35, 0.18, 0);
+      frond.rotateY(a);
+      frond.translate(-0.78, 4.18, 0);
+      parts.push(frond);
+    }
+    return mergeGeos(parts);
+  }
+
+  private makeMonolithFinGeo(): THREE.BufferGeometry {
+    const parts: THREE.BufferGeometry[] = [];
+    // Wind-carved Outer Rim sandstone mesa fin / razorback spire
+    const main = new THREE.CylinderGeometry(0.45, 2.1, 10.5, 5);
+    main.scale(1.65, 1, 0.48);
+    main.rotateZ(0.16);
+    main.translate(0, 4.9, 0);
+    parts.push(main);
+    const spur = new THREE.CylinderGeometry(0.28, 1.35, 6.2, 5);
+    spur.scale(1.4, 1, 0.5);
+    spur.rotateZ(-0.12);
+    spur.translate(1.85, 2.8, 0.4);
+    parts.push(spur);
+    return mergeGeos(parts);
+  }
+
+  private makeSandstoneArchGeo(): THREE.BufferGeometry {
+    const parts: THREE.BufferGeometry[] = [];
+    const segs = 9;
+    const spanX = 8.4, archH = 10.2;
+    for (let i = 0; i < segs; i++) {
+      const t = i / (segs - 1);
+      const ang = t * Math.PI; // 0 .. pi
+      const px = Math.cos(ang) * spanX;
+      const py = Math.sin(ang) * archH;
+      const thick = 2.6 - Math.sin(ang) * 0.95; // heavier stone piers, sculpted thinner crown
+      const seg = new THREE.BoxGeometry(3.4, thick, 3.2 - Math.sin(ang) * 0.65);
+      // Orient tangent along the arch curve
+      const dx = -Math.sin(ang) * spanX;
+      const dy = Math.cos(ang) * archH;
+      seg.rotateZ(Math.atan2(dy, dx));
+      seg.translate(px, py - 0.6, 0);
+      parts.push(seg);
+    }
+    return mergeGeos(parts);
+  }
+
   private buildVegetation() {
     const T = this.terrain;
     const rnd = mulberry32(4242);
-    const trunkG = new THREE.CylinderGeometry(0.25, 0.35, 3, 6).translate(0, 1.5, 0);
-    const leafG = new THREE.ConeGeometry(2.2, 6, 7).translate(0, 5.5, 0);
-    const palmLeaf = new THREE.IcosahedronGeometry(2.2, 0).scale(1.4, 0.5, 1.4).translate(0, 4, 0);
+
+    const umbTrunkG = this.makeAlienUmbrellaTrunkGeo();
+    const umbLeafG = this.makeAlienUmbrellaCanopyGeo();
+    const cypTrunkG = this.makeAlienCypressTrunkGeo();
+    const cypLeafG = this.makeAlienCypressCanopyGeo();
+    const palmTrunkG = this.makeAlienPalmTrunkGeo();
+    const palmCrownG = this.makeAlienPalmCrownGeo();
+    const monolithG = this.makeMonolithFinGeo();
+    const archG = this.makeSandstoneArchGeo();
+
     const vegScale = this.isMobile ? 0.55 : 1;
-    const count = Math.round(2600 * vegScale);
-    const palmMax = Math.round(400 * vegScale);
-    const rockMax = Math.round(500 * vegScale);
-    const maxTries = Math.round(30000 * vegScale);
-    const trunks = new THREE.InstancedMesh(trunkG, new THREE.MeshStandardMaterial({ color: 0x6b4a2f, roughness: 1 }), count);
-    const leaves = new THREE.InstancedMesh(leafG, new THREE.MeshStandardMaterial({ color: 0x2f5a2a, roughness: 1, flatShading: true }), count);
-    const palms = new THREE.InstancedMesh(palmLeaf, new THREE.MeshStandardMaterial({ color: 0x4f7a32, roughness: 1, flatShading: true }), palmMax);
-    const rocks = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0x8a847a, roughness: 1, flatShading: true }), rockMax);
+    const umbMax = Math.round(1650 * vegScale);
+    const cypMax = Math.round(950 * vegScale);
+    const palmMax = Math.round(380 * vegScale);
+    const rockMax = Math.round(460 * vegScale);
+    const finMax = Math.round(95 * vegScale);
+    const archMax = this.isMobile ? 8 : 12;
+    const maxTries = Math.round(32000 * vegScale);
+
+    const barkMat = toonMat(0x5d4739);
+    const canopyMat = toonMat(0xffffff);
+    const palmMat = toonMat(0x4b7f48);
+    const sandstoneRockMat = toonMat(0xa58968);
+    const sandstoneFinMat = toonMat(0xffffff);
+
+    const umbTrunks = new THREE.InstancedMesh(umbTrunkG, barkMat, umbMax);
+    const umbLeaves = new THREE.InstancedMesh(umbLeafG, canopyMat, umbMax);
+    const cypTrunks = new THREE.InstancedMesh(cypTrunkG, barkMat, cypMax);
+    const cypLeaves = new THREE.InstancedMesh(cypLeafG, canopyMat, cypMax);
+    const palmTrunks = new THREE.InstancedMesh(palmTrunkG, barkMat, palmMax);
+    const palmCrowns = new THREE.InstancedMesh(palmCrownG, palmMat, palmMax);
+    const rocks = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), sandstoneRockMat, rockMax);
+    const monoliths = new THREE.InstancedMesh(monolithG, sandstoneFinMat, finMax);
+    const arches = new THREE.InstancedMesh(archG, sandstoneFinMat, archMax);
+
+    // Rich 2003 Clone Wars alien foliage palette (Lothal olive, Naboo sage, Kashyyyk emerald, teal-pine)
+    const canopyPalette = [
+      new THREE.Color(0x557538),
+      new THREE.Color(0x69844e),
+      new THREE.Color(0x366d49),
+      new THREE.Color(0x2d6b64),
+      new THREE.Color(0x4a7846),
+    ];
+    const rockPalette = [
+      new THREE.Color(0xb2926c),
+      new THREE.Color(0x9d7f5e),
+      new THREE.Color(0xc2a27c),
+    ];
+
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
+    const eul = new THREE.Euler();
+    const upAxis = new THREE.Vector3(0, 1, 0);
     const n = new THREE.Vector3();
-    let ti = 0, pi = 0, ri = 0;
-    const blocked = (x: number, z: number) => {
+    let ui = 0, ci = 0, pi = 0, ri = 0, fi = 0, ai = 0;
+    const archPlaced: [number, number][] = [];
+
+    const blocked = (x: number, z: number, pad = 15) => {
       for (const zn of FLATTEN_ZONES) {
-        if (zn.kind === 'rect') { if (Math.abs(x - zn.cx) < zn.hx! + 15 && Math.abs(z - zn.cz) < zn.hz! + 15) return true; }
-        else if (Math.hypot(x - zn.cx, z - zn.cz) < zn.r! + 15) return true;
+        if (zn.kind === 'rect') { if (Math.abs(x - zn.cx) < zn.hx! + pad && Math.abs(z - zn.cz) < zn.hz! + pad) return true; }
+        else if (Math.hypot(x - zn.cx, z - zn.cz) < zn.r! + pad) return true;
       }
       return false;
     };
-    for (let k = 0; k < maxTries && (ti < count || ri < rockMax); k++) {
+
+    for (let k = 0; k < maxTries && (ui < umbMax || ci < cypMax || ri < rockMax || fi < finMax || ai < archMax); k++) {
       const x = (rnd() * 2 - 1) * 1000, z = (rnd() * 2 - 1) * 1000;
       const h = T.heightAt(x, z);
       if (h < 1.5 || blocked(x, z)) continue;
@@ -2387,27 +3877,68 @@ export class WorldBuilder {
       // keep road shoulders clear
       if (T.surfaceAt(x + 8, z) === Surface.Road || T.surfaceAt(x - 8, z) === Surface.Road || T.surfaceAt(x, z + 8) === Surface.Road || T.surfaceAt(x, z - 8) === Surface.Road) continue;
       T.normalAt(x, z, n);
-      if (n.y > 0.86 && h > 2.6 && h < 115 && ti < count && rnd() < 0.8 * smoothstep(0, 1, rnd() + 0.3)) {
-        const sc = 0.7 + rnd() * 0.8;
-        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd() * 6.28);
-        m4.compose(p.set(x, h - 0.2, z), q, s.set(sc, sc, sc));
-        trunks.setMatrixAt(ti, m4); leaves.setMatrixAt(ti, m4); ti++;
+
+      if (n.y > 0.86 && h > 2.6 && h < 115 && (ui < umbMax || ci < cypMax) && rnd() < 0.8 * smoothstep(0, 1, rnd() + 0.3)) {
+        const sc = 0.72 + rnd() * 0.85;
+        q.setFromAxisAngle(upAxis, rnd() * 6.28);
+        const col = canopyPalette[Math.floor(rnd() * canopyPalette.length)];
+        const wantCypress = rnd() < 0.36;
+        if ((!wantCypress && ui < umbMax) || ci >= cypMax) {
+          m4.compose(p.set(x, h - 0.25, z), q, s.set(sc, sc * (0.9 + rnd() * 0.25), sc));
+          umbTrunks.setMatrixAt(ui, m4);
+          umbLeaves.setMatrixAt(ui, m4);
+          umbLeaves.setColorAt(ui, col);
+          ui++;
+        } else if (ci < cypMax) {
+          m4.compose(p.set(x, h - 0.25, z), q, s.set(sc * 0.9, sc * (1.0 + rnd() * 0.38), sc * 0.9));
+          cypTrunks.setMatrixAt(ci, m4);
+          cypLeaves.setMatrixAt(ci, m4);
+          cypLeaves.setColorAt(ci, col);
+          ci++;
+        }
       } else if (h >= 1.5 && h < 4 && n.y > 0.9 && pi < palmMax) {
-        const sc = 0.8 + rnd() * 0.5;
-        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd() * 6.28);
-        m4.compose(p.set(x, h - 0.2, z), q, s.set(sc, sc * 1.2, sc));
-        palms.setMatrixAt(pi, m4); trunks.setMatrixAt(ti < count ? ti : 0, m4);
-        if (ti < count) { leaves.setMatrixAt(ti, new THREE.Matrix4().makeScale(0, 0, 0)); ti++; }
+        const sc = 0.82 + rnd() * 0.52;
+        q.setFromAxisAngle(upAxis, rnd() * 6.28);
+        m4.compose(p.set(x, h - 0.2, z), q, s.set(sc, sc * 1.15, sc));
+        palmTrunks.setMatrixAt(pi, m4);
+        palmCrowns.setMatrixAt(pi, m4);
         pi++;
+      } else if (n.y < 0.92 && h > 14 && ai < archMax && !blocked(x, z, 36) && archPlaced.every(([ax, az]) => Math.hypot(ax - x, az - z) > 135)) {
+        const sc = 0.85 + rnd() * 0.75;
+        q.setFromAxisAngle(upAxis, rnd() * 6.28);
+        m4.compose(p.set(x, h - 0.8, z), q, s.set(sc, sc, sc));
+        arches.setMatrixAt(ai, m4);
+        arches.setColorAt(ai, rockPalette[ai % rockPalette.length]);
+        archPlaced.push([x, z]);
+        ai++;
+      } else if (n.y < 0.91 && h > 10 && fi < finMax && rnd() < 0.24) {
+        const sc = 0.65 + rnd() * 1.15;
+        q.setFromEuler(eul.set((rnd() - 0.5) * 0.16, rnd() * 6.28, (rnd() - 0.5) * 0.18));
+        m4.compose(p.set(x, h - 0.5, z), q, s.set(sc, sc * (0.85 + rnd() * 0.55), sc));
+        monoliths.setMatrixAt(fi, m4);
+        monoliths.setColorAt(fi, rockPalette[fi % rockPalette.length]);
+        fi++;
       } else if (n.y < 0.9 && ri < rockMax) {
-        const sc = 0.6 + rnd() * 2.4;
-        q.setFromEuler(new THREE.Euler(rnd() * 3, rnd() * 3, rnd() * 3));
-        m4.compose(p.set(x, h, z), q, s.set(sc, sc * 0.7, sc));
+        const sc = 0.65 + rnd() * 2.35;
+        q.setFromEuler(eul.set(rnd() * 3, rnd() * 3, rnd() * 3));
+        m4.compose(p.set(x, h, z), q, s.set(sc, sc * 0.68, sc));
         rocks.setMatrixAt(ri++, m4);
       }
     }
-    trunks.count = ti; leaves.count = ti; palms.count = pi; rocks.count = ri;
-    for (const im of [trunks, leaves, palms, rocks]) { im.castShadow = true; im.receiveShadow = true; this.scene.add(im); }
+
+    umbTrunks.count = ui; umbLeaves.count = ui;
+    cypTrunks.count = ci; cypLeaves.count = ci;
+    palmTrunks.count = pi; palmCrowns.count = pi;
+    rocks.count = ri; monoliths.count = fi; arches.count = ai;
+
+    for (const im of [umbTrunks, umbLeaves, cypTrunks, cypLeaves, palmTrunks, palmCrowns, rocks, monoliths, arches]) {
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.computeBoundingSphere();
+      im.castShadow = true;
+      im.receiveShadow = true;
+      this.scene.add(im);
+    }
   }
 
   private buildClouds() {

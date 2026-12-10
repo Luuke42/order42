@@ -6,7 +6,6 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
@@ -17,22 +16,34 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
-import androidx.core.content.FileProvider;
 import androidx.webkit.WebViewAssetLoader;
 
+import java.io.BufferedInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 /**
- * Fullscreen hardware-accelerated WebView host for OW Research
- * with local asset serving (WebGL2 + Gamepad API + ES modules)
- * and one-tap in-app APK auto-update installation.
+ * Fullscreen hardware-accelerated WebView host for Escape Order 42
+ * with local asset serving (WebGL2 + Gamepad API + ES modules) and
+ * seamless in-app HTTPS OTA web-bundle updates (no APK sideloading or
+ * Android Secure Mode / Auto Blocker prompts required after first install).
  */
 public class MainActivity extends Activity {
+    private static final String BUNDLED_URL = "https://appassets.androidplatform.net/assets/www/index.html";
+    private static final String OTA_URL = "https://appassets.androidplatform.net/ota/index.html";
+
     private WebView webView;
+    private File otaLiveDir;
+    private File otaVersionFile;
+    private volatile boolean updating = false;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -45,6 +56,10 @@ public class MainActivity extends Activity {
             getWindow().setAttributes(lp);
         }
         hideSystemUI();
+
+        otaLiveDir = new File(getFilesDir(), "ota_live");
+        if (!otaLiveDir.exists()) otaLiveDir.mkdirs();
+        otaVersionFile = new File(getFilesDir(), "ota_version.txt");
 
         webView = new WebView(this);
         setContentView(webView);
@@ -59,6 +74,7 @@ public class MainActivity extends Activity {
 
         final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
                 .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .addPathHandler("/ota/", new WebViewAssetLoader.InternalStoragePathHandler(this, otaLiveDir))
                 .build();
 
         webView.setWebViewClient(new WebViewClient() {
@@ -69,7 +85,111 @@ public class MainActivity extends Activity {
         });
 
         webView.addJavascriptInterface(new NativeBridge(), "OWResearchNative");
-        webView.loadUrl("https://appassets.androidplatform.net/assets/www/index.html");
+        webView.loadUrl(hasValidNewerOta() ? OTA_URL : BUNDLED_URL);
+    }
+
+    private boolean hasValidNewerOta() {
+        File idx = new File(otaLiveDir, "index.html");
+        if (!idx.exists() || !otaVersionFile.exists()) return false;
+        String otaVer = readTextFile(otaVersionFile).trim();
+        if (otaVer.isEmpty()) return false;
+        return compareVersions(otaVer, BuildConfig.VERSION_NAME) >= 0;
+    }
+
+    private String getEffectiveVersion() {
+        if (hasValidNewerOta()) {
+            String otaVer = readTextFile(otaVersionFile).trim();
+            if (!otaVer.isEmpty()) return otaVer;
+        }
+        return BuildConfig.VERSION_NAME;
+    }
+
+    private static int compareVersions(String a, String b) {
+        String[] pa = a.replaceFirst("^[vV]", "").split("[^0-9]+");
+        String[] pb = b.replaceFirst("^[vV]", "").split("[^0-9]+");
+        int n = Math.max(pa.length, pb.length);
+        for (int i = 0; i < n; i++) {
+            int va = (i < pa.length && !pa[i].isEmpty()) ? safeInt(pa[i]) : 0;
+            int vb = (i < pb.length && !pb[i].isEmpty()) ? safeInt(pb[i]) : 0;
+            if (va != vb) return Integer.compare(va, vb);
+        }
+        return 0;
+    }
+
+    private static int safeInt(String s) {
+        try { return Integer.parseInt(s); } catch (NumberFormatException e) { return 0; }
+    }
+
+    private static String readTextFile(File f) {
+        try (FileInputStream fis = new FileInputStream(f)) {
+            byte[] buf = new byte[(int) Math.min(f.length(), 4096)];
+            int n = fis.read(buf);
+            return n > 0 ? new String(buf, 0, n, StandardCharsets.UTF_8) : "";
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    private static void writeTextFile(File f, String content) throws IOException {
+        try (FileOutputStream fos = new FileOutputStream(f)) {
+            fos.write(content.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static void deleteRecursive(File f) {
+        if (f == null || !f.exists()) return;
+        if (f.isDirectory()) {
+            File[] children = f.listFiles();
+            if (children != null) {
+                for (File c : children) deleteRecursive(c);
+            }
+        }
+        f.delete();
+    }
+
+    private static void copyDirContents(File src, File dst) throws IOException {
+        if (!dst.exists()) dst.mkdirs();
+        File[] items = src.listFiles();
+        if (items == null) return;
+        for (File item : items) {
+            File target = new File(dst, item.getName());
+            if (item.isDirectory()) {
+                copyDirContents(item, target);
+            } else {
+                try (InputStream in = new FileInputStream(item);
+                     FileOutputStream out = new FileOutputStream(target)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+            }
+        }
+    }
+
+    private static void unzipSafely(File zipFile, File destDir) throws IOException {
+        String destCanonical = destDir.getCanonicalPath() + File.separator;
+        try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(new FileInputStream(zipFile)))) {
+            ZipEntry entry;
+            byte[] buf = new byte[16384];
+            while ((entry = zis.getNextEntry()) != null) {
+                File outFile = new File(destDir, entry.getName());
+                String outCanonical = outFile.getCanonicalPath();
+                if (!outCanonical.startsWith(destCanonical) && !outCanonical.equals(destDir.getCanonicalPath())) {
+                    throw new IOException("Blocked invalid zip entry: " + entry.getName());
+                }
+                if (entry.isDirectory()) {
+                    outFile.mkdirs();
+                } else {
+                    File parent = outFile.getParentFile();
+                    if (parent != null && !parent.exists()) parent.mkdirs();
+                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                        int n;
+                        while ((n = zis.read(buf)) > 0) fos.write(buf, 0, n);
+                    }
+                }
+                zis.closeEntry();
+            }
+        }
     }
 
     private void hideSystemUI() {
@@ -92,54 +212,98 @@ public class MainActivity extends Activity {
     private class NativeBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return BuildConfig.VERSION_NAME;
+            return getEffectiveVersion();
         }
 
         @JavascriptInterface
-        public void installApk(final String apkUrl, final String version) {
+        public boolean supportsWebOta() {
+            return true;
+        }
+
+        /**
+         * Downloads and extracts a signed-HTTPS web-bundle.zip directly into private app storage
+         * and reloads the WebView immediately - zero APK sideloading and zero Secure Mode prompts!
+         */
+        @JavascriptInterface
+        public void installWebUpdate(final String bundleUrl, final String version) {
+            if (updating) return;
+            updating = true;
             runOnUiThread(() -> Toast.makeText(
                     MainActivity.this,
-                    "Downloading OW Research v" + version + "…",
+                    "Updating Escape Order 42 to v" + version + "...",
                     Toast.LENGTH_SHORT
             ).show());
 
             new Thread(() -> {
+                File zipFile = new File(getCacheDir(), "ota_bundle.zip");
+                File stagingDir = new File(getFilesDir(), "ota_staging");
                 try {
-                    URL url = new URL(apkUrl);
+                    URL url = new URL(bundleUrl);
                     HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                     conn.setInstanceFollowRedirects(true);
                     conn.setConnectTimeout(15000);
-                    conn.setReadTimeout(30000);
+                    conn.setReadTimeout(45000);
                     conn.connect();
-
-                    File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-                    if (dir != null && !dir.exists()) dir.mkdirs();
-                    File outFile = new File(dir != null ? dir : getCacheDir(), "OW-Research-update.apk");
+                    if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) {
+                        throw new IOException("HTTP " + conn.getResponseCode());
+                    }
 
                     try (InputStream in = conn.getInputStream();
-                         FileOutputStream out = new FileOutputStream(outFile)) {
+                         FileOutputStream out = new FileOutputStream(zipFile)) {
                         byte[] buf = new byte[16384];
                         int n;
                         while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
                     }
 
-                    Uri uri = FileProvider.getUriForFile(
-                            MainActivity.this,
-                            getPackageName() + ".fileprovider",
-                            outFile
-                    );
-                    Intent intent = new Intent(Intent.ACTION_VIEW);
-                    intent.setDataAndType(uri, "application/vnd.android.package-archive");
-                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                    runOnUiThread(() -> startActivity(intent));
+                    deleteRecursive(stagingDir);
+                    stagingDir.mkdirs();
+                    unzipSafely(zipFile, stagingDir);
+
+                    File stagedIndex = new File(stagingDir, "index.html");
+                    if (!stagedIndex.exists()) {
+                        throw new IOException("Invalid bundle (missing index.html)");
+                    }
+
+                    // Update ota_live in-place (preserving the directory handle bound to InternalStoragePathHandler)
+                    File[] oldFiles = otaLiveDir.listFiles();
+                    if (oldFiles != null) {
+                        for (File f : oldFiles) deleteRecursive(f);
+                    }
+                    copyDirContents(stagingDir, otaLiveDir);
+                    writeTextFile(otaVersionFile, version);
+
+                    deleteRecursive(stagingDir);
+                    zipFile.delete();
+
+                    runOnUiThread(() -> {
+                        Toast.makeText(
+                                MainActivity.this,
+                                "Escape Order 42 updated to v" + version,
+                                Toast.LENGTH_SHORT
+                        ).show();
+                        webView.clearCache(true);
+                        webView.loadUrl(OTA_URL);
+                    });
                 } catch (Exception e) {
+                    deleteRecursive(stagingDir);
+                    zipFile.delete();
                     runOnUiThread(() -> Toast.makeText(
                             MainActivity.this,
-                            "Update download failed: " + e.getMessage(),
+                            "Update failed: " + e.getMessage(),
                             Toast.LENGTH_LONG
                     ).show());
+                } finally {
+                    updating = false;
                 }
             }).start();
+        }
+
+        @JavascriptInterface
+        public void installApk(final String apkUrl, final String version) {
+            runOnUiThread(() -> {
+                Intent browser = new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl));
+                startActivity(browser);
+            });
         }
     }
 }
