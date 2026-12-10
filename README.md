@@ -1,76 +1,97 @@
-# openworldresearch – Meridian Isle
+<p align="center">
+  <img src="public/icons/icon-192.png" alt="Escape Order 42" width="112" style="border-radius:18px" />
+</p>
 
-*A virtual playground to study human behaviour, disguised as a video game (early WIP / prototype).*
+<h1 align="center">Escape Order 42</h1>
 
-**An open-source, browser-based open-world sandbox for research on human behaviour in virtual worlds — playable on desktop (keyboard+mouse or gamepad) and mobile with a Bluetooth/USB gamepad.**
+<p align="center">
+  <em>An open-source 3D Jedi action story prototype &amp; open-world behavioral research sandbox — playable in the browser and as an auto-updating Android APK.</em>
+</p>
 
-You control one animated humanoid avatar on a procedurally generated island and can switch freely between four activities, each modelled on the feel of a well-known game:
+<p align="center">
+  <a href="https://luuke42.github.io/order42/"><img src="https://img.shields.io/badge/Play%20in%20Browser-Live-e63946?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Play in Browser" /></a>
+  <a href="https://github.com/Luuke42/order42/releases/latest"><img src="https://img.shields.io/github/downloads/Luuke42/order42/total?style=for-the-badge&logo=android&logoColor=white&label=APK%20Downloads&color=3ddc84" alt="APK Downloads" /></a>
+  <a href="https://github.com/Luuke42/order42/releases/latest"><img src="https://img.shields.io/github/v/release/Luuke42/order42?style=for-the-badge&logo=github&label=Release&color=38d4ff" alt="Latest Release" /></a>
+  <a href="https://github.com/Luuke42/order42/actions/workflows/android-apk.yml"><img src="https://img.shields.io/github/actions/workflow/status/Luuke42/order42/android-apk.yml?style=for-the-badge&logo=githubactions&logoColor=white&label=Android%20APK" alt="Android APK Build" /></a>
+</p>
 
-| Activity | Inspired by | Where |
+<p align="center">
+  <img src="https://komarev.com/ghpvc/?username=Luuke42-order42&label=Players%20%2F%20Visits&color=0e75b6&style=for-the-badge" alt="Players / Visits" />
+  <a href="https://github.com/Luuke42/order42/stargazers"><img src="https://img.shields.io/github/stars/Luuke42/order42?style=for-the-badge&logo=github&color=ffd84f" alt="GitHub Stars" /></a>
+  <a href="https://github.com/Luuke42/order42/commits/main"><img src="https://img.shields.io/github/last-commit/Luuke42/order42?style=for-the-badge&color=58e0ff" alt="Last Commit" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Luuke42/order42?style=for-the-badge&color=a86cff" alt="License" /></a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Platforms-WebGL2%20%C2%B7%20Android%20APK-182436?style=flat-square" alt="Platforms" />
+  <img src="https://img.shields.io/badge/Input-Keyboard%2BMouse%20%C2%B7%20DualShock%2FXbox%20%C2%B7%20Mobile%20Touch-182436?style=flat-square" alt="Input" />
+  <img src="https://img.shields.io/badge/Built%20With-Three.js%20%C2%B7%20TypeScript%20%C2%B7%20Vite-182436?style=flat-square" alt="Tech Stack" />
+  <img src="https://img.shields.io/badge/Telemetry-0%25%20Data%20Collected-22a06b?style=flat-square" alt="No Data Collected" />
+</p>
+
+---
+
+## Features & Maps
+
+| Mode / Activity | Inspired by | Highlights |
 |---|---|---|
-| Energy-blade combat (3 stances, hold-to-combo JKA chains, 8-directional swings, lunge, dodge roll, Perfect Parry, lock-on, bolt deflection, force push) + **Flash Super Speed** (`Ctrl` / `LT`) | *Jedi Knight: Jedi Academy* ([jka-web](https://github.com/Virtastic/jka-web)) | Old Temple Ruins & everywhere |
-| Realistic Skater XL / Skate 3 skateboarding (grounded gravity, snappy flips, deep impact crouch, dual-foot `A/X` push, 12 Grabs with IK poses, Verlet cloth-physics denim jeans) | *Skate 3* ([skate-3-rust-engine](https://github.com/SK8-ENGINE/skate-3-rust-engine)) & *Skater XL* | Concrete Plaza Skatepark (and anywhere) |
-| GT3 car (Corvette C5.R), Speeder Bike & *Episode I: Racer* Podracer (sideways tilt, overheat flames/explosion & hold-to-repair droids + lap/sector timing) | [LibreCorsa](https://github.com/librecorsa/librecorsa) & *Star Wars Episode I: Racer* | Meridian Ring circuit (or spawn via `Esc` / `Start` Menu!) |
-| 5 Starfighters (**X-Wing w/ folding S-foils**, **A-Wing**, **Y-Wing**, **TIE Interceptor**, **TIE Bomber**) + **Seamless Atmosphere-to-Space Orbital Star Destroyer Fleet Battle** | *Rogue Squadron* ([red_two](https://github.com/gminustwo/red_two)) / *Battlefront II (2017)* | Skyport (`F2`/`F5`–`F8`), fly up past 650 m or Launch to Orbit! |
+| **Map 1 — Order 66: Escape to the Ice Moon** | *Jedi Fallen Order* · *2003 Clone Wars* | 5-act story escape with **auto-saving checkpoints**: Burning Jedi Temple in rain & red sunset → Gritty Cyberpunk City (**Speeder Bike**) → Bioluminescent Alien Jungle (**velocity-aligned rain**, storm lightning, **ARC-170 Starfighter**) → Orbital Space Battle → Abandoned Ice Moon Sanctuary & **Holocron**. |
+| **Lightsaber Combat & 5 Force Powers** | *Jedi Academy* ([jka-web](https://github.com/Virtastic/jka-web)) · *Batman: Arkham Knight* · *The Force Unleashed* | Arkham freeflow magnetic leap + JKA 8-way 3-hit directional combos, **Dual-Blade Lightsaber Staff**, block + zoom, 5 selectable Force Powers (**Flash Speed**, **Force Push**, **Force Grab** w/ mid-air ragdoll spin, throw damage & 3-stage push-up recovery, **Boomerang Saber Throw**, **Glowing Force Lightning**), and ragdoll enemy collapses. |
+| **Multi-Capital-Ship Space Battle & Hangars** | *Battlefront II (2005 / 2017)* · *Rogue Squadron* ([red_two](https://github.com/gminustwo/red_two)) | **2 Imperial Star Destroyers + 2 Escort Frigates** vs. **2 Alliance Cruisers** & 22 AI fighters. Fly straight into illuminated **landable Hangar Bays**, board parked faction ships (**X-Wing w/ S-foils**, **A-Wing**, **Y-Wing**, **ARC-170**, **TIE Interceptor**, **TIE Bomber**), breach the **Blast Door**, destroy the **Reactor Core**, and escape before the **20-second red-alert meltdown**! |
+| **Meridian Isle Open World — Skate & Racing** | *Skater XL* · *Skate 3* ([skate-3-rust-engine](https://github.com/SK8-ENGINE/skate-3-rust-engine)) · [LibreCorsa](https://github.com/librecorsa/librecorsa) · *Episode I: Racer* | Realistic Skater XL (2-stick) / Skate 3 (1-stick) flips & 12 grabs, **Corvette C5.R GT3** (ACC-style telemetry HUD), **Speeder Bike** & **Podracer** (sideways tilt, overheat flames/explosion & hold-to-repair droids), 32 m **Grand Temple Ruins**, and interactive Fast-Travel Map. |
 
-> **Status: prototype.** Character model and animations use Quaternius' **Universal Animation Library (CC0)**. All other geometry and WebAudio sound effects are procedural. **No data is collected.** See [docs/RESEARCH.md](docs/RESEARCH.md).
+> **Privacy & Open Source:** Character model and animations use Quaternius' **Universal Animation Library (CC0)** with fitted cel-shaded Jedi tunic, Clone Trooper helmet, Verlet cloth cloak, and bone-locked Verlet denim jeans. **No user or gameplay data is collected, stored, or transmitted.** See [docs/RESEARCH.md](docs/RESEARCH.md).
 
-## Quick start
+## Quick Start
 
 ```bash
 npm install
-npm run dev        # open http://localhost:5173
-npm run build      # static build in dist/ (deployable to GitHub Pages)
+npm run dev        # local dev server at http://localhost:5173
+npm run build      # production build in dist/
 ```
 
-Works in modern WebGL2 browsers on desktop and mobile. On **mobile with a gamepad**, connect any Bluetooth/USB controller (Xbox, PlayStation, Switch Pro, Backbone, etc.), open the page, and press **A / Start** (or tap **Play**) — Pointer Lock is not required!
+- **Android APK**: Download the latest signed `Escape-Order-42.apk` from [Releases](https://github.com/Luuke42/order42/releases/latest) — includes built-in one-tap in-app auto-updating and full on-screen mobile touch controls (or Bluetooth/USB gamepad support).
 
 ## Controls
 
-### Gamepad (Desktop & Mobile)
-* **On foot & Flash:** `LS` move · `RS` camera · **Hold `LT` (blade off) = Flash Super Speed** · `A` jump · `L3` sprint · `Y` enter vehicle · `D-pad ↓` skateboard · `Back` fast-travel map · `Start` pause
-* **Energy blade:** `D-pad →` ignite/holster · **Hold `X` / `RT` = Jedi Academy combo chains** · `LT` hold block / timed **Perfect Parry** · `LB` cycle stance · `RB` force push · `B` dodge roll · `R3` lock-on
-* **Skateboard:** `LS/RS` feet (or `D-pad ←` for Skate 3 1-stick) · `LT/RT` carve & spin · **`A/✕` back-foot push · `X/□` front-foot push** · `B` brake/powerslide · `LB/RB` 12 grabs · `D-pad →` stance · `Y` / `D-pad ↓` step off
-* **GT3 car & Podracer:** `RT` throttle · `LT` brake · `LS` steer · Podracer: **`LB/RB` or `RS` sideways tilt**, **`A/L3` boost** (overheat explodes!), **hold `B` repair** · `X` reset · `Y` exit
-* **Starfighters:** `A` lift off · **`LS` throttle & roll** · **`RS` pitch & yaw (inverted, toggle in Menu)** · **`LT` zoom in** · **`LB` boost** · **`RB` auto-targeting rockets** · **`RT` lasers** · `D-pad ←` X-Wing S-foils · `Y` land/exit
-
 ### Keyboard + Mouse
-* **On foot:** `WASD`, mouse look, `Shift` sprint, `Space` jump, `F` vehicle, `B` skateboard, `M` map, `H` help, `Esc` pause
-* **Blade:** `Q` ignite, `LMB` attack (movement key picks direction), `RMB` block/parry/deflect, `E` stance, `G` force push, `C` roll, `Tab` lock-on, `LMB+RMB` spin
-* **Skate:** `W` push, `S` brake, `A/D` carve/spin, `Space` ollie, `Q/E` kickflip/heelflip, `R` 360 flip, hold `RMB` + flick mouse, `G` Regular/Goofy, `B` step off
-* **Car:** `W/S`, `A/D`, `Space` handbrake, `E/Q` shift, `T` auto/manual, `C` TC, `R` reset, `F` exit
-* **Quick spawn / Debug menu (`Esc` or `Start`):** `F1` GT3 Car · `F2` X-Wing · `F3` Speeder Bike · `F4` Podracer · `F5` A-Wing · `F6` TIE Interceptor · `F7` Y-Wing · `F8` TIE Bomber · Launch to Space Battle · Toggle **Skater XL / Skate 3** & **Flight Pitch Inverted / Normal**
-* **Ship:** `Space` lift off, mouse steer (inverted Y), `A/D` roll, `W/S` throttle, `RMB` zoom, `Shift` boost, `E` auto-targeting rockets, `X` X-Wing S-foils, `LMB` lasers, `F` land/exit (fly UP past 650 m into Meridian Orbit!)
+- **Lightsaber Combat:** `LMB` attack (Arkham magnetic leap + 3-hit directional combo based on `WASD`) · `RMB` block + slight zoom / parry / deflect · **Mouse Wheel** change stance (`Fast` / `Medium` / `Strong` / **Dual-Blade Staff**) · `U` quick Staff · `T` ignite/holster · `C` dodge roll · `Tab` lock-on
+- **Force Powers:** **`Q` / `E`** select (`FLASH` · `PUSH` · `GRAB` · `THROW` · `BOLT`) · **`F` (or `V`)** cast / hold · `Ctrl + LMB` Flash Lightning Dash (1-hit KO!)
+- **Vehicles & Starfighters:** `F` enter/exit/land (including capital ship hangars!) · `WASD` drive/throttle · Starfighter: Mouse steer, `A/D` roll, `RMB` zoom, `Shift` boost, `E` auto-rockets, `X` S-foils, `LMB` lasers
+- **Menu & Debug:** `Esc` centered-left overlay menu (`Level Selection` · `Options` · `Debug` vehicle spawner) · `F1–F9` instant vehicle spawn · `M` Fast-Travel Map · `H` full controls
 
-## Project layout
+### DualShock / Xbox Gamepad (Desktop & Mobile)
+- **Lightsaber Combat:** **`Square` (`X`)** attack · **`L2` (`LT`)** block + zoom · **`R3`** change stance (**Dual-Blade Staff** included) · `D-pad ←` quick Staff · `D-pad →` ignite/holster · `Circle` (`B`) roll
+- **Force Powers:** **`L1` / `R1`** (`LB` / `RB`) select Force Power · **`R2` (`RT`)** cast / hold
+- **Vehicles & Starfighters:** **`Triangle` (`Y`)** enter/exit/land · Starfighter: `LS` throttle/roll, `RS` pitch/yaw, `L2` zoom, `L1` boost, `R1` auto-rockets, `R2` lasers, `D-pad ←` S-foils · `Options` (`Start`) menu
 
-```
-public/assets/ual/   Quaternius Universal Animation Library (CC0) rigged humanoid + 46 animations
+## Project Layout
+
+```text
+android/             Native Android WebView wrapper + FileProvider auto-update APK installer
+.github/workflows/   Automated Android APK build & GitHub Releases workflow
+public/
+  icons/             Glowing lightsaber app icon, favicon & menu backdrop
+  assets/ual/        Quaternius Universal Animation Library (CC0) rigged humanoid + animations
+  assets/v5r/        Speed Dreams Corvette C5.R (Vulture V5.R) GT3 mesh (FAL 1.3)
 src/
-  core/              input (KB/mouse/gamepad/mobile/haptics), camera rig, maths/noise, procedural audio
-  world/             layout (zones, roads, track), terrain heightfield, physics queries, world builder
-  entities/          CC0 animated Avatar with two-bone IK, detailed procedural SkateboardMesh, Saber
-  player/            player on-foot & blade combat controller, Skater XL dual-stick skateboard controller
-  combat/            JKA-inspired 8-directional blade move set & stances
-  vehicles/          GT3 car, starfighter
-  ai/                sentry droids, animated rogue duelists, interceptor squadrons
-  fx/                particles, projectiles
-  ui/                responsive HUD, dual-stick widget, minimap, full map, mobile quick bar
-  research/          event hooks (disabled; NullSink)
-  docs/
-    DESIGN.md          how the features fit together, world design, licence analysis
-    ART_STYLE.md       2003 Clone Wars cel-shaded art direction & migration plan
-    ASSETS.md          open-licence assets used & verified downloadable Sketchfab models (Podracer, GT3, X-Wing, TIE, Speeder)
-    RESEARCH.md        ethics and data-collection plan
+  core/              Input (KB/mouse/gamepad/touch/haptics), camera, audio, toon shading, updater
+  world/             Island terrain, Grand Temple Ruins, physics, multi-capital-ship SpaceSector + hangars
+  missions/          Order 66 5-act story campaign (checkpoints, velocity rain, jungle, Ice Moon, Holocron)
+  entities/          Avatar + two-bone IK, Jedi tunic/Clone helmet/Verlet cloak, Verlet denim jeans, ships
+  player/            Arkham/JKA player combat, 5 Force Powers, Skater XL / Skate 3 controller
+  combat/            8-way 3-hit directional saber move sets & Dual-Blade Staff stances
+  vehicles/          GT3 car, Speeder Bike, Podracer, 6 flyable Starfighters
+  ai/                Animated Stormtroopers (ragdoll + Force Grab get-up), Rogue Duelists, AI squadrons
+  fx/                Particles, blaster bolts, multi-layer glowing plasma lightning ribbons
+  ui/                JKA + ACC hybrid HUD, mobile touch controls, Fast-Travel Map
 ```
 
 ## Licence
 
-* Code: **GNU AGPL-3.0-or-later** (see [LICENSE](LICENSE)).
-* Character model & animations: **CC0 1.0** (Quaternius Universal Animation Library, see `public/assets/ual/LICENSE`).
-* GT3 Corvette C5.R (`Vulture V5.R`) body mesh: **Free Art License 1.3** (Speed Dreams / `luuke42/omegasim`, see `public/assets/v5r/LICENSE`).
-* Documentation: CC-BY-4.0. Procedural geometry & audio: CC0.
+- **Code:** GNU AGPL-3.0-or-later ([LICENSE](LICENSE))
+- **Character & Animations:** CC0 1.0 (Quaternius Universal Animation Library)
+- **GT3 Corvette C5.R (`Vulture V5.R`) Mesh:** Free Art License 1.3 (Speed Dreams / `Luuke42/omegasim`)
+- **Documentation:** CC-BY-4.0 · Procedural geometry & audio: CC0
 
-The reference projects are used **only as design references**. No code or proprietary assets were copied from them. In-game names avoid third-party trademarks.
-
-*Star Wars, Jedi, Lightsaber, Rogue Squadron, Battlefront, Skate, Skater XL and the other names mentioned here are trademarks of their respective owners. This project is not affiliated with or endorsed by them.*
+*Star Wars, Jedi, Lightsaber, Rogue Squadron, Battlefront, Batman: Arkham Knight, Skate, Skater XL and Assetto Corsa Competizione are trademarks of their respective owners. This open-source project is not affiliated with or endorsed by them.*
