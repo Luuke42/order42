@@ -316,6 +316,24 @@
         box-shadow: 0 0 0 1px #88e0ff, 0 10px 26px rgba(36, 150, 220, 0.34);
         color: #ffffff;
       }
+      .saCard[data-faction="alliance"] {
+        border-color: rgba(102, 214, 255, 0.45);
+      }
+      .saCard[data-faction="alliance"]:hover,
+      .saCard[data-faction="alliance"].active,
+      .saCard[data-faction="alliance"].sel {
+        border-color: #68e0ff;
+        box-shadow: 0 0 0 1px #68e0ff, 0 10px 26px rgba(36, 156, 232, 0.42);
+      }
+      .saCard[data-faction="empire"] {
+        border-color: rgba(255, 96, 86, 0.45);
+      }
+      .saCard[data-faction="empire"]:hover,
+      .saCard[data-faction="empire"].active,
+      .saCard[data-faction="empire"].sel {
+        border-color: #ff584e;
+        box-shadow: 0 0 0 1px #ff584e, 0 10px 26px rgba(224, 48, 42, 0.42);
+      }
       .saCardTitle {
         font-size: 12.5px; font-weight: 700; letter-spacing: .08em;
         text-transform: uppercase; color: #ffffff;
@@ -775,7 +793,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.16.4';
+          s.src = './dist/assets/game.js?v=0.16.5';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

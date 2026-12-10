@@ -287,14 +287,6 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     stats: 'Chrome Hull | High Speed | Twin Blasters',
   },
   {
-    variant: asShipVariant('ywing'),
-    faction: 'alliance',
-    era: 'clone_wars',
-    name: 'Classic Y-Wing',
-    role: 'Heavy Bomber',
-    stats: 'Heavy Armor | High-Impact Cannons | Fast Torpedoes',
-  },
-  {
     variant: asShipVariant('vulture'),
     faction: 'empire',
     era: 'clone_wars',
@@ -2482,7 +2474,7 @@ export class StarshipAssaultMode {
       o.smokeAcc = 0;
       for (const m of o.coreMeshes) m.visible = true;
       for (const gm of o.glowMats) {
-        gm.color.setHex(o.faction === 'empire' ? 0x52ff78 : 0x56ecff);
+        gm.color.setHex(o.faction === 'empire' ? 0xff463c : 0x56ecff);
       }
     }
 
@@ -2850,7 +2842,7 @@ export class StarshipAssaultMode {
 
       // Tactical objective rings aligned directly onto the FotG ISD bridge shield domes
       for (const s of [-1, 1]) {
-        const domeGlow = new THREE.MeshBasicMaterial({ color: 0x52ff78 });
+        const domeGlow = new THREE.MeshBasicMaterial({ color: 0xff463c });
         const ring = new THREE.Mesh(new THREE.TorusGeometry(9.6, 0.95, 6, 18), domeGlow);
         ring.rotation.x = Math.PI / 2;
         ring.position.set(s * 19.5, 70.5, -113);
@@ -7319,15 +7311,15 @@ export class StarshipAssaultMode {
       { variant: asShipVariant('n1'), name: 'Bravo Two N-1', role: 'fighter', hp: 42, spd: 142, turn: 3.4 },
       { variant: asShipVariant('arc170'), name: '212th ARC-170', role: 'fighter', hp: 60, spd: 115, turn: 2.6 },
       { variant: asShipVariant('vwing'), name: 'Red V-Wing', role: 'fighter', hp: 38, spd: 141, turn: 3.4 },
-      { variant: asShipVariant('ywing'), name: 'Shadow Y-Wing', role: 'bomber', hp: 66, spd: 88, turn: 2.15 },
-      { variant: asShipVariant('ywing'), name: 'Republic Y-Wing', role: 'bomber', hp: 66, spd: 86, turn: 2.15 },
-      { variant: asShipVariant('ywing'), name: 'Gold Y-Wing', role: 'bomber', hp: 66, spd: 90, turn: 2.2 },
+      { variant: asShipVariant('arc170'), name: 'Shadow ARC-170', role: 'bomber', hp: 66, spd: 108, turn: 2.45 },
+      { variant: asShipVariant('arc170'), name: 'Razor ARC-170', role: 'bomber', hp: 66, spd: 108, turn: 2.45 },
+      { variant: asShipVariant('z95'), name: 'Red Z-95 Headhunter', role: 'fighter', hp: 48, spd: 127, turn: 3.0 },
       { variant: asShipVariant('z95'), name: 'Blue Z-95 Headhunter', role: 'fighter', hp: 48, spd: 126, turn: 3.0 },
       // Extra 4 Coruscant fleet wing slots (indices 14..17)
       { variant: asShipVariant('n1'), name: 'Royal Guard N-1', role: 'fighter', hp: 44, spd: 146, turn: 3.5 },
       { variant: asShipVariant('vwing'), name: 'Blade V-Wing', role: 'fighter', hp: 38, spd: 145, turn: 3.45 },
       { variant: asShipVariant('arc170'), name: 'Blue ARC-170', role: 'fighter', hp: 60, spd: 116, turn: 2.6 },
-      { variant: asShipVariant('ywing'), name: 'Anaxes Y-Wing', role: 'bomber', hp: 68, spd: 90, turn: 2.2 },
+      { variant: asShipVariant('arc170'), name: 'Anaxes ARC-170', role: 'bomber', hp: 68, spd: 110, turn: 2.5 },
     ];
 
     const cwSeparatistSpecs: FighterSpec[] = [
@@ -7436,7 +7428,7 @@ export class StarshipAssaultMode {
         const trailGeo = new THREE.BufferGeometry();
         trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPositions, 3));
         const trailMat = new THREE.LineBasicMaterial({
-          color: faction === 'alliance' ? 0xff9258 : 0x62f4ff,
+          color: faction === 'alliance' ? 0x62dcff : 0xff4c40,
           transparent: true,
           opacity: 0.56,
           blending: THREE.AdditiveBlending,
@@ -7537,10 +7529,10 @@ export class StarshipAssaultMode {
     f.group.visible = true;
     f.trailLine.visible = true;
 
-    // Color beacon crimson for enemies, cyan for allies relative to player faction
-    const isAlly = f.faction === this.playerFaction;
-    f.beaconMat.color.setHex(isAlly ? 0x48e0ff : 0xff3838);
-    f.trailMat.color.setHex(isAlly ? 0x62dcff : 0xff6b52);
+    // Fixed faction team colors: Rebels & Galactic Republic = Blue, Empire & Separatists = Red
+    const isAlliance = f.faction === 'alliance';
+    f.beaconMat.color.setHex(isAlliance ? 0x48e0ff : 0xff3838);
+    f.trailMat.color.setHex(isAlliance ? 0x62dcff : 0xff4c40);
 
     // Reset contrail buffer to spawn point
     for (let k = 0; k < TRAIL_LEN; k++) {

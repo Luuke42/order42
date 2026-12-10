@@ -164,7 +164,7 @@ let respawnShipChoice: ShipVariant = 'starfighter';
 let respawnShipOpts: typeof ASSAULT_SHIPS = [];
 
 const eraImageUrl = (era: AssaultEra): string =>
-  era === 'clone_wars' ? assetUrl('assets/maps/era_clone_wars.jpg') : assetUrl('assets/maps/death_star.jpg');
+  era === 'clone_wars' ? assetUrl('assets/maps/era_clone_wars.jpg') : assetUrl('assets/maps/era_gcw.jpg');
 
 const factionImageUrl = (era: AssaultEra, fac: AssaultFaction): string => {
   if (era === 'clone_wars') {

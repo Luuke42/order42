@@ -761,6 +761,9 @@ export class HUD {
     const inAssault = !!this.game.assault?.active;
     const inNonnah = !!this.game.nonnah?.active;
     const inSpace = !inAssault && !inNonnah && !!this.game.space?.inSpace;
+    // In Starship Assault, Rebels & Galactic Republic ('alliance') are always Blue and Empire & Separatists ('empire') are always Red
+    const enemyIsBlue = inAssault && this.game.assault?.playerFaction === 'empire';
+    const allyIsRed = enemyIsBlue;
 
     type Contact = { pos: THREE.Vector3; team: 'enemy' | 'ally' | 'capital'; name: string; dist: number };
     const contacts: Contact[] = [];
@@ -808,7 +811,7 @@ export class HUD {
         if (c.team === 'enemy') {
           const isLocked = !!(lockedTarget && lockedTarget.pos.distanceToSquared(c.pos) < 4);
           const sz = (isLocked ? 14 : c.dist < 420 ? 11 : 8) * (compact ? 0.62 : 1);
-          ctx.strokeStyle = isLocked ? '#ff9640' : '#ff4848';
+          ctx.strokeStyle = isLocked ? '#ff9640' : enemyIsBlue ? '#48d4ff' : '#ff4848';
           ctx.lineWidth = (isLocked ? 2.2 : 1.6) * (compact ? 0.72 : 1);
           // Crisp corner bracket box around enemy fighter!
           const b = sz * 0.45;
@@ -821,14 +824,14 @@ export class HUD {
 
           if (labeledEnemies < maxLabeled) {
             labeledEnemies++;
-            ctx.fillStyle = isLocked ? '#ffd080' : 'rgba(255,150,150,0.92)';
+            ctx.fillStyle = isLocked ? '#ffd080' : enemyIsBlue ? 'rgba(156,232,255,0.94)' : 'rgba(255,150,150,0.92)';
             ctx.font = compact ? 'bold 7.5px Segoe UI, system-ui, sans-serif' : 'bold 10px Segoe UI, system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.fillText(`${Math.round(c.dist)}m`, sx, sy + sz + (compact ? 8 : 11));
           }
         } else if (c.team === 'ally') {
           const as = compact ? 0.64 : 1;
-          ctx.strokeStyle = 'rgba(78, 220, 255, 0.50)';
+          ctx.strokeStyle = allyIsRed ? 'rgba(255, 92, 84, 0.54)' : 'rgba(78, 220, 255, 0.50)';
           ctx.lineWidth = compact ? 0.9 : 1.2;
           ctx.beginPath();
           ctx.moveTo(sx, sy - 6 * as); ctx.lineTo(sx + 5.5 * as, sy + 4.5 * as); ctx.lineTo(sx - 5.5 * as, sy + 4.5 * as); ctx.closePath();
@@ -836,12 +839,16 @@ export class HUD {
         } else {
           // Hostile Capital Ship / Frigate diamond marker
           const ds = compact ? 6 : 9;
-          ctx.strokeStyle = 'rgba(255, 198, 72, 0.85)';
+          ctx.strokeStyle = inAssault
+            ? (enemyIsBlue ? 'rgba(86, 224, 255, 0.90)' : 'rgba(255, 92, 78, 0.88)')
+            : 'rgba(255, 198, 72, 0.85)';
           ctx.lineWidth = compact ? 1.1 : 1.5;
           ctx.beginPath();
           ctx.moveTo(sx, sy - ds); ctx.lineTo(sx + ds, sy); ctx.lineTo(sx, sy + ds); ctx.lineTo(sx - ds, sy); ctx.closePath();
           ctx.stroke();
-          ctx.fillStyle = 'rgba(255, 224, 130, 0.85)';
+          ctx.fillStyle = inAssault
+            ? (enemyIsBlue ? 'rgba(176, 240, 255, 0.90)' : 'rgba(255, 178, 168, 0.90)')
+            : 'rgba(255, 224, 130, 0.85)';
           ctx.font = compact ? 'bold 7.5px Segoe UI, system-ui, sans-serif' : 'bold 9.5px Segoe UI, system-ui, sans-serif';
           ctx.textAlign = 'center';
           ctx.fillText(`${Math.round(c.dist)}m`, sx, sy + ds + (compact ? 8 : 11));
@@ -864,7 +871,7 @@ export class HUD {
         ctx.translate(ex, ey);
         ctx.rotate(ang);
         if (compact) ctx.scale(0.65, 0.65);
-        ctx.fillStyle = 'rgba(255, 72, 72, 0.84)';
+        ctx.fillStyle = enemyIsBlue ? 'rgba(72, 208, 255, 0.86)' : 'rgba(255, 72, 72, 0.84)';
         ctx.beginPath();
         ctx.moveTo(10, 0);
         ctx.lineTo(-7, -6.5);
@@ -1038,6 +1045,7 @@ export class HUD {
       const radarRange = inNonnah ? 1450 : assault.mapId === 'coruscant' ? 1650 : 1050;
       const rel = new THREE.Vector3();
 
+      const radarEnemyBlue = !inNonnah && assault.playerFaction === 'empire';
       for (let i = 0; i < contacts.length; i++) {
         const c = contacts[i];
         rel.copy(c.pos).sub(s.pos);
@@ -1052,7 +1060,7 @@ export class HUD {
         const by = ry + ny * R;
 
         if (c.team === 'capital') {
-          ctx.fillStyle = '#ffd84f';
+          ctx.fillStyle = inNonnah ? '#ffd84f' : (radarEnemyBlue ? '#58e0ff' : '#ff5c4e');
           ctx.beginPath();
           ctx.moveTo(bx, by - 4); ctx.lineTo(bx + 4, by); ctx.lineTo(bx, by + 4); ctx.lineTo(bx - 4, by);
           ctx.closePath();
@@ -1061,19 +1069,19 @@ export class HUD {
           // Tiny altitude stalk above/below radar dot (classic BF2 3D radar cue)
           const altOff = THREE.MathUtils.clamp(-upD / 160, -5, 5);
           if (Math.abs(altOff) > 1.2) {
-            ctx.strokeStyle = 'rgba(255, 110, 100, 0.55)';
+            ctx.strokeStyle = radarEnemyBlue ? 'rgba(96, 214, 255, 0.58)' : 'rgba(255, 110, 100, 0.55)';
             ctx.lineWidth = 1;
             ctx.beginPath();
             ctx.moveTo(bx, by);
             ctx.lineTo(bx, by + altOff);
             ctx.stroke();
           }
-          ctx.fillStyle = '#ff4844';
+          ctx.fillStyle = radarEnemyBlue ? '#54dcff' : '#ff4844';
           ctx.beginPath();
           ctx.arc(bx, by + altOff, 2.5, 0, Math.PI * 2);
           ctx.fill();
         } else {
-          ctx.fillStyle = '#62dcff';
+          ctx.fillStyle = radarEnemyBlue ? '#ff5248' : '#62dcff';
           ctx.beginPath();
           ctx.arc(bx, by, 2.0, 0, Math.PI * 2);
           ctx.fill();
