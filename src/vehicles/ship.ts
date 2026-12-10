@@ -441,7 +441,7 @@ export class Ship {
 
     if (
       this.state === 'landed' &&
-      (inp.pressed('Space') || inp.pressed('KeyW') || inp.padPressed(PAD.A) || inp.rtPressed())
+      (inp.pressed('Space') || inp.pressed('KeyW') || inp.mousePressed(0) || inp.padPressed(PAD.A) || inp.rtPressed())
     ) {
       this.state = 'takeoff'; this.stateT = 0;
       inp.rumble(180, 0.25, 0.42);
@@ -596,7 +596,7 @@ export class Ship {
     // Throttle: W/S (or Up/Down arrows), D-pad UP/DOWN, or Left Stick Y (switched sticks!)
     const kbThr = (inp.down('KeyW') || inp.down('ArrowUp') ? 1 : 0) - (inp.down('KeyS') || inp.down('ArrowDown') ? 1 : 0);
     const padBtnThr = (inp.padDown(PAD.UP) ? 1 : 0) - (inp.padDown(PAD.DOWN) ? 1 : 0);
-    const padStickThr = inp.pad.connected ? -inp.pad.ly : 0;
+    const padStickThr = (inp.pad.connected || inp.virtualStick.active) ? -inp.pad.ly : 0;
     const thrIn = clamp(kbThr + padBtnThr + padStickThr, -1, 1);
     this.throttle = clamp(this.throttle + thrIn * 0.7 * h, 0, 1);
     this.throttleInput = thrIn;
@@ -630,7 +630,7 @@ export class Ship {
 
     // Roll: A/D or Left Stick X (switched sticks: LS = throttle/roll, RS = pitch/yaw; LB = boost, RB = auto-targeting rockets!)
     const kbRoll = (inp.down('KeyD') || inp.down('ArrowRight') ? 1 : 0) - (inp.down('KeyA') || inp.down('ArrowLeft') ? 1 : 0);
-    const rawLx = inp.pad.connected ? clamp(inp.pad.lx, -1, 1) : 0;
+    const rawLx = (inp.pad.connected || inp.virtualStick.active) ? clamp(inp.pad.lx, -1, 1) : 0;
     const padStickRoll = Math.sign(rawLx) * Math.pow(Math.abs(rawLx), 1.4);
     const rollIn = clamp(kbRoll + padStickRoll, -1, 1);
     this.rollSmoothed = damp(this.rollSmoothed, rollIn, 8.5, h);

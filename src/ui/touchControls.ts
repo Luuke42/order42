@@ -9,30 +9,36 @@ import type { Game } from '../game';
 
 const TOUCH_CSS = `
 #touchUI{position:fixed;inset:0;pointer-events:none;z-index:6;user-select:none;-webkit-user-select:none;touch-action:none;display:none}
-.tStick{position:absolute;bottom:max(18px,env(safe-area-inset-bottom));width:124px;height:124px;border-radius:50%;background:rgba(10,16,26,.34);border:1.5px solid rgba(95,216,255,.32);box-shadow:inset 0 0 18px rgba(95,216,255,.12);pointer-events:auto;touch-action:none}
-#tStickLeft{left:max(14px,env(safe-area-inset-left))}
-#tStickRight{right:max(14px,env(safe-area-inset-right));border-color:rgba(255,216,95,.34);box-shadow:inset 0 0 18px rgba(255,216,95,.10)}
-.tStickKnob{position:absolute;left:50%;top:50%;width:48px;height:48px;margin:-24px 0 0 -24px;border-radius:50%;background:radial-gradient(circle at 35% 35%, rgba(160,235,255,.78), rgba(45,140,210,.45));border:1.5px solid rgba(255,255,255,.6);box-shadow:0 2px 10px rgba(0,0,0,.4)}
+.tStick{position:absolute;bottom:max(18px,env(safe-area-inset-bottom));width:156px;height:156px;border-radius:50%;background:rgba(10,16,26,.34);border:1.5px solid rgba(95,216,255,.36);box-shadow:inset 0 0 22px rgba(95,216,255,.13);pointer-events:auto;touch-action:none}
+#tStickLeft{left:max(18px,env(safe-area-inset-left))}
+#tStickRight{right:max(18px,env(safe-area-inset-right));border-color:rgba(255,216,95,.36);box-shadow:inset 0 0 22px rgba(255,216,95,.11)}
+.tStickKnob{position:absolute;left:50%;top:50%;width:60px;height:60px;margin:-30px 0 0 -30px;border-radius:50%;background:radial-gradient(circle at 35% 35%, rgba(160,235,255,.78), rgba(45,140,210,.45));border:1.5px solid rgba(255,255,255,.6);box-shadow:0 2px 10px rgba(0,0,0,.4)}
 #tStickRightKnob{background:radial-gradient(circle at 35% 35%, rgba(255,232,155,.78), rgba(210,140,38,.45))}
-.tStickTag{position:absolute;bottom:6px;left:0;right:0;text-align:center;font-size:8.5px;font-weight:800;letter-spacing:.08em;color:rgba(215,240,255,.55);pointer-events:none;text-transform:uppercase}
-#tBtns{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:max(152px,calc(env(safe-area-inset-bottom) + 146px));display:grid;grid-template-columns:repeat(3, 56px);gap:6px;pointer-events:none}
+.tStickTag{position:absolute;bottom:8px;left:0;right:0;text-align:center;font-size:9px;font-weight:800;letter-spacing:.08em;color:rgba(215,240,255,.58);pointer-events:none;text-transform:uppercase}
+#tBtns{position:absolute;right:max(18px,env(safe-area-inset-right));bottom:max(186px,calc(env(safe-area-inset-bottom) + 180px));display:grid;grid-template-columns:repeat(3, 56px);gap:6px;pointer-events:none}
 .tBtn{pointer-events:auto;touch-action:none;height:42px;border-radius:7px;clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px);background:rgba(10,16,26,.58);border:1px solid rgba(95,216,255,.32);color:#eef8ff;font-size:10px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.1;padding:2px 3px;backdrop-filter:blur(4px);box-shadow:0 3px 10px rgba(0,0,0,.3)}
 .tBtn.hot{background:rgba(180,38,44,.58);border-color:rgba(255,110,100,.65);color:#fff}
 .tBtn.gold{background:rgba(195,140,24,.56);border-color:rgba(255,220,95,.7);color:#fff8dc}
 .tBtn.cyan{background:rgba(24,125,180,.56);border-color:rgba(95,240,255,.7);color:#e6fbff}
 .tBtn.active{transform:scale(0.93);filter:brightness(1.35)}
-#tSubRow{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:max(152px,calc(env(safe-area-inset-bottom) + 146px));display:flex;gap:6px;pointer-events:none}
+#tSubRow{position:absolute;left:max(18px,env(safe-area-inset-left));bottom:max(186px,calc(env(safe-area-inset-bottom) + 180px));display:flex;gap:6px;pointer-events:none}
 #tSubRow .tBtn{width:52px;height:36px;font-size:9px}
+#touchUI.ship-mode #tBtns{display:flex;justify-content:center;width:156px}
+#touchUI.ship-mode #tSubRow{display:flex;justify-content:center;width:156px}
+#touchUI.ship-mode .tBtn.shipAction{width:96px;height:40px;font-size:10.5px;letter-spacing:.08em}
 @media (max-width: 960px), (max-height: 540px){
-  .tStick{bottom:max(10px,env(safe-area-inset-bottom));width:78px;height:78px;background:rgba(10,16,26,.22);border-width:1px}
-  #tStickLeft{left:max(10px,env(safe-area-inset-left))}
-  #tStickRight{right:max(10px,env(safe-area-inset-right))}
-  .tStickKnob{width:30px;height:30px;margin:-15px 0 0 -15px;border-width:1px}
-  .tStickTag{bottom:3px;font-size:6.5px;letter-spacing:.06em;opacity:.7}
-  #tBtns{right:max(8px,env(safe-area-inset-right));bottom:max(94px,calc(env(safe-area-inset-bottom) + 90px));grid-template-columns:repeat(3, 42px);gap:4px}
+  .tStick{bottom:max(12px,env(safe-area-inset-bottom));width:126px;height:126px;background:rgba(10,16,26,.28);border-width:1.5px}
+  #tStickLeft{left:max(14px,env(safe-area-inset-left))}
+  #tStickRight{right:max(14px,env(safe-area-inset-right))}
+  .tStickKnob{width:48px;height:48px;margin:-24px 0 0 -24px;border-width:1.25px}
+  .tStickTag{bottom:6px;font-size:7.5px;letter-spacing:.07em;opacity:.75}
+  #tBtns{right:max(14px,env(safe-area-inset-right));bottom:max(148px,calc(env(safe-area-inset-bottom) + 142px));grid-template-columns:repeat(3, 42px);gap:4px}
   .tBtn{height:26px;font-size:7.5px;padding:1px 2px;background:rgba(10,16,26,.44);border-radius:5px;clip-path:polygon(4px 0,100% 0,100% calc(100% - 4px),calc(100% - 4px) 100%,0 100%,0 4px)}
-  #tSubRow{left:max(10px,env(safe-area-inset-left));bottom:max(94px,calc(env(safe-area-inset-bottom) + 90px));gap:4px}
+  #tSubRow{left:max(14px,env(safe-area-inset-left));bottom:max(148px,calc(env(safe-area-inset-bottom) + 142px));gap:4px}
   #tSubRow .tBtn{width:38px;height:24px;font-size:7px}
+  #touchUI.ship-mode #tBtns{width:126px}
+  #touchUI.ship-mode #tSubRow{width:126px}
+  #touchUI.ship-mode .tBtn.shipAction{width:82px;height:34px;font-size:9.5px;letter-spacing:.08em}
 }
 `;
 
@@ -271,12 +277,11 @@ export class TouchControls {
     }
 
     const mode = this.game.player.mode;
+    this.root.classList.toggle('ship-mode', mode === 'ship');
     const saber = this.game.player.saberOn;
     const isPod = mode === 'hover' && this.game.activeHover?.kind === 'podracer';
-    const hasFoils = mode === 'ship' && (this.game.ship.variant === 'starfighter' || this.game.ship.variant === 'arc170');
     const inO66 = !!this.game.order66?.active;
-    const inAssault = !!this.game.assault?.active;
-    const sig = `${mode}:${saber ? 1 : 0}:${isPod ? 1 : 0}:${hasFoils ? 1 : 0}:${inO66 ? 1 : 0}:${inAssault ? 1 : 0}`;
+    const sig = `${mode}:${saber ? 1 : 0}:${isPod ? 1 : 0}:${inO66 ? 1 : 0}`;
     if (sig === this.lastSignature) return;
     this.lastSignature = sig;
 
@@ -367,16 +372,12 @@ export class TouchControls {
     } else if (mode === 'ship') {
       this.leftTag.textContent = 'THR/ROLL';
       this.rightTag.textContent = 'AIM';
+      // Minimalist mobile flight layout: ONLY Blaster on the right and Rocket on the left
       const main: BtnDef[] = [
-        { label: 'Zoom', cls: 'cyan', mouse: 2 },
-        { label: 'Rocket', cls: 'gold', key: 'KeyE', tap: true },
-        { label: 'Laser', cls: 'hot', mouse: 0 },
-        { label: this.game.ship.variant === 'firespray' ? 'Seismic' : 'Boost', cls: 'cyan', key: 'ShiftLeft' },
-        { label: hasFoils ? 'S-Foil' : 'Roll', key: hasFoils ? 'KeyX' : 'KeyD', tap: hasFoils },
-        inAssault ? { label: 'Cockpit', key: 'KeyC', tap: true } : { label: 'Lift /\nLand', key: 'Space', tap: true },
+        { label: 'Blaster', cls: 'hot shipAction', mouse: 0 },
       ];
-      const sub: BtnDef[] = inAssault ? [] : [
-        { label: 'Land /\nExit', key: 'KeyF', tap: true },
+      const sub: BtnDef[] = [
+        { label: 'Rocket', cls: 'gold shipAction', key: 'KeyE', tap: true },
       ];
       this.renderButtons(main, sub);
     }

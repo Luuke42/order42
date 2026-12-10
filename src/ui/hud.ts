@@ -29,8 +29,8 @@ const css = `
 #miniTip{font-size:8px;opacity:.62;text-align:center;margin-top:2px;color:#8ad8ff;letter-spacing:.06em;text-transform:uppercase}
 #shards{font-size:9.5px;margin-top:1px;text-align:center;color:#d6ecff;font-variant-numeric:tabular-nums;letter-spacing:.04em}
 #vitals{bottom:max(24px,env(safe-area-inset-bottom));left:max(10px,env(safe-area-inset-left));width:222px;padding:7px 10px;border-left:2.5px solid #e63946;transition:bottom .12s}
-#hud.touch-on #vitals{bottom:max(146px,calc(env(safe-area-inset-bottom) + 142px))}
-#hud.touch-on #vehicle{bottom:max(146px,calc(env(safe-area-inset-bottom) + 142px))}
+#hud.touch-on #vitals{bottom:max(186px,calc(env(safe-area-inset-bottom) + 180px))}
+#hud.touch-on #vehicle{bottom:max(186px,calc(env(safe-area-inset-bottom) + 180px))}
 #vitalsLabel,#forceLabel{font-size:9px !important;letter-spacing:.10em;text-transform:uppercase;color:#a8c4dc !important;font-weight:700}
 .bar{height:5px;background:rgba(255,255,255,.10);margin:3px 0 6px;overflow:hidden;border:1px solid rgba(255,255,255,.06)}
 .bar>i{display:block;height:100%;transition:width .07s;box-shadow:0 0 8px currentColor}
@@ -106,8 +106,8 @@ const css = `
   #toasts{top:32px}
   #toasts div{font-size:8px;padding:2px 7px;margin:2px 0}
   #vitals{width:132px;padding:4px 6px;bottom:max(10px,env(safe-area-inset-bottom))}
-  #hud.touch-on #vitals{bottom:max(98px,calc(env(safe-area-inset-bottom) + 94px))}
-  #hud.touch-on #vehicle{bottom:max(98px,calc(env(safe-area-inset-bottom) + 94px))}
+  #hud.touch-on #vitals{bottom:max(148px,calc(env(safe-area-inset-bottom) + 142px))}
+  #hud.touch-on #vehicle{bottom:max(148px,calc(env(safe-area-inset-bottom) + 142px))}
   #vitalsLabel,#forceLabel{font-size:7px !important}
   .bar{height:3.5px;margin:2px 0 4px}
   #stance{font-size:8px !important}
@@ -380,21 +380,9 @@ export class HUD {
     const taken = game.world.shards.filter((s) => s.taken).length;
     this.set('shards', `Shards ${taken}/${game.world.shards.length}`);
 
-    // Vitals
-    if (mode === 'ship') {
-      const s = game.ship;
-      const shPct = Math.max(0, Math.round((s.shields / s.spec.maxShields) * 100));
-      const hullPct = Math.max(0, Math.round((s.hull / s.spec.maxHull) * 100));
-      this.set('vitalsLabel', `SHIELDS ${shPct}%`);
-      (this.el['hp'] as HTMLElement).style.width = `${shPct}%`;
-      (this.el['hp'] as HTMLElement).style.background = 'linear-gradient(90deg,#2898e8,#5ef0ff)';
-      (this.el['hp'] as HTMLElement).style.color = '#5ef0ff';
-      this.set('forceLabel', `HULL ${hullPct}%`);
-      (this.el['force'] as HTMLElement).style.width = `${hullPct}%`;
-      (this.el['force'] as HTMLElement).style.background = hullPct > 35 ? 'linear-gradient(90deg,#d88228,#ffba4a)' : 'linear-gradient(90deg,#c82028,#ff4242)';
-      (this.el['force'] as HTMLElement).style.color = hullPct > 35 ? '#ffba4a' : '#ff4242';
-      this.set('stance', `Laser heat ${Math.round(s.heat * 100)}%${s.overheated ? ' - OVERHEATED' : ''}`);
-    } else {
+    // Vitals (hidden in starfighters because shield & hull gauges sit around the center reticle)
+    this.show('vitals', mode !== 'ship' && !inAssault && !inNonnah);
+    if (mode !== 'ship') {
       this.set('vitalsLabel', 'HEALTH');
       (this.el['hp'] as HTMLElement).style.width = `${p.health}%`;
       // Classic Jedi Academy luminous crimson Health + azure Force bars!
@@ -425,7 +413,6 @@ export class HUD {
         this.show('forcePowers', false);
       }
     }
-    if (mode === 'ship') this.show('forcePowers', false);
 
     // Capital ship 20-second Reactor Meltdown flashing red alert banner (visible while in orbit/hangar)
     const bsAny = game.space?.getBattleStatus() as { activeMeltdown?: { shipName: string; timeLeft: number; inside: boolean } | null } | undefined;
@@ -474,7 +461,7 @@ export class HUD {
     this.show('vehicle', mode === 'car' || mode === 'hover');
     if (mode === 'car' && game.activeCar) this.carPanel();
     if (mode === 'hover' && game.activeHover) this.hoverPanel();
-    this.shipReticle(mode === 'ship' && game.ship.state === 'flying');
+    this.shipReticle(mode === 'ship' && game.ship.state !== 'destroyed');
 
     this.show('stick', mode === 'skate');
     if (mode === 'skate') this.drawDualStick();
@@ -718,29 +705,10 @@ export class HUD {
   }
 
   private shipReticle(on: boolean) {
-    this.show('cross', on);
-    if (!on) { this.show('lead', false); this.show('lockbox', false); this.drawSpaceTactical(false); return; }
-    const s = this.game.ship;
-    const aim = this.project(s.pos.clone().addScaledVector(s.forward, 250));
-    this.el['cross'].style.left = `${aim.x}px`; this.el['cross'].style.top = `${aim.y}px`;
-    const lead = this.game.assault?.active
-      ? this.game.assault.leadPoint(s.pos, s.forward, 560 + s.speed)
-      : this.game.nonnah?.active
-        ? this.game.nonnah.leadPoint(s.pos, s.forward, 560 + s.speed)
-        : this.game.space?.inSpace
-          ? this.game.space.leadPoint(s.pos, s.forward, 560 + s.speed)
-          : this.game.enemies.leadPoint(s.pos, s.forward, 560 + s.speed);
-    const lp = lead ? this.project(lead.point) : null;
-    this.show('lead', !!lp && lp.vis);
-    if (lp) { this.el['lead'].style.left = `${lp.x}px`; this.el['lead'].style.top = `${lp.y}px`; }
-    const lt = s.lock.target;
-    const lb = lt ? this.project(lt.pos) : null;
-    this.show('lockbox', !!lb && lb.vis);
-    if (lb && lt) {
-      this.el['lockbox'].style.left = `${lb.x}px`; this.el['lockbox'].style.top = `${lb.y}px`;
-      this.el['lockbox'].style.borderStyle = s.lock.t >= 1 ? 'solid' : 'dashed';
-      this.el['lockbox'].style.transform = `scale(${s.lock.t >= 1 ? 1 : 1.6 - s.lock.t * 0.6})`;
-    }
+    // Center curved arcs + bore sight + lead diamond + lock bracket are rendered on #spaceHud canvas
+    this.show('cross', false);
+    this.show('lead', false);
+    this.show('lockbox', false);
     this.drawSpaceTactical(on);
   }
 
@@ -883,9 +851,7 @@ export class HUD {
       }
     }
 
-    if (inAssault || inNonnah) {
-      this.drawBattlefrontAssaultHUD(ctx, w, h, contacts);
-    }
+    this.drawBattlefrontAssaultHUD(ctx, w, h, contacts);
   }
 
   /**
@@ -903,6 +869,7 @@ export class HUD {
   ) {
     const s = this.game.ship;
     const assault = this.game.assault;
+    const inAssault = !!assault?.active;
     const inNonnah = !!this.game.nonnah?.active;
     const t = this.game.time;
     const touchOn = this.touchControls.shouldShow();
@@ -921,32 +888,6 @@ export class HUD {
           : Math.sin(t * 14) > 0
             ? '#ff3c38'
             : '#ff8a60';
-
-    // Helper: classic BF2 chamfered translucent holo-blue panel
-    const drawHoloBox = (x: number, y: number, bw: number, bh: number, cut = 10) => {
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(x + cut, y);
-      ctx.lineTo(x + bw, y);
-      ctx.lineTo(x + bw, y + bh - cut);
-      ctx.lineTo(x + bw - cut, y + bh);
-      ctx.lineTo(x, y + bh);
-      ctx.lineTo(x, y + cut);
-      ctx.closePath();
-      ctx.fillStyle = 'rgba(6, 20, 42, 0.54)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(110, 214, 255, 0.52)';
-      ctx.lineWidth = 1.25;
-      ctx.stroke();
-      // Top bright cyan hairline accent
-      ctx.strokeStyle = 'rgba(156, 236, 255, 0.82)';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(x + cut, y + 0.5);
-      ctx.lineTo(x + bw, y + 0.5);
-      ctx.stroke();
-      ctx.restore();
-    };
 
     // Helper: segmented curved cockpit gauge arc (iconic BF2 cockpit look)
     const drawSegmentedArc = (
@@ -989,7 +930,7 @@ export class HUD {
     // ------------------------------------------------------------------
     // 1. TOP-LEFT CLASSIC BATTLEFRONT II CIRCULAR SPACE RADAR (desktop)
     // ------------------------------------------------------------------
-    if (!compact) {
+    if (!compact && (inAssault || inNonnah)) {
       const rx = 80;
       const ry = 82;
       const R = 58;
@@ -1149,7 +1090,11 @@ export class HUD {
     // Classic Battlefront II / Rogue Squadron Central Bore Sight + Lead Diamond + Missile Lock Box
     const lead = inNonnah
       ? this.game.nonnah.leadPoint(s.pos, s.forward, 560 + s.speed)
-      : assault.leadPoint(s.pos, s.forward, 560 + s.speed);
+      : inAssault
+        ? assault.leadPoint(s.pos, s.forward, 560 + s.speed)
+        : this.game.space?.inSpace
+          ? this.game.space.leadPoint(s.pos, s.forward, 560 + s.speed)
+          : this.game.enemies.leadPoint(s.pos, s.forward, 560 + s.speed);
     const lp = lead ? this.project(lead.point) : null;
     const onTarget = !!(lp && lp.vis && Math.hypot(lp.x - ax, lp.y - ay) < (compact ? 18 : 26));
     const boreR = compact ? 10 : 16;
@@ -1235,99 +1180,6 @@ export class HUD {
         ctx.restore();
       }
     }
-    ctx.restore();
-
-    // ------------------------------------------------------------------
-    // 3. BOTTOM-LEFT CLASSIC BF2 SHIP SCHEMATIC & SHIELD/HULL WIDGET
-    // ------------------------------------------------------------------
-    const padX = compact ? 8 : 16;
-    const bottomY = touchOn ? h - (compact ? 114 : 168) : h - (compact ? 10 : 26);
-    const blW = compact ? 116 : 212;
-    const blH = compact ? 38 : 66;
-    const blX = padX;
-    const blY = bottomY - blH;
-    drawHoloBox(blX, blY, blW, blH, compact ? 6 : 10);
-
-    // Top-down translucent holo ship silhouette with live shield aura & hull color
-    ctx.save();
-    const sx = blX + (compact ? 18 : 34);
-    const sy = blY + blH * 0.52;
-    ctx.translate(sx, sy);
-    if (compact) ctx.scale(0.56, 0.56);
-    if (shFrac > 0.04) {
-      ctx.strokeStyle = `rgba(92, 232, 255, ${0.28 + shFrac * 0.62})`;
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 20, 22, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    ctx.fillStyle = hullFrac > 0.5 ? 'rgba(92, 224, 255, 0.34)' : hullFrac > 0.25 ? 'rgba(255, 184, 56, 0.42)' : 'rgba(255, 62, 56, 0.52)';
-    ctx.strokeStyle = hullColor;
-    ctx.lineWidth = 1.4;
-    const v = s.variant;
-    ctx.beginPath();
-    if (v === 'tie_interceptor' || v === 'tie_bomber' || v === 'vulture') {
-      // Twin-panel TIE / Vulture Droid silhouette
-      ctx.rect(-13, -13, 3.5, 26);
-      ctx.rect(9.5, -13, 3.5, 26);
-      ctx.moveTo(-9.5, 0); ctx.lineTo(9.5, 0);
-      ctx.arc(0, 0, 5, 0, Math.PI * 2);
-    } else if (v === 'awing' || v === 'vwing' || v === 'n1') {
-      // Wedge / interceptor silhouette
-      ctx.moveTo(0, -15);
-      ctx.lineTo(13, 12);
-      ctx.lineTo(4, 8);
-      ctx.lineTo(-4, 8);
-      ctx.lineTo(-13, 12);
-      ctx.closePath();
-    } else {
-      // Classic X-Wing / ARC-170 / Y-Wing / U-Wing / B-Wing swept starfighter silhouette
-      ctx.moveTo(0, -16);
-      ctx.lineTo(3.5, -2);
-      ctx.lineTo(15, 7);
-      ctx.lineTo(14, 11);
-      ctx.lineTo(3.5, 8);
-      ctx.lineTo(3, 14);
-      ctx.lineTo(-3, 14);
-      ctx.lineTo(-3.5, 8);
-      ctx.lineTo(-14, 11);
-      ctx.lineTo(-15, 7);
-      ctx.lineTo(-3.5, -2);
-      ctx.closePath();
-    }
-    ctx.fill();
-    ctx.stroke();
-
-    // Flashing red damage marker on failing engine when hull < 45%
-    if (hullFrac < 0.45 && Math.sin(t * 14) > -0.2) {
-      ctx.fillStyle = '#ff4238';
-      ctx.beginPath();
-      ctx.arc(-6, 9, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-
-    // Horizontal segmented SHIELD & HULL bars beside silhouette
-    ctx.save();
-    const barX = blX + (compact ? 36 : 68);
-    const barW = blW - (compact ? 42 : 80);
-    const barH = compact ? 3.5 : 6;
-    const drawMiniBar = (y: number, label: string, pct: number, col: string) => {
-      ctx.font = compact ? '700 7px "Segoe UI", Consolas, monospace' : '700 9px "Segoe UI", Consolas, monospace';
-      ctx.fillStyle = '#a8e6ff';
-      ctx.textAlign = 'left';
-      ctx.fillText(label, barX, y);
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(`${Math.round(pct * 100)}%`, barX + barW, y);
-      const by = y + (compact ? 2.5 : 4);
-      ctx.fillStyle = 'rgba(110, 205, 255, 0.14)';
-      ctx.fillRect(barX, by, barW, barH);
-      ctx.fillStyle = col;
-      ctx.fillRect(barX, by, barW * THREE.MathUtils.clamp(pct, 0, 1), barH);
-    };
-    drawMiniBar(blY + (compact ? 11 : 21), 'SHD', shFrac, '#5ae8ff');
-    drawMiniBar(blY + (compact ? 27 : 47), 'HULL', hullFrac, hullColor);
     ctx.restore();
   }
 
