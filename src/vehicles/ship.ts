@@ -653,11 +653,7 @@ export class Ship {
     const cand = this.bestLockTarget();
     if (cand && cand.alive) {
       if (cand === this.lock.target) {
-        const wasFull = this.lock.t >= 1;
         this.lock.t = Math.min(1, this.lock.t + h * 3.5);
-        if (!wasFull && this.lock.t >= 1 && this.occupied) {
-          (this.game.audio as unknown as { targetLock?: () => void }).targetLock?.();
-        }
       } else {
         this.lock.target = cand;
         this.lock.t = 0.45;

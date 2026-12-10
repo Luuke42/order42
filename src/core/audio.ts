@@ -1431,10 +1431,9 @@ export class Audio {
     this.playSample('shield_hit', 0.46, 1.0);
   }
 
-  /** Starfighter targeting computer lock-on chime. */
+  /** Starfighter targeting computer lock-on (visual-only on HUD; audio intentionally muted). */
   targetLock() {
-    if (!this.ctx || !this.gate('targetLock', 0.45)) return;
-    this.playSample('target_lock', 0.34, 1.0);
+    // Intentionally silent: missile lock-on feedback is displayed visually on the starfighter HUD.
   }
 
   /**
