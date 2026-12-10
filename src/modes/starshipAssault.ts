@@ -1117,7 +1117,6 @@ export class StarshipAssaultMode {
   };
 
   // Coruscant dynamic refs
-  private coruscantAsteroids: { mesh: THREE.InstancedMesh; data: { pos: THREE.Vector3; rot: THREE.Euler; rotSpd: THREE.Vector3; scale: number }[] } | null = null;
   private coruscantBroadsideCD = 0;
   private coruscantTurboAudioCD = 0;
   private coruscantSkyboxGroup: THREE.Group | null = null;
@@ -2634,33 +2633,6 @@ export class StarshipAssaultMode {
 
     cwFleet.visible = this.era === 'clone_wars';
     g.add(cwFleet);
-
-    // 4. 20 Tumbling PBR Space Asteroids (InstancedMesh)
-    const astCount = 20;
-    const astGeo = new THREE.DodecahedronGeometry(1, 1);
-    const astMat = pbrMat(0x5c6472, 0.86, 0.14, {
-      normalMap: getHothSnowNormalTexture(),
-      normalScale: new THREE.Vector2(0.7, 0.7),
-      envMapIntensity: 0.9,
-    });
-    const astMesh = new THREE.InstancedMesh(astGeo, astMat, astCount);
-    const astData: { pos: THREE.Vector3; rot: THREE.Euler; rotSpd: THREE.Vector3; scale: number }[] = [];
-    for (let i = 0; i < astCount; i++) {
-      const ang = (i / astCount) * Math.PI * 2 + rnd() * 0.35;
-      const dist = 560 + rnd() * 760;
-      const pos = new THREE.Vector3(
-        Math.cos(ang) * dist,
-        -40 + rnd() * 380,
-        Math.sin(ang) * dist * 0.62,
-      );
-      const scale = 10 + rnd() * 16;
-      const rot = new THREE.Euler(rnd() * 6, rnd() * 6, rnd() * 6);
-      const rotSpd = new THREE.Vector3((rnd() - 0.5) * 0.45, (rnd() - 0.5) * 0.45, (rnd() - 0.5) * 0.45);
-      astData.push({ pos, rot, rotSpd, scale });
-      this.mapColliders.coruscant.push({ pos, radius: scale * 0.92, kind: 'sphere' });
-    }
-    this.coruscantAsteroids = { mesh: astMesh, data: astData };
-    g.add(astMesh);
   }
 
   private buildCoruscantStarDestroyer(
@@ -3606,22 +3578,6 @@ export class StarshipAssaultMode {
     // Keep cosmic skybox + distant Coruscant planet locked cleanly to camera position
     if (this.coruscantSkyboxGroup) {
       this.coruscantSkyboxGroup.position.copy(this.game.camera.position);
-    }
-
-    // Tumble 20 instanced asteroids
-    if (this.coruscantAsteroids) {
-      const { mesh, data } = this.coruscantAsteroids;
-      for (let i = 0; i < data.length; i++) {
-        const a = data[i];
-        a.rot.x += a.rotSpd.x * dt;
-        a.rot.y += a.rotSpd.y * dt;
-        a.rot.z += a.rotSpd.z * dt;
-        _q1.setFromEuler(a.rot);
-        _v1.setScalar(a.scale);
-        _m4.compose(a.pos, _q1, _v1);
-        mesh.setMatrixAt(i, _m4);
-      }
-      mesh.instanceMatrix.needsUpdate = true;
     }
 
     // High-intensity Revenge of the Sith point-blank interleaved capital ship broadsides across 12 warships!
