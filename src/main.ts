@@ -80,9 +80,10 @@ function updatePadStatus() {
   if (pads.length) {
     padNote.textContent = `Controller connected: ${pads[0]!.id.slice(0, 34)}`;
     padNote.style.color = '#9be8ff';
+    padNote.style.display = '';
   } else {
-    padNote.textContent = 'Gamepad, keyboard + mouse, and touch supported';
-    padNote.style.color = 'rgba(186, 218, 255, 0.52)';
+    padNote.textContent = '';
+    padNote.style.display = 'none';
   }
 }
 window.addEventListener('gamepadconnected', updatePadStatus);
