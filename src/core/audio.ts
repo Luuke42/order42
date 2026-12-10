@@ -24,6 +24,7 @@ const FOTG_SFX_KEYS = [
   'eng_xwing',
   'eng_tie',
   'eng_vulture',
+  'eng_n1',
   'seismic_drop',
   'seismic_blast',
 ] as const;
@@ -1983,7 +1984,9 @@ export class Audio {
       ? 'eng_tie'
       : v.includes('vulture')
         ? 'eng_vulture'
-        : 'eng_xwing';
+        : v === 'n1'
+          ? 'eng_n1'
+          : 'eng_xwing';
     const engBuf = this.sfxBufs.get(engKey);
 
     if (on && engBuf) {
