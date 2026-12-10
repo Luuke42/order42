@@ -36,6 +36,53 @@
           linear-gradient(90deg, rgba(3, 7, 15, 0.84) 0%, rgba(3, 7, 15, 0.50) 36%, rgba(3, 7, 15, 0.08) 68%, rgba(3, 7, 15, 0) 100%),
           url('./icons/saber-bg.jpg') center/cover no-repeat;
       }
+      .overlay.galaxyBg,
+      .overlay.titleScreen.galaxyBg {
+        background:
+          linear-gradient(90deg, rgba(3, 7, 15, 0.90) 0%, rgba(3, 7, 15, 0.64) 36%, rgba(3, 7, 15, 0.18) 68%, rgba(3, 7, 15, 0.06) 100%),
+          url('./assets/maps/galaxy.jpg') center/cover no-repeat;
+      }
+      .saCard.hasThumb {
+        position: relative;
+        overflow: hidden;
+        background-size: cover;
+        background-position: center;
+      }
+      .saCard.hasThumb > * { position: relative; z-index: 1; }
+      #saPlanetStage {
+        display: none;
+        margin-left: clamp(28px, 5vw, 76px);
+        width: min(540px, 44vw);
+        background: rgba(5, 10, 20, 0.68);
+        border: 1px solid rgba(152, 214, 255, 0.24);
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+        overflow: hidden;
+        pointer-events: none;
+      }
+      #saPlanetStage img {
+        display: block;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        object-fit: cover;
+      }
+      .saPlanetMeta {
+        padding: 12px 16px 14px;
+        border-top: 1px solid rgba(152, 214, 255, 0.16);
+      }
+      .saPlanetTitle {
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: .16em;
+        text-transform: uppercase;
+        color: #ffffff;
+      }
+      .saPlanetSub {
+        margin-top: 4px;
+        font-size: 11px;
+        letter-spacing: .06em;
+        color: rgba(196, 224, 252, 0.76);
+      }
+      @media (max-width: 900px) { #saPlanetStage { display: none !important; } }
       .overlay.centerModal {
         justify-content: center;
         background: rgba(3, 7, 14, 0.82);
@@ -356,6 +403,15 @@
         </div>
 
         <div id="padStatus"></div>
+      </div>
+
+      <!-- Right-side Planetary Theater Preview over the Spiral Galaxy backdrop -->
+      <div id="saPlanetStage">
+        <img id="saPlanetImg" alt="Selected theater preview" />
+        <div class="saPlanetMeta">
+          <div class="saPlanetTitle" id="saPlanetTitle">Hoth Rebel Outpost</div>
+          <div class="saPlanetSub" id="saPlanetSub">AT-AT assault vs Echo Base &amp; Ion Cannon</div>
+        </div>
       </div>
     </div>
 

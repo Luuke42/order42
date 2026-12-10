@@ -5,7 +5,7 @@ import { loadFotgAssets } from './entities/fotgModels';
 import { Order66Mission } from './missions/order66';
 import { ASSAULT_ERAS, ASSAULT_MAPS, ASSAULT_SHIPS, AssaultEra, AssaultFaction, AssaultMapId, AssaultStatus } from './modes/starshipAssault';
 import type { ShipVariant } from './vehicles/ship';
-import { BattlefrontDestId, BattlefrontLoader } from './ui/battlefrontLoader';
+import { BattlefrontDestId, BattlefrontLoader, PLANET_IMAGES } from './ui/battlefrontLoader';
 import { checkForUpdates, getInstalledVersion, triggerUpdateInstall, UpdateInfo } from './core/updater';
 
 (window as unknown as { __MERIDIAN_BOOTED__?: boolean }).__MERIDIAN_BOOTED__ = true;
@@ -27,6 +27,10 @@ const saEraCards = document.getElementById('saEraCards')!;
 const saMapCards = document.getElementById('saMapCards')!;
 const saFactionCards = document.getElementById('saFactionCards')!;
 const saShipCards = document.getElementById('saShipCards')!;
+const saPlanetStage = document.getElementById('saPlanetStage')!;
+const saPlanetImg = document.getElementById('saPlanetImg') as HTMLImageElement;
+const saPlanetTitle = document.getElementById('saPlanetTitle')!;
+const saPlanetSub = document.getElementById('saPlanetSub')!;
 const saBackBtn = document.getElementById('saBackBtn') as HTMLButtonElement;
 const saLaunchBtn = document.getElementById('saLaunchBtn') as HTMLButtonElement;
 
@@ -175,20 +179,41 @@ updatePadStatus();
     });
   };
 
+  const updateAssaultPlanetPreview = () => {
+    const mapMeta = ASSAULT_MAPS.find((m) => m.id === selectedMap);
+    const imgUrl = PLANET_IMAGES[selectedMap];
+    if (currentView === 'assault' && imgUrl && mapMeta) {
+      if (saPlanetImg.getAttribute('src') !== imgUrl) saPlanetImg.src = imgUrl;
+      saPlanetTitle.textContent = mapMeta.name;
+      saPlanetSub.textContent = mapMeta.subtitle;
+      saPlanetStage.style.display = 'block';
+    } else {
+      saPlanetStage.style.display = 'none';
+    }
+  };
+
   const renderAssaultMaps = () => {
-    saMapCards.innerHTML = ASSAULT_MAPS.map((m) => `
-      <button class="saCard ${m.id === selectedMap ? 'active' : ''}" data-map="${m.id}">
+    saMapCards.innerHTML = ASSAULT_MAPS.map((m) => {
+      const thumb = PLANET_IMAGES[m.id];
+      const style = thumb
+        ? ` style="background-image:linear-gradient(90deg, rgba(6, 12, 22, 0.86) 0%, rgba(6, 12, 22, 0.56) 62%, rgba(6, 12, 22, 0.24) 100%), url('${thumb}')"`
+        : '';
+      return `
+      <button class="saCard ${m.id === selectedMap ? 'active' : ''} ${thumb ? 'hasThumb' : ''}" data-map="${m.id}"${style}>
         <div class="saCardTitle">${m.name}</div>
         <div class="saCardSub">${m.subtitle}</div>
       </button>
-    `).join('');
+    `;
+    }).join('');
     saMapCards.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((b) => {
       b.addEventListener('click', (e) => {
         e.stopPropagation();
         selectedMap = b.dataset.map as AssaultMapId;
         renderAssaultMaps();
+        updateAssaultPlanetPreview();
       });
     });
+    updateAssaultPlanetPreview();
   };
 
   renderAssaultEras();
@@ -222,11 +247,14 @@ updatePadStatus();
     assaultSetup.style.display = v === 'assault' ? 'block' : 'none';
     optionsView.style.display = v === 'options' ? 'block' : 'none';
     debugView.style.display = v === 'debug' ? 'block' : 'none';
+    menuOverlay.classList.toggle('galaxyBg', v === 'assault');
     if (v === 'assault') {
       renderAssaultEras();
       renderAssaultMaps();
       renderAssaultFactions();
       renderAssaultShips();
+    } else {
+      updateAssaultPlanetPreview();
     }
     selectMenu(0);
   };

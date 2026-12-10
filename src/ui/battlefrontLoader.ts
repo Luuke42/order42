@@ -23,6 +23,13 @@ interface DestSpec {
   planetHue: [string, string, string];
 }
 
+export const GALAXY_IMAGE = './assets/maps/galaxy.jpg';
+
+/** Per-map orbital planet artwork (add new planets here as images are provided). */
+export const PLANET_IMAGES: Partial<Record<BattlefrontDestId, string>> = {
+  hoth: './assets/maps/hoth.jpg',
+};
+
 const DESTS: Record<BattlefrontDestId, DestSpec> = {
   coruscant: {
     id: 'coruscant',
@@ -45,8 +52,8 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     coords: 'GRID K-18 / 64.12 N 18.44 W',
     gx: 0.28,
     gy: 0.71,
-    px: -0.16,
-    py: -0.24,
+    px: -0.22,
+    py: 0.06,
     accent: '#a8e4ff',
     planetHue: ['#223e5c', '#5e8fb8', '#d6ecff'],
   },
@@ -179,6 +186,8 @@ export class BattlefrontLoader {
   private ctx: CanvasRenderingContext2D;
   private raf = 0;
   private active = false;
+  private galaxyImg: HTMLImageElement;
+  private planetImgs: Partial<Record<BattlefrontDestId, HTMLImageElement>> = {};
 
   constructor() {
     this.wrap = document.createElement('div');
@@ -190,6 +199,30 @@ export class BattlefrontLoader {
     this.wrap.appendChild(this.canvas);
     document.body.appendChild(this.wrap);
     this.ctx = this.canvas.getContext('2d')!;
+
+    this.galaxyImg = new Image();
+    this.galaxyImg.src = GALAXY_IMAGE;
+    for (const [id, url] of Object.entries(PLANET_IMAGES)) {
+      if (!url) continue;
+      const img = new Image();
+      img.src = url;
+      this.planetImgs[id as BattlefrontDestId] = img;
+    }
+  }
+
+  private drawCoverImage(
+    ctx: CanvasRenderingContext2D,
+    img: HTMLImageElement,
+    W: number,
+    H: number,
+  ): void {
+    const iw = img.naturalWidth;
+    const ih = img.naturalHeight;
+    if (iw <= 0 || ih <= 0) return;
+    const scale = Math.max(W / iw, H / ih);
+    const dw = iw * scale;
+    const dh = ih * scale;
+    ctx.drawImage(img, (W - dw) * 0.5, (H - dh) * 0.5, dw, dh);
   }
 
   /**
@@ -408,33 +441,41 @@ export class BattlefrontLoader {
     ctx.scale(zoom, zoom);
     ctx.translate(-((W * 0.5) * (1 - zoomPhase) + tx * zoomPhase), -((H * 0.5) * (1 - zoomPhase) + ty * zoomPhase));
 
+    const hasGalaxyImg = this.galaxyImg.complete && this.galaxyImg.naturalWidth > 0;
+    if (hasGalaxyImg) {
+      this.drawCoverImage(ctx, this.galaxyImg, W, H);
+      // Subtle cool holographic tint so the cyan Battlefront reticle pops cleanly
+      ctx.fillStyle = 'rgba(4, 14, 30, 0.24)';
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      // Procedural fallback if image is still decoding
+      const coreG = ctx.createRadialGradient(W * 0.5, H * 0.5, 2, W * 0.5, H * 0.5, minD * 0.24);
+      coreG.addColorStop(0, 'rgba(220, 245, 255, 0.85)');
+      coreG.addColorStop(0.28, 'rgba(92, 188, 255, 0.34)');
+      coreG.addColorStop(1, 'rgba(10, 30, 60, 0)');
+      ctx.fillStyle = coreG;
+      ctx.beginPath();
+      ctx.arc(W * 0.5, H * 0.5, minD * 0.24, 0, Math.PI * 2);
+      ctx.fill();
+
+      for (let i = 0; i < GALAXY_STARS.length; i++) {
+        const st = GALAXY_STARS[i];
+        ctx.globalAlpha = alpha * st.a;
+        ctx.fillStyle = st.c;
+        ctx.beginPath();
+        ctx.arc(st.x * W, st.y * H, st.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = alpha;
+    }
+
     // Galactic coordinate sector rings
-    ctx.strokeStyle = 'rgba(92, 188, 255, 0.18)';
+    ctx.strokeStyle = 'rgba(116, 206, 255, 0.22)';
     ctx.lineWidth = 1 / Math.sqrt(zoom);
     for (const frac of [0.14, 0.26, 0.38, 0.48]) {
       ctx.beginPath();
       ctx.ellipse(W * 0.5, H * 0.5, minD * frac * 1.25, minD * frac * 0.88, 0, 0, Math.PI * 2);
       ctx.stroke();
-    }
-
-    // Glowing galactic core
-    const coreG = ctx.createRadialGradient(W * 0.5, H * 0.5, 2, W * 0.5, H * 0.5, minD * 0.24);
-    coreG.addColorStop(0, 'rgba(220, 245, 255, 0.85)');
-    coreG.addColorStop(0.28, 'rgba(92, 188, 255, 0.34)');
-    coreG.addColorStop(1, 'rgba(10, 30, 60, 0)');
-    ctx.fillStyle = coreG;
-    ctx.beginPath();
-    ctx.arc(W * 0.5, H * 0.5, minD * 0.24, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Spiral galaxy star dots
-    for (let i = 0; i < GALAXY_STARS.length; i++) {
-      const st = GALAXY_STARS[i];
-      ctx.globalAlpha = alpha * st.a;
-      ctx.fillStyle = st.c;
-      ctx.beginPath();
-      ctx.arc(st.x * W, st.y * H, st.r, 0, Math.PI * 2);
-      ctx.fill();
     }
 
     // Target system beacon & locking reticle (pulses on "beep beep beeep beep"!)
@@ -470,13 +511,17 @@ export class BattlefrontLoader {
     lt: number,
     alpha: number,
   ): void {
-    const enterZoom = 0.42 + easeOutCubic(Math.min(1, Math.max(0, lt / 0.34))) * 0.58;
+    const pImg = this.planetImgs[spec.id];
+    const hasPlanetImg = !!(pImg && pImg.complete && pImg.naturalWidth > 0);
+    const enterZoom = hasPlanetImg
+      ? 0.92 + easeOutCubic(Math.min(1, Math.max(0, lt / 0.45))) * 0.12
+      : 0.42 + easeOutCubic(Math.min(1, Math.max(0, lt / 0.34))) * 0.58;
     const exitPhase = Math.max(0, Math.min(1, (lt - 0.84) / 0.38));
-    const zoom = enterZoom * (1 + easeInOutCubic(exitPhase) * 7.0);
+    const zoom = enterZoom * (1 + easeInOutCubic(exitPhase) * (hasPlanetImg ? 3.8 : 7.0));
 
     const R = minD * 0.29;
-    const tx = W * 0.5 + spec.px * R;
-    const ty = H * 0.5 + spec.py * R;
+    const tx = hasPlanetImg ? W * (0.5 + spec.px * 0.85) : W * 0.5 + spec.px * R;
+    const ty = hasPlanetImg ? H * (0.5 + spec.py * 0.85) : H * 0.5 + spec.py * R;
 
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -487,95 +532,114 @@ export class BattlefrontLoader {
     const cx = W * 0.5;
     const cy = H * 0.5;
 
-    // Outer atmospheric halo
-    const halo = ctx.createRadialGradient(cx, cy, R * 0.88, cx, cy, R * 1.24);
-    halo.addColorStop(0, spec.accent + '66');
-    halo.addColorStop(0.55, spec.accent + '22');
-    halo.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = halo;
-    ctx.beginPath();
-    ctx.arc(cx, cy, R * 1.24, 0, Math.PI * 2);
-    ctx.fill();
+    if (hasPlanetImg && pImg) {
+      this.drawCoverImage(ctx, pImg, W, H);
+      // Subtle contrast vignette so top-left HUD & targeting reticle stay razor-sharp
+      const vig = ctx.createRadialGradient(tx, ty, minD * 0.14, W * 0.5, H * 0.5, Math.max(W, H) * 0.68);
+      vig.addColorStop(0, 'rgba(6, 16, 30, 0.04)');
+      vig.addColorStop(1, 'rgba(3, 8, 18, 0.48)');
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, W, H);
 
-    // Clipped holographic planet sphere
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, R, 0, Math.PI * 2);
-    ctx.clip();
-
-    const pg = ctx.createRadialGradient(cx - R * 0.32, cy - R * 0.30, R * 0.1, cx, cy, R * 1.1);
-    pg.addColorStop(0, spec.planetHue[2]);
-    pg.addColorStop(0.55, spec.planetHue[1]);
-    pg.addColorStop(1, spec.planetHue[0]);
-    ctx.fillStyle = pg;
-    ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
-
-    // Planet-specific tactical surface bands / grids
-    ctx.strokeStyle = 'rgba(180, 236, 255, 0.24)';
-    ctx.lineWidth = 1.2;
-    for (let i = -3; i <= 3; i++) {
-      const y = cy + (i / 4) * R;
-      const halfW = Math.sqrt(Math.max(0, R * R - (y - cy) * (y - cy)));
-      ctx.beginPath();
-      ctx.moveTo(cx - halfW, y);
-      ctx.lineTo(cx + halfW, y);
-      ctx.stroke();
-    }
-    const rot = lt * 0.25;
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI + rot;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, Math.abs(Math.cos(a)) * R, R, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    if (spec.id === 'coruscant' || spec.id === 'order66') {
-      // Glowing ecumenopolis city-sector web on the globe
-      ctx.strokeStyle = spec.id === 'order66' ? 'rgba(255, 136, 92, 0.42)' : 'rgba(255, 206, 118, 0.46)';
-      ctx.lineWidth = 1.4;
-      for (let k = 0; k < 5; k++) {
+      // Subtle tactical range rings centered on the drop zone
+      ctx.strokeStyle = 'rgba(168, 228, 255, 0.26)';
+      ctx.lineWidth = 1.2 / Math.sqrt(zoom);
+      for (const rr of [minD * 0.11, minD * 0.20]) {
         ctx.beginPath();
-        ctx.arc(cx + (k - 2) * R * 0.28, cy + ((k % 2) - 0.5) * R * 0.3, R * (0.14 + (k % 3) * 0.08), 0, Math.PI * 2);
+        ctx.arc(tx, ty, rr, 0, Math.PI * 2);
         ctx.stroke();
       }
-    } else if (spec.id === 'death_star') {
-      // Iconic Death Star concave superlaser dish + equatorial trench band
-      ctx.strokeStyle = 'rgba(200, 232, 255, 0.55)';
+    } else {
+      // Outer atmospheric halo
+      const halo = ctx.createRadialGradient(cx, cy, R * 0.88, cx, cy, R * 1.24);
+      halo.addColorStop(0, spec.accent + '66');
+      halo.addColorStop(0.55, spec.accent + '22');
+      halo.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * 1.24, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Clipped holographic planet sphere
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.clip();
+
+      const pg = ctx.createRadialGradient(cx - R * 0.32, cy - R * 0.30, R * 0.1, cx, cy, R * 1.1);
+      pg.addColorStop(0, spec.planetHue[2]);
+      pg.addColorStop(0.55, spec.planetHue[1]);
+      pg.addColorStop(1, spec.planetHue[0]);
+      ctx.fillStyle = pg;
+      ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+
+      // Planet-specific tactical surface bands / grids
+      ctx.strokeStyle = 'rgba(180, 236, 255, 0.24)';
+      ctx.lineWidth = 1.2;
+      for (let i = -3; i <= 3; i++) {
+        const y = cy + (i / 4) * R;
+        const halfW = Math.sqrt(Math.max(0, R * R - (y - cy) * (y - cy)));
+        ctx.beginPath();
+        ctx.moveTo(cx - halfW, y);
+        ctx.lineTo(cx + halfW, y);
+        ctx.stroke();
+      }
+      const rot = lt * 0.25;
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI + rot;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, Math.abs(Math.cos(a)) * R, R, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      if (spec.id === 'coruscant' || spec.id === 'order66') {
+        // Glowing ecumenopolis city-sector web on the globe
+        ctx.strokeStyle = spec.id === 'order66' ? 'rgba(255, 136, 92, 0.42)' : 'rgba(255, 206, 118, 0.46)';
+        ctx.lineWidth = 1.4;
+        for (let k = 0; k < 5; k++) {
+          ctx.beginPath();
+          ctx.arc(cx + (k - 2) * R * 0.28, cy + ((k % 2) - 0.5) * R * 0.3, R * (0.14 + (k % 3) * 0.08), 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      } else if (spec.id === 'death_star') {
+        // Iconic Death Star concave superlaser dish + equatorial trench band
+        ctx.strokeStyle = 'rgba(200, 232, 255, 0.55)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx - R, cy);
+        ctx.lineTo(cx + R, cy);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx - R * 0.28, cy - R * 0.28, R * 0.26, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx - R * 0.28, cy - R * 0.28, R * 0.08, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (spec.id === 'scarif') {
+        // Equatorial coral island clusters
+        ctx.fillStyle = 'rgba(130, 255, 224, 0.38)';
+        for (const [ox, oy, or] of [[-0.25, 0.1, 0.14], [0.18, 0.08, 0.16], [0.42, -0.14, 0.10], [-0.04, -0.22, 0.11]]) {
+          ctx.beginPath();
+          ctx.ellipse(cx + ox * R, cy + oy * R, or * R, or * R * 0.6, 0.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+
+      // Crisp orbital rim & equator track
+      ctx.strokeStyle = spec.accent;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(cx - R, cy);
-      ctx.lineTo(cx + R, cy);
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
       ctx.stroke();
+
+      // Orbital ring / Shield Gate arc
+      ctx.strokeStyle = 'rgba(160, 232, 255, 0.42)';
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.arc(cx - R * 0.28, cy - R * 0.28, R * 0.26, 0, Math.PI * 2);
+      ctx.ellipse(cx, cy, R * 1.42, R * 0.36, -0.22, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(cx - R * 0.28, cy - R * 0.28, R * 0.08, 0, Math.PI * 2);
-      ctx.stroke();
-    } else if (spec.id === 'scarif') {
-      // Equatorial coral island clusters
-      ctx.fillStyle = 'rgba(130, 255, 224, 0.38)';
-      for (const [ox, oy, or] of [[-0.25, 0.1, 0.14], [0.18, 0.08, 0.16], [0.42, -0.14, 0.10], [-0.04, -0.22, 0.11]]) {
-        ctx.beginPath();
-        ctx.ellipse(cx + ox * R, cy + oy * R, or * R, or * R * 0.6, 0.4, 0, Math.PI * 2);
-        ctx.fill();
-      }
     }
-    ctx.restore();
-
-    // Crisp orbital rim & equator track
-    ctx.strokeStyle = spec.accent;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, R, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Orbital ring / Shield Gate arc
-    ctx.strokeStyle = 'rgba(160, 232, 255, 0.42)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, R * 1.42, R * 0.36, -0.22, 0, Math.PI * 2);
-    ctx.stroke();
 
     // Target theater reticle (syncs with "boop boop boop")
     const lockT = Math.min(1, Math.max(0, lt / 0.48));
@@ -607,6 +671,22 @@ export class BattlefrontLoader {
 
     ctx.save();
     ctx.globalAlpha = alpha;
+
+    // Soft zoomed surface backdrop when planet artwork is available
+    const pImg = this.planetImgs[spec.id];
+    if (pImg && pImg.complete && pImg.naturalWidth > 0) {
+      ctx.save();
+      const bgZoom = 2.4 + Math.max(0, lt) * 0.45;
+      const focusX = W * (0.5 + spec.px * 0.85);
+      const focusY = H * (0.5 + spec.py * 0.85);
+      ctx.translate(cx, cy);
+      ctx.scale(bgZoom, bgZoom);
+      ctx.translate(-focusX, -focusY);
+      ctx.globalAlpha = alpha * 0.34;
+      this.drawCoverImage(ctx, pImg, W, H);
+      ctx.restore();
+    }
+
     ctx.translate(cx, cy);
     ctx.scale(enterZoom, enterZoom);
 
