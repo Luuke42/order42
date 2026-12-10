@@ -24,7 +24,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install dependencies & build web bundle
@@ -46,15 +46,19 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "code=${RUN_NUM}" >> "$GITHUB_OUTPUT"
 
-      - name: Prepare Android web assets & app icons
+      - name: Prepare Android web assets
         run: |
           rm -rf android/app/src/main/assets/www
           mkdir -p android/app/src/main/assets/www
           cp -r dist/* android/app/src/main/assets/www/
           for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
             mkdir -p "android/app/src/main/res/${dir}"
-            cp public/icons/icon-512.png "android/app/src/main/res/${dir}/ic_launcher.png"
-            cp public/icons/icon-512.png "android/app/src/main/res/${dir}/ic_launcher_round.png"
+            if [ ! -f "android/app/src/main/res/${dir}/ic_launcher.png" ]; then
+              cp public/icons/icon-512.png "android/app/src/main/res/${dir}/ic_launcher.png"
+            fi
+            if [ ! -f "android/app/src/main/res/${dir}/ic_launcher_round.png" ]; then
+              cp public/icons/icon-512.png "android/app/src/main/res/${dir}/ic_launcher_round.png"
+            fi
           done
 
       - name: Setup Java 17
@@ -68,17 +72,25 @@ jobs:
         with:
           gradle-version: 8.7
 
-      - name: Decode signing keystore (optional secret) or generate ephemeral release keystore
+      - name: Cache persistent fallback Android signing keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.order42-signing
+          key: order42-android-signing-keystore-v1
+
+      - name: Prepare release signing keystore
         id: sign
         run: |
-          KS_PATH="${{ runner.temp }}/owresearch.keystore"
+          mkdir -p ~/.order42-signing
+          KS_PATH="$HOME/.order42-signing/owresearch.keystore"
           if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
+            KS_PATH="${{ runner.temp }}/owresearch-secret.keystore"
             echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$KS_PATH"
-          else
+          elif [ ! -f "$KS_PATH" ]; then
             keytool -genkeypair -v -storetype PKCS12 -keystore "$KS_PATH" \
               -alias owresearch -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass owresearch -keypass owresearch \
-              -dname "CN=OW Research, OU=OpenWorld, O=OWResearch, L=Web, S=Web, C=DE"
+              -dname "CN=Escape Order 42, OU=Games, O=Luuke42, L=Web, S=Web, C=DE"
           fi
           echo "keystore=${KS_PATH}" >> "$GITHUB_OUTPUT"
 
@@ -91,10 +103,11 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'owresearch' }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'owresearch' }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'owresearch' }}
-        run: gradle assembleRelease --no-daemon
+        run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Package release artifacts
         run: |
+          test -s android/app/build/outputs/apk/release/app-release.apk
           mkdir -p release-out
           cp android/app/build/outputs/apk/release/app-release.apk "release-out/Escape-Order-42-${{ steps.ver.outputs.tag }}.apk"
           cp android/app/build/outputs/apk/release/app-release.apk "release-out/Escape-Order-42.apk"
@@ -122,7 +135,7 @@ jobs:
             "release-out/web-bundle.zip"
             "release-out/version.json"
           )
-          for attempt in 1 2 3; do
+          for attempt in 1 2 3 4; do
             echo "Release upload attempt ${attempt} for ${TAG}..."
             if gh release view "${TAG}" >/dev/null 2>&1; then
               if gh release upload "${TAG}" "${FILES[@]}" --clobber; then
@@ -130,12 +143,12 @@ jobs:
                 exit 0
               fi
             else
-              if gh release create "${TAG}" "${FILES[@]}" --title "Escape Order 42 ${TAG}" --notes "${NOTES}" --latest; then
+              if gh release create "${TAG}" "${FILES[@]}" --target "${{ github.sha }}" --title "Escape Order 42 ${TAG}" --notes "${NOTES}" --latest; then
                 exit 0
               fi
             fi
             echo "Attempt ${attempt} failed; retrying in 8s..."
             sleep 8
           done
-          echo "Failed to publish GitHub Release after 3 attempts"
+          echo "Failed to publish GitHub Release after 4 attempts"
           exit 1

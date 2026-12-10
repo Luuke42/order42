@@ -235,14 +235,15 @@ public class MainActivity extends Activity {
             ).show());
 
             new Thread(() -> {
-                File zipFile = new File(getCacheDir(), "ota_bundle.zip");
+                File zipFile = new File(getFilesDir(), "ota_bundle.zip");
                 File stagingDir = new File(getFilesDir(), "ota_staging");
                 try {
                     URL url = new URL(bundleUrl);
                     HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                     conn.setInstanceFollowRedirects(true);
-                    conn.setConnectTimeout(15000);
-                    conn.setReadTimeout(45000);
+                    conn.setRequestProperty("User-Agent", "EscapeOrder42-Android");
+                    conn.setConnectTimeout(20000);
+                    conn.setReadTimeout(180000);
                     conn.connect();
                     if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) {
                         throw new IOException("HTTP " + conn.getResponseCode());
@@ -250,7 +251,7 @@ public class MainActivity extends Activity {
 
                     try (InputStream in = conn.getInputStream();
                          FileOutputStream out = new FileOutputStream(zipFile)) {
-                        byte[] buf = new byte[16384];
+                        byte[] buf = new byte[32768];
                         int n;
                         while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
                     }
@@ -258,22 +259,37 @@ public class MainActivity extends Activity {
                     deleteRecursive(stagingDir);
                     stagingDir.mkdirs();
                     unzipSafely(zipFile, stagingDir);
+                    zipFile.delete();
 
                     File stagedIndex = new File(stagingDir, "index.html");
                     if (!stagedIndex.exists()) {
                         throw new IOException("Invalid bundle (missing index.html)");
                     }
 
-                    // Update ota_live in-place (preserving the directory handle bound to InternalStoragePathHandler)
+                    // Update ota_live in-place (preserving directory handle bound to InternalStoragePathHandler)
                     File[] oldFiles = otaLiveDir.listFiles();
                     if (oldFiles != null) {
                         for (File f : oldFiles) deleteRecursive(f);
                     }
-                    copyDirContents(stagingDir, otaLiveDir);
+                    File[] newFiles = stagingDir.listFiles();
+                    if (newFiles != null) {
+                        for (File f : newFiles) {
+                            File dst = new File(otaLiveDir, f.getName());
+                            if (!f.renameTo(dst)) {
+                                if (f.isDirectory()) copyDirContents(f, dst);
+                                else {
+                                    try (InputStream in = new FileInputStream(f);
+                                         FileOutputStream out = new FileOutputStream(dst)) {
+                                        byte[] buf = new byte[32768];
+                                        int n;
+                                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     writeTextFile(otaVersionFile, version);
-
                     deleteRecursive(stagingDir);
-                    zipFile.delete();
 
                     runOnUiThread(() -> {
                         Toast.makeText(

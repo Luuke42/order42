@@ -10,5 +10,4 @@ android/.gradle/
 android/build/
 android/app/build/
 android/app/src/main/assets/www/
-android/app/src/main/res/mipmap-*/
 release-out/

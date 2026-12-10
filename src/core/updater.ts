@@ -1,8 +1,7 @@
 /**
- * Escape Order 42 Auto-Updater
- * Checks GitHub Releases API for newer versions of Escape Order 42.
- * Inside the Android app, downloads and applies `web-bundle.zip` seamlessly in-app
- * (no APK reinstall, no Android Package Installer, and no disabling Secure Mode / Auto Blocker).
+ * Escape Order 42 Native Android APK Auto-Updater
+ * Runs ONLY inside the native Android APK (where MainActivity injects `window.OWResearchNative`).
+ * Never runs or displays update prompts on desktop browsers or mobile web browsers.
  */
 
 export const APP_VERSION = '0.16.0';
@@ -26,6 +25,7 @@ interface NativeBridge {
 }
 
 function getNativeBridge(): NativeBridge | null {
+  if (typeof window === 'undefined') return null;
   return (window as unknown as { OWResearchNative?: NativeBridge }).OWResearchNative ?? null;
 }
 
@@ -57,9 +57,10 @@ export function getInstalledVersion(): string {
   }
 }
 
+/** True strictly inside the installed Android APK wrapper (never on PC or mobile browsers). */
 export function isAndroidApp(): boolean {
   const n = getNativeBridge();
-  return !!(n?.installWebUpdate || n?.installApk);
+  return !!(n && (typeof n.installWebUpdate === 'function' || typeof n.installApk === 'function'));
 }
 
 export async function checkForUpdates(): Promise<UpdateInfo> {
@@ -73,6 +74,10 @@ export async function checkForUpdates(): Promise<UpdateInfo> {
     releaseUrl: 'https://github.com/Luuke42/order42/releases/latest',
     notes: '',
   };
+  // Never check or show APK updates outside the native Android APK
+  if (!isAndroidApp()) {
+    return fallback;
+  }
   try {
     const res = await fetch(REPO_API, { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
     if (!res.ok) return fallback;
@@ -101,15 +106,12 @@ export async function checkForUpdates(): Promise<UpdateInfo> {
 
 export function triggerUpdateInstall(info: UpdateInfo): void {
   const native = getNativeBridge();
-  // Preferred path: seamless in-app HTTPS OTA web bundle update (zero Secure Mode / APK prompts!)
-  if (native?.installWebUpdate && info.bundleUrl) {
+  if (!native) return;
+  if (native.installWebUpdate && info.bundleUrl) {
     native.installWebUpdate(info.bundleUrl, info.latestVersion);
     return;
   }
-  if (native?.installApk && info.apkUrl) {
+  if (native.installApk && info.apkUrl) {
     native.installApk(info.apkUrl, info.latestVersion);
-    return;
   }
-  const url = info.apkUrl || info.releaseUrl;
-  window.open(url, '_blank', 'noopener');
 }

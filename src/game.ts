@@ -40,7 +40,7 @@ export class Game {
   cinematic!: CinematicFX;
   input: Input;
   cam: CameraRig;
-  audio = new Audio();
+  audio: Audio;
   research = new ResearchLog();
   terrain: Terrain;
   phys: Physics;
@@ -91,7 +91,8 @@ export class Game {
   private lastArea = '';
   private sunOffset = new THREE.Vector3();
 
-  constructor(canvas: HTMLCanvasElement, prebuiltTerrain?: Terrain) {
+  constructor(canvas: HTMLCanvasElement, prebuiltTerrain?: Terrain, sharedAudio?: Audio) {
+    this.audio = sharedAudio ?? new Audio();
     this.input = new Input(canvas);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.input.isMobile, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.input.isMobile ? 0.85 : 1.4));
@@ -161,20 +162,24 @@ export class Game {
   }
 
   /** Phased async startup that reports progress to the loading bar without freezing the UI. */
-  static async create(canvas: HTMLCanvasElement, onProgress?: (pct: number, label: string) => void): Promise<Game> {
+  static async create(
+    canvas: HTMLCanvasElement,
+    onProgress?: (pct: number, label: string) => void,
+    sharedAudio?: Audio,
+  ): Promise<Game> {
     const yieldFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
-    onProgress?.(32, 'Sculpting Meridian Isle terrain…');
+    onProgress?.(32, 'Preparing terrain...');
     await yieldFrame();
     const terrain = await Terrain.createAsync((ratio, label) => {
       onProgress?.(32 + Math.round(ratio * 34), label);
     });
-    onProgress?.(70, 'Building town, skatepark, circuit, speeder & podracer…');
+    onProgress?.(70, 'Initializing world systems...');
     await yieldFrame();
-    const game = new Game(canvas, terrain);
-    onProgress?.(92, 'Warming up renderer & shaders…');
+    const game = new Game(canvas, terrain, sharedAudio);
+    onProgress?.(92, 'Compiling shaders...');
     await yieldFrame();
     game.renderer.compile(game.scene, game.camera);
-    onProgress?.(100, 'Meridian Isle ready!');
+    onProgress?.(100, 'Ready');
     await yieldFrame();
     return game;
   }
@@ -277,7 +282,16 @@ export class Game {
   setPaused(p: boolean) {
     if (this.paused === p) return;
     this.paused = p;
-    if (p) this.input.exitLock();
+    if (p) {
+      this.input.exitLock();
+      this.audio.engine(false, 0, 0);
+      this.audio.hum(0, 0);
+      this.audio.grind(false);
+      (this.audio.shipEngine as (on: boolean, spd: number, boost: boolean) => void)(false, 0, false);
+      this.audio.speedForce(0);
+      this.audio.skateRoll(0, false);
+      this.audio.powerslide(0);
+    }
     this.onPauseChange?.(p);
   }
 
@@ -933,6 +947,12 @@ export class Game {
           : 'open_world';
     this.audio.setMusic(wantMusic);
     this.audio.updateMusic(dt);
+
+    if (!this.started || this.paused) {
+      // Do not render the 3D game scene in the background while the menu is open
+      inp.endFrame();
+      return;
+    }
 
     const running = this.isRunning;
     if (running) {

@@ -1,15 +1,19 @@
 /**
  * Interactive Galactic Sector Highlight Overlay for the Escape Order 42 Main Menu & Map Selection.
- * Draws glowing spiral-arm sector highlights, hyperspace routes, and Battlefront-style reticles
- * directly over the Spiral Arm Galaxy backdrop whenever a mission or map is hovered or selected.
+ * Preserves the full natural beauty of the Spiral Arm Galaxy photograph (zero clutter lines when idle)
+ * and smoothly illuminates the hovered spiral-arm sector with a curved screen-blended glow, reticle,
+ * and orbital planet preview disc.
  * Automatically pauses its animation loop whenever the menu overlay is hidden (0% gameplay cost).
  */
+
+import { assetUrl } from '../core/assetUrl';
 
 export type GalaxyFocusId =
   | 'none'
   | 'assault'
   | 'order66'
   | 'meridian'
+  | 'nonnah'
   | 'coruscant'
   | 'hoth'
   | 'scarif'
@@ -20,10 +24,12 @@ interface SectorNode {
   id: string;
   label: string;
   sub: string;
-  x: number; // normalized 0..1 on viewport (kept right of the left menu column)
+  x: number; // normalized 0..1 on viewport over galaxy.jpg
   y: number;
   r: number; // highlight glow radius fraction of min(W, H)
+  armAngle: number; // tangent angle along the spiral arm at this location
   color: string;
+  planetAsset: string;
 }
 
 const NODES: Record<string, SectorNode> = {
@@ -31,64 +37,89 @@ const NODES: Record<string, SectorNode> = {
     id: 'coruscant',
     label: 'CORUSCANT',
     sub: 'CORE WORLDS',
-    x: 0.53,
+    x: 0.52,
     y: 0.48,
     r: 0.14,
-    color: '#76dcff',
+    armAngle: -0.35,
+    color: '#88deff',
+    planetAsset: 'assets/maps/coruscant.jpg',
   },
   death_star: {
     id: 'death_star',
     label: 'DEATH STAR',
     sub: 'YAVIN SECTOR',
-    x: 0.68,
-    y: 0.24,
+    x: 0.62,
+    y: 0.23,
     r: 0.13,
-    color: '#98d8ff',
+    armAngle: 0.28,
+    color: '#a6dcff',
+    planetAsset: 'assets/maps/death_star.jpg',
   },
   meridian: {
     id: 'meridian',
     label: 'MERIDIAN ISLE',
-    sub: 'MID RIM / SANDBOX',
-    x: 0.76,
-    y: 0.43,
-    r: 0.17,
-    color: '#58f0c8',
+    sub: 'MID RIM / ARCHIPELAGO',
+    x: 0.65,
+    y: 0.38,
+    r: 0.15,
+    armAngle: 0.52,
+    color: '#64f0cf',
+    planetAsset: 'assets/maps/scarif.jpg',
+  },
+  nonnah: {
+    id: 'nonnah',
+    label: 'BARKHESH',
+    sub: 'SEARCH FOR THE NONNAH',
+    x: 0.46,
+    y: 0.73,
+    r: 0.14,
+    armAngle: 0.18,
+    color: '#ffd678',
+    planetAsset: 'assets/maps/scarif.jpg',
   },
   kamino: {
     id: 'kamino',
     label: 'KAMINO',
-    sub: 'WILD SPACE',
-    x: 0.85,
-    y: 0.58,
+    sub: 'WILD SPACE / RISHI MAZE',
+    x: 0.84,
+    y: 0.54,
     r: 0.13,
-    color: '#64c8ff',
+    armAngle: 1.28,
+    color: '#6ecaff',
+    planetAsset: 'assets/maps/kamino.jpg',
   },
   scarif: {
     id: 'scarif',
     label: 'SCARIF',
     sub: 'ABRION SECTOR',
-    x: 0.74,
-    y: 0.76,
+    x: 0.75,
+    y: 0.70,
     r: 0.14,
-    color: '#54ead8',
+    armAngle: -0.62,
+    color: '#5cead8',
+    planetAsset: 'assets/maps/scarif.jpg',
   },
   hoth: {
     id: 'hoth',
     label: 'HOTH',
     sub: 'ANOAT SECTOR',
-    x: 0.57,
-    y: 0.80,
+    x: 0.60,
+    y: 0.81,
     r: 0.14,
-    color: '#a8e8ff',
+    armAngle: -0.14,
+    color: '#b0eaff',
+    planetAsset: 'assets/maps/hoth.jpg',
   },
   icemoon: {
     id: 'icemoon',
     label: 'ICE MOON',
     sub: 'OUTER RIM SANCTUARY',
-    x: 0.77,
-    y: 0.27,
-    r: 0.14,
-    color: '#ff8a5c',
+    x: 0.78,
+    y: 0.24,
+    r: 0.13,
+    armAngle: 0.65,
+    color: '#ff9668',
+    planetAsset: 'assets/maps/hoth.jpg',
   },
 };
 
@@ -107,7 +138,9 @@ export class GalaxyHighlighter {
   private raf = 0;
   private running = false;
   private focus: GalaxyFocusId = 'none';
+  private showPlanetBadge = true;
   private focusBlend: Record<string, number> = {};
+  private planetImgs: Record<string, HTMLImageElement> = {};
   private time = 0;
   private prevMs = 0;
 
@@ -124,8 +157,20 @@ export class GalaxyHighlighter {
     this.start();
   }
 
-  setFocus(id: GalaxyFocusId): void {
+  private getPlanetImg(relPath: string): HTMLImageElement {
+    const url = assetUrl(relPath);
+    let img = this.planetImgs[url];
+    if (!img) {
+      img = new Image();
+      img.src = url;
+      this.planetImgs[url] = img;
+    }
+    return img;
+  }
+
+  setFocus(id: GalaxyFocusId, showPlanetBadge = true): void {
     this.focus = id;
+    this.showPlanetBadge = showPlanetBadge;
     if (!this.running && this.overlay.style.display !== 'none') {
       this.start();
     }
@@ -184,7 +229,7 @@ export class GalaxyHighlighter {
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.strokeStyle = color;
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 1.7;
     ctx.beginPath();
     ctx.moveTo(x - size, y - size + b); ctx.lineTo(x - size, y - size); ctx.lineTo(x - size + b, y - size);
     ctx.moveTo(x + size - b, y - size); ctx.lineTo(x + size, y - size); ctx.lineTo(x + size, y - size + b);
@@ -192,12 +237,52 @@ export class GalaxyHighlighter {
     ctx.moveTo(x + size - b, y + size); ctx.lineTo(x + size, y + size); ctx.lineTo(x + size, y + size - b);
     ctx.stroke();
 
-    // Expanding subtle sonar ring
-    const r = size * (1 + ping * 1.9);
-    ctx.globalAlpha = alpha * Math.max(0, 1 - ping) * 0.65;
-    ctx.lineWidth = 1.3;
+    const r = size * (1 + ping * 1.8);
+    ctx.globalAlpha = alpha * Math.max(0, 1 - ping) * 0.55;
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawPlanetDisc(
+    ctx: CanvasRenderingContext2D,
+    img: HTMLImageElement,
+    cx: number,
+    cy: number,
+    radius: number,
+    accent: string,
+    alpha: number,
+  ): void {
+    if (!img.complete || img.naturalWidth <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    // Subtle outer orbital halo
+    const halo = ctx.createRadialGradient(cx, cy, radius * 0.85, cx, cy, radius * 1.32);
+    halo.addColorStop(0, hexToRgba(accent, 0.45));
+    halo.addColorStop(1, hexToRgba(accent, 0));
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 1.32, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Circular clipped planet photograph
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.save();
+    ctx.clip();
+    const iw = img.naturalWidth;
+    const ih = img.naturalHeight;
+    const scale = Math.max((radius * 2) / iw, (radius * 2) / ih);
+    const dw = iw * scale;
+    const dh = ih * scale;
+    ctx.drawImage(img, cx - dw * 0.5, cy - dh * 0.5, dw, dh);
+    ctx.restore();
+
+    ctx.strokeStyle = hexToRgba(accent, 0.85);
+    ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.restore();
   }
@@ -210,57 +295,50 @@ export class GalaxyHighlighter {
     const minD = Math.min(W, H);
     ctx.clearRect(0, 0, W, H);
 
-    // Hide galactic overlay cleanly on narrow mobile screens where the menu covers the viewport
     if (innerWidth < 680) return;
 
-    // Smoothly animate highlight intensity for every sector node
-    const rate = 1 - Math.exp(-7.5 * dt);
+    const rate = 1 - Math.exp(-8.0 * dt);
     for (const id of Object.keys(NODES)) {
       const target = this.isNodeHighlighted(id) ? 1 : 0;
       this.focusBlend[id] += (target - this.focusBlend[id]) * rate;
     }
 
-    const coreX = W * 0.50;
-    const coreY = H * 0.50;
     const isOrder66 = this.focus === 'order66';
     const isAssault = this.focus === 'assault';
-    const anyFocus = this.focus !== 'none';
 
-    // 1. Subtle galactic coordinate ellipses anchored on the spiral core
-    ctx.save();
-    ctx.strokeStyle = isOrder66 ? 'rgba(255, 110, 84, 0.13)' : 'rgba(116, 210, 255, 0.13)';
-    ctx.lineWidth = 1 * dpr;
-    for (const frac of [0.16, 0.29, 0.42]) {
+    // Subtle hyperspace links ONLY when hovering Starship Assault (never cluttering the galaxy otherwise)
+    let assaultAmt = 0;
+    if (isAssault) {
+      assaultAmt = this.focusBlend.coruscant;
+    }
+    if (assaultAmt > 0.04) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(130, 224, 255, ${0.28 * assaultAmt})`;
+      ctx.lineWidth = 1.3 * dpr;
+      ctx.setLineDash([7 * dpr, 5 * dpr]);
+      ctx.lineDashOffset = -this.time * 24 * dpr;
+      const routes: [string, string][] = [
+        ['coruscant', 'death_star'],
+        ['coruscant', 'hoth'],
+        ['coruscant', 'scarif'],
+        ['death_star', 'kamino'],
+        ['kamino', 'scarif'],
+      ];
       ctx.beginPath();
-      ctx.ellipse(coreX, coreY, minD * frac * 1.36, minD * frac * 0.94, -0.14, 0, Math.PI * 2);
+      for (const [a, b] of routes) {
+        const na = NODES[a];
+        const nb = NODES[b];
+        const mx = (na.x + nb.x) * 0.5 * W;
+        const my = (na.y + nb.y) * 0.5 * H - H * 0.03;
+        ctx.moveTo(na.x * W, na.y * H);
+        ctx.quadraticCurveTo(mx, my, nb.x * W, nb.y * H);
+      }
       ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
     }
 
-    // 2. Ambient hyperspace links between the 5 Starship Assault theaters
-    ctx.strokeStyle = isAssault ? 'rgba(112, 224, 255, 0.44)' : 'rgba(112, 210, 255, 0.11)';
-    ctx.lineWidth = (isAssault ? 1.6 : 1.0) * dpr;
-    ctx.setLineDash(isAssault ? [8 * dpr, 5 * dpr] : [3 * dpr, 6 * dpr]);
-    if (isAssault) ctx.lineDashOffset = -this.time * 28 * dpr;
-    const routes: [string, string][] = [
-      ['coruscant', 'death_star'],
-      ['coruscant', 'hoth'],
-      ['coruscant', 'scarif'],
-      ['death_star', 'kamino'],
-      ['kamino', 'scarif'],
-      ['scarif', 'hoth'],
-    ];
-    ctx.beginPath();
-    for (const [a, b] of routes) {
-      const na = NODES[a];
-      const nb = NODES[b];
-      ctx.moveTo(na.x * W, na.y * H);
-      ctx.lineTo(nb.x * W, nb.y * H);
-    }
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.restore();
-
-    // 3. Order 66 glowing crimson-amber hyperspace escape corridor (Coruscant -> Ice Moon!)
+    // Order 66 curved hyperspace escape corridor (Coruscant Jedi Temple -> Ice Moon)
     const o66Amt = Math.min(this.focusBlend.coruscant, this.focusBlend.icemoon);
     if (o66Amt > 0.02) {
       const c = NODES.coruscant;
@@ -268,23 +346,24 @@ export class GalaxyHighlighter {
       const x0 = c.x * W, y0 = c.y * H;
       const x1 = m.x * W, y1 = m.y * H;
       const cpx = (x0 + x1) * 0.5 - W * 0.03;
-      const cpy = (y0 + y1) * 0.5 - H * 0.12;
+      const cpy = (y0 + y1) * 0.5 - H * 0.11;
 
       ctx.save();
-      // Broad soft crimson sector glow along the escape trajectory
-      ctx.strokeStyle = `rgba(255, 86, 56, ${0.22 * o66Amt})`;
-      ctx.lineWidth = 14 * dpr;
+      ctx.globalCompositeOperation = 'screen';
+      ctx.strokeStyle = `rgba(255, 96, 60, ${0.24 * o66Amt})`;
+      ctx.lineWidth = 12 * dpr;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(x0, y0);
       ctx.quadraticCurveTo(cpx, cpy, x1, y1);
       ctx.stroke();
+      ctx.restore();
 
-      // Animated crisp dashed vector line
-      ctx.strokeStyle = `rgba(255, 168, 96, ${0.9 * o66Amt})`;
-      ctx.lineWidth = 2.2 * dpr;
-      ctx.setLineDash([10 * dpr, 6 * dpr]);
-      ctx.lineDashOffset = -this.time * 48 * dpr;
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 178, 108, ${0.88 * o66Amt})`;
+      ctx.lineWidth = 2.0 * dpr;
+      ctx.setLineDash([9 * dpr, 6 * dpr]);
+      ctx.lineDashOffset = -this.time * 44 * dpr;
       ctx.beginPath();
       ctx.moveTo(x0, y0);
       ctx.quadraticCurveTo(cpx, cpy, x1, y1);
@@ -293,73 +372,76 @@ export class GalaxyHighlighter {
       ctx.restore();
     }
 
-    // 4. Sector illumination washes, glowing star pins, reticles & crisp labels
+    // Spiral-arm sector glow, pins, reticles & orbital planet preview discs
     const ping = (this.time * 0.68) % 1;
     for (const id of Object.keys(NODES)) {
       const node = NODES[id];
       const b = this.focusBlend[id];
+      if (b < 0.015) continue;
+
       const nx = node.x * W;
       const ny = node.y * H;
-      const accent = isOrder66 && (id === 'coruscant' || id === 'icemoon') ? '#ff6a4c' : node.color;
+      const accent = isOrder66 && (id === 'coruscant' || id === 'icemoon') ? '#ff7c58' : node.color;
 
-      // Illuminated galaxy region wash when hovered/highlighted!
-      if (b > 0.02) {
-        const glowR = minD * node.r * (0.88 + 0.18 * b);
-        const grad = ctx.createRadialGradient(nx, ny, 2, nx, ny, glowR);
-        grad.addColorStop(0, hexToRgba(accent, 0.34 * b));
-        grad.addColorStop(0.42, hexToRgba(accent, 0.14 * b));
-        grad.addColorStop(1, hexToRgba(accent, 0));
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(nx, ny, glowR, 0, Math.PI * 2);
-        ctx.fill();
+      // Screen-blended elliptical glow oriented along the spiral arm so the galaxy photo itself lights up!
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.translate(nx, ny);
+      ctx.rotate(node.armAngle);
+      ctx.scale(1.55, 0.86);
+      const glowR = minD * node.r * (0.85 + 0.18 * b);
+      const grad = ctx.createRadialGradient(0, 0, 1, 0, 0, glowR);
+      grad.addColorStop(0, hexToRgba(accent, 0.38 * b));
+      grad.addColorStop(0.45, hexToRgba(accent, 0.16 * b));
+      grad.addColorStop(1, hexToRgba(accent, 0));
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, glowR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
 
-        // Subtle outer sector perimeter ring illuminating that spiral arm region
-        ctx.save();
-        ctx.strokeStyle = hexToRgba(accent, 0.32 * b);
-        ctx.lineWidth = 1.2 * dpr;
-        ctx.setLineDash([5 * dpr, 5 * dpr]);
-        ctx.beginPath();
-        ctx.arc(nx, ny, glowR * 0.56, this.time * 0.35, this.time * 0.35 + Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.restore();
-      }
-
-      // Skip Ice Moon pin when not focused on Order 66 so the map stays clean
-      if (id === 'icemoon' && b < 0.03) continue;
-
-      // Crisp star system pin dot
-      const dotR = (2.8 + b * 2.4) * dpr;
-      ctx.fillStyle = b > 0.25 ? '#ffffff' : hexToRgba(accent, anyFocus ? 0.35 : 0.65);
+      // Star pin dot
+      const dotR = (2.4 + b * 2.2) * dpr;
+      ctx.fillStyle = '#ffffff';
+      ctx.globalAlpha = b;
       ctx.beginPath();
       ctx.arc(nx, ny, dotR, 0, Math.PI * 2);
       ctx.fill();
+      ctx.globalAlpha = 1;
 
-      // Highlighted Battlefront reticle + crisp tactical label
-      if (b > 0.05) {
-        const retSize = (18 + (1 - b) * 10) * dpr;
-        this.drawReticle(ctx, nx, ny, retSize, accent, b * 0.92, ping);
+      // Reticle, label, and orbital planet artwork badge
+      const retSize = (17 + (1 - b) * 9) * dpr;
+      this.drawReticle(ctx, nx, ny, retSize, accent, b * 0.92, ping);
 
-        ctx.save();
-        ctx.globalAlpha = b;
-        ctx.shadowColor = 'rgba(2, 8, 18, 0.95)';
-        ctx.shadowBlur = 6 * dpr;
-        const alignRight = node.x > 0.78;
-        ctx.textAlign = alignRight ? 'right' : 'left';
-        const lx = nx + (alignRight ? -(retSize + 10 * dpr) : retSize + 10 * dpr);
-        const title = isOrder66 && id === 'coruscant' ? 'JEDI TEMPLE' : node.label;
-        const sub = isOrder66 && id === 'coruscant' ? 'CORUSCANT / ORDER 66' : node.sub;
+      const alignRight = node.x > 0.74;
+      const showDisc = this.showPlanetBadge && (!isAssault || b > 0.25);
+      const discR = (isAssault ? 18 : 26) * dpr;
+      const pImg = showDisc ? this.getPlanetImg(node.planetAsset) : null;
+      const hasDisc = !!(pImg && pImg.complete && pImg.naturalWidth > 0);
 
-        ctx.font = `700 ${Math.round(12 * dpr)}px "Segoe UI", Consolas, monospace`;
-        ctx.fillStyle = '#ffffff';
-        ctx.fillText(title, lx, ny - 2 * dpr);
-
-        ctx.font = `600 ${Math.round(9.5 * dpr)}px "Segoe UI", Consolas, monospace`;
-        ctx.fillStyle = accent;
-        ctx.fillText(sub, lx, ny + 11 * dpr);
-        ctx.restore();
+      let textX = nx + (alignRight ? -(retSize + 10 * dpr) : retSize + 10 * dpr);
+      if (hasDisc && pImg) {
+        const discCx = nx + (alignRight ? -(retSize + discR + 10 * dpr) : retSize + discR + 10 * dpr);
+        this.drawPlanetDisc(ctx, pImg, discCx, ny, discR, accent, b * 0.96);
+        textX = discCx + (alignRight ? -(discR + 10 * dpr) : discR + 10 * dpr);
       }
+
+      ctx.save();
+      ctx.globalAlpha = b;
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
+      ctx.shadowBlur = 7 * dpr;
+      ctx.textAlign = alignRight ? 'right' : 'left';
+      const title = isOrder66 && id === 'coruscant' ? 'JEDI TEMPLE' : node.label;
+      const sub = isOrder66 && id === 'coruscant' ? 'CORUSCANT / ORDER 66' : node.sub;
+
+      ctx.font = `700 ${Math.round(12 * dpr)}px "Segoe UI", Consolas, monospace`;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(title, textX, ny - 2 * dpr);
+
+      ctx.font = `600 ${Math.round(9.5 * dpr)}px "Segoe UI", Consolas, monospace`;
+      ctx.fillStyle = accent;
+      ctx.fillText(sub, textX, ny + 11 * dpr);
+      ctx.restore();
     }
   }
 }

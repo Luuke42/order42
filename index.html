@@ -5,40 +5,62 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="theme-color" content="#050912" />
+    <meta name="theme-color" content="#03050a" />
     <link rel="manifest" href="./manifest.webmanifest" />
-    <link rel="icon" type="image/png" sizes="192x192" href="./favicon.png" />
-    <link rel="shortcut icon" type="image/png" href="./icons/icon-192.png" />
-    <link rel="apple-touch-icon" href="./icons/icon-512.png" />
+    <link id="fav1" rel="icon" type="image/png" sizes="192x192" href="./favicon.png" />
+    <link id="fav2" rel="shortcut icon" type="image/png" href="./icons/icon-192.png" />
+    <link id="fav3" rel="apple-touch-icon" href="./icons/icon-512.png" />
     <title>Escape Order 42</title>
     <style>
+      :root {
+        --galaxy-bg: url('./assets/maps/galaxy.jpg');
+        --saber-bg: url('./icons/saber-bg.jpg');
+      }
       * { box-sizing: border-box; }
       html, body {
         margin: 0; height: 100%; overflow: hidden;
-        background: #040812 url('./icons/saber-bg.jpg') center/cover no-repeat;
+        background-color: #03050a;
+        background-image: var(--saber-bg);
+        background-position: center;
+        background-size: cover;
+        background-repeat: no-repeat;
         font-family: 'Segoe UI', Inter, system-ui, -apple-system, Roboto, sans-serif;
         color: #f2f7ff;
         touch-action: none; overscroll-behavior: none;
         -webkit-font-smoothing: antialiased;
       }
-      #game { display: block; width: 100vw; height: 100vh; touch-action: none; }
+      #game {
+        display: block; width: 100vw; height: 100vh; touch-action: none;
+        visibility: hidden; opacity: 0;
+      }
+      #game.activeScene {
+        visibility: visible; opacity: 1;
+      }
 
-      /* Main Title Screen sits cleanly over the blue/white lightsaber logo backdrop */
+      /* Opaque Spiral Arm Galaxy Menu Screen - 3D game scene is never rendered behind it */
       .overlay {
         position: fixed; inset: 0;
         display: flex; align-items: center; justify-content: flex-start;
-        padding: clamp(24px, 5vh, 56px) clamp(24px, 6vw, 84px);
-        background:
-          linear-gradient(90deg, rgba(3, 7, 15, 0.88) 0%, rgba(3, 7, 15, 0.56) 36%, rgba(3, 7, 15, 0.14) 68%, rgba(3, 7, 15, 0.04) 100%),
-          url('./assets/maps/galaxy.jpg') center/cover no-repeat;
+        padding: clamp(24px, 5vh, 56px) clamp(24px, 5vw, 72px);
+        background-color: #03050a;
+        background-image:
+          linear-gradient(90deg, rgba(2, 4, 10, 0.80) 0%, rgba(2, 4, 10, 0.44) 22%, rgba(2, 4, 10, 0.0) 38%),
+          var(--galaxy-bg);
+        background-position: center center;
+        background-size: cover;
+        background-repeat: no-repeat;
         z-index: 10;
       }
       .overlay.titleScreen,
       .overlay.galaxyBg,
       .overlay.titleScreen.galaxyBg {
-        background:
-          linear-gradient(90deg, rgba(3, 7, 15, 0.88) 0%, rgba(3, 7, 15, 0.56) 36%, rgba(3, 7, 15, 0.14) 68%, rgba(3, 7, 15, 0.04) 100%),
-          url('./assets/maps/galaxy.jpg') center/cover no-repeat;
+        background-color: #03050a;
+        background-image:
+          linear-gradient(90deg, rgba(2, 4, 10, 0.80) 0%, rgba(2, 4, 10, 0.44) 22%, rgba(2, 4, 10, 0.0) 38%),
+          var(--galaxy-bg);
+        background-position: center center;
+        background-size: cover;
+        background-repeat: no-repeat;
       }
       #galaxyMapCanvas {
         position: fixed;
@@ -46,7 +68,7 @@
         width: 100%;
         height: 100%;
         pointer-events: none;
-        z-index: 0;
+        z-index: 1;
       }
       .menuShell, #saPlanetStage { position: relative; z-index: 2; }
       .saCard.hasThumb {
@@ -60,9 +82,9 @@
         display: none;
         margin-left: clamp(28px, 5vw, 76px);
         width: min(540px, 44vw);
-        background: rgba(5, 10, 20, 0.68);
-        border: 1px solid rgba(152, 214, 255, 0.24);
-        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+        background: rgba(5, 10, 20, 0.74);
+        border: 1px solid rgba(152, 214, 255, 0.28);
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
         overflow: hidden;
         pointer-events: none;
       }
@@ -87,19 +109,19 @@
         margin-top: 4px;
         font-size: 11px;
         letter-spacing: .06em;
-        color: rgba(196, 224, 252, 0.76);
+        color: rgba(196, 224, 252, 0.78);
       }
       @media (max-width: 900px) { #saPlanetStage { display: none !important; } }
       .overlay.centerModal {
         justify-content: center;
-        background: rgba(3, 7, 14, 0.82);
+        background: rgba(3, 7, 14, 0.86);
         backdrop-filter: blur(8px);
         -webkit-backdrop-filter: blur(8px);
       }
 
-      /* Clean, restrained AAA left column -- zero polygon gimmicks or neon clutter */
+      /* Clean, restrained AAA left column */
       .menuShell {
-        width: min(420px, 90vw);
+        width: min(410px, 90vw);
         max-height: 94vh;
         overflow-y: auto;
         overflow-x: hidden;
@@ -117,20 +139,21 @@
         text-transform: uppercase;
         color: #ffffff;
         line-height: 1.05;
+        text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85);
       }
       .menuMeta {
         margin-top: 6px;
         font-size: 11px;
         letter-spacing: .16em;
         text-transform: uppercase;
-        color: rgba(186, 220, 255, 0.62);
+        color: rgba(186, 220, 255, 0.68);
         font-weight: 500;
       }
 
       #updateBanner {
         display: none; align-items: center; justify-content: space-between; gap: 12px;
         padding: 9px 12px; margin-bottom: 16px;
-        background: rgba(16, 32, 54, 0.72);
+        background: rgba(16, 32, 54, 0.78);
         border-left: 2px solid #88dcff;
         font-size: 12px; color: #e2f2ff;
       }
@@ -143,12 +166,12 @@
       .navGroup { display: flex; flex-direction: column; gap: 2px; }
       .navDivider {
         height: 1px; margin: 14px 0;
-        background: rgba(255, 255, 255, 0.12);
+        background: rgba(255, 255, 255, 0.14);
       }
       .subHeading {
         font-size: 10px; font-weight: 600;
         letter-spacing: .16em; text-transform: uppercase;
-        color: rgba(180, 218, 255, 0.58);
+        color: rgba(180, 218, 255, 0.62);
         margin: 9px 0 5px;
       }
       .subHeading:first-child { margin-top: 0; }
@@ -161,35 +184,36 @@
         border: 0;
         border-left: 2px solid transparent;
         background: transparent;
-        color: rgba(235, 244, 255, 0.84);
+        color: rgba(238, 246, 255, 0.88);
         font-family: inherit;
         font-size: 14.5px; font-weight: 500; letter-spacing: .06em;
         text-transform: uppercase; text-align: left;
+        text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
         cursor: pointer;
         transition: background .12s ease, border-color .12s ease, color .12s ease, padding-left .12s ease;
       }
       .menuBtn span.key {
         font-size: 10.5px; font-weight: 500; letter-spacing: .10em;
-        color: rgba(180, 218, 255, 0.50);
+        color: rgba(186, 222, 255, 0.56);
         text-transform: uppercase; white-space: nowrap;
       }
       .menuBtn:hover, .menuBtn.sel {
-        background: rgba(255, 255, 255, 0.08);
+        background: rgba(10, 20, 36, 0.58);
         border-left-color: #88e0ff;
         color: #ffffff;
         padding-left: 18px;
       }
       .menuBtn:hover span.key, .menuBtn.sel span.key {
-        color: rgba(210, 240, 255, 0.86);
+        color: rgba(214, 242, 255, 0.90);
       }
       .menuBtn.primary {
-        background: rgba(255, 255, 255, 0.12);
+        background: rgba(255, 255, 255, 0.14);
         border-left-color: #ffffff;
         color: #ffffff;
         font-weight: 700;
       }
       .menuBtn.primary:hover, .menuBtn.primary.sel {
-        background: rgba(136, 224, 255, 0.22);
+        background: rgba(136, 224, 255, 0.24);
         border-left-color: #88e0ff;
       }
 
@@ -202,19 +226,19 @@
       .saStepBtn {
         padding: 6px 4px;
         border: 0; border-bottom: 2px solid rgba(255, 255, 255, 0.14);
-        background: rgba(8, 14, 24, 0.45);
-        color: rgba(190, 220, 255, 0.50);
+        background: rgba(8, 14, 24, 0.55);
+        color: rgba(190, 220, 255, 0.56);
         font-family: inherit; font-size: 9.5px; font-weight: 700;
         letter-spacing: .10em; text-transform: uppercase;
         cursor: pointer; transition: color .12s, border-color .12s, background .12s;
       }
       .saStepBtn.done {
-        color: rgba(210, 238, 255, 0.84);
+        color: rgba(210, 238, 255, 0.86);
         border-bottom-color: rgba(120, 214, 255, 0.55);
       }
       .saStepBtn.active {
         color: #ffffff;
-        background: rgba(110, 205, 255, 0.16);
+        background: rgba(110, 205, 255, 0.20);
         border-bottom-color: #88e0ff;
       }
       .saCrumb {
@@ -231,54 +255,54 @@
         display: flex; flex-direction: column; justify-content: flex-end;
         min-height: 98px;
         text-align: left; padding: 9px 11px;
-        border: 1px solid rgba(255, 255, 255, 0.18);
-        background-color: rgba(8, 14, 24, 0.72);
+        border: 1px solid rgba(255, 255, 255, 0.20);
+        background-color: rgba(8, 14, 24, 0.78);
         background-size: cover; background-position: center;
-        color: rgba(235, 244, 255, 0.92);
+        color: rgba(235, 244, 255, 0.94);
         cursor: pointer; overflow: hidden;
         transition: border-color .14s, transform .14s, box-shadow .14s;
       }
       .saCards.singleCol .saCard { min-height: 132px; padding: 12px 14px; }
       .saCard::before {
         content: ''; position: absolute; inset: 0;
-        background: linear-gradient(180deg, rgba(4, 10, 20, 0.10) 0%, rgba(4, 10, 20, 0.42) 52%, rgba(4, 10, 20, 0.92) 100%);
+        background: linear-gradient(180deg, rgba(4, 10, 20, 0.08) 0%, rgba(4, 10, 20, 0.40) 52%, rgba(4, 10, 20, 0.90) 100%);
         pointer-events: none; transition: opacity .14s;
       }
       .saCard > * { position: relative; z-index: 1; }
       .saCard:hover {
-        border-color: rgba(255, 255, 255, 0.65);
+        border-color: rgba(255, 255, 255, 0.68);
         transform: translateY(-1px);
-        box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+        box-shadow: 0 8px 22px rgba(0, 0, 0, 0.50);
       }
-      .saCard.active {
+      .saCard.active, .saCard.sel {
         border-color: #88e0ff;
-        box-shadow: 0 0 0 1px #88e0ff, 0 10px 26px rgba(36, 150, 220, 0.30);
+        box-shadow: 0 0 0 1px #88e0ff, 0 10px 26px rgba(36, 150, 220, 0.34);
         color: #ffffff;
       }
       .saCardTitle {
         font-size: 12.5px; font-weight: 700; letter-spacing: .08em;
         text-transform: uppercase; color: #ffffff;
-        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.90);
       }
       .saCards.singleCol .saCardTitle { font-size: 15px; letter-spacing: .12em; }
       .saCardSub {
-        font-size: 9.5px; color: rgba(205, 232, 255, 0.82);
+        font-size: 9.5px; color: rgba(205, 232, 255, 0.84);
         margin-top: 2px; line-height: 1.25;
-        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.90);
       }
 
       .actionRow { display: flex; gap: 10px; margin-top: 12px; }
       .actionBtn {
         padding: 9px 16px;
         border: 1px solid rgba(255, 255, 255, 0.24);
-        background: rgba(8, 14, 24, 0.55);
+        background: rgba(8, 14, 24, 0.62);
         color: #eef6ff;
         font-family: inherit;
         font-size: 12.5px; font-weight: 600; letter-spacing: .12em;
         text-transform: uppercase; cursor: pointer;
         transition: background .12s, border-color .12s;
       }
-      .actionBtn:hover { background: rgba(255, 255, 255, 0.12); border-color: #ffffff; }
+      .actionBtn:hover { background: rgba(255, 255, 255, 0.14); border-color: #ffffff; }
       .actionBtn.solid {
         flex: 1;
         background: #ffffff; color: #050a14; border-color: #ffffff; font-weight: 700;
@@ -288,7 +312,7 @@
       #padStatus {
         margin-top: 22px;
         font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase;
-        color: rgba(186, 218, 255, 0.50);
+        color: rgba(186, 218, 255, 0.54);
       }
 
       /* Clean modal box for Mission Complete & Assault Victory/Defeat */
@@ -350,8 +374,9 @@
         min-height: 18px;
       }
 
-      /* Full-screen-width bottom lightsaber loading bar (initial asset boot) */
+      /* Full-screen-width bottom lightsaber loading bar (shown only when loading a chosen mission) */
       #progressWrap {
+        display: none;
         position: fixed; left: 0; right: 0; bottom: max(18px, env(safe-area-inset-bottom));
         padding: 10px clamp(18px, 3vw, 44px) 12px;
         background: linear-gradient(180deg, rgba(4, 8, 16, 0) 0%, rgba(4, 8, 16, 0.80) 48%, rgba(4, 8, 16, 0.94) 100%);
@@ -424,7 +449,7 @@
   <body>
     <canvas id="game"></canvas>
 
-    <!-- Clean AAA Title / Main Menu Overlay over the Spiral Arm Galaxy -->
+    <!-- Opaque Title / Main Menu Overlay over the Spiral Arm Galaxy -->
     <div id="menuOverlay" class="overlay titleScreen galaxyBg">
       <canvas id="galaxyMapCanvas"></canvas>
       <div class="menuShell">
@@ -433,13 +458,13 @@
           <div class="menuMeta" id="versionBadge">v0.16.0</div>
         </div>
 
-        <div id="updateBanner">
+        <div id="updateBanner" style="display:none">
           <span id="updateText">Update available</span>
           <button id="updateInstallBtn">Update</button>
         </div>
 
-        <!-- Primary Main Navigation -->
-        <div id="menuBody" style="display:none">
+        <!-- Primary Main Navigation (opens immediately without loading 3D scene) -->
+        <div id="menuBody">
           <div class="navGroup">
             <button class="menuBtn primary sel" id="btnResume" data-act="resume" style="display:none">Resume <span class="key">Esc</span></button>
             <button class="menuBtn" id="btnAssaultSetup" data-act="view:assault">Starship Assault <span class="key">5 Maps / 2 Eras</span></button>
@@ -499,7 +524,7 @@
             <button class="menuBtn" id="btnMusic" data-act="music">Music <span class="key">On</span></button>
             <button class="menuBtn" data-act="help">Controls Reference <span class="key">H</span></button>
             <button class="menuBtn" data-sandbox-only="1" data-act="map">Fast-Travel Map <span class="key">M</span></button>
-            <button class="menuBtn" id="btnUpdate" data-act="checkUpdate">Check for Updates <span class="key">v0.12.7</span></button>
+            <button class="menuBtn" id="btnUpdate" data-act="checkUpdate" style="display:none">Check for Updates <span class="key">v0.16.0</span></button>
           </div>
           <div class="actionRow">
             <button class="actionBtn" data-back="1">Back</button>
@@ -543,9 +568,9 @@
       </div>
     </div>
 
-    <!-- Initial Boot Lightsaber Loading Bar -->
+    <!-- Lightsaber Loading Bar (shown when loading 3D engine for a selected mission) -->
     <div id="progressWrap">
-      <div class="progRow"><span id="loading">Starting...</span><span id="progressPct">0%</span></div>
+      <div class="progRow"><span id="loading">Loading...</span><span id="progressPct">0%</span></div>
       <div class="saberBar">
         <div class="saberHilt"></div>
         <div class="saberTsuba"></div>
@@ -600,8 +625,10 @@
     <script>
       (function () {
         function showErr(msg) {
+          var wrap = document.getElementById('progressWrap');
           var el = document.getElementById('loading');
           var fill = document.getElementById('progressFill');
+          if (wrap) wrap.style.display = 'block';
           if (el) { el.textContent = 'Error: ' + msg; el.style.color = '#ff7878'; }
           if (fill) { fill.style.background = '#ff5050'; }
         }
@@ -616,17 +643,20 @@
           if (fallbackTried || window.__MERIDIAN_BOOTED__) return;
           fallbackTried = true;
           window.__ASSET_BASE__ = './public/';
+          document.documentElement.style.setProperty('--galaxy-bg', "url('./public/assets/maps/galaxy.jpg')");
+          document.documentElement.style.setProperty('--saber-bg', "url('./public/icons/saber-bg.jpg')");
+          var f1 = document.getElementById('fav1'); if (f1) f1.href = './public/favicon.png';
+          var f2 = document.getElementById('fav2'); if (f2) f2.href = './public/icons/icon-192.png';
+          var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
           s.src = './dist/assets/game.js';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };
-        setTimeout(function () {
-          if (!window.__MERIDIAN_BOOTED__ && location.hostname.indexOf('github.io') !== -1) {
-            window.__loadStaticBundle();
-          }
-        }, 600);
+        if (location.hostname.indexOf('github.io') !== -1 && !document.querySelector('script[src*="@vite/client"]')) {
+          window.__loadStaticBundle();
+        }
       })();
     </script>
     <script type="module" src="/src/main.ts" onerror="window.__loadStaticBundle && window.__loadStaticBundle()"></script>
