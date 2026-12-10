@@ -39,22 +39,22 @@ const css = `
 #forcePowers span{flex:1;text-align:center;font-size:8.5px;font-weight:800;letter-spacing:.06em;padding:2px 2px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.10);color:rgba(220,238,255,.55)}
 #forcePowers span.on{background:rgba(56,212,255,.26);border-color:#5ff0ff;color:#fff;box-shadow:0 0 8px rgba(88,224,255,.45)}
 #meltdownBanner{position:absolute;top:112px;left:50%;transform:translateX(-50%);display:none;padding:7px 18px;font-size:12.5px;font-weight:900;letter-spacing:.09em;text-transform:uppercase;color:#fff;background:rgba(165,16,24,.90);border:1.5px solid #ff5858;box-shadow:0 0 26px rgba(255,35,35,.72);clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);white-space:nowrap}
-#assaultBar{position:absolute;top:max(10px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:2;display:none;width:min(520px,86vw);padding:7px 14px 8px;background:linear-gradient(165deg,rgba(8,14,24,.86),rgba(5,9,16,.92));clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);border:1px solid rgba(95,216,255,.28);border-top:2px solid #38d4ff;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:0 8px 26px rgba(0,0,0,.48);text-align:center}
-#assaultBar .abHead{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:9.5px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:#9cd8ff;margin-bottom:5px;white-space:nowrap}
+#assaultBar{position:absolute;top:max(8px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:2;display:none;width:min(460px,84vw);padding:5px 14px 6px;background:linear-gradient(180deg,rgba(8,24,48,.66),rgba(6,18,36,.46));clip-path:polygon(0 0,100% 0,calc(100% - 12px) 100%,12px 100%);border-top:2px solid rgba(112,216,255,.72);border-bottom:1px solid rgba(112,216,255,.38);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);box-shadow:0 4px 18px rgba(0,12,32,.38);text-align:center}
 #assaultBar .abRow{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px}
-#assaultBar .abSide{display:flex;align-items:center;gap:8px}
+#assaultBar .abSide{display:flex;align-items:center;gap:7px}
 #assaultBar .abSide.emp{flex-direction:row-reverse}
-#assaultBar .abLabel{font-size:9px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;line-height:1.15;text-align:left}
-#assaultBar .abSide.emp .abLabel{text-align:right}
-#assaultBar .abCount{font-size:22px;font-weight:900;line-height:1;font-variant-numeric:tabular-nums;min-width:30px}
-#assaultBar .abTrack{flex:1;height:7px;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.10);overflow:hidden;display:flex}
+#assaultBar .abLabel{font-size:8.5px;font-weight:700;letter-spacing:.11em;text-transform:uppercase;line-height:1.1;white-space:nowrap}
+#assaultBar .abCount{font-size:20px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;min-width:28px;text-shadow:0 0 10px currentColor}
+#assaultBar .abTrack{flex:1;height:6px;background:rgba(110,205,255,.12);border:1px solid rgba(110,205,255,.30);overflow:hidden;display:flex}
 #assaultBar .abSide.all .abTrack{justify-content:flex-end}
 #assaultBar .abSide.emp .abTrack{justify-content:flex-start}
 #assaultBar .abTrack>i{display:block;height:100%;transition:width .16s ease-out}
-#assaultBar .abVs{font-size:10px;font-weight:900;letter-spacing:.12em;color:#ffd84f;padding:2px 6px;border:1px solid rgba(255,216,79,.35);background:rgba(255,216,79,.10)}
-#assaultBar .abFoot{margin-top:4px;font-size:9.5px;color:#b8d8f0;letter-spacing:.06em;text-transform:uppercase;font-variant-numeric:tabular-nums}
-#assaultRespawn{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:none;padding:12px 24px;font-size:14px;font-weight:900;letter-spacing:.10em;text-transform:uppercase;color:#fff;background:rgba(10,16,26,.88);border:1px solid rgba(255,96,96,.65);border-left:3px solid #ff4848;clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);text-align:center}
-#hud.assault-on #toasts{top:88px}
+#assaultBar .abMid{font-size:8.5px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#a8e6ff;padding:0 6px;border-left:1px solid rgba(112,216,255,.32);border-right:1px solid rgba(112,216,255,.32);white-space:nowrap}
+#assaultBar .abObj{margin-top:3px;font-size:9px;font-weight:700;color:#bceaff;letter-spacing:.09em;text-transform:uppercase;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#assaultRespawn{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:none;padding:12px 26px;font-size:14px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#e8f8ff;background:rgba(8,22,42,.78);border:1px solid rgba(112,216,255,.55);border-top:2px solid #ff5850;clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);text-align:center}
+#hud.assault-on #toasts{top:64px}
+#hud.assault-on #zone,#hud.assault-on #vitals,#hud.assault-on #vehicle,#hud.assault-on #cross,#hud.assault-on #lead,#hud.assault-on #lockbox{display:none !important}
+#hud.assault-on #hint{background:rgba(6,18,36,.42);border-color:rgba(112,216,255,.24);color:#a4e2ff;opacity:.68}
 #prompt{bottom:96px;left:50%;transform:translateX(-50%);font-size:11.5px;padding:5px 14px;display:none;letter-spacing:.05em;text-transform:uppercase;border-left:2.5px solid #ffd84f}
 #cross{position:absolute;width:24px;height:24px;margin:-12px 0 0 -12px;border:1.5px solid rgba(110,240,255,.88);border-radius:50%;display:none;box-shadow:0 0 6px rgba(95,240,255,.45)}
 #cross:after{content:'';position:absolute;left:50%;top:50%;width:3px;height:3px;margin:-1.5px;background:#fff;border-radius:2px}
@@ -455,26 +455,23 @@ export class HUD {
       const st = game.assault.getStatus();
       const allPct = Math.max(0, Math.min(100, (st.allianceTickets / Math.max(1, st.maxTickets)) * 100));
       const empPct = Math.max(0, Math.min(100, (st.empireTickets / Math.max(1, st.maxTickets)) * 100));
-      const allYou = st.playerFaction === 'alliance' ? ' (YOU)' : '';
-      const empYou = st.playerFaction === 'empire' ? ' (YOU)' : '';
-      const allLabel = (st.allianceName || 'Alliance').toUpperCase();
-      const empLabel = (st.empireName || 'Empire').toUpperCase();
+      const allLabel = (st.allianceName || 'Alliance').replace('Galactic ', '').replace('Rebel ', '').toUpperCase();
+      const empLabel = (st.empireName || 'Empire').replace('Galactic ', '').replace('Separatist ', 'CIS ').trim().toUpperCase();
       this.set('assaultBar', `
-        <div class="abHead"><span>${st.mapName}</span><span>${st.objectiveLabel}</span></div>
         <div class="abRow">
           <div class="abSide all">
-            <div class="abLabel" style="color:#6ce6ff">${allLabel}${allYou}</div>
-            <div class="abTrack"><i style="width:${allPct.toFixed(1)}%;background:linear-gradient(90deg,#1e88e5,#5ef0ff);box-shadow:0 0 10px #38d4ff"></i></div>
-            <div class="abCount" style="color:#78f0ff">${st.allianceTickets}</div>
+            <div class="abLabel" style="color:#78e6ff">${allLabel}${st.playerFaction === 'alliance' ? ' *' : ''}</div>
+            <div class="abTrack"><i style="width:${allPct.toFixed(1)}%;background:linear-gradient(90deg,#1a78d8,#68e8ff);box-shadow:0 0 8px #48d8ff"></i></div>
+            <div class="abCount" style="color:#88f0ff">${st.allianceTickets}</div>
           </div>
-          <div class="abVs">VS</div>
+          <div class="abMid">${st.mapName}</div>
           <div class="abSide emp">
-            <div class="abLabel" style="color:#ff7266">${empLabel}${empYou}</div>
-            <div class="abTrack"><i style="width:${empPct.toFixed(1)}%;background:linear-gradient(90deg,#ff5640,#d61c2c);box-shadow:0 0 10px #ff4848"></i></div>
-            <div class="abCount" style="color:#ff7868">${st.empireTickets}</div>
+            <div class="abLabel" style="color:#ff786e">${empLabel}${st.playerFaction === 'empire' ? ' *' : ''}</div>
+            <div class="abTrack"><i style="width:${empPct.toFixed(1)}%;background:linear-gradient(90deg,#ff5644,#c81e28);box-shadow:0 0 8px #ff4848"></i></div>
+            <div class="abCount" style="color:#ff8478">${st.empireTickets}</div>
           </div>
         </div>
-        <div class="abFoot">KILLS ${st.playerKills} | DEATHS ${st.playerDeaths} | FIRST TO 0 REINFORCEMENTS LOSES</div>
+        <div class="abObj">${st.objectiveLabel}   |   KILLS ${st.playerKills}   DEATHS ${st.playerDeaths}</div>
       `, true);
       if (st.respawnTimer > 0 && !st.winner) {
         this.show('assaultRespawn', true);
@@ -798,6 +795,506 @@ export class HUD {
         ctx.restore();
       }
     }
+
+    if (inAssault) {
+      this.drawBattlefrontAssaultHUD(ctx, w, h, contacts);
+    }
+  }
+
+  /**
+   * Classic Star Wars Battlefront II (2005) Starfighter Assault HUD:
+   * - Top-left translucent cyan circular space radar with 3D altitude blips
+   * - Center curved cockpit arc gauges (Shield / Hull on left, Speed / Heat on right) + crisp bore reticle
+   * - Bottom-left translucent ship schematic & shield/hull status widget
+   * - Bottom-right weapon heat, torpedo lock/reload & flight speed widget
+   */
+  private drawBattlefrontAssaultHUD(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    contacts: { pos: THREE.Vector3; team: 'enemy' | 'ally' | 'capital'; name: string; dist: number }[],
+  ) {
+    const s = this.game.ship;
+    const assault = this.game.assault;
+    const t = this.game.time;
+    const compact = w < 820 || h < 500;
+    const touchOn = this.touchControls.shouldShow();
+
+    const shFrac = THREE.MathUtils.clamp(s.shields / Math.max(1, s.spec.maxShields), 0, 1);
+    const hullFrac = THREE.MathUtils.clamp(s.hull / Math.max(1, s.spec.maxHull), 0, 1);
+    const spdFrac = THREE.MathUtils.clamp(s.speed / Math.max(1, s.spec.boostSpeed), 0, 1);
+    const boostFrac = THREE.MathUtils.clamp(s.boost / 100, 0, 1);
+    const heatFrac = THREE.MathUtils.clamp(s.heat, 0, 1);
+    const kmh = Math.round(s.speed * 3.6);
+    const hullColor =
+      hullFrac > 0.5
+        ? '#38ec78'
+        : hullFrac > 0.25
+          ? '#ffba38'
+          : Math.sin(t * 14) > 0
+            ? '#ff3c38'
+            : '#ff8a60';
+
+    // Helper: classic BF2 chamfered translucent holo-blue panel
+    const drawHoloBox = (x: number, y: number, bw: number, bh: number, cut = 10) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(x + cut, y);
+      ctx.lineTo(x + bw, y);
+      ctx.lineTo(x + bw, y + bh - cut);
+      ctx.lineTo(x + bw - cut, y + bh);
+      ctx.lineTo(x, y + bh);
+      ctx.lineTo(x, y + cut);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(6, 20, 42, 0.54)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(110, 214, 255, 0.52)';
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+      // Top bright cyan hairline accent
+      ctx.strokeStyle = 'rgba(156, 236, 255, 0.82)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(x + cut, y + 0.5);
+      ctx.lineTo(x + bw, y + 0.5);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    // Helper: segmented curved cockpit gauge arc (iconic BF2 cockpit look)
+    const drawSegmentedArc = (
+      cx: number,
+      cy: number,
+      radius: number,
+      startAng: number,
+      endAng: number,
+      segs: number,
+      fillFrac: number,
+      litColor: string,
+      dimColor: string,
+      lineW: number,
+    ) => {
+      const span = endAng - startAng;
+      const gap = (span / segs) * 0.22;
+      const step = span / segs;
+      const litCount = Math.round(THREE.MathUtils.clamp(fillFrac, 0, 1) * segs);
+      ctx.save();
+      ctx.lineCap = 'butt';
+      // Soft dark backing arc for crisp readability on Hoth snow
+      ctx.strokeStyle = 'rgba(3, 12, 26, 0.50)';
+      ctx.lineWidth = lineW + 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, Math.min(startAng, endAng), Math.max(startAng, endAng));
+      ctx.stroke();
+
+      ctx.lineWidth = lineW;
+      for (let i = 0; i < segs; i++) {
+        const a0 = startAng + i * step + gap * 0.5;
+        const a1 = startAng + (i + 1) * step - gap * 0.5;
+        ctx.strokeStyle = i < litCount ? litColor : dimColor;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, Math.min(a0, a1), Math.max(a0, a1));
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+
+    // ------------------------------------------------------------------
+    // 1. TOP-LEFT CLASSIC BATTLEFRONT II CIRCULAR SPACE RADAR (desktop)
+    // ------------------------------------------------------------------
+    if (!compact) {
+      const rx = 80;
+      const ry = 82;
+      const R = 58;
+      ctx.save();
+      // Translucent holo-blue circular radar disc
+      const rg = ctx.createRadialGradient(rx, ry, 4, rx, ry, R);
+      rg.addColorStop(0, 'rgba(18, 62, 112, 0.44)');
+      rg.addColorStop(0.75, 'rgba(7, 24, 52, 0.56)');
+      rg.addColorStop(1, 'rgba(4, 14, 32, 0.68)');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(rx, ry, R, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Forward 60-deg scanner cone pointing up
+      ctx.fillStyle = 'rgba(104, 218, 255, 0.13)';
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.arc(rx, ry, R - 2, -Math.PI * 0.5 - 0.52, -Math.PI * 0.5 + 0.52);
+      ctx.closePath();
+      ctx.fill();
+
+      // Concentric cyan rings & hairlines
+      ctx.strokeStyle = 'rgba(108, 216, 255, 0.24)';
+      ctx.lineWidth = 1;
+      for (const rr of [R * 0.36, R * 0.68]) {
+        ctx.beginPath();
+        ctx.arc(rx, ry, rr, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(rx - R, ry); ctx.lineTo(rx + R, ry);
+      ctx.moveTo(rx, ry - R); ctx.lineTo(rx, ry + R);
+      ctx.stroke();
+
+      // Outer glowing holo bezel + 4 cardinal ticks
+      ctx.strokeStyle = 'rgba(116, 224, 255, 0.78)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(rx, ry, R, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      for (const a of [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5]) {
+        ctx.moveTo(rx + Math.cos(a) * (R - 5), ry + Math.sin(a) * (R - 5));
+        ctx.lineTo(rx + Math.cos(a) * (R + 3), ry + Math.sin(a) * (R + 3));
+      }
+      ctx.stroke();
+
+      // Plot heading-relative radar blips (with BF2 altitude stalks!)
+      const shipFwd = s.forward;
+      const shipRight = new THREE.Vector3(-1, 0, 0).applyQuaternion(s.q);
+      const shipUp = s.up;
+      const radarRange = assault.mapId === 'coruscant' ? 1650 : 1050;
+      const rel = new THREE.Vector3();
+
+      for (let i = 0; i < contacts.length; i++) {
+        const c = contacts[i];
+        rel.copy(c.pos).sub(s.pos);
+        const fwdD = rel.dot(shipFwd);
+        const rightD = rel.dot(shipRight);
+        const upD = rel.dot(shipUp);
+        let nx = rightD / radarRange;
+        let ny = -fwdD / radarRange;
+        const mag = Math.hypot(nx, ny);
+        if (mag > 0.9) { nx = (nx / mag) * 0.9; ny = (ny / mag) * 0.9; }
+        const bx = rx + nx * R;
+        const by = ry + ny * R;
+
+        if (c.team === 'capital') {
+          ctx.fillStyle = '#ffd84f';
+          ctx.beginPath();
+          ctx.moveTo(bx, by - 4); ctx.lineTo(bx + 4, by); ctx.lineTo(bx, by + 4); ctx.lineTo(bx - 4, by);
+          ctx.closePath();
+          ctx.fill();
+        } else if (c.team === 'enemy') {
+          // Tiny altitude stalk above/below radar dot (classic BF2 3D radar cue)
+          const altOff = THREE.MathUtils.clamp(-upD / 160, -5, 5);
+          if (Math.abs(altOff) > 1.2) {
+            ctx.strokeStyle = 'rgba(255, 110, 100, 0.55)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(bx, by);
+            ctx.lineTo(bx, by + altOff);
+            ctx.stroke();
+          }
+          ctx.fillStyle = '#ff4844';
+          ctx.beginPath();
+          ctx.arc(bx, by + altOff, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = '#62dcff';
+          ctx.beginPath();
+          ctx.arc(bx, by, 2.0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Center player ship chevron
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(rx, ry - 5.5);
+      ctx.lineTo(rx + 4, ry + 4);
+      ctx.lineTo(rx, ry + 1.8);
+      ctx.lineTo(rx - 4, ry + 4);
+      ctx.closePath();
+      ctx.fill();
+
+      // Subtle ship label tucked directly below the radar circle (shadowed for bright Hoth snow readability)
+      ctx.font = '700 9.5px "Segoe UI", Consolas, monospace';
+      ctx.shadowColor = 'rgba(2, 10, 24, 0.92)';
+      ctx.shadowBlur = 4;
+      ctx.fillStyle = '#c8f2ff';
+      ctx.textAlign = 'center';
+      ctx.fillText(s.name.toUpperCase(), rx, ry + R + 15);
+      ctx.restore();
+    }
+
+    // ------------------------------------------------------------------
+    // 2. CENTER CLASSIC BF2 CURVED COCKPIT ARCS & BORE RETICLE
+    // ------------------------------------------------------------------
+    const aim = this.project(s.pos.clone().addScaledVector(s.forward, 250));
+    const ax = aim.vis ? THREE.MathUtils.clamp(aim.x, w * 0.2, w * 0.8) : w * 0.5;
+    const ay = aim.vis ? THREE.MathUtils.clamp(aim.y, h * 0.2, h * 0.8) : h * 0.5;
+    const arcR = compact ? Math.min(82, h * 0.20) : Math.min(126, h * 0.19);
+
+    // Left Curved Cockpit Arcs: Shield (outer cyan) + Hull (inner green/amber/red)
+    // Angles go bottom-left -> top-left so bars fill bottom-to-top naturally!
+    const shColor = shFrac < 0.2 ? '#4498cc' : '#64ecff';
+    drawSegmentedArc(ax, ay, arcR, Math.PI * 0.80, Math.PI * 1.20, 12, shFrac, shColor, 'rgba(92,216,255,0.16)', 4.2);
+    drawSegmentedArc(ax, ay, arcR - 9, Math.PI * 0.83, Math.PI * 1.17, 10, hullFrac, hullColor, 'rgba(92,216,255,0.12)', 3.6);
+
+    // Right Curved Cockpit Arcs: Speed/Throttle (outer ice-blue) + Laser Heat (inner cyan->amber->red)
+    // Angles go bottom-right -> top-right so bars fill bottom-to-top!
+    const spdColor = s.boosting ? '#e4fdff' : '#7ae8ff';
+    const heatColor = s.overheated ? (Math.sin(t * 16) > 0 ? '#ff3428' : '#ff8c40') : heatFrac > 0.65 ? '#ffaa34' : '#58dcff';
+    drawSegmentedArc(ax, ay, arcR, Math.PI * 0.20, -Math.PI * 0.20, 12, spdFrac, spdColor, 'rgba(92,216,255,0.16)', 4.2);
+    drawSegmentedArc(ax, ay, arcR - 9, Math.PI * 0.17, -Math.PI * 0.17, 10, heatFrac, heatColor, 'rgba(92,216,255,0.12)', 3.6);
+
+    // Subtle crisp arc tip micro-readouts (desktop, shadowed for bright snow contrast)
+    if (!compact) {
+      ctx.save();
+      ctx.font = '700 9.5px "Segoe UI", Consolas, monospace';
+      ctx.shadowColor = 'rgba(2, 10, 24, 0.95)';
+      ctx.shadowBlur = 4;
+      ctx.fillStyle = '#d4f6ff';
+      ctx.textAlign = 'right';
+      ctx.fillText(`SHD ${Math.round(shFrac * 100)}`, ax - arcR * 0.78, ay + arcR * 0.68);
+      ctx.textAlign = 'left';
+      ctx.fillText(`${kmh} KM/H`, ax + arcR * 0.78, ay + arcR * 0.68);
+      ctx.restore();
+    }
+
+    // Classic Battlefront II Central Bore Sight + Lead Diamond + Missile Lock Box
+    const lead = assault.leadPoint(s.pos, s.forward, 560 + s.speed);
+    const lp = lead ? this.project(lead.point) : null;
+    const onTarget = !!(lp && lp.vis && Math.hypot(lp.x - ax, lp.y - ay) < 26);
+
+    ctx.save();
+    // Dark outline shadow so bore reticle is razor-sharp on bright Hoth snow
+    ctx.strokeStyle = 'rgba(4, 14, 28, 0.65)';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.arc(ax, ay, 16, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = onTarget ? '#ff7a48' : 'rgba(116, 236, 255, 0.92)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(ax, ay, 16, 0, Math.PI * 2);
+    ctx.stroke();
+    // 4 classic BF2 inward bore ticks
+    ctx.beginPath();
+    ctx.moveTo(ax - 22, ay); ctx.lineTo(ax - 11, ay);
+    ctx.moveTo(ax + 11, ay); ctx.lineTo(ax + 22, ay);
+    ctx.moveTo(ax, ay - 22); ctx.lineTo(ax, ay - 11);
+    ctx.moveTo(ax, ay + 11); ctx.lineTo(ax, ay + 22);
+    ctx.stroke();
+    ctx.fillStyle = onTarget ? '#ffe280' : '#ffffff';
+    ctx.beginPath();
+    ctx.arc(ax, ay, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Lead indicator diamond + subtle tether line from target
+    if (lp && lp.vis) {
+      if (s.lock.target && s.lock.target.alive) {
+        const tp = this.project(s.lock.target.pos);
+        if (tp.vis) {
+          ctx.strokeStyle = 'rgba(255, 216, 79, 0.35)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(tp.x, tp.y);
+          ctx.lineTo(lp.x, lp.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+      ctx.strokeStyle = '#ffd84f';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(lp.x, lp.y - 8);
+      ctx.lineTo(lp.x + 8, lp.y);
+      ctx.lineTo(lp.x, lp.y + 8);
+      ctx.lineTo(lp.x - 8, lp.y);
+      ctx.closePath();
+      ctx.stroke();
+    }
+
+    // Auto-targeting missile lock-on rotating corner bracket
+    if (s.lock.target && s.lock.target.alive) {
+      const lb = this.project(s.lock.target.pos);
+      if (lb.vis) {
+        const locked = s.lock.t >= 1;
+        const sz = locked ? 20 : 34 - s.lock.t * 14;
+        const b = sz * 0.42;
+        ctx.save();
+        ctx.translate(lb.x, lb.y);
+        if (!locked) ctx.rotate((1 - s.lock.t) * 0.7);
+        ctx.strokeStyle = locked ? '#ff4a3d' : '#ffaa38';
+        ctx.lineWidth = locked ? 2.2 : 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-sz, -sz + b); ctx.lineTo(-sz, -sz); ctx.lineTo(-sz + b, -sz);
+        ctx.moveTo(sz - b, -sz); ctx.lineTo(sz, -sz); ctx.lineTo(sz, -sz + b);
+        ctx.moveTo(-sz, sz - b); ctx.lineTo(-sz, sz); ctx.lineTo(-sz + b, sz);
+        ctx.moveTo(sz - b, sz); ctx.lineTo(sz, sz); ctx.lineTo(sz, sz - b);
+        ctx.stroke();
+        if (locked) {
+          ctx.font = '800 9px "Segoe UI", Consolas, monospace';
+          ctx.fillStyle = '#ff7260';
+          ctx.textAlign = 'center';
+          ctx.fillText('LOCK', 0, -sz - 6);
+        }
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+
+    // ------------------------------------------------------------------
+    // 3. BOTTOM-LEFT CLASSIC BF2 SHIP SCHEMATIC & SHIELD/HULL WIDGET
+    // ------------------------------------------------------------------
+    const padX = compact ? 10 : 16;
+    const bottomY = touchOn ? h - 252 : h - (compact ? 18 : 26);
+    const blW = compact ? 174 : 212;
+    const blH = compact ? 58 : 66;
+    const blX = padX;
+    const blY = bottomY - blH;
+    drawHoloBox(blX, blY, blW, blH, 10);
+
+    // Top-down translucent holo ship silhouette with live shield aura & hull color
+    ctx.save();
+    const sx = blX + (compact ? 28 : 34);
+    const sy = blY + blH * 0.52;
+    if (shFrac > 0.04) {
+      ctx.strokeStyle = `rgba(92, 232, 255, ${0.28 + shFrac * 0.62})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, 20, 22, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.fillStyle = hullFrac > 0.5 ? 'rgba(92, 224, 255, 0.34)' : hullFrac > 0.25 ? 'rgba(255, 184, 56, 0.42)' : 'rgba(255, 62, 56, 0.52)';
+    ctx.strokeStyle = hullColor;
+    ctx.lineWidth = 1.4;
+    const v = s.variant;
+    ctx.beginPath();
+    if (v === 'tie_interceptor' || v === 'tie_bomber' || v === 'vulture') {
+      // Twin-panel TIE silhouette
+      ctx.rect(sx - 13, sy - 13, 3.5, 26);
+      ctx.rect(sx + 9.5, sy - 13, 3.5, 26);
+      ctx.moveTo(sx - 9.5, sy); ctx.lineTo(sx + 9.5, sy);
+      ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+    } else if (v === 'awing' || v === 'vwing') {
+      // Wedge interceptor silhouette
+      ctx.moveTo(sx, sy - 15);
+      ctx.lineTo(sx + 13, sy + 12);
+      ctx.lineTo(sx + 4, sy + 8);
+      ctx.lineTo(sx - 4, sy + 8);
+      ctx.lineTo(sx - 13, sy + 12);
+      ctx.closePath();
+    } else {
+      // Classic X-Wing / ARC-170 / Y-Wing swept starfighter silhouette
+      ctx.moveTo(sx, sy - 16);
+      ctx.lineTo(sx + 3.5, sy - 2);
+      ctx.lineTo(sx + 15, sy + 7);
+      ctx.lineTo(sx + 14, sy + 11);
+      ctx.lineTo(sx + 3.5, sy + 8);
+      ctx.lineTo(sx + 3, sy + 14);
+      ctx.lineTo(sx - 3, sy + 14);
+      ctx.lineTo(sx - 3.5, sy + 8);
+      ctx.lineTo(sx - 14, sy + 11);
+      ctx.lineTo(sx - 15, sy + 7);
+      ctx.lineTo(sx - 3.5, sy - 2);
+      ctx.closePath();
+    }
+    ctx.fill();
+    ctx.stroke();
+
+    // Flashing red damage marker on failing engine when hull < 45%
+    if (hullFrac < 0.45 && Math.sin(t * 14) > -0.2) {
+      ctx.fillStyle = '#ff4238';
+      ctx.beginPath();
+      ctx.arc(sx - 6, sy + 9, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Horizontal segmented SHIELD & HULL bars beside silhouette
+    const barX = blX + (compact ? 56 : 68);
+    const barW = blW - (compact ? 66 : 80);
+    const drawMiniBar = (y: number, label: string, pct: number, col: string) => {
+      ctx.font = '700 9px "Segoe UI", Consolas, monospace';
+      ctx.fillStyle = '#a8e6ff';
+      ctx.textAlign = 'left';
+      ctx.fillText(label, barX, y);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(`${Math.round(pct * 100)}%`, barX + barW, y);
+      const by = y + 4;
+      ctx.fillStyle = 'rgba(110, 205, 255, 0.14)';
+      ctx.fillRect(barX, by, barW, 6);
+      ctx.fillStyle = col;
+      ctx.fillRect(barX, by, barW * THREE.MathUtils.clamp(pct, 0, 1), 6);
+    };
+    drawMiniBar(blY + (compact ? 18 : 21), 'SHIELD', shFrac, '#5ae8ff');
+    drawMiniBar(blY + (compact ? 41 : 47), 'HULL', hullFrac, hullColor);
+    ctx.restore();
+
+    // ------------------------------------------------------------------
+    // 4. BOTTOM-RIGHT CLASSIC BF2 WEAPONS, BOOST & FLIGHT PANEL
+    // ------------------------------------------------------------------
+    const brW = compact ? 182 : 224;
+    const brH = blH;
+    const brX = w - padX - brW;
+    const brY = bottomY - brH;
+    drawHoloBox(brX, brY, brW, brH, 10);
+
+    ctx.save();
+    const wx = brX + 12;
+    const ww = brW - 24;
+    // Row 1: Primary Laser Energy / Heat
+    ctx.font = '700 9px "Segoe UI", Consolas, monospace';
+    ctx.fillStyle = s.overheated ? '#ff5248' : '#a8e6ff';
+    ctx.textAlign = 'left';
+    ctx.fillText(s.overheated ? 'LASERS OVERHEAT' : 'LASER CANNONS', wx, brY + 16);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#e8f8ff';
+    ctx.fillText(`${kmh} KM/H`, wx + ww, brY + 16);
+
+    // Segmented laser heat cells
+    const segs = 12;
+    const segW = (ww - (segs - 1) * 2) / segs;
+    const litHeat = Math.round(heatFrac * segs);
+    for (let i = 0; i < segs; i++) {
+      const col = i < litHeat ? (i >= 9 ? '#ff4438' : i >= 6 ? '#ffaa34' : '#58dcff') : 'rgba(110, 205, 255, 0.14)';
+      ctx.fillStyle = col;
+      ctx.fillRect(wx + i * (segW + 2), brY + 20, segW, 5);
+    }
+
+    // Row 2: Secondary Ordinance (Proton Torpedoes / Concussion Missiles) + Reload Bar
+    const secName = v === 'tie_interceptor' || v === 'awing' || v === 'vulture' ? 'CONCUSSION MSL' : 'PROTON TORPEDO';
+    const readyFrac = s.missileCD <= 0 ? 1 : THREE.MathUtils.clamp(1 - s.missileCD / Math.max(0.1, s.spec.missileCD), 0, 1);
+    const secStatus = s.missileCD > 0 ? 'RELOAD' : s.lock.target && s.lock.t >= 1 ? 'LOCKED' : 'READY';
+    const secCol = s.missileCD > 0 ? '#78b4d8' : s.lock.target && s.lock.t >= 1 ? '#ff7a42' : '#58f0ff';
+    ctx.fillStyle = '#a8e6ff';
+    ctx.textAlign = 'left';
+    ctx.fillText(secName, wx, brY + 37);
+    ctx.fillStyle = secCol;
+    ctx.textAlign = 'right';
+    ctx.fillText(secStatus, wx + ww, brY + 37);
+    ctx.fillStyle = 'rgba(110, 205, 255, 0.14)';
+    ctx.fillRect(wx, brY + 41, ww, 4);
+    ctx.fillStyle = secCol;
+    ctx.fillRect(wx, brY + 41, ww * readyFrac, 4);
+
+    // Row 3: Boost mini-bar + Altitude / S-Foils tag
+    let altTag = assault.mapId === 'coruscant'
+      ? 'ORBIT'
+      : assault.mapId === 'death_star'
+        ? (s.pos.y < -2 ? 'TRENCH' : `ALT ${Math.max(0, Math.round(s.altitude))}M`)
+        : `ALT ${Math.max(0, Math.round(s.altitude))}M`;
+    if (s.variant === 'starfighter' || s.variant === 'arc170') {
+      altTag += s.sfoilOpen > 0.5 ? ' | S-FOILS' : ' | CRUISE';
+    }
+    ctx.fillStyle = s.boosting ? '#ffffff' : '#80dcff';
+    ctx.textAlign = 'left';
+    ctx.fillText('BOOST', wx, brY + 57);
+    ctx.fillStyle = 'rgba(110, 205, 255, 0.16)';
+    ctx.fillRect(wx + 38, brY + 51, 52, 5);
+    ctx.fillStyle = s.boosting ? '#e4fdff' : '#4ce0ff';
+    ctx.fillRect(wx + 38, brY + 51, 52 * boostFrac, 5);
+    ctx.fillStyle = '#9be2ff';
+    ctx.textAlign = 'right';
+    ctx.fillText(altTag, wx + ww, brY + 57);
+    ctx.restore();
   }
 
   /** Dual-stick Skater XL visualiser (Left Foot + Right Foot). */
