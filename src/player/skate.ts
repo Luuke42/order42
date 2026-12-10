@@ -596,8 +596,8 @@ export class Skate {
       this.grab = 'none';
     }
 
-    // Manual early catch on L3 / R3 click (also stops continuous multi-flip immediately!)
-    if (this.trick && !this.trick.caught && (inp.padPressed(PAD.L3) || inp.padPressed(PAD.R3))) {
+    // Manual early catch on R3 click (also stops continuous multi-flip immediately!)
+    if (this.trick && !this.trick.caught && inp.padPressed(PAD.R3)) {
       const minReady = this.trick.continuousFlip
         ? Math.abs(this.boardRoll) >= Math.PI * 1.4
         : this.trick.t > this.trick.dur * 0.70;

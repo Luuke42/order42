@@ -55,6 +55,7 @@ const css = `
 #hud.assault-on #toasts{top:64px}
 #hud.assault-on #zone,#hud.assault-on #vitals,#hud.assault-on #vehicle,#hud.assault-on #cross,#hud.assault-on #lead,#hud.assault-on #lockbox{display:none !important}
 #hud.assault-on #hint{background:rgba(6,18,36,.42);border-color:rgba(112,216,255,.24);color:#a4e2ff;opacity:.68}
+#hud.ui-hidden > *:not(#lensFx):not(#help):not(#bigmapWrap){display:none !important}
 #prompt{bottom:96px;left:50%;transform:translateX(-50%);font-size:11.5px;padding:5px 14px;display:none;letter-spacing:.05em;text-transform:uppercase;border-left:2.5px solid #ffd84f}
 #cross{position:absolute;width:24px;height:24px;margin:-12px 0 0 -12px;border:1.5px solid rgba(110,240,255,.88);border-radius:50%;display:none;box-shadow:0 0 6px rgba(95,240,255,.45)}
 #cross:after{content:'';position:absolute;left:50%;top:50%;width:3px;height:3px;margin:-1.5px;background:#fff;border-radius:2px}
@@ -145,6 +146,7 @@ export class HUD {
   lensFx: LensFX;
   showBig = false;
   showHelp = false;
+  uiHidden = false;
   zone = '';
 
   constructor(private game: Game, terrain: Terrain) {
@@ -319,6 +321,14 @@ export class HUD {
   }
 
   toggleHelp(v?: boolean) { this.showHelp = v ?? !this.showHelp; this.show('help', this.showHelp); }
+  toggleUiHidden(v?: boolean) {
+    if (this.game.input.isMobile) return;
+    this.uiHidden = v ?? !this.uiHidden;
+    this.el['hud'].classList.toggle('ui-hidden', this.uiHidden);
+    if (!this.uiHidden) {
+      this.toast('UI visible (J / L3 to hide)', '#88dcff');
+    }
+  }
   toggleMap(v?: boolean) {
     this.showBig = v ?? !this.showBig;
     this.el['bigmapWrap'].style.display = this.showBig ? 'flex' : 'none';
@@ -334,7 +344,12 @@ export class HUD {
   update(dt: number) {
     this.el['hud'].style.display = this.game.started ? 'block' : 'none';
     if (!this.game.started) return;
+    if (this.game.input.isMobile && this.uiHidden) {
+      this.uiHidden = false;
+      this.el['hud'].classList.remove('ui-hidden');
+    }
     this.lensFx.update(dt);
+    if (this.uiHidden && !this.showBig && !this.showHelp) return;
     const game = this.game, p = game.player, mode = p.mode, inp = game.input;
     const pos = game.focusPos();
 
@@ -571,34 +586,34 @@ export class HUD {
       if (m === 'hover') {
         const isPod = this.game.activeHover?.kind === 'podracer';
         return isPod
-          ? 'RT gas | LT brake | LS steer | LB/RB or RS tilt | A/L3 boost | hold B repair | X reset | Y exit'
-          : 'RT throttle | LT airbrake | LS steer | A/B drift | RB/L3 boost | X reset | Y dismount';
+          ? 'RT gas | LT brake | LS steer | LB/RB or RS tilt | A boost | hold B repair | X reset | Y exit | L3 hide UI'
+          : 'RT throttle | LT airbrake | LS steer | A/B drift | RB boost | X reset | Y dismount | L3 hide UI';
       }
       if (m === 'ship') {
         const isFirespray = this.game.ship?.variant === 'firespray';
         return isFirespray
-          ? 'LS throttle/roll | RS pitch/yaw | LT zoom | LB seismic charge | RB rockets | RT lasers | R3 cockpit'
-          : 'LS throttle/roll | RS pitch/yaw | LT zoom | LB boost | RB rockets | RT lasers | Left S-foils | R3 cockpit';
+          ? 'LS throttle/roll | RS pitch/yaw | LT zoom | LB seismic charge | RB rockets | RT lasers | R3 cockpit | L3 hide UI'
+          : 'LS throttle/roll | RS pitch/yaw | LT zoom | LB boost | RB rockets | RT lasers | Left S-foils | R3 cockpit | L3 hide UI';
       }
       return this.game.player.saberOn
-        ? 'Square/X attack | L2 block+zoom | R3 stance | L1/R1 Force | R2 cast | Circle roll | Right holster | Options menu'
-        : 'LS move | RS look | Square attack | L1/R1 Force | R2 cast | Triangle vehicle | Down board | Options menu';
+        ? 'Square/X attack | L2 block+zoom | R3 stance | L1/R1 Force | R2 cast | Circle roll | L3 hide UI | Options menu'
+        : 'LS move | RS look | Square attack | L1/R1 Force | R2 cast | Triangle vehicle | L3 hide UI | Options menu';
     }
-    if (m === 'skate') return 'W push | S brake | A/D carve | Space ollie | Q-P flips | Z/C/V grabs | B step off | Esc menu';
-    if (m === 'car') return 'W/S gas/brake | A/D steer | Space handbrake | E/Q shift | R reset | F exit | Esc menu';
+    if (m === 'skate') return 'W push | S brake | A/D carve | Space ollie | Q-P flips | Z/C/V grabs | B step off | J hide UI | Esc menu';
+    if (m === 'car') return 'W/S gas/brake | A/D steer | Space handbrake | E/Q shift | R reset | F exit | J hide UI | Esc menu';
     if (m === 'hover') {
       const isPod = this.game.activeHover?.kind === 'podracer';
       return isPod
-        ? 'W/S gas/brake | A/D or Mouse steer | Q/E (or RMB+Mouse) tilt | Shift boost | hold C repair | R reset | F exit'
-        : 'W/S throttle/airbrake | A/D steer | Space drift | Shift boost | R reset | F dismount | Esc menu';
+        ? 'W/S gas/brake | A/D or Mouse steer | Q/E (or RMB+Mouse) tilt | Shift boost | hold C repair | R reset | J hide UI'
+        : 'W/S throttle/airbrake | A/D steer | Space drift | Shift boost | R reset | F dismount | J hide UI | Esc menu';
     }
     if (m === 'ship') {
       const isFirespray = this.game.ship?.variant === 'firespray';
       return isFirespray
-        ? 'Space lift off | Mouse steer | A/D roll | W/S throttle | RMB zoom | Shift seismic charge | E rockets | C cockpit | F land'
-        : 'Space lift off | Mouse steer | A/D roll | W/S throttle | RMB zoom | Shift boost | E rockets | X S-foils | C cockpit | F land';
+        ? 'Space lift off | Mouse steer | A/D roll | W/S throttle | RMB zoom | Shift seismic | E rockets | C cockpit | J hide UI'
+        : 'Space lift off | Mouse steer | A/D roll | W/S throttle | RMB zoom | Shift boost | E rockets | X S-foils | C cockpit | J hide UI';
     }
-    return 'LMB attack (3-hit dir combo) | RMB block+zoom | Wheel stance | Q/E Force | F/V cast | Ctrl Flash | Esc menu';
+    return 'LMB attack (3-hit dir combo) | RMB block+zoom | Wheel stance | Q/E Force | F/V cast | Ctrl Flash | J hide UI | Esc menu';
   }
 
   private carPanel() {
@@ -1405,6 +1420,6 @@ const HELP_HTML = `<h3 style="margin:0 0 8px;letter-spacing:.06em;text-transform
 <tr><td>Order 66 Campaign</td><td>5-act story mission with <b>auto-saving checkpoints</b>: Burning Jedi Temple, Rainy Cyberpunk City (Speeder Bike), Bioluminescent Alien Jungle (ARC-170), Orbital Space Battle, Abandoned Ice Moon Temple and Holocron.</td></tr>
 <tr><td>Skateboard (Meridian Isle)</td><td><b>Pad:</b> <b>LS = Left Foot</b>, <b>RS = Right Foot</b> | <b>LT/RT</b> carve | <b>A/X</b> dual-foot push | <b>LB/RB</b> 12 grabs | D-pad Left Skater XL / Skate 3 | Y/Down off<br><b>KB:</b> W/S push/brake | A/D carve | Space ollie | Q-P flips | Z/C/V + WASD grabs | B off</td></tr>
 <tr><td>Vehicles &amp; Starfighters</td><td><b>Car / Speeder / Podracer:</b> WASD / RT+LT+LS | Podracer Q/E or L1/R1 tilt, Shift/A boost, hold C/B repair | F / Triangle exit<br><b>Starfighters:</b> Space/A lift off | Mouse/RS pitch &amp; yaw | A/D &amp; LS roll/throttle | RMB/L2 zoom | Shift/L1 boost | E/R1 auto-rockets | LMB/R2 lasers | X/Left S-foils | F/Triangle land. Shields regenerate after a cooldown; hull damage is permanent.</td></tr>
-<tr><td>Menu &amp; Debug</td><td><b>Esc / Options (Start)</b> opens the centered-left menu (Level Selection, Options, Debug Vehicle Spawner) | Hotkeys: <b>F1-F9</b> spawn vehicles | <b>M / Share</b> Fast-Travel Map</td></tr>
+<tr><td>Menu &amp; Debug</td><td><b>Esc / Options (Start)</b> opens the centered-left menu (Level Selection, Options, Debug Vehicle Spawner) | <b>J (or F10) / L3</b> Hide UI | Hotkeys: <b>F1-F9</b> spawn vehicles | <b>M / Share</b> Fast-Travel Map</td></tr>
 </table>
 <p style="margin:8px 0 0;opacity:.78">Escape Order 42 - open-source prototype, no data collected. Character: Quaternius UAL (CC0).</p>`;

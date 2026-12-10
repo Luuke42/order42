@@ -275,7 +275,6 @@ abstract class HoverBase implements HoverCraft {
       this.occupied &&
       (inp.down('ShiftLeft') ||
         inp.down('ShiftRight') ||
-        inp.padDown(PAD.L3) ||
         inp.padDown(PAD.RB));
 
     if (this.overheated) {
@@ -1822,8 +1821,7 @@ export class Podracer extends HoverBase {
       !repairHeld &&
       (inp.down('ShiftLeft') ||
         inp.down('ShiftRight') ||
-        inp.padDown(PAD.A) ||
-        inp.padDown(PAD.L3));
+        inp.padDown(PAD.A));
 
     if (repairHeld) {
       // Dedicated Repair droids: cancels boost, caps throttle/speed to ~45%, rapidly cools & welds integrity

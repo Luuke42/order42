@@ -719,7 +719,7 @@ export class Game {
             this.setMode('hover');
             this.hud.toast(
               inp.usingGamepad
-                ? `${hover.name} - RT throttle | LT brake | LS steer | RB/L3 boost | Y exit`
+                ? `${hover.name} - RT throttle | LT brake | LS steer | RB boost | Y exit`
                 : `${hover.name} - W/S throttle/brake | A/D steer | Shift boost | F exit`,
               hover.kind === 'podracer' ? '#ff90ff' : '#70f0ff',
             );
@@ -974,6 +974,9 @@ export class Game {
       if (inp.pressed('F9')) this.spawnNear('arc170');
     }
 
+    if (!inp.isMobile && this.started && !this.paused && (inp.pressed('KeyJ') || inp.pressed('F10') || inp.padPressed(PAD.L3))) {
+      this.hud.toggleUiHidden();
+    }
     if (inp.pressed('KeyH')) this.hud.toggleHelp();
     if (!this.order66?.active && !this.assault?.active && !this.nonnah?.active && (inp.pressed('KeyM') || inp.padPressed(PAD.BACK))) this.hud.toggleMap();
     if (inp.pressed('KeyN')) {

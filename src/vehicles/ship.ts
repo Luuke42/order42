@@ -596,8 +596,8 @@ export class Ship {
     // Zoom in: LT (gamepad) or RMB (mouse) — tightens FOV and precision aim like Battlefront II!
     this.zooming = inp.mouseDown(2) || inp.pad.lt > 0.35 || inp.padDown(PAD.LT);
 
-    // Boost (or Seismic Charge on Firespray Gunship!): LB, L3, A, or Shift
-    const boostInput = inp.down('ShiftLeft') || inp.down('ShiftRight') || inp.padDown(PAD.LB) || inp.padDown(PAD.L3) || inp.padDown(PAD.A);
+    // Boost (or Seismic Charge on Firespray Gunship!): LB, A, or Shift (L3 toggles Hide UI)
+    const boostInput = inp.down('ShiftLeft') || inp.down('ShiftRight') || inp.padDown(PAD.LB) || inp.padDown(PAD.A);
     if (this.variant === 'firespray') {
       this.boosting = false;
       if (boostInput && !this.seismicTriggerHeld && this.boost >= 99.5) {

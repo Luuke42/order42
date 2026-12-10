@@ -1410,7 +1410,7 @@ export class Player {
       let wx = fx * mv.y + rx * mv.x, wz = fz * mv.y + rz * mv.x;
       const ml = Math.hypot(wx, wz);
       if (ml > 1) { wx /= ml; wz /= ml; }
-      const sprint = inp.down('ShiftLeft') || inp.down('ShiftRight') || inp.padDown(PAD.L3);
+      const sprint = inp.down('ShiftLeft') || inp.down('ShiftRight');
       this.sprintHeld = sprint;
       if (this.flashActive) this.flashCharge = Math.min(1, this.flashCharge + h * 3.1);
       else this.flashCharge = Math.max(0, this.flashCharge - h * 4.5);
