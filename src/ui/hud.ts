@@ -361,7 +361,7 @@ export class HUD {
     this.zone = inAssault
       ? game.assault.getStatus().mapName
       : inNonnah
-        ? 'Barkhesh Canyon'
+        ? 'Chorax Lake Basin'
         : inPodrace
           ? 'Tatooine / Boonta Eve'
           : inSpace
@@ -551,11 +551,11 @@ export class HUD {
       this.show('waypoint', false);
     } else if (inNonnah && game.nonnah) {
       const obj = game.nonnah.getObjective();
-      this.set('zoneName', 'Barkhesh / The Search for the Nonnah');
+      this.set('zoneName', 'Chorax / The Search for the Nonnah');
       this.el['missionObj'].style.left = 'auto';
       this.el['missionObj'].style.right = 'max(10px,env(safe-area-inset-right))';
       this.el['missionObj'].style.top = 'max(10px,env(safe-area-inset-top))';
-      this.set('missionObj', `<div class="mTag">ROGUE SQUADRON / MISSION 02</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`, true);
+      this.set('missionObj', `<div class="mTag">ROGUE SQUADRON / MISSION 03</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`, true);
       if (!obj.completed && !obj.failed && obj.waypoint) {
         const dist = Math.round(pos.distanceTo(obj.waypoint));
         const wpProj = obj.waypoint.clone().project(game.camera);

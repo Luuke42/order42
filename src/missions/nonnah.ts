@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import type { Game } from '../game';
 import type { Bolt } from '../fx/bolts';
+import type { FoilPivot } from '../entities/shipMeshes';
 import type { SpaceRadarContact, SpaceTarget } from '../world/space';
-import { clamp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
+import { clamp, damp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
 import { buildFotgFighterMesh, cloneFotgModel } from '../entities/fotgModels';
 import { HullDebrisField } from '../fx/spaceFx';
 
@@ -15,6 +16,7 @@ export interface NonnahObjective {
   completed: boolean;
   failed: boolean;
   medal: 'GOLD' | 'SILVER' | 'BRONZE' | null;
+  nonnahHullPct: number;
   convoyAlive: number;
   convoyTotal: number;
   convoyPct: number;
@@ -22,9 +24,21 @@ export interface NonnahObjective {
   elapsed: number;
 }
 
-interface CanyonEnemy {
+interface AtAtHeadRig {
+  mesh: THREE.Mesh;
+  posAttr: THREE.BufferAttribute;
+  indices: Uint32Array;
+  restPos: Float32Array;
+  weights: Float32Array;
+  pivotY: number;
+  pivotZ: number;
+  lastYaw: number;
+  lastPitch: number;
+}
+
+interface ChoraxEnemy {
   id: string;
-  kind: 'probe' | 'turret' | 'missile_turret' | 'radar' | 'atst' | 'tie_fighter' | 'tie_interceptor' | 'tie_bomber';
+  kind: 'probe' | 'turret' | 'atat' | 'tie_fighter' | 'tie_interceptor' | 'tie_bomber';
   name: string;
   group: THREE.Group;
   pos: THREE.Vector3;
@@ -38,16 +52,10 @@ interface CanyonEnemy {
   fireCD: number;
   phase: number;
   wave: number;
+  headRig?: AtAtHeadRig | null;
+  stopDist?: number;
+  fallT?: number;
   target: SpaceTarget;
-}
-
-interface ConvoyTruck {
-  group: THREE.Group;
-  pos: THREE.Vector3;
-  hp: number;
-  maxHp: number;
-  alive: boolean;
-  zOffset: number;
 }
 
 interface Wingman {
@@ -69,56 +77,69 @@ interface MissionBolt {
   fromAlly: boolean;
 }
 
-const START_Z = 1720;
-const NONNAH_Z = 120;
-const EXTRACT_Z = -1720;
+const START_Z = 1680;
+const LAKE_Z = -180;
+const ESCAPE_Z = -1720;
+const WATER_Y = 12.5;
 
-/** Sweeping 4.4 km golden-ochre Barkhesh canyon centerline X(z). */
-export function barkheshCenterX(z: number): number {
-  return Math.sin(z * 0.0022) * 240 + Math.cos(z * 0.00115 + 0.5) * 110;
+/** Winding Chorax misty river & lake canyon centerline X(z). */
+export function choraxCenterX(z: number): number {
+  return Math.sin(z * 0.0021) * 230 + Math.cos(z * 0.0012 + 0.4) * 115;
 }
 
-/** Full-scale Rogue Squadron Barkhesh canyon, mesas, crash basin & extraction valley heightfield. */
-export function barkheshHeightAt(x: number, z: number): number {
-  const cx = barkheshCenterX(z);
+/** Backward-compatible alias. */
+export const barkheshCenterX = choraxCenterX;
+
+/** Misty Chorax mountain valley, central crash lagoon & northern escape gorge heightfield. */
+export function choraxHeightAt(x: number, z: number): number {
+  const cx = choraxCenterX(z);
   const dx = Math.abs(x - cx);
 
-  // Broad natural valley basins around Start Pass, Nonnah Crash Basin, Mid Garrison & Extraction Base
   const startBowl = Math.exp(-Math.pow((z - START_Z) / 260, 2));
-  const crashBowl = Math.exp(-Math.pow((z - NONNAH_Z) / 270, 2));
-  const midBowl = Math.exp(-Math.pow((z + 820) / 220, 2));
-  const baseBowl = Math.exp(-Math.pow((z - EXTRACT_Z) / 310, 2));
-  const halfFloor = 92 + startBowl * 95 + crashBowl * 155 + midBowl * 85 + baseBowl * 165;
+  const lakeBowl = Math.exp(-Math.pow((z - LAKE_Z) / 420, 2));
+  const northBowl = Math.exp(-Math.pow((z - ESCAPE_Z) / 340, 2));
+  const halfFloor = 95 + startBowl * 95 + lakeBowl * 255 + northBowl * 155;
 
-  // Branching side canyon cut near z = +920 and z = -420 for classic Rogue Squadron flanking routes
-  const sideCut1 = Math.exp(-Math.pow((z - 920) / 110, 2)) * smoothstep(90, 480, x - cx);
-  const sideCut2 = Math.exp(-Math.pow((z + 420) / 115, 2)) * smoothstep(90, 520, cx - x);
-  const effectiveDx = Math.max(0, dx - (sideCut1 + sideCut2) * 160);
+  // Secluded eastern island sandbar inside Chorax Lake where the Lambda Shuttle Nonnah crashed!
+  const coveDx = x - (choraxCenterX(LAKE_Z) + 128);
+  const coveDz = z - LAKE_Z;
+  const coveDist = Math.hypot(coveDx, coveDz);
+  const sandbar = Math.exp(-Math.pow(coveDist / 82, 2)) * 9.8;
 
-  const wallT = smoothstep(halfFloor, halfFloor + 165, effectiveDx);
-  const mesaNoise = fbm(x * 0.0024 + 5.2, z * 0.0024 - 2.8, 4);
-  const ridgeDetail = fbm(x * 0.011, z * 0.011, 2) * 9.5;
+  const sideCut = Math.exp(-Math.pow((z - 640) / 130, 2)) * smoothstep(85, 460, x - cx);
+  const effectiveDx = Math.max(0, dx - sideCut * 150);
 
-  // Dramatic 145..235 m terraced sandstone mesas rising on both sides of the canyon
-  const rawMesa = 148 + mesaNoise * 92;
-  const terrace = Math.round(rawMesa / 34) * 34 * 0.38 + rawMesa * 0.62;
-  const floorH = 10.0 + Math.sin(z * 0.0048) * 2.2 + ridgeDetail * 0.28;
-  return lerp(floorH, terrace + ridgeDetail, wallT);
+  const wallT = smoothstep(halfFloor, halfFloor + 175, effectiveDx);
+  const mtnNoise = fbm(x * 0.0023 + 3.7, z * 0.0023 - 1.9, 4);
+  const crag = fbm(x * 0.012, z * 0.012, 2) * 10.5;
+
+  const mountainH = 152 + mtnNoise * 98 + crag;
+  // Shallow misty lake bed around WATER_Y = 12.5, with sandbar rising to ~15.8m at the Nonnah crash site
+  const lakeDip = lakeBowl * 3.2;
+  const floorH = 12.2 - lakeDip + sandbar + Math.sin(z * 0.0055) * 1.4 + crag * 0.16;
+  return lerp(floorH, mountainH, wallT);
 }
 
+/** Backward-compatible alias. */
+export const barkheshHeightAt = choraxHeightAt;
+
 /**
- * Full-scale replication of Mission 2 from Star Wars: Rogue Squadron 3D (1998):
- * "The Search for the Nonnah" - Chorax System, Planet Barkhesh
+ * Full-scale replication of Mission 3 from Star Wars: Rogue Squadron 3D (1998):
+ * "The Search for the Nonnah" - Planet Chorax
  *
- *  4.4 km x 4.2 km terraced canyon network with natural sandstone arches, river gorge,
- *  Imperial radar outposts, crashed CR90 Corvette Nonnah, 4-vehicle Rebel hover-convoy,
- *  3 active Rogue Squadron X-Wing wingmen, 52 Imperial enemies across 4 escalating stages,
- *  and classic Rogue Squadron Gold / Silver / Bronze medal scoring.
+ * Phase 1 (Search): Fly through the misty Chorax river valleys & lake basin past patrolling
+ *   TIE Fighters and Viper Probe Droids to locate the downed Rebel-captured Lambda-class shuttle Nonnah.
+ * Phase 2 (Defend): Protect the stranded Lambda shuttle wreck against advancing Imperial AT-AT Walkers
+ *   and 3 escalating waves of patrolling TIE Fighters and shuttle-hunting TIE Bombers while crews
+ *   repair the sublight engines.
+ * Phase 3 (Liftoff & Escort): The Lambda shuttle unfolds its trihedral wings, ignites its sublight
+ *   engines, lifts off from the Chorax lagoon, and must be escorted through a final Imperial fighter
+ *   & bomber interception wave until it jumps safely into hyperspace!
  */
 export class NonnahMission {
   readonly group = new THREE.Group();
   active = false;
-  stage = 0; // 0: Canyon Approach, 1: Reach & Defend Nonnah, 2: Escort Convoy, 3: Final Blockade, 4: Complete
+  stage = 0; // 0: Search for Lambda Wreck, 1: Defend Wreck (Waves 1-3 + AT-ATs), 2: Liftoff & Escort, 3: Complete
   completed = false;
   failed = false;
   medal: 'GOLD' | 'SILVER' | 'BRONZE' | null = null;
@@ -126,24 +147,44 @@ export class NonnahMission {
   kills = 0;
 
   private built = false;
-  private enemies: CanyonEnemy[] = [];
-  private convoy: ConvoyTruck[] = [];
+  private enemies: ChoraxEnemy[] = [];
   private wingmen: Wingman[] = [];
   private bolts: MissionBolt[] = [];
-  private convoyZ = NONNAH_Z;
-  private convoyMoving = false;
+
+  // Downed / Flying Lambda-class Shuttle "Nonnah"
+  private nonnahGroup = new THREE.Group();
+  private nonnahModelRoot: THREE.Group | null = null;
+  private nonnahFoils: FoilPivot[] = [];
+  private nonnahPlumes: THREE.Group[] = [];
+  private nonnahCrashPos = new THREE.Vector3(choraxCenterX(LAKE_Z) + 128, 16, LAKE_Z);
+  private nonnahPos = new THREE.Vector3();
+  private nonnahVel = new THREE.Vector3();
+  private nonnahQuat = new THREE.Quaternion();
+  private searchZonePos = new THREE.Vector3(choraxCenterX(LAKE_Z) - 10, 48, LAKE_Z + 110);
+  private escapeJumpPos = new THREE.Vector3(choraxCenterX(ESCAPE_Z), 295, ESCAPE_Z);
+
+  private nonnahHp = 340;
+  private readonly nonnahMaxHp = 340;
+  private nonnahFoilOpen = 0; // 0 = folded UP in crashed pose, 1 = unfolded DOWN in trihedral flight V
+  private nonnahState: 'crashed' | 'liftoff' | 'escort' | 'jumped' | 'destroyed' = 'crashed';
+  private defendWave = 0; // 1..3 during Phase 2 siege
+  private defendTimer = 0;
+  private liftoffT = 0;
+  private jumpFlashSprite: THREE.Sprite | null = null;
+  private jumpFlashMat: THREE.SpriteMaterial | null = null;
+  private jumpFlashT = 0;
+
   private radioFlags = new Set<string>();
   private wavesTriggered = new Set<number>();
   private smokeAcc = 0;
+  private nonnahHitToastCD = 0;
   private savedSceneBeforeRender: THREE.Scene['onBeforeRender'] | null = null;
-  private nonnahPos = new THREE.Vector3(barkheshCenterX(NONNAH_Z) - 42, 16, NONNAH_Z);
-  private extractPos = new THREE.Vector3(barkheshCenterX(EXTRACT_Z), 14, EXTRACT_Z);
   private beaconRing: THREE.Mesh | null = null;
   private radarDishes: THREE.Object3D[] = [];
-  private rnd = mulberry32(19981207);
+  private rnd = mulberry32(19981203);
 
   constructor(private game: Game) {
-    this.group.name = 'mission-nonnah-barkhesh';
+    this.group.name = 'mission-nonnah-chorax';
     this.group.visible = false;
     this.game.scene.add(this.group);
   }
@@ -151,6 +192,7 @@ export class NonnahMission {
   enter(): void {
     if (this.game.order66?.active) this.game.order66.exit();
     if (this.game.assault?.active) this.game.assault.exit();
+    if (this.game.podrace?.active) this.game.podrace.exit();
 
     if (!this.built) {
       this.buildWorld();
@@ -175,8 +217,11 @@ export class NonnahMission {
     this.medal = null;
     this.elapsed = 0;
     this.kills = 0;
-    this.convoyZ = NONNAH_Z - 18;
-    this.convoyMoving = false;
+    this.defendWave = 0;
+    this.defendTimer = 0;
+    this.liftoffT = 0;
+    this.jumpFlashT = 0;
+    this.nonnahHitToastCD = 0;
     this.radioFlags.clear();
     this.wavesTriggered.clear();
     this.clearBolts();
@@ -186,7 +231,7 @@ export class NonnahMission {
     this.game.phys.suppressIsland = true;
     this.game.phys.extraObbs = [];
     this.game.phys.extraWalkables = [];
-    this.game.phys.floorOverride = (x, z) => barkheshHeightAt(x, z);
+    this.game.phys.floorOverride = (x, z) => Math.max(WATER_Y, choraxHeightAt(x, z));
     if (this.game.space) this.game.space.group.visible = false;
     if (this.game.enemies) {
       for (const f of this.game.enemies.fighters) f.group.visible = false;
@@ -199,8 +244,8 @@ export class NonnahMission {
       s.occupied = false;
       s.group.visible = s === xwing;
     }
-    const startX = barkheshCenterX(START_Z);
-    const startY = barkheshHeightAt(startX, START_Z) + 86;
+    const startX = choraxCenterX(START_Z);
+    const startY = Math.max(WATER_Y, choraxHeightAt(startX, START_Z)) + 88;
     this.game.activeShip = xwing;
     xwing.occupied = true;
     xwing.placeFlying(startX, startY, START_Z, Math.PI, 118);
@@ -226,7 +271,11 @@ export class NonnahMission {
 
     this.applyAtmosphere();
     this.game.hyperspace?.trigger(1.35);
-    this.radio('intro', 'RIEEKAN: Follow the Nonnah homing beacon through Barkhesh Canyon, Luke.', '#ffd84f');
+    this.radio(
+      'intro',
+      'RIEEKAN: The captured Lambda shuttle Nonnah went down in the Chorax fog. Find the wreck before the Empire does!',
+      '#ffd84f',
+    );
     this.game.audio.setMusic('assault');
   }
 
@@ -255,39 +304,41 @@ export class NonnahMission {
     if (world?.sky) world.sky.visible = false;
     if (this.game.space) this.game.space.group.visible = false;
 
-    if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0xc89f72);
-    else scene.background.setHex(0xc89f72);
-    if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0xbc9368, 280, 2150);
+    // Dense silver-teal Chorax swamp/lake valley fog
+    if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x93aeb6);
+    else scene.background.setHex(0x93aeb6);
+    if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0x93aeb6, 220, 1980);
     else {
-      scene.fog.color.setHex(0xbc9368);
-      scene.fog.near = 280;
-      scene.fog.far = 2150;
+      scene.fog.color.setHex(0x93aeb6);
+      scene.fog.near = 220;
+      scene.fog.far = 1980;
     }
     if (world?.sun) {
-      world.sun.color.setHex(0xffe2b2);
-      world.sun.intensity = 2.35;
+      world.sun.color.setHex(0xebf4f6);
+      world.sun.intensity = 2.15;
     }
     if (world?.hemi) {
-      world.hemi.color.setHex(0xf0d2a8);
-      world.hemi.groundColor.setHex(0x5b3d24);
-      world.hemi.intensity = 1.2;
+      world.hemi.color.setHex(0xc6dce2);
+      world.hemi.groundColor.setHex(0x364a3e);
+      world.hemi.intensity = 1.28;
     }
   }
 
   private buildWorld(): void {
-    const rnd = mulberry32(19980202);
+    const rnd = mulberry32(19980303);
     const mob = this.game.input.isMobile;
 
-    // 1. Vast Golden-Amber Barkhesh Sky Dome
+    // 1. Misty Chorax Sky Dome
     const c = document.createElement('canvas');
-    c.width = 4; c.height = 256;
+    c.width = 4;
+    c.height = 256;
     const ctx = c.getContext('2d')!;
     const grad = ctx.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0.0, '#445872');
-    grad.addColorStop(0.32, '#8d8475');
-    grad.addColorStop(0.54, '#d9b07d');
-    grad.addColorStop(0.74, '#b88554');
-    grad.addColorStop(1.0, '#6c492e');
+    grad.addColorStop(0.0, '#2e4656');
+    grad.addColorStop(0.32, '#62808e');
+    grad.addColorStop(0.56, '#9cb6be');
+    grad.addColorStop(0.76, '#8ea8ae');
+    grad.addColorStop(1.0, '#3e524a');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 4, 256);
     const skyTex = new THREE.CanvasTexture(c);
@@ -298,97 +349,105 @@ export class NonnahMission {
     );
     this.group.add(skyDome);
 
-    // 2. Massive 4.2 km x 4.6 km Barkhesh Canyon & Terraced Mesa Terrain
+    // 2. 4.2 km x 4.6 km Chorax Mountain Valley & Lake Basin Terrain
     const segX = mob ? 108 : 148;
     const segZ = mob ? 140 : 196;
     const terrainGeo = new THREE.PlaneGeometry(4200, 4600, segX, segZ);
     terrainGeo.rotateX(-Math.PI / 2);
     const pos = terrainGeo.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
-    const colRiver = new THREE.Color(0x3a6470);
-    const colRoad = new THREE.Color(0x8c7758);
-    const colFloor = new THREE.Color(0x696745);
-    const colCliff = new THREE.Color(0x9b5f38);
-    const colStrata = new THREE.Color(0xb87648);
-    const colMesa = new THREE.Color(0xc5925d);
+    const colLakeBed = new THREE.Color(0x2d4a4e);
+    const colSandbar = new THREE.Color(0x7c7860);
+    const colMoss = new THREE.Color(0x425b42);
+    const colSlate = new THREE.Color(0x525c62);
+    const colPeak = new THREE.Color(0x768288);
     const colTmp = new THREE.Color();
 
     for (let i = 0; i < pos.count; i++) {
       const vx = pos.getX(i);
       const vz = pos.getZ(i);
-      const h = barkheshHeightAt(vx, vz);
+      const h = choraxHeightAt(vx, vz);
       pos.setY(i, h);
 
-      const cx = barkheshCenterX(vz);
-      const dx = vx - cx;
-      const adx = Math.abs(dx);
-      const riverX = cx - 44 + Math.sin(vz * 0.008) * 14;
-      if (Math.abs(vx - riverX) < 11 && h < 18) {
-        colTmp.copy(colRiver);
-      } else if (adx < 18 && h < 18) {
-        colTmp.copy(colRoad);
-      } else if (h < 28) {
-        colTmp.copy(colFloor).lerp(colCliff, smoothstep(13, 28, h));
-      } else if (h < 135) {
-        const band = Math.sin(h * 0.22) * 0.5 + 0.5;
-        colTmp.copy(colCliff).lerp(colStrata, band * 0.65);
+      if (h < WATER_Y + 0.4) {
+        colTmp.copy(colLakeBed);
+      } else if (h < WATER_Y + 4.2) {
+        colTmp.copy(colSandbar).lerp(colMoss, smoothstep(WATER_Y + 0.6, WATER_Y + 4.2, h));
+      } else if (h < 68) {
+        colTmp.copy(colMoss).lerp(colSlate, smoothstep(22, 68, h));
       } else {
-        colTmp.copy(colMesa);
+        const band = Math.sin(h * 0.16) * 0.5 + 0.5;
+        colTmp.copy(colSlate).lerp(colPeak, band * 0.6);
       }
-      const n = (fbm(vx * 0.015, vz * 0.015, 2) - 0.5) * 0.14;
+      const n = (fbm(vx * 0.015, vz * 0.015, 2) - 0.5) * 0.12;
       colors[i * 3] = clamp(colTmp.r + n, 0, 1);
       colors[i * 3 + 1] = clamp(colTmp.g + n, 0, 1);
-      colors[i * 3 + 2] = clamp(colTmp.b + n * 0.8, 0, 1);
+      colors[i * 3 + 2] = clamp(colTmp.b + n, 0, 1);
     }
     terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     terrainGeo.computeVertexNormals();
     const terrainMesh = new THREE.Mesh(
       terrainGeo,
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.04 }),
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.05 }),
     );
     terrainMesh.receiveShadow = true;
     this.group.add(terrainMesh);
 
-    // 3. Natural Sandstone Rock Arches spanning high over Barkhesh Canyon (classic Rogue Squadron fly-through landmarks!)
-    const archMat = new THREE.MeshStandardMaterial({ color: 0xa4683f, roughness: 0.9, metalness: 0.04 });
-    for (const az of [1220, 560, -490, -1160]) {
-      const ax = barkheshCenterX(az);
-      const ay = barkheshHeightAt(ax, az);
-      const arch = new THREE.Mesh(new THREE.TorusGeometry(118, 16, 8, 20, Math.PI), archMat);
-      arch.position.set(ax, ay + 14, az);
-      arch.scale.set(1.08, 0.88, 1.35);
+    // Shimmering Chorax Lake & River Water Plane at WATER_Y = 12.5
+    const lakeWater = new THREE.Mesh(
+      new THREE.PlaneGeometry(4200, 4600).rotateX(-Math.PI / 2),
+      new THREE.MeshStandardMaterial({
+        color: 0x2c5c66,
+        roughness: 0.22,
+        metalness: 0.65,
+        transparent: true,
+        opacity: 0.86,
+      }),
+    );
+    lakeWater.position.y = WATER_Y;
+    this.group.add(lakeWater);
+
+    // 3. Natural Mossy Stone Canyon Arches
+    const archMat = new THREE.MeshStandardMaterial({ color: 0x566166, roughness: 0.9, metalness: 0.06 });
+    for (const az of [1180, 480, -760, -1320]) {
+      const ax = choraxCenterX(az);
+      const ay = Math.max(WATER_Y, choraxHeightAt(ax, az));
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(122, 16, 8, 20, Math.PI), archMat);
+      arch.position.set(ax, ay + 12, az);
+      arch.scale.set(1.1, 0.88, 1.35);
       this.group.add(arch);
     }
 
-    // 4. Instanced Barkhesh Pine & Cypress Groves across valley banks & canyon terraces
-    const treeCount = mob ? 220 : 420;
+    // 4. Instanced Chorax Conifer Forests lining the misty shores & foothills
+    const treeCount = mob ? 240 : 460;
     const trunkInst = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.5, 0.85, 6.2, 5),
-      new THREE.MeshStandardMaterial({ color: 0x4b3522, roughness: 0.95 }),
+      new THREE.CylinderGeometry(0.5, 0.85, 6.4, 5),
+      new THREE.MeshStandardMaterial({ color: 0x3f2e20, roughness: 0.95 }),
       treeCount,
     );
     const crownInst = new THREE.InstancedMesh(
-      new THREE.ConeGeometry(4.2, 13.5, 6),
-      new THREE.MeshStandardMaterial({ color: 0x385530, roughness: 0.88 }),
+      new THREE.ConeGeometry(4.4, 14.5, 6),
+      new THREE.MeshStandardMaterial({ color: 0x274434, roughness: 0.88 }),
       treeCount,
     );
     const m4 = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const sc = new THREE.Vector3();
     let ti = 0;
-    for (let tries = 0; tries < 2200 && ti < treeCount; tries++) {
-      const tz = EXTRACT_Z - 140 + rnd() * (START_Z - EXTRACT_Z + 280);
-      const cx = barkheshCenterX(tz);
+    for (let tries = 0; tries < 2400 && ti < treeCount; tries++) {
+      const tz = ESCAPE_Z - 120 + rnd() * (START_Z - ESCAPE_Z + 240);
+      const cx = choraxCenterX(tz);
       const side = rnd() < 0.5 ? -1 : 1;
-      const tx = cx + side * (24 + rnd() * 145);
-      const ty = barkheshHeightAt(tx, tz);
-      if (ty > 62) continue;
-      const s = 0.8 + rnd() * 1.1;
+      const tx = cx + side * (32 + rnd() * 210);
+      const ty = choraxHeightAt(tx, tz);
+      if (ty < WATER_Y + 0.6 || ty > 72) continue;
+      if (Math.hypot(tx - this.nonnahCrashPos.x, tz - this.nonnahCrashPos.z) < 48) continue;
+      const s = 0.85 + rnd() * 1.15;
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd() * 6.28);
       sc.set(s, s, s);
       m4.compose(new THREE.Vector3(tx, ty + 2.8 * s, tz), q, sc);
       trunkInst.setMatrixAt(ti, m4);
-      m4.compose(new THREE.Vector3(tx, ty + 9.4 * s, tz), q, sc);
+      m4.compose(new THREE.Vector3(tx, ty + 9.6 * s, tz), q, sc);
       crownInst.setMatrixAt(ti, m4);
       ti++;
     }
@@ -398,124 +457,107 @@ export class NonnahMission {
     crownInst.instanceMatrix.needsUpdate = true;
     this.group.add(trunkInst, crownInst);
 
-    // 5. Imperial Canyon Bunkers & Radar Outpost Compounds (visual setpieces along canyon rims!)
-    const bunkerMat = new THREE.MeshStandardMaterial({ color: 0x5c646e, roughness: 0.58, metalness: 0.42 });
-    const bunkerDark = new THREE.MeshStandardMaterial({ color: 0x2a313a, roughness: 0.52, metalness: 0.62 });
+    // 5. Imperial Listening Posts & Radar Compounds in the Chorax Fog
+    const bunkerMat = new THREE.MeshStandardMaterial({ color: 0x58626c, roughness: 0.58, metalness: 0.42 });
+    const bunkerDark = new THREE.MeshStandardMaterial({ color: 0x283038, roughness: 0.52, metalness: 0.62 });
     const beaconRed = new THREE.MeshBasicMaterial({ color: 0xff3b2c });
-    for (const [bz, side] of [[1040, -1], [460, 1], [-380, -1], [-840, 1], [-1320, -1]] as const) {
-      const bx = barkheshCenterX(bz) + side * 78;
-      const by = barkheshHeightAt(bx, bz);
+    for (const [bz, side] of [[1040, -1], [420, 1], [-680, -1], [-1220, 1]] as const) {
+      const bx = choraxCenterX(bz) + side * 86;
+      const by = Math.max(WATER_Y, choraxHeightAt(bx, bz));
       const bg = new THREE.Group();
       bg.position.set(bx, by, bz);
-      const hull = new THREE.Mesh(new THREE.BoxGeometry(34, 16, 26), bunkerMat);
-      hull.position.y = 8;
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(24, 6, 18), bunkerDark);
-      roof.position.y = 19;
-      const dish = new THREE.Mesh(new THREE.CylinderGeometry(7.5, 1.5, 4.5, 10, 1, true), bunkerMat);
-      dish.position.set(0, 26, 0);
+      const hull = new THREE.Mesh(new THREE.BoxGeometry(32, 15, 24), bunkerMat);
+      hull.position.y = 7.5;
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(22, 6, 16), bunkerDark);
+      roof.position.y = 18;
+      const dish = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 1.5, 4.4, 10, 1, true), bunkerMat);
+      dish.position.set(0, 25, 0);
       dish.rotation.x = 0.65;
-      const light = new THREE.Mesh(new THREE.SphereGeometry(1.4, 6, 6), beaconRed);
-      light.position.set(0, 29, 0);
+      const light = new THREE.Mesh(new THREE.SphereGeometry(1.3, 6, 6), beaconRed);
+      light.position.set(0, 28, 0);
       bg.add(hull, roof, dish, light);
       this.radarDishes.push(dish);
       this.group.add(bg);
     }
 
-    // 6. Crashed Corellian CR90 Corvette "Nonnah" (Authentic FotG cr90.glb, 1.65x scale!) + Skid Wreckage
-    const nonnahY = barkheshHeightAt(this.nonnahPos.x, this.nonnahPos.z);
-    this.nonnahPos.y = nonnahY + 7;
-    const nonnahGrp = new THREE.Group();
-    nonnahGrp.position.copy(this.nonnahPos);
-    nonnahGrp.rotation.set(0.12, 0.36, -0.22);
-    const cr90 = cloneFotgModel('cr90');
-    if (cr90) {
-      cr90.scale.setScalar(1.65);
-      nonnahGrp.add(cr90);
-    }
-    const bRing = new THREE.Mesh(
-      new THREE.TorusGeometry(34, 1.4, 8, 36).rotateX(Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.82, depthWrite: false }),
-    );
-    bRing.position.set(0, 38, 0);
-    this.beaconRing = bRing;
-    nonnahGrp.add(bRing);
-    this.group.add(nonnahGrp);
+    // 6. Stranded / Repairable Lambda-class T-4a Shuttle "Nonnah" (Authentic FotG lambda.glb!)
+    const crashGroundY = Math.max(WATER_Y + 0.6, choraxHeightAt(this.nonnahCrashPos.x, this.nonnahCrashPos.z));
+    this.nonnahCrashPos.y = crashGroundY + 4.4;
 
-    // Authentic FotG Hull Debris chunks strewn along the Nonnah's crash trench
+    this.nonnahGroup = new THREE.Group();
+    const builtLambda = buildFotgFighterMesh('lambda');
+    if (builtLambda) {
+      builtLambda.model.scale.setScalar(1.85);
+      this.nonnahModelRoot = builtLambda.model;
+      this.nonnahFoils = builtLambda.foilPivots ?? [];
+      this.nonnahPlumes = builtLambda.plumes;
+      this.nonnahGroup.add(builtLambda.model);
+    } else {
+      const rawLambda = cloneFotgModel('lambda');
+      if (rawLambda) {
+        rawLambda.scale.setScalar(1.85);
+        this.nonnahModelRoot = rawLambda;
+        this.nonnahGroup.add(rawLambda);
+      }
+    }
+
+    const bRing = new THREE.Mesh(
+      new THREE.TorusGeometry(22, 0.55, 8, 36).rotateX(Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x56ecff, transparent: true, opacity: 0.42, depthWrite: false }),
+    );
+    bRing.position.set(0, -1.5, 0);
+    this.beaconRing = bRing;
+    this.nonnahGroup.add(bRing);
+
+    // Hyperspace jump flash sprite attached for Phase 3 jump-out!
+    const fc = document.createElement('canvas');
+    fc.width = fc.height = 128;
+    const fctx = fc.getContext('2d')!;
+    const fg = fctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+    fg.addColorStop(0, 'rgba(255,255,255,1)');
+    fg.addColorStop(0.3, 'rgba(130,235,255,0.92)');
+    fg.addColorStop(1, 'rgba(30,120,255,0)');
+    fctx.fillStyle = fg;
+    fctx.fillRect(0, 0, 128, 128);
+    const ftex = new THREE.CanvasTexture(fc);
+    ftex.colorSpace = THREE.SRGBColorSpace;
+    this.jumpFlashMat = new THREE.SpriteMaterial({
+      map: ftex,
+      color: 0xaef6ff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
+    this.jumpFlashSprite = new THREE.Sprite(this.jumpFlashMat);
+    this.jumpFlashSprite.scale.set(140, 140, 1);
+    this.jumpFlashSprite.visible = false;
+    this.group.add(this.nonnahGroup, this.jumpFlashSprite);
+
+    // Hull wreckage & skid trail behind the Nonnah's forced landing sandbar
     HullDebrisField.buildAmbientWreckage(
       this.group,
-      new THREE.Vector3(this.nonnahPos.x + 18, nonnahY + 2.6, this.nonnahPos.z + 65),
-      56,
-      2.2,
-      95,
-      14,
-      1.1,
-      2.8,
+      new THREE.Vector3(this.nonnahCrashPos.x + 22, crashGroundY + 1.2, this.nonnahCrashPos.z + 48),
+      44,
+      1.8,
+      65,
+      11,
+      0.85,
+      2.1,
       rnd,
     );
 
-    // 7. Rebel Extraction Base & Twin GR-75 Evacuation Transports (Authentic FotG gr75.glb!) at z = -1720
-    const exY = barkheshHeightAt(this.extractPos.x, this.extractPos.z);
-    this.extractPos.y = exY + 2;
-    const baseGrp = new THREE.Group();
-    baseGrp.position.set(this.extractPos.x, exY, this.extractPos.z);
-    const pad = new THREE.Mesh(
-      new THREE.CylinderGeometry(86, 94, 3.0, 28),
-      new THREE.MeshStandardMaterial({ color: 0x4c545e, roughness: 0.72, metalness: 0.38 }),
-    );
-    pad.position.y = 1.5;
-    const padRing = new THREE.Mesh(
-      new THREE.TorusGeometry(76, 1.4, 6, 40).rotateX(Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0x52eeff }),
-    );
-    padRing.position.y = 3.4;
-    baseGrp.add(pad, padRing);
-    for (const [gx, gz, gyaw] of [[-26, -18, Math.PI + 0.14], [32, -24, Math.PI - 0.18]] as const) {
-      const gr75 = cloneFotgModel('gr75');
-      if (gr75) {
-        gr75.position.set(gx, 22, gz);
-        gr75.rotation.y = gyaw;
-        gr75.scale.setScalar(1.15);
-        baseGrp.add(gr75);
-      }
-    }
-    this.group.add(baseGrp);
-
-    // 8. 4-Vehicle Armored Rebel Supply Convoy (Hover-Trucks escorting Nonnah crew & cargo)
-    const truckHullMat = new THREE.MeshStandardMaterial({ color: 0xc6bba0, roughness: 0.54, metalness: 0.34 });
-    const truckTrimMat = new THREE.MeshStandardMaterial({ color: 0x8d3a2c, roughness: 0.5, metalness: 0.3 });
-    const truckGlowMat = new THREE.MeshBasicMaterial({ color: 0x5ae8ff });
-    for (let i = 0; i < 4; i++) {
-      const tg = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.BoxGeometry(8.5, 4.8, 19.5), truckHullMat);
-      body.position.y = 3.8;
-      const cab = new THREE.Mesh(new THREE.BoxGeometry(7.2, 3.6, 6.0), truckTrimMat);
-      cab.position.set(0, 6.2, -5.2);
-      const repulsor = new THREE.Mesh(new THREE.BoxGeometry(7.4, 0.8, 17.0), truckGlowMat);
-      repulsor.position.y = 1.2;
-      tg.add(body, cab, repulsor);
-      this.group.add(tg);
-      this.convoy.push({
-        group: tg,
-        pos: new THREE.Vector3(),
-        hp: 145,
-        maxHp: 145,
-        alive: true,
-        zOffset: -i * 34,
-      });
-    }
-
-    // 9. 3 Active Combat AI Rogue Squadron X-Wing Wingmen (Wedge, Zev, Hobbie)
+    // 7. 2 Rogue Squadron X-Wing Wingmen (Wedge & Zev)
     const wmSpecs: [string, THREE.Vector3][] = [
-      ['Rogue Two (Wedge)', new THREE.Vector3(-28, -4, 22)],
-      ['Rogue Three (Zev)', new THREE.Vector3(28, -4, 22)],
-      ['Rogue Four (Hobbie)', new THREE.Vector3(0, 14, 42)],
+      ['Rogue Two (Wedge)', new THREE.Vector3(-28, -4, 24)],
+      ['Rogue Three (Zev)', new THREE.Vector3(28, -4, 24)],
     ];
     for (const [nm, off] of wmSpecs) {
       const wg = new THREE.Group();
       const built = buildFotgFighterMesh('starfighter');
       if (built) {
-        built.model.scale.setScalar(0.84);
+        built.model.scale.setScalar(0.86);
         wg.add(built.model);
       }
       this.group.add(wg);
@@ -525,102 +567,266 @@ export class NonnahMission {
         pos: new THREE.Vector3(),
         vel: new THREE.Vector3(),
         offset: off,
-        fireCD: 0.6 + rnd() * 0.8,
+        fireCD: 0.7 + rnd() * 0.8,
       });
     }
 
-    // 10. Full Rogue Squadron Mission 2 Imperial Order of Battle (52 Enemies across 5 Waves!)
-    // Wave 0 (Southern Canyon Recon, z = +1450 -> +260): 12 Viper Probe Droids + 4 Turrets + 3 Patrol TIEs
-    const probeZs = [1480, 1340, 1210, 1080, 950, 820, 690, 560, 440, 320, 220, -240];
+    // 8. Imperial Order of Battle across Search (Wave 0), Nonnah Defense (Waves 1-3), and Liftoff Escort (Wave 4)!
+    // Wave 0 (Search through the Chorax Fog): 6 Viper Probe Droids + 6 Patrolling TIE Fighters + 4 Ridge Turrets
+    const probeZs = [1420, 1180, 920, 660, 380, 110];
     for (let i = 0; i < probeZs.length; i++) {
       const pz = probeZs[i];
-      const px = barkheshCenterX(pz) + (i % 2 === 0 ? -36 : 36);
-      const py = barkheshHeightAt(px, pz) + 22 + (i % 3) * 8;
-      this.spawnEnemy('probe', `Imperial Probe Droid ${i + 1}`, px, py, pz, i < 10 ? 0 : 1, 24, 8.0);
+      const px = choraxCenterX(pz) + (i % 2 === 0 ? -42 : 42);
+      const py = Math.max(WATER_Y, choraxHeightAt(px, pz)) + 24 + (i % 3) * 7;
+      this.spawnEnemy('probe', `Imperial Probe Droid ${i + 1}`, px, py, pz, 0, 24, 8.0);
     }
-    for (let i = 0; i < 3; i++) {
-      this.spawnEnemy('tie_fighter', `Barkhesh Patrol TIE ${i + 1}`, barkheshCenterX(780) + (i - 1) * 95, 165 + i * 18, 720 - i * 80, 0, 32, 9.5);
+    for (let i = 0; i < (mob ? 4 : 6); i++) {
+      const pz = 1120 - i * 195;
+      const px = choraxCenterX(pz) + (i % 2 === 0 ? -85 : 85);
+      this.spawnEnemy('tie_fighter', `Chorax Patrol TIE ${i + 1}`, px, 138 + (i % 3) * 18, pz, 0, 32, 9.5);
+    }
+    for (const [tz, side] of [[1040, -1], [680, 1], [320, -1], [-40, -1]] as const) {
+      const tx = choraxCenterX(tz) + side * 68;
+      const ty = Math.max(WATER_Y, choraxHeightAt(tx, tz));
+      this.spawnEnemy('turret', 'Imperial Laser Turret', tx, ty + 4, tz, 0, 38, 9.0);
     }
 
-    // Canyon Ridge Laser & Homing Missile Turrets across the full 3.4 km gorge
-    const turretSpecs: [number, number, 'turret' | 'missile_turret', number][] = [
-      [1040, -1, 'turret', 0],
-      [920, 1, 'turret', 0],
-      [460, 1, 'missile_turret', 0],
-      [260, -1, 'turret', 0],
-      [60, 1, 'turret', 1],
-      [-140, -1, 'turret', 1],
-      [-360, -1, 'missile_turret', 2],
-      [-410, 1, 'turret', 2],
-      [-640, -1, 'turret', 2],
-      [-820, 1, 'missile_turret', 3],
-      [-1040, -1, 'turret', 3],
-      [-1290, -1, 'missile_turret', 4],
-      [-1340, 1, 'missile_turret', 4],
-      [-1520, 1, 'turret', 4],
-    ];
-    for (let i = 0; i < turretSpecs.length; i++) {
-      const [tz, side, kind, wave] = turretSpecs[i];
-      const tx = barkheshCenterX(tz) + side * 58;
-      const ty = barkheshHeightAt(tx, tz);
+    // Wave 1 (Nonnah Wreck Defense 1): 2 Advancing Imperial AT-AT Walkers + 3 Patrol TIE Fighters + 3 Shuttle-Hunting TIE Bombers!
+    this.spawnEnemy(
+      'atat',
+      'Imperial Walker Alpha',
+      this.nonnahCrashPos.x - 275,
+      WATER_Y,
+      this.nonnahCrashPos.z + 110,
+      1,
+      155,
+      20,
+      185,
+    );
+    this.spawnEnemy(
+      'atat',
+      'Imperial Walker Beta',
+      this.nonnahCrashPos.x + 15,
+      WATER_Y,
+      this.nonnahCrashPos.z - 285,
+      1,
+      155,
+      20,
+      195,
+    );
+    for (let i = 0; i < 3; i++) {
       this.spawnEnemy(
-        kind,
-        kind === 'missile_turret' ? `Imperial Missile Turret ${i + 1}` : `Imperial Laser Turret ${i + 1}`,
-        tx,
-        ty + 4,
-        tz,
-        wave,
-        kind === 'missile_turret' ? 50 : 36,
-        9.0,
+        'tie_fighter',
+        `Patrol TIE ${i + 1}`,
+        this.nonnahCrashPos.x - 220 + i * 95,
+        175 + i * 14,
+        this.nonnahCrashPos.z - 260,
+        1,
+        32,
+        9.5,
+      );
+    }
+    for (let i = 0; i < 3; i++) {
+      this.spawnEnemy(
+        'tie_bomber',
+        `Scimitar TIE Bomber ${i + 1}`,
+        this.nonnahCrashPos.x - 180 + i * 120,
+        155 + i * 12,
+        this.nonnahCrashPos.z - 390 - i * 45,
+        1,
+        54,
+        10.5,
       );
     }
 
-    // 7 Imperial AT-ST Scout Walkers (2 besieging Nonnah, 2 at mid garrison, 3 at northern blockade!)
-    const atstSpecs: [number, number, number][] = [
-      [40, 52, 1],
-      [-60, -48, 1],
-      [-520, 44, 2],
-      [-840, -46, 3],
-      [-920, 48, 3],
-      [-1310, -44, 4],
-      [-1420, 42, 4],
-    ];
-    for (let i = 0; i < atstSpecs.length; i++) {
-      const [az, dx, wave] = atstSpecs[i];
-      const ax = barkheshCenterX(az) + dx;
-      const ay = barkheshHeightAt(ax, az);
-      this.spawnEnemy('atst', `Imperial AT-ST Walker ${i + 1}`, ax, ay + 7, az, wave, 64, 9.5);
+    // Wave 2 (Nonnah Wreck Defense 2): 1 Heavy Reinforcing AT-AT + 4 Patrol TIE Fighters + 4 TIE Bombers!
+    this.spawnEnemy(
+      'atat',
+      'Imperial Walker Gamma',
+      this.nonnahCrashPos.x - 245,
+      WATER_Y,
+      this.nonnahCrashPos.z - 210,
+      2,
+      165,
+      20,
+      180,
+    );
+    for (let i = 0; i < (mob ? 3 : 4); i++) {
+      this.spawnEnemy(
+        'tie_fighter',
+        `Obsidian TIE Fighter ${i + 1}`,
+        this.nonnahCrashPos.x + 240 - i * 85,
+        185 + i * 12,
+        this.nonnahCrashPos.z + 290,
+        2,
+        34,
+        9.5,
+      );
+    }
+    for (let i = 0; i < (mob ? 3 : 4); i++) {
+      this.spawnEnemy(
+        'tie_bomber',
+        `Gamma TIE Bomber ${i + 1}`,
+        this.nonnahCrashPos.x + 210 - i * 105,
+        162 + i * 14,
+        this.nonnahCrashPos.z + 410 + i * 45,
+        2,
+        56,
+        10.5,
+      );
     }
 
-    // Wave 1 (Nonnah Crash Site Siege): 4 TIE Bombers
+    // Wave 3 (Final Wreck Siege before Liftoff): 4 Patrol TIE Fighters + 5 TIE Bombers!
     for (let i = 0; i < (mob ? 3 : 4); i++) {
-      this.spawnEnemy('tie_bomber', `Scimitar TIE Bomber ${i + 1}`, barkheshCenterX(-80) + (i - 1.5) * 85, 165 + i * 16, -120 - i * 65, 1, 54, 10.5);
+      this.spawnEnemy(
+        'tie_fighter',
+        `Tempest TIE Fighter ${i + 1}`,
+        this.nonnahCrashPos.x - 260 + i * 110,
+        195,
+        this.nonnahCrashPos.z - 320,
+        3,
+        35,
+        9.5,
+      );
     }
-    // Wave 2 (Convoy Ambush 1 - Bridge & Canyon Chokepoint): 4 TIE Bombers + 3 TIE Fighters
+    for (let i = 0; i < (mob ? 4 : 5); i++) {
+      const ang = (i / 5) * Math.PI * 2;
+      this.spawnEnemy(
+        'tie_bomber',
+        `Death Squadron Bomber ${i + 1}`,
+        this.nonnahCrashPos.x + Math.cos(ang) * 430,
+        168 + (i % 3) * 14,
+        this.nonnahCrashPos.z + Math.sin(ang) * 430,
+        3,
+        58,
+        10.5,
+      );
+    }
+
+    // Wave 4 (Airborne Escort Interception after Nonnah Lifts Off!): 4 TIE Fighters + 3 TIE Bombers + 2 TIE Interceptors!
     for (let i = 0; i < (mob ? 3 : 4); i++) {
-      this.spawnEnemy('tie_bomber', `Gamma TIE Bomber ${i + 1}`, barkheshCenterX(-520) + (i - 1.5) * 85, 170 + i * 16, -580 - i * 55, 2, 56, 10.5);
+      this.spawnEnemy(
+        'tie_fighter',
+        `Pursuit TIE Fighter ${i + 1}`,
+        choraxCenterX(-980) + (i - 1.5) * 95,
+        235 + i * 14,
+        -980 - i * 55,
+        4,
+        35,
+        9.5,
+      );
     }
-    for (let i = 0; i < (mob ? 2 : 3); i++) {
-      this.spawnEnemy('tie_fighter', `Obsidian TIE Fighter ${i + 1}`, barkheshCenterX(-480) + (i - 1) * 90, 195, -640 - i * 45, 2, 32, 9.5);
-    }
-    // Wave 3 (Convoy Ambush 2 - Canyon Garrison): 4 TIE Fighters + 2 Elite TIE Interceptors
-    for (let i = 0; i < (mob ? 3 : 4); i++) {
-      this.spawnEnemy('tie_fighter', `Black Squadron TIE ${i + 1}`, barkheshCenterX(-960) + (i - 1.5) * 90, 185 + i * 14, -1020 - i * 50, 3, 34, 9.5);
+    for (let i = 0; i < 3; i++) {
+      this.spawnEnemy(
+        'tie_bomber',
+        `Intercept Bomber ${i + 1}`,
+        choraxCenterX(-1140) + (i - 1) * 110,
+        225 + i * 12,
+        -1180 - i * 50,
+        4,
+        56,
+        10.5,
+      );
     }
     for (let i = 0; i < 2; i++) {
-      this.spawnEnemy('tie_interceptor', `Imperial TIE Interceptor ${i + 1}`, barkheshCenterX(-1020) + (i === 0 ? -110 : 110), 215, -1120, 3, 40, 9.5);
-    }
-    // Wave 4 (Final Extraction Ridge Strike): 4 TIE Bombers + 3 TIE Fighters
-    for (let i = 0; i < (mob ? 3 : 4); i++) {
-      this.spawnEnemy('tie_bomber', `Death Squadron Bomber ${i + 1}`, barkheshCenterX(-1520) + (i - 1.5) * 95, 175 + i * 16, -1620 - i * 50, 4, 58, 10.5);
-    }
-    for (let i = 0; i < (mob ? 2 : 3); i++) {
-      this.spawnEnemy('tie_fighter', `Vengeance TIE Fighter ${i + 1}`, barkheshCenterX(-1580) + (i - 1) * 105, 205, -1720, 4, 36, 9.5);
+      this.spawnEnemy(
+        'tie_interceptor',
+        `Elite TIE Interceptor ${i + 1}`,
+        choraxCenterX(-1360) + (i === 0 ? -120 : 120),
+        265,
+        -1420,
+        4,
+        44,
+        9.5,
+      );
     }
   }
 
+  private buildAtAtMesh(g: THREE.Group): AtAtHeadRig | null {
+    const fotgAtAt = cloneFotgModel('atat');
+    if (!fotgAtAt) return null;
+
+    // Authentic Fate of the Galaxy AT-AT Walker scaled to ~36 m tactical valley assault height
+    fotgAtAt.scale.setScalar(0.86);
+    let headRig: AtAtHeadRig | null = null;
+
+    fotgAtAt.traverse((obj) => {
+      if (headRig || !(obj as THREE.Mesh).isMesh) return;
+      const m = obj as THREE.Mesh;
+      m.geometry = m.geometry.clone();
+      const posAttr = m.geometry.getAttribute('position') as THREE.BufferAttribute;
+      if (!posAttr) return;
+      const idxList: number[] = [];
+      const restList: number[] = [];
+      const wList: number[] = [];
+      for (let vi = 0; vi < posAttr.count; vi++) {
+        const vx = posAttr.getX(vi);
+        const vy = posAttr.getY(vi);
+        const vz = posAttr.getZ(vi);
+        if (vz > 14.9 && vy > -5.5) {
+          const w = smoothstep(14.9, 17.0, vz);
+          if (w > 1e-4) {
+            idxList.push(vi);
+            restList.push(vx, vy, vz);
+            wList.push(w);
+          }
+        }
+      }
+      if (idxList.length > 0) {
+        headRig = {
+          mesh: m,
+          posAttr,
+          indices: new Uint32Array(idxList),
+          restPos: new Float32Array(restList),
+          weights: new Float32Array(wList),
+          pivotY: -0.8,
+          pivotZ: 15.6,
+          lastYaw: 99,
+          lastPitch: 99,
+        };
+      }
+    });
+
+    if (headRig) {
+      this.applyAtAtHeadPose(headRig, 0, 0.14);
+      (headRig as AtAtHeadRig).mesh.geometry.computeVertexNormals();
+    }
+
+    fotgAtAt.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(fotgAtAt);
+    fotgAtAt.position.y = -box.min.y;
+    g.add(fotgAtAt);
+    return headRig;
+  }
+
+  private applyAtAtHeadPose(skin: AtAtHeadRig, yaw: number, pitchDown: number): void {
+    if (Math.abs(yaw - skin.lastYaw) < 0.005 && Math.abs(pitchDown - skin.lastPitch) < 0.005) return;
+    skin.lastYaw = yaw;
+    skin.lastPitch = pitchDown;
+    const totalPitch = 0.98 + pitchDown;
+    const { posAttr, indices, restPos, weights, pivotY, pivotZ } = skin;
+    for (let i = 0; i < indices.length; i++) {
+      const w = weights[i];
+      const rx = restPos[i * 3];
+      const ry = restPos[i * 3 + 1] - pivotY;
+      const rz = restPos[i * 3 + 2] - pivotZ;
+      const p = totalPitch * w;
+      const cp = Math.cos(p);
+      const sp = Math.sin(p);
+      const py = ry * cp - rz * sp;
+      const pz = ry * sp + rz * cp;
+      const yw = yaw * w;
+      const cy = Math.cos(yw);
+      const sy = Math.sin(yw);
+      const fx = rx * cy + pz * sy;
+      const fz = -rx * sy + pz * cy;
+      posAttr.setXYZ(indices[i], fx, py + pivotY, fz + pivotZ);
+    }
+    posAttr.needsUpdate = true;
+  }
+
   private spawnEnemy(
-    kind: CanyonEnemy['kind'],
+    kind: ChoraxEnemy['kind'],
     name: string,
     x: number,
     y: number,
@@ -628,9 +834,11 @@ export class NonnahMission {
     wave: number,
     hp: number,
     radius: number,
+    stopDist = 185,
   ): void {
     const g = new THREE.Group();
     g.position.set(x, y, z);
+    let headRig: AtAtHeadRig | null = null;
 
     if (kind === 'probe') {
       const m = cloneFotgModel('probe');
@@ -644,21 +852,11 @@ export class NonnahMission {
     } else if (kind === 'tie_fighter' || kind === 'tie_interceptor' || kind === 'tie_bomber') {
       const built = buildFotgFighterMesh(kind);
       if (built) {
-        built.model.scale.setScalar(0.88);
+        built.model.scale.setScalar(0.92);
         g.add(built.model);
       }
-    } else if (kind === 'atst') {
-      const armor = new THREE.MeshStandardMaterial({ color: 0xa4adb8, roughness: 0.48, metalness: 0.42 });
-      const dark = new THREE.MeshStandardMaterial({ color: 0x2b323b, roughness: 0.45, metalness: 0.65 });
-      const head = new THREE.Mesh(new THREE.BoxGeometry(5.8, 5.2, 7.2), armor);
-      head.position.set(0, 7.0, 0.9);
-      const visor = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.0, 0.5), new THREE.MeshBasicMaterial({ color: 0xff3828 }));
-      visor.position.set(0, 7.4, 4.6);
-      const legL = new THREE.Mesh(new THREE.BoxGeometry(1.2, 13.0, 1.6), dark);
-      legL.position.set(-2.5, 0.2, 0);
-      const legR = legL.clone();
-      legR.position.x = 2.5;
-      g.add(head, visor, legL, legR);
+    } else if (kind === 'atat') {
+      headRig = this.buildAtAtMesh(g);
     } else {
       const base = new THREE.Mesh(
         new THREE.CylinderGeometry(4.2, 5.6, 5.2, 8),
@@ -666,7 +864,7 @@ export class NonnahMission {
       );
       const dome = new THREE.Mesh(
         new THREE.SphereGeometry(3.4, 10, 8),
-        new THREE.MeshStandardMaterial({ color: kind === 'missile_turret' ? 0x723830 : 0x7a8694, roughness: 0.45, metalness: 0.55 }),
+        new THREE.MeshStandardMaterial({ color: 0x76828e, roughness: 0.45, metalness: 0.55 }),
       );
       dome.position.y = 3.0;
       const barrel = new THREE.Mesh(
@@ -678,56 +876,81 @@ export class NonnahMission {
     }
 
     this.group.add(g);
-    const pos = new THREE.Vector3(x, y, z);
+    const hitPos = new THREE.Vector3(x, kind === 'atat' ? y + 22 : y, z);
     const vel = new THREE.Vector3();
-    const enemyRef: CanyonEnemy = {
+    const enemyRef: ChoraxEnemy = {
       id: `${kind}-${this.enemies.length}`,
       kind,
       name,
       group: g,
-      pos,
-      spawnPos: pos.clone(),
+      pos: new THREE.Vector3(x, y, z),
+      spawnPos: new THREE.Vector3(x, y, z),
       vel,
       hp,
       maxHp: hp,
       radius,
       alive: true,
       active: wave === 0,
-      fireCD: 1.0 + this.rnd() * 1.5,
+      fireCD: 1.0 + this.rnd() * 1.4,
       phase: this.rnd() * 6.28,
       wave,
+      headRig,
+      stopDist,
+      fallT: 0,
       target: null as unknown as SpaceTarget,
     };
     enemyRef.target = {
-      pos,
+      pos: hitPos,
       vel,
       radius,
       alive: wave === 0,
       name,
+      isCapitalPart: kind === 'atat',
       damage: (amt: number) => this.damageEnemy(enemyRef, amt),
     };
     this.enemies.push(enemyRef);
   }
 
-  private resetEntities(): void {
-    for (let i = 0; i < this.convoy.length; i++) {
-      const t = this.convoy[i];
-      t.hp = t.maxHp;
-      t.alive = true;
-      const tz = this.convoyZ + t.zOffset;
-      const tx = barkheshCenterX(tz) + 14;
-      t.pos.set(tx, barkheshHeightAt(tx, tz), tz);
-      t.group.position.copy(t.pos);
-      t.group.visible = false;
+  private syncNonnahFoilAndPlumes(openFrac: number, enginesLit: boolean): void {
+    this.nonnahFoilOpen = clamp(openFrac, 0, 1);
+    for (let i = 0; i < this.nonnahFoils.length; i++) {
+      const fp = this.nonnahFoils[i];
+      // Slight asymmetric damaged droop on right wing while crashed (`openFrac === 0`)
+      const crashedAngle = i === 1 && openFrac < 0.05 ? fp.closedAngle * 0.86 : fp.closedAngle;
+      fp.group.rotation.z = lerp(crashedAngle, fp.openAngle, this.nonnahFoilOpen);
     }
+    for (let i = 0; i < this.nonnahPlumes.length; i++) {
+      this.nonnahPlumes[i].visible = enginesLit;
+    }
+  }
+
+  private resetEntities(): void {
+    this.nonnahHp = this.nonnahMaxHp;
+    this.nonnahState = 'crashed';
+    this.nonnahPos.copy(this.nonnahCrashPos);
+    this.nonnahVel.set(0, 0, 0);
+    this.nonnahQuat.setFromEuler(new THREE.Euler(0.11, -0.42, -0.24, 'YXZ'));
+    this.nonnahGroup.visible = true;
+    this.nonnahGroup.position.copy(this.nonnahPos);
+    this.nonnahGroup.quaternion.copy(this.nonnahQuat);
+    this.syncNonnahFoilAndPlumes(0, false);
+    if (this.beaconRing) this.beaconRing.visible = false;
+    if (this.jumpFlashSprite) this.jumpFlashSprite.visible = false;
+
     for (const e of this.enemies) {
       e.hp = e.maxHp;
       e.alive = true;
+      e.fallT = 0;
       e.pos.copy(e.spawnPos);
+      if (e.kind === 'atat') {
+        e.pos.y = Math.max(WATER_Y - 1.5, choraxHeightAt(e.pos.x, e.pos.z));
+      }
       e.vel.set(0, 0, 0);
       e.group.position.copy(e.pos);
+      e.group.rotation.set(0, 0, 0);
       e.active = e.wave === 0;
       e.target.alive = e.active;
+      e.target.pos.set(e.pos.x, e.kind === 'atat' ? e.pos.y + 22 : e.pos.y, e.pos.z);
       e.group.visible = e.active;
     }
   }
@@ -740,107 +963,109 @@ export class NonnahMission {
   update(dt: number): void {
     if (!this.active) return;
     this.elapsed += dt;
+    this.nonnahHitToastCD = Math.max(0, this.nonnahHitToastCD - dt);
 
     const ship = this.game.activeShip;
     if (!ship) return;
 
-    // Gentle Barkhesh canyon envelope & floor safety
-    if (ship.pos.y > 580) ship.pos.y = 580;
-    const minGround = barkheshHeightAt(ship.pos.x, ship.pos.z) + 5.0;
+    // Chorax ceiling & lake/mountain floor safety
+    if (ship.pos.y > 620) ship.pos.y = 620;
+    const minGround = Math.max(WATER_Y, choraxHeightAt(ship.pos.x, ship.pos.z)) + 4.5;
     if (ship.pos.y < minGround && ship.state === 'flying') {
       ship.pos.y = minGround;
     }
     if (ship.state === 'destroyed' && !this.failed && !this.completed) {
-      const rz = this.convoyMoving ? this.convoyZ + 220 : Math.min(START_Z - 40, ship.pos.z + 240);
-      const rx = barkheshCenterX(rz);
-      const ry = barkheshHeightAt(rx, rz) + 84;
-      ship.placeFlying(rx, ry, rz, Math.PI, 112);
+      const anchorZ = this.stage >= 1 ? this.nonnahPos.z + 240 : Math.min(START_Z - 40, ship.pos.z + 240);
+      const rx = choraxCenterX(anchorZ);
+      const ry = Math.max(WATER_Y, choraxHeightAt(rx, anchorZ)) + 92;
+      ship.placeFlying(rx, ry, anchorZ, Math.PI, 114);
       this.game.hyperspace?.trigger(1.2);
     }
 
-    // Animate radar dishes, Nonnah beacon & billowing crash smoke
     for (const d of this.radarDishes) d.rotation.y += dt * 0.75;
-    if (this.beaconRing) {
-      this.beaconRing.rotation.z += dt * 0.9;
-      this.beaconRing.scale.setScalar(0.92 + Math.sin(this.elapsed * 3.8) * 0.14);
-    }
-    this.smokeAcc += dt;
-    if (this.smokeAcc >= 0.24) {
-      this.smokeAcc = 0;
-      this.game.fx.burst(this.nonnahPos, 0x242428, 2, 10, { life: 1.6, gravity: -5 });
-      this.game.fx.burst(this.nonnahPos, 0xff6e22, 1, 7, { life: 0.75, gravity: -3 });
+    if (this.beaconRing && this.beaconRing.visible) {
+      this.beaconRing.rotation.z += dt * 1.1;
+      this.beaconRing.scale.setScalar(0.92 + Math.sin(this.elapsed * 4.0) * 0.12);
     }
 
-    // Classic Rogue Squadron mid-approach radio cue
-    if (this.stage === 0 && ship.pos.z < 1260) {
-      this.radio('probes', 'WEDGE: Imperial Probe Droids ahead in the gorge! Take them out!', '#86ecff');
+    // Hyperspace escape flash decay
+    if (this.jumpFlashT > 0 && this.jumpFlashSprite && this.jumpFlashMat) {
+      this.jumpFlashT = Math.max(0, this.jumpFlashT - dt);
+      this.jumpFlashMat.opacity = this.jumpFlashT / 0.85;
+      const sc = 110 + (1 - this.jumpFlashT / 0.85) * 180;
+      this.jumpFlashSprite.scale.set(sc, sc, 1);
+      if (this.jumpFlashT <= 0) this.jumpFlashSprite.visible = false;
     }
 
-    // Stage 0 -> Stage 1: Reach the crashed CR90 Nonnah!
-    if (this.stage === 0 && ship.pos.distanceTo(this.nonnahPos) < 380) {
-      this.stage = 1;
-      this.convoyMoving = true;
-      for (const t of this.convoy) t.group.visible = true;
-      this.activateWave(1);
-      this.radio('nonnah', 'NONNAH CAPTAIN: Rogue Squadron! Our hover-convoy is rolling out - keep those TIE Bombers off us!', '#66f4ff');
-    }
-
-    // Advance the 4-vehicle Rebel Hover-Convoy 1.84 km north along Barkhesh Canyon!
-    if (this.convoyMoving && !this.completed && !this.failed) {
-      this.convoyZ -= dt * 22.0; // Steady ~79 km/h armored hover-convoy escort (~83s full canyon escort)
-      let aliveCount = 0;
-      for (const t of this.convoy) {
-        if (!t.alive) continue;
-        aliveCount++;
-        const tz = this.convoyZ + t.zOffset;
-        const tx = barkheshCenterX(tz) + 8;
-        const ty = barkheshHeightAt(tx, tz);
-        const nextX = barkheshCenterX(tz - 14) + 8;
-        const yaw = Math.atan2(nextX - tx, -14);
-        t.pos.set(tx, ty, tz);
-        t.group.position.copy(t.pos);
-        t.group.rotation.y = yaw;
+    // Smoke & welding sparks while the Lambda Shuttle Nonnah is stranded on the Chorax sandbar
+    if (this.nonnahState === 'crashed') {
+      this.smokeAcc += dt;
+      if (this.smokeAcc >= 0.22) {
+        this.smokeAcc = 0;
+        this.game.fx.burst(this.nonnahPos, 0x2a2e34, 2, 9, { life: 1.5, gravity: -4.5 });
+        this.game.fx.burst(this.nonnahPos, this.stage >= 1 ? 0x62f2ff : 0xff7a28, 2, 7, { life: 0.55, gravity: 2 });
       }
+    }
 
-      if (aliveCount === 0) {
-        this.failed = true;
-        this.game.hud.toast('CONVOY DESTROYED - MISSION FAILED', '#ff5448');
-        this.game.onMissionComplete?.();
-        return;
+    // ------------------------------------------------------------------------
+    // PHASE 1 (stage = 0): Search the Chorax Fog for the Lambda Shuttle Wreck
+    // ------------------------------------------------------------------------
+    if (this.stage === 0) {
+      if (ship.pos.z < 1180) {
+        this.radio('patrols', 'WEDGE: Imperial TIE patrols and Probe Droids in the mist! Keep searching the valley!', '#86ecff');
       }
+      if (ship.pos.z < 260) {
+        this.radio('ping', 'ZEV: Picking up a faint Rebel transponder signal from the eastern lake cove!', '#ffd84f');
+      }
+      if (ship.pos.distanceTo(this.nonnahCrashPos) < 395) {
+        this.stage = 1;
+        this.defendWave = 1;
+        this.defendTimer = 0;
+        if (this.beaconRing) this.beaconRing.visible = true;
+        this.activateWave(1);
+        this.radio(
+          'found_nonnah',
+          'NONNAH CREW: Rogue Leader, you found us! AT-AT walkers and TIE Bombers are closing in - protect the shuttle while we repair!',
+          '#62f4ff',
+        );
+      }
+    }
 
-      // Ambush Wave 2: Bridge & Canyon Chokepoint (z = -360)
-      if (!this.wavesTriggered.has(2) && this.convoyZ < -260) {
-        this.stage = 2;
+    // ------------------------------------------------------------------------
+    // PHASE 2 (stage = 1): Defend the Stranded Lambda Shuttle (AT-ATs + 3 Waves)
+    // ------------------------------------------------------------------------
+    if (this.stage === 1 && !this.failed && !this.completed) {
+      this.defendTimer += dt;
+      const activeThreats = this.countActiveShuttleThreats();
+
+      if (this.defendWave === 1 && (activeThreats === 0 || this.defendTimer >= 32)) {
+        this.defendWave = 2;
         this.activateWave(2);
-        this.radio('wave2', 'WEDGE: TIE Bombers diving through the arch ahead! Protect the convoy!', '#ffaa48');
-      }
-
-      // Ambush Wave 3: Imperial Canyon Garrison & AT-STs (z = -840)
-      if (!this.wavesTriggered.has(3) && this.convoyZ < -720) {
+        this.radio(
+          'wave2',
+          'WEDGE: Second Imperial strike wave! Another AT-AT walker and TIE Bombers inbound on the Nonnah!',
+          '#ffaa48',
+        );
+      } else if (this.defendWave === 2 && (activeThreats === 0 || this.defendTimer >= 64)) {
+        this.defendWave = 3;
         this.activateWave(3);
-        this.radio('wave3', 'ZEV: Imperial garrison ahead! AT-ST walkers and TIE Interceptors closing fast!', '#ff8250');
+        this.radio(
+          'wave3',
+          'NONNAH CREW: Repairs at 75%! Heavy squadron of TIE Bombers diving in - hold them off just a little longer!',
+          '#ff8250',
+        );
+      } else if (this.defendWave === 3 && activeThreats === 0 && this.defendTimer >= 42) {
+        this.beginNonnahLiftoff();
+      } else if (this.defendWave === 3 && this.defendTimer >= 96 && this.countActiveBombersAndWalkers() === 0) {
+        this.beginNonnahLiftoff();
       }
+    }
 
-      // Ambush Wave 4: Final Extraction Ridge Blockade (z = -1260)
-      if (!this.wavesTriggered.has(4) && this.convoyZ < -1200) {
-        this.stage = 3;
-        this.activateWave(4);
-        this.radio('wave4', 'RIEEKAN: Extraction pad is just ahead! Clear the final Imperial strike wave!', '#ffd84f');
-      }
-
-      // Mission Victory when convoy arrives at the GR-75 Extraction Pad!
-      if (this.convoyZ <= EXTRACT_Z + 80) {
-        const remainingBombers = this.enemies.filter((e) => e.alive && e.active && e.kind === 'tie_bomber').length;
-        if (remainingBombers === 0 || this.convoyZ <= EXTRACT_Z + 10) {
-          this.completed = true;
-          this.stage = 4;
-          this.convoyMoving = false;
-          this.medal = aliveCount === 4 && this.kills >= 22 ? 'GOLD' : aliveCount >= 3 && this.kills >= 12 ? 'SILVER' : 'BRONZE';
-          this.radio('win', `RIEEKAN: Outstanding flying, Rogue Leader! ${this.medal} MEDAL AWARDED!`, '#ffd84f');
-          this.game.onMissionComplete?.();
-        }
-      }
+    // ------------------------------------------------------------------------
+    // PHASE 3 (stage = 2): Lambda Shuttle Liftoff & Airborne Escort to Escape!
+    // ------------------------------------------------------------------------
+    if (this.stage === 2 && !this.failed && !this.completed) {
+      this.updateNonnahFlight(dt);
     }
 
     this.updateWingmen(dt, ship.pos, ship.forward);
@@ -848,7 +1073,156 @@ export class NonnahMission {
     this.updateBolts(dt, ship.pos);
   }
 
+  private countActiveShuttleThreats(): number {
+    let n = 0;
+    for (const e of this.enemies) {
+      if (!e.alive || !e.active) continue;
+      if (e.wave >= 1 && (e.kind === 'atat' || e.kind === 'tie_bomber' || e.kind === 'tie_fighter')) n++;
+    }
+    return n;
+  }
+
+  private countActiveBombersAndWalkers(): number {
+    let n = 0;
+    for (const e of this.enemies) {
+      if (!e.alive || !e.active) continue;
+      if (e.kind === 'atat' || e.kind === 'tie_bomber') n++;
+    }
+    return n;
+  }
+
+  private beginNonnahLiftoff(): void {
+    this.stage = 2;
+    this.nonnahState = 'liftoff';
+    this.liftoffT = 0;
+    if (this.beaconRing) this.beaconRing.visible = false;
+    this.activateWave(4);
+    this.radio(
+      'liftoff',
+      'NONNAH CREW: Sublight drive online! Unfolding wings and lifting off - escort us to the hyperspace jump point!',
+      '#5ef59a',
+    );
+  }
+
+  private updateNonnahFlight(dt: number): void {
+    this.liftoffT += dt;
+
+    // First 3.5 seconds: hover rise off the Chorax sandbar, level hull, ignite blue engines & unfold trihedral wings!
+    const unfold = clamp(this.liftoffT / 3.2, 0, 1);
+    this.syncNonnahFoilAndPlumes(unfold, true);
+
+    if (this.liftoffT < 3.4) {
+      this.nonnahPos.y = this.nonnahCrashPos.y + smoothstep(0, 3.4, this.liftoffT) * 26;
+      const targetQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.08, Math.PI, 0, 'YXZ'));
+      this.nonnahQuat.slerp(targetQ, 1 - Math.exp(-2.6 * dt));
+    } else {
+      this.nonnahState = 'escort';
+      // Fly north along Chorax gorge while climbing smoothly toward escapeJumpPos (y = 295, z = -1720)
+      const toEscape = new THREE.Vector3(
+        choraxCenterX(this.nonnahPos.z - 120),
+        lerp(68, this.escapeJumpPos.y, clamp((LAKE_Z - this.nonnahPos.z) / (LAKE_Z - ESCAPE_Z), 0, 1)),
+        this.nonnahPos.z - 140,
+      ).sub(this.nonnahPos);
+      toEscape.normalize();
+      const cruiseSpd = 54; // Steady escortable Lambda shuttle climb (~29s from lagoon to hyperspace jump)
+      this.nonnahVel.lerp(toEscape.multiplyScalar(cruiseSpd), Math.min(1, dt * 2.2));
+      this.nonnahPos.addScaledVector(this.nonnahVel, dt);
+      const minClear = Math.max(WATER_Y, choraxHeightAt(this.nonnahPos.x, this.nonnahPos.z)) + 34;
+      if (this.nonnahPos.y < minClear) this.nonnahPos.y = minClear;
+
+      if (this.nonnahVel.lengthSq() > 4) {
+        const lookM = new THREE.Matrix4().lookAt(
+          this.nonnahPos.clone().add(this.nonnahVel),
+          this.nonnahPos,
+          new THREE.Vector3(0, 1, 0),
+        );
+        const wantQ = new THREE.Quaternion().setFromRotationMatrix(lookM);
+        this.nonnahQuat.slerp(wantQ, 1 - Math.exp(-3.2 * dt));
+      }
+
+      if (this.nonnahPos.z < -860) {
+        this.radio(
+          'escort_ambush',
+          'WEDGE: Imperial interceptors and bombers ahead in the upper gorge! Keep them off the Nonnah!',
+          '#ffaa48',
+        );
+      }
+
+      // Reached Orbital Escape / Hyperspace Jump Vector!
+      if (this.nonnahPos.z <= ESCAPE_Z + 55) {
+        this.triggerNonnahHyperspaceVictory();
+        return;
+      }
+    }
+
+    this.nonnahGroup.position.copy(this.nonnahPos);
+    this.nonnahGroup.quaternion.copy(this.nonnahQuat);
+  }
+
+  private triggerNonnahHyperspaceVictory(): void {
+    this.nonnahState = 'jumped';
+    this.nonnahGroup.visible = false;
+    if (this.jumpFlashSprite && this.jumpFlashMat) {
+      this.jumpFlashSprite.position.copy(this.nonnahPos);
+      this.jumpFlashSprite.visible = true;
+      this.jumpFlashMat.opacity = 1;
+      this.jumpFlashT = 0.85;
+    }
+    this.game.fx.flash(this.nonnahPos, 0x9ef6ff, 26, 0.5);
+    this.game.fx.burst(this.nonnahPos, 0x72f0ff, 50, 38, { life: 0.75, gravity: 0 });
+    this.game.audio.hyperspaceJump();
+
+    this.completed = true;
+    this.stage = 3;
+    const hullPct = this.getNonnahHullPct();
+    this.medal =
+      hullPct >= 72 && this.kills >= 18
+        ? 'GOLD'
+        : hullPct >= 42 && this.kills >= 10
+          ? 'SILVER'
+          : 'BRONZE';
+    this.radio(
+      'win',
+      `NONNAH CREW: Jumping to hyperspace - thank you, Rogue Squadron! (${this.medal} MEDAL)`,
+      '#ffd84f',
+    );
+    this.game.onMissionComplete?.();
+  }
+
+  private damageNonnah(amount: number): void {
+    if (this.completed || this.failed || this.nonnahState === 'jumped') return;
+    this.nonnahHp = Math.max(0, this.nonnahHp - amount);
+    this.game.fx.burst(this.nonnahPos, 0xff8636, 10, 14, { life: 0.42, gravity: 0 });
+
+    const pct = this.getNonnahHullPct();
+    if (this.nonnahHp <= 0) {
+      this.nonnahState = 'destroyed';
+      this.nonnahGroup.visible = false;
+      this.failed = true;
+      this.game.fx.explosion(this.nonnahPos, 3.2);
+      this.game.debris?.burst(this.nonnahPos, 12, 1.8, 52);
+      this.game.audio.spaceExplosion(2.2, this.nonnahPos);
+      this.game.hud.toast('LAMBDA SHUTTLE NONNAH DESTROYED - MISSION FAILED', '#ff5248');
+      this.game.onMissionComplete?.();
+      return;
+    }
+
+    if (this.nonnahHitToastCD <= 0) {
+      this.nonnahHitToastCD = 5.5;
+      if (pct <= 35) {
+        this.game.hud.toast(`WARNING: Nonnah hull critical (${pct}%)! Stop those TIE Bombers!`, '#ff5848');
+      } else if (pct <= 68) {
+        this.game.hud.toast(`NONNAH CREW: We are taking heavy fire (${pct}% hull)!`, '#ffb048');
+      }
+    }
+  }
+
+  private getNonnahHullPct(): number {
+    return clamp(Math.ceil((this.nonnahHp / this.nonnahMaxHp) * 100), 0, 100);
+  }
+
   private activateWave(w: number): void {
+    if (this.wavesTriggered.has(w)) return;
     this.wavesTriggered.add(w);
     for (const e of this.enemies) {
       if (e.wave === w && e.alive) {
@@ -862,116 +1236,199 @@ export class NonnahMission {
   private updateWingmen(dt: number, playerPos: THREE.Vector3, playerFwd: THREE.Vector3): void {
     const right = new THREE.Vector3(-playerFwd.z, 0, playerFwd.x).normalize();
     for (const wm of this.wingmen) {
-      // Find nearest active Imperial enemy within 520 m so wingmen actually dogfight & shoot!
-      let tgt: CanyonEnemy | null = null;
-      let bestD = 520;
+      // Prioritize TIE Bombers threatening the Nonnah!
+      let tgt: ChoraxEnemy | null = null;
+      let bestScore = 620;
       for (const e of this.enemies) {
-        if (!e.alive || !e.active) continue;
+        if (!e.alive || !e.active || e.kind === 'atat') continue;
         const d = wm.pos.distanceTo(e.pos);
-        if (d < bestD) { bestD = d; tgt = e; }
+        const score = e.kind === 'tie_bomber' ? d * 0.68 : d;
+        if (d < 560 && score < bestScore) {
+          bestScore = score;
+          tgt = e;
+        }
       }
 
+      const guardAnchor = this.stage >= 2 ? this.nonnahPos : playerPos;
       const desired = tgt
-        ? tgt.pos.clone().add(new THREE.Vector3(Math.cos(this.elapsed * 0.9) * 85, 36, Math.sin(this.elapsed * 0.9) * 85))
-        : playerPos.clone().addScaledVector(right, wm.offset.x).addScaledVector(playerFwd, -Math.abs(wm.offset.z));
-      desired.y = Math.max(barkheshHeightAt(desired.x, desired.z) + 28, tgt ? desired.y : playerPos.y + wm.offset.y);
+        ? tgt.pos.clone().add(new THREE.Vector3(Math.cos(this.elapsed * 0.9) * 82, 34, Math.sin(this.elapsed * 0.9) * 82))
+        : guardAnchor.clone().addScaledVector(right, wm.offset.x).addScaledVector(playerFwd, -Math.abs(wm.offset.z));
+      const floorH = Math.max(WATER_Y, choraxHeightAt(desired.x, desired.z));
+      desired.y = Math.max(floorH + 28, tgt ? desired.y : guardAnchor.y + wm.offset.y);
 
       const to = desired.sub(wm.pos);
       wm.vel.lerp(to.multiplyScalar(2.3), Math.min(1, dt * 3.0));
       if (wm.vel.length() > 175) wm.vel.setLength(175);
       wm.pos.addScaledVector(wm.vel, dt);
-      const minY = barkheshHeightAt(wm.pos.x, wm.pos.z) + 20;
+      const minY = Math.max(WATER_Y, choraxHeightAt(wm.pos.x, wm.pos.z)) + 20;
       if (wm.pos.y < minY) wm.pos.y = minY;
       wm.group.position.copy(wm.pos);
       if (wm.vel.lengthSq() > 4) wm.group.lookAt(wm.pos.clone().add(wm.vel));
 
-      // Fire red quad laser bolts at nearby Imperial targets!
       wm.fireCD -= dt;
-      if (tgt && wm.fireCD <= 0 && bestD < 360) {
-        wm.fireCD = 0.95 + this.rnd() * 0.7;
-        this.spawnBolt(wm.pos, tgt.pos, 420, 8, 0xff463c, false, true);
+      if (tgt && wm.fireCD <= 0 && wm.pos.distanceTo(tgt.pos) < 360) {
+        wm.fireCD = 1.05 + this.rnd() * 0.75;
+        this.spawnBolt(wm.pos, tgt.pos, 420, 7, 0xff463c, false, true);
       }
     }
   }
 
   private updateEnemies(dt: number, playerPos: THREE.Vector3): void {
-    const aliveConvoy = this.convoy.filter((t) => t.alive);
-    const focusConvoy = aliveConvoy.length ? aliveConvoy[0] : null;
+    const shuttleVulnerable = this.stage >= 1 && !this.completed && !this.failed && this.nonnahState !== 'jumped';
 
     for (const e of this.enemies) {
-      if (!e.alive || !e.active) continue;
+      if (!e.alive) {
+        // Animate toppling AT-AT collapse!
+        if (e.kind === 'atat' && e.fallT !== undefined && e.fallT > 0 && e.fallT < 1.5) {
+          e.fallT += dt;
+          const p = clamp(e.fallT / 1.2, 0, 1);
+          e.group.rotation.z = p * p * 1.38;
+          e.group.position.y = e.pos.y - p * p * 5.5;
+          if (e.fallT >= 1.45) e.group.visible = false;
+        }
+        continue;
+      }
+      if (!e.active) continue;
       e.phase += dt;
 
       if (e.kind === 'probe') {
-        e.pos.y = barkheshHeightAt(e.pos.x, e.pos.z) + 22 + Math.sin(e.phase * 2.2) * 4.5;
+        e.pos.y = Math.max(WATER_Y, choraxHeightAt(e.pos.x, e.pos.z)) + 22 + Math.sin(e.phase * 2.2) * 4.5;
         e.group.position.copy(e.pos);
         e.group.rotation.y += dt * 1.2;
         e.fireCD -= dt;
-        if (e.fireCD <= 0 && e.pos.distanceTo(playerPos) < 480) {
-          e.fireCD = 1.55 + this.rnd() * 0.8;
+        if (e.fireCD <= 0 && e.pos.distanceTo(playerPos) < 460) {
+          e.fireCD = 1.6 + this.rnd() * 0.8;
           this.spawnBolt(e.pos, playerPos, 290, 6, 0xff3e2c, false, false);
         }
-      } else if (e.kind === 'turret' || e.kind === 'missile_turret') {
-        const tgt = focusConvoy && e.pos.distanceTo(focusConvoy.pos) < 420 ? focusConvoy.pos : playerPos;
-        if (e.pos.distanceTo(tgt) < 560) {
-          e.group.lookAt(tgt.x, e.pos.y, tgt.z);
+        e.target.pos.copy(e.pos);
+      } else if (e.kind === 'turret') {
+        if (e.pos.distanceTo(playerPos) < 560) {
+          e.group.lookAt(playerPos.x, e.pos.y, playerPos.z);
           e.fireCD -= dt;
           if (e.fireCD <= 0) {
-            e.fireCD = e.kind === 'missile_turret' ? 2.5 : 1.4;
-            this.spawnBolt(
-              e.pos.clone().setY(e.pos.y + 4),
-              tgt,
-              e.kind === 'missile_turret' ? 230 : 340,
-              e.kind === 'missile_turret' ? 11 : 7,
-              e.kind === 'missile_turret' ? 0xffae38 : 0x42ff66,
-              false,
-              false,
-            );
+            e.fireCD = 1.45;
+            this.spawnBolt(e.pos.clone().setY(e.pos.y + 4), playerPos, 340, 7, 0x42ff66, false, false);
           }
         }
-      } else if (e.kind === 'atst') {
-        const tgt = focusConvoy && e.pos.distanceTo(focusConvoy.pos) < 460 ? focusConvoy.pos : playerPos;
-        e.group.lookAt(tgt.x, e.pos.y, tgt.z);
-        e.fireCD -= dt;
-        if (e.fireCD <= 0 && e.pos.distanceTo(tgt) < 440) {
-          e.fireCD = 1.2 + this.rnd() * 0.5;
-          this.spawnBolt(e.pos.clone().setY(e.pos.y + 7.2), tgt, 320, 9, 0xff3b2c, false, false);
+        e.target.pos.copy(e.pos);
+      } else if (e.kind === 'atat') {
+        // Imperial AT-AT Walker advancing through the Chorax lagoon & firing heavy chin lasers at the Nonnah!
+        const dx = this.nonnahPos.x - e.pos.x;
+        const dz = this.nonnahPos.z - e.pos.z;
+        const horizDist = Math.hypot(dx, dz) || 1;
+        const yaw = Math.atan2(dx, dz);
+        e.group.rotation.y = yaw;
+
+        const stopD = e.stopDist ?? 185;
+        if (horizDist > stopD && this.nonnahState === 'crashed') {
+          const walkSpd = 6.2;
+          e.pos.x += (dx / horizDist) * walkSpd * dt;
+          e.pos.z += (dz / horizDist) * walkSpd * dt;
+          e.pos.y = Math.max(WATER_Y - 1.5, choraxHeightAt(e.pos.x, e.pos.z));
+          // Subtle heavy walking cadence sway
+          e.group.position.set(e.pos.x, e.pos.y + Math.abs(Math.sin(e.phase * 2.6)) * 0.55, e.pos.z);
+        } else {
+          e.group.position.copy(e.pos);
         }
-      } else {
-        // TIE Bomber / TIE Fighter / TIE Interceptor canyon attack passes!
-        const isBomber = e.kind === 'tie_bomber';
-        const isInt = e.kind === 'tie_interceptor';
-        const anchor = isBomber && focusConvoy ? focusConvoy.pos : playerPos;
-        const orbitR = isBomber ? 175 : isInt ? 245 : 215;
-        const spd = isBomber ? 78 : isInt ? 128 : 106;
+
+        const muzzleY = e.pos.y + 24;
+        if (e.headRig) {
+          const pitchDown = clamp(Math.atan2(muzzleY - this.nonnahPos.y, horizDist), -0.22, 0.42);
+          this.applyAtAtHeadPose(e.headRig, Math.sin(e.phase * 0.8) * 0.08, pitchDown);
+        }
+
+        e.target.pos.set(e.pos.x, e.pos.y + 22, e.pos.z);
+        e.fireCD -= dt;
+        if (shuttleVulnerable && e.fireCD <= 0 && horizDist < 480) {
+          e.fireCD = 2.0 + this.rnd() * 0.7;
+          const muzzle = new THREE.Vector3(
+            e.pos.x + Math.sin(yaw) * 19,
+            muzzleY,
+            e.pos.z + Math.cos(yaw) * 19,
+          );
+          this.spawnBolt(muzzle, this.nonnahPos, 330, 8.5, 0xff3b2c, false, false);
+          if (muzzle.distanceToSquared(playerPos) < 420 * 420) {
+            this.game.audio.atatLaser(muzzle);
+          }
+        }
+      } else if (e.kind === 'tie_bomber') {
+        // Dedicated Shuttle-Killer TIE Bombers: execute repeating bombing runs directly against the Nonnah!
+        const anchor = shuttleVulnerable ? this.nonnahPos : playerPos;
+        const cycle = e.phase * 0.42;
+        const approachR = 95 + (Math.sin(cycle * 1.7) * 0.5 + 0.5) * 185;
         const desired = new THREE.Vector3(
-          anchor.x + Math.cos(e.phase * (isBomber ? 0.48 : 0.82)) * orbitR,
-          Math.max(barkheshHeightAt(e.pos.x, e.pos.z) + 38, anchor.y + (isBomber ? 64 : 88) + Math.sin(e.phase * 1.3) * 22),
-          anchor.z + Math.sin(e.phase * (isBomber ? 0.48 : 0.82)) * orbitR,
+          anchor.x + Math.cos(cycle) * approachR,
+          Math.max(
+            Math.max(WATER_Y, choraxHeightAt(e.pos.x, e.pos.z)) + 36,
+            anchor.y + 48 + Math.sin(cycle * 2.0) * 16,
+          ),
+          anchor.z + Math.sin(cycle) * approachR,
         );
         const dir = desired.sub(e.pos).normalize();
-        e.vel.lerp(dir.multiplyScalar(spd), Math.min(1, dt * 2.2));
+        e.vel.lerp(dir.multiplyScalar(80), Math.min(1, dt * 2.1));
         e.pos.addScaledVector(e.vel, dt);
-        const floor = barkheshHeightAt(e.pos.x, e.pos.z) + 26;
+        const floor = Math.max(WATER_Y, choraxHeightAt(e.pos.x, e.pos.z)) + 26;
         if (e.pos.y < floor) e.pos.y = floor;
         e.group.position.copy(e.pos);
         if (e.vel.lengthSq() > 4) e.group.lookAt(e.pos.clone().add(e.vel));
+        e.target.pos.copy(e.pos);
 
+        // Drop glowing Proton Bombs / Concussion Warheads onto the Lambda Shuttle Nonnah!
         e.fireCD -= dt;
-        if (e.fireCD <= 0 && e.pos.distanceTo(anchor) < 480) {
-          e.fireCD = isBomber ? 2.2 + this.rnd() * 0.8 : isInt ? 0.85 + this.rnd() * 0.5 : 1.15 + this.rnd() * 0.6;
-          this.spawnBolt(
-            e.pos,
-            anchor,
-            isBomber ? 195 : 360,
-            isBomber ? 11 : 7,
-            isBomber ? 0x62e8ff : 0x42ff66,
-            isBomber,
-            false,
-          );
+        const distToShuttle = e.pos.distanceTo(anchor);
+        if (e.fireCD <= 0 && distToShuttle < 380) {
+          e.fireCD = 2.6 + this.rnd() * 0.9;
+          this.spawnBolt(e.pos, anchor, 185, 11, 0x62ecff, true, false);
+          if (distToShuttle < 320 && e.pos.distanceToSquared(playerPos) < 340 * 340) {
+            this.game.audio.protonTorpedo(e.pos);
+          }
         }
+      } else {
+        // Patrolling TIE Fighters & Elite TIE Interceptors (patrol figure-8s in Wave 0, dogfight player / Nonnah in Waves 1-4)
+        const isInt = e.kind === 'tie_interceptor';
+        const spd = isInt ? 126 : 104;
+        let desired: THREE.Vector3;
+
+        if (this.stage === 0 && e.pos.distanceTo(playerPos) > 460) {
+          // Misty Chorax canyon figure-8 patrol circuit around spawn station
+          desired = new THREE.Vector3(
+            e.spawnPos.x + Math.sin(e.phase * 0.65) * 145,
+            e.spawnPos.y + Math.cos(e.phase * 0.9) * 18,
+            e.spawnPos.z + Math.sin(e.phase * 1.3) * 95,
+          );
+        } else {
+          // Engage player X-Wing (or strafe airborne Nonnah during Stage 2 escort!)
+          const chaseShuttle = this.stage === 2 && (e.id.charCodeAt(e.id.length - 1) & 1) === 0;
+          const anchor = chaseShuttle ? this.nonnahPos : playerPos;
+          const orbitR = isInt ? 230 : 195;
+          desired = new THREE.Vector3(
+            anchor.x + Math.cos(e.phase * 0.85) * orbitR,
+            Math.max(
+              Math.max(WATER_Y, choraxHeightAt(e.pos.x, e.pos.z)) + 38,
+              anchor.y + 62 + Math.sin(e.phase * 1.3) * 24,
+            ),
+            anchor.z + Math.sin(e.phase * 0.85) * orbitR,
+          );
+
+          e.fireCD -= dt;
+          if (e.fireCD <= 0 && e.pos.distanceTo(anchor) < 440) {
+            e.fireCD = isInt ? 0.95 + this.rnd() * 0.5 : 1.25 + this.rnd() * 0.65;
+            this.spawnBolt(e.pos, anchor, 360, chaseShuttle ? 4.5 : 6.5, 0x42ff66, false, false);
+            if (e.pos.distanceToSquared(playerPos) < 220 * 220) {
+              this.game.audio.tieLaser(e.pos);
+            }
+          }
+        }
+
+        const dir = desired.sub(e.pos).normalize();
+        e.vel.lerp(dir.multiplyScalar(spd), Math.min(1, dt * 2.3));
+        e.pos.addScaledVector(e.vel, dt);
+        const floor = Math.max(WATER_Y, choraxHeightAt(e.pos.x, e.pos.z)) + 26;
+        if (e.pos.y < floor) e.pos.y = floor;
+        e.group.position.copy(e.pos);
+        if (e.vel.lengthSq() > 4) e.group.lookAt(e.pos.clone().add(e.vel));
+        e.target.pos.copy(e.pos);
       }
-      e.target.pos.copy(e.pos);
     }
   }
 
@@ -985,29 +1442,35 @@ export class NonnahMission {
     fromAlly: boolean,
   ): void {
     const geo = isBomb
-      ? new THREE.SphereGeometry(1.4, 8, 6)
-      : new THREE.CylinderGeometry(0.3, 0.3, 8.2, 5).rotateX(Math.PI / 2);
+      ? new THREE.SphereGeometry(1.55, 8, 6)
+      : new THREE.CylinderGeometry(0.32, 0.32, 8.6, 5).rotateX(Math.PI / 2);
     const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: colorHex }));
     mesh.position.copy(from);
     const vel = to.clone().sub(from).normalize().multiplyScalar(speed);
     mesh.lookAt(to);
     this.group.add(mesh);
-    this.bolts.push({ mesh, pos: from.clone(), vel, life: 2.8, damage, isBomb, fromAlly });
+    this.bolts.push({ mesh, pos: from.clone(), vel, life: 3.1, damage, isBomb, fromAlly });
   }
 
   private updateBolts(dt: number, playerPos: THREE.Vector3): void {
     const ship = this.game.activeShip;
+    const shuttleActive = this.stage >= 1 && !this.completed && !this.failed && this.nonnahState !== 'jumped';
+
     for (let i = this.bolts.length - 1; i >= 0; i--) {
       const b = this.bolts[i];
       b.life -= dt;
       b.pos.addScaledVector(b.vel, dt);
       b.mesh.position.copy(b.pos);
 
+      if (b.isBomb) {
+        this.game.fx.burst(b.pos, 0x72f0ff, 1, 1.5, { life: 0.22, gravity: 0 });
+      }
+
       let hit = false;
       if (b.fromAlly) {
         for (const e of this.enemies) {
           if (!e.alive || !e.active) continue;
-          if (b.pos.distanceToSquared(e.pos) < (e.radius + 4) * (e.radius + 4)) {
+          if (b.pos.distanceToSquared(e.target.pos) < (e.radius + 4) * (e.radius + 4)) {
             this.damageEnemy(e, b.damage, false);
             hit = true;
             break;
@@ -1018,27 +1481,16 @@ export class NonnahMission {
           ship.damage(b.damage);
           hit = true;
         }
-        if (!hit && this.convoyMoving) {
-          for (const t of this.convoy) {
-            if (!t.alive) continue;
-            if (b.pos.distanceToSquared(t.pos) < 145) {
-              t.hp -= b.damage;
-              this.game.fx.burst(t.pos, 0xff8838, 6, 12, { life: 0.4, gravity: 0 });
-              if (t.hp <= 0) {
-                t.alive = false;
-                t.group.visible = false;
-                this.game.fx.explosion(t.pos, 2.0);
-                this.game.debris?.burst(t.pos, 6, 0.9, 34);
-                this.game.hud.toast('A REBEL CONVOY TRANSPORT WAS LOST!', '#ff6248');
-              }
-              hit = true;
-              break;
-            }
-          }
+        if (!hit && shuttleActive && b.pos.distanceToSquared(this.nonnahPos) < 22 * 22) {
+          if (b.isBomb) this.game.fx.explosion(b.pos, 1.45);
+          this.damageNonnah(b.damage);
+          hit = true;
         }
       }
-      if (!hit && b.pos.y <= barkheshHeightAt(b.pos.x, b.pos.z)) {
-        if (b.isBomb) this.game.fx.explosion(b.pos, 1.0);
+
+      const surfY = Math.max(WATER_Y, choraxHeightAt(b.pos.x, b.pos.z));
+      if (!hit && b.pos.y <= surfY) {
+        if (b.isBomb) this.game.fx.explosion(b.pos, 1.15);
         hit = true;
       }
       if (hit || b.life <= 0) {
@@ -1048,32 +1500,42 @@ export class NonnahMission {
     }
   }
 
-  private damageEnemy(e: CanyonEnemy, dmg: number, creditPlayer = true): void {
+  private damageEnemy(e: ChoraxEnemy, dmg: number, creditPlayer = true): void {
     if (!e.alive || !e.active) return;
     e.hp -= dmg;
-    this.game.fx.burst(e.pos, 0xffaa44, 5, 14, { life: 0.3, gravity: 0 });
+    this.game.fx.burst(e.target.pos, 0xffaa44, 6, 14, { life: 0.3, gravity: 0 });
     if (e.hp <= 0) {
       e.alive = false;
       e.target.alive = false;
-      e.group.visible = false;
       if (creditPlayer) this.kills++;
-      this.game.fx.explosion(e.pos, e.kind === 'atst' ? 2.0 : 1.4);
-      this.game.debris?.burst(e.pos, 5, e.kind === 'probe' ? 0.5 : 0.78, 40);
-      this.game.audio.explosion(e.pos);
+
+      if (e.kind === 'atat') {
+        e.fallT = 0.01;
+        this.game.fx.explosion(e.target.pos, 2.8);
+        this.game.debris?.burst(e.target.pos, 9, 1.4, 46);
+        this.game.audio.spaceExplosion(1.9, e.target.pos);
+        this.game.hud.toast(`${e.name} toppled!`, '#ffd84f');
+      } else {
+        e.group.visible = false;
+        this.game.fx.explosion(e.pos, e.kind === 'tie_bomber' ? 1.7 : 1.4);
+        this.game.debris?.burst(e.pos, 5, e.kind === 'probe' ? 0.5 : 0.82, 40);
+        this.game.audio.explosion(e.pos);
+      }
     }
   }
 
-  bestTarget(pos: THREE.Vector3, fwd: THREE.Vector3, maxRange = 1800, minDot = 0.25): SpaceTarget | null {
+  bestTarget(pos: THREE.Vector3, fwd: THREE.Vector3, maxRange = 1850, minDot = 0.24): SpaceTarget | null {
     let best: SpaceTarget | null = null;
     let bestScore = -Infinity;
     for (const e of this.enemies) {
       if (!e.alive || !e.active) continue;
-      const to = e.pos.clone().sub(pos);
+      const to = e.target.pos.clone().sub(pos);
       const d = to.length();
       if (d > maxRange || d < 12) continue;
       const dot = to.dot(fwd) / d;
       if (dot < minDot) continue;
-      const score = dot * 2 - d / maxRange;
+      const priorityBonus = e.kind === 'tie_bomber' ? 0.16 : e.kind === 'atat' ? 0.12 : 0;
+      const score = dot * 2 - d / maxRange + priorityBonus;
       if (score > bestScore) {
         bestScore = score;
         best = e.target;
@@ -1082,8 +1544,12 @@ export class NonnahMission {
     return best;
   }
 
-  leadPoint(pos: THREE.Vector3, fwd: THREE.Vector3, boltSpeed: number): { target: SpaceTarget; point: THREE.Vector3; angle: number } | null {
-    const t = this.bestTarget(pos, fwd, 1400, 0.55);
+  leadPoint(
+    pos: THREE.Vector3,
+    fwd: THREE.Vector3,
+    boltSpeed: number,
+  ): { target: SpaceTarget; point: THREE.Vector3; angle: number } | null {
+    const t = this.bestTarget(pos, fwd, 1450, 0.52);
     if (!t) return null;
     const e = this.enemies.find((x) => x.target === t);
     const dist = pos.distanceTo(t.pos);
@@ -1098,11 +1564,10 @@ export class NonnahMission {
     const list: SpaceRadarContact[] = [];
     for (const e of this.enemies) {
       if (!e.alive || !e.active) continue;
-      list.push({ pos: e.pos, team: 'enemy', name: e.name });
+      list.push({ pos: e.target.pos, team: 'enemy', name: e.name });
     }
-    for (const t of this.convoy) {
-      if (!t.alive || !t.group.visible) continue;
-      list.push({ pos: t.pos, team: 'capital', name: 'Rebel Convoy' });
+    if (this.stage >= 1 && this.nonnahGroup.visible) {
+      list.push({ pos: this.nonnahPos, team: 'capital', name: 'Lambda Shuttle Nonnah' });
     }
     for (const wm of this.wingmen) {
       list.push({ pos: wm.pos, team: 'ally', name: wm.name });
@@ -1112,13 +1577,13 @@ export class NonnahMission {
 
   checkBoltHit(b: Bolt, from: THREE.Vector3, to: THREE.Vector3): boolean {
     if (b.team !== 'player') return false;
-    const extra = b.kind === 'missile' ? 10.5 : 3.6;
+    const extra = b.kind === 'missile' ? 11.5 : 3.8;
     for (const e of this.enemies) {
       if (!e.alive || !e.active) continue;
-      if (distPointSeg3(e.pos, from, to).d <= e.radius + extra) {
+      if (distPointSeg3(e.target.pos, from, to).d <= e.radius + extra) {
         if (b.kind === 'missile') {
-          this.checkMissileHit(e.pos, 26, b.damage);
-          this.game.fx.explosion(e.pos, 1.5);
+          this.checkMissileHit(e.target.pos, 28, b.damage);
+          this.game.fx.explosion(e.target.pos, 1.6);
         } else {
           this.damageEnemy(e, b.damage, true);
         }
@@ -1132,7 +1597,7 @@ export class NonnahMission {
     let hitAny = false;
     for (const e of this.enemies) {
       if (!e.alive || !e.active) continue;
-      if (pos.distanceTo(e.pos) <= e.radius + radius) {
+      if (pos.distanceTo(e.target.pos) <= e.radius + radius) {
         this.damageEnemy(e, damage, true);
         hitAny = true;
       }
@@ -1141,21 +1606,21 @@ export class NonnahMission {
   }
 
   getObjective(): NonnahObjective {
-    const convoyAlive = this.convoy.filter((t) => t.alive).length;
-    const convoyPct = clamp(Math.round(((NONNAH_Z - this.convoyZ) / (NONNAH_Z - EXTRACT_Z)) * 100), 0, 100);
+    const hullPct = this.getNonnahHullPct();
     if (this.completed) {
       return {
-        stage: 4,
-        totalStages: 4,
-        title: `Nonnah Survivors Extracted (${this.medal ?? 'BRONZE'} Medal)`,
-        detail: `Convoy ${convoyAlive}/4 survived | Kills: ${this.kills}`,
+        stage: 3,
+        totalStages: 3,
+        title: `Lambda Shuttle Nonnah Escaped (${this.medal ?? 'BRONZE'} Medal)`,
+        detail: `Nonnah Hull ${hullPct}% | Kills: ${this.kills}`,
         waypoint: null,
         completed: true,
         failed: false,
         medal: this.medal,
-        convoyAlive,
-        convoyTotal: 4,
-        convoyPct: 100,
+        nonnahHullPct: hullPct,
+        convoyAlive: 1,
+        convoyTotal: 1,
+        convoyPct: hullPct,
         kills: this.kills,
         elapsed: this.elapsed,
       };
@@ -1163,57 +1628,82 @@ export class NonnahMission {
     if (this.failed) {
       return {
         stage: this.stage,
-        totalStages: 4,
-        title: 'Convoy Destroyed - Mission Failed',
-        detail: 'All 4 Rebel supply hover-transports were lost on Barkhesh.',
+        totalStages: 3,
+        title: 'Nonnah Destroyed - Mission Failed',
+        detail: 'The captured Lambda-class shuttle Nonnah was destroyed by Imperial forces.',
         waypoint: null,
         completed: false,
         failed: true,
         medal: null,
+        nonnahHullPct: 0,
         convoyAlive: 0,
-        convoyTotal: 4,
-        convoyPct,
-        kills: this.kills,
-        elapsed: this.elapsed,
-      };
-    }
-    if (this.stage === 0) {
-      const probesLeft = this.enemies.filter((e) => e.alive && e.active && e.kind === 'probe').length;
-      return {
-        stage: 0,
-        totalStages: 4,
-        title: 'Follow Homing Beacon to CR90 Nonnah',
-        detail: `Clear Barkhesh Canyon sensor net | Probes: ${probesLeft} | Kills: ${this.kills}`,
-        waypoint: this.nonnahPos,
-        completed: false,
-        failed: false,
-        medal: null,
-        convoyAlive,
-        convoyTotal: 4,
+        convoyTotal: 1,
         convoyPct: 0,
         kills: this.kills,
         elapsed: this.elapsed,
       };
     }
-    const leadTruck = this.convoy.find((t) => t.alive);
-    const stageTitles = [
-      'Locate CR90 Nonnah',
-      'Defend Nonnah Crash Basin & Convoy',
-      'Escort Convoy Through Canyon Ambush',
-      'Clear Final Blockade at Extraction Pad',
-    ];
+    if (this.stage === 0) {
+      const ship = this.game.activeShip;
+      const distToWreck = ship ? ship.pos.distanceTo(this.nonnahCrashPos) : 9999;
+      const patrolsLeft = this.enemies.filter((e) => e.alive && e.active && e.kind === 'tie_fighter').length;
+      return {
+        stage: 0,
+        totalStages: 3,
+        title: 'Locate Lambda-Shuttle Wreck Nonnah',
+        detail: `Search misty Chorax Lake Basin | Patrol TIEs: ${patrolsLeft} | Kills: ${this.kills}`,
+        waypoint: distToWreck < 620 ? this.nonnahCrashPos : this.searchZonePos,
+        completed: false,
+        failed: false,
+        medal: null,
+        nonnahHullPct: hullPct,
+        convoyAlive: 1,
+        convoyTotal: 1,
+        convoyPct: hullPct,
+        kills: this.kills,
+        elapsed: this.elapsed,
+      };
+    }
+    if (this.stage === 1) {
+      const bombers = this.enemies.filter((e) => e.alive && e.active && e.kind === 'tie_bomber').length;
+      const walkers = this.enemies.filter((e) => e.alive && e.active && e.kind === 'atat').length;
+      return {
+        stage: 1,
+        totalStages: 3,
+        title: `Defend Lambda Shuttle Nonnah (Wave ${this.defendWave}/3)`,
+        detail: `Nonnah Hull ${hullPct}% | Bombers: ${bombers} | AT-ATs: ${walkers} | Kills: ${this.kills}`,
+        waypoint: this.nonnahPos,
+        completed: false,
+        failed: false,
+        medal: null,
+        nonnahHullPct: hullPct,
+        convoyAlive: 1,
+        convoyTotal: 1,
+        convoyPct: hullPct,
+        kills: this.kills,
+        elapsed: this.elapsed,
+      };
+    }
+
+    // stage === 2: Escort flying Lambda Shuttle Nonnah to Hyperspace Jump!
+    const escortPct = clamp(
+      Math.round(((LAKE_Z - this.nonnahPos.z) / (LAKE_Z - ESCAPE_Z)) * 100),
+      0,
+      100,
+    );
     return {
-      stage: this.stage,
-      totalStages: 4,
-      title: stageTitles[Math.min(this.stage, 3)],
-      detail: `Convoy ${convoyAlive}/4 (${convoyPct}% to GR-75 Pad) | Kills: ${this.kills}`,
-      waypoint: leadTruck ? leadTruck.pos : this.extractPos,
+      stage: 2,
+      totalStages: 3,
+      title: 'Escort Flying Lambda Shuttle Nonnah',
+      detail: `Nonnah Hull ${hullPct}% | Escape Vector ${escortPct}% | Kills: ${this.kills}`,
+      waypoint: this.nonnahPos,
       completed: false,
       failed: false,
       medal: null,
-      convoyAlive,
-      convoyTotal: 4,
-      convoyPct,
+      nonnahHullPct: hullPct,
+      convoyAlive: 1,
+      convoyTotal: 1,
+      convoyPct: hullPct,
       kills: this.kills,
       elapsed: this.elapsed,
     };

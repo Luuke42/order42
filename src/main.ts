@@ -995,12 +995,12 @@ async function ensureGame(): Promise<Game | null> {
         const mcDesc = document.getElementById('mcDesc');
         if (g.nonnah?.active) {
           const obj = g.nonnah.getObjective();
-          if (mcSub) mcSub.textContent = 'Rogue Squadron / Mission 02: Barkhesh';
-          if (mcTitle) mcTitle.textContent = obj.failed ? 'Mission Failed' : `Nonnah Extracted (${obj.medal ?? 'BRONZE'} Medal)`;
+          if (mcSub) mcSub.textContent = 'Rogue Squadron / Mission 03: Chorax';
+          if (mcTitle) mcTitle.textContent = obj.failed ? 'Mission Failed' : `Nonnah Escaped (${obj.medal ?? 'BRONZE'} Medal)`;
           if (mcDesc) {
             mcDesc.textContent = obj.failed
-              ? 'The Rebel convoy from the downed CR90 Nonnah was destroyed by Imperial forces. Launch again to defend the canyon.'
-              : `You located the downed CR90 Nonnah and escorted ${obj.convoyAlive}/${obj.convoyTotal} convoy hover-transports safely to the GR-75 extraction pad with ${obj.kills} Imperial kills in ${Math.round(obj.elapsed)}s.`;
+              ? 'The downed Lambda-class shuttle Nonnah was destroyed by Imperial AT-AT walkers and TIE Bombers before it could jump to hyperspace.'
+              : `You located the downed Lambda shuttle Nonnah in the Chorax fog, defended it against Imperial walkers and TIE Bombers, and escorted its liftoff to hyperspace with ${obj.nonnahHullPct}% hull remaining and ${obj.kills} kills in ${Math.round(obj.elapsed)}s.`;
           }
           mcReplayBtn.textContent = obj.failed ? 'Retry Mission' : 'Replay Nonnah';
         } else {
@@ -1209,7 +1209,7 @@ const runAction = (act: string) => {
       'nonnah',
       (g) => g.startNonnah(),
       'The Search for the Nonnah',
-      'Rogue Squadron / Mission 02: Barkhesh',
+      'Rogue Squadron / Mission 03: Chorax',
     );
     return;
   }
@@ -1499,7 +1499,7 @@ mcReplayBtn.addEventListener('click', () => {
       'nonnah',
       (g) => g.startNonnah(),
       'The Search for the Nonnah',
-      'Rogue Squadron / Mission 02: Barkhesh',
+      'Rogue Squadron / Mission 03: Chorax',
     );
   } else {
     void launchWithBattlefrontZoom(

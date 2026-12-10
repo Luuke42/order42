@@ -69,13 +69,13 @@ const NODES: Record<string, SectorNode> = {
   },
   nonnah: {
     id: 'nonnah',
-    label: 'BARKHESH',
+    label: 'CHORAX',
     sub: 'SEARCH FOR THE NONNAH',
     x: 0.46,
     y: 0.73,
     r: 0.14,
     armAngle: 0.18,
-    color: '#ffd678',
+    color: '#78ece0',
     planetAsset: 'assets/maps/scarif.jpg',
   },
   kamino: {
