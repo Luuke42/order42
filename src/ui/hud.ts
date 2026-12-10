@@ -312,6 +312,8 @@ export class HUD {
   }
 
   update(dt: number) {
+    this.el['hud'].style.display = this.game.started ? 'block' : 'none';
+    if (!this.game.started) return;
     this.lensFx.update(dt);
     const game = this.game, p = game.player, mode = p.mode, inp = game.input;
     const pos = game.focusPos();

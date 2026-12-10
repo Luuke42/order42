@@ -5,259 +5,367 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="theme-color" content="#080d16" />
+    <meta name="theme-color" content="#050912" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="192x192" href="./favicon.png" />
     <link rel="shortcut icon" type="image/png" href="./icons/icon-192.png" />
     <link rel="apple-touch-icon" href="./icons/icon-512.png" />
     <title>Escape Order 42</title>
     <style>
-      html, body { margin: 0; height: 100%; overflow: hidden; background: #060a12 url('./icons/saber-bg.jpg') center/cover no-repeat; font-family: 'Segoe UI', Inter, system-ui, Roboto, sans-serif; touch-action: none; overscroll-behavior: none; }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0; height: 100%; overflow: hidden;
+        background: #040812 url('./icons/saber-bg.jpg') center/cover no-repeat;
+        font-family: 'Segoe UI', Inter, system-ui, -apple-system, Roboto, sans-serif;
+        color: #f2f7ff;
+        touch-action: none; overscroll-behavior: none;
+        -webkit-font-smoothing: antialiased;
+      }
       #game { display: block; width: 100vw; height: 100vh; touch-action: none; }
-      /* Centered-left translucent overlay so the live 3D scene / saber backdrop stays clearly visible on the right */
+
+      /* Main Title Screen sits cleanly over the blue/white lightsaber logo backdrop */
       .overlay {
-        position: fixed; inset: 0; display: flex; align-items: center; justify-content: flex-start;
-        padding: clamp(14px, 3vh, 32px) clamp(18px, 4.5vw, 60px);
-        background: linear-gradient(90deg, rgba(4, 8, 15, 0.84) 0%, rgba(5, 10, 18, 0.56) 38%, rgba(4, 8, 15, 0.14) 70%, rgba(4, 8, 15, 0) 100%);
-        color: #eaf2ff; z-index: 10; box-sizing: border-box;
+        position: fixed; inset: 0;
+        display: flex; align-items: center; justify-content: flex-start;
+        padding: clamp(24px, 5vh, 56px) clamp(24px, 6vw, 84px);
+        background: linear-gradient(90deg, rgba(4, 8, 16, 0.86) 0%, rgba(4, 8, 16, 0.62) 38%, rgba(4, 8, 16, 0.16) 72%, rgba(4, 8, 16, 0.04) 100%);
+        z-index: 10;
+      }
+      .overlay.titleScreen {
+        background:
+          linear-gradient(90deg, rgba(3, 7, 15, 0.84) 0%, rgba(3, 7, 15, 0.50) 36%, rgba(3, 7, 15, 0.08) 68%, rgba(3, 7, 15, 0) 100%),
+          url('./icons/saber-bg.jpg') center/cover no-repeat;
       }
       .overlay.centerModal {
         justify-content: center;
-        background: radial-gradient(circle at 50% 45%, rgba(10, 18, 32, 0.72), rgba(4, 7, 13, 0.88));
-        backdrop-filter: blur(5px);
+        background: rgba(3, 7, 14, 0.82);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
       }
-      .menuPanel {
-        width: min(412px, 90vw); max-height: 92vh; overflow-y: auto; overflow-x: hidden;
-        padding: 20px 22px;
-        background:
-          repeating-linear-gradient(180deg, rgba(84, 224, 255, 0.025) 0 2px, transparent 2px 5px),
-          linear-gradient(165deg, rgba(8, 14, 24, 0.84), rgba(4, 8, 15, 0.90));
-        backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-        clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
-        box-shadow: 0 16px 46px rgba(0,0,0,.66), inset 0 1px 0 rgba(255, 232, 31, 0.30);
-        border: 1px solid rgba(95, 210, 255, 0.28); border-left: 3px solid #ffe81f;
-        box-sizing: border-box;
+
+      /* Clean, restrained AAA left column -- zero polygon gimmicks or neon clutter */
+      .menuShell {
+        width: min(390px, 88vw);
+        max-height: 90vh;
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding: 4px 6px 4px 0;
       }
-      #hyperspaceFlash {
-        position: fixed; inset: 0; pointer-events: none; z-index: 30; opacity: 0;
-        background:
-          radial-gradient(circle at 50% 50%, rgba(255,255,255,0.95) 0%, rgba(110,224,255,0.72) 26%, rgba(18,58,138,0.52) 64%, rgba(4,10,28,0.88) 100%),
-          repeating-conic-gradient(from 0deg at 50% 50%, rgba(220,248,255,0.65) 0deg 0.8deg, transparent 0.8deg 5.5deg);
-        transition: opacity 0.45s ease-out;
+      .menuShell::-webkit-scrollbar { width: 4px; }
+      .menuShell::-webkit-scrollbar-thumb { background: rgba(180, 224, 255, 0.25); }
+
+      .menuHeader { margin-bottom: 18px; }
+      .menuHeader h1 {
+        margin: 0;
+        font-size: clamp(24px, 3.2vw, 32px);
+        font-weight: 700;
+        letter-spacing: .20em;
+        text-transform: uppercase;
+        color: #ffffff;
+        line-height: 1.1;
       }
-      .menuPanel::-webkit-scrollbar { width: 5px; }
-      .menuPanel::-webkit-scrollbar-thumb { background: rgba(95, 210, 255, 0.32); }
-      .brandRow { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
-      .brandRow img { width: 44px; height: 44px; border-radius: 7px; border: 1px solid rgba(95, 224, 255, 0.55); box-shadow: 0 0 16px rgba(56, 212, 255, 0.45); object-fit: cover; }
-      .titleLine { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-      .menuPanel h1 { margin: 0; font-size: clamp(20px, 2.8vw, 26px); letter-spacing: .11em; text-transform: uppercase; font-weight: 900; color: #ffe81f; text-shadow: 0 0 18px rgba(255, 232, 31, 0.28); line-height: 1.05; }
-      .verTag { font-size: 10.5px; font-weight: 800; letter-spacing: .08em; color: #6ef0ff; background: rgba(56, 212, 255, 0.14); border: 1px solid rgba(95, 224, 255, 0.42); padding: 1px 6px; border-radius: 3px; font-variant-numeric: tabular-nums; }
-      .menuPanel .sub { opacity: .82; margin-top: 3px; font-size: 10px; letter-spacing: .11em; text-transform: uppercase; color: #7ce4ff; font-weight: 700; }
-      #padStatus { font-size: 11px; margin: 6px 0 8px; font-weight: 600; opacity: .88; }
-      #updateBanner { display: none; align-items: center; justify-content: space-between; gap: 8px; background: rgba(230, 57, 70, 0.18); border: 1px solid rgba(255, 110, 110, 0.48); border-left: 3px solid #ffd84f; padding: 7px 10px; margin-bottom: 10px; font-size: 11.5px; }
-      #updateBanner button { background: #ffd84f; color: #0c1018; border: 0; padding: 4px 10px; font-weight: 800; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
-      /* Full-screen-width bottom lightsaber loading bar */
+      .menuMeta {
+        margin-top: 6px;
+        font-size: 11px;
+        letter-spacing: .16em;
+        text-transform: uppercase;
+        color: rgba(186, 220, 255, 0.62);
+        font-weight: 500;
+      }
+
+      #updateBanner {
+        display: none; align-items: center; justify-content: space-between; gap: 12px;
+        padding: 9px 12px; margin-bottom: 16px;
+        background: rgba(16, 32, 54, 0.72);
+        border-left: 2px solid #88dcff;
+        font-size: 12px; color: #e2f2ff;
+      }
+      #updateBanner button {
+        background: #ffffff; color: #050a14; border: 0;
+        padding: 5px 12px; font-size: 11px; font-weight: 700;
+        letter-spacing: .08em; text-transform: uppercase; cursor: pointer;
+      }
+
+      .navGroup { display: flex; flex-direction: column; gap: 2px; }
+      .navDivider {
+        height: 1px; margin: 14px 0;
+        background: rgba(255, 255, 255, 0.12);
+      }
+      .subHeading {
+        font-size: 10.5px; font-weight: 600;
+        letter-spacing: .16em; text-transform: uppercase;
+        color: rgba(180, 218, 255, 0.58);
+        margin: 12px 0 6px;
+      }
+      .subHeading:first-child { margin-top: 0; }
+
+      /* Restrained borderless menu rows with crisp left accent bar on focus */
+      .menuBtn {
+        width: 100%;
+        display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        padding: 11px 14px;
+        border: 0;
+        border-left: 2px solid transparent;
+        background: transparent;
+        color: rgba(235, 244, 255, 0.84);
+        font-family: inherit;
+        font-size: 14.5px; font-weight: 500; letter-spacing: .06em;
+        text-transform: uppercase; text-align: left;
+        cursor: pointer;
+        transition: background .12s ease, border-color .12s ease, color .12s ease, padding-left .12s ease;
+      }
+      .menuBtn span.key {
+        font-size: 10.5px; font-weight: 500; letter-spacing: .10em;
+        color: rgba(180, 218, 255, 0.50);
+        text-transform: uppercase; white-space: nowrap;
+      }
+      .menuBtn:hover, .menuBtn.sel {
+        background: rgba(255, 255, 255, 0.08);
+        border-left-color: #88e0ff;
+        color: #ffffff;
+        padding-left: 18px;
+      }
+      .menuBtn:hover span.key, .menuBtn.sel span.key {
+        color: rgba(210, 240, 255, 0.86);
+      }
+      .menuBtn.primary {
+        background: rgba(255, 255, 255, 0.12);
+        border-left-color: #ffffff;
+        color: #ffffff;
+        font-weight: 700;
+      }
+      .menuBtn.primary:hover, .menuBtn.primary.sel {
+        background: rgba(136, 224, 255, 0.22);
+        border-left-color: #88e0ff;
+      }
+
+      /* Sub-views (Starship Assault setup, Options, Debug) */
+      .subView { display: none; }
+      .saCards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      .saCard {
+        text-align: left; padding: 8px 11px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(8, 14, 24, 0.58);
+        color: rgba(235, 244, 255, 0.86);
+        cursor: pointer;
+        transition: background .12s, border-color .12s;
+      }
+      .saCard:hover {
+        background: rgba(255, 255, 255, 0.08);
+        border-color: rgba(255, 255, 255, 0.36);
+      }
+      .saCard.active {
+        background: rgba(110, 205, 255, 0.16);
+        border-color: #88e0ff;
+        color: #ffffff;
+      }
+      .saCardTitle { font-size: 12.5px; font-weight: 600; letter-spacing: .04em; color: #ffffff; }
+      .saCardSub { font-size: 10.5px; color: rgba(190, 220, 255, 0.68); margin-top: 3px; line-height: 1.3; }
+
+      .actionRow { display: flex; gap: 10px; margin-top: 18px; }
+      .actionBtn {
+        padding: 11px 18px;
+        border: 1px solid rgba(255, 255, 255, 0.24);
+        background: rgba(8, 14, 24, 0.55);
+        color: #eef6ff;
+        font-family: inherit;
+        font-size: 12.5px; font-weight: 600; letter-spacing: .12em;
+        text-transform: uppercase; cursor: pointer;
+        transition: background .12s, border-color .12s;
+      }
+      .actionBtn:hover { background: rgba(255, 255, 255, 0.12); border-color: #ffffff; }
+      .actionBtn.solid {
+        flex: 1;
+        background: #ffffff; color: #050a14; border-color: #ffffff; font-weight: 700;
+      }
+      .actionBtn.solid:hover { background: #d8f2ff; border-color: #d8f2ff; }
+
+      #padStatus {
+        margin-top: 22px;
+        font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase;
+        color: rgba(186, 218, 255, 0.50);
+      }
+
+      /* Clean modal box for Mission Complete & Assault Victory/Defeat */
+      .modalBox {
+        width: min(460px, 90vw);
+        padding: 28px 30px;
+        background: rgba(7, 12, 22, 0.92);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        text-align: center;
+      }
+      .modalBox h2 {
+        margin: 6px 0 10px; font-size: 28px; font-weight: 700;
+        letter-spacing: .16em; text-transform: uppercase; color: #ffffff;
+      }
+      .modalSub {
+        font-size: 11px; letter-spacing: .16em; text-transform: uppercase;
+        color: #88dcff; font-weight: 600;
+      }
+      .modalBox p {
+        font-size: 13px; color: rgba(215, 232, 252, 0.82);
+        line-height: 1.5; margin: 10px 0 18px;
+      }
+      .arScoreRow {
+        display: flex; justify-content: center; gap: 16px; margin: 14px 0;
+        font-variant-numeric: tabular-nums;
+      }
+      .arScoreBox {
+        padding: 10px 18px; min-width: 116px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+      }
+      .arScoreBox b { display: block; font-size: 26px; font-weight: 700; line-height: 1.1; }
+      .arScoreBox span { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: rgba(200, 224, 250, 0.68); }
+      .mcActions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+      #missionComplete, #assaultResult { display: none; }
+
+      /* Full-screen-width bottom lightsaber loading bar (initial asset boot) */
       #progressWrap {
         position: fixed; left: 0; right: 0; bottom: max(18px, env(safe-area-inset-bottom));
         padding: 10px clamp(18px, 3vw, 44px) 12px;
-        background: linear-gradient(180deg, rgba(5, 9, 16, 0) 0%, rgba(5, 9, 16, 0.78) 45%, rgba(5, 9, 16, 0.92) 100%);
-        z-index: 25; box-sizing: border-box; pointer-events: none;
+        background: linear-gradient(180deg, rgba(4, 8, 16, 0) 0%, rgba(4, 8, 16, 0.80) 48%, rgba(4, 8, 16, 0.94) 100%);
+        z-index: 25; pointer-events: none;
       }
-      .progRow { display: flex; justify-content: space-between; font-size: 11.5px; font-weight: 700; margin-bottom: 8px; color: #b6e4ff; letter-spacing: .07em; text-transform: uppercase; font-variant-numeric: tabular-nums; text-shadow: 0 1px 4px rgba(0,0,0,.85); }
-      .saberBar { display: flex; align-items: center; width: 100%; height: 28px; gap: 0; }
+      .progRow { display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; margin-bottom: 8px; color: #c8e8ff; letter-spacing: .09em; text-transform: uppercase; font-variant-numeric: tabular-nums; }
+      .saberBar { display: flex; align-items: center; width: 100%; height: 26px; }
       .saberHilt {
-        position: relative; width: 82px; height: 18px; flex: 0 0 82px;
+        position: relative; width: 78px; height: 16px; flex: 0 0 78px;
         background: linear-gradient(180deg, #e4ecf5 0%, #707c8e 44%, #262d38 80%, #9eaac0 100%);
-        border: 1px solid #161c26; border-radius: 4px 1px 1px 4px;
-        box-shadow: inset 0 1px 0 rgba(255,255,255,.6), 0 3px 10px rgba(0,0,0,.75);
+        border: 1px solid #161c26; border-radius: 3px 1px 1px 3px;
       }
       .saberHilt::before {
-        content: ''; position: absolute; left: 10px; top: 2px; width: 38px; height: 12px;
+        content: ''; position: absolute; left: 10px; top: 2px; width: 36px; height: 10px;
         background: repeating-linear-gradient(90deg, #141820 0 5px, #353e4e 5px 9px);
-        border-radius: 1px;
-      }
-      .saberHilt::after {
-        content: ''; position: absolute; right: 7px; top: 3px; width: 8px; height: 10px;
-        background: linear-gradient(180deg, #f8d474, #b47e28);
-        border-radius: 1px;
       }
       .saberTsuba {
-        width: 7px; height: 28px; flex: 0 0 7px;
-        background: linear-gradient(180deg, #ecc058 0%, #242a34 20%, #161b24 80%, #ecc058 100%);
-        border: 1px solid #0c1018; border-radius: 2px;
-        box-shadow: 0 0 12px rgba(56,232,255,.45);
+        width: 6px; height: 26px; flex: 0 0 6px;
+        background: linear-gradient(180deg, #c8d4e0 0%, #242a34 25%, #161b24 75%, #c8d4e0 100%);
+        border: 1px solid #0c1018;
       }
       .progTrack {
-        position: relative; flex: 1; height: 12px;
-        background: rgba(10, 20, 34, .74);
-        border: 1px solid rgba(95, 216, 255, .24); border-left: 0;
-        border-radius: 0 8px 8px 0; overflow: visible;
+        position: relative; flex: 1; height: 10px;
+        background: rgba(12, 22, 38, .72);
+        border: 1px solid rgba(130, 210, 255, .24); border-left: 0;
+        border-radius: 0 6px 6px 0; overflow: visible;
       }
       #progressFill {
         position: relative; height: 100%; width: 2%;
-        border-radius: 0 8px 8px 0;
-        background: linear-gradient(180deg, #56ecff 0%, #ffffff 32%, #ffffff 68%, #36d8ff 100%);
-        box-shadow: 0 0 12px #38e8ff, 0 0 28px rgba(56, 232, 255, .9), inset 0 0 5px #ffffff;
+        border-radius: 0 6px 6px 0;
+        background: linear-gradient(180deg, #62ecff 0%, #ffffff 34%, #ffffff 66%, #42d8ff 100%);
+        box-shadow: 0 0 12px #38e8ff, 0 0 26px rgba(56, 232, 255, .85);
         transition: width 0.16s ease-out;
       }
-      #progressFill::after {
-        content: ''; position: absolute; right: -3px; top: -2px; width: 12px; height: 16px;
-        border-radius: 50%; background: radial-gradient(circle, #ffffff 38%, rgba(86, 236, 255, .92) 70%, transparent 100%);
-      }
-      .menuSection { font-size: 10px; letter-spacing: .13em; text-transform: uppercase; color: #67d8ff; margin: 13px 0 6px; font-weight: 800; display: flex; align-items: center; gap: 7px; }
-      .menuSection::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(95,216,255,.35), transparent); }
-      .menuStack { display: flex; flex-direction: column; gap: 6px; }
-      .menuGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-      .menuBtn {
-        width: 100%; text-align: left; padding: 8px 11px;
-        clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px);
-        border: 1px solid rgba(120, 195, 255, 0.20); background: rgba(16, 26, 42, 0.74);
-        color: #edf5ff; font-size: 12px; font-weight: 700; letter-spacing: .03em; cursor: pointer;
-        display: flex; justify-content: space-between; align-items: center; gap: 6px;
-        transition: background .1s, border-color .1s, transform .08s; box-sizing: border-box;
-      }
-      .menuBtn span.key { font-size: 9.5px; opacity: .76; font-weight: 700; color: #9ad8ff; text-transform: uppercase; font-variant-numeric: tabular-nums; white-space: nowrap; }
-      .menuBtn:hover, .menuBtn.sel { background: rgba(56, 185, 255, 0.26); border-color: #5ff0ff; color: #fff; transform: translateX(2px); }
-      .menuBtn.primary { background: linear-gradient(90deg, #d83140, #f05344); border-color: #ff7880; color: #fff; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; padding: 10px 13px; }
-      .menuBtn.primary:hover, .menuBtn.primary.sel { background: linear-gradient(90deg, #ee3d4c, #ff6354); border-color: #ffd0d4; }
-      .menuBtn.story { background: linear-gradient(90deg, rgba(165, 36, 38, 0.78), rgba(112, 24, 34, 0.82)); border-color: rgba(255, 118, 92, 0.62); color: #fff; padding: 10px 13px; }
-      .menuBtn.story:hover, .menuBtn.story.sel { background: linear-gradient(90deg, rgba(205, 48, 48, 0.88), rgba(145, 32, 42, 0.90)); border-color: #ffd84f; }
-      .menuBtn.sandbox { background: linear-gradient(90deg, rgba(18, 56, 94, 0.82), rgba(16, 40, 72, 0.86)); border-color: rgba(88, 210, 255, 0.48); padding: 10px 13px; }
-      .menuBtn.sandbox:hover, .menuBtn.sandbox.sel { border-color: #78f2ff; background: linear-gradient(90deg, rgba(28, 86, 138, 0.90), rgba(22, 60, 104, 0.92)); }
-      .menuBtn.assault { background: linear-gradient(90deg, rgba(22, 74, 128, 0.86), rgba(92, 34, 62, 0.84)); border-color: rgba(112, 224, 255, 0.65); color: #fff; padding: 10px 13px; }
-      .menuBtn.assault:hover, .menuBtn.assault.sel { background: linear-gradient(90deg, rgba(34, 104, 172, 0.94), rgba(132, 42, 74, 0.92)); border-color: #ffd84f; }
-      /* 3-Step Battlefront II Starship Assault Setup Panel */
-      #assaultSetup { display: none; }
-      .saStepTitle { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: #ffd84f; margin: 10px 0 6px; font-weight: 800; display: flex; align-items: center; gap: 7px; }
-      .saStepTitle::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(255,216,79,.36), transparent); }
-      .saCards { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-      .saCard {
-        text-align: left; padding: 8px 10px;
-        clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px);
-        border: 1px solid rgba(120, 195, 255, 0.22); background: rgba(14, 22, 36, 0.80);
-        color: #eaf4ff; cursor: pointer; transition: background .1s, border-color .1s, transform .08s; box-sizing: border-box;
-      }
-      .saCard:hover { background: rgba(42, 118, 178, 0.28); border-color: #6ce8ff; }
-      .saCard.active { background: rgba(42, 138, 205, 0.34); border-color: #ffd84f; box-shadow: inset 0 0 0 1px rgba(255,216,79,.45); }
-      .saCard.emp.active { background: rgba(172, 36, 44, 0.38); border-color: #ff6e62; box-shadow: inset 0 0 0 1px rgba(255,110,98,.45); }
-      .saCardTitle { font-size: 11.5px; font-weight: 800; color: #fff; letter-spacing: .03em; }
-      .saCardSub { font-size: 9.5px; color: #9ad8ff; margin-top: 2px; line-height: 1.25; }
-      .saActions { display: flex; gap: 8px; margin-top: 12px; }
-      .saActions .menuBtn { justify-content: center; text-align: center; }
-      #assaultResult { display: none; }
-      .arScoreRow { display: flex; justify-content: center; gap: 18px; margin: 12px 0; font-variant-numeric: tabular-nums; }
-      .arScoreBox { padding: 8px 14px; background: rgba(14, 24, 38, 0.84); border: 1px solid rgba(95, 216, 255, 0.28); min-width: 110px; }
-      .arScoreBox b { display: block; font-size: 24px; line-height: 1.1; }
-      .arScoreBox span { font-size: 10px; letter-spacing: .09em; text-transform: uppercase; opacity: .82; }
-      .debugBody { display: none; margin-top: 6px; }
-      .debugBody.open { display: grid; }
-      .menuFoot { margin-top: 10px; font-size: 10px; opacity: .62; letter-spacing: .04em; text-transform: uppercase; line-height: 1.4; }
-      #missionComplete { display: none; }
-      .mcActions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
-      button.mcPrimary { font-size: 13.5px; padding: 10px 22px; border: 0; clip-path: polygon(9px 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%, 0 9px); background: linear-gradient(90deg, #e63946, #ff5c4d); color: #fff; cursor: pointer; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
-      button.mcSecondary { font-size: 13.5px; padding: 10px 20px; border: 1px solid rgba(95, 224, 255, 0.52); clip-path: polygon(9px 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%, 0 9px); background: rgba(18, 42, 74, 0.92); color: #d8f4ff; cursor: pointer; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
-      @media (max-width: 520px) { .menuGrid { grid-template-columns: 1fr; } }
+
+      @media (max-width: 520px) { .saCards { grid-template-columns: 1fr; } }
     </style>
   </head>
   <body>
     <canvas id="game"></canvas>
-    <div id="hyperspaceFlash"></div>
 
-    <!-- Unified Centered-Left Main / Pause Menu Overlay (live 3D scene stays visible on the right!) -->
-    <div id="menuOverlay" class="overlay">
-      <div class="menuPanel">
-        <div class="brandRow">
-          <img src="./icons/icon-192.png" alt="Escape Order 42" onerror="this.style.display='none'" />
-          <div>
-            <div class="titleLine">
-              <h1>Escape Order 42</h1>
-              <span class="verTag" id="versionBadge">v0.10.0</span>
-            </div>
-            <div class="sub">Clone Wars Action / Starfighter Assault / Outer Rim</div>
-          </div>
+    <!-- Clean AAA Title / Pause Overlay (shows blue/white lightsaber logo on title screen) -->
+    <div id="menuOverlay" class="overlay titleScreen">
+      <div class="menuShell">
+        <div class="menuHeader">
+          <h1>Escape Order 42</h1>
+          <div class="menuMeta" id="versionBadge">v0.11.0</div>
         </div>
 
         <div id="updateBanner">
-          <span id="updateText">New version available!</span>
+          <span id="updateText">Update available</span>
           <button id="updateInstallBtn">Update</button>
         </div>
 
+        <!-- Primary Main Navigation -->
         <div id="menuBody" style="display:none">
-          <!-- 1. LEVEL SELECTION (Top!) -->
-          <div class="menuSection">Level Selection</div>
-          <div class="menuStack" id="levelSection">
-            <button class="menuBtn primary sel" id="btnResume" data-act="resume" style="display:none">Resume Session <span class="key">ESC / START</span></button>
-            <button class="menuBtn assault" id="btnAssaultSetup" data-act="level:assault_setup">Starship Assault <span class="key">4 MAPS / FLEET</span></button>
-            <button class="menuBtn story" id="btnO66Continue" data-act="level:o66_continue" style="display:none">Continue Order 66 <span class="key" id="o66CpLabel">CHECKPOINT</span></button>
-            <button class="menuBtn story" id="btnO66New" data-act="level:o66_new">Order 66: Escape to the Ice Moon <span class="key">STORY</span></button>
-            <button class="menuBtn sandbox" id="btnMeridian" data-act="level:meridian">Meridian Isle - Open World <span class="key">SANDBOX</span></button>
+          <div class="navGroup">
+            <button class="menuBtn primary sel" id="btnResume" data-act="resume" style="display:none">Resume <span class="key">Esc</span></button>
+            <button class="menuBtn" id="btnAssaultSetup" data-act="view:assault">Starship Assault <span class="key">4 Maps</span></button>
+            <button class="menuBtn" id="btnO66Continue" data-act="level:o66_continue" style="display:none">Continue Order 66 <span class="key" id="o66CpLabel">Act 1</span></button>
+            <button class="menuBtn" id="btnO66New" data-act="level:o66_new">Order 66 <span class="key">Story</span></button>
+            <button class="menuBtn" id="btnMeridian" data-act="level:meridian">Meridian Isle <span class="key">Sandbox</span></button>
           </div>
 
-          <!-- 2. OPTIONS -->
-          <div class="menuSection">Options</div>
-          <div class="menuGrid">
-            <button class="menuBtn" id="btnFlightY" data-act="flightY">Flight Pitch: Inverted <span class="key">Y</span></button>
-            <button class="menuBtn" id="btnTouchCtrl" data-act="touchCtrl">Touch UI: Auto <span class="key">Mobile</span></button>
-            <button class="menuBtn" data-sandbox-only="1" id="btnSkateMode" data-act="skateMode">Skate: Skater XL <span class="key">2-Stick</span></button>
-            <button class="menuBtn" id="btnMute" data-act="mute">Audio: On <span class="key">N</span></button>
-            <button class="menuBtn" data-act="help">Controls Help <span class="key">H</span></button>
-            <button class="menuBtn" data-sandbox-only="1" data-act="map">Fast-Travel Map <span class="key">M</span></button>
-            <button class="menuBtn" style="grid-column:1/-1" id="btnUpdate" data-act="checkUpdate">Check for App Update <span class="key">v0.10.0</span></button>
-          </div>
+          <div class="navDivider"></div>
 
-          <!-- 3. DEBUG (Vehicle Spawner & Teleports) -->
-          <div class="menuSection">Debug</div>
-          <button class="menuBtn" id="btnDebugToggle" data-act="toggleDebug">Debug: Spawn Vehicles &amp; Teleports <span class="key" id="debugArrow">OPEN</span></button>
-          <div class="menuGrid debugBody" id="debugBody">
-            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:car">GT3 Corvette C5.R <span class="key">F1</span></button>
-            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:ship">X-Wing Fighter <span class="key">F2</span></button>
-            <button class="menuBtn" data-act="spawn:speeder">Speeder Bike <span class="key">F3</span></button>
-            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:podracer">Podracer <span class="key">F4</span></button>
-            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:awing">A-Wing <span class="key">F5</span></button>
-            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:tie_interceptor">TIE Interceptor <span class="key">F6</span></button>
-            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:ywing">Y-Wing Bomber <span class="key">F7</span></button>
-            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:tie_bomber">TIE Bomber <span class="key">F8</span></button>
-            <button class="menuBtn" data-act="spawn:arc170">ARC-170 Fighter <span class="key">F9</span></button>
-            <button class="menuBtn" data-sandbox-only="1" data-act="tp:temple">TP: Grand Temple</button>
-            <button class="menuBtn" data-sandbox-only="1" data-act="tp:skatepark">TP: Skatepark</button>
-            <button class="menuBtn" data-sandbox-only="1" data-act="tp:circuit">TP: Race Circuit</button>
-            <button class="menuBtn" data-sandbox-only="1" data-act="tp:skyport">TP: Skyport</button>
-            <button class="menuBtn" style="grid-column:1/-1;border-color:rgba(95,240,255,.55);background:rgba(24,86,144,.42)" data-act="tp:space">Launch to Space Hangar Battle <span class="key">ORBIT</span></button>
+          <div class="navGroup">
+            <button class="menuBtn" data-act="view:options">Options</button>
+            <button class="menuBtn" data-act="view:debug">Debug <span class="key">Spawn</span></button>
           </div>
         </div>
 
-        <!-- 3-Step Starship Assault Pre-Match Setup -->
-        <div id="assaultSetup">
-          <div class="saStepTitle">1. Select Map</div>
+        <!-- Sub-View 1: 3-Step Starship Assault Setup -->
+        <div id="assaultSetup" class="subView">
+          <div class="subHeading">1. Map</div>
           <div class="saCards" id="saMapCards"></div>
 
-          <div class="saStepTitle">2. Select Faction</div>
+          <div class="subHeading">2. Faction</div>
           <div class="saCards" id="saFactionCards">
             <button class="saCard active" data-faction="alliance">
-              <div class="saCardTitle" style="color:#72eeff">Rebel Alliance / Republic</div>
+              <div class="saCardTitle">Rebel Alliance / Republic</div>
               <div class="saCardSub">X-Wing / A-Wing / Y-Wing / ARC-170</div>
             </button>
-            <button class="saCard emp" data-faction="empire">
-              <div class="saCardTitle" style="color:#ff7a6e">Galactic Empire</div>
+            <button class="saCard" data-faction="empire">
+              <div class="saCardTitle">Galactic Empire</div>
               <div class="saCardSub">TIE Interceptor / TIE Bomber</div>
             </button>
           </div>
 
-          <div class="saStepTitle">3. Select Starfighter</div>
+          <div class="subHeading">3. Starfighter</div>
           <div class="saCards" id="saShipCards"></div>
 
-          <div class="saActions">
-            <button class="menuBtn" id="saBackBtn" style="flex:0 0 96px">Back</button>
-            <button class="menuBtn primary" id="saLaunchBtn" style="flex:1">Launch Battle</button>
+          <div class="actionRow">
+            <button class="actionBtn" id="saBackBtn">Back</button>
+            <button class="actionBtn solid" id="saLaunchBtn">Launch</button>
+          </div>
+        </div>
+
+        <!-- Sub-View 2: Options -->
+        <div id="optionsView" class="subView">
+          <div class="subHeading">Options</div>
+          <div class="navGroup">
+            <button class="menuBtn" id="btnFlightY" data-act="flightY">Flight Pitch <span class="key">Inverted</span></button>
+            <button class="menuBtn" id="btnTouchCtrl" data-act="touchCtrl">Touch Controls <span class="key">Auto</span></button>
+            <button class="menuBtn" data-sandbox-only="1" id="btnSkateMode" data-act="skateMode">Skate Controls <span class="key">Skater XL</span></button>
+            <button class="menuBtn" id="btnMute" data-act="mute">Audio <span class="key">On</span></button>
+            <button class="menuBtn" data-act="help">Controls Reference <span class="key">H</span></button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="map">Fast-Travel Map <span class="key">M</span></button>
+            <button class="menuBtn" id="btnUpdate" data-act="checkUpdate">Check for Updates <span class="key">v0.11.0</span></button>
+          </div>
+          <div class="actionRow">
+            <button class="actionBtn" data-back="1">Back</button>
+          </div>
+        </div>
+
+        <!-- Sub-View 3: Debug Vehicle Spawner & Teleports -->
+        <div id="debugView" class="subView">
+          <div class="subHeading">Debug Spawn &amp; Teleport</div>
+          <div class="navGroup">
+            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:car">GT3 Corvette C5.R <span class="key">F1</span></button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:ship">X-Wing <span class="key">F2</span></button>
+            <button class="menuBtn" data-act="spawn:speeder">Speeder Bike <span class="key">F3</span></button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:podracer">Podracer <span class="key">F4</span></button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:awing">A-Wing <span class="key">F5</span></button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:tie_interceptor">TIE Interceptor <span class="key">F6</span></button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:ywing">Y-Wing <span class="key">F7</span></button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:tie_bomber">TIE Bomber <span class="key">F8</span></button>
+            <button class="menuBtn" data-act="spawn:arc170">ARC-170 <span class="key">F9</span></button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="tp:temple">Teleport: Jedi Temple</button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="tp:skatepark">Teleport: Skatepark</button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="tp:circuit">Teleport: Race Circuit</button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="tp:skyport">Teleport: Spaceport</button>
+            <button class="menuBtn" data-act="tp:space">Orbit: Capital Ship Battle</button>
+          </div>
+          <div class="actionRow">
+            <button class="actionBtn" data-back="1">Back</button>
           </div>
         </div>
 
         <div id="padStatus"></div>
-        <div class="menuFoot">LMB/Square attack | RMB/L2 block | Wheel/R3 stance | Q/E or L1/R1 Force | F/R2 cast | No data collected</div>
       </div>
     </div>
 
-    <!-- Full-screen-width bottom lightsaber loading bar -->
+    <!-- Initial Boot Lightsaber Loading Bar -->
     <div id="progressWrap">
       <div class="progRow"><span id="loading">Starting...</span><span id="progressPct">0%</span></div>
       <div class="saberBar">
@@ -267,33 +375,33 @@
       </div>
     </div>
 
+    <!-- Order 66 Complete Modal -->
     <div id="missionComplete" class="overlay centerModal">
-      <div class="menuPanel" style="text-align:center;width:min(480px,92vw);border-left:3px solid #38e8ff">
-        <div class="sub" style="color:#ffd84f;margin-bottom:6px">ESCAPE ORDER 42 / MISSION COMPLETE</div>
-        <h1 style="font-size:25px;margin-bottom:8px;color:#fff">HOLOCRON RECOVERED</h1>
-        <p style="font-size:13px;color:#cde4ff;margin:8px 0 12px;line-height:1.45">
-          You escaped the Burning Jedi Temple, blasted through the Rainy Cyberpunk City and Alien Jungle, broke through the multi-capital-ship Space Battle, and secured the Jedi Holocron on the Abandoned Ice Moon.
-        </p>
+      <div class="modalBox">
+        <div class="modalSub">Order 66 / Mission Complete</div>
+        <h2>Holocron Recovered</h2>
+        <p>You escaped the Burning Jedi Temple, fought through the city, jungle, and orbital fleet battle, and recovered the Holocron on the Ice Moon.</p>
         <div class="mcActions">
-          <button id="mcReplayBtn" class="mcSecondary">Replay Order 66</button>
-          <button id="mcReturnBtn" class="mcPrimary">Enter Meridian Isle</button>
+          <button id="mcReplayBtn" class="actionBtn">Replay Order 66</button>
+          <button id="mcReturnBtn" class="actionBtn solid">Meridian Isle</button>
         </div>
       </div>
     </div>
 
+    <!-- Starship Assault Match Result Modal -->
     <div id="assaultResult" class="overlay centerModal">
-      <div class="menuPanel" style="text-align:center;width:min(490px,92vw);border-left:3px solid #38e8ff">
-        <div class="sub" id="arSub" style="color:#ffd84f;margin-bottom:6px">STARSHIP ASSAULT / MATCH COMPLETE</div>
-        <h1 id="arTitle" style="font-size:28px;margin-bottom:6px;color:#fff">VICTORY</h1>
+      <div class="modalBox">
+        <div class="modalSub" id="arSub">Starship Assault</div>
+        <h2 id="arTitle">Victory</h2>
         <div class="arScoreRow">
-          <div class="arScoreBox"><b id="arAllScore" style="color:#72eeff">35</b><span>Alliance</span></div>
+          <div class="arScoreBox"><b id="arAllScore" style="color:#88dcff">35</b><span>Alliance</span></div>
           <div class="arScoreBox"><b id="arEmpScore" style="color:#ff7868">0</b><span>Empire</span></div>
         </div>
-        <p id="arStats" style="font-size:12.5px;color:#cde4ff;margin:6px 0 12px;line-height:1.45"></p>
+        <p id="arStats"></p>
         <div class="mcActions">
-          <button id="arReplayBtn" class="mcPrimary">Play Again</button>
-          <button id="arChangeBtn" class="mcSecondary">Change Map / Ship</button>
-          <button id="arMenuBtn" class="mcSecondary">Main Menu</button>
+          <button id="arReplayBtn" class="actionBtn solid">Play Again</button>
+          <button id="arChangeBtn" class="actionBtn">Change Map</button>
+          <button id="arMenuBtn" class="actionBtn">Main Menu</button>
         </div>
       </div>
     </div>

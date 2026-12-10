@@ -1249,6 +1249,126 @@ export class Audio {
     }
   }
 
+  /**
+   * Classic 2005 Star Wars Battlefront tactical map-zoom loading sequence:
+   * Stage 1 (Galaxy):   "beep beep beeep beep"
+   * Stage 2 (Planet):   "boop boop boop"
+   * Stage 3 (Location): "bee boo deet"
+   * Returns a cancel function in case the player skips early.
+   */
+  battlefrontLoadSeq(): () => void {
+    this.init();
+    if (!this.ctx || this.muted) return () => {};
+    const c = this.ctx;
+    const t0 = c.currentTime + 0.04;
+    const nodes: AudioScheduledSourceNode[] = [];
+
+    // Shared tactical holoprojector bandpass filter for authentic 2005 console tone
+    const bus = c.createBiquadFilter();
+    bus.type = 'bandpass';
+    bus.frequency.value = 1150;
+    bus.Q.value = 0.65;
+    const busGain = c.createGain();
+    busGain.gain.value = 0.92;
+    bus.connect(busGain);
+    busGain.connect(this.bus);
+
+    const pip = (
+      delay: number,
+      f0: number,
+      f1: number,
+      dur: number,
+      vol: number,
+      type: OscillatorType = 'sine',
+      addHarmonic = true,
+    ) => {
+      const st = t0 + delay;
+      const osc = c.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(f0, st);
+      if (f1 !== f0) osc.frequency.exponentialRampToValueAtTime(Math.max(40, f1), st + dur);
+
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, st);
+      g.gain.linearRampToValueAtTime(vol, st + 0.008);
+      g.gain.setValueAtTime(vol * 0.92, st + Math.max(0.012, dur - 0.018));
+      g.gain.exponentialRampToValueAtTime(0.0001, st + dur);
+
+      osc.connect(g);
+      g.connect(bus);
+      osc.start(st);
+      osc.stop(st + dur + 0.02);
+      nodes.push(osc);
+
+      if (addHarmonic) {
+        const h = c.createOscillator();
+        h.type = 'triangle';
+        h.frequency.setValueAtTime(f0 * 2.0, st);
+        if (f1 !== f0) h.frequency.exponentialRampToValueAtTime(Math.max(80, f1 * 2.0), st + dur);
+        const hg = c.createGain();
+        hg.gain.setValueAtTime(0.0001, st);
+        hg.gain.linearRampToValueAtTime(vol * 0.18, st + 0.008);
+        hg.gain.exponentialRampToValueAtTime(0.0001, st + dur);
+        h.connect(hg);
+        hg.connect(bus);
+        h.start(st);
+        h.stop(st + dur + 0.02);
+        nodes.push(h);
+      }
+    };
+
+    const zoomSweep = (delay: number, f0: number, f1: number, dur: number, vol: number) => {
+      if (!this.pinkBuf) return;
+      const st = t0 + delay;
+      const src = c.createBufferSource();
+      src.buffer = this.pinkBuf;
+      src.loop = true;
+      const bp = c.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 3.2;
+      bp.frequency.setValueAtTime(f0, st);
+      bp.frequency.exponentialRampToValueAtTime(f1, st + dur);
+
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, st);
+      g.gain.linearRampToValueAtTime(vol, st + dur * 0.35);
+      g.gain.exponentialRampToValueAtTime(0.0001, st + dur);
+
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.bus);
+      src.start(st, Math.random() * 1.2);
+      src.stop(st + dur + 0.02);
+      nodes.push(src);
+    };
+
+    // Stage 1 (Galaxy Map): "beep  beep  beeep  beep"
+    pip(0.10, 1340, 1340, 0.068, 0.16, 'sine');
+    pip(0.26, 1340, 1340, 0.068, 0.16, 'sine');
+    pip(0.44, 1580, 1580, 0.195, 0.19, 'sine');
+    pip(0.73, 1340, 1340, 0.082, 0.16, 'sine');
+    zoomSweep(0.88, 210, 520, 0.32, 0.11);
+
+    // Stage 2 (Planet Map): "boop  boop  boop"
+    pip(1.26, 620, 595, 0.095, 0.20, 'triangle', false);
+    pip(1.48, 620, 595, 0.095, 0.20, 'triangle', false);
+    pip(1.70, 515, 485, 0.155, 0.22, 'triangle', false);
+    zoomSweep(1.98, 280, 740, 0.32, 0.12);
+
+    // Stage 3 (Exact Location): "bee  boo  deet"
+    pip(2.38, 1220, 1190, 0.090, 0.18, 'sine');
+    pip(2.51, 780, 750, 0.102, 0.19, 'triangle', false);
+    pip(2.67, 1660, 1940, 0.175, 0.21, 'sine');
+
+    return () => {
+      const now = c.currentTime;
+      for (const n of nodes) {
+        try { n.stop(now); } catch {}
+      }
+      try { busGain.gain.setTargetAtTime(0.0001, now, 0.01); } catch {}
+    };
+  }
+
   /** Gritty high-voltage electric arc crackle (AM-stuttered filtered noise + jagged FM sawtooth zap). */
   lightningZap() {
     if (!this.ctx || !this.gate('zap', 0.024)) return;
