@@ -173,6 +173,17 @@ export class Saber {
     this.group.quaternion.setFromUnitVectors(UPV, this.dirLocal);
   }
 
+  /** Position and orient the saber directly in world space (used during Lightsaber Throw). */
+  poseWorld(worldPos: THREE.Vector3, worldDir: THREE.Vector3) {
+    const parent = this.group.parent;
+    if (!parent) return;
+    parent.updateWorldMatrix(true, false);
+    const localP = parent.worldToLocal(worldPos.clone());
+    const invParentQ = parent.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const localD = worldDir.clone().normalize().applyQuaternion(invParentQ);
+    this.pose(localP, localD);
+  }
+
   update(dt: number, visible: boolean, emitTrail: boolean) {
     this.group.visible = visible;
     this.staffHilt.visible = this.staffMode;
