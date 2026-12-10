@@ -92,7 +92,7 @@ export class Game {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.96;
-    this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 14000);
+    this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 24000);
     this.cinematic = new CinematicFX(this.renderer, this.scene, this.camera, this.input.isMobile);
     window.addEventListener('resize', () => {
       this.renderer.setSize(innerWidth, innerHeight);
