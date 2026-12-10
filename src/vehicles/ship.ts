@@ -126,7 +126,7 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     cruiseMin: 52, cruiseSpan: 118, boostSpeed: 272, agility: 0.96,
     maxShields: 145, shieldRegen: 15, maxHull: 155,
     fireCD: 0.115, heatPerShot: 0.048, laserColor: 0xff4632, laserDmg: 15, missileCD: 1.85,
-    camDist: 15.2, camHeight: 4.2,
+    camDist: 23.5, camHeight: 11.4,
   },
 };
 
@@ -159,6 +159,24 @@ function getShipFireTex(): THREE.CanvasTexture {
   _shipFireTex = new THREE.CanvasTexture(c);
   _shipFireTex.colorSpace = THREE.SRGBColorSpace;
   return _shipFireTex;
+}
+
+interface SeismicChargeFx {
+  group: THREE.Group;
+  canister: THREE.Group;
+  halo: THREE.Sprite;
+  haloMat: THREE.SpriteMaterial;
+  ringOuter: THREE.Mesh;
+  ringInner: THREE.Mesh;
+  disc: THREE.Mesh;
+  flash: THREE.Sprite;
+  ringOuterMat: THREE.MeshBasicMaterial;
+  ringInnerMat: THREE.MeshBasicMaterial;
+  discMat: THREE.MeshBasicMaterial;
+  flashMat: THREE.SpriteMaterial;
+  vel: THREE.Vector3;
+  age: number;
+  detonated: boolean;
 }
 
 export class Ship {
@@ -194,6 +212,8 @@ export class Ship {
   private damagedEngineIdx = -1;
   private damageFireSprite: THREE.Sprite;
   private damageFireMat: THREE.SpriteMaterial;
+  private seismicCharges: SeismicChargeFx[] = [];
+  private seismicTriggerHeld = false;
   private engineSoundOn = false;
   pos = new THREE.Vector3();
   q = new THREE.Quaternion();
@@ -503,15 +523,25 @@ export class Ship {
     // Zoom in: LT (gamepad) or RMB (mouse) — tightens FOV and precision aim like Battlefront II!
     this.zooming = inp.mouseDown(2) || inp.pad.lt > 0.35 || inp.padDown(PAD.LT);
 
-    // Boost: LB, L3, A, or Shift
-    const wasBoosting = this.boosting;
-    this.boosting = (inp.down('ShiftLeft') || inp.down('ShiftRight') || inp.padDown(PAD.LB) || inp.padDown(PAD.L3) || inp.padDown(PAD.A)) && this.boost > 0;
-    if (this.boosting && !wasBoosting) {
-      inp.rumble(190, 0.36, 0.64);
-      (this.game.audio as unknown as { afterburnerStart?: () => void }).afterburnerStart?.();
+    // Boost (or Seismic Charge on Firespray Gunship!): LB, L3, A, or Shift
+    const boostInput = inp.down('ShiftLeft') || inp.down('ShiftRight') || inp.padDown(PAD.LB) || inp.padDown(PAD.L3) || inp.padDown(PAD.A);
+    if (this.variant === 'firespray') {
+      this.boosting = false;
+      if (boostInput && !this.seismicTriggerHeld && this.boost >= 99.5) {
+        this.dropSeismicCharge();
+      }
+      this.seismicTriggerHeld = boostInput;
+      this.boost = Math.min(100, this.boost + 11.5 * h);
+    } else {
+      const wasBoosting = this.boosting;
+      this.boosting = boostInput && this.boost > 0;
+      if (this.boosting && !wasBoosting) {
+        inp.rumble(190, 0.36, 0.64);
+        (this.game.audio as unknown as { afterburnerStart?: () => void }).afterburnerStart?.();
+      }
+      if (this.boosting) this.boost = Math.max(0, this.boost - 24 * h);
+      else this.boost = Math.min(100, this.boost + 11 * h);
     }
-    if (this.boosting) this.boost = Math.max(0, this.boost - 24 * h);
-    else this.boost = Math.min(100, this.boost + 11 * h);
 
     const foilSpeedBonus = this.foilPivots.length > 0 && this.sfoilOpen < 0.35 ? 1.15 : 1.0;
     const target = (this.boosting ? this.spec.boostSpeed : this.spec.cruiseMin + this.throttle * this.spec.cruiseSpan) * foilSpeedBonus;
@@ -683,6 +713,207 @@ export class Ship {
     if (this.occupied) this.game.input.rumble(220, 0.45, 0.72);
     this.game.hud.toast(t ? 'Auto-target rocket away!' : 'Rocket away');
     this.game.audio.protonTorpedo();
+  }
+
+  /**
+   * Jango Fett Seismic Charge (replaces Boost on Firespray Gunship):
+   * ejects a tumbling sonic canister behind the ship that implodes and unleashes a
+   * razor-sharp expanding cyan planar shockwave ring vaporizing pursuing fighters.
+   */
+  private dropSeismicCharge() {
+    this.boost = 0;
+    const fwd = this.forward;
+    const up = this.up;
+    const dropPos = this.pos.clone().addScaledVector(fwd, -5.8).addScaledVector(up, -2.6);
+    const dropVel = fwd.clone().multiplyScalar(this.speed * 0.28 - 14);
+
+    const group = new THREE.Group();
+    group.position.copy(dropPos);
+    group.quaternion.copy(this.q);
+
+    // Metallic cylindrical seismic canister with glowing cyan equatorial ring
+    const canister = new THREE.Group();
+    const hullMat = new THREE.MeshStandardMaterial({ color: 0x9aa6b4, metalness: 0.78, roughness: 0.32 });
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0x62f4ff });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, 1.5, 14), hullMat);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(1.14, 1.14, 0.34, 14), coreMat);
+    const capTop = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 1.05, 0.35, 14), hullMat);
+    capTop.position.y = 0.92;
+    const capBot = capTop.clone();
+    capBot.rotation.x = Math.PI;
+    capBot.position.y = -0.92;
+    canister.add(body, band, capTop, capBot);
+
+    const haloMat = new THREE.SpriteMaterial({
+      map: getShipFireTex(),
+      color: 0x62f4ff,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const halo = new THREE.Sprite(haloMat);
+    halo.scale.set(6.5, 6.5, 1);
+
+    // Iconic flat planar Attack of the Clones expanding cyan-white sonic shockwave ring + disc
+    const ringOuterMat = new THREE.MeshBasicMaterial({
+      color: 0x3ce0ff,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const ringInnerMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const discMat = new THREE.MeshBasicMaterial({
+      color: 0x48dcff,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const flashMat = new THREE.SpriteMaterial({
+      map: getShipFireTex(),
+      color: 0x9cf8ff,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    const ringOuter = new THREE.Mesh(new THREE.RingGeometry(0.76, 1.0, 64).rotateX(-Math.PI / 2), ringOuterMat);
+    const ringInner = new THREE.Mesh(new THREE.RingGeometry(0.92, 0.988, 64).rotateX(-Math.PI / 2), ringInnerMat);
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(0.95, 56).rotateX(-Math.PI / 2), discMat);
+    const flash = new THREE.Sprite(flashMat);
+    flash.scale.set(16, 16, 1);
+    ringOuter.visible = false;
+    ringInner.visible = false;
+    disc.visible = false;
+    flash.visible = false;
+
+    group.add(canister, halo, ringOuter, ringInner, disc, flash);
+    this.game.scene.add(group);
+    this.seismicCharges.push({
+      group,
+      canister,
+      halo,
+      haloMat,
+      ringOuter,
+      ringInner,
+      disc,
+      flash,
+      ringOuterMat,
+      ringInnerMat,
+      discMat,
+      flashMat,
+      vel: dropVel,
+      age: 0,
+      detonated: false,
+    });
+
+    if (this.occupied) this.game.input.rumble(120, 0.3, 0.2);
+    this.game.hud.toast('Seismic charge deployed', '#66f0ff');
+    (this.game.audio as unknown as { seismicDrop?: () => void }).seismicDrop?.();
+  }
+
+  private updateSeismicCharges(dt: number) {
+    if (this.seismicCharges.length === 0 || dt <= 0) return;
+    const FUSE = 1.12;
+    const BLAST_DUR = 1.2;
+    for (let i = this.seismicCharges.length - 1; i >= 0; i--) {
+      const sc = this.seismicCharges[i];
+      sc.age += dt;
+      if (!sc.detonated) {
+        sc.group.position.addScaledVector(sc.vel, dt);
+        sc.vel.multiplyScalar(Math.exp(-1.4 * dt));
+        sc.canister.rotation.x += dt * 4.8;
+        sc.canister.rotation.z += dt * 3.1;
+        // Dramatic vacuum implosion pinch in the final 0.22s before detonation!
+        const rem = FUSE - sc.age;
+        if (rem < 0.22) {
+          const pinch = Math.max(0.08, rem / 0.22);
+          sc.halo.scale.setScalar(1.8 + pinch * 9.5);
+          sc.haloMat.color.setHex(0xffffff);
+          sc.haloMat.opacity = 1.0;
+        } else {
+          const pulse = 5.6 + Math.sin(sc.age * 24) * 1.4;
+          sc.halo.scale.set(pulse, pulse, 1);
+        }
+        if (sc.age >= FUSE) {
+          sc.detonated = true;
+          sc.canister.visible = false;
+          sc.halo.visible = false;
+          sc.ringOuter.visible = true;
+          sc.ringInner.visible = true;
+          sc.disc.visible = true;
+          sc.flash.visible = true;
+
+          const p = sc.group.position;
+          (this.game.audio as unknown as { seismicBlast?: (at?: THREE.Vector3) => void }).seismicBlast?.(p);
+          this.game.cam.shake(1.1);
+          if (this.occupied) this.game.input.rumble(460, 0.85, 0.95);
+          this.game.hud.flare('#66f2ff', 0.46, 0.5, 0.5, 0.45);
+          this.game.fx.burst(p, 0x62f4ff, 58, 34, { life: 0.72, gravity: 0, drag: 1.3 });
+          this.game.fx.burst(p, 0xffffff, 28, 22, { life: 0.42, gravity: 0, drag: 1.8 });
+
+          // Devastating 165 m AoE sonic blast damage!
+          let kills = 0;
+          if (this.game.assault?.active) {
+            kills = this.game.assault.seismicBlast(p, 165, 280);
+          } else if (this.game.space?.inSpace) {
+            // Damage nearby orbital TIEs / targets in Meridian Orbit or Order 66
+            for (const tgt of this.game.space.targets) {
+              if (tgt.alive && tgt.pos.distanceTo(p) <= 165) {
+                tgt.damage(260);
+                if (!tgt.alive) kills++;
+              }
+            }
+          }
+          if (kills > 0) {
+            this.game.hud.toast(`Seismic charge eliminated ${kills} ${kills === 1 ? 'target' : 'targets'}!`, '#66f4ff');
+          }
+        }
+      } else {
+        const bt = (sc.age - FUSE) / BLAST_DUR;
+        if (bt >= 1) {
+          this.game.scene.remove(sc.group);
+          sc.group.traverse((o) => {
+            if ((o as THREE.Mesh).isMesh) {
+              const m = o as THREE.Mesh;
+              m.geometry.dispose();
+              (m.material as THREE.Material).dispose();
+            }
+          });
+          sc.haloMat.dispose();
+          sc.flashMat.dispose();
+          this.seismicCharges.splice(i, 1);
+          continue;
+        }
+        // Explosive ease-out planar cyan ring expansion: 4 m -> 175 m!
+        const ease = 1 - Math.pow(1 - bt, 3.2);
+        const rad = 4 + ease * 171;
+        sc.ringOuter.scale.set(rad, 1, rad);
+        sc.ringInner.scale.set(rad * 1.01, 1, rad * 1.01);
+        sc.disc.scale.set(rad * 0.96, 1, rad * 0.96);
+        const fade = Math.pow(1 - bt, 1.55);
+        sc.ringOuterMat.opacity = 0.96 * fade;
+        sc.ringInnerMat.opacity = 1.0 * Math.pow(1 - bt, 1.25);
+        sc.discMat.opacity = 0.26 * Math.pow(1 - bt, 2.2);
+
+        const flashR = bt < 0.18 ? 14 + (bt / 0.18) * 34 : Math.max(0.1, 48 * (1 - (bt - 0.18) / 0.36));
+        sc.flash.visible = bt < 0.54;
+        sc.flash.scale.set(flashR, flashR, 1);
+        sc.flashMat.opacity = Math.max(0, 0.85 * (1 - bt * 2.0));
+      }
+    }
   }
 
   sync() {
@@ -982,6 +1213,8 @@ export class Ship {
       this.contrailAcc = 0;
     }
 
+    this.updateSeismicCharges(dt);
+
     if (!this.occupied) return;
     const cam = this.game.cam;
     if (this.state === 'landed' || this.state === 'destroyed') {
@@ -994,7 +1227,8 @@ export class Ship {
       cam.camera.fov = damp(cam.camera.fov, baseFov, this.zooming ? 11 : 5.2, dt);
       cam.camera.updateProjectionMatrix();
       const zoomDist = this.zooming ? this.spec.camDist * 0.62 : this.spec.camDist + this.speed * 0.011;
-      cam.chase(this.pos, fwd, up, zoomDist, this.zooming ? this.spec.camHeight * 0.68 : this.spec.camHeight, 44, dt, this.zooming ? 12 : 8.5);
+      const zoomHeightMult = this.variant === 'firespray' ? 0.86 : 0.68;
+      cam.chase(this.pos, fwd, up, zoomDist, this.zooming ? this.spec.camHeight * zoomHeightMult : this.spec.camHeight, 44, dt, this.zooming ? 12 : 8.5);
     }
   }
 }

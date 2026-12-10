@@ -533,7 +533,12 @@ export class HUD {
           ? 'RT gas | LT brake | LS steer | LB/RB or RS tilt | A/L3 boost | hold B repair | X reset | Y exit'
           : 'RT throttle | LT airbrake | LS steer | A/B drift | RB/L3 boost | X reset | Y dismount';
       }
-      if (m === 'ship') return 'LS throttle/roll | RS pitch/yaw | LT zoom | LB boost | RB rockets | RT lasers | Left S-foils';
+      if (m === 'ship') {
+        const isFirespray = this.game.ship?.variant === 'firespray';
+        return isFirespray
+          ? 'LS throttle/roll | RS pitch/yaw | LT zoom | LB seismic charge | RB rockets | RT lasers'
+          : 'LS throttle/roll | RS pitch/yaw | LT zoom | LB boost | RB rockets | RT lasers | Left S-foils';
+      }
       return this.game.player.saberOn
         ? 'Square/X attack | L2 block+zoom | R3 stance | L1/R1 Force | R2 cast | Circle roll | Right holster | Options menu'
         : 'LS move | RS look | Square attack | L1/R1 Force | R2 cast | Triangle vehicle | Down board | Options menu';
@@ -546,7 +551,12 @@ export class HUD {
         ? 'W/S gas/brake | A/D or Mouse steer | Q/E (or RMB+Mouse) tilt | Shift boost | hold C repair | R reset | F exit'
         : 'W/S throttle/airbrake | A/D steer | Space drift | Shift boost | R reset | F dismount | Esc menu';
     }
-    if (m === 'ship') return 'Space lift off | Mouse steer | A/D roll | W/S throttle | RMB zoom | Shift boost | E rockets | X S-foils | F land';
+    if (m === 'ship') {
+      const isFirespray = this.game.ship?.variant === 'firespray';
+      return isFirespray
+        ? 'Space lift off | Mouse steer | A/D roll | W/S throttle | RMB zoom | Shift seismic charge | E rockets | F land'
+        : 'Space lift off | Mouse steer | A/D roll | W/S throttle | RMB zoom | Shift boost | E rockets | X S-foils | F land';
+    }
     return 'LMB attack (3-hit dir combo) | RMB block+zoom | Wheel stance | Q/E Force | F/V cast | Ctrl Flash | Esc menu';
   }
 
@@ -1287,13 +1297,15 @@ export class HUD {
     if (s.variant === 'starfighter' || s.variant === 'arc170') {
       altTag += s.sfoilOpen > 0.5 ? ' | S-FOILS' : ' | CRUISE';
     }
-    ctx.fillStyle = s.boosting ? '#ffffff' : '#80dcff';
+    const isFirespray = s.variant === 'firespray';
+    const seismicReady = isFirespray && boostFrac >= 0.995;
+    ctx.fillStyle = s.boosting || seismicReady ? '#ffffff' : '#80dcff';
     ctx.textAlign = 'left';
-    ctx.fillText('BOOST', wx, brY + 57);
+    ctx.fillText(isFirespray ? 'SEISMIC' : 'BOOST', wx, brY + 57);
     ctx.fillStyle = 'rgba(110, 205, 255, 0.16)';
-    ctx.fillRect(wx + 38, brY + 51, 52, 5);
-    ctx.fillStyle = s.boosting ? '#e4fdff' : '#4ce0ff';
-    ctx.fillRect(wx + 38, brY + 51, 52 * boostFrac, 5);
+    ctx.fillRect(wx + (isFirespray ? 48 : 38), brY + 51, isFirespray ? 46 : 52, 5);
+    ctx.fillStyle = s.boosting || seismicReady ? '#66f4ff' : '#4ce0ff';
+    ctx.fillRect(wx + (isFirespray ? 48 : 38), brY + 51, (isFirespray ? 46 : 52) * boostFrac, 5);
     ctx.fillStyle = '#9be2ff';
     ctx.textAlign = 'right';
     ctx.fillText(altTag, wx + ww, brY + 57);

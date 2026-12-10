@@ -24,6 +24,8 @@ const FOTG_SFX_KEYS = [
   'eng_xwing',
   'eng_tie',
   'eng_vulture',
+  'seismic_drop',
+  'seismic_blast',
 ] as const;
 
 /**
@@ -1434,6 +1436,25 @@ export class Audio {
   /** Starfighter targeting computer lock-on (visual-only on HUD; audio intentionally muted). */
   targetLock() {
     // Intentionally silent: missile lock-on feedback is displayed visually on the starfighter HUD.
+  }
+
+  /** Firespray ventral bay seismic charge release clank (authentic FotG sample). */
+  seismicDrop() {
+    if (!this.ctx || !this.gate('seismicDrop', 0.4)) return;
+    if (this.playSample('seismic_drop', 0.65, 1.0)) return;
+    this.tone('triangle', 260, 92, 0.22, 0.24, undefined, 0.005);
+  }
+
+  /** Iconic Jango Fett Seismic Charge planar shockwave detonation (authentic FotG sample + sub chest punch). */
+  seismicBlast(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('seismicBlast', 0.5)) return;
+    const played = this.playSample('seismic_blast', 0.96, 1.0, at, 360);
+    // Layer deep physical sub-bass chest thump even on top of the FotG sample!
+    this.tone('sine', 64, 24, played ? 0.28 : 0.52, 1.15, at, 0.012, 0, undefined, 220);
+    if (!played) {
+      this.tone('sawtooth', 142, 34, 0.36, 1.35, at, 0.015, 0, this.warmCurve, 220);
+      this.noise(this.brownBuf, 280, 62, 1.2, 0.44, 1.45, at, 'lowpass', 0.02, 0, this.warmCurve);
+    }
   }
 
   /**

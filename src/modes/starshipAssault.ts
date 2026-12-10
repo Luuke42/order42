@@ -243,7 +243,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'clone_wars',
     name: 'Firespray Gunship',
     role: 'Heavy Patrol',
-    stats: 'Armored Hull | Heavy Blasters | Rapid Ordnance',
+    stats: 'Armored Hull | Heavy Blasters | Seismic Charge',
   },
 ];
 
@@ -1755,6 +1755,45 @@ export class StarshipAssaultMode {
     }
 
     return false;
+  }
+
+  /**
+   * Firespray Seismic Charge AoE sonic shockwave: vaporizes pursuing enemy fighters
+   * and damages nearby enemy objectives inside `radius`, returning fighter kills scored.
+   */
+  seismicBlast(center: THREE.Vector3, radius: number, damage: number): number {
+    if (!this.active || this.winner) return 0;
+    const enemyFaction: AssaultFaction = this.playerFaction === 'alliance' ? 'empire' : 'alliance';
+    const rSq = radius * radius;
+    let kills = 0;
+
+    for (let i = 0; i < this.fighters.length; i++) {
+      const f = this.fighters[i];
+      if (!f.alive || f.faction !== enemyFaction) continue;
+      const dSq = f.pos.distanceToSquared(center);
+      if (dSq <= rSq) {
+        const falloff = 1 - Math.sqrt(dSq) / (radius * 1.15);
+        f.hitByPlayerT = 4.0;
+        this.game.fx.burst(f.pos, 0x70f4ff, 26, 16, { life: 0.42, gravity: 0 });
+        f.damage(damage * Math.max(0.45, falloff));
+        if (!f.alive) kills++;
+      }
+    }
+
+    const objs = this.mapObjectives[this.mapId] ?? [];
+    for (let i = 0; i < objs.length; i++) {
+      const obj = objs[i];
+      if (obj.era && obj.era !== this.era) continue;
+      if (!obj.alive || obj.faction !== enemyFaction) continue;
+      const dist = obj.pos.distanceTo(center) - obj.radius;
+      if (dist <= radius) {
+        const falloff = clamp(1 - Math.max(0, dist) / (radius * 1.15), 0.35, 1);
+        this.game.fx.burst(obj.pos, 0x70f4ff, 34, 18, { life: 0.48, gravity: 0 });
+        obj.damage(damage * 0.72 * falloff);
+      }
+    }
+
+    return kills;
   }
 
   getRadarContacts(): SpaceRadarContact[] {
