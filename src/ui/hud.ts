@@ -1242,9 +1242,9 @@ export class HUD {
     const ww = brW - 24;
     // Row 1: Primary Laser Energy / Heat
     ctx.font = '700 9px "Segoe UI", Consolas, monospace';
-    ctx.fillStyle = s.overheated ? '#ff5248' : '#a8e6ff';
+    ctx.fillStyle = s.overheated ? '#ff5248' : s.boosting ? '#7cb4d8' : '#a8e6ff';
     ctx.textAlign = 'left';
-    ctx.fillText(s.overheated ? 'LASERS OVERHEAT' : 'LASER CANNONS', wx, brY + 16);
+    ctx.fillText(s.overheated ? 'LASERS OVERHEAT' : s.boosting ? 'WEAPONS OFFLINE' : 'LASER CANNONS', wx, brY + 16);
     ctx.textAlign = 'right';
     ctx.fillStyle = '#e8f8ff';
     ctx.fillText(`${kmh} KM/H`, wx + ww, brY + 16);

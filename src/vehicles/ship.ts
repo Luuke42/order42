@@ -571,9 +571,9 @@ export class Ship {
       this.damage(18);
       game.fx.burst(this.pos, 0x80d8ff, 18, 9, { life: 0.3, gravity: 0 });
     }
-    // weapons: RT / X / LMB fires lasers; hold/release LT / B / RMB locks & fires missile
+    // weapons: RT / X / LMB fires lasers (disabled while boosting / power diverted to engines)
     const fireHeld = inp.mouseDown(0) || inp.pad.rt > 0.35 || inp.padDown(PAD.RT) || inp.padDown(PAD.X);
-    if (fireHeld && this.fireCD <= 0 && !this.overheated) this.fireLaser();
+    if (!this.boosting && fireHeld && this.fireCD <= 0 && !this.overheated) this.fireLaser();
     this.updateLock(h);
     this.sync();
   }
@@ -665,7 +665,7 @@ export class Ship {
 
     if (this.rocketQueued) {
       this.rocketQueued = false;
-      if (this.missileCD <= 0) {
+      if (!this.boosting && this.missileCD <= 0) {
         this.fireMissile(this.lock.target && this.lock.target.alive ? this.lock.target : null);
       }
     }
