@@ -1289,7 +1289,7 @@ export class HUD {
     ctx.fillRect(wx, brY + 41, ww * readyFrac, 4);
 
     // Row 3: Boost mini-bar + Altitude / S-Foils tag
-    let altTag = assault.mapId === 'coruscant'
+    let altTag = assault.mapId === 'coruscant' || (assault.mapId === 'scarif' && s.pos.y > 540)
       ? 'ORBIT'
       : assault.mapId === 'death_star'
         ? (s.pos.y < -2 ? 'TRENCH' : `ALT ${Math.max(0, Math.round(s.altitude))}M`)

@@ -7,6 +7,8 @@ export type FotgModelKey =
   | 'starfighter'
   | 'awing'
   | 'ywing'
+  | 'uwing'
+  | 'bwing'
   | 'arc170'
   | 'tie_interceptor'
   | 'tie_bomber'
@@ -22,12 +24,15 @@ export type FotgModelKey =
   | 'venator'
   | 'arquitens'
   | 'nebulonb'
-  | 'dreadnaught';
+  | 'dreadnaught'
+  | 'shield_gate';
 
 const MODEL_FILES: Record<FotgModelKey, string> = {
   starfighter: 'x-wing.glb',
   awing: 'a-wing.glb',
   ywing: 'y-wing.glb',
+  uwing: 'u-wing.glb',
+  bwing: 'b-wing.glb',
   arc170: 'arc170.glb',
   tie_interceptor: 'tie-interceptor.glb',
   tie_bomber: 'tie-bomber.glb',
@@ -44,6 +49,7 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   arquitens: 'arquitens.glb',
   nebulonb: 'nebulon-b.glb',
   dreadnaught: 'dreadnaught.glb',
+  shield_gate: 'shield-gate.glb',
 };
 
 const cache: Partial<Record<FotgModelKey, THREE.Group>> = {};
@@ -57,6 +63,8 @@ const COCKPIT_FILES: Partial<Record<ShipVariant, string>> = {
   starfighter: 'starfighter.glb',
   awing: 'awing.glb',
   ywing: 'ywing.glb',
+  uwing: 'uwing.glb',
+  bwing: 'bwing.glb',
   arc170: 'arc170.glb',
   vwing: 'vwing.glb',
   z95: 'z95.glb',
@@ -111,7 +119,7 @@ export async function loadFotgAssets(baseUrl: string, onProgress?: (ratio: numbe
     try {
       const gltf = await loader.loadAsync(`${baseUrl}${MODEL_FILES[key]}`);
       const root = gltf.scene;
-      const isCap = key === 'isd' || key === 'homeone' || key === 'venator' || key === 'dreadnaught' || key === 'nebulonb' || key === 'arquitens';
+      const isCap = key === 'isd' || key === 'homeone' || key === 'venator' || key === 'dreadnaught' || key === 'nebulonb' || key === 'arquitens' || key === 'shield_gate';
       root.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const m = obj as THREE.Mesh;
@@ -238,7 +246,7 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
 
   const isTie = variant === 'tie_interceptor' || variant === 'tie_bomber';
   const isVulture = variant === 'vulture';
-  const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'firespray' || variant === 'n1';
+  const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'firespray' || variant === 'n1' || variant === 'uwing';
   const baseGlowHex = isTie ? 0x62ff96 : isVulture ? 0xff7038 : isBlueIon ? 0x5ae0ff : 0xff6e9a;
   const boostGlowHex = isTie ? 0xd8ffe6 : 0xffffff;
   const plumeOuterHex = isTie ? 0x3cff80 : isVulture ? 0xff4c24 : isBlueIon ? 0x3ec8ff : 0xff5a8a;
@@ -461,6 +469,30 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
     makePlume(root, 1.95, 0.0, -2.39, 0.22, 2.4);
     muzzleOffsets = [new THREE.Vector3(-1.35, -0.25, 3.4), new THREE.Vector3(1.35, -0.25, 3.4)];
     contrailOffsets = [new THREE.Vector3(-3.3, 0, -2.2), new THREE.Vector3(3.3, 0, -2.2)];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'uwing') {
+    gearHeight = 1.8;
+    // Exact POF FUEL coordinates for u-wing.pof (quad Incom 4J.7 fusial thrust engines)
+    makePlume(root, -1.99, 0.61, -3.02, 0.27, 3.2);
+    makePlume(root, 1.99, 0.61, -3.02, 0.27, 3.2);
+    makePlume(root, -1.99, -0.56, -3.02, 0.27, 3.2);
+    makePlume(root, 1.99, -0.56, -3.02, 0.27, 3.2);
+    muzzleOffsets = [new THREE.Vector3(-2.3, 0.12, 7.1), new THREE.Vector3(2.3, 0.12, 7.1)];
+    contrailOffsets = [new THREE.Vector3(-10.2, 0.0, -3.2), new THREE.Vector3(10.2, 0.0, -3.2)];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'bwing') {
+    gearHeight = 2.8;
+    // Exact POF FUEL coordinates for b-wing.pof scaled to len=6.5 (quad Slayn & Korpil engines)
+    makePlume(root, -0.51, 3.07, -3.32, 0.34, 3.4);
+    makePlume(root, 0.51, 3.07, -3.32, 0.34, 3.4);
+    makePlume(root, -0.51, 4.08, -3.32, 0.34, 3.4);
+    makePlume(root, 0.51, 4.08, -3.32, 0.34, 3.4);
+    muzzleOffsets = [
+      new THREE.Vector3(0.0, -6.2, 2.2),
+      new THREE.Vector3(-5.1, 1.3, 1.9),
+      new THREE.Vector3(5.1, 1.3, 1.9),
+    ];
+    contrailOffsets = [new THREE.Vector3(-5.3, 1.3, -2.1), new THREE.Vector3(5.3, 1.3, -2.1)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'vwing') {
     gearHeight = 1.45;

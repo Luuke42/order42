@@ -24,6 +24,8 @@ export type ShipVariant =
   | 'awing'
   | 'tie_interceptor'
   | 'ywing'
+  | 'uwing'
+  | 'bwing'
   | 'tie_bomber'
   | 'arc170'
   | 'vwing'
@@ -78,6 +80,20 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     maxShields: 140, shieldRegen: 14, maxHull: 150,
     fireCD: 0.135, heatPerShot: 0.055, laserColor: 0xff6238, laserDmg: 14.5, missileCD: 1.65,
     camDist: 12.2, camHeight: 3.3,
+  },
+  uwing: {
+    name: 'U-Wing Gunship',
+    cruiseMin: 50, cruiseSpan: 112, boostSpeed: 262, agility: 0.96,
+    maxShields: 148, shieldRegen: 15, maxHull: 158,
+    fireCD: 0.112, heatPerShot: 0.046, laserColor: 0xff463c, laserDmg: 14.5, missileCD: 1.9,
+    camDist: 17.5, camHeight: 4.5,
+  },
+  bwing: {
+    name: 'B-Wing Assault Fighter',
+    cruiseMin: 48, cruiseSpan: 108, boostSpeed: 252, agility: 0.94,
+    maxShields: 158, shieldRegen: 16, maxHull: 152,
+    fireCD: 0.108, heatPerShot: 0.044, laserColor: 0xff4838, laserDmg: 16.5, missileCD: 1.5,
+    camDist: 20.5, camHeight: 7.4,
   },
   tie_bomber: {
     name: 'TIE Bomber',
@@ -252,7 +268,7 @@ export class Ship {
       buildFotgFighterMesh(variant) ?? (
         variant === 'awing' || variant === 'vwing' || variant === 'n1' ? buildAWingMesh() :
         variant === 'tie_interceptor' || variant === 'vulture' ? buildTieInterceptorMesh({ eliteStripe: false }) :
-        variant === 'ywing' || variant === 'firespray' ? buildYWingMesh() :
+        variant === 'ywing' || variant === 'uwing' || variant === 'bwing' || variant === 'firespray' ? buildYWingMesh() :
         variant === 'tie_bomber' ? buildTieBomberMesh() :
         variant === 'arc170' ? buildArc170Mesh() :
         buildXWingMesh()
@@ -674,7 +690,7 @@ export class Ship {
     const extA = this.game.audio as unknown as { awingLaser?: () => void };
     if (this.variant === 'tie_interceptor' || this.variant === 'tie_bomber' || this.variant === 'vulture') {
       this.game.audio.tieLaser();
-    } else if (this.variant === 'ywing' || this.variant === 'arc170' || this.variant === 'firespray') {
+    } else if (this.variant === 'ywing' || this.variant === 'uwing' || this.variant === 'bwing' || this.variant === 'arc170' || this.variant === 'firespray') {
       this.game.audio.heavyLaser();
     } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'n1') && extA.awingLaser) {
       extA.awingLaser();
@@ -1300,7 +1316,7 @@ export class Ship {
       cam.camera.fov = damp(cam.camera.fov, baseFov, this.zooming ? 11 : 5.2, dt);
       cam.camera.updateProjectionMatrix();
       const zoomDist = this.zooming ? this.spec.camDist * 0.62 : this.spec.camDist + this.speed * 0.011;
-      const zoomHeightMult = this.variant === 'firespray' ? 0.86 : 0.68;
+      const zoomHeightMult = this.variant === 'firespray' || this.variant === 'bwing' ? 0.86 : 0.68;
       cam.chase(this.pos, fwd, up, zoomDist, this.zooming ? this.spec.camHeight * zoomHeightMult : this.spec.camHeight, 44, dt, this.zooming ? 12 : 8.5);
     }
   }
