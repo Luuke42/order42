@@ -10,10 +10,17 @@ export type FotgModelKey =
   | 'arc170'
   | 'tie_interceptor'
   | 'tie_bomber'
+  | 'vwing'
+  | 'vulture'
+  | 'firespray'
   | 'isd'
   | 'homeone'
   | 'cr90'
-  | 'atat';
+  | 'atat'
+  | 'venator'
+  | 'arquitens'
+  | 'nebulonb'
+  | 'dreadnaught';
 
 const MODEL_FILES: Record<FotgModelKey, string> = {
   starfighter: 'x-wing.glb',
@@ -22,10 +29,17 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   arc170: 'arc170.glb',
   tie_interceptor: 'tie-interceptor.glb',
   tie_bomber: 'tie-bomber.glb',
+  vwing: 'v-wing.glb',
+  vulture: 'vulture.glb',
+  firespray: 'firespray.glb',
   isd: 'isd.glb',
   homeone: 'homeone.glb',
   cr90: 'cr90.glb',
   atat: 'atat.glb',
+  venator: 'venator.glb',
+  arquitens: 'arquitens.glb',
+  nebulonb: 'nebulon-b.glb',
+  dreadnaught: 'dreadnaught.glb',
 };
 
 const cache: Partial<Record<FotgModelKey, THREE.Group>> = {};
@@ -76,6 +90,7 @@ export async function loadFotgAssets(baseUrl: string, onProgress?: (ratio: numbe
     try {
       const gltf = await loader.loadAsync(`${baseUrl}${MODEL_FILES[key]}`);
       const root = gltf.scene;
+      const isCap = key === 'isd' || key === 'homeone' || key === 'venator' || key === 'dreadnaught' || key === 'nebulonb' || key === 'arquitens';
       root.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const m = obj as THREE.Mesh;
@@ -85,10 +100,10 @@ export async function loadFotgAssets(baseUrl: string, onProgress?: (ratio: numbe
           for (const mat of mats) {
             if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
               const sm = mat as THREE.MeshStandardMaterial;
-              sm.envMapIntensity = key === 'isd' || key === 'homeone' ? 1.15 : 1.5;
+              sm.envMapIntensity = isCap ? 1.15 : 1.5;
               if (sm.emissiveMap) {
                 sm.emissive.setHex(0xffffff);
-                sm.emissiveIntensity = key === 'isd' || key === 'homeone' ? 2.1 : 1.75;
+                sm.emissiveIntensity = isCap ? 2.1 : 1.75;
               }
               sm.needsUpdate = true;
             }
@@ -127,8 +142,9 @@ export function cloneFotgModel(key: FotgModelKey): THREE.Group | null {
 }
 
 /**
- * Wrap a Fate of the Galaxy PBR starfighter GLB into the exact BuiltShipMesh contract
- * (including articulated S-foils for X-Wing & ARC-170, glowing engine plumes, and muzzle flashes).
+ * Wrap a Fate of the Galaxy PBR starfighter GLB into the exact BuiltShipMesh contract,
+ * using millimeter-exact POF FUEL thruster nozzle coordinates and proper S-foil wing folding
+ * (X-Wing & ARC-170 models start in open attack pose, so openAngle = 0 and closedAngle folds flat!).
  */
 export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null {
   const model = cloneFotgModel(variant);
@@ -138,11 +154,12 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
   root.add(model);
 
   const isTie = variant === 'tie_interceptor' || variant === 'tie_bomber';
-  const isRebelWarm = variant === 'starfighter' || variant === 'awing' || variant === 'arc170';
-  const baseGlowHex = isTie ? 0x62ff96 : variant === 'ywing' ? 0x5ae0ff : 0xff7098;
+  const isVulture = variant === 'vulture';
+  const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'firespray';
+  const baseGlowHex = isTie ? 0x62ff96 : isVulture ? 0xff7038 : isBlueIon ? 0x5ae0ff : 0xff6e9a;
   const boostGlowHex = isTie ? 0xd8ffe6 : 0xffffff;
-  const plumeOuterHex = isTie ? 0x3cff80 : variant === 'ywing' ? 0x3ec8ff : 0xff5a8a;
-  const plumeCoreHex = 0xfff4ff;
+  const plumeOuterHex = isTie ? 0x3cff80 : isVulture ? 0xff4c24 : isBlueIon ? 0x3ec8ff : 0xff5a8a;
+  const plumeCoreHex = 0xfff6ff;
 
   const plumeOuterMat = new THREE.MeshBasicMaterial({
     color: plumeOuterHex,
@@ -183,26 +200,26 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
     engines.push(glow);
 
     const pGroup = new THREE.Group();
-    pGroup.position.set(x, y, z - 0.15);
+    pGroup.position.set(x, y, z - 0.1);
     const outer = new THREE.Mesh(
-      new THREE.ConeGeometry(r * 1.15, len, 10, 1, true).rotateX(-Math.PI / 2),
+      new THREE.ConeGeometry(r * 1.12, len, 10, 1, true).rotateX(-Math.PI / 2),
       plumeOuterMat,
     );
     outer.position.z = -len * 0.5;
     const core = new THREE.Mesh(
-      new THREE.ConeGeometry(r * 0.55, len * 0.68, 8, 1, true).rotateX(-Math.PI / 2),
+      new THREE.ConeGeometry(r * 0.52, len * 0.66, 8, 1, true).rotateX(-Math.PI / 2),
       plumeCoreMat,
     );
-    core.position.z = -len * 0.34;
+    core.position.z = -len * 0.33;
     const sp = new THREE.Sprite(flareMat);
-    sp.scale.set(r * 7.5, r * 7.5, 1);
+    sp.scale.set(r * 6.8, r * 6.8, 1);
     pGroup.add(outer, core, sp);
     parent.add(pGroup);
     plumes.push(pGroup);
   };
 
-  const laserColor = isTie ? 0x48ff70 : isRebelWarm ? 0xff463c : 0xff7040;
-  const flashGeo = new THREE.SphereGeometry(0.36, 8, 6);
+  const laserColor = isTie ? 0x48ff70 : isVulture || variant === 'firespray' ? 0xff4632 : variant === 'vwing' ? 0x44ff72 : variant === 'ywing' ? 0xff6e38 : 0xff463c;
+  const flashGeo = new THREE.SphereGeometry(0.34, 8, 6);
   const makeFlash = (parent: THREE.Object3D, x: number, y: number, z: number) => {
     const grp = new THREE.Group();
     grp.position.set(x, y, z);
@@ -239,12 +256,13 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
 
   let muzzleOffsets: THREE.Vector3[] = [];
   let contrailOffsets: THREE.Vector3[] = [];
-  let gearHeight = 1.65;
+  let gearHeight = 1.55;
 
   if (variant === 'starfighter') {
-    gearHeight = 1.75;
-    // Wire articulated FotG X-Wing S-foils (`WingTopLeft`, `WingTopRight`, `WingBottomLeft`, `WingBottomRight`)!
-    // Note: FSO X-Wing exported with X negated, so Left (+X) & Right (-X)
+    gearHeight = 1.65;
+    // Exact POF FUEL coordinates for x-wing.pof:
+    // Each Wing* pivot sits at (0, 0, -3.50); FUEL nozzles sit at world (+/-1.25, +/-1.25, -6.18) -> local (+/-1.25, +/-1.25, -2.68)!
+    // x-wing.pof is modeled in the open X attack position, so openAngle = 0 and closedAngle folds the wings inward toward flat!
     const wingSpecs = [
       { name: 'WingTopLeft', side: 1, vert: 1 },
       { name: 'WingBottomRight', side: -1, vert: -1 },
@@ -255,40 +273,42 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
       const node = model.getObjectByName(ws.name);
       if (node) {
         const piv = wrapWingPivot(node);
-        const tipX = ws.side * 4.85;
-        const tipY = ws.vert * 0.42;
+        const tipX = ws.side * 5.05;
+        const tipY = ws.vert * 1.65;
         const muzzleObj = new THREE.Object3D();
-        muzzleObj.position.set(tipX, tipY, 3.1);
+        muzzleObj.position.set(tipX, tipY, 5.75);
         piv.add(muzzleObj);
         const contrailObj = new THREE.Object3D();
-        contrailObj.position.set(tipX, tipY, -1.6);
+        contrailObj.position.set(tipX, tipY, 0.25);
         piv.add(contrailObj);
-        makeFlash(piv, tipX, tipY, 3.1);
-        makePlume(piv, ws.side * 1.25, ws.vert * 0.72, -3.55, 0.28, 3.1);
-        // FotG X-wing starts closed (0) -> opens to ~13 deg (0.21 rad) in attack position
+        makeFlash(piv, tipX, tipY, 5.75);
+        // Millimeter-exact inside each X-Wing turbine nozzle!
+        makePlume(piv, ws.side * 1.25, ws.vert * 1.25, -2.68, 0.29, 3.0);
         foilPivots.push({
           group: piv,
-          closedAngle: 0,
-          openAngle: ws.side * ws.vert * 0.21,
+          openAngle: 0,
+          closedAngle: -ws.side * ws.vert * 0.22,
           muzzleObj,
           contrailObj,
         });
       }
     }
     muzzleOffsets = [
-      new THREE.Vector3(4.85, 1.2, 2.2),
-      new THREE.Vector3(-4.85, -1.2, 2.2),
-      new THREE.Vector3(-4.85, 1.2, 2.2),
-      new THREE.Vector3(4.85, -1.2, 2.2),
+      new THREE.Vector3(5.05, 1.65, 2.25),
+      new THREE.Vector3(-5.05, -1.65, 2.25),
+      new THREE.Vector3(-5.05, 1.65, 2.25),
+      new THREE.Vector3(5.05, -1.65, 2.25),
     ];
     contrailOffsets = [
-      new THREE.Vector3(4.85, 1.1, -2.5),
-      new THREE.Vector3(-4.85, 1.1, -2.5),
-      new THREE.Vector3(4.85, -1.1, -2.5),
-      new THREE.Vector3(-4.85, -1.1, -2.5),
+      new THREE.Vector3(5.05, 1.65, -3.25),
+      new THREE.Vector3(-5.05, 1.65, -3.25),
+      new THREE.Vector3(5.05, -1.65, -3.25),
+      new THREE.Vector3(-5.05, -1.65, -3.25),
     ];
   } else if (variant === 'arc170') {
-    gearHeight = 1.85;
+    gearHeight = 1.75;
+    // Exact POF FUEL coordinates for arc170.pof: (-2.35, -0.52, -6.16) & (+2.35, -0.52, -6.16), r = 0.43!
+    // S-foil wing subobjects are modeled open in attack pose -> openAngle = 0, closedAngle folds flat during boost!
     const wingSpecs = [
       { name: 'WingTopLeft_A', side: 1, vert: 1 },
       { name: 'WingBottomRight_A', side: -1, vert: -1 },
@@ -300,43 +320,46 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
       if (node) {
         const piv = wrapWingPivot(node);
         const muzzleObj = new THREE.Object3D();
-        muzzleObj.position.set(ws.side * 7.8, ws.vert * 0.15, 2.4);
+        muzzleObj.position.set(ws.side * 8.4, ws.vert * 0.9, 2.8);
         piv.add(muzzleObj);
         const contrailObj = new THREE.Object3D();
-        contrailObj.position.set(ws.side * 7.8, ws.vert * 0.15, -1.8);
+        contrailObj.position.set(ws.side * 8.4, ws.vert * 0.9, -2.0);
         piv.add(contrailObj);
-        makeFlash(piv, ws.side * 7.8, ws.vert * 0.15, 2.4);
+        makeFlash(piv, ws.side * 8.4, ws.vert * 0.9, 2.8);
         foilPivots.push({
           group: piv,
-          closedAngle: 0,
-          openAngle: ws.side * ws.vert * 0.24,
+          openAngle: 0,
+          closedAngle: -ws.side * ws.vert * 0.25,
           muzzleObj,
           contrailObj,
         });
       }
     }
-    makePlume(root, -1.65, 0.05, -4.8, 0.44, 3.8);
-    makePlume(root, 1.65, 0.05, -4.8, 0.44, 3.8);
-    muzzleOffsets = [new THREE.Vector3(7.6, 0, 2.5), new THREE.Vector3(-7.6, 0, 2.5)];
-    contrailOffsets = [new THREE.Vector3(7.6, 0, -2.0), new THREE.Vector3(-7.6, 0, -2.0)];
+    makePlume(root, -2.35, -0.52, -6.16, 0.43, 3.8);
+    makePlume(root, 2.35, -0.52, -6.16, 0.43, 3.8);
+    muzzleOffsets = [new THREE.Vector3(10.2, -0.4, 2.2), new THREE.Vector3(-10.2, -0.4, 2.2)];
+    contrailOffsets = [new THREE.Vector3(10.2, -0.4, -2.4), new THREE.Vector3(-10.2, -0.4, -2.4)];
   } else if (variant === 'awing') {
-    gearHeight = 1.45;
-    makePlume(root, -0.95, 0.0, -4.1, 0.26, 2.9);
-    makePlume(root, 0.95, 0.0, -4.1, 0.26, 2.9);
-    muzzleOffsets = [new THREE.Vector3(-2.65, -0.05, 1.4), new THREE.Vector3(2.65, -0.05, 1.4)];
-    contrailOffsets = [new THREE.Vector3(-2.7, 0.1, -3.5), new THREE.Vector3(2.7, 0.1, -3.5)];
+    gearHeight = 1.35;
+    // Exact POF FUEL coordinates for a-wing.pof: (-1.52, -0.21, -4.0) & (+1.52, -0.21, -4.0)
+    makePlume(root, -1.52, -0.21, -4.0, 0.42, 3.0);
+    makePlume(root, 1.52, -0.21, -4.0, 0.42, 3.0);
+    muzzleOffsets = [new THREE.Vector3(-2.95, -0.22, 1.55), new THREE.Vector3(2.95, -0.22, 1.55)];
+    contrailOffsets = [new THREE.Vector3(-2.95, 0.1, -3.5), new THREE.Vector3(2.95, 0.1, -3.5)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'ywing') {
-    gearHeight = 1.65;
-    makePlume(root, -2.45, -0.1, -6.2, 0.34, 3.6);
-    makePlume(root, 2.45, -0.1, -6.2, 0.34, 3.6);
+    gearHeight = 1.55;
+    // Exact POF FUEL coordinates for y-wing.pof: (-2.87, -0.14, -3.91) & (+2.87, -0.14, -3.91)
+    makePlume(root, -2.87, -0.14, -3.91, 0.42, 3.6);
+    makePlume(root, 2.87, -0.14, -3.91, 0.42, 3.6);
     muzzleOffsets = [new THREE.Vector3(-0.55, -0.15, 6.2), new THREE.Vector3(0.55, -0.15, 6.2)];
-    contrailOffsets = [new THREE.Vector3(-2.45, -0.1, -6.2), new THREE.Vector3(2.45, -0.1, -6.2)];
+    contrailOffsets = [new THREE.Vector3(-2.87, -0.14, -5.8), new THREE.Vector3(2.87, -0.14, -5.8)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'tie_interceptor') {
-    gearHeight = 2.1;
-    makePlume(root, -0.32, 0.0, -1.65, 0.18, 2.1);
-    makePlume(root, 0.32, 0.0, -1.65, 0.18, 2.1);
+    gearHeight = 1.95;
+    // Exact POF FUEL coordinates for t-interc.pof: (-0.92, 0.0, -3.09) & (+0.92, 0.0, -3.09)
+    makePlume(root, -0.92, 0.0, -3.09, 0.16, 2.1);
+    makePlume(root, 0.92, 0.0, -3.09, 0.16, 2.1);
     muzzleOffsets = [
       new THREE.Vector3(-2.45, 1.35, 3.8),
       new THREE.Vector3(2.45, -1.35, 3.8),
@@ -348,13 +371,38 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
       new THREE.Vector3(2.4, 1.35, -2.5),
     ];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
-  } else {
-    // tie_bomber
-    gearHeight = 2.05;
-    makePlume(root, -0.95, 0.0, -2.6, 0.22, 2.4);
-    makePlume(root, 0.95, 0.0, -2.6, 0.22, 2.4);
+  } else if (variant === 'tie_bomber') {
+    gearHeight = 1.95;
+    // Exact POF FUEL coordinates for t-bomber.pof: (-1.95, 0.0, -2.39) & (+1.95, 0.0, -2.39)
+    makePlume(root, -1.95, 0.0, -2.39, 0.22, 2.4);
+    makePlume(root, 1.95, 0.0, -2.39, 0.22, 2.4);
     muzzleOffsets = [new THREE.Vector3(-1.35, -0.25, 3.4), new THREE.Vector3(1.35, -0.25, 3.4)];
     contrailOffsets = [new THREE.Vector3(-3.3, 0, -2.2), new THREE.Vector3(3.3, 0, -2.2)];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'vwing') {
+    gearHeight = 1.45;
+    // Exact POF FUEL coordinates for v-wing.pof: stacked vertical twin ion turbines (0, 0.83, -3.86) & (0, -0.02, -3.86)
+    makePlume(root, 0.0, 0.83, -3.86, 0.25, 2.9);
+    makePlume(root, 0.0, -0.02, -3.86, 0.25, 2.9);
+    muzzleOffsets = [new THREE.Vector3(-1.7, 0.15, 2.2), new THREE.Vector3(1.7, 0.15, 2.2)];
+    contrailOffsets = [new THREE.Vector3(-1.8, 0.2, -2.2), new THREE.Vector3(1.8, 0.2, -2.2)];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'vulture') {
+    gearHeight = 1.25;
+    // Clone Wars CIS Vulture Droid twin rear thruster ports
+    makePlume(root, -0.42, 0.0, -3.45, 0.17, 2.4);
+    makePlume(root, 0.42, 0.0, -3.45, 0.17, 2.4);
+    muzzleOffsets = [new THREE.Vector3(-1.8, 0.0, 2.4), new THREE.Vector3(1.8, 0.0, 2.4)];
+    contrailOffsets = [new THREE.Vector3(-1.9, 0.0, -2.4), new THREE.Vector3(1.9, 0.0, -2.4)];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else {
+    // firespray (scaled to len=7.2 -> half-scale of len=14.5 FUEL coords!)
+    gearHeight = 2.6;
+    makePlume(root, -1.45, 0.96, -2.25, 0.56, 3.6);
+    makePlume(root, 1.45, 0.96, -2.25, 0.56, 3.6);
+    makePlume(root, 0.0, 3.82, -2.42, 0.42, 3.0);
+    muzzleOffsets = [new THREE.Vector3(-0.6, -6.2, 2.2), new THREE.Vector3(0.6, -6.2, 2.2)];
+    contrailOffsets = [new THREE.Vector3(-6.2, 2.6, -1.6), new THREE.Vector3(6.2, 2.6, -1.6)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   }
 

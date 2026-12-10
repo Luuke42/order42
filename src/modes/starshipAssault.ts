@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
 import type { Game } from '../game';
 import type { Audio } from '../core/audio';
 import type { Bolt } from '../fx/bolts';
@@ -24,8 +24,31 @@ import {
 // Public Types & Metadata
 // ============================================================================
 
-export type AssaultMapId = 'coruscant' | 'hoth' | 'scarif' | 'kamino';
+export type AssaultEra = 'gcw' | 'clone_wars';
+export type AssaultMapId = 'coruscant' | 'hoth' | 'scarif' | 'kamino' | 'death_star';
 export type AssaultFaction = 'alliance' | 'empire';
+
+type ExtendedShipVariant = ShipVariant | 'vwing' | 'vulture' | 'firespray';
+
+function asShipVariant(v: ExtendedShipVariant): ShipVariant {
+  return v as ShipVariant;
+}
+
+function cloneFotgSafe(key: string): THREE.Group | null {
+  return (cloneFotgModel as (k: string) => THREE.Group | null)(key);
+}
+
+function buildFotgFighterSafe(variant: string): BuiltShipMesh | null {
+  return (buildFotgFighterMesh as (v: string) => BuiltShipMesh | null)(variant);
+}
+
+export interface AssaultEraMeta {
+  id: AssaultEra;
+  name: string;
+  allianceName: string;
+  empireName: string;
+  subtitle: string;
+}
 
 export interface AssaultMapMeta {
   id: AssaultMapId;
@@ -38,6 +61,7 @@ export interface AssaultMapMeta {
 export interface AssaultShipOption {
   variant: ShipVariant;
   faction: AssaultFaction;
+  era: AssaultEra;
   name: string;
   role: string;
   stats: string;
@@ -45,6 +69,9 @@ export interface AssaultShipOption {
 
 export interface AssaultStatus {
   active: boolean;
+  era: AssaultEra;
+  allianceName: string;
+  empireName: string;
   mapId: AssaultMapId;
   mapName: string;
   playerFaction: AssaultFaction;
@@ -62,6 +89,23 @@ export interface AssaultStatus {
 }
 
 export const STARTING_TICKETS = 35;
+
+export const ASSAULT_ERAS: AssaultEraMeta[] = [
+  {
+    id: 'gcw',
+    name: 'Galactic Civil War',
+    allianceName: 'Rebel Alliance',
+    empireName: 'Galactic Empire',
+    subtitle: 'Rebel Alliance vs Galactic Empire',
+  },
+  {
+    id: 'clone_wars',
+    name: 'Clone Wars',
+    allianceName: 'Galactic Republic',
+    empireName: 'Separatist Alliance',
+    subtitle: 'Galactic Republic vs Separatist Alliance',
+  },
+];
 
 export const ASSAULT_MAPS: AssaultMapMeta[] = [
   {
@@ -92,61 +136,111 @@ export const ASSAULT_MAPS: AssaultMapMeta[] = [
     environment: 'Storm Ocean',
     accent: '#52b8ff',
   },
+  {
+    id: 'death_star',
+    name: 'Death Star Trench',
+    subtitle: 'Surface Towers & Thermal Exhaust Port',
+    environment: 'Battle Station',
+    accent: '#98c8ff',
+  },
 ];
 
 export const ASSAULT_SHIPS: AssaultShipOption[] = [
+  // Galactic Civil War (Rebel Alliance vs Galactic Empire)
   {
-    variant: 'starfighter',
+    variant: asShipVariant('starfighter'),
     faction: 'alliance',
+    era: 'gcw',
     name: 'X-Wing',
     role: 'Multi-Role',
     stats: 'Balanced Speed | Quad Lasers | Deflector Shields',
   },
   {
-    variant: 'awing',
+    variant: asShipVariant('awing'),
     faction: 'alliance',
+    era: 'gcw',
     name: 'A-Wing',
     role: 'Fast Interceptor',
     stats: 'Max Speed | Razor Agility | Rapid Lasers',
   },
   {
-    variant: 'ywing',
+    variant: asShipVariant('ywing'),
     faction: 'alliance',
+    era: 'gcw',
     name: 'Y-Wing',
     role: 'Heavy Bomber',
     stats: 'Heavy Armor | High-Impact Cannons | Fast Rockets',
   },
   {
-    variant: 'arc170',
-    faction: 'alliance',
-    name: 'ARC-170',
-    role: 'Heavy Gunship',
-    stats: 'Heavy Shields | Heavy Wing Cannons | Strike Fighter',
-  },
-  {
-    variant: 'tie_interceptor',
+    variant: asShipVariant('tie_interceptor'),
     faction: 'empire',
+    era: 'gcw',
     name: 'TIE Interceptor',
     role: 'Fast Interceptor',
     stats: 'Blistering Speed | Quad Rapid Fire | Elite Agility',
   },
   {
-    variant: 'tie_bomber',
+    variant: asShipVariant('tie_bomber'),
     faction: 'empire',
+    era: 'gcw',
     name: 'TIE Bomber',
     role: 'Heavy Assault',
     stats: 'Reinforced Hull | Heavy Lasers | Rapid Ordnance',
+  },
+  // Clone Wars (Galactic Republic vs Separatist Alliance)
+  {
+    variant: asShipVariant('arc170'),
+    faction: 'alliance',
+    era: 'clone_wars',
+    name: 'ARC-170',
+    role: 'Heavy Gunship',
+    stats: 'Heavy Shields | Wing Cannons | Strike Fighter',
+  },
+  {
+    variant: asShipVariant('vwing'),
+    faction: 'alliance',
+    era: 'clone_wars',
+    name: 'V-Wing',
+    role: 'Fast Interceptor',
+    stats: 'Blistering Speed | Rapid Twin Lasers | High Agility',
+  },
+  {
+    variant: asShipVariant('ywing'),
+    faction: 'alliance',
+    era: 'clone_wars',
+    name: 'Y-Wing',
+    role: 'Republic Bomber',
+    stats: 'Heavy Armor | High-Impact Cannons | Fast Torpedoes',
+  },
+  {
+    variant: asShipVariant('vulture'),
+    faction: 'empire',
+    era: 'clone_wars',
+    name: 'Vulture Droid',
+    role: 'Swarm Fighter',
+    stats: 'Razor Turn Rate | Rapid Blasters | Swarm Agility',
+  },
+  {
+    variant: asShipVariant('firespray'),
+    faction: 'empire',
+    era: 'clone_wars',
+    name: 'Firespray Gunship',
+    role: 'Heavy Patrol',
+    stats: 'Armored Hull | Heavy Blasters | Rapid Ordnance',
   },
 ];
 
 type ExtendedAudio = Audio & {
   spaceExplosion?: (scale?: number, at?: THREE.Vector3) => void;
   tieFlyby?: () => void;
+  vultureFlyby?: () => void;
   waterSkim?: (intensity: number) => void;
   tieLaser?: (at?: THREE.Vector3) => void;
   xwingLaser?: (at?: THREE.Vector3) => void;
   heavyLaser?: (at?: THREE.Vector3) => void;
   protonTorpedo?: (at?: THREE.Vector3) => void;
+  turbolaser?: (at?: THREE.Vector3) => void;
+  atatLaser?: (at?: THREE.Vector3) => void;
 };
 
 // ============================================================================
@@ -297,6 +391,10 @@ function kaminoWaveHeightAndGrad(
   out.h = h;
   out.dhdx = dhdx;
   out.dhdz = dhdz;
+}
+
+export function deathStarFloorAt(x: number, _z: number): number {
+  return Math.abs(x) < 30 ? -34 : 0;
 }
 
 // ============================================================================
@@ -662,6 +760,139 @@ function getImperialHullNormalTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+let _deathStarDeckTex: THREE.CanvasTexture | null = null;
+function getDeathStarDeckTexture(): THREE.CanvasTexture {
+  if (_deathStarDeckTex) return _deathStarDeckTex;
+  const sz = 512;
+  const c = document.createElement('canvas');
+  c.width = sz;
+  c.height = sz;
+  const ctx = c.getContext('2d')!;
+  const rnd = mulberry32(197704);
+
+  ctx.fillStyle = '#4a5360';
+  ctx.fillRect(0, 0, sz, sz);
+
+  // Layered Imperial battle station armor plates
+  const cells = 16;
+  const step = sz / cells;
+  for (let gy = 0; gy < cells; gy++) {
+    for (let gx = 0; gx < cells; gx++) {
+      const shade = 58 + Math.floor(rnd() * 44);
+      const b = Math.min(255, shade + 10);
+      ctx.fillStyle = `rgb(${shade},${shade + 4},${b})`;
+      ctx.fillRect(gx * step + 1, gy * step + 1, step - 2, step - 2);
+      if (rnd() < 0.24) {
+        // Recessed mechanical vent or reactor service hatch
+        ctx.fillStyle = '#1f252e';
+        ctx.fillRect(gx * step + 5, gy * step + 5, step - 10, step - 10);
+        if (rnd() < 0.35) {
+          ctx.fillStyle = rnd() < 0.6 ? 'rgba(255, 224, 150, 0.72)' : 'rgba(128, 224, 255, 0.75)';
+          ctx.fillRect(gx * step + 8, gy * step + step * 0.5 - 1, step - 16, 2);
+        }
+      }
+    }
+  }
+
+  // Crisp dark armor seam grid
+  ctx.strokeStyle = '#1b2029';
+  ctx.lineWidth = 2;
+  for (let i = 0; i <= cells; i++) {
+    const p = i * step;
+    ctx.beginPath();
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, sz);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, p);
+    ctx.lineTo(sz, p);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(20, 20);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  _deathStarDeckTex = tex;
+  return tex;
+}
+
+let _yavinPlanetTex: THREE.CanvasTexture | null = null;
+function getYavinPlanetTexture(): THREE.CanvasTexture {
+  if (_yavinPlanetTex) return _yavinPlanetTex;
+  const sz = 512;
+  const c = document.createElement('canvas');
+  c.width = sz;
+  c.height = sz;
+  const ctx = c.getContext('2d')!;
+  const rnd = mulberry32(197777);
+
+  // Rich burnt-orange & crimson gas giant atmospheric banding
+  const grad = ctx.createLinearGradient(0, 0, 0, sz);
+  grad.addColorStop(0.0, '#6e2210');
+  grad.addColorStop(0.18, '#b84218');
+  grad.addColorStop(0.32, '#e27428');
+  grad.addColorStop(0.46, '#c44b1a');
+  grad.addColorStop(0.58, '#f0943a');
+  grad.addColorStop(0.72, '#a83816');
+  grad.addColorStop(0.86, '#d66622');
+  grad.addColorStop(1.0, '#5a1a0c');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, sz, sz);
+
+  // Turbulent horizontal cloud streaks
+  for (let i = 0; i < 64; i++) {
+    const by = rnd() * sz;
+    const bh = 3 + rnd() * 14;
+    const warm = rnd() < 0.55;
+    ctx.fillStyle = warm ? 'rgba(255, 192, 102, 0.24)' : 'rgba(110, 28, 12, 0.28)';
+    ctx.fillRect(0, by, sz, bh);
+  }
+
+  // Great swirling gas-giant storm ovals
+  for (let i = 0; i < 8; i++) {
+    const sx = sz * (0.2 + rnd() * 0.6);
+    const sy = sz * (0.2 + rnd() * 0.6);
+    const rx = 20 + rnd() * 44;
+    const ry = 8 + rnd() * 14;
+    ctx.fillStyle = rnd() < 0.5 ? 'rgba(255, 178, 92, 0.34)' : 'rgba(145, 36, 14, 0.36)';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Circular planet disc mask
+  ctx.globalCompositeOperation = 'destination-in';
+  const mask = ctx.createRadialGradient(sz * 0.5, sz * 0.5, sz * 0.38, sz * 0.5, sz * 0.5, sz * 0.49);
+  mask.addColorStop(0, 'rgba(255,255,255,1)');
+  mask.addColorStop(0.9, 'rgba(255,255,255,1)');
+  mask.addColorStop(0.97, 'rgba(255,255,255,0.55)');
+  mask.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = mask;
+  ctx.fillRect(0, 0, sz, sz);
+
+  // Dramatic shadowed crescent terminator + warm sunlit amber rim
+  ctx.globalCompositeOperation = 'source-atop';
+  const shadow = ctx.createRadialGradient(sz * 0.72, sz * 0.34, sz * 0.08, sz * 0.44, sz * 0.54, sz * 0.56);
+  shadow.addColorStop(0, 'rgba(255, 224, 150, 0.22)');
+  shadow.addColorStop(0.58, 'rgba(20, 8, 4, 0.06)');
+  shadow.addColorStop(0.84, 'rgba(10, 4, 4, 0.68)');
+  shadow.addColorStop(1, 'rgba(5, 3, 6, 0.92)');
+  ctx.fillStyle = shadow;
+  ctx.fillRect(0, 0, sz, sz);
+  ctx.globalCompositeOperation = 'source-over';
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  _yavinPlanetTex = tex;
+  return tex;
+}
+
 function makeSkyGradientTexture(topHex: string, midHex: string, horizonHex: string, bottomHex: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 16;
@@ -685,10 +916,15 @@ function makeSkyGradientTexture(topHex: string, midHex: string, horizonHex: stri
 // ============================================================================
 
 const TRAIL_LEN = 10;
+const FIGHTER_POOL_SIZE = 36;
+const PLANETARY_ACTIVE_FIGHTERS = 28;
+const ALL_MAP_IDS: readonly AssaultMapId[] = ['coruscant', 'hoth', 'scarif', 'kamino', 'death_star'];
 
 interface AssaultObjective extends SpaceTarget {
   id: string;
   faction: AssaultFaction; // faction that OWNS this objective
+  era?: AssaultEra;
+  ticketValue?: number;
   hp: number;
   maxHp: number;
   group: THREE.Group;
@@ -707,6 +943,7 @@ interface AssaultCollider {
   hy?: number;
   hz?: number;
   yaw?: number;
+  era?: AssaultEra;
   aliveCheck?: () => boolean;
 }
 
@@ -714,6 +951,7 @@ interface AssaultAIFighter extends SpaceTarget {
   faction: AssaultFaction;
   variant: ShipVariant;
   role: 'fighter' | 'bomber';
+  slotActive: boolean;
   group: THREE.Group;
   built: BuiltShipMesh;
   beacon: THREE.Sprite;
@@ -777,6 +1015,7 @@ interface AtAtWalker {
 export class StarshipAssaultMode {
   readonly group = new THREE.Group();
   active = false;
+  era: AssaultEra = 'gcw';
   mapId: AssaultMapId = 'coruscant';
   playerFaction: AssaultFaction = 'alliance';
   playerVariant: ShipVariant = 'starfighter';
@@ -803,23 +1042,29 @@ export class StarshipAssaultMode {
     hoth: [],
     scarif: [],
     kamino: [],
+    death_star: [],
   };
   private mapColliders: Record<AssaultMapId, AssaultCollider[]> = {
     coruscant: [],
     hoth: [],
     scarif: [],
     kamino: [],
+    death_star: [],
   };
 
   // Coruscant dynamic refs
   private coruscantAsteroids: { mesh: THREE.InstancedMesh; data: { pos: THREE.Vector3; rot: THREE.Euler; rotSpd: THREE.Vector3; scale: number }[] } | null = null;
   private coruscantBroadsideCD = 0;
+  private coruscantTurboAudioCD = 0;
   private coruscantSkyboxGroup: THREE.Group | null = null;
+  private coruscantGcwGroup: THREE.Group | null = null;
+  private coruscantCwGroup: THREE.Group | null = null;
 
   // Hoth dynamic refs
   private hothWalkers: AtAtWalker[] = [];
-  private hothSnowPoints: THREE.Points | null = null;
-  private hothSnowPos: Float32Array | null = null;
+  private hothSnowLines: THREE.LineSegments | null = null;
+  private hothSnowGeo: THREE.BufferGeometry | null = null;
+  private hothSnowOffsets: Float32Array | null = null;
   private hothIonBeam: THREE.Mesh | null = null;
   private hothIonBeamMat: THREE.MeshBasicMaterial | null = null;
   private hothIonBeamCore: THREE.Mesh | null = null;
@@ -828,6 +1073,16 @@ export class StarshipAssaultMode {
   private hothIonChargeMat: THREE.SpriteMaterial | null = null;
   private hothIonTimer = 2.5;
   private hothIonObj: AssaultObjective | null = null;
+
+  // Death Star dynamic refs
+  private deathStarSkyboxGroup: THREE.Group | null = null;
+  private deathStarTurrets: THREE.Vector3[] = [];
+  private deathStarTurretCD = 0;
+  private deathStarBroadsideCD = 0;
+  private deathStarTurboAudioCD = 0;
+  private deathStarExhaustBeam: THREE.Mesh | null = null;
+  private deathStarExhaustBeamMat: THREE.MeshBasicMaterial | null = null;
+  private deathStarExhaustObj: AssaultObjective | null = null;
 
   // Scarif dynamic refs
   private scarifRadarDish: THREE.Object3D | null = null;
@@ -867,9 +1122,11 @@ export class StarshipAssaultMode {
   private kaminoStormClouds: THREE.Group | null = null;
   private kaminoFoamCollars: { mesh: THREE.Mesh; x: number; z: number }[] = [];
 
-  // Shared 24-fighter pool & visual bolt pool
+  // Shared 36-fighter pool & visual bolt pool
   private fighters: AssaultAIFighter[] = [];
   private fightersBuilt = false;
+  private fightersEra: AssaultEra | null = null;
+  private boltsBuilt = false;
   private fighterGroup = new THREE.Group();
   private visualBolts: AssaultVisualBolt[] = [];
   private boltGroup = new THREE.Group();
@@ -914,12 +1171,22 @@ export class StarshipAssaultMode {
     return this.game.audio as ExtendedAudio;
   }
 
+  private getEraMeta(): AssaultEraMeta {
+    return ASSAULT_ERAS.find((e) => e.id === this.era) ?? ASSAULT_ERAS[0];
+  }
+
+  private getFactionDisplayName(faction: AssaultFaction): string {
+    const meta = this.getEraMeta();
+    return faction === 'alliance' ? meta.allianceName : meta.empireName;
+  }
+
   // ==========================================================================
   // Public Lifecycle: enter() / exit()
   // ==========================================================================
 
-  enter(mapId: AssaultMapId, faction: AssaultFaction, shipVariant: ShipVariant): void {
+  enter(mapId: AssaultMapId, faction: AssaultFaction, shipVariant: ShipVariant, era: AssaultEra = 'gcw'): void {
     const wasActive = this.active;
+    this.era = era;
     this.mapId = mapId;
     this.playerFaction = faction;
     this.playerVariant = shipVariant;
@@ -1002,19 +1269,31 @@ export class StarshipAssaultMode {
 
     // Ensure requested map is lazily built & hide all other map groups
     this.ensureMapBuilt(mapId);
-    for (const id of ['coruscant', 'hoth', 'scarif', 'kamino'] as AssaultMapId[]) {
+    for (const id of ALL_MAP_IDS) {
       const mg = this.mapGroups[id];
       if (mg) mg.visible = id === mapId;
+    }
+
+    // Toggle era-specific capital fleet visibility on Coruscant
+    if (this.coruscantGcwGroup) {
+      this.coruscantGcwGroup.visible = this.era === 'gcw';
+    }
+    if (this.coruscantCwGroup) {
+      this.coruscantCwGroup.visible = this.era === 'clone_wars';
     }
 
     // Reset map objectives & dynamic setpieces for a fresh match
     this.resetMapState(mapId);
 
-    // Build / reset 24 AI fighters & bolt pool
-    if (!this.fightersBuilt) {
-      this.buildFighterPool();
+    // Build / rebuild era-locked 36 AI fighter pool & bolt pool
+    if (!this.boltsBuilt) {
       this.buildVisualBoltPool();
+      this.boltsBuilt = true;
+    }
+    if (!this.fightersBuilt || this.fightersEra !== this.era) {
+      this.buildFighterPool();
       this.fightersBuilt = true;
+      this.fightersEra = this.era;
     }
     this.resetVisualBolts();
     this.spawnAllFighters();
@@ -1046,6 +1325,9 @@ export class StarshipAssaultMode {
       if (this.coruscantSkyboxGroup) {
         this.coruscantSkyboxGroup.position.copy(this.game.camera.position);
       }
+      if (this.deathStarSkyboxGroup) {
+        this.deathStarSkyboxGroup.position.copy(this.game.camera.position);
+      }
       if (this.scarifOceanUniforms) {
         this.scarifOceanUniforms.uCameraPos.value.copy(this.game.camera.position);
       }
@@ -1058,7 +1340,7 @@ export class StarshipAssaultMode {
     this.rebuildTargets();
 
     const meta = ASSAULT_MAPS.find((m) => m.id === mapId)!;
-    const facName = faction === 'alliance' ? 'Rebel Alliance' : 'Galactic Empire';
+    const facName = this.getFactionDisplayName(faction);
     this.game.hud?.toast(`STARSHIP ASSAULT: ${meta.name} | ${facName}`, meta.accent);
   }
 
@@ -1137,6 +1419,7 @@ export class StarshipAssaultMode {
 
   getStatus(): AssaultStatus {
     const meta = ASSAULT_MAPS.find((m) => m.id === this.mapId) ?? ASSAULT_MAPS[0];
+    const eraMeta = this.getEraMeta();
     const enemyFaction: AssaultFaction = this.playerFaction === 'alliance' ? 'empire' : 'alliance';
     const objs = this.mapObjectives[this.mapId] ?? [];
     let alive = 0;
@@ -1144,6 +1427,7 @@ export class StarshipAssaultMode {
     let firstAliveName = '';
     for (let i = 0; i < objs.length; i++) {
       const o = objs[i];
+      if (o.era && o.era !== this.era) continue;
       if (o.faction !== enemyFaction) continue;
       total++;
       if (o.alive) {
@@ -1163,6 +1447,9 @@ export class StarshipAssaultMode {
 
     return {
       active: this.active,
+      era: this.era,
+      allianceName: eraMeta.allianceName,
+      empireName: eraMeta.empireName,
       mapId: this.mapId,
       mapName: meta.name,
       playerFaction: this.playerFaction,
@@ -1215,6 +1502,8 @@ export class StarshipAssaultMode {
       case 'kamino':
         // Crash floor sits below rolling wave crests so players can skim & slice wave crests cleanly
         return kaminoWaveHeight(x, z, this.elapsed) - 3.6;
+      case 'death_star':
+        return deathStarFloorAt(x, z);
     }
   }
 
@@ -1257,6 +1546,9 @@ export class StarshipAssaultMode {
         break;
       case 'kamino':
         this.updateKamino(clampedDt);
+        break;
+      case 'death_star':
+        this.updateDeathStar(clampedDt);
         break;
     }
 
@@ -1342,6 +1634,7 @@ export class StarshipAssaultMode {
       const objs = this.mapObjectives[this.mapId] ?? [];
       for (let i = 0; i < objs.length; i++) {
         const obj = objs[i];
+        if (obj.era && obj.era !== this.era) continue;
         if (!obj.alive || obj.faction !== enemyFaction) continue;
         const hitR = obj.radius + (isMissile ? 7.0 : 2.8);
         if (distPointSeg3(obj.pos, from, to).d <= hitR) {
@@ -1392,6 +1685,13 @@ export class StarshipAssaultMode {
         this.game.fx.burst(_v1, 0xeef8ff, 12, 11, { life: 0.46, gravity: 12, up: 6, drag: 1.8 });
         return true;
       }
+    } else if (this.mapId === 'death_star') {
+      const dh = deathStarFloorAt(to.x, to.z);
+      if (to.y <= dh + 0.4) {
+        _v1.set(to.x, dh + 0.5, to.z);
+        this.game.fx.burst(_v1, 0xffb868, 12, 11, { life: 0.38, gravity: 0, drag: 1.6 });
+        return true;
+      }
     }
 
     return false;
@@ -1415,6 +1715,7 @@ export class StarshipAssaultMode {
     const objs = this.mapObjectives[this.mapId] ?? [];
     for (let i = 0; i < objs.length; i++) {
       const o = objs[i];
+      if (o.era && o.era !== this.era) continue;
       if (!o.alive || o.faction !== enemyFaction) continue;
       out.push({
         pos: o.pos,
@@ -1438,8 +1739,20 @@ export class StarshipAssaultMode {
     _push.set(0, 0, 0);
     let hit = false;
 
+    // Death Star trench canyon walls for bolts & AI fighters (walls at x = +/-32, y < 0)
+    if (this.mapId === 'death_star' && pos.y < -0.5) {
+      const absX = Math.abs(pos.x);
+      const wallLim = 31.8 - Math.min(r, 1.8);
+      if (absX > wallLim && absX < 38) {
+        const sign = pos.x >= 0 ? 1 : -1;
+        _push.x -= sign * (absX - wallLim);
+        hit = true;
+      }
+    }
+
     for (let i = 0; i < cols.length; i++) {
       const c = cols[i];
+      if (c.era && c.era !== this.era) continue;
       if (c.aliveCheck && !c.aliveCheck()) continue;
 
       if (c.kind === 'sphere') {
@@ -1519,8 +1832,8 @@ export class StarshipAssaultMode {
     switch (this.mapId) {
       case 'coruscant':
         return isAlliance
-          ? { x: 0, y: 120, z: 540, yaw: Math.PI }
-          : { x: 0, y: 125, z: -540, yaw: 0 };
+          ? { x: 0, y: 215, z: 620, yaw: Math.PI }
+          : { x: 0, y: 215, z: -620, yaw: 0 };
       case 'hoth':
         return isAlliance
           ? { x: 0, y: 135, z: -315, yaw: 0 }
@@ -1533,6 +1846,10 @@ export class StarshipAssaultMode {
         return isAlliance
           ? { x: 0, y: 110, z: 440, yaw: Math.PI }
           : { x: 0, y: 115, z: -440, yaw: 0 };
+      case 'death_star':
+        return isAlliance
+          ? { x: 0, y: 36, z: 620, yaw: Math.PI }
+          : { x: 0, y: 125, z: -520, yaw: 0 };
     }
   }
 
@@ -1624,7 +1941,7 @@ export class StarshipAssaultMode {
     if (this.winner && !this.matchEndFired) {
       this.matchEndFired = true;
       const won = this.winner === this.playerFaction;
-      const victorName = this.winner === 'alliance' ? 'REBEL ALLIANCE' : 'GALACTIC EMPIRE';
+      const victorName = this.getFactionDisplayName(this.winner).toUpperCase();
       this.game.hud?.toast(
         won ? `VICTORY: ${victorName} CONTROLS THE SECTOR!` : `DEFEAT: ${victorName} OVERRAN THE SECTOR`,
         won ? '#5ef59a' : '#ff5656',
@@ -1644,13 +1961,14 @@ export class StarshipAssaultMode {
 
     for (let i = 0; i < this.fighters.length; i++) {
       const f = this.fighters[i];
-      if (f.alive && f.faction === enemyFaction) {
+      if (f.slotActive && f.alive && f.faction === enemyFaction) {
         this.targets.push(f);
       }
     }
     const objs = this.mapObjectives[this.mapId] ?? [];
     for (let i = 0; i < objs.length; i++) {
       const o = objs[i];
+      if (o.era && o.era !== this.era) continue;
       if (o.alive && o.faction === enemyFaction) {
         this.targets.push(o);
       }
@@ -1754,6 +2072,26 @@ export class StarshipAssaultMode {
         }
         break;
       }
+      case 'death_star': {
+        if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x02050d);
+        else scene.background.setHex(0x02050d);
+        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0x050a16, 1200, 5200);
+        else {
+          scene.fog.color.setHex(0x050a16);
+          scene.fog.near = 1200;
+          scene.fog.far = 5200;
+        }
+        if (world?.sun) {
+          world.sun.color.setHex(0xdce8ff);
+          world.sun.intensity = 2.55;
+        }
+        if (world?.hemi) {
+          world.hemi.color.setHex(0x88b4e8);
+          world.hemi.groundColor.setHex(0x1f2634);
+          world.hemi.intensity = 1.2;
+        }
+        break;
+      }
     }
   }
 
@@ -1773,11 +2111,15 @@ export class StarshipAssaultMode {
     coreMeshes: THREE.Mesh[],
     glowMats: THREE.MeshBasicMaterial[],
     onDestroyExtra?: () => void,
+    era?: AssaultEra,
+    ticketValue = 5,
   ): AssaultObjective {
     const obj: AssaultObjective = {
       id,
       name,
       faction,
+      era,
+      ticketValue,
       pos: pos.clone(),
       vel: new THREE.Vector3(),
       alive: true,
@@ -1823,9 +2165,10 @@ export class StarshipAssaultMode {
     this.game.input?.rumble(360, 0.72, 0.92);
     this.game.hud?.flare('#ffae42', 0.65, 0.5, 0.45, 0.45);
 
-    this.deductTicket(obj.faction, 5);
-    const factionLabel = obj.faction === 'empire' ? 'Empire' : 'Alliance';
-    this.game.hud?.toast(`OBJECTIVE DESTROYED: ${obj.name} (-5 ${factionLabel})!`, '#ffd84f');
+    const pts = obj.ticketValue ?? 5;
+    this.deductTicket(obj.faction, pts);
+    const factionLabel = this.getFactionDisplayName(obj.faction);
+    this.game.hud?.toast(`OBJECTIVE DESTROYED: ${obj.name} (-${pts} ${factionLabel})!`, '#ffd84f');
     this.checkVictory();
   }
 
@@ -1864,6 +2207,14 @@ export class StarshipAssaultMode {
       this.kaminoLightningFlash = 0;
       this.kaminoLightningCD = 1.8;
     }
+
+    if (mapId === 'death_star') {
+      this.deathStarTurretCD = 0.25;
+      this.deathStarBroadsideCD = 0.35;
+      if (this.deathStarExhaustBeam) {
+        this.deathStarExhaustBeam.visible = true;
+      }
+    }
   }
 
   private ensureMapBuilt(mapId: AssaultMapId): void {
@@ -1880,6 +2231,9 @@ export class StarshipAssaultMode {
         break;
       case 'kamino':
         this.buildKaminoMap();
+        break;
+      case 'death_star':
+        this.buildDeathStarMap();
         break;
     }
   }
@@ -2082,15 +2436,50 @@ export class StarshipAssaultMode {
 
     g.add(skyboxGroup);
 
-    // 3. 2 Massive Imperial Star Destroyers on North Front Line (z = -300, angled broadside!)
-    this.buildCoruscantStarDestroyer(g, 'ISD Devastator', -215, 92, -300, 0.42);
-    this.buildCoruscantStarDestroyer(g, 'ISD Avenger', 225, 128, -300, -0.38);
+    // 3. Dual-Era Massive Capital Ship Battle Lines (toggled cleanly by this.era on enter())
+    const gcwFleet = new THREE.Group();
+    gcwFleet.name = 'coruscant-fleet-gcw';
+    this.coruscantGcwGroup = gcwFleet;
 
-    // 4. 2 Organic Sculpted Mon Calamari MC80 Star Cruisers on South Front Line (z = +300)
-    this.buildCoruscantMonCalCruiser(g, 'MC80 Home One', -205, 94, 300, Math.PI - 0.36);
-    this.buildCoruscantMonCalCruiser(g, 'MC80 Liberty', 215, 126, 300, Math.PI + 0.34);
+    // GCW North Line (Empire): 3 Imperial Star Destroyers + 2 Arquitens Imperial Light Cruisers
+    this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Devastator', 0, 142, -370, 0.04);
+    this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Avenger', -345, 92, -290, 0.38);
+    this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Tyrant', 350, 118, -285, -0.36);
+    this.buildCoruscantSupportShip(gcwFleet, 'arquitens', 'empire', 'gcw', -188, 52, -172, 0.22);
+    this.buildCoruscantSupportShip(gcwFleet, 'arquitens', 'empire', 'gcw', 194, 66, -168, -0.2);
 
-    // 5. 20 Tumbling PBR Space Asteroids (InstancedMesh)
+    // GCW South Line (Rebel Alliance): 3 Mon Calamari Home One Cruisers + 2 Nebulon-B Frigates
+    this.buildCoruscantMonCalCruiser(gcwFleet, 'MC80 Home One', 0, 134, 370, Math.PI - 0.04);
+    this.buildCoruscantMonCalCruiser(gcwFleet, 'MC80 Liberty', -340, 88, 290, Math.PI - 0.34);
+    this.buildCoruscantMonCalCruiser(gcwFleet, 'MC80 Independence', 345, 114, 285, Math.PI + 0.34);
+    this.buildCoruscantSupportShip(gcwFleet, 'nebulonb', 'alliance', 'gcw', -190, 50, 174, Math.PI - 0.2);
+    this.buildCoruscantSupportShip(gcwFleet, 'nebulonb', 'alliance', 'gcw', 194, 64, 170, Math.PI + 0.2);
+
+    gcwFleet.visible = this.era === 'gcw';
+    g.add(gcwFleet);
+
+    const cwFleet = new THREE.Group();
+    cwFleet.name = 'coruscant-fleet-clone-wars';
+    this.coruscantCwGroup = cwFleet;
+
+    // Clone Wars South Line (Galactic Republic): 3 Venator Star Destroyers + 2 Republic Arquitens Cruisers
+    this.buildCoruscantVenator(cwFleet, 'Venator Resolute', 0, 136, 365, Math.PI - 0.04);
+    this.buildCoruscantVenator(cwFleet, 'Venator Negotiator', -340, 90, 285, Math.PI - 0.34);
+    this.buildCoruscantVenator(cwFleet, 'Venator Steadfast', 345, 116, 280, Math.PI + 0.32);
+    this.buildCoruscantSupportShip(cwFleet, 'arquitens', 'alliance', 'clone_wars', -188, 52, 172, Math.PI - 0.22);
+    this.buildCoruscantSupportShip(cwFleet, 'arquitens', 'alliance', 'clone_wars', 194, 64, 168, Math.PI + 0.22);
+
+    // Clone Wars North Line (Separatist Alliance): 3 Dreadnaught Heavy Cruisers + 2 Separatist Assault Frigates
+    this.buildCoruscantDreadnaught(cwFleet, 'CIS Invisible Hand', 0, 140, -365, 0.04);
+    this.buildCoruscantDreadnaught(cwFleet, 'CIS Providence Spear', -345, 92, -285, 0.36);
+    this.buildCoruscantDreadnaught(cwFleet, 'CIS Ironclad', 350, 118, -280, -0.34);
+    this.buildCoruscantSupportShip(cwFleet, 'cis_frigate', 'empire', 'clone_wars', -190, 50, -172, 0.22);
+    this.buildCoruscantSupportShip(cwFleet, 'cis_frigate', 'empire', 'clone_wars', 194, 64, -168, -0.22);
+
+    cwFleet.visible = this.era === 'clone_wars';
+    g.add(cwFleet);
+
+    // 4. 20 Tumbling PBR Space Asteroids (InstancedMesh)
     const astCount = 20;
     const astGeo = new THREE.DodecahedronGeometry(1, 1);
     const astMat = pbrMat(0x5c6472, 0.86, 0.14, {
@@ -2385,6 +2774,7 @@ export class StarshipAssaultMode {
       hy: 28,
       hz: 162,
       yaw,
+      era: 'gcw',
     });
 
     // Register 2 destructible objectives per Star Destroyer: Shield Domes & Command Bridge
@@ -2400,6 +2790,8 @@ export class StarshipAssaultMode {
       sd,
       domeCoreMeshes,
       domeGlowMats,
+      undefined,
+      'gcw',
     );
 
     const bridgeWorldPos = bridgeLocalPos.clone().applyMatrix4(sd.matrixWorld);
@@ -2418,6 +2810,8 @@ export class StarshipAssaultMode {
       sd,
       [bridgeBeacon],
       [bridgeCoreGlow],
+      undefined,
+      'gcw',
     );
   }
 
@@ -2450,8 +2844,8 @@ export class StarshipAssaultMode {
       depthWrite: false,
     });
 
-    const bridgeGlow = new THREE.MeshBasicMaterial({ color: 0x56ecff });
-    const shieldGlow = new THREE.MeshBasicMaterial({ color: 0x56ecff });
+    const bridgeGlow = new THREE.MeshBasicMaterial({ color: 0x56ecff, transparent: true, opacity: 0, depthWrite: false });
+    const shieldGlow = new THREE.MeshBasicMaterial({ color: 0x56ecff, transparent: true, opacity: 0, depthWrite: false });
     const bridgeHalo = new THREE.Mesh(new THREE.TorusGeometry(19, 1.3, 6, 22), bridgeGlow);
     bridgeHalo.rotation.x = Math.PI / 2;
     const shieldRing = new THREE.Mesh(new THREE.TorusGeometry(15.5, 1.2, 6, 20), shieldGlow);
@@ -2632,6 +3026,7 @@ export class StarshipAssaultMode {
       hy: 24,
       hz: 140,
       yaw,
+      era: 'gcw',
     });
 
     // Register 2 Alliance objectives (when player is Empire): Shield Pod & Command Blister
@@ -2647,6 +3042,8 @@ export class StarshipAssaultMode {
       mc,
       [shieldRing],
       [shieldGlow],
+      undefined,
+      'gcw',
     );
 
     const bridgeWorld = bridgeLocalPos.clone().applyMatrix4(mc.matrixWorld);
@@ -2661,7 +3058,382 @@ export class StarshipAssaultMode {
       mc,
       [bridgeHalo],
       [bridgeGlow],
+      undefined,
+      'gcw',
     );
+  }
+
+  private buildCoruscantVenator(
+    parent: THREE.Group,
+    name: string,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+  ): void {
+    const ven = new THREE.Group();
+    ven.position.set(x, y, z);
+    ven.rotation.y = yaw;
+
+    const engFlareMat = new THREE.SpriteMaterial({
+      map: getBeaconTexture(),
+      color: 0x5ae2ff,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    const bridgeGlow = new THREE.MeshBasicMaterial({ color: 0x56ecff, transparent: true, opacity: 0, depthWrite: false });
+    const bayGlow = new THREE.MeshBasicMaterial({ color: 0x56ecff, transparent: true, opacity: 0, depthWrite: false });
+    const bridgeRing = new THREE.Mesh(new THREE.TorusGeometry(16, 1.2, 6, 20).rotateX(Math.PI / 2), bridgeGlow);
+    const bayRing = new THREE.Mesh(new THREE.TorusGeometry(14, 1.1, 6, 18).rotateX(Math.PI / 2), bayGlow);
+    const bridgeLocal = new THREE.Vector3(0, 44, -96);
+    const bayLocal = new THREE.Vector3(0, 14, 48);
+
+    const fotgVenator = cloneFotgSafe('venator');
+    if (fotgVenator) {
+      ven.add(fotgVenator);
+      for (const [ex, ey, ez, sz] of [
+        [-28, 2, -162, 42],
+        [-12, 3, -164, 46],
+        [12, 3, -164, 46],
+        [28, 2, -162, 42],
+      ] as const) {
+        const sp = new THREE.Sprite(engFlareMat);
+        sp.position.set(ex, ey, ez);
+        sp.scale.set(sz, sz, 1);
+        ven.add(sp);
+      }
+      bridgeRing.position.copy(bridgeLocal);
+      bayRing.position.copy(bayLocal);
+      ven.add(bridgeRing, bayRing);
+    } else {
+      // Procedural PBR Republic Venator Star Destroyer fallback with crimson stripe & twin command towers
+      const hullNorm = getImperialHullNormalTexture();
+      const repLight = pbrMat(0xdce2e8, 0.42, 0.44, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.5, 0.5) });
+      const repMid = pbrMat(0x8c98a6, 0.46, 0.5);
+      const repCrimson = pbrMat(0x9a2222, 0.44, 0.34);
+      const darkMetal = pbrMat(0x222a34, 0.38, 0.72);
+      const winCyan = new THREE.MeshBasicMaterial({ color: 0x7ef4ff });
+
+      const wedge = new THREE.Shape();
+      wedge.moveTo(0, 170);
+      wedge.lineTo(86, -98);
+      wedge.lineTo(54, -108);
+      wedge.lineTo(68, -158);
+      wedge.lineTo(-68, -158);
+      wedge.lineTo(-54, -108);
+      wedge.lineTo(-86, -98);
+      wedge.closePath();
+
+      const hullGeo = new THREE.ExtrudeGeometry(wedge, {
+        depth: 22,
+        bevelEnabled: true,
+        bevelThickness: 2.8,
+        bevelSize: 2.2,
+        bevelSegments: 1,
+      });
+      hullGeo.rotateX(Math.PI / 2);
+      hullGeo.translate(0, 11, 0);
+      const hull = new THREE.Mesh(hullGeo, repLight);
+      const crimsonStripe = new THREE.Mesh(new THREE.BoxGeometry(16, 2.4, 240), repCrimson);
+      crimsonStripe.position.set(0, 12.6, 12);
+      const dorsalBay = new THREE.Mesh(new THREE.BoxGeometry(10, 1.4, 155), winCyan);
+      dorsalBay.position.set(0, 13.8, 36);
+      ven.add(hull, crimsonStripe, dorsalBay);
+
+      // Iconic twin Republic bridge towers at stern
+      for (const s of [-1, 1]) {
+        const towerNeck = new THREE.Mesh(new THREE.BoxGeometry(9, 28, 16), repMid);
+        towerNeck.position.set(s * 16, 26, -96);
+        const towerHead = new THREE.Mesh(new THREE.BoxGeometry(15, 11, 20), repLight);
+        towerHead.position.set(s * 16, 44, -96);
+        const towerWin = new THREE.Mesh(new THREE.BoxGeometry(12, 2.4, 1.4), winCyan);
+        towerWin.position.set(s * 16, 44, -85.5);
+        ven.add(towerNeck, towerHead, towerWin);
+      }
+
+      for (const ex of [-34, -14, 14, 34]) {
+        const bell = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 10, 10, 10).rotateX(Math.PI / 2), darkMetal);
+        bell.position.set(ex, 0, -160);
+        const sp = new THREE.Sprite(engFlareMat);
+        sp.position.set(ex, 0, -168);
+        sp.scale.set(42, 42, 1);
+        ven.add(bell, sp);
+      }
+
+      bridgeRing.position.copy(bridgeLocal);
+      bayRing.position.copy(bayLocal);
+      ven.add(bridgeRing, bayRing);
+    }
+
+    parent.add(ven);
+    ven.updateMatrixWorld(true);
+
+    this.mapColliders.coruscant.push({
+      pos: new THREE.Vector3(x, y + 6, z),
+      radius: 112,
+      kind: 'box',
+      hx: 68,
+      hy: 24,
+      hz: 156,
+      yaw,
+      era: 'clone_wars',
+    });
+
+    const bridgeWorld = bridgeLocal.clone().applyMatrix4(ven.matrixWorld);
+    this.createObjective(
+      'coruscant',
+      `${name}-bridges`,
+      `${name} Twin Bridges`,
+      'alliance',
+      bridgeWorld,
+      25,
+      270,
+      ven,
+      [bridgeRing],
+      [bridgeGlow],
+      undefined,
+      'clone_wars',
+    );
+
+    const bayWorld = bayLocal.clone().applyMatrix4(ven.matrixWorld);
+    this.createObjective(
+      'coruscant',
+      `${name}-hangar`,
+      `${name} Dorsal Hangar`,
+      'alliance',
+      bayWorld,
+      23,
+      230,
+      ven,
+      [bayRing],
+      [bayGlow],
+      undefined,
+      'clone_wars',
+    );
+  }
+
+  private buildCoruscantDreadnaught(
+    parent: THREE.Group,
+    name: string,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+  ): void {
+    const dr = new THREE.Group();
+    dr.position.set(x, y, z);
+    dr.rotation.y = yaw;
+
+    const engFlareMat = new THREE.SpriteMaterial({
+      map: getBeaconTexture(),
+      color: 0xff9848,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    const spireGlow = new THREE.MeshBasicMaterial({ color: 0x52ff78, transparent: true, opacity: 0, depthWrite: false });
+    const coreGlow = new THREE.MeshBasicMaterial({ color: 0x52ff78, transparent: true, opacity: 0, depthWrite: false });
+    const spireRing = new THREE.Mesh(new THREE.TorusGeometry(14, 1.15, 6, 18).rotateX(Math.PI / 2), spireGlow);
+    const coreRing = new THREE.Mesh(new THREE.TorusGeometry(15, 1.15, 6, 18).rotateX(Math.PI / 2), coreGlow);
+    const spireLocal = new THREE.Vector3(0, 48, -64);
+    const coreLocal = new THREE.Vector3(0, 16, 52);
+
+    const fotgDread = cloneFotgSafe('dreadnaught');
+    if (fotgDread) {
+      dr.add(fotgDread);
+      for (const [ex, ey, ez, sz] of [
+        [-22, 0, -152, 40],
+        [0, 4, -154, 48],
+        [22, 0, -152, 40],
+      ] as const) {
+        const sp = new THREE.Sprite(engFlareMat);
+        sp.position.set(ex, ey, ez);
+        sp.scale.set(sz, sz, 1);
+        dr.add(sp);
+      }
+      spireRing.position.copy(spireLocal);
+      coreRing.position.copy(coreLocal);
+      dr.add(spireRing, coreRing);
+    } else {
+      // Procedural PBR Separatist Providence / Dreadnaught Heavy Cruiser fallback
+      const hullNorm = getImperialHullNormalTexture();
+      const cisSlate = pbrMat(0x5a6778, 0.44, 0.56, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.5, 0.5) });
+      const cisBlue = pbrMat(0x3a4f70, 0.42, 0.52);
+      const cisDark = pbrMat(0x232a36, 0.36, 0.72);
+      const cisGlow = new THREE.MeshBasicMaterial({ color: 0xff6442 });
+
+      const mainSpine = new THREE.Mesh(new THREE.CylinderGeometry(20, 28, 285, 12).rotateX(Math.PI / 2), cisSlate);
+      mainSpine.scale.set(1.15, 0.72, 1.0);
+      const prow = new THREE.Mesh(new THREE.ConeGeometry(22, 62, 10).rotateX(Math.PI / 2), cisBlue);
+      prow.position.set(0, 0, 172);
+      prow.scale.set(1.1, 0.65, 1.0);
+      const dorsalFin = new THREE.Mesh(new THREE.BoxGeometry(10, 42, 42), cisDark);
+      dorsalFin.position.set(0, 28, -64);
+      const sensorTower = new THREE.Mesh(new THREE.CylinderGeometry(5, 8, 26, 10), cisBlue);
+      sensorTower.position.set(0, 52, -64);
+      const bridgeVisor = new THREE.Mesh(new THREE.BoxGeometry(16, 2.6, 2.2), cisGlow);
+      bridgeVisor.position.set(0, 48, -51);
+      dr.add(mainSpine, prow, dorsalFin, sensorTower, bridgeVisor);
+
+      for (const side of [-1, 1]) {
+        const flankPod = new THREE.Mesh(new THREE.BoxGeometry(16, 14, 148), cisBlue);
+        flankPod.position.set(side * 34, -2, -16);
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.2, 124), cisGlow);
+        strip.position.set(side * 42.5, 0, -14);
+        dr.add(flankPod, strip);
+      }
+
+      for (const [ex, ey] of [[-20, 0], [0, 4], [20, 0]] as const) {
+        const bell = new THREE.Mesh(new THREE.CylinderGeometry(8, 9.5, 10, 10).rotateX(Math.PI / 2), cisDark);
+        bell.position.set(ex, ey, -146);
+        const sp = new THREE.Sprite(engFlareMat);
+        sp.position.set(ex, ey, -154);
+        sp.scale.set(42, 42, 1);
+        dr.add(bell, sp);
+      }
+
+      spireRing.position.copy(spireLocal);
+      coreRing.position.copy(coreLocal);
+      dr.add(spireRing, coreRing);
+    }
+
+    parent.add(dr);
+    dr.updateMatrixWorld(true);
+
+    this.mapColliders.coruscant.push({
+      pos: new THREE.Vector3(x, y + 6, z),
+      radius: 108,
+      kind: 'box',
+      hx: 48,
+      hy: 24,
+      hz: 156,
+      yaw,
+      era: 'clone_wars',
+    });
+
+    const spireWorld = spireLocal.clone().applyMatrix4(dr.matrixWorld);
+    this.createObjective(
+      'coruscant',
+      `${name}-spire`,
+      `${name} Command Spire`,
+      'empire',
+      spireWorld,
+      24,
+      270,
+      dr,
+      [spireRing],
+      [spireGlow],
+      undefined,
+      'clone_wars',
+    );
+
+    const coreWorld = coreLocal.clone().applyMatrix4(dr.matrixWorld);
+    this.createObjective(
+      'coruscant',
+      `${name}-reactor`,
+      `${name} Dorsal Reactor`,
+      'empire',
+      coreWorld,
+      23,
+      230,
+      dr,
+      [coreRing],
+      [coreGlow],
+      undefined,
+      'clone_wars',
+    );
+  }
+
+  private buildCoruscantSupportShip(
+    parent: THREE.Group,
+    kind: 'arquitens' | 'nebulonb' | 'cis_frigate',
+    faction: AssaultFaction,
+    era: AssaultEra,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+  ): void {
+    const grp = new THREE.Group();
+    grp.position.set(x, y, z);
+    grp.rotation.y = yaw;
+
+    const flareColor = faction === 'alliance' ? 0x62ecff : era === 'clone_wars' ? 0xff9848 : 0x5ce4ff;
+    const flareMat = new THREE.SpriteMaterial({
+      map: getBeaconTexture(),
+      color: flareColor,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    const modelKey = kind === 'cis_frigate' ? 'dreadnaught' : kind;
+    const fotg = cloneFotgSafe(modelKey);
+    if (fotg) {
+      if (kind === 'cis_frigate') {
+        fotg.scale.setScalar(0.52);
+      }
+      grp.add(fotg);
+      const sp = new THREE.Sprite(flareMat);
+      sp.position.set(0, 0, -68);
+      sp.scale.set(34, 24, 1);
+      grp.add(sp);
+    } else {
+      const hullNorm = getImperialHullNormalTexture();
+      const lightMat = pbrMat(kind === 'cis_frigate' ? 0x5c697a : 0xd2dce6, 0.44, 0.48, {
+        normalMap: hullNorm,
+        normalScale: new THREE.Vector2(0.45, 0.45),
+      });
+      const darkMat = pbrMat(0x28303c, 0.4, 0.7);
+      const accentMat = pbrMat(
+        kind === 'arquitens' && era === 'clone_wars' ? 0x9c2626 : kind === 'cis_frigate' ? 0x3b5276 : 0x8b98a8,
+        0.44,
+        0.44,
+      );
+
+      if (kind === 'nebulonb') {
+        const frontHead = new THREE.Mesh(new THREE.BoxGeometry(22, 26, 48), lightMat);
+        frontHead.position.set(0, 4, 42);
+        const spar = new THREE.Mesh(new THREE.BoxGeometry(8, 7, 62), darkMat);
+        spar.position.set(0, 2, -6);
+        const aft = new THREE.Mesh(new THREE.BoxGeometry(18, 16, 30), accentMat);
+        aft.position.set(0, 2, -48);
+        const sp = new THREE.Sprite(flareMat);
+        sp.position.set(0, 2, -66);
+        sp.scale.set(28, 20, 1);
+        grp.add(frontHead, spar, aft, sp);
+      } else {
+        const hull = new THREE.Mesh(new THREE.BoxGeometry(34, 10, 118), lightMat);
+        const prowL = new THREE.Mesh(new THREE.BoxGeometry(10, 7, 46), accentMat);
+        prowL.position.set(-10, 0, 68);
+        const prowR = prowL.clone();
+        prowR.position.x = 10;
+        const bridge = new THREE.Mesh(new THREE.BoxGeometry(16, 10, 16), darkMat);
+        bridge.position.set(0, 10, -28);
+        const sp = new THREE.Sprite(flareMat);
+        sp.position.set(0, 0, -64);
+        sp.scale.set(30, 22, 1);
+        grp.add(hull, prowL, prowR, bridge, sp);
+      }
+    }
+
+    parent.add(grp);
+    this.mapColliders.coruscant.push({
+      pos: new THREE.Vector3(x, y + 2, z),
+      radius: 64,
+      kind: 'box',
+      hx: 26,
+      hy: 14,
+      hz: 66,
+      yaw,
+      era,
+    });
   }
 
   private updateCoruscant(dt: number): void {
@@ -2686,28 +3458,47 @@ export class StarshipAssaultMode {
       mesh.instanceMatrix.needsUpdate = true;
     }
 
-    // Frequent cinematic Revenge of the Sith capital-to-capital turbolaser broadsides!
+    // High-intensity Revenge of the Sith capital-to-capital turbolaser broadsides across 10 warships!
     this.coruscantBroadsideCD -= dt;
+    this.coruscantTurboAudioCD = Math.max(0, this.coruscantTurboAudioCD - dt);
     if (this.coruscantBroadsideCD <= 0) {
-      this.coruscantBroadsideCD = 0.085 + this.rnd() * 0.095;
-      const salvoCount = this.rnd() < 0.45 ? 2 : 1;
+      this.coruscantBroadsideCD = 0.055 + this.rnd() * 0.06;
+      const salvoCount = this.rnd() < 0.55 ? 3 : 2;
+      const shipShipX = [-340, -190, 0, 190, 345];
+      const playerPos = this.game.activeShip?.pos;
+
       for (let s = 0; s < salvoCount; s++) {
-        const impFiring = this.rnd() < 0.5;
-        const fromX = (this.rnd() < 0.5 ? -210 : 220) + (this.rnd() - 0.5) * 115;
-        const fromY = 82 + this.rnd() * 68;
-        const fromZ = impFiring ? -235 + (this.rnd() - 0.5) * 95 : 235 + (this.rnd() - 0.5) * 95;
-        const toX = (this.rnd() < 0.5 ? -205 : 215) + (this.rnd() - 0.5) * 120;
-        const toY = 82 + this.rnd() * 65;
-        const toZ = impFiring ? 255 + (this.rnd() - 0.5) * 85 : -255 + (this.rnd() - 0.5) * 85;
+        const northFiring = this.rnd() < 0.5;
+        const fxBase = shipShipX[Math.floor(this.rnd() * shipShipX.length)];
+        const txBase = shipShipX[Math.floor(this.rnd() * shipShipX.length)];
+        const fromX = fxBase + (this.rnd() - 0.5) * 95;
+        const fromY = 58 + this.rnd() * 96;
+        const fromZ = northFiring ? -175 - this.rnd() * 175 : 175 + this.rnd() * 175;
+        const toX = txBase + (this.rnd() - 0.5) * 110;
+        const toY = 58 + this.rnd() * 94;
+        const toZ = northFiring ? 185 + this.rnd() * 165 : -185 - this.rnd() * 165;
 
         _v1.set(fromX, fromY, fromZ);
         _v2.set(toX, toY, toZ).sub(_v1);
         const dist = _v2.length();
-        const spd = 490;
+        const spd = 515;
         _v2.divideScalar(Math.max(1, dist)).multiplyScalar(spd);
-        // Vivid emerald green (Empire) vs intense crimson red (Alliance)
-        const col = impFiring ? 0x2eff64 : this.rnd() < 0.82 ? 0xff322c : 0x4ae0ff;
-        this.spawnVisualBolt(_v1, _v2, impFiring ? 'empire' : 'alliance', true, 0, col, dist / spd, 32, 4.4);
+
+        let col: number;
+        if (this.era === 'clone_wars') {
+          // Republic vivid blue/green turbolasers vs Separatist crimson/red broadsides
+          col = northFiring ? (this.rnd() < 0.8 ? 0xff342a : 0xff7c30) : (this.rnd() < 0.72 ? 0x42caff : 0x38ff7a);
+        } else {
+          // Empire vivid emerald green vs Rebel crimson/cyan
+          col = northFiring ? 0x2eff64 : (this.rnd() < 0.82 ? 0xff322c : 0x4ae0ff);
+        }
+
+        this.spawnVisualBolt(_v1, _v2, northFiring ? 'empire' : 'alliance', true, 0, col, dist / spd, 34, 4.6);
+
+        if (this.coruscantTurboAudioCD <= 0 && playerPos && _v1.distanceToSquared(playerPos) < 520 * 520) {
+          this.coruscantTurboAudioCD = 0.28 + this.rnd() * 0.22;
+          this.extAudio.turbolaser?.(_v1);
+        }
       }
     }
   }
@@ -3031,32 +3822,31 @@ export class StarshipAssaultMode {
       this.buildAtAtWalker(g, wName, wx, wz, i);
     }
 
-    // 6. Camera-Wrapped Swirling 3D Snow Flurry Particles
-    const snowCount = 500;
-    const sPos = new Float32Array(snowCount * 3);
+    // 6. Camera-Wrapped Velocity-Aligned Fine 3D Snowflakes (620 crisp streaks whipping past the cockpit)
+    const snowCount = 620;
+    const sOff = new Float32Array(snowCount * 3);
     const rnd = mulberry32(198005);
     for (let i = 0; i < snowCount; i++) {
-      sPos[i * 3] = (rnd() - 0.5) * 140;
-      sPos[i * 3 + 1] = (rnd() - 0.5) * 70;
-      sPos[i * 3 + 2] = (rnd() - 0.5) * 140;
+      sOff[i * 3] = (rnd() - 0.5) * 104;
+      sOff[i * 3 + 1] = (rnd() - 0.5) * 56;
+      sOff[i * 3 + 2] = (rnd() - 0.5) * 104;
     }
     const sGeo = new THREE.BufferGeometry();
-    sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
-    const sPts = new THREE.Points(
+    sGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(snowCount * 6), 3));
+    const sLines = new THREE.LineSegments(
       sGeo,
-      new THREE.PointsMaterial({
-        color: 0xffffff,
-        size: 1.4,
-        map: getBeaconTexture(),
+      new THREE.LineBasicMaterial({
+        color: 0xeaf6ff,
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.72,
         depthWrite: false,
       }),
     );
-    sPts.frustumCulled = false;
-    this.hothSnowPos = sPos;
-    this.hothSnowPoints = sPts;
-    g.add(sPts);
+    sLines.frustumCulled = false;
+    this.hothSnowOffsets = sOff;
+    this.hothSnowGeo = sGeo;
+    this.hothSnowLines = sLines;
+    g.add(sLines);
   }
 
   private buildAtAtWalker(parent: THREE.Group, name: string, x: number, z: number, idx: number): void {
@@ -3377,6 +4167,7 @@ export class StarshipAssaultMode {
           }
           _v1.set(w.pos.x, w.pos.y + 39.2, w.pos.z - w.muzzleZOffset);
           this.game.fx.flash(_v1, 0xff3c30, 6.2, 0.14);
+          this.extAudio.atatLaser?.(_v1);
         }
       } else if (w.fallT > 0 && w.fallT < 1) {
         // Dramatic toppling collapse animation
@@ -3426,21 +4217,57 @@ export class StarshipAssaultMode {
       }
     }
 
-    // 3. Swirling camera-wrapped 3D Snow Flurries
-    if (this.hothSnowPoints && this.hothSnowPos) {
+    // 3. Velocity-Aligned Fine 3D Snowflakes whipping past the cockpit as you accelerate & boost
+    if (this.hothSnowLines && this.hothSnowGeo && this.hothSnowOffsets) {
       const cam = this.game.camera.position;
-      this.hothSnowPoints.position.copy(cam);
-      const arr = this.hothSnowPos;
-      for (let i = 0; i < arr.length; i += 3) {
-        arr[i] += (10 + Math.sin(this.elapsed * 1.4 + i) * 5) * dt;
-        arr[i + 1] -= 16 * dt;
-        arr[i + 2] += 7 * dt;
-        if (arr[i] > 70) arr[i] -= 140;
-        if (arr[i] < -70) arr[i] += 140;
-        if (arr[i + 1] < -35) arr[i + 1] += 70;
-        if (arr[i + 2] > 70) arr[i + 2] -= 140;
+      const ship = this.game.activeShip;
+      if (ship && ship.state === 'flying') {
+        _v1.copy(ship.forward).multiplyScalar(ship.speed);
+      } else {
+        _v1.set(0, 0, 0);
       }
-      (this.hothSnowPoints.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      // Relative snow drift velocity: gentle blowing snow (5.5, -6.5, 2.5) minus player velocity
+      const gustX = Math.sin(this.elapsed * 0.85) * 2.2;
+      _v2.set(5.5 + gustX - _v1.x, -6.5 - _v1.y, 2.5 - _v1.z);
+      const relSpd = _v2.length();
+      // Dynamic streak length from tiny 0.28 m flakes at low speed up to 3.6 m whipping streaks at boost
+      const streakLen = lerp(0.28, 3.6, clamp((relSpd - 14) / 210, 0, 1));
+      const invRel = relSpd > 1e-3 ? streakLen / relSpd : 0;
+      const sx = _v2.x * invRel;
+      const sy = _v2.y * invRel;
+      const sz = _v2.z * invRel;
+
+      const off = this.hothSnowOffsets;
+      const posAttr = this.hothSnowGeo.attributes.position as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      const count = off.length / 3;
+
+      for (let i = 0; i < count; i++) {
+        let rx = off[i * 3] + _v2.x * dt;
+        let ry = off[i * 3 + 1] + _v2.y * dt;
+        let rz = off[i * 3 + 2] + _v2.z * dt;
+
+        // Wrap within 104 x 56 x 104 box centered on camera
+        if (rx > 52) rx -= 104; else if (rx < -52) rx += 104;
+        if (ry > 28) ry -= 56; else if (ry < -28) ry += 56;
+        if (rz > 52) rz -= 104; else if (rz < -52) rz += 104;
+
+        off[i * 3] = rx;
+        off[i * 3 + 1] = ry;
+        off[i * 3 + 2] = rz;
+
+        const wx = cam.x + rx;
+        const wy = cam.y + ry;
+        const wz = cam.z + rz;
+        const b = i * 6;
+        arr[b] = wx;
+        arr[b + 1] = wy;
+        arr[b + 2] = wz;
+        arr[b + 3] = wx - sx;
+        arr[b + 4] = wy - sy;
+        arr[b + 5] = wz - sz;
+      }
+      posAttr.needsUpdate = true;
     }
   }
 
@@ -4794,6 +5621,611 @@ export class StarshipAssaultMode {
   }
 
   // ==========================================================================
+  // MAP 5: DEATH STAR SURFACE & TRENCH ASSAULT (Exhaust Port & Turbolasers)
+  // ==========================================================================
+
+  private buildDeathStarMap(): void {
+    const g = new THREE.Group();
+    g.name = 'assault-map-death-star';
+    this.mapGroups.death_star = g;
+    this.group.add(g);
+
+    const rnd = mulberry32(19770525);
+
+    // 1. Camera-Following Deep Cosmic Skybox + Huge Glowing Orange-Banded Yavin Gas Giant
+    const skyboxGroup = new THREE.Group();
+    skyboxGroup.name = 'death-star-skybox';
+    this.deathStarSkyboxGroup = skyboxGroup;
+
+    const cosmicDome = new THREE.Mesh(
+      new THREE.SphereGeometry(6200, 32, 20),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          varying vec3 vDir;
+          float hash3(vec3 p) {
+            p = fract(p * 0.3183099 + 0.1);
+            p *= 17.0;
+            return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+          }
+          float noise3(vec3 x) {
+            vec3 i = floor(x);
+            vec3 f = fract(x);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(
+              mix(mix(hash3(i + vec3(0,0,0)), hash3(i + vec3(1,0,0)), f.x),
+                  mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
+              mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x),
+                  mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y),
+              f.z
+            );
+          }
+          void main() {
+            vec3 d = normalize(vDir);
+            float n1 = noise3(d * 4.2);
+            float band = exp(-abs(d.y * 2.4 - d.x * 0.35) * 2.6);
+            vec3 col = vec3(0.006, 0.011, 0.026);
+            col += vec3(0.022, 0.052, 0.125) * band * (0.4 + 0.6 * n1);
+            col += vec3(0.09, 0.042, 0.018) * band * smoothstep(0.5, 0.92, n1) * 0.38;
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
+    );
+    cosmicDome.renderOrder = -12;
+    skyboxGroup.add(cosmicDome);
+
+    const starCount = 2100;
+    const starPos = new Float32Array(starCount * 3);
+    const starCol = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const u = rnd() * 2 - 1;
+      const th = rnd() * Math.PI * 2;
+      const r = 5300 + rnd() * 680;
+      const s = Math.sqrt(1 - u * u);
+      starPos[i * 3] = r * s * Math.cos(th);
+      starPos[i * 3 + 1] = r * u;
+      starPos[i * 3 + 2] = r * s * Math.sin(th);
+      const tint = rnd();
+      if (tint < 0.64) {
+        starCol[i * 3] = 0.94; starCol[i * 3 + 1] = 0.96; starCol[i * 3 + 2] = 1.0;
+      } else if (tint < 0.84) {
+        starCol[i * 3] = 0.58; starCol[i * 3 + 1] = 0.84; starCol[i * 3 + 2] = 1.0;
+      } else {
+        starCol[i * 3] = 1.0; starCol[i * 3 + 1] = 0.82; starCol[i * 3 + 2] = 0.54;
+      }
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    starGeo.setAttribute('color', new THREE.BufferAttribute(starCol, 3));
+    const starPts = new THREE.Points(
+      starGeo,
+      new THREE.PointsMaterial({
+        size: 26,
+        map: getBeaconTexture(),
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.94,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    starPts.renderOrder = -11;
+    skyboxGroup.add(starPts);
+
+    // Huge glowing orange-banded Yavin Gas Giant dominating the northern skybox
+    const yavinHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: getBeaconTexture(),
+        color: 0xff7828,
+        transparent: true,
+        opacity: 0.36,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    yavinHalo.position.set(-1450, 1850, -4500);
+    yavinHalo.scale.set(4200, 4200, 1);
+    yavinHalo.renderOrder = -10;
+
+    const yavinDisc = new THREE.Mesh(
+      new THREE.PlaneGeometry(3100, 3100),
+      new THREE.MeshBasicMaterial({
+        map: getYavinPlanetTexture(),
+        transparent: true,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    yavinDisc.position.set(-1420, 1820, -4420);
+    yavinDisc.lookAt(0, 0, 0);
+    yavinDisc.renderOrder = -10;
+
+    // Distant lush jungle moon Yavin 4 silhouette orbiting near Yavin Prime
+    const yavin4 = new THREE.Mesh(
+      new THREE.SphereGeometry(185, 16, 12),
+      new THREE.MeshStandardMaterial({ color: 0x3b7a48, roughness: 0.85, metalness: 0.05, fog: false }),
+    );
+    yavin4.position.set(140, 1180, -4200);
+    yavin4.renderOrder = -10;
+
+    skyboxGroup.add(yavinHalo, yavinDisc, yavin4);
+    g.add(skyboxGroup);
+
+    // 2. Armored Death Star Surface Plateaus (2400 x 2400, split cleanly around x in [-32, +32])
+    const hullNorm = getImperialHullNormalTexture();
+    const deckDiffuse = getDeathStarDeckTexture();
+    const deckMat = pbrMat(0x9ca6b4, 0.44, 0.56, {
+      map: deckDiffuse,
+      normalMap: hullNorm,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      envMapIntensity: 1.25,
+    });
+    const armorMid = pbrMat(0x6e7886, 0.42, 0.62, {
+      normalMap: hullNorm,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+    });
+    const armorDark = pbrMat(0x303844, 0.38, 0.74, {
+      normalMap: hullNorm,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+    });
+    const armorLight = pbrMat(0xb6c0cc, 0.4, 0.52, {
+      normalMap: hullNorm,
+      normalScale: new THREE.Vector2(0.6, 0.6),
+    });
+    const glowAmber = new THREE.MeshBasicMaterial({ color: 0xffb848 });
+    const glowCyan = new THREE.MeshBasicMaterial({ color: 0x6cecff });
+    const glowWhite = new THREE.MeshBasicMaterial({ color: 0xeaf6ff });
+
+    const sideWidth = 1168; // x from 32 to 1200 on each side
+    const deckLeft = new THREE.Mesh(new THREE.PlaneGeometry(sideWidth, 2400).rotateX(-Math.PI / 2), deckMat);
+    deckLeft.position.set(-32 - sideWidth * 0.5, 0, 0);
+    deckLeft.receiveShadow = true;
+    const deckRight = new THREE.Mesh(new THREE.PlaneGeometry(sideWidth, 2400).rotateX(-Math.PI / 2), deckMat);
+    deckRight.position.set(32 + sideWidth * 0.5, 0, 0);
+    deckRight.receiveShadow = true;
+    g.add(deckLeft, deckRight);
+
+    // 3. Deep Central Equatorial Exhaust Trench (y = -34 floor, walls at x = +/-32 rising to y = 0)
+    const trenchFloor = new THREE.Mesh(new THREE.PlaneGeometry(64, 2400).rotateX(-Math.PI / 2), armorDark);
+    trenchFloor.position.set(0, -34, 0);
+    trenchFloor.receiveShadow = true;
+
+    const trenchSpine = new THREE.Mesh(new THREE.BoxGeometry(8, 2.2, 1800), armorMid);
+    trenchSpine.position.set(0, -32.9, 0);
+
+    const wallGeo = new THREE.PlaneGeometry(2400, 34);
+    const wallLeft = new THREE.Mesh(wallGeo, armorMid);
+    wallLeft.position.set(-32, -17, 0);
+    wallLeft.rotation.y = Math.PI / 2;
+    const wallRight = new THREE.Mesh(wallGeo, armorMid);
+    wallRight.position.set(32, -17, 0);
+    wallRight.rotation.y = -Math.PI / 2;
+
+    // Armored coping lip curbs along both trench rims
+    for (const s of [-1, 1]) {
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(5.5, 2.6, 2000), armorLight);
+      curb.position.set(s * 34.5, 1.3, 0);
+      g.add(curb);
+    }
+    g.add(trenchFloor, trenchSpine, wallLeft, wallRight);
+
+    // Instanced trench canyon wall buttress ribs & glowing guidance strips (z in [-900, +900])
+    const ribCount = 96; // 48 per side
+    const ribGeo = new THREE.BoxGeometry(3.2, 32, 4.5);
+    const ribInst = new THREE.InstancedMesh(ribGeo, armorDark, ribCount);
+    const stripGeo = new THREE.BoxGeometry(0.9, 1.35, 14);
+    const stripAmberInst = new THREE.InstancedMesh(stripGeo, glowAmber, ribCount);
+    const stripCyanInst = new THREE.InstancedMesh(stripGeo, glowCyan, ribCount);
+    let rIdx = 0;
+    for (let i = 0; i < 48; i++) {
+      const rz = -880 + (i / 47) * 1760;
+      for (const s of [-1, 1]) {
+        _m4.compose(_v1.set(s * 30.8, -17, rz), _q1.identity(), _v2.set(1, 1, 1));
+        ribInst.setMatrixAt(rIdx, _m4);
+        _m4.compose(_v1.set(s * 31.3, -22, rz + 10), _q1.identity(), _v2.set(1, 1, 1));
+        stripAmberInst.setMatrixAt(rIdx, _m4);
+        _m4.compose(_v1.set(s * 31.3, -8, rz - 10), _q1.identity(), _v2.set(1, 1, 1));
+        stripCyanInst.setMatrixAt(rIdx, _m4);
+        rIdx++;
+      }
+    }
+    ribInst.instanceMatrix.needsUpdate = true;
+    stripAmberInst.instanceMatrix.needsUpdate = true;
+    stripCyanInst.instanceMatrix.needsUpdate = true;
+    g.add(ribInst, stripAmberInst, stripCyanInst);
+
+    // Glowing trench floor guidance runway markers leading straight to the Thermal Exhaust Port
+    const runGeo = new THREE.BoxGeometry(10, 0.5, 3.2);
+    const runInst = new THREE.InstancedMesh(runGeo, glowWhite, 36);
+    for (let i = 0; i < 36; i++) {
+      const rz = 620 - i * 34;
+      _m4.compose(_v1.set(0, -31.6, rz), _q1.identity(), _v2.set(1, 1, 1));
+      runInst.setMatrixAt(i, _m4);
+    }
+    runInst.instanceMatrix.needsUpdate = true;
+    g.add(runInst);
+
+    // 4. 6 Overhead Trench Brace Archways / Deflection Bridges you can fly right underneath!
+    const archZs = [480, 260, 40, -180, -360, -520];
+    for (const az of archZs) {
+      const arch = new THREE.Group();
+      arch.position.set(0, 0, az);
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(74, 5.5, 11), armorMid);
+      beam.position.set(0, 0.5, 0);
+      const underRib = new THREE.Mesh(new THREE.BoxGeometry(66, 2.2, 5.5), armorDark);
+      underRib.position.set(0, -3.2, 0);
+      const archLight = new THREE.Mesh(new THREE.BoxGeometry(44, 0.9, 1.4), glowCyan);
+      archLight.position.set(0, -4.4, 0);
+      for (const s of [-1, 1]) {
+        const anchor = new THREE.Mesh(new THREE.BoxGeometry(12, 16, 16), armorLight);
+        anchor.position.set(s * 39, 8, 0);
+        arch.add(anchor);
+      }
+      arch.add(beam, underRib, archLight);
+      g.add(arch);
+
+      // Collider ONLY on the top lintel beam so flying underneath (y in [-34, -6]) is 100% clear!
+      this.mapColliders.death_star.push({
+        pos: new THREE.Vector3(0, 1.2, az),
+        radius: 36,
+        kind: 'box',
+        hx: 36,
+        hy: 3.6,
+        hz: 6.5,
+      });
+    }
+
+    // 5. Iconic Thermal Exhaust Port & Core Reactor Shaft at (0, -32, -620) (Worth -6 Empire Tickets!)
+    const exhaustGroup = new THREE.Group();
+    exhaustGroup.position.set(0, -32, -620);
+
+    const reactorPlinth = new THREE.Mesh(new THREE.CylinderGeometry(11.5, 15.5, 9, 12), armorDark);
+    reactorPlinth.position.y = 4.5;
+    const portCollar = new THREE.Mesh(new THREE.TorusGeometry(8.2, 1.8, 8, 20).rotateX(Math.PI / 2), armorLight);
+    portCollar.position.y = 9.2;
+    const exhaustGlowMat = new THREE.MeshBasicMaterial({ color: 0xffae38 });
+    const portCore = new THREE.Mesh(new THREE.CylinderGeometry(6.4, 6.4, 3.2, 16), exhaustGlowMat);
+    portCore.position.y = 8.4;
+    const portTargetRing = new THREE.Mesh(new THREE.TorusGeometry(11.5, 1.05, 6, 20).rotateX(Math.PI / 2), exhaustGlowMat);
+    portTargetRing.position.y = 11.2;
+
+    // Vertical glowing thermal reactor exhaust plasma plume rising from the shaft
+    this.deathStarExhaustBeamMat = new THREE.MeshBasicMaterial({
+      color: 0xffa638,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.deathStarExhaustBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.2, 6.2, 58, 12, 1, true),
+      this.deathStarExhaustBeamMat,
+    );
+    this.deathStarExhaustBeam.position.y = 36;
+
+    // Massive North trench reactor bulkhead citadel rising behind the exhaust port at z = -668
+    const bulkhead = new THREE.Mesh(new THREE.BoxGeometry(74, 52, 24), armorMid);
+    bulkhead.position.set(0, 22, -48);
+    const bulkheadGlow = new THREE.Mesh(new THREE.BoxGeometry(36, 4.5, 2.2), glowAmber);
+    bulkheadGlow.position.set(0, 26, -35.5);
+
+    exhaustGroup.add(reactorPlinth, portCollar, portCore, portTargetRing, this.deathStarExhaustBeam, bulkhead, bulkheadGlow);
+    g.add(exhaustGroup);
+
+    this.deathStarExhaustObj = this.createObjective(
+      'death_star',
+      'ds-exhaust-port',
+      'Thermal Exhaust Port',
+      'empire',
+      new THREE.Vector3(0, -24, -620),
+      19,
+      220,
+      exhaustGroup,
+      [portCore, portTargetRing],
+      [exhaustGlowMat],
+      () => {
+        if (this.deathStarExhaustBeam) this.deathStarExhaustBeam.visible = false;
+      },
+      undefined,
+      6,
+    );
+
+    // 6. 150+ Instanced Greebled Armor Superstructures, Reactor Silos & Sensor Arrays across the surface
+    const blockCount = 110;
+    const siloCount = 34;
+    const spireCount = 28;
+    const blockInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), armorMid, blockCount);
+    const siloInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1.12, 1, 10), armorLight, siloCount);
+    const spireInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.4, 1.8, 1, 8), armorDark, spireCount);
+
+    const pickSurfaceXZ = (minAbsX: number, maxAbsX: number, maxAbsZ: number): [number, number] => {
+      const side = rnd() < 0.5 ? -1 : 1;
+      const sx = side * (minAbsX + rnd() * (maxAbsX - minAbsX));
+      const sz = (rnd() * 2 - 1) * maxAbsZ;
+      return [sx, sz];
+    };
+
+    for (let i = 0; i < blockCount; i++) {
+      const [bx, bz] = pickSurfaceXZ(52, 980, 960);
+      const bw = 18 + rnd() * 44;
+      const bh = 8 + rnd() * 34;
+      const bd = 18 + rnd() * 52;
+      _m4.compose(_v1.set(bx, bh * 0.5, bz), _q1.identity(), _v2.set(bw, bh, bd));
+      blockInst.setMatrixAt(i, _m4);
+    }
+    for (let i = 0; i < siloCount; i++) {
+      const [sx, sz] = pickSurfaceXZ(68, 920, 920);
+      const sr = 9 + rnd() * 14;
+      const sh = 14 + rnd() * 28;
+      _m4.compose(_v1.set(sx, sh * 0.5, sz), _q1.identity(), _v2.set(sr, sh, sr));
+      siloInst.setMatrixAt(i, _m4);
+    }
+    for (let i = 0; i < spireCount; i++) {
+      const [px, pz] = pickSurfaceXZ(58, 860, 880);
+      const ph = 22 + rnd() * 42;
+      _m4.compose(_v1.set(px, ph * 0.5, pz), _q1.identity(), _v2.set(2.4, ph, 2.4));
+      spireInst.setMatrixAt(i, _m4);
+    }
+    blockInst.instanceMatrix.needsUpdate = true;
+    siloInst.instanceMatrix.needsUpdate = true;
+    spireInst.instanceMatrix.needsUpdate = true;
+    g.add(blockInst, siloInst, spireInst);
+
+    // 7. 28 Tall Menacing Death Star Turbolaser Towers firing vivid green bolts skyward!
+    this.deathStarTurrets = [];
+    const turretCount = 28;
+    const tBaseInst = new THREE.InstancedMesh(new THREE.BoxGeometry(10, 26, 10), armorLight, turretCount);
+    const tHeadInst = new THREE.InstancedMesh(new THREE.BoxGeometry(7.2, 6.2, 8.8), armorDark, turretCount);
+    const tBarrelInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.55, 0.72, 11, 6), armorDark, turretCount * 2);
+
+    let tbIdx = 0;
+    for (let i = 0; i < turretCount; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const row = Math.floor(i / 2);
+      const tx = side * (46 + (row % 3) * 58 + rnd() * 26);
+      const tz = -720 + (row / 13) * 1420 + (rnd() - 0.5) * 45;
+      const th = 22 + (row % 3) * 8;
+      const sY = th / 26;
+
+      _m4.compose(_v1.set(tx, th * 0.5, tz), _q1.identity(), _v2.set(1, sY, 1));
+      tBaseInst.setMatrixAt(i, _m4);
+      _m4.compose(_v1.set(tx, th + 3.0, tz), _q1.setFromAxisAngle(_upAxis, rnd() * Math.PI * 2), _v2.set(1, 1, 1));
+      tHeadInst.setMatrixAt(i, _m4);
+
+      for (const bs of [-1.8, 1.8]) {
+        _m4.compose(_v1.set(tx + bs, th + 8.5, tz), _q1.setFromEuler(new THREE.Euler(0.28, 0, 0)), _v2.set(1, 1, 1));
+        tBarrelInst.setMatrixAt(tbIdx++, _m4);
+      }
+
+      this.deathStarTurrets.push(new THREE.Vector3(tx, th + 12, tz));
+    }
+    tBaseInst.instanceMatrix.needsUpdate = true;
+    tHeadInst.instanceMatrix.needsUpdate = true;
+    tBarrelInst.instanceMatrix.needsUpdate = true;
+    g.add(tBaseInst, tHeadInst, tBarrelInst);
+
+    // 8. 3 Heavy Surface Turbolaser Control Towers (Empire Objectives flanking the trench)
+    const heavyTowerSpecs: [string, string, number, number][] = [
+      ['ds-tower-north', 'North Turbolaser Control Tower', -92, -260],
+      ['ds-tower-mid', 'Central Deflector Tower', 94, -30],
+      ['ds-tower-south', 'South Turbolaser Control Tower', -98, 220],
+    ];
+    for (const [id, label, tx, tz] of heavyTowerSpecs) {
+      const tg = new THREE.Group();
+      tg.position.set(tx, 0, tz);
+
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(24, 18, 24), armorDark);
+      plinth.position.y = 9;
+      const shaft = new THREE.Mesh(new THREE.BoxGeometry(16, 38, 16), armorLight);
+      shaft.position.y = 37;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(20, 12, 20), armorMid);
+      head.position.y = 60;
+      const gunL = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.5, 20, 8), armorDark);
+      gunL.position.set(-4.2, 72, 2);
+      gunL.rotation.x = 0.25;
+      const gunR = gunL.clone();
+      gunR.position.x = 4.2;
+
+      const tGlow = new THREE.MeshBasicMaterial({ color: 0x52ff78 });
+      const tRing = new THREE.Mesh(new THREE.TorusGeometry(13.5, 1.1, 6, 18).rotateX(Math.PI / 2), tGlow);
+      tRing.position.y = 60;
+
+      tg.add(plinth, shaft, head, gunL, gunR, tRing);
+      g.add(tg);
+
+      this.deathStarTurrets.push(new THREE.Vector3(tx, 76, tz));
+
+      this.mapColliders.death_star.push({
+        pos: new THREE.Vector3(tx, 34, tz),
+        radius: 18,
+        kind: 'box',
+        hx: 13,
+        hy: 34,
+        hz: 13,
+      });
+
+      this.createObjective(
+        'death_star',
+        id,
+        label,
+        'empire',
+        new THREE.Vector3(tx, 60, tz),
+        22,
+        250,
+        tg,
+        [head, gunL, gunR, tRing],
+        [tGlow],
+      );
+    }
+
+    // 9. 3 Rebel / Republic Assault Cruisers hovering above the Death Star meridian (Alliance Objectives)
+    const cruiserSpecs: [string, string, number, number, number][] = [
+      ['ds-cruiser-west', 'Assault Frigate Redline', -230, 152, 340],
+      ['ds-cruiser-center', 'Assault Frigate Yavin Wing', 0, 174, 430],
+      ['ds-cruiser-east', 'Assault Frigate Starlight', 235, 148, 330],
+    ];
+    const cruiserFlareMat = new THREE.SpriteMaterial({
+      map: getBeaconTexture(),
+      color: 0x62ecff,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    for (const [id, label, cx, cy, cz] of cruiserSpecs) {
+      const cg = new THREE.Group();
+      cg.position.set(cx, cy, cz);
+      cg.rotation.y = Math.PI;
+
+      const cGlow = new THREE.MeshBasicMaterial({ color: 0x56ecff });
+      const cRing = new THREE.Mesh(new THREE.TorusGeometry(14, 1.05, 6, 18).rotateX(Math.PI / 2), cGlow);
+      cRing.position.set(0, 10, 0);
+
+      const coreMeshes: THREE.Mesh[] = [cRing];
+      const fotgNeb = cloneFotgSafe('nebulonb') ?? cloneFotgSafe('cr90');
+      if (fotgNeb) {
+        cg.add(fotgNeb);
+        const sp = new THREE.Sprite(cruiserFlareMat);
+        sp.position.set(0, 0, -48);
+        sp.scale.set(32, 22, 1);
+        cg.add(sp, cRing);
+      } else {
+        const bow = new THREE.Mesh(new THREE.BoxGeometry(20, 22, 42), armorLight);
+        bow.position.set(0, 3, 34);
+        const spar = new THREE.Mesh(new THREE.BoxGeometry(7, 6, 54), armorDark);
+        spar.position.set(0, 1, -8);
+        const stern = new THREE.Mesh(new THREE.BoxGeometry(16, 14, 24), armorMid);
+        stern.position.set(0, 1, -44);
+        const sp = new THREE.Sprite(cruiserFlareMat);
+        sp.position.set(0, 1, -58);
+        sp.scale.set(28, 20, 1);
+        cg.add(bow, spar, stern, sp, cRing);
+        coreMeshes.push(bow);
+      }
+
+      g.add(cg);
+      this.mapColliders.death_star.push({
+        pos: new THREE.Vector3(cx, cy + 2, cz),
+        radius: 36,
+        kind: 'box',
+        hx: 18,
+        hy: 13,
+        hz: 44,
+        yaw: Math.PI,
+      });
+      this.createObjective(
+        'death_star',
+        id,
+        label,
+        'alliance',
+        new THREE.Vector3(cx, cy + 5, cz),
+        25,
+        240,
+        cg,
+        coreMeshes,
+        [cGlow],
+      );
+    }
+
+    // 10. Flanking Horizon Capital Ships trading overhead turbolaser salvos (1 ISD + 1 Home One)
+    const flankIsdGroup = new THREE.Group();
+    flankIsdGroup.position.set(420, 285, -560);
+    flankIsdGroup.rotation.y = -0.52;
+    const flankIsd = cloneFotgSafe('isd');
+    if (flankIsd) {
+      flankIsdGroup.add(flankIsd);
+    } else {
+      const wedgeFallback = new THREE.Mesh(new THREE.ConeGeometry(88, 310, 4).rotateX(Math.PI / 2), armorLight);
+      wedgeFallback.scale.set(1.0, 0.28, 1.0);
+      flankIsdGroup.add(wedgeFallback);
+    }
+    g.add(flankIsdGroup);
+
+    const flankHomeOneGroup = new THREE.Group();
+    flankHomeOneGroup.position.set(-430, 275, 560);
+    flankHomeOneGroup.rotation.y = Math.PI - 0.48;
+    const flankHomeOne = cloneFotgSafe('homeone');
+    if (flankHomeOne) {
+      flankHomeOneGroup.add(flankHomeOne);
+    } else {
+      const mcFallback = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), armorLight);
+      mcFallback.scale.set(48, 24, 140);
+      flankHomeOneGroup.add(mcFallback);
+    }
+    g.add(flankHomeOneGroup);
+  }
+
+  private updateDeathStar(dt: number): void {
+    if (this.deathStarSkyboxGroup) {
+      this.deathStarSkyboxGroup.position.copy(this.game.camera.position);
+    }
+
+    // Pulse Thermal Exhaust Port plasma glow
+    if (this.deathStarExhaustBeamMat && this.deathStarExhaustObj?.alive) {
+      this.deathStarExhaustBeamMat.opacity = 0.34 + Math.sin(this.elapsed * 5.2) * 0.14;
+    }
+
+    const playerPos = this.game.activeShip?.pos;
+    this.deathStarTurboAudioCD = Math.max(0, this.deathStarTurboAudioCD - dt);
+
+    // Surface Death Star Turbolaser Towers firing vivid green bolts skyward!
+    this.deathStarTurretCD -= dt;
+    if (this.deathStarTurretCD <= 0 && this.deathStarTurrets.length > 0) {
+      this.deathStarTurretCD = 0.14 + this.rnd() * 0.14;
+      const bursts = this.rnd() < 0.5 ? 2 : 1;
+      for (let b = 0; b < bursts; b++) {
+        const origin = this.deathStarTurrets[Math.floor(this.rnd() * this.deathStarTurrets.length)];
+        const aimX = origin.x + (this.rnd() - 0.5) * 260;
+        const aimY = 180 + this.rnd() * 240;
+        const aimZ = origin.z + (this.rnd() - 0.5) * 280;
+        _v1.copy(origin);
+        _v2.set(aimX, aimY, aimZ).sub(_v1);
+        const dist = _v2.length();
+        const spd = 460;
+        _v2.divideScalar(Math.max(1, dist)).multiplyScalar(spd);
+        this.spawnVisualBolt(_v1, _v2, 'empire', true, 0, 0x36ff64, dist / spd, 22, 3.0);
+
+        if (this.deathStarTurboAudioCD <= 0 && playerPos && _v1.distanceToSquared(playerPos) < 420 * 420) {
+          this.deathStarTurboAudioCD = 0.32 + this.rnd() * 0.25;
+          this.extAudio.turbolaser?.(_v1);
+        }
+      }
+    }
+
+    // Overhead capital ship broadsides between flanking ISD & Rebel cruisers
+    this.deathStarBroadsideCD -= dt;
+    if (this.deathStarBroadsideCD <= 0) {
+      this.deathStarBroadsideCD = 0.22 + this.rnd() * 0.22;
+      const isdFiring = this.rnd() < 0.55;
+      if (isdFiring) {
+        _v1.set(360 + (this.rnd() - 0.5) * 110, 265 + (this.rnd() - 0.5) * 40, -490 + (this.rnd() - 0.5) * 110);
+        _v2.set(-220 + (this.rnd() - 0.5) * 320, 175 + (this.rnd() - 0.5) * 80, 380 + (this.rnd() - 0.5) * 160).sub(_v1);
+      } else {
+        _v1.set(-370 + (this.rnd() - 0.5) * 140, 240 + (this.rnd() - 0.5) * 55, 490 + (this.rnd() - 0.5) * 120);
+        _v2.set(390 + (this.rnd() - 0.5) * 110, 280 + (this.rnd() - 0.5) * 50, -520 + (this.rnd() - 0.5) * 110).sub(_v1);
+      }
+      const dist = _v2.length();
+      const spd = 510;
+      _v2.divideScalar(Math.max(1, dist)).multiplyScalar(spd);
+      const col = isdFiring ? 0x2eff64 : 0xff362e;
+      this.spawnVisualBolt(_v1, _v2, isdFiring ? 'empire' : 'alliance', true, 0, col, dist / spd, 32, 4.2);
+    }
+  }
+
+  // ==========================================================================
   // Player Flight Boundary, Wave-Skim Water FX, Snow Kick & Hull Collision
   // ==========================================================================
 
@@ -4808,6 +6240,25 @@ export class StarshipAssaultMode {
     const px = ship.pos.x;
     const py = ship.pos.y;
     const pz = ship.pos.z;
+
+    // 0. Death Star Equatorial Trench gentle wall-guidance cushion (|x| > 29 && y < 0 pushes gently inward!)
+    if (this.mapId === 'death_star' && py < 0) {
+      const absX = Math.abs(px);
+      if (absX > 29 && absX < 44) {
+        const sign = px >= 0 ? 1 : -1;
+        ship.pos.x = lerp(px, sign * 28.2, Math.min(1, dt * 16));
+        if (absX > 30.2) {
+          ship.pos.x = sign * 28.6;
+        }
+        if (this.rnd() < 0.25) {
+          _v3.set(sign * 31.2, py, pz);
+          this.game.fx.burst(_v3, 0xffc864, 4, 8, { life: 0.22, gravity: 0 });
+        }
+      }
+      if (py < -31.2 && Math.abs(ship.pos.x) < 30 && ship.forward.y > -0.45) {
+        ship.pos.y = lerp(py, -30.5, Math.min(1, dt * 10));
+      }
+    }
 
     // 1. Map hull/structure collision push-out for player ship
     const push = this.shipCollision(ship.pos, 3.4);
@@ -4914,53 +6365,139 @@ export class StarshipAssaultMode {
   }
 
   // ==========================================================================
-  // 24-Fighter High-Action AI Dogfight Engine
+  // 36-Fighter Era-Locked High-Action AI Dogfight Engine (0.88x Realistic Scale)
   // ==========================================================================
 
   private buildFighterPool(): void {
-    const allianceSpecs: { variant: ShipVariant; name: string; role: 'fighter' | 'bomber'; hp: number; spd: number; turn: number }[] = [
-      { variant: 'starfighter', name: 'Red X-Wing', role: 'fighter', hp: 46, spd: 86, turn: 2.35 },
-      { variant: 'starfighter', name: 'Blue X-Wing', role: 'fighter', hp: 46, spd: 88, turn: 2.35 },
-      { variant: 'starfighter', name: 'Rogue X-Wing', role: 'fighter', hp: 48, spd: 85, turn: 2.3 },
-      { variant: 'starfighter', name: 'Vanguard X-Wing', role: 'fighter', hp: 46, spd: 87, turn: 2.4 },
-      { variant: 'starfighter', name: 'Phoenix X-Wing', role: 'fighter', hp: 46, spd: 86, turn: 2.35 },
-      { variant: 'awing', name: 'Green A-Wing', role: 'fighter', hp: 36, spd: 106, turn: 3.05 },
-      { variant: 'awing', name: 'Phoenix A-Wing', role: 'fighter', hp: 36, spd: 108, turn: 3.1 },
-      { variant: 'awing', name: 'Razor A-Wing', role: 'fighter', hp: 36, spd: 104, turn: 2.95 },
-      { variant: 'ywing', name: 'Gold Y-Wing', role: 'bomber', hp: 64, spd: 74, turn: 1.85 },
-      { variant: 'ywing', name: 'Gray Y-Wing', role: 'bomber', hp: 64, spd: 75, turn: 1.85 },
-      { variant: 'arc170', name: 'Shadow ARC-170', role: 'bomber', hp: 62, spd: 82, turn: 2.0 },
-      { variant: 'arc170', name: 'Squad Seven ARC-170', role: 'bomber', hp: 62, spd: 82, turn: 2.0 },
+    // Cleanly remove previous era's fighters when switching eras
+    for (let i = 0; i < this.fighters.length; i++) {
+      this.fighterGroup.remove(this.fighters[i].group);
+      this.fighterGroup.remove(this.fighters[i].trailLine);
+      this.fighters[i].trailLine.geometry.dispose();
+    }
+    this.fighters.length = 0;
+
+    type FighterSpec = { variant: ShipVariant; name: string; role: 'fighter' | 'bomber'; hp: number; spd: number; turn: number };
+
+    const gcwAllianceSpecs: FighterSpec[] = [
+      { variant: asShipVariant('starfighter'), name: 'Red X-Wing', role: 'fighter', hp: 46, spd: 112, turn: 2.75 },
+      { variant: asShipVariant('starfighter'), name: 'Blue X-Wing', role: 'fighter', hp: 46, spd: 116, turn: 2.8 },
+      { variant: asShipVariant('starfighter'), name: 'Rogue X-Wing', role: 'fighter', hp: 48, spd: 114, turn: 2.75 },
+      { variant: asShipVariant('starfighter'), name: 'Vanguard X-Wing', role: 'fighter', hp: 46, spd: 118, turn: 2.85 },
+      { variant: asShipVariant('starfighter'), name: 'Phoenix X-Wing', role: 'fighter', hp: 46, spd: 115, turn: 2.8 },
+      { variant: asShipVariant('starfighter'), name: 'Red Five X-Wing', role: 'fighter', hp: 48, spd: 120, turn: 2.9 },
+      { variant: asShipVariant('awing'), name: 'Green A-Wing', role: 'fighter', hp: 36, spd: 138, turn: 3.35 },
+      { variant: asShipVariant('awing'), name: 'Phoenix A-Wing', role: 'fighter', hp: 36, spd: 142, turn: 3.45 },
+      { variant: asShipVariant('awing'), name: 'Razor A-Wing', role: 'fighter', hp: 36, spd: 136, turn: 3.3 },
+      { variant: asShipVariant('awing'), name: 'A-Wing Interceptor', role: 'fighter', hp: 36, spd: 140, turn: 3.4 },
+      { variant: asShipVariant('ywing'), name: 'Gold Y-Wing', role: 'bomber', hp: 64, spd: 86, turn: 2.15 },
+      { variant: asShipVariant('ywing'), name: 'Gray Y-Wing', role: 'bomber', hp: 64, spd: 88, turn: 2.15 },
+      { variant: asShipVariant('ywing'), name: 'Gold Two Y-Wing', role: 'bomber', hp: 64, spd: 84, turn: 2.1 },
+      { variant: asShipVariant('starfighter'), name: 'Wedge X-Wing', role: 'fighter', hp: 48, spd: 122, turn: 2.9 },
+      // Extra 4 Coruscant fleet wing slots (indices 14..17)
+      { variant: asShipVariant('starfighter'), name: 'Red Leader X-Wing', role: 'fighter', hp: 48, spd: 118, turn: 2.85 },
+      { variant: asShipVariant('awing'), name: 'Green Two A-Wing', role: 'fighter', hp: 36, spd: 144, turn: 3.45 },
+      { variant: asShipVariant('awing'), name: 'Vanguard A-Wing', role: 'fighter', hp: 36, spd: 139, turn: 3.35 },
+      { variant: asShipVariant('ywing'), name: 'Gold Leader Y-Wing', role: 'bomber', hp: 66, spd: 90, turn: 2.2 },
     ];
 
-    const empireSpecs: { variant: ShipVariant; name: string; role: 'fighter' | 'bomber'; hp: number; spd: number; turn: number }[] = [
-      { variant: 'tie_interceptor', name: 'TIE Interceptor', role: 'fighter', hp: 38, spd: 102, turn: 2.9 },
-      { variant: 'tie_interceptor', name: '181st TIE Interceptor', role: 'fighter', hp: 40, spd: 105, turn: 3.0 },
-      { variant: 'tie_interceptor', name: 'TIE Interceptor', role: 'fighter', hp: 38, spd: 100, turn: 2.85 },
-      { variant: 'tie_interceptor', name: 'Obsidian TIE', role: 'fighter', hp: 38, spd: 103, turn: 2.9 },
-      { variant: 'tie_interceptor', name: 'TIE Interceptor', role: 'fighter', hp: 38, spd: 101, turn: 2.85 },
-      { variant: 'tie_interceptor', name: 'Alpha TIE', role: 'fighter', hp: 40, spd: 104, turn: 2.95 },
-      { variant: 'tie_interceptor', name: 'TIE Interceptor', role: 'fighter', hp: 38, spd: 99, turn: 2.8 },
-      { variant: 'tie_interceptor', name: 'Saber TIE', role: 'fighter', hp: 40, spd: 104, turn: 2.95 },
-      { variant: 'tie_bomber', name: 'Scimitar TIE Bomber', role: 'bomber', hp: 64, spd: 76, turn: 1.9 },
-      { variant: 'tie_bomber', name: 'Gamma TIE Bomber', role: 'bomber', hp: 64, spd: 75, turn: 1.85 },
-      { variant: 'tie_bomber', name: 'TIE Bomber', role: 'bomber', hp: 62, spd: 77, turn: 1.9 },
-      { variant: 'tie_bomber', name: 'Death Star Bomber', role: 'bomber', hp: 64, spd: 76, turn: 1.9 },
+    const gcwEmpireSpecs: FighterSpec[] = [
+      { variant: asShipVariant('tie_interceptor'), name: 'TIE Interceptor', role: 'fighter', hp: 38, spd: 134, turn: 3.25 },
+      { variant: asShipVariant('tie_interceptor'), name: '181st TIE Interceptor', role: 'fighter', hp: 40, spd: 140, turn: 3.35 },
+      { variant: asShipVariant('tie_interceptor'), name: 'Obsidian TIE', role: 'fighter', hp: 38, spd: 132, turn: 3.2 },
+      { variant: asShipVariant('tie_interceptor'), name: 'Alpha TIE', role: 'fighter', hp: 40, spd: 138, turn: 3.3 },
+      { variant: asShipVariant('tie_interceptor'), name: 'Saber TIE', role: 'fighter', hp: 40, spd: 142, turn: 3.4 },
+      { variant: asShipVariant('tie_interceptor'), name: 'Black Squadron TIE', role: 'fighter', hp: 38, spd: 136, turn: 3.25 },
+      { variant: asShipVariant('tie_interceptor'), name: 'TIE Interceptor', role: 'fighter', hp: 38, spd: 130, turn: 3.2 },
+      { variant: asShipVariant('tie_interceptor'), name: 'Vengeance TIE', role: 'fighter', hp: 40, spd: 138, turn: 3.3 },
+      { variant: asShipVariant('tie_interceptor'), name: 'TIE Interceptor', role: 'fighter', hp: 38, spd: 134, turn: 3.25 },
+      { variant: asShipVariant('tie_bomber'), name: 'Scimitar TIE Bomber', role: 'bomber', hp: 64, spd: 86, turn: 2.15 },
+      { variant: asShipVariant('tie_bomber'), name: 'Gamma TIE Bomber', role: 'bomber', hp: 64, spd: 84, turn: 2.1 },
+      { variant: asShipVariant('tie_bomber'), name: 'TIE Bomber', role: 'bomber', hp: 62, spd: 88, turn: 2.2 },
+      { variant: asShipVariant('tie_bomber'), name: 'Death Star Bomber', role: 'bomber', hp: 64, spd: 86, turn: 2.15 },
+      { variant: asShipVariant('tie_interceptor'), name: 'Onyx TIE', role: 'fighter', hp: 40, spd: 141, turn: 3.35 },
+      // Extra 4 Coruscant fleet wing slots (indices 14..17)
+      { variant: asShipVariant('tie_interceptor'), name: 'Shadow TIE', role: 'fighter', hp: 40, spd: 144, turn: 3.45 },
+      { variant: asShipVariant('tie_interceptor'), name: 'Scythe TIE', role: 'fighter', hp: 38, spd: 137, turn: 3.3 },
+      { variant: asShipVariant('tie_bomber'), name: 'Titan TIE Bomber', role: 'bomber', hp: 66, spd: 90, turn: 2.2 },
+      { variant: asShipVariant('tie_bomber'), name: 'Apex TIE Bomber', role: 'bomber', hp: 64, spd: 88, turn: 2.15 },
     ];
+
+    const cwRepublicSpecs: FighterSpec[] = [
+      { variant: asShipVariant('arc170'), name: 'Squad Seven ARC-170', role: 'fighter', hp: 58, spd: 112, turn: 2.55 },
+      { variant: asShipVariant('arc170'), name: 'Shadow ARC-170', role: 'fighter', hp: 58, spd: 114, turn: 2.6 },
+      { variant: asShipVariant('arc170'), name: 'Wolfpack ARC-170', role: 'fighter', hp: 58, spd: 110, turn: 2.55 },
+      { variant: asShipVariant('arc170'), name: '501st ARC-170', role: 'fighter', hp: 60, spd: 116, turn: 2.65 },
+      { variant: asShipVariant('arc170'), name: 'Republic ARC-170', role: 'fighter', hp: 58, spd: 112, turn: 2.55 },
+      { variant: asShipVariant('vwing'), name: 'Nimbus V-Wing', role: 'fighter', hp: 38, spd: 138, turn: 3.35 },
+      { variant: asShipVariant('vwing'), name: 'Vanguard V-Wing', role: 'fighter', hp: 38, spd: 142, turn: 3.45 },
+      { variant: asShipVariant('vwing'), name: 'Clone V-Wing', role: 'fighter', hp: 38, spd: 136, turn: 3.3 },
+      { variant: asShipVariant('vwing'), name: 'Coruscant V-Wing', role: 'fighter', hp: 38, spd: 140, turn: 3.4 },
+      { variant: asShipVariant('vwing'), name: 'Alpha V-Wing', role: 'fighter', hp: 38, spd: 139, turn: 3.35 },
+      { variant: asShipVariant('ywing'), name: 'Shadow Y-Wing', role: 'bomber', hp: 66, spd: 86, turn: 2.15 },
+      { variant: asShipVariant('ywing'), name: 'Republic Y-Wing', role: 'bomber', hp: 66, spd: 88, turn: 2.15 },
+      { variant: asShipVariant('ywing'), name: 'Red Y-Wing Bomber', role: 'bomber', hp: 66, spd: 85, turn: 2.1 },
+      { variant: asShipVariant('arc170'), name: 'Odd Ball ARC-170', role: 'fighter', hp: 60, spd: 118, turn: 2.65 },
+      // Extra 4 Coruscant fleet wing slots (indices 14..17)
+      { variant: asShipVariant('vwing'), name: 'Blade V-Wing', role: 'fighter', hp: 38, spd: 145, turn: 3.45 },
+      { variant: asShipVariant('vwing'), name: 'Hawk V-Wing', role: 'fighter', hp: 38, spd: 141, turn: 3.4 },
+      { variant: asShipVariant('arc170'), name: '212th ARC-170', role: 'fighter', hp: 60, spd: 116, turn: 2.6 },
+      { variant: asShipVariant('ywing'), name: 'BTL-B Y-Wing', role: 'bomber', hp: 68, spd: 90, turn: 2.2 },
+    ];
+
+    const cwSeparatistSpecs: FighterSpec[] = [
+      { variant: asShipVariant('vulture'), name: 'Vulture Droid', role: 'fighter', hp: 36, spd: 136, turn: 3.35 },
+      { variant: asShipVariant('vulture'), name: 'DFS Vulture Droid', role: 'fighter', hp: 36, spd: 142, turn: 3.45 },
+      { variant: asShipVariant('vulture'), name: 'CIS Vulture Droid', role: 'fighter', hp: 36, spd: 134, turn: 3.3 },
+      { variant: asShipVariant('vulture'), name: 'Vulture Swarm One', role: 'fighter', hp: 36, spd: 140, turn: 3.4 },
+      { variant: asShipVariant('vulture'), name: 'Vulture Droid', role: 'fighter', hp: 36, spd: 138, turn: 3.35 },
+      { variant: asShipVariant('vulture'), name: 'Tri-Wing Vulture', role: 'fighter', hp: 38, spd: 144, turn: 3.45 },
+      { variant: asShipVariant('vulture'), name: 'CIS Vulture Droid', role: 'fighter', hp: 36, spd: 132, turn: 3.25 },
+      { variant: asShipVariant('vulture'), name: 'Vulture Hunter', role: 'fighter', hp: 38, spd: 141, turn: 3.4 },
+      { variant: asShipVariant('vulture'), name: 'Vulture Droid', role: 'fighter', hp: 36, spd: 137, turn: 3.35 },
+      { variant: asShipVariant('firespray'), name: 'Firespray Gunship', role: 'bomber', hp: 66, spd: 92, turn: 2.25 },
+      { variant: asShipVariant('firespray'), name: 'CIS Firespray', role: 'bomber', hp: 66, spd: 94, turn: 2.3 },
+      { variant: asShipVariant('firespray'), name: 'Bounty Firespray', role: 'bomber', hp: 68, spd: 96, turn: 2.35 },
+      { variant: asShipVariant('firespray'), name: 'Kuat Firespray', role: 'bomber', hp: 66, spd: 90, turn: 2.2 },
+      { variant: asShipVariant('vulture'), name: 'Vulture Interceptor', role: 'fighter', hp: 38, spd: 143, turn: 3.45 },
+      // Extra 4 Coruscant fleet wing slots (indices 14..17)
+      { variant: asShipVariant('vulture'), name: 'Vulture Swarm Ace', role: 'fighter', hp: 38, spd: 146, turn: 3.5 },
+      { variant: asShipVariant('vulture'), name: 'CIS Vulture Droid', role: 'fighter', hp: 36, spd: 139, turn: 3.35 },
+      { variant: asShipVariant('firespray'), name: 'Firespray Raider', role: 'bomber', hp: 68, spd: 94, turn: 2.3 },
+      { variant: asShipVariant('firespray'), name: 'Firespray Striker', role: 'bomber', hp: 66, spd: 92, turn: 2.25 },
+    ];
+
+    const allianceSpecs = this.era === 'clone_wars' ? cwRepublicSpecs : gcwAllianceSpecs;
+    const empireSpecs = this.era === 'clone_wars' ? cwSeparatistSpecs : gcwEmpireSpecs;
 
     const buildMesh = (variant: ShipVariant, idx: number): BuiltShipMesh => {
       // Try real high-poly PBR Fate of the Galaxy starfighter GLB first!
-      const fotg = buildFotgFighterMesh(variant);
+      const fotg = buildFotgFighterSafe(variant as string);
       if (fotg) return fotg;
 
       let fallback: BuiltShipMesh;
-      switch (variant) {
-        case 'awing': fallback = buildAWingMesh(); break;
-        case 'ywing': fallback = buildYWingMesh(); break;
-        case 'arc170': fallback = buildArc170Mesh(); break;
-        case 'tie_bomber': fallback = buildTieBomberMesh(); break;
-        case 'tie_interceptor': fallback = buildTieInterceptorMesh({ eliteStripe: idx % 3 === 1 }); break;
-        default: fallback = buildXWingMesh(); break;
+      switch (variant as string) {
+        case 'awing':
+        case 'vwing':
+          fallback = buildAWingMesh();
+          break;
+        case 'ywing':
+          fallback = buildYWingMesh();
+          break;
+        case 'arc170':
+          fallback = buildArc170Mesh();
+          break;
+        case 'tie_bomber':
+        case 'firespray':
+          fallback = buildTieBomberMesh();
+          break;
+        case 'tie_interceptor':
+        case 'vulture':
+          fallback = buildTieInterceptorMesh({ eliteStripe: idx % 3 === 1 });
+          break;
+        default:
+          fallback = buildXWingMesh();
+          break;
       }
       // Strip cartoon BackSide black ink outlines on fallback AI fighters for cohesive PBR reflections
       fallback.model.traverse((obj) => {
@@ -4975,7 +6512,7 @@ export class StarshipAssaultMode {
       return fallback;
     };
 
-    const addSquadron = (faction: AssaultFaction, specs: typeof allianceSpecs) => {
+    const addSquadron = (faction: AssaultFaction, specs: FighterSpec[]) => {
       for (let i = 0; i < specs.length; i++) {
         const sp = specs[i];
         const built = buildMesh(sp.variant, i);
@@ -4986,11 +6523,11 @@ export class StarshipAssaultMode {
         }
         for (const p of built.plumes) {
           p.visible = true;
-          p.scale.set(1.05, 1.05, 1.35);
+          p.scale.set(1.0, 1.0, 1.3);
         }
 
         const fg = new THREE.Group();
-        fg.scale.setScalar(1.38);
+        fg.scale.setScalar(0.88);
         fg.add(built.model);
 
         // Glowing additive engine-beacon sprite for crisp readability across space/snow/tropical/storm skies
@@ -4998,13 +6535,13 @@ export class StarshipAssaultMode {
           map: getBeaconTexture(),
           color: 0xff3838,
           transparent: true,
-          opacity: 0.85,
+          opacity: 0.84,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
         const beacon = new THREE.Sprite(beaconMat);
-        beacon.position.set(0, 0.3, -3.2);
-        beacon.scale.set(5.4, 5.4, 1);
+        beacon.position.set(0, 0.25, -2.6);
+        beacon.scale.set(4.1, 4.1, 1);
         fg.add(beacon);
 
         this.fighterGroup.add(fg);
@@ -5028,6 +6565,7 @@ export class StarshipAssaultMode {
           faction,
           variant: sp.variant,
           role: sp.role,
+          slotActive: true,
           name: sp.name,
           group: fg,
           built,
@@ -5046,13 +6584,13 @@ export class StarshipAssaultMode {
           hp: sp.hp,
           maxHp: sp.hp,
           alive: true,
-          radius: 7.4,
+          radius: 6.2,
           respawnT: 0,
-          fireCD: 0.4 + this.rnd() * 1.4,
+          fireCD: 0.35 + this.rnd() * 1.15,
           burstLeft: 0,
           targetFighterIdx: -1,
           targetObjIdx: -1,
-          retargetT: this.rnd() * 2,
+          retargetT: this.rnd() * 1.8,
           flybyCD: 0,
           weavePhase: this.rnd() * Math.PI * 2,
           hitByPlayerT: 0,
@@ -5089,7 +6627,7 @@ export class StarshipAssaultMode {
     f.hitByPlayerT = 0;
     f.targetFighterIdx = -1;
     f.targetObjIdx = -1;
-    f.retargetT = 0.2 + this.rnd() * 1.2;
+    f.retargetT = 0.2 + this.rnd() * 1.1;
     f.group.visible = true;
     f.trailLine.visible = true;
 
@@ -5110,12 +6648,22 @@ export class StarshipAssaultMode {
   }
 
   private spawnAllFighters(): void {
+    // 36 active (18 vs 18) on Coruscant; 28 active (14 vs 14) on planetary & Death Star maps
+    const perSide = this.mapId === 'coruscant' ? FIGHTER_POOL_SIZE / 2 : PLANETARY_ACTIVE_FIGHTERS / 2;
     let aIdx = 0;
     let eIdx = 0;
     for (let i = 0; i < this.fighters.length; i++) {
       const f = this.fighters[i];
-      if (f.faction === 'alliance') this.spawnFighterAtStaging(f, aIdx++);
-      else this.spawnFighterAtStaging(f, eIdx++);
+      const slot = f.faction === 'alliance' ? aIdx++ : eIdx++;
+      if (slot < perSide) {
+        f.slotActive = true;
+        this.spawnFighterAtStaging(f, slot);
+      } else {
+        f.slotActive = false;
+        f.alive = false;
+        f.group.visible = false;
+        f.trailLine.visible = false;
+      }
     }
   }
 
@@ -5123,13 +6671,14 @@ export class StarshipAssaultMode {
     if (this.mapId === 'coruscant') return -120;
     if (this.mapId === 'kamino') return 26;
     if (this.mapId === 'scarif') return Math.max(24, scarifHeightAt(x, z) + 28);
+    if (this.mapId === 'death_star') return deathStarFloorAt(x, z) + 26;
     return hothHeightAt(x, z) + 34;
   }
 
   private countAliveFighters(faction: AssaultFaction): number {
     let n = 0;
     for (let i = 0; i < this.fighters.length; i++) {
-      if (this.fighters[i].alive && this.fighters[i].faction === faction) n++;
+      if (this.fighters[i].slotActive && this.fighters[i].alive && this.fighters[i].faction === faction) n++;
     }
     return n;
   }
@@ -5138,7 +6687,7 @@ export class StarshipAssaultMode {
     if (!f.alive) return;
     f.alive = false;
     f.hp = 0;
-    f.respawnT = 5.0;
+    f.respawnT = 4.2;
     f.group.visible = false;
     f.trailLine.visible = false;
 
@@ -5152,7 +6701,7 @@ export class StarshipAssaultMode {
     if (creditPlayer && isEnemy) {
       this.playerKills++;
       this.deductTicket(f.faction, 1);
-      const facName = f.faction === 'empire' ? 'Empire' : 'Alliance';
+      const facName = this.getFactionDisplayName(f.faction);
       this.game.hud?.toast(`${f.name} destroyed (-1 ${facName})`, '#ffd84f');
       this.game.input?.rumble(140, 0.35, 0.52);
     } else if (!creditPlayer) {
@@ -5184,6 +6733,7 @@ export class StarshipAssaultMode {
 
     for (let i = 0; i < this.fighters.length; i++) {
       const f = this.fighters[i];
+      if (!f.slotActive) continue;
 
       // Handle dead fighter respawn only while team still has tickets & active count < remaining tickets
       if (!f.alive) {
@@ -5203,22 +6753,23 @@ export class StarshipAssaultMode {
 
       f.hitByPlayerT = Math.max(0, f.hitByPlayerT - dt);
       f.flybyCD = Math.max(0, f.flybyCD - dt);
-      f.weavePhase += dt * 1.9;
+      f.weavePhase += dt * 2.15;
       f.retargetT -= dt;
 
       // Pick dogfight target or objective target
       if (f.retargetT <= 0) {
-        f.retargetT = 2.4 + this.rnd() * 2.2;
+        f.retargetT = 2.1 + this.rnd() * 2.0;
         const oppFaction: AssaultFaction = f.faction === 'alliance' ? 'empire' : 'alliance';
 
         // Bombers prioritize alive opposing map objectives
         f.targetObjIdx = -1;
         f.targetFighterIdx = -1;
-        if (f.role === 'bomber' || this.rnd() < 0.25) {
+        if (f.role === 'bomber' || this.rnd() < 0.24) {
           let bestObj = -1;
           let bestD = Infinity;
           for (let k = 0; k < objs.length; k++) {
             const o = objs[k];
+            if (o.era && o.era !== this.era) continue;
             if (!o.alive || o.faction !== oppFaction) continue;
             const d = f.pos.distanceToSquared(o.pos);
             if (d < bestD) { bestD = d; bestObj = k; }
@@ -5230,7 +6781,7 @@ export class StarshipAssaultMode {
           let bestD = Infinity;
           for (let k = 0; k < this.fighters.length; k++) {
             const other = this.fighters[k];
-            if (!other.alive || other.faction !== oppFaction) continue;
+            if (!other.slotActive || !other.alive || other.faction !== oppFaction) continue;
             const d = f.pos.distanceToSquared(other.pos);
             if (d < bestD && this.rnd() < 0.72) { bestD = d; bestF = k; }
           }
@@ -5245,7 +6796,7 @@ export class StarshipAssaultMode {
         f.faction !== this.playerFaction &&
         f.role === 'fighter' &&
         (i % 4 === 0) &&
-        f.pos.distanceToSquared(playerShip!.pos) < 620 * 620
+        f.pos.distanceToSquared(playerShip!.pos) < 640 * 640
       ) {
         chasePlayer = true;
         _v1.copy(playerShip!.pos);
@@ -5282,12 +6833,12 @@ export class StarshipAssaultMode {
 
       // Boids separation from nearby fighters
       for (let k = 0; k < this.fighters.length; k++) {
-        if (k === i || !this.fighters[k].alive) continue;
+        if (k === i || !this.fighters[k].slotActive || !this.fighters[k].alive) continue;
         _v3.copy(f.pos).sub(this.fighters[k].pos);
         const dSq = _v3.lengthSq();
-        if (dSq > 1e-3 && dSq < 34 * 34) {
+        if (dSq > 1e-3 && dSq < 30 * 30) {
           const inv = 1 / Math.sqrt(dSq);
-          _v2.addScaledVector(_v3, inv * (1 - dSq / (34 * 34)) * 1.45);
+          _v2.addScaledVector(_v3, inv * (1 - dSq / (30 * 30)) * 1.45);
         }
       }
 
@@ -5322,8 +6873,13 @@ export class StarshipAssaultMode {
       _v3.set(0, 0, 1).applyQuaternion(f.quat);
       _v4.set(-1, 0, 0).applyQuaternion(f.quat); // right
       const turnDot = _v4.dot(_v2);
-      const wantBank = clamp(turnDot * 1.35, -1.05, 1.05);
-      f.bank = lerp(f.bank, wantBank, Math.min(1, dt * 4.5));
+      const wantBank = clamp(turnDot * 1.35, -1.08, 1.08);
+      f.bank = lerp(f.bank, wantBank, Math.min(1, dt * 5.2));
+
+      // Dynamic dogfight throttle modulation (78..148 m/s pacing)
+      const chaseBoost = distToTarget > 260 ? 1.09 : distToTarget < 110 ? 0.92 : 1.0;
+      const targetSpd = clamp(f.baseSpeed * chaseBoost * (1 - Math.abs(turnDot) * 0.14), 78, 148);
+      f.speed = lerp(f.speed, targetSpd, Math.min(1, dt * 3.5));
 
       _m4.lookAt(_v5.set(0, 0, 0), _v6.copy(_v2).negate(), _upAxis);
       _q1.setFromRotationMatrix(_m4);
@@ -5347,31 +6903,43 @@ export class StarshipAssaultMode {
         tp[k * 3 + 1] = tp[(k - 1) * 3 + 1];
         tp[k * 3 + 2] = tp[(k - 1) * 3 + 2];
       }
-      tp[0] = f.pos.x - _v3.x * 4.2;
-      tp[1] = f.pos.y - _v3.y * 4.2;
-      tp[2] = f.pos.z - _v3.z * 4.2;
+      tp[0] = f.pos.x - _v3.x * 3.1;
+      tp[1] = f.pos.y - _v3.y * 3.1;
+      tp[2] = f.pos.z - _v3.z * 3.1;
       (f.trailLine.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
 
-      // Trigger Imperial TIE flyby howl when whipping within 38 m of the player at speed!
+      // Trigger Imperial TIE howl or Separatist Vulture Droid flyby scream when whipping near the player!
       if (
         playerAlive &&
-        (f.variant === 'tie_interceptor' || f.variant === 'tie_bomber') &&
         f.flybyCD <= 0 &&
-        f.speed > 50 &&
-        f.pos.distanceToSquared(playerShip!.pos) < 38 * 38
+        f.speed > 55 &&
+        f.pos.distanceToSquared(playerShip!.pos) < 40 * 40
       ) {
-        f.flybyCD = 6.0;
-        this.extAudio.tieFlyby?.();
+        const vStr = f.variant as string;
+        if (vStr === 'vulture') {
+          f.flybyCD = 5.5;
+          this.extAudio.vultureFlyby?.();
+        } else if (vStr === 'tie_interceptor' || vStr === 'tie_bomber') {
+          f.flybyCD = 6.0;
+          this.extAudio.tieFlyby?.();
+        }
       }
 
       // Fire pooled laser bolts when lined up on target
       f.fireCD -= dt;
-      if (f.fireCD <= 0 && distToTarget < 460 && distToTarget > 35) {
+      if (f.fireCD <= 0 && distToTarget < 470 && distToTarget > 32) {
         const aimDot = _v3.dot(_v5.copy(_v1).sub(f.pos).divideScalar(distToTarget));
         if (aimDot > 0.93) {
-          f.fireCD = chasePlayer ? 0.42 + this.rnd() * 0.35 : 0.28 + this.rnd() * 0.38;
-          const bCol = f.faction === 'alliance' ? 0xff4438 : 0x42ff64;
-          const bSpd = 460;
+          f.fireCD = chasePlayer ? 0.38 + this.rnd() * 0.32 : 0.25 + this.rnd() * 0.34;
+          const bCol =
+            this.era === 'clone_wars'
+              ? f.faction === 'alliance'
+                ? 0x44ccff
+                : 0xff3830
+              : f.faction === 'alliance'
+                ? 0xff4438
+                : 0x42ff64;
+          const bSpd = 490;
           _v5.copy(_v1).sub(f.pos).normalize();
           // Slight inaccuracy so player can dodge cleanly
           _v5.x += (this.rnd() - 0.5) * 0.045;
@@ -5379,10 +6947,10 @@ export class StarshipAssaultMode {
           _v5.z += (this.rnd() - 0.5) * 0.045;
           _v5.normalize().multiplyScalar(bSpd);
 
-          _v6.copy(f.pos).addScaledVector(_v3, 5.5);
+          _v6.copy(f.pos).addScaledVector(_v3, 4.5);
           this.spawnVisualBolt(_v6, _v5, f.faction, false, f.role === 'bomber' ? 14 : 9, bCol, 1.35, 13.0, 1.85);
 
-          if (playerAlive && f.pos.distanceToSquared(playerShip!.pos) < 160 * 160) {
+          if (playerAlive && f.pos.distanceToSquared(playerShip!.pos) < 165 * 165) {
             if (f.faction === 'empire') this.extAudio.tieLaser?.(f.pos);
             else this.extAudio.xwingLaser?.(f.pos);
           }
@@ -5396,7 +6964,7 @@ export class StarshipAssaultMode {
   // ==========================================================================
 
   private buildVisualBoltPool(): void {
-    const cap = 180;
+    const cap = 260;
     for (let i = 0; i < cap; i++) {
       const mat = this.getBoltMat(0xff4438);
       const mesh = new THREE.Mesh(this.boltGeo, mat);
@@ -5548,6 +7116,11 @@ export class StarshipAssaultMode {
           b.active = false;
           b.mesh.visible = false;
           continue;
+        } else if (this.mapId === 'death_star' && b.pos.y <= deathStarFloorAt(b.pos.x, b.pos.z)) {
+          this.game.fx.burst(b.pos, 0xffb860, 7, 8, { life: 0.3, gravity: 0 });
+          b.active = false;
+          b.mesh.visible = false;
+          continue;
         }
       }
 
@@ -5559,6 +7132,7 @@ export class StarshipAssaultMode {
     const objs = this.mapObjectives[this.mapId] ?? [];
     for (let i = 0; i < objs.length; i++) {
       const o = objs[i];
+      if (o.era && o.era !== this.era) continue;
       if (!o.alive) {
         // Rising embers & dark smoke from destroyed objectives
         o.smokeAcc += dt;

@@ -19,7 +19,16 @@ export interface LockableTarget {
   alive: boolean;
 }
 
-export type ShipVariant = 'starfighter' | 'awing' | 'tie_interceptor' | 'ywing' | 'tie_bomber' | 'arc170';
+export type ShipVariant =
+  | 'starfighter'
+  | 'awing'
+  | 'tie_interceptor'
+  | 'ywing'
+  | 'tie_bomber'
+  | 'arc170'
+  | 'vwing'
+  | 'vulture'
+  | 'firespray';
 
 interface ShipSpec {
   name: string;
@@ -42,45 +51,66 @@ interface ShipSpec {
 export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
   starfighter: {
     name: 'X-Wing Starfighter',
-    cruiseMin: 35, cruiseSpan: 105, boostSpeed: 215, agility: 1.05,
-    maxShields: 105, shieldRegen: 12, maxHull: 105,
-    fireCD: 0.095, heatPerShot: 0.046, laserColor: 0xff4848, laserDmg: 10, missileCD: 3.0,
-    camDist: 14, camHeight: 3.6,
+    cruiseMin: 56, cruiseSpan: 122, boostSpeed: 285, agility: 1.12,
+    maxShields: 110, shieldRegen: 13, maxHull: 110,
+    fireCD: 0.092, heatPerShot: 0.044, laserColor: 0xff463c, laserDmg: 10.5, missileCD: 2.8,
+    camDist: 11.4, camHeight: 3.1,
   },
   awing: {
     name: 'A-Wing Interceptor',
-    cruiseMin: 44, cruiseSpan: 126, boostSpeed: 258, agility: 1.38,
-    maxShields: 80, shieldRegen: 15, maxHull: 80,
-    fireCD: 0.085, heatPerShot: 0.045, laserColor: 0xff4c4c, laserDmg: 9, missileCD: 2.5,
-    camDist: 11.5, camHeight: 3.0,
+    cruiseMin: 68, cruiseSpan: 148, boostSpeed: 335, agility: 1.44,
+    maxShields: 85, shieldRegen: 16, maxHull: 85,
+    fireCD: 0.080, heatPerShot: 0.042, laserColor: 0xff4c4c, laserDmg: 9.5, missileCD: 2.3,
+    camDist: 9.8, camHeight: 2.6,
   },
   tie_interceptor: {
     name: 'TIE Interceptor',
-    cruiseMin: 42, cruiseSpan: 122, boostSpeed: 248, agility: 1.34,
-    maxShields: 55, shieldRegen: 20, maxHull: 105,
-    fireCD: 0.072, heatPerShot: 0.036, laserColor: 0x3eff5c, laserDmg: 8.5, missileCD: 3.0,
-    camDist: 12.2, camHeight: 3.2,
+    cruiseMin: 66, cruiseSpan: 142, boostSpeed: 325, agility: 1.40,
+    maxShields: 60, shieldRegen: 22, maxHull: 105,
+    fireCD: 0.070, heatPerShot: 0.034, laserColor: 0x3eff5c, laserDmg: 9, missileCD: 2.8,
+    camDist: 10.2, camHeight: 2.8,
   },
   ywing: {
     name: 'Y-Wing Bomber',
-    cruiseMin: 30, cruiseSpan: 88, boostSpeed: 185, agility: 0.82,
-    maxShields: 135, shieldRegen: 14, maxHull: 145,
-    fireCD: 0.14, heatPerShot: 0.058, laserColor: 0xff6238, laserDmg: 14, missileCD: 1.75,
-    camDist: 14.5, camHeight: 3.8,
+    cruiseMin: 46, cruiseSpan: 102, boostSpeed: 235, agility: 0.88,
+    maxShields: 140, shieldRegen: 14, maxHull: 150,
+    fireCD: 0.135, heatPerShot: 0.055, laserColor: 0xff6238, laserDmg: 14.5, missileCD: 1.65,
+    camDist: 12.2, camHeight: 3.3,
   },
   tie_bomber: {
     name: 'TIE Bomber',
-    cruiseMin: 30, cruiseSpan: 90, boostSpeed: 188, agility: 0.85,
-    maxShields: 60, shieldRegen: 18, maxHull: 160,
-    fireCD: 0.13, heatPerShot: 0.05, laserColor: 0x3eff5c, laserDmg: 13, missileCD: 1.6,
-    camDist: 14.0, camHeight: 3.8,
+    cruiseMin: 46, cruiseSpan: 104, boostSpeed: 238, agility: 0.90,
+    maxShields: 65, shieldRegen: 18, maxHull: 165,
+    fireCD: 0.125, heatPerShot: 0.048, laserColor: 0x3eff5c, laserDmg: 13.5, missileCD: 1.55,
+    camDist: 11.8, camHeight: 3.2,
   },
   arc170: {
     name: 'ARC-170 Starfighter',
-    cruiseMin: 36, cruiseSpan: 108, boostSpeed: 222, agility: 0.96,
-    maxShields: 125, shieldRegen: 14, maxHull: 130,
-    fireCD: 0.11, heatPerShot: 0.048, laserColor: 0xff463c, laserDmg: 14, missileCD: 2.2,
-    camDist: 16.5, camHeight: 4.2,
+    cruiseMin: 54, cruiseSpan: 120, boostSpeed: 278, agility: 1.02,
+    maxShields: 130, shieldRegen: 15, maxHull: 135,
+    fireCD: 0.105, heatPerShot: 0.046, laserColor: 0x48ff68, laserDmg: 14, missileCD: 2.1,
+    camDist: 14.2, camHeight: 3.6,
+  },
+  vwing: {
+    name: 'Republic V-Wing',
+    cruiseMin: 68, cruiseSpan: 145, boostSpeed: 332, agility: 1.42,
+    maxShields: 88, shieldRegen: 16, maxHull: 88,
+    fireCD: 0.078, heatPerShot: 0.040, laserColor: 0x48ff72, laserDmg: 9.5, missileCD: 2.3,
+    camDist: 9.6, camHeight: 2.6,
+  },
+  vulture: {
+    name: 'CIS Vulture Droid',
+    cruiseMin: 64, cruiseSpan: 140, boostSpeed: 320, agility: 1.46,
+    maxShields: 55, shieldRegen: 20, maxHull: 95,
+    fireCD: 0.074, heatPerShot: 0.036, laserColor: 0xff4234, laserDmg: 9, missileCD: 2.5,
+    camDist: 9.4, camHeight: 2.5,
+  },
+  firespray: {
+    name: 'Firespray Gunship',
+    cruiseMin: 52, cruiseSpan: 118, boostSpeed: 272, agility: 0.96,
+    maxShields: 145, shieldRegen: 15, maxHull: 155,
+    fireCD: 0.115, heatPerShot: 0.048, laserColor: 0xff4632, laserDmg: 15, missileCD: 1.85,
+    camDist: 15.2, camHeight: 4.2,
   },
 };
 
@@ -112,6 +142,7 @@ export class Ship {
   private foilPivots: FoilPivot[] = [];
   sfoilOpen = 0; // 0 = closed flat, 1 = locked open in X attack position
   sfoilTarget = 0;
+  private lastWantFoil = 0;
   private muzzleFlashT: number[] = [];
   private gearHeight = 1.5;
   private baseGlowHex = 0x74c4ff;
@@ -152,15 +183,17 @@ export class Ship {
 
     const built =
       buildFotgFighterMesh(variant) ?? (
-        variant === 'awing' ? buildAWingMesh() :
-        variant === 'tie_interceptor' ? buildTieInterceptorMesh({ eliteStripe: false }) :
-        variant === 'ywing' ? buildYWingMesh() :
+        variant === 'awing' || variant === 'vwing' ? buildAWingMesh() :
+        variant === 'tie_interceptor' || variant === 'vulture' ? buildTieInterceptorMesh({ eliteStripe: false }) :
+        variant === 'ywing' || variant === 'firespray' ? buildYWingMesh() :
         variant === 'tie_bomber' ? buildTieBomberMesh() :
         variant === 'arc170' ? buildArc170Mesh() :
         buildXWingMesh()
       );
 
     this.model = built.model;
+    // Realistic sleek fighter scale relative to capital ships, AT-ATs, and Death Star trench
+    this.model.scale.setScalar(0.82);
     this.engines = built.engines;
     this.plumes = built.plumes;
     this.plumeOuterMat = built.plumeOuterMat;
@@ -300,6 +333,7 @@ export class Ship {
     else this.hull -= n;
     if (this.occupied) {
       this.game.hud.hurt();
+      if (hadShields) (this.game.audio as unknown as { shieldHit?: () => void }).shieldHit?.();
       if (this.hull > 0) {
         if (hadShields) this.game.input.rumble(145, 0.48, 0.52);
         else this.game.input.rumble(190, 0.62, 0.8);
@@ -398,13 +432,16 @@ export class Ship {
     // Boost: LB, L3, A, or Shift
     const wasBoosting = this.boosting;
     this.boosting = (inp.down('ShiftLeft') || inp.down('ShiftRight') || inp.padDown(PAD.LB) || inp.padDown(PAD.L3) || inp.padDown(PAD.A)) && this.boost > 0;
-    if (this.boosting && !wasBoosting) inp.rumble(190, 0.36, 0.64);
-    if (this.boosting) this.boost = Math.max(0, this.boost - 28 * h);
-    else this.boost = Math.min(100, this.boost + 9 * h);
+    if (this.boosting && !wasBoosting) {
+      inp.rumble(190, 0.36, 0.64);
+      (this.game.audio as unknown as { afterburnerStart?: () => void }).afterburnerStart?.();
+    }
+    if (this.boosting) this.boost = Math.max(0, this.boost - 24 * h);
+    else this.boost = Math.min(100, this.boost + 11 * h);
 
-    const foilSpeedBonus = this.foilPivots.length > 0 && this.sfoilOpen < 0.35 ? 1.14 : 1.0;
+    const foilSpeedBonus = this.foilPivots.length > 0 && this.sfoilOpen < 0.35 ? 1.15 : 1.0;
     const target = (this.boosting ? this.spec.boostSpeed : this.spec.cruiseMin + this.throttle * this.spec.cruiseSpan) * foilSpeedBonus;
-    this.speed = damp(this.speed, target, this.boosting ? 1.8 : 1.15, h);
+    this.speed = damp(this.speed, target, this.boosting ? 2.4 : 1.65, h);
 
     // Roll: A/D or Left Stick X (switched sticks: LS = throttle/roll, RS = pitch/yaw; LB = boost, RB = auto-targeting rockets!)
     const kbRoll = (inp.down('KeyD') || inp.down('ArrowRight') ? 1 : 0) - (inp.down('KeyA') || inp.down('ArrowLeft') ? 1 : 0);
@@ -515,10 +552,13 @@ export class Ship {
 
     this.heat += this.spec.heatPerShot;
     if (this.heat >= 1) { this.overheated = true; this.heat = 1; this.game.hud.toast('Lasers overheated!', '#ff8040'); }
-    if (this.variant === 'tie_interceptor' || this.variant === 'tie_bomber') {
+    const extA = this.game.audio as unknown as { awingLaser?: () => void };
+    if (this.variant === 'tie_interceptor' || this.variant === 'tie_bomber' || this.variant === 'vulture') {
       this.game.audio.tieLaser();
-    } else if (this.variant === 'ywing' || this.variant === 'arc170') {
+    } else if (this.variant === 'ywing' || this.variant === 'arc170' || this.variant === 'firespray') {
       this.game.audio.heavyLaser();
+    } else if ((this.variant === 'awing' || this.variant === 'vwing') && extA.awingLaser) {
+      extA.awingLaser();
     } else {
       this.game.audio.xwingLaser();
     }
@@ -539,7 +579,11 @@ export class Ship {
     const cand = this.bestLockTarget();
     if (cand && cand.alive) {
       if (cand === this.lock.target) {
+        const wasFull = this.lock.t >= 1;
         this.lock.t = Math.min(1, this.lock.t + h * 3.5);
+        if (!wasFull && this.lock.t >= 1 && this.occupied) {
+          (this.game.audio as unknown as { targetLock?: () => void }).targetLock?.();
+        }
       } else {
         this.lock.target = cand;
         this.lock.t = 0.45;
@@ -600,16 +644,25 @@ export class Ship {
     const active = this.state !== 'landed' && this.state !== 'destroyed';
     this.boostVis = dt > 0 ? damp(this.boostVis, active && this.boosting ? 1 : 0, 10, dt) : (active && this.boosting ? 1 : 0);
 
-    // Smooth X-Wing S-foils folding animation
+    // Smooth X-Wing & ARC-170 S-foils folding animation (automatically fold back in during Boost for high-speed cruise!)
     if (this.foilPivots.length > 0) {
-      const want = this.state === 'landed' || this.state === 'landing' ? 0 : this.sfoilTarget;
-      this.sfoilOpen = dt > 0 ? damp(this.sfoilOpen, want, 4.2, dt) : want;
+      const want = (this.state === 'landed' || this.state === 'landing' || this.boosting) ? 0 : this.sfoilTarget;
+      if (dt > 0 && this.occupied && want !== this.lastWantFoil) {
+        this.lastWantFoil = want;
+        (this.game.audio as unknown as { sfoilToggle?: () => void }).sfoilToggle?.();
+      }
+      this.sfoilOpen = dt > 0 ? damp(this.sfoilOpen, want, 5.2, dt) : want;
       this.applyFoils();
     }
 
-    // Engine roar audio
+    // Engine roar audio (passes variant for authentic FotG TIE/X-Wing/Vulture loops!)
     const soundOn = this.occupied && active && dt > 0;
-    this.game.audio.shipEngine(soundOn, this.speed, this.boosting);
+    (this.game.audio.shipEngine as (on: boolean, spd: number, boost: boolean, variant?: string) => void)(
+      soundOn,
+      this.speed,
+      this.boosting,
+      this.variant,
+    );
     this.engineSoundOn = soundOn;
 
     // Twin plasma engine cones: lengthen & shift white-blue during boost
@@ -695,11 +748,11 @@ export class Ship {
       cam.orbit(this.pos.clone().setY(this.pos.y + 1.5), this.spec.camDist + 1.5, dt);
     } else {
       const fwd = this.forward, up = this.up;
-      const baseFov = this.zooming ? 38 : 70 + (this.boosting ? 13 : 0) + this.speed * 0.032;
-      cam.camera.fov = damp(cam.camera.fov, baseFov, this.zooming ? 11 : 4.5, dt);
+      const baseFov = this.zooming ? 38 : 72 + (this.boosting ? 17 : 0) + this.speed * 0.042;
+      cam.camera.fov = damp(cam.camera.fov, baseFov, this.zooming ? 11 : 5.2, dt);
       cam.camera.updateProjectionMatrix();
-      const zoomDist = this.zooming ? this.spec.camDist * 0.62 : this.spec.camDist + this.speed * 0.014;
-      cam.chase(this.pos, fwd, up, zoomDist, this.zooming ? this.spec.camHeight * 0.68 : this.spec.camHeight, 40, dt, this.zooming ? 12 : 7.5);
+      const zoomDist = this.zooming ? this.spec.camDist * 0.62 : this.spec.camDist + this.speed * 0.011;
+      cam.chase(this.pos, fwd, up, zoomDist, this.zooming ? this.spec.camHeight * 0.68 : this.spec.camHeight, 44, dt, this.zooming ? 12 : 8.5);
     }
   }
 }

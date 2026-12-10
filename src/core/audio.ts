@@ -1,7 +1,34 @@
 import * as THREE from 'three';
 
+const FOTG_SFX_KEYS = [
+  'xwing_laser',
+  'awing_laser',
+  'heavy_laser',
+  'tie_laser',
+  'tie_laser2',
+  'blaster1',
+  'blaster2',
+  'atat_laser',
+  'turbolaser',
+  'torpedo',
+  'exp_fighter1',
+  'exp_fighter2',
+  'exp_capital',
+  'exp_shockwave',
+  'tie_flyby',
+  'vulture_flyby',
+  'sfoils',
+  'afterburner',
+  'shield_hit',
+  'target_lock',
+  'eng_xwing',
+  'eng_tie',
+  'eng_vulture',
+] as const;
+
 /**
- * Gritty, cinematic procedural WebAudio synthesis engine (100% procedural, zero external audio files).
+ * Gritty, cinematic WebAudio synthesis + Fate of the Galaxy Star Wars SFX engine.
+ * Plays authentic decoded FotG MP3 samples when loaded, with 100% seamless fallback to procedural synths.
  * Routes all buses through an analog-warmth soft-clipper WaveShaperNode, DC-blocking high-pass filter,
  * and punchy master DynamicsCompressorNode so simultaneous explosions, clashes, blasters, and thunder
  * hit hard without digital clipping.
@@ -67,6 +94,15 @@ export class Audio {
   private turbineFilter!: BiquadFilterNode;
   private turbineGain!: GainNode;
 
+  // Fate of the Galaxy Star Wars SFX sample buffers + looping starfighter engine layer
+  private rawSfx = new Map<string, ArrayBuffer>();
+  private sfxBufs = new Map<string, AudioBuffer>();
+  private failedSfx = new Set<string>();
+  private decodingSfx = false;
+  private shipLoopSrc: AudioBufferSourceNode | null = null;
+  private shipLoopGain: GainNode | null = null;
+  private shipLoopKey: string | null = null;
+
   // Flash Speed Force rushing slipstream + electric arc hum
   private flashGain!: GainNode;
   private flashFilter!: BiquadFilterNode;
@@ -92,6 +128,7 @@ export class Audio {
   init() {
     if (this.ctx) {
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      if (this.rawSfx.size > this.sfxBufs.size) void this.decodeAllSamples();
       return;
     }
     const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -311,6 +348,100 @@ export class Audio {
     this.flashOsc.connect(flashOscFilter); this.flashOsc2.connect(flashOscFilter);
     flashOscFilter.connect(this.flashOscGain); this.flashOscGain.connect(this.bus);
     this.flashOsc.start(); this.flashOsc2.start();
+
+    // Decode any pre-fetched Fate of the Galaxy SFX buffers now that WebAudio is unlocked
+    void this.decodeAllSamples();
+  }
+
+  /** Pre-fetch all 23 Fate of the Galaxy Star Wars SFX MP3s in parallel and decode once WebAudio unlocks. */
+  async loadFotgSfx(baseUrl: string): Promise<void> {
+    const base = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+    await Promise.all(
+      FOTG_SFX_KEYS.map(async (k) => {
+        if (this.sfxBufs.has(k) || this.rawSfx.has(k)) return;
+        try {
+          const ab = await fetch(`${base}${k}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : null));
+          if (ab && ab.byteLength > 0) this.rawSfx.set(k, ab);
+        } catch {
+          // Offline or missing sample — callers fall back seamlessly to procedural synths
+        }
+      }),
+    );
+    if (this.ctx) {
+      await this.decodeAllSamples();
+    }
+  }
+
+  private async decodeAllSamples(): Promise<void> {
+    if (!this.ctx || this.decodingSfx) return;
+    const c = this.ctx;
+    this.decodingSfx = true;
+    try {
+      let pending = true;
+      while (pending) {
+        pending = false;
+        const entries = Array.from(this.rawSfx.entries()).filter(
+          ([k]) => !this.sfxBufs.has(k) && !this.failedSfx.has(k),
+        );
+        if (entries.length === 0) break;
+        await Promise.all(
+          entries.map(async ([k, ab]) => {
+            try {
+              const buf = await c.decodeAudioData(ab.slice(0));
+              this.sfxBufs.set(k, buf);
+            } catch {
+              this.failedSfx.add(k);
+            }
+          }),
+        );
+        for (const k of this.rawSfx.keys()) {
+          if (!this.sfxBufs.has(k) && !this.failedSfx.has(k)) {
+            pending = true;
+            break;
+          }
+        }
+      }
+    } finally {
+      this.decodingSfx = false;
+    }
+  }
+
+  private playSample(
+    key: string,
+    vol: number,
+    pitch = 1,
+    at?: THREE.Vector3,
+    refDist = 55,
+  ): boolean {
+    if (!this.ctx) return false;
+    const buf = this.sfxBufs.get(key);
+    if (!buf) return false;
+
+    let effVol = vol;
+    if (at) {
+      const dist = at.distanceTo(this.listener);
+      effVol = vol * Math.min(1, refDist / Math.max(refDist, dist));
+    }
+    if (effVol < 0.015) return true;
+
+    const c = this.ctx;
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = Math.max(0.25, pitch * (0.96 + Math.random() * 0.08));
+
+    const g = c.createGain();
+    g.gain.value = effVol;
+
+    src.connect(g);
+    g.connect(this.bus);
+    src.onended = () => {
+      try {
+        src.disconnect();
+        g.disconnect();
+      } catch {}
+    };
+    src.start();
+    return true;
   }
 
   setMuted(m: boolean) {
@@ -607,7 +738,13 @@ export class Audio {
 
   /** Gritty hammered guy-wire FM laser bolt (1900 -> 140 Hz in 0.11s + spring dispersion bounce). */
   blaster(pos?: THREE.Vector3) {
-    if (!this.ctx || !this.gate('blaster', 0.018)) return;
+    if (!this.ctx) return;
+    const sfxKey = Math.random() < 0.5 ? 'blaster1' : 'blaster2';
+    if (this.sfxBufs.has(sfxKey)) {
+      if (!this.gate('blaster', 0.04)) return;
+      if (this.playSample(sfxKey, 0.42, 1.0, pos, 32)) return;
+    }
+    if (!this.gate('blaster', 0.018)) return;
     const c = this.ctx;
     const t = c.currentTime;
 
@@ -658,7 +795,12 @@ export class Audio {
    * Ben Burtt tensioned guy-wire metallic twang + dual micro-staggered (18 ms) plasma bolts.
    */
   xwingLaser(at?: THREE.Vector3) {
-    if (!this.ctx || !this.gate('xwingLaser', 0.045)) return;
+    if (!this.ctx) return;
+    if (this.sfxBufs.has('xwing_laser')) {
+      if (!this.gate('xwingLaser', 0.04)) return;
+      if (this.playSample('xwing_laser', 0.44, 1.0, at, 60)) return;
+    }
+    if (!this.gate('xwingLaser', 0.045)) return;
     const c = this.ctx;
     const t = c.currentTime;
     const pitch = 0.94 + Math.random() * 0.13;
@@ -760,12 +902,28 @@ export class Audio {
     this.noise(this.whiteBuf, 3100, 1300, 1.4, 0.14, 0.02, at, 'bandpass', 0.001, 0.018, this.plasmaCurve, refDist);
   }
 
+  /** Rebel A-Wing rapid twin laser cannon (falls back to `xwingLaser` if sample not decoded). */
+  awingLaser(at?: THREE.Vector3) {
+    if (!this.ctx) return;
+    if (this.sfxBufs.has('awing_laser')) {
+      if (!this.gate('awingLaser', 0.04)) return;
+      if (this.playSample('awing_laser', 0.44, 1.0, at, 60)) return;
+    }
+    this.xwingLaser(at);
+  }
+
   /**
    * Iconic Imperial TIE Fighter / Interceptor / Bomber screeching twin-ion green laser:
    * Harsh 220 Hz FM-modulated detuned sawtooth screech-chirp + narrow 1850 Hz metallic bite + hiss crack.
    */
   tieLaser(at?: THREE.Vector3) {
-    if (!this.ctx || !this.gate('tieLaser', 0.04)) return;
+    if (!this.ctx) return;
+    const sfxKey = Math.random() < 0.5 ? 'tie_laser' : 'tie_laser2';
+    if (this.sfxBufs.has(sfxKey)) {
+      if (!this.gate('tieLaser', 0.04)) return;
+      if (this.playSample(sfxKey, 0.44, 1.0, at, 60)) return;
+    }
+    if (!this.gate('tieLaser', 0.04)) return;
     const c = this.ctx;
     const t = c.currentTime;
     const dur = 0.14;
@@ -840,7 +998,12 @@ export class Audio {
    * Bass-forward plasma thump + gritty 420 Hz resonant mid-bark + filtered brown/pink blast burst.
    */
   heavyLaser(at?: THREE.Vector3) {
-    if (!this.ctx || !this.gate('heavyLaser', 0.06)) return;
+    if (!this.ctx) return;
+    if (this.sfxBufs.has('heavy_laser')) {
+      if (!this.gate('heavyLaser', 0.055)) return;
+      if (this.playSample('heavy_laser', 0.48, 1.0, at, 75)) return;
+    }
+    if (!this.gate('heavyLaser', 0.06)) return;
     const c = this.ctx;
     const t = c.currentTime;
     const dur = 0.24;
@@ -882,12 +1045,33 @@ export class Audio {
     this.noise(this.crackleBuf, 1950, 720, 1.8, 0.22, 0.048, at, 'bandpass', 0.001, 0, this.crunchCurve, refDist);
   }
 
+  /** Capital-ship / defense-tower turbolaser battery fire (falls back to `heavyLaser`). */
+  turbolaser(at?: THREE.Vector3) {
+    if (!this.ctx) return;
+    if (this.sfxBufs.has('turbolaser')) {
+      if (!this.gate('turbolaser', 0.12)) return;
+      if (this.playSample('turbolaser', 0.42, 0.96, at, 180)) return;
+    }
+    this.heavyLaser(at);
+  }
+
+  /** Imperial AT-AT heavy chin-mounted blaster cannon (falls back to `heavyLaser`). */
+  atatLaser(at?: THREE.Vector3) {
+    if (!this.ctx) return;
+    if (this.sfxBufs.has('atat_laser')) {
+      if (!this.gate('atatLaser', 0.14)) return;
+      if (this.playSample('atat_laser', 0.52, 1.0, at, 160)) return;
+    }
+    this.heavyLaser(at);
+  }
+
   /**
    * Classic Star Wars whistling proton torpedo / concussion missile launch:
    * Rising-then-falling resonant whistle (420 -> 1580 -> 640 Hz) + pressurized gas pop + roaring rocket whoosh.
    */
   protonTorpedo(at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('protonTorpedo', 0.05)) return;
+    if (this.playSample('torpedo', 0.54, 1.0, at, 80)) return;
     const c = this.ctx;
     const t = c.currentTime;
     const refDist = 52;
@@ -1001,6 +1185,15 @@ export class Audio {
    */
   spaceExplosion(scale = 1, at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('explosion', 0.035)) return;
+    if (scale >= 2.0) {
+      const playedCap = this.playSample('exp_capital', 0.72, 1.0, at, 260);
+      const playedShock = this.playSample('exp_shockwave', 0.58, 1.0, at, 260);
+      if (playedCap || playedShock) return;
+    } else {
+      const k = Math.random() < 0.5 ? 'exp_fighter1' : 'exp_fighter2';
+      const vol = 0.56 * Math.min(1.4, Math.max(0.6, scale));
+      if (this.playSample(k, vol, 1.0, at, 140)) return;
+    }
     const c = this.ctx;
     const t = c.currentTime;
     const s = Math.max(0.35, Math.min(4.5, scale));
@@ -1136,7 +1329,12 @@ export class Audio {
    * Iconic TIE Fighter howling twin-ion Doppler scream when a TIE whips closely past the player.
    */
   tieFlyby() {
-    if (!this.ctx || !this.gate('tieFlyby', 0.9)) return;
+    if (!this.ctx) return;
+    if (this.sfxBufs.has('tie_flyby')) {
+      if (!this.gate('tieFlyby', 1.2)) return;
+      if (this.playSample('tie_flyby', 0.48, 1.0)) return;
+    }
+    if (!this.gate('tieFlyby', 0.9)) return;
     const c = this.ctx;
     const t = c.currentTime;
     const dur = 0.65;
@@ -1203,6 +1401,40 @@ export class Audio {
     this.bindCleanup(air, aOut);
     air.start(t, Math.random() * 1.4);
     air.stop(aEnd);
+  }
+
+  /** Separatist Vulture Droid close-pass Doppler flyby (falls back to `tieFlyby`). */
+  vultureFlyby() {
+    if (!this.ctx) return;
+    if (this.sfxBufs.has('vulture_flyby')) {
+      if (!this.gate('vultureFlyby', 1.2)) return;
+      if (this.playSample('vulture_flyby', 0.44, 1.0)) return;
+    }
+    this.tieFlyby();
+  }
+
+  /** Starfighter S-foil lock-to-attack-position hydraulic servo cue. */
+  sfoilToggle() {
+    if (!this.ctx || !this.gate('sfoilToggle', 0.35)) return;
+    this.playSample('sfoils', 0.46, 1.0);
+  }
+
+  /** Starfighter afterburner boost ignition burst. */
+  afterburnerStart() {
+    if (!this.ctx || !this.gate('afterburnerStart', 0.8)) return;
+    this.playSample('afterburner', 0.42, 1.0);
+  }
+
+  /** Deflector shield impact crackle. */
+  shieldHit() {
+    if (!this.ctx || !this.gate('shieldHit', 0.08)) return;
+    this.playSample('shield_hit', 0.46, 1.0);
+  }
+
+  /** Starfighter targeting computer lock-on chime. */
+  targetLock() {
+    if (!this.ctx || !this.gate('targetLock', 0.45)) return;
+    this.playSample('target_lock', 0.34, 1.0);
   }
 
   /**
@@ -1564,12 +1796,78 @@ export class Audio {
     this.tone('triangle', 150, 44, 0.2, 0.07, undefined, 0.001, 0.048);
   }
 
-  /** Deeper dual-ion turbine roar + heavy boost afterburner rumble. */
-  shipEngine(on: boolean, speed: number, boosting: boolean) {
+  private startShipLoop(key: string, buf: AudioBuffer) {
+    if (!this.ctx) return;
+    const c = this.ctx;
+    const t = c.currentTime;
+
+    // Crossfade out and clean up any previous starfighter engine loop
+    if (this.shipLoopSrc && this.shipLoopGain) {
+      const oldSrc = this.shipLoopSrc;
+      const oldGain = this.shipLoopGain;
+      oldGain.gain.setTargetAtTime(0, t, 0.05);
+      try {
+        oldSrc.stop(t + 0.25);
+      } catch {}
+      oldSrc.onended = () => {
+        try {
+          oldSrc.disconnect();
+          oldGain.disconnect();
+        } catch {}
+      };
+    }
+
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    src.connect(g);
+    g.connect(this.bus);
+    src.start(t);
+
+    this.shipLoopSrc = src;
+    this.shipLoopGain = g;
+    this.shipLoopKey = key;
+  }
+
+  /** Deeper dual-ion turbine roar + heavy boost afterburner rumble (uses real FotG engine loop when decoded). */
+  shipEngine(on: boolean, speed: number, boosting: boolean, variant?: string) {
     if (!this.ctx || !this.boostGain || !this.turbineGain) return;
     const t = this.ctx.currentTime;
     const spd = Math.max(0, speed);
     const normSpd = Math.min(1, spd / 220);
+
+    const v = (variant ?? '').toLowerCase();
+    const engKey = v.startsWith('tie')
+      ? 'eng_tie'
+      : v.includes('vulture')
+        ? 'eng_vulture'
+        : 'eng_xwing';
+    const engBuf = this.sfxBufs.get(engKey);
+
+    if (on && engBuf) {
+      if (!this.shipLoopSrc || this.shipLoopKey !== engKey) {
+        this.startShipLoop(engKey, engBuf);
+      }
+      if (this.shipLoopSrc && this.shipLoopGain) {
+        const rate = 0.78 + Math.min(0.62, spd / 340) + (boosting ? 0.22 : 0);
+        this.shipLoopSrc.playbackRate.setTargetAtTime(rate, t, 0.09);
+        const loopVol = 0.14 + normSpd * 0.14 + (boosting ? 0.09 : 0);
+        this.shipLoopGain.gain.setTargetAtTime(loopVol, t, 0.1);
+      }
+      // Mute procedural turbine oscillators so the real starfighter engine leads; keep subtle boost sub-rumble
+      this.turbineGain.gain.setTargetAtTime(0, t, 0.08);
+      this.boostFilter.frequency.setTargetAtTime(boosting ? 320 : 160, t, 0.1);
+      this.boostGain.gain.setTargetAtTime(boosting ? 0.045 : 0, t, 0.1);
+      return;
+    }
+
+    // Smoothly fade out real engine sample loop when off or falling back
+    if (this.shipLoopGain) {
+      this.shipLoopGain.gain.setTargetAtTime(0, t, 0.09);
+    }
 
     const rumbleLvl = on ? 0.048 + Math.min(0.1, spd / 1500) + (boosting ? 0.115 : 0) : 0;
     this.boostFilter.frequency.setTargetAtTime(boosting ? 560 : 195 + normSpd * 240, t, 0.1);

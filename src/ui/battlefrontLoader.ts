@@ -5,6 +5,7 @@ export type BattlefrontDestId =
   | 'hoth'
   | 'scarif'
   | 'kamino'
+  | 'death_star'
   | 'order66'
   | 'meridian';
 
@@ -74,6 +75,19 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     py: 0.14,
     accent: '#6cc8ff',
     planetHue: ['#0c2036', '#1b4768', '#5698c4'],
+  },
+  death_star: {
+    id: 'death_star',
+    planet: 'DEATH STAR',
+    region: 'OUTER RIM / YAVIN SYSTEM',
+    location: 'EQUATORIAL TRENCH / EXHAUST PORT',
+    coords: 'GRID P-06 / BATTLE STATION ORBIT',
+    gx: 0.61,
+    gy: 0.25,
+    px: 0.0,
+    py: 0.0,
+    accent: '#98d2ff',
+    planetHue: ['#161c24', '#384654', '#8ea2b8'],
   },
   order66: {
     id: 'order66',
@@ -524,6 +538,20 @@ export class BattlefrontLoader {
         ctx.arc(cx + (k - 2) * R * 0.28, cy + ((k % 2) - 0.5) * R * 0.3, R * (0.14 + (k % 3) * 0.08), 0, Math.PI * 2);
         ctx.stroke();
       }
+    } else if (spec.id === 'death_star') {
+      // Iconic Death Star concave superlaser dish + equatorial trench band
+      ctx.strokeStyle = 'rgba(200, 232, 255, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx - R, cy);
+      ctx.lineTo(cx + R, cy);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx - R * 0.28, cy - R * 0.28, R * 0.26, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx - R * 0.28, cy - R * 0.28, R * 0.08, 0, Math.PI * 2);
+      ctx.stroke();
     } else if (spec.id === 'scarif') {
       // Equatorial coral island clusters
       ctx.fillStyle = 'rgba(130, 255, 224, 0.38)';
@@ -649,6 +677,16 @@ export class BattlefrontLoader {
         ctx.arc(px * S, py * S, S * 0.14, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+      }
+    } else if (spec.id === 'death_star') {
+      // Deep Equatorial Exhaust Trench channel + surface turbolaser towers + Thermal Exhaust Port!
+      ctx.strokeRect(-S * 0.16, -S * 0.85, S * 0.32, S * 1.70);
+      ctx.fillRect(-S * 0.16, -S * 0.85, S * 0.32, S * 1.70);
+      ctx.beginPath();
+      ctx.arc(0, -S * 0.58, S * 0.10, 0, Math.PI * 2);
+      ctx.stroke();
+      for (const [tx, ty] of [[-0.46, -0.32], [0.46, -0.32], [-0.46, 0.28], [0.46, 0.28]]) {
+        ctx.strokeRect(tx * S - 10, ty * S - 10, 20, 20);
       }
     } else {
       // Temple / Meridian Isle contour & insertion path

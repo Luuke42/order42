@@ -3,7 +3,7 @@ import { loadAvatarAssets } from './entities/avatar';
 import { loadV5RCarAssets } from './entities/v5rCarMesh';
 import { loadFotgAssets } from './entities/fotgModels';
 import { Order66Mission } from './missions/order66';
-import { ASSAULT_MAPS, ASSAULT_SHIPS, AssaultFaction, AssaultMapId, AssaultStatus } from './modes/starshipAssault';
+import { ASSAULT_ERAS, ASSAULT_MAPS, ASSAULT_SHIPS, AssaultEra, AssaultFaction, AssaultMapId, AssaultStatus } from './modes/starshipAssault';
 import type { ShipVariant } from './vehicles/ship';
 import { BattlefrontDestId, BattlefrontLoader } from './ui/battlefrontLoader';
 import { checkForUpdates, getInstalledVersion, triggerUpdateInstall, UpdateInfo } from './core/updater';
@@ -23,6 +23,7 @@ const assaultSetup = document.getElementById('assaultSetup')!;
 const optionsView = document.getElementById('optionsView')!;
 const debugView = document.getElementById('debugView')!;
 
+const saEraCards = document.getElementById('saEraCards')!;
 const saMapCards = document.getElementById('saMapCards')!;
 const saFactionCards = document.getElementById('saFactionCards')!;
 const saShipCards = document.getElementById('saShipCards')!;
@@ -34,6 +35,8 @@ const arSub = document.getElementById('arSub')!;
 const arTitle = document.getElementById('arTitle')!;
 const arAllScore = document.getElementById('arAllScore')!;
 const arEmpScore = document.getElementById('arEmpScore')!;
+const arAllLabel = document.getElementById('arAllLabel');
+const arEmpLabel = document.getElementById('arEmpLabel');
 const arStats = document.getElementById('arStats')!;
 const arReplayBtn = document.getElementById('arReplayBtn') as HTMLButtonElement;
 const arChangeBtn = document.getElementById('arChangeBtn') as HTMLButtonElement;
@@ -88,6 +91,8 @@ updatePadStatus();
     setProgress(30, 'Loading GT3 Corvette C5.R (Speed Dreams)...');
     try { await loadV5RCarAssets(`${assetBase}assets/v5r/`); } catch (e) { console.warn('V5R load fallback:', e); }
     game = await Game.create(document.getElementById('game') as HTMLCanvasElement, setProgress);
+    // Pre-fetch Fate of the Galaxy real Star Wars weapon, starship & explosion audio in background
+    (game.audio as unknown as { loadFotgSfx?: (base: string) => Promise<void> }).loadFotgSfx?.(`${assetBase}assets/fotg/sfx/`).catch(() => {});
   } catch (err) {
     status.textContent = 'Failed to load: ' + ((err as Error)?.message ?? String(err));
     status.style.color = '#ff7878';
@@ -105,13 +110,14 @@ updatePadStatus();
 
   type MenuView = 'main' | 'assault' | 'options' | 'debug';
   let currentView: MenuView = 'main';
+  let selectedEra: AssaultEra = 'gcw';
   let selectedMap: AssaultMapId = 'coruscant';
   let selectedFaction: AssaultFaction = 'alliance';
   let selectedShip: ShipVariant = 'starfighter';
 
   const renderAssaultShips = () => {
-    const opts = ASSAULT_SHIPS.filter((s) => s.faction === selectedFaction);
-    if (!opts.some((o) => o.variant === selectedShip)) selectedShip = opts[0].variant;
+    const opts = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction);
+    if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
     saShipCards.innerHTML = opts.map((o) => `
       <button class="saCard ${o.variant === selectedShip ? 'active' : ''}" data-ship="${o.variant}">
         <div class="saCardTitle">${o.name}</div>
@@ -122,6 +128,48 @@ updatePadStatus();
       b.addEventListener('click', (e) => {
         e.stopPropagation();
         selectedShip = b.dataset.ship as ShipVariant;
+        renderAssaultShips();
+      });
+    });
+  };
+
+  const renderAssaultFactions = () => {
+    const eraMeta = ASSAULT_ERAS.find((e) => e.id === selectedEra) ?? ASSAULT_ERAS[0];
+    const allShips = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === 'alliance').map((s) => s.name).join(' / ');
+    const empShips = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === 'empire').map((s) => s.name).join(' / ');
+    saFactionCards.innerHTML = `
+      <button class="saCard ${selectedFaction === 'alliance' ? 'active' : ''}" data-faction="alliance">
+        <div class="saCardTitle">${eraMeta.allianceName}</div>
+        <div class="saCardSub">${allShips}</div>
+      </button>
+      <button class="saCard ${selectedFaction === 'empire' ? 'active' : ''}" data-faction="empire">
+        <div class="saCardTitle">${eraMeta.empireName}</div>
+        <div class="saCardSub">${empShips}</div>
+      </button>
+    `;
+    saFactionCards.querySelectorAll<HTMLButtonElement>('[data-faction]').forEach((b) => {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectedFaction = b.dataset.faction as AssaultFaction;
+        renderAssaultFactions();
+        renderAssaultShips();
+      });
+    });
+  };
+
+  const renderAssaultEras = () => {
+    saEraCards.innerHTML = ASSAULT_ERAS.map((e) => `
+      <button class="saCard ${e.id === selectedEra ? 'active' : ''}" data-era="${e.id}">
+        <div class="saCardTitle">${e.name}</div>
+        <div class="saCardSub">${e.subtitle}</div>
+      </button>
+    `).join('');
+    saEraCards.querySelectorAll<HTMLButtonElement>('[data-era]').forEach((b) => {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectedEra = b.dataset.era as AssaultEra;
+        renderAssaultEras();
+        renderAssaultFactions();
         renderAssaultShips();
       });
     });
@@ -143,18 +191,9 @@ updatePadStatus();
     });
   };
 
-  saFactionCards.querySelectorAll<HTMLButtonElement>('[data-faction]').forEach((b) => {
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      selectedFaction = b.dataset.faction as AssaultFaction;
-      saFactionCards.querySelectorAll<HTMLButtonElement>('[data-faction]').forEach((x) => {
-        x.classList.toggle('active', x.dataset.faction === selectedFaction);
-      });
-      renderAssaultShips();
-    });
-  });
-
+  renderAssaultEras();
   renderAssaultMaps();
+  renderAssaultFactions();
   renderAssaultShips();
 
   const activeContainer = (): HTMLElement =>
@@ -184,7 +223,9 @@ updatePadStatus();
     optionsView.style.display = v === 'options' ? 'block' : 'none';
     debugView.style.display = v === 'debug' ? 'block' : 'none';
     if (v === 'assault') {
+      renderAssaultEras();
       renderAssaultMaps();
+      renderAssaultFactions();
       renderAssaultShips();
     }
     selectMenu(0);
@@ -225,7 +266,7 @@ updatePadStatus();
   const launchAssault = () => {
     setView('main');
     launchWithBattlefrontZoom(selectedMap, () => {
-      game.startStarshipAssault(selectedMap, selectedFaction, selectedShip);
+      game.startStarshipAssault(selectedMap, selectedFaction, selectedShip, selectedEra);
     });
   };
 
@@ -408,7 +449,9 @@ updatePadStatus();
     arSub.textContent = `Starship Assault / ${st.mapName}`;
     arAllScore.textContent = String(st.allianceTickets);
     arEmpScore.textContent = String(st.empireTickets);
-    const winLabel = st.winner === 'alliance' ? 'Rebel Alliance / Republic' : 'Galactic Empire';
+    if (arAllLabel) arAllLabel.textContent = st.allianceName || 'Alliance';
+    if (arEmpLabel) arEmpLabel.textContent = st.empireName || 'Empire';
+    const winLabel = st.winner === 'alliance' ? (st.allianceName || 'Rebel Alliance') : (st.empireName || 'Galactic Empire');
     arStats.textContent = `${winLabel} wins the battle. Your score: ${st.playerKills} kills, ${st.playerDeaths} deaths.`;
     assaultResult.style.display = 'flex';
   };

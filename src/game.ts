@@ -19,7 +19,7 @@ import { Ship, ShipVariant } from './vehicles/ship';
 import { HoverCraft, Podracer, SpeederBike } from './vehicles/hover';
 import { Duelist, EnemyManager } from './ai/enemies';
 import { Order66Mission } from './missions/order66';
-import { AssaultFaction, AssaultMapId, AssaultStatus, StarshipAssaultMode } from './modes/starshipAssault';
+import { AssaultEra, AssaultFaction, AssaultMapId, AssaultStatus, StarshipAssaultMode } from './modes/starshipAssault';
 import { HUD } from './ui/hud';
 import { ResearchLog } from './research/events';
 
@@ -119,6 +119,12 @@ export class Game {
     this.ships.push(new Ship(this, SPAWNS.ywing.x, SPAWNS.ywing.z, SPAWNS.ywing.yaw, 'ywing'));
     this.ships.push(new Ship(this, SPAWNS.tieBomber.x, SPAWNS.tieBomber.z, SPAWNS.tieBomber.yaw, 'tie_bomber'));
     this.ships.push(new Ship(this, SPAWNS.ship.x - 16, SPAWNS.ship.z + 22, -Math.PI * 0.25, 'arc170'));
+    // Clone Wars era playable starfighters (parked off-island/hidden until Starship Assault Clone Wars era!)
+    const cwVWing = new Ship(this, SPAWNS.awing.x + 14, SPAWNS.awing.z + 10, SPAWNS.awing.yaw, 'vwing');
+    const cwVulture = new Ship(this, SPAWNS.tieInterceptor.x + 14, SPAWNS.tieInterceptor.z + 10, SPAWNS.tieInterceptor.yaw, 'vulture');
+    const cwFirespray = new Ship(this, SPAWNS.tieBomber.x + 14, SPAWNS.tieBomber.z + 10, SPAWNS.tieBomber.yaw, 'firespray');
+    cwVWing.group.visible = cwVulture.group.visible = cwFirespray.group.visible = false;
+    this.ships.push(cwVWing, cwVulture, cwFirespray);
     this.enemies = new EnemyManager(this);
     this.space = new SpaceSector(this);
     this.phys.hangarFloorHook = (x, z, fromY) => {
@@ -184,7 +190,7 @@ export class Game {
   }
 
   // ------------------------------------------------------------------ Starship Assault Mode (Battlefront II style)
-  startStarshipAssault(mapId: AssaultMapId, faction: AssaultFaction, variant: ShipVariant) {
+  startStarshipAssault(mapId: AssaultMapId, faction: AssaultFaction, variant: ShipVariant, era: AssaultEra = 'gcw') {
     if (this.order66?.active) this.order66.exit();
     this.forceFoot();
     this.scorch.clear();
@@ -193,13 +199,13 @@ export class Game {
     this.world.sky.visible = false;
     for (const c of this.cars) c.group.visible = false;
     for (const hv of this.hovers) hv.group.visible = false;
-    this.assault.enter(mapId, faction, variant);
-    this.cinematic.setEnvPreset(mapId);
+    this.assault.enter(mapId, faction, variant, era);
+    this.cinematic.setEnvPreset(mapId === 'death_star' ? 'coruscant' : mapId);
     // Battlefront 2015 selective bloom (high threshold on bright daylight maps so only HDR lasers/engines/emissives bloom)
-    const bloomStrength = mapId === 'coruscant' ? 0.56 : mapId === 'kamino' ? 0.48 : mapId === 'hoth' ? 0.22 : 0.26;
+    const bloomStrength = mapId === 'coruscant' || mapId === 'death_star' ? 0.56 : mapId === 'kamino' ? 0.48 : mapId === 'hoth' ? 0.22 : 0.26;
     const bloomThresh = mapId === 'hoth' ? 1.28 : mapId === 'scarif' ? 1.24 : 0.86;
     this.cinematic.setBloom(true, bloomStrength, 0.38, bloomThresh);
-    this.research.log('assault_start', { mapId, faction, variant });
+    this.research.log('assault_start', { mapId, faction, variant, era });
   }
 
   exitStarshipAssault(restoreMeridian = true) {
@@ -215,8 +221,9 @@ export class Game {
       for (const c of this.cars) c.group.visible = true;
       for (const hv of this.hovers) hv.group.visible = true;
       for (const s of this.ships) {
-        s.group.visible = true;
-        s.resetHome();
+        const isCwExtra = s.variant === 'vwing' || s.variant === 'vulture' || s.variant === 'firespray';
+        s.group.visible = !isCwExtra;
+        if (!isCwExtra) s.resetHome();
       }
       this.player.place(SPAWNS.player.x, SPAWNS.player.z, SPAWNS.player.yaw);
       this.player.respawnPoint.set(SPAWNS.player.x, 0, SPAWNS.player.z);
@@ -810,7 +817,16 @@ export class Game {
       this.space.update(dt);
       if (this.order66.active) this.order66.update(dt);
     }
-    this.bolts.update(dt, this.boltCollide, (b) => this.fx.burst(b.pos, b.team === 'enemy' ? 0xff6040 : 0x80ff90, 6, 3, { life: 0.3 }));
+    this.bolts.update(
+      dt,
+      this.boltCollide,
+      (b) => this.fx.burst(b.pos, b.team === 'enemy' ? 0xff6040 : 0x80ff90, 6, 3, { life: 0.3 }),
+      (mPos) => {
+        // High-visibility proton torpedo glowing cyan-white comet streak!
+        this.fx.burst(mPos, 0x70f0ff, 2, 1.4, { life: 0.55, gravity: 0, drag: 1.5 });
+        this.fx.burst(mPos, 0xffffff, 1, 0.6, { life: 0.32, gravity: 0, drag: 2.0 });
+      },
+    );
     this.fx.update(dt);
     this.scorch.update(dt);
     if (!this.order66.active && !this.assault.active) {
@@ -888,7 +904,12 @@ export class Game {
     this.audio.grind(p.mode === 'skate' && !!this.skate.grind && dt > 0);
     const hv = p.mode === 'hover' ? this.activeHover : null;
     const jetOn = (p.mode === 'ship' && this.ship.state === 'flying') || !!hv;
-    this.audio.shipEngine(jetOn && dt > 0, hv ? hv.speed * 1.8 : this.ship.speed, hv ? hv.boosting : this.ship.boosting);
+    (this.audio.shipEngine as (on: boolean, spd: number, boost: boolean, variant?: string) => void)(
+      jetOn && dt > 0,
+      hv ? hv.speed * 1.8 : this.ship.speed,
+      hv ? hv.boosting : this.ship.boosting,
+      p.mode === 'ship' ? this.ship.variant : undefined,
+    );
     this.audio.speedForce(p.mode === 'foot' && dt > 0 ? p.flashIntensity : 0);
     if (p.mode !== 'skate' || dt === 0) {
       this.audio.skateRoll(0, false);

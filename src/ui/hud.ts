@@ -457,17 +457,19 @@ export class HUD {
       const empPct = Math.max(0, Math.min(100, (st.empireTickets / Math.max(1, st.maxTickets)) * 100));
       const allYou = st.playerFaction === 'alliance' ? ' (YOU)' : '';
       const empYou = st.playerFaction === 'empire' ? ' (YOU)' : '';
+      const allLabel = (st.allianceName || 'Alliance').toUpperCase();
+      const empLabel = (st.empireName || 'Empire').toUpperCase();
       this.set('assaultBar', `
         <div class="abHead"><span>${st.mapName}</span><span>${st.objectiveLabel}</span></div>
         <div class="abRow">
           <div class="abSide all">
-            <div class="abLabel" style="color:#6ce6ff">ALLIANCE${allYou}</div>
+            <div class="abLabel" style="color:#6ce6ff">${allLabel}${allYou}</div>
             <div class="abTrack"><i style="width:${allPct.toFixed(1)}%;background:linear-gradient(90deg,#1e88e5,#5ef0ff);box-shadow:0 0 10px #38d4ff"></i></div>
             <div class="abCount" style="color:#78f0ff">${st.allianceTickets}</div>
           </div>
           <div class="abVs">VS</div>
           <div class="abSide emp">
-            <div class="abLabel" style="color:#ff7266">EMPIRE${empYou}</div>
+            <div class="abLabel" style="color:#ff7266">${empLabel}${empYou}</div>
             <div class="abTrack"><i style="width:${empPct.toFixed(1)}%;background:linear-gradient(90deg,#ff5640,#d61c2c);box-shadow:0 0 10px #ff4848"></i></div>
             <div class="abCount" style="color:#ff7868">${st.empireTickets}</div>
           </div>
@@ -614,6 +616,7 @@ export class HUD {
     let altNote = space?.inSpace ? 'ORBIT' : alt > 320 ? `ALT ${alt} m / SPACE` : `ALT ${alt} m`;
     if (inAssault) {
       if (this.game.assault.mapId === 'coruscant') altNote = 'ORBITAL SPACE';
+      else if (this.game.assault.mapId === 'death_star') altNote = s.pos.y < -2 ? `TRENCH | ${Math.max(1, alt)} m` : `SURFACE | ${Math.max(0, alt)} m`;
       else if (this.game.assault.waterSprayIntensity > 0.12) altNote = `WAVE SKIM | ${Math.max(1, alt)} m`;
       else altNote = `ALT ${Math.max(0, alt)} m`;
     }
