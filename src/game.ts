@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Input, PAD } from './core/input';
 import { CameraRig } from './core/camera';
 import { Audio } from './core/audio';
+import { CinematicFX } from './core/cinematicFx';
 import { distPointSeg3, segSegDist } from './core/math';
 import { Terrain, WATER_LEVEL, WORLD_HALF } from './world/terrain';
 import { Physics } from './world/physics';
@@ -33,6 +34,7 @@ export class Game {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
   camera: THREE.PerspectiveCamera;
+  cinematic!: CinematicFX;
   input: Input;
   cam: CameraRig;
   audio = new Audio();
@@ -82,11 +84,13 @@ export class Game {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.96;
-    this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 9000);
+    this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 14000);
+    this.cinematic = new CinematicFX(this.renderer, this.scene, this.camera, this.input.isMobile);
     window.addEventListener('resize', () => {
       this.renderer.setSize(innerWidth, innerHeight);
       this.camera.aspect = innerWidth / innerHeight;
       this.camera.updateProjectionMatrix();
+      this.cinematic.resize(innerWidth, innerHeight);
     });
 
     this.terrain = prebuiltTerrain ?? new Terrain();
@@ -190,6 +194,11 @@ export class Game {
     for (const c of this.cars) c.group.visible = false;
     for (const hv of this.hovers) hv.group.visible = false;
     this.assault.enter(mapId, faction, variant);
+    this.cinematic.setEnvPreset(mapId);
+    // Battlefront 2015 selective bloom (high threshold on bright daylight maps so only HDR lasers/engines/emissives bloom)
+    const bloomStrength = mapId === 'coruscant' ? 0.56 : mapId === 'kamino' ? 0.48 : mapId === 'hoth' ? 0.22 : 0.26;
+    const bloomThresh = mapId === 'hoth' ? 1.28 : mapId === 'scarif' ? 1.24 : 0.86;
+    this.cinematic.setBloom(true, bloomStrength, 0.38, bloomThresh);
     this.research.log('assault_start', { mapId, faction, variant });
   }
 
@@ -198,6 +207,8 @@ export class Game {
     this.forceFoot();
     this.scorch.clear();
     this.assault.exit();
+    this.cinematic.setEnvPreset('default');
+    this.cinematic.setBloom(false);
     if (restoreMeridian) {
       for (const o of this.islandObjects) o.visible = true;
       this.world.sky.visible = true;
@@ -759,7 +770,7 @@ export class Game {
       }
     }
     this.visuals(running && this.hitStopT <= 0 ? dt : 0);
-    this.renderer.render(this.scene, this.camera);
+    this.cinematic.render();
     inp.endFrame();
   }
 

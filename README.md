@@ -35,7 +35,8 @@
 
 | Mode / Activity | Inspired by | Highlights |
 |---|---|---|
-| **Map 1 — Order 66: Escape to the Ice Moon** | *Jedi Fallen Order* · *2003 Clone Wars* | 5-act story escape with **auto-saving checkpoints**: Burning Jedi Temple in rain & red sunset → Gritty Cyberpunk City (**Speeder Bike**) → Bioluminescent Alien Jungle (**velocity-aligned rain**, storm lightning, **ARC-170 Starfighter**) → Orbital Space Battle → Abandoned Ice Moon Sanctuary & **Holocron**. |
+| **Starship Assault (4 Maps)** | *Star Wars Battlefront (2015 / II)* · *Rogue Squadron II* · *Fate of the Galaxy* | Choose **Map -> Faction -> Starfighter** across **Battle over Coruscant** (skybox city-planet, ISD vs Mon Calamari Home One), **Hoth Rebel Outpost** (Echo Base Ion Cannon & marching AT-AT Walkers), **Scarif Tropical Islands** (GLSL tropical ocean, Citadel Tower, AT-ACTs & Shield Gate), and **Kamino: Tipoca City** (animated 3D stormy ocean waves, wave-skim water spray & lens droplets). Full PBR models, HDR reflections, UnrealBloom post-processing, and 35 vs 35 ticket attrition. |
+| **Order 66: Escape to the Ice Moon** | *Jedi Fallen Order* · *2003 Clone Wars* | 5-act story escape with **auto-saving checkpoints**: Burning Jedi Temple in rain & red sunset -> Gritty Cyberpunk City (**Speeder Bike**) -> Bioluminescent Alien Jungle (**velocity-aligned rain**, storm lightning, **ARC-170 Starfighter**) -> Orbital Space Battle -> Abandoned Ice Moon Sanctuary & **Holocron**. |
 | **Lightsaber Combat & 5 Force Powers** | *Jedi Academy* ([jka-web](https://github.com/Virtastic/jka-web)) · *Batman: Arkham Knight* · *The Force Unleashed* | Arkham freeflow magnetic leap + JKA 8-way 3-hit directional combos, **Dual-Blade Lightsaber Staff**, block + zoom, 5 selectable Force Powers (**Flash Speed**, **Force Push**, **Force Grab** w/ mid-air ragdoll spin, throw damage & 3-stage push-up recovery, **Boomerang Saber Throw**, **Glowing Force Lightning**), and ragdoll enemy collapses. |
 | **Multi-Capital-Ship Space Battle & Hangars** | *Battlefront II (2005 / 2017)* · *Rogue Squadron* ([red_two](https://github.com/gminustwo/red_two)) | **2 Imperial Star Destroyers + 2 Escort Frigates** vs. **2 Alliance Cruisers** & 22 AI fighters. Fly straight into illuminated **landable Hangar Bays**, board parked faction ships (**X-Wing w/ S-foils**, **A-Wing**, **Y-Wing**, **ARC-170**, **TIE Interceptor**, **TIE Bomber**), breach the **Blast Door**, destroy the **Reactor Core**, and escape before the **20-second red-alert meltdown**! |
 | **Meridian Isle Open World — Skate & Racing** | *Skater XL* · *Skate 3* ([skate-3-rust-engine](https://github.com/SK8-ENGINE/skate-3-rust-engine)) · [LibreCorsa](https://github.com/librecorsa/librecorsa) · *Episode I: Racer* | Realistic Skater XL (2-stick) / Skate 3 (1-stick) flips & 12 grabs, **Corvette C5.R GT3** (ACC-style telemetry HUD), **Speeder Bike** & **Podracer** (sideways tilt, overheat flames/explosion & hold-to-repair droids), 32 m **Grand Temple Ruins**, and interactive Fast-Travel Map. |
@@ -50,7 +51,7 @@ npm run dev        # local dev server at http://localhost:5173
 npm run build      # production build in dist/
 ```
 
-- **Android APK**: Download the latest signed `Escape-Order-42.apk` from [Releases](https://github.com/Luuke42/order42/releases/latest) — includes built-in one-tap in-app auto-updating and full on-screen mobile touch controls (or Bluetooth/USB gamepad support).
+- **Android APK**: Download the latest `Escape-Order-42.apk` from [Releases](https://github.com/Luuke42/order42/releases/latest) once. All future updates download and apply seamlessly in-app via HTTPS `web-bundle.zip` OTA updates (no sideloading or Secure Mode toggling required).
 
 ## Controls
 
@@ -72,6 +73,7 @@ android/             Native Android WebView wrapper + FileProvider auto-update A
 .github/workflows/   Automated Android APK build & GitHub Releases workflow
 public/
   icons/             Glowing lightsaber app icon, favicon & menu backdrop
+  assets/fotg/       Fate of the Galaxy (FSO) PBR starfighters, ISD, MC80 Home One, CR90, AT-AT & Coruscant skybox
   assets/ual/        Quaternius Universal Animation Library (CC0) rigged humanoid + animations
   assets/v5r/        Speed Dreams Corvette C5.R (Vulture V5.R) GT3 mesh (FAL 1.3)
 src/
@@ -91,6 +93,7 @@ src/
 
 - **Code:** GNU AGPL-3.0-or-later ([LICENSE](LICENSE))
 - **Character & Animations:** CC0 1.0 (Quaternius Universal Animation Library)
+- **Starfighter, Capital Ship & AT-AT PBR Assets:** [Fate of the Galaxy](https://www.fateofthegalaxy.net/) (FreeSpace 2 Open Total Conversion community artists — converted from POF/DDS to glTF 2.0 PBR)
 - **GT3 Corvette C5.R (`Vulture V5.R`) Mesh:** Free Art License 1.3 (Speed Dreams / `Luuke42/omegasim`)
 - **Documentation:** CC-BY-4.0 · Procedural geometry & audio: CC0
 

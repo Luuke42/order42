@@ -1,6 +1,7 @@
 import { Game, SpawnKind, TeleportZone } from './game';
 import { loadAvatarAssets } from './entities/avatar';
 import { loadV5RCarAssets } from './entities/v5rCarMesh';
+import { loadFotgAssets } from './entities/fotgModels';
 import { Order66Mission } from './missions/order66';
 import { ASSAULT_MAPS, ASSAULT_SHIPS, AssaultFaction, AssaultMapId, AssaultStatus } from './modes/starshipAssault';
 import type { ShipVariant } from './vehicles/ship';
@@ -69,11 +70,17 @@ updatePadStatus();
   let game: Game;
   try {
     const assetBase = (window as unknown as { __ASSET_BASE__?: string }).__ASSET_BASE__ ?? '';
-    setProgress(4, 'Loading animated character (CC0 glTF)…');
+    setProgress(4, 'Loading animated character (CC0 glTF)...');
     await loadAvatarAssets(`${assetBase}assets/ual/AnimationLibrary_Godot_Standard.gltf`, (r) => {
-      setProgress(4 + r * 22, 'Loading animated character (CC0 glTF)…');
+      setProgress(4 + r * 14, 'Loading animated character (CC0 glTF)...');
     });
-    setProgress(28, 'Loading GT3 Corvette C5.R (Speed Dreams)…');
+    setProgress(19, 'Loading Fate of the Galaxy PBR starfighters & capital fleet...');
+    try {
+      await loadFotgAssets(`${assetBase}assets/fotg/`, (r) => {
+        setProgress(19 + r * 11, 'Loading Fate of the Galaxy PBR starfighters & capital fleet...');
+      });
+    } catch (e) { console.warn('FotG asset fallback:', e); }
+    setProgress(30, 'Loading GT3 Corvette C5.R (Speed Dreams)...');
     try { await loadV5RCarAssets(`${assetBase}assets/v5r/`); } catch (e) { console.warn('V5R load fallback:', e); }
     game = await Game.create(document.getElementById('game') as HTMLCanvasElement, setProgress);
   } catch (err) {

@@ -12,6 +12,7 @@ import {
   FoilPivot,
 } from '../entities/shipMeshes';
 import { buildArc170Mesh } from '../entities/arc170Mesh';
+import { buildFotgFighterMesh } from '../entities/fotgModels';
 
 export interface LockableTarget {
   pos: THREE.Vector3;
@@ -150,12 +151,14 @@ export class Ship {
     this.home = { x, z, yaw };
 
     const built =
-      variant === 'awing' ? buildAWingMesh() :
-      variant === 'tie_interceptor' ? buildTieInterceptorMesh({ eliteStripe: false }) :
-      variant === 'ywing' ? buildYWingMesh() :
-      variant === 'tie_bomber' ? buildTieBomberMesh() :
-      variant === 'arc170' ? buildArc170Mesh() :
-      buildXWingMesh();
+      buildFotgFighterMesh(variant) ?? (
+        variant === 'awing' ? buildAWingMesh() :
+        variant === 'tie_interceptor' ? buildTieInterceptorMesh({ eliteStripe: false }) :
+        variant === 'ywing' ? buildYWingMesh() :
+        variant === 'tie_bomber' ? buildTieBomberMesh() :
+        variant === 'arc170' ? buildArc170Mesh() :
+        buildXWingMesh()
+      );
 
     this.model = built.model;
     this.engines = built.engines;
