@@ -1000,9 +1000,22 @@ interface AssaultVisualBolt {
   color: number;
 }
 
+interface AtAtHeadSkin {
+  mesh: THREE.Mesh;
+  posAttr: THREE.BufferAttribute;
+  indices: Uint32Array;
+  restPos: Float32Array; // 3 floats per head vertex
+  weights: Float32Array; // 0..1 smooth neck-bellows weight
+  pivotY: number;
+  pivotZ: number;
+  lastYaw: number;
+  lastPitch: number;
+}
+
 interface AtAtWalker {
   group: THREE.Group;
   headPivot: THREE.Group | null;
+  headSkin: AtAtHeadSkin | null;
   legs: { hip: THREE.Group; knee: THREE.Group; phase: number }[];
   isFotg: boolean;
   muzzleZOffset: number;
@@ -1010,6 +1023,10 @@ interface AtAtWalker {
   chinFlashT: number;
   pos: THREE.Vector3;
   homeZ: number;
+  baseYaw: number;
+  headYaw: number;
+  headPitch: number;
+  preferredObjIds: string[];
   walkPhase: number;
   fireCD: number;
   alive: boolean;
@@ -3892,6 +3909,7 @@ export class StarshipAssaultMode {
     const chinFlashes: THREE.Sprite[] = [];
 
     let headPivot: THREE.Group | null = null;
+    let headSkin: AtAtHeadSkin | null = null;
     const legs: AtAtWalker['legs'] = [];
     let isFotg = false;
     let muzzleZOffset = 46;
@@ -3902,19 +3920,66 @@ export class StarshipAssaultMode {
       isFotg = true;
       muzzleZOffset = 29;
       fotgAtAt.scale.setScalar(1.32);
+
+      // Build smooth accordion-neck head articulation on the FotG mesh so the head pitches DOWN
+      // from its default sky-staring rest pose and tracks Echo Base's Shield Generators & Ion Cannon!
+      fotgAtAt.traverse((obj) => {
+        if (headSkin || !(obj as THREE.Mesh).isMesh) return;
+        const m = obj as THREE.Mesh;
+        m.geometry = m.geometry.clone();
+        const posAttr = m.geometry.getAttribute('position') as THREE.BufferAttribute;
+        if (!posAttr) return;
+        const idxList: number[] = [];
+        const restList: number[] = [];
+        const wList: number[] = [];
+        for (let vi = 0; vi < posAttr.count; vi++) {
+          const vx = posAttr.getX(vi);
+          const vy = posAttr.getY(vi);
+          const vz = posAttr.getZ(vi);
+          // Neck bellows spans z = 14.9..17.0, armored head z > 17.0 (all strictly above y > -5.5; legs sit below)
+          if (vz > 14.9 && vy > -5.5) {
+            const w = smoothstep(14.9, 17.0, vz);
+            if (w > 1e-4) {
+              idxList.push(vi);
+              restList.push(vx, vy, vz);
+              wList.push(w);
+            }
+          }
+        }
+        if (idxList.length > 0) {
+          headSkin = {
+            mesh: m,
+            posAttr,
+            indices: new Uint32Array(idxList),
+            restPos: new Float32Array(restList),
+            weights: new Float32Array(wList),
+            pivotY: -0.8,
+            pivotZ: 15.6,
+            lastYaw: 99,
+            lastPitch: 99,
+          };
+        }
+      });
+
+      // Apply immediate forward/downward attack pitch before computing ground bounding box
+      if (headSkin) {
+        this.applyAtAtHeadPose(headSkin, 0, 0.08);
+        (headSkin as AtAtHeadSkin).mesh.geometry.computeVertexNormals();
+      }
+
       fotgAtAt.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(fotgAtAt);
       // Lift cleanly so feet rest squarely on hothHeightAt(x, z)
       fotgAtAt.position.y = -box.min.y;
       walker.add(fotgAtAt);
 
-      neckTargetRing.position.set(0, 43.5, 13.5);
+      neckTargetRing.position.set(0, 41.5, 13.5);
       walker.add(neckTargetRing);
 
-      // Dual crimson chin-cannon muzzle flash sprites aligned to FotG AT-AT head
+      // Dual crimson chin-cannon muzzle flash sprites (positioned dynamically onto live head muzzles)
       for (const s of [-1, 1]) {
         const sp = new THREE.Sprite(chinFlashMat);
-        sp.position.set(s * 2.5, 38.8, 29.2);
+        sp.position.set(s * 2.5, 34.5, 29.0);
         sp.scale.set(9.5, 9.5, 1);
         sp.visible = false;
         walker.add(sp);
@@ -4075,10 +4140,17 @@ export class StarshipAssaultMode {
 
     parent.add(walker);
 
+    const preferredTargets: string[][] = [
+      ['hoth-ion-cannon', 'hoth-gen-alpha', 'hoth-gen-beta'], // Blizzard 1 (west) -> Ion Cannon first
+      ['hoth-gen-alpha', 'hoth-gen-beta', 'hoth-ion-cannon'], // Blizzard 2 (center) -> Shield Generator Alpha
+      ['hoth-gen-beta', 'hoth-gen-alpha', 'hoth-ion-cannon'], // Blizzard 3 (east) -> Shield Generator Beta
+    ];
+
     const walkerPos = new THREE.Vector3(x, y, z);
     const walkerData: AtAtWalker = {
       group: walker,
       headPivot,
+      headSkin,
       legs,
       isFotg,
       muzzleZOffset,
@@ -4086,6 +4158,10 @@ export class StarshipAssaultMode {
       chinFlashT: 0,
       pos: walkerPos,
       homeZ: z,
+      baseYaw: Math.PI,
+      headYaw: 0,
+      headPitch: 0.08,
+      preferredObjIds: preferredTargets[idx % preferredTargets.length],
       walkPhase: idx * 1.9,
       fireCD: 1.2 + idx * 0.85,
       alive: true,
@@ -4129,8 +4205,84 @@ export class StarshipAssaultMode {
     });
   }
 
+  /**
+   * Smoothly rotate the FotG AT-AT's head vertices at its accordion neck bellows:
+   * corrects the +25 deg upward rest pose of atat.glb and aims dynamically at Echo Base targets!
+   */
+  private applyAtAtHeadPose(skin: AtAtHeadSkin, yaw: number, pitchDown: number): void {
+    if (Math.abs(yaw - skin.lastYaw) < 0.004 && Math.abs(pitchDown - skin.lastPitch) < 0.004) return;
+    skin.lastYaw = yaw;
+    skin.lastPitch = pitchDown;
+    // +0.98 rad (~56 deg) downward correction levels out the steep upward rest pose of atat.glb!
+    const totalPitch = 0.98 + pitchDown;
+    const { posAttr, indices, restPos, weights, pivotY, pivotZ } = skin;
+    const n = indices.length;
+    for (let i = 0; i < n; i++) {
+      const w = weights[i];
+      const rx = restPos[i * 3];
+      const ry = restPos[i * 3 + 1] - pivotY;
+      const rz = restPos[i * 3 + 2] - pivotZ;
+
+      const p = totalPitch * w;
+      const cp = Math.cos(p);
+      const sp = Math.sin(p);
+      // Pitch downward around +X (for +Z forward, +p tilts nose down)
+      const py = ry * cp - rz * sp;
+      const pz = ry * sp + rz * cp;
+
+      const yw = yaw * w;
+      const cy = Math.cos(yw);
+      const sy = Math.sin(yw);
+      // Yaw around +Y
+      const fx = rx * cy + pz * sy;
+      const fz = -rx * sy + pz * cy;
+
+      posAttr.setXYZ(indices[i], fx, py + pivotY, fz + pivotZ);
+    }
+    posAttr.needsUpdate = true;
+  }
+
+  private getAtAtMuzzleWorld(w: AtAtWalker, side: number, out: THREE.Vector3): THREE.Vector3 {
+    if (w.headSkin) {
+      const totalPitch = 0.98 + w.headPitch;
+      const rx = side * 1.9;
+      const ry = 11.1 - w.headSkin.pivotY;
+      const rz = 25.8 - w.headSkin.pivotZ;
+      const cp = Math.cos(totalPitch);
+      const sp = Math.sin(totalPitch);
+      const py = ry * cp - rz * sp;
+      const pz = ry * sp + rz * cp;
+      const cy = Math.cos(w.headYaw);
+      const sy = Math.sin(w.headYaw);
+      out.set(
+        rx * cy + pz * sy,
+        py + w.headSkin.pivotY,
+        -rx * sy + pz * cy + w.headSkin.pivotZ,
+      );
+      w.headSkin.mesh.updateMatrixWorld(true);
+      out.applyMatrix4(w.headSkin.mesh.matrixWorld);
+      return out;
+    }
+    return out.set(w.pos.x + side * 2.6, w.pos.y + 39.2, w.pos.z - w.muzzleZOffset);
+  }
+
+  private pickAtAtTarget(w: AtAtWalker): AssaultObjective | null {
+    const objs = this.mapObjectives.hoth ?? [];
+    for (let p = 0; p < w.preferredObjIds.length; p++) {
+      const wantId = w.preferredObjIds[p];
+      for (let k = 0; k < objs.length; k++) {
+        if (objs[k].id === wantId && objs[k].alive) return objs[k];
+      }
+    }
+    // Fallback to any alive Alliance objective on Hoth
+    for (let k = 0; k < objs.length; k++) {
+      if (objs[k].faction === 'alliance' && objs[k].alive) return objs[k];
+    }
+    return null;
+  }
+
   private updateHoth(dt: number): void {
-    // 1. Animate 3 towering AT-AT Walkers striding North & firing bright red twin chin lasers
+    // 1. Animate 3 towering AT-AT Walkers striding North, swiveling heads onto Shield Generators & Ion Cannon, and bombarding them!
     for (let i = 0; i < this.hothWalkers.length; i++) {
       const w = this.hothWalkers[i];
       if (w.alive) {
@@ -4139,16 +4291,47 @@ export class StarshipAssaultMode {
         w.pos.y = hothHeightAt(w.pos.x, w.pos.z);
         w.walkPhase += dt * 1.25;
 
+        // Pick live Shield Generator or Planetary Ion Cannon target
+        const targetObj = this.pickAtAtTarget(w);
+        if (targetObj) {
+          _v7.copy(targetObj.pos);
+        } else {
+          _v7.set(0, hothHeightAt(0, -455) + 18, -455);
+        }
+
+        // Compute horizontal yaw & downward pitch from AT-AT head to its assigned Echo Base target
+        const headWorldY = w.pos.y + 38.0;
+        const dx = _v7.x - w.pos.x;
+        const dy = _v7.y - headWorldY;
+        const dz = _v7.z - (w.pos.z - 18);
+        const horizDist = Math.max(10, Math.hypot(dx, dz));
+        const worldAimYaw = Math.atan2(dx, dz);
+        // Delta yaw relative to walker's +Z forward (walker.rotation.y = Math.PI -> faces -Z)
+        let relYaw = worldAimYaw - w.baseYaw;
+        while (relYaw > Math.PI) relYaw -= Math.PI * 2;
+        while (relYaw < -Math.PI) relYaw += Math.PI * 2;
+        const wantHeadYaw = clamp(relYaw, -0.58, 0.58);
+        // Positive pitchDown tilts AT-AT head nose DOWN toward low Shield Generators
+        const wantHeadPitch = clamp(-Math.atan2(dy, horizDist), -0.18, 0.34);
+
+        w.headYaw = lerp(w.headYaw, wantHeadYaw, Math.min(1, dt * 2.8));
+        w.headPitch = lerp(w.headPitch, wantHeadPitch, Math.min(1, dt * 2.8));
+
         w.group.position.copy(w.pos);
+        w.group.rotation.y = w.baseYaw;
         if (w.isFotg) {
           // Heavy mechanical stride rock, pitch & vertical cadence bob for the FotG AT-AT
           w.group.position.y += Math.abs(Math.sin(w.walkPhase * 2)) * 0.65;
           w.group.rotation.x = Math.sin(w.walkPhase * 2) * 0.022;
           w.group.rotation.z = Math.sin(w.walkPhase) * 0.026;
+          if (w.headSkin) {
+            this.applyAtAtHeadPose(w.headSkin, w.headYaw, w.headPitch);
+          }
         } else {
           w.group.position.y += Math.abs(Math.sin(w.walkPhase * 2)) * 0.55;
           if (w.headPivot) {
-            w.headPivot.rotation.y = Math.sin(w.walkPhase * 0.55) * 0.16;
+            w.headPivot.rotation.y = w.headYaw;
+            w.headPivot.rotation.x = w.headPitch;
           }
           for (let l = 0; l < w.legs.length; l++) {
             const leg = w.legs[l];
@@ -4158,38 +4341,59 @@ export class StarshipAssaultMode {
           }
         }
 
-        // Decay dual chin-cannon muzzle flash glow
+        // Decay dual chin-cannon muzzle flash glow (aligned to live swiveling chin barrels!)
         if (w.chinFlashT > 0) {
           w.chinFlashT = Math.max(0, w.chinFlashT - dt);
           const flashOn = w.chinFlashT > 0;
           const flashScale = 6.5 + (w.chinFlashT / 0.16) * 6.5;
+          w.group.updateMatrixWorld(true);
           for (let cf = 0; cf < w.chinFlashes.length; cf++) {
             w.chinFlashes[cf].visible = flashOn;
             w.chinFlashes[cf].scale.set(flashScale, flashScale, 1);
+            if (flashOn && w.headSkin) {
+              const side = cf === 0 ? -1 : 1;
+              this.getAtAtMuzzleWorld(w, side, _v5);
+              w.group.worldToLocal(_v5);
+              w.chinFlashes[cf].position.copy(_v5);
+            }
           }
         }
 
         // Keep objective target & collider synced with marching AT-AT body
         w.objRef.pos.set(w.pos.x, w.pos.y + 42, w.pos.z);
 
-        // Fire bright red twin heavy chin laser cannons toward Echo Base!
+        // Fire bright red twin heavy chin laser cannons directly at Shield Generators & Ion Cannon!
         w.fireCD -= dt;
         if (w.fireCD <= 0) {
-          w.fireCD = 1.9 + this.rnd() * 1.3;
-          w.chinFlashT = 0.16;
-          const aimX = (this.rnd() - 0.5) * 155;
-          const aimY = hothHeightAt(0, -455) + 18 + this.rnd() * 26;
-          const aimZ = -448;
+          w.fireCD = 1.65 + this.rnd() * 1.15;
+          w.chinFlashT = 0.18;
+          w.group.updateMatrixWorld(true);
+
+          const aimX = _v7.x + (this.rnd() - 0.5) * 10;
+          const aimY = _v7.y + (this.rnd() - 0.5) * 8;
+          const aimZ = _v7.z + (this.rnd() - 0.5) * 10;
+
           for (const side of [-1, 1]) {
-            _v1.set(w.pos.x + side * 2.6, w.pos.y + 39.2, w.pos.z - w.muzzleZOffset);
-            _v2.set(aimX + side * 2.2, aimY, aimZ).sub(_v1);
+            this.getAtAtMuzzleWorld(w, side, _v1);
+            _v2.set(aimX + side * 2.4, aimY, aimZ).sub(_v1);
             const dist = _v2.length();
-            const spd = 360;
+            const spd = 385;
             _v2.divideScalar(Math.max(1, dist)).multiplyScalar(spd);
-            this.spawnVisualBolt(_v1, _v2, 'empire', true, 0, 0xff2c24, dist / spd, 24, 3.1);
+            // Fire blazing twin crimson AT-AT bolts straight into the Shield Generator / Ion Cannon!
+            this.spawnVisualBolt(_v1, _v2, 'empire', true, 0, 0xff2820, dist / spd, 26, 3.4);
           }
-          _v1.set(w.pos.x, w.pos.y + 39.2, w.pos.z - w.muzzleZOffset);
-          this.game.fx.flash(_v1, 0xff3c30, 6.2, 0.14);
+
+          // Impact explosion burst, dark smoke & paced hull chip damage on the Shield Generator / Ion Cannon!
+          _v5.set(aimX, aimY, aimZ);
+          this.game.fx.flash(_v5, 0xff5a2c, 12, 0.24);
+          this.game.fx.burst(_v5, 0xff7c30, 14, 15, { life: 0.45, gravity: 5, drag: 1.8 });
+          this.game.fx.smoke(_v5, null, 2, { color: 0x22262c, life: 1.4, startSize: 3.5, endSize: 11, opacity: 0.55, spread: 4 });
+          if (targetObj && targetObj.alive && targetObj.hp > targetObj.maxHp * 0.25) {
+            targetObj.hp = Math.max(targetObj.maxHp * 0.25, targetObj.hp - 5);
+          }
+
+          this.getAtAtMuzzleWorld(w, 0, _v1);
+          this.game.fx.flash(_v1, 0xff3c30, 7.0, 0.16);
           this.extAudio.atatLaser?.(_v1);
         }
       } else if (w.fallT > 0 && w.fallT < 1) {
