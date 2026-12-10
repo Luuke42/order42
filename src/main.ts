@@ -51,6 +51,12 @@ const arReplayBtn = document.getElementById('arReplayBtn') as HTMLButtonElement;
 const arChangeBtn = document.getElementById('arChangeBtn') as HTMLButtonElement;
 const arMenuBtn = document.getElementById('arMenuBtn') as HTMLButtonElement;
 
+const assaultShipPicker = document.getElementById('assaultShipPicker')!;
+const rspSub = document.getElementById('rspSub')!;
+const rspShipCards = document.getElementById('rspShipCards')!;
+const rspShipStats = document.getElementById('rspShipStats')!;
+const rspDeployBtn = document.getElementById('rspDeployBtn') as HTMLButtonElement;
+
 const btnResume = document.getElementById('btnResume') as HTMLButtonElement;
 const btnO66Continue = document.getElementById('btnO66Continue') as HTMLButtonElement;
 const o66CpLabel = document.getElementById('o66CpLabel')!;
@@ -409,7 +415,7 @@ updatePadStatus();
 
   const resume = () => {
     game.audio.init();
-    if (!game.input.isMobile && !game.input.usingGamepad && !game.input.pad.connected) {
+    if (!assaultShipPickerOpen && !game.input.isMobile && !game.input.usingGamepad && !game.input.pad.connected) {
       game.input.requestLock();
     }
     menuOverlay.style.display = 'none';
@@ -427,6 +433,8 @@ updatePadStatus();
     galaxyFx.syncVisible();
     missionComplete.style.display = 'none';
     assaultResult.style.display = 'none';
+    assaultShipPickerOpen = false;
+    assaultShipPicker.style.display = 'none';
     game.setPaused(true);
     bfLoader.play(
       dest,
@@ -626,7 +634,84 @@ updatePadStatus();
     game.input.exitLock();
     missionComplete.style.display = 'flex';
   };
+  let assaultShipPickerOpen = false;
+  let respawnShipChoice: ShipVariant = 'starfighter';
+  let respawnShipOpts: typeof ASSAULT_SHIPS = [];
+
+  const renderRespawnPicker = () => {
+    rspShipCards.innerHTML = respawnShipOpts.map((o) => `
+      <button class="saCard ${respawnShipChoice === o.variant ? 'sel' : ''}" data-rsp-ship="${o.variant}" style="background-image:url('${shipImageUrl(o.variant)}')">
+        <span class="saCardTitle">${o.name}</span>
+        <span class="saCardSub">${o.role}</span>
+      </button>
+    `).join('');
+    const cur = respawnShipOpts.find((o) => o.variant === respawnShipChoice) ?? respawnShipOpts[0];
+    rspShipStats.textContent = cur ? `${cur.name} / ${cur.stats}` : '';
+    rspShipCards.querySelectorAll<HTMLButtonElement>('[data-rsp-ship]').forEach((b) => {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const v = b.dataset.rspShip as ShipVariant;
+        if (respawnShipChoice === v) {
+          confirmRespawnDeploy();
+        } else {
+          respawnShipChoice = v;
+          renderRespawnPicker();
+        }
+      });
+    });
+  };
+
+  const openRespawnPicker = (st: AssaultStatus) => {
+    respawnShipOpts = ASSAULT_SHIPS.filter((s) => s.era === st.era && s.faction === st.playerFaction);
+    const currentVar = game.assault.playerVariant;
+    respawnShipChoice = respawnShipOpts.some((s) => s.variant === currentVar)
+      ? currentVar
+      : (respawnShipOpts[0]?.variant ?? 'starfighter');
+    const facName = st.playerFaction === 'alliance' ? st.allianceName : st.empireName;
+    const remTickets = st.playerFaction === 'alliance' ? st.allianceTickets : st.empireTickets;
+    rspSub.textContent = `${st.mapName} / ${facName} / ${remTickets} Reinforcements Left`;
+    assaultShipPickerOpen = true;
+    game.input.exitLock();
+    renderRespawnPicker();
+    assaultShipPicker.style.display = 'flex';
+  };
+
+  const closeRespawnPicker = () => {
+    assaultShipPickerOpen = false;
+    assaultShipPicker.style.display = 'none';
+  };
+
+  const confirmRespawnDeploy = () => {
+    if (!assaultShipPickerOpen || !game.assault.active || !game.assault.awaitingShipSelect) return;
+    closeRespawnPicker();
+    selectedShip = respawnShipChoice;
+    game.assault.deployRespawnShip(respawnShipChoice);
+    if (!game.input.usingGamepad && !game.input.pad.connected && !game.input.isMobile) {
+      game.input.requestLock();
+    }
+  };
+
+  rspDeployBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    confirmRespawnDeploy();
+  });
+
+  game.onAssaultRespawnReady = (st: AssaultStatus) => {
+    openRespawnPicker(st);
+  };
+  game.onAssaultRespawnNav = (dir, confirm) => {
+    if (!assaultShipPickerOpen || respawnShipOpts.length === 0) return;
+    if (dir !== 0) {
+      const idx = Math.max(0, respawnShipOpts.findIndex((o) => o.variant === respawnShipChoice));
+      const next = (idx + dir + respawnShipOpts.length) % respawnShipOpts.length;
+      respawnShipChoice = respawnShipOpts[next].variant;
+      renderRespawnPicker();
+    }
+    if (confirm) confirmRespawnDeploy();
+  };
+
   game.onAssaultEnd = (st: AssaultStatus) => {
+    closeRespawnPicker();
     game.input.exitLock();
     const won = st.winner === st.playerFaction;
     arTitle.textContent = won ? 'Victory' : 'Defeat';
@@ -641,7 +726,12 @@ updatePadStatus();
     assaultResult.style.display = 'flex';
   };
   game.onPauseChange = (isPaused) => {
-    if (isPaused) setView('main');
+    if (isPaused) {
+      setView('main');
+      assaultShipPicker.style.display = 'none';
+    } else if (assaultShipPickerOpen && game.assault?.active && game.assault.awaitingShipSelect) {
+      assaultShipPicker.style.display = 'flex';
+    }
     menuOverlay.style.display = !game.started || isPaused ? 'flex' : 'none';
     galaxyFx.syncVisible();
     if (isPaused) { syncMenuLabels(); selectMenu(0); }
@@ -701,7 +791,7 @@ updatePadStatus();
 
   document.addEventListener('pointerlockchange', () => {
     const locked = document.pointerLockElement != null;
-    if (game.started && !locked && !game.hud.showBig && !game.input.usingGamepad && !game.input.pad.connected && !game.input.isMobile) {
+    if (game.started && !locked && !assaultShipPickerOpen && !game.hud.showBig && !game.input.usingGamepad && !game.input.pad.connected && !game.input.isMobile) {
       game.setPaused(true);
     }
   });

@@ -84,6 +84,7 @@ export interface AssaultStatus {
   objectivesTotal: number;
   objectiveLabel: string;
   respawnTimer: number;
+  awaitingShipSelect: boolean;
   winner: AssaultFaction | null;
   elapsed: number;
 }
@@ -1076,6 +1077,7 @@ export class StarshipAssaultMode {
   private playerKills = 0;
   private playerDeaths = 0;
   private respawnTimer = 0;
+  public awaitingShipSelect = false;
   private playerDeadHandled = false;
   private winner: AssaultFaction | null = null;
   private elapsed = 0;
@@ -1310,6 +1312,7 @@ export class StarshipAssaultMode {
     this.playerKills = 0;
     this.playerDeaths = 0;
     this.respawnTimer = 0;
+    this.awaitingShipSelect = false;
     this.playerDeadHandled = false;
     this.winner = null;
     this.elapsed = 0;
@@ -1399,6 +1402,7 @@ export class StarshipAssaultMode {
     this.group.visible = false;
     this.waterSprayIntensity = 0;
     this.respawnTimer = 0;
+    this.awaitingShipSelect = false;
     this.playerDeadHandled = false;
     this.targets = [];
 
@@ -1511,6 +1515,7 @@ export class StarshipAssaultMode {
       objectivesTotal: total,
       objectiveLabel,
       respawnTimer: Math.max(0, this.respawnTimer),
+      awaitingShipSelect: this.awaitingShipSelect,
       winner: this.winner,
       elapsed: this.elapsed,
     };
@@ -1529,12 +1534,13 @@ export class StarshipAssaultMode {
       return;
     }
 
-    this.respawnTimer = 2.6;
+    this.respawnTimer = 1.4;
+    this.awaitingShipSelect = false;
     const shipPos = this.game.ship?.pos;
     if (shipPos) {
       this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(1.4, shipPos) : this.game.audio.explosion(shipPos);
     }
-    this.game.hud?.toast(`Starfighter lost (-1 ticket) - respawning in 2.6s`, '#ff7060');
+    this.game.hud?.toast('Starfighter lost (-1 ticket) - select reinforcement', '#ff7060');
   }
 
   floorAt(x: number, z: number): number {
@@ -1573,12 +1579,17 @@ export class StarshipAssaultMode {
       this.onPlayerDestroyed();
     }
 
-    // Handle player respawn timer
+    // Handle player respawn timer -> open ship re-selection picker (keeps same era, map & faction!)
     if (this.respawnTimer > 0 && !this.winner) {
       this.respawnTimer -= clampedDt;
       if (this.respawnTimer <= 0) {
         this.respawnTimer = 0;
-        this.respawnPlayer();
+        if (this.game.onAssaultRespawnReady) {
+          this.awaitingShipSelect = true;
+          this.game.onAssaultRespawnReady(this.getStatus());
+        } else {
+          this.respawnPlayer();
+        }
       }
     }
 
@@ -1957,7 +1968,19 @@ export class StarshipAssaultMode {
     }
   }
 
+  deployRespawnShip(variant: ShipVariant): void {
+    if (!this.active || this.winner) return;
+    this.playerVariant = variant;
+    this.awaitingShipSelect = false;
+    this.respawnTimer = 0;
+    this.playerDeadHandled = false;
+    this.deployPlayerShip(this.playerVariant);
+    const shipMeta = ASSAULT_SHIPS.find((s) => s.era === this.era && s.faction === this.playerFaction && s.variant === variant);
+    this.game.hud?.toast(`Deploying ${shipMeta?.name ?? 'reinforcement starfighter'}`, '#72e6ff');
+  }
+
   private respawnPlayer(): void {
+    this.awaitingShipSelect = false;
     this.playerDeadHandled = false;
     this.deployPlayerShip(this.playerVariant);
     this.game.hud?.toast('Reinforcement starfighter deployed', '#72e6ff');
@@ -1989,6 +2012,8 @@ export class StarshipAssaultMode {
     }
     if (this.winner && !this.matchEndFired) {
       this.matchEndFired = true;
+      this.awaitingShipSelect = false;
+      this.respawnTimer = 0;
       const won = this.winner === this.playerFaction;
       const victorName = this.getFactionDisplayName(this.winner).toUpperCase();
       this.game.hud?.toast(

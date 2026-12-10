@@ -475,7 +475,7 @@ export class HUD {
       `, true);
       if (st.respawnTimer > 0 && !st.winner) {
         this.show('assaultRespawn', true);
-        this.set('assaultRespawn', `STARFIGHTER DESTROYED<div style="font-size:11px;color:#ffd84f;margin-top:4px">REDEPLOYING IN ${st.respawnTimer.toFixed(1)}s</div>`, true);
+        this.set('assaultRespawn', `STARFIGHTER DESTROYED<div style="font-size:11px;color:#ffd84f;margin-top:4px">SELECTING REINFORCEMENT IN ${st.respawnTimer.toFixed(1)}s</div>`, true);
       } else {
         this.show('assaultRespawn', false);
       }

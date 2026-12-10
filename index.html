@@ -323,7 +323,32 @@
       .arScoreBox b { display: block; font-size: 26px; font-weight: 700; line-height: 1.1; }
       .arScoreBox span { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: rgba(200, 224, 250, 0.68); }
       .mcActions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
-      #missionComplete, #assaultResult { display: none; }
+      #missionComplete, #assaultResult, #assaultShipPicker { display: none; }
+      .respawnBox {
+        width: min(760px, 94vw);
+        max-height: 90vh;
+        overflow-y: auto;
+        padding: 24px 26px;
+        background: rgba(6, 11, 20, 0.84);
+        backdrop-filter: blur(6px);
+        border: 1px solid rgba(114, 218, 255, 0.34);
+        text-align: center;
+      }
+      .respawnGrid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+        gap: 10px;
+        margin: 16px 0 12px;
+        text-align: left;
+      }
+      .respawnGrid .saCard { height: 108px; }
+      .respawnStats {
+        font-size: 12px;
+        letter-spacing: .06em;
+        color: rgba(196, 232, 255, 0.9);
+        margin-bottom: 14px;
+        min-height: 18px;
+      }
 
       /* Full-screen-width bottom lightsaber loading bar (initial asset boot) */
       #progressWrap {
@@ -374,7 +399,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape Order 42</h1>
-          <div class="menuMeta" id="versionBadge">v0.13.2</div>
+          <div class="menuMeta" id="versionBadge">v0.13.3</div>
         </div>
 
         <div id="updateBanner">
@@ -502,6 +527,19 @@
         <div class="mcActions">
           <button id="mcReplayBtn" class="actionBtn">Replay Order 66</button>
           <button id="mcReturnBtn" class="actionBtn solid">Meridian Isle</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Starship Assault Respawn Starfighter Picker (same planet & faction, pick new ship) -->
+    <div id="assaultShipPicker" class="overlay centerModal">
+      <div class="modalBox respawnBox">
+        <div class="modalSub" id="rspSub">Battle over Coruscant / Galactic Republic</div>
+        <h2>Select Starfighter</h2>
+        <div class="respawnGrid" id="rspShipCards"></div>
+        <div class="respawnStats" id="rspShipStats"></div>
+        <div class="mcActions">
+          <button id="rspDeployBtn" class="actionBtn solid">Deploy</button>
         </div>
       </div>
     </div>

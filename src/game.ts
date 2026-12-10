@@ -68,6 +68,8 @@ export class Game {
   onStartRequest?: () => void;
   onMissionComplete?: () => void;
   onAssaultEnd?: (status: AssaultStatus) => void;
+  onAssaultRespawnReady?: (status: AssaultStatus) => void;
+  onAssaultRespawnNav?: (dir: number, confirm: boolean) => void;
   private islandObjects: THREE.Object3D[] = [];
   private hitStopT = 0;
   private menuNavCD = 0;
@@ -743,6 +745,21 @@ export class Game {
       const confirm = inp.pressed('Enter') || inp.pressed('Space') || inp.padPressed(PAD.A);
       const cancel = inp.pressed('Escape') || inp.padPressed(PAD.START) || inp.padPressed(PAD.B);
       if (dir !== 0 || confirm || cancel) this.onPauseNav?.(dir, confirm, cancel);
+    } else if (this.assault?.active && this.assault.awaitingShipSelect) {
+      // Navigate the Starfighter Respawn Ship Picker via Gamepad or Keyboard while the live battle continues!
+      if (inp.padPressed(PAD.START) || (inp.pressed('Escape') && !inp.locked)) {
+        this.setPaused(true);
+      } else {
+        let dir = 0;
+        if (inp.pressed('ArrowRight') || inp.pressed('ArrowDown') || inp.pressed('KeyD') || inp.pressed('KeyS') || inp.padPressed(PAD.RIGHT) || inp.padPressed(PAD.DOWN)) dir = 1;
+        else if (inp.pressed('ArrowLeft') || inp.pressed('ArrowUp') || inp.pressed('KeyA') || inp.pressed('KeyW') || inp.padPressed(PAD.LEFT) || inp.padPressed(PAD.UP)) dir = -1;
+        else if (this.menuNavCD <= 0 && (Math.abs(inp.pad.lx) > 0.55 || Math.abs(inp.pad.ly) > 0.55)) {
+          dir = (Math.abs(inp.pad.lx) >= Math.abs(inp.pad.ly) ? inp.pad.lx : inp.pad.ly) > 0 ? 1 : -1;
+          this.menuNavCD = 0.22;
+        }
+        const confirm = inp.pressed('Enter') || inp.pressed('Space') || inp.padPressed(PAD.A);
+        if (dir !== 0 || confirm) this.onAssaultRespawnNav?.(dir, confirm);
+      }
     } else {
       if (inp.padPressed(PAD.START) || (inp.pressed('Escape') && !inp.locked)) {
         this.setPaused(true);
