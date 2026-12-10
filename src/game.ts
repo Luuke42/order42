@@ -737,6 +737,7 @@ export class Game {
       for (const c of this.cars) if (c.group.visible && (c.occupied || c.speed > 0.05 || c.airborne)) c.fixed(h);
       for (const hv of this.hovers) if (hv.group.visible) hv.fixed(h);
       for (const s of this.ships) if (s.group.visible) s.fixed(h);
+      if (p.mode !== 'foot') p.updateForceProps(h);
     }
     if (p.mode !== 'foot') {
       if (this.time - p.lastHurt > 5) p.health = Math.min(100, p.health + 5 * dt);

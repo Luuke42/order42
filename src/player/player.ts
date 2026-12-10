@@ -120,6 +120,8 @@ export class Player {
   private rollCD = 0;
   private rollDir = new THREE.Vector3();
   private jumpQueued = false;
+  private airJumps = 1;
+  private propBumpCD = 0;
   private bladeActive = false;
   private lastTwistYaw = 0;
   private lastTwistPitch = 0;
@@ -737,13 +739,14 @@ export class Player {
     }
   }
 
-  private updateForceProps(h: number) {
+  updateForceProps(h: number) {
     const props = (this.game.world as { forceProps?: ForceProp[] }).forceProps;
     if (!props) return;
     const phys = this.game.phys;
+    this.propBumpCD = Math.max(0, this.propBumpCD - h);
 
     // Move actively gripped object / enemy smoothly to target air anchor!
-    if (this.gripTarget) {
+    if (this.mode === 'foot' && this.gripTarget) {
       this.force = Math.max(0, this.force - 6 * h);
       if (this.force <= 1 || (this.gripTarget.kind === 'enemy' && !this.gripTarget.enemy.alive)) {
         this.releaseForceGrip(false);
@@ -787,12 +790,84 @@ export class Player {
       }
     }
 
-    // Physics for all free/thrown ForceProps (gravity, ground bounce, enemy smash impacts!)
-    for (const pr of props) {
+    // Determine active player / vehicle mover for barrel & crate bumping physics!
+    let mx = this.pos.x, my = this.pos.y, mz = this.pos.z;
+    let mvx = this.vel.x, mvz = this.vel.z;
+    let mRad = 0.46;
+    let mMassMul = 1.0;
+    if (this.mode === 'skate') {
+      mx = this.game.skate.pos.x; my = this.game.skate.pos.y; mz = this.game.skate.pos.z;
+      mvx = this.game.skate.vel.x; mvz = this.game.skate.vel.z;
+      mRad = 0.62; mMassMul = 1.25;
+    } else if (this.mode === 'car' && this.game.activeCar) {
+      const c = this.game.activeCar;
+      mx = c.pos.x; my = c.pos.y; mz = c.pos.z;
+      mvx = c.forward.x * c.speed; mvz = c.forward.z * c.speed;
+      mRad = 1.65; mMassMul = 2.6;
+    } else if (this.mode === 'hover' && this.game.activeHover) {
+      const hv = this.game.activeHover;
+      mx = hv.pos.x; my = hv.pos.y; mz = hv.pos.z;
+      mvx = hv.forward.x * hv.speed; mvz = hv.forward.z * hv.speed;
+      mRad = hv.kind === 'podracer' ? 1.85 : 1.05; mMassMul = 2.1;
+    } else if (this.mode === 'ship') {
+      mRad = 0; // Handled separately in flight
+    }
+
+    // Physics for all free/thrown ForceProps (player/vehicle bumping, domino scatter, gravity, bounce, enemy smash!)
+    for (let i = 0; i < props.length; i++) {
+      const pr = props[i];
       if (pr.held) continue;
+
+      // 1. Running / skating / driving into barrels, canisters, crates & barriers physically moves & rolls them!
+      if (mRad > 0 && Math.abs(pr.pos.y - (my + 0.7)) < pr.radius + 1.15) {
+        const dx = pr.pos.x - mx;
+        const dz = pr.pos.z - mz;
+        const minD = mRad + pr.radius;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minD * minD) {
+          const dist = Math.sqrt(dSq) || 0.001;
+          const nx = dx / dist;
+          const nz = dz / dist;
+          const overlap = minD - dist;
+          // Push prop out cleanly so player/vehicle never clips through barrels
+          pr.pos.x += nx * (overlap * 0.92 + 0.02);
+          pr.pos.z += nz * (overlap * 0.92 + 0.02);
+          if (this.mode === 'foot') {
+            this.pos.x -= nx * overlap * 0.14;
+            this.pos.z -= nz * overlap * 0.14;
+          }
+          const approachSpd = Math.max(0, mvx * nx + mvz * nz);
+          const moverSpd = Math.hypot(mvx, mvz);
+          const invMass = 1 / Math.sqrt(Math.max(0.5, pr.mass));
+          const kickSpd = Math.max(2.6, (approachSpd * 1.38 + moverSpd * 0.32) * invMass * mMassMul);
+          pr.vel.x = pr.vel.x * 0.25 + nx * kickSpd;
+          pr.vel.z = pr.vel.z * 0.25 + nz * kickSpd;
+          pr.vel.y = Math.max(pr.vel.y, clamp(kickSpd * 0.24, 0.65, 4.8));
+          // Natural rolling torque perpendicular to push direction so cylindrical barrels tumble & roll!
+          const rollRate = clamp(kickSpd / Math.max(0.35, pr.radius), 2.5, 13.0);
+          pr.angVel.x += nz * rollRate * 0.72;
+          pr.angVel.z -= nx * rollRate * 0.72;
+          pr.angVel.y += ((nx * mvz - nz * mvx) * 0.22 + (Math.random() - 0.5) * 1.4);
+          if (kickSpd > 9.5) pr.thrown = true;
+          pr.mesh.position.copy(pr.pos);
+
+          if (this.propBumpCD <= 0 && moverSpd > 1.2) {
+            this.propBumpCD = 0.14;
+            (this.game.audio as unknown as { coverBlock?: (p?: THREE.Vector3) => void }).coverBlock?.(pr.pos);
+            this.game.fx.burst(pr.pos.clone().setY(pr.pos.y - pr.radius * 0.4), 0xd4cab8, 6, 3.2, { life: 0.28 });
+            if (kickSpd > 6) this.game.input.rumble(45, 0.18, 0.22);
+          }
+        }
+      }
+
       if (pr.vel.lengthSq() > 0.02 || pr.pos.y > phys.floorAt(pr.pos.x, pr.pos.z) + pr.radius + 0.04) {
         pr.vel.y -= 18 * h;
         pr.pos.addScaledVector(pr.vel, h);
+        // Bounce bumped barrels cleanly off walls/buildings
+        if (phys.pushOut(pr.pos, pr.radius * 0.85, pr.radius * 1.5, 0.35)) {
+          pr.vel.x *= -0.42;
+          pr.vel.z *= -0.42;
+        }
         pr.mesh.rotation.x += pr.angVel.x * h;
         pr.mesh.rotation.y += pr.angVel.y * h;
         pr.mesh.rotation.z += pr.angVel.z * h;
@@ -804,10 +879,39 @@ export class Player {
             this.game.audio.hit();
           }
           pr.vel.y = Math.abs(pr.vel.y) > 2.4 ? -pr.vel.y * 0.32 : 0;
-          pr.vel.x *= Math.exp(-6 * h);
-          pr.vel.z *= Math.exp(-6 * h);
-          pr.angVel.multiplyScalar(Math.exp(-5 * h));
+          pr.vel.x *= Math.exp(-3.4 * h);
+          pr.vel.z *= Math.exp(-3.4 * h);
+          pr.angVel.multiplyScalar(Math.exp(-3.2 * h));
           if (pr.vel.lengthSq() < 1.5) pr.thrown = false;
+        }
+        // Prop-vs-prop domino collisions (bumping one barrel scatters adjacent barrels & crates!)
+        if (pr.vel.lengthSq() > 0.25) {
+          for (let j = 0; j < props.length; j++) {
+            if (j === i) continue;
+            const other = props[j];
+            if (other.held) continue;
+            const ox = other.pos.x - pr.pos.x;
+            const oz = other.pos.z - pr.pos.z;
+            const minP = pr.radius + other.radius;
+            const oSq = ox * ox + oz * oz;
+            if (oSq < minP * minP && Math.abs(other.pos.y - pr.pos.y) < minP) {
+              const od = Math.sqrt(oSq) || 0.001;
+              const onx = ox / od, onz = oz / od;
+              const pen = (minP - od) * 0.52;
+              pr.pos.x -= onx * pen; pr.pos.z -= onz * pen;
+              other.pos.x += onx * pen; other.pos.z += onz * pen;
+              const relN = (pr.vel.x - other.vel.x) * onx + (pr.vel.z - other.vel.z) * onz;
+              if (relN > 0) {
+                const imp = relN * 0.72;
+                pr.vel.x -= onx * imp * 0.55; pr.vel.z -= onz * imp * 0.55;
+                other.vel.x += onx * imp * 0.85; other.vel.z += onz * imp * 0.85;
+                other.vel.y = Math.max(other.vel.y, Math.min(2.8, imp * 0.22));
+                other.angVel.x += onz * imp * 1.4;
+                other.angVel.z -= onx * imp * 1.4;
+                other.mesh.position.copy(other.pos);
+              }
+            }
+          }
         }
         // Thrown prop smashes enemies for massive damage!
         if (pr.thrown && pr.vel.lengthSq() > 36) {
@@ -1147,11 +1251,33 @@ export class Player {
       this.flashBank = damp(this.flashBank, wantBank, 10, h);
     }
 
+    if (this.grounded || this.flashWaterRun) this.airJumps = 1;
     if (this.jumpQueued) {
       if ((this.grounded || this.flashWaterRun) && !this.swimming && !this.isRolling) {
         this.vel.y = this.flashCharge > 0.35 ? 11.4 : (this.saberOn ? 7.2 : 6.4);
         this.grounded = false;
         this.flashWaterRun = false;
+      } else if (!this.grounded && !this.flashWaterRun && this.airJumps > 0 && !this.swimming && !this.isRolling) {
+        // Jedi Force Double Jump: acrobatic mid-air flip + cyan Force impulse ring!
+        this.airJumps = 0;
+        this.vel.y = this.flashCharge > 0.35 ? 11.8 : 9.0;
+        const mv = inp.move();
+        if (Math.hypot(mv.x, mv.y) > 0.15) {
+          const camYaw = game.cam.yaw;
+          const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
+          const rx = -Math.cos(camYaw), rz = Math.sin(camYaw);
+          let dx = fx * mv.y + rx * mv.x, dz = fz * mv.y + rz * mv.x;
+          const dl = Math.hypot(dx, dz) || 1;
+          dx /= dl; dz /= dl;
+          this.vel.x = this.vel.x * 0.45 + dx * 7.2;
+          this.vel.z = this.vel.z * 0.45 + dz * 7.2;
+        }
+        const feet = this.pos.clone().setY(this.pos.y + 0.15);
+        this.avatar.oneShot('Roll', { timeScale: 2.35 });
+        this.game.fx.burst(feet, 0x70e8ff, 22, 6.2, { life: 0.34, gravity: 0, drag: 3.2 });
+        this.game.fx.flash(feet, 0x78e8ff, 0.9, 0.16);
+        this.game.audio.swing(0.78);
+        this.game.input.rumble(55, 0.22, 0.32);
       }
       this.jumpQueued = false;
     }
