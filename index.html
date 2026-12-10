@@ -193,28 +193,79 @@
         border-left-color: #88e0ff;
       }
 
-      /* Sub-views (Starship Assault setup, Options, Debug) */
+      /* Sub-views (Sequential 4-Step Picture Wizard, Options, Debug) */
       .subView { display: none; }
-      .saCards { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
-      .saCard {
-        text-align: left; padding: 6px 9px;
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        background: rgba(8, 14, 24, 0.58);
-        color: rgba(235, 244, 255, 0.86);
-        cursor: pointer;
-        transition: background .12s, border-color .12s;
+      .saSteps {
+        display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+        margin-bottom: 10px;
       }
+      .saStepBtn {
+        padding: 6px 4px;
+        border: 0; border-bottom: 2px solid rgba(255, 255, 255, 0.14);
+        background: rgba(8, 14, 24, 0.45);
+        color: rgba(190, 220, 255, 0.50);
+        font-family: inherit; font-size: 9.5px; font-weight: 700;
+        letter-spacing: .10em; text-transform: uppercase;
+        cursor: pointer; transition: color .12s, border-color .12s, background .12s;
+      }
+      .saStepBtn.done {
+        color: rgba(210, 238, 255, 0.84);
+        border-bottom-color: rgba(120, 214, 255, 0.55);
+      }
+      .saStepBtn.active {
+        color: #ffffff;
+        background: rgba(110, 205, 255, 0.16);
+        border-bottom-color: #88e0ff;
+      }
+      .saCrumb {
+        font-size: 10px; font-weight: 600; letter-spacing: .12em;
+        text-transform: uppercase; color: #88dcff;
+        margin-bottom: 10px; min-height: 14px;
+      }
+      .saStepPane { display: none; }
+      .saStepPane.active { display: block; }
+      .saCards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      .saCards.singleCol { grid-template-columns: 1fr; gap: 10px; }
+      .saCard {
+        position: relative;
+        display: flex; flex-direction: column; justify-content: flex-end;
+        min-height: 98px;
+        text-align: left; padding: 9px 11px;
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        background-color: rgba(8, 14, 24, 0.72);
+        background-size: cover; background-position: center;
+        color: rgba(235, 244, 255, 0.92);
+        cursor: pointer; overflow: hidden;
+        transition: border-color .14s, transform .14s, box-shadow .14s;
+      }
+      .saCards.singleCol .saCard { min-height: 132px; padding: 12px 14px; }
+      .saCard::before {
+        content: ''; position: absolute; inset: 0;
+        background: linear-gradient(180deg, rgba(4, 10, 20, 0.10) 0%, rgba(4, 10, 20, 0.42) 52%, rgba(4, 10, 20, 0.92) 100%);
+        pointer-events: none; transition: opacity .14s;
+      }
+      .saCard > * { position: relative; z-index: 1; }
       .saCard:hover {
-        background: rgba(255, 255, 255, 0.08);
-        border-color: rgba(255, 255, 255, 0.36);
+        border-color: rgba(255, 255, 255, 0.65);
+        transform: translateY(-1px);
+        box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
       }
       .saCard.active {
-        background: rgba(110, 205, 255, 0.16);
         border-color: #88e0ff;
+        box-shadow: 0 0 0 1px #88e0ff, 0 10px 26px rgba(36, 150, 220, 0.30);
         color: #ffffff;
       }
-      .saCardTitle { font-size: 11.5px; font-weight: 600; letter-spacing: .04em; color: #ffffff; }
-      .saCardSub { font-size: 9.5px; color: rgba(190, 220, 255, 0.66); margin-top: 2px; line-height: 1.2; }
+      .saCardTitle {
+        font-size: 12.5px; font-weight: 700; letter-spacing: .08em;
+        text-transform: uppercase; color: #ffffff;
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+      }
+      .saCards.singleCol .saCardTitle { font-size: 15px; letter-spacing: .12em; }
+      .saCardSub {
+        font-size: 9.5px; color: rgba(205, 232, 255, 0.82);
+        margin-top: 2px; line-height: 1.25;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+      }
 
       .actionRow { display: flex; gap: 10px; margin-top: 12px; }
       .actionBtn {
@@ -323,7 +374,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape Order 42</h1>
-          <div class="menuMeta" id="versionBadge">v0.12.7</div>
+          <div class="menuMeta" id="versionBadge">v0.13.0</div>
         </div>
 
         <div id="updateBanner">
@@ -349,23 +400,32 @@
           </div>
         </div>
 
-        <!-- Sub-View 1: 4-Step Starship Assault Setup (Era -> Map -> Faction -> Era-Locked Starfighter) -->
+        <!-- Sub-View 1: Sequential 4-Step Starship Assault Wizard (Era -> Planet -> Faction -> Starfighter) -->
         <div id="assaultSetup" class="subView">
-          <div class="subHeading">1. Era</div>
-          <div class="saCards" id="saEraCards"></div>
+          <div class="saSteps" id="saSteps">
+            <button class="saStepBtn active" data-step="0">01 Era</button>
+            <button class="saStepBtn" data-step="1">02 Planet</button>
+            <button class="saStepBtn" data-step="2">03 Faction</button>
+            <button class="saStepBtn" data-step="3">04 Ship</button>
+          </div>
+          <div class="saCrumb" id="saCrumb">Select Era</div>
 
-          <div class="subHeading">2. Map</div>
-          <div class="saCards" id="saMapCards"></div>
-
-          <div class="subHeading">3. Faction</div>
-          <div class="saCards" id="saFactionCards"></div>
-
-          <div class="subHeading">4. Starfighter</div>
-          <div class="saCards" id="saShipCards"></div>
+          <div class="saStepPane active" data-pane="0">
+            <div class="saCards singleCol" id="saEraCards"></div>
+          </div>
+          <div class="saStepPane" data-pane="1">
+            <div class="saCards" id="saMapCards"></div>
+          </div>
+          <div class="saStepPane" data-pane="2">
+            <div class="saCards singleCol" id="saFactionCards"></div>
+          </div>
+          <div class="saStepPane" data-pane="3">
+            <div class="saCards" id="saShipCards"></div>
+          </div>
 
           <div class="actionRow">
             <button class="actionBtn" id="saBackBtn">Back</button>
-            <button class="actionBtn solid" id="saLaunchBtn">Launch</button>
+            <button class="actionBtn solid" id="saLaunchBtn">Next</button>
           </div>
         </div>
 

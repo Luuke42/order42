@@ -26,6 +26,8 @@ const assaultSetup = document.getElementById('assaultSetup')!;
 const optionsView = document.getElementById('optionsView')!;
 const debugView = document.getElementById('debugView')!;
 
+const saSteps = document.getElementById('saSteps')!;
+const saCrumb = document.getElementById('saCrumb')!;
 const saEraCards = document.getElementById('saEraCards')!;
 const saMapCards = document.getElementById('saMapCards')!;
 const saFactionCards = document.getElementById('saFactionCards')!;
@@ -117,25 +119,151 @@ updatePadStatus();
 
   type MenuView = 'main' | 'assault' | 'options' | 'debug';
   let currentView: MenuView = 'main';
-  let selectedEra: AssaultEra = 'gcw';
+  let assaultStep = 0; // 0: Era -> 1: Planet -> 2: Faction -> 3: Starfighter
+  let selectedEra: AssaultEra = 'clone_wars';
   let selectedMap: AssaultMapId = 'coruscant';
   let selectedFaction: AssaultFaction = 'alliance';
-  let selectedShip: ShipVariant = 'starfighter';
+  let selectedShip: ShipVariant = 'arc170';
+
+  const ERA_IMAGES: Record<AssaultEra, string> = {
+    gcw: './assets/maps/era_gcw.jpg',
+    clone_wars: './assets/maps/era_clone_wars.jpg',
+  };
+  const FACTION_IMAGES: Record<string, string> = {
+    'gcw:alliance': './assets/cards/faction_rebel.jpg',
+    'gcw:empire': './assets/cards/faction_empire.jpg',
+    'clone_wars:alliance': './assets/cards/faction_republic.jpg',
+    'clone_wars:empire': './assets/cards/faction_separatist.jpg',
+  };
+  const shipImageUrl = (variant: string): string => `./assets/cards/ship_${variant}.jpg`;
+
+  let hoverPreview: { img: string; title: string; sub: string; focus?: GalaxyFocusId } | null = null;
+
+  const updateAssaultPreview = () => {
+    if (currentView !== 'assault') {
+      saPlanetStage.style.display = 'none';
+      return;
+    }
+    let img = '';
+    let title = '';
+    let sub = '';
+    let focus: GalaxyFocusId = selectedMap;
+
+    if (hoverPreview) {
+      img = hoverPreview.img;
+      title = hoverPreview.title;
+      sub = hoverPreview.sub;
+      focus = hoverPreview.focus ?? selectedMap;
+    } else if (assaultStep === 0) {
+      const e = ASSAULT_ERAS.find((x) => x.id === selectedEra) ?? ASSAULT_ERAS[0];
+      img = ERA_IMAGES[e.id];
+      title = e.name;
+      sub = e.subtitle;
+      focus = 'assault';
+    } else if (assaultStep === 1) {
+      const m = ASSAULT_MAPS.find((x) => x.id === selectedMap) ?? ASSAULT_MAPS[0];
+      img = PLANET_IMAGES[m.id] ?? '';
+      title = m.name;
+      sub = m.subtitle;
+      focus = m.id;
+    } else if (assaultStep === 2) {
+      const e = ASSAULT_ERAS.find((x) => x.id === selectedEra) ?? ASSAULT_ERAS[0];
+      const ships = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction).map((s) => s.name).join(' / ');
+      img = FACTION_IMAGES[`${selectedEra}:${selectedFaction}`] ?? '';
+      title = selectedFaction === 'alliance' ? e.allianceName : e.empireName;
+      sub = ships;
+      focus = selectedMap;
+    } else {
+      const s = ASSAULT_SHIPS.find((x) => x.era === selectedEra && x.faction === selectedFaction && x.variant === selectedShip)
+        ?? ASSAULT_SHIPS.find((x) => x.era === selectedEra && x.faction === selectedFaction);
+      if (s) {
+        img = shipImageUrl(s.variant);
+        title = s.name;
+        sub = `${s.role} / ${s.stats}`;
+      }
+      focus = selectedMap;
+    }
+
+    galaxyFx.setFocus(focus);
+    if (img) {
+      if (saPlanetImg.getAttribute('src') !== img) saPlanetImg.src = img;
+      saPlanetTitle.textContent = title;
+      saPlanetSub.textContent = sub;
+      saPlanetStage.style.display = 'block';
+    } else {
+      saPlanetStage.style.display = 'none';
+    }
+  };
+
+  const syncAssaultWizardChrome = () => {
+    const eraMeta = ASSAULT_ERAS.find((e) => e.id === selectedEra) ?? ASSAULT_ERAS[0];
+    const mapMeta = ASSAULT_MAPS.find((m) => m.id === selectedMap) ?? ASSAULT_MAPS[0];
+    const facName = selectedFaction === 'alliance' ? eraMeta.allianceName : eraMeta.empireName;
+    const shipMeta = ASSAULT_SHIPS.find((s) => s.era === selectedEra && s.faction === selectedFaction && s.variant === selectedShip);
+
+    saSteps.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => {
+      const st = Number(b.dataset.step);
+      b.classList.toggle('active', st === assaultStep);
+      b.classList.toggle('done', st < assaultStep);
+    });
+    assaultSetup.querySelectorAll<HTMLElement>('[data-pane]').forEach((p) => {
+      p.classList.toggle('active', Number(p.dataset.pane) === assaultStep);
+    });
+
+    if (assaultStep === 0) saCrumb.textContent = 'STEP 1 OF 4 / SELECT ERA';
+    else if (assaultStep === 1) saCrumb.textContent = `${eraMeta.name} / SELECT PLANET`;
+    else if (assaultStep === 2) saCrumb.textContent = `${eraMeta.name} / ${mapMeta.name} / SELECT FACTION`;
+    else saCrumb.textContent = `${eraMeta.name} / ${mapMeta.name} / ${facName}${shipMeta ? ` / ${shipMeta.name}` : ''}`;
+
+    saLaunchBtn.textContent = assaultStep < 3 ? 'Next' : 'Launch';
+    updateAssaultPreview();
+  };
+
+  const setAssaultStep = (step: number) => {
+    assaultStep = Math.max(0, Math.min(3, step));
+    hoverPreview = null;
+    if (assaultStep === 0) renderAssaultEras();
+    else if (assaultStep === 1) renderAssaultMaps();
+    else if (assaultStep === 2) renderAssaultFactions();
+    else renderAssaultShips();
+    syncAssaultWizardChrome();
+  };
+
+  saSteps.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setAssaultStep(Number(b.dataset.step));
+    });
+  });
 
   const renderAssaultShips = () => {
     const opts = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction);
     if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
     saShipCards.innerHTML = opts.map((o) => `
-      <button class="saCard ${o.variant === selectedShip ? 'active' : ''}" data-ship="${o.variant}">
+      <button class="saCard ${o.variant === selectedShip ? 'active' : ''}" data-ship="${o.variant}" style="background-image:url('${shipImageUrl(o.variant)}')">
         <div class="saCardTitle">${o.name}</div>
         <div class="saCardSub">${o.role}</div>
       </button>
     `).join('');
     saShipCards.querySelectorAll<HTMLButtonElement>('[data-ship]').forEach((b) => {
+      const opt = opts.find((o) => o.variant === b.dataset.ship);
+      b.addEventListener('mouseenter', () => {
+        if (!opt) return;
+        hoverPreview = { img: shipImageUrl(opt.variant), title: opt.name, sub: `${opt.role} / ${opt.stats}`, focus: selectedMap };
+        updateAssaultPreview();
+      });
+      b.addEventListener('mouseleave', () => { hoverPreview = null; updateAssaultPreview(); });
       b.addEventListener('click', (e) => {
         e.stopPropagation();
-        selectedShip = b.dataset.ship as ShipVariant;
+        const v = b.dataset.ship as ShipVariant;
+        if (selectedShip === v && assaultStep === 3) {
+          launchAssault();
+          return;
+        }
+        selectedShip = v;
+        hoverPreview = null;
         renderAssaultShips();
+        syncAssaultWizardChrome();
       });
     });
   };
@@ -144,40 +272,58 @@ updatePadStatus();
     const eraMeta = ASSAULT_ERAS.find((e) => e.id === selectedEra) ?? ASSAULT_ERAS[0];
     const allShips = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === 'alliance').map((s) => s.name).join(' / ');
     const empShips = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === 'empire').map((s) => s.name).join(' / ');
+    const allImg = FACTION_IMAGES[`${selectedEra}:alliance`];
+    const empImg = FACTION_IMAGES[`${selectedEra}:empire`];
     saFactionCards.innerHTML = `
-      <button class="saCard ${selectedFaction === 'alliance' ? 'active' : ''}" data-faction="alliance">
+      <button class="saCard ${selectedFaction === 'alliance' ? 'active' : ''}" data-faction="alliance" style="background-image:url('${allImg}')">
         <div class="saCardTitle">${eraMeta.allianceName}</div>
         <div class="saCardSub">${allShips}</div>
       </button>
-      <button class="saCard ${selectedFaction === 'empire' ? 'active' : ''}" data-faction="empire">
+      <button class="saCard ${selectedFaction === 'empire' ? 'active' : ''}" data-faction="empire" style="background-image:url('${empImg}')">
         <div class="saCardTitle">${eraMeta.empireName}</div>
         <div class="saCardSub">${empShips}</div>
       </button>
     `;
     saFactionCards.querySelectorAll<HTMLButtonElement>('[data-faction]').forEach((b) => {
+      const fac = b.dataset.faction as AssaultFaction;
+      const img = fac === 'alliance' ? allImg : empImg;
+      const title = fac === 'alliance' ? eraMeta.allianceName : eraMeta.empireName;
+      const sub = fac === 'alliance' ? allShips : empShips;
+      b.addEventListener('mouseenter', () => {
+        hoverPreview = { img, title, sub, focus: selectedMap };
+        updateAssaultPreview();
+      });
+      b.addEventListener('mouseleave', () => { hoverPreview = null; updateAssaultPreview(); });
       b.addEventListener('click', (e) => {
         e.stopPropagation();
-        selectedFaction = b.dataset.faction as AssaultFaction;
-        renderAssaultFactions();
-        renderAssaultShips();
+        selectedFaction = fac;
+        const opts = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction);
+        if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
+        setAssaultStep(3);
       });
     });
   };
 
   const renderAssaultEras = () => {
     saEraCards.innerHTML = ASSAULT_ERAS.map((e) => `
-      <button class="saCard ${e.id === selectedEra ? 'active' : ''}" data-era="${e.id}">
+      <button class="saCard ${e.id === selectedEra ? 'active' : ''}" data-era="${e.id}" style="background-image:url('${ERA_IMAGES[e.id]}')">
         <div class="saCardTitle">${e.name}</div>
         <div class="saCardSub">${e.subtitle}</div>
       </button>
     `).join('');
     saEraCards.querySelectorAll<HTMLButtonElement>('[data-era]').forEach((b) => {
+      const era = ASSAULT_ERAS.find((x) => x.id === b.dataset.era)!;
+      b.addEventListener('mouseenter', () => {
+        hoverPreview = { img: ERA_IMAGES[era.id], title: era.name, sub: era.subtitle, focus: 'assault' };
+        updateAssaultPreview();
+      });
+      b.addEventListener('mouseleave', () => { hoverPreview = null; updateAssaultPreview(); });
       b.addEventListener('click', (e) => {
         e.stopPropagation();
-        selectedEra = b.dataset.era as AssaultEra;
-        renderAssaultEras();
-        renderAssaultFactions();
-        renderAssaultShips();
+        selectedEra = era.id;
+        const opts = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction);
+        if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
+        setAssaultStep(1);
       });
     });
   };
@@ -189,55 +335,29 @@ updatePadStatus();
     return 'none';
   };
 
-  let hoveredAssaultMap: AssaultMapId | null = null;
-  const updateAssaultPlanetPreview = () => {
-    const activeMap = hoveredAssaultMap ?? selectedMap;
-    const mapMeta = ASSAULT_MAPS.find((m) => m.id === activeMap);
-    const imgUrl = PLANET_IMAGES[activeMap];
-    if (currentView === 'assault') {
-      galaxyFx.setFocus(activeMap);
-    }
-    if (currentView === 'assault' && imgUrl && mapMeta) {
-      if (saPlanetImg.getAttribute('src') !== imgUrl) saPlanetImg.src = imgUrl;
-      saPlanetTitle.textContent = mapMeta.name;
-      saPlanetSub.textContent = mapMeta.subtitle;
-      saPlanetStage.style.display = 'block';
-    } else {
-      saPlanetStage.style.display = 'none';
-    }
-  };
-
   const renderAssaultMaps = () => {
     saMapCards.innerHTML = ASSAULT_MAPS.map((m) => {
-      const thumb = PLANET_IMAGES[m.id];
-      const style = thumb
-        ? ` style="background-image:linear-gradient(90deg, rgba(6, 12, 22, 0.86) 0%, rgba(6, 12, 22, 0.56) 62%, rgba(6, 12, 22, 0.24) 100%), url('${thumb}')"`
-        : '';
+      const thumb = PLANET_IMAGES[m.id] ?? '';
       return `
-      <button class="saCard ${m.id === selectedMap ? 'active' : ''} ${thumb ? 'hasThumb' : ''}" data-map="${m.id}"${style}>
+      <button class="saCard ${m.id === selectedMap ? 'active' : ''}" data-map="${m.id}" style="background-image:url('${thumb}')">
         <div class="saCardTitle">${m.name}</div>
         <div class="saCardSub">${m.subtitle}</div>
       </button>
     `;
     }).join('');
     saMapCards.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((b) => {
+      const map = ASSAULT_MAPS.find((m) => m.id === b.dataset.map)!;
       b.addEventListener('mouseenter', () => {
-        hoveredAssaultMap = b.dataset.map as AssaultMapId;
-        updateAssaultPlanetPreview();
+        hoverPreview = { img: PLANET_IMAGES[map.id] ?? '', title: map.name, sub: map.subtitle, focus: map.id };
+        updateAssaultPreview();
       });
-      b.addEventListener('mouseleave', () => {
-        hoveredAssaultMap = null;
-        updateAssaultPlanetPreview();
-      });
+      b.addEventListener('mouseleave', () => { hoverPreview = null; updateAssaultPreview(); });
       b.addEventListener('click', (e) => {
         e.stopPropagation();
-        selectedMap = b.dataset.map as AssaultMapId;
-        hoveredAssaultMap = null;
-        renderAssaultMaps();
-        updateAssaultPlanetPreview();
+        selectedMap = map.id;
+        setAssaultStep(2);
       });
     });
-    updateAssaultPlanetPreview();
   };
 
   renderAssaultEras();
@@ -271,19 +391,16 @@ updatePadStatus();
 
   const setView = (v: MenuView) => {
     currentView = v;
-    hoveredAssaultMap = null;
+    hoverPreview = null;
     menuBody.style.display = v === 'main' ? 'block' : 'none';
     assaultSetup.style.display = v === 'assault' ? 'block' : 'none';
     optionsView.style.display = v === 'options' ? 'block' : 'none';
     debugView.style.display = v === 'debug' ? 'block' : 'none';
     menuOverlay.classList.add('galaxyBg');
     if (v === 'assault') {
-      renderAssaultEras();
-      renderAssaultMaps();
-      renderAssaultFactions();
-      renderAssaultShips();
+      setAssaultStep(0);
     } else {
-      updateAssaultPlanetPreview();
+      updateAssaultPreview();
       if (v !== 'main') galaxyFx.setFocus('none');
     }
     selectMenu(0);
@@ -330,8 +447,16 @@ updatePadStatus();
     });
   };
 
-  saBackBtn.addEventListener('click', (e) => { e.stopPropagation(); setView('main'); });
-  saLaunchBtn.addEventListener('click', (e) => { e.stopPropagation(); launchAssault(); });
+  saBackBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (assaultStep > 0) setAssaultStep(assaultStep - 1);
+    else setView('main');
+  });
+  saLaunchBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (assaultStep < 3) setAssaultStep(assaultStep + 1);
+    else launchAssault();
+  });
   document.querySelectorAll<HTMLButtonElement>('[data-back="1"]').forEach((b) => {
     b.addEventListener('click', (e) => { e.stopPropagation(); setView('main'); });
   });
@@ -523,11 +648,20 @@ updatePadStatus();
   };
   game.onPauseNav = (dir, confirm, cancel) => {
     if (currentView !== 'main') {
-      if (cancel) { setView('main'); return; }
       if (currentView === 'assault') {
-        if (confirm) launchAssault();
+        if (cancel) {
+          if (assaultStep > 0) setAssaultStep(assaultStep - 1);
+          else setView('main');
+          return;
+        }
+        if (confirm) {
+          if (assaultStep < 3) setAssaultStep(assaultStep + 1);
+          else launchAssault();
+          return;
+        }
         return;
       }
+      if (cancel) { setView('main'); return; }
       if (dir !== 0) selectMenu(menuIdx + dir);
       if (confirm) runAction(visibleMenuBtns()[menuIdx]?.dataset.act || '');
       return;

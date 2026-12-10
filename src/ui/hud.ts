@@ -1168,13 +1168,13 @@ export class HUD {
     const v = s.variant;
     ctx.beginPath();
     if (v === 'tie_interceptor' || v === 'tie_bomber' || v === 'vulture') {
-      // Twin-panel TIE silhouette
+      // Twin-panel TIE / Vulture Droid silhouette
       ctx.rect(sx - 13, sy - 13, 3.5, 26);
       ctx.rect(sx + 9.5, sy - 13, 3.5, 26);
       ctx.moveTo(sx - 9.5, sy); ctx.lineTo(sx + 9.5, sy);
       ctx.arc(sx, sy, 5, 0, Math.PI * 2);
-    } else if (v === 'awing' || v === 'vwing') {
-      // Wedge interceptor silhouette
+    } else if (v === 'awing' || v === 'vwing' || v === 'n1') {
+      // Wedge / interceptor silhouette
       ctx.moveTo(sx, sy - 15);
       ctx.lineTo(sx + 13, sy + 12);
       ctx.lineTo(sx + 4, sy + 8);
@@ -1260,7 +1260,10 @@ export class HUD {
     }
 
     // Row 2: Secondary Ordinance (Proton Torpedoes / Concussion Missiles) + Reload Bar
-    const secName = v === 'tie_interceptor' || v === 'awing' || v === 'vulture' ? 'CONCUSSION MSL' : 'PROTON TORPEDO';
+    const secName =
+      v === 'tie_interceptor' || v === 'awing' || v === 'vulture' || v === 'vwing' || v === 'z95'
+        ? 'CONCUSSION MSL'
+        : 'PROTON TORPEDO';
     const readyFrac = s.missileCD <= 0 ? 1 : THREE.MathUtils.clamp(1 - s.missileCD / Math.max(0.1, s.spec.missileCD), 0, 1);
     const secStatus = s.missileCD > 0 ? 'RELOAD' : s.lock.target && s.lock.t >= 1 ? 'LOCKED' : 'READY';
     const secCol = s.missileCD > 0 ? '#78b4d8' : s.lock.target && s.lock.t >= 1 ? '#ff7a42' : '#58f0ff';

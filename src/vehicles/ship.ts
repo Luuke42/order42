@@ -27,6 +27,8 @@ export type ShipVariant =
   | 'tie_bomber'
   | 'arc170'
   | 'vwing'
+  | 'z95'
+  | 'n1'
   | 'vulture'
   | 'firespray';
 
@@ -97,6 +99,20 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     maxShields: 88, shieldRegen: 16, maxHull: 88,
     fireCD: 0.078, heatPerShot: 0.040, laserColor: 0x48ff72, laserDmg: 9.5, missileCD: 2.3,
     camDist: 9.6, camHeight: 2.6,
+  },
+  z95: {
+    name: 'Z-95 Headhunter',
+    cruiseMin: 58, cruiseSpan: 128, boostSpeed: 295, agility: 1.22,
+    maxShields: 105, shieldRegen: 14, maxHull: 108,
+    fireCD: 0.088, heatPerShot: 0.042, laserColor: 0x48ff68, laserDmg: 11, missileCD: 2.2,
+    camDist: 11.2, camHeight: 3.0,
+  },
+  n1: {
+    name: 'Naboo N-1 Starfighter',
+    cruiseMin: 68, cruiseSpan: 148, boostSpeed: 338, agility: 1.48,
+    maxShields: 92, shieldRegen: 18, maxHull: 88,
+    fireCD: 0.076, heatPerShot: 0.038, laserColor: 0x48ff72, laserDmg: 10, missileCD: 2.3,
+    camDist: 10.6, camHeight: 2.8,
   },
   vulture: {
     name: 'CIS Vulture Droid',
@@ -210,7 +226,7 @@ export class Ship {
 
     const built =
       buildFotgFighterMesh(variant) ?? (
-        variant === 'awing' || variant === 'vwing' ? buildAWingMesh() :
+        variant === 'awing' || variant === 'vwing' || variant === 'n1' ? buildAWingMesh() :
         variant === 'tie_interceptor' || variant === 'vulture' ? buildTieInterceptorMesh({ eliteStripe: false }) :
         variant === 'ywing' || variant === 'firespray' ? buildYWingMesh() :
         variant === 'tie_bomber' ? buildTieBomberMesh() :
@@ -615,7 +631,7 @@ export class Ship {
       this.game.audio.tieLaser();
     } else if (this.variant === 'ywing' || this.variant === 'arc170' || this.variant === 'firespray') {
       this.game.audio.heavyLaser();
-    } else if ((this.variant === 'awing' || this.variant === 'vwing') && extA.awingLaser) {
+    } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'n1') && extA.awingLaser) {
       extA.awingLaser();
     } else {
       this.game.audio.xwingLaser();

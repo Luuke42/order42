@@ -11,6 +11,8 @@ export type FotgModelKey =
   | 'tie_interceptor'
   | 'tie_bomber'
   | 'vwing'
+  | 'z95'
+  | 'n1'
   | 'vulture'
   | 'firespray'
   | 'isd'
@@ -30,6 +32,8 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   tie_interceptor: 'tie-interceptor.glb',
   tie_bomber: 'tie-bomber.glb',
   vwing: 'v-wing.glb',
+  z95: 'z-95.glb',
+  n1: 'n-1.glb',
   vulture: 'vulture.glb',
   firespray: 'firespray.glb',
   isd: 'isd.glb',
@@ -147,7 +151,8 @@ export function cloneFotgModel(key: FotgModelKey): THREE.Group | null {
  * (X-Wing & ARC-170 models start in open attack pose, so openAngle = 0 and closedAngle folds flat!).
  */
 export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null {
-  const model = cloneFotgModel(variant);
+  if (!(variant in MODEL_FILES)) return null;
+  const model = cloneFotgModel(variant as FotgModelKey);
   if (!model) return null;
 
   const root = new THREE.Group();
@@ -155,7 +160,7 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
 
   const isTie = variant === 'tie_interceptor' || variant === 'tie_bomber';
   const isVulture = variant === 'vulture';
-  const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'firespray';
+  const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'firespray' || variant === 'n1';
   const baseGlowHex = isTie ? 0x62ff96 : isVulture ? 0xff7038 : isBlueIon ? 0x5ae0ff : 0xff6e9a;
   const boostGlowHex = isTie ? 0xd8ffe6 : 0xffffff;
   const plumeOuterHex = isTie ? 0x3cff80 : isVulture ? 0xff4c24 : isBlueIon ? 0x3ec8ff : 0xff5a8a;
@@ -218,7 +223,7 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
     plumes.push(pGroup);
   };
 
-  const laserColor = isTie ? 0x48ff70 : isVulture || variant === 'firespray' ? 0xff4632 : variant === 'vwing' ? 0x44ff72 : variant === 'ywing' ? 0xff6e38 : 0xff463c;
+  const laserColor = isTie ? 0x48ff70 : isVulture || variant === 'firespray' ? 0xff4632 : variant === 'vwing' || variant === 'n1' ? 0x44ff72 : variant === 'ywing' ? 0xff6e38 : 0xff463c;
   const flashGeo = new THREE.SphereGeometry(0.34, 8, 6);
   const makeFlash = (parent: THREE.Object3D, x: number, y: number, z: number) => {
     const grp = new THREE.Group();
@@ -386,6 +391,24 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
     makePlume(root, 0.0, -0.02, -3.86, 0.25, 2.9);
     muzzleOffsets = [new THREE.Vector3(-1.7, 0.15, 2.2), new THREE.Vector3(1.7, 0.15, 2.2)];
     contrailOffsets = [new THREE.Vector3(-1.8, 0.2, -2.2), new THREE.Vector3(1.8, 0.2, -2.2)];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'z95') {
+    gearHeight = 1.45;
+    // Exact POF FUEL coordinates for z-95.pof (quad Incom/Subpro engines)
+    makePlume(root, -1.49, 0.42, -5.73, 0.25, 2.8);
+    makePlume(root, 1.49, 0.42, -5.73, 0.25, 2.8);
+    makePlume(root, -1.49, -0.67, -5.73, 0.25, 2.8);
+    makePlume(root, 1.49, -0.67, -5.73, 0.25, 2.8);
+    muzzleOffsets = [new THREE.Vector3(-4.54, 0.12, 2.75), new THREE.Vector3(4.54, 0.12, 2.75)];
+    contrailOffsets = [new THREE.Vector3(-4.75, 0.12, -2.5), new THREE.Vector3(4.75, 0.12, -2.5)];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'n1') {
+    gearHeight = 1.35;
+    // Exact POF FUEL coordinates for n-1.pof (twin J-type outboard nacelle turbines)
+    makePlume(root, -2.65, -0.41, 2.38, 0.24, 2.9);
+    makePlume(root, 2.65, -0.41, 2.38, 0.24, 2.9);
+    muzzleOffsets = [new THREE.Vector3(-0.34, 0.03, 3.68), new THREE.Vector3(0.34, 0.03, 3.68)];
+    contrailOffsets = [new THREE.Vector3(-2.72, -0.41, -1.9), new THREE.Vector3(2.72, -0.41, -1.9)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'vulture') {
     gearHeight = 1.25;

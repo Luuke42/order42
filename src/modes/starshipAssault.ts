@@ -187,14 +187,14 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     role: 'Heavy Assault',
     stats: 'Reinforced Hull | Heavy Lasers | Rapid Ordnance',
   },
-  // Clone Wars (Galactic Republic vs Separatist Alliance)
+  // Clone Wars (Galactic Republic vs Separatist Alliance - 100% Fate of the Galaxy models)
   {
     variant: asShipVariant('arc170'),
     faction: 'alliance',
     era: 'clone_wars',
     name: 'ARC-170',
     role: 'Heavy Gunship',
-    stats: 'Heavy Shields | Wing Cannons | Strike Fighter',
+    stats: 'Heavy Shields | Wing Cannons | Folding S-Foils',
   },
   {
     variant: asShipVariant('vwing'),
@@ -205,11 +205,27 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     stats: 'Blistering Speed | Rapid Twin Lasers | High Agility',
   },
   {
+    variant: asShipVariant('z95'),
+    faction: 'alliance',
+    era: 'clone_wars',
+    name: 'Z-95 Headhunter',
+    role: 'Multi-Role',
+    stats: 'Balanced Hull | Quad Engines | Wingtip Lasers',
+  },
+  {
+    variant: asShipVariant('n1'),
+    faction: 'alliance',
+    era: 'clone_wars',
+    name: 'Naboo N-1',
+    role: 'Agile Interceptor',
+    stats: 'Chrome Hull | High Speed | Twin Blasters',
+  },
+  {
     variant: asShipVariant('ywing'),
     faction: 'alliance',
     era: 'clone_wars',
-    name: 'Y-Wing',
-    role: 'Republic Bomber',
+    name: 'Classic Y-Wing',
+    role: 'Heavy Bomber',
     stats: 'Heavy Armor | High-Impact Cannons | Fast Torpedoes',
   },
   {
@@ -1862,8 +1878,8 @@ export class StarshipAssaultMode {
     switch (this.mapId) {
       case 'coruscant':
         return isAlliance
-          ? { x: 0, y: 335, z: 1120, yaw: Math.PI }
-          : { x: 0, y: 390, z: -1160, yaw: 0 };
+          ? { x: 0, y: 350, z: 1040, yaw: Math.PI }
+          : { x: 0, y: 350, z: -1040, yaw: 0 };
       case 'hoth':
         return isAlliance
           ? { x: 0, y: 135, z: -315, yaw: 0 }
@@ -2466,24 +2482,25 @@ export class StarshipAssaultMode {
 
     g.add(skyboxGroup);
 
-    // 3. Dual-Era Massive Capital Ship Battle Lines (toggled cleanly by this.era on enter())
+    // 3. Dual-Era Interleaved 3D Capital Ship Armada Melee (overlapping factions across altitudes & flanks!)
     const gcwFleet = new THREE.Group();
     gcwFleet.name = 'coruscant-fleet-gcw';
     this.coruscantGcwGroup = gcwFleet;
 
-    // GCW North Line (Empire): 3 colossal ~864 m Imperial Star Destroyers + 2 Arquitens Imperial Light Cruisers
-    this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Devastator', 0, 185, -820, 0.04);
-    this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Avenger', -690, 105, -670, 0.34);
-    this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Tyrant', 695, 145, -660, -0.32);
-    this.buildCoruscantSupportShip(gcwFleet, 'arquitens', 'empire', 'gcw', -340, 62, -310, 0.22);
-    this.buildCoruscantSupportShip(gcwFleet, 'arquitens', 'empire', 'gcw', 345, 78, -305, -0.2);
+    // GCW Interleaved 3D Melee: 3 colossal ~864 m ISDs + 3 ~690 m MC80 Cruisers + 6 weaving escorts
+    this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Devastator', 240, 250, -140, 0.12);
+    this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Avenger', -760, 100, 280, 0.40);
+    this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Tyrant', 740, 280, 390, -0.36);
+    this.buildCoruscantSupportShip(gcwFleet, 'arquitens', 'empire', 'gcw', -470, 195, -140, 0.35);
+    this.buildCoruscantSupportShip(gcwFleet, 'arquitens', 'empire', 'gcw', 475, 225, -75, -0.28);
+    this.buildCoruscantSupportShip(gcwFleet, 'arquitens', 'empire', 'gcw', -40, 360, -580, 0.14);
 
-    // GCW South Line (Rebel Alliance): 3 ~690 m Mon Calamari Home One Cruisers + 2 Nebulon-B Frigates
-    this.buildCoruscantMonCalCruiser(gcwFleet, 'MC80 Home One', 0, 175, 800, Math.PI - 0.04);
-    this.buildCoruscantMonCalCruiser(gcwFleet, 'MC80 Liberty', -640, 100, 650, Math.PI - 0.30);
-    this.buildCoruscantMonCalCruiser(gcwFleet, 'MC80 Independence', 645, 138, 645, Math.PI + 0.30);
-    this.buildCoruscantSupportShip(gcwFleet, 'nebulonb', 'alliance', 'gcw', -330, 58, 310, Math.PI - 0.2);
-    this.buildCoruscantSupportShip(gcwFleet, 'nebulonb', 'alliance', 'gcw', 335, 74, 305, Math.PI + 0.2);
+    this.buildCoruscantMonCalCruiser(gcwFleet, 'MC80 Home One', -235, 120, 160, Math.PI - 0.14);
+    this.buildCoruscantMonCalCruiser(gcwFleet, 'MC80 Liberty', -710, 265, -520, Math.PI - 0.34);
+    this.buildCoruscantMonCalCruiser(gcwFleet, 'MC80 Independence', 730, 85, -460, Math.PI + 0.34);
+    this.buildCoruscantSupportShip(gcwFleet, 'nebulonb', 'alliance', 'gcw', -430, 35, 80, Math.PI - 0.32);
+    this.buildCoruscantSupportShip(gcwFleet, 'nebulonb', 'alliance', 'gcw', 460, 45, 150, Math.PI + 0.28);
+    this.buildCoruscantSupportShip(gcwFleet, 'nebulonb', 'alliance', 'gcw', 30, 25, 540, Math.PI - 0.12);
 
     gcwFleet.visible = this.era === 'gcw';
     g.add(gcwFleet);
@@ -2492,19 +2509,20 @@ export class StarshipAssaultMode {
     cwFleet.name = 'coruscant-fleet-clone-wars';
     this.coruscantCwGroup = cwFleet;
 
-    // Clone Wars South Line (Galactic Republic): 3 ~718 m Venator Star Destroyers + 2 Republic Arquitens Cruisers
-    this.buildCoruscantVenator(cwFleet, 'Venator Resolute', 0, 178, 800, Math.PI - 0.04);
-    this.buildCoruscantVenator(cwFleet, 'Venator Negotiator', -650, 102, 650, Math.PI - 0.30);
-    this.buildCoruscantVenator(cwFleet, 'Venator Steadfast', 655, 140, 645, Math.PI + 0.30);
-    this.buildCoruscantSupportShip(cwFleet, 'arquitens', 'alliance', 'clone_wars', -335, 60, 310, Math.PI - 0.22);
-    this.buildCoruscantSupportShip(cwFleet, 'arquitens', 'alliance', 'clone_wars', 340, 76, 305, Math.PI + 0.22);
+    // Clone Wars Interleaved 3D Melee (Revenge of the Sith style!): 3 ~718 m Venators + 3 ~625 m CIS Cruisers + 6 escorts
+    this.buildCoruscantVenator(cwFleet, 'Venator Resolute', -210, 265, 160, Math.PI - 0.14);
+    this.buildCoruscantVenator(cwFleet, 'Venator Negotiator', -685, 250, -490, Math.PI - 0.36);
+    this.buildCoruscantVenator(cwFleet, 'Venator Steadfast', 690, 90, -430, Math.PI + 0.34);
+    this.buildCoruscantSupportShip(cwFleet, 'arquitens', 'alliance', 'clone_wars', -450, 185, -140, Math.PI - 0.30);
+    this.buildCoruscantSupportShip(cwFleet, 'arquitens', 'alliance', 'clone_wars', 440, 215, -90, Math.PI + 0.26);
+    this.buildCoruscantSupportShip(cwFleet, 'arquitens', 'alliance', 'clone_wars', 20, 40, 520, Math.PI - 0.10);
 
-    // Clone Wars North Line (Separatist Alliance): 3 ~625 m Dreadnaught Heavy Cruisers + 2 Separatist Assault Frigates
-    this.buildCoruscantDreadnaught(cwFleet, 'CIS Invisible Hand', 0, 182, -790, 0.04);
-    this.buildCoruscantDreadnaught(cwFleet, 'CIS Providence Spear', -645, 106, -645, 0.32);
-    this.buildCoruscantDreadnaught(cwFleet, 'CIS Ironclad', 650, 142, -640, -0.30);
-    this.buildCoruscantSupportShip(cwFleet, 'cis_frigate', 'empire', 'clone_wars', -335, 58, -305, 0.22);
-    this.buildCoruscantSupportShip(cwFleet, 'cis_frigate', 'empire', 'clone_wars', 340, 74, -300, -0.22);
+    this.buildCoruscantDreadnaught(cwFleet, 'CIS Invisible Hand', 215, 135, -120, 0.16);
+    this.buildCoruscantDreadnaught(cwFleet, 'CIS Providence Spear', -670, 115, 240, 0.42);
+    this.buildCoruscantDreadnaught(cwFleet, 'CIS Ironclad', 660, 275, 340, -0.38);
+    this.buildCoruscantSupportShip(cwFleet, 'cis_frigate', 'empire', 'clone_wars', -420, 45, 55, 0.32);
+    this.buildCoruscantSupportShip(cwFleet, 'cis_frigate', 'empire', 'clone_wars', 460, 55, 135, -0.28);
+    this.buildCoruscantSupportShip(cwFleet, 'cis_frigate', 'empire', 'clone_wars', -30, 340, -560, 0.12);
 
     cwFleet.visible = this.era === 'clone_wars';
     g.add(cwFleet);
@@ -3498,47 +3516,80 @@ export class StarshipAssaultMode {
       mesh.instanceMatrix.needsUpdate = true;
     }
 
-    // High-intensity Revenge of the Sith capital-to-capital turbolaser broadsides across 10 warships!
+    // High-intensity Revenge of the Sith point-blank interleaved capital ship broadsides across 12 warships!
     this.coruscantBroadsideCD -= dt;
     this.coruscantTurboAudioCD = Math.max(0, this.coruscantTurboAudioCD - dt);
     if (this.coruscantBroadsideCD <= 0) {
-      this.coruscantBroadsideCD = 0.055 + this.rnd() * 0.06;
-      const salvoCount = this.rnd() < 0.55 ? 3 : 2;
-      const shipShipX = [-660, -335, 0, 335, 665];
+      this.coruscantBroadsideCD = 0.05 + this.rnd() * 0.055;
+      const salvoCount = this.rnd() < 0.6 ? 3 : 2;
       const playerPos = this.game.activeShip?.pos;
 
+      // Interleaved close-quarters opposing warship duel pairs (matches live 3D fleet positions!)
+      const duelPairs: [[number, number, number], [number, number, number]][] =
+        this.era === 'clone_wars'
+          ? [
+              [[-210, 265, 160], [215, 135, -120]],    // Resolute vs Invisible Hand (center broadside!)
+              [[-685, 250, -490], [-670, 115, 240]],   // Negotiator vs Providence Spear (west duel)
+              [[690, 90, -430], [660, 275, 340]],      // Steadfast vs Ironclad (east duel)
+              [[-450, 185, -140], [-420, 45, 55]],     // Arquitens vs CIS Frigate (west melee)
+              [[440, 215, -90], [460, 55, 135]],       // Arquitens vs CIS Frigate (east melee)
+              [[20, 40, 520], [-670, 115, 240]],       // Southern Arquitens vs Providence Spear
+            ]
+          : [
+              [[-235, 120, 160], [240, 250, -140]],    // Home One vs ISD Devastator (center broadside!)
+              [[-710, 265, -520], [-760, 100, 280]],   // Liberty vs ISD Avenger (west duel)
+              [[730, 85, -460], [740, 280, 390]],      // Independence vs ISD Tyrant (east duel)
+              [[-430, 35, 80], [-470, 195, -140]],     // Nebulon-B vs Arquitens (west melee)
+              [[460, 45, 150], [475, 225, -75]],       // Nebulon-B vs Arquitens (east melee)
+              [[30, 25, 540], [740, 280, 390]],        // Southern Nebulon-B vs ISD Tyrant
+            ];
+
       for (let s = 0; s < salvoCount; s++) {
-        const northFiring = this.rnd() < 0.5;
-        const fxBase = shipShipX[Math.floor(this.rnd() * shipShipX.length)];
-        const txBase = shipShipX[Math.floor(this.rnd() * shipShipX.length)];
-        const fromX = fxBase + (this.rnd() - 0.5) * 165;
-        const fromY = 85 + this.rnd() * 175;
-        const fromZ = northFiring ? -340 - this.rnd() * 340 : 340 + this.rnd() * 340;
-        const toX = txBase + (this.rnd() - 0.5) * 180;
-        const toY = 85 + this.rnd() * 165;
-        const toZ = northFiring ? 340 + this.rnd() * 340 : -340 - this.rnd() * 340;
+        const pair = duelPairs[Math.floor(this.rnd() * duelPairs.length)];
+        const empireFiring = this.rnd() < 0.5;
+        const src = empireFiring ? pair[1] : pair[0];
+        const dst = empireFiring ? pair[0] : pair[1];
+        const fromX = src[0] + (this.rnd() - 0.5) * 180;
+        const fromY = src[1] + (this.rnd() - 0.5) * 65;
+        const fromZ = src[2] + (this.rnd() - 0.5) * 210;
+        const toX = dst[0] + (this.rnd() - 0.5) * 165;
+        const toY = dst[1] + (this.rnd() - 0.5) * 65;
+        const toZ = dst[2] + (this.rnd() - 0.5) * 210;
 
         _v1.set(fromX, fromY, fromZ);
         _v2.set(toX, toY, toZ).sub(_v1);
         const dist = _v2.length();
-        const spd = 640;
+        const spd = 620;
         _v2.divideScalar(Math.max(1, dist)).multiplyScalar(spd);
 
         let col: number;
         if (this.era === 'clone_wars') {
-          // Republic vivid blue/green turbolasers vs Separatist crimson/red broadsides
-          col = northFiring ? (this.rnd() < 0.8 ? 0xff342a : 0xff7c30) : (this.rnd() < 0.72 ? 0x42caff : 0x38ff7a);
+          col = empireFiring ? (this.rnd() < 0.8 ? 0xff342a : 0xff7c30) : (this.rnd() < 0.72 ? 0x42caff : 0x38ff7a);
         } else {
-          // Empire vivid emerald green vs Rebel crimson/cyan
-          col = northFiring ? 0x2eff64 : (this.rnd() < 0.82 ? 0xff322c : 0x4ae0ff);
+          col = empireFiring ? 0x2eff64 : (this.rnd() < 0.82 ? 0xff322c : 0x4ae0ff);
         }
 
-        this.spawnVisualBolt(_v1, _v2, northFiring ? 'empire' : 'alliance', true, 0, col, dist / spd, 34, 4.6);
+        this.spawnVisualBolt(_v1, _v2, empireFiring ? 'empire' : 'alliance', true, 0, col, dist / spd, 34, 4.6);
 
-        if (this.coruscantTurboAudioCD <= 0 && playerPos && _v1.distanceToSquared(playerPos) < 520 * 520) {
+        if (this.coruscantTurboAudioCD <= 0 && playerPos && _v1.distanceToSquared(playerPos) < 580 * 580) {
           this.coruscantTurboAudioCD = 0.28 + this.rnd() * 0.22;
           this.extAudio.turbolaser?.(_v1);
         }
+      }
+    }
+
+    // Battle-scarred capital hull fires & billowing dark smoke vents (just like Episode III opening battle!)
+    if (this.rnd() < dt * 7.5) {
+      const smokeSpots: [number, number, number][] =
+        this.era === 'clone_wars'
+          ? [[-185, 295, 195], [195, 165, -80], [670, 125, -395]]
+          : [[210, 285, -95], [-210, 155, 185], [-735, 135, 260]];
+      const spot = smokeSpots[Math.floor(this.rnd() * smokeSpots.length)];
+      _v5.set(spot[0] + (this.rnd() - 0.5) * 35, spot[1] + (this.rnd() - 0.5) * 14, spot[2] + (this.rnd() - 0.5) * 45);
+      this.game.fx.smoke(_v5, null, 1, { color: 0x1c1e24, life: 2.2, startSize: 12, endSize: 38, opacity: 0.52, spread: 8 });
+      if (this.rnd() < 0.45) {
+        this.game.fx.flash(_v5, 0xff7428, 16, 0.26);
+        this.game.fx.burst(_v5, 0xff8a30, 8, 18, { life: 0.55, gravity: 0, drag: 1.4 });
       }
     }
   }
@@ -6654,54 +6705,54 @@ export class StarshipAssaultMode {
     ];
 
     const cwRepublicSpecs: FighterSpec[] = [
-      { variant: asShipVariant('arc170'), name: 'Squad Seven ARC-170', role: 'fighter', hp: 58, spd: 112, turn: 2.55 },
-      { variant: asShipVariant('arc170'), name: 'Shadow ARC-170', role: 'fighter', hp: 58, spd: 114, turn: 2.6 },
-      { variant: asShipVariant('arc170'), name: 'Wolfpack ARC-170', role: 'fighter', hp: 58, spd: 110, turn: 2.55 },
-      { variant: asShipVariant('arc170'), name: '501st ARC-170', role: 'fighter', hp: 60, spd: 116, turn: 2.65 },
-      { variant: asShipVariant('arc170'), name: 'Republic ARC-170', role: 'fighter', hp: 58, spd: 112, turn: 2.55 },
-      { variant: asShipVariant('vwing'), name: 'Nimbus V-Wing', role: 'fighter', hp: 38, spd: 138, turn: 3.35 },
+      { variant: asShipVariant('arc170'), name: 'Squad Seven ARC-170', role: 'fighter', hp: 58, spd: 114, turn: 2.55 },
+      { variant: asShipVariant('arc170'), name: 'Odd Ball ARC-170', role: 'fighter', hp: 60, spd: 116, turn: 2.6 },
+      { variant: asShipVariant('vwing'), name: 'Nimbus V-Wing', role: 'fighter', hp: 38, spd: 140, turn: 3.35 },
       { variant: asShipVariant('vwing'), name: 'Vanguard V-Wing', role: 'fighter', hp: 38, spd: 142, turn: 3.45 },
-      { variant: asShipVariant('vwing'), name: 'Clone V-Wing', role: 'fighter', hp: 38, spd: 136, turn: 3.3 },
-      { variant: asShipVariant('vwing'), name: 'Coruscant V-Wing', role: 'fighter', hp: 38, spd: 140, turn: 3.4 },
-      { variant: asShipVariant('vwing'), name: 'Alpha V-Wing', role: 'fighter', hp: 38, spd: 139, turn: 3.35 },
-      { variant: asShipVariant('ywing'), name: 'Shadow Y-Wing', role: 'bomber', hp: 66, spd: 86, turn: 2.15 },
-      { variant: asShipVariant('ywing'), name: 'Republic Y-Wing', role: 'bomber', hp: 66, spd: 88, turn: 2.15 },
-      { variant: asShipVariant('ywing'), name: 'Red Y-Wing Bomber', role: 'bomber', hp: 66, spd: 85, turn: 2.1 },
-      { variant: asShipVariant('arc170'), name: 'Odd Ball ARC-170', role: 'fighter', hp: 60, spd: 118, turn: 2.65 },
+      { variant: asShipVariant('z95'), name: '501st Z-95 Headhunter', role: 'fighter', hp: 48, spd: 126, turn: 3.0 },
+      { variant: asShipVariant('z95'), name: 'Wolfpack Z-95', role: 'fighter', hp: 48, spd: 128, turn: 3.05 },
+      { variant: asShipVariant('n1'), name: 'Bravo Leader N-1', role: 'fighter', hp: 42, spd: 144, turn: 3.45 },
+      { variant: asShipVariant('n1'), name: 'Bravo Two N-1', role: 'fighter', hp: 42, spd: 142, turn: 3.4 },
+      { variant: asShipVariant('arc170'), name: '212th ARC-170', role: 'fighter', hp: 60, spd: 115, turn: 2.6 },
+      { variant: asShipVariant('vwing'), name: 'Red V-Wing', role: 'fighter', hp: 38, spd: 141, turn: 3.4 },
+      { variant: asShipVariant('ywing'), name: 'Shadow Y-Wing', role: 'bomber', hp: 66, spd: 88, turn: 2.15 },
+      { variant: asShipVariant('ywing'), name: 'Republic Y-Wing', role: 'bomber', hp: 66, spd: 86, turn: 2.15 },
+      { variant: asShipVariant('ywing'), name: 'Gold Y-Wing', role: 'bomber', hp: 66, spd: 90, turn: 2.2 },
+      { variant: asShipVariant('z95'), name: 'Blue Z-95 Headhunter', role: 'fighter', hp: 48, spd: 126, turn: 3.0 },
       // Extra 4 Coruscant fleet wing slots (indices 14..17)
+      { variant: asShipVariant('n1'), name: 'Royal Guard N-1', role: 'fighter', hp: 44, spd: 146, turn: 3.5 },
       { variant: asShipVariant('vwing'), name: 'Blade V-Wing', role: 'fighter', hp: 38, spd: 145, turn: 3.45 },
-      { variant: asShipVariant('vwing'), name: 'Hawk V-Wing', role: 'fighter', hp: 38, spd: 141, turn: 3.4 },
-      { variant: asShipVariant('arc170'), name: '212th ARC-170', role: 'fighter', hp: 60, spd: 116, turn: 2.6 },
-      { variant: asShipVariant('ywing'), name: 'BTL-B Y-Wing', role: 'bomber', hp: 68, spd: 90, turn: 2.2 },
+      { variant: asShipVariant('arc170'), name: 'Blue ARC-170', role: 'fighter', hp: 60, spd: 116, turn: 2.6 },
+      { variant: asShipVariant('ywing'), name: 'Anaxes Y-Wing', role: 'bomber', hp: 68, spd: 90, turn: 2.2 },
     ];
 
     const cwSeparatistSpecs: FighterSpec[] = [
       { variant: asShipVariant('vulture'), name: 'Vulture Droid', role: 'fighter', hp: 36, spd: 136, turn: 3.35 },
-      { variant: asShipVariant('vulture'), name: 'DFS Vulture Droid', role: 'fighter', hp: 36, spd: 142, turn: 3.45 },
-      { variant: asShipVariant('vulture'), name: 'CIS Vulture Droid', role: 'fighter', hp: 36, spd: 134, turn: 3.3 },
-      { variant: asShipVariant('vulture'), name: 'Vulture Swarm One', role: 'fighter', hp: 36, spd: 140, turn: 3.4 },
-      { variant: asShipVariant('vulture'), name: 'Vulture Droid', role: 'fighter', hp: 36, spd: 138, turn: 3.35 },
-      { variant: asShipVariant('vulture'), name: 'Tri-Wing Vulture', role: 'fighter', hp: 38, spd: 144, turn: 3.45 },
-      { variant: asShipVariant('vulture'), name: 'CIS Vulture Droid', role: 'fighter', hp: 36, spd: 132, turn: 3.25 },
-      { variant: asShipVariant('vulture'), name: 'Vulture Hunter', role: 'fighter', hp: 38, spd: 141, turn: 3.4 },
-      { variant: asShipVariant('vulture'), name: 'Vulture Droid', role: 'fighter', hp: 36, spd: 137, turn: 3.35 },
-      { variant: asShipVariant('firespray'), name: 'Firespray Gunship', role: 'bomber', hp: 66, spd: 92, turn: 2.25 },
-      { variant: asShipVariant('firespray'), name: 'CIS Firespray', role: 'bomber', hp: 66, spd: 94, turn: 2.3 },
-      { variant: asShipVariant('firespray'), name: 'Bounty Firespray', role: 'bomber', hp: 68, spd: 96, turn: 2.35 },
-      { variant: asShipVariant('firespray'), name: 'Kuat Firespray', role: 'bomber', hp: 66, spd: 90, turn: 2.2 },
-      { variant: asShipVariant('vulture'), name: 'Vulture Interceptor', role: 'fighter', hp: 38, spd: 143, turn: 3.45 },
+      { variant: asShipVariant('vulture'), name: 'CIS Vulture Droid', role: 'fighter', hp: 36, spd: 138, turn: 3.4 },
+      { variant: asShipVariant('vulture'), name: 'Swarm Vulture One', role: 'fighter', hp: 36, spd: 134, turn: 3.3 },
+      { variant: asShipVariant('vulture'), name: 'Swarm Vulture Two', role: 'fighter', hp: 36, spd: 140, turn: 3.45 },
+      { variant: asShipVariant('vulture'), name: 'DFS Vulture Droid', role: 'fighter', hp: 38, spd: 142, turn: 3.45 },
+      { variant: asShipVariant('vulture'), name: 'Vulture Interceptor', role: 'fighter', hp: 38, spd: 144, turn: 3.5 },
+      { variant: asShipVariant('vulture'), name: 'Hunter Vulture', role: 'fighter', hp: 36, spd: 138, turn: 3.35 },
+      { variant: asShipVariant('vulture'), name: 'Dread Vulture', role: 'fighter', hp: 38, spd: 141, turn: 3.4 },
+      { variant: asShipVariant('vulture'), name: 'Vanguard Vulture', role: 'fighter', hp: 38, spd: 142, turn: 3.45 },
+      { variant: asShipVariant('firespray'), name: 'Firespray Gunship', role: 'bomber', hp: 68, spd: 92, turn: 2.25 },
+      { variant: asShipVariant('firespray'), name: 'CIS Firespray', role: 'bomber', hp: 68, spd: 90, turn: 2.2 },
+      { variant: asShipVariant('firespray'), name: 'Heavy Firespray', role: 'bomber', hp: 70, spd: 94, turn: 2.3 },
+      { variant: asShipVariant('firespray'), name: 'Mercenary Firespray', role: 'bomber', hp: 68, spd: 92, turn: 2.25 },
+      { variant: asShipVariant('vulture'), name: 'Apex Vulture Droid', role: 'fighter', hp: 40, spd: 145, turn: 3.5 },
       // Extra 4 Coruscant fleet wing slots (indices 14..17)
-      { variant: asShipVariant('vulture'), name: 'Vulture Swarm Ace', role: 'fighter', hp: 38, spd: 146, turn: 3.5 },
-      { variant: asShipVariant('vulture'), name: 'CIS Vulture Droid', role: 'fighter', hp: 36, spd: 139, turn: 3.35 },
+      { variant: asShipVariant('vulture'), name: 'Coruscant Vulture', role: 'fighter', hp: 38, spd: 144, turn: 3.45 },
+      { variant: asShipVariant('vulture'), name: 'Vulture Swarm Ace', role: 'fighter', hp: 40, spd: 146, turn: 3.5 },
+      { variant: asShipVariant('firespray'), name: 'Siege Firespray', role: 'bomber', hp: 70, spd: 94, turn: 2.25 },
       { variant: asShipVariant('firespray'), name: 'Firespray Raider', role: 'bomber', hp: 68, spd: 94, turn: 2.3 },
-      { variant: asShipVariant('firespray'), name: 'Firespray Striker', role: 'bomber', hp: 66, spd: 92, turn: 2.25 },
     ];
 
     const allianceSpecs = this.era === 'clone_wars' ? cwRepublicSpecs : gcwAllianceSpecs;
     const empireSpecs = this.era === 'clone_wars' ? cwSeparatistSpecs : gcwEmpireSpecs;
 
     const buildMesh = (variant: ShipVariant, idx: number): BuiltShipMesh => {
-      // Try real high-poly PBR Fate of the Galaxy starfighter GLB first!
+      // Real high-poly PBR Fate of the Galaxy starfighter GLB!
       const fotg = buildFotgFighterSafe(variant as string);
       if (fotg) return fotg;
 
