@@ -469,7 +469,7 @@ export class HUD {
     // Order 66 Story Mission & Starship Assault HUD overlays
     const o66 = game.order66;
     const inO66 = !!o66?.active;
-    this.el['hud'].classList.toggle('assault-on', inAssault);
+    this.el['hud'].classList.toggle('assault-on', inAssault || inNonnah);
     this.show('assaultBar', inAssault);
     if (inAssault) {
       const st = game.assault.getStatus();
@@ -505,6 +505,9 @@ export class HUD {
     if (inNonnah && game.nonnah) {
       const obj = game.nonnah.getObjective();
       this.set('zoneName', 'Barkhesh / The Search for the Nonnah');
+      this.el['missionObj'].style.left = 'auto';
+      this.el['missionObj'].style.right = 'max(10px,env(safe-area-inset-right))';
+      this.el['missionObj'].style.top = 'max(10px,env(safe-area-inset-top))';
       this.set('missionObj', `<div class="mTag">ROGUE SQUADRON / MISSION 02</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`, true);
       if (!obj.completed && !obj.failed && obj.waypoint) {
         const dist = Math.round(pos.distanceTo(obj.waypoint));
@@ -523,6 +526,9 @@ export class HUD {
         this.show('waypoint', false);
       }
     } else if (inO66 && o66) {
+      this.el['missionObj'].style.left = '';
+      this.el['missionObj'].style.right = '';
+      this.el['missionObj'].style.top = '';
       const obj = o66.getObjective();
       this.set('zoneName', obj.completed ? 'Order 66 / Complete' : `Order 66 / Act ${Math.min(obj.stage + 1, obj.totalStages)}/${obj.totalStages}`);
       this.set('missionObj', `<div class="mTag">MISSION OBJECTIVE / ACT ${Math.min(obj.stage + 1, obj.totalStages)}/${obj.totalStages}</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`, true);
@@ -855,7 +861,7 @@ export class HUD {
       }
     }
 
-    if (inAssault) {
+    if (inAssault || inNonnah) {
       this.drawBattlefrontAssaultHUD(ctx, w, h, contacts);
     }
   }
@@ -875,6 +881,7 @@ export class HUD {
   ) {
     const s = this.game.ship;
     const assault = this.game.assault;
+    const inNonnah = !!this.game.nonnah?.active;
     const t = this.game.time;
     const touchOn = this.touchControls.shouldShow();
     const compact = w < 960 || h < 540 || touchOn;
@@ -1013,7 +1020,7 @@ export class HUD {
       const shipFwd = s.forward;
       const shipRight = new THREE.Vector3(-1, 0, 0).applyQuaternion(s.q);
       const shipUp = s.up;
-      const radarRange = assault.mapId === 'coruscant' ? 1650 : 1050;
+      const radarRange = inNonnah ? 1450 : assault.mapId === 'coruscant' ? 1650 : 1050;
       const rel = new THREE.Vector3();
 
       for (let i = 0; i < contacts.length; i++) {
@@ -1116,8 +1123,10 @@ export class HUD {
       ctx.restore();
     }
 
-    // Classic Battlefront II Central Bore Sight + Lead Diamond + Missile Lock Box
-    const lead = assault.leadPoint(s.pos, s.forward, 560 + s.speed);
+    // Classic Battlefront II / Rogue Squadron Central Bore Sight + Lead Diamond + Missile Lock Box
+    const lead = inNonnah
+      ? this.game.nonnah.leadPoint(s.pos, s.forward, 560 + s.speed)
+      : assault.leadPoint(s.pos, s.forward, 560 + s.speed);
     const lp = lead ? this.project(lead.point) : null;
     const onTarget = !!(lp && lp.vis && Math.hypot(lp.x - ax, lp.y - ay) < (compact ? 18 : 26));
     const boreR = compact ? 10 : 16;

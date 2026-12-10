@@ -691,7 +691,7 @@ updatePadStatus();
       if (mcDesc) {
         mcDesc.textContent = obj.failed
           ? 'The Rebel convoy from the downed CR90 Nonnah was destroyed by Imperial forces. Launch again to defend the canyon.'
-          : `You located the downed CR90 Nonnah and escorted ${obj.convoyAlive}/3 convoy hover-trucks safely to the GR-75 extraction pad with ${obj.kills} Imperial kills in ${Math.round(obj.elapsed)}s.`;
+          : `You located the downed CR90 Nonnah and escorted ${obj.convoyAlive}/${obj.convoyTotal} convoy hover-transports safely to the GR-75 extraction pad with ${obj.kills} Imperial kills in ${Math.round(obj.elapsed)}s.`;
       }
       mcReplayBtn.textContent = obj.failed ? 'Retry Mission' : 'Replay Nonnah';
     } else {
