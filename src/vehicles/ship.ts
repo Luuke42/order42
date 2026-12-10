@@ -288,6 +288,7 @@ export class Ship {
   private stateT = 0;
   stick = new THREE.Vector2();
   private roll = 0;
+  private rollSmoothed = 0;
   private fireCD = 0;
   private wing = 0;
   missileCD = 0;
@@ -364,6 +365,7 @@ export class Ship {
     this.boosting = false; this.boostVis = 0; this.thrustVis = 0; this.throttleInput = 0; this.muzzleFlashT.fill(0);
     this.damagedEngineIdx = -1; this.dmgSmokeAcc = 0; this.dmgSparkAcc = 0; this.damageFireSprite.visible = false;
     this.sfoilTarget = 0; this.sfoilOpen = 0;
+    this.rollSmoothed = 0;
     this.applyFoils();
     if (this.engineSoundOn) { this.game.audio.shipEngine(false, 0, false); this.engineSoundOn = false; }
     if (this.cockpitRoot) this.cockpitRoot.visible = false;
@@ -381,6 +383,7 @@ export class Ship {
     this.boosting = false; this.boostVis = 0; this.thrustVis = 0; this.throttleInput = 0; this.muzzleFlashT.fill(0);
     this.damagedEngineIdx = -1; this.dmgSmokeAcc = 0; this.dmgSparkAcc = 0; this.damageFireSprite.visible = false;
     this.sfoilTarget = 0; this.sfoilOpen = 0;
+    this.rollSmoothed = 0;
     this.applyFoils();
     this.pos.set(x, (this.game.phys.suppressIsland ? g.h : Math.max(g.h, WATER_LEVEL)) + this.gearHeight, z);
     this.q.setFromAxisAngle(UP, yaw);
@@ -407,6 +410,7 @@ export class Ship {
     this.sfoilTarget = 1; this.sfoilOpen = 1;
     this.applyFoils();
     this.stick.set(0, 0);
+    this.rollSmoothed = 0;
     this.pos.set(x, y, z);
     this.q.setFromAxisAngle(UP, yaw);
     this.group.visible = true;
@@ -423,12 +427,16 @@ export class Ship {
     // Switched sticks (Battlefront/Squadrons layout): Right Stick steers Pitch & Yaw; Left Stick controls Throttle & Roll!
     const padSteering = (inp.pad.connected || inp.virtualStick.rightActive) && (inp.usingGamepad || inp.virtualStick.rightActive || Math.hypot(inp.pad.rx, inp.pad.ry) > 0.02) && inp.mouseDX === 0 && inp.mouseDY === 0;
     if (padSteering) {
-      this.stick.x = damp(this.stick.x, clamp(inp.pad.rx, -1, 1), 20, dt);
-      this.stick.y = damp(this.stick.y, clamp(inp.pad.ry, -1, 1), 20, dt);
+      const rx = clamp(inp.pad.rx, -1, 1);
+      const ry = clamp(inp.pad.ry, -1, 1);
+      const curvedX = Math.sign(rx) * Math.pow(Math.abs(rx), 1.38);
+      const curvedY = Math.sign(ry) * Math.pow(Math.abs(ry), 1.38);
+      this.stick.x = damp(this.stick.x, curvedX, 14, dt);
+      this.stick.y = damp(this.stick.y, curvedY, 14, dt);
     } else {
-      this.stick.x = clamp(this.stick.x + inp.mouseDX * 0.0065, -1, 1);
-      this.stick.y = clamp(this.stick.y + inp.mouseDY * 0.0065, -1, 1);
-      this.stick.multiplyScalar(Math.exp(-3.5 * dt));
+      this.stick.x = clamp(this.stick.x + inp.mouseDX * 0.0045, -1, 1);
+      this.stick.y = clamp(this.stick.y + inp.mouseDY * 0.0045, -1, 1);
+      this.stick.multiplyScalar(Math.exp(-4.2 * dt));
     }
 
     if (
@@ -622,27 +630,29 @@ export class Ship {
 
     // Roll: A/D or Left Stick X (switched sticks: LS = throttle/roll, RS = pitch/yaw; LB = boost, RB = auto-targeting rockets!)
     const kbRoll = (inp.down('KeyD') || inp.down('ArrowRight') ? 1 : 0) - (inp.down('KeyA') || inp.down('ArrowLeft') ? 1 : 0);
-    const padStickRoll = inp.pad.connected ? inp.pad.lx : 0;
+    const rawLx = inp.pad.connected ? clamp(inp.pad.lx, -1, 1) : 0;
+    const padStickRoll = Math.sign(rawLx) * Math.pow(Math.abs(rawLx), 1.4);
     const rollIn = clamp(kbRoll + padStickRoll, -1, 1);
+    this.rollSmoothed = damp(this.rollSmoothed, rollIn, 8.5, h);
 
     // rotation rates (local): inverted yoke by default (pull back = nose up); zooming tightens aim precision
     const zoomSens = this.zooming ? 0.56 : 1.0;
     const agility = clamp(1.25 - this.speed / 460, 0.72, 1.25) * this.spec.agility * zoomSens;
     const pitchSign = this.game.invertFlightY ? -1 : 1;
-    const pitchRate = this.stick.y * pitchSign * 1.7 * agility;
-    const yawRate = -this.stick.x * 0.8 * agility;
-    let rollRate = rollIn * 2.6;
-    // auto-bank into turns, auto-level otherwise
+    const pitchRate = this.stick.y * pitchSign * 1.26 * agility;
+    const yawRate = -this.stick.x * 0.65 * agility;
+    let rollRate = this.rollSmoothed * 1.72;
+    // auto-bank into turns (~33 deg max instead of steep 63 deg), auto-level otherwise
     const fwd = this.forward, right = _v2.set(-1, 0, 0).applyQuaternion(this.q);
     const bank = Math.asin(clamp(-right.y, -1, 1));
     if (Math.abs(rollIn) < 0.05 && Math.abs(fwd.y) < 0.9) {
-      const targetBank = clamp(this.stick.x * 1.1, -1.1, 1.1);
-      rollRate += (targetBank - bank) * 3.0;
+      const targetBank = clamp(this.stick.x * 0.58, -0.58, 0.58);
+      rollRate += (targetBank - bank) * 2.15;
     }
     _q.setFromEuler(_e.set(pitchRate * h, yawRate * h, rollRate * h, 'XYZ'));
     this.q.multiply(_q).normalize();
     // coordinated turn: banked flight turns the nose around world up
-    _q.setFromAxisAngle(UP, -bank * 0.75 * h * Math.min(1, this.speed / 60));
+    _q.setFromAxisAngle(UP, -bank * 0.62 * h * Math.min(1, this.speed / 60));
     this.q.premultiply(_q).normalize();
     this.roll = bank;
     this.pos.addScaledVector(this.forward, this.speed * h);
@@ -1282,7 +1292,7 @@ export class Ship {
     }
 
     // Wingtip contrail particles when banking hard or boosting
-    const hardBank = Math.abs(this.roll) > 0.50 || Math.hypot(this.stick.x, this.stick.y) > 0.62;
+    const hardBank = Math.abs(this.roll) > 0.42 || Math.hypot(this.stick.x, this.stick.y) > 0.58;
     if (this.state === 'flying' && dt > 0 && (this.boosting || hardBank)) {
       this.contrailAcc = Math.min(0.06, this.contrailAcc + dt);
       while (this.contrailAcc >= 0.018) {

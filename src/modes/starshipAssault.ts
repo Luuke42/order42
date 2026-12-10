@@ -29,6 +29,13 @@ export type AssaultEra = 'gcw' | 'clone_wars';
 export type AssaultMapId = 'coruscant' | 'hoth' | 'scarif' | 'kamino' | 'death_star';
 export type AssaultFaction = 'alliance' | 'empire';
 
+/** Seconds at match start during which unique hero ships (YT-1300, Firespray) are reserved for the player before AI can claim them. */
+export const HERO_CLAIM_DELAY_SEC = 10;
+
+export function isUniqueHeroShip(v: ShipVariant): boolean {
+  return v === 'yt1300' || v === 'firespray';
+}
+
 type ExtendedShipVariant = ShipVariant | 'vwing' | 'vulture' | 'firespray';
 
 function asShipVariant(v: ExtendedShipVariant): ShipVariant {
@@ -1156,6 +1163,17 @@ interface AssaultAIFighter extends SpaceTarget {
   signedYawAccum: number;
   evadeCD: number;
   rollBias: number;
+  isUniqueHero?: boolean;
+  baseSpec?: {
+    variant: ShipVariant;
+    name: string;
+    role: 'fighter' | 'bomber';
+    built: BuiltShipMesh;
+    maxHp: number;
+    baseSpeed: number;
+    turnRate: number;
+    radius: number;
+  };
 }
 
 interface AssaultVisualBolt {
@@ -1233,6 +1251,7 @@ export class StarshipAssaultMode {
   private winner: AssaultFaction | null = null;
   private elapsed = 0;
   private matchEndFired = false;
+  private claimedHeroShips = new Set<ShipVariant>();
 
   // Map groups (lazily constructed per map)
   private mapGroups: Partial<Record<AssaultMapId, THREE.Group>> = {};
@@ -1475,6 +1494,7 @@ export class StarshipAssaultMode {
     this.elapsed = 0;
     this.matchEndFired = false;
     this.aiKillCooldown = 1.5;
+    this.claimedHeroShips.clear();
 
     // Ensure requested map is lazily built & hide all other map groups
     this.ensureMapBuilt(mapId);
@@ -1747,6 +1767,11 @@ export class StarshipAssaultMode {
           this.respawnPlayer();
         }
       }
+    }
+
+    // After 10s, let AI claim YT-1300 / Firespray once per match if the player has not claimed them
+    if (this.elapsed >= HERO_CLAIM_DELAY_SEC && !this.winner && !this.awaitingShipSelect && this.respawnTimer <= 0) {
+      this.tryClaimUnclaimedHeroShips();
     }
 
     // Update map-specific world animations & environmental FX
@@ -2129,9 +2154,48 @@ export class StarshipAssaultMode {
     return target;
   }
 
+  isShipAvailable(variant: ShipVariant): boolean {
+    if (!isUniqueHeroShip(variant)) return true;
+    return !this.claimedHeroShips.has(variant);
+  }
+
+  getDefaultStandardVariant(faction: AssaultFaction = this.playerFaction): ShipVariant {
+    if (this.era === 'clone_wars') {
+      return asShipVariant(faction === 'alliance' ? 'arc170' : 'vulture');
+    }
+    return asShipVariant(faction === 'alliance' ? 'starfighter' : 'tie_fighter');
+  }
+
+  requestPlayerShipSwitch(): boolean {
+    if (!this.active || this.winner || this.awaitingShipSelect) return false;
+    // Free redeploy during the opening 10s hero-claim window; costs 1 ticket mid-match while alive
+    if (this.elapsed >= HERO_CLAIM_DELAY_SEC && !this.playerDeadHandled) {
+      if (this.getTickets(this.playerFaction) <= 1) {
+        this.game.hud?.toast('Not enough reinforcements to redeploy', '#ffb060');
+        return false;
+      }
+      this.deductTicket(this.playerFaction, 1);
+    }
+    if (this.game.activeShip) {
+      this.game.activeShip.occupied = false;
+      this.game.activeShip.group.visible = false;
+    }
+    this.respawnTimer = 0;
+    this.awaitingShipSelect = true;
+    this.game.onAssaultRespawnReady?.(this.getStatus());
+    return true;
+  }
+
   private deployPlayerShip(variant: ShipVariant): void {
+    const resolved = this.isShipAvailable(variant)
+      ? variant
+      : this.getDefaultStandardVariant(this.playerFaction);
+    this.playerVariant = resolved;
+    if (isUniqueHeroShip(resolved)) {
+      this.claimedHeroShips.add(resolved);
+    }
     const sp = this.getFactionSpawn(this.playerFaction);
-    const ship = this.getShipForVariant(variant);
+    const ship = this.getShipForVariant(resolved);
 
     // Hide all other player ships so only the chosen craft flies
     for (const s of this.game.ships) {
@@ -7332,76 +7396,25 @@ export class StarshipAssaultMode {
       { variant: asShipVariant('vulture'), name: 'Hunter Vulture', role: 'fighter', hp: 36, spd: 138, turn: 3.35 },
       { variant: asShipVariant('vulture'), name: 'Dread Vulture', role: 'fighter', hp: 38, spd: 141, turn: 3.4 },
       { variant: asShipVariant('vulture'), name: 'Vanguard Vulture', role: 'fighter', hp: 38, spd: 142, turn: 3.45 },
-      { variant: asShipVariant('firespray'), name: 'Firespray Gunship', role: 'bomber', hp: 68, spd: 92, turn: 2.25 },
-      { variant: asShipVariant('firespray'), name: 'CIS Firespray', role: 'bomber', hp: 68, spd: 90, turn: 2.2 },
-      { variant: asShipVariant('firespray'), name: 'Heavy Firespray', role: 'bomber', hp: 70, spd: 94, turn: 2.3 },
-      { variant: asShipVariant('firespray'), name: 'Mercenary Firespray', role: 'bomber', hp: 68, spd: 92, turn: 2.25 },
+      { variant: asShipVariant('vulture'), name: 'CIS Vulture Bomber', role: 'bomber', hp: 52, spd: 116, turn: 2.85 },
+      { variant: asShipVariant('vulture'), name: 'Heavy Vulture Droid', role: 'bomber', hp: 54, spd: 114, turn: 2.8 },
+      { variant: asShipVariant('vulture'), name: 'Armored Vulture', role: 'bomber', hp: 56, spd: 116, turn: 2.85 },
+      { variant: asShipVariant('vulture'), name: 'Mercenary Vulture', role: 'bomber', hp: 54, spd: 115, turn: 2.85 },
       { variant: asShipVariant('vulture'), name: 'Apex Vulture Droid', role: 'fighter', hp: 40, spd: 145, turn: 3.5 },
       // Extra 4 Coruscant fleet wing slots (indices 14..17)
       { variant: asShipVariant('vulture'), name: 'Coruscant Vulture', role: 'fighter', hp: 38, spd: 144, turn: 3.45 },
       { variant: asShipVariant('vulture'), name: 'Vulture Swarm Ace', role: 'fighter', hp: 40, spd: 146, turn: 3.5 },
-      { variant: asShipVariant('firespray'), name: 'Siege Firespray', role: 'bomber', hp: 70, spd: 94, turn: 2.25 },
-      { variant: asShipVariant('firespray'), name: 'Firespray Raider', role: 'bomber', hp: 68, spd: 94, turn: 2.3 },
+      { variant: asShipVariant('vulture'), name: 'Siege Vulture', role: 'bomber', hp: 56, spd: 116, turn: 2.85 },
+      { variant: asShipVariant('vulture'), name: 'Raider Vulture', role: 'bomber', hp: 54, spd: 118, turn: 2.9 },
     ];
 
     const allianceSpecs = this.era === 'clone_wars' ? cwRepublicSpecs : gcwAllianceSpecs;
     const empireSpecs = this.era === 'clone_wars' ? cwSeparatistSpecs : gcwEmpireSpecs;
 
-    const buildMesh = (variant: ShipVariant, idx: number): BuiltShipMesh => {
-      // Real high-poly PBR Fate of the Galaxy starfighter GLB!
-      const fotg = buildFotgFighterSafe(variant as string);
-      if (fotg) return fotg;
-
-      let fallback: BuiltShipMesh;
-      switch (variant as string) {
-        case 'awing':
-        case 'vwing':
-          fallback = buildAWingMesh();
-          break;
-        case 'ywing':
-          fallback = buildYWingMesh();
-          break;
-        case 'arc170':
-          fallback = buildArc170Mesh();
-          break;
-        case 'tie_bomber':
-        case 'firespray':
-          fallback = buildTieBomberMesh();
-          break;
-        case 'tie_interceptor':
-        case 'vulture':
-          fallback = buildTieInterceptorMesh({ eliteStripe: idx % 3 === 1 });
-          break;
-        default:
-          fallback = buildXWingMesh();
-          break;
-      }
-      // Strip cartoon BackSide black ink outlines on fallback AI fighters for cohesive PBR reflections
-      fallback.model.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          const m = obj as THREE.Mesh;
-          const mat = m.material as THREE.MeshBasicMaterial | undefined;
-          if (mat && mat.isMeshBasicMaterial && mat.side === THREE.BackSide) {
-            m.visible = false;
-          }
-        }
-      });
-      return fallback;
-    };
-
     const addSquadron = (faction: AssaultFaction, specs: FighterSpec[]) => {
       for (let i = 0; i < specs.length; i++) {
         const sp = specs[i];
-        const built = buildMesh(sp.variant, i);
-        // Hide landing gear & lock S-foils open in attack position
-        built.model.children.forEach((c) => { if (c.name === 'gear') c.visible = false; });
-        if (built.foilPivots) {
-          for (const fp of built.foilPivots) fp.group.rotation.z = fp.openAngle;
-        }
-        for (const p of built.plumes) {
-          p.visible = true;
-          p.scale.set(1.0, 1.0, 1.3);
-        }
+        const built = this.buildAssaultFighterMesh(sp.variant, i);
 
         const fg = new THREE.Group();
         fg.scale.setScalar(0.88);
@@ -7545,6 +7558,155 @@ export class StarshipAssaultMode {
     f.group.quaternion.copy(f.quat);
   }
 
+  private buildAssaultFighterMesh(variant: ShipVariant, idx: number): BuiltShipMesh {
+    const fotg = buildFotgFighterSafe(variant as string);
+    let built: BuiltShipMesh;
+    if (fotg) {
+      built = fotg;
+    } else {
+      switch (variant as string) {
+        case 'awing':
+        case 'vwing':
+          built = buildAWingMesh();
+          break;
+        case 'ywing':
+          built = buildYWingMesh();
+          break;
+        case 'arc170':
+          built = buildArc170Mesh();
+          break;
+        case 'tie_bomber':
+        case 'firespray':
+          built = buildTieBomberMesh();
+          break;
+        case 'tie_interceptor':
+        case 'vulture':
+          built = buildTieInterceptorMesh({ eliteStripe: idx % 3 === 1 });
+          break;
+        default:
+          built = buildXWingMesh();
+          break;
+      }
+      built.model.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          const mat = m.material as THREE.MeshBasicMaterial | undefined;
+          if (mat && mat.isMeshBasicMaterial && mat.side === THREE.BackSide) {
+            m.visible = false;
+          }
+        }
+      });
+    }
+    built.model.children.forEach((c) => { if (c.name === 'gear') c.visible = false; });
+    if (built.foilPivots) {
+      for (const fp of built.foilPivots) fp.group.rotation.z = fp.openAngle;
+    }
+    for (const p of built.plumes) {
+      p.visible = true;
+      p.scale.set(1.0, 1.0, 1.3);
+    }
+    return built;
+  }
+
+  private restoreFighterBaseSpec(f: AssaultAIFighter): void {
+    if (!f.isUniqueHero || !f.baseSpec) return;
+    f.group.remove(f.built.model);
+    f.built = f.baseSpec.built;
+    f.group.add(f.built.model);
+    f.variant = f.baseSpec.variant;
+    f.name = f.baseSpec.name;
+    f.role = f.baseSpec.role;
+    f.maxHp = f.baseSpec.maxHp;
+    f.baseSpeed = f.baseSpec.baseSpeed;
+    f.turnRate = f.baseSpec.turnRate;
+    f.radius = f.baseSpec.radius;
+    f.isUniqueHero = false;
+  }
+
+  private tryClaimUnclaimedHeroShips(): void {
+    const heroSpecs: {
+      variant: ShipVariant;
+      faction: AssaultFaction;
+      name: string;
+      hp: number;
+      spd: number;
+      turn: number;
+      radius: number;
+    }[] =
+      this.era === 'gcw'
+        ? [
+            { variant: asShipVariant('yt1300'), faction: 'alliance', name: 'YT-1300 Falcon', hp: 136, spd: 108, turn: 2.35, radius: 9.4 },
+            { variant: asShipVariant('firespray'), faction: 'empire', name: 'Firespray Gunship', hp: 118, spd: 102, turn: 2.45, radius: 7.8 },
+          ]
+        : [
+            { variant: asShipVariant('firespray'), faction: 'empire', name: 'Firespray Gunship', hp: 118, spd: 102, turn: 2.45, radius: 7.8 },
+          ];
+
+    const camPos = this.game.camera?.position;
+    for (let h = 0; h < heroSpecs.length; h++) {
+      const hs = heroSpecs[h];
+      if (this.claimedHeroShips.has(hs.variant)) continue;
+      if (this.getTickets(hs.faction) <= 0) continue;
+
+      // Pick a dead/respawning slot on that faction first, or the active slot furthest from the player camera
+      let bestIdx = -1;
+      let bestScore = -Infinity;
+      let slotCounter = 0;
+      let bestSlotOrd = 0;
+      for (let i = 0; i < this.fighters.length; i++) {
+        const f = this.fighters[i];
+        if (f.faction !== hs.faction) continue;
+        const ord = slotCounter++;
+        if (!f.slotActive || f.isUniqueHero) continue;
+        const distSq = camPos ? f.pos.distanceToSquared(camPos) : 0;
+        const score = (!f.alive ? 1e12 : 0) + distSq;
+        if (score > bestScore) {
+          bestScore = score;
+          bestIdx = i;
+          bestSlotOrd = ord;
+        }
+      }
+      if (bestIdx < 0) continue;
+
+      this.claimedHeroShips.add(hs.variant);
+      const f = this.fighters[bestIdx];
+      if (!f.baseSpec) {
+        f.baseSpec = {
+          variant: f.variant,
+          name: f.name,
+          role: f.role,
+          built: f.built,
+          maxHp: f.maxHp,
+          baseSpeed: f.baseSpeed,
+          turnRate: f.turnRate,
+          radius: f.radius,
+        };
+      }
+      const heroBuilt = this.buildAssaultFighterMesh(hs.variant, 0);
+      f.group.remove(f.built.model);
+      f.built = heroBuilt;
+      f.group.add(heroBuilt.model);
+      f.variant = hs.variant;
+      f.name = hs.name;
+      f.role = 'bomber';
+      f.maxHp = hs.hp;
+      f.hp = hs.hp;
+      f.baseSpeed = hs.spd;
+      f.speed = hs.spd;
+      f.turnRate = hs.turn;
+      f.radius = hs.radius;
+      f.isUniqueHero = true;
+      this.spawnFighterAtStaging(f, bestSlotOrd);
+
+      const col = hs.faction === 'alliance' ? '#78e6ff' : '#ff786e';
+      const msg =
+        hs.faction === this.playerFaction
+          ? `Allied ${hs.name} joined the battle`
+          : `Enemy ${hs.name} entered the sector`;
+      this.game.hud?.toast(msg, col);
+    }
+  }
+
   private spawnAllFighters(): void {
     // 36 active (18 vs 18) on desktop Coruscant/Scarif; scaled to 20 (10 vs 10) on mobile / Performance mode for smooth 60 FPS!
     const basePerSide = (this.mapId === 'coruscant' || this.mapId === 'scarif') ? FIGHTER_POOL_SIZE / 2 : PLANETARY_ACTIVE_FIGHTERS / 2;
@@ -7553,6 +7715,7 @@ export class StarshipAssaultMode {
     let eIdx = 0;
     for (let i = 0; i < this.fighters.length; i++) {
       const f = this.fighters[i];
+      this.restoreFighterBaseSpec(f);
       const slot = f.faction === 'alliance' ? aIdx++ : eIdx++;
       if (slot < perSide) {
         f.slotActive = true;
@@ -7610,6 +7773,11 @@ export class StarshipAssaultMode {
         this.deductTicket(f.faction, 1);
         this.aiKillCooldown = 3.2;
       }
+    }
+
+    // Unique hero ships (YT-1300 / Firespray) only exist once per match: revert slot to its standard fighter on death
+    if (f.isUniqueHero) {
+      this.restoreFighterBaseSpec(f);
     }
 
     this.checkVictory();

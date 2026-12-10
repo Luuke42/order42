@@ -69,6 +69,7 @@ const rspShipStats = document.getElementById('rspShipStats')!;
 const rspDeployBtn = document.getElementById('rspDeployBtn') as HTMLButtonElement;
 
 const btnResume = document.getElementById('btnResume') as HTMLButtonElement;
+const btnAssaultSwitchShip = document.getElementById('btnAssaultSwitchShip') as HTMLButtonElement | null;
 const btnO66Continue = document.getElementById('btnO66Continue') as HTMLButtonElement;
 const o66CpLabel = document.getElementById('o66CpLabel')!;
 const missionComplete = document.getElementById('missionComplete')!;
@@ -577,6 +578,10 @@ const syncMenuLabels = () => {
   const isStarted = !!game?.started;
   menuOverlay.classList.toggle('titleScreen', !isStarted);
   btnResume.style.display = isStarted ? 'flex' : 'none';
+  if (btnAssaultSwitchShip) {
+    const canSwitch = inAssault && !game?.assault.getStatus().winner;
+    btnAssaultSwitchShip.style.display = canSwitch ? 'flex' : 'none';
+  }
   sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inAssault) ? 'none' : ''; });
 
   const saved = Order66Mission.getSavedCheckpoint();
@@ -667,20 +672,28 @@ const resume = (g: Game) => {
   }
 };
 
+const isRespawnShipAvail = (v: ShipVariant): boolean =>
+  game?.assault?.active ? game.assault.isShipAvailable(v) : true;
+
 const renderRespawnPicker = () => {
   rspShipCards.innerHTML = respawnShipOpts.map((o) => {
     const img = shipImageUrl(o.variant);
+    const avail = isRespawnShipAvail(o.variant);
+    const sub = avail ? o.role : 'Claimed (1 per match)';
     return `
-    <button class="saCard ${respawnShipChoice === o.variant ? 'sel' : ''}" data-rsp-ship="${o.variant}">
+    <button class="saCard ${respawnShipChoice === o.variant && avail ? 'sel' : ''} ${avail ? '' : 'claimed'}" data-rsp-ship="${o.variant}">
       <img class="saCardImg" src="${img}" alt="${o.name}" loading="eager" />
       <span class="saCardTitle">${o.name}</span>
-      <span class="saCardSub">${o.role}</span>
+      <span class="saCardSub">${sub}</span>
     </button>
   `;
   }).join('');
   rspShipCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
-  const cur = respawnShipOpts.find((o) => o.variant === respawnShipChoice) ?? respawnShipOpts[0];
+  const cur = respawnShipOpts.find((o) => o.variant === respawnShipChoice && isRespawnShipAvail(o.variant))
+    ?? respawnShipOpts.find((o) => isRespawnShipAvail(o.variant))
+    ?? respawnShipOpts[0];
   if (cur) {
+    respawnShipChoice = cur.variant;
     setImgWithFallback(rspPreviewImg, shipImageUrl(cur.variant));
     rspShipStats.textContent = `${cur.name} / ${cur.role} / ${cur.stats}`;
   } else {
@@ -690,8 +703,11 @@ const renderRespawnPicker = () => {
     b.addEventListener('mouseenter', () => {
       const opt = respawnShipOpts.find((o) => o.variant === b.dataset.rspShip);
       if (opt) {
+        const avail = isRespawnShipAvail(opt.variant);
         setImgWithFallback(rspPreviewImg, shipImageUrl(opt.variant));
-        rspShipStats.textContent = `${opt.name} / ${opt.role} / ${opt.stats}`;
+        rspShipStats.textContent = avail
+          ? `${opt.name} / ${opt.role} / ${opt.stats}`
+          : `${opt.name} / Already claimed in this match (1 per match)`;
       }
     });
     b.addEventListener('mouseleave', () => {
@@ -704,6 +720,11 @@ const renderRespawnPicker = () => {
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       const v = b.dataset.rspShip as ShipVariant;
+      if (!isRespawnShipAvail(v)) {
+        const opt = respawnShipOpts.find((o) => o.variant === v);
+        if (opt) rspShipStats.textContent = `${opt.name} / Already claimed in this match (1 per match)`;
+        return;
+      }
       if (respawnShipChoice === v) {
         confirmRespawnDeploy();
       } else {
@@ -718,9 +739,11 @@ const openRespawnPicker = (st: AssaultStatus) => {
   if (!game) return;
   respawnShipOpts = ASSAULT_SHIPS.filter((s) => s.era === st.era && s.faction === st.playerFaction);
   const currentVar = game.assault.playerVariant;
-  respawnShipChoice = respawnShipOpts.some((s) => s.variant === currentVar)
-    ? currentVar
-    : (respawnShipOpts[0]?.variant ?? 'starfighter');
+  const firstAvail = respawnShipOpts.find((s) => isRespawnShipAvail(s.variant))?.variant ?? 'starfighter';
+  respawnShipChoice =
+    respawnShipOpts.some((s) => s.variant === currentVar) && isRespawnShipAvail(currentVar)
+      ? currentVar
+      : firstAvail;
   const facName = st.playerFaction === 'alliance' ? st.allianceName : st.empireName;
   const remTickets = st.playerFaction === 'alliance' ? st.allianceTickets : st.empireTickets;
   rspSub.textContent = `${st.mapName} / ${facName} / ${remTickets} Reinforcements Left`;
@@ -888,13 +911,15 @@ async function ensureGame(): Promise<Game | null> {
       };
       g.onAssaultRespawnNav = (dir, confirm) => {
         if (!assaultShipPickerOpen || respawnShipOpts.length === 0) return;
+        const availOpts = respawnShipOpts.filter((o) => isRespawnShipAvail(o.variant));
+        if (availOpts.length === 0) return;
         if (dir !== 0) {
-          const idx = Math.max(0, respawnShipOpts.findIndex((o) => o.variant === respawnShipChoice));
-          const next = (idx + dir + respawnShipOpts.length) % respawnShipOpts.length;
-          respawnShipChoice = respawnShipOpts[next].variant;
+          const idx = Math.max(0, availOpts.findIndex((o) => o.variant === respawnShipChoice));
+          const next = (idx + dir + availOpts.length) % availOpts.length;
+          respawnShipChoice = availOpts[next].variant;
           renderRespawnPicker();
         }
-        if (confirm) confirmRespawnDeploy();
+        if (confirm && isRespawnShipAvail(respawnShipChoice)) confirmRespawnDeploy();
       };
       g.onAssaultEnd = (st: AssaultStatus) => {
         closeRespawnPicker();
@@ -1027,6 +1052,16 @@ document.querySelectorAll<HTMLButtonElement>('[data-back="1"]').forEach((b) => {
 
 const runAction = (act: string) => {
   if (act === 'resume') { if (game) resume(game); return; }
+  if (act === 'assaultSwitchShip') {
+    if (game && game.assault.active) {
+      menuOverlay.style.display = 'none';
+      galaxyFx.syncVisible();
+      gameCanvas.classList.add('activeScene');
+      game.setPaused(false);
+      game.assault.requestPlayerShipSwitch();
+    }
+    return;
+  }
   if (act === 'view:assault') { setView('assault'); return; }
   if (act === 'view:options') { setView('options'); return; }
   if (act === 'view:debug') { setView('debug'); return; }
