@@ -137,6 +137,17 @@ export class CameraRig {
     this.yaw = Math.atan2(fwd.x, fwd.z);
   }
 
+  /** First-person cockpit camera locked to the pilot eye point with shake support. */
+  firstPerson(eyePos: THREE.Vector3, fwd: THREE.Vector3, up: THREE.Vector3, dt: number) {
+    const cam = this.camera.position;
+    cam.copy(eyePos);
+    this.camera.up.copy(up).normalize();
+    this.applyShake(dt);
+    this.camera.lookAt(cam.x + fwd.x * 120, cam.y + fwd.y * 120, cam.z + fwd.z * 120);
+    this.yaw = Math.atan2(fwd.x, fwd.z);
+    this.chaseInit = false;
+  }
+
   resetUp() { this.camera.up.set(0, 1, 0); }
 
   forward(out = new THREE.Vector3()) { return this.camera.getWorldDirection(out); }

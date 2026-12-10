@@ -536,8 +536,8 @@ export class HUD {
       if (m === 'ship') {
         const isFirespray = this.game.ship?.variant === 'firespray';
         return isFirespray
-          ? 'LS throttle/roll | RS pitch/yaw | LT zoom | LB seismic charge | RB rockets | RT lasers'
-          : 'LS throttle/roll | RS pitch/yaw | LT zoom | LB boost | RB rockets | RT lasers | Left S-foils';
+          ? 'LS throttle/roll | RS pitch/yaw | LT zoom | LB seismic charge | RB rockets | RT lasers | R3 cockpit'
+          : 'LS throttle/roll | RS pitch/yaw | LT zoom | LB boost | RB rockets | RT lasers | Left S-foils | R3 cockpit';
       }
       return this.game.player.saberOn
         ? 'Square/X attack | L2 block+zoom | R3 stance | L1/R1 Force | R2 cast | Circle roll | Right holster | Options menu'
@@ -554,8 +554,8 @@ export class HUD {
     if (m === 'ship') {
       const isFirespray = this.game.ship?.variant === 'firespray';
       return isFirespray
-        ? 'Space lift off | Mouse steer | A/D roll | W/S throttle | RMB zoom | Shift seismic charge | E rockets | F land'
-        : 'Space lift off | Mouse steer | A/D roll | W/S throttle | RMB zoom | Shift boost | E rockets | X S-foils | F land';
+        ? 'Space lift off | Mouse steer | A/D roll | W/S throttle | RMB zoom | Shift seismic charge | E rockets | C cockpit | F land'
+        : 'Space lift off | Mouse steer | A/D roll | W/S throttle | RMB zoom | Shift boost | E rockets | X S-foils | C cockpit | F land';
     }
     return 'LMB attack (3-hit dir combo) | RMB block+zoom | Wheel stance | Q/E Force | F/V cast | Ctrl Flash | Esc menu';
   }

@@ -12,7 +12,7 @@ import {
   FoilPivot,
 } from '../entities/shipMeshes';
 import { buildArc170Mesh } from '../entities/arc170Mesh';
-import { buildFotgFighterMesh } from '../entities/fotgModels';
+import { buildFotgFighterMesh, loadFotgCockpit } from '../entities/fotgModels';
 
 export interface LockableTarget {
   pos: THREE.Vector3;
@@ -212,6 +212,10 @@ export class Ship {
   private damagedEngineIdx = -1;
   private damageFireSprite: THREE.Sprite;
   private damageFireMat: THREE.SpriteMaterial;
+  private cockpitRoot: THREE.Group | null = null;
+  private cockpitRequested = false;
+  private cockpitSwayX = 0;
+  private cockpitSwayY = 0;
   private seismicCharges: SeismicChargeFx[] = [];
   private seismicTriggerHeld = false;
   private engineSoundOn = false;
@@ -306,6 +310,8 @@ export class Ship {
     this.sfoilTarget = 0; this.sfoilOpen = 0;
     this.applyFoils();
     if (this.engineSoundOn) { this.game.audio.shipEngine(false, 0, false); this.engineSoundOn = false; }
+    if (this.cockpitRoot) this.cockpitRoot.visible = false;
+    this.model.visible = true;
     this.group.visible = true;
     this.sync();
   }
@@ -386,11 +392,18 @@ export class Ship {
       this.rocketQueued = true;
     }
 
-    // Toggle X-Wing S-foils open/closed in flight (X on keyboard or D-pad Left on gamepad)
+    // Toggle X-Wing / ARC-170 S-foils open/closed in flight (X on keyboard or D-pad Left on gamepad)
     if (this.state === 'flying' && this.foilPivots.length > 0 && (inp.pressed('KeyX') || inp.padPressed(PAD.LEFT))) {
       this.sfoilTarget = this.sfoilTarget > 0.5 ? 0 : 1;
       inp.rumble(85, 0.25, 0.2);
       this.game.hud.toast(this.sfoilTarget > 0.5 ? 'S-foils locked in attack position' : 'S-foils closed - high-speed cruise', '#ffd84f');
+    }
+
+    // Toggle First-Person Cockpit View vs Third-Person Chase View (C on keyboard, R3 or D-pad Right on gamepad)
+    if (inp.pressed('KeyC') || inp.padPressed(PAD.R3) || inp.padPressed(PAD.RIGHT)) {
+      this.game.cockpitView = !this.game.cockpitView;
+      inp.rumble(65, 0.18, 0.14);
+      this.game.hud.toast(this.game.cockpitView ? 'Cockpit view (C / R3)' : 'Third-person view (C / R3)', '#88dcff');
     }
   }
 
@@ -438,6 +451,8 @@ export class Ship {
     this.state = 'destroyed'; this.stateT = 0;
     this.boosting = false;
     this.damageFireSprite.visible = false;
+    if (this.cockpitRoot) this.cockpitRoot.visible = false;
+    this.model.visible = true;
     if (this.engineSoundOn) { this.game.audio.shipEngine(false, 0, false); this.engineSoundOn = false; }
     if (this.occupied) this.game.input.rumble(420, 0.88, 1.0);
     this.game.fx.explosion(this.pos, 2);
@@ -1215,8 +1230,66 @@ export class Ship {
 
     this.updateSeismicCharges(dt);
 
-    if (!this.occupied) return;
+    if (!this.occupied) {
+      if (this.cockpitRoot) this.cockpitRoot.visible = false;
+      this.model.visible = true;
+      return;
+    }
     const cam = this.game.cam;
+    const useCockpit = this.game.cockpitView && this.state !== 'landed' && this.state !== 'destroyed';
+
+    if (useCockpit) {
+      // Lazily load authentic Fate of the Galaxy 3D cockpit GLB on first cockpit entry
+      if (!this.cockpitRequested) {
+        this.cockpitRequested = true;
+        void loadFotgCockpit(this.variant).then((grp) => {
+          if (!grp) return;
+          this.cockpitRoot = grp;
+          this.cockpitRoot.visible = this.occupied && this.game.cockpitView && this.state !== 'landed' && this.state !== 'destroyed';
+          this.game.scene.add(this.cockpitRoot);
+        });
+      }
+
+      if (cam.camera.near !== 0.04) {
+        cam.camera.near = 0.04;
+        cam.camera.updateProjectionMatrix();
+      }
+      const fwd = this.forward, up = this.up;
+      const baseFov = this.zooming ? 36 : 74 + (this.boosting ? 10 : 0) + this.speed * 0.024;
+      cam.camera.fov = damp(cam.camera.fov, baseFov, this.zooming ? 11 : 5.5, dt);
+      cam.camera.updateProjectionMatrix();
+
+      if (this.cockpitRoot) {
+        // Hide exterior hull so opaque exterior glass never occludes the 3D cockpit canopy
+        this.model.visible = false;
+        this.cockpitRoot.visible = true;
+        cam.firstPerson(this.pos, fwd, up, dt);
+
+        // Subtle Squadrons-style G-force pilot head inertia sway inside the cockpit
+        this.cockpitSwayX = damp(this.cockpitSwayX, -this.stick.x * 0.045, 7, dt);
+        this.cockpitSwayY = damp(this.cockpitSwayY, -this.stick.y * 0.032, 7, dt);
+        this.cockpitRoot.position.copy(cam.camera.position);
+        _q.setFromEuler(_e.set(this.cockpitSwayY, this.cockpitSwayX, -this.stick.x * 0.03, 'XYZ'));
+        this.cockpitRoot.quaternion.copy(this.q).multiply(_q);
+      } else {
+        // Unmanned Vulture Droid optical visor nose-cam (or while cockpit GLB streams in)
+        this.model.visible = this.variant === 'vulture';
+        _v2.copy(this.pos);
+        if (this.variant === 'vulture') {
+          _v2.addScaledVector(fwd, 1.45).addScaledVector(up, 0.36);
+        }
+        cam.firstPerson(_v2, fwd, up, dt);
+      }
+      return;
+    }
+
+    if (this.cockpitRoot) this.cockpitRoot.visible = false;
+    this.model.visible = true;
+    if (cam.camera.near !== 0.1) {
+      cam.camera.near = 0.1;
+      cam.camera.updateProjectionMatrix();
+    }
+
     if (this.state === 'landed' || this.state === 'destroyed') {
       cam.mouseLook(this.game.input, this.game.time);
       cam.resetUp();

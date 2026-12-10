@@ -60,6 +60,7 @@ export class Game {
   order66!: Order66Mission;
   assault!: StarshipAssaultMode;
   invertFlightY = true;
+  cockpitView = false;
   time = 0;
   started = false;
   paused = false;

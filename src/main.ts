@@ -520,6 +520,12 @@ updatePadStatus();
         ? 'Flight Pitch <span class="key">Inverted</span>'
         : 'Flight Pitch <span class="key">Normal</span>';
     }
+    const btnCockpitCam = document.getElementById('btnCockpitCam');
+    if (btnCockpitCam) {
+      btnCockpitCam.innerHTML = game.cockpitView
+        ? 'Starship View <span class="key">Cockpit</span>'
+        : 'Starship View <span class="key">Third-Person</span>';
+    }
     if (btnTouchCtrl) {
       const m = game.input.touchControlsMode;
       btnTouchCtrl.innerHTML = `Touch Controls <span class="key">${m === 'on' ? 'On' : m === 'off' ? 'Off' : 'Auto'}</span>`;
@@ -582,6 +588,12 @@ updatePadStatus();
     if (act === 'flightY') {
       game.invertFlightY = !game.invertFlightY;
       game.hud.toast(game.invertFlightY ? 'Flight pitch: Inverted' : 'Flight pitch: Normal', '#88dcff');
+      syncMenuLabels();
+      return;
+    }
+    if (act === 'cockpitCam') {
+      game.cockpitView = !game.cockpitView;
+      game.hud.toast(game.cockpitView ? 'Starship view: Cockpit (C / R3)' : 'Starship view: Third-Person (C / R3)', '#88dcff');
       syncMenuLabels();
       return;
     }

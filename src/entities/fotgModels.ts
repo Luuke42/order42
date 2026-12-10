@@ -47,8 +47,24 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
 };
 
 const cache: Partial<Record<FotgModelKey, THREE.Group>> = {};
+const cockpitCache: Partial<Record<ShipVariant, THREE.Group>> = {};
+const cockpitPending: Partial<Record<ShipVariant, Promise<THREE.Group | null>>> = {};
+let fotgBaseUrl = './assets/fotg/';
 let coruscantTex: THREE.Texture | null = null;
 let loaded = false;
+
+const COCKPIT_FILES: Partial<Record<ShipVariant, string>> = {
+  starfighter: 'starfighter.glb',
+  awing: 'awing.glb',
+  ywing: 'ywing.glb',
+  arc170: 'arc170.glb',
+  vwing: 'vwing.glb',
+  z95: 'z95.glb',
+  n1: 'n1.glb',
+  tie_interceptor: 'tie_interceptor.glb',
+  tie_bomber: 'tie_bomber.glb',
+  firespray: 'firespray.glb',
+};
 
 let _flareTex: THREE.CanvasTexture | null = null;
 function getEngineFlareTex(): THREE.CanvasTexture {
@@ -80,6 +96,7 @@ export function getCoruscantSkyboxTexture(): THREE.Texture | null {
 
 /** Preload all Fate of the Galaxy PBR GLB models & Coruscant skybox texture in parallel. */
 export async function loadFotgAssets(baseUrl: string, onProgress?: (ratio: number) => void): Promise<void> {
+  fotgBaseUrl = baseUrl;
   const loader = new GLTFLoader();
   const texLoader = new THREE.TextureLoader();
   const keys = Object.keys(MODEL_FILES) as FotgModelKey[];
@@ -143,6 +160,67 @@ export function cloneFotgModel(key: FotgModelKey): THREE.Group | null {
   const src = cache[key];
   if (!src) return null;
   return src.clone(true);
+}
+
+/**
+ * Lazily load and clone an authentic Fate of the Galaxy 3D first-person cockpit GLB
+ * centered directly on the pilot's EYE point (0, 0, 0). Returns null for droid fighters (Vulture).
+ */
+export async function loadFotgCockpit(variant: ShipVariant): Promise<THREE.Group | null> {
+  const file = COCKPIT_FILES[variant];
+  if (!file) return null;
+  const existing = cockpitCache[variant];
+  if (existing) return existing.clone(true);
+
+  let pending = cockpitPending[variant];
+  if (!pending) {
+    const loader = new GLTFLoader();
+    pending = loader
+      .loadAsync(`${fotgBaseUrl}cockpits/${file}`)
+      .then((gltf) => {
+        const root = gltf.scene;
+        root.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            const m = obj as THREE.Mesh;
+            m.castShadow = false;
+            m.receiveShadow = false;
+            m.frustumCulled = false;
+            const mats = Array.isArray(m.material) ? m.material : [m.material];
+            for (const mat of mats) {
+              if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+                const sm = mat as THREE.MeshStandardMaterial;
+                sm.envMapIntensity = 1.15;
+                if (sm.name.toLowerCase().includes('hud')) {
+                  sm.transparent = true;
+                  sm.opacity = 0.28;
+                  sm.depthWrite = false;
+                }
+                if (sm.emissiveMap) {
+                  sm.emissive.setHex(0xffffff);
+                  sm.emissiveIntensity = 1.6;
+                }
+                sm.needsUpdate = true;
+              }
+            }
+          }
+        });
+        // Subtle interior instrument console illumination so gauges & struts read clearly in deep space
+        const dashLight = new THREE.PointLight(0x98dcff, 1.85, 5.5);
+        dashLight.position.set(0, 0.22, 0.45);
+        const rimLight = new THREE.PointLight(0xdce8ff, 0.95, 5.0);
+        rimLight.position.set(0, 0.48, -0.35);
+        root.add(dashLight, rimLight);
+        cockpitCache[variant] = root;
+        return root;
+      })
+      .catch((e) => {
+        console.warn(`FotG cockpit load failed (${variant}):`, e);
+        return null;
+      });
+    cockpitPending[variant] = pending;
+  }
+  const src = await pending;
+  return src ? src.clone(true) : null;
 }
 
 /**
