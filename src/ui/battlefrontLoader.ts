@@ -30,6 +30,7 @@ export const PLANET_IMAGES: Partial<Record<BattlefrontDestId, string>> = {
   coruscant: './assets/maps/coruscant.jpg',
   hoth: './assets/maps/hoth.jpg',
   scarif: './assets/maps/scarif.jpg',
+  kamino: './assets/maps/kamino.jpg',
   order66: './assets/maps/coruscant.jpg',
 };
 
@@ -81,8 +82,8 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     coords: 'GRID S-15 / 04.42 S 112.10 E',
     gx: 0.80,
     gy: 0.56,
-    px: -0.08,
-    py: 0.14,
+    px: 0.08,
+    py: -0.18,
     accent: '#6cc8ff',
     planetHue: ['#0c2036', '#1b4768', '#5698c4'],
   },
