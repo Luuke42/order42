@@ -12,7 +12,7 @@ export class Saber {
   blade: THREE.Group;
   blade2: THREE.Group;
   private staffHilt: THREE.Group;
-  length = 1.12;
+  length = 1.44;
   on = false;
   staffMode = false;
   private ext = 0; // 0..1 ignition
@@ -35,55 +35,64 @@ export class Saber {
   private trailMesh2: THREE.Mesh;
   private trailPos2: Float32Array;
   private history2: { h: THREE.Vector3; t: THREE.Vector3 }[] = [];
-  private static TRAIL = 22;
+  private static TRAIL = 26;
 
   constructor(color: number, withLight = false) {
     const steel = new THREE.MeshStandardMaterial({ color: 0xb4bec8, metalness: 0.92, roughness: 0.25 });
-    const gripMat = new THREE.MeshStandardMaterial({ color: 0x1e2228, metalness: 0.4, roughness: 0.75 });
-    const brass = new THREE.MeshStandardMaterial({ color: 0xd4a44a, metalness: 0.85, roughness: 0.3 });
+    const darkIron = new THREE.MeshStandardMaterial({ color: 0x22262e, metalness: 0.78, roughness: 0.36 });
+    const gripMat = new THREE.MeshStandardMaterial({ color: 0x1a1e26, metalness: 0.35, roughness: 0.8 });
+    const brass = new THREE.MeshStandardMaterial({ color: 0xd4a44a, metalness: 0.85, roughness: 0.28 });
 
-    // Detailed hilt
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.27, 12), steel);
-    body.position.y = -0.07;
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.12, 12), gripMat);
-    grip.position.y = -0.1;
-    const pommel = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.022, 0.035, 10), steel);
-    pommel.position.y = -0.21;
-    const emitter = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.024, 0.045, 12), steel);
-    emitter.position.y = 0.045;
-    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.027, 0.018, 12), brass);
-    ring.position.y = 0.015;
-    this.group.add(body, grip, pommel, emitter, ring);
+    // Detailed katana-inspired lightsaber hilt + samurai tsuba handguard
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.30, 12), steel);
+    body.position.y = -0.08;
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.16, 12), gripMat);
+    grip.position.y = -0.105;
+    const pommel = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.022, 0.036, 10), steel);
+    pommel.position.y = -0.23;
+    const emitter = new THREE.Mesh(new THREE.CylinderGeometry(0.030, 0.024, 0.044, 12), steel);
+    emitter.position.y = 0.052;
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.027, 0.016, 12), brass);
+    ring.position.y = 0.014;
+    // Samurai tsuba guard disc + gold-etched rim right below emitter
+    const tsuba = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.072, 0.011, 14), darkIron);
+    tsuba.position.y = 0.030;
+    const tsubaRim = new THREE.Mesh(new THREE.TorusGeometry(0.070, 0.005, 6, 16), brass);
+    tsubaRim.rotation.x = Math.PI / 2;
+    tsubaRim.position.y = 0.030;
+    this.group.add(body, grip, pommel, emitter, ring, tsuba, tsubaRim);
 
-    // Multi-layer plasma blade
+    // Multi-layer plasma blade (longer, sleek katana-saber reach)
     this.blade = new THREE.Group();
     const core = new THREE.Mesh(
       new THREE.CapsuleGeometry(0.013, 0.96, 6, 10).translate(0, 0.5, 0),
       new THREE.MeshBasicMaterial({ color: 0xffffff }),
     );
     this.innerGlow = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.032, 0.97, 6, 10).translate(0, 0.5, 0),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.65, blending: THREE.AdditiveBlending, depthWrite: false }),
+      new THREE.CapsuleGeometry(0.034, 0.97, 6, 10).translate(0, 0.5, 0),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.68, blending: THREE.AdditiveBlending, depthWrite: false }),
     );
     this.outerGlow = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.068, 0.98, 6, 10).translate(0, 0.5, 0),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false }),
+      new THREE.CapsuleGeometry(0.074, 0.98, 6, 10).translate(0, 0.5, 0),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false }),
     );
     this.blade.add(core, this.innerGlow, this.outerGlow);
-    this.blade.position.y = 0.065;
+    this.blade.position.y = 0.070;
     this.group.add(this.blade);
 
     // Dual-blade Lightsaber Staff extension hilt + opposite plasma blade (-Y)
     this.staffHilt = new THREE.Group();
-    const extBody = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.023, 0.25, 12), steel);
-    extBody.position.y = -0.32;
-    const extGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.11, 12), gripMat);
-    extGrip.position.y = -0.30;
-    const extRing = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.027, 0.018, 12), brass);
-    extRing.position.y = -0.415;
-    const extEmitter = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.032, 0.045, 12), steel);
-    extEmitter.position.y = -0.445;
-    this.staffHilt.add(extBody, extGrip, extRing, extEmitter);
+    const extBody = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.023, 0.28, 12), steel);
+    extBody.position.y = -0.34;
+    const extGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.13, 12), gripMat);
+    extGrip.position.y = -0.32;
+    const extRing = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.027, 0.016, 12), brass);
+    extRing.position.y = -0.435;
+    const extTsuba = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.058, 0.010, 12), darkIron);
+    extTsuba.position.y = -0.452;
+    const extEmitter = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.030, 0.044, 12), steel);
+    extEmitter.position.y = -0.472;
+    this.staffHilt.add(extBody, extGrip, extRing, extTsuba, extEmitter);
     this.staffHilt.visible = false;
     this.group.add(this.staffHilt);
 
@@ -93,22 +102,22 @@ export class Saber {
       new THREE.MeshBasicMaterial({ color: 0xffffff }),
     );
     this.innerGlow2 = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.032, 0.97, 6, 10).translate(0, 0.5, 0),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.65, blending: THREE.AdditiveBlending, depthWrite: false }),
+      new THREE.CapsuleGeometry(0.034, 0.97, 6, 10).translate(0, 0.5, 0),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.68, blending: THREE.AdditiveBlending, depthWrite: false }),
     );
     this.outerGlow2 = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.068, 0.98, 6, 10).translate(0, 0.5, 0),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false }),
+      new THREE.CapsuleGeometry(0.074, 0.98, 6, 10).translate(0, 0.5, 0),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false }),
     );
     this.blade2.add(core2, this.innerGlow2, this.outerGlow2);
-    this.blade2.position.y = -0.465;
+    this.blade2.position.y = -0.492;
     this.blade2.rotation.x = Math.PI;
     this.blade2.visible = false;
     this.group.add(this.blade2);
 
     if (withLight) {
-      this.light = new THREE.PointLight(color, 0, 7.5, 1.8);
-      this.light.position.y = 0.55;
+      this.light = new THREE.PointLight(color, 0, 8.8, 1.75);
+      this.light.position.y = 0.70;
       this.group.add(this.light);
     }
 
@@ -249,14 +258,14 @@ export class Saber {
 
   worldSegment(hiltOut: THREE.Vector3, tipOut: THREE.Vector3) {
     this.group.updateWorldMatrix(true, false);
-    hiltOut.set(0, 0.065, 0).applyMatrix4(this.group.matrixWorld);
-    tipOut.set(0, 0.065 + this.length * Math.max(this.ext, 0.001), 0).applyMatrix4(this.group.matrixWorld);
+    hiltOut.set(0, 0.070, 0).applyMatrix4(this.group.matrixWorld);
+    tipOut.set(0, 0.070 + this.length * Math.max(this.ext, 0.001), 0).applyMatrix4(this.group.matrixWorld);
   }
 
   /** World-space segment for the second (rear) staff blade when `staffMode` is active. */
   worldSegment2(hiltOut: THREE.Vector3, tipOut: THREE.Vector3) {
     this.group.updateWorldMatrix(true, false);
-    hiltOut.set(0, -0.465, 0).applyMatrix4(this.group.matrixWorld);
-    tipOut.set(0, -0.465 - this.length * Math.max(this.ext2, 0.001), 0).applyMatrix4(this.group.matrixWorld);
+    hiltOut.set(0, -0.492, 0).applyMatrix4(this.group.matrixWorld);
+    tipOut.set(0, -0.492 - this.length * Math.max(this.ext2, 0.001), 0).applyMatrix4(this.group.matrixWorld);
   }
 }

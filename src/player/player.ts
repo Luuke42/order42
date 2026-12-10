@@ -123,8 +123,17 @@ export class Player {
   private bladeActive = false;
   private lastTwistYaw = 0;
   private lastTwistPitch = 0;
+  private smoothHilt = new THREE.Vector3();
+  private smoothDir = new THREE.Vector3(0, 1, 0);
+  private hasSmoothSaber = false;
+  private prevTipW = new THREE.Vector3();
+  private prevRearW = new THREE.Vector3();
+  private coverHintCD = 0;
+  private scorchAudioCD = 0;
   readonly bladeA = new THREE.Vector3();
   readonly bladeB = new THREE.Vector3();
+
+  get lightningActive(): boolean { return this.forceLightningActive; }
 
   constructor(private game: Game) {
     this.avatar = new Avatar({ main: 0xdce3ec, joints: 0x2a4d7c, blade: 0x4fd8ff, bladeLight: true, jeans: true, gear: true });
@@ -553,14 +562,14 @@ export class Player {
       this.swing = { u: new THREE.Vector3(0, -1, 0), t: 0, dur: 0.60, dmg: 95, kind, hit: new Set(), chain: 0, name: 'death from above', lungeDone: false, whooshed: false };
       this.vel.y = Math.max(this.vel.y, 7.6);
     } else {
-      const { u, name, stepX, stepZ, spinFinisher } = swingFromInput(mv.x, mv.y, this.chain);
+      const { u, name, arc, stepX, stepZ, spinFinisher, bodyDip, bodyLeanX, bodyLeanZ, bodySpinDir } = swingFromInput(mv.x, mv.y, this.chain);
       const stepIdx = this.chain % 3;
       this.swing = {
         u, t: 0,
-        dur: st.dur * (spinFinisher ? 1.12 : 1.0),
+        dur: st.dur * (spinFinisher ? (st.isStaff ? 1.15 : 1.12) : 1.0),
         dmg: Math.round(st.dmg * (spinFinisher ? 1.25 : 1.0)),
-        kind, hit: new Set(), chain: stepIdx, name, lungeDone: false, whooshed: false,
-        stepX, stepZ, spinFinisher,
+        kind, arc, hit: new Set(), chain: stepIdx, name, lungeDone: false, whooshed: false,
+        stepX, stepZ, spinFinisher, bodyDip, bodyLeanX, bodyLeanZ, bodySpinDir,
       };
       this.chain = (stepIdx + 1) % 3;
     }
@@ -630,11 +639,12 @@ export class Player {
     this.game.fx.burst(strikeCenter, 0xffe44d, 55, 14, { life: 0.48, gravity: 5 });
     this.game.fx.burst(strikeCenter, 0x5ff0ff, 40, 12, { life: 0.44, gravity: 2 });
     this.game.fx.flash(strikeCenter, 0xfff4a0, 1.35, 0.22);
+    this.game.hud.flare('#ffe868', 0.72, 0.5, 0.48, 0.42);
     this.game.audio.lightningStrike();
     this.game.hitStop(0.058);
     this.game.cam.shake(0.72);
     this.game.input.rumble(260, 0.85, 0.95);
-    this.game.hud.toast(hits > 0 ? `\u26a1 SPEED FORCE LIGHTNING STRIKE (${hits} HIT!)` : '\u26a1 SPEED FORCE LIGHTNING STRIKE!', '#ffe44d');
+    this.game.hud.toast(hits > 0 ? `SPEED FORCE LIGHTNING STRIKE (${hits} HIT)` : 'SPEED FORCE LIGHTNING STRIKE', '#ffe44d');
     this.game.research.log('flash_lightning_attack', { hits });
   }
 
@@ -839,10 +849,24 @@ export class Player {
     this.game.input.rumble(140, 0.5, 0.7);
     this.avatar.oneShot('Spell_Simple_Shoot', { timeScale: 1.8 });
     let n = 0;
+    let blockedByCover = false;
     for (const e of this.game.enemies.ground) {
       if (!e.alive) continue;
       _d.copy(e.pos).sub(this.pos); const dist = _d.length(); _d.y = 0; _d.normalize();
-      if (dist < 12.5 && _d.dot(f) > 0.55) { e.knockback(_d.clone().multiplyScalar(17).setY(5.5)); n++; }
+      if (dist < 12.5 && _d.dot(f) > 0.55) {
+        const cov = e.isProtectedByCover?.(this.pos);
+        if (cov) {
+          blockedByCover = true;
+          this.game.fx.burst(cov.pos.clone().setY(cov.pos.y + 0.3), 0x80e8ff, 14, 6, { life: 0.32, gravity: 0 });
+          (this.game.audio as unknown as { coverBlock?: (p?: THREE.Vector3) => void }).coverBlock?.(cov.pos);
+          continue;
+        }
+        e.knockback(_d.clone().multiplyScalar(17).setY(5.5)); n++;
+      }
+    }
+    if (blockedByCover && this.coverHintCD <= 0) {
+      this.coverHintCD = 6.0;
+      this.game.hud.toast('Enemy shielded by cover - use Force Grab (GRAB) to rip it away', '#7fe8ff');
     }
     for (const b of this.game.bolts.list) {
       if (!b.active || b.team !== 'enemy') continue;
@@ -985,17 +1009,29 @@ export class Player {
       const f = this.forward;
       const origin = this.pos.clone().setY(this.pos.y + 1.32).addScaledVector(f, 0.7);
       let hits = 0;
+      let blockedByCover = false;
       for (const e of this.game.enemies.ground) {
         if (!e.alive) continue;
         _d.copy(e.pos).sub(this.pos);
         const dist = _d.length();
         _d.y = 0; _d.normalize();
         if (dist < 15.5 && _d.dot(f) > 0.42) {
+          const cov = e.isProtectedByCover?.(this.pos);
+          if (cov) {
+            blockedByCover = true;
+            this.game.fx.burst(cov.pos.clone().setY(cov.pos.y + 0.35), 0x70d8ff, 6, 4.5, { life: 0.22, gravity: 0 });
+            (this.game.audio as unknown as { coverBlock?: (p?: THREE.Vector3) => void }).coverBlock?.(cov.pos);
+            continue;
+          }
           e.stagger?.(0.32);
           e.damage(18, this.pos);
           this.game.fx.burst(e.pos.clone().setY(e.pos.y + 1.1), 0x80d8ff, 8, 5, { life: 0.24, gravity: 2 });
           hits++;
         }
+      }
+      if (blockedByCover && this.coverHintCD <= 0) {
+        this.coverHintCD = 6.0;
+        this.game.hud.toast('Enemy shielded by cover - use Force Grab (GRAB) to rip it away', '#7fe8ff');
       }
       const spaceAny = this.game.space as unknown as { hitHangarRadius?: (c: THREE.Vector3, r: number, d: number) => number };
       spaceAny?.hitHangarRadius?.(origin.clone().addScaledVector(f, 5.5), 6.5, 18);
@@ -1014,8 +1050,10 @@ export class Player {
       return;
     }
     this.spinCD -= h; this.pushCD -= h; this.recoverT -= h; this.rollCD -= h; this.flashAttackCD -= h;
+    this.coverHintCD = Math.max(0, this.coverHintCD - h);
+    this.scorchAudioCD = Math.max(0, this.scorchAudioCD - h);
     this.force = Math.min(100, this.force + 12 * h);
-    if (game.time - this.lastHurt > 4.5) this.health = Math.min(100, this.health + 6 * h);
+    if (game.time - this.lastHurt > 5.0 && this.health < 100) this.health = Math.min(100, this.health + 10 * h);
     this.updateForceProps(h);
     this.updateForceLightning(h);
     this.updateSaberThrow(h);
@@ -1193,6 +1231,8 @@ export class Player {
     const p = this.pos.clone();
     this.game.fx.burst(p.clone().setY(p.y + 0.25), 0xffe0a0, 85, 11, { life: 0.65 });
     this.game.fx.flash(p.clone().setY(p.y + 0.5), 0xffb060, 2.2, 0.25);
+    this.game.hud.flare('#ffc868', 0.65, 0.5, 0.55, 0.36);
+    this.game.scorch.stamp(p.clone().setY(p.y + 0.02), new THREE.Vector3(0, 1, 0), this.forward, 0.48, 1.35);
     this.game.cam.shake(0.65);
     this.game.hitStop(0.055);
     this.game.input.rumble(200, 0.8, 1.0);
@@ -1223,13 +1263,64 @@ export class Player {
       ? new THREE.Vector3(this.bladeA.x - dx * (sab.length + 0.42), this.bladeA.y - _d.y * (sab.length + 0.42), this.bladeA.z - dz * (sab.length + 0.42))
       : null;
 
-    if (!this.swing || !this.bladeActive || !sab.on) return;
+    if (!sab.on) return;
 
-    // Ground scorch sparks if either blade tip grazes the floor
-    const gh = this.game.phys.floorAt(this.bladeB.x, this.bladeB.z);
-    if (this.bladeB.y < gh + 0.2 && Math.random() < 0.35) {
-      this.game.fx.burst(new THREE.Vector3(this.bladeB.x, gh + 0.05, this.bladeB.z), 0xffb860, 4, 4, { life: 0.25 });
-    }
+    // Glowing fading lightsaber scorch skidmarks whenever front OR rear blade grazes ground, walls, or cover!
+    const tryScorch = (tip: THREE.Vector3, prev: THREE.Vector3) => {
+      const moveDir = _a.copy(tip).sub(prev);
+      if (moveDir.lengthSq() < 1e-4) moveDir.copy(this.forward);
+      else moveDir.normalize();
+      const g = this.game.phys.ground(tip.x, tip.z, tip.y + 0.8, _g);
+      if (tip.y <= g.h + 0.24) {
+        const hitP = _b.set(tip.x, g.h + 0.01, tip.z);
+        if (this.game.scorch.stamp(hitP, g.normal, moveDir, 0.24, 0.68)) {
+          this.game.fx.burst(hitP.clone().setY(g.h + 0.06), 0xffa848, 4, 4.2, { life: 0.26 });
+          if (this.scorchAudioCD <= 0) {
+            this.scorchAudioCD = 0.12;
+            (this.game.audio as unknown as { scorchTick?: () => void }).scorchTick?.();
+          }
+        }
+      } else if (this.game.phys.insideOBB(tip, 0.14)) {
+        const wallNorm = _b.copy(this.bladeA).sub(tip).setY(0);
+        if (wallNorm.lengthSq() > 1e-4) wallNorm.normalize(); else wallNorm.set(0, 1, 0);
+        const surfP = tip.clone().addScaledVector(wallNorm, 0.16);
+        if (this.game.scorch.stamp(surfP, wallNorm, moveDir, 0.22, 0.64)) {
+          this.game.fx.burst(surfP, 0xffb452, 5, 4.5, { life: 0.28 });
+          if (this.scorchAudioCD <= 0) {
+            this.scorchAudioCD = 0.12;
+            (this.game.audio as unknown as { scorchTick?: () => void }).scorchTick?.();
+          }
+        }
+      } else {
+        const props = (this.game.world as { forceProps?: ForceProp[] }).forceProps;
+        if (props) {
+          for (const pr of props) {
+            if (pr.held) continue;
+            const d2 = tip.distanceToSquared(pr.pos);
+            const r = pr.radius + 0.22;
+            if (d2 < r * r) {
+              const n = _b.copy(tip).sub(pr.pos);
+              if (n.lengthSq() > 1e-4) n.normalize(); else n.set(0, 1, 0);
+              const surfP = pr.pos.clone().addScaledVector(n, pr.radius + 0.02);
+              if (this.game.scorch.stamp(surfP, n, moveDir, 0.20, 0.52)) {
+                this.game.fx.burst(surfP, 0xffb452, 5, 4.5, { life: 0.26 });
+                if (this.scorchAudioCD <= 0) {
+                  this.scorchAudioCD = 0.12;
+                  (this.game.audio as unknown as { scorchTick?: () => void }).scorchTick?.();
+                }
+              }
+              break;
+            }
+          }
+        }
+      }
+      prev.copy(tip);
+    };
+
+    tryScorch(this.bladeB, this.prevTipW);
+    if (rearTip) tryScorch(rearTip, this.prevRearW);
+
+    if (!this.swing || !this.bladeActive) return;
 
     for (const e of this.game.enemies.ground) {
       if (!e.alive || this.swing.hit.has(e)) continue;
@@ -1243,6 +1334,7 @@ export class Player {
         if (e.tryBlock(this.pos, STANCES[this.stance].blockBreak)) {
           this.game.fx.burst(mid, 0xfff2b0, 40, 8, { life: 0.4 });
           this.game.fx.flash(mid, 0xffffff, 0.9, 0.14);
+          this.game.hud.flare('#fff2a8', 0.58, 0.5, 0.48, 0.28);
           this.game.audio.clash();
           this.game.hitStop(0.042);
           this.game.cam.shake(0.32);
@@ -1341,12 +1433,22 @@ export class Player {
       av.locomotion(Math.min(horiz, 21), this.grounded, this.swimming, this.vel.y, armed && !this.flashActive, this.blockHeld, localFwd, localRight);
     }
 
-    // Layer athletic Flash forward lean / cornering bank OR grounded defensive block brace
+    // Layer athletic Flash forward lean / cornering bank OR directional saber choreography body dip/lean/spin!
+    const swingPose = (armed && !this.isRolling && !this.saberThrow)
+      ? bladePose(this.swing, this.stance, this.blockBlend, _h, _d, this.game.time)
+      : null;
+
     if (this.flashIntensity > 0.05 && horiz > 6) {
       const fwdLean = 0.24 * this.flashIntensity * speedRatio;
+      av.body.position.set(0, 0, 0);
       av.body.rotation.set(fwdLean, 0, this.flashBank);
-    } else if (armed && !this.isRolling && this.grounded) {
-      av.body.position.y = -this.blockBlend * 0.06;
+    } else if (swingPose && this.grounded) {
+      const dipY = -(swingPose.bodyDip + this.blockBlend * 0.05);
+      av.body.position.set(0, dipY, 0);
+      av.body.rotation.set(swingPose.bodyLeanZ, swingPose.bodySpinYaw, swingPose.bodyLeanX);
+    } else {
+      av.body.position.set(0, 0, 0);
+      av.body.rotation.set(0, 0, 0);
     }
 
     av.update(dt);
@@ -1360,15 +1462,28 @@ export class Player {
       // Spin the real lightsaber horizontally like a glowing buzzsaw in world space!
       const spinDir = new THREE.Vector3(Math.cos(this.saberThrow.spinAngle), 0.08, Math.sin(this.saberThrow.spinAngle)).normalize();
       sab.poseWorld(this.saberThrow.pos, spinDir);
+      this.hasSmoothSaber = false;
       // Extend player's right arm forward in a Jedi Force-control / catch stance!
       const reachTarget = this.pos.clone().setY(this.pos.y + 1.34).addScaledVector(this.forward, 0.72);
       const pole = this.pos.clone().setY(this.pos.y + 1.02).addScaledVector(this.forward, -0.25);
       av.reachWorld('R', reachTarget, pole, 0.95);
-    } else if (armed && !this.isRolling) {
-      const pose = bladePose(this.swing, this.stance, this.blockBlend, _h, _d, this.game.time);
-      sab.pose(_h, _d);
+    } else if (swingPose) {
+      // Smoothly damp hilt & blade direction so Staff and directional transitions feel silky, never snappy!
+      if (!this.hasSmoothSaber || dt <= 0) {
+        this.smoothHilt.copy(_h);
+        this.smoothDir.copy(_d);
+        this.hasSmoothSaber = true;
+      } else {
+        const rate = STANCES[this.stance]?.isStaff ? 17 : (this.swing ? 26 : 16);
+        const k = 1 - Math.exp(-rate * dt);
+        this.smoothHilt.lerp(_h, k);
+        this.smoothDir.lerp(_d, k).normalize();
+      }
+      sab.pose(this.smoothHilt, this.smoothDir);
       const twoHanded = !castingLeft && (STANCES[this.stance].twoHanded || !!this.swing || this.blockBlend > 0.25);
-      poseAvatarToSaber(av, twoHanded, pose.twistYaw, pose.twistPitch);
+      poseAvatarToSaber(av, twoHanded, swingPose.twistYaw, swingPose.twistPitch);
+    } else {
+      this.hasSmoothSaber = false;
     }
     // Iconic raised left palm pose while channeling Force Grip or Force Lightning!
     if (castingLeft && !this.isRolling) {

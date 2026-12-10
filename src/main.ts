@@ -35,7 +35,7 @@ function setProgress(pct: number, label: string) {
 function updatePadStatus() {
   const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
   if (pads.length) {
-    padNote.textContent = `\ud83c\udfae Controller connected (${pads[0]!.id.slice(0, 32)}) — Cross/A confirm · Options/Start menu`;
+    padNote.textContent = `Controller connected (${pads[0]!.id.slice(0, 32)}) - Cross/A confirm | Options/Start menu`;
     padNote.style.color = '#80ffaa';
   } else {
     padNote.textContent = 'DualShock / Xbox gamepad, keyboard+mouse & mobile touch supported.';
@@ -74,7 +74,7 @@ updatePadStatus();
   const setDebugOpen = (open: boolean) => {
     debugOpen = open;
     debugBody.classList.toggle('open', open);
-    debugArrow.textContent = open ? '▾ HIDE' : '▸ OPEN';
+    debugArrow.textContent = open ? 'HIDE' : 'OPEN';
   };
 
   const visibleMenuBtns = () => menuBtns.filter((b) => {
@@ -120,7 +120,7 @@ updatePadStatus();
       updateText.textContent = `Escape Order 42 v${info.latestVersion} available (v${info.currentVersion})`;
       updateBanner.style.display = 'flex';
       if (btnUpdate) btnUpdate.innerHTML = `Install Update v${info.latestVersion} <span class="key">NEW</span>`;
-      game.hud.toast(`Update v${info.latestVersion} available — open Menu to install`, '#ffd84f');
+      game.hud.toast(`Update v${info.latestVersion} available - open Menu to install`, '#ffd84f');
     }
   };
   updateInstallBtn?.addEventListener('click', (e) => {

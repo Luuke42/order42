@@ -2622,7 +2622,7 @@ class CapitalShip {
     }
     this.game.input.rumble(480, 0.95, 1.0);
     this.game.hud.toast(
-      `\u26a0 ${this.name.toUpperCase()} REACTOR DESTROYED \u2014 EVACUATE HANGAR IN 20 SECONDS!`,
+      `ALERT: ${this.name.toUpperCase()} REACTOR DESTROYED - EVACUATE HANGAR IN 20 SECONDS!`,
       '#ff4848',
     );
     this.game.research.log('capital_reactor_destroyed', { shipId: this.id, shipName: this.name });
@@ -2694,7 +2694,7 @@ class CapitalShip {
           this.game.fx.flash(_v1, 0x58f6ff, 42, 0.65);
           this.shockwave.triggerHyperspace(_v1, this.yaw, 120, 0.52);
         }
-        this.game.hud.toast(`${this.name} shields DOWN — attack the hull & bridge!`, '#6ff4ff');
+        this.game.hud.toast(`${this.name} shields DOWN - attack the hull & bridge!`, '#6ff4ff');
       } else {
         this.game.hud.toast(`${this.name} Shield Dome Destroyed! (1 dome left)`, '#6ff4ff');
       }
@@ -2796,7 +2796,7 @@ class CapitalShip {
     }
 
     this.game.input.rumble(720, 1.0, 1.0);
-    this.game.hud.toast(`\u2605 ${this.name.toUpperCase()} DESTROYED! \u2605`, '#ffd84f');
+    this.game.hud.toast(`${this.name.toUpperCase()} DESTROYED!`, '#ffd84f');
     this.game.research.log('capital_ship_destroyed', {
       shipId: this.id,
       shipName: this.name,
@@ -3462,7 +3462,7 @@ class ImperialFrigate implements SpaceTarget {
       }
     }
     this.game.input.rumble(400, 0.92, 1.0);
-    this.game.hud.toast('\u2605 IMPERIAL FRIGATE DESTROYED! \u2605', '#ffd84f');
+    this.game.hud.toast('IMPERIAL FRIGATE DESTROYED!', '#ffd84f');
     this.game.research.log('imperial_frigate_destroyed', {
       index: this.index,
       variant: this.variant,
@@ -4336,15 +4336,15 @@ export class SpaceSector {
       this.targets.push(frig);
     }
 
-    this.visualBolts = new SpaceVisualBoltPool(this.group, 168);
+    this.visualBolts = new SpaceVisualBoltPool(this.group, 240);
 
-    // 10 Friendly Alliance A-Wings
-    for (let i = 0; i < 10; i++) {
+    // 16 Friendly Alliance A-Wings
+    for (let i = 0; i < 16; i++) {
       this.friendlyFighters.push(new SpaceFighter(this, this.game, 'ally', i, false, this.rnd));
     }
-    // 12 Hostile Imperial TIE Interceptors (first 4 with crimson elite squadron stripes!)
-    for (let i = 0; i < 12; i++) {
-      const tie = new SpaceFighter(this, this.game, 'enemy', i, i < 4, this.rnd);
+    // 20 Hostile Imperial TIE Interceptors (first 6 with crimson elite squadron stripes!)
+    for (let i = 0; i < 20; i++) {
+      const tie = new SpaceFighter(this, this.game, 'enemy', i, i < 6, this.rnd);
       this.enemyFighters.push(tie);
       this.targets.push(tie);
     }
@@ -4953,19 +4953,19 @@ export class SpaceSector {
     if (flyingShip) {
       if (altitude >= 350 && altitude < 620 && !this.upperAtmoToasted && !this.visitedSpace) {
         this.upperAtmoToasted = true;
-        this.game.hud.toast('Upper Atmosphere \u2014 Keep climbing toward Meridian Orbit!', '#9fd8ff');
+        this.game.hud.toast('Upper Atmosphere - Keep climbing toward Meridian Orbit', '#9fd8ff');
       }
       if (altitude >= 660 && !this.orbitToasted) {
         this.orbitToasted = true;
         this.visitedSpace = true;
-        this.game.hud.toast('Meridian Orbit \u2014 Multi-Capital Fleet Battle!', '#6ff4ff');
+        this.game.hud.toast('Meridian Orbit - Multi-Capital Fleet Battle', '#6ff4ff');
       }
     }
     if (altitude < 330 && this.visitedSpace) {
       this.visitedSpace = false;
       this.upperAtmoToasted = false;
       this.orbitToasted = false;
-      this.game.hud.toast('Atmospheric Re-Entry \u2014 Returning to Meridian Isle', '#ffb068');
+      this.game.hud.toast('Atmospheric Re-Entry - Returning to Meridian Isle', '#ffb068');
     }
   }
 

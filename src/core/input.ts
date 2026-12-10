@@ -36,7 +36,7 @@ export class Input {
   private virtualKeys = new Set<string>();
   private pressedKeys = new Set<string>();
   private virtualPressed = new Set<string>();
-  virtualStick = { lx: 0, ly: 0, rx: 0, ry: 0, active: false };
+  virtualStick = { lx: 0, ly: 0, rx: 0, ry: 0, active: false, rightActive: false };
   touchControlsMode: 'auto' | 'on' | 'off' = 'auto';
   mouseDX = 0;
   mouseDY = 0;
@@ -235,8 +235,8 @@ export class Input {
       p.connected = false; p.name = '';
       p.lx = this.virtualStick.active ? this.virtualStick.lx : 0;
       p.ly = this.virtualStick.active ? this.virtualStick.ly : 0;
-      p.rx = this.virtualStick.active ? this.virtualStick.rx : 0;
-      p.ry = this.virtualStick.active ? this.virtualStick.ry : 0;
+      p.rx = this.virtualStick.rightActive ? this.virtualStick.rx : 0;
+      p.ry = this.virtualStick.rightActive ? this.virtualStick.ry : 0;
       p.rawLx = p.lx; p.rawLy = p.ly; p.rawRx = p.rx; p.rawRy = p.ry;
       p.lt = 0; p.rt = 0;
       p.buttons = [];

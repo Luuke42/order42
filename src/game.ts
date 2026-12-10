@@ -10,6 +10,7 @@ import { ORBIT_Y, SpaceSector } from './world/space';
 import { SKATEPARK, SPAWNS, TEMPLE } from './world/layout';
 import { FX } from './fx/fx';
 import { Bolt, Bolts } from './fx/bolts';
+import { ScorchMarks } from './fx/scorchMarks';
 import { Player } from './player/player';
 import { Skate } from './player/skate';
 import { Car } from './vehicles/car';
@@ -40,6 +41,7 @@ export class Game {
   world: WorldBuild;
   fx: FX;
   bolts: Bolts;
+  scorch: ScorchMarks;
   hud!: HUD;
   player!: Player;
   skate!: Skate;
@@ -96,6 +98,7 @@ export class Game {
     this.cam = new CameraRig(this.camera, this.phys);
     this.fx = new FX(this.scene);
     this.bolts = new Bolts(this.scene, (x, z) => this.phys.floorAt(x, z));
+    this.scorch = new ScorchMarks(this.scene);
     this.hud = new HUD(this, this.terrain);
     this.player = new Player(this);
     this.skate = new Skate(this);
@@ -108,7 +111,7 @@ export class Game {
     this.ships.push(new Ship(this, SPAWNS.tieInterceptor.x, SPAWNS.tieInterceptor.z, SPAWNS.tieInterceptor.yaw, 'tie_interceptor'));
     this.ships.push(new Ship(this, SPAWNS.ywing.x, SPAWNS.ywing.z, SPAWNS.ywing.yaw, 'ywing'));
     this.ships.push(new Ship(this, SPAWNS.tieBomber.x, SPAWNS.tieBomber.z, SPAWNS.tieBomber.yaw, 'tie_bomber'));
-    this.ships.push(new Ship(this, SPAWNS.ship.x - 16, SPAWNS.ship.z + 22, SPAWNS.ship.yaw, 'arc170'));
+    this.ships.push(new Ship(this, SPAWNS.ship.x - 16, SPAWNS.ship.z + 22, -Math.PI * 0.25, 'arc170'));
     this.enemies = new EnemyManager(this);
     this.space = new SpaceSector(this);
     this.phys.hangarFloorHook = (x, z, fromY) => {
@@ -158,6 +161,7 @@ export class Game {
   // ------------------------------------------------------------------ Map 2: Order 66 Story Mission
   startOrder66Mission(useCheckpoint = false) {
     this.forceFoot();
+    this.scorch.clear();
     this.hud.toggleMap(false);
     // Hide Meridian Isle surface geometry, cars, podracer, and non-ARC-170 starfighters
     for (const o of this.islandObjects) o.visible = false;
@@ -171,6 +175,7 @@ export class Game {
 
   returnToMeridianIsle() {
     this.forceFoot();
+    this.scorch.clear();
     this.order66.exit();
     for (const o of this.islandObjects) o.visible = true;
     this.world.sky.visible = true;
@@ -212,7 +217,7 @@ export class Game {
       const car = this.cars[0];
       car.reset(fp.x + fx * 5.5 + rx * 2, fp.z + fz * 5.5 + rz * 2, yaw);
       this.fx.burst(car.pos.clone().setY(car.pos.y + 1), 0xffd84f, 30, 5, { life: 0.45 });
-      this.hud.toast(`GT3 Car spawned nearby \u2014 press ${btn} to drive`, '#ffd84f');
+      this.hud.toast(`GT3 Car spawned nearby - press ${btn} to drive`, '#ffd84f');
     } else if (isShipKind) {
       const variant: ShipVariant = kind === 'ship' ? 'starfighter' : kind;
       const targetShip = this.ships.find((s) => s.variant === variant) ?? this.ships[0];
@@ -220,14 +225,14 @@ export class Game {
       const col = variant === 'awing' ? 0xff6060 : variant === 'ywing' ? 0xffc838 : variant === 'arc170' ? 0xff5440 : (variant === 'tie_interceptor' || variant === 'tie_bomber') ? 0x52ff72 : 0x70d8ff;
       const hexStr = variant === 'awing' ? '#ff8080' : variant === 'ywing' ? '#ffd860' : variant === 'arc170' ? '#ff8a68' : (variant === 'tie_interceptor' || variant === 'tie_bomber') ? '#70ff88' : '#70d8ff';
       this.fx.burst(targetShip.pos.clone(), col, 40, 7, { life: 0.5, gravity: 0 });
-      this.hud.toast(`${targetShip.name} spawned nearby \u2014 press ${btn} to board`, hexStr);
+      this.hud.toast(`${targetShip.name} spawned nearby - press ${btn} to board`, hexStr);
     } else {
       const craft = this.hovers.find((h) => h.kind === kind);
       if (!craft) return;
       const dist = kind === 'podracer' ? 9.5 : 5.0;
       craft.reset(fp.x + fx * dist + rx * 2, fp.z + fz * dist + rz * 2, yaw);
       this.fx.burst(craft.pos.clone().setY(craft.pos.y + 1.2), kind === 'podracer' ? 0xff60f0 : 0x5ff0ff, 35, 6, { life: 0.45 });
-      this.hud.toast(`${craft.name} spawned nearby \u2014 press ${btn} to ride`, kind === 'podracer' ? '#ff80ff' : '#5ff0ff');
+      this.hud.toast(`${craft.name} spawned nearby - press ${btn} to ride`, kind === 'podracer' ? '#ff80ff' : '#5ff0ff');
     }
     this.research.log('debug_spawn', { kind });
   }
@@ -302,7 +307,7 @@ export class Game {
     s.placeFlying(80, ORBIT_Y - 15, 290, Math.PI + 0.16, 95);
     this.player.pos.copy(s.pos);
     this.space.updateEnvironment(s.altitude, 0, s.speed, 0);
-    this.hud.toast('Meridian Orbit \u2014 Capital Fleet Battle!', '#7fd8ff');
+    this.hud.toast('Meridian Orbit - Capital Fleet Battle', '#7fd8ff');
     this.research.log('launch_to_space', { ship: s.variant });
   }
 
@@ -383,7 +388,7 @@ export class Game {
     const gp = this.input.usingGamepad;
     const btnEnter = gp ? 'Y' : 'F';
     const btnLift = gp ? 'A / RT' : 'Space';
-    if (p.dead) return 'You were defeated \u2013 respawning\u2026';
+    if (p.dead) return 'You were defeated - respawning...';
     switch (p.mode) {
       case 'foot': {
         const hover = this.nearestHover(4.5);
@@ -401,7 +406,7 @@ export class Game {
       case 'car': return this.activeCar!.speed < 4 ? `Press <b>${btnEnter}</b> to get out` : '';
       case 'hover': return this.activeHover!.speed < 8 ? `Press <b>${btnEnter}</b> to dismount` : '';
       case 'ship': {
-        if (this.ship.state === 'landed') return `<b>${btnLift}</b> lift off \u00b7 <b>${btnEnter}</b> get out`;
+        if (this.ship.state === 'landed') return `<b>${btnLift}</b> lift off | <b>${btnEnter}</b> get out`;
         const hg = this.space?.getHangarAt(this.ship.pos);
         if (this.ship.state === 'flying' && hg && this.ship.speed < 95) {
           return `Press <b>${btnEnter}</b> to land in ${hg.shipName} Hangar`;
@@ -459,8 +464,8 @@ export class Game {
             this.setMode('hover');
             this.hud.toast(
               inp.usingGamepad
-                ? `${hover.name} \u2013 RT throttle · LT brake · LS steer · RB/L3 boost · Y exit`
-                : `${hover.name} \u2013 W/S throttle/brake · A/D steer · Shift boost · F exit`,
+                ? `${hover.name} - RT throttle | LT brake | LS steer | RB/L3 boost | Y exit`
+                : `${hover.name} - W/S throttle/brake | A/D steer | Shift boost | F exit`,
               hover.kind === 'podracer' ? '#ff90ff' : '#70f0ff',
             );
             return;
@@ -472,8 +477,8 @@ export class Game {
             this.setMode('car');
             this.hud.toast(
               inp.usingGamepad
-                ? `${car.name} \u2013 RT gas · LT brake · LS steer · A handbrake · Y exit`
-                : `${car.name} \u2013 W/S throttle & brake · A/D steer · F exit`,
+                ? `${car.name} - RT gas | LT brake | LS steer | A handbrake | Y exit`
+                : `${car.name} - W/S throttle & brake | A/D steer | F exit`,
             );
             return;
           }
@@ -481,7 +486,7 @@ export class Game {
           if (ship) {
             this.activeShip = ship; ship.occupied = true; p.avatar.saber.on = false;
             this.setMode('ship');
-            this.hud.toast(inp.usingGamepad ? `${ship.name} \u2013 Press A to lift off` : `${ship.name} \u2013 Space to lift off`);
+            this.hud.toast(inp.usingGamepad ? `${ship.name} - Press A to lift off` : `${ship.name} - Space to lift off`);
             return;
           }
           const pad = this.nearestHangarPad(9.5);
@@ -494,7 +499,7 @@ export class Game {
             this.activeShip = targetShip;
             p.avatar.saber.on = false;
             this.setMode('ship');
-            this.hud.toast(`${targetShip.name} ready in hangar \u2014 ${inp.usingGamepad ? 'A' : 'Space'} to launch!`, '#70f0ff');
+            this.hud.toast(`${targetShip.name} ready in hangar - ${inp.usingGamepad ? 'A' : 'Space'} to launch`, '#70f0ff');
             return;
           }
         }
@@ -572,8 +577,27 @@ export class Game {
       }
       return false;
     }
+    // Deflected / player bolts are blocked by grounded cover barriers!
+    const props = (this.world as { forceProps?: { pos: THREE.Vector3; radius: number; held: boolean; thrown: boolean }[] }).forceProps;
+    if (props && b.team === 'player') {
+      for (const pr of props) {
+        if (pr.held || pr.thrown) continue;
+        if (distPointSeg3(pr.pos, from, to).d < pr.radius + 0.22) {
+          this.fx.burst(to, 0xffe090, 10, 5.5, { life: 0.28 });
+          (this.audio as unknown as { coverBlock?: (p?: THREE.Vector3) => void }).coverBlock?.(to);
+          return true;
+        }
+      }
+    }
     for (const e of this.enemies.ground) {
       if (!e.alive || e.pos.distanceToSquared(to) > 900) continue;
+      // Crouched enemies behind cover are immune to deflected blaster bolts!
+      const coverProp = b.deflected ? e.isProtectedByCover?.(p.pos) : null;
+      if (coverProp && distPointSeg3(e.pos, from, to).d < 2.2) {
+        this.fx.burst(coverProp.pos.clone().setY(coverProp.pos.y + 0.35), 0xffd080, 14, 6, { life: 0.32 });
+        (this.audio as unknown as { coverBlock?: (p?: THREE.Vector3) => void }).coverBlock?.(coverProp.pos);
+        return true;
+      }
       e.capsule(_a, _b);
       if (segSegDist(from, to, _a, _b) < e.radius + 0.16) {
         if (e instanceof Duelist && e.canDeflect(from)) {
@@ -584,7 +608,7 @@ export class Game {
           this.audio.deflect();
           return false;
         }
-        e.damage(b.damage);
+        e.damage(b.damage, from);
         this.fx.burst(to, 0xffa060, 16, 4.5, { life: 0.35 });
         return true;
       }
@@ -618,6 +642,7 @@ export class Game {
     b.team = 'player'; b.deflected = true; b.damage = 32;
     this.fx.burst(b.pos, 0xfff2b0, 18, 6, { life: 0.28 });
     this.fx.flash(b.pos, 0x80f0ff, 0.55, 0.1);
+    this.hud.flare('#90f2ff', 0.42, 0.5, 0.5, 0.22);
     this.audio.deflect();
     this.research.log('bolt_deflected', { aimed });
   }
@@ -722,6 +747,7 @@ export class Game {
     if (this.order66.active) this.order66.update(dt);
     this.bolts.update(dt, this.boltCollide, (b) => this.fx.burst(b.pos, b.team === 'enemy' ? 0xff6040 : 0x80ff90, 6, 3, { life: 0.3 }));
     this.fx.update(dt);
+    this.scorch.update(dt);
     if (!this.order66.active) {
       this.collectShards();
       this.trackAreas();

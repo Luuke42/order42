@@ -45,7 +45,7 @@ export class CameraRig {
       this.yaw -= dx * this.sensitivity;
       this.pitch = clamp(this.pitch + dy * this.sensitivity, -0.85, 1.25);
     }
-    if (allowPadRightStick && input.pad.connected && (Math.abs(input.pad.rx) > 0.01 || Math.abs(input.pad.ry) > 0.01)) {
+    if (allowPadRightStick && (input.pad.connected || input.virtualStick.rightActive) && (Math.abs(input.pad.rx) > 0.01 || Math.abs(input.pad.ry) > 0.01)) {
       this.lastMouseTime = time;
       this.yaw -= input.pad.rx * this.padSensitivity * dt;
       this.pitch = clamp(this.pitch + input.pad.ry * this.padSensitivity * 0.72 * dt, -0.85, 1.25);

@@ -643,7 +643,7 @@ abstract class HoverBase implements HoverCraft {
       lap.offT += dt;
       if (lap.offT > 0.5 && lap.valid && lap.active) {
         lap.valid = false;
-        this.game.hud.toast('Track limits \u2013 lap invalidated', '#ff6060');
+        this.game.hud.toast('Track limits - lap invalidated', '#ff6060');
         this.game.research.log('track_limits', { lap: lap.count, vehicle: this.kind });
       }
     } else {
@@ -1997,7 +1997,7 @@ export class Podracer extends HoverBase {
     this.game.audio.explosion();
     this.game.cam.shake(0.85);
     this.game.input.rumble(450, 0.9, 1.0);
-    this.game.hud.toast('PODRACER DESTROYED! Overheated engines \u2014 respawning\u2026', '#ff4848');
+    this.game.hud.toast('PODRACER DESTROYED! Overheated engines - respawning...', '#ff4848');
   }
 
   private syncChassisPose(t: number): void {

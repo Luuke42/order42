@@ -6,6 +6,7 @@ import { buildTieInterceptorMesh } from '../entities/shipMeshes';
 import { bladePose, poseAvatarToSaber, STANCES, Swing, swingFromInput } from '../combat/saber';
 import { clamp, dampAngle, mulberry32, segSegDist } from '../core/math';
 import { TEMPLE } from '../world/layout';
+import type { ForceProp } from '../world/builders';
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _h = new THREE.Vector3(), _d = new THREE.Vector3();
 const _pa = new THREE.Vector3(), _pb = new THREE.Vector3();
@@ -30,6 +31,9 @@ export interface GroundEnemy {
   beginForceGrab?(): void;
   updateForceGrab?(pos: THREE.Vector3, vel: THREE.Vector3): void;
   releaseForceGrab?(throwVel: THREE.Vector3, isThrow: boolean): void;
+  /** Returns the cover ForceProp shielding this enemy from `attackerPos`, or null if exposed. */
+  isProtectedByCover?(attackerPos: THREE.Vector3): ForceProp | null;
+  crouching?: boolean;
   update(dt: number): void;
   isAttacking(): boolean;
 }
@@ -40,8 +44,8 @@ function makeHealthBar(color = '#ff4848') {
   c.width = 64; c.height = 10;
   const ctx = c.getContext('2d')!;
   const tex = new THREE.CanvasTexture(c);
-  const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
-  spr.scale.set(1.15, 0.16, 1);
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: true, transparent: true, opacity: 0.86 }));
+  spr.scale.set(0.68, 0.085, 1);
   spr.visible = false;
   let last = -1;
   const draw = (pct: number) => {
@@ -465,12 +469,21 @@ export class Droid implements GroundEnemy {
   alive = true;
   enabled = true;
   radius = 0.42;
+  crouching = false;
+  coverProp: ForceProp | null = null;
   private wp = 0;
   private fireCD = 0.9 + rnd() * 1.6;
   private stun = 0;
   private dyingT = 0;
   private respawnT = 0;
   private bob = rnd() * 10;
+  private coverPhaseT = 1.6 + rnd() * 1.4;
+  private coverHiding = true;
+  private coverSearchCD = rnd() * 0.8;
+  private crouchBlend = 0;
+  private hitReactT = 0;
+  private hitReactYaw = 0;
+  private hitReactPitch = 0;
   private ragdoll: RagdollState | null = null;
   private grabRig = new ForceGrabRig();
   private bar = makeHealthBar('#ff5248');
@@ -506,9 +519,34 @@ export class Droid implements GroundEnemy {
     this.game.scene.remove(this.rifle);
   }
 
-  capsule(a: THREE.Vector3, b: THREE.Vector3) { a.copy(this.pos).y += 0.25; b.copy(this.pos).y += 1.72; }
+  capsule(a: THREE.Vector3, b: THREE.Vector3) {
+    a.copy(this.pos).y += 0.20;
+    b.copy(this.pos).y += this.crouching ? 1.18 : 1.72;
+  }
   tryBlock() { return false; }
   isAttacking() { return false; }
+
+  /**
+   * Returns the cover barrier shielding this crouched trooper from `attackerPos`, or null if exposed.
+   * When crouched behind a grounded unheld ForceProp, deflected bolts & Force Push/Lightning are blocked!
+   */
+  isProtectedByCover(attackerPos: THREE.Vector3): ForceProp | null {
+    if (!this.alive || !this.crouching || !this.coverProp) return null;
+    const pr = this.coverProp;
+    if (pr.held || pr.thrown) return null;
+    const dxPE = this.pos.x - attackerPos.x, dzPE = this.pos.z - attackerPos.z;
+    const distPE = Math.hypot(dxPE, dzPE);
+    if (distPE < 2.0) return null; // Point-blank melee/flank bypasses cover
+    const distPropE = Math.hypot(pr.pos.x - this.pos.x, pr.pos.z - this.pos.z);
+    if (distPropE > pr.radius + 2.35) return null;
+    // Check that the cover prop lies between attacker and trooper (dot > 0.35 and closer to attacker than trooper)
+    const nx = dxPE / distPE, nz = dzPE / distPE;
+    const toPropX = pr.pos.x - attackerPos.x, toPropZ = pr.pos.z - attackerPos.z;
+    const proj = toPropX * nx + toPropZ * nz;
+    if (proj <= 0.2 || proj >= distPE + 0.35) return null;
+    const perp = Math.abs(toPropX * (-nz) + toPropZ * nx);
+    return perp <= pr.radius + 1.15 ? pr : null;
+  }
   knockback(v: THREE.Vector3) {
     if (!this.alive) {
       if (this.ragdoll) {
@@ -546,10 +584,24 @@ export class Droid implements GroundEnemy {
     if (!this.alive) return;
     this.hp -= n;
     this.bar.draw(this.hp / this.maxHp);
-    if (this.hp > 0 && n >= 16) {
-      this.vel.x *= 0.15; this.vel.z *= 0.15;
-      this.stun = Math.max(this.stun, 0.36);
-      this.avatar.oneShot('Hit_Chest', { timeScale: 1.2 });
+    if (this.hp > 0 && n >= 14) {
+      this.vel.x *= 0.12; this.vel.z *= 0.12;
+      this.stun = Math.max(this.stun, 0.38);
+      this.crouching = false;
+      this.hitReactT = 0.38;
+      if (from) {
+        const dx = this.pos.x - from.x, dz = this.pos.z - from.z;
+        const l = Math.hypot(dx, dz) || 1;
+        const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
+        const localLeft = (dx * c - dz * s) / l;
+        const localFwd = (dx * s + dz * c) / l;
+        this.hitReactYaw = clamp(-localLeft * 0.72 + (rnd() - 0.5) * 0.25, -0.85, 0.85);
+        this.hitReactPitch = clamp(localFwd * 0.36, -0.36, 0.36);
+      } else {
+        this.hitReactYaw = (rnd() - 0.5) * 0.7;
+        this.hitReactPitch = -0.25;
+      }
+      this.avatar.oneShot('Hit_Chest', { timeScale: 1.15 + rnd() * 0.25 });
     }
     if (this.hp <= 0) {
       this.alive = false;
@@ -658,31 +710,109 @@ export class Droid implements GroundEnemy {
     this.bar.spr.visible = engaged && this.hp < this.maxHp;
 
     this.stun -= dt;
+    this.hitReactT = Math.max(0, this.hitReactT - dt);
+    this.coverSearchCD -= dt;
+    let wantCrouch = false;
+
     if (this.stun > 0) {
       this.vel.y -= 16 * dt;
+      this.crouching = false;
     } else {
       let tx = 0, tz = 0, sp = 0;
       if (engaged) {
-        this.yaw = dampAngle(this.yaw, Math.atan2(toP.x, toP.z), 7, dt);
-        const want = dist > 20 ? 1 : dist < 9 ? -1 : 0;
-        const side = Math.sin(game.time * 0.75 + this.bob) * 0.65;
-        const invD = 1 / (dist || 1);
-        tx = toP.x * invD * want + toP.z * invD * side;
-        tz = toP.z * invD * want - toP.x * invD * side;
-        sp = dist > 24 ? 3.8 : 2.3;
-        this.fireCD -= dt;
-        if (this.fireCD <= 0 && dist < 48) { this.fire(); this.fireCD = 0.95 + rnd() * 0.95; }
+        this.yaw = dampAngle(this.yaw, Math.atan2(toP.x, toP.z), 7.5, dt);
+
+        // Validate existing cover prop: if player ripped it away with Force Grab, flinch & expose!
+        if (this.coverProp) {
+          const cp = this.coverProp;
+          const distCP = Math.hypot(cp.pos.x - this.pos.x, cp.pos.z - this.pos.z);
+          if (cp.held || cp.thrown || distCP > 18) {
+            const wasHiding = this.crouching && distCP < 4.5;
+            this.coverProp = null;
+            this.crouching = false;
+            if (wasHiding) {
+              this.stagger(0.65);
+              this.hitReactT = 0.42;
+              this.hitReactPitch = -0.26;
+              this.coverSearchCD = 2.6;
+            }
+          }
+        }
+
+        // Look for nearby grounded ForceProp barrier to crouch behind (when not point-blank)
+        if (!this.coverProp && this.coverSearchCD <= 0 && dist > 4.2 && dist < 44) {
+          this.coverSearchCD = 1.4 + rnd() * 0.8;
+          const props = (game.world as { forceProps?: ForceProp[] }).forceProps;
+          if (props) {
+            let bestP: ForceProp | null = null, bestD = 16.5;
+            for (const pr of props) {
+              if (pr.held || pr.thrown || pr.radius < 0.5) continue;
+              const d = Math.hypot(pr.pos.x - this.pos.x, pr.pos.z - this.pos.z);
+              if (d < bestD && Math.hypot(pr.pos.x - player.pos.x, pr.pos.z - player.pos.z) > 3.2) {
+                bestD = d;
+                bestP = pr;
+              }
+            }
+            if (bestP) {
+              this.coverProp = bestP;
+              this.coverHiding = true;
+              this.coverPhaseT = 1.8 + rnd() * 1.1;
+            }
+          }
+        }
+
+        if (this.coverProp && dist > 3.4) {
+          // Sprint to the side of the cover barrier opposite the player & crouch behind it!
+          const pr = this.coverProp;
+          let ax = pr.pos.x - player.pos.x, az = pr.pos.z - player.pos.z;
+          const al = Math.hypot(ax, az) || 1;
+          ax /= al; az /= al;
+          const spotX = pr.pos.x + ax * (pr.radius + 0.82);
+          const spotZ = pr.pos.z + az * (pr.radius + 0.82);
+          const dxS = spotX - this.pos.x, dzS = spotZ - this.pos.z;
+          const dSpot = Math.hypot(dxS, dzS);
+          if (dSpot > 0.72) {
+            tx = dxS / dSpot; tz = dzS / dSpot;
+            sp = dSpot > 2.4 ? 4.8 : 2.9;
+            wantCrouch = dSpot < 1.35 && this.coverHiding;
+          } else {
+            // In position behind cover: alternate hiding crouched (fully protected!) & peeking up to fire
+            this.coverPhaseT -= dt;
+            if (this.coverPhaseT <= 0) {
+              this.coverHiding = !this.coverHiding;
+              this.coverPhaseT = this.coverHiding ? (2.0 + rnd() * 1.1) : (1.15 + rnd() * 0.45);
+            }
+            wantCrouch = this.coverHiding;
+            if (!this.coverHiding) {
+              this.fireCD -= dt * 1.35;
+              if (this.fireCD <= 0 && dist < 48) { this.fire(); this.fireCD = 0.55 + rnd() * 0.45; }
+            }
+          }
+        } else {
+          const want = dist > 20 ? 1 : dist < 9 ? -1 : 0;
+          const side = Math.sin(game.time * 0.75 + this.bob) * 0.65;
+          const invD = 1 / (dist || 1);
+          tx = toP.x * invD * want + toP.z * invD * side;
+          tz = toP.z * invD * want - toP.x * invD * side;
+          sp = dist > 24 ? 3.8 : 2.3;
+          this.fireCD -= dt;
+          if (this.fireCD <= 0 && dist < 48) { this.fire(); this.fireCD = 0.95 + rnd() * 0.95; }
+        }
       } else if (this.patrol.length > 1) {
+        this.coverProp = null;
         const w = this.patrol[this.wp];
         const dx = w.x - this.pos.x, dz = w.z - this.pos.z, dl = Math.hypot(dx, dz);
         if (dl < 2) this.wp = (this.wp + 1) % this.patrol.length;
         tx = dx / (dl || 1); tz = dz / (dl || 1); sp = 1.9;
         this.yaw = dampAngle(this.yaw, Math.atan2(tx, tz), 3.5, dt);
       }
-      this.vel.x += (tx * sp - this.vel.x) * Math.min(1, 6 * dt);
-      this.vel.z += (tz * sp - this.vel.z) * Math.min(1, 6 * dt);
+      this.vel.x += (tx * sp - this.vel.x) * Math.min(1, 6.5 * dt);
+      this.vel.z += (tz * sp - this.vel.z) * Math.min(1, 6.5 * dt);
       this.vel.y = 0;
     }
+
+    this.crouching = wantCrouch && this.stun <= 0;
+    this.crouchBlend += ((this.crouching ? 1 : 0) - this.crouchBlend) * Math.min(1, 10 * dt);
 
     this.pos.addScaledVector(this.vel, dt);
     game.phys.pushOut(this.pos, 0.42, 1.72, 0.5);
@@ -691,15 +821,30 @@ export class Droid implements GroundEnemy {
     if (this.stun > 0 && this.pos.y <= g.h) { this.vel.x *= 0.88; this.vel.z *= 0.88; }
     this.bob += dt;
 
+    const hrK = this.hitReactT > 0 ? Math.sin((this.hitReactT / 0.38) * Math.PI) : 0;
     av.root.position.copy(this.pos);
     av.root.rotation.set(0, this.yaw, 0);
+    av.body.position.set(0, -0.38 * this.crouchBlend - 0.08 * hrK, 0);
+    av.body.rotation.set(0.18 * this.crouchBlend + this.hitReactPitch * hrK, 0, this.hitReactYaw * 0.25 * hrK);
     const spd = Math.hypot(this.vel.x, this.vel.z);
     av.locomotion(spd, this.pos.y <= g.h + 0.15, false, this.vel.y, false);
     av.update(dt);
 
-    // Two-handed Stormtrooper blaster rifle stance via two-bone arm IK
-    if (this.stun <= 0) {
-      const aimY = engaged ? 1.26 : 1.08;
+    // Low tactical crouch knee-bend & blaster rifle bracing behind cover
+    if (this.crouchBlend > 0.05) {
+      const fDir = _fwdV.set(Math.sin(this.yaw), 0.15, Math.cos(this.yaw));
+      const lDir = _leftV.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+      _footL.copy(this.pos).addScaledVector(lDir, 0.22).addScaledVector(fDir, 0.24);
+      _footR.copy(this.pos).addScaledVector(lDir, -0.24).addScaledVector(fDir, -0.18);
+      av.plantFoot('L', _footL, fDir, 0.85 * this.crouchBlend);
+      av.plantFoot('R', _footR, fDir, 0.85 * this.crouchBlend);
+    }
+
+    // Two-handed Stormtrooper blaster rifle stance + directional hit-stagger spine twist
+    if (hrK > 0.02) {
+      av.twist(this.hitReactYaw * hrK, this.hitReactPitch * hrK, this.hitReactYaw * 0.22 * hrK);
+    } else if (this.stun <= 0) {
+      const aimY = (engaged ? 1.26 : 1.08) - 0.36 * this.crouchBlend;
       const aimZ = engaged ? 0.34 : 0.24;
       av.reach('R', new THREE.Vector3(-0.14, aimY, aimZ), 0.92);
       av.reach('L', new THREE.Vector3(0.02, aimY - 0.02, aimZ + 0.22), 0.85);
@@ -746,6 +891,9 @@ export class Duelist implements GroundEnemy {
   private home: THREE.Vector3;
   private ragdoll: RagdollState | null = null;
   private grabRig = new ForceGrabRig();
+  private hitReactT = 0;
+  private hitReactYaw = 0;
+  private hitReactPitch = 0;
   private bar = makeHealthBar('#ff4858');
 
   constructor(private game: Game, at: THREE.Vector3) {
@@ -767,6 +915,7 @@ export class Duelist implements GroundEnemy {
 
   capsule(a: THREE.Vector3, b: THREE.Vector3) { a.copy(this.pos).y += 0.25; b.copy(this.pos).y += 1.65; }
   isAttacking() { return !!this.swing; }
+  isProtectedByCover(): ForceProp | null { return null; }
   knockback(v: THREE.Vector3) {
     if (!this.alive) {
       if (this.ragdoll) { this.ragdoll.vel.copy(v); this.ragdoll.pitchV = -7.0; }
@@ -821,10 +970,23 @@ export class Duelist implements GroundEnemy {
     this.aggro = true;
     this.hp -= n;
     this.bar.draw(this.hp / this.maxHp);
-    if (n >= 26) {
-      this.recoil = 0.34;
+    if (n >= 22) {
+      this.recoil = 0.36;
       this.swing = null;
-      this.avatar.oneShot('Hit_Chest', { timeScale: 1.15 });
+      this.hitReactT = 0.36;
+      if (from) {
+        const dx = this.pos.x - from.x, dz = this.pos.z - from.z;
+        const l = Math.hypot(dx, dz) || 1;
+        const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
+        const localLeft = (dx * c - dz * s) / l;
+        const localFwd = (dx * s + dz * c) / l;
+        this.hitReactYaw = clamp(-localLeft * 0.68, -0.78, 0.78);
+        this.hitReactPitch = clamp(localFwd * 0.34, -0.34, 0.34);
+      } else {
+        this.hitReactYaw = (rnd() - 0.5) * 0.6;
+        this.hitReactPitch = -0.24;
+      }
+      this.avatar.oneShot('Hit_Chest', { timeScale: 1.12 });
     }
     if (this.hp <= 0) {
       this.alive = false; this.grabRig.reset(); this.dyingT = 3.6; this.respawnT = 45;
@@ -893,6 +1055,7 @@ export class Duelist implements GroundEnemy {
     this.bar.draw(this.hp / this.maxHp);
 
     this.stun -= dt; this.recoil -= dt; this.blockT -= dt; this.attackCD -= dt; this.stanceT -= dt;
+    this.hitReactT = Math.max(0, this.hitReactT - dt);
     if (this.aggro && this.stanceT <= 0 && !this.swing) {
       this.stance = Math.floor(rnd() * 3);
       this.stanceT = 4 + rnd() * 4;
@@ -977,15 +1140,18 @@ export class Duelist implements GroundEnemy {
       if (this.swing && this.swing.t >= this.swing.dur) this.swing = null;
     }
 
+    const dHr = this.hitReactT > 0 ? Math.sin((this.hitReactT / 0.36) * Math.PI) : 0;
     av.root.position.copy(this.pos);
     av.root.rotation.set(0, this.yaw, 0);
+    av.body.position.set(0, -0.07 * dHr, 0);
+    av.body.rotation.set(this.hitReactPitch * dHr, 0, this.hitReactYaw * 0.22 * dHr);
     av.locomotion(Math.hypot(this.vel.x, this.vel.z), true, false, 0, av.saber.on);
     av.update(dt);
     const armed = av.saber.on || av.saber.extended > 0;
     if (armed) {
       const pr = bladePose(this.swing, this.stance, this.blockT > 0 ? 1 : 0, _h, _a, game.time);
       av.saber.pose(_h, _a);
-      poseAvatarToSaber(av, true, this.swing ? twistYaw : pr.twistYaw, this.swing ? twistPitch : pr.twistPitch);
+      poseAvatarToSaber(av, true, (this.swing ? twistYaw : pr.twistYaw) + this.hitReactYaw * dHr, (this.swing ? twistPitch : pr.twistPitch) + this.hitReactPitch * dHr);
     }
     av.saber.update(dt, armed, active);
   }
@@ -1118,26 +1284,30 @@ export class EnemyManager {
   constructor(private game: Game) {
     const tY = game.terrain.zoneHeight['temple'];
     const { x, z } = TEMPLE;
-    for (let i = 0; i < 6; i++) {
-      const a0 = (i / 6) * Math.PI * 2;
-      const r = 24 + (i % 2) * 8;
+    // 10 Stormtrooper defenders across the Grand Temple Ruins courtyard, amphitheater & flanks
+    for (let i = 0; i < 10; i++) {
+      const a0 = (i / 10) * Math.PI * 2;
+      const r = i < 6 ? (22 + (i % 2) * 10) : (38 + (i % 2) * 8);
       const pts: THREE.Vector3[] = [];
-      for (let k = 0; k < 4; k++) { const a = a0 + k * 0.5; pts.push(new THREE.Vector3(x + Math.cos(a) * r, tY, z + Math.sin(a) * r)); }
+      for (let k = 0; k < 4; k++) { const a = a0 + k * 0.45; pts.push(new THREE.Vector3(x + Math.cos(a) * r, tY, z + Math.sin(a) * r)); }
       pts.push(...pts.slice(1, -1).reverse());
       this.sandboxGround.push(new Droid(game, pts));
     }
-    for (const [px, pz] of [[-560, -330], [-600, -200]]) {
-      const pts = [new THREE.Vector3(px, 0, pz), new THREE.Vector3(px + 20, 0, pz + 15)];
+    // 4 Town Plaza & Outpost Stormtrooper patrols
+    for (const [px, pz] of [[-560, -330], [-600, -200], [-14, 316], [14, 322]]) {
+      const pts = [new THREE.Vector3(px, 0, pz), new THREE.Vector3(px + 14, 0, pz + 10)];
       pts.forEach((p) => { p.y = game.terrain.heightAt(p.x, p.z); });
       this.sandboxGround.push(new Droid(game, pts));
     }
-    for (const [dx, dz] of [[-9, 27], [9, 27]]) {
+    // 4 Rogue Sith Duelists around the Temple steps & upper dueling plaza
+    for (const [dx, dz] of [[-9, 27], [9, 27], [-14, 44], [14, 44]]) {
       const d = new Duelist(game, new THREE.Vector3(x + dx, tY, z + dz));
       this.sandboxGround.push(d); this.duelists.push(d);
     }
     this.ground = [...this.sandboxGround];
-    for (let i = 0; i < 4; i++) this.fighters.push(new Fighter(game, 300, -1150, 320, 160, (i / 4) * Math.PI * 2, true));
-    for (let i = 0; i < 3; i++) this.fighters.push(new Fighter(game, -160, -480, 300, 130, (i / 3) * Math.PI * 2, false));
+    // 12 patrolling Imperial TIE Interceptors in Meridian Isle skies
+    for (let i = 0; i < 6; i++) this.fighters.push(new Fighter(game, 300, -1150, 340, 155 + (i % 2) * 28, (i / 6) * Math.PI * 2, i % 2 === 0));
+    for (let i = 0; i < 6; i++) this.fighters.push(new Fighter(game, -160, -480, 310, 130 + (i % 3) * 24, (i / 6) * Math.PI * 2, i % 3 === 0));
   }
 
   setOrder66Mode(active: boolean, spawns: THREE.Vector3[] = []) {

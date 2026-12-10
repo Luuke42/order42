@@ -1,26 +1,28 @@
 import type { Game } from '../game';
 
 /**
- * Mode-aware responsive Mobile Touch Controls for OW Research.
- * Supports EVERY activity on mobile phones without needing a hardware controller:
- * - On foot: virtual stick + Jump, Flash Super Speed, Saber Ignite/Attack/Block/Force Grip/Push/Stance/Roll, Board, Vehicle
- * - Skateboard: virtual stick + Dual-foot Push (Back/Front), Ollie, Kickflip, Heelflip, 360 Flip, Grab, Brake, Off
- * - GT3 Car / Speeder / Podracer: virtual steer stick + Gas, Brake, Drift/Handbrake, Boost, Podracer Tilt L/R & Repair, Reset, Exit
- * - Starfighters: virtual throttle/roll stick + right-side flight drag + Lasers, Auto-Rockets, Boost, Zoom, S-Foils, Lift-off/Land
+ * Dual-Virtual-Stick responsive Mobile Touch Controls for Escape Order 42.
+ * - Left Virtual Stick: movement / steering / flight throttle+roll / Skater XL left foot
+ * - Right Virtual Stick: camera look / starfighter pitch+yaw / Podracer tilt / Skater XL right foot
+ * - Mode-aware compact action buttons positioned cleanly above the sticks
  */
 
 const TOUCH_CSS = `
 #touchUI{position:fixed;inset:0;pointer-events:none;z-index:6;user-select:none;-webkit-user-select:none;touch-action:none;display:none}
-#tStickZone{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:max(22px,env(safe-area-inset-bottom));width:132px;height:132px;border-radius:50%;background:rgba(10,16,26,.34);border:1.5px solid rgba(95,216,255,.32);box-shadow:inset 0 0 18px rgba(95,216,255,.12);pointer-events:auto;touch-action:none}
-#tStickKnob{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:50%;background:radial-gradient(circle at 35% 35%, rgba(160,235,255,.78), rgba(45,140,210,.45));border:1.5px solid rgba(255,255,255,.6);box-shadow:0 2px 10px rgba(0,0,0,.4)}
-#tBtns{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:max(22px,env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(3, 58px);gap:7px;pointer-events:none}
-.tBtn{pointer-events:auto;touch-action:none;height:48px;border-radius:8px;clip-path:polygon(7px 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%,0 7px);background:rgba(10,16,26,.56);border:1px solid rgba(95,216,255,.32);color:#eef8ff;font-size:10.5px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.1;padding:2px 4px;backdrop-filter:blur(4px);box-shadow:0 3px 10px rgba(0,0,0,.3)}
+.tStick{position:absolute;bottom:max(18px,env(safe-area-inset-bottom));width:124px;height:124px;border-radius:50%;background:rgba(10,16,26,.34);border:1.5px solid rgba(95,216,255,.32);box-shadow:inset 0 0 18px rgba(95,216,255,.12);pointer-events:auto;touch-action:none}
+#tStickLeft{left:max(14px,env(safe-area-inset-left))}
+#tStickRight{right:max(14px,env(safe-area-inset-right));border-color:rgba(255,216,95,.34);box-shadow:inset 0 0 18px rgba(255,216,95,.10)}
+.tStickKnob{position:absolute;left:50%;top:50%;width:48px;height:48px;margin:-24px 0 0 -24px;border-radius:50%;background:radial-gradient(circle at 35% 35%, rgba(160,235,255,.78), rgba(45,140,210,.45));border:1.5px solid rgba(255,255,255,.6);box-shadow:0 2px 10px rgba(0,0,0,.4)}
+#tStickRightKnob{background:radial-gradient(circle at 35% 35%, rgba(255,232,155,.78), rgba(210,140,38,.45))}
+.tStickTag{position:absolute;bottom:6px;left:0;right:0;text-align:center;font-size:8.5px;font-weight:800;letter-spacing:.08em;color:rgba(215,240,255,.55);pointer-events:none;text-transform:uppercase}
+#tBtns{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:max(152px,calc(env(safe-area-inset-bottom) + 146px));display:grid;grid-template-columns:repeat(3, 56px);gap:6px;pointer-events:none}
+.tBtn{pointer-events:auto;touch-action:none;height:42px;border-radius:7px;clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px);background:rgba(10,16,26,.58);border:1px solid rgba(95,216,255,.32);color:#eef8ff;font-size:10px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.1;padding:2px 3px;backdrop-filter:blur(4px);box-shadow:0 3px 10px rgba(0,0,0,.3)}
 .tBtn.hot{background:rgba(180,38,44,.58);border-color:rgba(255,110,100,.65);color:#fff}
 .tBtn.gold{background:rgba(195,140,24,.56);border-color:rgba(255,220,95,.7);color:#fff8dc}
 .tBtn.cyan{background:rgba(24,125,180,.56);border-color:rgba(95,240,255,.7);color:#e6fbff}
 .tBtn.active{transform:scale(0.93);filter:brightness(1.35)}
-#tSubRow{position:absolute;left:max(158px,calc(env(safe-area-inset-left) + 152px));bottom:max(24px,env(safe-area-inset-bottom));display:flex;gap:6px;pointer-events:none}
-#tSubRow .tBtn{width:54px;height:40px;font-size:9.5px}
+#tSubRow{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:max(152px,calc(env(safe-area-inset-bottom) + 146px));display:flex;gap:6px;pointer-events:none}
+#tSubRow .tBtn{width:52px;height:36px;font-size:9px}
 `;
 
 interface BtnDef {
@@ -34,11 +36,16 @@ interface BtnDef {
 
 export class TouchControls {
   private root: HTMLDivElement;
-  private stickZone: HTMLDivElement;
-  private stickKnob: HTMLDivElement;
+  private leftZone: HTMLDivElement;
+  private leftKnob: HTMLDivElement;
+  private rightZone: HTMLDivElement;
+  private rightKnob: HTMLDivElement;
+  private leftTag: HTMLDivElement;
+  private rightTag: HTMLDivElement;
   private btnGrid: HTMLDivElement;
   private subRow: HTMLDivElement;
-  private stickTouchId: number | null = null;
+  private leftTouchId: number | null = null;
+  private rightTouchId: number | null = null;
   private lastSignature = '';
   private activeHolds = new Map<HTMLElement, () => void>();
 
@@ -50,45 +57,50 @@ export class TouchControls {
     this.root = document.createElement('div');
     this.root.id = 'touchUI';
     this.root.innerHTML = `
-      <div id="tStickZone"><div id="tStickKnob"></div></div>
+      <div id="tStickLeft" class="tStick"><div id="tStickLeftKnob" class="tStickKnob"></div><div id="tLeftTag" class="tStickTag">MOVE</div></div>
+      <div id="tStickRight" class="tStick"><div id="tStickRightKnob" class="tStickKnob"></div><div id="tRightTag" class="tStickTag">LOOK</div></div>
       <div id="tSubRow"></div>
       <div id="tBtns"></div>
     `;
     document.body.appendChild(this.root);
-    this.stickZone = this.root.querySelector('#tStickZone')!;
-    this.stickKnob = this.root.querySelector('#tStickKnob')!;
+    this.leftZone = this.root.querySelector('#tStickLeft')!;
+    this.leftKnob = this.root.querySelector('#tStickLeftKnob')!;
+    this.rightZone = this.root.querySelector('#tStickRight')!;
+    this.rightKnob = this.root.querySelector('#tStickRightKnob')!;
+    this.leftTag = this.root.querySelector('#tLeftTag')!;
+    this.rightTag = this.root.querySelector('#tRightTag')!;
     this.btnGrid = this.root.querySelector('#tBtns')!;
     this.subRow = this.root.querySelector('#tSubRow')!;
 
-    this.bindStick();
+    this.bindLeftStick();
+    this.bindRightStick();
   }
 
-  private bindStick() {
-    const maxR = 44;
+  private bindLeftStick() {
+    const maxR = 40;
     const updateKnob = (clientX: number, clientY: number) => {
-      const r = this.stickZone.getBoundingClientRect();
+      const r = this.leftZone.getBoundingClientRect();
       const cx = r.left + r.width / 2;
       const cy = r.top + r.height / 2;
       let dx = clientX - cx;
       let dy = clientY - cy;
       const d = Math.hypot(dx, dy);
       if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
-      this.stickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+      this.leftKnob.style.transform = `translate(${dx}px, ${dy}px)`;
       const nx = dx / maxR;
       const ny = dy / maxR;
       const inp = this.game.input;
       inp.virtualStick.active = true;
       inp.virtualStick.lx = nx;
       inp.virtualStick.ly = ny;
-      // Also drive KeyA/D & KeyW/S for modes that read keyboard directly (car/hover/skate/ship)
       inp.virtualHold('KeyD', nx > 0.22);
       inp.virtualHold('KeyA', nx < -0.22);
       inp.virtualHold('KeyW', ny < -0.28);
       inp.virtualHold('KeyS', ny > 0.32);
     };
     const resetKnob = () => {
-      this.stickTouchId = null;
-      this.stickKnob.style.transform = 'translate(0px, 0px)';
+      this.leftTouchId = null;
+      this.leftKnob.style.transform = 'translate(0px, 0px)';
       const inp = this.game.input;
       inp.virtualStick.active = false;
       inp.virtualStick.lx = 0;
@@ -99,32 +111,85 @@ export class TouchControls {
       inp.virtualHold('KeyS', false);
     };
 
-    this.stickZone.addEventListener('touchstart', (e) => {
+    this.leftZone.addEventListener('touchstart', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      if (this.stickTouchId !== null) return;
+      if (this.leftTouchId !== null) return;
       const t = e.changedTouches[0];
       if (!t) return;
-      this.stickTouchId = t.identifier;
+      this.leftTouchId = t.identifier;
       updateKnob(t.clientX, t.clientY);
     }, { passive: false });
 
-    this.stickZone.addEventListener('touchmove', (e) => {
+    this.leftZone.addEventListener('touchmove', (e) => {
       e.preventDefault();
       e.stopPropagation();
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
-        if (t.identifier === this.stickTouchId) { updateKnob(t.clientX, t.clientY); break; }
+        if (t.identifier === this.leftTouchId) { updateKnob(t.clientX, t.clientY); break; }
       }
     }, { passive: false });
 
     const onEnd = (e: TouchEvent) => {
       for (let i = 0; i < e.changedTouches.length; i++) {
-        if (e.changedTouches[i].identifier === this.stickTouchId) { resetKnob(); break; }
+        if (e.changedTouches[i].identifier === this.leftTouchId) { resetKnob(); break; }
       }
     };
-    this.stickZone.addEventListener('touchend', onEnd, { passive: true });
-    this.stickZone.addEventListener('touchcancel', onEnd, { passive: true });
+    this.leftZone.addEventListener('touchend', onEnd, { passive: true });
+    this.leftZone.addEventListener('touchcancel', onEnd, { passive: true });
+  }
+
+  private bindRightStick() {
+    const maxR = 40;
+    const updateKnob = (clientX: number, clientY: number) => {
+      const r = this.rightZone.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      let dx = clientX - cx;
+      let dy = clientY - cy;
+      const d = Math.hypot(dx, dy);
+      if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
+      this.rightKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+      const inp = this.game.input;
+      inp.virtualStick.rightActive = true;
+      inp.virtualStick.rx = dx / maxR;
+      inp.virtualStick.ry = dy / maxR;
+    };
+    const resetKnob = () => {
+      this.rightTouchId = null;
+      this.rightKnob.style.transform = 'translate(0px, 0px)';
+      const inp = this.game.input;
+      inp.virtualStick.rightActive = false;
+      inp.virtualStick.rx = 0;
+      inp.virtualStick.ry = 0;
+    };
+
+    this.rightZone.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (this.rightTouchId !== null) return;
+      const t = e.changedTouches[0];
+      if (!t) return;
+      this.rightTouchId = t.identifier;
+      updateKnob(t.clientX, t.clientY);
+    }, { passive: false });
+
+    this.rightZone.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier === this.rightTouchId) { updateKnob(t.clientX, t.clientY); break; }
+      }
+    }, { passive: false });
+
+    const onEnd = (e: TouchEvent) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === this.rightTouchId) { resetKnob(); break; }
+      }
+    };
+    this.rightZone.addEventListener('touchend', onEnd, { passive: true });
+    this.rightZone.addEventListener('touchcancel', onEnd, { passive: true });
   }
 
   private releaseAllHolds() {
@@ -183,7 +248,6 @@ export class TouchControls {
     if (!this.game.started || this.game.paused || this.game.hud.showBig || this.game.hud.showHelp) return false;
     if (inp.touchControlsMode === 'off') return false;
     if (inp.touchControlsMode === 'on') return true;
-    // 'auto': show on touch/mobile devices whenever no physical gamepad is actively connected
     return inp.isTouch && !inp.pad.connected;
   }
 
@@ -205,6 +269,8 @@ export class TouchControls {
     this.lastSignature = sig;
 
     if (mode === 'foot') {
+      this.leftTag.textContent = 'MOVE';
+      this.rightTag.textContent = 'LOOK';
       const main: BtnDef[] = saber ? [
         { label: 'Force\nCast', cls: 'cyan', key: 'KeyV' },
         { label: 'Block\nZoom', cls: 'cyan', mouse: 2 },
@@ -232,6 +298,8 @@ export class TouchControls {
       ];
       this.renderButtons(main, sub);
     } else if (mode === 'skate') {
+      this.leftTag.textContent = 'L FOOT';
+      this.rightTag.textContent = 'R FOOT';
       const main: BtnDef[] = [
         { label: 'Kick\nFlip', cls: 'cyan', key: 'KeyQ' },
         { label: 'Heel\nFlip', cls: 'cyan', key: 'KeyE' },
@@ -247,6 +315,8 @@ export class TouchControls {
       ];
       this.renderButtons(main, sub);
     } else if (mode === 'car') {
+      this.leftTag.textContent = 'STEER';
+      this.rightTag.textContent = 'CAM';
       const main: BtnDef[] = [
         { label: 'Shift\nDown', key: 'KeyQ', tap: true },
         { label: 'Shift\nUp', key: 'KeyE', tap: true },
@@ -260,6 +330,8 @@ export class TouchControls {
       ];
       this.renderButtons(main, sub);
     } else if (mode === 'hover') {
+      this.leftTag.textContent = 'STEER';
+      this.rightTag.textContent = isPod ? 'TILT' : 'LOOK';
       const main: BtnDef[] = isPod ? [
         { label: 'Tilt L', cls: 'cyan', key: 'KeyQ' },
         { label: 'Tilt R', cls: 'cyan', key: 'KeyE' },
@@ -281,6 +353,8 @@ export class TouchControls {
       ] : [];
       this.renderButtons(main, sub);
     } else if (mode === 'ship') {
+      this.leftTag.textContent = 'THR/ROLL';
+      this.rightTag.textContent = 'AIM';
       const main: BtnDef[] = [
         { label: 'Zoom', cls: 'cyan', mouse: 2 },
         { label: 'Rocket', cls: 'gold', key: 'KeyE', tap: true },

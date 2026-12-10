@@ -2304,6 +2304,51 @@ export class WorldBuilder {
       registerProp(grp, px, pz, yaw, 0.58, 1.25, 'Skate Supply Crate');
     });
 
+    // ---- D. 16 Extra Chest-High Tactical Cover Barriers & Temple Rubble Debris (Enemies hide & crouch behind these!) ----
+    const templeCoverBarriers: [number, number, number][] = [
+      [tx - 16.5, tz + 26.0, 0.22],
+      [tx + 16.5, tz + 26.0, -0.22],
+      [tx - 8.5, tz + 30.5, 0.08],
+      [tx + 8.5, tz + 30.5, -0.08],
+      [tx - 19.5, tz + 38.0, 0.55],
+      [tx + 19.5, tz + 38.0, -0.55],
+      [tx - 4.5, tz + 42.5, 0.0],
+      [tx + 4.5, tz + 42.5, 0.0],
+      [tx - 21.0, tz + 6.0, 0.85],
+      [tx + 21.0, tz + 6.0, -0.85],
+      [tx - 11.0, tz - 18.0, 0.30],
+      [tx + 11.0, tz - 18.0, -0.30],
+    ];
+    templeCoverBarriers.forEach(([px, pz, yaw], idx) => {
+      const grp = new THREE.Group();
+      const hull = new THREE.Mesh(barrierHullG, idx % 2 === 0 ? matRunestone : matImpHull);
+      hull.castShadow = hull.receiveShadow = true;
+      addInkOutline(hull, 1.03);
+      const trim = new THREE.Mesh(barrierStripeG, idx % 2 === 0 ? matGoldTrim : matRuneCyan);
+      trim.position.y = 0.32;
+      const baseTrim = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.14, 0.78), matObsidianTrim);
+      baseTrim.position.y = -0.55;
+      grp.add(hull, trim, baseTrim);
+      registerProp(grp, px, pz, yaw, 0.68, 2.15, idx % 2 === 0 ? 'Temple Stone Barricade' : 'Imperial Cover Barrier');
+    });
+
+    const townCoverBarriers: [number, number, number][] = [
+      [-16.0, 314.0, 0.42],
+      [16.0, 314.0, -0.42],
+      [-5.5, 331.5, 0.05],
+      [5.5, 331.5, -0.05],
+    ];
+    townCoverBarriers.forEach(([px, pz, yaw]) => {
+      const grp = new THREE.Group();
+      const hull = new THREE.Mesh(barrierHullG, matBarrierConc);
+      hull.castShadow = hull.receiveShadow = true;
+      addInkOutline(hull, 1.03);
+      const stripe = new THREE.Mesh(barrierStripeG, matHazardYellow);
+      stripe.position.y = 0.34;
+      grp.add(hull, stripe);
+      registerProp(grp, px, pz, yaw, 0.66, 2.10, 'Tactical Cover Barrier');
+    });
+
     return props;
   }
 

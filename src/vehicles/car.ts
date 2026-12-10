@@ -312,7 +312,7 @@ export class Car {
     if (inp.pressed('KeyQ') || inp.padPressed(PAD.LB)) this.shift(-1);
     if (inp.pressed('KeyT') || inp.padPressed(PAD.UP)) {
       this.auto = !this.auto;
-      this.game.hud.toast(this.auto ? 'Automatic gearbox' : 'Manual gearbox (E/Q \u00b7 RB/LB)');
+      this.game.hud.toast(this.auto ? 'Automatic gearbox' : 'Manual gearbox (E/Q | RB/LB)');
     }
     if (inp.pressed('KeyC') || inp.padPressed(PAD.DOWN)) {
       this.tc = !this.tc;
@@ -586,7 +586,7 @@ export class Car {
     const surf = T.surfaceAt(this.pos.x, this.pos.z);
     if (surf !== Surface.Track && surf !== Surface.Curb && Math.sqrt(best) > TRACK_WIDTH / 2 + 1) {
       lap.offT += dt;
-      if (lap.offT > 0.5 && lap.valid && lap.active) { lap.valid = false; this.game.hud.toast('Track limits \u2013 lap invalidated', '#ff6060'); this.game.research.log('track_limits', { lap: lap.count }); }
+      if (lap.offT > 0.5 && lap.valid && lap.active) { lap.valid = false; this.game.hud.toast('Track limits - lap invalidated', '#ff6060'); this.game.research.log('track_limits', { lap: lap.count }); }
     } else lap.offT = 0;
     // crossing start/finish forwards
     if (r0 > n - 40 && r1 < 40) {
@@ -595,7 +595,7 @@ export class Car {
         lap.last = t; lap.count++;
         const isBest = lap.valid && (lap.best === 0 || t < lap.best);
         if (isBest) { lap.best = t; lap.bestSplits = [...lap.splits, t]; }
-        this.game.hud.toast(`Lap ${lap.count}: ${fmt(t)}${lap.valid ? '' : ' (invalid)'}${isBest ? ' \u2013 best!' : ''}`, isBest ? '#b06cff' : '#ffffff');
+        this.game.hud.toast(`Lap ${lap.count}: ${fmt(t)}${lap.valid ? '' : ' (invalid)'}${isBest ? ' - best' : ''}`, isBest ? '#b06cff' : '#ffffff');
         this.game.research.log('lap_complete', { time: t, valid: lap.valid, lap: lap.count });
       }
       lap.active = true; lap.start = now; lap.sector = 0; lap.splits = []; lap.valid = true;

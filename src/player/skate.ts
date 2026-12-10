@@ -252,8 +252,8 @@ export class Skate {
     this.deck.group.visible = true;
     this.game.hud.toast(
       this.game.input.usingGamepad
-        ? 'Dual-stick skating: LS/RS feet · LT/RT carve · LB/RB 12 grabs · X stance'
-        : 'Skate: W push · Space/Shift+Space ollie/nollie · Q-P trick catalog · Z/C/V grabs',
+        ? 'Dual-stick skating: LS/RS feet | LT/RT carve | LB/RB 12 grabs | X stance'
+        : 'Skate: W push | Space/Shift+Space ollie/nollie | Q-P flips | Z/C/V grabs',
       '#ffd84f',
     );
   }
@@ -341,8 +341,8 @@ export class Skate {
     this.mouseGesture = 'idle';
     this.game.hud.toast(
       this.controlScheme === 'skate3'
-        ? 'Skate 3 mode (LS steer/spin · RS Flick-It · LT/RT grabs)'
-        : 'Skater XL mode (LS/RS dual-foot sticks · LT/RT carve · LB/RB grabs)',
+        ? 'Skate 3 mode (LS steer/spin | RS Flick-It | LT/RT grabs)'
+        : 'Skater XL mode (LS/RS dual-foot sticks | LT/RT carve | LB/RB grabs)',
       '#ffd84f',
     );
   }

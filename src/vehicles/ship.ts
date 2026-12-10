@@ -235,7 +235,7 @@ export class Ship {
   pre(dt: number) {
     const inp = this.game.input;
     // Switched sticks (Battlefront/Squadrons layout): Right Stick steers Pitch & Yaw; Left Stick controls Throttle & Roll!
-    const padSteering = inp.pad.connected && (inp.usingGamepad || Math.hypot(inp.pad.rx, inp.pad.ry) > 0.02) && inp.mouseDX === 0 && inp.mouseDY === 0;
+    const padSteering = (inp.pad.connected || inp.virtualStick.rightActive) && (inp.usingGamepad || inp.virtualStick.rightActive || Math.hypot(inp.pad.rx, inp.pad.ry) > 0.02) && inp.mouseDX === 0 && inp.mouseDY === 0;
     if (padSteering) {
       this.stick.x = damp(this.stick.x, clamp(inp.pad.rx, -1, 1), 20, dt);
       this.stick.y = damp(this.stick.y, clamp(inp.pad.ry, -1, 1), 20, dt);
@@ -266,7 +266,7 @@ export class Ship {
     if (this.state === 'flying' && this.foilPivots.length > 0 && (inp.pressed('KeyX') || inp.padPressed(PAD.LEFT))) {
       this.sfoilTarget = this.sfoilTarget > 0.5 ? 0 : 1;
       inp.rumble(85, 0.25, 0.2);
-      this.game.hud.toast(this.sfoilTarget > 0.5 ? 'S-foils locked in attack position' : 'S-foils closed — high-speed cruise', '#ffd84f');
+      this.game.hud.toast(this.sfoilTarget > 0.5 ? 'S-foils locked in attack position' : 'S-foils closed - high-speed cruise', '#ffd84f');
     }
   }
 
@@ -310,7 +310,7 @@ export class Ship {
     this.game.audio.explosion();
     this.group.visible = false;
     this.game.research.log('ship_destroyed', {});
-    if (this.occupied) this.game.hud.toast('Ship destroyed \u2013 returning to the Skyport', '#ff6060');
+    if (this.occupied) this.game.hud.toast('Ship destroyed - returning to the Skyport', '#ff6060');
   }
 
   // ---------------------------------------------------------------- physics
@@ -340,10 +340,12 @@ export class Ship {
           if (this.stateT > 0.65 && this.foilPivots.length > 0) this.sfoilTarget = 1;
           if (this.stateT > 1.05) { this.state = 'flying'; this.speed = 46; this.throttle = 0.45; }
         } else {
-          this.pos.y += 7 * h;
-          this.levelOut(h, 3);
-          if (this.stateT > 1.1 && this.foilPivots.length > 0) this.sfoilTarget = 1;
-          if (this.stateT > 3.5) { this.state = 'flying'; this.speed = 45; this.throttle = 0.35; }
+          // Brisk vertical repulsor climb + gentle 10° nose-up attitude so takeoff always clears terrain/hills!
+          this.pos.y += 12.2 * h;
+          const targetPitch = this.stateT > 1.0 ? -0.18 : 0;
+          this.levelOut(h, 3.8, targetPitch);
+          if (this.stateT > 0.9 && this.foilPivots.length > 0) this.sfoilTarget = 1;
+          if (this.stateT > 2.6) { this.state = 'flying'; this.speed = 48; this.throttle = 0.42; }
         }
         this.sync();
         return;
@@ -360,7 +362,7 @@ export class Ship {
         if (this.pos.y <= target + 0.02 && this.speed < 2) {
           this.state = 'landed'; this.speed = 0;
           if (this.occupied) inp.rumble(110, 0.22, 0.35);
-          game.hud.toast('Landed \u2013 press F to exit');
+          game.hud.toast('Landed - press F to exit');
           game.research.log('ship_landed', {});
         }
         this.sync();
@@ -425,7 +427,7 @@ export class Ship {
       _v.set(-this.pos.x, 0, -this.pos.z).normalize();
       const look = new THREE.Matrix4().lookAt(new THREE.Vector3(), _v.negate(), UP);
       this.q.slerp(_q.setFromRotationMatrix(look), 1 - Math.exp(-1.5 * h));
-      if (this.occupied && Math.random() < 0.01) game.hud.toast('Leaving the area \u2013 turning back', '#ffb060');
+      if (this.occupied && Math.random() < 0.01) game.hud.toast('Leaving the area - turning back', '#ffb060');
     }
     // crashes (terrain/structures, or grazing a capital ship hull in orbit)
     const floor = game.phys.floorAt(this.pos.x, this.pos.z, this.pos.y + 4);
@@ -443,11 +445,15 @@ export class Ship {
     this.sync();
   }
 
-  private levelOut(h: number, rate: number) {
+  private levelOut(h: number, rate: number, pitchUp = 0) {
     const f = this.forward; f.y = 0;
     if (f.lengthSq() < 1e-4) f.set(0, 0, 1);
     f.normalize();
     _q.setFromAxisAngle(UP, Math.atan2(f.x, f.z));
+    if (pitchUp !== 0) {
+      const pq = new THREE.Quaternion().setFromEuler(_e.set(pitchUp, 0, 0, 'XYZ'));
+      _q.multiply(pq);
+    }
     this.q.slerp(_q, 1 - Math.exp(-rate * h));
   }
 
