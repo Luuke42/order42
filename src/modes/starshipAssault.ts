@@ -1845,8 +1845,8 @@ export class StarshipAssaultMode {
     switch (this.mapId) {
       case 'coruscant':
         return isAlliance
-          ? { x: 0, y: 215, z: 620, yaw: Math.PI }
-          : { x: 0, y: 215, z: -620, yaw: 0 };
+          ? { x: 0, y: 335, z: 1120, yaw: Math.PI }
+          : { x: 0, y: 390, z: -1160, yaw: 0 };
       case 'hoth':
         return isAlliance
           ? { x: 0, y: 135, z: -315, yaw: 0 }
@@ -2005,11 +2005,11 @@ export class StarshipAssaultMode {
       case 'coruscant': {
         if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x030714);
         else scene.background.setHex(0x030714);
-        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0x050b1c, 1800, 5600);
+        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0x050b1c, 3200, 10500);
         else {
           scene.fog.color.setHex(0x050b1c);
-          scene.fog.near = 1800;
-          scene.fog.far = 5600;
+          scene.fog.near = 3200;
+          scene.fog.far = 10500;
         }
         if (world?.sun) {
           world.sun.color.setHex(0xfff0d4);
@@ -2454,19 +2454,19 @@ export class StarshipAssaultMode {
     gcwFleet.name = 'coruscant-fleet-gcw';
     this.coruscantGcwGroup = gcwFleet;
 
-    // GCW North Line (Empire): 3 Imperial Star Destroyers + 2 Arquitens Imperial Light Cruisers
-    this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Devastator', 0, 142, -370, 0.04);
-    this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Avenger', -345, 92, -290, 0.38);
-    this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Tyrant', 350, 118, -285, -0.36);
-    this.buildCoruscantSupportShip(gcwFleet, 'arquitens', 'empire', 'gcw', -188, 52, -172, 0.22);
-    this.buildCoruscantSupportShip(gcwFleet, 'arquitens', 'empire', 'gcw', 194, 66, -168, -0.2);
+    // GCW North Line (Empire): 3 colossal ~864 m Imperial Star Destroyers + 2 Arquitens Imperial Light Cruisers
+    this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Devastator', 0, 185, -820, 0.04);
+    this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Avenger', -690, 105, -670, 0.34);
+    this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Tyrant', 695, 145, -660, -0.32);
+    this.buildCoruscantSupportShip(gcwFleet, 'arquitens', 'empire', 'gcw', -340, 62, -310, 0.22);
+    this.buildCoruscantSupportShip(gcwFleet, 'arquitens', 'empire', 'gcw', 345, 78, -305, -0.2);
 
-    // GCW South Line (Rebel Alliance): 3 Mon Calamari Home One Cruisers + 2 Nebulon-B Frigates
-    this.buildCoruscantMonCalCruiser(gcwFleet, 'MC80 Home One', 0, 134, 370, Math.PI - 0.04);
-    this.buildCoruscantMonCalCruiser(gcwFleet, 'MC80 Liberty', -340, 88, 290, Math.PI - 0.34);
-    this.buildCoruscantMonCalCruiser(gcwFleet, 'MC80 Independence', 345, 114, 285, Math.PI + 0.34);
-    this.buildCoruscantSupportShip(gcwFleet, 'nebulonb', 'alliance', 'gcw', -190, 50, 174, Math.PI - 0.2);
-    this.buildCoruscantSupportShip(gcwFleet, 'nebulonb', 'alliance', 'gcw', 194, 64, 170, Math.PI + 0.2);
+    // GCW South Line (Rebel Alliance): 3 ~690 m Mon Calamari Home One Cruisers + 2 Nebulon-B Frigates
+    this.buildCoruscantMonCalCruiser(gcwFleet, 'MC80 Home One', 0, 175, 800, Math.PI - 0.04);
+    this.buildCoruscantMonCalCruiser(gcwFleet, 'MC80 Liberty', -640, 100, 650, Math.PI - 0.30);
+    this.buildCoruscantMonCalCruiser(gcwFleet, 'MC80 Independence', 645, 138, 645, Math.PI + 0.30);
+    this.buildCoruscantSupportShip(gcwFleet, 'nebulonb', 'alliance', 'gcw', -330, 58, 310, Math.PI - 0.2);
+    this.buildCoruscantSupportShip(gcwFleet, 'nebulonb', 'alliance', 'gcw', 335, 74, 305, Math.PI + 0.2);
 
     gcwFleet.visible = this.era === 'gcw';
     g.add(gcwFleet);
@@ -2475,19 +2475,19 @@ export class StarshipAssaultMode {
     cwFleet.name = 'coruscant-fleet-clone-wars';
     this.coruscantCwGroup = cwFleet;
 
-    // Clone Wars South Line (Galactic Republic): 3 Venator Star Destroyers + 2 Republic Arquitens Cruisers
-    this.buildCoruscantVenator(cwFleet, 'Venator Resolute', 0, 136, 365, Math.PI - 0.04);
-    this.buildCoruscantVenator(cwFleet, 'Venator Negotiator', -340, 90, 285, Math.PI - 0.34);
-    this.buildCoruscantVenator(cwFleet, 'Venator Steadfast', 345, 116, 280, Math.PI + 0.32);
-    this.buildCoruscantSupportShip(cwFleet, 'arquitens', 'alliance', 'clone_wars', -188, 52, 172, Math.PI - 0.22);
-    this.buildCoruscantSupportShip(cwFleet, 'arquitens', 'alliance', 'clone_wars', 194, 64, 168, Math.PI + 0.22);
+    // Clone Wars South Line (Galactic Republic): 3 ~718 m Venator Star Destroyers + 2 Republic Arquitens Cruisers
+    this.buildCoruscantVenator(cwFleet, 'Venator Resolute', 0, 178, 800, Math.PI - 0.04);
+    this.buildCoruscantVenator(cwFleet, 'Venator Negotiator', -650, 102, 650, Math.PI - 0.30);
+    this.buildCoruscantVenator(cwFleet, 'Venator Steadfast', 655, 140, 645, Math.PI + 0.30);
+    this.buildCoruscantSupportShip(cwFleet, 'arquitens', 'alliance', 'clone_wars', -335, 60, 310, Math.PI - 0.22);
+    this.buildCoruscantSupportShip(cwFleet, 'arquitens', 'alliance', 'clone_wars', 340, 76, 305, Math.PI + 0.22);
 
-    // Clone Wars North Line (Separatist Alliance): 3 Dreadnaught Heavy Cruisers + 2 Separatist Assault Frigates
-    this.buildCoruscantDreadnaught(cwFleet, 'CIS Invisible Hand', 0, 140, -365, 0.04);
-    this.buildCoruscantDreadnaught(cwFleet, 'CIS Providence Spear', -345, 92, -285, 0.36);
-    this.buildCoruscantDreadnaught(cwFleet, 'CIS Ironclad', 350, 118, -280, -0.34);
-    this.buildCoruscantSupportShip(cwFleet, 'cis_frigate', 'empire', 'clone_wars', -190, 50, -172, 0.22);
-    this.buildCoruscantSupportShip(cwFleet, 'cis_frigate', 'empire', 'clone_wars', 194, 64, -168, -0.22);
+    // Clone Wars North Line (Separatist Alliance): 3 ~625 m Dreadnaught Heavy Cruisers + 2 Separatist Assault Frigates
+    this.buildCoruscantDreadnaught(cwFleet, 'CIS Invisible Hand', 0, 182, -790, 0.04);
+    this.buildCoruscantDreadnaught(cwFleet, 'CIS Providence Spear', -645, 106, -645, 0.32);
+    this.buildCoruscantDreadnaught(cwFleet, 'CIS Ironclad', 650, 142, -640, -0.30);
+    this.buildCoruscantSupportShip(cwFleet, 'cis_frigate', 'empire', 'clone_wars', -335, 58, -305, 0.22);
+    this.buildCoruscantSupportShip(cwFleet, 'cis_frigate', 'empire', 'clone_wars', 340, 74, -300, -0.22);
 
     cwFleet.visible = this.era === 'clone_wars';
     g.add(cwFleet);
@@ -2504,13 +2504,13 @@ export class StarshipAssaultMode {
     const astData: { pos: THREE.Vector3; rot: THREE.Euler; rotSpd: THREE.Vector3; scale: number }[] = [];
     for (let i = 0; i < astCount; i++) {
       const ang = (i / astCount) * Math.PI * 2 + rnd() * 0.35;
-      const dist = 340 + rnd() * 480;
+      const dist = 560 + rnd() * 760;
       const pos = new THREE.Vector3(
         Math.cos(ang) * dist,
-        -10 + rnd() * 270,
-        Math.sin(ang) * dist * 0.72,
+        -40 + rnd() * 380,
+        Math.sin(ang) * dist * 0.62,
       );
-      const scale = 8 + rnd() * 14;
+      const scale = 10 + rnd() * 16;
       const rot = new THREE.Euler(rnd() * 6, rnd() * 6, rnd() * 6);
       const rotSpd = new THREE.Vector3((rnd() - 0.5) * 0.45, (rnd() - 0.5) * 0.45, (rnd() - 0.5) * 0.45);
       astData.push({ pos, rot, rotSpd, scale });
@@ -2775,17 +2775,19 @@ export class StarshipAssaultMode {
       }
     }
 
+    const S = 2.4; // True massive ~864 m Star Destroyer scale (~93x X-Wing length!)
+    sd.scale.setScalar(S);
     parent.add(sd);
     sd.updateMatrixWorld(true);
 
     // Register scaled hull collision box
     this.mapColliders.coruscant.push({
-      pos: new THREE.Vector3(x, y + 8, z),
-      radius: 122,
+      pos: new THREE.Vector3(x, y + 8 * S, z),
+      radius: 175 * S,
       kind: 'box',
-      hx: 76,
-      hy: 28,
-      hz: 162,
+      hx: 76 * S,
+      hy: 28 * S,
+      hz: 162 * S,
       yaw,
       era: 'gcw',
     });
@@ -2798,8 +2800,8 @@ export class StarshipAssaultMode {
       `${name} Shield Domes`,
       'empire',
       domeWorldPos,
-      24,
-      240,
+      24 * S,
+      300,
       sd,
       domeCoreMeshes,
       domeGlowMats,
@@ -2818,8 +2820,8 @@ export class StarshipAssaultMode {
       `${name} Command Bridge`,
       'empire',
       bridgeWorldPos,
-      23,
-      280,
+      23 * S,
+      340,
       sd,
       [bridgeBeacon],
       [bridgeCoreGlow],
@@ -3027,17 +3029,19 @@ export class StarshipAssaultMode {
       }
     }
 
+    const S = 2.3; // True massive ~690 m MC80 Home One scale (matches canonical ratio to ISD!)
+    mc.scale.setScalar(S);
     parent.add(mc);
     mc.updateMatrixWorld(true);
 
     // Register scaled hull collision box
     this.mapColliders.coruscant.push({
-      pos: new THREE.Vector3(x, y + 5, z),
-      radius: 105,
+      pos: new THREE.Vector3(x, y + 5 * S, z),
+      radius: 152 * S,
       kind: 'box',
-      hx: 62,
-      hy: 24,
-      hz: 140,
+      hx: 62 * S,
+      hy: 24 * S,
+      hz: 140 * S,
       yaw,
       era: 'gcw',
     });
@@ -3050,8 +3054,8 @@ export class StarshipAssaultMode {
       `${name} Shield Pod`,
       'alliance',
       shieldWorld,
-      23,
-      240,
+      23 * S,
+      300,
       mc,
       [shieldRing],
       [shieldGlow],
@@ -3066,8 +3070,8 @@ export class StarshipAssaultMode {
       `${name} Command Blister`,
       'alliance',
       bridgeWorld,
-      25,
-      280,
+      25 * S,
+      340,
       mc,
       [bridgeHalo],
       [bridgeGlow],
@@ -3181,16 +3185,18 @@ export class StarshipAssaultMode {
       ven.add(bridgeRing, bayRing);
     }
 
+    const S = 2.05; // True massive ~718 m Republic Venator-class Star Destroyer scale
+    ven.scale.setScalar(S);
     parent.add(ven);
     ven.updateMatrixWorld(true);
 
     this.mapColliders.coruscant.push({
-      pos: new THREE.Vector3(x, y + 6, z),
-      radius: 112,
+      pos: new THREE.Vector3(x, y + 6 * S, z),
+      radius: 165 * S,
       kind: 'box',
-      hx: 68,
-      hy: 24,
-      hz: 156,
+      hx: 68 * S,
+      hy: 24 * S,
+      hz: 156 * S,
       yaw,
       era: 'clone_wars',
     });
@@ -3202,8 +3208,8 @@ export class StarshipAssaultMode {
       `${name} Twin Bridges`,
       'alliance',
       bridgeWorld,
-      25,
-      270,
+      25 * S,
+      320,
       ven,
       [bridgeRing],
       [bridgeGlow],
@@ -3218,8 +3224,8 @@ export class StarshipAssaultMode {
       `${name} Dorsal Hangar`,
       'alliance',
       bayWorld,
-      23,
-      230,
+      23 * S,
+      280,
       ven,
       [bayRing],
       [bayGlow],
@@ -3315,16 +3321,18 @@ export class StarshipAssaultMode {
       dr.add(spireRing, coreRing);
     }
 
+    const S = 2.55; // True massive ~625 m Separatist Providence / Dreadnaught Heavy Cruiser scale
+    dr.scale.setScalar(S);
     parent.add(dr);
     dr.updateMatrixWorld(true);
 
     this.mapColliders.coruscant.push({
-      pos: new THREE.Vector3(x, y + 6, z),
-      radius: 108,
+      pos: new THREE.Vector3(x, y + 6 * S, z),
+      radius: 162 * S,
       kind: 'box',
-      hx: 48,
-      hy: 24,
-      hz: 156,
+      hx: 48 * S,
+      hy: 24 * S,
+      hz: 156 * S,
       yaw,
       era: 'clone_wars',
     });
@@ -3336,8 +3344,8 @@ export class StarshipAssaultMode {
       `${name} Command Spire`,
       'empire',
       spireWorld,
-      24,
-      270,
+      24 * S,
+      320,
       dr,
       [spireRing],
       [spireGlow],
@@ -3352,8 +3360,8 @@ export class StarshipAssaultMode {
       `${name} Dorsal Reactor`,
       'empire',
       coreWorld,
-      23,
-      230,
+      23 * S,
+      280,
       dr,
       [coreRing],
       [coreGlow],
@@ -3436,14 +3444,16 @@ export class StarshipAssaultMode {
       }
     }
 
+    const supScale = kind === 'nebulonb' ? 1.15 : 1.3; // ~176-201 m frigate scale (~1/4.5 of ISD)
+    grp.scale.setScalar(supScale);
     parent.add(grp);
     this.mapColliders.coruscant.push({
-      pos: new THREE.Vector3(x, y + 2, z),
-      radius: 64,
+      pos: new THREE.Vector3(x, y + 2 * supScale, z),
+      radius: 72 * supScale,
       kind: 'box',
-      hx: 26,
-      hy: 14,
-      hz: 66,
+      hx: 26 * supScale,
+      hy: 14 * supScale,
+      hz: 66 * supScale,
       yaw,
       era,
     });
@@ -3477,24 +3487,24 @@ export class StarshipAssaultMode {
     if (this.coruscantBroadsideCD <= 0) {
       this.coruscantBroadsideCD = 0.055 + this.rnd() * 0.06;
       const salvoCount = this.rnd() < 0.55 ? 3 : 2;
-      const shipShipX = [-340, -190, 0, 190, 345];
+      const shipShipX = [-660, -335, 0, 335, 665];
       const playerPos = this.game.activeShip?.pos;
 
       for (let s = 0; s < salvoCount; s++) {
         const northFiring = this.rnd() < 0.5;
         const fxBase = shipShipX[Math.floor(this.rnd() * shipShipX.length)];
         const txBase = shipShipX[Math.floor(this.rnd() * shipShipX.length)];
-        const fromX = fxBase + (this.rnd() - 0.5) * 95;
-        const fromY = 58 + this.rnd() * 96;
-        const fromZ = northFiring ? -175 - this.rnd() * 175 : 175 + this.rnd() * 175;
-        const toX = txBase + (this.rnd() - 0.5) * 110;
-        const toY = 58 + this.rnd() * 94;
-        const toZ = northFiring ? 185 + this.rnd() * 165 : -185 - this.rnd() * 165;
+        const fromX = fxBase + (this.rnd() - 0.5) * 165;
+        const fromY = 85 + this.rnd() * 175;
+        const fromZ = northFiring ? -340 - this.rnd() * 340 : 340 + this.rnd() * 340;
+        const toX = txBase + (this.rnd() - 0.5) * 180;
+        const toY = 85 + this.rnd() * 165;
+        const toZ = northFiring ? 340 + this.rnd() * 340 : -340 - this.rnd() * 340;
 
         _v1.set(fromX, fromY, fromZ);
         _v2.set(toX, toY, toZ).sub(_v1);
         const dist = _v2.length();
-        const spd = 515;
+        const spd = 640;
         _v2.divideScalar(Math.max(1, dist)).multiplyScalar(spd);
 
         let col: number;
@@ -6153,10 +6163,11 @@ export class StarshipAssaultMode {
       );
     }
 
-    // 10. Flanking Horizon Capital Ships trading overhead turbolaser salvos (1 ISD + 1 Home One)
+    // 10. Flanking Horizon Capital Ships trading overhead turbolaser salvos (1 colossal ISD + 1 Home One)
     const flankIsdGroup = new THREE.Group();
-    flankIsdGroup.position.set(420, 285, -560);
+    flankIsdGroup.position.set(840, 440, -940);
     flankIsdGroup.rotation.y = -0.52;
+    flankIsdGroup.scale.setScalar(2.35);
     const flankIsd = cloneFotgSafe('isd');
     if (flankIsd) {
       flankIsdGroup.add(flankIsd);
@@ -6168,8 +6179,9 @@ export class StarshipAssaultMode {
     g.add(flankIsdGroup);
 
     const flankHomeOneGroup = new THREE.Group();
-    flankHomeOneGroup.position.set(-430, 275, 560);
+    flankHomeOneGroup.position.set(-840, 420, 940);
     flankHomeOneGroup.rotation.y = Math.PI - 0.48;
+    flankHomeOneGroup.scale.setScalar(2.25);
     const flankHomeOne = cloneFotgSafe('homeone');
     if (flankHomeOne) {
       flankHomeOneGroup.add(flankHomeOne);
@@ -6285,7 +6297,8 @@ export class StarshipAssaultMode {
 
     // 2. Soft arena boundary pull-back (radius 1050 m) & Coruscant altitude guidance
     const radial = Math.hypot(px, pz);
-    if (radial > 1020) {
+    const maxRadial = this.mapId === 'coruscant' ? 1750 : 1020;
+    if (radial > maxRadial) {
       _v1.set(-px, 0, -pz).normalize();
       _m4.lookAt(_v2.set(0, 0, 0), _v1.negate(), _upAxis);
       ship.q.slerp(_q1.setFromRotationMatrix(_m4), 1 - Math.exp(-2.2 * dt));
@@ -6294,10 +6307,10 @@ export class StarshipAssaultMode {
       }
     }
     if (this.mapId === 'coruscant') {
-      if (py < -180) {
-        ship.pos.y = lerp(py, -175, Math.min(1, dt * 3));
-      } else if (py > 540) {
-        ship.pos.y = lerp(py, 535, Math.min(1, dt * 3));
+      if (py < -220) {
+        ship.pos.y = lerp(py, -215, Math.min(1, dt * 3));
+      } else if (py > 680) {
+        ship.pos.y = lerp(py, 675, Math.min(1, dt * 3));
       }
     } else if (py > 680) {
       ship.pos.y = lerp(py, 675, Math.min(1, dt * 2.5));
@@ -6778,8 +6791,8 @@ export class StarshipAssaultMode {
       return;
     }
     if (this.mapId === 'coruscant') {
-      const targetZ = f.pos.z < 0 ? 240 + this.rnd() * 320 : -240 - this.rnd() * 320;
-      out.set((this.rnd() - 0.5) * 860, 85 + this.rnd() * 225, targetZ);
+      const targetZ = f.pos.z < 0 ? 360 + this.rnd() * 520 : -360 - this.rnd() * 520;
+      out.set((this.rnd() - 0.5) * 1450, 95 + this.rnd() * 340, targetZ);
       return;
     }
     // Scarif / Kamino sweeping lanes over islands & Tipoca platforms
@@ -6798,7 +6811,7 @@ export class StarshipAssaultMode {
     // Build a committed fly-over & climbing extension vector from current heading
     _v5.set(0, 0, 1).applyQuaternion(f.quat);
     _v6.set(-1, 0, 0).applyQuaternion(f.quat); // right
-    const maxY = this.mapId === 'coruscant' ? 390 : 345;
+    const maxY = this.mapId === 'coruscant' ? 500 : 345;
     const vert = f.pos.y > maxY - 60 ? -0.28 : climbAmt;
 
     f.maneuverDir
@@ -7130,10 +7143,11 @@ export class StarshipAssaultMode {
       }
 
       // Arena boundary pull-back (graceful turn back into combat zone)
+      const arenaR = this.mapId === 'coruscant' ? 1480 : 820;
       const radSq = f.pos.x * f.pos.x + f.pos.z * f.pos.z;
-      if (radSq > 820 * 820) {
-        const pull = clamp((Math.sqrt(radSq) - 820) / 140, 0, 1.8);
-        _v5.set(-f.pos.x, 140 - f.pos.y, -f.pos.z).normalize();
+      if (radSq > arenaR * arenaR) {
+        const pull = clamp((Math.sqrt(radSq) - arenaR) / 180, 0, 1.8);
+        _v5.set(-f.pos.x, (this.mapId === 'coruscant' ? 220 : 140) - f.pos.y, -f.pos.z).normalize();
         _v2.addScaledVector(_v5, pull * 2.1);
       }
 
@@ -7179,7 +7193,7 @@ export class StarshipAssaultMode {
           }
         }
       }
-      const maxY = this.mapId === 'coruscant' ? 420 : 370;
+      const maxY = this.mapId === 'coruscant' ? 540 : 370;
       if (f.pos.y > maxY) {
         _v2.y -= clamp((f.pos.y - maxY) / 75, 0, 1.4);
       }

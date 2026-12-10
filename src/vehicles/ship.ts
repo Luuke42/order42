@@ -569,7 +569,7 @@ export class Ship {
 
   private bestLockTarget(): LockableTarget | null {
     if (this.game.assault?.active) {
-      return this.game.assault.bestTarget(this.pos, this.forward, 1650, 0.24);
+      return this.game.assault.bestTarget(this.pos, this.forward, 2350, 0.24);
     }
     if (this.game.space?.inSpace) {
       return this.game.space.bestTarget(this.pos, this.forward, 1500, 0.22);
