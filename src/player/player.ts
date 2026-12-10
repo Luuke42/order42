@@ -119,8 +119,18 @@ export class Player {
   private rollT = 0;
   private rollCD = 0;
   private rollDir = new THREE.Vector3();
+  private evadeT = 0;
+  private evadeDir = new THREE.Vector3();
+  private lastEvadeTapT = -99;
   private jumpQueued = false;
   private airJumps = 1;
+  private doubleJumpT = 0;
+  private doubleJumpYaw = 0;
+  private sprintHeld = false;
+  private sprintPoseBlend = 0;
+  private lastSaberHitT = -99;
+  private lastForceCastT = -99;
+  private lastForceKind: ForcePowerDef['id'] | '' = '';
   private propBumpCD = 0;
   private bladeActive = false;
   private lastTwistYaw = 0;
@@ -215,7 +225,7 @@ export class Player {
   get humanoid() { return this.avatar; }
   get saberOn() { return this.avatar.saber.on; }
   get forward() { return new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)); }
-  get isRolling() { return this.rollT > 0; }
+  get isRolling() { return this.rollT > 0 || this.evadeT > 0; }
 
   place(x: number, z: number, yaw: number, fromY = 500) {
     const g = this.game.phys.ground(x, z, fromY, _g);
@@ -457,17 +467,30 @@ export class Player {
       this.game.input.rumble(110, 0.4, 0.55);
     }
 
-    // Dodge roll: KeyC / AltLeft or Circle (B) on gamepad
-    if ((inp.pressed('KeyC') || inp.pressed('AltLeft') || inp.padPressed(PAD.B)) && this.grounded && !this.swimming && this.rollCD <= 0 && !this.isRolling) {
-      this.startRoll(mv.x, mv.y);
+    // Fallen Order Evade: single tap C / Circle = snappy Quick Sidestep; double-tap = full Dodge Roll!
+    if ((inp.pressed('KeyC') || inp.pressed('AltLeft') || inp.padPressed(PAD.B)) && this.grounded && !this.swimming && !this.isRolling) {
+      const doubleTap = (this.game.time - this.lastEvadeTapT) < 0.44;
+      this.lastEvadeTapT = this.game.time;
+      if (doubleTap || !sab.on) {
+        if (this.rollCD <= 0) this.startRoll(mv.x, mv.y);
+      } else {
+        this.startEvade(mv.x, mv.y);
+      }
     }
 
     if (inp.pressed('Space') || inp.padPressed(PAD.A)) this.jumpQueued = true;
 
-    // Right Mouse / DualShock L2 (LT): Saber Block + slight zoom!
+    // Right Mouse / DualShock L2 (LT): Saber Block + slight zoom (Fallen Order block-cancel out of early windup/recovery!)
     const prevBlock = this.blockHeld;
     this.blockHeld = sab.on && !this.saberThrow && !this.gripTarget && !this.forceLightningActive && (inp.mouseDown(2) || inp.pad.lt > 0.45);
-    if (this.blockHeld && !prevBlock) this.blockStartTime = this.game.time;
+    if (this.blockHeld && !prevBlock) {
+      this.blockStartTime = this.game.time;
+      if (this.swing && this.swing.t < this.swing.dur * 0.26) {
+        this.swing = null;
+        this.queued = false;
+      }
+      if (this.recoverT > 0) this.recoverT = 0;
+    }
 
     // 5. "The Flash" Super Speed: hold Ctrl on keyboard, OR hold F/R2 when Flash Speed is selected, OR hold L2 when blade holstered!
     const powerFlash = selectedPower === 'speed' && forceKeyHeld;
@@ -480,7 +503,7 @@ export class Player {
       this.game.input.rumble(110, 0.35, 0.45);
     }
 
-    // Left Mouse / DualShock Square (PAD.X): Saber Attack (Arkham Knight magnetism + JKA 3-hit directional combo!)
+    // Left Mouse / DualShock Square (PAD.X): Saber Attack + Fallen Order & Force Combination Attacks!
     const attackPressed = inp.mousePressed(0) || inp.padPressed(PAD.X);
     const attackHeld = inp.mouseDown(0) || inp.padDown(PAD.X);
     this.attackHeld = attackHeld;
@@ -491,17 +514,30 @@ export class Player {
       if ((this.flashActive || this.flashIntensity > 0.32) && this.flashAttackCD <= 0) {
         this.triggerFlashLightningAttack();
       } else if (this.gripTarget) {
-        this.gripThrowDir.copy(this.game.cam.forward(new THREE.Vector3())).setY(0.18).normalize();
-        this.releaseForceGrip(true, 36);
+        if (this.gripTarget.kind === 'enemy' && this.gripTarget.enemy.alive) {
+          this.triggerForcePullStrike(this.gripTarget.enemy);
+        } else {
+          this.gripThrowDir.copy(this.game.cam.forward(new THREE.Vector3())).setY(0.18).normalize();
+          this.releaseForceGrip(true, 36);
+        }
       } else if (this.saberThrow) {
-        // Recall thrown saber early on attack tap
         this.saberThrow.returning = true;
       } else {
         if (!sab.on) {
           sab.on = true;
           this.game.audio.ignite(true);
         }
-        if (spinCombo && this.spinCD <= 0 && this.force >= 25 && !this.swing) {
+        const recentForce = (this.game.time - this.lastForceCastT) < 0.95;
+        if (!this.grounded && !this.swimming && !this.swing) {
+          this.startSwing('dfa');
+        } else if (this.forceLightningActive || (recentForce && this.lastForceKind === 'lightning')) {
+          this.forceLightningActive = false;
+          this.lastForceCastT = -99;
+          this.startSwing('spin', true);
+        } else if (recentForce && !this.swing) {
+          this.lastForceCastT = -99;
+          this.startSwing('dash_strike');
+        } else if (spinCombo && this.spinCD <= 0 && this.force >= 25 && !this.swing) {
           this.startSwing('spin');
         } else if (this.swing) {
           this.queued = true;
@@ -517,6 +553,22 @@ export class Player {
     }
   }
 
+  private startEvade(mx: number, my: number) {
+    const camYaw = this.game.cam.yaw;
+    const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
+    const rx = -Math.cos(camYaw), rz = Math.sin(camYaw);
+    let wx = fx * my + rx * mx, wz = fz * my + rz * mx;
+    const l = Math.hypot(wx, wz);
+    if (l > 0.01) { wx /= l; wz /= l; } else { wx = -Math.sin(this.yaw); wz = -Math.cos(this.yaw); }
+    this.evadeDir.set(wx, 0, wz);
+    this.evadeT = 0.25;
+    this.swing = null;
+    this.recoverT = 0;
+    this.game.fx.burst(this.pos.clone().setY(this.pos.y + 0.9), 0x70e8ff, 10, 4.5, { life: 0.22, gravity: 0 });
+    this.game.audio.swing(0.75);
+    this.game.input.rumble(45, 0.2, 0.18);
+  }
+
   private startRoll(mx: number, my: number) {
     const camYaw = this.game.cam.yaw;
     const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
@@ -526,19 +578,44 @@ export class Player {
     if (l > 0.01) { wx /= l; wz /= l; } else { wx = Math.sin(this.yaw); wz = Math.cos(this.yaw); }
     this.rollDir.set(wx, 0, wz);
     this.yaw = Math.atan2(wx, wz);
-    this.rollT = 0.46;
-    this.rollCD = 0.85;
+    this.rollT = 0.44;
+    this.rollCD = 0.72;
     this.swing = null;
-    this.avatar.oneShot('Roll', { timeScale: 2.2 });
+    this.avatar.oneShot('Roll', { timeScale: 2.25 });
     this.game.input.rumble(60, 0.25, 0.2);
   }
 
-  private startSwing(kind: 'normal' | 'spin' | 'dfa') {
+  private triggerForcePullStrike(enemy: GroundEnemy) {
+    const sab = this.avatar.saber;
+    if (!sab.on) { sab.on = true; this.game.audio.ignite(true); }
+    this.releaseForceGrip(false);
+    const pullSpot = this.pos.clone().addScaledVector(this.forward, 1.55);
+    pullSpot.y = this.game.phys.floorAt(pullSpot.x, pullSpot.z, this.pos.y + 1.5);
+    enemy.pos.copy(pullSpot);
+    enemy.vel.set(0, 0, 0);
+    enemy.stagger?.(0.9);
+    const toE = _d.copy(enemy.pos).sub(this.pos);
+    if (toE.lengthSq() > 0.04) this.yaw = Math.atan2(toE.x, toE.z);
+    this.startSwing('dash_strike');
+    enemy.damage(68, this.pos);
+    this.lastSaberHitT = this.game.time;
+    const hitMid = enemy.pos.clone().setY(enemy.pos.y + 1.15);
+    this.game.fx.burst(hitMid, 0x70f0ff, 34, 8, { life: 0.4 });
+    this.game.fx.burst(hitMid, 0xffa850, 22, 6, { life: 0.38 });
+    this.game.fx.flash(hitMid, 0xffffff, 1.15, 0.16);
+    this.game.hud.flare('#7ef4ff', 0.62, 0.5, 0.48, 0.30);
+    this.game.audio.hit();
+    this.game.hitStop(0.055);
+    this.game.cam.shake(0.38);
+    this.game.input.rumble(150, 0.65, 0.8);
+    this.game.hud.toast('COMBO: FORCE PULL STRIKE', '#7ef4ff');
+  }
+
+  private startSwing(kind: 'normal' | 'spin' | 'dfa' | 'dash_strike', electricCombo = false) {
     const st = STANCES[this.stance];
     const mv = this.game.input.move();
-    if (kind === 'normal' && this.stance === 2 && !this.grounded && mv.y > 0.25 && this.vel.y > -2) kind = 'dfa';
+    if (kind === 'normal' && !this.grounded && !this.swimming) kind = 'dfa';
 
-    // Batman Arkham Knight Freeflow Magnetism: pull toward nearest enemy within 9.8 m!
     const target = this.findArkhamTarget(mv.x, mv.y);
     if (target) {
       const dist = target.pos.distanceTo(this.pos);
@@ -558,11 +635,30 @@ export class Player {
     }
 
     if (kind === 'spin') {
-      this.force -= 25; this.spinCD = 2.6;
-      this.swing = { u: new THREE.Vector3(), t: 0, dur: 0.54, dmg: 44, kind, hit: new Set(), chain: 0, name: 'spin attack', lungeDone: false, whooshed: false };
+      if (!electricCombo) { this.force = Math.max(0, this.force - 22); this.spinCD = 2.2; }
+      this.swing = { u: new THREE.Vector3(), t: 0, dur: 0.54, dmg: electricCombo ? 62 : 46, kind, hit: new Set(), chain: 0, name: electricCombo ? 'lightning cyclone' : 'spin attack', lungeDone: false, whooshed: false };
+      if (electricCombo) {
+        this.game.fx.burst(this.pos.clone().setY(this.pos.y + 1.1), 0x70d8ff, 36, 9, { life: 0.36, gravity: 0 });
+        this.game.hud.flare('#70e0ff', 0.58, 0.5, 0.48, 0.30);
+        this.game.audio.lightningZap();
+        this.game.hud.toast('COMBO: LIGHTNING CYCLONE', '#70e0ff');
+      }
     } else if (kind === 'dfa') {
-      this.swing = { u: new THREE.Vector3(0, -1, 0), t: 0, dur: 0.60, dmg: 95, kind, hit: new Set(), chain: 0, name: 'death from above', lungeDone: false, whooshed: false };
-      this.vel.y = Math.max(this.vel.y, 7.6);
+      this.doubleJumpT = 0;
+      this.swing = { u: new THREE.Vector3(0, -1, 0), t: 0, dur: 0.65, dmg: 76, kind, hit: new Set(), chain: 0, name: 'air plunge slam', lungeDone: false, whooshed: false };
+      this.vel.y = Math.min(this.vel.y, -11.5);
+      this.vel.x += Math.sin(this.yaw) * 4.5;
+      this.vel.z += Math.cos(this.yaw) * 4.5;
+      this.game.fx.burst(this.pos.clone().setY(this.pos.y + 1.0), st.hex, 16, 6, { life: 0.26, gravity: 0 });
+      this.game.hud.toast('COMBO: AIR PLUNGE ATTACK', st.color);
+    } else if (kind === 'dash_strike') {
+      const f = this.forward;
+      this.vel.x = f.x * 18.5;
+      this.vel.z = f.z * 18.5;
+      this.swing = { u: new THREE.Vector3(0.76, -0.65, 0).normalize(), t: 0, dur: 0.44, dmg: Math.round(st.dmg * 1.48), kind, hit: new Set(), chain: 2, name: 'force dash strike', lungeDone: true, whooshed: false, spinFinisher: true };
+      this.game.fx.burst(this.pos.clone().setY(this.pos.y + 1.0), 0x70e8ff, 26, 8, { life: 0.32, gravity: 0 });
+      this.game.audio.swing(1.28);
+      this.game.hud.toast('COMBO: FORCE DASH STRIKE', '#70e8ff');
     } else {
       const { u, name, arc, stepX, stepZ, spinFinisher, bodyDip, bodyLeanX, bodyLeanZ, bodySpinDir } = swingFromInput(mv.x, mv.y, this.chain);
       const stepIdx = this.chain % 3;
@@ -719,6 +815,8 @@ export class Player {
       }
       this.game.audio.forcePush();
       this.game.input.rumble(140, 0.55, 0.65);
+      this.lastForceCastT = this.game.time;
+      this.lastForceKind = 'grab';
       this.game.hud.toast('FORCE THROW!', '#80e8ff');
     } else {
       releaseVel.multiplyScalar(0.25);
@@ -942,22 +1040,34 @@ export class Player {
   }
 
   private forcePush() {
-    if (this.pushCD > 0 || this.force < 28) return;
-    this.force -= 28; this.pushCD = 1.4;
+    // COMBO: Saber Attack -> Force Push unleashes supercharged Saber Repulse (cheaper, wider, deals damage!)
+    const isSaberCombo = !!this.swing || (this.game.time - this.lastSaberHitT) < 0.78;
+    const cost = isSaberCombo ? 18 : 28;
+    if (this.pushCD > 0 || this.force < cost) return;
+    this.force -= cost; this.pushCD = isSaberCombo ? 0.95 : 1.4;
+    if (isSaberCombo) this.swing = null;
+    this.lastForceCastT = this.game.time;
+    this.lastForceKind = 'push';
     const f = this.forward;
     const chest = this.pos.clone().add(new THREE.Vector3(0, 1.25, 0));
-    this.game.fx.burst(chest.clone().addScaledVector(f, 1.5), 0x9fd8ff, 55, 13, { life: 0.45, gravity: 0 });
-    this.game.fx.flash(chest.clone().addScaledVector(f, 1.1), 0x8ad8ff, 1.4, 0.22);
+    this.game.fx.burst(chest.clone().addScaledVector(f, 1.5), isSaberCombo ? 0x64f6ff : 0x9fd8ff, isSaberCombo ? 80 : 55, isSaberCombo ? 16 : 13, { life: 0.48, gravity: 0 });
+    this.game.fx.flash(chest.clone().addScaledVector(f, 1.1), 0x8ad8ff, isSaberCombo ? 2.0 : 1.4, 0.24);
+    if (isSaberCombo) {
+      this.game.hud.flare('#70f2ff', 0.62, 0.5, 0.48, 0.34);
+      this.game.hud.toast('COMBO: SABER REPULSE', '#70f2ff');
+    }
     this.game.audio.forcePush();
-    this.game.cam.shake(0.28);
-    this.game.input.rumble(140, 0.5, 0.7);
+    this.game.cam.shake(isSaberCombo ? 0.42 : 0.28);
+    this.game.input.rumble(isSaberCombo ? 190 : 140, 0.58, 0.78);
     this.avatar.oneShot('Spell_Simple_Shoot', { timeScale: 1.8 });
     let n = 0;
     let blockedByCover = false;
+    const maxDist = isSaberCombo ? 15.0 : 12.5;
+    const minDot = isSaberCombo ? 0.28 : 0.55;
     for (const e of this.game.enemies.ground) {
       if (!e.alive) continue;
       _d.copy(e.pos).sub(this.pos); const dist = _d.length(); _d.y = 0; _d.normalize();
-      if (dist < 12.5 && _d.dot(f) > 0.55) {
+      if (dist < maxDist && _d.dot(f) > minDot) {
         const cov = e.isProtectedByCover?.(this.pos);
         if (cov) {
           blockedByCover = true;
@@ -965,7 +1075,8 @@ export class Player {
           (this.game.audio as unknown as { coverBlock?: (p?: THREE.Vector3) => void }).coverBlock?.(cov.pos);
           continue;
         }
-        e.knockback(_d.clone().multiplyScalar(17).setY(5.5)); n++;
+        if (isSaberCombo) e.damage(36, this.pos);
+        e.knockback(_d.clone().multiplyScalar(isSaberCombo ? 22 : 17).setY(isSaberCombo ? 7.0 : 5.5)); n++;
       }
     }
     if (blockedByCover && this.coverHintCD <= 0) {
@@ -1018,6 +1129,8 @@ export class Player {
       whooshCD: 0,
     };
     this.avatar.oneShot('Spell_Simple_Shoot', { timeScale: 2.0 });
+    this.lastForceCastT = this.game.time;
+    this.lastForceKind = 'throw';
     this.game.audio.swing(1.05);
     this.game.input.rumble(105, 0.45, 0.5);
     this.game.hud.toast(sab.staffMode ? 'Dual-Blade Staff Throw!' : 'Lightsaber Throw!', '#ff9870');
@@ -1107,6 +1220,10 @@ export class Player {
       this.forceLightningActive = false;
       return;
     }
+    if (this.forceLightningActive) {
+      this.lastForceCastT = this.game.time;
+      this.lastForceKind = 'lightning';
+    }
     this.forceLightningTickCD -= h;
     if (this.forceLightningTickCD <= 0) {
       this.forceLightningTickCD = 0.16;
@@ -1154,6 +1271,7 @@ export class Player {
       return;
     }
     this.spinCD -= h; this.pushCD -= h; this.recoverT -= h; this.rollCD -= h; this.flashAttackCD -= h;
+    this.doubleJumpT = Math.max(0, this.doubleJumpT - h);
     this.coverHintCD = Math.max(0, this.coverHintCD - h);
     this.scorchAudioCD = Math.max(0, this.scorchAudioCD - h);
     this.force = Math.min(100, this.force + 12 * h);
@@ -1162,9 +1280,14 @@ export class Player {
     this.updateForceLightning(h);
     this.updateSaberThrow(h);
 
-    if (this.rollT > 0) {
+    if (this.evadeT > 0) {
+      this.evadeT -= h;
+      const spd = 12.6 * (0.45 + 0.55 * (this.evadeT / 0.25));
+      this.vel.x = this.evadeDir.x * spd;
+      this.vel.z = this.evadeDir.z * spd;
+    } else if (this.rollT > 0) {
       this.rollT -= h;
-      const spd = 9.2 * (0.55 + 0.45 * (this.rollT / 0.46));
+      const spd = 9.2 * (0.55 + 0.45 * (this.rollT / 0.44));
       this.vel.x = this.rollDir.x * spd;
       this.vel.z = this.rollDir.z * spd;
     } else if (this.arkhamDashT > 0 && this.arkhamTarget && this.arkhamTarget.alive) {
@@ -1193,7 +1316,8 @@ export class Player {
       let wx = fx * mv.y + rx * mv.x, wz = fz * mv.y + rz * mv.x;
       const ml = Math.hypot(wx, wz);
       if (ml > 1) { wx /= ml; wz /= ml; }
-      const sprint = inp.down('ShiftLeft') || inp.padDown(PAD.L3);
+      const sprint = inp.down('ShiftLeft') || inp.down('ShiftRight') || inp.padDown(PAD.L3);
+      this.sprintHeld = sprint;
       if (this.flashActive) this.flashCharge = Math.min(1, this.flashCharge + h * 3.1);
       else this.flashCharge = Math.max(0, this.flashCharge - h * 4.5);
 
@@ -1233,11 +1357,16 @@ export class Player {
         this.vel.z += (f.z * sZ + leftZ * sX) * lunge * scale;
       }
 
-      // Facing: locked onto duel target > strafe-locked to camera when blade lit > movement direction
+      // Facing: double-jump flip direction > locked duel target > sprinting run dir > camera strafe when blade lit > move dir
       const prevYaw = this.yaw;
-      if (this.lockTarget && this.lockTarget.alive && !this.flashActive) {
+      const runningWithSaber = this.saberOn && (this.sprintHeld || this.flashActive) && !this.swing && !this.blockHeld && ml > 0.1;
+      if (this.doubleJumpT > 0) {
+        this.yaw = dampAngle(this.yaw, this.doubleJumpYaw, 26, h);
+      } else if (this.lockTarget && this.lockTarget.alive && !this.flashActive) {
         const toT = _d.copy(this.lockTarget.pos).sub(this.pos);
         this.yaw = dampAngle(this.yaw, Math.atan2(toT.x, toT.z), 18, h);
+      } else if (runningWithSaber) {
+        this.yaw = dampAngle(this.yaw, Math.atan2(wx, wz), 14, h);
       } else if (this.saberOn && !this.flashActive) {
         this.yaw = dampAngle(this.yaw, camYaw, 18, h);
       } else if (ml > 0.1) {
@@ -1258,20 +1387,28 @@ export class Player {
         this.grounded = false;
         this.flashWaterRun = false;
       } else if (!this.grounded && !this.flashWaterRun && this.airJumps > 0 && !this.swimming && !this.isRolling) {
-        // Jedi Force Double Jump: acrobatic mid-air flip + cyan Force impulse ring!
+        // Jedi Force Double Jump: acrobatic mid-air flip strictly in the jump direction + cyan Force impulse!
         this.airJumps = 0;
         this.vel.y = this.flashCharge > 0.35 ? 11.8 : 9.0;
         const mv = inp.move();
+        let dx = Math.sin(this.yaw), dz = Math.cos(this.yaw);
         if (Math.hypot(mv.x, mv.y) > 0.15) {
           const camYaw = game.cam.yaw;
           const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
           const rx = -Math.cos(camYaw), rz = Math.sin(camYaw);
-          let dx = fx * mv.y + rx * mv.x, dz = fz * mv.y + rz * mv.x;
+          dx = fx * mv.y + rx * mv.x;
+          dz = fz * mv.y + rz * mv.x;
           const dl = Math.hypot(dx, dz) || 1;
           dx /= dl; dz /= dl;
-          this.vel.x = this.vel.x * 0.45 + dx * 7.2;
-          this.vel.z = this.vel.z * 0.45 + dz * 7.2;
+          this.vel.x = this.vel.x * 0.40 + dx * 7.8;
+          this.vel.z = this.vel.z * 0.40 + dz * 7.8;
+        } else if (Math.hypot(this.vel.x, this.vel.z) > 0.8) {
+          const vl = Math.hypot(this.vel.x, this.vel.z);
+          dx = this.vel.x / vl; dz = this.vel.z / vl;
         }
+        this.doubleJumpYaw = Math.atan2(dx, dz);
+        this.yaw = this.doubleJumpYaw;
+        this.doubleJumpT = 0.44;
         const feet = this.pos.clone().setY(this.pos.y + 0.15);
         this.avatar.oneShot('Roll', { timeScale: 2.35 });
         this.game.fx.burst(feet, 0x70e8ff, 22, 6.2, { life: 0.34, gravity: 0, drag: 3.2 });
@@ -1457,7 +1594,8 @@ export class Player {
       if (Math.min(dFront, dRear) < e.radius + 0.12) {
         this.swing.hit.add(e);
         const mid = _a.clone().lerp(_b, 0.55);
-        if (e.tryBlock(this.pos, STANCES[this.stance].blockBreak)) {
+        const effBreak = this.swing.kind === 'dash_strike' ? 0.95 : this.swing.kind === 'dfa' ? 1.0 : STANCES[this.stance].blockBreak;
+        if (e.tryBlock(this.pos, effBreak)) {
           this.game.fx.burst(mid, 0xfff2b0, 40, 8, { life: 0.4 });
           this.game.fx.flash(mid, 0xffffff, 0.9, 0.14);
           this.game.hud.flare('#fff2a8', 0.58, 0.5, 0.48, 0.28);
@@ -1474,6 +1612,7 @@ export class Player {
           return;
         }
         e.damage(this.swing.dmg, this.pos);
+        this.lastSaberHitT = this.game.time;
         this.game.fx.burst(mid, 0xffa060, 26, 6, { life: 0.42 });
         this.game.fx.flash(mid, STANCES[this.stance].hex, 0.65, 0.12);
         this.game.audio.hit();
@@ -1559,9 +1698,13 @@ export class Player {
       av.locomotion(Math.min(horiz, 21), this.grounded, this.swimming, this.vel.y, armed && !this.flashActive, this.blockHeld, localFwd, localRight);
     }
 
+    // Smooth sprint saber-drag blend (holds saber swept behind character while sprinting!)
+    const wantSprintPose = (armed && !this.swing && !this.blockHeld && !this.saberThrow && (this.sprintHeld || this.flashIntensity > 0.15) && horiz > 5.0 && this.grounded) ? 1 : 0;
+    this.sprintPoseBlend = dt > 0 ? damp(this.sprintPoseBlend, wantSprintPose, 11, dt) : wantSprintPose;
+
     // Layer athletic Flash forward lean / cornering bank OR directional saber choreography body dip/lean/spin!
-    const swingPose = (armed && !this.isRolling && !this.saberThrow)
-      ? bladePose(this.swing, this.stance, this.blockBlend, _h, _d, this.game.time)
+    const swingPose = (armed && !this.isRolling && !this.saberThrow && this.doubleJumpT <= 0)
+      ? bladePose(this.swing, this.stance, this.blockBlend, _h, _d, this.game.time, this.sprintPoseBlend)
       : null;
 
     if (this.flashIntensity > 0.05 && horiz > 6) {
@@ -1606,7 +1749,8 @@ export class Player {
         this.smoothDir.lerp(_d, k).normalize();
       }
       sab.pose(this.smoothHilt, this.smoothDir);
-      const twoHanded = !castingLeft && (STANCES[this.stance].twoHanded || !!this.swing || this.blockBlend > 0.25);
+      const sprintingOneHand = this.sprintPoseBlend > 0.35 && !this.swing && !this.blockHeld;
+      const twoHanded = !castingLeft && !sprintingOneHand && (STANCES[this.stance].twoHanded || !!this.swing || this.blockBlend > 0.25);
       poseAvatarToSaber(av, twoHanded, swingPose.twistYaw, swingPose.twistPitch);
     } else {
       this.hasSmoothSaber = false;

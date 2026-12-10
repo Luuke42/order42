@@ -40,53 +40,60 @@
       .menuPanel::-webkit-scrollbar-thumb { background: rgba(95, 210, 255, 0.32); }
       .brandRow { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
       .brandRow img { width: 44px; height: 44px; border-radius: 7px; border: 1px solid rgba(95, 224, 255, 0.55); box-shadow: 0 0 16px rgba(56, 212, 255, 0.45); object-fit: cover; }
+      .titleLine { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
       .menuPanel h1 { margin: 0; font-size: clamp(20px, 2.8vw, 26px); letter-spacing: .09em; text-transform: uppercase; font-weight: 900; color: #fff; line-height: 1.05; }
+      .verTag { font-size: 10.5px; font-weight: 800; letter-spacing: .08em; color: #6ef0ff; background: rgba(56, 212, 255, 0.14); border: 1px solid rgba(95, 224, 255, 0.42); padding: 1px 6px; border-radius: 3px; font-variant-numeric: tabular-nums; }
       .menuPanel .sub { opacity: .76; margin-top: 3px; font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase; color: #8ad8ff; font-weight: 700; }
       #padStatus { font-size: 11px; margin: 6px 0 8px; font-weight: 600; opacity: .88; }
       #updateBanner { display: none; align-items: center; justify-content: space-between; gap: 8px; background: rgba(230, 57, 70, 0.18); border: 1px solid rgba(255, 110, 110, 0.48); border-left: 3px solid #ffd84f; padding: 7px 10px; margin-bottom: 10px; font-size: 11.5px; }
       #updateBanner button { background: #ffd84f; color: #0c1018; border: 0; padding: 4px 10px; font-weight: 800; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
-      #progressWrap { margin: 14px 0 8px; }
-      .progRow { display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 7px; color: #9fd8ff; letter-spacing: .05em; text-transform: uppercase; font-variant-numeric: tabular-nums; }
-      /* Lightsaber loading bar: metallic samurai-tsuba hilt on the left + igniting cyan plasma beam */
-      .saberBar { display: flex; align-items: center; height: 22px; gap: 0; }
+      /* Full-screen-width bottom lightsaber loading bar */
+      #progressWrap {
+        position: fixed; left: 0; right: 0; bottom: max(18px, env(safe-area-inset-bottom));
+        padding: 10px clamp(18px, 3vw, 44px) 12px;
+        background: linear-gradient(180deg, rgba(5, 9, 16, 0) 0%, rgba(5, 9, 16, 0.78) 45%, rgba(5, 9, 16, 0.92) 100%);
+        z-index: 25; box-sizing: border-box; pointer-events: none;
+      }
+      .progRow { display: flex; justify-content: space-between; font-size: 11.5px; font-weight: 700; margin-bottom: 8px; color: #b6e4ff; letter-spacing: .07em; text-transform: uppercase; font-variant-numeric: tabular-nums; text-shadow: 0 1px 4px rgba(0,0,0,.85); }
+      .saberBar { display: flex; align-items: center; width: 100%; height: 28px; gap: 0; }
       .saberHilt {
-        position: relative; width: 60px; height: 14px; flex: 0 0 60px;
-        background: linear-gradient(180deg, #dce4ee 0%, #6d7888 45%, #2b323e 80%, #9aa6b8 100%);
-        border: 1px solid #1b222c; border-radius: 3px 1px 1px 3px;
-        box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 2px 6px rgba(0,0,0,.6);
+        position: relative; width: 82px; height: 18px; flex: 0 0 82px;
+        background: linear-gradient(180deg, #e4ecf5 0%, #707c8e 44%, #262d38 80%, #9eaac0 100%);
+        border: 1px solid #161c26; border-radius: 4px 1px 1px 4px;
+        box-shadow: inset 0 1px 0 rgba(255,255,255,.6), 0 3px 10px rgba(0,0,0,.75);
       }
       .saberHilt::before {
-        content: ''; position: absolute; left: 8px; top: 1px; width: 26px; height: 10px;
-        background: repeating-linear-gradient(90deg, #161a22 0 4px, #353d4c 4px 7px);
+        content: ''; position: absolute; left: 10px; top: 2px; width: 38px; height: 12px;
+        background: repeating-linear-gradient(90deg, #141820 0 5px, #353e4e 5px 9px);
         border-radius: 1px;
       }
       .saberHilt::after {
-        content: ''; position: absolute; right: 5px; top: 2px; width: 6px; height: 8px;
-        background: linear-gradient(180deg, #f6cf6e, #b8832c);
+        content: ''; position: absolute; right: 7px; top: 3px; width: 8px; height: 10px;
+        background: linear-gradient(180deg, #f8d474, #b47e28);
         border-radius: 1px;
       }
       .saberTsuba {
-        width: 5px; height: 22px; flex: 0 0 5px;
-        background: linear-gradient(180deg, #e2b44e 0%, #242a34 20%, #1a2028 80%, #e2b44e 100%);
-        border: 1px solid #0e131a; border-radius: 2px;
-        box-shadow: 0 0 8px rgba(56,232,255,.35);
+        width: 7px; height: 28px; flex: 0 0 7px;
+        background: linear-gradient(180deg, #ecc058 0%, #242a34 20%, #161b24 80%, #ecc058 100%);
+        border: 1px solid #0c1018; border-radius: 2px;
+        box-shadow: 0 0 12px rgba(56,232,255,.45);
       }
       .progTrack {
-        position: relative; flex: 1; height: 10px;
-        background: rgba(12, 22, 36, .68);
-        border: 1px solid rgba(95, 216, 255, .20); border-left: 0;
-        border-radius: 0 6px 6px 0; overflow: visible;
+        position: relative; flex: 1; height: 12px;
+        background: rgba(10, 20, 34, .74);
+        border: 1px solid rgba(95, 216, 255, .24); border-left: 0;
+        border-radius: 0 8px 8px 0; overflow: visible;
       }
       #progressFill {
         position: relative; height: 100%; width: 2%;
-        border-radius: 0 6px 6px 0;
-        background: linear-gradient(180deg, #56ecff 0%, #ffffff 34%, #ffffff 66%, #36d8ff 100%);
-        box-shadow: 0 0 10px #38e8ff, 0 0 22px rgba(56, 232, 255, .85), inset 0 0 4px #ffffff;
+        border-radius: 0 8px 8px 0;
+        background: linear-gradient(180deg, #56ecff 0%, #ffffff 32%, #ffffff 68%, #36d8ff 100%);
+        box-shadow: 0 0 12px #38e8ff, 0 0 28px rgba(56, 232, 255, .9), inset 0 0 5px #ffffff;
         transition: width 0.16s ease-out;
       }
       #progressFill::after {
-        content: ''; position: absolute; right: -2px; top: -1px; width: 8px; height: 12px;
-        border-radius: 50%; background: radial-gradient(circle, #ffffff 35%, rgba(86, 236, 255, .9) 70%, transparent 100%);
+        content: ''; position: absolute; right: -3px; top: -2px; width: 12px; height: 16px;
+        border-radius: 50%; background: radial-gradient(circle, #ffffff 38%, rgba(86, 236, 255, .92) 70%, transparent 100%);
       }
       .menuSection { font-size: 10px; letter-spacing: .13em; text-transform: uppercase; color: #67d8ff; margin: 13px 0 6px; font-weight: 800; display: flex; align-items: center; gap: 7px; }
       .menuSection::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(95,216,255,.35), transparent); }
@@ -127,7 +134,10 @@
         <div class="brandRow">
           <img src="./icons/icon-192.png" alt="Escape Order 42" onerror="this.style.display='none'" />
           <div>
-            <h1>Escape Order 42</h1>
+            <div class="titleLine">
+              <h1>Escape Order 42</h1>
+              <span class="verTag" id="versionBadge">v0.7.0</span>
+            </div>
             <div class="sub">Jedi Action / Capital Ship Hangars / Open World</div>
           </div>
         </div>
@@ -135,15 +145,6 @@
         <div id="updateBanner">
           <span id="updateText">New version available!</span>
           <button id="updateInstallBtn">Update</button>
-        </div>
-
-        <div id="progressWrap">
-          <div class="progRow"><span id="loading">Starting...</span><span id="progressPct">0%</span></div>
-          <div class="saberBar">
-            <div class="saberHilt"></div>
-            <div class="saberTsuba"></div>
-            <div class="progTrack"><div id="progressFill"></div></div>
-          </div>
         </div>
 
         <div id="menuBody" style="display:none">
@@ -165,7 +166,7 @@
             <button class="menuBtn" id="btnMute" data-act="mute">Audio: On <span class="key">N</span></button>
             <button class="menuBtn" data-act="help">Controls Help <span class="key">H</span></button>
             <button class="menuBtn" data-sandbox-only="1" data-act="map">Fast-Travel Map <span class="key">M</span></button>
-            <button class="menuBtn" style="grid-column:1/-1" id="btnUpdate" data-act="checkUpdate">Check for App Update <span class="key">v0.6.0</span></button>
+            <button class="menuBtn" style="grid-column:1/-1" id="btnUpdate" data-act="checkUpdate">Check for App Update <span class="key">v0.7.0</span></button>
           </div>
 
           <!-- 3. DEBUG (Vehicle Spawner & Teleports) -->
@@ -191,6 +192,16 @@
 
         <div id="padStatus"></div>
         <div class="menuFoot">LMB/Square attack | RMB/L2 block | Wheel/R3 stance | Q/E or L1/R1 Force | F/R2 cast | No data collected</div>
+      </div>
+    </div>
+
+    <!-- Full-screen-width bottom lightsaber loading bar -->
+    <div id="progressWrap">
+      <div class="progRow"><span id="loading">Starting...</span><span id="progressPct">0%</span></div>
+      <div class="saberBar">
+        <div class="saberHilt"></div>
+        <div class="saberTsuba"></div>
+        <div class="progTrack"><div id="progressFill"></div></div>
       </div>
     </div>
 

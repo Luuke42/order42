@@ -5,7 +5,7 @@
  * In mobile/desktop browsers, offers a direct APK download or live reload banner.
  */
 
-export const APP_VERSION = '0.6.0';
+export const APP_VERSION = '0.7.0';
 const REPO_API = 'https://api.github.com/repos/Luuke42/order42/releases/latest';
 
 export interface UpdateInfo {

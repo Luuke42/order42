@@ -38,25 +38,33 @@ export interface GroundEnemy {
   isAttacking(): boolean;
 }
 
-/** Tiny floating health bar sprite above engaged enemies. */
-function makeHealthBar(color = '#ff4848') {
+/** Tiny floating health bar sprite above engaged enemies (optional Fallen Order posture bar underneath). */
+function makeHealthBar(color = '#ff4848', withPosture = false) {
   const c = document.createElement('canvas');
-  c.width = 64; c.height = 10;
+  c.width = 64; c.height = withPosture ? 15 : 10;
   const ctx = c.getContext('2d')!;
   const tex = new THREE.CanvasTexture(c);
-  const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: true, transparent: true, opacity: 0.86 }));
-  spr.scale.set(0.68, 0.085, 1);
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: true, transparent: true, opacity: 0.88 }));
+  spr.scale.set(0.70, withPosture ? 0.13 : 0.085, 1);
   spr.visible = false;
-  let last = -1;
-  const draw = (pct: number) => {
+  let lastKey = '';
+  const draw = (pct: number, posturePct = 1, broken = false) => {
     const q = Math.round(clamp(pct, 0, 1) * 50);
-    if (q === last) return;
-    last = q;
-    ctx.clearRect(0, 0, 64, 10);
-    ctx.fillStyle = 'rgba(0,0,0,0.65)';
-    ctx.fillRect(0, 0, 64, 10);
+    const pq = withPosture ? Math.round(clamp(posturePct, 0, 1) * 50) : -1;
+    const key = `${q}:${pq}:${broken ? 1 : 0}`;
+    if (key === lastKey) return;
+    lastKey = key;
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.fillStyle = 'rgba(0,0,0,0.68)';
+    ctx.fillRect(0, 0, 64, 9);
     ctx.fillStyle = color;
-    ctx.fillRect(2, 2, Math.round(60 * (q / 50)), 6);
+    ctx.fillRect(2, 2, Math.round(60 * (q / 50)), 5);
+    if (withPosture) {
+      ctx.fillStyle = 'rgba(0,0,0,0.68)';
+      ctx.fillRect(0, 10, 64, 5);
+      ctx.fillStyle = broken ? '#ff9830' : '#f4f8ff';
+      ctx.fillRect(2, 11, Math.round(60 * (pq / 50)), 3);
+    }
     tex.needsUpdate = true;
   };
   return { spr, draw };
@@ -894,7 +902,11 @@ export class Duelist implements GroundEnemy {
   private hitReactT = 0;
   private hitReactYaw = 0;
   private hitReactPitch = 0;
-  private bar = makeHealthBar('#ff4858');
+  guard = 100;
+  maxGuard = 100;
+  guardBrokenT = 0;
+  private lastGuardHitT = -99;
+  private bar = makeHealthBar('#ff4858', true);
 
   constructor(private game: Game, at: THREE.Vector3) {
     this.home = at.clone();
@@ -946,17 +958,45 @@ export class Duelist implements GroundEnemy {
 
   tryBlock(from: THREE.Vector3, blockBreak: number): boolean {
     this.aggro = true;
-    if (this.swing || this.stun > 0 || this.recoil > 0 || !this.avatar.saber.on) return false;
+    if (this.swing || this.stun > 0 || this.recoil > 0 || this.guardBrokenT > 0 || !this.avatar.saber.on) return false;
     _d.copy(from).sub(this.pos).setY(0).normalize();
     const facing = _d.dot(new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)));
-    if (facing < 0.28) return false;
-    const chance = 0.68 * (1 - blockBreak) + 0.08;
+    if (facing < 0.25) return false;
+    const chance = clamp(0.76 * (1 - blockBreak * 0.65) + 0.12, 0.14, 0.88);
     if (Math.random() < chance) {
-      this.blockT = 0.35;
-      this.attackCD = Math.min(this.attackCD, 0.32);
+      // Fallen Order Posture / Guard Stamina drain on every blocked blow!
+      const drain = Math.round(24 + blockBreak * 48);
+      this.guard = Math.max(0, this.guard - drain);
+      this.lastGuardHitT = this.game.time;
+      this.bar.draw(this.hp / this.maxHp, this.guard / this.maxGuard, this.guard <= 0);
+      if (this.guard <= 0) {
+        this.triggerGuardBreak();
+        return false; // Breaking blow cuts straight through!
+      }
+      this.blockT = 0.36;
+      this.attackCD = Math.min(this.attackCD, 0.34);
       return true;
     }
     return false;
+  }
+
+  private triggerGuardBreak() {
+    this.guard = 0;
+    this.guardBrokenT = 2.6;
+    this.recoil = 1.65;
+    this.swing = null;
+    this.hitReactT = 0.45;
+    this.hitReactPitch = -0.35;
+    this.avatar.oneShot('Hit_Chest', { timeScale: 0.72 });
+    const mid = this.pos.clone().setY(this.pos.y + 1.25);
+    this.game.fx.burst(mid, 0xffe470, 48, 9, { life: 0.5 });
+    this.game.fx.flash(mid, 0xfff0a0, 1.35, 0.2);
+    this.game.hud.flare('#ffe878', 0.66, 0.5, 0.48, 0.34);
+    this.game.audio.clash();
+    this.game.hitStop(0.062);
+    this.game.cam.shake(0.45);
+    this.game.input.rumble(180, 0.75, 0.9);
+    this.game.hud.toast('GUARD BROKEN - STRIKE!', '#ffd84f');
   }
 
   canDeflect(from: THREE.Vector3) {
@@ -968,8 +1008,16 @@ export class Duelist implements GroundEnemy {
   damage(n: number, from?: THREE.Vector3) {
     if (!this.alive) return;
     this.aggro = true;
-    this.hp -= n;
-    this.bar.draw(this.hp / this.maxHp);
+    // Fallen Order critical punish when enemy Posture is Guard-Broken!
+    const wasBroken = this.guardBrokenT > 0;
+    const dmg = wasBroken ? Math.round(n * 1.65) : n;
+    this.hp -= dmg;
+    if (wasBroken) {
+      this.guardBrokenT = 0;
+      this.guard = Math.round(this.maxGuard * 0.55);
+      this.game.hud.flare('#ff9050', 0.55, 0.5, 0.48, 0.26);
+    }
+    this.bar.draw(this.hp / this.maxHp, this.guard / this.maxGuard, this.guardBrokenT > 0);
     if (n >= 22) {
       this.recoil = 0.36;
       this.swing = null;
@@ -1052,7 +1100,13 @@ export class Duelist implements GroundEnemy {
     if (this.aggro && !wasAggro) game.audio.ignite(true);
     av.saber.on = this.aggro;
     this.bar.spr.visible = this.aggro;
-    this.bar.draw(this.hp / this.maxHp);
+    if (this.guardBrokenT > 0) {
+      this.guardBrokenT = Math.max(0, this.guardBrokenT - dt);
+      if (this.guardBrokenT <= 0) this.guard = Math.round(this.maxGuard * 0.6);
+    } else if (game.time - this.lastGuardHitT > 2.4 && this.guard < this.maxGuard) {
+      this.guard = Math.min(this.maxGuard, this.guard + 16 * dt);
+    }
+    this.bar.draw(this.hp / this.maxHp, this.guard / this.maxGuard, this.guardBrokenT > 0);
 
     this.stun -= dt; this.recoil -= dt; this.blockT -= dt; this.attackCD -= dt; this.stanceT -= dt;
     this.hitReactT = Math.max(0, this.hitReactT - dt);
@@ -1125,11 +1179,21 @@ export class Duelist implements GroundEnemy {
           if (player.isBlocking(this.pos)) {
             const perfect = player.isPerfectParry();
             player.onBlocked(perfect);
-            game.fx.burst(mid, perfect ? 0x90ffff : 0xfff2b0, perfect ? 55 : 34, 8, { life: 0.4 });
-            game.fx.flash(mid, 0xffffff, perfect ? 1.2 : 0.7, 0.14);
+            game.fx.burst(mid, perfect ? 0x90ffff : 0xfff2b0, perfect ? 58 : 34, 8.5, { life: 0.42 });
+            game.fx.flash(mid, 0xffffff, perfect ? 1.3 : 0.7, 0.16);
+            game.hud.flare(perfect ? '#7ef4ff' : '#fff0a8', perfect ? 0.65 : 0.42, 0.5, 0.48, 0.30);
             game.audio.clash();
             this.swing = null;
-            this.stagger(perfect ? 1.0 : 0.48);
+            this.lastGuardHitT = game.time;
+            if (perfect) {
+              // Fallen Order Perfect Parry shatters massive Posture!
+              this.guard = Math.max(0, this.guard - 65);
+              if (this.guard <= 0) this.triggerGuardBreak();
+              else this.stagger(1.15);
+            } else {
+              this.guard = Math.max(0, this.guard - 18);
+              this.stagger(0.48);
+            }
           } else {
             player.takeDamage(this.swing.dmg);
             game.fx.burst(mid, 0xff8060, 18, 5, { life: 0.4 });

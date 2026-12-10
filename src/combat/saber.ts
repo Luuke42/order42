@@ -25,14 +25,14 @@ export interface Stance {
 }
 
 export const STANCES: Stance[] = [
-  { name: 'Fast', color: '#4fd8ff', hex: 0x4fd8ff, dur: 0.30, dmg: 28, chain: 3, recover: 0.11, moveMul: 0.92, blockBreak: 0.18, lunge: 4.5, twoHanded: false },
-  { name: 'Medium', color: '#ffd84f', hex: 0xffd84f, dur: 0.38, dmg: 32, chain: 3, recover: 0.14, moveMul: 0.80, blockBreak: 0.42, lunge: 5.6, twoHanded: true },
-  { name: 'Strong', color: '#ff5a4f', hex: 0xff5a4f, dur: 0.54, dmg: 48, chain: 3, recover: 0.24, moveMul: 0.58, blockBreak: 0.88, lunge: 7.0, twoHanded: true },
+  { name: 'Fast', color: '#4fd8ff', hex: 0x4fd8ff, dur: 0.31, dmg: 28, chain: 3, recover: 0.12, moveMul: 0.92, blockBreak: 0.22, lunge: 4.6, twoHanded: false },
+  { name: 'Medium', color: '#ffd84f', hex: 0xffd84f, dur: 0.42, dmg: 35, chain: 3, recover: 0.15, moveMul: 0.78, blockBreak: 0.48, lunge: 5.8, twoHanded: true },
+  { name: 'Strong', color: '#ff5a4f', hex: 0xff5a4f, dur: 0.56, dmg: 52, chain: 3, recover: 0.24, moveMul: 0.56, blockBreak: 0.90, lunge: 7.2, twoHanded: true },
   // Deliberately rhythmic, fluid martial-arts staff cadence (no abrupt snaps!)
-  { name: 'Dual-Blade Staff', color: '#a86cff', hex: 0xa86cff, dur: 0.52, dmg: 34, chain: 3, recover: 0.16, moveMul: 0.88, blockBreak: 0.54, lunge: 5.4, twoHanded: true, isStaff: true },
+  { name: 'Dual-Blade Staff', color: '#a86cff', hex: 0xa86cff, dur: 0.52, dmg: 36, chain: 3, recover: 0.16, moveMul: 0.88, blockBreak: 0.56, lunge: 5.4, twoHanded: true, isStaff: true },
 ];
 
-export type SwingKind = 'normal' | 'spin' | 'dfa';
+export type SwingKind = 'normal' | 'spin' | 'dfa' | 'dash_strike';
 export type SwingArc = 'slash' | 'overhead' | 'thrust' | 'lowsweep' | 'uppercut' | 'whirlwind' | 'reverse';
 
 export interface Swing {
@@ -191,15 +191,19 @@ const CHEST = new THREE.Vector3(0, 1.24, 0.08);
 const _off = new THREE.Vector3();
 const _vAxis = new THREE.Vector3();
 
-// Stance guards (Fast = agile katana chudan/side, Medium = classic two-hand ready, Strong = high jodan overhead, Staff = poised diagonal double-blade guard)
+// Stance guards (Fast = agile katana chudan, Medium = classic two-hand ready, Strong = high jodan overhead, Staff = balanced horizontal double-blade guard so rear blade never scrapes ground!)
 const IDLE: { hilt: THREE.Vector3; dir: THREE.Vector3 }[] = [
   { hilt: new THREE.Vector3(-0.24, 1.04, 0.38), dir: new THREE.Vector3(-0.18, 0.56, 0.80).normalize() },
   { hilt: new THREE.Vector3(-0.08, 1.08, 0.42), dir: new THREE.Vector3(0.24, 0.80, 0.55).normalize() },
   { hilt: new THREE.Vector3(-0.14, 1.48, 0.24), dir: new THREE.Vector3(0.22, 0.86, -0.44).normalize() },
-  { hilt: new THREE.Vector3(-0.06, 1.08, 0.46), dir: new THREE.Vector3(0.76, 0.58, 0.28).normalize() },
+  { hilt: new THREE.Vector3(-0.04, 1.18, 0.44), dir: new THREE.Vector3(0.96, 0.14, 0.24).normalize() },
 ];
-// Crisp diagonal defensive Jedi guard across the chest
+// Crisp defensive Jedi guards (horizontal staff guard keeps rear blade well above the floor)
 const BLOCK = { hilt: new THREE.Vector3(-0.20, 1.18, 0.46), dir: new THREE.Vector3(0.82, 0.54, 0.18).normalize() };
+const BLOCK_STAFF = { hilt: new THREE.Vector3(-0.12, 1.24, 0.46), dir: new THREE.Vector3(0.94, 0.22, 0.24).normalize() };
+// Iconic Fallen Order / Ronin sprint poses: lightsaber dragged sleekly behind the runner!
+const SPRINT_SINGLE = { hilt: new THREE.Vector3(-0.34, 0.90, -0.14), dir: new THREE.Vector3(-0.42, 0.16, -0.89).normalize() };
+const SPRINT_STAFF = { hilt: new THREE.Vector3(-0.36, 1.12, -0.06), dir: new THREE.Vector3(-0.28, 0.10, -0.95).normalize() };
 
 /** Whip-through katana curve: coiled windup (0..0.20), decisive strike (0.20..0.72), smooth zanshin settle (0.72..1). */
 function swingCurve(p: number): number {
@@ -238,6 +242,7 @@ export function bladePose(
   hilt: THREE.Vector3,
   dir: THREE.Vector3,
   breathT = 0,
+  sprintBlend = 0,
 ): PoseResult {
   if (swing) {
     const p = Math.min(1, swing.t / swing.dur);
@@ -249,42 +254,63 @@ export function bladePose(
     if (swing.kind === 'spin') {
       const sp = staffCurve(p);
       const a = -Math.PI * 0.55 + sp * Math.PI * 2.15;
-      dir.set(Math.sin(a), -0.05, Math.cos(a)).normalize();
-      hilt.set(0, 1.12, 0.08).addScaledVector(dir, 0.48);
+      dir.set(Math.sin(a), -0.02, Math.cos(a)).normalize();
+      hilt.set(0, 1.16, 0.08).addScaledVector(dir, 0.48);
       return { active: p > 0.10 && p < 0.92, twistYaw: Math.sin(sp * Math.PI * 2) * 0.60, twistPitch: 0.15, bodyDip: 0.16 * bell, bodyLeanX: 0, bodyLeanZ: 0.16 * bell, bodySpinYaw: sp * Math.PI * 2 };
     }
     if (swing.kind === 'dfa') {
-      const s = -1.75 + Math.min(1, p * 1.55) * 3.15;
+      // Fallen Order Air Plunging Attack: raise blade high overhead while diving, then slam straight down!
+      const s = -2.05 + Math.min(1, p * 1.65) * 3.45;
       dir.copy(F).multiplyScalar(Math.cos(s)).addScaledVector(swing.u, Math.sin(s)).normalize();
-      hilt.copy(CHEST).addScaledVector(dir, 0.46).add(_off.set(0, 0.02, 0.22));
-      return { active: p > 0.24, twistYaw: 0, twistPitch: (p - 0.4) * 0.55, bodyDip: -0.10 * bell, bodyLeanX: 0, bodyLeanZ: 0.28 * bell, bodySpinYaw: 0 };
+      hilt.copy(CHEST).addScaledVector(dir, 0.48).add(_off.set(0, 0.08, 0.22));
+      return { active: p > 0.18, twistYaw: 0, twistPitch: -0.25 + p * 0.85, bodyDip: -0.14 * bell, bodyLeanX: 0, bodyLeanZ: 0.34 * bell, bodySpinYaw: 0 };
+    }
+    if (swing.kind === 'dash_strike') {
+      // Fallen Order Force Dash Strike: coiled low draw -> explosive lunging thrust-cleave -> crisp follow-through!
+      const c = swingCurve(p);
+      const s = -1.65 + c * 3.35;
+      _vAxis.set(0.76, -0.58, 0.28).normalize();
+      dir.set(0.08, 0.04, 0.99).normalize().multiplyScalar(Math.cos(s)).addScaledVector(_vAxis, Math.sin(s)).normalize();
+      hilt.set(-0.08, 1.04, 0.34 + 0.38 * bell).addScaledVector(dir, 0.38);
+      return {
+        active: p > 0.14 && p < 0.84,
+        twistYaw: 0.55 - c * 1.25,
+        twistPitch: 0.26 * bell,
+        bodyDip: 0.24 * bell,
+        bodyLeanX: -0.12 * bell,
+        bodyLeanZ: 0.36 * bell,
+        bodySpinYaw: 0,
+      };
     }
 
-    // ---- Dual-Blade Staff: smooth, deliberate martial-arts figure-8 & sweeping polearm choreography ----
+    // ---- Dual-Blade Staff: smooth, horizontal-biased martial-arts figure-8 & sweeping polearm choreography ----
     if (STANCES[stance]?.isStaff) {
       const c = staffCurve(p);
       const rotDir = swing.chain % 2 === 0 ? 1 : -1;
       const arc = swing.arc ?? 'slash';
-      // Keep sweep angle grounded and readable (1.15π–1.55π instead of jarring ultra-fast 2.35π)
       const sweep = arc === 'whirlwind' ? Math.PI * 1.62 : arc === 'overhead' ? Math.PI * 1.25 : Math.PI * 1.32;
       const startA = arc === 'overhead' ? -Math.PI * 0.62 : -Math.PI * 0.58;
       const a = rotDir * (startA + c * sweep);
 
-      // Slight figure-8 tilt wobble so the dual blades carve a graceful 3D ribbon
-      const fig8 = Math.sin(c * Math.PI * 2) * 0.24;
-      _vAxis.set(swing.u.x, swing.u.y + fig8, 0.18 * Math.sin(c * Math.PI)).normalize();
+      // Keep vertical tilt subtle except on deliberate overhead/lowsweep so rear blade stays clear of floor!
+      const yBias = arc === 'overhead' ? swing.u.y * 0.72 : arc === 'lowsweep' ? -0.34 : swing.u.y * 0.32;
+      const fig8 = Math.sin(c * Math.PI * 2) * 0.14;
+      _vAxis.set(swing.u.x || 0.92, yBias + fig8, 0.18 * Math.sin(c * Math.PI)).normalize();
       dir.copy(F).multiplyScalar(Math.cos(a)).addScaledVector(_vAxis, Math.sin(a)).normalize();
+      if (arc !== 'lowsweep' && arc !== 'overhead') {
+        dir.y = Math.max(-0.34, Math.min(0.42, dir.y));
+        dir.normalize();
+      }
 
-      const yHilt = arc === 'lowsweep' ? 0.86 : arc === 'overhead' ? 1.28 : 1.10;
-      const zReach = arc === 'thrust' ? 0.48 + 0.34 * bell : 0.48 + 0.10 * bell;
-      hilt.set(-0.04 + Math.sin(a) * 0.18, yHilt + Math.sin(c * Math.PI) * (arc === 'overhead' ? 0.16 : -0.05), zReach);
+      const yHilt = arc === 'lowsweep' ? 0.96 : arc === 'overhead' ? 1.32 : 1.18;
+      const zReach = arc === 'thrust' ? 0.48 + 0.34 * bell : 0.46 + 0.10 * bell;
+      hilt.set(-0.04 + Math.sin(a) * 0.18, yHilt + Math.sin(c * Math.PI) * (arc === 'overhead' ? 0.14 : -0.03), zReach);
 
-      // Smooth full-body spin only on 3rd-hit whirlwind finishers
       const spinYaw = (arc === 'whirlwind' && swing.bodySpinDir) ? swing.bodySpinDir * c * Math.PI * 2 : 0;
       return {
         active: p > 0.16 && p < 0.88,
         twistYaw: -rotDir * (c - 0.5) * 0.95,
-        twistPitch: 0.12 + (arc === 'lowsweep' ? 0.18 : 0) * bell,
+        twistPitch: 0.12 + (arc === 'lowsweep' ? 0.16 : 0) * bell,
         bodyDip: dip,
         bodyLeanX: leanX,
         bodyLeanZ: leanZ,
@@ -395,11 +421,24 @@ export function bladePose(
   }
 
   const idle = IDLE[stance] ?? IDLE[1];
-  const b = Math.sin(breathT * 2.2) * 0.02 * (1 - blocking * 0.8);
-  hilt.copy(idle.hilt).lerp(BLOCK.hilt, blocking);
+  const isStaff = !!STANCES[stance]?.isStaff;
+  const blk = isStaff ? BLOCK_STAFF : BLOCK;
+  const spr = isStaff ? SPRINT_STAFF : SPRINT_SINGLE;
+  const sp = Math.max(0, Math.min(1, sprintBlend)) * (1 - blocking);
+  const b = Math.sin(breathT * (2.2 + sp * 4.5)) * (0.02 + sp * 0.025) * (1 - blocking * 0.8);
+
+  hilt.copy(idle.hilt).lerp(spr.hilt, sp).lerp(blk.hilt, blocking);
   hilt.y += b;
-  dir.copy(idle.dir).lerp(BLOCK.dir, blocking).normalize();
-  return { active: false, twistYaw: blocking * 0.10, twistPitch: 0.04 + blocking * 0.06, bodyDip: blocking * 0.06, bodyLeanX: 0, bodyLeanZ: blocking * 0.04, bodySpinYaw: 0 };
+  dir.copy(idle.dir).lerp(spr.dir, sp).lerp(blk.dir, blocking).normalize();
+  return {
+    active: false,
+    twistYaw: blocking * 0.10 - sp * 0.20,
+    twistPitch: 0.04 + blocking * 0.06 + sp * 0.14,
+    bodyDip: blocking * 0.06 + sp * 0.04,
+    bodyLeanX: -sp * 0.05,
+    bodyLeanZ: blocking * 0.04 + sp * 0.16,
+    bodySpinYaw: 0,
+  };
 }
 
 /** Pose the Avatar's torso & hands to hold the energy blade naturally. */
