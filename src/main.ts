@@ -563,6 +563,10 @@ updatePadStatus();
     if (act === 'view:assault') { setView('assault'); return; }
     if (act === 'view:options') { setView('options'); return; }
     if (act === 'view:debug') { setView('debug'); return; }
+    if (act === 'level:nonnah') {
+      launchWithBattlefrontZoom('scarif', () => game.startNonnah());
+      return;
+    }
     if (act === 'level:o66_continue') {
       launchWithBattlefrontZoom('order66', () => game.startOrder66Mission(true));
       return;
@@ -573,7 +577,7 @@ updatePadStatus();
     }
     if (act === 'level:meridian') {
       launchWithBattlefrontZoom('meridian', () => {
-        if (game.order66?.active || game.assault?.active) game.returnToMeridianIsle();
+        if (game.order66?.active || game.assault?.active || game.nonnah?.active) game.returnToMeridianIsle();
       });
       return;
     }
@@ -665,6 +669,25 @@ updatePadStatus();
   };
   game.onMissionComplete = () => {
     game.input.exitLock();
+    const mcSub = document.getElementById('mcSub');
+    const mcTitle = document.getElementById('mcTitle');
+    const mcDesc = document.getElementById('mcDesc');
+    if (game.nonnah?.active) {
+      const obj = game.nonnah.getObjective();
+      if (mcSub) mcSub.textContent = 'Rogue Squadron / Mission 02: Barkhesh';
+      if (mcTitle) mcTitle.textContent = obj.failed ? 'Mission Failed' : `Nonnah Extracted (${obj.medal ?? 'BRONZE'} Medal)`;
+      if (mcDesc) {
+        mcDesc.textContent = obj.failed
+          ? 'The Rebel convoy from the downed CR90 Nonnah was destroyed by Imperial forces. Launch again to defend the canyon.'
+          : `You located the downed CR90 Nonnah and escorted ${obj.convoyAlive}/3 convoy hover-trucks safely to the GR-75 extraction pad with ${obj.kills} Imperial kills in ${Math.round(obj.elapsed)}s.`;
+      }
+      mcReplayBtn.textContent = obj.failed ? 'Retry Mission' : 'Replay Nonnah';
+    } else {
+      if (mcSub) mcSub.textContent = 'Order 66 / Mission Complete';
+      if (mcTitle) mcTitle.textContent = 'Holocron Recovered';
+      if (mcDesc) mcDesc.textContent = 'You escaped the Burning Jedi Temple, fought through the city, jungle, and orbital fleet battle, and recovered the Holocron on the Ice Moon.';
+      mcReplayBtn.textContent = 'Replay Order 66';
+    }
     missionComplete.style.display = 'flex';
   };
   let assaultShipPickerOpen = false;
@@ -795,7 +818,11 @@ updatePadStatus();
   };
 
   mcReplayBtn.addEventListener('click', () => {
-    launchWithBattlefrontZoom('order66', () => game.startOrder66Mission(false));
+    if (game.nonnah?.active) {
+      launchWithBattlefrontZoom('scarif', () => game.startNonnah());
+    } else {
+      launchWithBattlefrontZoom('order66', () => game.startOrder66Mission(false));
+    }
   });
   mcReturnBtn.addEventListener('click', () => {
     launchWithBattlefrontZoom('meridian', () => game.returnToMeridianIsle());

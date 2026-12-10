@@ -12,6 +12,7 @@ import { SKATEPARK, SPAWNS, TEMPLE } from './world/layout';
 import { FX } from './fx/fx';
 import { Bolt, Bolts } from './fx/bolts';
 import { ScorchMarks } from './fx/scorchMarks';
+import { HullDebrisField, HyperspaceTunnelFX } from './fx/spaceFx';
 import { Player } from './player/player';
 import { Skate } from './player/skate';
 import { Car } from './vehicles/car';
@@ -19,6 +20,7 @@ import { Ship, ShipVariant } from './vehicles/ship';
 import { HoverCraft, Podracer, SpeederBike } from './vehicles/hover';
 import { Duelist, EnemyManager } from './ai/enemies';
 import { Order66Mission } from './missions/order66';
+import { NonnahMission } from './missions/nonnah';
 import { AssaultEra, AssaultFaction, AssaultMapId, AssaultStatus, StarshipAssaultMode } from './modes/starshipAssault';
 import { HUD } from './ui/hud';
 import { ResearchLog } from './research/events';
@@ -45,6 +47,8 @@ export class Game {
   fx: FX;
   bolts: Bolts;
   scorch: ScorchMarks;
+  hyperspace!: HyperspaceTunnelFX;
+  debris!: HullDebrisField;
   hud!: HUD;
   player!: Player;
   skate!: Skate;
@@ -58,6 +62,7 @@ export class Game {
   enemies!: EnemyManager;
   space!: SpaceSector;
   order66!: Order66Mission;
+  nonnah!: NonnahMission;
   assault!: StarshipAssaultMode;
   invertFlightY = true;
   cockpitView = false;
@@ -109,6 +114,8 @@ export class Game {
     this.fx = new FX(this.scene);
     this.bolts = new Bolts(this.scene, (x, z) => this.phys.floorAt(x, z));
     this.scorch = new ScorchMarks(this.scene);
+    this.hyperspace = new HyperspaceTunnelFX(this);
+    this.debris = new HullDebrisField(this);
     this.hud = new HUD(this, this.terrain);
     this.player = new Player(this);
     this.skate = new Skate(this);
@@ -136,6 +143,7 @@ export class Game {
     };
     this.order66 = new Order66Mission(this);
     this.order66.onComplete = () => this.onMissionComplete?.();
+    this.nonnah = new NonnahMission(this);
     this.assault = new StarshipAssaultMode(this);
     this.assault.onMatchEnd = (st) => this.onAssaultEnd?.(st);
     this.player.place(SPAWNS.player.x, SPAWNS.player.z, SPAWNS.player.yaw);
@@ -192,9 +200,28 @@ export class Game {
     this.research.log('order66_start', { useCheckpoint });
   }
 
+  setIslandVisible(vis: boolean) {
+    for (const o of this.islandObjects) o.visible = vis;
+    this.world.sky.visible = vis;
+  }
+
+  startNonnah() {
+    if (this.order66?.active) this.order66.exit();
+    if (this.assault?.active) this.exitStarshipAssault(false);
+    this.forceFoot();
+    this.scorch.clear();
+    this.debris.clear();
+    this.hud.toggleMap(false);
+    this.nonnah.enter();
+    this.cinematic.setEnvPreset('default');
+    this.cinematic.setBloom(true, 0.24, 0.36, 1.18);
+    this.research.log('nonnah_start', {});
+  }
+
   // ------------------------------------------------------------------ Starship Assault Mode (Battlefront II style)
   startStarshipAssault(mapId: AssaultMapId, faction: AssaultFaction, variant: ShipVariant, era: AssaultEra = 'gcw') {
     if (this.order66?.active) this.order66.exit();
+    if (this.nonnah?.active) this.nonnah.exit();
     this.forceFoot();
     this.scorch.clear();
     this.hud.toggleMap(false);
@@ -235,8 +262,10 @@ export class Game {
 
   returnToMeridianIsle() {
     if (this.assault?.active) this.exitStarshipAssault(false);
+    if (this.nonnah?.active) this.nonnah.exit();
     this.forceFoot();
     this.scorch.clear();
+    this.debris.clear();
     if (this.order66?.active) this.order66.exit();
     for (const o of this.islandObjects) o.visible = true;
     this.world.sky.visible = true;
@@ -647,6 +676,9 @@ export class Game {
     if (this.assault?.active) {
       return this.assault.hitTestBolt(b, from, to);
     }
+    if (this.nonnah?.active) {
+      return this.nonnah.checkBoltHit(b, from, to);
+    }
     // Deflected / player bolts are blocked by grounded cover barriers!
     const props = (this.world as { forceProps?: { pos: THREE.Vector3; radius: number; held: boolean; thrown: boolean }[] }).forceProps;
     if (props && b.team === 'player') {
@@ -843,6 +875,8 @@ export class Game {
     }
     if (this.assault?.active) {
       this.assault.update(dt);
+    } else if (this.nonnah?.active) {
+      this.nonnah.update(dt);
     } else {
       this.enemies.update(dt);
       this.space.update(dt);
@@ -859,13 +893,15 @@ export class Game {
       },
     );
     this.fx.update(dt);
+    this.debris.update(dt);
+    this.hyperspace.update(dt);
     this.scorch.update(dt);
-    if (!this.order66.active && !this.assault.active) {
+    if (!this.order66.active && !this.assault.active && !this.nonnah.active) {
       this.collectShards();
       this.trackAreas();
     }
 
-    if (!this.order66.active && !this.assault.active && p.mode === 'foot' && !p.dead) {
+    if (!this.order66.active && !this.assault.active && !this.nonnah.active && p.mode === 'foot' && !p.dead) {
       if (Math.hypot(p.pos.x - TEMPLE.x, p.pos.z - TEMPLE.z) < 160) p.respawnPoint.set(TEMPLE.x, 0, TEMPLE.z + 70);
       else if (Math.hypot(p.pos.x - SPAWNS.player.x, p.pos.z - SPAWNS.player.z) < 300) p.respawnPoint.set(SPAWNS.player.x, 0, SPAWNS.player.z);
     }
@@ -911,7 +947,7 @@ export class Game {
 
     const fp = this.focusPos();
     // Seamless atmosphere -> orbit transition (works naturally whenever flying up in any starfighter!)
-    if (!this.assault?.active) {
+    if (!this.assault?.active && !this.nonnah?.active) {
       const climbRate = p.mode === 'ship' && this.ship.state === 'flying' ? this.ship.forward.y * this.ship.speed : 0;
       const shipSpd = p.mode === 'ship' ? this.ship.speed : 0;
       this.space.updateEnvironment(fp.y, dt, shipSpd, climbRate);

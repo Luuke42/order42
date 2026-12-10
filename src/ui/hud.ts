@@ -339,9 +339,10 @@ export class HUD {
     const pos = game.focusPos();
 
     const inAssault = !!game.assault?.active;
-    const inSpace = !inAssault && !!game.space?.inSpace;
-    const area = inSpace || inAssault ? null : NAMED_AREAS.find((a) => Math.hypot(pos.x - a.x, pos.z - a.z) < a.r);
-    this.zone = inAssault ? game.assault.getStatus().mapName : inSpace ? 'Meridian Orbit' : area ? area.name : 'Meridian Isle';
+    const inNonnah = !!game.nonnah?.active;
+    const inSpace = !inAssault && !inNonnah && !!game.space?.inSpace;
+    const area = inSpace || inAssault || inNonnah ? null : NAMED_AREAS.find((a) => Math.hypot(pos.x - a.x, pos.z - a.z) < a.r);
+    this.zone = inAssault ? game.assault.getStatus().mapName : inNonnah ? 'Barkhesh Canyon' : inSpace ? 'Meridian Orbit' : area ? area.name : 'Meridian Isle';
     this.set('zoneName', this.zone);
     const skMode = (game.skate as unknown as { controlScheme?: string }).controlScheme === 'skate3' ? 'Skate 3' : 'Skater XL';
     const modeNames = {
@@ -497,11 +498,31 @@ export class HUD {
       this.show('assaultRespawn', false);
     }
 
-    this.show('mapwrap', !inO66 && !inAssault);
-    if (this.el['mbBoard']) this.el['mbBoard'].style.display = (inO66 || inAssault) ? 'none' : '';
-    if (this.el['mbMap']) this.el['mbMap'].style.display = (inO66 || inAssault) ? 'none' : '';
-    this.show('missionObj', inO66);
-    if (inO66 && o66) {
+    this.show('mapwrap', !inO66 && !inAssault && !inNonnah);
+    if (this.el['mbBoard']) this.el['mbBoard'].style.display = (inO66 || inAssault || inNonnah) ? 'none' : '';
+    if (this.el['mbMap']) this.el['mbMap'].style.display = (inO66 || inAssault || inNonnah) ? 'none' : '';
+    this.show('missionObj', inO66 || inNonnah);
+    if (inNonnah && game.nonnah) {
+      const obj = game.nonnah.getObjective();
+      this.set('zoneName', 'Barkhesh / The Search for the Nonnah');
+      this.set('missionObj', `<div class="mTag">ROGUE SQUADRON / MISSION 02</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`, true);
+      if (!obj.completed && !obj.failed && obj.waypoint) {
+        const dist = Math.round(pos.distanceTo(obj.waypoint));
+        const wpProj = obj.waypoint.clone().project(game.camera);
+        if (wpProj.z < 1) {
+          const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 34, innerWidth - 34);
+          const sy = THREE.MathUtils.clamp((-wpProj.y * 0.5 + 0.5) * innerHeight, 44, innerHeight - 54);
+          this.show('waypoint', true);
+          this.el['waypoint'].style.left = `${sx}px`;
+          this.el['waypoint'].style.top = `${sy}px`;
+          this.set('wpDist', `${dist} m`);
+        } else {
+          this.show('waypoint', false);
+        }
+      } else {
+        this.show('waypoint', false);
+      }
+    } else if (inO66 && o66) {
       const obj = o66.getObjective();
       this.set('zoneName', obj.completed ? 'Order 66 / Complete' : `Order 66 / Act ${Math.min(obj.stage + 1, obj.totalStages)}/${obj.totalStages}`);
       this.set('missionObj', `<div class="mTag">MISSION OBJECTIVE / ACT ${Math.min(obj.stage + 1, obj.totalStages)}/${obj.totalStages}</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`, true);
@@ -683,9 +704,11 @@ export class HUD {
     this.el['cross'].style.left = `${aim.x}px`; this.el['cross'].style.top = `${aim.y}px`;
     const lead = this.game.assault?.active
       ? this.game.assault.leadPoint(s.pos, s.forward, 560 + s.speed)
-      : this.game.space?.inSpace
-        ? this.game.space.leadPoint(s.pos, s.forward, 560 + s.speed)
-        : this.game.enemies.leadPoint(s.pos, s.forward, 560 + s.speed);
+      : this.game.nonnah?.active
+        ? this.game.nonnah.leadPoint(s.pos, s.forward, 560 + s.speed)
+        : this.game.space?.inSpace
+          ? this.game.space.leadPoint(s.pos, s.forward, 560 + s.speed)
+          : this.game.enemies.leadPoint(s.pos, s.forward, 560 + s.speed);
     const lp = lead ? this.project(lead.point) : null;
     this.show('lead', !!lp && lp.vis);
     if (lp) { this.el['lead'].style.left = `${lp.x}px`; this.el['lead'].style.top = `${lp.y}px`; }
@@ -715,7 +738,8 @@ export class HUD {
     const camPos = cam.position;
     const lockedTarget = this.game.ship.lock.target;
     const inAssault = !!this.game.assault?.active;
-    const inSpace = !inAssault && !!this.game.space?.inSpace;
+    const inNonnah = !!this.game.nonnah?.active;
+    const inSpace = !inAssault && !inNonnah && !!this.game.space?.inSpace;
 
     type Contact = { pos: THREE.Vector3; team: 'enemy' | 'ally' | 'capital'; name: string; dist: number };
     const contacts: Contact[] = [];
@@ -723,6 +747,11 @@ export class HUD {
       for (const c of this.game.assault.getRadarContacts()) {
         const d = c.pos.distanceTo(camPos);
         if (d < 2200) contacts.push({ ...c, dist: d });
+      }
+    } else if (inNonnah && this.game.nonnah) {
+      for (const c of this.game.nonnah.getRadarContacts()) {
+        const d = c.pos.distanceTo(camPos);
+        if (d < 1800) contacts.push({ ...c, dist: d });
       }
     } else if (inSpace && this.game.space) {
       for (const c of this.game.space.getRadarContacts()) {

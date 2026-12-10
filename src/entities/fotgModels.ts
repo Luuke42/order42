@@ -9,23 +9,37 @@ export type FotgModelKey =
   | 'ywing'
   | 'uwing'
   | 'bwing'
+  | 'ewing'
+  | 'yt1300'
   | 'arc170'
+  | 'tie_fighter'
   | 'tie_interceptor'
   | 'tie_bomber'
+  | 'tie_phantom'
+  | 'lambda'
   | 'vwing'
   | 'z95'
   | 'n1'
   | 'vulture'
   | 'firespray'
   | 'isd'
+  | 'interdictor'
   | 'homeone'
+  | 'mc40'
   | 'cr90'
+  | 'gr75'
   | 'atat'
+  | 'probe'
   | 'venator'
   | 'arquitens'
   | 'nebulonb'
   | 'dreadnaught'
-  | 'shield_gate';
+  | 'shield_gate'
+  | 'hyperspace_tunnel'
+  | 'debris01'
+  | 'debris02'
+  | 'debris03'
+  | 'debris04';
 
 const MODEL_FILES: Record<FotgModelKey, string> = {
   starfighter: 'x-wing.glb',
@@ -33,23 +47,37 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   ywing: 'y-wing.glb',
   uwing: 'u-wing.glb',
   bwing: 'b-wing.glb',
+  ewing: 'e-wing.glb',
+  yt1300: 'yt1300.glb',
   arc170: 'arc170.glb',
+  tie_fighter: 'tie-fighter.glb',
   tie_interceptor: 'tie-interceptor.glb',
   tie_bomber: 'tie-bomber.glb',
+  tie_phantom: 'tie-phantom.glb',
+  lambda: 'lambda.glb',
   vwing: 'v-wing.glb',
   z95: 'z-95.glb',
   n1: 'n-1.glb',
   vulture: 'vulture.glb',
   firespray: 'firespray.glb',
   isd: 'isd.glb',
+  interdictor: 'interdictor.glb',
   homeone: 'homeone.glb',
+  mc40: 'mc40.glb',
   cr90: 'cr90.glb',
+  gr75: 'gr75.glb',
   atat: 'atat.glb',
+  probe: 'probe.glb',
   venator: 'venator.glb',
   arquitens: 'arquitens.glb',
   nebulonb: 'nebulon-b.glb',
   dreadnaught: 'dreadnaught.glb',
   shield_gate: 'shield-gate.glb',
+  hyperspace_tunnel: 'hyperspace-tunnel.glb',
+  debris01: 'debris01.glb',
+  debris02: 'debris02.glb',
+  debris03: 'debris03.glb',
+  debris04: 'debris04.glb',
 };
 
 const cache: Partial<Record<FotgModelKey, THREE.Group>> = {};
@@ -65,12 +93,17 @@ const COCKPIT_FILES: Partial<Record<ShipVariant, string>> = {
   ywing: 'ywing.glb',
   uwing: 'uwing.glb',
   bwing: 'bwing.glb',
+  ewing: 'ewing.glb',
+  yt1300: 'ywing.glb',
   arc170: 'arc170.glb',
   vwing: 'vwing.glb',
   z95: 'z95.glb',
   n1: 'n1.glb',
+  tie_fighter: 'tie_interceptor.glb',
   tie_interceptor: 'tie_interceptor.glb',
   tie_bomber: 'tie_bomber.glb',
+  tie_phantom: 'tie_phantom.glb',
+  lambda: 'lambda.glb',
   firespray: 'firespray.glb',
 };
 
@@ -119,20 +152,35 @@ export async function loadFotgAssets(baseUrl: string, onProgress?: (ratio: numbe
     try {
       const gltf = await loader.loadAsync(`${baseUrl}${MODEL_FILES[key]}`);
       const root = gltf.scene;
-      const isCap = key === 'isd' || key === 'homeone' || key === 'venator' || key === 'dreadnaught' || key === 'nebulonb' || key === 'arquitens' || key === 'shield_gate';
+      const isCap = key === 'isd' || key === 'interdictor' || key === 'homeone' || key === 'mc40' || key === 'venator' || key === 'dreadnaught' || key === 'nebulonb' || key === 'arquitens' || key === 'gr75' || key === 'shield_gate';
+      const isTunnel = key === 'hyperspace_tunnel';
       root.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const m = obj as THREE.Mesh;
-          m.castShadow = true;
-          m.receiveShadow = true;
+          m.castShadow = !isTunnel;
+          m.receiveShadow = !isTunnel;
           const mats = Array.isArray(m.material) ? m.material : [m.material];
           for (const mat of mats) {
             if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
               const sm = mat as THREE.MeshStandardMaterial;
-              sm.envMapIntensity = isCap ? 1.15 : 1.5;
-              if (sm.emissiveMap) {
-                sm.emissive.setHex(0xffffff);
-                sm.emissiveIntensity = isCap ? 2.1 : 1.75;
+              if (isTunnel) {
+                sm.transparent = true;
+                sm.opacity = 0.82;
+                sm.blending = THREE.AdditiveBlending;
+                sm.side = THREE.DoubleSide;
+                sm.depthWrite = false;
+                sm.emissive.setHex(0x68d4ff);
+                sm.emissiveIntensity = 1.65;
+                if (sm.map) {
+                  sm.map.wrapS = THREE.RepeatWrapping;
+                  sm.map.wrapT = THREE.RepeatWrapping;
+                }
+              } else {
+                sm.envMapIntensity = isCap ? 1.15 : 1.5;
+                if (sm.emissiveMap) {
+                  sm.emissive.setHex(0xffffff);
+                  sm.emissiveIntensity = isCap ? 2.1 : 1.75;
+                }
               }
               sm.needsUpdate = true;
             }
@@ -244,9 +292,9 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
   const root = new THREE.Group();
   root.add(model);
 
-  const isTie = variant === 'tie_interceptor' || variant === 'tie_bomber';
+  const isTie = variant === 'tie_fighter' || variant === 'tie_interceptor' || variant === 'tie_bomber' || variant === 'tie_phantom';
   const isVulture = variant === 'vulture';
-  const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'firespray' || variant === 'n1' || variant === 'uwing';
+  const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'firespray' || variant === 'n1' || variant === 'uwing' || variant === 'yt1300' || variant === 'lambda' || variant === 'ewing';
   const baseGlowHex = isTie ? 0x62ff96 : isVulture ? 0xff7038 : isBlueIon ? 0x5ae0ff : 0xff6e9a;
   const boostGlowHex = isTie ? 0xd8ffe6 : 0xffffff;
   const plumeOuterHex = isTie ? 0x3cff80 : isVulture ? 0xff4c24 : isBlueIon ? 0x3ec8ff : 0xff5a8a;
@@ -309,7 +357,7 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
     plumes.push(pGroup);
   };
 
-  const laserColor = isTie ? 0x48ff70 : isVulture || variant === 'firespray' ? 0xff4632 : variant === 'vwing' || variant === 'n1' ? 0x44ff72 : variant === 'ywing' ? 0xff6e38 : 0xff463c;
+  const laserColor = isTie || variant === 'lambda' ? 0x48ff70 : isVulture || variant === 'firespray' ? 0xff4632 : variant === 'vwing' || variant === 'n1' ? 0x44ff72 : variant === 'ywing' ? 0xff6e38 : 0xff463c;
   const flashGeo = new THREE.SphereGeometry(0.34, 8, 6);
   const makeFlash = (parent: THREE.Object3D, x: number, y: number, z: number) => {
     const grp = new THREE.Group();
@@ -447,6 +495,80 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
     muzzleOffsets = [new THREE.Vector3(-0.55, -0.15, 6.2), new THREE.Vector3(0.55, -0.15, 6.2)];
     contrailOffsets = [new THREE.Vector3(-2.87, -0.14, -5.8), new THREE.Vector3(2.87, -0.14, -5.8)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'tie_fighter') {
+    gearHeight = 1.9;
+    // Exact POF FUEL coordinates for t-lnfighter.pof
+    makePlume(root, -0.82, 0.0, -0.96, 0.14, 1.9);
+    makePlume(root, 0.82, 0.0, -0.96, 0.14, 1.9);
+    muzzleOffsets = [new THREE.Vector3(-0.45, -0.65, 2.2), new THREE.Vector3(0.45, -0.65, 2.2)];
+    contrailOffsets = [new THREE.Vector3(-2.8, 0.0, -1.2), new THREE.Vector3(2.8, 0.0, -1.2)];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'tie_phantom') {
+    gearHeight = 2.0;
+    // Exact POF FUEL coordinates for t-phantom.pof (tri-wing stealth cluster)
+    makePlume(root, 1.23, 0.71, -2.12, 0.18, 2.5);
+    makePlume(root, 0.0, -1.41, -2.12, 0.18, 2.5);
+    makePlume(root, -1.23, 0.71, -2.12, 0.18, 2.5);
+    muzzleOffsets = [
+      new THREE.Vector3(-2.6, 1.45, 3.6),
+      new THREE.Vector3(2.6, 1.45, 3.6),
+      new THREE.Vector3(0.0, -2.6, 3.6),
+    ];
+    contrailOffsets = [
+      new THREE.Vector3(-3.4, 1.8, -2.2),
+      new THREE.Vector3(3.4, 1.8, -2.2),
+    ];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'yt1300') {
+    gearHeight = 2.5;
+    // Exact POF FUEL wide curved sublight thruster ribbon for yt1300_falcon.pof!
+    for (const [fx, fz] of [[-3.1, -7.1], [-2.1, -7.45], [-1.05, -7.68], [0.0, -7.76], [1.05, -7.68], [2.1, -7.45], [3.1, -7.1]] as const) {
+      makePlume(root, fx, 0.0, fz, 0.36, 3.4);
+    }
+    muzzleOffsets = [new THREE.Vector3(0.0, 2.2, 1.8), new THREE.Vector3(0.0, -1.8, 1.8)];
+    contrailOffsets = [new THREE.Vector3(-7.4, 0.0, -3.2), new THREE.Vector3(7.4, 0.0, -3.2)];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'ewing') {
+    gearHeight = 1.55;
+    // Exact POF FUEL coordinates for e-wing.pof
+    makePlume(root, -2.93, -0.85, -2.79, 0.30, 3.2);
+    makePlume(root, 2.91, -0.85, -2.79, 0.30, 3.2);
+    muzzleOffsets = [
+      new THREE.Vector3(-3.3, -0.85, 3.6),
+      new THREE.Vector3(3.3, -0.85, 3.6),
+      new THREE.Vector3(0.0, 1.25, 3.2),
+    ];
+    contrailOffsets = [new THREE.Vector3(-3.5, -0.85, -2.8), new THREE.Vector3(3.5, -0.85, -2.8)];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'lambda') {
+    gearHeight = 2.8;
+    // Folding trihedral Imperial Lambda Shuttle lateral wings (openAngle = 0 downward flight V, closedAngle folds UP!)
+    for (const ws of [{ name: 'WingLeft', side: 1 }, { name: 'WingRight', side: -1 }] as const) {
+      const node = model.getObjectByName(ws.name);
+      if (node) {
+        const piv = wrapWingPivot(node);
+        const muzzleObj = new THREE.Object3D();
+        muzzleObj.position.set(ws.side * 1.4, -0.4, 4.2);
+        piv.add(muzzleObj);
+        const contrailObj = new THREE.Object3D();
+        contrailObj.position.set(ws.side * 8.2, -11.8, -1.6);
+        piv.add(contrailObj);
+        makeFlash(piv, ws.side * 1.4, -0.4, 4.2);
+        foilPivots.push({
+          group: piv,
+          openAngle: 0,
+          closedAngle: ws.side * 2.05,
+          muzzleObj,
+          contrailObj,
+        });
+      }
+    }
+    // Exact POF FUEL twin wide cyan sublight bars for lambda.pof
+    for (const fx of [-2.85, -1.85, -0.95, 0.95, 1.85, 2.85]) {
+      makePlume(root, fx, 0.0, -3.97, 0.36, 3.4);
+    }
+    muzzleOffsets = [new THREE.Vector3(-4.2, -1.9, 2.4), new THREE.Vector3(4.2, -1.9, 2.4)];
+    contrailOffsets = [new THREE.Vector3(-11.5, -12.5, -3.6), new THREE.Vector3(11.5, -12.5, -3.6)];
   } else if (variant === 'tie_interceptor') {
     gearHeight = 1.95;
     // Exact POF FUEL coordinates for t-interc.pof: (-0.92, 0.0, -3.09) & (+0.92, 0.0, -3.09)

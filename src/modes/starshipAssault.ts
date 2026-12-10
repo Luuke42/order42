@@ -19,6 +19,7 @@ import {
   cloneFotgModel,
   getCoruscantSkyboxTexture,
 } from '../entities/fotgModels';
+import { HullDebrisField } from '../fx/spaceFx';
 
 // ============================================================================
 // Public Types & Metadata
@@ -189,6 +190,30 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     stats: 'Max Firepower | Heavy Shields | Rapid Torpedoes',
   },
   {
+    variant: asShipVariant('ewing'),
+    faction: 'alliance',
+    era: 'gcw',
+    name: 'E-Wing',
+    role: 'Elite Escort',
+    stats: 'High Speed | Triple Lasers | Heavy Shields',
+  },
+  {
+    variant: asShipVariant('yt1300'),
+    faction: 'alliance',
+    era: 'gcw',
+    name: 'YT-1300 Falcon',
+    role: 'Corellian Freighter',
+    stats: 'Max Shields & Hull | Fast Sublight | Quad Turrets',
+  },
+  {
+    variant: asShipVariant('tie_fighter'),
+    faction: 'empire',
+    era: 'gcw',
+    name: 'TIE Fighter',
+    role: 'Line Fighter',
+    stats: 'Agile Frame | Rapid Twin Ion Lasers | Fast Boost',
+  },
+  {
     variant: asShipVariant('tie_interceptor'),
     faction: 'empire',
     era: 'gcw',
@@ -203,6 +228,30 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     name: 'TIE Bomber',
     role: 'Heavy Assault',
     stats: 'Reinforced Hull | Heavy Lasers | Rapid Ordnance',
+  },
+  {
+    variant: asShipVariant('tie_phantom'),
+    faction: 'empire',
+    era: 'gcw',
+    name: 'TIE Phantom',
+    role: 'Stealth Striker',
+    stats: 'Stygium Cloak Boost | Max Agility | Tri-Wing Lasers',
+  },
+  {
+    variant: asShipVariant('lambda'),
+    faction: 'empire',
+    era: 'gcw',
+    name: 'Lambda Shuttle',
+    role: 'Armored Gunship',
+    stats: 'Heavy Shields & Hull | Folding Wings | Quad Blasters',
+  },
+  {
+    variant: asShipVariant('firespray'),
+    faction: 'empire',
+    era: 'gcw',
+    name: 'Firespray Gunship',
+    role: 'Bounty Patrol',
+    stats: 'Armored Hull | Heavy Blasters | Seismic Charge',
   },
   // Clone Wars (Galactic Republic vs Separatist Alliance - 100% Fate of the Galaxy models)
   {
@@ -2026,6 +2075,9 @@ export class StarshipAssaultMode {
       this.game.camera.position.set(backX, sp.y + 4.2, backZ);
       this.game.camera.lookAt(sp.x + Math.sin(sp.yaw) * 40, sp.y, sp.z + Math.cos(sp.yaw) * 40);
     }
+
+    // Blast into battle / respawn straight out of the authentic 3D FotG Hyperspace Tunnel!
+    this.game.hyperspace?.trigger(1.35);
   }
 
   deployRespawnShip(variant: ShipVariant): void {
@@ -2308,10 +2360,11 @@ export class StarshipAssaultMode {
     }
     obj.onDestroyExtra?.();
 
-    // Giant chain explosion & dramatic feedback
+    // Giant chain explosion, authentic FotG hull debris burst & dramatic feedback
     const p = obj.pos;
     this.game.fx.explosion(p, 3.2);
     this.game.fx.flash(p, 0xffd068, 28, 0.55);
+    this.game.debris?.burst(p, 10, 2.2, 58);
     this.game.fx.burst(p, 0xff8028, 85, 38, { life: 1.4, gravity: 0, drag: 1.2 });
     this.game.fx.burst(p, 0x78e8ff, 40, 28, { life: 0.9, gravity: 0, drag: 1.6 });
     this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(2.4, p) : this.game.audio.explosion(p);
@@ -2594,20 +2647,23 @@ export class StarshipAssaultMode {
     gcwFleet.name = 'coruscant-fleet-gcw';
     this.coruscantGcwGroup = gcwFleet;
 
-    // GCW Interleaved 3D Melee: 3 colossal ~864 m ISDs + 3 ~690 m MC80 Cruisers + 6 weaving escorts
+    // GCW Interleaved 3D Melee: 3 colossal ISDs + Imperial Interdictor + 3 MC80s + MC40a + GR-75 + escorts!
     this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Devastator', 240, 250, -140, 0.12);
     this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Avenger', -760, 100, 280, 0.40);
     this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Tyrant', 740, 280, 390, -0.36);
-    this.buildCoruscantSupportShip(gcwFleet, 'arquitens', 'empire', 'gcw', -470, 195, -140, 0.35);
+    this.buildCoruscantSupportShip(gcwFleet, 'interdictor', 'empire', 'gcw', -470, 210, -160, 0.32);
     this.buildCoruscantSupportShip(gcwFleet, 'arquitens', 'empire', 'gcw', 475, 225, -75, -0.28);
     this.buildCoruscantSupportShip(gcwFleet, 'arquitens', 'empire', 'gcw', -40, 360, -580, 0.14);
 
     this.buildCoruscantMonCalCruiser(gcwFleet, 'MC80 Home One', -235, 120, 160, Math.PI - 0.14);
     this.buildCoruscantMonCalCruiser(gcwFleet, 'MC80 Liberty', -710, 265, -520, Math.PI - 0.34);
     this.buildCoruscantMonCalCruiser(gcwFleet, 'MC80 Independence', 730, 85, -460, Math.PI + 0.34);
+    this.buildCoruscantSupportShip(gcwFleet, 'mc40', 'alliance', 'gcw', 460, 65, 150, Math.PI + 0.28);
     this.buildCoruscantSupportShip(gcwFleet, 'nebulonb', 'alliance', 'gcw', -430, 35, 80, Math.PI - 0.32);
-    this.buildCoruscantSupportShip(gcwFleet, 'nebulonb', 'alliance', 'gcw', 460, 45, 150, Math.PI + 0.28);
-    this.buildCoruscantSupportShip(gcwFleet, 'nebulonb', 'alliance', 'gcw', 30, 25, 540, Math.PI - 0.12);
+    this.buildCoruscantSupportShip(gcwFleet, 'gr75', 'alliance', 'gcw', 30, 25, 540, Math.PI - 0.12);
+
+    // Ambient non-colliding authentic FotG hull debris wreckage floating around the capital broadsides
+    HullDebrisField.buildAmbientWreckage(gcwFleet, new THREE.Vector3(0, 175, 0), 720, 150, 560, 22, 1.4, 3.6, rnd);
 
     gcwFleet.visible = this.era === 'gcw';
     g.add(gcwFleet);
@@ -3487,7 +3543,7 @@ export class StarshipAssaultMode {
 
   private buildCoruscantSupportShip(
     parent: THREE.Group,
-    kind: 'arquitens' | 'nebulonb' | 'cis_frigate',
+    kind: 'arquitens' | 'nebulonb' | 'cis_frigate' | 'interdictor' | 'mc40' | 'gr75',
     faction: AssaultFaction,
     era: AssaultEra,
     x: number,
@@ -3514,11 +3570,14 @@ export class StarshipAssaultMode {
     if (fotg) {
       if (kind === 'cis_frigate') {
         fotg.scale.setScalar(0.52);
+      } else if (kind === 'interdictor' || kind === 'mc40') {
+        fotg.scale.setScalar(1.18);
       }
       grp.add(fotg);
       const sp = new THREE.Sprite(flareMat);
-      sp.position.set(0, 0, -68);
-      sp.scale.set(34, 24, 1);
+      sp.position.set(0, 0, kind === 'interdictor' ? -185 : kind === 'mc40' ? -155 : kind === 'gr75' ? -48 : -68);
+      const spW = kind === 'interdictor' || kind === 'mc40' ? 68 : 34;
+      sp.scale.set(spW, spW * 0.65, 1);
       grp.add(sp);
     } else {
       const hullNorm = getImperialHullNormalTexture();
@@ -3975,6 +4034,23 @@ export class StarshipAssaultMode {
     for (let i = 0; i < walkerCoords.length; i++) {
       const [wName, wx, wz] = walkerCoords[i];
       this.buildAtAtWalker(g, wName, wx, wz, i);
+    }
+
+    // 5b. Rebel GR-75 Medium Transport evacuating Echo Base + patrolling Imperial Viper Probe Droids
+    const gr75Hoth = cloneFotgSafe('gr75');
+    if (gr75Hoth) {
+      gr75Hoth.position.set(-165, hothHeightAt(-165, -390) + 54, -390);
+      gr75Hoth.rotation.set(-0.22, 0.25, 0);
+      gr75Hoth.scale.setScalar(1.1);
+      g.add(gr75Hoth);
+    }
+    for (const [px, pz] of [[-260, 120], [270, 95], [-190, 260], [220, 240]] as const) {
+      const pr = cloneFotgSafe('probe');
+      if (pr) {
+        pr.position.set(px, hothHeightAt(px, pz) + 14, pz);
+        pr.scale.setScalar(2.4);
+        g.add(pr);
+      }
     }
 
     // 6. Camera-Wrapped Velocity-Aligned Fine 3D Snowflakes (620 crisp streaks whipping past the cockpit)
@@ -5398,15 +5474,34 @@ export class StarshipAssaultMode {
       );
     }
 
-    // Imperial Arquitens Light Cruiser patrolling high orbit north of the Shield Gate
-    const arqOrb = cloneFotgSafe('arquitens');
-    if (arqOrb) {
-      const ag = new THREE.Group();
-      ag.position.set(0, 1030, -680);
-      ag.scale.setScalar(1.3);
-      ag.add(arqOrb);
-      g.add(ag);
+    // Imperial Interdictor Star Destroyer & Mon Calamari MC40a + GR-75 reinforcing Scarif High Orbit!
+    const interOrb = cloneFotgSafe('interdictor');
+    if (interOrb) {
+      const ig = new THREE.Group();
+      ig.position.set(0, 1055, -720);
+      ig.scale.setScalar(1.15);
+      ig.add(interOrb);
+      g.add(ig);
     }
+    const mc40Orb = cloneFotgSafe('mc40');
+    if (mc40Orb) {
+      const mg = new THREE.Group();
+      mg.position.set(360, 985, 510);
+      mg.rotation.y = Math.PI - 0.16;
+      mg.scale.setScalar(1.1);
+      mg.add(mc40Orb);
+      g.add(mg);
+    }
+    const gr75Orb = cloneFotgSafe('gr75');
+    if (gr75Orb) {
+      const tg = new THREE.Group();
+      tg.position.set(-340, 880, 410);
+      tg.rotation.y = Math.PI + 0.12;
+      tg.scale.setScalar(1.15);
+      tg.add(gr75Orb);
+      g.add(tg);
+    }
+    HullDebrisField.buildAmbientWreckage(g, new THREE.Vector3(0, 920, -40), 540, 95, 420, 18, 1.3, 3.2, rnd);
   }
 
   private buildScarifAtActWalker(parent: THREE.Group, x: number, z: number, yaw: number, idx: number): void {
@@ -6993,7 +7088,9 @@ export class StarshipAssaultMode {
       { variant: asShipVariant('ywing'), name: 'Gold Y-Wing', role: 'bomber', hp: 64, spd: 86, turn: 2.15 },
       { variant: asShipVariant('bwing'), name: 'Blade B-Wing', role: 'bomber', hp: 68, spd: 92, turn: 2.25 },
       { variant: asShipVariant('uwing'), name: 'Blue U-Wing', role: 'bomber', hp: 66, spd: 94, turn: 2.3 },
+      { variant: asShipVariant('ewing'), name: 'Blackmoon E-Wing', role: 'fighter', hp: 50, spd: 128, turn: 3.05 },
       { variant: asShipVariant('bwing'), name: 'Dagger B-Wing', role: 'bomber', hp: 68, spd: 94, turn: 2.25 },
+      { variant: asShipVariant('ewing'), name: 'Knave E-Wing', role: 'fighter', hp: 50, spd: 126, turn: 3.0 },
       // Extra 4 Coruscant / Scarif dual-theater fleet wing slots (indices 14..17)
       { variant: asShipVariant('starfighter'), name: 'Red Leader X-Wing', role: 'fighter', hp: 48, spd: 118, turn: 2.85 },
       { variant: asShipVariant('uwing'), name: 'Rogue U-Wing', role: 'bomber', hp: 66, spd: 96, turn: 2.3 },
@@ -7002,20 +7099,20 @@ export class StarshipAssaultMode {
     ];
 
     const gcwEmpireSpecs: FighterSpec[] = [
+      { variant: asShipVariant('tie_fighter'), name: 'TIE/ln Fighter', role: 'fighter', hp: 34, spd: 126, turn: 3.1 },
+      { variant: asShipVariant('tie_fighter'), name: 'Black Two TIE', role: 'fighter', hp: 34, spd: 128, turn: 3.15 },
+      { variant: asShipVariant('tie_fighter'), name: 'Obsidian TIE', role: 'fighter', hp: 34, spd: 124, turn: 3.08 },
       { variant: asShipVariant('tie_interceptor'), name: 'TIE Interceptor', role: 'fighter', hp: 38, spd: 134, turn: 3.25 },
       { variant: asShipVariant('tie_interceptor'), name: '181st TIE Interceptor', role: 'fighter', hp: 40, spd: 140, turn: 3.35 },
-      { variant: asShipVariant('tie_interceptor'), name: 'Obsidian TIE', role: 'fighter', hp: 38, spd: 132, turn: 3.2 },
-      { variant: asShipVariant('tie_interceptor'), name: 'Alpha TIE', role: 'fighter', hp: 40, spd: 138, turn: 3.3 },
       { variant: asShipVariant('tie_interceptor'), name: 'Saber TIE', role: 'fighter', hp: 40, spd: 142, turn: 3.4 },
-      { variant: asShipVariant('tie_interceptor'), name: 'Black Squadron TIE', role: 'fighter', hp: 38, spd: 136, turn: 3.25 },
-      { variant: asShipVariant('tie_interceptor'), name: 'TIE Interceptor', role: 'fighter', hp: 38, spd: 130, turn: 3.2 },
-      { variant: asShipVariant('tie_interceptor'), name: 'Vengeance TIE', role: 'fighter', hp: 40, spd: 138, turn: 3.3 },
-      { variant: asShipVariant('tie_interceptor'), name: 'TIE Interceptor', role: 'fighter', hp: 38, spd: 134, turn: 3.25 },
+      { variant: asShipVariant('tie_phantom'), name: 'Sigma TIE Phantom', role: 'fighter', hp: 44, spd: 144, turn: 3.45 },
+      { variant: asShipVariant('tie_phantom'), name: 'Shadow TIE Phantom', role: 'fighter', hp: 44, spd: 146, turn: 3.5 },
+      { variant: asShipVariant('tie_fighter'), name: 'Alpha TIE', role: 'fighter', hp: 36, spd: 128, turn: 3.15 },
       { variant: asShipVariant('tie_bomber'), name: 'Scimitar TIE Bomber', role: 'bomber', hp: 64, spd: 86, turn: 2.15 },
       { variant: asShipVariant('tie_bomber'), name: 'Gamma TIE Bomber', role: 'bomber', hp: 64, spd: 84, turn: 2.1 },
       { variant: asShipVariant('tie_bomber'), name: 'TIE Bomber', role: 'bomber', hp: 62, spd: 88, turn: 2.2 },
       { variant: asShipVariant('tie_bomber'), name: 'Death Star Bomber', role: 'bomber', hp: 64, spd: 86, turn: 2.15 },
-      { variant: asShipVariant('tie_interceptor'), name: 'Onyx TIE', role: 'fighter', hp: 40, spd: 141, turn: 3.35 },
+      { variant: asShipVariant('lambda'), name: 'Imperial Lambda Shuttle', role: 'bomber', hp: 82, spd: 82, turn: 1.95 },
       // Extra 4 Coruscant fleet wing slots (indices 14..17)
       { variant: asShipVariant('tie_interceptor'), name: 'Shadow TIE', role: 'fighter', hp: 40, spd: 144, turn: 3.45 },
       { variant: asShipVariant('tie_interceptor'), name: 'Scythe TIE', role: 'fighter', hp: 38, spd: 137, turn: 3.3 },
@@ -7314,6 +7411,7 @@ export class StarshipAssaultMode {
 
     this.game.fx.explosion(f.pos, 1.4);
     this.game.fx.flash(f.pos, 0xffaa44, 10, 0.28);
+    this.game.debris?.burst(f.pos, 5, 0.72, 42);
     this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(1.0, f.pos) : this.game.audio.explosion(f.pos);
 
     const creditPlayer = byPlayer || f.hitByPlayerT > 0;

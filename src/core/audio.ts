@@ -25,6 +25,10 @@ const FOTG_SFX_KEYS = [
   'eng_tie',
   'eng_vulture',
   'eng_n1',
+  'eng_falcon',
+  'eng_lambda',
+  'hyperspace_tunnel',
+  'hyperspace_exit',
   'seismic_drop',
   'seismic_blast',
 ] as const;
@@ -1558,6 +1562,20 @@ export class Audio {
     // Intentionally silent: missile lock-on feedback is displayed visually on the starfighter HUD.
   }
 
+  /** Authentic FotG hyperspace tunnel roar on respawn / jump entry. */
+  hyperspaceJump() {
+    if (!this.ctx || !this.gate('hyperJump', 0.4)) return;
+    if (this.playSample('hyperspace_tunnel', 0.62, 1.0)) return;
+    this.tone('sawtooth', 90, 260, 0.25, 1.1, undefined, 0.08, 0, this.warmCurve);
+  }
+
+  /** Authentic FotG hyperspace reversion boom on exiting the tunnel into combat. */
+  hyperspaceExit() {
+    if (!this.ctx || !this.gate('hyperExit', 0.4)) return;
+    const played = this.playSample('hyperspace_exit', 0.78, 1.0);
+    this.tone('sine', 78, 28, played ? 0.24 : 0.42, 0.65, undefined, 0.01);
+  }
+
   /** Firespray ventral bay seismic charge release clank (authentic FotG sample). */
   seismicDrop() {
     if (!this.ctx || !this.gate('seismicDrop', 0.4)) return;
@@ -1986,7 +2004,11 @@ export class Audio {
         ? 'eng_vulture'
         : v === 'n1'
           ? 'eng_n1'
-          : 'eng_xwing';
+          : v === 'yt1300'
+            ? 'eng_falcon'
+            : v === 'lambda'
+              ? 'eng_lambda'
+              : 'eng_xwing';
     const engBuf = this.sfxBufs.get(engKey);
 
     if (on && engBuf) {

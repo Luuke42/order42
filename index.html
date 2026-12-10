@@ -430,7 +430,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape Order 42</h1>
-          <div class="menuMeta" id="versionBadge">v0.15.0</div>
+          <div class="menuMeta" id="versionBadge">v0.16.0</div>
         </div>
 
         <div id="updateBanner">
@@ -443,6 +443,7 @@
           <div class="navGroup">
             <button class="menuBtn primary sel" id="btnResume" data-act="resume" style="display:none">Resume <span class="key">Esc</span></button>
             <button class="menuBtn" id="btnAssaultSetup" data-act="view:assault">Starship Assault <span class="key">5 Maps / 2 Eras</span></button>
+            <button class="menuBtn" id="btnNonnah" data-act="level:nonnah">The Search for the Nonnah <span class="key">Rogue M2</span></button>
             <button class="menuBtn" id="btnO66Continue" data-act="level:o66_continue" style="display:none">Continue Order 66 <span class="key" id="o66CpLabel">Act 1</span></button>
             <button class="menuBtn" id="btnO66New" data-act="level:o66_new">Order 66 <span class="key">Story</span></button>
             <button class="menuBtn" id="btnMeridian" data-act="level:meridian">Meridian Isle <span class="key">Sandbox</span></button>
@@ -551,14 +552,14 @@
       </div>
     </div>
 
-    <!-- Order 66 Complete Modal -->
+    <!-- Mission Complete / Failed Modal (Order 66 & Rogue Squadron M2: Nonnah) -->
     <div id="missionComplete" class="overlay centerModal">
       <div class="modalBox">
-        <div class="modalSub">Order 66 / Mission Complete</div>
-        <h2>Holocron Recovered</h2>
-        <p>You escaped the Burning Jedi Temple, fought through the city, jungle, and orbital fleet battle, and recovered the Holocron on the Ice Moon.</p>
+        <div class="modalSub" id="mcSub">Order 66 / Mission Complete</div>
+        <h2 id="mcTitle">Holocron Recovered</h2>
+        <p id="mcDesc">You escaped the Burning Jedi Temple, fought through the city, jungle, and orbital fleet battle, and recovered the Holocron on the Ice Moon.</p>
         <div class="mcActions">
-          <button id="mcReplayBtn" class="actionBtn">Replay Order 66</button>
+          <button id="mcReplayBtn" class="actionBtn">Replay Mission</button>
           <button id="mcReturnBtn" class="actionBtn solid">Meridian Isle</button>
         </div>
       </div>

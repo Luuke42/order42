@@ -22,11 +22,16 @@ export interface LockableTarget {
 export type ShipVariant =
   | 'starfighter'
   | 'awing'
+  | 'tie_fighter'
   | 'tie_interceptor'
+  | 'tie_phantom'
   | 'ywing'
   | 'uwing'
   | 'bwing'
+  | 'ewing'
+  | 'yt1300'
   | 'tie_bomber'
+  | 'lambda'
   | 'arc170'
   | 'vwing'
   | 'z95'
@@ -67,12 +72,26 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     fireCD: 0.080, heatPerShot: 0.042, laserColor: 0xff4c4c, laserDmg: 9.5, missileCD: 2.3,
     camDist: 9.8, camHeight: 2.6,
   },
+  tie_fighter: {
+    name: 'TIE/ln Fighter',
+    cruiseMin: 62, cruiseSpan: 134, boostSpeed: 306, agility: 1.34,
+    maxShields: 42, shieldRegen: 18, maxHull: 92,
+    fireCD: 0.078, heatPerShot: 0.036, laserColor: 0x3eff5c, laserDmg: 8.8, missileCD: 3.1,
+    camDist: 9.6, camHeight: 2.7,
+  },
   tie_interceptor: {
     name: 'TIE Interceptor',
     cruiseMin: 66, cruiseSpan: 142, boostSpeed: 325, agility: 1.40,
     maxShields: 60, shieldRegen: 22, maxHull: 105,
     fireCD: 0.070, heatPerShot: 0.034, laserColor: 0x3eff5c, laserDmg: 9, missileCD: 2.8,
     camDist: 10.2, camHeight: 2.8,
+  },
+  tie_phantom: {
+    name: 'V38 TIE Phantom',
+    cruiseMin: 70, cruiseSpan: 152, boostSpeed: 348, agility: 1.50,
+    maxShields: 95, shieldRegen: 22, maxHull: 112,
+    fireCD: 0.068, heatPerShot: 0.036, laserColor: 0x3eff5c, laserDmg: 11.2, missileCD: 2.4,
+    camDist: 12.2, camHeight: 3.4,
   },
   ywing: {
     name: 'Y-Wing Bomber',
@@ -95,12 +114,33 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     fireCD: 0.108, heatPerShot: 0.044, laserColor: 0xff4838, laserDmg: 16.5, missileCD: 1.5,
     camDist: 20.5, camHeight: 7.4,
   },
+  ewing: {
+    name: 'E-Wing Escort Fighter',
+    cruiseMin: 64, cruiseSpan: 138, boostSpeed: 318, agility: 1.32,
+    maxShields: 126, shieldRegen: 18, maxHull: 122,
+    fireCD: 0.082, heatPerShot: 0.040, laserColor: 0xff483c, laserDmg: 12.5, missileCD: 2.1,
+    camDist: 11.4, camHeight: 3.0,
+  },
+  yt1300: {
+    name: 'YT-1300 Millennium Falcon',
+    cruiseMin: 56, cruiseSpan: 126, boostSpeed: 304, agility: 0.92,
+    maxShields: 210, shieldRegen: 20, maxHull: 225,
+    fireCD: 0.105, heatPerShot: 0.038, laserColor: 0xff4c38, laserDmg: 16.5, missileCD: 1.8,
+    camDist: 23.0, camHeight: 6.4,
+  },
   tie_bomber: {
     name: 'TIE Bomber',
     cruiseMin: 46, cruiseSpan: 104, boostSpeed: 238, agility: 0.90,
     maxShields: 65, shieldRegen: 18, maxHull: 165,
     fireCD: 0.125, heatPerShot: 0.048, laserColor: 0x3eff5c, laserDmg: 13.5, missileCD: 1.55,
     camDist: 11.8, camHeight: 3.2,
+  },
+  lambda: {
+    name: 'Lambda T-4a Shuttle',
+    cruiseMin: 44, cruiseSpan: 98, boostSpeed: 234, agility: 0.80,
+    maxShields: 180, shieldRegen: 17, maxHull: 205,
+    fireCD: 0.118, heatPerShot: 0.042, laserColor: 0x3eff5c, laserDmg: 15.5, missileCD: 1.9,
+    camDist: 25.5, camHeight: 9.2,
   },
   arc170: {
     name: 'ARC-170 Starfighter',
@@ -266,10 +306,10 @@ export class Ship {
 
     const built =
       buildFotgFighterMesh(variant) ?? (
-        variant === 'awing' || variant === 'vwing' || variant === 'n1' ? buildAWingMesh() :
-        variant === 'tie_interceptor' || variant === 'vulture' ? buildTieInterceptorMesh({ eliteStripe: false }) :
-        variant === 'ywing' || variant === 'uwing' || variant === 'bwing' || variant === 'firespray' ? buildYWingMesh() :
-        variant === 'tie_bomber' ? buildTieBomberMesh() :
+        variant === 'awing' || variant === 'vwing' || variant === 'n1' || variant === 'ewing' ? buildAWingMesh() :
+        variant === 'tie_fighter' || variant === 'tie_interceptor' || variant === 'tie_phantom' || variant === 'vulture' ? buildTieInterceptorMesh({ eliteStripe: false }) :
+        variant === 'ywing' || variant === 'uwing' || variant === 'bwing' || variant === 'yt1300' || variant === 'firespray' ? buildYWingMesh() :
+        variant === 'tie_bomber' || variant === 'lambda' ? buildTieBomberMesh() :
         variant === 'arc170' ? buildArc170Mesh() :
         buildXWingMesh()
       );
@@ -688,11 +728,11 @@ export class Ship {
     this.heat += this.spec.heatPerShot;
     if (this.heat >= 1) { this.overheated = true; this.heat = 1; this.game.hud.toast('Lasers overheated!', '#ff8040'); }
     const extA = this.game.audio as unknown as { awingLaser?: () => void };
-    if (this.variant === 'tie_interceptor' || this.variant === 'tie_bomber' || this.variant === 'vulture') {
+    if (this.variant === 'tie_fighter' || this.variant === 'tie_interceptor' || this.variant === 'tie_bomber' || this.variant === 'tie_phantom' || this.variant === 'vulture') {
       this.game.audio.tieLaser();
-    } else if (this.variant === 'ywing' || this.variant === 'uwing' || this.variant === 'bwing' || this.variant === 'arc170' || this.variant === 'firespray') {
+    } else if (this.variant === 'ywing' || this.variant === 'uwing' || this.variant === 'bwing' || this.variant === 'yt1300' || this.variant === 'lambda' || this.variant === 'arc170' || this.variant === 'firespray') {
       this.game.audio.heavyLaser();
-    } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'n1') && extA.awingLaser) {
+    } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'n1' || this.variant === 'ewing') && extA.awingLaser) {
       extA.awingLaser();
     } else {
       this.game.audio.xwingLaser();
@@ -702,6 +742,9 @@ export class Ship {
   private bestLockTarget(): LockableTarget | null {
     if (this.game.assault?.active) {
       return this.game.assault.bestTarget(this.pos, this.forward, 2350, 0.24);
+    }
+    if (this.game.nonnah?.active) {
+      return this.game.nonnah.bestTarget(this.pos, this.forward, 1600, 0.24);
     }
     if (this.game.space?.inSpace) {
       return this.game.space.bestTarget(this.pos, this.forward, 1500, 0.22);
@@ -976,15 +1019,40 @@ export class Ship {
     const active = this.state !== 'landed' && this.state !== 'destroyed';
     this.boostVis = dt > 0 ? damp(this.boostVis, active && this.boosting ? 1 : 0, 10, dt) : (active && this.boosting ? 1 : 0);
 
-    // Smooth X-Wing & ARC-170 S-foils folding animation (automatically fold back in during Boost for high-speed cruise!)
+    // Smooth X-Wing, ARC-170 & Lambda Shuttle wing folding animation
+    // (X-Wing & ARC-170 auto-fold flat during Boost; Lambda keeps wings open in flight and folds upward on landing/toggle!)
     if (this.foilPivots.length > 0) {
-      const want = (this.state === 'landed' || this.state === 'landing' || this.boosting) ? 0 : this.sfoilTarget;
+      const autoFoldOnBoost = this.variant !== 'lambda';
+      const want = (this.state === 'landed' || this.state === 'landing' || (autoFoldOnBoost && this.boosting)) ? 0 : this.sfoilTarget;
       if (dt > 0 && this.occupied && want !== this.lastWantFoil) {
         this.lastWantFoil = want;
         (this.game.audio as unknown as { sfoilToggle?: () => void }).sfoilToggle?.();
       }
       this.sfoilOpen = dt > 0 ? damp(this.sfoilOpen, want, 5.2, dt) : want;
       this.applyFoils();
+    }
+
+    // V38 TIE Phantom Stygium Cloak shimmer while boosting!
+    if (this.variant === 'tie_phantom') {
+      const cloakOp = this.boosting && active ? 0.24 : 1.0;
+      this.model.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          if (this.engines.includes(m)) return;
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of mats) {
+            if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+              const sm = mat as THREE.MeshStandardMaterial;
+              const needTrans = cloakOp < 0.99;
+              if (sm.transparent !== needTrans || Math.abs(sm.opacity - cloakOp) > 0.02) {
+                sm.transparent = needTrans;
+                sm.opacity = cloakOp;
+                sm.needsUpdate = true;
+              }
+            }
+          }
+        }
+      });
     }
 
     // Engine roar audio (passes variant for authentic FotG TIE/X-Wing/Vulture loops!)
@@ -1316,7 +1384,7 @@ export class Ship {
       cam.camera.fov = damp(cam.camera.fov, baseFov, this.zooming ? 11 : 5.2, dt);
       cam.camera.updateProjectionMatrix();
       const zoomDist = this.zooming ? this.spec.camDist * 0.62 : this.spec.camDist + this.speed * 0.011;
-      const zoomHeightMult = this.variant === 'firespray' || this.variant === 'bwing' ? 0.86 : 0.68;
+      const zoomHeightMult = this.variant === 'firespray' || this.variant === 'bwing' || this.variant === 'lambda' || this.variant === 'yt1300' ? 0.86 : 0.68;
       cam.chase(this.pos, fwd, up, zoomDist, this.zooming ? this.spec.camHeight * zoomHeightMult : this.spec.camHeight, 44, dt, this.zooming ? 12 : 8.5);
     }
   }
