@@ -31,6 +31,7 @@ export const PLANET_IMAGES: Partial<Record<BattlefrontDestId, string>> = {
   hoth: './assets/maps/hoth.jpg',
   scarif: './assets/maps/scarif.jpg',
   kamino: './assets/maps/kamino.jpg',
+  death_star: './assets/maps/death_star.jpg',
   order66: './assets/maps/coruscant.jpg',
 };
 
@@ -95,8 +96,8 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     coords: 'GRID P-06 / BATTLE STATION ORBIT',
     gx: 0.61,
     gy: 0.25,
-    px: 0.0,
-    py: 0.0,
+    px: -0.10,
+    py: -0.06,
     accent: '#98d2ff',
     planetHue: ['#161c24', '#384654', '#8ea2b8'],
   },

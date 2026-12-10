@@ -5,7 +5,7 @@
  * (no APK reinstall, no Android Package Installer, and no disabling Secure Mode / Auto Blocker).
  */
 
-export const APP_VERSION = '0.12.1';
+export const APP_VERSION = '0.12.2';
 const REPO_API = 'https://api.github.com/repos/Luuke42/order42/releases/latest';
 
 export interface UpdateInfo {
