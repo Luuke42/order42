@@ -761,7 +761,7 @@ export class HUD {
   private drawSpaceTactical(on: boolean) {
     const ctx = this.spaceCtx;
     const w = this.spaceCanvas.width, h = this.spaceCanvas.height;
-    if (!on) {
+    if (!on || this.game.hyperspace?.isInTunnel()) {
       if (this.spaceDirty) { ctx.clearRect(0, 0, w, h); this.spaceDirty = false; }
       return;
     }

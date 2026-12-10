@@ -417,6 +417,15 @@ export class Ship {
     this.sync();
   }
 
+  /** Fold attack S-foils closed while inside the 1s hyperspace tunnel so they lock open on exit. */
+  onHyperspaceEnter() {
+    if (this.foilPivots.length > 0 && this.variant !== 'lambda') {
+      this.sfoilOpen = 0;
+      this.lastWantFoil = 0;
+      this.applyFoils();
+    }
+  }
+
   get forward() { return _v.set(0, 0, 1).applyQuaternion(this.q).clone(); }
   get up() { return _v.set(0, 1, 0).applyQuaternion(this.q).clone(); }
   get altitude() { return this.pos.y - this.game.phys.floorAt(this.pos.x, this.pos.z, this.pos.y + 4); }
@@ -493,6 +502,7 @@ export class Ship {
 
   damage(n: number) {
     if (this.state === 'destroyed') return;
+    if (this.occupied && this.game.hyperspace?.isInTunnel()) return;
     this.lastHit = this.game.time;
     const hadShields = this.shields > 0;
     if (this.shields > 0) { this.shields -= n; if (this.shields < 0) { this.hull += this.shields; this.shields = 0; } }
@@ -593,6 +603,17 @@ export class Ship {
 
     // ---- flying ----
     if (!this.occupied) { this.state = 'landing'; return; }
+    if (game.hyperspace?.isInTunnel()) {
+      this.boosting = false;
+      this.zooming = false;
+      this.rocketQueued = false;
+      this.stick.set(0, 0);
+      this.rollSmoothed = 0;
+      this.roll = 0;
+      this.speed = this.spec.cruiseMin + this.spec.cruiseSpan * 0.85;
+      this.sync();
+      return;
+    }
 
     // Throttle: W/S (or Up/Down arrows), D-pad UP/DOWN, or Left Stick Y (switched sticks!)
     const kbThr = (inp.down('KeyW') || inp.down('ArrowUp') ? 1 : 0) - (inp.down('KeyS') || inp.down('ArrowDown') ? 1 : 0);
@@ -1037,10 +1058,11 @@ export class Ship {
     this.boostVis = dt > 0 ? damp(this.boostVis, active && this.boosting ? 1 : 0, 10, dt) : (active && this.boosting ? 1 : 0);
 
     // Smooth X-Wing, ARC-170 & Lambda Shuttle wing folding animation
-    // (X-Wing & ARC-170 auto-fold flat during Boost; Lambda keeps wings open in flight and folds upward on landing/toggle!)
+    // (X-Wing & ARC-170 stay folded in hyperspace/boost and lock open on exit; Lambda keeps wings open in flight!)
+    const inHyperTunnel = this.occupied && !!this.game.hyperspace?.isInTunnel();
     if (this.foilPivots.length > 0) {
       const autoFoldOnBoost = this.variant !== 'lambda';
-      const want = (this.state === 'landed' || this.state === 'landing' || (autoFoldOnBoost && this.boosting)) ? 0 : this.sfoilTarget;
+      const want = (this.state === 'landed' || this.state === 'landing' || (autoFoldOnBoost && (this.boosting || inHyperTunnel))) ? 0 : this.sfoilTarget;
       if (dt > 0 && this.occupied && want !== this.lastWantFoil) {
         this.lastWantFoil = want;
         (this.game.audio as unknown as { sfoilToggle?: () => void }).sfoilToggle?.();
@@ -1356,7 +1378,7 @@ export class Ship {
         cam.camera.updateProjectionMatrix();
       }
       const fwd = this.forward, up = this.up;
-      const baseFov = this.zooming ? 36 : 74 + (this.boosting ? 10 : 0) + this.speed * 0.024;
+      const baseFov = this.zooming ? 36 : 74 + (this.boosting ? 10 : 0) + (inHyperTunnel ? 8 : 0) + this.speed * 0.024;
       cam.camera.fov = damp(cam.camera.fov, baseFov, this.zooming ? 11 : 5.5, dt);
       cam.camera.updateProjectionMatrix();
 
@@ -1402,7 +1424,7 @@ export class Ship {
       const heightMult = isCloseCam ? 0.78 : 1.0;
       const effDist = this.spec.camDist * distMult;
       const effHeight = this.spec.camHeight * heightMult;
-      const baseFov = this.zooming ? 38 : (isCloseCam ? 70 : 72) + (this.boosting ? 17 : 0) + this.speed * 0.042;
+      const baseFov = this.zooming ? 38 : (isCloseCam ? 70 : 72) + (this.boosting ? 17 : 0) + (inHyperTunnel ? 9 : 0) + this.speed * 0.042;
       cam.camera.fov = damp(cam.camera.fov, baseFov, this.zooming ? 11 : 5.2, dt);
       cam.camera.updateProjectionMatrix();
       const zoomDist = this.zooming ? effDist * 0.64 : effDist + this.speed * 0.010;

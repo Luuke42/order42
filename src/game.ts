@@ -597,9 +597,14 @@ export class Game {
       this.setMode('ship');
     }
     // Position heading north-west straight toward the Star Destroyer & Fleet Battle at ORBIT_Y!
-    s.placeFlying(80, ORBIT_Y - 15, 290, Math.PI + 0.16, 95);
+    const spYaw = Math.PI + 0.16;
+    s.placeFlying(80, ORBIT_Y - 15, 290, spYaw, 95);
     this.player.pos.copy(s.pos);
+    this.cam.resetUp();
+    this.camera.position.set(80 - Math.sin(spYaw) * 16, ORBIT_Y - 10.8, 290 - Math.cos(spYaw) * 16);
+    this.camera.lookAt(80 + Math.sin(spYaw) * 40, ORBIT_Y - 15, 290 + Math.cos(spYaw) * 40);
     this.space.updateEnvironment(s.altitude, 0, s.speed, 0);
+    this.hyperspace?.trigger(1.08, 0.72);
     this.hud.toast('Meridian Orbit - Capital Fleet Battle', '#7fd8ff');
     this.research.log('launch_to_space', { ship: s.variant });
   }
@@ -732,6 +737,7 @@ export class Game {
       this.activeHover = null;
     }
     if (p.mode === 'ship' && this.activeShip) {
+      this.hyperspace?.cancel();
       const s = this.activeShip;
       s.occupied = false;
       this.activeShip = null;

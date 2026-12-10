@@ -1596,6 +1596,7 @@ export class StarshipAssaultMode {
     this.targets = [];
 
     this.resetVisualBolts();
+    this.game.hyperspace?.cancel();
     this.extAudio.waterSkim?.(0);
 
     // Restore physics overrides
@@ -2371,14 +2372,16 @@ export class StarshipAssaultMode {
     // Snap camera smoothly behind ship so there's zero disorienting whip on spawn
     if (this.game.camera) {
       this.game.cam?.resetUp();
-      const backX = sp.x - Math.sin(sp.yaw) * 16;
-      const backZ = sp.z - Math.cos(sp.yaw) * 16;
-      this.game.camera.position.set(backX, sp.y + 4.2, backZ);
-      this.game.camera.lookAt(sp.x + Math.sin(sp.yaw) * 40, sp.y, sp.z + Math.cos(sp.yaw) * 40);
+      const cd = ship.spec.camDist;
+      const ch = ship.spec.camHeight;
+      const backX = sp.x - Math.sin(sp.yaw) * cd;
+      const backZ = sp.z - Math.cos(sp.yaw) * cd;
+      this.game.camera.position.set(backX, sp.y + ch, backZ);
+      this.game.camera.lookAt(sp.x + Math.sin(sp.yaw) * 44, sp.y + ch * 0.25, sp.z + Math.cos(sp.yaw) * 44);
     }
 
-    // Blast into battle / respawn straight out of the authentic 3D FotG Hyperspace Tunnel!
-    this.game.hyperspace?.trigger(1.35);
+    // 1s lightspeed tunnel flight followed by the realspace reversion exit animation!
+    this.game.hyperspace?.trigger(this.elapsed < 0.1 ? 1.12 : 1.02, 0.72);
   }
 
   deployRespawnShip(variant: ShipVariant): void {
@@ -2599,6 +2602,11 @@ export class StarshipAssaultMode {
         }
         break;
       }
+    }
+    if (this.game.hyperspace?.isInTunnel() && world?.hemi) {
+      world.hemi.color.setHex(0x8ae0ff);
+      world.hemi.groundColor.setHex(0x2a62ad);
+      world.hemi.intensity = Math.max(world.hemi.intensity, 1.9);
     }
   }
 

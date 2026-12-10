@@ -740,6 +740,7 @@ export class Order66Mission {
           p.pos.copy(arc.pos);
           p.vel.set(0, 0, 0);
           p.respawnPoint.set(60, 1075, 220);
+          this.game.hyperspace?.trigger(1.08, 0.72);
         } else if (p) {
           p.place(60, 220, yawToMoon, 60);
           p.pos.y = 1075;

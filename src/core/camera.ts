@@ -125,7 +125,10 @@ export class CameraRig {
   /** Smooth chase camera behind a car or ship. */
   chase(pos: THREE.Vector3, fwd: THREE.Vector3, up: THREE.Vector3, back: number, height: number, look: number, dt: number, stiffness = 8) {
     const desired = new THREE.Vector3().copy(pos).addScaledVector(fwd, -back).addScaledVector(up, height);
-    if (!this.chaseInit) { this.chasePos.copy(desired); this.chaseInit = true; }
+    if (!this.chaseInit || this.chasePos.distanceToSquared(desired) > 900) {
+      this.chasePos.copy(desired);
+      this.chaseInit = true;
+    }
     this.chasePos.lerp(desired, 1 - Math.exp(-stiffness * dt));
     const cam = this.camera.position;
     cam.copy(this.chasePos);
@@ -148,7 +151,7 @@ export class CameraRig {
     this.chaseInit = false;
   }
 
-  resetUp() { this.camera.up.set(0, 1, 0); }
+  resetUp() { this.camera.up.set(0, 1, 0); this.chaseInit = false; }
 
   forward(out = new THREE.Vector3()) { return this.camera.getWorldDirection(out); }
 }

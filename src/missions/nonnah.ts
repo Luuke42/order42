@@ -270,7 +270,7 @@ export class NonnahMission {
     }
 
     this.applyAtmosphere();
-    this.game.hyperspace?.trigger(1.35);
+    this.game.hyperspace?.trigger(1.12, 0.72);
     this.radio(
       'intro',
       'RIEEKAN: The captured Lambda shuttle Nonnah went down in the Chorax fog. Find the wreck before the Empire does!',
@@ -283,6 +283,7 @@ export class NonnahMission {
     if (!this.active) return;
     this.active = false;
     this.group.visible = false;
+    this.game.hyperspace?.cancel();
     this.clearBolts();
     this.game.phys.suppressIsland = false;
     this.game.phys.floorOverride = null;
@@ -979,7 +980,7 @@ export class NonnahMission {
       const rx = choraxCenterX(anchorZ);
       const ry = Math.max(WATER_Y, choraxHeightAt(rx, anchorZ)) + 92;
       ship.placeFlying(rx, ry, anchorZ, Math.PI, 114);
-      this.game.hyperspace?.trigger(1.2);
+      this.game.hyperspace?.trigger(1.02, 0.72);
     }
 
     for (const d of this.radarDishes) d.rotation.y += dt * 0.75;
@@ -1234,6 +1235,7 @@ export class NonnahMission {
   }
 
   private updateWingmen(dt: number, playerPos: THREE.Vector3, playerFwd: THREE.Vector3): void {
+    if (this.game.hyperspace?.isInTunnel()) return;
     const right = new THREE.Vector3(-playerFwd.z, 0, playerFwd.x).normalize();
     for (const wm of this.wingmen) {
       // Prioritize TIE Bombers threatening the Nonnah!
