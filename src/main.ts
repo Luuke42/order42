@@ -1,6 +1,7 @@
 import { Game, SpawnKind, TeleportZone } from './game';
 import { loadAvatarAssets } from './entities/avatar';
 import { loadV5RCarAssets } from './entities/v5rCarMesh';
+import { checkForUpdates, getInstalledVersion, triggerUpdateInstall, UpdateInfo } from './core/updater';
 
 (window as unknown as { __MERIDIAN_BOOTED__?: boolean }).__MERIDIAN_BOOTED__ = true;
 
@@ -8,11 +9,17 @@ const status = document.getElementById('loading')!;
 const progWrap = document.getElementById('progressWrap')!;
 const progFill = document.getElementById('progressFill')!;
 const progPct = document.getElementById('progressPct')!;
+const startActions = document.getElementById('startActions')!;
 const startBtn = document.getElementById('startBtn') as HTMLButtonElement;
+const startO66Btn = document.getElementById('startO66Btn') as HTMLButtonElement;
 const overlay = document.getElementById('start')!;
 const pause = document.getElementById('pause')!;
+const missionComplete = document.getElementById('missionComplete')!;
+const mcReplayBtn = document.getElementById('mcReplayBtn') as HTMLButtonElement;
+const mcReturnBtn = document.getElementById('mcReturnBtn') as HTMLButtonElement;
 const padNote = document.getElementById('padStatus')!;
 const menuBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('#pauseMenu .menuBtn'));
+const sandboxOnlyEls = Array.from(document.querySelectorAll<HTMLElement>('#pauseMenu [data-sandbox-only="1"]'));
 
 function setProgress(pct: number, label: string) {
   const clamped = Math.max(0, Math.min(100, Math.round(pct)));
@@ -57,13 +64,17 @@ updatePadStatus();
   (window as unknown as { game: Game }).game = game;
   game.start();
   progWrap.style.display = 'none';
-  startBtn.style.display = 'inline-block';
+  startActions.style.display = 'flex';
 
+  const visibleMenuBtns = () => menuBtns.filter((b) => b.style.display !== 'none');
   let menuIdx = 0;
   const selectMenu = (idx: number) => {
-    menuIdx = ((idx % menuBtns.length) + menuBtns.length) % menuBtns.length;
-    menuBtns.forEach((b, i) => b.classList.toggle('sel', i === menuIdx));
-    menuBtns[menuIdx]?.scrollIntoView({ block: 'nearest' });
+    const vis = visibleMenuBtns();
+    if (!vis.length) return;
+    menuIdx = ((idx % vis.length) + vis.length) % vis.length;
+    menuBtns.forEach((b) => b.classList.remove('sel'));
+    vis[menuIdx]?.classList.add('sel');
+    vis[menuIdx]?.scrollIntoView({ block: 'nearest' });
   };
 
   const resume = () => {
@@ -73,14 +84,46 @@ updatePadStatus();
     }
     overlay.style.display = 'none';
     pause.style.display = 'none';
+    missionComplete.style.display = 'none';
     game.started = true;
     game.setPaused(false);
   };
 
+  const btnOrder66 = document.getElementById('btnOrder66');
   const btnSkateMode = document.getElementById('btnSkateMode');
   const btnFlightY = document.getElementById('btnFlightY');
+  const btnTouchCtrl = document.getElementById('btnTouchCtrl');
   const btnMute = document.getElementById('btnMute');
+  const btnUpdate = document.getElementById('btnUpdate');
+  const updateBanner = document.getElementById('updateBanner');
+  const updateText = document.getElementById('updateText');
+  const updateInstallBtn = document.getElementById('updateInstallBtn');
+  let latestUpdate: UpdateInfo | null = null;
+
+  const showUpdatePrompt = (info: UpdateInfo) => {
+    latestUpdate = info;
+    if (info.available && updateBanner && updateText) {
+      updateText.textContent = `OW Research v${info.latestVersion} available (installed: v${info.currentVersion})`;
+      updateBanner.style.display = 'flex';
+      if (btnUpdate) btnUpdate.innerHTML = `Install Update v${info.latestVersion} <span class="key">NEW</span>`;
+      game.hud.toast(`Update v${info.latestVersion} available — open Menu to install`, '#ffd84f');
+    }
+  };
+  updateInstallBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (latestUpdate) triggerUpdateInstall(latestUpdate);
+  });
+  // Silent startup auto-update check against GitHub Releases
+  checkForUpdates().then(showUpdatePrompt).catch(() => {});
+
   const syncMenuLabels = () => {
+    const inO66 = !!game.order66?.active;
+    sandboxOnlyEls.forEach((el) => { el.style.display = inO66 ? 'none' : ''; });
+    if (btnOrder66) {
+      btnOrder66.innerHTML = inO66
+        ? '🏝 Return to Meridian Isle (Open World) <span class="key">MAP 1</span>'
+        : '🔥 Map 2: Order 66 — Escape to the Ice Moon <span class="key">STORY</span>';
+    }
     const isOne = (game.skate as unknown as { controlScheme?: string }).controlScheme === 'skate3';
     if (btnSkateMode) {
       btnSkateMode.innerHTML = isOne
@@ -92,15 +135,28 @@ updatePadStatus();
         ? 'Flight Pitch: Inverted <span class="key">Y-Axis</span>'
         : 'Flight Pitch: Normal <span class="key">Y-Axis</span>';
     }
+    if (btnTouchCtrl) {
+      const m = game.input.touchControlsMode;
+      btnTouchCtrl.innerHTML = `Touch Controls: ${m === 'on' ? 'On' : m === 'off' ? 'Off' : 'Auto'} <span class="key">Mobile</span>`;
+    }
     if (btnMute) {
       btnMute.innerHTML = game.audio.muted
         ? 'Audio: Muted <span class="key">N</span>'
         : 'Audio: On <span class="key">N</span>';
     }
+    if (btnUpdate && !latestUpdate?.available) {
+      btnUpdate.innerHTML = `Check for App Update <span class="key">v${getInstalledVersion()}</span>`;
+    }
   };
 
   const runAction = (act: string) => {
     if (act === 'resume') { resume(); return; }
+    if (act === 'toggleOrder66') {
+      if (game.order66?.active) game.returnToMeridianIsle();
+      else game.startOrder66Mission();
+      resume();
+      return;
+    }
     if (act.startsWith('spawn:')) {
       game.spawnNear(act.slice(6) as SpawnKind);
       resume();
@@ -123,6 +179,28 @@ updatePadStatus();
       syncMenuLabels();
       return;
     }
+    if (act === 'touchCtrl') {
+      const cur = game.input.touchControlsMode;
+      game.input.touchControlsMode = cur === 'auto' ? 'on' : cur === 'on' ? 'off' : 'auto';
+      game.hud.toast(`Touch controls: ${game.input.touchControlsMode.toUpperCase()}`, '#7fd8ff');
+      syncMenuLabels();
+      return;
+    }
+    if (act === 'checkUpdate') {
+      if (latestUpdate?.available) {
+        triggerUpdateInstall(latestUpdate);
+        return;
+      }
+      if (btnUpdate) btnUpdate.innerHTML = 'Checking GitHub Releases… <span class="key">…</span>';
+      checkForUpdates().then((info) => {
+        showUpdatePrompt(info);
+        if (!info.available) {
+          game.hud.toast(`OW Research v${info.currentVersion} is up to date`, '#70ffaa');
+          syncMenuLabels();
+        }
+      });
+      return;
+    }
     if (act === 'mute') {
       game.audio.setMuted(!game.audio.muted);
       syncMenuLabels();
@@ -132,8 +210,11 @@ updatePadStatus();
     if (act === 'map') { resume(); game.hud.toggleMap(); return; }
   };
 
-  menuBtns.forEach((btn, i) => {
-    btn.addEventListener('mouseenter', () => selectMenu(i));
+  menuBtns.forEach((btn) => {
+    btn.addEventListener('mouseenter', () => {
+      const idx = visibleMenuBtns().indexOf(btn);
+      if (idx >= 0) selectMenu(idx);
+    });
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       runAction(btn.dataset.act || 'resume');
@@ -141,6 +222,10 @@ updatePadStatus();
   });
 
   game.onStartRequest = resume;
+  game.onMissionComplete = () => {
+    game.input.exitLock();
+    missionComplete.style.display = 'flex';
+  };
   game.onPauseChange = (isPaused) => {
     pause.style.display = game.started && isPaused ? 'flex' : 'none';
     if (isPaused) { syncMenuLabels(); selectMenu(0); }
@@ -148,10 +233,22 @@ updatePadStatus();
   game.onPauseNav = (dir, confirm, cancel) => {
     if (cancel) { resume(); return; }
     if (dir !== 0) selectMenu(menuIdx + dir);
-    if (confirm) runAction(menuBtns[menuIdx]?.dataset.act || 'resume');
+    if (confirm) runAction(visibleMenuBtns()[menuIdx]?.dataset.act || 'resume');
   };
 
   startBtn.addEventListener('click', resume);
+  startO66Btn.addEventListener('click', () => {
+    game.startOrder66Mission();
+    resume();
+  });
+  mcReplayBtn.addEventListener('click', () => {
+    game.startOrder66Mission();
+    resume();
+  });
+  mcReturnBtn.addEventListener('click', () => {
+    game.returnToMeridianIsle();
+    resume();
+  });
   // Clicking the dark backdrop around the pause card resumes cleanly
   pause.addEventListener('click', (e) => { if (e.target === pause) resume(); });
 

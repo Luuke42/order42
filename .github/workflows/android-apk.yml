@@ -1,0 +1,118 @@
+name: Build & Release OW Research Android APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies & build web bundle
+        run: |
+          npm ci
+          npm run build
+
+      - name: Read app version
+        id: ver
+        run: |
+          PKG_VER=$(node -p "require('./package.json').version")
+          RUN_NUM="${{ github.run_number }}"
+          TAG="v${PKG_VER}.${RUN_NUM}"
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+          fi
+          CLEAN_VER="${TAG#v}"
+          echo "version=${CLEAN_VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "code=${RUN_NUM}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare Android web assets & app icons
+        run: |
+          rm -rf android/app/src/main/assets/www
+          mkdir -p android/app/src/main/assets/www
+          cp -r dist/* android/app/src/main/assets/www/
+          for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+            mkdir -p "android/app/src/main/res/${dir}"
+            cp public/icons/icon-512.png "android/app/src/main/res/${dir}/ic_launcher.png"
+            cp public/icons/icon-512.png "android/app/src/main/res/${dir}/ic_launcher_round.png"
+          done
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Decode signing keystore (optional secret) or generate ephemeral release keystore
+        id: sign
+        run: |
+          KS_PATH="${{ runner.temp }}/owresearch.keystore"
+          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$KS_PATH"
+          else
+            keytool -genkeypair -v -storetype PKCS12 -keystore "$KS_PATH" \
+              -alias owresearch -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass owresearch -keypass owresearch \
+              -dname "CN=OW Research, OU=OpenWorld, O=OWResearch, L=Web, S=Web, C=DE"
+          fi
+          echo "keystore=${KS_PATH}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Android Release APK
+        working-directory: android
+        env:
+          APP_VERSION: ${{ steps.ver.outputs.version }}
+          APP_VERSION_CODE: ${{ steps.ver.outputs.code }}
+          ANDROID_KEYSTORE_PATH: ${{ steps.sign.outputs.keystore }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'owresearch' }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'owresearch' }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'owresearch' }}
+        run: gradle assembleRelease --no-daemon
+
+      - name: Package release artifacts
+        run: |
+          mkdir -p release-out
+          cp android/app/build/outputs/apk/release/app-release.apk "release-out/OW-Research-${{ steps.ver.outputs.tag }}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "release-out/OW-Research.apk"
+          cat > release-out/version.json <<EOF
+          {
+            "name": "OW Research",
+            "version": "${{ steps.ver.outputs.version }}",
+            "tag": "${{ steps.ver.outputs.tag }}",
+            "versionCode": ${{ steps.ver.outputs.code }},
+            "apk": "OW-Research.apk"
+          }
+          EOF
+
+      - name: Publish GitHub Release with APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: OW Research ${{ steps.ver.outputs.tag }}
+          body: |
+            Automated Android APK build for **OW Research** (`${{ steps.ver.outputs.tag }}`).
+            Install `OW-Research.apk` on Android (or update directly from inside the app via Auto-Update).
+          files: |
+            release-out/OW-Research.apk
+            release-out/OW-Research-${{ steps.ver.outputs.tag }}.apk
+            release-out/version.json
+          make_latest: true

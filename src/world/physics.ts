@@ -16,6 +16,11 @@ export class Physics {
   obbs: OBB[] = [];
   walkables: THREE.Mesh[] = [];
   rails: Rail[] = [];
+  /** Optional alternate-map hooks (e.g. Order 66 story mission). */
+  suppressIsland = false;
+  extraObbs: OBB[] = [];
+  extraWalkables: THREE.Mesh[] = [];
+  floorOverride: ((x: number, z: number, fromY: number) => number | null) | null = null;
   constructor(public terrain: Terrain) {}
 
   addOBB(cx: number, cz: number, hx: number, hz: number, yaw: number, minY: number, maxY: number) {
@@ -25,6 +30,30 @@ export class Physics {
 
   /** Highest support surface under (x,z) starting the downward probe at fromY. */
   ground(x: number, z: number, fromY: number, out: GroundHit = { h: 0, normal: new THREE.Vector3(), structure: false }): GroundHit {
+    if (this.suppressIsland && this.floorOverride) {
+      const oh = this.floorOverride(x, z, fromY);
+      const th = oh ?? 0;
+      out.h = th;
+      out.structure = true;
+      out.normal.set(0, 1, 0);
+      if (this.extraWalkables.length && fromY > th) {
+        _o.set(x, fromY, z);
+        _ray.set(_o, _dn);
+        _ray.far = fromY - th + 0.05;
+        const hits = _ray.intersectObjects(this.extraWalkables, false);
+        if (hits.length) {
+          const hit = hits[0];
+          if (hit.point.y > th && hit.face) {
+            out.h = hit.point.y;
+            out.structure = true;
+            _nm.getNormalMatrix(hit.object.matrixWorld);
+            out.normal.copy(hit.face.normal).applyMatrix3(_nm).normalize();
+            if (out.normal.y < 0) out.normal.negate();
+          }
+        }
+      }
+      return out;
+    }
     const th = this.terrain.heightAt(x, z);
     out.h = th;
     out.structure = false;
@@ -49,7 +78,10 @@ export class Physics {
   }
 
   /** Terrain + water, ignoring structures (cheap; used by flying things). */
-  floorAt(x: number, z: number) {
+  floorAt(x: number, z: number, fromY = 600) {
+    if (this.suppressIsland && this.floorOverride) {
+      return this.floorOverride(x, z, fromY) ?? 0;
+    }
     return Math.max(this.terrain.heightAt(x, z), WATER_LEVEL);
   }
 
@@ -61,7 +93,8 @@ export class Physics {
   pushOut(p: THREE.Vector3, r: number, ht: number, step: number, outNormal?: THREE.Vector3): boolean {
     let hit = false;
     if (outNormal) outNormal.set(0, 0, 0);
-    for (const b of this.obbs) {
+    const list = this.suppressIsland ? this.extraObbs : this.obbs;
+    for (const b of list) {
       if (p.y >= b.maxY - step || p.y + ht <= b.minY) continue;
       const dx = p.x - b.cx, dz = p.z - b.cz;
       const reach = Math.max(b.hx, b.hz) + r;
@@ -95,7 +128,8 @@ export class Physics {
 
   /** True if point is inside any OBB (used by fast movers for crash detection). */
   insideOBB(p: THREE.Vector3, margin = 0): boolean {
-    for (const b of this.obbs) {
+    const list = this.suppressIsland ? this.extraObbs : this.obbs;
+    for (const b of list) {
       if (p.y > b.maxY + margin || p.y < b.minY - margin) continue;
       const dx = p.x - b.cx, dz = p.z - b.cz;
       const lx = dx * b.cos - dz * b.sin, lz = dx * b.sin + dz * b.cos;

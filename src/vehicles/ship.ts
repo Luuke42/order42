@@ -11,13 +11,14 @@ import {
   buildYWingMesh,
   FoilPivot,
 } from '../entities/shipMeshes';
+import { buildArc170Mesh } from '../entities/arc170Mesh';
 
 export interface LockableTarget {
   pos: THREE.Vector3;
   alive: boolean;
 }
 
-export type ShipVariant = 'starfighter' | 'awing' | 'tie_interceptor' | 'ywing' | 'tie_bomber';
+export type ShipVariant = 'starfighter' | 'awing' | 'tie_interceptor' | 'ywing' | 'tie_bomber' | 'arc170';
 
 interface ShipSpec {
   name: string;
@@ -72,6 +73,13 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     maxShields: 60, shieldRegen: 18, maxHull: 160,
     fireCD: 0.13, heatPerShot: 0.05, laserColor: 0x3eff5c, laserDmg: 13, missileCD: 1.6,
     camDist: 14.0, camHeight: 3.8,
+  },
+  arc170: {
+    name: 'ARC-170 Starfighter',
+    cruiseMin: 36, cruiseSpan: 108, boostSpeed: 222, agility: 0.96,
+    maxShields: 125, shieldRegen: 14, maxHull: 130,
+    fireCD: 0.11, heatPerShot: 0.048, laserColor: 0xff463c, laserDmg: 14, missileCD: 2.2,
+    camDist: 16.5, camHeight: 4.2,
   },
 };
 
@@ -146,6 +154,7 @@ export class Ship {
       variant === 'tie_interceptor' ? buildTieInterceptorMesh({ eliteStripe: false }) :
       variant === 'ywing' ? buildYWingMesh() :
       variant === 'tie_bomber' ? buildTieBomberMesh() :
+      variant === 'arc170' ? buildArc170Mesh() :
       buildXWingMesh();
 
     this.model = built.model;
@@ -182,16 +191,16 @@ export class Ship {
     this.sync();
   }
 
-  /** Relocate this ship landed at (x, z, yaw) — used by the Debug Spawner. */
-  placeLanded(x: number, z: number, yaw: number) {
-    const g = this.game.phys.ground(x, z, 500, _g);
+  /** Relocate this ship landed at (x, z, yaw) — used by the Debug Spawner & Missions. */
+  placeLanded(x: number, z: number, yaw: number, fromY = 500) {
+    const g = this.game.phys.ground(x, z, fromY, _g);
     this.occupied = false;
     this.state = 'landed'; this.speed = 0; this.throttle = 0.4;
     this.hull = this.spec.maxHull; this.shields = this.spec.maxShields; this.heat = 0; this.boost = 100;
     this.boosting = false; this.boostVis = 0; this.muzzleFlashT.fill(0);
     this.sfoilTarget = 0; this.sfoilOpen = 0;
     this.applyFoils();
-    this.pos.set(x, Math.max(g.h, WATER_LEVEL) + this.gearHeight, z);
+    this.pos.set(x, (this.game.phys.suppressIsland ? g.h : Math.max(g.h, WATER_LEVEL)) + this.gearHeight, z);
     this.q.setFromAxisAngle(UP, yaw);
     this.group.visible = true;
     this.sync();
@@ -220,7 +229,7 @@ export class Ship {
 
   get forward() { return _v.set(0, 0, 1).applyQuaternion(this.q).clone(); }
   get up() { return _v.set(0, 1, 0).applyQuaternion(this.q).clone(); }
-  get altitude() { return this.pos.y - this.game.phys.floorAt(this.pos.x, this.pos.z); }
+  get altitude() { return this.pos.y - this.game.phys.floorAt(this.pos.x, this.pos.z, this.pos.y + 4); }
 
   // ---------------------------------------------------------------- input (per frame)
   pre(dt: number) {
@@ -407,7 +416,7 @@ export class Ship {
       if (this.occupied && Math.random() < 0.01) game.hud.toast('Leaving the area \u2013 turning back', '#ffb060');
     }
     // crashes (terrain/structures, or grazing a capital ship hull in orbit)
-    const floor = game.phys.floorAt(this.pos.x, this.pos.z);
+    const floor = game.phys.floorAt(this.pos.x, this.pos.z, this.pos.y + 4);
     if (this.pos.y < floor + 1.8 || game.phys.insideOBB(this.pos, 1.0)) { this.hull = 0; this.destroy(); return; }
     if (game.space?.inSpace && game.space.shipCollision(this.pos, 3.2)) {
       this.pos.addScaledVector(this.forward, -this.speed * h * 2.5);
@@ -432,10 +441,11 @@ export class Ship {
 
   private fireLaser() {
     this.fireCD = this.spec.fireCD;
-    const count = Math.max(1, this.foilPivots.length || this.muzzleOffsets.length);
+    const useFoilMuzzles = this.foilPivots.length > 0 && this.foilPivots.length === this.muzzleFlashes.length;
+    const count = Math.max(1, useFoilMuzzles ? this.foilPivots.length : this.muzzleOffsets.length);
     this.wing = (this.wing + 1) % count;
     let muzzle: THREE.Vector3;
-    if (this.foilPivots.length > this.wing && this.foilPivots[this.wing].muzzleObj) {
+    if (useFoilMuzzles && this.foilPivots[this.wing].muzzleObj) {
       this.group.updateMatrixWorld(true);
       muzzle = this.foilPivots[this.wing].muzzleObj.getWorldPosition(new THREE.Vector3());
     } else {

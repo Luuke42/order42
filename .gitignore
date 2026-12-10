@@ -6,3 +6,9 @@ dist/assets/*
 *.log
 .DS_Store
 .vscode/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/www/
+android/app/src/main/res/mipmap-*/
+release-out/

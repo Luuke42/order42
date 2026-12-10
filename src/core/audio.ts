@@ -302,6 +302,19 @@ export class Audio {
     this.noise(this.pinkBuf, 2800 + Math.random() * 1400, 3.2, 0.11, 0.055);
     this.tone('triangle', 920 + Math.random() * 480, 260, 0.06, 0.05);
   }
+  lightningStrike() {
+    if (!this.ctx) return;
+    // Thunderclap boom + high-voltage crackle cascade
+    this.noise(this.brownBuf, 220, 0.7, 0.72, 0.78, undefined, 'lowpass');
+    this.noise(this.pinkBuf, 3200, 2.2, 0.48, 0.24);
+    this.tone('sawtooth', 880, 72, 0.24, 0.34);
+    this.tone('sine', 110, 32, 0.55, 0.55);
+  }
+  forceGripHum() {
+    if (!this.ctx) return;
+    this.tone('sine', 96, 138, 0.14, 0.22);
+    this.noise(this.pinkBuf, 640, 2.0, 0.08, 0.18);
+  }
   repairPulse() {
     if (!this.ctx) return;
     this.tone('sine', 520, 880, 0.065, 0.08);

@@ -1,0 +1,14 @@
+{
+  "name": "OW Research",
+  "short_name": "OW Research",
+  "description": "Open-world 3D behavioral research sandbox — lightsaber combat, skateboarding, GT3 & podracing, and orbital starfighter battles.",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#070a10",
+  "theme_color": "#0c1320",
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

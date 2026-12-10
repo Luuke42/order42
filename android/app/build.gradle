@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application'
+}
+
+def appVersionName = System.getenv("APP_VERSION") ?: "0.5.0"
+def appVersionCode = (System.getenv("APP_VERSION_CODE") ?: "5").toInteger()
+
+android {
+    namespace 'io.github.lukasroeseler.owresearch'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "io.github.lukasroeseler.owresearch"
+        minSdk 26
+        targetSdk 34
+        versionCode appVersionCode
+        versionName appVersionName
+    }
+
+    signingConfigs {
+        release {
+            def ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+            if (ksPath != null && file(ksPath).exists()) {
+                storeFile file(ksPath)
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: "owresearch"
+                keyAlias System.getenv("ANDROID_KEY_ALIAS") ?: "owresearch"
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD") ?: "owresearch"
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            def ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+            if (ksPath != null && file(ksPath).exists()) {
+                signingConfig signingConfigs.release
+            } else {
+                signingConfig signingConfigs.debug
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.11.0'
+    implementation 'androidx.core:core:1.13.1'
+}

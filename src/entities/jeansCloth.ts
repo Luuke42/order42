@@ -5,16 +5,16 @@ import { toonGradient } from '../core/toon';
 const RADIAL = 10;
 const ROWS = 9;
 const VERTS_PER_LEG = RADIAL * ROWS; // 90 vertices per leg (180 total)
-const PINNED_ROW = 3; // Rows 0..3 kinematic thigh->knee, Rows 4..8 free Verlet cloth
-const SOLVER_ITERS = 3;
+const PINNED_ROW = 3; // Rows 0..3 kinematic thigh->knee, Rows 4..8 live shin cylinder + Verlet cloth displacement
+const SMOOTH_ITERS = 2;
 const MAX_DT = 0.033;
 const TELEPORT_DIST = 2.0;
 const REST_HIP_SPAN = 0.1733; // |thighL - thighR| on 1.78 m scaled UAL mannequin
 
 // Kinematic fractions along thighPos -> shinPos for Rows 0..3
 const KINEMATIC_THIGH_T = [0.12, 0.41, 0.71, 1.0] as const;
-// Rest fractions along shinPos -> footPos for free Rows 4..8
-const FREE_SHIN_T = [0.19, 0.38, 0.57, 0.76, 0.94] as const;
+// Live anatomical cylinder fractions along shinPos -> footPos for Rows 4..8
+const SHIN_ROW_T = [0.20, 0.40, 0.60, 0.80, 0.96] as const;
 
 // Radii from Row 0 (upper thigh) -> Row 3 (knee) -> Row 8 (baggy skater cuff)
 // Note: Row 0 uses slightly slimmer lateral X radius (0.079 m) so it tucks 100% cleanly inside the pelvis yoke.
@@ -22,12 +22,21 @@ const ROW_RADII = [0.098, 0.099, 0.097, 0.098, 0.102, 0.105, 0.107, 0.106, 0.104
 const THIGH_FWD_OFFSET = [0.006, 0.012, 0.014, 0.010] as const;
 const THIGH_OUT_OFFSET = [0.0, 0.006, 0.005, 0.002] as const;
 
-const BASE_VERTICAL_REST = 0.0785; // ~0.393 m lower leg drape across 5 segments
-const SHIN_CAPSULE_RADIUS = 0.074;
-const SHIN_CAPSULE_MARGIN = 0.012;
+const SHIN_CAPSULE_RADIUS = 0.072;
+const SHIN_CAPSULE_MARGIN = 0.010;
+const MAX_BASE_ACCEL = 58.0;
 
-const RING_SIN_1 = Math.sin(Math.PI / RADIAL);
-const RING_SIN_3 = Math.sin((3 * Math.PI) / RADIAL);
+/**
+ * Smooth anatomical posterior calf offset along `shinPos -> footPos` (`t` in `[0, 1]`):
+ * - `0` near the kneecap (`t <= 0.08`) so the patella has full anterior clearance,
+ * - peaks at `~0.032 m` backward across the calf belly (`t ~ 0.35..0.55`),
+ * - tapers back toward the ankle (`t = 0.96`).
+ */
+function shinCalfBackShift(t: number): number {
+  if (t <= 0.08) return 0;
+  const u = (t - 0.08) / 0.92;
+  return Math.sin(Math.PI * Math.pow(u, 0.85)) * 0.032;
+}
 
 // Precomputed unit circle table around leg frame
 const COS_TABLE = new Float32Array(RADIAL);
@@ -372,13 +381,23 @@ interface LegCloth {
   mesh: THREE.Mesh;
   geo: THREE.BufferGeometry;
   posAttr: THREE.BufferAttribute;
-  positions: Float32Array; // 90 * 3
-  prevPositions: Float32Array; // 90 * 3
+  positions: Float32Array; // 90 * 3 final rendered world positions
+  basePositions: Float32Array; // 90 * 3 live anatomical cylinder ring positions
+  prevBasePositions: Float32Array; // 90 * 3 previous frame base positions
+  baseVel: Float32Array; // 90 * 3 smoothed bone base ring velocity
+  disp: Float32Array; // 90 * 3 world-space Verlet cloth displacement offsets
+  prevDisp: Float32Array; // 90 * 3 previous frame displacement offsets
+  scratchDisp: Float32Array; // 90 * 3 scratch buffer for symmetric neighbor smoothing
 }
 
 function createLegCloth(side: 'L' | 'R', mat: THREE.Material): LegCloth {
   const positions = new Float32Array(VERTS_PER_LEG * 3);
-  const prevPositions = new Float32Array(VERTS_PER_LEG * 3);
+  const basePositions = new Float32Array(VERTS_PER_LEG * 3);
+  const prevBasePositions = new Float32Array(VERTS_PER_LEG * 3);
+  const baseVel = new Float32Array(VERTS_PER_LEG * 3);
+  const disp = new Float32Array(VERTS_PER_LEG * 3);
+  const prevDisp = new Float32Array(VERTS_PER_LEG * 3);
+  const scratchDisp = new Float32Array(VERTS_PER_LEG * 3);
   const uvs = new Float32Array(VERTS_PER_LEG * 2);
 
   for (let r = 0; r < ROWS; r++) {
@@ -423,7 +442,19 @@ function createLegCloth(side: 'L' | 'R', mat: THREE.Material): LegCloth {
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
 
-  return { side, mesh, geo, posAttr, positions, prevPositions };
+  return {
+    side,
+    mesh,
+    geo,
+    posAttr,
+    positions,
+    basePositions,
+    prevBasePositions,
+    baseVel,
+    disp,
+    prevDisp,
+    scratchDisp,
+  };
 }
 
 /**
@@ -445,7 +476,6 @@ export class DenimJeans {
 
   private readonly prevHipsPos = new THREE.Vector3();
   private readonly smoothedVel = new THREE.Vector3();
-  private readonly advectDelta = new THREE.Vector3();
 
   // Preallocated scratch math objects for zero-GC per-frame updates
   private readonly _hipsPos = new THREE.Vector3();
@@ -590,7 +620,6 @@ export class DenimJeans {
     const scale = this.computePelvisPose();
     this.prevHipsPos.copy(this._hipsPos);
     this.smoothedVel.set(0, 0, 0);
-    this.advectDelta.set(0, 0, 0);
     this.updateLeg(this.legs.L, this._thighL, 0, scale, true);
     this.updateLeg(this.legs.R, this._thighR, 0, scale, true);
     this.needsReset = false;
@@ -608,7 +637,7 @@ export class DenimJeans {
       return;
     }
 
-    this.avatar.hips.updateWorldMatrix(true, true);
+    this.avatar.root.updateMatrixWorld(true);
     const scale = this.computePelvisPose();
 
     const clampedDt = Math.min(Math.max(dt, 0), MAX_DT);
@@ -618,7 +647,6 @@ export class DenimJeans {
     if (this.needsReset || moveDist > TELEPORT_DIST) {
       this.prevHipsPos.copy(this._hipsPos);
       this.smoothedVel.set(0, 0, 0);
-      this.advectDelta.set(0, 0, 0);
       this.updateLeg(this.legs.L, this._thighL, 0, scale, true);
       this.updateLeg(this.legs.R, this._thighR, 0, scale, true);
       this.needsReset = false;
@@ -627,7 +655,7 @@ export class DenimJeans {
 
     if (clampedDt > 1e-5) {
       this.time += clampedDt;
-      // Instantaneous hips velocity blended smoothly for aerodynamic billow
+      // Instantaneous hips velocity blended smoothly for aerodynamic wind billow
       const instVx = moveDelta.x / clampedDt;
       const instVy = moveDelta.y / clampedDt;
       const instVz = moveDelta.z / clampedDt;
@@ -635,17 +663,6 @@ export class DenimJeans {
       this.smoothedVel.x += (instVx - this.smoothedVel.x) * blend;
       this.smoothedVel.y += (instVy - this.smoothedVel.y) * blend;
       this.smoothedVel.z += (instVz - this.smoothedVel.z) * blend;
-
-      // Partial reference-frame advection keeps high-speed motion (Flash super-speed / Speeder Bike)
-      // completely free of taffy stretching while preserving natural world-space swing & aerodynamic billow
-      const maxWorldLag = 0.042 * scale;
-      let carry = 0.52;
-      if (moveDist > maxWorldLag) {
-        carry = Math.max(carry, 1 - maxWorldLag / moveDist);
-      }
-      this.advectDelta.copy(moveDelta).multiplyScalar(carry);
-    } else {
-      this.advectDelta.set(0, 0, 0);
     }
 
     this.prevHipsPos.copy(this._hipsPos);
@@ -741,7 +758,7 @@ export class DenimJeans {
     this._shinFront.normalize();
     this._shinLeft.crossVectors(this._shinFront, this._shinDown).normalize();
 
-    // 3. Mitered knee joint frame at Row 3 so 90-deg crouches & Speeder Bike sitting fold cleanly
+    // 3. Mitered knee joint frame at Row 3 so 90-deg+ skate crouches & Speeder Bike sitting fold cleanly
     this._kneeDown.addVectors(this._thighDown, this._shinDown);
     if (this._kneeDown.lengthSq() < 1e-5) this._kneeDown.copy(this._thighDown);
     else this._kneeDown.normalize();
@@ -750,25 +767,39 @@ export class DenimJeans {
     else this._kneeFront.normalize();
     this._kneeLeft.crossVectors(this._kneeFront, this._kneeDown).normalize();
 
-    const pos = leg.positions;
-    const prev = leg.prevPositions;
+    const cosKnee = THREE.MathUtils.clamp(this._thighDown.dot(this._shinDown), -0.6, 1.0);
+    const cosHalfKnee = Math.sqrt(Math.max(0.2, (1 + cosKnee) * 0.5));
+    const kneeMiterZ = Math.min(1 / cosHalfKnee, 1.30);
+    const kneeFwdExtra = (1 - cosHalfKnee) * 0.022 * scale;
 
-    // 4. Kinematic upper-thigh -> knee rings (Rows 0..3)
+    const pos = leg.positions;
+    const basePos = leg.basePositions;
+    const prevBasePos = leg.prevBasePositions;
+    const baseVel = leg.baseVel;
+    const disp = leg.disp;
+    const prevDisp = leg.prevDisp;
+    const scratch = leg.scratchDisp;
+
+    // 4a. Live anatomical cylinder rings for Rows 0..3 along thighPos -> shinPos
     for (let r = 0; r <= PINNED_ROW; r++) {
       const t = KINEMATIC_THIGH_T[r];
-      const radZ = ROW_RADII[r] * scale;
+      const isKnee = r === PINNED_ROW;
+      const radZ = ROW_RADII[r] * scale * (isKnee ? kneeMiterZ : 1.0);
       // Row 0 uses slimmer lateral X radius (0.079 m) so it nests seamlessly inside the pelvis yoke
       const radX = (r === 0 ? 0.079 : ROW_RADII[r]) * scale;
       const fwdOff = THIGH_FWD_OFFSET[r] * scale;
       const outOff = THIGH_OUT_OFFSET[r] * scale * outwardSign;
 
-      const axisLeft = r === PINNED_ROW ? this._kneeLeft : this._thighLeft;
-      const axisFront = r === PINNED_ROW ? this._kneeFront : this._thighFront;
+      const axisLeft = isKnee ? this._kneeLeft : this._thighLeft;
+      const axisFront = isKnee ? this._kneeFront : this._thighFront;
 
       this._ringCenter
         .lerpVectors(thighPos, this._shinPos, t)
         .addScaledVector(this._thighFront, fwdOff)
         .addScaledVector(this._thighLeft, outOff);
+      if (isKnee && kneeFwdExtra > 0) {
+        this._ringCenter.addScaledVector(this._kneeFront, kneeFwdExtra);
+      }
 
       const rowBase = r * RADIAL;
       for (let j = 0; j < RADIAL; j++) {
@@ -779,56 +810,86 @@ export class DenimJeans {
         const pz = this._ringCenter.z + axisLeft.z * c + axisFront.z * s;
 
         const o = (rowBase + j) * 3;
+        basePos[o] = px;
+        basePos[o + 1] = py;
+        basePos[o + 2] = pz;
+        prevBasePos[o] = px;
+        prevBasePos[o + 1] = py;
+        prevBasePos[o + 2] = pz;
         pos[o] = px;
         pos[o + 1] = py;
         pos[o + 2] = pz;
-        prev[o] = px;
-        prev[o + 1] = py;
-        prev[o + 2] = pz;
+        disp[o] = 0;
+        disp[o + 1] = 0;
+        disp[o + 2] = 0;
+        prevDisp[o] = 0;
+        prevDisp[o + 1] = 0;
+        prevDisp[o + 2] = 0;
       }
     }
 
-    // 5. Snap free Verlet rows (Rows 4..8) cleanly to rest pose on reset / teleport
+    // 4b. Live anatomical cylinder rings for Rows 4..8 along shinPos -> footPos
+    for (let r = PINNED_ROW + 1; r < ROWS; r++) {
+      const t = SHIN_ROW_T[r - (PINNED_ROW + 1)];
+      const rad = ROW_RADII[r] * scale;
+      const calfBackOffset = shinCalfBackShift(t) * scale;
+
+      this._ringCenter
+        .lerpVectors(this._shinPos, this._footPos, t)
+        .addScaledVector(this._shinFront, -calfBackOffset);
+
+      const rowBase = r * RADIAL;
+      for (let j = 0; j < RADIAL; j++) {
+        const c = COS_TABLE[j] * rad;
+        const s = SIN_TABLE[j] * rad;
+        const o = (rowBase + j) * 3;
+        basePos[o] = this._ringCenter.x + this._shinLeft.x * c + this._shinFront.x * s;
+        basePos[o + 1] = this._ringCenter.y + this._shinLeft.y * c + this._shinFront.y * s;
+        basePos[o + 2] = this._ringCenter.z + this._shinLeft.z * c + this._shinFront.z * s;
+      }
+    }
+
+    // 5. Snap displacement offsets cleanly to 0 on reset / teleport
     if (snapToRest) {
       for (let r = PINNED_ROW + 1; r < ROWS; r++) {
-        const t = FREE_SHIN_T[r - (PINNED_ROW + 1)];
-        const rad = ROW_RADII[r] * scale;
-        const calfBackOffset = Math.sin(Math.PI * t) * 0.022 * scale;
-
-        this._ringCenter
-          .lerpVectors(this._shinPos, this._footPos, t)
-          .addScaledVector(this._shinFront, -calfBackOffset);
-
         const rowBase = r * RADIAL;
         for (let j = 0; j < RADIAL; j++) {
-          const c = COS_TABLE[j] * rad;
-          const s = SIN_TABLE[j] * rad;
-          const px = this._ringCenter.x + this._shinLeft.x * c + this._shinFront.x * s;
-          const py = this._ringCenter.y + this._shinLeft.y * c + this._shinFront.y * s;
-          const pz = this._ringCenter.z + this._shinLeft.z * c + this._shinFront.z * s;
-
           const o = (rowBase + j) * 3;
-          pos[o] = px;
-          pos[o + 1] = py;
-          pos[o + 2] = pz;
-          prev[o] = px;
-          prev[o + 1] = py;
-          prev[o + 2] = pz;
+          const bx = basePos[o];
+          const by = basePos[o + 1];
+          const bz = basePos[o + 2];
+          prevBasePos[o] = bx;
+          prevBasePos[o + 1] = by;
+          prevBasePos[o + 2] = bz;
+          pos[o] = bx;
+          pos[o + 1] = by;
+          pos[o + 2] = bz;
+          baseVel[o] = 0;
+          baseVel[o + 1] = 0;
+          baseVel[o + 2] = 0;
+          disp[o] = 0;
+          disp[o + 1] = 0;
+          disp[o + 2] = 0;
+          prevDisp[o] = 0;
+          prevDisp[o + 1] = 0;
+          prevDisp[o + 2] = 0;
         }
       }
 
       leg.posAttr.needsUpdate = true;
       leg.geo.computeVertexNormals();
       leg.geo.boundingSphere!.center.copy(this._shinPos);
-      leg.geo.boundingSphere!.radius = 0.9 * scale;
+      leg.geo.boundingSphere!.radius = 0.95 * scale;
       return;
     }
 
-    // 6. Live Verlet physics integration for Rows 4..8
+    // 6. Real-time Verlet Cloth Displacement Physics layered ON TOP of live bone cylinder (Rows 4..8)
     if (dt > 1e-5) {
       const dtSq = dt * dt;
-      const dtRatio = THREE.MathUtils.clamp(dt / this.prevDt, 0.7, 1.3);
-      const damping = 0.962 * dtRatio;
+      const invDt = 1 / dt;
+      const dtRatio = THREE.MathUtils.clamp(dt / this.prevDt, 0.7, 1.35);
+      const damping = dtRatio * Math.exp(-7.2 * dt);
+      const velBlend = 1 - Math.exp(-dt * 22);
 
       const speed = this.smoothedVel.length();
       if (speed > 1e-4) {
@@ -837,289 +898,285 @@ export class DenimJeans {
         this._velDir.set(0, 0, 0);
       }
 
-      // Aerodynamic drag opposing character movement + dynamic flutter
-      const baseDrag = Math.min(speed * 1.45, 19.5);
-      const puffAmp = Math.min(speed * 0.24, 3.2);
-      const liftAmp = Math.min(speed * 0.15, 2.1);
-      const flutterAmp = 0.16 + Math.min(speed * 0.44, 6.4);
-      const flutterFreq = 9.5 + Math.min(speed * 0.85, 18.0);
+      // Wind billowing opposing character velocity + radial cuff inflation & travelling fabric wave flutter
+      const baseDrag = Math.min(speed * 0.66, 8.8);
+      const puffAmp = Math.min(speed * 0.24, 2.6);
+      const flutterAmp = 0.35 + Math.min(speed * 0.58, 7.2);
+      const flutterFreq = 9.5 + Math.min(speed * 0.9, 17.5);
       const sidePhase = leg.side === 'L' ? 0.0 : 1.7;
 
-      const advX = this.advectDelta.x;
-      const advY = this.advectDelta.y;
-      const advZ = this.advectDelta.z;
-
       for (let r = PINNED_ROW + 1; r < ROWS; r++) {
-        const cuffWeight = 0.46 + (r - PINNED_ROW) * 0.135; // looser billow toward ankle cuff
+        const rowStep = r - PINNED_ROW; // 1..5 from upper shin -> ankle cuff
+        const cuffWeight = 0.45 + rowStep * 0.14;
+        // Stiffer restoring spring near knee Row 4, softer toward ankle cuff Row 8 so hem moves freely
+        const stiffness = 365 - rowStep * 51;
         const dragMag = baseDrag * cuffWeight;
+        const gravY = -2.5 * cuffWeight;
+        const inertiaGain = 0.44 * cuffWeight;
+        const localAirDrag = 0.55 * cuffWeight;
         const rowBase = r * RADIAL;
-        // Soft shin-guide target keeps loose cuffs wrapped around deeply bent knees/shins while preserving full cloth sway & wind billow!
-        const shinT = FREE_SHIN_T[r - (PINNED_ROW + 1)];
-        const goalRad = ROW_RADII[r] * scale;
-        const guideK = (46 - (r - PINNED_ROW) * 6.5);
-        this._ringCenter.lerpVectors(this._shinPos, this._footPos, shinT);
 
         for (let j = 0; j < RADIAL; j++) {
           const o = (rowBase + j) * 3;
 
-          const px = pos[o] + advX;
-          const py = pos[o + 1] + advY;
-          const pz = pos[o + 2] + advZ;
+          // Bone base ring velocity & acceleration (imparts real inertial kick on leg swings, flips & landings)
+          const instBvx = (basePos[o] - prevBasePos[o]) * invDt;
+          const instBvy = (basePos[o + 1] - prevBasePos[o + 1]) * invDt;
+          const instBvz = (basePos[o + 2] - prevBasePos[o + 2]) * invDt;
+          prevBasePos[o] = basePos[o];
+          prevBasePos[o + 1] = basePos[o + 1];
+          prevBasePos[o + 2] = basePos[o + 2];
 
-          const pvx = prev[o] + advX;
-          const pvy = prev[o + 1] + advY;
-          const pvz = prev[o + 2] + advZ;
+          const oldBvx = baseVel[o];
+          const oldBvy = baseVel[o + 1];
+          const oldBvz = baseVel[o + 2];
+          const newBvx = oldBvx + (instBvx - oldBvx) * velBlend;
+          const newBvy = oldBvy + (instBvy - oldBvy) * velBlend;
+          const newBvz = oldBvz + (instBvz - oldBvz) * velBlend;
+          baseVel[o] = newBvx;
+          baseVel[o + 1] = newBvy;
+          baseVel[o + 2] = newBvz;
 
-          const vx = (px - pvx) * damping;
-          const vy = (py - pvy) * damping;
-          const vz = (pz - pvz) * damping;
+          let bax = (newBvx - oldBvx) * invDt;
+          let bay = (newBvy - oldBvy) * invDt;
+          let baz = (newBvz - oldBvz) * invDt;
+          const baSq = bax * bax + bay * bay + baz * baz;
+          if (baSq > MAX_BASE_ACCEL * MAX_BASE_ACCEL) {
+            const s = MAX_BASE_ACCEL / Math.sqrt(baSq);
+            bax *= s;
+            bay *= s;
+            baz *= s;
+          }
 
-          // Outward radial unit direction in current shin plane
+          // Local leg swing relative to torso imparts air drag even when running/kicking in place
+          const relVx = newBvx - this.smoothedVel.x;
+          const relVy = newBvy - this.smoothedVel.y;
+          const relVz = newBvz - this.smoothedVel.z;
+
+          // Outward radial unit vector in live shin basis
           const c = COS_TABLE[j];
           const s = SIN_TABLE[j];
           const rx = this._shinLeft.x * c + this._shinFront.x * s;
           const ry = this._shinLeft.y * c + this._shinFront.y * s;
           const rz = this._shinLeft.z * c + this._shinFront.z * s;
 
-          const gx = this._ringCenter.x + rx * goalRad;
-          const gy = this._ringCenter.y + ry * goalRad;
-          const gz = this._ringCenter.z + rz * goalRad;
+          const wave1 = Math.sin(this.time * flutterFreq + j * 1.2566 - r * 0.92 + sidePhase);
+          const wave2 = Math.cos(this.time * (flutterFreq * 1.57) - j * 1.885 + r * 1.15 + sidePhase);
+          const radialForce = (puffAmp + (wave1 + 0.38 * wave2) * flutterAmp) * cuffWeight;
 
-          const wave = Math.sin(this.time * flutterFreq + j * 1.2566 - r * 0.92 + sidePhase);
-          const flutter = wave * flutterAmp * cuffWeight;
+          const dx = disp[o];
+          const dy = disp[o + 1];
+          const dz = disp[o + 2];
 
-          const ax = -this._velDir.x * dragMag + rx * (puffAmp + flutter) + (gx - px) * guideK;
-          const ay = -9.8 - this._velDir.y * dragMag * 0.45 + liftAmp + ry * (puffAmp + flutter) + (gy - py) * guideK;
-          const az = -this._velDir.z * dragMag + rz * (puffAmp + flutter) + (gz - pz) * guideK;
+          const ax =
+            -stiffness * dx -
+            this._velDir.x * dragMag -
+            bax * inertiaGain -
+            relVx * localAirDrag +
+            rx * radialForce;
+          const ay =
+            -stiffness * dy +
+            gravY -
+            this._velDir.y * dragMag * 0.45 -
+            bay * inertiaGain -
+            relVy * localAirDrag * 0.45 +
+            ry * radialForce;
+          const az =
+            -stiffness * dz -
+            this._velDir.z * dragMag -
+            baz * inertiaGain -
+            relVz * localAirDrag +
+            rz * radialForce;
 
-          prev[o] = px;
-          prev[o + 1] = py;
-          prev[o + 2] = pz;
+          const vx = (dx - prevDisp[o]) * damping;
+          const vy = (dy - prevDisp[o + 1]) * damping;
+          const vz = (dz - prevDisp[o + 2]) * damping;
 
-          pos[o] = px + vx + ax * dtSq;
-          pos[o + 1] = py + vy + ay * dtSq;
-          pos[o + 2] = pz + vz + az * dtSq;
+          prevDisp[o] = dx;
+          prevDisp[o + 1] = dy;
+          prevDisp[o + 2] = dz;
+
+          disp[o] = dx + vx + ax * dtSq;
+          disp[o + 1] = dy + vy + ay * dtSq;
+          disp[o + 2] = dz + vz + az * dtSq;
         }
       }
+
+      // 7. Two neighbor-smoothing iterations across circumferential & vertical neighbors on `disp`
+      for (let iter = 0; iter < SMOOTH_ITERS; iter++) {
+        scratch.set(disp);
+        for (let r = PINNED_ROW + 1; r < ROWS; r++) {
+          const rowBase = r * RADIAL;
+          const upBase = (r - 1) * RADIAL; // Row 3 disp is 0, anchoring Row 4 seamlessly into the knee
+          const hasDown = r + 1 < ROWS;
+          const downBase = (r + 1) * RADIAL;
+          const blend = hasDown ? 0.24 : 0.18;
+
+          for (let j = 0; j < RADIAL; j++) {
+            const jPrev = (j + RADIAL - 1) % RADIAL;
+            const jNext = (j + 1) % RADIAL;
+
+            const o = (rowBase + j) * 3;
+            const oL = (rowBase + jPrev) * 3;
+            const oR = (rowBase + jNext) * 3;
+            const oU = (upBase + j) * 3;
+
+            let avgX: number;
+            let avgY: number;
+            let avgZ: number;
+
+            if (hasDown) {
+              const oD = (downBase + j) * 3;
+              avgX = (scratch[oL] + scratch[oR]) * 0.30 + (scratch[oU] + scratch[oD]) * 0.20;
+              avgY = (scratch[oL + 1] + scratch[oR + 1]) * 0.30 + (scratch[oU + 1] + scratch[oD + 1]) * 0.20;
+              avgZ = (scratch[oL + 2] + scratch[oR + 2]) * 0.30 + (scratch[oU + 2] + scratch[oD + 2]) * 0.20;
+            } else {
+              avgX = (scratch[oL] + scratch[oR]) * 0.38 + scratch[oU] * 0.24;
+              avgY = (scratch[oL + 1] + scratch[oR + 1]) * 0.38 + scratch[oU + 1] * 0.24;
+              avgZ = (scratch[oL + 2] + scratch[oR + 2]) * 0.38 + scratch[oU + 2] * 0.24;
+            }
+
+            const ddx = (avgX - scratch[o]) * blend;
+            const ddy = (avgY - scratch[o + 1]) * blend;
+            const ddz = (avgZ - scratch[o + 2]) * blend;
+
+            disp[o] = scratch[o] + ddx;
+            disp[o + 1] = scratch[o + 1] + ddy;
+            disp[o + 2] = scratch[o + 2] + ddz;
+
+            prevDisp[o] += ddx * 0.5;
+            prevDisp[o + 1] += ddy * 0.5;
+            prevDisp[o + 2] += ddz * 0.5;
+          }
+        }
+      }
+
+      // 8. Clamp |disp| to maxDisp = 0.015 + (r - PINNED_ROW) * 0.011 (up to ~0.068 m at ankle cuff)
+      for (let r = PINNED_ROW + 1; r < ROWS; r++) {
+        const maxDisp = (0.015 + (r - PINNED_ROW) * 0.011) * scale;
+        const maxDispSq = maxDisp * maxDisp;
+        const rowBase = r * RADIAL;
+
+        for (let j = 0; j < RADIAL; j++) {
+          const o = (rowBase + j) * 3;
+          const dx = disp[o];
+          const dy = disp[o + 1];
+          const dz = disp[o + 2];
+          const lenSq = dx * dx + dy * dy + dz * dz;
+
+          if (lenSq > maxDispSq) {
+            const s = maxDisp / Math.sqrt(lenSq);
+            const cx = dx * s;
+            const cy = dy * s;
+            const cz = dz * s;
+            prevDisp[o] += (cx - dx) * 0.6;
+            prevDisp[o + 1] += (cy - dy) * 0.6;
+            prevDisp[o + 2] += (cz - dz) * 0.6;
+            disp[o] = cx;
+            disp[o + 1] = cy;
+            disp[o + 2] = cz;
+          }
+        }
+      }
+    } else {
+      prevBasePos.set(basePos);
     }
 
-    // 7. Constraint solver (3 iterations per frame)
-    const restV = Math.min(BASE_VERTICAL_REST * scale, shinLen > 0.05 ? (shinLen * 0.94) / 5 : BASE_VERTICAL_REST * scale);
+    // 9. Compose final vertex position pos = basePos + disp and enforce live Shin/Calf Capsule Pushout
     this._ab.subVectors(this._footPos, this._shinPos);
     const abLenSq = Math.max(this._ab.lengthSq(), 1e-6);
 
-    for (let iter = 0; iter < SOLVER_ITERS; iter++) {
-      const isLastIter = iter === SOLVER_ITERS - 1;
+    for (let r = PINNED_ROW + 1; r < ROWS; r++) {
+      const rowBase = r * RADIAL;
+      for (let j = 0; j < RADIAL; j++) {
+        const o = (rowBase + j) * 3;
+        let px = basePos[o] + disp[o];
+        let py = basePos[o + 1] + disp[o + 1];
+        let pz = basePos[o + 2] + disp[o + 2];
+        let collided = false;
 
-      // (a) Vertical structural springs (row r-1 <-> row r)
-      for (let r = PINNED_ROW + 1; r < ROWS; r++) {
-        const pinnedAbove = r - 1 === PINNED_ROW;
-        const wAbove = pinnedAbove ? 0.0 : 0.36;
-        const wCur = pinnedAbove ? 0.98 : 0.62;
-        const upperBase = (r - 1) * RADIAL;
-        const curBase = r * RADIAL;
+        const apx = px - this._shinPos.x;
+        const apy = py - this._shinPos.y;
+        const apz = pz - this._shinPos.z;
+        const t = THREE.MathUtils.clamp(
+          (apx * this._ab.x + apy * this._ab.y + apz * this._ab.z) / abLenSq,
+          0,
+          1,
+        );
 
-        for (let j = 0; j < RADIAL; j++) {
-          const oA = (upperBase + j) * 3;
-          const oB = (curBase + j) * 3;
+        // Center capsule on true anatomical shin+calf cross-section
+        const calfShift = shinCalfBackShift(t) * scale;
+        this._capCenter.set(
+          this._shinPos.x + this._ab.x * t - this._shinFront.x * calfShift,
+          this._shinPos.y + this._ab.y * t - this._shinFront.y * calfShift,
+          this._shinPos.z + this._ab.z * t - this._shinFront.z * calfShift,
+        );
 
-          const dx = pos[oB] - pos[oA];
-          const dy = pos[oB + 1] - pos[oA + 1];
-          const dz = pos[oB + 2] - pos[oA + 2];
-          const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-          if (dist < 1e-6) continue;
+        // Gentle ankle taper above foot joint while holding full 0.072 + 0.010 m over shin & calf
+        const ankleTaper = t > 0.80 ? 1 - ((t - 0.80) / 0.20) * 0.10 : 1.0;
+        const minR = (SHIN_CAPSULE_RADIUS + SHIN_CAPSULE_MARGIN) * ankleTaper * scale;
 
-          // Hard max-stretch clamp on final pass prevents any stretch distortion at extreme speed
-          let target = restV;
-          if (isLastIter && dist > restV * 1.04) target = restV * 1.04;
-          const diff = (dist - target) / dist;
+        let nx = px - this._capCenter.x;
+        let ny = py - this._capCenter.y;
+        let nz = pz - this._capCenter.z;
+        const dSq = nx * nx + ny * ny + nz * nz;
 
-          pos[oA] += dx * diff * wAbove;
-          pos[oA + 1] += dy * diff * wAbove;
-          pos[oA + 2] += dz * diff * wAbove;
-
-          pos[oB] -= dx * diff * wCur;
-          pos[oB + 1] -= dy * diff * wCur;
-          pos[oB + 2] -= dz * diff * wCur;
-        }
-      }
-
-      // (b) Circumferential ring springs + soft 3-step cross-chord springs (keeps crisp tubular cuff shape)
-      for (let r = PINNED_ROW + 1; r < ROWS; r++) {
-        const rad = ROW_RADII[r] * scale;
-        const restAdj = 2 * rad * RING_SIN_1;
-        const restChord = 2 * rad * RING_SIN_3;
-        const curBase = r * RADIAL;
-
-        for (let j = 0; j < RADIAL; j++) {
-          const oA = (curBase + j) * 3;
-          const oB = (curBase + ((j + 1) % RADIAL)) * 3;
-
-          let dx = pos[oB] - pos[oA];
-          let dy = pos[oB + 1] - pos[oA + 1];
-          let dz = pos[oB + 2] - pos[oA + 2];
-          let dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-          if (dist > 1e-6) {
-            const corr = ((dist - restAdj) / dist) * 0.43;
-            pos[oA] += dx * corr;
-            pos[oA + 1] += dy * corr;
-            pos[oA + 2] += dz * corr;
-            pos[oB] -= dx * corr;
-            pos[oB + 1] -= dy * corr;
-            pos[oB + 2] -= dz * corr;
+        if (dSq < minR * minR) {
+          const d = Math.sqrt(dSq);
+          if (d > 1e-6) {
+            const inv = 1 / d;
+            nx *= inv;
+            ny *= inv;
+            nz *= inv;
+          } else {
+            const c = COS_TABLE[j];
+            const s = SIN_TABLE[j];
+            nx = this._shinLeft.x * c + this._shinFront.x * s;
+            ny = this._shinLeft.y * c + this._shinFront.y * s;
+            nz = this._shinLeft.z * c + this._shinFront.z * s;
           }
 
-          // Cross-chord flexural spring prevents flattening while allowing natural denim folds
-          const oC = (curBase + ((j + 3) % RADIAL)) * 3;
-          dx = pos[oC] - pos[oA];
-          dy = pos[oC + 1] - pos[oA + 1];
-          dz = pos[oC + 2] - pos[oA + 2];
-          dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-          if (dist > 1e-6) {
-            const corr = ((dist - restChord) / dist) * 0.15;
-            pos[oA] += dx * corr;
-            pos[oA + 1] += dy * corr;
-            pos[oA + 2] += dz * corr;
-            pos[oC] -= dx * corr;
-            pos[oC + 1] -= dy * corr;
-            pos[oC + 2] -= dz * corr;
+          px = this._capCenter.x + nx * minR;
+          py = this._capCenter.y + ny * minR;
+          pz = this._capCenter.z + nz * minR;
+          collided = true;
+        }
+
+        // Keep cuff stacked cleanly above shoe top plane near footPos
+        if (r === ROWS - 1 && shinLen > 0.05) {
+          const projAlongShin =
+            (px - this._shinPos.x) * this._shinDown.x +
+            (py - this._shinPos.y) * this._shinDown.y +
+            (pz - this._shinPos.z) * this._shinDown.z;
+          const maxDrop = shinLen * 0.985;
+          if (projAlongShin > maxDrop) {
+            const lift = projAlongShin - maxDrop;
+            px -= this._shinDown.x * lift;
+            py -= this._shinDown.y * lift;
+            pz -= this._shinDown.z * lift;
+            collided = true;
           }
         }
-      }
 
-      // (c) Diagonal shear springs (both diagonals between row r-1 and row r for crisp fold stability)
-      for (let r = PINNED_ROW + 1; r < ROWS; r++) {
-        const pinnedAbove = r - 1 === PINNED_ROW;
-        const wAbove = pinnedAbove ? 0.0 : 0.18;
-        const wCur = pinnedAbove ? 0.38 : 0.22;
-        const avgRingEdge = (ROW_RADII[r - 1] + ROW_RADII[r]) * scale * RING_SIN_1;
-        const restDiag = Math.hypot(restV, avgRingEdge);
-        const upperBase = (r - 1) * RADIAL;
-        const curBase = r * RADIAL;
-
-        for (let j = 0; j < RADIAL; j++) {
-          const jNext = (j + 1) % RADIAL;
-
-          // Diagonal 1: (r-1, j) <-> (r, j+1)
-          let oA = (upperBase + j) * 3;
-          let oB = (curBase + jNext) * 3;
-          let dx = pos[oB] - pos[oA];
-          let dy = pos[oB + 1] - pos[oA + 1];
-          let dz = pos[oB + 2] - pos[oA + 2];
-          let dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-          if (dist > 1e-6) {
-            const diff = (dist - restDiag) / dist;
-            pos[oA] += dx * diff * wAbove;
-            pos[oA + 1] += dy * diff * wAbove;
-            pos[oA + 2] += dz * diff * wAbove;
-            pos[oB] -= dx * diff * wCur;
-            pos[oB + 1] -= dy * diff * wCur;
-            pos[oB + 2] -= dz * diff * wCur;
-          }
-
-          // Diagonal 2: (r-1, j+1) <-> (r, j)
-          oA = (upperBase + jNext) * 3;
-          oB = (curBase + j) * 3;
-          dx = pos[oB] - pos[oA];
-          dy = pos[oB + 1] - pos[oA + 1];
-          dz = pos[oB + 2] - pos[oA + 2];
-          dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-          if (dist > 1e-6) {
-            const diff = (dist - restDiag) / dist;
-            pos[oA] += dx * diff * wAbove;
-            pos[oA + 1] += dy * diff * wAbove;
-            pos[oA + 2] += dz * diff * wAbove;
-            pos[oB] -= dx * diff * wCur;
-            pos[oB + 1] -= dy * diff * wCur;
-            pos[oB + 2] -= dz * diff * wCur;
-          }
+        if (collided) {
+          const newDx = px - basePos[o];
+          const newDy = py - basePos[o + 1];
+          const newDz = pz - basePos[o + 2];
+          prevDisp[o] += (newDx - disp[o]) * 0.55;
+          prevDisp[o + 1] += (newDy - disp[o + 1]) * 0.55;
+          prevDisp[o + 2] += (newDz - disp[o + 2]) * 0.55;
+          disp[o] = newDx;
+          disp[o + 1] = newDy;
+          disp[o + 2] = newDz;
         }
-      }
 
-      // (d) Live Shin/Calf Capsule Collision (shinPos -> footPos, radius 0.068 m + margin)
-      for (let r = PINNED_ROW + 1; r < ROWS; r++) {
-        const curBase = r * RADIAL;
-        for (let j = 0; j < RADIAL; j++) {
-          const o = curBase * 3 + j * 3;
-          let px = pos[o];
-          let py = pos[o + 1];
-          let pz = pos[o + 2];
-
-          const apx = px - this._shinPos.x;
-          const apy = py - this._shinPos.y;
-          const apz = pz - this._shinPos.z;
-          const t = THREE.MathUtils.clamp(
-            (apx * this._ab.x + apy * this._ab.y + apz * this._ab.z) / abLenSq,
-            0,
-            1,
-          );
-
-          // Center capsule on true anatomical shin+calf cross-section (calf muscle sits slightly behind tibia line)
-          const calfShift = Math.sin(Math.PI * t) * 0.026 * scale;
-          this._capCenter.set(
-            this._shinPos.x + this._ab.x * t - this._shinFront.x * calfShift,
-            this._shinPos.y + this._ab.y * t - this._shinFront.y * calfShift,
-            this._shinPos.z + this._ab.z * t - this._shinFront.z * calfShift,
-          );
-
-          // Taper capsule gently right at the ankle (t > 0.78) while holding full 0.068 m + margin over shin/calf
-          const ankleTaper = t > 0.78 ? 1 - ((t - 0.78) / 0.22) * 0.14 : 1.0;
-          const minR = (SHIN_CAPSULE_RADIUS + SHIN_CAPSULE_MARGIN) * ankleTaper * scale;
-
-          let nx = px - this._capCenter.x;
-          let ny = py - this._capCenter.y;
-          let nz = pz - this._capCenter.z;
-          const dSq = nx * nx + ny * ny + nz * nz;
-
-          if (dSq < minR * minR) {
-            const d = Math.sqrt(dSq);
-            if (d > 1e-6) {
-              const inv = 1 / d;
-              nx *= inv;
-              ny *= inv;
-              nz *= inv;
-            } else {
-              const c = COS_TABLE[j];
-              const s = SIN_TABLE[j];
-              nx = this._shinLeft.x * c + this._shinFront.x * s;
-              ny = this._shinLeft.y * c + this._shinFront.y * s;
-              nz = this._shinLeft.z * c + this._shinFront.z * s;
-            }
-
-            const push = minR - d;
-            px = this._capCenter.x + nx * minR;
-            py = this._capCenter.y + ny * minR;
-            pz = this._capCenter.z + nz * minR;
-
-            // Damp inward collision velocity so cloth slides smoothly along calf without jitter
-            prev[o] += nx * push * 0.45;
-            prev[o + 1] += ny * push * 0.45;
-            prev[o + 2] += nz * push * 0.45;
-          }
-
-          // Keep cuff stacked cleanly above shoe top plane near footPos
-          if (r === ROWS - 1 && shinLen > 0.05) {
-            const projAlongShin =
-              (px - this._shinPos.x) * this._shinDown.x +
-              (py - this._shinPos.y) * this._shinDown.y +
-              (pz - this._shinPos.z) * this._shinDown.z;
-            const maxDrop = shinLen * 0.985;
-            if (projAlongShin > maxDrop) {
-              const lift = projAlongShin - maxDrop;
-              px -= this._shinDown.x * lift;
-              py -= this._shinDown.y * lift;
-              pz -= this._shinDown.z * lift;
-            }
-          }
-
-          pos[o] = px;
-          pos[o + 1] = py;
-          pos[o + 2] = pz;
-        }
+        pos[o] = px;
+        pos[o + 1] = py;
+        pos[o + 2] = pz;
       }
     }
 
-    // 8. Upload positions & recompute smooth cel-shaded normals
+    // 10. Upload positions & recompute smooth cel-shaded normals
     leg.posAttr.needsUpdate = true;
     leg.geo.computeVertexNormals();
     leg.geo.boundingSphere!.center.copy(this._shinPos);

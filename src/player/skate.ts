@@ -163,6 +163,7 @@ export class Skate {
   private landSquash = 0;
   private landSquashVis = 0;
   private catchPopVis = 0;
+  private spinRateVis = 0;
   private carveVisual = 0;
   private powerslideVisual = 0;
   private powersliding = false;
@@ -1845,7 +1846,8 @@ export class Skate {
     const boardQ = _q2.copy(_q)
       .multiply(_q3.setFromAxisAngle(UP, this.boardShove + grindYaw + this.grabYawVis))
       .multiply(new THREE.Quaternion().setFromAxisAngle(RIGHT, this.boardPitch + manualPitch + grindPitch + this.grabPitchVis))
-      .multiply(new THREE.Quaternion().setFromAxisAngle(FWD, this.boardRoll + grindRoll + this.grabRollVis));
+      // Negate boardRoll so Kickflip spins heel-edge down (clockwise from tail in Regular) & Heelflip spins toe-edge down!
+      .multiply(new THREE.Quaternion().setFromAxisAngle(FWD, -this.boardRoll + grindRoll + this.grabRollVis));
 
     const flipping = !!this.trick && this.trick.dur > 0 && !this.trick.caught;
     const flipArc = flipping ? Math.sin(Math.min(1, this.trick!.t / Math.max(0.25, this.trick!.dur)) * Math.PI) : 0;
@@ -1876,13 +1878,18 @@ export class Skate {
     // Smooth spring-damped landing impact absorption (snaps down fast on touchdown, springs back smoothly!)
     const squashRate = this.landSquash > this.landSquashVis ? 28 : 6.2;
     this.landSquashVis = damp(this.landSquashVis, this.landSquash, squashRate, dt);
+    const wantSpinLead = !this.grounded ? clamp(-carve * 0.62, -0.65, 0.65) : 0;
+    this.spinRateVis = damp(this.spinRateVis, wantSpinLead, 11, dt);
 
-    // Expressive realistic skater posture: pre-pop coil, mid-air knee tuck, and deep landing crouch!
+    // Ramp transition pumping (compresses naturally into quarter pipes & sloped banks like Skate 3!)
+    const rampPump = this.grounded && !this.grind ? clamp((1 - this.normal.y) * 2.4, 0, 0.55) : 0;
+
+    // Expressive realistic skater posture: pre-pop coil, ramp pump, mid-air knee tuck, and deep landing crouch!
     const prePopCoil = this.grounded ? Math.max(this.backLoad, this.frontLoad, Math.max(0, this.stick.y) * 0.75) : 0;
-    const airKneeTuck = !this.grounded ? clamp(0.45 + Math.max(0, 1 - Math.abs(this.vel.y) / 6.5) * 0.38, 0.35, 0.85) : 0;
+    const airKneeTuck = !this.grounded ? clamp(0.46 + Math.max(0, 1 - Math.abs(this.vel.y) / 6.5) * 0.40, 0.35, 0.88) : 0;
     const baseCrouch = clamp(
-      Math.max(prePopCoil * 0.92, this.landSquashVis * 1.05, airKneeTuck) +
-      (this.grind ? 0.36 : 0) + (this.powersliding ? 0.48 : 0) + this.catchPopVis * 0.14,
+      Math.max(prePopCoil * 0.94, this.landSquashVis * 1.08, airKneeTuck, rampPump) +
+      (this.grind ? 0.38 : 0) + (this.powersliding ? 0.50 : 0) + this.catchPopVis * 0.16,
       0, 1.25,
     );
     const grabExtraCrouch =
@@ -1901,7 +1908,9 @@ export class Skate {
       this.grab === 'cannonball' ? 0.50 * this.grabBlend :
       this.grab === 'rocket' ? 0.44 * this.grabBlend :
       0.13 + crouch * 0.28 + this.landSquashVis * 0.22 + this.carveVisual * (this.goofy ? -0.22 : 0.22);
-    const coilShiftRoll = this.grounded ? (this.backLoad * 0.14 - this.frontLoad * 0.14) * flipSign : 0;
+    const manualLean = this.manual === 'manual' ? 0.22 * flipSign : this.manual === 'nose' ? -0.22 * flipSign : 0;
+    const grindLean = this.grind ? (this.grind.pitchOff * -0.65 * flipSign) : 0;
+    const coilShiftRoll = (this.grounded ? (this.backLoad * 0.14 - this.frontLoad * 0.14) * flipSign : 0) + manualLean + grindLean;
     const torsoRoll = coilShiftRoll +
       (this.grab === 'nosegrab' ? -0.18 * flipSign * this.grabBlend :
        this.grab === 'tailgrab' || this.grab === 'benihana' ? 0.18 * flipSign * this.grabBlend : 0);
@@ -1911,7 +1920,15 @@ export class Skate {
     av.body.rotation.set(torsoPitch, 0, torsoRoll);
     av.update(dt);
 
-    // Subtle upper-body spine twist into cross-body grabs (Japan, Stalefish, Mute, Method, Nose/Tail)
+    // Athletic Skate 3 shoulder counter-rotation on air spins, boardslides, powerslides, and cross-body grabs!
+    let extraTwistYaw = this.spinRateVis;
+    let extraTwistPitch = 0;
+    if (this.grind && Math.abs(this.grind.yawOff) > 0.5) {
+      extraTwistYaw += -0.68 * flipSign;
+      extraTwistPitch += 0.12;
+    } else if (this.powerslideVisual > 0.05) {
+      extraTwistYaw += -0.52 * flipSign * this.powerslideVisual;
+    }
     if (this.grabBlend > 0.01) {
       let twistYaw = 0, twistPitch = 0;
       switch (this.grab) {
@@ -1925,7 +1942,11 @@ export class Skate {
         case 'rocket':    twistPitch = 0.28; break;
         case 'cannonball': twistPitch = 0.32; break;
       }
-      av.twist(twistYaw * this.grabBlend, twistPitch * this.grabBlend, 0);
+      extraTwistYaw += twistYaw * this.grabBlend;
+      extraTwistPitch += twistPitch * this.grabBlend;
+    }
+    if (Math.abs(extraTwistYaw) > 0.01 || Math.abs(extraTwistPitch) > 0.01) {
+      av.twist(extraTwistYaw, extraTwistPitch, 0);
     }
 
     // ---- Compute exact world positions for Left & Right feet ----
@@ -1938,15 +1959,16 @@ export class Skate {
     const tailW = deckSwapped ? rawNoseW : rawTailW;
     const deckEndSign = deckSwapped ? -1 : 1;
     if (flipping) {
-      // Realistic flick & mid-air knee tuck: front foot kicks forward/outward off nose while back foot hovers ready to catch!
+      // Realistic directional flick & mid-air knee tuck: Kickflip kicks heel-side off nose, Heelflip kicks toe-side off nose!
       const flickPhase = Math.sin(Math.min(1, this.trick!.t / Math.max(0.22, this.trick!.dur)) * Math.PI);
-      noseW.addScaledVector(up, 0.18 + flickPhase * 0.16).addScaledVector(fwd, flickPhase * 0.18);
-      tailW.addScaledVector(up, 0.16 + flickPhase * 0.12);
+      const flickSide = this.trick!.isKick ? -0.11 : 0.11;
+      noseW.addScaledVector(up, 0.18 + flickPhase * 0.18).addScaledVector(fwd, flickPhase * 0.20).addScaledVector(riderFwd, flickPhase * flickSide);
+      tailW.addScaledVector(up, 0.16 + flickPhase * 0.14);
     } else if (!this.grounded && this.airT < 0.12 && this.trick && !this.trick.nollie) {
       // Crisp tail-pop snap right off takeoff!
       const popSnap = 1 - this.airT / 0.12;
-      tailW.addScaledVector(up, -popSnap * 0.10);
-      noseW.addScaledVector(up, popSnap * 0.12);
+      tailW.addScaledVector(up, -popSnap * 0.11);
+      noseW.addScaledVector(up, popSnap * 0.14);
     }
 
     // Outward athletic knee bend poles

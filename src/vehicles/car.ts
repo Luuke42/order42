@@ -50,6 +50,7 @@ export class Car {
   occupied = false;
   airborne = false;
   private ax = 0;
+  private ay = 0;
   private shiftT = 0;
   private reverseHold = 0;
   private pitch = 0; private roll = 0;
@@ -483,6 +484,7 @@ export class Car {
       fLong -= M * G * clamp((hf - hr) / 2.8, -0.6, 0.6);
     }
     this.ax = damp(this.ax, fLong / M, 8, dt);
+    this.ay = damp(this.ay, fLat / M, 9, dt);
     this.vel.x += ((fx * fLong + lx * fLat) / M) * dt;
     this.vel.z += ((fz * fLong + lz * fLat) / M) * dt;
     this.yawRate += (torque / IZ) * dt;
@@ -622,10 +624,12 @@ export class Car {
       const hB = phys.ground(this.pos.x - fx * 1.4, this.pos.z - fz * 1.4, y0, _g).h;
       const hL = phys.ground(this.pos.x + lx * 0.85, this.pos.z + lz * 0.85, y0, _g).h;
       const hR = phys.ground(this.pos.x - lx * 0.85, this.pos.z - lz * 0.85, y0, _g).h;
-      const tp = -Math.atan2(hF - hB, 2.8) + clamp(this.ax * 0.004, -0.03, 0.03);
-      const tr = Math.atan2(hL - hR, 1.7);
-      this.pitch = dt > 0 ? damp(this.pitch, tp, 12, dt) : tp;
-      this.roll = dt > 0 ? damp(this.roll, tr, 12, dt) : tr;
+      // Realistic weight transfer: +ax (acceleration) squats rear & lifts nose (-pitch); -ax (braking) dives nose (+pitch).
+      // Lateral acceleration +ay (cornering left, centripetal force +X left) transfers weight outward to the right (-X compresses -> +roll)!
+      const tp = -Math.atan2(hF - hB, 2.8) - clamp(this.ax * 0.0055, -0.048, 0.048);
+      const tr = Math.atan2(hL - hR, 1.7) + clamp(this.ay * 0.0046, -0.068, 0.068);
+      this.pitch = dt > 0 ? damp(this.pitch, tp, 11, dt) : tp;
+      this.roll = dt > 0 ? damp(this.roll, tr, 11, dt) : tr;
     }
     this.chassis.rotation.set(this.pitch, 0, this.roll);
 

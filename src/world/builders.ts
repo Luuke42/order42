@@ -1,11 +1,25 @@
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { mulberry32, smoothstep } from '../core/math';
+import { addInkOutline, toonMat } from '../core/toon';
 import { FLATTEN_ZONES, SHARDS, SKATEPARK, TEMPLE, TRACK_WIDTH } from './layout';
 import { Physics } from './physics';
 import { PathSample, Surface, Terrain, WATER_LEVEL } from './terrain';
 
 export interface Shard { mesh: THREE.Mesh; pos: THREE.Vector3; taken: boolean }
+
+export interface ForceProp {
+  mesh: THREE.Object3D;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  angVel: THREE.Vector3;
+  radius: number;
+  mass: number;
+  home: THREE.Vector3;
+  held: boolean;
+  thrown: boolean;
+  name: string;
+}
 
 export interface WorldBuild {
   shards: Shard[];
@@ -14,12 +28,308 @@ export interface WorldBuild {
   sky: Sky;
   trackStart: number;
   water: THREE.Mesh;
+  forceProps: ForceProp[];
+  updateFX: (time: number, dt: number) => void;
+}
+
+// ---------------------------------------------------------------- cached 256x256 procedural textures
+const TEX_CACHE: Record<string, THREE.CanvasTexture> = {};
+
+function makeCanvas256(key: string, srgb: boolean, draw: (g: CanvasRenderingContext2D, c: HTMLCanvasElement) => void): THREE.CanvasTexture {
+  if (TEX_CACHE[key]) return TEX_CACHE[key];
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const g = c.getContext('2d')!;
+  draw(g, c);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.needsUpdate = true;
+  TEX_CACHE[key] = t;
+  return t;
+}
+
+function tileTex(base: THREE.CanvasTexture, rx: number, ry: number): THREE.CanvasTexture {
+  const t = base.clone();
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  t.colorSpace = base.colorSpace;
+  t.repeat.set(rx, ry);
+  t.needsUpdate = true;
+  return t;
+}
+
+/** Asphalt aggregate micro-grain + subtle dual tire-lane wear for roads & GT3 Meridian Ring. */
+function getAsphaltTexture(): THREE.CanvasTexture {
+  return makeCanvas256('asphalt', true, (g) => {
+    const rnd = mulberry32(9101);
+    g.fillStyle = '#e0e2e7';
+    g.fillRect(0, 0, 256, 256);
+    // subtle dual wheel-track wear & centre crown oil sheen (u aligns across ribbon width)
+    for (const cx of [70, 186]) {
+      const grd = g.createLinearGradient(cx - 34, 0, cx + 34, 0);
+      grd.addColorStop(0, 'rgba(255,255,255,0)');
+      grd.addColorStop(0.5, 'rgba(165,170,180,0.28)');
+      grd.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = grd;
+      g.fillRect(cx - 34, 0, 68, 256);
+    }
+    const centerOil = g.createLinearGradient(112, 0, 144, 0);
+    centerOil.addColorStop(0, 'rgba(0,0,0,0)');
+    centerOil.addColorStop(0.5, 'rgba(110,115,125,0.16)');
+    centerOil.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = centerOil;
+    g.fillRect(112, 0, 32, 256);
+    // crisp mineral aggregate speckle
+    for (let i = 0; i < 4200; i++) {
+      const x = Math.floor(rnd() * 256);
+      const y = Math.floor(rnd() * 256);
+      const v = 186 + Math.floor(rnd() * 68);
+      const sz = rnd() < 0.2 ? 2 : 1;
+      g.fillStyle = `rgb(${v},${v},${Math.min(255, v + 3)})`;
+      g.fillRect(x, y, sz, sz);
+    }
+    // faint tar seal micro-seams
+    g.strokeStyle = 'rgba(115,120,130,0.24)';
+    g.lineWidth = 1.2;
+    for (let k = 0; k < 3; k++) {
+      let px = 30 + rnd() * 196;
+      g.beginPath();
+      g.moveTo(px, 0);
+      for (let y = 16; y <= 256; y += 16) {
+        px += (rnd() - 0.5) * 6;
+        g.lineTo(px, y);
+      }
+      g.stroke();
+    }
+  });
+}
+
+/** Architectural concrete slab & 4x4 expansion-joint grid for Skatepark & Town Plaza. */
+function getConcreteGridTexture(): THREE.CanvasTexture {
+  return makeCanvas256('concrete_grid', true, (g) => {
+    const rnd = mulberry32(4402);
+    const step = 64;
+    for (let gy = 0; gy < 4; gy++) {
+      for (let gx = 0; gx < 4; gx++) {
+        const base = 224 + Math.floor((rnd() - 0.5) * 14);
+        g.fillStyle = `rgb(${base},${base - 2},${base - 7})`;
+        g.fillRect(gx * step, gy * step, step, step);
+      }
+    }
+    // brushed concrete aggregate grain
+    for (let i = 0; i < 2600; i++) {
+      const x = Math.floor(rnd() * 256);
+      const y = Math.floor(rnd() * 256);
+      const v = 198 + Math.floor(rnd() * 52);
+      g.fillStyle = `rgba(${v},${v - 2},${v - 6},0.55)`;
+      g.fillRect(x, y, rnd() < 0.35 ? 3 : 1, 1);
+    }
+    // subtle skate urethane scuff arcs
+    g.strokeStyle = 'rgba(130,128,122,0.16)';
+    g.lineWidth = 1.4;
+    for (let i = 0; i < 9; i++) {
+      const cx = rnd() * 256, cy = rnd() * 256, r = 14 + rnd() * 26, a0 = rnd() * Math.PI * 2;
+      g.beginPath();
+      g.arc(cx, cy, r, a0, a0 + 0.55 + rnd() * 0.5);
+      g.stroke();
+    }
+    // crisp expansion joints + sunlit chamfer edge highlight
+    for (let k = 0; k < 256; k += step) {
+      g.fillStyle = '#8e8b83';
+      g.fillRect(k, 0, 2, 256);
+      g.fillRect(0, k, 256, 2);
+      g.fillStyle = 'rgba(255,253,247,0.72)';
+      g.fillRect(k + 2, 0, 1.5, 256);
+      g.fillRect(0, k + 2, 256, 1.5);
+    }
+  });
+}
+
+/** Weathered ashlar sandstone masonry block courses for Temple Ruins & Town structures. */
+function getSandstoneMasonryTexture(): THREE.CanvasTexture {
+  return makeCanvas256('sandstone', true, (g) => {
+    const rnd = mulberry32(7719);
+    g.fillStyle = '#d9caae';
+    g.fillRect(0, 0, 256, 256);
+    const rows = 8, ch = 256 / rows;
+    for (let r = 0; r < rows; r++) {
+      const y0 = r * ch;
+      const cols = r % 2 === 0 ? 4 : 3;
+      const shift = (r % 2) * 36;
+      const bw = 256 / cols;
+      for (let c = -1; c <= cols; c++) {
+        const x0 = Math.round(c * bw + shift);
+        const w = Math.round(bw);
+        const shade = Math.floor((rnd() - 0.5) * 24);
+        const R = Math.min(255, Math.max(170, 222 + shade));
+        const G = Math.min(255, Math.max(155, 206 + Math.round(shade * 0.9)));
+        const B = Math.min(255, Math.max(130, 176 + Math.round(shade * 0.78)));
+        g.fillStyle = `rgb(${R},${G},${B})`;
+        g.fillRect(x0 + 1, y0 + 1, w - 2, ch - 2);
+        // cel-inspired top sunlit bevel & bottom shadow lip
+        g.fillStyle = 'rgba(255,248,232,0.52)';
+        g.fillRect(x0 + 2, y0 + 2, w - 4, 2.5);
+        g.fillStyle = 'rgba(102,86,66,0.34)';
+        g.fillRect(x0 + 2, y0 + ch - 4, w - 4, 2);
+        // vertical mortar seam
+        if (x0 >= 0 && x0 < 256) {
+          g.fillStyle = '#756651';
+          g.fillRect(x0 - 1, y0, 2.5, ch);
+        }
+      }
+      // horizontal course mortar groove
+      g.fillStyle = '#6d5e4a';
+      g.fillRect(0, y0, 256, 2.4);
+    }
+    // sedimentary striations & weathered sandstone pitting
+    for (let i = 0; i < 1600; i++) {
+      const x = Math.floor(rnd() * 256);
+      const y = Math.floor(rnd() * 256);
+      g.fillStyle = rnd() < 0.5 ? 'rgba(112,96,74,0.24)' : 'rgba(252,245,228,0.24)';
+      g.fillRect(x, y, 2 + Math.floor(rnd() * 5), 1);
+    }
+  });
+}
+
+/** Seamless periodic coastal water wave-interference & specular caustic shimmer texture. */
+function getWaterRippleTexture(): THREE.CanvasTexture {
+  return makeCanvas256('water_ripple', true, (g) => {
+    const img = g.createImageData(256, 256);
+    const d = img.data;
+    const tau = Math.PI * 2;
+    for (let py = 0; py < 256; py++) {
+      const v = (py / 256) * tau;
+      for (let px = 0; px < 256; px++) {
+        const u = (px / 256) * tau;
+        // integer harmonics guarantee 100% seamless RepeatWrapping
+        const w1 = Math.sin(u * 3 + v * 2 + Math.sin(v * 3) * 0.55);
+        const w2 = Math.cos(u * 5 - v * 4 + Math.cos(u * 2) * 0.45);
+        const w3 = Math.sin(u * 9 + v * 7) * 0.45 + Math.cos(u * 12 - v * 11) * 0.28;
+        const crest = Math.max(0, (w1 * 0.44 + w2 * 0.38 + w3 * 0.28 + 1) * 0.5);
+        const shimmer = Math.pow(crest, 2.6);
+        const o = (py * 256 + px) * 4;
+        d[o] = Math.min(255, Math.round(138 + crest * 64 + shimmer * 68));
+        d[o + 1] = Math.min(255, Math.round(188 + crest * 44 + shimmer * 32));
+        d[o + 2] = Math.min(255, Math.round(206 + crest * 34 + shimmer * 22));
+        d[o + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+  });
+}
+
+/** Inlaid glowing cyan & aurum-gold Force Mandala floor medallion for the Sunken Dueling Amphitheater. */
+function getForceMandalaTexture(): THREE.CanvasTexture {
+  return makeCanvas256('force_mandala', true, (g) => {
+    const cx = 128, cy = 128;
+    // obsidian outer base
+    g.fillStyle = '#232630';
+    g.fillRect(0, 0, 256, 256);
+
+    // radial carved sandstone & obsidian rings
+    const bg = g.createRadialGradient(cx, cy, 8, cx, cy, 126);
+    bg.addColorStop(0, '#16394a');
+    bg.addColorStop(0.22, '#2d2b2a');
+    bg.addColorStop(0.26, '#8b7759');
+    bg.addColorStop(0.62, '#6d5d46');
+    bg.addColorStop(0.66, '#232733');
+    bg.addColorStop(0.88, '#7e6c52');
+    bg.addColorStop(0.95, '#1e222c');
+    bg.addColorStop(1, '#181b22');
+    g.fillStyle = bg;
+    g.beginPath();
+    g.arc(cx, cy, 126, 0, Math.PI * 2);
+    g.fill();
+
+    // concentric gold & glowing cyan circuit rings
+    const ringSpec: [number, string, number][] = [
+      [121, '#e8ba4c', 3.0],
+      [113, '#38e8ff', 2.2],
+      [92, '#d4a63e', 2.0],
+      [84, '#38e8ff', 2.4],
+      [56, '#f0c654', 2.4],
+      [48, '#38e8ff', 2.6],
+      [24, '#ffd86b', 2.2],
+    ];
+    for (const [r, col, lw] of ringSpec) {
+      g.strokeStyle = col;
+      g.lineWidth = lw;
+      g.beginPath();
+      g.arc(cx, cy, r, 0, Math.PI * 2);
+      g.stroke();
+    }
+
+    // 12 outer column-aligned Force rune glyphs
+    for (let i = 0; i < 12; i++) {
+      const a = (i + 0.5) * ((Math.PI * 2) / 12);
+      g.save();
+      g.translate(cx + Math.cos(a) * 102, cy + Math.sin(a) * 102);
+      g.rotate(a + Math.PI / 2);
+      g.strokeStyle = i % 2 === 0 ? '#38e8ff' : '#ffd25c';
+      g.lineWidth = 2.0;
+      g.beginPath();
+      g.moveTo(-6, 5);
+      g.lineTo(0, -6);
+      g.lineTo(6, 5);
+      g.moveTo(-4, 1);
+      g.lineTo(4, 1);
+      g.stroke();
+      g.restore();
+    }
+
+    // 8-pointed Jedi / Ancient Force Star Compass
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const major = i % 2 === 0;
+      const tipR = major ? 83 : 72;
+      const baseR = 26;
+      const spread = major ? 0.16 : 0.12;
+      g.fillStyle = major ? '#f3c652' : '#2bcce6';
+      g.strokeStyle = '#141820';
+      g.lineWidth = 1.4;
+      g.beginPath();
+      g.moveTo(cx + Math.cos(a) * tipR, cy + Math.sin(a) * tipR);
+      g.lineTo(cx + Math.cos(a + spread) * baseR, cy + Math.sin(a + spread) * baseR);
+      g.lineTo(cx + Math.cos(a) * (baseR * 0.65), cy + Math.sin(a) * (baseR * 0.65));
+      g.lineTo(cx + Math.cos(a - spread) * baseR, cy + Math.sin(a - spread) * baseR);
+      g.closePath();
+      g.fill();
+      g.stroke();
+    }
+
+    // radial energy conduits linking inner sanctuary star to outer perimeter
+    g.strokeStyle = 'rgba(56,232,255,0.85)';
+    g.lineWidth = 1.8;
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const r0 = i % 2 === 0 ? 84 : 56;
+      const r1 = i % 2 === 0 ? 113 : 84;
+      g.beginPath();
+      g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+      g.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+      g.stroke();
+    }
+
+    // luminous central Kyber core lotus
+    const core = g.createRadialGradient(cx, cy, 1, cx, cy, 22);
+    core.addColorStop(0, '#eaffff');
+    core.addColorStop(0.45, '#4ef0ff');
+    core.addColorStop(0.85, '#1589a8');
+    core.addColorStop(1, '#1b2230');
+    g.fillStyle = core;
+    g.beginPath();
+    g.arc(cx, cy, 21, 0, Math.PI * 2);
+    g.fill();
+  });
 }
 
 const MAT = {
-  concrete: new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.9, side: THREE.DoubleSide }),
-  concreteDark: new THREE.MeshStandardMaterial({ color: 0x8d8a83, roughness: 0.9, side: THREE.DoubleSide }),
-  concreteTrim: new THREE.MeshStandardMaterial({ color: 0x43464d, roughness: 0.72, side: THREE.DoubleSide }),
+  concrete: new THREE.MeshStandardMaterial({ color: 0xc2bfb7, roughness: 0.86, side: THREE.DoubleSide }),
+  concreteDark: new THREE.MeshStandardMaterial({ color: 0x8d8a83, roughness: 0.88, side: THREE.DoubleSide }),
+  concreteTrim: new THREE.MeshStandardMaterial({ color: 0x3b3f47, roughness: 0.68, side: THREE.DoubleSide }),
   metal: new THREE.MeshStandardMaterial({ color: 0xcfd6dd, roughness: 0.35, metalness: 0.8 }),
   copingMetal: new THREE.MeshStandardMaterial({ color: 0x38d4de, roughness: 0.2, metalness: 0.85 }),
   copingGold: new THREE.MeshStandardMaterial({ color: 0xf5c536, roughness: 0.22, metalness: 0.82 }),
@@ -27,24 +337,73 @@ const MAT = {
   railYellow: new THREE.MeshStandardMaterial({ color: 0xf4c430, roughness: 0.28, metalness: 0.65 }),
   railTeal: new THREE.MeshStandardMaterial({ color: 0x1eb8ba, roughness: 0.28, metalness: 0.65 }),
   brakeRed: new THREE.MeshStandardMaterial({ color: 0xd82222, roughness: 0.55 }),
-  asphalt: new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.85 }),
-  stone: new THREE.MeshStandardMaterial({ color: 0xa89f8c, roughness: 0.95 }),
-  stoneDark: new THREE.MeshStandardMaterial({ color: 0x7c7466, roughness: 0.95 }),
+  asphalt: new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.82 }),
+  stone: new THREE.MeshStandardMaterial({ color: 0xc9bc9f, roughness: 0.9 }),
+  stoneDark: new THREE.MeshStandardMaterial({ color: 0x877b67, roughness: 0.92 }),
+  obsidian: new THREE.MeshStandardMaterial({ color: 0x202530, roughness: 0.34, metalness: 0.42 }),
+  templeGold: new THREE.MeshStandardMaterial({ color: 0xebb949, roughness: 0.28, metalness: 0.78, emissive: 0x4f3506, emissiveIntensity: 0.22 }),
   pad: new THREE.MeshStandardMaterial({ color: 0x4b5058, roughness: 0.7 }),
   stripe: new THREE.MeshStandardMaterial({ color: 0xf3c623, roughness: 0.6 }),
   white: new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.6 }),
   hangar: new THREE.MeshStandardMaterial({ color: 0x9aa7b3, roughness: 0.6, metalness: 0.3 }),
-  dark: new THREE.MeshStandardMaterial({ color: 0x24282e, roughness: 0.8 }),
+  dark: new THREE.MeshStandardMaterial({ color: 0x22262d, roughness: 0.78 }),
   rust: new THREE.MeshStandardMaterial({ color: 0x7a4a30, roughness: 0.9 }),
 };
 
 export class WorldBuilder {
+  private waterTex: THREE.CanvasTexture | null = null;
+  private kyberGroup: THREE.Group | null = null;
+  private kyberBaseY = 0;
+  private kyberCrystalMat: THREE.MeshStandardMaterial | null = null;
+  private kyberSatellites: THREE.Group | null = null;
+  private kyberRings: THREE.Group[] = [];
+  private kyberLight: THREE.PointLight | null = null;
+  private kyberBeamCoreMat: THREE.MeshBasicMaterial | null = null;
+  private kyberBeamAuraMat: THREE.MeshBasicMaterial | null = null;
+  private altarCorona: THREE.Mesh | null = null;
+  private brazierFlames: {
+    goldCore: THREE.Mesh;
+    cyanOuter: THREE.Mesh;
+    innerHalo: THREE.Mesh;
+    phase: number;
+  }[] = [];
+  private brazierGoldMat: THREE.MeshStandardMaterial | null = null;
+  private brazierCyanMat: THREE.MeshStandardMaterial | null = null;
+  private brazierHaloMat: THREE.MeshBasicMaterial | null = null;
+  private lastExplicitFXWall = -99;
+
   constructor(
     private scene: THREE.Scene,
     private phys: Physics,
     private terrain: Terrain,
     private isMobile = false,
   ) {}
+
+  private initSharedTextures() {
+    const asphaltTex = getAsphaltTexture();
+    MAT.asphalt.map = asphaltTex;
+    MAT.asphalt.bumpMap = asphaltTex;
+    MAT.asphalt.bumpScale = 0.028;
+    MAT.asphalt.needsUpdate = true;
+
+    const stoneTex = tileTex(getSandstoneMasonryTexture(), 2, 2);
+    MAT.stone.map = stoneTex;
+    MAT.stone.bumpMap = stoneTex;
+    MAT.stone.bumpScale = 0.042;
+    MAT.stone.needsUpdate = true;
+
+    const stoneDarkTex = tileTex(getSandstoneMasonryTexture(), 2, 2);
+    MAT.stoneDark.map = stoneDarkTex;
+    MAT.stoneDark.bumpMap = stoneDarkTex;
+    MAT.stoneDark.bumpScale = 0.036;
+    MAT.stoneDark.needsUpdate = true;
+
+    const concTex = tileTex(getConcreteGridTexture(), 1.5, 1.5);
+    MAT.concrete.map = concTex;
+    MAT.concrete.bumpMap = concTex;
+    MAT.concrete.bumpScale = 0.015;
+    MAT.concrete.needsUpdate = true;
+  }
 
   private box(w: number, h: number, d: number, mat: THREE.Material, x: number, yBottom: number, z: number, yaw = 0, opts: { walk?: boolean; collide?: boolean; shadow?: boolean } = {}) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
@@ -59,36 +418,125 @@ export class WorldBuilder {
     return m;
   }
 
+  private runFX(time: number, _dt: number) {
+    // 1. Subtle coastal water ripple shimmer
+    if (this.waterTex) {
+      this.waterTex.offset.set(
+        (time * 0.021) % 1,
+        (time * 0.014 + Math.sin(time * 0.35) * 0.025) % 1,
+      );
+    }
+    // 2. Giant levitating Kyber monolith crystal, satellite shards, point light & sky beam
+    if (this.kyberGroup) {
+      const bob = Math.sin(time * 1.35) * 0.72;
+      const pulse = 0.5 + 0.5 * Math.sin(time * 2.3);
+      this.kyberGroup.position.y = this.kyberBaseY + bob;
+      this.kyberGroup.rotation.y = time * 0.38;
+      this.kyberGroup.rotation.z = Math.sin(time * 0.8) * 0.045;
+      if (this.kyberSatellites) {
+        this.kyberSatellites.rotation.y = -time * 1.15;
+        this.kyberSatellites.position.y = Math.sin(time * 2.1) * 0.24;
+      }
+      if (this.kyberCrystalMat) {
+        this.kyberCrystalMat.emissiveIntensity = 1.9 + pulse * 1.05;
+      }
+      if (this.kyberLight) {
+        this.kyberLight.position.y = this.kyberBaseY + bob;
+        this.kyberLight.intensity = 5.2 + pulse * 3.4;
+      }
+      if (this.kyberBeamCoreMat) {
+        this.kyberBeamCoreMat.opacity = 0.44 + pulse * 0.22;
+      }
+      if (this.kyberBeamAuraMat) {
+        this.kyberBeamAuraMat.opacity = 0.13 + pulse * 0.08;
+      }
+      if (this.altarCorona) {
+        this.altarCorona.rotation.z = time * 0.55;
+        const sc = 0.96 + pulse * 0.1;
+        this.altarCorona.scale.set(sc, sc, 1);
+      }
+    }
+    // 3. 3 counter-rotating floating golden-stone Force rings
+    if (this.kyberRings.length >= 3) {
+      const hoverY = this.kyberBaseY + Math.sin(time * 1.35) * 0.42;
+      const [r0, r1, r2] = this.kyberRings;
+      r0.position.y = hoverY;
+      r0.rotation.set(0.42 + Math.sin(time * 0.7) * 0.18, time * 0.82, 0.22);
+      r1.position.y = hoverY;
+      r1.rotation.set(-0.36, -time * 0.58, 0.52 + Math.cos(time * 0.55) * 0.16);
+      r2.position.y = hoverY;
+      r2.rotation.set(0.18 + Math.cos(time * 0.45) * 0.14, time * 0.34, -0.34);
+    }
+    // 4. 6 flickering roaring blue-gold energy braziers
+    if (this.brazierFlames.length) {
+      const globalFlick = 0.5 + 0.32 * Math.sin(time * 6.4) + 0.18 * Math.sin(time * 15.3);
+      if (this.brazierGoldMat) this.brazierGoldMat.emissiveIntensity = 2.6 + globalFlick * 1.3;
+      if (this.brazierCyanMat) this.brazierCyanMat.emissiveIntensity = 2.3 + globalFlick * 1.5;
+      if (this.brazierHaloMat) this.brazierHaloMat.opacity = 0.18 + globalFlick * 0.12;
+      for (const b of this.brazierFlames) {
+        const f1 = Math.sin(time * 7.8 + b.phase);
+        const f2 = Math.cos(time * 13.4 + b.phase * 1.7);
+        const sy = 1 + f1 * 0.16 + f2 * 0.08;
+        const sxz = 1 - f1 * 0.06;
+        b.goldCore.scale.set(sxz, sy, sxz);
+        b.goldCore.rotation.y = time * 1.9 + b.phase;
+        b.cyanOuter.scale.set(1 + f2 * 0.09, 1 + f1 * 0.2, 1 - f2 * 0.07);
+        b.cyanOuter.rotation.y = -time * 1.4 + b.phase;
+        const hs = 0.94 + (f1 * 0.5 + 0.5) * 0.16;
+        b.innerHalo.scale.setScalar(hs);
+      }
+    }
+  }
+
   build(): WorldBuild {
+    this.initSharedTextures();
     const scene = this.scene, terrain = this.terrain;
-    // ---- environment ----
+    // ---- environment (warm golden-hour sunlight + crisp sky hemisphere balance) ----
     const sky = new Sky();
     sky.scale.setScalar(20000);
     const su = sky.material.uniforms;
-    su['turbidity'].value = 3; su['rayleigh'].value = 1.2; su['mieCoefficient'].value = 0.004; su['mieDirectionalG'].value = 0.8;
-    const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(50), THREE.MathUtils.degToRad(210));
+    su['turbidity'].value = 3.0; su['rayleigh'].value = 1.25; su['mieCoefficient'].value = 0.0044; su['mieDirectionalG'].value = 0.82;
+    const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(52), THREE.MathUtils.degToRad(212));
     su['sunPosition'].value.copy(sunDir);
     scene.add(sky);
     scene.fog = new THREE.Fog(0xbcd3e6, 400, 3200);
-    const hemi = new THREE.HemisphereLight(0xd6ecff, 0x7a6a55, 2.0);
+    const hemi = new THREE.HemisphereLight(0xd6ecff, 0x7a6a55, 2.05);
     scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xfff1dc, 2.8);
+    const sun = new THREE.DirectionalLight(0xfff0d4, 3.0);
     sun.position.copy(sunDir).multiplyScalar(200);
     sun.castShadow = true;
     const shadowRes = this.isMobile ? 1024 : 2048;
     sun.shadow.mapSize.set(shadowRes, shadowRes);
     const sc = sun.shadow.camera;
-    sc.left = -70; sc.right = 70; sc.top = 70; sc.bottom = -70; sc.near = 1; sc.far = 600;
+    sc.left = -75; sc.right = 75; sc.top = 75; sc.bottom = -75; sc.near = 1; sc.far = 600;
     sun.shadow.bias = -0.0005;
-    sun.shadow.normalBias = 0.05;
+    sun.shadow.normalBias = 0.045;
     scene.add(sun, sun.target);
 
     scene.add(terrain.buildMesh());
+    const waterTex = tileTex(getWaterRippleTexture(), 360, 360);
+    this.waterTex = waterTex;
     const water = new THREE.Mesh(
       new THREE.PlaneGeometry(40000, 40000).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0x1f6a86, roughness: 0.12, metalness: 0.2, transparent: true, opacity: 0.86 }),
+      new THREE.MeshStandardMaterial({
+        color: 0x1d7392,
+        map: waterTex,
+        bumpMap: waterTex,
+        bumpScale: 0.16,
+        roughness: 0.11,
+        metalness: 0.26,
+        transparent: true,
+        opacity: 0.88,
+      }),
     );
     water.position.y = WATER_LEVEL;
+    // Automatic fallback driver if external caller has not yet ticked updateFX this frame
+    water.onBeforeRender = () => {
+      const now = performance.now() * 0.001;
+      if (now - this.lastExplicitFXWall > 0.2) {
+        this.runFX(now, 1 / 60);
+      }
+    };
     scene.add(water);
 
     this.buildRoads();
@@ -98,10 +546,18 @@ export class WorldBuilder {
     this.buildSkyport();
     this.buildTemple();
     this.buildOutpost();
+    const forceProps = this.buildForceProps();
     this.buildVegetation();
     this.buildClouds();
     const shards = this.buildShards();
-    return { shards, sun, hemi, sky, trackStart, water };
+
+    const updateFX = (time: number, dt: number) => {
+      this.lastExplicitFXWall = performance.now() * 0.001;
+      this.runFX(time, dt);
+    };
+    this.runFX(0, 0);
+
+    return { shards, sun, hemi, sky, trackStart, water, forceProps, updateFX };
   }
 
   // ---------------------------------------------------------------- roads & circuit
@@ -275,7 +731,43 @@ export class WorldBuilder {
       mat.map!.needsUpdate = true;
       mat.map!.repeat.set(Math.max(1, Math.round(w / 4)), Math.max(1, Math.round(h / 3.5)));
       this.box(w, h, d, mat, x, base, z, 0);
-      this.box(w * 0.9, 0.5, d * 0.9, MAT.concreteDark, x, base + h, z, 0, { collide: false });
+      this.box(w * 0.92, 0.52, d * 0.92, MAT.concreteDark, x, base + h, z, 0, { collide: false });
+      this.box(w + 0.28, 0.36, d + 0.28, MAT.stoneDark, x, base, z, 0, { collide: false, walk: false });
+    }
+    // architectural concrete slab & expansion-joint Town Plaza court
+    const plazaTex = tileTex(getConcreteGridTexture(), 16, 16);
+    const plazaCourt = new THREE.Mesh(
+      new THREE.CylinderGeometry(30, 30.3, 0.04, 40),
+      new THREE.MeshStandardMaterial({
+        color: 0xd8d4ca,
+        map: plazaTex,
+        bumpMap: plazaTex,
+        bumpScale: 0.018,
+        roughness: 0.78,
+      }),
+    );
+    plazaCourt.position.set(0, base, 320);
+    plazaCourt.receiveShadow = true;
+    const plazaRim = new THREE.Mesh(
+      new THREE.RingGeometry(29.4, 30.6, 40).rotateX(-Math.PI / 2),
+      MAT.stoneDark,
+    );
+    plazaRim.position.set(0, base + 0.025, 320);
+    plazaRim.receiveShadow = true;
+    const plazaInnerRing = new THREE.Mesh(
+      new THREE.RingGeometry(8.8, 9.45, 36).rotateX(-Math.PI / 2),
+      MAT.stone,
+    );
+    plazaInnerRing.position.set(0, base + 0.026, 320);
+    plazaInnerRing.receiveShadow = true;
+    this.scene.add(plazaCourt, plazaRim, plazaInnerRing);
+    // 4 diagonal carved plaza benches around the fountain promenade
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const bx = Math.cos(a) * 16.5, bz = 320 + Math.sin(a) * 16.5;
+      const byaw = -a + Math.PI / 2;
+      this.box(3.8, 0.44, 0.76, MAT.stone, bx, base, bz, byaw);
+      this.box(3.9, 0.08, 0.82, MAT.concreteTrim, bx, base + 0.37, bz, byaw, { collide: false, walk: false });
     }
     // plaza: fountain + benches
     const fountain = new THREE.Mesh(new THREE.CylinderGeometry(6, 6.5, 0.8, 32), MAT.concrete);
@@ -355,18 +847,47 @@ export class WorldBuilder {
   }
 
   private windowTexture(): THREE.CanvasTexture {
-    const c = document.createElement('canvas');
-    c.width = 64; c.height = 64;
-    const g = c.getContext('2d')!;
-    g.fillStyle = '#ffffff'; g.fillRect(0, 0, 64, 64);
-    g.fillStyle = '#5b6b7a';
-    g.fillRect(12, 14, 40, 30);
-    g.fillStyle = '#8aa2b6';
-    g.fillRect(14, 16, 17, 26); g.fillRect(33, 16, 17, 26);
-    const t = new THREE.CanvasTexture(c);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.colorSpace = THREE.SRGBColorSpace;
-    return t;
+    return makeCanvas256('town_window_facade', true, (g) => {
+      // weathered sandstone/stucco masonry background
+      g.drawImage(getSandstoneMasonryTexture().image as HTMLCanvasElement, 0, 0);
+      g.fillStyle = 'rgba(248,245,238,0.68)';
+      g.fillRect(0, 0, 256, 256);
+      // subtle horizontal cornice & floor band
+      g.fillStyle = 'rgba(135,122,102,0.32)';
+      g.fillRect(0, 0, 256, 12);
+      g.fillRect(0, 244, 256, 12);
+      // cel-framed recessed casement window
+      g.fillStyle = '#2d3540';
+      g.fillRect(46, 50, 164, 132);
+      // stone lintel & projecting sill
+      g.fillStyle = '#cfc4ae';
+      g.fillRect(38, 38, 180, 14);
+      g.fillRect(36, 180, 184, 14);
+      g.fillStyle = 'rgba(255,252,244,0.75)';
+      g.fillRect(38, 38, 180, 3);
+      g.fillStyle = 'rgba(72,64,52,0.45)';
+      g.fillRect(36, 192, 184, 4);
+      // twin glazed sky-reflective window panes
+      for (const px of [56, 132]) {
+        const grd = g.createLinearGradient(px, 60, px + 68, 172);
+        grd.addColorStop(0, '#6a879e');
+        grd.addColorStop(0.55, '#92b0c7');
+        grd.addColorStop(1, '#587186');
+        g.fillStyle = grd;
+        g.fillRect(px, 60, 68, 112);
+        // crisp cel diagonal highlight slash
+        g.fillStyle = 'rgba(226,244,255,0.36)';
+        g.beginPath();
+        g.moveTo(px + 8, 60);
+        g.lineTo(px + 30, 60);
+        g.lineTo(px + 8, 108);
+        g.closePath();
+        g.fill();
+        // horizontal muntin bar
+        g.fillStyle = '#2d3540';
+        g.fillRect(px, 112, 68, 6);
+      }
+    });
   }
 
   // ---------------------------------------------------------------- skatepark
@@ -526,7 +1047,17 @@ export class WorldBuilder {
   private buildSkatepark() {
     const y = this.terrain.zoneHeight['town'];
     const { x: cx, z: cz, w, d } = SKATEPARK;
-    const pad = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, d), new THREE.MeshStandardMaterial({ color: 0xc9c5bc, roughness: 0.75 }));
+    const skatePadTex = tileTex(getConcreteGridTexture(), w / 4, d / 4);
+    const pad = new THREE.Mesh(
+      new THREE.BoxGeometry(w, 0.04, d),
+      new THREE.MeshStandardMaterial({
+        color: 0xd4d0c7,
+        map: skatePadTex,
+        bumpMap: skatePadTex,
+        bumpScale: 0.018,
+        roughness: 0.74,
+      }),
+    );
     pad.position.set(cx, y + 0.0, cz);
     pad.receiveShadow = true;
     this.scene.add(pad);
@@ -797,81 +1328,751 @@ export class WorldBuilder {
   }
 
   // ---------------------------------------------------------------- temple
+  private makeFlutedColumnGeo(rTop: number, rBot: number, flutes = 12): THREE.BufferGeometry {
+    const radialSegs = flutes * 2;
+    const g = new THREE.CylinderGeometry(rTop, rBot, 1, radialSegs, 1, false);
+    g.translate(0, 0.5, 0);
+    const pos = g.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const px = pos.getX(i), pz = pos.getZ(i);
+      const r = Math.hypot(px, pz);
+      if (r > 1e-4) {
+        const ang = Math.atan2(pz, px);
+        const groove = 1 - 0.068 * Math.max(0, Math.cos(ang * flutes));
+        pos.setX(i, px * groove);
+        pos.setZ(i, pz * groove);
+      }
+    }
+    g.computeVertexNormals();
+    return g;
+  }
+
+  private makeKyberMonolithGeo(): THREE.BufferGeometry {
+    const sides = 8;
+    const rings: { y: number; r: number; twist: number }[] = [
+      { y: -4.8, r: 0.0, twist: 0 },
+      { y: -2.5, r: 1.38, twist: 0.08 },
+      { y: 0.2, r: 1.78, twist: 0.16 },
+      { y: 2.6, r: 1.46, twist: 0.24 },
+      { y: 4.9, r: 0.0, twist: 0.3 },
+    ];
+    const verts: number[] = [];
+    const ringPts: [number, number, number][][] = rings.map(({ y, r, twist }, ri) => {
+      const pts: [number, number, number][] = [];
+      for (let s = 0; s < sides; s++) {
+        const a = (s / sides) * Math.PI * 2 + twist;
+        const asym = r > 0 ? (s % 2 === 0 ? 1.06 : 0.92) * (ri === 2 && s % 4 === 0 ? 1.08 : 1) : 0;
+        pts.push([Math.cos(a) * r * asym, y, Math.sin(a) * r * asym]);
+      }
+      return pts;
+    });
+    for (let ri = 0; ri < rings.length - 1; ri++) {
+      const cur = ringPts[ri], nxt = ringPts[ri + 1];
+      for (let s = 0; s < sides; s++) {
+        const s1 = (s + 1) % sides;
+        const a = cur[s], b = cur[s1], c = nxt[s], d = nxt[s1];
+        if (rings[ri].r === 0) {
+          verts.push(...a, ...d, ...c);
+        } else if (rings[ri + 1].r === 0) {
+          verts.push(...a, ...b, ...c);
+        } else {
+          verts.push(...a, ...b, ...d, ...a, ...d, ...c);
+        }
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    g.computeVertexNormals();
+    return g;
+  }
+
   private buildTemple() {
     const { x, z } = TEMPLE;
     const y = this.terrain.zoneHeight['temple'];
-    const tiers = [[26, 3], [19, 3], [12, 3]] as const;
-    let yb = y;
-    for (const [s, h] of tiers) { this.box(s, h, s, MAT.stone, x, yb, z); yb += h; }
-    this.box(5, 3.2, 5, MAT.stoneDark, x, yb, z);
-    // grand stair (ramp) on the south face
-    const rampLen = 22, rampTop = 9;
-    const g = this.wedge(rampLen, rampTop, 4.5);
-    const ramp = new THREE.Mesh(g, MAT.stoneDark);
-    ramp.position.set(x, y, z + 6 + rampLen);
-    ramp.rotation.y = Math.PI / 2; // local +X -> world -Z (towards the temple)
-    ramp.castShadow = ramp.receiveShadow = true;
-    this.scene.add(ramp); ramp.updateMatrixWorld(); this.phys.walkables.push(ramp);
-    // pillar ring
-    const rnd = mulberry32(99);
-    for (let i = 0; i < 18; i++) {
-      const a = (i / 18) * Math.PI * 2;
-      const px = x + Math.cos(a) * 42, pz = z + Math.sin(a) * 42;
-      if (Math.abs(Math.cos(a) * 42) < 6 && Math.sin(a) > 0) continue; // gap at the south entrance
-      const broken = rnd() < 0.35;
-      this.box(1.8, broken ? 1.5 + rnd() * 3 : 8, 1.8, MAT.stone, px, y, pz, a);
-      if (!broken && i % 2 === 0) {
-        const a2 = ((i + 1) / 18) * Math.PI * 2;
-        const mx = x + Math.cos((a + a2) / 2) * 42, mz = z + Math.sin((a + a2) / 2) * 42;
-        this.box(16, 1.2, 1.6, MAT.stoneDark, mx, y + 8, mz, -(a + a2) / 2 + Math.PI / 2, { collide: false });
-      }
-    }
-    // broken walls & rubble
-    for (let i = 0; i < 12; i++) {
-      const a = rnd() * Math.PI * 2, r = 55 + rnd() * 25;
-      this.box(4 + rnd() * 8, 1 + rnd() * 3, 1.2, MAT.stoneDark, x + Math.cos(a) * r, y - 0.5, z + Math.sin(a) * r, rnd() * 3);
-    }
-    // warm glowing energy braziers flanking the south entrance stairs
-    const bowlG = new THREE.CylinderGeometry(0.68, 0.42, 0.42, 8);
-    const flameG = new THREE.OctahedronGeometry(0.48, 0).scale(0.85, 1.5, 0.85);
-    const innerHaloG = new THREE.SphereGeometry(0.95, 10, 8);
-    const outerHaloG = new THREE.SphereGeometry(2.5, 12, 8);
-    const flameMat = new THREE.MeshStandardMaterial({ color: 0xffe099, emissive: 0xff7a18, emissiveIntensity: 3.1, roughness: 0.15 });
-    const innerHaloMat = new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true, opacity: 0.3, depthWrite: false });
-    const outerHaloMat = new THREE.MeshBasicMaterial({ color: 0xff7722, transparent: true, opacity: 0.14, depthWrite: false });
-    const brazierSpots: [number, number, number, boolean][] = [
-      [x - 4.0, y, z + 27.8, true],
-      [x + 4.0, y, z + 27.8, true],
-      [x - 3.8, y + 3, z + 11.3, false],
-      [x + 3.8, y + 3, z + 11.3, false],
-      [x - 3.8, y + 9, z + 4.6, false],
-      [x + 3.8, y + 9, z + 4.6, false],
+    const arenaZ = z + 40; // Sunken Circular Dueling Amphitheater center (frames Duelists & south approach)
+
+    const sandstoneTexBig = tileTex(getSandstoneMasonryTexture(), 6, 2);
+    const templeSandMat = new THREE.MeshStandardMaterial({
+      color: 0xd8c5a0,
+      map: sandstoneTexBig,
+      bumpMap: sandstoneTexBig,
+      bumpScale: 0.05,
+      roughness: 0.87,
+    });
+    const templeSandDarkMat = new THREE.MeshStandardMaterial({
+      color: 0x9b8a6d,
+      map: sandstoneTexBig,
+      bumpMap: sandstoneTexBig,
+      bumpScale: 0.04,
+      roughness: 0.91,
+    });
+    const runeCyanMat = new THREE.MeshStandardMaterial({
+      color: 0xa6f9ff,
+      emissive: 0x38e8ff,
+      emissiveIntensity: 2.9,
+      roughness: 0.15,
+    });
+    const runeGoldMat = new THREE.MeshStandardMaterial({
+      color: 0xffea9f,
+      emissive: 0xffb830,
+      emissiveIntensity: 2.4,
+      roughness: 0.2,
+    });
+
+    // Instanced detail collectors to keep draw calls ultra-low on mobile & desktop
+    type BlockSpec = { x: number; y: number; z: number; sx: number; sy: number; sz: number; rx?: number; ry?: number; rz?: number };
+    const sandInst: BlockSpec[] = [];
+    const obsInst: BlockSpec[] = [];
+    const cyanInst: BlockSpec[] = [];
+    const goldInst: BlockSpec[] = [];
+
+    // ---- 0. Weathered sandstone sanctuary courtyard apron ----
+    const courtTex = tileTex(getSandstoneMasonryTexture(), 14, 18);
+    const courtMat = new THREE.MeshStandardMaterial({
+      color: 0xbcae92,
+      map: courtTex,
+      bumpMap: courtTex,
+      bumpScale: 0.03,
+      roughness: 0.9,
+    });
+    const citadelApron = new THREE.Mesh(new THREE.CylinderGeometry(28, 28.5, 0.04, 36), courtMat);
+    citadelApron.position.set(x, y, z);
+    citadelApron.receiveShadow = true;
+    const processionalWay = new THREE.Mesh(new THREE.BoxGeometry(22, 0.04, 34), courtMat);
+    processionalWay.position.set(x, y, z + 22);
+    processionalWay.receiveShadow = true;
+    this.scene.add(citadelApron, processionalWay);
+
+    // ---- 1. Monumental Stepped Sandstone & Obsidian Ziggurat Citadel (~32.2 m tall!) ----
+    const zigguratTiers: { size: number; h: number; chamfer: number; insetOBB?: number }[] = [
+      { size: 36.0, h: 3.5, chamfer: 10.4 },
+      { size: 27.0, h: 3.5, chamfer: 7.8 },
+      { size: 19.0, h: 3.5, chamfer: 5.4 },
+      { size: 12.6, h: 3.0, chamfer: 3.6, insetOBB: 0.35 },
     ];
-    let flameHooked = false;
-    for (const [bx, by, bz, groundCollide] of brazierSpots) {
-      this.box(1.05, 1.25, 1.05, MAT.stoneDark, bx, by, bz, 0, { collide: groundCollide, walk: false });
-      this.box(1.24, 0.18, 1.24, MAT.stone, bx, by + 1.25, bz, 0, { collide: false, walk: false });
-      const bowl = new THREE.Mesh(bowlG, MAT.dark);
-      bowl.position.set(bx, by + 1.62, bz);
-      bowl.castShadow = true;
-      const flame = new THREE.Mesh(flameG, flameMat);
-      flame.position.set(bx, by + 2.28, bz);
-      const ih = new THREE.Mesh(innerHaloG, innerHaloMat);
-      ih.position.copy(flame.position);
-      const oh = new THREE.Mesh(outerHaloG, outerHaloMat);
-      oh.position.copy(flame.position);
-      if (!flameHooked) {
-        flameHooked = true;
-        flame.onBeforeRender = () => {
-          const t = performance.now() * 0.001;
-          const flick = 0.5 + 0.35 * Math.sin(t * 5.2) + 0.15 * Math.sin(t * 13.7);
-          flameMat.emissiveIntensity = 2.5 + flick * 1.4;
-          innerHaloMat.opacity = 0.22 + flick * 0.14;
-          outerHaloMat.opacity = 0.1 + flick * 0.07;
-        };
+    let yb = y;
+    for (let ti = 0; ti < zigguratTiers.length; ti++) {
+      const { size, h, chamfer, insetOBB } = zigguratTiers[ti];
+      if (insetOBB) {
+        this.box(size, h, size, templeSandMat, x, yb, z, 0, { collide: false });
+        this.phys.addOBB(x, z, size / 2 - insetOBB, size / 2 - insetOBB, 0, yb, yb + h);
+      } else {
+        this.box(size, h, size, templeSandMat, x, yb, z, 0);
       }
-      this.scene.add(bowl, flame, ih, oh);
+      // volcanic obsidian base plinth & overhanging cornice frieze
+      obsInst.push({ x, y: yb + 0.22, z, sx: size + 0.7, sy: 0.44, sz: size + 0.7 });
+      obsInst.push({ x, y: yb + h - 0.18, z, sx: size + 0.55, sy: 0.36, sz: size + 0.55 });
+      // glowing cyan-gold Force conduit strips inset into obsidian frieze
+      for (const face of [-1, 1]) {
+        const span = size * 0.52;
+        if (ti < 3) {
+          cyanInst.push({ x: x + face * (size / 2 + 0.3), y: yb + h - 0.18, z, sx: 0.08, sy: 0.13, sz: span });
+          goldInst.push({ x, y: yb + h - 0.18, z: z - (size / 2 + 0.3), sx: span, sy: 0.13, sz: 0.08 });
+        }
+      }
+      // 45-degree chamfered corner bastions
+      const cOff = size / 2 - chamfer * 0.28;
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          this.box(chamfer, h + 0.22, chamfer, ti % 2 === 0 ? templeSandDarkMat : templeSandMat, x + sx * cOff, yb, z + sz * cOff, Math.PI / 4);
+          obsInst.push({
+            x: x + sx * cOff,
+            y: yb + h + 0.28,
+            z: z + sz * cOff,
+            sx: chamfer + 0.25,
+            sy: 0.22,
+            sz: chamfer + 0.25,
+            ry: Math.PI / 4,
+          });
+        }
+      }
+      yb += h;
     }
+    const sanctuaryY = yb; // y + 13.5
+
+    // Ancient Carved Sanctuary Alcoves on West, East, and North faces of Tier 1
+    const alcoves: [number, number, number][] = [
+      [x - 18.15, z, -Math.PI / 2],
+      [x + 18.15, z, Math.PI / 2],
+      [x, z - 18.15, Math.PI],
+    ];
+    for (const [ax, az, ayaw] of alcoves) {
+      const cos = Math.cos(ayaw), sin = Math.sin(ayaw);
+      // recessed dark obsidian alcove chamber plate
+      obsInst.push({ x: ax, y: y + 1.65, z: az, sx: 4.6, sy: 2.9, sz: 0.45, ry: ayaw });
+      // twin framing stone pilasters + stepped corbel archivolt lintel
+      for (const side of [-2.55, 2.55]) {
+        sandInst.push({
+          x: ax + cos * side,
+          y: y + 1.7,
+          z: az - sin * side,
+          sx: 0.75,
+          sy: 3.3,
+          sz: 0.85,
+          ry: ayaw,
+        });
+      }
+      sandInst.push({ x: ax, y: y + 3.25, z: az, sx: 6.1, sy: 0.55, sz: 1.05, ry: ayaw });
+      // glowing cyan & gold Force Holocron Stele inside the alcove
+      cyanInst.push({
+        x: ax + sin * 0.26,
+        y: y + 1.55,
+        z: az + cos * 0.26,
+        sx: 0.95,
+        sy: 1.85,
+        sz: 0.14,
+        ry: ayaw,
+      });
+      goldInst.push({
+        x: ax + sin * 0.3,
+        y: y + 2.68,
+        z: az + cos * 0.3,
+        sx: 1.45,
+        sy: 0.16,
+        sz: 0.18,
+        ry: ayaw,
+      });
+    }
+
+    // Walkable Central Sanctuary Altar Dais at (x, z) (step risers <= 0.45 m for snag-free foot ascent)
+    this.box(6.6, 0.44, 6.6, MAT.obsidian, x, sanctuaryY, z, 0, { collide: false });
+    this.box(6.6, 0.44, 6.6, templeSandDarkMat, x, sanctuaryY, z, Math.PI / 4, { collide: false });
+    this.box(3.9, 0.41, 3.9, MAT.obsidian, x, sanctuaryY + 0.44, z, 0, { collide: false });
+    const altarTopY = sanctuaryY + 0.85; // y + 14.35
+    const emitterRim = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.95, 0.14, 16), MAT.templeGold);
+    emitterRim.position.set(x, altarTopY + 0.04, z);
+    emitterRim.receiveShadow = true;
+    const emitterCore = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 0.16, 16), runeCyanMat);
+    emitterCore.position.set(x, altarTopY + 0.06, z);
+    this.altarCorona = new THREE.Mesh(
+      new THREE.RingGeometry(1.35, 2.75, 24).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({
+        color: 0x38e8ff,
+        transparent: true,
+        opacity: 0.48,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.altarCorona.position.set(x, altarTopY + 0.13, z);
+    this.scene.add(emitterRim, emitterCore, this.altarCorona);
+
+    // 4 Soaring Citadel Crown Spires (~32.2 m tall!) framing the Sanctuary Altar & Levitating Kyber Monolith
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const spX = x + sx * 5.2, spZ = z + sz * 5.2;
+        // spire base pedestal (walk: false on upper shaft so summit shard raycast hits altarTopY cleanly)
+        this.box(2.7, 5.2, 2.7, templeSandMat, spX, sanctuaryY, spZ, 0, { walk: false });
+        this.box(2.1, 5.8, 2.1, MAT.obsidian, spX, sanctuaryY + 5.2, spZ, 0, { walk: false, collide: false });
+        this.box(1.55, 5.2, 1.55, templeSandDarkMat, spX, sanctuaryY + 11.0, spZ, 0, { walk: false, collide: false });
+        // inward-canted obsidian-gold crown talon reaching y + 32.2 m!
+        const talon = new THREE.Mesh(new THREE.ConeGeometry(0.95, 3.3, 4), MAT.obsidian);
+        talon.position.set(spX - sx * 0.25, sanctuaryY + 17.6, spZ - sz * 0.25);
+        talon.rotation.set(sz * 0.12, Math.PI / 4, -sx * 0.12);
+        talon.castShadow = true;
+        this.scene.add(talon);
+        // stepped gold collar bands & vertical glowing cyan-gold Force rune strips up all 4 faces
+        for (const bh of [5.2, 11.0, 16.0]) {
+          goldInst.push({ x: spX, y: sanctuaryY + bh, z: spZ, sx: 2.35 - bh * 0.04, sy: 0.24, sz: 2.35 - bh * 0.04 });
+        }
+        for (let rStep = 0; rStep < 5; rStep++) {
+          const ry = sanctuaryY + 1.4 + rStep * 3.0;
+          const halfW = rStep < 2 ? 1.38 : rStep < 4 ? 1.08 : 0.8;
+          const target = rStep % 2 === 0 ? cyanInst : goldInst;
+          target.push({ x: spX, y: ry, z: spZ + sz * halfW, sx: 0.2, sy: 1.7, sz: 0.08 });
+          target.push({ x: spX + sx * halfW, y: ry, z: spZ, sx: 0.08, sy: 1.7, sz: 0.2 });
+          target.push({ x: spX - sx * halfW, y: ry, z: spZ, sx: 0.08, sy: 1.7, sz: 0.2 });
+        }
+      }
+    }
+
+    // ---- 2. Ceremonial Grand Staircase & 6 Roaring Blue-Gold Energy Braziers ----
+    const stairBotZ = z + 27.4;
+    const stairTopZ = z + 5.8;
+    const stairLen = stairBotZ - stairTopZ; // 21.6 m
+    const stairH = sanctuaryY - y;          // 13.5 m (normal.y = 0.848 >> 0.55 for effortless walking!)
+    const stairW = 7.0;
+    const stepCount = 24;
+    // solid stone under-carriage core
+    const stairCore = new THREE.Mesh(this.wedge(stairLen, stairH, stairW - 0.3), templeSandDarkMat);
+    stairCore.position.set(x, y, stairBotZ);
+    stairCore.rotation.y = Math.PI / 2;
+    stairCore.castShadow = stairCore.receiveShadow = true;
+    this.scene.add(stairCore);
+    // 24 crisp instanced sandstone & obsidian ceremonial treads
+    const stepRun = stairLen / stepCount;
+    const stepRise = stairH / stepCount;
+    for (let s = 0; s < stepCount; s++) {
+      const szPos = stairBotZ - (s + 0.5) * stepRun;
+      const syTop = y + (s + 1) * stepRise;
+      sandInst.push({ x, y: syTop - stepRise * 0.5, z: szPos, sx: stairW, sy: stepRise, sz: stepRun + 0.08 });
+      obsInst.push({ x, y: syTop - 0.04, z: szPos + stepRun * 0.46, sx: stairW + 0.08, sy: 0.08, sz: 0.16 });
+    }
+    // invisible flush walkable slope across all step noses so players & duelists never snag
+    const stairWalkMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      colorWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const stairWalk = new THREE.Mesh(this.wedge(stairLen, stairH, stairW), stairWalkMat);
+    stairWalk.position.set(x, y, stairBotZ);
+    stairWalk.rotation.y = Math.PI / 2;
+    this.scene.add(stairWalk);
+    stairWalk.updateMatrixWorld(true);
+    this.phys.walkables.push(stairWalk);
+    // stepped stone & obsidian cheek balustrades flanking the grand staircase
+    const balSlope = Math.atan2(stairH, stairLen);
+    const balHyp = Math.hypot(stairLen, stairH);
+    for (const side of [-1, 1]) {
+      const bx = x + side * (stairW / 2 + 0.42);
+      const bal = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.92, balHyp), templeSandDarkMat);
+      bal.position.set(bx, y + stairH / 2 + 0.32, (stairBotZ + stairTopZ) / 2);
+      bal.rotation.x = balSlope;
+      bal.castShadow = bal.receiveShadow = true;
+      const balCap = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.16, balHyp + 0.2), MAT.obsidian);
+      balCap.position.set(bx, y + stairH / 2 + 0.78, (stairBotZ + stairTopZ) / 2);
+      balCap.rotation.x = balSlope;
+      balCap.castShadow = true;
+      this.scene.add(bal, balCap);
+    }
+
+    // 6 Roaring Blue-Gold Energy Braziers along the Ceremonial Grand Staircase
+    const bowlG = new THREE.CylinderGeometry(0.76, 0.44, 0.48, 8);
+    const goldFlameG = new THREE.OctahedronGeometry(0.46, 0).scale(0.82, 1.55, 0.82);
+    const cyanFlameG = new THREE.OctahedronGeometry(0.68, 0).scale(0.95, 1.85, 0.95);
+    const innerHaloG = new THREE.SphereGeometry(1.15, 10, 8);
+    const outerHaloG = new THREE.SphereGeometry(2.7, 10, 8);
+    this.brazierGoldMat = new THREE.MeshStandardMaterial({
+      color: 0xfff0aa,
+      emissive: 0xffae24,
+      emissiveIntensity: 3.1,
+      roughness: 0.15,
+    });
+    this.brazierCyanMat = new THREE.MeshStandardMaterial({
+      color: 0x7cf5ff,
+      emissive: 0x24d8ff,
+      emissiveIntensity: 2.8,
+      roughness: 0.15,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+    });
+    this.brazierHaloMat = new THREE.MeshBasicMaterial({
+      color: 0x38e8ff,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const goldHaloMat = new THREE.MeshBasicMaterial({
+      color: 0xffb833,
+      transparent: true,
+      opacity: 0.26,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const brazierSpots: [number, number, number, boolean][] = [
+      [x - 4.55, y, z + 27.1, true],
+      [x + 4.55, y, z + 27.1, true],
+      [x - 4.55, y + 6.75, z + 16.6, false],
+      [x + 4.55, y + 6.75, z + 16.6, false],
+      [x - 4.55, sanctuaryY, z + 6.2, false],
+      [x + 4.55, sanctuaryY, z + 6.2, false],
+    ];
+    this.brazierFlames = [];
+    brazierSpots.forEach(([bx, by, bz, groundCollide], idx) => {
+      this.box(1.18, 1.35, 1.18, MAT.obsidian, bx, by, bz, 0, { collide: groundCollide, walk: false });
+      goldInst.push({ x: bx, y: by + 1.38, z: bz, sx: 1.36, sy: 0.18, sz: 1.36 });
+      const bowl = new THREE.Mesh(bowlG, MAT.dark);
+      bowl.position.set(bx, by + 1.72, bz);
+      bowl.castShadow = true;
+      const goldCore = new THREE.Mesh(goldFlameG, this.brazierGoldMat!);
+      goldCore.position.set(bx, by + 2.38, bz);
+      const cyanOuter = new THREE.Mesh(cyanFlameG, this.brazierCyanMat!);
+      cyanOuter.position.set(bx, by + 2.52, bz);
+      const ih = new THREE.Mesh(innerHaloG, goldHaloMat);
+      ih.position.set(bx, by + 2.4, bz);
+      const oh = new THREE.Mesh(outerHaloG, this.brazierHaloMat!);
+      oh.position.set(bx, by + 2.5, bz);
+      this.scene.add(bowl, goldCore, cyanOuter, ih, oh);
+      this.brazierFlames.push({ goldCore, cyanOuter, innerHalo: ih, phase: idx * 1.37 });
+    });
+
+    // ---- 3. Grand Dual Obelisk-Monolith Entrance Pylons (26 m tall!) & Arched Sky-Bridges ----
+    const obeliskZ = z + 22.0;
+    for (const side of [-1, 1]) {
+      const ox = x + side * 18.5;
+      // massive stepped obsidian & sandstone plinth
+      this.box(5.0, 2.4, 5.0, MAT.obsidian, ox, y, obeliskZ, 0);
+      this.box(4.2, 11.1, 4.2, templeSandMat, ox, y + 2.4, obeliskZ, 0);
+      // walkable sky-bridge balcony collar at y + 13.5
+      this.box(4.8, 0.65, 4.8, MAT.obsidian, ox, sanctuaryY - 0.65, obeliskZ, 0, { collide: false });
+      // upper tapered obelisk monolith shaft (walk: false above balcony)
+      const upperShaft = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.42, 2.35, 9.7, 4).rotateY(Math.PI / 4),
+        templeSandMat,
+      );
+      upperShaft.position.set(ox, sanctuaryY + 4.85, obeliskZ);
+      upperShaft.castShadow = upperShaft.receiveShadow = true;
+      // golden-obsidian pyramidion apex reaching exactly 26.0 m above temple plateau!
+      const pyramidion = new THREE.Mesh(
+        new THREE.ConeGeometry(1.48, 2.8, 4).rotateY(Math.PI / 4),
+        MAT.obsidian,
+      );
+      pyramidion.position.set(ox, y + 24.6, obeliskZ);
+      pyramidion.castShadow = true;
+      const apexTip = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), runeCyanMat);
+      apexTip.position.set(ox, y + 26.2, obeliskZ);
+      this.scene.add(upperShaft, pyramidion, apexTip);
+
+      // carved obsidian channels & glowing cyan-gold Force rune strips up all 4 faces of each 26 m pylon
+      for (let f = 0; f < 4; f++) {
+        const fa = (f * Math.PI) / 2;
+        const fx = Math.sin(fa), fz = Math.cos(fa);
+        obsInst.push({
+          x: ox + fx * 2.12,
+          y: y + 7.9,
+          z: obeliskZ + fz * 2.12,
+          sx: f % 2 === 0 ? 0.62 : 0.1,
+          sy: 9.8,
+          sz: f % 2 === 0 ? 0.1 : 0.62,
+        });
+        for (let k = 0; k < 7; k++) {
+          const ry = y + 3.6 + k * 2.75;
+          const outR = ry < sanctuaryY ? 2.16 : 2.16 - ((ry - sanctuaryY) / 9.7) * 0.66;
+          const arr = (k + f) % 2 === 0 ? cyanInst : goldInst;
+          arr.push({
+            x: ox + fx * outR,
+            y: ry,
+            z: obeliskZ + fz * outR,
+            sx: f % 2 === 0 ? 0.34 : 0.1,
+            sy: 1.55,
+            sz: f % 2 === 0 ? 0.1 : 0.34,
+          });
+        }
+      }
+
+      // Walkable Arched Sky-Bridge spanning from Ziggurat Tier 4 Sanctuary (y + 13.5) to each 26 m Obelisk Pylon!
+      const ax0 = x + side * 5.9, az0 = z + 5.9;
+      const ax1 = ox - side * 1.9, az1 = obeliskZ - 1.9;
+      const dx = ax1 - ax0, dz = az1 - az0;
+      const spanLen = Math.hypot(dx, dz);
+      const bridgeYaw = Math.atan2(dx, dz);
+      const midX = (ax0 + ax1) / 2, midZ = (az0 + az1) / 2;
+      const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.46, spanLen + 0.5), templeSandDarkMat);
+      bridgeDeck.position.set(midX, sanctuaryY - 0.23, midZ);
+      bridgeDeck.rotation.y = bridgeYaw;
+      bridgeDeck.castShadow = bridgeDeck.receiveShadow = true;
+      this.scene.add(bridgeDeck);
+      bridgeDeck.updateMatrixWorld(true);
+      this.phys.walkables.push(bridgeDeck);
+      // carved stone bridge parapets
+      for (const pSide of [-1.18, 1.18]) {
+        const px = midX + Math.cos(bridgeYaw) * pSide;
+        const pz = midZ - Math.sin(bridgeYaw) * pSide;
+        sandInst.push({ x: px, y: sanctuaryY + 0.28, z: pz, sx: 0.24, sy: 0.56, sz: spanLen, ry: bridgeYaw });
+      }
+      // sweeping voussoir stone arch ribs curving beneath the sky-bridge
+      const archSegs = 11;
+      for (let k = 0; k < archSegs; k++) {
+        const t = (k + 0.5) / archSegs;
+        const u = (t - 0.5) * 2; // -1..1
+        const archDrop = (1 - u * u) * 0 - u * u * 3.8; // parabolic arch rising to keystone at center
+        const vx = ax0 + dx * t, vz = az0 + dz * t;
+        const vy = sanctuaryY - 0.72 + archDrop;
+        const pitch = Math.atan2(2 * 3.8 * u, spanLen / 2);
+        const isKeystone = k === Math.floor(archSegs / 2);
+        (isKeystone ? obsInst : sandInst).push({
+          x: vx,
+          y: vy,
+          z: vz,
+          sx: isKeystone ? 2.85 : 2.35,
+          sy: isKeystone ? 0.92 : 0.68,
+          sz: spanLen / archSegs + 0.22,
+          ry: bridgeYaw,
+          rx: pitch,
+        });
+        if (isKeystone) {
+          cyanInst.push({ x: vx, y: vy - 0.1, z: vz, sx: 2.94, sy: 0.24, sz: 0.45, ry: bridgeYaw });
+        }
+      }
+    }
+
+    // Secondary Lateral Arched Sky-Bridges & Flanking Ruined Buttress Towers (19 m tall) on East & West
+    for (const side of [-1, 1]) {
+      const tx = x + side * 26.5, tz = z - 8.5;
+      this.box(4.2, 11.0, 4.2, templeSandDarkMat, tx, y, tz, 0);
+      this.box(3.1, 8.0, 3.1, MAT.obsidian, tx, y + 11.0, tz, 0, { walk: false });
+      cyanInst.push({ x: tx, y: y + 14.8, z: tz + 1.58, sx: 0.28, sy: 4.8, sz: 0.1 });
+      // lateral arched bridge connecting tower into Ziggurat Tier 3 (y + 10.5)
+      const bx0 = x + side * 9.4, bx1 = tx - side * 2.0;
+      const bLen = Math.abs(bx1 - bx0);
+      const bMidX = (bx0 + bx1) / 2;
+      this.box(bLen + 0.4, 0.44, 2.4, templeSandDarkMat, bMidX, y + 10.06, tz, 0, { collide: false });
+      for (let k = 0; k < 9; k++) {
+        const t = (k + 0.5) / 9;
+        const u = (t - 0.5) * 2;
+        const vy = y + 9.65 - u * u * 3.2;
+        const vx = bx0 + (bx1 - bx0) * t;
+        (k === 4 ? obsInst : sandInst).push({
+          x: vx,
+          y: vy,
+          z: tz,
+          sx: bLen / 9 + 0.2,
+          sy: 0.65,
+          sz: 2.2,
+          rz: -side * Math.atan2(2 * 3.2 * u, bLen / 2),
+        });
+      }
+    }
+
+    // ---- 4. Giant Levitating Kyber Monolith Crystal (18 m above Sanctuary Altar!) + 3 Force Rings + Beam ----
+    this.kyberBaseY = altarTopY + 18.0; // 18 m above the central sanctuary altar (~32.35 m above plateau!)
+    this.kyberGroup = new THREE.Group();
+    this.kyberGroup.position.set(x, this.kyberBaseY, z);
+
+    const kyberGeo = this.makeKyberMonolithGeo();
+    this.kyberCrystalMat = new THREE.MeshStandardMaterial({
+      color: 0x7af4ff,
+      emissive: 0x38e8ff,
+      emissiveIntensity: 2.2,
+      roughness: 0.1,
+      metalness: 0.18,
+      transparent: true,
+      opacity: 0.88,
+      flatShading: true,
+    });
+    const kyberOuter = new THREE.Mesh(kyberGeo, this.kyberCrystalMat);
+    const kyberHeart = new THREE.Mesh(
+      kyberGeo,
+      new THREE.MeshBasicMaterial({ color: 0xeaffff }),
+    );
+    kyberHeart.scale.set(0.5, 0.74, 0.5);
+    this.kyberGroup.add(kyberHeart, kyberOuter);
+
+    // 4 orbiting satellite Kyber crystal shards
+    this.kyberSatellites = new THREE.Group();
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      const sat = new THREE.Mesh(kyberGeo, this.kyberCrystalMat);
+      sat.scale.set(0.2, 0.26, 0.2);
+      sat.position.set(Math.cos(a) * 2.65, (i % 2 === 0 ? 0.5 : -0.5), Math.sin(a) * 2.65);
+      sat.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.24;
+      this.kyberSatellites.add(sat);
+    }
+    this.kyberGroup.add(this.kyberSatellites);
+    this.scene.add(this.kyberGroup);
+
+    // 3 Counter-Rotating Floating Golden-Stone Force Rings
+    this.kyberRings = [];
+    const ringSpecs: { r: number; tube: number; mat: THREE.Material; gems: number; gemMat: THREE.Material }[] = [
+      { r: 4.35, tube: 0.22, mat: MAT.templeGold, gems: 8, gemMat: runeCyanMat },
+      { r: 6.05, tube: 0.27, mat: templeSandMat, gems: 10, gemMat: runeGoldMat },
+      { r: 7.85, tube: 0.3, mat: MAT.templeGold, gems: 12, gemMat: runeCyanMat },
+    ];
+    const gemG = new THREE.OctahedronGeometry(0.36, 0);
+    const claspG = new THREE.BoxGeometry(0.68, 0.74, 0.68);
+    for (const spec of ringSpecs) {
+      const rg = new THREE.Group();
+      rg.position.set(x, this.kyberBaseY, z);
+      const torus = new THREE.Mesh(new THREE.TorusGeometry(spec.r, spec.tube, 8, 32).rotateX(Math.PI / 2), spec.mat);
+      rg.add(torus);
+      for (let i = 0; i < spec.gems; i++) {
+        const a = (i / spec.gems) * Math.PI * 2;
+        const gx = Math.cos(a) * spec.r, gz = Math.sin(a) * spec.r;
+        if (i % 2 === 0) {
+          const clasp = new THREE.Mesh(claspG, MAT.obsidian);
+          clasp.position.set(gx, 0, gz);
+          clasp.rotation.y = -a;
+          rg.add(clasp);
+        }
+        const gem = new THREE.Mesh(gemG, spec.gemMat);
+        gem.position.set(gx, 0, gz);
+        rg.add(gem);
+      }
+      this.scene.add(rg);
+      this.kyberRings.push(rg);
+    }
+
+    // Pulsing cyan Kyber point light (shadowless for silky-smooth mobile performance)
+    this.kyberLight = new THREE.PointLight(0x38e8ff, 6.5, 95, 1.6);
+    this.kyberLight.position.set(x, this.kyberBaseY, z);
+    this.scene.add(this.kyberLight);
+
+    // Vertical Sky-Piercing Energy Beam visible from across all of Meridian Isle!
+    const beamH = 340;
+    this.kyberBeamCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xc2fcff,
+      transparent: true,
+      opacity: 0.56,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.kyberBeamAuraMat = new THREE.MeshBasicMaterial({
+      color: 0x38e8ff,
+      transparent: true,
+      opacity: 0.16,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const beamCore = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.68, beamH, 14, 1, true), this.kyberBeamCoreMat);
+    beamCore.position.set(x, altarTopY + beamH / 2, z);
+    const beamAura = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 3.35, beamH, 16, 1, true), this.kyberBeamAuraMat);
+    beamAura.position.copy(beamCore.position);
+    this.scene.add(beamCore, beamAura);
+
+    // ---- 5. Sunken Circular Dueling Amphitheater + Inlaid Force Mandala + 12 Fluted Stone Columns ----
+    const mandalaTex = getForceMandalaTexture();
+    const mandalaFloor = new THREE.Mesh(
+      new THREE.CircleGeometry(16.6, 48).rotateX(-Math.PI / 2),
+      new THREE.MeshStandardMaterial({
+        color: 0xe6dcc8,
+        map: mandalaTex,
+        emissive: 0x38e8ff,
+        emissiveMap: mandalaTex,
+        emissiveIntensity: 0.45,
+        roughness: 0.68,
+      }),
+    );
+    mandalaFloor.position.set(x, y + 0.032, arenaZ);
+    mandalaFloor.receiveShadow = true;
+    const mandalaCurb = new THREE.Mesh(
+      new THREE.RingGeometry(16.35, 17.25, 48).rotateX(-Math.PI / 2),
+      MAT.obsidian,
+    );
+    mandalaCurb.position.set(x, y + 0.04, arenaZ);
+    mandalaCurb.receiveShadow = true;
+    this.scene.add(mandalaFloor, mandalaCurb);
+
+    // 3-tier stepped circular amphitheater bowl surrounding the sunken mandala floor
+    // Open portals at North (staircase), South (player approach), East & West; risers = 0.36 m (< 0.50 m step cap)
+    const arcTotal = 36;
+    for (let s = 0; s < arcTotal; s++) {
+      const a = (s / arcTotal) * Math.PI * 2;
+      // wide ceremonial openings at North (-Z: -pi/2), South (+Z: +pi/2), and narrow E/W breaks
+      const sinA = Math.sin(a), cosA = Math.cos(a);
+      if (sinA < -0.82) continue; // North grand stair portal
+      if (sinA > 0.86) continue;  // South entrance threshold
+      if (Math.abs(sinA) < 0.16) continue; // East & West side passages
+      const yaw = -a + Math.PI / 2;
+      for (let tier = 0; tier < 3; tier++) {
+        const r = 17.6 + tier * 1.25;
+        const h = (tier + 1) * 0.36;
+        const segW = (2 * Math.PI * r) / arcTotal + 0.14;
+        const bx = x + cosA * r, bz = arenaZ + sinA * r;
+        this.box(segW, h, 1.3, tier === 1 ? templeSandDarkMat : templeSandMat, bx, y, bz, yaw, { collide: false });
+        if (tier === 2) {
+          obsInst.push({ x: bx, y: y + h + 0.05, z: bz, sx: segW + 0.06, sy: 0.1, sz: 1.38, ry: yaw });
+        }
+      }
+    }
+
+    // 12 Grand Fluted Stone Columns ringing the Dueling Amphitheater (several fractured + fallen ruin drums!)
+    const colGeo = this.makeFlutedColumnGeo(0.86, 1.04, 12);
+    const brokenIndices = new Set([1, 4, 7, 10]);
+    const brokenHeights: Record<number, number> = { 1: 4.6, 4: 3.3, 7: 5.4, 10: 3.9 };
+    const colR = 20.8;
+    const colPositions: { a: number; px: number; pz: number; broken: boolean }[] = [];
+
+    for (let i = 0; i < 12; i++) {
+      const a = (i + 0.5) * ((Math.PI * 2) / 12);
+      const px = x + Math.cos(a) * colR;
+      const pz = arenaZ + Math.sin(a) * colR;
+      const broken = brokenIndices.has(i);
+      const h = broken ? brokenHeights[i] : 9.6;
+      colPositions.push({ a, px, pz, broken });
+
+      // moulded square stone pedestal base + OBB
+      this.box(2.35, 0.75, 2.35, templeSandDarkMat, px, y + 1.0, pz, -a);
+      obsInst.push({ x: px, y: y + 1.82, z: pz, sx: 2.1, sy: 0.18, sz: 2.1, ry: -a });
+
+      // fluted column shaft
+      const shaft = new THREE.Mesh(colGeo, templeSandMat);
+      shaft.position.set(px, y + 1.9, pz);
+      shaft.scale.set(1, h, 1);
+      shaft.castShadow = shaft.receiveShadow = true;
+      this.scene.add(shaft);
+      this.phys.addOBB(px, pz, 1.05, 1.05, 0, y, y + 1.9 + h);
+
+      if (broken) {
+        // jagged angled fracture cap + fallen fluted ruin drum resting nearby outside the rim
+        const breakCap = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 0.96, 0.55, 10), templeSandDarkMat);
+        breakCap.position.set(px, y + 1.9 + h, pz);
+        breakCap.rotation.set(0.32, a, -0.24);
+        breakCap.castShadow = true;
+        const fallenDrum = new THREE.Mesh(colGeo, templeSandDarkMat);
+        const drumDist = colR + 3.6;
+        fallenDrum.position.set(x + Math.cos(a + 0.08) * drumDist, y + 0.78, arenaZ + Math.sin(a + 0.08) * drumDist);
+        fallenDrum.scale.set(0.95, 2.4, 0.95);
+        fallenDrum.rotation.set(Math.PI / 2, 0.4, a + 0.6);
+        fallenDrum.castShadow = fallenDrum.receiveShadow = true;
+        this.scene.add(breakCap, fallenDrum);
+      } else {
+        // Dorian/Massassi echinus & abacus capital + glowing rune medallion
+        sandInst.push({ x: px, y: y + 1.9 + h + 0.24, z: pz, sx: 2.25, sy: 0.48, sz: 2.25, ry: -a });
+        obsInst.push({ x: px, y: y + 1.9 + h + 0.58, z: pz, sx: 2.5, sy: 0.22, sz: 2.5, ry: -a });
+        goldInst.push({
+          x: px - Math.cos(a) * 1.15,
+          y: y + 1.9 + h + 0.24,
+          z: pz - Math.sin(a) * 1.15,
+          sx: 0.35,
+          sy: 0.26,
+          sz: 0.35,
+          ry: -a,
+        });
+      }
+    }
+
+    // Overhead carved stone architrave lintels spanning adjacent intact columns
+    for (let i = 0; i < 12; i++) {
+      const c0 = colPositions[i], c1 = colPositions[(i + 1) % 12];
+      if (c0.broken || c1.broken) continue;
+      // skip North & South wide entrance portals
+      const midA = Math.atan2((c0.pz + c1.pz) / 2 - arenaZ, (c0.px + c1.px) / 2 - x);
+      if (Math.abs(Math.sin(midA)) > 0.92) continue;
+      const span = Math.hypot(c1.px - c0.px, c1.pz - c0.pz);
+      const lx = (c0.px + c1.px) / 2, lz = (c0.pz + c1.pz) / 2;
+      const lyaw = Math.atan2(c1.px - c0.px, c1.pz - c0.pz);
+      sandInst.push({ x: lx, y: y + 12.6, z: lz, sx: 1.65, sy: 0.92, sz: span + 0.6, ry: lyaw });
+      obsInst.push({ x: lx, y: y + 13.18, z: lz, sx: 1.85, sy: 0.26, sz: span + 0.8, ry: lyaw });
+      cyanInst.push({ x: lx, y: y + 12.6, z: lz, sx: 1.72, sy: 0.14, sz: span * 0.55, ry: lyaw });
+    }
+
+    // Ancient outer perimeter ruin walls & weathered monolith fragments
+    const rnd = mulberry32(99);
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + 0.22;
+      if (Math.sin(a) > 0.72) continue; // keep south arrival vista clear
+      const r = 56 + rnd() * 18;
+      this.box(4 + rnd() * 6, 1.4 + rnd() * 2.8, 1.3, templeSandDarkMat, x + Math.cos(a) * r, y - 0.3, z + Math.sin(a) * r, a + Math.PI / 2);
+    }
+
+    // ---- Flush batched temple details into 4 ultra-fast InstancedMeshes ----
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), eul = new THREE.Euler(), pv = new THREE.Vector3(), sv = new THREE.Vector3();
+    const flushBatch = (items: BlockSpec[], mat: THREE.Material, castShadow: boolean) => {
+      if (!items.length) return;
+      const im = new THREE.InstancedMesh(unitBox, mat, items.length);
+      im.castShadow = castShadow;
+      im.receiveShadow = castShadow;
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        eul.set(it.rx ?? 0, it.ry ?? 0, it.rz ?? 0);
+        q.setFromEuler(eul);
+        m4.compose(pv.set(it.x, it.y, it.z), q, sv.set(it.sx, it.sy, it.sz));
+        im.setMatrixAt(i, m4);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      im.computeBoundingSphere();
+      this.scene.add(im);
+    };
+    flushBatch(sandInst, templeSandMat, true);
+    flushBatch(obsInst, MAT.obsidian, true);
+    flushBatch(cyanInst, runeCyanMat, false);
+    flushBatch(goldInst, runeGoldMat, false);
   }
 
   private buildOutpost() {
@@ -884,6 +2085,226 @@ export class WorldBuilder {
     this.box(8, 14, 8, MAT.dark, cx + 22, y, cz - 14, 0.2);
     const rnd = mulberry32(5);
     for (let i = 0; i < 8; i++) this.box(2, 2, 2, MAT.rust, cx - 10 + rnd() * 20, y, cz + 18 + rnd() * 8, rnd() * 3);
+  }
+
+  // ---------------------------------------------------------------- Force-interactive physics props (24 total)
+  private buildForceProps(): ForceProp[] {
+    const props: ForceProp[] = [];
+
+    // Shared cel-shaded materials (2003 Clone Wars graphic style)
+    const matRunestone = toonMat(0xd6c29c);
+    const matObsidianTrim = toonMat(0x222733);
+    const matGoldTrim = toonMat(0xefb948);
+    const matRuneCyan = toonMat(0x8cf8ff, { emissive: 0x38e8ff, emissiveIntensity: 1.9 });
+    const matRuneGold = toonMat(0xffe799, { emissive: 0xffae26, emissiveIntensity: 1.7 });
+
+    const matImpHull = toonMat(0x3b4452);
+    const matImpRib = toonMat(0x637082);
+    const matCanisterBody = toonMat(0xd0d8e2);
+    const matPlasmaAmber = toonMat(0xffcb58, { emissive: 0xff8418, emissiveIntensity: 1.9 });
+
+    const matBarrierConc = toonMat(0xcac7be);
+    const matHazardYellow = toonMat(0xf5c42e);
+    const matSkateTeal = toonMat(0x26b5b8);
+    const matSkateCoral = toonMat(0xe25644);
+
+    // Shared geometries centered at (0,0,0) with half-height === radius for flush rest & center-of-mass tumble
+    const runestoneBoxG = new THREE.BoxGeometry(1.24, 1.24, 1.24);
+    const runestoneBandG = new THREE.BoxGeometry(1.28, 0.22, 1.28);
+    const runestoneGlyphV = new THREE.BoxGeometry(0.46, 0.64, 1.27);
+    const runestoneGlyphH = new THREE.BoxGeometry(1.27, 0.64, 0.46);
+
+    const drumGeo = this.makeFlutedColumnGeo(0.64, 0.66, 10);
+    drumGeo.scale(1, 1.3, 1);
+    drumGeo.translate(0, -0.65, 0);
+    const drumCollarG = new THREE.CylinderGeometry(0.675, 0.675, 0.18, 16);
+
+    const impCrateHullG = new THREE.BoxGeometry(1.32, 1.2, 1.16);
+    const impCrateRibHG = new THREE.BoxGeometry(1.36, 0.18, 1.2);
+    const impCrateRibVG = new THREE.BoxGeometry(0.22, 1.24, 1.2);
+    const impCrateLedG = new THREE.BoxGeometry(0.72, 0.12, 1.19);
+
+    const canisterBodyG = new THREE.CylinderGeometry(0.44, 0.44, 1.16, 14);
+    const canisterCapG = new THREE.CylinderGeometry(0.48, 0.48, 0.18, 14);
+    const canisterCoreG = new THREE.CylinderGeometry(0.46, 0.46, 0.3, 14);
+
+    const barrierShape = new THREE.Shape();
+    barrierShape.moveTo(-0.38, -0.62);
+    barrierShape.lineTo(0.38, -0.62);
+    barrierShape.lineTo(0.38, -0.34);
+    barrierShape.lineTo(0.2, 0.14);
+    barrierShape.lineTo(0.18, 0.62);
+    barrierShape.lineTo(-0.18, 0.62);
+    barrierShape.lineTo(-0.2, 0.14);
+    barrierShape.lineTo(-0.38, -0.34);
+    barrierShape.closePath();
+    const barrierHullG = new THREE.ExtrudeGeometry(barrierShape, { depth: 1.64, bevelEnabled: false });
+    barrierHullG.rotateY(Math.PI / 2);
+    barrierHullG.center();
+    barrierHullG.computeVertexNormals();
+    const barrierStripeG = new THREE.BoxGeometry(1.48, 0.18, 0.4);
+
+    const skateCrateG = new THREE.BoxGeometry(1.16, 1.16, 1.16);
+    const skateFrameG = new THREE.BoxGeometry(1.2, 0.18, 1.2);
+    const skateBadgeG = new THREE.BoxGeometry(0.58, 0.58, 1.19);
+
+    const registerProp = (grp: THREE.Group, px: number, pz: number, yaw: number, radius: number, mass: number, name: string, rollZ = 0) => {
+      const gh = this.phys.floorAt(px, pz) + 0.025;
+      const pos = new THREE.Vector3(px, gh + radius, pz);
+      grp.position.copy(pos);
+      grp.rotation.set(0, yaw, rollZ);
+      this.scene.add(grp);
+      props.push({
+        mesh: grp,
+        pos,
+        vel: new THREE.Vector3(),
+        angVel: new THREE.Vector3(),
+        radius,
+        mass,
+        home: pos.clone(),
+        held: false,
+        thrown: false,
+        name,
+      });
+    };
+
+    // ---- A. 12 Ancient Temple Props around the Sunken Dueling Amphitheater & Grand Stair Forecourt ----
+    const { x: tx, z: tz } = TEMPLE;
+    const runestoneSpots: [number, number, number][] = [
+      [tx - 12.2, tz + 33.8, 0.25],
+      [tx + 12.2, tz + 33.8, -0.32],
+      [tx - 13.4, tz + 45.4, 0.52],
+      [tx + 13.4, tz + 45.4, -0.44],
+      [tx - 6.8, tz + 51.4, 0.18],
+      [tx + 6.8, tz + 51.4, -0.22],
+    ];
+    runestoneSpots.forEach(([px, pz, yaw], idx) => {
+      const grp = new THREE.Group();
+      const hull = new THREE.Mesh(runestoneBoxG, matRunestone);
+      hull.castShadow = hull.receiveShadow = true;
+      addInkOutline(hull, 1.03);
+      const bandTop = new THREE.Mesh(runestoneBandG, matObsidianTrim);
+      bandTop.position.y = 0.44;
+      bandTop.castShadow = true;
+      const bandBot = new THREE.Mesh(runestoneBandG, matObsidianTrim);
+      bandBot.position.y = -0.44;
+      bandBot.castShadow = true;
+      const glyphMat = idx % 2 === 0 ? matRuneCyan : matRuneGold;
+      const g1 = new THREE.Mesh(runestoneGlyphV, glyphMat);
+      const g2 = new THREE.Mesh(runestoneGlyphH, glyphMat);
+      grp.add(hull, bandTop, bandBot, g1, g2);
+      registerProp(grp, px, pz, yaw, 0.62, 1.85, 'Temple Runestone');
+    });
+
+    const drumSpots: [number, number, number, boolean][] = [
+      [tx - 14.6, tz + 39.8, 0.42, true],
+      [tx + 14.6, tz + 39.8, -0.36, true],
+      [tx - 10.6, tz + 23.4, 0.16, false],
+      [tx + 10.6, tz + 23.4, -0.22, false],
+      [tx - 22.8, tz + 14.5, 0.74, true],
+      [tx + 22.8, tz + 14.5, -0.58, false],
+    ];
+    drumSpots.forEach(([px, pz, yaw, onSide]) => {
+      const grp = new THREE.Group();
+      const hull = new THREE.Mesh(drumGeo, matRunestone);
+      hull.castShadow = hull.receiveShadow = true;
+      addInkOutline(hull, 1.03);
+      const collar = new THREE.Mesh(drumCollarG, matObsidianTrim);
+      collar.castShadow = true;
+      const goldBand = new THREE.Mesh(drumCollarG, matGoldTrim);
+      goldBand.scale.set(1.01, 0.42, 1.01);
+      grp.add(hull, collar, goldBand);
+      registerProp(grp, px, pz, yaw, 0.65, 2.25, 'Broken Pillar Drum', onSide ? Math.PI / 2 : 0);
+    });
+
+    // ---- B. 6 Imperial Supply Crates & Volatile Energy Canisters in Meridian Town Plaza ----
+    const townCrates: [number, number, number][] = [
+      [-11.4, 324.2, 0.32],
+      [11.8, 316.4, -0.45],
+      [-9.6, 309.4, 0.72],
+    ];
+    townCrates.forEach(([px, pz, yaw], idx) => {
+      const grp = new THREE.Group();
+      const hull = new THREE.Mesh(impCrateHullG, matImpHull);
+      hull.castShadow = hull.receiveShadow = true;
+      addInkOutline(hull, 1.03);
+      const ribH = new THREE.Mesh(impCrateRibHG, matImpRib);
+      ribH.castShadow = true;
+      const ribL = new THREE.Mesh(impCrateRibVG, matImpRib);
+      ribL.position.x = -0.42;
+      ribL.castShadow = true;
+      const ribR = new THREE.Mesh(impCrateRibVG, matImpRib);
+      ribR.position.x = 0.42;
+      ribR.castShadow = true;
+      const led = new THREE.Mesh(impCrateLedG, idx % 2 === 0 ? matRuneCyan : matPlasmaAmber);
+      led.position.y = 0.28;
+      grp.add(hull, ribH, ribL, ribR, led);
+      registerProp(grp, px, pz, yaw, 0.6, 1.6, 'Imperial Supply Crate');
+    });
+
+    const townCanisters: [number, number, number][] = [
+      [-13.1, 322.4, 0.1],
+      [13.4, 318.2, -0.25],
+      [9.6, 328.4, 0.5],
+    ];
+    townCanisters.forEach(([px, pz, yaw], idx) => {
+      const grp = new THREE.Group();
+      const hull = new THREE.Mesh(canisterBodyG, matCanisterBody);
+      hull.castShadow = hull.receiveShadow = true;
+      addInkOutline(hull, 1.032);
+      const capTop = new THREE.Mesh(canisterCapG, matObsidianTrim);
+      capTop.position.y = 0.49;
+      capTop.castShadow = true;
+      const capBot = new THREE.Mesh(canisterCapG, matObsidianTrim);
+      capBot.position.y = -0.49;
+      capBot.castShadow = true;
+      const core = new THREE.Mesh(canisterCoreG, idx === 1 ? matRuneCyan : matPlasmaAmber);
+      grp.add(hull, capTop, capBot, core);
+      registerProp(grp, px, pz, yaw, 0.58, 1.15, 'Energy Canister');
+    });
+
+    // ---- C. 6 Movable Concrete Barriers & Skate Supply Crates near Skatepark Perimeter ----
+    const { x: skX, z: skZ } = SKATEPARK;
+    const skateBarriers: [number, number, number][] = [
+      [skX - 48.6, skZ - 7.4, Math.PI / 2],
+      [skX - 10.6, skZ + 41.2, 0.08],
+      [skX + 10.6, skZ + 41.2, -0.08],
+    ];
+    skateBarriers.forEach(([px, pz, yaw]) => {
+      const grp = new THREE.Group();
+      const hull = new THREE.Mesh(barrierHullG, matBarrierConc);
+      hull.castShadow = hull.receiveShadow = true;
+      addInkOutline(hull, 1.03);
+      const stripe = new THREE.Mesh(barrierStripeG, matHazardYellow);
+      stripe.position.y = 0.34;
+      const baseTrim = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.14, 0.78), matObsidianTrim);
+      baseTrim.position.y = -0.55;
+      grp.add(hull, stripe, baseTrim);
+      registerProp(grp, px, pz, yaw, 0.62, 2.35, 'Concrete Barrier');
+    });
+
+    const skateCrates: [number, number, number][] = [
+      [skX - 48.6, skZ + 7.4, 0.35],
+      [skX - 10.6, skZ - 41.2, -0.22],
+      [skX + 10.6, skZ - 41.2, 0.28],
+    ];
+    skateCrates.forEach(([px, pz, yaw], idx) => {
+      const grp = new THREE.Group();
+      const hull = new THREE.Mesh(skateCrateG, idx % 2 === 0 ? matSkateTeal : matSkateCoral);
+      hull.castShadow = hull.receiveShadow = true;
+      addInkOutline(hull, 1.03);
+      const frTop = new THREE.Mesh(skateFrameG, matObsidianTrim);
+      frTop.position.y = 0.49;
+      frTop.castShadow = true;
+      const frBot = new THREE.Mesh(skateFrameG, matObsidianTrim);
+      frBot.position.y = -0.49;
+      frBot.castShadow = true;
+      const badge = new THREE.Mesh(skateBadgeG, matHazardYellow);
+      grp.add(hull, frTop, frBot, badge);
+      registerProp(grp, px, pz, yaw, 0.58, 1.25, 'Skate Supply Crate');
+    });
+
+    return props;
   }
 
   // ---------------------------------------------------------------- vegetation & sky clouds

@@ -1,0 +1,2706 @@
+import * as THREE from 'three';
+import type { Game } from '../game';
+import { clamp, lerp, mulberry32, smoothstep } from '../core/math';
+import { addInkOutline, toonMat } from '../core/toon';
+import type { ForceProp } from '../world/builders';
+import type { OBB } from '../world/physics';
+import { Ship } from '../vehicles/ship';
+
+export interface Order66Status {
+  act: number; // 1..5
+  objective: string;
+  waypoint: THREE.Vector3 | null;
+  distance: number;
+  completed: boolean;
+  elapsed: number;
+}
+
+export interface Order66Objective {
+  stage: number; // 0..4
+  totalStages: number; // 5
+  title: string;
+  detail: string;
+  waypoint: THREE.Vector3 | null;
+  completed: boolean;
+}
+
+interface FireSite {
+  pos: THREE.Vector3;
+  outer: THREE.Mesh;
+  inner: THREE.Mesh;
+  phase: number;
+  scale: number;
+}
+
+interface AuroraRibbon {
+  mesh: THREE.Mesh;
+  baseX: Float32Array;
+  baseY: Float32Array;
+  baseZ: Float32Array;
+  phase: number;
+  amp: number;
+}
+
+const ACT_OBJECTIVES: readonly [string, string, string][] = [
+  [
+    'ACT I — Escape the Burning Jedi Temple (head north down the grand stairs)',
+    'Escape the Burning Jedi Temple',
+    'Head north through the shattered colonnade and descend the grand stairs into the Lower City.',
+  ],
+  [
+    'ACT II — Steal the Speeder Bike (F / Y) and blast north through the Neon City!',
+    'Steal the Speeder Bike & Escape the Neon City',
+    'Mount the stolen Speeder Bike (F / Y) under the cyan overhang and race north to the sector gate.',
+  ],
+  [
+    'ACT III — Race through the Jungle Canyon & steal the ARC-170 Starfighter!',
+    'Race Through the Jungle Canyon & Board the ARC-170',
+    'Carve north through the bioluminescent canyon to the floodlit Republic Landing Pad and lift off!',
+  ],
+  [
+    'ACT IV — Escape the Space Battle! Fly north to the Abandoned Ice Moon',
+    'Break Through the Orbital Space Battle',
+    'Fly north past the clashing Star Destroyer fleet toward the pulsing Ice Moon beacon!',
+  ],
+  [
+    'ACT V — Land on the Ice Moon, enter the Sanctuary Temple, and claim the Holocron',
+    'Land on the Ice Moon & Claim the Jedi Holocron',
+    'Set the ARC-170 down on the snow plaza (F / Y), enter the Sanctuary Temple, and claim the Holocron.',
+  ],
+];
+
+const RAIN_COUNT = 650;
+const RAIN_BOX_X = 88;
+const RAIN_BOX_Y = 46;
+const RAIN_BOX_Z = 88;
+
+const SNOW_COUNT = 360;
+const SNOW_BOX_X = 96;
+const SNOW_BOX_Y = 44;
+const SNOW_BOX_Z = 96;
+
+const ICE_MOON_RADIUS = 190;
+
+// Scratch vectors/colors (zero per-frame heap allocations)
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _cA = new THREE.Color();
+const _mat4 = new THREE.Matrix4();
+const _pos = new THREE.Vector3();
+const _quat = new THREE.Quaternion();
+const _scale = new THREE.Vector3();
+const _euler = new THREE.Euler();
+
+const COL_SUNSET_BG = new THREE.Color(0x260910);
+const COL_FLASH_BG = new THREE.Color(0x6e1d22);
+const COL_SPACE_BG = new THREE.Color(0x02040a);
+const COL_RAIN_FOG = new THREE.Color(0x281016);
+const COL_FLASH_FOG = new THREE.Color(0x682026);
+const COL_HEMI_SKY = new THREE.Color(0xa63c3a);
+const COL_HEMI_SKY_SPACE = new THREE.Color(0x88b4ff);
+const COL_HEMI_GND = new THREE.Color(0x1b0e16);
+const COL_HEMI_GND_SPACE = new THREE.Color(0x1b2844);
+const COL_SUN_RED = new THREE.Color(0xff7252);
+const COL_SUN_FLASH = new THREE.Color(0xffc2ba);
+const COL_SUN_DEFAULT = new THREE.Color(0xfff1dc);
+
+function formatElapsed(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec - m * 60;
+  return `${m}:${s < 10 ? '0' : ''}${s.toFixed(2)}`;
+}
+
+/** Smooth deterministic S-curve centerline for Act 3 Jungle Canyon (`z ∈ [-820, -140]`). */
+function canyonCenterX(z: number): number {
+  if (z >= -140 || z <= -820) return 0;
+  const u = clamp((-140 - z) / 680, 0, 1);
+  const env = Math.sin(Math.PI * u);
+  return env * 52 * Math.sin(u * Math.PI * 3.0);
+}
+
+/** Approximate tangent yaw (facing north = Math.PI when dx/dz = 0) along the canyon trail. */
+function canyonTangentYaw(z: number): number {
+  const x0 = canyonCenterX(z + 2);
+  const x1 = canyonCenterX(z - 2);
+  return Math.atan2(x1 - x0, -4);
+}
+
+export class Order66Mission {
+  readonly group = new THREE.Group();
+  active = false;
+  completed = false;
+  elapsed = 0;
+
+  readonly startPos = new THREE.Vector3(0, 22, 375);
+  readonly speederPos = new THREE.Vector3(0, 12, 130);
+  readonly arc170Pos = new THREE.Vector3(0, 12, -880);
+  readonly iceMoonPos = new THREE.Vector3(0, 1180, -1550);
+  readonly holocronPos = new THREE.Vector3(0, 1181.6, -1635);
+  readonly trooperSpawns: THREE.Vector3[] = [
+    new THREE.Vector3(-6, 22, 332),
+    new THREE.Vector3(6, 22, 326),
+    new THREE.Vector3(-8, 22, 292),
+    new THREE.Vector3(8, 22, 290),
+    new THREE.Vector3(-7, 12, 178),
+    new THREE.Vector3(7, 12, 144),
+    new THREE.Vector3(-9, 12, -118),
+    new THREE.Vector3(-11, 12, -858),
+    new THREE.Vector3(11, 12, -860),
+    new THREE.Vector3(0, 1180, -1594),
+  ];
+
+  onComplete?: (elapsed: number) => void;
+
+  private act = 1;
+  private built = false;
+  private firstUpdatePending = false;
+  private ownedArc170: Ship | null = null;
+
+  // Mission-dedicated colliders, walkables & telekinesis ForceProps
+  readonly obbs: OBB[] = [];
+  readonly walkables: THREE.Mesh[] = [];
+  private readonly missionForceProps: ForceProp[] = [];
+  private savedMeridianForceProps: ForceProp[] | null = null;
+  private savedWaterColorHex: number | null = null;
+  private savedSceneBeforeRender: THREE.Scene['onBeforeRender'] | null = null;
+
+  // Waypoint scratch targets
+  private readonly stairFootWp = new THREE.Vector3(0, 12.5, 226);
+  private readonly cityGateWp = new THREE.Vector3(0, 13.5, -140);
+
+  // Sky, weather & atmosphere visuals
+  private skyDome!: THREE.Mesh;
+  private skyDomeMat!: THREE.MeshBasicMaterial;
+  private rainLines!: THREE.LineSegments;
+  private rainMat!: THREE.LineBasicMaterial;
+  private rainGeo!: THREE.BufferGeometry;
+  private rainOffsets = new Float32Array(RAIN_COUNT * 3);
+  private lightningLine!: THREE.Line;
+  private lightningMat!: THREE.LineBasicMaterial;
+  private lightningPts = new Float32Array(14 * 3);
+  private lightningFlash = 0;
+  private lightningBoltT = 0;
+  private lightningCD = 3.6;
+
+  // Snow on Abandoned Ice Moon
+  private snowPoints!: THREE.Points;
+  private snowMat!: THREE.PointsMaterial;
+  private snowGeo!: THREE.BufferGeometry;
+  private snowPositions = new Float32Array(SNOW_COUNT * 3);
+
+  // Animated setpiece references
+  private readonly fireSites: FireSite[] = [];
+  private readonly fireLights: THREE.PointLight[] = [];
+  private emberAcc = 0;
+  private steamAcc = 0;
+  private readonly steamVents: THREE.Vector3[] = [];
+  private readonly neonPulseMats: { mat: THREE.MeshBasicMaterial; baseHex: number; speed: number; phase: number }[] = [];
+
+  // Waypoint beacons (Speeder overhang ring, ARC-170 pad beacon, Ice Moon orbital beam)
+  private speederBeaconGroup = new THREE.Group();
+  private speederRingMesh!: THREE.Mesh;
+  private padBeaconGroup = new THREE.Group();
+  private padBeaconRing!: THREE.Mesh;
+  private moonBeaconGroup = new THREE.Group();
+  private moonBeamOuterMat!: THREE.MeshBasicMaterial;
+  private moonBeamCoreMat!: THREE.MeshBasicMaterial;
+  private readonly moonPulseRings: THREE.Mesh[] = [];
+  private readonly padBeacons: THREE.MeshBasicMaterial[] = [];
+
+  // Ice Moon Aurora, Holocron & Completion shockwave
+  private readonly auroras: AuroraRibbon[] = [];
+  private holocronGroup = new THREE.Group();
+  private holocronCore!: THREE.Mesh;
+  private holocronFrame!: THREE.Group;
+  private holocronRingA!: THREE.Mesh;
+  private holocronRingB!: THREE.Mesh;
+  private holocronHaloMat!: THREE.MeshBasicMaterial;
+  private sanctuaryLight!: THREE.PointLight;
+  private claimShockRing!: THREE.Mesh;
+  private claimShockMat!: THREE.MeshBasicMaterial;
+  private claimAnimT = 0;
+
+  constructor(private game: Game) {
+    this.group.name = 'order66-mission';
+    this.group.visible = false;
+    this.game.scene.add(this.group);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Lifecycle: enter() / exit()
+  // ---------------------------------------------------------------------------
+  enter(): void {
+    if (!this.built) {
+      this.buildScene();
+      this.built = true;
+    }
+    if (!this.group.parent) {
+      this.game.scene.add(this.group);
+    }
+
+    const wasActive = this.active;
+    this.active = true;
+    this.completed = false;
+    this.elapsed = 0;
+    this.act = 1;
+    this.claimAnimT = 0;
+    this.lightningFlash = 0.35;
+    this.lightningCD = 3.2;
+    this.firstUpdatePending = true;
+
+    this.group.visible = true;
+    this.group.updateMatrixWorld(true);
+
+    // Wire Physics alternate-map hooks cleanly
+    const phys = this.game.phys;
+    phys.suppressIsland = true;
+    phys.extraObbs = this.obbs;
+    phys.extraWalkables = this.walkables;
+    phys.floorOverride = (x, z, fromY) => this.floorAt(x, z, fromY);
+
+    // Swap ForceProps so Force Grip & Throw works on shattered Temple blocks & Cyber canisters
+    if (!wasActive && this.game.world?.forceProps) {
+      this.savedMeridianForceProps = this.game.world.forceProps;
+    }
+    if (this.game.world?.forceProps) {
+      this.resetMissionForceProps();
+      this.game.world.forceProps = this.missionForceProps;
+    }
+
+    // Darken ocean water sheet while storming
+    if (this.game.world?.water) {
+      const wMat = this.game.world.water.material as THREE.MeshStandardMaterial;
+      if (wMat?.color) {
+        if (this.savedWaterColorHex === null) this.savedWaterColorHex = wMat.color.getHex();
+        wMat.color.setHex(0x10080d);
+      }
+    }
+
+    // Chain scene.onBeforeRender so our blood-red sunset fog/hemi blend always applies after space.updateEnvironment
+    if (!wasActive) {
+      this.savedSceneBeforeRender = this.game.scene.onBeforeRender;
+      const prevHook = this.savedSceneBeforeRender;
+      const sceneRef = this.game.scene;
+      sceneRef.onBeforeRender = (...args: Parameters<THREE.Scene['onBeforeRender']>) => {
+        if (prevHook) prevHook.apply(sceneRef, args);
+        if (this.active) this.applyAtmosphereOverrides();
+      };
+    }
+
+    // Spawn Order 66 ambush troopers cleanly via EnemyManager (idempotent if Game also calls setOrder66Mode)
+    this.game.enemies?.setOrder66Mode(true, this.trooperSpawns);
+
+    // Reset Holocron & beacons
+    this.holocronGroup.visible = true;
+    this.holocronGroup.scale.setScalar(1);
+    this.claimShockRing.visible = false;
+    this.speederBeaconGroup.visible = true;
+    this.padBeaconGroup.visible = true;
+    this.moonBeaconGroup.visible = true;
+
+    // Enforce vehicle constraint (no skateboard, car, or podracer) & stage mission vehicles
+    const p = this.game.player;
+    if (
+      p &&
+      (p.mode === 'skate' ||
+        p.mode === 'car' ||
+        (p.mode === 'hover' && this.game.activeHover?.kind === 'podracer'))
+    ) {
+      this.game.forceFoot();
+    }
+
+    this.stageVehiclesAndPlayer();
+    this.applyAtmosphereOverrides();
+  }
+
+  exit(): void {
+    if (!this.active && !this.group.visible) return;
+    this.active = false;
+    this.group.visible = false;
+    this.firstUpdatePending = false;
+
+    if (this.rainLines) this.rainLines.visible = false;
+    if (this.snowPoints) this.snowPoints.visible = false;
+    if (this.lightningLine) this.lightningLine.visible = false;
+    if (this.skyDome) this.skyDome.visible = false;
+
+    // Restore Meridian Isle physics
+    const phys = this.game.phys;
+    phys.suppressIsland = false;
+    phys.extraObbs = [];
+    phys.extraWalkables = [];
+    phys.floorOverride = null;
+
+    // Restore Meridian Isle ForceProps
+    if (this.savedMeridianForceProps && this.game.world) {
+      this.game.world.forceProps = this.savedMeridianForceProps;
+      this.savedMeridianForceProps = null;
+    }
+
+    // Restore ocean water tint & lighting
+    if (this.savedWaterColorHex !== null && this.game.world?.water) {
+      const wMat = this.game.world.water.material as THREE.MeshStandardMaterial;
+      wMat?.color?.setHex(this.savedWaterColorHex);
+      this.savedWaterColorHex = null;
+    }
+    if (this.game.world?.sun) {
+      this.game.world.sun.color.copy(COL_SUN_DEFAULT);
+      this.game.world.sun.intensity = 2.8;
+    }
+    if (this.savedSceneBeforeRender !== null) {
+      this.game.scene.onBeforeRender = this.savedSceneBeforeRender;
+      this.savedSceneBeforeRender = null;
+    }
+
+    // Restore Meridian Isle patrols & fighters
+    this.game.enemies?.setOrder66Mode(false);
+
+    // Hide mission-created ARC-170 if we spawned our own fallback instance
+    if (this.ownedArc170) {
+      if (this.ownedArc170.occupied) this.game.forceFoot();
+      this.ownedArc170.group.visible = false;
+    }
+
+    // Refresh Meridian Isle sky/fog/hemi immediately
+    if (this.game.space && this.game.player) {
+      this.game.space.updateEnvironment(this.game.focusPos().y, 0, 0, 0);
+    }
+  }
+
+  private stageVehiclesAndPlayer(): void {
+    // Position stolen Speeder Bike at (0, 12, 130) facing north (yaw = Math.PI)
+    const speeder = this.game.hovers?.find((h) => h.kind === 'speeder');
+    if (speeder && !speeder.occupied) {
+      speeder.reset(this.speederPos.x, this.speederPos.z, Math.PI);
+      speeder.group.visible = true;
+    }
+
+    // Position stolen ARC-170 Starfighter at Republic Landing Pad (0, 12, -880) facing north
+    const arc = this.game.ships?.find((s) => s.variant === 'arc170');
+    if (arc && !arc.occupied) {
+      arc.placeLanded(this.arc170Pos.x, this.arc170Pos.z, Math.PI);
+    }
+
+    // Place Jedi player at Burning Temple courtyard (0, 22.1, 375), facing north, blade ignited
+    const p = this.game.player;
+    if (p && p.mode === 'foot') {
+      p.place(this.startPos.x, this.startPos.z, Math.PI);
+      p.pos.y = 22.1;
+      p.vel.set(0, 0, 0);
+      p.respawnPoint.set(this.startPos.x, 22.1, this.startPos.z);
+      p.avatar.saber.on = true;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Authoritative Ground Height Override
+  // ---------------------------------------------------------------------------
+  floorAt(x: number, z: number, curY?: number): number | null {
+    if (!this.active) return null;
+
+    // 1. Abandoned Ice Moon Plateau in deep space: (0, 1180, -1550), radius = 190 m
+    const dMoon = Math.hypot(x - this.iceMoonPos.x, z - this.iceMoonPos.z);
+    if (dMoon <= ICE_MOON_RADIUS) {
+      let highProbe = false;
+      if (curY !== undefined && curY !== 600) {
+        highProbe = curY > 900;
+      } else if (curY === 600) {
+        // Physics.floorAt(x, z) defaults fromY = 600 (used by ship.altitude & crash floor check).
+        // Treat as Ice Moon floor only when the active focus is actually up at moon elevation!
+        const fp = this.game.player ? this.game.focusPos() : null;
+        if (fp && fp.y > 1177 && Math.hypot(x - fp.x, z - fp.z) < 40) {
+          highProbe = true;
+        }
+      } else {
+        const fp = this.game.player ? this.game.focusPos() : null;
+        highProbe = !!fp && fp.y > 900;
+      }
+
+      if (highProbe) {
+        // Slight raised frosted stone dais inside the Sanctuary Temple (-1645..-1614)
+        if (Math.abs(x) <= 13.5 && z <= -1613 && z >= -1646) {
+          const ramp = smoothstep(-1613, -1617.5, z);
+          return 1180 + ramp * 0.45;
+        }
+        return 1180;
+      }
+    }
+
+    // 2. Act 1 — Burning Jedi Temple Plateau: x ∈ [-98, 98], z ∈ [280, 440], ground y = 22
+    if (z >= 280 && z <= 440 && Math.abs(x) <= 98) {
+      return 22;
+    }
+
+    // 3. Open Grand Staircase descending north: z = 280 -> 230, y = 22 -> 12
+    if (z >= 230 && z < 280) {
+      if (Math.abs(x) <= 26) {
+        return 12 + ((z - 230) / 50) * 10;
+      }
+      if (Math.abs(x) <= 240) {
+        return 12;
+      }
+    }
+
+    // 4. Act 2 — Cyberpunk Rainy Neon City: x ∈ [-220, 220], z ∈ [-140, 230], ground y = 12
+    if (z >= -140 && z < 230 && Math.abs(x) <= 220) {
+      if (Math.abs(x) >= 21.5 && Math.abs(x) <= 33) {
+        return 12.16; // raised avenue sidewalks
+      }
+      return 12;
+    }
+
+    // 5. Act 3 — Alien Jungle Canyon & Republic Landing Pad: z ∈ [-970, -140], ground y = 12
+    if (z >= -970 && z < -140 && Math.abs(x) <= 260) {
+      // Floodlit Republic Landing Pad clearing around (0, 12, -880)
+      const dPad = Math.hypot(x - this.arc170Pos.x, z - this.arc170Pos.z);
+      if (dPad <= 88) {
+        return 12;
+      }
+      const cx = canyonCenterX(z);
+      const off = Math.abs(x - cx);
+      if (off <= 34) return 12;
+      // Gentle mossy bank rise up toward canyon rock walls
+      return 12 + smoothstep(34, 56, off) * 2.4;
+    }
+
+    // 6. Broad Order 66 surface basin [-1100, 1100] x [-1150, 450] so hidden island peaks never poke through
+    if (Math.abs(x) <= 1100 && z >= -1150 && z <= 450) {
+      return 12;
+    }
+
+    return 0;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Status & HUD Objective Queries
+  // ---------------------------------------------------------------------------
+  private currentWaypoint(): THREE.Vector3 | null {
+    if (this.completed) return null;
+    const p = this.game.player;
+    const fp = p ? this.game.focusPos() : this.startPos;
+
+    switch (this.act) {
+      case 1:
+        return this.stairFootWp;
+      case 2:
+        if (p?.mode === 'hover' || fp.z < 118) return this.cityGateWp;
+        return this.speederPos;
+      case 3:
+        if (p?.mode === 'ship') return this.iceMoonPos;
+        return this.arc170Pos;
+      case 4:
+        return this.iceMoonPos;
+      case 5:
+      default:
+        if (p?.mode === 'ship' && this.game.ship?.state === 'flying') {
+          return this.iceMoonPos;
+        }
+        return this.holocronPos;
+    }
+  }
+
+  getStatus(): Order66Status {
+    const wp = this.currentWaypoint();
+    const fp = this.game.player ? this.game.focusPos() : this.startPos;
+    const distance = wp ? fp.distanceTo(wp) : 0;
+    const idx = clamp(this.act - 1, 0, ACT_OBJECTIVES.length - 1);
+    const objective = this.completed
+      ? `MISSION COMPLETE — Jedi Holocron Claimed! (${formatElapsed(this.elapsed)})`
+      : ACT_OBJECTIVES[idx][0];
+
+    return {
+      act: this.act,
+      objective,
+      waypoint: wp ? wp.clone() : null,
+      distance,
+      completed: this.completed,
+      elapsed: this.elapsed,
+    };
+  }
+
+  /** Used directly by HUD.update() mission objective panel & 3D screen-projected waypoint diamond. */
+  getObjective(): Order66Objective {
+    const idx = clamp(this.act - 1, 0, ACT_OBJECTIVES.length - 1);
+    const wp = this.currentWaypoint();
+    return {
+      stage: idx,
+      totalStages: 5,
+      title: this.completed ? 'Jedi Holocron Recovered!' : ACT_OBJECTIVES[idx][1],
+      detail: this.completed
+        ? `Escaped Order 66 and claimed the Holocron in ${formatElapsed(this.elapsed)}.`
+        : ACT_OBJECTIVES[idx][2],
+      waypoint: wp,
+      completed: this.completed,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Per-Frame Mission Update
+  // ---------------------------------------------------------------------------
+  update(dt: number): void {
+    if (!this.active) return;
+
+    if (this.firstUpdatePending) {
+      this.firstUpdatePending = false;
+      this.ensureMissionVehiclesReady();
+    }
+
+    if (!this.completed) {
+      this.elapsed += dt;
+    }
+
+    // Enforce Critical Design Constraint: No skateboard, GT3 car, or podracer during Order 66
+    const p = this.game.player;
+    if (p) {
+      if (
+        p.mode === 'skate' ||
+        p.mode === 'car' ||
+        (p.mode === 'hover' && this.game.activeHover?.kind === 'podracer')
+      ) {
+        this.game.forceFoot();
+        this.game.hud?.toast('Order 66 Escape — Only Jedi On-Foot, Speeder Bike & ARC-170!', '#ff8066');
+      }
+    }
+
+    this.updateActProgression();
+    this.updateIceMoonFlightAssist(dt);
+    this.updateWeatherAndSky(dt);
+    this.updateTempleFiresAndCityFX(dt);
+    this.updateBeaconsAndAurora(dt);
+    this.updateHolocron(dt);
+    this.applyAtmosphereOverrides();
+  }
+
+  private ensureMissionVehiclesReady(): void {
+    // Guarantee an ARC-170 Starfighter is parked at (0, 12, -880) even if Game hasn't spawned one yet
+    let arc = this.game.ships.find((s) => s.variant === 'arc170');
+    if (!arc) {
+      arc = new Ship(this.game, this.arc170Pos.x, this.arc170Pos.z, Math.PI, 'arc170');
+      this.game.ships.push(arc);
+      this.ownedArc170 = arc;
+    }
+    if (!arc.occupied && arc.state === 'landed') {
+      arc.placeLanded(this.arc170Pos.x, this.arc170Pos.z, Math.PI);
+    }
+
+    const speeder = this.game.hovers.find((h) => h.kind === 'speeder');
+    if (speeder && !speeder.occupied) {
+      speeder.reset(this.speederPos.x, this.speederPos.z, Math.PI);
+      speeder.group.visible = true;
+    }
+  }
+
+  private advanceAct(nextAct: number): void {
+    if (nextAct <= this.act || nextAct > 5) return;
+    this.act = nextAct;
+    const msg = ACT_OBJECTIVES[nextAct - 1][0];
+    const colors = ['#ff8866', '#5ff0ff', '#ffd84f', '#7fd8ff', '#a8f8ff'];
+    this.game.hud?.toast(msg, colors[nextAct - 1] ?? '#7fd8ff');
+    this.game.research?.log('order66_act', { act: nextAct, elapsed: Number(this.elapsed.toFixed(2)) });
+  }
+
+  private updateActProgression(): void {
+    const p = this.game.player;
+    if (!p) return;
+    const fp = this.game.focusPos();
+
+    // Keep player respawn anchored to the active Order 66 stage (overriding Meridian Town's default radius check)
+    if (p.mode === 'foot' && !p.dead) {
+      if (fp.y > 950 && Math.hypot(fp.x - this.iceMoonPos.x, fp.z - this.iceMoonPos.z) <= ICE_MOON_RADIUS) {
+        p.respawnPoint.set(0, 1180.2, -1565);
+      } else if (this.act >= 3 && fp.z < -130) {
+        if (fp.z < -780) p.respawnPoint.set(0, 12.1, -845);
+        else p.respawnPoint.set(0, 12.1, -155);
+      } else if (this.act >= 2 || fp.z < 245) {
+        p.respawnPoint.set(0, 12.1, 142);
+      } else {
+        p.respawnPoint.set(0, 22.1, 375);
+      }
+    }
+
+    if (this.act === 1) {
+      if (fp.z <= 236 || p.mode === 'hover' || p.mode === 'ship') {
+        this.advanceAct(2);
+      }
+    }
+    if (this.act === 2) {
+      if (fp.z <= -135 || p.mode === 'ship') {
+        this.advanceAct(3);
+      }
+    }
+    if (this.act <= 3) {
+      if (fp.y > 580) {
+        this.advanceAct(4);
+      }
+    }
+    if (this.act <= 4) {
+      const dMoon3D = fp.distanceTo(this.iceMoonPos);
+      const dMoonXZ = Math.hypot(fp.x - this.iceMoonPos.x, fp.z - this.iceMoonPos.z);
+      if (fp.y > 950 && (dMoon3D < 255 || dMoonXZ <= ICE_MOON_RADIUS + 15)) {
+        this.advanceAct(5);
+      }
+    }
+  }
+
+  /**
+   * Gentle approach cushion around the Ice Moon rim so an ARC-170 flying north from ORBIT_Y (1080 m)
+   * towards the y = 1180 snow plateau climbs smoothly over the rim instead of clipping the cliff edge.
+   */
+  private updateIceMoonFlightAssist(dt: number): void {
+    const p = this.game.player;
+    if (!p || p.mode !== 'ship' || dt <= 0) return;
+    const s = this.game.ship;
+    if (!s || s.state !== 'flying') return;
+
+    const dXZ = Math.hypot(s.pos.x - this.iceMoonPos.x, s.pos.z - this.iceMoonPos.z);
+    if (dXZ < 255 && dXZ > 140 && s.pos.y > 960 && s.pos.y < 1192) {
+      const rimFactor = smoothstep(255, 175, dXZ);
+      const minSafeY = lerp(1080, 1192, rimFactor);
+      if (s.pos.y < minSafeY) {
+        s.pos.y = lerp(s.pos.y, minSafeY, 1 - Math.exp(-5.5 * dt));
+        s.sync();
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Weather, Stormy Sunset Sky, Rain Streaks, Crimson Lightning & Snow
+  // ---------------------------------------------------------------------------
+  private updateWeatherAndSky(dt: number): void {
+    const camPos = this.game.camera.position;
+    const sf = clamp(this.game.space?.spaceFactor ?? smoothstep(300, 720, camPos.y), 0, 1);
+
+    // 1. Stormy Blood-Red Sunset Sky Dome (fades out cleanly as player climbs into space battle)
+    const domeAlpha = 1 - smoothstep(0.06, 0.80, sf);
+    this.skyDome.visible = domeAlpha > 0.004;
+    if (this.skyDome.visible) {
+      this.skyDome.position.copy(camPos);
+      this.skyDomeMat.opacity = domeAlpha;
+      const flashBoost = 1 + this.lightningFlash * 0.65;
+      this.skyDomeMat.color.setRGB(
+        Math.min(1.6, flashBoost),
+        Math.min(1.3, 1 + this.lightningFlash * 0.25),
+        Math.min(1.3, 1 + this.lightningFlash * 0.30),
+      );
+    }
+
+    // 2. Occasional eerie crimson lightning flashes below 560 m
+    if (camPos.y < 560 && dt > 0) {
+      this.lightningCD -= dt;
+      if (this.lightningCD <= 0) {
+        this.lightningCD = 4.2 + Math.random() * 5.6;
+        this.lightningFlash = 0.85 + Math.random() * 0.35;
+        this.lightningBoltT = 0.22;
+        this.spawnSkyLightningBolt(camPos);
+      }
+    }
+    if (this.lightningFlash > 0) {
+      this.lightningFlash = Math.max(0, this.lightningFlash - dt * 2.8);
+    }
+    if (this.lightningBoltT > 0) {
+      this.lightningBoltT = Math.max(0, this.lightningBoltT - dt);
+      this.lightningLine.visible = this.lightningBoltT > 0 && camPos.y < 580;
+      this.lightningMat.opacity = clamp(this.lightningBoltT / 0.22, 0, 1) * 0.92;
+    } else {
+      this.lightningLine.visible = false;
+    }
+
+    // 3. Driving 3D Rain Streaks (650 falling lines wrapped around camera; stops completely past y = 580 m!)
+    const rainAlpha = 1 - smoothstep(410, 580, camPos.y);
+    this.rainLines.visible = rainAlpha > 0.01;
+    if (this.rainLines.visible) {
+      this.rainMat.opacity = 0.44 * rainAlpha;
+      const attr = this.rainGeo.getAttribute('position') as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      const fallY = 38 * dt;
+      const windX = -3.2 * dt;
+      const windZ = -5.4 * dt;
+      const streakDx = -0.18;
+      const streakDy = -2.15;
+      const streakDz = -0.30;
+
+      const halfX = RAIN_BOX_X * 0.5;
+      const halfY = RAIN_BOX_Y * 0.5;
+      const halfZ = RAIN_BOX_Z * 0.5;
+
+      for (let i = 0; i < RAIN_COUNT; i++) {
+        const i3 = i * 3;
+        let ox = this.rainOffsets[i3] + windX;
+        let oy = this.rainOffsets[i3 + 1] - fallY;
+        let oz = this.rainOffsets[i3 + 2] + windZ;
+
+        // Wrap relative to camera in [-half, +half]
+        let wx = camPos.x + ox;
+        let wy = camPos.y + oy;
+        let wz = camPos.z + oz;
+
+        if (wx - camPos.x < -halfX) ox += RAIN_BOX_X;
+        else if (wx - camPos.x > halfX) ox -= RAIN_BOX_X;
+        if (wy - camPos.y < -halfY) oy += RAIN_BOX_Y;
+        else if (wy - camPos.y > halfY) oy -= RAIN_BOX_Y;
+        if (wz - camPos.z < -halfZ) oz += RAIN_BOX_Z;
+        else if (wz - camPos.z > halfZ) oz -= RAIN_BOX_Z;
+
+        this.rainOffsets[i3] = ox;
+        this.rainOffsets[i3 + 1] = oy;
+        this.rainOffsets[i3 + 2] = oz;
+
+        wx = camPos.x + ox;
+        wy = camPos.y + oy;
+        wz = camPos.z + oz;
+
+        const vIdx = i * 6;
+        arr[vIdx] = wx;
+        arr[vIdx + 1] = wy;
+        arr[vIdx + 2] = wz;
+        arr[vIdx + 3] = wx + streakDx;
+        arr[vIdx + 4] = wy + streakDy;
+        arr[vIdx + 5] = wz + streakDz;
+      }
+      attr.needsUpdate = true;
+    }
+
+    // 4. Gently Drifting 3D Snow Particles when close to the Abandoned Ice Moon
+    const distToMoon = camPos.distanceTo(this.iceMoonPos);
+    const snowAlpha = 1 - smoothstep(230, 350, distToMoon);
+    this.snowPoints.visible = snowAlpha > 0.01 && camPos.y > 920;
+    if (this.snowPoints.visible) {
+      this.snowMat.opacity = 0.78 * snowAlpha;
+      const attr = this.snowGeo.getAttribute('position') as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      const t = this.game.time;
+      const halfX = SNOW_BOX_X * 0.5;
+      const halfY = SNOW_BOX_Y * 0.5;
+      const halfZ = SNOW_BOX_Z * 0.5;
+
+      for (let i = 0; i < SNOW_COUNT; i++) {
+        const i3 = i * 3;
+        let sx = arr[i3] + Math.sin(t * 0.9 + i * 0.7) * 1.4 * dt;
+        let sy = arr[i3 + 1] - (2.2 + (i % 5) * 0.35) * dt;
+        let sz = arr[i3 + 2] + Math.cos(t * 0.8 + i * 1.1) * 1.2 * dt;
+
+        if (sx - camPos.x < -halfX) sx += SNOW_BOX_X;
+        else if (sx - camPos.x > halfX) sx -= SNOW_BOX_X;
+        if (sy - camPos.y < -halfY) sy += SNOW_BOX_Y;
+        else if (sy - camPos.y > halfY) sy -= SNOW_BOX_Y;
+        if (sz - camPos.z < -halfZ) sz += SNOW_BOX_Z;
+        else if (sz - camPos.z > halfZ) sz -= SNOW_BOX_Z;
+
+        arr[i3] = sx;
+        arr[i3 + 1] = sy;
+        arr[i3 + 2] = sz;
+      }
+      attr.needsUpdate = true;
+    }
+  }
+
+  private spawnSkyLightningBolt(camPos: THREE.Vector3): void {
+    const angle = Math.PI + (Math.random() - 0.5) * 1.4;
+    const dist = 240 + Math.random() * 140;
+    const bx = camPos.x + Math.sin(angle) * dist;
+    const bz = camPos.z + Math.cos(angle) * dist;
+    const topY = camPos.y + 185;
+    const botY = Math.max(14, camPos.y - 15);
+    const n = 14;
+
+    let curX = bx;
+    let curZ = bz;
+    for (let i = 0; i < n; i++) {
+      const f = i / (n - 1);
+      if (i > 0 && i < n - 1) {
+        curX += (Math.random() - 0.5) * 18;
+        curZ += (Math.random() - 0.5) * 12;
+      }
+      this.lightningPts[i * 3] = curX;
+      this.lightningPts[i * 3 + 1] = lerp(topY, botY, f);
+      this.lightningPts[i * 3 + 2] = curZ;
+    }
+    const attr = this.lightningLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+    attr.needsUpdate = true;
+  }
+
+  /** Blends blood-red stormy sunset fog & lighting cleanly into SpaceSector as spaceFactor -> 1. */
+  private applyAtmosphereOverrides(): void {
+    if (!this.active) return;
+    const camY = this.game.camera.position.y;
+    const sf = clamp(this.game.space?.spaceFactor ?? smoothstep(300, 720, camY), 0, 1);
+
+    // Hide Meridian Isle's blue daytime Sky shader while inside our blood-red sunset atmosphere
+    if (this.game.world?.sky && sf < 0.78) {
+      this.game.world.sky.visible = false;
+    }
+
+    if (sf >= 0.995) return;
+
+    const flash = clamp(this.lightningFlash, 0, 1) * (1 - sf);
+
+    // Background color blend: blood-red sunset -> space black
+    _cA.copy(COL_SUNSET_BG).lerp(COL_FLASH_BG, flash * 0.7).lerp(COL_SPACE_BG, sf);
+    if (this.game.scene.background instanceof THREE.Color) {
+      this.game.scene.background.copy(_cA);
+    } else {
+      this.game.scene.background = _cA.clone();
+    }
+
+    // Dense red-grey rain fog: Fog(0x281016, 45, 520) -> deep space fog
+    const fog = this.game.scene.fog;
+    if (fog instanceof THREE.Fog) {
+      fog.color.copy(COL_RAIN_FOG).lerp(COL_FLASH_FOG, flash * 0.55).lerp(COL_SPACE_BG, sf);
+      fog.near = lerp(45, 3800, sf);
+      fog.far = lerp(520, 15000, sf);
+    }
+
+    // Brooding crimson storm hemisphere & directional sunset lighting
+    const hemi = this.game.world?.hemi;
+    if (hemi) {
+      hemi.color.copy(COL_HEMI_SKY).lerp(COL_HEMI_SKY_SPACE, sf);
+      hemi.groundColor.copy(COL_HEMI_GND).lerp(COL_HEMI_GND_SPACE, sf);
+      hemi.intensity = lerp(1.32 + flash * 0.95, 0.85, sf);
+    }
+    const sun = this.game.world?.sun;
+    if (sun) {
+      sun.color.copy(COL_SUN_RED).lerp(COL_SUN_FLASH, flash).lerp(COL_SUN_DEFAULT, sf);
+      sun.intensity = lerp(1.75 + flash * 2.1, 2.8, sf);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Dynamic Setpiece Animations (Temple Fires, Neon Pulse, Steam, Beacons, Aurora)
+  // ---------------------------------------------------------------------------
+  private updateTempleFiresAndCityFX(dt: number): void {
+    const t = this.game.time;
+    const camPos = this.game.camera.position;
+
+    // 1. 12 flickering 3D fire plumes in the Burning Jedi Temple
+    if (camPos.z > 120 && camPos.y < 320) {
+      for (let i = 0; i < this.fireSites.length; i++) {
+        const f = this.fireSites[i];
+        const w1 = Math.sin(t * 13.5 + f.phase);
+        const w2 = Math.cos(t * 21.0 + f.phase * 1.7);
+        const sy = f.scale * (0.88 + 0.24 * w1 + 0.12 * w2);
+        const sxz = f.scale * (0.92 + 0.12 * w2);
+        f.outer.scale.set(sxz, sy, sxz);
+        f.outer.rotation.y = t * 1.8 + f.phase;
+        f.outer.rotation.z = w1 * 0.08;
+
+        f.inner.scale.set(sxz * 0.85, sy * (0.95 + 0.15 * w2), sxz * 0.85);
+        f.inner.rotation.y = -t * 2.4 + f.phase;
+      }
+      for (let i = 0; i < this.fireLights.length; i++) {
+        this.fireLights[i].intensity = 3.2 + Math.sin(t * 17 + i * 2.1) * 1.1;
+      }
+
+      // Rising orange embers & dark smoke columns via fx.burst
+      if (dt > 0 && camPos.z > 190) {
+        this.emberAcc = Math.min(0.12, this.emberAcc + dt);
+        while (this.emberAcc >= 0.045) {
+          this.emberAcc -= 0.045;
+          const site = this.fireSites[Math.floor(Math.random() * this.fireSites.length)];
+          if (site && site.pos.distanceToSquared(camPos) < 155 * 155) {
+            _v1.copy(site.pos).add(_v2.set((Math.random() - 0.5) * 1.6, 0.8 + Math.random() * 1.5, (Math.random() - 0.5) * 1.6));
+            // Rising bright orange-gold embers
+            this.game.fx.burst(_v1, Math.random() < 0.65 ? 0xff7820 : 0xffc845, 2, 2.6, {
+              life: 1.15,
+              gravity: -4.2,
+              drag: 1.2,
+              up: 3.4,
+            });
+            // Rising dark smoke puff
+            if (Math.random() < 0.55) {
+              _v1.y += 1.6;
+              this.game.fx.burst(_v1, 0x3b2220, 1, 1.8, {
+                life: 1.6,
+                gravity: -2.6,
+                drag: 0.9,
+                up: 2.8,
+              });
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Cyberpunk Neon City pulsing signboards & rising street steam grates
+    if (camPos.z > -200 && camPos.z < 290 && camPos.y < 260) {
+      for (let i = 0; i < this.neonPulseMats.length; i++) {
+        const nm = this.neonPulseMats[i];
+        const pulse = 0.82 + 0.18 * Math.sin(t * nm.speed + nm.phase);
+        nm.mat.color.setHex(nm.baseHex).multiplyScalar(pulse);
+      }
+
+      if (dt > 0 && this.steamVents.length > 0) {
+        this.steamAcc = Math.min(0.18, this.steamAcc + dt);
+        while (this.steamAcc >= 0.075) {
+          this.steamAcc -= 0.075;
+          const vent = this.steamVents[Math.floor(Math.random() * this.steamVents.length)];
+          if (vent.distanceToSquared(camPos) < 110 * 110) {
+            _v1.copy(vent).add(_v2.set((Math.random() - 0.5) * 0.9, 0.15, (Math.random() - 0.5) * 0.9));
+            this.game.fx.burst(_v1, 0x7a96ad, 1, 1.4, {
+              life: 1.25,
+              gravity: -2.1,
+              drag: 1.6,
+              up: 2.0,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  private updateBeaconsAndAurora(dt: number): void {
+    const t = this.game.time;
+    const p = this.game.player;
+
+    // Speeder Bike cyan holo-beacon at (0, 12, 130)
+    const showSpeederBeacon = this.act <= 2 && p?.mode !== 'hover' && p?.mode !== 'ship';
+    this.speederBeaconGroup.visible = showSpeederBeacon;
+    if (showSpeederBeacon) {
+      this.speederRingMesh.rotation.z = t * 1.8;
+      this.speederRingMesh.position.y = 0.35 + Math.sin(t * 3.2) * 0.16;
+      const s = 1 + Math.sin(t * 4.0) * 0.08;
+      this.speederRingMesh.scale.set(s, s, 1);
+    }
+
+    // Republic Landing Pad amber perimeter beacons & ARC-170 pad ring at (0, 12, -880)
+    const showPadBeacon = this.act <= 3 && p?.mode !== 'ship';
+    this.padBeaconGroup.visible = showPadBeacon;
+    if (showPadBeacon) {
+      this.padBeaconRing.rotation.z = -t * 1.5;
+      const s = 1 + Math.sin(t * 3.6) * 0.09;
+      this.padBeaconRing.scale.set(s, s, 1);
+    }
+    for (let i = 0; i < this.padBeacons.length; i++) {
+      const wave = 0.65 + 0.35 * Math.sin(t * 5.2 + i * 0.78);
+      this.padBeacons[i].color.setRGB(1.0 * wave, 0.64 * wave, 0.14 * wave);
+    }
+
+    // Pulsing 3D Ice Moon Orbital Beacon Beam (visible across entire space battle!)
+    const landedOnMoon =
+      this.act === 5 &&
+      (p?.mode === 'foot' || (p?.mode === 'ship' && this.game.ship?.state === 'landed'));
+    this.moonBeaconGroup.visible = !this.completed && !landedOnMoon;
+    if (this.moonBeaconGroup.visible) {
+      const pulse = 0.72 + 0.28 * Math.sin(t * 3.1);
+      this.moonBeamOuterMat.opacity = 0.22 * pulse;
+      this.moonBeamCoreMat.opacity = 0.56 * pulse;
+      for (let i = 0; i < this.moonPulseRings.length; i++) {
+        const ring = this.moonPulseRings[i];
+        const cycle = ((t * 0.42 + i / this.moonPulseRings.length) % 1);
+        ring.position.y = cycle * 340;
+        const sc = 0.6 + cycle * 2.6;
+        ring.scale.set(sc, sc, 1);
+        (ring.material as THREE.MeshBasicMaterial).opacity = (1 - cycle) * 0.55;
+      }
+    }
+
+    // Emerald-Cyan Aurora Ribbons waving gently above the Abandoned Ice Moon
+    if (this.game.camera.position.y > 450 && dt >= 0) {
+      for (let i = 0; i < this.auroras.length; i++) {
+        const a = this.auroras[i];
+        const posAttr = a.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const arr = posAttr.array as Float32Array;
+        const count = posAttr.count;
+        for (let k = 0; k < count; k++) {
+          const bx = a.baseX[k];
+          const by = a.baseY[k];
+          const bz = a.baseZ[k];
+          const topFactor = clamp((by + 22) / 44, 0.15, 1.0);
+          const sway =
+            Math.sin(bx * 0.022 + t * 0.85 + a.phase) * a.amp * topFactor +
+            Math.cos(bx * 0.048 - t * 1.25 + a.phase) * (a.amp * 0.42) * topFactor;
+          arr[k * 3 + 2] = bz + sway;
+        }
+        posAttr.needsUpdate = true;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Act 5 — Jedi Holocron Animation & Collection
+  // ---------------------------------------------------------------------------
+  private updateHolocron(dt: number): void {
+    const t = this.game.time;
+
+    if (!this.completed) {
+      // Levitate & rotate blue-gold Jedi Holocron inside the Sanctuary Temple
+      const bobY = this.holocronPos.y + 0.32 + Math.sin(t * 2.4) * 0.16;
+      this.holocronGroup.position.set(this.holocronPos.x, bobY, this.holocronPos.z);
+      this.holocronCore.rotation.y = t * 1.45;
+      this.holocronCore.rotation.x = Math.sin(t * 1.1) * 0.25;
+      this.holocronFrame.rotation.y = -t * 0.85;
+      this.holocronFrame.rotation.z = Math.cos(t * 0.9) * 0.14;
+      this.holocronRingA.rotation.x = t * 1.7;
+      this.holocronRingA.rotation.y = t * 0.9;
+      this.holocronRingB.rotation.z = -t * 1.5;
+      this.holocronRingB.rotation.y = -t * 1.1;
+      this.holocronHaloMat.opacity = 0.34 + 0.16 * Math.sin(t * 3.8);
+      if (this.sanctuaryLight) {
+        this.sanctuaryLight.intensity = 3.4 + Math.sin(t * 3.2) * 0.7;
+      }
+
+      // Check on-foot collection within 3.2 m inside the Sanctuary Temple!
+      const p = this.game.player;
+      if (p && p.mode === 'foot' && !p.dead) {
+        // Measure from Jedi's torso/feet to holocronPos
+        const dx = p.pos.x - this.holocronPos.x;
+        const dy = (p.pos.y + 1.0) - this.holocronPos.y;
+        const dz = p.pos.z - this.holocronPos.z;
+        if (Math.hypot(dx, dy, dz) <= 3.2) {
+          this.claimHolocron();
+        }
+      }
+    } else if (this.claimAnimT > 0) {
+      this.claimAnimT = Math.max(0, this.claimAnimT - dt);
+      const prog = 1 - this.claimAnimT / 1.35;
+      this.holocronGroup.position.y += dt * 2.4;
+      this.holocronGroup.rotation.y += dt * 7.5;
+      this.holocronGroup.scale.setScalar(Math.max(0.001, 1 - prog));
+      if (prog >= 1) this.holocronGroup.visible = false;
+
+      this.claimShockRing.visible = true;
+      const ringScale = 0.8 + prog * 18;
+      this.claimShockRing.scale.set(ringScale, ringScale, 1);
+      this.claimShockMat.opacity = (1 - prog) * 0.88;
+      if (this.claimAnimT <= 0) {
+        this.claimShockRing.visible = false;
+      }
+    }
+  }
+
+  private claimHolocron(): void {
+    this.completed = true;
+    this.act = 5;
+    this.claimAnimT = 1.35;
+    this.moonBeaconGroup.visible = false;
+
+    const burstOrigin = this.holocronGroup.position.clone();
+    // Blazing golden-cyan Force burst!
+    this.game.fx.flash(burstOrigin, 0xffe478, 8.5, 0.7);
+    this.game.fx.burst(burstOrigin, 0x48f4ff, 95, 15, {
+      life: 1.35,
+      gravity: -1.4,
+      drag: 1.35,
+      up: 2.2,
+    });
+    this.game.fx.burst(burstOrigin, 0xffd84f, 85, 12.5, {
+      life: 1.5,
+      gravity: -0.9,
+      drag: 1.2,
+      up: 1.8,
+    });
+    this.game.fx.burst(burstOrigin, 0xffffff, 36, 9, {
+      life: 0.85,
+      gravity: 0,
+      drag: 2.0,
+    });
+
+    this.claimShockRing.position.copy(burstOrigin);
+    this.claimShockRing.scale.setScalar(0.8);
+    this.claimShockRing.visible = true;
+
+    this.game.audio.ignite(true);
+    this.game.audio.forcePush();
+    this.game.input.rumble(420, 0.78, 0.96);
+
+    const timeStr = formatElapsed(this.elapsed);
+    this.game.hud?.toast(`HOLOCRON CLAIMED — Escape Complete in ${timeStr}!`, '#ffd84f');
+    this.game.research?.log('order66_complete', { elapsed: Number(this.elapsed.toFixed(2)) });
+
+    // Stamp elapsed time into #missionComplete overlay card if present in DOM
+    if (typeof document !== 'undefined') {
+      const mc = document.getElementById('missionComplete');
+      if (mc) {
+        let timeEl = document.getElementById('mcElapsedStat');
+        if (!timeEl) {
+          const card = mc.querySelector('.card');
+          const pTag = card?.querySelector('p');
+          if (card && pTag) {
+            timeEl = document.createElement('div');
+            timeEl.id = 'mcElapsedStat';
+            timeEl.style.cssText =
+              'margin:0 0 16px;padding:7px 14px;display:inline-block;background:rgba(56,232,255,0.12);border:1px solid rgba(95,240,255,0.42);border-left:3px solid #ffd84f;color:#eef8ff;font-size:13px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;font-variant-numeric:tabular-nums';
+            card.insertBefore(timeEl, pTag.nextSibling);
+          }
+        }
+        if (timeEl) {
+          timeEl.textContent = `Escape Time: ${timeStr}`;
+        }
+      }
+    }
+
+    if (this.onComplete) {
+      this.onComplete(this.elapsed);
+    } else {
+      const gAny = this.game as unknown as { onMissionComplete?: (elapsed?: number) => void };
+      gAny.onMissionComplete?.(this.elapsed);
+    }
+  }
+
+  // ===========================================================================
+  // Scene Construction (Lazy on first enter() — Mobile-fast Instanced Geometry)
+  // ===========================================================================
+  private addOBB(cx: number, cz: number, hx: number, hz: number, yaw: number, minY: number, maxY: number): void {
+    this.obbs.push({
+      cx,
+      cz,
+      hx,
+      hz,
+      cos: Math.cos(yaw),
+      sin: Math.sin(yaw),
+      minY,
+      maxY,
+    });
+  }
+
+  private addBox(
+    parent: THREE.Object3D,
+    w: number,
+    h: number,
+    d: number,
+    mat: THREE.Material,
+    x: number,
+    yBottom: number,
+    z: number,
+    yaw = 0,
+    opts: { walk?: boolean; collide?: boolean; outline?: boolean; shadow?: boolean } = {},
+  ): THREE.Mesh {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, yBottom + h * 0.5, z);
+    m.rotation.y = yaw;
+    m.castShadow = opts.shadow !== false && !this.game.input.isMobile;
+    m.receiveShadow = true;
+    if (opts.outline) addInkOutline(m, 1.03);
+    parent.add(m);
+    if (opts.walk) this.walkables.push(m);
+    if (opts.collide) this.addOBB(x, z, w * 0.5, d * 0.5, yaw, yBottom, yBottom + h);
+    return m;
+  }
+
+  private addForceProp(mesh: THREE.Mesh, x: number, y: number, z: number, radius: number, mass: number, name: string): void {
+    mesh.position.set(x, y, z);
+    mesh.castShadow = !this.game.input.isMobile;
+    mesh.receiveShadow = true;
+    this.group.add(mesh);
+    this.missionForceProps.push({
+      mesh,
+      pos: new THREE.Vector3(x, y, z),
+      vel: new THREE.Vector3(),
+      angVel: new THREE.Vector3(),
+      radius,
+      mass,
+      home: new THREE.Vector3(x, y, z),
+      held: false,
+      thrown: false,
+      name,
+    });
+  }
+
+  private resetMissionForceProps(): void {
+    for (const pr of this.missionForceProps) {
+      pr.pos.copy(pr.home);
+      pr.vel.set(0, 0, 0);
+      pr.angVel.set(0, 0, 0);
+      pr.held = false;
+      pr.thrown = false;
+      pr.mesh.position.copy(pr.home);
+      pr.mesh.rotation.set(0, 0, 0);
+    }
+  }
+
+  private buildScene(): void {
+    const rnd = mulberry32(660501);
+
+    // Broad dark storm-shrouded planetary basin floor so there's never void around the mission corridors
+    const basinFloor = new THREE.Mesh(
+      new THREE.PlaneGeometry(3400, 3400).rotateX(-Math.PI / 2),
+      toonMat(0x0d1017),
+    );
+    basinFloor.position.set(0, 11.82, -320);
+    basinFloor.receiveShadow = true;
+    this.group.add(basinFloor);
+
+    this.buildSkyAndWeather(rnd);
+    this.buildAct1BurningTemple(rnd);
+    this.buildAct2CyberpunkCity(rnd);
+    this.buildAct3JungleCanyonAndPad(rnd);
+    this.buildAct4And5IceMoon(rnd);
+
+    this.group.updateMatrixWorld(true);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sky Dome, 650 3D Rain Lines, Sky Lightning & 360 Snow Particles
+  // ---------------------------------------------------------------------------
+  private buildSkyAndWeather(rnd: () => number): void {
+    // 1. Blood-red stormy sunset sky gradient texture (#260910 horizon -> #5c1816 crimson glow -> #0a0c16 zenith)
+    const skyCanvas = document.createElement('canvas');
+    skyCanvas.width = 16;
+    skyCanvas.height = 256;
+    const ctx = skyCanvas.getContext('2d')!;
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0.0, '#0a0c16'); // dark stormy zenith
+    grad.addColorStop(0.28, '#171120'); // brooding upper storm clouds
+    grad.addColorStop(0.46, '#5c1816'); // intense crimson sunset glow band
+    grad.addColorStop(0.54, '#260910'); // blood-red horizon
+    grad.addColorStop(0.70, '#16060b'); // dark misty lower horizon
+    grad.addColorStop(1.0, '#090408'); // nadir
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 16, 256);
+    const skyTex = new THREE.CanvasTexture(skyCanvas);
+    skyTex.colorSpace = THREE.SRGBColorSpace;
+
+    this.skyDomeMat = new THREE.MeshBasicMaterial({
+      map: skyTex,
+      side: THREE.BackSide,
+      transparent: true,
+      opacity: 1,
+      depthWrite: false,
+      fog: false,
+    });
+    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(4200, 28, 20), this.skyDomeMat);
+    this.skyDome.renderOrder = -12;
+    this.skyDome.frustumCulled = false;
+    this.group.add(this.skyDome);
+
+    // 2. Driving 3D Rain Streaks (650 falling lines wrapped in a moving box around camera)
+    const rainVerts = new Float32Array(RAIN_COUNT * 2 * 3);
+    for (let i = 0; i < RAIN_COUNT; i++) {
+      this.rainOffsets[i * 3] = (rnd() - 0.5) * RAIN_BOX_X;
+      this.rainOffsets[i * 3 + 1] = (rnd() - 0.5) * RAIN_BOX_Y;
+      this.rainOffsets[i * 3 + 2] = (rnd() - 0.5) * RAIN_BOX_Z;
+    }
+    this.rainGeo = new THREE.BufferGeometry();
+    this.rainGeo.setAttribute('position', new THREE.BufferAttribute(rainVerts, 3));
+    this.rainMat = new THREE.LineBasicMaterial({
+      color: 0xdcaab6,
+      transparent: true,
+      opacity: 0.44,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
+    this.rainLines = new THREE.LineSegments(this.rainGeo, this.rainMat);
+    this.rainLines.frustumCulled = false;
+    this.rainLines.renderOrder = 8;
+    this.group.add(this.rainLines);
+
+    // 3. Eerie Crimson Sky Lightning Bolt
+    const boltGeo = new THREE.BufferGeometry();
+    boltGeo.setAttribute('position', new THREE.BufferAttribute(this.lightningPts, 3));
+    this.lightningMat = new THREE.LineBasicMaterial({
+      color: 0xff858e,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
+    this.lightningLine = new THREE.Line(boltGeo, this.lightningMat);
+    this.lightningLine.frustumCulled = false;
+    this.lightningLine.visible = false;
+    this.group.add(this.lightningLine);
+
+    // 4. Gently Drifting 3D Snow Particles around the Abandoned Ice Moon
+    for (let i = 0; i < SNOW_COUNT; i++) {
+      this.snowPositions[i * 3] = this.iceMoonPos.x + (rnd() - 0.5) * SNOW_BOX_X;
+      this.snowPositions[i * 3 + 1] = this.iceMoonPos.y + 8 + (rnd() - 0.5) * SNOW_BOX_Y;
+      this.snowPositions[i * 3 + 2] = this.iceMoonPos.z + (rnd() - 0.5) * SNOW_BOX_Z;
+    }
+    this.snowGeo = new THREE.BufferGeometry();
+    this.snowGeo.setAttribute('position', new THREE.BufferAttribute(this.snowPositions, 3));
+
+    const snowCanvas = document.createElement('canvas');
+    snowCanvas.width = snowCanvas.height = 32;
+    const sctx = snowCanvas.getContext('2d')!;
+    const sgrad = sctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+    sgrad.addColorStop(0, 'rgba(255,255,255,1)');
+    sgrad.addColorStop(0.45, 'rgba(205,240,255,0.7)');
+    sgrad.addColorStop(1, 'rgba(205,240,255,0)');
+    sctx.fillStyle = sgrad;
+    sctx.fillRect(0, 0, 32, 32);
+    const snowTex = new THREE.CanvasTexture(snowCanvas);
+
+    this.snowMat = new THREE.PointsMaterial({
+      size: 0.45,
+      map: snowTex,
+      color: 0xe8f8ff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      sizeAttenuation: true,
+      fog: false,
+    });
+    this.snowPoints = new THREE.Points(this.snowGeo, this.snowMat);
+    this.snowPoints.frustumCulled = false;
+    this.snowPoints.visible = false;
+    this.group.add(this.snowPoints);
+  }
+
+  // ---------------------------------------------------------------------------
+  // ACT 1 — The Burning Jedi Temple (x ∈ [-90, 90], z ∈ [280, 420], y = 22)
+  // ---------------------------------------------------------------------------
+  private buildAct1BurningTemple(rnd: () => number): void {
+    const temple = new THREE.Group();
+    this.group.add(temple);
+
+    const darkMarbleM = toonMat(0x26232b);
+    const scorchedMarbleM = toonMat(0x18151c);
+    const warmStoneM = toonMat(0x4a3f46);
+    const bronzeTrimM = toonMat(0xb88940, { emissive: 0x3b2208, emissiveIntensity: 0.35 });
+    const emberBedM = toonMat(0xff5218, { emissive: 0xff3b0a, emissiveIntensity: 0.9 });
+    const statueStoneM = toonMat(0x5a5560);
+
+    // Monumental Temple Citadel Plinth & Scorched Dark Marble Floor (y = 12..22)
+    this.addBox(temple, 192, 10, 156, darkMarbleM, 0, 12, 358, 0, { walk: true, collide: false });
+
+    // Central ceremonial Jedi processional runner & bronze inlays
+    this.addBox(temple, 18, 0.08, 134, scorchedMarbleM, 0, 22.0, 350, 0, { shadow: false });
+    this.addBox(temple, 0.55, 0.1, 134, bronzeTrimM, -9.2, 22.0, 350, 0, { shadow: false });
+    this.addBox(temple, 0.55, 0.1, 134, bronzeTrimM, 9.2, 22.0, 350, 0, { shadow: false });
+
+    // Jedi Order Floor Medallion at spawn courtyard (0, 22.05, 362)
+    const medallion = new THREE.Mesh(
+      new THREE.RingGeometry(4.2, 5.6, 24).rotateX(-Math.PI / 2),
+      bronzeTrimM,
+    );
+    medallion.position.set(0, 22.06, 362);
+    temple.add(medallion);
+
+    // Perimeter shattered Temple walls (keeping player inside courtyard while leaving north Grand Stairs open!)
+    this.addBox(temple, 188, 22, 5, warmStoneM, 0, 22, 424, 0, { collide: true, outline: true });
+    this.addBox(temple, 5, 19, 146, warmStoneM, -92, 22, 353, 0, { collide: true, outline: true });
+    this.addBox(temple, 5, 19, 146, warmStoneM, 92, 22, 353, 0, { collide: true, outline: true });
+    // North parapet walls flanking the 52 m wide Grand Staircase opening
+    this.addBox(temple, 64, 4.2, 3.5, warmStoneM, -59, 22, 281.5, 0, { collide: true, outline: true });
+    this.addBox(temple, 64, 4.2, 3.5, warmStoneM, 59, 22, 281.5, 0, { collide: true, outline: true });
+
+    // 10 Broken Towering Columns along the colonnade (5 West, 5 East) + fallen column drums
+    const colZ = [298, 322, 346, 370, 394];
+    const colHeightsL = [19.5, 12.0, 23.0, 9.5, 17.5];
+    const colHeightsR = [21.0, 14.5, 10.5, 22.5, 15.0];
+    const shaftGeo = new THREE.CylinderGeometry(2.05, 2.35, 1, 12);
+    const baseGeo = new THREE.BoxGeometry(5.8, 1.4, 5.8);
+    const fractureGeo = new THREE.ConeGeometry(2.15, 2.6, 8);
+
+    const buildBrokenColumn = (x: number, z: number, h: number, idx: number) => {
+      const base = new THREE.Mesh(baseGeo, darkMarbleM);
+      base.position.set(x, 22 + 0.7, z);
+      addInkOutline(base, 1.03);
+      temple.add(base);
+
+      const shaft = new THREE.Mesh(shaftGeo, warmStoneM);
+      shaft.scale.set(1, h, 1);
+      shaft.position.set(x, 23.4 + h * 0.5, z);
+      shaft.castShadow = !this.game.input.isMobile;
+      shaft.receiveShadow = true;
+      addInkOutline(shaft, 1.03);
+      temple.add(shaft);
+
+      // Jagged broken crown
+      const crown = new THREE.Mesh(fractureGeo, scorchedMarbleM);
+      crown.position.set(x, 23.4 + h + 0.8, z);
+      crown.rotation.set((idx % 2 === 0 ? 1 : -1) * 0.28, idx * 1.1, 0.22);
+      temple.add(crown);
+
+      this.addOBB(x, z, 2.7, 2.7, 0, 22, 24 + h);
+
+      // Fallen shattered column drum beside heavily broken pillars
+      if (h < 15) {
+        const drum = new THREE.Mesh(new THREE.CylinderGeometry(1.85, 1.85, 5.2, 10), warmStoneM);
+        const inward = x < 0 ? 1 : -1;
+        const dx = x + inward * (6.2 + (idx % 2) * 2.2);
+        const dz = z - 2.5;
+        const dyaw = inward * 0.45 + 0.3;
+        drum.rotation.z = Math.PI * 0.5;
+        drum.rotation.y = dyaw;
+        drum.position.set(dx, 22 + 1.65, dz);
+        addInkOutline(drum, 1.03);
+        temple.add(drum);
+        this.addOBB(dx, dz, 2.7, 1.9, dyaw, 22, 25.4);
+      }
+    };
+
+    for (let i = 0; i < 5; i++) {
+      buildBrokenColumn(-22, colZ[i], colHeightsL[i], i);
+      buildBrokenColumn(22, colZ[i], colHeightsR[i], i + 5);
+    }
+
+    // Cracked Vaulted Archways (North Threshold Portal at z = 284 + Inner Sanctum Ruined Arch at z = 408)
+    const buildShatteredArch = (z: number, span: number, pierH: number, intactTop: boolean) => {
+      for (const s of [-1, 1]) {
+        this.addBox(temple, 5.5, pierH, 5.5, warmStoneM, s * (span * 0.5), 22, z, 0, {
+          collide: true,
+          outline: true,
+        });
+        // Angled broken vault springervoussoir
+        const springer = new THREE.Mesh(new THREE.BoxGeometry(10.5, 3.2, 4.6), darkMarbleM);
+        springer.position.set(s * (span * 0.5 - 4.2), 22 + pierH + 1.8, z);
+        springer.rotation.z = -s * 0.38;
+        addInkOutline(springer, 1.03);
+        temple.add(springer);
+      }
+      if (intactTop) {
+        // Cracked upper lintel with dramatic split gap in the middle
+        const lintelL = new THREE.Mesh(new THREE.BoxGeometry(span * 0.42, 3.0, 4.4), bronzeTrimM);
+        lintelL.position.set(-span * 0.24, 22 + pierH + 4.4, z);
+        lintelL.rotation.z = 0.06;
+        const lintelR = new THREE.Mesh(new THREE.BoxGeometry(span * 0.40, 3.0, 4.4), bronzeTrimM);
+        lintelR.position.set(span * 0.25, 22 + pierH + 4.1, z);
+        lintelR.rotation.z = -0.09;
+        temple.add(lintelL, lintelR);
+      }
+    };
+    buildShatteredArch(284, 52, 21, true);
+    buildShatteredArch(346, 48, 22, false);
+    buildShatteredArch(408, 42, 24, true);
+
+    // 2 Toppled Monumental Jedi Guardian Statues lying in the courtyard
+    const buildToppledStatue = (x: number, z: number, yaw: number) => {
+      const st = new THREE.Group();
+      st.position.set(x, 22, z);
+      st.rotation.y = yaw;
+
+      // Cracked plinth still standing nearby
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.4, 5.2), darkMarbleM);
+      plinth.position.set(-4.6, 1.7, 0);
+      addInkOutline(plinth, 1.03);
+      st.add(plinth);
+
+      // Fallen hooded Jedi Guardian torso + head lying on its side
+      const body = new THREE.Group();
+      body.position.set(2.4, 1.65, 0);
+      body.rotation.z = -Math.PI * 0.46;
+      body.rotation.x = 0.18;
+
+      const robes = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 2.05, 6.8, 9), statueStoneM);
+      addInkOutline(robes, 1.03);
+      const shoulders = new THREE.Mesh(new THREE.BoxGeometry(4.1, 1.8, 2.2), statueStoneM);
+      shoulders.position.y = 2.6;
+      addInkOutline(shoulders, 1.03);
+      const hood = new THREE.Mesh(new THREE.ConeGeometry(1.35, 2.5, 7), statueStoneM);
+      hood.position.y = 4.6;
+      addInkOutline(hood, 1.03);
+      const stoneHilt = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 3.2, 8), bronzeTrimM);
+      stoneHilt.position.set(1.6, 1.4, 1.2);
+      stoneHilt.rotation.z = 0.7;
+
+      body.add(robes, shoulders, hood, stoneHilt);
+      st.add(body);
+      temple.add(st);
+
+      this.addOBB(x, z, 5.8, 2.8, yaw, 22, 25.6);
+    };
+    buildToppledStatue(-12.5, 336, 0.38);
+    buildToppledStatue(14.0, 384, -0.52);
+
+    // 12 Roaring Flickering Fire Plumes across the Burning Jedi Temple!
+    const fireCoords: [number, number, number, number][] = [
+      [-14, 22, 366, 1.35],
+      [15, 22, 360, 1.45],
+      [-26, 22, 348, 1.8],
+      [25, 22, 332, 1.7],
+      [-11, 22, 314, 1.3],
+      [13, 22, 304, 1.5],
+      [-36, 22, 382, 2.1],
+      [38, 22, 376, 2.0],
+      [0, 22, 401, 2.2],
+      [-24, 22, 288, 1.6],
+      [24, 22, 288, 1.6],
+      [-44, 22, 318, 1.9],
+    ];
+    const outerFlameMat = new THREE.MeshBasicMaterial({
+      color: 0xff4814,
+      transparent: true,
+      opacity: 0.76,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const innerFlameMat = new THREE.MeshBasicMaterial({
+      color: 0xffd464,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const outerConeGeo = new THREE.ConeGeometry(1.45, 4.6, 9).translate(0, 2.3, 0);
+    const innerConeGeo = new THREE.ConeGeometry(0.82, 3.1, 8).translate(0, 1.55, 0);
+    const emberGeo = new THREE.CylinderGeometry(1.5, 1.9, 0.35, 9);
+
+    for (let i = 0; i < fireCoords.length; i++) {
+      const [fx, fy, fz, sc] = fireCoords[i];
+      const bed = new THREE.Mesh(emberGeo, emberBedM);
+      bed.position.set(fx, fy + 0.16, fz);
+      bed.scale.set(sc, 1, sc);
+      temple.add(bed);
+
+      const outer = new THREE.Mesh(outerConeGeo, outerFlameMat);
+      outer.position.set(fx, fy + 0.2, fz);
+      const inner = new THREE.Mesh(innerConeGeo, innerFlameMat);
+      inner.position.set(fx, fy + 0.22, fz);
+      temple.add(outer, inner);
+
+      this.fireSites.push({
+        pos: new THREE.Vector3(fx, fy + 0.4, fz),
+        outer,
+        inner,
+        phase: rnd() * Math.PI * 2,
+        scale: sc,
+      });
+    }
+
+    // Warm flickering firelight (2 lights on desktop, 1 on mobile for 60 FPS)
+    const lightPositions: [number, number, number][] = this.game.input.isMobile
+      ? [[0, 26.5, 345]]
+      : [
+          [-10, 26.5, 362],
+          [10, 26.5, 312],
+        ];
+    for (const [lx, ly, lz] of lightPositions) {
+      const pl = new THREE.PointLight(0xff6a28, 3.4, 68, 1.6);
+      pl.position.set(lx, ly, lz);
+      temple.add(pl);
+      this.fireLights.push(pl);
+    }
+
+    // Open Grand Staircase descending north (z = 280 -> 230, y = 22 -> 12, width = 52 m)
+    const stepCount = 25;
+    const stepGeo = new THREE.BoxGeometry(52, 0.55, 2.25);
+    const stepsInst = new THREE.InstancedMesh(stepGeo, darkMarbleM, stepCount);
+    stepsInst.receiveShadow = true;
+    for (let i = 0; i < stepCount; i++) {
+      const f = (i + 0.5) / stepCount;
+      const sz = lerp(280, 230, f);
+      const sy = lerp(22, 12, f) - 0.22;
+      _pos.set(0, sy, sz);
+      _quat.identity();
+      _scale.set(1, 1, 1);
+      _mat4.compose(_pos, _quat, _scale);
+      stepsInst.setMatrixAt(i, _mat4);
+    }
+    stepsInst.instanceMatrix.needsUpdate = true;
+    temple.add(stepsInst);
+
+    // Smooth sloped walkable ramp collider matching exact stair slope (280 -> 230, y = 22 -> 12)
+    const slopeLen = Math.hypot(50, 10);
+    const slopeAngle = Math.atan2(10, 50);
+    const stairRamp = new THREE.Mesh(
+      new THREE.BoxGeometry(52, 0.4, slopeLen),
+      new THREE.MeshBasicMaterial({ visible: false }),
+    );
+    stairRamp.position.set(0, 17 - 0.2, 255);
+    stairRamp.rotation.x = slopeAngle;
+    temple.add(stairRamp);
+    this.walkables.push(stairRamp);
+
+    // Twin Grand Staircase Balustrades + Flaming Braziers
+    for (const s of [-1, 1]) {
+      const bal = new THREE.Mesh(new THREE.BoxGeometry(2.6, 3.2, slopeLen + 2), warmStoneM);
+      bal.position.set(s * 27.3, 17 + 1.1, 255);
+      bal.rotation.x = slopeAngle;
+      addInkOutline(bal, 1.03);
+      temple.add(bal);
+
+      // Step-segmented OBB along balustrade so player stays on the grand stairs
+      for (let k = 0; k < 5; k++) {
+        const bz = lerp(275, 235, k / 4);
+        const by = lerp(22, 12, k / 4);
+        this.addOBB(s * 27.3, bz, 1.4, 5.5, 0, by - 2, by + 3.4);
+      }
+
+      // 2 bronze braziers along each balustrade
+      for (const frac of [0.15, 0.85]) {
+        const bz = lerp(278, 232, frac);
+        const by = lerp(22, 12, frac) + 2.6;
+        const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 0.85, 1.6, 8), bronzeTrimM);
+        pedestal.position.set(s * 27.3, by, bz);
+        const flame = new THREE.Mesh(innerConeGeo, outerFlameMat);
+        flame.position.set(s * 27.3, by + 0.7, bz);
+        flame.scale.setScalar(0.75);
+        temple.add(pedestal, flame);
+      }
+    }
+
+    // Telekinesis-grippable shattered marble blocks in the Burning Temple courtyard
+    const rubbleGeo = new THREE.DodecahedronGeometry(0.95, 0);
+    const templeProps: [number, number, number][] = [
+      [-6.5, 23.0, 356],
+      [7.2, 23.0, 348],
+      [-8.0, 23.0, 326],
+      [6.4, 23.0, 318],
+      [-4.8, 23.0, 296],
+      [5.5, 23.0, 292],
+    ];
+    for (let i = 0; i < templeProps.length; i++) {
+      const [px, py, pz] = templeProps[i];
+      const mesh = new THREE.Mesh(rubbleGeo, i % 2 === 0 ? warmStoneM : bronzeTrimM);
+      addInkOutline(mesh, 1.04);
+      this.addForceProp(mesh, px, py, pz, 0.95, 1.3, 'Shattered Temple Stone');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // ACT 2 — Gritty Cyberpunk Rainy Neon City (x ∈ [-160, 160], z ∈ [-140, 230], y = 12)
+  // ---------------------------------------------------------------------------
+  private buildAct2CyberpunkCity(rnd: () => number): void {
+    const city = new THREE.Group();
+    this.group.add(city);
+
+    const obsidianRoadM = new THREE.MeshStandardMaterial({
+      color: 0x0e121b,
+      roughness: 0.14,
+      metalness: 0.58,
+    });
+    const sidewalkM = toonMat(0x1b2130);
+    const towerDarkM = toonMat(0x141824);
+    const towerMidM = toonMat(0x1e2536);
+    const bridgeM = toonMat(0x232a3c);
+
+    const neonCyan = 0x24f0ff;
+    const neonMagenta = 0xff2ec4;
+    const neonCrimson = 0xff2842;
+    const neonAmber = 0xffb428;
+    const neonPalette = [neonCyan, neonMagenta, neonCrimson, neonAmber];
+
+    // Wet Dark Obsidian Street Avenue (z ∈ [-145, 235], y = 12)
+    const road = new THREE.Mesh(new THREE.BoxGeometry(44, 0.5, 384), obsidianRoadM);
+    road.position.set(0, 11.75, 45);
+    road.receiveShadow = true;
+    city.add(road);
+    this.walkables.push(road);
+
+    // Flanking raised dark-slate sidewalks + outer city plaza deck
+    for (const s of [-1, 1]) {
+      this.addBox(city, 12, 0.42, 380, sidewalkM, s * 27.5, 11.74, 45, 0, { walk: true, shadow: false });
+      this.addBox(city, 130, 0.3, 380, towerDarkM, s * 98, 11.7, 45, 0, { walk: true, shadow: false });
+    }
+
+    // Glowing street curb guide strips & center rain-slicked lane dashes (InstancedMesh)
+    const stripGeo = new THREE.BoxGeometry(0.32, 0.08, 5.2);
+    const cyanBasicM = new THREE.MeshBasicMaterial({ color: neonCyan });
+    const magBasicM = new THREE.MeshBasicMaterial({ color: neonMagenta });
+    const amberBasicM = new THREE.MeshBasicMaterial({ color: neonAmber });
+
+    const stripRows = 34;
+    const curbStrips = new THREE.InstancedMesh(stripGeo, cyanBasicM, stripRows * 2);
+    const centerStrips = new THREE.InstancedMesh(stripGeo, amberBasicM, stripRows);
+    for (let i = 0; i < stripRows; i++) {
+      const sz = lerp(224, -134, i / (stripRows - 1));
+      for (let side = 0; side < 2; side++) {
+        _pos.set(side === 0 ? -21.4 : 21.4, 12.06, sz);
+        _quat.identity();
+        _scale.set(1, 1, 1);
+        _mat4.compose(_pos, _quat, _scale);
+        curbStrips.setMatrixAt(i * 2 + side, _mat4);
+      }
+      _pos.set(0, 12.03, sz);
+      _mat4.compose(_pos, _quat, _scale.set(0.75, 1, 0.65));
+      centerStrips.setMatrixAt(i, _mat4);
+    }
+    curbStrips.instanceMatrix.needsUpdate = true;
+    centerStrips.instanceMatrix.needsUpdate = true;
+    city.add(curbStrips, centerStrips);
+
+    // Rain-slicked translucent neon reflection shimmer bands on the obsidian street
+    const shimmerMat = new THREE.MeshBasicMaterial({
+      color: 0x38d8ff,
+      transparent: true,
+      opacity: 0.12,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const shimmerGeo = new THREE.PlaneGeometry(11, 4.5).rotateX(-Math.PI / 2);
+    const shimmerInst = new THREE.InstancedMesh(shimmerGeo, shimmerMat, 24);
+    for (let i = 0; i < 24; i++) {
+      const sz = lerp(215, -125, i / 23);
+      _pos.set((i % 2 === 0 ? -1 : 1) * (6 + rnd() * 8), 12.02, sz);
+      _mat4.compose(_pos, _quat.identity(), _scale.set(0.8 + rnd() * 0.7, 1, 0.8 + rnd() * 0.9));
+      shimmerInst.setMatrixAt(i, _mat4);
+    }
+    shimmerInst.instanceMatrix.needsUpdate = true;
+    city.add(shimmerInst);
+
+    // Towering Brutalist Cyberpunk Megastructures (40–85 m tall!) flanking the avenue
+    interface TowerSpec {
+      x: number;
+      z: number;
+      w: number;
+      h: number;
+      d: number;
+      frontRow: boolean;
+    }
+    const towers: TowerSpec[] = [];
+    for (const s of [-1, 1]) {
+      // Front avenue megastructures (10 per side -> 20 front-row towers)
+      for (let i = 0; i < 10; i++) {
+        const tz = lerp(212, -118, i / 9);
+        const w = 22 + rnd() * 12;
+        const d = 24 + rnd() * 10;
+        const h = 42 + rnd() * 43; // 42..85 m!
+        const tx = s * (34 + w * 0.5 + (i % 2) * 3.5);
+        towers.push({ x: tx, z: tz, w, h, d, frontRow: true });
+      }
+      // Second-tier skyline megastructures behind them (7 per side -> 14 deep towers)
+      for (let i = 0; i < 7; i++) {
+        const tz = lerp(205, -115, i / 6) + (rnd() - 0.5) * 14;
+        const w = 30 + rnd() * 18;
+        const d = 28 + rnd() * 16;
+        const h = 58 + rnd() * 32;
+        const tx = s * (78 + w * 0.5 + rnd() * 16);
+        towers.push({ x: tx, z: tz, w, h, d, frontRow: false });
+      }
+    }
+
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    const towerInstA = new THREE.InstancedMesh(unitBox, towerDarkM, towers.length);
+    const towerInstB = new THREE.InstancedMesh(unitBox, towerMidM, towers.length);
+    const spireInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.18, 0.45, 1, 6), towerMidM, towers.length);
+    const beaconInst = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(0.45, 6, 6),
+      new THREE.MeshBasicMaterial({ color: neonCrimson }),
+      towers.length,
+    );
+
+    for (let i = 0; i < towers.length; i++) {
+      const t = towers[i];
+      _pos.set(t.x, 12 + t.h * 0.5, t.z);
+      _quat.identity();
+      _scale.set(t.w, t.h, t.d);
+      _mat4.compose(_pos, _quat, _scale);
+      towerInstA.setMatrixAt(i, _mat4);
+
+      // Brutalist upper setback crown tier
+      const topH = t.h * 0.28;
+      _pos.set(t.x, 12 + t.h + topH * 0.42, t.z);
+      _scale.set(t.w * 0.68, topH, t.d * 0.68);
+      _mat4.compose(_pos, _quat, _scale);
+      towerInstB.setMatrixAt(i, _mat4);
+
+      // Rooftop antenna spire + crimson aircraft beacon
+      const spireH = 8 + (i % 4) * 3.5;
+      const sx = t.x + (i % 2 === 0 ? -1 : 1) * t.w * 0.18;
+      const topY = 12 + t.h + topH * 0.85;
+      _pos.set(sx, topY + spireH * 0.5, t.z);
+      _scale.set(1, spireH, 1);
+      _mat4.compose(_pos, _quat, _scale);
+      spireInst.setMatrixAt(i, _mat4);
+
+      _pos.set(sx, topY + spireH + 0.3, t.z);
+      _scale.set(1, 1, 1);
+      _mat4.compose(_pos, _quat, _scale);
+      beaconInst.setMatrixAt(i, _mat4);
+
+      if (t.frontRow) {
+        this.addOBB(t.x, t.z, t.w * 0.5, t.d * 0.5, 0, 12, 12 + t.h);
+      }
+    }
+    towerInstA.instanceMatrix.needsUpdate = true;
+    towerInstB.instanceMatrix.needsUpdate = true;
+    spireInst.instanceMatrix.needsUpdate = true;
+    beaconInst.instanceMatrix.needsUpdate = true;
+    city.add(towerInstA, towerInstB, spireInst, beaconInst);
+
+    // Outer boundary barrier OBBs behind the avenue so vehicles cannot escape off the city edges
+    this.addOBB(-36, 45, 2.5, 195, 0, 12, 60);
+    this.addOBB(36, 45, 2.5, 195, 0, 12, 60);
+
+    // Glowing Cyan, Magenta, Crimson & Amber Neon Signboards + Window Light Strips on Front Towers
+    const signBackM = toonMat(0x0c0e16);
+    let signIdx = 0;
+    for (const t of towers) {
+      if (!t.frontRow) continue;
+      const inward = t.x < 0 ? 1 : -1;
+      const faceX = t.x + inward * (t.w * 0.5 + 0.35);
+
+      // 2 stacked neon signboards per front megastructure
+      for (let layer = 0; layer < 2; layer++) {
+        const colHex = neonPalette[(signIdx + layer) % neonPalette.length];
+        const signMat = new THREE.MeshBasicMaterial({ color: colHex });
+        this.neonPulseMats.push({
+          mat: signMat,
+          baseHex: colHex,
+          speed: 2.2 + (signIdx % 5) * 0.65,
+          phase: signIdx * 0.9 + layer,
+        });
+
+        const vertical = (signIdx + layer) % 2 === 0;
+        const sh = vertical ? 11 + rnd() * 8 : 3.4 + rnd() * 1.8;
+        const sd = vertical ? 2.8 + rnd() * 1.4 : 9 + rnd() * 6;
+        const sy = 19 + layer * 18 + rnd() * 7;
+        const sz = t.z + (layer === 0 ? -1 : 1) * (t.d * 0.2);
+
+        const backing = new THREE.Mesh(new THREE.BoxGeometry(0.45, sh + 0.7, sd + 0.7), signBackM);
+        backing.position.set(faceX, sy, sz);
+        const neonFace = new THREE.Mesh(new THREE.BoxGeometry(0.58, sh, sd), signMat);
+        neonFace.position.set(faceX + inward * 0.08, sy, sz);
+        city.add(backing, neonFace);
+      }
+      signIdx++;
+    }
+
+    // 4 Elevated Brutalist Skybridges spanning high across the Neon Avenue
+    const bridgeZs = [178, 84, -12, -102];
+    const bridgeYs = [31, 38, 33, 42];
+    for (let i = 0; i < bridgeZs.length; i++) {
+      const bz = bridgeZs[i];
+      const by = bridgeYs[i];
+      const spanMesh = new THREE.Mesh(new THREE.BoxGeometry(74, 4.6, 7.5), bridgeM);
+      spanMesh.position.set(0, by, bz);
+      addInkOutline(spanMesh, 1.025);
+      city.add(spanMesh);
+
+      const trimCol = i % 2 === 0 ? cyanBasicM : magBasicM;
+      const underStrip = new THREE.Mesh(new THREE.BoxGeometry(68, 0.35, 1.1), trimCol);
+      underStrip.position.set(0, by - 2.35, bz + 3.4);
+      const upperStrip = new THREE.Mesh(new THREE.BoxGeometry(68, 0.35, 1.1), amberBasicM);
+      upperStrip.position.set(0, by + 2.35, bz - 3.4);
+      city.add(underStrip, upperStrip);
+    }
+
+    // Sidewalk Holographic Pillar Panels & Street Steam Grates
+    const holoCyanM = new THREE.MeshBasicMaterial({
+      color: neonCyan,
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const holoMagM = new THREE.MeshBasicMaterial({
+      color: neonMagenta,
+      transparent: true,
+      opacity: 0.32,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const pillarGeo = new THREE.BoxGeometry(1.1, 6.2, 1.1);
+    const holoPanelGeo = new THREE.PlaneGeometry(2.3, 4.6);
+    const grateGeo = new THREE.BoxGeometry(2.2, 0.12, 1.6);
+
+    for (let i = 0; i < 6; i++) {
+      const pz = lerp(195, -95, i / 5);
+      for (const s of [-1, 1]) {
+        const px = s * 23.2;
+        const pillar = new THREE.Mesh(pillarGeo, towerMidM);
+        pillar.position.set(px, 12 + 3.1, pz);
+        const panel = new THREE.Mesh(holoPanelGeo, (i + (s > 0 ? 1 : 0)) % 2 === 0 ? holoCyanM : holoMagM);
+        panel.position.set(px - s * 1.4, 12 + 3.8, pz);
+        panel.rotation.y = Math.PI * 0.5;
+        city.add(pillar, panel);
+        this.addOBB(px, pz, 0.65, 0.65, 0, 12, 18.4);
+      }
+
+      // Steam vent grates along road shoulders
+      const gx = (i % 2 === 0 ? -1 : 1) * 16.5;
+      const gz = pz - 12;
+      const grate = new THREE.Mesh(grateGeo, towerMidM);
+      grate.position.set(gx, 12.03, gz);
+      city.add(grate);
+      this.steamVents.push(new THREE.Vector3(gx, 12.1, gz));
+    }
+
+    // Cantilevered Glowing Cyan Neon Overhang & Stolen Speeder Bike Beacon at (0, 12, 130)!
+    const shelter = new THREE.Group();
+    shelter.position.set(0, 12, 130);
+    city.add(shelter);
+
+    // Support pylon set off to West curb (-13.5 m) so center lane (x = 0) is completely clear to blast north!
+    const pylon = new THREE.Mesh(new THREE.BoxGeometry(2.4, 6.4, 3.2), towerMidM);
+    pylon.position.set(-13.5, 3.2, 0);
+    addInkOutline(pylon, 1.03);
+    shelter.add(pylon);
+    this.addOBB(-13.5, 130, 1.3, 1.7, 0, 12, 18.6);
+
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(18.5, 0.75, 10.5), bridgeM);
+    canopy.position.set(-5.2, 6.1, 0);
+    addInkOutline(canopy, 1.025);
+    const canopyNeon = new THREE.Mesh(new THREE.BoxGeometry(18.9, 0.32, 10.9), cyanBasicM);
+    canopyNeon.position.set(-5.2, 5.65, 0);
+    shelter.add(canopy, canopyNeon);
+
+    // Glowing Speeder Pad Ring & Vertical Holo-Beacon over (0, 12, 130)
+    this.speederBeaconGroup.position.set(this.speederPos.x, this.speederPos.y, this.speederPos.z);
+    this.speederRingMesh = new THREE.Mesh(
+      new THREE.RingGeometry(2.4, 3.1, 32).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({
+        color: neonCyan,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.speederRingMesh.position.y = 0.2;
+    const speederBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 1.8, 18, 16, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: neonCyan,
+        transparent: true,
+        opacity: 0.18,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    speederBeam.position.y = 9;
+    this.speederBeaconGroup.add(this.speederRingMesh, speederBeam);
+    city.add(this.speederBeaconGroup);
+
+    // 4 Cyberpunk Force-Grippable Cargo Canisters near the avenue entry
+    const canisterGeo = new THREE.CylinderGeometry(0.68, 0.68, 1.55, 10);
+    const canisterM = toonMat(0x28344a, { emissive: 0x0c3c4c, emissiveIntensity: 0.6 });
+    const cityProps: [number, number, number][] = [
+      [-8.5, 12.8, 206],
+      [9.2, 12.8, 198],
+      [-7.5, 12.8, 152],
+      [8.0, 12.8, 146],
+    ];
+    for (const [cx, cy, cz] of cityProps) {
+      const m = new THREE.Mesh(canisterGeo, canisterM);
+      addInkOutline(m, 1.04);
+      this.addForceProp(m, cx, cy, cz, 0.82, 1.1, 'Neon Cargo Cell');
+    }
+
+    // Neon City North Sector Blast Gate at z = -140 (44 m wide clear gateway into the Jungle Canyon!)
+    for (const s of [-1, 1]) {
+      this.addBox(city, 14, 34, 9, towerMidM, s * 29, 12, -140, 0, { collide: true, outline: true });
+      const gateChevron = new THREE.Mesh(new THREE.BoxGeometry(1.2, 24, 9.4), amberBasicM);
+      gateChevron.position.set(s * 21.8, 25, -140);
+      city.add(gateChevron);
+    }
+    const gateHeader = new THREE.Mesh(new THREE.BoxGeometry(72, 6.5, 8.5), bridgeM);
+    gateHeader.position.set(0, 43, -140);
+    addInkOutline(gateHeader, 1.025);
+    const gateStrip = new THREE.Mesh(new THREE.BoxGeometry(56, 0.8, 8.9), new THREE.MeshBasicMaterial({ color: neonCrimson }));
+    gateStrip.position.set(0, 39.6, -140);
+    city.add(gateHeader, gateStrip);
+  }
+
+  // ---------------------------------------------------------------------------
+  // ACT 3 — Dark Rainy Alien Jungle Canyon & Republic Landing Pad (z ∈ [-940, -140], y = 12)
+  // ---------------------------------------------------------------------------
+  private buildAct3JungleCanyonAndPad(rnd: () => number): void {
+    const jungle = new THREE.Group();
+    this.group.add(jungle);
+
+    const jungleFloorM = toonMat(0x111d18);
+    const trailMudM = toonMat(0x1e221c);
+    const cliffRockM = toonMat(0x1b2129);
+    const barkM = toonMat(0x1e1918);
+    const canopyDarkM = toonMat(0x0f2d25);
+    const frondM = toonMat(0x18473a);
+    const bioCyanM = new THREE.MeshBasicMaterial({ color: 0x2cf4ff });
+    const bioVioletM = new THREE.MeshBasicMaterial({ color: 0xb84dff });
+    const bioSeafoamM = new THREE.MeshBasicMaterial({ color: 0x38ffc0 });
+    const stemM = toonMat(0x283644);
+
+    // Jungle Canyon Walkable Floor Deck (x ∈ [-220, 220], z ∈ [-965, -140], y = 12)
+    const canyonFloor = new THREE.Mesh(new THREE.BoxGeometry(440, 0.5, 830), jungleFloorM);
+    canyonFloor.position.set(0, 11.75, -552);
+    canyonFloor.receiveShadow = true;
+    jungle.add(canyonFloor);
+    this.walkables.push(canyonFloor);
+
+    // Winding Speeder Trail Stones following canyonCenterX(z) from z = -142 to -850
+    const trailSteps = 56;
+    const trailSlabGeo = new THREE.BoxGeometry(20, 0.08, 14.5);
+    const trailInst = new THREE.InstancedMesh(trailSlabGeo, trailMudM, trailSteps);
+    for (let i = 0; i < trailSteps; i++) {
+      const tz = lerp(-144, -848, i / (trailSteps - 1));
+      const tx = canyonCenterX(tz);
+      const tyaw = canyonTangentYaw(tz);
+      _pos.set(tx, 12.02, tz);
+      _quat.setFromAxisAngle(_v1.set(0, 1, 0), tyaw);
+      _scale.set(1, 1, 1);
+      _mat4.compose(_pos, _quat, _scale);
+      trailInst.setMatrixAt(i, _mat4);
+    }
+    trailInst.instanceMatrix.needsUpdate = true;
+    jungle.add(trailInst);
+
+    // Jagged Rock Canyon Walls on Left & Right + Northern Clearing Rim (InstancedMesh + OBBs)
+    interface CliffPillar {
+      x: number;
+      z: number;
+      rx: number;
+      rz: number;
+      h: number;
+      yaw: number;
+    }
+    const cliffs: CliffPillar[] = [];
+    const wallRows = 38;
+    for (let i = 0; i < wallRows; i++) {
+      const wz = lerp(-150, -812, i / (wallRows - 1));
+      const cx = canyonCenterX(wz);
+      for (const s of [-1, 1]) {
+        const wallDist = 42 + (i % 3) * 3.5 + rnd() * 5;
+        const rx = 11 + rnd() * 6;
+        const rz = 12 + rnd() * 6;
+        const h = 38 + rnd() * 38; // 38..76 m tall jagged canyon cliffs
+        cliffs.push({
+          x: cx + s * wallDist,
+          z: wz,
+          rx,
+          rz,
+          h,
+          yaw: rnd() * Math.PI,
+        });
+      }
+    }
+    // Semicircular canyon amphitheatre enclosing the Republic Landing Pad clearing around (0, -880)
+    const rimCount = 22;
+    for (let i = 0; i < rimCount; i++) {
+      // Arc from East (-0.22π) around North (-0.5π) to West (-0.78π) + flanks connecting to z = -812
+      const ang = lerp(-0.12 * Math.PI, 1.12 * Math.PI, i / (rimCount - 1));
+      const rad = 88 + rnd() * 10;
+      const rx = Math.cos(ang) * rad;
+      const rz = -880 - Math.sin(ang) * rad * 0.88;
+      if (rz > -815 && Math.abs(rx) < 42) continue; // keep southern canyon entrance open!
+      cliffs.push({
+        x: rx,
+        z: rz,
+        rx: 13 + rnd() * 5,
+        rz: 13 + rnd() * 5,
+        h: 34 + rnd() * 32,
+        yaw: rnd() * Math.PI,
+      });
+    }
+
+    const cliffGeo = new THREE.CylinderGeometry(0.68, 1.05, 1, 7);
+    const cliffInst = new THREE.InstancedMesh(cliffGeo, cliffRockM, cliffs.length);
+    for (let i = 0; i < cliffs.length; i++) {
+      const c = cliffs[i];
+      _pos.set(c.x, 12 + c.h * 0.5, c.z);
+      _quat.setFromAxisAngle(_v1.set(0, 1, 0), c.yaw);
+      _scale.set(c.rx, c.h, c.rz);
+      _mat4.compose(_pos, _quat, _scale);
+      cliffInst.setMatrixAt(i, _mat4);
+      this.addOBB(c.x, c.z, c.rx * 0.78, c.rz * 0.78, 0, 12, 12 + c.h);
+    }
+    cliffInst.instanceMatrix.needsUpdate = true;
+    jungle.add(cliffInst);
+
+    // Towering Dark Moss-Bark Trees & Giant Overhanging Alien Fronds (InstancedMesh for 60 FPS mobile!)
+    const treeCount = 112;
+    const trunkGeo = new THREE.CylinderGeometry(0.55, 1.25, 1, 7);
+    const crownGeo = new THREE.ConeGeometry(1, 1, 7);
+    const frondGeo = new THREE.BoxGeometry(1.8, 0.22, 11.5).translate(0, 0, 5.5);
+
+    const trunkInst = new THREE.InstancedMesh(trunkGeo, barkM, treeCount);
+    const crownInst = new THREE.InstancedMesh(crownGeo, canopyDarkM, treeCount);
+    const frondInst = new THREE.InstancedMesh(frondGeo, frondM, treeCount * 2);
+
+    for (let i = 0; i < treeCount; i++) {
+      const tz = lerp(-152, -835, (i + rnd() * 0.8) / treeCount);
+      const cx = canyonCenterX(tz);
+      const side = i % 2 === 0 ? -1 : 1;
+      // Keep central ±18 m speeder racing corridor completely obstacle-free!
+      const lat = 19 + rnd() * 19;
+      const tx = cx + side * lat;
+      const th = 22 + rnd() * 24;
+      const lean = -side * (0.06 + rnd() * 0.12);
+
+      _pos.set(tx, 12 + th * 0.5, tz);
+      _euler.set((rnd() - 0.5) * 0.08, rnd() * Math.PI * 2, lean);
+      _quat.setFromEuler(_euler);
+      _scale.set(0.85 + rnd() * 0.65, th, 0.85 + rnd() * 0.65);
+      _mat4.compose(_pos, _quat, _scale);
+      trunkInst.setMatrixAt(i, _mat4);
+
+      if (lat < 31) {
+        this.addOBB(tx, tz, 1.05, 1.05, 0, 12, 12 + th * 0.7);
+      }
+
+      // Layered alien canopy crown
+      const crownR = 6.5 + rnd() * 4.5;
+      const crownH = 8.5 + rnd() * 5.5;
+      _pos.set(tx - side * th * 0.08, 12 + th + crownH * 0.22, tz);
+      _quat.setFromAxisAngle(_v1.set(0, 1, 0), rnd() * Math.PI * 2);
+      _scale.set(crownR, crownH, crownR);
+      _mat4.compose(_pos, _quat, _scale);
+      crownInst.setMatrixAt(i, _mat4);
+
+      // 2 giant overhanging alien fronds arching inward over the misty canyon trail
+      const inwardYaw = side < 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+      for (let f = 0; f < 2; f++) {
+        const fy = 12 + th * (0.56 + f * 0.24);
+        _pos.set(tx, fy, tz);
+        _euler.set(0.28 + f * 0.12, inwardYaw + (rnd() - 0.5) * 0.7, 0);
+        _quat.setFromEuler(_euler);
+        const fScale = 0.85 + rnd() * 0.65;
+        _scale.set(fScale, 1, fScale);
+        _mat4.compose(_pos, _quat, _scale);
+        frondInst.setMatrixAt(i * 2 + f, _mat4);
+      }
+    }
+    trunkInst.instanceMatrix.needsUpdate = true;
+    crownInst.instanceMatrix.needsUpdate = true;
+    frondInst.instanceMatrix.needsUpdate = true;
+    jungle.add(trunkInst, crownInst, frondInst);
+
+    // Glowing Cyan, Violet & Seafoam Bioluminescent Mushrooms & Spore Pods (InstancedMesh)
+    const mushPerColor = 46;
+    const capGeo = new THREE.ConeGeometry(1.15, 0.95, 8);
+    const stemGeo = new THREE.CylinderGeometry(0.18, 0.30, 1, 6);
+    const capMats = [bioCyanM, bioVioletM, bioSeafoamM];
+    const stemInst = new THREE.InstancedMesh(stemGeo, stemM, mushPerColor * 3);
+
+    let mGlobal = 0;
+    for (let cIdx = 0; cIdx < 3; cIdx++) {
+      const capInst = new THREE.InstancedMesh(capGeo, capMats[cIdx], mushPerColor);
+      for (let i = 0; i < mushPerColor; i++) {
+        const mz = lerp(-150, -842, rnd());
+        const cx = canyonCenterX(mz);
+        const side = rnd() < 0.5 ? -1 : 1;
+        const mx = cx + side * (12.5 + rnd() * 22);
+        const mh = 1.2 + rnd() * 3.4;
+        const capScale = 0.65 + mh * 0.42;
+
+        _pos.set(mx, 12 + mh * 0.5, mz);
+        _euler.set((rnd() - 0.5) * 0.18, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.18);
+        _quat.setFromEuler(_euler);
+        _scale.set(1, mh, 1);
+        _mat4.compose(_pos, _quat, _scale);
+        stemInst.setMatrixAt(mGlobal++, _mat4);
+
+        _pos.set(mx, 12 + mh + 0.22 * capScale, mz);
+        _scale.set(capScale, capScale * 0.85, capScale);
+        _mat4.compose(_pos, _quat, _scale);
+        capInst.setMatrixAt(i, _mat4);
+      }
+      capInst.instanceMatrix.needsUpdate = true;
+      jungle.add(capInst);
+    }
+    stemInst.instanceMatrix.needsUpdate = true;
+    jungle.add(stemInst);
+
+    // Floodlit Republic Landing Pad at (0, 12, -880) for the stolen ARC-170 Starfighter!
+    const pad = new THREE.Group();
+    pad.position.set(this.arc170Pos.x, 12, this.arc170Pos.z);
+    jungle.add(pad);
+
+    const durasteelM = toonMat(0x363d48);
+    const padTrimM = toonMat(0x232830);
+    const repRedM = toonMat(0xa82428);
+    const repGoldM = toonMat(0xe0a832);
+
+    const padDisk = new THREE.Mesh(new THREE.CylinderGeometry(27, 29.5, 0.36, 24), durasteelM);
+    padDisk.position.y = -0.14;
+    padDisk.receiveShadow = true;
+    addInkOutline(padDisk, 1.015);
+    pad.add(padDisk);
+
+    const outerRing = new THREE.Mesh(new THREE.RingGeometry(22.5, 25.2, 32).rotateX(-Math.PI / 2), repRedM);
+    outerRing.position.y = 0.05;
+    const innerRing = new THREE.Mesh(new THREE.RingGeometry(10.5, 12.2, 32).rotateX(-Math.PI / 2), repGoldM);
+    innerRing.position.y = 0.055;
+    pad.add(outerRing, innerRing);
+
+    // 8 Glowing Amber Perimeter Beacons around the Republic Landing Pad
+    const beaconPedGeo = new THREE.CylinderGeometry(0.45, 0.62, 0.9, 8);
+    const beaconBulbGeo = new THREE.SphereGeometry(0.46, 10, 8);
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const bx = Math.cos(ang) * 25.8;
+      const bz = Math.sin(ang) * 25.8;
+      const ped = new THREE.Mesh(beaconPedGeo, padTrimM);
+      ped.position.set(bx, 0.45, bz);
+      const bMat = new THREE.MeshBasicMaterial({ color: 0xffaa24 });
+      this.padBeacons.push(bMat);
+      const bulb = new THREE.Mesh(beaconBulbGeo, bMat);
+      bulb.position.set(bx, 1.05, bz);
+      pad.add(ped, bulb);
+    }
+
+    // 4 Tall Republic Floodlight Towers + Warm Additive Floodlight Cones illuminating the ARC-170
+    const coneLightMat = new THREE.MeshBasicMaterial({
+      color: 0xffe4a8,
+      transparent: true,
+      opacity: 0.13,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const floodAngles = [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75];
+    for (const ang of floodAngles) {
+      const tx = Math.cos(ang) * 31;
+      const tz = Math.sin(ang) * 31;
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.68, 16, 8), padTrimM);
+      mast.position.set(tx, 8, tz);
+      addInkOutline(mast, 1.03);
+      const head = new THREE.Mesh(
+        new THREE.BoxGeometry(2.6, 1.1, 1.2),
+        new THREE.MeshBasicMaterial({ color: 0xfff0c4 }),
+      );
+      head.position.set(tx, 16.2, tz);
+      head.lookAt(this.arc170Pos.x, 15, this.arc170Pos.z);
+
+      // Volumetric floodlight beam cone aimed toward pad center
+      const beamCone = new THREE.Mesh(
+        new THREE.ConeGeometry(11, 34, 14, 1, true).translate(0, -17, 0).rotateX(Math.PI / 2),
+        coneLightMat,
+      );
+      beamCone.position.set(tx, 16.0, tz);
+      beamCone.lookAt(this.arc170Pos.x, 12.2, this.arc170Pos.z);
+
+      pad.add(mast, head, beamCone);
+      this.addOBB(this.arc170Pos.x + tx, this.arc170Pos.z + tz, 0.85, 0.85, 0, 12, 28.5);
+    }
+
+    // Warm pad floodlight PointLight
+    const padLight = new THREE.PointLight(0xffdfa0, 3.2, 58, 1.5);
+    padLight.position.set(0, 13, 0);
+    pad.add(padLight);
+
+    // Republic Military Supply Crates stacked cleanly on East/West pad aprons (clear of southern approach & lift-off)
+    const crateM = toonMat(0x4b5462);
+    const cratePositions: [number, number, number, number, number][] = [
+      [-21, 0, -4, 3.2, 2.2],
+      [-22, 0, 2, 2.6, 1.8],
+      [21, 0, -3, 3.2, 2.2],
+      [20, 0, 3, 2.6, 1.8],
+    ];
+    for (const [cx, cy, cz, cw, ch] of cratePositions) {
+      this.addBox(pad, cw, ch, cw, crateM, cx, cy, cz, 0.25, { outline: true });
+      this.addOBB(this.arc170Pos.x + cx, this.arc170Pos.z + cz, cw * 0.55, cw * 0.55, 0.25, 12, 12 + ch);
+    }
+
+    // Pulsing Pad Waypoint Ring over ARC-170
+    this.padBeaconGroup.position.set(0, 0.15, 0);
+    this.padBeaconRing = new THREE.Mesh(
+      new THREE.RingGeometry(8.5, 9.6, 36).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({
+        color: 0xffc845,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const padVerticalGlow = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.2, 6.5, 42, 18, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xffb838,
+        transparent: true,
+        opacity: 0.14,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    padVerticalGlow.position.y = 21;
+    this.padBeaconGroup.add(this.padBeaconRing, padVerticalGlow);
+    pad.add(this.padBeaconGroup);
+  }
+
+  // ---------------------------------------------------------------------------
+  // ACT 4 & ACT 5 — Abandoned Ice Moon, Beacon, Aurora, Sanctuary & Jedi Holocron
+  // ---------------------------------------------------------------------------
+  private buildAct4And5IceMoon(rnd: () => number): void {
+    const moon = new THREE.Group();
+    moon.position.copy(this.iceMoonPos); // (0, 1180, -1550)
+    this.group.add(moon);
+
+    const snowM = toonMat(0xe2f2ff);
+    const iceBlueM = toonMat(0x86c4f0);
+    const deepGlacierM = toonMat(0x4b7fae);
+    const crystalSpireM = toonMat(0xa6e6ff, {
+      emissive: 0x164c72,
+      emissiveIntensity: 0.45,
+    });
+    const sanctuaryStoneM = toonMat(0x527496);
+    const frostTrimM = toonMat(0xbce8ff);
+    const goldFiligreeM = toonMat(0xffcf56, {
+      emissive: 0x9a6410,
+      emissiveIntensity: 0.65,
+    });
+
+    // 1. Flat Snow Landing Plaza at y = 1180 (local y = 0), radius = 190 m — registered walkable!
+    const plateauDisk = new THREE.Mesh(
+      new THREE.CylinderGeometry(ICE_MOON_RADIUS, ICE_MOON_RADIUS - 6, 4.0, 40),
+      snowM,
+    );
+    plateauDisk.position.y = -2.0;
+    plateauDisk.receiveShadow = true;
+    addInkOutline(plateauDisk, 1.012);
+    moon.add(plateauDisk);
+    this.walkables.push(plateauDisk);
+
+    // Sculpted Crystalline Rocky Ice Moon Underside tapering down into deep space (local y = -4..-135)
+    const underGeo = new THREE.ConeGeometry(ICE_MOON_RADIUS - 5, 132, 24, 3);
+    underGeo.rotateX(Math.PI); // point craggy apex downward
+    underGeo.translate(0, -70, 0);
+    const uPos = underGeo.attributes.position;
+    for (let i = 0; i < uPos.count; i++) {
+      const vx = uPos.getX(i);
+      const vy = uPos.getY(i);
+      const vz = uPos.getZ(i);
+      if (vy < -6) {
+        const crag = 0.88 + 0.22 * Math.sin(vx * 0.045 + vy * 0.06) * Math.cos(vz * 0.048);
+        uPos.setXYZ(i, vx * crag, vy, vz * crag);
+      }
+    }
+    underGeo.computeVertexNormals();
+    const moonUnder = new THREE.Mesh(underGeo, deepGlacierM);
+    addInkOutline(moonUnder, 1.018);
+    moon.add(moonUnder);
+
+    // Frosted Ancient Jedi Starfighter Landing Plaza Ring etched at (0, 1180.06, -1550)
+    const landingRingOuter = new THREE.Mesh(
+      new THREE.RingGeometry(24, 27, 36).rotateX(-Math.PI / 2),
+      iceBlueM,
+    );
+    landingRingOuter.position.y = 0.06;
+    const landingRingInner = new THREE.Mesh(
+      new THREE.RingGeometry(11, 12.6, 32).rotateX(-Math.PI / 2),
+      frostTrimM,
+    );
+    landingRingInner.position.y = 0.07;
+    // Frosted pathway leading north from landing plaza (z = 0) to Sanctuary Temple (z = -68)
+    const frostPath = new THREE.Mesh(new THREE.BoxGeometry(11, 0.08, 48), iceBlueM);
+    frostPath.position.set(0, 0.04, -42);
+    moon.add(landingRingOuter, landingRingInner, frostPath);
+
+    // 2. Jagged Crystalline Glacier Spires crowning the Ice Moon rim (leaving southern flight approach wide open!)
+    const spireCount = 30;
+    const glacierGeo = new THREE.ConeGeometry(1, 1, 6).translate(0, 0.5, 0);
+    const glacierInst = new THREE.InstancedMesh(glacierGeo, crystalSpireM, spireCount);
+    let placedSpires = 0;
+    for (let i = 0; i < spireCount + 12 && placedSpires < spireCount; i++) {
+      const ang = (i / (spireCount + 6)) * Math.PI * 2;
+      const rad = 148 + rnd() * 34;
+      const sx = Math.cos(ang) * rad;
+      const sz = Math.sin(ang) * rad;
+      // Keep southern starfighter approach corridor (sz > 70, |sx| < 88) completely clear!
+      if (sz > 65 && Math.abs(sx) < 88) continue;
+
+      const sh = 20 + rnd() * 38;
+      const sr = 6.5 + rnd() * 6.5;
+      _pos.set(sx, -0.5, sz);
+      _euler.set((rnd() - 0.5) * 0.22, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.22);
+      _quat.setFromEuler(_euler);
+      _scale.set(sr, sh, sr * (0.75 + rnd() * 0.45));
+      _mat4.compose(_pos, _quat, _scale);
+      glacierInst.setMatrixAt(placedSpires++, _mat4);
+
+      this.addOBB(
+        this.iceMoonPos.x + sx,
+        this.iceMoonPos.z + sz,
+        sr * 0.65,
+        sr * 0.65,
+        0,
+        this.iceMoonPos.y,
+        this.iceMoonPos.y + sh,
+      );
+    }
+    glacierInst.count = placedSpires;
+    glacierInst.instanceMatrix.needsUpdate = true;
+    moon.add(glacierInst);
+
+    // 3. Bright Pulsing 3D Beacon Beam so the Ice Moon is unmistakable across the entire Space Battle!
+    this.moonBeaconGroup.position.set(0, 0.2, 0);
+    this.moonBeamOuterMat = new THREE.MeshBasicMaterial({
+      color: 0x38e8ff,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+    this.moonBeamCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xdffbff,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+    const outerBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(4.5, 16, 440, 20, 1, true).translate(0, 220, 0),
+      this.moonBeamOuterMat,
+    );
+    outerBeam.frustumCulled = false;
+    const coreBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.6, 4.2, 440, 14, 1, true).translate(0, 220, 0),
+      this.moonBeamCoreMat,
+    );
+    coreBeam.frustumCulled = false;
+    this.moonBeaconGroup.add(outerBeam, coreBeam);
+
+    const pulseRingGeo = new THREE.RingGeometry(11, 14.5, 32).rotateX(-Math.PI / 2);
+    for (let i = 0; i < 3; i++) {
+      const rMat = new THREE.MeshBasicMaterial({
+        color: 0x70f4ff,
+        transparent: true,
+        opacity: 0.45,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        fog: false,
+      });
+      const rMesh = new THREE.Mesh(pulseRingGeo, rMat);
+      rMesh.frustumCulled = false;
+      this.moonBeaconGroup.add(rMesh);
+      this.moonPulseRings.push(rMesh);
+    }
+    moon.add(this.moonBeaconGroup);
+
+    // 4. Glowing Emerald-Cyan Aurora Ribbons Overhead
+    const auroraConfigs: [number, number, number, number, number][] = [
+      [0, 128, -35, 340, 0.0],
+      [-45, 152, -95, 300, 2.1],
+      [50, 142, 30, 280, 4.2],
+    ];
+    const cEmerald = new THREE.Color(0x28ffa2);
+    const cCyan = new THREE.Color(0x36e6ff);
+    const cViolet = new THREE.Color(0x8858ff);
+
+    for (const [ax, ay, az, width, phase] of auroraConfigs) {
+      const segX = 36;
+      const segY = 4;
+      const geo = new THREE.PlaneGeometry(width, 44, segX, segY);
+      const pos = geo.attributes.position;
+      const cols = new Float32Array(pos.count * 3);
+      const baseX = new Float32Array(pos.count);
+      const baseY = new Float32Array(pos.count);
+      const baseZ = new Float32Array(pos.count);
+
+      for (let i = 0; i < pos.count; i++) {
+        const px = pos.getX(i);
+        const py = pos.getY(i);
+        const u = (px / width) + 0.5; // 0..1 along ribbon length
+        const v = (py / 44) + 0.5;    // 0..1 bottom..top
+        const curveZ = Math.sin(u * Math.PI * 2.2 + phase) * 26;
+        pos.setZ(i, curveZ);
+        baseX[i] = px;
+        baseY[i] = py;
+        baseZ[i] = curveZ;
+
+        // Edge fade + vertical emerald -> cyan -> violet aurora gradient
+        const edgeFade = Math.sin(clamp(u, 0, 1) * Math.PI) * Math.sin(clamp(v, 0, 1) * Math.PI);
+        _cA.copy(cEmerald).lerp(cCyan, clamp(v * 1.3, 0, 1)).lerp(cViolet, smoothstep(0.55, 1.0, v));
+        cols[i * 3] = _cA.r * edgeFade;
+        cols[i * 3 + 1] = _cA.g * edgeFade;
+        cols[i * 3 + 2] = _cA.b * edgeFade;
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+
+      const mat = new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.52,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        fog: false,
+      });
+      const ribbon = new THREE.Mesh(geo, mat);
+      ribbon.position.set(ax, ay, az);
+      ribbon.rotation.y = 0.18 * (phase - 2);
+      ribbon.frustumCulled = false;
+      moon.add(ribbon);
+
+      this.auroras.push({ mesh: ribbon, baseX, baseY, baseZ, phase, amp: 11 });
+    }
+
+    // 5. Ancient Snow-Dusted Jedi Sanctuary Temple at world (0, 1180, -1620..-1645) -> moon-local (0, 0, -70..-95)
+    const sanct = new THREE.Group();
+    sanct.position.set(0, 0, -78); // world z = -1628
+    moon.add(sanct);
+
+    // Stepped frosted blue-stone dais (world z ∈ [-1645, -1613], y = 1180.45)
+    const dais = new THREE.Mesh(new THREE.BoxGeometry(26, 0.45, 30), sanctuaryStoneM);
+    dais.position.set(0, 0.225, -1);
+    dais.receiveShadow = true;
+    addInkOutline(dais, 1.02);
+    sanct.add(dais);
+    this.walkables.push(dais);
+
+    // Front approach steps (world z = -1613..-1616)
+    const frontStep = new THREE.Mesh(new THREE.BoxGeometry(14, 0.24, 3.2), frostTrimM);
+    frontStep.position.set(0, 0.12, 14.8);
+    sanct.add(frontStep);
+    this.walkables.push(frontStep);
+
+    // Twin Icy Obelisks flanking the Sanctuary entrance at world (±11, 1180, -1611)
+    for (const s of [-1, 1]) {
+      const obelisk = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 1.45, 14.5, 4), crystalSpireM);
+      obelisk.position.set(s * 11, 7.25, 17);
+      obelisk.rotation.y = Math.PI * 0.25;
+      addInkOutline(obelisk, 1.03);
+      const runeStrip = new THREE.Mesh(
+        new THREE.BoxGeometry(0.32, 9.5, 0.32),
+        new THREE.MeshBasicMaterial({ color: 0x62f4ff }),
+      );
+      runeStrip.position.set(s * 11, 6.8, 18.1);
+      sanct.add(obelisk, runeStrip);
+      this.addOBB(this.iceMoonPos.x + s * 11, -1611, 1.35, 1.35, 0, 1180, 1195);
+    }
+
+    // Frosted Blue-Stone Archway Portal at world z = -1618 (local z = +10) — 10 m wide clear doorway!
+    for (const s of [-1, 1]) {
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(3.2, 10.5, 3.2), sanctuaryStoneM);
+      pier.position.set(s * 6.8, 5.7, 10);
+      addInkOutline(pier, 1.03);
+      sanct.add(pier);
+      this.addOBB(this.iceMoonPos.x + s * 6.8, -1618, 1.65, 1.65, 0, 1180, 1191);
+
+      // Sanctuary side walls (world z = -1620..-1644)
+      const sideWall = new THREE.Mesh(new THREE.BoxGeometry(2.2, 9.8, 24), sanctuaryStoneM);
+      sideWall.position.set(s * 11.2, 5.35, -3);
+      addInkOutline(sideWall, 1.025);
+      sanct.add(sideWall);
+      this.addOBB(this.iceMoonPos.x + s * 11.2, -1631, 1.15, 12.2, 0, 1180, 1190.5);
+    }
+    // Back sanctuary apse wall at world z = -1643.5 (local z = -15.5)
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(24.6, 10.2, 2.4), sanctuaryStoneM);
+    backWall.position.set(0, 5.55, -15.2);
+    addInkOutline(backWall, 1.025);
+    sanct.add(backWall);
+    this.addOBB(this.iceMoonPos.x, -1643.2, 12.4, 1.25, 0, 1180, 1191);
+
+    // Snow-dusted gabled Sanctuary roof + Jedi crest pediment over archway
+    const archHeader = new THREE.Mesh(new THREE.BoxGeometry(17.5, 2.4, 3.6), frostTrimM);
+    archHeader.position.set(0, 11.6, 10);
+    addInkOutline(archHeader, 1.03);
+    const roofMain = new THREE.Mesh(new THREE.BoxGeometry(25.2, 1.6, 28), sanctuaryStoneM);
+    roofMain.position.set(0, 11.0, -2.5);
+    const snowCap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.8, 13.5, 4.4, 4).rotateY(Math.PI * 0.25),
+      snowM,
+    );
+    snowCap.scale.set(1, 1, 1.45);
+    snowCap.position.set(0, 13.8, -2.5);
+    addInkOutline(snowCap, 1.025);
+    sanct.add(archHeader, roofMain, snowCap);
+
+    // Warm Golden Lantern Glow spilling through the Sanctuary doorway!
+    const lanternMat = new THREE.MeshBasicMaterial({ color: 0xffd470 });
+    for (const s of [-1, 1]) {
+      const lanternFrame = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.34, 1.15, 6), goldFiligreeM);
+      lanternFrame.position.set(s * 4.6, 6.4, 11.2);
+      const lanternCore = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), lanternMat);
+      lanternCore.position.set(s * 4.6, 6.4, 11.2);
+      sanct.add(lanternFrame, lanternCore);
+    }
+    this.sanctuaryLight = new THREE.PointLight(0xffc864, 3.5, 36, 1.5);
+    this.sanctuaryLight.position.set(0, 6.5, 2.5);
+    sanct.add(this.sanctuaryLight);
+
+    // Warm golden additive floor light spill across the frosted threshold
+    const goldenSpill = new THREE.Mesh(
+      new THREE.PlaneGeometry(9.5, 18).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({
+        color: 0xffc85a,
+        transparent: true,
+        opacity: 0.24,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    goldenSpill.position.set(0, 0.49, 7.5);
+    sanct.add(goldenSpill);
+
+    // Carved Jedi Holocron Altar Pedestal at world (0, 1180.45, -1635) -> sanct-local (0, 0.45, -7)
+    const altar = new THREE.Mesh(new THREE.CylinderGeometry(0.78, 1.08, 1.05, 8), sanctuaryStoneM);
+    altar.position.set(0, 0.96, -7);
+    addInkOutline(altar, 1.04);
+    const altarCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 0.78, 0.2, 8), goldFiligreeM);
+    altarCrown.position.set(0, 1.52, -7);
+    sanct.add(altar, altarCrown);
+    // Compact OBB (radius ~0.72 m) so Jedi can walk effortlessly inside 3.2 m of holocronPos!
+    this.addOBB(this.holocronPos.x, this.holocronPos.z, 0.72, 0.72, 0, 1180, 1181.65);
+
+    // 6. Levitating Rotating Glowing Blue-Gold Jedi Holocron at (0, 1181.6..1182.2, -1635)!
+    this.holocronGroup.position.set(this.holocronPos.x, this.holocronPos.y + 0.35, this.holocronPos.z);
+    this.group.add(this.holocronGroup);
+
+    const crystalMat = new THREE.MeshBasicMaterial({
+      color: 0x3ef0ff,
+      transparent: true,
+      opacity: 0.88,
+    });
+    this.holocronCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.44, 0), crystalMat);
+    const innerSpark = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.22, 0),
+      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+    );
+    this.holocronCore.add(innerSpark);
+    this.holocronGroup.add(this.holocronCore);
+
+    // Cubic Golden Filigree Frame (12 edges + 8 corner finials)
+    this.holocronFrame = new THREE.Group();
+    const hs = 0.42;
+    const barGeo = new THREE.BoxGeometry(0.065, 0.065, hs * 2 + 0.065);
+    const edgeOffsets: [number, number, number, number, number][] = [
+      // 4 Z-aligned edges
+      [-hs, -hs, 0, 0, 0],
+      [hs, -hs, 0, 0, 0],
+      [-hs, hs, 0, 0, 0],
+      [hs, hs, 0, 0, 0],
+      // 4 X-aligned edges
+      [0, -hs, -hs, 0, Math.PI * 0.5],
+      [0, -hs, hs, 0, Math.PI * 0.5],
+      [0, hs, -hs, 0, Math.PI * 0.5],
+      [0, hs, hs, 0, Math.PI * 0.5],
+      // 4 Y-aligned edges
+      [-hs, 0, -hs, Math.PI * 0.5, 0],
+      [hs, 0, -hs, Math.PI * 0.5, 0],
+      [-hs, 0, hs, Math.PI * 0.5, 0],
+      [hs, 0, hs, Math.PI * 0.5, 0],
+    ];
+    for (const [ex, ey, ez, rx, ry] of edgeOffsets) {
+      const bar = new THREE.Mesh(barGeo, goldFiligreeM);
+      bar.position.set(ex, ey, ez);
+      bar.rotation.set(rx, ry, 0);
+      this.holocronFrame.add(bar);
+    }
+    const cornerGeo = new THREE.OctahedronGeometry(0.085, 0);
+    for (const sx of [-hs, hs]) {
+      for (const sy of [-hs, hs]) {
+        for (const sz of [-hs, hs]) {
+          const fin = new THREE.Mesh(cornerGeo, goldFiligreeM);
+          fin.position.set(sx, sy, sz);
+          this.holocronFrame.add(fin);
+        }
+      }
+    }
+    this.holocronGroup.add(this.holocronFrame);
+
+    // Orbiting golden Force filigree rings + pulsing cyan Force halo
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0xffdc6a });
+    this.holocronRingA = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.022, 8, 32), ringMat);
+    this.holocronRingB = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.018, 8, 32), ringMat);
+    this.holocronHaloMat = new THREE.MeshBasicMaterial({
+      color: 0x3cf2ff,
+      transparent: true,
+      opacity: 0.36,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const haloSphere = new THREE.Mesh(new THREE.SphereGeometry(1.12, 16, 12), this.holocronHaloMat);
+    this.holocronGroup.add(this.holocronRingA, this.holocronRingB, haloSphere);
+
+    // Expanding golden-cyan 3D Force shockwave ring triggered upon claiming the Holocron
+    this.claimShockMat = new THREE.MeshBasicMaterial({
+      color: 0x70f6ff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.claimShockRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.72, 1.0, 40).rotateX(-Math.PI / 2),
+      this.claimShockMat,
+    );
+    this.claimShockRing.visible = false;
+    this.group.add(this.claimShockRing);
+  }
+}

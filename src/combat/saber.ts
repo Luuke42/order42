@@ -20,12 +20,14 @@ export interface Stance {
   blockBreak: number;
   lunge: number;
   twoHanded: boolean;
+  isStaff?: boolean;
 }
 
 export const STANCES: Stance[] = [
   { name: 'Fast', color: '#4fd8ff', hex: 0x4fd8ff, dur: 0.27, dmg: 17, chain: 5, recover: 0.10, moveMul: 0.92, blockBreak: 0.12, lunge: 4.0, twoHanded: false },
   { name: 'Medium', color: '#ffd84f', hex: 0xffd84f, dur: 0.40, dmg: 30, chain: 4, recover: 0.16, moveMul: 0.74, blockBreak: 0.38, lunge: 5.2, twoHanded: true },
   { name: 'Strong', color: '#ff5a4f', hex: 0xff5a4f, dur: 0.60, dmg: 54, chain: 3, recover: 0.28, moveMul: 0.50, blockBreak: 0.85, lunge: 6.8, twoHanded: true },
+  { name: 'Staff', color: '#a86cff', hex: 0xa86cff, dur: 0.35, dmg: 26, chain: 5, recover: 0.14, moveMul: 0.88, blockBreak: 0.48, lunge: 5.4, twoHanded: true, isStaff: true },
 ];
 
 export type SwingKind = 'normal' | 'spin' | 'dfa';
@@ -89,11 +91,12 @@ const F = new THREE.Vector3(0, 0.12, 1).normalize();
 const CHEST = new THREE.Vector3(0, 1.24, 0.08);
 const _off = new THREE.Vector3();
 
-// Stance guards (Fast = agile low one-hand, Medium = classic two-hand ready, Strong = high overhead ready)
+// Stance guards (Fast = agile low one-hand, Medium = classic two-hand ready, Strong = high overhead ready, Staff = classic wide diagonal double-blade guard!)
 const IDLE: { hilt: THREE.Vector3; dir: THREE.Vector3 }[] = [
   { hilt: new THREE.Vector3(-0.24, 1.04, 0.36), dir: new THREE.Vector3(-0.18, 0.62, 0.76).normalize() },
   { hilt: new THREE.Vector3(-0.08, 1.08, 0.40), dir: new THREE.Vector3(0.24, 0.82, 0.52).normalize() },
   { hilt: new THREE.Vector3(-0.16, 1.44, 0.24), dir: new THREE.Vector3(0.24, 0.85, -0.45).normalize() },
+  { hilt: new THREE.Vector3(-0.06, 1.08, 0.46), dir: new THREE.Vector3(0.76, 0.58, 0.28).normalize() },
 ];
 // Crisp diagonal defensive Jedi guard across the chest (stable, centered, zero awkward twist)
 const BLOCK = { hilt: new THREE.Vector3(-0.20, 1.18, 0.46), dir: new THREE.Vector3(0.82, 0.54, 0.18).normalize() };
@@ -139,6 +142,15 @@ export function bladePose(
       dir.copy(F).multiplyScalar(Math.cos(s)).addScaledVector(swing.u, Math.sin(s)).normalize();
       hilt.copy(CHEST).addScaledVector(dir, 0.46).add(_off.set(0, 0.02, 0.22));
       return { active: p > 0.26, twistYaw: 0, twistPitch: (p - 0.4) * 0.55 };
+    }
+    if (STANCES[stance]?.isStaff) {
+      // Iconic Darth Maul / Jedi Academy Staff helicopter double-ended spin slash!
+      const c = swingCurve(p);
+      const rotDir = swing.chain % 2 === 0 ? 1 : -1;
+      const a = rotDir * (-1.45 + c * Math.PI * 1.85);
+      dir.copy(F).multiplyScalar(Math.cos(a)).addScaledVector(swing.u, Math.sin(a)).normalize();
+      hilt.set(-0.04 + Math.sin(a) * 0.16, 1.12, 0.46);
+      return { active: p > 0.14 && p < 0.88, twistYaw: -rotDir * (c - 0.5) * 1.15, twistPitch: 0.14 };
     }
     const c = swingCurve(p);
     const s = -1.85 + c * 3.7;

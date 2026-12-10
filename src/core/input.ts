@@ -33,8 +33,11 @@ function radialDeadzone(x: number, y: number, dz = 0.11): [number, number] {
  */
 export class Input {
   private keys = new Set<string>();
+  private virtualKeys = new Set<string>();
   private pressedKeys = new Set<string>();
   private virtualPressed = new Set<string>();
+  virtualStick = { lx: 0, ly: 0, rx: 0, ry: 0, active: false };
+  touchControlsMode: 'auto' | 'on' | 'off' = 'auto';
   mouseDX = 0;
   mouseDY = 0;
   mouse = [false, false, false];
@@ -151,8 +154,27 @@ export class Input {
 
   /** Inject a single-frame key press from on-screen mobile UI buttons. */
   virtualPress(code: string) { this.virtualPressed.add(code); }
+  /** Hold or release a virtual key from on-screen mobile touch controls. */
+  virtualHold(code: string, isDown: boolean) {
+    if (isDown) {
+      if (!this.virtualKeys.has(code)) this.virtualPressed.add(code);
+      this.virtualKeys.add(code);
+    } else {
+      this.virtualKeys.delete(code);
+    }
+  }
+  /** Hold or release a virtual mouse button (0 = LMB, 1 = MMB, 2 = RMB) from touch controls. */
+  virtualMouse(btn: 0 | 1 | 2, isDown: boolean) {
+    if (isDown) {
+      if (!this.mouse[btn]) this.mousePressedFlags[btn] = true;
+      this.mouse[btn] = true;
+    } else {
+      if (this.mouse[btn]) this.mouseReleasedFlags[btn] = true;
+      this.mouse[btn] = false;
+    }
+  }
 
-  down(code: string) { return this.keys.has(code); }
+  down(code: string) { return this.keys.has(code) || this.virtualKeys.has(code); }
   pressed(code: string) { return this.pressedKeys.has(code) || this.virtualPressed.has(code); }
   mouseDown(b: number) { return this.mouse[b]; }
   mousePressed(b: number) { return this.mousePressedFlags[b]; }
@@ -185,6 +207,10 @@ export class Input {
   move() {
     let x = (this.down('KeyD') ? 1 : 0) - (this.down('KeyA') ? 1 : 0);
     let y = (this.down('KeyW') ? 1 : 0) - (this.down('KeyS') ? 1 : 0);
+    if (this.virtualStick.active && Math.hypot(this.virtualStick.lx, this.virtualStick.ly) > 0.02) {
+      x = this.virtualStick.lx;
+      y = -this.virtualStick.ly;
+    }
     if (this.pad.connected && Math.hypot(this.pad.lx, this.pad.ly) > 0.01) {
       x = this.pad.lx;
       y = -this.pad.ly;
@@ -207,8 +233,12 @@ export class Input {
     p.prevRt = p.rt;
     if (!gp) {
       p.connected = false; p.name = '';
-      p.lx = p.ly = p.rx = p.ry = p.rawLx = p.rawLy = p.rawRx = p.rawRy = 0;
-      p.lt = p.rt = 0;
+      p.lx = this.virtualStick.active ? this.virtualStick.lx : 0;
+      p.ly = this.virtualStick.active ? this.virtualStick.ly : 0;
+      p.rx = this.virtualStick.active ? this.virtualStick.rx : 0;
+      p.ry = this.virtualStick.active ? this.virtualStick.ry : 0;
+      p.rawLx = p.lx; p.rawLy = p.ly; p.rawRx = p.rx; p.rawRy = p.ry;
+      p.lt = 0; p.rt = 0;
       p.buttons = [];
       return;
     }

@@ -1,6 +1,6 @@
 {
-  "name": "meridian-isle",
-  "version": "0.1.0",
+  "name": "ow-research",
+  "version": "0.5.0",
   "private": true,
   "description": "Open-source, browser-based open-world sandbox for research on human behaviour in virtual worlds (prototype).",
   "license": "AGPL-3.0-or-later",

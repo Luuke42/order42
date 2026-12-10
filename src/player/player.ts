@@ -5,6 +5,7 @@ import { PAD } from '../core/input';
 import { clamp, damp, dampAngle, segSegDist } from '../core/math';
 import { bladePose, poseAvatarToSaber, STANCES, Swing, swingFromInput } from '../combat/saber';
 import { WATER_LEVEL } from '../world/terrain';
+import type { ForceProp } from '../world/builders';
 import type { GroundEnemy } from '../ai/enemies';
 
 export type Mode = 'foot' | 'skate' | 'car' | 'ship' | 'hover';
@@ -50,6 +51,29 @@ export class Player {
   private flashBoltTimer = 0;
   private flashBolts: { line: THREE.Line; pts: Float32Array }[] = [];
   private flashLight: THREE.PointLight;
+  private flashAttackCD = 0;
+  private flashStrikeT = 0;
+  private flashStrikeOrigin = new THREE.Vector3();
+  private flashStrikeTargets: THREE.Vector3[] = [];
+  private flashStrikeBolts: { line: THREE.Line; pts: Float32Array }[] = [];
+  private flashShockRing: THREE.Mesh;
+
+  // Force Unleashed Telekinesis (Force Grip & Throw)
+  gripTarget: { kind: 'prop'; prop: ForceProp } | { kind: 'enemy'; enemy: GroundEnemy } | null = null;
+  private gripHeld = false;
+  private gripHoldT = 0;
+  private gripDist = 7.5;
+  private gripHeightOff = 1.6;
+  private gripSideOff = 0;
+  private gripVel = new THREE.Vector3();
+  private gripPrevPos = new THREE.Vector3();
+  private gripThrowDir = new THREE.Vector3();
+  private gripRing: THREE.Mesh;
+  private gripBeam: THREE.Line;
+  private gripBeamPts = new Float32Array(11 * 3);
+  private gripAudioCD = 0;
+  private rbHoldT = 0;
+  private rbWasDown = false;
   private blockBlend = 0;
   private blockStartTime = -99;
   private autoBlock = 0;
@@ -66,7 +90,7 @@ export class Player {
   readonly bladeB = new THREE.Vector3();
 
   constructor(private game: Game) {
-    this.avatar = new Avatar({ main: 0xdce3ec, joints: 0x2a4d7c, blade: 0x4fd8ff, bladeLight: true, jeans: true });
+    this.avatar = new Avatar({ main: 0xdce3ec, joints: 0x2a4d7c, blade: 0x4fd8ff, bladeLight: true, jeans: true, gear: true });
     game.scene.add(this.avatar.root);
     game.scene.add(this.avatar.saber.trail);
 
@@ -92,9 +116,45 @@ export class Player {
     }
     this.flashLight = new THREE.PointLight(0xffcb38, 0, 11, 2);
     game.scene.add(this.flashLight);
+
+    // Spectacular Flash Sprint Lightning Strike web (8 branching bolts + expanding shockwave ring)
+    const strikeCols = [0xffffff, 0xffe44d, 0x5ff0ff, 0xffaa22, 0x9ef6ff, 0xfff4a8, 0x45d8ff, 0xffc830];
+    for (let i = 0; i < strikeCols.length; i++) {
+      const pts = new Float32Array(15 * 3);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+      const mat = new THREE.LineBasicMaterial({ color: strikeCols[i], transparent: true, opacity: 0.96, blending: THREE.AdditiveBlending, depthWrite: false });
+      const line = new THREE.Line(geo, mat);
+      line.frustumCulled = false; line.visible = false;
+      game.scene.add(line);
+      this.flashStrikeBolts.push({ line, pts });
+    }
+    this.flashShockRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.75, 1.0, 36).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xffe870, transparent: true, opacity: 0, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    this.flashShockRing.visible = false;
+    game.scene.add(this.flashShockRing);
+
+    // Force Unleashed Telekinesis aura ring + cyan-violet energy tether beam
+    this.gripRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.95, 0.055, 8, 28).rotateX(Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x58d8ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    this.gripRing.visible = false;
+    game.scene.add(this.gripRing);
+    const gripGeo = new THREE.BufferGeometry();
+    gripGeo.setAttribute('position', new THREE.BufferAttribute(this.gripBeamPts, 3));
+    this.gripBeam = new THREE.Line(
+      gripGeo,
+      new THREE.LineBasicMaterial({ color: 0x86c8ff, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    this.gripBeam.frustumCulled = false;
+    this.gripBeam.visible = false;
+    game.scene.add(this.gripBeam);
   }
 
-  /** Hide Speed Force visuals immediately (e.g. when entering a vehicle or dying). */
+  /** Hide Speed Force & Force Grip visuals immediately (e.g. when entering a vehicle or dying). */
   clearFlashVisuals() {
     this.flashActive = false;
     this.flashIntensity = 0;
@@ -103,6 +163,7 @@ export class Player {
     this.flashWaterRun = false;
     for (const b of this.flashBolts) b.line.visible = false;
     this.flashLight.intensity = 0;
+    this.releaseForceGrip(false);
     this.avatar.body.rotation.set(0, 0, 0);
   }
 
@@ -112,12 +173,15 @@ export class Player {
   get forward() { return new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)); }
   get isRolling() { return this.rollT > 0; }
 
-  place(x: number, z: number, yaw: number) {
-    const g = this.game.phys.ground(x, z, 500, _g);
-    this.pos.set(x, Math.max(g.h, WATER_LEVEL - 1.4), z);
+  place(x: number, z: number, yaw: number, fromY = 500) {
+    const g = this.game.phys.ground(x, z, fromY, _g);
+    const minY = this.game.phys.suppressIsland ? g.h : Math.max(g.h, WATER_LEVEL - 1.4);
+    this.pos.set(x, minY, z);
     this.vel.set(0, 0, 0);
     this.yaw = yaw;
     this.game.cam.yaw = yaw;
+    this.avatar.jeans?.reset();
+    this.avatar.gear?.reset();
   }
 
   capsule(a: THREE.Vector3, b: THREE.Vector3) {
@@ -212,10 +276,19 @@ export class Player {
       this.game.research.log('blade_toggle', { on: sab.on });
     }
 
-    // Cycle stance: E or LB (when blade lit)
+    // Cycle stance: E or LB (Fast -> Medium -> Strong -> Dual-Blade Staff!)
     if (sab.on && (inp.pressed('KeyE') || inp.padPressed(PAD.LB))) {
       this.stance = (this.stance + 1) % STANCES.length;
-      this.game.hud.toast(`${STANCES[this.stance].name} stance`, STANCES[this.stance].color);
+      sab.staffMode = !!STANCES[this.stance].isStaff;
+      this.game.audio.ignite(true);
+      this.game.hud.toast(sab.staffMode ? 'Dual-Blade Lightsaber Staff!' : `${STANCES[this.stance].name} stance`, STANCES[this.stance].color);
+    }
+    // Quick toggle Dual-Blade Staff on KeyU or D-pad Left when saber is lit
+    if (sab.on && (inp.pressed('KeyU') || inp.padPressed(PAD.LEFT))) {
+      if (STANCES[this.stance].isStaff) { this.stance = 1; sab.staffMode = false; }
+      else { this.stance = 3; sab.staffMode = true; }
+      this.game.audio.ignite(true);
+      this.game.hud.toast(sab.staffMode ? 'Dual-Blade Lightsaber Staff!' : 'Single Blade (Medium)', STANCES[this.stance].color);
     }
 
     // Lock-on: Tab or R3
@@ -223,31 +296,71 @@ export class Player {
       this.toggleLockOn();
     }
 
-    // Force push: G or RB (or B when standing still / not rolling)
+    // Force Push (tap G / tap RB) & Force Unleashed Telekinesis Grip (hold V / MMB / hold RB while saber equipped!)
     const mv = inp.move();
     const moving = Math.hypot(mv.x, mv.y) > 0.25;
-    if (inp.pressed('KeyG') || inp.padPressed(PAD.RB)) {
+    const rbDown = inp.padDown(PAD.RB);
+    if (sab.on && rbDown) {
+      this.rbHoldT += Math.max(_dt, 1 / 60);
+    } else {
+      if (this.rbWasDown && this.rbHoldT > 0 && this.rbHoldT < 0.22 && !this.gripTarget) {
+        this.forcePush();
+      }
+      this.rbHoldT = 0;
+    }
+    this.rbWasDown = rbDown;
+    if (inp.pressed('KeyG') || (!sab.on && inp.padPressed(PAD.RB))) {
       this.forcePush();
+    }
+
+    const wantGrip = sab.on && !this.isRolling && !this.dead && (
+      inp.down('KeyV') || inp.mouseDown(1) || (rbDown && this.rbHoldT >= 0.16)
+    );
+    if (wantGrip && !this.gripHeld) {
+      this.tryStartForceGrip();
+    } else if (!wantGrip && this.gripHeld) {
+      this.releaseForceGrip(true);
+    }
+    this.gripHeld = wantGrip;
+    if (this.gripTarget) {
+      this.gripHoldT += Math.max(_dt, 1 / 60);
+      // Track active directional push/whip input for Force Throw!
+      const camYaw = this.game.cam.yaw;
+      const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
+      const rx = -Math.cos(camYaw), rz = Math.sin(camYaw);
+      const stickX = inp.pad.connected ? inp.pad.lx : mv.x;
+      const stickY = inp.pad.connected ? -inp.pad.ly : mv.y;
+      if (Math.hypot(stickX, stickY) > 0.18) {
+        this.gripDist = clamp(this.gripDist + stickY * 9.0 * Math.max(_dt, 1 / 60), 3.2, 16.5);
+        this.gripSideOff = clamp(this.gripSideOff + stickX * 8.5 * Math.max(_dt, 1 / 60), -5.5, 5.5);
+        this.gripThrowDir.set(fx * stickY + rx * stickX, clamp(-this.game.cam.pitch * 0.7 + 0.15, -0.4, 0.75), fz * stickY + rz * stickX).normalize();
+      } else {
+        this.gripSideOff = damp(this.gripSideOff, 0, 2.5, Math.max(_dt, 1 / 60));
+        this.gripThrowDir.set(0, 0, 0);
+      }
+      if (inp.pad.connected && Math.abs(inp.pad.ry) > 0.12) {
+        this.gripHeightOff = clamp(this.gripHeightOff - inp.pad.ry * 7.5 * Math.max(_dt, 1 / 60), 0.7, 7.5);
+      }
     }
 
     // Dodge roll: KeyC / AltLeft or B on gamepad while moving
     if ((inp.pressed('KeyC') || inp.pressed('AltLeft') || (inp.padPressed(PAD.B) && moving)) && this.grounded && !this.swimming && this.rollCD <= 0 && !this.isRolling) {
       this.startRoll(mv.x, mv.y);
-    } else if (inp.padPressed(PAD.B) && !moving) {
+    } else if (inp.padPressed(PAD.B) && !moving && !this.gripTarget) {
       this.forcePush();
     }
 
     if (inp.pressed('Space') || inp.padPressed(PAD.A)) this.jumpQueued = true;
 
     const prevBlock = this.blockHeld;
-    this.blockHeld = sab.on && (inp.mouseDown(2) || inp.pad.lt > 0.45);
+    this.blockHeld = sab.on && !this.gripTarget && (inp.mouseDown(2) || inp.pad.lt > 0.45);
     if (this.blockHeld && !prevBlock) this.blockStartTime = this.game.time;
 
     // "The Flash" Super Speed: hold Ctrl on keyboard, or hold LT / LB (when blade holstered) on gamepad
     const padFlash = !sab.on && (inp.pad.lt > 0.35 || inp.padDown(PAD.LB));
     const kbFlash = inp.down('ControlLeft') || inp.down('ControlRight');
     const wasFlash = this.flashActive;
-    this.flashActive = (kbFlash || padFlash) && !this.isRolling && !this.blockHeld && !this.swing;
+    this.flashActive = (kbFlash || padFlash) && !this.isRolling && !this.blockHeld && !this.swing && !this.gripTarget;
     if (this.flashActive && !wasFlash) {
       this.game.audio.lightningZap();
       this.game.input.rumble(110, 0.35, 0.45);
@@ -261,7 +374,14 @@ export class Player {
     const spinCombo = freshBlockTap || inp.mousePressed(2) || (inp.padDown(PAD.RB) && inp.padPressed(PAD.X));
 
     if (attackPressed && !this.isRolling) {
-      if (!sab.on) {
+      // SPECTACULAR FLASH SPRINT LIGHTNING ATTACK when attacking out of Flash super-speed!
+      if ((this.flashActive || this.flashIntensity > 0.32) && this.flashAttackCD <= 0) {
+        this.triggerFlashLightningAttack();
+      } else if (this.gripTarget) {
+        // Pressing attack while gripping blasts the held object forward like Force Throw!
+        this.gripThrowDir.copy(this.game.cam.forward(new THREE.Vector3())).setY(0.18).normalize();
+        this.releaseForceGrip(true, 34);
+      } else if (!sab.on) {
         sab.on = true;
         this.game.audio.ignite(true);
       } else if (spinCombo && this.spinCD <= 0 && this.force >= 25 && !this.swing) {
@@ -274,7 +394,7 @@ export class Player {
     }
 
     // Jedi Academy hold-to-combo: holding attack repeats a fluid multi-hit combo chain!
-    if (sab.on && !this.swing && !this.isRolling && !this.blockHeld && this.recoverT <= 0 && attackHeld) {
+    if (sab.on && !this.swing && !this.isRolling && !this.blockHeld && !this.gripTarget && !this.flashActive && this.recoverT <= 0 && attackHeld) {
       this.startSwing('normal');
     }
   }
@@ -320,6 +440,250 @@ export class Player {
     this.game.research.log('blade_attack', { kind, stance: st.name, dir: this.swing.name });
   }
 
+  private triggerFlashLightningAttack() {
+    this.flashAttackCD = 1.5;
+    this.flashStrikeT = 0.48;
+    const f = this.forward;
+    const strikeCenter = this.pos.clone().addScaledVector(f, 4.2).setY(this.pos.y + 1.15);
+    this.flashStrikeOrigin.copy(this.pos).setY(this.pos.y + 1.2);
+    this.flashStrikeTargets = [];
+
+    // Blazing forward lightning dash burst!
+    this.vel.x = f.x * 26;
+    this.vel.z = f.z * 26;
+    this.vel.y = Math.max(this.vel.y, 4.2);
+    this.avatar.oneShot('Spell_Simple_Shoot', { timeScale: 2.2 });
+
+    // Chain lightning into nearby enemies (up to 13 m!) + radial ground impact bolts
+    let hits = 0;
+    for (const e of this.game.enemies.ground) {
+      if (!e.alive) continue;
+      const dist = e.pos.distanceTo(strikeCenter);
+      if (dist < 13.5) {
+        e.damage(78, this.pos);
+        const kb = _d.copy(e.pos).sub(this.pos).setY(0).normalize().multiplyScalar(18).setY(6.5);
+        e.knockback(kb);
+        this.flashStrikeTargets.push(e.pos.clone().setY(e.pos.y + 1.1));
+        this.game.fx.burst(e.pos.clone().setY(e.pos.y + 1.1), 0xffe860, 26, 9, { life: 0.42, gravity: 4 });
+        hits++;
+      }
+    }
+    // Also blast nearby Force props outward!
+    const props = (this.game.world as { forceProps?: ForceProp[] }).forceProps;
+    if (props) {
+      for (const pr of props) {
+        const d = pr.pos.distanceTo(strikeCenter);
+        if (d < 13) {
+          pr.vel.copy(pr.pos).sub(this.pos).setY(0.45).normalize().multiplyScalar(22);
+          pr.thrown = true;
+        }
+      }
+    }
+    // Fill remaining lightning arcs with dramatic radial thunderbolts hitting the ground ahead
+    while (this.flashStrikeTargets.length < this.flashStrikeBolts.length) {
+      const ang = this.yaw + (Math.random() - 0.5) * 1.9;
+      const dist = 4.5 + Math.random() * 8.5;
+      const gx = this.pos.x + Math.sin(ang) * dist;
+      const gz = this.pos.z + Math.cos(ang) * dist;
+      const gy = this.game.phys.floorAt(gx, gz) + 0.15;
+      this.flashStrikeTargets.push(new THREE.Vector3(gx, gy, gz));
+    }
+
+    this.flashShockRing.position.set(strikeCenter.x, this.game.phys.floorAt(strikeCenter.x, strikeCenter.z) + 0.14, strikeCenter.z);
+    this.flashShockRing.scale.setScalar(0.8);
+    this.flashShockRing.visible = true;
+
+    this.game.fx.burst(strikeCenter, 0xffe44d, 75, 16, { life: 0.52, gravity: 5 });
+    this.game.fx.burst(strikeCenter, 0x5ff0ff, 55, 14, { life: 0.48, gravity: 2 });
+    this.game.fx.flash(strikeCenter, 0xfff4a0, 3.2, 0.28);
+    this.game.audio.lightningStrike();
+    this.game.hitStop(0.058);
+    this.game.cam.shake(0.72);
+    this.game.input.rumble(260, 0.85, 0.95);
+    this.game.hud.toast(hits > 0 ? `\u26a1 SPEED FORCE LIGHTNING STRIKE (${hits} HIT!)` : '\u26a1 SPEED FORCE LIGHTNING STRIKE!', '#ffe44d');
+    this.game.research.log('flash_lightning_attack', { hits });
+  }
+
+  private tryStartForceGrip() {
+    if (this.force < 12) return;
+    const camPos = this.game.camera.position;
+    const camFwd = this.game.cam.forward(new THREE.Vector3());
+    let bestScore = 1e9;
+    let pick: Player['gripTarget'] = null;
+
+    // Check Force-interactive world props
+    const props = (this.game.world as { forceProps?: ForceProp[] }).forceProps;
+    if (props) {
+      for (const pr of props) {
+        _d.copy(pr.pos).sub(camPos);
+        const dist = _d.length();
+        if (dist > 26 || dist < 1.0) continue;
+        const ang = camFwd.angleTo(_d.divideScalar(dist));
+        if (ang < 0.48) {
+          const score = dist + ang * 22;
+          if (score < bestScore) { bestScore = score; pick = { kind: 'prop', prop: pr }; }
+        }
+      }
+    }
+    // Also allow gripping live enemies (Stormtroopers / Duelists) like The Force Unleashed!
+    for (const e of this.game.enemies.ground) {
+      if (!e.alive) continue;
+      _d.copy(e.pos).setY(e.pos.y + 1.0).sub(camPos);
+      const dist = _d.length();
+      if (dist > 22 || dist < 1.2) continue;
+      const ang = camFwd.angleTo(_d.divideScalar(dist));
+      if (ang < 0.42) {
+        const score = dist + ang * 20;
+        if (score < bestScore) { bestScore = score; pick = { kind: 'enemy', enemy: e }; }
+      }
+    }
+
+    if (!pick) return;
+    this.gripTarget = pick;
+    this.gripHoldT = 0;
+    this.gripSideOff = 0;
+    this.gripVel.set(0, 0, 0);
+    this.gripThrowDir.set(0, 0, 0);
+    const tPos = pick.kind === 'prop' ? pick.prop.pos : pick.enemy.pos;
+    if (pick.kind === 'prop') { pick.prop.held = true; pick.prop.thrown = false; }
+    this.gripDist = clamp(tPos.distanceTo(this.pos), 4.0, 13.0);
+    this.gripHeightOff = clamp(tPos.y - this.pos.y + 1.4, 1.4, 4.5);
+    this.gripPrevPos.copy(tPos);
+    this.game.audio.forceGripHum();
+    this.game.input.rumble(75, 0.3, 0.25);
+    this.game.hud.toast(pick.kind === 'prop' ? `Force Grip: ${pick.prop.name}` : 'Force Grip: Enemy levitated!', '#6fd8ff');
+  }
+
+  private releaseForceGrip(allowThrow: boolean, forcedSpeed = 0) {
+    if (!this.gripTarget) return;
+    const tgt = this.gripTarget;
+    this.gripTarget = null;
+    this.gripRing.visible = false;
+    this.gripBeam.visible = false;
+
+    const releaseVel = this.gripVel.clone();
+    const hasDirThrow = allowThrow && (forcedSpeed > 0 || this.gripThrowDir.lengthSq() > 0.05 || releaseVel.length() > 3.6);
+    if (hasDirThrow) {
+      if (forcedSpeed > 0 || this.gripThrowDir.lengthSq() > 0.05) {
+        const spd = forcedSpeed > 0 ? forcedSpeed : clamp(24 + releaseVel.length() * 0.45, 24, 38);
+        releaseVel.copy(this.gripThrowDir).normalize().multiplyScalar(spd);
+      } else {
+        releaseVel.multiplyScalar(2.4).clampLength(16, 38);
+      }
+      this.game.audio.forcePush();
+      this.game.input.rumble(140, 0.55, 0.65);
+      this.game.hud.toast('FORCE THROW!', '#80e8ff');
+    } else {
+      releaseVel.multiplyScalar(0.25);
+    }
+
+    if (tgt.kind === 'prop') {
+      tgt.prop.held = false;
+      tgt.prop.thrown = hasDirThrow;
+      tgt.prop.vel.copy(releaseVel);
+      tgt.prop.angVel.set((Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8);
+    } else if (tgt.enemy.alive) {
+      tgt.enemy.knockback(hasDirThrow ? releaseVel : new THREE.Vector3(0, -1, 0));
+      if (hasDirThrow) tgt.enemy.damage(36, this.pos);
+    }
+  }
+
+  private updateForceProps(h: number) {
+    const props = (this.game.world as { forceProps?: ForceProp[] }).forceProps;
+    if (!props) return;
+    const phys = this.game.phys;
+
+    // Move actively gripped object / enemy smoothly to target air anchor!
+    if (this.gripTarget) {
+      this.force = Math.max(0, this.force - 6 * h);
+      if (this.force <= 1 || (this.gripTarget.kind === 'enemy' && !this.gripTarget.enemy.alive)) {
+        this.releaseForceGrip(false);
+      } else {
+        const camYaw = this.game.cam.yaw;
+        const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
+        const rx = -Math.cos(camYaw), rz = Math.sin(camYaw);
+        const pitchLift = clamp(-this.game.cam.pitch * this.gripDist * 0.85, -1.2, 6.5);
+        const goalX = this.pos.x + fx * this.gripDist + rx * this.gripSideOff;
+        const goalZ = this.pos.z + fz * this.gripDist + rz * this.gripSideOff;
+        const floorY = phys.floorAt(goalX, goalZ);
+        const goalY = Math.max(floorY + 1.1, this.pos.y + this.gripHeightOff + pitchLift);
+        const tgtPos = this.gripTarget.kind === 'prop' ? this.gripTarget.prop.pos : this.gripTarget.enemy.pos;
+        const k = 1 - Math.exp(-11 * h);
+        const nx = tgtPos.x + (goalX - tgtPos.x) * k;
+        const ny = tgtPos.y + (goalY - tgtPos.y) * k;
+        const nz = tgtPos.z + (goalZ - tgtPos.z) * k;
+        const instVx = (nx - this.gripPrevPos.x) / Math.max(h, 0.001);
+        const instVy = (ny - this.gripPrevPos.y) / Math.max(h, 0.001);
+        const instVz = (nz - this.gripPrevPos.z) / Math.max(h, 0.001);
+        this.gripVel.set(
+          damp(this.gripVel.x, instVx, 10, h),
+          damp(this.gripVel.y, instVy, 10, h),
+          damp(this.gripVel.z, instVz, 10, h),
+        );
+        tgtPos.set(nx, ny, nz);
+        this.gripPrevPos.set(nx, ny, nz);
+        if (this.gripTarget.kind === 'prop') {
+          this.gripTarget.prop.vel.set(0, 0, 0);
+          this.gripTarget.prop.mesh.position.copy(tgtPos);
+          this.gripTarget.prop.mesh.rotation.x += h * 1.4;
+          this.gripTarget.prop.mesh.rotation.y += h * 2.1;
+        } else {
+          this.gripTarget.enemy.vel.set(0, 0, 0);
+          this.gripTarget.enemy.stagger?.(0.3);
+        }
+      }
+    }
+
+    // Physics for all free/thrown ForceProps (gravity, ground bounce, enemy smash impacts!)
+    for (const pr of props) {
+      if (pr.held) continue;
+      if (pr.vel.lengthSq() > 0.02 || pr.pos.y > phys.floorAt(pr.pos.x, pr.pos.z) + pr.radius + 0.04) {
+        pr.vel.y -= 18 * h;
+        pr.pos.addScaledVector(pr.vel, h);
+        pr.mesh.rotation.x += pr.angVel.x * h;
+        pr.mesh.rotation.y += pr.angVel.y * h;
+        pr.mesh.rotation.z += pr.angVel.z * h;
+        const gh = phys.floorAt(pr.pos.x, pr.pos.z) + pr.radius;
+        if (pr.pos.y <= gh) {
+          pr.pos.y = gh;
+          if (Math.abs(pr.vel.y) > 4.5) {
+            this.game.fx.burst(pr.pos.clone(), 0xd8d0c0, 14, 5, { life: 0.35 });
+            this.game.audio.hit();
+          }
+          pr.vel.y = Math.abs(pr.vel.y) > 2.4 ? -pr.vel.y * 0.32 : 0;
+          pr.vel.x *= Math.exp(-6 * h);
+          pr.vel.z *= Math.exp(-6 * h);
+          pr.angVel.multiplyScalar(Math.exp(-5 * h));
+          if (pr.vel.lengthSq() < 1.5) pr.thrown = false;
+        }
+        // Thrown prop smashes enemies for massive damage!
+        if (pr.thrown && pr.vel.lengthSq() > 36) {
+          for (const e of this.game.enemies.ground) {
+            if (!e.alive) continue;
+            if (e.pos.distanceTo(pr.pos) < pr.radius + e.radius + 0.85) {
+              e.damage(85, this.pos);
+              e.knockback(pr.vel.clone().setY(6).clampLength(10, 22));
+              this.game.fx.burst(pr.pos, 0xffe090, 32, 9, { life: 0.45 });
+              this.game.audio.clash();
+              this.game.cam.shake(0.38);
+              pr.vel.multiplyScalar(-0.25);
+              pr.thrown = false;
+              break;
+            }
+          }
+        }
+        // Respawn prop back home if thrown deep into the sea
+        if (pr.pos.y < WATER_LEVEL - 4) {
+          pr.pos.copy(pr.home);
+          pr.vel.set(0, 0, 0);
+          pr.angVel.set(0, 0, 0);
+          pr.thrown = false;
+        }
+        pr.mesh.position.copy(pr.pos);
+      }
+    }
+  }
+
   private forcePush() {
     if (this.pushCD > 0 || this.force < 28) return;
     this.force -= 28; this.pushCD = 1.4;
@@ -354,9 +718,10 @@ export class Player {
       if (this.deadT <= 0) this.respawn();
       return;
     }
-    this.spinCD -= h; this.pushCD -= h; this.recoverT -= h; this.rollCD -= h;
+    this.spinCD -= h; this.pushCD -= h; this.recoverT -= h; this.rollCD -= h; this.flashAttackCD -= h;
     this.force = Math.min(100, this.force + 12 * h);
     if (game.time - this.lastHurt > 4.5) this.health = Math.min(100, this.health + 6 * h);
+    this.updateForceProps(h);
 
     if (this.rollT > 0) {
       this.rollT -= h;
@@ -539,10 +904,13 @@ export class Player {
     this.bladeA.set(this.pos.x + _h.x * c + _h.z * s, this.pos.y + _h.y, this.pos.z - _h.x * s + _h.z * c);
     const dx = _d.x * c + _d.z * s, dz = -_d.x * s + _d.z * c;
     this.bladeB.set(this.bladeA.x + dx * sab.length, this.bladeA.y + _d.y * sab.length, this.bladeA.z + dz * sab.length);
+    const rearTip = sab.staffMode
+      ? new THREE.Vector3(this.bladeA.x - dx * (sab.length + 0.42), this.bladeA.y - _d.y * (sab.length + 0.42), this.bladeA.z - dz * (sab.length + 0.42))
+      : null;
 
     if (!this.swing || !this.bladeActive || !sab.on) return;
 
-    // Ground scorch sparks if blade tip grazes the floor
+    // Ground scorch sparks if either blade tip grazes the floor
     const gh = this.game.phys.floorAt(this.bladeB.x, this.bladeB.z);
     if (this.bladeB.y < gh + 0.2 && Math.random() < 0.35) {
       this.game.fx.burst(new THREE.Vector3(this.bladeB.x, gh + 0.05, this.bladeB.z), 0xffb860, 4, 4, { life: 0.25 });
@@ -550,9 +918,11 @@ export class Player {
 
     for (const e of this.game.enemies.ground) {
       if (!e.alive || this.swing.hit.has(e)) continue;
-      if (e.pos.distanceToSquared(this.pos) > 18) continue;
+      if (e.pos.distanceToSquared(this.pos) > 22) continue;
       e.capsule(_a, _b);
-      if (segSegDist(this.bladeA, this.bladeB, _a, _b) < e.radius + 0.1) {
+      const dFront = segSegDist(this.bladeA, this.bladeB, _a, _b);
+      const dRear = rearTip ? segSegDist(this.bladeA, rearTip, _a, _b) : 99;
+      if (Math.min(dFront, dRear) < e.radius + 0.12) {
         this.swing.hit.add(e);
         const mid = _a.clone().lerp(_b, 0.55);
         if (e.tryBlock(this.pos, STANCES[this.stance].blockBreak)) {
@@ -590,7 +960,7 @@ export class Player {
   }
 
   clampWorld() {
-    const lim = 1350;
+    const lim = this.game.order66?.active ? 2600 : 1350;
     this.pos.x = clamp(this.pos.x, -lim, lim);
     this.pos.z = clamp(this.pos.z, -lim, lim);
   }
@@ -641,16 +1011,82 @@ export class Player {
 
     av.update(dt);
 
-    // Update 3D Speed Force lightning bolts, golden trail sparks, water-run spray & camera FOV warp
+    // Update 3D Speed Force lightning bolts, lightning strike web, Force Grip visuals & FOV warp
     this.updateFlashFX(dt, horiz, speedRatio);
+    this.updateStrikeAndGripFX(dt);
 
     if (armed && !this.isRolling) {
       const pose = bladePose(this.swing, this.stance, this.blockBlend, _h, _d, this.game.time);
       sab.pose(_h, _d);
-      const twoHanded = STANCES[this.stance].twoHanded || !!this.swing || this.blockBlend > 0.25;
+      const twoHanded = !this.gripTarget && (STANCES[this.stance].twoHanded || !!this.swing || this.blockBlend > 0.25);
       poseAvatarToSaber(av, twoHanded, pose.twistYaw, pose.twistPitch);
+      // Iconic Force Unleashed raised left palm telekinesis pose while gripping!
+      if (this.gripTarget) {
+        const tgtPos = this.gripTarget.kind === 'prop' ? this.gripTarget.prop.pos : this.gripTarget.enemy.pos;
+        const handTarget = this.pos.clone().setY(this.pos.y + 1.38).addScaledVector(this.forward, 0.68).add(_d.set(Math.cos(this.yaw) * 0.24, 0, -Math.sin(this.yaw) * 0.24));
+        const pole = this.pos.clone().setY(this.pos.y + 1.05).addScaledVector(this.forward, -0.3);
+        av.reachWorld('L', handTarget, pole, 1);
+        // Update cyan Force tether from raised left hand to floating object!
+        const pts = this.gripBeamPts;
+        const segs = pts.length / 3 - 1;
+        for (let s = 0; s <= segs; s++) {
+          const u = s / segs;
+          const arch = Math.sin(u * Math.PI) * 0.25;
+          pts[s * 3] = handTarget.x + (tgtPos.x - handTarget.x) * u + (Math.random() - 0.5) * 0.14 * arch;
+          pts[s * 3 + 1] = handTarget.y + (tgtPos.y - handTarget.y) * u + arch + (Math.random() - 0.5) * 0.14 * arch;
+          pts[s * 3 + 2] = handTarget.z + (tgtPos.z - handTarget.z) * u + (Math.random() - 0.5) * 0.14 * arch;
+        }
+        (this.gripBeam.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+        this.gripBeam.visible = true;
+        this.gripRing.position.copy(tgtPos);
+        this.gripRing.rotation.z += dt * 4.5;
+        this.gripRing.scale.setScalar(0.85 + Math.sin(this.game.time * 12) * 0.12);
+        this.gripRing.visible = true;
+        if (dt > 0) {
+          this.gripAudioCD -= dt;
+          if (this.gripAudioCD <= 0) { this.gripAudioCD = 0.28; this.game.audio.forceGripHum(); }
+          if (Math.random() < 0.35) this.game.fx.burst(tgtPos, 0x62d8ff, 2, 2.5, { life: 0.28, gravity: -2 });
+        }
+      }
     }
     sab.update(dt, armed && !this.isRolling, !!this.swing && this.bladeActive);
+  }
+
+  private updateStrikeAndGripFX(dt: number) {
+    if (!this.gripTarget) {
+      this.gripBeam.visible = false;
+      this.gripRing.visible = false;
+    }
+    if (this.flashStrikeT > 0) {
+      this.flashStrikeT = Math.max(0, this.flashStrikeT - dt);
+      const life = this.flashStrikeT / 0.48;
+      // Expanding golden-cyan electric ground shockwave ring
+      const sc = 0.8 + (1 - life) * 14.5;
+      this.flashShockRing.scale.setScalar(sc);
+      (this.flashShockRing.material as THREE.MeshBasicMaterial).opacity = life * 0.9;
+      this.flashShockRing.visible = life > 0.02;
+      // Re-jagged the 8 branching chain-lightning bolts
+      for (let i = 0; i < this.flashStrikeBolts.length; i++) {
+        const b = this.flashStrikeBolts[i];
+        const tgt = this.flashStrikeTargets[i];
+        b.line.visible = life > 0.02 && !!tgt;
+        if (!tgt) continue;
+        (b.line.material as THREE.LineBasicMaterial).opacity = Math.min(1, life * 1.6);
+        const pts = b.pts;
+        const segs = pts.length / 3 - 1;
+        for (let s = 0; s <= segs; s++) {
+          const u = s / segs;
+          const amp = Math.sin(u * Math.PI) * 1.15;
+          pts[s * 3] = this.flashStrikeOrigin.x + (tgt.x - this.flashStrikeOrigin.x) * u + (Math.random() - 0.5) * amp;
+          pts[s * 3 + 1] = this.flashStrikeOrigin.y + (tgt.y - this.flashStrikeOrigin.y) * u + Math.sin(u * Math.PI) * 1.2 + (Math.random() - 0.5) * amp * 0.7;
+          pts[s * 3 + 2] = this.flashStrikeOrigin.z + (tgt.z - this.flashStrikeOrigin.z) * u + (Math.random() - 0.5) * amp;
+        }
+        (b.line.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      }
+    } else if (this.flashShockRing.visible) {
+      this.flashShockRing.visible = false;
+      for (const b of this.flashStrikeBolts) b.line.visible = false;
+    }
   }
 
   private updateFlashFX(dt: number, horiz: number, speedRatio: number) {

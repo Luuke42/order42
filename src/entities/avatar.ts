@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { Saber } from './humanoid';
 import { DenimJeans } from './jeansCloth';
+import { CharacterGear } from './characterGear';
 import { toonGradient } from '../core/toon';
 
 /**
@@ -54,7 +55,7 @@ function rotateBoneWorld(bone: THREE.Object3D, from: THREE.Vector3, to: THREE.Ve
   bone.updateMatrixWorld(true);
 }
 
-export interface AvatarColors { main: number; joints: number; blade?: number; bladeLight?: boolean; jeans?: boolean }
+export interface AvatarColors { main: number; joints: number; blade?: number; bladeLight?: boolean; jeans?: boolean; gear?: boolean }
 
 export class Avatar {
   root = new THREE.Group();
@@ -63,6 +64,7 @@ export class Avatar {
   mixer: THREE.AnimationMixer;
   saber: Saber;
   jeans: DenimJeans | null = null;
+  gear: CharacterGear | null = null;
   private actions = new Map<string, THREE.AnimationAction>();
   private bones = new Map<string, THREE.Bone>();
   private savedQuats = new Map<THREE.Bone, THREE.Quaternion>();
@@ -121,10 +123,15 @@ export class Avatar {
     // Snapshot initial bind/idle quaternions so procedural IK/twist/look never accumulate across frames
     this.snapshotProceduralBones();
     if (colors.jeans) this.jeans = new DenimJeans(this);
+    if (colors.gear) this.gear = new CharacterGear(this);
   }
 
   updateJeans(dt: number) {
     if (this.jeans) this.jeans.update(dt);
+  }
+
+  updateGear(dt: number) {
+    if (this.gear) this.gear.update(dt);
   }
 
   private get proceduralBones(): THREE.Bone[] {
@@ -291,5 +298,6 @@ export class Avatar {
   setVisible(v: boolean) {
     this.root.visible = v;
     if (this.jeans) this.jeans.setVisible(v);
+    if (this.gear) this.gear.setVisible(v);
   }
 }

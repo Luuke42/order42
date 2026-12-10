@@ -5,61 +5,78 @@ import { NAMED_AREAS } from '../world/layout';
 import { Surface, Terrain, WORLD_HALF } from '../world/terrain';
 import { STANCES } from '../combat/saber';
 import { fmt } from '../vehicles/car';
+import { TouchControls } from './touchControls';
 
+/**
+ * OW Research HUD — Jedi Academy + Assetto Corsa Competizione (ACC) hybrid aesthetic:
+ * - Chamfered dark carbon telemetry panels with subtle cyan/crimson accent strips
+ * - JKA luminous crimson Health + azure Force bars & colored Stance chevron badge
+ * - ACC segmented LED RPM shift bar, framed gear box, and crisp tabular telemetry
+ * - Interactive clickable Minimap & Full Map fast-travel + optional mobile touch controls
+ */
 const css = `
-#hud{position:fixed;inset:0;pointer-events:none;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:rgba(255,255,255,.92);text-shadow:0 1px 2px rgba(0,0,0,.55);user-select:none;-webkit-user-select:none}
-#hud .panel{position:absolute;background:rgba(10,14,22,.36);border-radius:8px;padding:6px 10px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.07);box-shadow:0 4px 16px rgba(0,0,0,.18)}
-#zone{top:max(10px,env(safe-area-inset-top));left:max(10px,env(safe-area-inset-left));font-size:11px;letter-spacing:.02em;padding:5px 10px}
-#zone b{font-size:13.5px;font-weight:600;display:block;letter-spacing:.01em;color:#fff}
-#modeName{opacity:.72}
-#padBadge{display:inline-block;margin-top:3px;font-size:10px;padding:1px 6px;border-radius:4px;background:rgba(95,240,255,.12);color:#9beeff;border:1px solid rgba(95,240,255,.18)}
-#mapwrap{top:max(10px,env(safe-area-inset-top));right:max(10px,env(safe-area-inset-right));padding:5px;pointer-events:auto;transition:background .15s}
-#mapwrap:hover{background:rgba(10,14,22,.56)}
-#minimap{width:148px;height:148px;border-radius:6px;display:block;cursor:crosshair;opacity:.92;border:1px solid rgba(255,255,255,.08)}
-#miniTip{font-size:9px;opacity:.55;text-align:center;margin-top:3px;color:#cfeaff;letter-spacing:.02em}
-#shards{font-size:10.5px;margin-top:1px;text-align:center;opacity:.8}
-#vitals{bottom:max(26px,env(safe-area-inset-bottom));left:max(10px,env(safe-area-inset-left));width:172px;padding:6px 10px}
-#vitalsLabel,#forceLabel{font-size:9.5px !important;letter-spacing:.06em;opacity:.68 !important}
-.bar{height:4px;background:rgba(255,255,255,.13);border-radius:3px;margin:3px 0 6px;overflow:hidden}
-.bar>i{display:block;height:100%;border-radius:3px;transition:width .08s}
-#stance{font-size:11px !important;opacity:.88}
-#prompt{bottom:96px;left:50%;transform:translateX(-50%);font-size:12.5px;padding:5px 12px;display:none;letter-spacing:.01em}
-#cross{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border:1.5px solid rgba(160,255,190,.8);border-radius:50%;display:none}
-#cross:after{content:'';position:absolute;left:50%;top:50%;width:3px;height:3px;margin:-1.5px;background:#aff;border-radius:2px}
-#lead{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border:1.5px solid #ffd060;transform:rotate(45deg);display:none}
-#lockbox{position:absolute;width:38px;height:38px;margin:-19px 0 0 -19px;border:1.5px dashed #ff9040;display:none}
-#vehicle{bottom:max(26px,env(safe-area-inset-bottom));right:max(10px,env(safe-area-inset-right));min-width:178px;padding:7px 11px;font-variant-numeric:tabular-nums;display:none}
-#vehicle .big{font-size:24px;font-weight:600;line-height:1.05;letter-spacing:-.02em}
-#vehicle .gear{font-size:20px;font-weight:700;float:right;line-height:1.05;color:#ffd84f}
-#rpm{height:5px;margin:6px 0;background:rgba(255,255,255,.14);border-radius:3px;overflow:hidden}
-#rpm>i{display:block;height:100%}
-#trick{bottom:130px;left:50%;transform:translateX(-50%);font-size:12.5px;font-weight:600;letter-spacing:.02em;text-align:center;padding:4px 11px;transition:opacity .28s;opacity:0;white-space:nowrap}
+#hud{position:fixed;inset:0;pointer-events:none;font-family:'Segoe UI',Inter,system-ui,-apple-system,Roboto,sans-serif;color:#eef6ff;text-shadow:0 1px 2px rgba(0,0,0,.6);user-select:none;-webkit-user-select:none}
+#hud .panel{position:absolute;background:linear-gradient(155deg,rgba(10,15,24,.72),rgba(6,10,16,.80));clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px);padding:6px 10px;backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);border:1px solid rgba(95,212,255,.18);box-shadow:0 6px 20px rgba(0,0,0,.32)}
+#zone{top:max(10px,env(safe-area-inset-top));left:max(10px,env(safe-area-inset-left));font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;padding:5px 11px;border-left:2.5px solid #38d4ff}
+#zone b{font-size:13px;font-weight:800;display:block;letter-spacing:.07em;color:#fff}
+#modeName{color:#8ad8ff;font-weight:600}
+#padBadge{display:inline-block;margin-top:3px;font-size:9.5px;padding:1px 6px;background:rgba(56,212,255,.14);color:#9beeff;border-left:2px solid #38d4ff;letter-spacing:.05em}
+#mapwrap{top:max(10px,env(safe-area-inset-top));right:max(10px,env(safe-area-inset-right));padding:5px;pointer-events:auto;border-top:2px solid rgba(56,212,255,.45);transition:background .15s}
+#mapwrap:hover{background:rgba(10,16,26,.88)}
+#minimap{width:146px;height:146px;display:block;cursor:crosshair;opacity:.94;border:1px solid rgba(56,212,255,.28)}
+#miniTip{font-size:8.5px;opacity:.62;text-align:center;margin-top:3px;color:#8ad8ff;letter-spacing:.07em;text-transform:uppercase}
+#shards{font-size:10px;margin-top:1px;text-align:center;color:#d6ecff;font-variant-numeric:tabular-nums;letter-spacing:.05em}
+#vitals{bottom:max(24px,env(safe-area-inset-bottom));left:max(10px,env(safe-area-inset-left));width:184px;padding:7px 10px;border-left:2.5px solid #e63946;transition:bottom .12s}
+#hud.touch-on #vitals{bottom:max(166px,calc(env(safe-area-inset-bottom) + 156px))}
+#hud.touch-on #vehicle{bottom:max(176px,calc(env(safe-area-inset-bottom) + 166px))}
+#vitalsLabel,#forceLabel{font-size:9px !important;letter-spacing:.10em;text-transform:uppercase;color:#a8c4dc !important;font-weight:700}
+.bar{height:5px;background:rgba(255,255,255,.10);margin:3px 0 6px;overflow:hidden;border:1px solid rgba(255,255,255,.06)}
+.bar>i{display:block;height:100%;transition:width .07s;box-shadow:0 0 8px currentColor}
+#stance{font-size:10.5px !important;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+#prompt{bottom:96px;left:50%;transform:translateX(-50%);font-size:11.5px;padding:5px 14px;display:none;letter-spacing:.05em;text-transform:uppercase;border-left:2.5px solid #ffd84f}
+#cross{position:absolute;width:24px;height:24px;margin:-12px 0 0 -12px;border:1.5px solid rgba(110,240,255,.88);border-radius:50%;display:none;box-shadow:0 0 6px rgba(95,240,255,.45)}
+#cross:after{content:'';position:absolute;left:50%;top:50%;width:3px;height:3px;margin:-1.5px;background:#fff;border-radius:2px}
+#lead{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border:1.5px solid #ffd84f;transform:rotate(45deg);display:none}
+#lockbox{position:absolute;width:40px;height:40px;margin:-20px 0 0 -20px;border:1.5px dashed #ff5840;display:none}
+#missionObj{top:max(72px,calc(env(safe-area-inset-top) + 62px));left:max(10px,env(safe-area-inset-left));max-width:295px;padding:7px 11px;display:none;border-left:3px solid #ffd84f}
+#missionObj .mTag{font-size:9px;letter-spacing:.12em;color:#ffd84f;font-weight:800;text-transform:uppercase}
+#missionObj .mTitle{font-size:12px;font-weight:800;color:#fff;margin-top:2px;letter-spacing:.03em}
+#missionObj .mDetail{font-size:10.5px;color:#b8d8f0;margin-top:2px;line-height:1.35}
+#waypoint{position:absolute;display:none;transform:translate(-50%,-50%);text-align:center;pointer-events:none}
+#waypoint .wpDia{width:14px;height:14px;margin:0 auto 2px;border:2px solid #ffd84f;background:rgba(255,216,79,.22);transform:rotate(45deg);box-shadow:0 0 10px rgba(255,216,79,.7)}
+#waypoint .wpDist{font-size:10px;font-weight:800;color:#ffe680;letter-spacing:.05em;background:rgba(8,12,20,.7);padding:1px 5px;border-radius:3px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#vehicle{bottom:max(24px,env(safe-area-inset-bottom));right:max(10px,env(safe-area-inset-right));min-width:196px;padding:7px 11px;font-variant-numeric:tabular-nums;display:none;border-right:2.5px solid #e63946}
+#vehicle .big{font-size:25px;font-weight:800;line-height:1.0;letter-spacing:-.02em;color:#fff}
+#vehicle .gear{font-size:19px;font-weight:800;float:right;line-height:1;color:#ffd84f;background:rgba(255,216,79,.12);border:1px solid rgba(255,216,79,.45);padding:3px 8px;min-width:24px;text-align:center}
+#rpm{height:7px;margin:7px 0 5px;background:rgba(255,255,255,.08);overflow:hidden;display:flex;gap:2px;padding:1px}
+#rpm span{flex:1;height:100%;background:rgba(255,255,255,.09);transition:background .04s}
+#trick{bottom:130px;left:50%;transform:translateX(-50%);font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;text-align:center;padding:4px 12px;transition:opacity .28s;opacity:0;white-space:nowrap;border-left:2.5px solid #ffd84f}
 #toasts{position:absolute;top:14px;left:50%;transform:translateX(-50%);text-align:center}
-#toasts div{font-size:11.5px;margin:3px 0;padding:4px 11px;background:rgba(10,14,22,.46);border:1px solid rgba(255,255,255,.07);backdrop-filter:blur(6px);border-radius:99px;transition:opacity .4s}
-#vignette{position:absolute;inset:0;box-shadow:inset 0 0 140px rgba(255,0,0,.78);opacity:0;transition:opacity .25s}
+#toasts div{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;margin:3px 0;padding:4px 12px;background:rgba(8,13,22,.72);border:1px solid rgba(95,216,255,.22);border-left:2.5px solid #38d4ff;backdrop-filter:blur(6px);clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px);transition:opacity .4s}
+#vignette{position:absolute;inset:0;box-shadow:inset 0 0 140px rgba(230,25,35,.82);opacity:0;transition:opacity .25s}
 #speedLines{position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(circle at 50% 50%, rgba(255,200,40,0) 52%, rgba(255,180,30,0.28) 82%, rgba(255,115,10,0.52) 100%),repeating-conic-gradient(from 0deg at 50% 50%, rgba(255,235,120,0.16) 0deg 1.4deg, transparent 1.4deg 8deg);mask-image:radial-gradient(circle at 50% 50%, transparent 45%, black 85%);-webkit-mask-image:radial-gradient(circle at 50% 50%, transparent 45%, black 85%);transition:opacity .08s}
-#stick{bottom:max(26px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%) scale(0.84);transform-origin:bottom center;display:none;padding:4px 8px;text-align:center;opacity:.82}
+#stick{bottom:max(24px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%) scale(0.84);transform-origin:bottom center;display:none;padding:4px 8px;text-align:center;opacity:.86}
 #stick canvas{display:block;margin:0 auto}
-#stickLabel{font-size:9.5px;opacity:.75;margin-top:1px;letter-spacing:.05em}
-#bigmapWrap{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:none;flex-direction:column;align-items:center;gap:8px;padding:10px;border-radius:12px;background:rgba(10,16,26,.94);box-shadow:0 0 40px rgba(0,0,0,.72);border:1px solid rgba(255,255,255,.14);pointer-events:auto}
-#bigmapBar{width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12.5px}
-#bigmapBar button{background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,255,255,.18);border-radius:7px;padding:5px 11px;font-size:11.5px;font-weight:600;cursor:pointer}
-#bigmapBar button:hover{background:rgba(255,216,79,.24);border-color:#ffd84f}
-#bigmapBar button.orbitBtn{background:rgba(40,125,190,.32);border-color:#5ff0ff;color:#dff8ff}
-#bigmap{width:min(78vh,84vw);height:min(78vh,84vw);display:block;border-radius:8px;background:#0b1320;cursor:crosshair}
-#help{left:50%;top:50%;transform:translate(-50%,-50%);width:min(820px,92vw);max-height:84vh;overflow:auto;font-size:12.5px;line-height:1.45;display:none;background:rgba(10,14,20,.92);pointer-events:auto;padding:14px 18px}
-#help table{border-collapse:collapse;width:100%}#help td{padding:4px 8px;vertical-align:top;border-bottom:1px solid rgba(255,255,255,.07)}#help td:first-child{color:#ffd84f;white-space:nowrap;font-weight:600}
-#hint{position:absolute;bottom:max(6px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:10px;opacity:.52;white-space:nowrap;background:rgba(10,14,22,.32);padding:2px 9px;border-radius:99px;letter-spacing:.02em;border:1px solid rgba(255,255,255,.05)}
+#stickLabel{font-size:9px;color:#9ad8ff;margin-top:1px;letter-spacing:.08em;text-transform:uppercase;font-weight:700}
+#bigmapWrap{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:none;flex-direction:column;align-items:center;gap:8px;padding:10px;clip-path:polygon(12px 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%,0 12px);background:rgba(8,13,22,.96);box-shadow:0 0 40px rgba(0,0,0,.78);border:1px solid rgba(56,212,255,.32);pointer-events:auto}
+#bigmapBar{width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12px;letter-spacing:.04em;text-transform:uppercase}
+#bigmapBar button{background:rgba(18,28,44,.85);color:#fff;border:1px solid rgba(95,216,255,.3);padding:5px 11px;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;cursor:pointer}
+#bigmapBar button:hover{background:rgba(56,185,255,.28);border-color:#5ff0ff}
+#bigmapBar button.orbitBtn{background:rgba(28,110,175,.45);border-color:#5ff0ff;color:#e6fbff}
+#bigmap{width:min(78vh,84vw);height:min(78vh,84vw);display:block;background:#070c14;cursor:crosshair;border:1px solid rgba(56,212,255,.22)}
+#help{left:50%;top:50%;transform:translate(-50%,-50%);width:min(840px,92vw);max-height:84vh;overflow:auto;font-size:12px;line-height:1.45;display:none;background:rgba(8,13,22,.95);pointer-events:auto;padding:14px 18px;border-left:3px solid #e63946}
+#help table{border-collapse:collapse;width:100%}#help td{padding:4px 8px;vertical-align:top;border-bottom:1px solid rgba(95,216,255,.10)}#help td:first-child{color:#ffd84f;white-space:nowrap;font-weight:700;text-transform:uppercase;font-size:11px;letter-spacing:.04em}
+#hint{position:absolute;bottom:max(5px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:9.5px;opacity:.58;white-space:nowrap;background:rgba(8,13,22,.48);padding:2px 10px;letter-spacing:.04em;border:1px solid rgba(95,216,255,.12);text-transform:uppercase}
 #mobileBar{position:absolute;top:max(10px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:none;gap:5px;pointer-events:auto}
-#mobileBar button{background:rgba(12,18,28,.55);color:#fff;border:1px solid rgba(255,255,255,.15);border-radius:7px;padding:5px 9px;font-size:11.5px;font-weight:600;backdrop-filter:blur(6px)}
+#mobileBar button{background:rgba(10,16,26,.68);color:#e6f6ff;border:1px solid rgba(95,216,255,.28);padding:5px 9px;font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;backdrop-filter:blur(6px)}
 @media (max-width: 820px), (max-height: 500px){
-  #minimap{width:108px;height:108px}
-  #vitals{width:142px;padding:5px 8px}
-  #vehicle{min-width:148px;padding:5px 8px}
-  #vehicle .big,#vehicle .gear{font-size:20px}
-  #zone{padding:4px 8px;font-size:10.5px}#zone b{font-size:12.5px}
+  #minimap{width:104px;height:104px}
+  #vitals{width:146px;padding:5px 8px}
+  #vehicle{min-width:154px;padding:5px 8px}
+  #vehicle .big,#vehicle .gear{font-size:19px}
+  #zone{padding:4px 8px;font-size:10px}#zone b{font-size:12px}
   #stick{bottom:4px;transform:translateX(-50%) scale(0.68);transform-origin:bottom center}
-  #trick{bottom:86px;font-size:11.5px}
+  #trick{bottom:96px;font-size:11px}
   #hint{display:none}
 }
 `;
@@ -79,6 +96,7 @@ export class HUD {
   private miniHover: { px: number; py: number } | null = null;
   private bigHover: { x: number; z: number } | null = null;
   private mapCursor = new THREE.Vector2(0, 0);
+  touchControls: TouchControls;
   showBig = false;
   showHelp = false;
   zone = '';
@@ -106,6 +124,8 @@ export class HUD {
       <div id="toasts"></div>
       <div id="prompt" class="panel"></div>
       <div id="cross"></div><div id="lead"></div><div id="lockbox"></div>
+      <div id="missionObj" class="panel"></div>
+      <div id="waypoint"><div class="wpDia"></div><div class="wpDist" id="wpDist"></div></div>
       <div id="vehicle" class="panel"></div>
       <div id="stick" class="panel"><canvas width="184" height="86"></canvas><div id="stickLabel"></div></div>
       <div id="bigmapWrap">
@@ -121,6 +141,7 @@ export class HUD {
       <div id="help" class="panel"></div>
       <div id="hint">H controls · M map · Esc pause</div>`;
     document.body.appendChild(root);
+    this.el['hud'] = root;
     root.querySelectorAll<HTMLElement>('[id]').forEach((e) => { this.el[e.id] = e; });
     this.mini = this.el['minimap'] as HTMLCanvasElement;
     this.miniCtx = this.mini.getContext('2d')!;
@@ -128,6 +149,7 @@ export class HUD {
     this.stickC = this.el['stick'].querySelector('canvas')!;
     this.mapImg = this.renderMap(terrain);
     this.el['help'].innerHTML = HELP_HTML;
+    this.touchControls = new TouchControls(game);
 
     // ---- Minimap click-to-fast-travel ----
     const stopAll = (e: Event) => { e.stopPropagation(); };
@@ -285,19 +307,23 @@ export class HUD {
     } else {
       this.set('vitalsLabel', 'HEALTH');
       (this.el['hp'] as HTMLElement).style.width = `${p.health}%`;
-      (this.el['hp'] as HTMLElement).style.background = p.health > 35 ? '#5fe07a' : '#ff5050';
+      // Classic Jedi Academy luminous crimson Health + azure Force bars!
+      (this.el['hp'] as HTMLElement).style.background = p.health > 30 ? 'linear-gradient(90deg,#c92434,#ff4d5a)' : '#ff2a2a';
+      (this.el['hp'] as HTMLElement).style.color = '#ff4d5a';
       this.set('forceLabel', 'FORCE');
       (this.el['force'] as HTMLElement).style.width = `${p.force}%`;
+      (this.el['force'] as HTMLElement).style.background = 'linear-gradient(90deg,#2478e6,#58e0ff)';
+      (this.el['force'] as HTMLElement).style.color = '#58e0ff';
       if (mode === 'skate') {
         const sk = game.skate;
         const extra = sk.grind ? ` \u00b7 ${sk.grind.kind}` : sk.manual !== 'none' ? ` \u00b7 ${sk.manual === 'manual' ? 'Manual' : 'Nose Manual'}` : '';
         this.set('stance', `Score ${sk.totalScore}${extra}`);
       } else if (mode === 'foot' && p.saberOn) {
         const st = STANCES[p.stance];
-        const lk = p.lockTarget ? ' \u00b7 LOCKED' : '';
-        this.set('stance', `<span style="color:${st.color}">\u25cf ${st.name} stance</span> (${inp.usingGamepad ? 'LB' : 'E'})${lk}`, true);
+        const lk = p.gripTarget ? ' \u00b7 FORCE GRIP' : p.lockTarget ? ' \u00b7 LOCKED' : '';
+        this.set('stance', `<span style="color:${st.color}">\u00ab ${st.name} \u00bb</span> <span style="opacity:.6">(${inp.usingGamepad ? 'LB' : 'E'})</span>${lk}`, true);
       } else {
-        this.set('stance', '');
+        this.set('stance', p.flashIntensity > 0.2 ? '<span style="color:#ffe44d">\u26a1 SPEED FORCE</span>' : '', true);
       }
     }
 
@@ -341,8 +367,41 @@ export class HUD {
 
     this.show('stick', mode === 'skate');
     if (mode === 'skate') this.drawDualStick();
-    this.drawMinimap(pos);
-    if (this.showBig) this.drawBig();
+    this.touchControls.update();
+    this.el['hud'].classList.toggle('touch-on', this.touchControls.shouldShow());
+
+    // Order 66 Story Mission HUD (objective panel + 3D waypoint marker, hide island minimap)
+    const o66 = game.order66;
+    const inO66 = !!o66?.active;
+    this.show('mapwrap', !inO66);
+    if (this.el['mbBoard']) this.el['mbBoard'].style.display = inO66 ? 'none' : '';
+    if (this.el['mbMap']) this.el['mbMap'].style.display = inO66 ? 'none' : '';
+    this.show('missionObj', inO66);
+    if (inO66 && o66) {
+      const obj = o66.getObjective();
+      this.set('zoneName', obj.completed ? 'Order 66 · Complete' : `Order 66 · Act ${Math.min(obj.stage + 1, obj.totalStages)}/${obj.totalStages}`);
+      this.set('missionObj', `<div class="mTag">MISSION OBJECTIVE · ACT ${Math.min(obj.stage + 1, obj.totalStages)}/${obj.totalStages}</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`, true);
+      if (!obj.completed && obj.waypoint) {
+        const dist = Math.round(pos.distanceTo(obj.waypoint));
+        const wpProj = obj.waypoint.clone().project(game.camera);
+        if (wpProj.z < 1) {
+          const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 34, innerWidth - 34);
+          const sy = THREE.MathUtils.clamp((-wpProj.y * 0.5 + 0.5) * innerHeight, 44, innerHeight - 54);
+          this.show('waypoint', true);
+          this.el['waypoint'].style.left = `${sx}px`;
+          this.el['waypoint'].style.top = `${sy}px`;
+          this.set('wpDist', `${dist} m`);
+        } else {
+          this.show('waypoint', false);
+        }
+      } else {
+        this.show('waypoint', false);
+      }
+    } else {
+      this.show('waypoint', false);
+      this.drawMinimap(pos);
+      if (this.showBig) this.drawBig();
+    }
   }
 
   private contextHint(): string {
@@ -364,8 +423,8 @@ export class HUD {
       }
       if (m === 'ship') return 'LS throttle/roll · RS pitch/yaw · LT zoom · LB boost · RB auto-rockets · RT lasers · ← S-foils';
       return this.game.player.saberOn
-        ? 'Hold X/RT combo · LT block/parry · LB stance · RB push · B roll · R3 lock-on · → holster · Start menu'
-        : 'LS move · RS look · hold LT Super Speed (Flash!) · A jump · → blade · ↓ board · Y vehicle · Back fast-travel map';
+        ? 'Hold X/RT combo · LT block/parry · LB stance · ← staff · Hold RB Force Grip · B roll · → holster · Start menu'
+        : 'LS move · RS look · hold LT Flash Speed · A jump · → blade · ← staff · ↓ board · Y vehicle · Start menu';
     }
     if (m === 'skate') return 'W push · S brake · A/D carve · Space ollie · Q/E/R/T/Y/U/I/O/P flips · Z/C/V+WASD grabs · B step off · Esc menu';
     if (m === 'car') return 'W/S gas/brake · A/D steer · Space handbrake · E/Q shift · R reset · F exit · Esc spawn menu';
@@ -376,21 +435,27 @@ export class HUD {
         : 'W/S throttle/airbrake · A/D steer · Space drift · Shift boost · R reset · F dismount · Esc spawn menu';
     }
     if (m === 'ship') return 'Space lift off · Mouse steer · A/D roll · W/S throttle · RMB zoom · Shift boost · E rockets · X S-foils · LMB lasers';
-    return 'WASD move · Ctrl Flash speed · Q blade (hold LMB combo) · B board · F vehicle · F1–F8 spawn · M map';
+    return 'WASD move · Ctrl Flash (+LMB Lightning!) · Q blade · U Staff · Hold V Force Grip · B board · F vehicle · Esc menu';
   }
 
   private carPanel() {
     const c = this.game.activeCar!;
     const kmh = Math.round(c.speed * 3.6);
-    const rpmPct = Math.min(100, (c.rpm / 8600) * 100);
-    const col = c.rpm > 8000 ? '#ff4040' : c.rpm > 7000 ? '#ffd040' : '#60e080';
+    const rpmFrac = Math.min(1, c.rpm / 8600);
+    const segs = 16;
+    const lit = Math.round(rpmFrac * segs);
+    let leds = '';
+    for (let i = 0; i < segs; i++) {
+      const col = i >= 13 ? '#ff3238' : i >= 10 ? '#ffd84f' : '#32e676';
+      leds += `<span style="background:${i < lit ? col : 'rgba(255,255,255,.08)'}"></span>`;
+    }
     const lap = c.lap;
     const cur = lap.active ? this.game.time - lap.start : 0;
-    const delta = lap.delta ? `<span style="color:${lap.delta < 0 ? '#60ff80' : '#ff7070'}">${lap.delta > 0 ? '+' : ''}${lap.delta.toFixed(3)}</span>` : '';
-    this.set('vehicle', `<span class="gear">${c.gearLabel}</span><div class="big">${kmh}<span style="font-size:14px"> km/h</span></div>
-      <div id="rpm"><i style="width:${rpmPct.toFixed(0)}%;background:${col}"></i></div>
-      <div style="font-size:11px;opacity:.8">${c.auto ? 'AUTO' : 'MANUAL'} \u00b7 TC ${c.tc ? 'ON' : 'OFF'} \u00b7 ABS ON</div>
-      ${lap.idx >= 0 ? `<div style="margin-top:6px;font-size:13px">Lap ${lap.count + 1} ${lap.active ? fmt(cur) : 'cross the line'} ${lap.valid ? '' : '<span style="color:#ff6060">INVALID</span>'} ${delta}<br>Last ${fmt(lap.last)} \u00b7 Best <span style="color:#c08cff">${fmt(lap.best)}</span></div>` : '<div style="font-size:11px;opacity:.7;margin-top:5px">Drive to Meridian Ring for lap timing</div>'}`, true);
+    const delta = lap.delta ? `<span style="color:${lap.delta < 0 ? '#32e676' : '#ff4d5a'};font-weight:700;margin-left:4px">${lap.delta > 0 ? '+' : ''}${lap.delta.toFixed(3)}</span>` : '';
+    this.set('vehicle', `<span class="gear">${c.gearLabel}</span><div class="big">${kmh}<span style="font-size:11px;opacity:.7;margin-left:3px">KM/H</span></div>
+      <div id="rpm">${leds}</div>
+      <div style="font-size:9.5px;letter-spacing:.08em;color:#9ad8ff">${c.auto ? 'AUTO' : 'MANUAL'} \u00b7 TC ${c.tc ? 'ON' : 'OFF'} \u00b7 ABS ON</div>
+      ${lap.idx >= 0 ? `<div style="margin-top:5px;font-size:11px;border-top:1px solid rgba(255,255,255,.09);padding-top:4px">LAP ${lap.count + 1} · ${lap.active ? fmt(cur) : 'GRID'} ${lap.valid ? '' : '<span style="color:#ff4d5a">INV</span>'}${delta}<br><span style="opacity:.72">LAST ${fmt(lap.last)} · BEST</span> <span style="color:#c898ff">${fmt(lap.best)}</span></div>` : '<div style="font-size:9.5px;opacity:.6;margin-top:4px;text-transform:uppercase">Meridian Ring · Live Telemetry</div>'}`, true);
   }
 
   private hoverPanel() {
@@ -436,10 +501,15 @@ export class HUD {
     const st = s.state === 'landed' ? `LANDED \u2013 ${gp ? 'A' : 'Space'} to lift off` : s.state === 'flying' ? `${Math.round(s.speed * 3.6)} km/h \u00b7 ${altNote}` : s.state.toUpperCase();
     let battleHtml = '';
     if (space?.inSpace) {
-      const bs = space.getBattleStatus();
-      battleHtml = `<div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,.15);font-size:11px;color:#bfe8ff">
-        <b>STAR DESTROYER BATTLE</b><br>
-        Enemy TIEs: ${bs.enemyFighters} · Subsystems: ${bs.sdSystems}/${bs.sdSystemsTotal} · Kills: ${bs.kills}
+      const bs = space.getBattleStatus() as { enemyFighters: number; sdSystems: number; sdSystemsTotal: number; kills: number; sdHullPct?: number; sdDestroyed?: boolean; frigatesAlive?: number; frigatesTotal?: number };
+      const hullLine = bs.sdDestroyed
+        ? '<b style="color:#ffd84f">★ STAR DESTROYER DESTROYED!</b>'
+        : `SD Hull: <b>${Math.round(bs.sdHullPct ?? 100)}%</b> · Sys: ${bs.sdSystems}/${bs.sdSystemsTotal}`;
+      const frigLine = bs.frigatesTotal ? ` · Frigates: ${bs.frigatesAlive ?? 0}/${bs.frigatesTotal}` : '';
+      battleHtml = `<div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(95,216,255,.22);font-size:10px;color:#bfe8ff;letter-spacing:.03em">
+        <b>ORBITAL FLEET TELEMETRY</b><br>
+        ${hullLine}<br>
+        TIEs: ${bs.enemyFighters}${frigLine} · Kills: ${bs.kills}
       </div>`;
     }
     this.set('vehicle', `<div style="font-size:17px;font-weight:700">${st}</div>
@@ -565,10 +635,10 @@ export class HUD {
   }
 }
 
-const HELP_HTML = `<h3 style="margin:0 0 8px">Meridian Isle \u2013 Controls (Keyboard+Mouse &amp; Gamepad)</h3>
+const HELP_HTML = `<h3 style="margin:0 0 8px;letter-spacing:.06em;text-transform:uppercase">OW Research \u2013 Controls (Keyboard+Mouse, Gamepad &amp; Mobile Touch)</h3>
 <table>
-<tr><td>On foot &amp; Flash</td><td><b>KB:</b> WASD move · Mouse look · Shift sprint · <b>Hold Ctrl = Flash Super Speed</b> (run on water + lightning trail!) · Space jump · F vehicle · B board<br><b>Pad:</b> LS move · RS look · L3 sprint · <b>Hold LT (blade off) = Flash Super Speed</b> · A jump · Y vehicle · D-pad ↓ board</td></tr>
-<tr><td>Energy blade</td><td><b>KB:</b> Q ignite · <b>Hold LMB for Jedi Academy combo chains</b> (movement key steers slashes) · RMB block / timed <b>Perfect Parry</b> / aimed deflect · E stance · G force push · C dodge roll · Tab lock-on · LMB+RMB spin · Strong+Jump+W+LMB Death From Above<br><b>Pad:</b> D-pad → ignite · <b>Hold X/RT for combos</b> · LT block/parry · LB stance · RB push · B roll · R3 lock-on</td></tr>
+<tr><td>On foot &amp; Flash</td><td><b>KB:</b> WASD move · Mouse look · Shift sprint · <b>Hold Ctrl = Flash Super Speed</b> (run on water + lightning trail; <b>press LMB while sprinting for Lightning Strike!</b>) · Space jump · F vehicle · B board<br><b>Pad:</b> LS move · RS look · L3 sprint · <b>Hold LT (blade off) = Flash Super Speed (+ X/RT = Lightning Strike!)</b> · A jump · Y vehicle · D-pad ↓ board</td></tr>
+<tr><td>Energy blade &amp; Force</td><td><b>KB:</b> Q ignite · <b>Hold LMB = Jedi Academy combo chains</b> · RMB block / <b>Perfect Parry</b> / deflect · <b>Hold V or MMB = Force Unleashed Grip</b> (move with WASD/Mouse, release still to drop, whip &amp; release to THROW!) · E stance · G force push · C roll · Tab lock-on<br><b>Pad:</b> D-pad → ignite · <b>Hold X/RT = combos</b> · LT block/parry · <b>Hold RB = Force Grip &amp; Throw</b> (tap RB = Push) · LB stance · B roll · R3 lock-on</td></tr>
 <tr><td>Skateboard<br>(Full Skater XL!)</td><td><b>Pad:</b> <b>LS = Left Foot</b>, <b>RS = Right Foot</b> · <b>LT/RT</b> carve &amp; spin · <b>A/✕</b> back-foot push · <b>X/□</b> front-foot push · <b>B</b> brake/powerslide · <b>Flips:</b> pull back foot down &amp; release (Ollie) / push front foot up (Nollie) + flick sideways for Kickflip/Heelflip (hold for Double/Triple!), scoop for Shuv/360 Shuv/Varial/360 Tre Flip/Laser/Hardflip/Inward Heel/Impossible/Dolphin/Hospital/Late Flip! · <b>Grabs (12):</b> hold <b>LB</b>, <b>RB</b>, or <b>LB+RB</b> + stick direction · D-pad → stance · D-pad ← toggle Skater XL / Skate 3 · Y/↓ off<br><b>KB:</b> W/S push/brake · A/D carve · Space ollie · Q/E kick/heel · R/T/Y/U/I/O/P flips · Z/C/V + WASD grabs · B step off</td></tr>
 <tr><td>GT3 car</td><td><b>KB:</b> W/S gas/brake · A/D steer · Space handbrake · E/Q shift · T auto · C TC · R reset · F exit<br><b>Pad:</b> RT gas · LT brake · LS steer · A/B handbrake · RB/LB shift · ↑ auto/manual · ↓ TC · X reset · Y exit</td></tr>
 <tr><td>Podracer &amp; Speeder</td><td><b>KB:</b> W/S throttle/brake · A/D or Mouse steer · <b>Q/E (or RMB+Mouse) sideways tilt</b> · <b>Shift boost</b> (watch engine heat — overheat explodes!) · <b>Hold C to repair</b> · Space drift · R reset · F exit<br><b>Pad:</b> RT throttle · LT brake · LS steer · <b>LB/RB or RS sideways tilt</b> · <b>A/L3 boost</b> · <b>Hold B to repair</b> · X reset · Y dismount</td></tr>

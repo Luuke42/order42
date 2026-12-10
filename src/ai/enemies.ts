@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Game } from '../game';
 import { Avatar } from '../entities/avatar';
+import { buildBlasterRifle, buildStormtrooperHelmet } from '../entities/characterGear';
 import { buildTieInterceptorMesh } from '../entities/shipMeshes';
 import { bladePose, poseAvatarToSaber, STANCES, Swing, swingFromInput } from '../combat/saber';
 import { clamp, dampAngle, mulberry32, segSegDist } from '../core/math';
@@ -8,6 +9,9 @@ import { TEMPLE } from '../world/layout';
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _h = new THREE.Vector3(), _d = new THREE.Vector3();
 const _pa = new THREE.Vector3(), _pb = new THREE.Vector3();
+const _headP = new THREE.Vector3(), _spP = new THREE.Vector3(), _armLP = new THREE.Vector3(), _armRP = new THREE.Vector3();
+const _upV = new THREE.Vector3(), _leftV = new THREE.Vector3(), _fwdV = new THREE.Vector3(), _handP = new THREE.Vector3();
+const _basisM = new THREE.Matrix4();
 const _g = { h: 0, normal: new THREE.Vector3(), structure: false };
 const rnd = mulberry32(2024);
 
@@ -15,12 +19,14 @@ export interface GroundEnemy {
   kind: 'droid' | 'duelist';
   alive: boolean;
   pos: THREE.Vector3;
+  vel: THREE.Vector3;
   radius: number;
   yaw: number;
   capsule(a: THREE.Vector3, b: THREE.Vector3): void;
   tryBlock(from: THREE.Vector3, blockBreak: number): boolean;
   damage(n: number, from?: THREE.Vector3): void;
   knockback(v: THREE.Vector3): void;
+  stagger?(dur?: number): void;
   update(dt: number): void;
   isAttacking(): boolean;
 }
@@ -49,115 +55,215 @@ function makeHealthBar(color = '#ff4848') {
   return { spr, draw };
 }
 
-// ======================================================================= sentry droid
+// ======================================================================= Imperial Stormtrooper (animated CC0 Avatar + helmet + blaster)
 export class Droid implements GroundEnemy {
   kind = 'droid' as const;
-  group = new THREE.Group();
+  avatar: Avatar;
+  helmet: THREE.Group;
+  rifle: THREE.Group;
   pos = new THREE.Vector3();
   vel = new THREE.Vector3();
   yaw = 0;
-  hp = 45;
-  maxHp = 45;
+  hp = 55;
+  maxHp = 55;
   alive = true;
-  radius = 0.45;
+  enabled = true;
+  radius = 0.42;
   private wp = 0;
-  private fireCD = 1 + rnd() * 2;
+  private fireCD = 0.9 + rnd() * 1.6;
   private stun = 0;
+  private dyingT = 0;
   private respawnT = 0;
   private bob = rnd() * 10;
-  private eye: THREE.Mesh;
-  private bar = makeHealthBar('#ff8a3a');
+  private bar = makeHealthBar('#ff5248');
 
-  constructor(private game: Game, private patrol: THREE.Vector3[]) {
-    const shell = new THREE.MeshStandardMaterial({ color: 0x3a3f47, roughness: 0.45, metalness: 0.65 });
-    const trim = new THREE.MeshStandardMaterial({ color: 0xb8bcc2, roughness: 0.35, metalness: 0.75 });
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 0.9, 12), shell); body.position.y = 0.95;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 10), trim); head.position.y = 1.5;
-    this.eye = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff2a2a }));
-    this.eye.position.set(0, 1.52, 0.26);
-    const gun = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.62), shell); gun.position.set(-0.42, 1.0, 0.26);
-    const thruster = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.42, 10).rotateX(Math.PI), new THREE.MeshBasicMaterial({ color: 0x6fd0ff })); thruster.position.y = 0.35;
-    this.bar.spr.position.y = 2.15;
-    this.group.add(body, head, this.eye, gun, thruster, this.bar.spr);
-    this.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
-    game.scene.add(this.group);
+  constructor(private game: Game, private patrol: THREE.Vector3[], private noRespawn = false) {
+    this.avatar = new Avatar({ main: 0xf1f4f8, joints: 0x151921 });
+    this.avatar.saber.on = false;
+    this.avatar.saber.group.visible = false;
+    this.bar.spr.position.y = 2.18;
+    this.avatar.root.add(this.bar.spr);
+    game.scene.add(this.avatar.root);
+
+    this.helmet = buildStormtrooperHelmet();
+    this.rifle = buildBlasterRifle();
+    game.scene.add(this.helmet);
+    game.scene.add(this.rifle);
+
     this.pos.copy(patrol[0]);
+    this.avatar.root.position.copy(this.pos);
   }
 
-  capsule(a: THREE.Vector3, b: THREE.Vector3) { a.copy(this.pos).y += 0.45; b.copy(this.pos).y += 1.75; }
+  setEnabled(v: boolean) {
+    this.enabled = v;
+    const vis = v && (this.alive || this.dyingT > 0);
+    this.avatar.setVisible(vis);
+    this.helmet.visible = vis;
+    this.rifle.visible = vis && this.alive;
+  }
+
+  dispose() {
+    this.game.scene.remove(this.avatar.root);
+    this.game.scene.remove(this.helmet);
+    this.game.scene.remove(this.rifle);
+  }
+
+  capsule(a: THREE.Vector3, b: THREE.Vector3) { a.copy(this.pos).y += 0.25; b.copy(this.pos).y += 1.72; }
   tryBlock() { return false; }
   isAttacking() { return false; }
-  knockback(v: THREE.Vector3) { this.vel.add(v); this.stun = 1.4; }
+  knockback(v: THREE.Vector3) {
+    this.vel.add(v);
+    this.stun = Math.max(this.stun, 1.25);
+    this.avatar.oneShot('Hit_Chest');
+  }
+  stagger(dur = 0.9) {
+    this.stun = Math.max(this.stun, dur);
+    this.avatar.oneShot('Hit_Chest', { timeScale: 0.8 });
+  }
 
   damage(n: number, _from?: THREE.Vector3) {
     if (!this.alive) return;
     this.hp -= n;
     this.bar.draw(this.hp / this.maxHp);
+    if (n >= 16 && this.hp > 0) this.avatar.oneShot('Hit_Chest', { timeScale: 1.1 });
     if (this.hp <= 0) {
-      this.alive = false; this.respawnT = 40;
-      this.group.visible = false;
-      this.game.fx.explosion(this.pos.clone().setY(this.pos.y + 1), 0.55);
-      this.game.audio.explosion();
-      this.game.research.log('enemy_defeated', { kind: 'droid' });
+      this.alive = false;
+      this.dyingT = 2.2;
+      this.respawnT = this.noRespawn ? 99999 : 40;
+      this.rifle.visible = false;
+      this.bar.spr.visible = false;
+      this.avatar.oneShot('Death01', { hold: true });
+      this.game.fx.burst(this.pos.clone().setY(this.pos.y + 1.1), 0xff7040, 32, 5.5, { life: 0.65 });
+      this.game.audio.hit();
+      this.game.research.log('enemy_defeated', { kind: 'stormtrooper' });
+    }
+  }
+
+  private syncGearTransforms() {
+    const av = this.avatar;
+    av.head.getWorldPosition(_headP);
+    av.spine[2].getWorldPosition(_spP);
+    av.arm.L[0].getWorldPosition(_armLP);
+    av.arm.R[0].getWorldPosition(_armRP);
+
+    _upV.subVectors(_headP, _spP);
+    if (_upV.lengthSq() < 1e-6) _upV.set(0, 1, 0); else _upV.normalize();
+    _leftV.subVectors(_armLP, _armRP);
+    _leftV.addScaledVector(_upV, -_leftV.dot(_upV));
+    if (_leftV.lengthSq() < 1e-6) _leftV.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)); else _leftV.normalize();
+    _fwdV.crossVectors(_leftV, _upV).normalize();
+    _upV.crossVectors(_fwdV, _leftV).normalize();
+
+    _basisM.makeBasis(_leftV, _upV, _fwdV);
+    this.helmet.quaternion.setFromRotationMatrix(_basisM);
+    this.helmet.position.copy(_headP).addScaledVector(_upV, 0.128).addScaledVector(_fwdV, -0.005);
+
+    if (this.alive) {
+      av.arm.R[2].getWorldPosition(_handP);
+      this.rifle.position.copy(_handP);
+      this.rifle.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw);
     }
   }
 
   update(dt: number) {
-    const game = this.game, player = game.player;
+    if (!this.enabled) return;
+    const game = this.game, player = game.player, av = this.avatar;
     if (!this.alive) {
+      if (this.dyingT > 0) {
+        this.dyingT -= dt;
+        av.update(dt);
+        this.syncGearTransforms();
+        if (this.dyingT <= 0) {
+          av.setVisible(false);
+          this.helmet.visible = false;
+        }
+        return;
+      }
+      if (this.noRespawn) return;
       this.respawnT -= dt;
       if (this.respawnT <= 0 && player.pos.distanceTo(this.patrol[0]) > 80) {
-        this.alive = true; this.hp = this.maxHp; this.pos.copy(this.patrol[0]); this.group.visible = true; this.vel.set(0, 0, 0);
+        this.alive = true; this.hp = this.maxHp; this.pos.copy(this.patrol[0]);
+        av.setVisible(true); av.clearShot(0); av.play('Idle_Loop', 0);
+        this.helmet.visible = true; this.rifle.visible = true;
+        this.vel.set(0, 0, 0);
       }
       return;
     }
+
     const toP = _d.copy(player.pos).sub(this.pos);
     const dist = toP.length();
-    const engaged = (player.mode === 'foot' || player.mode === 'skate') && !player.dead && dist < 45;
+    const activeDist = game.order66?.active ? 190 : 145;
+    if (dist > activeDist) {
+      av.setVisible(false);
+      this.helmet.visible = false;
+      this.rifle.visible = false;
+      return;
+    }
+    av.setVisible(true);
+    this.helmet.visible = true;
+    this.rifle.visible = true;
+
+    const engaged = (player.mode === 'foot' || player.mode === 'skate' || player.mode === 'hover') && !player.dead && dist < 52;
     this.bar.spr.visible = engaged && this.hp < this.maxHp;
-    if (dist > 160) return;
+
     this.stun -= dt;
     if (this.stun > 0) {
-      this.vel.y -= 14 * dt;
+      this.vel.y -= 16 * dt;
     } else {
-      let tx: number, tz: number, sp: number;
+      let tx = 0, tz = 0, sp = 0;
       if (engaged) {
-        this.yaw = dampAngle(this.yaw, Math.atan2(toP.x, toP.z), 6, dt);
-        const want = dist > 22 ? 1 : dist < 10 ? -1 : 0;
-        const side = Math.sin(game.time * 0.7 + this.bob) * 0.8;
-        tx = (toP.x / dist) * want + (toP.z / dist) * side;
-        tz = (toP.z / dist) * want - (toP.x / dist) * side;
-        sp = 2.6;
+        this.yaw = dampAngle(this.yaw, Math.atan2(toP.x, toP.z), 7, dt);
+        const want = dist > 20 ? 1 : dist < 9 ? -1 : 0;
+        const side = Math.sin(game.time * 0.75 + this.bob) * 0.65;
+        const invD = 1 / (dist || 1);
+        tx = toP.x * invD * want + toP.z * invD * side;
+        tz = toP.z * invD * want - toP.x * invD * side;
+        sp = dist > 24 ? 3.8 : 2.3;
         this.fireCD -= dt;
-        if (this.fireCD <= 0) { this.fire(); this.fireCD = 1.0 + rnd() * 0.9; }
-      } else {
+        if (this.fireCD <= 0 && dist < 48) { this.fire(); this.fireCD = 0.95 + rnd() * 0.95; }
+      } else if (this.patrol.length > 1) {
         const w = this.patrol[this.wp];
         const dx = w.x - this.pos.x, dz = w.z - this.pos.z, dl = Math.hypot(dx, dz);
         if (dl < 2) this.wp = (this.wp + 1) % this.patrol.length;
-        tx = dx / (dl || 1); tz = dz / (dl || 1); sp = 1.8;
-        this.yaw = dampAngle(this.yaw, Math.atan2(tx, tz), 3, dt);
+        tx = dx / (dl || 1); tz = dz / (dl || 1); sp = 1.9;
+        this.yaw = dampAngle(this.yaw, Math.atan2(tx, tz), 3.5, dt);
       }
-      this.vel.x += (tx * sp - this.vel.x) * Math.min(1, 3 * dt);
-      this.vel.z += (tz * sp - this.vel.z) * Math.min(1, 3 * dt);
+      this.vel.x += (tx * sp - this.vel.x) * Math.min(1, 6 * dt);
+      this.vel.z += (tz * sp - this.vel.z) * Math.min(1, 6 * dt);
       this.vel.y = 0;
     }
+
     this.pos.addScaledVector(this.vel, dt);
-    game.phys.pushOut(this.pos, 0.45, 1.7, 0.5);
-    const g = game.phys.ground(this.pos.x, this.pos.z, this.pos.y + 1, _g);
+    game.phys.pushOut(this.pos, 0.42, 1.72, 0.5);
+    const g = game.phys.ground(this.pos.x, this.pos.z, this.pos.y + 1.2, _g);
     if (this.pos.y < g.h || this.stun <= 0) { this.pos.y = g.h; if (this.stun <= 0) this.vel.y = 0; }
-    if (this.stun > 0 && this.pos.y <= g.h) { this.vel.x *= 0.9; this.vel.z *= 0.9; }
+    if (this.stun > 0 && this.pos.y <= g.h) { this.vel.x *= 0.88; this.vel.z *= 0.88; }
     this.bob += dt;
-    this.group.position.set(this.pos.x, this.pos.y + Math.sin(this.bob * 2) * 0.08, this.pos.z);
-    this.group.rotation.set(this.stun > 0 ? Math.sin(this.bob * 9) * 0.4 : 0, this.yaw, 0);
+
+    av.root.position.copy(this.pos);
+    av.root.rotation.set(0, this.yaw, 0);
+    const spd = Math.hypot(this.vel.x, this.vel.z);
+    av.locomotion(spd, this.pos.y <= g.h + 0.15, false, this.vel.y, false);
+    av.update(dt);
+
+    // Two-handed Stormtrooper blaster rifle stance via two-bone arm IK
+    if (this.stun <= 0) {
+      const aimY = engaged ? 1.26 : 1.08;
+      const aimZ = engaged ? 0.34 : 0.24;
+      av.reach('R', new THREE.Vector3(-0.14, aimY, aimZ), 0.92);
+      av.reach('L', new THREE.Vector3(0.02, aimY - 0.02, aimZ + 0.22), 0.85);
+    }
+    this.syncGearTransforms();
   }
 
   private fire() {
     const p = this.game.player;
-    const muzzle = new THREE.Vector3(-0.42, 1.0, 0.6).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw).add(this.pos);
-    const target = p.pos.clone().add(new THREE.Vector3((rnd() - 0.5) * 1.4, 1.15 + (rnd() - 0.5) * 0.6, (rnd() - 0.5) * 1.4));
-    target.addScaledVector(p.vel, (muzzle.distanceTo(target) / 38) * 0.55);
-    const v = target.sub(muzzle).normalize().multiplyScalar(38);
-    this.game.bolts.fire(muzzle, v, 'enemy', { damage: 8, life: 2.5, length: 1.5 });
+    const muzzle = new THREE.Vector3(-0.14, 1.30, 0.85).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw).add(this.pos);
+    const target = p.pos.clone().add(new THREE.Vector3((rnd() - 0.5) * 1.5, 1.15 + (rnd() - 0.5) * 0.55, (rnd() - 0.5) * 1.5));
+    target.addScaledVector(p.vel, (muzzle.distanceTo(target) / 42) * 0.52);
+    const v = target.sub(muzzle).normalize().multiplyScalar(42);
+    this.game.bolts.fire(muzzle, v, 'enemy', { damage: 8, life: 2.5, length: 1.65, color: 0xff2e28 });
+    this.game.fx.flash(muzzle, 0xff4030, 0.5, 0.06);
     this.game.audio.blaster(this.pos);
   }
 }
@@ -172,6 +278,7 @@ export class Duelist implements GroundEnemy {
   hp = 160;
   maxHp = 160;
   alive = true;
+  enabled = true;
   radius = 0.38;
   stance = 1;
   swing: Swing | null = null;
@@ -197,6 +304,12 @@ export class Duelist implements GroundEnemy {
     game.scene.add(this.avatar.root);
     game.scene.add(this.avatar.saber.trail);
     this.avatar.saber.on = false;
+  }
+
+  setEnabled(v: boolean) {
+    this.enabled = v;
+    this.avatar.setVisible(v && (this.alive || this.dyingT > 0));
+    if (!v) this.avatar.saber.on = false;
   }
 
   capsule(a: THREE.Vector3, b: THREE.Vector3) { a.copy(this.pos).y += 0.25; b.copy(this.pos).y += 1.65; }
@@ -247,6 +360,7 @@ export class Duelist implements GroundEnemy {
   }
 
   update(dt: number) {
+    if (!this.enabled) return;
     const game = this.game, player = game.player, av = this.avatar;
     if (!this.alive) {
       if (this.dyingT > 0) {
@@ -499,6 +613,8 @@ export class EnemyManager {
   ground: (Droid | Duelist)[] = [];
   duelists: Duelist[] = [];
   fighters: Fighter[] = [];
+  private sandboxGround: (Droid | Duelist)[] = [];
+  private missionTroopers: Droid[] = [];
 
   constructor(private game: Game) {
     const tY = game.terrain.zoneHeight['temple'];
@@ -509,24 +625,44 @@ export class EnemyManager {
       const pts: THREE.Vector3[] = [];
       for (let k = 0; k < 4; k++) { const a = a0 + k * 0.5; pts.push(new THREE.Vector3(x + Math.cos(a) * r, tY, z + Math.sin(a) * r)); }
       pts.push(...pts.slice(1, -1).reverse());
-      this.ground.push(new Droid(game, pts));
+      this.sandboxGround.push(new Droid(game, pts));
     }
     for (const [px, pz] of [[-560, -330], [-600, -200]]) {
       const pts = [new THREE.Vector3(px, 0, pz), new THREE.Vector3(px + 20, 0, pz + 15)];
       pts.forEach((p) => { p.y = game.terrain.heightAt(p.x, p.z); });
-      this.ground.push(new Droid(game, pts));
+      this.sandboxGround.push(new Droid(game, pts));
     }
     for (const [dx, dz] of [[-9, 27], [9, 27]]) {
       const d = new Duelist(game, new THREE.Vector3(x + dx, tY, z + dz));
-      this.ground.push(d); this.duelists.push(d);
+      this.sandboxGround.push(d); this.duelists.push(d);
     }
+    this.ground = [...this.sandboxGround];
     for (let i = 0; i < 4; i++) this.fighters.push(new Fighter(game, 300, -1150, 320, 160, (i / 4) * Math.PI * 2, true));
     for (let i = 0; i < 3; i++) this.fighters.push(new Fighter(game, -160, -480, 300, 130, (i / 3) * Math.PI * 2, false));
   }
 
+  setOrder66Mode(active: boolean, spawns: THREE.Vector3[] = []) {
+    for (const e of this.sandboxGround) e.setEnabled(!active);
+    for (const f of this.fighters) f.group.visible = !active && f.alive;
+    for (const t of this.missionTroopers) t.dispose();
+    this.missionTroopers = [];
+    if (active) {
+      for (const sp of spawns) {
+        const p2 = sp.clone().add(new THREE.Vector3(4, 0, -4));
+        const trooper = new Droid(this.game, [sp.clone(), p2], true);
+        this.missionTroopers.push(trooper);
+      }
+      this.ground = [...this.missionTroopers];
+    } else {
+      this.ground = [...this.sandboxGround];
+    }
+  }
+
   update(dt: number) {
     for (const e of this.ground) e.update(dt);
-    for (const f of this.fighters) f.update(dt);
+    if (!this.game.order66?.active) {
+      for (const f of this.fighters) f.update(dt);
+    }
   }
 
   bestTarget(pos: THREE.Vector3, fwd: THREE.Vector3, range: number, maxAngle: number): Fighter | null {
