@@ -63,6 +63,7 @@ const arMenuBtn = document.getElementById('arMenuBtn') as HTMLButtonElement;
 
 const assaultShipPicker = document.getElementById('assaultShipPicker')!;
 const rspSub = document.getElementById('rspSub')!;
+const rspPreviewImg = document.getElementById('rspPreviewImg') as HTMLImageElement | null;
 const rspShipCards = document.getElementById('rspShipCards')!;
 const rspShipStats = document.getElementById('rspShipStats')!;
 const rspDeployBtn = document.getElementById('rspDeployBtn') as HTMLButtonElement;
@@ -174,6 +175,37 @@ const factionImageUrl = (era: AssaultEra, fac: AssaultFaction): string => {
 
 const shipImageUrl = (variant: string): string => assetUrl(`assets/cards/ship_${variant}.jpg`);
 
+/** Automatic dual-path image fallback (`./assets/...` <-> `./public/assets/...`) so previews never 404. */
+function bindImgFallback(img: HTMLImageElement | null) {
+  if (!img || img.dataset.fbBound === '1') return;
+  img.dataset.fbBound = '1';
+  img.addEventListener('error', () => {
+    if (img.dataset.fbTried === '1') return;
+    img.dataset.fbTried = '1';
+    const cur = img.getAttribute('src') || '';
+    if (!cur) return;
+    if (cur.includes('/public/')) {
+      img.src = cur.replace('/public/', '/');
+    } else if (cur.startsWith('./assets/')) {
+      img.src = `./public/${cur.slice(2)}`;
+    } else if (cur.includes('assets/')) {
+      img.src = cur.replace('assets/', 'public/assets/');
+    }
+  });
+}
+
+function setImgWithFallback(img: HTMLImageElement | null, url: string) {
+  if (!img) return;
+  bindImgFallback(img);
+  if (img.getAttribute('src') !== url) {
+    delete img.dataset.fbTried;
+    img.src = url;
+  }
+}
+
+bindImgFallback(saPlanetImg);
+bindImgFallback(rspPreviewImg);
+
 let hoverPreview: { img: string; title: string; sub: string; focus?: GalaxyFocusId } | null = null;
 
 const updateAssaultPreview = () => {
@@ -224,7 +256,7 @@ const updateAssaultPreview = () => {
   // Hide small circular planet badge when the large right-side theater preview stage is open
   galaxyFx.setFocus(focus, false);
   if (img) {
-    if (saPlanetImg.getAttribute('src') !== img) saPlanetImg.src = img;
+    setImgWithFallback(saPlanetImg, img);
     saPlanetTitle.textContent = title;
     saPlanetSub.textContent = sub;
     saPlanetStage.style.display = 'block';
@@ -258,12 +290,17 @@ const syncAssaultWizardChrome = () => {
 };
 
 const renderAssaultEras = () => {
-  saEraCards.innerHTML = ASSAULT_ERAS.map((e) => `
-    <button class="saCard ${e.id === selectedEra ? 'active' : ''}" data-era="${e.id}" style="background-image:url('${eraImageUrl(e.id)}')">
+  saEraCards.innerHTML = ASSAULT_ERAS.map((e) => {
+    const img = eraImageUrl(e.id);
+    return `
+    <button class="saCard ${e.id === selectedEra ? 'active' : ''}" data-era="${e.id}">
+      <img class="saCardImg" src="${img}" alt="${e.name}" loading="eager" />
       <div class="saCardTitle">${e.name}</div>
       <div class="saCardSub">${e.subtitle}</div>
     </button>
-  `).join('');
+  `;
+  }).join('');
+  saEraCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
   saEraCards.querySelectorAll<HTMLButtonElement>('[data-era]').forEach((b) => {
     const era = ASSAULT_ERAS.find((x) => x.id === b.dataset.era)!;
     b.addEventListener('mouseenter', () => {
@@ -285,12 +322,14 @@ const renderAssaultMaps = () => {
   saMapCards.innerHTML = ASSAULT_MAPS.map((m) => {
     const thumb = planetImageUrl(m.id);
     return `
-    <button class="saCard ${m.id === selectedMap ? 'active' : ''}" data-map="${m.id}" style="background-image:url('${thumb}')">
+    <button class="saCard ${m.id === selectedMap ? 'active' : ''}" data-map="${m.id}">
+      <img class="saCardImg" src="${thumb}" alt="${m.name}" loading="eager" />
       <div class="saCardTitle">${m.name}</div>
       <div class="saCardSub">${m.subtitle}</div>
     </button>
   `;
   }).join('');
+  saMapCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
   saMapCards.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((b) => {
     const map = ASSAULT_MAPS.find((m) => m.id === b.dataset.map)!;
     b.addEventListener('mouseenter', () => {
@@ -313,15 +352,18 @@ const renderAssaultFactions = () => {
   const allImg = factionImageUrl(selectedEra, 'alliance');
   const empImg = factionImageUrl(selectedEra, 'empire');
   saFactionCards.innerHTML = `
-    <button class="saCard ${selectedFaction === 'alliance' ? 'active' : ''}" data-faction="alliance" style="background-image:url('${allImg}')">
+    <button class="saCard ${selectedFaction === 'alliance' ? 'active' : ''}" data-faction="alliance">
+      <img class="saCardImg" src="${allImg}" alt="${eraMeta.allianceName}" loading="eager" />
       <div class="saCardTitle">${eraMeta.allianceName}</div>
       <div class="saCardSub">${allShips}</div>
     </button>
-    <button class="saCard ${selectedFaction === 'empire' ? 'active' : ''}" data-faction="empire" style="background-image:url('${empImg}')">
+    <button class="saCard ${selectedFaction === 'empire' ? 'active' : ''}" data-faction="empire">
+      <img class="saCardImg" src="${empImg}" alt="${eraMeta.empireName}" loading="eager" />
       <div class="saCardTitle">${eraMeta.empireName}</div>
       <div class="saCardSub">${empShips}</div>
     </button>
   `;
+  saFactionCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
   saFactionCards.querySelectorAll<HTMLButtonElement>('[data-faction]').forEach((b) => {
     const fac = b.dataset.faction as AssaultFaction;
     const img = fac === 'alliance' ? allImg : empImg;
@@ -345,12 +387,17 @@ const renderAssaultFactions = () => {
 const renderAssaultShips = () => {
   const opts = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction);
   if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
-  saShipCards.innerHTML = opts.map((o) => `
-    <button class="saCard ${o.variant === selectedShip ? 'active' : ''}" data-ship="${o.variant}" style="background-image:url('${shipImageUrl(o.variant)}')">
+  saShipCards.innerHTML = opts.map((o) => {
+    const img = shipImageUrl(o.variant);
+    return `
+    <button class="saCard ${o.variant === selectedShip ? 'active' : ''}" data-ship="${o.variant}">
+      <img class="saCardImg" src="${img}" alt="${o.name}" loading="eager" />
       <div class="saCardTitle">${o.name}</div>
       <div class="saCardSub">${o.role}</div>
     </button>
-  `).join('');
+  `;
+  }).join('');
+  saShipCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
   saShipCards.querySelectorAll<HTMLButtonElement>('[data-ship]').forEach((b) => {
     const opt = opts.find((o) => o.variant === b.dataset.ship);
     b.addEventListener('mouseenter', () => {
@@ -362,14 +409,15 @@ const renderAssaultShips = () => {
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       const v = b.dataset.ship as ShipVariant;
-      if (selectedShip === v && assaultStep === 3) {
-        launchAssault();
-        return;
-      }
       selectedShip = v;
       hoverPreview = null;
       renderAssaultShips();
       syncAssaultWizardChrome();
+    });
+    b.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      selectedShip = b.dataset.ship as ShipVariant;
+      launchAssault();
     });
   });
 };
@@ -570,15 +618,39 @@ const resume = (g: Game) => {
 };
 
 const renderRespawnPicker = () => {
-  rspShipCards.innerHTML = respawnShipOpts.map((o) => `
-    <button class="saCard ${respawnShipChoice === o.variant ? 'sel' : ''}" data-rsp-ship="${o.variant}" style="background-image:url('${shipImageUrl(o.variant)}')">
+  rspShipCards.innerHTML = respawnShipOpts.map((o) => {
+    const img = shipImageUrl(o.variant);
+    return `
+    <button class="saCard ${respawnShipChoice === o.variant ? 'sel' : ''}" data-rsp-ship="${o.variant}">
+      <img class="saCardImg" src="${img}" alt="${o.name}" loading="eager" />
       <span class="saCardTitle">${o.name}</span>
       <span class="saCardSub">${o.role}</span>
     </button>
-  `).join('');
+  `;
+  }).join('');
+  rspShipCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
   const cur = respawnShipOpts.find((o) => o.variant === respawnShipChoice) ?? respawnShipOpts[0];
-  rspShipStats.textContent = cur ? `${cur.name} / ${cur.stats}` : '';
+  if (cur) {
+    setImgWithFallback(rspPreviewImg, shipImageUrl(cur.variant));
+    rspShipStats.textContent = `${cur.name} / ${cur.role} / ${cur.stats}`;
+  } else {
+    rspShipStats.textContent = '';
+  }
   rspShipCards.querySelectorAll<HTMLButtonElement>('[data-rsp-ship]').forEach((b) => {
+    b.addEventListener('mouseenter', () => {
+      const opt = respawnShipOpts.find((o) => o.variant === b.dataset.rspShip);
+      if (opt) {
+        setImgWithFallback(rspPreviewImg, shipImageUrl(opt.variant));
+        rspShipStats.textContent = `${opt.name} / ${opt.role} / ${opt.stats}`;
+      }
+    });
+    b.addEventListener('mouseleave', () => {
+      const sel = respawnShipOpts.find((o) => o.variant === respawnShipChoice) ?? respawnShipOpts[0];
+      if (sel) {
+        setImgWithFallback(rspPreviewImg, shipImageUrl(sel.variant));
+        rspShipStats.textContent = `${sel.name} / ${sel.role} / ${sel.stats}`;
+      }
+    });
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       const v = b.dataset.rspShip as ShipVariant;
@@ -628,12 +700,44 @@ rspDeployBtn.addEventListener('click', (e) => {
   confirmRespawnDeploy();
 });
 
+const cycleAssaultCard = (dir: number) => {
+  hoverPreview = null;
+  if (assaultStep === 0) {
+    const idx = Math.max(0, ASSAULT_ERAS.findIndex((e) => e.id === selectedEra));
+    selectedEra = ASSAULT_ERAS[(idx + dir + ASSAULT_ERAS.length) % ASSAULT_ERAS.length].id;
+    const opts = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction);
+    if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
+    renderAssaultEras();
+  } else if (assaultStep === 1) {
+    const idx = Math.max(0, ASSAULT_MAPS.findIndex((m) => m.id === selectedMap));
+    selectedMap = ASSAULT_MAPS[(idx + dir + ASSAULT_MAPS.length) % ASSAULT_MAPS.length].id;
+    renderAssaultMaps();
+  } else if (assaultStep === 2) {
+    selectedFaction = selectedFaction === 'alliance' ? 'empire' : 'alliance';
+    const opts = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction);
+    if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
+    renderAssaultFactions();
+  } else {
+    const opts = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction);
+    if (opts.length) {
+      const idx = Math.max(0, opts.findIndex((o) => o.variant === selectedShip));
+      selectedShip = opts[(idx + dir + opts.length) % opts.length].variant;
+      renderAssaultShips();
+    }
+  }
+  syncAssaultWizardChrome();
+};
+
 const handleMenuNav = (dir: number, confirm: boolean, cancel: boolean) => {
   if (currentView !== 'main') {
     if (currentView === 'assault') {
       if (cancel) {
         if (assaultStep > 0) setAssaultStep(assaultStep - 1);
         else setView('main');
+        return;
+      }
+      if (dir !== 0) {
+        cycleAssaultCard(dir);
         return;
       }
       if (confirm) {
@@ -1075,11 +1179,11 @@ allMenuBtns.forEach((btn) => {
 // Lightweight menu keyboard + gamepad navigation & menu music fade BEFORE `Game` is loaded
 window.addEventListener('keydown', (e) => {
   if (game || loadingPromise || menuOverlay.style.display === 'none') return;
-  if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+  if (e.code === 'ArrowDown' || e.code === 'ArrowRight' || e.code === 'KeyS' || e.code === 'KeyD') {
     e.preventDefault();
     audio.unlockMusic();
     handleMenuNav(1, false, false);
-  } else if (e.code === 'ArrowUp' || e.code === 'KeyW') {
+  } else if (e.code === 'ArrowUp' || e.code === 'ArrowLeft' || e.code === 'KeyW' || e.code === 'KeyA') {
     e.preventDefault();
     audio.unlockMusic();
     handleMenuNav(-1, false, false);

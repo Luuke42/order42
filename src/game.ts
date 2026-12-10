@@ -930,10 +930,11 @@ export class Game {
     if (!this.started || this.paused) {
       // Navigate the centered-left Main / Pause & Debug Menu via Gamepad or Keyboard!
       let dir = 0;
-      if (inp.pressed('ArrowDown') || inp.pressed('KeyS') || inp.padPressed(PAD.DOWN)) dir = 1;
-      else if (inp.pressed('ArrowUp') || inp.pressed('KeyW') || inp.padPressed(PAD.UP)) dir = -1;
-      else if (this.menuNavCD <= 0 && Math.abs(inp.pad.ly) > 0.55) {
-        dir = inp.pad.ly > 0 ? 1 : -1;
+      if (inp.pressed('ArrowDown') || inp.pressed('ArrowRight') || inp.pressed('KeyS') || inp.pressed('KeyD') || inp.padPressed(PAD.DOWN) || inp.padPressed(PAD.RIGHT)) dir = 1;
+      else if (inp.pressed('ArrowUp') || inp.pressed('ArrowLeft') || inp.pressed('KeyW') || inp.pressed('KeyA') || inp.padPressed(PAD.UP) || inp.padPressed(PAD.LEFT)) dir = -1;
+      else if (this.menuNavCD <= 0 && (Math.abs(inp.pad.ly) > 0.55 || Math.abs(inp.pad.lx) > 0.55)) {
+        const axis = Math.abs(inp.pad.lx) >= Math.abs(inp.pad.ly) ? inp.pad.lx : inp.pad.ly;
+        dir = axis > 0 ? 1 : -1;
         this.menuNavCD = 0.22;
       }
       const confirm = inp.pressed('Enter') || inp.pressed('Space') || inp.padPressed(PAD.A);
