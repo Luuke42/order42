@@ -28,20 +28,27 @@
         position: fixed; inset: 0;
         display: flex; align-items: center; justify-content: flex-start;
         padding: clamp(24px, 5vh, 56px) clamp(24px, 6vw, 84px);
-        background: linear-gradient(90deg, rgba(4, 8, 16, 0.86) 0%, rgba(4, 8, 16, 0.62) 38%, rgba(4, 8, 16, 0.16) 72%, rgba(4, 8, 16, 0.04) 100%);
+        background:
+          linear-gradient(90deg, rgba(3, 7, 15, 0.88) 0%, rgba(3, 7, 15, 0.56) 36%, rgba(3, 7, 15, 0.14) 68%, rgba(3, 7, 15, 0.04) 100%),
+          url('./assets/maps/galaxy.jpg') center/cover no-repeat;
         z-index: 10;
       }
-      .overlay.titleScreen {
-        background:
-          linear-gradient(90deg, rgba(3, 7, 15, 0.84) 0%, rgba(3, 7, 15, 0.50) 36%, rgba(3, 7, 15, 0.08) 68%, rgba(3, 7, 15, 0) 100%),
-          url('./icons/saber-bg.jpg') center/cover no-repeat;
-      }
+      .overlay.titleScreen,
       .overlay.galaxyBg,
       .overlay.titleScreen.galaxyBg {
         background:
-          linear-gradient(90deg, rgba(3, 7, 15, 0.90) 0%, rgba(3, 7, 15, 0.64) 36%, rgba(3, 7, 15, 0.18) 68%, rgba(3, 7, 15, 0.06) 100%),
+          linear-gradient(90deg, rgba(3, 7, 15, 0.88) 0%, rgba(3, 7, 15, 0.56) 36%, rgba(3, 7, 15, 0.14) 68%, rgba(3, 7, 15, 0.04) 100%),
           url('./assets/maps/galaxy.jpg') center/cover no-repeat;
       }
+      #galaxyMapCanvas {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        z-index: 0;
+      }
+      .menuShell, #saPlanetStage { position: relative; z-index: 2; }
       .saCard.hasThumb {
         position: relative;
         overflow: hidden;
@@ -310,12 +317,13 @@
   <body>
     <canvas id="game"></canvas>
 
-    <!-- Clean AAA Title / Pause Overlay (shows blue/white lightsaber logo on title screen) -->
-    <div id="menuOverlay" class="overlay titleScreen">
+    <!-- Clean AAA Title / Main Menu Overlay over the Spiral Arm Galaxy -->
+    <div id="menuOverlay" class="overlay titleScreen galaxyBg">
+      <canvas id="galaxyMapCanvas"></canvas>
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape Order 42</h1>
-          <div class="menuMeta" id="versionBadge">v0.12.5</div>
+          <div class="menuMeta" id="versionBadge">v0.12.6</div>
         </div>
 
         <div id="updateBanner">
@@ -371,7 +379,7 @@
             <button class="menuBtn" id="btnMute" data-act="mute">Audio <span class="key">On</span></button>
             <button class="menuBtn" data-act="help">Controls Reference <span class="key">H</span></button>
             <button class="menuBtn" data-sandbox-only="1" data-act="map">Fast-Travel Map <span class="key">M</span></button>
-            <button class="menuBtn" id="btnUpdate" data-act="checkUpdate">Check for Updates <span class="key">v0.12.5</span></button>
+            <button class="menuBtn" id="btnUpdate" data-act="checkUpdate">Check for Updates <span class="key">v0.12.6</span></button>
           </div>
           <div class="actionRow">
             <button class="actionBtn" data-back="1">Back</button>

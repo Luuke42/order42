@@ -6,6 +6,7 @@ import { Order66Mission } from './missions/order66';
 import { ASSAULT_ERAS, ASSAULT_MAPS, ASSAULT_SHIPS, AssaultEra, AssaultFaction, AssaultMapId, AssaultStatus } from './modes/starshipAssault';
 import type { ShipVariant } from './vehicles/ship';
 import { BattlefrontDestId, BattlefrontLoader, PLANET_IMAGES } from './ui/battlefrontLoader';
+import { GalaxyFocusId, GalaxyHighlighter } from './ui/galaxyHighlight';
 import { checkForUpdates, getInstalledVersion, triggerUpdateInstall, UpdateInfo } from './core/updater';
 
 (window as unknown as { __MERIDIAN_BOOTED__?: boolean }).__MERIDIAN_BOOTED__ = true;
@@ -18,6 +19,8 @@ const versionBadge = document.getElementById('versionBadge');
 if (versionBadge) versionBadge.textContent = `v${getInstalledVersion()}`;
 
 const menuOverlay = document.getElementById('menuOverlay')!;
+const galaxyMapCanvas = document.getElementById('galaxyMapCanvas') as HTMLCanvasElement;
+const galaxyFx = new GalaxyHighlighter(galaxyMapCanvas, menuOverlay);
 const menuBody = document.getElementById('menuBody')!;
 const assaultSetup = document.getElementById('assaultSetup')!;
 const optionsView = document.getElementById('optionsView')!;
@@ -179,9 +182,21 @@ updatePadStatus();
     });
   };
 
+  const focusForMenuAct = (act?: string): GalaxyFocusId => {
+    if (act === 'view:assault') return 'assault';
+    if (act === 'level:o66_new' || act === 'level:o66_continue') return 'order66';
+    if (act === 'level:meridian') return 'meridian';
+    return 'none';
+  };
+
+  let hoveredAssaultMap: AssaultMapId | null = null;
   const updateAssaultPlanetPreview = () => {
-    const mapMeta = ASSAULT_MAPS.find((m) => m.id === selectedMap);
-    const imgUrl = PLANET_IMAGES[selectedMap];
+    const activeMap = hoveredAssaultMap ?? selectedMap;
+    const mapMeta = ASSAULT_MAPS.find((m) => m.id === activeMap);
+    const imgUrl = PLANET_IMAGES[activeMap];
+    if (currentView === 'assault') {
+      galaxyFx.setFocus(activeMap);
+    }
     if (currentView === 'assault' && imgUrl && mapMeta) {
       if (saPlanetImg.getAttribute('src') !== imgUrl) saPlanetImg.src = imgUrl;
       saPlanetTitle.textContent = mapMeta.name;
@@ -206,9 +221,18 @@ updatePadStatus();
     `;
     }).join('');
     saMapCards.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((b) => {
+      b.addEventListener('mouseenter', () => {
+        hoveredAssaultMap = b.dataset.map as AssaultMapId;
+        updateAssaultPlanetPreview();
+      });
+      b.addEventListener('mouseleave', () => {
+        hoveredAssaultMap = null;
+        updateAssaultPlanetPreview();
+      });
       b.addEventListener('click', (e) => {
         e.stopPropagation();
         selectedMap = b.dataset.map as AssaultMapId;
+        hoveredAssaultMap = null;
         renderAssaultMaps();
         updateAssaultPlanetPreview();
       });
@@ -237,17 +261,22 @@ updatePadStatus();
     if (!vis.length) return;
     menuIdx = ((idx % vis.length) + vis.length) % vis.length;
     allMenuBtns.forEach((b) => b.classList.remove('sel'));
-    vis[menuIdx]?.classList.add('sel');
-    vis[menuIdx]?.scrollIntoView({ block: 'nearest' });
+    const cur = vis[menuIdx];
+    cur?.classList.add('sel');
+    cur?.scrollIntoView({ block: 'nearest' });
+    if (currentView === 'main') {
+      galaxyFx.setFocus(focusForMenuAct(cur?.dataset.act));
+    }
   };
 
   const setView = (v: MenuView) => {
     currentView = v;
+    hoveredAssaultMap = null;
     menuBody.style.display = v === 'main' ? 'block' : 'none';
     assaultSetup.style.display = v === 'assault' ? 'block' : 'none';
     optionsView.style.display = v === 'options' ? 'block' : 'none';
     debugView.style.display = v === 'debug' ? 'block' : 'none';
-    menuOverlay.classList.toggle('galaxyBg', v === 'assault');
+    menuOverlay.classList.add('galaxyBg');
     if (v === 'assault') {
       renderAssaultEras();
       renderAssaultMaps();
@@ -255,8 +284,10 @@ updatePadStatus();
       renderAssaultShips();
     } else {
       updateAssaultPlanetPreview();
+      if (v !== 'main') galaxyFx.setFocus('none');
     }
     selectMenu(0);
+    galaxyFx.syncVisible();
   };
 
   const resume = () => {
@@ -264,8 +295,8 @@ updatePadStatus();
     if (!game.input.isMobile && !game.input.usingGamepad && !game.input.pad.connected) {
       game.input.requestLock();
     }
-    menuOverlay.classList.remove('titleScreen');
     menuOverlay.style.display = 'none';
+    galaxyFx.syncVisible();
     missionComplete.style.display = 'none';
     assaultResult.style.display = 'none';
     game.started = true;
@@ -276,6 +307,7 @@ updatePadStatus();
   const launchWithBattlefrontZoom = (dest: BattlefrontDestId, setupLevel: () => void) => {
     game.audio.init();
     menuOverlay.style.display = 'none';
+    galaxyFx.syncVisible();
     missionComplete.style.display = 'none';
     assaultResult.style.display = 'none';
     game.setPaused(true);
@@ -486,6 +518,7 @@ updatePadStatus();
   game.onPauseChange = (isPaused) => {
     if (isPaused) setView('main');
     menuOverlay.style.display = !game.started || isPaused ? 'flex' : 'none';
+    galaxyFx.syncVisible();
     if (isPaused) { syncMenuLabels(); selectMenu(0); }
   };
   game.onPauseNav = (dir, confirm, cancel) => {
