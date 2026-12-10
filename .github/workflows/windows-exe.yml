@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -40,17 +42,37 @@ jobs:
         run: |
           npm ci --no-audit --no-fund || npm install --no-audit --no-fund
 
-      - name: Sync Tauri version from package.json
+      - name: Compute & stamp deterministic SemVer into Tauri & Web configs
         id: ver
         shell: bash
         run: |
-          PKG_VER=$(node -p "require('./package.json').version")
-          RUN_NUM="${{ github.run_number }}"
-          echo "pkg_ver=${PKG_VER}" >> "$GITHUB_OUTPUT"
-          echo "run_num=${RUN_NUM}" >> "$GITHUB_OUTPUT"
+          BASE_MM=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
+          COMMIT_COUNT=$(git rev-list --count HEAD)
+          TAG="v${BASE_MM}.${COMMIT_COUNT}"
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+          fi
+          CLEAN_VER="${TAG#v}"
+          node -e "
+            const fs = require('fs');
+            const v = '${CLEAN_VER}';
+            for (const f of ['package.json', 'src-tauri/tauri.conf.json']) {
+              const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+              j.version = v;
+              fs.writeFileSync(f, JSON.stringify(j, null, 2) + '\n');
+            }
+            let cargo = fs.readFileSync('src-tauri/Cargo.toml', 'utf8');
+            cargo = cargo.replace(/^version\s*=\s*\"[^\"]+\"/m, 'version = \"' + v + '\"');
+            fs.writeFileSync('src-tauri/Cargo.toml', cargo);
+          "
+          echo "version=${CLEAN_VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "code=${COMMIT_COUNT}" >> "$GITHUB_OUTPUT"
 
       - name: Build lightweight Native Windows EXE via Tauri v2
         shell: bash
+        env:
+          VITE_APP_VERSION: ${{ steps.ver.outputs.version }}
         run: |
           npx --yes @tauri-apps/cli@^2 build --bundles nsis
 
@@ -68,6 +90,19 @@ jobs:
           SETUP_EXE=$(ls src-tauri/target/release/bundle/nsis/*-setup.exe | head -n 1)
           test -s "$SETUP_EXE"
           cp "$SETUP_EXE" "win-release/Escape-Order-42-Setup.exe"
+
+          cat > win-release/version.json <<EOF
+          {
+            "name": "Escape Order 42",
+            "version": "${{ steps.ver.outputs.version }}",
+            "tag": "${{ steps.ver.outputs.tag }}",
+            "versionCode": ${{ steps.ver.outputs.code }},
+            "apk": "Escape-Order-42.apk",
+            "bundle": "web-bundle.zip",
+            "exe": "Escape-Order-42.exe",
+            "setupExe": "Escape-Order-42-Setup.exe"
+          }
+          EOF
           ls -lh win-release/
 
       - name: Upload Escape Order 42 Windows EXE workflow artifact
@@ -79,54 +114,31 @@ jobs:
             win-release/Escape-Order-42-Setup.exe
           if-no-files-found: error
 
-      - name: Attach Windows EXEs to GitHub Release
+      - name: Publish Windows EXEs to GitHub Release (retry-safe)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.sha }}
-          PKG_VER: ${{ steps.ver.outputs.pkg_ver }}
-          RUN_NUM: ${{ steps.ver.outputs.run_num }}
+          TAG: ${{ steps.ver.outputs.tag }}
         run: |
+          NOTES="Automated release for Escape Order 42 (${TAG}). Both Android (Escape-Order-42.apk) and Windows PC (Escape-Order-42.exe / Escape-Order-42-Setup.exe) update automatically inside the main menu."
           FILES=(
             "win-release/Escape-Order-42.exe"
             "win-release/Escape-Order-42-Setup.exe"
+            "win-release/version.json"
           )
-
-          REL_TAG=""
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            REL_TAG="${{ github.ref_name }}"
-          else
-            # Wait briefly if android-apk.yml is finishing creating the release for this commit
-            for wait_try in 1 2 3 4 5 6; do
-              MATCH_TAG=$(gh api repos/${{ github.repository }}/releases --jq ".[] | select(.target_commitish == \"${SHA}\") | .tag_name" | head -n 1 || true)
-              if [ -n "$MATCH_TAG" ]; then
-                REL_TAG="$MATCH_TAG"
-                break
+          for attempt in 1 2 3 4 5; do
+            echo "Uploading Windows EXEs to release ${TAG} (attempt ${attempt})..."
+            if gh release view "${TAG}" >/dev/null 2>&1; then
+              if gh release upload "${TAG}" "${FILES[@]}" --clobber; then
+                gh release edit "${TAG}" --latest --title "Escape Order 42 ${TAG}" --notes "${NOTES}" || true
+                exit 0
               fi
-              sleep 10
-            done
-          fi
-
-          if [ -z "$REL_TAG" ]; then
-            REL_TAG=$(gh release view --json tagName -q .tagName 2>/dev/null || true)
-          fi
-
-          if [ -z "$REL_TAG" ]; then
-            REL_TAG="v${PKG_VER}.win.${RUN_NUM}"
-            gh release create "${REL_TAG}" "${FILES[@]}" \
-              --target "${SHA}" \
-              --title "Escape Order 42 ${REL_TAG}" \
-              --notes "Automated Windows PC (Tauri v2) & Android build for Escape Order 42." \
-              --latest
-            exit 0
-          fi
-
-          for attempt in 1 2 3 4; do
-            echo "Uploading Windows EXEs to release ${REL_TAG} (attempt ${attempt})..."
-            if gh release upload "${REL_TAG}" "${FILES[@]}" --clobber; then
-              exit 0
+            else
+              if gh release create "${TAG}" "${FILES[@]}" --target "${{ github.sha }}" --title "Escape Order 42 ${TAG}" --notes "${NOTES}" --latest; then
+                exit 0
+              fi
             fi
             sleep 8
           done
-          echo "Failed to upload Windows EXEs to release ${REL_TAG}"
+          echo "Failed to upload Windows EXEs to release ${TAG}"
           exit 1

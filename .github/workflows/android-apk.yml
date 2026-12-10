@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -27,24 +29,26 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Install dependencies & build web bundle
-        run: |
-          npm ci --no-audit --no-fund || npm install --no-audit --no-fund
-          npm run build
-
-      - name: Read app version
+      - name: Compute deterministic SemVer from Git commit count
         id: ver
         run: |
-          PKG_VER=$(node -p "require('./package.json').version")
-          RUN_NUM="${{ github.run_number }}"
-          TAG="v${PKG_VER}.${RUN_NUM}"
+          BASE_MM=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
+          COMMIT_COUNT=$(git rev-list --count HEAD)
+          TAG="v${BASE_MM}.${COMMIT_COUNT}"
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             TAG="${{ github.ref_name }}"
           fi
           CLEAN_VER="${TAG#v}"
           echo "version=${CLEAN_VER}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "code=${RUN_NUM}" >> "$GITHUB_OUTPUT"
+          echo "code=${COMMIT_COUNT}" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies & build stamped web bundle
+        env:
+          VITE_APP_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+          npm run build
 
       - name: Prepare Android web assets
         run: |
@@ -123,7 +127,9 @@ jobs:
             "tag": "${{ steps.ver.outputs.tag }}",
             "versionCode": ${{ steps.ver.outputs.code }},
             "apk": "Escape-Order-42.apk",
-            "bundle": "web-bundle.zip"
+            "bundle": "web-bundle.zip",
+            "exe": "Escape-Order-42.exe",
+            "setupExe": "Escape-Order-42-Setup.exe"
           }
           EOF
 
@@ -139,7 +145,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.ver.outputs.tag }}
         run: |
-          NOTES="Automated build for Escape Order 42 (${TAG}). Install Escape-Order-42.apk once on Android; future updates apply inside the app via web-bundle.zip."
+          NOTES="Automated release for Escape Order 42 (${TAG}). Both Android (Escape-Order-42.apk) and Windows PC (Escape-Order-42.exe / Escape-Order-42-Setup.exe) update automatically inside the main menu."
           FILES=(
             "release-out/Escape-Order-42.apk"
             "release-out/Escape-Order-42-${TAG}.apk"

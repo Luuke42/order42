@@ -2,7 +2,7 @@ plugins {
     id 'com.android.application'
 }
 
-def appVersionName = System.getenv("APP_VERSION") ?: "0.16.0"
+def appVersionName = System.getenv("APP_VERSION") ?: "0.17.0"
 def appVersionCode = (System.getenv("APP_VERSION_CODE") ?: "42").toInteger()
 
 android {

@@ -18,7 +18,11 @@ import android.widget.Toast;
 
 import androidx.webkit.WebViewAssetLoader;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -27,6 +31,8 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -39,6 +45,9 @@ import java.util.zip.ZipInputStream;
 public class MainActivity extends Activity {
     private static final String BUNDLED_URL = "https://appassets.androidplatform.net/assets/www/index.html";
     private static final String OTA_URL = "https://appassets.androidplatform.net/ota/index.html";
+    private static final String VERSION_JSON_URL = "https://github.com/Luuke42/order42/releases/latest/download/version.json";
+    private static final String RELEASES_API_URL = "https://api.github.com/repos/Luuke42/order42/releases?per_page=5";
+    private static final String REPO_DOWNLOAD_BASE = "https://github.com/Luuke42/order42/releases/download/";
 
     private WebView webView;
     private File otaLiveDir;
@@ -70,7 +79,8 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
-        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        // Never serve stale local/OTA JS bundles across in-app updates
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
 
         final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
                 .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
@@ -80,19 +90,35 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                return assetLoader.shouldInterceptRequest(request.getUrl());
+                WebResourceResponse resp = assetLoader.shouldInterceptRequest(request.getUrl());
+                if (resp != null) {
+                    Map<String, String> headers = new HashMap<>();
+                    if (resp.getResponseHeaders() != null) {
+                        headers.putAll(resp.getResponseHeaders());
+                    }
+                    headers.put("Cache-Control", "no-store, no-cache, must-revalidate");
+                    headers.put("Pragma", "no-cache");
+                    resp.setResponseHeaders(headers);
+                }
+                return resp;
             }
         });
 
         NativeBridge bridge = new NativeBridge();
         webView.addJavascriptInterface(bridge, "Order42Native");
         webView.addJavascriptInterface(bridge, "OWResearchNative");
-        webView.loadUrl(hasValidNewerOta() ? OTA_URL : BUNDLED_URL);
+        if (hasValidNewerOta()) {
+            String ver = getEffectiveVersion();
+            webView.loadUrl(OTA_URL + "?v=" + Uri.encode(ver));
+        } else {
+            webView.loadUrl(BUNDLED_URL + "?v=" + Uri.encode(BuildConfig.VERSION_NAME));
+        }
     }
 
     private boolean hasValidNewerOta() {
         File idx = new File(otaLiveDir, "index.html");
-        if (!idx.exists() || !otaVersionFile.exists()) return false;
+        File js = new File(new File(otaLiveDir, "assets"), "game.js");
+        if (!idx.exists() || !js.exists() || !otaVersionFile.exists()) return false;
         String otaVer = readTextFile(otaVersionFile).trim();
         if (otaVer.isEmpty()) return false;
         return compareVersions(otaVer, BuildConfig.VERSION_NAME) >= 0;
@@ -120,6 +146,51 @@ public class MainActivity extends Activity {
 
     private static int safeInt(String s) {
         try { return Integer.parseInt(s); } catch (NumberFormatException e) { return 0; }
+    }
+
+    private static HttpURLConnection openFollowingRedirects(String urlStr, int connectTimeoutMs, int readTimeoutMs, String method) throws IOException {
+        String currentUrl = urlStr;
+        for (int hop = 0; hop < 8; hop++) {
+            HttpURLConnection conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod(method);
+            conn.setRequestProperty("User-Agent", "EscapeOrder42-Android");
+            conn.setRequestProperty("Accept", "*/*");
+            conn.setConnectTimeout(connectTimeoutMs);
+            conn.setReadTimeout(readTimeoutMs);
+            conn.connect();
+            int code = conn.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null || loc.isEmpty()) {
+                    throw new IOException("Redirect missing Location header");
+                }
+                currentUrl = new URL(new URL(currentUrl), loc).toString();
+                continue;
+            }
+            return conn;
+        }
+        throw new IOException("Too many HTTP redirects");
+    }
+
+    private static String fetchUtf8(String urlStr) throws IOException {
+        HttpURLConnection conn = openFollowingRedirects(urlStr, 12000, 15000, "GET");
+        try {
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                throw new IOException("HTTP " + code);
+            }
+            try (InputStream in = conn.getInputStream();
+                 ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                return bos.toString("UTF-8");
+            }
+        } finally {
+            conn.disconnect();
+        }
     }
 
     private static String readTextFile(File f) {
@@ -194,6 +265,23 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void emitUpdateProgress(final int pct, final String message, final String state, final String err) {
+        runOnUiThread(() -> {
+            try {
+                JSONObject obj = new JSONObject();
+                obj.put("pct", pct);
+                obj.put("message", message);
+                obj.put("state", state);
+                obj.put("error", err == null ? "" : err);
+                webView.evaluateJavascript(
+                        "window.__onNativeUpdateProgress && window.__onNativeUpdateProgress(" + obj.toString() + ")",
+                        null
+                );
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
     private void hideSystemUI() {
         View decor = getWindow().getDecorView();
         decor.setSystemUiVisibility(
@@ -223,96 +311,211 @@ public class MainActivity extends Activity {
         }
 
         /**
+         * Native rate-limit-free update check: reads version.json directly from GitHub Releases
+         * (bypassing WebView CORS and api.github.com 60/hr IP rate limits) with REST API fallback.
+         */
+        @JavascriptInterface
+        public void checkUpdateNative() {
+            new Thread(() -> {
+                String current = getEffectiveVersion();
+                String latest = current;
+                String bundleUrl = "";
+                String apkUrl = "";
+                String releaseUrl = "https://github.com/Luuke42/order42/releases/latest";
+
+                try {
+                    String raw = fetchUtf8(VERSION_JSON_URL + "?t=" + System.currentTimeMillis());
+                    JSONObject vj = new JSONObject(raw);
+                    String tag = vj.optString("tag", "");
+                    String ver = vj.optString("version", tag).replaceFirst("^[vV]", "");
+                    String bundleName = vj.optString("bundle", "web-bundle.zip");
+                    String apkName = vj.optString("apk", "Escape-Order-42.apk");
+                    if (!ver.isEmpty() && !tag.isEmpty()) {
+                        latest = ver;
+                        bundleUrl = REPO_DOWNLOAD_BASE + tag + "/" + bundleName;
+                        apkUrl = REPO_DOWNLOAD_BASE + tag + "/" + apkName;
+                        releaseUrl = "https://github.com/Luuke42/order42/releases/tag/" + tag;
+                    }
+                } catch (Exception ignored) {
+                    // Fallback to GitHub Releases API list
+                    try {
+                        String apiRaw = fetchUtf8(RELEASES_API_URL);
+                        JSONArray arr = new JSONArray(apiRaw);
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject rel = arr.getJSONObject(i);
+                            if (rel.optBoolean("draft", false)) continue;
+                            String tag = rel.optString("tag_name", "");
+                            String ver = tag.replaceFirst("^[vV]", "");
+                            JSONArray assets = rel.optJSONArray("assets");
+                            String foundBundle = "";
+                            String foundApk = "";
+                            if (assets != null) {
+                                for (int j = 0; j < assets.length(); j++) {
+                                    JSONObject a = assets.getJSONObject(j);
+                                    String nm = a.optString("name", "").toLowerCase();
+                                    String dl = a.optString("browser_download_url", "");
+                                    if (nm.equals("web-bundle.zip")) foundBundle = dl;
+                                    else if (nm.endsWith(".apk") && foundApk.isEmpty()) foundApk = dl;
+                                }
+                            }
+                            if (!ver.isEmpty() && (!foundBundle.isEmpty() || !foundApk.isEmpty())) {
+                                latest = ver;
+                                bundleUrl = foundBundle;
+                                apkUrl = foundApk;
+                                releaseUrl = rel.optString("html_url", releaseUrl);
+                                break;
+                            }
+                        }
+                    } catch (Exception ignored2) {
+                    }
+                }
+
+                final boolean avail = compareVersions(latest, current) > 0 && (!bundleUrl.isEmpty() || !apkUrl.isEmpty());
+                final String fCur = current;
+                final String fLat = latest;
+                final String fBun = bundleUrl;
+                final String fApk = apkUrl;
+                final String fRel = releaseUrl;
+                runOnUiThread(() -> {
+                    try {
+                        JSONObject out = new JSONObject();
+                        out.put("available", avail);
+                        out.put("currentVersion", fCur);
+                        out.put("latestVersion", fLat);
+                        out.put("bundleUrl", fBun.isEmpty() ? JSONObject.NULL : fBun);
+                        out.put("apkUrl", fApk.isEmpty() ? JSONObject.NULL : fApk);
+                        out.put("releaseUrl", fRel);
+                        webView.evaluateJavascript(
+                                "window.__onNativeUpdateCheck && window.__onNativeUpdateCheck(" + out.toString() + ")",
+                                null
+                        );
+                    } catch (Exception ignored) {
+                    }
+                });
+            }).start();
+        }
+
+        /**
          * Downloads and extracts a signed-HTTPS web-bundle.zip directly into private app storage
-         * and reloads the WebView immediately - zero APK sideloading and zero Secure Mode prompts!
+         * with live progress reporting and reloads the WebView immediately.
          */
         @JavascriptInterface
         public void installWebUpdate(final String bundleUrl, final String version) {
             if (updating) return;
             updating = true;
-            runOnUiThread(() -> Toast.makeText(
-                    MainActivity.this,
-                    "Updating Escape Order 42 to v" + version + "...",
-                    Toast.LENGTH_SHORT
-            ).show());
+            emitUpdateProgress(2, "Connecting to GitHub Releases...", "downloading", "");
 
             new Thread(() -> {
                 File zipFile = new File(getFilesDir(), "ota_bundle.zip");
                 File stagingDir = new File(getFilesDir(), "ota_staging");
-                try {
-                    URL url = new URL(bundleUrl);
-                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                    conn.setInstanceFollowRedirects(true);
-                    conn.setRequestProperty("User-Agent", "EscapeOrder42-Android");
-                    conn.setConnectTimeout(20000);
-                    conn.setReadTimeout(180000);
-                    conn.connect();
-                    if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) {
-                        throw new IOException("HTTP " + conn.getResponseCode());
-                    }
+                Exception lastErr = null;
 
-                    try (InputStream in = conn.getInputStream();
-                         FileOutputStream out = new FileOutputStream(zipFile)) {
-                        byte[] buf = new byte[32768];
-                        int n;
-                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                    }
+                for (int attempt = 1; attempt <= 2; attempt++) {
+                    HttpURLConnection conn = null;
+                    try {
+                        if (attempt > 1) {
+                            emitUpdateProgress(3, "Retrying download (attempt 2)...", "downloading", "");
+                        }
+                        conn = openFollowingRedirects(bundleUrl, 20000, 180000, "GET");
+                        int code = conn.getResponseCode();
+                        if (code < 200 || code >= 300) {
+                            throw new IOException("HTTP " + code);
+                        }
+                        long totalBytes = conn.getContentLengthLong();
+                        long downloaded = 0;
+                        long lastEmit = 0;
 
-                    deleteRecursive(stagingDir);
-                    stagingDir.mkdirs();
-                    unzipSafely(zipFile, stagingDir);
-                    zipFile.delete();
+                        try (InputStream in = conn.getInputStream();
+                             FileOutputStream out = new FileOutputStream(zipFile)) {
+                            byte[] buf = new byte[32768];
+                            int n;
+                            while ((n = in.read(buf)) > 0) {
+                                out.write(buf, 0, n);
+                                downloaded += n;
+                                long now = System.currentTimeMillis();
+                                if (now - lastEmit >= 120) {
+                                    lastEmit = now;
+                                    int pct = totalBytes > 0
+                                            ? (int) Math.min(90, Math.max(4, (downloaded * 90L) / totalBytes))
+                                            : 45;
+                                    String mb = String.format("%.1f MB", downloaded / (1024.0 * 1024.0));
+                                    String msg = totalBytes > 0
+                                            ? ("Downloading v" + version + "... " + pct + "%")
+                                            : ("Downloading v" + version + "... " + mb);
+                                    emitUpdateProgress(pct, msg, "downloading", "");
+                                }
+                            }
+                        }
 
-                    File stagedIndex = new File(stagingDir, "index.html");
-                    if (!stagedIndex.exists()) {
-                        throw new IOException("Invalid bundle (missing index.html)");
-                    }
+                        emitUpdateProgress(93, "Extracting update v" + version + "...", "installing", "");
+                        deleteRecursive(stagingDir);
+                        stagingDir.mkdirs();
+                        unzipSafely(zipFile, stagingDir);
+                        zipFile.delete();
 
-                    // Update ota_live in-place (preserving directory handle bound to InternalStoragePathHandler)
-                    File[] oldFiles = otaLiveDir.listFiles();
-                    if (oldFiles != null) {
-                        for (File f : oldFiles) deleteRecursive(f);
-                    }
-                    File[] newFiles = stagingDir.listFiles();
-                    if (newFiles != null) {
-                        for (File f : newFiles) {
-                            File dst = new File(otaLiveDir, f.getName());
-                            if (!f.renameTo(dst)) {
-                                if (f.isDirectory()) copyDirContents(f, dst);
-                                else {
-                                    try (InputStream in = new FileInputStream(f);
-                                         FileOutputStream out = new FileOutputStream(dst)) {
-                                        byte[] buf = new byte[32768];
-                                        int n;
-                                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        File stagedIndex = new File(stagingDir, "index.html");
+                        File stagedJs = new File(new File(stagingDir, "assets"), "game.js");
+                        if (!stagedIndex.exists() || !stagedJs.exists()) {
+                            throw new IOException("Invalid update bundle");
+                        }
+
+                        // Update ota_live in-place (preserving directory handle bound to InternalStoragePathHandler)
+                        File[] oldFiles = otaLiveDir.listFiles();
+                        if (oldFiles != null) {
+                            for (File f : oldFiles) deleteRecursive(f);
+                        }
+                        File[] newFiles = stagingDir.listFiles();
+                        if (newFiles != null) {
+                            for (File f : newFiles) {
+                                File dst = new File(otaLiveDir, f.getName());
+                                if (!f.renameTo(dst)) {
+                                    if (f.isDirectory()) copyDirContents(f, dst);
+                                    else {
+                                        try (InputStream in = new FileInputStream(f);
+                                             FileOutputStream out = new FileOutputStream(dst)) {
+                                            byte[] buf = new byte[32768];
+                                            int n;
+                                            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                    writeTextFile(otaVersionFile, version);
-                    deleteRecursive(stagingDir);
+                        writeTextFile(otaVersionFile, version.replaceFirst("^[vV]", ""));
+                        deleteRecursive(stagingDir);
 
-                    runOnUiThread(() -> {
-                        Toast.makeText(
-                                MainActivity.this,
-                                "Escape Order 42 updated to v" + version,
-                                Toast.LENGTH_SHORT
-                        ).show();
-                        webView.clearCache(true);
-                        webView.loadUrl(OTA_URL);
-                    });
-                } catch (Exception e) {
-                    deleteRecursive(stagingDir);
-                    zipFile.delete();
+                        emitUpdateProgress(100, "Reloading Escape Order 42 v" + version + "...", "restarting", "");
+                        runOnUiThread(() -> {
+                            Toast.makeText(
+                                    MainActivity.this,
+                                    "Updated Escape Order 42 to v" + version,
+                                    Toast.LENGTH_SHORT
+                            ).show();
+                            webView.clearCache(true);
+                            String cleanVer = version.replaceFirst("^[vV]", "");
+                            webView.loadUrl(OTA_URL + "?v=" + Uri.encode(cleanVer) + "&t=" + System.currentTimeMillis());
+                        });
+                        lastErr = null;
+                        break;
+                    } catch (Exception e) {
+                        lastErr = e;
+                        deleteRecursive(stagingDir);
+                        zipFile.delete();
+                    } finally {
+                        if (conn != null) conn.disconnect();
+                    }
+                }
+
+                if (lastErr != null) {
+                    final String errMsg = lastErr.getMessage() != null ? lastErr.getMessage() : "Network error";
+                    emitUpdateProgress(0, "Update failed: " + errMsg, "error", errMsg);
                     runOnUiThread(() -> Toast.makeText(
                             MainActivity.this,
-                            "Update failed: " + e.getMessage(),
+                            "Update failed: " + errMsg,
                             Toast.LENGTH_LONG
                     ).show());
-                } finally {
-                    updating = false;
                 }
+                updating = false;
             }).start();
         }
 

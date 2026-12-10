@@ -9,7 +9,17 @@ import { ASSAULT_ERAS, ASSAULT_MAPS, ASSAULT_SHIPS, AssaultEra, AssaultFaction, 
 import type { ShipVariant } from './vehicles/ship';
 import { BattlefrontDestId, BattlefrontLoader, getGalaxyImageUrl, planetImageUrl } from './ui/battlefrontLoader';
 import { GalaxyFocusId, GalaxyHighlighter } from './ui/galaxyHighlight';
-import { checkForUpdates, getInstalledVersion, isAndroidApp, triggerUpdateInstall, UpdateInfo } from './core/updater';
+import {
+  checkForUpdates,
+  getInstalledVersion,
+  initInstalledVersion,
+  isAndroidApp,
+  isDesktopApp,
+  isNativeInstallApp,
+  onUpdateProgress,
+  triggerUpdateInstall,
+  UpdateInfo,
+} from './core/updater';
 
 (window as unknown as { __MERIDIAN_BOOTED__?: boolean }).__MERIDIAN_BOOTED__ = true;
 
@@ -460,7 +470,19 @@ const activeContainer = (): HTMLElement =>
 
 const visibleMenuBtns = () => {
   const box = activeContainer();
-  return Array.from(box.querySelectorAll<HTMLButtonElement>('.menuBtn')).filter((b) => b.style.display !== 'none');
+  const base = Array.from(box.querySelectorAll<HTMLButtonElement>('.menuBtn')).filter((b) => b.style.display !== 'none');
+  const updBannerEl = document.getElementById('updateBanner');
+  const updBtnEl = document.getElementById('updateInstallBtn') as HTMLButtonElement | null;
+  if (
+    currentView === 'main' &&
+    updBannerEl &&
+    updBannerEl.style.display !== 'none' &&
+    updBtnEl &&
+    !updBtnEl.disabled
+  ) {
+    return [updBtnEl, ...base];
+  }
+  return base;
 };
 
 let menuIdx = 0;
@@ -469,6 +491,7 @@ const selectMenu = (idx: number) => {
   if (!vis.length) return;
   menuIdx = ((idx % vis.length) + vis.length) % vis.length;
   allMenuBtns.forEach((b) => b.classList.remove('sel'));
+  document.getElementById('updateInstallBtn')?.classList.remove('sel');
   const cur = vis[menuIdx];
   cur?.classList.add('sel');
   cur?.scrollIntoView({ block: 'nearest' });
@@ -500,7 +523,6 @@ interface TauriGlobal {
 }
 const getTauri = (): TauriGlobal | null =>
   (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__ ?? null;
-const isDesktopApp = (): boolean => Boolean(getTauri()?.core?.invoke);
 
 const toggleNativeOrWebFullscreen = async () => {
   const tauri = getTauri();
@@ -537,33 +559,115 @@ const btnMusic = document.getElementById('btnMusic');
 const btnUpdate = document.getElementById('btnUpdate');
 const updateBanner = document.getElementById('updateBanner');
 const updateText = document.getElementById('updateText');
-const updateInstallBtn = document.getElementById('updateInstallBtn');
+const updateSubText = document.getElementById('updateSubText');
+const updateInstallBtn = document.getElementById('updateInstallBtn') as HTMLButtonElement | null;
+const updateProgTrack = document.getElementById('updateProgTrack');
+const updateProgFill = document.getElementById('updateProgFill');
 let latestUpdate: UpdateInfo | null = null;
+let updateInProgress = false;
+let lastUpdateCheckAt = 0;
 
-// Native Android APK auto-updater ONLY runs inside the installed Android APK (never on PC or mobile browsers)
+if (updateInstallBtn) {
+  updateInstallBtn.dataset.act = 'installUpdate';
+}
+
+// Unified auto-updater runs ONLY inside the native Android .apk and Windows .exe (never on web browsers)
 const showUpdatePrompt = (info: UpdateInfo) => {
-  if (!isAndroidApp()) return;
+  if (!isNativeInstallApp()) return;
   latestUpdate = info;
+  if (versionBadge) versionBadge.textContent = `v${info.currentVersion}`;
   if (info.available && updateBanner && updateText) {
-    updateText.textContent = `v${info.latestVersion} available`;
+    updateText.textContent = `Update v${info.latestVersion} available`;
+    if (updateSubText && !updateInProgress) {
+      updateSubText.style.color = '';
+      updateSubText.textContent = isDesktopApp()
+        ? `Installed v${info.currentVersion} - ready to update & restart`
+        : `Installed v${info.currentVersion} - ready for in-app update`;
+    }
+    if (updateInstallBtn && !updateInProgress) {
+      updateInstallBtn.disabled = false;
+      updateInstallBtn.textContent = 'Update';
+    }
     updateBanner.style.display = 'flex';
-    if (btnUpdate) btnUpdate.innerHTML = `Install v${info.latestVersion} <span class="key">New</span>`;
+    if (btnUpdate && !updateInProgress) {
+      btnUpdate.innerHTML = `Install v${info.latestVersion} <span class="key">New</span>`;
+    }
     game?.hud.toast(`Update v${info.latestVersion} available in Menu`, '#88dcff');
+    if (currentView === 'main') selectMenu(0);
   }
+};
+
+onUpdateProgress((p) => {
+  if (!isNativeInstallApp()) return;
+  if (p.state === 'downloading' || p.state === 'installing' || p.state === 'restarting') {
+    updateInProgress = true;
+    if (updateBanner) updateBanner.style.display = 'flex';
+    if (updateSubText) {
+      updateSubText.style.color = '#bceaff';
+      updateSubText.textContent = p.message || 'Downloading update...';
+    }
+    if (updateProgTrack) updateProgTrack.style.display = 'block';
+    if (updateProgFill) updateProgFill.style.width = `${Math.max(3, p.pct)}%`;
+    if (updateInstallBtn) {
+      updateInstallBtn.disabled = true;
+      updateInstallBtn.textContent = p.state === 'restarting' ? 'Restarting' : `${p.pct}%`;
+    }
+    if (btnUpdate) {
+      btnUpdate.innerHTML = `Updating... <span class="key">${p.pct}%</span>`;
+    }
+  } else if (p.state === 'error') {
+    updateInProgress = false;
+    if (updateSubText) {
+      updateSubText.style.color = '#ff8880';
+      updateSubText.textContent = p.message || 'Update failed - tap Retry';
+    }
+    if (updateInstallBtn) {
+      updateInstallBtn.disabled = false;
+      updateInstallBtn.textContent = 'Retry';
+    }
+    if (btnUpdate && latestUpdate?.available) {
+      btnUpdate.innerHTML = `Retry v${latestUpdate.latestVersion} <span class="key">Retry</span>`;
+    }
+    game?.hud.toast(p.message || 'Update failed', '#ff7878');
+  }
+});
+
+const startSelectedUpdate = () => {
+  if (!latestUpdate || !isNativeInstallApp() || updateInProgress) return;
+  void triggerUpdateInstall(latestUpdate);
 };
 
 updateInstallBtn?.addEventListener('click', (e) => {
   e.stopPropagation();
-  if (latestUpdate && isAndroidApp()) triggerUpdateInstall(latestUpdate);
+  startSelectedUpdate();
 });
 
-if (isAndroidApp()) {
-  if (btnUpdate) btnUpdate.style.display = '';
+const runBackgroundUpdateCheck = () => {
+  if (!isNativeInstallApp() || updateInProgress) return;
+  lastUpdateCheckAt = performance.now();
   checkForUpdates().then(showUpdatePrompt).catch(() => {});
-} else {
-  if (btnUpdate) btnUpdate.style.display = 'none';
-  if (updateBanner) updateBanner.style.display = 'none';
-}
+};
+
+let updaterBooted = false;
+const ensureNativeUpdaterBooted = () => {
+  if (updaterBooted) return;
+  if (isNativeInstallApp()) {
+    updaterBooted = true;
+    if (btnUpdate) btnUpdate.style.display = '';
+    if (isDesktopApp() && btnQuitDesktop) btnQuitDesktop.style.display = 'flex';
+    void initInstalledVersion().then((v) => {
+      if (versionBadge) versionBadge.textContent = `v${v}`;
+      syncMenuLabels();
+    });
+    runBackgroundUpdateCheck();
+  } else {
+    if (btnUpdate) btnUpdate.style.display = 'none';
+    if (updateBanner) updateBanner.style.display = 'none';
+  }
+};
+
+ensureNativeUpdaterBooted();
+window.setTimeout(ensureNativeUpdaterBooted, 220);
 
 if (isDesktopApp() && btnQuitDesktop) {
   btnQuitDesktop.style.display = 'flex';
@@ -649,7 +753,7 @@ const syncMenuLabels = () => {
       : 'Music <span class="key">On</span>';
   }
 
-  if (isAndroidApp() && btnUpdate && !latestUpdate?.available) {
+  if (isNativeInstallApp() && btnUpdate && !latestUpdate?.available && !updateInProgress) {
     btnUpdate.innerHTML = `Check for Updates <span class="key">v${getInstalledVersion()}</span>`;
   }
 };
@@ -951,7 +1055,13 @@ async function ensureGame(): Promise<Game | null> {
         }
         menuOverlay.style.display = showMenu ? 'flex' : 'none';
         galaxyFx.syncVisible();
-        if (isPaused) { syncMenuLabels(); selectMenu(0); }
+        if (isPaused) {
+          if (isNativeInstallApp() && !latestUpdate?.available && performance.now() - lastUpdateCheckAt > 180_000) {
+            runBackgroundUpdateCheck();
+          }
+          syncMenuLabels();
+          selectMenu(0);
+        }
       };
       g.onPauseNav = handleMenuNav;
 
@@ -1207,16 +1317,24 @@ const runAction = (act: string) => {
     syncMenuLabels();
     return;
   }
+  if (act === 'installUpdate') {
+    startSelectedUpdate();
+    return;
+  }
   if (act === 'checkUpdate') {
-    if (!isAndroidApp()) return;
+    if (!isNativeInstallApp() || updateInProgress) return;
     if (latestUpdate?.available) {
-      triggerUpdateInstall(latestUpdate);
+      startSelectedUpdate();
       return;
     }
     if (btnUpdate) btnUpdate.innerHTML = 'Checking releases... <span class="key">...</span>';
+    lastUpdateCheckAt = performance.now();
     checkForUpdates().then((info) => {
       showUpdatePrompt(info);
       if (!info.available) {
+        if (updateSubText && updateBanner && updateBanner.style.display !== 'none') {
+          updateBanner.style.display = 'none';
+        }
         game?.hud.toast(`Escape Order 42 v${info.currentVersion} is up to date`, '#70ffaa');
         syncMenuLabels();
       }
