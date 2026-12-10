@@ -253,6 +253,7 @@ const _v3 = new THREE.Vector3();
 const _v4 = new THREE.Vector3();
 const _v5 = new THREE.Vector3();
 const _v6 = new THREE.Vector3();
+const _v7 = new THREE.Vector3();
 const _push = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
@@ -947,6 +948,8 @@ interface AssaultCollider {
   aliveCheck?: () => boolean;
 }
 
+type FighterAIState = 'engage' | 'attack_run' | 'break_off' | 'evade' | 'reposition';
+
 interface AssaultAIFighter extends SpaceTarget {
   faction: AssaultFaction;
   variant: ShipVariant;
@@ -975,6 +978,13 @@ interface AssaultAIFighter extends SpaceTarget {
   flybyCD: number;
   weavePhase: number;
   hitByPlayerT: number;
+  aiState: FighterAIState;
+  stateT: number;
+  maneuverDir: THREE.Vector3;
+  waypoint: THREE.Vector3;
+  signedYawAccum: number;
+  evadeCD: number;
+  rollBias: number;
 }
 
 interface AssaultVisualBolt {
@@ -1145,6 +1155,9 @@ export class StarshipAssaultMode {
   private sprayAcc = 0;
   private snowDustAcc = 0;
   private aiKillCooldown = 0;
+  // Preallocated per-frame target-distribution counters for tactical AI (zero GC)
+  private readonly aiFighterTargetCounts = new Int16Array(FIGHTER_POOL_SIZE);
+  private readonly aiObjTargetCounts = new Int16Array(32);
 
   // Saved scene state for clean exit() restoration
   private savedBg: THREE.Color | THREE.Texture | null = null;
@@ -6594,11 +6607,20 @@ export class StarshipAssaultMode {
           flybyCD: 0,
           weavePhase: this.rnd() * Math.PI * 2,
           hitByPlayerT: 0,
+          aiState: sp.role === 'bomber' ? 'attack_run' : 'engage',
+          stateT: 3.5 + this.rnd() * 3.0,
+          maneuverDir: new THREE.Vector3(0, 0.25, 1),
+          waypoint: new THREE.Vector3(0, 130, 0),
+          signedYawAccum: 0,
+          evadeCD: 1.5 + this.rnd() * 2.0,
+          rollBias: this.rnd() < 0.5 ? -1 : 1,
           damage: (n: number) => {
             if (!fighter.alive || this.winner) return;
             fighter.hp -= n;
             if (fighter.hp <= 0) {
               this.killFighter(fighter, true);
+            } else if (fighter.evadeCD <= 0 && fighter.aiState !== 'evade') {
+              this.enterFighterEvade(fighter);
             }
           },
         };
@@ -6627,7 +6649,15 @@ export class StarshipAssaultMode {
     f.hitByPlayerT = 0;
     f.targetFighterIdx = -1;
     f.targetObjIdx = -1;
-    f.retargetT = 0.2 + this.rnd() * 1.1;
+    f.retargetT = 0.25 + this.rnd() * 1.1;
+    f.burstLeft = 0;
+    f.aiState = f.role === 'bomber' ? 'attack_run' : 'engage';
+    f.stateT = 4.0 + this.rnd() * 3.0;
+    f.maneuverDir.set(0, 0, 1).applyQuaternion(f.quat).normalize();
+    f.signedYawAccum = 0;
+    f.evadeCD = 1.5 + this.rnd() * 2.0;
+    f.rollBias = (slotIdx % 2 === 0) ? 1 : -1;
+    this.pickSweepWaypoint(f, f.waypoint);
     f.group.visible = true;
     f.trailLine.visible = true;
 
@@ -6722,6 +6752,184 @@ export class StarshipAssaultMode {
     f.hp -= dmg;
     if (f.hp <= 0) {
       this.killFighter(f, false);
+    } else if (f.evadeCD <= 0 && f.aiState !== 'evade' && this.rnd() < 0.6) {
+      this.enterFighterEvade(f);
+    }
+  }
+
+  private pickSweepWaypoint(f: AssaultAIFighter, out: THREE.Vector3): void {
+    if (this.mapId === 'hoth') {
+      // Sweep cleanly down Echo Valley between Echo Base (z=-320) and Imperial staging (z=+420)
+      const targetZ = f.pos.z < 40 ? 220 + this.rnd() * 220 : -260 + this.rnd() * 180;
+      const targetX = (this.rnd() - 0.5) * 340;
+      const groundY = hothHeightAt(targetX, targetZ);
+      out.set(targetX, Math.max(groundY + 75, 115 + this.rnd() * 95), targetZ);
+      return;
+    }
+    if (this.mapId === 'death_star') {
+      // 42% dramatic Equatorial Trench sweeps, 58% surface turbolaser skirmishes
+      if (this.rnd() < 0.42) {
+        const targetZ = f.pos.z < 0 ? 440 + this.rnd() * 140 : -440 - this.rnd() * 140;
+        out.set((this.rnd() - 0.5) * 26, 12 + this.rnd() * 18, targetZ);
+      } else {
+        const targetZ = f.pos.z < 0 ? 220 + this.rnd() * 260 : -220 - this.rnd() * 260;
+        out.set((this.rnd() - 0.5) * 620, 75 + this.rnd() * 135, targetZ);
+      }
+      return;
+    }
+    if (this.mapId === 'coruscant') {
+      const targetZ = f.pos.z < 0 ? 240 + this.rnd() * 320 : -240 - this.rnd() * 320;
+      out.set((this.rnd() - 0.5) * 860, 85 + this.rnd() * 225, targetZ);
+      return;
+    }
+    // Scarif / Kamino sweeping lanes over islands & Tipoca platforms
+    const targetZ = f.pos.z < 0 ? 210 + this.rnd() * 250 : -210 - this.rnd() * 250;
+    const targetX = (this.rnd() - 0.5) * 720;
+    const minY = this.safeMinY(targetX, targetZ);
+    out.set(targetX, Math.max(minY + 55, 95 + this.rnd() * 125), targetZ);
+  }
+
+  private enterFighterBreakOff(f: AssaultAIFighter, dur: number, climbAmt: number): void {
+    f.aiState = 'break_off';
+    f.stateT = dur;
+    f.signedYawAccum = 0;
+    f.rollBias = -f.rollBias;
+
+    // Build a committed fly-over & climbing extension vector from current heading
+    _v5.set(0, 0, 1).applyQuaternion(f.quat);
+    _v6.set(-1, 0, 0).applyQuaternion(f.quat); // right
+    const maxY = this.mapId === 'coruscant' ? 390 : 345;
+    const vert = f.pos.y > maxY - 60 ? -0.28 : climbAmt;
+
+    f.maneuverDir
+      .copy(_v5)
+      .addScaledVector(_v6, f.rollBias * (0.28 + this.rnd() * 0.22));
+    f.maneuverDir.y = clamp(_v5.y * 0.35 + vert, -0.38, 0.62);
+
+    // Map-smart valley escape: on Hoth, pull cleanly out over Echo Valley instead of into cliffs!
+    if (this.mapId === 'hoth') {
+      if (f.pos.z < -260) {
+        f.maneuverDir.z = Math.max(f.maneuverDir.z, 0.45);
+        f.maneuverDir.y = Math.max(f.maneuverDir.y, 0.36);
+      } else if (f.pos.z > 460) {
+        f.maneuverDir.z = Math.min(f.maneuverDir.z, -0.45);
+      }
+      if (Math.abs(f.pos.x) > 210) {
+        f.maneuverDir.x = lerp(f.maneuverDir.x, -Math.sign(f.pos.x) * 0.65, 0.65);
+      }
+    } else if (this.mapId === 'death_star' && Math.abs(f.pos.x) < 34 && f.pos.y < 14) {
+      // Climbing out of the Death Star trench stays straight down the channel while gaining altitude
+      f.maneuverDir.x *= 0.25;
+      f.maneuverDir.y = Math.max(f.maneuverDir.y, 0.48);
+    }
+
+    if (f.maneuverDir.lengthSq() < 1e-4) f.maneuverDir.set(0, 0.4, 1);
+    else f.maneuverDir.normalize();
+  }
+
+  private enterFighterEvade(f: AssaultAIFighter): void {
+    f.aiState = 'evade';
+    f.stateT = 1.25 + this.rnd() * 0.85;
+    f.evadeCD = 4.4 + this.rnd() * 2.4;
+    f.signedYawAccum = 0;
+    f.rollBias = -f.rollBias;
+
+    _v5.set(0, 0, 1).applyQuaternion(f.quat);
+    _v6.set(-1, 0, 0).applyQuaternion(f.quat);
+    const minY = this.safeMinY(f.pos.x, f.pos.z);
+    const climb = f.pos.y < minY + 70 ? 0.45 : (this.rnd() - 0.3) * 0.55;
+
+    f.maneuverDir
+      .copy(_v5)
+      .multiplyScalar(0.75)
+      .addScaledVector(_v6, f.rollBias * (0.65 + this.rnd() * 0.25));
+    f.maneuverDir.y = clamp(climb, -0.32, 0.55);
+
+    if (this.mapId === 'hoth') {
+      if (f.pos.z < -280) f.maneuverDir.z = Math.max(f.maneuverDir.z, 0.4);
+      if (Math.abs(f.pos.x) > 230) f.maneuverDir.x = -Math.sign(f.pos.x) * 0.65;
+    }
+    if (f.maneuverDir.lengthSq() < 1e-4) f.maneuverDir.set(0, 0.35, 1);
+    else f.maneuverDir.normalize();
+  }
+
+  private pickFighterAssignment(
+    f: AssaultAIFighter,
+    idx: number,
+    objs: AssaultObjective[],
+  ): void {
+    const oppFaction: AssaultFaction = f.faction === 'alliance' ? 'empire' : 'alliance';
+    f.targetObjIdx = -1;
+    f.targetFighterIdx = -1;
+    f.signedYawAccum = 0;
+
+    // Current forward vector for forward-cone intercept scoring
+    _v7.set(0, 0, 1).applyQuaternion(f.quat);
+
+    // Bombers (and ~26% of fighters) run deliberate objective strafe passes, spread across alive objectives
+    const wantObj = f.role === 'bomber' || this.rnd() < 0.26;
+    if (wantObj) {
+      let bestObj = -1;
+      let bestScore = Infinity;
+      for (let k = 0; k < objs.length; k++) {
+        const o = objs[k];
+        if (o.era && o.era !== this.era) continue;
+        if (!o.alive || o.faction !== oppFaction) continue;
+        const dist = f.pos.distanceTo(o.pos);
+        // Avoid picking an objective we are literally right on top of (forces a clean approach)
+        const tooClosePen = dist < 170 ? 420 : 0;
+        const crowdPen = (k < this.aiObjTargetCounts.length ? this.aiObjTargetCounts[k] : 0) * 185;
+        const score = dist + crowdPen + tooClosePen + this.rnd() * 110;
+        if (score < bestScore) {
+          bestScore = score;
+          bestObj = k;
+        }
+      }
+      if (bestObj >= 0) {
+        f.targetObjIdx = bestObj;
+        if (bestObj < this.aiObjTargetCounts.length) this.aiObjTargetCounts[bestObj]++;
+        f.aiState = 'attack_run';
+        f.stateT = 7.5 + this.rnd() * 3.0;
+        f.retargetT = 3.2 + this.rnd() * 2.2;
+        return;
+      }
+    }
+
+    // Dogfight intercept with distributed targeting & anti-mutual-circle scoring
+    let bestF = -1;
+    let bestScore = Infinity;
+    for (let k = 0; k < this.fighters.length; k++) {
+      const other = this.fighters[k];
+      if (!other.slotActive || !other.alive || other.faction !== oppFaction) continue;
+      _v5.copy(other.pos).sub(f.pos);
+      const dist = _v5.length();
+      if (dist < 1e-3) continue;
+      const fwdDot = _v7.dot(_v5) / dist;
+
+      // Penalize over-targeted enemies AND mutual close-range tail-chase pairs (breaks circle fights!)
+      const crowdPen = this.aiFighterTargetCounts[k] * 220;
+      const mutualPen = other.targetFighterIdx === idx && dist < 310 ? 380 : 0;
+      const tooClosePen = dist < 110 && fwdDot < 0.25 ? 300 : 0;
+      const coneBonus = -Math.max(0, fwdDot) * 145;
+      const score = dist + crowdPen + mutualPen + tooClosePen + coneBonus + this.rnd() * 140;
+
+      if (score < bestScore) {
+        bestScore = score;
+        bestF = k;
+      }
+    }
+
+    if (bestF >= 0) {
+      f.targetFighterIdx = bestF;
+      this.aiFighterTargetCounts[bestF]++;
+      f.aiState = 'engage';
+      f.stateT = 5.5 + this.rnd() * 3.0;
+      f.retargetT = 3.0 + this.rnd() * 2.2;
+    } else {
+      f.aiState = 'reposition';
+      f.stateT = 3.2 + this.rnd() * 1.8;
+      f.retargetT = 2.0 + this.rnd() * 1.2;
+      this.pickSweepWaypoint(f, f.waypoint);
     }
   }
 
@@ -6730,6 +6938,22 @@ export class StarshipAssaultMode {
     const playerShip = this.game.activeShip;
     const playerAlive = !!(playerShip && playerShip.state === 'flying');
     const objs = this.mapObjectives[this.mapId] ?? [];
+
+    // Rebuild lightweight squadron target distribution counts (zero allocation)
+    this.aiFighterTargetCounts.fill(0);
+    this.aiObjTargetCounts.fill(0);
+    for (let i = 0; i < this.fighters.length; i++) {
+      const f = this.fighters[i];
+      if (!f.slotActive || !f.alive) continue;
+      if (f.targetFighterIdx >= 0 && f.targetFighterIdx < this.aiFighterTargetCounts.length) {
+        this.aiFighterTargetCounts[f.targetFighterIdx]++;
+      }
+      if (f.targetObjIdx >= 0 && f.targetObjIdx < this.aiObjTargetCounts.length) {
+        this.aiObjTargetCounts[f.targetObjIdx]++;
+      }
+    }
+
+    let playerChasers = 0;
 
     for (let i = 0; i < this.fighters.length; i++) {
       const f = this.fighters[i];
@@ -6753,145 +6977,267 @@ export class StarshipAssaultMode {
 
       f.hitByPlayerT = Math.max(0, f.hitByPlayerT - dt);
       f.flybyCD = Math.max(0, f.flybyCD - dt);
+      f.evadeCD = Math.max(0, f.evadeCD - dt);
       f.weavePhase += dt * 2.15;
+      f.stateT -= dt;
       f.retargetT -= dt;
 
-      // Pick dogfight target or objective target
-      if (f.retargetT <= 0) {
-        f.retargetT = 2.1 + this.rnd() * 2.0;
-        const oppFaction: AssaultFaction = f.faction === 'alliance' ? 'empire' : 'alliance';
+      // Current forward vector BEFORE steering (used for state decisions & yaw-circle detector)
+      _v3.set(0, 0, 1).applyQuaternion(f.quat);
+      const prevFwdX = _v3.x;
+      const prevFwdZ = _v3.z;
 
-        // Bombers prioritize alive opposing map objectives
-        f.targetObjIdx = -1;
-        f.targetFighterIdx = -1;
-        if (f.role === 'bomber' || this.rnd() < 0.24) {
-          let bestObj = -1;
-          let bestD = Infinity;
-          for (let k = 0; k < objs.length; k++) {
-            const o = objs[k];
-            if (o.era && o.era !== this.era) continue;
-            if (!o.alive || o.faction !== oppFaction) continue;
-            const d = f.pos.distanceToSquared(o.pos);
-            if (d < bestD) { bestD = d; bestObj = k; }
-          }
-          f.targetObjIdx = bestObj;
+      // Validate active target or transition expired states
+      if (f.aiState === 'break_off' || f.aiState === 'evade') {
+        if (f.stateT <= 0) {
+          this.pickFighterAssignment(f, i, objs);
         }
-        if (f.targetObjIdx < 0) {
-          let bestF = -1;
-          let bestD = Infinity;
-          for (let k = 0; k < this.fighters.length; k++) {
-            const other = this.fighters[k];
-            if (!other.slotActive || !other.alive || other.faction !== oppFaction) continue;
-            const d = f.pos.distanceToSquared(other.pos);
-            if (d < bestD && this.rnd() < 0.72) { bestD = d; bestF = k; }
-          }
-          f.targetFighterIdx = bestF;
+      } else if (f.aiState === 'reposition') {
+        if (f.stateT <= 0 || f.pos.distanceToSquared(f.waypoint) < 110 * 110) {
+          this.pickFighterAssignment(f, i, objs);
         }
-      }
-
-      // Compute desired target point
-      let chasePlayer = false;
-      if (
-        playerAlive &&
-        f.faction !== this.playerFaction &&
-        f.role === 'fighter' &&
-        (i % 4 === 0) &&
-        f.pos.distanceToSquared(playerShip!.pos) < 640 * 640
-      ) {
-        chasePlayer = true;
-        _v1.copy(playerShip!.pos);
-      } else if (f.targetObjIdx >= 0 && objs[f.targetObjIdx]?.alive) {
-        const o = objs[f.targetObjIdx];
-        // Strafe run with weave offset above objective
-        _v1.copy(o.pos);
-        if (f.pos.distanceToSquared(o.pos) < 130 * 130) {
-          _v1.x += Math.cos(f.weavePhase) * 260;
-          _v1.y += 95;
-          _v1.z += Math.sin(f.weavePhase) * 260;
-        }
-      } else if (f.targetFighterIdx >= 0 && this.fighters[f.targetFighterIdx]?.alive) {
-        const tf = this.fighters[f.targetFighterIdx];
-        _v1.copy(tf.pos).addScaledVector(tf.vel, 0.35);
       } else {
-        // Orbit around center battlefield
-        _v1.set(
-          Math.cos(f.weavePhase * 0.45 + i) * 320,
-          120 + Math.sin(f.weavePhase * 0.6) * 55,
-          Math.sin(f.weavePhase * 0.45 + i) * 320,
-        );
+        const objInvalid = f.aiState === 'attack_run' && (f.targetObjIdx < 0 || !objs[f.targetObjIdx]?.alive);
+        const fgtInvalid =
+          f.aiState === 'engage' &&
+          (f.targetFighterIdx < 0 || !this.fighters[f.targetFighterIdx]?.alive);
+        if (objInvalid || fgtInvalid || (f.retargetT <= 0 && f.stateT <= 0)) {
+          this.pickFighterAssignment(f, i, objs);
+        }
       }
 
-      // Desired steering direction + boids separation + terrain/boundary avoidance
-      _v2.copy(_v1).sub(f.pos);
-      const distToTarget = _v2.length();
-      if (distToTarget > 1e-3) _v2.divideScalar(distToTarget);
-      else _v2.set(0, 0, 1);
+      // Compute desired steering vector (_v2) and aim point (_v1) based on tactical AI state
+      let chasePlayer = false;
+      let hasCombatTarget = false;
+      let distToTarget = 350;
+      let speedMult = 1.0;
 
-      // Gentle lateral weave so dogfights curve cinematically
-      _v2.x += Math.cos(f.weavePhase) * 0.16;
-      _v2.y += Math.sin(f.weavePhase * 0.8) * 0.1;
+      if (f.aiState === 'break_off') {
+        // Committed straight high-speed climb / fly-over extension (never turns back early!)
+        _v2.copy(f.maneuverDir);
+        _v1.copy(f.pos).addScaledVector(f.maneuverDir, 280);
+        distToTarget = 280;
+        speedMult = 1.16;
+      } else if (f.aiState === 'evade') {
+        // Agile defensive jink + climb/break turn
+        _v2.copy(f.maneuverDir);
+        _v6.set(-1, 0, 0).applyQuaternion(f.quat);
+        _v2.addScaledVector(_v6, Math.sin(f.weavePhase * 2.6) * 0.28);
+        _v2.normalize();
+        _v1.copy(f.pos).addScaledVector(_v2, 220);
+        distToTarget = 220;
+        speedMult = 1.14;
+      } else if (f.aiState === 'reposition') {
+        _v1.copy(f.waypoint);
+        _v2.copy(_v1).sub(f.pos);
+        distToTarget = _v2.length();
+        if (distToTarget > 1e-3) _v2.divideScalar(distToTarget);
+        else _v2.copy(_v3);
+        speedMult = 1.08;
+      } else if (f.aiState === 'attack_run' && f.targetObjIdx >= 0 && objs[f.targetObjIdx]?.alive) {
+        const o = objs[f.targetObjIdx];
+        hasCombatTarget = true;
+        // Aim slightly above ground objectives so dive passes stay sleek & clear of snow/terrain
+        const aimLift = this.mapId === 'coruscant' ? 0 : Math.max(8, o.radius * 0.32);
+        _v1.set(o.pos.x, o.pos.y + aimLift, o.pos.z);
+        _v2.copy(_v1).sub(f.pos);
+        distToTarget = _v2.length();
+        if (distToTarget > 1e-3) _v2.divideScalar(distToTarget);
+        else _v2.copy(_v3);
 
-      // Boids separation from nearby fighters
+        const aimDot = _v3.dot(_v2);
+        const pullUpDist = Math.max(132, o.radius + 94);
+        // Pull up & fly over cleanly as soon as we complete the strafe pass (eliminates objective circling!)
+        if (distToTarget < pullUpDist || (distToTarget < 240 && aimDot < 0.20) || f.stateT <= 0) {
+          this.enterFighterBreakOff(f, 2.2 + this.rnd() * 1.1, 0.48 + this.rnd() * 0.14);
+          _v2.copy(f.maneuverDir);
+          hasCombatTarget = false;
+          speedMult = 1.16;
+        } else {
+          speedMult = distToTarget > 340 ? 1.10 : 0.96;
+        }
+      } else {
+        // 'engage' — 3D energy dogfighting with lead intercept & boom-and-zoom break-offs
+        let tPos: THREE.Vector3 | null = null;
+        let tVel: THREE.Vector3 | null = null;
+
+        if (
+          playerAlive &&
+          f.faction !== this.playerFaction &&
+          f.role === 'fighter' &&
+          playerChasers < 3 &&
+          f.pos.distanceToSquared(playerShip!.pos) < 620 * 620
+        ) {
+          chasePlayer = true;
+          playerChasers++;
+          tPos = playerShip!.pos;
+          _v5.copy(playerShip!.forward).multiplyScalar(playerShip!.speed);
+          tVel = _v5;
+        } else if (f.targetFighterIdx >= 0 && this.fighters[f.targetFighterIdx]?.alive) {
+          const tf = this.fighters[f.targetFighterIdx];
+          tPos = tf.pos;
+          tVel = tf.vel;
+        }
+
+        if (tPos) {
+          hasCombatTarget = true;
+          const rawDist = f.pos.distanceTo(tPos);
+          const tLead = clamp(rawDist / 490, 0.06, 0.68);
+          _v1.copy(tPos);
+          if (tVel) _v1.addScaledVector(tVel, tLead);
+
+          _v2.copy(_v1).sub(f.pos);
+          distToTarget = _v2.length();
+          if (distToTarget > 1e-3) _v2.divideScalar(distToTarget);
+          else _v2.copy(_v3);
+
+          const aimDot = _v3.dot(_v2);
+          // Overshoot or sustained circle-fight deadlock -> High-Yo-Yo climb & boom-and-zoom extension!
+          const overshot = rawDist < 84 || (rawDist < 165 && aimDot < -0.05);
+          if (overshot || Math.abs(f.signedYawAccum) > 3.15 || f.stateT <= 0) {
+            this.enterFighterBreakOff(f, 1.9 + this.rnd() * 1.0, 0.46 + this.rnd() * 0.16);
+            _v2.copy(f.maneuverDir);
+            hasCombatTarget = false;
+            chasePlayer = false;
+            speedMult = 1.15;
+          } else {
+            // Subtle natural pilot motion only at long range (never creates circular orbits)
+            if (rawDist > 260) {
+              _v2.x += Math.cos(f.weavePhase * 0.65) * 0.035;
+              _v2.y += Math.sin(f.weavePhase * 0.55) * 0.025;
+            }
+            speedMult = rawDist > 290 ? 1.10 : rawDist < 135 ? 0.93 : 1.02;
+          }
+        } else {
+          f.aiState = 'reposition';
+          f.stateT = 3.0 + this.rnd() * 1.5;
+          this.pickSweepWaypoint(f, f.waypoint);
+          _v1.copy(f.waypoint);
+          _v2.copy(_v1).sub(f.pos).normalize();
+          speedMult = 1.08;
+        }
+      }
+
+      // Boids separation from nearby fighters (prevents clumping & stacked spins)
       for (let k = 0; k < this.fighters.length; k++) {
         if (k === i || !this.fighters[k].slotActive || !this.fighters[k].alive) continue;
-        _v3.copy(f.pos).sub(this.fighters[k].pos);
-        const dSq = _v3.lengthSq();
-        if (dSq > 1e-3 && dSq < 30 * 30) {
+        _v5.copy(f.pos).sub(this.fighters[k].pos);
+        const dSq = _v5.lengthSq();
+        if (dSq > 1e-3 && dSq < 34 * 34) {
           const inv = 1 / Math.sqrt(dSq);
-          _v2.addScaledVector(_v3, inv * (1 - dSq / (30 * 30)) * 1.45);
+          _v2.addScaledVector(_v5, inv * (1 - dSq / (34 * 34)) * 1.35);
         }
       }
 
-      // Arena boundary pull-back (radius 950 m)
+      // Arena boundary pull-back (graceful turn back into combat zone)
       const radSq = f.pos.x * f.pos.x + f.pos.z * f.pos.z;
-      if (radSq > 860 * 860) {
-        const pull = clamp((Math.sqrt(radSq) - 860) / 140, 0, 1.8);
-        _v3.set(-f.pos.x, 120 - f.pos.y, -f.pos.z).normalize();
-        _v2.addScaledVector(_v3, pull * 2.2);
+      if (radSq > 820 * 820) {
+        const pull = clamp((Math.sqrt(radSq) - 820) / 140, 0, 1.8);
+        _v5.set(-f.pos.x, 140 - f.pos.y, -f.pos.z).normalize();
+        _v2.addScaledVector(_v5, pull * 2.1);
       }
 
-      // Terrain / Ocean / Capital hull floor avoidance
-      const minY = this.safeMinY(f.pos.x, f.pos.z);
-      if (f.pos.y < minY + 38) {
-        const lift = clamp((minY + 38 - f.pos.y) / 38, 0, 2.0);
-        _v2.y += lift * 1.8;
+      // Hoth Echo Valley corridor guidance: keep battles sweeping inside the canyon instead of behind peaks
+      if (this.mapId === 'hoth') {
+        const outsideX = Math.abs(f.pos.x) - 315;
+        if (outsideX > 0) {
+          const w = clamp(outsideX / 120, 0, 1.5);
+          _v2.x += -Math.sign(f.pos.x) * w * 1.25;
+          if (outsideX > 75 && f.aiState === 'engage') {
+            f.aiState = 'reposition';
+            f.stateT = 2.8;
+            this.pickSweepWaypoint(f, f.waypoint);
+          }
+        }
+        if (f.pos.z < -420) {
+          const w = clamp((-420 - f.pos.z) / 90, 0, 1.6);
+          _v2.z += w * 1.55;
+          _v2.y += w * 0.55;
+        } else if (f.pos.z > 610) {
+          const w = clamp((f.pos.z - 610) / 110, 0, 1.5);
+          _v2.z -= w * 1.4;
+        }
       }
-      const maxY = this.mapId === 'coruscant' ? 420 : 380;
+
+      // 3D Look-Ahead Terrain, Mountain Slope & Floor Avoidance
+      const minYNow = this.safeMinY(f.pos.x, f.pos.z);
+      const minY1 = this.safeMinY(f.pos.x + _v3.x * 125, f.pos.z + _v3.z * 125);
+      const minY2 = this.safeMinY(f.pos.x + _v3.x * 245, f.pos.z + _v3.z * 245);
+      const lookMinY = Math.max(minYNow, minY1, minY2);
+      if (f.pos.y < lookMinY + 38) {
+        const urgency = clamp((lookMinY + 38 - f.pos.y) / 44, 0, 2.2);
+        _v2.y += urgency * 1.55;
+
+        // Horizontal down-slope steering on rugged planetary terrain (prevents circling into Hoth ridges)
+        if (this.mapId === 'hoth' || this.mapId === 'scarif') {
+          const gx = this.safeMinY(f.pos.x + 42, f.pos.z) - this.safeMinY(f.pos.x - 42, f.pos.z);
+          const gz = this.safeMinY(f.pos.x, f.pos.z + 42) - this.safeMinY(f.pos.x, f.pos.z - 42);
+          const gLen = Math.hypot(gx, gz);
+          if (gLen > 12) {
+            _v2.x -= (gx / gLen) * urgency * 0.92;
+            _v2.z -= (gz / gLen) * urgency * 0.92;
+          }
+        }
+      }
+      const maxY = this.mapId === 'coruscant' ? 420 : 370;
       if (f.pos.y > maxY) {
-        _v2.y -= clamp((f.pos.y - maxY) / 80, 0, 1.4);
+        _v2.y -= clamp((f.pos.y - maxY) / 75, 0, 1.4);
       }
 
-      // Capital hull collider avoidance
+      // Look-ahead + immediate capital hull / Echo Base / AT-AT collider avoidance
+      _v5.copy(f.pos).addScaledVector(_v3, 72);
+      const aheadPush = this.shipCollision(_v5, 22);
+      if (aheadPush) {
+        _v2.addScaledVector(aheadPush.normalize(), 1.9);
+      }
       const colPush = this.shipCollision(f.pos, 18);
       if (colPush) {
-        _v2.addScaledVector(colPush.normalize(), 2.4);
+        _v2.addScaledVector(colPush.normalize(), 2.6);
       }
 
-      _v2.normalize();
+      if (_v2.lengthSq() < 1e-4) _v2.copy(_v3);
+      else _v2.normalize();
 
-      // Current forward & smooth quaternion turn with banking
-      _v3.set(0, 0, 1).applyQuaternion(f.quat);
+      // Smooth quaternion turn with authentic fighter banking
       _v4.set(-1, 0, 0).applyQuaternion(f.quat); // right
       const turnDot = _v4.dot(_v2);
-      const wantBank = clamp(turnDot * 1.35, -1.08, 1.08);
+      const wantBank = clamp(turnDot * 1.38, -1.14, 1.14);
       f.bank = lerp(f.bank, wantBank, Math.min(1, dt * 5.2));
 
-      // Dynamic dogfight throttle modulation (78..148 m/s pacing)
-      const chaseBoost = distToTarget > 260 ? 1.09 : distToTarget < 110 ? 0.92 : 1.0;
-      const targetSpd = clamp(f.baseSpeed * chaseBoost * (1 - Math.abs(turnDot) * 0.14), 78, 148);
-      f.speed = lerp(f.speed, targetSpd, Math.min(1, dt * 3.5));
+      // Dynamic dogfight throttle modulation (82..156 m/s energetic pacing)
+      const targetSpd = clamp(f.baseSpeed * speedMult * (1 - Math.abs(turnDot) * 0.11), 82, 156);
+      f.speed = lerp(f.speed, targetSpd, Math.min(1, dt * 3.6));
 
       _m4.lookAt(_v5.set(0, 0, 0), _v6.copy(_v2).negate(), _upAxis);
       _q1.setFromRotationMatrix(_m4);
       _q2.setFromAxisAngle(_fwdAxis, f.bank);
       _q1.multiply(_q2);
-      f.quat.slerp(_q1, 1 - Math.exp(-f.turnRate * dt));
+      const effTurn = f.aiState === 'evade' ? f.turnRate * 1.25 : f.turnRate;
+      f.quat.slerp(_q1, 1 - Math.exp(-effTurn * dt));
 
       // Advance position
       _v3.set(0, 0, 1).applyQuaternion(f.quat);
       f.vel.copy(_v3).multiplyScalar(f.speed);
       f.pos.addScaledVector(f.vel, dt);
-      if (f.pos.y < minY) f.pos.y = minY;
+      if (f.pos.y < minYNow) f.pos.y = minYNow;
+
+      // Track signed horizontal heading turn (detects wide OR tight circling with mathematical certainty)
+      const hCross = prevFwdX * _v3.z - prevFwdZ * _v3.x;
+      const hDot = prevFwdX * _v3.x + prevFwdZ * _v3.z;
+      const dYaw = Math.atan2(hCross, hDot);
+      if (f.aiState === 'engage' || f.aiState === 'attack_run') {
+        if (Math.abs(dYaw) < 0.08 * dt) {
+          // Flying straight decays accumulator rapidly
+          f.signedYawAccum *= Math.exp(-2.4 * dt);
+        } else if (f.signedYawAccum !== 0 && Math.sign(dYaw) !== Math.sign(f.signedYawAccum)) {
+          // Reversing bank direction decays previous circle buildup
+          f.signedYawAccum = f.signedYawAccum * Math.exp(-3.5 * dt) + dYaw;
+        } else {
+          f.signedYawAccum += dYaw;
+        }
+      } else {
+        f.signedYawAccum = 0;
+      }
 
       f.group.position.copy(f.pos);
       f.group.quaternion.copy(f.quat);
@@ -6925,12 +7271,20 @@ export class StarshipAssaultMode {
         }
       }
 
-      // Fire pooled laser bolts when lined up on target
+      // Fire crisp Star Wars laser bursts when lined up on an active combat target
       f.fireCD -= dt;
-      if (f.fireCD <= 0 && distToTarget < 470 && distToTarget > 32) {
+      if (hasCombatTarget && f.fireCD <= 0 && distToTarget < 490 && distToTarget > 34) {
         const aimDot = _v3.dot(_v5.copy(_v1).sub(f.pos).divideScalar(distToTarget));
-        if (aimDot > 0.93) {
-          f.fireCD = chasePlayer ? 0.38 + this.rnd() * 0.32 : 0.25 + this.rnd() * 0.34;
+        const minAim = f.aiState === 'attack_run' ? 0.89 : 0.92;
+        if (aimDot > minAim) {
+          if (f.burstLeft <= 0) {
+            f.burstLeft = f.role === 'bomber' ? 4 : 3;
+          }
+          f.burstLeft--;
+          f.fireCD = f.burstLeft > 0
+            ? 0.13
+            : (chasePlayer ? 0.78 + this.rnd() * 0.45 : 0.62 + this.rnd() * 0.55);
+
           const bCol =
             this.era === 'clone_wars'
               ? f.faction === 'alliance'

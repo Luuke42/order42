@@ -2,8 +2,8 @@ plugins {
     id 'com.android.application'
 }
 
-def appVersionName = System.getenv("APP_VERSION") ?: "0.12.0"
-def appVersionCode = (System.getenv("APP_VERSION_CODE") ?: "12").toInteger()
+def appVersionName = System.getenv("APP_VERSION") ?: "0.12.1"
+def appVersionCode = (System.getenv("APP_VERSION_CODE") ?: "13").toInteger()
 
 android {
     namespace 'io.github.lukasroeseler.owresearch'

@@ -3760,6 +3760,7 @@ class SpaceFighter implements SpaceTarget {
   private strafeGoal = new THREE.Vector3();
   private evadeOffset = new THREE.Vector3();
   private bankV = 0;
+  private signedYawAccum = 0;
   private fireCD = 0;
   private burstCount = 0;
   private muzzleIdx = 0;
@@ -3977,9 +3978,11 @@ class SpaceFighter implements SpaceTarget {
   private enterEvade(dur: number) {
     this.mode = 'evade';
     this.modeT = dur;
+    this.signedYawAccum = 0;
+    const climb = this.pos.y > ORBIT_Y + 190 ? -0.35 : 0.42 + this.rnd() * 0.25;
     this.evadeOffset
       .copy(this.fwd)
-      .add(_sfTmpA.set((this.rnd() - 0.5) * 1.5, (this.rnd() - 0.35) * 0.95, (this.rnd() - 0.5) * 1.5))
+      .add(_sfTmpA.set((this.rnd() - 0.5) * 1.15, climb, (this.rnd() - 0.5) * 1.15))
       .normalize();
   }
 
@@ -4014,7 +4017,9 @@ class SpaceFighter implements SpaceTarget {
       const opp = opponents[i];
       if (!opp.alive) continue;
       const peelBonus = this.team === 'ally' && opp.chasingPlayer ? -260 : 0;
-      const score = this.pos.distanceTo(opp.pos) + peelBonus + this.rnd() * 140;
+      const dist = this.pos.distanceTo(opp.pos);
+      const mutualPen = opp.targetFighter === this && dist < 300 ? 360 : 0;
+      const score = dist + peelBonus + mutualPen + this.rnd() * 140;
       if (score < bestScore) {
         bestScore = score;
         best = opp;
@@ -4109,8 +4114,8 @@ class SpaceFighter implements SpaceTarget {
       targetPos = tf.pos;
       targetVel = tf.vel;
       const dist = this.pos.distanceTo(tf.pos);
-      if (dist < 68) {
-        this.enterEvade(1.7 + this.rnd() * 1.3);
+      if (dist < 76 || Math.abs(this.signedYawAccum) > 3.15) {
+        this.enterEvade(2.0 + this.rnd() * 1.3);
       } else {
         const leadT = Math.min(1.4, dist / 430);
         desired.copy(tf.pos).addScaledVector(tf.vel, leadT).sub(this.pos).normalize();
@@ -4144,6 +4149,22 @@ class SpaceFighter implements SpaceTarget {
     }
     const turnSide = _prevFwd.cross(this.fwd).y;
     this.bankV = lerp(this.bankV, clamp(-turnSide * 58, -1.28, 1.28), 1 - Math.exp(-4.5 * dt));
+
+    // Track continuous horizontal circling to guarantee boom-and-zoom break-offs
+    const hCross = _prevFwd.x * this.fwd.z - _prevFwd.z * this.fwd.x;
+    const hDot = _prevFwd.x * this.fwd.x + _prevFwd.z * this.fwd.z;
+    const dYaw = Math.atan2(hCross, hDot);
+    if (this.mode === 'engage') {
+      if (Math.abs(dYaw) < 0.08 * dt) {
+        this.signedYawAccum *= Math.exp(-2.4 * dt);
+      } else if (this.signedYawAccum !== 0 && Math.sign(dYaw) !== Math.sign(this.signedYawAccum)) {
+        this.signedYawAccum = this.signedYawAccum * Math.exp(-3.5 * dt) + dYaw;
+      } else {
+        this.signedYawAccum += dYaw;
+      }
+    } else {
+      this.signedYawAccum = 0;
+    }
 
     this.vel.copy(this.fwd).multiplyScalar(this.speed);
     this.pos.addScaledVector(this.vel, dt);
