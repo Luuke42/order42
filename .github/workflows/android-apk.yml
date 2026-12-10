@@ -9,9 +9,14 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: android-apk-release
+  cancel-in-progress: true
+
 jobs:
   android-apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,7 +29,7 @@ jobs:
 
       - name: Install dependencies & build web bundle
         run: |
-          npm ci
+          npm ci --no-audit --no-fund || npm install --no-audit --no-fund
           npm run build
 
       - name: Read app version
@@ -105,17 +110,32 @@ jobs:
           }
           EOF
 
-      - name: Publish GitHub Release with APK & OTA Web Bundle
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.ver.outputs.tag }}
-          name: Escape Order 42 ${{ steps.ver.outputs.tag }}
-          body: |
-            Automated build for **Escape Order 42** (`${{ steps.ver.outputs.tag }}`).
-            Install `Escape-Order-42.apk` once on Android; all future updates apply seamlessly inside the app via `web-bundle.zip` (no APK sideloading or Secure Mode changes needed).
-          files: |
-            release-out/Escape-Order-42.apk
-            release-out/Escape-Order-42-${{ steps.ver.outputs.tag }}.apk
-            release-out/web-bundle.zip
-            release-out/version.json
-          make_latest: true
+      - name: Publish GitHub Release with APK & OTA Web Bundle (retry-safe)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          NOTES="Automated build for Escape Order 42 (${TAG}). Install Escape-Order-42.apk once on Android; future updates apply inside the app via web-bundle.zip."
+          FILES=(
+            "release-out/Escape-Order-42.apk"
+            "release-out/Escape-Order-42-${TAG}.apk"
+            "release-out/web-bundle.zip"
+            "release-out/version.json"
+          )
+          for attempt in 1 2 3; do
+            echo "Release upload attempt ${attempt} for ${TAG}..."
+            if gh release view "${TAG}" >/dev/null 2>&1; then
+              if gh release upload "${TAG}" "${FILES[@]}" --clobber; then
+                gh release edit "${TAG}" --latest --title "Escape Order 42 ${TAG}" --notes "${NOTES}" || true
+                exit 0
+              fi
+            else
+              if gh release create "${TAG}" "${FILES[@]}" --title "Escape Order 42 ${TAG}" --notes "${NOTES}" --latest; then
+                exit 0
+              fi
+            fi
+            echo "Attempt ${attempt} failed; retrying in 8s..."
+            sleep 8
+          done
+          echo "Failed to publish GitHub Release after 3 attempts"
+          exit 1

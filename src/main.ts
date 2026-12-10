@@ -478,6 +478,7 @@ updatePadStatus();
     b.addEventListener('click', (e) => { e.stopPropagation(); setView('main'); });
   });
 
+  const btnGraphics = document.getElementById('btnGraphics');
   const btnSkateMode = document.getElementById('btnSkateMode');
   const btnFlightY = document.getElementById('btnFlightY');
   const btnTouchCtrl = document.getElementById('btnTouchCtrl');
@@ -523,6 +524,10 @@ updatePadStatus();
       btnSkateMode.innerHTML = isOne
         ? 'Skate Controls <span class="key">Skate 3</span>'
         : 'Skate Controls <span class="key">Skater XL</span>';
+    }
+    if (btnGraphics) {
+      const gLabel = game.graphicsMode === 'performance' ? 'Performance' : game.graphicsMode === 'quality' ? 'Quality' : 'Auto';
+      btnGraphics.innerHTML = `Graphics <span class="key">${gLabel}</span>`;
     }
     if (btnFlightY) {
       btnFlightY.innerHTML = game.invertFlightY
@@ -601,6 +606,13 @@ updatePadStatus();
     if (act === 'skateMode') {
       const sk = game.skate as unknown as { toggleControlScheme?: () => void };
       sk.toggleControlScheme?.();
+      syncMenuLabels();
+      return;
+    }
+    if (act === 'graphics') {
+      const next = game.cycleGraphicsMode();
+      const label = next === 'performance' ? 'Performance (High FPS)' : next === 'quality' ? 'Quality (Bloom + Shadows)' : 'Auto (Adaptive FPS)';
+      game.hud.toast(`Graphics: ${label}`, '#88dcff');
       syncMenuLabels();
       return;
     }

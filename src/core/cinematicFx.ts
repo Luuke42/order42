@@ -18,6 +18,8 @@ export class CinematicFX {
   private envCache: Partial<Record<EnvPreset, THREE.Texture>> = {};
   private currentPreset: EnvPreset | null = null;
   bloomEnabled = false;
+  allowBloom = true;
+  private pixelRatio = 1;
 
   constructor(
     private renderer: THREE.WebGLRenderer,
@@ -29,7 +31,9 @@ export class CinematicFX {
     this.pmrem.compileEquirectangularShader();
 
     this.composer = new EffectComposer(renderer);
-    this.composer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.15 : 1.4));
+    this.pixelRatio = Math.min(window.devicePixelRatio, isMobile ? 0.9 : 1.4);
+    this.allowBloom = !isMobile;
+    this.composer.setPixelRatio(this.pixelRatio);
     this.composer.setSize(innerWidth, innerHeight);
     this.composer.addPass(new RenderPass(scene, camera));
 
@@ -142,8 +146,18 @@ export class CinematicFX {
     g.fillRect(x - r, y - r, r * 2, r * 2);
   }
 
+  setQuality(pixelRatio: number, allowBloom: boolean) {
+    const clamped = Math.max(0.55, Math.min(window.devicePixelRatio || 1, pixelRatio));
+    this.allowBloom = allowBloom;
+    if (Math.abs(clamped - this.pixelRatio) > 0.03) {
+      this.pixelRatio = clamped;
+      this.renderer.setPixelRatio(clamped);
+      this.composer.setPixelRatio(clamped);
+    }
+  }
+
   render() {
-    if (this.bloomEnabled) {
+    if (this.bloomEnabled && this.allowBloom) {
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);

@@ -4148,8 +4148,8 @@ export class StarshipAssaultMode {
       }
     }
 
-    // 6. Camera-Wrapped Velocity-Aligned Fine 3D Snowflakes (620 crisp streaks whipping past the cockpit)
-    const snowCount = 620;
+    // 6. Camera-Wrapped Velocity-Aligned Fine 3D Snowflakes (lighter count on mobile for 60 FPS)
+    const snowCount = this.game.input.isMobile ? 320 : 620;
     const sOff = new Float32Array(snowCount * 3);
     const rnd = mulberry32(198005);
     for (let i = 0; i < snowCount; i++) {
@@ -6797,11 +6797,12 @@ export class StarshipAssaultMode {
       6,
     );
 
-    // 6. 2,100+ Dense Multi-Tiered 1977 ILM Surface Greeble City-Blocks, Stacked Superstructures & Silos across +/-5,400 m!
-    const lowBlockCount = 1050;
-    const midBlockCount = 640;
-    const siloCount = 260;
-    const pitCount = 180;
+    // 6. Dense Multi-Tiered 1977 ILM Surface Greeble City-Blocks, Stacked Superstructures & Silos (scaled cleanly on mobile!)
+    const mob = this.game.input.isMobile;
+    const lowBlockCount = mob ? 520 : 1050;
+    const midBlockCount = mob ? 300 : 640;
+    const siloCount = mob ? 120 : 260;
+    const pitCount = mob ? 80 : 180;
     const lowInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), armorLight, lowBlockCount);
     const midInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), armorMid, midBlockCount);
     const siloInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1.05, 1, 10), armorLight, siloCount);
@@ -7553,8 +7554,9 @@ export class StarshipAssaultMode {
   }
 
   private spawnAllFighters(): void {
-    // 36 active (18 vs 18) on Coruscant & dual-theater Scarif; 28 active (14 vs 14) on single-theater planetary maps
-    const perSide = (this.mapId === 'coruscant' || this.mapId === 'scarif') ? FIGHTER_POOL_SIZE / 2 : PLANETARY_ACTIVE_FIGHTERS / 2;
+    // 36 active (18 vs 18) on desktop Coruscant/Scarif; scaled to 20 (10 vs 10) on mobile / Performance mode for smooth 60 FPS!
+    const basePerSide = (this.mapId === 'coruscant' || this.mapId === 'scarif') ? FIGHTER_POOL_SIZE / 2 : PLANETARY_ACTIVE_FIGHTERS / 2;
+    const perSide = (this.game.input.isMobile || this.game.perfTier <= 1) ? Math.min(basePerSide, 10) : basePerSide;
     let aIdx = 0;
     let eIdx = 0;
     for (let i = 0; i < this.fighters.length; i++) {

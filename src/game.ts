@@ -27,6 +27,7 @@ import { ResearchLog } from './research/events';
 
 export type SpawnKind = 'car' | 'ship' | 'awing' | 'tie_interceptor' | 'ywing' | 'tie_bomber' | 'arc170' | 'speeder' | 'podracer';
 export type TeleportZone = 'skatepark' | 'circuit' | 'skyport' | 'temple' | 'space';
+export type GraphicsMode = 'auto' | 'performance' | 'quality';
 
 const FIXED = 1 / 120;
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _v = new THREE.Vector3();
@@ -66,6 +67,13 @@ export class Game {
   assault!: StarshipAssaultMode;
   invertFlightY = true;
   cockpitView = false;
+  graphicsMode: GraphicsMode = 'auto';
+  perfTier = 3; // 0=Turbo, 1=Performance, 2=Balanced, 3=Quality
+  fps = 60;
+  private lowFpsSec = 0;
+  private highFpsSec = 0;
+  private perfToastShown = false;
+  private hudFrameToggle = 0;
   time = 0;
   started = false;
   paused = false;
@@ -86,14 +94,15 @@ export class Game {
   constructor(canvas: HTMLCanvasElement, prebuiltTerrain?: Terrain) {
     this.input = new Input(canvas);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.input.isMobile, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.input.isMobile ? 1.25 : 1.5));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.input.isMobile ? 0.85 : 1.4));
     this.renderer.setSize(innerWidth, innerHeight);
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.enabled = !this.input.isMobile;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.96;
     this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 24000);
     this.cinematic = new CinematicFX(this.renderer, this.scene, this.camera, this.input.isMobile);
+    this.initGraphicsMode();
     window.addEventListener('resize', () => {
       this.renderer.setSize(innerWidth, innerHeight);
       this.camera.aspect = innerWidth / innerHeight;
@@ -172,6 +181,99 @@ export class Game {
 
   hitStop(dur: number) { this.hitStopT = Math.max(this.hitStopT, dur); }
 
+  private initGraphicsMode() {
+    let saved: string | null = null;
+    try { saved = localStorage.getItem('eo42_gfx_mode'); } catch {}
+    if (saved === 'performance' || saved === 'quality' || saved === 'auto') {
+      this.graphicsMode = saved;
+    } else {
+      this.graphicsMode = this.input.isMobile ? 'performance' : 'auto';
+    }
+    this.perfTier = this.graphicsMode === 'performance' ? 1 : 3;
+    this.applyPerfTier();
+  }
+
+  setGraphicsMode(mode: GraphicsMode) {
+    this.graphicsMode = mode;
+    try { localStorage.setItem('eo42_gfx_mode', mode); } catch {}
+    this.lowFpsSec = 0;
+    this.highFpsSec = 0;
+    this.perfTier = mode === 'performance' ? 1 : 3;
+    this.applyPerfTier();
+  }
+
+  cycleGraphicsMode(): GraphicsMode {
+    const next: GraphicsMode = this.graphicsMode === 'auto' ? 'performance' : this.graphicsMode === 'performance' ? 'quality' : 'auto';
+    this.setGraphicsMode(next);
+    return next;
+  }
+
+  applyPerfTier() {
+    const dpr = window.devicePixelRatio || 1;
+    const isAirMode = !!(this.assault?.active || this.nonnah?.active);
+    let targetPR = dpr;
+    let allowBloom = true;
+    let shadows = true;
+
+    if (this.perfTier >= 3) {
+      targetPR = Math.min(dpr, this.input.isMobile ? 1.15 : 1.5);
+      allowBloom = true;
+      shadows = !isAirMode || !this.input.isMobile;
+    } else if (this.perfTier === 2) {
+      targetPR = Math.min(dpr, 1.1);
+      allowBloom = !this.input.isMobile;
+      shadows = !isAirMode;
+    } else if (this.perfTier === 1) {
+      targetPR = Math.min(dpr, 0.85);
+      allowBloom = false;
+      shadows = false;
+    } else {
+      targetPR = Math.min(dpr, 0.65);
+      allowBloom = false;
+      shadows = false;
+    }
+
+    this.cinematic.setQuality(targetPR, allowBloom);
+    if (this.renderer.shadowMap.enabled !== shadows) {
+      this.renderer.shadowMap.enabled = shadows;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+  }
+
+  private updateAdaptivePerf(rawDt: number) {
+    if (!this.isRunning || rawDt <= 0.002 || rawDt > 0.25) return;
+    const instFps = 1 / rawDt;
+    this.fps = this.fps * 0.92 + instFps * 0.08;
+
+    const maxTier = this.graphicsMode === 'performance' ? 1 : 3;
+    const dropThreshold = this.graphicsMode === 'quality' ? 22 : this.graphicsMode === 'performance' ? 28 : 32;
+
+    if (this.fps < dropThreshold && this.perfTier > 0) {
+      this.lowFpsSec += rawDt;
+      this.highFpsSec = 0;
+      if (this.lowFpsSec >= 1.8) {
+        this.lowFpsSec = 0;
+        this.perfTier = Math.max(0, this.perfTier - 1);
+        this.applyPerfTier();
+        if (!this.perfToastShown) {
+          this.perfToastShown = true;
+          this.hud?.toast('Adaptive performance active for smoother FPS', '#88e4ff');
+        }
+      }
+    } else if (this.fps > 52 && this.perfTier < maxTier) {
+      this.highFpsSec += rawDt;
+      this.lowFpsSec = 0;
+      if (this.highFpsSec >= 5.0) {
+        this.highFpsSec = 0;
+        this.perfTier = Math.min(maxTier, this.perfTier + 1);
+        this.applyPerfTier();
+      }
+    } else {
+      this.lowFpsSec = Math.max(0, this.lowFpsSec - rawDt * 0.5);
+      this.highFpsSec = Math.max(0, this.highFpsSec - rawDt * 0.5);
+    }
+  }
+
   setPaused(p: boolean) {
     if (this.paused === p) return;
     this.paused = p;
@@ -215,6 +317,7 @@ export class Game {
     this.nonnah.enter();
     this.cinematic.setEnvPreset('default');
     this.cinematic.setBloom(true, 0.24, 0.36, 1.18);
+    this.applyPerfTier();
     this.research.log('nonnah_start', {});
   }
 
@@ -235,6 +338,7 @@ export class Game {
     const bloomStrength = mapId === 'coruscant' || mapId === 'death_star' ? 0.56 : mapId === 'kamino' ? 0.48 : mapId === 'hoth' ? 0.22 : 0.26;
     const bloomThresh = mapId === 'hoth' ? 1.28 : mapId === 'scarif' ? 1.24 : 0.86;
     this.cinematic.setBloom(true, bloomStrength, 0.38, bloomThresh);
+    this.applyPerfTier();
     this.research.log('assault_start', { mapId, faction, variant, era });
   }
 
@@ -756,6 +860,7 @@ export class Game {
       const now = performance.now();
       const raw = (now - this.last) / 1000;
       this.last = now;
+      this.updateAdaptivePerf(raw);
       this.frame(Math.min(raw, 0.05));
     };
     requestAnimationFrame(loop);
@@ -821,7 +926,7 @@ export class Game {
 
     const wantMusic = !this.started || this.paused
       ? 'menu'
-      : this.assault?.active
+      : this.assault?.active || this.nonnah?.active
         ? 'assault'
         : this.order66?.active
           ? 'order66'
@@ -854,7 +959,9 @@ export class Game {
       case 'hover': this.cam.mouseLook(inp, this.time, true, dt, true); this.activeHover!.pre(); break;
       case 'ship': this.ship.pre(dt); break;
     }
-    const steps = Math.max(1, Math.ceil(dt / FIXED - 1e-6));
+    const stepDt = this.perfTier <= 1 ? 1 / 60 : FIXED;
+    const maxSteps = this.perfTier === 0 ? 1 : this.perfTier === 1 ? 2 : 5;
+    const steps = Math.min(maxSteps, Math.max(1, Math.ceil(dt / stepDt - 1e-6)));
     const h = dt / steps;
     for (let i = 0; i < steps; i++) {
       switch (p.mode) {
@@ -982,7 +1089,10 @@ export class Game {
       this.audio.skateRoll(0, false);
       this.audio.powerslide(0);
     }
-    this.hud.update(dt);
+    this.hudFrameToggle = (this.hudFrameToggle + 1) & 1;
+    if (this.perfTier > 0 || this.hudFrameToggle === 0) {
+      this.hud.update(this.perfTier === 0 ? dt * 2 : dt);
+    }
   }
 
   private collectShards() {
