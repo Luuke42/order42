@@ -23,6 +23,17 @@ const TOUCH_CSS = `
 .tBtn.active{transform:scale(0.93);filter:brightness(1.35)}
 #tSubRow{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:max(152px,calc(env(safe-area-inset-bottom) + 146px));display:flex;gap:6px;pointer-events:none}
 #tSubRow .tBtn{width:52px;height:36px;font-size:9px}
+@media (max-width: 960px), (max-height: 540px){
+  .tStick{bottom:max(10px,env(safe-area-inset-bottom));width:78px;height:78px;background:rgba(10,16,26,.22);border-width:1px}
+  #tStickLeft{left:max(10px,env(safe-area-inset-left))}
+  #tStickRight{right:max(10px,env(safe-area-inset-right))}
+  .tStickKnob{width:30px;height:30px;margin:-15px 0 0 -15px;border-width:1px}
+  .tStickTag{bottom:3px;font-size:6.5px;letter-spacing:.06em;opacity:.7}
+  #tBtns{right:max(8px,env(safe-area-inset-right));bottom:max(94px,calc(env(safe-area-inset-bottom) + 90px));grid-template-columns:repeat(3, 42px);gap:4px}
+  .tBtn{height:26px;font-size:7.5px;padding:1px 2px;background:rgba(10,16,26,.44);border-radius:5px;clip-path:polygon(4px 0,100% 0,100% calc(100% - 4px),calc(100% - 4px) 100%,0 100%,0 4px)}
+  #tSubRow{left:max(10px,env(safe-area-inset-left));bottom:max(94px,calc(env(safe-area-inset-bottom) + 90px));gap:4px}
+  #tSubRow .tBtn{width:38px;height:24px;font-size:7px}
+}
 `;
 
 interface BtnDef {
@@ -77,9 +88,9 @@ export class TouchControls {
   }
 
   private bindLeftStick() {
-    const maxR = 40;
     const updateKnob = (clientX: number, clientY: number) => {
       const r = this.leftZone.getBoundingClientRect();
+      const maxR = Math.max(22, r.width * 0.34);
       const cx = r.left + r.width / 2;
       const cy = r.top + r.height / 2;
       let dx = clientX - cx;
@@ -140,9 +151,9 @@ export class TouchControls {
   }
 
   private bindRightStick() {
-    const maxR = 40;
     const updateKnob = (clientX: number, clientY: number) => {
       const r = this.rightZone.getBoundingClientRect();
+      const maxR = Math.max(22, r.width * 0.34);
       const cx = r.left + r.width / 2;
       const cy = r.top + r.height / 2;
       let dx = clientX - cx;
@@ -264,7 +275,8 @@ export class TouchControls {
     const isPod = mode === 'hover' && this.game.activeHover?.kind === 'podracer';
     const hasFoils = mode === 'ship' && (this.game.ship.variant === 'starfighter' || this.game.ship.variant === 'arc170');
     const inO66 = !!this.game.order66?.active;
-    const sig = `${mode}:${saber ? 1 : 0}:${isPod ? 1 : 0}:${hasFoils ? 1 : 0}:${inO66 ? 1 : 0}`;
+    const inAssault = !!this.game.assault?.active;
+    const sig = `${mode}:${saber ? 1 : 0}:${isPod ? 1 : 0}:${hasFoils ? 1 : 0}:${inO66 ? 1 : 0}:${inAssault ? 1 : 0}`;
     if (sig === this.lastSignature) return;
     this.lastSignature = sig;
 
@@ -359,11 +371,11 @@ export class TouchControls {
         { label: 'Zoom', cls: 'cyan', mouse: 2 },
         { label: 'Rocket', cls: 'gold', key: 'KeyE', tap: true },
         { label: 'Laser', cls: 'hot', mouse: 0 },
-        { label: 'Boost', cls: 'cyan', key: 'ShiftLeft' },
+        { label: this.game.ship.variant === 'firespray' ? 'Seismic' : 'Boost', cls: 'cyan', key: 'ShiftLeft' },
         { label: hasFoils ? 'S-Foil' : 'Roll', key: hasFoils ? 'KeyX' : 'KeyD', tap: hasFoils },
-        { label: 'Lift /\nLand', key: 'Space', tap: true },
+        inAssault ? { label: 'Cockpit', key: 'KeyC', tap: true } : { label: 'Lift /\nLand', key: 'Space', tap: true },
       ];
-      const sub: BtnDef[] = [
+      const sub: BtnDef[] = inAssault ? [] : [
         { label: 'Land /\nExit', key: 'KeyF', tap: true },
       ];
       this.renderButtons(main, sub);

@@ -29,8 +29,8 @@ const css = `
 #miniTip{font-size:8px;opacity:.62;text-align:center;margin-top:2px;color:#8ad8ff;letter-spacing:.06em;text-transform:uppercase}
 #shards{font-size:9.5px;margin-top:1px;text-align:center;color:#d6ecff;font-variant-numeric:tabular-nums;letter-spacing:.04em}
 #vitals{bottom:max(24px,env(safe-area-inset-bottom));left:max(10px,env(safe-area-inset-left));width:222px;padding:7px 10px;border-left:2.5px solid #e63946;transition:bottom .12s}
-#hud.touch-on #vitals{bottom:max(202px,calc(env(safe-area-inset-bottom) + 196px))}
-#hud.touch-on #vehicle{bottom:max(248px,calc(env(safe-area-inset-bottom) + 242px))}
+#hud.touch-on #vitals{bottom:max(146px,calc(env(safe-area-inset-bottom) + 142px))}
+#hud.touch-on #vehicle{bottom:max(146px,calc(env(safe-area-inset-bottom) + 142px))}
 #vitalsLabel,#forceLabel{font-size:9px !important;letter-spacing:.10em;text-transform:uppercase;color:#a8c4dc !important;font-weight:700}
 .bar{height:5px;background:rgba(255,255,255,.10);margin:3px 0 6px;overflow:hidden;border:1px solid rgba(255,255,255,.06)}
 .bar>i{display:block;height:100%;transition:width .07s;box-shadow:0 0 8px currentColor}
@@ -89,16 +89,36 @@ const css = `
 #help{left:50%;top:50%;transform:translate(-50%,-50%);width:min(840px,92vw);max-height:84vh;overflow:auto;font-size:12px;line-height:1.45;display:none;background:rgba(8,13,22,.95);pointer-events:auto;padding:14px 18px;border-left:3px solid #e63946}
 #help table{border-collapse:collapse;width:100%}#help td{padding:4px 8px;vertical-align:top;border-bottom:1px solid rgba(95,216,255,.10)}#help td:first-child{color:#ffd84f;white-space:nowrap;font-weight:700;text-transform:uppercase;font-size:11px;letter-spacing:.04em}
 #hint{position:absolute;bottom:max(5px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:9.5px;opacity:.58;white-space:nowrap;background:rgba(8,13,22,.48);padding:2px 10px;letter-spacing:.04em;border:1px solid rgba(95,216,255,.12);text-transform:uppercase}
-#mobileBar{position:absolute;top:max(10px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:none;gap:5px;pointer-events:auto}
-#mobileBar button{background:rgba(10,16,26,.68);color:#e6f6ff;border:1px solid rgba(95,216,255,.28);padding:5px 9px;font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;backdrop-filter:blur(6px)}
-@media (max-width: 820px), (max-height: 500px){
+#mobileBar{position:absolute;top:max(6px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));display:none;gap:4px;pointer-events:auto;z-index:8}
+#mobileBar button{background:rgba(10,16,26,.54);color:#e6f6ff;border:1px solid rgba(95,216,255,.26);padding:3px 7px;font-size:8.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;backdrop-filter:blur(4px)}
+@media (max-width: 960px), (max-height: 540px){
   #mapwrap{display:none !important}
-  #vitals{width:178px;padding:5px 7px}
-  #forcePowers span{font-size:7.5px;padding:2px 1px;letter-spacing:.03em}
-  #vehicle{min-width:154px;padding:5px 8px}
-  #vehicle .big,#vehicle .gear{font-size:19px}
-  #zone{padding:4px 8px;font-size:10px}#zone b{font-size:12px}
-  #stick{bottom:4px;transform:translateX(-50%) scale(0.68);transform-origin:bottom center}
+  #assaultBar{top:max(4px,env(safe-area-inset-top));width:min(286px,56vw);padding:2px 7px 3px}
+  #assaultBar .abRow{gap:5px}
+  #assaultBar .abSide{gap:4px}
+  #assaultBar .abLabel{font-size:6.5px;letter-spacing:.06em}
+  #assaultBar .abCount{font-size:12px;min-width:16px}
+  #assaultBar .abTrack{height:3.5px}
+  #assaultBar .abMid{font-size:6.5px;padding:0 4px;letter-spacing:.07em}
+  #assaultBar .abObj{margin-top:1px;font-size:7px;letter-spacing:.04em}
+  #hud.assault-on #toasts{top:34px}
+  #toasts{top:32px}
+  #toasts div{font-size:8px;padding:2px 7px;margin:2px 0}
+  #vitals{width:132px;padding:4px 6px;bottom:max(10px,env(safe-area-inset-bottom))}
+  #hud.touch-on #vitals{bottom:max(98px,calc(env(safe-area-inset-bottom) + 94px))}
+  #hud.touch-on #vehicle{bottom:max(98px,calc(env(safe-area-inset-bottom) + 94px))}
+  #vitalsLabel,#forceLabel{font-size:7px !important}
+  .bar{height:3.5px;margin:2px 0 4px}
+  #stance{font-size:8px !important}
+  #forcePowers{gap:2px;margin-top:3px}
+  #forcePowers span{font-size:6.5px;padding:1px;letter-spacing:.02em}
+  #vehicle{min-width:120px;padding:4px 6px}
+  #vehicle .big,#vehicle .gear{font-size:15px}
+  #zone{padding:3px 6px;font-size:8px}#zone b{font-size:10px}
+  #missionObj{top:max(40px,calc(env(safe-area-inset-top) + 34px));max-width:185px;padding:4px 7px}
+  #missionObj .mTag{font-size:7px}#missionObj .mTitle{font-size:9.5px}#missionObj .mDetail{font-size:8px}
+  #prompt{bottom:70px;font-size:9px;padding:3px 9px}
+  #stick{bottom:4px;transform:translateX(-50%) scale(0.56);transform-origin:bottom center}
   #hint{display:none}
 }
 `;
@@ -435,10 +455,9 @@ export class HUD {
       }
     }
 
-    this.show('vehicle', mode === 'car' || mode === 'ship' || mode === 'hover');
+    this.show('vehicle', mode === 'car' || mode === 'hover');
     if (mode === 'car' && game.activeCar) this.carPanel();
     if (mode === 'hover' && game.activeHover) this.hoverPanel();
-    if (mode === 'ship') this.shipPanel();
     this.shipReticle(mode === 'ship' && game.ship.state === 'flying');
 
     this.show('stick', mode === 'skate');
@@ -473,12 +492,7 @@ export class HUD {
         </div>
         <div class="abObj">${st.objectiveLabel}   |   KILLS ${st.playerKills}   DEATHS ${st.playerDeaths}</div>
       `, true);
-      if (st.respawnTimer > 0 && !st.winner) {
-        this.show('assaultRespawn', true);
-        this.set('assaultRespawn', `STARFIGHTER DESTROYED<div style="font-size:11px;color:#ffd84f;margin-top:4px">SELECTING REINFORCEMENT IN ${st.respawnTimer.toFixed(1)}s</div>`, true);
-      } else {
-        this.show('assaultRespawn', false);
-      }
+      this.show('assaultRespawn', false);
     } else {
       this.show('assaultRespawn', false);
     }
@@ -726,6 +740,9 @@ export class HUD {
 
     const tmp = new THREE.Vector3();
     const camFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+    const compact = w < 960 || h < 540 || this.touchControls.shouldShow();
+    const maxLabeled = compact ? 4 : 8;
+    const maxArrows = compact ? 3 : 4;
     let labeledEnemies = 0;
     let edgeArrows = 0;
 
@@ -740,9 +757,9 @@ export class HUD {
       if (onScreen) {
         if (c.team === 'enemy') {
           const isLocked = !!(lockedTarget && lockedTarget.pos.distanceToSquared(c.pos) < 4);
-          const sz = isLocked ? 14 : c.dist < 420 ? 11 : 8;
+          const sz = (isLocked ? 14 : c.dist < 420 ? 11 : 8) * (compact ? 0.62 : 1);
           ctx.strokeStyle = isLocked ? '#ff9640' : '#ff4848';
-          ctx.lineWidth = isLocked ? 2.2 : 1.6;
+          ctx.lineWidth = (isLocked ? 2.2 : 1.6) * (compact ? 0.72 : 1);
           // Crisp corner bracket box around enemy fighter!
           const b = sz * 0.45;
           ctx.beginPath();
@@ -752,40 +769,42 @@ export class HUD {
           ctx.moveTo(sx + sz - b, sy + sz); ctx.lineTo(sx + sz, sy + sz); ctx.lineTo(sx + sz, sy + sz - b);
           ctx.stroke();
 
-          if (labeledEnemies < 8) {
+          if (labeledEnemies < maxLabeled) {
             labeledEnemies++;
             ctx.fillStyle = isLocked ? '#ffd080' : 'rgba(255,150,150,0.92)';
-            ctx.font = 'bold 10px Segoe UI, system-ui, sans-serif';
+            ctx.font = compact ? 'bold 7.5px Segoe UI, system-ui, sans-serif' : 'bold 10px Segoe UI, system-ui, sans-serif';
             ctx.textAlign = 'center';
-            ctx.fillText(`${Math.round(c.dist)}m`, sx, sy + sz + 11);
+            ctx.fillText(`${Math.round(c.dist)}m`, sx, sy + sz + (compact ? 8 : 11));
           }
         } else if (c.team === 'ally') {
-          ctx.strokeStyle = 'rgba(78, 220, 255, 0.56)';
-          ctx.lineWidth = 1.2;
+          const as = compact ? 0.64 : 1;
+          ctx.strokeStyle = 'rgba(78, 220, 255, 0.50)';
+          ctx.lineWidth = compact ? 0.9 : 1.2;
           ctx.beginPath();
-          ctx.moveTo(sx, sy - 6); ctx.lineTo(sx + 5.5, sy + 4.5); ctx.lineTo(sx - 5.5, sy + 4.5); ctx.closePath();
+          ctx.moveTo(sx, sy - 6 * as); ctx.lineTo(sx + 5.5 * as, sy + 4.5 * as); ctx.lineTo(sx - 5.5 * as, sy + 4.5 * as); ctx.closePath();
           ctx.stroke();
         } else {
           // Hostile Capital Ship / Frigate diamond marker
+          const ds = compact ? 6 : 9;
           ctx.strokeStyle = 'rgba(255, 198, 72, 0.85)';
-          ctx.lineWidth = 1.5;
+          ctx.lineWidth = compact ? 1.1 : 1.5;
           ctx.beginPath();
-          ctx.moveTo(sx, sy - 9); ctx.lineTo(sx + 9, sy); ctx.lineTo(sx, sy + 9); ctx.lineTo(sx - 9, sy); ctx.closePath();
+          ctx.moveTo(sx, sy - ds); ctx.lineTo(sx + ds, sy); ctx.lineTo(sx, sy + ds); ctx.lineTo(sx - ds, sy); ctx.closePath();
           ctx.stroke();
           ctx.fillStyle = 'rgba(255, 224, 130, 0.85)';
-          ctx.font = 'bold 9.5px Segoe UI, system-ui, sans-serif';
+          ctx.font = compact ? 'bold 7.5px Segoe UI, system-ui, sans-serif' : 'bold 9.5px Segoe UI, system-ui, sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText(`${Math.round(c.dist)}m`, sx, sy + 20);
+          ctx.fillText(`${Math.round(c.dist)}m`, sx, sy + ds + (compact ? 8 : 11));
         }
-      } else if (c.team === 'enemy' && edgeArrows < 4) {
+      } else if (c.team === 'enemy' && edgeArrows < maxArrows) {
         // Off-screen directional chevron arrow pointing to nearest enemy fighters!
         edgeArrows++;
         let dx = sx - w * 0.5;
         let dy = sy - h * 0.5;
         if (!inFront) { dx = -dx; dy = -dy; }
         const ang = Math.atan2(dy, dx);
-        const padX = w * 0.5 - 32;
-        const padY = h * 0.5 - 32;
+        const padX = w * 0.5 - (compact ? 18 : 32);
+        const padY = h * 0.5 - (compact ? 18 : 32);
         const cosA = Math.cos(ang), sinA = Math.sin(ang);
         const scale = Math.min(Math.abs(padX / (cosA || 1e-4)), Math.abs(padY / (sinA || 1e-4)));
         const ex = w * 0.5 + cosA * scale;
@@ -794,7 +813,8 @@ export class HUD {
         ctx.save();
         ctx.translate(ex, ey);
         ctx.rotate(ang);
-        ctx.fillStyle = 'rgba(255, 72, 72, 0.88)';
+        if (compact) ctx.scale(0.65, 0.65);
+        ctx.fillStyle = 'rgba(255, 72, 72, 0.84)';
         ctx.beginPath();
         ctx.moveTo(10, 0);
         ctx.lineTo(-7, -6.5);
@@ -827,13 +847,12 @@ export class HUD {
     const s = this.game.ship;
     const assault = this.game.assault;
     const t = this.game.time;
-    const compact = w < 820 || h < 500;
     const touchOn = this.touchControls.shouldShow();
+    const compact = w < 960 || h < 540 || touchOn;
 
     const shFrac = THREE.MathUtils.clamp(s.shields / Math.max(1, s.spec.maxShields), 0, 1);
     const hullFrac = THREE.MathUtils.clamp(s.hull / Math.max(1, s.spec.maxHull), 0, 1);
     const spdFrac = THREE.MathUtils.clamp(s.speed / Math.max(1, s.spec.boostSpeed), 0, 1);
-    const boostFrac = THREE.MathUtils.clamp(s.boost / 100, 0, 1);
     const heatFrac = THREE.MathUtils.clamp(s.heat, 0, 1);
     const kmh = Math.round(s.speed * 3.6);
     const hullColor =
@@ -1036,20 +1055,23 @@ export class HUD {
     const aim = this.project(s.pos.clone().addScaledVector(s.forward, 250));
     const ax = aim.vis ? THREE.MathUtils.clamp(aim.x, w * 0.2, w * 0.8) : w * 0.5;
     const ay = aim.vis ? THREE.MathUtils.clamp(aim.y, h * 0.2, h * 0.8) : h * 0.5;
-    const arcR = compact ? Math.min(82, h * 0.20) : Math.min(126, h * 0.19);
+    const arcR = compact ? Math.min(48, h * 0.13) : Math.min(126, h * 0.19);
+    const arcGap = compact ? 5.5 : 9;
+    const arcW1 = compact ? 2.4 : 4.2;
+    const arcW2 = compact ? 2.0 : 3.6;
 
     // Left Curved Cockpit Arcs: Shield (outer cyan) + Hull (inner green/amber/red)
     // Angles go bottom-left -> top-left so bars fill bottom-to-top naturally!
     const shColor = shFrac < 0.2 ? '#4498cc' : '#64ecff';
-    drawSegmentedArc(ax, ay, arcR, Math.PI * 0.80, Math.PI * 1.20, 12, shFrac, shColor, 'rgba(92,216,255,0.16)', 4.2);
-    drawSegmentedArc(ax, ay, arcR - 9, Math.PI * 0.83, Math.PI * 1.17, 10, hullFrac, hullColor, 'rgba(92,216,255,0.12)', 3.6);
+    drawSegmentedArc(ax, ay, arcR, Math.PI * 0.80, Math.PI * 1.20, 12, shFrac, shColor, 'rgba(92,216,255,0.16)', arcW1);
+    drawSegmentedArc(ax, ay, arcR - arcGap, Math.PI * 0.83, Math.PI * 1.17, 10, hullFrac, hullColor, 'rgba(92,216,255,0.12)', arcW2);
 
     // Right Curved Cockpit Arcs: Speed/Throttle (outer ice-blue) + Laser Heat (inner cyan->amber->red)
     // Angles go bottom-right -> top-right so bars fill bottom-to-top!
     const spdColor = s.boosting ? '#e4fdff' : '#7ae8ff';
     const heatColor = s.overheated ? (Math.sin(t * 16) > 0 ? '#ff3428' : '#ff8c40') : heatFrac > 0.65 ? '#ffaa34' : '#58dcff';
-    drawSegmentedArc(ax, ay, arcR, Math.PI * 0.20, -Math.PI * 0.20, 12, spdFrac, spdColor, 'rgba(92,216,255,0.16)', 4.2);
-    drawSegmentedArc(ax, ay, arcR - 9, Math.PI * 0.17, -Math.PI * 0.17, 10, heatFrac, heatColor, 'rgba(92,216,255,0.12)', 3.6);
+    drawSegmentedArc(ax, ay, arcR, Math.PI * 0.20, -Math.PI * 0.20, 12, spdFrac, spdColor, 'rgba(92,216,255,0.16)', arcW1);
+    drawSegmentedArc(ax, ay, arcR - arcGap, Math.PI * 0.17, -Math.PI * 0.17, 10, heatFrac, heatColor, 'rgba(92,216,255,0.12)', arcW2);
 
     // Subtle crisp arc tip micro-readouts (desktop, shadowed for bright snow contrast)
     if (!compact) {
@@ -1068,31 +1090,34 @@ export class HUD {
     // Classic Battlefront II Central Bore Sight + Lead Diamond + Missile Lock Box
     const lead = assault.leadPoint(s.pos, s.forward, 560 + s.speed);
     const lp = lead ? this.project(lead.point) : null;
-    const onTarget = !!(lp && lp.vis && Math.hypot(lp.x - ax, lp.y - ay) < 26);
+    const onTarget = !!(lp && lp.vis && Math.hypot(lp.x - ax, lp.y - ay) < (compact ? 18 : 26));
+    const boreR = compact ? 10 : 16;
+    const tickIn = compact ? 7 : 11;
+    const tickOut = compact ? 14 : 22;
 
     ctx.save();
     // Dark outline shadow so bore reticle is razor-sharp on bright Hoth snow
     ctx.strokeStyle = 'rgba(4, 14, 28, 0.65)';
-    ctx.lineWidth = 3.2;
+    ctx.lineWidth = compact ? 2.2 : 3.2;
     ctx.beginPath();
-    ctx.arc(ax, ay, 16, 0, Math.PI * 2);
+    ctx.arc(ax, ay, boreR, 0, Math.PI * 2);
     ctx.stroke();
 
     ctx.strokeStyle = onTarget ? '#ff7a48' : 'rgba(116, 236, 255, 0.92)';
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = compact ? 1.2 : 1.6;
     ctx.beginPath();
-    ctx.arc(ax, ay, 16, 0, Math.PI * 2);
+    ctx.arc(ax, ay, boreR, 0, Math.PI * 2);
     ctx.stroke();
     // 4 classic BF2 inward bore ticks
     ctx.beginPath();
-    ctx.moveTo(ax - 22, ay); ctx.lineTo(ax - 11, ay);
-    ctx.moveTo(ax + 11, ay); ctx.lineTo(ax + 22, ay);
-    ctx.moveTo(ax, ay - 22); ctx.lineTo(ax, ay - 11);
-    ctx.moveTo(ax, ay + 11); ctx.lineTo(ax, ay + 22);
+    ctx.moveTo(ax - tickOut, ay); ctx.lineTo(ax - tickIn, ay);
+    ctx.moveTo(ax + tickIn, ay); ctx.lineTo(ax + tickOut, ay);
+    ctx.moveTo(ax, ay - tickOut); ctx.lineTo(ax, ay - tickIn);
+    ctx.moveTo(ax, ay + tickIn); ctx.lineTo(ax, ay + tickOut);
     ctx.stroke();
     ctx.fillStyle = onTarget ? '#ffe280' : '#ffffff';
     ctx.beginPath();
-    ctx.arc(ax, ay, 2.2, 0, Math.PI * 2);
+    ctx.arc(ax, ay, compact ? 1.6 : 2.2, 0, Math.PI * 2);
     ctx.fill();
 
     // Lead indicator diamond + subtle tether line from target
@@ -1110,13 +1135,14 @@ export class HUD {
           ctx.setLineDash([]);
         }
       }
+      const lr = compact ? 5.5 : 8;
       ctx.strokeStyle = '#ffd84f';
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = compact ? 1.4 : 1.8;
       ctx.beginPath();
-      ctx.moveTo(lp.x, lp.y - 8);
-      ctx.lineTo(lp.x + 8, lp.y);
-      ctx.lineTo(lp.x, lp.y + 8);
-      ctx.lineTo(lp.x - 8, lp.y);
+      ctx.moveTo(lp.x, lp.y - lr);
+      ctx.lineTo(lp.x + lr, lp.y);
+      ctx.lineTo(lp.x, lp.y + lr);
+      ctx.lineTo(lp.x - lr, lp.y);
       ctx.closePath();
       ctx.stroke();
     }
@@ -1126,13 +1152,13 @@ export class HUD {
       const lb = this.project(s.lock.target.pos);
       if (lb.vis) {
         const locked = s.lock.t >= 1;
-        const sz = locked ? 20 : 34 - s.lock.t * 14;
+        const sz = (locked ? 20 : 34 - s.lock.t * 14) * (compact ? 0.64 : 1);
         const b = sz * 0.42;
         ctx.save();
         ctx.translate(lb.x, lb.y);
         if (!locked) ctx.rotate((1 - s.lock.t) * 0.7);
         ctx.strokeStyle = locked ? '#ff4a3d' : '#ffaa38';
-        ctx.lineWidth = locked ? 2.2 : 1.6;
+        ctx.lineWidth = (locked ? 2.2 : 1.6) * (compact ? 0.75 : 1);
         ctx.beginPath();
         ctx.moveTo(-sz, -sz + b); ctx.lineTo(-sz, -sz); ctx.lineTo(-sz + b, -sz);
         ctx.moveTo(sz - b, -sz); ctx.lineTo(sz, -sz); ctx.lineTo(sz, -sz + b);
@@ -1140,10 +1166,10 @@ export class HUD {
         ctx.moveTo(sz - b, sz); ctx.lineTo(sz, sz); ctx.lineTo(sz, sz - b);
         ctx.stroke();
         if (locked) {
-          ctx.font = '800 9px "Segoe UI", Consolas, monospace';
+          ctx.font = compact ? '800 7.5px "Segoe UI", Consolas, monospace' : '800 9px "Segoe UI", Consolas, monospace';
           ctx.fillStyle = '#ff7260';
           ctx.textAlign = 'center';
-          ctx.fillText('LOCK', 0, -sz - 6);
+          ctx.fillText('LOCK', 0, -sz - 5);
         }
         ctx.restore();
       }
@@ -1153,23 +1179,25 @@ export class HUD {
     // ------------------------------------------------------------------
     // 3. BOTTOM-LEFT CLASSIC BF2 SHIP SCHEMATIC & SHIELD/HULL WIDGET
     // ------------------------------------------------------------------
-    const padX = compact ? 10 : 16;
-    const bottomY = touchOn ? h - 252 : h - (compact ? 18 : 26);
-    const blW = compact ? 174 : 212;
-    const blH = compact ? 58 : 66;
+    const padX = compact ? 8 : 16;
+    const bottomY = touchOn ? h - (compact ? 114 : 168) : h - (compact ? 10 : 26);
+    const blW = compact ? 116 : 212;
+    const blH = compact ? 38 : 66;
     const blX = padX;
     const blY = bottomY - blH;
-    drawHoloBox(blX, blY, blW, blH, 10);
+    drawHoloBox(blX, blY, blW, blH, compact ? 6 : 10);
 
     // Top-down translucent holo ship silhouette with live shield aura & hull color
     ctx.save();
-    const sx = blX + (compact ? 28 : 34);
+    const sx = blX + (compact ? 18 : 34);
     const sy = blY + blH * 0.52;
+    ctx.translate(sx, sy);
+    if (compact) ctx.scale(0.56, 0.56);
     if (shFrac > 0.04) {
       ctx.strokeStyle = `rgba(92, 232, 255, ${0.28 + shFrac * 0.62})`;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.ellipse(sx, sy, 20, 22, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, 20, 22, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.fillStyle = hullFrac > 0.5 ? 'rgba(92, 224, 255, 0.34)' : hullFrac > 0.25 ? 'rgba(255, 184, 56, 0.42)' : 'rgba(255, 62, 56, 0.52)';
@@ -1179,31 +1207,31 @@ export class HUD {
     ctx.beginPath();
     if (v === 'tie_interceptor' || v === 'tie_bomber' || v === 'vulture') {
       // Twin-panel TIE / Vulture Droid silhouette
-      ctx.rect(sx - 13, sy - 13, 3.5, 26);
-      ctx.rect(sx + 9.5, sy - 13, 3.5, 26);
-      ctx.moveTo(sx - 9.5, sy); ctx.lineTo(sx + 9.5, sy);
-      ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+      ctx.rect(-13, -13, 3.5, 26);
+      ctx.rect(9.5, -13, 3.5, 26);
+      ctx.moveTo(-9.5, 0); ctx.lineTo(9.5, 0);
+      ctx.arc(0, 0, 5, 0, Math.PI * 2);
     } else if (v === 'awing' || v === 'vwing' || v === 'n1') {
       // Wedge / interceptor silhouette
-      ctx.moveTo(sx, sy - 15);
-      ctx.lineTo(sx + 13, sy + 12);
-      ctx.lineTo(sx + 4, sy + 8);
-      ctx.lineTo(sx - 4, sy + 8);
-      ctx.lineTo(sx - 13, sy + 12);
+      ctx.moveTo(0, -15);
+      ctx.lineTo(13, 12);
+      ctx.lineTo(4, 8);
+      ctx.lineTo(-4, 8);
+      ctx.lineTo(-13, 12);
       ctx.closePath();
     } else {
-      // Classic X-Wing / ARC-170 / Y-Wing swept starfighter silhouette
-      ctx.moveTo(sx, sy - 16);
-      ctx.lineTo(sx + 3.5, sy - 2);
-      ctx.lineTo(sx + 15, sy + 7);
-      ctx.lineTo(sx + 14, sy + 11);
-      ctx.lineTo(sx + 3.5, sy + 8);
-      ctx.lineTo(sx + 3, sy + 14);
-      ctx.lineTo(sx - 3, sy + 14);
-      ctx.lineTo(sx - 3.5, sy + 8);
-      ctx.lineTo(sx - 14, sy + 11);
-      ctx.lineTo(sx - 15, sy + 7);
-      ctx.lineTo(sx - 3.5, sy - 2);
+      // Classic X-Wing / ARC-170 / Y-Wing / U-Wing / B-Wing swept starfighter silhouette
+      ctx.moveTo(0, -16);
+      ctx.lineTo(3.5, -2);
+      ctx.lineTo(15, 7);
+      ctx.lineTo(14, 11);
+      ctx.lineTo(3.5, 8);
+      ctx.lineTo(3, 14);
+      ctx.lineTo(-3, 14);
+      ctx.lineTo(-3.5, 8);
+      ctx.lineTo(-14, 11);
+      ctx.lineTo(-15, 7);
+      ctx.lineTo(-3.5, -2);
       ctx.closePath();
     }
     ctx.fill();
@@ -1213,102 +1241,32 @@ export class HUD {
     if (hullFrac < 0.45 && Math.sin(t * 14) > -0.2) {
       ctx.fillStyle = '#ff4238';
       ctx.beginPath();
-      ctx.arc(sx - 6, sy + 9, 3.2, 0, Math.PI * 2);
+      ctx.arc(-6, 9, 3.2, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
 
     // Horizontal segmented SHIELD & HULL bars beside silhouette
-    const barX = blX + (compact ? 56 : 68);
-    const barW = blW - (compact ? 66 : 80);
+    ctx.save();
+    const barX = blX + (compact ? 36 : 68);
+    const barW = blW - (compact ? 42 : 80);
+    const barH = compact ? 3.5 : 6;
     const drawMiniBar = (y: number, label: string, pct: number, col: string) => {
-      ctx.font = '700 9px "Segoe UI", Consolas, monospace';
+      ctx.font = compact ? '700 7px "Segoe UI", Consolas, monospace' : '700 9px "Segoe UI", Consolas, monospace';
       ctx.fillStyle = '#a8e6ff';
       ctx.textAlign = 'left';
       ctx.fillText(label, barX, y);
       ctx.textAlign = 'right';
       ctx.fillStyle = '#ffffff';
       ctx.fillText(`${Math.round(pct * 100)}%`, barX + barW, y);
-      const by = y + 4;
+      const by = y + (compact ? 2.5 : 4);
       ctx.fillStyle = 'rgba(110, 205, 255, 0.14)';
-      ctx.fillRect(barX, by, barW, 6);
+      ctx.fillRect(barX, by, barW, barH);
       ctx.fillStyle = col;
-      ctx.fillRect(barX, by, barW * THREE.MathUtils.clamp(pct, 0, 1), 6);
+      ctx.fillRect(barX, by, barW * THREE.MathUtils.clamp(pct, 0, 1), barH);
     };
-    drawMiniBar(blY + (compact ? 18 : 21), 'SHIELD', shFrac, '#5ae8ff');
-    drawMiniBar(blY + (compact ? 41 : 47), 'HULL', hullFrac, hullColor);
-    ctx.restore();
-
-    // ------------------------------------------------------------------
-    // 4. BOTTOM-RIGHT CLASSIC BF2 WEAPONS, BOOST & FLIGHT PANEL
-    // ------------------------------------------------------------------
-    const brW = compact ? 182 : 224;
-    const brH = blH;
-    const brX = w - padX - brW;
-    const brY = bottomY - brH;
-    drawHoloBox(brX, brY, brW, brH, 10);
-
-    ctx.save();
-    const wx = brX + 12;
-    const ww = brW - 24;
-    // Row 1: Primary Laser Energy / Heat
-    ctx.font = '700 9px "Segoe UI", Consolas, monospace';
-    ctx.fillStyle = s.overheated ? '#ff5248' : s.boosting ? '#7cb4d8' : '#a8e6ff';
-    ctx.textAlign = 'left';
-    ctx.fillText(s.overheated ? 'LASERS OVERHEAT' : s.boosting ? 'WEAPONS OFFLINE' : 'LASER CANNONS', wx, brY + 16);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#e8f8ff';
-    ctx.fillText(`${kmh} KM/H`, wx + ww, brY + 16);
-
-    // Segmented laser heat cells
-    const segs = 12;
-    const segW = (ww - (segs - 1) * 2) / segs;
-    const litHeat = Math.round(heatFrac * segs);
-    for (let i = 0; i < segs; i++) {
-      const col = i < litHeat ? (i >= 9 ? '#ff4438' : i >= 6 ? '#ffaa34' : '#58dcff') : 'rgba(110, 205, 255, 0.14)';
-      ctx.fillStyle = col;
-      ctx.fillRect(wx + i * (segW + 2), brY + 20, segW, 5);
-    }
-
-    // Row 2: Secondary Ordinance (Proton Torpedoes / Concussion Missiles) + Reload Bar
-    const secName =
-      v === 'tie_interceptor' || v === 'awing' || v === 'vulture' || v === 'vwing' || v === 'z95'
-        ? 'CONCUSSION MSL'
-        : 'PROTON TORPEDO';
-    const readyFrac = s.missileCD <= 0 ? 1 : THREE.MathUtils.clamp(1 - s.missileCD / Math.max(0.1, s.spec.missileCD), 0, 1);
-    const secStatus = s.missileCD > 0 ? 'RELOAD' : s.lock.target && s.lock.t >= 1 ? 'LOCKED' : 'READY';
-    const secCol = s.missileCD > 0 ? '#78b4d8' : s.lock.target && s.lock.t >= 1 ? '#ff7a42' : '#58f0ff';
-    ctx.fillStyle = '#a8e6ff';
-    ctx.textAlign = 'left';
-    ctx.fillText(secName, wx, brY + 37);
-    ctx.fillStyle = secCol;
-    ctx.textAlign = 'right';
-    ctx.fillText(secStatus, wx + ww, brY + 37);
-    ctx.fillStyle = 'rgba(110, 205, 255, 0.14)';
-    ctx.fillRect(wx, brY + 41, ww, 4);
-    ctx.fillStyle = secCol;
-    ctx.fillRect(wx, brY + 41, ww * readyFrac, 4);
-
-    // Row 3: Boost mini-bar + Altitude / S-Foils tag
-    let altTag = assault.mapId === 'coruscant' || (assault.mapId === 'scarif' && s.pos.y > 540)
-      ? 'ORBIT'
-      : assault.mapId === 'death_star'
-        ? (s.pos.y < -2 ? 'TRENCH' : `ALT ${Math.max(0, Math.round(s.altitude))}M`)
-        : `ALT ${Math.max(0, Math.round(s.altitude))}M`;
-    if (s.variant === 'starfighter' || s.variant === 'arc170') {
-      altTag += s.sfoilOpen > 0.5 ? ' | S-FOILS' : ' | CRUISE';
-    }
-    const isFirespray = s.variant === 'firespray';
-    const seismicReady = isFirespray && boostFrac >= 0.995;
-    ctx.fillStyle = s.boosting || seismicReady ? '#ffffff' : '#80dcff';
-    ctx.textAlign = 'left';
-    ctx.fillText(isFirespray ? 'SEISMIC' : 'BOOST', wx, brY + 57);
-    ctx.fillStyle = 'rgba(110, 205, 255, 0.16)';
-    ctx.fillRect(wx + (isFirespray ? 48 : 38), brY + 51, isFirespray ? 46 : 52, 5);
-    ctx.fillStyle = s.boosting || seismicReady ? '#66f4ff' : '#4ce0ff';
-    ctx.fillRect(wx + (isFirespray ? 48 : 38), brY + 51, (isFirespray ? 46 : 52) * boostFrac, 5);
-    ctx.fillStyle = '#9be2ff';
-    ctx.textAlign = 'right';
-    ctx.fillText(altTag, wx + ww, brY + 57);
+    drawMiniBar(blY + (compact ? 11 : 21), 'SHD', shFrac, '#5ae8ff');
+    drawMiniBar(blY + (compact ? 27 : 47), 'HULL', hullFrac, hullColor);
     ctx.restore();
   }
 

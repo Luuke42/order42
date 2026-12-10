@@ -387,6 +387,37 @@
         transition: width 0.16s ease-out;
       }
 
+      @media (max-width: 960px), (max-height: 540px) {
+        .menuShell { width: min(360px, 88vw); padding: 14px 16px; }
+        .menuHeader { margin-bottom: 12px; }
+        .menuHeader h1 { font-size: 20px; letter-spacing: .16em; }
+        .menuMeta { font-size: 9px; margin-top: 3px; }
+        .menuBtn { padding: 7px 10px; font-size: 11px; }
+        .menuBtn span.key { font-size: 8.5px; }
+        .saStepBtn { padding: 4px 2px; font-size: 8px; }
+        .saCrumb { font-size: 8.5px; margin-bottom: 6px; }
+        .saCards { gap: 6px; }
+        .saCard { min-height: 66px; padding: 6px 8px; }
+        .saCards.singleCol .saCard { min-height: 76px; padding: 8px 10px; }
+        .saCardTitle { font-size: 10.5px; }
+        .saCards.singleCol .saCardTitle { font-size: 12px; }
+        .saCardSub { font-size: 8px; }
+        .actionRow { margin-top: 8px; gap: 6px; }
+        .actionBtn { padding: 6px 12px; font-size: 10px; }
+        .modalBox { padding: 14px 16px; }
+        .modalBox h2 { font-size: 18px; margin: 4px 0 6px; }
+        .modalSub { font-size: 9px; }
+        .modalBox p { font-size: 10.5px; margin: 6px 0 10px; }
+        .respawnBox { padding: 12px 14px; }
+        .respawnGrid { grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 6px; margin: 8px 0 6px; }
+        .respawnGrid .saCard { height: 70px; min-height: 70px; }
+        .respawnStats { font-size: 9.5px; margin-bottom: 8px; }
+        .progRow { font-size: 9px; margin-bottom: 5px; }
+        .saberBar { height: 18px; }
+        .saberHilt { width: 54px; height: 12px; flex: 0 0 54px; }
+        .saberTsuba { width: 5px; height: 18px; flex: 0 0 5px; }
+        .progTrack { height: 7px; }
+      }
       @media (max-width: 520px) { .saCards { grid-template-columns: 1fr; } }
     </style>
   </head>

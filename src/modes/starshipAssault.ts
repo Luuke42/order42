@@ -1563,7 +1563,6 @@ export class StarshipAssaultMode {
     if (shipPos) {
       this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(1.4, shipPos) : this.game.audio.explosion(shipPos);
     }
-    this.game.hud?.toast('Starfighter lost (-1 ticket) - select reinforcement', '#ff7060');
   }
 
   floorAt(x: number, z: number): number {
@@ -2037,15 +2036,12 @@ export class StarshipAssaultMode {
     this.respawnTimer = 0;
     this.playerDeadHandled = false;
     this.deployPlayerShip(this.playerVariant);
-    const shipMeta = ASSAULT_SHIPS.find((s) => s.era === this.era && s.faction === this.playerFaction && s.variant === variant);
-    this.game.hud?.toast(`Deploying ${shipMeta?.name ?? 'reinforcement starfighter'}`, '#72e6ff');
   }
 
   private respawnPlayer(): void {
     this.awaitingShipSelect = false;
     this.playerDeadHandled = false;
     this.deployPlayerShip(this.playerVariant);
-    this.game.hud?.toast('Reinforcement starfighter deployed', '#72e6ff');
   }
 
   // ==========================================================================
