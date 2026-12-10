@@ -1082,14 +1082,16 @@ export class NonnahMission {
     return best;
   }
 
-  leadPoint(pos: THREE.Vector3, fwd: THREE.Vector3, boltSpeed: number): { target: SpaceTarget; point: THREE.Vector3 } | null {
+  leadPoint(pos: THREE.Vector3, fwd: THREE.Vector3, boltSpeed: number): { target: SpaceTarget; point: THREE.Vector3; angle: number } | null {
     const t = this.bestTarget(pos, fwd, 1400, 0.55);
     if (!t) return null;
     const e = this.enemies.find((x) => x.target === t);
     const dist = pos.distanceTo(t.pos);
     const pt = t.pos.clone();
     if (e) pt.addScaledVector(e.vel, dist / Math.max(100, boltSpeed));
-    return { target: t, point: pt };
+    const dirToLead = pt.clone().sub(pos).normalize();
+    const angle = Math.acos(clamp(fwd.dot(dirToLead), -1, 1));
+    return { target: t, point: pt, angle };
   }
 
   getRadarContacts(): SpaceRadarContact[] {

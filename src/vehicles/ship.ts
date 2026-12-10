@@ -464,8 +464,8 @@ export class Ship {
   }
 
   tryLand(): boolean {
-    if (this.game.assault?.active) {
-      this.game.hud.toast('Stay airborne - Starship Assault in progress', '#70e8ff');
+    if (this.game.assault?.active || this.game.nonnah?.active) {
+      this.game.hud.toast('Stay airborne - mission in progress', '#70e8ff');
       return false;
     }
     if (this.state !== 'flying') return false;
@@ -475,7 +475,7 @@ export class Ship {
     if (this.speed < maxSpd && this.pos.y - Math.max(g.h, WATER_LEVEL) < 45 && g.h > WATER_LEVEL + 0.5 && g.normal.y > 0.9) {
       this.state = 'landing'; this.stateT = 0;
       this.boosting = false;
-      this.game.hud.toast(hg ? `Landing in ${hg.shipName} Hangar\u2026` : 'Landing\u2026');
+      this.game.hud.toast(hg ? `Landing in ${hg.shipName} Hangar...` : 'Landing...');
       return true;
     }
     this.game.hud.toast('Too fast or too high to land (slow down, < 45 m above flat ground)', '#ffb060');
@@ -517,6 +517,8 @@ export class Ship {
     this.game.research.log('ship_destroyed', {});
     if (this.game.assault?.active) {
       this.game.assault.onPlayerDestroyed();
+    } else if (this.game.nonnah?.active) {
+      if (this.occupied) this.game.hud.toast('X-Wing downed - Rogue reinforcement inbound', '#ffd84f');
     } else if (this.occupied) {
       this.game.hud.toast('Ship destroyed - returning to the Skyport', '#ff6060');
     }
@@ -533,7 +535,7 @@ export class Ship {
 
     switch (this.state) {
       case 'destroyed':
-        if (game.assault?.active) return;
+        if (game.assault?.active || game.nonnah?.active) return;
         if (this.stateT > 3) { if (this.occupied) game.forceFoot(); this.resetHome(); }
         return;
       case 'landed':
@@ -707,9 +709,11 @@ export class Ship {
     let aim = this.pos.clone().addScaledVector(this.forward, 250);
     const lead = this.game.assault?.active
       ? this.game.assault.leadPoint(this.pos, this.forward, 560 + this.speed)
-      : this.game.space?.inSpace
-        ? this.game.space.leadPoint(this.pos, this.forward, 560 + this.speed)
-        : this.game.enemies.leadPoint(this.pos, this.forward, 560 + this.speed);
+      : this.game.nonnah?.active
+        ? this.game.nonnah.leadPoint(this.pos, this.forward, 560 + this.speed)
+        : this.game.space?.inSpace
+          ? this.game.space.leadPoint(this.pos, this.forward, 560 + this.speed)
+          : this.game.enemies.leadPoint(this.pos, this.forward, 560 + this.speed);
     if (lead && lead.angle < 0.055) aim = lead.point;
     const dir = aim.sub(muzzle).normalize();
     this.game.bolts.fire(muzzle, dir.multiplyScalar(560 + this.speed), 'player', {

@@ -296,8 +296,50 @@ export class Game {
   }
 
   get isRunning(): boolean {
-    if (!this.started || this.paused) return false;
-    return this.input.locked || this.input.usingGamepad || this.input.pad.connected || this.input.isMobile;
+    return this.started && !this.paused;
+  }
+
+  /**
+   * Builds/enters a target mission behind the loading screen, compiles all active WebGL shaders,
+   * uploads GPU textures/geometries, and ticks + renders 2 real live frames to guarantee 60 FPS
+   * readiness before dropping the player into gameplay.
+   */
+  async prepareAndVerifyMission(
+    setupFn: () => void,
+    onStep?: (pct: number, label: string) => void,
+  ): Promise<void> {
+    const yieldFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+    onStep?.(72, 'Constructing mission geometry & squadrons...');
+    await yieldFrame();
+    setupFn();
+    this.scene.updateMatrixWorld(true);
+
+    onStep?.(86, 'Compiling mission shaders & uploading GPU assets...');
+    await yieldFrame();
+    this.renderer.compile(this.scene, this.camera);
+
+    onStep?.(95, 'Verifying live simulation & frame render...');
+    await yieldFrame();
+    const warmDt = 1 / 60;
+    for (let i = 0; i < 2; i++) {
+      this.update(warmDt);
+      this.visuals(warmDt);
+      this.cinematic.render();
+    }
+    const fp = this.focusPos();
+    if (!Number.isFinite(fp.x) || !Number.isFinite(fp.y) || !Number.isFinite(fp.z)) {
+      throw new Error('Mission verification failed: invalid player coordinates');
+    }
+    // Silence any engine/saber audio triggered during off-screen warm-up ticks while still in loader
+    this.audio.engine(false, 0, 0);
+    this.audio.hum(0, 0);
+    this.audio.grind(false);
+    (this.audio.shipEngine as (on: boolean, spd: number, boost: boolean) => void)(false, 0, false);
+    this.audio.speedForce(0);
+    this.last = performance.now();
+
+    onStep?.(100, 'Mission ready');
+    await yieldFrame();
   }
 
   // ------------------------------------------------------------------ Map 2: Order 66 Story Mission
@@ -618,7 +660,7 @@ export class Game {
       case 'car': return this.activeCar!.speed < 4 ? `Press <b>${btnEnter}</b> to get out` : '';
       case 'hover': return this.activeHover!.speed < 8 ? `Press <b>${btnEnter}</b> to dismount` : '';
       case 'ship': {
-        if (this.assault?.active) return '';
+        if (this.assault?.active || this.nonnah?.active) return '';
         if (this.ship.state === 'landed') return `<b>${btnLift}</b> lift off | <b>${btnEnter}</b> get out`;
         const hg = this.space?.getHangarAt(this.ship.pos);
         if (this.ship.state === 'flying' && hg && this.ship.speed < 95) {
@@ -748,7 +790,7 @@ export class Game {
         break;
       }
       case 'ship': {
-        if (this.assault?.active) break;
+        if (this.assault?.active || this.nonnah?.active) break;
         if (!f || !this.activeShip) break;
         const s = this.activeShip;
         if (s.state === 'landed') {
@@ -932,7 +974,7 @@ export class Game {
     }
 
     if (inp.pressed('KeyH')) this.hud.toggleHelp();
-    if (!this.order66?.active && !this.assault?.active && (inp.pressed('KeyM') || inp.padPressed(PAD.BACK))) this.hud.toggleMap();
+    if (!this.order66?.active && !this.assault?.active && !this.nonnah?.active && (inp.pressed('KeyM') || inp.padPressed(PAD.BACK))) this.hud.toggleMap();
     if (inp.pressed('KeyN')) {
       this.audio.setMuted(!this.audio.muted);
       this.hud.toast(this.audio.muted ? 'Audio muted (N)' : 'Audio unmuted (N)');

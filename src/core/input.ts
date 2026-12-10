@@ -52,6 +52,7 @@ export class Input {
   usingGamepad = false;
   private activeGamepad: Gamepad | null = null;
   private lastTouch: { id: number; x: number; y: number } | null = null;
+  private lastUnlockedMouse: { x: number; y: number } | null = null;
 
   pad = {
     connected: false,
@@ -77,10 +78,29 @@ export class Input {
       this.usingGamepad = false;
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
-    window.addEventListener('blur', () => { this.keys.clear(); this.mouse = [false, false, false]; });
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.mouse = [false, false, false];
+      this.lastUnlockedMouse = null;
+    });
+    canvas.addEventListener('mouseleave', () => {
+      this.lastUnlockedMouse = null;
+    });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    const isGameplayTarget = (t: EventTarget | null): boolean => {
+      if (!this.canvas.classList.contains('activeScene')) return false;
+      if (t === this.canvas) return true;
+      if (t instanceof Element) {
+        return !t.closest('.overlay, #loadingScreen, #bfLoader, button, a, input, select, #bigmap');
+      }
+      return false;
+    };
     window.addEventListener('mousedown', (e) => {
-      if (!this.locked) return;
+      const onGame = isGameplayTarget(e.target);
+      if (!this.locked && !onGame) return;
+      if (!this.locked && onGame && !this.isMobile) {
+        this.requestLock();
+      }
       this.usingGamepad = false;
       if (e.button < 3) { this.mouse[e.button] = true; this.mousePressedFlags[e.button] = true; }
     });
@@ -91,14 +111,30 @@ export class Input {
       }
     });
     window.addEventListener('mousemove', (e) => {
-      if (!this.locked) return;
-      this.mouseDX += e.movementX;
-      this.mouseDY += e.movementY;
-      if (Math.abs(e.movementX) + Math.abs(e.movementY) > 2) this.usingGamepad = false;
+      if (this.locked) {
+        this.mouseDX += e.movementX;
+        this.mouseDY += e.movementY;
+        if (Math.abs(e.movementX) + Math.abs(e.movementY) > 2) this.usingGamepad = false;
+        return;
+      }
+      // Smooth fallback mouse steering over the active game screen before pointer lock is acquired
+      if (isGameplayTarget(e.target) && !this.isMobile) {
+        if (this.lastUnlockedMouse) {
+          const dx = Math.max(-48, Math.min(48, e.clientX - this.lastUnlockedMouse.x));
+          const dy = Math.max(-48, Math.min(48, e.clientY - this.lastUnlockedMouse.y));
+          this.mouseDX += dx;
+          this.mouseDY += dy;
+          if (Math.abs(dx) + Math.abs(dy) > 2) this.usingGamepad = false;
+        }
+        this.lastUnlockedMouse = { x: e.clientX, y: e.clientY };
+      } else {
+        this.lastUnlockedMouse = null;
+      }
     });
     window.addEventListener('wheel', (e) => { this.wheel += Math.sign(e.deltaY); }, { passive: true });
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === this.canvas;
+      this.lastUnlockedMouse = null;
       if (!this.locked) this.mouse = [false, false, false];
     });
 

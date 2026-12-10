@@ -374,13 +374,73 @@
         min-height: 18px;
       }
 
-      /* Full-screen-width bottom lightsaber loading bar (shown only when loading a chosen mission) */
-      #progressWrap {
+      /* Full-screen Mission Loading & Readiness Verification Screen */
+      #loadingScreen {
         display: none;
-        position: fixed; left: 0; right: 0; bottom: max(18px, env(safe-area-inset-bottom));
+        position: fixed; inset: 0;
+        z-index: 45;
+        background-color: #03050a;
+        background-image:
+          linear-gradient(180deg, rgba(3, 6, 14, 0.78) 0%, rgba(3, 6, 14, 0.24) 45%, rgba(3, 6, 14, 0.88) 100%),
+          var(--saber-bg);
+        background-position: center;
+        background-size: cover;
+        background-repeat: no-repeat;
+        pointer-events: auto;
+      }
+      .loadHeader {
+        position: absolute;
+        top: clamp(24px, 5vh, 52px);
+        left: clamp(20px, 4vw, 56px);
+        right: clamp(20px, 4vw, 56px);
+      }
+      .loadSub {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: .18em;
+        text-transform: uppercase;
+        color: #7ee0ff;
+      }
+      .loadTitle {
+        margin-top: 6px;
+        font-size: clamp(22px, 3.2vw, 34px);
+        font-weight: 800;
+        letter-spacing: .14em;
+        text-transform: uppercase;
+        color: #ffffff;
+        text-shadow: 0 2px 16px rgba(0, 0, 0, 0.85);
+      }
+      .loadSteps {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        margin-top: 14px;
+      }
+      .loadStep {
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: .14em;
+        text-transform: uppercase;
+        padding: 4px 9px;
+        border-left: 2px solid rgba(140, 210, 255, 0.24);
+        background: rgba(5, 12, 24, 0.58);
+        color: rgba(186, 220, 252, 0.46);
+      }
+      .loadStep.active {
+        border-left-color: #62ecff;
+        color: #ffffff;
+        background: rgba(24, 72, 112, 0.52);
+      }
+      .loadStep.done {
+        border-left-color: #74f2b8;
+        color: rgba(196, 246, 226, 0.88);
+      }
+
+      /* Full-screen-width bottom lightsaber loading bar */
+      #progressWrap {
+        position: absolute; left: 0; right: 0; bottom: max(18px, env(safe-area-inset-bottom));
         padding: 10px clamp(18px, 3vw, 44px) 12px;
-        background: linear-gradient(180deg, rgba(4, 8, 16, 0) 0%, rgba(4, 8, 16, 0.80) 48%, rgba(4, 8, 16, 0.94) 100%);
-        z-index: 25; pointer-events: none;
+        pointer-events: none;
       }
       .progRow { display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; margin-bottom: 8px; color: #c8e8ff; letter-spacing: .09em; text-transform: uppercase; font-variant-numeric: tabular-nums; }
       .saberBar { display: flex; align-items: center; width: 100%; height: 26px; }
@@ -568,13 +628,25 @@
       </div>
     </div>
 
-    <!-- Lightsaber Loading Bar (shown when loading 3D engine for a selected mission) -->
-    <div id="progressWrap">
-      <div class="progRow"><span id="loading">Loading...</span><span id="progressPct">0%</span></div>
-      <div class="saberBar">
-        <div class="saberHilt"></div>
-        <div class="saberTsuba"></div>
-        <div class="progTrack"><div id="progressFill"></div></div>
+    <!-- Full-Screen Mission Loading & Readiness Verification Screen -->
+    <div id="loadingScreen">
+      <div class="loadHeader">
+        <div class="loadSub" id="loadSub">Preparing Mission</div>
+        <div class="loadTitle" id="loadTitle">Escape Order 42</div>
+        <div class="loadSteps" id="loadSteps">
+          <div class="loadStep active" data-lstep="0">01 Assets</div>
+          <div class="loadStep" data-lstep="1">02 World</div>
+          <div class="loadStep" data-lstep="2">03 Shaders</div>
+          <div class="loadStep" data-lstep="3">04 Ready Check</div>
+        </div>
+      </div>
+      <div id="progressWrap">
+        <div class="progRow"><span id="loading">Loading...</span><span id="progressPct">0%</span></div>
+        <div class="saberBar">
+          <div class="saberHilt"></div>
+          <div class="saberTsuba"></div>
+          <div class="progTrack"><div id="progressFill"></div></div>
+        </div>
       </div>
     </div>
 
@@ -625,10 +697,10 @@
     <script>
       (function () {
         function showErr(msg) {
-          var wrap = document.getElementById('progressWrap');
+          var screen = document.getElementById('loadingScreen');
           var el = document.getElementById('loading');
           var fill = document.getElementById('progressFill');
-          if (wrap) wrap.style.display = 'block';
+          if (screen) screen.style.display = 'block';
           if (el) { el.textContent = 'Error: ' + msg; el.style.color = '#ff7878'; }
           if (fill) { fill.style.background = '#ff5050'; }
         }

@@ -18,8 +18,11 @@ document.documentElement.style.setProperty('--galaxy-bg', `url('${getGalaxyImage
 document.documentElement.style.setProperty('--saber-bg', `url('${assetUrl('icons/saber-bg.jpg')}')`);
 
 const gameCanvas = document.getElementById('game') as HTMLCanvasElement;
+const loadingScreen = document.getElementById('loadingScreen')!;
+const loadSub = document.getElementById('loadSub')!;
+const loadTitle = document.getElementById('loadTitle')!;
+const loadStepEls = Array.from(document.querySelectorAll<HTMLElement>('#loadSteps [data-lstep]'));
 const status = document.getElementById('loading')!;
-const progWrap = document.getElementById('progressWrap')!;
 const progFill = document.getElementById('progressFill')!;
 const progPct = document.getElementById('progressPct')!;
 const versionBadge = document.getElementById('versionBadge');
@@ -81,6 +84,23 @@ function setProgress(pct: number, label: string) {
   progPct.textContent = `${clamped}%`;
   status.textContent = label;
   status.style.color = '#c8e8ff';
+  const activeStep = clamped < 32 ? 0 : clamped < 82 ? 1 : clamped < 94 ? 2 : 3;
+  for (let i = 0; i < loadStepEls.length; i++) {
+    loadStepEls[i].classList.toggle('done', i < activeStep || clamped >= 100);
+    loadStepEls[i].classList.toggle('active', i === activeStep && clamped < 100);
+  }
+}
+
+function showLoadingScreen(title: string, sub: string) {
+  loadTitle.textContent = title;
+  loadSub.textContent = sub;
+  progFill.style.background = '';
+  setProgress(2, 'Initializing mission...');
+  loadingScreen.style.display = 'block';
+}
+
+function hideLoadingScreen() {
+  loadingScreen.style.display = 'none';
 }
 
 function updatePadStatus() {
@@ -536,9 +556,7 @@ selectMenu(0);
 
 const resume = (g: Game) => {
   audio.init();
-  if (!assaultShipPickerOpen && !g.input.isMobile && !g.input.usingGamepad && !g.input.pad.connected) {
-    g.input.requestLock();
-  }
+  hideLoadingScreen();
   gameCanvas.classList.add('activeScene');
   menuOverlay.style.display = 'none';
   galaxyFx.syncVisible();
@@ -546,6 +564,9 @@ const resume = (g: Game) => {
   assaultResult.style.display = 'none';
   g.started = true;
   g.setPaused(false);
+  if (!assaultShipPickerOpen && !g.input.isMobile && !g.input.usingGamepad && !g.input.pad.connected) {
+    g.input.requestLock();
+  }
 };
 
 const renderRespawnPicker = () => {
@@ -644,8 +665,7 @@ async function ensureGame(): Promise<Game | null> {
     try {
       menuOverlay.style.display = 'none';
       galaxyFx.syncVisible();
-      progFill.style.background = '';
-      progWrap.style.display = 'block';
+      loadingScreen.style.display = 'block';
 
       setProgress(4, 'Loading animated character (CC0 glTF)...');
       await loadAvatarAssets(assetUrl('assets/ual/AnimationLibrary_Godot_Standard.gltf'), (r) => {
@@ -668,7 +688,9 @@ async function ensureGame(): Promise<Game | null> {
         console.warn('V5R load fallback:', e);
       }
 
-      const g = await Game.create(gameCanvas, setProgress, audio);
+      const g = await Game.create(gameCanvas, (p, lbl) => {
+        setProgress(32 + Math.round((p / 100) * 36), lbl);
+      }, audio);
       (audio as unknown as { loadFotgSfx?: (base: string) => Promise<void> }).loadFotgSfx?.(assetUrl('assets/fotg/sfx/')).catch(() => {});
 
       // Apply any options configured in the menu prior to engine boot
@@ -757,9 +779,9 @@ async function ensureGame(): Promise<Game | null> {
       game = g;
       (window as unknown as { game: Game }).game = g;
       g.start();
-      progWrap.style.display = 'none';
       return g;
     } catch (err) {
+      loadingScreen.style.display = 'block';
       status.textContent = 'Failed to load: ' + ((err as Error)?.message ?? String(err));
       status.style.color = '#ff7878';
       progFill.style.background = '#ff5050';
@@ -774,8 +796,18 @@ async function ensureGame(): Promise<Game | null> {
 
 (window as unknown as { ensureGame: typeof ensureGame }).ensureGame = ensureGame;
 
-/** Load engine on first launch, then play 2005 Battlefront Galaxy -> Planet -> Location zoom & beeps! */
-const launchWithBattlefrontZoom = async (dest: BattlefrontDestId, setupLevel: (g: Game) => void) => {
+/**
+ * Full verified loading screen pipeline:
+ * 1) Displays the Lightsaber Mission Loading Screen (0% -> 100%)
+ * 2) Loads 3D engine if needed, builds the mission, compiles WebGL shaders, and pre-renders 2 live frames
+ * 3) Runs the smooth 60 FPS Battlefront Galaxy -> Planet -> Location zoom and deploys directly into live gameplay!
+ */
+const launchWithBattlefrontZoom = async (
+  dest: BattlefrontDestId,
+  setupLevel: (g: Game) => void,
+  title = 'Deploying Mission',
+  sub = 'Preparing Theater',
+) => {
   audio.init();
   menuOverlay.style.display = 'none';
   galaxyFx.syncVisible();
@@ -784,17 +816,27 @@ const launchWithBattlefrontZoom = async (dest: BattlefrontDestId, setupLevel: (g
   assaultShipPickerOpen = false;
   assaultShipPicker.style.display = 'none';
   gameCanvas.classList.remove('activeScene');
+  showLoadingScreen(title, sub);
 
   const g = await ensureGame();
   if (!g) return;
 
-  g.setPaused(true);
+  try {
+    g.setPaused(true);
+    await g.prepareAndVerifyMission(() => setupLevel(g), setProgress);
+  } catch (err) {
+    status.textContent = 'Mission setup failed: ' + ((err as Error)?.message ?? String(err));
+    status.style.color = '#ff7878';
+    progFill.style.background = '#ff5050';
+    console.error(err);
+    return;
+  }
+
+  hideLoadingScreen();
   bfLoader.play(
     dest,
     audio,
-    () => {
-      setupLevel(g);
-    },
+    () => {},
     () => {
       resume(g);
     },
@@ -802,10 +844,17 @@ const launchWithBattlefrontZoom = async (dest: BattlefrontDestId, setupLevel: (g
 };
 
 const launchAssault = () => {
+  const mapMeta = ASSAULT_MAPS.find((m) => m.id === selectedMap) ?? ASSAULT_MAPS[0];
+  const eraMeta = ASSAULT_ERAS.find((e) => e.id === selectedEra) ?? ASSAULT_ERAS[0];
   setView('main');
-  void launchWithBattlefrontZoom(selectedMap, (g) => {
-    g.startStarshipAssault(selectedMap, selectedFaction, selectedShip, selectedEra);
-  });
+  void launchWithBattlefrontZoom(
+    selectedMap,
+    (g) => {
+      g.startStarshipAssault(selectedMap, selectedFaction, selectedShip, selectedEra);
+    },
+    mapMeta.name,
+    `Starship Assault / ${eraMeta.name}`,
+  );
 };
 
 saBackBtn.addEventListener('click', (e) => {
@@ -828,31 +877,54 @@ const runAction = (act: string) => {
   if (act === 'view:options') { setView('options'); return; }
   if (act === 'view:debug') { setView('debug'); return; }
   if (act === 'level:nonnah') {
-    void launchWithBattlefrontZoom('nonnah', (g) => g.startNonnah());
+    void launchWithBattlefrontZoom(
+      'nonnah',
+      (g) => g.startNonnah(),
+      'The Search for the Nonnah',
+      'Rogue Squadron / Mission 02: Barkhesh',
+    );
     return;
   }
   if (act === 'level:o66_continue') {
     const saved = Order66Mission.getSavedCheckpoint();
     const dest: BattlefrontDestId = saved && saved.act >= 5 ? 'icemoon' : 'order66';
-    void launchWithBattlefrontZoom(dest, (g) => g.startOrder66Mission(true));
+    void launchWithBattlefrontZoom(
+      dest,
+      (g) => g.startOrder66Mission(true),
+      'Order 66',
+      saved ? `Continuing Checkpoint / Act ${saved.act}` : 'Story Campaign',
+    );
     return;
   }
   if (act === 'level:o66_new') {
-    void launchWithBattlefrontZoom('order66', (g) => g.startOrder66Mission(false));
+    void launchWithBattlefrontZoom(
+      'order66',
+      (g) => g.startOrder66Mission(false),
+      'Order 66',
+      'Story Campaign / Act 1: Jedi Temple',
+    );
     return;
   }
   if (act === 'level:meridian') {
-    void launchWithBattlefrontZoom('meridian', (g) => {
-      if (g.order66?.active || g.assault?.active || g.nonnah?.active) g.returnToMeridianIsle();
-    });
+    void launchWithBattlefrontZoom(
+      'meridian',
+      (g) => {
+        if (g.order66?.active || g.assault?.active || g.nonnah?.active) g.returnToMeridianIsle();
+      },
+      'Meridian Isle',
+      'Open World Sandbox',
+    );
     return;
   }
   if (act.startsWith('spawn:')) {
     void (async () => {
+      showLoadingScreen('Meridian Isle', 'Spawning Vehicle');
       const g = await ensureGame();
       if (!g) return;
-      if (!g.started) g.started = true;
-      g.spawnNear(act.slice(6) as SpawnKind);
+      await g.prepareAndVerifyMission(() => {
+        if (!g.started) g.started = true;
+        g.spawnNear(act.slice(6) as SpawnKind);
+      }, setProgress);
       resume(g);
     })();
     return;
@@ -860,16 +932,26 @@ const runAction = (act: string) => {
   if (act.startsWith('tp:')) {
     const zone = act.slice(3) as TeleportZone;
     if (zone === 'space') {
-      void launchWithBattlefrontZoom('coruscant', (g) => {
-        if (!g.started) g.started = true;
-        g.teleportTo('space');
-      });
+      void launchWithBattlefrontZoom(
+        'coruscant',
+        (g) => {
+          if (!g.started) g.started = true;
+          g.teleportTo('space');
+        },
+        'Meridian Orbit',
+        'Capital Ship Fleet Battle',
+      );
     } else {
-      void launchWithBattlefrontZoom('meridian', (g) => {
-        if (!g.started) g.started = true;
-        if (g.order66?.active || g.assault?.active || g.nonnah?.active) g.returnToMeridianIsle();
-        g.teleportTo(zone);
-      });
+      void launchWithBattlefrontZoom(
+        'meridian',
+        (g) => {
+          if (!g.started) g.started = true;
+          if (g.order66?.active || g.assault?.active || g.nonnah?.active) g.returnToMeridianIsle();
+          g.teleportTo(zone);
+        },
+        'Meridian Isle',
+        `Fast Travel / ${zone.toUpperCase()}`,
+      );
     }
     return;
   }
@@ -957,8 +1039,10 @@ const runAction = (act: string) => {
   }
   if (act === 'help') {
     void (async () => {
+      showLoadingScreen('Meridian Isle', 'Controls Reference');
       const g = await ensureGame();
       if (!g) return;
+      await g.prepareAndVerifyMission(() => {}, setProgress);
       resume(g);
       g.hud.toggleHelp(true);
     })();
@@ -966,8 +1050,10 @@ const runAction = (act: string) => {
   }
   if (act === 'map') {
     void (async () => {
+      showLoadingScreen('Meridian Isle', 'Fast-Travel Map');
       const g = await ensureGame();
       if (!g) return;
+      await g.prepareAndVerifyMission(() => {}, setProgress);
       resume(g);
       g.hud.toggleMap();
     })();
@@ -1055,13 +1141,28 @@ requestAnimationFrame(preMenuTick);
 
 mcReplayBtn.addEventListener('click', () => {
   if (game?.nonnah?.active) {
-    void launchWithBattlefrontZoom('nonnah', (g) => g.startNonnah());
+    void launchWithBattlefrontZoom(
+      'nonnah',
+      (g) => g.startNonnah(),
+      'The Search for the Nonnah',
+      'Rogue Squadron / Mission 02: Barkhesh',
+    );
   } else {
-    void launchWithBattlefrontZoom('order66', (g) => g.startOrder66Mission(false));
+    void launchWithBattlefrontZoom(
+      'order66',
+      (g) => g.startOrder66Mission(false),
+      'Order 66',
+      'Story Campaign / Act 1: Jedi Temple',
+    );
   }
 });
 mcReturnBtn.addEventListener('click', () => {
-  void launchWithBattlefrontZoom('meridian', (g) => g.returnToMeridianIsle());
+  void launchWithBattlefrontZoom(
+    'meridian',
+    (g) => g.returnToMeridianIsle(),
+    'Meridian Isle',
+    'Open World Sandbox',
+  );
 });
 arReplayBtn.addEventListener('click', () => { launchAssault(); });
 arChangeBtn.addEventListener('click', () => {
