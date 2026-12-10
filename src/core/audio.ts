@@ -4,6 +4,7 @@ const FOTG_SFX_KEYS = [
   'xwing_laser',
   'awing_laser',
   'heavy_laser',
+  'yt1300_laser',
   'tie_laser',
   'tie_laser2',
   'blaster1',
@@ -1169,6 +1170,16 @@ export class Audio {
     this.noise(this.brownBuf, 580, 110, 1.25, 0.42, 0.22, at, 'lowpass', 0.002, 0, this.crunchCurve, refDist);
     this.noise(this.pinkBuf, 940, 220, 1.8, 0.28, 0.22, at, 'bandpass', 0.002, 0, this.crunchCurve, refDist);
     this.noise(this.crackleBuf, 1950, 720, 1.8, 0.22, 0.048, at, 'bandpass', 0.001, 0, this.crunchCurve, refDist);
+  }
+
+  /** Authentic Millennium Falcon / Corellian YT-1300 CEC AG-2G Quad Laser Cannon blast. */
+  yt1300Laser(at?: THREE.Vector3) {
+    if (!this.ctx) return;
+    if (this.sfxBufs.has('yt1300_laser')) {
+      if (!this.gate('yt1300Laser', 0.045)) return;
+      if (this.playSample('yt1300_laser', 0.56, 1.0, at, 85)) return;
+    }
+    this.heavyLaser(at);
   }
 
   /** Capital-ship / defense-tower turbolaser battery fire (falls back to `heavyLaser`). */

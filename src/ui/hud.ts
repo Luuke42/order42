@@ -355,9 +355,20 @@ export class HUD {
 
     const inAssault = !!game.assault?.active;
     const inNonnah = !!game.nonnah?.active;
-    const inSpace = !inAssault && !inNonnah && !!game.space?.inSpace;
-    const area = inSpace || inAssault || inNonnah ? null : NAMED_AREAS.find((a) => Math.hypot(pos.x - a.x, pos.z - a.z) < a.r);
-    this.zone = inAssault ? game.assault.getStatus().mapName : inNonnah ? 'Barkhesh Canyon' : inSpace ? 'Meridian Orbit' : area ? area.name : 'Meridian Isle';
+    const inPodrace = !!game.podrace?.active;
+    const inSpace = !inAssault && !inNonnah && !inPodrace && !!game.space?.inSpace;
+    const area = inSpace || inAssault || inNonnah || inPodrace ? null : NAMED_AREAS.find((a) => Math.hypot(pos.x - a.x, pos.z - a.z) < a.r);
+    this.zone = inAssault
+      ? game.assault.getStatus().mapName
+      : inNonnah
+        ? 'Barkhesh Canyon'
+        : inPodrace
+          ? 'Tatooine / Boonta Eve'
+          : inSpace
+            ? 'Meridian Orbit'
+            : area
+              ? area.name
+              : 'Meridian Isle';
     this.set('zoneName', this.zone);
     const skMode = (game.skate as unknown as { controlScheme?: string }).controlScheme === 'skate3' ? 'Skate 3' : 'Skater XL';
     const modeNames = {
@@ -380,8 +391,8 @@ export class HUD {
     const taken = game.world.shards.filter((s) => s.taken).length;
     this.set('shards', `Shards ${taken}/${game.world.shards.length}`);
 
-    // Vitals (hidden in starfighters because shield & hull gauges sit around the center reticle)
-    this.show('vitals', mode !== 'ship' && !inAssault && !inNonnah);
+    // Vitals (hidden in starfighters & podrace because vehicle telemetry is shown instead)
+    this.show('vitals', mode !== 'ship' && !inAssault && !inNonnah && !inPodrace);
     if (mode !== 'ship') {
       this.set('vitalsLabel', 'HEALTH');
       (this.el['hp'] as HTMLElement).style.width = `${p.health}%`;
@@ -500,11 +511,45 @@ export class HUD {
       this.show('assaultRespawn', false);
     }
 
-    this.show('mapwrap', !inO66 && !inAssault && !inNonnah);
-    if (this.el['mbBoard']) this.el['mbBoard'].style.display = (inO66 || inAssault || inNonnah) ? 'none' : '';
-    if (this.el['mbMap']) this.el['mbMap'].style.display = (inO66 || inAssault || inNonnah) ? 'none' : '';
-    this.show('missionObj', inO66 || inNonnah);
-    if (inNonnah && game.nonnah) {
+    this.show('mapwrap', !inO66 && !inAssault && !inNonnah && !inPodrace);
+    if (this.el['mbBoard']) this.el['mbBoard'].style.display = (inO66 || inAssault || inNonnah || inPodrace) ? 'none' : '';
+    if (this.el['mbMap']) this.el['mbMap'].style.display = (inO66 || inAssault || inNonnah || inPodrace) ? 'none' : '';
+    this.show('missionObj', inO66 || inNonnah || inPodrace);
+    if (inPodrace && game.podrace) {
+      const pst = game.podrace.getStatus();
+      const ord = pst.place === 1 ? '1ST' : pst.place === 2 ? '2ND' : pst.place === 3 ? '3RD' : '4TH';
+      const timeStr = game.podrace.formatTime(pst.elapsed);
+      this.set('zoneName', `Tatooine / ${pst.sectorName}`);
+      this.el['missionObj'].style.left = 'auto';
+      this.el['missionObj'].style.right = 'max(10px,env(safe-area-inset-right))';
+      this.el['missionObj'].style.top = 'max(10px,env(safe-area-inset-top))';
+      const rowsHtml = pst.standings.map((r) => {
+        const gapStr = r.finished
+          ? game.podrace.formatTime(r.finishTime)
+          : r.isPlayer
+            ? `${Math.round(r.progressPct)}%`
+            : `${r.gapMeters >= 0 ? '+' : ''}${r.gapMeters} m`;
+        const wgt = r.isPlayer ? 'font-weight:800;color:#ffffff' : 'opacity:0.86';
+        return `<div style="display:flex;justify-content:space-between;gap:14px;font-size:10.5px;${wgt}"><span style="color:${r.accent}">${r.place}. ${r.name}</span><span>${gapStr}</span></div>`;
+      }).join('');
+      const cdHtml = pst.countdown > 0
+        ? `<div style="margin-top:6px;padding:4px 8px;background:rgba(255,70,40,0.22);border:1px solid #ff6848;color:#ffd8a8;font-weight:800;text-align:center;letter-spacing:.14em">START IN ${Math.ceil(pst.countdown)}</div>`
+        : pst.goFlashT > 0
+          ? `<div style="margin-top:6px;padding:4px 8px;background:rgba(60,245,130,0.22);border:1px solid #58f59a;color:#9effc4;font-weight:800;text-align:center;letter-spacing:.18em">GO!</div>`
+          : '';
+      this.set(
+        'missionObj',
+        `<div class="mTag">BOONTA EVE CLASSIC / ${pst.sectorName}</div>` +
+        `<div class="mTitle" style="display:flex;justify-content:space-between;align-items:baseline;gap:16px">` +
+        `<span style="color:${pst.place === 1 ? '#5ef59a' : '#ffd868'}">${ord} / ${pst.totalRacers}</span>` +
+        `<span style="font-variant-numeric:tabular-nums">${timeStr}</span></div>` +
+        `<div style="height:5px;background:rgba(255,255,255,0.12);margin:6px 0 7px;overflow:hidden">` +
+        `<div style="height:100%;width:${pst.progressPct.toFixed(1)}%;background:linear-gradient(90deg,#ff9c38,#ffe478)"></div></div>` +
+        `<div class="mDetail" style="display:flex;flex-direction:column;gap:2px">${rowsHtml}</div>${cdHtml}`,
+        true,
+      );
+      this.show('waypoint', false);
+    } else if (inNonnah && game.nonnah) {
       const obj = game.nonnah.getObjective();
       this.set('zoneName', 'Barkhesh / The Search for the Nonnah');
       this.el['missionObj'].style.left = 'auto';
@@ -579,8 +624,8 @@ export class HUD {
       if (m === 'ship') {
         const isFirespray = this.game.ship?.variant === 'firespray';
         return isFirespray
-          ? 'LS throttle/roll | RS pitch/yaw | LT zoom | LB seismic charge | RB rockets | RT lasers | R3 cockpit | L3 hide UI'
-          : 'LS throttle/roll | RS pitch/yaw | LT zoom | LB boost | RB rockets | RT lasers | Left S-foils | R3 cockpit | L3 hide UI';
+          ? 'LS throttle/roll | RS pitch/yaw | LT zoom | LB seismic charge | RB rockets | RT lasers | R3 camera | L3 hide UI'
+          : 'LS throttle/roll | RS pitch/yaw | LT zoom | LB boost | RB rockets | RT lasers | Left S-foils | R3 camera | L3 hide UI';
       }
       return this.game.player.saberOn
         ? 'Square/X attack | L2 block+zoom | R3 stance | L1/R1 Force | R2 cast | Circle roll | L3 hide UI | Options menu'
@@ -597,8 +642,8 @@ export class HUD {
     if (m === 'ship') {
       const isFirespray = this.game.ship?.variant === 'firespray';
       return isFirespray
-        ? 'Space lift off | Mouse steer | A/D roll | W/S throttle | RMB zoom | Shift seismic | E rockets | C cockpit | J hide UI'
-        : 'Space lift off | Mouse steer | A/D roll | W/S throttle | RMB zoom | Shift boost | E rockets | X S-foils | C cockpit | J hide UI';
+        ? 'Space lift off | Mouse steer | A/D roll | W/S throttle | RMB zoom | Shift seismic | E rockets | C camera | J hide UI'
+        : 'Space lift off | Mouse steer | A/D roll | W/S throttle | RMB zoom | Shift boost | E rockets | X S-foils | C camera | J hide UI';
     }
     return 'LMB attack (3-hit dir combo) | RMB block+zoom | Wheel stance | Q/E Force | F/V cast | Ctrl Flash | J hide UI | Esc menu';
   }
@@ -654,7 +699,7 @@ export class HUD {
     this.set('vehicle', `<span class="gear" style="font-size:18px;color:${hv.kind === 'podracer' ? '#ff80ff' : '#5ff0ff'}">${hv.kind === 'podracer' ? 'POD' : 'BIKE'}</span><div class="big">${kmh}<span style="font-size:14px"> km/h</span></div>
       <div style="font-size:11px;margin-top:4px">BOOST${hv.boosting ? ' / ACTIVE' : ''}</div><div class="bar"><i style="width:${Math.round(hv.boost)}%;background:#5ff0ff"></i></div>
       ${podExtra}
-      ${lap.idx >= 0 ? `<div style="margin-top:6px;font-size:13px">Lap ${lap.count + 1} ${lap.active ? fmt(cur) : 'cross the line'} ${lap.valid ? '' : '<span style="color:#ff6060">INVALID</span>'} ${delta}<br>Last ${fmt(lap.last)} | Best <span style="color:#c08cff">${fmt(lap.best)}</span></div>` : '<div style="font-size:11px;opacity:.7;margin-top:4px">Race on Meridian Ring for lap timing</div>'}`, true);
+      ${this.game.podrace?.active ? '<div style="font-size:11px;opacity:.78;margin-top:4px;color:#ffd88a">Boonta Eve Classic / 9.8 km Circuit</div>' : lap.idx >= 0 ? `<div style="margin-top:6px;font-size:13px">Lap ${lap.count + 1} ${lap.active ? fmt(cur) : 'cross the line'} ${lap.valid ? '' : '<span style="color:#ff6060">INVALID</span>'} ${delta}<br>Last ${fmt(lap.last)} | Best <span style="color:#c08cff">${fmt(lap.best)}</span></div>` : '<div style="font-size:11px;opacity:.7;margin-top:4px">Race on Meridian Ring for lap timing</div>'}`, true);
   }
 
   private shipPanel() {

@@ -187,7 +187,7 @@ abstract class HoverBase implements HoverCraft {
 
   protected surfaceHeightAt(x: number, z: number, fromY: number): number {
     const g = this.game.phys.ground(x, z, fromY, _g);
-    return Math.max(g.h, WATER_LEVEL);
+    return this.game.phys.suppressIsland ? g.h : Math.max(g.h, WATER_LEVEL);
   }
 
   reset(x: number, z: number, yaw: number): void {
@@ -229,6 +229,13 @@ abstract class HoverBase implements HoverCraft {
   }
 
   protected resetToTrack(): void {
+    const podrace = (this.game as unknown as {
+      podrace?: { active: boolean; respawnPlayerOnTrack: (craft: HoverCraft) => void };
+    }).podrace;
+    if (podrace?.active) {
+      podrace.respawnPlayerOnTrack(this);
+      return;
+    }
     const t = this.game.terrain.track;
     let best = 1e9;
     let bi = -1;
@@ -394,9 +401,23 @@ abstract class HoverBase implements HoverCraft {
     vLat = this.vel.x * nlx + this.vel.z * nlz;
 
     // Thrust, airbrake, reverse & drag
-    const surf = this.game.terrain.surfaceAt(this.pos.x, this.pos.z);
+    const podraceLock = !!(this.game as unknown as {
+      podrace?: { active: boolean; isCountdownLocked: () => boolean };
+    }).podrace?.isCountdownLocked?.();
+    if (podraceLock) {
+      this.vel.set(0, 0, 0);
+      this.yawRate = 0;
+      const gHitLock = phys.ground(this.pos.x, this.pos.z, this.pos.y + 2.4, _g);
+      this.pos.y = gHitLock.h + cfg.hoverHeight;
+      this.vy = 0;
+      this.airborne = false;
+      return;
+    }
+
+    const surf = phys.suppressIsland ? Surface.Sand : this.game.terrain.surfaceAt(this.pos.x, this.pos.z);
     const overWater =
-      surf === Surface.Water || this.game.terrain.heightAt(this.pos.x, this.pos.z) < WATER_LEVEL;
+      !phys.suppressIsland &&
+      (surf === Surface.Water || this.game.terrain.heightAt(this.pos.x, this.pos.z) < WATER_LEVEL);
     const topMult = overWater ? 0.97 : 1.0;
 
     let accelLong = 0;
@@ -459,8 +480,8 @@ abstract class HoverBase implements HoverCraft {
 
     // Repulsorlift spring-damper vertical hover over terrain & water
     const gHit = phys.ground(this.pos.x, this.pos.z, this.pos.y + 2.4, _g);
-    const isWater = gHit.h < WATER_LEVEL;
-    const surfH = Math.max(gHit.h, WATER_LEVEL);
+    const isWater = !phys.suppressIsland && gHit.h < WATER_LEVEL;
+    const surfH = phys.suppressIsland ? gHit.h : Math.max(gHit.h, WATER_LEVEL);
     const targetY = surfH + cfg.hoverHeight;
     const clearance = this.pos.y - surfH;
     const wasAirborne = this.airborne;
@@ -515,8 +536,9 @@ abstract class HoverBase implements HoverCraft {
     this.collideWalls(inp);
 
     // World bounds
-    this.pos.x = clamp(this.pos.x, -1350, 1350);
-    this.pos.z = clamp(this.pos.z, -1350, 1350);
+    const worldLim = phys.suppressIsland ? 4800 : 1350;
+    this.pos.x = clamp(this.pos.x, -worldLim, worldLim);
+    this.pos.z = clamp(this.pos.z, -worldLim, worldLim);
 
     // Subtle continuous haptic feedback (boost roar, airbrake carve, curbs)
     if (this.occupied && this.rumbleCD <= 0) {

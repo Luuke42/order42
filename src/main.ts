@@ -1,4 +1,4 @@
-import { Game, GraphicsMode, SpawnKind, TeleportZone } from './game';
+import { Game, GraphicsMode, ShipCamMode, SpawnKind, TeleportZone } from './game';
 import { Audio } from './core/audio';
 import { assetUrl } from './core/assetUrl';
 import { loadAvatarAssets } from './entities/avatar';
@@ -158,7 +158,7 @@ try {
 const pendingOpts = {
   graphicsMode: savedGfx,
   invertFlightY: true,
-  cockpitView: false,
+  shipCamMode: 'standard' as ShipCamMode,
   touchControlsMode: 'auto' as 'auto' | 'on' | 'off',
   skateScheme: 'skaterxl' as 'skaterxl' | 'skate3',
 };
@@ -452,6 +452,7 @@ saSteps.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => {
 
 const focusForMenuAct = (act?: string): GalaxyFocusId => {
   if (act === 'view:assault') return 'assault';
+  if (act === 'level:podrace') return 'tatooine';
   if (act === 'level:nonnah') return 'nonnah';
   if (act === 'level:o66_new' || act === 'level:o66_continue') return 'order66';
   if (act === 'level:meridian') return 'meridian';
@@ -679,6 +680,7 @@ if (isMobileDevice && btnFullscreen) {
 const syncMenuLabels = () => {
   const inO66 = !!game?.order66?.active;
   const inAssault = !!game?.assault?.active;
+  const inPodrace = !!game?.podrace?.active;
   const isStarted = !!game?.started;
   menuOverlay.classList.toggle('titleScreen', !isStarted);
   btnResume.style.display = isStarted ? 'flex' : 'none';
@@ -686,7 +688,7 @@ const syncMenuLabels = () => {
     const canSwitch = inAssault && !game?.assault.getStatus().winner;
     btnAssaultSwitchShip.style.display = canSwitch ? 'flex' : 'none';
   }
-  sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inAssault) ? 'none' : ''; });
+  sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inAssault || inPodrace) ? 'none' : ''; });
 
   const saved = Order66Mission.getSavedCheckpoint();
   if (saved && saved.cp > 0) {
@@ -729,11 +731,10 @@ const syncMenuLabels = () => {
       : 'Flight Pitch <span class="key">Normal</span>';
   }
 
-  const cock = game ? game.cockpitView : pendingOpts.cockpitView;
+  const camMode = game ? game.shipCamMode : pendingOpts.shipCamMode;
   if (btnCockpitCam) {
-    btnCockpitCam.innerHTML = cock
-      ? 'Starship View <span class="key">Cockpit</span>'
-      : 'Starship View <span class="key">Third-Person</span>';
+    const camLabel = camMode === 'cockpit' ? 'Cockpit' : camMode === 'close' ? 'Close' : 'Standard';
+    btnCockpitCam.innerHTML = `Starship View <span class="key">${camLabel}</span>`;
   }
 
   const touchM = game ? game.input.touchControlsMode : pendingOpts.touchControlsMode;
@@ -977,7 +978,7 @@ async function ensureGame(): Promise<Game | null> {
       // Apply any options configured in the menu prior to engine boot
       g.setGraphicsMode(pendingOpts.graphicsMode);
       g.invertFlightY = pendingOpts.invertFlightY;
-      g.cockpitView = pendingOpts.cockpitView;
+      g.shipCamMode = pendingOpts.shipCamMode;
       g.input.touchControlsMode = pendingOpts.touchControlsMode;
       const sk = g.skate as unknown as { controlScheme?: string; toggleControlScheme?: () => void };
       if (pendingOpts.skateScheme === 'skate3' && sk.controlScheme !== 'skate3') {
@@ -1008,6 +1009,25 @@ async function ensureGame(): Promise<Game | null> {
           if (mcDesc) mcDesc.textContent = 'You escaped the Burning Jedi Temple, fought through the city, jungle, and orbital fleet battle, and recovered the Holocron on the Ice Moon.';
           mcReplayBtn.textContent = 'Replay Order 66';
         }
+        missionComplete.style.display = 'flex';
+      };
+      g.onPodraceFinish = (pst) => {
+        g.input.exitLock();
+        const mcSub = document.getElementById('mcSub');
+        const mcTitle = document.getElementById('mcTitle');
+        const mcDesc = document.getElementById('mcDesc');
+        const ord = pst.place === 1 ? '1st Place' : pst.place === 2 ? '2nd Place' : pst.place === 3 ? '3rd Place' : '4th Place';
+        if (mcSub) mcSub.textContent = 'Tatooine / Boonta Eve Classic';
+        if (mcTitle) {
+          mcTitle.textContent = pst.place === 1 ? 'Boonta Eve Champion!' : `${ord} Finish`;
+        }
+        if (mcDesc) {
+          const summary = pst.standings
+            .map((r) => `${r.place}. ${r.name} (${r.finished ? g.podrace.formatTime(r.finishTime) : `${Math.round(r.progressPct)}%`})`)
+            .join(' | ');
+          mcDesc.textContent = `Official Boonta Eve circuit time: ${g.podrace.formatTime(pst.finishTime)}. Standings: ${summary}`;
+        }
+        mcReplayBtn.textContent = 'Race Again';
         missionComplete.style.display = 'flex';
       };
       g.onAssaultRespawnReady = (st: AssaultStatus) => {
@@ -1175,6 +1195,15 @@ const runAction = (act: string) => {
   if (act === 'view:assault') { setView('assault'); return; }
   if (act === 'view:options') { setView('options'); return; }
   if (act === 'view:debug') { setView('debug'); return; }
+  if (act === 'level:podrace') {
+    void launchWithBattlefrontZoom(
+      'tatooine',
+      (g) => g.startTatooinePodrace(),
+      'Tatooine Podrace',
+      'Boonta Eve Classic / 4 Podracers',
+    );
+    return;
+  }
   if (act === 'level:nonnah') {
     void launchWithBattlefrontZoom(
       'nonnah',
@@ -1208,7 +1237,7 @@ const runAction = (act: string) => {
     void launchWithBattlefrontZoom(
       'meridian',
       (g) => {
-        if (g.order66?.active || g.assault?.active || g.nonnah?.active) g.returnToMeridianIsle();
+        if (g.order66?.active || g.assault?.active || g.nonnah?.active || g.podrace?.active) g.returnToMeridianIsle();
       },
       'Meridian Isle',
       'Open World Sandbox',
@@ -1245,7 +1274,7 @@ const runAction = (act: string) => {
         'meridian',
         (g) => {
           if (!g.started) g.started = true;
-          if (g.order66?.active || g.assault?.active || g.nonnah?.active) g.returnToMeridianIsle();
+          if (g.order66?.active || g.assault?.active || g.nonnah?.active || g.podrace?.active) g.returnToMeridianIsle();
           g.teleportTo(zone);
         },
         'Meridian Isle',
@@ -1298,10 +1327,13 @@ const runAction = (act: string) => {
     return;
   }
   if (act === 'cockpitCam') {
-    pendingOpts.cockpitView = !(game ? game.cockpitView : pendingOpts.cockpitView);
+    const next: ShipCamMode = game
+      ? game.cycleShipCamMode()
+      : (pendingOpts.shipCamMode === 'standard' ? 'close' : pendingOpts.shipCamMode === 'close' ? 'cockpit' : 'standard');
+    pendingOpts.shipCamMode = next;
     if (game) {
-      game.cockpitView = pendingOpts.cockpitView;
-      game.hud.toast(game.cockpitView ? 'Starship view: Cockpit (C / R3)' : 'Starship view: Third-Person (C / R3)', '#88dcff');
+      const label = next === 'cockpit' ? 'Cockpit' : next === 'close' ? 'Close' : 'Standard';
+      game.hud.toast(`Starship view: ${label} (C / R3)`, '#88dcff');
     }
     syncMenuLabels();
     return;
@@ -1455,7 +1487,14 @@ const preMenuTick = (now: number) => {
 requestAnimationFrame(preMenuTick);
 
 mcReplayBtn.addEventListener('click', () => {
-  if (game?.nonnah?.active) {
+  if (game?.podrace?.active) {
+    void launchWithBattlefrontZoom(
+      'tatooine',
+      (g) => g.startTatooinePodrace(),
+      'Tatooine Podrace',
+      'Boonta Eve Classic / 4 Podracers',
+    );
+  } else if (game?.nonnah?.active) {
     void launchWithBattlefrontZoom(
       'nonnah',
       (g) => g.startNonnah(),

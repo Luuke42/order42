@@ -22,12 +22,14 @@ import { Duelist, EnemyManager } from './ai/enemies';
 import { Order66Mission } from './missions/order66';
 import { NonnahMission } from './missions/nonnah';
 import { AssaultEra, AssaultFaction, AssaultMapId, AssaultStatus, StarshipAssaultMode } from './modes/starshipAssault';
+import { PodraceStatus, TatooinePodraceMode } from './modes/tatooinePodrace';
 import { HUD } from './ui/hud';
 import { ResearchLog } from './research/events';
 
 export type SpawnKind = 'car' | 'ship' | 'awing' | 'tie_interceptor' | 'ywing' | 'tie_bomber' | 'arc170' | 'speeder' | 'podracer';
 export type TeleportZone = 'skatepark' | 'circuit' | 'skyport' | 'temple' | 'space';
 export type GraphicsMode = 'auto' | 'performance' | 'quality';
+export type ShipCamMode = 'standard' | 'close' | 'cockpit';
 
 const FIXED = 1 / 120;
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _v = new THREE.Vector3();
@@ -65,8 +67,15 @@ export class Game {
   order66!: Order66Mission;
   nonnah!: NonnahMission;
   assault!: StarshipAssaultMode;
+  podrace!: TatooinePodraceMode;
   invertFlightY = true;
-  cockpitView = false;
+  shipCamMode: ShipCamMode = 'standard';
+  get cockpitView(): boolean { return this.shipCamMode === 'cockpit'; }
+  set cockpitView(v: boolean) { this.shipCamMode = v ? 'cockpit' : 'standard'; }
+  cycleShipCamMode(): ShipCamMode {
+    this.shipCamMode = this.shipCamMode === 'standard' ? 'close' : this.shipCamMode === 'close' ? 'cockpit' : 'standard';
+    return this.shipCamMode;
+  }
   graphicsMode: GraphicsMode = 'auto';
   perfTier = 3; // 0=Turbo, 1=Performance, 2=Balanced, 3=Quality
   fps = 60;
@@ -81,6 +90,7 @@ export class Game {
   onPauseNav?: (dir: number, confirm: boolean, cancel: boolean) => void;
   onStartRequest?: () => void;
   onMissionComplete?: () => void;
+  onPodraceFinish?: (status: PodraceStatus) => void;
   onAssaultEnd?: (status: AssaultStatus) => void;
   onAssaultRespawnReady?: (status: AssaultStatus) => void;
   onAssaultRespawnNav?: (dir: number, confirm: boolean) => void;
@@ -148,6 +158,7 @@ export class Game {
     this.enemies = new EnemyManager(this);
     this.space = new SpaceSector(this);
     this.phys.hangarFloorHook = (x, z, fromY) => {
+      if (this.assault?.active || this.nonnah?.active || this.podrace?.active || !this.space?.group.visible) return null;
       const sp = this.space as unknown as { hangarFloorAt?: (x: number, z: number, fromY: number) => number | null };
       return sp?.hangarFloorAt?.(x, z, fromY) ?? null;
     };
@@ -156,6 +167,8 @@ export class Game {
     this.nonnah = new NonnahMission(this);
     this.assault = new StarshipAssaultMode(this);
     this.assault.onMatchEnd = (st) => this.onAssaultEnd?.(st);
+    this.podrace = new TatooinePodraceMode(this);
+    this.podrace.onRaceFinish = (st) => this.onPodraceFinish?.(st);
     this.player.place(SPAWNS.player.x, SPAWNS.player.z, SPAWNS.player.yaw);
     this.player.respawnPoint.set(SPAWNS.player.x, 0, SPAWNS.player.z);
     this.research.log('session_start', { condition: this.research.condition, mobile: this.input.isMobile });
@@ -345,6 +358,8 @@ export class Game {
   // ------------------------------------------------------------------ Map 2: Order 66 Story Mission
   startOrder66Mission(useCheckpoint = false) {
     if (this.assault?.active) this.exitStarshipAssault(false);
+    if (this.nonnah?.active) this.nonnah.exit();
+    if (this.podrace?.active) this.podrace.exit();
     this.forceFoot();
     this.scorch.clear();
     this.hud.toggleMap(false);
@@ -366,6 +381,7 @@ export class Game {
   startNonnah() {
     if (this.order66?.active) this.order66.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
+    if (this.podrace?.active) this.podrace.exit();
     this.forceFoot();
     this.scorch.clear();
     this.debris.clear();
@@ -377,10 +393,28 @@ export class Game {
     this.research.log('nonnah_start', {});
   }
 
+  startTatooinePodrace() {
+    if (this.order66?.active) this.order66.exit();
+    if (this.nonnah?.active) this.nonnah.exit();
+    if (this.assault?.active) this.exitStarshipAssault(false);
+    this.forceFoot();
+    this.scorch.clear();
+    this.debris.clear();
+    this.hud.toggleMap(false);
+    for (const o of this.islandObjects) o.visible = false;
+    this.world.sky.visible = false;
+    this.podrace.enter();
+    this.cinematic.setEnvPreset('tatooine');
+    this.cinematic.setBloom(true, 0.24, 0.35, 1.18);
+    this.applyPerfTier();
+    this.research.log('podrace_start', {});
+  }
+
   // ------------------------------------------------------------------ Starship Assault Mode (Battlefront II style)
   startStarshipAssault(mapId: AssaultMapId, faction: AssaultFaction, variant: ShipVariant, era: AssaultEra = 'gcw') {
     if (this.order66?.active) this.order66.exit();
     if (this.nonnah?.active) this.nonnah.exit();
+    if (this.podrace?.active) this.podrace.exit();
     this.forceFoot();
     this.scorch.clear();
     this.hud.toggleMap(false);
@@ -389,7 +423,7 @@ export class Game {
     for (const c of this.cars) c.group.visible = false;
     for (const hv of this.hovers) hv.group.visible = false;
     this.assault.enter(mapId, faction, variant, era);
-    this.cinematic.setEnvPreset(mapId === 'death_star' ? 'coruscant' : mapId);
+    this.cinematic.setEnvPreset(mapId);
     // Battlefront 2015 selective bloom (high threshold on bright daylight maps so only HDR lasers/engines/emissives bloom)
     const bloomStrength = mapId === 'coruscant' || mapId === 'death_star' ? 0.56 : mapId === 'kamino' ? 0.48 : mapId === 'hoth' ? 0.22 : 0.26;
     const bloomThresh = mapId === 'hoth' ? 1.28 : mapId === 'scarif' ? 1.24 : 0.86;
@@ -423,6 +457,11 @@ export class Game {
   returnToMeridianIsle() {
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.nonnah?.active) this.nonnah.exit();
+    if (this.podrace?.active) {
+      this.podrace.exit();
+      this.cinematic.setEnvPreset('default');
+      this.cinematic.setBloom(false);
+    }
     this.forceFoot();
     this.scorch.clear();
     this.debris.clear();
@@ -447,8 +486,8 @@ export class Game {
   // ------------------------------------------------------------------ debug spawn & fast-travel
   /** Spawn (relocate) a GT3 car, starfighter, speeder bike or podracer right next to the player. */
   spawnNear(kind: SpawnKind) {
-    if (this.assault?.active) {
-      this.hud.toast('Vehicle spawner disabled during Starship Assault', '#ffb060');
+    if (this.assault?.active || this.podrace?.active) {
+      this.hud.toast('Vehicle spawner disabled during active event', '#ffb060');
       return;
     }
     if (this.order66?.active && kind !== 'speeder' && kind !== 'arc170') {
@@ -658,7 +697,7 @@ export class Game {
         return '';
       }
       case 'car': return this.activeCar!.speed < 4 ? `Press <b>${btnEnter}</b> to get out` : '';
-      case 'hover': return this.activeHover!.speed < 8 ? `Press <b>${btnEnter}</b> to dismount` : '';
+      case 'hover': return (!this.podrace?.active && this.activeHover!.speed < 8) ? `Press <b>${btnEnter}</b> to dismount` : '';
       case 'ship': {
         if (this.assault?.active || this.nonnah?.active) return '';
         if (this.ship.state === 'landed') return `<b>${btnLift}</b> lift off | <b>${btnEnter}</b> get out`;
@@ -776,6 +815,7 @@ export class Game {
         break;
       }
       case 'hover': {
+        if (this.podrace?.active) break;
         const craft = this.activeHover!;
         if (f && craft.speed < 8) {
           const lx = Math.cos(craft.yaw), lz = -Math.sin(craft.yaw);
@@ -978,7 +1018,7 @@ export class Game {
       this.hud.toggleUiHidden();
     }
     if (inp.pressed('KeyH')) this.hud.toggleHelp();
-    if (!this.order66?.active && !this.assault?.active && !this.nonnah?.active && (inp.pressed('KeyM') || inp.padPressed(PAD.BACK))) this.hud.toggleMap();
+    if (!this.order66?.active && !this.assault?.active && !this.nonnah?.active && !this.podrace?.active && (inp.pressed('KeyM') || inp.padPressed(PAD.BACK))) this.hud.toggleMap();
     if (inp.pressed('KeyN')) {
       this.audio.setMuted(!this.audio.muted);
       this.hud.toast(this.audio.muted ? 'Audio muted (N)' : 'Audio unmuted (N)');
@@ -1050,6 +1090,8 @@ export class Game {
       this.assault.update(dt);
     } else if (this.nonnah?.active) {
       this.nonnah.update(dt);
+    } else if (this.podrace?.active) {
+      this.podrace.update(dt);
     } else {
       this.enemies.update(dt);
       this.space.update(dt);
@@ -1069,12 +1111,12 @@ export class Game {
     this.debris.update(dt);
     this.hyperspace.update(dt);
     this.scorch.update(dt);
-    if (!this.order66.active && !this.assault.active && !this.nonnah.active) {
+    if (!this.order66.active && !this.assault.active && !this.nonnah.active && !this.podrace.active) {
       this.collectShards();
       this.trackAreas();
     }
 
-    if (!this.order66.active && !this.assault.active && !this.nonnah.active && p.mode === 'foot' && !p.dead) {
+    if (!this.order66.active && !this.assault.active && !this.nonnah.active && !this.podrace.active && p.mode === 'foot' && !p.dead) {
       if (Math.hypot(p.pos.x - TEMPLE.x, p.pos.z - TEMPLE.z) < 160) p.respawnPoint.set(TEMPLE.x, 0, TEMPLE.z + 70);
       else if (Math.hypot(p.pos.x - SPAWNS.player.x, p.pos.z - SPAWNS.player.z) < 300) p.respawnPoint.set(SPAWNS.player.x, 0, SPAWNS.player.z);
     }
@@ -1120,7 +1162,7 @@ export class Game {
 
     const fp = this.focusPos();
     // Seamless atmosphere -> orbit transition (works naturally whenever flying up in any starfighter!)
-    if (!this.assault?.active && !this.nonnah?.active) {
+    if (!this.assault?.active && !this.nonnah?.active && !this.podrace?.active) {
       const climbRate = p.mode === 'ship' && this.ship.state === 'flying' ? this.ship.forward.y * this.ship.speed : 0;
       const shipSpd = p.mode === 'ship' ? this.ship.speed : 0;
       this.space.updateEnvironment(fp.y, dt, shipSpd, climbRate);

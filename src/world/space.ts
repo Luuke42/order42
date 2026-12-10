@@ -98,8 +98,8 @@ const _swColA = new THREE.Color();
 const _swColB = new THREE.Color();
 
 const COL_SKY_LOW = new THREE.Color(0x9cc6e8);
-const COL_SKY_MID = new THREE.Color(0x0b1634);
-const COL_SKY_SPACE = new THREE.Color(0x02040a);
+const COL_SKY_MID = new THREE.Color(0x040814);
+const COL_SKY_SPACE = new THREE.Color(0x000103);
 const COL_FOG_LOW = new THREE.Color(0xbcd3e6);
 const COL_HEMI_SKY_LOW = new THREE.Color(0xd6ecff);
 const COL_HEMI_SKY_SPACE = new THREE.Color(0x88b4ff);
@@ -2599,7 +2599,7 @@ class CapitalShip {
       this.game.cam.shake(0.42);
     }
     this.game.input.rumble(260, 0.78, 0.9);
-    this.game.hud.toast(`Blast Door breached — destroy ${this.name}'s Reactor Core!`, '#ffd84f');
+    this.game.hud.toast(`Blast Door breached - destroy ${this.name}'s Reactor Core!`, '#ffd84f');
     this.game.research.log('hangar_blast_door_destroyed', { shipId: this.id, shipName: this.name });
   }
 
@@ -4536,6 +4536,7 @@ export class SpaceSector {
   // --------------------------------------------------------------------------
   /** Returns exact world Y of the hangar floor deck if (x, z, fromY) is inside any alive capital ship's hangar/reactor! */
   hangarFloorAt(x: number, z: number, fromY: number): number | null {
+    if (!this.group.visible) return null;
     for (let i = 0; i < this.capitalShips.length; i++) {
       const fy = this.capitalShips[i].hangarFloorAt(x, z, fromY);
       if (fy !== null) return fy;
@@ -4545,6 +4546,7 @@ export class SpaceSector {
 
   /** Returns hangar metadata if `pos` is inside any alive capital ship's hangar bay, landing apron, or reactor chamber. */
   getHangarAt(pos: THREE.Vector3): HangarZoneInfo | null {
+    if (!this.group.visible) return null;
     for (let i = 0; i < this.capitalShips.length; i++) {
       const cap = this.capitalShips[i];
       if (cap.isWorldPointInsideHangar(pos, 0)) {
@@ -4564,6 +4566,7 @@ export class SpaceSector {
 
   /** Keeps the on-foot player cleanly inside the hangar walls and blocked by the Blast Door until destroyed! */
   hangarPushOut(p: THREE.Vector3, r: number, ht: number): boolean {
+    if (!this.group.visible) return false;
     let hit = false;
     for (let i = 0; i < this.capitalShips.length; i++) {
       if (this.capitalShips[i].hangarPushOut(p, r, ht)) hit = true;
@@ -4895,6 +4898,7 @@ export class SpaceSector {
   // Bounding Wedge / Hull / Asteroid Collision Test (Hangar Bays Carved Out!)
   // --------------------------------------------------------------------------
   shipCollision(pos: THREE.Vector3, radius = 3.5, outNormal?: THREE.Vector3): boolean {
+    if (!this.group.visible) return false;
     if (pos.y < ORBIT_Y - 280 || pos.y > ORBIT_Y + 360) return false;
 
     // 1. All 4 Big Capital Ships (sd1, sd2, ac1, ac2) — open hangar entrances & interiors carved out!
@@ -4985,7 +4989,7 @@ export class SpaceSector {
         ? 0
         : sf <= 0.72
           ? smoothstep(0.005, 0.72, sf) * 0.96
-          : lerp(0.96, 0.50, smoothstep(0.72, 1.0, sf));
+          : lerp(0.96, 0.10, smoothstep(0.72, 1.0, sf));
     this.atmosphereDome.visible = domeOpacity > 0.004;
     this.atmosphereDomeMat.opacity = domeOpacity;
 
@@ -5009,7 +5013,7 @@ export class SpaceSector {
       this.starFineMat.opacity = starAlpha * 0.92;
       this.starBrightMat.opacity = starAlpha;
       for (let i = 0; i < this.nebulaMats.length; i++) {
-        this.nebulaMats[i].opacity = starAlpha * 0.24;
+        this.nebulaMats[i].opacity = starAlpha * 0.06;
       }
     }
 

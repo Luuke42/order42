@@ -10,7 +10,8 @@ export type BattlefrontDestId =
   | 'order66'
   | 'icemoon'
   | 'meridian'
-  | 'nonnah';
+  | 'nonnah'
+  | 'tatooine';
 
 interface DestSpec {
   id: BattlefrontDestId;
@@ -36,6 +37,7 @@ const PLANET_REL_PATHS: Record<BattlefrontDestId, string> = {
   icemoon: 'assets/maps/hoth.jpg',
   meridian: 'assets/maps/scarif.jpg',
   nonnah: 'assets/maps/scarif.jpg',
+  tatooine: 'assets/maps/tatooine.jpg',
 };
 
 export function getGalaxyImageUrl(): string {
@@ -163,6 +165,19 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     py: 0.14,
     accent: '#ffd26e',
     planetHue: ['#183c4e', '#2d7a7e', '#c8a468'],
+  },
+  tatooine: {
+    id: 'tatooine',
+    planet: 'TATOOINE',
+    region: 'OUTER RIM / ARKANIS SECTOR',
+    location: 'MOS ESPA / BOONTA EVE CIRCUIT',
+    coords: 'GRID R-16 / 14.38 S 77.12 E',
+    gx: 0.71,
+    gy: 0.79,
+    px: -0.06,
+    py: 0.08,
+    accent: '#ffbf5e',
+    planetHue: ['#52321c', '#a86e3c', '#f0c888'],
   },
 };
 

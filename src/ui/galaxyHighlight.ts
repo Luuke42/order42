@@ -14,6 +14,7 @@ export type GalaxyFocusId =
   | 'order66'
   | 'meridian'
   | 'nonnah'
+  | 'tatooine'
   | 'coruscant'
   | 'hoth'
   | 'scarif'
@@ -120,6 +121,17 @@ const NODES: Record<string, SectorNode> = {
     armAngle: 0.65,
     color: '#ff9668',
     planetAsset: 'assets/maps/hoth.jpg',
+  },
+  tatooine: {
+    id: 'tatooine',
+    label: 'TATOOINE',
+    sub: 'BOONTA EVE PODRACE',
+    x: 0.71,
+    y: 0.79,
+    r: 0.14,
+    armAngle: -0.42,
+    color: '#ffbf5e',
+    planetAsset: 'assets/maps/tatooine.jpg',
   },
 };
 

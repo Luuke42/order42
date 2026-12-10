@@ -319,6 +319,7 @@ type ExtendedAudio = Audio & {
   tieLaser?: (at?: THREE.Vector3) => void;
   xwingLaser?: (at?: THREE.Vector3) => void;
   heavyLaser?: (at?: THREE.Vector3) => void;
+  yt1300Laser?: (at?: THREE.Vector3) => void;
   protonTorpedo?: (at?: THREE.Vector3) => void;
   turbolaser?: (at?: THREE.Vector3) => void;
   atatLaser?: (at?: THREE.Vector3) => void;
@@ -872,28 +873,33 @@ function buildDeathStarTextures(): { diffuse: THREE.CanvasTexture; bump: THREE.C
 
   const rnd = mulberry32(19770525);
 
-  // Sunlit pale titanium-steel base deck
-  ctx.fillStyle = '#9aa3ad';
+  // Neutral multi-tone Imperial grey base deck
+  ctx.fillStyle = '#929497';
   ctx.fillRect(0, 0, sz, sz);
   btx.fillStyle = '#686868';
   btx.fillRect(0, 0, sz, sz);
 
-  // Tier 1: Macro battle-station armor quadrants (8 x 8 = 128px blocks) with dark expansion trenches
+  // Tier 1: Macro battle-station armor quadrants (8 x 8 = 128px blocks) with varied grey tones & dark expansion trenches
   const macro = 8;
   const mStep = sz / macro;
   for (let my = 0; my < macro; my++) {
     for (let mx = 0; mx < macro; mx++) {
       const x0 = mx * mStep;
       const y0 = my * mStep;
-      const baseV = 148 + Math.floor(rnd() * 38);
-      ctx.fillStyle = `rgb(${baseV},${baseV + 3},${baseV + 7})`;
+      const toneRoll = rnd();
+      const baseV = toneRoll < 0.28
+        ? 112 + Math.floor(rnd() * 26)
+        : toneRoll < 0.74
+          ? 144 + Math.floor(rnd() * 28)
+          : 176 + Math.floor(rnd() * 26);
+      ctx.fillStyle = `rgb(${baseV},${baseV},${baseV + 1})`;
       ctx.fillRect(x0 + 2, y0 + 2, mStep - 4, mStep - 4);
       const bh = 105 + Math.floor(rnd() * 35);
       btx.fillStyle = `rgb(${bh},${bh},${bh})`;
       btx.fillRect(x0 + 2, y0 + 2, mStep - 4, mStep - 4);
 
       // Dark narrow mechanical service seams between macro quadrants
-      ctx.strokeStyle = '#181d24';
+      ctx.strokeStyle = '#1c1d1f';
       ctx.lineWidth = 3;
       ctx.strokeRect(x0 + 1.5, y0 + 1.5, mStep - 3, mStep - 3);
       btx.strokeStyle = '#101010';
@@ -912,17 +918,22 @@ function buildDeathStarTextures(): { diffuse: THREE.CanvasTexture; bump: THREE.C
         if (raised) {
           const sh = 3 + Math.floor(rnd() * 7);
           // Crisp black raking shadow cast to bottom-left (matches raking space sun!)
-          ctx.fillStyle = 'rgba(10, 14, 20, 0.86)';
+          ctx.fillStyle = 'rgba(10, 10, 12, 0.88)';
           ctx.fillRect(bx - sh, by + sh, bw, bhPx);
-          const v = 166 + Math.floor(rnd() * 56);
-          ctx.fillStyle = `rgb(${v},${v + 3},${v + 6})`;
+          const subRoll = rnd();
+          const v = subRoll < 0.25
+            ? 104 + Math.floor(rnd() * 32)
+            : subRoll < 0.68
+              ? 152 + Math.floor(rnd() * 36)
+              : 192 + Math.floor(rnd() * 34);
+          ctx.fillStyle = `rgb(${v},${v},${v + 1})`;
           ctx.fillRect(bx, by, bw, bhPx);
           // Bright sunlit top-right bevel rim
-          ctx.fillStyle = `rgba(244, 248, 255, 0.55)`;
+          ctx.fillStyle = `rgba(244, 245, 246, 0.52)`;
           ctx.fillRect(bx, by, bw, 1.5);
           ctx.fillRect(bx + bw - 1.5, by, 1.5, bhPx);
           // Dark bottom-left face edge
-          ctx.fillStyle = '#242a32';
+          ctx.fillStyle = '#27282b';
           ctx.fillRect(bx, by + bhPx - 1.5, bw, 1.5);
           ctx.fillRect(bx, by, 1.5, bhPx);
 
@@ -931,11 +942,11 @@ function buildDeathStarTextures(): { diffuse: THREE.CanvasTexture; bump: THREE.C
           btx.fillRect(bx, by, bw, bhPx);
         } else {
           // Deep shadowed rectangular pit / heat-sink bay
-          ctx.fillStyle = '#151a22';
+          ctx.fillStyle = '#191a1c';
           ctx.fillRect(bx, by, bw, bhPx);
-          ctx.fillStyle = '#4e5762';
+          ctx.fillStyle = '#56585c';
           ctx.fillRect(bx + 3, by + 3, Math.max(2, bw - 6), Math.max(2, bhPx - 6));
-          ctx.fillStyle = '#0e1218';
+          ctx.fillStyle = '#0f1012';
           ctx.fillRect(bx + 3, by + 3, Math.max(2, bw - 6), 3);
           btx.fillStyle = '#181818';
           btx.fillRect(bx, by, bw, bhPx);
@@ -947,15 +958,16 @@ function buildDeathStarTextures(): { diffuse: THREE.CanvasTexture; bump: THREE.C
         const cx = x0 + 18 + rnd() * (mStep - 36);
         const cy = y0 + 18 + rnd() * (mStep - 36);
         const cr = 4 + rnd() * 9;
-        ctx.fillStyle = 'rgba(10, 14, 20, 0.85)';
+        ctx.fillStyle = 'rgba(10, 10, 12, 0.85)';
         ctx.beginPath();
         ctx.arc(cx - 3.5, cy + 3.5, cr, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#bcc4ce';
+        const cv = 158 + Math.floor(rnd() * 48);
+        ctx.fillStyle = `rgb(${cv},${cv},${cv + 1})`;
         ctx.beginPath();
         ctx.arc(cx, cy, cr, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#252c36';
+        ctx.strokeStyle = '#292a2d';
         ctx.lineWidth = 1.2;
         ctx.stroke();
 
@@ -967,7 +979,7 @@ function buildDeathStarTextures(): { diffuse: THREE.CanvasTexture; bump: THREE.C
 
       // Fine hairline surface conduit pipes
       const pipes = 3 + Math.floor(rnd() * 4);
-      ctx.fillStyle = '#222830';
+      ctx.fillStyle = '#252629';
       for (let p = 0; p < pipes; p++) {
         if (rnd() < 0.5) {
           ctx.fillRect(x0 + 4, y0 + 8 + Math.floor(rnd() * (mStep - 16)), mStep - 8, 2);
@@ -978,9 +990,9 @@ function buildDeathStarTextures(): { diffuse: THREE.CanvasTexture; bump: THREE.C
     }
   }
 
-  // Subtle pinpoint architectural window lights (tiny, sparse, authentic 1977 scale)
-  for (let i = 0; i < 65; i++) {
-    ctx.fillStyle = rnd() < 0.75 ? 'rgba(245, 250, 255, 0.78)' : 'rgba(255, 232, 185, 0.72)';
+  // Subtle neutral pinpoint architectural window lights (monochrome 1977 scale)
+  for (let i = 0; i < 55; i++) {
+    ctx.fillStyle = rnd() < 0.75 ? 'rgba(238, 240, 242, 0.72)' : 'rgba(206, 208, 212, 0.66)';
     ctx.fillRect(Math.floor(rnd() * sz), Math.floor(rnd() * sz), 2, 1.5);
   }
 
@@ -2017,15 +2029,18 @@ export class StarshipAssaultMode {
     if (!cols) return null;
 
     _push.set(0, 0, 0);
+    let curX = pos.x;
+    let curY = pos.y;
+    let curZ = pos.z;
     let hit = false;
 
     // Death Star trench canyon walls for bolts & AI fighters (walls at x = +/-DS_TRENCH_HALF_W, y < 0)
-    if (this.mapId === 'death_star' && pos.y < -0.5) {
-      const absX = Math.abs(pos.x);
+    if (this.mapId === 'death_star' && curY < -0.5) {
+      const absX = Math.abs(curX);
       const wallLim = DS_TRENCH_HALF_W - 0.3 - Math.min(r, 1.8);
       if (absX > wallLim && absX < DS_TRENCH_HALF_W + 10) {
-        const sign = pos.x >= 0 ? 1 : -1;
-        _push.x -= sign * (absX - wallLim);
+        const sign = curX >= 0 ? 1 : -1;
+        curX -= sign * (absX - wallLim);
         hit = true;
       }
     }
@@ -2036,51 +2051,54 @@ export class StarshipAssaultMode {
       if (c.aliveCheck && !c.aliveCheck()) continue;
 
       if (c.kind === 'sphere') {
-        const dx = pos.x - c.pos.x;
-        const dy = pos.y - c.pos.y;
-        const dz = pos.z - c.pos.z;
+        const dx = curX - c.pos.x;
+        const dy = curY - c.pos.y;
+        const dz = curZ - c.pos.z;
         const minD = c.radius + r;
         const dSq = dx * dx + dy * dy + dz * dz;
         if (dSq < minD * minD) {
           const d = Math.sqrt(Math.max(1e-6, dSq));
           const pen = minD - d;
-          _push.x += (dx / d) * pen;
-          _push.y += (dy / d) * pen;
-          _push.z += (dz / d) * pen;
+          curX += (dx / d) * pen;
+          curY += (dy / d) * pen;
+          curZ += (dz / d) * pen;
           hit = true;
         }
       } else if (c.kind === 'cylinder') {
         const hy = c.halfY ?? 20;
-        if (pos.y < c.pos.y - hy - r || pos.y > c.pos.y + hy + r) continue;
-        const dx = pos.x - c.pos.x;
-        const dz = pos.z - c.pos.z;
+        if (curY < c.pos.y - hy - r || curY > c.pos.y + hy + r) continue;
+        const dx = curX - c.pos.x;
+        const dz = curZ - c.pos.z;
         const minR = c.radius + r;
         const dSq = dx * dx + dz * dz;
         if (dSq < minR * minR) {
           const d = Math.sqrt(Math.max(1e-6, dSq));
           const pen = minR - d;
-          if (pos.y > c.pos.y + hy - 4) {
-            _push.y += (c.pos.y + hy + r) - pos.y;
+          if (curY > c.pos.y + hy - 4) {
+            curY = c.pos.y + hy + r;
           } else {
-            _push.x += (dx / d) * pen;
-            _push.z += (dz / d) * pen;
+            curX += (dx / d) * pen;
+            curZ += (dz / d) * pen;
           }
           hit = true;
         }
       } else {
-        // Yaw-rotated 3D box (for capital ship hulls & AT-AT bodies)
+        // Yaw-rotated 3D box (multi-slice capital ship hull contours & AT-AT bodies)
+        const dx = curX - c.pos.x;
+        const dy = curY - c.pos.y;
+        const dz = curZ - c.pos.z;
+        const maxR = c.radius + r + 2;
+        if (dx * dx + dy * dy + dz * dz > maxR * maxR) continue;
         const hx = (c.hx ?? 20) + r;
         const hy = (c.hy ?? 14) + r;
         const hz = (c.hz ?? 40) + r;
+        if (Math.abs(dy) >= hy) continue;
         const yaw = c.yaw ?? 0;
         const cos = Math.cos(yaw);
         const sin = Math.sin(yaw);
-        const dx = pos.x - c.pos.x;
-        const dy = pos.y - c.pos.y;
-        const dz = pos.z - c.pos.z;
         const lx = dx * cos - dz * sin;
         const lz = dx * sin + dz * cos;
-        if (Math.abs(lx) < hx && Math.abs(dy) < hy && Math.abs(lz) < hz) {
+        if (Math.abs(lx) < hx && Math.abs(lz) < hz) {
           const px = hx - Math.abs(lx);
           const py = hy - Math.abs(dy);
           const pz = hz - Math.abs(lz);
@@ -2092,15 +2110,148 @@ export class StarshipAssaultMode {
           } else {
             nlz = (lz >= 0 ? 1 : -1) * pz;
           }
-          _push.x += nlx * cos + nlz * sin;
-          _push.y += nly;
-          _push.z += -nlx * sin + nlz * cos;
+          curX += nlx * cos + nlz * sin;
+          curY += nly;
+          curZ += -nlx * sin + nlz * cos;
           hit = true;
         }
       }
     }
 
-    return hit ? _push.clone() : null;
+    if (!hit) return null;
+    return _push.set(curX - pos.x, curY - pos.y, curZ - pos.z).clone();
+  }
+
+  /**
+   * Samples all solid hull Mesh vertices inside `shipRoot` in its yaw-aligned local meter frame
+   * (skipping Sprites and MeshBasicMaterial indicator rings/halos/flares) and registers tight
+   * longitudinal Z-sliced + vertical Y-banded OBBs so triangular Star Destroyer / Venator wedges,
+   * narrow dorsal bridge towers, and slender Nebulon-B spars match the visible 3D mesh!
+   */
+  private registerFittedShipColliders(
+    mapId: AssaultMapId,
+    shipRoot: THREE.Object3D,
+    yaw: number,
+    era?: AssaultEra,
+    numZSlices = 8,
+  ): void {
+    shipRoot.updateMatrixWorld(true);
+    const origin = new THREE.Vector3();
+    shipRoot.getWorldPosition(origin);
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+
+    const ptsX: number[] = [];
+    const ptsY: number[] = [];
+    const ptsZ: number[] = [];
+    const vTmp = new THREE.Vector3();
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+
+    shipRoot.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh || (obj as THREE.Sprite).isSprite) return;
+      const m = obj as THREE.Mesh;
+      const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+      if (mat && (mat as THREE.MeshBasicMaterial).isMeshBasicMaterial) return;
+      const posAttr = m.geometry?.attributes?.position as THREE.BufferAttribute | undefined;
+      if (!posAttr || posAttr.count === 0) return;
+
+      const stride = Math.max(1, Math.floor(posAttr.count / 900));
+      const mw = m.matrixWorld;
+      for (let i = 0; i < posAttr.count; i += stride) {
+        vTmp.fromBufferAttribute(posAttr, i).applyMatrix4(mw);
+        const dx = vTmp.x - origin.x;
+        const dy = vTmp.y - origin.y;
+        const dz = vTmp.z - origin.z;
+        const lx = dx * cos - dz * sin;
+        const lz = dx * sin + dz * cos;
+        ptsX.push(lx);
+        ptsY.push(dy);
+        ptsZ.push(lz);
+        if (lz < minZ) minZ = lz;
+        if (lz > maxZ) maxZ = lz;
+      }
+    });
+
+    if (ptsZ.length < 4 || !(maxZ > minZ + 1)) return;
+
+    const totalLen = maxZ - minZ;
+    const slices = Math.max(3, Math.min(12, numZSlices));
+    const sliceLen = totalLen / slices;
+    const skinInset = 1.4;
+
+    const pushLocalBox = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => {
+      const rawHx = (x1 - x0) * 0.5;
+      const rawHy = (y1 - y0) * 0.5;
+      const rawHz = (z1 - z0) * 0.5;
+      if (rawHx < 1.2 || rawHy < 1.0 || rawHz < 1.2) return;
+      const hx = Math.max(1.5, rawHx - Math.min(skinInset, rawHx * 0.25));
+      const hy = Math.max(1.3, rawHy - Math.min(skinInset * 0.75, rawHy * 0.25));
+      const hz = Math.max(1.5, rawHz - 0.35);
+      const clx = (x0 + x1) * 0.5;
+      const cly = (y0 + y1) * 0.5;
+      const clz = (z0 + z1) * 0.5;
+      const wx = origin.x + clx * cos + clz * sin;
+      const wy = origin.y + cly;
+      const wz = origin.z - clx * sin + clz * cos;
+      this.mapColliders[mapId].push({
+        pos: new THREE.Vector3(wx, wy, wz),
+        radius: Math.hypot(hx, hy, hz),
+        kind: 'box',
+        hx,
+        hy,
+        hz,
+        yaw,
+        era,
+      });
+    };
+
+    for (let s = 0; s < slices; s++) {
+      const zA = minZ + s * sliceLen;
+      const zB = zA + sliceLen;
+      let syMin = Infinity, syMax = -Infinity;
+      let sxMin = Infinity, sxMax = -Infinity;
+      let count = 0;
+      for (let i = 0; i < ptsZ.length; i++) {
+        const z = ptsZ[i];
+        if (z < zA - 0.4 || z > zB + 0.4) continue;
+        const x = ptsX[i], y = ptsY[i];
+        if (x < sxMin) sxMin = x;
+        if (x > sxMax) sxMax = x;
+        if (y < syMin) syMin = y;
+        if (y > syMax) syMax = y;
+        count++;
+      }
+      if (count === 0) continue;
+
+      const sliceH = syMax - syMin;
+      const bands = sliceH > 48 ? 3 : sliceH > 22 ? 2 : 1;
+      if (bands === 1) {
+        pushLocalBox(sxMin, sxMax, syMin, syMax, zA, zB);
+      } else {
+        const bandH = sliceH / bands;
+        for (let b = 0; b < bands; b++) {
+          const yA = syMin + b * bandH;
+          const yB = yA + bandH;
+          let bx0 = Infinity, bx1 = -Infinity, by0 = Infinity, by1 = -Infinity, bn = 0;
+          for (let i = 0; i < ptsZ.length; i++) {
+            const z = ptsZ[i];
+            if (z < zA - 0.4 || z > zB + 0.4) continue;
+            const y = ptsY[i];
+            if (y < yA - 0.4 || y > yB + 0.4) continue;
+            const x = ptsX[i];
+            if (x < bx0) bx0 = x;
+            if (x > bx1) bx1 = x;
+            if (y < by0) by0 = y;
+            if (y > by1) by1 = y;
+            bn++;
+          }
+          if (bn > 0) {
+            pushLocalBox(bx0, bx1, by0, by1, zA, zB);
+          }
+        }
+      }
+    }
   }
 
   // ==========================================================================
@@ -2323,22 +2474,22 @@ export class StarshipAssaultMode {
 
     switch (this.mapId) {
       case 'coruscant': {
-        if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x030714);
-        else scene.background.setHex(0x030714);
-        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0x050b1c, 3200, 10500);
+        if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x000103);
+        else scene.background.setHex(0x000103);
+        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0x010205, 4500, 13800);
         else {
-          scene.fog.color.setHex(0x050b1c);
-          scene.fog.near = 3200;
-          scene.fog.far = 10500;
+          scene.fog.color.setHex(0x010205);
+          scene.fog.near = 4500;
+          scene.fog.far = 13800;
         }
         if (world?.sun) {
           world.sun.color.setHex(0xfff0d4);
-          world.sun.intensity = 2.6;
+          world.sun.intensity = 2.65;
         }
         if (world?.hemi) {
-          world.hemi.color.setHex(0x88b8ff);
-          world.hemi.groundColor.setHex(0x3a2a1e);
-          world.hemi.intensity = 1.25;
+          world.hemi.color.setHex(0x749ad6);
+          world.hemi.groundColor.setHex(0x281c14);
+          world.hemi.intensity = 1.08;
         }
         break;
       }
@@ -2367,13 +2518,13 @@ export class StarshipAssaultMode {
         const shipY = this.game.activeShip ? this.game.activeShip.pos.y : camY;
         const sf = smoothstep(260, 640, Math.max(camY, shipY));
 
-        _cA.setHex(0x4eaef0).lerp(_cB.setHex(0x0d2858), smoothstep(0.0, 0.52, sf));
-        _cA.lerp(_cB.setHex(0x02050e), smoothstep(0.42, 1.0, sf));
+        _cA.setHex(0x4eaef0).lerp(_cB.setHex(0x091d42), smoothstep(0.0, 0.52, sf));
+        _cA.lerp(_cB.setHex(0x000103), smoothstep(0.42, 1.0, sf));
         if (!(scene.background instanceof THREE.Color)) scene.background = _cA.clone();
         else scene.background.copy(_cA);
 
-        _cA.setHex(0x7cd4f6).lerp(_cB.setHex(0x0a1e46), smoothstep(0.0, 0.55, sf));
-        _cA.lerp(_cB.setHex(0x030714), smoothstep(0.48, 1.0, sf));
+        _cA.setHex(0x7cd4f6).lerp(_cB.setHex(0x081736), smoothstep(0.0, 0.55, sf));
+        _cA.lerp(_cB.setHex(0x010205), smoothstep(0.48, 1.0, sf));
         const fogNear = lerp(560, 2800, sf);
         const fogFar = lerp(2850, 12800, sf);
         if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(_cA.getHex(), fogNear, fogFar);
@@ -2428,23 +2579,23 @@ export class StarshipAssaultMode {
         break;
       }
       case 'death_star': {
-        if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x010206);
-        else scene.background.setHex(0x010206);
-        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0x02040a, 6800, 15800);
+        if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x000001);
+        else scene.background.setHex(0x000001);
+        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0x010102, 7200, 16500);
         else {
-          scene.fog.color.setHex(0x02040a);
-          scene.fog.near = 6800;
-          scene.fog.far = 15800;
+          scene.fog.color.setHex(0x010102);
+          scene.fog.near = 7200;
+          scene.fog.far = 16500;
         }
         if (world?.sun) {
-          // Crisp harsh 1977 space sunlight casting razor-sharp shadows across pale steel greebles
-          world.sun.color.setHex(0xf4f7ff);
+          // Crisp neutral 1977 white space sunlight casting razor-sharp shadows across multi-tone grey greebles
+          world.sun.color.setHex(0xf4f5f6);
           world.sun.intensity = 3.15;
         }
         if (world?.hemi) {
-          world.hemi.color.setHex(0x5a6e88);
-          world.hemi.groundColor.setHex(0x0a0d14);
-          world.hemi.intensity = 0.62;
+          world.hemi.color.setHex(0x6e7074);
+          world.hemi.groundColor.setHex(0x0d0e10);
+          world.hemi.intensity = 0.58;
         }
         break;
       }
@@ -2649,10 +2800,10 @@ export class StarshipAssaultMode {
             vec3 d = normalize(vDir);
             float n1 = noise3(d * 3.8);
             float n2 = noise3(d * 8.2 + vec3(4.1, 1.7, 2.3));
-            float band = exp(-abs(d.y * 2.1 + d.x * 0.45) * 2.4);
-            vec3 col = vec3(0.008, 0.015, 0.036);
-            col += vec3(0.025, 0.065, 0.145) * band * (0.45 + 0.55 * n1);
-            col += vec3(0.11, 0.062, 0.024) * band * smoothstep(0.45, 0.9, n2) * 0.48;
+            float band = exp(-abs(d.y * 2.1 + d.x * 0.45) * 2.6);
+            vec3 col = vec3(0.0005, 0.0009, 0.0022);
+            col += vec3(0.004, 0.009, 0.021) * band * (0.35 + 0.65 * n1);
+            col += vec3(0.015, 0.009, 0.003) * band * smoothstep(0.54, 0.92, n2) * 0.32;
             gl_FragColor = vec4(col, 1.0);
           }
         `,
@@ -2715,7 +2866,7 @@ export class StarshipAssaultMode {
         map: getBeaconTexture(),
         color: hex,
         transparent: true,
-        opacity: 0.19,
+        opacity: 0.032,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         fog: false,
@@ -2733,14 +2884,14 @@ export class StarshipAssaultMode {
         map: getBeaconTexture(),
         color: 0x3ec8ff,
         transparent: true,
-        opacity: 0.36,
+        opacity: 0.12,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         fog: false,
       }),
     );
     atmosHaloSprite.position.set(280, -2950, -4450);
-    atmosHaloSprite.scale.set(7400, 7400, 1);
+    atmosHaloSprite.scale.set(5950, 5950, 1);
     atmosHaloSprite.renderOrder = -10;
     skyboxGroup.add(atmosHaloSprite);
 
@@ -3102,17 +3253,8 @@ export class StarshipAssaultMode {
     parent.add(sd);
     sd.updateMatrixWorld(true);
 
-    // Register scaled hull collision box
-    this.mapColliders.coruscant.push({
-      pos: new THREE.Vector3(x, y + 8 * S, z),
-      radius: 175 * S,
-      kind: 'box',
-      hx: 76 * S,
-      hy: 28 * S,
-      hz: 162 * S,
-      yaw,
-      era: 'gcw',
-    });
+    // Register exact multi-slice hull contour colliders (tapered bow + narrow stern bridge!)
+    this.registerFittedShipColliders('coruscant', sd, yaw, 'gcw', 10);
 
     // Register 2 destructible objectives per Star Destroyer: Shield Domes & Command Bridge
     const domeWorldPos = domeLocalPos.clone().applyMatrix4(sd.matrixWorld);
@@ -3356,17 +3498,8 @@ export class StarshipAssaultMode {
     parent.add(mc);
     mc.updateMatrixWorld(true);
 
-    // Register scaled hull collision box
-    this.mapColliders.coruscant.push({
-      pos: new THREE.Vector3(x, y + 5 * S, z),
-      radius: 152 * S,
-      kind: 'box',
-      hx: 62 * S,
-      hy: 24 * S,
-      hz: 140 * S,
-      yaw,
-      era: 'gcw',
-    });
+    // Register exact multi-slice hull contour colliders
+    this.registerFittedShipColliders('coruscant', mc, yaw, 'gcw', 8);
 
     // Register 2 Alliance objectives (when player is Empire): Shield Pod & Command Blister
     const shieldWorld = shieldLocalPos.clone().applyMatrix4(mc.matrixWorld);
@@ -3512,16 +3645,7 @@ export class StarshipAssaultMode {
     parent.add(ven);
     ven.updateMatrixWorld(true);
 
-    this.mapColliders.coruscant.push({
-      pos: new THREE.Vector3(x, y + 6 * S, z),
-      radius: 165 * S,
-      kind: 'box',
-      hx: 68 * S,
-      hy: 24 * S,
-      hz: 156 * S,
-      yaw,
-      era: 'clone_wars',
-    });
+    this.registerFittedShipColliders('coruscant', ven, yaw, 'clone_wars', 10);
 
     const bridgeWorld = bridgeLocal.clone().applyMatrix4(ven.matrixWorld);
     this.createObjective(
@@ -3648,16 +3772,7 @@ export class StarshipAssaultMode {
     parent.add(dr);
     dr.updateMatrixWorld(true);
 
-    this.mapColliders.coruscant.push({
-      pos: new THREE.Vector3(x, y + 6 * S, z),
-      radius: 162 * S,
-      kind: 'box',
-      hx: 48 * S,
-      hy: 24 * S,
-      hz: 156 * S,
-      yaw,
-      era: 'clone_wars',
-    });
+    this.registerFittedShipColliders('coruscant', dr, yaw, 'clone_wars', 8);
 
     const spireWorld = spireLocal.clone().applyMatrix4(dr.matrixWorld);
     this.createObjective(
@@ -3772,16 +3887,7 @@ export class StarshipAssaultMode {
     const supScale = kind === 'nebulonb' ? 1.15 : 1.3; // ~176-201 m frigate scale (~1/4.5 of ISD)
     grp.scale.setScalar(supScale);
     parent.add(grp);
-    this.mapColliders.coruscant.push({
-      pos: new THREE.Vector3(x, y + 2 * supScale, z),
-      radius: 72 * supScale,
-      kind: 'box',
-      hx: 26 * supScale,
-      hy: 14 * supScale,
-      hz: 66 * supScale,
-      yaw,
-      era,
-    });
+    this.registerFittedShipColliders('coruscant', grp, yaw, era, 8);
   }
 
   private updateCoruscant(dt: number): void {
@@ -5445,15 +5551,7 @@ export class StarshipAssaultMode {
 
       g.add(cg);
 
-      this.mapColliders.scarif.push({
-        pos: new THREE.Vector3(cx, cy, cz),
-        radius: 28,
-        kind: 'box',
-        hx: 13,
-        hy: 9,
-        hz: 36,
-        yaw: Math.PI,
-      });
+      this.registerFittedShipColliders('scarif', cg, Math.PI, undefined, 6);
       this.createObjective(
         'scarif',
         id,
@@ -5485,15 +5583,7 @@ export class StarshipAssaultMode {
       profGroup.add(hullFb, profRing);
     }
     g.add(profGroup);
-    this.mapColliders.scarif.push({
-      pos: new THREE.Vector3(0, 945, 560),
-      radius: 175,
-      kind: 'box',
-      hx: 68,
-      hy: 38,
-      hz: 260,
-      yaw: Math.PI,
-    });
+    this.registerFittedShipColliders('scarif', profGroup, Math.PI, undefined, 8);
     this.createObjective(
       'scarif',
       'scarif-profundity',
@@ -5519,6 +5609,7 @@ export class StarshipAssaultMode {
       nebGrp.scale.setScalar(1.35);
       nebGrp.add(nebOrb);
       g.add(nebGrp);
+      this.registerFittedShipColliders('scarif', nebGrp, Math.PI + 0.14, undefined, 8);
     }
 
     // 7. Colossal Imperial Orbital Shield Gate (Real FotG PBR shield-gate.glb!) + 2 Orbital Imperial Star Destroyers!
@@ -5599,15 +5690,7 @@ export class StarshipAssaultMode {
         ig.add(wFb, isdRing);
       }
       g.add(ig);
-      this.mapColliders.scarif.push({
-        pos: new THREE.Vector3(ix, iy, iz),
-        radius: 195,
-        kind: 'box',
-        hx: 96,
-        hy: 42,
-        hz: 280,
-        yaw: iyaw,
-      });
+      this.registerFittedShipColliders('scarif', ig, iyaw, undefined, 10);
       this.createObjective(
         'scarif',
         id,
@@ -5633,6 +5716,7 @@ export class StarshipAssaultMode {
       ig.scale.setScalar(1.15);
       ig.add(interOrb);
       g.add(ig);
+      this.registerFittedShipColliders('scarif', ig, 0, undefined, 10);
     }
     const mc40Orb = cloneFotgSafe('mc40');
     if (mc40Orb) {
@@ -5642,6 +5726,7 @@ export class StarshipAssaultMode {
       mg.scale.setScalar(1.1);
       mg.add(mc40Orb);
       g.add(mg);
+      this.registerFittedShipColliders('scarif', mg, Math.PI - 0.16, undefined, 8);
     }
     const gr75Orb = cloneFotgSafe('gr75');
     if (gr75Orb) {
@@ -5651,6 +5736,7 @@ export class StarshipAssaultMode {
       tg.scale.setScalar(1.15);
       tg.add(gr75Orb);
       g.add(tg);
+      this.registerFittedShipColliders('scarif', tg, Math.PI + 0.12, undefined, 6);
     }
     HullDebrisField.buildAmbientWreckage(g, new THREE.Vector3(0, 920, -40), 540, 95, 420, 18, 1.3, 3.2, rnd);
   }
@@ -6473,10 +6559,9 @@ export class StarshipAssaultMode {
           void main() {
             vec3 d = normalize(vDir);
             float n1 = noise3(d * 4.2);
-            float band = exp(-abs(d.y * 2.4 - d.x * 0.35) * 2.6);
-            vec3 col = vec3(0.006, 0.011, 0.026);
-            col += vec3(0.022, 0.052, 0.125) * band * (0.4 + 0.6 * n1);
-            col += vec3(0.09, 0.042, 0.018) * band * smoothstep(0.5, 0.92, n1) * 0.38;
+            float band = exp(-abs(d.y * 2.4 - d.x * 0.35) * 2.8);
+            vec3 col = vec3(0.0004, 0.0005, 0.0008);
+            col += vec3(0.005, 0.006, 0.008) * band * (0.35 + 0.65 * n1);
             gl_FragColor = vec4(col, 1.0);
           }
         `,
@@ -6496,14 +6581,10 @@ export class StarshipAssaultMode {
       starPos[i * 3] = r * s * Math.cos(th);
       starPos[i * 3 + 1] = r * u;
       starPos[i * 3 + 2] = r * s * Math.sin(th);
-      const tint = rnd();
-      if (tint < 0.64) {
-        starCol[i * 3] = 0.94; starCol[i * 3 + 1] = 0.96; starCol[i * 3 + 2] = 1.0;
-      } else if (tint < 0.84) {
-        starCol[i * 3] = 0.58; starCol[i * 3 + 1] = 0.84; starCol[i * 3 + 2] = 1.0;
-      } else {
-        starCol[i * 3] = 1.0; starCol[i * 3 + 1] = 0.82; starCol[i * 3 + 2] = 0.54;
-      }
+      const lum = 0.78 + rnd() * 0.22;
+      starCol[i * 3] = lum;
+      starCol[i * 3 + 1] = lum;
+      starCol[i * 3 + 2] = lum;
     }
     const starGeo = new THREE.BufferGeometry();
     starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
@@ -6511,11 +6592,11 @@ export class StarshipAssaultMode {
     const starPts = new THREE.Points(
       starGeo,
       new THREE.PointsMaterial({
-        size: 26,
+        size: 24,
         map: getBeaconTexture(),
         vertexColors: true,
         transparent: true,
-        opacity: 0.94,
+        opacity: 0.90,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         fog: false,
@@ -6523,52 +6604,13 @@ export class StarshipAssaultMode {
     );
     starPts.renderOrder = -11;
     skyboxGroup.add(starPts);
-
-    // Huge glowing orange-banded Yavin Gas Giant dominating the northern skybox
-    const yavinHalo = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: getBeaconTexture(),
-        color: 0xff7828,
-        transparent: true,
-        opacity: 0.36,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        fog: false,
-      }),
-    );
-    yavinHalo.position.set(-4200, 5200, -13800);
-    yavinHalo.scale.set(11200, 11200, 1);
-    yavinHalo.renderOrder = -10;
-
-    const yavinDisc = new THREE.Mesh(
-      new THREE.PlaneGeometry(8600, 8600),
-      new THREE.MeshBasicMaterial({
-        map: getYavinPlanetTexture(),
-        transparent: true,
-        depthWrite: false,
-        fog: false,
-      }),
-    );
-    yavinDisc.position.set(-4100, 5100, -13500);
-    yavinDisc.lookAt(0, 0, 0);
-    yavinDisc.renderOrder = -10;
-
-    // Distant lush jungle moon Yavin 4 silhouette orbiting near Yavin Prime
-    const yavin4 = new THREE.Mesh(
-      new THREE.SphereGeometry(480, 16, 12),
-      new THREE.MeshStandardMaterial({ color: 0x3b7a48, roughness: 0.85, metalness: 0.05, fog: false }),
-    );
-    yavin4.position.set(520, 3300, -12400);
-    yavin4.renderOrder = -10;
-
-    skyboxGroup.add(yavinHalo, yavinDisc, yavin4);
     g.add(skyboxGroup);
 
-    // 2. Endless 26 km x 26 km Curving 1977 Death Star Surface (ZERO visible borders!) + Intersecting Cross-Trench
+    // 2. Endless 26 km x 26 km Curving 1977 Death Star Surface in Multi-Tone Imperial Greys + Intersecting Cross-Trench
     const { diffuse: dsDiff, bump: dsBump } = buildDeathStarTextures();
     const hullNorm = getImperialHullNormalTexture();
 
-    const makeTiledMat = (repX: number, repY: number, tint = 0xc8d0da, rough = 0.56, metal = 0.34) => {
+    const makeTiledMat = (repX: number, repY: number, tint = 0xbdbec2, rough = 0.60, metal = 0.22) => {
       const mDiff = dsDiff.clone();
       mDiff.repeat.set(repX, repY);
       mDiff.needsUpdate = true;
@@ -6579,29 +6621,41 @@ export class StarshipAssaultMode {
         map: mDiff,
         bumpMap: mBump,
         bumpScale: 10.5,
-        envMapIntensity: 0.72,
+        envMapIntensity: 0.45,
       });
     };
 
-    const armorLight = pbrMat(0xc4ccd6, 0.54, 0.32, {
+    const armorPale = pbrMat(0xd2d4d6, 0.56, 0.20, {
+      map: dsDiff,
+      bumpMap: dsBump,
+      bumpScale: 4.0,
+      envMapIntensity: 0.42,
+    });
+    const armorLight = pbrMat(0xb0b2b6, 0.58, 0.22, {
       map: dsDiff,
       bumpMap: dsBump,
       bumpScale: 4.5,
-      envMapIntensity: 0.7,
+      envMapIntensity: 0.42,
     });
-    const armorMid = pbrMat(0x8e97a4, 0.56, 0.38, {
+    const armorMid = pbrMat(0x828488, 0.60, 0.26, {
       map: dsDiff,
       bumpMap: dsBump,
       bumpScale: 5.5,
-      envMapIntensity: 0.65,
+      envMapIntensity: 0.40,
     });
-    const armorDark = pbrMat(0x2c333e, 0.62, 0.48, {
+    const armorSlate = pbrMat(0x55575b, 0.62, 0.30, {
+      map: dsDiff,
+      bumpMap: dsBump,
+      bumpScale: 5.0,
+      envMapIntensity: 0.38,
+    });
+    const armorDark = pbrMat(0x2a2c30, 0.66, 0.34, {
       normalMap: hullNorm,
       normalScale: new THREE.Vector2(0.7, 0.7),
-      envMapIntensity: 0.5,
+      envMapIntensity: 0.34,
     });
-    const glowAmber = new THREE.MeshBasicMaterial({ color: 0xffb848 });
-    const glowWhite = new THREE.MeshBasicMaterial({ color: 0xe6f2ff });
+    const glowAmber = new THREE.MeshBasicMaterial({ color: 0xd8dade });
+    const glowWhite = new THREE.MeshBasicMaterial({ color: 0xe6e8ea });
 
     // Gentle moon-curvature drop beyond the flat r <= 1850 m battle zone so the horizon curves naturally into pitch-black space!
     const dsCurveY = (x: number, z: number): number => {
@@ -6632,7 +6686,7 @@ export class StarshipAssaultMode {
         pa.setY(i, dsCurveY(wx, wz));
       }
       geo.computeVertexNormals();
-      const mat = makeTiledMat(Math.max(4, qw / 360), Math.max(4, qd / 360), 0xc4ccd6, 0.56, 0.34);
+      const mat = makeTiledMat(Math.max(4, qw / 360), Math.max(4, qd / 360), 0xb8babd, 0.60, 0.22);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(cx, 0, cz);
       mesh.receiveShadow = true;
@@ -6691,8 +6745,8 @@ export class StarshipAssaultMode {
       return m;
     };
 
-    const trenchWallMat = makeTiledMat(38, 1.4, 0x727c8a, 0.58, 0.42);
-    const trenchFloorMat = makeTiledMat(2, 90, 0x222933, 0.65, 0.48);
+    const trenchWallMat = makeTiledMat(38, 1.4, 0x76787c, 0.62, 0.26);
+    const trenchFloorMat = makeTiledMat(2, 90, 0x2a2c30, 0.68, 0.30);
 
     // Primary Meridian Trench floor + walls cleanly split around the Cross-Trench crossroads!
     g.add(
@@ -6703,7 +6757,7 @@ export class StarshipAssaultMode {
       buildCurvedWallSeg(crossZCenter + crossHalfW, dsHalfSpan, true, DS_TRENCH_HALF_W, -1, trenchWallMat),
     );
     // Secondary Cross-Trench floor + walls cleanly split around the Primary Meridian crossroads!
-    const crossFloorMat = makeTiledMat(90, 2, 0x1d242e, 0.65, 0.48);
+    const crossFloorMat = makeTiledMat(90, 2, 0x222427, 0.68, 0.30);
     g.add(
       buildCurvedStrip(dsHalfSpan * 2, crossHalfW * 2, false, crossZCenter, DS_TRENCH_DEPTH + 1.2, crossFloorMat),
       buildCurvedWallSeg(-dsHalfSpan, -DS_TRENCH_HALF_W, false, crossZCenter - crossHalfW, 1, trenchWallMat),
@@ -6803,19 +6857,19 @@ export class StarshipAssaultMode {
 
     const reactorPlinth = new THREE.Mesh(new THREE.CylinderGeometry(18, 24, 15, 14), armorDark);
     reactorPlinth.position.y = 7.5;
-    const portCollar = new THREE.Mesh(new THREE.TorusGeometry(13.5, 2.8, 8, 22).rotateX(Math.PI / 2), armorLight);
+    const portCollar = new THREE.Mesh(new THREE.TorusGeometry(13.5, 2.8, 8, 22).rotateX(Math.PI / 2), armorPale);
     portCollar.position.y = 15.2;
-    const exhaustGlowMat = new THREE.MeshBasicMaterial({ color: 0xffae38 });
+    const exhaustGlowMat = new THREE.MeshBasicMaterial({ color: 0xe6e8ec });
     const portCore = new THREE.Mesh(new THREE.CylinderGeometry(10.5, 10.5, 4.8, 18), exhaustGlowMat);
     portCore.position.y = 14.0;
     const portTargetRing = new THREE.Mesh(new THREE.TorusGeometry(18.5, 1.6, 6, 22).rotateX(Math.PI / 2), exhaustGlowMat);
     portTargetRing.position.y = 18.2;
 
-    // Vertical glowing thermal reactor exhaust plasma plume rising high above the trench rim
+    // Vertical glowing thermal reactor exhaust vent plume rising above the trench rim
     this.deathStarExhaustBeamMat = new THREE.MeshBasicMaterial({
-      color: 0xffa638,
+      color: 0xd0d4da,
       transparent: true,
-      opacity: 0.44,
+      opacity: 0.32,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -6853,15 +6907,19 @@ export class StarshipAssaultMode {
       6,
     );
 
-    // 6. Dense Multi-Tiered 1977 ILM Surface Greeble City-Blocks, Stacked Superstructures & Silos (scaled cleanly on mobile!)
+    // 6. Dense Multi-Tiered 1977 ILM Surface Greeble City-Blocks, Stacked Superstructures & Silos in 5 Distinct Grey Shades!
     const mob = this.game.input.isMobile;
-    const lowBlockCount = mob ? 520 : 1050;
-    const midBlockCount = mob ? 300 : 640;
+    const paleBlockCount = mob ? 220 : 460;
+    const lowBlockCount = mob ? 360 : 720;
+    const midBlockCount = mob ? 300 : 620;
+    const slateBlockCount = mob ? 180 : 380;
     const siloCount = mob ? 120 : 260;
     const pitCount = mob ? 80 : 180;
+    const paleInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), armorPale, paleBlockCount);
     const lowInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), armorLight, lowBlockCount);
     const midInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), armorMid, midBlockCount);
-    const siloInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1.05, 1, 10), armorLight, siloCount);
+    const slateInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), armorSlate, slateBlockCount);
+    const siloInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1.05, 1, 10), armorPale, siloCount);
     const pitInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), armorDark, pitCount);
 
     const pickSurfaceXZ = (minAbsX: number, maxAbsX: number, maxAbsZ: number, padX = 28, padZ = 28): [number, number] => {
@@ -6877,6 +6935,15 @@ export class StarshipAssaultMode {
       return [DS_TRENCH_HALF_W + 160, 420];
     };
 
+    for (let i = 0; i < paleBlockCount; i++) {
+      const bw = 22 + rnd() * 68;
+      const bd = 22 + rnd() * 76;
+      const bh = 8 + rnd() * 22;
+      const [bx, bz] = pickSurfaceXZ(DS_TRENCH_HALF_W + 16, 5200, 5200, bw * 0.5 + 8, bd * 0.5 + 8);
+      const cy = dsCurveY(bx, bz);
+      _m4.compose(_v1.set(bx, cy + bh * 0.5 - 2, bz), _q1.identity(), _v2.set(bw, bh + 4, bd));
+      paleInst.setMatrixAt(i, _m4);
+    }
     for (let i = 0; i < lowBlockCount; i++) {
       const bw = 26 + rnd() * 78;
       const bd = 26 + rnd() * 88;
@@ -6895,6 +6962,15 @@ export class StarshipAssaultMode {
       _m4.compose(_v1.set(bx, cy + bh * 0.5, bz), _q1.identity(), _v2.set(bw, bh, bd));
       midInst.setMatrixAt(i, _m4);
     }
+    for (let i = 0; i < slateBlockCount; i++) {
+      const bw = 16 + rnd() * 48;
+      const bd = 16 + rnd() * 54;
+      const bh = 12 + rnd() * 28;
+      const [bx, bz] = pickSurfaceXZ(DS_TRENCH_HALF_W + 20, 4400, 4400, bw * 0.5 + 8, bd * 0.5 + 8);
+      const cy = dsCurveY(bx, bz);
+      _m4.compose(_v1.set(bx, cy + bh * 0.5, bz), _q1.identity(), _v2.set(bw, bh, bd));
+      slateInst.setMatrixAt(i, _m4);
+    }
     for (let i = 0; i < siloCount; i++) {
       const sr = 10 + rnd() * 24;
       const sh = 14 + rnd() * 32;
@@ -6912,11 +6988,13 @@ export class StarshipAssaultMode {
       _m4.compose(_v1.set(px, cy + bh * 0.5, pz), _q1.identity(), _v2.set(bw, bh, bd));
       pitInst.setMatrixAt(i, _m4);
     }
+    paleInst.instanceMatrix.needsUpdate = true;
     lowInst.instanceMatrix.needsUpdate = true;
     midInst.instanceMatrix.needsUpdate = true;
+    slateInst.instanceMatrix.needsUpdate = true;
     siloInst.instanceMatrix.needsUpdate = true;
     pitInst.instanceMatrix.needsUpdate = true;
-    g.add(lowInst, midInst, siloInst, pitInst);
+    g.add(paleInst, lowInst, midInst, slateInst, siloInst, pitInst);
 
     // 7. 64 Tall Menacing Death Star Turbolaser Towers firing vivid green AA bolts skyward!
     this.deathStarTurrets = [];
@@ -7052,15 +7130,7 @@ export class StarshipAssaultMode {
       }
 
       g.add(cg);
-      this.mapColliders.death_star.push({
-        pos: new THREE.Vector3(cx, cy + 3, cz),
-        radius: 52,
-        kind: 'box',
-        hx: 26,
-        hy: 19,
-        hz: 64,
-        yaw: Math.PI,
-      });
+      this.registerFittedShipColliders('death_star', cg, Math.PI, undefined, 8);
       this.createObjective(
         'death_star',
         id,
@@ -7089,6 +7159,7 @@ export class StarshipAssaultMode {
       flankIsdGroup.add(wedgeFallback);
     }
     g.add(flankIsdGroup);
+    this.registerFittedShipColliders('death_star', flankIsdGroup, -0.52, undefined, 10);
 
     const flankHomeOneGroup = new THREE.Group();
     flankHomeOneGroup.position.set(-1480, 640, 1620);
@@ -7103,6 +7174,7 @@ export class StarshipAssaultMode {
       flankHomeOneGroup.add(mcFallback);
     }
     g.add(flankHomeOneGroup);
+    this.registerFittedShipColliders('death_star', flankHomeOneGroup, Math.PI - 0.48, undefined, 8);
   }
 
   private updateDeathStar(dt: number): void {
@@ -8393,7 +8465,8 @@ export class StarshipAssaultMode {
           this.spawnVisualBolt(_v6, _v5, f.faction, false, f.role === 'bomber' ? 14 : 9, bCol, 1.35, 13.0, 1.85);
 
           if (playerAlive && f.pos.distanceToSquared(playerShip!.pos) < 165 * 165) {
-            if (f.faction === 'empire') this.extAudio.tieLaser?.(f.pos);
+            if ((f.variant as string) === 'yt1300') this.extAudio.yt1300Laser?.(f.pos);
+            else if (f.faction === 'empire') this.extAudio.tieLaser?.(f.pos);
             else this.extAudio.xwingLaser?.(f.pos);
           }
         }

@@ -4,7 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
-export type EnvPreset = 'default' | 'coruscant' | 'hoth' | 'scarif' | 'kamino';
+export type EnvPreset = 'default' | 'coruscant' | 'death_star' | 'tatooine' | 'hoth' | 'scarif' | 'kamino';
 
 /**
  * Battlefront 2015 / Rogue Squadron II+ cinematic post-processing & IBL environment manager:
@@ -81,17 +81,37 @@ export class CinematicFX {
     const g = c.getContext('2d')!;
     const grad = g.createLinearGradient(0, 0, 0, 128);
 
-    if (preset === 'coruscant') {
-      grad.addColorStop(0.0, '#070f24');
-      grad.addColorStop(0.45, '#122446');
-      grad.addColorStop(0.55, '#4688c8');
-      grad.addColorStop(0.72, '#805a28');
-      grad.addColorStop(1.0, '#2a1d10');
+    if (preset === 'death_star') {
+      grad.addColorStop(0.0, '#040405');
+      grad.addColorStop(0.46, '#1a1b1d');
+      grad.addColorStop(0.54, '#5a5c60');
+      grad.addColorStop(0.76, '#36383b');
+      grad.addColorStop(1.0, '#141517');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 256, 128);
+      this.drawHotSpot(g, 196, 32, 30, 'rgba(252,253,255,1)', 'rgba(180,182,186,0)');
+      this.drawHotSpot(g, 84, 88, 42, 'rgba(150,152,156,0.45)', 'rgba(90,92,96,0)');
+    } else if (preset === 'tatooine') {
+      grad.addColorStop(0.0, '#5a8fd0');
+      grad.addColorStop(0.42, '#d8cfb8');
+      grad.addColorStop(0.50, '#f4dec0');
+      grad.addColorStop(0.66, '#c89456');
+      grad.addColorStop(1.0, '#7a522e');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 256, 128);
+      this.drawHotSpot(g, 174, 30, 34, 'rgba(255,250,232,1)', 'rgba(255,216,140,0)');
+      this.drawHotSpot(g, 204, 42, 24, 'rgba(255,214,154,0.88)', 'rgba(255,175,95,0)');
+    } else if (preset === 'coruscant') {
+      grad.addColorStop(0.0, '#02040a');
+      grad.addColorStop(0.45, '#0b162c');
+      grad.addColorStop(0.55, '#2e5c8a');
+      grad.addColorStop(0.72, '#5c3f1c');
+      grad.addColorStop(1.0, '#1a120a');
       g.fillStyle = grad;
       g.fillRect(0, 0, 256, 128);
       // Bright solar key specular spot & planetary bounce gleam
       this.drawHotSpot(g, 196, 36, 32, 'rgba(255,248,232,1)', 'rgba(130,200,255,0)');
-      this.drawHotSpot(g, 82, 86, 46, 'rgba(255,190,96,0.75)', 'rgba(255,160,60,0)');
+      this.drawHotSpot(g, 82, 86, 46, 'rgba(255,186,96,0.62)', 'rgba(255,160,60,0)');
     } else if (preset === 'hoth') {
       grad.addColorStop(0.0, '#6ba0d4');
       grad.addColorStop(0.46, '#c2dff4');
