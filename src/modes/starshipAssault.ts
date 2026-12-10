@@ -7242,6 +7242,14 @@ export class StarshipAssaultMode {
       f.group.position.copy(f.pos);
       f.group.quaternion.copy(f.quat);
 
+      // Scale AI thruster plumes with live speed & boost state (break-offs / evades flare visibly!)
+      const aiThrust = clamp((f.speed - 75) / 80, 0.15, 1.25);
+      const aiPlumeLen = (0.45 + aiThrust * 1.15) * (0.94 + Math.sin(this.elapsed * 44 + i) * 0.06);
+      const aiPlumeRad = 0.85 + aiThrust * 0.24;
+      for (let p = 0; p < f.built.plumes.length; p++) {
+        f.built.plumes[p].scale.set(aiPlumeRad, aiPlumeRad, aiPlumeLen);
+      }
+
       // Update 3D ion contrail ribbon (shift vertices backward, zero allocations)
       const tp = f.trailPositions;
       for (let k = TRAIL_LEN - 1; k > 0; k--) {

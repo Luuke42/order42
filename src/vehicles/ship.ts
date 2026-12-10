@@ -150,6 +150,8 @@ export class Ship {
   private plumeOuterHex = 0x3ba4ff;
   private plumeCoreHex = 0xace6ff;
   private boostVis = 0;
+  private thrustVis = 0.4;
+  private throttleInput = 0;
   private contrailAcc = 0;
   private engineSoundOn = false;
   pos = new THREE.Vector3();
@@ -219,7 +221,7 @@ export class Ship {
     this.q.setFromAxisAngle(UP, this.home.yaw);
     this.state = 'landed'; this.speed = 0; this.throttle = 0.4;
     this.hull = this.spec.maxHull; this.shields = this.spec.maxShields; this.heat = 0; this.boost = 100;
-    this.boosting = false; this.boostVis = 0; this.muzzleFlashT.fill(0);
+    this.boosting = false; this.boostVis = 0; this.thrustVis = 0; this.throttleInput = 0; this.muzzleFlashT.fill(0);
     this.sfoilTarget = 0; this.sfoilOpen = 0;
     this.applyFoils();
     if (this.engineSoundOn) { this.game.audio.shipEngine(false, 0, false); this.engineSoundOn = false; }
@@ -233,7 +235,7 @@ export class Ship {
     this.occupied = false;
     this.state = 'landed'; this.speed = 0; this.throttle = 0.4;
     this.hull = this.spec.maxHull; this.shields = this.spec.maxShields; this.heat = 0; this.boost = 100;
-    this.boosting = false; this.boostVis = 0; this.muzzleFlashT.fill(0);
+    this.boosting = false; this.boostVis = 0; this.thrustVis = 0; this.throttleInput = 0; this.muzzleFlashT.fill(0);
     this.sfoilTarget = 0; this.sfoilOpen = 0;
     this.applyFoils();
     this.pos.set(x, (this.game.phys.suppressIsland ? g.h : Math.max(g.h, WATER_LEVEL)) + this.gearHeight, z);
@@ -425,6 +427,7 @@ export class Ship {
     const padStickThr = inp.pad.connected ? -inp.pad.ly : 0;
     const thrIn = clamp(kbThr + padBtnThr + padStickThr, -1, 1);
     this.throttle = clamp(this.throttle + thrIn * 0.7 * h, 0, 1);
+    this.throttleInput = thrIn;
 
     // Zoom in: LT (gamepad) or RMB (mouse) — tightens FOV and precision aim like Battlefront II!
     this.zooming = inp.mouseDown(2) || inp.pad.lt > 0.35 || inp.padDown(PAD.LT);
@@ -665,8 +668,21 @@ export class Ship {
     );
     this.engineSoundOn = soundOn;
 
-    // Twin plasma engine cones: lengthen & shift white-blue during boost
-    const flick = 0.94 + Math.sin(this.game.time * 54) * 0.06;
+    // Reactive plasma thrusters: nozzle brightness, plume length/radius/opacity, and flicker
+    // respond dynamically to throttle input, live speed, and afterburner boost!
+    const speedFrac = clamp((this.speed - this.spec.cruiseMin) / Math.max(1, this.spec.cruiseSpan), 0, 1.35);
+    const inputSurge = this.state === 'flying' ? this.throttleInput * 0.22 : 0;
+    const targetThrust =
+      this.state === 'takeoff'
+        ? clamp(0.18 + this.stateT * 0.32, 0.18, 0.75)
+        : this.state === 'landing'
+          ? clamp(this.speed / Math.max(1, this.spec.cruiseMin) * 0.4, 0.05, 0.4)
+          : clamp(this.throttle * 0.65 + Math.min(1, speedFrac) * 0.35 + inputSurge, 0, 1.15);
+    this.thrustVis = dt > 0 ? damp(this.thrustVis, active ? targetThrust : 0, 9.5, dt) : (active ? targetThrust : 0);
+
+    const flickFreq = 32 + this.thrustVis * 28 + this.boostVis * 24;
+    const flickAmp = 0.035 + this.thrustVis * 0.035 + this.boostVis * 0.04;
+    const flick = 1 - flickAmp * 0.5 + Math.sin(this.game.time * flickFreq) * flickAmp;
     if (!active) {
       for (const e of this.engines) {
         (e.material as THREE.MeshBasicMaterial).color.setHex(0x2d3f52);
@@ -674,18 +690,29 @@ export class Ship {
       }
       for (const p of this.plumes) p.visible = false;
     } else {
-      _cA.setHex(this.baseGlowHex).lerp(_cB.setHex(this.boostGlowHex), this.boostVis);
+      const tNorm = clamp(this.thrustVis, 0, 1);
+      // Cool dim glow at low/braking throttle -> vibrant base glow at cruise -> hot boost core
+      _cA.setHex(0x1f2e42).lerp(_cB.setHex(this.baseGlowHex), 0.35 + tNorm * 0.65);
+      _cA.lerp(_cB.setHex(this.boostGlowHex), clamp(this.boostVis * 0.92 + Math.max(0, this.thrustVis - 0.75) * 0.45, 0, 1));
+      const nozzleScale = 0.82 + tNorm * 0.32 + this.boostVis * 0.28;
       for (const e of this.engines) {
         (e.material as THREE.MeshBasicMaterial).color.copy(_cA);
-        e.scale.setScalar(1 + this.boostVis * 0.36);
+        e.scale.setScalar(nozzleScale);
       }
-      this.plumeOuterMat.color.setHex(this.plumeOuterHex).lerp(_cB.setHex(this.boostGlowHex), this.boostVis * 0.65);
-      this.plumeOuterMat.opacity = 0.48 + this.boostVis * 0.36;
-      this.plumeCoreMat.color.setHex(this.plumeCoreHex).lerp(_cB.setHex(0xffffff), this.boostVis);
-      this.plumeCoreMat.opacity = 0.78 + this.boostVis * 0.22;
 
-      const plumeLen = (0.55 + this.throttle * 0.75 + this.boostVis * 1.65) * flick;
-      const plumeRad = 0.92 + this.throttle * 0.12 + this.boostVis * 0.32;
+      this.plumeOuterMat.color
+        .setHex(this.plumeOuterHex)
+        .lerp(_cB.setHex(this.boostGlowHex), clamp(this.boostVis * 0.68 + Math.max(0, tNorm - 0.72) * 0.25, 0, 0.85));
+      this.plumeOuterMat.opacity = clamp(0.16 + tNorm * 0.56 + this.boostVis * 0.26, 0.12, 0.94);
+
+      this.plumeCoreMat.color
+        .setHex(this.plumeCoreHex)
+        .lerp(_cB.setHex(0xffffff), clamp(this.boostVis * 0.95 + Math.max(0, tNorm - 0.6) * 0.35, 0, 1));
+      this.plumeCoreMat.opacity = clamp(0.30 + tNorm * 0.62 + this.boostVis * 0.16, 0.24, 1.0);
+
+      // Wide dynamic range: short subtle idle ember (~0.18) -> roaring full cruise (~1.65) -> huge boost cone (~3.0)
+      const plumeLen = Math.max(0.14, (0.18 + Math.pow(this.thrustVis, 1.15) * 1.42 + this.boostVis * 1.48) * flick);
+      const plumeRad = 0.76 + tNorm * 0.36 + this.boostVis * 0.28;
       for (const p of this.plumes) {
         p.visible = true;
         p.scale.set(plumeRad, plumeRad, plumeLen);
