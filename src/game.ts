@@ -745,7 +745,10 @@ export class Game {
       }
       const confirm = inp.pressed('Enter') || inp.pressed('Space') || inp.padPressed(PAD.A);
       const cancel = inp.pressed('Escape') || inp.padPressed(PAD.START) || inp.padPressed(PAD.B);
-      if (dir !== 0 || confirm || cancel) this.onPauseNav?.(dir, confirm, cancel);
+      if (dir !== 0 || confirm || cancel) {
+        this.audio.unlockMusic();
+        this.onPauseNav?.(dir, confirm, cancel);
+      }
     } else if (this.assault?.active && this.assault.awaitingShipSelect) {
       // Navigate the Starfighter Respawn Ship Picker via Gamepad or Keyboard while the live battle continues!
       if (inp.padPressed(PAD.START) || (inp.pressed('Escape') && !inp.locked)) {
@@ -783,6 +786,16 @@ export class Game {
       this.audio.setMuted(!this.audio.muted);
       this.hud.toast(this.audio.muted ? 'Audio muted (N)' : 'Audio unmuted (N)');
     }
+
+    const wantMusic = !this.started || this.paused
+      ? 'menu'
+      : this.assault?.active
+        ? 'assault'
+        : this.order66?.active
+          ? 'order66'
+          : 'open_world';
+    this.audio.setMusic(wantMusic);
+    this.audio.updateMusic(dt);
 
     const running = this.isRunning;
     if (running) {

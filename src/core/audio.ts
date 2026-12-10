@@ -28,6 +28,15 @@ const FOTG_SFX_KEYS = [
   'seismic_blast',
 ] as const;
 
+export type MusicTrack = 'menu' | 'open_world' | 'assault' | 'order66' | 'none';
+
+const MUSIC_FILES: Record<Exclude<MusicTrack, 'none'>, { file: string; vol: number }> = {
+  menu: { file: 'mars.mp3', vol: 0.42 },       // Gustav Holst - Mars, the Bringer of War
+  open_world: { file: 'mercury.mp3', vol: 0.34 }, // Gustav Holst - Mercury, the Winged Messenger
+  assault: { file: 'neptune.mp3', vol: 0.38 },    // Gustav Holst - Neptune, the Mystic
+  order66: { file: 'saturn.mp3', vol: 0.38 },     // Gustav Holst - Saturn, the Bringer of Old Age
+};
+
 /**
  * Gritty, cinematic WebAudio synthesis + Fate of the Galaxy Star Wars SFX engine.
  * Plays authentic decoded FotG MP3 samples when loaded, with 100% seamless fallback to procedural synths.
@@ -114,6 +123,12 @@ export class Audio {
 
   listener = new THREE.Vector3();
   muted = false;
+  musicMuted = false;
+  private musicBaseUrl = './assets/music/';
+  private musicEls = new Map<Exclude<MusicTrack, 'none'>, HTMLAudioElement>();
+  private desiredMusic: MusicTrack = 'none';
+  private activeMusicTrack: MusicTrack = 'none';
+  private musicNeedsUnlock = false;
 
   private makeCurve(drive: number, asym = 0): Float32Array<ArrayBuffer> {
     const n = 2048;
@@ -128,6 +143,7 @@ export class Audio {
   }
 
   init() {
+    this.unlockMusic();
     if (this.ctx) {
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
       if (this.rawSfx.size > this.sfxBufs.size) void this.decodeAllSamples();
@@ -449,6 +465,109 @@ export class Audio {
   setMuted(m: boolean) {
     this.muted = m;
     if (this.master && this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.48, this.ctx.currentTime, 0.035);
+    this.syncMusicMute();
+  }
+
+  setMusicMuted(m: boolean) {
+    this.musicMuted = m;
+    this.syncMusicMute();
+  }
+
+  setMusicBaseUrl(baseUrl: string) {
+    this.musicBaseUrl = baseUrl;
+  }
+
+  private getMusicEl(track: Exclude<MusicTrack, 'none'>): HTMLAudioElement {
+    let el = this.musicEls.get(track);
+    if (!el) {
+      el = new window.Audio(`${this.musicBaseUrl}${MUSIC_FILES[track].file}`);
+      el.loop = true;
+      el.preload = 'auto';
+      el.volume = 0;
+      el.muted = this.muted || this.musicMuted;
+      this.musicEls.set(track, el);
+    }
+    return el;
+  }
+
+  private tryPlayMusic(el: HTMLAudioElement) {
+    if (this.muted || this.musicMuted) return;
+    const p = el.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => {
+        this.musicNeedsUnlock = true;
+      });
+    }
+  }
+
+  private syncMusicMute() {
+    const silent = this.muted || this.musicMuted;
+    for (const [k, el] of this.musicEls) {
+      el.muted = silent;
+      if (!silent && k === this.desiredMusic && el.paused) {
+        this.tryPlayMusic(el);
+      }
+    }
+  }
+
+  /** Called on user gesture (click / key / touch / gamepad) to start music if autoplay was blocked. */
+  unlockMusic() {
+    if (this.desiredMusic === 'none' || this.muted || this.musicMuted) return;
+    const el = this.getMusicEl(this.desiredMusic);
+    if (this.musicNeedsUnlock || el.paused) {
+      this.musicNeedsUnlock = false;
+      this.tryPlayMusic(el);
+    }
+  }
+
+  /** Switch Gustav Holst orchestral soundtrack track with smooth streaming crossfade. */
+  setMusic(track: MusicTrack) {
+    if (track === this.desiredMusic) {
+      if (track !== 'none' && !this.muted && !this.musicMuted && !this.musicNeedsUnlock) {
+        const el = this.getMusicEl(track);
+        if (el.paused) this.tryPlayMusic(el);
+      }
+      return;
+    }
+    this.desiredMusic = track;
+    this.activeMusicTrack = track;
+    if (track !== 'none') {
+      const el = this.getMusicEl(track);
+      el.muted = this.muted || this.musicMuted;
+      if (!this.muted && !this.musicMuted) {
+        this.tryPlayMusic(el);
+      }
+    }
+  }
+
+  get currentMusic(): MusicTrack {
+    return this.activeMusicTrack;
+  }
+
+  /** Smoothly crossfade active and outgoing Holst orchestral tracks every frame. */
+  updateMusic(dt: number) {
+    if (this.musicEls.size === 0 || dt <= 0) return;
+    const step = Math.min(0.1, dt) * 0.85; // ~1.15s smooth orchestral crossfade
+    const silent = this.muted || this.musicMuted;
+    for (const [track, el] of this.musicEls) {
+      const isTarget = track === this.desiredMusic && !silent;
+      const targetVol = isTarget ? MUSIC_FILES[track].vol : 0;
+      if (isTarget) {
+        if (el.volume < targetVol) {
+          el.volume = Math.min(targetVol, el.volume + step * targetVol);
+        } else if (el.volume > targetVol) {
+          el.volume = Math.max(targetVol, el.volume - step * targetVol);
+        }
+      } else if (el.volume > 0.001) {
+        el.volume = Math.max(0, el.volume - step * MUSIC_FILES[track].vol * 1.2);
+        if (el.volume <= 0.001) {
+          el.volume = 0;
+          if (!el.paused) el.pause();
+        }
+      } else if (!el.paused) {
+        el.pause();
+      }
+    }
   }
 
   private distGain(gain: number, at?: THREE.Vector3, refDist = 30): number {

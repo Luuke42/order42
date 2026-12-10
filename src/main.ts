@@ -108,6 +108,14 @@ updatePadStatus();
     game = await Game.create(document.getElementById('game') as HTMLCanvasElement, setProgress);
     // Pre-fetch Fate of the Galaxy real Star Wars weapon, starship & explosion audio in background
     (game.audio as unknown as { loadFotgSfx?: (base: string) => Promise<void> }).loadFotgSfx?.(`${assetBase}assets/fotg/sfx/`).catch(() => {});
+    // Configure Gustav Holst's The Planets public-domain orchestral soundtrack base path
+    game.audio.setMusicBaseUrl(`${assetBase}assets/music/`);
+    const unlockOnce = () => {
+      game.audio.unlockMusic();
+    };
+    window.addEventListener('pointerdown', unlockOnce, { passive: true });
+    window.addEventListener('keydown', unlockOnce, { passive: true });
+    window.addEventListener('touchstart', unlockOnce, { passive: true });
   } catch (err) {
     status.textContent = 'Failed to load: ' + ((err as Error)?.message ?? String(err));
     status.style.color = '#ff7878';
@@ -535,6 +543,12 @@ updatePadStatus();
         ? 'Audio <span class="key">Muted</span>'
         : 'Audio <span class="key">On</span>';
     }
+    const btnMusic = document.getElementById('btnMusic');
+    if (btnMusic) {
+      btnMusic.innerHTML = game.audio.musicMuted
+        ? 'Music <span class="key">Off</span>'
+        : 'Music <span class="key">On</span>';
+    }
     if (btnUpdate && !latestUpdate?.available) {
       btnUpdate.innerHTML = `Check for Updates <span class="key">v${getInstalledVersion()}</span>`;
     }
@@ -621,6 +635,12 @@ updatePadStatus();
     }
     if (act === 'mute') {
       game.audio.setMuted(!game.audio.muted);
+      syncMenuLabels();
+      return;
+    }
+    if (act === 'music') {
+      game.audio.setMusicMuted(!game.audio.musicMuted);
+      game.hud.toast(game.audio.musicMuted ? 'Music off' : 'Music on (Gustav Holst - The Planets)', '#88dcff');
       syncMenuLabels();
       return;
     }
