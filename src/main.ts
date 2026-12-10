@@ -494,7 +494,39 @@ const setView = (v: MenuView) => {
   galaxyFx.syncVisible();
 };
 
+interface TauriGlobal {
+  core?: { invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T> };
+}
+const getTauri = (): TauriGlobal | null =>
+  (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__ ?? null;
+const isDesktopApp = (): boolean => Boolean(getTauri()?.core?.invoke);
+
+const toggleNativeOrWebFullscreen = async () => {
+  const tauri = getTauri();
+  if (tauri?.core?.invoke) {
+    try {
+      await tauri.core.invoke<boolean>('toggle_fullscreen');
+      syncMenuLabels();
+      return;
+    } catch {}
+  }
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch {}
+  syncMenuLabels();
+};
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'F11') {
+    e.preventDefault();
+    void toggleNativeOrWebFullscreen();
+  }
+});
+
 const btnGraphics = document.getElementById('btnGraphics');
+const btnFullscreen = document.getElementById('btnFullscreen');
+const btnQuitDesktop = document.getElementById('btnQuitDesktop');
 const btnSkateMode = document.getElementById('btnSkateMode');
 const btnFlightY = document.getElementById('btnFlightY');
 const btnCockpitCam = document.getElementById('btnCockpitCam');
@@ -532,6 +564,13 @@ if (isAndroidApp()) {
   if (updateBanner) updateBanner.style.display = 'none';
 }
 
+if (isDesktopApp() && btnQuitDesktop) {
+  btnQuitDesktop.style.display = 'flex';
+}
+if (isMobileDevice && btnFullscreen) {
+  btnFullscreen.style.display = 'none';
+}
+
 const syncMenuLabels = () => {
   const inO66 = !!game?.order66?.active;
   const inAssault = !!game?.assault?.active;
@@ -561,6 +600,17 @@ const syncMenuLabels = () => {
   if (btnGraphics) {
     const gLabel = gfxMode === 'performance' ? 'Performance' : gfxMode === 'quality' ? 'Quality' : 'Auto';
     btnGraphics.innerHTML = `Graphics <span class="key">${gLabel}</span>`;
+  }
+  if (btnFullscreen && !isMobileDevice) {
+    const tauri = getTauri();
+    if (tauri?.core?.invoke) {
+      tauri.core.invoke<boolean>('is_fullscreen').then((fs) => {
+        btnFullscreen.innerHTML = `Fullscreen <span class="key">${fs ? 'On (F11)' : 'Windowed (F11)'}</span>`;
+      }).catch(() => {});
+    } else {
+      const fs = Boolean(document.fullscreenElement);
+      btnFullscreen.innerHTML = `Fullscreen <span class="key">${fs ? 'On (F11)' : 'Off (F11)'}</span>`;
+    }
   }
 
   const invY = game ? game.invertFlightY : pendingOpts.invertFlightY;
@@ -1068,6 +1118,14 @@ const runAction = (act: string) => {
       pendingOpts.skateScheme = pendingOpts.skateScheme === 'skaterxl' ? 'skate3' : 'skaterxl';
     }
     syncMenuLabels();
+    return;
+  }
+  if (act === 'fullscreen') {
+    void toggleNativeOrWebFullscreen();
+    return;
+  }
+  if (act === 'quitDesktop') {
+    void getTauri()?.core?.invoke('quit_app');
     return;
   }
   if (act === 'graphics') {

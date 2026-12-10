@@ -3,7 +3,7 @@ plugins {
 }
 
 def appVersionName = System.getenv("APP_VERSION") ?: "0.16.0"
-def appVersionCode = (System.getenv("APP_VERSION_CODE") ?: "29").toInteger()
+def appVersionCode = (System.getenv("APP_VERSION_CODE") ?: "42").toInteger()
 
 android {
     namespace 'io.github.lukasroeseler.owresearch'
@@ -15,6 +15,7 @@ android {
         targetSdk 34
         versionCode appVersionCode
         versionName appVersionName
+        setProperty("archivesBaseName", "Escape-Order-42")
     }
 
     signingConfigs {
@@ -38,6 +39,12 @@ android {
             } else {
                 signingConfig signingConfigs.debug
             }
+        }
+    }
+
+    applicationVariants.all { variant ->
+        variant.outputs.all {
+            outputFileName = "Escape-Order-42.apk"
         }
     }
 

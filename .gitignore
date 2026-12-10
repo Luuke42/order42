@@ -10,4 +10,7 @@ android/.gradle/
 android/build/
 android/app/build/
 android/app/src/main/assets/www/
+src-tauri/target/
+src-tauri/gen/
 release-out/
+win-release/

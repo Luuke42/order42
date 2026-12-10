@@ -1,0 +1,132 @@
+name: Build & Release Escape Order 42 Windows EXE (Tauri v2)
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-exe-release
+  cancel-in-progress: true
+
+jobs:
+  windows-exe:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust / Tauri target artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install web dependencies
+        shell: bash
+        run: |
+          npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+
+      - name: Sync Tauri version from package.json
+        id: ver
+        shell: bash
+        run: |
+          PKG_VER=$(node -p "require('./package.json').version")
+          RUN_NUM="${{ github.run_number }}"
+          echo "pkg_ver=${PKG_VER}" >> "$GITHUB_OUTPUT"
+          echo "run_num=${RUN_NUM}" >> "$GITHUB_OUTPUT"
+
+      - name: Build lightweight Native Windows EXE via Tauri v2
+        shell: bash
+        run: |
+          npx --yes @tauri-apps/cli@^2 build --bundles nsis
+
+      - name: Stage Escape Order 42 Windows executables
+        shell: bash
+        run: |
+          mkdir -p win-release
+          PORTABLE_EXE="src-tauri/target/release/Escape-Order-42.exe"
+          if [ ! -s "$PORTABLE_EXE" ]; then
+            PORTABLE_EXE="src-tauri/target/release/escape-order-42.exe"
+          fi
+          test -s "$PORTABLE_EXE"
+          cp "$PORTABLE_EXE" "win-release/Escape-Order-42.exe"
+
+          SETUP_EXE=$(ls src-tauri/target/release/bundle/nsis/*-setup.exe | head -n 1)
+          test -s "$SETUP_EXE"
+          cp "$SETUP_EXE" "win-release/Escape-Order-42-Setup.exe"
+          ls -lh win-release/
+
+      - name: Upload Escape Order 42 Windows EXE workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Escape-Order-42-Windows-x64
+          path: |
+            win-release/Escape-Order-42.exe
+            win-release/Escape-Order-42-Setup.exe
+          if-no-files-found: error
+
+      - name: Attach Windows EXEs to GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          PKG_VER: ${{ steps.ver.outputs.pkg_ver }}
+          RUN_NUM: ${{ steps.ver.outputs.run_num }}
+        run: |
+          FILES=(
+            "win-release/Escape-Order-42.exe"
+            "win-release/Escape-Order-42-Setup.exe"
+          )
+
+          REL_TAG=""
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            REL_TAG="${{ github.ref_name }}"
+          else
+            # Wait briefly if android-apk.yml is finishing creating the release for this commit
+            for wait_try in 1 2 3 4 5 6; do
+              MATCH_TAG=$(gh api repos/${{ github.repository }}/releases --jq ".[] | select(.target_commitish == \"${SHA}\") | .tag_name" | head -n 1 || true)
+              if [ -n "$MATCH_TAG" ]; then
+                REL_TAG="$MATCH_TAG"
+                break
+              fi
+              sleep 10
+            done
+          fi
+
+          if [ -z "$REL_TAG" ]; then
+            REL_TAG=$(gh release view --json tagName -q .tagName 2>/dev/null || true)
+          fi
+
+          if [ -z "$REL_TAG" ]; then
+            REL_TAG="v${PKG_VER}.win.${RUN_NUM}"
+            gh release create "${REL_TAG}" "${FILES[@]}" \
+              --target "${SHA}" \
+              --title "Escape Order 42 ${REL_TAG}" \
+              --notes "Automated Windows PC (Tauri v2) & Android build for Escape Order 42." \
+              --latest
+            exit 0
+          fi
+
+          for attempt in 1 2 3 4; do
+            echo "Uploading Windows EXEs to release ${REL_TAG} (attempt ${attempt})..."
+            if gh release upload "${REL_TAG}" "${FILES[@]}" --clobber; then
+              exit 0
+            fi
+            sleep 8
+          done
+          echo "Failed to upload Windows EXEs to release ${REL_TAG}"
+          exit 1

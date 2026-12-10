@@ -84,7 +84,9 @@ public class MainActivity extends Activity {
             }
         });
 
-        webView.addJavascriptInterface(new NativeBridge(), "OWResearchNative");
+        NativeBridge bridge = new NativeBridge();
+        webView.addJavascriptInterface(bridge, "Order42Native");
+        webView.addJavascriptInterface(bridge, "OWResearchNative");
         webView.loadUrl(hasValidNewerOta() ? OTA_URL : BUNDLED_URL);
     }
 

@@ -26,7 +26,8 @@ interface NativeBridge {
 
 function getNativeBridge(): NativeBridge | null {
   if (typeof window === 'undefined') return null;
-  return (window as unknown as { OWResearchNative?: NativeBridge }).OWResearchNative ?? null;
+  const w = window as unknown as { Order42Native?: NativeBridge; OWResearchNative?: NativeBridge };
+  return w.Order42Native ?? w.OWResearchNative ?? null;
 }
 
 function parseVersionParts(v: string): number[] {

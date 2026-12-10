@@ -2,14 +2,16 @@
   "name": "escape-order-42",
   "version": "0.16.0",
   "private": true,
-  "description": "Escape Order 42 — Open-source browser & Android 3D open-world action sandbox and story prototype.",
+  "description": "Escape Order 42 - Open-source PC, browser, and Android 3D Star Wars action game.",
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "tauri:dev": "npx @tauri-apps/cli@^2 dev",
+    "tauri:build": "npx @tauri-apps/cli@^2 build"
   },
   "dependencies": {
     "three": "^0.170.0"

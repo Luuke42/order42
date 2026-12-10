@@ -5,14 +5,15 @@
 <h1 align="center">Escape Order 42</h1>
 
 <p align="center">
-  <em>An open-source 3D Jedi action story prototype &amp; open-world behavioral research sandbox — playable in the browser and as an auto-updating Android APK.</em>
+  <em>An open-source 3D Jedi action story prototype &amp; Starfighter Assault game - playable natively on Windows PC (.exe), Android (.apk), and in the browser.</em>
 </p>
 
 <p align="center">
   <a href="https://luuke42.github.io/order42/"><img src="https://img.shields.io/badge/Play%20in%20Browser-Live-e63946?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Play in Browser" /></a>
-  <a href="https://github.com/Luuke42/order42/releases/latest"><img src="https://img.shields.io/github/downloads/Luuke42/order42/total?style=for-the-badge&logo=android&logoColor=white&label=APK%20Downloads&color=3ddc84" alt="APK Downloads" /></a>
+  <a href="https://github.com/Luuke42/order42/releases/latest"><img src="https://img.shields.io/github/downloads/Luuke42/order42/total?style=for-the-badge&logo=github&logoColor=white&label=Downloads&color=3ddc84" alt="Downloads" /></a>
   <a href="https://github.com/Luuke42/order42/releases/latest"><img src="https://img.shields.io/github/v/release/Luuke42/order42?style=for-the-badge&logo=github&label=Release&color=38d4ff" alt="Latest Release" /></a>
-  <a href="https://github.com/Luuke42/order42/actions/workflows/android-apk.yml"><img src="https://img.shields.io/github/actions/workflow/status/Luuke42/order42/android-apk.yml?style=for-the-badge&logo=githubactions&logoColor=white&label=Android%20APK" alt="Android APK Build" /></a>
+  <a href="https://github.com/Luuke42/order42/actions/workflows/windows-exe.yml"><img src="https://img.shields.io/github/actions/workflow/status/Luuke42/order42/windows-exe.yml?style=for-the-badge&logo=windows&logoColor=white&label=Windows%20EXE" alt="Windows EXE Build" /></a>
+  <a href="https://github.com/Luuke42/order42/actions/workflows/android-apk.yml"><img src="https://img.shields.io/github/actions/workflow/status/Luuke42/order42/android-apk.yml?style=for-the-badge&logo=android&logoColor=white&label=Android%20APK" alt="Android APK Build" /></a>
 </p>
 
 <p align="center">
@@ -51,7 +52,8 @@ npm run dev        # local dev server at http://localhost:5173
 npm run build      # production build in dist/
 ```
 
-- **Android APK**: Download the latest `Escape-Order-42.apk` from [Releases](https://github.com/Luuke42/order42/releases/latest) once. All future updates download and apply seamlessly in-app via HTTPS `web-bundle.zip` OTA updates (no sideloading or Secure Mode toggling required).
+- **Windows PC (`.exe`, Tauri v2)**: Download `Escape-Order-42.exe` (portable single-file executable) or `Escape-Order-42-Setup.exe` (Windows installer) from [Releases](https://github.com/Luuke42/order42/releases/latest).
+- **Android APK (`Escape Order 42`)**: Download the latest `Escape-Order-42.apk` from [Releases](https://github.com/Luuke42/order42/releases/latest) once. All future updates download and apply seamlessly in-app via HTTPS `web-bundle.zip` OTA updates (no sideloading or Secure Mode toggling required).
 
 ## Controls
 

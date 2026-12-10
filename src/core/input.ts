@@ -72,7 +72,12 @@ export class Input {
     this.isMobile = this.isTouch && (Math.min(window.screen.width, window.screen.height) < 950 || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
 
     window.addEventListener('keydown', (e) => {
-      if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+      const fnKey = /^F([1-9]|10)$/.test(e.code);
+      const blockedCombo = (e.ctrlKey || e.metaKey) && ['KeyW', 'KeyR', 'KeyP', 'KeyF', 'KeyS', 'KeyG'].includes(e.code);
+      const altNav = e.altKey && (e.code === 'ArrowLeft' || e.code === 'ArrowRight');
+      if (fnKey || blockedCombo || altNav || ['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+        e.preventDefault();
+      }
       if (!e.repeat) this.pressedKeys.add(e.code);
       this.keys.add(e.code);
       this.usingGamepad = false;

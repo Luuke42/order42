@@ -107,10 +107,14 @@ jobs:
 
       - name: Package release artifacts
         run: |
-          test -s android/app/build/outputs/apk/release/app-release.apk
+          APK_OUT="android/app/build/outputs/apk/release/Escape-Order-42.apk"
+          if [ ! -s "$APK_OUT" ]; then
+            APK_OUT="android/app/build/outputs/apk/release/app-release.apk"
+          fi
+          test -s "$APK_OUT"
           mkdir -p release-out
-          cp android/app/build/outputs/apk/release/app-release.apk "release-out/Escape-Order-42-${{ steps.ver.outputs.tag }}.apk"
-          cp android/app/build/outputs/apk/release/app-release.apk "release-out/Escape-Order-42.apk"
+          cp "$APK_OUT" "release-out/Escape-Order-42.apk"
+          cp "$APK_OUT" "release-out/Escape-Order-42-${{ steps.ver.outputs.tag }}.apk"
           (cd dist && zip -qr ../release-out/web-bundle.zip .)
           cat > release-out/version.json <<EOF
           {
@@ -122,6 +126,13 @@ jobs:
             "bundle": "web-bundle.zip"
           }
           EOF
+
+      - name: Upload Escape Order 42 APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Escape-Order-42-Android-APK
+          path: release-out/Escape-Order-42.apk
+          if-no-files-found: error
 
       - name: Publish GitHub Release with APK & OTA Web Bundle (retry-safe)
         env:

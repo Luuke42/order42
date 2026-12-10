@@ -1,0 +1,8 @@
+{
+  "identifier": "default",
+  "description": "Default desktop capabilities for Escape Order 42",
+  "windows": ["main"],
+  "permissions": [
+    "core:default"
+  ]
+}
