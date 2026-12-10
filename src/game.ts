@@ -18,6 +18,7 @@ import { Ship, ShipVariant } from './vehicles/ship';
 import { HoverCraft, Podracer, SpeederBike } from './vehicles/hover';
 import { Duelist, EnemyManager } from './ai/enemies';
 import { Order66Mission } from './missions/order66';
+import { AssaultFaction, AssaultMapId, AssaultStatus, StarshipAssaultMode } from './modes/starshipAssault';
 import { HUD } from './ui/hud';
 import { ResearchLog } from './research/events';
 
@@ -55,6 +56,7 @@ export class Game {
   enemies!: EnemyManager;
   space!: SpaceSector;
   order66!: Order66Mission;
+  assault!: StarshipAssaultMode;
   invertFlightY = true;
   time = 0;
   started = false;
@@ -63,6 +65,7 @@ export class Game {
   onPauseNav?: (dir: number, confirm: boolean, cancel: boolean) => void;
   onStartRequest?: () => void;
   onMissionComplete?: () => void;
+  onAssaultEnd?: (status: AssaultStatus) => void;
   private islandObjects: THREE.Object3D[] = [];
   private hitStopT = 0;
   private menuNavCD = 0;
@@ -120,6 +123,8 @@ export class Game {
     };
     this.order66 = new Order66Mission(this);
     this.order66.onComplete = () => this.onMissionComplete?.();
+    this.assault = new StarshipAssaultMode(this);
+    this.assault.onMatchEnd = (st) => this.onAssaultEnd?.(st);
     this.player.place(SPAWNS.player.x, SPAWNS.player.z, SPAWNS.player.yaw);
     this.player.respawnPoint.set(SPAWNS.player.x, 0, SPAWNS.player.z);
     this.research.log('session_start', { condition: this.research.condition, mobile: this.input.isMobile });
@@ -160,6 +165,7 @@ export class Game {
 
   // ------------------------------------------------------------------ Map 2: Order 66 Story Mission
   startOrder66Mission(useCheckpoint = false) {
+    if (this.assault?.active) this.exitStarshipAssault(false);
     this.forceFoot();
     this.scorch.clear();
     this.hud.toggleMap(false);
@@ -173,10 +179,44 @@ export class Game {
     this.research.log('order66_start', { useCheckpoint });
   }
 
-  returnToMeridianIsle() {
+  // ------------------------------------------------------------------ Starship Assault Mode (Battlefront II style)
+  startStarshipAssault(mapId: AssaultMapId, faction: AssaultFaction, variant: ShipVariant) {
+    if (this.order66?.active) this.order66.exit();
     this.forceFoot();
     this.scorch.clear();
-    this.order66.exit();
+    this.hud.toggleMap(false);
+    for (const o of this.islandObjects) o.visible = false;
+    this.world.sky.visible = false;
+    for (const c of this.cars) c.group.visible = false;
+    for (const hv of this.hovers) hv.group.visible = false;
+    this.assault.enter(mapId, faction, variant);
+    this.research.log('assault_start', { mapId, faction, variant });
+  }
+
+  exitStarshipAssault(restoreMeridian = true) {
+    if (!this.assault?.active) return;
+    this.forceFoot();
+    this.scorch.clear();
+    this.assault.exit();
+    if (restoreMeridian) {
+      for (const o of this.islandObjects) o.visible = true;
+      this.world.sky.visible = true;
+      for (const c of this.cars) c.group.visible = true;
+      for (const hv of this.hovers) hv.group.visible = true;
+      for (const s of this.ships) {
+        s.group.visible = true;
+        s.resetHome();
+      }
+      this.player.place(SPAWNS.player.x, SPAWNS.player.z, SPAWNS.player.yaw);
+      this.player.respawnPoint.set(SPAWNS.player.x, 0, SPAWNS.player.z);
+    }
+  }
+
+  returnToMeridianIsle() {
+    if (this.assault?.active) this.exitStarshipAssault(false);
+    this.forceFoot();
+    this.scorch.clear();
+    if (this.order66?.active) this.order66.exit();
     for (const o of this.islandObjects) o.visible = true;
     this.world.sky.visible = true;
     for (const c of this.cars) c.group.visible = true;
@@ -197,6 +237,10 @@ export class Game {
   // ------------------------------------------------------------------ debug spawn & fast-travel
   /** Spawn (relocate) a GT3 car, starfighter, speeder bike or podracer right next to the player. */
   spawnNear(kind: SpawnKind) {
+    if (this.assault?.active) {
+      this.hud.toast('Vehicle spawner disabled during Starship Assault', '#ffb060');
+      return;
+    }
     if (this.order66?.active && kind !== 'speeder' && kind !== 'arc170') {
       this.hud.toast('Only Speeder Bike & ARC-170 are available in Order 66!', '#ffb060');
       return;
@@ -406,6 +450,7 @@ export class Game {
       case 'car': return this.activeCar!.speed < 4 ? `Press <b>${btnEnter}</b> to get out` : '';
       case 'hover': return this.activeHover!.speed < 8 ? `Press <b>${btnEnter}</b> to dismount` : '';
       case 'ship': {
+        if (this.assault?.active) return '';
         if (this.ship.state === 'landed') return `<b>${btnLift}</b> lift off | <b>${btnEnter}</b> get out`;
         const hg = this.space?.getHangarAt(this.ship.pos);
         if (this.ship.state === 'flying' && hg && this.ship.speed < 95) {
@@ -535,6 +580,7 @@ export class Game {
         break;
       }
       case 'ship': {
+        if (this.assault?.active) break;
         if (!f || !this.activeShip) break;
         const s = this.activeShip;
         if (s.state === 'landed') {
@@ -576,6 +622,9 @@ export class Game {
         }
       }
       return false;
+    }
+    if (this.assault?.active) {
+      return this.assault.hitTestBolt(b, from, to);
     }
     // Deflected / player bolts are blocked by grounded cover barriers!
     const props = (this.world as { forceProps?: { pos: THREE.Vector3; radius: number; held: boolean; thrown: boolean }[] }).forceProps;
@@ -693,7 +742,7 @@ export class Game {
     }
 
     if (inp.pressed('KeyH')) this.hud.toggleHelp();
-    if (!this.order66?.active && (inp.pressed('KeyM') || inp.padPressed(PAD.BACK))) this.hud.toggleMap();
+    if (!this.order66?.active && !this.assault?.active && (inp.pressed('KeyM') || inp.padPressed(PAD.BACK))) this.hud.toggleMap();
     if (inp.pressed('KeyN')) {
       this.audio.setMuted(!this.audio.muted);
       this.hud.toast(this.audio.muted ? 'Audio muted (N)' : 'Audio unmuted (N)');
@@ -743,18 +792,22 @@ export class Game {
       if (this.time - p.lastHurt > 5) p.health = Math.min(100, p.health + 5 * dt);
       p.force = Math.min(100, p.force + 12 * dt);
     }
-    this.enemies.update(dt);
-    this.space.update(dt);
-    if (this.order66.active) this.order66.update(dt);
+    if (this.assault?.active) {
+      this.assault.update(dt);
+    } else {
+      this.enemies.update(dt);
+      this.space.update(dt);
+      if (this.order66.active) this.order66.update(dt);
+    }
     this.bolts.update(dt, this.boltCollide, (b) => this.fx.burst(b.pos, b.team === 'enemy' ? 0xff6040 : 0x80ff90, 6, 3, { life: 0.3 }));
     this.fx.update(dt);
     this.scorch.update(dt);
-    if (!this.order66.active) {
+    if (!this.order66.active && !this.assault.active) {
       this.collectShards();
       this.trackAreas();
     }
 
-    if (!this.order66.active && p.mode === 'foot' && !p.dead) {
+    if (!this.order66.active && !this.assault.active && p.mode === 'foot' && !p.dead) {
       if (Math.hypot(p.pos.x - TEMPLE.x, p.pos.z - TEMPLE.z) < 160) p.respawnPoint.set(TEMPLE.x, 0, TEMPLE.z + 70);
       else if (Math.hypot(p.pos.x - SPAWNS.player.x, p.pos.z - SPAWNS.player.z) < 300) p.respawnPoint.set(SPAWNS.player.x, 0, SPAWNS.player.z);
     }
@@ -800,9 +853,11 @@ export class Game {
 
     const fp = this.focusPos();
     // Seamless atmosphere -> orbit transition (works naturally whenever flying up in any starfighter!)
-    const climbRate = p.mode === 'ship' && this.ship.state === 'flying' ? this.ship.forward.y * this.ship.speed : 0;
-    const shipSpd = p.mode === 'ship' ? this.ship.speed : 0;
-    this.space.updateEnvironment(fp.y, dt, shipSpd, climbRate);
+    if (!this.assault?.active) {
+      const climbRate = p.mode === 'ship' && this.ship.state === 'flying' ? this.ship.forward.y * this.ship.speed : 0;
+      const shipSpd = p.mode === 'ship' ? this.ship.speed : 0;
+      this.space.updateEnvironment(fp.y, dt, shipSpd, climbRate);
+    }
 
     const sun = this.world.sun;
     sun.target.position.copy(fp);

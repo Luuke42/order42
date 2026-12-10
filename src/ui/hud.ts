@@ -39,6 +39,22 @@ const css = `
 #forcePowers span{flex:1;text-align:center;font-size:8.5px;font-weight:800;letter-spacing:.06em;padding:2px 2px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.10);color:rgba(220,238,255,.55)}
 #forcePowers span.on{background:rgba(56,212,255,.26);border-color:#5ff0ff;color:#fff;box-shadow:0 0 8px rgba(88,224,255,.45)}
 #meltdownBanner{position:absolute;top:112px;left:50%;transform:translateX(-50%);display:none;padding:7px 18px;font-size:12.5px;font-weight:900;letter-spacing:.09em;text-transform:uppercase;color:#fff;background:rgba(165,16,24,.90);border:1.5px solid #ff5858;box-shadow:0 0 26px rgba(255,35,35,.72);clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);white-space:nowrap}
+#assaultBar{position:absolute;top:max(10px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:2;display:none;width:min(520px,86vw);padding:7px 14px 8px;background:linear-gradient(165deg,rgba(8,14,24,.86),rgba(5,9,16,.92));clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);border:1px solid rgba(95,216,255,.28);border-top:2px solid #38d4ff;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:0 8px 26px rgba(0,0,0,.48);text-align:center}
+#assaultBar .abHead{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:9.5px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:#9cd8ff;margin-bottom:5px;white-space:nowrap}
+#assaultBar .abRow{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px}
+#assaultBar .abSide{display:flex;align-items:center;gap:8px}
+#assaultBar .abSide.emp{flex-direction:row-reverse}
+#assaultBar .abLabel{font-size:9px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;line-height:1.15;text-align:left}
+#assaultBar .abSide.emp .abLabel{text-align:right}
+#assaultBar .abCount{font-size:22px;font-weight:900;line-height:1;font-variant-numeric:tabular-nums;min-width:30px}
+#assaultBar .abTrack{flex:1;height:7px;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.10);overflow:hidden;display:flex}
+#assaultBar .abSide.all .abTrack{justify-content:flex-end}
+#assaultBar .abSide.emp .abTrack{justify-content:flex-start}
+#assaultBar .abTrack>i{display:block;height:100%;transition:width .16s ease-out}
+#assaultBar .abVs{font-size:10px;font-weight:900;letter-spacing:.12em;color:#ffd84f;padding:2px 6px;border:1px solid rgba(255,216,79,.35);background:rgba(255,216,79,.10)}
+#assaultBar .abFoot{margin-top:4px;font-size:9.5px;color:#b8d8f0;letter-spacing:.06em;text-transform:uppercase;font-variant-numeric:tabular-nums}
+#assaultRespawn{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:none;padding:12px 24px;font-size:14px;font-weight:900;letter-spacing:.10em;text-transform:uppercase;color:#fff;background:rgba(10,16,26,.88);border:1px solid rgba(255,96,96,.65);border-left:3px solid #ff4848;clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);text-align:center}
+#hud.assault-on #toasts{top:88px}
 #prompt{bottom:96px;left:50%;transform:translateX(-50%);font-size:11.5px;padding:5px 14px;display:none;letter-spacing:.05em;text-transform:uppercase;border-left:2.5px solid #ffd84f}
 #cross{position:absolute;width:24px;height:24px;margin:-12px 0 0 -12px;border:1.5px solid rgba(110,240,255,.88);border-radius:50%;display:none;box-shadow:0 0 6px rgba(95,240,255,.45)}
 #cross:after{content:'';position:absolute;left:50%;top:50%;width:3px;height:3px;margin:-1.5px;background:#fff;border-radius:2px}
@@ -132,6 +148,8 @@ export class HUD {
         <div id="forcePowers"></div>
       </div>
       <div id="trick" class="panel"></div>
+      <div id="assaultBar"></div>
+      <div id="assaultRespawn"></div>
       <div id="toasts"></div>
       <div id="meltdownBanner"></div>
       <div id="prompt" class="panel"></div>
@@ -298,9 +316,10 @@ export class HUD {
     const game = this.game, p = game.player, mode = p.mode, inp = game.input;
     const pos = game.focusPos();
 
-    const inSpace = !!game.space?.inSpace;
-    const area = inSpace ? null : NAMED_AREAS.find((a) => Math.hypot(pos.x - a.x, pos.z - a.z) < a.r);
-    this.zone = inSpace ? 'Meridian Orbit' : area ? area.name : 'Meridian Isle';
+    const inAssault = !!game.assault?.active;
+    const inSpace = !inAssault && !!game.space?.inSpace;
+    const area = inSpace || inAssault ? null : NAMED_AREAS.find((a) => Math.hypot(pos.x - a.x, pos.z - a.z) < a.r);
+    this.zone = inAssault ? game.assault.getStatus().mapName : inSpace ? 'Meridian Orbit' : area ? area.name : 'Meridian Isle';
     this.set('zoneName', this.zone);
     const skMode = (game.skate as unknown as { controlScheme?: string }).controlScheme === 'skate3' ? 'Skate 3' : 'Skater XL';
     const modeNames = {
@@ -308,7 +327,11 @@ export class HUD {
       skate: `${skMode} / ${game.skate.goofy ? 'Goofy' : 'Regular'}`,
       car: 'Driving',
       hover: game.activeHover ? game.activeHover.name : 'Hovercraft',
-      ship: inSpace ? `Fleet Battle / ${game.activeShip ? game.activeShip.name : 'Flying'}` : (game.activeShip ? game.activeShip.name : 'Flying'),
+      ship: inAssault
+        ? `Starship Assault / ${game.activeShip ? game.activeShip.name : 'Fighter'}`
+        : inSpace
+          ? `Fleet Battle / ${game.activeShip ? game.activeShip.name : 'Flying'}`
+          : (game.activeShip ? game.activeShip.name : 'Flying'),
     };
     this.set('modeName', modeNames[mode]);
 
@@ -421,12 +444,47 @@ export class HUD {
     this.touchControls.update();
     this.el['hud'].classList.toggle('touch-on', this.touchControls.shouldShow());
 
-    // Order 66 Story Mission HUD (objective panel + 3D waypoint marker, hide island minimap)
+    // Order 66 Story Mission & Starship Assault HUD overlays
     const o66 = game.order66;
     const inO66 = !!o66?.active;
-    this.show('mapwrap', !inO66);
-    if (this.el['mbBoard']) this.el['mbBoard'].style.display = inO66 ? 'none' : '';
-    if (this.el['mbMap']) this.el['mbMap'].style.display = inO66 ? 'none' : '';
+    this.el['hud'].classList.toggle('assault-on', inAssault);
+    this.show('assaultBar', inAssault);
+    if (inAssault) {
+      const st = game.assault.getStatus();
+      const allPct = Math.max(0, Math.min(100, (st.allianceTickets / Math.max(1, st.maxTickets)) * 100));
+      const empPct = Math.max(0, Math.min(100, (st.empireTickets / Math.max(1, st.maxTickets)) * 100));
+      const allYou = st.playerFaction === 'alliance' ? ' (YOU)' : '';
+      const empYou = st.playerFaction === 'empire' ? ' (YOU)' : '';
+      this.set('assaultBar', `
+        <div class="abHead"><span>${st.mapName}</span><span>${st.objectiveLabel}</span></div>
+        <div class="abRow">
+          <div class="abSide all">
+            <div class="abLabel" style="color:#6ce6ff">ALLIANCE${allYou}</div>
+            <div class="abTrack"><i style="width:${allPct.toFixed(1)}%;background:linear-gradient(90deg,#1e88e5,#5ef0ff);box-shadow:0 0 10px #38d4ff"></i></div>
+            <div class="abCount" style="color:#78f0ff">${st.allianceTickets}</div>
+          </div>
+          <div class="abVs">VS</div>
+          <div class="abSide emp">
+            <div class="abLabel" style="color:#ff7266">EMPIRE${empYou}</div>
+            <div class="abTrack"><i style="width:${empPct.toFixed(1)}%;background:linear-gradient(90deg,#ff5640,#d61c2c);box-shadow:0 0 10px #ff4848"></i></div>
+            <div class="abCount" style="color:#ff7868">${st.empireTickets}</div>
+          </div>
+        </div>
+        <div class="abFoot">KILLS ${st.playerKills} | DEATHS ${st.playerDeaths} | FIRST TO 0 REINFORCEMENTS LOSES</div>
+      `, true);
+      if (st.respawnTimer > 0 && !st.winner) {
+        this.show('assaultRespawn', true);
+        this.set('assaultRespawn', `STARFIGHTER DESTROYED<div style="font-size:11px;color:#ffd84f;margin-top:4px">REDEPLOYING IN ${st.respawnTimer.toFixed(1)}s</div>`, true);
+      } else {
+        this.show('assaultRespawn', false);
+      }
+    } else {
+      this.show('assaultRespawn', false);
+    }
+
+    this.show('mapwrap', !inO66 && !inAssault);
+    if (this.el['mbBoard']) this.el['mbBoard'].style.display = (inO66 || inAssault) ? 'none' : '';
+    if (this.el['mbMap']) this.el['mbMap'].style.display = (inO66 || inAssault) ? 'none' : '';
     this.show('missionObj', inO66);
     if (inO66 && o66) {
       const obj = o66.getObjective();
@@ -448,6 +506,8 @@ export class HUD {
       } else {
         this.show('waypoint', false);
       }
+    } else if (inAssault) {
+      this.show('waypoint', false);
     } else {
       this.show('waypoint', false);
       this.drawMinimap(pos);
@@ -546,12 +606,25 @@ export class HUD {
   private shipPanel() {
     const s = this.game.ship;
     const gp = this.game.input.usingGamepad;
+    const inAssault = !!this.game.assault?.active;
     const alt = Math.round(s.altitude);
     const space = this.game.space;
-    const altNote = space?.inSpace ? 'ORBIT' : alt > 320 ? `ALT ${alt} m / SPACE` : `ALT ${alt} m`;
+    let altNote = space?.inSpace ? 'ORBIT' : alt > 320 ? `ALT ${alt} m / SPACE` : `ALT ${alt} m`;
+    if (inAssault) {
+      if (this.game.assault.mapId === 'coruscant') altNote = 'ORBITAL SPACE';
+      else if (this.game.assault.waterSprayIntensity > 0.12) altNote = `WAVE SKIM | ${Math.max(1, alt)} m`;
+      else altNote = `ALT ${Math.max(0, alt)} m`;
+    }
     const st = s.state === 'landed' ? `LANDED - ${gp ? 'A' : 'Space'} to lift off` : s.state === 'flying' ? `${Math.round(s.speed * 3.6)} km/h | ${altNote}` : s.state.toUpperCase();
     let battleHtml = '';
-    if (space?.inSpace) {
+    if (inAssault) {
+      const ast = this.game.assault.getStatus();
+      battleHtml = `<div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(95,216,255,.22);font-size:10px;color:#bfe8ff;letter-spacing:.03em">
+        <b>STARSHIP ASSAULT</b><br>
+        ${ast.objectiveLabel}<br>
+        Kills: ${ast.playerKills} | Deaths: ${ast.playerDeaths}
+      </div>`;
+    } else if (space?.inSpace) {
       const bs = space.getBattleStatus() as { enemyFighters: number; sdSystems: number; sdSystemsTotal: number; kills: number; sdHullPct?: number; sdDestroyed?: boolean; frigatesAlive?: number; frigatesTotal?: number };
       const hullLine = bs.sdDestroyed
         ? '<b style="color:#ffd84f">STAR DESTROYER DESTROYED!</b>'
@@ -582,9 +655,11 @@ export class HUD {
     const s = this.game.ship;
     const aim = this.project(s.pos.clone().addScaledVector(s.forward, 250));
     this.el['cross'].style.left = `${aim.x}px`; this.el['cross'].style.top = `${aim.y}px`;
-    const lead = this.game.space?.inSpace
-      ? this.game.space.leadPoint(s.pos, s.forward, 560 + s.speed)
-      : this.game.enemies.leadPoint(s.pos, s.forward, 560 + s.speed);
+    const lead = this.game.assault?.active
+      ? this.game.assault.leadPoint(s.pos, s.forward, 560 + s.speed)
+      : this.game.space?.inSpace
+        ? this.game.space.leadPoint(s.pos, s.forward, 560 + s.speed)
+        : this.game.enemies.leadPoint(s.pos, s.forward, 560 + s.speed);
     const lp = lead ? this.project(lead.point) : null;
     this.show('lead', !!lp && lp.vis);
     if (lp) { this.el['lead'].style.left = `${lp.x}px`; this.el['lead'].style.top = `${lp.y}px`; }
@@ -613,11 +688,17 @@ export class HUD {
     const cam = this.game.camera;
     const camPos = cam.position;
     const lockedTarget = this.game.ship.lock.target;
-    const inSpace = !!this.game.space?.inSpace;
+    const inAssault = !!this.game.assault?.active;
+    const inSpace = !inAssault && !!this.game.space?.inSpace;
 
     type Contact = { pos: THREE.Vector3; team: 'enemy' | 'ally' | 'capital'; name: string; dist: number };
     const contacts: Contact[] = [];
-    if (inSpace && this.game.space) {
+    if (inAssault && this.game.assault) {
+      for (const c of this.game.assault.getRadarContacts()) {
+        const d = c.pos.distanceTo(camPos);
+        if (d < 2200) contacts.push({ ...c, dist: d });
+      }
+    } else if (inSpace && this.game.space) {
       for (const c of this.game.space.getRadarContacts()) {
         const d = c.pos.distanceTo(camPos);
         if (d < 1900) contacts.push({ ...c, dist: d });

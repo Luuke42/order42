@@ -2,6 +2,8 @@ import { Game, SpawnKind, TeleportZone } from './game';
 import { loadAvatarAssets } from './entities/avatar';
 import { loadV5RCarAssets } from './entities/v5rCarMesh';
 import { Order66Mission } from './missions/order66';
+import { ASSAULT_MAPS, ASSAULT_SHIPS, AssaultFaction, AssaultMapId, AssaultStatus } from './modes/starshipAssault';
+import type { ShipVariant } from './vehicles/ship';
 import { checkForUpdates, getInstalledVersion, triggerUpdateInstall, UpdateInfo } from './core/updater';
 
 (window as unknown as { __MERIDIAN_BOOTED__?: boolean }).__MERIDIAN_BOOTED__ = true;
@@ -14,6 +16,21 @@ const versionBadge = document.getElementById('versionBadge');
 if (versionBadge) versionBadge.textContent = `v${getInstalledVersion()}`;
 const menuOverlay = document.getElementById('menuOverlay')!;
 const menuBody = document.getElementById('menuBody')!;
+const assaultSetup = document.getElementById('assaultSetup')!;
+const saMapCards = document.getElementById('saMapCards')!;
+const saFactionCards = document.getElementById('saFactionCards')!;
+const saShipCards = document.getElementById('saShipCards')!;
+const saBackBtn = document.getElementById('saBackBtn') as HTMLButtonElement;
+const saLaunchBtn = document.getElementById('saLaunchBtn') as HTMLButtonElement;
+const assaultResult = document.getElementById('assaultResult')!;
+const arSub = document.getElementById('arSub')!;
+const arTitle = document.getElementById('arTitle')!;
+const arAllScore = document.getElementById('arAllScore')!;
+const arEmpScore = document.getElementById('arEmpScore')!;
+const arStats = document.getElementById('arStats')!;
+const arReplayBtn = document.getElementById('arReplayBtn') as HTMLButtonElement;
+const arChangeBtn = document.getElementById('arChangeBtn') as HTMLButtonElement;
+const arMenuBtn = document.getElementById('arMenuBtn') as HTMLButtonElement;
 const btnResume = document.getElementById('btnResume') as HTMLButtonElement;
 const btnO66Continue = document.getElementById('btnO66Continue') as HTMLButtonElement;
 const o66CpLabel = document.getElementById('o66CpLabel')!;
@@ -73,6 +90,79 @@ updatePadStatus();
   menuBody.style.display = 'block';
 
   let debugOpen = false;
+  let inAssaultSetup = false;
+  let selectedMap: AssaultMapId = 'coruscant';
+  let selectedFaction: AssaultFaction = 'alliance';
+  let selectedShip: ShipVariant = 'starfighter';
+
+  const renderAssaultShips = () => {
+    const opts = ASSAULT_SHIPS.filter((s) => s.faction === selectedFaction);
+    if (!opts.some((o) => o.variant === selectedShip)) selectedShip = opts[0].variant;
+    saShipCards.innerHTML = opts.map((o) => `
+      <button class="saCard ${selectedFaction === 'empire' ? 'emp ' : ''}${o.variant === selectedShip ? 'active' : ''}" data-ship="${o.variant}">
+        <div class="saCardTitle">${o.name}</div>
+        <div class="saCardSub">${o.role} - ${o.stats}</div>
+      </button>
+    `).join('');
+    saShipCards.querySelectorAll<HTMLButtonElement>('[data-ship]').forEach((b) => {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectedShip = b.dataset.ship as ShipVariant;
+        renderAssaultShips();
+      });
+    });
+  };
+
+  const renderAssaultMaps = () => {
+    saMapCards.innerHTML = ASSAULT_MAPS.map((m) => `
+      <button class="saCard ${m.id === selectedMap ? 'active' : ''}" data-map="${m.id}">
+        <div class="saCardTitle" style="color:${m.accent}">${m.name}</div>
+        <div class="saCardSub">${m.subtitle}</div>
+      </button>
+    `).join('');
+    saMapCards.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((b) => {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectedMap = b.dataset.map as AssaultMapId;
+        renderAssaultMaps();
+      });
+    });
+  };
+
+  saFactionCards.querySelectorAll<HTMLButtonElement>('[data-faction]').forEach((b) => {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectedFaction = b.dataset.faction as AssaultFaction;
+      saFactionCards.querySelectorAll<HTMLButtonElement>('[data-faction]').forEach((x) => {
+        x.classList.toggle('active', x.dataset.faction === selectedFaction);
+      });
+      renderAssaultShips();
+    });
+  });
+
+  renderAssaultMaps();
+  renderAssaultShips();
+
+  const showAssaultSetup = (show: boolean) => {
+    inAssaultSetup = show;
+    menuBody.style.display = show ? 'none' : 'block';
+    assaultSetup.style.display = show ? 'block' : 'none';
+    if (show) {
+      renderAssaultMaps();
+      renderAssaultShips();
+    }
+  };
+
+  const launchAssault = () => {
+    showAssaultSetup(false);
+    assaultResult.style.display = 'none';
+    game.startStarshipAssault(selectedMap, selectedFaction, selectedShip);
+    resume();
+  };
+
+  saBackBtn.addEventListener('click', (e) => { e.stopPropagation(); showAssaultSetup(false); });
+  saLaunchBtn.addEventListener('click', (e) => { e.stopPropagation(); launchAssault(); });
+
   const setDebugOpen = (open: boolean) => {
     debugOpen = open;
     debugBody.classList.toggle('open', open);
@@ -100,8 +190,10 @@ updatePadStatus();
     if (!game.input.isMobile && !game.input.usingGamepad && !game.input.pad.connected) {
       game.input.requestLock();
     }
+    showAssaultSetup(false);
     menuOverlay.style.display = 'none';
     missionComplete.style.display = 'none';
+    assaultResult.style.display = 'none';
     game.started = true;
     game.setPaused(false);
   };
@@ -133,8 +225,9 @@ updatePadStatus();
 
   const syncMenuLabels = () => {
     const inO66 = !!game.order66?.active;
+    const inAssault = !!game.assault?.active;
     btnResume.style.display = game.started ? 'flex' : 'none';
-    sandboxOnlyEls.forEach((el) => { el.style.display = inO66 ? 'none' : ''; });
+    sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inAssault) ? 'none' : ''; });
 
     const saved = Order66Mission.getSavedCheckpoint();
     if (saved && saved.cp > 0) {
@@ -174,6 +267,10 @@ updatePadStatus();
 
   const runAction = (act: string) => {
     if (act === 'resume') { resume(); return; }
+    if (act === 'level:assault_setup') {
+      showAssaultSetup(true);
+      return;
+    }
     if (act === 'level:o66_continue') {
       game.startOrder66Mission(true);
       resume();
@@ -185,7 +282,7 @@ updatePadStatus();
       return;
     }
     if (act === 'level:meridian') {
-      if (game.order66?.active) game.returnToMeridianIsle();
+      if (game.order66?.active || game.assault?.active) game.returnToMeridianIsle();
       resume();
       return;
     }
@@ -269,15 +366,50 @@ updatePadStatus();
     game.input.exitLock();
     missionComplete.style.display = 'flex';
   };
+  game.onAssaultEnd = (st: AssaultStatus) => {
+    game.input.exitLock();
+    const won = st.winner === st.playerFaction;
+    arTitle.textContent = won ? 'VICTORY' : 'DEFEAT';
+    arTitle.style.color = won ? '#6ef2ff' : '#ff6458';
+    arSub.textContent = `STARSHIP ASSAULT / ${st.mapName.toUpperCase()}`;
+    arAllScore.textContent = String(st.allianceTickets);
+    arEmpScore.textContent = String(st.empireTickets);
+    const winLabel = st.winner === 'alliance' ? 'Rebel Alliance / Republic' : 'Galactic Empire';
+    arStats.textContent = `${winLabel} wins the battle. Your score: ${st.playerKills} kills, ${st.playerDeaths} deaths.`;
+    assaultResult.style.display = 'flex';
+  };
   game.onPauseChange = (isPaused) => {
+    if (isPaused) showAssaultSetup(false);
     menuOverlay.style.display = !game.started || isPaused ? 'flex' : 'none';
     if (isPaused) { syncMenuLabels(); selectMenu(0); }
   };
   game.onPauseNav = (dir, confirm, cancel) => {
+    if (inAssaultSetup) {
+      if (cancel) { showAssaultSetup(false); return; }
+      if (confirm) { launchAssault(); return; }
+      return;
+    }
     if (cancel && game.started) { resume(); return; }
     if (dir !== 0) selectMenu(menuIdx + dir);
     if (confirm) runAction(visibleMenuBtns()[menuIdx]?.dataset.act || 'resume');
   };
+
+  arReplayBtn.addEventListener('click', () => { launchAssault(); });
+  arChangeBtn.addEventListener('click', () => {
+    assaultResult.style.display = 'none';
+    game.setPaused(true);
+    menuOverlay.style.display = 'flex';
+    showAssaultSetup(true);
+  });
+  arMenuBtn.addEventListener('click', () => {
+    assaultResult.style.display = 'none';
+    game.returnToMeridianIsle();
+    game.setPaused(true);
+    menuOverlay.style.display = 'flex';
+    showAssaultSetup(false);
+    syncMenuLabels();
+    selectMenu(0);
+  });
 
   mcReplayBtn.addEventListener('click', () => {
     game.startOrder66Mission(false);

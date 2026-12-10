@@ -340,10 +340,11 @@ export class Audio {
     at?: THREE.Vector3,
     startOffset = 0,
     shaperCurve?: Float32Array<ArrayBuffer>,
+    refDist = 30,
   ): { end: number; out: GainNode } {
     const c = this.ctx!;
     const t0 = c.currentTime + startOffset;
-    const vol = Math.max(0.0001, this.distGain(gain, at));
+    const vol = Math.max(0.0001, this.distGain(gain, at, refDist));
     const g = c.createGain();
     g.gain.setValueAtTime(0.0001, t0);
     g.gain.linearRampToValueAtTime(vol, t0 + Math.max(0.001, attack));
@@ -377,6 +378,7 @@ export class Audio {
     attack = 0.003,
     startOffset = 0,
     shaperCurve?: Float32Array<ArrayBuffer>,
+    refDist = 30,
   ) {
     if (!this.ctx) return;
     const c = this.ctx;
@@ -385,7 +387,7 @@ export class Audio {
     o.type = type;
     o.frequency.setValueAtTime(Math.max(18, f0), t0);
     o.frequency.exponentialRampToValueAtTime(Math.max(18, f1), t0 + Math.max(0.005, dur));
-    const { end, out } = this.env(o, gain, attack, dur, at, startOffset, shaperCurve);
+    const { end, out } = this.env(o, gain, attack, dur, at, startOffset, shaperCurve, refDist);
     this.bindCleanup(o, out);
     o.start(t0);
     o.stop(end);
@@ -403,6 +405,7 @@ export class Audio {
     attack = 0.003,
     startOffset = 0,
     shaperCurve?: Float32Array<ArrayBuffer>,
+    refDist = 30,
   ) {
     if (!this.ctx) return;
     const c = this.ctx;
@@ -418,7 +421,7 @@ export class Audio {
       f.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t0 + Math.max(0.005, dur));
     }
     s.connect(f);
-    const { end, out } = this.env(f, gain, attack, dur, at, startOffset, shaperCurve);
+    const { end, out } = this.env(f, gain, attack, dur, at, startOffset, shaperCurve, refDist);
     this.bindCleanup(s, out);
     s.start(t0, Math.random() * 1.6);
     s.stop(end);
@@ -650,19 +653,309 @@ export class Audio {
     this.noise(this.whiteBuf, 2400, 1500, 1.2, 0.22, 0.024, pos, 'highpass', 0.001, 0, this.plasmaCurve);
   }
 
-  /** Starfighter rapid quad-laser cannon bolt (punchier low-end barrel thump + FM bolt). */
-  laser() {
-    if (!this.ctx || !this.gate('laser', 0.02)) return;
-    this.blaster();
-    this.tone('triangle', 220, 68, 0.2, 0.075, undefined, 0.001, 0, this.plasmaCurve);
+  /**
+   * Iconic Rebel X-Wing / A-Wing linked laser cannon ("PEW-PEW"):
+   * Ben Burtt tensioned guy-wire metallic twang + dual micro-staggered (18 ms) plasma bolts.
+   */
+  xwingLaser(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('xwingLaser', 0.045)) return;
+    const c = this.ctx;
+    const t = c.currentTime;
+    const pitch = 0.94 + Math.random() * 0.13;
+    const refDist = 48;
+
+    const fireLinkedBolt = (delay: number, gainScale: number, pMul: number) => {
+      const t0 = t + delay;
+      const dur = 0.15;
+
+      // Layer A: Dual high-Q bandpass-filtered sawtooth/triangle rapid exponential pitch dive (2600 -> 240 Hz)
+      const saw = c.createOscillator();
+      saw.type = 'sawtooth';
+      saw.frequency.setValueAtTime(2600 * pMul, t0);
+      saw.frequency.exponentialRampToValueAtTime(240 * pMul, t0 + dur);
+
+      const tri = c.createOscillator();
+      tri.type = 'triangle';
+      tri.frequency.setValueAtTime(2642 * pMul, t0);
+      tri.frequency.exponentialRampToValueAtTime(246 * pMul, t0 + dur);
+
+      const triMix = c.createGain();
+      triMix.gain.value = 0.72;
+
+      const bpA = c.createBiquadFilter();
+      bpA.type = 'bandpass';
+      bpA.Q.value = 4.8;
+      bpA.frequency.setValueAtTime(2400 * pMul, t0);
+      bpA.frequency.exponentialRampToValueAtTime(420 * pMul, t0 + dur);
+
+      saw.connect(bpA);
+      tri.connect(triMix);
+      triMix.connect(bpA);
+
+      const { end: endA, out: outA } = this.env(
+        bpA,
+        0.3 * gainScale,
+        0.0015,
+        dur,
+        at,
+        delay,
+        this.plasmaCurve,
+        refDist,
+      );
+      this.bindCleanup(saw, outA);
+      saw.start(t0);
+      tri.start(t0);
+      saw.stop(endA);
+      tri.stop(endA);
+
+      // Layer B: Metallic FM/inharmonic shimmer (3900 -> 620 Hz) through resonant bandpass (Q = 8)
+      const wire = c.createOscillator();
+      wire.type = 'sawtooth';
+      wire.frequency.setValueAtTime(3900 * pMul, t0);
+      wire.frequency.exponentialRampToValueAtTime(620 * pMul, t0 + 0.145);
+
+      const fmMod = c.createOscillator();
+      fmMod.type = 'sine';
+      fmMod.frequency.setValueAtTime(3900 * pMul * 1.73, t0);
+      fmMod.frequency.exponentialRampToValueAtTime(620 * pMul * 1.73, t0 + 0.145);
+
+      const fmDepth = c.createGain();
+      fmDepth.gain.setValueAtTime(640, t0);
+      fmDepth.gain.exponentialRampToValueAtTime(32, t0 + 0.145);
+      fmMod.connect(fmDepth);
+      fmDepth.connect(wire.frequency);
+
+      const wireBp = c.createBiquadFilter();
+      wireBp.type = 'bandpass';
+      wireBp.Q.value = 8;
+      wireBp.frequency.setValueAtTime(3350 * pMul, t0);
+      wireBp.frequency.exponentialRampToValueAtTime(760 * pMul, t0 + 0.145);
+      wire.connect(wireBp);
+
+      const { end: endB, out: outB } = this.env(
+        wireBp,
+        0.21 * gainScale,
+        0.0012,
+        0.145,
+        at,
+        delay,
+        this.plasmaCurve,
+        refDist,
+      );
+      this.bindCleanup(wire, outB);
+      wire.start(t0);
+      fmMod.start(t0);
+      wire.stop(endB);
+      fmMod.stop(endB);
+    };
+
+    // Dual micro-staggered (18 ms) linked wingtip cannon bolts
+    fireLinkedBolt(0, 1.0, pitch);
+    fireLinkedBolt(0.018, 0.72, pitch * 0.968);
+
+    // Layer C: Punchy 140 -> 48 Hz chest-thump body transient (0.08s) + crisp filtered white-noise trigger snap
+    this.tone('sine', 140 * pitch, 48, 0.28, 0.08, at, 0.001, 0, undefined, refDist);
+    this.tone('triangle', 176 * pitch, 56, 0.16, 0.075, at, 0.001, 0, this.warmCurve, refDist);
+    this.noise(this.whiteBuf, 3400, 1450, 1.4, 0.22, 0.024, at, 'bandpass', 0.001, 0, this.plasmaCurve, refDist);
+    this.noise(this.whiteBuf, 3100, 1300, 1.4, 0.14, 0.02, at, 'bandpass', 0.001, 0.018, this.plasmaCurve, refDist);
   }
 
-  /** Proton torpedo / concussion missile ignition thump + roaring rocket propellant trail. */
-  missile() {
-    if (!this.ctx || !this.gate('missile', 0.04)) return;
-    this.tone('sine', 145, 42, 0.34, 0.18, undefined, 0.003);
-    this.noise(this.whiteBuf, 2200, 750, 1.5, 0.26, 0.18, undefined, 'bandpass', 0.003, 0, this.plasmaCurve);
-    this.noise(this.pinkBuf, 980, 320, 0.9, 0.34, 0.78, undefined, 'bandpass', 0.02, 0, this.warmCurve);
+  /**
+   * Iconic Imperial TIE Fighter / Interceptor / Bomber screeching twin-ion green laser:
+   * Harsh 220 Hz FM-modulated detuned sawtooth screech-chirp + narrow 1850 Hz metallic bite + hiss crack.
+   */
+  tieLaser(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('tieLaser', 0.04)) return;
+    const c = this.ctx;
+    const t = c.currentTime;
+    const dur = 0.14;
+    const p = 0.96 + Math.random() * 0.08;
+    const refDist = 48;
+
+    // Dual detuned sawtooth oscillators (1680 -> 390 Hz & 1810 -> 415 Hz) FM-modulated by fast 220 Hz carrier
+    const o1 = c.createOscillator();
+    o1.type = 'sawtooth';
+    o1.frequency.setValueAtTime(1680 * p, t);
+    o1.frequency.exponentialRampToValueAtTime(390 * p, t + dur);
+
+    const o2 = c.createOscillator();
+    o2.type = 'sawtooth';
+    o2.frequency.setValueAtTime(1810 * p, t);
+    o2.frequency.exponentialRampToValueAtTime(415 * p, t + dur);
+
+    const fm = c.createOscillator();
+    fm.type = 'sawtooth';
+    fm.frequency.value = 220;
+
+    const fmGain = c.createGain();
+    fmGain.gain.setValueAtTime(460, t);
+    fmGain.gain.exponentialRampToValueAtTime(140, t + dur);
+    fm.connect(fmGain);
+    fmGain.connect(o1.frequency);
+    fmGain.connect(o2.frequency);
+
+    const sum = c.createGain();
+    sum.gain.value = 0.65;
+    o1.connect(sum);
+    o2.connect(sum);
+
+    // Narrow high-Q metallic bandpass (1850 Hz, Q = 5.5) + parallel sweeping body so the screech dive cuts cleanly
+    const metalBp = c.createBiquadFilter();
+    metalBp.type = 'bandpass';
+    metalBp.frequency.value = 1850;
+    metalBp.Q.value = 5.5;
+
+    const bodyBp = c.createBiquadFilter();
+    bodyBp.type = 'bandpass';
+    bodyBp.Q.value = 2.4;
+    bodyBp.frequency.setValueAtTime(1760 * p, t);
+    bodyBp.frequency.exponentialRampToValueAtTime(520 * p, t + dur);
+
+    const bodyMix = c.createGain();
+    bodyMix.gain.value = 0.58;
+
+    const merge = c.createGain();
+    sum.connect(metalBp);
+    metalBp.connect(merge);
+    sum.connect(bodyBp);
+    bodyBp.connect(bodyMix);
+    bodyMix.connect(merge);
+
+    const { end, out } = this.env(merge, 0.27, 0.0012, dur, at, 0, this.crunchCurve, refDist);
+    this.bindCleanup(o1, out);
+    o1.start(t);
+    o2.start(t);
+    fm.start(t);
+    o1.stop(end);
+    o2.stop(end);
+    fm.stop(end);
+
+    // Razor-sharp high-pass hiss crack at t = 0
+    this.noise(this.whiteBuf, 3400, 1750, 1.2, 0.3, 0.032, at, 'highpass', 0.001, 0, this.crunchCurve, refDist);
+    this.noise(this.crackleBuf, 2200, 980, 2.2, 0.14, 0.06, at, 'bandpass', 0.001, 0, this.crunchCurve, refDist);
+  }
+
+  /**
+   * Deep heavy laser cannon / turbolaser / AT-AT / Y-Wing / ARC-170 blast:
+   * Bass-forward plasma thump + gritty 420 Hz resonant mid-bark + filtered brown/pink blast burst.
+   */
+  heavyLaser(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('heavyLaser', 0.06)) return;
+    const c = this.ctx;
+    const t = c.currentTime;
+    const dur = 0.24;
+    const p = 0.95 + Math.random() * 0.1;
+    const refDist = 60;
+
+    // 760 -> 88 Hz sawtooth driven through gritty 420 Hz resonant mid-bark + crunchCurve
+    const saw = c.createOscillator();
+    saw.type = 'sawtooth';
+    saw.frequency.setValueAtTime(760 * p, t);
+    saw.frequency.exponentialRampToValueAtTime(88 * p, t + dur);
+
+    const bark = c.createBiquadFilter();
+    bark.type = 'peaking';
+    bark.frequency.value = 420;
+    bark.Q.value = 3.2;
+    bark.gain.value = 7.5;
+
+    const lp = c.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.value = 1.6;
+    lp.frequency.setValueAtTime(1650 * p, t);
+    lp.frequency.exponentialRampToValueAtTime(240, t + dur);
+
+    saw.connect(bark);
+    bark.connect(lp);
+    const { end, out } = this.env(lp, 0.34, 0.002, dur, at, 0, this.crunchCurve, refDist);
+    this.bindCleanup(saw, out);
+    saw.start(t);
+    saw.stop(end);
+
+    // Heavy 210 -> 42 Hz sub-sine plasma punch
+    this.tone('sine', 210 * p, 42, 0.44, dur, at, 0.002, 0, undefined, refDist);
+    this.tone('triangle', 260 * p, 52, 0.22, dur * 0.85, at, 0.002, 0, this.crunchCurve, refDist);
+
+    // Filtered brown/pink blast burst (0.22s) + muzzle arc crackle
+    this.noise(this.brownBuf, 580, 110, 1.25, 0.42, 0.22, at, 'lowpass', 0.002, 0, this.crunchCurve, refDist);
+    this.noise(this.pinkBuf, 940, 220, 1.8, 0.28, 0.22, at, 'bandpass', 0.002, 0, this.crunchCurve, refDist);
+    this.noise(this.crackleBuf, 1950, 720, 1.8, 0.22, 0.048, at, 'bandpass', 0.001, 0, this.crunchCurve, refDist);
+  }
+
+  /**
+   * Classic Star Wars whistling proton torpedo / concussion missile launch:
+   * Rising-then-falling resonant whistle (420 -> 1580 -> 640 Hz) + pressurized gas pop + roaring rocket whoosh.
+   */
+  protonTorpedo(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('protonTorpedo', 0.05)) return;
+    const c = this.ctx;
+    const t = c.currentTime;
+    const refDist = 52;
+
+    // 1) Signature whistling launch sweep: resonant sine/triangle whistle (420 -> 1580 -> 640 Hz over 0.42s)
+    const wDur = 0.42;
+    const peakT = t + 0.145;
+    const endT = t + wDur;
+
+    const wSine = c.createOscillator();
+    wSine.type = 'sine';
+    wSine.frequency.setValueAtTime(420, t);
+    wSine.frequency.exponentialRampToValueAtTime(1580, peakT);
+    wSine.frequency.exponentialRampToValueAtTime(640, endT);
+
+    const wTri = c.createOscillator();
+    wTri.type = 'triangle';
+    wTri.frequency.setValueAtTime(426, t);
+    wTri.frequency.exponentialRampToValueAtTime(1596, peakT);
+    wTri.frequency.exponentialRampToValueAtTime(648, endT);
+
+    const triG = c.createGain();
+    triG.gain.value = 0.48;
+
+    const whistleBp = c.createBiquadFilter();
+    whistleBp.type = 'bandpass';
+    whistleBp.Q.value = 4.2;
+    whistleBp.frequency.setValueAtTime(520, t);
+    whistleBp.frequency.exponentialRampToValueAtTime(1650, peakT);
+    whistleBp.frequency.exponentialRampToValueAtTime(700, endT);
+
+    wSine.connect(whistleBp);
+    wTri.connect(triG);
+    triG.connect(whistleBp);
+
+    const { end: wEnd, out: wOut } = this.env(
+      whistleBp,
+      0.3,
+      0.012,
+      wDur,
+      at,
+      0,
+      this.warmCurve,
+      refDist,
+    );
+    this.bindCleanup(wSine, wOut);
+    wSine.start(t);
+    wTri.start(t);
+    wSine.stop(wEnd);
+    wTri.stop(wEnd);
+
+    // 2) Pressurized tube launch gas pop
+    this.tone('sine', 168, 46, 0.34, 0.13, at, 0.002, 0, undefined, refDist);
+    this.noise(this.whiteBuf, 2800, 860, 1.8, 0.32, 0.068, at, 'bandpass', 0.001, 0, this.plasmaCurve, refDist);
+
+    // 3) Roaring bandpass-swept pink/brown rocket ignition whoosh (0.55s)
+    this.noise(this.pinkBuf, 1480, 340, 1.15, 0.34, 0.55, at, 'bandpass', 0.018, 0.015, this.warmCurve, refDist);
+    this.noise(this.brownBuf, 640, 145, 1.05, 0.42, 0.55, at, 'lowpass', 0.022, 0.02, this.plasmaCurve, refDist);
+  }
+
+  /** Starfighter rapid quad-laser cannon bolt (delegates to movie-authentic `xwingLaser`). */
+  laser(at?: THREE.Vector3) {
+    this.xwingLaser(at);
+  }
+
+  /** Proton torpedo / concussion missile launch (delegates to `protonTorpedo`). */
+  missile(at?: THREE.Vector3) {
+    this.protonTorpedo(at);
   }
 
   /** Iconic saber ricochet whine (1600 -> 520 Hz resonant ping + plasma spark sizzle). */
@@ -701,22 +994,259 @@ export class Audio {
     this.tone('sine', 280, 88, 0.2, 0.065, pos, 0.001);
   }
 
-  /** Massive 4-stage cinematic detonation: crack transient + sub boom (65->22 Hz) + 1.3s brown rumble + debris crackle! */
-  explosion(pos?: THREE.Vector3) {
-    if (!this.ctx || !this.gate('explosion', 0.03)) return;
-    // 1) Instant shockwave crack transient
-    this.noise(this.whiteBuf, 1100, 650, 0.9, 0.56, 0.055, pos, 'highpass', 0.001, 0, this.crunchCurve);
-    this.tone('sawtooth', 260, 44, 0.36, 0.12, pos, 0.001, 0, this.crunchCurve);
+  /**
+   * Film-grade Star Wars layered starfighter & capital-ship detonation:
+   * Hull-shear crack -> sub-bass shockwave boom -> roaring fireball -> stochastic burning debris.
+   * For `scale >= 2.0`: 65 ms dramatic vacuum-silence dip into seismic-charge-inspired deep metallic bass-drop!
+   */
+  spaceExplosion(scale = 1, at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('explosion', 0.035)) return;
+    const c = this.ctx;
+    const t = c.currentTime;
+    const s = Math.max(0.35, Math.min(4.5, scale));
+    const amp = Math.min(1.35, 0.86 + s * 0.2);
+    const refDist = 30 + Math.max(0, s - 1) * 45;
+    const isSeismic = s >= 2.0;
+    const baseDelay = isSeismic ? 0.065 : 0;
 
-    // 2) Earth-shaking sub-bass boom (65 -> 22 Hz)
-    this.tone('sine', 65, 22, 0.68, 0.96, pos, 0.004);
-    this.tone('triangle', 74, 24, 0.42, 0.78, pos, 0.006, 0, this.warmCurve);
+    // Bonus for capital ships / AT-ATs / objectives (scale >= 2.0):
+    // 65 ms dramatic vacuum-silence dip followed by iconic seismic-charge-inspired metallic bass-drop resonance
+    if (isSeismic) {
+      this.bus.gain.cancelScheduledValues(t);
+      this.bus.gain.setValueAtTime(this.bus.gain.value, t);
+      this.bus.gain.linearRampToValueAtTime(0.11, t + 0.01);
+      this.bus.gain.setValueAtTime(0.11, t + 0.061);
+      this.bus.gain.linearRampToValueAtTime(0.92, t + 0.068);
 
-    // 3) Rolling low-passed brown-noise fireball rumble (1.3s decay)
-    this.noise(this.brownBuf, 460, 78, 1.35, 0.78, 1.3, pos, 'lowpass', 0.012, 0, this.plasmaCurve);
+      const seisT = t + baseDelay;
+      const seisDur = Math.min(2.3, 1.55 + (s - 2) * 0.35);
 
-    // 4) Tearing metal shrapnel & crackling debris mid-noise
-    this.noise(this.crackleBuf, 1350, 280, 1.6, 0.42, 0.76, pos, 'bandpass', 0.025, 0.015, this.crunchCurve);
+      // Deep metallic bass-drop resonance (95 -> 24 Hz)
+      this.tone('sine', 95, 24, 0.62 * amp, seisDur, at, 0.004, baseDelay, undefined, refDist);
+      this.tone('triangle', 98, 25, 0.36 * amp, seisDur * 0.88, at, 0.005, baseDelay, this.plasmaCurve, refDist);
+
+      // Shimmering 320 -> 110 Hz metallic harmonic seismic wave
+      const w1 = c.createOscillator();
+      w1.type = 'sawtooth';
+      w1.frequency.setValueAtTime(320, seisT);
+      w1.frequency.exponentialRampToValueAtTime(110, seisT + seisDur * 0.92);
+
+      const w2 = c.createOscillator();
+      w2.type = 'triangle';
+      w2.frequency.setValueAtTime(327.5, seisT);
+      w2.frequency.exponentialRampToValueAtTime(112.5, seisT + seisDur * 0.92);
+
+      const wMod = c.createOscillator();
+      wMod.type = 'sine';
+      wMod.frequency.setValueAtTime(640, seisT);
+      wMod.frequency.exponentialRampToValueAtTime(165, seisT + seisDur * 0.8);
+      const wModG = c.createGain();
+      wModG.gain.setValueAtTime(125, seisT);
+      wModG.gain.exponentialRampToValueAtTime(14, seisT + seisDur * 0.8);
+      wMod.connect(wModG);
+      wModG.connect(w1.frequency);
+
+      const seisBp = c.createBiquadFilter();
+      seisBp.type = 'bandpass';
+      seisBp.Q.value = 4.2;
+      seisBp.frequency.setValueAtTime(560, seisT);
+      seisBp.frequency.exponentialRampToValueAtTime(145, seisT + seisDur * 0.92);
+
+      const w2Mix = c.createGain();
+      w2Mix.gain.value = 0.7;
+      w1.connect(seisBp);
+      w2.connect(w2Mix);
+      w2Mix.connect(seisBp);
+
+      const { end: sEnd, out: sOut } = this.env(
+        seisBp,
+        0.38 * amp,
+        0.006,
+        seisDur * 0.92,
+        at,
+        baseDelay,
+        this.plasmaCurve,
+        refDist,
+      );
+      this.bindCleanup(w1, sOut);
+      w1.start(seisT);
+      w2.start(seisT);
+      wMod.start(seisT);
+      w1.stop(sEnd);
+      w2.stop(sEnd);
+      wMod.stop(sEnd);
+    }
+
+    // Layer 1 (0 ms): Sharp metallic hull-shear crack (crunchCurve white-noise burst + metallic clang 920 -> 180 Hz)
+    this.noise(
+      this.whiteBuf,
+      1450,
+      620,
+      1.0,
+      0.52 * amp,
+      0.06 + s * 0.014,
+      at,
+      'highpass',
+      0.001,
+      baseDelay,
+      this.crunchCurve,
+      refDist,
+    );
+    this.tone('sawtooth', 920, 180, 0.3 * amp, 0.14 + s * 0.03, at, 0.001, baseDelay, this.crunchCurve, refDist);
+    this.tone('triangle', 1380, 275, 0.15 * amp, 0.11 + s * 0.025, at, 0.001, baseDelay, undefined, refDist);
+
+    // Layer 2 (15 ms): Massive cinematic sub-bass shockwave boom (72 -> 18 Hz, duration 0.75s..2.2s with scale)
+    const boomDur = Math.max(0.75, Math.min(2.2, 0.75 + (s - 1) * 0.58));
+    this.tone('sine', 72, 18, 0.66 * amp, boomDur, at, 0.004, baseDelay + 0.015, undefined, refDist);
+    this.tone('triangle', 84, 20, 0.38 * amp, boomDur * 0.86, at, 0.006, baseDelay + 0.015, this.warmCurve, refDist);
+
+    // Layer 3 (20 ms): Roaring low-passed fireball rumble (brown + pink noise, sweeping lowpass 1100 -> 140 Hz, warmCurve)
+    const fireDur = Math.max(0.85, Math.min(2.45, 0.95 + (s - 1) * 0.6));
+    this.noise(this.brownBuf, 1100, 140, 1.25, 0.68 * amp, fireDur, at, 'lowpass', 0.014, baseDelay + 0.02, this.warmCurve, refDist);
+    this.noise(this.pinkBuf, 1100, 140, 1.1, 0.36 * amp, fireDur * 0.85, at, 'lowpass', 0.016, baseDelay + 0.02, this.warmCurve, refDist);
+
+    // Layer 4 (80..900 ms): Stochastic crackling burning debris / secondary pops (crackleBuf through bandpass 1400 Hz)
+    const crackleDur = Math.max(0.55, Math.min(1.25, 0.68 + (s - 1) * 0.25));
+    this.noise(
+      this.crackleBuf,
+      1400,
+      980,
+      2.0,
+      0.34 * amp,
+      crackleDur,
+      at,
+      'bandpass',
+      0.025,
+      baseDelay + 0.08,
+      this.crunchCurve,
+      refDist,
+    );
+
+    const popCount = isSeismic ? 4 : 2;
+    for (let i = 0; i < popCount; i++) {
+      const popDelay = baseDelay + 0.08 + ((i + Math.random() * 0.75) / popCount) * 0.78;
+      const popFreq = 1220 + Math.random() * 380;
+      const popAmp = (0.24 - i * 0.035) * amp;
+      this.noise(this.crackleBuf, popFreq, popFreq * 0.72, 2.4, Math.max(0.08, popAmp), 0.14 + Math.random() * 0.12, at, 'bandpass', 0.002, popDelay, this.crunchCurve, refDist);
+      this.tone('triangle', 190 + Math.random() * 70, 56, Math.max(0.06, popAmp * 0.55), 0.09, at, 0.002, popDelay, this.warmCurve, refDist);
+    }
+  }
+
+  /**
+   * Iconic TIE Fighter howling twin-ion Doppler scream when a TIE whips closely past the player.
+   */
+  tieFlyby() {
+    if (!this.ctx || !this.gate('tieFlyby', 0.9)) return;
+    const c = this.ctx;
+    const t = c.currentTime;
+    const dur = 0.65;
+    const peakT = t + 0.25;
+    const endT = t + dur;
+    const p = 0.96 + Math.random() * 0.08;
+
+    // Dual detuned sawtooth oscillators (380 -> 790 -> 240 Hz & 418 -> 845 -> 255 Hz)
+    const o1 = c.createOscillator();
+    o1.type = 'sawtooth';
+    o1.frequency.setValueAtTime(380 * p, t);
+    o1.frequency.exponentialRampToValueAtTime(790 * p, peakT);
+    o1.frequency.exponentialRampToValueAtTime(240 * p, endT);
+
+    const o2 = c.createOscillator();
+    o2.type = 'sawtooth';
+    o2.frequency.setValueAtTime(418 * p, t);
+    o2.frequency.exponentialRampToValueAtTime(845 * p, peakT);
+    o2.frequency.exponentialRampToValueAtTime(255 * p, endT);
+
+    // Sweeping resonant formant bandpass (600 -> 1400 -> 380 Hz, Q = 4.2) + nasal TIE vowel peak
+    const formant = c.createBiquadFilter();
+    formant.type = 'bandpass';
+    formant.Q.value = 4.2;
+    formant.frequency.setValueAtTime(600 * p, t);
+    formant.frequency.exponentialRampToValueAtTime(1400 * p, peakT);
+    formant.frequency.exponentialRampToValueAtTime(380 * p, endT);
+
+    const vowel = c.createBiquadFilter();
+    vowel.type = 'peaking';
+    vowel.Q.value = 3.0;
+    vowel.gain.value = 5.5;
+    vowel.frequency.setValueAtTime(1050 * p, t);
+    vowel.frequency.exponentialRampToValueAtTime(2150 * p, peakT);
+    vowel.frequency.exponentialRampToValueAtTime(620 * p, endT);
+
+    const o2Mix = c.createGain();
+    o2Mix.gain.value = 0.92;
+    o1.connect(formant);
+    o2.connect(o2Mix);
+    o2Mix.connect(formant);
+    formant.connect(vowel);
+
+    const { end: fEnd, out: fOut } = this.env(vowel, 0.28, 0.22, 0.43, undefined, 0, this.crunchCurve);
+    this.bindCleanup(o1, fOut);
+    o1.start(t);
+    o2.start(t);
+    o1.stop(fEnd);
+    o2.stop(fEnd);
+
+    // Rushing air pink-noise Doppler whoosh
+    const air = c.createBufferSource();
+    air.buffer = this.pinkBuf;
+    air.loop = true;
+    const airBp = c.createBiquadFilter();
+    airBp.type = 'bandpass';
+    airBp.Q.value = 1.6;
+    airBp.frequency.setValueAtTime(340, t);
+    airBp.frequency.exponentialRampToValueAtTime(1650, peakT);
+    airBp.frequency.exponentialRampToValueAtTime(260, endT);
+    air.connect(airBp);
+
+    const { end: aEnd, out: aOut } = this.env(airBp, 0.26, 0.2, 0.45, undefined, 0, this.warmCurve);
+    this.bindCleanup(air, aOut);
+    air.start(t, Math.random() * 1.4);
+    air.stop(aEnd);
+  }
+
+  /**
+   * Ocean wave skim spray & turbulent water roar (Tipoca City / Kamino & Scarif low passes).
+   * Throttled smooth overlapping bursts gated every 0.16s, scaled by `intensity` in 0..1.
+   */
+  waterSkim(intensity: number) {
+    const lvl = Math.max(0, Math.min(1, intensity));
+    if (!this.ctx || lvl <= 0.02 || !this.gate('waterSkim', 0.16)) return;
+
+    // 1) Frothy high-pass white-noise ocean spray (1800 -> 3600 Hz)
+    this.noise(
+      this.whiteBuf,
+      1800 + Math.random() * 240,
+      3600 - Math.random() * 220,
+      0.9,
+      lvl * 0.16,
+      0.26,
+      undefined,
+      'highpass',
+      0.085,
+    );
+
+    // 2) Turbulent bandpass wave wash (350..900 Hz pink noise)
+    const wash0 = 350 + lvl * 250 + Math.random() * 80;
+    const wash1 = Math.min(900, 500 + lvl * 360 + Math.random() * 40);
+    this.noise(this.pinkBuf, wash0, wash1, 1.35, lvl * 0.24, 0.32, undefined, 'bandpass', 0.095, 0, this.warmCurve);
+
+    // 3) Subtle deep surf rumble (90..180 Hz brown noise)
+    this.noise(this.brownBuf, 90 + lvl * 72, 112 + lvl * 58, 1.0, lvl * 0.2, 0.34, undefined, 'lowpass', 0.1);
+  }
+
+  /**
+   * Massive cinematic detonation (delegates to layered `spaceExplosion`).
+   * Backward compatible with `explosion()`, `explosion(pos)`, `explosion(scale)`, and `explosion(scale, at)`.
+   */
+  explosion(scale?: number, at?: THREE.Vector3): void;
+  explosion(pos?: THREE.Vector3): void;
+  explosion(scaleOrPos: number | THREE.Vector3 = 1, at?: THREE.Vector3) {
+    if (typeof scaleOrPos === 'number') {
+      this.spaceExplosion(scaleOrPos, at);
+    } else {
+      this.spaceExplosion(1, scaleOrPos);
+    }
   }
 
   /** Gritty high-voltage electric arc crackle (AM-stuttered filtered noise + jagged FM sawtooth zap). */

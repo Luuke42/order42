@@ -96,12 +96,16 @@ export class LensFX {
     const w = this.w, h = this.h;
     const minDim = Math.min(w, h);
 
-    // Determine active rain & movement speed
+    // Determine active rain & ocean wave-skim spray on the camera lens
     const focusY = g.focusPos().y;
-    const isRaining = !!(g.order66?.active && focusY < 320);
-    const targetRain = isRaining ? Math.min(1, Math.max(0, (320 - focusY) / 140)) : 0;
-    if (!g.order66?.active) this.rainBlend = 0;
-    else this.rainBlend += (targetRain - this.rainBlend) * Math.min(1, dt * (isRaining ? 2.5 : 4.2));
+    const o66Rain = !!(g.order66?.active && focusY < 320);
+    const o66Amt = o66Rain ? Math.min(1, Math.max(0, (320 - focusY) / 140)) : 0;
+    const assaultKamino = !!(g.assault?.active && g.assault.mapId === 'kamino');
+    const sprayAmt = g.assault?.active ? Math.min(1, (g.assault.waterSprayIntensity ?? 0) * 1.15) : 0;
+    const targetRain = Math.max(o66Amt, assaultKamino ? 0.72 : 0, sprayAmt);
+    const isWet = targetRain > 0.01;
+    if (!isWet && this.rainBlend < 0.01) this.rainBlend = 0;
+    else this.rainBlend += (targetRain - this.rainBlend) * Math.min(1, dt * (isWet ? 3.5 : 4.2));
 
     // Ambient plasma glow from ignited lightsaber / Force lightning / ship boost
     const mode = g.player.mode;

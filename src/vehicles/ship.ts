@@ -271,6 +271,10 @@ export class Ship {
   }
 
   tryLand(): boolean {
+    if (this.game.assault?.active) {
+      this.game.hud.toast('Stay airborne - Starship Assault in progress', '#70e8ff');
+      return false;
+    }
     if (this.state !== 'flying') return false;
     const hg = this.game.space?.getHangarAt(this.pos);
     const g = this.game.phys.ground(this.pos.x, this.pos.z, this.pos.y + 2, _g);
@@ -307,10 +311,14 @@ export class Ship {
     if (this.engineSoundOn) { this.game.audio.shipEngine(false, 0, false); this.engineSoundOn = false; }
     if (this.occupied) this.game.input.rumble(420, 0.88, 1.0);
     this.game.fx.explosion(this.pos, 2);
-    this.game.audio.explosion();
+    this.game.audio.spaceExplosion(2.0, this.pos);
     this.group.visible = false;
     this.game.research.log('ship_destroyed', {});
-    if (this.occupied) this.game.hud.toast('Ship destroyed - returning to the Skyport', '#ff6060');
+    if (this.game.assault?.active) {
+      this.game.assault.onPlayerDestroyed();
+    } else if (this.occupied) {
+      this.game.hud.toast('Ship destroyed - returning to the Skyport', '#ff6060');
+    }
   }
 
   // ---------------------------------------------------------------- physics
@@ -324,6 +332,7 @@ export class Ship {
 
     switch (this.state) {
       case 'destroyed':
+        if (game.assault?.active) return;
         if (this.stateT > 3) { if (this.occupied) game.forceFoot(); this.resetHome(); }
         return;
       case 'landed':
@@ -429,10 +438,20 @@ export class Ship {
       this.q.slerp(_q.setFromRotationMatrix(look), 1 - Math.exp(-1.5 * h));
       if (this.occupied && Math.random() < 0.01) game.hud.toast('Leaving the area - turning back', '#ffb060');
     }
-    // crashes (terrain/structures, or grazing a capital ship hull in orbit)
+    // crashes (terrain/structures, or grazing a capital ship hull in orbit / assault)
     const floor = game.phys.floorAt(this.pos.x, this.pos.z, this.pos.y + 4);
-    if (this.pos.y < floor + 1.8 || game.phys.insideOBB(this.pos, 1.0)) { this.hull = 0; this.destroy(); return; }
-    if (game.space?.inSpace && game.space.shipCollision(this.pos, 3.2)) {
+    const isKaminoSkim = !!(game.assault?.active && game.assault.mapId === 'kamino');
+    const crashMargin = isKaminoSkim ? 0.35 : 1.8;
+    if (this.pos.y < floor + crashMargin || game.phys.insideOBB(this.pos, 1.0)) { this.hull = 0; this.destroy(); return; }
+    if (game.assault?.active) {
+      const push = game.assault.shipCollision(this.pos, 3.2);
+      if (push) {
+        this.pos.add(push);
+        this.speed = Math.max(28, this.speed * 0.52);
+        this.damage(16);
+        game.fx.burst(this.pos, 0x80d8ff, 18, 9, { life: 0.3, gravity: 0 });
+      }
+    } else if (game.space?.inSpace && game.space.shipCollision(this.pos, 3.2)) {
       this.pos.addScaledVector(this.forward, -this.speed * h * 2.5);
       this.speed = Math.max(25, this.speed * 0.45);
       this.damage(18);
@@ -471,9 +490,11 @@ export class Ship {
     }
     // converge on a point 250 m ahead (slight aim assist toward the lead marker if close)
     let aim = this.pos.clone().addScaledVector(this.forward, 250);
-    const lead = this.game.space?.inSpace
-      ? this.game.space.leadPoint(this.pos, this.forward, 560 + this.speed)
-      : this.game.enemies.leadPoint(this.pos, this.forward, 560 + this.speed);
+    const lead = this.game.assault?.active
+      ? this.game.assault.leadPoint(this.pos, this.forward, 560 + this.speed)
+      : this.game.space?.inSpace
+        ? this.game.space.leadPoint(this.pos, this.forward, 560 + this.speed)
+        : this.game.enemies.leadPoint(this.pos, this.forward, 560 + this.speed);
     if (lead && lead.angle < 0.055) aim = lead.point;
     const dir = aim.sub(muzzle).normalize();
     this.game.bolts.fire(muzzle, dir.multiplyScalar(560 + this.speed), 'player', {
@@ -491,10 +512,19 @@ export class Ship {
 
     this.heat += this.spec.heatPerShot;
     if (this.heat >= 1) { this.overheated = true; this.heat = 1; this.game.hud.toast('Lasers overheated!', '#ff8040'); }
-    this.game.audio.laser();
+    if (this.variant === 'tie_interceptor' || this.variant === 'tie_bomber') {
+      this.game.audio.tieLaser();
+    } else if (this.variant === 'ywing' || this.variant === 'arc170') {
+      this.game.audio.heavyLaser();
+    } else {
+      this.game.audio.xwingLaser();
+    }
   }
 
   private bestLockTarget(): LockableTarget | null {
+    if (this.game.assault?.active) {
+      return this.game.assault.bestTarget(this.pos, this.forward, 1650, 0.24);
+    }
     if (this.game.space?.inSpace) {
       return this.game.space.bestTarget(this.pos, this.forward, 1500, 0.22);
     }
@@ -535,7 +565,7 @@ export class Ship {
     });
     if (this.occupied) this.game.input.rumble(220, 0.45, 0.72);
     this.game.hud.toast(t ? 'Auto-target rocket away!' : 'Rocket away');
-    this.game.audio.missile();
+    this.game.audio.protonTorpedo();
   }
 
   sync() {
