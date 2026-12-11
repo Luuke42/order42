@@ -542,13 +542,19 @@ export class HUD {
       this.el['missionObj'].style.right = 'max(10px,env(safe-area-inset-right))';
       this.el['missionObj'].style.top = 'max(10px,env(safe-area-inset-top))';
       const rowsHtml = pst.standings.map((r) => {
-        const gapStr = r.finished
-          ? game.podrace.formatTime(r.finishTime)
-          : r.isPlayer
-            ? `${Math.round(r.progressPct)}%`
-            : `${r.gapMeters >= 0 ? '+' : ''}${r.gapMeters} m`;
-        const wgt = r.isPlayer ? 'font-weight:800;color:#ffffff' : 'opacity:0.86';
-        return `<div style="display:flex;justify-content:space-between;gap:14px;font-size:10.5px;${wgt}"><span style="color:${r.accent}">${r.place}. ${r.name}</span><span>${gapStr}</span></div>`;
+        const gapStr = r.destroyed
+          ? '<span style="color:#ff5e48;font-weight:800">WRECKED</span>'
+          : r.finished
+            ? game.podrace.formatTime(r.finishTime)
+            : r.isPlayer
+              ? `${Math.round(r.progressPct)}%`
+              : `${r.gapMeters >= 0 ? '+' : ''}${r.gapMeters} m`;
+        const hpCol = r.hpPct > 55 ? '#5ef59a' : r.hpPct > 28 ? '#ffb848' : '#ff4e3c';
+        const hpBar =
+          `<span style="display:inline-block;width:32px;height:4px;background:rgba(255,255,255,0.14);vertical-align:middle;margin:0 6px">` +
+          `<span style="display:block;height:100%;width:${r.hpPct}%;background:${hpCol}"></span></span>`;
+        const wgt = r.isPlayer ? 'font-weight:800;color:#ffffff' : 'opacity:0.88';
+        return `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:10.5px;${wgt}"><span style="color:${r.accent}">${r.place}. ${r.name}</span><span style="display:flex;align-items:center">${hpBar}${gapStr}</span></div>`;
       }).join('');
       const cdHtml = pst.countdown > 0
         ? `<div style="margin-top:6px;padding:4px 8px;background:rgba(255,70,40,0.22);border:1px solid #ff6848;color:#ffd8a8;font-weight:800;text-align:center;letter-spacing:.14em">START IN ${Math.ceil(pst.countdown)}</div>`
@@ -717,7 +723,7 @@ export class HUD {
     this.set('vehicle', `<span class="gear" style="font-size:18px;color:${hv.kind === 'podracer' ? '#ff80ff' : '#5ff0ff'}">${hv.kind === 'podracer' ? 'POD' : 'BIKE'}</span><div class="big">${kmh}<span style="font-size:14px"> km/h</span></div>
       <div style="font-size:11px;margin-top:4px">BOOST${hv.boosting ? ' / ACTIVE' : ''}</div><div class="bar"><i style="width:${Math.round(hv.boost)}%;background:#5ff0ff"></i></div>
       ${podExtra}
-      ${this.game.podrace?.active ? '<div style="font-size:11px;opacity:.78;margin-top:4px;color:#ffd88a">Boonta Eve Classic / 9.8 km Circuit</div>' : lap.idx >= 0 ? `<div style="margin-top:6px;font-size:13px">Lap ${lap.count + 1} ${lap.active ? fmt(cur) : 'cross the line'} ${lap.valid ? '' : '<span style="color:#ff6060">INVALID</span>'} ${delta}<br>Last ${fmt(lap.last)} | Best <span style="color:#c08cff">${fmt(lap.best)}</span></div>` : '<div style="font-size:11px;opacity:.7;margin-top:4px">Race on Meridian Ring for lap timing</div>'}`, true);
+      ${this.game.podrace?.active ? '<div style="font-size:11px;opacity:.78;margin-top:4px;color:#ffd88a">Boonta Eve Classic / 9.4 km Circuit</div>' : lap.idx >= 0 ? `<div style="margin-top:6px;font-size:13px">Lap ${lap.count + 1} ${lap.active ? fmt(cur) : 'cross the line'} ${lap.valid ? '' : '<span style="color:#ff6060">INVALID</span>'} ${delta}<br>Last ${fmt(lap.last)} | Best <span style="color:#c08cff">${fmt(lap.best)}</span></div>` : '<div style="font-size:11px;opacity:.7;margin-top:4px">Race on Meridian Ring for lap timing</div>'}`, true);
   }
 
   private shipPanel() {

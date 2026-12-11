@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import type { Game } from '../game';
-import { clamp, damp, lerp, mulberry32 } from '../core/math';
-import { addInkOutline, toonMat } from '../core/toon';
+import { clamp, damp, lerp, mulberry32, smoothstep } from '../core/math';
 import { HoverCraft, Podracer } from '../vehicles/hover';
 
 export interface PodraceRivalStanding {
@@ -13,6 +12,8 @@ export interface PodraceRivalStanding {
   finished: boolean;
   finishTime: number;
   accent: string;
+  hpPct: number;
+  destroyed: boolean;
 }
 
 export interface PodraceStatus {
@@ -27,6 +28,7 @@ export interface PodraceStatus {
   finished: boolean;
   finishTime: number;
   standings: PodraceRivalStanding[];
+  inCave?: boolean;
 }
 
 interface TrackSample {
@@ -40,16 +42,20 @@ interface TrackSample {
   nx: number; // right-hand horizontal normal (+nx, +nz)
   nz: number;
   halfWidth: number;
-  curvature: number;
+  curvature: number; // signed rad/m horizontal curvature (R = 1 / |curvature|)
   canyonWallH: number;
+  wallSlopeOut: number;
+  inCave: number; // 0 = open sky, 1 = enclosed subterranean cavern
 }
 
-interface PinchPillar {
+interface HazardPillar {
   x: number;
   y: number;
   z: number;
   radius: number;
   height: number;
+  label: string;
+  isPinch?: boolean;
 }
 
 interface AIRacer {
@@ -64,8 +70,12 @@ interface AIRacer {
   fanR: THREE.Object3D;
   plumeL: THREE.Group;
   plumeR: THREE.Group;
-  binderLine: THREE.Line;
-  binderPos: Float32Array;
+  airFlaps: THREE.Object3D[];
+  binderLineA: THREE.Line;
+  binderLineB: THREE.Line;
+  binderPosA: Float32Array;
+  binderPosB: Float32Array;
+  binderBeam: THREE.Mesh;
   pos: THREE.Vector3;
   yaw: number;
   roll: number;
@@ -73,21 +83,31 @@ interface AIRacer {
   s: number; // unwrapped distance in meters from s=0 start line
   speed: number;
   laneOffset: number;
+  lateralVel: number;
   targetLane: number;
   laneTimer: number;
-  basePace: number; // ~81..84 m/s -> ~117..121s for 9,800m circuit
-  cornerSkill: number;
+  basePace: number;
+  cornerGripG: number;
   boostBurstT: number;
   boostCD: number;
   fanAngle: number;
   dustAcc: number;
+  smokeAcc: number;
+  hp: number;
+  maxHp: number;
+  destroyed: boolean;
+  respawnT: number;
+  hitCD: number;
+  braking: number;
   finished: boolean;
   finishTime: number;
 }
 
-const TARGET_CIRCUIT_LENGTH = 9800; // ~2:00 full Boonta Eve Classic circuit at Podracer racing speeds!
-const SAMPLE_COUNT = 980; // 10 m spacing around the 9.8 km loop
-const GRID_CELL = 85;
+const TARGET_CIRCUIT_LENGTH = 9400; // ~2:00 technical Boonta Eve Classic circuit
+const SAMPLE_COUNT = 1600; // ~5.875 m spacing for silky-smooth tight hairpins & cave geometry
+const GRID_CELL = 75;
+const CAVE_START_FRAC = 0.515;
+const CAVE_END_FRAC = 0.695;
 
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -95,10 +115,17 @@ const _v3 = new THREE.Vector3();
 const _m4 = new THREE.Matrix4();
 const _q1 = new THREE.Quaternion();
 const _e1 = new THREE.Euler();
-const _up = new THREE.Vector3(0, 1, 0);
+const _cSky = new THREE.Color();
+const _cGnd = new THREE.Color();
+const _cFog = new THREE.Color();
 
 let _sandTrackTex: THREE.CanvasTexture | null = null;
 let _canyonRockTex: THREE.CanvasTexture | null = null;
+let _canyonRockBump: THREE.CanvasTexture | null = null;
+let _caveRockTex: THREE.CanvasTexture | null = null;
+let _grandstandTex: THREE.CanvasTexture | null = null;
+let _podMetalTex: THREE.CanvasTexture | null = null;
+let _podMetalBump: THREE.CanvasTexture | null = null;
 let _sunGlowTex: THREE.CanvasTexture | null = null;
 
 function getSunGlowTex(): THREE.CanvasTexture {
@@ -126,28 +153,35 @@ function getSandTrackTexture(): THREE.CanvasTexture {
   const g = c.getContext('2d')!;
   const rnd = mulberry32(19990519);
 
-  g.fillStyle = '#d9b178';
+  g.fillStyle = '#d7b282';
   g.fillRect(0, 0, sz, sz);
 
-  // Wind-rippled compacted desert hardpack & subtle racing groove streaks along V
-  for (let i = 0; i < 2400; i++) {
+  // Wind-rippled compacted desert hardpack, pebbles & racing streaks
+  for (let i = 0; i < 3200; i++) {
     const x = rnd() * sz;
     const y = rnd() * sz;
-    const w = 4 + rnd() * 26;
-    const h = 2 + rnd() * 8;
-    const v = 186 + Math.floor(rnd() * 48);
-    g.fillStyle = `rgba(${v},${Math.floor(v * 0.81)},${Math.floor(v * 0.54)},0.24)`;
+    const w = 3 + rnd() * 22;
+    const h = 2 + rnd() * 10;
+    const v = 180 + Math.floor(rnd() * 54);
+    g.fillStyle = `rgba(${v},${Math.floor(v * 0.82)},${Math.floor(v * 0.57)},0.22)`;
     g.fillRect(x, y, w, h);
   }
-  // Scorched turbine racing line down the center & edges
+  for (let i = 0; i < 700; i++) {
+    const x = rnd() * sz;
+    const y = rnd() * sz;
+    g.fillStyle = rnd() > 0.5 ? 'rgba(92,64,38,0.28)' : 'rgba(246,222,182,0.24)';
+    g.fillRect(x, y, 2 + rnd() * 3, 2 + rnd() * 4);
+  }
+
+  // Twin scorched turbine racing grooves & drifted sand borders
   const lineGrad = g.createLinearGradient(0, 0, sz, 0);
-  lineGrad.addColorStop(0.0, 'rgba(138, 86, 44, 0.55)');
-  lineGrad.addColorStop(0.14, 'rgba(218, 176, 118, 0.0)');
-  lineGrad.addColorStop(0.36, 'rgba(120, 88, 56, 0.16)');
-  lineGrad.addColorStop(0.50, 'rgba(232, 194, 136, 0.06)');
-  lineGrad.addColorStop(0.64, 'rgba(120, 88, 56, 0.16)');
-  lineGrad.addColorStop(0.86, 'rgba(218, 176, 118, 0.0)');
-  lineGrad.addColorStop(1.0, 'rgba(138, 86, 44, 0.55)');
+  lineGrad.addColorStop(0.0, 'rgba(124, 82, 46, 0.52)');
+  lineGrad.addColorStop(0.12, 'rgba(218, 180, 128, 0.0)');
+  lineGrad.addColorStop(0.35, 'rgba(112, 82, 52, 0.22)');
+  lineGrad.addColorStop(0.50, 'rgba(232, 198, 146, 0.08)');
+  lineGrad.addColorStop(0.65, 'rgba(112, 82, 52, 0.22)');
+  lineGrad.addColorStop(0.88, 'rgba(218, 180, 128, 0.0)');
+  lineGrad.addColorStop(1.0, 'rgba(124, 82, 46, 0.52)');
   g.fillStyle = lineGrad;
   g.fillRect(0, 0, sz, sz);
 
@@ -160,44 +194,221 @@ function getSandTrackTexture(): THREE.CanvasTexture {
   return t;
 }
 
-function getCanyonRockTexture(): THREE.CanvasTexture {
-  if (_canyonRockTex) return _canyonRockTex;
+function getCanyonRockTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  if (_canyonRockTex && _canyonRockBump) {
+    return { map: _canyonRockTex, bump: _canyonRockBump };
+  }
+  const sz = 512;
+  const c = document.createElement('canvas');
+  const cb = document.createElement('canvas');
+  c.width = c.height = sz;
+  cb.width = cb.height = sz;
+  const g = c.getContext('2d')!;
+  const gb = cb.getContext('2d')!;
+  const rnd = mulberry32(770199);
+
+  g.fillStyle = '#d4b48a';
+  g.fillRect(0, 0, sz, sz);
+  gb.fillStyle = '#808080';
+  gb.fillRect(0, 0, sz, sz);
+
+  // Realistic sun-bleached Tatooine buff-sandstone sedimentary strata + vertical canyon fissures
+  let y = 0;
+  while (y < sz) {
+    const h = 6 + Math.floor(rnd() * 20);
+    const r = 182 + Math.floor(rnd() * 48);
+    const gr = Math.floor(r * (0.81 + rnd() * 0.06));
+    const b = Math.floor(r * (0.59 + rnd() * 0.06));
+    g.fillStyle = `rgb(${r},${gr},${b})`;
+    g.fillRect(0, y, sz, h);
+    g.fillStyle = 'rgba(84, 58, 36, 0.28)';
+    g.fillRect(0, y, sz, 2);
+
+    const bv = 95 + Math.floor(rnd() * 85);
+    gb.fillStyle = `rgb(${bv},${bv},${bv})`;
+    gb.fillRect(0, y, sz, h);
+    gb.fillStyle = '#262626';
+    gb.fillRect(0, y, sz, 2);
+    y += h;
+  }
+
+  // Vertical erosion cracks & wind-pitted pockets (Beggar's Canyon look)
+  for (let i = 0; i < 220; i++) {
+    const x = rnd() * sz;
+    const py = rnd() * sz;
+    const w = 1.5 + rnd() * 4.5;
+    const h = 18 + rnd() * 78;
+    g.fillStyle = 'rgba(54, 36, 22, 0.28)';
+    g.fillRect(x, py, w, h);
+    gb.fillStyle = 'rgba(28, 28, 28, 0.55)';
+    gb.fillRect(x, py, w, h);
+  }
+  for (let i = 0; i < 1100; i++) {
+    const x = rnd() * sz;
+    const py = rnd() * sz;
+    g.fillStyle = rnd() < 0.5 ? 'rgba(244,218,178,0.15)' : 'rgba(68,44,26,0.18)';
+    g.fillRect(x, py, 3 + rnd() * 14, 3 + rnd() * 16);
+  }
+
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+
+  const tb = new THREE.CanvasTexture(cb);
+  tb.wrapS = tb.wrapT = THREE.RepeatWrapping;
+  tb.anisotropy = 4;
+
+  _canyonRockTex = t;
+  _canyonRockBump = tb;
+  return { map: t, bump: tb };
+}
+
+function getCaveRockTexture(): THREE.CanvasTexture {
+  if (_caveRockTex) return _caveRockTex;
   const sz = 512;
   const c = document.createElement('canvas');
   c.width = c.height = sz;
   const g = c.getContext('2d')!;
-  const rnd = mulberry32(770199);
+  const rnd = mulberry32(442901);
 
-  g.fillStyle = '#b97746';
+  g.fillStyle = '#2d2520';
   g.fillRect(0, 0, sz, sz);
 
-  // Horizontal sedimentary Tatooine sandstone strata bands
-  let y = 0;
-  while (y < sz) {
-    const h = 8 + Math.floor(rnd() * 24);
-    const r = 152 + Math.floor(rnd() * 58);
-    const gr = Math.floor(r * (0.58 + rnd() * 0.09));
-    const b = Math.floor(r * (0.33 + rnd() * 0.07));
-    g.fillStyle = `rgb(${r},${gr},${b})`;
-    g.fillRect(0, y, sz, h);
-    g.fillStyle = 'rgba(72, 38, 18, 0.28)';
-    g.fillRect(0, y, sz, 2);
-    y += h;
-  }
-  for (let i = 0; i < 900; i++) {
+  for (let i = 0; i < 1400; i++) {
     const x = rnd() * sz;
-    const py = rnd() * sz;
-    g.fillStyle = rnd() < 0.5 ? 'rgba(245,205,152,0.14)' : 'rgba(68,36,18,0.16)';
-    g.fillRect(x, py, 3 + rnd() * 14, 3 + rnd() * 18);
+    const y = rnd() * sz;
+    const w = 6 + rnd() * 34;
+    const h = 4 + rnd() * 24;
+    const lum = 28 + Math.floor(rnd() * 44);
+    g.fillStyle = `rgba(${lum + 10},${lum + 2},${lum - 4},0.32)`;
+    g.fillRect(x, y, w, h);
+  }
+  // Damp mineral veins & faint subterranean crystalline striations
+  for (let i = 0; i < 140; i++) {
+    const x = rnd() * sz;
+    const y = rnd() * sz;
+    g.fillStyle = rnd() < 0.25 ? 'rgba(92,168,186,0.14)' : 'rgba(14,10,8,0.48)';
+    g.fillRect(x, y, 2 + rnd() * 5, 16 + rnd() * 64);
   }
 
   const t = new THREE.CanvasTexture(c);
-  t.wrapS = THREE.RepeatWrapping;
-  t.wrapT = THREE.RepeatWrapping;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
-  _canyonRockTex = t;
+  _caveRockTex = t;
   return t;
+}
+
+function getGrandstandCrowdTexture(): THREE.CanvasTexture {
+  if (_grandstandTex) return _grandstandTex;
+  const sz = 512;
+  const c = document.createElement('canvas');
+  c.width = c.height = sz;
+  const g = c.getContext('2d')!;
+  const rnd = mulberry32(99101);
+
+  // Dark shaded recessed stadium seating bowl
+  g.fillStyle = '#362a20';
+  g.fillRect(0, 0, sz, sz);
+
+  // Horizontal spectator bench tiers packed with thousands of tiny Mos Espa crowd silhouettes
+  const crowdPalette = ['#c89b6e', '#8e6244', '#d8c4a4', '#5c4638', '#b85236', '#4a6882', '#c8a248', '#26201c'];
+  for (let y = 4; y < sz; y += 7) {
+    g.fillStyle = 'rgba(182, 154, 118, 0.26)';
+    g.fillRect(0, y, sz, 1.8);
+    for (let x = 2; x < sz; x += 4) {
+      if (rnd() < 0.84) {
+        g.fillStyle = crowdPalette[Math.floor(rnd() * crowdPalette.length)];
+        g.fillRect(x, y - 3.5, 2.6, 3.4);
+      }
+    }
+  }
+
+  // Cream-sandstone coffered structural rib grid (Reference Image 2 stadium architecture!)
+  g.fillStyle = '#d9c4a2';
+  const cols = 8;
+  const rows = 5;
+  for (let i = 0; i <= cols; i++) {
+    const px = Math.round((i / cols) * sz);
+    g.fillRect(px - 4, 0, 8, sz);
+  }
+  for (let j = 0; j <= rows; j++) {
+    const py = Math.round((j / rows) * sz);
+    g.fillRect(0, py - 5, sz, 10);
+    g.fillStyle = 'rgba(42, 28, 18, 0.45)';
+    g.fillRect(0, py + 5, sz, 4);
+    g.fillStyle = '#d9c4a2';
+  }
+
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  _grandstandTex = t;
+  return t;
+}
+
+function getPodMetalTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  if (_podMetalTex && _podMetalBump) {
+    return { map: _podMetalTex, bump: _podMetalBump };
+  }
+  const sz = 256;
+  const cA = document.createElement('canvas');
+  const cB = document.createElement('canvas');
+  cA.width = cA.height = sz;
+  cB.width = cB.height = sz;
+  const gA = cA.getContext('2d')!;
+  const gB = cB.getContext('2d')!;
+  const rnd = mulberry32(55123);
+
+  gA.fillStyle = '#d2d6dc';
+  gA.fillRect(0, 0, sz, sz);
+  gB.fillStyle = '#808080';
+  gB.fillRect(0, 0, sz, sz);
+
+  for (let i = 0; i < 1000; i++) {
+    const x = rnd() * sz;
+    const y = rnd() * sz;
+    const h = 4 + rnd() * 24;
+    const hi = rnd() > 0.45;
+    gA.fillStyle = hi ? 'rgba(255,255,255,0.12)' : 'rgba(32,26,22,0.18)';
+    gA.fillRect(x, y, 1.5, h);
+    gB.fillStyle = hi ? 'rgba(210,210,210,0.22)' : 'rgba(45,45,45,0.22)';
+    gB.fillRect(x, y, 1.5, h);
+  }
+
+  gA.strokeStyle = 'rgba(22,24,30,0.55)';
+  gB.strokeStyle = 'rgba(22,22,22,0.85)';
+  gA.lineWidth = 1.6;
+  gB.lineWidth = 2.0;
+  for (const py of [56, 128, 196]) {
+    gA.beginPath(); gA.moveTo(0, py); gA.lineTo(sz, py); gA.stroke();
+    gB.beginPath(); gB.moveTo(0, py); gB.lineTo(sz, py); gB.stroke();
+  }
+  for (const px of [64, 128, 192]) {
+    gA.beginPath(); gA.moveTo(px, 0); gA.lineTo(px, sz); gA.stroke();
+    gB.beginPath(); gB.moveTo(px, 0); gB.lineTo(px, sz); gB.stroke();
+  }
+
+  const soot = gA.createLinearGradient(0, 0, 0, sz);
+  soot.addColorStop(0.0, 'rgba(18,14,12,0.52)');
+  soot.addColorStop(0.32, 'rgba(30,24,18,0.12)');
+  soot.addColorStop(1.0, 'rgba(24,20,16,0.15)');
+  gA.fillStyle = soot;
+  gA.fillRect(0, 0, sz, sz);
+
+  const tA = new THREE.CanvasTexture(cA);
+  tA.wrapS = tA.wrapT = THREE.RepeatWrapping;
+  tA.colorSpace = THREE.SRGBColorSpace;
+  tA.anisotropy = 4;
+
+  const tB = new THREE.CanvasTexture(cB);
+  tB.wrapS = tB.wrapT = THREE.RepeatWrapping;
+  tB.anisotropy = 4;
+
+  _podMetalTex = tA;
+  _podMetalBump = tB;
+  return { map: tA, bump: tB };
 }
 
 export class TatooinePodraceMode {
@@ -211,7 +422,7 @@ export class TatooinePodraceMode {
   private samples: TrackSample[] = [];
   private totalLen = TARGET_CIRCUIT_LENGTH;
   private spatialGrid = new Map<number, number[]>();
-  private pinchPillars: PinchPillar[] = [];
+  private hazardPillars: HazardPillar[] = [];
 
   private playerPod: Podracer | null = null;
   private aiRacers: AIRacer[] = [];
@@ -229,6 +440,8 @@ export class TatooinePodraceMode {
   private finishModalShown = false;
   private finishDelayT = 0;
   private wallScrapeCD = 0;
+  private podHitCD = 0;
+  private caveBlend = 0;
 
   // Saved environment state for clean exit
   private savedBg: THREE.Color | THREE.Texture | null = null;
@@ -277,8 +490,9 @@ export class TatooinePodraceMode {
 
     this.active = true;
     this.group.visible = true;
+    this.caveBlend = 0;
 
-    // Wire physics floorOverride to our ultra-fast spatial-grid Tatooine circuit floor
+    // Wire physics floorOverride to our spatial-grid 3D Tatooine circuit floor
     this.game.phys.suppressIsland = true;
     this.game.phys.extraObbs = [];
     this.game.phys.extraWalkables = [];
@@ -289,7 +503,7 @@ export class TatooinePodraceMode {
       for (const f of this.game.enemies.fighters) f.group.visible = false;
     }
 
-    this.applyAtmosphere();
+    this.applyAtmosphere(0);
     this.resetRaceGrid();
   }
 
@@ -319,30 +533,36 @@ export class TatooinePodraceMode {
     }
   }
 
-  private applyAtmosphere(): void {
+  private applyAtmosphere(caveWeight: number): void {
     const scene = this.game.scene;
     const world = this.game.world;
     if (world?.sky) world.sky.visible = false;
 
-    if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0xdcb888);
-    else scene.background.setHex(0xdcb888);
+    _cFog.setHex(0xe4c598).lerp(_cSky.setHex(0x131015), caveWeight);
+    if (!(scene.background instanceof THREE.Color)) scene.background = _cFog.clone();
+    else scene.background.copy(_cFog);
 
-    if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0xe6c696, 420, 2950);
+    const fogNear = lerp(460, 55, caveWeight);
+    const fogFar = lerp(3100, 460, caveWeight);
+    if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(_cFog.getHex(), fogNear, fogFar);
     else {
-      scene.fog.color.setHex(0xe6c696);
-      scene.fog.near = 420;
-      scene.fog.far = 2950;
+      scene.fog.color.copy(_cFog);
+      scene.fog.near = fogNear;
+      scene.fog.far = fogFar;
     }
 
     if (world?.sun) {
-      world.sun.color.setHex(0xfff0cc);
-      world.sun.intensity = 2.55;
+      world.sun.color.setHex(0xfff1d0);
+      world.sun.intensity = lerp(2.65, 0.35, caveWeight);
     }
     if (world?.hemi) {
-      world.hemi.color.setHex(0xd4e6ff);
-      world.hemi.groundColor.setHex(0xc88d52);
-      world.hemi.intensity = 1.38;
+      _cSky.setHex(0xd4e8ff).lerp(_cFog.setHex(0x365268), caveWeight);
+      _cGnd.setHex(0xc88e56).lerp(_cFog.setHex(0x3a2618), caveWeight);
+      world.hemi.color.copy(_cSky);
+      world.hemi.groundColor.copy(_cGnd);
+      world.hemi.intensity = lerp(1.42, 0.85, caveWeight);
     }
+    this.skyGroup.visible = caveWeight < 0.96;
   }
 
   private resetRaceGrid(): void {
@@ -355,8 +575,9 @@ export class TatooinePodraceMode {
     this.finishModalShown = false;
     this.finishDelayT = 0;
     this.playerMaxCheckpoint = 0;
+    this.wallScrapeCD = 0;
+    this.podHitCD = 0;
 
-    // Locate or create player's Podracer
     let pod = this.game.hovers.find((h) => h.kind === 'podracer') as Podracer | undefined;
     if (!pod) {
       pod = new Podracer(this.game, 0, 0, 0);
@@ -368,9 +589,7 @@ export class TatooinePodraceMode {
     for (const s of this.game.ships) s.group.visible = false;
     for (const h of this.game.hovers) h.group.visible = h === pod;
 
-    // 2x2 Boonta Eve Starting Grid just behind the Grand Arena Start Arch (s = 0):
-    // Row 1 (ahead): Sebulba (-12 m, left -6.5 m), Gasgano (-14 m, right +6.5 m)
-    // Row 2 (behind): Mars Guo (-24 m, left -6.5 m), Player (-24 m, right +6.5 m)
+    // 2x2 Boonta Eve Starting Grid behind the Mos Espa Grand Arena Start Skybridge (s = 0):
     const aiGrid: [number, number][] = [
       [-11, -6.5],
       [-14, 6.5],
@@ -381,19 +600,25 @@ export class TatooinePodraceMode {
       const [gs, glane] = aiGrid[i] ?? [-16, 0];
       r.s = gs;
       r.laneOffset = glane;
+      r.lateralVel = 0;
       r.targetLane = glane;
       r.laneTimer = 1.5 + i * 0.9;
       r.speed = 0;
       r.roll = 0;
       r.pitch = 0;
       r.boostBurstT = 0;
-      r.boostCD = 3.5 + i * 1.8;
+      r.boostCD = 3.2 + i * 1.6;
+      r.hp = r.maxHp;
+      r.destroyed = false;
+      r.respawnT = 0;
+      r.hitCD = 0;
+      r.braking = 0;
+      r.chassis.visible = true;
       r.finished = false;
       r.finishTime = 0;
       this.placeAIAtS(r, 0);
     }
 
-    // Place player in P4 grid slot facing +Z straight through the Mos Espa Grand Arena Arch!
     const playerStartS = -24;
     const sample = this.sampleAtS(playerStartS);
     const px = sample.x + sample.nx * 6.5;
@@ -419,55 +644,84 @@ export class TatooinePodraceMode {
     const smp = this.samples[idx];
     const yaw = Math.atan2(smp.tx, smp.tz);
     craft.reset(smp.x, smp.z, yaw);
-    this.game.hud?.toast('Back on Boonta Eve circuit', '#ffd86b');
+    this.game.hud?.toast('Reconstructed on Boonta Eve circuit', '#ffd86b');
   }
 
   // ==========================================================================
-  // Circuit Construction (~9,800 m Closed Spline + Spatial Grid + Setpieces)
+  // Circuit Construction (~9,400 m Technical Loop: Elevation, Hairpins & Cave)
   // ==========================================================================
 
   private buildCircuitAndWorld(): void {
-    // 21 non-intersecting closed loop waypoints around Tatooine's 5 iconic Boonta Eve sectors
+    // 41 non-intersecting 3D waypoints spanning 88 meters of vertical relief (-10 m cave to +78 m Arch Mesa)
+    // and tight braking switchbacks / chicanes across all 5 iconic Episode I sectors!
     const rawWaypoints: [number, number, number][] = [
-      [0, 10, -380],       // 0: Arena Grid approach
-      [0, 10, 0],          // 1: Mos Espa Grand Arena Start/Finish Gate (+Z)
-      [0, 10, 440],        // 2: Arena North exit
-      [290, 13, 880],      // 3: Mushroom Mesa entry
-      [810, 19, 1210],     // 4: Mushroom Mesa North sweep
-      [1380, 22, 1060],    // 5: Mushroom Mesa East
-      [1700, 15, 590],     // 6: Beggar's Canyon North mouth
-      [1500, 11, 80],      // 7: Beggar's Canyon slot bend 1
-      [1750, 10, -430],    // 8: Beggar's Canyon slot bend 2
-      [1490, 12, -980],    // 9: Beggar's Canyon South gorge
-      [1060, 23, -1450],   // 10: Climb to Arch Canyon
-      [490, 35, -1650],    // 11: Arch Canyon High Plateau
-      [-85, 37, -1610],    // 12: Arch Canyon Jump Crest
-      [-575, 19, -1540],   // 13: Jump Landing Apron -> Jag Crag
-      [-1150, 15, -1400],  // 14: Jag Crag South-West
-      [-1610, 12, -940],   // 15: Dune Sea South-West turn
-      [-1710, 11, -240],   // 16: Dune Sea High-Speed Straight
-      [-1490, 11, 390],    // 17: Dune Sea North-West Dune
-      [-960, 12, 190],     // 18: Mos Espa Outer Basin
-      [-630, 11, -470],    // 19: Arena South-West Sweep
-      [-225, 10, -650],    // 20: Arena Final Hairpin onto Main Straight
+      // Sector 1: Mos Espa Grand Arena (y = 18 m)
+      [0, 18, -320],         // 0: Arena main straight entry
+      [0, 18, 0],            // 1: Start / Finish Skybridge (+Z)
+      [0, 18, 390],          // 2: Arena north apron
+      [70, 22, 620],         // 3: Arena exit kink
+      [245, 29, 700],        // 4: Tight 90-deg Arena Exit Braking Corner
+
+      // Sector 2: Mushroom Mesa & Moisture-Farm Outskirts (y = 24..62 m)
+      [530, 48, 860],        // 5: Climbing Mesa ridge
+      [860, 62, 1080],       // 6: High Mushroom Mesa Crest
+      [1170, 28, 1130],      // 7: Steep plunge into Homestead Basin
+      [1385, 24, 1015],      // 8: Braking entry to Homestead Chicane
+      [1435, 27, 830],       // 9: Tight Homestead Hairpin / Chicane apex
+      [1625, 39, 755],       // 10: Climb toward Beggar's Canyon rim
+      [1825, 56, 555],       // 11: Beggar's Canyon High Overlook
+
+      // Sector 3: Beggar's Canyon Gorge (y = 9..28 m, tight technical braking switchbacks!)
+      [1865, 28, 295],       // 12: Plunge chute into Beggar's Canyon
+      [1660, 12, 135],       // 13: Tight Canyon Switchback 1 (brake!)
+      [1630, 10, -75],       // 14: Inner slot gorge run
+      [1845, 11, -215],      // 15: Tight Canyon Switchback 2 (brake!)
+      [1865, 10, -430],      // 16: Cliff-Dwelling sheer gorge straight
+      [1625, 9, -570],       // 17: Tight Canyon Switchback 3 (brake!)
+      [1585, 11, -805],      // 18: Beggar's Needle pinch slot
+      [1750, 14, -995],      // 19: Gorge south bend
+      [1585, 15, -1210],     // 20: Hard-braking Cave Mouth Corner
+
+      // Sector 4: Laguna Subterranean Crystal Cave (dives to y = -10 m, climbs to +75 m!)
+      [1330, 11, -1335],     // 21: Cave Entrance Portal
+      [1040, -4, -1425],     // 22: Subterranean cavern descent
+      [760, -10, -1615],     // 23: Deep Crystal Cavern Hairpin 1 (brake!)
+      [465, -7, -1505],      // 24: Stalagmite Chamber S-bend
+      [180, 6, -1690],       // 25: Lower Cavern Hairpin 2 (brake!)
+      [-115, 26, -1580],     // 26: Ascending Cavern Shaft bend
+      [-395, 54, -1680],     // 27: Steep Upper Tunnel Climb
+      [-645, 75, -1555],     // 28: Cave Exit Portal onto High Arch Mesa
+
+      // Sector 5: Arch Canyon Cliff Jump & Wide-Open Dune Flats (y = 78 m -> 15 m!)
+      [-905, 78, -1410],     // 29: Arch Canyon Sky-Bridge Crest
+      [-1145, 70, -1235],    // 30: Cliff Drop Jump Launch!
+      [-1365, 26, -1015],    // 31: Jump Landing Apron onto Open Fields
+      [-1585, 18, -680],     // 32: Open Fields South-West sweep
+      [-1675, 15, -200],     // 33: Open Fields Blazing Straightaway
+      [-1565, 22, 265],      // 34: Open Fields North-West Dune swell
+      [-1245, 28, 385],      // 35: Mesa Escarpment Bend
+      [-935, 20, 135],       // 36: Descending sweep toward Mos Espa Basin
+      [-745, 24, -295],      // 37: Outer Hutt Flats
+      [-525, 21, -610],      // 38: Braking approach to Final Stadium Chicane
+      [-260, 18, -745],      // 39: Tight Final Stadium Hairpin Apex (brake!)
+      [-60, 18, -565],       // 40: Hairpin exit onto Mos Espa Grand Arena Straight
     ];
 
     const unscaledPts = rawWaypoints.map(([x, y, z]) => new THREE.Vector3(x, y, z));
-    const probeCurve = new THREE.CatmullRomCurve3(unscaledPts, true, 'catmullrom', 0.45);
+    const probeCurve = new THREE.CatmullRomCurve3(unscaledPts, true, 'centripetal', 0.42);
     const rawLen = probeCurve.getLength();
     const xzScale = TARGET_CIRCUIT_LENGTH / rawLen;
 
-    // Shift & scale so waypoint 1 (Start/Finish Arch) sits cleanly at (0, 10, 0)
     const scaledPts = rawWaypoints.map(([x, y, z]) => new THREE.Vector3(x * xzScale, y, z * xzScale));
-    const curve = new THREE.CatmullRomCurve3(scaledPts, true, 'catmullrom', 0.45);
-    curve.arcLengthDivisions = 2400;
+    const curve = new THREE.CatmullRomCurve3(scaledPts, true, 'centripetal', 0.42);
+    curve.arcLengthDivisions = 3600;
     this.totalLen = curve.getLength();
 
-    // Find exact u0 closest to waypoint 1 (0, 10, 0) so s = 0 is the Start/Finish Arch!
+    // Locate exact u0 closest to Start/Finish Skybridge at (0, 18, 0)
     let bestU0 = 0;
     let bestD0 = Infinity;
-    for (let k = 0; k < 2000; k++) {
-      const u = k / 2000;
+    for (let k = 0; k < 2400; k++) {
+      const u = k / 2400;
       curve.getPointAt(u, _v1);
       const d = _v1.x * _v1.x + _v1.z * _v1.z;
       if (d < bestD0) {
@@ -476,9 +730,9 @@ export class TatooinePodraceMode {
       }
     }
 
-    // Uniformly sample 980 points starting at u0 (s = 0 .. totalLen)
     this.samples = [];
     this.spatialGrid.clear();
+    this.hazardPillars = [];
     const stepLen = this.totalLen / SAMPLE_COUNT;
 
     for (let i = 0; i < SAMPLE_COUNT; i++) {
@@ -489,36 +743,55 @@ export class TatooinePodraceMode {
       const hLen = Math.hypot(_v2.x, _v2.z) || 1;
       const tx = _v2.x / hLen;
       const tz = _v2.z / hLen;
-      // Right-hand perpendicular in (+X right, +Z forward) where forward=(0,1) -> right=(-1, 0)?
-      // Wait: if facing +Z (tx=0, tz=1), screen-right from behind is -X (cos(0)=-1? No: in Three.js looking +Z from -Z, +X is LEFT and -X is RIGHT, or nx = -tz, nz = tx).
-      // Either consistent orthogonal normal works; let's define (+nx, +nz) = (-tz, tx) (starboard right when facing +Z).
       const nx = -tz;
       const nz = tx;
 
-      // Vary track half-width & canyon cliff wall height smoothly by Boonta Eve sector!
-      let halfW = 21;
-      let wallH = 18;
-      if (frac < 0.13 || frac > 0.93) {
-        // Sector 1: Wide Mos Espa Grand Arena straight
-        halfW = 24;
+      // Smooth cave enclosure factor (1 inside Laguna Subterranean Crystal Cave, 0 outside)
+      const caveIn = smoothstep(CAVE_START_FRAC, CAVE_START_FRAC + 0.014, frac);
+      const caveOut = 1 - smoothstep(CAVE_END_FRAC - 0.014, CAVE_END_FRAC, frac);
+      const inCave = clamp(caveIn * caveOut, 0, 1);
+
+      // Sector-accurate width & cliff wall profile (towering sheer gorge in Beggar's Canyon vs open horizon on Open Fields!)
+      let halfW = 20;
+      let wallH = 10;
+      let slopeOut = 12;
+
+      if (frac < 0.085 || frac > 0.962) {
+        // Sector 1: Mos Espa Grand Arena (low pit parapet so Grandstands & Hutt Palace tower cleanly!)
+        halfW = 22.5;
+        wallH = 3.2;
+        slopeOut = 5.5;
+      } else if (frac < 0.295) {
+        // Sector 2: Mushroom Mesa & Homestead Valley (open desert shoulders framed by tall freestanding monoliths)
+        halfW = 17.5 + Math.sin(frac * 28) * 1.8;
+        wallH = 4.2 + Math.max(0, Math.sin(frac * 22)) * 7.5;
+        slopeOut = 16;
+      } else if (frac < 0.515) {
+        // Sector 3: Beggar's Canyon Gorge (narrow technical floor + sheer 88 m vertical cliff-dwelling walls!)
+        const gorgeEnv = smoothstep(0.295, 0.325, frac) * (1 - smoothstep(0.495, 0.52, frac));
+        halfW = lerp(17.2, 12.6, gorgeEnv);
+        wallH = lerp(18, 88, gorgeEnv);
+        slopeOut = lerp(12, 4.8, gorgeEnv);
+      } else if (frac < 0.70) {
+        // Sector 4: Laguna Crystal Cave (enclosed subterranean rock tunnel)
+        halfW = 15.8;
         wallH = 22;
-      } else if (frac < 0.36) {
-        // Sector 2: Mushroom Mesa wide desert sweep
-        halfW = 21.5;
-        wallH = 16;
-      } else if (frac < 0.60) {
-        // Sector 3: Beggar's Canyon deep narrow slot gorge!
-        const gorgeDepth = Math.sin(((frac - 0.36) / 0.24) * Math.PI);
-        halfW = lerp(19.5, 13.5, gorgeDepth);
-        wallH = lerp(28, 68, gorgeDepth);
-      } else if (frac < 0.78) {
-        // Sector 4: Arch Canyon High Plateau & Jag Crag
-        halfW = 18.5;
-        wallH = 40;
-      } else {
-        // Sector 5: Dune Sea blazing straightaway
-        halfW = 23.5;
+        slopeOut = 6.5;
+      } else if (frac < 0.77) {
+        // Sector 5A: Arch Canyon High Mesa & Cliff Drop Jump
+        halfW = 18.2;
         wallH = 14;
+        slopeOut = 11;
+      } else if (frac < 0.915) {
+        // Sector 5B: Wide-Open Tatooine Dune Flats (Reference Image 5 - open horizon!)
+        halfW = 25.5;
+        wallH = 2.1;
+        slopeOut = 18;
+      } else {
+        // Final hard-braking Stadium Entry Hairpin Chicane
+        halfW = 16.5;
+        wallH = 8.5;
+        slopeOut = 10;
       }
 
       this.samples.push({
@@ -534,16 +807,18 @@ export class TatooinePodraceMode {
         halfWidth: halfW,
         curvature: 0,
         canyonWallH: wallH,
+        wallSlopeOut: slopeOut,
+        inCave,
       });
     }
 
-    // Compute local horizontal curvature & populate fast 2D spatial hash grid
+    // Compute exact horizontal curvature (rad/m) & populate 2D spatial hash grid
     for (let i = 0; i < SAMPLE_COUNT; i++) {
       const prev = this.samples[(i - 2 + SAMPLE_COUNT) % SAMPLE_COUNT];
       const cur = this.samples[i];
       const next = this.samples[(i + 2) % SAMPLE_COUNT];
-      const cross = prev.tx * next.tz - prev.tz * next.tx;
-      cur.curvature = cross; // signed curvature over ~40 m
+      const dAng = Math.atan2(prev.tx * next.tz - prev.tz * next.tx, prev.tx * next.tx + prev.tz * next.tz);
+      cur.curvature = dAng / (4 * stepLen);
 
       const gx = Math.floor(cur.x / GRID_CELL);
       const gz = Math.floor(cur.z / GRID_CELL);
@@ -557,32 +832,32 @@ export class TatooinePodraceMode {
     }
 
     this.buildSkyAndBinarySuns();
-    this.buildDesertTerrainAndTrackMesh();
+    this.buildDesertTerrainTrackAndCaveMesh();
     this.buildGrandArenaSetpiece();
-    this.buildDesertLandmarksAndCanyonArches();
+    this.buildSectorLandmarksCaveDetailsAndHazards();
   }
 
   private buildSkyAndBinarySuns(): void {
     this.skyGroup.name = 'tatooine-sky';
 
-    // Warm Tatooine desert sky dome
-    const domeGeo = new THREE.SphereGeometry(5200, 28, 18);
+    // Crisp sun-bleached Tatooine blue-to-desert-haze sky dome (Reference Images 2, 3, 4 & 5)
+    const domeGeo = new THREE.SphereGeometry(5600, 28, 18);
     const pos = domeGeo.attributes.position as THREE.BufferAttribute;
     const cols = new Float32Array(pos.count * 3);
-    const cZenith = new THREE.Color(0x3a74be);
-    const cMid = new THREE.Color(0x9ec0dc);
-    const cHoriz = new THREE.Color(0xf2d3a0);
-    const cGround = new THREE.Color(0xd29c5e);
+    const cZenith = new THREE.Color(0x366eb5);
+    const cMid = new THREE.Color(0x8bb6d8);
+    const cHoriz = new THREE.Color(0xead2aa);
+    const cGround = new THREE.Color(0xcfa46e);
     const tmp = new THREE.Color();
 
     for (let i = 0; i < pos.count; i++) {
-      const yn = clamp(pos.getY(i) / 5200, -1, 1);
+      const yn = clamp(pos.getY(i) / 5600, -1, 1);
       if (yn < 0) {
         tmp.copy(cHoriz).lerp(cGround, Math.min(1, -yn * 3));
-      } else if (yn < 0.28) {
-        tmp.copy(cHoriz).lerp(cMid, yn / 0.28);
+      } else if (yn < 0.24) {
+        tmp.copy(cHoriz).lerp(cMid, yn / 0.24);
       } else {
-        tmp.copy(cMid).lerp(cZenith, (yn - 0.28) / 0.72);
+        tmp.copy(cMid).lerp(cZenith, (yn - 0.24) / 0.76);
       }
       cols[i * 3] = tmp.r;
       cols[i * 3 + 1] = tmp.g;
@@ -628,54 +903,64 @@ export class TatooinePodraceMode {
       this.skyGroup.add(disc, halo);
     };
 
-    makeSun(1850, 1720, 3400, 135, 960, 0xfffbe8, 0xffe09e);
-    makeSun(2360, 1390, 3320, 96, 680, 0xffd292, 0xff943e);
+    makeSun(1850, 1780, 3550, 138, 980, 0xfffce8, 0xffe2a2);
+    makeSun(2380, 1430, 3460, 98, 690, 0xffd496, 0xff9642);
 
     this.group.add(this.skyGroup);
   }
 
-  private buildDesertTerrainAndTrackMesh(): void {
+  private buildDesertTerrainTrackAndCaveMesh(): void {
     const sandTex = getSandTrackTexture();
-    const rockTex = getCanyonRockTexture();
+    const { map: rockTex, bump: rockBump } = getCanyonRockTextures();
+    const caveTex = getCaveRockTexture();
 
-    // Vast surrounding Dune Sea desert floor plane
+    // Vast deep-horizon Dune Sea base plane placed safely at y = -22 m (below the deepest y = -10 m cave!)
     const desertTex = sandTex.clone();
-    desertTex.repeat.set(160, 160);
+    desertTex.repeat.set(180, 180);
     desertTex.needsUpdate = true;
     const desertFloor = new THREE.Mesh(
-      new THREE.PlaneGeometry(11000, 11000).rotateX(-Math.PI / 2),
+      new THREE.PlaneGeometry(14000, 14000).rotateX(-Math.PI / 2),
       new THREE.MeshStandardMaterial({
         map: desertTex,
-        color: 0xdca86c,
+        color: 0xd9b382,
         roughness: 0.92,
         metalness: 0.02,
       }),
     );
-    desertFloor.position.y = 6.5;
+    desertFloor.position.y = -22;
     desertFloor.receiveShadow = true;
     this.group.add(desertFloor);
 
-    // Continuous 9.8 km 3D Raceway Bed Ribbon + Flanking Banked Berms & Sandstone Canyon Cliff Walls!
+    // 1. Continuous 9.4 km 3D Raceway Bed + Banked Corner Berms
     const n = this.samples.length;
     const roadPos = new Float32Array((n + 1) * 4 * 3);
     const roadUv = new Float32Array((n + 1) * 4 * 2);
     const roadIdx: number[] = [];
 
-    const wallPos = new Float32Array((n + 1) * 6 * 3);
-    const wallUv = new Float32Array((n + 1) * 6 * 2);
+    // 8-column flanking cliff + wide desert terrain skirt (slopes smoothly down to y = -22 m!)
+    const wallPos = new Float32Array((n + 1) * 8 * 3);
+    const wallCol = new Float32Array((n + 1) * 8 * 3);
+    const wallUv = new Float32Array((n + 1) * 8 * 2);
     const wallIdx: number[] = [];
+
+    const stepLen = this.totalLen / n;
+    const wallRnd = mulberry32(81234);
+    const cSand = new THREE.Color(0xe6ca9c);
+    const cCliff = new THREE.Color(0xc9a57a);
+    const cTmp = new THREE.Color();
 
     for (let i = 0; i <= n; i++) {
       const smp = this.samples[i % n];
-      const vCoord = (i * (this.totalLen / n)) / 24;
+      const vCoord = (i * stepLen) / 22;
       const hw = smp.halfWidth;
+      // Subtle natural corner superelevation (outer edge banks up slightly in tight turns!)
+      const bankTilt = clamp(smp.curvature * 32, -0.11, 0.11);
 
-      // 4 road cross-section vertices: [-hw-3 (berm), -hw, +hw, +hw+3 (berm)]
       const offsets: [number, number, number][] = [
-        [-hw - 3.5, 1.35, 0.0],
-        [-hw, 0.0, 0.08],
-        [hw, 0.0, 0.92],
-        [hw + 3.5, 1.35, 1.0],
+        [-hw - 3.2, 1.25 - (-hw - 3.2) * bankTilt, 0.0],
+        [-hw, -(-hw) * bankTilt, 0.08],
+        [hw, -hw * bankTilt, 0.92],
+        [hw + 3.2, 1.25 - (hw + 3.2) * bankTilt, 1.0],
       ];
       for (let c = 0; c < 4; c++) {
         const [lat, dy, uCoord] = offsets[c];
@@ -687,24 +972,39 @@ export class TatooinePodraceMode {
         roadUv[vi * 2 + 1] = vCoord;
       }
 
-      // Flanking canyon walls: left outer plateau -> left cliff top -> left berm | right berm -> right cliff top -> right outer plateau
+      // Rugged eroded sandstone cliff walls + outer desert dune skirt reaching y = -22
       const wh = smp.canyonWallH;
+      const sl = smp.wallSlopeOut;
+      const jagL = (i < n ? (wallRnd() - 0.5) : 0) * Math.min(3.4, wh * 0.08);
+      const jagR = (i < n ? (wallRnd() - 0.5) : 0) * Math.min(3.4, wh * 0.08);
+      const skirtY = Math.min(smp.y - 4, -21.5) - smp.y;
+
       const wallCross: [number, number, number][] = [
-        [-hw - 44, wh * 0.82, 0.0],
-        [-hw - 10.5, wh, 0.35],
-        [-hw - 3.2, 1.1, 0.7],
-        [hw + 3.2, 1.1, 0.7],
-        [hw + 10.5, wh, 0.35],
-        [hw + 44, wh * 0.82, 0.0],
+        [-hw - 155, skirtY, 0.0],
+        [-hw - sl - 36, wh * 0.62, 0.35],
+        [-hw - sl + jagL, wh, 0.72],
+        [-hw - 2.9, 1.05 - (-hw - 2.9) * bankTilt, 1.0],
+        [hw + 2.9, 1.05 - (hw + 2.9) * bankTilt, 1.0],
+        [hw + sl + jagR, wh, 0.72],
+        [hw + sl + 36, wh * 0.62, 0.35],
+        [hw + 155, skirtY, 0.0],
       ];
-      for (let c = 0; c < 6; c++) {
+      const cliffBlend = smoothstep(5, 32, wh);
+      for (let c = 0; c < 8; c++) {
         const [lat, dy, uCoord] = wallCross[c];
-        const wi = i * 6 + c;
+        const wi = i * 8 + c;
         wallPos[wi * 3] = smp.x + smp.nx * lat;
         wallPos[wi * 3 + 1] = smp.y + dy;
         wallPos[wi * 3 + 2] = smp.z + smp.nz * lat;
-        wallUv[wi * 2] = uCoord * 2;
-        wallUv[wi * 2 + 1] = vCoord * 0.45;
+        wallUv[wi * 2] = uCoord * 2.4;
+        wallUv[wi * 2 + 1] = vCoord * 0.42;
+
+        // Inner berm & low open-desert shoulders blend seamlessly with golden sand; tall canyon faces show buff rock
+        const isEdgeSand = c === 0 || c === 3 || c === 4 || c === 7;
+        cTmp.copy(cSand).lerp(cCliff, isEdgeSand ? cliffBlend * 0.45 : cliffBlend);
+        wallCol[wi * 3] = cTmp.r;
+        wallCol[wi * 3 + 1] = cTmp.g;
+        wallCol[wi * 3 + 2] = cTmp.b;
       }
 
       if (i < n) {
@@ -715,10 +1015,9 @@ export class TatooinePodraceMode {
           roadIdx.push(r0 + c + 1, r1 + c, r1 + c + 1);
         }
 
-        const w0 = i * 6;
-        const w1 = (i + 1) * 6;
-        // Left canyon wall (cols 0..1 and 1..2) + Right canyon wall (cols 3..4 and 4..5)
-        for (const c of [0, 1, 3, 4]) {
+        const w0 = i * 8;
+        const w1 = (i + 1) * 8;
+        for (const c of [0, 1, 2, 4, 5, 6]) {
           wallIdx.push(w0 + c, w1 + c, w0 + c + 1);
           wallIdx.push(w0 + c + 1, w1 + c, w1 + c + 1);
         }
@@ -737,9 +1036,9 @@ export class TatooinePodraceMode {
       roadGeo,
       new THREE.MeshStandardMaterial({
         map: roadTex,
-        color: 0xe8c48c,
-        roughness: 0.86,
-        metalness: 0.04,
+        color: 0xe6c798,
+        roughness: 0.88,
+        metalness: 0.03,
       }),
     );
     roadMesh.receiveShadow = true;
@@ -747,6 +1046,7 @@ export class TatooinePodraceMode {
 
     const wallGeo = new THREE.BufferGeometry();
     wallGeo.setAttribute('position', new THREE.BufferAttribute(wallPos, 3));
+    wallGeo.setAttribute('color', new THREE.BufferAttribute(wallCol, 3));
     wallGeo.setAttribute('uv', new THREE.BufferAttribute(wallUv, 2));
     wallGeo.setIndex(wallIdx);
     wallGeo.computeVertexNormals();
@@ -757,18 +1057,116 @@ export class TatooinePodraceMode {
       wallGeo,
       new THREE.MeshStandardMaterial({
         map: wallTex,
-        color: 0xc98552,
-        roughness: 0.88,
-        metalness: 0.05,
+        bumpMap: rockBump,
+        bumpScale: 0.38,
+        vertexColors: true,
+        roughness: 0.9,
+        metalness: 0.03,
         side: THREE.DoubleSide,
       }),
     );
     wallMesh.castShadow = !this.game.input.isMobile;
     wallMesh.receiveShadow = true;
     this.group.add(wallMesh);
+
+    // 2. Enclosed 3D Subterranean Laguna Cave Vaulted Tunnel Mesh (Sector 4: CAVE_START_FRAC .. CAVE_END_FRAC)
+    const caveStartIdx = Math.max(0, Math.floor(CAVE_START_FRAC * n) - 2);
+    const caveEndIdx = Math.min(n - 1, Math.ceil(CAVE_END_FRAC * n) + 2);
+    const caveRings = caveEndIdx - caveStartIdx + 1;
+    const archPts = 9; // 9-point jagged vaulted arch from left floor (-hw-3.5) over roof (+21 m) to right floor (+hw+3.5)
+    const cavePos = new Float32Array(caveRings * archPts * 3);
+    const caveUv = new Float32Array(caveRings * archPts * 2);
+    const caveIdx: number[] = [];
+    const caveRnd = mulberry32(44109);
+
+    for (let r = 0; r < caveRings; r++) {
+      const sIdx = (caveStartIdx + r) % n;
+      const smp = this.samples[sIdx];
+      const hw = smp.halfWidth + 3.6;
+      const roofH = 19.5 + Math.sin(r * 0.24) * 3.2;
+      const vC = (r * stepLen) / 18;
+
+      for (let a = 0; a < archPts; a++) {
+        const ang = (a / (archPts - 1)) * Math.PI; // 0 (right base) -> PI (left base)
+        const isBase = a === 0 || a === archPts - 1;
+        const jag = isBase ? 0 : (caveRnd() - 0.5) * 2.6;
+        const lat = Math.cos(ang) * (hw + jag * 0.7);
+        const dy = isBase ? -1.5 : Math.sin(ang) * roofH + jag;
+
+        const vi = r * archPts + a;
+        cavePos[vi * 3] = smp.x + smp.nx * lat;
+        cavePos[vi * 3 + 1] = smp.y + dy;
+        cavePos[vi * 3 + 2] = smp.z + smp.nz * lat;
+        caveUv[vi * 2] = (a / (archPts - 1)) * 3.0;
+        caveUv[vi * 2 + 1] = vC;
+      }
+
+      if (r < caveRings - 1) {
+        const b0 = r * archPts;
+        const b1 = (r + 1) * archPts;
+        for (let a = 0; a < archPts - 1; a++) {
+          caveIdx.push(b0 + a, b1 + a, b0 + a + 1);
+          caveIdx.push(b0 + a + 1, b1 + a, b1 + a + 1);
+        }
+      }
+    }
+
+    // Outer mountain massif shell covering the subterranean cave from the outside
+    const caveGeo = new THREE.BufferGeometry();
+    caveGeo.setAttribute('position', new THREE.BufferAttribute(cavePos, 3));
+    caveGeo.setAttribute('uv', new THREE.BufferAttribute(caveUv, 2));
+    caveGeo.setIndex(caveIdx);
+    caveGeo.computeVertexNormals();
+
+    const caveMesh = new THREE.Mesh(
+      caveGeo,
+      new THREE.MeshStandardMaterial({
+        map: caveTex,
+        bumpMap: rockBump,
+        bumpScale: 0.55,
+        color: 0x86705c,
+        emissive: 0x261f1a,
+        emissiveIntensity: 0.85,
+        roughness: 0.9,
+        metalness: 0.06,
+        side: THREE.DoubleSide,
+      }),
+    );
+    caveMesh.castShadow = !this.game.input.isMobile;
+    caveMesh.receiveShadow = true;
+    this.group.add(caveMesh);
+
+    // Sculpted Sandstone Mountain Portals framing both Cave Entrance and Cave Exit
+    const portalMat = new THREE.MeshStandardMaterial({
+      map: rockTex,
+      bumpMap: rockBump,
+      bumpScale: 0.5,
+      color: 0xa67c54,
+      roughness: 0.9,
+      metalness: 0.05,
+    });
+    for (const pIdx of [caveStartIdx + 2, caveEndIdx - 2]) {
+      const ps = this.samples[pIdx];
+      const pYaw = Math.atan2(ps.tx, ps.tz);
+      const portal = new THREE.Group();
+      portal.position.set(ps.x, ps.y, ps.z);
+      portal.rotation.y = pYaw;
+
+      const archRing = new THREE.Mesh(
+        new THREE.TorusGeometry(ps.halfWidth + 4.5, 6.2, 10, 22, Math.PI),
+        portalMat,
+      );
+      archRing.position.y = 0;
+      const browRock = new THREE.Mesh(new THREE.DodecahedronGeometry(16, 1), portalMat);
+      browRock.scale.set(2.4, 1.1, 1.3);
+      browRock.position.set(0, ps.halfWidth + 14, 0);
+      portal.add(archRing, browRock);
+      this.group.add(portal);
+    }
   }
 
   private buildGrandArenaSetpiece(): void {
+    // Authentic Episode I Mos Espa Grand Arena (Reference Image 2!)
     const startSmp = this.samples[0];
     const arenaYaw = Math.atan2(startSmp.tx, startSmp.tz);
 
@@ -776,138 +1174,390 @@ export class TatooinePodraceMode {
     arena.position.set(startSmp.x, startSmp.y, startSmp.z);
     arena.rotation.y = arenaYaw;
 
-    const stoneLight = new THREE.MeshStandardMaterial({ color: 0xe2c496, roughness: 0.82, metalness: 0.05 });
-    const stoneDark = new THREE.MeshStandardMaterial({ color: 0x9c7248, roughness: 0.85, metalness: 0.08 });
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0x4c525c, roughness: 0.45, metalness: 0.62 });
-    const bannerCols = [0xd63826, 0x2468c8, 0xe6a822, 0x289862];
+    const { map: rockTex, bump: rockBump } = getCanyonRockTextures();
+    const stuccoCream = new THREE.MeshStandardMaterial({
+      color: 0xe4d2b4,
+      bumpMap: rockBump,
+      bumpScale: 0.08,
+      roughness: 0.78,
+      metalness: 0.04,
+    });
+    const stuccoWarm = new THREE.MeshStandardMaterial({
+      color: 0xccb492,
+      bumpMap: rockBump,
+      bumpScale: 0.1,
+      roughness: 0.82,
+      metalness: 0.05,
+    });
+    const stuccoDark = new THREE.MeshStandardMaterial({
+      color: 0x7c644a,
+      roughness: 0.86,
+      metalness: 0.08,
+    });
+    const awningGold = new THREE.MeshStandardMaterial({
+      color: 0xd8a248,
+      roughness: 0.72,
+      metalness: 0.08,
+      side: THREE.DoubleSide,
+    });
+    const cliffMat = new THREE.MeshStandardMaterial({
+      map: rockTex,
+      bumpMap: rockBump,
+      bumpScale: 0.45,
+      color: 0xb88254,
+      roughness: 0.9,
+      metalness: 0.04,
+    });
+    const crowdMat = new THREE.MeshStandardMaterial({
+      map: getGrandstandCrowdTexture(),
+      roughness: 0.85,
+      metalness: 0.04,
+    });
 
-    // Monumental Mos Espa Start / Finish Arch spanning the track at s = 0
+    // 1. Twin Cylindrical Cream-Sandstone Start/Finish Gate Towers + Skybridge + Central Domed Pod (Reference Image 2!)
     for (const s of [-1, 1]) {
-      const pylon = new THREE.Mesh(new THREE.BoxGeometry(7.5, 28, 9.5), stoneLight);
-      pylon.position.set(s * 27.5, 14, 0);
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(9.2, 3.6, 11.2), stoneDark);
-      cap.position.set(s * 27.5, 29.2, 0);
-      arena.add(pylon, cap);
-    }
-    const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(62, 5.2, 6.4), steelMat);
-    crossBeam.position.set(0, 26.2, 0);
-    arena.add(crossBeam);
+      const tx = s * 29.5;
+      const tower = new THREE.Mesh(new THREE.CylinderGeometry(8.6, 10.2, 26, 20), stuccoCream);
+      tower.position.set(tx, 13, 0);
+      const towerDome = new THREE.Mesh(
+        new THREE.SphereGeometry(8.5, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.48),
+        stuccoWarm,
+      );
+      towerDome.position.set(tx, 26, 0);
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(9.2, 9.2, 1.8, 20), stuccoDark);
+      collar.position.set(tx, 24.5, 0);
 
-    // Checkered Boonta Eve Start/Finish line painted across the arena sand
+      for (let b = 0; b < 4; b++) {
+        const ba = (b / 4) * Math.PI * 2 + 0.4;
+        const buttress = new THREE.Mesh(new THREE.BoxGeometry(2.6, 16, 4.2), stuccoWarm);
+        buttress.position.set(tx + Math.cos(ba) * 8.6, 8, Math.sin(ba) * 8.6);
+        buttress.rotation.y = -ba;
+        arena.add(buttress);
+      }
+      arena.add(tower, towerDome, collar);
+    }
+
+    const skyBridge = new THREE.Mesh(new THREE.BoxGeometry(48, 3.8, 4.6), stuccoCream);
+    skyBridge.position.set(0, 19.5, 0);
+    const centerPod = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 4.2, 4.4, 16), stuccoWarm);
+    centerPod.position.set(0, 20.2, 0);
+    const centerCanopy = new THREE.Mesh(new THREE.ConeGeometry(6.2, 2.8, 16), awningGold);
+    centerCanopy.position.set(0, 23.8, 0);
+    arena.add(skyBridge, centerPod, centerCanopy);
+
+    // Checkered Start/Finish sand strip + 5 3D Start Signal Lamps
     const lineStrip = new THREE.Mesh(
-      new THREE.BoxGeometry(47, 0.14, 3.6),
-      new THREE.MeshBasicMaterial({ color: 0xf4efe4 }),
+      new THREE.BoxGeometry(45, 0.14, 3.4),
+      new THREE.MeshBasicMaterial({ color: 0xf2eadc }),
     );
     lineStrip.position.set(0, 0.08, 0);
     arena.add(lineStrip);
 
-    // 5 3D Holographic Start Signal Lamps across the timing bridge
     this.startLampMats = [];
     for (let i = 0; i < 5; i++) {
       const lm = new THREE.MeshBasicMaterial({ color: 0x2a1414 });
       this.startLampMats.push(lm);
-      const lamp = new THREE.Mesh(new THREE.SphereGeometry(1.55, 12, 10), lm);
-      lamp.position.set((i - 2) * 6.2, 26.2, -3.5);
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(1.15, 12, 10), lm);
+      lamp.position.set((i - 2) * 5.2, 19.5, -2.8);
       arena.add(lamp);
     }
 
-    // Tiered Mos Espa Grandstands flanking 420 m of the Start/Finish straight!
-    const tierCount = 36;
-    const tierGeo = new THREE.BoxGeometry(10, 1, 22);
-    const tierInst = new THREE.InstancedMesh(tierGeo, stoneLight, tierCount * 3);
-    let tIdx = 0;
-    for (const side of [-1, 1]) {
-      for (let k = 0; k < 18; k++) {
-        const tz = -170 + k * 21;
-        for (let step = 0; step < 3; step++) {
-          const h = 4.5 + step * 4.2;
-          const lat = side * (31 + step * 5.2);
-          _m4.compose(_v1.set(lat, h * 0.5, tz), _q1.identity(), _v2.set(1, h, 1));
-          tierInst.setMatrixAt(tIdx++, _m4);
-        }
-        if (k % 2 === 0) {
-          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 11, 6), steelMat);
-          pole.position.set(side * 30.5, 16, tz);
-          const flag = new THREE.Mesh(
-            new THREE.PlaneGeometry(3.4, 6.2),
-            new THREE.MeshBasicMaterial({
-              color: bannerCols[(k / 2 + (side > 0 ? 1 : 0)) % bannerCols.length],
-              side: THREE.DoubleSide,
-            }),
-          );
-          flag.position.set(side * 28.8, 17.5, tz);
-          arena.add(pole, flag);
-        }
-      }
-    }
-    tierInst.instanceMatrix.needsUpdate = true;
-    arena.add(tierInst);
-
-    // Jabba's Royal Viewing Box Citadel overlooking the finish line
-    const royalTower = new THREE.Mesh(new THREE.CylinderGeometry(11, 14, 34, 12), stoneLight);
-    royalTower.position.set(-46, 17, 14);
-    const royalDome = new THREE.Mesh(
-      new THREE.SphereGeometry(10.8, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
-      stoneDark,
+    // 2. Monumental Hutt Palace Central Rotunda + Stepped Domes + Twin Minarets (West side x = -96, Reference Image 2!)
+    const palace = new THREE.Group();
+    palace.position.set(-96, 0, 12);
+    const rotundaBase = new THREE.Mesh(new THREE.CylinderGeometry(35, 39, 36, 28), stuccoCream);
+    rotundaBase.position.y = 18;
+    const rotundaUpper = new THREE.Mesh(new THREE.CylinderGeometry(28, 33, 10, 28), stuccoWarm);
+    rotundaUpper.position.y = 41;
+    const mainDome = new THREE.Mesh(
+      new THREE.SphereGeometry(27.5, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      stuccoCream,
     );
-    royalDome.position.set(-46, 34, 14);
-    const royalShade = new THREE.Mesh(new THREE.BoxGeometry(16, 1.4, 18), steelMat);
-    royalShade.position.set(-37, 27, 14);
-    arena.add(royalTower, royalDome, royalShade);
+    mainDome.position.y = 46;
+    const crownCupola = new THREE.Mesh(
+      new THREE.SphereGeometry(9.5, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      stuccoWarm,
+    );
+    crownCupola.position.y = 71;
+
+    // Jabba's recessed Royal Viewing Balcony facing the track (+X)
+    const royalBox = new THREE.Mesh(new THREE.BoxGeometry(16, 18, 22), stuccoDark);
+    royalBox.position.set(30, 22, 0);
+    const royalFrame = new THREE.Mesh(new THREE.BoxGeometry(14, 4, 26), stuccoCream);
+    royalFrame.position.set(32, 32, 0);
+    palace.add(rotundaBase, rotundaUpper, mainDome, crownCupola, royalBox, royalFrame);
+
+    // Flanking slender minaret towers & rear secondary palace domes
+    for (const mz of [-42, 42]) {
+      const minaret = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 4.4, 54, 14), stuccoCream);
+      minaret.position.set(22, 27, mz);
+      const minCap = new THREE.Mesh(new THREE.SphereGeometry(3.6, 12, 10), stuccoWarm);
+      minCap.position.set(22, 54.5, mz);
+      palace.add(minaret, minCap);
+    }
+    for (const [dx, dz, dr] of [[-36, -34, 19], [-40, 28, 22]] as const) {
+      const subDrum = new THREE.Mesh(new THREE.CylinderGeometry(dr, dr + 2, 24, 18), stuccoWarm);
+      subDrum.position.set(dx, 12, dz);
+      const subDome = new THREE.Mesh(
+        new THREE.SphereGeometry(dr, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
+        stuccoCream,
+      );
+      subDome.position.set(dx, 24, dz);
+      palace.add(subDrum, subDome);
+    }
+    arena.add(palace);
+
+    // 3. Massive 42-Degree Raked Coffered Stadium Grandstands + Floating Golden Sun Awnings (Reference Image 2!)
+    const buildGrandstandWing = (cx: number, cz: number, lengthZ: number, faceSign: 1 | -1) => {
+      const wing = new THREE.Group();
+      wing.position.set(cx, 0, cz);
+
+      // Triangular/trapezoidal solid stadium back structure
+      const backBlock = new THREE.Mesh(new THREE.BoxGeometry(36, 36, lengthZ), stuccoWarm);
+      backBlock.position.set(-faceSign * 14, 18, 0);
+
+      // Sloped 42-deg coffered spectator deck facing the arena floor
+      const deck = new THREE.Mesh(new THREE.PlaneGeometry(lengthZ, 52), crowdMat);
+      deck.rotation.y = faceSign * (Math.PI / 2);
+      deck.rotation.order = 'YXZ';
+      deck.rotation.x = -0.76; // ~43.5 deg stadium rake facing track
+      deck.position.set(faceSign * 5, 19.2, 0);
+
+      // Side triangular cheek walls framing the raked seating bowl
+      for (const sz of [-1, 1]) {
+        const cheek = new THREE.Mesh(new THREE.BoxGeometry(46, 36, 3.6), stuccoCream);
+        cheek.position.set(-faceSign * 6, 18, sz * (lengthZ * 0.5));
+        wing.add(cheek);
+      }
+
+      // Floating golden-tan VIP sun-sail awnings hovering over mid-tier boxes
+      for (const az of [-lengthZ * 0.24, lengthZ * 0.24]) {
+        const sail = new THREE.Mesh(new THREE.ConeGeometry(11, 2.6, 4).rotateY(Math.PI / 4), awningGold);
+        sail.scale.set(0.85, 1, 1.55);
+        sail.rotation.z = faceSign * -0.15;
+        sail.position.set(faceSign * 9, 25, az);
+        wing.add(sail);
+      }
+
+      wing.add(backBlock, deck);
+      arena.add(wing);
+    };
+
+    // Left side: North & South grandstand wings flanking the Hutt Palace Rotunda
+    buildGrandstandWing(-78, -148, 175, 1);
+    buildGrandstandWing(-78, 172, 175, 1);
+    // Right side: Colossal continuous East Grandstand across the sandy arena plaza
+    buildGrandstandWing(82, 16, 360, -1);
+
+    // 4. Slender Mushroom Observation / Race Control Towers & Framing Red-Sandstone Cliff Buttresses
+    for (const [tx, tz, th] of [
+      [-42, -56, 26],
+      [-42, 76, 29],
+      [44, -84, 27],
+      [44, 112, 31],
+    ] as const) {
+      const stalk = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 2.2, th, 12), stuccoWarm);
+      stalk.position.set(tx, th * 0.5, tz);
+      const podDisc = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 4.2, 2.8, 16), stuccoCream);
+      podDisc.position.set(tx, th + 1.2, tz);
+      const podRoof = new THREE.Mesh(new THREE.ConeGeometry(7.6, 2.6, 16), stuccoWarm);
+      podRoof.position.set(tx, th + 3.8, tz);
+      arena.add(stalk, podDisc, podRoof);
+    }
+
+    for (const [rx, rz, sx, sy, sz] of [
+      [-86, -275, 42, 54, 48],
+      [88, -245, 48, 62, 56],
+      [92, 255, 46, 58, 52],
+      [-90, 295, 44, 52, 46],
+    ] as const) {
+      const crag = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 1), cliffMat);
+      crag.scale.set(sx, sy, sz);
+      crag.position.set(rx, sy * 0.42, rz);
+      arena.add(crag);
+    }
 
     this.group.add(arena);
   }
 
-  private buildDesertLandmarksAndCanyonArches(): void {
-    const rockTex = getCanyonRockTexture();
+  private buildSectorLandmarksCaveDetailsAndHazards(): void {
+    const { map: rockTex, bump: rockBump } = getCanyonRockTextures();
+    const caveTex = getCaveRockTexture();
+
     const mesaMat = new THREE.MeshStandardMaterial({
       map: rockTex,
-      color: 0xc88450,
-      roughness: 0.88,
-      metalness: 0.04,
+      bumpMap: rockBump,
+      bumpScale: 0.4,
+      color: 0xd2b28a,
+      roughness: 0.89,
+      metalness: 0.03,
     });
     const darkRockMat = new THREE.MeshStandardMaterial({
-      color: 0x8e5632,
+      map: rockTex,
+      bumpMap: rockBump,
+      bumpScale: 0.45,
+      color: 0xa6845e,
+      roughness: 0.91,
+      metalness: 0.04,
+    });
+    const caveRockMat = new THREE.MeshStandardMaterial({
+      map: caveTex,
+      bumpMap: rockBump,
+      bumpScale: 0.48,
+      color: 0x766250,
+      emissive: 0x221b16,
+      emissiveIntensity: 0.8,
       roughness: 0.9,
-      metalness: 0.05,
+      metalness: 0.06,
+    });
+    const stuccoHutMat = new THREE.MeshStandardMaterial({
+      color: 0xdfd0b6,
+      bumpMap: rockBump,
+      bumpScale: 0.07,
+      roughness: 0.82,
+      metalness: 0.04,
+    });
+    const metalDarkMat = new THREE.MeshStandardMaterial({
+      color: 0x3b4048,
+      roughness: 0.48,
+      metalness: 0.72,
     });
     const boneMat = new THREE.MeshStandardMaterial({
       color: 0xece3cf,
-      roughness: 0.72,
+      roughness: 0.74,
       metalness: 0.04,
     });
     const rustMat = new THREE.MeshStandardMaterial({
-      color: 0x6e4026,
-      roughness: 0.78,
-      metalness: 0.36,
+      color: 0x6c3e24,
+      roughness: 0.8,
+      metalness: 0.34,
     });
 
-    // 1. Sector 2: 52 Sculpted Mushroom Mesa Rock Formations & Moisture Vaporators
-    const stalkInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(3.2, 5.4, 1, 9), darkRockMat, 52);
-    const capInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(11.5, 6.2, 1, 10), mesaMat, 52);
-    for (let i = 0; i < 52; i++) {
-      const frac = 0.13 + (i / 52) * 0.24;
+    // 1. Tall Eroded Vertical Sandstone Monolith Columns (Sector 2 & Sector 5 Open Fields - Ref Images 3 & 5!)
+    const hoodooCount = 74;
+    const hoodooBaseGeo = new THREE.CylinderGeometry(4.4, 6.2, 1, 9);
+    const hoodooTopGeo = new THREE.CylinderGeometry(3.8, 4.9, 1, 9);
+    const hoodooBaseInst = new THREE.InstancedMesh(hoodooBaseGeo, mesaMat, hoodooCount);
+    const hoodooTopInst = new THREE.InstancedMesh(hoodooTopGeo, darkRockMat, hoodooCount);
+
+    for (let i = 0; i < hoodooCount; i++) {
+      const inSec2 = i < 46;
+      const frac = inSec2
+        ? 0.11 + (i / 46) * 0.195
+        : 0.765 + ((i - 46) / (hoodooCount - 46)) * 0.165;
       const idx = Math.floor(frac * SAMPLE_COUNT) % SAMPLE_COUNT;
       const smp = this.samples[idx];
       const side = i % 2 === 0 ? 1 : -1;
-      const dist = smp.halfWidth + 20 + this.rnd() * 58;
+      const dist = smp.halfWidth + (inSec2 ? 24 + this.rnd() * 88 : 42 + this.rnd() * 150);
       const mx = smp.x + smp.nx * side * dist;
       const mz = smp.z + smp.nz * side * dist;
-      const h = 18 + this.rnd() * 24;
-      const rScale = 0.7 + this.rnd() * 0.75;
+      const h = 30 + this.rnd() * 42;
+      const rScale = 0.75 + this.rnd() * 0.95;
 
-      _m4.compose(_v1.set(mx, smp.y + h * 0.5, mz), _q1.identity(), _v2.set(rScale, h, rScale));
-      stalkInst.setMatrixAt(i, _m4);
-      _m4.compose(_v1.set(mx, smp.y + h + 3.5, mz), _q1.identity(), _v2.set(rScale * 1.15, 7.5, rScale * 1.15));
-      capInst.setMatrixAt(i, _m4);
+      _m4.compose(
+        _v1.set(mx, smp.y + h * 0.34 - 4, mz),
+        _q1.setFromEuler(_e1.set(0, this.rnd() * 3.1, 0)),
+        _v2.set(rScale, h * 0.68, rScale * 0.88),
+      );
+      hoodooBaseInst.setMatrixAt(i, _m4);
+      _m4.compose(
+        _v1.set(mx, smp.y + h * 0.82 - 4, mz),
+        _q1.setFromEuler(_e1.set(0, this.rnd() * 3.1, 0)),
+        _v2.set(rScale * 1.08, h * 0.38, rScale * 0.94),
+      );
+      hoodooTopInst.setMatrixAt(i, _m4);
     }
-    stalkInst.instanceMatrix.needsUpdate = true;
-    capInst.instanceMatrix.needsUpdate = true;
-    this.group.add(stalkInst, capInst);
+    hoodooBaseInst.instanceMatrix.needsUpdate = true;
+    hoodooTopInst.instanceMatrix.needsUpdate = true;
+    this.group.add(hoodooBaseInst, hoodooTopInst);
 
-    // 2. Sector 3: Beggar's Canyon Towering Pinch-Gates (narrow center slot rewards sideways Podracer tilt!)
-    this.pinchPillars = [];
-    const pinchFracs = [0.43, 0.50, 0.56];
+    // Distant Natural Rugged Mesa Crag Escarpments framing Open Fields (Reference Image 5 horizon!)
+    const escarpCount = 32;
+    const escarpInst = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 1), mesaMat, escarpCount);
+    for (let i = 0; i < escarpCount; i++) {
+      const frac = 0.76 + (i / escarpCount) * 0.18;
+      const idx = Math.floor(frac * SAMPLE_COUNT) % SAMPLE_COUNT;
+      const smp = this.samples[idx];
+      const side = i % 2 === 0 ? 1 : -1;
+      const dist = smp.halfWidth + 115 + (i % 3) * 34;
+      const ex = smp.x + smp.nx * side * dist;
+      const ez = smp.z + smp.nz * dist * side;
+      const yaw = Math.atan2(smp.tx, smp.tz) + (this.rnd() - 0.5) * 0.4;
+      _m4.compose(
+        _v1.set(ex, smp.y + 8, ez),
+        _q1.setFromEuler(_e1.set(0, yaw, 0)),
+        _v2.set(28 + this.rnd() * 22, 16 + this.rnd() * 14, 42 + this.rnd() * 28),
+      );
+      escarpInst.setMatrixAt(i, _m4);
+    }
+    escarpInst.instanceMatrix.needsUpdate = true;
+    this.group.add(escarpInst);
+
+    // 2. Domed Tatooine Moisture-Farm Homesteads & GX-8 Vaporators alongside Sector 2 & Sector 5 (Reference Image 3!)
+    const homesteadFracs = [0.155, 0.228, 0.275, 0.815, 0.885];
+    const doorDarkMat = new THREE.MeshBasicMaterial({ color: 0x161210 });
+    for (let h = 0; h < homesteadFracs.length; h++) {
+      const idx = Math.floor(homesteadFracs[h] * SAMPLE_COUNT) % SAMPLE_COUNT;
+      const smp = this.samples[idx];
+      const side = h % 2 === 0 ? -1 : 1;
+      const lat = side * (smp.halfWidth + 19);
+      const yaw = Math.atan2(smp.tx, smp.tz) + (side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5);
+
+      const farm = new THREE.Group();
+      farm.position.set(smp.x + smp.nx * lat, smp.y, smp.z + smp.nz * lat);
+      farm.rotation.y = yaw;
+
+      // Main cylindrical & domed Tatooine adobe dwelling + smaller secondary dome + vaporator spire
+      const mainCyl = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 8.0, 9.5, 16), stuccoHutMat);
+      mainCyl.position.y = 4.75;
+      const mainCap = new THREE.Mesh(
+        new THREE.SphereGeometry(7.1, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
+        stuccoHutMat,
+      );
+      mainCap.position.y = 9.5;
+      const doorway = new THREE.Mesh(new THREE.BoxGeometry(2.6, 4.2, 2.4), doorDarkMat);
+      doorway.position.set(0, 2.1, 7.1);
+
+      const subDome = new THREE.Mesh(
+        new THREE.SphereGeometry(4.8, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+        stuccoHutMat,
+      );
+      subDome.position.set(9.8, 0, -2.5);
+
+      const vapMast = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.42, 13.5, 8), metalDarkMat);
+      vapMast.position.set(-10.5, 6.75, 3.2);
+      const vapPods = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 3.2, 10), metalDarkMat);
+      vapPods.position.set(-10.5, 5.4, 3.2);
+
+      farm.add(mainCyl, mainCap, doorway, subDome, vapMast, vapPods);
+      this.group.add(farm);
+    }
+
+    // 3. Beggar's Canyon Cliff-Dwelling Window Alcoves & Carved Rock Ledges (Sector 3 - Reference Image 4!)
+    const alcoveCount = 150;
+    const alcoveFrameInst = new THREE.InstancedMesh(new THREE.BoxGeometry(3.8, 3.2, 3.4), stuccoHutMat, alcoveCount);
+    const alcoveHoleInst = new THREE.InstancedMesh(new THREE.BoxGeometry(2.2, 2.0, 3.7), doorDarkMat, alcoveCount);
+    for (let i = 0; i < alcoveCount; i++) {
+      const frac = 0.32 + (i / alcoveCount) * 0.19;
+      const idx = Math.floor(frac * SAMPLE_COUNT) % SAMPLE_COUNT;
+      const smp = this.samples[idx];
+      const side = i % 2 === 0 ? 1 : -1;
+      const elev = 14 + (i % 5) * 12.5 + this.rnd() * 6;
+      const wallLat = side * (smp.halfWidth + 4.2 + (elev / Math.max(20, smp.canyonWallH)) * smp.wallSlopeOut);
+      const ax = smp.x + smp.nx * wallLat;
+      const az = smp.z + smp.nz * wallLat;
+      const yaw = Math.atan2(smp.nx * -side, smp.nz * -side);
+
+      _m4.compose(_v1.set(ax, smp.y + elev, az), _q1.setFromEuler(_e1.set(0, yaw, 0)), _v2.set(1, 1, 1));
+      alcoveFrameInst.setMatrixAt(i, _m4);
+      alcoveHoleInst.setMatrixAt(i, _m4);
+    }
+    alcoveFrameInst.instanceMatrix.needsUpdate = true;
+    alcoveHoleInst.instanceMatrix.needsUpdate = true;
+    this.group.add(alcoveFrameInst, alcoveHoleInst);
+
+    // 4. Beggar's Canyon Towering Pinch-Gates (3 narrow squeezes rewarding sideways 77-deg Podracer tilt!)
+    const pinchFracs = [0.375, 0.435, 0.488];
     for (const pf of pinchFracs) {
       const idx = Math.floor(pf * SAMPLE_COUNT) % SAMPLE_COUNT;
       const smp = this.samples[idx];
@@ -916,51 +1566,191 @@ export class TatooinePodraceMode {
       gate.position.set(smp.x, smp.y, smp.z);
       gate.rotation.y = yaw;
 
-      // Twin sandstone monolith pillars leaving an ~8.0 m thrilling center squeeze (plus outer bypass gaps!)
-      const pillarOffset = 6.2;
-      const pillarR = 2.15;
+      const pillarOffset = 5.6;
+      const pillarR = 2.25;
       for (const s of [-1, 1]) {
-        const pil = new THREE.Mesh(new THREE.CylinderGeometry(pillarR * 0.88, pillarR * 1.12, 46, 9), darkRockMat);
-        pil.position.set(s * pillarOffset, 23, 0);
+        const pil = new THREE.Mesh(new THREE.CylinderGeometry(pillarR * 0.88, pillarR * 1.15, 56, 11), darkRockMat);
+        pil.position.set(s * pillarOffset, 28, 0);
         gate.add(pil);
 
-        this.pinchPillars.push({
+        this.hazardPillars.push({
           x: smp.x + smp.nx * (s * pillarOffset),
           y: smp.y,
           z: smp.z + smp.nz * (s * pillarOffset),
           radius: pillarR,
-          height: 46,
+          height: 56,
+          label: 'Canyon monolith',
+          isPinch: true,
         });
       }
-      const lintel = new THREE.Mesh(new THREE.BoxGeometry(30, 7, 9), mesaMat);
-      lintel.position.set(0, 44, 0);
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(28, 8, 10), mesaMat);
+      lintel.position.set(0, 53, 0);
       gate.add(lintel);
       this.group.add(gate);
     }
 
-    // 3. Sector 4: 7 Sweeping Natural Sandstone Sky-Arches & Canyon Jump Chevron Lights
-    const archFracs = [0.61, 0.64, 0.67, 0.70, 0.73, 0.76, 0.79];
-    const chevronMat = new THREE.MeshBasicMaterial({ color: 0x4ef2ff });
+    // 5. Laguna Subterranean Cave Stalactites, Stalagmite Obstacles, Glowing Crystal Clusters & Skylight Shafts!
+    const stalactiteCount = 108;
+    const stalactiteInst = new THREE.InstancedMesh(
+      new THREE.ConeGeometry(1.45, 7.5, 8).rotateX(Math.PI),
+      caveRockMat,
+      stalactiteCount,
+    );
+    for (let i = 0; i < stalactiteCount; i++) {
+      const frac = CAVE_START_FRAC + 0.012 + (i / stalactiteCount) * (CAVE_END_FRAC - CAVE_START_FRAC - 0.024);
+      const idx = Math.floor(frac * SAMPLE_COUNT) % SAMPLE_COUNT;
+      const smp = this.samples[idx];
+      const lat = (this.rnd() * 2 - 1) * (smp.halfWidth * 0.85);
+      const sc = 0.65 + this.rnd() * 0.95;
+      _m4.compose(
+        _v1.set(smp.x + smp.nx * lat, smp.y + 17.5 - sc * 2.2, smp.z + smp.nz * lat),
+        _q1.identity(),
+        _v2.set(sc, sc * (0.8 + this.rnd() * 0.7), sc),
+      );
+      stalactiteInst.setMatrixAt(i, _m4);
+    }
+    stalactiteInst.instanceMatrix.needsUpdate = true;
+    this.group.add(stalactiteInst);
+
+    // Bioluminescent Cave Crystal Clusters (alternating glowing cyan & amber mineral formations)
+    const crystalCyanMat = new THREE.MeshStandardMaterial({
+      color: 0x4ef4ff,
+      emissive: 0x1ac8ff,
+      emissiveIntensity: 2.1,
+      roughness: 0.18,
+      metalness: 0.1,
+    });
+    const crystalAmberMat = new THREE.MeshStandardMaterial({
+      color: 0xffa83c,
+      emissive: 0xff6e14,
+      emissiveIntensity: 2.0,
+      roughness: 0.2,
+      metalness: 0.1,
+    });
+    const crystalGeo = new THREE.ConeGeometry(0.9, 4.2, 6);
+    for (let i = 0; i < 36; i++) {
+      const frac = CAVE_START_FRAC + 0.012 + (i / 36) * (CAVE_END_FRAC - CAVE_START_FRAC - 0.024);
+      const idx = Math.floor(frac * SAMPLE_COUNT) % SAMPLE_COUNT;
+      const smp = this.samples[idx];
+      const side = i % 2 === 0 ? 1 : -1;
+      const lat = side * (smp.halfWidth + 0.8);
+      const cluster = new THREE.Group();
+      cluster.position.set(smp.x + smp.nx * lat, smp.y + 0.4, smp.z + smp.nz * lat);
+      const mat = i % 3 === 0 ? crystalAmberMat : crystalCyanMat;
+      for (let c = 0; c < 3; c++) {
+        const shard = new THREE.Mesh(crystalGeo, mat);
+        shard.scale.setScalar(0.65 + c * 0.24);
+        shard.position.set((c - 1) * 0.7, 1.4, (c % 2) * 0.5);
+        shard.rotation.set((c - 1) * 0.28, c * 1.1, -side * (0.25 + c * 0.16));
+        cluster.add(shard);
+      }
+      this.group.add(cluster);
+    }
+
+    // 7 Mid-Cave Stalagmite Obstacle Columns (illuminated by crystal rings at base so racers must weave around them!)
+    const caveHazardSpecs: [number, number][] = [
+      [0.548, -4.5],
+      [0.572, 4.8],
+      [0.596, -3.6],
+      [0.618, 4.2],
+      [0.642, -4.6],
+      [0.665, 3.8],
+      [0.682, -3.2],
+    ];
+    for (const [cf, latOff] of caveHazardSpecs) {
+      const idx = Math.floor(cf * SAMPLE_COUNT) % SAMPLE_COUNT;
+      const smp = this.samples[idx];
+      const hx = smp.x + smp.nx * latOff;
+      const hz = smp.z + smp.nz * latOff;
+
+      const stalag = new THREE.Mesh(new THREE.ConeGeometry(2.35, 19.5, 9), caveRockMat);
+      stalag.position.set(hx, smp.y + 9.2, hz);
+      const glowCollar = new THREE.Mesh(new THREE.DodecahedronGeometry(1.75, 0), crystalAmberMat);
+      glowCollar.scale.set(1.3, 0.55, 1.3);
+      glowCollar.position.set(hx, smp.y + 0.6, hz);
+      this.group.add(stalag, glowCollar);
+
+      this.hazardPillars.push({
+        x: hx,
+        y: smp.y,
+        z: hz,
+        radius: 2.1,
+        height: 19,
+        label: 'Cave stalagmite',
+      });
+    }
+
+    // High Cave Ceiling Oculus Skylight Sunbeams piercing upper cavern vaults (elevated well above road/camera)
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0xffe4a8,
+      transparent: true,
+      opacity: 0.08,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    for (let b = 0; b < 5; b++) {
+      const frac = CAVE_START_FRAC + 0.03 + (b / 5) * (CAVE_END_FRAC - CAVE_START_FRAC - 0.05);
+      const idx = Math.floor(frac * SAMPLE_COUNT) % SAMPLE_COUNT;
+      const smp = this.samples[idx];
+      const lat = (b % 2 === 0 ? 1 : -1) * 6.5;
+      const shaft = new THREE.Mesh(new THREE.ConeGeometry(4.6, 13, 12, 1, true), beamMat);
+      shaft.position.set(smp.x + smp.nx * lat, smp.y + 14.5, smp.z + smp.nz * lat);
+      shaft.rotation.z = 0.16;
+      this.group.add(shaft);
+    }
+
+    // 6. Trackside Desert Boulder Hazards on High-Speed Sections (Sector 2 & Sector 5 - adds genuine difficulty!)
+    const boulderSpecs: [number, number][] = [
+      [0.178, 7.5],
+      [0.252, -6.2],
+      [0.798, -8.5],
+      [0.835, 7.8],
+      [0.872, -7.2],
+      [0.904, 6.8],
+    ];
+    for (const [bf, latOff] of boulderSpecs) {
+      const idx = Math.floor(bf * SAMPLE_COUNT) % SAMPLE_COUNT;
+      const smp = this.samples[idx];
+      const bx = smp.x + smp.nx * latOff;
+      const bz = smp.z + smp.nz * latOff;
+      const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(2.5, 1), darkRockMat);
+      boulder.scale.set(1.15, 0.88, 1.1);
+      boulder.position.set(bx, smp.y + 1.5, bz);
+      this.group.add(boulder);
+
+      this.hazardPillars.push({
+        x: bx,
+        y: smp.y,
+        z: bz,
+        radius: 2.35,
+        height: 4.5,
+        label: 'Desert boulder',
+      });
+    }
+
+    // 7. Arch Canyon Natural Sandstone Sky-Arches, Cliff-Jump Holographic Chevrons & Braking-Zone Turn Markers!
+    const archFracs = [0.708, 0.728, 0.746, 0.762];
+    const cyanJumpMat = new THREE.MeshBasicMaterial({ color: 0x4ef2ff });
     for (let i = 0; i < archFracs.length; i++) {
       const idx = Math.floor(archFracs[i] * SAMPLE_COUNT) % SAMPLE_COUNT;
       const smp = this.samples[idx];
       const yaw = Math.atan2(smp.tx, smp.tz);
       const arch = new THREE.Mesh(
-        new THREE.TorusGeometry(smp.halfWidth + 8, 4.6, 8, 22, Math.PI),
+        new THREE.TorusGeometry(smp.halfWidth + 7, 4.4, 9, 22, Math.PI),
         mesaMat,
       );
       arch.position.set(smp.x, smp.y - 2, smp.z);
       arch.rotation.y = yaw;
       this.group.add(arch);
 
-      // Glowing cyan repulsor markers on the Arch Canyon Jump Crest
-      if (i === 2 || i === 3) {
+      if (i >= 2) {
         for (const s of [-1, 1]) {
-          const beacon = new THREE.Mesh(new THREE.BoxGeometry(1.4, 3.2, 4.5), chevronMat);
+          const beacon = new THREE.Mesh(new THREE.BoxGeometry(1.3, 3.2, 4.4), cyanJumpMat);
           beacon.position.set(
-            smp.x + smp.nx * s * (smp.halfWidth - 1.5),
+            smp.x + smp.nx * s * (smp.halfWidth - 1.4),
             smp.y + 1.6,
-            smp.z + smp.nz * s * (smp.halfWidth - 1.5),
+            smp.z + smp.nz * s * (smp.halfWidth - 1.4),
           );
           beacon.rotation.y = yaw;
           this.group.add(beacon);
@@ -968,8 +1758,30 @@ export class TatooinePodraceMode {
       }
     }
 
-    // 4. Sector 5: Dune Sea Giant Krayt Dragon Ribcage Overpass & Abandoned Jawa Sandcrawler Monument!
-    const kraytIdx = Math.floor(0.84 * SAMPLE_COUNT);
+    // Automatic Glowing Amber Turn-Brake Chevron Pylons on the outside of tight braking corners (|curvature| > 0.0115)!
+    const brakeBoardMat = new THREE.MeshBasicMaterial({ color: 0xff9a24 });
+    let lastSignIdx = -20;
+    for (let i = 0; i < SAMPLE_COUNT; i += 4) {
+      const smp = this.samples[i];
+      if (Math.abs(smp.curvature) > 0.0115 && i - lastSignIdx >= 10) {
+        lastSignIdx = i;
+        // Outside of the turn: curvature > 0 turns left (-nx), so outside is +nx; curvature < 0 outside is -nx
+        const outSide = smp.curvature > 0 ? 1 : -1;
+        const px = smp.x + smp.nx * outSide * (smp.halfWidth + 1.2);
+        const pz = smp.z + smp.nz * outSide * (smp.halfWidth + 1.2);
+        const yaw = Math.atan2(smp.tx, smp.tz);
+
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 3.6, 6), metalDarkMat);
+        post.position.set(px, smp.y + 1.8, pz);
+        const chev = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.55, 2.6), brakeBoardMat);
+        chev.position.set(px, smp.y + 3.1, pz);
+        chev.rotation.y = yaw;
+        this.group.add(post, chev);
+      }
+    }
+
+    // 8. Sector 5 Open Fields Landmarks: Giant Krayt Dragon Skeleton & Weathered Jawa Sandcrawler
+    const kraytIdx = Math.floor(0.848 * SAMPLE_COUNT);
     const ks = this.samples[kraytIdx];
     const kYaw = Math.atan2(ks.tx, ks.tz);
     const kraytGrp = new THREE.Group();
@@ -990,10 +1802,10 @@ export class TatooinePodraceMode {
     }
     this.group.add(kraytGrp);
 
-    const crawlerIdx = Math.floor(0.89 * SAMPLE_COUNT);
+    const crawlerIdx = Math.floor(0.892 * SAMPLE_COUNT);
     const cs = this.samples[crawlerIdx];
     const crawler = new THREE.Group();
-    crawler.position.set(cs.x + cs.nx * (cs.halfWidth + 28), cs.y, cs.z + cs.nz * (cs.halfWidth + 28));
+    crawler.position.set(cs.x + cs.nx * (cs.halfWidth + 34), cs.y, cs.z + cs.nz * (cs.halfWidth + 34));
     crawler.rotation.y = Math.atan2(cs.tx, cs.tz) + 0.35;
     const crawlerHull = new THREE.Mesh(new THREE.BoxGeometry(18, 20, 44), rustMat);
     crawlerHull.position.y = 12;
@@ -1005,11 +1817,13 @@ export class TatooinePodraceMode {
   }
 
   // ==========================================================================
-  // 3 Rival AI Podracers (Sebulba, Gasgano, Mars Guo)
+  // 3 Realistic PBR Mechanical Rival AI Podracers (Sebulba, Gasgano, Mars Guo)
   // ==========================================================================
 
   private buildAIRacers(): void {
     this.aiRacers = [];
+    const { map: hullMap, bump: hullBump } = getPodMetalTextures();
+
     const specs: {
       id: string;
       name: string;
@@ -1022,149 +1836,312 @@ export class TatooinePodraceMode {
       nacelleLen: number;
       nacelleRad: number;
       splitX: boolean;
+      triPodCockpit: boolean;
       basePace: number;
-      cornerSkill: number;
+      cornerGripG: number;
     }[] = [
       {
         id: 'sebulba',
         name: 'SEBULBA',
         accent: '#ff8c38',
-        primaryHex: 0xe8641c,
-        secondaryHex: 0x262930,
-        binderHex: 0xff44d8,
-        plumeHex: 0xff7820,
+        primaryHex: 0xd95a1b,
+        secondaryHex: 0x23272e,
+        binderHex: 0xff52f2,
+        plumeHex: 0xff862c,
         nacelleSpan: 2.15,
-        nacelleLen: 5.4,
-        nacelleRad: 0.82,
+        nacelleLen: 5.3,
+        nacelleRad: 0.84,
         splitX: true,
-        basePace: 82.8,
-        cornerSkill: 0.86,
+        triPodCockpit: true,
+        basePace: 84.5,
+        cornerGripG: 72,
       },
       {
         id: 'gasgano',
         name: 'GASGANO',
         accent: '#52f09a',
-        primaryHex: 0x229958,
-        secondaryHex: 0xe6b632,
-        binderHex: 0x4ef6ff,
-        plumeHex: 0x48e8ff,
-        nacelleSpan: 1.72,
+        primaryHex: 0x267d4c,
+        secondaryHex: 0xc29234,
+        binderHex: 0xd462ff,
+        plumeHex: 0xff9d42,
+        nacelleSpan: 1.74,
         nacelleLen: 4.9,
-        nacelleRad: 0.64,
+        nacelleRad: 0.65,
         splitX: false,
-        basePace: 81.9,
-        cornerSkill: 0.95,
+        triPodCockpit: false,
+        basePace: 83.2,
+        cornerGripG: 78,
       },
       {
         id: 'mars_guo',
         name: 'MARS GUO',
         accent: '#ff5e6c',
-        primaryHex: 0xc62a32,
-        secondaryHex: 0xd8dee8,
-        binderHex: 0xd858ff,
-        plumeHex: 0xff5a36,
-        nacelleSpan: 1.95,
-        nacelleLen: 5.2,
-        nacelleRad: 0.74,
+        primaryHex: 0xb02b30,
+        secondaryHex: 0xa6b0bc,
+        binderHex: 0xe264ff,
+        plumeHex: 0xff7430,
+        nacelleSpan: 1.96,
+        nacelleLen: 5.15,
+        nacelleRad: 0.75,
         splitX: false,
-        basePace: 81.1,
-        cornerSkill: 0.89,
+        triPodCockpit: true,
+        basePace: 82.0,
+        cornerGripG: 70,
       },
     ];
+
+    const darkMechM = new THREE.MeshStandardMaterial({
+      color: 0x22262d,
+      bumpMap: hullBump,
+      bumpScale: 0.022,
+      roughness: 0.48,
+      metalness: 0.84,
+    });
+    const steelM = new THREE.MeshStandardMaterial({
+      color: 0xa8b2be,
+      map: hullMap,
+      bumpMap: hullBump,
+      bumpScale: 0.015,
+      roughness: 0.34,
+      metalness: 0.85,
+    });
+    const copperM = new THREE.MeshStandardMaterial({
+      color: 0x9c6a42,
+      roughness: 0.4,
+      metalness: 0.82,
+    });
+    const binderHousingM = new THREE.MeshStandardMaterial({
+      color: 0xa270dc,
+      roughness: 0.34,
+      metalness: 0.72,
+      emissive: 0x6c28bc,
+      emissiveIntensity: 0.55,
+    });
 
     for (const sp of specs) {
       const group = new THREE.Group();
       const chassis = new THREE.Group();
       group.add(chassis);
 
-      const priM = toonMat(sp.primaryHex);
-      const secM = toonMat(sp.secondaryHex);
-      const darkM = toonMat(0x1c2028);
-      const cableM = new THREE.MeshBasicMaterial({ color: 0x9aa6b8 });
+      const priM = new THREE.MeshStandardMaterial({
+        color: sp.primaryHex,
+        map: hullMap,
+        bumpMap: hullBump,
+        bumpScale: 0.018,
+        roughness: 0.44,
+        metalness: 0.55,
+      });
+      const secM = new THREE.MeshStandardMaterial({
+        color: sp.secondaryHex,
+        map: hullMap,
+        bumpMap: hullBump,
+        bumpScale: 0.016,
+        roughness: 0.46,
+        metalness: 0.62,
+      });
+      const emitterM = new THREE.MeshStandardMaterial({
+        color: 0xff92fc,
+        emissive: sp.binderHex,
+        emissiveIntensity: 2.2,
+        roughness: 0.2,
+        metalness: 0.2,
+      });
       const plumeOuterM = new THREE.MeshBasicMaterial({
         color: sp.plumeHex,
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.74,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        side: THREE.DoubleSide,
       });
       const plumeCoreM = new THREE.MeshBasicMaterial({
-        color: 0xffffff,
+        color: 0xfff8e8,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.95,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
 
-      // Aft cockpit pod + pilot helmet
-      const podBody = new THREE.Mesh(
-        new THREE.CapsuleGeometry(0.56, 1.55, 6, 10).rotateX(Math.PI / 2),
+      // Realistic PBR mechanical cockpit pod (Sebulba/Mars Guo tri-pod Reference Image 5 layout!)
+      const podCenter = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.46, 0.52, 2.25, 18).rotateX(Math.PI / 2),
         priM,
       );
-      podBody.position.set(0, 0.15, -2.5);
-      addInkOutline(podBody, 1.04);
-      const podTrim = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.35, 1.8), secM);
-      podTrim.position.set(0, 0.12, -2.4);
-      const pilotHead = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), secM);
-      pilotHead.position.set(0, 0.68, -2.35);
-      chassis.add(podBody, podTrim, pilotHead);
+      podCenter.scale.set(1.08, 0.72, 1.0);
+      podCenter.position.set(0, 0.12, -2.45);
+
+      const podNose = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.44, 0.95, 16).rotateX(Math.PI / 2),
+        secM,
+      );
+      podNose.scale.set(1.05, 0.7, 1.0);
+      podNose.position.set(0, 0.12, -0.92);
+
+      const pilotTorso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.38, 0.36), darkMechM);
+      pilotTorso.position.set(0, 0.46, -2.45);
+      const pilotHelmet = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 10), steelM);
+      pilotHelmet.position.set(0, 0.74, -2.4);
+      const rollBar = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.032, 8, 14, Math.PI), steelM);
+      rollBar.position.set(0, 0.52, -2.75);
+      chassis.add(podCenter, podNose, pilotTorso, pilotHelmet, rollBar);
+
+      if (sp.triPodCockpit) {
+        for (const s of [-1, 1]) {
+          const sidePod = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.28, 0.25, 1.65, 16).rotateX(Math.PI / 2),
+            priM,
+          );
+          sidePod.position.set(s * 0.74, 0.1, -2.5);
+          const sideRim = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.03, 8, 14), steelM);
+          sideRim.position.set(s * 0.74, 0.1, -1.68);
+          const sideIntake = new THREE.Mesh(new THREE.CircleGeometry(0.24, 12), darkMechM);
+          sideIntake.position.set(s * 0.74, 0.1, -1.67);
+          const strut = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.038, 0.038, 0.48, 8).rotateZ(Math.PI / 2),
+            darkMechM,
+          );
+          strut.position.set(s * 0.52, 0.12, -2.4);
+          chassis.add(sidePod, sideRim, sideIntake, strut);
+        }
+      }
+
+      const airFlaps: THREE.Object3D[] = [];
 
       const buildNacelle = (side: 1 | -1) => {
         const nac = new THREE.Group();
-        nac.position.set(side * sp.nacelleSpan, 0.18, 3.8);
+        nac.position.set(side * sp.nacelleSpan, 0.22, 3.8);
 
-        const body = new THREE.Mesh(
-          new THREE.CylinderGeometry(sp.nacelleRad * 0.88, sp.nacelleRad, sp.nacelleLen, 12).rotateX(Math.PI / 2),
+        // Exposed dark mechanical inner turbine core + compressor rings + copper fuel pipes
+        const core = new THREE.Mesh(
+          new THREE.CylinderGeometry(sp.nacelleRad * 0.84, sp.nacelleRad * 0.76, sp.nacelleLen * 0.96, 22)
+            .rotateX(Math.PI / 2),
+          darkMechM,
+        );
+        nac.add(core);
+
+        for (let r = -1; r <= 1; r++) {
+          const ring = new THREE.Mesh(
+            new THREE.CylinderGeometry(sp.nacelleRad * 0.89, sp.nacelleRad * 0.89, 0.14, 20).rotateX(Math.PI / 2),
+            steelM,
+          );
+          ring.position.z = r * 1.1;
+          nac.add(ring);
+        }
+
+        // Partial weathered painted cowling leaving inner engine piping & cylinder heads exposed!
+        const cowlShell = new THREE.Mesh(
+          new THREE.CylinderGeometry(
+            sp.nacelleRad * 0.98,
+            sp.nacelleRad * 0.88,
+            sp.nacelleLen * 0.68,
+            20,
+            1,
+            true,
+            side > 0 ? -0.35 : Math.PI - 0.85,
+            Math.PI * 1.2,
+          ).rotateX(Math.PI / 2),
           priM,
         );
-        addInkOutline(body, 1.03);
-        const cowl = new THREE.Mesh(
-          new THREE.TorusGeometry(sp.nacelleRad * 0.96, 0.12, 8, 14),
-          secM,
+        cowlShell.position.z = 0.28;
+
+        const intakeRim = new THREE.Mesh(
+          new THREE.TorusGeometry(sp.nacelleRad * 0.96, 0.065, 10, 22),
+          steelM,
         );
-        cowl.position.z = sp.nacelleLen * 0.5;
-        nac.add(body, cowl);
+        intakeRim.position.z = sp.nacelleLen * 0.48;
+
+        const pipe = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.04, 0.04, sp.nacelleLen * 0.75, 8).rotateX(Math.PI / 2),
+          copperM,
+        );
+        pipe.position.set(-side * sp.nacelleRad * 0.82, 0.28, -0.15);
+        nac.add(cowlShell, intakeRim, pipe);
 
         if (sp.splitX) {
-          // Sebulba's iconic Split-X front intake scoops!
-          for (const vAng of [0.62, -0.62]) {
-            const vane = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.22, 1.8), secM);
-            vane.position.set(0, 0, sp.nacelleLen * 0.34);
-            vane.rotation.z = vAng;
-            nac.add(vane);
+          // Sebulba's realistic Split-X quad intake cowling scoops (Reference Images 3, 4 & 5!)
+          for (const vAng of [0.68, -0.68, 2.46, -2.46]) {
+            const scoop = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.14, 2.25), priM);
+            scoop.position.set(
+              Math.cos(vAng) * (sp.nacelleRad * 0.86),
+              Math.sin(vAng) * (sp.nacelleRad * 0.86),
+              sp.nacelleLen * 0.22,
+            );
+            scoop.rotation.z = vAng + Math.PI * 0.5;
+            scoop.rotation.y = Math.cos(vAng) * 0.14;
+            nac.add(scoop);
           }
         }
 
+        // 3 articulated radial airbrake flaps
+        for (const fa of [side * 0.52, side * 1.57, side * 2.5]) {
+          const flapPiv = new THREE.Group();
+          flapPiv.position.set(Math.sin(fa) * sp.nacelleRad * 0.94, Math.cos(fa) * sp.nacelleRad * 0.94, 0.75);
+          flapPiv.rotation.z = -fa;
+          const flapMesh = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.52, 1.25), secM);
+          flapMesh.position.set(0, 0.24, -0.35);
+          flapPiv.add(flapMesh);
+          nac.add(flapPiv);
+          airFlaps.push(flapPiv);
+        }
+
+        // 12-blade titanium turbofan rotor
         const fan = new THREE.Group();
-        fan.position.z = sp.nacelleLen * 0.46;
-        for (let b = 0; b < 4; b++) {
-          const blade = new THREE.Mesh(new THREE.BoxGeometry(sp.nacelleRad * 1.7, 0.12, 0.06), darkM);
-          blade.rotation.z = (b * Math.PI) / 4;
+        fan.position.z = sp.nacelleLen * 0.44;
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.5, 14).rotateX(Math.PI / 2), steelM);
+        cone.position.z = 0.14;
+        fan.add(cone);
+        for (let b = 0; b < 12; b++) {
+          const ba = (b / 12) * Math.PI * 2;
+          const blade = new THREE.Mesh(new THREE.BoxGeometry(0.09, sp.nacelleRad * 0.84, 0.025), steelM);
+          blade.position.set(Math.cos(ba) * sp.nacelleRad * 0.44, Math.sin(ba) * sp.nacelleRad * 0.44, 0);
+          blade.rotation.z = ba + Math.PI * 0.5;
+          blade.rotation.y = 0.4;
           fan.add(blade);
         }
         nac.add(fan);
 
+        // Inboard circular violet electromagnetic binder coupling coil (Reference Images 3 & 4!)
+        const coilDrum = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.28, 0.32, 0.24, 16).rotateZ(Math.PI / 2),
+          binderHousingM,
+        );
+        coilDrum.position.set(-side * (sp.nacelleRad * 0.94), 0, sp.nacelleLen * 0.34);
+        const coilEmitter = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.16, 0.16, 0.08, 14).rotateZ(Math.PI / 2),
+          emitterM,
+        );
+        coilEmitter.position.set(-side * (sp.nacelleRad * 1.08), 0, sp.nacelleLen * 0.34);
+        nac.add(coilDrum, coilEmitter);
+
+        // Multi-petal scorched afterburner nozzle + realistic white-amber jet exhaust cone
+        const nozzle = new THREE.Mesh(
+          new THREE.CylinderGeometry(sp.nacelleRad * 0.78, sp.nacelleRad * 0.68, 0.62, 16).rotateX(Math.PI / 2),
+          darkMechM,
+        );
+        nozzle.position.z = -sp.nacelleLen * 0.5;
+        nac.add(nozzle);
+
         const plume = new THREE.Group();
-        plume.position.z = -sp.nacelleLen * 0.5;
+        plume.position.z = -sp.nacelleLen * 0.54;
         const pOuter = new THREE.Mesh(
-          new THREE.ConeGeometry(sp.nacelleRad * 0.82, 3.8, 10, 1, true).rotateX(-Math.PI / 2),
+          new THREE.ConeGeometry(sp.nacelleRad * 0.76, 3.8, 12, 1, true).rotateX(-Math.PI / 2),
           plumeOuterM,
         );
         pOuter.position.z = -1.9;
         const pCore = new THREE.Mesh(
-          new THREE.ConeGeometry(sp.nacelleRad * 0.42, 2.4, 8, 1, true).rotateX(-Math.PI / 2),
+          new THREE.ConeGeometry(sp.nacelleRad * 0.38, 2.2, 10, 1, true).rotateX(-Math.PI / 2),
           plumeCoreM,
         );
-        pCore.position.z = -1.2;
+        pCore.position.z = -1.1;
         plume.add(pOuter, pCore);
         nac.add(plume);
 
-        // Steel tether cable connecting cockpit boom to rear of turbine nacelle
+        // Braided brushed-steel control cable back to cockpit outrigger
         const cable = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.035, 0.035, 4.4, 5).rotateX(Math.PI / 2),
-          cableM,
+          new THREE.CylinderGeometry(0.028, 0.028, 4.5, 8).rotateX(Math.PI / 2),
+          steelM,
         );
-        cable.position.set(side * sp.nacelleSpan * 0.55, 0.16, 0.5);
+        cable.position.set(side * sp.nacelleSpan * 0.54, 0.16, 0.42);
         cable.rotation.y = side * -0.22;
         chassis.add(cable);
 
@@ -1175,15 +2152,40 @@ export class TatooinePodraceMode {
       const leftN = buildNacelle(1);
       const rightN = buildNacelle(-1);
 
-      // Crackling electric energy binder beam between the two front turbine nacelles!
-      const binderPos = new Float32Array(9 * 3);
-      const binderGeo = new THREE.BufferGeometry();
-      binderGeo.setAttribute('position', new THREE.BufferAttribute(binderPos, 3));
-      const binderLine = new THREE.Line(
-        binderGeo,
-        new THREE.LineBasicMaterial({ color: sp.binderHex }),
+      // Multi-layered glowing violet-magenta plasma binder beam + twin crackling arcs!
+      const binderSpan = Math.max(0.6, (sp.nacelleSpan - sp.nacelleRad * 1.05) * 2);
+      const binderBeam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.085, 0.085, binderSpan, 8).rotateZ(Math.PI / 2),
+        new THREE.MeshBasicMaterial({
+          color: sp.binderHex,
+          transparent: true,
+          opacity: 0.46,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
       );
-      chassis.add(binderLine);
+      binderBeam.position.set(0, 0.22, 3.8 + sp.nacelleLen * 0.34);
+
+      const makeBinderArc = (color: number, opacity: number) => {
+        const arr = new Float32Array(11 * 3);
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+        const line = new THREE.Line(
+          geo,
+          new THREE.LineBasicMaterial({
+            color,
+            transparent: true,
+            opacity,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          }),
+        );
+        line.frustumCulled = false;
+        return { line, arr };
+      };
+      const arcA = makeBinderArc(0xff84fc, 0.96);
+      const arcB = makeBinderArc(sp.binderHex, 0.82);
+      chassis.add(binderBeam, arcA.line, arcB.line);
 
       this.group.add(group);
       this.aiRacers.push({
@@ -1198,8 +2200,12 @@ export class TatooinePodraceMode {
         fanR: rightN.fan,
         plumeL: leftN.plume,
         plumeR: rightN.plume,
-        binderLine,
-        binderPos,
+        airFlaps,
+        binderLineA: arcA.line,
+        binderLineB: arcB.line,
+        binderPosA: arcA.arr,
+        binderPosB: arcB.arr,
+        binderBeam,
         pos: new THREE.Vector3(),
         yaw: 0,
         roll: 0,
@@ -1207,14 +2213,22 @@ export class TatooinePodraceMode {
         s: -14,
         speed: 0,
         laneOffset: 0,
+        lateralVel: 0,
         targetLane: 0,
         laneTimer: 2,
         basePace: sp.basePace,
-        cornerSkill: sp.cornerSkill,
+        cornerGripG: sp.cornerGripG,
         boostBurstT: 0,
         boostCD: 4,
         fanAngle: 0,
         dustAcc: 0,
+        smokeAcc: 0,
+        hp: 100,
+        maxHp: 100,
+        destroyed: false,
+        respawnT: 0,
+        hitCD: 0,
+        braking: 0,
         finished: false,
         finishTime: 0,
       });
@@ -1222,7 +2236,7 @@ export class TatooinePodraceMode {
   }
 
   // ==========================================================================
-  // Fast Spatial-Grid Track Lookup & Floor Override
+  // Fast Spatial-Grid Track Lookup & 3D Superelevated Floor Override
   // ==========================================================================
 
   private closestSampleIndex(x: number, z: number): number {
@@ -1250,7 +2264,6 @@ export class TatooinePodraceMode {
 
     if (bestIdx >= 0) return bestIdx;
 
-    // Fallback full scan if far outside track grid
     for (let i = 0; i < this.samples.length; i += 4) {
       const smp = this.samples[i];
       const dSq = (x - smp.x) * (x - smp.x) + (z - smp.z) * (z - smp.z);
@@ -1284,17 +2297,18 @@ export class TatooinePodraceMode {
       halfWidth: lerp(a.halfWidth, b.halfWidth, t),
       curvature: lerp(a.curvature, b.curvature, t),
       canyonWallH: lerp(a.canyonWallH, b.canyonWallH, t),
+      wallSlopeOut: lerp(a.wallSlopeOut, b.wallSlopeOut, t),
+      inCave: lerp(a.inCave, b.inCave, t),
     };
   }
 
   floorAt(x: number, z: number): number {
-    if (!this.samples.length) return 10;
+    if (!this.samples.length) return 18;
     const idx = this.closestSampleIndex(x, z);
     const cur = this.samples[idx];
     const next = this.samples[(idx + 1) % this.samples.length];
     const prev = this.samples[(idx - 1 + this.samples.length) % this.samples.length];
 
-    // Project onto local tangent for sub-sample smooth longitudinal elevation!
     const dx = x - cur.x;
     const dz = z - cur.z;
     const along = dx * cur.tx + dz * cur.tz;
@@ -1306,26 +2320,41 @@ export class TatooinePodraceMode {
       baseH = lerp(cur.y, prev.y, clamp(-along / stepLen, 0, 1));
     }
 
-    const lat = Math.abs(dx * cur.nx + dz * cur.nz);
-    if (lat <= cur.halfWidth) return baseH;
+    const signedLat = dx * cur.nx + dz * cur.nz;
+    const bankTilt = clamp(cur.curvature * 32, -0.11, 0.11);
+    const bankedH = baseH - signedLat * bankTilt;
+
+    const lat = Math.abs(signedLat);
+    if (lat <= cur.halfWidth) return bankedH;
     const over = lat - cur.halfWidth;
-    if (over <= 3.5) {
-      return baseH + (over / 3.5) * 1.35;
+    if (over <= 3.2) {
+      return bankedH + (over / 3.2) * 1.25;
     }
-    return baseH + 1.35 + Math.min(24, (over - 3.5) * 1.6);
+    return bankedH + 1.25 + Math.min(26, (over - 3.2) * 1.6);
   }
 
   // ==========================================================================
-  // Per-Frame Simulation: Countdown, AI Racers, Wall Containment & Standings
+  // Per-Frame Simulation: Cave Lighting, Countdown, AI & Combat Collisions
   // ==========================================================================
 
   update(dt: number): void {
     if (!this.active || !this.built) return;
     const clampedDt = Math.min(dt, 0.05);
     this.wallScrapeCD = Math.max(0, this.wallScrapeCD - clampedDt);
+    this.podHitCD = Math.max(0, this.podHitCD - clampedDt);
 
-    // Keep desert sky dome & binary suns centered on camera
     this.skyGroup.position.set(this.game.camera.position.x, 0, this.game.camera.position.z);
+
+    // Smoothly transition lighting & fog when plunging through the Laguna Subterranean Cave
+    const pod = this.playerPod;
+    if (pod) {
+      const pSmp = this.samples[this.playerLastSampleIdx] ?? this.samples[0];
+      const nextCave = damp(this.caveBlend, pSmp.inCave, 5.5, clampedDt);
+      if (Math.abs(nextCave - this.caveBlend) > 0.002) {
+        this.caveBlend = nextCave;
+        this.applyAtmosphere(this.caveBlend);
+      }
+    }
 
     // 1. 3 - 2 - 1 - GO! Boonta Eve Starting Grid Countdown
     if (this.countdown > 0) {
@@ -1334,7 +2363,7 @@ export class TatooinePodraceMode {
       if (secLeft < this.lastBeepSec && secLeft >= 1 && secLeft <= 3) {
         this.lastBeepSec = secLeft;
         this.playRaceHorn(false);
-        const lit = 4 - secLeft; // 3->1, 2->2, 1->3..4
+        const lit = 4 - secLeft;
         for (let i = 0; i < this.startLampMats.length; i++) {
           this.startLampMats[i].color.setHex(i < lit + 1 ? 0xff3628 : 0x2a1414);
         }
@@ -1347,7 +2376,6 @@ export class TatooinePodraceMode {
         this.game.hud?.toast('BOONTA EVE CLASSIC - GO!', '#5ef59a');
         this.game.input.rumble(220, 0.45, 0.7);
       } else {
-        // Animate AI turbine idle spin & crackling binders on the starting grid
         for (const r of this.aiRacers) this.placeAIAtS(r, clampedDt);
         return;
       }
@@ -1358,19 +2386,18 @@ export class TatooinePodraceMode {
       this.elapsed += clampedDt;
     }
 
-    // 2. Track Player Unwrapped Progress, Canyon Wall Containment & Pinch-Gate Collisions
-    const pod = this.playerPod;
+    // 2. Player Progress, Canyon/Cave Wall Impacts & Stalagmite/Boulder/Pinch Collisions
     if (pod && !pod.destroyed) {
       this.updatePlayerTrackContainment(pod, clampedDt);
     }
 
-    // 3. Update All 3 Rival AI Podracers + Pod-to-Pod Capsule Bumping
+    // 3. Rival AI Podracers + Mutual Combat Damage Collisions
     for (let i = 0; i < this.aiRacers.length; i++) {
       this.updateAIRacer(this.aiRacers[i], clampedDt);
     }
     this.resolvePodCollisions();
 
-    // 4. Trigger Finish Modal shortly after crossing the Mos Espa Grand Arena Finish Line
+    // 4. Finish Modal after crossing the Mos Espa Grand Arena Skybridge
     if (this.playerFinished && !this.finishModalShown) {
       this.finishDelayT += clampedDt;
       if (this.finishDelayT >= 1.25) {
@@ -1397,7 +2424,6 @@ export class TatooinePodraceMode {
     const smp = this.samples[idx];
     const n = this.samples.length;
 
-    // Unwrap delta index smoothly so progress advances monotonically toward 9,800 m
     let dIdx = idx - this.playerLastSampleIdx;
     if (dIdx > n / 2) dIdx -= n;
     else if (dIdx < -n / 2) dIdx += n;
@@ -1409,7 +2435,6 @@ export class TatooinePodraceMode {
       const dz = pod.pos.z - smp.z;
       const subAlong = clamp(dx * smp.tx + dz * smp.tz, -stepLen, stepLen);
       this.playerUnwrappedS += dIdx * stepLen;
-      // Gently snap unwrapped s to exact arc-length within current lap
       const lapTurn = Math.round((this.playerUnwrappedS - smp.s) / this.totalLen);
       this.playerUnwrappedS = lapTurn * this.totalLen + smp.s + subAlong;
 
@@ -1419,7 +2444,6 @@ export class TatooinePodraceMode {
       }
     }
 
-    // Check Finish Line (full 9,800 m Boonta Eve circuit completed with checkpoints verified!)
     if (!this.playerFinished && this.playerMaxCheckpoint >= 17 && this.playerUnwrappedS >= this.totalLen) {
       this.playerFinished = true;
       this.playerFinishTime = this.elapsed;
@@ -1430,13 +2454,13 @@ export class TatooinePodraceMode {
       this.game.input.rumble(380, 0.55, 0.85);
     }
 
-    // Soft sandstone canyon wall containment (respects sideways Podracer tilt narrowing!)
+    // Track/canyon/cave wall containment - forgetting to brake into tight hairpins punishes speed & hull integrity!
     const dx = pod.pos.x - smp.x;
     const dz = pod.pos.z - smp.z;
     const lat = dx * smp.nx + dz * smp.nz;
     const podRoll = (pod.tilt ?? 0) * 1.35;
     const tiltNarrow = 1.75 * Math.abs(Math.cos(podRoll)) + 0.85;
-    const maxLat = Math.max(4.5, smp.halfWidth + 1.2 - tiltNarrow);
+    const maxLat = Math.max(4.5, smp.halfWidth + 1.0 - tiltNarrow);
 
     if (Math.abs(lat) > maxLat) {
       const sign = lat >= 0 ? 1 : -1;
@@ -1444,25 +2468,29 @@ export class TatooinePodraceMode {
       pod.pos.x -= smp.nx * sign * pen;
       pod.pos.z -= smp.nz * sign * pen;
 
-      // Redirect velocity cleanly along canyon wall tangent instead of getting stuck
       const vNorm = pod.vel.x * smp.nx * sign + pod.vel.z * smp.nz * sign;
       if (vNorm > 0) {
-        pod.vel.x -= smp.nx * sign * vNorm * 1.18;
-        pod.vel.z -= smp.nz * sign * vNorm * 1.18;
-        pod.vel.multiplyScalar(0.96);
-        if (vNorm > 12 && this.wallScrapeCD <= 0) {
-          this.wallScrapeCD = 0.16;
-          pod.integrity = Math.max(12, pod.integrity - Math.min(9, vNorm * 0.18));
-          this.game.fx.burst(pod.pos.clone().setY(pod.pos.y + 0.5), 0xffb24c, 12, 8, { life: 0.28 });
-          this.game.input.rumble(90, 0.35, 0.5);
+        pod.vel.x -= smp.nx * sign * vNorm * 1.22;
+        pod.vel.z -= smp.nz * sign * vNorm * 1.22;
+        // Steep angle slam into outer corner wall bleeds more speed than a shallow brush
+        const speedLoss = clamp(1 - vNorm * 0.0085, 0.72, 0.96);
+        pod.vel.multiplyScalar(speedLoss);
+        if (vNorm > 10 && this.wallScrapeCD <= 0) {
+          this.wallScrapeCD = 0.18;
+          const wallDmg = clamp(vNorm * 0.34, 4, 24);
+          this.game.fx.burst(pod.pos.clone().setY(pod.pos.y + 0.5), 0xffb24c, 14, 9, { life: 0.3 });
+          this.game.cam.shake(clamp(vNorm * 0.008, 0.08, 0.34));
+          this.game.input.rumble(105, 0.4, 0.62);
+          pod.applyCollisionDamage(wallDmg, smp.inCave > 0.5 ? 'Slammed cavern wall' : 'Crashed into canyon wall');
+          if (pod.destroyed) return;
         }
       }
     }
 
-    // Beggar's Canyon Pinch-Pillar collision (tilting sideways shrinks `podSpan` from 2.65 m -> 0.92 m!)
+    // Pinch-gates, Cave Stalagmites & Desert Boulder Hazards
     const podSpan = 1.75 * Math.abs(Math.cos(podRoll)) + 0.88;
-    for (let i = 0; i < this.pinchPillars.length; i++) {
-      const pil = this.pinchPillars[i];
+    for (let i = 0; i < this.hazardPillars.length; i++) {
+      const pil = this.hazardPillars[i];
       const px = pod.pos.x - pil.x;
       const pz = pod.pos.z - pil.z;
       const minR = pil.radius + podSpan;
@@ -1476,60 +2504,110 @@ export class TatooinePodraceMode {
         pod.pos.z += nz * pen;
         const vn = pod.vel.x * nx + pod.vel.z * nz;
         if (vn < 0) {
-          pod.vel.x -= nx * vn * 1.25;
-          pod.vel.z -= nz * vn * 1.25;
-          pod.vel.multiplyScalar(0.84);
+          pod.vel.x -= nx * vn * 1.28;
+          pod.vel.z -= nz * vn * 1.28;
+          pod.vel.multiplyScalar(0.76);
           if (this.wallScrapeCD <= 0) {
-            this.wallScrapeCD = 0.22;
-            pod.integrity = Math.max(10, pod.integrity - 10);
-            this.game.fx.burst(pod.pos.clone().setY(pod.pos.y + 0.6), 0xff9234, 18, 10, { life: 0.34 });
-            this.game.cam.shake(0.28);
-            this.game.input.rumble(140, 0.5, 0.75);
+            this.wallScrapeCD = 0.24;
+            const hitDmg = clamp(10 + Math.abs(vn) * 0.36, 12, 30);
+            this.game.fx.burst(pod.pos.clone().setY(pod.pos.y + 0.6), 0xff9234, 22, 11, { life: 0.36 });
+            this.game.cam.shake(0.34);
+            this.game.input.rumble(160, 0.58, 0.85);
+            pod.applyCollisionDamage(hitDmg, `Struck ${pil.label.toLowerCase()}`);
+            if (pod.destroyed) return;
           }
         }
       }
     }
 
-    // Desert sand dust rooster-tail behind player's roaring turbines!
-    if (dt > 0 && pod.speed > 26 && Math.random() < Math.min(1, dt * 28)) {
+    // Desert sand rooster-tail behind player's turbines (suppressed on damp rock inside deepest cave)
+    if (dt > 0 && smp.inCave < 0.7 && pod.speed > 26 && Math.random() < Math.min(1, dt * 30)) {
       _v1.set(
         pod.pos.x - Math.sin(pod.yaw) * 3.5 + (Math.random() - 0.5) * 2.6,
         pod.pos.y - 0.8,
         pod.pos.z - Math.cos(pod.yaw) * 3.5 + (Math.random() - 0.5) * 2.6,
       );
-      this.game.fx.burst(_v1, 0xd8ad74, 2, 4.5, { life: 0.45, gravity: 1.5, up: 1.8, drag: 2.2 });
+      this.game.fx.burst(_v1, 0xd8b07a, 2, 4.8, { life: 0.45, gravity: 1.5, up: 1.8, drag: 2.2 });
     }
   }
 
-  private updateAIRacer(r: AIRacer, dt: number): void {
-    const smp = this.sampleAtS(r.s);
-    const aheadSmp = this.sampleAtS(r.s + 55);
+  private wreckAIRacer(ai: AIRacer, reason: string): void {
+    if (ai.destroyed) return;
+    ai.destroyed = true;
+    ai.hp = 0;
+    ai.speed = 0;
+    ai.lateralVel = 0;
+    ai.boostBurstT = 0;
+    ai.respawnT = 3.8;
+    ai.chassis.visible = false;
 
-    // Corner speed modulation + periodic boost bursts + fair rubber-banding (~118-124s lap time)
-    const curvMag = Math.min(1, Math.abs(aheadSmp.curvature) * 3.2);
-    let targetSpd = r.basePace * (1 - curvMag * (0.24 - (r.cornerSkill - 0.85) * 0.4));
+    this.game.fx.explosion(ai.pos, 2.1);
+    this.game.fx.flash(ai.pos, 0xff9632, 11, 0.32);
+    this.game.debris?.burst(ai.pos, 6, 0.68, 36);
+    this.game.audio.explosion(ai.pos);
+    this.game.cam.shake(0.45);
+    this.game.input.rumble(280, 0.65, 0.9);
+    this.game.hud?.toast(`${ai.name} WRECKED! (${reason})`, '#ff9c3c');
+  }
+
+  private updateAIRacer(r: AIRacer, dt: number): void {
+    r.hitCD = Math.max(0, r.hitCD - dt);
+
+    if (r.destroyed) {
+      r.respawnT -= dt;
+      if (r.respawnT > 0) {
+        if (Math.random() < Math.min(1, dt * 12)) {
+          _v3.set(r.pos.x + (Math.random() - 0.5) * 2.2, r.pos.y + 0.4, r.pos.z + (Math.random() - 0.5) * 2.2);
+          this.game.fx.burst(_v3, 0x2c3038, 2, 3.0, { life: 0.85, gravity: -1.6, up: 1.8, drag: 1.5 });
+        }
+        return;
+      }
+      r.destroyed = false;
+      r.hp = r.maxHp;
+      r.speed = 38;
+      r.laneOffset = 0;
+      r.lateralVel = 0;
+      r.chassis.visible = true;
+      this.game.fx.burst(r.pos.clone().setY(r.pos.y + 0.7), 0x56f0ff, 22, 6, { life: 0.36 });
+    }
+
+    const smp = this.sampleAtS(r.s);
+    const ahead1 = this.sampleAtS(r.s + 38);
+    const ahead2 = this.sampleAtS(r.s + 82);
+    const peakCurv = Math.max(Math.abs(smp.curvature), Math.abs(ahead1.curvature), Math.abs(ahead2.curvature));
+
+    // Physics-based corner braking: tight R=36..52m switchbacks force AI racers to brake & flare airbrakes too!
+    const cornerMaxSpd = Math.sqrt(r.cornerGripG / Math.max(0.0018, peakCurv));
+    let targetSpd = Math.min(r.basePace, cornerMaxSpd);
 
     r.boostCD -= dt;
-    if (r.boostCD <= 0 && curvMag < 0.22) {
-      r.boostBurstT = 1.8 + this.rnd() * 1.1;
-      r.boostCD = 6.2 + this.rnd() * 3.5;
+    if (r.boostCD <= 0 && peakCurv < 0.0065) {
+      r.boostBurstT = 1.9 + this.rnd() * 1.1;
+      r.boostCD = 5.6 + this.rnd() * 3.2;
     }
     if (r.boostBurstT > 0) {
-      r.boostBurstT = Math.max(0, r.boostBurstT - dt);
-      targetSpd += 17.5;
-    }
-
-    // Gentle rubber-banding relative to player so all 3 rivals stay competitive & visible
-    if (!r.finished && !this.playerFinished) {
-      const gap = r.s - this.playerUnwrappedS; // >0 means AI is ahead of player
-      if (gap > 95) {
-        targetSpd -= clamp((gap - 95) * 0.055, 0, 8.5);
-      } else if (gap < -85) {
-        targetSpd += clamp((-85 - gap) * 0.065, 0, 10.5);
+      if (peakCurv > 0.011) {
+        // Cancel boost when braking hard for a hairpin
+        r.boostBurstT = 0;
+      } else {
+        r.boostBurstT = Math.max(0, r.boostBurstT - dt);
+        targetSpd += 19.5;
       }
     }
 
-    r.speed = damp(r.speed, targetSpd, 3.4, dt);
+    // Competitive rubber-banding: rivals race hard so you must brake cleanly & boost straights to beat Sebulba
+    if (!r.finished && !this.playerFinished) {
+      const gap = r.s - this.playerUnwrappedS;
+      if (gap > 125) {
+        targetSpd -= clamp((gap - 125) * 0.048, 0, 7.5);
+      } else if (gap < -75) {
+        targetSpd += clamp((-75 - gap) * 0.075, 0, 12.5);
+      }
+    }
+
+    const isBraking = targetSpd < r.speed - 4;
+    r.braking = damp(r.braking, isBraking ? 1 : 0, 10, dt);
+    r.speed = damp(r.speed, targetSpd, isBraking ? 5.2 : 3.2, dt);
     r.s += r.speed * dt;
 
     if (!r.finished && r.s >= this.totalLen) {
@@ -1537,28 +2615,62 @@ export class TatooinePodraceMode {
       r.finishTime = this.elapsed;
     }
 
-    // Dynamic racing lane selection (threads center slot in Beggar's Canyon!)
+    // Dynamic racing line: thread Beggar's Canyon pinch gates & weave around Cave stalagmites!
     const frac = (((r.s % this.totalLen) + this.totalLen) % this.totalLen) / this.totalLen;
     const inPinchZone =
-      Math.abs(frac - 0.43) < 0.018 ||
-      Math.abs(frac - 0.50) < 0.018 ||
-      Math.abs(frac - 0.56) < 0.018;
+      Math.abs(frac - 0.375) < 0.014 ||
+      Math.abs(frac - 0.435) < 0.014 ||
+      Math.abs(frac - 0.488) < 0.014;
 
     r.laneTimer -= dt;
     if (inPinchZone) {
-      r.targetLane = 0; // Thread the Beggar's Canyon pinch gate while tilting sideways!
+      r.targetLane = 0;
+    } else if (smp.inCave > 0.5) {
+      // Avoid mid-cave stalagmites by favoring clear opposite side
+      for (let h = 0; h < this.hazardPillars.length; h++) {
+        const pil = this.hazardPillars[h];
+        if (pil.isPinch) continue;
+        const dSq = (ahead1.x - pil.x) * (ahead1.x - pil.x) + (ahead1.z - pil.z) * (ahead1.z - pil.z);
+        if (dSq < 26 * 26) {
+          const pilLat = (pil.x - ahead1.x) * ahead1.nx + (pil.z - ahead1.z) * ahead1.nz;
+          r.targetLane = pilLat >= 0 ? -6.8 : 6.8;
+          r.laneTimer = 0.9;
+          break;
+        }
+      }
     } else if (r.laneTimer <= 0) {
-      r.laneTimer = 2.4 + this.rnd() * 2.8;
-      const safeSpan = Math.max(3, smp.halfWidth - 6.5);
-      r.targetLane = (this.rnd() * 2 - 1) * safeSpan * 0.65;
+      r.laneTimer = 2.2 + this.rnd() * 2.5;
+      const safeSpan = Math.max(3, smp.halfWidth - 6.0);
+      r.targetLane = (this.rnd() * 2 - 1) * safeSpan * 0.62;
     }
-    r.laneOffset = damp(r.laneOffset, clamp(r.targetLane, -(smp.halfWidth - 4.5), smp.halfWidth - 4.5), 2.6, dt);
 
-    // Bank into corners & dramatically tilt sideways (~70 deg) through Beggar's Canyon pinch gates!
-    const bankRoll = clamp(-smp.curvature * 1.45, -0.52, 0.52);
+    // Apply physical knockback lateral velocity (slamming an AI rival into a canyon/cave wall deals bonus crush damage!)
+    const maxSafeLane = Math.max(3.5, smp.halfWidth - 3.6);
+    if (Math.abs(r.lateralVel) > 0.05) {
+      r.laneOffset += r.lateralVel * dt;
+      r.lateralVel *= Math.exp(-5.5 * dt);
+      if (Math.abs(r.laneOffset) > maxSafeLane) {
+        const wallImpact = Math.abs(r.lateralVel);
+        r.laneOffset = Math.sign(r.laneOffset) * maxSafeLane;
+        r.lateralVel = -r.lateralVel * 0.35;
+        if (wallImpact > 7) {
+          r.hp -= clamp(12 + wallImpact * 0.85, 14, 28);
+          r.speed *= 0.82;
+          this.game.fx.burst(r.pos.clone().setY(r.pos.y + 0.6), 0xffa83c, 22, 11, { life: 0.34 });
+          if (r.hp <= 0) {
+            this.wreckAIRacer(r, 'Slammed into rock wall');
+            return;
+          }
+        }
+      }
+    } else {
+      r.laneOffset = damp(r.laneOffset, clamp(r.targetLane, -maxSafeLane, maxSafeLane), 2.8, dt);
+    }
+
+    const bankRoll = clamp(-smp.curvature * 32, -0.56, 0.56);
     const wantRoll = inPinchZone ? (r.id === 'gasgano' ? -1.18 : 1.18) : bankRoll;
-    r.roll = damp(r.roll, wantRoll, 7.5, dt);
-    r.pitch = damp(r.pitch, clamp(-smp.ty * 0.75, -0.32, 0.32), 7, dt);
+    r.roll = damp(r.roll, wantRoll, 7.8, dt);
+    r.pitch = damp(r.pitch, clamp(-smp.ty * 0.82, -0.38, 0.38), 7.5, dt);
 
     this.placeAIAtS(r, dt);
   }
@@ -1567,12 +2679,14 @@ export class TatooinePodraceMode {
     const smp = this.sampleAtS(r.s);
     const wx = smp.x + smp.nx * r.laneOffset;
     const wz = smp.z + smp.nz * r.laneOffset;
-    const wy = smp.y + 1.28 + Math.sin(this.game.time * 4.2 + r.s * 0.05) * 0.08;
+    const bankTilt = clamp(smp.curvature * 32, -0.11, 0.11);
+    const wy = smp.y - r.laneOffset * bankTilt + 1.28 + Math.sin(this.game.time * 4.2 + r.s * 0.05) * 0.07;
     r.pos.set(wx, wy, wz);
     r.yaw = Math.atan2(smp.tx, smp.tz);
 
     r.group.position.copy(r.pos);
     r.group.rotation.set(0, r.yaw, 0);
+    if (r.destroyed) return;
 
     const rollLift = Math.abs(Math.sin(r.roll)) * 1.15;
     r.chassis.position.set(0, rollLift, 0);
@@ -1582,36 +2696,62 @@ export class TatooinePodraceMode {
     r.fanL.rotation.z = r.fanAngle;
     r.fanR.rotation.z = -r.fanAngle;
 
-    const boostScale = r.boostBurstT > 0 ? 1.55 : 0.95 + (r.speed / 95) * 0.35;
-    const flick = 0.9 + Math.sin(this.game.time * 46 + r.fanAngle) * 0.12;
+    const flapAng = r.braking * 0.48;
+    for (let f = 0; f < r.airFlaps.length; f++) {
+      r.airFlaps[f].rotation.x = flapAng;
+    }
+
+    const boostScale = r.boostBurstT > 0 ? 1.55 : 0.88 + (r.speed / 95) * 0.38;
+    const flick = 0.9 + Math.sin(this.game.time * 48 + r.fanAngle) * 0.12;
     r.plumeL.scale.set(1, 1, boostScale * flick);
     r.plumeR.scale.set(1, 1, boostScale * flick);
 
-    // Update crackling electric energy binder line between left & right front engine tips
-    const lx = r.nacelleL.position.x;
-    const rx = r.nacelleR.position.x;
+    // Crackling violet-magenta energy binder arcs between inboard emitter coils
+    const lx = r.nacelleL.position.x - 0.72;
+    const rx = r.nacelleR.position.x + 0.72;
     const by = r.nacelleL.position.y;
-    const bz = r.nacelleL.position.z + 2.3;
-    for (let k = 0; k <= 8; k++) {
-      const u = k / 8;
-      const jitter = k === 0 || k === 8 ? 0 : (Math.random() - 0.5) * 0.18;
-      r.binderPos[k * 3] = lerp(rx, lx, u);
-      r.binderPos[k * 3 + 1] = by + jitter;
-      r.binderPos[k * 3 + 2] = bz + jitter * 0.6;
-    }
-    (r.binderLine.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    const bz = r.binderBeam.position.z;
+    r.binderBeam.scale.x = 0.8 + Math.sin(this.game.time * 54 + r.fanAngle) * 0.25;
+    r.binderBeam.scale.y = r.binderBeam.scale.x;
 
-    // Sand rooster-tail behind nearby AI Podracers
-    if (dt > 0 && r.speed > 25 && r.pos.distanceToSquared(this.game.camera.position) < 260 * 260) {
-      r.dustAcc += dt;
-      if (r.dustAcc >= 0.055) {
-        r.dustAcc = 0;
-        _v3.set(
-          r.pos.x - smp.tx * 3.8,
-          smp.y + 0.35,
-          r.pos.z - smp.tz * 3.8,
-        );
-        this.game.fx.burst(_v3, 0xd8ad74, 2, 4.2, { life: 0.42, gravity: 1.2, up: 1.6, drag: 2.2 });
+    for (let k = 0; k <= 10; k++) {
+      const u = k / 10;
+      const env = Math.sin(u * Math.PI);
+      const jA = (Math.random() - 0.5) * 0.22 * env;
+      const jB = (Math.random() - 0.5) * 0.26 * env;
+      const x = lerp(rx, lx, u);
+      r.binderPosA[k * 3] = x;
+      r.binderPosA[k * 3 + 1] = by + jA;
+      r.binderPosA[k * 3 + 2] = bz + jA * 0.55;
+      r.binderPosB[k * 3] = x;
+      r.binderPosB[k * 3 + 1] = by + jB;
+      r.binderPosB[k * 3 + 2] = bz - jB * 0.55;
+    }
+    (r.binderLineA.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    (r.binderLineB.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+
+    const nearCam = r.pos.distanceToSquared(this.game.camera.position) < 280 * 280;
+    if (dt > 0 && nearCam) {
+      // Wounded AI rival (< 58% HP) visibly trails thick black turbine smoke & sparks!
+      if (r.hp < 58) {
+        r.smokeAcc += dt * (r.hp < 30 ? 22 : 12);
+        while (r.smokeAcc >= 1) {
+          r.smokeAcc -= 1;
+          r.nacelleL.getWorldPosition(_v3);
+          this.game.fx.burst(_v3, 0x262930, 2, 3.6, { life: 0.78, gravity: -1.8, up: 1.9, drag: 1.5 });
+          if (r.hp < 35 || Math.random() < 0.4) {
+            this.game.fx.burst(_v3, 0xff7e20, 2, 7.5, { life: 0.28, gravity: 4.5, up: 1.6, drag: 2.2 });
+          }
+        }
+      }
+
+      if (smp.inCave < 0.7 && r.speed > 25) {
+        r.dustAcc += dt;
+        if (r.dustAcc >= 0.055) {
+          r.dustAcc = 0;
+          _v3.set(r.pos.x - smp.tx * 3.8, smp.y + 0.35, r.pos.z - smp.tz * 3.8);
+          this.game.fx.burst(_v3, 0xd8b07a, 2, 4.4, { life: 0.42, gravity: 1.2, up: 1.6, drag: 2.2 });
+        }
       }
     }
   }
@@ -1621,37 +2761,94 @@ export class TatooinePodraceMode {
     if (pod && !pod.destroyed) {
       for (let i = 0; i < this.aiRacers.length; i++) {
         const ai = this.aiRacers[i];
+        if (ai.destroyed) continue;
+
         const dx = pod.pos.x - ai.pos.x;
         const dz = pod.pos.z - ai.pos.z;
-        const minR = 4.2;
+        const minR = 4.45;
         const dSq = dx * dx + dz * dz;
-        if (dSq < minR * minR && Math.abs(pod.pos.y - ai.pos.y) < 3.4) {
+        if (dSq < minR * minR && Math.abs(pod.pos.y - ai.pos.y) < 3.6) {
           const d = Math.sqrt(Math.max(1e-4, dSq));
           const nx = dx / d;
           const nz = dz / d;
-          const push = (minR - d) * 0.65;
-          pod.pos.x += nx * push;
-          pod.pos.z += nz * push;
-          ai.laneOffset -= (nx * Math.cos(ai.yaw) - nz * Math.sin(ai.yaw)) * push * 0.5;
-          if (this.wallScrapeCD <= 0) {
-            this.wallScrapeCD = 0.22;
+          const pen = minR - d;
+
+          // Physical separation & elastic bounce
+          pod.pos.x += nx * pen * 0.62;
+          pod.pos.z += nz * pen * 0.62;
+
+          const aiVx = Math.sin(ai.yaw) * ai.speed;
+          const aiVz = Math.cos(ai.yaw) * ai.speed;
+          const relVx = pod.vel.x - aiVx;
+          const relVz = pod.vel.z - aiVz;
+          const closingSpd = Math.max(0, -(relVx * nx + relVz * nz));
+          const rubSpd = Math.hypot(relVx, relVz);
+
+          // Deflect player velocity away from the contact normal
+          const vnPlayer = pod.vel.x * nx + pod.vel.z * nz;
+          if (vnPlayer < 4) {
+            const impulse = Math.max(8, -vnPlayer * 1.15 + 6);
+            pod.vel.x += nx * impulse;
+            pod.vel.z += nz * impulse;
+          }
+
+          // Knock AI rival sideways across the track!
+          const smp = this.sampleAtS(ai.s);
+          const latDot = (-nx) * smp.nx + (-nz) * smp.nz;
+          const latSign = latDot >= 0 ? 1 : -1;
+          ai.lateralVel += latSign * clamp(14 + closingSpd * 0.55 + (pod.boosting ? 7 : 0), 14, 34);
+          ai.speed = Math.max(32, ai.speed - clamp(4 + closingSpd * 0.18, 4, 14));
+
+          // Asymmetric mutual damage: hitting enemies damages BOTH racers, hurting the enemy ~1.65x MORE!
+          if (this.podHitCD <= 0 && ai.hitCD <= 0) {
+            this.podHitCD = 0.28;
+            ai.hitCD = 0.28;
+
+            const baseImpact = clamp(
+              11 + closingSpd * 0.62 + rubSpd * 0.22 + (pod.boosting ? 7 : 0),
+              12,
+              36,
+            );
+            const enemyDmg = Math.round(baseImpact * 1.52); // ~18..55 HP damage to rival!
+            const playerDmg = Math.round(baseImpact * 0.88); // ~11..32 integrity damage to player!
+
+            ai.hp = Math.max(0, ai.hp - enemyDmg);
+
             _v1.copy(pod.pos).add(ai.pos).multiplyScalar(0.5);
-            this.game.fx.burst(_v1, 0x70f0ff, 14, 9, { life: 0.26 });
-            this.game.input.rumble(100, 0.38, 0.55);
+            _v1.y += 0.45;
+            this.game.fx.burst(_v1, 0xffaa38, 26, 12, { life: 0.34 });
+            this.game.fx.burst(_v1, 0xd858ff, 14, 9, { life: 0.26, gravity: 0 });
+            this.game.fx.flash(_v1, 0xffc868, 3.2, 0.14);
+            this.game.cam.shake(clamp(0.18 + closingSpd * 0.008, 0.18, 0.42));
+            this.game.input.rumble(165, 0.55, 0.82);
+
+            if (ai.hp <= 0) {
+              this.wreckAIRacer(ai, 'Taken out in collision');
+            } else {
+              this.game.hud?.toast(
+                `SLAMMED ${ai.name}! (-${enemyDmg}% rival / -${playerDmg}% you)`,
+                '#ffb84d',
+              );
+            }
+
+            pod.applyCollisionDamage(playerDmg, `Collided with ${ai.name}`);
+            if (pod.destroyed) return;
           }
         }
       }
     }
 
-    // Keep AI rivals from overlapping each other laterally
+    // Rival-vs-rival spacing & occasional wheel-banging sparks
     for (let i = 0; i < this.aiRacers.length; i++) {
+      const a = this.aiRacers[i];
+      if (a.destroyed) continue;
       for (let j = i + 1; j < this.aiRacers.length; j++) {
-        const a = this.aiRacers[i];
         const b = this.aiRacers[j];
-        if (Math.abs(a.s - b.s) < 7.5 && Math.abs(a.laneOffset - b.laneOffset) < 4.2) {
+        if (b.destroyed) continue;
+        if (Math.abs(a.s - b.s) < 7.5 && Math.abs(a.laneOffset - b.laneOffset) < 4.3) {
           const dir = a.laneOffset >= b.laneOffset ? 1 : -1;
-          a.laneOffset += dir * 0.22;
-          b.laneOffset -= dir * 0.22;
+          a.laneOffset += dir * 0.24;
+          b.laneOffset -= dir * 0.24;
         }
       }
     }
@@ -1662,11 +2859,12 @@ export class TatooinePodraceMode {
   // ==========================================================================
 
   private getSectorName(frac: number): string {
-    if (frac < 0.13 || frac > 0.94) return 'MOS ESPA GRAND ARENA';
-    if (frac < 0.36) return 'MUSHROOM MESA FLATS';
-    if (frac < 0.60) return 'BEGGARS CANYON GORGE';
-    if (frac < 0.78) return 'ARCH CANYON & JAG CRAG';
-    return 'DUNE SEA STRAIGHT';
+    if (frac < 0.095 || frac > 0.955) return 'MOS ESPA GRAND ARENA';
+    if (frac < 0.305) return 'MUSHROOM MESA & HOMESTEADS';
+    if (frac < 0.515) return 'BEGGARS CANYON GORGE';
+    if (frac < 0.700) return 'LAGUNA CRYSTAL CAVE';
+    if (frac < 0.775) return 'ARCH CANYON CLIFF JUMP';
+    return 'TATOOINE OPEN FLATS';
   }
 
   formatTime(sec: number): string {
@@ -1679,6 +2877,7 @@ export class TatooinePodraceMode {
   }
 
   getStatus(): PodraceStatus {
+    const pod = this.playerPod;
     const entries: {
       name: string;
       isPlayer: boolean;
@@ -1686,6 +2885,8 @@ export class TatooinePodraceMode {
       finished: boolean;
       finishTime: number;
       accent: string;
+      hpPct: number;
+      destroyed: boolean;
     }[] = [
       {
         name: 'ANAKIN (YOU)',
@@ -1694,6 +2895,8 @@ export class TatooinePodraceMode {
         finished: this.playerFinished,
         finishTime: this.playerFinishTime,
         accent: '#66ecff',
+        hpPct: pod ? Math.round(clamp(pod.integrity, 0, 100)) : 100,
+        destroyed: !!pod?.destroyed,
       },
     ];
 
@@ -1705,6 +2908,8 @@ export class TatooinePodraceMode {
         finished: r.finished,
         finishTime: r.finishTime,
         accent: r.accent,
+        hpPct: Math.round(clamp((r.hp / r.maxHp) * 100, 0, 100)),
+        destroyed: r.destroyed,
       });
     }
 
@@ -1727,6 +2932,8 @@ export class TatooinePodraceMode {
         finished: e.finished,
         finishTime: e.finishTime,
         accent: e.accent,
+        hpPct: e.hpPct,
+        destroyed: e.destroyed,
       };
     });
 
@@ -1745,6 +2952,7 @@ export class TatooinePodraceMode {
       finished: this.playerFinished,
       finishTime: this.playerFinishTime,
       standings,
+      inCave: this.caveBlend > 0.45,
     };
   }
 }

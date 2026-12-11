@@ -1212,22 +1212,22 @@ const PODRACER_MAX_TILT = 1.35; // ~77.3 deg dramatic Episode I: Racer sideways 
 
 const PODRACER_CFG: HoverConfig = {
   hoverHeight: 1.25,
-  normalTopSpeed: 76,
-  boostTopSpeed: 117,
-  normalAccel: 45,
-  boostAccel: 134,
-  brakeDecel: 58,
+  normalTopSpeed: 79,
+  boostTopSpeed: 122,
+  normalAccel: 46,
+  boostAccel: 136,
+  brakeDecel: 78,
   reverseTopSpeed: 16,
   reverseAccel: 24,
-  coastDrag: 0.32,
-  baseTurnRate: 2.32,
-  turnTaperSpeed: 84,
-  steerResponse: 13.5,
-  latGrip: 9.6,
-  carveLatGrip: 2.9,
-  carveTurnMult: 1.5,
-  maxBank: 0.46,
-  pitchAccelScale: 0.0032,
+  coastDrag: 0.34,
+  baseTurnRate: 2.38,
+  turnTaperSpeed: 54,
+  steerResponse: 13.8,
+  latGrip: 9.8,
+  carveLatGrip: 3.1,
+  carveTurnMult: 1.74,
+  maxBank: 0.48,
+  pitchAccelScale: 0.0034,
   boostDrain: 26,
   boostRegen: 36,
   heatRise: 0.34,
@@ -1250,6 +1250,88 @@ interface TurbineNacelle {
 }
 
 const BINDER_SEGS = 16;
+
+let _podWeatheredAlbedo: THREE.CanvasTexture | null = null;
+let _podWeatheredBump: THREE.CanvasTexture | null = null;
+
+function getPodWeatheredTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  if (_podWeatheredAlbedo && _podWeatheredBump) {
+    return { map: _podWeatheredAlbedo, bump: _podWeatheredBump };
+  }
+  const sz = 256;
+  const cA = document.createElement('canvas');
+  const cB = document.createElement('canvas');
+  cA.width = cA.height = sz;
+  cB.width = cB.height = sz;
+  const gA = cA.getContext('2d')!;
+  const gB = cB.getContext('2d')!;
+
+  gA.fillStyle = '#d4d8de';
+  gA.fillRect(0, 0, sz, sz);
+  gB.fillStyle = '#808080';
+  gB.fillRect(0, 0, sz, sz);
+
+  // Brushed metal micro-grain, desert sand scratches, and heat-soot gradient toward aft nozzle
+  let seed = 90421;
+  const rnd = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 1100; i++) {
+    const x = rnd() * sz;
+    const y = rnd() * sz;
+    const len = 4 + rnd() * 26;
+    const bright = rnd() > 0.45;
+    gA.fillStyle = bright ? 'rgba(255,255,255,0.12)' : 'rgba(38,32,28,0.16)';
+    gA.fillRect(x, y, 1.4, len);
+    gB.fillStyle = bright ? 'rgba(215,215,215,0.22)' : 'rgba(45,45,45,0.22)';
+    gB.fillRect(x, y, 1.4, len);
+  }
+
+  // Panel seam lines & rivet rows
+  gA.strokeStyle = 'rgba(24,26,32,0.52)';
+  gB.strokeStyle = 'rgba(24,24,24,0.85)';
+  gA.lineWidth = 1.6;
+  gB.lineWidth = 2.0;
+  for (const py of [52, 118, 186]) {
+    gA.beginPath(); gA.moveTo(0, py); gA.lineTo(sz, py); gA.stroke();
+    gB.beginPath(); gB.moveTo(0, py); gB.lineTo(sz, py); gB.stroke();
+    for (let rx = 8; rx < sz; rx += 16) {
+      gA.fillStyle = 'rgba(40,44,52,0.55)';
+      gA.fillRect(rx, py - 5, 2.2, 2.2);
+      gA.fillRect(rx, py + 3, 2.2, 2.2);
+      gB.fillStyle = '#d8d8d8';
+      gB.fillRect(rx, py - 5, 2.2, 2.2);
+      gB.fillRect(rx, py + 3, 2.2, 2.2);
+    }
+  }
+  for (const px of [64, 128, 192]) {
+    gA.beginPath(); gA.moveTo(px, 0); gA.lineTo(px, sz); gA.stroke();
+    gB.beginPath(); gB.moveTo(px, 0); gB.lineTo(px, sz); gB.stroke();
+  }
+
+  // Rear turbine exhaust soot darkening
+  const soot = gA.createLinearGradient(0, 0, 0, sz);
+  soot.addColorStop(0.0, 'rgba(20,16,14,0.48)');
+  soot.addColorStop(0.28, 'rgba(34,28,22,0.14)');
+  soot.addColorStop(0.75, 'rgba(255,248,236,0.0)');
+  soot.addColorStop(1.0, 'rgba(30,26,22,0.18)');
+  gA.fillStyle = soot;
+  gA.fillRect(0, 0, sz, sz);
+
+  const tA = new THREE.CanvasTexture(cA);
+  tA.wrapS = tA.wrapT = THREE.RepeatWrapping;
+  tA.colorSpace = THREE.SRGBColorSpace;
+  tA.anisotropy = 4;
+
+  const tB = new THREE.CanvasTexture(cB);
+  tB.wrapS = tB.wrapT = THREE.RepeatWrapping;
+  tB.anisotropy = 4;
+
+  _podWeatheredAlbedo = tA;
+  _podWeatheredBump = tB;
+  return { map: tA, bump: tB };
+}
 
 export class Podracer extends HoverBase {
   readonly kind = 'podracer' as const;
@@ -1284,8 +1366,8 @@ export class Podracer extends HoverBase {
   private readonly plasmaOuterMat: THREE.MeshBasicMaterial;
   private readonly plasmaCyanMat: THREE.MeshBasicMaterial;
   private readonly plasmaCoreMat: THREE.MeshBasicMaterial;
-  private readonly turbineHeatMat: THREE.MeshToonMaterial;
-  private readonly heatGaugeMat: THREE.MeshToonMaterial;
+  private readonly turbineHeatMat: THREE.MeshStandardMaterial;
+  private readonly heatGaugeMat: THREE.MeshStandardMaterial;
   private fanAngle = 0;
 
   // Episode I: Racer mouse steering / sideways tilt, overheat fire & destruction state
@@ -1301,192 +1383,320 @@ export class Podracer extends HoverBase {
   constructor(game: Game, x = 0, z = 0, yaw = 0, name = 'Podracer') {
     super(game, PODRACER_CFG, name);
 
-    // 2003 Clone Wars graphic color blocks: Cobalt / Gold / Charcoal / Crisp White
-    const cobaltM = toonMat(0x1e5cd4);
-    const goldM = toonMat(0xf2b62c);
-    const charcoalM = toonMat(0x1b2029);
-    const gunmetalM = toonMat(0x4a5362);
-    const whiteM = toonMat(0xeef2f7);
-    const seatM = toonMat(0x282326);
-    const cyanGlowM = toonMat(0x52eeff, { emissive: 0x18c4ff, emissiveIntensity: 1.3 });
-    const binderEmitterM = toonMat(0xff52f2, { emissive: 0xd91eff, emissiveIntensity: 1.8 });
-    const glassM = toonMat(0x204668, { transparent: true, opacity: 0.55 });
+    // Realistic weathered PBR materials (brushed titanium, sand-abraded racing enamel, exposed oily mechanical steel)
+    const { map: hullMap, bump: hullBump } = getPodWeatheredTextures();
+    const paintBlueM = new THREE.MeshStandardMaterial({
+      color: 0x2b5d9e,
+      map: hullMap,
+      bumpMap: hullBump,
+      bumpScale: 0.018,
+      roughness: 0.42,
+      metalness: 0.56,
+    });
+    const paintAmberM = new THREE.MeshStandardMaterial({
+      color: 0xd48b28,
+      map: hullMap,
+      bumpMap: hullBump,
+      bumpScale: 0.016,
+      roughness: 0.44,
+      metalness: 0.52,
+    });
+    const brushedSteelM = new THREE.MeshStandardMaterial({
+      color: 0xaab4c0,
+      map: hullMap,
+      bumpMap: hullBump,
+      bumpScale: 0.015,
+      roughness: 0.34,
+      metalness: 0.84,
+    });
+    const darkMechM = new THREE.MeshStandardMaterial({
+      color: 0x23272e,
+      bumpMap: hullBump,
+      bumpScale: 0.022,
+      roughness: 0.48,
+      metalness: 0.82,
+    });
+    const scorchedNozzleM = new THREE.MeshStandardMaterial({
+      color: 0x1a1c22,
+      bumpMap: hullBump,
+      bumpScale: 0.02,
+      roughness: 0.54,
+      metalness: 0.86,
+    });
+    const copperPipeM = new THREE.MeshStandardMaterial({
+      color: 0x9b6b43,
+      roughness: 0.38,
+      metalness: 0.84,
+    });
+    const decalCreamM = new THREE.MeshStandardMaterial({
+      color: 0xe4ddd0,
+      map: hullMap,
+      roughness: 0.52,
+      metalness: 0.22,
+    });
+    const leatherSeatM = new THREE.MeshStandardMaterial({
+      color: 0x2b201a,
+      roughness: 0.78,
+      metalness: 0.08,
+    });
+    const binderHousingM = new THREE.MeshStandardMaterial({
+      color: 0x9d6cd8,
+      roughness: 0.34,
+      metalness: 0.72,
+      emissive: 0x6a28b8,
+      emissiveIntensity: 0.55,
+    });
+    const binderEmitterM = new THREE.MeshStandardMaterial({
+      color: 0xff86fa,
+      roughness: 0.18,
+      metalness: 0.2,
+      emissive: 0xe62eff,
+      emissiveIntensity: 2.2,
+    });
+    const glassM = new THREE.MeshStandardMaterial({
+      color: 0x1b2e3d,
+      roughness: 0.12,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.56,
+    });
 
-    this.turbineHeatMat = toonMat(0x46e6ff, { emissive: 0x1aaeff, emissiveIntensity: 1.35 });
-    this.heatGaugeMat = toonMat(0x3ce8ff, { emissive: 0x18b8ff, emissiveIntensity: 1.2 });
+    this.turbineHeatMat = new THREE.MeshStandardMaterial({
+      color: 0xff9e40,
+      roughness: 0.25,
+      metalness: 0.4,
+      emissive: 0xff6a18,
+      emissiveIntensity: 1.5,
+    });
+    this.heatGaugeMat = new THREE.MeshStandardMaterial({
+      color: 0x3ce8ff,
+      roughness: 0.22,
+      metalness: 0.2,
+      emissive: 0x18b8ff,
+      emissiveIntensity: 1.35,
+    });
 
     this.plasmaOuterMat = new THREE.MeshBasicMaterial({
-      color: 0xff7b1c,
+      color: 0xff7824,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.68,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
     this.plasmaCyanMat = new THREE.MeshBasicMaterial({
-      color: 0x28e8ff,
+      color: 0xffbe64,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.82,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
     this.plasmaCoreMat = new THREE.MeshBasicMaterial({
-      color: 0xf4ffff,
+      color: 0xfff8ea,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.96,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
 
-    // ---- Two Massive Front Turbine Nacelles (x = ±1.75, z = +3.8; spans z = +2.1 .. +5.4) ----
+    // ---- Two Massive Realistic Mechanical Front Turbine Nacelles (x = +/-1.75, z = +3.8) ----
     const buildNacelle = (side: 1 | -1): TurbineNacelle => {
       const root = new THREE.Group();
       root.position.set(side * 1.75, 0.14, 3.8);
 
-      // Main octagonal engine drum (3.0 m core)
-      const barrel = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.6, 0.52, 2.75, 8).rotateX(Math.PI / 2),
-        cobaltM,
+      // Inner exposed dark gunmetal mechanical compressor drum + cooling ribs
+      const coreBlock = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.55, 0.49, 2.92, 24).rotateX(Math.PI / 2),
+        darkMechM,
       );
-      barrel.position.z = -0.05;
-      addInkOutline(barrel, 1.036);
+      coreBlock.position.z = -0.06;
+      root.add(coreBlock);
 
-      // Gold armored forward cowling band & flared intake lip
-      const goldBand = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.67, 0.61, 0.62, 8).rotateX(Math.PI / 2),
-        goldM,
-      );
-      goldBand.position.z = 1.02;
-      addInkOutline(goldBand, 1.036);
-
-      const intakeFlare = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.76, 0.67, 0.44, 8, 1, true).rotateX(Math.PI / 2),
-        cobaltM,
-      );
-      intakeFlare.position.z = 1.44;
-
-      const intakeRim = new THREE.Mesh(
-        new THREE.TorusGeometry(0.73, 0.055, 6, 8),
-        goldM,
-      );
-      intakeRim.position.z = 1.62;
-
-      const throatDark = new THREE.Mesh(
-        new THREE.CircleGeometry(0.66, 8),
-        new THREE.MeshBasicMaterial({ color: 0x0b0e14 }),
-      );
-      throatDark.position.z = 1.24;
-
-      // Dorsal & ventral charcoal mechanical supercharger ridges
-      const topRidge = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 2.2), charcoalM);
-      topRidge.position.set(0, 0.58, -0.1);
-      addInkOutline(topRidge, 1.04);
-
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.04, 1.95), whiteM);
-      stripe.position.set(0, 0.69, -0.08);
-
-      // Spinning turbine fan ring + central gold spinner cone
-      const fan = new THREE.Group();
-      fan.position.z = 1.34;
-      const spinner = new THREE.Mesh(
-        new THREE.ConeGeometry(0.2, 0.48, 8).rotateX(Math.PI / 2),
-        goldM,
-      );
-      spinner.position.z = 0.14;
-      fan.add(spinner);
-      for (let b = 0; b < 8; b++) {
-        const ang = (b / 8) * Math.PI * 2;
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.46, 0.03), whiteM);
-        blade.position.set(Math.cos(ang) * 0.39, Math.sin(ang) * 0.39, 0);
-        blade.rotation.z = ang + Math.PI / 2;
-        blade.rotation.y = 0.38;
-        fan.add(blade);
+      for (const rz of [-0.95, -0.52, -0.1, 0.34]) {
+        const compRing = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.585, 0.585, 0.11, 24).rotateX(Math.PI / 2),
+          brushedSteelM,
+        );
+        compRing.position.z = rz;
+        root.add(compRing);
       }
 
-      // Three bold angular radiator / airbrake fins (cobalt/gold/charcoal color blocks)
+      // Sculpted partial outer painted aerodynamic cowling shells (leaving inner mechanical engine block exposed!)
+      const outerShell = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.635, 0.57, 2.15, 20, 1, true, side > 0 ? -0.35 : Math.PI - 0.85, Math.PI * 1.2)
+          .rotateX(Math.PI / 2),
+        paintBlueM,
+      );
+      outerShell.position.z = 0.22;
+      outerShell.material = paintBlueM;
+
+      // Forward tapered metallic nose cowl & heavy machined intake lip
+      const noseCowl = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.71, 0.635, 0.68, 24).rotateX(Math.PI / 2),
+        paintAmberM,
+      );
+      noseCowl.position.z = 1.08;
+
+      const intakeShroud = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.78, 0.71, 0.42, 24, 1, true).rotateX(Math.PI / 2),
+        brushedSteelM,
+      );
+      intakeShroud.position.z = 1.5;
+
+      const intakeLip = new THREE.Mesh(
+        new THREE.TorusGeometry(0.76, 0.048, 10, 24),
+        brushedSteelM,
+      );
+      intakeLip.position.z = 1.69;
+
+      const throatDark = new THREE.Mesh(
+        new THREE.CircleGeometry(0.69, 20),
+        new THREE.MeshBasicMaterial({ color: 0x07090d }),
+      );
+      throatDark.position.z = 1.28;
+
+      // Exposed dorsal & inboard mechanical supercharger cylinders, manifolds & external fuel conduits
+      const manifoldTop = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.22, 1.85), darkMechM);
+      manifoldTop.position.set(0, 0.58, -0.18);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.035, 1.55), decalCreamM);
+      stripe.position.set(side * 0.12, 0.65, 0.35);
+      root.add(outerShell, noseCowl, intakeShroud, intakeLip, throatDark, manifoldTop, stripe);
+
+      for (let p = 0; p < 4; p++) {
+        const cylHead = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.26, 10), brushedSteelM);
+        cylHead.position.set(-side * 0.26, 0.56, 0.42 - p * 0.36);
+        cylHead.rotation.z = side * 0.48;
+        root.add(cylHead);
+      }
+      for (const py of [0.34, -0.32]) {
+        const fuelPipe = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.036, 0.036, 2.28, 8).rotateX(Math.PI / 2),
+          copperPipeM,
+        );
+        fuelPipe.position.set(-side * 0.54, py, -0.2);
+        root.add(fuelPipe);
+      }
+
+      // 14-blade machined titanium turbofan rotor + central steel spinner cone
+      const fan = new THREE.Group();
+      fan.position.z = 1.38;
+      const spinner = new THREE.Mesh(
+        new THREE.ConeGeometry(0.21, 0.52, 16).rotateX(Math.PI / 2),
+        brushedSteelM,
+      );
+      spinner.position.z = 0.16;
+      fan.add(spinner);
+      for (let b = 0; b < 14; b++) {
+        const ang = (b / 14) * Math.PI * 2;
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.49, 0.024), brushedSteelM);
+        blade.position.set(Math.cos(ang) * 0.41, Math.sin(ang) * 0.41, 0);
+        blade.rotation.z = ang + Math.PI / 2;
+        blade.rotation.y = 0.42;
+        fan.add(blade);
+      }
+      root.add(fan);
+
+      // 3 articulated Radon-Ulzer airbrake / radiator vanes with hydraulic actuator struts
       const radFlaps: THREE.Group[] = [];
-      const finAngles = [side * 0.55, side * 1.57, side * 2.45];
+      const finAngles = [side * 0.48, side * 1.54, side * 2.52];
       for (let fi = 0; fi < finAngles.length; fi++) {
         const a = finAngles[fi];
         const finPivot = new THREE.Group();
-        finPivot.position.set(Math.sin(a) * 0.64, Math.cos(a) * 0.64, 0.72);
+        finPivot.position.set(Math.sin(a) * 0.67, Math.cos(a) * 0.67, 0.92);
         finPivot.rotation.z = -a;
 
         const finPlate = new THREE.Mesh(
-          new THREE.BoxGeometry(0.07, 0.52, 1.18),
-          fi === 1 ? goldM : cobaltM,
+          new THREE.BoxGeometry(0.055, 0.56, 1.34),
+          fi === 1 ? paintAmberM : paintBlueM,
         );
-        finPlate.position.set(0, 0.24, -0.28);
-        addInkOutline(finPlate, 1.045);
+        finPlate.position.set(0, 0.25, -0.36);
 
-        const finTip = new THREE.Mesh(
-          new THREE.BoxGeometry(0.08, 0.13, 1.06),
-          fi === 1 ? cobaltM : goldM,
+        const finLeading = new THREE.Mesh(
+          new THREE.BoxGeometry(0.064, 0.09, 1.28),
+          brushedSteelM,
         );
-        finTip.position.set(0, 0.46, -0.26);
+        finLeading.position.set(0, 0.51, -0.35);
 
-        const finGrille = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.26, 0.72), charcoalM);
-        finGrille.position.set(0, 0.18, -0.34);
+        const actuator = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.025, 0.03, 0.42, 8),
+          brushedSteelM,
+        );
+        actuator.position.set(0, 0.08, -0.62);
+        actuator.rotation.x = 0.45;
 
-        finPivot.add(finPlate, finTip, finGrille);
+        finPivot.add(finPlate, finLeading, actuator);
         root.add(finPivot);
         radFlaps.push(finPivot);
       }
 
-      // Inboard energy-binder emitter boom reaching to z_world = +5.1 (z_local = +1.30)
-      const prongArm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.92), charcoalM);
-      prongArm.position.set(-side * 0.5, 0.0, 1.02);
-      prongArm.rotation.y = -side * 0.24;
-
-      const emitterPod = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.11, 0.14, 0.32, 8).rotateZ(Math.PI / 2),
-        gunmetalM,
+      // Realistic inboard circular violet-steel electromagnetic energy-binder coupling coil (Reference Images 3 & 4)
+      const binderMount = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 0.54), darkMechM);
+      binderMount.position.set(-side * 0.56, 0.0, 1.16);
+      const coilDrum = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.27, 0.31, 0.22, 18).rotateZ(Math.PI / 2),
+        binderHousingM,
       );
-      emitterPod.position.set(-side * 0.64, 0.0, 1.3);
-
-      const emitterOrb = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), binderEmitterM);
-      emitterOrb.position.set(-side * 0.78, 0.0, 1.3);
+      coilDrum.position.set(-side * 0.70, 0.0, 1.24);
+      const coilRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.23, 0.042, 8, 18).rotateY(Math.PI / 2),
+        brushedSteelM,
+      );
+      coilRing.position.set(-side * 0.80, 0.0, 1.24);
+      const emitterDisc = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.15, 0.15, 0.06, 14).rotateZ(Math.PI / 2),
+        binderEmitterM,
+      );
+      emitterDisc.position.set(-side * 0.81, 0.0, 1.24);
 
       const binderTip = new THREE.Object3D();
-      binderTip.position.set(-side * 0.82, 0.0, 1.3); // world: x ≈ ±0.93, z = +5.1
+      binderTip.position.set(-side * 0.84, 0.0, 1.24);
 
-      // Aft inboard tether cable hitch pylon
-      const hitchPylon = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.36), charcoalM);
+      // Aft inboard steel tether-cable hitch yoke
+      const hitchPylon = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.42), darkMechM);
       hitchPylon.position.set(-side * 0.44, -0.14, -1.24);
-      const hitchCoil = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), cyanGlowM);
-      hitchCoil.position.set(-side * 0.54, -0.14, -1.36);
-      const cableHitch = new THREE.Object3D();
-      cableHitch.position.set(-side * 0.54, -0.14, -1.36);
-
-      // Rear afterburner nozzle & huge roaring cyan-orange plasma exhaust cone
-      const exhaustCan = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.5, 0.44, 0.46, 8).rotateX(Math.PI / 2),
-        charcoalM,
+      const hitchShackle = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.075, 0.075, 0.18, 10).rotateX(Math.PI / 2),
+        brushedSteelM,
       );
-      exhaustCan.position.z = -1.52;
-      addInkOutline(exhaustCan, 1.04);
+      hitchShackle.position.set(-side * 0.54, -0.14, -1.38);
+      const cableHitch = new THREE.Object3D();
+      cableHitch.position.set(-side * 0.54, -0.14, -1.38);
+
+      // 12-petal heat-scorched titanium afterburner nozzle + incandescent combustion core
+      const exhaustShroud = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.51, 0.43, 0.58, 16).rotateX(Math.PI / 2),
+        scorchedNozzleM,
+      );
+      exhaustShroud.position.z = -1.56;
+      for (let p = 0; p < 12; p++) {
+        const pa = (p / 12) * Math.PI * 2;
+        const petal = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.032, 0.48), darkMechM);
+        petal.position.set(Math.cos(pa) * 0.45, Math.sin(pa) * 0.45, -1.62);
+        petal.rotation.z = pa + Math.PI / 2;
+        root.add(petal);
+      }
 
       const heatRing = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.41, 0.45, 0.18, 8).rotateX(Math.PI / 2),
+        new THREE.CylinderGeometry(0.39, 0.43, 0.18, 16).rotateX(Math.PI / 2),
         this.turbineHeatMat,
       );
-      heatRing.position.z = -1.72;
+      heatRing.position.z = -1.78;
 
       const plume = new THREE.Group();
-      plume.position.set(0, 0, -1.75);
-      const outerG = new THREE.ConeGeometry(0.46, 2.45, 12, 1, true)
-        .translate(0, 1.225, 0)
+      plume.position.set(0, 0, -1.82);
+      const outerG = new THREE.ConeGeometry(0.45, 2.75, 14, 1, true)
+        .translate(0, 1.375, 0)
         .rotateX(-Math.PI / 2);
-      const cyanG = new THREE.ConeGeometry(0.31, 1.95, 10, 1, true)
-        .translate(0, 0.975, 0)
+      const midG = new THREE.ConeGeometry(0.30, 2.05, 12, 1, true)
+        .translate(0, 1.025, 0)
         .rotateX(-Math.PI / 2);
-      const coreG = new THREE.ConeGeometry(0.17, 1.3, 8)
-        .translate(0, 0.65, 0)
+      const coreG = new THREE.ConeGeometry(0.17, 1.25, 10)
+        .translate(0, 0.625, 0)
         .rotateX(-Math.PI / 2);
 
       const mOuter = new THREE.Mesh(outerG, this.plasmaOuterMat);
-      const mCyan = new THREE.Mesh(cyanG, this.plasmaCyanMat);
+      const mCyan = new THREE.Mesh(midG, this.plasmaCyanMat);
       const mCore = new THREE.Mesh(coreG, this.plasmaCoreMat);
       mOuter.userData.noShadow = true;
       mCyan.userData.noShadow = true;
@@ -1494,25 +1704,18 @@ export class Podracer extends HoverBase {
       plume.add(mOuter, mCyan, mCore);
 
       const exhaustOrigin = new THREE.Object3D();
-      exhaustOrigin.position.set(0, 0, -1.85);
+      exhaustOrigin.position.set(0, 0, -1.9);
 
       root.add(
-        barrel,
-        goldBand,
-        intakeFlare,
-        intakeRim,
-        throatDark,
-        topRidge,
-        stripe,
-        fan,
-        prongArm,
-        emitterPod,
-        emitterOrb,
+        binderMount,
+        coilDrum,
+        coilRing,
+        emitterDisc,
         binderTip,
         hitchPylon,
-        hitchCoil,
+        hitchShackle,
         cableHitch,
-        exhaustCan,
+        exhaustShroud,
         heatRing,
         plume,
         exhaustOrigin,
@@ -1524,7 +1727,7 @@ export class Podracer extends HoverBase {
 
     this.nacelles = [buildNacelle(1), buildNacelle(-1)];
 
-    // ---- Crackling Magenta/Violet Energy Binders (snapping at z = +5.1) ----
+    // ---- Crackling Violet-Magenta Plasma Energy Binders (Reference Images 3, 4 & 5) ----
     const makeArcLine = (arr: Float32Array, color: number, opacity: number) => {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
@@ -1539,118 +1742,130 @@ export class Podracer extends HoverBase {
       line.frustumCulled = false;
       return line;
     };
-    this.binderArcA = makeArcLine(this.binderArcPosA, 0xff42fa, 0.96);
-    this.binderArcB = makeArcLine(this.binderArcPosB, 0x9b4dff, 0.82);
+    this.binderArcA = makeArcLine(this.binderArcPosA, 0xff68fa, 0.96);
+    this.binderArcB = makeArcLine(this.binderArcPosB, 0xb65cff, 0.84);
 
     this.binderHaloMat = new THREE.MeshBasicMaterial({
-      color: 0xd926ff,
+      color: 0xd838ff,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.46,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     this.binderCoreMat = new THREE.MeshBasicMaterial({
-      color: 0xffc8ff,
+      color: 0xffe0ff,
       transparent: true,
       opacity: 0.92,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const beamHalo = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 1, 8), this.binderHaloMat);
-    const beamCore = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1, 6), this.binderCoreMat);
+    const beamHalo = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 1, 10), this.binderHaloMat);
+    const beamCore = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 1, 8), this.binderCoreMat);
     beamHalo.userData.noShadow = true;
     beamCore.userData.noShadow = true;
     this.binderBeam.add(beamHalo, beamCore);
     this.chassis.add(this.binderBeam, this.binderArcA, this.binderArcB);
 
-    // ---- Two Taut Glowing Steel / Energy Tether Cables ----
-    const cableSteelM = toonMat(0x6e7b8f);
-    const cableGlowM = new THREE.MeshBasicMaterial({
-      color: 0x4ae8ff,
-      transparent: true,
-      opacity: 0.52,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
+    // ---- Two Taut Braided Brushed-Steel Control Cables ----
     const makeCable = () => {
       const g = new THREE.Group();
-      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 1, 6), cableSteelM);
-      const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 1, 6), cableGlowM);
-      glow.userData.noShadow = true;
-      g.add(core, glow);
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 1, 8), brushedSteelM);
+      const secCable = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 6), darkMechM);
+      secCable.position.y = -0.022;
+      g.add(core, secCable);
       this.chassis.add(g);
       return g;
     };
     this.cables = [makeCable(), makeCable()];
 
-    // ---- Low-Slung Open Angular Cockpit Pod (centered around z = -2.2, spans -0.9 .. -4.1) ----
+    // ---- Realistic Mechanical Multi-Pod Racing Cockpit (centered around z = -2.2) ----
     this.podGroup.position.set(0, 0, -2.2);
 
-    // Main sculpted hull tub + sharp angular prow
-    const podHull = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.42, 2.25), cobaltM);
+    // Sculpted rounded monocoque center fuselage + tapered aerodynamic prow + twin flanking repulsor pods
+    const podHull = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.46, 0.52, 2.35, 18).rotateX(Math.PI / 2),
+      paintBlueM,
+    );
+    podHull.scale.set(1.08, 0.68, 1.0);
     podHull.position.set(0, -0.04, -0.1);
-    addInkOutline(podHull, 1.038);
 
-    const podProw = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.3, 0.95), goldM);
-    podProw.position.set(0, -0.02, 1.12);
-    podProw.rotation.x = 0.14;
-    addInkOutline(podProw, 1.04);
+    const podProw = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.44, 1.15, 16).rotateX(Math.PI / 2),
+      paintAmberM,
+    );
+    podProw.scale.set(1.05, 0.66, 1.0);
+    podProw.position.set(0, -0.04, 1.24);
 
-    const prowStripe = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.04, 1.55), whiteM);
-    prowStripe.position.set(0, 0.16, 0.85);
-    prowStripe.rotation.x = 0.1;
+    const prowNoseCap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.18, 14, 10),
+      brushedSteelM,
+    );
+    prowNoseCap.scale.set(1.0, 0.68, 1.35);
+    prowNoseCap.position.set(0, -0.04, 1.8);
 
-    const podBelly = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.12, 2.35), charcoalM);
-    podBelly.position.set(0, -0.28, -0.05);
+    const prowStripe = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.03, 1.65), decalCreamM);
+    prowStripe.position.set(0, 0.17, 0.72);
+    prowStripe.rotation.x = 0.07;
 
-    const bellyRepulsor = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.035, 1.4), cyanGlowM);
-    bellyRepulsor.position.set(0, -0.345, -0.1);
+    const podBelly = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.12, 2.35), darkMechM);
+    podBelly.position.set(0, -0.27, -0.08);
 
-    // Open cockpit tub, high-backed bucket seat, wind screen & steering/telemetry console
-    const cockpitWell = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.22, 1.18), charcoalM);
-    cockpitWell.position.set(0, 0.12, -0.12);
+    // Open cockpit tub, leather racing bucket seat, curved polycarbonate windscreen & telemetry dash
+    const cockpitWell = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.24, 1.18), darkMechM);
+    cockpitWell.position.set(0, 0.11, -0.12);
 
-    const windScreen = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.24, 0.05), glassM);
-    windScreen.position.set(0, 0.31, 0.48);
-    windScreen.rotation.x = -0.52;
+    const windScreen = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.36, 0.40, 0.34, 14, 1, true, -Math.PI * 0.42, Math.PI * 0.84),
+      glassM,
+    );
+    windScreen.position.set(0, 0.30, 0.42);
+    windScreen.rotation.x = -0.38;
 
-    const consoleBox = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.22, 0.32), charcoalM);
+    const consoleBox = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.22, 0.34), darkMechM);
     consoleBox.position.set(0, 0.22, 0.36);
     consoleBox.rotation.x = -0.24;
 
-    const holoGauge = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.11, 0.04), this.heatGaugeMat);
+    const holoGauge = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, 0.035), this.heatGaugeMat);
     holoGauge.position.set(0, 0.31, 0.22);
     holoGauge.rotation.x = -0.45;
 
-    const seatCushion = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.46), seatM);
+    const seatCushion = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.46), leatherSeatM);
     seatCushion.position.set(0, 0.02, -0.28);
 
-    const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.56, 0.13), seatM);
+    const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.56, 0.13), leatherSeatM);
     seatBack.position.set(0, 0.3, -0.52);
     seatBack.rotation.x = -0.18;
 
-    const headrest = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 0.12), goldM);
-    headrest.position.set(0, 0.62, -0.58);
+    const headrest = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.12), leatherSeatM);
+    headrest.position.set(0, 0.61, -0.58);
     headrest.rotation.x = -0.18;
 
-    // Rear tail taper, swept stabilizer fins & trim thruster
-    const tailCone = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.32, 0.92), cobaltM);
-    tailCone.position.set(0, 0.04, -1.42);
-    tailCone.rotation.x = -0.08;
-    addInkOutline(tailCone, 1.04);
+    // Tubular steel roll-hoop behind pilot headrest + rear repulsor exhaust cone
+    const rollHoop = new THREE.Mesh(
+      new THREE.TorusGeometry(0.30, 0.032, 8, 16, Math.PI),
+      brushedSteelM,
+    );
+    rollHoop.position.set(0, 0.44, -0.64);
+
+    const tailCone = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.42, 0.96, 16).rotateX(-Math.PI / 2),
+      paintBlueM,
+    );
+    tailCone.scale.set(1.04, 0.72, 1.0);
+    tailCone.position.set(0, 0.02, -1.46);
 
     const tailVent = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.14, 0.17, 0.2, 8).rotateX(Math.PI / 2),
-      cyanGlowM,
+      new THREE.CylinderGeometry(0.15, 0.19, 0.22, 14).rotateX(Math.PI / 2),
+      scorchedNozzleM,
     );
-    tailVent.position.set(0, 0.04, -1.88);
+    tailVent.position.set(0, 0.02, -1.94);
 
     this.podGroup.add(
       podHull,
       podProw,
+      prowNoseCap,
       prowStripe,
       podBelly,
-      bellyRepulsor,
       cockpitWell,
       windScreen,
       consoleBox,
@@ -1658,42 +1873,75 @@ export class Podracer extends HoverBase {
       seatCushion,
       seatBack,
       headrest,
+      rollHoop,
       tailCone,
       tailVent,
     );
 
     for (const side of [1, -1]) {
-      // Cockpit side coaming sills
-      const sill = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.18, 1.24), whiteM);
-      sill.position.set(side * 0.45, 0.22, -0.12);
+      // Flanking cylindrical auxiliary repulsor/fuel pods (Reference Image 5 architecture!)
+      const sidePod = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.23, 0.21, 1.52, 16).rotateX(Math.PI / 2),
+        paintAmberM,
+      );
+      sidePod.position.set(side * 0.68, -0.06, -0.32);
 
-      // Forward cable-anchor outrigger booms (z_pod = +1.15 -> z_world = -1.05)
-      const boom = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.72), charcoalM);
-      boom.position.set(side * 0.48, 0.02, 0.92);
-      boom.rotation.y = side * 0.24;
+      const sidePodRim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.22, 0.028, 8, 16),
+        brushedSteelM,
+      );
+      sidePodRim.position.set(side * 0.68, -0.06, 0.44);
+
+      const sidePodIntake = new THREE.Mesh(
+        new THREE.CircleGeometry(0.20, 14),
+        darkMechM,
+      );
+      sidePodIntake.position.set(side * 0.68, -0.06, 0.445);
+
+      const sidePodNozzle = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.14, 0.22, 14).rotateX(Math.PI / 2),
+        scorchedNozzleM,
+      );
+      sidePodNozzle.position.set(side * 0.68, -0.06, -1.14);
+
+      const crossStrut = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.036, 0.036, 0.42, 8).rotateZ(Math.PI / 2),
+        darkMechM,
+      );
+      crossStrut.position.set(side * 0.50, -0.04, -0.25);
+
+      // Cockpit brushed-metal side coaming rails & tubular steel Y-yoke cable booms
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 1.2), brushedSteelM);
+      sill.position.set(side * 0.43, 0.21, -0.12);
+
+      const boom = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.042, 0.052, 0.96, 10).rotateX(Math.PI / 2),
+        darkMechM,
+      );
+      boom.position.set(side * 0.46, 0.02, 0.84);
+      boom.rotation.y = side * 0.22;
 
       const tensionCoil = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.08, 0.08, 0.18, 8).rotateX(Math.PI / 2),
-        cyanGlowM,
+        new THREE.CylinderGeometry(0.075, 0.075, 0.22, 12).rotateX(Math.PI / 2),
+        brushedSteelM,
       );
-      tensionCoil.position.set(side * 0.58, 0.02, 1.22);
+      tensionCoil.position.set(side * 0.58, 0.02, 1.24);
 
-      // Swept angular rear dorsal & horizontal stabilizer fins (reaching z_pod = -1.9 -> z_world = -4.1)
-      const dorsalStab = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.52, 0.78), cobaltM);
-      dorsalStab.position.set(side * 0.34, 0.36, -1.52);
-      dorsalStab.rotation.set(-0.26, 0, side * -0.34);
-      addInkOutline(dorsalStab, 1.05);
+      const dorsalStab = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.44, 0.72), paintBlueM);
+      dorsalStab.position.set(side * 0.34, 0.34, -1.48);
+      dorsalStab.rotation.set(-0.26, 0, side * -0.32);
 
-      const stabTip = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.14, 0.68), goldM);
-      stabTip.position.set(side * 0.43, 0.56, -1.56);
-      stabTip.rotation.set(-0.26, 0, side * -0.34);
-
-      const horizWinglet = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.055, 0.54), goldM);
-      horizWinglet.position.set(side * 0.62, 0.02, -1.38);
-      horizWinglet.rotation.set(0, side * -0.25, side * 0.12);
-      addInkOutline(horizWinglet, 1.05);
-
-      this.podGroup.add(sill, boom, tensionCoil, dorsalStab, stabTip, horizWinglet);
+      this.podGroup.add(
+        sidePod,
+        sidePodRim,
+        sidePodIntake,
+        sidePodNozzle,
+        crossStrut,
+        sill,
+        boom,
+        tensionCoil,
+        dorsalStab,
+      );
     }
 
     this.podHitchL.position.set(0.58, 0.02, 1.26);
@@ -1703,11 +1951,11 @@ export class Podracer extends HoverBase {
     // ---- Dual Cockpit Throttle Levers (leverL at +X, leverR at -X) ----
     const buildThrottleLever = (side: 1 | -1, pivot: THREE.Group, gripAnchor: THREE.Object3D) => {
       pivot.position.set(side * 0.23, 0.14, 0.16);
-      const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.24, 0.035), gunmetalM);
+      const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.24, 0.032), brushedSteelM);
       stalk.position.set(0, 0.11, 0);
       const tGrip = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.024, 0.024, 0.12, 8).rotateZ(Math.PI / 2),
-        goldM,
+        new THREE.CylinderGeometry(0.024, 0.024, 0.12, 10).rotateZ(Math.PI / 2),
+        darkMechM,
       );
       tGrip.position.set(0, 0.23, 0);
       gripAnchor.position.set(0, 0.23, 0);
@@ -1993,7 +2241,15 @@ export class Podracer extends HoverBase {
     }
   }
 
-  private destroyPodracer(): void {
+  applyCollisionDamage(dmg: number, reason = 'Hull integrity critical'): void {
+    if (this.destroyed || dmg <= 0) return;
+    this.integrity = Math.max(0, this.integrity - dmg);
+    if (this.integrity <= 0) {
+      this.destroyPodracer(reason);
+    }
+  }
+
+  private destroyPodracer(reason = 'Overheated engines'): void {
     this.group.updateMatrixWorld(true);
     for (const nac of this.nacelles) {
       nac.root.getWorldPosition(_vA);
@@ -2017,7 +2273,7 @@ export class Podracer extends HoverBase {
     this.game.audio.explosion();
     this.game.cam.shake(0.85);
     this.game.input.rumble(450, 0.9, 1.0);
-    this.game.hud.toast('PODRACER DESTROYED! Overheated engines - respawning...', '#ff4848');
+    this.game.hud.toast(`PODRACER WRECKED! ${reason} - respawning...`, '#ff4848');
   }
 
   private syncChassisPose(t: number): void {
@@ -2082,34 +2338,34 @@ export class Podracer extends HoverBase {
 
     // Heat / fire / repair color glow on turbine rings & cockpit telemetry gauge
     const heatT = clamp(this.heat, 0, 1);
-    let ringHex = 0x3ce8ff;
+    let ringHex = 0xffad58;
     if (this.onFire) {
       ringHex = Math.sin(t * 32) > 0 ? 0xff2810 : 0xff7a18;
     } else if (heatT > 0.65) {
-      ringHex = 0xff6e20;
-    } else if (heatT > 0.42) {
-      ringHex = 0xffae28;
+      ringHex = 0xff5a18;
+    } else if (heatT > 0.38) {
+      ringHex = 0xff8828;
     }
     this.turbineHeatMat.color.setHex(ringHex);
     this.turbineHeatMat.emissive.setHex(ringHex);
-    this.turbineHeatMat.emissiveIntensity = this.onFire ? 3.2 : 1.2 + heatT * 2.0;
+    this.turbineHeatMat.emissiveIntensity = this.onFire ? 3.2 : 1.55 + heatT * 1.8;
 
     const gaugeHex = this.repairing ? 0x50f0ff : ringHex;
     this.heatGaugeMat.color.setHex(gaugeHex);
     this.heatGaugeMat.emissive.setHex(gaugeHex);
     this.heatGaugeMat.emissiveIntensity = this.repairing ? 2.2 : this.onFire ? 3.0 : 1.2 + heatT * 1.6;
 
-    // Fiery white-cyan boost exhaust cones (shifting fiery red-orange if engines are on fire)
+    // Realistic fiery white-amber jet exhaust cones (intensifying to scorching blue-white plasma on full boost)
     if (this.onFire) {
       this.plasmaOuterMat.color.setHex(0xff3410);
-      this.plasmaCyanMat.color.setHex(0xffa838);
-      this.plasmaCoreMat.color.setHex(0xfff4d0);
+      this.plasmaCyanMat.color.setHex(0xffa030);
+      this.plasmaCoreMat.color.setHex(0xfff2cc);
     } else {
-      _cPlumeA.setHex(0xff7b1c).lerp(_cPlumeB.setHex(0x5ef6ff), this.boostVis);
+      _cPlumeA.setHex(0xff741c).lerp(_cPlumeB.setHex(0xffa84c), this.boostVis);
       this.plasmaOuterMat.color.copy(_cPlumeA);
-      _cPlumeA.setHex(0x28e8ff).lerp(_cPlumeB.setHex(0xd6ffff), this.boostVis);
+      _cPlumeA.setHex(0xffc66e).lerp(_cPlumeB.setHex(0xa8f2ff), this.boostVis);
       this.plasmaCyanMat.color.copy(_cPlumeA);
-      this.plasmaCoreMat.color.setHex(this.boostVis > 0.25 ? 0xffffff : 0xf4ffff);
+      this.plasmaCoreMat.color.setHex(this.boostVis > 0.25 ? 0xffffff : 0xfff8ea);
     }
 
     // Independent bobbing, differential surge, terrain contour & sway on the two front engines (in chassis space)
