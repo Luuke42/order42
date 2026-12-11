@@ -373,6 +373,11 @@ const _v5 = new THREE.Vector3();
 const _v6 = new THREE.Vector3();
 const _v7 = new THREE.Vector3();
 const _push = new THREE.Vector3();
+const _avoidAccum = new THREE.Vector3();
+const _avoidPush = new THREE.Vector3();
+const _avoidNorm = new THREE.Vector3();
+const _avoidTan = new THREE.Vector3();
+const _avoidEscape = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _m4 = new THREE.Matrix4();
@@ -1174,6 +1179,10 @@ interface AssaultCollider {
   yaw?: number;
   era?: AssaultEra;
   aliveCheck?: () => boolean;
+  lockNegY?: boolean;
+  lockPosY?: boolean;
+  lockNegZ?: boolean;
+  lockPosZ?: boolean;
 }
 
 type FighterAIState = 'engage' | 'attack_run' | 'break_off' | 'evade' | 'reposition';
@@ -2036,7 +2045,7 @@ export class StarshipAssaultMode {
     }
 
     // 2. Map structure / hull splash hits
-    if (this.shipCollision(to, 0.9)) {
+    if (this.sampleColliderPush(to.x, to.y, to.z, 0.9, _push)) {
       this.game.fx.burst(to, 0x86e0ff, 10, 9, { life: 0.25, gravity: 0 });
       return true;
     }
@@ -2150,18 +2159,20 @@ export class StarshipAssaultMode {
   }
 
   /**
-   * Checks collision against capital ship hulls, AT-ATs, Citadel tower, and Tipoca City domes.
-   * Returns a push-out vector when colliding, or null when clear.
+   * Zero-allocation multi-pass collider push-out query against capital ship hulls,
+   * Shield Gate ring, AT-ATs, Citadel tower, Death Star trench walls, and Tipoca domes.
+   * Respects locked internal slice/band seams so multi-slice capital ships push strictly
+   * toward exterior hull faces instead of across internal slice boundaries.
    */
-  shipCollision(pos: THREE.Vector3, r: number): THREE.Vector3 | null {
-    if (!this.active) return null;
+  private sampleColliderPush(px: number, py: number, pz: number, r: number, out: THREE.Vector3): boolean {
+    out.set(0, 0, 0);
+    if (!this.active) return false;
     const cols = this.mapColliders[this.mapId];
-    if (!cols) return null;
+    if (!cols) return false;
 
-    _push.set(0, 0, 0);
-    let curX = pos.x;
-    let curY = pos.y;
-    let curZ = pos.z;
+    let curX = px;
+    let curY = py;
+    let curZ = pz;
     let hit = false;
 
     // Death Star trench canyon walls for bolts & AI fighters (walls at x = +/-DS_TRENCH_HALF_W, y < 0)
@@ -2175,81 +2186,180 @@ export class StarshipAssaultMode {
       }
     }
 
-    for (let i = 0; i < cols.length; i++) {
-      const c = cols[i];
-      if (c.era && c.era !== this.era) continue;
-      if (c.aliveCheck && !c.aliveCheck()) continue;
+    const seamPad = Math.min(r, 1.5);
+    for (let pass = 0; pass < 2; pass++) {
+      let passHit = false;
+      for (let i = 0; i < cols.length; i++) {
+        const c = cols[i];
+        if (c.era && c.era !== this.era) continue;
+        if (c.aliveCheck && !c.aliveCheck()) continue;
 
-      if (c.kind === 'sphere') {
-        const dx = curX - c.pos.x;
-        const dy = curY - c.pos.y;
-        const dz = curZ - c.pos.z;
-        const minD = c.radius + r;
-        const dSq = dx * dx + dy * dy + dz * dz;
-        if (dSq < minD * minD) {
-          const d = Math.sqrt(Math.max(1e-6, dSq));
-          const pen = minD - d;
-          curX += (dx / d) * pen;
-          curY += (dy / d) * pen;
-          curZ += (dz / d) * pen;
-          hit = true;
-        }
-      } else if (c.kind === 'cylinder') {
-        const hy = c.halfY ?? 20;
-        if (curY < c.pos.y - hy - r || curY > c.pos.y + hy + r) continue;
-        const dx = curX - c.pos.x;
-        const dz = curZ - c.pos.z;
-        const minR = c.radius + r;
-        const dSq = dx * dx + dz * dz;
-        if (dSq < minR * minR) {
-          const d = Math.sqrt(Math.max(1e-6, dSq));
-          const pen = minR - d;
-          if (curY > c.pos.y + hy - 4) {
-            curY = c.pos.y + hy + r;
-          } else {
+        if (c.kind === 'sphere') {
+          const dx = curX - c.pos.x;
+          const dy = curY - c.pos.y;
+          const dz = curZ - c.pos.z;
+          const minD = c.radius + r;
+          const dSq = dx * dx + dy * dy + dz * dz;
+          if (dSq < minD * minD) {
+            const d = Math.sqrt(Math.max(1e-6, dSq));
+            const pen = minD - d;
             curX += (dx / d) * pen;
+            curY += (dy / d) * pen;
             curZ += (dz / d) * pen;
+            hit = true;
+            passHit = true;
           }
-          hit = true;
-        }
-      } else {
-        // Yaw-rotated 3D box (multi-slice capital ship hull contours & AT-AT bodies)
-        const dx = curX - c.pos.x;
-        const dy = curY - c.pos.y;
-        const dz = curZ - c.pos.z;
-        const maxR = c.radius + r + 2;
-        if (dx * dx + dy * dy + dz * dz > maxR * maxR) continue;
-        const hx = (c.hx ?? 20) + r;
-        const hy = (c.hy ?? 14) + r;
-        const hz = (c.hz ?? 40) + r;
-        if (Math.abs(dy) >= hy) continue;
-        const yaw = c.yaw ?? 0;
-        const cos = Math.cos(yaw);
-        const sin = Math.sin(yaw);
-        const lx = dx * cos - dz * sin;
-        const lz = dx * sin + dz * cos;
-        if (Math.abs(lx) < hx && Math.abs(lz) < hz) {
-          const px = hx - Math.abs(lx);
-          const py = hy - Math.abs(dy);
-          const pz = hz - Math.abs(lz);
-          let nlx = 0, nly = 0, nlz = 0;
-          if (py <= px && py <= pz) {
-            nly = (dy >= 0 ? 1 : -1) * py;
-          } else if (px <= pz) {
-            nlx = (lx >= 0 ? 1 : -1) * px;
-          } else {
-            nlz = (lz >= 0 ? 1 : -1) * pz;
+        } else if (c.kind === 'cylinder') {
+          const hy = c.halfY ?? 20;
+          if (curY < c.pos.y - hy - r || curY > c.pos.y + hy + r) continue;
+          const dx = curX - c.pos.x;
+          const dz = curZ - c.pos.z;
+          const minR = c.radius + r;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < minR * minR) {
+            const d = Math.sqrt(Math.max(1e-6, dSq));
+            const pen = minR - d;
+            if (curY > c.pos.y + hy - 4) {
+              curY = c.pos.y + hy + r;
+            } else {
+              curX += (dx / d) * pen;
+              curZ += (dz / d) * pen;
+            }
+            hit = true;
+            passHit = true;
           }
-          curX += nlx * cos + nlz * sin;
-          curY += nly;
-          curZ += -nlx * sin + nlz * cos;
-          hit = true;
+        } else {
+          // Yaw-rotated 3D box (multi-slice capital ship hull contours & AT-AT bodies)
+          const dx = curX - c.pos.x;
+          const dy = curY - c.pos.y;
+          const dz = curZ - c.pos.z;
+          const maxR = c.radius + r + 2;
+          if (dx * dx + dy * dy + dz * dz > maxR * maxR) continue;
+          const hx0 = c.hx ?? 20;
+          const hy0 = c.hy ?? 14;
+          const hz0 = c.hz ?? 40;
+          const minLy = -hy0 - (c.lockNegY ? seamPad : r);
+          const maxLy = hy0 + (c.lockPosY ? seamPad : r);
+          if (dy <= minLy || dy >= maxLy) continue;
+
+          const yaw = c.yaw ?? 0;
+          const cos = Math.cos(yaw);
+          const sin = Math.sin(yaw);
+          const lx = dx * cos - dz * sin;
+          const lz = dx * sin + dz * cos;
+          const minLx = -hx0 - r;
+          const maxLx = hx0 + r;
+          const minLz = -hz0 - (c.lockNegZ ? seamPad : r);
+          const maxLz = hz0 + (c.lockPosZ ? seamPad : r);
+
+          if (lx > minLx && lx < maxLx && lz > minLz && lz < maxLz) {
+            let bestPen = lx - minLx;
+            let nlx = -bestPen;
+            let nly = 0;
+            let nlz = 0;
+
+            const pxPos = maxLx - lx;
+            if (pxPos < bestPen) {
+              bestPen = pxPos;
+              nlx = pxPos;
+              nly = 0;
+              nlz = 0;
+            }
+            if (!c.lockNegY) {
+              const pyNeg = dy - minLy;
+              if (pyNeg < bestPen) {
+                bestPen = pyNeg;
+                nlx = 0;
+                nly = -pyNeg;
+                nlz = 0;
+              }
+            }
+            if (!c.lockPosY) {
+              const pyPos = maxLy - dy;
+              if (pyPos < bestPen) {
+                bestPen = pyPos;
+                nlx = 0;
+                nly = pyPos;
+                nlz = 0;
+              }
+            }
+            if (!c.lockNegZ) {
+              const pzNeg = lz - minLz;
+              if (pzNeg < bestPen) {
+                bestPen = pzNeg;
+                nlx = 0;
+                nly = 0;
+                nlz = -pzNeg;
+              }
+            }
+            if (!c.lockPosZ) {
+              const pzPos = maxLz - lz;
+              if (pzPos < bestPen) {
+                bestPen = pzPos;
+                nlx = 0;
+                nly = 0;
+                nlz = pzPos;
+              }
+            }
+
+            curX += nlx * cos + nlz * sin;
+            curY += nly;
+            curZ += -nlx * sin + nlz * cos;
+            hit = true;
+            passHit = true;
+          }
         }
       }
+      if (!passHit) break;
     }
 
-    if (!hit) return null;
-    return _push.set(curX - pos.x, curY - pos.y, curZ - pos.z).clone();
+    if (!hit) return false;
+    out.set(curX - px, curY - py, curZ - pz);
+    return out.lengthSq() > 1e-8;
+  }
+
+  private sanitizePointOutsideColliders(pt: THREE.Vector3, clearance: number): void {
+    for (let pass = 0; pass < 2; pass++) {
+      if (!this.sampleColliderPush(pt.x, pt.y, pt.z, clearance, _avoidPush)) break;
+      pt.add(_avoidPush);
+      if (_avoidPush.y >= -4) pt.y += 26;
+    }
+    const minSafe = this.safeMinY(pt.x, pt.z) + 28;
+    if (pt.y < minSafe) pt.y = minSafe;
+  }
+
+  private getArenaMaxY(y: number): number {
+    if (this.mapId === 'scarif') return y > 460 ? 1260 : 335;
+    if (this.mapId === 'coruscant') return 710;
+    if (this.mapId === 'death_star') return 490;
+    return 375;
+  }
+
+  private accumulateAvoidProbe(
+    pos: THREE.Vector3,
+    dir: THREE.Vector3,
+    dist: number,
+    rad: number,
+    weight: number,
+    urg: number,
+  ): number {
+    const px = pos.x + dir.x * dist;
+    const py = pos.y + dir.y * dist;
+    const pz = pos.z + dir.z * dist;
+    if (!this.sampleColliderPush(px, py, pz, rad, _avoidPush)) return 0;
+    const len = _avoidPush.length();
+    if (len <= 1e-4) return 0;
+    const penBoost = 0.65 + Math.min(1.6, len / Math.max(8, rad));
+    _avoidAccum.addScaledVector(_avoidPush, (weight * penBoost) / len);
+    return clamp(urg * (0.72 + Math.min(0.5, len / Math.max(12, rad))), 0, 1);
+  }
+
+  /**
+   * Checks collision against capital ship hulls, AT-ATs, Citadel tower, and Tipoca City domes.
+   * Returns a push-out vector when colliding, or null when clear.
+   */
+  shipCollision(pos: THREE.Vector3, r: number): THREE.Vector3 | null {
+    return this.sampleColliderPush(pos.x, pos.y, pos.z, r, _push) ? _push.clone() : null;
   }
 
   /**
@@ -2309,31 +2419,14 @@ export class StarshipAssaultMode {
     const slices = Math.max(3, Math.min(12, numZSlices));
     const sliceLen = totalLen / slices;
     const skinInset = 1.4;
+    const rawBoxes: { x0: number; x1: number; y0: number; y1: number; z0: number; z1: number }[] = [];
 
     const pushLocalBox = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => {
       const rawHx = (x1 - x0) * 0.5;
       const rawHy = (y1 - y0) * 0.5;
       const rawHz = (z1 - z0) * 0.5;
       if (rawHx < 1.2 || rawHy < 1.0 || rawHz < 1.2) return;
-      const hx = Math.max(1.5, rawHx - Math.min(skinInset, rawHx * 0.25));
-      const hy = Math.max(1.3, rawHy - Math.min(skinInset * 0.75, rawHy * 0.25));
-      const hz = Math.max(1.5, rawHz - 0.35);
-      const clx = (x0 + x1) * 0.5;
-      const cly = (y0 + y1) * 0.5;
-      const clz = (z0 + z1) * 0.5;
-      const wx = origin.x + clx * cos + clz * sin;
-      const wy = origin.y + cly;
-      const wz = origin.z - clx * sin + clz * cos;
-      this.mapColliders[mapId].push({
-        pos: new THREE.Vector3(wx, wy, wz),
-        radius: Math.hypot(hx, hy, hz),
-        kind: 'box',
-        hx,
-        hy,
-        hz,
-        yaw,
-        era,
-      });
+      rawBoxes.push({ x0, x1, y0, y1, z0, z1 });
     };
 
     for (let s = 0; s < slices; s++) {
@@ -2381,6 +2474,64 @@ export class StarshipAssaultMode {
           }
         }
       }
+    }
+
+    const spanOverlap = (a0: number, a1: number, b0: number, b1: number) =>
+      Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
+
+    for (let i = 0; i < rawBoxes.length; i++) {
+      const a = rawBoxes[i];
+      const wX = a.x1 - a.x0;
+      const wY = a.y1 - a.y0;
+      const wZ = a.z1 - a.z0;
+      let lockNegZ = false;
+      let lockPosZ = false;
+      let lockNegY = false;
+      let lockPosY = false;
+
+      for (let j = 0; j < rawBoxes.length; j++) {
+        if (i === j) continue;
+        const b = rawBoxes[j];
+        const xCov = spanOverlap(a.x0, a.x1, b.x0, b.x1) >= wX * 0.78;
+        if (!xCov) continue;
+        const yCov = spanOverlap(a.y0, a.y1, b.y0, b.y1) >= wY * 0.78;
+        if (yCov) {
+          if (Math.abs(b.z1 - a.z0) < 2.4) lockNegZ = true;
+          if (Math.abs(b.z0 - a.z1) < 2.4) lockPosZ = true;
+        }
+        const zCov = spanOverlap(a.z0, a.z1, b.z0, b.z1) >= wZ * 0.78;
+        if (zCov) {
+          if (Math.abs(b.y1 - a.y0) < 2.4) lockNegY = true;
+          if (Math.abs(b.y0 - a.y1) < 2.4) lockPosY = true;
+        }
+      }
+
+      const rawHx = wX * 0.5;
+      const rawHy = wY * 0.5;
+      const rawHz = wZ * 0.5;
+      const hx = Math.max(1.5, rawHx - Math.min(skinInset, rawHx * 0.25));
+      const hy = Math.max(1.3, rawHy - Math.min(skinInset * 0.75, rawHy * 0.25));
+      const hz = Math.max(1.5, rawHz - 0.35);
+      const clx = (a.x0 + a.x1) * 0.5;
+      const cly = (a.y0 + a.y1) * 0.5;
+      const clz = (a.z0 + a.z1) * 0.5;
+      const wx = origin.x + clx * cos + clz * sin;
+      const wy = origin.y + cly;
+      const wz = origin.z - clx * sin + clz * cos;
+      this.mapColliders[mapId].push({
+        pos: new THREE.Vector3(wx, wy, wz),
+        radius: Math.hypot(hx, hy, hz),
+        kind: 'box',
+        hx,
+        hy,
+        hz,
+        yaw,
+        era,
+        lockNegY,
+        lockPosY,
+        lockNegZ,
+        lockPosZ,
+      });
     }
   }
 
@@ -5797,6 +5948,18 @@ export class StarshipAssaultMode {
     this.scarifShieldGateRing = gateAperture;
     gateGroup.add(gateAperture, gateRimGlow);
     g.add(gateGroup);
+    gateGroup.updateMatrixWorld(true);
+
+    // Register outer metallic ring colliders around the Orbital Shield Gate while keeping the central portal open
+    for (let k = 0; k < 16; k++) {
+      const ang = (k / 16) * Math.PI * 2;
+      const ringPt = new THREE.Vector3(Math.cos(ang) * 206, 0, Math.sin(ang) * 206).applyMatrix4(gateGroup.matrixWorld);
+      this.mapColliders.scarif.push({
+        pos: ringPt,
+        radius: 26,
+        kind: 'sphere',
+      });
+    }
 
     // Subtle vast curved translucent cyan planetary shield veil spanning Scarif's upper atmosphere around the gate!
     const shieldVeil = new THREE.Mesh(
@@ -7738,6 +7901,7 @@ export class StarshipAssaultMode {
     const baseY = scarifOrbitSpawn ? 915 + (this.rnd() - 0.5) * 110 : sp.y + spreadY;
     const baseZ = scarifOrbitSpawn ? (f.faction === 'alliance' ? 420 : -440) + spreadZ : sp.z + spreadZ;
     f.pos.set(sp.x + spreadX * (scarifOrbitSpawn ? 1.8 : 1), Math.max(this.safeMinY(sp.x + spreadX, baseZ), baseY), baseZ);
+    this.sanitizePointOutsideColliders(f.pos, 38);
     f.quat.setFromAxisAngle(_upAxis, sp.yaw + (this.rnd() - 0.5) * 0.35);
     f.speed = f.baseSpeed;
     f.vel.set(0, 0, 1).applyQuaternion(f.quat).multiplyScalar(f.speed);
@@ -8025,6 +8189,7 @@ export class StarshipAssaultMode {
       const targetX = (this.rnd() - 0.5) * 340;
       const groundY = hothHeightAt(targetX, targetZ);
       out.set(targetX, Math.max(groundY + 75, 115 + this.rnd() * 95), targetZ);
+      this.sanitizePointOutsideColliders(out, 52);
       return;
     }
     if (this.mapId === 'death_star') {
@@ -8035,12 +8200,14 @@ export class StarshipAssaultMode {
       } else {
         const targetZ = f.pos.z < 0 ? 480 + this.rnd() * 580 : -480 - this.rnd() * 580;
         out.set((this.rnd() - 0.5) * 1350, 125 + this.rnd() * 225, targetZ);
+        this.sanitizePointOutsideColliders(out, 62);
       }
       return;
     }
     if (this.mapId === 'coruscant') {
       const targetZ = f.pos.z < 0 ? 360 + this.rnd() * 520 : -360 - this.rnd() * 520;
-      out.set((this.rnd() - 0.5) * 1450, 95 + this.rnd() * 340, targetZ);
+      out.set((this.rnd() - 0.5) * 1450, 95 + this.rnd() * 380, targetZ);
+      this.sanitizePointOutsideColliders(out, 68);
       return;
     }
     if (this.mapId === 'scarif') {
@@ -8049,12 +8216,14 @@ export class StarshipAssaultMode {
       const inOrbit = f.pos.y > 460;
       if (inOrbit) {
         const targetZ = f.pos.z < 0 ? 320 + this.rnd() * 320 : -320 - this.rnd() * 320;
-        out.set((this.rnd() - 0.5) * 1100, 815 + this.rnd() * 235, targetZ);
+        out.set((this.rnd() - 0.5) * 1100, 815 + this.rnd() * 265, targetZ);
+        this.sanitizePointOutsideColliders(out, 66);
       } else {
         const targetZ = f.pos.z < 0 ? 210 + this.rnd() * 250 : -210 - this.rnd() * 250;
         const targetX = (this.rnd() - 0.5) * 760;
         const minY = this.safeMinY(targetX, targetZ);
         out.set(targetX, Math.max(minY + 55, 85 + this.rnd() * 145), targetZ);
+        this.sanitizePointOutsideColliders(out, 54);
       }
       return;
     }
@@ -8063,6 +8232,7 @@ export class StarshipAssaultMode {
     const targetX = (this.rnd() - 0.5) * 720;
     const minY = this.safeMinY(targetX, targetZ);
     out.set(targetX, Math.max(minY + 55, 95 + this.rnd() * 125), targetZ);
+    this.sanitizePointOutsideColliders(out, 52);
   }
 
   private enterFighterBreakOff(f: AssaultAIFighter, dur: number, climbAmt: number): void {
@@ -8074,8 +8244,8 @@ export class StarshipAssaultMode {
     // Build a committed fly-over & climbing extension vector from current heading
     _v5.set(0, 0, 1).applyQuaternion(f.quat);
     _v6.set(-1, 0, 0).applyQuaternion(f.quat); // right
-    const maxY = this.mapId === 'scarif' ? (f.pos.y > 460 ? 1180 : 285) : this.mapId === 'coruscant' ? 500 : 345;
-    const vert = f.pos.y > maxY - 60 ? -0.28 : climbAmt;
+    const maxY = this.getArenaMaxY(f.pos.y);
+    const vert = f.pos.y > maxY - 55 ? -0.26 : climbAmt;
 
     f.maneuverDir
       .copy(_v5)
@@ -8313,8 +8483,8 @@ export class StarshipAssaultMode {
       } else if (f.aiState === 'attack_run' && f.targetObjIdx >= 0 && objs[f.targetObjIdx]?.alive) {
         const o = objs[f.targetObjIdx];
         hasCombatTarget = true;
-        // Aim slightly above ground objectives so dive passes stay sleek & clear of snow/terrain
-        const aimLift = this.mapId === 'coruscant' ? 0 : Math.max(8, o.radius * 0.32);
+        // Aim elevated above capital bridges and ground objectives so strafing runs clear hull wedges cleanly
+        const aimLift = this.mapId === 'coruscant' ? Math.max(24, o.radius * 0.5) : Math.max(12, o.radius * 0.38);
         _v1.set(o.pos.x, o.pos.y + aimLift, o.pos.z);
         _v2.copy(_v1).sub(f.pos);
         distToTarget = _v2.length();
@@ -8322,10 +8492,10 @@ export class StarshipAssaultMode {
         else _v2.copy(_v3);
 
         const aimDot = _v3.dot(_v2);
-        const pullUpDist = Math.max(132, o.radius + 94);
+        const pullUpDist = Math.max(168, o.radius * 1.45 + 112);
         // Pull up & fly over cleanly as soon as we complete the strafe pass (eliminates objective circling!)
-        if (distToTarget < pullUpDist || (distToTarget < 240 && aimDot < 0.20) || f.stateT <= 0) {
-          this.enterFighterBreakOff(f, 2.2 + this.rnd() * 1.1, 0.48 + this.rnd() * 0.14);
+        if (distToTarget < pullUpDist || (distToTarget < 260 && aimDot < 0.22) || f.stateT <= 0) {
+          this.enterFighterBreakOff(f, 2.2 + this.rnd() * 1.1, 0.50 + this.rnd() * 0.14);
           _v2.copy(f.maneuverDir);
           hasCombatTarget = false;
           speedMult = 1.16;
@@ -8456,24 +8626,82 @@ export class StarshipAssaultMode {
           }
         }
       }
-      const maxY = this.mapId === 'coruscant' ? 540 : 370;
+      const maxY = this.getArenaMaxY(f.pos.y);
       if (f.pos.y > maxY) {
         _v2.y -= clamp((f.pos.y - maxY) / 75, 0, 1.4);
       }
 
-      // Look-ahead + immediate capital hull / Echo Base / AT-AT collider avoidance
-      _v5.copy(f.pos).addScaledVector(_v3, 72);
-      const aheadPush = this.shipCollision(_v5, 22);
-      if (aheadPush) {
-        _v2.addScaledVector(aheadPush.normalize(), 1.9);
-      }
-      const colPush = this.shipCollision(f.pos, 18);
-      if (colPush) {
-        _v2.addScaledVector(colPush.normalize(), 2.6);
-      }
-
       if (_v2.lengthSq() < 1e-4) _v2.copy(_v3);
       else _v2.normalize();
+
+      // Multi-probe 3D flight-corridor & desired-turn capital ship / obstacle avoidance (zero allocation)
+      _avoidAccum.set(0, 0, 0);
+      const spdScale = clamp(f.speed / 125, 0.78, 1.32);
+      const avoidUrgency = Math.max(
+        this.accumulateAvoidProbe(f.pos, _v3, 0, 24, 3.6, 1.0),
+        this.accumulateAvoidProbe(f.pos, _v3, 46 * spdScale, 28, 2.8, 0.92),
+        this.accumulateAvoidProbe(f.pos, _v3, 105 * spdScale, 34, 2.1, 0.78),
+        this.accumulateAvoidProbe(f.pos, _v3, 175 * spdScale, 40, 1.45, 0.60),
+        this.accumulateAvoidProbe(f.pos, _v3, 245 * spdScale, 42, 0.92, 0.42),
+        this.accumulateAvoidProbe(f.pos, _v2, 78 * spdScale, 28, 1.85, 0.74),
+        this.accumulateAvoidProbe(f.pos, _v2, 148 * spdScale, 32, 1.15, 0.52),
+      );
+
+      if (avoidUrgency > 0 && _avoidAccum.lengthSq() > 1e-6) {
+        _avoidNorm.copy(_avoidAccum).normalize();
+
+        // Project current flight vector onto the hull's tangent plane so fighters bank AROUND/OVER hulls cleanly
+        _avoidTan.copy(_v3);
+        const intoFwd = _avoidTan.dot(_avoidNorm);
+        if (intoFwd < 0) {
+          _avoidTan.addScaledVector(_avoidNorm, -intoFwd);
+        }
+
+        // Head-on broadside / wedge approach: commit decisively to rollBias flank + dorsal/ventral clearance
+        if (_avoidTan.lengthSq() < 0.18) {
+          _v6.set(-1, 0, 0).applyQuaternion(f.quat);
+          const vertPref = f.pos.y > maxY - 55 ? -0.58 : _avoidNorm.y >= -0.25 ? 0.74 : -0.62;
+          _avoidTan.set(0, vertPref, 0).addScaledVector(_v6, f.rollBias * 0.86);
+          _avoidTan.addScaledVector(_avoidNorm, -_avoidTan.dot(_avoidNorm));
+          if (_avoidTan.lengthSq() < 1e-4) {
+            _avoidTan.set(-_avoidNorm.z, 0.45, _avoidNorm.x);
+            _avoidTan.addScaledVector(_avoidNorm, -_avoidTan.dot(_avoidNorm));
+          }
+        }
+        _avoidTan.normalize();
+
+        // Combine sweeping tangential pass with outward normal clearance
+        const tanW = lerp(0.86, 0.58, avoidUrgency);
+        const normW = lerp(0.50, 0.82, avoidUrgency);
+        _avoidEscape
+          .copy(_avoidTan)
+          .multiplyScalar(tanW)
+          .addScaledVector(_avoidNorm, normW)
+          .normalize();
+
+        const blend = clamp(avoidUrgency * 1.16, 0.46, 0.99);
+        _v2.lerp(_avoidEscape, blend);
+        if (_v2.lengthSq() < 1e-4) _v2.copy(_avoidEscape);
+        else _v2.normalize();
+
+        // Commit tactical AI state so fighter completes the fly-around instead of snapping back into the hull
+        if (avoidUrgency >= 0.62) {
+          if (f.aiState === 'attack_run' || f.aiState === 'engage') {
+            f.aiState = 'break_off';
+            f.stateT = Math.max(f.stateT, 1.65 + this.rnd() * 0.85);
+            f.signedYawAccum = 0;
+            f.maneuverDir.copy(_avoidEscape);
+            hasCombatTarget = false;
+            chasePlayer = false;
+          } else if (f.aiState === 'break_off' || f.aiState === 'evade') {
+            f.maneuverDir.lerp(_avoidEscape, Math.min(1, dt * 9 + avoidUrgency * 0.55)).normalize();
+          } else if (f.aiState === 'reposition' && f.pos.distanceToSquared(f.waypoint) < 220 * 220) {
+            this.pickSweepWaypoint(f, f.waypoint);
+          }
+        } else if (f.aiState === 'break_off' || f.aiState === 'evade') {
+          f.maneuverDir.lerp(_avoidEscape, Math.min(1, dt * 5.5)).normalize();
+        }
+      }
 
       // Smooth quaternion turn with authentic fighter banking
       _v4.set(-1, 0, 0).applyQuaternion(f.quat); // right
@@ -8489,13 +8717,35 @@ export class StarshipAssaultMode {
       _q1.setFromRotationMatrix(_m4);
       _q2.setFromAxisAngle(_fwdAxis, f.bank);
       _q1.multiply(_q2);
-      const effTurn = f.aiState === 'evade' ? f.turnRate * 1.25 : f.turnRate;
+      const effTurn = f.turnRate * (f.aiState === 'evade' ? 1.25 : 1.0) * (1 + avoidUrgency * 1.1);
       f.quat.slerp(_q1, 1 - Math.exp(-effTurn * dt));
 
-      // Advance position
+      // Advance position + hard physical hull push-out safety net (zero capital-ship mesh clipping)
       _v3.set(0, 0, 1).applyQuaternion(f.quat);
       f.vel.copy(_v3).multiplyScalar(f.speed);
       f.pos.addScaledVector(f.vel, dt);
+      const hullHitR = Math.max(6.5, f.radius * 0.85);
+      if (this.sampleColliderPush(f.pos.x, f.pos.y, f.pos.z, hullHitR, _avoidPush)) {
+        f.pos.add(_avoidPush);
+        const pushLen = _avoidPush.length();
+        if (pushLen > 1e-4) {
+          _avoidPush.divideScalar(pushLen);
+          const into = _v3.dot(_avoidPush);
+          if (into < 0.08) {
+            _v3.addScaledVector(_avoidPush, -into + 0.24).normalize();
+            f.vel.copy(_v3).multiplyScalar(f.speed);
+            _m4.lookAt(_v5.set(0, 0, 0), _v6.copy(_v3).negate(), _upAxis);
+            _q1.setFromRotationMatrix(_m4);
+            _q2.setFromAxisAngle(_fwdAxis, f.bank);
+            _q1.multiply(_q2);
+            f.quat.slerp(_q1, 0.6);
+            if (f.aiState !== 'break_off') {
+              this.enterFighterBreakOff(f, 1.8 + this.rnd() * 0.7, _avoidPush.y >= -0.2 ? 0.48 : -0.25);
+            }
+            f.maneuverDir.copy(_v3);
+          }
+        }
+      }
       if (f.pos.y < minYNow) f.pos.y = minYNow;
 
       // Track signed horizontal heading turn (detects wide OR tight circling with mathematical certainty)
