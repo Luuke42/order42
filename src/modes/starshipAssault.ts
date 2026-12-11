@@ -522,6 +522,7 @@ function kaminoWaveHeightAndGrad(
 
 const DS_TRENCH_HALF_W = 52;
 const DS_TRENCH_DEPTH = -62;
+const SCARIF_SHIELD_Y = 655;
 
 export function deathStarFloorAt(x: number, z: number): number {
   const r = Math.hypot(x, z);
@@ -1944,9 +1945,21 @@ export class StarshipAssaultMode {
   private deathStarExhaustBeamMat: THREE.MeshBasicMaterial | null = null;
   private deathStarExhaustObj: AssaultObjective | null = null;
 
-  // Scarif dynamic refs (seamless ground-to-orbit dual theater!)
+  // Scarif dynamic refs (orbital Shield Gate breach -> seamless ground-to-orbit dual theater!)
   private scarifRadarDish: THREE.Object3D | null = null;
   private scarifShieldGateRing: THREE.Mesh | null = null;
+  private scarifShieldGateGroup: THREE.Group | null = null;
+  private scarifPlanetaryShieldMesh: THREE.Mesh | null = null;
+  private scarifPlanetaryShieldUniforms: {
+    uTime: { value: number };
+    uCameraPos: { value: THREE.Vector3 };
+    uImpact: { value: THREE.Vector4 };
+  } | null = null;
+  public scarifShieldActive = true;
+  private scarifShieldHitCD = 0;
+  private scarifShieldToastCD = 0;
+  private scarifGateWreckSmokeAcc = 0;
+  private scarifGateGenObjs: AssaultObjective[] = [];
   private scarifSkyDome: THREE.Mesh | null = null;
   private scarifSkyOpacityUniform: { value: number } | null = null;
   private scarifSpaceStars: THREE.Points | null = null;
@@ -2361,10 +2374,20 @@ export class StarshipAssaultMode {
     let alive = 0;
     let total = 0;
     let firstAliveName = '';
+    let gateGensAlive = 0;
+    let gateGensTotal = 0;
+    let firstGateGenName = '';
     const objectivesReport: AssaultObjectiveReport[] = [];
     for (let i = 0; i < objs.length; i++) {
       const o = objs[i];
       if (o.era && o.era !== this.era) continue;
+      if (o.id.startsWith('scarif-gate-gen-')) {
+        gateGensTotal++;
+        if (o.alive) {
+          gateGensAlive++;
+          if (!firstGateGenName) firstGateGenName = o.name;
+        }
+      }
       objectivesReport.push({
         id: o.id,
         name: o.name,
@@ -2376,9 +2399,11 @@ export class StarshipAssaultMode {
       });
       if (o.faction !== enemyFaction) continue;
       total++;
-      if (o.alive) {
+      if (o.alive && !this.isObjectiveShielded(o)) {
         alive++;
         if (!firstAliveName) firstAliveName = o.name;
+      } else if (o.alive) {
+        alive++;
       }
     }
 
@@ -2411,8 +2436,13 @@ export class StarshipAssaultMode {
     let objectiveLabel = 'Eliminate enemy starfighters';
     if (this.winner) {
       objectiveLabel = this.winner === this.playerFaction ? 'Sector Secured - Victory' : 'Fleet Defeated';
+    } else if (this.mapId === 'scarif' && this.scarifShieldActive && gateGensAlive > 0) {
+      objectiveLabel =
+        this.playerFaction === 'alliance'
+          ? `Destroy ${firstGateGenName} (${gateGensAlive}/${gateGensTotal} Gate Parts left) to unlock surface`
+          : `Defend Orbital Shield Gate (${gateGensAlive}/${gateGensTotal} Gate Parts intact) & destroy ${firstAliveName || 'Rebel Fleet'}`;
     } else if (alive > 0) {
-      objectiveLabel = `Destroy ${firstAliveName} (${alive}/${total} left)`;
+      objectiveLabel = `Destroy ${firstAliveName || 'Enemy Objectives'} (${alive}/${total} left)`;
     } else {
       objectiveLabel = 'All enemy objectives destroyed - finish remaining fighters';
     }
@@ -2625,17 +2655,21 @@ export class StarshipAssaultMode {
         }
       }
 
-      // Check enemy map objectives (generous hit radii for satisfying strafing runs!)
+      // Check enemy map objectives (+ Scarif Shield Gate Generator parts so any player can blow up the gate!)
       const objs = this.mapObjectives[this.mapId] ?? [];
       for (let i = 0; i < objs.length; i++) {
         const obj = objs[i];
         if (obj.era && obj.era !== this.era) continue;
-        if (!obj.alive || obj.faction !== enemyFaction) continue;
+        const isGatePart = obj.id.startsWith('scarif-gate-gen-');
+        if (!obj.alive || (!isGatePart && obj.faction !== enemyFaction)) continue;
+        if (this.isObjectiveShielded(obj)) continue;
         const hitR = obj.radius + (isMissile ? 7.0 : 2.8);
         if (distPointSeg3(obj.pos, from, to).d <= hitR) {
           const dmg = isMissile ? b.damage * 1.45 : b.damage;
           obj.hitByPlayerT = 5.0;
-          this.recordPlayerDamage(Math.min(obj.hp, dmg));
+          if (obj.faction === enemyFaction) {
+            this.recordPlayerDamage(Math.min(obj.hp, dmg));
+          }
           this.game.fx.burst(to, 0x70f0ff, isMissile ? 34 : 15, 14, { life: 0.36, gravity: 0 });
           this.game.fx.flash(to, 0xffb850, isMissile ? 7.5 : 3.4, 0.16);
           obj.damage(dmg);
@@ -2653,6 +2687,14 @@ export class StarshipAssaultMode {
           return true;
         }
       }
+    }
+
+    // 1b. Planet-spanning Scarif deflector shield blocks all gunfire & torpedoes until the Shield Gate is blown up!
+    if (this.mapId === 'scarif' && this.scarifShieldActive && to.y <= SCARIF_SHIELD_Y + 0.8) {
+      this.triggerScarifShieldImpact(to.x, to.z, isMissile ? 1.0 : 0.72);
+      _v1.set(to.x, SCARIF_SHIELD_Y + 1.0, to.z);
+      this.game.fx.burst(_v1, 0x58f2ff, isMissile ? 22 : 10, 12, { life: 0.3, gravity: 0 });
+      return true;
     }
 
     // 2. Map structure / hull splash hits
@@ -2726,7 +2768,9 @@ export class StarshipAssaultMode {
     for (let i = 0; i < objs.length; i++) {
       const obj = objs[i];
       if (obj.era && obj.era !== this.era) continue;
-      if (!obj.alive || obj.faction !== enemyFaction) continue;
+      const isGatePart = obj.id.startsWith('scarif-gate-gen-');
+      if (!obj.alive || (!isGatePart && obj.faction !== enemyFaction)) continue;
+      if (this.isObjectiveShielded(obj)) continue;
       const dist = obj.pos.distanceTo(center) - obj.radius;
       if (dist <= radius) {
         const falloff = clamp(1 - Math.max(0, dist) / (radius * 1.15), 0.35, 1);
@@ -2760,7 +2804,7 @@ export class StarshipAssaultMode {
     for (let i = 0; i < objs.length; i++) {
       const o = objs[i];
       if (o.era && o.era !== this.era) continue;
-      if (!o.alive || o.faction !== enemyFaction) continue;
+      if (!o.alive || o.faction !== enemyFaction || this.isObjectiveShielded(o)) continue;
       out.push({
         pos: o.pos,
         team: 'capital',
@@ -2787,6 +2831,12 @@ export class StarshipAssaultMode {
     let curY = py;
     let curZ = pz;
     let hit = false;
+
+    // Planet-wide Scarif orbital deflector barrier (spans the entire planet across all X & Z until Shield Gate is blown up!)
+    if (this.mapId === 'scarif' && this.scarifShieldActive && curY < SCARIF_SHIELD_Y + r) {
+      curY = SCARIF_SHIELD_Y + r;
+      hit = true;
+    }
 
     // Death Star trench canyon walls for bolts & AI fighters (walls at x = +/-DS_TRENCH_HALF_W, y < 0)
     if (this.mapId === 'death_star' && curY < -0.5) {
@@ -3164,9 +3214,10 @@ export class StarshipAssaultMode {
           ? { x: 0, y: 248, z: -585, yaw: 0 }
           : { x: 0, y: 215, z: 770, yaw: Math.PI };
       case 'scarif':
+        // All starfighters spawn up in Scarif High Orbit above the planetary deflector shield!
         return isAlliance
-          ? { x: 0, y: 135, z: 780, yaw: Math.PI }
-          : { x: 0, y: 155, z: -780, yaw: 0 };
+          ? { x: 0, y: 925, z: 980, yaw: Math.PI }
+          : { x: 0, y: 940, z: -1020, yaw: 0 };
       case 'kamino':
         return isAlliance
           ? { x: 0, y: 125, z: 780, yaw: Math.PI }
@@ -3344,6 +3395,117 @@ export class StarshipAssaultMode {
     }
   }
 
+  private isObjectiveShielded(o: AssaultObjective): boolean {
+    return this.mapId === 'scarif' && this.scarifShieldActive && o.pos.y < SCARIF_SHIELD_Y - 25;
+  }
+
+  private triggerScarifShieldImpact(wx: number, wz: number, strength = 1.0): void {
+    if (this.scarifPlanetaryShieldUniforms) {
+      this.scarifPlanetaryShieldUniforms.uImpact.value.set(wx, wz, this.elapsed, strength);
+    }
+  }
+
+  /**
+   * Enforces the planet-spanning Scarif deflector shield (across all X and Z, impossible to fly around!)
+   * until all 4 Orbital Shield Gate Generator parts have been destroyed.
+   */
+  enforcePlanetaryShield(ship: Ship, dt: number): boolean {
+    if (!this.active || this.mapId !== 'scarif' || !this.scarifShieldActive) return false;
+    const minShipY = SCARIF_SHIELD_Y + 4.4;
+    if (ship.pos.y >= minShipY) return false;
+
+    ship.pos.y = minShipY;
+    this.triggerScarifShieldImpact(ship.pos.x, ship.pos.z, 1.0);
+
+    // Smoothly deflect nose upward away from the planetary shield plane so the player skims/ricochets cleanly
+    const fwd = ship.forward;
+    if (fwd.y < 0.14) {
+      const hx = fwd.x;
+      const hz = fwd.z;
+      const hLen = Math.hypot(hx, hz) || 1;
+      _v5.set((hx / hLen) * 0.96, 0.24, (hz / hLen) * 0.96).normalize();
+      _m4.lookAt(_v6.set(0, 0, 0), _v5.negate(), _upAxis);
+      ship.q.slerp(_q1.setFromRotationMatrix(_m4), 1 - Math.exp(-9 * Math.max(dt, 1 / 60)));
+    }
+
+    if (this.scarifShieldHitCD <= 0) {
+      this.scarifShieldHitCD = 0.55;
+      ship.speed = Math.max(36, ship.speed * 0.72);
+      ship.damage(8);
+      _v5.set(ship.pos.x, SCARIF_SHIELD_Y + 1.0, ship.pos.z);
+      this.game.fx.burst(_v5, 0x58f2ff, 22, 14, { life: 0.36, gravity: 0 });
+      this.game.input?.rumble(150, 0.45, 0.65);
+    }
+    if (this.scarifShieldToastCD <= 0) {
+      this.scarifShieldToastCD = 3.6;
+      const rem = this.scarifGateGenObjs.filter((o) => o.alive).length;
+      this.game.hud?.toast(
+        `Planetary Shield spans Scarif - destroy Shield Gate parts (${rem} left) to descend!`,
+        '#6ef0ff',
+      );
+    }
+    return true;
+  }
+
+  private onScarifGateGeneratorDestroyed(): void {
+    const rem = this.scarifGateGenObjs.filter((o) => o.alive).length;
+    if (rem > 0) {
+      this.game.hud?.toast(
+        `Shield Gate Generator destroyed (${this.scarifGateGenObjs.length - rem}/${this.scarifGateGenObjs.length}) - ${rem} left to collapse planetary shield!`,
+        '#72f4ff',
+      );
+      return;
+    }
+    if (!this.scarifShieldActive) return;
+
+    // All 4 Shield Gate Generator parts destroyed -> BLOW UP THE SHIELD GATE & SHUT DOWN PLANETARY SHIELD!
+    this.scarifShieldActive = false;
+    if (this.scarifPlanetaryShieldMesh) {
+      this.scarifPlanetaryShieldMesh.visible = false;
+    }
+    if (this.scarifShieldGateGroup) {
+      this.scarifShieldGateGroup.rotation.set(0.09, 0.05, 0.14);
+    }
+
+    // Colossal chain-reaction orbital detonations & FotG hull debris across the Shield Gate superstructure
+    const blastPts: [number, number, number, number][] = [
+      [0, SCARIF_SHIELD_Y + 12, -140, 4.8],
+      [-230, SCARIF_SHIELD_Y + 28, -295, 3.8],
+      [235, SCARIF_SHIELD_Y + 28, -295, 3.8],
+      [-235, SCARIF_SHIELD_Y + 24, 15, 3.8],
+      [230, SCARIF_SHIELD_Y + 24, 15, 3.8],
+      [0, SCARIF_SHIELD_Y + 18, -320, 4.2],
+      [0, SCARIF_SHIELD_Y + 18, 40, 4.2],
+    ];
+    for (const [bx, by, bz, sc] of blastPts) {
+      _v5.set(bx, by, bz);
+      this.game.fx.explosion(_v5, sc);
+      this.game.fx.flash(_v5, 0x8cf6ff, 36, 0.75);
+      this.game.debris?.burst(_v5, 8, 2.5, 68);
+      this.game.fx.burst(_v5, 0xff8c30, 55, 42, { life: 1.5, gravity: 0, drag: 1.1 });
+      this.game.fx.burst(_v5, 0x64f2ff, 35, 34, { life: 1.1, gravity: 0, drag: 1.4 });
+    }
+    this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(2.2) : this.game.audio.explosion();
+    this.game.input?.rumble(540, 0.85, 1.0);
+    this.game.hud?.flare('#66f4ff', 0.92, 0.5, 0.48, 0.85);
+    this.game.hud?.toast('SCARIF SHIELD GATE BLOWN UP - PLANETARY SURFACE UNLOCKED!', '#5ef8c8');
+
+    // Unlock tropical beachhead & Citadel objectives and send half the AI squadrons diving to the surface!
+    for (let i = 0; i < this.fighters.length; i++) {
+      const f = this.fighters[i];
+      if (!f.slotActive || !f.alive) continue;
+      if (i % 2 === 0) {
+        f.retargetT = 0.05;
+        f.aiState = 'reposition';
+        f.stateT = 4.5;
+        const tx = (this.rnd() - 0.5) * 560;
+        const tz = (this.rnd() - 0.5) * 420;
+        f.waypoint.set(tx, 120 + this.rnd() * 95, tz);
+      }
+    }
+    this.rebuildTargets();
+  }
+
   private rebuildTargets(): void {
     this.targets.length = 0;
     const enemyFaction: AssaultFaction = this.playerFaction === 'alliance' ? 'empire' : 'alliance';
@@ -3358,7 +3520,9 @@ export class StarshipAssaultMode {
     for (let i = 0; i < objs.length; i++) {
       const o = objs[i];
       if (o.era && o.era !== this.era) continue;
-      if (o.alive && o.faction === enemyFaction) {
+      if (this.isObjectiveShielded(o)) continue;
+      const isGatePart = o.id.startsWith('scarif-gate-gen-');
+      if (o.alive && (o.faction === enemyFaction || (isGatePart && this.scarifShieldActive))) {
         this.targets.push(o);
       }
     }
@@ -3655,9 +3819,12 @@ export class StarshipAssaultMode {
     this.game.hud?.flare('#ffae42', 0.65, 0.5, 0.45, 0.45);
 
     const pts = obj.ticketValue ?? 5;
-    this.deductTicket(obj.faction, pts);
-    const factionLabel = this.getFactionDisplayName(obj.faction);
-    this.game.hud?.toast(`OBJECTIVE DESTROYED: ${obj.name} (-${pts} ${factionLabel})!`, '#ffd84f');
+    const skipSelfTicketPenalty = obj.id.startsWith('scarif-gate-gen-') && obj.faction === this.playerFaction && (obj.hitByPlayerT ?? 0) > 0;
+    if (!skipSelfTicketPenalty) {
+      this.deductTicket(obj.faction, pts);
+      const factionLabel = this.getFactionDisplayName(obj.faction);
+      this.game.hud?.toast(`OBJECTIVE DESTROYED: ${obj.name} (-${pts} ${factionLabel})!`, '#ffd84f');
+    }
     this.checkVictory();
   }
 
@@ -3697,6 +3864,23 @@ export class StarshipAssaultMode {
     if (mapId === 'kamino') {
       this.kaminoLightningFlash = 0;
       this.kaminoLightningCD = 1.8;
+    }
+
+    if (mapId === 'scarif') {
+      this.scarifShieldActive = true;
+      this.scarifShieldHitCD = 0;
+      this.scarifShieldToastCD = 0;
+      this.scarifGateWreckSmokeAcc = 0;
+      this.scarifSpaceZone = 2;
+      if (this.scarifPlanetaryShieldMesh) {
+        this.scarifPlanetaryShieldMesh.visible = true;
+      }
+      if (this.scarifPlanetaryShieldUniforms) {
+        this.scarifPlanetaryShieldUniforms.uImpact.value.set(0, 0, -99, 0);
+      }
+      if (this.scarifShieldGateGroup) {
+        this.scarifShieldGateGroup.rotation.set(0, 0, 0);
+      }
     }
 
     if (mapId === 'death_star') {
@@ -6814,72 +6998,164 @@ export class StarshipAssaultMode {
       this.registerFittedShipColliders('scarif', nebGrp, Math.PI + 0.14, undefined, 8);
     }
 
-    // 7. Colossal Imperial Orbital Shield Gate (Real FotG PBR shield-gate.glb!) + 2 Orbital Imperial Star Destroyers!
+    // 7. Colossal Imperial Orbital Shield Gate (FotG PBR shield-gate.glb + 4 Destructible Power Generators + Planet-Spanning Deflector Shield!)
     const gateGroup = new THREE.Group();
-    gateGroup.position.set(0, 660, -140);
-    gateGroup.rotation.x = 0.28;
+    gateGroup.position.set(0, SCARIF_SHIELD_Y, -140);
+    gateGroup.rotation.set(0, 0, 0);
+    this.scarifShieldGateGroup = gateGroup;
+    this.scarifShieldGateRing = null;
+    this.scarifGateGenObjs = [];
 
     const fotgGate = cloneFotgSafe('shield_gate');
     if (fotgGate) {
       fotgGate.scale.setScalar(1.35);
       gateGroup.add(fotgGate);
     } else {
-      const gateMetallic = new THREE.Mesh(new THREE.TorusGeometry(210, 16, 10, 48).rotateX(Math.PI / 2), citMid);
-      const gateInnerFrame = new THREE.Mesh(new THREE.TorusGeometry(194, 5.5, 8, 48).rotateX(Math.PI / 2), citDark);
+      const gateMetallic = new THREE.Mesh(new THREE.TorusGeometry(235, 22, 10, 48).rotateX(Math.PI / 2), citMid);
+      const gateInnerFrame = new THREE.Mesh(new THREE.TorusGeometry(198, 7.5, 8, 48).rotateX(Math.PI / 2), citDark);
       gateGroup.add(gateMetallic, gateInnerFrame);
     }
 
-    const gateEnergyMat = new THREE.MeshBasicMaterial({
-      color: 0x46f0ff,
-      transparent: true,
-      opacity: 0.26,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      fog: false,
-    });
-    const gateAperture = new THREE.Mesh(new THREE.RingGeometry(48, 215, 48).rotateX(-Math.PI / 2), gateEnergyMat);
-    const gateRimGlow = new THREE.Mesh(
-      new THREE.TorusGeometry(210, 4.0, 6, 48).rotateX(Math.PI / 2),
-      new THREE.MeshBasicMaterial({
-        color: 0x86fbff,
-        transparent: true,
-        opacity: 0.85,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        fog: false,
-      }),
-    );
-    this.scarifShieldGateRing = gateAperture;
-    gateGroup.add(gateAperture, gateRimGlow);
+    // 4 Destructible Shield Gate Power Generator / Field Projector Assemblies seated flush into the 4 dorsal quadrant decks of shield-gate.glb
+    const gateGenSpecs: [string, string, number, number][] = [
+      ['scarif-gate-gen-nw', 'Shield Gate NW Generator', -135, -110],
+      ['scarif-gate-gen-ne', 'Shield Gate NE Generator', 135, -110],
+      ['scarif-gate-gen-sw', 'Shield Gate SW Generator', -135, 110],
+      ['scarif-gate-gen-se', 'Shield Gate SE Generator', 135, 110],
+    ];
+    const genArmorMat = pbrMat(0x7c8794, 0.38, 0.56, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.45, 0.45) });
+    const genScorchMat = pbrMat(0x282e36, 0.62, 0.44);
+
+    for (const [gid, glabel, lx, lz] of gateGenSpecs) {
+      const genGrp = new THREE.Group();
+      genGrp.position.set(lx, 35.5, lz);
+
+      // Permanent scorched armored base socket (remains smoking on the Shield Gate deck after the generator is blown off)
+      const basePlinth = new THREE.Mesh(new THREE.CylinderGeometry(19, 22, 9, 8), genScorchMat);
+      basePlinth.position.y = 2.5;
+
+      // Destructible armored reactor drum, cooling fins, emitter mast & glowing field-projector core
+      const reactorDrum = new THREE.Mesh(new THREE.CylinderGeometry(13.5, 15.5, 21, 12), genArmorMat);
+      reactorDrum.position.y = 16.5;
+      const finA = new THREE.Mesh(new THREE.BoxGeometry(34, 15, 4.2), citDark);
+      finA.position.y = 16.0;
+      const finB = new THREE.Mesh(new THREE.BoxGeometry(4.2, 15, 34), citDark);
+      finB.position.y = 16.0;
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 4.4, 24, 8), genArmorMat);
+      mast.position.y = 35.0;
+
+      const coreGlow = new THREE.MeshBasicMaterial({ color: 0xff463c });
+      const projectorSphere = new THREE.Mesh(new THREE.SphereGeometry(7.2, 12, 10), coreGlow);
+      projectorSphere.position.y = 29.0;
+      const targetHalo = new THREE.Mesh(new THREE.TorusGeometry(20, 1.35, 6, 20).rotateX(Math.PI / 2), coreGlow);
+      targetHalo.position.y = 22.0;
+
+      genGrp.add(basePlinth, reactorDrum, finA, finB, mast, projectorSphere, targetHalo);
+      gateGroup.add(genGrp);
+
+      const worldGenPos = new THREE.Vector3(lx, SCARIF_SHIELD_Y + 57, -140 + lz);
+      const genObj = this.createObjective(
+        'scarif',
+        gid,
+        glabel,
+        'empire',
+        worldGenPos,
+        34,
+        125,
+        genGrp,
+        [reactorDrum, finA, finB, mast, projectorSphere, targetHalo],
+        [coreGlow],
+        () => this.onScarifGateGeneratorDestroyed(),
+        undefined,
+        2,
+      );
+      this.scarifGateGenObjs.push(genObj);
+    }
+
     g.add(gateGroup);
     gateGroup.updateMatrixWorld(true);
 
-    // Register outer metallic ring colliders around the Orbital Shield Gate while keeping the central portal open
-    for (let k = 0; k < 16; k++) {
-      const ang = (k / 16) * Math.PI * 2;
-      const ringPt = new THREE.Vector3(Math.cos(ang) * 206, 0, Math.sin(ang) * 206).applyMatrix4(gateGroup.matrixWorld);
-      this.mapColliders.scarif.push({
-        pos: ringPt,
-        radius: 26,
-        kind: 'sphere',
-      });
-    }
+    // Register 4 outer structural frame box colliders matching shield-gate.glb (+/-371 x +/-310) while leaving the central 208x208 m aperture clear
+    this.mapColliders.scarif.push(
+      { pos: new THREE.Vector3(0, SCARIF_SHIELD_Y + 6, -140 - 206), radius: 375, kind: 'box', hx: 356, hy: 34, hz: 92, yaw: 0 },
+      { pos: new THREE.Vector3(0, SCARIF_SHIELD_Y + 6, -140 + 206), radius: 375, kind: 'box', hx: 356, hy: 34, hz: 92, yaw: 0 },
+      { pos: new THREE.Vector3(-238, SCARIF_SHIELD_Y + 6, -140), radius: 185, kind: 'box', hx: 126, hy: 34, hz: 112, yaw: 0 },
+      { pos: new THREE.Vector3(238, SCARIF_SHIELD_Y + 6, -140), radius: 185, kind: 'box', hx: 126, hy: 34, hz: 112, yaw: 0 },
+    );
 
-    // Subtle vast curved translucent cyan planetary shield veil spanning Scarif's upper atmosphere around the gate!
+    // Planet-spanning deflector shield shader plane (18 km x 18 km): visually off/clear from orbit at rest so Scarif looks natural below,
+    // revealing a crisp Rogue One cyan hexagonal deflector grid & shockwave ripple whenever approached or struck, until the Shield Gate is blown up!
+    const shieldUniforms = {
+      uTime: { value: 0 },
+      uCameraPos: { value: new THREE.Vector3() },
+      uImpact: { value: new THREE.Vector4(0, 0, -99, 0) },
+    };
+    this.scarifPlanetaryShieldUniforms = shieldUniforms;
     const shieldVeil = new THREE.Mesh(
-      new THREE.RingGeometry(215, 2200, 48).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({
-        color: 0x38d8ff,
+      new THREE.PlaneGeometry(18000, 18000, 1, 1).rotateX(-Math.PI / 2),
+      new THREE.ShaderMaterial({
         transparent: true,
-        opacity: 0.06,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
         depthWrite: false,
         fog: false,
+        uniforms: shieldUniforms,
+        vertexShader: `
+          varying vec3 vWorldPos;
+          void main() {
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldPos = wp.xyz;
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform vec3 uCameraPos;
+          uniform vec4 uImpact;
+          varying vec3 vWorldPos;
+
+          float hexEdge(vec2 p) {
+            p *= 0.055;
+            vec2 r = vec2(1.0, 1.7320508);
+            vec2 h = r * 0.5;
+            vec2 a = mod(p, r) - h;
+            vec2 b = mod(p - h, r) - h;
+            vec2 gv = dot(a, a) < dot(b, b) ? a : b;
+            float d = max(abs(gv.x), abs(gv.x) * 0.5 + abs(gv.y) * 0.8660254);
+            return smoothstep(0.42, 0.50, d);
+          }
+
+          void main() {
+            vec2 xz = vWorldPos.xz;
+            float camDist = length(vWorldPos - uCameraPos);
+            float camAltDiff = abs(uCameraPos.y - vWorldPos.y);
+
+            // Proximity warning lattice only emerges when a ship dives right down within 85 m of the barrier
+            float prox = (1.0 - smoothstep(14.0, 88.0, camAltDiff)) * (1.0 - smoothstep(120.0, 680.0, camDist));
+            float hex = hexEdge(xz);
+            float alpha = prox * (0.045 + hex * 0.19);
+
+            // Expanding cyan-white deflector ripple ring when bolts or ships impact the planetary shield
+            float age = uTime - uImpact.z;
+            if (uImpact.w > 0.01 && age >= 0.0 && age < 0.95) {
+              float impDist = length(xz - uImpact.xy);
+              float waveR = age * 145.0;
+              float ring = exp(-pow((impDist - waveR) / 14.0, 2.0));
+              float core = exp(-impDist / 32.0) * (1.0 - age / 0.95);
+              float fade = (1.0 - age / 0.95) * uImpact.w;
+              alpha += (ring * (0.55 + hex * 0.45) + core * 0.65) * fade;
+            }
+
+            if (alpha < 0.003) discard;
+            vec3 col = mix(vec3(0.18, 0.82, 1.0), vec3(0.86, 0.98, 1.0), clamp(alpha * 1.1, 0.0, 1.0));
+            gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.88));
+          }
+        `,
       }),
     );
-    shieldVeil.position.set(0, 640, -140);
+    shieldVeil.position.set(0, SCARIF_SHIELD_Y, 0);
+    shieldVeil.frustumCulled = false;
+    this.scarifPlanetaryShieldMesh = shieldVeil;
     g.add(shieldVeil);
 
     // 2 Colossal Imperial Star Destroyers guarding Scarif Orbit above the Shield Gate!
@@ -7038,8 +7314,26 @@ export class StarshipAssaultMode {
   }
 
   private updateScarif(dt: number): void {
+    this.scarifShieldHitCD = Math.max(0, this.scarifShieldHitCD - dt);
+    this.scarifShieldToastCD = Math.max(0, this.scarifShieldToastCD - dt);
+
     if (this.scarifRadarDish) {
       this.scarifRadarDish.rotation.y += dt * 0.42;
+    }
+    if (this.scarifPlanetaryShieldUniforms) {
+      this.scarifPlanetaryShieldUniforms.uTime.value = this.elapsed;
+      this.scarifPlanetaryShieldUniforms.uCameraPos.value.copy(this.game.camera.position);
+    }
+    if (!this.scarifShieldActive) {
+      // Burning wreckage smoke & sparks rising from the blown-up Orbital Shield Gate
+      this.scarifGateWreckSmokeAcc += dt;
+      if (this.scarifGateWreckSmokeAcc >= 0.24) {
+        this.scarifGateWreckSmokeAcc = 0;
+        const ang = this.rnd() * Math.PI * 2;
+        _v1.set(Math.cos(ang) * 215, SCARIF_SHIELD_Y + 18, -140 + Math.sin(ang) * 185);
+        this.game.fx.burst(_v1, 0x262a32, 4, 8, { life: 1.5, gravity: 0, drag: 0.9 });
+        this.game.fx.burst(_v1, 0xff7824, 3, 11, { life: 0.65, gravity: 0, drag: 1.3 });
+      }
     }
     if (this.scarifShieldGateRing) {
       this.scarifShieldGateRing.rotation.z += dt * 0.14;
@@ -7086,17 +7380,19 @@ export class StarshipAssaultMode {
       this.scarifSpaceZone = newZone;
     }
 
-    // Ground combat fire: AT-ACT walkers & Citadel AA turrets shooting across the tropical beachhead
-    this.scarifGroundFireCD -= dt;
-    if (this.scarifGroundFireCD <= 0 && this.scarifAtActs.length > 0) {
-      this.scarifGroundFireCD = 0.28 + this.rnd() * 0.26;
-      const w = this.scarifAtActs[Math.floor(this.rnd() * this.scarifAtActs.length)];
-      _v1.set(w.basePos.x + (this.rnd() - 0.5) * 8, 34, w.basePos.z + 18);
-      _v2.set((this.rnd() - 0.5) * 280, 35 + this.rnd() * 145, 180 + this.rnd() * 240).sub(_v1);
-      const dist = _v2.length();
-      const spd = 430;
-      _v2.divideScalar(Math.max(1, dist)).multiplyScalar(spd);
-      this.spawnVisualBolt(_v1, _v2, 'empire', true, 0, 0xff3b2c, dist / spd, 22, 3.0);
+    // Ground combat fire: AT-ACT walkers & Citadel AA turrets shooting across the tropical beachhead once planetary shield is breached
+    if (!this.scarifShieldActive) {
+      this.scarifGroundFireCD -= dt;
+      if (this.scarifGroundFireCD <= 0 && this.scarifAtActs.length > 0) {
+        this.scarifGroundFireCD = 0.28 + this.rnd() * 0.26;
+        const w = this.scarifAtActs[Math.floor(this.rnd() * this.scarifAtActs.length)];
+        _v1.set(w.basePos.x + (this.rnd() - 0.5) * 8, 34, w.basePos.z + 18);
+        _v2.set((this.rnd() - 0.5) * 280, 35 + this.rnd() * 145, 180 + this.rnd() * 240).sub(_v1);
+        const dist = _v2.length();
+        const spd = 430;
+        _v2.divideScalar(Math.max(1, dist)).multiplyScalar(spd);
+        this.spawnVisualBolt(_v1, _v2, 'empire', true, 0, 0xff3b2c, dist / spd, 22, 3.0);
+      }
     }
 
     // Orbital Space Capital Fleet Broadsides between the 2 Imperial Star Destroyers & MC80 Profundity / CR90s!
@@ -9085,6 +9381,11 @@ export class StarshipAssaultMode {
       }
     }
 
+    // 0b. Planet-spanning Scarif deflector shield (blocks descending through OR around the Shield Gate until blown up!)
+    if (this.enforcePlanetaryShield(ship, dt)) {
+      return;
+    }
+
     // 1. Map hull/structure collision push-out for player ship
     const push = this.shipCollision(ship.pos, 3.4);
     if (push) {
@@ -9397,10 +9698,19 @@ export class StarshipAssaultMode {
     const spreadY = (Math.floor(slotIdx / 6) - 0.5) * 32 + (this.rnd() - 0.5) * 18;
     const spreadZ = (this.rnd() - 0.5) * 65;
 
-    // On Scarif, split the 36-fighter armada cleanly: half fight low over tropical beaches, half clash up in High Orbit!
-    const scarifOrbitSpawn = this.mapId === 'scarif' && slotIdx % 2 === 1;
-    const baseY = scarifOrbitSpawn ? 925 + (this.rnd() - 0.5) * 110 : sp.y + spreadY;
-    const baseZ = scarifOrbitSpawn ? (f.faction === 'alliance' ? 890 : -960) + spreadZ : sp.z + spreadZ;
+    // On Scarif, 100% of fighters spawn in Space while the planetary shield is up; after Shield Gate breach, half dive to the surface!
+    const scarifOrbitSpawn = this.mapId === 'scarif' && (this.scarifShieldActive || slotIdx % 2 === 1);
+    const scarifBreachSurface = this.mapId === 'scarif' && !this.scarifShieldActive && slotIdx % 2 === 0;
+    const baseY = scarifOrbitSpawn
+      ? 925 + (this.rnd() - 0.5) * 110
+      : scarifBreachSurface
+        ? 185 + (this.rnd() - 0.5) * 65
+        : sp.y + spreadY;
+    const baseZ = scarifOrbitSpawn
+      ? (f.faction === 'alliance' ? 890 : -960) + spreadZ
+      : scarifBreachSurface
+        ? (f.faction === 'alliance' ? 680 : -680) + spreadZ
+        : sp.z + spreadZ;
     f.pos.set(sp.x + spreadX * (scarifOrbitSpawn ? 1.8 : 1), Math.max(this.safeMinY(sp.x + spreadX, baseZ), baseY), baseZ);
     this.sanitizePointOutsideColliders(f.pos, 38);
     f.quat.setFromAxisAngle(_upAxis, sp.yaw + (this.rnd() - 0.5) * 0.35);
@@ -9666,7 +9976,9 @@ export class StarshipAssaultMode {
   private safeMinY(x: number, z: number): number {
     if (this.mapId === 'coruscant') return -120;
     if (this.mapId === 'kamino') return Math.max(40, kaminoWaveHeight(x, z, this.elapsed) + 22);
-    if (this.mapId === 'scarif') return Math.max(24, scarifHeightAt(x, z) + 28);
+    if (this.mapId === 'scarif') {
+      return this.scarifShieldActive ? SCARIF_SHIELD_Y + 36 : Math.max(24, scarifHeightAt(x, z) + 28);
+    }
     if (this.mapId === 'death_star') return deathStarFloorAt(x, z) + 26;
     return hothHeightAt(x, z) + 34;
   }
@@ -9826,9 +10138,9 @@ export class StarshipAssaultMode {
       return;
     }
     if (this.mapId === 'scarif') {
-      // Dual-theater Scarif: high-altitude fighters patrol Scarif Orbit around the Shield Gate & Capital Ships;
-      // low-altitude fighters sweep the tropical islands, AT-ACT walkers & Citadel Tower!
-      const inOrbit = f.pos.y > 460;
+      // While the planetary shield is active, 100% of squadrons clash in High Orbit above the Shield Gate;
+      // once the Shield Gate is blown up, low-altitude squadrons dive to the tropical islands & Citadel Tower!
+      const inOrbit = this.scarifShieldActive || f.pos.y > 460;
       if (inOrbit) {
         const targetZ = f.pos.z < 0 ? 320 + this.rnd() * 320 : -320 - this.rnd() * 320;
         out.set((this.rnd() - 0.5) * 1100, 815 + this.rnd() * 265, targetZ);
@@ -9935,12 +10247,14 @@ export class StarshipAssaultMode {
       for (let k = 0; k < objs.length; k++) {
         const o = objs[k];
         if (o.era && o.era !== this.era) continue;
-        if (!o.alive || o.faction !== oppFaction) continue;
+        if (!o.alive || o.faction !== oppFaction || this.isObjectiveShielded(o)) continue;
         const dist = f.pos.distanceTo(o.pos);
+        // Prioritize Orbital Shield Gate Generators while the Scarif planetary shield is still up!
+        const gateBonus = o.id.startsWith('scarif-gate-gen-') ? -280 : 0;
         // Avoid picking an objective we are literally right on top of (forces a clean approach)
         const tooClosePen = dist < 170 ? 420 : 0;
         const crowdPen = (k < this.aiObjTargetCounts.length ? this.aiObjTargetCounts[k] : 0) * 185;
-        const score = dist + crowdPen + tooClosePen + this.rnd() * 110;
+        const score = dist + gateBonus + crowdPen + tooClosePen + this.rnd() * 110;
         if (score < bestScore) {
           bestScore = score;
           bestObj = k;

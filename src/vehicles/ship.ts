@@ -720,12 +720,16 @@ export class Ship {
     const crashMargin = isKaminoSkim ? 0.35 : 1.8;
     if (this.pos.y < floor + crashMargin || game.phys.insideOBB(this.pos, 1.0)) { this.hull = 0; this.destroy(); return; }
     if (game.assault?.active) {
-      const push = game.assault.shipCollision(this.pos, 3.2);
-      if (push) {
-        this.pos.add(push);
-        this.speed = Math.max(28, this.speed * 0.52);
-        this.damage(16);
-        game.fx.burst(this.pos, 0x80d8ff, 18, 9, { life: 0.3, gravity: 0 });
+      if (game.assault.enforcePlanetaryShield(this, h)) {
+        // Deflected cleanly upward off Scarif's planet-spanning deflector shield
+      } else {
+        const push = game.assault.shipCollision(this.pos, 3.2);
+        if (push) {
+          this.pos.add(push);
+          this.speed = Math.max(28, this.speed * 0.52);
+          this.damage(16);
+          game.fx.burst(this.pos, 0x80d8ff, 18, 9, { life: 0.3, gravity: 0 });
+        }
       }
     } else if (game.space?.inSpace && game.space.shipCollision(this.pos, 3.2)) {
       this.pos.addScaledVector(this.forward, -this.speed * h * 2.5);
