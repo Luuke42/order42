@@ -451,7 +451,7 @@ export class Player {
         this.gripSideOff = damp(this.gripSideOff, 0, 2.5, dt);
         this.gripThrowDir.set(0, 0, 0);
       }
-      if (inp.pad.connected && Math.abs(inp.pad.ry) > 0.12) {
+      if ((inp.pad.connected || inp.virtualStick.rightActive) && Math.abs(inp.pad.ry) > 0.08) {
         this.gripHeightOff = clamp(this.gripHeightOff - inp.pad.ry * 7.5 * dt, 0.7, 7.5);
       }
     }

@@ -29,8 +29,8 @@ const css = `
 #miniTip{font-size:8px;opacity:.62;text-align:center;margin-top:2px;color:#8ad8ff;letter-spacing:.06em;text-transform:uppercase}
 #shards{font-size:9.5px;margin-top:1px;text-align:center;color:#d6ecff;font-variant-numeric:tabular-nums;letter-spacing:.04em}
 #vitals{bottom:max(24px,env(safe-area-inset-bottom));left:max(10px,env(safe-area-inset-left));width:222px;padding:7px 10px;border-left:2.5px solid #e63946;transition:bottom .12s}
-#hud.touch-on #vitals{bottom:max(186px,calc(env(safe-area-inset-bottom) + 180px))}
-#hud.touch-on #vehicle{bottom:max(186px,calc(env(safe-area-inset-bottom) + 180px))}
+#hud.touch-on #vitals{left:50%;right:auto;transform:translateX(-50%);bottom:max(14px,env(safe-area-inset-bottom))}
+#hud.touch-on #vehicle{left:50%;right:auto;transform:translateX(-50%);bottom:max(14px,env(safe-area-inset-bottom))}
 #vitalsLabel,#forceLabel{font-size:9px !important;letter-spacing:.10em;text-transform:uppercase;color:#a8c4dc !important;font-weight:700}
 .bar{height:5px;background:rgba(255,255,255,.10);margin:3px 0 6px;overflow:hidden;border:1px solid rgba(255,255,255,.06)}
 .bar>i{display:block;height:100%;transition:width .07s;box-shadow:0 0 8px currentColor}
@@ -106,8 +106,8 @@ const css = `
   #toasts{top:32px}
   #toasts div{font-size:8px;padding:2px 7px;margin:2px 0}
   #vitals{width:132px;padding:4px 6px;bottom:max(10px,env(safe-area-inset-bottom))}
-  #hud.touch-on #vitals{bottom:max(148px,calc(env(safe-area-inset-bottom) + 142px))}
-  #hud.touch-on #vehicle{bottom:max(148px,calc(env(safe-area-inset-bottom) + 142px))}
+  #hud.touch-on #vitals{left:50%;right:auto;transform:translateX(-50%) scale(0.84);transform-origin:bottom center;bottom:max(6px,env(safe-area-inset-bottom))}
+  #hud.touch-on #vehicle{left:50%;right:auto;transform:translateX(-50%) scale(0.76);transform-origin:bottom center;bottom:max(6px,env(safe-area-inset-bottom))}
   #vitalsLabel,#forceLabel{font-size:7px !important}
   .bar{height:3.5px;margin:2px 0 4px}
   #stance{font-size:8px !important}
@@ -540,7 +540,9 @@ export class HUD {
       this.set('zoneName', `Tatooine / ${pst.sectorName}`);
       this.el['missionObj'].style.left = 'auto';
       this.el['missionObj'].style.right = 'max(10px,env(safe-area-inset-right))';
-      this.el['missionObj'].style.top = 'max(10px,env(safe-area-inset-top))';
+      this.el['missionObj'].style.top = this.touchControls.shouldShow()
+        ? 'max(30px,calc(env(safe-area-inset-top) + 26px))'
+        : 'max(10px,env(safe-area-inset-top))';
       const rowsHtml = pst.standings.map((r) => {
         const gapStr = r.destroyed
           ? '<span style="color:#ff5e48;font-weight:800">WRECKED</span>'
@@ -578,7 +580,9 @@ export class HUD {
       this.set('zoneName', 'Chorax / The Search for the Nonnah');
       this.el['missionObj'].style.left = 'auto';
       this.el['missionObj'].style.right = 'max(10px,env(safe-area-inset-right))';
-      this.el['missionObj'].style.top = 'max(10px,env(safe-area-inset-top))';
+      this.el['missionObj'].style.top = this.touchControls.shouldShow()
+        ? 'max(30px,calc(env(safe-area-inset-top) + 26px))'
+        : 'max(10px,env(safe-area-inset-top))';
       this.set('missionObj', `<div class="mTag">ROGUE SQUADRON / MISSION 03</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`, true);
       if (!obj.completed && !obj.failed && obj.waypoint) {
         const dist = Math.round(pos.distanceTo(obj.waypoint));

@@ -434,18 +434,28 @@ export class Ship {
   pre(dt: number) {
     const inp = this.game.input;
     // Switched sticks (Battlefront/Squadrons layout): Right Stick steers Pitch & Yaw; Left Stick controls Throttle & Roll!
-    const padSteering = (inp.pad.connected || inp.virtualStick.rightActive) && (inp.usingGamepad || inp.virtualStick.rightActive || Math.hypot(inp.pad.rx, inp.pad.ry) > 0.02) && inp.mouseDX === 0 && inp.mouseDY === 0;
+    const touchAim = inp.virtualStick.rightActive && !inp.pad.connected;
+    const padSteering =
+      touchAim ||
+      (inp.pad.connected &&
+        (inp.usingGamepad || Math.hypot(inp.pad.rx, inp.pad.ry) > 0.02) &&
+        inp.mouseDX === 0 &&
+        inp.mouseDY === 0);
     if (padSteering) {
       const rx = clamp(inp.pad.rx, -1, 1);
       const ry = clamp(inp.pad.ry, -1, 1);
-      const curvedX = Math.sign(rx) * Math.pow(Math.abs(rx), 1.38);
-      const curvedY = Math.sign(ry) * Math.pow(Math.abs(ry), 1.38);
+      // TouchControls already applies OmegaSim deadzone + quadratic fine-aim curve; physical pad applies 1.38 curve
+      const curvedX = touchAim ? rx : Math.sign(rx) * Math.pow(Math.abs(rx), 1.38);
+      const curvedY = touchAim ? ry : Math.sign(ry) * Math.pow(Math.abs(ry), 1.38);
       this.stick.x = damp(this.stick.x, curvedX, 14, dt);
       this.stick.y = damp(this.stick.y, curvedY, 14, dt);
-    } else {
+    } else if (!inp.isTouch) {
       this.stick.x = clamp(this.stick.x + inp.mouseDX * 0.0045, -1, 1);
       this.stick.y = clamp(this.stick.y + inp.mouseDY * 0.0045, -1, 1);
       this.stick.multiplyScalar(Math.exp(-4.2 * dt));
+    } else {
+      this.stick.x = damp(this.stick.x, 0, 12, dt);
+      this.stick.y = damp(this.stick.y, 0, 12, dt);
     }
 
     if (
@@ -653,7 +663,10 @@ export class Ship {
     // Roll: A/D or Left Stick X (switched sticks: LS = throttle/roll, RS = pitch/yaw; LB = boost, RB = auto-targeting rockets!)
     const kbRoll = (inp.down('KeyD') || inp.down('ArrowRight') ? 1 : 0) - (inp.down('KeyA') || inp.down('ArrowLeft') ? 1 : 0);
     const rawLx = (inp.pad.connected || inp.virtualStick.active) ? clamp(inp.pad.lx, -1, 1) : 0;
-    const padStickRoll = Math.sign(rawLx) * Math.pow(Math.abs(rawLx), 1.4);
+    const padStickRoll =
+      inp.virtualStick.active && !inp.pad.connected
+        ? rawLx
+        : Math.sign(rawLx) * Math.pow(Math.abs(rawLx), 1.4);
     const rollIn = clamp(kbRoll + padStickRoll, -1, 1);
     this.rollSmoothed = damp(this.rollSmoothed, rollIn, 8.5, h);
 

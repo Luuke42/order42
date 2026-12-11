@@ -369,8 +369,9 @@ export class Car {
 
     // Separate steering (LS / A-D) from pedals (RT/LT / W-S) so thumbstick Y never triggers brake/throttle
     const kbSteer = (inp.down('KeyD') || inp.down('ArrowRight') ? 1 : 0) - (inp.down('KeyA') || inp.down('ArrowLeft') ? 1 : 0);
+    const hasAnalogSteer = inp.pad.connected || inp.virtualStick.active;
     const steerIn = this.occupied
-      ? (inp.pad.connected && Math.abs(inp.pad.lx) > 0.01 ? inp.pad.lx : kbSteer)
+      ? (hasAnalogSteer && Math.abs(inp.pad.lx) > 0.003 ? inp.pad.lx : kbSteer)
       : 0;
     const kbTh = inp.down('KeyW') || inp.down('ArrowUp') ? 1 : 0;
     const kbBr = inp.down('KeyS') || inp.down('ArrowDown') ? 1 : 0;

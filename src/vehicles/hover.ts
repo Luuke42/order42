@@ -265,8 +265,9 @@ abstract class HoverBase implements HoverCraft {
     const kbSteer =
       (inp.down('KeyD') || inp.down('ArrowRight') ? 1 : 0) -
       (inp.down('KeyA') || inp.down('ArrowLeft') ? 1 : 0);
+    const hasAnalogSteer = inp.pad.connected || inp.virtualStick.active;
     const steerIn = this.occupied
-      ? inp.pad.connected && Math.abs(inp.pad.lx) > 0.01
+      ? hasAnalogSteer && Math.abs(inp.pad.lx) > 0.003
         ? inp.pad.lx
         : kbSteer
       : 0;
@@ -2077,14 +2078,16 @@ export class Podracer extends HoverBase {
     const kbSteer =
       (inp.down('KeyD') || inp.down('ArrowRight') ? 1 : 0) -
       (inp.down('KeyA') || inp.down('ArrowLeft') ? 1 : 0);
-    const padSteer = inp.pad.connected && Math.abs(inp.pad.lx) > 0.01 ? inp.pad.lx : 0;
-    const baseSteer = Math.abs(padSteer) > 0.01 ? padSteer : kbSteer;
+    const padSteer =
+      (inp.pad.connected || inp.virtualStick.active) && Math.abs(inp.pad.lx) > 0.003 ? inp.pad.lx : 0;
+    const baseSteer = Math.abs(padSteer) > 0.003 ? padSteer : kbSteer;
     const steerIn = this.occupied ? clamp(baseSteer + this.mouseSteer, -1, 1) : 0;
 
     // Dramatic Episode I: Racer sideways tilt: Q/E, LB/RB, RS-X, or RMB + Mouse X (+1 = right -> +roll leans top -X)
     const kbTilt = (inp.down('KeyE') ? 1 : 0) - (inp.down('KeyQ') ? 1 : 0);
     const padShoulderTilt = (inp.padDown(PAD.RB) ? 1 : 0) - (inp.padDown(PAD.LB) ? 1 : 0);
-    const padStickTilt = inp.pad.connected && Math.abs(inp.pad.rx) > 0.01 ? inp.pad.rx : 0;
+    const padStickTilt =
+      (inp.pad.connected || inp.virtualStick.rightActive) && Math.abs(inp.pad.rx) > 0.003 ? inp.pad.rx : 0;
     const tiltTarget = this.occupied
       ? clamp(kbTilt + padShoulderTilt + padStickTilt + this.mouseTilt, -1, 1)
       : 0;

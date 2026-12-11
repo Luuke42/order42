@@ -239,20 +239,28 @@ export class Input {
       if (!this.locked) this.mouse = [false, false, false];
     });
 
-    // Touch camera look on canvas (handy on mobile alongside or before connecting a gamepad)
+    // Touch camera look on canvas when not actively dragging the right virtual stick
     canvas.addEventListener('touchstart', (e) => {
-      if (this.lastTouch) return;
+      if (this.lastTouch || this.virtualStick.rightActive) return;
       const t = e.changedTouches[0];
       if (!t) return;
       this.lastTouch = { id: t.identifier, x: t.clientX, y: t.clientY };
     }, { passive: true });
     canvas.addEventListener('touchmove', (e) => {
       if (!this.lastTouch) return;
+      if (this.virtualStick.rightActive) {
+        this.lastTouch = null;
+        return;
+      }
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
         if (t.identifier === this.lastTouch.id) {
-          this.mouseDX += (t.clientX - this.lastTouch.x) * 1.4;
-          this.mouseDY += (t.clientY - this.lastTouch.y) * 1.4;
+          const dx = t.clientX - this.lastTouch.x;
+          const dy = t.clientY - this.lastTouch.y;
+          if (Math.hypot(dx, dy) > 1.2) {
+            this.mouseDX += dx * 0.55;
+            this.mouseDY += dy * 0.55;
+          }
           this.lastTouch.x = t.clientX;
           this.lastTouch.y = t.clientY;
           break;
@@ -344,7 +352,7 @@ export class Input {
   move() {
     let x = (this.down('KeyD') ? 1 : 0) - (this.down('KeyA') ? 1 : 0);
     let y = (this.down('KeyW') ? 1 : 0) - (this.down('KeyS') ? 1 : 0);
-    if (this.virtualStick.active && Math.hypot(this.virtualStick.lx, this.virtualStick.ly) > 0.02) {
+    if (this.virtualStick.active && Math.hypot(this.virtualStick.lx, this.virtualStick.ly) > 0.005) {
       x = this.virtualStick.lx;
       y = -this.virtualStick.ly;
     }

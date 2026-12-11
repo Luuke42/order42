@@ -325,6 +325,8 @@ export class Skate {
         const trig = inp.pad.rt - inp.pad.lt;
         if (Math.abs(trig) > 0.04) c = trig;
       }
+    } else if (inp.virtualStick.active && Math.abs(inp.pad.lx) > 0.02) {
+      c = inp.pad.lx;
     }
     return clamp(c, -1, 1);
   }
@@ -366,7 +368,7 @@ export class Skate {
     // Toggle Skater XL (2-stick) / Skate 3 (1-stick Flick-It) gamepad scheme on D-pad Left
     if (inp.padPressed(PAD.LEFT)) this.toggleControlScheme();
 
-    const padDual = inp.pad.connected;
+    const padDual = inp.pad.connected || inp.virtualStick.active || inp.virtualStick.rightActive;
     if (padDual) {
       this.leftStick.set(inp.pad.lx, inp.pad.ly);
       this.rightStick.set(inp.pad.rx, inp.pad.ry);

@@ -2,43 +2,87 @@ import type { Game } from '../game';
 
 /**
  * Dual-Virtual-Stick responsive Mobile Touch Controls for Escape Order 42.
- * - Left Virtual Stick: movement / steering / flight throttle+roll / Skater XL left foot
- * - Right Virtual Stick: camera look / starfighter pitch+yaw / Podracer tilt / Skater XL right foot
- * - Mode-aware compact action buttons positioned cleanly above the sticks
+ * Sizing, full-radius travel, center deadzone, and exponential response curve (kennlinie)
+ * calibrated after lukasroeseler/btsr (OmegaSim) for smooth low-end precision across
+ * cars, hovercraft/podracers, starships, and on-foot combat.
  */
 
 const TOUCH_CSS = `
-#touchUI{position:fixed;inset:0;pointer-events:none;z-index:6;user-select:none;-webkit-user-select:none;touch-action:none;display:none}
-.tStick{position:absolute;bottom:max(18px,env(safe-area-inset-bottom));width:156px;height:156px;border-radius:50%;background:rgba(10,16,26,.34);border:1.5px solid rgba(95,216,255,.36);box-shadow:inset 0 0 22px rgba(95,216,255,.13);pointer-events:auto;touch-action:none}
-#tStickLeft{left:max(18px,env(safe-area-inset-left))}
-#tStickRight{right:max(18px,env(safe-area-inset-right));border-color:rgba(255,216,95,.36);box-shadow:inset 0 0 22px rgba(255,216,95,.11)}
-.tStickKnob{position:absolute;left:50%;top:50%;width:60px;height:60px;margin:-30px 0 0 -30px;border-radius:50%;background:radial-gradient(circle at 35% 35%, rgba(160,235,255,.78), rgba(45,140,210,.45));border:1.5px solid rgba(255,255,255,.6);box-shadow:0 2px 10px rgba(0,0,0,.4)}
-#tStickRightKnob{background:radial-gradient(circle at 35% 35%, rgba(255,232,155,.78), rgba(210,140,38,.45))}
-.tStickTag{position:absolute;bottom:8px;left:0;right:0;text-align:center;font-size:9px;font-weight:800;letter-spacing:.08em;color:rgba(215,240,255,.58);pointer-events:none;text-transform:uppercase}
-#tBtns{position:absolute;right:max(18px,env(safe-area-inset-right));bottom:max(186px,calc(env(safe-area-inset-bottom) + 180px));display:grid;grid-template-columns:repeat(3, 56px);gap:6px;pointer-events:none}
-.tBtn{pointer-events:auto;touch-action:none;height:42px;border-radius:7px;clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px);background:rgba(10,16,26,.58);border:1px solid rgba(95,216,255,.32);color:#eef8ff;font-size:10px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.1;padding:2px 3px;backdrop-filter:blur(4px);box-shadow:0 3px 10px rgba(0,0,0,.3)}
-.tBtn.hot{background:rgba(180,38,44,.58);border-color:rgba(255,110,100,.65);color:#fff}
-.tBtn.gold{background:rgba(195,140,24,.56);border-color:rgba(255,220,95,.7);color:#fff8dc}
-.tBtn.cyan{background:rgba(24,125,180,.56);border-color:rgba(95,240,255,.7);color:#e6fbff}
+#touchUI{
+  --stick-size:min(42vw,44vh,236px);
+  --stick-b:max(14px,env(safe-area-inset-bottom));
+  --stick-l:max(14px,env(safe-area-inset-left));
+  --stick-r:max(14px,env(safe-area-inset-right));
+  position:fixed;inset:0;pointer-events:none;z-index:6;user-select:none;-webkit-user-select:none;touch-action:none;display:none
+}
+.tStick{
+  position:absolute;bottom:var(--stick-b);width:var(--stick-size);height:var(--stick-size);
+  border-radius:50%;background:rgba(10,16,26,.20);border:2px solid rgba(145,224,255,.30);
+  box-shadow:inset 0 0 20px rgba(95,216,255,.09);pointer-events:auto;touch-action:none
+}
+.tStick::before{
+  content:"";position:absolute;left:50%;top:22%;width:1px;height:56%;
+  background:rgba(255,255,255,.11);transform:translateX(-50%);pointer-events:none
+}
+.tStick::after{
+  content:"";position:absolute;top:50%;left:22%;width:56%;height:1px;
+  background:rgba(255,255,255,.11);transform:translateY(-50%);pointer-events:none
+}
+#tStickLeft{left:var(--stick-l)}
+#tStickRight{right:var(--stick-r);border-color:rgba(255,216,115,.30);box-shadow:inset 0 0 20px rgba(255,216,95,.08)}
+.tStickKnob{
+  position:absolute;left:31%;top:31%;width:38%;height:38%;border-radius:50%;
+  background:radial-gradient(circle at 35% 35%, rgba(175,238,255,.62), rgba(45,140,210,.34));
+  border:1.5px solid rgba(255,255,255,.52);box-shadow:0 2px 10px rgba(0,0,0,.34);pointer-events:none
+}
+#tStickRightKnob{
+  background:radial-gradient(circle at 35% 35%, rgba(255,234,165,.62), rgba(210,140,38,.34))
+}
+.tStickTag{
+  position:absolute;bottom:7%;left:0;right:0;text-align:center;font-size:9px;font-weight:800;
+  letter-spacing:.09em;color:rgba(220,242,255,.56);pointer-events:none;text-transform:uppercase
+}
+#tBtns{
+  position:absolute;right:var(--stick-r);bottom:calc(var(--stick-b) + var(--stick-size) + 10px);
+  display:grid;grid-template-columns:repeat(3, minmax(46px, 1fr));width:var(--stick-size);gap:6px;pointer-events:none
+}
+#tBtns:empty,#tSubRow:empty{display:none !important}
+.tBtn{
+  pointer-events:auto;touch-action:none;height:38px;border-radius:7px;
+  clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px);
+  background:rgba(10,16,26,.54);border:1px solid rgba(95,216,255,.32);color:#eef8ff;
+  font-size:9.5px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;
+  display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.1;
+  padding:2px 3px;backdrop-filter:blur(4px);box-shadow:0 3px 10px rgba(0,0,0,.28)
+}
+.tBtn.hot{background:rgba(180,38,44,.58);border-color:rgba(255,110,100,.68);color:#fff}
+.tBtn.gold{background:rgba(195,140,24,.56);border-color:rgba(255,220,95,.72);color:#fff8dc}
+.tBtn.cyan{background:rgba(24,125,180,.56);border-color:rgba(95,240,255,.72);color:#e6fbff}
 .tBtn.active{transform:scale(0.93);filter:brightness(1.35)}
-#tSubRow{position:absolute;left:max(18px,env(safe-area-inset-left));bottom:max(186px,calc(env(safe-area-inset-bottom) + 180px));display:flex;gap:6px;pointer-events:none}
-#tSubRow .tBtn{width:52px;height:36px;font-size:9px}
-#touchUI.ship-mode #tBtns{display:flex;justify-content:center;width:156px}
-#touchUI.ship-mode #tSubRow{display:flex;justify-content:center;width:156px}
-#touchUI.ship-mode .tBtn.shipAction{width:96px;height:40px;font-size:10.5px;letter-spacing:.08em}
+#tSubRow{
+  position:absolute;left:var(--stick-l);bottom:calc(var(--stick-b) + var(--stick-size) + 10px);
+  display:flex;flex-wrap:wrap;width:var(--stick-size);gap:6px;pointer-events:none
+}
+#tSubRow .tBtn{flex:1 1 42px;min-width:42px;height:34px;font-size:8.5px}
+#touchUI.ship-mode #tSubRow{
+  display:flex;flex-wrap:nowrap;justify-content:space-between;align-items:center;
+  width:var(--stick-size);gap:8px
+}
+#touchUI.ship-mode #tSubRow .tBtn.shipBlaster{
+  flex:1.25 1 0;height:42px;font-size:10.5px;letter-spacing:.08em
+}
+#touchUI.ship-mode #tSubRow .tBtn.shipRocket{
+  flex:1 1 0;height:42px;font-size:10px;letter-spacing:.07em
+}
 @media (max-width: 960px), (max-height: 540px){
-  .tStick{bottom:max(12px,env(safe-area-inset-bottom));width:126px;height:126px;background:rgba(10,16,26,.28);border-width:1.5px}
-  #tStickLeft{left:max(14px,env(safe-area-inset-left))}
-  #tStickRight{right:max(14px,env(safe-area-inset-right))}
-  .tStickKnob{width:48px;height:48px;margin:-24px 0 0 -24px;border-width:1.25px}
-  .tStickTag{bottom:6px;font-size:7.5px;letter-spacing:.07em;opacity:.75}
-  #tBtns{right:max(14px,env(safe-area-inset-right));bottom:max(148px,calc(env(safe-area-inset-bottom) + 142px));grid-template-columns:repeat(3, 42px);gap:4px}
-  .tBtn{height:26px;font-size:7.5px;padding:1px 2px;background:rgba(10,16,26,.44);border-radius:5px;clip-path:polygon(4px 0,100% 0,100% calc(100% - 4px),calc(100% - 4px) 100%,0 100%,0 4px)}
-  #tSubRow{left:max(14px,env(safe-area-inset-left));bottom:max(148px,calc(env(safe-area-inset-bottom) + 142px));gap:4px}
-  #tSubRow .tBtn{width:38px;height:24px;font-size:7px}
-  #touchUI.ship-mode #tBtns{width:126px}
-  #touchUI.ship-mode #tSubRow{width:126px}
-  #touchUI.ship-mode .tBtn.shipAction{width:82px;height:34px;font-size:9.5px;letter-spacing:.08em}
+  .tStickTag{font-size:7.5px;letter-spacing:.07em}
+  #tBtns{gap:4px;bottom:calc(var(--stick-b) + var(--stick-size) + 8px)}
+  .tBtn{height:28px;font-size:7.5px;padding:1px 2px;background:rgba(10,16,26,.46);border-radius:5px;clip-path:polygon(4px 0,100% 0,100% calc(100% - 4px),calc(100% - 4px) 100%,0 100%,0 4px)}
+  #tSubRow{gap:4px;bottom:calc(var(--stick-b) + var(--stick-size) + 8px)}
+  #tSubRow .tBtn{min-width:36px;height:26px;font-size:7px}
+  #touchUI.ship-mode #tSubRow{gap:6px}
+  #touchUI.ship-mode #tSubRow .tBtn.shipBlaster{height:36px;font-size:9.5px;letter-spacing:.07em}
+  #touchUI.ship-mode #tSubRow .tBtn.shipRocket{height:36px;font-size:9px;letter-spacing:.06em}
 }
 `;
 
@@ -49,6 +93,55 @@ interface BtnDef {
   mouse?: 0 | 1 | 2;
   tap?: boolean;
   onTap?: () => void;
+}
+
+/** OmegaSim-style signed power curve: gentle response near center, full 1.0 authority at outer edge. */
+function kennlinie(v: number, expo: number): number {
+  if (!(expo > 0) || expo === 1 || v === 0) return v;
+  return Math.sign(v) * Math.pow(Math.abs(v), expo);
+}
+
+/**
+ * Shapes raw normalized virtual stick coordinates [-1..1] using a radial deadzone,
+ * optional per-axis deadzone (prevents accidental throttle/roll cross-axis drift in vehicles),
+ * and OmegaSim's non-linear power curve so initial thumb movement is calm and precise.
+ */
+export function shapeTouchStick(
+  rawX: number,
+  rawY: number,
+  radialDz: number,
+  expo: number,
+  axisDz = 0,
+): [number, number] {
+  const mag = Math.hypot(rawX, rawY);
+  if (mag <= radialDz) return [0, 0];
+  const normMag = Math.min(1, (mag - radialDz) / (1 - radialDz));
+  const curvedMag = Math.pow(normMag, expo);
+  let sx = (rawX / mag) * curvedMag;
+  let sy = (rawY / mag) * curvedMag;
+
+  if (axisDz > 0) {
+    const ax = Math.abs(rawX);
+    const ay = Math.abs(rawY);
+    if (ax <= axisDz) {
+      sx = 0;
+    } else {
+      const ux = Math.min(1, (ax - axisDz) / (1 - axisDz));
+      sx = kennlinie(Math.sign(rawX) * ux, expo);
+    }
+    if (ay <= axisDz) {
+      sy = 0;
+    } else {
+      const uy = Math.min(1, (ay - axisDz) / (1 - axisDz));
+      sy = kennlinie(Math.sign(rawY) * uy, expo);
+    }
+    const outMag = Math.hypot(sx, sy);
+    if (outMag > 1) {
+      sx /= outMag;
+      sy /= outMag;
+    }
+  }
+  return [sx, sy];
 }
 
 export class TouchControls {
@@ -63,6 +156,8 @@ export class TouchControls {
   private subRow: HTMLDivElement;
   private leftTouchId: number | null = null;
   private rightTouchId: number | null = null;
+  private leftPointerId: number | null = null;
+  private rightPointerId: number | null = null;
   private lastSignature = '';
   private activeHolds = new Map<HTMLElement, () => void>();
 
@@ -96,36 +191,39 @@ export class TouchControls {
   private bindLeftStick() {
     const updateKnob = (clientX: number, clientY: number) => {
       const r = this.leftZone.getBoundingClientRect();
-      const maxR = Math.max(22, r.width * 0.34);
-      const cx = r.left + r.width / 2;
-      const cy = r.top + r.height / 2;
-      let dx = clientX - cx;
-      let dy = clientY - cy;
-      const d = Math.hypot(dx, dy);
-      if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
-      this.leftKnob.style.transform = `translate(${dx}px, ${dy}px)`;
-      const nx = dx / maxR;
-      const ny = dy / maxR;
+      // Full stick radius R = width / 2 (OmegaSim vfTouchBauen) for generous physical thumb travel
+      const radius = Math.max(32, r.width * 0.5);
+      const cx = r.left + r.width * 0.5;
+      const cy = r.top + r.height * 0.5;
+      let rawX = (clientX - cx) / radius;
+      let rawY = (clientY - cy) / radius;
+      const len = Math.hypot(rawX, rawY);
+      if (len > 1) {
+        rawX /= len;
+        rawY /= len;
+      }
+      // Keep the 38% knob visually seated inside the outer ring (max offset = 62% of radius = 31% of width)
+      const visR = radius * 0.62;
+      this.leftKnob.style.transform = `translate(${(rawX * visR).toFixed(1)}px, ${(rawY * visR).toFixed(1)}px)`;
+
+      const mode = this.game.player.mode;
+      const isVehicle = mode === 'car' || mode === 'hover' || mode === 'ship';
+      const [sx, sy] = shapeTouchStick(rawX, rawY, 0.10, isVehicle ? 1.85 : 1.72, isVehicle ? 0.08 : 0);
+
       const inp = this.game.input;
       inp.virtualStick.active = true;
-      inp.virtualStick.lx = nx;
-      inp.virtualStick.ly = ny;
-      inp.virtualHold('KeyD', nx > 0.22);
-      inp.virtualHold('KeyA', nx < -0.22);
-      inp.virtualHold('KeyW', ny < -0.28);
-      inp.virtualHold('KeyS', ny > 0.32);
+      inp.virtualStick.lx = sx;
+      inp.virtualStick.ly = sy;
     };
+
     const resetKnob = () => {
       this.leftTouchId = null;
+      this.leftPointerId = null;
       this.leftKnob.style.transform = 'translate(0px, 0px)';
       const inp = this.game.input;
       inp.virtualStick.active = false;
       inp.virtualStick.lx = 0;
       inp.virtualStick.ly = 0;
-      inp.virtualHold('KeyA', false);
-      inp.virtualHold('KeyD', false);
-      inp.virtualHold('KeyW', false);
-      inp.virtualHold('KeyS', false);
     };
 
     this.leftZone.addEventListener('touchstart', (e) => {
@@ -154,26 +252,58 @@ export class TouchControls {
     };
     this.leftZone.addEventListener('touchend', onEnd, { passive: true });
     this.leftZone.addEventListener('touchcancel', onEnd, { passive: true });
+
+    // Non-touch pointer support (hybrid laptops / desktop touch-mode testing)
+    this.leftZone.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch' || this.leftPointerId !== null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.leftPointerId = e.pointerId;
+      try { this.leftZone.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      updateKnob(e.clientX, e.clientY);
+    });
+    this.leftZone.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch' || this.leftPointerId !== e.pointerId) return;
+      if ((e.buttons & 1) === 0) { resetKnob(); return; }
+      updateKnob(e.clientX, e.clientY);
+    });
+    const onPtrEnd = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch' && this.leftPointerId === e.pointerId) resetKnob();
+    };
+    this.leftZone.addEventListener('pointerup', onPtrEnd);
+    this.leftZone.addEventListener('pointercancel', onPtrEnd);
   }
 
   private bindRightStick() {
     const updateKnob = (clientX: number, clientY: number) => {
       const r = this.rightZone.getBoundingClientRect();
-      const maxR = Math.max(22, r.width * 0.34);
-      const cx = r.left + r.width / 2;
-      const cy = r.top + r.height / 2;
-      let dx = clientX - cx;
-      let dy = clientY - cy;
-      const d = Math.hypot(dx, dy);
-      if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
-      this.rightKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+      const radius = Math.max(32, r.width * 0.5);
+      const cx = r.left + r.width * 0.5;
+      const cy = r.top + r.height * 0.5;
+      let rawX = (clientX - cx) / radius;
+      let rawY = (clientY - cy) / radius;
+      const len = Math.hypot(rawX, rawY);
+      if (len > 1) {
+        rawX /= len;
+        rawY /= len;
+      }
+      const visR = radius * 0.62;
+      this.rightKnob.style.transform = `translate(${(rawX * visR).toFixed(1)}px, ${(rawY * visR).toFixed(1)}px)`;
+
+      // Quadratic fine-aim response (OmegaSim vfStickSetzen s*s) so small thumb motions aim smoothly
+      const mode = this.game.player.mode;
+      const axisDz = mode === 'hover' ? 0.07 : 0;
+      const [sx, sy] = shapeTouchStick(rawX, rawY, 0.11, 2.0, axisDz);
+
       const inp = this.game.input;
       inp.virtualStick.rightActive = true;
-      inp.virtualStick.rx = dx / maxR;
-      inp.virtualStick.ry = dy / maxR;
+      inp.virtualStick.rx = sx;
+      inp.virtualStick.ry = sy;
     };
+
     const resetKnob = () => {
       this.rightTouchId = null;
+      this.rightPointerId = null;
       this.rightKnob.style.transform = 'translate(0px, 0px)';
       const inp = this.game.input;
       inp.virtualStick.rightActive = false;
@@ -207,6 +337,25 @@ export class TouchControls {
     };
     this.rightZone.addEventListener('touchend', onEnd, { passive: true });
     this.rightZone.addEventListener('touchcancel', onEnd, { passive: true });
+
+    this.rightZone.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch' || this.rightPointerId !== null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.rightPointerId = e.pointerId;
+      try { this.rightZone.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      updateKnob(e.clientX, e.clientY);
+    });
+    this.rightZone.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch' || this.rightPointerId !== e.pointerId) return;
+      if ((e.buttons & 1) === 0) { resetKnob(); return; }
+      updateKnob(e.clientX, e.clientY);
+    });
+    const onPtrEnd = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch' && this.rightPointerId === e.pointerId) resetKnob();
+    };
+    this.rightZone.addEventListener('pointerup', onPtrEnd);
+    this.rightZone.addEventListener('pointercancel', onPtrEnd);
   }
 
   private releaseAllHolds() {
@@ -372,12 +521,11 @@ export class TouchControls {
     } else if (mode === 'ship') {
       this.leftTag.textContent = 'THR/ROLL';
       this.rightTag.textContent = 'AIM';
-      // Minimalist mobile flight layout: ONLY Blaster on the right and Rocket on the left
-      const main: BtnDef[] = [
-        { label: 'Blaster', cls: 'hot shipAction', mouse: 0 },
-      ];
+      // Both Blaster and Rocket sit above the left stick so the right thumb never leaves AIM
+      const main: BtnDef[] = [];
       const sub: BtnDef[] = [
-        { label: 'Rocket', cls: 'gold shipAction', key: 'KeyE', tap: true },
+        { label: 'Blaster', cls: 'hot shipBlaster', mouse: 0 },
+        { label: 'Rocket', cls: 'gold shipRocket', key: 'KeyE', tap: true },
       ];
       this.renderButtons(main, sub);
     }
