@@ -1433,6 +1433,7 @@ export class StarshipAssaultMode {
   private sprayAcc = 0;
   private snowDustAcc = 0;
   private aiKillCooldown = 0;
+  private aiKillOverdue = 0;
   // Preallocated per-frame target-distribution counters for tactical AI (zero GC)
   private readonly aiFighterTargetCounts = new Int16Array(FIGHTER_POOL_SIZE);
   private readonly aiObjTargetCounts = new Int16Array(32);
@@ -1562,7 +1563,8 @@ export class StarshipAssaultMode {
     this.winner = null;
     this.elapsed = 0;
     this.matchEndFired = false;
-    this.aiKillCooldown = 1.5;
+    this.aiKillCooldown = 6.5 + Math.random() * 2.5;
+    this.aiKillOverdue = 0;
     this.claimedHeroShips.clear();
 
     // Ensure requested map is lazily built & hide all other map groups
@@ -8155,10 +8157,11 @@ export class StarshipAssaultMode {
       this.game.hud?.toast(`${f.name} destroyed (-1 ${facName})`, '#ffd84f');
       this.game.input?.rumble(140, 0.35, 0.52);
     } else if (!creditPlayer) {
-      // Gentle AI-vs-AI attrition: never steals the final 3 tickets so the player decides the battle!
-      if (this.getTickets(f.faction) > 3 && this.aiKillCooldown <= 0) {
+      // Steady AI-vs-AI dogfight attrition (~1 shootdown every 10s), never stealing the final 2 tickets
+      this.aiKillCooldown = 7.6 + this.rnd() * 3.0;
+      this.aiKillOverdue = 0;
+      if (this.getTickets(f.faction) > 2) {
         this.deductTicket(f.faction, 1);
-        this.aiKillCooldown = 3.2;
       }
     }
 
@@ -8172,12 +8175,30 @@ export class StarshipAssaultMode {
 
   private damageFighterFromAI(f: AssaultAIFighter, dmg: number): void {
     if (!f.alive || this.winner) return;
-    // Pace AI-vs-AI lethality so dogfights feel lively without emptying tickets automatically
-    if (this.getTickets(f.faction) <= 3 && f.hp - dmg <= 12) return;
-    f.hp -= dmg;
-    if (f.hp <= 0) {
+    const tickets = this.getTickets(f.faction);
+    // Never let AI-vs-AI steal the final 2 tickets of a match
+    if (tickets <= 2) {
+      f.hp = Math.max(Math.ceil(f.maxHp * 0.22), f.hp - dmg * 0.55);
+      return;
+    }
+
+    if (this.aiKillCooldown > 0) {
+      // Wear dogfighting fighters down into visible smoking/sparking state (<48% HP) between kill windows
+      const floorHp = Math.max(7, Math.ceil(f.maxHp * 0.18));
+      f.hp = Math.max(floorHp, f.hp - dmg * 0.68);
+      if (f.evadeCD <= 0 && f.aiState !== 'evade' && this.rnd() < 0.28) {
+        this.enterFighterEvade(f);
+      }
+      return;
+    }
+
+    // Kill window is open (~every 10s): real laser hits finish off wounded or lined-up targets decisively
+    const lethalMult = 1.5 + Math.min(3.6, this.aiKillOverdue * 1.25);
+    f.hp -= dmg * lethalMult;
+    if (f.hp <= 0 || (this.aiKillOverdue > 2.2 && f.hp <= f.maxHp * 0.62)) {
+      f.hp = 0;
       this.killFighter(f, false);
-    } else if (f.evadeCD <= 0 && f.aiState !== 'evade' && this.rnd() < 0.6) {
+    } else if (f.evadeCD <= 0 && f.aiState !== 'evade' && this.rnd() < 0.25) {
       this.enterFighterEvade(f);
     }
   }
@@ -8352,12 +8373,14 @@ export class StarshipAssaultMode {
       if (dist < 1e-3) continue;
       const fwdDot = _v7.dot(_v5) / dist;
 
-      // Penalize over-targeted enemies AND mutual close-range tail-chase pairs (breaks circle fights!)
+      // Penalize over-targeted enemies AND mutual close-range tail-chase pairs (breaks circle fights!),
+      // while favoring wounded smoking bogeys so wingmen finish dogfight kills cleanly
       const crowdPen = this.aiFighterTargetCounts[k] * 220;
       const mutualPen = other.targetFighterIdx === idx && dist < 310 ? 380 : 0;
       const tooClosePen = dist < 110 && fwdDot < 0.25 ? 300 : 0;
       const coneBonus = -Math.max(0, fwdDot) * 145;
-      const score = dist + crowdPen + mutualPen + tooClosePen + coneBonus + this.rnd() * 140;
+      const woundBonus = -(1 - other.hp / Math.max(1, other.maxHp)) * 145;
+      const score = dist + crowdPen + mutualPen + tooClosePen + coneBonus + woundBonus + this.rnd() * 140;
 
       if (score < bestScore) {
         bestScore = score;
@@ -8380,7 +8403,12 @@ export class StarshipAssaultMode {
   }
 
   private updateFighters(dt: number): void {
-    this.aiKillCooldown = Math.max(0, this.aiKillCooldown - dt);
+    if (this.aiKillCooldown > 0) {
+      this.aiKillCooldown = Math.max(0, this.aiKillCooldown - dt);
+      this.aiKillOverdue = 0;
+    } else {
+      this.aiKillOverdue += dt;
+    }
     const playerShip = this.game.activeShip;
     const playerAlive = !!(playerShip && playerShip.state === 'flying');
     const objs = this.mapObjectives[this.mapId] ?? [];
@@ -8528,9 +8556,13 @@ export class StarshipAssaultMode {
         if (tPos) {
           hasCombatTarget = true;
           const rawDist = f.pos.distanceTo(tPos);
-          const tLead = clamp(rawDist / 490, 0.06, 0.68);
+          let tLead = clamp(rawDist / 560, 0.04, 1.02);
           _v1.copy(tPos);
-          if (tVel) _v1.addScaledVector(tVel, tLead);
+          if (tVel) {
+            _v1.addScaledVector(tVel, tLead);
+            tLead = clamp(f.pos.distanceTo(_v1) / 560, 0.04, 1.08);
+            _v1.copy(tPos).addScaledVector(tVel, tLead);
+          }
 
           _v2.copy(_v1).sub(f.pos);
           distToTarget = _v2.length();
@@ -8834,17 +8866,17 @@ export class StarshipAssaultMode {
 
       // Fire crisp Star Wars laser bursts when lined up on an active combat target
       f.fireCD -= dt;
-      if (hasCombatTarget && f.fireCD <= 0 && distToTarget < 490 && distToTarget > 34) {
+      if (hasCombatTarget && f.fireCD <= 0 && distToTarget < 560 && distToTarget > 30) {
         const aimDot = _v3.dot(_v5.copy(_v1).sub(f.pos).divideScalar(distToTarget));
-        const minAim = f.aiState === 'attack_run' ? 0.89 : 0.92;
+        const minAim = chasePlayer ? 0.92 : f.aiState === 'attack_run' ? 0.88 : 0.85;
         if (aimDot > minAim) {
           if (f.burstLeft <= 0) {
             f.burstLeft = f.role === 'bomber' ? 4 : 3;
           }
           f.burstLeft--;
           f.fireCD = f.burstLeft > 0
-            ? 0.13
-            : (chasePlayer ? 0.78 + this.rnd() * 0.45 : 0.62 + this.rnd() * 0.55);
+            ? 0.12
+            : (chasePlayer ? 0.78 + this.rnd() * 0.45 : 0.52 + this.rnd() * 0.46);
 
           const bCol =
             this.era === 'clone_wars'
@@ -8854,16 +8886,17 @@ export class StarshipAssaultMode {
               : f.faction === 'alliance'
                 ? 0xff4438
                 : 0x42ff64;
-          const bSpd = 490;
+          const bSpd = 560;
           _v5.copy(_v1).sub(f.pos).normalize();
-          // Slight inaccuracy so player can dodge cleanly
-          _v5.x += (this.rnd() - 0.5) * 0.045;
-          _v5.y += (this.rnd() - 0.5) * 0.045;
-          _v5.z += (this.rnd() - 0.5) * 0.045;
+          // Keep generous dodgeable scatter vs player; tighter gimballed accuracy in AI-vs-AI dogfights
+          const spread = chasePlayer ? 0.046 : this.aiKillOverdue > 1.2 ? 0.006 : 0.015;
+          _v5.x += (this.rnd() - 0.5) * spread;
+          _v5.y += (this.rnd() - 0.5) * spread;
+          _v5.z += (this.rnd() - 0.5) * spread;
           _v5.normalize().multiplyScalar(bSpd);
 
           _v6.copy(f.pos).addScaledVector(_v3, 4.5);
-          this.spawnVisualBolt(_v6, _v5, f.faction, false, f.role === 'bomber' ? 14 : 9, bCol, 1.35, 13.0, 1.85);
+          this.spawnVisualBolt(_v6, _v5, f.faction, false, f.role === 'bomber' ? 15 : 10, bCol, 1.45, 13.0, 1.85);
 
           if (playerAlive && f.pos.distanceToSquared(playerShip!.pos) < 165 * 165) {
             if ((f.variant as string) === 'yt1300') this.extAudio.yt1300Laser?.(f.pos);
@@ -8996,18 +9029,27 @@ export class StarshipAssaultMode {
         }
 
         // Check hit on opposing AI fighters
+        const aiHitR = this.aiKillCooldown <= 0 ? 8.8 : 7.4;
         let hit = false;
         for (let k = 0; k < this.fighters.length; k++) {
           const f = this.fighters[k];
           if (!f.alive || f.faction === b.faction) continue;
-          if (distPointSeg3(f.pos, b.prev, b.pos).d <= 6.2) {
-            this.damageFighterFromAI(f, b.damage * 0.42);
+          if (distPointSeg3(f.pos, b.prev, b.pos).d <= aiHitR) {
+            this.damageFighterFromAI(f, b.damage);
             this.game.fx.burst(b.pos, b.color, 6, 8, { life: 0.22, gravity: 0 });
             hit = true;
             break;
           }
         }
         if (hit) {
+          b.active = false;
+          b.mesh.visible = false;
+          continue;
+        }
+
+        // Splash against capital ship hulls & map structures
+        if (this.sampleColliderPush(b.pos.x, b.pos.y, b.pos.z, 0.8, _push)) {
+          this.game.fx.burst(b.pos, b.color, 6, 8, { life: 0.22, gravity: 0 });
           b.active = false;
           b.mesh.visible = false;
           continue;
