@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Game } from '../game';
 import type { Bolt } from '../fx/bolts';
 import type { FoilPivot } from '../entities/shipMeshes';
+import type { Ship, ShipVariant } from '../vehicles/ship';
 import type { SpaceRadarContact, SpaceTarget } from '../world/space';
 import { clamp, damp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
 import { buildFotgFighterMesh, cloneFotgModel } from '../entities/fotgModels';
@@ -262,8 +263,12 @@ export class NonnahMission {
   medal: 'GOLD' | 'SILVER' | 'BRONZE' | null = null;
   elapsed = 0;
   kills = 0;
+  playerVariant: ShipVariant = 'starfighter';
+  awaitingShipSelect = false;
 
   private built = false;
+  private respawnTimer = 0;
+  private ownedFallbackShips: Partial<Record<ShipVariant, Ship>> = {};
   private enemies: ChoraxEnemy[] = [];
   private wingmen: Wingman[] = [];
   private bolts: MissionBolt[] = [];
@@ -310,7 +315,77 @@ export class NonnahMission {
     this.game.scene.add(this.group);
   }
 
-  enter(): void {
+  private getShipForVariant(variant: ShipVariant): Ship {
+    let target = this.game.ships.find((s) => s.variant === variant);
+    if (!target) {
+      target = this.ownedFallbackShips[variant];
+      if (!target) {
+        const ShipCtor = this.game.ships[0].constructor as new (
+          g: Game,
+          x: number,
+          z: number,
+          yaw: number,
+          v: ShipVariant,
+        ) => Ship;
+        target = new ShipCtor(this.game, 0, 0, 0, variant);
+        this.game.ships.push(target);
+        this.ownedFallbackShips[variant] = target;
+      }
+    }
+    return target;
+  }
+
+  requestPlayerShipSwitch(): boolean {
+    if (!this.active || this.completed || this.failed || this.awaitingShipSelect) return false;
+    if (this.game.activeShip) {
+      this.game.activeShip.occupied = false;
+      this.game.activeShip.group.visible = false;
+    }
+    this.respawnTimer = 0;
+    this.awaitingShipSelect = true;
+    if (this.game.onNonnahRespawnReady) {
+      this.game.onNonnahRespawnReady();
+    } else {
+      this.deployRespawnShip(this.playerVariant);
+    }
+    return true;
+  }
+
+  deployRespawnShip(variant: ShipVariant): void {
+    if (!this.active) return;
+    this.playerVariant = variant;
+    this.awaitingShipSelect = false;
+    this.respawnTimer = 0;
+
+    const prevShip = this.game.activeShip;
+    const ship = this.getShipForVariant(variant);
+    for (const s of this.game.ships) {
+      s.occupied = false;
+      s.group.visible = s === ship;
+    }
+
+    const curZ = prevShip ? prevShip.pos.z : START_Z;
+    const anchorZ = this.stage >= 1 ? this.nonnahPos.z + 390 : Math.min(START_Z - 40, curZ + 320);
+    const rx = choraxCenterX(anchorZ);
+    const ry = Math.max(WATER_Y, choraxHeightAt(rx, anchorZ)) + 96;
+
+    this.game.activeShip = ship;
+    ship.occupied = true;
+    ship.placeFlying(rx, ry, anchorZ, Math.PI, 95);
+
+    const p = this.game.player;
+    p.dead = false;
+    p.health = 100;
+    p.mode = 'ship';
+    p.avatar.saber.on = false;
+    p.avatar.setVisible(false);
+    p.pos.copy(ship.pos);
+
+    this.game.cam.resetUp();
+    this.game.hyperspace?.trigger(1.02, 0.72);
+  }
+
+  enter(shipVariant: ShipVariant = 'starfighter'): void {
     if (this.game.order66?.active) this.game.order66.exit();
     if (this.game.assault?.active) this.game.assault.exit();
     if (this.game.podrace?.active) this.game.podrace.exit();
@@ -330,6 +405,9 @@ export class NonnahMission {
       };
     }
 
+    this.playerVariant = shipVariant;
+    this.awaitingShipSelect = false;
+    this.respawnTimer = 0;
     this.active = true;
     this.group.visible = true;
     this.stage = 0;
@@ -360,16 +438,16 @@ export class NonnahMission {
     for (const c of this.game.cars) c.group.visible = false;
     for (const hv of this.game.hovers) hv.group.visible = false;
 
-    const xwing = this.game.ships.find((s) => s.variant === 'starfighter') ?? this.game.ships[0];
+    const playerShip = this.getShipForVariant(shipVariant);
     for (const s of this.game.ships) {
       s.occupied = false;
-      s.group.visible = s === xwing;
+      s.group.visible = s === playerShip;
     }
     const startX = choraxCenterX(START_Z);
     const startY = Math.max(WATER_Y, choraxHeightAt(startX, START_Z)) + 88;
-    this.game.activeShip = xwing;
-    xwing.occupied = true;
-    xwing.placeFlying(startX, startY, START_Z, Math.PI, 96);
+    this.game.activeShip = playerShip;
+    playerShip.occupied = true;
+    playerShip.placeFlying(startX, startY, START_Z, Math.PI, 96);
 
     const p = this.game.player;
     p.dead = false;
@@ -377,7 +455,7 @@ export class NonnahMission {
     p.mode = 'ship';
     p.avatar.saber.on = false;
     p.avatar.setVisible(false);
-    p.pos.copy(xwing.pos);
+    p.pos.copy(playerShip.pos);
 
     this.game.cam.resetUp();
     this.game.camera.position.set(startX, startY + 5, START_Z + 18);
@@ -403,6 +481,8 @@ export class NonnahMission {
   exit(): void {
     if (!this.active) return;
     this.active = false;
+    this.awaitingShipSelect = false;
+    this.respawnTimer = 0;
     this.group.visible = false;
     this.game.hyperspace?.cancel();
     this.clearBolts();
@@ -411,7 +491,19 @@ export class NonnahMission {
     this.game.setIslandVisible(true);
     for (const c of this.game.cars) c.group.visible = true;
     for (const hv of this.game.hovers) hv.group.visible = true;
-    for (const s of this.game.ships) s.group.visible = true;
+    const islandShips = new Set<string>(['starfighter', 'awing', 'tie_interceptor', 'ywing', 'tie_bomber', 'arc170']);
+    for (const s of this.game.ships) {
+      const keep = islandShips.has(s.variant) && !this.ownedFallbackShips[s.variant];
+      s.group.visible = keep;
+      if (keep) s.resetHome();
+    }
+    for (const v of Object.keys(this.ownedFallbackShips) as ShipVariant[]) {
+      const fs = this.ownedFallbackShips[v];
+      if (fs) {
+        if (fs.occupied) this.game.forceFoot();
+        fs.group.visible = false;
+      }
+    }
   }
 
   private radio(key: string, msg: string, color = '#78ecff'): void {
@@ -1163,8 +1255,24 @@ export class NonnahMission {
       this.waterUniforms.uCameraPos.value.copy(this.game.camera.position);
     }
 
+    if (this.awaitingShipSelect) return;
+
     const ship = this.game.activeShip;
     if (!ship) return;
+
+    if (this.respawnTimer > 0) {
+      this.respawnTimer -= dt;
+      if (this.respawnTimer <= 0) {
+        this.respawnTimer = 0;
+        if (this.game.onNonnahRespawnReady) {
+          this.awaitingShipSelect = true;
+          this.game.onNonnahRespawnReady();
+        } else {
+          this.deployRespawnShip(this.playerVariant);
+        }
+      }
+      return;
+    }
 
     // Chorax ceiling & lake/mountain floor safety
     if (ship.pos.y > 620) ship.pos.y = 620;
@@ -1173,11 +1281,8 @@ export class NonnahMission {
       ship.pos.y = minGround;
     }
     if (ship.state === 'destroyed' && !this.failed && !this.completed) {
-      const anchorZ = this.stage >= 1 ? this.nonnahPos.z + 390 : Math.min(START_Z - 40, ship.pos.z + 360);
-      const rx = choraxCenterX(anchorZ);
-      const ry = Math.max(WATER_Y, choraxHeightAt(rx, anchorZ)) + 96;
-      ship.placeFlying(rx, ry, anchorZ, Math.PI, 95);
-      this.game.hyperspace?.trigger(1.02, 0.72);
+      this.respawnTimer = 1.15;
+      return;
     }
 
     for (const d of this.radarDishes) d.rotation.y += dt * 0.75;

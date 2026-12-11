@@ -104,6 +104,7 @@ export class Game {
   onPodraceFinish?: (status: PodraceStatus) => void;
   onAssaultEnd?: (status: AssaultStatus) => void;
   onAssaultRespawnReady?: (status: AssaultStatus) => void;
+  onNonnahRespawnReady?: () => void;
   private islandObjects: THREE.Object3D[] = [];
   private hitStopT = 0;
   private navHoldX = 0;
@@ -391,7 +392,7 @@ export class Game {
     this.world.sky.visible = vis;
   }
 
-  startNonnah() {
+  startNonnah(variant: ShipVariant = 'starfighter') {
     if (this.order66?.active) this.order66.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.podrace?.active) this.podrace.exit();
@@ -399,11 +400,11 @@ export class Game {
     this.scorch.clear();
     this.debris.clear();
     this.hud.toggleMap(false);
-    this.nonnah.enter();
+    this.nonnah.enter(variant);
     this.cinematic.setEnvPreset('default');
     this.cinematic.setBloom(true, 0.24, 0.36, 1.18);
     this.applyPerfTier();
-    this.research.log('nonnah_start', {});
+    this.research.log('nonnah_start', { variant });
   }
 
   startTatooinePodrace() {
@@ -457,10 +458,11 @@ export class Game {
       this.world.sky.visible = true;
       for (const c of this.cars) c.group.visible = true;
       for (const hv of this.hovers) hv.group.visible = true;
+      const islandShips = new Set<string>(['starfighter', 'awing', 'tie_interceptor', 'ywing', 'tie_bomber', 'arc170']);
       for (const s of this.ships) {
-        const isCwExtra = s.variant === 'vwing' || s.variant === 'vulture' || s.variant === 'firespray';
-        s.group.visible = !isCwExtra;
-        if (!isCwExtra) s.resetHome();
+        const keep = islandShips.has(s.variant);
+        s.group.visible = keep;
+        if (keep) s.resetHome();
       }
       this.player.place(SPAWNS.player.x, SPAWNS.player.z, SPAWNS.player.yaw);
       this.player.respawnPoint.set(SPAWNS.player.x, 0, SPAWNS.player.z);
@@ -486,9 +488,11 @@ export class Game {
       hv.group.visible = true;
       if (hv.kind === 'speeder') hv.reset(SPAWNS.speeder.x, SPAWNS.speeder.z, SPAWNS.speeder.yaw);
     }
+    const islandShips = new Set<string>(['starfighter', 'awing', 'tie_interceptor', 'ywing', 'tie_bomber', 'arc170']);
     for (const s of this.ships) {
-      s.group.visible = true;
-      if (s.variant === 'arc170') s.resetHome();
+      const keep = islandShips.has(s.variant);
+      s.group.visible = keep;
+      if (keep) s.resetHome();
     }
     this.player.place(SPAWNS.player.x, SPAWNS.player.z, SPAWNS.player.yaw);
     this.player.respawnPoint.set(SPAWNS.player.x, 0, SPAWNS.player.z);
@@ -499,7 +503,7 @@ export class Game {
   // ------------------------------------------------------------------ debug spawn & fast-travel
   /** Spawn (relocate) a GT3 car, starfighter, speeder bike or podracer right next to the player. */
   spawnNear(kind: SpawnKind) {
-    if (this.assault?.active || this.podrace?.active) {
+    if (this.assault?.active || this.podrace?.active || this.nonnah?.active) {
       this.hud.toast('Vehicle spawner disabled during active event', '#ffb060');
       return;
     }

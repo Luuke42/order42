@@ -44,8 +44,14 @@ const galaxyMapCanvas = document.getElementById('galaxyMapCanvas') as HTMLCanvas
 const galaxyFx = new GalaxyHighlighter(galaxyMapCanvas, menuOverlay);
 const menuBody = document.getElementById('menuBody')!;
 const assaultSetup = document.getElementById('assaultSetup')!;
+const nonnahSetup = document.getElementById('nonnahSetup')!;
 const optionsView = document.getElementById('optionsView')!;
 const debugView = document.getElementById('debugView')!;
+
+const nonnahCrumb = document.getElementById('nonnahCrumb')!;
+const nonnahShipCards = document.getElementById('nonnahShipCards')!;
+const nonnahBackBtn = document.getElementById('nonnahBackBtn') as HTMLButtonElement;
+const nonnahLaunchBtn = document.getElementById('nonnahLaunchBtn') as HTMLButtonElement;
 
 const saSteps = document.getElementById('saSteps')!;
 const saCrumb = document.getElementById('saCrumb')!;
@@ -281,13 +287,15 @@ const pendingOpts = {
   skateScheme: 'skaterxl' as 'skaterxl' | 'skate3',
 };
 
-type MenuView = 'main' | 'assault' | 'options' | 'debug';
+type MenuView = 'main' | 'assault' | 'nonnah' | 'options' | 'debug';
 let currentView: MenuView = 'main';
 let assaultStep = 0; // 0: Era -> 1: Planet -> 2: Faction -> 3: Starfighter
 let selectedEra: AssaultEra = 'clone_wars';
 let selectedMap: AssaultMapId = 'coruscant';
 let selectedFaction: AssaultFaction = 'alliance';
 let selectedShip: ShipVariant = 'arc170';
+const NONNAH_REBEL_SHIPS = ASSAULT_SHIPS.filter((s) => s.era === 'gcw' && s.faction === 'alliance');
+let selectedNonnahShip: ShipVariant = 'starfighter';
 let assaultShipPickerOpen = false;
 let respawnShipChoice: ShipVariant = 'starfighter';
 let respawnShipOpts: typeof ASSAULT_SHIPS = [];
@@ -338,16 +346,31 @@ bindImgFallback(rspPreviewImg);
 let hoverPreview: { img: string; title: string; sub: string; focus?: GalaxyFocusId } | null = null;
 
 const updateAssaultPreview = () => {
-  if (currentView !== 'assault') {
+  if (currentView !== 'assault' && currentView !== 'nonnah') {
     saPlanetStage.style.display = 'none';
     return;
   }
   let img = '';
   let title = '';
   let sub = '';
-  let focus: GalaxyFocusId = selectedMap;
+  let focus: GalaxyFocusId = currentView === 'nonnah' ? 'nonnah' : selectedMap;
 
-  if (hoverPreview) {
+  if (currentView === 'nonnah') {
+    if (hoverPreview) {
+      img = hoverPreview.img;
+      title = hoverPreview.title;
+      sub = hoverPreview.sub;
+      focus = hoverPreview.focus ?? 'nonnah';
+    } else {
+      const s = NONNAH_REBEL_SHIPS.find((x) => x.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
+      if (s) {
+        img = shipImageUrl(s.variant);
+        title = s.name;
+        sub = `${s.role} / ${s.stats}`;
+      }
+      focus = 'nonnah';
+    }
+  } else if (hoverPreview) {
     img = hoverPreview.img;
     title = hoverPreview.title;
     sub = hoverPreview.sub;
@@ -423,6 +446,15 @@ const syncAssaultWizardChrome = () => {
   updateAssaultPreview();
 };
 
+const syncNonnahChrome = () => {
+  const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
+  const padHints = isControllerActive();
+  nonnahCrumb.textContent = `CHORAX / REBEL ALLIANCE${shipMeta ? ` / ${shipMeta.name}` : ''}`;
+  nonnahBackBtn.textContent = padHints ? 'Back [B]' : 'Back';
+  nonnahLaunchBtn.textContent = padHints ? 'Launch [A]' : 'Launch';
+  updateAssaultPreview();
+};
+
 function syncGamepadChrome() {
   const padHints = isControllerActive();
   allBackBtns.forEach((b) => { b.textContent = padHints ? 'Back [B]' : 'Back'; });
@@ -435,6 +467,7 @@ function syncGamepadChrome() {
       : 'Arrow keys navigate | Enter confirm | Esc Main Menu';
   }
   if (currentView === 'assault') syncAssaultWizardChrome();
+  if (currentView === 'nonnah') syncNonnahChrome();
 }
 
 const renderAssaultEras = () => {
@@ -587,10 +620,48 @@ saSteps.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => {
   });
 });
 
+const renderNonnahShips = () => {
+  if (!NONNAH_REBEL_SHIPS.some((o) => o.variant === selectedNonnahShip) && NONNAH_REBEL_SHIPS.length) {
+    selectedNonnahShip = NONNAH_REBEL_SHIPS[0].variant;
+  }
+  nonnahShipCards.innerHTML = NONNAH_REBEL_SHIPS.map((o) => {
+    const img = shipImageUrl(o.variant);
+    return `
+    <button class="saCard ${o.variant === selectedNonnahShip ? 'active' : ''}" data-faction="alliance" data-nonnah-ship="${o.variant}">
+      <img class="saCardImg" src="${img}" alt="${o.name}" loading="eager" />
+      <div class="saCardTitle">${o.name}</div>
+      <div class="saCardSub">${o.role}</div>
+    </button>
+  `;
+  }).join('');
+  nonnahShipCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
+  nonnahShipCards.querySelectorAll<HTMLButtonElement>('[data-nonnah-ship]').forEach((b) => {
+    const opt = NONNAH_REBEL_SHIPS.find((o) => o.variant === b.dataset.nonnahShip);
+    b.addEventListener('mouseenter', () => {
+      if (!opt) return;
+      hoverPreview = { img: shipImageUrl(opt.variant), title: opt.name, sub: `${opt.role} / ${opt.stats}`, focus: 'nonnah' };
+      updateAssaultPreview();
+    });
+    b.addEventListener('mouseleave', () => { hoverPreview = null; updateAssaultPreview(); });
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectedNonnahShip = b.dataset.nonnahShip as ShipVariant;
+      hoverPreview = null;
+      renderNonnahShips();
+      syncNonnahChrome();
+    });
+    b.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      selectedNonnahShip = b.dataset.nonnahShip as ShipVariant;
+      launchNonnah();
+    });
+  });
+};
+
 const focusForMenuAct = (act?: string): GalaxyFocusId => {
   if (act === 'view:assault') return 'assault';
   if (act === 'level:podrace') return 'tatooine';
-  if (act === 'level:nonnah') return 'nonnah';
+  if (act === 'view:nonnah' || act === 'level:nonnah') return 'nonnah';
   if (act === 'level:o66_new' || act === 'level:o66_continue') return 'order66';
   if (act === 'level:meridian') return 'meridian';
   return 'none';
@@ -600,9 +671,11 @@ renderAssaultEras();
 renderAssaultMaps();
 renderAssaultFactions();
 renderAssaultShips();
+renderNonnahShips();
 
 const activeContainer = (): HTMLElement =>
   currentView === 'assault' ? assaultSetup :
+  currentView === 'nonnah' ? nonnahSetup :
   currentView === 'options' ? optionsView :
   currentView === 'debug' ? debugView : menuBody;
 
@@ -646,12 +719,18 @@ const scrollActiveAssaultCardIntoView = () => {
   activeCard?.scrollIntoView({ block: 'nearest' });
 };
 
+const scrollActiveNonnahCardIntoView = () => {
+  const activeCard = nonnahShipCards.querySelector<HTMLElement>('.saCard.active');
+  activeCard?.scrollIntoView({ block: 'nearest' });
+};
+
 const setView = (v: MenuView) => {
   const prevView = currentView;
   currentView = v;
   hoverPreview = null;
   menuBody.style.display = v === 'main' ? 'block' : 'none';
   assaultSetup.style.display = v === 'assault' ? 'block' : 'none';
+  nonnahSetup.style.display = v === 'nonnah' ? 'block' : 'none';
   optionsView.style.display = v === 'options' ? 'block' : 'none';
   debugView.style.display = v === 'debug' ? 'block' : 'none';
   menuOverlay.classList.add('galaxyBg');
@@ -659,13 +738,20 @@ const setView = (v: MenuView) => {
   if (v === 'assault') {
     setAssaultStep(0);
     scrollActiveAssaultCardIntoView();
+  } else if (v === 'nonnah') {
+    renderNonnahShips();
+    syncNonnahChrome();
+    scrollActiveNonnahCardIntoView();
   } else {
     updateAssaultPreview();
     if (v !== 'main') galaxyFx.setFocus('none', false);
   }
   let targetIdx = 0;
   if (v === 'main' && prevView !== 'main') {
-    const returnAct = prevView === 'assault' ? 'view:assault' : prevView === 'options' ? 'view:options' : 'view:debug';
+    const returnAct =
+      prevView === 'assault' ? 'view:assault' :
+      prevView === 'nonnah' ? 'view:nonnah' :
+      prevView === 'options' ? 'view:options' : 'view:debug';
     const found = visibleMenuBtns().findIndex((b) => b.dataset.act === returnAct);
     if (found >= 0) targetIdx = found;
   }
@@ -835,14 +921,17 @@ const syncMenuLabels = () => {
   const inO66 = !!game?.order66?.active;
   const inAssault = !!game?.assault?.active;
   const inPodrace = !!game?.podrace?.active;
+  const inNonnah = !!game?.nonnah?.active;
   const isStarted = !!game?.started;
   menuOverlay.classList.toggle('titleScreen', !isStarted);
   btnResume.style.display = isStarted ? 'flex' : 'none';
   if (btnAssaultSwitchShip) {
-    const canSwitch = inAssault && !game?.assault.getStatus().winner;
+    const canSwitch =
+      (inAssault && !game?.assault.getStatus().winner) ||
+      (inNonnah && !game?.nonnah.completed && !game?.nonnah.failed);
     btnAssaultSwitchShip.style.display = canSwitch ? 'flex' : 'none';
   }
-  sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inAssault || inPodrace) ? 'none' : ''; });
+  sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inAssault || inPodrace || inNonnah) ? 'none' : ''; });
 
   const saved = Order66Mission.getSavedCheckpoint();
   if (saved && saved.cp > 0) {
@@ -1014,16 +1103,37 @@ const openRespawnPicker = (st: AssaultStatus) => {
   assaultShipPicker.style.display = 'flex';
 };
 
+const openNonnahRespawnPicker = () => {
+  if (!game) return;
+  respawnShipOpts = NONNAH_REBEL_SHIPS;
+  const currentVar = game.nonnah.playerVariant;
+  respawnShipChoice = respawnShipOpts.some((s) => s.variant === currentVar) ? currentVar : 'starfighter';
+  const obj = game.nonnah.getObjective();
+  rspSub.textContent = `Chorax / Rebel Alliance / Nonnah Hull ${obj.nonnahHullPct}%`;
+  assaultShipPickerOpen = true;
+  game.input.exitLock();
+  renderRespawnPicker();
+  assaultShipPicker.style.display = 'flex';
+};
+
 const closeRespawnPicker = () => {
   assaultShipPickerOpen = false;
   assaultShipPicker.style.display = 'none';
 };
 
 const confirmRespawnDeploy = () => {
-  if (!game || !assaultShipPickerOpen || !game.assault.active || !game.assault.awaitingShipSelect) return;
-  closeRespawnPicker();
-  selectedShip = respawnShipChoice;
-  game.assault.deployRespawnShip(respawnShipChoice);
+  if (!game || !assaultShipPickerOpen) return;
+  if (game.assault.active && game.assault.awaitingShipSelect) {
+    closeRespawnPicker();
+    selectedShip = respawnShipChoice;
+    game.assault.deployRespawnShip(respawnShipChoice);
+  } else if (game.nonnah?.active && game.nonnah.awaitingShipSelect) {
+    closeRespawnPicker();
+    selectedNonnahShip = respawnShipChoice;
+    game.nonnah.deployRespawnShip(respawnShipChoice);
+  } else {
+    return;
+  }
   if (!game.input.usingGamepad && !game.input.pad.connected && !game.input.isMobile) {
     game.input.requestLock();
   }
@@ -1237,6 +1347,30 @@ const dispatchUiNav = (nav: UiNavInput) => {
     return;
   }
 
+  if (currentView === 'nonnah') {
+    if (nav.cancel) {
+      setView('main');
+      return;
+    }
+    if (nav.dx !== 0 || nav.dy !== 0) {
+      hoverPreview = null;
+      const cards = Array.from(nonnahShipCards.querySelectorAll<HTMLButtonElement>('[data-nonnah-ship]'));
+      if (cards.length) {
+        const cur = Math.max(0, cards.findIndex((b) => b.dataset.nonnahShip === selectedNonnahShip));
+        const next = navigate2DGrid(cards, cur, nav.dx, nav.dy);
+        selectedNonnahShip = (cards[next]?.dataset.nonnahShip as ShipVariant) ?? selectedNonnahShip;
+        renderNonnahShips();
+        syncNonnahChrome();
+        scrollActiveNonnahCardIntoView();
+      }
+      return;
+    }
+    if (nav.confirm || nav.start) {
+      launchNonnah();
+    }
+    return;
+  }
+
   if (currentView === 'options' || currentView === 'debug') {
     if (nav.cancel) {
       setView('main');
@@ -1378,6 +1512,9 @@ async function ensureGame(): Promise<Game | null> {
       };
       g.onAssaultRespawnReady = (st: AssaultStatus) => {
         openRespawnPicker(st);
+      };
+      g.onNonnahRespawnReady = () => {
+        openNonnahRespawnPicker();
       };
       const formatDebriefClock = (sec: number): string => {
         const s = Math.max(0, Math.round(sec));
@@ -1569,7 +1706,10 @@ async function ensureGame(): Promise<Game | null> {
         if (isPaused) {
           setView('main');
           assaultShipPicker.style.display = 'none';
-        } else if (assaultShipPickerOpen && g.assault?.active && g.assault.awaitingShipSelect) {
+        } else if (
+          assaultShipPickerOpen &&
+          ((g.assault?.active && g.assault.awaitingShipSelect) || (g.nonnah?.active && g.nonnah.awaitingShipSelect))
+        ) {
           assaultShipPicker.style.display = 'flex';
         }
         if (showMenu) {
@@ -1673,6 +1813,19 @@ const launchAssault = () => {
   );
 };
 
+const launchNonnah = () => {
+  const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
+  setView('main');
+  void launchWithBattlefrontZoom(
+    'nonnah',
+    (g) => {
+      g.startNonnah(selectedNonnahShip);
+    },
+    'The Search for the Nonnah',
+    `Rogue Squadron / Chorax / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
+  );
+};
+
 saBackBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   if (assaultStep > 0) setAssaultStep(assaultStep - 1);
@@ -1682,6 +1835,14 @@ saLaunchBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   if (assaultStep < 3) setAssaultStep(assaultStep + 1);
   else launchAssault();
+});
+nonnahBackBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setView('main');
+});
+nonnahLaunchBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  launchNonnah();
 });
 document.querySelectorAll<HTMLButtonElement>('[data-back="1"]').forEach((b) => {
   b.addEventListener('click', (e) => { e.stopPropagation(); setView('main'); });
@@ -1697,10 +1858,17 @@ const runAction = (act: string) => {
       gameCanvas.classList.add('activeScene');
       game.setPaused(false);
       game.assault.requestPlayerShipSwitch();
+    } else if (game && game.nonnah?.active) {
+      menuOverlay.style.display = 'none';
+      galaxyFx.syncVisible();
+      gameCanvas.classList.add('activeScene');
+      game.setPaused(false);
+      game.nonnah.requestPlayerShipSwitch();
     }
     return;
   }
   if (act === 'view:assault') { setView('assault'); return; }
+  if (act === 'view:nonnah') { setView('nonnah'); return; }
   if (act === 'view:options') { setView('options'); return; }
   if (act === 'view:debug') { setView('debug'); return; }
   if (act === 'level:podrace') {
@@ -1713,12 +1881,7 @@ const runAction = (act: string) => {
     return;
   }
   if (act === 'level:nonnah') {
-    void launchWithBattlefrontZoom(
-      'nonnah',
-      (g) => g.startNonnah(),
-      'The Search for the Nonnah',
-      'Rogue Squadron / Mission 03: Chorax',
-    );
+    launchNonnah();
     return;
   }
   if (act === 'level:o66_continue') {
@@ -2082,11 +2245,12 @@ mcReplayBtn.addEventListener('click', () => {
       'Boonta Eve Classic / 4 Podracers',
     );
   } else if (game?.nonnah?.active) {
+    const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
     void launchWithBattlefrontZoom(
       'nonnah',
-      (g) => g.startNonnah(),
+      (g) => g.startNonnah(selectedNonnahShip),
       'The Search for the Nonnah',
-      'Rogue Squadron / Mission 03: Chorax',
+      `Rogue Squadron / Chorax / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
     );
   } else {
     void launchWithBattlefrontZoom(
