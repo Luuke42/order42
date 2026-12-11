@@ -37,6 +37,11 @@ interface AtAtHeadRig {
   lastPitch: number;
 }
 
+interface AtAtWaterWake {
+  root: THREE.Group;
+  rings: THREE.Mesh[];
+}
+
 interface ChoraxEnemy {
   id: string;
   kind: 'probe' | 'turret' | 'atat' | 'tie_fighter' | 'tie_interceptor' | 'tie_bomber';
@@ -54,6 +59,7 @@ interface ChoraxEnemy {
   phase: number;
   wave: number;
   headRig?: AtAtHeadRig | null;
+  waterWake?: AtAtWaterWake | null;
   stopDist?: number;
   fallT?: number;
   target: SpaceTarget;
@@ -222,7 +228,7 @@ export function choraxHeightAt(x: number, z: number): number {
   const coveDx = x - (choraxCenterX(LAKE_Z) + 128);
   const coveDz = z - LAKE_Z;
   const coveDist = Math.hypot(coveDx, coveDz);
-  const sandbar = Math.exp(-Math.pow(coveDist / 82, 2)) * 9.8;
+  const sandbar = Math.exp(-Math.pow(coveDist / 82, 2)) * 16.2;
 
   const sideCut = Math.exp(-Math.pow((z - 640) / 130, 2)) * smoothstep(85, 460, x - cx);
   const effectiveDx = Math.max(0, dx - sideCut * 150);
@@ -232,9 +238,10 @@ export function choraxHeightAt(x: number, z: number): number {
   const crag = fbm(x * 0.012, z * 0.012, 2) * 10.5;
 
   const mountainH = 152 + mtnNoise * 98 + crag;
-  // Shallow misty lake bed around WATER_Y = 12.5, with sandbar rising to ~15.8m at the Nonnah crash site
-  const lakeDip = lakeBowl * 3.2;
-  const floorH = 12.2 - lakeDip + sandbar + Math.sin(z * 0.0055) * 1.4 + crag * 0.16;
+  // Deep Chorax lagoon bed (~3..4.5m, ~8..9.5m below WATER_Y = 12.5) so AT-ATs wade deep in the water,
+  // while the eastern sandbar rises dry above WATER_Y (~18.4m) at the Nonnah crash site
+  const lakeDip = lakeBowl * 9.6;
+  const floorH = 12.2 - lakeDip + sandbar + Math.sin(z * 0.0055) * 1.1 + crag * 0.14;
   return lerp(floorH, mountainH, wallT);
 }
 
@@ -285,8 +292,9 @@ export class NonnahMission {
   private searchZonePos = new THREE.Vector3(choraxCenterX(LAKE_Z) - 10, 48, LAKE_Z + 110);
   private escapeJumpPos = new THREE.Vector3(choraxCenterX(ESCAPE_Z), 295, ESCAPE_Z);
 
-  private nonnahHp = 340;
-  private readonly nonnahMaxHp = 340;
+  private nonnahHp = 1250;
+  private readonly nonnahMaxHp = 1250;
+  private atatWakeTex: THREE.CanvasTexture | null = null;
   private nonnahFoilOpen = 0; // 0 = folded UP in crashed pose, 1 = unfolded DOWN in trihedral flight V
   private nonnahState: 'crashed' | 'liftoff' | 'escort' | 'jumped' | 'destroyed' = 'crashed';
   private defendWave = 0; // 1..3 during Phase 2 siege
@@ -673,12 +681,14 @@ export class NonnahMission {
 
             float fogF = smoothstep(220.0, 1980.0, vDist);
             col = mix(col, vec3(0.576, 0.682, 0.714), fogF);
-            gl_FragColor = vec4(col, 0.92);
+            float waterAlpha = mix(0.968, 0.86, shallowMask * 0.75);
+            gl_FragColor = vec4(col, waterAlpha);
           }
         `,
       }),
     );
     lakeWater.position.y = WATER_Y;
+    lakeWater.renderOrder = 1;
     this.group.add(lakeWater);
 
     // 3. Natural Sculpted Mossy Stone Canyon Arches
@@ -871,34 +881,38 @@ export class NonnahMission {
       const px = choraxCenterX(pz) + (i % 2 === 0 ? -85 : 85);
       this.spawnEnemy('tie_fighter', `Chorax Patrol TIE ${i + 1}`, px, 138 + (i % 3) * 18, pz, 0, 32, 9.5);
     }
-    for (const [tz, side] of [[1040, -1], [680, 1], [320, -1], [-40, -1]] as const) {
-      const tx = choraxCenterX(tz) + side * 68;
-      const ty = Math.max(WATER_Y, choraxHeightAt(tx, tz));
-      this.spawnEnemy('turret', 'Imperial Laser Turret', tx, ty + 4, tz, 0, 38, 9.0);
+    for (const [tz, offset] of [[1040, -135], [680, 145], [320, -295], [-40, -415]] as const) {
+      const tx = choraxCenterX(tz) + offset;
+      const ty = Math.max(WATER_Y + 2, choraxHeightAt(tx, tz));
+      this.spawnEnemy('turret', 'Imperial Laser Turret', tx, ty + 3.5, tz, 0, 38, 9.0);
     }
 
-    // Wave 1 (Nonnah Wreck Defense 1): 2 Advancing Imperial AT-AT Walkers + 3 Patrol TIE Fighters + 3 Shuttle-Hunting TIE Bombers!
+    // Wave 1 (Nonnah Wreck Defense 1): 2 Advancing Imperial AT-AT Walkers wading deep in Chorax Lagoon + 3 Patrol TIE Fighters + 3 TIE Bombers!
+    const alphaX = choraxCenterX(LAKE_Z + 95) - 145;
+    const alphaZ = LAKE_Z + 95;
     this.spawnEnemy(
       'atat',
       'Imperial Walker Alpha',
-      this.nonnahCrashPos.x - 275,
-      WATER_Y,
-      this.nonnahCrashPos.z + 110,
+      alphaX,
+      choraxHeightAt(alphaX, alphaZ),
+      alphaZ,
       1,
       155,
       20,
-      185,
+      175,
     );
+    const betaX = choraxCenterX(LAKE_Z - 210) + 55;
+    const betaZ = LAKE_Z - 210;
     this.spawnEnemy(
       'atat',
       'Imperial Walker Beta',
-      this.nonnahCrashPos.x + 15,
-      WATER_Y,
-      this.nonnahCrashPos.z - 285,
+      betaX,
+      choraxHeightAt(betaX, betaZ),
+      betaZ,
       1,
       155,
       20,
-      195,
+      180,
     );
     for (let i = 0; i < 3; i++) {
       this.spawnEnemy(
@@ -925,17 +939,19 @@ export class NonnahMission {
       );
     }
 
-    // Wave 2 (Nonnah Wreck Defense 2): 1 Heavy Reinforcing AT-AT + 4 Patrol TIE Fighters + 4 TIE Bombers!
+    // Wave 2 (Nonnah Wreck Defense 2): 1 Heavy Reinforcing AT-AT wading through the west lagoon + 4 Patrol TIE Fighters + 4 TIE Bombers!
+    const gammaX = choraxCenterX(LAKE_Z - 90) - 140;
+    const gammaZ = LAKE_Z - 90;
     this.spawnEnemy(
       'atat',
       'Imperial Walker Gamma',
-      this.nonnahCrashPos.x - 245,
-      WATER_Y,
-      this.nonnahCrashPos.z - 210,
+      gammaX,
+      choraxHeightAt(gammaX, gammaZ),
+      gammaZ,
       2,
       165,
       20,
-      180,
+      175,
     );
     for (let i = 0; i < (mob ? 3 : 4); i++) {
       this.spawnEnemy(
@@ -1025,6 +1041,86 @@ export class NonnahMission {
         44,
         9.5,
       );
+    }
+  }
+
+  private getAtAtWakeTexture(): THREE.CanvasTexture {
+    if (this.atatWakeTex) return this.atatWakeTex;
+    const sz = 128;
+    const c = document.createElement('canvas');
+    c.width = c.height = sz;
+    const ctx = c.getContext('2d')!;
+    const cx = sz * 0.5;
+    // Soft inner splash foam around the submerged AT-AT shin
+    const inner = ctx.createRadialGradient(cx, cx, 8, cx, cx, 34);
+    inner.addColorStop(0, 'rgba(215, 240, 244, 0.0)');
+    inner.addColorStop(0.35, 'rgba(225, 246, 250, 0.62)');
+    inner.addColorStop(0.68, 'rgba(170, 214, 222, 0.28)');
+    inner.addColorStop(1, 'rgba(140, 195, 205, 0.0)');
+    ctx.fillStyle = inner;
+    ctx.fillRect(0, 0, sz, sz);
+
+    // Concentric outer wading ripple rings
+    for (const [r, alpha, lw] of [
+      [38, 0.38, 3.2],
+      [52, 0.22, 2.2],
+    ] as const) {
+      ctx.strokeStyle = `rgba(218, 242, 246, ${alpha})`;
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      ctx.arc(cx, cx, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.atatWakeTex = tex;
+    return tex;
+  }
+
+  private buildAtAtWaterWake(g: THREE.Group): AtAtWaterWake {
+    const root = new THREE.Group();
+    root.renderOrder = 2;
+    const ringGeo = new THREE.PlaneGeometry(7.8, 7.8).rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      map: this.getAtAtWakeTexture(),
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    // Exact waterline shin coordinates of FotG atat.glb (scaled 0.86)
+    const legOffsets: [number, number][] = [
+      [-3.89, 5.52],
+      [3.89, 3.8],
+      [-3.88, -12.02],
+      [3.89, -13.75],
+    ];
+    const rings: THREE.Mesh[] = [];
+    for (const [lx, lz] of legOffsets) {
+      const m = new THREE.Mesh(ringGeo, ringMat);
+      m.position.set(lx, 0, lz);
+      m.renderOrder = 2;
+      root.add(m);
+      rings.push(m);
+    }
+    g.add(root);
+    return { root, rings };
+  }
+
+  private syncAtAtWaterWake(e: ChoraxEnemy): void {
+    const wake = e.waterWake;
+    if (!wake) return;
+    const submergedDepth = WATER_Y - e.group.position.y;
+    if (!e.alive || submergedDepth < 1.2) {
+      wake.root.visible = false;
+      return;
+    }
+    wake.root.visible = true;
+    wake.root.position.y = submergedDepth + 0.08;
+    for (let i = 0; i < wake.rings.length; i++) {
+      const pulse = 1.0 + Math.sin(e.phase * 2.6 + i * 1.57) * 0.16;
+      wake.rings[i].scale.set(pulse, 1, pulse);
     }
   }
 
@@ -1125,6 +1221,7 @@ export class NonnahMission {
     const g = new THREE.Group();
     g.position.set(x, y, z);
     let headRig: AtAtHeadRig | null = null;
+    let waterWake: AtAtWaterWake | null = null;
 
     if (kind === 'probe') {
       const m = cloneFotgModel('probe');
@@ -1143,6 +1240,7 @@ export class NonnahMission {
       }
     } else if (kind === 'atat') {
       headRig = this.buildAtAtMesh(g);
+      waterWake = this.buildAtAtWaterWake(g);
     } else {
       const base = new THREE.Mesh(
         new THREE.CylinderGeometry(4.2, 5.6, 5.2, 8),
@@ -1162,7 +1260,7 @@ export class NonnahMission {
     }
 
     this.group.add(g);
-    const hitPos = new THREE.Vector3(x, kind === 'atat' ? y + 22 : y, z);
+    const hitPos = new THREE.Vector3(x, kind === 'atat' ? y + 26 : y, z);
     const vel = new THREE.Vector3();
     const enemyRef: ChoraxEnemy = {
       id: `${kind}-${this.enemies.length}`,
@@ -1181,6 +1279,7 @@ export class NonnahMission {
       phase: this.rnd() * 6.28,
       wave,
       headRig,
+      waterWake,
       stopDist,
       fallT: 0,
       target: null as unknown as SpaceTarget,
@@ -1229,14 +1328,15 @@ export class NonnahMission {
       e.fallT = 0;
       e.pos.copy(e.spawnPos);
       if (e.kind === 'atat') {
-        e.pos.y = Math.max(WATER_Y - 1.5, choraxHeightAt(e.pos.x, e.pos.z));
+        e.pos.y = choraxHeightAt(e.pos.x, e.pos.z);
       }
       e.vel.set(0, 0, 0);
       e.group.position.copy(e.pos);
       e.group.rotation.set(0, 0, 0);
+      if (e.kind === 'atat') this.syncAtAtWaterWake(e);
       e.active = e.wave === 0;
       e.target.alive = e.active;
-      e.target.pos.set(e.pos.x, e.kind === 'atat' ? e.pos.y + 22 : e.pos.y, e.pos.z);
+      e.target.pos.set(e.pos.x, e.kind === 'atat' ? e.pos.y + 26 : e.pos.y, e.pos.z);
       e.group.visible = e.active;
     }
   }
@@ -1341,7 +1441,7 @@ export class NonnahMission {
       this.defendTimer += dt;
       const activeThreats = this.countActiveShuttleThreats();
 
-      if (this.defendWave === 1 && (activeThreats === 0 || this.defendTimer >= 32)) {
+      if (this.defendWave === 1 && (activeThreats === 0 || this.defendTimer >= 48)) {
         this.defendWave = 2;
         this.activateWave(2);
         this.radio(
@@ -1349,7 +1449,7 @@ export class NonnahMission {
           'WEDGE: Second Imperial strike wave! Another AT-AT walker and TIE Bombers inbound on the Nonnah!',
           '#ffaa48',
         );
-      } else if (this.defendWave === 2 && (activeThreats === 0 || this.defendTimer >= 64)) {
+      } else if (this.defendWave === 2 && (activeThreats === 0 || this.defendTimer >= 96)) {
         this.defendWave = 3;
         this.activateWave(3);
         this.radio(
@@ -1357,9 +1457,9 @@ export class NonnahMission {
           'NONNAH CREW: Repairs at 75%! Heavy squadron of TIE Bombers diving in - hold them off just a little longer!',
           '#ff8250',
         );
-      } else if (this.defendWave === 3 && activeThreats === 0 && this.defendTimer >= 42) {
+      } else if (this.defendWave === 3 && activeThreats === 0 && this.defendTimer >= 36) {
         this.beginNonnahLiftoff();
-      } else if (this.defendWave === 3 && this.defendTimer >= 96 && this.countActiveBombersAndWalkers() === 0) {
+      } else if (this.defendWave === 3 && this.defendTimer >= 118 && this.countActiveBombersAndWalkers() === 0) {
         this.beginNonnahLiftoff();
       }
     }
@@ -1398,6 +1498,8 @@ export class NonnahMission {
     this.stage = 2;
     this.nonnahState = 'liftoff';
     this.liftoffT = 0;
+    // Emergency repair crew seals hull breaches as sublight engines come online
+    this.nonnahHp = Math.min(this.nonnahMaxHp, this.nonnahHp + Math.round(this.nonnahMaxHp * 0.15));
     if (this.beaconRing) this.beaconRing.visible = false;
     this.activateWave(4);
     this.radio(
@@ -1570,9 +1672,9 @@ export class NonnahMission {
       if (wm.vel.lengthSq() > 4) wm.group.lookAt(wm.pos.clone().add(wm.vel));
 
       wm.fireCD -= dt;
-      if (tgt && wm.fireCD <= 0 && wm.pos.distanceTo(tgt.pos) < 360) {
-        wm.fireCD = 1.05 + this.rnd() * 0.75;
-        this.spawnBolt(wm.pos, tgt.pos, 420, 7, 0xff463c, false, true);
+      if (tgt && wm.fireCD <= 0 && wm.pos.distanceTo(tgt.pos) < 420) {
+        wm.fireCD = 0.85 + this.rnd() * 0.55;
+        this.spawnBolt(wm.pos, tgt.pos, 430, 9, 0xff463c, false, true);
       }
     }
   }
@@ -1582,13 +1684,16 @@ export class NonnahMission {
 
     for (const e of this.enemies) {
       if (!e.alive) {
-        // Animate toppling AT-AT collapse!
-        if (e.kind === 'atat' && e.fallT !== undefined && e.fallT > 0 && e.fallT < 1.5) {
-          e.fallT += dt;
-          const p = clamp(e.fallT / 1.2, 0, 1);
-          e.group.rotation.z = p * p * 1.38;
-          e.group.position.y = e.pos.y - p * p * 5.5;
-          if (e.fallT >= 1.45) e.group.visible = false;
+        // Animate toppling AT-AT collapse into the Chorax lagoon!
+        if (e.kind === 'atat') {
+          if (e.waterWake) e.waterWake.root.visible = false;
+          if (e.fallT !== undefined && e.fallT > 0 && e.fallT < 1.5) {
+            e.fallT += dt;
+            const p = clamp(e.fallT / 1.2, 0, 1);
+            e.group.rotation.z = p * p * 1.38;
+            e.group.position.y = e.pos.y - p * p * 5.5;
+            if (e.fallT >= 1.45) e.group.visible = false;
+          }
         }
         continue;
       }
@@ -1616,41 +1721,43 @@ export class NonnahMission {
         }
         e.target.pos.copy(e.pos);
       } else if (e.kind === 'atat') {
-        // Imperial AT-AT Walker advancing through the Chorax lagoon & firing heavy chin lasers at the Nonnah!
+        // Imperial AT-AT Walker wading knee-deep IN the Chorax lagoon & firing heavy chin lasers at the Nonnah!
         const dx = this.nonnahPos.x - e.pos.x;
         const dz = this.nonnahPos.z - e.pos.z;
         const horizDist = Math.hypot(dx, dz) || 1;
         const yaw = Math.atan2(dx, dz);
         e.group.rotation.y = yaw;
 
-        const stopD = e.stopDist ?? 185;
+        const stopD = e.stopDist ?? 180;
         if (horizDist > stopD && this.nonnahState === 'crashed') {
           const walkSpd = 6.2;
           e.pos.x += (dx / horizDist) * walkSpd * dt;
           e.pos.z += (dz / horizDist) * walkSpd * dt;
-          e.pos.y = Math.max(WATER_Y - 1.5, choraxHeightAt(e.pos.x, e.pos.z));
-          // Subtle heavy walking cadence sway
-          e.group.position.set(e.pos.x, e.pos.y + Math.abs(Math.sin(e.phase * 2.6)) * 0.55, e.pos.z);
+          e.pos.y = choraxHeightAt(e.pos.x, e.pos.z);
+          // Subtle heavy walking cadence sway while feet remain planted deep on the submerged lagoon bed
+          e.group.position.set(e.pos.x, e.pos.y + Math.abs(Math.sin(e.phase * 2.6)) * 0.35, e.pos.z);
         } else {
+          e.pos.y = choraxHeightAt(e.pos.x, e.pos.z);
           e.group.position.copy(e.pos);
         }
+        this.syncAtAtWaterWake(e);
 
-        const muzzleY = e.pos.y + 24;
+        const muzzleY = e.pos.y + 26;
         if (e.headRig) {
           const pitchDown = clamp(Math.atan2(muzzleY - this.nonnahPos.y, horizDist), -0.22, 0.42);
           this.applyAtAtHeadPose(e.headRig, Math.sin(e.phase * 0.8) * 0.08, pitchDown);
         }
 
-        e.target.pos.set(e.pos.x, e.pos.y + 22, e.pos.z);
+        e.target.pos.set(e.pos.x, e.pos.y + 26, e.pos.z);
         e.fireCD -= dt;
         if (shuttleVulnerable && e.fireCD <= 0 && horizDist < 480) {
-          e.fireCD = 2.0 + this.rnd() * 0.7;
+          e.fireCD = 2.4 + this.rnd() * 0.9;
           const muzzle = new THREE.Vector3(
             e.pos.x + Math.sin(yaw) * 19,
             muzzleY,
             e.pos.z + Math.cos(yaw) * 19,
           );
-          this.spawnBolt(muzzle, this.nonnahPos, 330, 8.5, 0xff3b2c, false, false);
+          this.spawnBolt(muzzle, this.nonnahPos, 330, 7.5, 0xff3b2c, false, false);
           if (muzzle.distanceToSquared(playerPos) < 420 * 420) {
             this.game.audio.atatLaser(muzzle);
           }
@@ -1681,8 +1788,8 @@ export class NonnahMission {
         e.fireCD -= dt;
         const distToShuttle = e.pos.distanceTo(anchor);
         if (e.fireCD <= 0 && distToShuttle < 380) {
-          e.fireCD = 2.6 + this.rnd() * 0.9;
-          this.spawnBolt(e.pos, anchor, 185, 11, 0x62ecff, true, false);
+          e.fireCD = 3.2 + this.rnd() * 1.1;
+          this.spawnBolt(e.pos, anchor, 185, 9.5, 0x62ecff, true, false);
           if (distToShuttle < 320 && e.pos.distanceToSquared(playerPos) < 340 * 340) {
             this.game.audio.protonTorpedo(e.pos);
           }
@@ -1717,7 +1824,7 @@ export class NonnahMission {
           e.fireCD -= dt;
           if (e.fireCD <= 0 && e.pos.distanceTo(anchor) < 440) {
             e.fireCD = isInt ? 0.95 + this.rnd() * 0.5 : 1.25 + this.rnd() * 0.65;
-            this.spawnBolt(e.pos, anchor, 360, chaseShuttle ? 4.5 : 6.5, 0x42ff66, false, false);
+            this.spawnBolt(e.pos, anchor, 360, chaseShuttle ? 3.5 : 6.0, 0x42ff66, false, false);
             if (e.pos.distanceToSquared(playerPos) < 220 * 220) {
               this.game.audio.tieLaser(e.pos);
             }
