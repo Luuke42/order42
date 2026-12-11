@@ -82,15 +82,15 @@ export class CinematicFX {
     const grad = g.createLinearGradient(0, 0, 0, 128);
 
     if (preset === 'death_star') {
-      grad.addColorStop(0.0, '#040405');
-      grad.addColorStop(0.46, '#1a1b1d');
-      grad.addColorStop(0.54, '#5a5c60');
-      grad.addColorStop(0.76, '#36383b');
-      grad.addColorStop(1.0, '#141517');
+      grad.addColorStop(0.0, '#040507');
+      grad.addColorStop(0.45, '#1c2026');
+      grad.addColorStop(0.50, '#8d95a0');
+      grad.addColorStop(0.70, '#9ba3ae');
+      grad.addColorStop(1.0, '#59606a');
       g.fillStyle = grad;
       g.fillRect(0, 0, 256, 128);
-      this.drawHotSpot(g, 196, 32, 30, 'rgba(252,253,255,1)', 'rgba(180,182,186,0)');
-      this.drawHotSpot(g, 84, 88, 42, 'rgba(150,152,156,0.45)', 'rgba(90,92,96,0)');
+      this.drawHotSpot(g, 196, 32, 32, 'rgba(255,255,255,1)', 'rgba(205,212,220,0)');
+      this.drawHotSpot(g, 92, 92, 50, 'rgba(196,202,210,0.45)', 'rgba(130,136,146,0)');
     } else if (preset === 'tatooine') {
       grad.addColorStop(0.0, '#5a8fd0');
       grad.addColorStop(0.42, '#d8cfb8');

@@ -893,11 +893,13 @@ function getImperialHullNormalTexture(): THREE.CanvasTexture {
 
 let _deathStarDeckTex: THREE.CanvasTexture | null = null;
 let _deathStarBumpTex: THREE.CanvasTexture | null = null;
+let _deathStarArmorTex: THREE.CanvasTexture | null = null;
+let _deathStarArmorBumpTex: THREE.CanvasTexture | null = null;
 
 /**
- * High-contrast 1024x1024 1977 ILM Death Star surface greeble texture + matching height/bump map:
- * Pale weathered steel plating, multi-scale city blocks, recessed mechanical trenches, cylindrical
- * tank clusters, and crisp dark raking directional shadows matching A New Hope's Death Star run.
+ * 1024x1024 1977 Episode IV light-grey Death Star surface hull texture + subtle bump map:
+ * Bright matte light-grey styrene plating, dense nested rectangular ILM hull plates, fine panel seams,
+ * recessed cool-grey equipment bays, tank clusters, and soft raking micro-bevels.
  */
 function buildDeathStarTextures(): { diffuse: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
   if (_deathStarDeckTex && _deathStarBumpTex) {
@@ -914,13 +916,13 @@ function buildDeathStarTextures(): { diffuse: THREE.CanvasTexture; bump: THREE.C
 
   const rnd = mulberry32(19770525);
 
-  // Neutral multi-tone Imperial grey base deck
-  ctx.fillStyle = '#929497';
+  // Bright neutral Episode IV light-grey base hull
+  ctx.fillStyle = '#d4d8de';
   ctx.fillRect(0, 0, sz, sz);
-  btx.fillStyle = '#686868';
+  btx.fillStyle = '#808080';
   btx.fillRect(0, 0, sz, sz);
 
-  // Tier 1: Macro battle-station armor quadrants (8 x 8 = 128px blocks) with varied grey tones & dark expansion trenches
+  // Tier 1: Macro hull quadrants (8 x 8 = 128px sectors) in crisp light-grey styrene tones
   const macro = 8;
   const mStep = sz / macro;
   for (let my = 0; my < macro; my++) {
@@ -928,113 +930,113 @@ function buildDeathStarTextures(): { diffuse: THREE.CanvasTexture; bump: THREE.C
       const x0 = mx * mStep;
       const y0 = my * mStep;
       const toneRoll = rnd();
-      const baseV = toneRoll < 0.28
-        ? 112 + Math.floor(rnd() * 26)
-        : toneRoll < 0.74
-          ? 144 + Math.floor(rnd() * 28)
-          : 176 + Math.floor(rnd() * 26);
-      ctx.fillStyle = `rgb(${baseV},${baseV},${baseV + 1})`;
-      ctx.fillRect(x0 + 2, y0 + 2, mStep - 4, mStep - 4);
-      const bh = 105 + Math.floor(rnd() * 35);
+      const baseV = toneRoll < 0.24
+        ? 198 + Math.floor(rnd() * 14)
+        : toneRoll < 0.72
+          ? 212 + Math.floor(rnd() * 14)
+          : 224 + Math.floor(rnd() * 13);
+      ctx.fillStyle = `rgb(${baseV},${baseV + 2},${baseV + 5})`;
+      ctx.fillRect(x0 + 1, y0 + 1, mStep - 2, mStep - 2);
+      const bh = 118 + Math.floor(rnd() * 24);
       btx.fillStyle = `rgb(${bh},${bh},${bh})`;
-      btx.fillRect(x0 + 2, y0 + 2, mStep - 4, mStep - 4);
+      btx.fillRect(x0 + 1, y0 + 1, mStep - 2, mStep - 2);
 
-      // Dark narrow mechanical service seams between macro quadrants
-      ctx.strokeStyle = '#1c1d1f';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(x0 + 1.5, y0 + 1.5, mStep - 3, mStep - 3);
-      btx.strokeStyle = '#101010';
-      btx.lineWidth = 3;
-      btx.strokeRect(x0 + 1.5, y0 + 1.5, mStep - 3, mStep - 3);
+      // Fine cool-grey expansion seam between macro plates (no thick black borders)
+      ctx.strokeStyle = '#9097a2';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(x0 + 0.75, y0 + 0.75, mStep - 1.5, mStep - 1.5);
+      btx.strokeStyle = '#525252';
+      btx.lineWidth = 1.5;
+      btx.strokeRect(x0 + 0.75, y0 + 0.75, mStep - 1.5, mStep - 1.5);
 
-      // Tier 2: Dense ILM rectangular greeble sub-blocks with razor-sharp raking drop shadows
-      const subCount = 10 + Math.floor(rnd() * 10);
+      // Tier 2: Tightly packed rectangular ILM model-kit sub-panels
+      const subCount = 14 + Math.floor(rnd() * 10);
       for (let s = 0; s < subCount; s++) {
         const bw = 10 + Math.floor(rnd() * 44);
         const bhPx = 10 + Math.floor(rnd() * 44);
-        const bx = x0 + 5 + Math.floor(rnd() * Math.max(1, mStep - bw - 10));
-        const by = y0 + 5 + Math.floor(rnd() * Math.max(1, mStep - bhPx - 10));
-        const raised = rnd() > 0.28;
+        const bx = x0 + 3 + Math.floor(rnd() * Math.max(1, mStep - bw - 6));
+        const by = y0 + 3 + Math.floor(rnd() * Math.max(1, mStep - bhPx - 6));
+        const raised = rnd() > 0.22;
 
         if (raised) {
-          const sh = 3 + Math.floor(rnd() * 7);
-          // Crisp black raking shadow cast to bottom-left (matches raking space sun!)
-          ctx.fillStyle = 'rgba(10, 10, 12, 0.88)';
-          ctx.fillRect(bx - sh, by + sh, bw, bhPx);
+          const sh = 2 + Math.floor(rnd() * 3);
+          // Soft raking micro-shadow cast toward +X/+Z matching our oblique space sun
+          ctx.fillStyle = 'rgba(78, 85, 96, 0.28)';
+          ctx.fillRect(bx + sh, by + sh, bw, bhPx);
           const subRoll = rnd();
-          const v = subRoll < 0.25
-            ? 104 + Math.floor(rnd() * 32)
+          const v = subRoll < 0.22
+            ? 192 + Math.floor(rnd() * 16)
             : subRoll < 0.68
-              ? 152 + Math.floor(rnd() * 36)
-              : 192 + Math.floor(rnd() * 34);
-          ctx.fillStyle = `rgb(${v},${v},${v + 1})`;
+              ? 210 + Math.floor(rnd() * 16)
+              : 226 + Math.floor(rnd() * 14);
+          ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
           ctx.fillRect(bx, by, bw, bhPx);
-          // Bright sunlit top-right bevel rim
-          ctx.fillStyle = `rgba(244, 245, 246, 0.52)`;
-          ctx.fillRect(bx, by, bw, 1.5);
-          ctx.fillRect(bx + bw - 1.5, by, 1.5, bhPx);
-          // Dark bottom-left face edge
-          ctx.fillStyle = '#27282b';
-          ctx.fillRect(bx, by + bhPx - 1.5, bw, 1.5);
-          ctx.fillRect(bx, by, 1.5, bhPx);
+          // Crisp sunlit top-left styrene bevel
+          ctx.fillStyle = 'rgba(248, 250, 253, 0.62)';
+          ctx.fillRect(bx, by, bw, 1.2);
+          ctx.fillRect(bx, by, 1.2, bhPx);
+          // Subtle shaded bottom-right edge
+          ctx.fillStyle = '#8e95a0';
+          ctx.fillRect(bx, by + bhPx - 1.2, bw, 1.2);
+          ctx.fillRect(bx + bw - 1.2, by, 1.2, bhPx);
 
-          const bv = Math.min(255, 165 + sh * 10);
+          const bv = Math.min(242, 152 + sh * 14);
           btx.fillStyle = `rgb(${bv},${bv},${bv})`;
           btx.fillRect(bx, by, bw, bhPx);
         } else {
-          // Deep shadowed rectangular pit / heat-sink bay
-          ctx.fillStyle = '#191a1c';
+          // Recessed cool medium-grey mechanical bay (never pitch black)
+          ctx.fillStyle = '#888f9a';
           ctx.fillRect(bx, by, bw, bhPx);
-          ctx.fillStyle = '#56585c';
-          ctx.fillRect(bx + 3, by + 3, Math.max(2, bw - 6), Math.max(2, bhPx - 6));
-          ctx.fillStyle = '#0f1012';
-          ctx.fillRect(bx + 3, by + 3, Math.max(2, bw - 6), 3);
-          btx.fillStyle = '#181818';
+          ctx.fillStyle = '#aeb5bf';
+          ctx.fillRect(bx + 2, by + 2, Math.max(2, bw - 4), Math.max(2, bhPx - 4));
+          ctx.fillStyle = '#737a86';
+          ctx.fillRect(bx + 2, by + 2, Math.max(2, bw - 4), 2);
+          btx.fillStyle = '#4a4a4a';
           btx.fillRect(bx, by, bw, bhPx);
         }
       }
 
-      // Tier 3: Micro pipes, vent louvers & cylindrical reactor tanks
-      if (rnd() < 0.72) {
+      // Tier 3: Low-profile cylindrical tank domes & fine conduit lines
+      if (rnd() < 0.68) {
         const cx = x0 + 18 + rnd() * (mStep - 36);
         const cy = y0 + 18 + rnd() * (mStep - 36);
-        const cr = 4 + rnd() * 9;
-        ctx.fillStyle = 'rgba(10, 10, 12, 0.85)';
+        const cr = 3.5 + rnd() * 7.5;
+        ctx.fillStyle = 'rgba(78, 85, 96, 0.26)';
         ctx.beginPath();
-        ctx.arc(cx - 3.5, cy + 3.5, cr, 0, Math.PI * 2);
+        ctx.arc(cx + 2.2, cy + 2.2, cr, 0, Math.PI * 2);
         ctx.fill();
-        const cv = 158 + Math.floor(rnd() * 48);
-        ctx.fillStyle = `rgb(${cv},${cv},${cv + 1})`;
+        const cv = 216 + Math.floor(rnd() * 24);
+        ctx.fillStyle = `rgb(${cv},${cv + 2},${cv + 5})`;
         ctx.beginPath();
         ctx.arc(cx, cy, cr, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#292a2d';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = '#9299a4';
+        ctx.lineWidth = 1.0;
         ctx.stroke();
 
-        btx.fillStyle = '#dedede';
+        btx.fillStyle = '#cccccc';
         btx.beginPath();
         btx.arc(cx, cy, cr, 0, Math.PI * 2);
         btx.fill();
       }
 
-      // Fine hairline surface conduit pipes
-      const pipes = 3 + Math.floor(rnd() * 4);
-      ctx.fillStyle = '#252629';
+      const pipes = 2 + Math.floor(rnd() * 4);
       for (let p = 0; p < pipes; p++) {
         if (rnd() < 0.5) {
-          ctx.fillRect(x0 + 4, y0 + 8 + Math.floor(rnd() * (mStep - 16)), mStep - 8, 2);
+          const py = y0 + 8 + Math.floor(rnd() * (mStep - 16));
+          ctx.fillStyle = '#9aa1ac';
+          ctx.fillRect(x0 + 4, py, mStep - 8, 1.4);
+          ctx.fillStyle = '#eef1f5';
+          ctx.fillRect(x0 + 4, py - 1, mStep - 8, 1);
         } else {
-          ctx.fillRect(x0 + 8 + Math.floor(rnd() * (mStep - 16)), y0 + 4, 2, mStep - 8);
+          const px = x0 + 8 + Math.floor(rnd() * (mStep - 16));
+          ctx.fillStyle = '#9aa1ac';
+          ctx.fillRect(px, y0 + 4, 1.4, mStep - 8);
+          ctx.fillStyle = '#eef1f5';
+          ctx.fillRect(px - 1, y0 + 4, 1, mStep - 8);
         }
       }
     }
-  }
-
-  // Subtle neutral pinpoint architectural window lights (monochrome 1977 scale)
-  for (let i = 0; i < 55; i++) {
-    ctx.fillStyle = rnd() < 0.75 ? 'rgba(238, 240, 242, 0.72)' : 'rgba(206, 208, 212, 0.66)';
-    ctx.fillRect(Math.floor(rnd() * sz), Math.floor(rnd() * sz), 2, 1.5);
   }
 
   const setup = (canvas: HTMLCanvasElement, isColor: boolean) => {
@@ -1050,6 +1052,103 @@ function buildDeathStarTextures(): { diffuse: THREE.CanvasTexture; bump: THREE.C
   _deathStarDeckTex = setup(cDiff, true);
   _deathStarBumpTex = setup(cBump, false);
   return { diffuse: _deathStarDeckTex, bump: _deathStarBumpTex };
+}
+
+/**
+ * Clean 512x512 architectural styrene armor plating texture + fine seam bump map for 3D Death Star
+ * greeble modules, trench walls, trench floors, and turbolaser towers (zero dark bark/cobblestone noise).
+ */
+function buildDeathStarArmorTextures(): { diffuse: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  if (_deathStarArmorTex && _deathStarArmorBumpTex) {
+    return { diffuse: _deathStarArmorTex, bump: _deathStarArmorBumpTex };
+  }
+  const sz = 512;
+  const cDiff = document.createElement('canvas');
+  cDiff.width = cDiff.height = sz;
+  const ctx = cDiff.getContext('2d')!;
+
+  const cBump = document.createElement('canvas');
+  cBump.width = cBump.height = sz;
+  const btx = cBump.getContext('2d')!;
+
+  const rnd = mulberry32(197711);
+
+  ctx.fillStyle = '#dce0e6';
+  ctx.fillRect(0, 0, sz, sz);
+  btx.fillStyle = '#888888';
+  btx.fillRect(0, 0, sz, sz);
+
+  // Clean rectilinear hull armor plates (4 x 4 grid with subdivided styrene hatches & vents)
+  const cols = 4;
+  const rows = 4;
+  const cw = sz / cols;
+  const ch = sz / rows;
+  for (let ry = 0; ry < rows; ry++) {
+    for (let rx = 0; rx < cols; rx++) {
+      const x0 = rx * cw;
+      const y0 = ry * ch;
+      const v = 212 + Math.floor(rnd() * 24);
+      ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+      ctx.fillRect(x0 + 1, y0 + 1, cw - 2, ch - 2);
+      const bh = 128 + Math.floor(rnd() * 22);
+      btx.fillStyle = `rgb(${bh},${bh},${bh})`;
+      btx.fillRect(x0 + 1, y0 + 1, cw - 2, ch - 2);
+
+      // Hairline panel seam + bright bevel highlight
+      ctx.strokeStyle = '#9aa1ac';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(x0 + 0.6, y0 + 0.6, cw - 1.2, ch - 1.2);
+      ctx.fillStyle = 'rgba(250, 252, 255, 0.55)';
+      ctx.fillRect(x0 + 1.5, y0 + 1.5, cw - 3, 1.2);
+      ctx.fillRect(x0 + 1.5, y0 + 1.5, 1.2, ch - 3);
+      btx.strokeStyle = '#5c5c5c';
+      btx.lineWidth = 1.2;
+      btx.strokeRect(x0 + 0.6, y0 + 0.6, cw - 1.2, ch - 1.2);
+
+      // 2-4 crisp sub-hatches or louver strips per armor plate
+      const details = 2 + Math.floor(rnd() * 3);
+      for (let d = 0; d < details; d++) {
+        const dw = 18 + Math.floor(rnd() * 48);
+        const dh = 12 + Math.floor(rnd() * 36);
+        const dx = x0 + 8 + Math.floor(rnd() * Math.max(1, cw - dw - 16));
+        const dy = y0 + 8 + Math.floor(rnd() * Math.max(1, ch - dh - 16));
+        if (rnd() < 0.7) {
+          const sv = 204 + Math.floor(rnd() * 28);
+          ctx.fillStyle = `rgb(${sv},${sv + 2},${sv + 5})`;
+          ctx.fillRect(dx, dy, dw, dh);
+          ctx.strokeStyle = '#969da8';
+          ctx.lineWidth = 1.0;
+          ctx.strokeRect(dx + 0.5, dy + 0.5, dw - 1, dh - 1);
+          btx.fillStyle = '#9a9a9a';
+          btx.fillRect(dx, dy, dw, dh);
+        } else {
+          // Clean mechanical louver slats
+          ctx.fillStyle = '#b4bbc5';
+          ctx.fillRect(dx, dy, dw, dh);
+          ctx.fillStyle = '#8b929e';
+          for (let ly = dy + 3; ly < dy + dh - 2; ly += 4) {
+            ctx.fillRect(dx + 2, ly, dw - 4, 1.5);
+          }
+          btx.fillStyle = '#686868';
+          btx.fillRect(dx, dy, dw, dh);
+        }
+      }
+    }
+  }
+
+  const setup = (canvas: HTMLCanvasElement, isColor: boolean) => {
+    const t = new THREE.CanvasTexture(canvas);
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(1, 1);
+    if (isColor) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    t.needsUpdate = true;
+    return t;
+  };
+  _deathStarArmorTex = setup(cDiff, true);
+  _deathStarArmorBumpTex = setup(cBump, false);
+  return { diffuse: _deathStarArmorTex, bump: _deathStarArmorBumpTex };
 }
 
 let _yavinPlanetTex: THREE.CanvasTexture | null = null;
@@ -1446,6 +1545,12 @@ export class StarshipAssaultMode {
   private savedHemiSky = new THREE.Color(0xd6ecff);
   private savedHemiGnd = new THREE.Color(0x7a6a55);
   private savedHemiIntensity = 2.0;
+  private savedShadowExtent = 75;
+  private savedShadowNear = 1;
+  private savedShadowFar = 600;
+  private savedShadowBias = -0.0005;
+  private savedShadowNormalBias = 0.045;
+  private deathStarShadowApplied = false;
   private savedSceneBeforeRender: THREE.Scene['onBeforeRender'] | null = null;
   private savedIslandHidden: THREE.Object3D[] = [];
   private ownedFallbackShips: Partial<Record<ShipVariant, Ship>> = {};
@@ -1494,8 +1599,15 @@ export class StarshipAssaultMode {
         : (this.game.scene.background as THREE.Texture | null);
       this.savedFog = this.game.scene.fog as THREE.Fog | THREE.FogExp2 | null;
       if (this.game.world?.sun) {
-        this.savedSunColor.copy(this.game.world.sun.color);
-        this.savedSunIntensity = this.game.world.sun.intensity;
+        const sun = this.game.world.sun;
+        this.savedSunColor.copy(sun.color);
+        this.savedSunIntensity = sun.intensity;
+        const sc = sun.shadow.camera;
+        this.savedShadowExtent = sc.right;
+        this.savedShadowNear = sc.near;
+        this.savedShadowFar = sc.far;
+        this.savedShadowBias = sun.shadow.bias;
+        this.savedShadowNormalBias = sun.shadow.normalBias;
       }
       if (this.game.world?.hemi) {
         this.savedHemiSky.copy(this.game.world.hemi.color);
@@ -1685,6 +1797,7 @@ export class StarshipAssaultMode {
       this.game.scene.fog = this.savedFog;
     }
     if (this.game.world?.sun) {
+      this.syncDeathStarShadowFrustum(false);
       this.game.world.sun.color.copy(this.savedSunColor);
       this.game.world.sun.intensity = this.savedSunIntensity;
     }
@@ -2757,6 +2870,36 @@ export class StarshipAssaultMode {
   // Atmosphere Configuration per Map (called via scene.onBeforeRender too!)
   // ==========================================================================
 
+  private syncDeathStarShadowFrustum(enable: boolean): void {
+    const sun = this.game.world?.sun;
+    if (!sun) return;
+    if (enable && !this.deathStarShadowApplied) {
+      const sc = sun.shadow.camera;
+      sc.left = -480;
+      sc.right = 480;
+      sc.top = 480;
+      sc.bottom = -480;
+      sc.near = 20;
+      sc.far = 1600;
+      sun.shadow.bias = -0.0005;
+      sun.shadow.normalBias = 0.28;
+      sc.updateProjectionMatrix();
+      this.deathStarShadowApplied = true;
+    } else if (!enable && this.deathStarShadowApplied) {
+      const sc = sun.shadow.camera;
+      sc.left = -this.savedShadowExtent;
+      sc.right = this.savedShadowExtent;
+      sc.top = this.savedShadowExtent;
+      sc.bottom = -this.savedShadowExtent;
+      sc.near = this.savedShadowNear;
+      sc.far = this.savedShadowFar;
+      sun.shadow.bias = this.savedShadowBias;
+      sun.shadow.normalBias = this.savedShadowNormalBias;
+      sc.updateProjectionMatrix();
+      this.deathStarShadowApplied = false;
+    }
+  }
+
   private applyMapAtmosphere(): void {
     const scene = this.game.scene;
     const world = this.game.world;
@@ -2875,24 +3018,32 @@ export class StarshipAssaultMode {
       case 'death_star': {
         if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x000001);
         else scene.background.setHex(0x000001);
-        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0x010102, 7200, 16500);
+        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0x010102, 8500, 18500);
         else {
           scene.fog.color.setHex(0x010102);
-          scene.fog.near = 7200;
-          scene.fog.far = 16500;
+          scene.fog.near = 8500;
+          scene.fog.far = 18500;
         }
         if (world?.sun) {
-          // Crisp neutral 1977 white space sunlight casting razor-sharp shadows across multi-tone grey greebles
-          world.sun.color.setHex(0xf4f5f6);
-          world.sun.intensity = 3.15;
+          // Bright crisp 1977 white space sunlight at an oblique cross-trench angle (-X/+Y/-Z)
+          // casting sharp raking shadows across half the trench floor while lighting the top light-grey hull
+          world.sun.color.setHex(0xfafcff);
+          world.sun.intensity = 3.65;
+          this.syncDeathStarShadowFrustum(true);
+          const tp = world.sun.target.position;
+          world.sun.position.set(tp.x - 440, tp.y + 470, tp.z - 280);
+          world.sun.updateMatrixWorld();
         }
         if (world?.hemi) {
-          world.hemi.color.setHex(0x6e7074);
-          world.hemi.groundColor.setHex(0x0d0e10);
-          world.hemi.intensity = 0.58;
+          world.hemi.color.setHex(0xa6b0bc);
+          world.hemi.groundColor.setHex(0x2c313a);
+          world.hemi.intensity = 0.52;
         }
         break;
       }
+    }
+    if (this.mapId !== 'death_star') {
+      this.syncDeathStarShadowFrustum(false);
     }
     if (this.game.hyperspace?.isInTunnel() && world?.hemi) {
       world.hemi.color.setHex(0x8ae0ff);
@@ -6925,58 +7076,76 @@ export class StarshipAssaultMode {
     skyboxGroup.add(starPts);
     g.add(skyboxGroup);
 
-    // 2. Endless 26 km x 26 km Curving 1977 Death Star Surface in Multi-Tone Imperial Greys + Intersecting Cross-Trench
+    // 2. Endless 26 km x 26 km Curving 1977 Episode IV Light-Grey Death Star Surface + Intersecting Cross-Trench
     const { diffuse: dsDiff, bump: dsBump } = buildDeathStarTextures();
+    const { diffuse: armorDiff, bump: armorBump } = buildDeathStarArmorTextures();
     const hullNorm = getImperialHullNormalTexture();
 
-    const makeTiledMat = (repX: number, repY: number, tint = 0xbdbec2, rough = 0.60, metal = 0.22) => {
+    const makeTiledMat = (repX: number, repY: number, tint = 0xf0f3f7, rough = 0.72, metal = 0.08) => {
       const mDiff = dsDiff.clone();
       mDiff.repeat.set(repX, repY);
       mDiff.needsUpdate = true;
       const mBump = dsBump.clone();
       mBump.repeat.set(repX, repY);
       mBump.needsUpdate = true;
-      return pbrMat(tint, rough, metal, {
+      const m = pbrMat(tint, rough, metal, {
         map: mDiff,
         bumpMap: mBump,
-        bumpScale: 10.5,
-        envMapIntensity: 0.45,
+        bumpScale: 0.20,
+        envMapIntensity: 0.42,
       });
+      m.shadowSide = THREE.DoubleSide;
+      return m;
     };
 
-    const armorPale = pbrMat(0xd2d4d6, 0.56, 0.20, {
-      map: dsDiff,
-      bumpMap: dsBump,
-      bumpScale: 4.0,
-      envMapIntensity: 0.42,
+    const makeTiledArmorMat = (repX: number, repY: number, tint = 0xe4e8ee, rough = 0.70, metal = 0.08) => {
+      const mDiff = armorDiff.clone();
+      mDiff.repeat.set(repX, repY);
+      mDiff.needsUpdate = true;
+      const mBump = armorBump.clone();
+      mBump.repeat.set(repX, repY);
+      mBump.needsUpdate = true;
+      const m = pbrMat(tint, rough, metal, {
+        map: mDiff,
+        bumpMap: mBump,
+        bumpScale: 0.12,
+        envMapIntensity: 0.40,
+      });
+      m.shadowSide = THREE.DoubleSide;
+      return m;
+    };
+
+    const armorPale = pbrMat(0xf8fafc, 0.68, 0.06, {
+      map: armorDiff,
+      bumpMap: armorBump,
+      bumpScale: 0.08,
+      envMapIntensity: 0.52,
     });
-    const armorLight = pbrMat(0xb0b2b6, 0.58, 0.22, {
-      map: dsDiff,
-      bumpMap: dsBump,
-      bumpScale: 4.5,
-      envMapIntensity: 0.42,
+    const armorLight = pbrMat(0xe8ecf1, 0.70, 0.08, {
+      map: armorDiff,
+      bumpMap: armorBump,
+      bumpScale: 0.09,
+      envMapIntensity: 0.50,
     });
-    const armorMid = pbrMat(0x828488, 0.60, 0.26, {
-      map: dsDiff,
-      bumpMap: dsBump,
-      bumpScale: 5.5,
+    const armorMid = pbrMat(0xd1d7df, 0.72, 0.09, {
+      map: armorDiff,
+      bumpMap: armorBump,
+      bumpScale: 0.10,
+      envMapIntensity: 0.48,
+    });
+    const armorSlate = pbrMat(0xb4bcc6, 0.74, 0.11, {
+      map: armorDiff,
+      bumpMap: armorBump,
+      bumpScale: 0.10,
+      envMapIntensity: 0.46,
+    });
+    const armorRecess = pbrMat(0x838b96, 0.76, 0.14, {
+      normalMap: hullNorm,
+      normalScale: new THREE.Vector2(0.35, 0.35),
       envMapIntensity: 0.40,
     });
-    const armorSlate = pbrMat(0x55575b, 0.62, 0.30, {
-      map: dsDiff,
-      bumpMap: dsBump,
-      bumpScale: 5.0,
-      envMapIntensity: 0.38,
-    });
-    const armorDark = pbrMat(0x2a2c30, 0.66, 0.34, {
-      normalMap: hullNorm,
-      normalScale: new THREE.Vector2(0.7, 0.7),
-      envMapIntensity: 0.34,
-    });
-    const glowAmber = new THREE.MeshBasicMaterial({ color: 0xd8dade });
-    const glowWhite = new THREE.MeshBasicMaterial({ color: 0xe6e8ea });
 
-    // Gentle moon-curvature drop beyond the flat r <= 1850 m battle zone so the horizon curves naturally into pitch-black space!
+    // Gentle moon-curvature drop beyond the flat r <= 1850 m battle zone so the horizon curves naturally into pitch-black space
     const dsCurveY = (x: number, z: number): number => {
       const r = Math.hypot(x, z);
       if (r <= 1850) return 0;
@@ -6984,13 +7153,13 @@ export class StarshipAssaultMode {
       return -(d * d) / 74000;
     };
 
-    const dsHalfSpan = 13000; // 26 km x 26 km endless curving mechanical horizon!
+    const dsHalfSpan = 13000; // 26 km x 26 km endless curving mechanical horizon
     const crossZCenter = -190;
-    const crossHalfW = 42; // 84 m wide perpendicular cross-trench just like A New Hope!
+    const crossHalfW = 42; // 84 m wide perpendicular cross-trench matching A New Hope
     const trenchW = DS_TRENCH_HALF_W * 2;
     const trenchH = Math.abs(DS_TRENCH_DEPTH);
 
-    // Build 4 colossal curved deck quadrants cleanly framing the intersecting Meridian Trench & Cross-Trench
+    // Build 4 colossal curved light-grey deck quadrants cleanly framing the intersecting Meridian Trench & Cross-Trench
     const buildCurvedQuad = (xMin: number, xMax: number, zMin: number, zMax: number) => {
       const qw = xMax - xMin;
       const qd = zMax - zMin;
@@ -7005,9 +7174,10 @@ export class StarshipAssaultMode {
         pa.setY(i, dsCurveY(wx, wz));
       }
       geo.computeVertexNormals();
-      const mat = makeTiledMat(Math.max(4, qw / 360), Math.max(4, qd / 360), 0xb8babd, 0.60, 0.22);
+      const mat = makeTiledMat(Math.max(4, qw / 300), Math.max(4, qd / 300), 0xf0f3f7, 0.72, 0.08);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(cx, 0, cz);
+      mesh.castShadow = true;
       mesh.receiveShadow = true;
       return mesh;
     };
@@ -7037,14 +7207,13 @@ export class StarshipAssaultMode {
       return m;
     };
 
-    const buildCurvedWallSeg = (uMin: number, uMax: number, alongZ: boolean, wallPos: number, faceSign: number, mat: THREE.Material) => {
+    const buildCurvedWallSeg = (uMin: number, uMax: number, alongZ: boolean, wallPos: number, faceSign: number) => {
       const len = uMax - uMin;
       const uMid = (uMin + uMax) * 0.5;
       const segs = Math.max(8, Math.round(len / 340));
       const geo = new THREE.PlaneGeometry(len, trenchH, segs, 1);
       const pa = geo.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < pa.count; i++) {
-        // Flip local u along Z when facing -X vs +X so curvature maps to exact world coordinates!
         const uLocal = pa.getX(i);
         const v = pa.getY(i);
         const uWorld = uMid + (alongZ ? (faceSign > 0 ? -uLocal : uLocal) : (faceSign > 0 ? uLocal : -uLocal));
@@ -7053,7 +7222,8 @@ export class StarshipAssaultMode {
         pa.setY(i, v + dsCurveY(wx, wz) - trenchH * 0.5);
       }
       geo.computeVertexNormals();
-      const m = new THREE.Mesh(geo, mat);
+      const wallMat = makeTiledArmorMat(Math.max(12, Math.round(len / 44)), 1.6, 0xe4e8ee, 0.70, 0.08);
+      const m = new THREE.Mesh(geo, wallMat);
       if (alongZ) {
         m.position.set(wallPos, 0, uMid);
         m.rotation.y = faceSign > 0 ? Math.PI / 2 : -Math.PI / 2;
@@ -7061,50 +7231,90 @@ export class StarshipAssaultMode {
         m.position.set(uMid, 0, wallPos);
         m.rotation.y = faceSign > 0 ? 0 : Math.PI;
       }
+      m.castShadow = true;
+      m.receiveShadow = true;
       return m;
     };
 
-    const trenchWallMat = makeTiledMat(38, 1.4, 0x76787c, 0.62, 0.26);
-    const trenchFloorMat = makeTiledMat(2, 90, 0x2a2c30, 0.68, 0.30);
+    const trenchFloorMat = makeTiledArmorMat(3.2, 560, 0xc8cfd7, 0.74, 0.09);
 
-    // Primary Meridian Trench floor + walls cleanly split around the Cross-Trench crossroads!
+    // Primary Meridian Trench floor + walls cleanly split around the Cross-Trench crossroads
     g.add(
       buildCurvedStrip(dsHalfSpan * 2, trenchW, true, 0, DS_TRENCH_DEPTH, trenchFloorMat),
-      buildCurvedWallSeg(-dsHalfSpan, crossZCenter - crossHalfW, true, -DS_TRENCH_HALF_W, 1, trenchWallMat),
-      buildCurvedWallSeg(crossZCenter + crossHalfW, dsHalfSpan, true, -DS_TRENCH_HALF_W, 1, trenchWallMat),
-      buildCurvedWallSeg(-dsHalfSpan, crossZCenter - crossHalfW, true, DS_TRENCH_HALF_W, -1, trenchWallMat),
-      buildCurvedWallSeg(crossZCenter + crossHalfW, dsHalfSpan, true, DS_TRENCH_HALF_W, -1, trenchWallMat),
+      buildCurvedWallSeg(-dsHalfSpan, crossZCenter - crossHalfW, true, -DS_TRENCH_HALF_W, 1),
+      buildCurvedWallSeg(crossZCenter + crossHalfW, dsHalfSpan, true, -DS_TRENCH_HALF_W, 1),
+      buildCurvedWallSeg(-dsHalfSpan, crossZCenter - crossHalfW, true, DS_TRENCH_HALF_W, -1),
+      buildCurvedWallSeg(crossZCenter + crossHalfW, dsHalfSpan, true, DS_TRENCH_HALF_W, -1),
     );
-    // Secondary Cross-Trench floor + walls cleanly split around the Primary Meridian crossroads!
-    const crossFloorMat = makeTiledMat(90, 2, 0x222427, 0.68, 0.30);
+    // Secondary Cross-Trench floor + walls cleanly split around the Primary Meridian crossroads
+    const crossFloorMat = makeTiledArmorMat(560, 2.8, 0xc2c9d1, 0.74, 0.09);
     g.add(
-      buildCurvedStrip(dsHalfSpan * 2, crossHalfW * 2, false, crossZCenter, DS_TRENCH_DEPTH + 1.2, crossFloorMat),
-      buildCurvedWallSeg(-dsHalfSpan, -DS_TRENCH_HALF_W, false, crossZCenter - crossHalfW, 1, trenchWallMat),
-      buildCurvedWallSeg(DS_TRENCH_HALF_W, dsHalfSpan, false, crossZCenter - crossHalfW, 1, trenchWallMat),
-      buildCurvedWallSeg(-dsHalfSpan, -DS_TRENCH_HALF_W, false, crossZCenter + crossHalfW, -1, trenchWallMat),
-      buildCurvedWallSeg(DS_TRENCH_HALF_W, dsHalfSpan, false, crossZCenter + crossHalfW, -1, trenchWallMat),
+      buildCurvedStrip(dsHalfSpan * 2, crossHalfW * 2, false, crossZCenter, DS_TRENCH_DEPTH + 0.4, crossFloorMat),
+      buildCurvedWallSeg(-dsHalfSpan, -DS_TRENCH_HALF_W, false, crossZCenter - crossHalfW, 1),
+      buildCurvedWallSeg(DS_TRENCH_HALF_W, dsHalfSpan, false, crossZCenter - crossHalfW, 1),
+      buildCurvedWallSeg(-dsHalfSpan, -DS_TRENCH_HALF_W, false, crossZCenter + crossHalfW, -1),
+      buildCurvedWallSeg(DS_TRENCH_HALF_W, dsHalfSpan, false, crossZCenter + crossHalfW, -1),
     );
 
-    const trenchSpine = new THREE.Mesh(new THREE.BoxGeometry(10, 3.2, 5200), armorDark);
-    trenchSpine.position.set(0, DS_TRENCH_DEPTH + 1.6, 0);
+    // Authentic Episode IV light-grey mechanical trench floor conduit spine, twin coolant pipes & transverse floor ribs (no highway stripes)
+    const trenchSpine = new THREE.Mesh(new THREE.BoxGeometry(7.8, 1.6, 5200), armorMid);
+    trenchSpine.position.set(0, DS_TRENCH_DEPTH + 0.8, 0);
+    trenchSpine.receiveShadow = true;
     g.add(trenchSpine);
+    for (const ps of [-1, 1]) {
+      const pipeRun = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.4, 5200), armorPale);
+      pipeRun.position.set(ps * 6.4, DS_TRENCH_DEPTH + 0.7, 0);
+      pipeRun.receiveShadow = true;
+      g.add(pipeRun);
+    }
+    const floorRibCount = 104;
+    const floorRibInst = new THREE.InstancedMesh(new THREE.BoxGeometry(trenchW - 8, 1.0, 3.4), armorSlate, floorRibCount);
+    floorRibInst.receiveShadow = true;
+    for (let i = 0; i < floorRibCount; i++) {
+      const fz = -2400 + (i / (floorRibCount - 1)) * 4800;
+      const cy = dsCurveY(0, fz);
+      _m4.compose(_v1.set(0, cy + DS_TRENCH_DEPTH + 0.5, fz), _q1.identity(), _v2.set(1, 1, 1));
+      floorRibInst.setMatrixAt(i, _m4);
+    }
+    floorRibInst.instanceMatrix.needsUpdate = true;
+    g.add(floorRibInst);
 
-    // Armored coping lip curbs along both Primary Meridian Trench rims (with clean gap for Cross-Trench!)
+    // Light-grey armored coping lip curbs along both Primary Meridian Trench & Cross-Trench rims
     for (const s of [-1, 1]) {
-      const curbN = new THREE.Mesh(new THREE.BoxGeometry(9.0, 4.4, 3200), armorLight);
-      curbN.position.set(s * (DS_TRENCH_HALF_W + 4.5), 2.2, crossZCenter - crossHalfW - 1600);
-      const curbS = new THREE.Mesh(new THREE.BoxGeometry(9.0, 4.4, 3200), armorLight);
-      curbS.position.set(s * (DS_TRENCH_HALF_W + 4.5), 2.2, crossZCenter + crossHalfW + 1600);
-      g.add(curbN, curbS);
+      const curbN = new THREE.Mesh(new THREE.BoxGeometry(8.5, 3.2, 3200), armorPale);
+      curbN.position.set(s * (DS_TRENCH_HALF_W + 4.25), 1.6, crossZCenter - crossHalfW - 1600);
+      curbN.castShadow = true;
+      curbN.receiveShadow = true;
+      const curbS = new THREE.Mesh(new THREE.BoxGeometry(8.5, 3.2, 3200), armorPale);
+      curbS.position.set(s * (DS_TRENCH_HALF_W + 4.25), 1.6, crossZCenter + crossHalfW + 1600);
+      curbS.castShadow = true;
+      curbS.receiveShadow = true;
+      const crossCurbW = new THREE.Mesh(new THREE.BoxGeometry(3200, 3.0, 8.0), armorPale);
+      crossCurbW.position.set(-DS_TRENCH_HALF_W - 1600, 1.5, crossZCenter + s * (crossHalfW + 4.0));
+      crossCurbW.castShadow = true;
+      crossCurbW.receiveShadow = true;
+      const crossCurbE = new THREE.Mesh(new THREE.BoxGeometry(3200, 3.0, 8.0), armorPale);
+      crossCurbE.position.set(DS_TRENCH_HALF_W + 1600, 1.5, crossZCenter + s * (crossHalfW + 4.0));
+      crossCurbE.castShadow = true;
+      crossCurbE.receiveShadow = true;
+      g.add(curbN, curbS, crossCurbW, crossCurbE);
     }
 
-    // Authentic 1977 dense structural buttress ribs & recessed horizontal conduit ledges inside trench walls!
-    const ribsPerSide = 84;
+    // Authentic 1977 light-grey structural buttress ribs, conduit ledges & stepped equipment boxes along trench walls
+    const ribsPerSide = 88;
     const ribCount = ribsPerSide * 2;
-    const ribGeo = new THREE.BoxGeometry(6.4, trenchH - 2, 8.2);
-    const ribInst = new THREE.InstancedMesh(ribGeo, armorDark, ribCount);
-    const ledgeGeo = new THREE.BoxGeometry(3.8, 3.4, 24);
-    const ledgeInst = new THREE.InstancedMesh(ledgeGeo, armorMid, ribCount);
+    const ribGeo = new THREE.BoxGeometry(5.6, trenchH - 1.5, 7.6);
+    const ribInst = new THREE.InstancedMesh(ribGeo, armorMid, ribCount);
+    ribInst.castShadow = true;
+    ribInst.receiveShadow = true;
+    const ledgeGeo = new THREE.BoxGeometry(3.6, 3.0, 26);
+    const ledgeInst = new THREE.InstancedMesh(ledgeGeo, armorLight, ribCount);
+    ledgeInst.castShadow = true;
+    ledgeInst.receiveShadow = true;
+    const wallModGeo = new THREE.BoxGeometry(3.2, 9.5, 15);
+    const wallModInst = new THREE.InstancedMesh(wallModGeo, armorPale, ribCount);
+    wallModInst.castShadow = true;
+    wallModInst.receiveShadow = true;
     let rIdx = 0;
     for (let i = 0; i < ribsPerSide; i++) {
       const rz = -2500 + (i / (ribsPerSide - 1)) * 5000;
@@ -7113,99 +7323,100 @@ export class StarshipAssaultMode {
       for (const s of [-1, 1]) {
         if (inCross) {
           _m4.compose(_v1.set(0, -9999, 0), _q1.identity(), _v2.set(0.01, 0.01, 0.01));
+          ribInst.setMatrixAt(rIdx, _m4);
+          ledgeInst.setMatrixAt(rIdx, _m4);
+          wallModInst.setMatrixAt(rIdx, _m4);
         } else {
-          _m4.compose(_v1.set(s * (DS_TRENCH_HALF_W - 2.4), cy - trenchH * 0.5, rz), _q1.identity(), _v2.set(1, 1, 1));
+          _m4.compose(_v1.set(s * (DS_TRENCH_HALF_W - 2.2), cy - trenchH * 0.5, rz), _q1.identity(), _v2.set(1, 1, 1));
+          ribInst.setMatrixAt(rIdx, _m4);
+          _m4.compose(_v1.set(s * (DS_TRENCH_HALF_W - 1.5), cy - trenchH * (0.26 + (i % 3) * 0.2), rz + 13), _q1.identity(), _v2.set(1, 1, 1));
+          ledgeInst.setMatrixAt(rIdx, _m4);
+          _m4.compose(_v1.set(s * (DS_TRENCH_HALF_W - 1.4), cy - trenchH * (0.62 - (i % 2) * 0.24), rz - 12), _q1.identity(), _v2.set(1, 1, 1));
+          wallModInst.setMatrixAt(rIdx, _m4);
         }
-        ribInst.setMatrixAt(rIdx, _m4);
-        if (inCross) {
-          _m4.compose(_v1.set(0, -9999, 0), _q1.identity(), _v2.set(0.01, 0.01, 0.01));
-        } else {
-          _m4.compose(_v1.set(s * (DS_TRENCH_HALF_W - 1.6), cy - trenchH * (0.28 + (i % 3) * 0.2), rz + 12), _q1.identity(), _v2.set(1, 1, 1));
-        }
-        ledgeInst.setMatrixAt(rIdx, _m4);
         rIdx++;
       }
     }
     ribInst.instanceMatrix.needsUpdate = true;
     ledgeInst.instanceMatrix.needsUpdate = true;
-    g.add(ribInst, ledgeInst);
+    wallModInst.instanceMatrix.needsUpdate = true;
+    g.add(ribInst, ledgeInst, wallModInst);
 
-    // Subtle crisp white trench floor guidance markers leading straight to the Thermal Exhaust Port
-    const runGeo = new THREE.BoxGeometry(10, 0.7, 4.4);
-    const runInst = new THREE.InstancedMesh(runGeo, glowWhite, 52);
-    for (let i = 0; i < 52; i++) {
-      const rz = 1280 - i * 52;
-      _m4.compose(_v1.set(0, DS_TRENCH_DEPTH + 3.4, rz), _q1.identity(), _v2.set(1, 1, 1));
-      runInst.setMatrixAt(i, _m4);
-    }
-    runInst.instanceMatrix.needsUpdate = true;
-    g.add(runInst);
-
-    // 4. 9 Colossal Overhead Trench Brace Archways / Deflection Bridges (classic steel, zero neon!)
+    // 4. 9 Colossal Overhead Trench Brace Archways / Deflection Bridges in crisp light-grey Imperial plating
     const archZs = [1120, 840, 560, 280, 0, -560, -840, -1120, -1340];
     for (const az of archZs) {
       const arch = new THREE.Group();
       arch.position.set(0, 0, az);
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(trenchW + 18, 9.5, 18), armorMid);
-      beam.position.set(0, 1.5, 0);
-      const underRib = new THREE.Mesh(new THREE.BoxGeometry(trenchW + 6, 4.2, 10), armorDark);
-      underRib.position.set(0, -5.2, 0);
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(trenchW + 18, 8.2, 16), armorLight);
+      beam.position.set(0, 1.2, 0);
+      beam.castShadow = true;
+      beam.receiveShadow = true;
+      const underRib = new THREE.Mesh(new THREE.BoxGeometry(trenchW + 6, 3.6, 9.5), armorSlate);
+      underRib.position.set(0, -4.6, 0);
+      underRib.castShadow = true;
+      underRib.receiveShadow = true;
       for (const s of [-1, 1]) {
-        const anchor = new THREE.Mesh(new THREE.BoxGeometry(22, 26, 26), armorLight);
-        anchor.position.set(s * (DS_TRENCH_HALF_W + 13), 13, 0);
+        const anchor = new THREE.Mesh(new THREE.BoxGeometry(22, 15, 24), armorPale);
+        anchor.position.set(s * (DS_TRENCH_HALF_W + 13), 7.5, 0);
+        anchor.castShadow = true;
+        anchor.receiveShadow = true;
         arch.add(anchor);
       }
       arch.add(beam, underRib);
       g.add(arch);
 
-      // Collider ONLY on the top lintel beam so flying underneath (y in [-62, -9]) is 100% clear!
+      // Collider ONLY on the top lintel beam so flying underneath (y in [-62, -9]) is 100% clear
       this.mapColliders.death_star.push({
-        pos: new THREE.Vector3(0, 1.8, az),
+        pos: new THREE.Vector3(0, 1.5, az),
         radius: DS_TRENCH_HALF_W + 6,
         kind: 'box',
         hx: DS_TRENCH_HALF_W + 6,
-        hy: 5.8,
-        hz: 10.5,
+        hy: 5.5,
+        hz: 10.0,
       });
     }
 
-    // 5. Iconic Thermal Exhaust Port & Core Reactor Shaft at (0, -58, -1480) (Worth -6 Empire Tickets!)
+    // 5. Iconic Thermal Exhaust Port & Core Reactor Shaft at (0, -58, -1480) (Worth -6 Empire Tickets)
     const exhaustZ = -1480;
     const exhaustGroup = new THREE.Group();
     exhaustGroup.position.set(0, DS_TRENCH_DEPTH + 4, exhaustZ);
 
-    const reactorPlinth = new THREE.Mesh(new THREE.CylinderGeometry(18, 24, 15, 14), armorDark);
+    const reactorPlinth = new THREE.Mesh(new THREE.CylinderGeometry(18, 24, 15, 14), armorMid);
     reactorPlinth.position.y = 7.5;
+    reactorPlinth.castShadow = true;
+    reactorPlinth.receiveShadow = true;
     const portCollar = new THREE.Mesh(new THREE.TorusGeometry(13.5, 2.8, 8, 22).rotateX(Math.PI / 2), armorPale);
     portCollar.position.y = 15.2;
-    const exhaustGlowMat = new THREE.MeshBasicMaterial({ color: 0xe6e8ec });
-    const portCore = new THREE.Mesh(new THREE.CylinderGeometry(10.5, 10.5, 4.8, 18), exhaustGlowMat);
+    const exhaustGlowMat = new THREE.MeshBasicMaterial({ color: 0xdfe5ee });
+    const portCore = new THREE.Mesh(new THREE.CylinderGeometry(10.5, 10.5, 4.8, 18), armorRecess);
     portCore.position.y = 14.0;
-    const portTargetRing = new THREE.Mesh(new THREE.TorusGeometry(18.5, 1.6, 6, 22).rotateX(Math.PI / 2), exhaustGlowMat);
-    portTargetRing.position.y = 18.2;
+    const portTargetRing = new THREE.Mesh(new THREE.TorusGeometry(17.5, 1.2, 6, 22).rotateX(Math.PI / 2), exhaustGlowMat);
+    portTargetRing.position.y = 17.5;
 
-    // Vertical glowing thermal reactor exhaust vent plume rising above the trench rim
+    // Subtle vertical thermal reactor exhaust shimmer plume rising from the port
     this.deathStarExhaustBeamMat = new THREE.MeshBasicMaterial({
-      color: 0xd0d4da,
+      color: 0xd8e0ea,
       transparent: true,
-      opacity: 0.32,
+      opacity: 0.26,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
     this.deathStarExhaustBeam = new THREE.Mesh(
-      new THREE.CylinderGeometry(5.4, 10.5, 118, 12, 1, true),
+      new THREE.CylinderGeometry(4.8, 9.6, 112, 12, 1, true),
       this.deathStarExhaustBeamMat,
     );
-    this.deathStarExhaustBeam.position.y = 72;
+    this.deathStarExhaustBeam.position.y = 70;
 
-    // Massive North trench reactor bulkhead citadel rising behind the exhaust port
-    const bulkhead = new THREE.Mesh(new THREE.BoxGeometry(trenchW + 24, 108, 42), armorMid);
-    bulkhead.position.set(0, 48, -74);
-    const bulkheadGlow = new THREE.Mesh(new THREE.BoxGeometry(62, 7.5, 3.6), glowAmber);
-    bulkheadGlow.position.set(0, 56, -52);
+    // Light-grey North trench reactor bulkhead rising behind the exhaust port
+    const bulkhead = new THREE.Mesh(new THREE.BoxGeometry(trenchW + 24, 92, 38), armorLight);
+    bulkhead.position.set(0, 42, -72);
+    bulkhead.castShadow = true;
+    bulkhead.receiveShadow = true;
+    const bulkheadTrim = new THREE.Mesh(new THREE.BoxGeometry(66, 12, 6), armorSlate);
+    bulkheadTrim.position.set(0, 48, -51);
 
-    exhaustGroup.add(reactorPlinth, portCollar, portCore, portTargetRing, this.deathStarExhaustBeam, bulkhead, bulkheadGlow);
+    exhaustGroup.add(reactorPlinth, portCollar, portCore, portTargetRing, this.deathStarExhaustBeam, bulkhead, bulkheadTrim);
     g.add(exhaustGroup);
 
     this.deathStarExhaustObj = this.createObjective(
@@ -7226,166 +7437,269 @@ export class StarshipAssaultMode {
       6,
     );
 
-    // 6. Dense Multi-Tiered 1977 ILM Surface Greeble City-Blocks, Stacked Superstructures & Silos in 5 Distinct Grey Shades!
+    // 6. Dense Low-Relief Multi-Tiered 1977 Episode IV Light-Grey ILM Greeble Carpet (matching A New Hope)
     const mob = this.game.input.isMobile;
-    const paleBlockCount = mob ? 220 : 460;
-    const lowBlockCount = mob ? 360 : 720;
-    const midBlockCount = mob ? 300 : 620;
-    const slateBlockCount = mob ? 180 : 380;
-    const siloCount = mob ? 120 : 260;
-    const pitCount = mob ? 80 : 180;
-    const paleInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), armorPale, paleBlockCount);
-    const lowInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), armorLight, lowBlockCount);
-    const midInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), armorMid, midBlockCount);
-    const slateInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), armorSlate, slateBlockCount);
-    const siloInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1.05, 1, 10), armorPale, siloCount);
-    const pitInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), armorDark, pitCount);
+    const rimBlockCount = mob ? 170 : 340;
+    const paleBlockCount = mob ? 420 : 880;
+    const lowBlockCount = mob ? 600 : 1280;
+    const midBlockCount = mob ? 450 : 960;
+    const slateBlockCount = mob ? 260 : 540;
+    const pipeCount = mob ? 150 : 320;
+    const siloCount = mob ? 150 : 320;
 
-    const pickSurfaceXZ = (minAbsX: number, maxAbsX: number, maxAbsZ: number, padX = 28, padZ = 28): [number, number] => {
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    const rimInst = new THREE.InstancedMesh(unitBox, armorLight, rimBlockCount);
+    const paleInst = new THREE.InstancedMesh(unitBox, armorPale, paleBlockCount);
+    const lowInst = new THREE.InstancedMesh(unitBox, armorLight, lowBlockCount);
+    const midInst = new THREE.InstancedMesh(unitBox, armorMid, midBlockCount);
+    const slateInst = new THREE.InstancedMesh(unitBox, armorSlate, slateBlockCount);
+    const pipeInst = new THREE.InstancedMesh(unitBox, armorPale, pipeCount);
+    const siloInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1.04, 1, 12), armorPale, siloCount);
+
+    for (const im of [rimInst, paleInst, lowInst, midInst, slateInst, pipeInst, siloInst]) {
+      im.castShadow = true;
+      im.receiveShadow = true;
+    }
+
+    // Continuous stepped light-grey rim blocks directly hugging both trenches so the canyon rims look densely sculpted
+    for (let i = 0; i < rimBlockCount; i++) {
+      const alongMain = i < Math.floor(rimBlockCount * 0.64);
+      const side = i % 2 === 0 ? -1 : 1;
+      let bx = 0;
+      let bz = 0;
+      let bw = 20 + rnd() * 28;
+      let bd = 24 + rnd() * 44;
+      if (alongMain) {
+        const ord = Math.floor(i / 2);
+        const tot = Math.max(1, Math.floor(rimBlockCount * 0.32) - 1);
+        bz = -2200 + (ord / tot) * 4400 + (rnd() - 0.5) * 26;
+        if (Math.abs(bz - crossZCenter) < crossHalfW + bd * 0.5 + 8) {
+          bz += bz >= crossZCenter ? crossHalfW + bd * 0.5 + 14 : -(crossHalfW + bd * 0.5 + 14);
+        }
+        bx = side * (DS_TRENCH_HALF_W + 7 + bw * 0.5 + rnd() * 14);
+      } else {
+        bw = 26 + rnd() * 46;
+        bd = 18 + rnd() * 26;
+        const ord = Math.floor((i - Math.floor(rimBlockCount * 0.64)) / 2);
+        const tot = Math.max(1, Math.floor(rimBlockCount * 0.18) - 1);
+        bx = -2100 + (ord / tot) * 4200 + (rnd() - 0.5) * 28;
+        if (Math.abs(bx) < DS_TRENCH_HALF_W + bw * 0.5 + 8) {
+          bx += bx >= 0 ? DS_TRENCH_HALF_W + bw * 0.5 + 14 : -(DS_TRENCH_HALF_W + bw * 0.5 + 14);
+        }
+        bz = crossZCenter + side * (crossHalfW + 6 + bd * 0.5 + rnd() * 12);
+      }
+      const bh = 2.4 + rnd() * 7.8;
+      const cy = dsCurveY(bx, bz);
+      _m4.compose(_v1.set(bx, cy + bh * 0.5 - 1.2, bz), _q1.identity(), _v2.set(bw, bh + 2.4, bd));
+      rimInst.setMatrixAt(i, _m4);
+    }
+
+    const pickSurfaceXZ = (minAbsX: number, maxAbsX: number, maxAbsZ: number, padX = 20, padZ = 20): [number, number] => {
       for (let attempt = 0; attempt < 12; attempt++) {
         const side = rnd() < 0.5 ? -1 : 1;
-        // Denser packing near the trenches & battle zone, seamlessly tapering out to +/-5,400 m!
-        const u = Math.pow(rnd(), 1.35);
+        // Tightly interlocked ILM greeble density across the +/-1,800 m combat zone, tapering smoothly out to the horizon
+        const u = Math.pow(rnd(), 2.15);
         const sx = side * (minAbsX + padX + u * (maxAbsX - minAbsX - padX));
-        const sz = (rnd() < 0.5 ? -1 : 1) * Math.pow(rnd(), 1.25) * maxAbsZ;
+        const sz = (rnd() < 0.5 ? -1 : 1) * Math.pow(rnd(), 1.95) * maxAbsZ;
         if (Math.abs(sz - crossZCenter) < crossHalfW + padZ) continue;
         return [sx, sz];
       }
       return [DS_TRENCH_HALF_W + 160, 420];
     };
 
+    // Broad low-relief light-grey hull terrace plates (bh = 1.8..6.8 m)
     for (let i = 0; i < paleBlockCount; i++) {
-      const bw = 22 + rnd() * 68;
-      const bd = 22 + rnd() * 76;
-      const bh = 8 + rnd() * 22;
-      const [bx, bz] = pickSurfaceXZ(DS_TRENCH_HALF_W + 16, 5200, 5200, bw * 0.5 + 8, bd * 0.5 + 8);
+      const bw = 32 + rnd() * 82;
+      const bd = 32 + rnd() * 92;
+      const bh = 1.8 + rnd() * 5.2;
+      const [bx, bz] = pickSurfaceXZ(DS_TRENCH_HALF_W + 8, 5600, 5600, bw * 0.5 + 4, bd * 0.5 + 4);
       const cy = dsCurveY(bx, bz);
-      _m4.compose(_v1.set(bx, cy + bh * 0.5 - 2, bz), _q1.identity(), _v2.set(bw, bh + 4, bd));
+      _m4.compose(_v1.set(bx, cy + bh * 0.5 - 1.5, bz), _q1.identity(), _v2.set(bw, bh + 3.0, bd));
       paleInst.setMatrixAt(i, _m4);
     }
     for (let i = 0; i < lowBlockCount; i++) {
-      const bw = 26 + rnd() * 78;
-      const bd = 26 + rnd() * 88;
-      const bh = 6 + rnd() * 19;
-      const [bx, bz] = pickSurfaceXZ(DS_TRENCH_HALF_W + 14, 5400, 5400, bw * 0.5 + 8, bd * 0.5 + 8);
+      const bw = 34 + rnd() * 88;
+      const bd = 34 + rnd() * 96;
+      const bh = 2.2 + rnd() * 6.4;
+      const [bx, bz] = pickSurfaceXZ(DS_TRENCH_HALF_W + 8, 5800, 5800, bw * 0.5 + 4, bd * 0.5 + 4);
       const cy = dsCurveY(bx, bz);
-      _m4.compose(_v1.set(bx, cy + bh * 0.5 - 2, bz), _q1.identity(), _v2.set(bw, bh + 4, bd));
+      _m4.compose(_v1.set(bx, cy + bh * 0.5 - 1.5, bz), _q1.identity(), _v2.set(bw, bh + 3.0, bd));
       lowInst.setMatrixAt(i, _m4);
     }
+    // Crisp stepped mid-relief mechanical superstructures (bh = 4.2..13.5 m, never tall dark skyscrapers)
     for (let i = 0; i < midBlockCount; i++) {
-      const bw = 18 + rnd() * 54;
-      const bd = 18 + rnd() * 62;
-      const bh = 14 + rnd() * 34;
-      const [bx, bz] = pickSurfaceXZ(DS_TRENCH_HALF_W + 24, 4600, 4600, bw * 0.5 + 8, bd * 0.5 + 8);
+      const bw = 14 + rnd() * 44;
+      const bd = 14 + rnd() * 50;
+      const bh = 4.2 + rnd() * 9.5;
+      const [bx, bz] = pickSurfaceXZ(DS_TRENCH_HALF_W + 12, 4900, 4900, bw * 0.5 + 6, bd * 0.5 + 6);
       const cy = dsCurveY(bx, bz);
-      _m4.compose(_v1.set(bx, cy + bh * 0.5, bz), _q1.identity(), _v2.set(bw, bh, bd));
+      _m4.compose(_v1.set(bx, cy + bh * 0.5 - 1.0, bz), _q1.identity(), _v2.set(bw, bh + 2.0, bd));
       midInst.setMatrixAt(i, _m4);
     }
     for (let i = 0; i < slateBlockCount; i++) {
-      const bw = 16 + rnd() * 48;
-      const bd = 16 + rnd() * 54;
-      const bh = 12 + rnd() * 28;
-      const [bx, bz] = pickSurfaceXZ(DS_TRENCH_HALF_W + 20, 4400, 4400, bw * 0.5 + 8, bd * 0.5 + 8);
+      const bw = 12 + rnd() * 36;
+      const bd = 12 + rnd() * 42;
+      const bh = 3.2 + rnd() * 7.8;
+      const [bx, bz] = pickSurfaceXZ(DS_TRENCH_HALF_W + 14, 4600, 4600, bw * 0.5 + 6, bd * 0.5 + 6);
       const cy = dsCurveY(bx, bz);
-      _m4.compose(_v1.set(bx, cy + bh * 0.5, bz), _q1.identity(), _v2.set(bw, bh, bd));
+      _m4.compose(_v1.set(bx, cy + bh * 0.5 - 0.8, bz), _q1.identity(), _v2.set(bw, bh + 1.6, bd));
       slateInst.setMatrixAt(i, _m4);
     }
-    for (let i = 0; i < siloCount; i++) {
-      const sr = 10 + rnd() * 24;
-      const sh = 14 + rnd() * 32;
-      const [sx, sz] = pickSurfaceXZ(DS_TRENCH_HALF_W + 30, 4200, 4200, sr + 10, sr + 10);
-      const cy = dsCurveY(sx, sz);
-      _m4.compose(_v1.set(sx, cy + sh * 0.5, sz), _q1.identity(), _v2.set(sr, sh, sr));
-      siloInst.setMatrixAt(i, _m4);
-    }
-    for (let i = 0; i < pitCount; i++) {
-      const bw = 14 + rnd() * 36;
-      const bd = 14 + rnd() * 44;
-      const bh = 10 + rnd() * 24;
-      const [px, pz] = pickSurfaceXZ(DS_TRENCH_HALF_W + 22, 3800, 3800, bw * 0.5 + 8, bd * 0.5 + 8);
+    // Orthogonal horizontal surface conduit & girder runs
+    for (let i = 0; i < pipeCount; i++) {
+      const alongX = rnd() < 0.5;
+      const plen = 44 + rnd() * 88;
+      const pw = 3.2 + rnd() * 3.4;
+      const ph = 2.0 + rnd() * 2.6;
+      const bw = alongX ? plen : pw;
+      const bd = alongX ? pw : plen;
+      const [px, pz] = pickSurfaceXZ(DS_TRENCH_HALF_W + 14, 4500, 4500, bw * 0.5 + 6, bd * 0.5 + 6);
       const cy = dsCurveY(px, pz);
-      _m4.compose(_v1.set(px, cy + bh * 0.5, pz), _q1.identity(), _v2.set(bw, bh, bd));
-      pitInst.setMatrixAt(i, _m4);
+      _m4.compose(_v1.set(px, cy + ph * 0.5, pz), _q1.identity(), _v2.set(bw, ph, bd));
+      pipeInst.setMatrixAt(i, _m4);
     }
+    // Clustered low-profile cylindrical tank batteries (2 to 3 adjacent pods per site, matching Image 2)
+    let sIdx = 0;
+    while (sIdx < siloCount) {
+      const cluster = Math.min(siloCount - sIdx, 2 + Math.floor(rnd() * 2));
+      const sr = 4.5 + rnd() * 7.5;
+      const sh = 4.2 + rnd() * 7.4;
+      const [cx, cz] = pickSurfaceXZ(DS_TRENCH_HALF_W + 18, 4200, 4200, sr * 3 + 12, sr * 3 + 12);
+      const alongZ = rnd() < 0.5;
+      for (let c = 0; c < cluster; c++) {
+        const off = (c - (cluster - 1) * 0.5) * (sr * 2.35);
+        const sx = cx + (alongZ ? 0 : off);
+        const sz = cz + (alongZ ? off : 0);
+        const cy = dsCurveY(sx, sz);
+        _m4.compose(_v1.set(sx, cy + sh * 0.5 - 0.8, sz), _q1.identity(), _v2.set(sr, sh + 1.6, sr));
+        siloInst.setMatrixAt(sIdx++, _m4);
+      }
+    }
+
+    rimInst.instanceMatrix.needsUpdate = true;
     paleInst.instanceMatrix.needsUpdate = true;
     lowInst.instanceMatrix.needsUpdate = true;
     midInst.instanceMatrix.needsUpdate = true;
     slateInst.instanceMatrix.needsUpdate = true;
+    pipeInst.instanceMatrix.needsUpdate = true;
     siloInst.instanceMatrix.needsUpdate = true;
-    pitInst.instanceMatrix.needsUpdate = true;
-    g.add(paleInst, lowInst, midInst, slateInst, siloInst, pitInst);
+    g.add(rimInst, paleInst, lowInst, midInst, slateInst, pipeInst, siloInst);
 
-    // 7. 64 Tall Menacing Death Star Turbolaser Towers firing vivid green AA bolts skyward!
+    // 7. 64 Tapered Episode IV Light-Grey Imperial Turbolaser Towers firing vivid green AA bolts skyward
     this.deathStarTurrets = [];
     const turretCount = 64;
-    const tBaseInst = new THREE.InstancedMesh(new THREE.BoxGeometry(15, 38, 15), armorLight, turretCount);
-    const tHeadInst = new THREE.InstancedMesh(new THREE.BoxGeometry(11, 9.2, 13), armorDark, turretCount);
-    const tBarrelInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.85, 1.1, 17, 6), armorDark, turretCount * 2);
+    const tPlinthInst = new THREE.InstancedMesh(new THREE.BoxGeometry(15.5, 5.5, 15.5), armorMid, turretCount);
+    const tShaftGeo = new THREE.CylinderGeometry(5.0, 8.2, 26, 4);
+    tShaftGeo.rotateY(Math.PI * 0.25);
+    const tBaseInst = new THREE.InstancedMesh(tShaftGeo, armorLight, turretCount);
+    const tHeadInst = new THREE.InstancedMesh(new THREE.BoxGeometry(9.8, 6.8, 11.8), armorPale, turretCount);
+    const tBarrelGeo = new THREE.CylinderGeometry(0.65, 0.9, 13.5, 6);
+    tBarrelGeo.rotateX(Math.PI * 0.5 - 0.34);
+    const tBarrelInst = new THREE.InstancedMesh(tBarrelGeo, armorRecess, turretCount * 2);
+
+    for (const tm of [tPlinthInst, tBaseInst, tHeadInst, tBarrelInst]) {
+      tm.castShadow = true;
+      tm.receiveShadow = true;
+    }
 
     let tbIdx = 0;
     for (let i = 0; i < turretCount; i++) {
       const side = i % 2 === 0 ? -1 : 1;
       const row = Math.floor(i / 2);
       const tx = side * (DS_TRENCH_HALF_W + 26 + (row % 4) * 115 + rnd() * 52);
-      const tz = -1720 + (row / 31) * 3440 + (rnd() - 0.5) * 80;
-      const th = 34 + (row % 3) * 14;
-      const sY = th / 38;
+      let tz = -1720 + (row / 31) * 3440 + (rnd() - 0.5) * 80;
+      if (Math.abs(tz - crossZCenter) < crossHalfW + 20) {
+        tz += tz >= crossZCenter ? crossHalfW + 24 : -(crossHalfW + 24);
+      }
+      const cy = dsCurveY(tx, tz);
+      const th = 22 + (row % 3) * 7;
+      const sY = th / 26;
+      const yaw = rnd() * Math.PI * 2;
 
-      _m4.compose(_v1.set(tx, th * 0.5, tz), _q1.identity(), _v2.set(1, sY, 1));
+      _m4.compose(_v1.set(tx, cy + 2.75, tz), _q1.identity(), _v2.set(1, 1, 1));
+      tPlinthInst.setMatrixAt(i, _m4);
+      _m4.compose(_v1.set(tx, cy + 5.5 + th * 0.5, tz), _q1.identity(), _v2.set(1, sY, 1));
       tBaseInst.setMatrixAt(i, _m4);
-      _m4.compose(_v1.set(tx, th + 4.4, tz), _q1.setFromAxisAngle(_upAxis, rnd() * Math.PI * 2), _v2.set(1, 1, 1));
+
+      const headY = cy + 5.5 + th + 3.2;
+      _q1.setFromAxisAngle(_upAxis, yaw);
+      _m4.compose(_v1.set(tx, headY, tz), _q1, _v2.set(1, 1, 1));
       tHeadInst.setMatrixAt(i, _m4);
 
-      for (const bs of [-2.8, 2.8]) {
-        _m4.compose(_v1.set(tx + bs, th + 12.8, tz), _q1.setFromEuler(new THREE.Euler(0.28, 0, 0)), _v2.set(1, 1, 1));
+      const sinY = Math.sin(yaw);
+      const cosY = Math.cos(yaw);
+      for (const bs of [-2.4, 2.4]) {
+        const bx = tx + cosY * bs + sinY * 8.4;
+        const bz = tz - sinY * bs + cosY * 8.4;
+        _m4.compose(_v1.set(bx, headY + 2.2, bz), _q1, _v2.set(1, 1, 1));
         tBarrelInst.setMatrixAt(tbIdx++, _m4);
       }
 
-      this.deathStarTurrets.push(new THREE.Vector3(tx, th + 18, tz));
+      this.deathStarTurrets.push(new THREE.Vector3(tx, headY + 8, tz));
     }
+    tPlinthInst.instanceMatrix.needsUpdate = true;
     tBaseInst.instanceMatrix.needsUpdate = true;
     tHeadInst.instanceMatrix.needsUpdate = true;
     tBarrelInst.instanceMatrix.needsUpdate = true;
-    g.add(tBaseInst, tHeadInst, tBarrelInst);
+    g.add(tPlinthInst, tBaseInst, tHeadInst, tBarrelInst);
 
-    // 8. 3 Colossal Heavy Surface Turbolaser Control Towers (~118 m tall! Empire Objectives flanking the trench)
-    const heavyTowerSpecs: [string, string, number, number][] = [
-      ['ds-tower-north', 'North Turbolaser Control Tower', -165, -680],
-      ['ds-tower-mid', 'Central Deflector Tower', 170, -80],
-      ['ds-tower-south', 'South Turbolaser Control Tower', -175, 540],
+    // 8. 3 Heavy Episode IV Light-Grey Imperial Turbolaser Control Towers (Empire Objectives, zero red neon rings)
+    const heavyTowerSpecs: [string, string, number, number, number][] = [
+      ['ds-tower-north', 'North Turbolaser Control Tower', -165, -680, 0.55],
+      ['ds-tower-mid', 'Central Deflector Tower', 170, -80, -0.75],
+      ['ds-tower-south', 'South Turbolaser Control Tower', -175, 540, 0.35],
     ];
-    for (const [id, label, tx, tz] of heavyTowerSpecs) {
+    const heavyShaftGeo = new THREE.CylinderGeometry(11.2, 16.5, 54, 4);
+    heavyShaftGeo.rotateY(Math.PI * 0.25);
+    for (const [id, label, tx, tz, tyaw] of heavyTowerSpecs) {
       const tg = new THREE.Group();
       tg.position.set(tx, 0, tz);
 
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(38, 28, 38), armorDark);
-      plinth.position.y = 14;
-      const shaft = new THREE.Mesh(new THREE.BoxGeometry(26, 62, 26), armorLight);
-      shaft.position.y = 59;
-      const head = new THREE.Mesh(new THREE.BoxGeometry(34, 20, 34), armorMid);
-      head.position.y = 98;
-      const gunL = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 2.4, 34, 8), armorDark);
-      gunL.position.set(-7.2, 118, 3.2);
-      gunL.rotation.x = 0.25;
-      const gunR = gunL.clone();
-      gunR.position.x = 7.2;
+      const baseLow = new THREE.Mesh(new THREE.BoxGeometry(38, 12, 38), armorMid);
+      baseLow.position.y = 6;
+      const baseMid = new THREE.Mesh(new THREE.BoxGeometry(30, 10, 30), armorLight);
+      baseMid.position.y = 17;
+      const shaft = new THREE.Mesh(heavyShaftGeo, armorLight);
+      shaft.position.y = 49;
+      const neck = new THREE.Mesh(new THREE.BoxGeometry(19, 6, 19), armorSlate);
+      neck.position.y = 78;
 
-      const tGlow = new THREE.MeshBasicMaterial({ color: 0x52ff78 });
-      const tRing = new THREE.Mesh(new THREE.TorusGeometry(22.5, 1.8, 6, 20).rotateX(Math.PI / 2), tGlow);
-      tRing.position.y = 98;
+      const turretPivot = new THREE.Group();
+      turretPivot.position.y = 88;
+      turretPivot.rotation.y = tyaw;
 
-      tg.add(plinth, shaft, head, gunL, gunR, tRing);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(25, 14, 29), armorPale);
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(19, 3.6, 21), armorLight);
+      crown.position.y = 8.6;
+      const mantlet = new THREE.Mesh(new THREE.BoxGeometry(16, 7.6, 6.4), armorSlate);
+      mantlet.position.set(0, 0.4, 15.2);
+
+      const gunGeo = new THREE.CylinderGeometry(1.35, 1.85, 28, 8);
+      gunGeo.rotateX(Math.PI * 0.5 - 0.28);
+      const gunL = new THREE.Mesh(gunGeo, armorRecess);
+      gunL.position.set(-4.8, 3.8, 28.0);
+      const gunR = new THREE.Mesh(gunGeo, armorRecess);
+      gunR.position.set(4.8, 3.8, 28.0);
+
+      turretPivot.add(head, crown, mantlet, gunL, gunR);
+      tg.add(baseLow, baseMid, shaft, neck, turretPivot);
+      tg.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) {
+          o.castShadow = true;
+          o.receiveShadow = true;
+        }
+      });
       g.add(tg);
 
-      this.deathStarTurrets.push(new THREE.Vector3(tx, 126, tz));
+      this.deathStarTurrets.push(new THREE.Vector3(tx, 102, tz));
 
       this.mapColliders.death_star.push({
-        pos: new THREE.Vector3(tx, 54, tz),
-        radius: 28,
+        pos: new THREE.Vector3(tx, 49, tz),
+        radius: 26,
         kind: 'box',
-        hx: 21,
-        hy: 54,
-        hz: 21,
+        hx: 19,
+        hy: 49,
+        hz: 19,
       });
 
       this.createObjective(
@@ -7393,12 +7707,12 @@ export class StarshipAssaultMode {
         id,
         label,
         'empire',
-        new THREE.Vector3(tx, 98, tz),
+        new THREE.Vector3(tx, 88, tz),
         34,
         280,
         tg,
-        [head, gunL, gunR, tRing],
-        [tGlow],
+        [head, crown, mantlet, gunL, gunR],
+        [],
       );
     }
 
@@ -7437,7 +7751,7 @@ export class StarshipAssaultMode {
       } else {
         const bow = new THREE.Mesh(new THREE.BoxGeometry(20, 22, 42), armorLight);
         bow.position.set(0, 3, 34);
-        const spar = new THREE.Mesh(new THREE.BoxGeometry(7, 6, 54), armorDark);
+        const spar = new THREE.Mesh(new THREE.BoxGeometry(7, 6, 54), armorRecess);
         spar.position.set(0, 1, -8);
         const stern = new THREE.Mesh(new THREE.BoxGeometry(16, 14, 24), armorMid);
         stern.position.set(0, 1, -44);

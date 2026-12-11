@@ -437,9 +437,9 @@ export class Game {
     for (const hv of this.hovers) hv.group.visible = false;
     this.assault.enter(mapId, faction, variant, era);
     this.cinematic.setEnvPreset(mapId);
-    // Battlefront 2015 selective bloom (high threshold on bright daylight maps so only HDR lasers/engines/emissives bloom)
-    const bloomStrength = mapId === 'coruscant' || mapId === 'death_star' ? 0.56 : mapId === 'kamino' ? 0.48 : mapId === 'hoth' ? 0.22 : 0.26;
-    const bloomThresh = mapId === 'hoth' ? 1.28 : mapId === 'scarif' ? 1.24 : 0.86;
+    // Battlefront 2015 selective bloom (high threshold on bright sunlit maps so only HDR lasers/engines/emissives bloom)
+    const bloomStrength = mapId === 'coruscant' ? 0.56 : mapId === 'kamino' ? 0.48 : mapId === 'death_star' ? 0.30 : mapId === 'hoth' ? 0.22 : 0.26;
+    const bloomThresh = mapId === 'hoth' ? 1.28 : mapId === 'scarif' ? 1.24 : mapId === 'death_star' ? 1.22 : 0.86;
     this.cinematic.setBloom(true, bloomStrength, 0.38, bloomThresh);
     this.applyPerfTier();
     this.research.log('assault_start', { mapId, faction, variant, era });
