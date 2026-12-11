@@ -3750,7 +3750,7 @@ class SpaceFighter implements SpaceTarget {
   alive = true;
   hp: number;
   readonly maxHp: number;
-  speed = 125;
+  speed = 105;
 
   private mode: 'engage' | 'strafe' | 'evade' = 'engage';
   private modeT = 0;
@@ -3896,7 +3896,7 @@ class SpaceFighter implements SpaceTarget {
             escort.z + 24,
           );
         } else {
-          this.pos.set((this.rnd() - 0.5) * 200 - 120, ORBIT_Y + 55 + (this.rnd() - 0.5) * 30, -420);
+          this.pos.set((this.rnd() - 0.5) * 200 - 120, ORBIT_Y + 55 + (this.rnd() - 0.5) * 30, -540);
         }
         this.fwd.copy(this.sector.allianceCruiserPos).sub(this.pos).normalize();
         if (this.sector.group.visible) {
@@ -3914,13 +3914,13 @@ class SpaceFighter implements SpaceTarget {
         cruiser.localDirToWorld((this.rnd() - 0.5) * 0.22, 0.08, 0.97, this.fwd).normalize();
       } else {
         const side = this.index % 2 === 0 ? 1 : -1;
-        this.pos.set(side * (160 + (this.index % 4) * 20), ORBIT_Y + (this.rnd() - 0.5) * 40, 260);
+        this.pos.set(side * (160 + (this.index % 4) * 20), ORBIT_Y + (this.rnd() - 0.5) * 40, 420);
         this.fwd.copy(this.sector.starDestroyerPos).sub(this.pos).normalize();
       }
       this.mode = 'engage';
       this.modeT = 3.5;
     }
-    this.speed = 138;
+    this.speed = 115;
     this.vel.copy(this.fwd).multiplyScalar(this.speed);
     this.syncTransform();
   }
@@ -4085,7 +4085,7 @@ class SpaceFighter implements SpaceTarget {
 
     if (this.mode === 'evade') {
       desired.copy(this.evadeOffset);
-      this.speed = lerp(this.speed, this.team === 'ally' ? 156 : 150, 1 - Math.exp(-3 * dt));
+      this.speed = lerp(this.speed, this.team === 'ally' ? 131 : 126, 1 - Math.exp(-3 * dt));
     } else if (this.mode === 'strafe') {
       _sfTmpA.copy(this.strafeGoal).sub(this.pos);
       const d = _sfTmpA.length();
@@ -4095,7 +4095,7 @@ class SpaceFighter implements SpaceTarget {
         desired.copy(_sfTmpA).divideScalar(d);
         targetPos = this.strafeGoal;
       }
-      this.speed = lerp(this.speed, 138, 1 - Math.exp(-2.5 * dt));
+      this.speed = lerp(this.speed, 115, 1 - Math.exp(-2.5 * dt));
     } else if (this.chasingPlayer && playerOutInSpace) {
       const ship = this.game.ship;
       targetPos = ship.pos;
@@ -4107,7 +4107,7 @@ class SpaceFighter implements SpaceTarget {
       } else {
         const leadT = Math.min(1.5, dist / 420);
         desired.copy(ship.pos).addScaledVector(targetVel, leadT).sub(this.pos).normalize();
-        this.speed = lerp(this.speed, dist > 260 ? 148 : 116, 1 - Math.exp(-2.5 * dt));
+        this.speed = lerp(this.speed, dist > 260 ? 124 : 97, 1 - Math.exp(-2.5 * dt));
       }
     } else if (this.targetFighter && this.targetFighter.alive) {
       const tf = this.targetFighter;
@@ -4119,7 +4119,7 @@ class SpaceFighter implements SpaceTarget {
       } else {
         const leadT = Math.min(1.4, dist / 430);
         desired.copy(tf.pos).addScaledVector(tf.vel, leadT).sub(this.pos).normalize();
-        this.speed = lerp(this.speed, dist > 240 ? 144 : 118, 1 - Math.exp(-2.5 * dt));
+        this.speed = lerp(this.speed, dist > 240 ? 121 : 99, 1 - Math.exp(-2.5 * dt));
       }
     }
 
@@ -4174,7 +4174,7 @@ class SpaceFighter implements SpaceTarget {
       this.fwd.addScaledVector(_sfAvoid, 0.5).normalize();
     }
 
-    const plumeScale = 0.88 + (this.speed / 155) * 0.42 + Math.sin(this.game.time * 42 + this.index) * 0.06;
+    const plumeScale = 0.88 + (this.speed / 130) * 0.42 + Math.sin(this.game.time * 42 + this.index) * 0.06;
     for (let i = 0; i < this.plumes.length; i++) {
       this.plumes[i].scale.set(0.95, 0.95, plumeScale);
     }

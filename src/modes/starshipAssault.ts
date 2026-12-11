@@ -2546,24 +2546,24 @@ export class StarshipAssaultMode {
     switch (this.mapId) {
       case 'coruscant':
         return isAlliance
-          ? { x: 0, y: 350, z: 1040, yaw: Math.PI }
-          : { x: 0, y: 350, z: -1040, yaw: 0 };
+          ? { x: 0, y: 355, z: 1520, yaw: Math.PI }
+          : { x: 0, y: 355, z: -1520, yaw: 0 };
       case 'hoth':
         return isAlliance
-          ? { x: 0, y: 135, z: -315, yaw: 0 }
-          : { x: 0, y: 145, z: 470, yaw: Math.PI };
+          ? { x: 0, y: 248, z: -585, yaw: 0 }
+          : { x: 0, y: 215, z: 770, yaw: Math.PI };
       case 'scarif':
         return isAlliance
-          ? { x: 0, y: 115, z: 480, yaw: Math.PI }
-          : { x: 0, y: 135, z: -430, yaw: 0 };
+          ? { x: 0, y: 135, z: 780, yaw: Math.PI }
+          : { x: 0, y: 155, z: -780, yaw: 0 };
       case 'kamino':
         return isAlliance
-          ? { x: 0, y: 110, z: 440, yaw: Math.PI }
-          : { x: 0, y: 115, z: -440, yaw: 0 };
+          ? { x: 0, y: 125, z: 780, yaw: Math.PI }
+          : { x: 0, y: 130, z: -780, yaw: 0 };
       case 'death_star':
         return isAlliance
-          ? { x: 0, y: 58, z: 1180, yaw: Math.PI }
-          : { x: 0, y: 195, z: -1080, yaw: 0 };
+          ? { x: 0, y: 105, z: 1580, yaw: Math.PI }
+          : { x: 0, y: 220, z: -1540, yaw: 0 };
     }
   }
 
@@ -2630,6 +2630,14 @@ export class StarshipAssaultMode {
       this.claimedHeroShips.add(resolved);
     }
     const sp = this.getFactionSpawn(this.playerFaction);
+    // Stage player 115m behind their friendly AI wave so lightspeed reversion surveys the approaching fleet ahead
+    const spawnPos = _v7.set(
+      sp.x - Math.sin(sp.yaw) * 115,
+      sp.y,
+      sp.z - Math.cos(sp.yaw) * 115,
+    );
+    spawnPos.y = Math.max(spawnPos.y, this.safeMinY(spawnPos.x, spawnPos.z) + 46);
+    this.sanitizePointOutsideColliders(spawnPos, 42);
     const ship = this.getShipForVariant(resolved);
 
     // Hide all other player ships so only the chosen craft flies
@@ -2640,7 +2648,7 @@ export class StarshipAssaultMode {
 
     this.game.activeShip = ship;
     ship.occupied = true;
-    ship.placeFlying(sp.x, sp.y, sp.z, sp.yaw, 95);
+    ship.placeFlying(spawnPos.x, spawnPos.y, spawnPos.z, sp.yaw, 80);
 
     const p = this.game.player;
     if (p) {
@@ -2657,10 +2665,10 @@ export class StarshipAssaultMode {
       this.game.cam?.resetUp();
       const cd = ship.spec.camDist;
       const ch = ship.spec.camHeight;
-      const backX = sp.x - Math.sin(sp.yaw) * cd;
-      const backZ = sp.z - Math.cos(sp.yaw) * cd;
-      this.game.camera.position.set(backX, sp.y + ch, backZ);
-      this.game.camera.lookAt(sp.x + Math.sin(sp.yaw) * 44, sp.y + ch * 0.25, sp.z + Math.cos(sp.yaw) * 44);
+      const backX = spawnPos.x - Math.sin(sp.yaw) * cd;
+      const backZ = spawnPos.z - Math.cos(sp.yaw) * cd;
+      this.game.camera.position.set(backX, spawnPos.y + ch, backZ);
+      this.game.camera.lookAt(spawnPos.x + Math.sin(sp.yaw) * 44, spawnPos.y + ch * 0.25, spawnPos.z + Math.cos(sp.yaw) * 44);
     }
 
     // 1s lightspeed tunnel flight followed by the realspace reversion exit animation!
@@ -7834,6 +7842,7 @@ export class StarshipAssaultMode {
         trailLine.frustumCulled = false;
         this.fighterGroup.add(trailLine);
 
+        const scaledSpd = Math.round(sp.spd * 0.84);
         const fighter: AssaultAIFighter = {
           faction,
           variant: sp.variant,
@@ -7850,8 +7859,8 @@ export class StarshipAssaultMode {
           pos: new THREE.Vector3(),
           vel: new THREE.Vector3(),
           quat: new THREE.Quaternion(),
-          speed: sp.spd,
-          baseSpeed: sp.spd,
+          speed: scaledSpd,
+          baseSpeed: scaledSpd,
           turnRate: sp.turn,
           bank: 0,
           hp: sp.hp,
@@ -7900,8 +7909,8 @@ export class StarshipAssaultMode {
 
     // On Scarif, split the 36-fighter armada cleanly: half fight low over tropical beaches, half clash up in High Orbit!
     const scarifOrbitSpawn = this.mapId === 'scarif' && slotIdx % 2 === 1;
-    const baseY = scarifOrbitSpawn ? 915 + (this.rnd() - 0.5) * 110 : sp.y + spreadY;
-    const baseZ = scarifOrbitSpawn ? (f.faction === 'alliance' ? 420 : -440) + spreadZ : sp.z + spreadZ;
+    const baseY = scarifOrbitSpawn ? 925 + (this.rnd() - 0.5) * 110 : sp.y + spreadY;
+    const baseZ = scarifOrbitSpawn ? (f.faction === 'alliance' ? 890 : -960) + spreadZ : sp.z + spreadZ;
     f.pos.set(sp.x + spreadX * (scarifOrbitSpawn ? 1.8 : 1), Math.max(this.safeMinY(sp.x + spreadX, baseZ), baseY), baseZ);
     this.sanitizePointOutsideColliders(f.pos, 38);
     f.quat.setFromAxisAngle(_upAxis, sp.yaw + (this.rnd() - 0.5) * 0.35);
@@ -8019,11 +8028,11 @@ export class StarshipAssaultMode {
     }[] =
       this.era === 'gcw'
         ? [
-            { variant: asShipVariant('yt1300'), faction: 'alliance', name: 'YT-1300 Falcon', hp: 136, spd: 108, turn: 2.35, radius: 9.4 },
-            { variant: asShipVariant('firespray'), faction: 'empire', name: 'Firespray Gunship', hp: 118, spd: 102, turn: 2.45, radius: 7.8 },
+            { variant: asShipVariant('yt1300'), faction: 'alliance', name: 'YT-1300 Falcon', hp: 136, spd: 91, turn: 2.35, radius: 9.4 },
+            { variant: asShipVariant('firespray'), faction: 'empire', name: 'Firespray Gunship', hp: 118, spd: 86, turn: 2.45, radius: 7.8 },
           ]
         : [
-            { variant: asShipVariant('firespray'), faction: 'empire', name: 'Firespray Gunship', hp: 118, spd: 102, turn: 2.45, radius: 7.8 },
+            { variant: asShipVariant('firespray'), faction: 'empire', name: 'Firespray Gunship', hp: 118, spd: 86, turn: 2.45, radius: 7.8 },
           ];
 
     const camPos = this.game.camera?.position;
@@ -8608,7 +8617,14 @@ export class StarshipAssaultMode {
       }
 
       // Arena boundary pull-back (graceful turn back into combat zone)
-      const arenaR = this.mapId === 'coruscant' ? 1480 : 820;
+      const arenaR =
+        this.mapId === 'coruscant'
+          ? 1880
+          : this.mapId === 'death_star'
+            ? 1840
+            : this.mapId === 'scarif'
+              ? 1180
+              : 1050;
       const radSq = f.pos.x * f.pos.x + f.pos.z * f.pos.z;
       if (radSq > arenaR * arenaR) {
         const pull = clamp((Math.sqrt(radSq) - arenaR) / 180, 0, 1.8);
@@ -8628,12 +8644,12 @@ export class StarshipAssaultMode {
             this.pickSweepWaypoint(f, f.waypoint);
           }
         }
-        if (f.pos.z < -420) {
-          const w = clamp((-420 - f.pos.z) / 90, 0, 1.6);
+        if (f.pos.z < -660) {
+          const w = clamp((-660 - f.pos.z) / 90, 0, 1.6);
           _v2.z += w * 1.55;
           _v2.y += w * 0.55;
-        } else if (f.pos.z > 610) {
-          const w = clamp((f.pos.z - 610) / 110, 0, 1.5);
+        } else if (f.pos.z > 850) {
+          const w = clamp((f.pos.z - 850) / 110, 0, 1.5);
           _v2.z -= w * 1.4;
         }
       }
@@ -8668,7 +8684,7 @@ export class StarshipAssaultMode {
 
       // Multi-probe 3D flight-corridor & desired-turn capital ship / obstacle avoidance (zero allocation)
       _avoidAccum.set(0, 0, 0);
-      const spdScale = clamp(f.speed / 125, 0.78, 1.32);
+      const spdScale = clamp(f.speed / 105, 0.78, 1.32);
       const avoidUrgency = Math.max(
         this.accumulateAvoidProbe(f.pos, _v3, 0, 24, 3.6, 1.0),
         this.accumulateAvoidProbe(f.pos, _v3, 46 * spdScale, 28, 2.8, 0.92),
@@ -8741,8 +8757,8 @@ export class StarshipAssaultMode {
       const wantBank = clamp(turnDot * 1.38, -1.14, 1.14);
       f.bank = lerp(f.bank, wantBank, Math.min(1, dt * 5.2));
 
-      // Dynamic dogfight throttle modulation (82..156 m/s energetic pacing)
-      const targetSpd = clamp(f.baseSpeed * speedMult * (1 - Math.abs(turnDot) * 0.11), 82, 156);
+      // Dynamic dogfight throttle modulation (68..132 m/s energetic pacing)
+      const targetSpd = clamp(f.baseSpeed * speedMult * (1 - Math.abs(turnDot) * 0.11), 68, 132);
       f.speed = lerp(f.speed, targetSpd, Math.min(1, dt * 3.6));
 
       _m4.lookAt(_v5.set(0, 0, 0), _v6.copy(_v2).negate(), _upAxis);
@@ -8803,7 +8819,7 @@ export class StarshipAssaultMode {
 
       // Scale AI thruster plumes with live speed & boost state + sputter/smoke when heavily wounded!
       const aiHullFrac = f.hp / Math.max(1, f.maxHp);
-      const aiThrust = clamp((f.speed - 75) / 80, 0.15, 1.25);
+      const aiThrust = clamp((f.speed - 62) / 68, 0.15, 1.25);
       const aiPlumeLen = (0.45 + aiThrust * 1.15) * (0.94 + Math.sin(this.elapsed * 44 + i) * 0.06);
       const aiPlumeRad = 0.85 + aiThrust * 0.24;
       const aiSputter = aiHullFrac < 0.48 && Math.sin(this.elapsed * 21 + i * 2.7) * Math.sin(this.elapsed * 8.3 + i) < 0.1;

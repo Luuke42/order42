@@ -248,7 +248,7 @@ export class NonnahMission {
     const startY = Math.max(WATER_Y, choraxHeightAt(startX, START_Z)) + 88;
     this.game.activeShip = xwing;
     xwing.occupied = true;
-    xwing.placeFlying(startX, startY, START_Z, Math.PI, 118);
+    xwing.placeFlying(startX, startY, START_Z, Math.PI, 96);
 
     const p = this.game.player;
     p.dead = false;
@@ -264,7 +264,7 @@ export class NonnahMission {
 
     for (const wm of this.wingmen) {
       wm.pos.set(startX + wm.offset.x, startY + wm.offset.y, START_Z + wm.offset.z);
-      wm.vel.set(0, 0, -118);
+      wm.vel.set(0, 0, -96);
       wm.group.position.copy(wm.pos);
       wm.group.visible = true;
     }
@@ -621,7 +621,7 @@ export class NonnahMission {
         `Patrol TIE ${i + 1}`,
         this.nonnahCrashPos.x - 220 + i * 95,
         175 + i * 14,
-        this.nonnahCrashPos.z - 260,
+        this.nonnahCrashPos.z - 460,
         1,
         32,
         9.5,
@@ -633,7 +633,7 @@ export class NonnahMission {
         `Scimitar TIE Bomber ${i + 1}`,
         this.nonnahCrashPos.x - 180 + i * 120,
         155 + i * 12,
-        this.nonnahCrashPos.z - 390 - i * 45,
+        this.nonnahCrashPos.z - 590 - i * 50,
         1,
         54,
         10.5,
@@ -658,7 +658,7 @@ export class NonnahMission {
         `Obsidian TIE Fighter ${i + 1}`,
         this.nonnahCrashPos.x + 240 - i * 85,
         185 + i * 12,
-        this.nonnahCrashPos.z + 290,
+        this.nonnahCrashPos.z + 490,
         2,
         34,
         9.5,
@@ -670,7 +670,7 @@ export class NonnahMission {
         `Gamma TIE Bomber ${i + 1}`,
         this.nonnahCrashPos.x + 210 - i * 105,
         162 + i * 14,
-        this.nonnahCrashPos.z + 410 + i * 45,
+        this.nonnahCrashPos.z + 620 + i * 50,
         2,
         56,
         10.5,
@@ -684,7 +684,7 @@ export class NonnahMission {
         `Tempest TIE Fighter ${i + 1}`,
         this.nonnahCrashPos.x - 260 + i * 110,
         195,
-        this.nonnahCrashPos.z - 320,
+        this.nonnahCrashPos.z - 520,
         3,
         35,
         9.5,
@@ -695,9 +695,9 @@ export class NonnahMission {
       this.spawnEnemy(
         'tie_bomber',
         `Death Squadron Bomber ${i + 1}`,
-        this.nonnahCrashPos.x + Math.cos(ang) * 430,
+        this.nonnahCrashPos.x + Math.cos(ang) * 620,
         168 + (i % 3) * 14,
-        this.nonnahCrashPos.z + Math.sin(ang) * 430,
+        this.nonnahCrashPos.z + Math.sin(ang) * 620,
         3,
         58,
         10.5,
@@ -976,10 +976,10 @@ export class NonnahMission {
       ship.pos.y = minGround;
     }
     if (ship.state === 'destroyed' && !this.failed && !this.completed) {
-      const anchorZ = this.stage >= 1 ? this.nonnahPos.z + 240 : Math.min(START_Z - 40, ship.pos.z + 240);
+      const anchorZ = this.stage >= 1 ? this.nonnahPos.z + 390 : Math.min(START_Z - 40, ship.pos.z + 360);
       const rx = choraxCenterX(anchorZ);
-      const ry = Math.max(WATER_Y, choraxHeightAt(rx, anchorZ)) + 92;
-      ship.placeFlying(rx, ry, anchorZ, Math.PI, 114);
+      const ry = Math.max(WATER_Y, choraxHeightAt(rx, anchorZ)) + 96;
+      ship.placeFlying(rx, ry, anchorZ, Math.PI, 95);
       this.game.hyperspace?.trigger(1.02, 0.72);
     }
 
@@ -1259,8 +1259,8 @@ export class NonnahMission {
       desired.y = Math.max(floorH + 28, tgt ? desired.y : guardAnchor.y + wm.offset.y);
 
       const to = desired.sub(wm.pos);
-      wm.vel.lerp(to.multiplyScalar(2.3), Math.min(1, dt * 3.0));
-      if (wm.vel.length() > 175) wm.vel.setLength(175);
+      wm.vel.lerp(to.multiplyScalar(2.1), Math.min(1, dt * 3.0));
+      if (wm.vel.length() > 148) wm.vel.setLength(148);
       wm.pos.addScaledVector(wm.vel, dt);
       const minY = Math.max(WATER_Y, choraxHeightAt(wm.pos.x, wm.pos.z)) + 20;
       if (wm.pos.y < minY) wm.pos.y = minY;
@@ -1367,7 +1367,7 @@ export class NonnahMission {
           anchor.z + Math.sin(cycle) * approachR,
         );
         const dir = desired.sub(e.pos).normalize();
-        e.vel.lerp(dir.multiplyScalar(80), Math.min(1, dt * 2.1));
+        e.vel.lerp(dir.multiplyScalar(68), Math.min(1, dt * 2.1));
         e.pos.addScaledVector(e.vel, dt);
         const floor = Math.max(WATER_Y, choraxHeightAt(e.pos.x, e.pos.z)) + 26;
         if (e.pos.y < floor) e.pos.y = floor;
@@ -1388,7 +1388,7 @@ export class NonnahMission {
       } else {
         // Patrolling TIE Fighters & Elite TIE Interceptors (patrol figure-8s in Wave 0, dogfight player / Nonnah in Waves 1-4)
         const isInt = e.kind === 'tie_interceptor';
-        const spd = isInt ? 126 : 104;
+        const spd = isInt ? 106 : 88;
         let desired: THREE.Vector3;
 
         if (this.stage === 0 && e.pos.distanceTo(playerPos) > 460) {

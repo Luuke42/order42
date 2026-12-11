@@ -60,126 +60,126 @@ interface ShipSpec {
 export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
   starfighter: {
     name: 'X-Wing Starfighter',
-    cruiseMin: 56, cruiseSpan: 122, boostSpeed: 285, agility: 1.12,
+    cruiseMin: 47, cruiseSpan: 102, boostSpeed: 242, agility: 1.12,
     maxShields: 110, shieldRegen: 13, maxHull: 110,
     fireCD: 0.092, heatPerShot: 0.044, laserColor: 0xff463c, laserDmg: 10.5, missileCD: 2.8,
     camDist: 10.1, camHeight: 2.75,
   },
   awing: {
     name: 'A-Wing Interceptor',
-    cruiseMin: 68, cruiseSpan: 148, boostSpeed: 335, agility: 1.44,
+    cruiseMin: 57, cruiseSpan: 124, boostSpeed: 284, agility: 1.44,
     maxShields: 85, shieldRegen: 16, maxHull: 85,
     fireCD: 0.080, heatPerShot: 0.042, laserColor: 0xff4c4c, laserDmg: 9.5, missileCD: 2.3,
     camDist: 8.7, camHeight: 2.3,
   },
   tie_fighter: {
     name: 'TIE/ln Fighter',
-    cruiseMin: 62, cruiseSpan: 134, boostSpeed: 306, agility: 1.34,
+    cruiseMin: 52, cruiseSpan: 112, boostSpeed: 258, agility: 1.34,
     maxShields: 42, shieldRegen: 18, maxHull: 92,
     fireCD: 0.078, heatPerShot: 0.036, laserColor: 0x3eff5c, laserDmg: 8.8, missileCD: 3.1,
     camDist: 8.5, camHeight: 2.4,
   },
   tie_interceptor: {
     name: 'TIE Interceptor',
-    cruiseMin: 66, cruiseSpan: 142, boostSpeed: 325, agility: 1.40,
+    cruiseMin: 55, cruiseSpan: 119, boostSpeed: 274, agility: 1.40,
     maxShields: 60, shieldRegen: 22, maxHull: 105,
     fireCD: 0.070, heatPerShot: 0.034, laserColor: 0x3eff5c, laserDmg: 9, missileCD: 2.8,
     camDist: 9.0, camHeight: 2.5,
   },
   tie_phantom: {
     name: 'V38 TIE Phantom',
-    cruiseMin: 70, cruiseSpan: 152, boostSpeed: 348, agility: 1.50,
+    cruiseMin: 59, cruiseSpan: 128, boostSpeed: 294, agility: 1.50,
     maxShields: 95, shieldRegen: 22, maxHull: 112,
     fireCD: 0.068, heatPerShot: 0.036, laserColor: 0x3eff5c, laserDmg: 11.2, missileCD: 2.4,
     camDist: 10.8, camHeight: 3.0,
   },
   ywing: {
     name: 'Y-Wing Bomber',
-    cruiseMin: 46, cruiseSpan: 102, boostSpeed: 235, agility: 0.88,
+    cruiseMin: 39, cruiseSpan: 86, boostSpeed: 198, agility: 0.88,
     maxShields: 140, shieldRegen: 14, maxHull: 150,
     fireCD: 0.135, heatPerShot: 0.055, laserColor: 0xff6238, laserDmg: 14.5, missileCD: 1.65,
     camDist: 10.8, camHeight: 2.95,
   },
   uwing: {
     name: 'U-Wing Gunship',
-    cruiseMin: 50, cruiseSpan: 112, boostSpeed: 262, agility: 0.96,
+    cruiseMin: 42, cruiseSpan: 94, boostSpeed: 222, agility: 0.96,
     maxShields: 148, shieldRegen: 15, maxHull: 158,
     fireCD: 0.112, heatPerShot: 0.046, laserColor: 0xff463c, laserDmg: 14.5, missileCD: 1.9,
     camDist: 15.5, camHeight: 4.0,
   },
   bwing: {
     name: 'B-Wing Assault Fighter',
-    cruiseMin: 48, cruiseSpan: 108, boostSpeed: 252, agility: 0.94,
+    cruiseMin: 40, cruiseSpan: 91, boostSpeed: 214, agility: 0.94,
     maxShields: 158, shieldRegen: 16, maxHull: 152,
     fireCD: 0.108, heatPerShot: 0.044, laserColor: 0xff4838, laserDmg: 16.5, missileCD: 1.5,
     camDist: 18.2, camHeight: 6.6,
   },
   ewing: {
     name: 'E-Wing Escort Fighter',
-    cruiseMin: 64, cruiseSpan: 138, boostSpeed: 318, agility: 1.32,
+    cruiseMin: 54, cruiseSpan: 116, boostSpeed: 268, agility: 1.32,
     maxShields: 126, shieldRegen: 18, maxHull: 122,
     fireCD: 0.082, heatPerShot: 0.040, laserColor: 0xff483c, laserDmg: 12.5, missileCD: 2.1,
     camDist: 10.1, camHeight: 2.7,
   },
   yt1300: {
     name: 'YT-1300 Millennium Falcon',
-    cruiseMin: 56, cruiseSpan: 126, boostSpeed: 304, agility: 0.92,
+    cruiseMin: 47, cruiseSpan: 106, boostSpeed: 256, agility: 0.92,
     maxShields: 210, shieldRegen: 20, maxHull: 225,
     fireCD: 0.105, heatPerShot: 0.038, laserColor: 0xff4c38, laserDmg: 16.5, missileCD: 1.8,
     camDist: 20.4, camHeight: 5.7,
   },
   tie_bomber: {
     name: 'TIE Bomber',
-    cruiseMin: 46, cruiseSpan: 104, boostSpeed: 238, agility: 0.90,
+    cruiseMin: 39, cruiseSpan: 88, boostSpeed: 202, agility: 0.90,
     maxShields: 65, shieldRegen: 18, maxHull: 165,
     fireCD: 0.125, heatPerShot: 0.048, laserColor: 0x3eff5c, laserDmg: 13.5, missileCD: 1.55,
     camDist: 10.5, camHeight: 2.85,
   },
   lambda: {
     name: 'Lambda T-4a Shuttle',
-    cruiseMin: 44, cruiseSpan: 98, boostSpeed: 234, agility: 0.80,
+    cruiseMin: 37, cruiseSpan: 83, boostSpeed: 198, agility: 0.80,
     maxShields: 180, shieldRegen: 17, maxHull: 205,
     fireCD: 0.118, heatPerShot: 0.042, laserColor: 0x3eff5c, laserDmg: 15.5, missileCD: 1.9,
     camDist: 22.6, camHeight: 8.2,
   },
   arc170: {
     name: 'ARC-170 Starfighter',
-    cruiseMin: 54, cruiseSpan: 120, boostSpeed: 278, agility: 1.02,
+    cruiseMin: 46, cruiseSpan: 101, boostSpeed: 235, agility: 1.02,
     maxShields: 130, shieldRegen: 15, maxHull: 135,
     fireCD: 0.105, heatPerShot: 0.046, laserColor: 0x48ff68, laserDmg: 14, missileCD: 2.1,
     camDist: 12.6, camHeight: 3.2,
   },
   vwing: {
     name: 'Republic V-Wing',
-    cruiseMin: 68, cruiseSpan: 145, boostSpeed: 332, agility: 1.42,
+    cruiseMin: 57, cruiseSpan: 122, boostSpeed: 280, agility: 1.42,
     maxShields: 88, shieldRegen: 16, maxHull: 88,
     fireCD: 0.078, heatPerShot: 0.040, laserColor: 0x48ff72, laserDmg: 9.5, missileCD: 2.3,
     camDist: 8.5, camHeight: 2.3,
   },
   z95: {
     name: 'Z-95 Headhunter',
-    cruiseMin: 58, cruiseSpan: 128, boostSpeed: 295, agility: 1.22,
+    cruiseMin: 49, cruiseSpan: 108, boostSpeed: 249, agility: 1.22,
     maxShields: 105, shieldRegen: 14, maxHull: 108,
     fireCD: 0.088, heatPerShot: 0.042, laserColor: 0x48ff68, laserDmg: 11, missileCD: 2.2,
     camDist: 9.9, camHeight: 2.7,
   },
   n1: {
     name: 'Naboo N-1 Starfighter',
-    cruiseMin: 68, cruiseSpan: 148, boostSpeed: 338, agility: 1.48,
+    cruiseMin: 57, cruiseSpan: 124, boostSpeed: 285, agility: 1.48,
     maxShields: 92, shieldRegen: 18, maxHull: 88,
     fireCD: 0.076, heatPerShot: 0.038, laserColor: 0x48ff72, laserDmg: 10, missileCD: 2.3,
     camDist: 9.4, camHeight: 2.5,
   },
   vulture: {
     name: 'CIS Vulture Droid',
-    cruiseMin: 64, cruiseSpan: 140, boostSpeed: 320, agility: 1.46,
+    cruiseMin: 54, cruiseSpan: 118, boostSpeed: 270, agility: 1.46,
     maxShields: 55, shieldRegen: 20, maxHull: 95,
     fireCD: 0.074, heatPerShot: 0.036, laserColor: 0xff4234, laserDmg: 9, missileCD: 2.5,
     camDist: 8.4, camHeight: 2.25,
   },
   firespray: {
     name: 'Firespray Gunship',
-    cruiseMin: 52, cruiseSpan: 118, boostSpeed: 272, agility: 0.96,
+    cruiseMin: 44, cruiseSpan: 99, boostSpeed: 230, agility: 0.96,
     maxShields: 145, shieldRegen: 15, maxHull: 155,
     fireCD: 0.115, heatPerShot: 0.048, laserColor: 0xff4632, laserDmg: 15, missileCD: 1.85,
     camDist: 20.8, camHeight: 10.2,
@@ -392,11 +392,11 @@ export class Ship {
   }
 
   /** Place this ship directly in flight (e.g. launching into the Orbital Space Battle). */
-  placeFlying(x: number, y: number, z: number, yaw: number, speed = 85) {
+  placeFlying(x: number, y: number, z: number, yaw: number, speed = 72) {
     this.state = 'flying';
     this.stateT = 5;
     this.speed = speed;
-    this.throttle = 0.55;
+    this.throttle = 0.5;
     this.hull = this.spec.maxHull;
     this.shields = this.spec.maxShields;
     this.heat = 0;
@@ -610,7 +610,7 @@ export class Ship {
       this.stick.set(0, 0);
       this.rollSmoothed = 0;
       this.roll = 0;
-      this.speed = this.spec.cruiseMin + this.spec.cruiseSpan * 0.85;
+      this.speed = this.spec.cruiseMin + this.spec.cruiseSpan * 0.58;
       this.sync();
       return;
     }

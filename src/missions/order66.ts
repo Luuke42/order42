@@ -727,11 +727,11 @@ export class Order66Mission {
       }
 
       case 4: {
-        // Checkpoint 4: Act 4 — Orbital Space Battle (flying ARC-170 at (60, 1075, 220) heading north toward Ice Moon)
-        const yawToMoon = Math.atan2(this.iceMoonPos.x - 60, this.iceMoonPos.z - 220);
+        // Checkpoint 4: Act 4 - Orbital Space Battle (flying ARC-170 at (60, 1075, 360) heading north toward Ice Moon)
+        const yawToMoon = Math.atan2(this.iceMoonPos.x - 60, this.iceMoonPos.z - 360);
         snapYaw = yawToMoon;
         if (arc && p) {
-          arc.placeFlying(60, 1075, 220, yawToMoon, 95);
+          arc.placeFlying(60, 1075, 360, yawToMoon, 82);
           this.game.activeShip = arc;
           arc.occupied = true;
           p.avatar.saber.on = false;
@@ -739,16 +739,16 @@ export class Order66Mission {
           p.mode = 'ship';
           p.pos.copy(arc.pos);
           p.vel.set(0, 0, 0);
-          p.respawnPoint.set(60, 1075, 220);
+          p.respawnPoint.set(60, 1075, 360);
           this.game.hyperspace?.trigger(1.08, 0.72);
         } else if (p) {
-          p.place(60, 220, yawToMoon, 60);
+          p.place(60, 360, yawToMoon, 60);
           p.pos.y = 1075;
-          p.respawnPoint.set(60, 1075, 220);
+          p.respawnPoint.set(60, 1075, 360);
         }
         camSnapX = 60 - Math.sin(yawToMoon) * 16.5;
         camSnapY = 1079.2;
-        camSnapZ = 220 - Math.cos(yawToMoon) * 16.5;
+        camSnapZ = 360 - Math.cos(yawToMoon) * 16.5;
         break;
       }
 
