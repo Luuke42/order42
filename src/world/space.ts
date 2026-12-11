@@ -3925,19 +3925,19 @@ class SpaceFighter implements SpaceTarget {
     this.syncTransform();
   }
 
-  damage(n: number) {
-    this.applyDamage(n, true);
+  damage(n: number, hitPoint?: THREE.Vector3, overkill = false) {
+    this.applyDamage(n, true, hitPoint, overkill);
   }
 
   damageFromAI(n: number) {
     this.applyDamage(n, false);
   }
 
-  private applyDamage(n: number, byPlayer: boolean) {
+  private applyDamage(n: number, byPlayer: boolean, hitPoint?: THREE.Vector3, overkill = false) {
     if (!this.alive) return;
     this.hp -= n;
     if (this.sector.group.visible) {
-      this.game.fx.burst(this.pos, this.team === 'enemy' ? 0xffb060 : 0x70d8ff, 10, 9, { life: 0.28, gravity: 0 });
+      this.game.fx.burst(hitPoint ?? this.pos, this.team === 'enemy' ? 0xffb060 : 0x70d8ff, 10, 9, { life: 0.28, gravity: 0 });
     }
     if (byPlayer && this.team === 'enemy') {
       this.chasingPlayer = true;
@@ -3945,18 +3945,36 @@ class SpaceFighter implements SpaceTarget {
         this.enterEvade(1.5 + this.rnd());
       }
     }
-    if (this.hp <= 0) {
+    const criticalTieWingClip =
+      byPlayer && this.team === 'enemy' && this.hp > 0 && this.hp <= this.maxHp * 0.25 && this.rnd() < 0.36;
+    if (this.hp <= 0 || criticalTieWingClip) {
       this.alive = false;
       this.hp = 0;
       this.group.visible = false;
+      this.trailLine.visible = false;
       this.respawnT = 12 + this.rnd() * 7;
       for (const f of this.muzzleFlashes) f.visible = false;
 
       if (this.sector.group.visible) {
-        this.game.fx.explosion(this.pos, 1.75);
-        const camDist = this.game.camera.position.distanceTo(this.pos);
-        if (byPlayer || camDist < 560) {
-          this.game.audio.explosion();
+        if (this.game.crashes) {
+          this.game.crashes.spawn({
+            variant: this.team === 'enemy' ? 'tie_interceptor' : 'awing',
+            pos: this.pos,
+            quat: this.group.quaternion,
+            vel: this.vel,
+            scale: this.team === 'enemy' ? 1.42 : 1.26,
+            hitPoint,
+            overkill,
+            inSpace: true,
+            preferProcedural: true,
+            hitObstacle: (p, r) => this.sector.shipCollision(p, r),
+          });
+        } else {
+          this.game.fx.explosion(this.pos, 1.75);
+          const camDist = this.game.camera.position.distanceTo(this.pos);
+          if (byPlayer || camDist < 560) {
+            this.game.audio.explosion();
+          }
         }
       }
 
@@ -5438,7 +5456,11 @@ export class SpaceSector {
           life: 0.32,
           gravity: 0,
         });
-        t.damage(b.damage);
+        (t as { damage: (dmg: number, hit?: THREE.Vector3, ok?: boolean) => void }).damage(
+          b.damage,
+          to,
+          isMissile,
+        );
         return true;
       }
     }

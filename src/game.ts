@@ -13,6 +13,7 @@ import { FX } from './fx/fx';
 import { Bolt, Bolts } from './fx/bolts';
 import { ScorchMarks } from './fx/scorchMarks';
 import { HullDebrisField, HyperspaceTunnelFX } from './fx/spaceFx';
+import { StarshipCrashSystem } from './fx/starshipCrash';
 import { Player } from './player/player';
 import { Skate } from './player/skate';
 import { Car } from './vehicles/car';
@@ -62,6 +63,7 @@ export class Game {
   scorch: ScorchMarks;
   hyperspace!: HyperspaceTunnelFX;
   debris!: HullDebrisField;
+  crashes!: StarshipCrashSystem;
   hud!: HUD;
   player!: Player;
   skate!: Skate;
@@ -150,6 +152,7 @@ export class Game {
     this.scorch = new ScorchMarks(this.scene);
     this.hyperspace = new HyperspaceTunnelFX(this);
     this.debris = new HullDebrisField(this);
+    this.crashes = new StarshipCrashSystem(this);
     this.hud = new HUD(this, this.terrain);
     this.player = new Player(this);
     this.skate = new Skate(this);
@@ -376,6 +379,7 @@ export class Game {
     if (this.podrace?.active) this.podrace.exit();
     this.forceFoot();
     this.scorch.clear();
+    this.crashes.clear();
     this.hud.toggleMap(false);
     // Hide Meridian Isle surface geometry, cars, podracer, and non-ARC-170 starfighters
     for (const o of this.islandObjects) o.visible = false;
@@ -399,6 +403,7 @@ export class Game {
     this.forceFoot();
     this.scorch.clear();
     this.debris.clear();
+    this.crashes.clear();
     this.hud.toggleMap(false);
     this.nonnah.enter(variant);
     this.cinematic.setEnvPreset('default');
@@ -414,6 +419,7 @@ export class Game {
     this.forceFoot();
     this.scorch.clear();
     this.debris.clear();
+    this.crashes.clear();
     this.hud.toggleMap(false);
     for (const o of this.islandObjects) o.visible = false;
     this.world.sky.visible = false;
@@ -431,6 +437,7 @@ export class Game {
     if (this.podrace?.active) this.podrace.exit();
     this.forceFoot();
     this.scorch.clear();
+    this.crashes.clear();
     this.hud.toggleMap(false);
     for (const o of this.islandObjects) o.visible = false;
     this.world.sky.visible = false;
@@ -450,6 +457,7 @@ export class Game {
     if (!this.assault?.active) return;
     this.forceFoot();
     this.scorch.clear();
+    this.crashes.clear();
     this.assault.exit();
     this.cinematic.setEnvPreset('default');
     this.cinematic.setBloom(false);
@@ -480,6 +488,7 @@ export class Game {
     this.forceFoot();
     this.scorch.clear();
     this.debris.clear();
+    this.crashes.clear();
     if (this.order66?.active) this.order66.exit();
     for (const o of this.islandObjects) o.visible = true;
     this.world.sky.visible = true;
@@ -940,7 +949,10 @@ export class Game {
     }
     for (const f of this.enemies.fighters) {
       if (!f.alive) continue;
-      if (distPointSeg3(f.pos, from, to).d < (b.kind === 'missile' ? 9.5 : 5.8)) { f.damage(b.damage); return true; }
+      if (distPointSeg3(f.pos, from, to).d < (b.kind === 'missile' ? 9.5 : 5.8)) {
+        f.damage(b.damage, to, b.kind === 'missile');
+        return true;
+      }
     }
     if (this.space?.hitTestBolt(b, from, to)) return true;
     return false;
@@ -1200,6 +1212,7 @@ export class Game {
     );
     this.fx.update(dt);
     this.debris.update(dt);
+    this.crashes.update(dt);
     this.hyperspace.update(dt);
     this.scorch.update(dt);
     if (!this.order66.active && !this.assault.active && !this.nonnah.active && !this.podrace.active) {

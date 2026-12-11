@@ -1550,6 +1550,109 @@ export class Audio {
     this.tieFlyby();
   }
 
+  /** Crisp structural pylon snap + plasma arc burst when a starfighter wing or engine nacelle shears off. */
+  wingShear(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('wingShear', 0.1)) return;
+    this.tone('triangle', 720, 96, 0.25, 0.15, at, 0.002, 0, this.crunchCurve, 220);
+    this.tone('sawtooth', 310, 62, 0.20, 0.18, at, 0.002, 0.008, this.warmCurve, 220);
+    this.noise(this.crackleBuf, 2600, 640, 3.0, 0.23, 0.24, at, 'bandpass', 0.002, 0, this.plasmaCurve, 220);
+  }
+
+  /**
+   * Doppler-falling warbling spinout scream when a crippled TIE Fighter, droid fighter,
+   * or Rebel/Republic starfighter spirals out of control toward impact.
+   */
+  fighterSpinout(variant: string, dur = 1.45, at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('fighterSpinout', 0.22)) return;
+    const c = this.ctx;
+    const t = c.currentTime;
+    const d = Math.min(2.1, Math.max(0.65, dur));
+    const endT = t + d;
+    const p = 0.94 + Math.random() * 0.12;
+    const isTie = variant.startsWith('tie_');
+    const isDroid = variant === 'vulture';
+
+    const o1 = c.createOscillator();
+    const o2 = c.createOscillator();
+    o1.type = 'sawtooth';
+    o2.type = isDroid ? 'square' : isTie ? 'sawtooth' : 'triangle';
+
+    if (isTie) {
+      o1.frequency.setValueAtTime(780 * p, t);
+      o1.frequency.exponentialRampToValueAtTime(220 * p, endT);
+      o2.frequency.setValueAtTime(838 * p, t);
+      o2.frequency.exponentialRampToValueAtTime(236 * p, endT);
+    } else if (isDroid) {
+      o1.frequency.setValueAtTime(920 * p, t);
+      o1.frequency.exponentialRampToValueAtTime(185 * p, endT);
+      o2.frequency.setValueAtTime(615 * p, t);
+      o2.frequency.exponentialRampToValueAtTime(132 * p, endT);
+    } else {
+      o1.frequency.setValueAtTime(470 * p, t);
+      o1.frequency.exponentialRampToValueAtTime(138 * p, endT);
+      o2.frequency.setValueAtTime(710 * p, t);
+      o2.frequency.exponentialRampToValueAtTime(205 * p, endT);
+    }
+
+    const bp = c.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = isTie ? 4.5 : isDroid ? 3.8 : 2.8;
+    bp.frequency.setValueAtTime((isTie ? 1420 : isDroid ? 1550 : 920) * p, t);
+    bp.frequency.exponentialRampToValueAtTime((isTie ? 360 : 250) * p, endT);
+
+    // Rotational spin-chopper LFO so each revolution of the crippled ship warbles audibly!
+    const chopGain = c.createGain();
+    chopGain.gain.value = 0.68;
+    const lfo = c.createOscillator();
+    lfo.type = isDroid ? 'square' : 'sine';
+    lfo.frequency.setValueAtTime(isTie ? 11.8 : isDroid ? 16.5 : 8.6, t);
+    const lfoDepth = c.createGain();
+    lfoDepth.gain.value = isTie ? 0.30 : 0.26;
+    lfo.connect(lfoDepth);
+    lfoDepth.connect(chopGain.gain);
+
+    const o2Mix = c.createGain();
+    o2Mix.gain.value = 0.85;
+    o1.connect(bp);
+    o2.connect(o2Mix);
+    o2Mix.connect(bp);
+    bp.connect(chopGain);
+
+    const { end: sEnd, out: sOut } = this.env(
+      chopGain,
+      isTie ? 0.24 : 0.20,
+      0.04,
+      d,
+      at,
+      0,
+      isTie ? this.crunchCurve : this.warmCurve,
+      230,
+    );
+    this.bindCleanup(o1, sOut);
+    o1.start(t);
+    o2.start(t);
+    lfo.start(t);
+    o1.stop(sEnd);
+    o2.stop(sEnd);
+    lfo.stop(sEnd);
+
+    // Rushing slipstream / sputtering plasma tail
+    this.noise(
+      isDroid ? this.crackleBuf : this.pinkBuf,
+      isTie ? 1200 : 880,
+      230,
+      1.8,
+      0.16,
+      d * 0.92,
+      at,
+      'bandpass',
+      0.03,
+      0,
+      this.warmCurve,
+      230,
+    );
+  }
+
   /** Starfighter S-foil lock-to-attack-position hydraulic servo cue. */
   sfoilToggle() {
     if (!this.ctx || !this.gate('sfoilToggle', 0.35)) return;

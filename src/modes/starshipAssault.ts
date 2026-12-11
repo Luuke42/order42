@@ -1694,6 +1694,8 @@ interface AssaultAIFighter extends SpaceTarget {
   signedYawAccum: number;
   evadeCD: number;
   rollBias: number;
+  lastHitPoint?: THREE.Vector3;
+  lastOverkill?: boolean;
   isUniqueHero?: boolean;
   baseSpec?: {
     variant: ShipVariant;
@@ -1999,6 +2001,10 @@ export class StarshipAssaultMode {
           child === this.game.world?.hemi ||
           child === this.game.world?.sky ||
           child === this.game.fx?.points ||
+          child === this.game.crashes?.group ||
+          child === this.game.debris?.group ||
+          child === this.game.hyperspace?.group ||
+          (child as THREE.Sprite).isSprite ||
           child === this.game.player?.avatar?.root ||
           child.name === 'order66-mission'
         ) {
@@ -2496,6 +2502,8 @@ export class StarshipAssaultMode {
         const hitR = isMissile ? 10.5 : f.radius;
         if (distPointSeg3(f.pos, from, to).d <= hitR) {
           f.hitByPlayerT = 4.0;
+          f.lastHitPoint = (f.lastHitPoint ?? new THREE.Vector3()).copy(to);
+          f.lastOverkill = isMissile;
           this.recordPlayerDamage(Math.min(f.hp, b.damage));
           this.game.fx.burst(to, 0xffaa48, isMissile ? 30 : 12, 12, { life: 0.32, gravity: 0 });
           f.damage(b.damage);
@@ -2591,6 +2599,8 @@ export class StarshipAssaultMode {
         const falloff = 1 - Math.sqrt(dSq) / (radius * 1.15);
         const dmg = damage * Math.max(0.45, falloff);
         f.hitByPlayerT = 4.0;
+        f.lastHitPoint = undefined;
+        f.lastOverkill = true;
         this.recordPlayerDamage(Math.min(f.hp, dmg));
         this.game.fx.burst(f.pos, 0x70f4ff, 26, 16, { life: 0.42, gravity: 0 });
         f.damage(dmg);
@@ -8931,8 +8941,14 @@ export class StarshipAssaultMode {
           damage: (n: number) => {
             if (!fighter.alive || this.winner) return;
             fighter.hp -= n;
-            if (fighter.hp <= 0) {
-              this.killFighter(fighter, true);
+            const isTie =
+              fighter.variant === 'tie_fighter' ||
+              fighter.variant === 'tie_interceptor' ||
+              fighter.variant === 'tie_bomber' ||
+              fighter.variant === 'tie_phantom';
+            // Crippling player hit on a TIE fighter (<= 26% HP) can immediately shear off a solar wing and send it spinning!
+            if (fighter.hp <= 0 || (isTie && fighter.hp <= fighter.maxHp * 0.26 && this.rnd() < 0.38)) {
+              this.killFighter(fighter, true, fighter.lastHitPoint, !!fighter.lastOverkill);
             } else if (fighter.evadeCD <= 0 && fighter.aiState !== 'evade') {
               this.enterFighterEvade(fighter);
             }
@@ -9183,7 +9199,52 @@ export class StarshipAssaultMode {
     return n;
   }
 
-  private killFighter(f: AssaultAIFighter, byPlayer: boolean): void {
+  private spawnAssaultCrash(f: AssaultAIFighter, hitPoint?: THREE.Vector3, overkill = false): void {
+    if (!this.game.crashes) {
+      this.game.fx.explosion(f.pos, 1.4);
+      this.game.fx.flash(f.pos, 0xffaa44, 10, 0.28);
+      this.game.debris?.burst(f.pos, 5, 0.72, 42);
+      this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(1.0, f.pos) : this.game.audio.explosion(f.pos);
+      return;
+    }
+
+    const highOrbitScarif = this.mapId === 'scarif' && f.pos.y > 580;
+    const inSpace = this.mapId === 'coruscant' || highOrbitScarif;
+
+    let floorAt: ((x: number, z: number) => number) | undefined;
+    let waterAt: ((x: number, z: number) => number | null) | undefined;
+
+    if (this.mapId === 'kamino') {
+      waterAt = (x, z) => kaminoWaveHeight(x, z, this.elapsed);
+    } else if (this.mapId === 'scarif' && !highOrbitScarif) {
+      floorAt = (x, z) => scarifHeightAt(x, z);
+      waterAt = () => 0;
+    } else if (this.mapId === 'death_star') {
+      floorAt = (x, z) => deathStarFloorAt(x, z);
+    } else if (this.mapId === 'hoth') {
+      floorAt = (x, z) => hothHeightAt(x, z);
+    }
+
+    this.game.crashes.spawn({
+      variant: f.variant,
+      pos: f.pos,
+      quat: f.quat,
+      vel: f.vel,
+      hitPoint,
+      overkill,
+      inSpace,
+      floorAt,
+      waterAt,
+      hitObstacle: (p, r) => this.sampleColliderPush(p.x, p.y, p.z, r, _avoidPush),
+    });
+  }
+
+  private killFighter(
+    f: AssaultAIFighter,
+    byPlayer: boolean,
+    hitPoint?: THREE.Vector3,
+    overkill = false,
+  ): void {
     if (!f.alive) return;
     f.alive = false;
     f.hp = 0;
@@ -9191,10 +9252,9 @@ export class StarshipAssaultMode {
     f.group.visible = false;
     f.trailLine.visible = false;
 
-    this.game.fx.explosion(f.pos, 1.4);
-    this.game.fx.flash(f.pos, 0xffaa44, 10, 0.28);
-    this.game.debris?.burst(f.pos, 5, 0.72, 42);
-    this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(1.0, f.pos) : this.game.audio.explosion(f.pos);
+    this.spawnAssaultCrash(f, hitPoint, overkill);
+    f.lastHitPoint = undefined;
+    f.lastOverkill = false;
 
     const lostVariant = f.variant;
     this.shipClassLosses.set(lostVariant, (this.shipClassLosses.get(lostVariant) ?? 0) + 1);

@@ -1257,16 +1257,32 @@ export class Fighter {
     this.group.visible = true;
   }
 
-  damage(n: number) {
+  damage(n: number, hitPoint?: THREE.Vector3, overkill = false) {
     if (!this.alive) return;
     this.hp -= n;
-    this.game.fx.burst(this.pos, 0xffb060, 12, 8, { life: 0.3, gravity: 0 });
+    this.game.fx.burst(hitPoint ?? this.pos, 0xffb060, 12, 8, { life: 0.3, gravity: 0 });
     if (this.mode === 'patrol') this.mode = 'attack';
-    if (this.hp <= 0) {
+    if (this.hp <= 0 || (this.hp <= 9 && rnd() < 0.36)) {
+      this.hp = 0;
       this.alive = false; this.respawnT = 35;
       this.group.visible = false;
-      this.game.fx.explosion(this.pos, 1.6);
-      this.game.audio.explosion();
+      if (this.game.crashes) {
+        this.game.crashes.spawn({
+          variant: 'tie_interceptor',
+          pos: this.pos,
+          quat: this.group.quaternion,
+          vel: this.vel,
+          hitPoint,
+          overkill,
+          inSpace: false,
+          preferProcedural: true,
+          floorAt: (x, z) => this.game.phys.floorAt(x, z),
+          waterAt: () => -1.5,
+        });
+      } else {
+        this.game.fx.explosion(this.pos, 1.6);
+        this.game.audio.explosion();
+      }
       this.game.input.rumble(180, 0.7, 0.9);
       this.game.hud.toast('TIE Interceptor destroyed', '#ffd080');
       this.game.research.log('enemy_defeated', { kind: 'tie_interceptor' });

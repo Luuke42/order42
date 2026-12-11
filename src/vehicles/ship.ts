@@ -533,6 +533,7 @@ export class Ship {
   }
 
   private destroy() {
+    const wasAirborne = this.state === 'flying' || this.state === 'takeoff' || this.state === 'landing';
     this.state = 'destroyed'; this.stateT = 0;
     this.boosting = false;
     this.damageFireSprite.visible = false;
@@ -540,14 +541,27 @@ export class Ship {
     this.model.visible = true;
     if (this.engineSoundOn) { this.game.audio.shipEngine(false, 0, false); this.engineSoundOn = false; }
     if (this.occupied) this.game.input.rumble(420, 0.88, 1.0);
-    this.game.fx.explosion(this.pos, 2);
-    this.game.audio.spaceExplosion(2.0, this.pos);
     this.group.visible = false;
+    if (wasAirborne && this.game.crashes) {
+      const inSpace = this.pos.y > 680 || (!!this.game.assault?.active && this.game.assault.mapId === 'coruscant');
+      this.game.crashes.spawn({
+        variant: this.variant,
+        pos: this.pos,
+        quat: this.q,
+        vel: this.forward.clone().multiplyScalar(Math.max(65, this.speed)),
+        scale: 0.82,
+        inSpace,
+        floorAt: inSpace ? undefined : (x, z) => this.game.phys.floorAt(x, z),
+      });
+    } else {
+      this.game.fx.explosion(this.pos, 2);
+      this.game.audio.spaceExplosion(2.0, this.pos);
+    }
     this.game.research.log('ship_destroyed', {});
     if (this.game.assault?.active) {
       this.game.assault.onPlayerDestroyed();
     } else if (this.game.nonnah?.active) {
-      if (this.occupied) this.game.hud.toast('X-Wing downed - Rogue reinforcement inbound', '#ffd84f');
+      if (this.occupied) this.game.hud.toast(`${this.spec.name} downed - Rogue reinforcement inbound`, '#ffd84f');
     } else if (this.occupied) {
       this.game.hud.toast('Ship destroyed - returning to the Skyport', '#ff6060');
     }

@@ -1804,11 +1804,19 @@ export class NonnahMission {
     }
   }
 
-  private damageEnemy(e: ChoraxEnemy, dmg: number, creditPlayer = true): void {
+  private damageEnemy(
+    e: ChoraxEnemy,
+    dmg: number,
+    creditPlayer = true,
+    hitPoint?: THREE.Vector3,
+    overkill = false,
+  ): void {
     if (!e.alive || !e.active) return;
     e.hp -= dmg;
-    this.game.fx.burst(e.target.pos, 0xffaa44, 6, 14, { life: 0.3, gravity: 0 });
-    if (e.hp <= 0) {
+    this.game.fx.burst(hitPoint ?? e.target.pos, 0xffaa44, 6, 14, { life: 0.3, gravity: 0 });
+    const isTie = e.kind === 'tie_fighter' || e.kind === 'tie_interceptor' || e.kind === 'tie_bomber';
+    if (e.hp <= 0 || (isTie && creditPlayer && e.hp <= e.maxHp * 0.26 && this.rnd() < 0.38)) {
+      e.hp = 0;
       e.alive = false;
       e.target.alive = false;
       if (creditPlayer) this.kills++;
@@ -1819,6 +1827,19 @@ export class NonnahMission {
         this.game.debris?.burst(e.target.pos, 9, 1.4, 46);
         this.game.audio.spaceExplosion(1.9, e.target.pos);
         this.game.hud.toast(`${e.name} toppled!`, '#ffd84f');
+      } else if (isTie && this.game.crashes) {
+        e.group.visible = false;
+        this.game.crashes.spawn({
+          variant: e.kind as ShipVariant,
+          pos: e.pos,
+          quat: e.group.quaternion,
+          vel: e.vel,
+          hitPoint,
+          overkill,
+          inSpace: false,
+          floorAt: (x, z) => choraxHeightAt(x, z),
+          waterAt: () => WATER_Y,
+        });
       } else {
         e.group.visible = false;
         this.game.fx.explosion(e.pos, e.kind === 'tie_bomber' ? 1.7 : 1.4);
@@ -1886,10 +1907,10 @@ export class NonnahMission {
       if (!e.alive || !e.active) continue;
       if (distPointSeg3(e.target.pos, from, to).d <= e.radius + extra) {
         if (b.kind === 'missile') {
-          this.checkMissileHit(e.target.pos, 28, b.damage);
+          this.checkMissileHit(e.target.pos, 28, b.damage, to);
           this.game.fx.explosion(e.target.pos, 1.6);
         } else {
-          this.damageEnemy(e, b.damage, true);
+          this.damageEnemy(e, b.damage, true, to, false);
         }
         return true;
       }
@@ -1897,12 +1918,12 @@ export class NonnahMission {
     return false;
   }
 
-  checkMissileHit(pos: THREE.Vector3, radius: number, damage: number): boolean {
+  checkMissileHit(pos: THREE.Vector3, radius: number, damage: number, hitPoint?: THREE.Vector3): boolean {
     let hitAny = false;
     for (const e of this.enemies) {
       if (!e.alive || !e.active) continue;
       if (pos.distanceTo(e.target.pos) <= e.radius + radius) {
-        this.damageEnemy(e, damage, true);
+        this.damageEnemy(e, damage, true, hitPoint ?? pos, true);
         hitAny = true;
       }
     }

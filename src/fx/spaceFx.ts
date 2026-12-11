@@ -384,6 +384,7 @@ export class HullDebrisField {
 
   /** Blast authentic tumbling scorched FotG hull debris chunks outward from an explosion. */
   burst(pos: THREE.Vector3, count = 6, scale = 1.0, speed = 38) {
+    this.group.visible = true;
     const n = Math.min(count, 12);
     for (let i = 0; i < n; i++) {
       // Recycle oldest chunk cleanly when at pool cap
