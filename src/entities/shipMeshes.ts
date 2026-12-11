@@ -2582,7 +2582,7 @@ function getRogueLiteCache(): RogueLiteCache {
     impGrey: new THREE.MeshLambertMaterial({ color: 0x9aa6b4, map: tex.imperialHull }),
     impDark: new THREE.MeshLambertMaterial({ color: 0x3a434e }),
     tieSolar: new THREE.MeshLambertMaterial({ color: 0xffffff, map: tex.tieSolar, side: THREE.DoubleSide }),
-    cisBrown: new THREE.MeshLambertMaterial({ color: 0x6e655c, map: tex.imperialHull }),
+    cisBrown: new THREE.MeshLambertMaterial({ color: 0x24529e, map: tex.imperialHull }),
     bountyGreen: new THREE.MeshLambertMaterial({ color: 0x4d6654, map: tex.imperialHull }),
     canopy: new THREE.MeshLambertMaterial({ color: 0x162230, emissive: 0x09131d }),
     plumeConeGeo: new THREE.ConeGeometry(0.28, 2.2, 6, 1, true).rotateX(-Math.PI / 2),
@@ -2704,16 +2704,20 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     addEngine(-0.95, 0, -1.85, 0.82);
     addEngine(0.95, 0, -1.85, 0.82);
   } else if (variant === 'vulture') {
-    const core = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.65, 3.4), rc.cisBrown);
+    const core = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.65, 3.4), rc.chromeSilver);
+    const dorsalStripe = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.22, 1.8), rc.cisBrown);
+    dorsalStripe.position.set(0, 0.24, -0.1);
     const head = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.4, 5).rotateX(Math.PI / 2), rc.impDark);
     head.position.set(0, 0.18, 1.4);
-    model.add(core, head);
+    model.add(core, dorsalStripe, head);
     for (const s of [-1, 1]) {
       const pylon = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.22, 0.7), rc.impDark);
       pylon.position.set(s * 0.95, 0, -0.2);
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.85, 4.2), rc.cisBrown);
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.85, 4.2), rc.chromeSilver);
       blade.position.set(s * 1.55, 0, 0.35);
-      model.add(pylon, blade);
+      const blueBand = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.87, 1.65), rc.cisBrown);
+      blueBand.position.set(s * 1.55, 0, 0.35);
+      model.add(pylon, blade, blueBand);
     }
     addEngine(-0.35, 0, -1.75, 0.72);
     addEngine(0.35, 0, -1.75, 0.72);

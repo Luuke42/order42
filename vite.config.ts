@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 
 // Relative base so the built game works on GitHub Pages, Android WebViewAssetLoader, and Tauri v2.
 export default defineConfig(() => {
-  const buildVer = process.env.VITE_APP_VERSION || '0.17.0';
+  const buildVer = process.env.VITE_APP_VERSION || process.env.npm_package_version || '0.18.1';
   return {
     base: './',
     define: {

@@ -29,7 +29,7 @@ import { HUD } from './ui/hud';
 import { ResearchLog } from './research/events';
 import { applyFotgTextureAnisotropy, syncSceneMaterialTier } from './entities/fotgModels';
 
-export type SpawnKind = 'car' | 'ship' | 'awing' | 'tie_interceptor' | 'ywing' | 'tie_bomber' | 'arc170' | 'tridroid' | 'speeder' | 'podracer';
+export type SpawnKind = 'car' | 'ship' | 'awing' | 'tie_interceptor' | 'ywing' | 'tie_bomber' | 'arc170' | 'vulture' | 'tridroid' | 'speeder' | 'podracer';
 export type TeleportZone = 'skatepark' | 'circuit' | 'skyport' | 'temple' | 'space';
 export type GraphicsMode = 'mobile' | 'performance' | 'auto' | 'quality';
 export type ShipCamMode = 'standard' | 'close' | 'cockpit';
@@ -758,7 +758,7 @@ export class Game {
     const btn = this.input.usingGamepad ? 'Y' : 'F';
 
     // Put player on foot if currently inside the vehicle being respawned
-    const isShipKind = kind === 'ship' || kind === 'awing' || kind === 'tie_interceptor' || kind === 'ywing' || kind === 'tie_bomber' || kind === 'arc170' || kind === 'tridroid';
+    const isShipKind = kind === 'ship' || kind === 'awing' || kind === 'tie_interceptor' || kind === 'ywing' || kind === 'tie_bomber' || kind === 'arc170' || kind === 'vulture' || kind === 'tridroid';
     if (this.player.mode === 'ship' && isShipKind) this.forceFoot();
     if (this.player.mode === 'car' && kind === 'car') this.forceFoot();
     if (this.player.mode === 'hover' && (kind === 'speeder' || kind === 'podracer')) this.forceFoot();

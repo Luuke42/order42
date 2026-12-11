@@ -1414,7 +1414,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape Order 42</h1>
-          <div class="menuMeta" id="versionBadge">v0.18.0</div>
+          <div class="menuMeta" id="versionBadge">v0.18.1</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -1538,6 +1538,7 @@
             <button class="menuBtn" data-sandbox-only="1" data-act="spawn:ywing">Y-Wing <span class="key">F7</span></button>
             <button class="menuBtn" data-sandbox-only="1" data-act="spawn:tie_bomber">TIE Bomber <span class="key">F8</span></button>
             <button class="menuBtn" data-act="spawn:arc170">ARC-170 <span class="key">F9</span></button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:vulture">CIS Vulture Droid</button>
             <button class="menuBtn" data-sandbox-only="1" data-act="spawn:tridroid">Droid Tri-Fighter</button>
             <button class="menuBtn" data-sandbox-only="1" data-act="tp:temple">Teleport: Jedi Temple</button>
             <button class="menuBtn" data-sandbox-only="1" data-act="tp:skatepark">Teleport: Skatepark</button>
@@ -1802,7 +1803,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.18.0';
+          s.src = './dist/assets/game.js?v=0.18.1';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };
