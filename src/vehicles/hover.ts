@@ -171,8 +171,8 @@ abstract class HoverBase implements HoverCraft {
 
   constructor(
     protected game: Game,
-    protected readonly cfg: HoverConfig,
-    public readonly name: string,
+    protected cfg: HoverConfig,
+    public name: string,
   ) {
     this.group.add(this.chassis);
   }
@@ -1252,6 +1252,301 @@ const PODRACER_CFG: HoverConfig = {
   frontProbeRadius: 2.1,
 };
 
+export type PodracerId = 'anakin' | 'sebulba' | 'gasgano' | 'mars_guo' | 'quadinaros' | 'mawhonic';
+
+export interface PodracerSpec {
+  id: PodracerId;
+  pilotName: string;
+  craftName: string;
+  displayName: string;
+  shortPilot: string;
+  role: string;
+  accent: string;
+  stats: {
+    speed: number;
+    handling: number;
+    stability: number;
+    boost: number;
+  };
+  primaryHex: number;
+  secondaryHex: number;
+  binderHex: number;
+  plumeHex: number;
+  nacelleSpan: number;
+  nacelleScale: [number, number, number];
+  splitX: boolean;
+  quadEngines: boolean;
+  ramHorns: boolean;
+  sidePods: boolean;
+  normalTopSpeed: number;
+  boostTopSpeed: number;
+  normalAccel: number;
+  boostAccel: number;
+  brakeDecel: number;
+  baseTurnRate: number;
+  turnTaperSpeed: number;
+  steerResponse: number;
+  carveTurnMult: number;
+  latGrip: number;
+  carveLatGrip: number;
+  boostDrain: number;
+  boostRegen: number;
+  heatRise: number;
+  heatCool: number;
+  damageTakenMult: number;
+  ramDamageMult: number;
+  knockbackMult: number;
+  aiBasePace: number;
+  aiCornerGripG: number;
+}
+
+export const PODRACER_ROSTER: PodracerSpec[] = [
+  {
+    id: 'anakin',
+    pilotName: 'Anakin Skywalker',
+    craftName: 'Radon-Ulzer 620C',
+    displayName: 'Anakin - Radon-Ulzer 620C',
+    shortPilot: 'ANAKIN',
+    role: 'Agile Custom Racer',
+    accent: '#66ecff',
+    stats: { speed: 82, handling: 92, stability: 68, boost: 86 },
+    primaryHex: 0x2b5d9e,
+    secondaryHex: 0xd48b28,
+    binderHex: 0xd838ff,
+    plumeHex: 0xff862c,
+    nacelleSpan: 1.75,
+    nacelleScale: [1.0, 1.0, 1.0],
+    splitX: false,
+    quadEngines: false,
+    ramHorns: false,
+    sidePods: false,
+    normalTopSpeed: 80.0,
+    boostTopSpeed: 125.5,
+    normalAccel: 50.0,
+    boostAccel: 142.0,
+    brakeDecel: 83.0,
+    baseTurnRate: 2.56,
+    turnTaperSpeed: 59.0,
+    steerResponse: 15.6,
+    carveTurnMult: 1.82,
+    latGrip: 10.2,
+    carveLatGrip: 3.2,
+    boostDrain: 21.0,
+    boostRegen: 40.0,
+    heatRise: 0.27,
+    heatCool: 0.54,
+    damageTakenMult: 1.06,
+    ramDamageMult: 0.95,
+    knockbackMult: 1.08,
+    aiBasePace: 84.0,
+    aiCornerGripG: 77,
+  },
+  {
+    id: 'sebulba',
+    pilotName: 'Sebulba',
+    craftName: 'Plug-F Mammoth',
+    displayName: 'Sebulba - Plug-F Mammoth',
+    shortPilot: 'SEBULBA',
+    role: 'Heavy Split-X Juggernaut',
+    accent: '#ff8c38',
+    stats: { speed: 96, handling: 64, stability: 96, boost: 74 },
+    primaryHex: 0xd95a1b,
+    secondaryHex: 0x23272e,
+    binderHex: 0xff52f2,
+    plumeHex: 0xff8224,
+    nacelleSpan: 2.12,
+    nacelleScale: [1.22, 1.22, 1.16],
+    splitX: true,
+    quadEngines: false,
+    ramHorns: false,
+    sidePods: true,
+    normalTopSpeed: 86.5,
+    boostTopSpeed: 132.5,
+    normalAccel: 45.0,
+    boostAccel: 136.0,
+    brakeDecel: 72.0,
+    baseTurnRate: 1.98,
+    turnTaperSpeed: 48.0,
+    steerResponse: 11.2,
+    carveTurnMult: 1.66,
+    latGrip: 12.6,
+    carveLatGrip: 3.95,
+    boostDrain: 28.0,
+    boostRegen: 33.0,
+    heatRise: 0.36,
+    heatCool: 0.45,
+    damageTakenMult: 0.60,
+    ramDamageMult: 1.36,
+    knockbackMult: 0.66,
+    aiBasePace: 84.8,
+    aiCornerGripG: 73,
+  },
+  {
+    id: 'gasgano',
+    pilotName: 'Gasgano',
+    craftName: 'Ord Pedrovia Custom',
+    displayName: 'Gasgano - Ord Pedrovia',
+    shortPilot: 'GASGANO',
+    role: 'Precision Cornering Ace',
+    accent: '#52f09a',
+    stats: { speed: 80, handling: 98, stability: 84, boost: 72 },
+    primaryHex: 0x247f4d,
+    secondaryHex: 0xc69634,
+    binderHex: 0xd462ff,
+    plumeHex: 0xff9d42,
+    nacelleSpan: 1.56,
+    nacelleScale: [0.86, 0.86, 1.12],
+    splitX: false,
+    quadEngines: false,
+    ramHorns: false,
+    sidePods: false,
+    normalTopSpeed: 78.5,
+    boostTopSpeed: 121.0,
+    normalAccel: 51.5,
+    boostAccel: 132.0,
+    brakeDecel: 88.0,
+    baseTurnRate: 2.76,
+    turnTaperSpeed: 65.0,
+    steerResponse: 17.2,
+    carveTurnMult: 1.90,
+    latGrip: 13.2,
+    carveLatGrip: 3.85,
+    boostDrain: 29.5,
+    boostRegen: 34.0,
+    heatRise: 0.38,
+    heatCool: 0.46,
+    damageTakenMult: 0.80,
+    ramDamageMult: 1.04,
+    knockbackMult: 0.82,
+    aiBasePace: 83.2,
+    aiCornerGripG: 80,
+  },
+  {
+    id: 'mars_guo',
+    pilotName: 'Mars Guo',
+    craftName: 'Plug-2 Behemoth',
+    displayName: 'Mars Guo - Plug-2 Behemoth',
+    shortPilot: 'MARS GUO',
+    role: 'Long-Burn Afterburner',
+    accent: '#ff5e6c',
+    stats: { speed: 92, handling: 70, stability: 76, boost: 94 },
+    primaryHex: 0xb52a30,
+    secondaryHex: 0xb0bac6,
+    binderHex: 0xe264ff,
+    plumeHex: 0xff7430,
+    nacelleSpan: 1.96,
+    nacelleScale: [1.12, 1.12, 1.20],
+    splitX: false,
+    quadEngines: false,
+    ramHorns: false,
+    sidePods: true,
+    normalTopSpeed: 84.5,
+    boostTopSpeed: 135.0,
+    normalAccel: 46.0,
+    boostAccel: 152.0,
+    brakeDecel: 75.0,
+    baseTurnRate: 2.12,
+    turnTaperSpeed: 51.0,
+    steerResponse: 12.2,
+    carveTurnMult: 1.70,
+    latGrip: 10.8,
+    carveLatGrip: 3.35,
+    boostDrain: 17.5,
+    boostRegen: 43.0,
+    heatRise: 0.22,
+    heatCool: 0.58,
+    damageTakenMult: 0.90,
+    ramDamageMult: 1.12,
+    knockbackMult: 0.90,
+    aiBasePace: 83.0,
+    aiCornerGripG: 71,
+  },
+  {
+    id: 'quadinaros',
+    pilotName: 'Ben Quadinaros',
+    craftName: 'BT310 Quadra-Pod',
+    displayName: 'Quadinaros - BT310 Quadra-Pod',
+    shortPilot: 'QUADINAROS',
+    role: 'Quad-Turbine Boost Rocket',
+    accent: '#ffd84d',
+    stats: { speed: 94, handling: 68, stability: 58, boost: 98 },
+    primaryHex: 0xe0a61e,
+    secondaryHex: 0x265690,
+    binderHex: 0x52e8ff,
+    plumeHex: 0xffa838,
+    nacelleSpan: 1.86,
+    nacelleScale: [0.88, 0.88, 1.05],
+    splitX: false,
+    quadEngines: true,
+    ramHorns: false,
+    sidePods: false,
+    normalTopSpeed: 85.0,
+    boostTopSpeed: 137.0,
+    normalAccel: 48.0,
+    boostAccel: 164.0,
+    brakeDecel: 73.0,
+    baseTurnRate: 2.08,
+    turnTaperSpeed: 50.0,
+    steerResponse: 12.0,
+    carveTurnMult: 1.72,
+    latGrip: 8.2,
+    carveLatGrip: 2.6,
+    boostDrain: 15.5,
+    boostRegen: 46.0,
+    heatRise: 0.195,
+    heatCool: 0.62,
+    damageTakenMult: 1.28,
+    ramDamageMult: 0.84,
+    knockbackMult: 1.26,
+    aiBasePace: 83.8,
+    aiCornerGripG: 69,
+  },
+  {
+    id: 'mawhonic',
+    pilotName: 'Mawhonic',
+    craftName: 'GPE-3130 Juggernaut',
+    displayName: 'Mawhonic - GPE-3130',
+    shortPilot: 'MAWHONIC',
+    role: 'Armored Apex Stabilizer',
+    accent: '#b98eff',
+    stats: { speed: 86, handling: 85, stability: 94, boost: 78 },
+    primaryHex: 0x5f38a4,
+    secondaryHex: 0xbac6d4,
+    binderHex: 0x62f0ff,
+    plumeHex: 0xff8a36,
+    nacelleSpan: 1.84,
+    nacelleScale: [1.08, 0.96, 1.10],
+    splitX: false,
+    quadEngines: false,
+    ramHorns: true,
+    sidePods: true,
+    normalTopSpeed: 82.5,
+    boostTopSpeed: 127.5,
+    normalAccel: 49.0,
+    boostAccel: 140.0,
+    brakeDecel: 85.0,
+    baseTurnRate: 2.42,
+    turnTaperSpeed: 58.0,
+    steerResponse: 14.8,
+    carveTurnMult: 1.80,
+    latGrip: 12.8,
+    carveLatGrip: 4.0,
+    boostDrain: 24.5,
+    boostRegen: 37.0,
+    heatRise: 0.32,
+    heatCool: 0.50,
+    damageTakenMult: 0.62,
+    ramDamageMult: 1.30,
+    knockbackMult: 0.68,
+    aiBasePace: 82.8,
+    aiCornerGripG: 76,
+  },
+];
+
+export function getPodracerSpec(id: PodracerId): PodracerSpec {
+  return PODRACER_ROSTER.find((p) => p.id === id) ?? PODRACER_ROSTER[0];
+}
+
 interface TurbineNacelle {
   side: 1 | -1; // +1 = Left (+X), -1 = Right (-X)
   root: THREE.Group;
@@ -1261,6 +1556,11 @@ interface TurbineNacelle {
   binderTip: THREE.Object3D;
   cableHitch: THREE.Object3D;
   exhaustOrigin: THREE.Object3D;
+  splitXGroup: THREE.Group;
+  ramHornGroup: THREE.Group;
+  upperQuadGroup: THREE.Group;
+  upperFan: THREE.Group;
+  upperPlume: THREE.Group;
 }
 
 const BINDER_SEGS = 16;
@@ -1349,12 +1649,18 @@ function getPodWeatheredTextures(): { map: THREE.CanvasTexture; bump: THREE.Canv
 
 export class Podracer extends HoverBase {
   readonly kind = 'podracer' as const;
+  variantId: PodracerId = 'anakin';
+  spec: PodracerSpec = PODRACER_ROSTER[0];
+  private nacelleSpan = 1.75;
 
   private readonly podGroup = new THREE.Group();
+  private readonly sidePodsGroup = new THREE.Group();
   private readonly nacelles: [TurbineNacelle, TurbineNacelle];
   private readonly cables: [THREE.Group, THREE.Group];
   private readonly podHitchL = new THREE.Object3D();
   private readonly podHitchR = new THREE.Object3D();
+  private readonly paintPrimaryM: THREE.MeshStandardMaterial;
+  private readonly paintSecondaryM: THREE.MeshStandardMaterial;
 
   // Cockpit rider IK anchors
   private readonly seatAnchor = new THREE.Object3D();
@@ -1395,7 +1701,7 @@ export class Podracer extends HoverBase {
   private fxRepairAcc = 0;
 
   constructor(game: Game, x = 0, z = 0, yaw = 0, name = 'Podracer') {
-    super(game, PODRACER_CFG, name);
+    super(game, { ...PODRACER_CFG }, name);
 
     // Realistic weathered PBR materials (brushed titanium, sand-abraded racing enamel, exposed oily mechanical steel)
     const { map: hullMap, bump: hullBump } = getPodWeatheredTextures();
@@ -1415,6 +1721,8 @@ export class Podracer extends HoverBase {
       roughness: 0.44,
       metalness: 0.52,
     });
+    this.paintPrimaryM = paintBlueM;
+    this.paintSecondaryM = paintAmberM;
     const brushedSteelM = new THREE.MeshStandardMaterial({
       color: 0xaab4c0,
       map: hullMap,
@@ -1720,6 +2028,92 @@ export class Podracer extends HoverBase {
       const exhaustOrigin = new THREE.Object3D();
       exhaustOrigin.position.set(0, 0, -1.9);
 
+      // Variant Attachment A: Sebulba's Split-X quad-blade forward intake cowling scoops
+      const splitXGroup = new THREE.Group();
+      splitXGroup.visible = false;
+      for (const vAng of [0.68, -0.68, 2.46, -2.46]) {
+        const scoop = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.13, 2.15), paintBlueM);
+        scoop.position.set(Math.cos(vAng) * 0.70, Math.sin(vAng) * 0.70, 0.72);
+        scoop.rotation.z = vAng + Math.PI * 0.5;
+        scoop.rotation.y = Math.cos(vAng) * 0.14;
+        const scoopEdge = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.05, 0.34), brushedSteelM);
+        scoopEdge.position.set(Math.cos(vAng) * 0.72, Math.sin(vAng) * 0.72, 1.72);
+        scoopEdge.rotation.z = vAng + Math.PI * 0.5;
+        splitXGroup.add(scoop, scoopEdge);
+      }
+
+      // Variant Attachment B: Mawhonic's sculpted inward-swept armored ram-horn intake blades
+      const ramHornGroup = new THREE.Group();
+      ramHornGroup.visible = false;
+      const hornBlade = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.24, 2.35), paintBlueM);
+      hornBlade.position.set(side * 0.36, 0.08, 0.85);
+      hornBlade.rotation.y = -side * 0.30;
+      const hornProtrusion = new THREE.Mesh(
+        new THREE.ConeGeometry(0.24, 1.15, 10).rotateX(Math.PI / 2),
+        paintAmberM,
+      );
+      hornProtrusion.position.set(side * 0.10, 0.08, 2.15);
+      ramHornGroup.add(hornBlade, hornProtrusion);
+
+      // Variant Attachment C: Ben Quadinaros' BT310 stacked upper turbine pod (true 4-engine X-pod!)
+      const upperQuadGroup = new THREE.Group();
+      upperQuadGroup.position.set(-side * 0.16, 1.16, -0.14);
+      upperQuadGroup.scale.setScalar(0.82);
+      upperQuadGroup.visible = false;
+
+      const uCore = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.54, 0.48, 2.75, 20).rotateX(Math.PI / 2),
+        darkMechM,
+      );
+      const uShell = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.63, 0.56, 2.05, 18).rotateX(Math.PI / 2),
+        paintBlueM,
+      );
+      uShell.position.z = 0.2;
+      const uNose = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.70, 0.63, 0.62, 20).rotateX(Math.PI / 2),
+        paintAmberM,
+      );
+      uNose.position.z = 1.04;
+      const uLip = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.045, 8, 20), brushedSteelM);
+      uLip.position.z = 1.42;
+      const uStrut = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.72, 0.54), darkMechM);
+      uStrut.position.set(side * 0.1, -0.68, 0.1);
+      upperQuadGroup.add(uCore, uShell, uNose, uLip, uStrut);
+
+      const upperFan = new THREE.Group();
+      upperFan.position.z = 1.28;
+      const uSpin = new THREE.Mesh(new THREE.ConeGeometry(0.19, 0.46, 14).rotateX(Math.PI / 2), brushedSteelM);
+      uSpin.position.z = 0.14;
+      upperFan.add(uSpin);
+      for (let b = 0; b < 12; b++) {
+        const ang = (b / 12) * Math.PI * 2;
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.46, 0.022), brushedSteelM);
+        blade.position.set(Math.cos(ang) * 0.38, Math.sin(ang) * 0.38, 0);
+        blade.rotation.z = ang + Math.PI / 2;
+        blade.rotation.y = 0.4;
+        upperFan.add(blade);
+      }
+      upperQuadGroup.add(upperFan);
+
+      const uNozzle = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.49, 0.42, 0.52, 16).rotateX(Math.PI / 2),
+        scorchedNozzleM,
+      );
+      uNozzle.position.z = -1.48;
+      upperQuadGroup.add(uNozzle);
+
+      const upperPlume = new THREE.Group();
+      upperPlume.position.set(0, 0, -1.72);
+      const uOut = new THREE.Mesh(outerG, this.plasmaOuterMat);
+      const uMid = new THREE.Mesh(midG, this.plasmaCyanMat);
+      const uCor = new THREE.Mesh(coreG, this.plasmaCoreMat);
+      uOut.userData.noShadow = true;
+      uMid.userData.noShadow = true;
+      uCor.userData.noShadow = true;
+      upperPlume.add(uOut, uMid, uCor);
+      upperQuadGroup.add(upperPlume);
+
       root.add(
         binderMount,
         coilDrum,
@@ -1733,10 +2127,27 @@ export class Podracer extends HoverBase {
         heatRing,
         plume,
         exhaustOrigin,
+        splitXGroup,
+        ramHornGroup,
+        upperQuadGroup,
       );
 
       this.chassis.add(root);
-      return { side, root, fan, radFlaps, plume, binderTip, cableHitch, exhaustOrigin };
+      return {
+        side,
+        root,
+        fan,
+        radFlaps,
+        plume,
+        binderTip,
+        cableHitch,
+        exhaustOrigin,
+        splitXGroup,
+        ramHornGroup,
+        upperQuadGroup,
+        upperFan,
+        upperPlume,
+      };
     };
 
     this.nacelles = [buildNacelle(1), buildNacelle(-1)];
@@ -1945,18 +2356,22 @@ export class Podracer extends HoverBase {
       dorsalStab.position.set(side * 0.34, 0.34, -1.48);
       dorsalStab.rotation.set(-0.26, 0, side * -0.32);
 
-      this.podGroup.add(
+      this.sidePodsGroup.add(
         sidePod,
         sidePodRim,
         sidePodIntake,
         sidePodNozzle,
         crossStrut,
+      );
+
+      this.podGroup.add(
         sill,
         boom,
         tensionCoil,
         dorsalStab,
       );
     }
+    this.podGroup.add(this.sidePodsGroup);
 
     this.podHitchL.position.set(0.58, 0.02, 1.26);
     this.podHitchR.position.set(-0.58, 0.02, 1.26);
@@ -1996,7 +2411,47 @@ export class Podracer extends HoverBase {
     this.chassis.add(this.podGroup);
     enableToonShadows(this.group);
     game.scene.add(this.group);
+    this.setVariant('anakin');
     this.reset(x, z, yaw);
+  }
+
+  /** Switch this Podracer's 3D silhouette, PBR livery, and physics handling/speed/stability/boost profile. */
+  setVariant(id: PodracerId): void {
+    const sp = getPodracerSpec(id);
+    this.variantId = sp.id;
+    this.spec = sp;
+    this.name = sp.displayName;
+    this.nacelleSpan = sp.nacelleSpan;
+
+    this.cfg.normalTopSpeed = sp.normalTopSpeed;
+    this.cfg.boostTopSpeed = sp.boostTopSpeed;
+    this.cfg.normalAccel = sp.normalAccel;
+    this.cfg.boostAccel = sp.boostAccel;
+    this.cfg.brakeDecel = sp.brakeDecel;
+    this.cfg.baseTurnRate = sp.baseTurnRate;
+    this.cfg.turnTaperSpeed = sp.turnTaperSpeed;
+    this.cfg.steerResponse = sp.steerResponse;
+    this.cfg.carveTurnMult = sp.carveTurnMult;
+    this.cfg.latGrip = sp.latGrip;
+    this.cfg.carveLatGrip = sp.carveLatGrip;
+    this.cfg.boostDrain = sp.boostDrain;
+    this.cfg.boostRegen = sp.boostRegen;
+    this.cfg.heatRise = sp.heatRise;
+    this.cfg.heatCool = sp.heatCool;
+
+    this.paintPrimaryM.color.setHex(sp.primaryHex);
+    this.paintSecondaryM.color.setHex(sp.secondaryHex);
+    this.binderHaloMat.color.setHex(sp.binderHex);
+    (this.binderArcB.material as THREE.LineBasicMaterial).color.setHex(sp.binderHex);
+
+    this.sidePodsGroup.visible = sp.sidePods;
+    for (const nac of this.nacelles) {
+      nac.root.scale.set(sp.nacelleScale[0], sp.nacelleScale[1], sp.nacelleScale[2]);
+      nac.splitXGroup.visible = sp.splitX;
+      nac.ramHornGroup.visible = sp.ramHorns;
+      nac.upperQuadGroup.visible = sp.quadEngines;
+    }
+    this.syncVisual(0);
   }
 
   override reset(x: number, z: number, yaw: number): void {
@@ -2229,7 +2684,7 @@ export class Podracer extends HoverBase {
     // Sideways roll stacks the twin engines vertically, narrowing the horizontal collision footprint!
     const absTilt = Math.abs(this.tilt);
     const cosRoll = Math.abs(Math.cos(this.roll));
-    const nacX = 1.75 * cosRoll;
+    const nacX = this.nacelleSpan * cosRoll;
     const podRad = lerp(0.95, 0.74, absTilt);
     const midRad = lerp(1.1, 0.72, absTilt);
     const nacRad = lerp(0.92, 0.72, absTilt);
@@ -2238,6 +2693,22 @@ export class Podracer extends HoverBase {
     this.resolveWallProbe(0, 0.8, midRad, inp);
     this.resolveWallProbe(nacX, 3.8, nacRad, inp);
     this.resolveWallProbe(-nacX, 3.8, nacRad, inp);
+  }
+
+  protected override resolveWallProbe(
+    xOffset: number,
+    zOffset: number,
+    radius: number,
+    inp: Game['input'],
+  ): void {
+    const vx0 = this.vel.x;
+    const vz0 = this.vel.z;
+    super.resolveWallProbe(xOffset, zOffset, radius, inp);
+    if (this.vel.x !== vx0 || this.vel.z !== vz0) {
+      const kb = this.spec.knockbackMult;
+      this.vel.x = vx0 + (this.vel.x - vx0) * kb;
+      this.vel.z = vz0 + (this.vel.z - vz0) * kb;
+    }
   }
 
   private onCatchFire(): void {
@@ -2259,7 +2730,8 @@ export class Podracer extends HoverBase {
 
   applyCollisionDamage(dmg: number, reason = 'Hull integrity critical'): void {
     if (this.destroyed || dmg <= 0) return;
-    this.integrity = Math.max(0, this.integrity - dmg);
+    const scaledDmg = dmg * this.spec.damageTakenMult;
+    this.integrity = Math.max(0, this.integrity - scaledDmg);
     if (this.integrity <= 0) {
       this.destroyPodracer(reason);
     }
@@ -2401,8 +2873,8 @@ export class Podracer extends HoverBase {
       // Sample terrain beneath each front nacelle when relatively flat; fade out as engines stack vertically
       let localGroundDelta = 0;
       if (!this.airborne && flatWeight > 0.1) {
-        const wx = this.pos.x + fx * 3.8 + lx * (s * 1.75);
-        const wz = this.pos.z + fz * 3.8 + lz * (s * 1.75);
+        const wx = this.pos.x + fx * 3.8 + lx * (s * this.nacelleSpan);
+        const wz = this.pos.z + fz * 3.8 + lz * (s * this.nacelleSpan);
         const engSurf = this.surfaceHeightAt(wx, wz, this.pos.y + 3.5);
         const pitchAtNac = -Math.sin(this.pitch) * 3.8;
         localGroundDelta =
@@ -2418,7 +2890,7 @@ export class Podracer extends HoverBase {
         localGroundDelta +
         fireJitter;
       // Outer engine surges forward slightly in turns; both sway slightly into the turn direction
-      const swayX = s * 1.75 - this.steer * 0.24 * flatWeight;
+      const swayX = s * this.nacelleSpan - this.steer * 0.24 * flatWeight;
       const surgeZ = 3.8 + s * this.steer * 0.22 + this.boostVis * 0.16;
 
       nac.root.position.set(swayX, 0.08 + bobY, surgeZ);
@@ -2429,6 +2901,7 @@ export class Podracer extends HoverBase {
       );
 
       nac.fan.rotation.z = this.fanAngle * s;
+      nac.upperFan.rotation.z = -this.fanAngle * s * 1.08;
       for (const rf of nac.radFlaps) {
         rf.rotation.x = airFlapAngle;
       }
@@ -2438,6 +2911,7 @@ export class Podracer extends HoverBase {
       const xyS = (0.84 + this.boostVis * 0.54) * (0.96 + (flicker - 0.9) * 0.4);
       const zS = plumeLoad * (1 + this.boostVis * 0.85) * flicker;
       nac.plume.scale.set(xyS, xyS, zS);
+      nac.upperPlume.scale.set(xyS, xyS, zS);
     }
 
     this.plasmaOuterMat.opacity = clamp(0.52 + plumeLoad * 0.26, 0.45, 0.96);

@@ -18,7 +18,7 @@ import { Player } from './player/player';
 import { Skate } from './player/skate';
 import { Car } from './vehicles/car';
 import { Ship, ShipVariant } from './vehicles/ship';
-import { HoverCraft, Podracer, SpeederBike } from './vehicles/hover';
+import { HoverCraft, Podracer, PodracerId, SpeederBike } from './vehicles/hover';
 import { Duelist, EnemyManager } from './ai/enemies';
 import { Order66Mission } from './missions/order66';
 import { NonnahMission } from './missions/nonnah';
@@ -412,7 +412,7 @@ export class Game {
     this.research.log('nonnah_start', { variant });
   }
 
-  startTatooinePodrace() {
+  startTatooinePodrace(podId: PodracerId = 'anakin') {
     if (this.order66?.active) this.order66.exit();
     if (this.nonnah?.active) this.nonnah.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
@@ -423,11 +423,11 @@ export class Game {
     this.hud.toggleMap(false);
     for (const o of this.islandObjects) o.visible = false;
     this.world.sky.visible = false;
-    this.podrace.enter();
+    this.podrace.enter(podId);
     this.cinematic.setEnvPreset('tatooine');
     this.cinematic.setBloom(true, 0.24, 0.35, 1.18);
     this.applyPerfTier();
-    this.research.log('podrace_start', {});
+    this.research.log('podrace_start', { podId });
   }
 
   // ------------------------------------------------------------------ Starship Assault Mode (Battlefront II style)

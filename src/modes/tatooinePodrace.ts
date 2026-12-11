@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Game } from '../game';
 import { clamp, damp, lerp, mulberry32, smoothstep } from '../core/math';
-import { HoverCraft, Podracer } from '../vehicles/hover';
+import { getPodracerSpec, HoverCraft, PODRACER_ROSTER, Podracer, PodracerId } from '../vehicles/hover';
 
 export interface PodraceRivalStanding {
   name: string;
@@ -748,6 +748,8 @@ export class TatooinePodraceMode {
   private hazardPillars: HazardPillar[] = [];
 
   private playerPod: Podracer | null = null;
+  playerPodId: PodracerId = 'anakin';
+  private allAiRacers: AIRacer[] = [];
   private aiRacers: AIRacer[] = [];
 
   // Race state
@@ -793,7 +795,8 @@ export class TatooinePodraceMode {
     return this.active && this.countdown > 0;
   }
 
-  enter(): void {
+  enter(podId: PodracerId = 'anakin'): void {
+    this.playerPodId = podId;
     if (!this.built) {
       this.buildCircuitAndWorld();
       this.buildAIRacers();
@@ -956,11 +959,23 @@ export class TatooinePodraceMode {
       pod = new Podracer(this.game, 0, 0, 0);
       this.game.hovers.push(pod);
     }
+    pod.setVariant(this.playerPodId);
     this.playerPod = pod;
 
     for (const c of this.game.cars) c.group.visible = false;
     for (const s of this.game.ships) s.group.visible = false;
     for (const h of this.game.hovers) h.group.visible = h === pod;
+
+    // Pick 3 distinct rival Podracers from the roster (never duplicating the player's chosen racer!)
+    const rivalOrder: PodracerId[] = ['sebulba', 'anakin', 'gasgano', 'mars_guo', 'mawhonic', 'quadinaros'];
+    const activeIds = rivalOrder.filter((id) => id !== this.playerPodId).slice(0, 3);
+    this.aiRacers = [];
+    for (const r of this.allAiRacers) {
+      const keep = activeIds.includes(r.id as PodracerId);
+      r.group.visible = keep;
+      if (keep) this.aiRacers.push(r);
+    }
+    this.aiRacers.sort((a, b) => activeIds.indexOf(a.id as PodracerId) - activeIds.indexOf(b.id as PodracerId));
 
     // 2x2 Boonta Eve Starting Grid behind the Mos Espa Grand Arena Start Skybridge (s = 0):
     const aiGrid: [number, number][] = [
@@ -2492,74 +2507,28 @@ export class TatooinePodraceMode {
   // ==========================================================================
 
   private buildAIRacers(): void {
+    this.allAiRacers = [];
     this.aiRacers = [];
     const { map: hullMap, bump: hullBump } = getPodMetalTextures();
 
-    const specs: {
-      id: string;
-      name: string;
-      accent: string;
-      primaryHex: number;
-      secondaryHex: number;
-      binderHex: number;
-      plumeHex: number;
-      nacelleSpan: number;
-      nacelleLen: number;
-      nacelleRad: number;
-      splitX: boolean;
-      triPodCockpit: boolean;
-      basePace: number;
-      cornerGripG: number;
-    }[] = [
-      {
-        id: 'sebulba',
-        name: 'SEBULBA',
-        accent: '#ff8c38',
-        primaryHex: 0xd95a1b,
-        secondaryHex: 0x23272e,
-        binderHex: 0xff52f2,
-        plumeHex: 0xff862c,
-        nacelleSpan: 2.15,
-        nacelleLen: 5.3,
-        nacelleRad: 0.84,
-        splitX: true,
-        triPodCockpit: true,
-        basePace: 84.5,
-        cornerGripG: 72,
-      },
-      {
-        id: 'gasgano',
-        name: 'GASGANO',
-        accent: '#52f09a',
-        primaryHex: 0x267d4c,
-        secondaryHex: 0xc29234,
-        binderHex: 0xd462ff,
-        plumeHex: 0xff9d42,
-        nacelleSpan: 1.74,
-        nacelleLen: 4.9,
-        nacelleRad: 0.65,
-        splitX: false,
-        triPodCockpit: false,
-        basePace: 83.2,
-        cornerGripG: 78,
-      },
-      {
-        id: 'mars_guo',
-        name: 'MARS GUO',
-        accent: '#ff5e6c',
-        primaryHex: 0xb02b30,
-        secondaryHex: 0xa6b0bc,
-        binderHex: 0xe264ff,
-        plumeHex: 0xff7430,
-        nacelleSpan: 1.96,
-        nacelleLen: 5.15,
-        nacelleRad: 0.75,
-        splitX: false,
-        triPodCockpit: true,
-        basePace: 82.0,
-        cornerGripG: 70,
-      },
-    ];
+    const specs = PODRACER_ROSTER.map((p) => ({
+      id: p.id,
+      name: p.shortPilot,
+      accent: p.accent,
+      primaryHex: p.primaryHex,
+      secondaryHex: p.secondaryHex,
+      binderHex: p.binderHex,
+      plumeHex: p.plumeHex,
+      nacelleSpan: p.nacelleSpan,
+      nacelleLen: 4.95 * p.nacelleScale[2],
+      nacelleRad: 0.70 * p.nacelleScale[0],
+      splitX: p.splitX,
+      quadEngines: p.quadEngines,
+      ramHorns: p.ramHorns,
+      triPodCockpit: p.sidePods,
+      basePace: p.aiBasePace,
+      cornerGripG: p.aiCornerGripG,
+    }));
 
     const darkMechM = new THREE.MeshStandardMaterial({
       color: 0x22262d,
@@ -2729,7 +2698,7 @@ export class TatooinePodraceMode {
         nac.add(cowlShell, intakeRim, pipe);
 
         if (sp.splitX) {
-          // Sebulba's realistic Split-X quad intake cowling scoops (Reference Images 3, 4 & 5!)
+          // Sebulba's realistic Split-X quad intake cowling scoops
           for (const vAng of [0.68, -0.68, 2.46, -2.46]) {
             const scoop = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.14, 2.25), priM);
             scoop.position.set(
@@ -2741,6 +2710,21 @@ export class TatooinePodraceMode {
             scoop.rotation.y = Math.cos(vAng) * 0.14;
             nac.add(scoop);
           }
+        }
+        if (sp.ramHorns) {
+          const horn = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.24, 2.3), priM);
+          horn.position.set(side * 0.36, 0.08, 0.85);
+          horn.rotation.y = -side * 0.3;
+          nac.add(horn);
+        }
+        if (sp.quadEngines) {
+          const uCore = new THREE.Mesh(
+            new THREE.CylinderGeometry(sp.nacelleRad * 0.78, sp.nacelleRad * 0.7, sp.nacelleLen * 0.82, 18)
+              .rotateX(Math.PI / 2),
+            priM,
+          );
+          uCore.position.set(-side * 0.14, 1.08, -0.1);
+          nac.add(uCore);
         }
 
         // 3 articulated radial airbrake flaps
@@ -2859,7 +2843,7 @@ export class TatooinePodraceMode {
       chassis.add(binderBeam, arcA.line, arcB.line);
 
       this.group.add(group);
-      this.aiRacers.push({
+      this.allAiRacers.push({
         id: sp.id,
         name: sp.name,
         accent: sp.accent,
@@ -3451,10 +3435,13 @@ export class TatooinePodraceMode {
           const closingSpd = Math.max(0, -(relVx * nx + relVz * nz));
           const rubSpd = Math.hypot(relVx, relVz);
 
-          // Deflect player velocity away from the contact normal
+          // Deflect player velocity away from the contact normal (damped by Podracer stability!)
+          const kbMult = pod.spec?.knockbackMult ?? 1.0;
+          const ramMult = pod.spec?.ramDamageMult ?? 1.0;
+          const dmgTakenMult = pod.spec?.damageTakenMult ?? 1.0;
           const vnPlayer = pod.vel.x * nx + pod.vel.z * nz;
           if (vnPlayer < 4) {
-            const impulse = Math.max(8, -vnPlayer * 1.15 + 6);
+            const impulse = Math.max(8, -vnPlayer * 1.15 + 6) * kbMult;
             pod.vel.x += nx * impulse;
             pod.vel.z += nz * impulse;
           }
@@ -3463,10 +3450,10 @@ export class TatooinePodraceMode {
           const smp = this.sampleAtS(ai.s);
           const latDot = (-nx) * smp.nx + (-nz) * smp.nz;
           const latSign = latDot >= 0 ? 1 : -1;
-          ai.lateralVel += latSign * clamp(14 + closingSpd * 0.55 + (pod.boosting ? 7 : 0), 14, 34);
+          ai.lateralVel += latSign * clamp((14 + closingSpd * 0.55 + (pod.boosting ? 7 : 0)) * ramMult, 12, 38);
           ai.speed = Math.max(32, ai.speed - clamp(4 + closingSpd * 0.18, 4, 14));
 
-          // Asymmetric mutual damage: hitting enemies damages BOTH racers, hurting the enemy ~1.65x MORE!
+          // Asymmetric mutual damage scaled by Podracer stability (heavy stable pods ram harder & take less damage!)
           if (this.podHitCD <= 0 && ai.hitCD <= 0) {
             this.podHitCD = 0.28;
             ai.hitCD = 0.28;
@@ -3476,8 +3463,9 @@ export class TatooinePodraceMode {
               12,
               36,
             );
-            const enemyDmg = Math.round(baseImpact * 1.52); // ~18..55 HP damage to rival!
-            const playerDmg = Math.round(baseImpact * 0.88); // ~11..32 integrity damage to player!
+            const enemyDmg = Math.round(baseImpact * 1.52 * ramMult);
+            const rawPlayerDmg = baseImpact * 0.88;
+            const shownPlayerDmg = Math.max(1, Math.round(rawPlayerDmg * dmgTakenMult));
 
             ai.hp = Math.max(0, ai.hp - enemyDmg);
 
@@ -3485,20 +3473,20 @@ export class TatooinePodraceMode {
             _v1.y += 0.45;
             this.game.fx.burst(_v1, 0xffaa38, 26, 12, { life: 0.34 });
             this.game.fx.burst(_v1, 0xd858ff, 14, 9, { life: 0.26, gravity: 0 });
-            this.game.fx.flash(_v1, 0xffc868, 3.2, 0.14);
-            this.game.cam.shake(clamp(0.18 + closingSpd * 0.008, 0.18, 0.42));
+            this.game.fx.flash(_v1, 0xffc868, 2.2, 0.14);
+            this.game.cam.shake(clamp((0.18 + closingSpd * 0.008) * kbMult, 0.14, 0.44));
             this.game.input.rumble(165, 0.55, 0.82);
 
             if (ai.hp <= 0) {
               this.wreckAIRacer(ai, 'Taken out in collision');
             } else {
               this.game.hud?.toast(
-                `SLAMMED ${ai.name}! (-${enemyDmg}% rival / -${playerDmg}% you)`,
+                `SLAMMED ${ai.name}! (-${enemyDmg}% rival / -${shownPlayerDmg}% you)`,
                 '#ffb84d',
               );
             }
 
-            pod.applyCollisionDamage(playerDmg, `Collided with ${ai.name}`);
+            pod.applyCollisionDamage(rawPlayerDmg, `Collided with ${ai.name}`);
             if (pod.destroyed) return;
           }
         }
@@ -3545,6 +3533,7 @@ export class TatooinePodraceMode {
 
   getStatus(): PodraceStatus {
     const pod = this.playerPod;
+    const pSpec = getPodracerSpec(this.playerPodId);
     const entries: {
       name: string;
       isPlayer: boolean;
@@ -3556,12 +3545,12 @@ export class TatooinePodraceMode {
       destroyed: boolean;
     }[] = [
       {
-        name: 'ANAKIN (YOU)',
+        name: `${pSpec.shortPilot} (YOU)`,
         isPlayer: true,
         s: this.playerUnwrappedS,
         finished: this.playerFinished,
         finishTime: this.playerFinishTime,
-        accent: '#66ecff',
+        accent: pSpec.accent,
         hpPct: pod ? Math.round(clamp(pod.integrity, 0, 100)) : 100,
         destroyed: !!pod?.destroyed,
       },

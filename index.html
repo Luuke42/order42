@@ -112,6 +112,46 @@
         letter-spacing: .06em;
         color: rgba(196, 224, 252, 0.82);
       }
+      .saPodStats {
+        display: none;
+        margin-top: 11px;
+        padding-top: 10px;
+        border-top: 1px solid rgba(152, 214, 255, 0.14);
+        flex-direction: column;
+        gap: 6px;
+      }
+      .saStatRow {
+        display: grid;
+        grid-template-columns: 82px 1fr 28px;
+        align-items: center;
+        gap: 9px;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: .11em;
+        text-transform: uppercase;
+        color: rgba(206, 232, 255, 0.84);
+        font-variant-numeric: tabular-nums;
+      }
+      .saStatBar {
+        height: 6px;
+        background: rgba(255, 255, 255, 0.10);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        overflow: hidden;
+      }
+      .saStatBar > i {
+        display: block;
+        height: 100%;
+        width: 50%;
+        background: #66ecff;
+        box-shadow: 0 0 10px rgba(104, 226, 255, 0.45);
+        transition: width .18s ease-out, background-color .18s ease-out;
+      }
+      .saStatRow > b {
+        text-align: right;
+        font-size: 11px;
+        font-weight: 700;
+        color: #ffffff;
+      }
       @media (max-width: 900px) {
         .overlay {
           flex-direction: column;
@@ -1183,7 +1223,7 @@
             <button class="menuBtn primary sel" id="btnResume" data-act="resume" style="display:none">Resume <span class="key">Esc</span></button>
             <button class="menuBtn" id="btnAssaultSwitchShip" data-act="assaultSwitchShip" style="display:none">Change Starfighter <span class="key">Redeploy</span></button>
             <button class="menuBtn" id="btnAssaultSetup" data-act="view:assault">Starship Assault <span class="key">5 Maps / 2 Eras</span></button>
-            <button class="menuBtn" id="btnPodrace" data-act="level:podrace">Tatooine Podrace <span class="key">Boonta Eve</span></button>
+            <button class="menuBtn" id="btnPodrace" data-act="view:podrace">Tatooine Podrace <span class="key">Boonta Eve</span></button>
             <button class="menuBtn" id="btnNonnah" data-act="view:nonnah">The Search for the Nonnah <span class="key">Rogue M3</span></button>
             <button class="menuBtn" id="btnO66Continue" data-act="level:o66_continue" style="display:none">Continue Order 66 <span class="key" id="o66CpLabel">Act 1</span></button>
             <button class="menuBtn" id="btnO66New" data-act="level:o66_new">Order 66 <span class="key">Story</span></button>
@@ -1236,6 +1276,17 @@
           <div class="actionRow">
             <button class="actionBtn" id="nonnahBackBtn">Back</button>
             <button class="actionBtn solid" id="nonnahLaunchBtn">Launch</button>
+          </div>
+        </div>
+
+        <!-- Sub-View 1c: Tatooine Boonta Eve Podracer Selection -->
+        <div id="podraceSetup" class="subView">
+          <div class="subHeading">Tatooine Boonta Eve Classic</div>
+          <div class="saCrumb" id="podraceCrumb">Mos Espa Arena / Select Podracer</div>
+          <div class="saCards" id="podraceCards"></div>
+          <div class="actionRow">
+            <button class="actionBtn" id="podraceBackBtn">Back</button>
+            <button class="actionBtn solid" id="podraceLaunchBtn">Race</button>
           </div>
         </div>
 
@@ -1293,6 +1344,12 @@
         <div class="saPlanetMeta">
           <div class="saPlanetTitle" id="saPlanetTitle">Hoth Rebel Outpost</div>
           <div class="saPlanetSub" id="saPlanetSub">AT-AT assault vs Echo Base &amp; Ion Cannon</div>
+          <div class="saPodStats" id="saPodStats">
+            <div class="saStatRow"><span>Speed</span><div class="saStatBar"><i id="podStatSpeed"></i></div><b id="podValSpeed">82</b></div>
+            <div class="saStatRow"><span>Handling</span><div class="saStatBar"><i id="podStatHandling"></i></div><b id="podValHandling">92</b></div>
+            <div class="saStatRow"><span>Stability</span><div class="saStatBar"><i id="podStatStability"></i></div><b id="podValStability">68</b></div>
+            <div class="saStatRow"><span>Boost</span><div class="saStatBar"><i id="podStatBoost"></i></div><b id="podValBoost">86</b></div>
+          </div>
         </div>
       </div>
     </div>

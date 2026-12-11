@@ -7,6 +7,7 @@ import { loadV5RCarAssets } from './entities/v5rCarMesh';
 import { loadFotgAssets } from './entities/fotgModels';
 import { Order66Mission } from './missions/order66';
 import { ASSAULT_ERAS, ASSAULT_MAPS, ASSAULT_SHIPS, AssaultEra, AssaultFaction, AssaultMapId, AssaultStatus } from './modes/starshipAssault';
+import { getPodracerSpec, PODRACER_ROSTER, PodracerId, PodracerSpec } from './vehicles/hover';
 import type { ShipVariant } from './vehicles/ship';
 import { BattlefrontDestId, BattlefrontLoader, getGalaxyImageUrl, planetImageUrl } from './ui/battlefrontLoader';
 import { GalaxyFocusId, GalaxyHighlighter } from './ui/galaxyHighlight';
@@ -45,6 +46,7 @@ const galaxyFx = new GalaxyHighlighter(galaxyMapCanvas, menuOverlay);
 const menuBody = document.getElementById('menuBody')!;
 const assaultSetup = document.getElementById('assaultSetup')!;
 const nonnahSetup = document.getElementById('nonnahSetup')!;
+const podraceSetup = document.getElementById('podraceSetup')!;
 const optionsView = document.getElementById('optionsView')!;
 const debugView = document.getElementById('debugView')!;
 
@@ -52,6 +54,21 @@ const nonnahCrumb = document.getElementById('nonnahCrumb')!;
 const nonnahShipCards = document.getElementById('nonnahShipCards')!;
 const nonnahBackBtn = document.getElementById('nonnahBackBtn') as HTMLButtonElement;
 const nonnahLaunchBtn = document.getElementById('nonnahLaunchBtn') as HTMLButtonElement;
+
+const podraceCrumb = document.getElementById('podraceCrumb')!;
+const podraceCards = document.getElementById('podraceCards')!;
+const podraceBackBtn = document.getElementById('podraceBackBtn') as HTMLButtonElement;
+const podraceLaunchBtn = document.getElementById('podraceLaunchBtn') as HTMLButtonElement;
+
+const saPodStats = document.getElementById('saPodStats')!;
+const podStatSpeed = document.getElementById('podStatSpeed')!;
+const podStatHandling = document.getElementById('podStatHandling')!;
+const podStatStability = document.getElementById('podStatStability')!;
+const podStatBoost = document.getElementById('podStatBoost')!;
+const podValSpeed = document.getElementById('podValSpeed')!;
+const podValHandling = document.getElementById('podValHandling')!;
+const podValStability = document.getElementById('podValStability')!;
+const podValBoost = document.getElementById('podValBoost')!;
 
 const saSteps = document.getElementById('saSteps')!;
 const saCrumb = document.getElementById('saCrumb')!;
@@ -287,7 +304,7 @@ const pendingOpts = {
   skateScheme: 'skaterxl' as 'skaterxl' | 'skate3',
 };
 
-type MenuView = 'main' | 'assault' | 'nonnah' | 'options' | 'debug';
+type MenuView = 'main' | 'assault' | 'nonnah' | 'podrace' | 'options' | 'debug';
 let currentView: MenuView = 'main';
 let assaultStep = 0; // 0: Era -> 1: Planet -> 2: Faction -> 3: Starfighter
 let selectedEra: AssaultEra = 'clone_wars';
@@ -296,6 +313,7 @@ let selectedFaction: AssaultFaction = 'alliance';
 let selectedShip: ShipVariant = 'arc170';
 const NONNAH_REBEL_SHIPS = ASSAULT_SHIPS.filter((s) => s.era === 'gcw' && s.faction === 'alliance');
 let selectedNonnahShip: ShipVariant = 'starfighter';
+let selectedPodracer: PodracerId = 'anakin';
 let assaultShipPickerOpen = false;
 let respawnShipChoice: ShipVariant = 'starfighter';
 let respawnShipOpts: typeof ASSAULT_SHIPS = [];
@@ -311,6 +329,7 @@ const factionImageUrl = (era: AssaultEra, fac: AssaultFaction): string => {
 };
 
 const shipImageUrl = (variant: string): string => assetUrl(`assets/cards/ship_${variant}.jpg`);
+const podImageUrl = (id: PodracerId): string => assetUrl(`assets/cards/pod_${id}.jpg`);
 
 /** Automatic dual-path image fallback (`./assets/...` <-> `./public/assets/...`) so previews never 404. */
 function bindImgFallback(img: HTMLImageElement | null) {
@@ -343,66 +362,101 @@ function setImgWithFallback(img: HTMLImageElement | null, url: string) {
 bindImgFallback(saPlanetImg);
 bindImgFallback(rspPreviewImg);
 
-let hoverPreview: { img: string; title: string; sub: string; focus?: GalaxyFocusId } | null = null;
+let hoverPreview: {
+  img: string;
+  title: string;
+  sub: string;
+  focus?: GalaxyFocusId;
+  podSpec?: PodracerSpec;
+} | null = null;
+
+const syncPodStatBars = (sp: PodracerSpec | null) => {
+  if (!sp) {
+    saPodStats.style.display = 'none';
+    return;
+  }
+  saPodStats.style.display = 'flex';
+  const applyRow = (bar: HTMLElement, valEl: HTMLElement, n: number) => {
+    bar.style.width = `${Math.max(8, Math.min(100, n))}%`;
+    bar.style.backgroundColor = sp.accent;
+    valEl.textContent = String(n);
+  };
+  applyRow(podStatSpeed, podValSpeed, sp.stats.speed);
+  applyRow(podStatHandling, podValHandling, sp.stats.handling);
+  applyRow(podStatStability, podValStability, sp.stats.stability);
+  applyRow(podStatBoost, podValBoost, sp.stats.boost);
+};
 
 const updateAssaultPreview = () => {
-  if (currentView !== 'assault' && currentView !== 'nonnah') {
+  if (currentView !== 'assault' && currentView !== 'nonnah' && currentView !== 'podrace') {
+    saPodStats.style.display = 'none';
     saPlanetStage.style.display = 'none';
     return;
   }
   let img = '';
   let title = '';
   let sub = '';
-  let focus: GalaxyFocusId = currentView === 'nonnah' ? 'nonnah' : selectedMap;
+  let focus: GalaxyFocusId =
+    currentView === 'nonnah' ? 'nonnah' : currentView === 'podrace' ? 'tatooine' : selectedMap;
 
-  if (currentView === 'nonnah') {
-    if (hoverPreview) {
+  if (currentView === 'podrace') {
+    const p = hoverPreview?.podSpec ?? getPodracerSpec(selectedPodracer);
+    img = hoverPreview?.img ?? podImageUrl(p.id);
+    title = hoverPreview?.title ?? `${p.pilotName} - ${p.craftName}`;
+    sub = hoverPreview?.sub ?? p.role;
+    focus = 'tatooine';
+    syncPodStatBars(p);
+  } else {
+    syncPodStatBars(null);
+    if (currentView === 'nonnah') {
+      if (hoverPreview) {
+        img = hoverPreview.img;
+        title = hoverPreview.title;
+        sub = hoverPreview.sub;
+        focus = hoverPreview.focus ?? 'nonnah';
+      } else {
+        const s = NONNAH_REBEL_SHIPS.find((x) => x.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
+        if (s) {
+          img = shipImageUrl(s.variant);
+          title = s.name;
+          sub = `${s.role} / ${s.stats}`;
+        }
+        focus = 'nonnah';
+      }
+    } else if (hoverPreview) {
       img = hoverPreview.img;
       title = hoverPreview.title;
       sub = hoverPreview.sub;
-      focus = hoverPreview.focus ?? 'nonnah';
+      focus = hoverPreview.focus ?? selectedMap;
+    } else if (assaultStep === 0) {
+      const e = ASSAULT_ERAS.find((x) => x.id === selectedEra) ?? ASSAULT_ERAS[0];
+      img = eraImageUrl(e.id);
+      title = e.name;
+      sub = e.subtitle;
+      focus = 'assault';
+    } else if (assaultStep === 1) {
+      const m = ASSAULT_MAPS.find((x) => x.id === selectedMap) ?? ASSAULT_MAPS[0];
+      img = planetImageUrl(m.id);
+      title = m.name;
+      sub = m.subtitle;
+      focus = m.id;
+    } else if (assaultStep === 2) {
+      const e = ASSAULT_ERAS.find((x) => x.id === selectedEra) ?? ASSAULT_ERAS[0];
+      const ships = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction).map((s) => s.name).join(' / ');
+      img = factionImageUrl(selectedEra, selectedFaction);
+      title = selectedFaction === 'alliance' ? e.allianceName : e.empireName;
+      sub = ships;
+      focus = selectedMap;
     } else {
-      const s = NONNAH_REBEL_SHIPS.find((x) => x.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
+      const s = ASSAULT_SHIPS.find((x) => x.era === selectedEra && x.faction === selectedFaction && x.variant === selectedShip)
+        ?? ASSAULT_SHIPS.find((x) => x.era === selectedEra && x.faction === selectedFaction);
       if (s) {
         img = shipImageUrl(s.variant);
         title = s.name;
         sub = `${s.role} / ${s.stats}`;
       }
-      focus = 'nonnah';
+      focus = selectedMap;
     }
-  } else if (hoverPreview) {
-    img = hoverPreview.img;
-    title = hoverPreview.title;
-    sub = hoverPreview.sub;
-    focus = hoverPreview.focus ?? selectedMap;
-  } else if (assaultStep === 0) {
-    const e = ASSAULT_ERAS.find((x) => x.id === selectedEra) ?? ASSAULT_ERAS[0];
-    img = eraImageUrl(e.id);
-    title = e.name;
-    sub = e.subtitle;
-    focus = 'assault';
-  } else if (assaultStep === 1) {
-    const m = ASSAULT_MAPS.find((x) => x.id === selectedMap) ?? ASSAULT_MAPS[0];
-    img = planetImageUrl(m.id);
-    title = m.name;
-    sub = m.subtitle;
-    focus = m.id;
-  } else if (assaultStep === 2) {
-    const e = ASSAULT_ERAS.find((x) => x.id === selectedEra) ?? ASSAULT_ERAS[0];
-    const ships = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction).map((s) => s.name).join(' / ');
-    img = factionImageUrl(selectedEra, selectedFaction);
-    title = selectedFaction === 'alliance' ? e.allianceName : e.empireName;
-    sub = ships;
-    focus = selectedMap;
-  } else {
-    const s = ASSAULT_SHIPS.find((x) => x.era === selectedEra && x.faction === selectedFaction && x.variant === selectedShip)
-      ?? ASSAULT_SHIPS.find((x) => x.era === selectedEra && x.faction === selectedFaction);
-    if (s) {
-      img = shipImageUrl(s.variant);
-      title = s.name;
-      sub = `${s.role} / ${s.stats}`;
-    }
-    focus = selectedMap;
   }
 
   // Hide small circular planet badge when the large right-side theater preview stage is open
@@ -455,6 +509,15 @@ const syncNonnahChrome = () => {
   updateAssaultPreview();
 };
 
+const syncPodraceChrome = () => {
+  const podMeta = getPodracerSpec(selectedPodracer);
+  const padHints = isControllerActive();
+  podraceCrumb.textContent = `TATOOINE / BOONTA EVE CLASSIC / ${podMeta.shortPilot}`;
+  podraceBackBtn.textContent = padHints ? 'Back [B]' : 'Back';
+  podraceLaunchBtn.textContent = padHints ? 'Race [A]' : 'Race';
+  updateAssaultPreview();
+};
+
 function syncGamepadChrome() {
   const padHints = isControllerActive();
   allBackBtns.forEach((b) => { b.textContent = padHints ? 'Back [B]' : 'Back'; });
@@ -468,6 +531,7 @@ function syncGamepadChrome() {
   }
   if (currentView === 'assault') syncAssaultWizardChrome();
   if (currentView === 'nonnah') syncNonnahChrome();
+  if (currentView === 'podrace') syncPodraceChrome();
 }
 
 const renderAssaultEras = () => {
@@ -658,9 +722,56 @@ const renderNonnahShips = () => {
   });
 };
 
+const renderPodracers = () => {
+  if (!PODRACER_ROSTER.some((p) => p.id === selectedPodracer) && PODRACER_ROSTER.length) {
+    selectedPodracer = PODRACER_ROSTER[0].id;
+  }
+  podraceCards.innerHTML = PODRACER_ROSTER.map((p) => {
+    const img = podImageUrl(p.id);
+    return `
+    <button class="saCard ${p.id === selectedPodracer ? 'active' : ''}" data-podracer="${p.id}">
+      <img class="saCardImg" src="${img}" alt="${p.pilotName}" loading="eager" />
+      <div class="saCardTitle">${p.pilotName}</div>
+      <div class="saCardSub">${p.craftName}</div>
+    </button>
+  `;
+  }).join('');
+  podraceCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
+  podraceCards.querySelectorAll<HTMLButtonElement>('[data-podracer]').forEach((b) => {
+    const opt = PODRACER_ROSTER.find((p) => p.id === b.dataset.podracer);
+    b.addEventListener('mouseenter', () => {
+      if (!opt) return;
+      hoverPreview = {
+        img: podImageUrl(opt.id),
+        title: `${opt.pilotName} - ${opt.craftName}`,
+        sub: opt.role,
+        focus: 'tatooine',
+        podSpec: opt,
+      };
+      updateAssaultPreview();
+    });
+    b.addEventListener('mouseleave', () => {
+      hoverPreview = null;
+      updateAssaultPreview();
+    });
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectedPodracer = b.dataset.podracer as PodracerId;
+      hoverPreview = null;
+      renderPodracers();
+      syncPodraceChrome();
+    });
+    b.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      selectedPodracer = b.dataset.podracer as PodracerId;
+      launchPodrace();
+    });
+  });
+};
+
 const focusForMenuAct = (act?: string): GalaxyFocusId => {
   if (act === 'view:assault') return 'assault';
-  if (act === 'level:podrace') return 'tatooine';
+  if (act === 'view:podrace' || act === 'level:podrace') return 'tatooine';
   if (act === 'view:nonnah' || act === 'level:nonnah') return 'nonnah';
   if (act === 'level:o66_new' || act === 'level:o66_continue') return 'order66';
   if (act === 'level:meridian') return 'meridian';
@@ -672,10 +783,12 @@ renderAssaultMaps();
 renderAssaultFactions();
 renderAssaultShips();
 renderNonnahShips();
+renderPodracers();
 
 const activeContainer = (): HTMLElement =>
   currentView === 'assault' ? assaultSetup :
   currentView === 'nonnah' ? nonnahSetup :
+  currentView === 'podrace' ? podraceSetup :
   currentView === 'options' ? optionsView :
   currentView === 'debug' ? debugView : menuBody;
 
@@ -724,6 +837,11 @@ const scrollActiveNonnahCardIntoView = () => {
   activeCard?.scrollIntoView({ block: 'nearest' });
 };
 
+const scrollActivePodraceCardIntoView = () => {
+  const activeCard = podraceCards.querySelector<HTMLElement>('.saCard.active');
+  activeCard?.scrollIntoView({ block: 'nearest' });
+};
+
 const setView = (v: MenuView) => {
   const prevView = currentView;
   currentView = v;
@@ -731,6 +849,7 @@ const setView = (v: MenuView) => {
   menuBody.style.display = v === 'main' ? 'block' : 'none';
   assaultSetup.style.display = v === 'assault' ? 'block' : 'none';
   nonnahSetup.style.display = v === 'nonnah' ? 'block' : 'none';
+  podraceSetup.style.display = v === 'podrace' ? 'block' : 'none';
   optionsView.style.display = v === 'options' ? 'block' : 'none';
   debugView.style.display = v === 'debug' ? 'block' : 'none';
   menuOverlay.classList.add('galaxyBg');
@@ -742,6 +861,10 @@ const setView = (v: MenuView) => {
     renderNonnahShips();
     syncNonnahChrome();
     scrollActiveNonnahCardIntoView();
+  } else if (v === 'podrace') {
+    renderPodracers();
+    syncPodraceChrome();
+    scrollActivePodraceCardIntoView();
   } else {
     updateAssaultPreview();
     if (v !== 'main') galaxyFx.setFocus('none', false);
@@ -751,6 +874,7 @@ const setView = (v: MenuView) => {
     const returnAct =
       prevView === 'assault' ? 'view:assault' :
       prevView === 'nonnah' ? 'view:nonnah' :
+      prevView === 'podrace' ? 'view:podrace' :
       prevView === 'options' ? 'view:options' : 'view:debug';
     const found = visibleMenuBtns().findIndex((b) => b.dataset.act === returnAct);
     if (found >= 0) targetIdx = found;
@@ -1371,6 +1495,30 @@ const dispatchUiNav = (nav: UiNavInput) => {
     return;
   }
 
+  if (currentView === 'podrace') {
+    if (nav.cancel) {
+      setView('main');
+      return;
+    }
+    if (nav.dx !== 0 || nav.dy !== 0) {
+      hoverPreview = null;
+      const cards = Array.from(podraceCards.querySelectorAll<HTMLButtonElement>('[data-podracer]'));
+      if (cards.length) {
+        const cur = Math.max(0, cards.findIndex((b) => b.dataset.podracer === selectedPodracer));
+        const next = navigate2DGrid(cards, cur, nav.dx, nav.dy);
+        selectedPodracer = (cards[next]?.dataset.podracer as PodracerId) ?? selectedPodracer;
+        renderPodracers();
+        syncPodraceChrome();
+        scrollActivePodraceCardIntoView();
+      }
+      return;
+    }
+    if (nav.confirm || nav.start) {
+      launchPodrace();
+    }
+    return;
+  }
+
   if (currentView === 'options' || currentView === 'debug') {
     if (nav.cancel) {
       setView('main');
@@ -1826,6 +1974,19 @@ const launchNonnah = () => {
   );
 };
 
+const launchPodrace = () => {
+  const podMeta = getPodracerSpec(selectedPodracer);
+  setView('main');
+  void launchWithBattlefrontZoom(
+    'tatooine',
+    (g) => {
+      g.startTatooinePodrace(selectedPodracer);
+    },
+    'Tatooine Podrace',
+    `Boonta Eve Classic / ${podMeta.pilotName} (${podMeta.craftName})`,
+  );
+};
+
 saBackBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   if (assaultStep > 0) setAssaultStep(assaultStep - 1);
@@ -1843,6 +2004,14 @@ nonnahBackBtn.addEventListener('click', (e) => {
 nonnahLaunchBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   launchNonnah();
+});
+podraceBackBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setView('main');
+});
+podraceLaunchBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  launchPodrace();
 });
 document.querySelectorAll<HTMLButtonElement>('[data-back="1"]').forEach((b) => {
   b.addEventListener('click', (e) => { e.stopPropagation(); setView('main'); });
@@ -1869,15 +2038,11 @@ const runAction = (act: string) => {
   }
   if (act === 'view:assault') { setView('assault'); return; }
   if (act === 'view:nonnah') { setView('nonnah'); return; }
+  if (act === 'view:podrace') { setView('podrace'); return; }
   if (act === 'view:options') { setView('options'); return; }
   if (act === 'view:debug') { setView('debug'); return; }
   if (act === 'level:podrace') {
-    void launchWithBattlefrontZoom(
-      'tatooine',
-      (g) => g.startTatooinePodrace(),
-      'Tatooine Podrace',
-      'Boonta Eve Classic / 4 Podracers',
-    );
+    launchPodrace();
     return;
   }
   if (act === 'level:nonnah') {
@@ -2238,11 +2403,12 @@ requestAnimationFrame(preMenuTick);
 
 mcReplayBtn.addEventListener('click', () => {
   if (game?.podrace?.active) {
+    const podMeta = getPodracerSpec(selectedPodracer);
     void launchWithBattlefrontZoom(
       'tatooine',
-      (g) => g.startTatooinePodrace(),
+      (g) => g.startTatooinePodrace(selectedPodracer),
       'Tatooine Podrace',
-      'Boonta Eve Classic / 4 Podracers',
+      `Boonta Eve Classic / ${podMeta.pilotName} (${podMeta.craftName})`,
     );
   } else if (game?.nonnah?.active) {
     const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
