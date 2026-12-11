@@ -96,15 +96,21 @@ export class LensFX {
     const ctx = this.ctx;
     const w = this.w, h = this.h;
 
-    // Skip 2D lens droplet/glow compositing completely in ultra-fast Mobile graphics mode
-    if (g.perfTier === 0) {
+    // Skip 2D lens droplet/glow compositing completely in Mobile & Performance graphics modes (removes 2D canvas layer from Android compositor)
+    if (g.perfTier <= 1) {
       this.flares.length = 0;
       this.rainBlend = 0;
       if (this.dirty) {
         ctx.clearRect(0, 0, w, h);
         this.dirty = false;
       }
+      if (this.canvas.style.display !== 'none') {
+        this.canvas.style.display = 'none';
+      }
       return;
+    }
+    if (this.canvas.style.display === 'none') {
+      this.canvas.style.display = 'block';
     }
 
     const minDim = Math.min(w, h);

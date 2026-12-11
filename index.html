@@ -1190,6 +1190,219 @@
         .progTrack { height: 7px; }
       }
       @media (max-width: 520px) { .saCards { grid-template-columns: 1fr; } }
+
+      /* Rogue Squadron 3D Interactive Rebel Hangar Bay HUD Overlay */
+      #hangarOverlay {
+        position: fixed;
+        inset: 0;
+        display: none;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: clamp(14px, 2.8vh, 28px) clamp(16px, 3.2vw, 38px);
+        pointer-events: none;
+        z-index: 9;
+        background:
+          linear-gradient(180deg, rgba(3, 8, 16, 0.72) 0%, rgba(3, 8, 16, 0.0) 24%, rgba(3, 8, 16, 0.0) 64%, rgba(3, 8, 16, 0.86) 100%);
+      }
+      .hgTopRow {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 18px;
+        flex-wrap: wrap;
+      }
+      .hgBriefBox {
+        pointer-events: auto;
+        max-width: min(470px, 56vw);
+        padding: 12px 16px;
+        background: rgba(5, 12, 24, 0.78);
+        border: 1px solid rgba(132, 212, 255, 0.28);
+        border-left: 3px solid #ffb35c;
+        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+      }
+      .hgKicker {
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: .16em;
+        text-transform: uppercase;
+        color: #ffb866;
+      }
+      .hgMissionTitle {
+        margin: 3px 0 5px;
+        font-size: clamp(18px, 2.2vw, 24px);
+        font-weight: 800;
+        letter-spacing: .14em;
+        text-transform: uppercase;
+        color: #ffffff;
+      }
+      .hgBriefText {
+        margin: 0;
+        font-size: 11.5px;
+        line-height: 1.42;
+        color: rgba(212, 232, 252, 0.86);
+      }
+      .hgStagePills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        margin-top: 8px;
+      }
+      .hgStagePill {
+        padding: 3px 7px;
+        font-size: 9.5px;
+        font-weight: 700;
+        letter-spacing: .08em;
+        text-transform: uppercase;
+        background: rgba(255, 164, 72, 0.14);
+        border: 1px solid rgba(255, 174, 88, 0.34);
+        color: #ffd8a6;
+      }
+      .hgStatCard {
+        pointer-events: auto;
+        width: min(350px, 40vw);
+        padding: 12px 16px;
+        background: rgba(5, 12, 24, 0.80);
+        border: 1px solid rgba(132, 212, 255, 0.28);
+        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+      }
+      .hgBayHeader {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .hgBayCode {
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: .16em;
+        text-transform: uppercase;
+        color: #7ce2ff;
+      }
+      .hgRecBadge {
+        padding: 2px 7px;
+        font-size: 9px;
+        font-weight: 800;
+        letter-spacing: .12em;
+        text-transform: uppercase;
+        background: rgba(255, 178, 72, 0.22);
+        border: 1px solid #ffb858;
+        color: #ffe0a3;
+      }
+      .hgShipTitle {
+        margin: 4px 0 2px;
+        font-size: clamp(16px, 1.9vw, 21px);
+        font-weight: 800;
+        letter-spacing: .10em;
+        text-transform: uppercase;
+        color: #ffffff;
+      }
+      .hgShipRole {
+        font-size: 11px;
+        letter-spacing: .08em;
+        text-transform: uppercase;
+        color: rgba(164, 218, 255, 0.88);
+      }
+      .hgShipWeapons {
+        margin-top: 6px;
+        font-size: 11px;
+        color: #ffdca8;
+        font-weight: 600;
+      }
+      .hgShipSummary {
+        margin: 5px 0 9px;
+        font-size: 11px;
+        line-height: 1.38;
+        color: rgba(206, 226, 248, 0.82);
+      }
+      .hgBars {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .hgBottomBar {
+        pointer-events: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+      .hgCarousel {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .hgStepArrow {
+        padding: 8px 13px;
+        border: 1px solid rgba(140, 218, 255, 0.36);
+        background: rgba(8, 18, 34, 0.84);
+        color: #e8f6ff;
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: .12em;
+        text-transform: uppercase;
+        cursor: pointer;
+      }
+      .hgStepArrow:hover {
+        background: rgba(60, 146, 214, 0.42);
+        border-color: #8ee6ff;
+      }
+      .hgBayTabs {
+        display: flex;
+        gap: 5px;
+        flex-wrap: wrap;
+        justify-content: center;
+      }
+      .hgBayTab {
+        padding: 7px 11px;
+        border: 1px solid rgba(140, 212, 255, 0.24);
+        background: rgba(6, 14, 26, 0.78);
+        color: rgba(204, 230, 255, 0.78);
+        font-family: inherit;
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: .09em;
+        text-transform: uppercase;
+        cursor: pointer;
+        transition: background .12s, border-color .12s, color .12s;
+      }
+      .hgBayTab:hover {
+        border-color: rgba(142, 230, 255, 0.65);
+        color: #ffffff;
+      }
+      .hgBayTab.active {
+        background: rgba(255, 170, 72, 0.24);
+        border-color: #ffbe64;
+        color: #ffffff;
+        box-shadow: 0 0 14px rgba(255, 170, 72, 0.28);
+      }
+      .hgActionFooter {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .hgHint {
+        font-size: 10.5px;
+        letter-spacing: .08em;
+        text-transform: uppercase;
+        color: rgba(186, 220, 252, 0.76);
+      }
+      .hgBtnGroup {
+        display: flex;
+        gap: 10px;
+      }
+      @media (max-width: 900px) {
+        #hangarOverlay { padding: 8px 10px; }
+        .hgBriefBox { max-width: 52vw; padding: 7px 10px; }
+        .hgMissionTitle { font-size: 13.5px; margin: 1px 0 2px; }
+        .hgBriefText, .hgStagePills, .hgShipSummary, .hgHint { display: none; }
+        .hgStatCard { width: 42vw; padding: 7px 10px; }
+        .hgShipTitle { font-size: 13px; }
+        .hgBayTab { padding: 5px 7px; font-size: 9px; }
+        .hgStepArrow { padding: 5px 9px; font-size: 9.5px; }
+      }
     </style>
   </head>
   <body>
@@ -1201,7 +1414,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape Order 42</h1>
-          <div class="menuMeta" id="versionBadge">v0.17.0</div>
+          <div class="menuMeta" id="versionBadge">v0.18.0</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -1222,8 +1435,9 @@
           <div class="navGroup">
             <button class="menuBtn primary sel" id="btnResume" data-act="resume" style="display:none">Resume <span class="key">Esc</span></button>
             <button class="menuBtn" id="btnAssaultSwitchShip" data-act="assaultSwitchShip" style="display:none">Change Starfighter <span class="key">Redeploy</span></button>
-            <button class="menuBtn" id="btnAssaultSetup" data-act="view:assault">Starship Assault <span class="key">5 Maps / 2 Eras</span></button>
+            <button class="menuBtn" id="btnAssaultSetup" data-act="view:assault">Starship Assault <span class="key">6 Maps / 2 Eras</span></button>
             <button class="menuBtn" id="btnPodrace" data-act="view:podrace">Tatooine Podrace <span class="key">Boonta Eve</span></button>
+            <button class="menuBtn" id="btnSullust" data-act="level:sullust">Raid on Sullust <span class="key">Rogue M14</span></button>
             <button class="menuBtn" id="btnNonnah" data-act="view:nonnah">The Search for the Nonnah <span class="key">Rogue M3</span></button>
             <button class="menuBtn" id="btnO66Continue" data-act="level:o66_continue" style="display:none">Continue Order 66 <span class="key" id="o66CpLabel">Act 1</span></button>
             <button class="menuBtn" id="btnO66New" data-act="level:o66_new">Order 66 <span class="key">Story</span></button>
@@ -1324,6 +1538,7 @@
             <button class="menuBtn" data-sandbox-only="1" data-act="spawn:ywing">Y-Wing <span class="key">F7</span></button>
             <button class="menuBtn" data-sandbox-only="1" data-act="spawn:tie_bomber">TIE Bomber <span class="key">F8</span></button>
             <button class="menuBtn" data-act="spawn:arc170">ARC-170 <span class="key">F9</span></button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:tridroid">Droid Tri-Fighter</button>
             <button class="menuBtn" data-sandbox-only="1" data-act="tp:temple">Teleport: Jedi Temple</button>
             <button class="menuBtn" data-sandbox-only="1" data-act="tp:skatepark">Teleport: Skatepark</button>
             <button class="menuBtn" data-sandbox-only="1" data-act="tp:circuit">Teleport: Race Circuit</button>
@@ -1372,6 +1587,55 @@
           <div class="saberHilt"></div>
           <div class="saberTsuba"></div>
           <div class="progTrack"><div id="progressFill"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Rogue Squadron 3D Interactive Rebel Alliance Hangar Bay Ship Selection Overlay -->
+    <div id="hangarOverlay">
+      <div class="hgTopRow">
+        <div class="hgBriefBox">
+          <div class="hgKicker">Rogue Squadron / Mission 14 / Sullust</div>
+          <div class="hgMissionTitle">Raid on Sullust</div>
+          <p class="hgBriefText">Moff Seerdon's geothermal capacitor complex inside Sullust's volcanic caldera powers Imperial fleet shields. Fly low through the obsidian lava canyon, collapse the caldera deflector shield, destroy the magma capacitors, and intercept escaping Imperial shuttles.</p>
+          <div class="hgStagePills">
+            <span class="hgStagePill">01 Canyon Radars</span>
+            <span class="hgStagePill">02 6 Shield Transmitters</span>
+            <span class="hgStagePill">03 4 Magma Capacitors</span>
+            <span class="hgStagePill">04 Intercept Shuttles</span>
+          </div>
+        </div>
+
+        <div class="hgStatCard">
+          <div class="hgBayHeader">
+            <span class="hgBayCode" id="hgBayCode">BAY 01 / 07</span>
+            <span class="hgRecBadge" id="hgRecBadge">Recommended</span>
+          </div>
+          <div class="hgShipTitle" id="hgShipTitle">BTL-A4 Y-Wing</div>
+          <div class="hgShipRole" id="hgShipRole">Heavy Assault Bomber</div>
+          <div class="hgShipWeapons" id="hgShipWeapons">Twin Heavy Cannons / Proton Torpedoes</div>
+          <p class="hgShipSummary" id="hgShipSummary"></p>
+          <div class="hgBars">
+            <div class="saStatRow"><span>Speed</span><div class="saStatBar"><i id="hgBarSpeed"></i></div><b id="hgValSpeed">58</b></div>
+            <div class="saStatRow"><span>Agility</span><div class="saStatBar"><i id="hgBarAgility"></i></div><b id="hgValAgility">56</b></div>
+            <div class="saStatRow"><span>Armor</span><div class="saStatBar"><i id="hgBarArmor"></i></div><b id="hgValArmor">92</b></div>
+            <div class="saStatRow"><span>Firepower</span><div class="saStatBar"><i id="hgBarPower"></i></div><b id="hgValPower">94</b></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hgBottomBar">
+        <div class="hgCarousel">
+          <button type="button" class="hgStepArrow" id="hgPrevBtn">Prev</button>
+          <div class="hgBayTabs" id="hgBayTabs"></div>
+          <button type="button" class="hgStepArrow" id="hgNextBtn">Next</button>
+        </div>
+        <div class="hgActionFooter">
+          <div class="hgHint" id="hgHint">Left / Right cycle hangar bays | Drag mouse or Right Stick to inspect | Enter launch | Esc Main Menu</div>
+          <div class="hgBtnGroup">
+            <button type="button" class="actionBtn" id="hgBackBtn">Main Menu</button>
+            <button type="button" class="actionBtn solid" id="hgLaunchBtn">Launch Sortie</button>
+          </div>
         </div>
       </div>
     </div>
@@ -1538,7 +1802,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.17.0';
+          s.src = './dist/assets/game.js?v=0.18.0';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

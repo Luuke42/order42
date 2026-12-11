@@ -14,12 +14,14 @@ export type GalaxyFocusId =
   | 'order66'
   | 'meridian'
   | 'nonnah'
+  | 'sullust'
   | 'tatooine'
   | 'coruscant'
   | 'hoth'
   | 'scarif'
   | 'kamino'
-  | 'death_star';
+  | 'death_star'
+  | 'cloud_city';
 
 interface SectorNode {
   id: string;
@@ -133,9 +135,31 @@ const NODES: Record<string, SectorNode> = {
     color: '#ffbf5e',
     planetAsset: 'assets/maps/tatooine.jpg',
   },
+  cloud_city: {
+    id: 'cloud_city',
+    label: 'BESPIN',
+    sub: 'CLOUD CITY / TIBANNA',
+    x: 0.56,
+    y: 0.77,
+    r: 0.14,
+    armAngle: -0.22,
+    color: '#ffb85c',
+    planetAsset: 'assets/maps/cloud_city.jpg',
+  },
+  sullust: {
+    id: 'sullust',
+    label: 'SULLUST',
+    sub: 'RAID ON SULLUST / ROGUE M14',
+    x: 0.51,
+    y: 0.68,
+    r: 0.14,
+    armAngle: -0.08,
+    color: '#ff7a38',
+    planetAsset: 'assets/maps/sullust.jpg',
+  },
 };
 
-const ASSAULT_IDS = ['coruscant', 'death_star', 'kamino', 'scarif', 'hoth'] as const;
+const ASSAULT_IDS = ['coruscant', 'death_star', 'kamino', 'scarif', 'hoth', 'cloud_city'] as const;
 
 function hexToRgba(hex: string, alpha: number): string {
   const n = parseInt(hex.replace('#', ''), 16);
@@ -331,7 +355,8 @@ export class GalaxyHighlighter {
       ctx.lineDashOffset = -this.time * 24 * dpr;
       const routes: [string, string][] = [
         ['coruscant', 'death_star'],
-        ['coruscant', 'hoth'],
+        ['coruscant', 'cloud_city'],
+        ['cloud_city', 'hoth'],
         ['coruscant', 'scarif'],
         ['death_star', 'kamino'],
         ['kamino', 'scarif'],

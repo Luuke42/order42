@@ -84,29 +84,29 @@ for (let r = 1; r < CAPE_ROWS; r++) {
 
 let sharedKasaTex: THREE.Texture | null = null;
 let sharedCloakTex: THREE.Texture | null = null;
-let sharedCloakMat: THREE.MeshToonMaterial | null = null;
-let sharedHaoriYokeMat: THREE.MeshToonMaterial | null = null;
-let sharedScarfMat: THREE.MeshToonMaterial | null = null;
-let sharedScarfFoldMat: THREE.MeshToonMaterial | null = null;
+let sharedCloakMat: THREE.MeshStandardMaterial | null = null;
+let sharedHaoriYokeMat: THREE.MeshStandardMaterial | null = null;
+let sharedScarfMat: THREE.MeshStandardMaterial | null = null;
+let sharedScarfFoldMat: THREE.MeshStandardMaterial | null = null;
 
 let sharedKimonoTex: THREE.Texture | null = null;
-let sharedKimonoMat: THREE.MeshToonMaterial | null = null;
-let sharedInnerJubanMat: THREE.MeshToonMaterial | null = null;
-let sharedInnerShadowMat: THREE.MeshToonMaterial | null = null;
-let sharedLapelTrimMat: THREE.MeshToonMaterial | null = null;
-let sharedHaoriEdgeMat: THREE.MeshToonMaterial | null = null;
-let sharedObiMat: THREE.MeshToonMaterial | null = null;
-let sharedObiFoldMat: THREE.MeshToonMaterial | null = null;
-let sharedTassetClothMat: THREE.MeshToonMaterial | null = null;
-let sharedClaspSteelMat: THREE.MeshToonMaterial | null = null;
+let sharedKimonoMat: THREE.MeshStandardMaterial | null = null;
+let sharedInnerJubanMat: THREE.MeshStandardMaterial | null = null;
+let sharedInnerShadowMat: THREE.MeshStandardMaterial | null = null;
+let sharedLapelTrimMat: THREE.MeshStandardMaterial | null = null;
+let sharedHaoriEdgeMat: THREE.MeshStandardMaterial | null = null;
+let sharedObiMat: THREE.MeshStandardMaterial | null = null;
+let sharedObiFoldMat: THREE.MeshStandardMaterial | null = null;
+let sharedTassetClothMat: THREE.MeshStandardMaterial | null = null;
+let sharedClaspSteelMat: THREE.MeshStandardMaterial | null = null;
 
-let sharedSodePlateMat: THREE.MeshToonMaterial | null = null;
-let sharedKotePlateMat: THREE.MeshToonMaterial | null = null;
-let sharedSuneatePlateMat: THREE.MeshToonMaterial | null = null;
-let sharedArmorRidgeMat: THREE.MeshToonMaterial | null = null;
-let sharedArmorSubMat: THREE.MeshToonMaterial | null = null;
-let sharedArmorBackMat: THREE.MeshToonMaterial | null = null;
-let sharedLacingMat: THREE.MeshToonMaterial | null = null;
+let sharedSodePlateMat: THREE.MeshStandardMaterial | null = null;
+let sharedKotePlateMat: THREE.MeshStandardMaterial | null = null;
+let sharedSuneatePlateMat: THREE.MeshStandardMaterial | null = null;
+let sharedArmorRidgeMat: THREE.MeshStandardMaterial | null = null;
+let sharedArmorSubMat: THREE.MeshStandardMaterial | null = null;
+let sharedArmorBackMat: THREE.MeshStandardMaterial | null = null;
+let sharedLacingMat: THREE.MeshStandardMaterial | null = null;
 
 function hash2D(x: number, y: number): number {
   let n = (x * 374761393 + y * 668265263) | 0;
@@ -384,9 +384,10 @@ function getCloakTexture(): THREE.Texture {
 
 function getCloakMaterials() {
   if (!sharedCloakMat) {
-    const mat = new THREE.MeshToonMaterial({
+    const mat = new THREE.MeshStandardMaterial({
       map: getCloakTexture(),
-      gradientMap: toonGradient(),
+      roughness: 0.86,
+      metalness: 0.04,
       side: THREE.DoubleSide,
       alphaTest: 0.45,
     });
@@ -510,9 +511,10 @@ function getKimonoTexture(): THREE.Texture {
 
 function getKimonoMaterials() {
   if (!sharedKimonoMat) {
-    sharedKimonoMat = new THREE.MeshToonMaterial({
+    sharedKimonoMat = new THREE.MeshStandardMaterial({
       map: getKimonoTexture(),
-      gradientMap: toonGradient(),
+      roughness: 0.82,
+      metalness: 0.05,
     });
   }
   if (!sharedInnerJubanMat) {
@@ -1360,9 +1362,10 @@ export function buildSamuraiJediHelmet(
   const eyeGlowMat = new THREE.MeshBasicMaterial({ color: eyeColor });
   const eyeCoreMat = new THREE.MeshBasicMaterial({ color: 0xe4fdff });
 
-  const kasaMat = new THREE.MeshToonMaterial({
+  const kasaMat = new THREE.MeshStandardMaterial({
     map: getKasaTexture(),
-    gradientMap: toonGradient(),
+    roughness: 0.78,
+    metalness: 0.04,
   });
   const kasaRimMat = toonMat(0x483924);
   const kasaDarkWoodMat = toonMat(0x35291a);

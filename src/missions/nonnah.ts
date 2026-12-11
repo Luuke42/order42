@@ -870,9 +870,9 @@ export class NonnahMission {
     ];
     for (const [nm, off] of wmSpecs) {
       const wg = new THREE.Group();
-      const built = this.game.isMobileGraphics
-        ? buildRogueLiteFighterMesh('starfighter')
-        : buildFotgFighterMesh('starfighter');
+      const built =
+        buildFotgFighterMesh('starfighter', true) ??
+        buildRogueLiteFighterMesh('starfighter');
       if (built) {
         built.model.scale.setScalar(0.86);
         wg.add(built.model);
@@ -1364,9 +1364,9 @@ export class NonnahMission {
       eye.position.set(0, 0.5, 2.4);
       g.add(eye);
     } else if (kind === 'tie_fighter' || kind === 'tie_interceptor' || kind === 'tie_bomber') {
-      const built = this.game.isMobileGraphics
-        ? buildRogueLiteFighterMesh(kind)
-        : buildFotgFighterMesh(kind);
+      const built =
+        buildFotgFighterMesh(kind, true) ??
+        buildRogueLiteFighterMesh(kind);
       if (built) {
         built.model.scale.setScalar(0.92);
         g.add(built.model);
@@ -1917,6 +1917,11 @@ export class NonnahMission {
         }
       } else if (e.kind === 'atst') {
         // Agile Imperial AT-ST Scout Walker wading IN the Chorax lagoon shallows & firing twin chin blasters!
+        if (this.game.isMobileGraphics) {
+          e.group.visible = e.pos.distanceToSquared(playerPos) <= 520 * 520;
+        } else if (!e.group.visible) {
+          e.group.visible = true;
+        }
         const dx = this.nonnahPos.x - e.pos.x;
         const dz = this.nonnahPos.z - e.pos.z;
         const horizDist = Math.hypot(dx, dz) || 1;

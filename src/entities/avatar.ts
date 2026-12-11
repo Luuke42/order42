@@ -87,9 +87,12 @@ export class Avatar {
       const m = o as THREE.SkinnedMesh;
       if (m.isSkinnedMesh) {
         const recolor = (mat: THREE.Material) => {
-          return new THREE.MeshToonMaterial({
-            color: /joint/i.test(mat.name) ? colors.joints : colors.main,
-            gradientMap: toonGradient(),
+          const isJoint = /joint/i.test(mat.name);
+          return new THREE.MeshStandardMaterial({
+            color: isJoint ? colors.joints : colors.main,
+            roughness: isJoint ? 0.56 : 0.34,
+            metalness: isJoint ? 0.22 : 0.14,
+            envMapIntensity: 1.05,
           });
         };
         m.material = Array.isArray(m.material) ? m.material.map(recolor) : recolor(m.material);

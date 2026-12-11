@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ShipVariant } from '../vehicles/ship';
 import type { BuiltShipMesh, FoilPivot } from './shipMeshes';
 
@@ -24,7 +25,9 @@ export type FotgModelKey =
   | 'eta2_anakin'
   | 'eta2_obiwan'
   | 'vulture'
+  | 'tridroid'
   | 'firespray'
+  | 'cloud_car'
   | 'isd'
   | 'interdictor'
   | 'homeone'
@@ -66,7 +69,9 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   eta2_anakin: 'eta2_anakin.glb',
   eta2_obiwan: 'eta2_obiwan.glb',
   vulture: 'vulture.glb',
+  tridroid: 'tridroid.glb',
   firespray: 'firespray.glb',
+  cloud_car: 'cloud_car.glb',
   isd: 'isd.glb',
   interdictor: 'interdictor.glb',
   homeone: 'homeone.glb',
@@ -102,20 +107,21 @@ const COCKPIT_FILES: Partial<Record<ShipVariant, string>> = {
   uwing: 'uwing.glb',
   bwing: 'bwing.glb',
   ewing: 'ewing.glb',
-  yt1300: 'ywing.glb',
+  yt1300: 'falcon.glb',
   arc170: 'arc170.glb',
   vwing: 'vwing.glb',
   z95: 'z95.glb',
   n1: 'n1.glb',
-  delta7: 'awing.glb',
-  eta2_anakin: 'vwing.glb',
-  eta2_obiwan: 'vwing.glb',
+  delta7: 'delta7.glb',
+  eta2_anakin: 'eta2_anakin.glb',
+  eta2_obiwan: 'eta2_obiwan.glb',
   tie_fighter: 'tie_interceptor.glb',
   tie_interceptor: 'tie_interceptor.glb',
   tie_bomber: 'tie_bomber.glb',
   tie_phantom: 'tie_phantom.glb',
   lambda: 'lambda.glb',
   firespray: 'firespray.glb',
+  cloud_car: 'cloud_car.glb',
 };
 
 let _flareTex: THREE.CanvasTexture | null = null;
@@ -127,8 +133,8 @@ function getEngineFlareTex(): THREE.CanvasTexture {
   const ctx = c.getContext('2d')!;
   const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
   g.addColorStop(0, 'rgba(255,255,255,1)');
-  g.addColorStop(0.22, 'rgba(255,235,245,0.92)');
-  g.addColorStop(0.55, 'rgba(130,210,255,0.34)');
+  g.addColorStop(0.20, 'rgba(255,245,252,0.95)');
+  g.addColorStop(0.50, 'rgba(180,220,255,0.38)');
   g.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 64, 64);
@@ -136,6 +142,441 @@ function getEngineFlareTex(): THREE.CanvasTexture {
   t.colorSpace = THREE.SRGBColorSpace;
   _flareTex = t;
   return t;
+}
+
+let _turbineDiscTex: THREE.CanvasTexture | null = null;
+/** Battlefront-style segmented Star Wars fusial turbine core disc (searing white plasma hub + 16 radial stator vanes). */
+function getTurbineCoreTex(): THREE.CanvasTexture {
+  if (_turbineDiscTex) return _turbineDiscTex;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 128, 128);
+
+  // Outer segmented plasma stator ring (white center handled separately by tHub so outer ring stays richly saturated!)
+  const rg = ctx.createRadialGradient(64, 64, 14, 64, 64, 62);
+  rg.addColorStop(0.0, 'rgba(255,255,255,0.45)');
+  rg.addColorStop(0.32, 'rgba(255,255,255,1.0)');
+  rg.addColorStop(0.74, 'rgba(255,255,255,0.96)');
+  rg.addColorStop(0.90, 'rgba(255,255,255,0.42)');
+  rg.addColorStop(1.0, 'rgba(0,0,0,0)');
+  ctx.fillStyle = rg;
+  ctx.fillRect(0, 0, 128, 128);
+
+  // Carve 16 crisp radial turbine stator vane notches between r=22..56 (iconic Battlefront X-Wing / ARC-170 nozzle pattern!)
+  ctx.save();
+  ctx.translate(64, 64);
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.strokeStyle = 'rgba(0,0,0,0.82)';
+  ctx.lineWidth = 3.0;
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * 21, Math.sin(a) * 21);
+    ctx.lineTo(Math.cos(a) * 56, Math.sin(a) * 56);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.arc(0, 0, 22.0, 0, Math.PI * 2);
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+  ctx.restore();
+
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  _turbineDiscTex = t;
+  return t;
+}
+
+let _plumeFadeTex: THREE.CanvasTexture | null = null;
+/** Smooth longitudinal nozzle-to-tip alpha fade texture so engine exhaust wakes never look like hard triangle cones. */
+function getPlumeFadeTex(): THREE.CanvasTexture {
+  if (_plumeFadeTex) return _plumeFadeTex;
+  const c = document.createElement('canvas');
+  c.width = 32;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 32, 128);
+  // Three.js ConeGeometry maps uv.y = 0 at open base (nozzle) -> canvas y = 128, and uv.y = 1 at tip -> canvas y = 0
+  const lg = ctx.createLinearGradient(0, 128, 0, 0);
+  lg.addColorStop(0.0, 'rgba(255,255,255,0.92)');
+  lg.addColorStop(0.22, 'rgba(255,255,255,0.52)');
+  lg.addColorStop(0.55, 'rgba(255,255,255,0.16)');
+  lg.addColorStop(0.85, 'rgba(255,255,255,0.03)');
+  lg.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+  ctx.fillStyle = lg;
+  ctx.fillRect(0, 0, 32, 128);
+  const t = new THREE.CanvasTexture(c);
+  _plumeFadeTex = t;
+  return t;
+}
+
+// ============================================================================
+// Frostbite / Battlefront 2015 Tiled Aztec Hull Micro-Detail & Mobile Lambert Tier
+// ============================================================================
+
+let _aztecDetailTex: THREE.DataTexture | null = null;
+const _aztecDetailStrength = { value: 0.0 };
+const _origMeshMaterials = new WeakMap<THREE.Mesh, THREE.Material | THREE.Material[]>();
+const _mobilePhongMap = new WeakMap<THREE.MeshStandardMaterial, THREE.MeshPhongMaterial>();
+const _phongToStdMap = new WeakMap<THREE.MeshPhongMaterial, THREE.MeshStandardMaterial>();
+const _capAztecScaleMap = new WeakMap<THREE.MeshStandardMaterial, number>();
+const _aztecHookedMats = new WeakSet<THREE.Material>();
+const _skipTierObjects = new WeakSet<THREE.Object3D>();
+const _skipTierMaterials = new WeakSet<THREE.Material>();
+const _downscaledTextures = new WeakSet<THREE.Texture>();
+
+function isMaterialTierEligible(mt: THREE.Material | null | undefined): mt is THREE.MeshStandardMaterial {
+  if (!mt || typeof mt !== 'object' || !(mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) return false;
+  if (_skipTierMaterials.has(mt)) return false;
+  return true;
+}
+
+/**
+ * Seamless 512x512 procedural Star Wars Aztec armor-plate & micro-greeble detail map:
+ * - R: Aztec plate reflectance/roughness variation (alternating matte weathered plates & glinting alloy tiles)
+ * - G: Beveled armor panel seam & rivet cavity occlusion (0.35 in deep panel seams -> 1.0 on plate faces)
+ * - B/A: Reserved micro-grain
+ */
+function getAztecDetailTexture(): THREE.DataTexture {
+  if (_aztecDetailTex) return _aztecDetailTex;
+  const N = 512;
+  const data = new Uint8Array(N * N * 4);
+
+  const hash2 = (ix: number, iy: number, seed: number): number => {
+    const x = ((ix % N) + N) % N;
+    const y = ((iy % N) + N) % N;
+    let h = (x * 374761393 + y * 668265263 + seed * 1442695041) | 0;
+    h = ((h ^ (h >>> 13)) * 1274126177) | 0;
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+  };
+
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      // Tier 1: Macro rectangular Star Wars hull armor plates (16x16 grid with staggered row offsets)
+      const row1 = (y >> 5) & 15;
+      const xShift1 = (x + (row1 & 1) * 16) & (N - 1);
+      const col1 = (xShift1 >> 5) & 15;
+      const h1 = hash2(col1, row1, 11);
+      const lx1 = xShift1 & 31;
+      const ly1 = y & 31;
+      const seam1 = lx1 === 0 || ly1 === 0 || lx1 === 31 || ly1 === 31;
+
+      // Tier 2: Sub-divided Aztec L/T greeble sub-plates inside ~62% of macro plates (32x32 / 64x64)
+      const subSplit = h1 > 0.36;
+      const subShift = subSplit && h1 > 0.68 ? 8 : 0;
+      const xShift2 = (x + subShift) & (N - 1);
+      const col2 = (xShift2 >> 4) & 31;
+      const row2 = (y >> 4) & 31;
+      const h2 = hash2(col2, row2, 37);
+      const lx2 = xShift2 & 15;
+      const ly2 = y & 15;
+      const seam2 = subSplit && (lx2 === 0 || ly2 === 0);
+
+      // Tier 3: Fine technical access hatches & micro-rivet trenches inside ~35% of sub-plates
+      const fineSplit = h2 > 0.64;
+      const col3 = (x >> 3) & 63;
+      const row3 = (y >> 3) & 63;
+      const h3 = hash2(col3, row3, 73);
+      const lx3 = x & 7;
+      const ly3 = y & 7;
+      const seam3 = fineSplit && (lx3 === 0 || ly3 === 0);
+
+      // Subtle brushed durasteel micro-grain
+      const grain = hash2(x, y, 109) * 0.04 - 0.02;
+
+      // Full-range ILM studio-model hull plate tones (bright alloy plates, mid battleship grey, weathered slate, and recessed vent bays)
+      const recessedBay = subSplit && h2 < 0.16 && lx2 >= 2 && lx2 <= 13 && ly2 >= 2 && ly2 <= 13;
+      let plateTone =
+        0.66 +
+        (h1 - 0.5) * 0.44 +
+        (subSplit ? (h2 - 0.5) * 0.30 : 0) +
+        (fineSplit ? (h3 - 0.5) * 0.18 : 0) +
+        grain;
+      if (recessedBay) plateTone -= 0.24;
+      plateTone = Math.max(0.22, Math.min(1.0, plateTone));
+
+      // Beveled ILM armor panel seams & recessed technical vents (2-px beveled profile survives trilinear mipmapping cleanly!)
+      let cavity = 1.0;
+      if (seam1) cavity = 0.50;
+      else if (lx1 === 1 || ly1 === 1 || lx1 === 30 || ly1 === 30) cavity = 0.82;
+      else if (seam2) cavity = 0.64;
+      else if (subSplit && (lx2 === 1 || ly2 === 1)) cavity = 0.88;
+      else if (seam3) cavity = 0.76;
+
+      if (recessedBay && (lx2 === 2 || lx2 === 13 || ly2 === 2 || ly2 === 13)) {
+        cavity = Math.min(cavity, 0.56);
+      } else if (!seam1 && (lx1 === 3 || lx1 === 28) && (ly1 === 3 || ly1 === 28) && h1 > 0.48) {
+        cavity = Math.min(cavity, 0.68);
+      }
+
+      const idx = (y * N + x) * 4;
+      data[idx] = Math.round(plateTone * 255);
+      data[idx + 1] = Math.round(cavity * 255);
+      data[idx + 2] = Math.round((0.5 + grain * 4) * 255);
+      data[idx + 3] = 255;
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 8;
+  tex.needsUpdate = true;
+  _aztecDetailTex = tex;
+  return tex;
+}
+
+/** Attach Frostbite-style object-space triplanar Aztec hull micro-detail to a PBR MeshStandardMaterial. */
+export function attachAztecDetailShader(sm: THREE.MeshStandardMaterial, objTileFreq: number): void {
+  if (!isMaterialTierEligible(sm) || sm.transparent || sm.blending === THREE.AdditiveBlending || _aztecHookedMats.has(sm)) return;
+  _aztecHookedMats.add(sm);
+  const scaleVal = { value: objTileFreq };
+
+  const scaleKey = objTileFreq.toFixed(4);
+  sm.customProgramCacheKey = () => `eo42-aztec-pbr-v2-${scaleKey}`;
+  sm.onBeforeCompile = (shader) => {
+    shader.uniforms.uAztecTex = { value: getAztecDetailTexture() };
+    shader.uniforms.uAztecScale = scaleVal;
+    shader.uniforms.uAztecStrength = _aztecDetailStrength;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vAztecObjPos;
+        varying vec3 vAztecObjNorm;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vAztecObjPos = position;
+        vAztecObjNorm = normal;`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uAztecTex;
+        uniform float uAztecScale;
+        uniform float uAztecStrength;
+        varying vec3 vAztecObjPos;
+        varying vec3 vAztecObjNorm;
+
+        vec2 sampleAztecTri(vec3 pIn, vec3 n) {
+          // Elongate plates longitudinally along the capital ship hull wedge (fore-to-aft Z) like ILM Star Destroyer plating
+          vec3 p = vec3(pIn.x * 1.18, pIn.y * 1.05, pIn.z * 0.64);
+          vec3 w = pow(abs(normalize(n + vec3(1e-5))), vec3(4.0));
+          w /= max(w.x + w.y + w.z, 1e-4);
+          vec2 tx = texture2D(uAztecTex, p.zy).rg;
+          vec2 ty = texture2D(uAztecTex, p.xz).rg;
+          vec2 tz = texture2D(uAztecTex, p.xy).rg;
+          return tx * w.x + ty * w.y + tz * w.z;
+        }`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        float azDistFade = uAztecStrength * (1.0 - smoothstep(340.0, 1050.0, length(vViewPosition)));
+        vec2 azSample = vec2(0.66, 1.0);
+        if (azDistFade > 0.005) {
+          azSample = sampleAztecTri(vAztecObjPos * uAztecScale, vAztecObjNorm);
+          float azAlbedoMod = mix(1.0, (0.72 + azSample.r * 0.42) * mix(0.58, 1.0, azSample.g), azDistFade * 0.82);
+          diffuseColor.rgb *= azAlbedoMod;
+        }`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        if (azDistFade > 0.005) {
+          float plateRoughDelta = (0.88 - azSample.r) * 0.36 + (1.0 - azSample.g) * 0.14;
+          roughnessFactor = clamp(roughnessFactor + plateRoughDelta * azDistFade, 0.12, 0.92);
+        }`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        if (azDistFade > 0.005) {
+          float azH = azSample.g * 0.72 + azSample.r * 0.28;
+          vec3 dPdx = dFdx(vViewPosition);
+          vec3 dPdy = dFdy(vViewPosition);
+          float dHdx = clamp(dFdx(azH), -0.09, 0.09);
+          float dHdy = clamp(dFdy(azH), -0.09, 0.09);
+          vec3 r1 = cross(dPdy, normal);
+          vec3 r2 = cross(normal, dPdx);
+          float det = dot(dPdx, r1);
+          vec3 surfGrad = sign(det) * (dHdx * r1 + dHdy * r2);
+          normal = normalize(abs(det) * normal - surfGrad * (0.10 * azDistFade));
+        }`,
+      );
+  };
+  sm.needsUpdate = true;
+}
+
+function getOrCreateMobilePhong(sm: THREE.MeshStandardMaterial): THREE.MeshPhongMaterial {
+  const existing = _mobilePhongMap.get(sm);
+  if (existing) return existing;
+  const rough = Math.max(0.06, Math.min(0.96, sm.roughness ?? 0.5));
+  const metal = Math.max(0.0, Math.min(1.0, sm.metalness ?? 0.3));
+  const shininess = Math.round(16 + (1 - rough) * 82);
+  const specColor = new THREE.Color(0x3a4a5c).lerp(sm.color, metal * 0.65).multiplyScalar(0.52 + (1 - rough) * 0.58);
+  const pm = new THREE.MeshPhongMaterial({
+    color: sm.color.clone(),
+    map: sm.map ?? null,
+    normalMap: sm.normalMap ?? null,
+    normalScale: sm.normalScale ? sm.normalScale.clone() : new THREE.Vector2(1, 1),
+    bumpMap: sm.bumpMap ?? null,
+    bumpScale: sm.bumpScale ?? 1,
+    specular: specColor,
+    shininess,
+    emissive: sm.emissive.clone(),
+    emissiveMap: sm.emissiveMap ?? null,
+    emissiveIntensity: sm.emissiveIntensity,
+    transparent: sm.transparent,
+    opacity: sm.opacity,
+    blending: sm.blending,
+    alphaTest: sm.alphaTest,
+    side: sm.side,
+    vertexColors: sm.vertexColors,
+    depthWrite: sm.depthWrite,
+  });
+  const capAzScale = _capAztecScaleMap.get(sm);
+  if (capAzScale && !sm.transparent && sm.blending !== THREE.AdditiveBlending) {
+    const scaleUniform = { value: capAzScale };
+    const mobKey = capAzScale.toFixed(4);
+    pm.customProgramCacheKey = () => `eo42-mob-aztec-phong-v2-${mobKey}`;
+    pm.onBeforeCompile = (shader) => {
+      shader.uniforms.uAztecTex = { value: getAztecDetailTexture() };
+      shader.uniforms.uAztecScale = scaleUniform;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform float uAztecScale;
+          varying vec2 vMobAzUv;`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          vMobAzUv = vec2(position.x * 1.15 + position.y * 0.52, position.z * 0.62 + position.y * 0.31) * uAztecScale;`,
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform sampler2D uAztecTex;
+          varying vec2 vMobAzUv;`,
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+          vec2 mobAz = texture2D(uAztecTex, vMobAzUv).rg;
+          float mobAzFade = 1.0 - smoothstep(340.0, 1020.0, length(vViewPosition));
+          float mobAzMod = mix(1.0, (0.72 + mobAz.r * 0.42) * mix(0.58, 1.0, mobAz.g), mobAzFade * 0.85);
+          diffuseColor.rgb *= mobAzMod;`,
+        )
+        .replace(
+          '#include <specularmap_fragment>',
+          `#include <specularmap_fragment>
+          specularStrength *= mix(1.0, (0.55 + mobAz.r * 0.75) * mobAz.g, mobAzFade * 0.82);`,
+        );
+    };
+  }
+  _mobilePhongMap.set(sm, pm);
+  _phongToStdMap.set(pm, sm);
+  return pm;
+}
+
+/**
+ * Switch scene & cached FotG materials between:
+ * - 'mobile': Fast Blinn-Phong specular shading (gleaming solar canopy & hull highlights at ~10% of GGX PBR cost on Galaxy A16)
+ * - 'standard': Clean PBR MeshStandardMaterial
+ * - 'quality': Battlefront 2015 Photorealistic PBR + Tiled Aztec Hull Micro-Detail & Beveled Seam Normals
+ */
+export function syncSceneMaterialTier(
+  sceneRoot: THREE.Object3D | null | undefined,
+  tier: 'mobile' | 'standard' | 'quality',
+): void {
+  _aztecDetailStrength.value = tier === 'quality' ? 1.0 : 0.0;
+
+  const resolveCanonical = (mt: THREE.Material): THREE.Material => {
+    const std = _phongToStdMap.get(mt as THREE.MeshPhongMaterial);
+    return std ?? mt;
+  };
+
+  const processRoot = (root: THREE.Object3D | null | undefined) => {
+    if (!root) return;
+    root.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const m = obj as THREE.Mesh;
+      if (_skipTierObjects.has(m)) return;
+
+      let orig = _origMeshMaterials.get(m);
+      if (!orig) {
+        const cur = m.material;
+        if (!cur) return;
+        if (Array.isArray(cur)) {
+          const canon = cur.map(resolveCanonical);
+          if (!canon.some((mt) => isMaterialTierEligible(mt))) return;
+          orig = canon;
+        } else {
+          const canon = resolveCanonical(cur);
+          if (!isMaterialTierEligible(canon)) return;
+          orig = canon;
+        }
+        _origMeshMaterials.set(m, orig);
+      }
+
+      if (tier === 'mobile') {
+        if (Array.isArray(orig)) {
+          m.material = orig.map((mt) => (isMaterialTierEligible(mt) ? getOrCreateMobilePhong(mt) : mt));
+        } else if (isMaterialTierEligible(orig)) {
+          m.material = getOrCreateMobilePhong(orig);
+        }
+      } else {
+        m.material = orig;
+      }
+    });
+  };
+
+  for (const k of Object.keys(cache) as FotgModelKey[]) processRoot(cache[k]);
+  processRoot(sceneRoot);
+}
+
+/** Downscale huge 2K/4K GLB textures on 4 GB phones while keeping trilinear mipmaps + 2x anisotropy for crisp hull markings. */
+function downscaleMobileTexture(tex: THREE.Texture | null | undefined, maxDim: number): void {
+  if (!tex || _downscaledTextures.has(tex)) return;
+  _downscaledTextures.add(tex);
+  const img = tex.image as { width?: number; height?: number; close?: () => void } | null | undefined;
+  if (!img || typeof img.width !== 'number' || typeof img.height !== 'number') return;
+  const w = img.width;
+  const h = img.height;
+  if (w <= maxDim && h <= maxDim) return;
+  const scale = maxDim / Math.max(w, h);
+  // Snap to even dimensions for clean hardware mipmap pyramid generation
+  const nw = Math.max(16, Math.round((w * scale) / 2) * 2);
+  const nh = Math.max(16, Math.round((h * scale) / 2) * 2);
+  try {
+    const c = document.createElement('canvas');
+    c.width = nw;
+    c.height = nh;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(img as CanvasImageSource, 0, 0, nw, nh);
+    if (typeof img.close === 'function') {
+      try { img.close(); } catch {}
+    }
+    tex.image = c;
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.anisotropy = 2;
+    tex.needsUpdate = true;
+  } catch {}
 }
 
 export function isFotgLoaded(): boolean {
@@ -146,8 +587,168 @@ export function getCoruscantSkyboxTexture(): THREE.Texture | null {
   return coruscantTex;
 }
 
-/** Preload all Fate of the Galaxy PBR GLB models & Coruscant skybox texture in parallel. */
-export async function loadFotgAssets(baseUrl: string, onProgress?: (ratio: number) => void): Promise<void> {
+/**
+ * Splits topologically disconnected left/right wing sub-components out of a single merged FotG `hull` Mesh
+ * at asset load time into real named `WingLeft` and `WingRight` sibling Meshes pivoted at their exact hinge drums.
+ */
+function splitConnectedWingSubmeshes(
+  root: THREE.Object3D,
+  classifyComp: (minX: number, maxX: number) => 'left' | 'right' | 'hull',
+  leftPivot: THREE.Vector3,
+  rightPivot: THREE.Vector3,
+): void {
+  let hullMesh: THREE.Mesh | null = null;
+  root.traverse((obj) => {
+    if (!hullMesh && (obj as THREE.Mesh).isMesh) {
+      hullMesh = obj as THREE.Mesh;
+    }
+  });
+  if (!hullMesh) return;
+  const hm = hullMesh as THREE.Mesh;
+  const srcGeo = hm.geometry;
+  const posAttr = srcGeo.attributes.position;
+  if (!posAttr || posAttr.count < 3) return;
+
+  const vCount = posAttr.count;
+  const idxAttr = srcGeo.index;
+  const triVertCount = idxAttr ? idxAttr.count : vCount;
+
+  // Union-find across triangles and welded 2 mm spatial positions
+  const parent = new Int32Array(vCount);
+  for (let i = 0; i < vCount; i++) parent[i] = i;
+  const find = (x: number): number => {
+    let cur = x;
+    while (parent[cur] !== cur) {
+      parent[cur] = parent[parent[cur]];
+      cur = parent[cur];
+    }
+    return cur;
+  };
+  const union = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[ra] = rb;
+  };
+
+  const posWelder = new Map<string, number>();
+  for (let i = 0; i < vCount; i++) {
+    const k = `${Math.round(posAttr.getX(i) * 500)},${Math.round(posAttr.getY(i) * 500)},${Math.round(posAttr.getZ(i) * 500)}`;
+    const prev = posWelder.get(k);
+    if (prev !== undefined) union(i, prev);
+    else posWelder.set(k, i);
+  };
+
+  for (let t = 0; t + 2 < triVertCount; t += 3) {
+    const i0 = idxAttr ? idxAttr.getX(t) : t;
+    const i1 = idxAttr ? idxAttr.getX(t + 1) : t + 1;
+    const i2 = idxAttr ? idxAttr.getX(t + 2) : t + 2;
+    union(i0, i1);
+    union(i1, i2);
+  }
+
+  const compBounds = new Map<number, { minX: number; maxX: number }>();
+  for (let i = 0; i < vCount; i++) {
+    const r = find(i);
+    const x = posAttr.getX(i);
+    let b = compBounds.get(r);
+    if (!b) {
+      b = { minX: x, maxX: x };
+      compBounds.set(r, b);
+    } else {
+      if (x < b.minX) b.minX = x;
+      if (x > b.maxX) b.maxX = x;
+    }
+  }
+
+  const compRole = new Map<number, 'left' | 'right' | 'hull'>();
+  for (const [r, b] of compBounds.entries()) {
+    compRole.set(r, classifyComp(b.minX, b.maxX));
+  }
+
+  const hullTris: number[] = [];
+  const leftTris: number[] = [];
+  const rightTris: number[] = [];
+  for (let t = 0; t + 2 < triVertCount; t += 3) {
+    const i0 = idxAttr ? idxAttr.getX(t) : t;
+    const i1 = idxAttr ? idxAttr.getX(t + 1) : t + 1;
+    const i2 = idxAttr ? idxAttr.getX(t + 2) : t + 2;
+    const role = compRole.get(find(i0)) ?? 'hull';
+    if (role === 'left') leftTris.push(i0, i1, i2);
+    else if (role === 'right') rightTris.push(i0, i1, i2);
+    else hullTris.push(i0, i1, i2);
+  }
+
+  if (leftTris.length === 0 || rightTris.length === 0) return;
+
+  const buildSubGeo = (tris: number[], pivotOffset: THREE.Vector3): THREE.BufferGeometry => {
+    const remap = new Int32Array(vCount).fill(-1);
+    const usedOld: number[] = [];
+    const newIdxArr: number[] = new Array(tris.length);
+    for (let i = 0; i < tris.length; i++) {
+      const oldVi = tris[i];
+      let nvi = remap[oldVi];
+      if (nvi < 0) {
+        nvi = usedOld.length;
+        remap[oldVi] = nvi;
+        usedOld.push(oldVi);
+      }
+      newIdxArr[i] = nvi;
+    }
+
+    const out = new THREE.BufferGeometry();
+    const outCount = usedOld.length;
+    for (const [name, attr] of Object.entries(srcGeo.attributes)) {
+      const itemSize = attr.itemSize;
+      const arr = new Float32Array(outCount * itemSize);
+      const isPos = name === 'position';
+      for (let i = 0; i < outCount; i++) {
+        const ovi = usedOld[i];
+        const base = i * itemSize;
+        arr[base] = attr.getX(ovi) - (isPos ? pivotOffset.x : 0);
+        if (itemSize >= 2) arr[base + 1] = attr.getY(ovi) - (isPos ? pivotOffset.y : 0);
+        if (itemSize >= 3) arr[base + 2] = attr.getZ(ovi) - (isPos ? pivotOffset.z : 0);
+        if (itemSize >= 4) arr[base + 3] = attr.getW(ovi);
+      }
+      out.setAttribute(name, new THREE.BufferAttribute(arr, itemSize));
+    }
+
+    const indexBuf = outCount > 65535 ? new Uint32Array(newIdxArr) : new Uint16Array(newIdxArr);
+    out.setIndex(new THREE.BufferAttribute(indexBuf, 1));
+    out.computeBoundingBox();
+    out.computeBoundingSphere();
+    return out;
+  };
+
+  const parentObj = hm.parent ?? root;
+  const zeroOff = new THREE.Vector3(0, 0, 0);
+  hm.geometry = buildSubGeo(hullTris, zeroOff);
+
+  const wingLeft = new THREE.Mesh(buildSubGeo(leftTris, leftPivot), hm.material);
+  wingLeft.name = 'WingLeft';
+  wingLeft.position.copy(hm.position).add(leftPivot);
+  wingLeft.quaternion.copy(hm.quaternion);
+  wingLeft.scale.copy(hm.scale);
+  wingLeft.castShadow = hm.castShadow;
+  wingLeft.receiveShadow = hm.receiveShadow;
+
+  const wingRight = new THREE.Mesh(buildSubGeo(rightTris, rightPivot), hm.material);
+  wingRight.name = 'WingRight';
+  wingRight.position.copy(hm.position).add(rightPivot);
+  wingRight.quaternion.copy(hm.quaternion);
+  wingRight.scale.copy(hm.scale);
+  wingRight.castShadow = hm.castShadow;
+  wingRight.receiveShadow = hm.receiveShadow;
+
+  parentObj.add(wingLeft, wingRight);
+  srcGeo.dispose();
+}
+
+/** Preload all Fate of the Galaxy PBR GLB models & Coruscant skybox texture (concurrency-throttled & VRAM-capped on mobile). */
+export async function loadFotgAssets(
+  baseUrl: string,
+  onProgress?: (ratio: number) => void,
+  isMobileDevice = false,
+): Promise<void> {
   fotgBaseUrl = baseUrl;
   const loader = new GLTFLoader();
   const texLoader = new THREE.TextureLoader();
@@ -159,22 +760,50 @@ export async function loadFotgAssets(baseUrl: string, onProgress?: (ratio: numbe
     onProgress?.(done / total);
   };
 
-  const tasks: Promise<void>[] = keys.map(async (key) => {
+  const loadSingleKey = async (key: FotgModelKey) => {
     try {
       const gltf = await loader.loadAsync(`${baseUrl}${MODEL_FILES[key]}`);
       const root = gltf.scene;
+      if (key === 'uwing') {
+        // Split UT-60D U-Wing port/starboard variable-geometry strike foils around their circular shoulder pivot drums
+        splitConnectedWingSubmeshes(
+          root,
+          (minX, maxX) => (maxX > 2.60 ? 'left' : minX < -2.60 ? 'right' : 'hull'),
+          new THREE.Vector3(1.55, 0.151, -0.34),
+          new THREE.Vector3(-1.55, 0.151, -0.34),
+        );
+      } else if (key === 'bwing') {
+        // Split A/SF-01 B-Wing port/starboard S-foils & wingtip laser pods around their cylindrical fuselage hinge drums
+        splitConnectedWingSubmeshes(
+          root,
+          (minX, maxX) => (maxX > 2.50 ? 'left' : minX < -2.50 ? 'right' : 'hull'),
+          new THREE.Vector3(0.76, -1.228, 0.0),
+          new THREE.Vector3(-0.76, -1.228, 0.0),
+        );
+      }
       const isCap = key === 'isd' || key === 'interdictor' || key === 'homeone' || key === 'mc40' || key === 'venator' || key === 'dreadnaught' || key === 'nebulonb' || key === 'arquitens' || key === 'gr75' || key === 'shield_gate';
+      const isWalker = key === 'atat' || key === 'atst';
       const isTunnel = key === 'hyperspace_tunnel';
+
+      // Calibrate object-space Aztec hull armor plate frequency automatically from model dimensions
+      const bbox = new THREE.Box3().setFromObject(root);
+      const bSize = new THREE.Vector3();
+      bbox.getSize(bSize);
+      const maxSpan = Math.max(1, bSize.x, bSize.y, bSize.z);
+      const aztecFreq = isCap ? (26.0 / maxSpan) : isWalker ? (9.5 / maxSpan) : (5.5 / maxSpan);
+
       root.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const m = obj as THREE.Mesh;
           m.castShadow = !isTunnel;
           m.receiveShadow = !isTunnel;
+          if (isTunnel) _skipTierObjects.add(m);
           const mats = Array.isArray(m.material) ? m.material : [m.material];
           for (const mat of mats) {
             if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
               const sm = mat as THREE.MeshStandardMaterial;
               if (isTunnel) {
+                _skipTierMaterials.add(sm);
                 sm.transparent = true;
                 sm.opacity = 0.82;
                 sm.blending = THREE.AdditiveBlending;
@@ -187,10 +816,29 @@ export async function loadFotgAssets(baseUrl: string, onProgress?: (ratio: numbe
                   sm.map.wrapT = THREE.RepeatWrapping;
                 }
               } else {
-                sm.envMapIntensity = isCap ? 1.15 : 1.5;
+                if (isMobileDevice) {
+                  downscaleMobileTexture(sm.map, isCap ? 768 : 512);
+                  downscaleMobileTexture(sm.emissiveMap, 384);
+                  downscaleMobileTexture(sm.normalMap, isCap ? 512 : 256);
+                  downscaleMobileTexture(sm.roughnessMap, 256);
+                  downscaleMobileTexture(sm.metalnessMap, 256);
+                }
+                sm.envMapIntensity = isCap ? 1.08 : key === 'tridroid' ? 1.55 : 1.38;
+                if (key === 'tridroid' && sm.map && !sm.normalMap && !sm.bumpMap) {
+                  sm.bumpMap = sm.map;
+                  sm.bumpScale = 0.016;
+                }
                 if (sm.emissiveMap) {
                   sm.emissive.setHex(0xffffff);
-                  sm.emissiveIntensity = isCap ? 2.1 : 1.75;
+                  sm.emissiveIntensity = isCap ? 2.25 : key === 'tridroid' ? 2.25 : 1.85;
+                }
+                // Apply tiled ILM Aztec hull micro-detail strictly to massive Capital Ships so starfighters keep smooth painted metal wings
+                if (isCap) {
+                  const capTileScale = 11.5 / maxSpan;
+                  _capAztecScaleMap.set(sm, capTileScale);
+                  if (!isMobileDevice) {
+                    attachAztecDetailShader(sm, capTileScale);
+                  }
                 }
               }
               sm.needsUpdate = true;
@@ -204,21 +852,32 @@ export async function loadFotgAssets(baseUrl: string, onProgress?: (ratio: numbe
     } finally {
       bump();
     }
-  });
+  };
 
-  tasks.push(
-    texLoader
-      .loadAsync(`${baseUrl}bp_coruscant.webp`)
-      .then((t) => {
-        t.colorSpace = THREE.SRGBColorSpace;
-        t.anisotropy = 4;
-        coruscantTex = t;
-      })
-      .catch((e) => console.warn('FotG Coruscant texture fallback:', e))
-      .finally(bump),
-  );
+  const skyPromise = texLoader
+    .loadAsync(`${baseUrl}bp_coruscant.webp`)
+    .then((t) => {
+      t.colorSpace = THREE.SRGBColorSpace;
+      if (isMobileDevice) downscaleMobileTexture(t, 512);
+      else t.anisotropy = 4;
+      coruscantTex = t;
+    })
+    .catch((e) => console.warn('FotG Coruscant texture fallback:', e))
+    .finally(bump);
 
-  await Promise.all(tasks);
+  if (isMobileDevice) {
+    // Concurrency-4 worker queue prevents 4 GB RAM allocation spikes during startup on Android phones
+    let cursor = 0;
+    const workers = Array.from({ length: 4 }, async () => {
+      while (cursor < keys.length) {
+        const k = keys[cursor++];
+        await loadSingleKey(k);
+      }
+    });
+    await Promise.all([...workers, skyPromise]);
+  } else {
+    await Promise.all([...keys.map(loadSingleKey), skyPromise]);
+  }
   loaded = true;
 }
 
@@ -234,7 +893,7 @@ export function applyFotgTextureAnisotropy(aniso: number): void {
   const target = Math.max(1, Math.round(aniso));
   const seen = new Set<THREE.Texture>();
   const touchTex = (t: THREE.Texture | null | undefined) => {
-    if (!t || seen.has(t)) return;
+    if (!t || typeof t !== 'object' || !(t as THREE.Texture).isTexture || seen.has(t)) return;
     seen.add(t);
     if (t.anisotropy !== target) {
       t.anisotropy = target;
@@ -265,11 +924,126 @@ export function applyFotgTextureAnisotropy(aniso: number): void {
   for (const k of Object.keys(cockpitCache) as ShipVariant[]) scanRoot(cockpitCache[k]);
 }
 
+let _cisDroidVisorTex: THREE.CanvasTexture | null = null;
+function getCisDroidVisorTex(): THREE.CanvasTexture {
+  if (_cisDroidVisorTex) return _cisDroidVisorTex;
+  const W = 512;
+  const H = 320;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, W, H);
+
+  // Armored peripheral CIS photoreceptor optic vignette
+  const vg = ctx.createRadialGradient(W * 0.5, H * 0.5, H * 0.34, W * 0.5, H * 0.5, W * 0.56);
+  vg.addColorStop(0.0, 'rgba(0,0,0,0.0)');
+  vg.addColorStop(0.68, 'rgba(24,4,4,0.06)');
+  vg.addColorStop(0.88, 'rgba(18,3,4,0.48)');
+  vg.addColorStop(1.0, 'rgba(6,2,3,0.88)');
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle crimson CIS droid neural rangefinder arcs & telemetry ticks
+  ctx.strokeStyle = 'rgba(255, 56, 38, 0.34)';
+  ctx.lineWidth = 1.6;
+  for (const s of [-1, 1]) {
+    ctx.beginPath();
+    ctx.arc(W * 0.5, H * 0.5, 118, s > 0 ? -0.44 : Math.PI - 0.44, s > 0 ? 0.44 : Math.PI + 0.44);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(W * 0.5 + s * 134, H * 0.5 - 48);
+    ctx.lineTo(W * 0.5 + s * 148, H * 0.5 - 48);
+    ctx.moveTo(W * 0.5 + s * 138, H * 0.5);
+    ctx.lineTo(W * 0.5 + s * 156, H * 0.5);
+    ctx.moveTo(W * 0.5 + s * 134, H * 0.5 + 48);
+    ctx.lineTo(W * 0.5 + s * 148, H * 0.5 + 48);
+    ctx.stroke();
+  }
+
+  // Top & bottom crimson photoreceptor bezel framing bars
+  ctx.strokeStyle = 'rgba(255, 44, 28, 0.45)';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(76, 22);
+  ctx.lineTo(192, 22);
+  ctx.lineTo(208, 34);
+  ctx.moveTo(W - 76, 22);
+  ctx.lineTo(W - 192, 22);
+  ctx.lineTo(W - 208, 34);
+  ctx.stroke();
+
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  _cisDroidVisorTex = t;
+  return t;
+}
+
+function buildCisDroidOpticCockpit(variant: 'tridroid' | 'vulture'): THREE.Group | null {
+  const hull = cloneFotgModel(variant);
+  if (!hull) return null;
+  const root = new THREE.Group();
+  // Anchor camera eye (0,0,0) directly at the droid brain's central red photoreceptor lens
+  // looking forward (+Z) past the real 3D nose cannon & outer curved claw arms
+  if (variant === 'tridroid') {
+    hull.position.set(0, -0.34, -1.98);
+  } else {
+    hull.position.set(0, -0.36, -1.52);
+  }
+  hull.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const m = obj as THREE.Mesh;
+      m.castShadow = false;
+      m.receiveShadow = false;
+      m.frustumCulled = false;
+    }
+  });
+  root.add(hull);
+
+  // Curved translucent CIS crimson photoreceptor visor overlay in front of the optic eye (+Z forward)
+  const visorGeo = new THREE.PlaneGeometry(1.36, 0.84, 12, 1);
+  const pos = visorGeo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    // Curve visor gently around the eye and face -Z back toward the pilot camera at (0,0,0)
+    pos.setZ(i, -x * x * 0.16);
+  }
+  visorGeo.rotateY(Math.PI);
+  visorGeo.computeVertexNormals();
+  const visorMat = new THREE.MeshBasicMaterial({
+    map: getCisDroidVisorTex(),
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+    depthTest: false,
+  });
+  const visorMesh = new THREE.Mesh(visorGeo, visorMat);
+  visorMesh.position.set(0, 0, 0.52);
+  visorMesh.renderOrder = 12;
+  visorMesh.frustumCulled = false;
+  root.add(visorMesh);
+
+  const opticGlow = new THREE.PointLight(0xff4428, 0.28, 3.8, 0);
+  opticGlow.position.set(0, 0.12, 0.35);
+  root.add(opticGlow);
+  return root;
+}
+
 /**
  * Lazily load and clone an authentic Fate of the Galaxy 3D first-person cockpit GLB
- * centered directly on the pilot's EYE point (0, 0, 0). Returns null for droid fighters (Vulture).
+ * centered directly on the pilot's EYE point (0, 0, 0), or CIS photoreceptor visor for droid fighters.
  */
 export async function loadFotgCockpit(variant: ShipVariant): Promise<THREE.Group | null> {
+  if (variant === 'tridroid' || variant === 'vulture') {
+    const cachedDroid = cockpitCache[variant];
+    if (cachedDroid) return cachedDroid.clone(true);
+    const builtDroid = buildCisDroidOpticCockpit(variant);
+    if (builtDroid) {
+      cockpitCache[variant] = builtDroid;
+      return builtDroid.clone(true);
+    }
+    return null;
+  }
   const file = COCKPIT_FILES[variant];
   if (!file) return null;
   const existing = cockpitCache[variant];
@@ -307,11 +1081,11 @@ export async function loadFotgCockpit(variant: ShipVariant): Promise<THREE.Group
             }
           }
         });
-        // Subtle interior instrument console illumination so gauges & struts read clearly in deep space
-        const dashLight = new THREE.PointLight(0x98dcff, 1.85, 5.5);
-        dashLight.position.set(0, 0.22, 0.45);
-        const rimLight = new THREE.PointLight(0xdce8ff, 0.95, 5.0);
-        rimLight.position.set(0, 0.48, -0.35);
+        // Smooth decay=0 interior instrument fill so gauges & struts read clearly without 1/r^2 HDR specular hotspots
+        const dashLight = new THREE.PointLight(0xa8dcff, 0.36, 4.5, 0);
+        dashLight.position.set(0, 0.18, -0.08);
+        const rimLight = new THREE.PointLight(0xdce8ff, 0.24, 4.5, 0);
+        rimLight.position.set(0, 0.25, -0.35);
         root.add(dashLight, rimLight);
         cockpitCache[variant] = root;
         return root;
@@ -331,7 +1105,7 @@ export async function loadFotgCockpit(variant: ShipVariant): Promise<THREE.Group
  * using millimeter-exact POF FUEL thruster nozzle coordinates and proper S-foil wing folding
  * (X-Wing & ARC-170 models start in open attack pose, so openAngle = 0 and closedAngle folds flat!).
  */
-export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null {
+export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false): BuiltShipMesh | null {
   if (!(variant in MODEL_FILES)) return null;
   const model = cloneFotgModel(variant as FotgModelKey);
   if (!model) return null;
@@ -342,27 +1116,37 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
   if (gearObj) gearObj.visible = false;
 
   const isTie = variant === 'tie_fighter' || variant === 'tie_interceptor' || variant === 'tie_bomber' || variant === 'tie_phantom';
-  const isVulture = variant === 'vulture';
+  const isVulture = variant === 'vulture' || variant === 'tridroid';
+  const isArc170 = variant === 'arc170';
   const isJediHero = variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan';
-  const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'firespray' || variant === 'n1' || variant === 'uwing' || variant === 'yt1300' || variant === 'lambda' || variant === 'ewing' || isJediHero;
-  const baseGlowHex = isTie ? 0x62ff96 : isVulture ? 0xff7038 : isBlueIon ? 0x5ae0ff : 0xff6e9a;
-  const boostGlowHex = isTie ? 0xd8ffe6 : 0xffffff;
-  const plumeOuterHex = isTie ? 0x3cff80 : isVulture ? 0xff4c24 : isBlueIon ? 0x3ec8ff : 0xff5a8a;
-  const plumeCoreHex = 0xfff6ff;
+  const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'firespray' || variant === 'n1' || variant === 'uwing' || variant === 'yt1300' || variant === 'lambda' || variant === 'ewing' || variant === 'cloud_car' || isJediHero;
+  // Authentic Battlefront turbine palette:
+  // - TIE Twin Ion Engine ports = recessed ruby-red ion pinpoints (Ref Image 3 & films!)
+  // - ARC-170 = blazing crimson-red segmented stator turbines (Ref Image 1)
+  // - X-Wing / A-Wing / B-Wing = electric magenta-pink segmented stator turbines (Ref Image 2)
+  const baseGlowHex = isTie ? 0xff2a1e : isVulture ? 0xff6228 : isArc170 ? 0xff1c28 : isBlueIon ? 0x3ad8ff : 0xff2290;
+  const boostGlowHex = isTie ? 0xffb8a0 : isArc170 ? 0xffa8b0 : isBlueIon ? 0xd8f6ff : 0xffb8e4;
+  const plumeOuterHex = isTie ? 0xff1c14 : isVulture ? 0xff441c : isArc170 ? 0xff101c : isBlueIon ? 0x26c2ff : 0xff1682;
+  const plumeCoreHex = isArc170 ? 0xffdce0 : isBlueIon ? 0xebfaff : 0xffe0f4;
 
+  const plumeFade = getPlumeFadeTex();
   const plumeOuterMat = new THREE.MeshBasicMaterial({
     color: plumeOuterHex,
+    alphaMap: plumeFade,
     transparent: true,
-    opacity: 0.65,
+    opacity: 0.36,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+    side: THREE.DoubleSide,
   });
   const plumeCoreMat = new THREE.MeshBasicMaterial({
     color: plumeCoreHex,
+    alphaMap: plumeFade,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.54,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+    side: THREE.DoubleSide,
   });
 
   const engines: THREE.Mesh[] = [];
@@ -374,35 +1158,89 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
     map: getEngineFlareTex(),
     color: baseGlowHex,
     transparent: true,
-    opacity: 0.85,
+    opacity: isTie ? 0.58 : 0.70,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
 
+  const turbineDiscMat = new THREE.MeshBasicMaterial({
+    map: getTurbineCoreTex(),
+    color: new THREE.Color(baseGlowHex).multiplyScalar(1.75),
+    transparent: true,
+    opacity: 0.98,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const turbineHubMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(0xffffff).multiplyScalar(2.3),
+    transparent: true,
+    opacity: 0.96,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  const pendingMobileNozzles: {
+    parent: THREE.Object3D;
+    x: number;
+    y: number;
+    z: number;
+    effR: number;
+    effLen: number;
+  }[] = [];
+
   const makePlume = (parent: THREE.Object3D, x: number, y: number, z: number, r = 0.24, len = 2.6) => {
+    const effR = isTie ? r * 0.72 : r;
+    const effLen = Math.max(0.20, len * (isTie ? 0.14 : 0.28));
+
+    if (mobileAiLite) {
+      pendingMobileNozzles.push({ parent, x, y, z, effR, effLen });
+      return;
+    }
+
     const glow = new THREE.Mesh(
-      new THREE.SphereGeometry(r * 0.92, 10, 8),
-      new THREE.MeshBasicMaterial({ color: baseGlowHex }),
+      new THREE.SphereGeometry(effR * 0.62, 10, 8),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(baseGlowHex).multiplyScalar(1.45) }),
     );
-    glow.position.set(x, y, z);
+    glow.castShadow = false;
+    glow.receiveShadow = false;
+    glow.position.set(x, y, z + effR * 0.15);
     parent.add(glow);
     engines.push(glow);
 
     const pGroup = new THREE.Group();
-    pGroup.position.set(x, y, z - 0.1);
+    pGroup.position.set(x, y, z - 0.03);
+
+    // Segmented Battlefront circular turbine stator ring + blazing white-hot plasma hub recessed inside the engine bell!
+    const tDisc = new THREE.Mesh(new THREE.CircleGeometry(effR * 1.14, 20).rotateY(Math.PI), turbineDiscMat);
+    tDisc.castShadow = false;
+    tDisc.receiveShadow = false;
+    tDisc.position.z = 0.02;
+    const tHub = new THREE.Mesh(new THREE.CircleGeometry(effR * 0.42, 14).rotateY(Math.PI), turbineHubMat);
+    tHub.castShadow = false;
+    tHub.receiveShadow = false;
+    tHub.position.z = 0.01;
+
+    // Compact, longitudinally alpha-faded plasma heat wake (never blocks the 16-vane turbine ring or forms sharp solid cones!)
     const outer = new THREE.Mesh(
-      new THREE.ConeGeometry(r * 1.12, len, 10, 1, true).rotateX(-Math.PI / 2),
+      new THREE.ConeGeometry(effR * 0.92, effLen, 12, 1, true).rotateX(-Math.PI / 2),
       plumeOuterMat,
     );
-    outer.position.z = -len * 0.5;
+    outer.castShadow = false;
+    outer.receiveShadow = false;
+    outer.position.z = -effLen * 0.5;
     const core = new THREE.Mesh(
-      new THREE.ConeGeometry(r * 0.52, len * 0.66, 8, 1, true).rotateX(-Math.PI / 2),
+      new THREE.ConeGeometry(effR * 0.40, effLen * 0.62, 10, 1, true).rotateX(-Math.PI / 2),
       plumeCoreMat,
     );
-    core.position.z = -len * 0.33;
+    core.castShadow = false;
+    core.receiveShadow = false;
+    core.position.z = -effLen * 0.31;
     const sp = new THREE.Sprite(flareMat);
-    sp.scale.set(r * 6.8, r * 6.8, 1);
-    pGroup.add(outer, core, sp);
+    const spSz = effR * (isTie ? 3.2 : 4.4);
+    sp.scale.set(spSz, spSz, 1);
+    pGroup.add(tDisc, tHub, outer, core, sp);
     parent.add(pGroup);
     plumes.push(pGroup);
   };
@@ -412,6 +1250,7 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
   const makeFlash = (parent: THREE.Object3D, x: number, y: number, z: number) => {
     const grp = new THREE.Group();
     grp.position.set(x, y, z);
+    if (mobileAiLite) return grp;
     const fl = new THREE.Mesh(
       flashGeo,
       new THREE.MeshBasicMaterial({
@@ -645,6 +1484,24 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'uwing') {
     gearHeight = 1.8;
+    // UT-60D U-Wing variable-geometry strike foils: wide swept combat configuration (openAngle = 0),
+    // sweeping forward around vertical Y axis into the sleek parallel forward-pointing "U" during boost/hyperspace!
+    for (const ws of [{ name: 'WingLeft', side: 1 }, { name: 'WingRight', side: -1 }] as const) {
+      const node = model.getObjectByName(ws.name);
+      if (node) {
+        const piv = wrapWingPivot(node);
+        const contrailObj = new THREE.Object3D();
+        contrailObj.position.set(ws.side * 9.1, 0.0, -7.6);
+        piv.add(contrailObj);
+        foilPivots.push({
+          group: piv,
+          axis: 'y',
+          openAngle: 0,
+          closedAngle: -ws.side * 2.20,
+          contrailObj,
+        });
+      }
+    }
     // Exact POF FUEL coordinates for u-wing.pof (quad Incom 4J.7 fusial thrust engines)
     makePlume(root, -1.99, 0.61, -3.02, 0.27, 3.2);
     makePlume(root, 1.99, 0.61, -3.02, 0.27, 3.2);
@@ -655,18 +1512,49 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'bwing') {
     gearHeight = 2.8;
+    // A/SF-01 B-Wing S-foils: cross-foil "+" attack pose (openAngle = 0), folding 90 deg downward
+    // flush alongside the lower main vertical airfoil blade "|" during boost/hyperspace!
+    muzzleOffsets = [
+      new THREE.Vector3(0.0, -7.76, 1.70),
+      new THREE.Vector3(-5.22, 2.33, 3.17),
+      new THREE.Vector3(5.22, 2.33, 3.17),
+    ];
+    contrailOffsets = [new THREE.Vector3(-5.3, 2.33, -2.1), new THREE.Vector3(5.3, 2.33, -2.1)];
+    // Slot 0: fixed ventral heavy laser cannon on lower main blade
+    makeFlash(root, muzzleOffsets[0].x, muzzleOffsets[0].y, muzzleOffsets[0].z);
+    for (const ws of [
+      { name: 'WingRight', side: -1, muzzleIdx: 1 },
+      { name: 'WingLeft', side: 1, muzzleIdx: 2 },
+    ] as const) {
+      const node = model.getObjectByName(ws.name);
+      if (node) {
+        const piv = wrapWingPivot(node);
+        const muzzleObj = new THREE.Object3D();
+        muzzleObj.position.set(ws.side * 4.46, -0.01, 4.16);
+        piv.add(muzzleObj);
+        const contrailObj = new THREE.Object3D();
+        contrailObj.position.set(ws.side * 4.54, -0.01, -1.1);
+        piv.add(contrailObj);
+        makeFlash(piv, ws.side * 4.46, -0.01, 4.16);
+        foilPivots.push({
+          group: piv,
+          axis: 'z',
+          openAngle: 0,
+          closedAngle: -ws.side * 1.54,
+          muzzleObj,
+          muzzleIdx: ws.muzzleIdx,
+          contrailObj,
+        });
+      } else {
+        const m = muzzleOffsets[ws.muzzleIdx];
+        makeFlash(root, m.x, m.y, m.z);
+      }
+    }
     // Exact POF FUEL coordinates for b-wing.pof scaled to len=6.5 (quad Slayn & Korpil engines)
     makePlume(root, -0.51, 3.07, -3.32, 0.34, 3.4);
     makePlume(root, 0.51, 3.07, -3.32, 0.34, 3.4);
     makePlume(root, -0.51, 4.08, -3.32, 0.34, 3.4);
     makePlume(root, 0.51, 4.08, -3.32, 0.34, 3.4);
-    muzzleOffsets = [
-      new THREE.Vector3(0.0, -6.2, 2.2),
-      new THREE.Vector3(-5.1, 1.3, 1.9),
-      new THREE.Vector3(5.1, 1.3, 1.9),
-    ];
-    contrailOffsets = [new THREE.Vector3(-5.3, 1.3, -2.1), new THREE.Vector3(5.3, 1.3, -2.1)];
-    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'vwing') {
     gearHeight = 1.45;
     // Exact POF FUEL coordinates for v-wing.pof: stacked vertical twin ion turbines (0, 0.83, -3.86) & (0, -0.02, -3.86)
@@ -719,8 +1607,10 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
         piv.add(contrailObj);
         foilPivots.push({
           group: piv,
+          axis: 'z',
           openAngle: 0,
-          closedAngle: ws.side * ws.vert * 1.26,
+          // Anhedral-calibrated flush closure: top flaps fold 1.04 rad onto upper sloped wing pocket; bottom flaps tuck 1.44 rad against lower wing pocket!
+          closedAngle: ws.side * ws.vert * (ws.vert > 0 ? 1.04 : 1.44),
           contrailObj,
         });
       }
@@ -743,6 +1633,39 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
     muzzleOffsets = [new THREE.Vector3(-1.8, 0.0, 2.4), new THREE.Vector3(1.8, 0.0, 2.4)];
     contrailOffsets = [new THREE.Vector3(-1.9, 0.0, -2.4), new THREE.Vector3(1.9, 0.0, -2.4)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'tridroid') {
+    gearHeight = 1.35;
+    // Clone Wars CIS Droid Tri-Fighter: exact 3 rear thruster ring centers (r = 0.525 at +90, -150, -30 deg)
+    // + heavy central nose laser cannon & 3 outer curved claw cannons
+    makePlume(root, 0.0, 0.525, -3.32, 0.20, 2.5);
+    makePlume(root, -0.455, -0.262, -3.32, 0.20, 2.5);
+    makePlume(root, 0.455, -0.262, -3.32, 0.20, 2.5);
+    muzzleOffsets = [
+      new THREE.Vector3(0.0, 0.003, 3.41),
+      new THREE.Vector3(0.0, 1.96, 2.10),
+      new THREE.Vector3(-1.72, -1.01, 2.10),
+      new THREE.Vector3(1.72, -1.01, 2.10),
+    ];
+    contrailOffsets = [
+      new THREE.Vector3(0.0, 2.30, -0.45),
+      new THREE.Vector3(-2.02, -1.18, -0.45),
+      new THREE.Vector3(2.02, -1.18, -0.45),
+    ];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'cloud_car') {
+    gearHeight = 1.75;
+    // Bespin Motors Storm IV Twin-Pod Cloud Car: stacked central cyan ion thrusters + twin pod nose blasters
+    makePlume(root, 0.0, -0.58, -0.38, 0.25, 2.7);
+    makePlume(root, 0.0, -0.98, -0.38, 0.25, 2.7);
+    muzzleOffsets = [
+      new THREE.Vector3(-2.82, -0.61, 5.42),
+      new THREE.Vector3(2.82, -0.61, 5.42),
+    ];
+    contrailOffsets = [
+      new THREE.Vector3(-4.02, -0.60, 0.45),
+      new THREE.Vector3(4.02, -0.60, 0.45),
+    ];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else {
     // firespray (scaled to len=7.2 -> half-scale of len=14.5 FUEL coords!)
     gearHeight = 2.6;
@@ -752,6 +1675,119 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
     muzzleOffsets = [new THREE.Vector3(-0.6, -6.2, 2.2), new THREE.Vector3(0.6, -6.2, 2.2)];
     contrailOffsets = [new THREE.Vector3(-6.2, 2.6, -1.6), new THREE.Vector3(6.2, 2.6, -1.6)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  }
+
+  if (mobileAiLite) {
+    // Collapse all static hull/wing submeshes & multi-engine nozzles of AI starfighters into 1 draw call per material
+    root.updateMatrixWorld(true);
+    const invRoot = root.matrixWorld.clone().invert();
+
+    if (pendingMobileNozzles.length > 0) {
+      const worldPt = new THREE.Vector3();
+      const rootPts: { x: number; y: number; z: number; effR: number; effLen: number }[] = [];
+      let zSum = 0;
+      for (const nz of pendingMobileNozzles) {
+        worldPt.set(nz.x, nz.y, nz.z).applyMatrix4(nz.parent.matrixWorld).applyMatrix4(invRoot);
+        rootPts.push({ x: worldPt.x, y: worldPt.y, z: worldPt.z, effR: nz.effR, effLen: nz.effLen });
+        zSum += worldPt.z;
+      }
+      const zRef = zSum / rootPts.length;
+      const discGeos: THREE.BufferGeometry[] = [];
+      const hubGeos: THREE.BufferGeometry[] = [];
+      const coneGeos: THREE.BufferGeometry[] = [];
+      for (const pt of rootPts) {
+        const dg = new THREE.CircleGeometry(pt.effR * 1.15, 16);
+        dg.rotateY(Math.PI);
+        dg.translate(pt.x, pt.y, pt.z + 0.01);
+        discGeos.push(dg);
+
+        const hg = new THREE.CircleGeometry(pt.effR * 0.42, 12);
+        hg.rotateY(Math.PI);
+        hg.translate(pt.x, pt.y, pt.z);
+        hubGeos.push(hg);
+
+        const cg = new THREE.ConeGeometry(pt.effR * 0.90, pt.effLen, 10, 1, true);
+        cg.rotateX(-Math.PI / 2);
+        cg.translate(pt.x, pt.y, pt.z - zRef - pt.effLen * 0.5 - 0.02);
+        coneGeos.push(cg);
+      }
+      const mergedDiscGeo = discGeos.length === 1 ? discGeos[0] : mergeGeometries(discGeos, false);
+      if (discGeos.length > 1) for (const g of discGeos) g.dispose();
+      if (mergedDiscGeo) {
+        const discMesh = new THREE.Mesh(mergedDiscGeo, turbineDiscMat);
+        discMesh.castShadow = false;
+        discMesh.receiveShadow = false;
+        root.add(discMesh);
+        engines.push(discMesh);
+      }
+      const mergedHubGeo = hubGeos.length === 1 ? hubGeos[0] : mergeGeometries(hubGeos, false);
+      if (hubGeos.length > 1) for (const g of hubGeos) g.dispose();
+      if (mergedHubGeo) {
+        const hubMesh = new THREE.Mesh(mergedHubGeo, turbineHubMat);
+        hubMesh.castShadow = false;
+        hubMesh.receiveShadow = false;
+        root.add(hubMesh);
+      }
+      const mergedConeGeo = coneGeos.length === 1 ? coneGeos[0] : mergeGeometries(coneGeos, false);
+      if (coneGeos.length > 1) for (const g of coneGeos) g.dispose();
+      if (mergedConeGeo) {
+        const pGroup = new THREE.Group();
+        pGroup.position.set(0, 0, zRef);
+        const coneMesh = new THREE.Mesh(mergedConeGeo, plumeOuterMat);
+        coneMesh.castShadow = false;
+        coneMesh.receiveShadow = false;
+        pGroup.add(coneMesh);
+        root.add(pGroup);
+        plumes.push(pGroup);
+      }
+    }
+
+    // Merge visible static hull/S-foil submeshes inside `model` by material (collapses 5-7 wing submeshes into 1 draw call!)
+    const invModel = model.matrixWorld.clone().invert();
+    const hullBuckets = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; cast: boolean; recv: boolean }>();
+    const toRemove: THREE.Mesh[] = [];
+    model.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh || !obj.visible) return;
+      const m = obj as THREE.Mesh;
+      if (Array.isArray(m.material) || !m.material || !m.geometry) return;
+      let anc: THREE.Object3D | null = m.parent;
+      while (anc && anc !== model) {
+        if (!anc.visible) return;
+        anc = anc.parent;
+      }
+      const rel = new THREE.Matrix4().multiplyMatrices(invModel, m.matrixWorld);
+      const srcG = m.geometry;
+      const g = srcG.index ? srcG.toNonIndexed() : srcG.clone();
+      g.applyMatrix4(rel);
+      for (const k of Object.keys(g.attributes)) {
+        if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k);
+      }
+      if (!g.attributes.uv) {
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+      }
+      let b = hullBuckets.get(m.material);
+      if (!b) {
+        b = { geos: [], cast: false, recv: false };
+        hullBuckets.set(m.material, b);
+      }
+      b.geos.push(g);
+      if (m.castShadow) b.cast = true;
+      if (m.receiveShadow) b.recv = true;
+      toRemove.push(m);
+    });
+    if (hullBuckets.size > 0 && toRemove.length > hullBuckets.size) {
+      for (const m of toRemove) m.parent?.remove(m);
+      foilPivots.length = 0;
+      for (const [mat, b] of hullBuckets.entries()) {
+        const mg = b.geos.length === 1 ? b.geos[0] : mergeGeometries(b.geos, false);
+        if (b.geos.length > 1) for (const g of b.geos) g.dispose();
+        if (!mg) continue;
+        const mm = new THREE.Mesh(mg, mat);
+        mm.castShadow = false;
+        mm.receiveShadow = b.recv;
+        model.add(mm);
+      }
+    }
   }
 
   return {

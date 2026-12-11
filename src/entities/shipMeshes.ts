@@ -5,6 +5,7 @@ export interface FoilPivot {
   group: THREE.Group;
   openAngle: number;
   closedAngle: number;
+  axis?: 'x' | 'y' | 'z';
   muzzleObj?: THREE.Object3D;
   contrailObj: THREE.Object3D;
   muzzleLocal?: THREE.Vector3;
@@ -428,7 +429,7 @@ function texturedToonMat(
   color: THREE.ColorRepresentation,
   map: THREE.CanvasTexture | null,
   opts: { emissive?: THREE.ColorRepresentation; emissiveIntensity?: number; side?: THREE.Side; transparent?: boolean; opacity?: number } = {},
-): THREE.MeshToonMaterial {
+): THREE.MeshStandardMaterial {
   const m = toonMat(color, opts);
   if (map) m.map = map;
   return m;
@@ -2599,7 +2600,7 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     variant === 'tie_interceptor' ||
     variant === 'tie_bomber' ||
     variant === 'tie_phantom';
-  const isVulture = variant === 'vulture';
+  const isVulture = variant === 'vulture' || variant === 'tridroid';
   const isBlueIon =
     variant === 'ywing' ||
     variant === 'vwing' ||
@@ -2611,7 +2612,8 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     variant === 'uwing' ||
     variant === 'yt1300' ||
     variant === 'lambda' ||
-    variant === 'ewing';
+    variant === 'ewing' ||
+    variant === 'cloud_car';
 
   const baseGlowHex = isTie ? 0x62ff96 : isVulture ? 0xff7038 : isBlueIon ? 0x5ae0ff : 0xff6e9a;
   const boostGlowHex = isTie ? 0xd8ffe6 : 0xffffff;
@@ -2715,6 +2717,18 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     }
     addEngine(-0.35, 0, -1.75, 0.72);
     addEngine(0.35, 0, -1.75, 0.72);
+  } else if (variant === 'tridroid') {
+    const sphere = new THREE.Mesh(new THREE.OctahedronGeometry(0.92, 1), rc.impDark);
+    model.add(sphere);
+    for (let k = 0; k < 3; k++) {
+      const ang = (k / 3) * Math.PI * 2 + Math.PI / 2;
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.45, 4.4), rc.impGrey);
+      arm.position.set(Math.cos(ang) * 1.15, Math.sin(ang) * 1.15, 0.25);
+      arm.rotation.z = ang - Math.PI / 2;
+      model.add(arm);
+    }
+    addEngine(0, 0, -1.85, 0.92);
+    muzzleOffsets = [new THREE.Vector3(0, 0, 2.6)];
   } else if (variant === 'awing' || variant === 'vwing') {
     const wedge = new THREE.Mesh(new THREE.ConeGeometry(1.65, 4.8, 4).rotateX(Math.PI / 2), variant === 'awing' ? rc.rebelIvory : rc.impGrey);
     wedge.scale.set(1.15, 0.42, 1.0);
@@ -2811,6 +2825,23 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     model.add(disc, mandibleL, mandibleR);
     addEngine(-0.9, 0, -2.6, 1.05);
     addEngine(0.9, 0, -2.6, 1.05);
+  } else if (variant === 'cloud_car') {
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.36, 1.45), rc.impGrey);
+    bridge.position.set(0, -0.35, 0.25);
+    const engineHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.42, 1.8, 6).rotateX(Math.PI / 2), rc.impDark);
+    engineHousing.position.set(0, -0.62, 0.25);
+    model.add(bridge, engineHousing);
+    for (const s of [-1, 1]) {
+      const pod = new THREE.Mesh(new THREE.ConeGeometry(0.92, 5.4, 6).rotateX(Math.PI / 2), rc.rebelRed);
+      pod.scale.set(1.0, 0.72, 1.0);
+      pod.position.set(s * 2.35, -0.25, 1.45);
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.46, 1.25), rc.canopy);
+      canopy.position.set(s * 2.15, 0.22, 0.35);
+      model.add(pod, canopy);
+    }
+    addEngine(0, -0.62, -0.65, 0.92);
+    muzzleOffsets = [new THREE.Vector3(-2.35, -0.35, 4.1), new THREE.Vector3(2.35, -0.35, 4.1)];
+    contrailOffsets = [new THREE.Vector3(-3.3, -0.35, 0.3), new THREE.Vector3(3.3, -0.35, 0.3)];
   } else {
     // Classic Rogue Squadron X-Wing / ARC-170 / Z-95 / E-Wing / U-Wing
     const isArc = variant === 'arc170';

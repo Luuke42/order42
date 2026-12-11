@@ -49,9 +49,9 @@ for (let j = 0; j < RADIAL; j++) {
 
 // Shared cached materials & procedural texture
 let sharedDenimTex: THREE.Texture | null = null;
-let sharedDenimMat: THREE.MeshToonMaterial | null = null;
-let sharedBeltMat: THREE.MeshToonMaterial | null = null;
-let sharedBuckleMat: THREE.MeshToonMaterial | null = null;
+let sharedDenimMat: THREE.MeshStandardMaterial | null = null;
+let sharedBeltMat: THREE.MeshStandardMaterial | null = null;
+let sharedBuckleMat: THREE.MeshStandardMaterial | null = null;
 
 function hash2D(x: number, y: number): number {
   let n = (x * 374761393 + y * 668265263) | 0;
@@ -181,22 +181,25 @@ function getDenimTexture(): THREE.Texture {
 
 function getMaterials() {
   if (!sharedDenimMat) {
-    sharedDenimMat = new THREE.MeshToonMaterial({
+    sharedDenimMat = new THREE.MeshStandardMaterial({
       map: getDenimTexture(),
-      gradientMap: toonGradient(),
+      roughness: 0.86,
+      metalness: 0.02,
       side: THREE.DoubleSide,
     });
   }
   if (!sharedBeltMat) {
-    sharedBeltMat = new THREE.MeshToonMaterial({
+    sharedBeltMat = new THREE.MeshStandardMaterial({
       color: 0x3a2518,
-      gradientMap: toonGradient(),
+      roughness: 0.52,
+      metalness: 0.12,
     });
   }
   if (!sharedBuckleMat) {
-    sharedBuckleMat = new THREE.MeshToonMaterial({
+    sharedBuckleMat = new THREE.MeshStandardMaterial({
       color: 0xd0d6dc,
-      gradientMap: toonGradient(),
+      roughness: 0.24,
+      metalness: 0.85,
     });
   }
   return {

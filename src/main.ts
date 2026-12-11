@@ -6,6 +6,7 @@ import { loadAvatarAssets } from './entities/avatar';
 import { loadV5RCarAssets } from './entities/v5rCarMesh';
 import { loadFotgAssets } from './entities/fotgModels';
 import { Order66Mission } from './missions/order66';
+import { SULLUST_HANGAR_SHIPS } from './missions/sullust';
 import { ASSAULT_ERAS, ASSAULT_MAPS, ASSAULT_SHIPS, AssaultEra, AssaultFaction, AssaultMapId, AssaultStatus } from './modes/starshipAssault';
 import { getPodracerSpec, PODRACER_ROSTER, PodracerId, PodracerSpec } from './vehicles/hover';
 import type { ShipVariant } from './vehicles/ship';
@@ -134,6 +135,27 @@ const o66CpLabel = document.getElementById('o66CpLabel')!;
 const missionComplete = document.getElementById('missionComplete')!;
 const mcReplayBtn = document.getElementById('mcReplayBtn') as HTMLButtonElement;
 const mcReturnBtn = document.getElementById('mcReturnBtn') as HTMLButtonElement;
+const hangarOverlay = document.getElementById('hangarOverlay')!;
+const hgBayCode = document.getElementById('hgBayCode')!;
+const hgRecBadge = document.getElementById('hgRecBadge')!;
+const hgShipTitle = document.getElementById('hgShipTitle')!;
+const hgShipRole = document.getElementById('hgShipRole')!;
+const hgShipWeapons = document.getElementById('hgShipWeapons')!;
+const hgShipSummary = document.getElementById('hgShipSummary')!;
+const hgBarSpeed = document.getElementById('hgBarSpeed')!;
+const hgBarAgility = document.getElementById('hgBarAgility')!;
+const hgBarArmor = document.getElementById('hgBarArmor')!;
+const hgBarPower = document.getElementById('hgBarPower')!;
+const hgValSpeed = document.getElementById('hgValSpeed')!;
+const hgValAgility = document.getElementById('hgValAgility')!;
+const hgValArmor = document.getElementById('hgValArmor')!;
+const hgValPower = document.getElementById('hgValPower')!;
+const hgBayTabs = document.getElementById('hgBayTabs')!;
+const hgPrevBtn = document.getElementById('hgPrevBtn') as HTMLButtonElement;
+const hgNextBtn = document.getElementById('hgNextBtn') as HTMLButtonElement;
+const hgBackBtn = document.getElementById('hgBackBtn') as HTMLButtonElement;
+const hgLaunchBtn = document.getElementById('hgLaunchBtn') as HTMLButtonElement;
+const hgHint = document.getElementById('hgHint')!;
 const padNote = document.getElementById('padStatus')!;
 
 const allMenuBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('#menuOverlay .menuBtn'));
@@ -311,10 +333,13 @@ let selectedEra: AssaultEra = 'clone_wars';
 let selectedMap: AssaultMapId = 'coruscant';
 let selectedFaction: AssaultFaction = 'alliance';
 let selectedShip: ShipVariant = 'arc170';
-const NONNAH_REBEL_SHIPS = ASSAULT_SHIPS.filter((s) => s.era === 'gcw' && s.faction === 'alliance');
+const NONNAH_REBEL_SHIPS = ASSAULT_SHIPS.filter((s) => s.era === 'gcw' && s.faction === 'alliance' && !s.mapId);
+const getMapAssaultShips = (era: AssaultEra, fac: AssaultFaction, map: AssaultMapId = selectedMap) =>
+  ASSAULT_SHIPS.filter((s) => s.era === era && s.faction === fac && (!s.mapId || s.mapId === map));
 let selectedNonnahShip: ShipVariant = 'starfighter';
 let selectedPodracer: PodracerId = 'anakin';
 let assaultShipPickerOpen = false;
+let hangarOverlayOpen = false;
 let respawnShipChoice: ShipVariant = 'starfighter';
 let respawnShipOpts: typeof ASSAULT_SHIPS = [];
 
@@ -442,14 +467,14 @@ const updateAssaultPreview = () => {
       focus = selectedMap;
     } else if (assaultStep === 2) {
       const e = ASSAULT_ERAS.find((x) => x.id === selectedEra) ?? ASSAULT_ERAS[0];
-      const ships = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction).map((s) => s.name).join(' / ');
+      const ships = getMapAssaultShips(selectedEra, selectedFaction).map((s) => s.name).join(' / ');
       img = factionImageUrl(selectedEra, selectedFaction);
       title = selectedFaction === 'alliance' ? e.allianceName : e.empireName;
       sub = ships;
       focus = selectedMap;
     } else {
-      const s = ASSAULT_SHIPS.find((x) => x.era === selectedEra && x.faction === selectedFaction && x.variant === selectedShip)
-        ?? ASSAULT_SHIPS.find((x) => x.era === selectedEra && x.faction === selectedFaction);
+      const mapOpts = getMapAssaultShips(selectedEra, selectedFaction);
+      const s = mapOpts.find((x) => x.variant === selectedShip) ?? mapOpts[0];
       if (s) {
         img = shipImageUrl(s.variant);
         title = s.name;
@@ -475,7 +500,7 @@ const syncAssaultWizardChrome = () => {
   const eraMeta = ASSAULT_ERAS.find((e) => e.id === selectedEra) ?? ASSAULT_ERAS[0];
   const mapMeta = ASSAULT_MAPS.find((m) => m.id === selectedMap) ?? ASSAULT_MAPS[0];
   const facName = selectedFaction === 'alliance' ? eraMeta.allianceName : eraMeta.empireName;
-  const shipMeta = ASSAULT_SHIPS.find((s) => s.era === selectedEra && s.faction === selectedFaction && s.variant === selectedShip);
+  const shipMeta = getMapAssaultShips(selectedEra, selectedFaction).find((s) => s.variant === selectedShip);
 
   saSteps.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => {
     const st = Number(b.dataset.step);
@@ -534,7 +559,84 @@ function syncGamepadChrome() {
   if (currentView === 'assault') syncAssaultWizardChrome();
   if (currentView === 'nonnah') syncNonnahChrome();
   if (currentView === 'podrace') syncPodraceChrome();
+  if (hangarOverlayOpen) syncHangarOverlay();
 }
+
+const syncHangarOverlay = () => {
+  const sp = game?.sullust ? game.sullust.getSelectedHangarShip() : SULLUST_HANGAR_SHIPS[0];
+  const curIdx = game?.sullust ? game.sullust.getSelectedHangarIndex() : 0;
+  const padHints = isControllerActive();
+
+  hgBayCode.textContent = `${sp.code} / 0${SULLUST_HANGAR_SHIPS.length}`;
+  hgRecBadge.style.display = sp.recommended ? 'inline-block' : 'none';
+  hgShipTitle.textContent = sp.name;
+  hgShipRole.textContent = sp.role;
+  hgShipWeapons.textContent = sp.weapons;
+  hgShipSummary.textContent = sp.summary;
+
+  const setBar = (bar: HTMLElement, valEl: HTMLElement, n: number, col: string) => {
+    bar.style.width = `${Math.max(8, Math.min(100, n))}%`;
+    bar.style.backgroundColor = col;
+    valEl.textContent = String(n);
+  };
+  setBar(hgBarSpeed, hgValSpeed, sp.stats.speed, '#66e6ff');
+  setBar(hgBarAgility, hgValAgility, sp.stats.agility, '#84f4c8');
+  setBar(hgBarArmor, hgValArmor, sp.stats.armor, '#ffbe5c');
+  setBar(hgBarPower, hgValPower, sp.stats.firepower, '#ff784c');
+
+  hgBayTabs.innerHTML = SULLUST_HANGAR_SHIPS.map((s, idx) => `
+    <button type="button" class="hgBayTab ${idx === curIdx ? 'active' : ''}" data-hg-idx="${idx}">
+      ${s.name.replace('BTL-A4 ', '').replace('T-65B ', '').replace('RZ-1 ', '').replace('A/SF-01 ', '').replace('UT-60D ', '').replace(' Escort', '').replace('YT-1300 ', '')}
+    </button>
+  `).join('');
+  hgBayTabs.querySelectorAll<HTMLButtonElement>('[data-hg-idx]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      game?.sullust?.selectHangarIndex(Number(btn.dataset.hgIdx));
+      syncHangarOverlay();
+    });
+    btn.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      game?.sullust?.selectHangarIndex(Number(btn.dataset.hgIdx));
+      confirmHangarSortieLaunch();
+    });
+  });
+
+  hgPrevBtn.textContent = padHints ? 'Prev [L1]' : 'Prev';
+  hgNextBtn.textContent = padHints ? 'Next [R1]' : 'Next';
+  hgBackBtn.textContent = padHints ? 'Main Menu [B]' : 'Main Menu';
+  hgLaunchBtn.textContent = padHints ? 'Launch Sortie [A]' : 'Launch Sortie';
+  hgHint.textContent = padHints
+    ? 'D-Pad / Left Stick cycle bays | Right Stick inspect craft | A Launch Sortie | B Main Menu'
+    : 'Left / Right (A / D) cycle bays | Drag mouse to inspect craft | Enter Launch Sortie | Esc Main Menu';
+};
+
+const confirmHangarSortieLaunch = () => {
+  if (!game?.sullust?.inHangar) return;
+  game.sullust.confirmHangarLaunch();
+  if (!game.input.usingGamepad && !game.input.pad.connected && !game.input.isMobile) {
+    game.input.requestLock();
+  }
+};
+
+hgPrevBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  game?.sullust?.selectHangarDelta(-1);
+  syncHangarOverlay();
+});
+hgNextBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  game?.sullust?.selectHangarDelta(1);
+  syncHangarOverlay();
+});
+hgBackBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  returnToMainMenu();
+});
+hgLaunchBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  confirmHangarSortieLaunch();
+});
 
 const renderAssaultEras = () => {
   saEraCards.innerHTML = ASSAULT_ERAS.map((e) => {
@@ -558,7 +660,7 @@ const renderAssaultEras = () => {
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       selectedEra = era.id;
-      const opts = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction);
+      const opts = getMapAssaultShips(selectedEra, selectedFaction);
       if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
       setAssaultStep(2);
     });
@@ -587,6 +689,8 @@ const renderAssaultMaps = () => {
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       selectedMap = map.id;
+      const opts = getMapAssaultShips(selectedEra, selectedFaction);
+      if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
       setAssaultStep(1);
     });
   });
@@ -594,8 +698,8 @@ const renderAssaultMaps = () => {
 
 const renderAssaultFactions = () => {
   const eraMeta = ASSAULT_ERAS.find((e) => e.id === selectedEra) ?? ASSAULT_ERAS[0];
-  const allShips = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === 'alliance').map((s) => s.name).join(' / ');
-  const empShips = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === 'empire').map((s) => s.name).join(' / ');
+  const allShips = getMapAssaultShips(selectedEra, 'alliance').map((s) => s.name).join(' / ');
+  const empShips = getMapAssaultShips(selectedEra, 'empire').map((s) => s.name).join(' / ');
   const allImg = factionImageUrl(selectedEra, 'alliance');
   const empImg = factionImageUrl(selectedEra, 'empire');
   saFactionCards.innerHTML = `
@@ -624,7 +728,7 @@ const renderAssaultFactions = () => {
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       selectedFaction = fac;
-      const opts = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction);
+      const opts = getMapAssaultShips(selectedEra, selectedFaction);
       if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
       setAssaultStep(3);
     });
@@ -632,7 +736,7 @@ const renderAssaultFactions = () => {
 };
 
 const renderAssaultShips = () => {
-  const opts = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction);
+  const opts = getMapAssaultShips(selectedEra, selectedFaction);
   if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
   saShipCards.innerHTML = opts.map((o) => {
     const img = shipImageUrl(o.variant);
@@ -774,6 +878,7 @@ const renderPodracers = () => {
 const focusForMenuAct = (act?: string): GalaxyFocusId => {
   if (act === 'view:assault') return 'assault';
   if (act === 'view:podrace' || act === 'level:podrace') return 'tatooine';
+  if (act === 'level:sullust') return 'sullust';
   if (act === 'view:nonnah' || act === 'level:nonnah') return 'nonnah';
   if (act === 'level:o66_new' || act === 'level:o66_continue') return 'order66';
   if (act === 'level:meridian') return 'meridian';
@@ -1048,16 +1153,18 @@ const syncMenuLabels = () => {
   const inAssault = !!game?.assault?.active;
   const inPodrace = !!game?.podrace?.active;
   const inNonnah = !!game?.nonnah?.active;
+  const inSullust = !!game?.sullust?.active;
   const isStarted = !!game?.started;
   menuOverlay.classList.toggle('titleScreen', !isStarted);
   btnResume.style.display = isStarted ? 'flex' : 'none';
   if (btnAssaultSwitchShip) {
     const canSwitch =
       (inAssault && !game?.assault.getStatus().winner) ||
-      (inNonnah && !game?.nonnah.completed && !game?.nonnah.failed);
+      (inNonnah && !game?.nonnah.completed && !game?.nonnah.failed) ||
+      (inSullust && !game?.sullust.completed && !game?.sullust.failed && !game?.sullust.inHangar);
     btnAssaultSwitchShip.style.display = canSwitch ? 'flex' : 'none';
   }
-  sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inAssault || inPodrace || inNonnah) ? 'none' : ''; });
+  sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inAssault || inPodrace || inNonnah || inSullust) ? 'none' : ''; });
 
   const saved = Order66Mission.getSavedCheckpoint();
   if (saved && saved.cp > 0) {
@@ -1148,7 +1255,11 @@ const resume = (g: Game) => {
   assaultResult.style.display = 'none';
   g.started = true;
   g.setPaused(false);
-  if (!assaultShipPickerOpen && !g.input.isMobile && !g.input.usingGamepad && !g.input.pad.connected) {
+  if (hangarOverlayOpen && g.sullust?.inHangar) {
+    hangarOverlay.style.display = 'flex';
+    syncHangarOverlay();
+  }
+  if (!assaultShipPickerOpen && !hangarOverlayOpen && !g.input.isMobile && !g.input.usingGamepad && !g.input.pad.connected) {
     g.input.requestLock();
   }
 };
@@ -1220,7 +1331,7 @@ const renderRespawnPicker = () => {
 
 const openRespawnPicker = (st: AssaultStatus) => {
   if (!game) return;
-  respawnShipOpts = ASSAULT_SHIPS.filter((s) => s.era === st.era && s.faction === st.playerFaction);
+  respawnShipOpts = getMapAssaultShips(st.era, st.playerFaction, st.mapId);
   const currentVar = game.assault.playerVariant;
   const firstAvail = respawnShipOpts.find((s) => isRespawnShipAvail(s.variant))?.variant ?? 'starfighter';
   respawnShipChoice =
@@ -1249,6 +1360,19 @@ const openNonnahRespawnPicker = () => {
   assaultShipPicker.style.display = 'flex';
 };
 
+const openSullustRespawnPicker = () => {
+  if (!game) return;
+  respawnShipOpts = NONNAH_REBEL_SHIPS;
+  const currentVar = game.sullust.playerVariant;
+  respawnShipChoice = respawnShipOpts.some((s) => s.variant === currentVar) ? currentVar : 'ywing';
+  const obj = game.sullust.getObjective();
+  rspSub.textContent = `Sullust / Rebel Alliance / Stage ${Math.min(obj.stage + 1, obj.totalStages)} of ${obj.totalStages}`;
+  assaultShipPickerOpen = true;
+  game.input.exitLock();
+  renderRespawnPicker();
+  assaultShipPicker.style.display = 'flex';
+};
+
 const closeRespawnPicker = () => {
   assaultShipPickerOpen = false;
   assaultShipPicker.style.display = 'none';
@@ -1264,6 +1388,9 @@ const confirmRespawnDeploy = () => {
     closeRespawnPicker();
     selectedNonnahShip = respawnShipChoice;
     game.nonnah.deployRespawnShip(respawnShipChoice);
+  } else if (game.sullust?.active && game.sullust.awaitingShipSelect) {
+    closeRespawnPicker();
+    game.sullust.deployRespawnShip(respawnShipChoice);
   } else {
     return;
   }
@@ -1307,13 +1434,15 @@ const navigateAssaultGrid = (dx: number, dy: number) => {
     const cur = Math.max(0, cards.findIndex((b) => b.dataset.map === selectedMap));
     const next = navigate2DGrid(cards, cur, dx, dy);
     selectedMap = (cards[next]?.dataset.map as AssaultMapId) ?? selectedMap;
+    const opts = getMapAssaultShips(selectedEra, selectedFaction);
+    if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
     renderAssaultMaps();
   } else if (assaultStep === 1) {
     const cards = Array.from(saEraCards.querySelectorAll<HTMLButtonElement>('[data-era]'));
     const cur = Math.max(0, cards.findIndex((b) => b.dataset.era === selectedEra));
     const next = navigate2DGrid(cards, cur, dx, dy);
     selectedEra = (cards[next]?.dataset.era as AssaultEra) ?? selectedEra;
-    const opts = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction);
+    const opts = getMapAssaultShips(selectedEra, selectedFaction);
     if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
     renderAssaultEras();
   } else if (assaultStep === 2) {
@@ -1321,7 +1450,7 @@ const navigateAssaultGrid = (dx: number, dy: number) => {
     const cur = Math.max(0, cards.findIndex((b) => b.dataset.faction === selectedFaction));
     const next = navigate2DGrid(cards, cur, dx, dy);
     selectedFaction = (cards[next]?.dataset.faction as AssaultFaction) ?? selectedFaction;
-    const opts = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction);
+    const opts = getMapAssaultShips(selectedEra, selectedFaction);
     if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
     renderAssaultFactions();
   } else {
@@ -1446,6 +1575,24 @@ const dispatchUiNav = (nav: UiNavInput) => {
       confirmRespawnDeploy();
     }
     return;
+  }
+
+  // 3b. Interactive 3D Rebel Hangar Bay Starfighter Selection (Raid on Sullust)
+  if (hangarOverlayOpen && game?.sullust?.inHangar && menuOverlay.style.display === 'none') {
+    if (nav.cancel) {
+      returnToMainMenu();
+      return;
+    }
+    if (nav.dx !== 0 || nav.prevTab || nav.nextTab) {
+      const dir = nav.dx !== 0 ? (nav.dx > 0 ? 1 : -1) : (nav.nextTab ? 1 : -1);
+      game.sullust.selectHangarDelta(dir);
+      syncHangarOverlay();
+      return;
+    }
+    if (nav.confirm || nav.start) {
+      confirmHangarSortieLaunch();
+      return;
+    }
   }
 
   // 4. Main / Pause Menu & Sub-Views (Starship Assault Wizard, Options, Debug)
@@ -1600,7 +1747,7 @@ async function ensureGame(): Promise<Game | null> {
       try {
         await loadFotgAssets(assetUrl('assets/fotg/'), (r) => {
           setProgress(19 + r * 11, 'Loading Fate of the Galaxy PBR starfighters & capital fleet...');
-        });
+        }, isMobileDevice);
       } catch (e) {
         console.warn('FotG asset fallback:', e);
       }
@@ -1635,7 +1782,16 @@ async function ensureGame(): Promise<Game | null> {
         const mcSub = document.getElementById('mcSub');
         const mcTitle = document.getElementById('mcTitle');
         const mcDesc = document.getElementById('mcDesc');
-        if (g.nonnah?.active) {
+        if (g.sullust?.active) {
+          const obj = g.sullust.getObjective();
+          if (mcSub) mcSub.textContent = 'Rogue Squadron / Mission 14: Raid on Sullust';
+          if (mcTitle) mcTitle.textContent = obj.failed ? 'Mission Failed' : 'Raid on Sullust Complete';
+          if (mcDesc) {
+            mcDesc.textContent = obj.failed
+              ? obj.detail
+              : `You cleared the Sullust canyon sensor outposts, collapsed the caldera deflector shield across 6 transmitter pylons, destroyed all 4 geothermal magma capacitors, and intercepted all 3 escaping Imperial Lambda shuttles with ${obj.kills} Imperial kills in ${Math.round(obj.elapsed)}s.`;
+          }
+        } else if (g.nonnah?.active) {
           const obj = g.nonnah.getObjective();
           if (mcSub) mcSub.textContent = 'Rogue Squadron / Mission 03: Chorax';
           if (mcTitle) mcTitle.textContent = obj.failed ? 'Mission Failed' : `Nonnah Escaped (${obj.medal ?? 'BRONZE'} Medal)`;
@@ -1678,6 +1834,21 @@ async function ensureGame(): Promise<Game | null> {
       };
       g.onNonnahRespawnReady = () => {
         openNonnahRespawnPicker();
+      };
+      g.onSullustRespawnReady = () => {
+        openSullustRespawnPicker();
+      };
+      g.sullust.onHangarStateChange = (open: boolean) => {
+        hangarOverlayOpen = open;
+        const canShowNow = open && !g.paused && loadingScreen.style.display !== 'block' && !bfLoader.isActive();
+        hangarOverlay.style.display = canShowNow ? 'flex' : 'none';
+        if (open) {
+          g.input.exitLock();
+          syncHangarOverlay();
+        }
+      };
+      g.sullust.onCancelToMenu = () => {
+        returnToMainMenu();
       };
       const formatDebriefClock = (sec: number): string => {
         const s = Math.max(0, Math.round(sec));
@@ -1869,11 +2040,20 @@ async function ensureGame(): Promise<Game | null> {
         if (isPaused) {
           setView('main');
           assaultShipPicker.style.display = 'none';
-        } else if (
-          assaultShipPickerOpen &&
-          ((g.assault?.active && g.assault.awaitingShipSelect) || (g.nonnah?.active && g.nonnah.awaitingShipSelect))
-        ) {
-          assaultShipPicker.style.display = 'flex';
+          hangarOverlay.style.display = 'none';
+        } else {
+          if (hangarOverlayOpen && g.sullust?.inHangar) {
+            hangarOverlay.style.display = 'flex';
+            syncHangarOverlay();
+          }
+          if (
+            assaultShipPickerOpen &&
+            ((g.assault?.active && g.assault.awaitingShipSelect) ||
+              (g.nonnah?.active && g.nonnah.awaitingShipSelect) ||
+              (g.sullust?.active && g.sullust.awaitingShipSelect))
+          ) {
+            assaultShipPicker.style.display = 'flex';
+          }
         }
         if (showMenu) {
           gameCanvas.classList.remove('activeScene');
@@ -1934,6 +2114,8 @@ const launchWithBattlefrontZoom = async (
   assaultResult.style.display = 'none';
   assaultShipPickerOpen = false;
   assaultShipPicker.style.display = 'none';
+  hangarOverlayOpen = false;
+  hangarOverlay.style.display = 'none';
   gameCanvas.classList.remove('activeScene');
   showLoadingScreen(title, sub);
 
@@ -1986,6 +2168,18 @@ const launchNonnah = () => {
     },
     'The Search for the Nonnah',
     `Rogue Squadron / Chorax / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
+  );
+};
+
+const launchSullust = () => {
+  setView('main');
+  void launchWithBattlefrontZoom(
+    'sullust',
+    (g) => {
+      g.startSullust(false, 'ywing');
+    },
+    'Raid on Sullust',
+    'Rogue Squadron / Mission 14 / Rebel Hangar Bay',
   );
 };
 
@@ -2048,6 +2242,12 @@ const runAction = (act: string) => {
       gameCanvas.classList.add('activeScene');
       game.setPaused(false);
       game.nonnah.requestPlayerShipSwitch();
+    } else if (game && game.sullust?.active) {
+      menuOverlay.style.display = 'none';
+      galaxyFx.syncVisible();
+      gameCanvas.classList.add('activeScene');
+      game.setPaused(false);
+      game.sullust.requestPlayerShipSwitch();
     }
     return;
   }
@@ -2058,6 +2258,10 @@ const runAction = (act: string) => {
   if (act === 'view:debug') { setView('debug'); return; }
   if (act === 'level:podrace') {
     launchPodrace();
+    return;
+  }
+  if (act === 'level:sullust') {
+    launchSullust();
     return;
   }
   if (act === 'level:nonnah') {
@@ -2088,7 +2292,7 @@ const runAction = (act: string) => {
     void launchWithBattlefrontZoom(
       'meridian',
       (g) => {
-        if (g.order66?.active || g.assault?.active || g.nonnah?.active || g.podrace?.active) g.returnToMeridianIsle();
+        if (g.order66?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.podrace?.active) g.returnToMeridianIsle();
       },
       'Meridian Isle',
       'Open World Sandbox',
@@ -2125,7 +2329,7 @@ const runAction = (act: string) => {
         'meridian',
         (g) => {
           if (!g.started) g.started = true;
-          if (g.order66?.active || g.assault?.active || g.nonnah?.active || g.podrace?.active) g.returnToMeridianIsle();
+          if (g.order66?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.podrace?.active) g.returnToMeridianIsle();
           g.teleportTo(zone);
         },
         'Meridian Isle',
@@ -2433,6 +2637,13 @@ mcReplayBtn.addEventListener('click', () => {
       'Tatooine Podrace',
       `Boonta Eve Classic / ${podMeta.pilotName} (${podMeta.craftName})`,
     );
+  } else if (game?.sullust?.active) {
+    void launchWithBattlefrontZoom(
+      'sullust',
+      (g) => g.startSullust(false, g.sullust.playerVariant),
+      'Raid on Sullust',
+      'Rogue Squadron / Mission 14 / Rebel Hangar Bay',
+    );
   } else if (game?.nonnah?.active) {
     const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
     void launchWithBattlefrontZoom(
@@ -2453,6 +2664,8 @@ mcReplayBtn.addEventListener('click', () => {
 const returnToMainMenu = () => {
   missionComplete.style.display = 'none';
   assaultResult.style.display = 'none';
+  hangarOverlayOpen = false;
+  hangarOverlay.style.display = 'none';
   closeRespawnPicker();
   if (game) {
     game.returnToMeridianIsle(true);

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Game } from '../game';
 import { Avatar } from '../entities/avatar';
 import { buildBlasterRifle, buildStormtrooperHelmet } from '../entities/characterGear';
-import { cloneFotgModel } from '../entities/fotgModels';
+import { buildFotgFighterMesh, cloneFotgModel } from '../entities/fotgModels';
 import { buildRogueLiteFighterMesh, buildTieInterceptorMesh } from '../entities/shipMeshes';
 import { bladePose, poseAvatarToSaber, STANCES, Swing, swingFromInput } from '../combat/saber';
 import { clamp, dampAngle, mulberry32, segSegDist } from '../core/math';
@@ -1367,6 +1367,16 @@ export class AtStWalkerEnemy implements GroundEnemy {
     const dxP = tgtPos.x - this.pos.x;
     const dzP = tgtPos.z - this.pos.z;
     const distP = Math.hypot(dxP, dzP);
+    if (this.game.isMobileGraphics) {
+      const showMob = distP <= 380;
+      this.group.visible = showMob;
+      if (!showMob) {
+        this.bar.spr.visible = false;
+        return;
+      }
+    } else if (!this.group.visible) {
+      this.group.visible = true;
+    }
     const engaged = !this.game.player.dead && distP < engageRange;
 
     this.bar.spr.visible = this.hp < this.maxHp && distP < 95;
@@ -1482,11 +1492,16 @@ export class Fighter {
 
   constructor(private game: Game, private cx: number, private cz: number, private radius: number, private alt: number, phase: number, elite = false) {
     this.phase = phase;
-    const built = game.isMobileGraphics
-      ? buildRogueLiteFighterMesh('tie_interceptor', elite)
-      : buildTieInterceptorMesh({ eliteStripe: elite });
+    const built =
+      buildFotgFighterMesh('tie_interceptor', true) ??
+      (game.isMobileGraphics
+        ? buildRogueLiteFighterMesh('tie_interceptor', elite)
+        : buildTieInterceptorMesh({ eliteStripe: elite }));
     built.model.children.forEach((c) => { if (c.name === 'gear') c.visible = false; });
-    for (const p of built.plumes) { p.visible = true; p.scale.set(0.95, 0.95, 0.9); }
+    for (const p of built.plumes) {
+      p.visible = true;
+      p.scale.set(game.isMobileGraphics ? 1 : 0.95, game.isMobileGraphics ? 1 : 0.95, 0.9);
+    }
     this.plumes = built.plumes;
     this.group.add(built.model);
     game.scene.add(this.group);
@@ -1650,6 +1665,16 @@ export class EnemyManager {
   syncGraphicsTier() {
     const lite = this.game.isMobileGraphics;
     const inOrder66 = !!this.game.order66?.active;
+    const inDedicatedMode = !!(this.game.assault?.active || this.game.nonnah?.active || this.game.sullust?.active || this.game.podrace?.active);
+    if (inDedicatedMode) {
+      for (const e of this.sandboxGround) e.setEnabled(false);
+      for (const f of this.fighters) {
+        f.enabled = false;
+        f.group.visible = false;
+      }
+      for (const t of this.missionTroopers) t.setEnabled(false);
+      return;
+    }
     if (inOrder66) {
       for (const e of this.sandboxGround) e.setEnabled(false);
       for (const f of this.fighters) {

@@ -32,6 +32,8 @@ const FOTG_SFX_KEYS = [
   'hyperspace_exit',
   'seismic_drop',
   'seismic_blast',
+  'rain_heavy',
+  'thunder_strike',
 ] as const;
 
 export type MusicTrack = 'menu' | 'open_world' | 'assault' | 'order66' | 'none';
@@ -115,11 +117,24 @@ export class Audio {
   private surfFilter!: BiquadFilterNode;
   private surfGain!: GainNode;
 
+  // Continuous storm rain ambience loop (Kamino & Escape Order 66) + synchronized thunder tracking
+  private rainLoopSrc: AudioBufferSourceNode | null = null;
+  private rainLoopFilter: BiquadFilterNode | null = null;
+  private rainLoopGain: GainNode | null = null;
+  private rainFallbackFilter: BiquadFilterNode | null = null;
+  private rainFallbackGain: GainNode | null = null;
+  private rainTargetLvl = 0;
+  private activeThunderGains: GainNode[] = [];
+  private thunderTriggerCount = 0;
+  private lastThunderOffset = 0;
+  private lastThunderVol = 0;
+
   // Fate of the Galaxy Star Wars SFX sample buffers + looping starfighter engine layer
   private rawSfx = new Map<string, ArrayBuffer>();
   private sfxBufs = new Map<string, AudioBuffer>();
   private failedSfx = new Set<string>();
-  private decodingSfx = false;
+  private loadSfxPromise: Promise<void> | null = null;
+  private decodePromise: Promise<void> | null = null;
   private shipLoopSrc: AudioBufferSourceNode | null = null;
   private shipLoopGain: GainNode | null = null;
   private shipLoopKey: string | null = null;
@@ -388,60 +403,95 @@ export class Audio {
     this.surfFilter.connect(this.surfGain); this.surfGain.connect(this.bus);
     surfBrown.start(); surfPink.start();
 
+    // ---- Lightweight fallback rain noise bed (used only until rain_heavy.mp3 finishes decoding) ----
+    const rainFbSrc = c.createBufferSource(); rainFbSrc.buffer = this.pinkBuf; rainFbSrc.loop = true;
+    this.rainFallbackFilter = c.createBiquadFilter(); this.rainFallbackFilter.type = 'bandpass';
+    this.rainFallbackFilter.frequency.value = 1550; this.rainFallbackFilter.Q.value = 0.55;
+    this.rainFallbackGain = c.createGain(); this.rainFallbackGain.gain.value = 0;
+    rainFbSrc.connect(this.rainFallbackFilter);
+    this.rainFallbackFilter.connect(this.rainFallbackGain);
+    this.rainFallbackGain.connect(this.bus);
+    rainFbSrc.start();
+
     // Decode any pre-fetched Fate of the Galaxy SFX buffers now that WebAudio is unlocked
     void this.decodeAllSamples();
   }
 
-  /** Pre-fetch all 23 Fate of the Galaxy Star Wars SFX MP3s in parallel and decode once WebAudio unlocks. */
+  /** Pre-fetch all Star Wars & storm SFX MP3s in parallel (deduplicated) and decode once WebAudio unlocks. */
   async loadFotgSfx(baseUrl: string): Promise<void> {
-    const base = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
-    await Promise.all(
-      FOTG_SFX_KEYS.map(async (k) => {
-        if (this.sfxBufs.has(k) || this.rawSfx.has(k)) return;
-        try {
-          const ab = await fetch(`${base}${k}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : null));
-          if (ab && ab.byteLength > 0) this.rawSfx.set(k, ab);
-        } catch {
-          // Offline or missing sample — callers fall back seamlessly to procedural synths
-        }
-      }),
-    );
+    let p = this.loadSfxPromise;
+    if (!p) {
+      const base = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+      p = (async () => {
+        await Promise.all(
+          FOTG_SFX_KEYS.map(async (k) => {
+            if (this.sfxBufs.has(k) || this.rawSfx.has(k)) return;
+            try {
+              const ab = await fetch(`${base}${k}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : null));
+              if (ab && ab.byteLength > 0) this.rawSfx.set(k, ab);
+            } catch {
+              // Offline or missing sample - callers fall back seamlessly to procedural synths
+            }
+          }),
+        );
+      })();
+      this.loadSfxPromise = p;
+    }
+    try {
+      await p;
+    } finally {
+      if (this.loadSfxPromise === p) this.loadSfxPromise = null;
+    }
     if (this.ctx) {
       await this.decodeAllSamples();
     }
   }
 
   private async decodeAllSamples(): Promise<void> {
-    if (!this.ctx || this.decodingSfx) return;
-    const c = this.ctx;
-    this.decodingSfx = true;
-    try {
-      let pending = true;
-      while (pending) {
-        pending = false;
-        const entries = Array.from(this.rawSfx.entries()).filter(
-          ([k]) => !this.sfxBufs.has(k) && !this.failedSfx.has(k),
-        );
-        if (entries.length === 0) break;
-        await Promise.all(
-          entries.map(async ([k, ab]) => {
-            try {
-              const buf = await c.decodeAudioData(ab.slice(0));
-              this.sfxBufs.set(k, buf);
-            } catch {
-              this.failedSfx.add(k);
+    if (!this.ctx) return;
+    if (this.rawSfx.size === 0) return;
+    let p = this.decodePromise;
+    if (!p) {
+      const c = this.ctx;
+      const OAC =
+        window.OfflineAudioContext ||
+        (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext }).webkitOfflineAudioContext;
+      const decoder: BaseAudioContext = OAC ? new OAC(2, 1, c.sampleRate || 44100) : c;
+      p = (async () => {
+        let pending = true;
+        while (pending) {
+          pending = false;
+          const entries = Array.from(this.rawSfx.entries()).filter(
+            ([k]) => !this.sfxBufs.has(k) && !this.failedSfx.has(k),
+          );
+          if (entries.length === 0) break;
+          for (let i = 0; i < entries.length; i += 6) {
+            const batch = entries.slice(i, i + 6);
+            await Promise.all(
+              batch.map(async ([k, ab]) => {
+                try {
+                  const buf = await decoder.decodeAudioData(ab.slice(0));
+                  this.sfxBufs.set(k, buf);
+                } catch {
+                  this.failedSfx.add(k);
+                }
+              }),
+            );
+          }
+          for (const k of this.rawSfx.keys()) {
+            if (!this.sfxBufs.has(k) && !this.failedSfx.has(k)) {
+              pending = true;
+              break;
             }
-          }),
-        );
-        for (const k of this.rawSfx.keys()) {
-          if (!this.sfxBufs.has(k) && !this.failedSfx.has(k)) {
-            pending = true;
-            break;
           }
         }
-      }
+      })();
+      this.decodePromise = p;
+    }
+    try {
+      await p;
     } finally {
-      this.decodingSfx = false;
+      if (this.decodePromise === p) this.decodePromise = null;
     }
   }
 
@@ -598,7 +648,7 @@ export class Audio {
 
   private gate(key: string, minSec: number): boolean {
     if (!this.ctx) return false;
-    const now = this.ctx.currentTime;
+    const now = performance.now() * 0.001;
     const prev = this.lastTrig.get(key) ?? -999;
     if (now - prev < minSec) return false;
     this.lastTrig.set(key, now);
@@ -1585,7 +1635,7 @@ export class Audio {
     const endT = t + d;
     const p = 0.94 + Math.random() * 0.12;
     const isTie = variant.startsWith('tie_');
-    const isDroid = variant === 'vulture';
+    const isDroid = variant === 'vulture' || variant === 'tridroid';
 
     const o1 = c.createOscillator();
     const o2 = c.createOscillator();
@@ -1737,13 +1787,189 @@ export class Audio {
   }
 
   /**
-   * Deep distant atmospheric ocean-storm thunder roll (zero electric crackle or FM chirp).
+   * Continuous stereo heavy rain ambience loop for Kamino and Escape Order 66 (Acts 1-3).
+   * Loops cleanly inside the steady interior window [0.85s .. 41.20s] of `rain_heavy.mp3` with zero gap,
+   * and applies subtle canopy muffling when flying in first-person cockpit view.
    */
-  distantThunder(intensity = 0.65) {
-    if (!this.ctx || !this.gate('distantThunder', 1.2)) return;
-    const lvl = Math.max(0.1, Math.min(1, intensity));
-    this.noise(this.brownBuf, 140, 44, 0.75, 0.22 * lvl, 2.1, undefined, 'lowpass', 0.28, 0, this.warmCurve);
-    this.noise(this.brownBuf, 108, 36, 0.7, 0.13 * lvl, 1.75, undefined, 'lowpass', 0.34, 0.42, this.warmCurve);
+  stormRain(intensity: number, muffled = false) {
+    const lvl = Math.max(0, Math.min(1, intensity));
+    this.rainTargetLvl = lvl;
+    if (!this.ctx) return;
+    const c = this.ctx;
+    const t = c.currentTime;
+    const buf = this.sfxBufs.get('rain_heavy');
+
+    if (lvl > 0.004) {
+      if (buf) {
+        if (!this.rainLoopSrc) {
+          const src = c.createBufferSource();
+          src.buffer = buf;
+          src.loop = true;
+          const loopStart = 0.85;
+          const loopEnd = Math.max(2.0, Math.min(41.2, buf.duration - 0.35));
+          src.loopStart = loopStart;
+          src.loopEnd = loopEnd;
+
+          const flt = c.createBiquadFilter();
+          flt.type = 'lowpass';
+          flt.frequency.setValueAtTime(muffled ? 2550 : 9600, t);
+          flt.Q.value = 0.55;
+
+          const gn = c.createGain();
+          gn.gain.setValueAtTime(0.0001, t);
+
+          src.connect(flt);
+          flt.connect(gn);
+          gn.connect(this.bus);
+
+          const span = Math.max(0.5, loopEnd - loopStart - 1.5);
+          src.start(t, loopStart + Math.random() * span);
+
+          this.rainLoopSrc = src;
+          this.rainLoopFilter = flt;
+          this.rainLoopGain = gn;
+        }
+        if (this.rainLoopFilter) {
+          this.rainLoopFilter.frequency.setTargetAtTime(muffled ? 2550 : 9600, t, 0.14);
+        }
+        if (this.rainLoopGain) {
+          this.rainLoopGain.gain.setTargetAtTime(lvl * 0.46, t, 0.12);
+        }
+        if (this.rainFallbackGain) {
+          this.rainFallbackGain.gain.setTargetAtTime(0, t, 0.08);
+        }
+      } else {
+        if (this.rainFallbackFilter) {
+          this.rainFallbackFilter.frequency.setTargetAtTime(muffled ? 1050 : 1650, t, 0.12);
+        }
+        if (this.rainFallbackGain) {
+          this.rainFallbackGain.gain.setTargetAtTime(lvl * 0.055, t, 0.12);
+        }
+      }
+      return;
+    }
+
+    if (this.rainFallbackGain) {
+      this.rainFallbackGain.gain.setTargetAtTime(0, t, 0.08);
+    }
+    if (this.rainLoopSrc && this.rainLoopGain && this.rainLoopFilter) {
+      const oldSrc = this.rainLoopSrc;
+      const oldFlt = this.rainLoopFilter;
+      const oldGn = this.rainLoopGain;
+      this.rainLoopSrc = null;
+      this.rainLoopFilter = null;
+      this.rainLoopGain = null;
+
+      oldGn.gain.setTargetAtTime(0, t, 0.08);
+      try {
+        oldSrc.stop(t + 0.34);
+      } catch {}
+      oldSrc.onended = () => {
+        try {
+          oldSrc.disconnect();
+          oldFlt.disconnect();
+          oldGn.disconnect();
+        } catch {}
+      };
+    }
+  }
+
+  /**
+   * Real recorded thunder strike (`thunder_strike.mp3`) synchronized to visual lightning flashes
+   * on Kamino and Escape Order 66.
+   * - Close strikes (< 280 m) start at sample offset 0.468 s so the main 0.492 s thunderclap boom
+   *   hits within 24 ms of the blinding visual flash.
+   * - Medium strikes (280..650 m) start at 0.212 s so the sharp 0.219 s leader crack hits right on
+   *   the initial flash and the main thunderclap boom slams in 280 ms later on the restrike pulse.
+   * - Far strikes (>= 650 m) start at 0.195 s with warm air-absorption low-pass filtering.
+   */
+  thunderStrike(intensity = 0.82, strikeDist = 220) {
+    if (!this.ctx || !this.gate('thunderStrike', 0.32)) return;
+    const c = this.ctx;
+    const t = c.currentTime;
+    const lvl = Math.max(0.15, Math.min(1.15, intensity));
+    const buf = this.sfxBufs.get('thunder_strike');
+
+    if (buf) {
+      // Gently duck any earlier lingering 10s thunder rumble tail so the fresh thunderclap cuts through cleanly
+      for (let i = 0; i < this.activeThunderGains.length; i++) {
+        const prev = this.activeThunderGains[i];
+        try {
+          const cur = Math.max(0.0001, prev.gain.value);
+          prev.gain.cancelScheduledValues(t);
+          prev.gain.setValueAtTime(cur, t);
+          prev.gain.setTargetAtTime(cur * 0.45, t, 0.16);
+        } catch {}
+      }
+
+      const offset = strikeDist < 280 ? 0.468 : strikeDist < 650 ? 0.212 : 0.195;
+      const src = c.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = 0.90 + Math.random() * 0.18;
+
+      const lp = c.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.Q.value = 0.65;
+      lp.frequency.setValueAtTime(strikeDist >= 650 ? 3200 : strikeDist >= 340 ? 7200 : 13500, t);
+
+      const effVol = Math.min(0.98, lvl * 0.90);
+      const gn = c.createGain();
+      gn.gain.setValueAtTime(0.0001, t);
+      gn.gain.linearRampToValueAtTime(effVol, t + 0.006);
+
+      src.connect(lp);
+      lp.connect(gn);
+      gn.connect(this.bus);
+
+      this.activeThunderGains.push(gn);
+      src.onended = () => {
+        const idx = this.activeThunderGains.indexOf(gn);
+        if (idx >= 0) this.activeThunderGains.splice(idx, 1);
+        try {
+          src.disconnect();
+          lp.disconnect();
+          gn.disconnect();
+        } catch {}
+      };
+
+      src.start(t, offset);
+      this.thunderTriggerCount++;
+      this.lastThunderOffset = offset;
+      this.lastThunderVol = effVol;
+
+      // Subtle low sub-bass chest thump for close strikes
+      if (strikeDist < 380) {
+        this.tone('sine', 66, 25, 0.18 * lvl, 0.52, undefined, 0.008);
+      }
+      return;
+    }
+
+    // Seamless procedural fallback if sample has not finished decoding yet
+    this.thunderTriggerCount++;
+    this.lastThunderOffset = 0;
+    this.lastThunderVol = 0.24 * lvl;
+    this.noise(this.brownBuf, 165, 44, 0.78, 0.24 * lvl, 2.1, undefined, 'lowpass', 0.04, 0, this.warmCurve);
+    this.noise(this.brownBuf, 112, 36, 0.7, 0.15 * lvl, 1.75, undefined, 'lowpass', 0.18, 0.28, this.warmCurve);
+  }
+
+  /**
+   * Deep atmospheric ocean-storm thunder roll synchronized with lightning strikes.
+   */
+  distantThunder(intensity = 0.65, strikeDist = 360) {
+    this.thunderStrike(intensity, strikeDist);
+  }
+
+  /** Diagnostic snapshot for verifying decoded storm buffers, rain loop state & synchronized thunder triggers. */
+  getStormAudioDebug() {
+    return {
+      hasRainBuf: this.sfxBufs.has('rain_heavy'),
+      hasThunderBuf: this.sfxBufs.has('thunder_strike'),
+      rainLoopActive: !!this.rainLoopSrc,
+      rainTargetLvl: Number(this.rainTargetLvl.toFixed(3)),
+      thunderTriggerCount: this.thunderTriggerCount,
+      lastThunderOffset: Number(this.lastThunderOffset.toFixed(3)),
+      lastThunderVol: Number(this.lastThunderVol.toFixed(3)),
+    };
   }
 
   /**
@@ -2121,7 +2347,7 @@ export class Audio {
     const v = (variant ?? '').toLowerCase();
     const engKey = v.startsWith('tie')
       ? 'eng_tie'
-      : v.includes('vulture')
+      : v.includes('vulture') || v.includes('tridroid')
         ? 'eng_vulture'
         : v === 'n1'
           ? 'eng_n1'

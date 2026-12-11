@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Game } from '../game';
 import { clamp, damp, lerp, mulberry32, smoothstep } from '../core/math';
 import { getPodracerSpec, HoverCraft, PODRACER_ROSTER, Podracer, PodracerId } from '../vehicles/hover';
@@ -1891,11 +1892,13 @@ export class TatooinePodraceMode {
     arena.add(lineStrip);
 
     this.startLampMats = [];
+    const excludedArenaObjs = new Set<THREE.Object3D>();
     for (let i = 0; i < 5; i++) {
       const lm = new THREE.MeshBasicMaterial({ color: 0x2a1414 });
       this.startLampMats.push(lm);
       const lamp = new THREE.Mesh(new THREE.SphereGeometry(1.15, 12, 10), lm);
       lamp.position.set((i - 2) * 5.2, 19.5, -2.8);
+      excludedArenaObjs.add(lamp);
       arena.add(lamp);
     }
 
@@ -2026,10 +2029,63 @@ export class TatooinePodraceMode {
       }
     });
 
+    this.mergeStaticGroup(arena, excludedArenaObjs);
     this.group.add(arena);
   }
 
+  private mergeStaticGroup(root: THREE.Group, exclude?: Set<THREE.Object3D>): void {
+    root.updateMatrixWorld(true);
+    const invRoot = root.matrixWorld.clone().invert();
+    const buckets = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; cast: boolean; recv: boolean }>();
+    const toRemove: THREE.Mesh[] = [];
+    const isExcluded = (o: THREE.Object3D): boolean => {
+      if (!exclude || exclude.size === 0) return false;
+      let cur: THREE.Object3D | null = o;
+      while (cur && cur !== root) {
+        if (exclude.has(cur)) return true;
+        cur = cur.parent;
+      }
+      return false;
+    };
+    root.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh || (obj as THREE.InstancedMesh).isInstancedMesh) return;
+      if (isExcluded(obj)) return;
+      const m = obj as THREE.Mesh;
+      if (Array.isArray(m.material) || !m.material || !m.geometry) return;
+      const rel = new THREE.Matrix4().multiplyMatrices(invRoot, m.matrixWorld);
+      const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+      g.applyMatrix4(rel);
+      for (const k of Object.keys(g.attributes)) {
+        if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k);
+      }
+      if (!g.attributes.uv) {
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+      }
+      let b = buckets.get(m.material);
+      if (!b) {
+        b = { geos: [], cast: false, recv: false };
+        buckets.set(m.material, b);
+      }
+      b.geos.push(g);
+      if (m.castShadow) b.cast = true;
+      if (m.receiveShadow) b.recv = true;
+      toRemove.push(m);
+    });
+    if (buckets.size === 0) return;
+    for (const m of toRemove) m.parent?.remove(m);
+    for (const [mat, b] of buckets.entries()) {
+      const merged = b.geos.length === 1 ? b.geos[0] : mergeGeometries(b.geos, false);
+      if (b.geos.length > 1) for (const g of b.geos) g.dispose();
+      if (!merged) continue;
+      const mm = new THREE.Mesh(merged, mat);
+      mm.castShadow = b.cast;
+      mm.receiveShadow = b.recv;
+      root.add(mm);
+    }
+  }
+
   private buildSectorLandmarksCaveDetailsAndHazards(): void {
+    const staticLandmarks = new THREE.Group();
     const { map: rockTex, bump: rockBump } = getCanyonRockTextures();
     const { map: stuccoMap, bump: stuccoBump } = getStuccoAdobeTextures();
     const caveTex = getCaveRockTexture();
@@ -2221,7 +2277,7 @@ export class TatooinePodraceMode {
           o.receiveShadow = true;
         }
       });
-      this.group.add(farm);
+      staticLandmarks.add(farm);
     }
 
     // 3. Beggar's Canyon Cliff-Dwelling Window Alcoves & Carved Rock Ledges (Sector 3 - Reference Image 4!)
@@ -2277,7 +2333,7 @@ export class TatooinePodraceMode {
       const lintel = new THREE.Mesh(new THREE.BoxGeometry(28, 8, 10), mesaMat);
       lintel.position.set(0, 53, 0);
       gate.add(lintel);
-      this.group.add(gate);
+      staticLandmarks.add(gate);
     }
 
     // 5. Laguna Subterranean Cave Stalactites, Stalagmite Obstacles, Glowing Crystal Clusters & Skylight Shafts!
@@ -2335,7 +2391,7 @@ export class TatooinePodraceMode {
         shard.rotation.set((c - 1) * 0.28, c * 1.1, -side * (0.25 + c * 0.16));
         cluster.add(shard);
       }
-      this.group.add(cluster);
+      staticLandmarks.add(cluster);
     }
 
     // 7 Mid-Cave Stalagmite Obstacle Columns (illuminated by crystal rings at base so racers must weave around them!)
@@ -2359,7 +2415,7 @@ export class TatooinePodraceMode {
       const glowCollar = new THREE.Mesh(new THREE.DodecahedronGeometry(1.75, 0), crystalAmberMat);
       glowCollar.scale.set(1.3, 0.55, 1.3);
       glowCollar.position.set(hx, smp.y + 0.6, hz);
-      this.group.add(stalag, glowCollar);
+      staticLandmarks.add(stalag, glowCollar);
 
       this.hazardPillars.push({
         x: hx,
@@ -2388,7 +2444,7 @@ export class TatooinePodraceMode {
       const shaft = new THREE.Mesh(new THREE.ConeGeometry(4.6, 13, 12, 1, true), beamMat);
       shaft.position.set(smp.x + smp.nx * lat, smp.y + 14.5, smp.z + smp.nz * lat);
       shaft.rotation.z = 0.16;
-      this.group.add(shaft);
+      staticLandmarks.add(shaft);
     }
 
     // 6. Trackside Desert Boulder Hazards on High-Speed Sections (sculpted sandstone boulders)
@@ -2411,7 +2467,7 @@ export class TatooinePodraceMode {
       boulder.position.set(bx, smp.y + 1.5, bz);
       boulder.castShadow = castMob;
       boulder.receiveShadow = true;
-      this.group.add(boulder);
+      staticLandmarks.add(boulder);
 
       this.hazardPillars.push({
         x: bx,
@@ -2436,7 +2492,7 @@ export class TatooinePodraceMode {
       );
       arch.position.set(smp.x, smp.y - 2, smp.z);
       arch.rotation.y = yaw;
-      this.group.add(arch);
+      staticLandmarks.add(arch);
 
       if (i >= 2) {
         for (const s of [-1, 1]) {
@@ -2447,7 +2503,7 @@ export class TatooinePodraceMode {
             smp.z + smp.nz * s * (smp.halfWidth - 1.4),
           );
           beacon.rotation.y = yaw;
-          this.group.add(beacon);
+          staticLandmarks.add(beacon);
         }
       }
     }
@@ -2470,7 +2526,7 @@ export class TatooinePodraceMode {
         const chev = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.55, 2.6), brakeBoardMat);
         chev.position.set(px, smp.y + 3.1, pz);
         chev.rotation.y = yaw;
-        this.group.add(post, chev);
+        staticLandmarks.add(post, chev);
       }
     }
 
@@ -2494,7 +2550,7 @@ export class TatooinePodraceMode {
         kraytGrp.add(rib);
       }
     }
-    this.group.add(kraytGrp);
+    staticLandmarks.add(kraytGrp);
 
     const crawlerIdx = Math.floor(0.892 * SAMPLE_COUNT);
     const cs = this.samples[crawlerIdx];
@@ -2509,7 +2565,10 @@ export class TatooinePodraceMode {
     crawlerNose.position.set(0, 14, 25);
     crawlerNose.rotation.x = 0.24;
     crawler.add(crawlerHull, crawlerNose);
-    this.group.add(crawler);
+    staticLandmarks.add(crawler);
+
+    this.mergeStaticGroup(staticLandmarks);
+    this.group.add(staticLandmarks);
   }
 
   // ==========================================================================

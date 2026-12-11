@@ -442,8 +442,8 @@ export class Order66Mission {
     this.completed = false;
     this.claimAnimT = 0;
     this.shipDestroyedT = 0;
-    this.lightningFlash = 0.45;
-    this.lightningCD = 0.45;
+    this.lightningFlash = 0;
+    this.lightningCD = 0.85;
     this.firstUpdatePending = true;
 
     if (resumeCp > 0 && saved) {
@@ -548,6 +548,7 @@ export class Order66Mission {
     this.active = false;
     this.group.visible = false;
     this.firstUpdatePending = false;
+    this.game.audio.stormRain(0);
 
     if (this.rainLines) this.rainLines.visible = false;
     if (this.snowPoints) this.snowPoints.visible = false;
@@ -1102,20 +1103,20 @@ export class Order66Mission {
       );
     }
 
-    // 2. Frequent Multi-Layered Glowing Storm Lightning across Acts 1–3 (below 560 m)
+    // 2. Multi-Layered Glowing Storm Lightning synchronized 1:1 with real thunder strikes across Acts 1-3 (below 560 m)
     const rnd = this.weatherRnd;
     if (camPos.y < 560 && dt > 0) {
       this.lightningCD -= dt;
       if (this.lightningCD <= 0) {
-        this.lightningCD = 0.55 + rnd() * 1.25;
-        this.lightningFlash = 0.82 + rnd() * 0.38;
-        this.lightningBoltMaxT = 0.28 + rnd() * 0.12;
+        this.lightningCD = 2.35 + rnd() * 3.15;
+        this.lightningFlash = 0.88 + rnd() * 0.32;
+        this.lightningBoltMaxT = 0.36 + rnd() * 0.14;
         this.lightningBoltT = this.lightningBoltMaxT;
         this.spawnSkyLightningBolts(camPos);
       }
     }
     if (this.lightningFlash > 0) {
-      this.lightningFlash = Math.max(0, this.lightningFlash - dt * 3.1);
+      this.lightningFlash = Math.max(0, this.lightningFlash - dt * 2.35);
     }
     if (this.lightningBoltT > 0) {
       this.lightningBoltT = Math.max(0, this.lightningBoltT - dt);
@@ -1192,6 +1193,7 @@ export class Order66Mission {
     const lookAngle = _v1.x * _v1.x + _v1.z * _v1.z > 1e-4 ? Math.atan2(_v1.x, _v1.z) : Math.PI;
 
     const boltCount = 2 + (rnd() < 0.58 ? 1 : 0); // 2 or 3 simultaneous jagged bolts
+    let minBoltDist = 999;
     for (let c = 0; c < this.lightningChains.length; c++) {
       this.lightningChains[c].active = false;
     }
@@ -1213,6 +1215,7 @@ export class Order66Mission {
             : (rnd() - 0.5) * 1.35;
       const angle = lookAngle + sectorOffset;
       const dist = 145 + rnd() * 195;
+      if (dist < minBoltDist) minBoltDist = dist;
       const startX = camPos.x + Math.sin(angle) * dist;
       const startZ = camPos.z + Math.cos(angle) * dist;
       const topY = camPos.y + 150 + rnd() * 65;
@@ -1288,6 +1291,10 @@ export class Order66Mission {
     }
 
     this.updateLightningRibbons(camPos);
+
+    // Synchronize thunder strike sound directly with the sky-splitting lightning flash
+    const thunderVol = clamp(1.05 - minBoltDist / 620, 0.54, 0.96);
+    this.game.audio.thunderStrike(thunderVol, minBoltDist);
   }
 
   /** Rebuilds camera-facing multi-layer plasma ribbon vertices (white-hot core + wide cyan/violet aura halo). */
@@ -1441,7 +1448,7 @@ export class Order66Mission {
     }
 
     const spdBoost = clamp((rawLen - 1.1) / 4.4, 0, 1) * 0.14;
-    this.rainMat.opacity = clamp((0.46 + spdBoost + this.lightningFlash * 0.16) * rainAlpha, 0, 0.86);
+    this.rainMat.opacity = clamp((0.36 + spdBoost + this.lightningFlash * 0.52) * rainAlpha, 0, 0.95);
 
     const stepX = _rainRelVel.x * dt;
     const stepY = _rainRelVel.y * dt;

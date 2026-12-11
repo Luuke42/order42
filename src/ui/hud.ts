@@ -9,6 +9,12 @@ import { fmt } from '../vehicles/car';
 import { TouchControls } from './touchControls';
 import { LensFX } from './lensFx';
 
+const _hudTmp = new THREE.Vector3();
+const _hudCamFwd = new THREE.Vector3();
+const _hudRel = new THREE.Vector3();
+const _hudShipRight = new THREE.Vector3();
+const _hudAim = new THREE.Vector3();
+
 /**
  * OW Research HUD — Jedi Academy + Assetto Corsa Competizione (ACC) hybrid aesthetic:
  * - Chamfered dark carbon telemetry panels with subtle cyan/crimson accent strips
@@ -18,7 +24,7 @@ import { LensFX } from './lensFx';
  */
 const css = `
 #hud{position:fixed;inset:0;pointer-events:none;font-family:'Segoe UI',Inter,system-ui,-apple-system,Roboto,sans-serif;color:#eef6ff;text-shadow:0 1px 2px rgba(0,0,0,.6);user-select:none;-webkit-user-select:none}
-#hud .panel{position:absolute;background:linear-gradient(155deg,rgba(10,15,24,.72),rgba(6,10,16,.80));clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px);padding:6px 10px;backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);border:1px solid rgba(95,212,255,.18);box-shadow:0 6px 20px rgba(0,0,0,.32)}
+#hud .panel{position:absolute;background:linear-gradient(155deg,rgba(10,16,26,.84),rgba(6,10,18,.88));clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px);padding:6px 10px;border:1px solid rgba(95,212,255,.20);box-shadow:0 4px 14px rgba(0,0,0,.32)}
 #zone{top:max(10px,env(safe-area-inset-top));left:max(10px,env(safe-area-inset-left));font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;padding:5px 11px;border-left:2.5px solid #38d4ff}
 #zone b{font-size:13px;font-weight:800;display:block;letter-spacing:.07em;color:#fff}
 #modeName{color:#8ad8ff;font-weight:600}
@@ -39,7 +45,7 @@ const css = `
 #forcePowers span{flex:1;text-align:center;font-size:8.5px;font-weight:800;letter-spacing:.06em;padding:2px 2px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.10);color:rgba(220,238,255,.55)}
 #forcePowers span.on{background:rgba(56,212,255,.26);border-color:#5ff0ff;color:#fff;box-shadow:0 0 8px rgba(88,224,255,.45)}
 #meltdownBanner{position:absolute;top:112px;left:50%;transform:translateX(-50%);display:none;padding:7px 18px;font-size:12.5px;font-weight:900;letter-spacing:.09em;text-transform:uppercase;color:#fff;background:rgba(165,16,24,.90);border:1.5px solid #ff5858;box-shadow:0 0 26px rgba(255,35,35,.72);clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);white-space:nowrap}
-#assaultBar{position:absolute;top:max(8px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:2;display:none;width:min(460px,84vw);padding:5px 14px 6px;background:linear-gradient(180deg,rgba(8,24,48,.66),rgba(6,18,36,.46));clip-path:polygon(0 0,100% 0,calc(100% - 12px) 100%,12px 100%);border-top:2px solid rgba(112,216,255,.72);border-bottom:1px solid rgba(112,216,255,.38);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);box-shadow:0 4px 18px rgba(0,12,32,.38);text-align:center}
+#assaultBar{position:absolute;top:max(8px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:2;display:none;width:min(460px,84vw);padding:5px 14px 6px;background:linear-gradient(180deg,rgba(8,24,48,.82),rgba(6,18,36,.72));clip-path:polygon(0 0,100% 0,calc(100% - 12px) 100%,12px 100%);border-top:2px solid rgba(112,216,255,.72);border-bottom:1px solid rgba(112,216,255,.38);box-shadow:0 4px 14px rgba(0,12,32,.36);text-align:center}
 #assaultBar .abRow{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px}
 #assaultBar .abSide{display:flex;align-items:center;gap:7px}
 #assaultBar .abSide.emp{flex-direction:row-reverse}
@@ -54,7 +60,6 @@ const css = `
 #assaultRespawn{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:none;padding:12px 26px;font-size:14px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#e8f8ff;background:rgba(8,22,42,.78);border:1px solid rgba(112,216,255,.55);border-top:2px solid #ff5850;clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);text-align:center}
 #hud.assault-on #toasts{top:64px}
 #hud.assault-on #zone,#hud.assault-on #vitals,#hud.assault-on #vehicle,#hud.assault-on #cross,#hud.assault-on #lead,#hud.assault-on #lockbox{display:none !important}
-#hud.assault-on #hint{background:rgba(6,18,36,.42);border-color:rgba(112,216,255,.24);color:#a4e2ff;opacity:.68}
 #hud.ui-hidden > *:not(#lensFx):not(#help):not(#bigmapWrap){display:none !important}
 #prompt{bottom:96px;left:50%;transform:translateX(-50%);font-size:11.5px;padding:5px 14px;display:none;letter-spacing:.05em;text-transform:uppercase;border-left:2.5px solid #ffd84f}
 #cross{position:absolute;width:24px;height:24px;margin:-12px 0 0 -12px;border:1.5px solid rgba(110,240,255,.88);border-radius:50%;display:none;box-shadow:0 0 6px rgba(95,240,255,.45)}
@@ -74,8 +79,7 @@ const css = `
 #rpm{height:7px;margin:7px 0 5px;background:rgba(255,255,255,.08);overflow:hidden;display:flex;gap:2px;padding:1px}
 #rpm span{flex:1;height:100%;background:rgba(255,255,255,.09);transition:background .04s}
 #trick{display:none !important}
-#toasts{position:absolute;top:14px;left:50%;transform:translateX(-50%);text-align:center}
-#toasts div{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;margin:3px 0;padding:4px 12px;background:rgba(8,13,22,.72);border:1px solid rgba(95,216,255,.22);border-left:2.5px solid #38d4ff;backdrop-filter:blur(6px);clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px);transition:opacity .4s}
+#toasts{display:none !important}
 #vignette{position:absolute;inset:0;box-shadow:inset 0 0 140px rgba(230,25,35,.82);opacity:0;transition:opacity .25s}
 #speedLines{position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(circle at 50% 50%, rgba(255,200,40,0) 52%, rgba(255,180,30,0.28) 82%, rgba(255,115,10,0.52) 100%),repeating-conic-gradient(from 0deg at 50% 50%, rgba(255,235,120,0.16) 0deg 1.4deg, transparent 1.4deg 8deg);mask-image:radial-gradient(circle at 50% 50%, transparent 45%, black 85%);-webkit-mask-image:radial-gradient(circle at 50% 50%, transparent 45%, black 85%);transition:opacity .08s}
 #stick{bottom:max(24px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%) scale(0.84);transform-origin:bottom center;display:none;padding:4px 8px;text-align:center;opacity:.86}
@@ -89,9 +93,9 @@ const css = `
 #bigmap{width:min(78vh,84vw);height:min(78vh,84vw);display:block;background:#070c14;cursor:crosshair;border:1px solid rgba(56,212,255,.22)}
 #help{left:50%;top:50%;transform:translate(-50%,-50%);width:min(840px,92vw);max-height:84vh;overflow:auto;font-size:12px;line-height:1.45;display:none;background:rgba(8,13,22,.95);pointer-events:auto;padding:14px 18px;border-left:3px solid #e63946}
 #help table{border-collapse:collapse;width:100%}#help td{padding:4px 8px;vertical-align:top;border-bottom:1px solid rgba(95,216,255,.10)}#help td:first-child{color:#ffd84f;white-space:nowrap;font-weight:700;text-transform:uppercase;font-size:11px;letter-spacing:.04em}
-#hint{position:absolute;bottom:max(5px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:9.5px;opacity:.58;white-space:nowrap;background:rgba(8,13,22,.48);padding:2px 10px;letter-spacing:.04em;border:1px solid rgba(95,216,255,.12);text-transform:uppercase}
+#hint{display:none !important}
 #mobileBar{position:absolute;top:max(6px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));display:none;gap:4px;pointer-events:auto;z-index:8}
-#mobileBar button{background:rgba(10,16,26,.54);color:#e6f6ff;border:1px solid rgba(95,216,255,.26);padding:3px 7px;font-size:8.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;backdrop-filter:blur(4px)}
+#mobileBar button{background:rgba(10,16,26,.76);color:#e6f6ff;border:1px solid rgba(95,216,255,.28);padding:3px 7px;font-size:8.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
 @media (max-width: 960px), (max-height: 540px){
   #mapwrap{display:none !important}
   #assaultBar{top:max(4px,env(safe-area-inset-top));width:min(286px,56vw);padding:2px 7px 3px}
@@ -303,13 +307,8 @@ export class HUD {
     if (this.el[id].style.display !== v) this.el[id].style.display = v;
   }
 
-  toast(text: string, color = '#ffffff') {
-    const d = document.createElement('div');
-    d.textContent = text; d.style.color = color;
-    this.el['toasts'].appendChild(d);
-    while (this.el['toasts'].children.length > 4) this.el['toasts'].firstChild!.remove();
-    setTimeout(() => { d.style.opacity = '0'; }, 2300);
-    setTimeout(() => d.remove(), 2900);
+  toast(_text: string, _color = '#ffffff') {
+    // Top-of-screen activity log intentionally disabled for an unobstructed cockpit/chase view
   }
 
   hurt() { this.vignetteT = 0.35; }
@@ -377,8 +376,9 @@ export class HUD {
   }
 
   update(dt: number) {
-    this.el['hud'].style.display = this.game.started ? 'block' : 'none';
-    if (!this.game.started) return;
+    const inHangarPhase = !!(this.game.sullust?.inHangar || this.game.sullust?.isLaunchingFromHangar);
+    this.el['hud'].style.display = this.game.started && !inHangarPhase ? 'block' : 'none';
+    if (!this.game.started || inHangarPhase) return;
     if (this.game.input.isMobile && this.uiHidden) {
       this.uiHidden = false;
       this.el['hud'].classList.remove('ui-hidden');
@@ -390,14 +390,17 @@ export class HUD {
 
     const inAssault = !!game.assault?.active;
     const inNonnah = !!game.nonnah?.active;
+    const inSullust = !!game.sullust?.active;
     const inPodrace = !!game.podrace?.active;
-    const inSpace = !inAssault && !inNonnah && !inPodrace && !!game.space?.inSpace;
-    const area = inSpace || inAssault || inNonnah || inPodrace ? null : NAMED_AREAS.find((a) => Math.hypot(pos.x - a.x, pos.z - a.z) < a.r);
+    const inSpace = !inAssault && !inNonnah && !inSullust && !inPodrace && !!game.space?.inSpace;
+    const area = inSpace || inAssault || inNonnah || inSullust || inPodrace ? null : NAMED_AREAS.find((a) => Math.hypot(pos.x - a.x, pos.z - a.z) < a.r);
     this.zone = inAssault
       ? game.assault.getStatus().mapName
       : inNonnah
         ? 'Chorax Lake Basin'
-        : inPodrace
+        : inSullust
+          ? 'Sullust Volcanic Caldera'
+          : inPodrace
           ? 'Tatooine / Boonta Eve'
           : inSpace
             ? 'Meridian Orbit'
@@ -427,7 +430,7 @@ export class HUD {
     this.set('shards', `Shards ${taken}/${game.world.shards.length}`);
 
     // Vitals (hidden in starfighters & podrace because vehicle telemetry is shown instead)
-    this.show('vitals', mode !== 'ship' && !inAssault && !inNonnah && !inPodrace);
+    this.show('vitals', mode !== 'ship' && !inAssault && !inNonnah && !inSullust && !inPodrace);
     if (mode !== 'ship') {
       this.set('vitalsLabel', 'HEALTH');
       (this.el['hp'] as HTMLElement).style.width = `${p.health}%`;
@@ -472,8 +475,8 @@ export class HUD {
       this.show('meltdownBanner', false);
     }
 
-    // Dynamic footer controls hint
-    this.set('hint', this.contextHint());
+    // Bottom controls hint strip hidden permanently (controls remain accessible in Options -> Controls Reference / H)
+    this.show('hint', false);
 
     const prompt = game.interactPrompt();
     this.show('prompt', !!prompt);
@@ -500,7 +503,7 @@ export class HUD {
     // Order 66 Story Mission & Starship Assault HUD overlays
     const o66 = game.order66;
     const inO66 = !!o66?.active;
-    this.el['hud'].classList.toggle('assault-on', inAssault || inNonnah);
+    this.el['hud'].classList.toggle('assault-on', inAssault || inNonnah || inSullust);
     this.show('assaultBar', inAssault);
     if (inAssault) {
       const st = game.assault.getStatus();
@@ -529,10 +532,10 @@ export class HUD {
       this.show('assaultRespawn', false);
     }
 
-    this.show('mapwrap', !inO66 && !inAssault && !inNonnah && !inPodrace);
-    if (this.el['mbBoard']) this.el['mbBoard'].style.display = (inO66 || inAssault || inNonnah || inPodrace) ? 'none' : '';
-    if (this.el['mbMap']) this.el['mbMap'].style.display = (inO66 || inAssault || inNonnah || inPodrace) ? 'none' : '';
-    this.show('missionObj', inO66 || inNonnah || inPodrace);
+    this.show('mapwrap', !inO66 && !inAssault && !inNonnah && !inPodrace && !inSullust);
+    if (this.el['mbBoard']) this.el['mbBoard'].style.display = (inO66 || inAssault || inNonnah || inPodrace || inSullust) ? 'none' : '';
+    if (this.el['mbMap']) this.el['mbMap'].style.display = (inO66 || inAssault || inNonnah || inPodrace || inSullust) ? 'none' : '';
+    this.show('missionObj', inO66 || inNonnah || inPodrace || inSullust);
     if (inPodrace && game.podrace) {
       const pst = game.podrace.getStatus();
       const ord = pst.place === 1 ? '1ST' : pst.place === 2 ? '2ND' : pst.place === 3 ? '3RD' : '4TH';
@@ -584,6 +587,35 @@ export class HUD {
         ? 'max(30px,calc(env(safe-area-inset-top) + 26px))'
         : 'max(10px,env(safe-area-inset-top))';
       this.set('missionObj', `<div class="mTag">ROGUE SQUADRON / MISSION 03</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`, true);
+      if (!obj.completed && !obj.failed && obj.waypoint) {
+        const dist = Math.round(pos.distanceTo(obj.waypoint));
+        const wpProj = obj.waypoint.clone().project(game.camera);
+        if (wpProj.z < 1) {
+          const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 34, innerWidth - 34);
+          const sy = THREE.MathUtils.clamp((-wpProj.y * 0.5 + 0.5) * innerHeight, 44, innerHeight - 54);
+          this.show('waypoint', true);
+          this.el['waypoint'].style.left = `${sx}px`;
+          this.el['waypoint'].style.top = `${sy}px`;
+          this.set('wpDist', `${dist} m`);
+        } else {
+          this.show('waypoint', false);
+        }
+      } else {
+        this.show('waypoint', false);
+      }
+    } else if (inSullust && game.sullust) {
+      const obj = game.sullust.getObjective();
+      this.set('zoneName', 'Sullust / Raid on Sullust');
+      this.el['missionObj'].style.left = 'auto';
+      this.el['missionObj'].style.right = 'max(10px,env(safe-area-inset-right))';
+      this.el['missionObj'].style.top = this.touchControls.shouldShow()
+        ? 'max(30px,calc(env(safe-area-inset-top) + 26px))'
+        : 'max(10px,env(safe-area-inset-top))';
+      this.set(
+        'missionObj',
+        `<div class="mTag">ROGUE SQUADRON / MISSION 14 / STAGE ${Math.min(obj.stage + 1, obj.totalStages)}/${obj.totalStages}</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`,
+        true,
+      );
       if (!obj.completed && !obj.failed && obj.waypoint) {
         const dist = Math.round(pos.distanceTo(obj.waypoint));
         const wpProj = obj.waypoint.clone().project(game.camera);
@@ -739,6 +771,7 @@ export class HUD {
     let altNote = space?.inSpace ? 'ORBIT' : alt > 320 ? `ALT ${alt} m / SPACE` : `ALT ${alt} m`;
     if (inAssault) {
       if (this.game.assault.mapId === 'coruscant') altNote = 'ORBITAL SPACE';
+      else if (this.game.assault.mapId === 'cloud_city') altNote = s.pos.y < -12 ? 'CLOUD DECK' : `CLOUD ALT ${Math.max(1, Math.round(s.pos.y + 34))} m`;
       else if (this.game.assault.mapId === 'death_star') altNote = s.pos.y < -2 ? `TRENCH | ${Math.max(1, alt)} m` : `SURFACE | ${Math.max(0, alt)} m`;
       else if (this.game.assault.waterSprayIntensity > 0.12) altNote = `WAVE SKIM | ${Math.max(1, alt)} m`;
       else altNote = `ALT ${Math.max(0, alt)} m`;
@@ -801,7 +834,8 @@ export class HUD {
     const lockedTarget = this.game.ship.lock.target;
     const inAssault = !!this.game.assault?.active;
     const inNonnah = !!this.game.nonnah?.active;
-    const inSpace = !inAssault && !inNonnah && !!this.game.space?.inSpace;
+    const inSullust = !!this.game.sullust?.active;
+    const inSpace = !inAssault && !inNonnah && !inSullust && !!this.game.space?.inSpace;
     // In Starship Assault, Rebels & Galactic Republic ('alliance') are always Blue and Empire & Separatists ('empire') are always Red
     const enemyIsBlue = inAssault && this.game.assault?.playerFaction === 'empire';
     const allyIsRed = enemyIsBlue;
@@ -818,6 +852,11 @@ export class HUD {
         const d = c.pos.distanceTo(camPos);
         if (d < 1800) contacts.push({ ...c, dist: d });
       }
+    } else if (inSullust && this.game.sullust) {
+      for (const c of this.game.sullust.getRadarContacts()) {
+        const d = c.pos.distanceTo(camPos);
+        if (d < 2200) contacts.push({ ...c, dist: d });
+      }
     } else if (inSpace && this.game.space) {
       for (const c of this.game.space.getRadarContacts()) {
         const d = c.pos.distanceTo(camPos);
@@ -832,8 +871,8 @@ export class HUD {
     }
     contacts.sort((a, b) => a.dist - b.dist);
 
-    const tmp = new THREE.Vector3();
-    const camFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+    const tmp = _hudTmp;
+    const camFwd = _hudCamFwd.set(0, 0, -1).applyQuaternion(cam.quaternion);
     const compact = w < 960 || h < 540 || this.touchControls.shouldShow();
     const maxLabeled = compact ? 4 : 8;
     const maxArrows = compact ? 3 : 4;
@@ -843,7 +882,7 @@ export class HUD {
     for (let i = 0; i < contacts.length; i++) {
       const c = contacts[i];
       tmp.copy(c.pos).project(cam);
-      const inFront = camFwd.dot(c.pos.clone().sub(camPos)) > 0;
+      const inFront = camFwd.dot(_hudRel.copy(c.pos).sub(camPos)) > 0;
       const sx = (tmp.x * 0.5 + 0.5) * w;
       const sy = (-tmp.y * 0.5 + 0.5) * h;
       const onScreen = inFront && sx >= 24 && sx <= w - 24 && sy >= 24 && sy <= h - 24;
@@ -944,6 +983,7 @@ export class HUD {
     const assault = this.game.assault;
     const inAssault = !!assault?.active;
     const inNonnah = !!this.game.nonnah?.active;
+    const inSullust = !!this.game.sullust?.active;
     const t = this.game.time;
     const touchOn = this.touchControls.shouldShow();
     const compact = w < 960 || h < 540 || touchOn;
@@ -1003,7 +1043,7 @@ export class HUD {
     // ------------------------------------------------------------------
     // 1. TOP-LEFT CLASSIC BATTLEFRONT II CIRCULAR SPACE RADAR (desktop)
     // ------------------------------------------------------------------
-    if (!compact && (inAssault || inNonnah)) {
+    if (!compact && (inAssault || inNonnah || inSullust)) {
       const rx = 80;
       const ry = 82;
       const R = 58;
@@ -1054,12 +1094,12 @@ export class HUD {
 
       // Plot heading-relative radar blips (with BF2 altitude stalks!)
       const shipFwd = s.forward;
-      const shipRight = new THREE.Vector3(-1, 0, 0).applyQuaternion(s.q);
+      const shipRight = _hudShipRight.set(-1, 0, 0).applyQuaternion(s.q);
       const shipUp = s.up;
-      const radarRange = inNonnah ? 1450 : assault.mapId === 'coruscant' ? 1650 : 1050;
-      const rel = new THREE.Vector3();
+      const radarRange = (inNonnah || inSullust) ? 1450 : assault.mapId === 'coruscant' ? 1650 : 1050;
+      const rel = _hudRel;
 
-      const radarEnemyBlue = !inNonnah && assault.playerFaction === 'empire';
+      const radarEnemyBlue = !inNonnah && !inSullust && assault.playerFaction === 'empire';
       for (let i = 0; i < contacts.length; i++) {
         const c = contacts[i];
         rel.copy(c.pos).sub(s.pos);
@@ -1074,7 +1114,7 @@ export class HUD {
         const by = ry + ny * R;
 
         if (c.team === 'capital') {
-          ctx.fillStyle = inNonnah ? '#ffd84f' : (radarEnemyBlue ? '#58e0ff' : '#ff5c4e');
+          ctx.fillStyle = (inNonnah || inSullust) ? '#ffd84f' : (radarEnemyBlue ? '#58e0ff' : '#ff5c4e');
           ctx.beginPath();
           ctx.moveTo(bx, by - 4); ctx.lineTo(bx + 4, by); ctx.lineTo(bx, by + 4); ctx.lineTo(bx - 4, by);
           ctx.closePath();
@@ -1114,8 +1154,10 @@ export class HUD {
 
       // Subtle ship label tucked directly below the radar circle (shadowed for bright Hoth snow readability)
       ctx.font = '700 9.5px "Segoe UI", Consolas, monospace';
-      ctx.shadowColor = 'rgba(2, 10, 24, 0.92)';
-      ctx.shadowBlur = 4;
+      if (this.game.perfTier > 1) {
+        ctx.shadowColor = 'rgba(2, 10, 24, 0.92)';
+        ctx.shadowBlur = 4;
+      }
       ctx.fillStyle = '#c8f2ff';
       ctx.textAlign = 'center';
       ctx.fillText(s.name.toUpperCase(), rx, ry + R + 15);
@@ -1125,7 +1167,7 @@ export class HUD {
     // ------------------------------------------------------------------
     // 2. CENTER CLASSIC BF2 CURVED COCKPIT ARCS & BORE RETICLE
     // ------------------------------------------------------------------
-    const aim = this.project(s.pos.clone().addScaledVector(s.forward, 250));
+    const aim = this.project(_hudAim.copy(s.pos).addScaledVector(s.forward, 250));
     const ax = aim.vis ? THREE.MathUtils.clamp(aim.x, w * 0.2, w * 0.8) : w * 0.5;
     const ay = aim.vis ? THREE.MathUtils.clamp(aim.y, h * 0.2, h * 0.8) : h * 0.5;
     const arcR = compact ? Math.min(48, h * 0.13) : Math.min(126, h * 0.19);
@@ -1150,8 +1192,10 @@ export class HUD {
     if (!compact) {
       ctx.save();
       ctx.font = '700 9.5px "Segoe UI", Consolas, monospace';
-      ctx.shadowColor = 'rgba(2, 10, 24, 0.95)';
-      ctx.shadowBlur = 4;
+      if (this.game.perfTier > 1) {
+        ctx.shadowColor = 'rgba(2, 10, 24, 0.95)';
+        ctx.shadowBlur = 4;
+      }
       ctx.fillStyle = '#d4f6ff';
       ctx.textAlign = 'right';
       ctx.fillText(`SHD ${Math.round(shFrac * 100)}`, ax - arcR * 0.78, ay + arcR * 0.68);
@@ -1163,7 +1207,9 @@ export class HUD {
     // Classic Battlefront II / Rogue Squadron Central Bore Sight + Lead Diamond + Missile Lock Box
     const lead = inNonnah
       ? this.game.nonnah.leadPoint(s.pos, s.forward, 560 + s.speed)
-      : inAssault
+      : inSullust
+        ? this.game.sullust.leadPoint(s.pos, s.forward, 560 + s.speed)
+        : inAssault
         ? assault.leadPoint(s.pos, s.forward, 560 + s.speed)
         : this.game.space?.inSpace
           ? this.game.space.leadPoint(s.pos, s.forward, 560 + s.speed)

@@ -50,10 +50,10 @@ const TOUCH_CSS = `
 .tBtn{
   pointer-events:auto;touch-action:none;height:38px;border-radius:7px;
   clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px);
-  background:rgba(10,16,26,.54);border:1px solid rgba(95,216,255,.32);color:#eef8ff;
+  background:rgba(10,16,26,.72);border:1px solid rgba(95,216,255,.32);color:#eef8ff;
   font-size:9.5px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;
   display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.1;
-  padding:2px 3px;backdrop-filter:blur(4px);box-shadow:0 3px 10px rgba(0,0,0,.28)
+  padding:2px 3px;box-shadow:0 2px 8px rgba(0,0,0,.26)
 }
 .tBtn.hot{background:rgba(180,38,44,.58);border-color:rgba(255,110,100,.68);color:#fff}
 .tBtn.gold{background:rgba(195,140,24,.56);border-color:rgba(255,220,95,.72);color:#fff8dc}

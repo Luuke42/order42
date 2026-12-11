@@ -12,7 +12,9 @@ export type BattlefrontDestId =
   | 'icemoon'
   | 'meridian'
   | 'nonnah'
-  | 'tatooine';
+  | 'sullust'
+  | 'tatooine'
+  | 'cloud_city';
 
 interface DestSpec {
   id: BattlefrontDestId;
@@ -38,7 +40,9 @@ const PLANET_REL_PATHS: Record<BattlefrontDestId, string> = {
   icemoon: 'assets/maps/hoth.jpg',
   meridian: 'assets/maps/scarif.jpg',
   nonnah: 'assets/maps/scarif.jpg',
+  sullust: 'assets/maps/sullust.jpg',
   tatooine: 'assets/maps/tatooine.jpg',
+  cloud_city: 'assets/maps/cloud_city.jpg',
 };
 
 export function getGalaxyImageUrl(): string {
@@ -179,6 +183,32 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     py: 0.08,
     accent: '#ffbf5e',
     planetHue: ['#52321c', '#a86e3c', '#f0c888'],
+  },
+  cloud_city: {
+    id: 'cloud_city',
+    planet: 'BESPIN',
+    region: 'OUTER RIM / GREATER JAVIN',
+    location: 'CLOUD CITY / TIBANNA PLATFORMS',
+    coords: 'GRID K-18 / GAS GIANT STRATOSPHERE',
+    gx: 0.56,
+    gy: 0.77,
+    px: -0.06,
+    py: 0.04,
+    accent: '#ffb85c',
+    planetHue: ['#4a2018', '#c86428', '#ffd47e'],
+  },
+  sullust: {
+    id: 'sullust',
+    planet: 'SULLUST',
+    region: 'OUTER RIM / SULLUSTAN SECTOR',
+    location: 'VOLCANIC CALDERA / GEOTHERMAL CAPACITOR',
+    coords: 'GRID M-17 / MAGMA RIFT 09',
+    gx: 0.51,
+    gy: 0.68,
+    px: 0.02,
+    py: -0.04,
+    accent: '#ff7a38',
+    planetHue: ['#260d08', '#8c2c12', '#ff8c34'],
   },
 };
 
@@ -661,6 +691,26 @@ export class BattlefrontLoader {
       for (const [px, py] of pads) {
         ctx.beginPath();
         ctx.arc(px * S, py * S, S * 0.14, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else if (spec.id === 'cloud_city') {
+      // Cloud City saucer & vertical unipod stalk + 6 surrounding Tibanna gas platform clusters
+      ctx.beginPath();
+      ctx.ellipse(0, -S * 0.44, S * 0.46, S * 0.12, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, -S * 0.32);
+      ctx.lineTo(0, S * 0.22);
+      ctx.stroke();
+      const rigs: [number, number][] = [
+        [-0.56, -0.06], [0, -0.02], [0.56, -0.06],
+        [-0.48, 0.44], [0, 0.52], [0.48, 0.44],
+      ];
+      for (const [rx, ry] of rigs) {
+        ctx.beginPath();
+        ctx.arc(rx * S, ry * S, S * 0.10, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       }

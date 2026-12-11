@@ -824,8 +824,8 @@ export class SpeederBike extends HoverBase {
   private readonly exhaustPlume = new THREE.Group();
   private readonly plumeOuterMat: THREE.MeshBasicMaterial;
   private readonly plumeCoreMat: THREE.MeshBasicMaterial;
-  private readonly nozzleGlowMat: THREE.MeshToonMaterial;
-  private readonly brakeLightMat: THREE.MeshToonMaterial;
+  private readonly nozzleGlowMat: THREE.MeshStandardMaterial;
+  private readonly brakeLightMat: THREE.MeshStandardMaterial;
 
   constructor(game: Game, x = 0, z = 0, yaw = 0, name = 'Speeder Bike') {
     super(game, SPEEDER_CFG, name);

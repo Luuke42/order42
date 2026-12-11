@@ -11,6 +11,7 @@ import {
   buildXWingMesh,
 } from '../entities/shipMeshes';
 import { buildArc170Mesh } from '../entities/arc170Mesh';
+import { buildFotgFighterMesh } from '../entities/fotgModels';
 import { FighterStreak } from '../fx/fighterStreak';
 
 export const SPACE_START_ALT = 300;
@@ -1983,8 +1984,10 @@ class CapitalShip {
 
     for (let i = 0; i < specs.length; i++) {
       const sp = specs[i];
+      const fotgParked = buildFotgFighterMesh(sp.variant, true);
       const built =
-        sp.variant === 'tie_interceptor'
+        fotgParked ??
+        (sp.variant === 'tie_interceptor'
           ? buildTieInterceptorMesh({ eliteStripe: this.variantIdx === 1 })
           : sp.variant === 'tie_bomber'
             ? buildTieBomberMesh()
@@ -1992,7 +1995,7 @@ class CapitalShip {
               ? buildAWingMesh()
               : sp.variant === 'arc170'
                 ? buildArc170Mesh()
-                : buildXWingMesh();
+                : buildXWingMesh());
 
       // Configure parked landed visual state (landing gear extended, plumes off, S-foils closed flat)
       built.model.children.forEach((c) => {
@@ -2001,11 +2004,13 @@ class CapitalShip {
       for (const p of built.plumes) p.visible = false;
       for (const f of built.muzzleFlashes) f.visible = false;
       for (const e of built.engines) {
-        (e.material as THREE.MeshBasicMaterial).color.setHex(0x2d3f52);
+        const em = e.material as THREE.MeshBasicMaterial | undefined;
+        if (em?.color) em.color.setHex(0x2d3f52);
       }
       if (built.foilPivots) {
         for (const fp of built.foilPivots) {
-          fp.group.rotation.z = fp.closedAngle;
+          const ax = fp.axis ?? 'z';
+          fp.group.rotation[ax] = fp.closedAngle;
         }
       }
 
@@ -3784,7 +3789,13 @@ class SpaceFighter implements SpaceTarget {
     this.hp = this.maxHp;
     this.name = team === 'enemy' ? (elite ? 'Elite TIE Interceptor' : 'Imperial TIE Interceptor') : 'Alliance A-Wing';
 
-    const built = team === 'ally' ? buildAWingMesh() : buildTieInterceptorMesh({ eliteStripe: elite });
+    const variant = team === 'ally' ? 'awing' : 'tie_interceptor';
+    const built =
+      buildFotgFighterMesh(variant, true) ??
+      (team === 'ally' ? buildAWingMesh() : buildTieInterceptorMesh({ eliteStripe: elite }));
+    built.model.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) o.castShadow = false;
+    });
     built.model.children.forEach((c) => {
       if (c.name === 'gear') c.visible = false;
     });

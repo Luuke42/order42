@@ -12,7 +12,11 @@ export class CameraRig {
   dist = 4.5;
   private curDist = 4.5;
   private lookTarget = new THREE.Vector3();
-  private chasePos = new THREE.Vector3();
+  private chaseLastPos = new THREE.Vector3();
+  private chaseFwd = new THREE.Vector3(0, 0, 1);
+  private chaseUp = new THREE.Vector3(0, 1, 0);
+  private chaseBack = 10;
+  private chaseHeight = 2.5;
   private chaseInit = false;
   private shakeMag = 0;
   private shakeTime = 0;
@@ -123,22 +127,50 @@ export class CameraRig {
     this.chaseInit = false;
   }
 
-  /** Smooth chase camera behind a car or ship. */
+  /**
+   * Target-relative smooth chase camera behind a starfighter, hovercraft, or car.
+   * Damps angular follow orientation (`chaseFwd`, `chaseUp`) and rig offsets (`chaseBack`, `chaseHeight`)
+   * relative to the vehicle's exact live `pos` rather than lerping in world space, completely eliminating
+   * high-speed longitudinal front/back rubber-banding and the old >30 m boost teleport snap.
+   */
   chase(pos: THREE.Vector3, fwd: THREE.Vector3, up: THREE.Vector3, back: number, height: number, look: number, dt: number, stiffness = 8) {
-    const desired = new THREE.Vector3().copy(pos).addScaledVector(fwd, -back).addScaledVector(up, height);
-    if (!this.chaseInit || this.chasePos.distanceToSquared(desired) > 900) {
-      this.chasePos.copy(desired);
+    const maxStep = Math.max(90, 800 * Math.max(dt, 0.016));
+    if (!this.chaseInit || pos.distanceToSquared(this.chaseLastPos) > maxStep * maxStep) {
+      this.chaseFwd.copy(fwd).normalize();
+      this.chaseUp.copy(up).normalize();
+      this.chaseBack = back;
+      this.chaseHeight = height;
+      this.camera.up.copy(this.chaseUp);
       this.chaseInit = true;
     }
-    this.chasePos.lerp(desired, 1 - Math.exp(-stiffness * dt));
+    this.chaseLastPos.copy(pos);
+
+    const rotAlpha = 1 - Math.exp(-stiffness * dt);
+    if (this.chaseFwd.dot(fwd) < -0.85) {
+      _v.crossVectors(this.chaseUp, fwd);
+      if (_v.lengthSq() < 1e-6) _v.set(1, 0, 0);
+      this.chaseFwd.addScaledVector(_v.normalize(), 0.25).normalize();
+    }
+    this.chaseFwd.lerp(fwd, rotAlpha).normalize();
+    this.chaseUp.lerp(up, 1 - Math.exp(-Math.max(4.5, stiffness * 0.58) * dt)).normalize();
+    this.chaseBack = damp(this.chaseBack, back, stiffness, dt);
+    this.chaseHeight = damp(this.chaseHeight, height, stiffness, dt);
+
     const cam = this.camera.position;
-    cam.copy(this.chasePos);
+    cam
+      .copy(pos)
+      .addScaledVector(this.chaseFwd, -this.chaseBack)
+      .addScaledVector(this.chaseUp, this.chaseHeight);
     const floor = this.phys.floorAt(cam.x, cam.z) + 0.5;
     if (cam.y < floor) cam.y = floor;
-    this.camera.up.lerp(up, 1 - Math.exp(-4 * dt)).normalize();
+    this.camera.up.copy(this.chaseUp);
     this.applyShake(dt);
-    this.camera.lookAt(pos.x + fwd.x * look, pos.y + fwd.y * look + height * 0.25, pos.z + fwd.z * look);
-    this.yaw = Math.atan2(fwd.x, fwd.z);
+    this.camera.lookAt(
+      pos.x + fwd.x * look,
+      pos.y + fwd.y * look + this.chaseHeight * 0.25,
+      pos.z + fwd.z * look,
+    );
+    this.yaw = Math.atan2(this.chaseFwd.x, this.chaseFwd.z);
   }
 
   /** First-person cockpit camera locked to the pilot eye point with shake support. */

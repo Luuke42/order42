@@ -4,6 +4,7 @@ import type { ShipVariant } from '../vehicles/ship';
 import { buildFotgFighterMesh } from '../entities/fotgModels';
 import {
   buildAWingMesh,
+  buildRogueLiteFighterMesh,
   buildTieBomberMesh,
   buildTieInterceptorMesh,
   buildXWingMesh,
@@ -187,12 +188,14 @@ function getArchetype(variant: ShipVariant): CrashArchetype {
     case 'delta7':
     case 'eta2_anakin':
     case 'eta2_obiwan':
+    case 'cloud_car':
       return 'razor_interceptor';
     case 'bwing':
     case 'uwing':
     case 'lambda':
       return 'asymmetric_heavy';
     case 'vulture':
+    case 'tridroid':
       return 'droid';
     case 'yt1300':
     case 'firespray':
@@ -241,10 +244,14 @@ function getEngineFireOffset(variant: ShipVariant, side: number): THREE.Vector3 
       return new THREE.Vector3(s * 1.85, 0, -3.95);
     case 'vulture':
       return new THREE.Vector3(s * 0.42, 0, -3.4);
+    case 'tridroid':
+      return new THREE.Vector3(0, 0, -3.26);
     case 'yt1300':
       return new THREE.Vector3(s * 2.1, 0.3, -7.4);
     case 'firespray':
       return new THREE.Vector3(s * 1.45, 0.96, -2.25);
+    case 'cloud_car':
+      return new THREE.Vector3(0, -0.78, -0.42);
   }
 }
 
@@ -288,6 +295,10 @@ function getPlaneCutSpec(variant: ShipVariant, preferProcedural: boolean): { axi
       return { axis: 'x', threshold: 2.25 };
     case 'vulture':
       return { axis: 'x', threshold: 1.55 };
+    case 'tridroid':
+      return { axis: 'x', threshold: 1.15 };
+    case 'cloud_car':
+      return { axis: 'x', threshold: 1.45 };
     default:
       return null;
   }
@@ -304,6 +315,7 @@ function getMasterVisualGroup(variant: ShipVariant, preferProcedural: boolean): 
     switch (variant) {
       case 'awing':
       case 'vwing':
+      case 'cloud_car':
         built = buildAWingMesh();
         break;
       case 'ywing':
@@ -321,6 +333,9 @@ function getMasterVisualGroup(variant: ShipVariant, preferProcedural: boolean): 
       case 'tie_phantom':
       case 'vulture':
         built = buildTieInterceptorMesh();
+        break;
+      case 'tridroid':
+        built = buildRogueLiteFighterMesh('tridroid');
         break;
       default:
         built = buildXWingMesh();
@@ -1084,11 +1099,12 @@ export class StarshipCrashSystem {
         break;
       }
       case 'droid': {
-        // CIS Vulture Droid neural short-circuit twitch-spin
+        // CIS Vulture & Tri-Fighter neural short-circuit gyroscopic twitch-spin
+        const spinRate = variant === 'tridroid' ? 21.5 + Math.random() * 7.5 : 16.5 + Math.random() * 6.5;
         angVelLocal.set(
-          (Math.random() - 0.5) * 6.5,
-          missingSide * 5.2,
-          rollSign * (16.5 + Math.random() * 6.5),
+          (Math.random() - 0.5) * (variant === 'tridroid' ? 8.5 : 6.5),
+          missingSide * (variant === 'tridroid' ? 6.4 : 5.2),
+          rollSign * spinRate,
         );
         corkscrewForce = 28;
         gravity = opts.inSpace ? 3 : 34;

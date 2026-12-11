@@ -40,7 +40,9 @@ export type ShipVariant =
   | 'eta2_anakin'
   | 'eta2_obiwan'
   | 'vulture'
-  | 'firespray';
+  | 'tridroid'
+  | 'firespray'
+  | 'cloud_car';
 
 interface ShipSpec {
   name: string;
@@ -48,6 +50,7 @@ interface ShipSpec {
   cruiseSpan: number;
   boostSpeed: number;
   agility: number;
+  rollSpeed?: number;
   maxShields: number;
   shieldRegen: number;
   maxHull: number;
@@ -115,7 +118,7 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     cruiseMin: 40, cruiseSpan: 91, boostSpeed: 214, agility: 0.94,
     maxShields: 158, shieldRegen: 16, maxHull: 152,
     fireCD: 0.108, heatPerShot: 0.044, laserColor: 0xff4838, laserDmg: 16.5, missileCD: 1.5,
-    camDist: 18.2, camHeight: 6.6,
+    camDist: 20.8, camHeight: 10.5,
   },
   ewing: {
     name: 'E-Wing Escort Fighter',
@@ -175,21 +178,21 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
   },
   delta7: {
     name: 'Delta-7 Aethersprite',
-    cruiseMin: 58, cruiseSpan: 125, boostSpeed: 288, agility: 1.50,
+    cruiseMin: 58, cruiseSpan: 125, boostSpeed: 288, agility: 1.72, rollSpeed: 4.35,
     maxShields: 115, shieldRegen: 19, maxHull: 105,
     fireCD: 0.076, heatPerShot: 0.036, laserColor: 0x48ff72, laserDmg: 12.5, missileCD: 2.1,
     camDist: 9.6, camHeight: 2.55,
   },
   eta2_anakin: {
     name: "Anakin's Eta-2 Interceptor",
-    cruiseMin: 61, cruiseSpan: 130, boostSpeed: 298, agility: 1.58,
+    cruiseMin: 61, cruiseSpan: 130, boostSpeed: 298, agility: 1.86, rollSpeed: 4.85,
     maxShields: 108, shieldRegen: 18, maxHull: 112,
     fireCD: 0.070, heatPerShot: 0.034, laserColor: 0x48ff72, laserDmg: 13.5, missileCD: 1.95,
     camDist: 9.2, camHeight: 2.45,
   },
   eta2_obiwan: {
     name: "Obi-Wan's Eta-2 Interceptor",
-    cruiseMin: 59, cruiseSpan: 126, boostSpeed: 292, agility: 1.54,
+    cruiseMin: 59, cruiseSpan: 126, boostSpeed: 292, agility: 1.80, rollSpeed: 4.65,
     maxShields: 124, shieldRegen: 21, maxHull: 114,
     fireCD: 0.074, heatPerShot: 0.034, laserColor: 0x48ff72, laserDmg: 12.5, missileCD: 2.05,
     camDist: 9.2, camHeight: 2.45,
@@ -201,12 +204,26 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     fireCD: 0.074, heatPerShot: 0.036, laserColor: 0xff4234, laserDmg: 9, missileCD: 2.5,
     camDist: 8.4, camHeight: 2.25,
   },
+  tridroid: {
+    name: 'Droid Tri-Fighter',
+    cruiseMin: 59, cruiseSpan: 126, boostSpeed: 292, agility: 1.78, rollSpeed: 4.65,
+    maxShields: 68, shieldRegen: 21, maxHull: 98,
+    fireCD: 0.068, heatPerShot: 0.033, laserColor: 0xff3628, laserDmg: 9.5, missileCD: 2.15,
+    camDist: 8.6, camHeight: 2.35,
+  },
   firespray: {
     name: 'Firespray Gunship',
     cruiseMin: 44, cruiseSpan: 99, boostSpeed: 230, agility: 0.96,
     maxShields: 145, shieldRegen: 15, maxHull: 155,
     fireCD: 0.115, heatPerShot: 0.048, laserColor: 0xff4632, laserDmg: 15, missileCD: 1.85,
     camDist: 20.8, camHeight: 10.2,
+  },
+  cloud_car: {
+    name: 'Storm IV Twin-Pod Cloud Car',
+    cruiseMin: 53, cruiseSpan: 116, boostSpeed: 268, agility: 1.48, rollSpeed: 2.85,
+    maxShields: 96, shieldRegen: 17, maxHull: 102,
+    fireCD: 0.078, heatPerShot: 0.038, laserColor: 0xff4638, laserDmg: 10.5, missileCD: 2.2,
+    camDist: 10.6, camHeight: 2.85,
   },
 };
 
@@ -337,7 +354,15 @@ export class Ship {
   private wing = 0;
   missileCD = 0;
   lock: { target: LockableTarget | null; t: number } = { target: null, t: 0 };
-  occupied = false;
+  private _occupied = false;
+  get occupied(): boolean { return this._occupied; }
+  set occupied(v: boolean) {
+    this._occupied = v;
+    if (!v) {
+      if (this.cockpitRoot) this.cockpitRoot.visible = false;
+      this.model.visible = true;
+    }
+  }
   boosting = false;
   zooming = false;
   private rocketQueued = false;
@@ -352,8 +377,8 @@ export class Ship {
     const fotgBuilt = buildFotgFighterMesh(variant);
     const built =
       fotgBuilt ?? (
-        variant === 'awing' || variant === 'vwing' || variant === 'n1' || variant === 'ewing' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' ? buildAWingMesh() :
-        variant === 'tie_fighter' || variant === 'tie_interceptor' || variant === 'tie_phantom' || variant === 'vulture' ? buildTieInterceptorMesh({ eliteStripe: false }) :
+        variant === 'awing' || variant === 'vwing' || variant === 'n1' || variant === 'ewing' || variant === 'cloud_car' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' ? buildAWingMesh() :
+        variant === 'tie_fighter' || variant === 'tie_interceptor' || variant === 'tie_phantom' || variant === 'vulture' || variant === 'tridroid' ? buildTieInterceptorMesh({ eliteStripe: false }) :
         variant === 'ywing' || variant === 'uwing' || variant === 'bwing' || variant === 'yt1300' || variant === 'firespray' ? buildYWingMesh() :
         variant === 'tie_bomber' || variant === 'lambda' ? buildTieBomberMesh() :
         variant === 'arc170' ? buildArc170Mesh() :
@@ -566,7 +591,7 @@ export class Ship {
   }
 
   tryLand(): boolean {
-    if (this.game.assault?.active || this.game.nonnah?.active) {
+    if (this.game.assault?.active || this.game.nonnah?.active || this.game.sullust?.active) {
       this.game.hud.toast('Stay airborne - mission in progress', '#70e8ff');
       return false;
     }
@@ -634,7 +659,7 @@ export class Ship {
     this.game.research.log('ship_destroyed', {});
     if (this.game.assault?.active) {
       this.game.assault.onPlayerDestroyed();
-    } else if (this.game.nonnah?.active) {
+    } else if (this.game.nonnah?.active || this.game.sullust?.active) {
       if (this.occupied) this.game.hud.toast(`${this.spec.name} downed - Rogue reinforcement inbound`, '#ffd84f');
     } else if (this.occupied) {
       this.game.hud.toast('Ship destroyed - returning to the Skyport', '#ff6060');
@@ -652,7 +677,7 @@ export class Ship {
 
     switch (this.state) {
       case 'destroyed':
-        if (game.assault?.active || game.nonnah?.active) return;
+        if (game.assault?.active || game.nonnah?.active || game.sullust?.active) return;
         if (this.stateT > 3) { if (this.occupied) game.forceFoot(); this.resetHome(); }
         return;
       case 'landed':
@@ -756,7 +781,8 @@ export class Ship {
         ? rawLx
         : Math.sign(rawLx) * Math.pow(Math.abs(rawLx), 1.4);
     const rollIn = clamp(kbRoll + padStickRoll, -1, 1);
-    this.rollSmoothed = damp(this.rollSmoothed, rollIn, 8.5, h);
+    const maxRollSpd = this.spec.rollSpeed ?? 1.72;
+    this.rollSmoothed = damp(this.rollSmoothed, rollIn, maxRollSpd > 3.0 ? 15.0 : 8.5, h);
 
     // rotation rates (local): inverted yoke by default (pull back = nose up); zooming tightens aim precision
     const zoomSens = this.zooming ? 0.56 : 1.0;
@@ -764,7 +790,7 @@ export class Ship {
     const pitchSign = this.game.invertFlightY ? -1 : 1;
     const pitchRate = this.stick.y * pitchSign * 1.26 * agility;
     const yawRate = -this.stick.x * 0.65 * agility;
-    let rollRate = this.rollSmoothed * 1.72;
+    let rollRate = this.rollSmoothed * maxRollSpd;
     // auto-bank into turns (~33 deg max instead of steep 63 deg), auto-level otherwise
     const fwd = this.forward, right = _v2.set(-1, 0, 0).applyQuaternion(this.q);
     const bank = Math.asin(clamp(-right.y, -1, 1));
@@ -837,7 +863,8 @@ export class Ship {
     const count = Math.max(1, useFoilMuzzles ? this.foilPivots.length : this.muzzleOffsets.length);
     this.wing = (this.wing + 1) % count;
     let muzzle: THREE.Vector3;
-    const foilMuzzleObj = useFoilMuzzles ? this.foilPivots[this.wing]?.muzzleObj : undefined;
+    const indexedFoil = this.foilPivots.find((fp) => fp.muzzleIdx === this.wing && fp.muzzleObj);
+    const foilMuzzleObj = indexedFoil?.muzzleObj ?? (useFoilMuzzles ? this.foilPivots[this.wing]?.muzzleObj : undefined);
     if (foilMuzzleObj) {
       this.group.updateMatrixWorld(true);
       muzzle = foilMuzzleObj.getWorldPosition(new THREE.Vector3());
@@ -850,6 +877,8 @@ export class Ship {
       ? this.game.assault.leadPoint(this.pos, this.forward, 560 + this.speed)
       : this.game.nonnah?.active
         ? this.game.nonnah.leadPoint(this.pos, this.forward, 560 + this.speed)
+        : this.game.sullust?.active
+          ? this.game.sullust.leadPoint(this.pos, this.forward, 560 + this.speed)
         : this.game.space?.inSpace
           ? this.game.space.leadPoint(this.pos, this.forward, 560 + this.speed)
           : this.game.enemies.leadPoint(this.pos, this.forward, 560 + this.speed);
@@ -873,11 +902,11 @@ export class Ship {
     const extA = this.game.audio as unknown as { awingLaser?: () => void; yt1300Laser?: () => void };
     if (this.variant === 'yt1300' && extA.yt1300Laser) {
       extA.yt1300Laser();
-    } else if (this.variant === 'tie_fighter' || this.variant === 'tie_interceptor' || this.variant === 'tie_bomber' || this.variant === 'tie_phantom' || this.variant === 'vulture') {
+    } else if (this.variant === 'tie_fighter' || this.variant === 'tie_interceptor' || this.variant === 'tie_bomber' || this.variant === 'tie_phantom' || this.variant === 'vulture' || this.variant === 'tridroid') {
       this.game.audio.tieLaser();
     } else if (this.variant === 'ywing' || this.variant === 'uwing' || this.variant === 'bwing' || this.variant === 'yt1300' || this.variant === 'lambda' || this.variant === 'arc170' || this.variant === 'firespray') {
       this.game.audio.heavyLaser();
-    } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'n1' || this.variant === 'ewing' || this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan') && extA.awingLaser) {
+    } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'n1' || this.variant === 'ewing' || this.variant === 'cloud_car' || this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan') && extA.awingLaser) {
       extA.awingLaser();
     } else {
       this.game.audio.xwingLaser();
@@ -890,6 +919,9 @@ export class Ship {
     }
     if (this.game.nonnah?.active) {
       return this.game.nonnah.bestTarget(this.pos, this.forward, 1600, 0.24);
+    }
+    if (this.game.sullust?.active) {
+      return this.game.sullust.bestTarget(this.pos, this.forward, 2100, 0.22);
     }
     if (this.game.space?.inSpace) {
       return this.game.space.bestTarget(this.pos, this.forward, 1500, 0.22);
@@ -976,6 +1008,8 @@ export class Ship {
       this.game.assault.visitEnemyShips(evaluate);
     } else if (this.game.nonnah?.active) {
       this.game.nonnah.visitEnemyShips(evaluate);
+    } else if (this.game.sullust?.active) {
+      this.game.sullust.visitEnemyShips(evaluate);
     } else if (this.game.space?.inSpace) {
       this.game.space.visitEnemyShips(evaluate);
     } else {
@@ -1308,7 +1342,8 @@ export class Ship {
 
   private applyFoils() {
     for (const fp of this.foilPivots) {
-      fp.group.rotation.z = lerp(fp.closedAngle, fp.openAngle, this.sfoilOpen);
+      const ax = fp.axis ?? 'z';
+      fp.group.rotation[ax] = lerp(fp.closedAngle, fp.openAngle, this.sfoilOpen);
     }
   }
 
@@ -1394,24 +1429,34 @@ export class Ship {
       }
 
       const tNorm = clamp(this.thrustVis, 0, 1);
-      // Cool dim glow at low/braking throttle -> vibrant base glow at cruise -> hot boost core
+      const hdrQ = this.game.isQualityGraphics;
+      // Cool dim glow at low/braking throttle -> vibrant base glow at cruise -> searing HDR Battlefront boost core
       _cA.setHex(0x1f2e42).lerp(_cB.setHex(this.baseGlowHex), 0.35 + tNorm * 0.65);
       _cA.lerp(_cB.setHex(this.boostGlowHex), clamp(this.boostVis * 0.92 + Math.max(0, this.thrustVis - 0.75) * 0.45, 0, 1));
+      if (hdrQ) {
+        _cA.multiplyScalar(1.35 + tNorm * 1.15 + this.boostVis * 0.95);
+      }
       const nozzleScale = 0.82 + tNorm * 0.32 + this.boostVis * 0.28;
 
       this.plumeOuterMat.color
         .setHex(this.plumeOuterHex)
-        .lerp(_cB.setHex(this.boostGlowHex), clamp(this.boostVis * 0.68 + Math.max(0, tNorm - 0.72) * 0.25, 0, 0.85));
-      this.plumeOuterMat.opacity = clamp(0.16 + tNorm * 0.56 + this.boostVis * 0.26, 0.12, 0.94);
+        .lerp(_cB.setHex(this.boostGlowHex), clamp(this.boostVis * 0.42 + Math.max(0, tNorm - 0.80) * 0.14, 0, 0.55));
+      if (hdrQ) {
+        this.plumeOuterMat.color.multiplyScalar(1.32 + tNorm * 0.28);
+      }
+      this.plumeOuterMat.opacity = clamp(0.12 + tNorm * 0.28 + this.boostVis * 0.24, 0.10, 0.62);
 
       this.plumeCoreMat.color
         .setHex(this.plumeCoreHex)
-        .lerp(_cB.setHex(0xffffff), clamp(this.boostVis * 0.95 + Math.max(0, tNorm - 0.6) * 0.35, 0, 1));
-      this.plumeCoreMat.opacity = clamp(0.30 + tNorm * 0.62 + this.boostVis * 0.16, 0.24, 1.0);
+        .lerp(_cB.setHex(0xffffff), clamp(this.boostVis * 0.72 + Math.max(0, tNorm - 0.7) * 0.25, 0, 0.85));
+      if (hdrQ) {
+        this.plumeCoreMat.color.multiplyScalar(1.55 + this.boostVis * 0.55);
+      }
+      this.plumeCoreMat.opacity = clamp(0.18 + tNorm * 0.34 + this.boostVis * 0.26, 0.16, 0.78);
 
-      // Wide dynamic range: short subtle idle ember (~0.18) -> roaring full cruise (~1.65) -> huge boost cone (~3.0)
-      const plumeLen = Math.max(0.14, (0.18 + Math.pow(this.thrustVis, 1.15) * 1.42 + this.boostVis * 1.48) * flick);
-      const plumeRad = 0.76 + tNorm * 0.36 + this.boostVis * 0.28;
+      // Compact Battlefront turbine wake during normal cruise (~0.95), extending cleanly during boost (~2.15)
+      const plumeLen = Math.max(0.14, (0.22 + Math.pow(this.thrustVis, 1.15) * 0.86 + this.boostVis * 1.15) * flick);
+      const plumeRad = 0.82 + tNorm * 0.22 + this.boostVis * 0.20;
 
       // Erratic sputter oscillators for failing turbine(s) at low hull
       const gt = this.game.time;
@@ -1586,41 +1631,6 @@ export class Ship {
       }
     }
 
-    // Wingtip contrail particles when banking hard or boosting
-    const hardBank = Math.abs(this.roll) > 0.42 || Math.hypot(this.stick.x, this.stick.y) > 0.58;
-    if (this.state === 'flying' && dt > 0 && (this.boosting || hardBank)) {
-      this.contrailAcc = Math.min(0.06, this.contrailAcc + dt);
-      while (this.contrailAcc >= 0.018) {
-        this.contrailAcc -= 0.018;
-        if (this.foilPivots.length > 0) {
-          this.group.updateMatrixWorld(true);
-          for (const fp of this.foilPivots) {
-            fp.contrailObj.getWorldPosition(_v2);
-            this.game.fx.burst(
-              _v2,
-              this.boosting ? 0x9ee4ff : 0xddeeff,
-              1,
-              this.boosting ? 1.3 : 0.65,
-              { life: this.boosting ? 0.42 : 0.30, gravity: 0, drag: 3.2 },
-            );
-          }
-        } else {
-          for (const off of this.contrailOffsets) {
-            _v2.copy(off).applyQuaternion(this.q).add(this.pos);
-            this.game.fx.burst(
-              _v2,
-              this.boosting ? 0x9ee4ff : 0xddeeff,
-              1,
-              this.boosting ? 1.3 : 0.65,
-              { life: this.boosting ? 0.42 : 0.30, gravity: 0, drag: 3.2 },
-            );
-          }
-        }
-      }
-    } else {
-      this.contrailAcc = 0;
-    }
-
     this.updateSeismicCharges(dt);
     if (this.gearNode) {
       this.gearNode.visible = this.state === 'landed';
@@ -1633,6 +1643,9 @@ export class Ship {
     }
     const cam = this.game.cam;
     const useCockpit = this.game.cockpitView && this.state !== 'landed' && this.state !== 'destroyed';
+    const boostSpan = Math.max(1, this.spec.boostSpeed - this.spec.cruiseMin);
+    const speedNorm = clamp((this.speed - this.spec.cruiseMin) / boostSpan, 0, 1.2);
+    const boostRush = clamp(this.boostVis * 0.62 + Math.max(0, speedNorm - 0.52) * 0.78, 0, 1);
 
     if (useCockpit) {
       // Lazily load authentic Fate of the Galaxy 3D cockpit GLB on first cockpit entry
@@ -1651,8 +1664,8 @@ export class Ship {
         cam.camera.updateProjectionMatrix();
       }
       const fwd = this.forward, up = this.up;
-      const baseFov = this.zooming ? 36 : 74 + (this.boosting ? 10 : 0) + (inHyperTunnel ? 8 : 0) + this.speed * 0.024;
-      cam.camera.fov = damp(cam.camera.fov, baseFov, this.zooming ? 11 : 5.5, dt);
+      const baseFov = this.zooming ? 36 : 74 + speedNorm * 3.2 + this.boostVis * 6.5 + (inHyperTunnel ? 7 : 0);
+      cam.camera.fov = damp(cam.camera.fov, baseFov, this.zooming ? 11 : 6.0, dt);
       cam.camera.updateProjectionMatrix();
 
       if (this.cockpitRoot) {
@@ -1668,11 +1681,12 @@ export class Ship {
         _q.setFromEuler(_e.set(this.cockpitSwayY, this.cockpitSwayX, -this.stick.x * 0.03, 'XYZ'));
         this.cockpitRoot.quaternion.copy(this.q).multiply(_q);
       } else {
-        // Unmanned Vulture Droid optical visor nose-cam (or while cockpit GLB streams in)
-        this.model.visible = this.variant === 'vulture';
+        // Unmanned CIS Droid optical visor nose-cam (or while cockpit GLB streams in)
+        const isDroidFighter = this.variant === 'vulture' || this.variant === 'tridroid';
+        this.model.visible = isDroidFighter;
         _v2.copy(this.pos);
-        if (this.variant === 'vulture') {
-          _v2.addScaledVector(fwd, 1.45).addScaledVector(up, 0.36);
+        if (isDroidFighter) {
+          _v2.addScaledVector(fwd, this.variant === 'tridroid' ? 1.85 : 1.45).addScaledVector(up, 0.36);
         }
         cam.firstPerson(_v2, fwd, up, dt);
       }
@@ -1693,16 +1707,38 @@ export class Ship {
     } else {
       const fwd = this.forward, up = this.up;
       const isCloseCam = this.game.shipCamMode === 'close';
-      const distMult = isCloseCam ? 0.68 : 1.0;
-      const heightMult = isCloseCam ? 0.78 : 1.0;
+      const isTallHull =
+        this.variant === 'firespray' ||
+        this.variant === 'bwing' ||
+        this.variant === 'lambda' ||
+        this.variant === 'yt1300';
+      const distMult = isCloseCam ? 0.56 : 1.0;
+      const heightMult = isCloseCam ? (isTallHull ? 0.84 : 0.66) : 1.0;
       const effDist = this.spec.camDist * distMult;
       const effHeight = this.spec.camHeight * heightMult;
-      const baseFov = this.zooming ? 38 : (isCloseCam ? 70 : 72) + (this.boosting ? 17 : 0) + (inHyperTunnel ? 9 : 0) + this.speed * 0.042;
-      cam.camera.fov = damp(cam.camera.fov, baseFov, this.zooming ? 11 : 5.2, dt);
+      const baseFov = this.zooming
+        ? 38
+        : isCloseCam
+          ? 68 + speedNorm * 0.8 + this.boostVis * 1.4 + (inHyperTunnel ? 4.5 : 0)
+          : 72 + speedNorm * 4.5 + this.boostVis * 8.0 + (inHyperTunnel ? 8 : 0);
+      cam.camera.fov = damp(cam.camera.fov, baseFov, this.zooming ? 11 : 6.0, dt);
       cam.camera.updateProjectionMatrix();
-      const zoomDist = this.zooming ? effDist * 0.64 : effDist + this.speed * 0.010;
-      const zoomHeightMult = this.variant === 'firespray' || this.variant === 'bwing' || this.variant === 'lambda' || this.variant === 'yt1300' ? 0.86 : 0.68;
-      cam.chase(this.pos, fwd, up, zoomDist, this.zooming ? effHeight * zoomHeightMult : effHeight, 44, dt, this.zooming ? 12 : (isCloseCam ? 10 : 8.5));
+      const zoomDist = this.zooming
+        ? effDist * (isCloseCam ? 0.82 : 0.66)
+        : isCloseCam
+          ? effDist + boostRush * (effDist * 0.02)
+          : effDist * 1.12 + boostRush * (effDist * 0.14);
+      const zoomHeightMult = isTallHull ? 0.86 : 0.68;
+      cam.chase(
+        this.pos,
+        fwd,
+        up,
+        zoomDist,
+        this.zooming ? effHeight * zoomHeightMult : effHeight,
+        44,
+        dt,
+        this.zooming ? 13 : isCloseCam ? 14.5 : 8.5,
+      );
     }
   }
 }
