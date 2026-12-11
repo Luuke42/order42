@@ -20,6 +20,9 @@ export type FotgModelKey =
   | 'vwing'
   | 'z95'
   | 'n1'
+  | 'delta7'
+  | 'eta2_anakin'
+  | 'eta2_obiwan'
   | 'vulture'
   | 'firespray'
   | 'isd'
@@ -29,6 +32,7 @@ export type FotgModelKey =
   | 'cr90'
   | 'gr75'
   | 'atat'
+  | 'atst'
   | 'probe'
   | 'venator'
   | 'arquitens'
@@ -58,6 +62,9 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   vwing: 'v-wing.glb',
   z95: 'z-95.glb',
   n1: 'n-1.glb',
+  delta7: 'delta7.glb',
+  eta2_anakin: 'eta2_anakin.glb',
+  eta2_obiwan: 'eta2_obiwan.glb',
   vulture: 'vulture.glb',
   firespray: 'firespray.glb',
   isd: 'isd.glb',
@@ -67,6 +74,7 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   cr90: 'cr90.glb',
   gr75: 'gr75.glb',
   atat: 'atat.glb',
+  atst: 'atst.glb',
   probe: 'probe.glb',
   venator: 'venator.glb',
   arquitens: 'arquitens.glb',
@@ -99,6 +107,9 @@ const COCKPIT_FILES: Partial<Record<ShipVariant, string>> = {
   vwing: 'vwing.glb',
   z95: 'z95.glb',
   n1: 'n1.glb',
+  delta7: 'awing.glb',
+  eta2_anakin: 'vwing.glb',
+  eta2_obiwan: 'vwing.glb',
   tie_fighter: 'tie_interceptor.glb',
   tie_interceptor: 'tie_interceptor.glb',
   tie_bomber: 'tie_bomber.glb',
@@ -327,10 +338,13 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
 
   const root = new THREE.Group();
   root.add(model);
+  const gearObj = model.getObjectByName('gear');
+  if (gearObj) gearObj.visible = false;
 
   const isTie = variant === 'tie_fighter' || variant === 'tie_interceptor' || variant === 'tie_bomber' || variant === 'tie_phantom';
   const isVulture = variant === 'vulture';
-  const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'firespray' || variant === 'n1' || variant === 'uwing' || variant === 'yt1300' || variant === 'lambda' || variant === 'ewing';
+  const isJediHero = variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan';
+  const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'firespray' || variant === 'n1' || variant === 'uwing' || variant === 'yt1300' || variant === 'lambda' || variant === 'ewing' || isJediHero;
   const baseGlowHex = isTie ? 0x62ff96 : isVulture ? 0xff7038 : isBlueIon ? 0x5ae0ff : 0xff6e9a;
   const boostGlowHex = isTie ? 0xd8ffe6 : 0xffffff;
   const plumeOuterHex = isTie ? 0x3cff80 : isVulture ? 0xff4c24 : isBlueIon ? 0x3ec8ff : 0xff5a8a;
@@ -393,7 +407,7 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
     plumes.push(pGroup);
   };
 
-  const laserColor = isTie || variant === 'lambda' ? 0x48ff70 : isVulture || variant === 'firespray' ? 0xff4632 : variant === 'vwing' || variant === 'n1' ? 0x44ff72 : variant === 'ywing' ? 0xff6e38 : 0xff463c;
+  const laserColor = isTie || variant === 'lambda' ? 0x48ff70 : isVulture || variant === 'firespray' ? 0xff4632 : variant === 'vwing' || variant === 'n1' || isJediHero ? 0x44ff72 : variant === 'ywing' ? 0xff6e38 : 0xff463c;
   const flashGeo = new THREE.SphereGeometry(0.34, 8, 6);
   const makeFlash = (parent: THREE.Object3D, x: number, y: number, z: number) => {
     const grp = new THREE.Group();
@@ -678,6 +692,48 @@ export function buildFotgFighterMesh(variant: ShipVariant): BuiltShipMesh | null
     makePlume(root, 2.65, -0.41, 2.38, 0.24, 2.9);
     muzzleOffsets = [new THREE.Vector3(-0.34, 0.03, 3.68), new THREE.Vector3(0.34, 0.03, 3.68)];
     contrailOffsets = [new THREE.Vector3(-2.72, -0.41, -1.9), new THREE.Vector3(2.72, -0.41, -1.9)];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'delta7') {
+    gearHeight = 1.45;
+    // Episode II Delta-7 Aethersprite Jedi Starfighter twin J-type sublight drives & recessed wing laser cannons
+    makePlume(root, -0.66, -0.22, -3.18, 0.27, 3.0);
+    makePlume(root, 0.66, -0.22, -3.18, 0.27, 3.0);
+    muzzleOffsets = [new THREE.Vector3(-1.05, -0.05, 1.45), new THREE.Vector3(1.05, -0.05, 1.45)];
+    contrailOffsets = [new THREE.Vector3(-2.45, -0.14, -1.9), new THREE.Vector3(2.45, -0.14, -1.9)];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'eta2_anakin' || variant === 'eta2_obiwan') {
+    gearHeight = 1.5;
+    // Episode III Eta-2 Actis Jedi Interceptor: 4 articulated S-foil radiator wings + twin Kuat ion engines
+    const wingSpecs = [
+      { name: 'WingTopLeft', side: 1, vert: 1 },
+      { name: 'WingBottomRight', side: -1, vert: -1 },
+      { name: 'WingTopRight', side: -1, vert: 1 },
+      { name: 'WingBottomLeft', side: 1, vert: -1 },
+    ];
+    for (const ws of wingSpecs) {
+      const node = model.getObjectByName(ws.name);
+      if (node) {
+        const piv = wrapWingPivot(node);
+        const contrailObj = new THREE.Object3D();
+        contrailObj.position.set(-ws.side * 0.56, ws.vert * 1.82, -0.75);
+        piv.add(contrailObj);
+        foilPivots.push({
+          group: piv,
+          openAngle: 0,
+          closedAngle: ws.side * ws.vert * 1.26,
+          contrailObj,
+        });
+      }
+    }
+    makePlume(root, -0.42, -0.09, -4.05, 0.25, 3.0);
+    makePlume(root, 0.42, -0.09, -4.05, 0.25, 3.0);
+    muzzleOffsets = [
+      new THREE.Vector3(-1.32, -0.10, 2.68),
+      new THREE.Vector3(1.32, -0.10, 2.68),
+      new THREE.Vector3(-2.88, -0.08, 0.35),
+      new THREE.Vector3(2.88, -0.08, 0.35),
+    ];
+    contrailOffsets = [new THREE.Vector3(-3.12, 0.0, -1.9), new THREE.Vector3(3.12, 0.0, -1.9)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'vulture') {
     gearHeight = 1.25;

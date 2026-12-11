@@ -769,9 +769,9 @@ export class Player {
         }
       }
     }
-    // Also allow gripping live enemies (Stormtroopers / Duelists) like The Force Unleashed!
+    // Also allow gripping live humanoid enemies (Stormtroopers / Duelists) like The Force Unleashed!
     for (const e of this.game.enemies.ground) {
-      if (!e.alive) continue;
+      if (!e.alive || !e.beginForceGrab) continue;
       _d.copy(e.pos).setY(e.pos.y + 1.0).sub(camPos);
       const dist = _d.length();
       if (dist > 22 || dist < 1.2) continue;

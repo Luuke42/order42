@@ -5,7 +5,7 @@ export interface FoilPivot {
   group: THREE.Group;
   openAngle: number;
   closedAngle: number;
-  muzzleObj: THREE.Object3D;
+  muzzleObj?: THREE.Object3D;
   contrailObj: THREE.Object3D;
   muzzleLocal?: THREE.Vector3;
   muzzleIdx?: number;
@@ -2605,6 +2605,9 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     variant === 'vwing' ||
     variant === 'firespray' ||
     variant === 'n1' ||
+    variant === 'delta7' ||
+    variant === 'eta2_anakin' ||
+    variant === 'eta2_obiwan' ||
     variant === 'uwing' ||
     variant === 'yt1300' ||
     variant === 'lambda' ||
@@ -2760,6 +2763,28 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
       model.add(pod);
       addEngine(s * 2.55, -0.1, -0.75, 0.78);
     }
+  } else if (variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan') {
+    const primaryMat =
+      variant === 'eta2_anakin' ? rc.nabooYellow : rc.rebelRed;
+    const wedge = new THREE.Mesh(new THREE.ConeGeometry(1.55, 5.8, 4).rotateX(Math.PI / 2), primaryMat);
+    wedge.scale.set(1.35, 0.28, 1.0);
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.34, 4.4), rc.rebelIvory);
+    spine.position.set(0, 0.16, -0.2);
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.42, 1.35), rc.canopy);
+    glass.position.set(0, 0.38, -1.05);
+    model.add(wedge, spine, glass);
+    if (variant !== 'delta7') {
+      for (const s of [-1, 1]) {
+        for (const v of [-1, 1]) {
+          const rad = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.05, 1.45), primaryMat);
+          rad.position.set(s * 2.1, v * 0.55, -0.8);
+          rad.rotation.z = -s * v * 0.28;
+          model.add(rad);
+        }
+      }
+    }
+    addEngine(-0.48, -0.05, -2.8, 0.8);
+    addEngine(0.48, -0.05, -2.8, 0.8);
   } else if (variant === 'bwing' || variant === 'lambda') {
     const body = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 4.4), variant === 'lambda' ? rc.rebelIvory : rc.impGrey);
     const dorsalFin = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.8, 1.9), variant === 'lambda' ? rc.rebelIvory : rc.impGrey);

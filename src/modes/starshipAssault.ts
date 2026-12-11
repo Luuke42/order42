@@ -31,11 +31,11 @@ export type AssaultEra = 'gcw' | 'clone_wars';
 export type AssaultMapId = 'coruscant' | 'hoth' | 'scarif' | 'kamino' | 'death_star';
 export type AssaultFaction = 'alliance' | 'empire';
 
-/** Seconds at match start during which unique hero ships (YT-1300, Firespray) are reserved for the player before AI can claim them. */
+/** Seconds at match start during which unique hero ships (YT-1300, Firespray, Delta-7, Anakin/Obi-Wan Eta-2) are reserved for the player before AI can claim them. */
 export const HERO_CLAIM_DELAY_SEC = 10;
 
 export function isUniqueHeroShip(v: ShipVariant): boolean {
-  return v === 'yt1300' || v === 'firespray';
+  return v === 'yt1300' || v === 'firespray' || v === 'delta7' || v === 'eta2_anakin' || v === 'eta2_obiwan';
 }
 
 type ExtendedShipVariant = ShipVariant | 'vwing' | 'vulture' | 'firespray';
@@ -332,6 +332,30 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     name: 'Naboo N-1',
     role: 'Agile Interceptor',
     stats: 'Chrome Hull | High Speed | Twin Blasters',
+  },
+  {
+    variant: asShipVariant('delta7'),
+    faction: 'alliance',
+    era: 'clone_wars',
+    name: 'Delta-7 Aethersprite',
+    role: 'Jedi Hero Fighter',
+    stats: 'Razor Agility | Twin Jedi Lasers | Unique Hero',
+  },
+  {
+    variant: asShipVariant('eta2_anakin'),
+    faction: 'alliance',
+    era: 'clone_wars',
+    name: "Anakin's Eta-2",
+    role: 'Jedi Hero Interceptor',
+    stats: 'Blistering Speed | Folding S-Foils | Unique Hero',
+  },
+  {
+    variant: asShipVariant('eta2_obiwan'),
+    faction: 'alliance',
+    era: 'clone_wars',
+    name: "Obi-Wan's Eta-2",
+    role: 'Jedi Hero Interceptor',
+    stats: 'Reinforced Shields | Folding S-Foils | Unique Hero',
   },
   {
     variant: asShipVariant('vulture'),
@@ -1867,6 +1891,29 @@ interface AtAtWalker {
   objRef: AssaultObjective;
 }
 
+interface AtStWalker {
+  mapId: 'hoth' | 'scarif';
+  group: THREE.Group;
+  headNode: THREE.Object3D | null;
+  legL: THREE.Object3D | null;
+  legR: THREE.Object3D | null;
+  chinMuzzles: THREE.Object3D[];
+  chinFlashes: THREE.Sprite[];
+  chinFlashT: number;
+  pos: THREE.Vector3;
+  homeX: number;
+  homeZ: number;
+  baseYaw: number;
+  headYaw: number;
+  headPitch: number;
+  walkPhase: number;
+  fireCD: number;
+  alive: boolean;
+  fallT: number;
+  fallDir: number;
+  objRef: AssaultObjective;
+}
+
 // ============================================================================
 // Starship Assault Game Mode
 // ============================================================================
@@ -1927,6 +1974,8 @@ export class StarshipAssaultMode {
 
   // Hoth dynamic refs
   private hothWalkers: AtAtWalker[] = [];
+  private hothAtSts: AtStWalker[] = [];
+  private hothAtStGroup: THREE.Group | null = null;
   private hothSnowLines: THREE.LineSegments | null = null;
   private hothSnowGeo: THREE.BufferGeometry | null = null;
   private hothSnowOffsets: Float32Array | null = null;
@@ -1979,6 +2028,8 @@ export class StarshipAssaultMode {
   } | null = null;
   private scarifBeaconMats: THREE.MeshBasicMaterial[] = [];
   private scarifAtActs: { group: THREE.Group; legs: { hip: THREE.Group; knee: THREE.Group; phase: number }[]; basePos: THREE.Vector3; walkPhase: number }[] = [];
+  private scarifAtSts: AtStWalker[] = [];
+  private scarifAtStGroup: THREE.Group | null = null;
 
   // Kamino dynamic refs
   private kaminoWaveGeo: THREE.PlaneGeometry | null = null;
@@ -2202,6 +2253,12 @@ export class StarshipAssaultMode {
     }
     if (this.kaminoCwGroup) {
       this.kaminoCwGroup.visible = this.era === 'clone_wars';
+    }
+    if (this.hothAtStGroup) {
+      this.hothAtStGroup.visible = this.era === 'gcw';
+    }
+    if (this.scarifAtStGroup) {
+      this.scarifAtStGroup.visible = this.era === 'gcw';
     }
 
     // Reset map objectives & dynamic setpieces for a fresh match
@@ -3986,6 +4043,9 @@ export class StarshipAssaultMode {
         w.group.rotation.set(0, Math.PI, 0);
         w.objRef.pos.set(w.pos.x, w.pos.y + 42, w.pos.z);
       }
+      for (let i = 0; i < this.hothAtSts.length; i++) {
+        this.resetGroundAtSt(this.hothAtSts[i]);
+      }
       this.hothIonTimer = 2.5;
     }
 
@@ -4008,6 +4068,9 @@ export class StarshipAssaultMode {
       }
       if (this.scarifShieldGateGroup) {
         this.scarifShieldGateGroup.rotation.set(0, 0, 0);
+      }
+      for (let i = 0; i < this.scarifAtSts.length; i++) {
+        this.resetGroundAtSt(this.scarifAtSts[i]);
       }
     }
 
@@ -5688,6 +5751,24 @@ export class StarshipAssaultMode {
       this.buildAtAtWalker(g, wName, wx, wz, i);
     }
 
+    // 5a. 4 Imperial AT-ST Scout Walkers flanking the Blizzard Force AT-AT spearhead (Galactic Civil War)
+    this.hothAtSts = [];
+    const hothAtStGrp = new THREE.Group();
+    hothAtStGrp.name = 'hoth-atst-squad';
+    hothAtStGrp.visible = this.era === 'gcw';
+    this.hothAtStGroup = hothAtStGrp;
+    g.add(hothAtStGrp);
+    const hothAtStCoords: [string, number, number, number][] = [
+      ['AT-ST Scout 1', -172, -15, Math.PI],
+      ['AT-ST Scout 2', -58, -58, Math.PI],
+      ['AT-ST Scout 3', 62, -48, Math.PI],
+      ['AT-ST Scout 4', 182, 5, Math.PI],
+    ];
+    for (let i = 0; i < hothAtStCoords.length; i++) {
+      const [sName, sx, sz, syaw] = hothAtStCoords[i];
+      this.buildGroundAtStWalker('hoth', hothAtStGrp, sName, sx, sz, syaw, i, this.hothAtSts);
+    }
+
     // 5b. Rebel GR-75 Medium Transport evacuating Echo Base + patrolling Imperial Viper Probe Droids
     const gr75Hoth = cloneFotgSafe('gr75');
     if (gr75Hoth) {
@@ -6260,6 +6341,11 @@ export class StarshipAssaultMode {
         w.group.rotation.x = ease * 0.22;
         w.group.position.y = w.pos.y - ease * 25;
       }
+    }
+
+    // 1b. Animate 4 flanking AT-ST Scout Walkers striding across Hoth & engaging low Rebel fighters / Echo Base
+    if (this.era === 'gcw') {
+      this.updateGroundAtStWalkers(this.hothAtSts, dt);
     }
 
     // 2. Echo Base v-150 Planetary Ion Cannon charge halo & giant skyward ion bolt
@@ -6957,6 +7043,24 @@ export class StarshipAssaultMode {
     this.buildScarifAtActWalker(g, -168, -76, 0.48, 0);
     this.buildScarifAtActWalker(g, 174, -92, -0.56, 1);
 
+    // 4 Imperial AT-ST Scout Walkers patrolling Scarif sandbars & turquoise reef shallows (Galactic Civil War)
+    this.scarifAtSts = [];
+    const scarifAtStGrp = new THREE.Group();
+    scarifAtStGrp.name = 'scarif-atst-squad';
+    scarifAtStGrp.visible = this.era === 'gcw';
+    this.scarifAtStGroup = scarifAtStGrp;
+    g.add(scarifAtStGrp);
+    const scarifAtStCoords: [string, number, number, number][] = [
+      ['AT-ST Beach Scout 1', -112, -52, 0.25],
+      ['AT-ST Beach Scout 2', 116, -58, -0.25],
+      ['AT-ST Reef Scout 3', -235, 195, 0.35],
+      ['AT-ST Reef Scout 4', 242, 178, -0.35],
+    ];
+    for (let i = 0; i < scarifAtStCoords.length; i++) {
+      const [sName, sx, sz, syaw] = scarifAtStCoords[i];
+      this.buildGroundAtStWalker('scarif', scarifAtStGrp, sName, sx, sz, syaw, i, this.scarifAtSts);
+    }
+
     // 6. SCARIF HIGH ORBIT CAPITAL FLEET BATTLE (y = 660..1080 m - ALL Capital Ships are up in space!)
     //    Rebel Alliance Orbital Fleet: MC80 Home One Flagship "Profundity" + 2 CR90 Corvettes + Nebulon-B Frigate
     const corvetteSpecs: [string, string, number, number, number][] = [
@@ -7359,6 +7463,328 @@ export class StarshipAssaultMode {
     HullDebrisField.buildAmbientWreckage(g, new THREE.Vector3(0, 920, -40), 540, 95, 420, 18, 1.3, 3.2, rnd);
   }
 
+  private buildGroundAtStWalker(
+    mapId: 'hoth' | 'scarif',
+    parent: THREE.Group,
+    name: string,
+    x: number,
+    z: number,
+    yaw: number,
+    idx: number,
+    list: AtStWalker[],
+  ): void {
+    const walker = new THREE.Group();
+    const groundY = mapId === 'hoth' ? hothHeightAt(x, z) : Math.max(-1.6, scarifHeightAt(x, z));
+    walker.position.set(x, groundY, z);
+    walker.rotation.y = yaw;
+
+    const scale = 1.85; // ~16.3 m tall for clear starfighter visibility next to 55 m AT-ATs
+    let headNode: THREE.Object3D | null = null;
+    let legL: THREE.Object3D | null = null;
+    let legR: THREE.Object3D | null = null;
+
+    const fotgAtSt = cloneFotgSafe('atst');
+    if (fotgAtSt) {
+      fotgAtSt.scale.setScalar(scale);
+      headNode = fotgAtSt.getObjectByName('Head') ?? null;
+      legL = fotgAtSt.getObjectByName('LegLeft') ?? null;
+      legR = fotgAtSt.getObjectByName('LegRight') ?? null;
+      walker.add(fotgAtSt);
+    } else {
+      const armor = pbrMat(0x9aa4b0, 0.44, 0.45);
+      const dark = pbrMat(0x2e3640, 0.36, 0.72);
+      const pelvis = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.4, 3.8), dark);
+      pelvis.position.set(0, 8.2, 0);
+      const lPiv = new THREE.Group();
+      lPiv.position.set(2.3, 8.2, -0.4);
+      const lMesh = new THREE.Mesh(new THREE.BoxGeometry(1.1, 8.2, 1.5), armor);
+      lMesh.position.y = -4.1;
+      lPiv.add(lMesh);
+      const rPiv = new THREE.Group();
+      rPiv.position.set(-2.3, 8.2, -0.4);
+      const rMesh = new THREE.Mesh(new THREE.BoxGeometry(1.1, 8.2, 1.5), armor);
+      rMesh.position.y = -4.1;
+      rPiv.add(rMesh);
+      const hPiv = new THREE.Group();
+      hPiv.position.set(0, 10.6, 0.6);
+      const hBox = new THREE.Mesh(new THREE.BoxGeometry(4.2, 4.4, 5.2), armor);
+      hBox.position.set(0, 2.0, 0.8);
+      hPiv.add(hBox);
+      walker.add(pelvis, lPiv, rPiv, hPiv);
+      headNode = hPiv;
+      legL = lPiv;
+      legR = rPiv;
+    }
+
+    if (mapId === 'scarif' && groundY < 0.35) {
+      const foamMat = new THREE.MeshBasicMaterial({
+        color: 0xe6ffff,
+        transparent: true,
+        opacity: 0.6,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const splash = new THREE.Mesh(new THREE.RingGeometry(2.2, 5.2, 14).rotateX(-Math.PI / 2), foamMat);
+      splash.position.set(0, Math.max(0.2, -groundY + 0.25), 0);
+      walker.add(splash);
+    }
+
+    const chinFlashMat = new THREE.SpriteMaterial({
+      map: getBeaconTexture(),
+      color: 0xff4234,
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const chinMuzzles: THREE.Object3D[] = [];
+    const chinFlashes: THREE.Sprite[] = [];
+    for (const side of [-1, 1]) {
+      const muz = new THREE.Object3D();
+      if (fotgAtSt && headNode) {
+        // Head node is inside scaled fotgAtSt, so positions are in unscaled atst.glb space
+        muz.position.set(side * 0.28, -0.55, 2.98);
+        headNode.add(muz);
+      } else if (headNode) {
+        muz.position.set(side * 0.52, -0.8, 3.6);
+        headNode.add(muz);
+      } else {
+        muz.position.set(side * 0.52, 9.6, 5.5);
+        walker.add(muz);
+      }
+      const sp = new THREE.Sprite(chinFlashMat);
+      sp.scale.set(2.4, 2.4, 1);
+      sp.visible = false;
+      muz.add(sp);
+      chinMuzzles.push(muz);
+      chinFlashes.push(sp);
+    }
+
+    parent.add(walker);
+
+    const wData: AtStWalker = {
+      mapId,
+      group: walker,
+      headNode,
+      legL,
+      legR,
+      chinMuzzles,
+      chinFlashes,
+      chinFlashT: 0,
+      pos: new THREE.Vector3(x, groundY, z),
+      homeX: x,
+      homeZ: z,
+      baseYaw: yaw,
+      headYaw: 0,
+      headPitch: 0,
+      walkPhase: idx * 1.65,
+      fireCD: 0.85 + idx * 0.55,
+      alive: true,
+      fallT: 0,
+      fallDir: idx % 2 === 0 ? 1 : -1,
+      objRef: null as unknown as AssaultObjective,
+    };
+
+    const obj = this.createObjective(
+      mapId,
+      `${mapId}-atst-${idx}`,
+      name,
+      'empire',
+      new THREE.Vector3(x, groundY + 10.8, z),
+      11.5,
+      110,
+      walker,
+      [],
+      [],
+      () => {
+        wData.alive = false;
+        wData.fallT = 0.001;
+        for (let cf = 0; cf < wData.chinFlashes.length; cf++) {
+          wData.chinFlashes[cf].visible = false;
+        }
+      },
+      'gcw',
+      2,
+    );
+    wData.objRef = obj;
+    list.push(wData);
+
+    this.mapColliders[mapId].push({
+      pos: obj.pos,
+      radius: 11.5,
+      kind: 'box',
+      hx: 4.8,
+      hy: 8.4,
+      hz: 5.2,
+      yaw,
+      era: 'gcw',
+      aliveCheck: () => wData.alive,
+    });
+  }
+
+  private resetGroundAtSt(w: AtStWalker): void {
+    w.alive = true;
+    w.fallT = 0;
+    w.chinFlashT = 0;
+    w.headYaw = 0;
+    w.headPitch = 0;
+    const gy = w.mapId === 'hoth' ? hothHeightAt(w.homeX, w.homeZ) : Math.max(-1.6, scarifHeightAt(w.homeX, w.homeZ));
+    w.pos.set(w.homeX, gy, w.homeZ);
+    w.group.position.copy(w.pos);
+    w.group.rotation.set(0, w.baseYaw, 0);
+    if (w.headNode) w.headNode.rotation.set(0, 0, 0);
+    if (w.legL) w.legL.rotation.set(0, 0, 0);
+    if (w.legR) w.legR.rotation.set(0, 0, 0);
+    for (let cf = 0; cf < w.chinFlashes.length; cf++) w.chinFlashes[cf].visible = false;
+    w.objRef.pos.set(w.pos.x, w.pos.y + 10.8, w.pos.z);
+  }
+
+  private updateGroundAtStWalkers(list: AtStWalker[], dt: number): void {
+    const playerShip = this.game.activeShip;
+    const playerEnemy = !!(playerShip && playerShip.state === 'flying' && this.playerFaction === 'alliance' && !this.winner);
+
+    for (let i = 0; i < list.length; i++) {
+      const w = list[i];
+      if (w.alive) {
+        w.walkPhase += dt * 2.55;
+        let curYaw = w.baseYaw;
+
+        if (w.mapId === 'hoth') {
+          w.pos.z -= 4.2 * dt;
+          if (w.pos.z < -255) w.pos.z = w.homeZ + 65;
+          w.pos.y = hothHeightAt(w.pos.x, w.pos.z);
+        } else {
+          // Patrol back-and-forth along Scarif beachhead / reef sandbar
+          const sweep = Math.sin(w.walkPhase * 0.12) * 26;
+          const dirSign = Math.cos(w.walkPhase * 0.12) >= 0 ? 0 : Math.PI;
+          const sinY = Math.sin(w.baseYaw);
+          const cosY = Math.cos(w.baseYaw);
+          w.pos.x = w.homeX + sinY * sweep;
+          w.pos.z = w.homeZ + cosY * sweep;
+          w.pos.y = Math.max(-1.6, scarifHeightAt(w.pos.x, w.pos.z));
+          curYaw = w.baseYaw + dirSign;
+        }
+
+        // Agile bipedal chicken-walker stride (alternating hip swing + vertical cadence bounce + lateral hip sway)
+        const s = Math.sin(w.walkPhase);
+        if (w.legL) w.legL.rotation.x = s * 0.34;
+        if (w.legR) w.legR.rotation.x = -s * 0.34;
+        w.group.position.set(w.pos.x, w.pos.y + Math.abs(s) * 0.42, w.pos.z);
+        w.group.rotation.set(Math.sin(w.walkPhase * 2) * 0.025, curYaw, Math.cos(w.walkPhase) * 0.036);
+        w.objRef.pos.set(w.pos.x, w.pos.y + 10.8, w.pos.z);
+
+        // Pick best target: prioritize low-flying Rebel starfighters within 360 m, otherwise Echo Base ground objectives
+        let hasAirTarget = false;
+        let hasGroundTarget = false;
+        let bestDistSq = 360 * 360;
+        const headWorldY = w.pos.y + 11.2;
+
+        if (playerEnemy && (w.mapId !== 'scarif' || !this.scarifShieldActive)) {
+          const dSq = playerShip!.pos.distanceToSquared(w.objRef.pos);
+          if (dSq < bestDistSq && playerShip!.pos.y < 290) {
+            bestDistSq = dSq;
+            _v7.copy(playerShip!.pos).addScaledVector(playerShip!.forward, playerShip!.speed * 0.25);
+            hasAirTarget = true;
+          }
+        }
+        if (w.mapId !== 'scarif' || !this.scarifShieldActive) {
+          for (let fIdx = 0; fIdx < this.fighters.length; fIdx++) {
+            const f = this.fighters[fIdx];
+            if (!f.slotActive || !f.alive || f.faction !== 'alliance' || f.pos.y > 290) continue;
+            const dSq = f.pos.distanceToSquared(w.objRef.pos);
+            if (dSq < bestDistSq) {
+              bestDistSq = dSq;
+              _v7.copy(f.pos).addScaledVector(f.vel, 0.25);
+              hasAirTarget = true;
+            }
+          }
+        }
+
+        if (!hasAirTarget && w.mapId === 'hoth') {
+          const hothObjs = this.mapObjectives.hoth;
+          for (let k = 0; k < hothObjs.length; k++) {
+            if (hothObjs[k].faction === 'alliance' && hothObjs[k].alive) {
+              _v7.copy(hothObjs[k].pos);
+              hasGroundTarget = true;
+              break;
+            }
+          }
+        }
+
+        let wantYaw = Math.sin(w.walkPhase * 0.35) * 0.38;
+        let wantPitch = 0;
+        if (hasAirTarget || hasGroundTarget) {
+          const dx = _v7.x - w.pos.x;
+          const dy = _v7.y - headWorldY;
+          const dz = _v7.z - w.pos.z;
+          const horiz = Math.max(8, Math.hypot(dx, dz));
+          let relYaw = Math.atan2(dx, dz) - curYaw;
+          while (relYaw > Math.PI) relYaw -= Math.PI * 2;
+          while (relYaw < -Math.PI) relYaw += Math.PI * 2;
+          if (Math.abs(relYaw) < 1.38) {
+            wantYaw = clamp(relYaw, -1.18, 1.18);
+            wantPitch = clamp(-Math.atan2(dy, horiz), -0.58, 0.38);
+          } else {
+            hasAirTarget = false;
+            hasGroundTarget = false;
+          }
+        }
+
+        w.headYaw = lerp(w.headYaw, wantYaw, Math.min(1, dt * 4.5));
+        w.headPitch = lerp(w.headPitch, wantPitch, Math.min(1, dt * 4.5));
+        if (w.headNode) {
+          w.headNode.rotation.y = w.headYaw;
+          w.headNode.rotation.x = w.headPitch;
+        }
+
+        if (w.chinFlashT > 0) {
+          w.chinFlashT = Math.max(0, w.chinFlashT - dt);
+          const on = w.chinFlashT > 0;
+          for (let cf = 0; cf < w.chinFlashes.length; cf++) w.chinFlashes[cf].visible = on;
+        }
+
+        w.fireCD -= dt;
+        if (w.fireCD <= 0 && (hasAirTarget || hasGroundTarget)) {
+          w.fireCD = 1.05 + this.rnd() * 0.85;
+          w.chinFlashT = 0.12;
+          w.group.updateMatrixWorld(true);
+
+          for (let m = 0; m < w.chinMuzzles.length; m++) {
+            w.chinMuzzles[m].getWorldPosition(_v1);
+            _v2.set(
+              _v7.x + (this.rnd() - 0.5) * 9,
+              _v7.y + (this.rnd() - 0.5) * 7,
+              _v7.z + (this.rnd() - 0.5) * 9,
+            ).sub(_v1);
+            const dist = _v2.length();
+            const spd = 440;
+            _v2.divideScalar(Math.max(1, dist)).multiplyScalar(spd);
+            this.spawnVisualBolt(
+              _v1,
+              _v2,
+              'empire',
+              hasGroundTarget,
+              hasAirTarget ? 6 : 0,
+              0xff2e24,
+              Math.min(1.6, dist / spd + 0.15),
+              16,
+              2.2,
+            );
+          }
+          if (playerShip && w.pos.distanceToSquared(playerShip.pos) < 260 * 260) {
+            this.extAudio.tieLaser ? this.extAudio.tieLaser(w.objRef.pos) : this.extAudio.atatLaser?.(w.objRef.pos);
+          }
+        }
+      } else if (w.fallT > 0 && w.fallT < 1) {
+        w.fallT = Math.min(1, w.fallT + dt * 0.72);
+        const ease = w.fallT * w.fallT;
+        w.group.rotation.z = w.fallDir * ease * 1.24;
+        w.group.rotation.x = ease * 0.25;
+        w.group.position.y = w.pos.y - ease * 4.4;
+      }
+    }
+  }
+
   private buildScarifAtActWalker(parent: THREE.Group, x: number, z: number, yaw: number, idx: number): void {
     const walker = new THREE.Group();
     walker.position.set(x, -1.5, z);
@@ -7491,6 +7917,9 @@ export class StarshipAssaultMode {
         leg.hip.rotation.x = s * 0.2;
         leg.knee.rotation.x = Math.max(0, -s) * 0.26;
       }
+    }
+    if (this.era === 'gcw') {
+      this.updateGroundAtStWalkers(this.scarifAtSts, dt);
     }
 
     // Altitude transition toasts between Ground Sector and Orbital Space Battle
@@ -9952,6 +10381,7 @@ export class StarshipAssaultMode {
     const heroSpecs: {
       variant: ShipVariant;
       faction: AssaultFaction;
+      role: 'fighter' | 'bomber';
       name: string;
       hp: number;
       spd: number;
@@ -9960,11 +10390,14 @@ export class StarshipAssaultMode {
     }[] =
       this.era === 'gcw'
         ? [
-            { variant: asShipVariant('yt1300'), faction: 'alliance', name: 'YT-1300 Falcon', hp: 136, spd: 91, turn: 2.35, radius: 9.4 },
-            { variant: asShipVariant('firespray'), faction: 'empire', name: 'Firespray Gunship', hp: 118, spd: 86, turn: 2.45, radius: 7.8 },
+            { variant: asShipVariant('yt1300'), faction: 'alliance', role: 'bomber', name: 'YT-1300 Falcon', hp: 136, spd: 91, turn: 2.35, radius: 9.4 },
+            { variant: asShipVariant('firespray'), faction: 'empire', role: 'bomber', name: 'Firespray Gunship', hp: 118, spd: 86, turn: 2.45, radius: 7.8 },
           ]
         : [
-            { variant: asShipVariant('firespray'), faction: 'empire', name: 'Firespray Gunship', hp: 118, spd: 86, turn: 2.45, radius: 7.8 },
+            { variant: asShipVariant('delta7'), faction: 'alliance', role: 'fighter', name: 'Delta-7 Aethersprite', hp: 74, spd: 122, turn: 3.45, radius: 5.8 },
+            { variant: asShipVariant('eta2_anakin'), faction: 'alliance', role: 'fighter', name: "Anakin's Eta-2", hp: 76, spd: 128, turn: 3.55, radius: 5.6 },
+            { variant: asShipVariant('eta2_obiwan'), faction: 'alliance', role: 'fighter', name: "Obi-Wan's Eta-2", hp: 80, spd: 124, turn: 3.50, radius: 5.6 },
+            { variant: asShipVariant('firespray'), faction: 'empire', role: 'bomber', name: 'Firespray Gunship', hp: 118, spd: 86, turn: 2.45, radius: 7.8 },
           ];
 
     const camPos = this.game.camera?.position;
@@ -10013,7 +10446,7 @@ export class StarshipAssaultMode {
       f.group.add(heroBuilt.model);
       f.variant = hs.variant;
       f.name = hs.name;
-      f.role = 'bomber';
+      f.role = hs.role;
       f.maxHp = hs.hp;
       f.hp = hs.hp;
       f.baseSpeed = hs.spd;
@@ -10931,8 +11364,11 @@ export class StarshipAssaultMode {
             ? 0.12
             : (chasePlayer ? 0.78 + this.rnd() * 0.45 : 0.52 + this.rnd() * 0.46);
 
-          const bCol =
-            this.era === 'clone_wars'
+          const isJediInterceptor =
+            f.variant === 'delta7' || f.variant === 'eta2_anakin' || f.variant === 'eta2_obiwan';
+          const bCol = isJediInterceptor
+            ? 0x44ff72
+            : this.era === 'clone_wars'
               ? f.faction === 'alliance'
                 ? 0x44ccff
                 : 0xff3830

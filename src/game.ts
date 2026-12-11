@@ -1122,7 +1122,7 @@ export class Game {
       let best: THREE.Vector3 | null = null, bestA = 0.42;
       for (const e of this.enemies.ground) {
         if (!e.alive) continue;
-        _v.copy(e.pos).setY(e.pos.y + 1.15).sub(chest);
+        _v.copy(e.pos).setY(e.pos.y + (e.kind === 'atst' ? 6.4 : 1.15)).sub(chest);
         const a = cf.angleTo(_v.clone().normalize());
         if (a < bestA && _v.length() < 65) { bestA = a; best = _v.clone(); }
       }

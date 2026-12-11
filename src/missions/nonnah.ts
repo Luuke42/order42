@@ -45,7 +45,7 @@ interface AtAtWaterWake {
 
 interface ChoraxEnemy {
   id: string;
-  kind: 'probe' | 'turret' | 'atat' | 'tie_fighter' | 'tie_interceptor' | 'tie_bomber';
+  kind: 'probe' | 'turret' | 'atat' | 'atst' | 'tie_fighter' | 'tie_interceptor' | 'tie_bomber';
   name: string;
   group: THREE.Group;
   pos: THREE.Vector3;
@@ -60,6 +60,9 @@ interface ChoraxEnemy {
   phase: number;
   wave: number;
   headRig?: AtAtHeadRig | null;
+  atstHead?: THREE.Object3D | null;
+  atstLegL?: THREE.Object3D | null;
+  atstLegR?: THREE.Object3D | null;
   waterWake?: AtAtWaterWake | null;
   stopDist?: number;
   fallT?: number;
@@ -932,6 +935,32 @@ export class NonnahMission {
       20,
       180,
     );
+    const scout1X = this.nonnahCrashPos.x + 128;
+    const scout1Z = this.nonnahCrashPos.z + 118;
+    this.spawnEnemy(
+      'atst',
+      'Imperial AT-ST Scout 1',
+      scout1X,
+      Math.max(WATER_Y - 5.2, choraxHeightAt(scout1X, scout1Z)),
+      scout1Z,
+      1,
+      68,
+      11.5,
+      96,
+    );
+    const scout2X = this.nonnahCrashPos.x + 115;
+    const scout2Z = this.nonnahCrashPos.z - 128;
+    this.spawnEnemy(
+      'atst',
+      'Imperial AT-ST Scout 2',
+      scout2X,
+      Math.max(WATER_Y - 5.2, choraxHeightAt(scout2X, scout2Z)),
+      scout2Z,
+      1,
+      68,
+      11.5,
+      98,
+    );
     for (let i = 0; i < 3; i++) {
       this.spawnEnemy(
         'tie_fighter',
@@ -971,6 +1000,32 @@ export class NonnahMission {
       20,
       175,
     );
+    const scout3X = this.nonnahCrashPos.x + 142;
+    const scout3Z = this.nonnahCrashPos.z + 45;
+    this.spawnEnemy(
+      'atst',
+      'Imperial AT-ST Scout 3',
+      scout3X,
+      Math.max(WATER_Y - 5.2, choraxHeightAt(scout3X, scout3Z)),
+      scout3Z,
+      2,
+      72,
+      11.5,
+      92,
+    );
+    const scout4X = this.nonnahCrashPos.x - 108;
+    const scout4Z = this.nonnahCrashPos.z + 125;
+    this.spawnEnemy(
+      'atst',
+      'Imperial AT-ST Scout 4',
+      scout4X,
+      Math.max(WATER_Y - 5.2, choraxHeightAt(scout4X, scout4Z)),
+      scout4Z,
+      2,
+      72,
+      11.5,
+      96,
+    );
     for (let i = 0; i < (mob ? 3 : 4); i++) {
       this.spawnEnemy(
         'tie_fighter',
@@ -996,7 +1051,33 @@ export class NonnahMission {
       );
     }
 
-    // Wave 3 (Final Wreck Siege before Liftoff): 4 Patrol TIE Fighters + 5 TIE Bombers!
+    // Wave 3 (Final Wreck Siege before Liftoff): 2 Pincer AT-ST Walkers + 4 Patrol TIE Fighters + 5 TIE Bombers!
+    const scout5X = this.nonnahCrashPos.x + 132;
+    const scout5Z = this.nonnahCrashPos.z - 88;
+    this.spawnEnemy(
+      'atst',
+      'Imperial AT-ST Scout 5',
+      scout5X,
+      Math.max(WATER_Y - 5.2, choraxHeightAt(scout5X, scout5Z)),
+      scout5Z,
+      3,
+      74,
+      11.5,
+      88,
+    );
+    const scout6X = this.nonnahCrashPos.x - 116;
+    const scout6Z = this.nonnahCrashPos.z - 104;
+    this.spawnEnemy(
+      'atst',
+      'Imperial AT-ST Scout 6',
+      scout6X,
+      Math.max(WATER_Y - 5.2, choraxHeightAt(scout6X, scout6Z)),
+      scout6Z,
+      3,
+      74,
+      11.5,
+      90,
+    );
     for (let i = 0; i < (mob ? 3 : 4); i++) {
       this.spawnEnemy(
         'tie_fighter',
@@ -1126,11 +1207,40 @@ export class NonnahMission {
     return { root, rings };
   }
 
+  private buildAtStWaterWake(g: THREE.Group): AtAtWaterWake {
+    const root = new THREE.Group();
+    root.renderOrder = 2;
+    const ringGeo = new THREE.PlaneGeometry(5.6, 5.6).rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      map: this.getAtAtWakeTexture(),
+      transparent: true,
+      opacity: 0.76,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    const legOffsets: [number, number][] = [
+      [-2.45, -0.45],
+      [2.45, -0.45],
+    ];
+    const rings: THREE.Mesh[] = [];
+    for (const [lx, lz] of legOffsets) {
+      const m = new THREE.Mesh(ringGeo, ringMat);
+      m.position.set(lx, 0, lz);
+      m.renderOrder = 2;
+      root.add(m);
+      rings.push(m);
+    }
+    g.add(root);
+    return { root, rings };
+  }
+
   private syncAtAtWaterWake(e: ChoraxEnemy): void {
     const wake = e.waterWake;
     if (!wake) return;
     const submergedDepth = WATER_Y - e.group.position.y;
-    if (!e.alive || submergedDepth < 1.2) {
+    const minSub = e.kind === 'atst' ? 0.35 : 1.2;
+    if (!e.alive || submergedDepth < minSub) {
       wake.root.visible = false;
       return;
     }
@@ -1239,6 +1349,9 @@ export class NonnahMission {
     const g = new THREE.Group();
     g.position.set(x, y, z);
     let headRig: AtAtHeadRig | null = null;
+    let atstHead: THREE.Object3D | null = null;
+    let atstLegL: THREE.Object3D | null = null;
+    let atstLegR: THREE.Object3D | null = null;
     let waterWake: AtAtWaterWake | null = null;
 
     if (kind === 'probe') {
@@ -1261,6 +1374,16 @@ export class NonnahMission {
     } else if (kind === 'atat') {
       headRig = this.buildAtAtMesh(g);
       waterWake = this.buildAtAtWaterWake(g);
+    } else if (kind === 'atst') {
+      const fotgAtSt = cloneFotgModel('atst');
+      if (fotgAtSt) {
+        fotgAtSt.scale.setScalar(1.85);
+        atstHead = fotgAtSt.getObjectByName('Head') ?? null;
+        atstLegL = fotgAtSt.getObjectByName('LegLeft') ?? null;
+        atstLegR = fotgAtSt.getObjectByName('LegRight') ?? null;
+        g.add(fotgAtSt);
+      }
+      waterWake = this.buildAtStWaterWake(g);
     } else {
       const base = new THREE.Mesh(
         new THREE.CylinderGeometry(4.2, 5.6, 5.2, 8),
@@ -1280,7 +1403,8 @@ export class NonnahMission {
     }
 
     this.group.add(g);
-    const hitPos = new THREE.Vector3(x, kind === 'atat' ? y + 26 : y, z);
+    const hitYOffset = kind === 'atat' ? 26 : kind === 'atst' ? 10.8 : 0;
+    const hitPos = new THREE.Vector3(x, y + hitYOffset, z);
     const vel = new THREE.Vector3();
     const enemyRef: ChoraxEnemy = {
       id: `${kind}-${this.enemies.length}`,
@@ -1299,6 +1423,9 @@ export class NonnahMission {
       phase: this.rnd() * 6.28,
       wave,
       headRig,
+      atstHead,
+      atstLegL,
+      atstLegR,
       waterWake,
       stopDist,
       fallT: 0,
@@ -1310,7 +1437,7 @@ export class NonnahMission {
       radius,
       alive: wave === 0,
       name,
-      isCapitalPart: kind === 'atat',
+      isCapitalPart: kind === 'atat' || kind === 'atst',
       damage: (amt: number) => this.damageEnemy(enemyRef, amt),
     };
     this.enemies.push(enemyRef);
@@ -1349,14 +1476,20 @@ export class NonnahMission {
       e.pos.copy(e.spawnPos);
       if (e.kind === 'atat') {
         e.pos.y = choraxHeightAt(e.pos.x, e.pos.z);
+      } else if (e.kind === 'atst') {
+        e.pos.y = Math.max(WATER_Y - 5.2, choraxHeightAt(e.pos.x, e.pos.z));
       }
       e.vel.set(0, 0, 0);
       e.group.position.copy(e.pos);
       e.group.rotation.set(0, 0, 0);
-      if (e.kind === 'atat') this.syncAtAtWaterWake(e);
+      if (e.atstHead) e.atstHead.rotation.set(0, 0, 0);
+      if (e.atstLegL) e.atstLegL.rotation.set(0, 0, 0);
+      if (e.atstLegR) e.atstLegR.rotation.set(0, 0, 0);
+      if (e.kind === 'atat' || e.kind === 'atst') this.syncAtAtWaterWake(e);
       e.active = e.wave === 0;
       e.target.alive = e.active;
-      e.target.pos.set(e.pos.x, e.kind === 'atat' ? e.pos.y + 26 : e.pos.y, e.pos.z);
+      const resetYOff = e.kind === 'atat' ? 26 : e.kind === 'atst' ? 10.8 : 0;
+      e.target.pos.set(e.pos.x, e.pos.y + resetYOff, e.pos.z);
       e.group.visible = e.active;
     }
   }
@@ -1500,7 +1633,7 @@ export class NonnahMission {
     let n = 0;
     for (const e of this.enemies) {
       if (!e.alive || !e.active) continue;
-      if (e.wave >= 1 && (e.kind === 'atat' || e.kind === 'tie_bomber' || e.kind === 'tie_fighter')) n++;
+      if (e.wave >= 1 && (e.kind === 'atat' || e.kind === 'atst' || e.kind === 'tie_bomber' || e.kind === 'tie_fighter')) n++;
     }
     return n;
   }
@@ -1509,7 +1642,7 @@ export class NonnahMission {
     let n = 0;
     for (const e of this.enemies) {
       if (!e.alive || !e.active) continue;
-      if (e.kind === 'atat' || e.kind === 'tie_bomber') n++;
+      if (e.kind === 'atat' || e.kind === 'atst' || e.kind === 'tie_bomber') n++;
     }
     return n;
   }
@@ -1666,7 +1799,7 @@ export class NonnahMission {
       let tgt: ChoraxEnemy | null = null;
       let bestScore = 620;
       for (const e of this.enemies) {
-        if (!e.alive || !e.active || e.kind === 'atat') continue;
+        if (!e.alive || !e.active || e.kind === 'atat' || e.kind === 'atst') continue;
         const d = wm.pos.distanceTo(e.pos);
         const score = e.kind === 'tie_bomber' ? d * 0.68 : d;
         if (d < 560 && score < bestScore) {
@@ -1704,14 +1837,14 @@ export class NonnahMission {
 
     for (const e of this.enemies) {
       if (!e.alive) {
-        // Animate toppling AT-AT collapse into the Chorax lagoon!
-        if (e.kind === 'atat') {
+        // Animate toppling AT-AT / AT-ST collapse into the Chorax lagoon!
+        if (e.kind === 'atat' || e.kind === 'atst') {
           if (e.waterWake) e.waterWake.root.visible = false;
           if (e.fallT !== undefined && e.fallT > 0 && e.fallT < 1.5) {
             e.fallT += dt;
-            const p = clamp(e.fallT / 1.2, 0, 1);
+            const p = clamp(e.fallT / (e.kind === 'atst' ? 0.95 : 1.2), 0, 1);
             e.group.rotation.z = p * p * 1.38;
-            e.group.position.y = e.pos.y - p * p * 5.5;
+            e.group.position.y = e.pos.y - p * p * (e.kind === 'atst' ? 4.2 : 5.5);
             if (e.fallT >= 1.45) e.group.visible = false;
           }
         }
@@ -1780,6 +1913,63 @@ export class NonnahMission {
           this.spawnBolt(muzzle, this.nonnahPos, 330, 7.5, 0xff3b2c, false, false);
           if (muzzle.distanceToSquared(playerPos) < 420 * 420) {
             this.game.audio.atatLaser(muzzle);
+          }
+        }
+      } else if (e.kind === 'atst') {
+        // Agile Imperial AT-ST Scout Walker wading IN the Chorax lagoon shallows & firing twin chin blasters!
+        const dx = this.nonnahPos.x - e.pos.x;
+        const dz = this.nonnahPos.z - e.pos.z;
+        const horizDist = Math.hypot(dx, dz) || 1;
+        const yaw = Math.atan2(dx, dz);
+
+        const stopD = e.stopDist ?? 94;
+        if (horizDist > stopD && this.nonnahState === 'crashed') {
+          const walkSpd = 8.4;
+          e.pos.x += (dx / horizDist) * walkSpd * dt;
+          e.pos.z += (dz / horizDist) * walkSpd * dt;
+          e.pos.y = Math.max(WATER_Y - 5.2, choraxHeightAt(e.pos.x, e.pos.z));
+          const s = Math.sin(e.phase * 3.4);
+          if (e.atstLegL) e.atstLegL.rotation.x = s * 0.35;
+          if (e.atstLegR) e.atstLegR.rotation.x = -s * 0.35;
+          e.group.position.set(e.pos.x, e.pos.y + Math.abs(s) * 0.38, e.pos.z);
+          e.group.rotation.set(0, yaw, Math.cos(e.phase * 3.4) * 0.032);
+        } else {
+          e.pos.y = Math.max(WATER_Y - 5.2, choraxHeightAt(e.pos.x, e.pos.z));
+          e.group.position.copy(e.pos);
+          e.group.rotation.set(0, yaw, 0);
+          if (e.atstLegL) e.atstLegL.rotation.x = lerp(e.atstLegL.rotation.x, 0, Math.min(1, dt * 5));
+          if (e.atstLegR) e.atstLegR.rotation.x = lerp(e.atstLegR.rotation.x, 0, Math.min(1, dt * 5));
+        }
+        this.syncAtAtWaterWake(e);
+
+        const muzzleY = e.pos.y + 11.0;
+        const distToPlayer = e.pos.distanceTo(playerPos);
+        const aimAtPlayer = distToPlayer < 190 && playerPos.y < 145;
+        const aimTarget = aimAtPlayer ? playerPos : this.nonnahPos;
+        const adx = aimTarget.x - e.pos.x;
+        const adz = aimTarget.z - e.pos.z;
+        const aHoriz = Math.max(6, Math.hypot(adx, adz));
+        let relYaw = Math.atan2(adx, adz) - yaw;
+        while (relYaw > Math.PI) relYaw -= Math.PI * 2;
+        while (relYaw < -Math.PI) relYaw += Math.PI * 2;
+        if (e.atstHead) {
+          e.atstHead.rotation.y = clamp(relYaw, -1.15, 1.15);
+          e.atstHead.rotation.x = clamp(-Math.atan2(aimTarget.y - muzzleY, aHoriz), -0.52, 0.38);
+        }
+
+        e.target.pos.set(e.pos.x, e.pos.y + 10.8, e.pos.z);
+        e.fireCD -= dt;
+        if ((shuttleVulnerable || aimAtPlayer) && e.fireCD <= 0 && aHoriz < 360 && Math.abs(relYaw) < 1.25) {
+          e.fireCD = 2.8 + this.rnd() * 1.1;
+          const aimYaw = yaw + clamp(relYaw, -1.15, 1.15);
+          const muzzle = new THREE.Vector3(
+            e.pos.x + Math.sin(aimYaw) * 5.4,
+            muzzleY,
+            e.pos.z + Math.cos(aimYaw) * 5.4,
+          );
+          this.spawnBolt(muzzle, aimTarget, 345, aimAtPlayer ? 5.0 : 3.2, 0xff3628, false, false);
+          if (muzzle.distanceToSquared(playerPos) < 340 * 340) {
+            this.game.audio.tieLaser(muzzle);
           }
         }
       } else if (e.kind === 'tie_bomber') {
@@ -1948,11 +2138,11 @@ export class NonnahMission {
       e.target.alive = false;
       if (creditPlayer) this.kills++;
 
-      if (e.kind === 'atat') {
+      if (e.kind === 'atat' || e.kind === 'atst') {
         e.fallT = 0.01;
-        this.game.fx.explosion(e.target.pos, 2.8);
-        this.game.debris?.burst(e.target.pos, 9, 1.4, 46);
-        this.game.audio.spaceExplosion(1.9, e.target.pos);
+        this.game.fx.explosion(e.target.pos, e.kind === 'atst' ? 2.0 : 2.8);
+        this.game.debris?.burst(e.target.pos, e.kind === 'atst' ? 6 : 9, e.kind === 'atst' ? 1.0 : 1.4, 46);
+        this.game.audio.spaceExplosion(e.kind === 'atst' ? 1.4 : 1.9, e.target.pos);
         this.game.hud.toast(`${e.name} toppled!`, '#ffd84f');
       } else if (isTie && this.game.crashes) {
         e.group.visible = false;
@@ -1986,7 +2176,7 @@ export class NonnahMission {
       if (d > maxRange || d < 12) continue;
       const dot = to.dot(fwd) / d;
       if (dot < minDot) continue;
-      const priorityBonus = e.kind === 'tie_bomber' ? 0.16 : e.kind === 'atat' ? 0.12 : 0;
+      const priorityBonus = e.kind === 'tie_bomber' ? 0.16 : e.kind === 'atat' || e.kind === 'atst' ? 0.12 : 0;
       const score = dot * 2 - d / maxRange + priorityBonus;
       if (score > bestScore) {
         bestScore = score;
@@ -2127,12 +2317,12 @@ export class NonnahMission {
     }
     if (this.stage === 1) {
       const bombers = this.enemies.filter((e) => e.alive && e.active && e.kind === 'tie_bomber').length;
-      const walkers = this.enemies.filter((e) => e.alive && e.active && e.kind === 'atat').length;
+      const walkers = this.enemies.filter((e) => e.alive && e.active && (e.kind === 'atat' || e.kind === 'atst')).length;
       return {
         stage: 1,
         totalStages: 3,
         title: `Defend Lambda Shuttle Nonnah (Wave ${this.defendWave}/3)`,
-        detail: `Nonnah Hull ${hullPct}% | Bombers: ${bombers} | AT-ATs: ${walkers} | Kills: ${this.kills}`,
+        detail: `Nonnah Hull ${hullPct}% | Bombers: ${bombers} | Walkers: ${walkers} | Kills: ${this.kills}`,
         waypoint: this.nonnahPos,
         completed: false,
         failed: false,

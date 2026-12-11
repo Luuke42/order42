@@ -36,6 +36,9 @@ export type ShipVariant =
   | 'vwing'
   | 'z95'
   | 'n1'
+  | 'delta7'
+  | 'eta2_anakin'
+  | 'eta2_obiwan'
   | 'vulture'
   | 'firespray';
 
@@ -170,6 +173,27 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     fireCD: 0.076, heatPerShot: 0.038, laserColor: 0x48ff72, laserDmg: 10, missileCD: 2.3,
     camDist: 9.4, camHeight: 2.5,
   },
+  delta7: {
+    name: 'Delta-7 Aethersprite',
+    cruiseMin: 58, cruiseSpan: 125, boostSpeed: 288, agility: 1.50,
+    maxShields: 115, shieldRegen: 19, maxHull: 105,
+    fireCD: 0.076, heatPerShot: 0.036, laserColor: 0x48ff72, laserDmg: 12.5, missileCD: 2.1,
+    camDist: 9.6, camHeight: 2.55,
+  },
+  eta2_anakin: {
+    name: "Anakin's Eta-2 Interceptor",
+    cruiseMin: 61, cruiseSpan: 130, boostSpeed: 298, agility: 1.58,
+    maxShields: 108, shieldRegen: 18, maxHull: 112,
+    fireCD: 0.070, heatPerShot: 0.034, laserColor: 0x48ff72, laserDmg: 13.5, missileCD: 1.95,
+    camDist: 9.2, camHeight: 2.45,
+  },
+  eta2_obiwan: {
+    name: "Obi-Wan's Eta-2 Interceptor",
+    cruiseMin: 59, cruiseSpan: 126, boostSpeed: 292, agility: 1.54,
+    maxShields: 124, shieldRegen: 21, maxHull: 114,
+    fireCD: 0.074, heatPerShot: 0.034, laserColor: 0x48ff72, laserDmg: 12.5, missileCD: 2.05,
+    camDist: 9.2, camHeight: 2.45,
+  },
   vulture: {
     name: 'CIS Vulture Droid',
     cruiseMin: 54, cruiseSpan: 118, boostSpeed: 270, agility: 1.46,
@@ -284,6 +308,7 @@ export class Ship {
   private cockpitRequested = false;
   private cockpitSwayX = 0;
   private cockpitSwayY = 0;
+  private gearNode: THREE.Object3D | null = null;
   private seismicCharges: SeismicChargeFx[] = [];
   private seismicTriggerHeld = false;
   private tailMuzzleFlashes: THREE.Group[] = [];
@@ -327,7 +352,7 @@ export class Ship {
     const fotgBuilt = buildFotgFighterMesh(variant);
     const built =
       fotgBuilt ?? (
-        variant === 'awing' || variant === 'vwing' || variant === 'n1' || variant === 'ewing' ? buildAWingMesh() :
+        variant === 'awing' || variant === 'vwing' || variant === 'n1' || variant === 'ewing' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' ? buildAWingMesh() :
         variant === 'tie_fighter' || variant === 'tie_interceptor' || variant === 'tie_phantom' || variant === 'vulture' ? buildTieInterceptorMesh({ eliteStripe: false }) :
         variant === 'ywing' || variant === 'uwing' || variant === 'bwing' || variant === 'yt1300' || variant === 'firespray' ? buildYWingMesh() :
         variant === 'tie_bomber' || variant === 'lambda' ? buildTieBomberMesh() :
@@ -336,6 +361,7 @@ export class Ship {
       );
 
     this.model = built.model;
+    this.gearNode = this.model.getObjectByName('gear') ?? null;
     // Realistic sleek fighter scale relative to capital ships, AT-ATs, and Death Star trench
     this.model.scale.setScalar(0.82);
     this.engines = built.engines;
@@ -811,9 +837,10 @@ export class Ship {
     const count = Math.max(1, useFoilMuzzles ? this.foilPivots.length : this.muzzleOffsets.length);
     this.wing = (this.wing + 1) % count;
     let muzzle: THREE.Vector3;
-    if (useFoilMuzzles && this.foilPivots[this.wing].muzzleObj) {
+    const foilMuzzleObj = useFoilMuzzles ? this.foilPivots[this.wing]?.muzzleObj : undefined;
+    if (foilMuzzleObj) {
       this.group.updateMatrixWorld(true);
-      muzzle = this.foilPivots[this.wing].muzzleObj.getWorldPosition(new THREE.Vector3());
+      muzzle = foilMuzzleObj.getWorldPosition(new THREE.Vector3());
     } else {
       muzzle = this.muzzleOffsets[this.wing].clone().applyQuaternion(this.q).add(this.pos);
     }
@@ -850,7 +877,7 @@ export class Ship {
       this.game.audio.tieLaser();
     } else if (this.variant === 'ywing' || this.variant === 'uwing' || this.variant === 'bwing' || this.variant === 'yt1300' || this.variant === 'lambda' || this.variant === 'arc170' || this.variant === 'firespray') {
       this.game.audio.heavyLaser();
-    } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'n1' || this.variant === 'ewing') && extA.awingLaser) {
+    } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'n1' || this.variant === 'ewing' || this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan') && extA.awingLaser) {
       extA.awingLaser();
     } else {
       this.game.audio.xwingLaser();
@@ -1595,6 +1622,9 @@ export class Ship {
     }
 
     this.updateSeismicCharges(dt);
+    if (this.gearNode) {
+      this.gearNode.visible = this.state === 'landed';
+    }
 
     if (!this.occupied) {
       if (this.cockpitRoot) this.cockpitRoot.visible = false;

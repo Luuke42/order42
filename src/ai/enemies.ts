@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Game } from '../game';
 import { Avatar } from '../entities/avatar';
 import { buildBlasterRifle, buildStormtrooperHelmet } from '../entities/characterGear';
+import { cloneFotgModel } from '../entities/fotgModels';
 import { buildRogueLiteFighterMesh, buildTieInterceptorMesh } from '../entities/shipMeshes';
 import { bladePose, poseAvatarToSaber, STANCES, Swing, swingFromInput } from '../combat/saber';
 import { clamp, dampAngle, mulberry32, segSegDist } from '../core/math';
@@ -17,7 +18,7 @@ const _g = { h: 0, normal: new THREE.Vector3(), structure: false };
 const rnd = mulberry32(2024);
 
 export interface GroundEnemy {
-  kind: 'droid' | 'duelist';
+  kind: 'droid' | 'duelist' | 'atst';
   alive: boolean;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
@@ -1229,6 +1230,237 @@ export class Duelist implements GroundEnemy {
   }
 }
 
+// ======================================================================= Imperial AT-ST Scout Walker (articulated CC-BY 4.0 GLB)
+export class AtStWalkerEnemy implements GroundEnemy {
+  kind = 'atst' as const;
+  group = new THREE.Group();
+  pos = new THREE.Vector3();
+  vel = new THREE.Vector3();
+  yaw = 0;
+  hp = 260;
+  maxHp = 260;
+  alive = true;
+  enabled = true;
+  radius = 2.15;
+  beginForceGrab?: () => void;
+  isProtectedByCover?: (attackerPos: THREE.Vector3) => ForceProp | null;
+  private wp = 0;
+  private walkPhase = rnd() * 6.28;
+  private headYaw = 0;
+  private headPitch = 0;
+  private fireCD = 1.4 + rnd() * 1.2;
+  private dyingT = 0;
+  private respawnT = 0;
+  private fallDir = rnd() < 0.5 ? 1 : -1;
+  private modelBuilt = false;
+  private headNode: THREE.Object3D | null = null;
+  private legL: THREE.Object3D | null = null;
+  private legR: THREE.Object3D | null = null;
+  private chinMuzzles: THREE.Object3D[] = [];
+  private bar = makeHealthBar('#ff6838');
+
+  constructor(private game: Game, private patrol: THREE.Vector3[]) {
+    this.pos.copy(patrol[0]);
+    this.group.position.copy(this.pos);
+    this.bar.spr.position.y = 9.8;
+    this.bar.spr.scale.set(2.4, 0.36, 1);
+    this.group.add(this.bar.spr);
+    game.scene.add(this.group);
+    this.ensureModel();
+  }
+
+  private ensureModel() {
+    if (this.modelBuilt) return;
+    const fotg = cloneFotgModel('atst');
+    if (!fotg) return;
+    this.modelBuilt = true;
+    fotg.scale.setScalar(1.05); // ~9.2 m tall (1:1 scale relative to 1.8 m Jedi on foot)
+    this.headNode = fotg.getObjectByName('Head') ?? null;
+    this.legL = fotg.getObjectByName('LegLeft') ?? null;
+    this.legR = fotg.getObjectByName('LegRight') ?? null;
+    this.chinMuzzles = [];
+    for (const side of [-1, 1]) {
+      const m = new THREE.Object3D();
+      if (this.headNode) {
+        m.position.set(side * 0.28, -0.55, 2.98);
+        this.headNode.add(m);
+      } else {
+        m.position.set(side * 0.3, 5.5, 3.2);
+        this.group.add(m);
+      }
+      this.chinMuzzles.push(m);
+    }
+    this.group.add(fotg);
+  }
+
+  setEnabled(v: boolean) {
+    this.enabled = v;
+    this.group.visible = v && (this.alive || this.dyingT > 0);
+  }
+
+  dispose() {
+    this.game.scene.remove(this.group);
+  }
+
+  capsule(a: THREE.Vector3, b: THREE.Vector3) {
+    a.copy(this.pos).y += 0.45;
+    b.copy(this.pos).y += 8.6;
+  }
+
+  tryBlock() { return false; }
+  isAttacking() { return false; }
+  knockback() { /* Heavy 9-meter armored walker ignores infantry knockback */ }
+  stagger() { /* Resists stagger */ }
+
+  damage(n: number) {
+    if (!this.alive) return;
+    this.hp -= n;
+    this.bar.draw(this.hp / this.maxHp);
+    if (this.hp <= 0) {
+      this.hp = 0;
+      this.alive = false;
+      this.dyingT = 1.6;
+      this.respawnT = 28;
+      this.bar.spr.visible = false;
+      const boomPos = this.pos.clone().setY(this.pos.y + 5.8);
+      this.game.fx.explosion(boomPos, 2.1);
+      this.game.debris?.burst(boomPos, 7, 0.9, 28);
+      this.game.audio.explosion(boomPos);
+      this.game.hud.toast('Imperial AT-ST Scout Walker destroyed!', '#ffd84f');
+    }
+  }
+
+  update(dt: number) {
+    if (!this.enabled) return;
+    this.ensureModel();
+
+    if (!this.alive) {
+      if (this.dyingT > 0) {
+        this.dyingT -= dt;
+        const p = clamp(1 - this.dyingT / 1.6, 0, 1);
+        const ease = p * p;
+        this.group.rotation.z = this.fallDir * ease * 1.24;
+        this.group.rotation.x = ease * 0.22;
+        this.group.position.y = this.pos.y - ease * 2.4;
+        if (this.dyingT <= 0) this.group.visible = false;
+      } else {
+        this.respawnT -= dt;
+        if (this.respawnT <= 0) {
+          this.alive = true;
+          this.hp = this.maxHp;
+          this.pos.copy(this.patrol[0]);
+          this.pos.y = this.game.terrain.heightAt(this.pos.x, this.pos.z);
+          this.group.position.copy(this.pos);
+          this.group.rotation.set(0, this.yaw, 0);
+          this.group.visible = this.enabled;
+        }
+      }
+      return;
+    }
+
+    const ship = this.game.activeShip;
+    const inShip = !!(ship && ship.occupied && ship.state === 'flying');
+    const tgtPos = inShip ? ship!.pos : this.game.player.pos;
+    const tgtVel = inShip ? _d.copy(ship!.forward).multiplyScalar(ship!.speed) : this.game.player.vel;
+    const engageRange = inShip ? 165 : 68;
+
+    const dxP = tgtPos.x - this.pos.x;
+    const dzP = tgtPos.z - this.pos.z;
+    const distP = Math.hypot(dxP, dzP);
+    const engaged = !this.game.player.dead && distP < engageRange;
+
+    this.bar.spr.visible = this.hp < this.maxHp && distP < 95;
+
+    // Patrol along route (or hold firing stance if player is very close)
+    let moving = false;
+    if (this.patrol.length > 1 && (!engaged || distP > 24)) {
+      const w = this.patrol[this.wp];
+      const wx = w.x - this.pos.x;
+      const wz = w.z - this.pos.z;
+      const wl = Math.hypot(wx, wz);
+      if (wl < 3.0) this.wp = (this.wp + 1) % this.patrol.length;
+      const tx = wx / (wl || 1);
+      const tz = wz / (wl || 1);
+      const walkSpd = engaged ? 3.8 : 3.0;
+      this.yaw = dampAngle(this.yaw, engaged ? Math.atan2(dxP, dzP) : Math.atan2(tx, tz), 1.8, dt);
+      const fwdX = Math.sin(this.yaw);
+      const fwdZ = Math.cos(this.yaw);
+      this.vel.set(fwdX * walkSpd, 0, fwdZ * walkSpd);
+      this.pos.x += this.vel.x * dt;
+      this.pos.z += this.vel.z * dt;
+      moving = true;
+    } else if (engaged) {
+      this.yaw = dampAngle(this.yaw, Math.atan2(dxP, dzP), 1.8, dt);
+      this.vel.set(0, 0, 0);
+    }
+
+    this.pos.y = this.game.terrain.heightAt(this.pos.x, this.pos.z);
+
+    if (moving) {
+      this.walkPhase += dt * 3.1;
+      const s = Math.sin(this.walkPhase);
+      if (this.legL) this.legL.rotation.x = s * 0.34;
+      if (this.legR) this.legR.rotation.x = -s * 0.34;
+      this.group.position.set(this.pos.x, this.pos.y + Math.abs(s) * 0.24, this.pos.z);
+      this.group.rotation.set(Math.sin(this.walkPhase * 2) * 0.02, this.yaw, Math.cos(this.walkPhase) * 0.032);
+    } else {
+      if (this.legL) this.legL.rotation.x *= Math.max(0, 1 - dt * 5);
+      if (this.legR) this.legR.rotation.x *= Math.max(0, 1 - dt * 5);
+      this.group.position.copy(this.pos);
+      this.group.rotation.set(0, this.yaw, 0);
+    }
+
+    let wantHeadYaw = Math.sin(this.game.time * 0.7 + this.walkPhase * 0.2) * 0.35;
+    let wantHeadPitch = 0;
+    let canFire = false;
+    if (engaged) {
+      const headY = this.pos.y + 6.1;
+      const aimY = inShip ? tgtPos.y : tgtPos.y + 1.15;
+      let relYaw = Math.atan2(dxP, dzP) - this.yaw;
+      while (relYaw > Math.PI) relYaw -= Math.PI * 2;
+      while (relYaw < -Math.PI) relYaw += Math.PI * 2;
+      if (Math.abs(relYaw) < 1.25) {
+        wantHeadYaw = clamp(relYaw, -1.12, 1.12);
+        wantHeadPitch = clamp(-Math.atan2(aimY - headY, Math.max(4, distP)), -0.55, 0.45);
+        canFire = true;
+      }
+    }
+    this.headYaw += (wantHeadYaw - this.headYaw) * Math.min(1, dt * 4.5);
+    this.headPitch += (wantHeadPitch - this.headPitch) * Math.min(1, dt * 4.5);
+    if (this.headNode) {
+      this.headNode.rotation.y = this.headYaw;
+      this.headNode.rotation.x = this.headPitch;
+    }
+
+    if (canFire) {
+      this.fireCD -= dt;
+      if (this.fireCD <= 0) {
+        this.fireCD = 1.25 + rnd() * 0.75;
+        this.group.updateMatrixWorld(true);
+        const boltSpd = inShip ? 210 : 48;
+        const aimBase = _a.copy(tgtPos);
+        if (!inShip) aimBase.y += 1.15;
+        aimBase.addScaledVector(tgtVel, (distP / boltSpd) * 0.48);
+        for (let m = 0; m < this.chinMuzzles.length; m++) {
+          this.chinMuzzles[m].getWorldPosition(_b);
+          const dir = _h.copy(aimBase).add(
+            new THREE.Vector3((rnd() - 0.5) * 1.4, (rnd() - 0.5) * 0.9, (rnd() - 0.5) * 1.4),
+          ).sub(_b).normalize().multiplyScalar(boltSpd);
+          this.game.bolts.fire(_b, dir, 'enemy', {
+            damage: 10,
+            life: 2.6,
+            length: 2.4,
+            width: 1.35,
+            color: 0xff2e24,
+          });
+          this.game.fx.flash(_b, 0xff4030, 0.85, 0.08);
+        }
+        this.game.audio.blaster(this.pos);
+      }
+    }
+  }
+}
+
 // ======================================================================= TIE Interceptor enemy
 export class Fighter {
   group = new THREE.Group();
@@ -1367,10 +1599,11 @@ export class Fighter {
 
 // ======================================================================= manager
 export class EnemyManager {
-  ground: (Droid | Duelist)[] = [];
+  ground: (Droid | Duelist | AtStWalkerEnemy)[] = [];
   duelists: Duelist[] = [];
+  walkers: AtStWalkerEnemy[] = [];
   fighters: Fighter[] = [];
-  private sandboxGround: (Droid | Duelist)[] = [];
+  private sandboxGround: (Droid | Duelist | AtStWalkerEnemy)[] = [];
   private missionTroopers: Droid[] = [];
 
   constructor(private game: Game) {
@@ -1396,6 +1629,17 @@ export class EnemyManager {
       const d = new Duelist(game, new THREE.Vector3(x + dx, tY, z + dz));
       this.sandboxGround.push(d); this.duelists.push(d);
     }
+    // 2 Imperial AT-ST Scout Walkers patrolling the Skyport outer perimeter & Temple outer approach plain
+    const walkerRoutes: [number, number][][] = [
+      [[-375, 225], [-335, 268], [-365, 295]],
+      [[-340, -295], [-305, -345], [-348, -360]],
+    ];
+    for (const route of walkerRoutes) {
+      const pts = route.map(([wx, wz]) => new THREE.Vector3(wx, game.terrain.heightAt(wx, wz), wz));
+      const w = new AtStWalkerEnemy(game, pts);
+      this.sandboxGround.push(w);
+      this.walkers.push(w);
+    }
     this.ground = [...this.sandboxGround];
     // 12 patrolling Imperial TIE Interceptors in Meridian Isle skies (4 active in Mobile mode)
     for (let i = 0; i < 6; i++) this.fighters.push(new Fighter(game, 300, -1150, 340, 155 + (i % 2) * 28, (i / 6) * Math.PI * 2, i % 2 === 0));
@@ -1419,12 +1663,15 @@ export class EnemyManager {
     } else {
       let droidIdx = 0;
       let duelistIdx = 0;
+      let walkerIdx = 0;
       for (let i = 0; i < this.sandboxGround.length; i++) {
         const e = this.sandboxGround[i];
         if (!lite) {
           e.setEnabled(true);
         } else if (e.kind === 'duelist') {
           e.setEnabled(duelistIdx++ < 2);
+        } else if (e.kind === 'atst') {
+          e.setEnabled(walkerIdx++ < 1);
         } else {
           // Keep 4 Temple/Town Stormtroopers in Mobile mode instead of 14
           e.setEnabled(droidIdx % 3 === 0 && droidIdx < 12);

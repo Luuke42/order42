@@ -95,7 +95,12 @@ src/
 
 - **Code:** GNU AGPL-3.0-or-later ([LICENSE](LICENSE))
 - **Character & Animations:** CC0 1.0 (Quaternius Universal Animation Library)
-- **Starfighter, Capital Ship & AT-AT PBR Assets:** [Fate of the Galaxy](https://www.fateofthegalaxy.net/) (FreeSpace 2 Open Total Conversion community artists — converted from POF/DDS to glTF 2.0 PBR)
+- **Starfighter, Capital Ship & AT-AT PBR Assets:** [Fate of the Galaxy](https://www.fateofthegalaxy.net/) (FreeSpace 2 Open Total Conversion community artists - converted from POF/DDS to glTF 2.0 PBR)
+- **Additional Star Wars 3D Models (CC BY 4.0):**
+  - "At-st Gg" (https://skfb.ly/6AuWr) by super7, licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/)
+  - "Delta-7 Aethersprite-class Light Interceptor" (https://skfb.ly/oOZJx) by DrEgguin, licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/)
+  - "Eta-2 Actis-class Light Interceptor" (https://skfb.ly/ozHtX) by DrEgguin, licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/)
+  - "Jedi Eta-2 Interceptor" (https://skfb.ly/oJqNC) by Rowen Halpern, licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/)
 - **GT3 Corvette C5.R (`Vulture V5.R`) Mesh:** Free Art License 1.3 (Speed Dreams / `Luuke42/omegasim`)
 - **Documentation:** CC-BY-4.0 · Procedural geometry & audio: CC0
 
