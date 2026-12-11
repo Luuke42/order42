@@ -1242,6 +1242,379 @@ function makeSkyGradientTexture(topHex: string, midHex: string, horizonHex: stri
   return tex;
 }
 
+const SA_GLSL_NOISE = `
+  float saHash2(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+  float saNoise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(saHash2(i), saHash2(i + vec2(1.0, 0.0)), f.x),
+      mix(saHash2(i + vec2(0.0, 1.0)), saHash2(i + vec2(1.0, 1.0)), f.x),
+      f.y
+    );
+  }
+  float saFbm2(vec2 p) {
+    mat2 m = mat2(0.80, 0.60, -0.60, 0.80);
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+      v += a * saNoise2(p);
+      p = m * p * 2.03;
+      a *= 0.5;
+    }
+    return v;
+  }
+`;
+
+function injectSaWorldVaryings(shader: THREE.WebGLProgramParametersWithUniforms): void {
+  shader.vertexShader = shader.vertexShader
+    .replace(
+      '#include <common>',
+      `#include <common>
+      varying vec3 vSaWorldPos;
+      varying vec3 vSaWorldNorm;`,
+    )
+    .replace(
+      '#include <worldpos_vertex>',
+      `#include <worldpos_vertex>
+      vec4 saWp = vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        saWp = instanceMatrix * saWp;
+      #endif
+      saWp = modelMatrix * saWp;
+      vSaWorldPos = saWp.xyz;
+      mat3 saNMat = mat3(modelMatrix);
+      #ifdef USE_INSTANCING
+        saNMat = saNMat * mat3(instanceMatrix);
+      #endif
+      vSaWorldNorm = normalize(saNMat * objectNormal);`,
+    );
+}
+
+/**
+ * Photorealistic 3D triplanar Death Star Imperial hull plating & contact-AO enhancer:
+ * Gives scaled InstancedMesh greebles, trench walls, and towers meter-accurate panel seams on every face
+ * (eliminating stretched/squashed UVs), view-space bevel normals, and realistic contact AO at deck/trench bases.
+ */
+function enhanceDeathStarHullMaterial(mat: THREE.MeshStandardMaterial, keySuffix: string): THREE.MeshStandardMaterial {
+  mat.customProgramCacheKey = () => `ds-triplanar-hull-${keySuffix}`;
+  mat.onBeforeCompile = (shader) => {
+    injectSaWorldVaryings(shader);
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vSaWorldPos;
+        varying vec3 vSaWorldNorm;
+        ${SA_GLSL_NOISE}
+        float dsPanelGrid(vec2 p, out float plateTone) {
+          vec2 cell1 = floor(p / 14.0);
+          vec2 f1 = fract(p / 14.0);
+          float h1 = saHash2(cell1);
+          vec2 cell2 = floor(p / 3.5);
+          vec2 f2 = fract(p / 3.5);
+          float h2 = saHash2(cell2 + vec2(17.3, 9.1));
+          plateTone = (h1 - 0.5) * 0.08 + (h2 - 0.5) * 0.05;
+          float seam1 = min(min(f1.x, 1.0 - f1.x), min(f1.y, 1.0 - f1.y));
+          float seam2 = min(min(f2.x, 1.0 - f2.x), min(f2.y, 1.0 - f2.y));
+          float groove = (1.0 - smoothstep(0.0, 0.018, seam1)) * 0.65
+                       + (1.0 - smoothstep(0.0, 0.032, seam2)) * (h2 > 0.32 ? 0.42 : 0.0);
+          return groove;
+        }`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        {
+          vec3 wp = vSaWorldPos;
+          vec3 aw = abs(vSaWorldNorm);
+          vec2 triUv = (aw.y >= aw.x && aw.y >= aw.z) ? wp.xz : ((aw.x >= aw.z) ? wp.zy : wp.xy);
+          float pTone = 0.0;
+          float groove = dsPanelGrid(triUv, pTone);
+          float weather = (saFbm2(triUv * 0.06) - 0.5) * 0.06;
+
+          // Subtle analytical contact Ambient Occlusion where vertical greebles meet y=0 deck or y=-62 trench floor
+          float vertFace = 1.0 - aw.y;
+          float deckAO = 1.0 - vertFace * (1.0 - smoothstep(0.0, 2.6, abs(wp.y))) * 0.24;
+          float trenchCornerAO = 1.0 - (1.0 - smoothstep(0.0, 4.8, abs(wp.y + 62.0))) * (1.0 - smoothstep(45.0, 52.0, 52.0 - abs(wp.x))) * 0.28;
+
+          diffuseColor.rgb *= (1.0 + pTone + weather - groove * 0.20) * deckAO * trenchCornerAO;
+        }`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        {
+          vec3 aw = abs(vSaWorldNorm);
+          vec2 triUv = (aw.y >= aw.x && aw.y >= aw.z) ? vSaWorldPos.xz : ((aw.x >= aw.z) ? vSaWorldPos.zy : vSaWorldPos.xy);
+          float rVar = saHash2(floor(triUv / 7.0));
+          roughnessFactor = clamp(roughnessFactor + (rVar - 0.5) * 0.14, 0.42, 0.92);
+        }`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          vec3 wp = vSaWorldPos;
+          vec3 aw = abs(vSaWorldNorm);
+          vec2 triUv = (aw.y >= aw.x && aw.y >= aw.z) ? wp.xz : ((aw.x >= aw.z) ? wp.zy : wp.xy);
+          float pt = 0.0;
+          float gr = dsPanelGrid(triUv, pt);
+          float h = -gr * 0.12 + pt * 0.35;
+          vec3 surfPos = -vViewPosition;
+          vec3 vSigmaX = dFdx(surfPos);
+          vec3 vSigmaY = dFdy(surfPos);
+          vec3 R1 = cross(vSigmaY, normal);
+          vec3 R2 = cross(normal, vSigmaX);
+          float fDet = dot(vSigmaX, R1);
+          float dHx = clamp(dFdx(h), -0.22, 0.22);
+          float dHy = clamp(dFdy(h), -0.22, 0.22);
+          vec3 vGrad = sign(fDet) * (dHx * R1 + dHy * R2);
+          normal = normalize(abs(fDet) * normal - vGrad);
+        }`,
+      );
+  };
+  return mat;
+}
+
+/**
+ * Photorealistic Rogue One Scarif coral-atoll terrain shader:
+ * Wet specular shoreline sand, sun-bleached Maldives coral sand with tide/wind ripples,
+ * lush multi-tone jungle canopy relief, and exposed coastal limestone on steep embankments.
+ */
+function enhanceScarifTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  mat.customProgramCacheKey = () => 'scarif-atoll-terrain-v2';
+  mat.onBeforeCompile = (shader) => {
+    injectSaWorldVaryings(shader);
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vSaWorldPos;
+        varying vec3 vSaWorldNorm;
+        ${SA_GLSL_NOISE}`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        {
+          vec3 wp = vSaWorldPos;
+          float h = wp.y;
+          float slope = clamp(1.0 - vSaWorldNorm.y, 0.0, 1.0);
+          float nMacro = saFbm2(wp.xz * 0.025);
+          float nMid   = saFbm2(wp.xz * 0.14 + vec2(4.2, -1.7));
+          float nFine  = saNoise2(wp.xz * 1.6);
+
+          vec3 colReefSand = vec3(0.28, 0.76, 0.72);
+          vec3 colWetSand  = vec3(0.72, 0.62, 0.44);
+          vec3 colDrySand  = vec3(0.96, 0.90, 0.75);
+          vec3 colGrass    = vec3(0.22, 0.44, 0.16);
+          vec3 colJungleA  = vec3(0.08, 0.29, 0.11);
+          vec3 colJungleB  = vec3(0.16, 0.41, 0.15);
+          vec3 colLimestone = vec3(0.62, 0.60, 0.54);
+
+          vec3 c = mix(colReefSand, colWetSand, smoothstep(-0.35, 0.20, h));
+          c = mix(c, colDrySand * (0.94 + 0.10 * nMid), smoothstep(0.35, 1.45, h));
+          float vegMask = smoothstep(3.2 + nMacro * 1.5, 5.2 + nMacro * 1.5, h);
+          float dapple = saFbm2(wp.xz * 0.36);
+          vec3 vegCol = mix(colGrass, mix(colJungleA, colJungleB, nMid), smoothstep(4.0, 8.5, h));
+          vegCol *= (0.72 + 0.48 * dapple) * (0.90 + 0.20 * nFine);
+          c = mix(c, vegCol, vegMask);
+
+          // Exposed weathered coral limestone on steeper island bluffs
+          float rockMask = smoothstep(0.26, 0.52, slope) * smoothstep(1.5, 5.0, h);
+          c = mix(c, colLimestone * (0.85 + 0.25 * nMid), rockMask);
+
+          diffuseColor.rgb = c;
+        }`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        {
+          float h = vSaWorldPos.y;
+          float wetBand = (1.0 - smoothstep(0.15, 1.35, h)) * smoothstep(-0.4, 0.05, h);
+          float spark = saNoise2(vSaWorldPos.xz * 8.0);
+          roughnessFactor = mix(0.84 - smoothstep(0.85, 0.99, spark) * 0.22, 0.16, wetBand);
+        }`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          vec3 wp = vSaWorldPos;
+          float veg = smoothstep(3.8, 6.0, wp.y);
+          float sandRip = sin(dot(wp.xz, vec2(0.75, 0.66)) * 2.6 + saNoise2(wp.xz * 0.15) * 3.5) * 0.025;
+          float canopyBump = (saFbm2(wp.xz * 0.38) - 0.5) * 0.26;
+          float hRel = mix(sandRip, canopyBump, veg);
+          vec3 surfPos = -vViewPosition;
+          vec3 vSigmaX = dFdx(surfPos);
+          vec3 vSigmaY = dFdy(surfPos);
+          vec3 R1 = cross(vSigmaY, normal);
+          vec3 R2 = cross(normal, vSigmaX);
+          float fDet = dot(vSigmaX, R1);
+          float dHx = clamp(dFdx(hRel), -0.26, 0.26);
+          float dHy = clamp(dFdy(hRel), -0.26, 0.26);
+          vec3 vGrad = sign(fDet) * (dHx * R1 + dHy * R2);
+          normal = normalize(abs(fDet) * normal - vGrad);
+        }`,
+      );
+  };
+  return mat;
+}
+
+/**
+ * Photorealistic Battlefront 2015 Hoth glacier & alpine cliff shader:
+ * Wind-scoured sastrugi snow-drift normal ripples, glacial blue subsurface troughs,
+ * triplanar stratified dark alpine granite on steep valley cliffs, and sparkling ice micro-crystals.
+ */
+function enhanceHothTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  mat.customProgramCacheKey = () => 'hoth-glacier-terrain-v2';
+  mat.onBeforeCompile = (shader) => {
+    injectSaWorldVaryings(shader);
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vSaWorldPos;
+        varying vec3 vSaWorldNorm;
+        ${SA_GLSL_NOISE}`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        {
+          vec3 wp = vSaWorldPos;
+          float slope = clamp(1.0 - vSaWorldNorm.y, 0.0, 1.0);
+          float driftA = saFbm2(wp.xz * 0.018);
+          float driftB = saFbm2(wp.xz * 0.065 + vec2(driftA * 2.6, -driftA * 2.1));
+          float microSnow = saNoise2(wp.xz * 0.45);
+
+          vec3 pureSnow = vec3(0.96, 0.985, 1.0);
+          vec3 glacialIce = vec3(0.71, 0.85, 0.95);
+          vec3 graniteDark = vec3(0.27, 0.31, 0.37);
+          vec3 graniteMid  = vec3(0.45, 0.50, 0.57);
+
+          vec3 snowCol = mix(glacialIce, pureSnow, smoothstep(0.22, 0.76, driftB * 0.72 + driftA * 0.28));
+          snowCol *= (0.97 + 0.06 * microSnow);
+          float strata = saFbm2(vec2((wp.x + wp.z) * 0.045, wp.y * 0.085));
+          vec3 rockCol = mix(graniteDark, graniteMid, strata);
+          rockCol = mix(rockCol, pureSnow * 0.92, smoothstep(0.60, 0.88, strata) * (1.0 - slope * 0.55));
+
+          float rockMask = smoothstep(0.24, 0.50, slope);
+          diffuseColor.rgb = mix(snowCol, rockCol, rockMask);
+        }`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        {
+          float glint = saNoise2(vSaWorldPos.xz * 9.5);
+          roughnessFactor = clamp(roughnessFactor - smoothstep(0.86, 0.995, glint) * 0.42, 0.20, 0.92);
+        }`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          vec3 wp = vSaWorldPos;
+          float slope = clamp(1.0 - vSaWorldNorm.y, 0.0, 1.0);
+          float driftA = saFbm2(wp.xz * 0.020);
+          float snowH = (saFbm2(wp.xz * 0.075 + vec2(driftA * 2.4, -driftA * 1.9)) - 0.5) * 0.14
+                      + (saNoise2(wp.xz * 0.85) - 0.5) * 0.025;
+          float rockH = (saFbm2(vec2((wp.x - wp.z) * 0.09, wp.y * 0.11)) - 0.5) * 0.30;
+          float hRel = mix(snowH, rockH, smoothstep(0.24, 0.50, slope));
+          vec3 surfPos = -vViewPosition;
+          vec3 vSigmaX = dFdx(surfPos);
+          vec3 vSigmaY = dFdy(surfPos);
+          vec3 R1 = cross(vSigmaY, normal);
+          vec3 R2 = cross(normal, vSigmaX);
+          float fDet = dot(vSigmaX, R1);
+          float dHx = clamp(dFdx(hRel), -0.28, 0.28);
+          float dHy = clamp(dFdy(hRel), -0.28, 0.28);
+          vec3 vGrad = sign(fDet) * (dHx * R1 + dHy * R2);
+          normal = normalize(abs(fDet) * normal - vGrad);
+        }`,
+      );
+  };
+  return mat;
+}
+
+/**
+ * Builds curved ringed coconut palm trunk & 9-frond arching 3D pinnate palm crown geometries
+ * merged into two single BufferGeometries for 2-draw-call InstancedMesh rendering on Scarif.
+ */
+function buildRealisticPalmGeometries(): { trunkGeo: THREE.BufferGeometry; crownGeo: THREE.BufferGeometry } {
+  // 1. Gracefully curved, tapering coconut palm trunk (height 12.2 m, sweeping lean +X)
+  const trunkSegs = 8;
+  const trunkGeo = new THREE.CylinderGeometry(0.26, 0.62, 12.2, 7, trunkSegs);
+  trunkGeo.translate(0, 6.1, 0);
+  const tp = trunkGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < tp.count; i++) {
+    const y = tp.getY(i);
+    const t = clamp(y / 12.2, 0, 1);
+    const curveX = t * t * 1.45;
+    const ring = 1 + Math.sin(y * 5.5) * 0.05;
+    tp.setX(i, tp.getX(i) * ring + curveX);
+    tp.setZ(i, tp.getZ(i) * ring);
+  }
+  trunkGeo.computeVertexNormals();
+
+  // 2. 9 Arching 3D V-folded Pinnate Palm Fronds radiating from top of curved trunk (1.45, 12.1, 0)
+  const frondCount = 9;
+  const segsAlong = 7;
+  const posList: number[] = [];
+  const idxList: number[] = [];
+  let vBase = 0;
+
+  for (let f = 0; f < frondCount; f++) {
+    const tier = f < 5 ? 0 : 1;
+    const azim = (f / (tier === 0 ? 5 : 4)) * Math.PI * 2 + tier * 0.42;
+    const len = tier === 0 ? 5.6 : 4.4;
+    const rise = tier === 0 ? 0.34 : 0.68;
+    const droop = tier === 0 ? 2.45 : 1.55;
+    const cosA = Math.cos(azim);
+    const sinA = Math.sin(azim);
+    const px = -sinA;
+    const pz = cosA;
+
+    for (let s = 0; s <= segsAlong; s++) {
+      const u = s / segsAlong;
+      const r = u * len;
+      const y = 12.1 + u * len * rise - u * u * droop;
+      const cx = 1.45 + cosA * r;
+      const cz = sinA * r;
+      // Tapered pinnate frond width (widest in middle, pointed tip) with V-fold droop
+      const halfW = Math.sin(Math.pow(u, 0.65) * Math.PI) * (tier === 0 ? 0.92 : 0.74) + 0.04;
+      const vDrop = halfW * 0.34;
+
+      // Left leaflet edge, center rachis spine, right leaflet edge
+      posList.push(cx - px * halfW, y - vDrop, cz - pz * halfW);
+      posList.push(cx, y + 0.05, cz);
+      posList.push(cx + px * halfW, y - vDrop, cz + pz * halfW);
+    }
+
+    for (let s = 0; s < segsAlong; s++) {
+      const r0 = vBase + s * 3;
+      const r1 = r0 + 3;
+      idxList.push(r0, r0 + 1, r1, r0 + 1, r1 + 1, r1);
+      idxList.push(r0 + 1, r0 + 2, r1 + 1, r0 + 2, r1 + 2, r1 + 1);
+    }
+    vBase += (segsAlong + 1) * 3;
+  }
+
+  const crownGeo = new THREE.BufferGeometry();
+  crownGeo.setAttribute('position', new THREE.Float32BufferAttribute(posList, 3));
+  crownGeo.setIndex(idxList);
+  crownGeo.computeVertexNormals();
+  return { trunkGeo, crownGeo };
+}
+
 // ============================================================================
 // Internal Combat Entities (AI Fighters, Objectives, Visual Bolts, Colliders)
 // ============================================================================
@@ -1468,7 +1841,7 @@ export class StarshipAssaultMode {
   private scarifRadarDish: THREE.Object3D | null = null;
   private scarifShieldGateRing: THREE.Mesh | null = null;
   private scarifSkyDome: THREE.Mesh | null = null;
-  private scarifSkyMat: THREE.MeshBasicMaterial | null = null;
+  private scarifSkyOpacityUniform: { value: number } | null = null;
   private scarifSpaceStars: THREE.Points | null = null;
   private scarifSpaceStarsMat: THREE.PointsMaterial | null = null;
   private scarifClouds: THREE.Group | null = null;
@@ -1550,7 +1923,8 @@ export class StarshipAssaultMode {
   private savedShadowFar = 600;
   private savedShadowBias = -0.0005;
   private savedShadowNormalBias = 0.045;
-  private deathStarShadowApplied = false;
+  private deathStarShadowMode: 'none' | 'death_star' | 'hoth' | 'scarif' = 'none';
+  private kaminoCloudLightningUniform: { value: number } | null = null;
   private savedSceneBeforeRender: THREE.Scene['onBeforeRender'] | null = null;
   private savedIslandHidden: THREE.Object3D[] = [];
   private ownedFallbackShips: Partial<Record<ShipVariant, Ship>> = {};
@@ -1797,7 +2171,7 @@ export class StarshipAssaultMode {
       this.game.scene.fog = this.savedFog;
     }
     if (this.game.world?.sun) {
-      this.syncDeathStarShadowFrustum(false);
+      this.syncAssaultShadowFrustum('none');
       this.game.world.sun.color.copy(this.savedSunColor);
       this.game.world.sun.intensity = this.savedSunIntensity;
     }
@@ -2870,23 +3244,22 @@ export class StarshipAssaultMode {
   // Atmosphere Configuration per Map (called via scene.onBeforeRender too!)
   // ==========================================================================
 
-  private syncDeathStarShadowFrustum(enable: boolean): void {
+  private syncAssaultShadowFrustum(mode: 'none' | 'death_star' | 'hoth' | 'scarif'): void {
     const sun = this.game.world?.sun;
-    if (!sun) return;
-    if (enable && !this.deathStarShadowApplied) {
-      const sc = sun.shadow.camera;
-      sc.left = -480;
-      sc.right = 480;
-      sc.top = 480;
-      sc.bottom = -480;
-      sc.near = 20;
-      sc.far = 1600;
+    if (!sun || this.deathStarShadowMode === mode) return;
+    const sc = sun.shadow.camera;
+    if (mode !== 'none') {
+      const ext = mode === 'hoth' ? 440 : 480;
+      sc.left = -ext;
+      sc.right = ext;
+      sc.top = ext;
+      sc.bottom = -ext;
+      sc.near = 18;
+      sc.far = 1650;
       sun.shadow.bias = -0.0005;
-      sun.shadow.normalBias = 0.28;
+      sun.shadow.normalBias = 0.26;
       sc.updateProjectionMatrix();
-      this.deathStarShadowApplied = true;
-    } else if (!enable && this.deathStarShadowApplied) {
-      const sc = sun.shadow.camera;
+    } else {
       sc.left = -this.savedShadowExtent;
       sc.right = this.savedShadowExtent;
       sc.top = this.savedShadowExtent;
@@ -2896,8 +3269,8 @@ export class StarshipAssaultMode {
       sun.shadow.bias = this.savedShadowBias;
       sun.shadow.normalBias = this.savedShadowNormalBias;
       sc.updateProjectionMatrix();
-      this.deathStarShadowApplied = false;
     }
+    this.deathStarShadowMode = mode;
   }
 
   private applyMapAtmosphere(): void {
@@ -2931,21 +3304,25 @@ export class StarshipAssaultMode {
         break;
       }
       case 'hoth': {
-        if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0xbad6eb);
-        else scene.background.setHex(0xbad6eb);
-        if (!(scene.fog instanceof THREE.FogExp2)) scene.fog = new THREE.FogExp2(0xc2dcee, 0.00052);
+        if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0xc4ddf0);
+        else scene.background.setHex(0xc4ddf0);
+        if (!(scene.fog instanceof THREE.FogExp2)) scene.fog = new THREE.FogExp2(0xcde3f3, 0.00042);
         else {
-          scene.fog.color.setHex(0xc2dcee);
-          scene.fog.density = 0.00052;
+          scene.fog.color.setHex(0xcde3f3);
+          scene.fog.density = 0.00042;
         }
         if (world?.sun) {
-          world.sun.color.setHex(0xf2f7ff);
-          world.sun.intensity = 1.95;
+          world.sun.color.setHex(0xf8fbff);
+          world.sun.intensity = 2.45;
+          this.syncAssaultShadowFrustum('hoth');
+          const tp = world.sun.target.position;
+          world.sun.position.set(tp.x + 360, tp.y + 420, tp.z + 290);
+          world.sun.updateMatrixWorld();
         }
         if (world?.hemi) {
-          world.hemi.color.setHex(0xc8e2f8);
+          world.hemi.color.setHex(0xc4dff8);
           world.hemi.groundColor.setHex(0x6e8aa6);
-          world.hemi.intensity = 1.22;
+          world.hemi.intensity = 1.05;
         }
         break;
       }
@@ -2960,10 +3337,10 @@ export class StarshipAssaultMode {
         if (!(scene.background instanceof THREE.Color)) scene.background = _cA.clone();
         else scene.background.copy(_cA);
 
-        _cA.setHex(0x7cd4f6).lerp(_cB.setHex(0x081736), smoothstep(0.0, 0.55, sf));
+        _cA.setHex(0x88daf8).lerp(_cB.setHex(0x081736), smoothstep(0.0, 0.55, sf));
         _cA.lerp(_cB.setHex(0x010205), smoothstep(0.48, 1.0, sf));
-        const fogNear = lerp(560, 2800, sf);
-        const fogFar = lerp(2850, 12800, sf);
+        const fogNear = lerp(1250, 2900, sf);
+        const fogFar = lerp(4800, 13200, sf);
         if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(_cA.getHex(), fogNear, fogFar);
         else {
           scene.fog.color.copy(_cA);
@@ -2971,18 +3348,22 @@ export class StarshipAssaultMode {
           scene.fog.far = fogFar;
         }
         if (world?.sun) {
-          world.sun.color.setHex(0xfff0cc).lerp(_cB.setHex(0xfff6e8), sf);
-          world.sun.intensity = lerp(2.35, 2.75, sf);
+          world.sun.color.setHex(0xfff4d8).lerp(_cB.setHex(0xfff8ec), sf);
+          world.sun.intensity = lerp(2.75, 2.95, sf);
+          this.syncAssaultShadowFrustum('scarif');
+          const tp = world.sun.target.position;
+          world.sun.position.set(tp.x + 360, tp.y + 415, tp.z - 380);
+          world.sun.updateMatrixWorld();
         }
         if (world?.hemi) {
           world.hemi.color.setHex(0xa8e4ff).lerp(_cB.setHex(0x8ab8ff), sf);
-          world.hemi.groundColor.setHex(0x288c88).lerp(_cB.setHex(0x1b3c58), sf);
-          world.hemi.intensity = lerp(1.38, 1.02, sf);
+          world.hemi.groundColor.setHex(0x2c948e).lerp(_cB.setHex(0x1b3c58), sf);
+          world.hemi.intensity = lerp(1.22, 0.98, sf);
         }
-        if (camPos && this.scarifSkyDome && this.scarifSkyMat) {
+        if (camPos && this.scarifSkyDome && this.scarifSkyOpacityUniform) {
           this.scarifSkyDome.position.set(camPos.x, 0, camPos.z);
-          this.scarifSkyMat.opacity = Math.max(0, 1 - sf * 1.18);
-          this.scarifSkyDome.visible = this.scarifSkyMat.opacity > 0.01;
+          this.scarifSkyOpacityUniform.value = Math.max(0, 1 - sf * 1.18);
+          this.scarifSkyDome.visible = this.scarifSkyOpacityUniform.value > 0.01;
         }
         if (camPos && this.scarifSpaceStars && this.scarifSpaceStarsMat) {
           this.scarifSpaceStars.position.copy(camPos);
@@ -2993,6 +3374,9 @@ export class StarshipAssaultMode {
       }
       case 'kamino': {
         const flash = clamp(this.kaminoLightningFlash, 0, 1);
+        if (this.kaminoCloudLightningUniform) {
+          this.kaminoCloudLightningUniform.value = flash;
+        }
         _cA.setHex(0x111c2b).lerp(_cB.setHex(0x88ccf4), flash * 0.72);
         if (!(scene.background instanceof THREE.Color)) scene.background = _cA.clone();
         else scene.background.copy(_cA);
@@ -3029,7 +3413,7 @@ export class StarshipAssaultMode {
           // casting sharp raking shadows across half the trench floor while lighting the top light-grey hull
           world.sun.color.setHex(0xfafcff);
           world.sun.intensity = 3.65;
-          this.syncDeathStarShadowFrustum(true);
+          this.syncAssaultShadowFrustum('death_star');
           const tp = world.sun.target.position;
           world.sun.position.set(tp.x - 440, tp.y + 470, tp.z - 280);
           world.sun.updateMatrixWorld();
@@ -3042,8 +3426,8 @@ export class StarshipAssaultMode {
         break;
       }
     }
-    if (this.mapId !== 'death_star') {
-      this.syncDeathStarShadowFrustum(false);
+    if (this.mapId !== 'death_star' && this.mapId !== 'hoth' && this.mapId !== 'scarif') {
+      this.syncAssaultShadowFrustum('none');
     }
     if (this.game.hyperspace?.isInTunnel() && world?.hemi) {
       world.hemi.color.setHex(0x8ae0ff);
@@ -3367,6 +3751,43 @@ export class StarshipAssaultMode {
     planetBackdrop.lookAt(0, 0, 0);
     planetBackdrop.renderOrder = -10;
     skyboxGroup.add(planetBackdrop);
+
+    // Physical Rayleigh atmospheric limb-scatter arc & warm ecumenopolis night-glow rim along Coruscant's curvature
+    const limbGlowRing = new THREE.Mesh(
+      new THREE.RingGeometry(2560, 2940, 64),
+      new THREE.ShaderMaterial({
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+        side: THREE.DoubleSide,
+        vertexShader: `
+          varying vec2 vPos;
+          void main() {
+            vPos = position.xy;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          varying vec2 vPos;
+          void main() {
+            float r = length(vPos);
+            float t = clamp((r - 2560.0) / 380.0, 0.0, 1.0);
+            float bell = sin(t * 3.14159265);
+            vec2 dir = normalize(vPos + vec2(1e-4));
+            float sunSide = clamp(dot(dir, normalize(vec2(0.68, 0.73))) * 0.5 + 0.5, 0.0, 1.0);
+            vec3 dayLimb = vec3(0.28, 0.72, 1.0);
+            vec3 nightCity = vec3(1.0, 0.62, 0.22);
+            vec3 col = mix(nightCity * 0.42, dayLimb, smoothstep(0.18, 0.78, sunSide));
+            gl_FragColor = vec4(col, pow(bell, 1.6) * (0.18 + 0.44 * sunSide));
+          }
+        `,
+      }),
+    );
+    limbGlowRing.position.set(260, -2900, -4290);
+    limbGlowRing.lookAt(0, 0, 0);
+    limbGlowRing.renderOrder = -9;
+    skyboxGroup.add(limbGlowRing);
 
     // Warm distant golden Coruscant Prime sun flare in the upper-right sky
     const sunCorona = new THREE.Sprite(
@@ -4442,8 +4863,70 @@ export class StarshipAssaultMode {
     this.mapGroups.hoth = g;
     this.group.add(g);
 
-    // 1. Sculpted Vertex-Colored Polar Snow Terrain (2400x2400, 72x72)
-    const geo = new THREE.PlaneGeometry(2400, 2400, 72, 72);
+    // 0. Photorealistic Hoth Sub-Zero Polar Sky Dome + 22-deg Ice-Crystal Solar Parhelion Halo + Alpine Horizon
+    const hothSunDir = new THREE.Vector3(360, 420, 290).normalize();
+    const hothSkyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(4800, 40, 24),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        uniforms: { uSunDir: { value: hothSunDir } },
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uSunDir;
+          varying vec3 vDir;
+          ${SA_GLSL_NOISE}
+          void main() {
+            vec3 d = normalize(vDir);
+            float y = d.y;
+            vec3 zenith = vec3(0.24, 0.48, 0.78);
+            vec3 midSky = vec3(0.62, 0.80, 0.94);
+            vec3 horiz  = vec3(0.84, 0.92, 0.98);
+
+            vec3 col = y < 0.0
+              ? mix(horiz, vec3(0.76, 0.86, 0.94), clamp(-y * 4.0, 0.0, 1.0))
+              : mix(mix(zenith, midSky, smoothstep(0.08, 0.65, 1.0 - y)), horiz, pow(1.0 - clamp(y, 0.0, 1.0), 3.2));
+
+            // High polar wind-blown ice-crystal cloud streaks
+            if (y > 0.03) {
+              vec2 uv = d.xz / (y + 0.18);
+              float wisp = saFbm2(uv * 0.85 + vec2(2.1, -1.3));
+              col = mix(col, vec3(0.97, 0.99, 1.0), smoothstep(0.48, 0.86, wisp) * smoothstep(0.03, 0.22, y) * 0.34);
+            }
+
+            // Distant snow-capped Hoth mountain range silhouette along the horizon
+            float az = atan(d.z, d.x);
+            float mtnH = 0.028 + saFbm2(vec2(az * 3.2, 1.7)) * 0.065 + saNoise2(vec2(az * 11.0, 4.2)) * 0.018;
+            if (y > -0.02 && y < mtnH) {
+              float ridgeShade = saNoise2(vec2(az * 16.0, y * 28.0));
+              vec3 mtnCol = mix(vec3(0.56, 0.68, 0.80), vec3(0.92, 0.96, 1.0), smoothstep(0.35, 0.75, ridgeShade + y * 5.0));
+              col = mix(mtnCol, horiz, 0.45);
+            }
+
+            // Crisp polar solar disc, Mie scatter & subtle 22-degree ice-crystal parhelion halo
+            float mu = max(dot(d, uSunDir), 0.0);
+            float ang = acos(clamp(mu, -1.0, 1.0));
+            float halo22 = exp(-pow((ang - 0.38) / 0.035, 2.0)) * 0.14;
+            col += vec3(0.96, 0.98, 1.0) * (pow(mu, 8.0) * 0.26 + pow(mu, 90.0) * 0.85 + halo22);
+
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
+    );
+    hothSkyDome.renderOrder = -12;
+    g.add(hothSkyDome);
+
+    // 1. Sculpted Polar Snow & Stratified Granite Terrain (2400x2400, 144x144)
+    const hothSegs = this.game.input.isMobile ? 88 : 144;
+    const geo = new THREE.PlaneGeometry(2400, 2400, hothSegs, hothSegs);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
@@ -4457,7 +4940,6 @@ export class StarshipAssaultMode {
       const h = hothHeightAt(vx, vz);
       pos.setY(i, h);
 
-      // Finite-difference slope for granite cliff exposure
       const hx = hothHeightAt(vx + 8, vz);
       const hz = hothHeightAt(vx, vz + 8);
       const slope = Math.hypot(hx - h, hz - h) / 8;
@@ -4478,14 +4960,16 @@ export class StarshipAssaultMode {
 
     const snowNormal = getHothSnowNormalTexture();
     const hullNormal = getImperialHullNormalTexture();
-    const terrainMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.80,
-      metalness: 0.02,
-      normalMap: snowNormal,
-      normalScale: new THREE.Vector2(0.24, 0.24),
-      envMapIntensity: 0.55,
-    });
+    const terrainMat = enhanceHothTerrainMaterial(
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.76,
+        metalness: 0.02,
+        normalMap: snowNormal,
+        normalScale: new THREE.Vector2(0.28, 0.28),
+        envMapIntensity: 0.62,
+      }),
+    );
     const terrainMesh = new THREE.Mesh(geo, terrainMat);
     terrainMesh.receiveShadow = true;
     g.add(terrainMesh);
@@ -4789,6 +5273,19 @@ export class StarshipAssaultMode {
       }),
     );
     sLines.frustumCulled = false;
+    // Enable crisp real-time directional snow shadows on AT-AT walkers, Echo Base hangar, Ion Cannon & generators
+    const castHoth = !this.game.input.isMobile;
+    g.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh && obj !== terrainMesh && obj !== hothSkyDome) {
+        const m = obj as THREE.Mesh;
+        const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+        if (mat && !(mat as THREE.MeshBasicMaterial).isMeshBasicMaterial) {
+          m.castShadow = castHoth;
+          m.receiveShadow = true;
+        }
+      }
+    });
+
     this.hothSnowOffsets = sOff;
     this.hothSnowGeo = sGeo;
     this.hothSnowLines = sLines;
@@ -5416,17 +5913,57 @@ export class StarshipAssaultMode {
 
     const rnd = mulberry32(201616);
 
-    // 1. Radiant Tropical Sky Dome (fades seamlessly to deep orbital space above y = 260..680 m!) + Starfield
-    const skyTex = makeSkyGradientTexture('#1a7de0', '#58b8f5', '#a6ebff', '#32b8c8');
-    this.scarifSkyMat = new THREE.MeshBasicMaterial({
-      map: skyTex,
+    // 1. Physical Rayleigh + Mie Tropical Sky Shader Dome (fades seamlessly to deep orbital space above y = 260..680 m)
+    const scarifSunVec = new THREE.Vector3(0.54, 0.62, -0.57).normalize();
+    const scarifSkyOpacity = { value: 1.0 };
+    this.scarifSkyOpacityUniform = scarifSkyOpacity;
+    const scarifSkyShader = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       transparent: true,
-      opacity: 1,
       depthWrite: false,
       fog: false,
+      uniforms: {
+        uSunDir: { value: scarifSunVec },
+        uOpacity: scarifSkyOpacity,
+      },
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uSunDir;
+        uniform float uOpacity;
+        varying vec3 vDir;
+        ${SA_GLSL_NOISE}
+        void main() {
+          vec3 d = normalize(vDir);
+          float y = d.y;
+          vec3 zenith  = vec3(0.08, 0.42, 0.84);
+          vec3 midSky  = vec3(0.36, 0.74, 0.96);
+          vec3 horizon = vec3(0.80, 0.95, 1.00);
+          vec3 seaMist = vec3(0.22, 0.76, 0.80);
+
+          vec3 col = y < 0.0
+            ? mix(horizon, seaMist, clamp(-y * 4.0, 0.0, 1.0))
+            : mix(mix(zenith, midSky, smoothstep(0.06, 0.64, 1.0 - y)), horizon, pow(1.0 - clamp(y, 0.0, 1.0), 3.6));
+
+          // Soft trade-wind tropical cirrus bands
+          if (y > 0.04) {
+            vec2 uv = d.xz / (y + 0.16);
+            float wisp = saFbm2(uv * 0.7 + vec2(1.9, -2.4));
+            col = mix(col, vec3(1.0, 0.99, 0.96), smoothstep(0.52, 0.88, wisp) * smoothstep(0.04, 0.25, y) * 0.30);
+          }
+
+          float mu = max(dot(d, uSunDir), 0.0);
+          col += vec3(1.0, 0.95, 0.80) * (pow(mu, 7.0) * 0.26 + pow(mu, 72.0) * 0.78);
+          gl_FragColor = vec4(col, uOpacity);
+        }
+      `,
     });
-    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(3600, 24, 16), this.scarifSkyMat);
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(3800, 36, 22), scarifSkyShader);
     skyDome.renderOrder = -9;
     this.scarifSkyDome = skyDome;
     g.add(skyDome);
@@ -5465,18 +6002,45 @@ export class StarshipAssaultMode {
     this.scarifSpaceStars.renderOrder = -11;
     g.add(this.scarifSpaceStars);
 
+    // Self-shadowed volumetric sunlit tropical cumulus clouds (bright cream tops + cool blue-grey shaded bases)
     const cloudGroup = new THREE.Group();
-    const cloudMat = new THREE.MeshBasicMaterial({ color: 0xf7fbff, transparent: true, opacity: 0.92, fog: false });
-    const puffGeo = new THREE.SphereGeometry(1, 10, 8);
-    for (let i = 0; i < 18; i++) {
+    const cloudMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: { uSunDir: { value: scarifSunVec } },
+      vertexShader: `
+        varying vec3 vNormalW;
+        varying float vLocalY;
+        void main() {
+          vNormalW = normalize(mat3(modelMatrix) * normal);
+          vLocalY = position.y;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uSunDir;
+        varying vec3 vNormalW;
+        varying float vLocalY;
+        void main() {
+          float sunLit = clamp(dot(normalize(vNormalW), normalize(uSunDir)) * 0.5 + 0.5, 0.0, 1.0);
+          float topMask = smoothstep(-0.65, 0.75, vLocalY);
+          vec3 shadowBase = vec3(0.62, 0.75, 0.87);
+          vec3 sunlitTop  = vec3(1.00, 0.99, 0.96);
+          vec3 col = mix(shadowBase, sunlitTop, clamp(topMask * 0.62 + sunLit * 0.52, 0.0, 1.0));
+          gl_FragColor = vec4(col, 0.90);
+        }
+      `,
+    });
+    const puffGeo = new THREE.SphereGeometry(1, 14, 10);
+    for (let i = 0; i < 22; i++) {
       const cg = new THREE.Group();
-      const ang = (i / 18) * Math.PI * 2 + rnd() * 0.25;
-      const dist = 420 + rnd() * 980;
-      cg.position.set(Math.cos(ang) * dist, 290 + rnd() * 140, Math.sin(ang) * dist);
-      for (let k = 0; k < 4; k++) {
+      const ang = (i / 22) * Math.PI * 2 + rnd() * 0.25;
+      const dist = 460 + rnd() * 1060;
+      cg.position.set(Math.cos(ang) * dist, 295 + rnd() * 145, Math.sin(ang) * dist);
+      for (let k = 0; k < 5; k++) {
         const p = new THREE.Mesh(puffGeo, cloudMat);
-        p.position.set((k - 1.5) * 26, (k % 2) * 8, (rnd() - 0.5) * 18);
-        p.scale.set(28 + rnd() * 20, 14 + rnd() * 10, 22 + rnd() * 14);
+        p.position.set((k - 2) * 24, (k === 2 ? 12 : (k % 2) * 7), (rnd() - 0.5) * 20);
+        p.scale.set(30 + rnd() * 22, 14 + rnd() * 11, 24 + rnd() * 15);
         cg.add(p);
       }
       cloudGroup.add(cg);
@@ -5593,7 +6157,11 @@ export class StarshipAssaultMode {
 
           vec3 waterCol = mix(colDeep, colMid, midReef);
           waterCol = mix(waterCol, colAqua, shallow * 0.92);
-          waterCol += vec3(0.05, 0.16, 0.15) * shallow * noiseBreak;
+          // Submerged coral-head patch mottling & animated sunlit shallow-water caustics
+          float coralPatch = vnoise(xz * 0.085) * vnoise(xz * 0.21 + vec2(3.1, -1.7));
+          waterCol = mix(waterCol, vec3(0.04, 0.36, 0.40), shallow * smoothstep(0.18, 0.52, coralPatch) * 0.48);
+          float causticA = sin(xz.x * 0.65 + uTime * 2.1 + noiseBreak * 5.0) * cos(xz.y * 0.62 - uTime * 1.8 + noiseBreak * 4.5);
+          waterCol += vec3(0.14, 0.28, 0.26) * shallow * smoothstep(0.35, 0.92, causticA) * 0.55;
 
           float ndl = max(dot(N, L), 0.0);
           waterCol *= (0.68 + 0.34 * ndl);
@@ -5616,10 +6184,10 @@ export class StarshipAssaultMode {
           float sheen = pow(ndh, 32.0) * 0.14;
           col += vec3(1.0, 0.95, 0.82) * (sparkle + sheen) * (1.0 - foamMask * 0.65);
 
-          // Smooth atmospheric horizon fog fade (blends from tropical sky mist -> orbital planetary limb in space)
+          // Smooth atmospheric horizon fog fade (blends from clear tropical sky mist -> orbital planetary limb in space)
           float orbitFade = smoothstep(260.0, 660.0, uCameraPos.y);
-          float fogFactor = smoothstep(mix(560.0, 1800.0, orbitFade), mix(2750.0, 5200.0, orbitFade), vDist);
-          vec3 fogCol = mix(vec3(0.486, 0.831, 0.965), vec3(0.035, 0.22, 0.42), orbitFade);
+          float fogFactor = smoothstep(mix(1250.0, 2100.0, orbitFade), mix(4600.0, 5600.0, orbitFade), vDist);
+          vec3 fogCol = mix(vec3(0.53, 0.85, 0.97), vec3(0.035, 0.22, 0.42), orbitFade);
           col = mix(col, fogCol, fogFactor * (1.0 - orbitFade * 0.45));
 
           // Smooth circular planetary horizon & cyan atmospheric limb glow when viewed from Scarif High Orbit
@@ -5638,70 +6206,66 @@ export class StarshipAssaultMode {
     lagoon.position.y = 0;
     g.add(lagoon);
 
-    // 3. 6 Coral Atoll Islands (Golden Beaches & Lush Jungle Interiors) -- PBR Terrain
-    const atollGeo = new THREE.PlaneGeometry(2000, 2000, 76, 76);
+    // 3. 6 Coral Atoll Islands (Wet Specular Shoreline, Maldives Coral Sand & Lush Jungle Interiors)
+    const scarifSegs = this.game.input.isMobile ? 96 : 168;
+    const atollGeo = new THREE.PlaneGeometry(2000, 2000, scarifSegs, scarifSegs);
     atollGeo.rotateX(-Math.PI / 2);
     const ap = atollGeo.attributes.position;
-    const aCol = new Float32Array(ap.count * 3);
-    const cReef = new THREE.Color(0x46ddd2);
-    const cSand = new THREE.Color(0xf4e0a4);
-    const cJungle = new THREE.Color(0x2a8840);
-    const cDeepJungle = new THREE.Color(0x1b642e);
-
     for (let i = 0; i < ap.count; i++) {
-      const vx = ap.getX(i);
-      const vz = ap.getZ(i);
-      const h = scarifHeightAt(vx, vz);
-      ap.setY(i, h);
-
-      if (h < 0.2) {
-        _cA.copy(cReef);
-      } else if (h < 4.5) {
-        _cA.copy(cSand);
-      } else if (h < 14) {
-        _cA.copy(cJungle);
-      } else {
-        _cA.copy(cDeepJungle);
-      }
-      aCol[i * 3] = _cA.r;
-      aCol[i * 3 + 1] = _cA.g;
-      aCol[i * 3 + 2] = _cA.b;
+      ap.setY(i, scarifHeightAt(ap.getX(i), ap.getZ(i)));
     }
-    atollGeo.setAttribute('color', new THREE.BufferAttribute(aCol, 3));
     atollGeo.computeVertexNormals();
-    const atollMesh = new THREE.Mesh(
-      atollGeo,
+    const atollMat = enhanceScarifTerrainMaterial(
       new THREE.MeshStandardMaterial({
-        vertexColors: true,
+        color: 0xffffff,
         roughness: 0.78,
-        metalness: 0.04,
+        metalness: 0.03,
         envMapIntensity: 0.95,
       }),
     );
+    const atollMesh = new THREE.Mesh(atollGeo, atollMat);
     atollMesh.receiveShadow = true;
     g.add(atollMesh);
 
-    // 4. Instanced Swaying Palm Trees across all 6 Coral Atolls
+    // 4. Curved Ringed Coconut Palms with 9 Arching 3D Pinnate Fronds + Lush Jungle Canopy Clusters
+    const castScarif = !this.game.input.isMobile;
     const palmSpots: { x: number; y: number; z: number; scale: number; yaw: number; tilt: number }[] = [];
+    const bushSpots: { x: number; y: number; z: number; sx: number; sy: number; sz: number; yaw: number }[] = [];
     for (let i = 0; i < SCARIF_ATOLLS.length; i++) {
       const a = SCARIF_ATOLLS[i];
-      const count = i === 0 ? 22 : 28;
+      const count = i === 0 ? 34 : 38;
       for (let k = 0; k < count; k++) {
         const ang = rnd() * Math.PI * 2;
-        const minR = i === 0 ? 78 : 14;
-        const rad = minR + rnd() * (a.r * 0.72 - minR * 0.5);
+        const minR = i === 0 ? 74 : 10;
+        const rad = minR + rnd() * (a.r * 0.76 - minR * 0.45);
         const px = a.x + Math.cos(ang) * rad;
         const pz = a.z + Math.sin(ang) * rad;
         const py = scarifHeightAt(px, pz);
-        if (py > 1.8) {
-          palmSpots.push({ x: px, y: py, z: pz, scale: 0.85 + rnd() * 0.65, yaw: rnd() * Math.PI * 2, tilt: 0.08 + rnd() * 0.16 });
+        if (py > 1.7) {
+          palmSpots.push({ x: px, y: py - 0.25, z: pz, scale: 0.85 + rnd() * 0.68, yaw: rnd() * Math.PI * 2, tilt: 0.05 + rnd() * 0.14 });
+        }
+        if (py > 3.8 && k % 2 === 0) {
+          bushSpots.push({
+            x: px + (rnd() - 0.5) * 9,
+            y: scarifHeightAt(px, pz) + 1.2,
+            z: pz + (rnd() - 0.5) * 9,
+            sx: 5.5 + rnd() * 6.5,
+            sy: 3.2 + rnd() * 3.8,
+            sz: 5.5 + rnd() * 6.5,
+            yaw: rnd() * Math.PI * 2,
+          });
         }
       }
     }
-    const trunkGeo = new THREE.CylinderGeometry(0.42, 0.72, 11, 6).translate(0, 5.5, 0);
-    const crownGeo = new THREE.ConeGeometry(4.8, 3.6, 7).translate(0, 11.4, 0);
-    const trunkInst = new THREE.InstancedMesh(trunkGeo, pbrMat(0x7c5838, 0.88, 0.02), palmSpots.length);
-    const crownInst = new THREE.InstancedMesh(crownGeo, pbrMat(0x289844, 0.76, 0.04), palmSpots.length);
+    const { trunkGeo, crownGeo } = buildRealisticPalmGeometries();
+    const palmBarkMat = pbrMat(0x82664a, 0.88, 0.02);
+    const palmFrondMat = pbrMat(0x2f7d32, 0.62, 0.04, { side: THREE.DoubleSide });
+    const trunkInst = new THREE.InstancedMesh(trunkGeo, palmBarkMat, palmSpots.length);
+    const crownInst = new THREE.InstancedMesh(crownGeo, palmFrondMat, palmSpots.length);
+    trunkInst.castShadow = castScarif;
+    trunkInst.receiveShadow = true;
+    crownInst.castShadow = castScarif;
+    crownInst.receiveShadow = true;
     for (let i = 0; i < palmSpots.length; i++) {
       const p = palmSpots[i];
       _q1.setFromEuler(new THREE.Euler(p.tilt, p.yaw, 0));
@@ -5713,6 +6277,33 @@ export class StarshipAssaultMode {
     trunkInst.instanceMatrix.needsUpdate = true;
     crownInst.instanceMatrix.needsUpdate = true;
     g.add(trunkInst, crownInst);
+
+    if (bushSpots.length > 0) {
+      // Irregular multi-lobed tropical bush/canopy geometry (no smooth spherical golf-balls)
+      const bushGeo = new THREE.IcosahedronGeometry(1, 2);
+      const bp = bushGeo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < bp.count; i++) {
+        const x = bp.getX(i);
+        const y = bp.getY(i);
+        const z = bp.getZ(i);
+        const lobe = 0.78 + 0.24 * Math.sin(x * 4.3 + z * 3.7) + 0.16 * Math.cos(y * 5.1 - x * 3.2);
+        bp.setXYZ(i, x * lobe, Math.max(-0.25, y * lobe * 0.72), z * lobe);
+      }
+      bushGeo.computeVertexNormals();
+      const bushMat = pbrMat(0x235220, 0.86, 0.02);
+      const bushInst = new THREE.InstancedMesh(bushGeo, bushMat, bushSpots.length);
+      bushInst.castShadow = castScarif;
+      bushInst.receiveShadow = true;
+      for (let i = 0; i < bushSpots.length; i++) {
+        const b = bushSpots[i];
+        _q1.setFromAxisAngle(_upAxis, b.yaw);
+        _v1.set(b.sx * 0.78, b.sy * 0.68, b.sz * 0.78);
+        _m4.compose(_v2.set(b.x, b.y - 0.6, b.z), _q1, _v1);
+        bushInst.setMatrixAt(i, _m4);
+      }
+      bushInst.instanceMatrix.needsUpdate = true;
+      g.add(bushInst);
+    }
 
     // 5. Iconic Rogue One Imperial Citadel Data Tower ((0, 0, -180), ~255 m tall!) -- Brushed Durasteel PBR
     const citY = Math.max(10, scarifHeightAt(0, -180));
@@ -5836,6 +6427,16 @@ export class StarshipAssaultMode {
     this.scarifRadarDish = radarPivot;
 
     citGroup.add(hexPlinthLower, hexPlinthUpper, baseAmberBand, midShaft, upperShaft, crownDeck, crownCap, crownWin, peakSpire, spireTip, radarPivot);
+    citGroup.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh && !(o as THREE.Mesh).material) return;
+      if ((o as THREE.Mesh).isMesh) {
+        const m = o as THREE.Mesh;
+        if (!(m.material as THREE.MeshBasicMaterial).isMeshBasicMaterial) {
+          m.castShadow = castScarif;
+          m.receiveShadow = true;
+        }
+      }
+    });
     g.add(citGroup);
 
     // Colliders for Citadel Tower base & spire
@@ -6398,14 +6999,44 @@ export class StarshipAssaultMode {
     g.add(this.kaminoSkyDome);
 
     const cloudGroup = new THREE.Group();
-    const stormCloudMat = new THREE.MeshBasicMaterial({ color: 0x162332, transparent: true, opacity: 0.84 });
-    const puffGeo = new THREE.SphereGeometry(1, 8, 6);
-    for (let i = 0; i < 28; i++) {
-      const ang = (i / 28) * Math.PI * 2 + rnd() * 0.3;
-      const dist = 140 + rnd() * 940;
+    const kaminoCloudFlash = { value: 0.0 };
+    this.kaminoCloudLightningUniform = kaminoCloudFlash;
+    const stormCloudMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: { uLightning: kaminoCloudFlash },
+      vertexShader: `
+        varying float vLocalY;
+        varying vec3 vNorm;
+        void main() {
+          vLocalY = position.y;
+          vNorm = normalize(normal);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uLightning;
+        varying float vLocalY;
+        varying vec3 vNorm;
+        void main() {
+          float belly = 1.0 - smoothstep(-0.85, 0.55, vLocalY);
+          vec3 darkBase = vec3(0.055, 0.095, 0.145);
+          vec3 midCloud = vec3(0.125, 0.205, 0.295);
+          vec3 flashCol = vec3(0.58, 0.86, 1.0);
+          vec3 col = mix(midCloud, darkBase, belly * 0.75);
+          // Internal volumetric storm-cloud lightning scatter
+          col += flashCol * uLightning * (0.35 + belly * 0.78);
+          gl_FragColor = vec4(col, 0.88);
+        }
+      `,
+    });
+    const puffGeo = new THREE.SphereGeometry(1, 12, 8);
+    for (let i = 0; i < 32; i++) {
+      const ang = (i / 32) * Math.PI * 2 + rnd() * 0.3;
+      const dist = 140 + rnd() * 960;
       const m = new THREE.Mesh(puffGeo, stormCloudMat);
       m.position.set(Math.cos(ang) * dist, 268 + rnd() * 78, Math.sin(ang) * dist);
-      m.scale.set(105 + rnd() * 90, 24 + rnd() * 14, 92 + rnd() * 78);
+      m.scale.set(110 + rnd() * 95, 24 + rnd() * 16, 95 + rnd() * 82);
       cloudGroup.add(m);
     }
     this.kaminoStormClouds = cloudGroup;
@@ -7074,6 +7705,94 @@ export class StarshipAssaultMode {
     );
     starPts.renderOrder = -11;
     skyboxGroup.add(starPts);
+
+    // Photorealistic 3D Yavin Prime Gas Giant & Space Sun Flare in the Death Star Skybox
+    const dsSunDir = new THREE.Vector3(-440, 470, -280).normalize();
+    const yavinMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(1580, 48, 32),
+      new THREE.ShaderMaterial({
+        depthWrite: false,
+        fog: false,
+        uniforms: { uSunDir: { value: dsSunDir } },
+        vertexShader: `
+          varying vec3 vNormalW;
+          varying vec3 vLocalPos;
+          varying vec3 vViewDir;
+          void main() {
+            vLocalPos = normalize(position);
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vNormalW = normalize(mat3(modelMatrix) * normal);
+            vViewDir = normalize(cameraPosition - wp.xyz);
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uSunDir;
+          varying vec3 vNormalW;
+          varying vec3 vLocalPos;
+          varying vec3 vViewDir;
+          ${SA_GLSL_NOISE}
+          void main() {
+            vec3 N = normalize(vNormalW);
+            vec3 V = normalize(vViewDir);
+            vec3 L = normalize(uSunDir);
+            float lat = vLocalPos.y;
+            float lon = atan(vLocalPos.z, vLocalPos.x);
+            float turb = saFbm2(vec2(lon * 2.4, lat * 9.5)) * 0.16;
+            float band = sin((lat + turb) * 19.0) * 0.5 + 0.5;
+            float fineBand = saNoise2(vec2(lon * 6.5, (lat + turb) * 38.0));
+
+            vec3 cDeepRust = vec3(0.42, 0.12, 0.05);
+            vec3 cBurntOrg = vec3(0.78, 0.31, 0.11);
+            vec3 cAmber    = vec3(0.94, 0.56, 0.24);
+            vec3 albedo = mix(cDeepRust, cBurntOrg, smoothstep(0.18, 0.72, band));
+            albedo = mix(albedo, cAmber, smoothstep(0.55, 0.92, band * 0.7 + fineBand * 0.4));
+
+            float ndl = dot(N, L);
+            float diffuse = smoothstep(-0.14, 0.85, ndl);
+            // Warm atmospheric Rayleigh/aerosol limb scattering along the sunlit crescent
+            float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.6);
+            vec3 col = albedo * (0.015 + diffuse * 1.05);
+            col += vec3(1.0, 0.52, 0.22) * fresnel * smoothstep(-0.22, 0.65, ndl) * 0.75;
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
+    );
+    yavinMesh.position.set(5400, 1950, -12400);
+    yavinMesh.renderOrder = -10;
+    skyboxGroup.add(yavinMesh);
+
+    const dsSunHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: getBeaconTexture(),
+        color: 0xddeaff,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    dsSunHalo.position.copy(dsSunDir).multiplyScalar(14800);
+    dsSunHalo.scale.set(2200, 2200, 1);
+    dsSunHalo.renderOrder = -10;
+    const dsSunCore = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: getBeaconTexture(),
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.98,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    dsSunCore.position.copy(dsSunDir).multiplyScalar(14750);
+    dsSunCore.scale.set(580, 580, 1);
+    dsSunCore.renderOrder = -10;
+    skyboxGroup.add(dsSunHalo, dsSunCore);
+
     g.add(skyboxGroup);
 
     // 2. Endless 26 km x 26 km Curving 1977 Episode IV Light-Grey Death Star Surface + Intersecting Cross-Trench
@@ -7098,7 +7817,7 @@ export class StarshipAssaultMode {
       return m;
     };
 
-    const makeTiledArmorMat = (repX: number, repY: number, tint = 0xe4e8ee, rough = 0.70, metal = 0.08) => {
+    const makeTiledArmorMat = (repX: number, repY: number, tint = 0xe4e8ee, rough = 0.70, metal = 0.08, keyTag = 'trench') => {
       const mDiff = armorDiff.clone();
       mDiff.repeat.set(repX, repY);
       mDiff.needsUpdate = true;
@@ -7112,33 +7831,45 @@ export class StarshipAssaultMode {
         envMapIntensity: 0.40,
       });
       m.shadowSide = THREE.DoubleSide;
-      return m;
+      return enhanceDeathStarHullMaterial(m, keyTag);
     };
 
-    const armorPale = pbrMat(0xf8fafc, 0.68, 0.06, {
-      map: armorDiff,
-      bumpMap: armorBump,
-      bumpScale: 0.08,
-      envMapIntensity: 0.52,
-    });
-    const armorLight = pbrMat(0xe8ecf1, 0.70, 0.08, {
-      map: armorDiff,
-      bumpMap: armorBump,
-      bumpScale: 0.09,
-      envMapIntensity: 0.50,
-    });
-    const armorMid = pbrMat(0xd1d7df, 0.72, 0.09, {
-      map: armorDiff,
-      bumpMap: armorBump,
-      bumpScale: 0.10,
-      envMapIntensity: 0.48,
-    });
-    const armorSlate = pbrMat(0xb4bcc6, 0.74, 0.11, {
-      map: armorDiff,
-      bumpMap: armorBump,
-      bumpScale: 0.10,
-      envMapIntensity: 0.46,
-    });
+    const armorPale = enhanceDeathStarHullMaterial(
+      pbrMat(0xf8fafc, 0.68, 0.06, {
+        map: armorDiff,
+        bumpMap: armorBump,
+        bumpScale: 0.08,
+        envMapIntensity: 0.52,
+      }),
+      'pale',
+    );
+    const armorLight = enhanceDeathStarHullMaterial(
+      pbrMat(0xe8ecf1, 0.70, 0.08, {
+        map: armorDiff,
+        bumpMap: armorBump,
+        bumpScale: 0.09,
+        envMapIntensity: 0.50,
+      }),
+      'light',
+    );
+    const armorMid = enhanceDeathStarHullMaterial(
+      pbrMat(0xd1d7df, 0.72, 0.09, {
+        map: armorDiff,
+        bumpMap: armorBump,
+        bumpScale: 0.10,
+        envMapIntensity: 0.48,
+      }),
+      'mid',
+    );
+    const armorSlate = enhanceDeathStarHullMaterial(
+      pbrMat(0xb4bcc6, 0.74, 0.11, {
+        map: armorDiff,
+        bumpMap: armorBump,
+        bumpScale: 0.10,
+        envMapIntensity: 0.46,
+      }),
+      'slate',
+    );
     const armorRecess = pbrMat(0x838b96, 0.76, 0.14, {
       normalMap: hullNorm,
       normalScale: new THREE.Vector2(0.35, 0.35),

@@ -82,6 +82,123 @@ const LAKE_Z = -180;
 const ESCAPE_Z = -1720;
 const WATER_Y = 12.5;
 
+const CHORAX_GLSL_NOISE = `
+  float chHash2(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+  float chNoise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(chHash2(i), chHash2(i + vec2(1.0, 0.0)), f.x),
+      mix(chHash2(i + vec2(0.0, 1.0)), chHash2(i + vec2(1.0, 1.0)), f.x),
+      f.y
+    );
+  }
+  float chFbm2(vec2 p) {
+    mat2 m = mat2(0.80, 0.60, -0.60, 0.80);
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+      v += a * chNoise2(p);
+      p = m * p * 2.03;
+      a *= 0.5;
+    }
+    return v;
+  }
+`;
+
+function enhanceChoraxTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  mat.customProgramCacheKey = () => 'chorax-highland-terrain-v2';
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vChWorldPos;
+        varying vec3 vChWorldNorm;`,
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+        vec4 chWp = modelMatrix * vec4(transformed, 1.0);
+        vChWorldPos = chWp.xyz;
+        vChWorldNorm = normalize(mat3(modelMatrix) * objectNormal);`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vChWorldPos;
+        varying vec3 vChWorldNorm;
+        ${CHORAX_GLSL_NOISE}`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        {
+          vec3 wp = vChWorldPos;
+          float h = wp.y;
+          float slope = clamp(1.0 - vChWorldNorm.y, 0.0, 1.0);
+          float nMacro = chFbm2(wp.xz * 0.016);
+          float nMid   = chFbm2(wp.xz * 0.09 + vec2(2.4, -3.1));
+          float nFine  = chNoise2(wp.xz * 1.4);
+
+          vec3 colWetGravel = vec3(0.24, 0.25, 0.23);
+          vec3 colPebble    = vec3(0.46, 0.44, 0.37);
+          vec3 colMossA     = vec3(0.18, 0.31, 0.19);
+          vec3 colMossB     = vec3(0.29, 0.39, 0.24);
+          vec3 colSlateDark = vec3(0.24, 0.28, 0.31);
+          vec3 colSlateLight = vec3(0.45, 0.50, 0.54);
+
+          vec3 c = mix(colWetGravel, colPebble * (0.85 + 0.30 * nFine), smoothstep(12.3, 14.0, h));
+          vec3 mossCol = mix(colMossA, colMossB, nMid) * (0.86 + 0.28 * nFine);
+          c = mix(c, mossCol, smoothstep(13.6, 17.2, h));
+
+          float strata = chFbm2(vec2((wp.x + wp.z) * 0.035, wp.y * 0.075));
+          vec3 cliffCol = mix(colSlateDark, colSlateLight, strata);
+          float cliffMask = clamp(smoothstep(0.22, 0.48, slope) + smoothstep(62.0, 108.0, h) * 0.65, 0.0, 1.0);
+          c = mix(c, cliffCol, cliffMask);
+
+          diffuseColor.rgb = c * (0.92 + 0.16 * nMacro);
+        }`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        {
+          float wetShore = 1.0 - smoothstep(12.5, 14.2, vChWorldPos.y);
+          roughnessFactor = mix(0.88, 0.22, wetShore);
+        }`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          vec3 wp = vChWorldPos;
+          float slope = clamp(1.0 - vChWorldNorm.y, 0.0, 1.0);
+          float mossH = (chFbm2(wp.xz * 0.32) - 0.5) * 0.16;
+          float rockH = (chFbm2(vec2((wp.x - wp.z) * 0.08, wp.y * 0.10)) - 0.5) * 0.30;
+          float hRel = mix(mossH, rockH, smoothstep(0.22, 0.48, slope));
+          vec3 surfPos = -vViewPosition;
+          vec3 vSigmaX = dFdx(surfPos);
+          vec3 vSigmaY = dFdy(surfPos);
+          vec3 R1 = cross(vSigmaY, normal);
+          vec3 R2 = cross(normal, vSigmaX);
+          float fDet = dot(vSigmaX, R1);
+          float dHx = clamp(dFdx(hRel), -0.26, 0.26);
+          float dHy = clamp(dFdy(hRel), -0.26, 0.26);
+          vec3 vGrad = sign(fDet) * (dHx * R1 + dHy * R2);
+          normal = normalize(abs(fDet) * normal - vGrad);
+        }`,
+      );
+  };
+  return mat;
+}
+
 /** Winding Chorax misty river & lake canyon centerline X(z). */
 export function choraxCenterX(z: number): number {
   return Math.sin(z * 0.0021) * 230 + Math.cos(z * 0.0012 + 0.4) * 115;
@@ -181,6 +298,10 @@ export class NonnahMission {
   private savedSceneBeforeRender: THREE.Scene['onBeforeRender'] | null = null;
   private beaconRing: THREE.Mesh | null = null;
   private radarDishes: THREE.Object3D[] = [];
+  private waterUniforms: {
+    uTime: { value: number };
+    uCameraPos: { value: THREE.Vector3 };
+  } | null = null;
   private rnd = mulberry32(19981203);
 
   constructor(private game: Game) {
@@ -329,91 +450,163 @@ export class NonnahMission {
     const rnd = mulberry32(19980303);
     const mob = this.game.input.isMobile;
 
-    // 1. Misty Chorax Sky Dome
-    const c = document.createElement('canvas');
-    c.width = 4;
-    c.height = 256;
-    const ctx = c.getContext('2d')!;
-    const grad = ctx.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0.0, '#2e4656');
-    grad.addColorStop(0.32, '#62808e');
-    grad.addColorStop(0.56, '#9cb6be');
-    grad.addColorStop(0.76, '#8ea8ae');
-    grad.addColorStop(1.0, '#3e524a');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 4, 256);
-    const skyTex = new THREE.CanvasTexture(c);
-    skyTex.colorSpace = THREE.SRGBColorSpace;
+    // 1. Photorealistic Misty Chorax Overcast Sky Shader Dome
     const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(4800, 24, 14),
-      new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, depthWrite: false, fog: false }),
+      new THREE.SphereGeometry(4800, 36, 20),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          varying vec3 vDir;
+          ${CHORAX_GLSL_NOISE}
+          void main() {
+            vec3 d = normalize(vDir);
+            float y = d.y;
+            vec3 zenith = vec3(0.20, 0.31, 0.38);
+            vec3 midSky = vec3(0.44, 0.56, 0.62);
+            vec3 mist   = vec3(0.576, 0.682, 0.714);
+
+            vec3 col = y < 0.0
+              ? mix(mist, vec3(0.28, 0.36, 0.34), clamp(-y * 3.5, 0.0, 1.0))
+              : mix(mix(zenith, midSky, smoothstep(0.06, 0.62, 1.0 - y)), mist, pow(1.0 - clamp(y, 0.0, 1.0), 2.8));
+
+            if (y > 0.03) {
+              vec2 uv = d.xz / (y + 0.22);
+              float cloud = chFbm2(uv * 0.85 + vec2(1.7, -0.9));
+              col = mix(col, vec3(0.78, 0.86, 0.88), smoothstep(0.42, 0.84, cloud) * smoothstep(0.03, 0.25, y) * 0.38);
+            }
+
+            // Filtered silver-white sun break through the highland mist
+            vec3 sunDir = normalize(vec3(-0.35, 0.52, -0.78));
+            float mu = max(dot(d, sunDir), 0.0);
+            col += vec3(0.86, 0.93, 0.95) * (pow(mu, 6.0) * 0.20 + pow(mu, 42.0) * 0.35);
+
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
     );
     this.group.add(skyDome);
 
-    // 2. 4.2 km x 4.6 km Chorax Mountain Valley & Lake Basin Terrain
-    const segX = mob ? 108 : 148;
-    const segZ = mob ? 140 : 196;
+    // 2. 4.2 km x 4.6 km Chorax Mountain Valley & Lake Basin Terrain (Triplanar Slate, Moss & Wet Sandbar Shader)
+    const segX = mob ? 116 : 168;
+    const segZ = mob ? 148 : 216;
     const terrainGeo = new THREE.PlaneGeometry(4200, 4600, segX, segZ);
     terrainGeo.rotateX(-Math.PI / 2);
     const pos = terrainGeo.attributes.position as THREE.BufferAttribute;
-    const colors = new Float32Array(pos.count * 3);
-    const colLakeBed = new THREE.Color(0x2d4a4e);
-    const colSandbar = new THREE.Color(0x7c7860);
-    const colMoss = new THREE.Color(0x425b42);
-    const colSlate = new THREE.Color(0x525c62);
-    const colPeak = new THREE.Color(0x768288);
-    const colTmp = new THREE.Color();
-
     for (let i = 0; i < pos.count; i++) {
-      const vx = pos.getX(i);
-      const vz = pos.getZ(i);
-      const h = choraxHeightAt(vx, vz);
-      pos.setY(i, h);
-
-      if (h < WATER_Y + 0.4) {
-        colTmp.copy(colLakeBed);
-      } else if (h < WATER_Y + 4.2) {
-        colTmp.copy(colSandbar).lerp(colMoss, smoothstep(WATER_Y + 0.6, WATER_Y + 4.2, h));
-      } else if (h < 68) {
-        colTmp.copy(colMoss).lerp(colSlate, smoothstep(22, 68, h));
-      } else {
-        const band = Math.sin(h * 0.16) * 0.5 + 0.5;
-        colTmp.copy(colSlate).lerp(colPeak, band * 0.6);
-      }
-      const n = (fbm(vx * 0.015, vz * 0.015, 2) - 0.5) * 0.12;
-      colors[i * 3] = clamp(colTmp.r + n, 0, 1);
-      colors[i * 3 + 1] = clamp(colTmp.g + n, 0, 1);
-      colors[i * 3 + 2] = clamp(colTmp.b + n, 0, 1);
+      pos.setY(i, choraxHeightAt(pos.getX(i), pos.getZ(i)));
     }
-    terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     terrainGeo.computeVertexNormals();
-    const terrainMesh = new THREE.Mesh(
-      terrainGeo,
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.05 }),
+    const terrainMat = enhanceChoraxTerrainMaterial(
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0.04 }),
     );
+    const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
     terrainMesh.receiveShadow = true;
     this.group.add(terrainMesh);
 
-    // Shimmering Chorax Lake & River Water Plane at WATER_Y = 12.5
+    // Photorealistic Animated GLSL Misty Chorax Lake & River Water Plane at WATER_Y = 12.5
+    const waterUniforms = {
+      uTime: { value: 0 },
+      uCameraPos: { value: new THREE.Vector3() },
+      uSandbar: { value: new THREE.Vector2(this.nonnahCrashPos.x, this.nonnahCrashPos.z) },
+    };
+    this.waterUniforms = {
+      uTime: waterUniforms.uTime,
+      uCameraPos: waterUniforms.uCameraPos,
+    };
     const lakeWater = new THREE.Mesh(
-      new THREE.PlaneGeometry(4200, 4600).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({
-        color: 0x2c5c66,
-        roughness: 0.22,
-        metalness: 0.65,
+      new THREE.PlaneGeometry(4200, 4600, 48, 48).rotateX(-Math.PI / 2),
+      new THREE.ShaderMaterial({
         transparent: true,
-        opacity: 0.86,
+        fog: false,
+        uniforms: waterUniforms,
+        vertexShader: `
+          uniform vec3 uCameraPos;
+          varying vec3 vWorldPos;
+          varying float vDist;
+          void main() {
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldPos = wp.xyz;
+            vDist = length(wp.xyz - uCameraPos);
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform vec3 uCameraPos;
+          uniform vec2 uSandbar;
+          varying vec3 vWorldPos;
+          varying float vDist;
+          ${CHORAX_GLSL_NOISE}
+          void main() {
+            vec2 xz = vWorldPos.xz;
+            float distFade = 1.0 - smoothstep(260.0, 1750.0, vDist);
+            float e = 1.2;
+            float h0 = chFbm2(xz * 0.055 + vec2(uTime * 0.24, -uTime * 0.17));
+            float hx = chFbm2((xz + vec2(e, 0.0)) * 0.055 + vec2(uTime * 0.24, -uTime * 0.17));
+            float hz = chFbm2((xz + vec2(0.0, e)) * 0.055 + vec2(uTime * 0.24, -uTime * 0.17));
+            float s = 0.45 * (0.25 + 0.75 * distFade);
+            vec3 N = normalize(vec3((h0 - hx) * s, 1.0, (h0 - hz) * s));
+            vec3 V = normalize(uCameraPos - vWorldPos);
+            vec3 L = normalize(vec3(-0.35, 0.52, -0.78));
+
+            vec3 deepLake = vec3(0.06, 0.16, 0.19);
+            vec3 shallows = vec3(0.14, 0.29, 0.30);
+            float coveD = length(xz - uSandbar);
+            float shallowMask = 1.0 - smoothstep(42.0, 135.0, coveD);
+            vec3 waterCol = mix(deepLake, shallows, shallowMask);
+
+            // Subtle lapping shoreline ripple rings around the Nonnah crash sandbar
+            float ring = sin(coveD * 0.32 - uTime * 2.1 + h0 * 3.0) * 0.5 + 0.5;
+            float foam = (1.0 - smoothstep(48.0, 86.0, coveD)) * smoothstep(0.58, 0.92, ring);
+            waterCol = mix(waterCol, vec3(0.70, 0.78, 0.80), foam * 0.55);
+
+            float ndv = max(dot(N, V), 0.0);
+            float fresnel = 0.03 + 0.97 * pow(1.0 - ndv, 4.4);
+            vec3 reflSky = mix(vec3(0.32, 0.44, 0.49), vec3(0.58, 0.68, 0.71), pow(1.0 - ndv, 1.6));
+            vec3 col = mix(waterCol, reflSky, clamp(fresnel * 0.74, 0.0, 0.82));
+
+            vec3 H = normalize(L + V);
+            float spec = pow(max(dot(N, H), 0.0), 180.0) * 0.75 + pow(max(dot(N, H), 0.0), 24.0) * 0.12;
+            col += vec3(0.88, 0.94, 0.96) * spec;
+
+            float fogF = smoothstep(220.0, 1980.0, vDist);
+            col = mix(col, vec3(0.576, 0.682, 0.714), fogF);
+            gl_FragColor = vec4(col, 0.92);
+          }
+        `,
       }),
     );
     lakeWater.position.y = WATER_Y;
     this.group.add(lakeWater);
 
-    // 3. Natural Mossy Stone Canyon Arches
-    const archMat = new THREE.MeshStandardMaterial({ color: 0x566166, roughness: 0.9, metalness: 0.06 });
+    // 3. Natural Sculpted Mossy Stone Canyon Arches
+    const archMat = enhanceChoraxTerrainMaterial(
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.90, metalness: 0.05 }),
+    );
+    const archBaseGeo = new THREE.TorusGeometry(122, 16, 14, 34, Math.PI);
+    const ap = archBaseGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < ap.count; i++) {
+      const axp = ap.getX(i);
+      const ayp = ap.getY(i);
+      const azp = ap.getZ(i);
+      const crag = (fbm(axp * 0.045 + 1.3, ayp * 0.045 - 2.1, 3) - 0.5) * 8.5;
+      ap.setXYZ(i, axp + crag * 0.5, ayp + crag * 0.4, azp + crag * 0.85);
+    }
+    archBaseGeo.computeVertexNormals();
     for (const az of [1180, 480, -760, -1320]) {
       const ax = choraxCenterX(az);
       const ay = Math.max(WATER_Y, choraxHeightAt(ax, az));
-      const arch = new THREE.Mesh(new THREE.TorusGeometry(122, 16, 8, 20, Math.PI), archMat);
+      const arch = new THREE.Mesh(archBaseGeo, archMat);
       arch.position.set(ax, ay + 12, az);
       arch.scale.set(1.1, 0.88, 1.35);
       this.group.add(arch);
@@ -965,6 +1158,10 @@ export class NonnahMission {
     if (!this.active) return;
     this.elapsed += dt;
     this.nonnahHitToastCD = Math.max(0, this.nonnahHitToastCD - dt);
+    if (this.waterUniforms) {
+      this.waterUniforms.uTime.value = this.elapsed;
+      this.waterUniforms.uCameraPos.value.copy(this.game.camera.position);
+    }
 
     const ship = this.game.activeShip;
     if (!ship) return;

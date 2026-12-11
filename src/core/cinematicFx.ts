@@ -76,78 +76,97 @@ export class CinematicFX {
 
   private buildEnvMap(preset: EnvPreset): THREE.Texture {
     const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 128;
+    const w = 512;
+    const h = 256;
+    c.width = w;
+    c.height = h;
     const g = c.getContext('2d')!;
-    const grad = g.createLinearGradient(0, 0, 0, 128);
+    const grad = g.createLinearGradient(0, 0, 0, h);
 
     if (preset === 'death_star') {
-      grad.addColorStop(0.0, '#040507');
-      grad.addColorStop(0.45, '#1c2026');
-      grad.addColorStop(0.50, '#8d95a0');
-      grad.addColorStop(0.70, '#9ba3ae');
-      grad.addColorStop(1.0, '#59606a');
+      grad.addColorStop(0.0, '#030406');
+      grad.addColorStop(0.46, '#141820');
+      grad.addColorStop(0.50, '#969fab');
+      grad.addColorStop(0.68, '#a6afbb');
+      grad.addColorStop(1.0, '#5a616c');
       g.fillStyle = grad;
-      g.fillRect(0, 0, 256, 128);
-      this.drawHotSpot(g, 196, 32, 32, 'rgba(255,255,255,1)', 'rgba(205,212,220,0)');
-      this.drawHotSpot(g, 92, 92, 50, 'rgba(196,202,210,0.45)', 'rgba(130,136,146,0)');
+      g.fillRect(0, 0, w, h);
+      // Sunlit Death Star hull panel grid bounce in lower hemisphere
+      g.fillStyle = 'rgba(218,224,232,0.22)';
+      for (let x = 0; x < w; x += 32) g.fillRect(x, 132, 26, 118);
+      // Warm Yavin gas-giant rim bounce on horizon + crisp solar key spot
+      this.drawHotSpot(g, 110, 118, 68, 'rgba(235,126,58,0.42)', 'rgba(180,72,28,0)');
+      this.drawHotSpot(g, 392, 62, 58, 'rgba(255,255,255,1)', 'rgba(210,218,228,0)');
+      this.drawHotSpot(g, 184, 184, 96, 'rgba(210,216,226,0.48)', 'rgba(130,136,146,0)');
     } else if (preset === 'tatooine') {
-      grad.addColorStop(0.0, '#5a8fd0');
-      grad.addColorStop(0.42, '#d8cfb8');
-      grad.addColorStop(0.50, '#f4dec0');
-      grad.addColorStop(0.66, '#c89456');
-      grad.addColorStop(1.0, '#7a522e');
+      grad.addColorStop(0.0, '#2a62ad');
+      grad.addColorStop(0.28, '#6ca2d4');
+      grad.addColorStop(0.46, '#dfCAA8');
+      grad.addColorStop(0.50, '#f6e2be');
+      grad.addColorStop(0.56, '#dfB47E');
+      grad.addColorStop(0.76, '#c48f54');
+      grad.addColorStop(1.0, '#7c532e');
       g.fillStyle = grad;
-      g.fillRect(0, 0, 256, 128);
-      this.drawHotSpot(g, 174, 30, 34, 'rgba(255,250,232,1)', 'rgba(255,216,140,0)');
-      this.drawHotSpot(g, 204, 42, 24, 'rgba(255,214,154,0.88)', 'rgba(255,175,95,0)');
+      g.fillRect(0, 0, w, h);
+      // Sandstone mesa horizon silhouettes & sunlit dune bounce
+      g.fillStyle = 'rgba(176,120,68,0.45)';
+      g.fillRect(0, 124, w, 14);
+      this.drawHotSpot(g, 348, 60, 68, 'rgba(255,252,238,1)', 'rgba(255,216,140,0)');
+      this.drawHotSpot(g, 408, 82, 48, 'rgba(255,214,152,0.92)', 'rgba(255,172,88,0)');
+      this.drawHotSpot(g, 360, 176, 110, 'rgba(246,204,142,0.46)', 'rgba(198,142,82,0)');
     } else if (preset === 'coruscant') {
       grad.addColorStop(0.0, '#02040a');
-      grad.addColorStop(0.45, '#0b162c');
-      grad.addColorStop(0.55, '#2e5c8a');
-      grad.addColorStop(0.72, '#5c3f1c');
-      grad.addColorStop(1.0, '#1a120a');
+      grad.addColorStop(0.45, '#0b172e');
+      grad.addColorStop(0.52, '#346da6');
+      grad.addColorStop(0.68, '#724c22');
+      grad.addColorStop(1.0, '#1c1209');
       g.fillStyle = grad;
-      g.fillRect(0, 0, 256, 128);
-      // Bright solar key specular spot & planetary bounce gleam
-      this.drawHotSpot(g, 196, 36, 32, 'rgba(255,248,232,1)', 'rgba(130,200,255,0)');
-      this.drawHotSpot(g, 82, 86, 46, 'rgba(255,186,96,0.62)', 'rgba(255,160,60,0)');
+      g.fillRect(0, 0, w, h);
+      this.drawHotSpot(g, 392, 72, 64, 'rgba(255,248,232,1)', 'rgba(130,200,255,0)');
+      this.drawHotSpot(g, 168, 174, 108, 'rgba(255,186,96,0.68)', 'rgba(255,150,52,0)');
+      this.drawHotSpot(g, 260, 134, 90, 'rgba(84,190,255,0.38)', 'rgba(30,95,180,0)');
     } else if (preset === 'hoth') {
-      grad.addColorStop(0.0, '#6ba0d4');
-      grad.addColorStop(0.46, '#c2dff4');
-      grad.addColorStop(0.54, '#eef6ff');
-      grad.addColorStop(1.0, '#b8d2e6');
+      grad.addColorStop(0.0, '#3a74b8');
+      grad.addColorStop(0.32, '#8abce6');
+      grad.addColorStop(0.48, '#dbeeff');
+      grad.addColorStop(0.53, '#f4f9ff');
+      grad.addColorStop(0.75, '#d0e4f4');
+      grad.addColorStop(1.0, '#9ebad4');
       g.fillStyle = grad;
-      g.fillRect(0, 0, 256, 128);
-      this.drawHotSpot(g, 175, 34, 34, 'rgba(255,255,255,1)', 'rgba(210,235,255,0)');
+      g.fillRect(0, 0, w, h);
+      this.drawHotSpot(g, 350, 66, 68, 'rgba(255,255,255,1)', 'rgba(210,236,255,0)');
+      this.drawHotSpot(g, 350, 180, 115, 'rgba(242,250,255,0.65)', 'rgba(184,214,238,0)');
     } else if (preset === 'scarif') {
-      grad.addColorStop(0.0, '#1e7ad4');
-      grad.addColorStop(0.44, '#88d8ff');
-      grad.addColorStop(0.52, '#d8f6ff');
-      grad.addColorStop(0.68, '#28b4c8');
-      grad.addColorStop(1.0, '#0d5672');
+      grad.addColorStop(0.0, '#166ac4');
+      grad.addColorStop(0.34, '#5cbcf2');
+      grad.addColorStop(0.48, '#c8f2ff');
+      grad.addColorStop(0.52, '#e4fbff');
+      grad.addColorStop(0.62, '#24c4be');
+      grad.addColorStop(0.80, '#128ca6');
+      grad.addColorStop(1.0, '#0a4866');
       g.fillStyle = grad;
-      g.fillRect(0, 0, 256, 128);
-      this.drawHotSpot(g, 180, 28, 36, 'rgba(255,250,224,1)', 'rgba(255,230,150,0)');
+      g.fillRect(0, 0, w, h);
+      this.drawHotSpot(g, 360, 56, 72, 'rgba(255,252,232,1)', 'rgba(255,230,150,0)');
+      this.drawHotSpot(g, 360, 168, 105, 'rgba(120,242,232,0.48)', 'rgba(28,168,184,0)');
     } else if (preset === 'kamino') {
-      grad.addColorStop(0.0, '#0c1828');
-      grad.addColorStop(0.45, '#2c445c');
-      grad.addColorStop(0.55, '#466882');
-      grad.addColorStop(0.75, '#16364c');
-      grad.addColorStop(1.0, '#091826');
+      grad.addColorStop(0.0, '#0a1422');
+      grad.addColorStop(0.42, '#22384e');
+      grad.addColorStop(0.50, '#466a86');
+      grad.addColorStop(0.72, '#143248');
+      grad.addColorStop(1.0, '#071420');
       g.fillStyle = grad;
-      g.fillRect(0, 0, 256, 128);
-      // Electric storm cloud rim highlights
-      this.drawHotSpot(g, 64, 38, 36, 'rgba(185,232,255,0.92)', 'rgba(60,130,190,0)');
-      this.drawHotSpot(g, 198, 44, 28, 'rgba(150,210,255,0.72)', 'rgba(40,90,140,0)');
+      g.fillRect(0, 0, w, h);
+      this.drawHotSpot(g, 128, 76, 76, 'rgba(195,236,255,0.94)', 'rgba(60,130,190,0)');
+      this.drawHotSpot(g, 396, 88, 58, 'rgba(150,210,255,0.75)', 'rgba(40,90,140,0)');
     } else {
-      grad.addColorStop(0.0, '#3a78c2');
-      grad.addColorStop(0.48, '#b8dcf6');
-      grad.addColorStop(0.54, '#d2c8b0');
-      grad.addColorStop(1.0, '#5a584e');
+      grad.addColorStop(0.0, '#2e6cb8');
+      grad.addColorStop(0.44, '#9ec9ea');
+      grad.addColorStop(0.50, '#dceaf6');
+      grad.addColorStop(0.56, '#b8c4b4');
+      grad.addColorStop(1.0, '#48564c');
       g.fillStyle = grad;
-      g.fillRect(0, 0, 256, 128);
-      this.drawHotSpot(g, 180, 32, 34, 'rgba(255,248,228,1)', 'rgba(255,235,190,0)');
+      g.fillRect(0, 0, w, h);
+      this.drawHotSpot(g, 360, 64, 68, 'rgba(255,250,236,1)', 'rgba(255,235,190,0)');
     }
 
     const eq = new THREE.CanvasTexture(c);

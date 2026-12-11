@@ -124,9 +124,332 @@ let _canyonRockTex: THREE.CanvasTexture | null = null;
 let _canyonRockBump: THREE.CanvasTexture | null = null;
 let _caveRockTex: THREE.CanvasTexture | null = null;
 let _grandstandTex: THREE.CanvasTexture | null = null;
+let _stuccoAdobeTex: THREE.CanvasTexture | null = null;
+let _stuccoAdobeBump: THREE.CanvasTexture | null = null;
 let _podMetalTex: THREE.CanvasTexture | null = null;
 let _podMetalBump: THREE.CanvasTexture | null = null;
 let _sunGlowTex: THREE.CanvasTexture | null = null;
+
+const TATOOINE_GLSL_NOISE = `
+  float tatHash2(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+  float tatNoise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(tatHash2(i), tatHash2(i + vec2(1.0, 0.0)), f.x),
+      mix(tatHash2(i + vec2(0.0, 1.0)), tatHash2(i + vec2(1.0, 1.0)), f.x),
+      f.y
+    );
+  }
+  float tatFbm2(vec2 p) {
+    mat2 m = mat2(0.80, 0.60, -0.60, 0.80);
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+      v += a * tatNoise2(p);
+      p = m * p * 2.03;
+      a *= 0.5;
+    }
+    return v;
+  }
+`;
+
+function injectWorldPosVaryings(shader: THREE.WebGLProgramParametersWithUniforms): void {
+  shader.vertexShader = shader.vertexShader
+    .replace(
+      '#include <common>',
+      `#include <common>
+      varying vec3 vTatWorldPos;
+      varying vec3 vTatWorldNorm;`,
+    )
+    .replace(
+      '#include <worldpos_vertex>',
+      `#include <worldpos_vertex>
+      vec4 tatWp = vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        tatWp = instanceMatrix * tatWp;
+      #endif
+      tatWp = modelMatrix * tatWp;
+      vTatWorldPos = tatWp.xyz;
+      mat3 tatNMat = mat3(modelMatrix);
+      #ifdef USE_INSTANCING
+        tatNMat = tatNMat * mat3(instanceMatrix);
+      #endif
+      vTatWorldNorm = normalize(tatNMat * objectNormal);`,
+    );
+}
+
+/**
+ * Photorealistic multi-scale world-space Tatooine desert sand shader:
+ * Eliminates texture tiling with macro mineral variation, mid-scale drifts, 3D aeolian wind-ripple
+ * normal perturbation, and quartz micro-grain roughness modulation while preserving full PBR shadows.
+ */
+function enhanceTatooineSandMaterial(mat: THREE.MeshStandardMaterial, isTrack: boolean): THREE.MeshStandardMaterial {
+  const key = isTrack ? 'tatooine-sand-track-v2' : 'tatooine-sand-dune-v2';
+  mat.customProgramCacheKey = () => key;
+  mat.onBeforeCompile = (shader) => {
+    injectWorldPosVaryings(shader);
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vTatWorldPos;
+        varying vec3 vTatWorldNorm;
+        ${TATOOINE_GLSL_NOISE}`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        vec2 sw = vTatWorldPos.xz;
+        float macroTone = tatFbm2(sw * 0.0055);
+        float midDrift = tatFbm2(sw * 0.045 + vec2(3.7, -1.9));
+        float fineGrain = tatNoise2(sw * 1.9);
+        // Asymmetric wind-blown aeolian sand ripples oriented perpendicular to prevailing desert wind
+        float ripplePhase = dot(sw, vec2(0.82, 0.57)) * 2.35 + midDrift * 4.2;
+        float rippleWave = sin(ripplePhase);
+        float rippleAsym = rippleWave + 0.28 * sin(ripplePhase * 2.0);
+        vec3 colPaleSand = vec3(0.95, 0.85, 0.67);
+        vec3 colGolden   = vec3(0.86, 0.69, 0.47);
+        vec3 colTerracotta = vec3(0.75, 0.52, 0.33);
+        vec3 sandTint = mix(colTerracotta, colGolden, smoothstep(0.22, 0.62, macroTone));
+        sandTint = mix(sandTint, colPaleSand, smoothstep(0.55, 0.88, midDrift) * 0.65);
+        sandTint *= (0.95 + 0.05 * rippleAsym + (fineGrain - 0.5) * 0.06);
+        ${
+          isTrack
+            ? `
+        // Compacted Podracer hardpack & scorched turbine groove subtle darkening, keeping clean sandy warmth
+        diffuseColor.rgb = mix(diffuseColor.rgb, sandTint, 0.58) * (0.94 + 0.10 * midDrift);
+        `
+            : `
+        // Steep dune slipfaces show slightly darker iron-rich sand
+        float slopeFade = clamp(1.0 - vTatWorldNorm.y, 0.0, 1.0);
+        sandTint = mix(sandTint, colTerracotta * 0.88, smoothstep(0.18, 0.58, slopeFade) * 0.55);
+        diffuseColor.rgb = mix(diffuseColor.rgb, sandTint, 0.72);
+        `
+        }`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        float tatSpark = tatNoise2(vTatWorldPos.xz * 7.5);
+        roughnessFactor = clamp(roughnessFactor - smoothstep(0.82, 0.99, tatSpark) * 0.26 + (tatNoise2(vTatWorldPos.xz * 0.35) - 0.5) * 0.06, 0.42, 0.98);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          vec2 rUv = vTatWorldPos.xz;
+          float rDrift = tatNoise2(rUv * 0.08);
+          float rPh = dot(rUv, vec2(0.82, 0.57)) * 2.35 + rDrift * 3.8;
+          float rH = (sin(rPh) + 0.25 * sin(rPh * 2.0)) * ${isTrack ? '0.024' : '0.055'}
+                   + (tatNoise2(rUv * 2.1) - 0.5) * 0.018;
+          vec3 surfPos = -vViewPosition;
+          vec3 vSigmaX = dFdx(surfPos);
+          vec3 vSigmaY = dFdy(surfPos);
+          vec3 R1 = cross(vSigmaY, normal);
+          vec3 R2 = cross(normal, vSigmaX);
+          float fDet = dot(vSigmaX, R1);
+          float dHx = clamp(dFdx(rH), -0.25, 0.25);
+          float dHy = clamp(dFdy(rH), -0.25, 0.25);
+          vec3 vGrad = sign(fDet) * (dHx * R1 + dHy * R2);
+          normal = normalize(abs(fDet) * normal - vGrad);
+        }`,
+      );
+  };
+  return mat;
+}
+
+/**
+ * Photorealistic 3D world-space sedimentary sandstone shader for Beggar's Canyon walls, mesas, hoodoos & arches:
+ * Warped horizontal geological strata, iron-oxide desert varnish seams, vertical erosion fractures, crevice AO,
+ * and windblown sand dusting on upward-facing rock ledges.
+ */
+function enhanceTatooineRockMaterial(mat: THREE.MeshStandardMaterial, keySuffix = 'cliff'): THREE.MeshStandardMaterial {
+  mat.customProgramCacheKey = () => `tatooine-rock-strata-${keySuffix}`;
+  mat.onBeforeCompile = (shader) => {
+    injectWorldPosVaryings(shader);
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vTatWorldPos;
+        varying vec3 vTatWorldNorm;
+        ${TATOOINE_GLSL_NOISE}`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        vec3 wp = vTatWorldPos;
+        float lateral = dot(wp.xz, vec2(0.73, -0.68));
+        float warp = tatFbm2(wp.xz * 0.016) * 11.5 + tatFbm2(vec2(lateral * 0.08, wp.y * 0.05)) * 3.8;
+        float strataY = wp.y + warp;
+        float bedA = sin(strataY * 0.52);
+        float bedB = sin(strataY * 1.45 + tatNoise2(wp.xz * 0.09) * 2.4);
+        float fineBed = tatNoise2(vec2(strataY * 2.2, lateral * 0.14));
+        float rockGrain = tatFbm2(vec2(lateral * 0.42, wp.y * 0.36));
+        float crack = tatFbm2(vec2(lateral * 0.16 + rockGrain * 0.9, wp.y * 0.085));
+
+        vec3 rockBuff  = vec3(0.86, 0.72, 0.54);
+        vec3 rockOchre = vec3(0.77, 0.57, 0.38);
+        vec3 rockTerra = vec3(0.64, 0.41, 0.25);
+        vec3 rockVarnish = vec3(0.36, 0.23, 0.15);
+
+        vec3 strataCol = mix(rockOchre, rockBuff, smoothstep(-0.4, 0.55, bedA));
+        strataCol = mix(strataCol, rockTerra, smoothstep(0.25, 0.85, bedB) * 0.65);
+        float seamMask = smoothstep(0.84, 0.98, abs(sin(strataY * 0.88 + fineBed * 1.4)));
+        strataCol = mix(strataCol, rockVarnish, seamMask * 0.65);
+
+        // Vertical fracture crevices & gritty sandstone micro-grain
+        float creviceAO = (1.0 - smoothstep(0.56, 0.85, crack) * 0.46) * (0.84 + 0.32 * rockGrain);
+        strataCol *= creviceAO;
+
+        // Windblown pale golden sand resting naturally on upward-facing rock ledges
+        float upDust = smoothstep(0.54, 0.88, vTatWorldNorm.y);
+        vec3 ledgeSand = vec3(0.91, 0.78, 0.58);
+        strataCol = mix(strataCol, ledgeSand, upDust * 0.72);
+
+        diffuseColor.rgb = mix(diffuseColor.rgb, strataCol, 0.76);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          vec3 wp = vTatWorldPos;
+          float warp = tatNoise2(wp.xz * 0.02) * 6.0;
+          float sY = wp.y + warp;
+          float rockRelief = sin(sY * 1.45) * 0.14
+                           + (tatFbm2(vec2((wp.x + wp.z) * 0.16, sY * 0.22)) - 0.5) * 0.28
+                           + (tatNoise2(wp.xz * 0.85 + wp.y * 0.55) - 0.5) * 0.08;
+          vec3 surfPos = -vViewPosition;
+          vec3 vSigmaX = dFdx(surfPos);
+          vec3 vSigmaY = dFdy(surfPos);
+          vec3 R1 = cross(vSigmaY, normal);
+          vec3 R2 = cross(normal, vSigmaX);
+          float fDet = dot(vSigmaX, R1);
+          float dHx = clamp(dFdx(rockRelief), -0.32, 0.32);
+          float dHy = clamp(dFdy(rockRelief), -0.32, 0.32);
+          vec3 vGrad = sign(fDet) * (dHx * R1 + dHy * R2);
+          normal = normalize(abs(fDet) * normal - vGrad);
+        }`,
+      );
+  };
+  return mat;
+}
+
+/**
+ * Welds duplicate vertices on a non-indexed BufferGeometry and displaces them with deterministic
+ * 3D sedimentary sandstone strata & angular rock crags so boulders, mesas, and hoodoos look photogrammetric.
+ */
+function createSculptedSandstoneGeo(
+  baseGeo: THREE.BufferGeometry,
+  seed: number,
+  cragAmp: number,
+  strataSteps: number,
+): THREE.BufferGeometry {
+  const srcPos = baseGeo.attributes.position as THREE.BufferAttribute;
+  const vertMap = new Map<string, number>();
+  const uniquePos: number[] = [];
+  const indices: number[] = [];
+
+  const hash3 = (x: number, y: number, z: number): number => {
+    const h = Math.sin(x * 127.1 + y * 311.7 + z * 74.7 + seed * 19.19) * 43758.5453;
+    return h - Math.floor(h);
+  };
+
+  for (let i = 0; i < srcPos.count; i++) {
+    const px = srcPos.getX(i);
+    const py = srcPos.getY(i);
+    const pz = srcPos.getZ(i);
+    const key = `${Math.round(px * 10000)}_${Math.round(py * 10000)}_${Math.round(pz * 10000)}`;
+    let idx = vertMap.get(key);
+    if (idx === undefined) {
+      idx = uniquePos.length / 3;
+      vertMap.set(key, idx);
+
+      const ang = Math.atan2(pz, px);
+      const flute = Math.sin(ang * 5 + seed) * 0.08 + Math.cos(ang * 9 - seed * 1.7) * 0.05;
+      const terrace = Math.sin(py * strataSteps + Math.sin(px * 2.3 + pz * 1.9) * 0.8) * (cragAmp * 0.45);
+      const n = (hash3(Math.round(px * 3), Math.round(py * 3), Math.round(pz * 3)) - 0.5) * cragAmp;
+      const radialScale = 1 + flute + terrace + n;
+
+      uniquePos.push(px * radialScale, py * (1 + n * 0.25), pz * radialScale);
+    }
+    indices.push(idx);
+  }
+  baseGeo.dispose();
+
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(uniquePos, 3));
+  out.setIndex(indices);
+  out.computeVertexNormals();
+  return out;
+}
+
+function getStuccoAdobeTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  if (_stuccoAdobeTex && _stuccoAdobeBump) {
+    return { map: _stuccoAdobeTex, bump: _stuccoAdobeBump };
+  }
+  const sz = 512;
+  const c = document.createElement('canvas');
+  const cb = document.createElement('canvas');
+  c.width = c.height = sz;
+  cb.width = cb.height = sz;
+  const g = c.getContext('2d')!;
+  const gb = cb.getContext('2d')!;
+  const rnd = mulberry32(33108);
+
+  g.fillStyle = '#e5d4b7';
+  g.fillRect(0, 0, sz, sz);
+  gb.fillStyle = '#808080';
+  gb.fillRect(0, 0, sz, sz);
+
+  // Hand-troweled Tunisian mud-brick adobe plaster mottling & sun-bleached limewash
+  for (let i = 0; i < 3600; i++) {
+    const x = rnd() * sz;
+    const y = rnd() * sz;
+    const w = 4 + rnd() * 24;
+    const h = 3 + rnd() * 14;
+    const warm = rnd() > 0.46;
+    g.fillStyle = warm ? 'rgba(252,243,226,0.16)' : 'rgba(162,130,94,0.14)';
+    g.fillRect(x, y, w, h);
+    const bv = warm ? 142 : 112;
+    gb.fillStyle = `rgba(${bv},${bv},${bv},0.25)`;
+    gb.fillRect(x, y, w, h);
+  }
+
+  // Subtle coursed mud-brick block seams & rain/sand weathering streaks beneath plaster
+  for (let row = 0; row < 16; row++) {
+    const py = Math.round((row / 16) * sz);
+    g.fillStyle = 'rgba(122,94,66,0.16)';
+    g.fillRect(0, py, sz, 1.5);
+    gb.fillStyle = 'rgba(58,58,58,0.35)';
+    gb.fillRect(0, py, sz, 1.5);
+  }
+  const dustGrad = g.createLinearGradient(0, 0, 0, sz);
+  dustGrad.addColorStop(0.0, 'rgba(255,248,236,0.10)');
+  dustGrad.addColorStop(0.70, 'rgba(210,174,128,0.05)');
+  dustGrad.addColorStop(1.0, 'rgba(168,124,78,0.34)');
+  g.fillStyle = dustGrad;
+  g.fillRect(0, 0, sz, sz);
+
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+
+  const tb = new THREE.CanvasTexture(cb);
+  tb.wrapS = tb.wrapT = THREE.RepeatWrapping;
+  tb.anisotropy = 8;
+
+  _stuccoAdobeTex = t;
+  _stuccoAdobeBump = tb;
+  return { map: t, bump: tb };
+}
 
 function getSunGlowTex(): THREE.CanvasTexture {
   if (_sunGlowTex) return _sunGlowTex;
@@ -451,6 +774,12 @@ export class TatooinePodraceMode {
   private savedHemiSky = new THREE.Color();
   private savedHemiGnd = new THREE.Color();
   private savedHemiIntensity = 1.8;
+  private savedShadowExtent = 75;
+  private savedShadowNear = 1;
+  private savedShadowFar = 600;
+  private savedShadowBias = -0.0005;
+  private savedShadowNormalBias = 0.045;
+  private savedSceneBeforeRender: THREE.Scene['onBeforeRender'] | null = null;
 
   private readonly rnd = mulberry32(3271138);
 
@@ -478,14 +807,43 @@ export class TatooinePodraceMode {
           : this.game.scene.background;
       this.savedFog = this.game.scene.fog;
       if (this.game.world?.sun) {
-        this.savedSunColor.copy(this.game.world.sun.color);
-        this.savedSunIntensity = this.game.world.sun.intensity;
+        const sun = this.game.world.sun;
+        this.savedSunColor.copy(sun.color);
+        this.savedSunIntensity = sun.intensity;
+        const sc = sun.shadow.camera;
+        this.savedShadowExtent = sc.right;
+        this.savedShadowNear = sc.near;
+        this.savedShadowFar = sc.far;
+        this.savedShadowBias = sun.shadow.bias;
+        this.savedShadowNormalBias = sun.shadow.normalBias;
+        sc.left = -280;
+        sc.right = 280;
+        sc.top = 280;
+        sc.bottom = -280;
+        sc.near = 15;
+        sc.far = 1200;
+        sun.shadow.bias = -0.00045;
+        sun.shadow.normalBias = 0.18;
+        sc.updateProjectionMatrix();
       }
       if (this.game.world?.hemi) {
         this.savedHemiSky.copy(this.game.world.hemi.color);
         this.savedHemiGnd.copy(this.game.world.hemi.groundColor);
         this.savedHemiIntensity = this.game.world.hemi.intensity;
       }
+      this.savedSceneBeforeRender = this.game.scene.onBeforeRender;
+      const prevHook = this.savedSceneBeforeRender;
+      const sceneRef = this.game.scene;
+      sceneRef.onBeforeRender = (...args: Parameters<THREE.Scene['onBeforeRender']>) => {
+        if (prevHook) prevHook.apply(sceneRef, args);
+        if (this.active && this.game.world?.sun) {
+          const sun = this.game.world.sun;
+          const tp = sun.target.position;
+          // Align directional sunlight & real-time shadows directly with Tatooine's Twin Binary Suns
+          sun.position.set(tp.x + 225, tp.y + 210, tp.z + 415);
+          sun.updateMatrixWorld();
+        }
+      };
     }
 
     this.active = true;
@@ -517,11 +875,26 @@ export class TatooinePodraceMode {
     this.game.phys.extraWalkables = [];
     this.game.phys.floorOverride = null;
 
+    if (this.savedSceneBeforeRender !== null) {
+      this.game.scene.onBeforeRender = this.savedSceneBeforeRender;
+      this.savedSceneBeforeRender = null;
+    }
     if (this.savedBg !== null) this.game.scene.background = this.savedBg;
     if (this.savedFog !== null) this.game.scene.fog = this.savedFog;
     if (this.game.world?.sun) {
-      this.game.world.sun.color.copy(this.savedSunColor);
-      this.game.world.sun.intensity = this.savedSunIntensity;
+      const sun = this.game.world.sun;
+      sun.color.copy(this.savedSunColor);
+      sun.intensity = this.savedSunIntensity;
+      const sc = sun.shadow.camera;
+      sc.left = -this.savedShadowExtent;
+      sc.right = this.savedShadowExtent;
+      sc.top = this.savedShadowExtent;
+      sc.bottom = -this.savedShadowExtent;
+      sc.near = this.savedShadowNear;
+      sc.far = this.savedShadowFar;
+      sun.shadow.bias = this.savedShadowBias;
+      sun.shadow.normalBias = this.savedShadowNormalBias;
+      sc.updateProjectionMatrix();
     }
     if (this.game.world?.hemi) {
       this.game.world.hemi.color.copy(this.savedHemiSky);
@@ -538,12 +911,12 @@ export class TatooinePodraceMode {
     const world = this.game.world;
     if (world?.sky) world.sky.visible = false;
 
-    _cFog.setHex(0xe4c598).lerp(_cSky.setHex(0x131015), caveWeight);
+    _cFog.setHex(0xead2ac).lerp(_cSky.setHex(0x131015), caveWeight);
     if (!(scene.background instanceof THREE.Color)) scene.background = _cFog.clone();
     else scene.background.copy(_cFog);
 
-    const fogNear = lerp(460, 55, caveWeight);
-    const fogFar = lerp(3100, 460, caveWeight);
+    const fogNear = lerp(560, 55, caveWeight);
+    const fogFar = lerp(3500, 460, caveWeight);
     if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(_cFog.getHex(), fogNear, fogFar);
     else {
       scene.fog.color.copy(_cFog);
@@ -552,15 +925,15 @@ export class TatooinePodraceMode {
     }
 
     if (world?.sun) {
-      world.sun.color.setHex(0xfff1d0);
-      world.sun.intensity = lerp(2.65, 0.35, caveWeight);
+      world.sun.color.setHex(0xfff3d8);
+      world.sun.intensity = lerp(3.05, 0.32, caveWeight);
     }
     if (world?.hemi) {
-      _cSky.setHex(0xd4e8ff).lerp(_cFog.setHex(0x365268), caveWeight);
-      _cGnd.setHex(0xc88e56).lerp(_cFog.setHex(0x3a2618), caveWeight);
+      _cSky.setHex(0xbcd8f6).lerp(_cFog.setHex(0x365268), caveWeight);
+      _cGnd.setHex(0xb87e48).lerp(_cFog.setHex(0x3a2618), caveWeight);
       world.hemi.color.copy(_cSky);
       world.hemi.groundColor.copy(_cGnd);
-      world.hemi.intensity = lerp(1.42, 0.85, caveWeight);
+      world.hemi.intensity = lerp(1.15, 0.82, caveWeight);
     }
     this.skyGroup.visible = caveWeight < 0.96;
   }
@@ -866,37 +1239,72 @@ export class TatooinePodraceMode {
   private buildSkyAndBinarySuns(): void {
     this.skyGroup.name = 'tatooine-sky';
 
-    // Crisp sun-bleached Tatooine blue-to-desert-haze sky dome (Reference Images 2, 3, 4 & 5)
-    const domeGeo = new THREE.SphereGeometry(5600, 28, 18);
-    const pos = domeGeo.attributes.position as THREE.BufferAttribute;
-    const cols = new Float32Array(pos.count * 3);
-    const cZenith = new THREE.Color(0x366eb5);
-    const cMid = new THREE.Color(0x8bb6d8);
-    const cHoriz = new THREE.Color(0xead2aa);
-    const cGround = new THREE.Color(0xcfa46e);
-    const tmp = new THREE.Color();
-
-    for (let i = 0; i < pos.count; i++) {
-      const yn = clamp(pos.getY(i) / 5600, -1, 1);
-      if (yn < 0) {
-        tmp.copy(cHoriz).lerp(cGround, Math.min(1, -yn * 3));
-      } else if (yn < 0.24) {
-        tmp.copy(cHoriz).lerp(cMid, yn / 0.24);
-      } else {
-        tmp.copy(cMid).lerp(cZenith, (yn - 0.24) / 0.76);
-      }
-      cols[i * 3] = tmp.r;
-      cols[i * 3 + 1] = tmp.g;
-      cols[i * 3 + 2] = tmp.b;
-    }
-    domeGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    // Physical Rayleigh + Dual-Sun Mie Atmospheric Scattering Sky Shader + High Cirrus & Desert Dust Horizon
+    const sun1Dir = new THREE.Vector3(1850, 1780, 3550).normalize();
+    const sun2Dir = new THREE.Vector3(2380, 1430, 3460).normalize();
     const dome = new THREE.Mesh(
-      domeGeo,
-      new THREE.MeshBasicMaterial({
-        vertexColors: true,
+      new THREE.SphereGeometry(5800, 48, 32),
+      new THREE.ShaderMaterial({
         side: THREE.BackSide,
         depthWrite: false,
         fog: false,
+        uniforms: {
+          uSun1: { value: sun1Dir },
+          uSun2: { value: sun2Dir },
+        },
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uSun1;
+          uniform vec3 uSun2;
+          varying vec3 vDir;
+          ${TATOOINE_GLSL_NOISE}
+          void main() {
+            vec3 d = normalize(vDir);
+            float y = d.y;
+
+            // Physical Rayleigh sky gradient from deep desert cobalt zenith to sun-bleached Tunisian sand haze
+            vec3 zenithCol = vec3(0.145, 0.365, 0.715);
+            vec3 midSkyCol = vec3(0.465, 0.685, 0.875);
+            vec3 horizCol  = vec3(0.918, 0.824, 0.675);
+            vec3 groundCol = vec3(0.790, 0.610, 0.405);
+
+            vec3 sky;
+            if (y < 0.0) {
+              sky = mix(horizCol, groundCol, clamp(-y * 3.5, 0.0, 1.0));
+            } else {
+              float hCurve = pow(1.0 - clamp(y, 0.0, 1.0), 3.4);
+              sky = mix(zenithCol, midSkyCol, smoothstep(0.10, 0.62, 1.0 - y));
+              sky = mix(sky, horizCol, hCurve);
+            }
+
+            // Subtle high-altitude desert cirrus wisps
+            if (y > 0.04) {
+              vec2 cUv = d.xz / (y + 0.16);
+              float cirrus = tatFbm2(cUv * 0.75 + vec2(1.4, -0.8));
+              float cirrusFine = tatFbm2(cUv * 2.1 + vec2(-2.2, 3.1));
+              float cMask = smoothstep(0.54, 0.88, cirrus * 0.72 + cirrusFine * 0.34) * smoothstep(0.04, 0.24, y);
+              sky = mix(sky, vec3(0.99, 0.96, 0.90), cMask * 0.26);
+            }
+
+            // Anisotropic Mie forward solar scattering halos around Tatoo I & Tatoo II
+            float mu1 = max(dot(d, uSun1), 0.0);
+            float mu2 = max(dot(d, uSun2), 0.0);
+            sky += vec3(1.0, 0.91, 0.72) * (pow(mu1, 7.0) * 0.28 + pow(mu1, 48.0) * 0.55);
+            sky += vec3(1.0, 0.76, 0.46) * (pow(mu2, 8.0) * 0.22 + pow(mu2, 54.0) * 0.42);
+
+            // Distant heat-shimmer atmospheric dust veil along the horizon
+            float dustBand = exp(-abs(y) * 15.5);
+            sky = mix(sky, vec3(0.93, 0.81, 0.64), dustBand * 0.38);
+
+            gl_FragColor = vec4(sky, 1.0);
+          }
+        `,
       }),
     );
     dome.renderOrder = -12;
@@ -906,7 +1314,7 @@ export class TatooinePodraceMode {
     const glowTex = getSunGlowTex();
     const makeSun = (x: number, y: number, z: number, coreR: number, haloR: number, coreHex: number, haloHex: number) => {
       const disc = new THREE.Mesh(
-        new THREE.SphereGeometry(coreR, 16, 12),
+        new THREE.SphereGeometry(coreR, 20, 14),
         new THREE.MeshBasicMaterial({ color: coreHex, fog: false, depthWrite: false }),
       );
       disc.position.set(x, y, z);
@@ -917,7 +1325,7 @@ export class TatooinePodraceMode {
           map: glowTex,
           color: haloHex,
           transparent: true,
-          opacity: 0.85,
+          opacity: 0.88,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           fog: false,
@@ -929,8 +1337,8 @@ export class TatooinePodraceMode {
       this.skyGroup.add(disc, halo);
     };
 
-    makeSun(1850, 1780, 3550, 138, 980, 0xfffce8, 0xffe2a2);
-    makeSun(2380, 1430, 3460, 98, 690, 0xffd496, 0xff9642);
+    makeSun(1850, 1780, 3550, 134, 1080, 0xfffef2, 0xffe4a8);
+    makeSun(2380, 1430, 3460, 96, 760, 0xffd89e, 0xff9a46);
 
     this.group.add(this.skyGroup);
   }
@@ -1098,15 +1506,16 @@ export class TatooinePodraceMode {
 
     const desertTex = sandTex.clone();
     desertTex.needsUpdate = true;
-    const desertFloor = new THREE.Mesh(
-      desertGeo,
+    const desertMat = enhanceTatooineSandMaterial(
       new THREE.MeshStandardMaterial({
         map: desertTex,
-        color: 0xe0bd8e,
-        roughness: 0.91,
+        color: 0xe5c596,
+        roughness: 0.90,
         metalness: 0.02,
       }),
+      false,
     );
+    const desertFloor = new THREE.Mesh(desertGeo, desertMat);
     desertFloor.receiveShadow = true;
     this.group.add(desertFloor);
 
@@ -1213,15 +1622,16 @@ export class TatooinePodraceMode {
 
     const roadTex = sandTex.clone();
     roadTex.needsUpdate = true;
-    const roadMesh = new THREE.Mesh(
-      roadGeo,
+    const roadMat = enhanceTatooineSandMaterial(
       new THREE.MeshStandardMaterial({
         map: roadTex,
-        color: 0xe6c798,
-        roughness: 0.88,
+        color: 0xead0a5,
+        roughness: 0.86,
         metalness: 0.03,
       }),
+      true,
     );
+    const roadMesh = new THREE.Mesh(roadGeo, roadMat);
     roadMesh.receiveShadow = true;
     this.group.add(roadMesh);
 
@@ -1234,18 +1644,19 @@ export class TatooinePodraceMode {
 
     const wallTex = rockTex.clone();
     wallTex.needsUpdate = true;
-    const wallMesh = new THREE.Mesh(
-      wallGeo,
+    const wallMat = enhanceTatooineRockMaterial(
       new THREE.MeshStandardMaterial({
         map: wallTex,
         bumpMap: rockBump,
-        bumpScale: 0.38,
+        bumpScale: 0.24,
         vertexColors: true,
-        roughness: 0.9,
+        roughness: 0.88,
         metalness: 0.03,
         side: THREE.DoubleSide,
       }),
+      'wall',
     );
+    const wallMesh = new THREE.Mesh(wallGeo, wallMat);
     wallMesh.castShadow = !this.game.input.isMobile;
     wallMesh.receiveShadow = true;
     this.group.add(wallMesh);
@@ -1318,14 +1729,18 @@ export class TatooinePodraceMode {
     this.group.add(caveMesh);
 
     // Sculpted Sandstone Mountain Portals framing both Cave Entrance and Cave Exit
-    const portalMat = new THREE.MeshStandardMaterial({
-      map: rockTex,
-      bumpMap: rockBump,
-      bumpScale: 0.5,
-      color: 0xa67c54,
-      roughness: 0.9,
-      metalness: 0.05,
-    });
+    const portalMat = enhanceTatooineRockMaterial(
+      new THREE.MeshStandardMaterial({
+        map: rockTex,
+        bumpMap: rockBump,
+        bumpScale: 0.26,
+        color: 0xc89e72,
+        roughness: 0.88,
+        metalness: 0.04,
+      }),
+      'portal',
+    );
+    const browGeo = createSculptedSandstoneGeo(new THREE.IcosahedronGeometry(16, 2), 17, 0.26, 0.45);
     for (const pIdx of [caveStartIdx + 2, caveEndIdx - 2]) {
       const ps = this.samples[pIdx];
       const pYaw = Math.atan2(ps.tx, ps.tz);
@@ -1334,11 +1749,11 @@ export class TatooinePodraceMode {
       portal.rotation.y = pYaw;
 
       const archRing = new THREE.Mesh(
-        new THREE.TorusGeometry(ps.halfWidth + 4.5, 6.2, 10, 22, Math.PI),
+        new THREE.TorusGeometry(ps.halfWidth + 4.5, 6.2, 12, 26, Math.PI),
         portalMat,
       );
       archRing.position.y = 0;
-      const browRock = new THREE.Mesh(new THREE.DodecahedronGeometry(16, 1), portalMat);
+      const browRock = new THREE.Mesh(browGeo, portalMat);
       browRock.scale.set(2.4, 1.1, 1.3);
       browRock.position.set(0, ps.halfWidth + 14, 0);
       portal.add(archRing, browRock);
@@ -1356,24 +1771,37 @@ export class TatooinePodraceMode {
     arena.rotation.y = arenaYaw;
 
     const { map: rockTex, bump: rockBump } = getCanyonRockTextures();
+    const { map: stuccoMap, bump: stuccoBump } = getStuccoAdobeTextures();
+    const stuccoTile = stuccoMap.clone();
+    stuccoTile.repeat.set(3, 3);
+    stuccoTile.needsUpdate = true;
+    const stuccoBumpTile = stuccoBump.clone();
+    stuccoBumpTile.repeat.set(3, 3);
+    stuccoBumpTile.needsUpdate = true;
+
     const stuccoCream = new THREE.MeshStandardMaterial({
-      color: 0xe4d2b4,
-      bumpMap: rockBump,
-      bumpScale: 0.08,
-      roughness: 0.78,
-      metalness: 0.04,
+      map: stuccoTile,
+      color: 0xf0e2c8,
+      bumpMap: stuccoBumpTile,
+      bumpScale: 0.09,
+      roughness: 0.80,
+      metalness: 0.03,
     });
     const stuccoWarm = new THREE.MeshStandardMaterial({
-      color: 0xccb492,
-      bumpMap: rockBump,
-      bumpScale: 0.1,
-      roughness: 0.82,
-      metalness: 0.05,
+      map: stuccoTile,
+      color: 0xd9bf9a,
+      bumpMap: stuccoBumpTile,
+      bumpScale: 0.11,
+      roughness: 0.83,
+      metalness: 0.04,
     });
     const stuccoDark = new THREE.MeshStandardMaterial({
-      color: 0x7c644a,
+      map: stuccoTile,
+      color: 0x866b4f,
+      bumpMap: stuccoBumpTile,
+      bumpScale: 0.10,
       roughness: 0.86,
-      metalness: 0.08,
+      metalness: 0.06,
     });
     const awningGold = new THREE.MeshStandardMaterial({
       color: 0xd8a248,
@@ -1381,14 +1809,17 @@ export class TatooinePodraceMode {
       metalness: 0.08,
       side: THREE.DoubleSide,
     });
-    const cliffMat = new THREE.MeshStandardMaterial({
-      map: rockTex,
-      bumpMap: rockBump,
-      bumpScale: 0.45,
-      color: 0xb88254,
-      roughness: 0.9,
-      metalness: 0.04,
-    });
+    const cliffMat = enhanceTatooineRockMaterial(
+      new THREE.MeshStandardMaterial({
+        map: rockTex,
+        bumpMap: rockBump,
+        bumpScale: 0.28,
+        color: 0xd2a87a,
+        roughness: 0.88,
+        metalness: 0.03,
+      }),
+      'arena-crag',
+    );
     const crowdMat = new THREE.MeshStandardMaterial({
       map: getGrandstandCrowdTexture(),
       roughness: 0.85,
@@ -1546,41 +1977,61 @@ export class TatooinePodraceMode {
       arena.add(stalk, podDisc, podRoof);
     }
 
+    const arenaCragGeo = createSculptedSandstoneGeo(new THREE.IcosahedronGeometry(1, 2), 41, 0.28, 3.8);
     for (const [rx, rz, sx, sy, sz] of [
       [-86, -275, 42, 54, 48],
       [88, -245, 48, 62, 56],
       [92, 255, 46, 58, 52],
       [-90, 295, 44, 52, 46],
     ] as const) {
-      const crag = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 1), cliffMat);
+      const crag = new THREE.Mesh(arenaCragGeo, cliffMat);
       crag.scale.set(sx, sy, sz);
       crag.position.set(rx, sy * 0.42, rz);
       arena.add(crag);
     }
+
+    const castMob = !this.game.input.isMobile;
+    arena.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const m = obj as THREE.Mesh;
+        if (!(m.material as THREE.MeshBasicMaterial).isMeshBasicMaterial) {
+          m.castShadow = castMob;
+          m.receiveShadow = true;
+        }
+      }
+    });
 
     this.group.add(arena);
   }
 
   private buildSectorLandmarksCaveDetailsAndHazards(): void {
     const { map: rockTex, bump: rockBump } = getCanyonRockTextures();
+    const { map: stuccoMap, bump: stuccoBump } = getStuccoAdobeTextures();
     const caveTex = getCaveRockTexture();
+    const castMob = !this.game.input.isMobile;
 
-    const mesaMat = new THREE.MeshStandardMaterial({
-      map: rockTex,
-      bumpMap: rockBump,
-      bumpScale: 0.4,
-      color: 0xd2b28a,
-      roughness: 0.89,
-      metalness: 0.03,
-    });
-    const darkRockMat = new THREE.MeshStandardMaterial({
-      map: rockTex,
-      bumpMap: rockBump,
-      bumpScale: 0.45,
-      color: 0xa6845e,
-      roughness: 0.91,
-      metalness: 0.04,
-    });
+    const mesaMat = enhanceTatooineRockMaterial(
+      new THREE.MeshStandardMaterial({
+        map: rockTex,
+        bumpMap: rockBump,
+        bumpScale: 0.26,
+        color: 0xdcbe96,
+        roughness: 0.88,
+        metalness: 0.03,
+      }),
+      'mesa',
+    );
+    const darkRockMat = enhanceTatooineRockMaterial(
+      new THREE.MeshStandardMaterial({
+        map: rockTex,
+        bumpMap: rockBump,
+        bumpScale: 0.30,
+        color: 0xbe966c,
+        roughness: 0.90,
+        metalness: 0.04,
+      }),
+      'dark-mesa',
+    );
     const caveRockMat = new THREE.MeshStandardMaterial({
       map: caveTex,
       bumpMap: rockBump,
@@ -1592,11 +2043,12 @@ export class TatooinePodraceMode {
       metalness: 0.06,
     });
     const stuccoHutMat = new THREE.MeshStandardMaterial({
-      color: 0xdfd0b6,
-      bumpMap: rockBump,
-      bumpScale: 0.07,
+      map: stuccoMap,
+      color: 0xeadcc2,
+      bumpMap: stuccoBump,
+      bumpScale: 0.08,
       roughness: 0.82,
-      metalness: 0.04,
+      metalness: 0.03,
     });
     const metalDarkMat = new THREE.MeshStandardMaterial({
       color: 0x3b4048,
@@ -1614,12 +2066,16 @@ export class TatooinePodraceMode {
       metalness: 0.34,
     });
 
-    // 1. Tall Eroded Vertical Sandstone Monolith Columns (Sector 2 & Sector 5 Open Fields - Ref Images 3 & 5!)
+    // 1. Tall Eroded Vertical Sandstone Monolith Columns (sculpted multi-tier sedimentary hoodoos!)
     const hoodooCount = 74;
-    const hoodooBaseGeo = new THREE.CylinderGeometry(4.4, 6.2, 1, 9);
-    const hoodooTopGeo = new THREE.CylinderGeometry(3.8, 4.9, 1, 9);
+    const hoodooBaseGeo = createSculptedSandstoneGeo(new THREE.CylinderGeometry(4.3, 6.5, 1, 16, 6), 101, 0.22, 14.0);
+    const hoodooTopGeo = createSculptedSandstoneGeo(new THREE.CylinderGeometry(4.0, 5.1, 1, 16, 5), 202, 0.24, 12.0);
     const hoodooBaseInst = new THREE.InstancedMesh(hoodooBaseGeo, mesaMat, hoodooCount);
     const hoodooTopInst = new THREE.InstancedMesh(hoodooTopGeo, darkRockMat, hoodooCount);
+    hoodooBaseInst.castShadow = castMob;
+    hoodooBaseInst.receiveShadow = true;
+    hoodooTopInst.castShadow = castMob;
+    hoodooTopInst.receiveShadow = true;
 
     for (let i = 0; i < hoodooCount; i++) {
       const inSec2 = i < 46;
@@ -1653,24 +2109,42 @@ export class TatooinePodraceMode {
     hoodooTopInst.instanceMatrix.needsUpdate = true;
     this.group.add(hoodooBaseInst, hoodooTopInst);
 
-    // Distant Natural Rugged Mesa Crag Escarpments framing Open Fields (Reference Image 5 horizon!)
-    const escarpCount = 32;
-    const escarpInst = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 1), mesaMat, escarpCount);
+    // Distant Natural Rugged Mesa Crag Escarpments + Outer Horizon Mesa Ring (photogrammetric sculpted sandstone)
+    const escarpGeo = createSculptedSandstoneGeo(new THREE.IcosahedronGeometry(1, 2), 303, 0.28, 5.2);
+    const escarpCount = 56;
+    const escarpInst = new THREE.InstancedMesh(escarpGeo, mesaMat, escarpCount);
+    escarpInst.castShadow = castMob;
+    escarpInst.receiveShadow = true;
     for (let i = 0; i < escarpCount; i++) {
-      const frac = 0.76 + (i / escarpCount) * 0.18;
-      const idx = Math.floor(frac * SAMPLE_COUNT) % SAMPLE_COUNT;
-      const smp = this.samples[idx];
-      const side = i % 2 === 0 ? 1 : -1;
-      const dist = smp.halfWidth + 115 + (i % 3) * 34;
-      const ex = smp.x + smp.nx * side * dist;
-      const ez = smp.z + smp.nz * dist * side;
-      const gy = this.desertHeightAt(ex, ez);
-      const yaw = Math.atan2(smp.tx, smp.tz) + (this.rnd() - 0.5) * 0.4;
-      _m4.compose(
-        _v1.set(ex, gy + 7, ez),
-        _q1.setFromEuler(_e1.set(0, yaw, 0)),
-        _v2.set(28 + this.rnd() * 22, 16 + this.rnd() * 14, 42 + this.rnd() * 28),
-      );
+      if (i < 32) {
+        const frac = 0.76 + (i / 32) * 0.18;
+        const idx = Math.floor(frac * SAMPLE_COUNT) % SAMPLE_COUNT;
+        const smp = this.samples[idx];
+        const side = i % 2 === 0 ? 1 : -1;
+        const dist = smp.halfWidth + 115 + (i % 3) * 34;
+        const ex = smp.x + smp.nx * side * dist;
+        const ez = smp.z + smp.nz * dist * side;
+        const gy = this.desertHeightAt(ex, ez);
+        const yaw = Math.atan2(smp.tx, smp.tz) + (this.rnd() - 0.5) * 0.4;
+        _m4.compose(
+          _v1.set(ex, gy + 7, ez),
+          _q1.setFromEuler(_e1.set(0, yaw, 0)),
+          _v2.set(30 + this.rnd() * 24, 18 + this.rnd() * 16, 44 + this.rnd() * 30),
+        );
+      } else {
+        // Distant panoramic Tatooine mesa tablelands ringing the outer Dune Sea horizon
+        const ang = ((i - 32) / (escarpCount - 32)) * Math.PI * 2 + (this.rnd() - 0.5) * 0.18;
+        const rad = 2450 + this.rnd() * 680;
+        const ex = Math.cos(ang) * rad;
+        const ez = Math.sin(ang) * rad;
+        const gy = this.desertHeightAt(ex, ez);
+        const h = 48 + this.rnd() * 58;
+        _m4.compose(
+          _v1.set(ex, gy + h * 0.35, ez),
+          _q1.setFromEuler(_e1.set(0, ang + Math.PI * 0.5, 0)),
+          _v2.set(110 + this.rnd() * 85, h, 140 + this.rnd() * 110),
+        );
+      }
       escarpInst.setMatrixAt(i, _m4);
     }
     escarpInst.instanceMatrix.needsUpdate = true;
@@ -1715,6 +2189,13 @@ export class TatooinePodraceMode {
       vapPods.position.set(-10.5, 5.4, 3.2);
 
       farm.add(mainCyl, mainCap, doorway, subDome, vapMast, vapPods);
+      farm.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh && !(o as THREE.Mesh).material) return;
+        if ((o as THREE.Mesh).isMesh) {
+          o.castShadow = castMob;
+          o.receiveShadow = true;
+        }
+      });
       this.group.add(farm);
     }
 
@@ -1885,7 +2366,8 @@ export class TatooinePodraceMode {
       this.group.add(shaft);
     }
 
-    // 6. Trackside Desert Boulder Hazards on High-Speed Sections (Sector 2 & Sector 5 - adds genuine difficulty!)
+    // 6. Trackside Desert Boulder Hazards on High-Speed Sections (sculpted sandstone boulders)
+    const boulderGeo = createSculptedSandstoneGeo(new THREE.IcosahedronGeometry(2.5, 2), 505, 0.24, 2.2);
     const boulderSpecs: [number, number][] = [
       [0.178, 7.5],
       [0.252, -6.2],
@@ -1899,9 +2381,11 @@ export class TatooinePodraceMode {
       const smp = this.samples[idx];
       const bx = smp.x + smp.nx * latOff;
       const bz = smp.z + smp.nz * latOff;
-      const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(2.5, 1), darkRockMat);
+      const boulder = new THREE.Mesh(boulderGeo, darkRockMat);
       boulder.scale.set(1.15, 0.88, 1.1);
       boulder.position.set(bx, smp.y + 1.5, bz);
+      boulder.castShadow = castMob;
+      boulder.receiveShadow = true;
       this.group.add(boulder);
 
       this.hazardPillars.push({
