@@ -111,6 +111,10 @@ export class Audio {
   private turbineFilter!: BiquadFilterNode;
   private turbineGain!: GainNode;
 
+  // Continuous smooth ocean surf wash (zero discrete burst stuttering)
+  private surfFilter!: BiquadFilterNode;
+  private surfGain!: GainNode;
+
   // Fate of the Galaxy Star Wars SFX sample buffers + looping starfighter engine layer
   private rawSfx = new Map<string, ArrayBuffer>();
   private sfxBufs = new Map<string, AudioBuffer>();
@@ -372,6 +376,17 @@ export class Audio {
     this.flashOsc.connect(flashOscFilter); this.flashOsc2.connect(flashOscFilter);
     flashOscFilter.connect(this.flashOscGain); this.flashOscGain.connect(this.bus);
     this.flashOsc.start(); this.flashOsc2.start();
+
+    // ---- Continuous Smooth Ocean Surf Wash (Kamino & Scarif low wave passes, zero burst stutter) ----
+    const surfBrown = c.createBufferSource(); surfBrown.buffer = this.brownBuf; surfBrown.loop = true;
+    const surfPink = c.createBufferSource(); surfPink.buffer = this.pinkBuf; surfPink.loop = true;
+    const surfPinkMix = c.createGain(); surfPinkMix.gain.value = 0.28;
+    this.surfFilter = c.createBiquadFilter(); this.surfFilter.type = 'lowpass'; this.surfFilter.frequency.value = 260; this.surfFilter.Q.value = 0.6;
+    this.surfGain = c.createGain(); this.surfGain.gain.value = 0;
+    surfBrown.connect(this.surfFilter);
+    surfPink.connect(surfPinkMix); surfPinkMix.connect(this.surfFilter);
+    this.surfFilter.connect(this.surfGain); this.surfGain.connect(this.bus);
+    surfBrown.start(); surfPink.start();
 
     // Decode any pre-fetched Fate of the Galaxy SFX buffers now that WebAudio is unlocked
     void this.decodeAllSamples();
@@ -1710,33 +1725,25 @@ export class Audio {
   }
 
   /**
-   * Ocean wave skim spray & turbulent water roar (Tipoca City / Kamino & Scarif low passes).
-   * Throttled smooth overlapping bursts gated every 0.16s, scaled by `intensity` in 0..1.
+   * Smooth continuous ocean wave-skim wash (Tipoca City / Kamino & Scarif low passes).
+   * Modulates a persistent looping surf filter smoothly without discrete raindrop-like puffs.
    */
   waterSkim(intensity: number) {
+    if (!this.ctx || !this.surfGain || !this.surfFilter) return;
+    const t = this.ctx.currentTime;
     const lvl = Math.max(0, Math.min(1, intensity));
-    if (!this.ctx || lvl <= 0.02 || !this.gate('waterSkim', 0.16)) return;
+    this.surfFilter.frequency.setTargetAtTime(220 + lvl * 380, t, 0.16);
+    this.surfGain.gain.setTargetAtTime(lvl > 0.03 ? lvl * 0.075 : 0, t, 0.16);
+  }
 
-    // 1) Frothy high-pass white-noise ocean spray (1800 -> 3600 Hz)
-    this.noise(
-      this.whiteBuf,
-      1800 + Math.random() * 240,
-      3600 - Math.random() * 220,
-      0.9,
-      lvl * 0.16,
-      0.26,
-      undefined,
-      'highpass',
-      0.085,
-    );
-
-    // 2) Turbulent bandpass wave wash (350..900 Hz pink noise)
-    const wash0 = 350 + lvl * 250 + Math.random() * 80;
-    const wash1 = Math.min(900, 500 + lvl * 360 + Math.random() * 40);
-    this.noise(this.pinkBuf, wash0, wash1, 1.35, lvl * 0.24, 0.32, undefined, 'bandpass', 0.095, 0, this.warmCurve);
-
-    // 3) Subtle deep surf rumble (90..180 Hz brown noise)
-    this.noise(this.brownBuf, 90 + lvl * 72, 112 + lvl * 58, 1.0, lvl * 0.2, 0.34, undefined, 'lowpass', 0.1);
+  /**
+   * Deep distant atmospheric ocean-storm thunder roll (zero electric crackle or FM chirp).
+   */
+  distantThunder(intensity = 0.65) {
+    if (!this.ctx || !this.gate('distantThunder', 1.2)) return;
+    const lvl = Math.max(0.1, Math.min(1, intensity));
+    this.noise(this.brownBuf, 140, 44, 0.75, 0.22 * lvl, 2.1, undefined, 'lowpass', 0.28, 0, this.warmCurve);
+    this.noise(this.brownBuf, 108, 36, 0.7, 0.13 * lvl, 1.75, undefined, 'lowpass', 0.34, 0.42, this.warmCurve);
   }
 
   /**

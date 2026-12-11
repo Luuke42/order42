@@ -353,6 +353,7 @@ type ExtendedAudio = Audio & {
   tieFlyby?: () => void;
   vultureFlyby?: () => void;
   waterSkim?: (intensity: number) => void;
+  distantThunder?: (intensity?: number) => void;
   tieLaser?: (at?: THREE.Vector3) => void;
   xwingLaser?: (at?: THREE.Vector3) => void;
   heavyLaser?: (at?: THREE.Vector3) => void;
@@ -475,10 +476,10 @@ export function scarifHeightAt(x: number, z: number): number {
 
 // 4 directional Gerstner-like swell wave components (amplitude sums up to +/-7.2 m)
 const KAMINO_WAVES = [
-  { dx: 0.86, dz: 0.51, k: 0.0155, omega: 1.45, amp: 3.2, phase: 0.2 },
-  { dx: -0.42, dz: 0.91, k: 0.022, omega: 1.92, amp: 2.0, phase: 1.7 },
-  { dx: 0.35, dz: -0.94, k: 0.036, omega: 2.65, amp: 1.25, phase: 3.1 },
-  { dx: -0.92, dz: -0.39, k: 0.054, omega: 3.35, amp: 0.75, phase: 4.6 },
+  { dx: 0.86, dz: 0.51, k: 0.0076, omega: 0.86, amp: 15.8, phase: 0.2 },
+  { dx: -0.42, dz: 0.91, k: 0.0118, omega: 1.16, amp: 9.4, phase: 1.7 },
+  { dx: 0.35, dz: -0.94, k: 0.020, omega: 1.68, amp: 5.0, phase: 3.1 },
+  { dx: -0.92, dz: -0.39, k: 0.034, omega: 2.32, amp: 2.5, phase: 4.6 },
 ] as const;
 
 export function kaminoWaveHeight(x: number, z: number, t: number): number {
@@ -532,6 +533,111 @@ export function deathStarFloorAt(x: number, z: number): number {
 // ============================================================================
 // Procedural Cached Textures
 // ============================================================================
+
+let _tipocaDiffTex: THREE.CanvasTexture | null = null;
+let _tipocaBumpTex: THREE.CanvasTexture | null = null;
+let _tipocaWindowTex: THREE.CanvasTexture | null = null;
+
+function getTipocaHullTextures(): { diffuse: THREE.CanvasTexture; bump: THREE.CanvasTexture; windows: THREE.CanvasTexture } {
+  if (_tipocaDiffTex && _tipocaBumpTex && _tipocaWindowTex) {
+    return { diffuse: _tipocaDiffTex, bump: _tipocaBumpTex, windows: _tipocaWindowTex };
+  }
+  const sz = 512;
+  const cDiff = document.createElement('canvas');
+  cDiff.width = cDiff.height = sz;
+  const ctx = cDiff.getContext('2d')!;
+
+  const cBump = document.createElement('canvas');
+  cBump.width = cBump.height = sz;
+  const btx = cBump.getContext('2d')!;
+
+  const rnd = mulberry32(20020516);
+  ctx.fillStyle = '#738391';
+  ctx.fillRect(0, 0, sz, sz);
+  btx.fillStyle = '#808080';
+  btx.fillRect(0, 0, sz, sz);
+
+  // Interlocking rain-slicked Kaminoan slate-titanium armor plates (matching Ref Images 1, 2 & 3)
+  const rows = 16;
+  const rowH = sz / rows;
+  for (let r = 0; r < rows; r++) {
+    const y = r * rowH;
+    const cols = r % 2 === 0 ? 12 : 16;
+    const colW = sz / cols;
+    const stagger = (r % 3) * 11;
+    for (let c = 0; c < cols; c++) {
+      const x = ((c * colW + stagger) % sz);
+      const w = Math.min(colW, sz - x);
+      const shade = rnd();
+      const tone = shade < 0.25 ? '#5d6d7b' : shade < 0.62 ? '#738392' : shade < 0.88 ? '#8696a4' : '#96a6b4';
+      ctx.fillStyle = tone;
+      ctx.fillRect(x + 1, y + 1, Math.max(1, w - 2), rowH - 2);
+
+      btx.fillStyle = shade < 0.25 ? '#666666' : shade > 0.85 ? '#9c9c9c' : '#808080';
+      btx.fillRect(x + 1, y + 1, Math.max(1, w - 2), rowH - 2);
+
+      // Recessed dark structural panel seam
+      ctx.strokeStyle = 'rgba(32, 44, 54, 0.62)';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(x + 0.5, y + 0.5, Math.max(1, w - 1), rowH - 1);
+      btx.strokeStyle = '#383838';
+      btx.lineWidth = 1.2;
+      btx.strokeRect(x + 0.5, y + 0.5, Math.max(1, w - 1), rowH - 1);
+
+      if (rnd() < 0.28 && w > 18) {
+        ctx.fillStyle = '#485764';
+        ctx.fillRect(x + 5, y + 6, w - 10, 4);
+        btx.fillStyle = '#4a4a4a';
+        btx.fillRect(x + 5, y + 6, w - 10, 4);
+      }
+    }
+  }
+
+  // Subtle vertical rain-streak sheen
+  for (let i = 0; i < 180; i++) {
+    const rx = rnd() * sz;
+    const ry = rnd() * sz;
+    const rh = 18 + rnd() * 64;
+    ctx.fillStyle = rnd() < 0.5 ? 'rgba(205, 226, 240, 0.05)' : 'rgba(22, 34, 46, 0.07)';
+    ctx.fillRect(rx, ry, 1.5, rh);
+  }
+
+  const setup = (canvas: HTMLCanvasElement, srgb: boolean, rx: number, ry: number) => {
+    const t = new THREE.CanvasTexture(canvas);
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(rx, ry);
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    return t;
+  };
+  _tipocaDiffTex = setup(cDiff, true, 5, 3);
+  _tipocaBumpTex = setup(cBump, false, 5, 3);
+
+  // Subtle architectural perimeter observation gallery window strip (individual rooms + dark mullions)
+  const wc = document.createElement('canvas');
+  wc.width = 512;
+  wc.height = 32;
+  const wctx = wc.getContext('2d')!;
+  wctx.fillStyle = '#131d26';
+  wctx.fillRect(0, 0, 512, 32);
+  for (let i = 0; i < 64; i++) {
+    const lit = rnd() > 0.24;
+    if (!lit) continue;
+    const x = i * 8 + 1;
+    const bright = rnd() > 0.45;
+    wctx.fillStyle = bright ? '#bcecf8' : '#6ca4b8';
+    wctx.fillRect(x, 8, 5, 16);
+  }
+  const wTex = new THREE.CanvasTexture(wc);
+  wTex.wrapS = THREE.RepeatWrapping;
+  wTex.wrapT = THREE.ClampToEdgeWrapping;
+  wTex.repeat.set(6, 1);
+  wTex.colorSpace = THREE.SRGBColorSpace;
+  _tipocaWindowTex = wTex;
+
+  return { diffuse: _tipocaDiffTex, bump: _tipocaBumpTex, windows: _tipocaWindowTex };
+}
 
 let _beaconTex: THREE.CanvasTexture | null = null;
 function getBeaconTexture(): THREE.CanvasTexture {
@@ -1879,8 +1985,9 @@ export class StarshipAssaultMode {
   private kaminoLightningFlash = 0;
   private kaminoLightningCD = 2.4;
   private kaminoSkyDome: THREE.Mesh | null = null;
-  private kaminoStormClouds: THREE.Group | null = null;
-  private kaminoFoamCollars: { mesh: THREE.Mesh; x: number; z: number }[] = [];
+  private kaminoSkyTimeUniform: { value: number } | null = null;
+  private kaminoCwGroup: THREE.Group | null = null;
+  private kaminoGcwGroup: THREE.Group | null = null;
 
   // Shared 36-fighter pool & visual bolt pool
   private fighters: AssaultAIFighter[] = [];
@@ -2064,12 +2171,18 @@ export class StarshipAssaultMode {
       if (mg) mg.visible = id === mapId;
     }
 
-    // Toggle era-specific capital fleet visibility on Coruscant
+    // Toggle era-specific capital fleet visibility on Coruscant & Kamino
     if (this.coruscantGcwGroup) {
       this.coruscantGcwGroup.visible = this.era === 'gcw';
     }
     if (this.coruscantCwGroup) {
       this.coruscantCwGroup.visible = this.era === 'clone_wars';
+    }
+    if (this.kaminoGcwGroup) {
+      this.kaminoGcwGroup.visible = this.era === 'gcw';
+    }
+    if (this.kaminoCwGroup) {
+      this.kaminoCwGroup.visible = this.era === 'clone_wars';
     }
 
     // Reset map objectives & dynamic setpieces for a fresh match
@@ -2363,8 +2476,8 @@ export class StarshipAssaultMode {
         return land > 0.25 ? land : -2.2;
       }
       case 'kamino':
-        // Crash floor sits below rolling wave crests so players can skim & slice wave crests cleanly
-        return kaminoWaveHeight(x, z, this.elapsed) - 3.6;
+        // Crash floor sits below giant rolling storm crests so players can surf valleys & slice wave crests
+        return kaminoWaveHeight(x, z, this.elapsed) - 5.5;
       case 'death_star':
         return deathStarFloorAt(x, z);
     }
@@ -3385,25 +3498,25 @@ export class StarshipAssaultMode {
         if (this.kaminoCloudLightningUniform) {
           this.kaminoCloudLightningUniform.value = flash;
         }
-        _cA.setHex(0x111c2b).lerp(_cB.setHex(0x88ccf4), flash * 0.72);
+        _cA.setHex(0x070d14).lerp(_cB.setHex(0x5c96bc), flash * 0.62);
         if (!(scene.background instanceof THREE.Color)) scene.background = _cA.clone();
         else scene.background.copy(_cA);
 
-        _cA.setHex(0x162436).lerp(_cB.setHex(0x94d4fa), flash * 0.66);
-        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(_cA.getHex(), 150, 1620);
+        _cA.setHex(0x09111a).lerp(_cB.setHex(0x68a6cc), flash * 0.55);
+        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(_cA.getHex(), 260, 2100);
         else {
           scene.fog.color.copy(_cA);
-          scene.fog.near = 150;
-          scene.fog.far = 1620;
+          scene.fog.near = 260;
+          scene.fog.far = 2100;
         }
         if (world?.sun) {
-          world.sun.color.setHex(0x9cd2f4).lerp(_cB.setHex(0xf0fbff), flash);
-          world.sun.intensity = 2.05 + flash * 3.4;
+          world.sun.color.setHex(0x8cb8d4).lerp(_cB.setHex(0xeefaff), flash);
+          world.sun.intensity = 1.65 + flash * 3.1;
         }
         if (world?.hemi) {
-          world.hemi.color.setHex(0x6d99be).lerp(_cB.setHex(0xdcf4ff), flash * 0.85);
-          world.hemi.groundColor.setHex(0x0b1c2e);
-          world.hemi.intensity = 1.45 + flash * 1.6;
+          world.hemi.color.setHex(0x567892).lerp(_cB.setHex(0xd4f0ff), flash * 0.82);
+          world.hemi.groundColor.setHex(0x050a10);
+          world.hemi.intensity = 1.18 + flash * 1.45;
         }
         break;
       }
@@ -6997,61 +7110,132 @@ export class StarshipAssaultMode {
     this.group.add(g);
 
     const rnd = mulberry32(200205);
+    const mob = this.game.input.isMobile;
 
-    // 1. Brooding Storm Sky Dome + Churning Overhead Storm Cloud Canopy
-    const stormSkyTex = makeSkyGradientTexture('#08101c', '#132234', '#26405a', '#091524');
+    // 1. Photorealistic Volumetric-Layered Storm Overcast Sky Dome (zero floating 3D sphere blobs!)
+    const kaminoCloudFlash = { value: 0.0 };
+    const skyTimeUniform = { value: 0.0 };
+    this.kaminoCloudLightningUniform = kaminoCloudFlash;
+    this.kaminoSkyTimeUniform = skyTimeUniform;
+
     this.kaminoSkyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(2400, 20, 14),
-      new THREE.MeshBasicMaterial({ map: stormSkyTex, side: THREE.BackSide, depthWrite: false, fog: false }),
+      new THREE.SphereGeometry(4200, 40, 24),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        uniforms: {
+          uTime: skyTimeUniform,
+          uLightning: kaminoCloudFlash,
+        },
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uLightning;
+          varying vec3 vDir;
+          ${SA_GLSL_NOISE}
+          void main() {
+            vec3 d = normalize(vDir);
+            float y = d.y;
+
+            vec3 zenith   = vec3(0.008, 0.015, 0.024);
+            vec3 midStorm = vec3(0.024, 0.042, 0.062);
+            vec3 mistHorz = vec3(0.014, 0.025, 0.038);
+            vec3 nadirSea = vec3(0.004, 0.008, 0.014);
+
+            if (y < 0.0) {
+              vec3 below = mix(mistHorz, nadirSea, clamp(-y * 3.8, 0.0, 1.0));
+              below += vec3(0.24, 0.42, 0.58) * uLightning * (1.0 - clamp(-y * 3.0, 0.0, 1.0)) * 0.42;
+              gl_FragColor = vec4(below, 1.0);
+              return;
+            }
+
+            vec3 col = mix(mistHorz, mix(midStorm, zenith, smoothstep(0.06, 0.72, y)), smoothstep(0.0, 0.14, y));
+
+            // Dramatic domain-warped brooding storm cloud canopy reaching down behind Tipoca spires (Ref Image 3!)
+            vec2 uvMacro = (d.xz / (y + 0.11)) * 0.24 + vec2(uTime * 0.008, -uTime * 0.005);
+            float nMacro = saFbm2(uvMacro);
+            vec2 warp = vec2(nMacro - 0.5, 0.5 - nMacro) * 0.55;
+            vec2 uvBillow = (d.xz / (y + 0.15)) * 0.56 + warp + vec2(-uTime * 0.013, uTime * 0.009);
+            vec2 uvDetail = (d.xz / (y + 0.21)) * 1.30 - warp * 0.7 + vec2(uTime * 0.019, -uTime * 0.014);
+            float nBillow = saFbm2(uvBillow + vec2(3.7, -1.9));
+            float nDetail = saFbm2(uvDetail + vec2(-2.3, 4.1));
+
+            // Remap tight [0.35..0.64] fBm range into high-contrast thunderheads & backlit storm breaks
+            float mContrast = smoothstep(0.35, 0.63, nMacro);
+            float bContrast = smoothstep(0.36, 0.64, nBillow);
+            float dContrast = smoothstep(0.37, 0.65, nDetail);
+            float deckFade  = smoothstep(0.004, 0.075, y);
+
+            vec3 squallDark = vec3(0.005, 0.009, 0.015);
+            vec3 cloudMid   = vec3(0.044, 0.076, 0.105);
+            vec3 cloudBreak = vec3(0.145, 0.225, 0.285);
+
+            col = mix(col, cloudMid, smoothstep(0.22, 0.76, mContrast * 0.5 + bContrast * 0.5) * deckFade * 0.92);
+            col = mix(col, squallDark, smoothstep(0.38, 0.84, mContrast * 0.68 + (1.0 - bContrast) * 0.32) * deckFade * 0.94);
+            float fissure = smoothstep(0.48, 0.88, bContrast * 0.62 + dContrast * 0.38) * (1.0 - smoothstep(0.45, 0.80, mContrast));
+            col = mix(col, cloudBreak, fissure * deckFade * 0.88);
+
+            // Distant diagonal rain-sheet curtains sweeping across the storm horizon
+            float rainVeil = saNoise2(vec2(atan(d.z, d.x) * 24.0 + y * 10.0 + uTime * 0.35, y * 14.0));
+            col += vec3(0.014, 0.026, 0.038) * rainVeil * (1.0 - smoothstep(0.02, 0.26, y)) * 0.45;
+
+            // Sheet-lightning internal cloud scatter illuminating fissures from within
+            float sheet = (0.24 + 0.76 * fissure) * deckFade;
+            col += vec3(0.46, 0.74, 0.94) * uLightning * (0.22 + sheet * 0.95);
+
+            // Dark storm-horizon mist tie-in matching ocean fog color (0x09111a)
+            col = mix(mistHorz + vec3(0.34, 0.58, 0.78) * uLightning * 0.48, col, smoothstep(0.0, 0.048, y));
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
     );
+    this.kaminoSkyDome.renderOrder = -12;
     g.add(this.kaminoSkyDome);
 
-    const cloudGroup = new THREE.Group();
-    const kaminoCloudFlash = { value: 0.0 };
-    this.kaminoCloudLightningUniform = kaminoCloudFlash;
-    const stormCloudMat = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      uniforms: { uLightning: kaminoCloudFlash },
-      vertexShader: `
-        varying float vLocalY;
-        varying vec3 vNorm;
-        void main() {
-          vLocalY = position.y;
-          vNorm = normalize(normal);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform float uLightning;
-        varying float vLocalY;
-        varying vec3 vNorm;
-        void main() {
-          float belly = 1.0 - smoothstep(-0.85, 0.55, vLocalY);
-          vec3 darkBase = vec3(0.055, 0.095, 0.145);
-          vec3 midCloud = vec3(0.125, 0.205, 0.295);
-          vec3 flashCol = vec3(0.58, 0.86, 1.0);
-          vec3 col = mix(midCloud, darkBase, belly * 0.75);
-          // Internal volumetric storm-cloud lightning scatter
-          col += flashCol * uLightning * (0.35 + belly * 0.78);
-          gl_FragColor = vec4(col, 0.88);
-        }
-      `,
-    });
-    const puffGeo = new THREE.SphereGeometry(1, 12, 8);
-    for (let i = 0; i < 32; i++) {
-      const ang = (i / 32) * Math.PI * 2 + rnd() * 0.3;
-      const dist = 140 + rnd() * 960;
-      const m = new THREE.Mesh(puffGeo, stormCloudMat);
-      m.position.set(Math.cos(ang) * dist, 268 + rnd() * 78, Math.sin(ang) * dist);
-      m.scale.set(110 + rnd() * 95, 24 + rnd() * 16, 95 + rnd() * 82);
-      cloudGroup.add(m);
+    // 2. Organic Branching 11-Dome Interconnected Tipoca City Network (Reference Images 1, 2 & 3!)
+    // Deck heights sit at y = 16..27 m while monster storm swells surge to +28..+31 m and drop to -26 m,
+    // allowing giant waves to crash across connecting skybridges and partially submerge lower saucer domes!
+    type TipocaArch = 'hub' | 'spire' | 'neck' | 'bridge_tower';
+    interface TipocaPlatformSpec {
+      x: number;
+      z: number;
+      deckY: number;
+      r: number;
+      arch: TipocaArch;
+      towerH: number;
+      owner?: AssaultFaction;
+      id?: string;
+      objName?: string;
     }
-    this.kaminoStormClouds = cloudGroup;
-    g.add(cloudGroup);
+    const platforms: TipocaPlatformSpec[] = [
+      // Central concourse & Northern / Western branching arms (Empire / CIS defensive sector)
+      { x: 0, z: -15, deckY: 17, r: 78, arch: 'hub', towerH: 18 },
+      { x: -22, z: -215, deckY: 22, r: 74, arch: 'spire', towerH: 76, owner: 'empire', id: 'kamino-imp-north', objName: 'Tipoca North Command Spire' },
+      { x: -212, z: -152, deckY: 16, r: 68, arch: 'neck', towerH: 50 },
+      { x: -376, z: -204, deckY: 11, r: 56, arch: 'hub', towerH: 14 },
+      { x: -252, z: 36, deckY: 20, r: 72, arch: 'spire', towerH: 68, owner: 'empire', id: 'kamino-imp-west', objName: 'Tipoca West Cloning Spire' },
+      { x: 176, z: -220, deckY: 15, r: 62, arch: 'hub', towerH: 16 },
+      { x: 196, z: -24, deckY: 21, r: 74, arch: 'bridge_tower', towerH: 54, owner: 'empire', id: 'kamino-imp-east', objName: 'Tipoca East Flight Control' },
+      // Southern & South-Eastern branching arms (Alliance / Republic sector)
+      { x: 226, z: 168, deckY: 20, r: 76, arch: 'spire', towerH: 72, owner: 'alliance', id: 'kamino-all-se', objName: 'South-East Cloning Spire' },
+      { x: 18, z: 188, deckY: 17, r: 82, arch: 'hub', towerH: 20, owner: 'alliance', id: 'kamino-all-south', objName: 'South Grand Cloning Hub' },
+      { x: -176, z: 214, deckY: 15, r: 66, arch: 'neck', towerH: 46, owner: 'alliance', id: 'kamino-all-sw', objName: 'South-West Sensor Tower' },
+      { x: 42, z: 362, deckY: 11, r: 58, arch: 'hub', towerH: 14 },
+    ];
 
-    // 2. Dynamic Animated 3D Rolling Ocean Wave Mesh (2400x2400, 64x64) + Battlefront 2015 Stormy GLSL Ocean Shader
-    const waveGeo = new THREE.PlaneGeometry(2400, 2400, 64, 64);
+    const domeUniformVecs = platforms.map((p) => new THREE.Vector3(p.x, p.z, p.r));
+
+    // 3. Colossal Animated 3D Planetary Storm Wave Mesh (3400x3400, ~56 m trough-to-crest hurricane swells!)
+    const waveSegs = mob ? 76 : 112;
+    const waveGeo = new THREE.PlaneGeometry(3400, 3400, waveSegs, waveSegs);
     waveGeo.rotateX(-Math.PI / 2);
     const wp = waveGeo.attributes.position;
     const count = wp.count;
@@ -7065,8 +7249,9 @@ export class StarshipAssaultMode {
       uTime: { value: 0 },
       uLightning: { value: 0 },
       uSunDir: { value: new THREE.Vector3(-0.35, 0.56, -0.75).normalize() },
-      uFogColor: { value: new THREE.Color(0x162436) },
+      uFogColor: { value: new THREE.Color(0x09111a) },
       uCameraPos: { value: new THREE.Vector3() },
+      uTipocaDomes: { value: domeUniformVecs },
     };
     this.kaminoOceanUniforms = kaminoUniforms;
 
@@ -7093,6 +7278,7 @@ export class StarshipAssaultMode {
         uniform vec3 uSunDir;
         uniform vec3 uFogColor;
         uniform vec3 uCameraPos;
+        uniform vec3 uTipocaDomes[11];
         varying vec3 vWorldPos;
         varying vec3 vNormalW;
         varying float vWaveY;
@@ -7126,58 +7312,68 @@ export class StarshipAssaultMode {
 
         void main() {
           vec2 xz = vWorldPos.xz;
-          float distFade = 1.0 - smoothstep(240.0, 1450.0, vDist);
+          float distFade = 1.0 - smoothstep(280.0, 1750.0, vDist);
 
-          // Organic fBm storm-chop micro-normal perturbation layered onto live geometric wave normal
-          float e = 1.6;
-          float h0 = fbmStorm(xz * 0.045, uTime);
-          float hx = fbmStorm((xz + vec2(e, 0.0)) * 0.045, uTime);
-          float hz = fbmStorm((xz + vec2(0.0, e)) * 0.045, uTime);
-          float s = 0.72 * (0.22 + 0.78 * distFade);
+          float e = 1.8;
+          float h0 = fbmStorm(xz * 0.042, uTime);
+          float hx = fbmStorm((xz + vec2(e, 0.0)) * 0.042, uTime);
+          float hz = fbmStorm((xz + vec2(0.0, e)) * 0.042, uTime);
+          float s = 0.78 * (0.22 + 0.78 * distFade);
           vec3 N = normalize(vNormalW + vec3((h0 - hx) * s, 0.0, (h0 - hz) * s));
           vec3 V = normalize(uCameraPos - vWorldPos);
           vec3 L = normalize(uSunDir);
 
-          // Deep stormy abyssal navy-teal troughs -> stormy cyan-slate mid-swells
-          vec3 colTrough = vec3(0.018, 0.068, 0.118);
-          vec3 colMid    = vec3(0.052, 0.175, 0.268);
-          vec3 colCrest  = vec3(0.118, 0.365, 0.475);
+          // Deep, ominous abyssal black-navy storm troughs -> dark brooding steel-slate crests (Ref Images 1, 2 & 3!)
+          vec3 colTrough = vec3(0.0022, 0.0048, 0.0085);
+          vec3 colMid    = vec3(0.0058, 0.0118, 0.0188);
+          vec3 colCrest  = vec3(0.0145, 0.0280, 0.0410);
 
-          float hNorm = clamp((vWaveY + 6.5) / 13.0, 0.0, 1.0);
-          vec3 waterCol = mix(colTrough, colMid, smoothstep(0.08, 0.56, hNorm));
-          float sss = pow(clamp(hNorm, 0.0, 1.0), 2.2) * (0.45 + 0.55 * max(dot(N, L), 0.0));
-          waterCol = mix(waterCol, colCrest, sss * 0.65);
+          float hNorm = clamp((vWaveY + 28.0) / 60.0, 0.0, 1.0);
+          vec3 waterCol = mix(colTrough, colMid, smoothstep(0.14, 0.66, hNorm));
+          float sss = pow(clamp(hNorm, 0.0, 1.0), 2.8) * (0.35 + 0.65 * max(dot(N, L), 0.0));
+          waterCol = mix(waterCol, colCrest, sss * 0.58);
 
-          // Organic wind-sheared whitecap foam crests (zero grid striping!)
+          // Thin wind-torn spindrift streaks strictly on razor-sharp breaking crests & violent stilt impacts
           float steep = clamp(1.0 - vNormalW.y, 0.0, 1.0);
-          float crestBand = smoothstep(2.4, 6.0, vWaveY);
-          float foamNoise = fbmStorm(xz * 0.075, uTime * 1.15);
-          float foamMask = clamp(crestBand * smoothstep(0.32, 0.78, foamNoise + steep * 1.1), 0.0, 1.0);
+          float crestBand = smoothstep(20.0, 32.5, vWaveY);
+          float foamNoise = fbmStorm(xz * 0.075, uTime * 1.18);
+          float foamFine  = fbmStorm(xz * 0.18 + vec2(3.1, -2.4), uTime * 1.48);
+          float wispyNoise = foamNoise * 0.52 + foamFine * 0.48;
+          float foamMask = clamp(crestBand * smoothstep(0.54, 0.78, wispyNoise + steep * 0.65), 0.0, 1.0);
 
-          vec3 foamCol = mix(vec3(0.68, 0.85, 0.92), vec3(0.92, 0.98, 1.0), 0.35 + 0.65 * uLightning);
-          waterCol = mix(waterCol, foamCol, foamMask * 0.82);
+          // Subtle broken storm whitewater churning around vertical stilt pilings & surging saucer rims
+          float structFoam = 0.0;
+          for (int di = 0; di < 11; di++) {
+            vec3 dm = uTipocaDomes[di];
+            float dd = length(xz - dm.xy);
+            float outerStiltBand = exp(-pow((dd - dm.z * 0.64) / 5.5, 2.0));
+            float innerStiltBand = exp(-pow((dd - dm.z * 0.28) / 4.5, 2.0));
+            float rimCrash = exp(-pow((dd - dm.z * 0.97) / 8.5, 2.0)) * smoothstep(14.0, 25.0, vWaveY);
+            structFoam = max(structFoam, (outerStiltBand * 0.70 + innerStiltBand * 0.50) * 0.62 + rimCrash * 0.85);
+          }
+          float brokenSpray = smoothstep(0.55, 0.82, wispyNoise);
+          foamMask = clamp(max(foamMask, structFoam * brokenSpray), 0.0, 1.0);
 
-          // Schlick Fresnel stormy overcast sky + electric blue-white lightning flash reflections
+          vec3 foamCol = mix(vec3(0.13, 0.18, 0.22), vec3(0.68, 0.84, 0.95), 0.18 + 0.82 * uLightning);
+          waterCol = mix(waterCol, foamCol, foamMask * 0.56);
+
           float ndv = max(dot(N, V), 0.0);
-          float fresnel = 0.025 + 0.975 * pow(1.0 - ndv, 4.6);
-          vec3 stormSky = mix(vec3(0.07, 0.13, 0.21), vec3(0.17, 0.28, 0.40), pow(1.0 - ndv, 1.6));
-          vec3 lightningSky = vec3(0.65, 0.88, 1.0);
-          vec3 reflSky = mix(stormSky, lightningSky, clamp(uLightning * 0.92, 0.0, 1.0));
-          vec3 col = mix(waterCol, reflSky, clamp(fresnel * (0.72 + 0.20 * uLightning), 0.0, 0.86));
+          float fresnel = 0.02 + 0.98 * pow(1.0 - ndv, 4.8);
+          vec3 stormSky = mix(vec3(0.007, 0.013, 0.021), vec3(0.025, 0.043, 0.062), pow(1.0 - ndv, 1.7));
+          vec3 lightningSky = vec3(0.46, 0.72, 0.92);
+          vec3 reflSky = mix(stormSky, lightningSky, clamp(uLightning * 0.88, 0.0, 1.0));
+          vec3 col = mix(waterCol, reflSky, clamp(fresnel * (0.62 + 0.24 * uLightning), 0.0, 0.76));
 
-          // Crisp cold storm specular glints (blazing electric blue-white during lightning strikes)
           vec3 H = normalize(L + V);
           float ndh = max(dot(N, H), 0.0);
-          float specSharp = pow(ndh, 190.0) * (0.95 + uLightning * 3.4);
-          float specBroad = pow(ndh, 28.0) * (0.16 + uLightning * 0.72);
-          vec3 specCol = mix(vec3(0.72, 0.90, 1.0), vec3(0.92, 0.98, 1.0), uLightning);
+          float specSharp = pow(ndh, 210.0) * (0.34 + uLightning * 3.1);
+          float specBroad = pow(ndh, 34.0) * (0.032 + uLightning * 0.55);
+          vec3 specCol = mix(vec3(0.36, 0.50, 0.62), vec3(0.88, 0.96, 1.0), uLightning);
           col += specCol * (specSharp + specBroad) * (1.0 - foamMask * 0.5);
+          col += waterCol * vec3(0.22, 0.38, 0.52) * uLightning * 0.55;
 
-          col += waterCol * vec3(0.28, 0.44, 0.58) * uLightning * 0.58;
-
-          float fogFactor = smoothstep(160.0, 1620.0, vDist);
+          float fogFactor = smoothstep(260.0, 2100.0, vDist);
           col = mix(col, uFogColor, fogFactor);
-
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -7189,183 +7385,422 @@ export class StarshipAssaultMode {
     this.kaminoWaveBaseXZ = baseXZ;
     g.add(waveMesh);
 
-    // 3. 6 Attack of the Clones Tipoca City Domed Stilt Complexes -- Battlefront 2015 Wet Brushed-Titanium PBR
-    const platforms: { x: number; z: number; deckY: number; r: number; owner: AssaultFaction; padAng: number; objName?: string; id?: string }[] = [
-      { x: 0, z: -175, deckY: 52, r: 48, owner: 'empire', padAng: Math.PI * 0.5, id: 'kamino-imp-central', objName: 'Tipoca Central Shield Spire' },
-      { x: -205, z: -235, deckY: 44, r: 38, owner: 'empire', padAng: Math.PI * 0.25, id: 'kamino-imp-west', objName: 'Tipoca West Comm Relay' },
-      { x: 205, z: -220, deckY: 46, r: 38, owner: 'empire', padAng: Math.PI * 0.75, id: 'kamino-imp-east', objName: 'Tipoca East Comm Relay' },
-      { x: -225, z: 65, deckY: 40, r: 36, owner: 'alliance', padAng: -Math.PI * 0.25, id: 'kamino-all-west', objName: 'South-West Pad Relay Spire' },
-      { x: 220, z: 75, deckY: 42, r: 36, owner: 'alliance', padAng: -Math.PI * 0.75, id: 'kamino-all-east', objName: 'South-East Pad Relay Spire' },
-      { x: 0, z: 255, deckY: 48, r: 44, owner: 'alliance', padAng: -Math.PI * 0.5, id: 'kamino-all-south', objName: 'South Cloning Dome Relay' },
+    // 4. Tipoca City Multi-Stilt Saucers, Hyperbolic Spire Towers & Wide Covered Skybridges
+    const tipocaTex = getTipocaHullTextures();
+    const kamHullLight = pbrMat(0xc4d4e0, 0.34, 0.32, {
+      map: tipocaTex.diffuse,
+      bumpMap: tipocaTex.bump,
+      bumpScale: 0.55,
+      envMapIntensity: 1.15,
+    });
+    const kamHullMid = pbrMat(0x9fb0be, 0.36, 0.36, {
+      map: tipocaTex.diffuse,
+      bumpMap: tipocaTex.bump,
+      bumpScale: 0.48,
+      envMapIntensity: 1.1,
+    });
+    const kamUnderDark = pbrMat(0x2c3c4a, 0.38, 0.48, {
+      bumpMap: tipocaTex.bump,
+      bumpScale: 0.35,
+      envMapIntensity: 1.05,
+    });
+    const kamStiltDark = pbrMat(0x18232e, 0.34, 0.66, { envMapIntensity: 1.1 });
+    const kamWindowBandMat = new THREE.MeshStandardMaterial({
+      map: tipocaTex.windows,
+      emissiveMap: tipocaTex.windows,
+      emissive: new THREE.Color(0x9ee6f8),
+      emissiveIntensity: 1.25,
+      roughness: 0.2,
+      metalness: 0.3,
+    });
+    const redStrobeMat = new THREE.MeshBasicMaterial({ color: 0xff3b2f });
+
+    // Shared unit LatheGeometries scaled per saucer radius for sleek, seamless Kaminoan curves
+    const upperCapPts = [
+      new THREE.Vector2(1.02, 1.1),
+      new THREE.Vector2(1.00, 2.2),
+      new THREE.Vector2(0.90, 4.8),
+      new THREE.Vector2(0.72, 8.2),
+      new THREE.Vector2(0.48, 10.8),
+      new THREE.Vector2(0.22, 12.2),
+      new THREE.Vector2(0.0, 12.6),
+    ];
+    const upperCapGeo = new THREE.LatheGeometry(upperCapPts, 40);
+
+    const underHullPts = [
+      new THREE.Vector2(0.18, -11.0),
+      new THREE.Vector2(0.42, -8.2),
+      new THREE.Vector2(0.72, -4.6),
+      new THREE.Vector2(0.95, -1.6),
+      new THREE.Vector2(0.94, 0.0),
+    ];
+    const underHullGeo = new THREE.LatheGeometry(underHullPts, 36);
+
+    // Hyperbolic cooling-tower / volcano spire profile (Reference Images 1 right & 3 background!)
+    const spirePts: THREE.Vector2[] = [];
+    for (let s = 0; s <= 18; s++) {
+      const u = s / 18;
+      const rad = 0.115 + 0.365 * Math.pow(1 - u, 2.35);
+      spirePts.push(new THREE.Vector2(rad, u));
+    }
+    const unitSpireGeo = new THREE.LatheGeometry(spirePts, 36);
+
+    // Slender flared neck + bulbous ovoid observation pod (Reference Image 1 foreground!)
+    const neckPts: THREE.Vector2[] = [
+      new THREE.Vector2(0.14, 0.0),
+      new THREE.Vector2(0.075, 0.16),
+      new THREE.Vector2(0.046, 0.42),
+      new THREE.Vector2(0.042, 0.72),
+      new THREE.Vector2(0.068, 0.83),
+      new THREE.Vector2(0.128, 0.90),
+      new THREE.Vector2(0.132, 0.95),
+      new THREE.Vector2(0.085, 0.99),
+      new THREE.Vector2(0.0, 1.0),
+    ];
+    const unitNeckGeo = new THREE.LatheGeometry(neckPts, 30);
+
+    const bridgePairs: [number, number][] = [
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [2, 4],
+      [1, 5],
+      [0, 6],
+      [6, 7],
+      [7, 8],
+      [0, 8],
+      [8, 9],
+      [8, 10],
     ];
 
-    const hullNorm = getImperialHullNormalTexture();
-    const kamTitanium = pbrMat(0xe8f1fa, 0.24, 0.58, {
-      normalMap: hullNorm,
-      normalScale: new THREE.Vector2(0.35, 0.35),
-      envMapIntensity: 1.55,
-    });
-    const kamSilver = pbrMat(0xa6b9cc, 0.25, 0.64, {
-      normalMap: hullNorm,
-      normalScale: new THREE.Vector2(0.4, 0.4),
-      envMapIntensity: 1.48,
-    });
-    const kamDark = pbrMat(0x1f2a36, 0.26, 0.7, { envMapIntensity: 1.35 });
-    const kamStiltDark = pbrMat(0x17212c, 0.28, 0.68, { envMapIntensity: 1.25 });
-    const windowGlow = pbrMat(0xdcfcff, 0.14, 0.1, { emissive: 0xb6f8ff, emissiveIntensity: 2.2 });
-    const padCyan = pbrMat(0x5ef4ff, 0.14, 0.1, { emissive: 0x48ecff, emissiveIntensity: 2.2 });
-    const holoDockMat = new THREE.MeshBasicMaterial({
-      color: 0x62f6ff,
-      transparent: true,
-      opacity: 0.78,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const splashFoamMat = new THREE.MeshBasicMaterial({
-      color: 0xdcf8ff,
-      transparent: true,
-      opacity: 0.62,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
+    // Pre-count all vertical sea-stilts (12 under each of the 11 domes + 4 under each of the 11 wide bridges = 176 pilings!)
+    const totalStilts = platforms.length * 12 + bridgePairs.length * 4;
+    const stiltGeo = new THREE.CylinderGeometry(1, 1.08, 1, 12);
+    const stiltInst = new THREE.InstancedMesh(stiltGeo, kamStiltDark, totalStilts);
+    let stiltIdx = 0;
+    const addStilt = (sx: number, sz: number, topY: number, rad: number) => {
+      const botY = -68;
+      const h = topY - botY;
+      _m4.compose(_v1.set(sx, botY + h * 0.5, sz), _q1.identity(), _v2.set(rad, h, rad));
+      stiltInst.setMatrixAt(stiltIdx++, _m4);
+    };
 
-    this.kaminoFoamCollars = [];
+    const needleGeo = new THREE.CylinderGeometry(0.18, 0.95, 1, 8);
+    const strobeGeo = new THREE.SphereGeometry(0.62, 6, 6);
 
     for (let i = 0; i < platforms.length; i++) {
       const pf = platforms[i];
       const pg = new THREE.Group();
-      pg.position.set(pf.x, 0, pf.z);
+      pg.position.set(pf.x, pf.deckY, pf.z);
 
-      // Heavy dark rain-streaked sea-stilts + diagonal bracing struts plunging deep below waves
-      const mainStilt = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 13.5, pf.deckY + 30, 14), kamStiltDark);
-      mainStilt.position.y = (pf.deckY - 30) * 0.5;
-      pg.add(mainStilt);
-      for (let s = 0; s < 3; s++) {
-        const ang = (s * Math.PI * 2) / 3 + 0.4;
-        const sx = Math.cos(ang) * (pf.r * 0.46);
-        const sz = Math.sin(ang) * (pf.r * 0.46);
-        const strut = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 4.8, pf.deckY + 26, 8), kamDark);
-        strut.position.set(sx, (pf.deckY - 26) * 0.5, sz);
-        pg.add(strut);
+      // Forest of 12 vertical cylindrical sea-stilt legs beneath every saucer dome (Ref Images 1, 2 & 3!)
+      for (let s = 0; s < 8; s++) {
+        const ang = (s / 8) * Math.PI * 2 + i * 0.21;
+        const dist = pf.r * 0.64;
+        addStilt(pf.x + Math.cos(ang) * dist, pf.z + Math.sin(ang) * dist, pf.deckY - 2.5, 2.9);
+      }
+      for (let s = 0; s < 4; s++) {
+        const ang = (s / 4) * Math.PI * 2 + 0.39;
+        const dist = pf.r * 0.28;
+        addStilt(pf.x + Math.cos(ang) * dist, pf.z + Math.sin(ang) * dist, pf.deckY - 5.0, 3.8);
       }
 
-      // Frothy foaming wave splash collar wrapping the base of the sea-stilts at the waterline
-      const collar = new THREE.Mesh(new THREE.RingGeometry(11.5, pf.r * 0.62, 20).rotateX(-Math.PI / 2), splashFoamMat);
-      collar.position.set(pf.x, 2.0, pf.z);
-      g.add(collar);
-      this.kaminoFoamCollars.push({ mesh: collar, x: pf.x, z: pf.z });
+      // Tapered dark under-saucer + recessed illuminated perimeter observation gallery + wide overhanging upper saucer cap
+      const underMesh = new THREE.Mesh(underHullGeo, kamUnderDark);
+      underMesh.scale.set(pf.r, 1, pf.r);
 
-      // Sleek wide curved Tipoca saucer overhang deck
-      const underSaucer = new THREE.Mesh(new THREE.CylinderGeometry(pf.r * 1.06, pf.r * 0.46, 11.5, 28), kamDark);
-      underSaucer.position.y = pf.deckY - 4.2;
-
-      const deckRim = new THREE.Mesh(new THREE.CylinderGeometry(pf.r * 1.12, pf.r * 1.08, 4.4, 28), kamSilver);
-      deckRim.position.y = pf.deckY + 2.8;
-
-      // Blazing blooming white-cyan perimeter interior window band
-      const windowBand = new THREE.Mesh(new THREE.CylinderGeometry(pf.r * 1.135, pf.r * 1.135, 1.9, 28), windowGlow);
-      windowBand.position.y = pf.deckY + 3.0;
-
-      const padRing = new THREE.Mesh(new THREE.TorusGeometry(pf.r * 1.13, 0.75, 6, 36).rotateX(Math.PI / 2), padCyan);
-      padRing.position.y = pf.deckY + 5.2;
-
-      // Curved elevated landing-pad apron jutting from the saucer with glowing cyan holographic docking rings
-      const padDist = pf.r * 1.48;
-      const pxOff = Math.cos(pf.padAng) * padDist;
-      const pzOff = Math.sin(pf.padAng) * padDist;
-      const apronDeck = new THREE.Mesh(new THREE.CylinderGeometry(pf.r * 0.44, pf.r * 0.28, 4.0, 20), kamSilver);
-      apronDeck.position.set(pxOff, pf.deckY + 1.4, pzOff);
-      const apronWalkway = new THREE.Mesh(new THREE.BoxGeometry(7.5, 2.6, pf.r * 0.56), kamDark);
-      apronWalkway.position.set(Math.cos(pf.padAng) * (pf.r * 1.02), pf.deckY + 1.2, Math.sin(pf.padAng) * (pf.r * 1.02));
-      apronWalkway.rotation.y = -pf.padAng + Math.PI / 2;
-      const holoRingOuter = new THREE.Mesh(new THREE.RingGeometry(pf.r * 0.30, pf.r * 0.37, 24).rotateX(-Math.PI / 2), holoDockMat);
-      holoRingOuter.position.set(pxOff, pf.deckY + 3.8, pzOff);
-      const holoRingInner = new THREE.Mesh(new THREE.TorusGeometry(pf.r * 0.22, 0.55, 6, 24).rotateX(Math.PI / 2), padCyan);
-      holoRingInner.position.set(pxOff, pf.deckY + 5.0, pzOff);
-
-      // Rain-slick wet brushed-titanium Kaminoan dome with glowing skylight seam
-      const dome = new THREE.Mesh(
-        new THREE.SphereGeometry(pf.r * 0.62, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.54),
-        kamTitanium,
+      const galleryMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(pf.r * 0.978, pf.r * 0.968, 2.8, 36, 1, true),
+        kamWindowBandMat,
       );
-      dome.position.y = pf.deckY + 4.8;
-      const domeSeam = new THREE.Mesh(new THREE.TorusGeometry(pf.r * 0.52, 0.7, 6, 28).rotateX(Math.PI / 2), windowGlow);
-      domeSeam.position.y = pf.deckY + 4.8 + pf.r * 0.33;
+      galleryMesh.position.y = 0.2;
 
-      // Tall needle-sharp twin communication spires flanking the main dome + central objective relay spire
-      for (const s of [-1, 1]) {
-        const needleH = pf.r * 1.15;
-        const needle = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 2.2, needleH, 8), kamSilver);
-        needle.position.set(s * (pf.r * 0.34), pf.deckY + pf.r * 0.45 + needleH * 0.5, -pf.r * 0.14);
-        const needleTip = new THREE.Mesh(new THREE.SphereGeometry(1.1, 6, 6), padCyan);
-        needleTip.position.set(s * (pf.r * 0.34), pf.deckY + pf.r * 0.45 + needleH + 0.8, -pf.r * 0.14);
-        pg.add(needle, needleTip);
+      const upperMesh = new THREE.Mesh(upperCapGeo, kamHullLight);
+      upperMesh.scale.set(pf.r, pf.r / 64, pf.r);
+      upperMesh.position.y = 0.4;
+
+      // Stepped outer saucer rim collar
+      const rimCollar = new THREE.Mesh(
+        new THREE.CylinderGeometry(pf.r * 0.99, pf.r * 1.02, 1.5, 40),
+        kamHullMid,
+      );
+      rimCollar.position.y = 1.1;
+
+      pg.add(underMesh, galleryMesh, upperMesh, rimCollar);
+
+      const roofBaseY = 0.4 + (pf.r / 64) * 10.5;
+      const objCoreMeshes: THREE.Mesh[] = [];
+      const objGlowMats: THREE.MeshBasicMaterial[] = [];
+      let objTargetY = pf.deckY + roofBaseY + pf.towerH * 0.72;
+
+      if (pf.arch === 'spire') {
+        // Sweeping Hyperbolic Spire Tower (Ref Images 1 right & 3 background!)
+        const spire = new THREE.Mesh(unitSpireGeo, kamHullLight);
+        spire.position.y = roofBaseY - 2.2;
+        spire.scale.set(pf.r, pf.towerH, pf.r);
+
+        const crownY = roofBaseY - 2.2 + pf.towerH;
+        const crownCap = new THREE.Mesh(
+          new THREE.CylinderGeometry(pf.r * 0.118, pf.r * 0.124, 3.8, 24),
+          kamUnderDark,
+        );
+        crownCap.position.y = crownY + 1.2;
+
+        const crownWindows = new THREE.Mesh(
+          new THREE.CylinderGeometry(pf.r * 0.121, pf.r * 0.121, 1.8, 24, 1, true),
+          kamWindowBandMat,
+        );
+        crownWindows.position.y = crownY + 1.4;
+        pg.add(spire, crownCap, crownWindows);
+        objCoreMeshes.push(crownCap);
+        objTargetY = pf.deckY + crownY;
+
+        // Asymmetric razor-thin sensor needles + tiny red aviation beacons
+        const needleSpecs: [number, number, number][] = [
+          [-pf.r * 0.045, 0.02 * pf.r, 26],
+          [pf.r * 0.052, -0.03 * pf.r, 19],
+          [0, pf.r * 0.055, 14],
+        ];
+        for (const [nx, nz, nh] of needleSpecs) {
+          const nd = new THREE.Mesh(needleGeo, kamHullMid);
+          nd.position.set(nx, crownY + 2.8 + nh * 0.5, nz);
+          nd.scale.set(1, nh, 1);
+          pg.add(nd);
+          if (nh >= 24) {
+            const st = new THREE.Mesh(strobeGeo, redStrobeMat);
+            st.position.set(nx, crownY + 2.8 + nh + 0.4, nz);
+            pg.add(st);
+          }
+        }
+      } else if (pf.arch === 'neck') {
+        // Slender Observation Control Neck + Bulbous Ovoid Pod (Ref Image 1 foreground!)
+        const neck = new THREE.Mesh(unitNeckGeo, kamHullMid);
+        neck.position.y = roofBaseY - 1.5;
+        neck.scale.set(pf.r, pf.towerH, pf.r);
+
+        const podY = roofBaseY - 1.5 + pf.towerH * 0.92;
+        const podWin = new THREE.Mesh(
+          new THREE.CylinderGeometry(pf.r * 0.133, pf.r * 0.133, 1.6, 24, 1, true),
+          kamWindowBandMat,
+        );
+        podWin.position.y = podY;
+        pg.add(neck, podWin);
+        objCoreMeshes.push(neck);
+        objTargetY = pf.deckY + podY;
+
+        // Flanking slender vertical spires mounted directly on the saucer dome roof (Ref Image 1!)
+        for (const [ang, distF, nh] of [
+          [0.6, 0.34, 24],
+          [2.4, 0.38, 19],
+          [4.3, 0.31, 22],
+        ] as const) {
+          const nx = Math.cos(ang) * pf.r * distF;
+          const nz = Math.sin(ang) * pf.r * distF;
+          const nd = new THREE.Mesh(needleGeo, kamHullMid);
+          nd.position.set(nx, roofBaseY - 1.0 + nh * 0.5, nz);
+          nd.scale.set(0.95, nh, 0.95);
+          pg.add(nd);
+        }
+      } else if (pf.arch === 'bridge_tower') {
+        // Angular T-Bridge Flight Control Tower (Ref Image 2 upper-right!)
+        const shaft = new THREE.Mesh(
+          new THREE.CylinderGeometry(pf.r * 0.13, pf.r * 0.24, pf.towerH * 0.82, 16),
+          kamHullLight,
+        );
+        shaft.position.y = roofBaseY - 1.5 + pf.towerH * 0.41;
+
+        const bridgeY = roofBaseY - 1.5 + pf.towerH * 0.86;
+        const tWing = new THREE.Mesh(new THREE.BoxGeometry(pf.r * 0.56, 6.2, 14.5), kamHullMid);
+        tWing.position.y = bridgeY;
+        const tVisor = new THREE.Mesh(new THREE.BoxGeometry(pf.r * 0.52, 1.8, 15.1), kamWindowBandMat);
+        tVisor.position.y = bridgeY + 0.4;
+
+        const mast = new THREE.Mesh(needleGeo, kamHullMid);
+        mast.position.set(0, bridgeY + 3.1 + 9, 0);
+        mast.scale.set(1, 18, 1);
+        const st = new THREE.Mesh(strobeGeo, redStrobeMat);
+        st.position.set(0, bridgeY + 21.5, 0);
+
+        pg.add(shaft, tWing, tVisor, mast, st);
+        objCoreMeshes.push(tWing);
+        objTargetY = pf.deckY + bridgeY;
+      } else {
+        // Concentric Stepped Saucer Hub / Landing Concourse (Ref Image 2 center & outriggers!)
+        const tier1 = new THREE.Mesh(
+          new THREE.CylinderGeometry(pf.r * 0.46, pf.r * 0.54, 4.2, 24),
+          kamHullMid,
+        );
+        tier1.position.y = roofBaseY - 0.5;
+        const tier2 = new THREE.Mesh(
+          new THREE.CylinderGeometry(pf.r * 0.24, pf.r * 0.31, 3.6, 16),
+          kamUnderDark,
+        );
+        tier2.position.y = roofBaseY + 2.4;
+        const mast = new THREE.Mesh(needleGeo, kamHullMid);
+        mast.position.set(-pf.r * 0.18, roofBaseY + 3.5 + 8, -pf.r * 0.12);
+        mast.scale.set(0.85, 16, 0.85);
+        pg.add(tier1, tier2, mast);
+        objCoreMeshes.push(tier2);
+        objTargetY = pf.deckY + roofBaseY + 6;
       }
 
-      const spireH = pf.r * 1.02;
-      const spireMast = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 4.4, spireH, 10), kamSilver);
-      spireMast.position.y = pf.deckY + pf.r * 0.56 + spireH * 0.5;
-
-      const relayGlow = new THREE.MeshBasicMaterial({ color: pf.owner === 'empire' ? 0x52ff78 : 0x56ecff });
-      const relayOrb = new THREE.Mesh(new THREE.OctahedronGeometry(5.8, 0), relayGlow);
-      relayOrb.position.y = pf.deckY + pf.r * 0.56 + spireH + 4.2;
-      const relayRing = new THREE.Mesh(new THREE.TorusGeometry(8.8, 0.85, 6, 18).rotateX(Math.PI / 2), relayGlow);
-      relayRing.position.y = relayOrb.position.y;
-
-      pg.add(underSaucer, deckRim, windowBand, padRing, apronDeck, apronWalkway, holoRingOuter, holoRingInner, dome, domeSeam, spireMast, relayOrb, relayRing);
       g.add(pg);
 
+      // Register saucer cylinder collider + central tower collider if tall
       this.mapColliders.kamino.push({
-        pos: new THREE.Vector3(pf.x, pf.deckY + 8, pf.z),
-        radius: pf.r * 1.06,
-        halfY: 24,
+        pos: new THREE.Vector3(pf.x, pf.deckY + 3, pf.z),
+        radius: pf.r * 1.02,
+        halfY: 15,
         kind: 'cylinder',
       });
+      if (pf.towerH > 30) {
+        this.mapColliders.kamino.push({
+          pos: new THREE.Vector3(pf.x, pf.deckY + 12 + pf.towerH * 0.5, pf.z),
+          radius: pf.r * 0.20,
+          halfY: pf.towerH * 0.5,
+          kind: 'cylinder',
+        });
+      }
 
-      if (pf.id && pf.objName) {
+      if (pf.id && pf.objName && pf.owner) {
+        const beaconGlow = new THREE.MeshBasicMaterial({
+          color: pf.owner === 'alliance' ? 0x62d8ff : 0xff5a4e,
+        });
+        const beaconCore = new THREE.Mesh(new THREE.SphereGeometry(2.6, 10, 8), beaconGlow);
+        beaconCore.position.set(0, objTargetY - pf.deckY + 2.5, 0);
+        pg.add(beaconCore);
+        objCoreMeshes.push(beaconCore);
+        objGlowMats.push(beaconGlow);
+
         this.createObjective(
           'kamino',
           pf.id,
           pf.objName,
           pf.owner,
-          new THREE.Vector3(pf.x, relayOrb.position.y, pf.z),
-          21,
-          230,
+          new THREE.Vector3(pf.x, objTargetY, pf.z),
+          24,
+          250,
           pg,
-          [relayOrb, relayRing, spireMast],
-          [relayGlow],
+          objCoreMeshes,
+          objGlowMats,
         );
       }
     }
 
-    // Elevated glowing cyan sky-bridges linking Tipoca City platforms
-    const bridgePairs: [number, number][] = [
-      [0, 1],
-      [0, 2],
-      [1, 3],
-      [2, 4],
-      [3, 5],
-      [4, 5],
-    ];
+    // 11 Wide (28 m!) Covered Rim-to-Rim Skybridge Corridors with Vertical Ocean Stilt Supports (Ref Image 2!)
+    const bridgeW = 28;
     for (const [ia, ib] of bridgePairs) {
       const a = platforms[ia];
       const b = platforms[ib];
-      const pA = new THREE.Vector3(a.x, a.deckY + 2, a.z);
-      const pB = new THREE.Vector3(b.x, b.deckY + 2, b.z);
-      const len = pA.distanceTo(pB);
-      const mid = pA.clone().add(pB).multiplyScalar(0.5);
-      const br = new THREE.Mesh(new THREE.BoxGeometry(5.6, 2.6, len), kamSilver);
-      br.position.copy(mid);
-      br.lookAt(pB);
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.75, len), windowGlow);
-      rail.position.y = 1.5;
-      br.add(rail);
-      g.add(br);
+      const pA = new THREE.Vector3(a.x, a.deckY + 0.4, a.z);
+      const pB = new THREE.Vector3(b.x, b.deckY + 0.4, b.z);
+      const fullDist = pA.distanceTo(pB);
+      const dir = pB.clone().sub(pA).normalize();
+
+      // Embed cleanly 18 m inside each saucer rim so there is zero gap
+      const startOff = Math.max(12, a.r - 18);
+      const endOff = Math.max(12, b.r - 18);
+      const spanLen = Math.max(24, fullDist - startOff - endOff);
+      const startPt = pA.clone().addScaledVector(dir, startOff);
+      const endPt = pB.clone().addScaledVector(dir, -endOff);
+      const mid = startPt.clone().add(endPt).multiplyScalar(0.5);
+
+      const bg = new THREE.Group();
+      bg.position.copy(mid);
+      bg.lookAt(endPt);
+
+      const upperDeck = new THREE.Mesh(new THREE.BoxGeometry(bridgeW, 3.2, spanLen), kamHullMid);
+      upperDeck.position.y = 1.6;
+      const dorsalSpine = new THREE.Mesh(new THREE.BoxGeometry(bridgeW * 0.46, 1.8, spanLen), kamHullLight);
+      dorsalSpine.position.y = 3.8;
+      const lowerTruss = new THREE.Mesh(new THREE.BoxGeometry(bridgeW * 0.76, 4.6, spanLen), kamUnderDark);
+      lowerTruss.position.y = -2.1;
+      const sideWindows = new THREE.Mesh(new THREE.BoxGeometry(bridgeW * 0.86, 1.5, spanLen * 0.94), kamWindowBandMat);
+      sideWindows.position.y = 0.2;
+
+      bg.add(upperDeck, dorsalSpine, lowerTruss, sideWindows);
+      g.add(bg);
+
+      // Twin pairs of vertical sea-stilt pilings supporting each wide skybridge
+      const perpX = -dir.z;
+      const perpZ = dir.x;
+      for (const frac of [0.34, 0.66]) {
+        const bx = lerp(startPt.x, endPt.x, frac);
+        const by = lerp(startPt.y, endPt.y, frac);
+        const bz = lerp(startPt.z, endPt.z, frac);
+        for (const side of [-1, 1]) {
+          addStilt(bx + perpX * side * 8.5, bz + perpZ * side * 8.5, by - 3.5, 2.5);
+        }
+      }
+
+      const yaw = Math.atan2(dir.x, dir.z);
+      this.mapColliders.kamino.push({
+        pos: mid.clone(),
+        radius: Math.max(bridgeW * 0.5, spanLen * 0.5),
+        kind: 'box',
+        hx: bridgeW * 0.5,
+        hy: 4.5,
+        hz: spanLen * 0.5,
+        yaw,
+      });
     }
 
-    // 4. Vivid Multi-Branch Blue-White 3D Sky Lightning Bolt Lines + Cloud Strike Flare
-    const lSegs = 38; // 18 trunk + 10 primary fork + 10 secondary fork segments
+    stiltInst.count = stiltIdx;
+    stiltInst.instanceMatrix.needsUpdate = true;
+    g.add(stiltInst);
+
+    // 5. Storm-Shrouded Capital Warships Hovering in the Kamino Rain Mist (Reference Images 1 & 2!)
+    const cwFleet = new THREE.Group();
+    cwFleet.name = 'kamino-fleet-clone-wars';
+    this.kaminoCwGroup = cwFleet;
+    const spawnHoveringCapital = (
+      parent: THREE.Group,
+      modelKey: string,
+      scale: number,
+      x: number,
+      y: number,
+      z: number,
+      yaw: number,
+      eraLock: AssaultEra,
+    ) => {
+      const cg = new THREE.Group();
+      cg.position.set(x, y, z);
+      cg.rotation.y = yaw;
+      cg.scale.setScalar(scale);
+      const mdl = cloneFotgSafe(modelKey);
+      if (mdl) {
+        cg.add(mdl);
+      } else {
+        const fb = new THREE.Mesh(new THREE.ConeGeometry(55, 240, 4).rotateX(Math.PI / 2), kamHullMid);
+        fb.scale.set(1, 0.25, 1);
+        cg.add(fb);
+      }
+      parent.add(cg);
+      cg.updateMatrixWorld(true);
+      this.registerFittedShipColliders('kamino', cg, yaw, eraLock, 8);
+    };
+
+    // Clone Wars: Republic Venators hovering over Tipoca City + CIS Dreadnaughts in the storm mist!
+    spawnHoveringCapital(cwFleet, 'venator', 1.65, -285, 168, 245, Math.PI - 0.36, 'clone_wars');
+    spawnHoveringCapital(cwFleet, 'venator', 1.62, 325, 212, 385, Math.PI + 0.28, 'clone_wars');
+    spawnHoveringCapital(cwFleet, 'dreadnaught', 1.85, 275, 192, -395, -0.24, 'clone_wars');
+    spawnHoveringCapital(cwFleet, 'dreadnaught', 1.80, -335, 224, -445, 0.30, 'clone_wars');
+    cwFleet.visible = this.era === 'clone_wars';
+    g.add(cwFleet);
+
+    // Galactic Civil War: Imperial Star Destroyers vs Mon Calamari MC80 Cruisers in the Kamino storm!
+    const gcwFleet = new THREE.Group();
+    gcwFleet.name = 'kamino-fleet-gcw';
+    this.kaminoGcwGroup = gcwFleet;
+    spawnHoveringCapital(gcwFleet, 'homeone', 1.75, -290, 172, 255, Math.PI - 0.34, 'gcw');
+    spawnHoveringCapital(gcwFleet, 'homeone', 1.70, 330, 214, 390, Math.PI + 0.26, 'gcw');
+    spawnHoveringCapital(gcwFleet, 'isd', 1.95, 275, 196, -395, -0.24, 'gcw');
+    spawnHoveringCapital(gcwFleet, 'isd', 1.90, -335, 228, -445, 0.30, 'gcw');
+    gcwFleet.visible = this.era === 'gcw';
+    g.add(gcwFleet);
+
+    // 6. Multi-Branch Blue-White 3D Sky Lightning Bolt Lines + Cloud Strike Flare
+    const lSegs = 38;
     const lPos = new Float32Array(lSegs * 2 * 3);
     const lGeo = new THREE.BufferGeometry();
     lGeo.setAttribute('position', new THREE.BufferAttribute(lPos, 3));
@@ -7394,26 +7829,26 @@ export class StarshipAssaultMode {
       fog: false,
     });
     this.kaminoLightningGlow = new THREE.Sprite(this.kaminoLightningGlowMat);
-    this.kaminoLightningGlow.scale.set(290, 175, 1);
+    this.kaminoLightningGlow.scale.set(320, 190, 1);
     this.kaminoLightningGlow.visible = false;
     g.add(lLines, this.kaminoLightningGlow);
 
-    // 5. Velocity-Aligned Driving 3D Rain Streaks (640 streaks wrapped around camera)
+    // 7. Subtle Velocity-Aligned Driving 3D Rain Streaks (640 streaks wrapped around camera)
     const rainCount = 640;
     const rOffsets = new Float32Array(rainCount * 3);
     for (let i = 0; i < rainCount; i++) {
-      rOffsets[i * 3] = (rnd() - 0.5) * 96;
-      rOffsets[i * 3 + 1] = (rnd() - 0.5) * 52;
-      rOffsets[i * 3 + 2] = (rnd() - 0.5) * 96;
+      rOffsets[i * 3] = (rnd() - 0.5) * 180;
+      rOffsets[i * 3 + 1] = (rnd() - 0.5) * 90;
+      rOffsets[i * 3 + 2] = (rnd() - 0.5) * 180;
     }
     const rGeo = new THREE.BufferGeometry();
     rGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(rainCount * 6), 3));
     const rLines = new THREE.LineSegments(
       rGeo,
       new THREE.LineBasicMaterial({
-        color: 0xb2e4fa,
+        color: 0x9cc6dc,
         transparent: true,
-        opacity: 0.56,
+        opacity: 0.22,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
@@ -7445,7 +7880,6 @@ export class StarshipAssaultMode {
 
       pos.setY(i, out.h);
 
-      // Exact analytical normal (-dh/dx, 1, -dh/dz).normalize() passed straight to GLSL ocean shader
       const nx = -out.dhdx;
       const nz = -out.dhdz;
       const invL = 1 / Math.sqrt(nx * nx + 1 + nz * nz);
@@ -7462,20 +7896,19 @@ export class StarshipAssaultMode {
     const arr = posAttr.array as Float32Array;
 
     const ang = this.rnd() * Math.PI * 2;
-    const dist = 240 + this.rnd() * 480;
+    const dist = 320 + this.rnd() * 560;
     const baseX = Math.cos(ang) * dist;
     const baseZ = Math.sin(ang) * dist;
     let cx = baseX;
-    let cy = 320;
+    let cy = 360;
     let cz = baseZ;
 
-    // 18 jagged trunk segments descending from storm canopy to churning waves
     let idx = 0;
-    let branch1X = baseX, branch1Y = 230, branch1Z = baseZ;
-    let branch2X = baseX, branch2Y = 175, branch2Z = baseZ;
+    let branch1X = baseX, branch1Y = 260, branch1Z = baseZ;
+    let branch2X = baseX, branch2Y = 195, branch2Z = baseZ;
     for (let s = 0; s < 18; s++) {
       const nx = cx + (this.rnd() - 0.5) * 38;
-      const ny = cy - 18.5;
+      const ny = cy - 20;
       const nz = cz + (this.rnd() - 0.5) * 38;
       arr[idx++] = cx; arr[idx++] = cy; arr[idx++] = cz;
       arr[idx++] = nx; arr[idx++] = ny; arr[idx++] = nz;
@@ -7484,7 +7917,6 @@ export class StarshipAssaultMode {
       cx = nx; cy = ny; cz = nz;
     }
 
-    // 10 jagged primary fork branch segments
     cx = branch1X; cy = branch1Y; cz = branch1Z;
     const b1DirX = (this.rnd() < 0.5 ? -1 : 1) * (15 + this.rnd() * 14);
     const b1DirZ = (this.rnd() - 0.5) * 24;
@@ -7497,7 +7929,6 @@ export class StarshipAssaultMode {
       cx = nx; cy = ny; cz = nz;
     }
 
-    // 10 jagged opposite secondary fork branch segments
     cx = branch2X; cy = branch2Y; cz = branch2Z;
     const b2DirX = -b1DirX * (0.75 + this.rnd() * 0.4);
     const b2DirZ = (this.rnd() - 0.5) * 24;
@@ -7514,47 +7945,40 @@ export class StarshipAssaultMode {
     this.kaminoLightningLines.visible = true;
     this.kaminoLightningMat.opacity = 1.0;
     if (this.kaminoLightningGlow && this.kaminoLightningGlowMat) {
-      this.kaminoLightningGlow.position.set(baseX, 295, baseZ);
+      this.kaminoLightningGlow.position.set(baseX, 340, baseZ);
       this.kaminoLightningGlow.visible = true;
-      this.kaminoLightningGlowMat.opacity = 0.92;
+      this.kaminoLightningGlowMat.opacity = 0.88;
     }
     this.kaminoLightningFlash = 1.0;
-    this.game.audio.lightningStrike();
+    // Deep distant ocean thunder roll (zero electric zap / crackle chirps!)
+    this.extAudio.distantThunder?.(0.65);
   }
 
   private updateKamino(dt: number): void {
-    // 1. Update animated 3D ocean waves + exact analytical normals + GLSL storm shader uniforms
+    // 1. Update colossal animated 3D ocean waves + analytical normals + GLSL storm shader uniforms
     this.updateKaminoWaves(this.elapsed);
+    const flash = clamp(this.kaminoLightningFlash, 0, 1);
     if (this.kaminoOceanUniforms) {
-      const flash = clamp(this.kaminoLightningFlash, 0, 1);
       this.kaminoOceanUniforms.uTime.value = this.elapsed;
       this.kaminoOceanUniforms.uLightning.value = flash;
-      this.kaminoOceanUniforms.uFogColor.value.setHex(0x162436).lerp(_cB.setHex(0x94d4fa), flash * 0.66);
+      this.kaminoOceanUniforms.uFogColor.value.setHex(0x09111a).lerp(_cB.setHex(0x68a6cc), flash * 0.55);
       this.kaminoOceanUniforms.uCameraPos.value.copy(this.game.camera.position);
     }
-
-    // Keep Tipoca sea-stilt foaming wave splash collars riding the live swell height
-    for (let i = 0; i < this.kaminoFoamCollars.length; i++) {
-      const fc = this.kaminoFoamCollars[i];
-      fc.mesh.position.y = kaminoWaveHeight(fc.x, fc.z, this.elapsed) + 1.15;
-      fc.mesh.rotation.z += dt * 0.28 * (i % 2 === 0 ? 1 : -1);
+    if (this.kaminoSkyTimeUniform) {
+      this.kaminoSkyTimeUniform.value = this.elapsed;
     }
-
     if (this.kaminoSkyDome) {
       this.kaminoSkyDome.position.copy(this.game.camera.position);
     }
-    if (this.kaminoStormClouds) {
-      this.kaminoStormClouds.rotation.y += dt * 0.015;
-    }
 
-    // 2. Periodic vivid multi-branch blue-white sky lightning & ocean flash
+    // 2. Periodic distant sky lightning & atmospheric thunder roll
     this.kaminoLightningCD -= dt;
     if (this.kaminoLightningCD <= 0) {
-      this.kaminoLightningCD = 2.6 + this.rnd() * 3.8;
+      this.kaminoLightningCD = 4.2 + this.rnd() * 5.2;
       this.triggerKaminoLightning();
     }
     if (this.kaminoLightningFlash > 0) {
-      this.kaminoLightningFlash = Math.max(0, this.kaminoLightningFlash - dt * 2.9);
+      this.kaminoLightningFlash = Math.max(0, this.kaminoLightningFlash - dt * 2.7);
       if (this.kaminoLightningMat) {
         this.kaminoLightningMat.opacity = this.kaminoLightningFlash;
         if (this.kaminoLightningFlash <= 0.02 && this.kaminoLightningLines) {
@@ -7562,7 +7986,7 @@ export class StarshipAssaultMode {
         }
       }
       if (this.kaminoLightningGlowMat && this.kaminoLightningGlow) {
-        this.kaminoLightningGlowMat.opacity = this.kaminoLightningFlash * 0.9;
+        this.kaminoLightningGlowMat.opacity = this.kaminoLightningFlash * 0.85;
         if (this.kaminoLightningFlash <= 0.02) {
           this.kaminoLightningGlow.visible = false;
         }
@@ -7578,9 +8002,8 @@ export class StarshipAssaultMode {
       } else {
         _v1.set(0, 0, 0);
       }
-      // Relative rain velocity vector (rain falling down + wind - ship velocity)
       _v2.set(14 - _v1.x, -68 - _v1.y, 10 - _v1.z);
-      const streakScale = 0.048;
+      const streakScale = 0.046;
 
       const off = this.kaminoRainOffsets;
       const posAttr = this.kaminoRainGeo.attributes.position as THREE.BufferAttribute;
@@ -7592,10 +8015,9 @@ export class StarshipAssaultMode {
         let ry = off[i * 3 + 1] + _v2.y * dt;
         let rz = off[i * 3 + 2] + _v2.z * dt;
 
-        // Wrap within 96 x 52 x 96 box centered on camera
-        if (rx > 48) rx -= 96; else if (rx < -48) rx += 96;
-        if (ry > 26) ry -= 52; else if (ry < -26) ry += 52;
-        if (rz > 48) rz -= 96; else if (rz < -48) rz += 96;
+        if (rx > 90) rx -= 180; else if (rx < -90) rx += 180;
+        if (ry > 45) ry -= 90; else if (ry < -45) ry += 90;
+        if (rz > 90) rz -= 180; else if (rz < -90) rz += 180;
 
         off[i * 3] = rx;
         off[i * 3 + 1] = ry;
@@ -9164,7 +9586,7 @@ export class StarshipAssaultMode {
 
   private safeMinY(x: number, z: number): number {
     if (this.mapId === 'coruscant') return -120;
-    if (this.mapId === 'kamino') return 26;
+    if (this.mapId === 'kamino') return Math.max(40, kaminoWaveHeight(x, z, this.elapsed) + 22);
     if (this.mapId === 'scarif') return Math.max(24, scarifHeightAt(x, z) + 28);
     if (this.mapId === 'death_star') return deathStarFloorAt(x, z) + 26;
     return hothHeightAt(x, z) + 34;
