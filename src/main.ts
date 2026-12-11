@@ -61,13 +61,39 @@ const saBackBtn = document.getElementById('saBackBtn') as HTMLButtonElement;
 const saLaunchBtn = document.getElementById('saLaunchBtn') as HTMLButtonElement;
 
 const assaultResult = document.getElementById('assaultResult')!;
+const arDebriefBox = document.getElementById('arDebriefBox')!;
+const arHeroBg = document.getElementById('arHeroBg') as HTMLImageElement | null;
 const arSub = document.getElementById('arSub')!;
 const arTitle = document.getElementById('arTitle')!;
+const arRankBadge = document.getElementById('arRankBadge')!;
+const arTimeBadge = document.getElementById('arTimeBadge')!;
 const arAllScore = document.getElementById('arAllScore')!;
 const arEmpScore = document.getElementById('arEmpScore')!;
 const arAllLabel = document.getElementById('arAllLabel');
 const arEmpLabel = document.getElementById('arEmpLabel');
+const arTugAll = document.getElementById('arTugAll')!;
+const arTugEmp = document.getElementById('arTugEmp')!;
 const arStats = document.getElementById('arStats')!;
+const arBody = document.getElementById('arBody')!;
+const arKpiKills = document.getElementById('arKpiKills')!;
+const arKpiObjs = document.getElementById('arKpiObjs')!;
+const arKpiDmg = document.getElementById('arKpiDmg')!;
+const arKpiKd = document.getElementById('arKpiKd')!;
+const arSortieMeta = document.getElementById('arSortieMeta')!;
+const arPlayerShips = document.getElementById('arPlayerShips')!;
+const arBannerAllImg = document.getElementById('arBannerAllImg') as HTMLImageElement | null;
+const arBannerEmpImg = document.getElementById('arBannerEmpImg') as HTMLImageElement | null;
+const arColAllName = document.getElementById('arColAllName')!;
+const arColAllTag = document.getElementById('arColAllTag')!;
+const arColEmpName = document.getElementById('arColEmpName')!;
+const arColEmpTag = document.getElementById('arColEmpTag')!;
+const arObjsAllHead = document.getElementById('arObjsAllHead')!;
+const arObjsAlliance = document.getElementById('arObjsAlliance')!;
+const arObjsEmpHead = document.getElementById('arObjsEmpHead')!;
+const arObjsEmpire = document.getElementById('arObjsEmpire')!;
+const arRosterAlliance = document.getElementById('arRosterAlliance')!;
+const arRosterEmpire = document.getElementById('arRosterEmpire')!;
+const arFooterHint = document.getElementById('arFooterHint');
 const arReplayBtn = document.getElementById('arReplayBtn') as HTMLButtonElement;
 const arChangeBtn = document.getElementById('arChangeBtn') as HTMLButtonElement;
 const arMenuBtn = document.getElementById('arMenuBtn') as HTMLButtonElement;
@@ -401,6 +427,13 @@ function syncGamepadChrome() {
   const padHints = isControllerActive();
   allBackBtns.forEach((b) => { b.textContent = padHints ? 'Back [B]' : 'Back'; });
   rspDeployBtn.textContent = padHints ? 'Deploy [A]' : 'Deploy';
+  arReplayBtn.textContent = padHints ? 'Play Again [A]' : 'Play Again';
+  arMenuBtn.textContent = padHints ? 'Main Menu [B]' : 'Main Menu';
+  if (arFooterHint) {
+    arFooterHint.textContent = padHints
+      ? 'Left / Right select action | Up / Down scroll fleet report | A confirm | B Main Menu'
+      : 'Arrow keys navigate | Enter confirm | Esc Main Menu';
+  }
   if (currentView === 'assault') syncAssaultWizardChrome();
 }
 
@@ -1128,10 +1161,16 @@ const dispatchUiNav = (nav: UiNavInput) => {
     return;
   }
 
-  // 2. Starship Assault Match Victory / Defeat Modal
+  // 2. Starship Assault Spectacular Fleet & Squadron Debriefing Modal
   if (assaultResult.style.display === 'flex') {
-    if (nav.dx !== 0 || nav.dy !== 0) {
-      syncArFocus(navigate2DGrid(arBtns, arFocusIdx, nav.dx, nav.dy));
+    if (nav.dx !== 0) {
+      syncArFocus(arFocusIdx + (nav.dx > 0 ? 1 : -1));
+    } else if (nav.dy !== 0) {
+      if (arBody.scrollHeight > arBody.clientHeight + 8) {
+        arBody.scrollBy({ top: nav.dy * 150, behavior: 'smooth' });
+      } else {
+        syncArFocus(arFocusIdx + (nav.dy > 0 ? 1 : -1));
+      }
     } else if (nav.confirm || nav.start) {
       arBtns[arFocusIdx]?.click();
     } else if (nav.cancel) {
@@ -1340,20 +1379,189 @@ async function ensureGame(): Promise<Game | null> {
       g.onAssaultRespawnReady = (st: AssaultStatus) => {
         openRespawnPicker(st);
       };
+      const formatDebriefClock = (sec: number): string => {
+        const s = Math.max(0, Math.round(sec));
+        const m = Math.floor(s / 60);
+        const r = s % 60;
+        return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+      };
+
+      const renderAssaultDebriefing = (st: AssaultStatus) => {
+        const won = st.winner === st.playerFaction;
+        const eraMeta = ASSAULT_ERAS.find((e) => e.id === st.era) ?? ASSAULT_ERAS[0];
+        const allName = st.allianceName || eraMeta.allianceName;
+        const empName = st.empireName || eraMeta.empireName;
+        const winLabel = st.winner === 'alliance' ? allName : empName;
+
+        arDebriefBox.classList.toggle('defeat', !won);
+        setImgWithFallback(arHeroBg, planetImageUrl(st.mapId));
+        arSub.textContent = `Starship Assault / ${eraMeta.name} / ${st.mapName}`;
+        arTitle.textContent = won ? 'Victory' : 'Defeat';
+        arTitle.style.color = won ? '#88e6ff' : '#ff6256';
+
+        const rankScore =
+          st.playerKills * 100 +
+          st.playerObjectivesDestroyed * 280 +
+          st.playerDamageDealt * 0.55 -
+          st.playerDeaths * 40 +
+          (won ? 200 : 0);
+        arRankBadge.textContent =
+          rankScore >= 2100 || (st.playerKills >= 14 && st.playerObjectivesDestroyed >= 2) ? 'Sector Ace' :
+          st.playerObjectivesDestroyed >= 3 ? 'Capital Ship Breaker' :
+          rankScore >= 1300 || st.playerKills >= 9 ? 'Squadron Leader' :
+          rankScore >= 650 || st.playerKills >= 4 ? 'Fleet Vanguard' : 'Combat Pilot';
+        arTimeBadge.textContent = `Time ${formatDebriefClock(st.elapsed)}`;
+        arStats.textContent = `${winLabel} controls the sector`;
+
+        arAllScore.textContent = String(st.allianceTickets);
+        arEmpScore.textContent = String(st.empireTickets);
+        if (arAllLabel) arAllLabel.textContent = allName;
+        if (arEmpLabel) arEmpLabel.textContent = empName;
+        const totalRem = st.allianceTickets + st.empireTickets;
+        const allPct = totalRem > 0
+          ? Math.max(4, Math.min(96, Math.round((st.allianceTickets / totalRem) * 100)))
+          : (st.winner === 'alliance' ? 100 : 0);
+        arTugAll.style.width = `${st.allianceTickets === 0 ? 0 : allPct}%`;
+        arTugEmp.style.width = `${st.empireTickets === 0 ? 0 : 100 - (st.allianceTickets === 0 ? 0 : allPct)}%`;
+
+        // 1. Pilot KPI Strip
+        arKpiKills.textContent = String(st.playerKills);
+        arKpiObjs.textContent = st.objectivesTotal > 0
+          ? `${st.playerObjectivesDestroyed} / ${st.objectivesTotal}`
+          : String(st.playerObjectivesDestroyed);
+        arKpiDmg.textContent = st.playerDamageDealt.toLocaleString('en-US');
+        arKpiKd.textContent = st.playerDeaths === 0
+          ? `${st.playerKills}.0`
+          : `${(st.playerKills / st.playerDeaths).toFixed(1)} (${st.playerKills}/${st.playerDeaths})`;
+
+        // 2. Your Piloted Starfighters Showcase
+        const pShips = st.playerShips.length > 0
+          ? st.playerShips
+          : [{
+              variant: g.assault.playerVariant,
+              name: ASSAULT_SHIPS.find((s) => s.variant === g.assault.playerVariant)?.name ?? 'Starfighter',
+              role: ASSAULT_SHIPS.find((s) => s.variant === g.assault.playerVariant)?.role ?? 'Multi-Role',
+              flightSec: st.elapsed,
+              kills: st.playerKills,
+              objectivesDestroyed: st.playerObjectivesDestroyed,
+              damageDealt: st.playerDamageDealt,
+              deaths: st.playerDeaths,
+            }];
+        arSortieMeta.textContent = `${pShips.length} ${pShips.length === 1 ? 'Craft Flown' : 'Craft Flown'}`;
+        arPlayerShips.innerHTML = pShips.map((s, idx) => {
+          const isMvp = idx === 0 && (pShips.length > 1 || s.kills > 0 || s.objectivesDestroyed > 0);
+          const badgeLabel = pShips.length > 1 ? 'MVP Craft' : 'Signature Craft';
+          return `
+            <div class="arMyShipCard ${isMvp ? 'mvp' : ''}">
+              <div class="arMyShipVisual">
+                <img class="arDynImg" src="${shipImageUrl(s.variant)}" alt="${s.name}" loading="eager" />
+                ${isMvp ? `<span class="arMvpTag">${badgeLabel}</span>` : ''}
+                <div class="arMyShipTitleWrap">
+                  <div class="arMyShipName">${s.name}</div>
+                  <div class="arMyShipRole">${s.role}</div>
+                </div>
+              </div>
+              <div class="arMyShipMetrics">
+                <div class="arMyShipStat"><b>${s.kills}</b><span>Kills</span></div>
+                <div class="arMyShipStat"><b>${s.objectivesDestroyed}</b><span>Objectives</span></div>
+                <div class="arMyShipStat"><b>${s.damageDealt.toLocaleString('en-US')}</b><span>Damage</span></div>
+                <div class="arMyShipStat"><b>${formatDebriefClock(s.flightSec)}</b><span>Flight</span></div>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        // 3. Two-Column Fleet & Capital Ship Battle Overview
+        setImgWithFallback(arBannerAllImg, factionImageUrl(st.era, 'alliance'));
+        setImgWithFallback(arBannerEmpImg, factionImageUrl(st.era, 'empire'));
+        arColAllName.textContent = allName;
+        arColEmpName.textContent = empName;
+        arColAllTag.textContent = st.playerFaction === 'alliance' ? 'Your Fleet' : 'Opposing Fleet';
+        arColEmpTag.textContent = st.playerFaction === 'empire' ? 'Your Fleet' : 'Opposing Fleet';
+
+        const renderObjectivesCol = (
+          fac: AssaultFaction,
+          headEl: HTMLElement,
+          listEl: HTMLElement,
+        ) => {
+          const items = st.objectivesReport.filter((o) => o.faction === fac);
+          if (items.length === 0) {
+            headEl.style.display = 'none';
+            listEl.style.display = 'none';
+            listEl.innerHTML = '';
+            return;
+          }
+          headEl.style.display = '';
+          listEl.style.display = 'grid';
+          listEl.innerHTML = items.map((o) => {
+            const stClass = o.alive ? 'ok' : (o.destroyedByPlayer ? 'you' : 'ko');
+            const stLabel = o.alive
+              ? `Intact ${o.hullPct}%`
+              : (o.destroyedByPlayer ? 'Destroyed by You' : 'Destroyed');
+            return `
+              <div class="arObjRow ${o.alive ? '' : 'down'}">
+                <div class="arObjTop">
+                  <span>${o.name}</span>
+                  <span class="arObjStatus ${stClass}">${stLabel}</span>
+                </div>
+                <div class="arObjBar"><i style="width:${o.alive ? o.hullPct : 0}%"></i></div>
+              </div>
+            `;
+          }).join('');
+        };
+        renderObjectivesCol('alliance', arObjsAllHead, arObjsAlliance);
+        renderObjectivesCol('empire', arObjsEmpHead, arObjsEmpire);
+
+        const pilotedMap = new Map(pShips.map((s) => [s.variant, s]));
+        const renderRosterCol = (fac: AssaultFaction, listEl: HTMLElement) => {
+          const isFriendly = fac === st.playerFaction;
+          const ships = st.fleetRoster.filter((r) => r.faction === fac);
+          listEl.innerHTML = ships.map((r) => {
+            const pRec = isFriendly ? pilotedMap.get(r.variant) : undefined;
+            const hi = isFriendly ? !!pRec : r.killedByPlayer > 0;
+            let mainTally = '';
+            let subTally = '';
+            if (isFriendly) {
+              mainTally = pRec
+                ? `${pRec.kills} ${pRec.kills === 1 ? 'Kill' : 'Kills'}`
+                : `${r.deployed} Fielded`;
+              subTally = pRec
+                ? `<span class="pilotTag">Piloted</span>`
+                : `<span>${r.losses} Lost</span>`;
+            } else {
+              mainTally = `${r.losses} Downed`;
+              subTally = r.killedByPlayer > 0
+                ? `<span class="youTag">${r.killedByPlayer} by You</span>`
+                : `<span>${r.deployed} Fielded</span>`;
+            }
+            return `
+              <div class="arShipRow ${hi ? 'highlight' : ''}">
+                <img class="arShipThumb arDynImg" src="${shipImageUrl(r.variant)}" alt="${r.name}" loading="eager" />
+                <div class="arShipInfo">
+                  <div class="arShipName">${r.name}</div>
+                  <div class="arShipRole">${r.role}</div>
+                </div>
+                <div class="arShipTally">
+                  <b>${mainTally}</b>
+                  ${subTally}
+                </div>
+              </div>
+            `;
+          }).join('');
+        };
+        renderRosterCol('alliance', arRosterAlliance);
+        renderRosterCol('empire', arRosterEmpire);
+
+        assaultResult.querySelectorAll<HTMLImageElement>('.arDynImg').forEach(bindImgFallback);
+      };
+
       g.onAssaultEnd = (st: AssaultStatus) => {
         closeRespawnPicker();
         g.input.exitLock();
-        const won = st.winner === st.playerFaction;
-        arTitle.textContent = won ? 'Victory' : 'Defeat';
-        arTitle.style.color = won ? '#88e2ff' : '#ff6458';
-        arSub.textContent = `Starship Assault / ${st.mapName}`;
-        arAllScore.textContent = String(st.allianceTickets);
-        arEmpScore.textContent = String(st.empireTickets);
-        if (arAllLabel) arAllLabel.textContent = st.allianceName || 'Alliance';
-        if (arEmpLabel) arEmpLabel.textContent = st.empireName || 'Empire';
-        const winLabel = st.winner === 'alliance' ? (st.allianceName || 'Rebel Alliance') : (st.empireName || 'Galactic Empire');
-        arStats.textContent = `${winLabel} wins the battle. Your score: ${st.playerKills} kills, ${st.playerDeaths} deaths.`;
+        renderAssaultDebriefing(st);
+        syncGamepadChrome();
         syncArFocus(0);
+        arBody.scrollTop = 0;
         assaultResult.style.display = 'flex';
       };
       g.onPauseChange = (isPaused) => {
@@ -1385,6 +1593,7 @@ async function ensureGame(): Promise<Game | null> {
 
       game = g;
       (window as unknown as { game: Game }).game = g;
+      loadingPromise = null;
       g.start();
       return g;
     } catch (err) {

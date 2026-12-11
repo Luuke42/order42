@@ -458,6 +458,530 @@
       .arScoreBox span { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: rgba(200, 224, 250, 0.68); }
       .mcActions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
       #missionComplete, #assaultResult, #assaultShipPicker { display: none; }
+
+      /* Spectacular Starship Assault Fleet & Squadron Debriefing Screen */
+      .arDebriefBox {
+        width: min(1040px, 95vw);
+        max-height: 92vh;
+        display: flex;
+        flex-direction: column;
+        padding: 0;
+        overflow: hidden;
+        background: rgba(5, 10, 20, 0.95);
+        border: 1px solid rgba(116, 214, 255, 0.34);
+        border-top: 2px solid #72e2ff;
+        box-shadow: 0 30px 90px rgba(0, 0, 0, 0.88), 0 0 48px rgba(40, 152, 232, 0.20);
+        text-align: left;
+      }
+      .arDebriefBox.defeat {
+        border-color: rgba(255, 102, 92, 0.36);
+        border-top-color: #ff5c52;
+        box-shadow: 0 30px 90px rgba(0, 0, 0, 0.88), 0 0 48px rgba(220, 48, 42, 0.20);
+      }
+      .arHero {
+        position: relative;
+        flex: 0 0 auto;
+        overflow: hidden;
+        border-bottom: 1px solid rgba(140, 214, 255, 0.18);
+        background: #060e1c;
+      }
+      .arHeroBg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: center 38%;
+        opacity: 0.44;
+        transform: scale(1.03);
+        pointer-events: none;
+      }
+      .arHero::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background:
+          linear-gradient(90deg, rgba(4, 9, 18, 0.94) 0%, rgba(4, 9, 18, 0.62) 48%, rgba(4, 9, 18, 0.92) 100%),
+          linear-gradient(180deg, rgba(4, 9, 18, 0.25) 0%, rgba(4, 9, 18, 0.86) 100%);
+        pointer-events: none;
+      }
+      .arHeroContent {
+        position: relative;
+        z-index: 2;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 22px;
+        padding: 18px 26px 16px;
+        flex-wrap: wrap;
+      }
+      .arHeroLeft { min-width: 240px; flex: 1 1 320px; }
+      .arHeroLeft h2 {
+        margin: 4px 0 8px;
+        font-size: clamp(26px, 3.3vw, 38px);
+        font-weight: 800;
+        letter-spacing: .22em;
+        text-transform: uppercase;
+        line-height: 1.02;
+        text-shadow: 0 0 28px rgba(108, 224, 255, 0.45);
+      }
+      .arDebriefBox.defeat .arHeroLeft h2 {
+        text-shadow: 0 0 28px rgba(255, 84, 72, 0.48);
+      }
+      .arBadgeRow {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .arRankBadge {
+        padding: 3px 9px;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: .14em;
+        text-transform: uppercase;
+        color: #07101c;
+        background: linear-gradient(90deg, #ffd866, #fff0b4);
+        box-shadow: 0 0 14px rgba(255, 214, 92, 0.36);
+      }
+      .arTimeBadge {
+        padding: 3px 8px;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: .12em;
+        text-transform: uppercase;
+        color: #bce6ff;
+        background: rgba(12, 26, 46, 0.78);
+        border: 1px solid rgba(130, 212, 255, 0.28);
+        font-variant-numeric: tabular-nums;
+      }
+      .arOutcomeNote {
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: .09em;
+        text-transform: uppercase;
+        color: rgba(214, 236, 255, 0.88);
+      }
+      .arTicketPanel {
+        flex: 0 1 360px;
+        min-width: 260px;
+        padding: 10px 14px 11px;
+        background: rgba(5, 12, 24, 0.76);
+        border: 1px solid rgba(150, 218, 255, 0.22);
+      }
+      .arTicketTop {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 14px;
+        font-variant-numeric: tabular-nums;
+      }
+      .arTicketSide { display: flex; flex-direction: column; }
+      .arTicketSide.emp { text-align: right; align-items: flex-end; }
+      .arTicketSide b {
+        font-size: 26px;
+        font-weight: 800;
+        line-height: 1;
+      }
+      .arTicketSide span {
+        margin-top: 3px;
+        font-size: 9.5px;
+        font-weight: 700;
+        letter-spacing: .12em;
+        text-transform: uppercase;
+        color: rgba(204, 228, 252, 0.78);
+      }
+      .arTicketVs {
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: .18em;
+        color: rgba(180, 214, 246, 0.52);
+      }
+      .arTugTrack {
+        display: flex;
+        height: 6px;
+        margin-top: 9px;
+        background: rgba(255, 255, 255, 0.08);
+        overflow: hidden;
+      }
+      .arTugAll {
+        height: 100%;
+        background: linear-gradient(90deg, #2ca4ff, #7ce8ff);
+        box-shadow: 0 0 10px rgba(96, 224, 255, 0.6);
+        transition: width .25s ease-out;
+      }
+      .arTugEmp {
+        height: 100%;
+        background: linear-gradient(90deg, #ff6c5c, #e02e28);
+        box-shadow: 0 0 10px rgba(255, 84, 72, 0.6);
+        transition: width .25s ease-out;
+      }
+
+      .arBody {
+        flex: 1 1 auto;
+        overflow-y: auto;
+        padding: 15px 26px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 15px;
+      }
+      .arBody::-webkit-scrollbar { width: 5px; }
+      .arBody::-webkit-scrollbar-thumb { background: rgba(140, 214, 255, 0.28); }
+
+      .arKpiStrip {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 10px;
+      }
+      .arKpiTile {
+        padding: 9px 12px;
+        background: rgba(12, 24, 42, 0.64);
+        border: 1px solid rgba(136, 214, 255, 0.18);
+        border-left: 2px solid #68dcff;
+      }
+      .arKpiTile.gold { border-left-color: #ffd866; }
+      .arKpiVal {
+        font-size: 21px;
+        font-weight: 800;
+        color: #ffffff;
+        line-height: 1.1;
+        font-variant-numeric: tabular-nums;
+      }
+      .arKpiLbl {
+        margin-top: 2px;
+        font-size: 9px;
+        font-weight: 700;
+        letter-spacing: .13em;
+        text-transform: uppercase;
+        color: rgba(182, 218, 250, 0.70);
+      }
+
+      .arSectionHead {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 8px;
+      }
+      .arSectionTitle {
+        font-size: 10.5px;
+        font-weight: 800;
+        letter-spacing: .16em;
+        text-transform: uppercase;
+        color: #96e2ff;
+      }
+      .arSectionMeta {
+        font-size: 9.5px;
+        font-weight: 600;
+        letter-spacing: .11em;
+        text-transform: uppercase;
+        color: rgba(186, 220, 252, 0.62);
+      }
+
+      .arPlayerShipsGrid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+        gap: 10px;
+      }
+      .arMyShipCard {
+        display: flex;
+        flex-direction: column;
+        background: rgba(9, 18, 34, 0.86);
+        border: 1px solid rgba(130, 212, 255, 0.26);
+        overflow: hidden;
+      }
+      .arMyShipCard.mvp {
+        border-color: rgba(255, 216, 102, 0.68);
+        box-shadow: 0 0 20px rgba(255, 206, 84, 0.14);
+      }
+      .arMyShipVisual {
+        position: relative;
+        height: 104px;
+        background: #060e1c;
+        overflow: hidden;
+      }
+      .arMyShipVisual img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+      .arMyShipVisual::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(180deg, rgba(4, 10, 20, 0.05) 0%, rgba(4, 10, 20, 0.18) 46%, rgba(5, 11, 22, 0.92) 100%);
+      }
+      .arMvpTag {
+        position: absolute;
+        top: 7px;
+        right: 7px;
+        z-index: 2;
+        padding: 2px 7px;
+        font-size: 8.5px;
+        font-weight: 800;
+        letter-spacing: .13em;
+        text-transform: uppercase;
+        color: #07101c;
+        background: #ffd866;
+      }
+      .arMyShipTitleWrap {
+        position: absolute;
+        left: 10px;
+        right: 10px;
+        bottom: 7px;
+        z-index: 2;
+      }
+      .arMyShipName {
+        font-size: 13px;
+        font-weight: 800;
+        letter-spacing: .09em;
+        text-transform: uppercase;
+        color: #ffffff;
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+      }
+      .arMyShipRole {
+        font-size: 9.5px;
+        letter-spacing: .08em;
+        text-transform: uppercase;
+        color: rgba(188, 228, 255, 0.84);
+      }
+      .arMyShipMetrics {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        border-top: 1px solid rgba(136, 214, 255, 0.16);
+        background: rgba(5, 11, 22, 0.92);
+        font-variant-numeric: tabular-nums;
+      }
+      .arMyShipStat {
+        padding: 6px 6px 7px;
+        text-align: center;
+        border-right: 1px solid rgba(136, 214, 255, 0.10);
+      }
+      .arMyShipStat:last-child { border-right: 0; }
+      .arMyShipStat b {
+        display: block;
+        font-size: 12.5px;
+        font-weight: 800;
+        color: #f0f8ff;
+      }
+      .arMyShipStat span {
+        font-size: 8px;
+        font-weight: 700;
+        letter-spacing: .10em;
+        text-transform: uppercase;
+        color: rgba(176, 212, 246, 0.62);
+      }
+
+      .arFleetGrid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px;
+      }
+      .arFleetCol {
+        display: flex;
+        flex-direction: column;
+        background: rgba(8, 15, 28, 0.76);
+        border: 1px solid rgba(136, 214, 255, 0.20);
+        overflow: hidden;
+      }
+      .arFleetCol.all { border-top: 2px solid #58dcff; }
+      .arFleetCol.emp { border-color: rgba(255, 102, 92, 0.22); border-top: 2px solid #ff584e; }
+      .arFleetBanner {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 9px 12px;
+        background: rgba(12, 26, 46, 0.85);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+        overflow: hidden;
+      }
+      .arFleetCol.emp .arFleetBanner { background: rgba(42, 14, 18, 0.82); }
+      .arFleetBannerImg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        opacity: 0.22;
+        pointer-events: none;
+      }
+      .arFleetBanner > *:not(.arFleetBannerImg) { position: relative; z-index: 1; }
+      .arFleetName {
+        font-size: 11.5px;
+        font-weight: 800;
+        letter-spacing: .14em;
+        text-transform: uppercase;
+        color: #ffffff;
+      }
+      .arFleetTag {
+        padding: 2px 7px;
+        font-size: 8.5px;
+        font-weight: 800;
+        letter-spacing: .12em;
+        text-transform: uppercase;
+        background: rgba(88, 220, 255, 0.18);
+        border: 1px solid rgba(88, 220, 255, 0.45);
+        color: #b4efff;
+      }
+      .arFleetCol.emp .arFleetTag {
+        background: rgba(255, 88, 78, 0.18);
+        border-color: rgba(255, 88, 78, 0.45);
+        color: #ffc2bc;
+      }
+      .arFleetSubhead {
+        padding: 7px 12px 4px;
+        font-size: 9px;
+        font-weight: 700;
+        letter-spacing: .14em;
+        text-transform: uppercase;
+        color: rgba(182, 216, 248, 0.62);
+      }
+      .arObjList {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+        gap: 5px;
+        padding: 0 12px 11px;
+      }
+      .arObjRow {
+        padding: 6px 8px;
+        background: rgba(4, 10, 20, 0.66);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .arObjRow.down {
+        border-color: rgba(255, 104, 88, 0.24);
+        background: rgba(28, 10, 14, 0.48);
+      }
+      .arObjTop {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: .05em;
+      }
+      .arObjStatus {
+        font-size: 9px;
+        font-weight: 800;
+        letter-spacing: .10em;
+        text-transform: uppercase;
+        white-space: nowrap;
+      }
+      .arObjStatus.ok { color: #7ae8ff; }
+      .arFleetCol.emp .arObjStatus.ok { color: #ff948a; }
+      .arObjStatus.ko { color: #ff685c; }
+      .arObjStatus.you { color: #ffd866; }
+      .arObjBar {
+        height: 3.5px;
+        margin-top: 5px;
+        background: rgba(255, 255, 255, 0.08);
+        overflow: hidden;
+      }
+      .arObjBar > i {
+        display: block;
+        height: 100%;
+        background: #58dcff;
+      }
+      .arFleetCol.emp .arObjBar > i { background: #ff584e; }
+
+      .arRosterList {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+        gap: 5px;
+        padding: 0 12px 8px;
+      }
+      .arShipRow {
+        display: grid;
+        grid-template-columns: 66px 1fr auto;
+        align-items: center;
+        gap: 9px;
+        padding: 5px 8px 5px 5px;
+        background: rgba(4, 9, 18, 0.68);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+      }
+      .arShipRow.highlight {
+        border-color: rgba(120, 224, 255, 0.36);
+        background: rgba(14, 34, 58, 0.56);
+      }
+      .arFleetCol.emp .arShipRow.highlight {
+        border-color: rgba(255, 214, 102, 0.42);
+        background: rgba(38, 24, 14, 0.52);
+      }
+      .arShipThumb {
+        width: 66px;
+        height: 38px;
+        object-fit: cover;
+        display: block;
+        background: #081224;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+      }
+      .arShipInfo { min-width: 0; }
+      .arShipName {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: .07em;
+        text-transform: uppercase;
+        color: #f2f8ff;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .arShipRole {
+        font-size: 9px;
+        color: rgba(182, 216, 248, 0.66);
+        letter-spacing: .05em;
+      }
+      .arShipTally {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .arShipTally b {
+        display: block;
+        font-size: 11px;
+        font-weight: 800;
+        color: #dceeff;
+      }
+      .arShipTally span {
+        font-size: 8.5px;
+        font-weight: 700;
+        letter-spacing: .08em;
+        text-transform: uppercase;
+        color: rgba(176, 212, 246, 0.62);
+      }
+      .arShipTally span.youTag { color: #ffd866; }
+      .arShipTally span.pilotTag { color: #78e6ff; }
+
+      .arFooter {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 11px 26px 14px;
+        background: rgba(4, 8, 16, 0.96);
+        border-top: 1px solid rgba(140, 214, 255, 0.18);
+        flex-wrap: wrap;
+      }
+      .arFooterHint {
+        font-size: 10px;
+        letter-spacing: .09em;
+        text-transform: uppercase;
+        color: rgba(182, 218, 252, 0.58);
+      }
+      .arFooter .mcActions { margin-top: 0; }
+
+      @media (max-width: 820px) {
+        .arKpiStrip { grid-template-columns: repeat(2, 1fr); }
+        .arFleetGrid { grid-template-columns: 1fr; }
+        .arHeroContent { padding: 13px 16px 12px; gap: 12px; }
+        .arBody { padding: 12px 16px 14px; }
+        .arFooter { padding: 10px 16px 12px; justify-content: center; }
+        .arFooterHint { display: none; }
+      }
       .respawnBox {
         width: min(760px, 94vw);
         max-height: 90vh;
@@ -811,20 +1335,109 @@
       </div>
     </div>
 
-    <!-- Starship Assault Match Result Modal -->
+    <!-- Starship Assault Spectacular Fleet & Squadron Debriefing Modal -->
     <div id="assaultResult" class="overlay centerModal">
-      <div class="modalBox">
-        <div class="modalSub" id="arSub">Starship Assault</div>
-        <h2 id="arTitle">Victory</h2>
-        <div class="arScoreRow">
-          <div class="arScoreBox"><b id="arAllScore" style="color:#88dcff">35</b><span id="arAllLabel">Alliance</span></div>
-          <div class="arScoreBox"><b id="arEmpScore" style="color:#ff7868">0</b><span id="arEmpLabel">Empire</span></div>
+      <div class="modalBox arDebriefBox" id="arDebriefBox">
+        <div class="arHero">
+          <img class="arHeroBg" id="arHeroBg" alt="Theater backdrop" />
+          <div class="arHeroContent">
+            <div class="arHeroLeft">
+              <div class="modalSub" id="arSub">Starship Assault</div>
+              <h2 id="arTitle">Victory</h2>
+              <div class="arBadgeRow">
+                <span class="arRankBadge" id="arRankBadge">Combat Pilot</span>
+                <span class="arTimeBadge" id="arTimeBadge">00:00</span>
+                <span class="arOutcomeNote" id="arStats"></span>
+              </div>
+            </div>
+            <div class="arTicketPanel">
+              <div class="arTicketTop">
+                <div class="arTicketSide all">
+                  <b id="arAllScore" style="color:#7ce4ff">35</b>
+                  <span id="arAllLabel">Alliance</span>
+                </div>
+                <div class="arTicketVs">VS</div>
+                <div class="arTicketSide emp">
+                  <b id="arEmpScore" style="color:#ff6a5e">0</b>
+                  <span id="arEmpLabel">Empire</span>
+                </div>
+              </div>
+              <div class="arTugTrack">
+                <div class="arTugAll" id="arTugAll" style="width:50%"></div>
+                <div class="arTugEmp" id="arTugEmp" style="width:50%"></div>
+              </div>
+            </div>
+          </div>
         </div>
-        <p id="arStats"></p>
-        <div class="mcActions">
-          <button id="arReplayBtn" class="actionBtn solid">Play Again</button>
-          <button id="arChangeBtn" class="actionBtn">Change Map</button>
-          <button id="arMenuBtn" class="actionBtn">Main Menu</button>
+
+        <div class="arBody" id="arBody">
+          <div class="arKpiStrip">
+            <div class="arKpiTile">
+              <div class="arKpiVal" id="arKpiKills">0</div>
+              <div class="arKpiLbl">Starfighters Destroyed</div>
+            </div>
+            <div class="arKpiTile gold">
+              <div class="arKpiVal" id="arKpiObjs">0</div>
+              <div class="arKpiLbl">Objectives Destroyed</div>
+            </div>
+            <div class="arKpiTile">
+              <div class="arKpiVal" id="arKpiDmg">0</div>
+              <div class="arKpiLbl">Combat Damage</div>
+            </div>
+            <div class="arKpiTile">
+              <div class="arKpiVal" id="arKpiKd">0.0</div>
+              <div class="arKpiLbl">Kills / Deaths</div>
+            </div>
+          </div>
+
+          <div>
+            <div class="arSectionHead">
+              <span class="arSectionTitle">Your Piloted Starfighters</span>
+              <span class="arSectionMeta" id="arSortieMeta">1 Craft Flown</span>
+            </div>
+            <div class="arPlayerShipsGrid" id="arPlayerShips"></div>
+          </div>
+
+          <div>
+            <div class="arSectionHead">
+              <span class="arSectionTitle">Theater Fleet &amp; Squadron Overview</span>
+              <span class="arSectionMeta" id="arFleetMeta">Capital Targets &amp; Starfighter Losses</span>
+            </div>
+            <div class="arFleetGrid">
+              <div class="arFleetCol all">
+                <div class="arFleetBanner">
+                  <img class="arFleetBannerImg" id="arBannerAllImg" alt="" />
+                  <span class="arFleetName" id="arColAllName">Rebel Alliance</span>
+                  <span class="arFleetTag" id="arColAllTag">Your Fleet</span>
+                </div>
+                <div class="arFleetSubhead">Starfighter Squadron</div>
+                <div class="arRosterList" id="arRosterAlliance"></div>
+                <div class="arFleetSubhead" id="arObjsAllHead">Capital Ships &amp; Strategic Targets</div>
+                <div class="arObjList" id="arObjsAlliance"></div>
+              </div>
+
+              <div class="arFleetCol emp">
+                <div class="arFleetBanner">
+                  <img class="arFleetBannerImg" id="arBannerEmpImg" alt="" />
+                  <span class="arFleetName" id="arColEmpName">Galactic Empire</span>
+                  <span class="arFleetTag" id="arColEmpTag">Opposing Fleet</span>
+                </div>
+                <div class="arFleetSubhead">Starfighter Squadron</div>
+                <div class="arRosterList" id="arRosterEmpire"></div>
+                <div class="arFleetSubhead" id="arObjsEmpHead">Capital Ships &amp; Strategic Targets</div>
+                <div class="arObjList" id="arObjsEmpire"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="arFooter">
+          <div class="arFooterHint" id="arFooterHint">Left / Right select action | Up / Down scroll fleet report | A confirm | B Main Menu</div>
+          <div class="mcActions">
+            <button id="arReplayBtn" class="actionBtn solid">Play Again</button>
+            <button id="arChangeBtn" class="actionBtn">Change Map</button>
+            <button id="arMenuBtn" class="actionBtn">Main Menu</button>
+          </div>
         </div>
       </div>
     </div>

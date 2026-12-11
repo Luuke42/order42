@@ -75,6 +75,37 @@ export interface AssaultShipOption {
   stats: string;
 }
 
+export interface AssaultPlayerShipReport {
+  variant: ShipVariant;
+  name: string;
+  role: string;
+  flightSec: number;
+  kills: number;
+  objectivesDestroyed: number;
+  damageDealt: number;
+  deaths: number;
+}
+
+export interface AssaultFleetShipReport {
+  variant: ShipVariant;
+  faction: AssaultFaction;
+  name: string;
+  role: string;
+  deployed: number;
+  losses: number;
+  killedByPlayer: number;
+}
+
+export interface AssaultObjectiveReport {
+  id: string;
+  name: string;
+  faction: AssaultFaction;
+  alive: boolean;
+  hullPct: number;
+  destroyedByPlayer: boolean;
+  ticketValue: number;
+}
+
 export interface AssaultStatus {
   active: boolean;
   era: AssaultEra;
@@ -88,6 +119,11 @@ export interface AssaultStatus {
   maxTickets: number;
   playerKills: number;
   playerDeaths: number;
+  playerObjectivesDestroyed: number;
+  playerDamageDealt: number;
+  playerShips: AssaultPlayerShipReport[];
+  fleetRoster: AssaultFleetShipReport[];
+  objectivesReport: AssaultObjectiveReport[];
   objectivesAlive: number;
   objectivesTotal: number;
   objectiveLabel: string;
@@ -1122,6 +1158,8 @@ interface AssaultObjective extends SpaceTarget {
   coreMeshes: THREE.Mesh[];
   glowMats: THREE.MeshBasicMaterial[];
   smokeAcc: number;
+  hitByPlayerT?: number;
+  destroyedByPlayer?: boolean;
   onDestroyExtra?: () => void;
 }
 
@@ -1257,6 +1295,11 @@ export class StarshipAssaultMode {
   private empireTickets = STARTING_TICKETS;
   private playerKills = 0;
   private playerDeaths = 0;
+  private playerObjectivesDestroyed = 0;
+  private playerDamageDealt = 0;
+  private playerShipStats = new Map<ShipVariant, AssaultPlayerShipReport>();
+  private shipClassLosses = new Map<ShipVariant, number>();
+  private shipClassPlayerKills = new Map<ShipVariant, number>();
   private respawnTimer = 0;
   public awaitingShipSelect = false;
   private playerDeadHandled = false;
@@ -1499,6 +1542,11 @@ export class StarshipAssaultMode {
     this.empireTickets = STARTING_TICKETS;
     this.playerKills = 0;
     this.playerDeaths = 0;
+    this.playerObjectivesDestroyed = 0;
+    this.playerDamageDealt = 0;
+    this.playerShipStats.clear();
+    this.shipClassLosses.clear();
+    this.shipClassPlayerKills.clear();
     this.respawnTimer = 0;
     this.awaitingShipSelect = false;
     this.playerDeadHandled = false;
@@ -1660,6 +1708,33 @@ export class StarshipAssaultMode {
   // Public Status & Player Respawn Hooks
   // ==========================================================================
 
+  private ensurePlayerShipStat(variant: ShipVariant): AssaultPlayerShipReport {
+    let rec = this.playerShipStats.get(variant);
+    if (!rec) {
+      const meta =
+        ASSAULT_SHIPS.find((s) => s.era === this.era && s.variant === variant) ??
+        ASSAULT_SHIPS.find((s) => s.variant === variant);
+      rec = {
+        variant,
+        name: meta?.name ?? variant.toUpperCase(),
+        role: meta?.role ?? 'Starfighter',
+        flightSec: 0,
+        kills: 0,
+        objectivesDestroyed: 0,
+        damageDealt: 0,
+        deaths: 0,
+      };
+      this.playerShipStats.set(variant, rec);
+    }
+    return rec;
+  }
+
+  private recordPlayerDamage(amount: number): void {
+    const rounded = Math.max(1, Math.round(amount));
+    this.playerDamageDealt += rounded;
+    this.ensurePlayerShipStat(this.playerVariant).damageDealt += rounded;
+  }
+
   getStatus(): AssaultStatus {
     const meta = ASSAULT_MAPS.find((m) => m.id === this.mapId) ?? ASSAULT_MAPS[0];
     const eraMeta = this.getEraMeta();
@@ -1668,9 +1743,19 @@ export class StarshipAssaultMode {
     let alive = 0;
     let total = 0;
     let firstAliveName = '';
+    const objectivesReport: AssaultObjectiveReport[] = [];
     for (let i = 0; i < objs.length; i++) {
       const o = objs[i];
       if (o.era && o.era !== this.era) continue;
+      objectivesReport.push({
+        id: o.id,
+        name: o.name,
+        faction: o.faction,
+        alive: o.alive,
+        hullPct: o.alive ? clamp(Math.ceil((o.hp / Math.max(1, o.maxHp)) * 100), 1, 100) : 0,
+        destroyedByPlayer: !!o.destroyedByPlayer,
+        ticketValue: o.ticketValue ?? 5,
+      });
       if (o.faction !== enemyFaction) continue;
       total++;
       if (o.alive) {
@@ -1678,6 +1763,32 @@ export class StarshipAssaultMode {
         if (!firstAliveName) firstAliveName = o.name;
       }
     }
+
+    const eraShips = ASSAULT_SHIPS.filter((s) => s.era === this.era);
+    const fleetRoster: AssaultFleetShipReport[] = eraShips.map((s) => {
+      let activeSlots = 0;
+      for (let i = 0; i < this.fighters.length; i++) {
+        const f = this.fighters[i];
+        if (f.slotActive && f.faction === s.faction && f.variant === s.variant) activeSlots++;
+      }
+      const pRec = s.faction === this.playerFaction ? this.playerShipStats.get(s.variant) : undefined;
+      const playerDeployed = pRec ? 1 : 0;
+      const losses = (this.shipClassLosses.get(s.variant) ?? 0) + (pRec?.deaths ?? 0);
+      return {
+        variant: s.variant,
+        faction: s.faction,
+        name: s.name,
+        role: s.role,
+        deployed: activeSlots + playerDeployed,
+        losses,
+        killedByPlayer: this.shipClassPlayerKills.get(s.variant) ?? 0,
+      };
+    });
+
+    const playerShips = Array.from(this.playerShipStats.values()).sort(
+      (a, b) => (b.kills * 100 + b.objectivesDestroyed * 250 + b.damageDealt + b.flightSec) -
+                (a.kills * 100 + a.objectivesDestroyed * 250 + a.damageDealt + a.flightSec),
+    );
 
     let objectiveLabel = 'Eliminate enemy starfighters';
     if (this.winner) {
@@ -1701,6 +1812,11 @@ export class StarshipAssaultMode {
       maxTickets: STARTING_TICKETS,
       playerKills: this.playerKills,
       playerDeaths: this.playerDeaths,
+      playerObjectivesDestroyed: this.playerObjectivesDestroyed,
+      playerDamageDealt: this.playerDamageDealt,
+      playerShips,
+      fleetRoster,
+      objectivesReport,
       objectivesAlive: alive,
       objectivesTotal: total,
       objectiveLabel,
@@ -1715,6 +1831,7 @@ export class StarshipAssaultMode {
     if (!this.active || this.playerDeadHandled || this.winner) return;
     this.playerDeadHandled = true;
     this.playerDeaths++;
+    this.ensurePlayerShipStat(this.playerVariant).deaths++;
     this.deductTicket(this.playerFaction, 1);
 
     const remaining = this.getTickets(this.playerFaction);
@@ -1758,12 +1875,15 @@ export class StarshipAssaultMode {
   update(dt: number): void {
     if (!this.active) return;
     const clampedDt = Math.min(dt, 0.05);
+    const activeShip = this.game.activeShip;
     if (!this.winner) {
       this.elapsed += clampedDt;
+      if (activeShip && activeShip.occupied && activeShip.state === 'flying') {
+        this.ensurePlayerShipStat(this.playerVariant).flightSec += clampedDt;
+      }
     }
 
     // Safety net: detect player ship destruction even if Ship.destroy didn't call onPlayerDestroyed directly
-    const activeShip = this.game.activeShip;
     if (activeShip && activeShip.state === 'destroyed' && !this.playerDeadHandled && !this.winner) {
       this.onPlayerDestroyed();
     }
@@ -1878,6 +1998,7 @@ export class StarshipAssaultMode {
         const hitR = isMissile ? 10.5 : f.radius;
         if (distPointSeg3(f.pos, from, to).d <= hitR) {
           f.hitByPlayerT = 4.0;
+          this.recordPlayerDamage(Math.min(f.hp, b.damage));
           this.game.fx.burst(to, 0xffaa48, isMissile ? 30 : 12, 12, { life: 0.32, gravity: 0 });
           f.damage(b.damage);
           return true;
@@ -1892,9 +2013,12 @@ export class StarshipAssaultMode {
         if (!obj.alive || obj.faction !== enemyFaction) continue;
         const hitR = obj.radius + (isMissile ? 7.0 : 2.8);
         if (distPointSeg3(obj.pos, from, to).d <= hitR) {
+          const dmg = isMissile ? b.damage * 1.45 : b.damage;
+          obj.hitByPlayerT = 5.0;
+          this.recordPlayerDamage(Math.min(obj.hp, dmg));
           this.game.fx.burst(to, 0x70f0ff, isMissile ? 34 : 15, 14, { life: 0.36, gravity: 0 });
           this.game.fx.flash(to, 0xffb850, isMissile ? 7.5 : 3.4, 0.16);
-          obj.damage(isMissile ? b.damage * 1.45 : b.damage);
+          obj.damage(dmg);
           return true;
         }
       }
@@ -1967,9 +2091,11 @@ export class StarshipAssaultMode {
       const dSq = f.pos.distanceToSquared(center);
       if (dSq <= rSq) {
         const falloff = 1 - Math.sqrt(dSq) / (radius * 1.15);
+        const dmg = damage * Math.max(0.45, falloff);
         f.hitByPlayerT = 4.0;
+        this.recordPlayerDamage(Math.min(f.hp, dmg));
         this.game.fx.burst(f.pos, 0x70f4ff, 26, 16, { life: 0.42, gravity: 0 });
-        f.damage(damage * Math.max(0.45, falloff));
+        f.damage(dmg);
         if (!f.alive) kills++;
       }
     }
@@ -1982,8 +2108,11 @@ export class StarshipAssaultMode {
       const dist = obj.pos.distanceTo(center) - obj.radius;
       if (dist <= radius) {
         const falloff = clamp(1 - Math.max(0, dist) / (radius * 1.15), 0.35, 1);
+        const dmg = damage * 0.72 * falloff;
+        obj.hitByPlayerT = 5.0;
+        this.recordPlayerDamage(Math.min(obj.hp, dmg));
         this.game.fx.burst(obj.pos, 0x70f4ff, 34, 18, { life: 0.48, gravity: 0 });
-        obj.damage(damage * 0.72 * falloff);
+        obj.damage(dmg);
       }
     }
 
@@ -2343,6 +2472,7 @@ export class StarshipAssaultMode {
       ? variant
       : this.getDefaultStandardVariant(this.playerFaction);
     this.playerVariant = resolved;
+    this.ensurePlayerShipStat(resolved);
     if (isUniqueHeroShip(resolved)) {
       this.claimedHeroShips.add(resolved);
     }
@@ -2662,6 +2792,12 @@ export class StarshipAssaultMode {
   private destroyObjective(obj: AssaultObjective): void {
     obj.alive = false;
     obj.hp = 0;
+    const byPlayer = (obj.hitByPlayerT ?? 0) > 0 && obj.faction !== this.playerFaction;
+    obj.destroyedByPlayer = byPlayer;
+    if (byPlayer) {
+      this.playerObjectivesDestroyed++;
+      this.ensurePlayerShipStat(this.playerVariant).objectivesDestroyed++;
+    }
     for (const m of obj.coreMeshes) {
       m.visible = false;
     }
@@ -2695,6 +2831,8 @@ export class StarshipAssaultMode {
       o.alive = true;
       o.hp = o.maxHp;
       o.smokeAcc = 0;
+      o.hitByPlayerT = 0;
+      o.destroyedByPlayer = false;
       for (const m of o.coreMeshes) m.visible = true;
       for (const gm of o.glowMats) {
         gm.color.setHex(o.faction === 'empire' ? 0xff463c : 0x56ecff);
@@ -7838,11 +7976,16 @@ export class StarshipAssaultMode {
     this.game.debris?.burst(f.pos, 5, 0.72, 42);
     this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(1.0, f.pos) : this.game.audio.explosion(f.pos);
 
+    const lostVariant = f.variant;
+    this.shipClassLosses.set(lostVariant, (this.shipClassLosses.get(lostVariant) ?? 0) + 1);
+
     const creditPlayer = byPlayer || f.hitByPlayerT > 0;
     const isEnemy = f.faction !== this.playerFaction;
 
     if (creditPlayer && isEnemy) {
       this.playerKills++;
+      this.ensurePlayerShipStat(this.playerVariant).kills++;
+      this.shipClassPlayerKills.set(lostVariant, (this.shipClassPlayerKills.get(lostVariant) ?? 0) + 1);
       this.deductTicket(f.faction, 1);
       const facName = this.getFactionDisplayName(f.faction);
       this.game.hud?.toast(`${f.name} destroyed (-1 ${facName})`, '#ffd84f');
@@ -8656,6 +8799,9 @@ export class StarshipAssaultMode {
     for (let i = 0; i < objs.length; i++) {
       const o = objs[i];
       if (o.era && o.era !== this.era) continue;
+      if (o.hitByPlayerT && o.hitByPlayerT > 0) {
+        o.hitByPlayerT = Math.max(0, o.hitByPlayerT - dt);
+      }
       if (!o.alive) {
         // Rising embers & dark smoke from destroyed objectives
         o.smokeAcc += dt;
