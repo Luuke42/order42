@@ -2012,6 +2012,15 @@ export class NonnahMission {
     return { target: t, point: pt, angle };
   }
 
+  visitEnemyShips(cb: (pos: THREE.Vector3, vel: THREE.Vector3, hitRadius: number, chasingPlayer: boolean) => void): void {
+    if (!this.active) return;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e.alive || !e.active || e.kind === 'atat') continue;
+      cb(e.target.pos, e.vel, e.target.radius, false);
+    }
+  }
+
   getRadarContacts(): SpaceRadarContact[] {
     const list: SpaceRadarContact[] = [];
     for (const e of this.enemies) {

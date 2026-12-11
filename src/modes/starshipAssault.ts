@@ -1788,6 +1788,8 @@ interface AssaultAIFighter extends SpaceTarget {
   maxHp: number;
   respawnT: number;
   fireCD: number;
+  tailFireCD?: number;
+  chasingPlayer?: boolean;
   burstLeft: number;
   targetFighterIdx: number;
   targetObjIdx: number;
@@ -2630,6 +2632,16 @@ export class StarshipAssaultMode {
     const point = t.pos.clone().addScaledVector(t.vel, travel);
     const angle = fwd.angleTo(_v1.copy(point).sub(pos).normalize());
     return { point, angle, target: t };
+  }
+
+  visitEnemyShips(cb: (pos: THREE.Vector3, vel: THREE.Vector3, hitRadius: number, chasingPlayer: boolean) => void): void {
+    if (!this.active) return;
+    const enemyFaction: AssaultFaction = this.playerFaction === 'alliance' ? 'empire' : 'alliance';
+    for (let i = 0; i < this.fighters.length; i++) {
+      const f = this.fighters[i];
+      if (!f.slotActive || !f.alive || f.faction !== enemyFaction) continue;
+      cb(f.pos, f.vel, f.radius, !!f.chasingPlayer);
+    }
   }
 
   hitTestBolt(b: Bolt, from: THREE.Vector3, to: THREE.Vector3): boolean {
@@ -10620,6 +10632,9 @@ export class StarshipAssaultMode {
         }
       }
 
+      // Track whether this fighter is actively pursuing the player so the ARC-170 aft turret can prioritize tailers
+      f.chasingPlayer = chasePlayer;
+
       // Boids separation from nearby fighters (prevents clumping & stacked spins)
       for (let k = 0; k < this.fighters.length; k++) {
         if (k === i || !this.fighters[k].slotActive || !this.fighters[k].alive) continue;
@@ -10940,6 +10955,90 @@ export class StarshipAssaultMode {
             if ((f.variant as string) === 'yt1300') this.extAudio.yt1300Laser?.(f.pos);
             else if (f.faction === 'empire') this.extAudio.tieLaser?.(f.pos);
             else this.extAudio.xwingLaser?.(f.pos);
+          }
+        }
+      }
+
+      // AI ARC-170 automatic rear-facing tail gunner turret (defends six against pursuing enemy ships)
+      if ((f.variant as string) === 'arc170') {
+        f.tailFireCD = (f.tailFireCD ?? 0.6 + this.rnd() * 0.6) - dt;
+        if (f.tailFireCD <= 0) {
+          let bestTailPos: THREE.Vector3 | null = null;
+          let bestTailVel: THREE.Vector3 | null = null;
+          let bestTailFollow = 0;
+          let bestTailScore = -Infinity;
+          let tailIsPlayer = false;
+
+          if (playerAlive && f.faction !== this.playerFaction) {
+            _v5.copy(playerShip!.pos).sub(f.pos);
+            const pd = _v5.length();
+            if (pd > 22 && pd < 500) {
+              _v5.divideScalar(pd);
+              const aftDot = -_v3.dot(_v5);
+              if (aftDot > 0.25) {
+                const pFwd = playerShip!.forward;
+                const aimAtArc = -pFwd.dot(_v5);
+                const coHead = pFwd.dot(_v3);
+                const flw =
+                  smoothstep(0.55, 0.88, aftDot) *
+                  smoothstep(0.84, 0.97, aimAtArc) *
+                  (0.25 + 0.75 * smoothstep(0.35, 0.82, coHead));
+                bestTailScore = flw * 2.4 + aftDot * 0.7 + (1 - pd / 500) * 0.6;
+                bestTailFollow = flw;
+                bestTailPos = playerShip!.pos;
+                _v6.copy(pFwd).multiplyScalar(playerShip!.speed);
+                bestTailVel = _v6;
+                tailIsPlayer = true;
+              }
+            }
+          }
+
+          for (let k = 0; k < this.fighters.length; k++) {
+            const ef = this.fighters[k];
+            if (k === i || !ef.slotActive || !ef.alive || ef.faction === f.faction) continue;
+            _v5.copy(ef.pos).sub(f.pos);
+            const ed = _v5.length();
+            if (ed < 22 || ed > 500) continue;
+            _v5.divideScalar(ed);
+            const aftDot = -_v3.dot(_v5);
+            if (aftDot < 0.25) continue;
+            const eSpd = Math.max(1, ef.vel.length());
+            const aimAtArc = -ef.vel.dot(_v5) / eSpd;
+            const coHead = ef.vel.dot(_v3) / eSpd;
+            const flw =
+              smoothstep(0.55, 0.88, aftDot) *
+              smoothstep(0.84, 0.97, aimAtArc) *
+              (0.25 + 0.75 * smoothstep(0.35, 0.82, coHead));
+            const sc = flw * 2.4 + aftDot * 0.7 + (1 - ed / 500) * 0.6;
+            if (sc > bestTailScore) {
+              bestTailScore = sc;
+              bestTailFollow = flw;
+              bestTailPos = ef.pos;
+              bestTailVel = ef.vel;
+              tailIsPlayer = false;
+            }
+          }
+
+          if (bestTailPos && bestTailVel) {
+            f.tailFireCD = lerp(1.15, 0.58, bestTailFollow) * (0.85 + this.rnd() * 0.3);
+            const bSpd = 560;
+            const d = f.pos.distanceTo(bestTailPos);
+            const leadScale = lerp(0.45, 1.0, bestTailFollow);
+            _v5.copy(bestTailPos).addScaledVector(bestTailVel, (d / bSpd) * leadScale).sub(f.pos).normalize();
+            const spread = tailIsPlayer
+              ? lerp(0.15, 0.055, bestTailFollow)
+              : lerp(0.14, 0.022, bestTailFollow);
+            _v5.x += (this.rnd() - 0.5) * spread;
+            _v5.y += (this.rnd() - 0.5) * spread;
+            _v5.z += (this.rnd() - 0.5) * spread;
+            _v5.normalize().multiplyScalar(bSpd);
+            _v6.copy(f.pos).addScaledVector(_v3, -5.2);
+            this.spawnVisualBolt(_v6, _v5, f.faction, false, 7, 0x48ff68, 1.35, 11.5, 1.6);
+            if (playerAlive && f.pos.distanceToSquared(playerShip!.pos) < 155 * 155) {
+              this.extAudio.xwingLaser?.(f.pos);
+            }
+          } else {
+            f.tailFireCD = 0.35;
           }
         }
       }

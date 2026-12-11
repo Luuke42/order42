@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Game } from '../game';
 import { PAD } from '../core/input';
-import { clamp, damp, lerp } from '../core/math';
+import { clamp, damp, lerp, smoothstep } from '../core/math';
 import { WATER_LEVEL } from '../world/terrain';
 import {
   buildAWingMesh,
@@ -198,6 +198,18 @@ const _cA = new THREE.Color(), _cB = new THREE.Color(), _cDmg = new THREE.Color(
 const UP = new THREE.Vector3(0, 1, 0);
 const FWD = new THREE.Vector3(0, 0, 1);
 const _g = { h: 0, normal: new THREE.Vector3(), structure: false };
+const _ttShipFwd = new THREE.Vector3();
+const _ttBestPos = new THREE.Vector3();
+const _ttBestVel = new THREE.Vector3();
+const _ttToE = new THREE.Vector3();
+const _ttEFwd = new THREE.Vector3();
+const _ttMuzzle = new THREE.Vector3();
+const _ttLead = new THREE.Vector3();
+const _ttAimDir = new THREE.Vector3();
+const _ttOrthoU = new THREE.Vector3();
+const _ttOrthoV = new THREE.Vector3();
+const _ttShotVel = new THREE.Vector3();
+const _ttAudioPos = new THREE.Vector3();
 
 let _shipFireTex: THREE.CanvasTexture | null = null;
 function getShipFireTex(): THREE.CanvasTexture {
@@ -274,6 +286,13 @@ export class Ship {
   private cockpitSwayY = 0;
   private seismicCharges: SeismicChargeFx[] = [];
   private seismicTriggerHeld = false;
+  private tailMuzzleFlashes: THREE.Group[] = [];
+  private tailFlashT: number[] = [];
+  private tailOffsets: THREE.Vector3[] = [];
+  private tailBarrel = 0;
+  private tailCD = 0.45;
+  private tailBurstLeft = 0;
+  tailFollowLevel = 0;
   private engineSoundOn = false;
   pos = new THREE.Vector3();
   q = new THREE.Quaternion();
@@ -305,8 +324,9 @@ export class Ship {
     this.spec = SHIP_SPECS[variant];
     this.home = { x, z, yaw };
 
+    const fotgBuilt = buildFotgFighterMesh(variant);
     const built =
-      buildFotgFighterMesh(variant) ?? (
+      fotgBuilt ?? (
         variant === 'awing' || variant === 'vwing' || variant === 'n1' || variant === 'ewing' ? buildAWingMesh() :
         variant === 'tie_fighter' || variant === 'tie_interceptor' || variant === 'tie_phantom' || variant === 'vulture' ? buildTieInterceptorMesh({ eliteStripe: false }) :
         variant === 'ywing' || variant === 'uwing' || variant === 'bwing' || variant === 'yt1300' || variant === 'firespray' ? buildYWingMesh() :
@@ -337,6 +357,31 @@ export class Ship {
     this.plumeOuterHex = built.plumeOuterHex;
     this.plumeCoreHex = built.plumeCoreHex;
 
+    // ARC-170 twin rear-facing tail gunner turret muzzle flashes & barrel offsets
+    if (this.variant === 'arc170') {
+      const tailX = fotgBuilt ? 0.20 : 0.125;
+      const tailY = fotgBuilt ? 0.16 : 0.11;
+      const tailZ = fotgBuilt ? -7.08 : -6.04;
+      const tailFlashGeo = new THREE.SphereGeometry(0.28, 8, 6);
+      const tailFlashMat = new THREE.MeshBasicMaterial({
+        color: this.spec.laserColor,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      for (const s of [-1, 1]) {
+        const fg = new THREE.Group();
+        fg.position.set(s * tailX, tailY, tailZ);
+        fg.add(new THREE.Mesh(tailFlashGeo, tailFlashMat));
+        fg.visible = false;
+        this.model.add(fg);
+        this.tailMuzzleFlashes.push(fg);
+        this.tailFlashT.push(0);
+        this.tailOffsets.push(new THREE.Vector3(s * tailX * 0.82, tailY * 0.82, tailZ * 0.82));
+      }
+    }
+
     // Flickering 3D fire-tongue sprite mounted dynamically on the damaged turbine at critical hull
     this.damageFireMat = new THREE.SpriteMaterial({
       map: getShipFireTex(),
@@ -363,6 +408,7 @@ export class Ship {
     this.state = 'landed'; this.speed = 0; this.throttle = 0.4;
     this.hull = this.spec.maxHull; this.shields = this.spec.maxShields; this.heat = 0; this.boost = 100;
     this.boosting = false; this.boostVis = 0; this.thrustVis = 0; this.throttleInput = 0; this.muzzleFlashT.fill(0);
+    this.tailCD = 0.45; this.tailBurstLeft = 0; this.tailFollowLevel = 0; this.tailFlashT.fill(0);
     this.damagedEngineIdx = -1; this.dmgSmokeAcc = 0; this.dmgSparkAcc = 0; this.damageFireSprite.visible = false;
     this.sfoilTarget = 0; this.sfoilOpen = 0;
     this.rollSmoothed = 0;
@@ -381,6 +427,7 @@ export class Ship {
     this.state = 'landed'; this.speed = 0; this.throttle = 0.4;
     this.hull = this.spec.maxHull; this.shields = this.spec.maxShields; this.heat = 0; this.boost = 100;
     this.boosting = false; this.boostVis = 0; this.thrustVis = 0; this.throttleInput = 0; this.muzzleFlashT.fill(0);
+    this.tailCD = 0.45; this.tailBurstLeft = 0; this.tailFollowLevel = 0; this.tailFlashT.fill(0);
     this.damagedEngineIdx = -1; this.dmgSmokeAcc = 0; this.dmgSparkAcc = 0; this.damageFireSprite.visible = false;
     this.sfoilTarget = 0; this.sfoilOpen = 0;
     this.rollSmoothed = 0;
@@ -408,6 +455,7 @@ export class Ship {
     this.dmgSparkAcc = 0;
     this.damageFireSprite.visible = false;
     this.sfoilTarget = 1; this.sfoilOpen = 1;
+    this.tailCD = 0.45; this.tailBurstLeft = 0; this.tailFollowLevel = 0; this.tailFlashT.fill(0);
     this.applyFoils();
     this.stick.set(0, 0);
     this.rollSmoothed = 0;
@@ -741,6 +789,7 @@ export class Ship {
     const fireHeld = inp.mouseDown(0) || inp.pad.rt > 0.35 || inp.padDown(PAD.RT) || inp.padDown(PAD.X);
     if (!this.boosting && fireHeld && this.fireCD <= 0 && !this.overheated) this.fireLaser();
     this.updateLock(h);
+    if (this.variant === 'arc170') this.updateTailTurret(h);
     this.sync();
   }
 
@@ -842,6 +891,158 @@ export class Ship {
         this.fireMissile(this.lock.target && this.lock.target.alive ? this.lock.target : null);
       }
     }
+  }
+
+  /**
+   * ARC-170 automatic rear-facing tail gunner turret:
+   * Scans enemy ships in the aft hemisphere, firing low-accuracy suppressive bursts while simply
+   * flying around (~9-12% hit rate) and ramping up lead precision, fire cadence, and cone tightness
+   * (~75-82% hit rate) when an enemy starfighter is actively following on your six.
+   */
+  private updateTailTurret(h: number) {
+    this.tailCD -= h;
+    _ttShipFwd.set(0, 0, 1).applyQuaternion(this.q);
+
+    const maxRange = 580;
+    let found = false;
+    let bestPriority = -Infinity;
+    let bestInstFollow = 0;
+    let bestHitRadius = 5.8;
+
+    const evaluate = (ePos: THREE.Vector3, eVel: THREE.Vector3, hitRadius: number, explicitChase: boolean) => {
+      _ttToE.copy(ePos).sub(this.pos);
+      const dist = _ttToE.length();
+      if (dist < 16 || dist > maxRange) return;
+      _ttToE.divideScalar(dist);
+      const aftDot = -_ttShipFwd.dot(_ttToE); // +1 = dead astern (6 o'clock), 0 = 90 deg abeam
+      if (aftDot < 0.20) return;
+
+      let instFollow = 0;
+      const eSpdSq = eVel.lengthSq();
+      if (eSpdSq > 1.0) {
+        const eSpd = Math.sqrt(eSpdSq);
+        _ttEFwd.copy(eVel).divideScalar(eSpd);
+        const aimAtUs = -_ttEFwd.dot(_ttToE);
+        const coHeading = _ttEFwd.dot(_ttShipFwd);
+        const sixCone = smoothstep(0.55, 0.88, aftDot);
+        const noseLock = smoothstep(0.84, 0.97, aimAtUs);
+        const headingMatch = smoothstep(0.35, 0.82, coHeading);
+        const kinFollow = sixCone * noseLock * (0.25 + 0.75 * headingMatch);
+        instFollow =
+          explicitChase && aftDot > 0.58 && aimAtUs > 0.82
+            ? Math.max(kinFollow, 0.78 + 0.22 * noseLock)
+            : kinFollow;
+      }
+
+      const priority = instFollow * 2.6 + aftDot * 0.75 + (1 - dist / maxRange) * 0.65;
+      if (priority > bestPriority) {
+        bestPriority = priority;
+        bestInstFollow = instFollow;
+        bestHitRadius = hitRadius;
+        _ttBestPos.copy(ePos);
+        _ttBestVel.copy(eVel);
+        found = true;
+      }
+    };
+
+    if (this.game.assault?.active) {
+      this.game.assault.visitEnemyShips(evaluate);
+    } else if (this.game.nonnah?.active) {
+      this.game.nonnah.visitEnemyShips(evaluate);
+    } else if (this.game.space?.inSpace) {
+      this.game.space.visitEnemyShips(evaluate);
+    } else {
+      this.game.enemies.visitEnemyShips(evaluate);
+    }
+
+    if (!found) {
+      this.tailFollowLevel = Math.max(0, this.tailFollowLevel - 2.4 * h);
+      this.tailBurstLeft = 0;
+      return;
+    }
+
+    this.tailFollowLevel = clamp(
+      damp(this.tailFollowLevel, bestInstFollow, bestInstFollow >= this.tailFollowLevel ? 2.4 : 3.4, h),
+      0,
+      1,
+    );
+    const effFollow = this.tailFollowLevel;
+
+    if (this.tailCD > 0) return;
+
+    if (this.tailBurstLeft <= 0) {
+      this.tailBurstLeft = effFollow > 0.5 ? 3 : 2;
+    }
+    this.tailBurstLeft--;
+    if (this.tailBurstLeft > 0) {
+      this.tailCD = 0.125;
+    } else {
+      const basePause = lerp(1.05, 0.50, effFollow);
+      this.tailCD = basePause * (0.88 + Math.random() * 0.24);
+    }
+
+    if (this.tailOffsets.length > 0) {
+      this.tailBarrel = (this.tailBarrel + 1) % this.tailOffsets.length;
+      _ttMuzzle.copy(this.tailOffsets[this.tailBarrel]).applyQuaternion(this.q).add(this.pos);
+    } else {
+      _ttMuzzle.set(0, 0.14, -5.8).applyQuaternion(this.q).add(this.pos);
+    }
+
+    const boltSpeed = 580;
+    let tLead = _ttMuzzle.distanceTo(_ttBestPos) / boltSpeed;
+    for (let it = 0; it < 3; it++) {
+      _ttLead.copy(_ttBestPos).addScaledVector(_ttBestVel, tLead);
+      tLead = _ttMuzzle.distanceTo(_ttLead) / boltSpeed;
+    }
+    const leadBlend = lerp(0.46, 1.0, effFollow);
+    _ttLead.copy(_ttBestPos).addScaledVector(_ttBestVel, tLead * leadBlend);
+
+    _ttAimDir.copy(_ttLead).sub(_ttMuzzle);
+    const interceptDist = Math.max(16, _ttAimDir.length());
+    _ttAimDir.divideScalar(interceptDist);
+
+    const thetaHit = Math.atan2(Math.max(3.5, bestHitRadius * 0.9), interceptDist);
+    const idleSpread = Math.max(0.095, thetaHit * 3.5);
+    const followSpread = Math.max(0.008, thetaHit * 1.15);
+    const maxSpread = lerp(idleSpread, followSpread, effFollow);
+    const errTheta = maxSpread * Math.sqrt(Math.random());
+    const errPhi = Math.random() * Math.PI * 2;
+
+    if (Math.abs(_ttAimDir.y) < 0.92) _ttOrthoU.set(0, 1, 0);
+    else _ttOrthoU.set(1, 0, 0);
+    _ttOrthoU.cross(_ttAimDir).normalize();
+    _ttOrthoV.copy(_ttAimDir).cross(_ttOrthoU).normalize();
+
+    const tanErr = Math.tan(errTheta);
+    _ttShotVel
+      .copy(_ttAimDir)
+      .addScaledVector(_ttOrthoU, Math.cos(errPhi) * tanErr)
+      .addScaledVector(_ttOrthoV, Math.sin(errPhi) * tanErr)
+      .normalize();
+
+    const fwdLeak = _ttShotVel.dot(_ttShipFwd);
+    if (fwdLeak > -0.10) {
+      _ttShotVel.addScaledVector(_ttShipFwd, -0.10 - fwdLeak).normalize();
+    }
+    _ttShotVel.multiplyScalar(boltSpeed);
+
+    this.game.bolts.fire(_ttMuzzle, _ttShotVel, 'player', {
+      color: this.spec.laserColor,
+      damage: 7.5,
+      life: 1.45,
+      length: 4.6,
+      width: 1.45,
+    });
+
+    if (this.tailFlashT.length > this.tailBarrel) {
+      this.tailFlashT[this.tailBarrel] = 0.055;
+    }
+    this.game.fx.burst(_ttMuzzle, this.spec.laserColor, 2, 3.6, { life: 0.08, gravity: 0, drag: 5 });
+
+    const extA = this.game.audio as unknown as { awingLaser?: (at?: THREE.Vector3) => void };
+    _ttAudioPos.copy(this.pos).addScaledVector(_ttShipFwd, -38);
+    if (extA.awingLaser) extA.awingLaser(_ttAudioPos);
+    else this.game.audio.xwingLaser(_ttAudioPos);
   }
 
   private fireMissile(t: LockableTarget | null) {
@@ -1334,7 +1535,7 @@ export class Ship {
       }
     }
 
-    // Laser muzzle flash decay
+    // Laser muzzle flash decay (forward cannons + ARC-170 rear tail turret)
     for (let i = 0; i < this.muzzleFlashes.length; i++) {
       if (this.muzzleFlashT[i] > 0) {
         this.muzzleFlashT[i] = Math.max(0, this.muzzleFlashT[i] - dt);
@@ -1344,6 +1545,17 @@ export class Ship {
         f.scale.set(s, s, s);
       } else if (this.muzzleFlashes[i]) {
         this.muzzleFlashes[i].visible = false;
+      }
+    }
+    for (let i = 0; i < this.tailMuzzleFlashes.length; i++) {
+      if (this.tailFlashT[i] > 0) {
+        this.tailFlashT[i] = Math.max(0, this.tailFlashT[i] - dt);
+        const f = this.tailMuzzleFlashes[i];
+        f.visible = this.tailFlashT[i] > 0;
+        const s = 0.7 + (this.tailFlashT[i] / 0.055) * 0.55;
+        f.scale.set(s, s, s);
+      } else if (this.tailMuzzleFlashes[i]) {
+        this.tailMuzzleFlashes[i].visible = false;
       }
     }
 

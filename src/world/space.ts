@@ -5403,6 +5403,15 @@ export class SpaceSector {
     return { point, angle, target: t };
   }
 
+  visitEnemyShips(cb: (pos: THREE.Vector3, vel: THREE.Vector3, hitRadius: number, chasingPlayer: boolean) => void): void {
+    if (!this.group.visible) return;
+    for (let i = 0; i < this.targets.length; i++) {
+      const t = this.targets[i];
+      if (!t.alive || t.isCapitalPart) continue;
+      cb(t.pos, t.vel, t.radius, false);
+    }
+  }
+
   hitTestBolt(b: Bolt, from: THREE.Vector3, to: THREE.Vector3): boolean {
     if (b.team !== 'player' || !this.group.visible) return false;
     if (Math.max(from.y, to.y) < ORBIT_Y - 420) return false;

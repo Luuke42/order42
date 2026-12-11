@@ -1239,7 +1239,7 @@ export class Fighter {
   hp = 35;
   alive = true;
   enabled = true;
-  private mode: 'patrol' | 'attack' | 'evade' = 'patrol';
+  mode: 'patrol' | 'attack' | 'evade' = 'patrol';
   private modeT = 0;
   private fireCD = 0;
   private burst = 0;
@@ -1485,5 +1485,14 @@ export class EnemyManager {
     const point = t.pos.clone().addScaledVector(t.vel, d / boltSpeed);
     const angle = fwd.angleTo(point.clone().sub(pos).normalize());
     return { point, angle, target: t };
+  }
+
+  visitEnemyShips(cb: (pos: THREE.Vector3, vel: THREE.Vector3, hitRadius: number, chasingPlayer: boolean) => void): void {
+    if (this.game.order66?.active) return;
+    for (let i = 0; i < this.fighters.length; i++) {
+      const f = this.fighters[i];
+      if (!f.enabled || !f.alive) continue;
+      cb(f.pos, f.vel, 5.8, f.mode === 'attack');
+    }
   }
 }
