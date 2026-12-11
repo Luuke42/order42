@@ -118,7 +118,6 @@ const arRosterAlliance = document.getElementById('arRosterAlliance')!;
 const arRosterEmpire = document.getElementById('arRosterEmpire')!;
 const arFooterHint = document.getElementById('arFooterHint');
 const arReplayBtn = document.getElementById('arReplayBtn') as HTMLButtonElement;
-const arChangeBtn = document.getElementById('arChangeBtn') as HTMLButtonElement;
 const arMenuBtn = document.getElementById('arMenuBtn') as HTMLButtonElement;
 
 const assaultShipPicker = document.getElementById('assaultShipPicker')!;
@@ -522,7 +521,9 @@ function syncGamepadChrome() {
   const padHints = isControllerActive();
   allBackBtns.forEach((b) => { b.textContent = padHints ? 'Back [B]' : 'Back'; });
   rspDeployBtn.textContent = padHints ? 'Deploy [A]' : 'Deploy';
-  arReplayBtn.textContent = padHints ? 'Play Again [A]' : 'Play Again';
+  mcReplayBtn.textContent = padHints ? 'Retry [A]' : 'Retry';
+  mcReturnBtn.textContent = padHints ? 'Main Menu [B]' : 'Main Menu';
+  arReplayBtn.textContent = padHints ? 'Retry [A]' : 'Retry';
   arMenuBtn.textContent = padHints ? 'Main Menu [B]' : 'Main Menu';
   if (arFooterHint) {
     arFooterHint.textContent = padHints
@@ -1271,7 +1272,7 @@ rspDeployBtn.addEventListener('click', (e) => {
 let mcFocusIdx = 0;
 let arFocusIdx = 0;
 const mcBtns = [mcReplayBtn, mcReturnBtn];
-const arBtns = [arReplayBtn, arChangeBtn, arMenuBtn];
+const arBtns = [arReplayBtn, arMenuBtn];
 
 const syncMcFocus = (idx = mcFocusIdx) => {
   mcFocusIdx = ((idx % mcBtns.length) + mcBtns.length) % mcBtns.length;
@@ -1628,13 +1629,12 @@ async function ensureGame(): Promise<Game | null> {
               ? 'The downed Lambda-class shuttle Nonnah was destroyed by Imperial AT-AT walkers and TIE Bombers before it could jump to hyperspace.'
               : `You located the downed Lambda shuttle Nonnah in the Chorax fog, defended it against Imperial walkers and TIE Bombers, and escorted its liftoff to hyperspace with ${obj.nonnahHullPct}% hull remaining and ${obj.kills} kills in ${Math.round(obj.elapsed)}s.`;
           }
-          mcReplayBtn.textContent = obj.failed ? 'Retry Mission' : 'Replay Nonnah';
         } else {
           if (mcSub) mcSub.textContent = 'Order 66 / Mission Complete';
           if (mcTitle) mcTitle.textContent = 'Holocron Recovered';
           if (mcDesc) mcDesc.textContent = 'You escaped the Burning Jedi Temple, fought through the city, jungle, and orbital fleet battle, and recovered the Holocron on the Ice Moon.';
-          mcReplayBtn.textContent = 'Replay Order 66';
         }
+        syncGamepadChrome();
         syncMcFocus(0);
         missionComplete.style.display = 'flex';
       };
@@ -1654,7 +1654,7 @@ async function ensureGame(): Promise<Game | null> {
             .join(' | ');
           mcDesc.textContent = `Official Boonta Eve circuit time: ${g.podrace.formatTime(pst.finishTime)}. Standings: ${summary}`;
         }
-        mcReplayBtn.textContent = 'Race Again';
+        syncGamepadChrome();
         syncMcFocus(0);
         missionComplete.style.display = 'flex';
       };
@@ -2427,35 +2427,28 @@ mcReplayBtn.addEventListener('click', () => {
     );
   }
 });
-mcReturnBtn.addEventListener('click', () => {
-  void launchWithBattlefrontZoom(
-    'meridian',
-    (g) => g.returnToMeridianIsle(),
-    'Meridian Isle',
-    'Open World Sandbox',
-  );
-});
-arReplayBtn.addEventListener('click', () => { launchAssault(); });
-arChangeBtn.addEventListener('click', () => {
+const returnToMainMenu = () => {
+  missionComplete.style.display = 'none';
   assaultResult.style.display = 'none';
-  game?.setPaused(true);
-  gameCanvas.classList.remove('activeScene');
-  menuOverlay.style.display = 'flex';
-  setView('assault');
-});
-arMenuBtn.addEventListener('click', () => {
-  assaultResult.style.display = 'none';
+  closeRespawnPicker();
   if (game) {
-    game.returnToMeridianIsle();
+    game.returnToMeridianIsle(true);
     game.started = false;
     game.setPaused(true);
   }
+  audio.setMusic('menu');
   gameCanvas.classList.remove('activeScene');
   menuOverlay.style.display = 'flex';
   setView('main');
   syncMenuLabels();
+  syncGamepadChrome();
   selectMenu(0);
-});
+  galaxyFx.syncVisible();
+};
+
+mcReturnBtn.addEventListener('click', returnToMainMenu);
+arReplayBtn.addEventListener('click', () => { launchAssault(); });
+arMenuBtn.addEventListener('click', returnToMainMenu);
 
 menuOverlay.addEventListener('click', (e) => {
   if (e.target === menuOverlay && game?.started) resume(game);

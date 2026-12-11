@@ -477,7 +477,7 @@ export class Game {
     }
   }
 
-  returnToMeridianIsle() {
+  returnToMeridianIsle(silent = false) {
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.nonnah?.active) this.nonnah.exit();
     if (this.podrace?.active) {
@@ -505,7 +505,9 @@ export class Game {
     }
     this.player.place(SPAWNS.player.x, SPAWNS.player.z, SPAWNS.player.yaw);
     this.player.respawnPoint.set(SPAWNS.player.x, 0, SPAWNS.player.z);
-    this.hud.toast('Returned to Meridian Isle', '#9fd8ff');
+    if (!silent) {
+      this.hud.toast('Returned to Meridian Isle', '#9fd8ff');
+    }
     this.research.log('order66_exit', {});
   }
 
