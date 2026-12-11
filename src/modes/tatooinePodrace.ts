@@ -825,8 +825,8 @@ export class TatooinePodraceMode {
         sc.bottom = -280;
         sc.near = 15;
         sc.far = 1200;
-        sun.shadow.bias = -0.00045;
-        sun.shadow.normalBias = 0.18;
+        sun.shadow.bias = this.game.isQualityGraphics ? -0.00026 : -0.00045;
+        sun.shadow.normalBias = this.game.isQualityGraphics ? 0.11 : 0.18;
         sc.updateProjectionMatrix();
       }
       if (this.game.world?.hemi) {
@@ -865,7 +865,17 @@ export class TatooinePodraceMode {
     }
 
     this.applyAtmosphere(0);
+    this.syncGraphicsTier();
     this.resetRaceGrid();
+  }
+
+  syncGraphicsTier(): void {
+    if (!this.active) return;
+    const sun = this.game.world?.sun;
+    if (sun) {
+      sun.shadow.bias = this.game.isQualityGraphics ? -0.00026 : -0.00045;
+      sun.shadow.normalBias = this.game.isQualityGraphics ? 0.11 : 0.18;
+    }
   }
 
   exit(): void {

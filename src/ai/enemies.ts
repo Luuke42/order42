@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Game } from '../game';
 import { Avatar } from '../entities/avatar';
 import { buildBlasterRifle, buildStormtrooperHelmet } from '../entities/characterGear';
-import { buildTieInterceptorMesh } from '../entities/shipMeshes';
+import { buildRogueLiteFighterMesh, buildTieInterceptorMesh } from '../entities/shipMeshes';
 import { bladePose, poseAvatarToSaber, STANCES, Swing, swingFromInput } from '../combat/saber';
 import { clamp, dampAngle, mulberry32, segSegDist } from '../core/math';
 import { TEMPLE } from '../world/layout';
@@ -493,6 +493,7 @@ export class Droid implements GroundEnemy {
   private hitReactYaw = 0;
   private hitReactPitch = 0;
   private ragdoll: RagdollState | null = null;
+  private lodToggle = 0;
   private grabRig = new ForceGrabRig();
   private bar = makeHealthBar('#ff5248');
 
@@ -694,7 +695,7 @@ export class Droid implements GroundEnemy {
 
     const toP = _d.copy(player.pos).sub(this.pos);
     const dist = toP.length();
-    const activeDist = game.order66?.active ? 190 : 145;
+    const activeDist = game.isMobileGraphics ? (game.order66?.active ? 125 : 100) : (game.order66?.active ? 190 : 145);
     if (dist > activeDist) {
       av.setVisible(false);
       this.helmet.visible = false;
@@ -834,30 +835,37 @@ export class Droid implements GroundEnemy {
     av.root.rotation.set(0, this.yaw, 0);
     av.body.position.set(0, -0.38 * this.crouchBlend - 0.08 * hrK, 0);
     av.body.rotation.set(0.18 * this.crouchBlend + this.hitReactPitch * hrK, 0, this.hitReactYaw * 0.25 * hrK);
-    const spd = Math.hypot(this.vel.x, this.vel.z);
-    av.locomotion(spd, this.pos.y <= g.h + 0.15, false, this.vel.y, false);
-    av.update(dt);
 
-    // Low tactical crouch knee-bend & blaster rifle bracing behind cover
-    if (this.crouchBlend > 0.05) {
-      const fDir = _fwdV.set(Math.sin(this.yaw), 0.15, Math.cos(this.yaw));
-      const lDir = _leftV.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-      _footL.copy(this.pos).addScaledVector(lDir, 0.22).addScaledVector(fDir, 0.24);
-      _footR.copy(this.pos).addScaledVector(lDir, -0.24).addScaledVector(fDir, -0.18);
-      av.plantFoot('L', _footL, fDir, 0.85 * this.crouchBlend);
-      av.plantFoot('R', _footR, fDir, 0.85 * this.crouchBlend);
-    }
+    // Distance skeletal LOD: throttle full bone/IK/gear evaluation to 30 Hz for distant unengaged troopers
+    const farLod = dist > (game.isMobileGraphics ? 36 : 58) && hrK < 0.01;
+    this.lodToggle = (this.lodToggle + 1) & 1;
+    if (!farLod || this.lodToggle === 0) {
+      const animDt = farLod ? dt * 2 : dt;
+      const spd = Math.hypot(this.vel.x, this.vel.z);
+      av.locomotion(spd, this.pos.y <= g.h + 0.15, false, this.vel.y, false);
+      av.update(animDt);
 
-    // Two-handed Stormtrooper blaster rifle stance + directional hit-stagger spine twist
-    if (hrK > 0.02) {
-      av.twist(this.hitReactYaw * hrK, this.hitReactPitch * hrK, this.hitReactYaw * 0.22 * hrK);
-    } else if (this.stun <= 0) {
-      const aimY = (engaged ? 1.26 : 1.08) - 0.36 * this.crouchBlend;
-      const aimZ = engaged ? 0.34 : 0.24;
-      av.reach('R', new THREE.Vector3(-0.14, aimY, aimZ), 0.92);
-      av.reach('L', new THREE.Vector3(0.02, aimY - 0.02, aimZ + 0.22), 0.85);
+      // Low tactical crouch knee-bend & blaster rifle bracing behind cover
+      if (this.crouchBlend > 0.05) {
+        const fDir = _fwdV.set(Math.sin(this.yaw), 0.15, Math.cos(this.yaw));
+        const lDir = _leftV.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+        _footL.copy(this.pos).addScaledVector(lDir, 0.22).addScaledVector(fDir, 0.24);
+        _footR.copy(this.pos).addScaledVector(lDir, -0.24).addScaledVector(fDir, -0.18);
+        av.plantFoot('L', _footL, fDir, 0.85 * this.crouchBlend);
+        av.plantFoot('R', _footR, fDir, 0.85 * this.crouchBlend);
+      }
+
+      // Two-handed Stormtrooper blaster rifle stance + directional hit-stagger spine twist
+      if (hrK > 0.02) {
+        av.twist(this.hitReactYaw * hrK, this.hitReactPitch * hrK, this.hitReactYaw * 0.22 * hrK);
+      } else if (this.stun <= 0) {
+        const aimY = (engaged ? 1.26 : 1.08) - 0.36 * this.crouchBlend;
+        const aimZ = engaged ? 0.34 : 0.24;
+        av.reach('R', new THREE.Vector3(-0.14, aimY, aimZ), 0.92);
+        av.reach('L', new THREE.Vector3(0.02, aimY - 0.02, aimZ + 0.22), 0.85);
+      }
+      this.syncGearTransforms();
     }
-    this.syncGearTransforms();
   }
 
   private fire() {
@@ -1080,7 +1088,7 @@ export class Duelist implements GroundEnemy {
 
     const toP = _d.copy(player.pos).sub(this.pos); toP.y = 0;
     const dist = toP.length();
-    if (dist > 150) { av.root.visible = false; return; }
+    if (dist > (game.isMobileGraphics ? 105 : 150)) { av.root.visible = false; return; }
     av.root.visible = true;
 
     if (this.grabRig.active) {
@@ -1230,6 +1238,7 @@ export class Fighter {
   speed = 105;
   hp = 35;
   alive = true;
+  enabled = true;
   private mode: 'patrol' | 'attack' | 'evade' = 'patrol';
   private modeT = 0;
   private fireCD = 0;
@@ -1241,7 +1250,9 @@ export class Fighter {
 
   constructor(private game: Game, private cx: number, private cz: number, private radius: number, private alt: number, phase: number, elite = false) {
     this.phase = phase;
-    const built = buildTieInterceptorMesh({ eliteStripe: elite });
+    const built = game.isMobileGraphics
+      ? buildRogueLiteFighterMesh('tie_interceptor', elite)
+      : buildTieInterceptorMesh({ eliteStripe: elite });
     built.model.children.forEach((c) => { if (c.name === 'gear') c.visible = false; });
     for (const p of built.plumes) { p.visible = true; p.scale.set(0.95, 0.95, 0.9); }
     this.plumes = built.plumes;
@@ -1254,7 +1265,7 @@ export class Fighter {
     this.alive = true; this.hp = 35; this.mode = 'patrol';
     this.pos.set(this.cx + Math.cos(this.phase) * this.radius, this.alt, this.cz + Math.sin(this.phase) * this.radius);
     this.fwd.set(-Math.sin(this.phase), 0, Math.cos(this.phase));
-    this.group.visible = true;
+    this.group.visible = this.enabled;
   }
 
   damage(n: number, hitPoint?: THREE.Vector3, overkill = false) {
@@ -1290,6 +1301,7 @@ export class Fighter {
   }
 
   update(dt: number) {
+    if (!this.enabled) return;
     const game = this.game;
     if (!this.alive) {
       this.respawnT -= dt;
@@ -1385,9 +1397,47 @@ export class EnemyManager {
       this.sandboxGround.push(d); this.duelists.push(d);
     }
     this.ground = [...this.sandboxGround];
-    // 12 patrolling Imperial TIE Interceptors in Meridian Isle skies
+    // 12 patrolling Imperial TIE Interceptors in Meridian Isle skies (4 active in Mobile mode)
     for (let i = 0; i < 6; i++) this.fighters.push(new Fighter(game, 300, -1150, 340, 155 + (i % 2) * 28, (i / 6) * Math.PI * 2, i % 2 === 0));
     for (let i = 0; i < 6; i++) this.fighters.push(new Fighter(game, -160, -480, 310, 130 + (i % 3) * 24, (i / 6) * Math.PI * 2, i % 3 === 0));
+    this.syncGraphicsTier();
+  }
+
+  syncGraphicsTier() {
+    const lite = this.game.isMobileGraphics;
+    const inOrder66 = !!this.game.order66?.active;
+    if (inOrder66) {
+      for (const e of this.sandboxGround) e.setEnabled(false);
+      for (const f of this.fighters) {
+        f.enabled = false;
+        f.group.visible = false;
+      }
+      for (let i = 0; i < this.missionTroopers.length; i++) {
+        // In Mobile mode keep 12 of 18 tactical defenders spread evenly across Acts 1-4
+        this.missionTroopers[i].setEnabled(!lite || i % 3 !== 2);
+      }
+    } else {
+      let droidIdx = 0;
+      let duelistIdx = 0;
+      for (let i = 0; i < this.sandboxGround.length; i++) {
+        const e = this.sandboxGround[i];
+        if (!lite) {
+          e.setEnabled(true);
+        } else if (e.kind === 'duelist') {
+          e.setEnabled(duelistIdx++ < 2);
+        } else {
+          // Keep 4 Temple/Town Stormtroopers in Mobile mode instead of 14
+          e.setEnabled(droidIdx % 3 === 0 && droidIdx < 12);
+          droidIdx++;
+        }
+      }
+      for (let i = 0; i < this.fighters.length; i++) {
+        const f = this.fighters[i];
+        const en = !lite || i % 3 === 0; // 4 sky TIEs in Mobile mode vs 12 in Standard/Quality
+        f.enabled = en;
+        f.group.visible = en && f.alive;
+      }
+    }
   }
 
   setOrder66Mode(active: boolean, spawns: THREE.Vector3[] = []) {
@@ -1405,6 +1455,7 @@ export class EnemyManager {
     } else {
       this.ground = [...this.sandboxGround];
     }
+    this.syncGraphicsTier();
   }
 
   update(dt: number) {
@@ -1417,7 +1468,7 @@ export class EnemyManager {
   bestTarget(pos: THREE.Vector3, fwd: THREE.Vector3, range: number, maxAngle: number): Fighter | null {
     let best: Fighter | null = null, bestA = maxAngle;
     for (const f of this.fighters) {
-      if (!f.alive) continue;
+      if (!f.enabled || !f.alive) continue;
       _a.copy(f.pos).sub(pos);
       const d = _a.length();
       if (d > range) continue;

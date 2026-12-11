@@ -218,6 +218,42 @@ export function cloneFotgModel(key: FotgModelKey): THREE.Group | null {
   return src.clone(true);
 }
 
+/** Dynamically adjust texture anisotropy across all cached & shared FotG PBR hull/cockpit textures. */
+export function applyFotgTextureAnisotropy(aniso: number): void {
+  const target = Math.max(1, Math.round(aniso));
+  const seen = new Set<THREE.Texture>();
+  const touchTex = (t: THREE.Texture | null | undefined) => {
+    if (!t || seen.has(t)) return;
+    seen.add(t);
+    if (t.anisotropy !== target) {
+      t.anisotropy = target;
+      t.needsUpdate = true;
+    }
+  };
+  touchTex(coruscantTex);
+  const scanRoot = (root?: THREE.Object3D | null) => {
+    if (!root) return;
+    root.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const m = obj as THREE.Mesh;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mat of mats) {
+        const sm = mat as THREE.MeshStandardMaterial;
+        if (!sm) continue;
+        touchTex(sm.map);
+        touchTex(sm.normalMap);
+        touchTex(sm.roughnessMap);
+        touchTex(sm.metalnessMap);
+        touchTex(sm.emissiveMap);
+        touchTex(sm.bumpMap);
+        touchTex(sm.aoMap);
+      }
+    });
+  };
+  for (const k of Object.keys(cache) as FotgModelKey[]) scanRoot(cache[k]);
+  for (const k of Object.keys(cockpitCache) as ShipVariant[]) scanRoot(cockpitCache[k]);
+}
+
 /**
  * Lazily load and clone an authentic Fate of the Galaxy 3D first-person cockpit GLB
  * centered directly on the pilot's EYE point (0, 0, 0). Returns null for droid fighters (Vulture).

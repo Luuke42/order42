@@ -26,10 +26,11 @@ import { AssaultEra, AssaultFaction, AssaultMapId, AssaultStatus, StarshipAssaul
 import { PodraceStatus, TatooinePodraceMode } from './modes/tatooinePodrace';
 import { HUD } from './ui/hud';
 import { ResearchLog } from './research/events';
+import { applyFotgTextureAnisotropy } from './entities/fotgModels';
 
 export type SpawnKind = 'car' | 'ship' | 'awing' | 'tie_interceptor' | 'ywing' | 'tie_bomber' | 'arc170' | 'speeder' | 'podracer';
 export type TeleportZone = 'skatepark' | 'circuit' | 'skyport' | 'temple' | 'space';
-export type GraphicsMode = 'auto' | 'performance' | 'quality';
+export type GraphicsMode = 'mobile' | 'performance' | 'auto' | 'quality';
 export type ShipCamMode = 'standard' | 'close' | 'cockpit';
 
 export interface UiNavInput {
@@ -89,12 +90,15 @@ export class Game {
     return this.shipCamMode;
   }
   graphicsMode: GraphicsMode = 'auto';
-  perfTier = 3; // 0=Turbo, 1=Performance, 2=Balanced, 3=Quality
+  perfTier = 3; // 0=Mobile (Rogue Squadron 3D), 1=Performance, 2=Balanced, 3=High, 4=Photorealistic Quality
   fps = 60;
   private lowFpsSec = 0;
   private highFpsSec = 0;
   private perfToastShown = false;
   private hudFrameToggle = 0;
+  private clothFrameToggle = 0;
+  private appliedShadowRes = 0;
+  private appliedAniso = 0;
   time = 0;
   started = false;
   paused = false;
@@ -186,6 +190,7 @@ export class Game {
     this.assault.onMatchEnd = (st) => this.onAssaultEnd?.(st);
     this.podrace = new TatooinePodraceMode(this);
     this.podrace.onRaceFinish = (st) => this.onPodraceFinish?.(st);
+    this.applyPerfTier();
     this.player.place(SPAWNS.player.x, SPAWNS.player.z, SPAWNS.player.yaw);
     this.player.respawnPoint.set(SPAWNS.player.x, 0, SPAWNS.player.z);
     this.research.log('session_start', { condition: this.research.condition, mobile: this.input.isMobile });
@@ -216,63 +221,200 @@ export class Game {
 
   hitStop(dur: number) { this.hitStopT = Math.max(this.hitStopT, dur); }
 
+  get isMobileGraphics(): boolean {
+    return this.graphicsMode === 'mobile' || this.perfTier === 0;
+  }
+
+  get isQualityGraphics(): boolean {
+    return this.graphicsMode === 'quality' || this.perfTier >= 4;
+  }
+
+  private defaultGraphicsMode(): GraphicsMode {
+    const isTauriDesktop = typeof window !== 'undefined' && Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+    if (this.input.isMobile) return 'mobile';
+    if (isTauriDesktop) return 'quality';
+    return 'auto';
+  }
+
+  private tierForMode(mode: GraphicsMode): number {
+    if (mode === 'mobile') return 0;
+    if (mode === 'performance') return 1;
+    if (mode === 'quality') return 4;
+    return this.input.isMobile ? 1 : 3;
+  }
+
   private initGraphicsMode() {
     let saved: string | null = null;
     try { saved = localStorage.getItem('eo42_gfx_mode'); } catch {}
-    if (saved === 'performance' || saved === 'quality' || saved === 'auto') {
+    if (saved === 'mobile' || saved === 'performance' || saved === 'quality' || saved === 'auto') {
       this.graphicsMode = saved;
     } else {
-      this.graphicsMode = this.input.isMobile ? 'performance' : 'auto';
+      this.graphicsMode = this.defaultGraphicsMode();
     }
-    this.perfTier = this.graphicsMode === 'performance' ? 1 : 3;
+    this.perfTier = this.tierForMode(this.graphicsMode);
     this.applyPerfTier();
   }
 
   setGraphicsMode(mode: GraphicsMode) {
+    const prevMobile = this.isMobileGraphics;
     this.graphicsMode = mode;
     try { localStorage.setItem('eo42_gfx_mode', mode); } catch {}
     this.lowFpsSec = 0;
     this.highFpsSec = 0;
-    this.perfTier = mode === 'performance' ? 1 : 3;
+    this.perfTier = this.tierForMode(mode);
     this.applyPerfTier();
+    if (prevMobile !== this.isMobileGraphics) {
+      (this.assault as unknown as { onGraphicsTierChanged?: (rebuildModels: boolean) => void })?.onGraphicsTierChanged?.(true);
+    } else {
+      (this.assault as unknown as { onGraphicsTierChanged?: (rebuildModels: boolean) => void })?.onGraphicsTierChanged?.(false);
+    }
   }
 
   cycleGraphicsMode(): GraphicsMode {
-    const next: GraphicsMode = this.graphicsMode === 'auto' ? 'performance' : this.graphicsMode === 'performance' ? 'quality' : 'auto';
+    const order: GraphicsMode[] = ['mobile', 'performance', 'auto', 'quality'];
+    const next = order[(order.indexOf(this.graphicsMode) + 1) % order.length];
     this.setGraphicsMode(next);
     return next;
+  }
+
+  private applySceneAnisotropy(aniso: number) {
+    if (this.appliedAniso === aniso) return;
+    this.appliedAniso = aniso;
+    applyFotgTextureAnisotropy(aniso);
+    const seen = new Set<THREE.Texture>();
+    const touch = (t: THREE.Texture | null | undefined) => {
+      if (!t || seen.has(t)) return;
+      seen.add(t);
+      if (t.anisotropy !== aniso) {
+        t.anisotropy = aniso;
+        t.needsUpdate = true;
+      }
+    };
+    this.scene.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const m = obj as THREE.Mesh;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mat of mats) {
+        const sm = mat as THREE.MeshStandardMaterial;
+        if (!sm) continue;
+        touch(sm.map);
+        touch(sm.normalMap);
+        touch(sm.bumpMap);
+        touch(sm.roughnessMap);
+        touch(sm.metalnessMap);
+        touch(sm.emissiveMap);
+      }
+    });
+  }
+
+  private applyShadowResolution(res: number) {
+    const sun = this.world?.sun;
+    if (!sun || this.appliedShadowRes === res) return;
+    this.appliedShadowRes = res;
+    sun.shadow.mapSize.set(res, res);
+    if (sun.shadow.map) {
+      sun.shadow.map.dispose();
+      sun.shadow.map = null;
+    }
   }
 
   applyPerfTier() {
     const dpr = window.devicePixelRatio || 1;
     const isAirMode = !!(this.assault?.active || this.nonnah?.active);
+    const maxHwAniso = Math.min(16, this.renderer.capabilities.getMaxAnisotropy?.() || 4);
     let targetPR = dpr;
     let allowBloom = true;
+    let photoreal = false;
+    let envEnabled = true;
     let shadows = true;
+    let shadowRes = 2048;
+    let targetAniso = 4;
 
-    if (this.perfTier >= 3) {
-      targetPR = Math.min(dpr, this.input.isMobile ? 1.15 : 1.5);
+    if (this.perfTier >= 4) {
+      // Photorealistic PC Quality Mode: Supersampled + 4x MSAA 16-bit HalfFloat HDR + 4096 Shadows + 16x Anisotropy + CAS Filmic Lens
+      targetPR = this.input.isMobile ? Math.min(Math.max(dpr, 1.15), 1.4) : Math.min(Math.max(dpr, 1.45), 2.0);
       allowBloom = true;
+      photoreal = true;
+      envEnabled = true;
+      shadows = true;
+      shadowRes = 4096;
+      targetAniso = maxHwAniso;
+    } else if (this.perfTier === 3) {
+      targetPR = Math.min(dpr, this.input.isMobile ? 1.15 : 1.4);
+      allowBloom = true;
+      photoreal = false;
+      envEnabled = true;
       shadows = !isAirMode || !this.input.isMobile;
+      shadowRes = this.input.isMobile ? 1024 : 2048;
+      targetAniso = Math.min(8, maxHwAniso);
     } else if (this.perfTier === 2) {
-      targetPR = Math.min(dpr, 1.1);
+      targetPR = Math.min(dpr, 1.05);
       allowBloom = !this.input.isMobile;
+      photoreal = false;
+      envEnabled = true;
       shadows = !isAirMode;
+      shadowRes = 1024;
+      targetAniso = 4;
     } else if (this.perfTier === 1) {
-      targetPR = Math.min(dpr, 0.85);
+      // Performance Mode: Fast 60 FPS with clean PBR reflections, no shadows or post-bloom
+      targetPR = Math.min(dpr, 0.88);
       allowBloom = false;
+      photoreal = false;
+      envEnabled = true;
       shadows = false;
+      shadowRes = 1024;
+      targetAniso = 2;
     } else {
-      targetPR = Math.min(dpr, 0.65);
+      // Mobile Mode (Rogue Squadron 3D): Ultra-fast direct shading (no IBL envMap, no shadows, no composer, low-poly AI squadrons)
+      targetPR = Math.min(dpr, 0.72);
       allowBloom = false;
+      photoreal = false;
+      envEnabled = false;
       shadows = false;
+      shadowRes = 512;
+      targetAniso = 1;
     }
 
-    this.cinematic.setQuality(targetPR, allowBloom);
+    this.cinematic.setQuality(targetPR, allowBloom, photoreal, envEnabled);
+    this.renderer.toneMappingExposure = photoreal ? 1.02 : this.perfTier === 0 ? 1.04 : 0.96;
+
+    // Enable subtle selective HDR bloom even in Open World & Order 66 when in Photorealistic Quality mode
+    const inDedicatedBloomMode = !!(this.assault?.active || this.nonnah?.active || this.podrace?.active);
+    if (!inDedicatedBloomMode) {
+      if (photoreal) {
+        this.cinematic.setBloom(true, this.order66?.active ? 0.34 : 0.24, 0.36, 1.08);
+      } else {
+        this.cinematic.setBloom(false);
+      }
+    }
+
+    if (shadows) {
+      this.applyShadowResolution(shadowRes);
+    }
     if (this.renderer.shadowMap.enabled !== shadows) {
       this.renderer.shadowMap.enabled = shadows;
       this.renderer.shadowMap.needsUpdate = true;
     }
+    if (this.world) {
+      this.applySceneAnisotropy(targetAniso);
+    }
+
+    // Tighten far clip plane in Mobile mode on ground/planetary maps for better depth precision & early frustum culling
+    const deepSpace = !!(
+      (this.assault?.active && (this.assault.mapId === 'coruscant' || this.assault.mapId === 'death_star' || this.assault.mapId === 'scarif')) ||
+      (!this.assault?.active && !this.nonnah?.active && !this.podrace?.active && !this.order66?.active && this.space?.group?.visible)
+    );
+    const wantFar = this.perfTier === 0 && !deepSpace ? 7500 : 24000;
+    if (this.camera.far !== wantFar) {
+      this.camera.far = wantFar;
+      this.camera.updateProjectionMatrix();
+    }
+
+    (this.enemies as unknown as { syncGraphicsTier?: () => void })?.syncGraphicsTier?.();
+    (this.order66 as unknown as { syncGraphicsTier?: () => void })?.syncGraphicsTier?.();
+    (this.nonnah as unknown as { syncGraphicsTier?: () => void })?.syncGraphicsTier?.();
+    (this.podrace as unknown as { syncGraphicsTier?: () => void })?.syncGraphicsTier?.();
+    (this.hud?.lensFx as unknown as { resize?: () => void })?.resize?.();
   }
 
   private updateAdaptivePerf(rawDt: number) {
@@ -280,28 +422,39 @@ export class Game {
     const instFps = 1 / rawDt;
     this.fps = this.fps * 0.92 + instFps * 0.08;
 
-    const maxTier = this.graphicsMode === 'performance' ? 1 : 3;
-    const dropThreshold = this.graphicsMode === 'quality' ? 22 : this.graphicsMode === 'performance' ? 28 : 32;
+    // Respect explicit user presets (Quality stays photorealistic, Mobile stays Rogue Squadron ultra-fast, Performance stays fixed)
+    if (this.graphicsMode !== 'auto') return;
+
+    const maxTier = this.input.isMobile ? 2 : 3;
+    const dropThreshold = 32;
 
     if (this.fps < dropThreshold && this.perfTier > 0) {
       this.lowFpsSec += rawDt;
       this.highFpsSec = 0;
       if (this.lowFpsSec >= 1.8) {
         this.lowFpsSec = 0;
+        const prevMob = this.isMobileGraphics;
         this.perfTier = Math.max(0, this.perfTier - 1);
         this.applyPerfTier();
+        if (prevMob !== this.isMobileGraphics) {
+          (this.assault as unknown as { onGraphicsTierChanged?: (rebuildModels: boolean) => void })?.onGraphicsTierChanged?.(false);
+        }
         if (!this.perfToastShown) {
           this.perfToastShown = true;
           this.hud?.toast('Adaptive performance active for smoother FPS', '#88e4ff');
         }
       }
-    } else if (this.fps > 52 && this.perfTier < maxTier) {
+    } else if (this.fps > 54 && this.perfTier < maxTier) {
       this.highFpsSec += rawDt;
       this.lowFpsSec = 0;
       if (this.highFpsSec >= 5.0) {
         this.highFpsSec = 0;
+        const prevMob = this.isMobileGraphics;
         this.perfTier = Math.min(maxTier, this.perfTier + 1);
         this.applyPerfTier();
+        if (prevMob !== this.isMobileGraphics) {
+          (this.assault as unknown as { onGraphicsTierChanged?: (rebuildModels: boolean) => void })?.onGraphicsTierChanged?.(false);
+        }
       }
     } else {
       this.lowFpsSec = Math.max(0, this.lowFpsSec - rawDt * 0.5);
@@ -388,6 +541,7 @@ export class Game {
     for (const hv of this.hovers) hv.group.visible = hv.kind === 'speeder';
     for (const s of this.ships) s.group.visible = s.variant === 'arc170';
     this.order66.enter(useCheckpoint);
+    this.applyPerfTier();
     this.research.log('order66_start', { useCheckpoint });
   }
 
@@ -1262,8 +1416,16 @@ export class Game {
     for (const hv of this.hovers) if (hv.group.visible) hv.syncVisual(dt);
     for (const s of this.ships) if (s.group.visible) s.sync();
     // Update Verlet cloth-physics denim jeans & Clone helmet + cloak AFTER all animations & leg IK have run!
-    av.updateJeans(dt);
-    av.updateGear(dt);
+    // Optimization: skip cloth simulation completely when avatar is hidden inside a ship/car, and throttle to 30 Hz in Mobile mode!
+    const avatarVisible = p.mode === 'foot' || p.mode === 'skate' || p.mode === 'hover';
+    if (avatarVisible) {
+      this.clothFrameToggle = (this.clothFrameToggle + 1) & 1;
+      if (this.perfTier > 0 || this.clothFrameToggle === 0) {
+        const clothDt = this.perfTier === 0 ? dt * 2 : dt;
+        av.updateJeans(clothDt);
+        av.updateGear(clothDt);
+      }
+    }
     this.world.updateFX(this.time, dt);
 
     const fp = this.focusPos();

@@ -289,10 +289,11 @@ let loadingPromise: Promise<Game | null> | null = null;
 
 // Pre-launch option state so Options menu works immediately before 3D engine is loaded
 const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && innerWidth < 1024);
-let savedGfx: GraphicsMode = isMobileDevice ? 'performance' : 'auto';
+const isTauriDesktopApp = Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+let savedGfx: GraphicsMode = isMobileDevice ? 'mobile' : isTauriDesktopApp ? 'quality' : 'auto';
 try {
   const g = localStorage.getItem('eo42_gfx_mode');
-  if (g === 'auto' || g === 'performance' || g === 'quality') savedGfx = g;
+  if (g === 'mobile' || g === 'auto' || g === 'performance' || g === 'quality') savedGfx = g;
 } catch {}
 
 const pendingOpts = {
@@ -1077,7 +1078,14 @@ const syncMenuLabels = () => {
 
   const gfxMode = game ? game.graphicsMode : pendingOpts.graphicsMode;
   if (btnGraphics) {
-    const gLabel = gfxMode === 'performance' ? 'Performance' : gfxMode === 'quality' ? 'Quality' : 'Auto';
+    const gLabel =
+      gfxMode === 'mobile'
+        ? 'Mobile'
+        : gfxMode === 'performance'
+          ? 'Performance'
+          : gfxMode === 'quality'
+            ? 'Quality'
+            : 'Auto';
     btnGraphics.innerHTML = `Graphics <span class="key">${gLabel}</span>`;
   }
   if (btnFullscreen && !isMobileDevice) {
@@ -1331,13 +1339,20 @@ const navigateAssaultGrid = (dx: number, dy: number) => {
 
 const cycleOptionDir = (act: string, dir: number): boolean => {
   if (act === 'graphics') {
-    const order: GraphicsMode[] = ['auto', 'performance', 'quality'];
+    const order: GraphicsMode[] = ['mobile', 'performance', 'auto', 'quality'];
     const cur = game ? game.graphicsMode : pendingOpts.graphicsMode;
     const next = order[(order.indexOf(cur) + dir + order.length) % order.length];
     pendingOpts.graphicsMode = next;
     if (game) {
       game.setGraphicsMode(next);
-      const label = next === 'performance' ? 'Performance (High FPS)' : next === 'quality' ? 'Quality (Bloom + Shadows)' : 'Auto (Adaptive FPS)';
+      const label =
+        next === 'mobile'
+          ? 'Mobile (Rogue Squadron 3D Fast)'
+          : next === 'performance'
+            ? 'Performance (High FPS)'
+            : next === 'quality'
+              ? 'Quality (Photorealistic PC)'
+              : 'Auto (Adaptive FPS)';
       game.hud.toast(`Graphics: ${label}`, '#88dcff');
     } else {
       try { localStorage.setItem('eo42_gfx_mode', next); } catch {}
@@ -2142,11 +2157,19 @@ const runAction = (act: string) => {
     if (game) {
       const next = game.cycleGraphicsMode();
       pendingOpts.graphicsMode = next;
-      const label = next === 'performance' ? 'Performance (High FPS)' : next === 'quality' ? 'Quality (Bloom + Shadows)' : 'Auto (Adaptive FPS)';
+      const label =
+        next === 'mobile'
+          ? 'Mobile (Rogue Squadron 3D Fast)'
+          : next === 'performance'
+            ? 'Performance (High FPS)'
+            : next === 'quality'
+              ? 'Quality (Photorealistic PC)'
+              : 'Auto (Adaptive FPS)';
       game.hud.toast(`Graphics: ${label}`, '#88dcff');
     } else {
+      const order: GraphicsMode[] = ['mobile', 'performance', 'auto', 'quality'];
       const cur = pendingOpts.graphicsMode;
-      const next: GraphicsMode = cur === 'auto' ? 'performance' : cur === 'performance' ? 'quality' : 'auto';
+      const next: GraphicsMode = order[(order.indexOf(cur) + 1) % order.length];
       pendingOpts.graphicsMode = next;
       try { localStorage.setItem('eo42_gfx_mode', next); } catch {}
     }

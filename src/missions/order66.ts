@@ -1453,8 +1453,10 @@ export class Order66Mission {
 
     const attr = this.rainGeo.getAttribute('position') as THREE.BufferAttribute;
     const arr = attr.array as Float32Array;
+    const activeRain = this.game.isMobileGraphics ? Math.min(RAIN_COUNT, 180) : RAIN_COUNT;
+    this.rainGeo.setDrawRange(0, activeRain * 2);
 
-    for (let i = 0; i < RAIN_COUNT; i++) {
+    for (let i = 0; i < activeRain; i++) {
       const i3 = i * 3;
       let ox = this.rainOffsets[i3] + stepX;
       let oy = this.rainOffsets[i3 + 1] + stepY;
@@ -1763,9 +1765,13 @@ export class Order66Mission {
 
     const stepDt = Math.min(Math.max(dt, 0), 0.08);
     const rnd = this.weatherRnd;
-
-    // 1. Advance all 6 looping atmospheric fighters (3 A-Wings chased by 3 TIE Interceptors at y = 65..130)
+    const activeSkyCount = this.game.isMobileGraphics ? Math.min(this.skyFighters.length, 2) : this.skyFighters.length;
     for (let i = 0; i < this.skyFighters.length; i++) {
+      this.skyFighters[i].group.visible = i < activeSkyCount;
+    }
+
+    // 1. Advance active looping atmospheric fighters (1 pair in Mobile mode, 3 pairs in Standard/Quality)
+    for (let i = 0; i < activeSkyCount; i++) {
       const f = this.skyFighters[i];
       f.phase += f.omega * stepDt;
 
@@ -1794,7 +1800,7 @@ export class Order66Mission {
 
     // 2. Fire occasional red/green dogfight laser tracer bursts overhead
     if (stepDt > 0) {
-      for (let i = 0; i < this.skyFighters.length; i++) {
+      for (let i = 0; i < activeSkyCount; i++) {
         const f = this.skyFighters[i];
         f.fireCD -= stepDt;
         if (f.fireCD <= 0) {

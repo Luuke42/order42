@@ -53,9 +53,10 @@ export class LensFX {
   }
 
   private resize() {
-    const scale = this.isMobile ? 0.45 : 0.55;
-    const maxW = this.isMobile ? 560 : 900;
-    const maxH = this.isMobile ? 340 : 520;
+    const hiQuality = this.game.graphicsMode === 'quality';
+    const scale = hiQuality ? 0.72 : this.isMobile ? 0.45 : 0.55;
+    const maxW = hiQuality ? 1280 : this.isMobile ? 560 : 900;
+    const maxH = hiQuality ? 720 : this.isMobile ? 340 : 520;
     this.w = Math.max(240, Math.min(maxW, Math.round(window.innerWidth * scale)));
     this.h = Math.max(160, Math.min(maxH, Math.round(window.innerHeight * scale)));
     this.canvas.width = this.w;
@@ -94,6 +95,18 @@ export class LensFX {
     const g = this.game;
     const ctx = this.ctx;
     const w = this.w, h = this.h;
+
+    // Skip 2D lens droplet/glow compositing completely in ultra-fast Mobile graphics mode
+    if (g.perfTier === 0) {
+      this.flares.length = 0;
+      this.rainBlend = 0;
+      if (this.dirty) {
+        ctx.clearRect(0, 0, w, h);
+        this.dirty = false;
+      }
+      return;
+    }
+
     const minDim = Math.min(w, h);
 
     // Determine active rain & ocean wave-skim spray on the camera lens

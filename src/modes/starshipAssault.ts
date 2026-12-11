@@ -7,6 +7,7 @@ import type { SpaceRadarContact, SpaceTarget } from '../world/space';
 import { clamp, distPointSeg3, fbm, gauss, lerp, mulberry32, smoothstep } from '../core/math';
 import {
   buildAWingMesh,
+  buildRogueLiteFighterMesh,
   buildTieBomberMesh,
   buildTieInterceptorMesh,
   buildXWingMesh,
@@ -1993,6 +1994,7 @@ export class StarshipAssaultMode {
   private fighters: AssaultAIFighter[] = [];
   private fightersBuilt = false;
   private fightersEra: AssaultEra | null = null;
+  private fightersMobileLite = false;
   private boltsBuilt = false;
   private fighterGroup = new THREE.Group();
   private visualBolts: AssaultVisualBolt[] = [];
@@ -2030,7 +2032,7 @@ export class StarshipAssaultMode {
   private savedShadowFar = 600;
   private savedShadowBias = -0.0005;
   private savedShadowNormalBias = 0.045;
-  private deathStarShadowMode: 'none' | 'death_star' | 'hoth' | 'scarif' = 'none';
+  private deathStarShadowMode: 'none' | 'death_star' | 'hoth' | 'scarif' | 'coruscant' | 'kamino' = 'none';
   private kaminoCloudLightningUniform: { value: number } | null = null;
   private savedSceneBeforeRender: THREE.Scene['onBeforeRender'] | null = null;
   private savedIslandHidden: THREE.Object3D[] = [];
@@ -2193,10 +2195,11 @@ export class StarshipAssaultMode {
       this.buildVisualBoltPool();
       this.boltsBuilt = true;
     }
-    if (!this.fightersBuilt || this.fightersEra !== this.era) {
+    if (!this.fightersBuilt || this.fightersEra !== this.era || this.fightersMobileLite !== this.game.isMobileGraphics) {
       this.buildFighterPool();
       this.fightersBuilt = true;
       this.fightersEra = this.era;
+      this.fightersMobileLite = this.game.isMobileGraphics;
     }
     this.resetVisualBolts();
     this.spawnAllFighters();
@@ -3365,20 +3368,20 @@ export class StarshipAssaultMode {
   // Atmosphere Configuration per Map (called via scene.onBeforeRender too!)
   // ==========================================================================
 
-  private syncAssaultShadowFrustum(mode: 'none' | 'death_star' | 'hoth' | 'scarif'): void {
+  private syncAssaultShadowFrustum(mode: 'none' | 'death_star' | 'hoth' | 'scarif' | 'coruscant' | 'kamino'): void {
     const sun = this.game.world?.sun;
     if (!sun || this.deathStarShadowMode === mode) return;
     const sc = sun.shadow.camera;
     if (mode !== 'none') {
-      const ext = mode === 'hoth' ? 440 : 480;
+      const ext = mode === 'hoth' ? 440 : mode === 'coruscant' || mode === 'kamino' ? 380 : 480;
       sc.left = -ext;
       sc.right = ext;
       sc.top = ext;
       sc.bottom = -ext;
-      sc.near = 18;
-      sc.far = 1650;
-      sun.shadow.bias = -0.0005;
-      sun.shadow.normalBias = 0.26;
+      sc.near = 14;
+      sc.far = 1750;
+      sun.shadow.bias = this.game.isQualityGraphics ? -0.00028 : -0.0005;
+      sun.shadow.normalBias = this.game.isQualityGraphics ? 0.14 : 0.26;
       sc.updateProjectionMatrix();
     } else {
       sc.left = -this.savedShadowExtent;
@@ -3416,6 +3419,12 @@ export class StarshipAssaultMode {
         if (world?.sun) {
           world.sun.color.setHex(0xfff0d4);
           world.sun.intensity = 2.65;
+          if (this.game.isQualityGraphics) {
+            this.syncAssaultShadowFrustum('coruscant');
+            const tp = world.sun.target.position;
+            world.sun.position.set(tp.x + 380, tp.y + 420, tp.z + 310);
+            world.sun.updateMatrixWorld();
+          }
         }
         if (world?.hemi) {
           world.hemi.color.setHex(0x749ad6);
@@ -3512,6 +3521,12 @@ export class StarshipAssaultMode {
         if (world?.sun) {
           world.sun.color.setHex(0x8cb8d4).lerp(_cB.setHex(0xeefaff), flash);
           world.sun.intensity = 1.65 + flash * 3.1;
+          if (this.game.isQualityGraphics) {
+            this.syncAssaultShadowFrustum('kamino');
+            const tp = world.sun.target.position;
+            world.sun.position.set(tp.x - 280, tp.y + 450, tp.z - 520);
+            world.sun.updateMatrixWorld();
+          }
         }
         if (world?.hemi) {
           world.hemi.color.setHex(0x567892).lerp(_cB.setHex(0xd4f0ff), flash * 0.82);
@@ -3547,7 +3562,12 @@ export class StarshipAssaultMode {
         break;
       }
     }
-    if (this.mapId !== 'death_star' && this.mapId !== 'hoth' && this.mapId !== 'scarif') {
+    if (
+      this.mapId !== 'death_star' &&
+      this.mapId !== 'hoth' &&
+      this.mapId !== 'scarif' &&
+      !this.game.isQualityGraphics
+    ) {
       this.syncAssaultShadowFrustum('none');
     }
     if (this.game.hyperspace?.isInTunnel() && world?.hemi) {
@@ -5991,7 +6011,9 @@ export class StarshipAssaultMode {
       const off = this.hothSnowOffsets;
       const posAttr = this.hothSnowGeo.attributes.position as THREE.BufferAttribute;
       const arr = posAttr.array as Float32Array;
-      const count = off.length / 3;
+      const totalCount = off.length / 3;
+      const count = this.game.isMobileGraphics ? Math.min(totalCount, 160) : totalCount;
+      this.hothSnowGeo.setDrawRange(0, count * 2);
 
       for (let i = 0; i < count; i++) {
         let rx = off[i * 3] + _v2.x * dt;
@@ -7233,17 +7255,10 @@ export class StarshipAssaultMode {
 
     const domeUniformVecs = platforms.map((p) => new THREE.Vector3(p.x, p.z, p.r));
 
-    // 3. Colossal Animated 3D Planetary Storm Wave Mesh (3400x3400, ~56 m trough-to-crest hurricane swells!)
-    const waveSegs = mob ? 76 : 112;
+    // 3. Colossal Animated 3D Planetary Storm Wave Mesh (100% GPU Vertex-Shader Displacement, Zero Per-Frame CPU Uploads!)
+    const waveSegs = this.game.isQualityGraphics ? 168 : (mob || this.game.isMobileGraphics) ? 68 : 112;
     const waveGeo = new THREE.PlaneGeometry(3400, 3400, waveSegs, waveSegs);
     waveGeo.rotateX(-Math.PI / 2);
-    const wp = waveGeo.attributes.position;
-    const count = wp.count;
-    const baseXZ = new Float32Array(count * 2);
-    for (let i = 0; i < count; i++) {
-      baseXZ[i * 2] = wp.getX(i);
-      baseXZ[i * 2 + 1] = wp.getZ(i);
-    }
 
     const kaminoUniforms = {
       uTime: { value: 0 },
@@ -7258,16 +7273,46 @@ export class StarshipAssaultMode {
     const waveMat = new THREE.ShaderMaterial({
       uniforms: kaminoUniforms,
       vertexShader: `
+        uniform float uTime;
         uniform vec3 uCameraPos;
         varying vec3 vWorldPos;
         varying vec3 vNormalW;
         varying float vWaveY;
         varying float vDist;
         void main() {
-          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vec3 pos = position;
+          float x = pos.x;
+          float z = pos.z;
+
+          float a0 = (x * 0.86 + z * 0.51) * 0.0076 + uTime * 0.86 + 0.2;
+          float a1 = (x * -0.42 + z * 0.91) * 0.0118 + uTime * 1.16 + 1.7;
+          float a2 = (x * 0.35 + z * -0.94) * 0.0200 + uTime * 1.68 + 3.1;
+          float a3 = (x * -0.92 + z * -0.39) * 0.0340 + uTime * 2.32 + 4.6;
+
+          float s0 = sin(a0), c0 = cos(a0);
+          float s1 = sin(a1), c1 = cos(a1);
+          float s2 = sin(a2), c2 = cos(a2);
+          float s3 = sin(a3), c3 = cos(a3);
+
+          float h = 15.8 * (s0 + 0.16 * (s0 * s0 - 0.5))
+                  +  9.4 * (s1 + 0.16 * (s1 * s1 - 0.5))
+                  +  5.0 * (s2 + 0.16 * (s2 * s2 - 0.5))
+                  +  2.5 * (s3 + 0.16 * (s3 * s3 - 0.5));
+
+          float d0 = 15.8 * 0.0076 * c0 * (1.0 + 0.32 * s0);
+          float d1 =  9.4 * 0.0118 * c1 * (1.0 + 0.32 * s1);
+          float d2 =  5.0 * 0.0200 * c2 * (1.0 + 0.32 * s2);
+          float d3 =  2.5 * 0.0340 * c3 * (1.0 + 0.32 * s3);
+
+          float dhdx = d0 * 0.86 + d1 * -0.42 + d2 * 0.35 + d3 * -0.92;
+          float dhdz = d0 * 0.51 + d1 *  0.91 + d2 * -0.94 + d3 * -0.39;
+
+          pos.y = h;
+          vec3 localN = normalize(vec3(-dhdx, 1.0, -dhdz));
+          vec4 wp = modelMatrix * vec4(pos, 1.0);
           vWorldPos = wp.xyz;
-          vNormalW = normalize(mat3(modelMatrix) * normal);
-          vWaveY = position.y;
+          vNormalW = normalize(mat3(modelMatrix) * localN);
+          vWaveY = h;
           vDist = length(wp.xyz - uCameraPos);
           gl_Position = projectionMatrix * viewMatrix * wp;
         }
@@ -7380,9 +7425,9 @@ export class StarshipAssaultMode {
       fog: false,
     });
     const waveMesh = new THREE.Mesh(waveGeo, waveMat);
+    waveMesh.frustumCulled = false;
     this.kaminoWaveGeo = waveGeo;
     this.kaminoWaveMesh = waveMesh;
-    this.kaminoWaveBaseXZ = baseXZ;
     g.add(waveMesh);
 
     // 4. Tipoca City Multi-Stilt Saucers, Hyperbolic Spire Towers & Wide Covered Skybridges
@@ -7858,36 +7903,11 @@ export class StarshipAssaultMode {
     this.kaminoRainGeo = rGeo;
     this.kaminoRainLines = rLines;
     g.add(rLines);
-
-    // Run initial wave pass so ocean starts sculpted
-    this.updateKaminoWaves(0);
   }
 
-  private updateKaminoWaves(t: number): void {
-    const geo = this.kaminoWaveGeo;
-    const baseXZ = this.kaminoWaveBaseXZ;
-    if (!geo || !baseXZ) return;
-
-    const pos = geo.attributes.position as THREE.BufferAttribute;
-    const norm = geo.attributes.normal as THREE.BufferAttribute;
-    const out = this.kaminoWaveSampleOut;
-    const count = pos.count;
-
-    for (let i = 0; i < count; i++) {
-      const x = baseXZ[i * 2];
-      const z = baseXZ[i * 2 + 1];
-      kaminoWaveHeightAndGrad(x, z, t, out);
-
-      pos.setY(i, out.h);
-
-      const nx = -out.dhdx;
-      const nz = -out.dhdz;
-      const invL = 1 / Math.sqrt(nx * nx + 1 + nz * nz);
-      norm.setXYZ(i, nx * invL, invL, nz * invL);
-    }
-
-    pos.needsUpdate = true;
-    norm.needsUpdate = true;
+  private updateKaminoWaves(_t: number): void {
+    // Ocean wave displacement and analytical normals now execute 100% on the GPU in waveMat.vertexShader!
+    void kaminoWaveHeightAndGrad;
   }
 
   private triggerKaminoLightning(): void {
@@ -8008,7 +8028,9 @@ export class StarshipAssaultMode {
       const off = this.kaminoRainOffsets;
       const posAttr = this.kaminoRainGeo.attributes.position as THREE.BufferAttribute;
       const arr = posAttr.array as Float32Array;
-      const count = off.length / 3;
+      const totalCount = off.length / 3;
+      const count = this.game.isMobileGraphics ? Math.min(totalCount, 160) : totalCount;
+      this.kaminoRainGeo.setDrawRange(0, count * 2);
 
       for (let i = 0; i < count; i++) {
         let rx = off[i * 3] + _v2.x * dt;
@@ -9406,7 +9428,7 @@ export class StarshipAssaultMode {
     const isAlliance = f.faction === 'alliance';
     f.beaconMat.color.setHex(isAlliance ? 0x48e0ff : 0xff3838);
     f.streak.setColor(isAlliance ? 0xaeeaff : 0xff9488);
-    f.streak.setVisible(true);
+    f.streak.setVisible(!this.game.isMobileGraphics);
     f.streak.reset(f.pos.x, f.pos.y, f.pos.z);
 
     f.group.position.copy(f.pos);
@@ -9414,6 +9436,16 @@ export class StarshipAssaultMode {
   }
 
   private buildAssaultFighterMesh(variant: ShipVariant, idx: number): BuiltShipMesh {
+    // In Mobile mode, build crisp 1998 Rogue Squadron 3D low-poly Gouraud meshes (<100 tris, 0 PBR/IBL overhead)
+    if (this.game.isMobileGraphics) {
+      const lite = buildRogueLiteFighterMesh(variant as string, idx % 3 === 1);
+      for (const p of lite.plumes) {
+        p.visible = true;
+        p.scale.set(1.0, 1.0, 1.2);
+      }
+      return lite;
+    }
+
     const fotg = buildFotgFighterSafe(variant as string);
     let built: BuiltShipMesh;
     if (fotg) {
@@ -9562,10 +9594,57 @@ export class StarshipAssaultMode {
     }
   }
 
+  private desiredSquadronPerSide(): number {
+    const basePerSide =
+      this.mapId === 'coruscant' || this.mapId === 'scarif'
+        ? FIGHTER_POOL_SIZE / 2
+        : PLANETARY_ACTIVE_FIGHTERS / 2;
+    if (this.game.isMobileGraphics) return 6; // 6 vs 6 (12 fighters) in Rogue Squadron Mobile mode
+    if (this.game.perfTier <= 1) return Math.min(basePerSide, 10); // 10 vs 10 (20 fighters) in Performance mode
+    return basePerSide; // 18 vs 18 (36) or 14 vs 14 (28) in Quality / High mode
+  }
+
+  onGraphicsTierChanged(rebuildModels: boolean): void {
+    if (!this.fightersBuilt) return;
+    const wantLite = this.game.isMobileGraphics;
+    if (rebuildModels || this.fightersMobileLite !== wantLite) {
+      this.buildFighterPool();
+      this.fightersMobileLite = wantLite;
+      if (this.active) {
+        this.spawnAllFighters();
+        this.rebuildTargets();
+      }
+      return;
+    }
+    if (!this.active) return;
+
+    const perSide = this.desiredSquadronPerSide();
+    let aIdx = 0;
+    let eIdx = 0;
+    for (let i = 0; i < this.fighters.length; i++) {
+      const f = this.fighters[i];
+      const slot = f.faction === 'alliance' ? aIdx++ : eIdx++;
+      const shouldBeActive = slot < perSide;
+      if (shouldBeActive && !f.slotActive) {
+        f.slotActive = true;
+        if (this.getTickets(f.faction) > 0) {
+          this.spawnFighterAtStaging(f, slot);
+          f.group.visible = true;
+        }
+      } else if (!shouldBeActive && f.slotActive && !f.isUniqueHero) {
+        f.slotActive = false;
+        f.alive = false;
+        f.group.visible = false;
+        f.streak.setVisible(false);
+      } else if (f.slotActive && f.alive) {
+        f.streak.setVisible(!wantLite);
+      }
+    }
+    this.rebuildTargets();
+  }
+
   private spawnAllFighters(): void {
-    // 36 active (18 vs 18) on desktop Coruscant/Scarif; scaled to 20 (10 vs 10) on mobile / Performance mode for smooth 60 FPS!
-    const basePerSide = (this.mapId === 'coruscant' || this.mapId === 'scarif') ? FIGHTER_POOL_SIZE / 2 : PLANETARY_ACTIVE_FIGHTERS / 2;
-    const perSide = (this.game.input.isMobile || this.game.perfTier <= 1) ? Math.min(basePerSide, 10) : basePerSide;
+    const perSide = this.desiredSquadronPerSide();
     let aIdx = 0;
     let eIdx = 0;
     for (let i = 0; i < this.fighters.length; i++) {
@@ -10357,14 +10436,24 @@ export class StarshipAssaultMode {
         }
       }
 
-      // Update soft translucent 3D ion wake ribbon (smoothly tapers & fades to 0 at tail)
-      f.streak.update(
-        dt,
-        f.pos.x - _v3.x * 3.1,
-        f.pos.y - _v3.y * 3.1,
-        f.pos.z - _v3.z * 3.1,
-        this.game.camera.position,
-      );
+      // Update soft translucent 3D ion wake ribbon (skipped in Mobile mode & beyond 1150m for zero wasted CPU ribbon uploads)
+      if (!this.game.isMobileGraphics) {
+        if (f.pos.distanceToSquared(this.game.camera.position) < 1150 * 1150) {
+          if (!f.streak.mesh.visible) {
+            f.streak.setVisible(true);
+            f.streak.reset(f.pos.x - _v3.x * 3.1, f.pos.y - _v3.y * 3.1, f.pos.z - _v3.z * 3.1);
+          }
+          f.streak.update(
+            dt,
+            f.pos.x - _v3.x * 3.1,
+            f.pos.y - _v3.y * 3.1,
+            f.pos.z - _v3.z * 3.1,
+            this.game.camera.position,
+          );
+        } else if (f.streak.mesh.visible) {
+          f.streak.setVisible(false);
+        }
+      }
 
       // Trigger Imperial TIE howl or Separatist Vulture Droid flyby scream when whipping near the player!
       if (

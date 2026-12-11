@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Game } from '../game';
 import type { Bolt } from '../fx/bolts';
 import type { FoilPivot } from '../entities/shipMeshes';
+import { buildRogueLiteFighterMesh } from '../entities/shipMeshes';
 import type { Ship, ShipVariant } from '../vehicles/ship';
 import type { SpaceRadarContact, SpaceTarget } from '../world/space';
 import { clamp, damp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
@@ -538,6 +539,21 @@ export class NonnahMission {
     if (world?.sun) {
       world.sun.color.setHex(0xebf4f6);
       world.sun.intensity = 2.15;
+      if (this.game.isQualityGraphics) {
+        const sc = world.sun.shadow.camera;
+        sc.left = -360;
+        sc.right = 360;
+        sc.top = 360;
+        sc.bottom = -360;
+        sc.near = 14;
+        sc.far = 1500;
+        world.sun.shadow.bias = -0.00028;
+        world.sun.shadow.normalBias = 0.14;
+        sc.updateProjectionMatrix();
+        const tp = world.sun.target.position;
+        world.sun.position.set(tp.x - 245, tp.y + 365, tp.z - 545);
+        world.sun.updateMatrixWorld();
+      }
     }
     if (world?.hemi) {
       world.hemi.color.setHex(0xc6dce2);
@@ -548,7 +564,7 @@ export class NonnahMission {
 
   private buildWorld(): void {
     const rnd = mulberry32(19980303);
-    const mob = this.game.input.isMobile;
+    const mob = this.game.input.isMobile || this.game.isMobileGraphics;
 
     // 1. Photorealistic Misty Chorax Overcast Sky Shader Dome
     const skyDome = new THREE.Mesh(
@@ -851,7 +867,9 @@ export class NonnahMission {
     ];
     for (const [nm, off] of wmSpecs) {
       const wg = new THREE.Group();
-      const built = buildFotgFighterMesh('starfighter');
+      const built = this.game.isMobileGraphics
+        ? buildRogueLiteFighterMesh('starfighter')
+        : buildFotgFighterMesh('starfighter');
       if (built) {
         built.model.scale.setScalar(0.86);
         wg.add(built.model);
@@ -1233,7 +1251,9 @@ export class NonnahMission {
       eye.position.set(0, 0.5, 2.4);
       g.add(eye);
     } else if (kind === 'tie_fighter' || kind === 'tie_interceptor' || kind === 'tie_bomber') {
-      const built = buildFotgFighterMesh(kind);
+      const built = this.game.isMobileGraphics
+        ? buildRogueLiteFighterMesh(kind)
+        : buildFotgFighterMesh(kind);
       if (built) {
         built.model.scale.setScalar(0.92);
         g.add(built.model);

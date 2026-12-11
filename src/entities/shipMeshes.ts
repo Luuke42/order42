@@ -2544,3 +2544,297 @@ export function buildTieBomberMesh(opts: { eliteStripe?: boolean } = {}): BuiltS
     plumeCoreHex: 0xffe29a,
   };
 }
+
+// ============================================================================
+// Rogue Squadron 3D (1998) Low-Poly Gouraud Fighter Factory for Mobile Mode
+// Ultra-fast shared Lambert materials & <100-triangle silhouettes with zero
+// outline shells, zero shadows, and zero PBR/IBL fragment overhead.
+// ============================================================================
+
+interface RogueLiteCache {
+  rebelIvory: THREE.MeshLambertMaterial;
+  rebelRed: THREE.MeshLambertMaterial;
+  rebelGold: THREE.MeshLambertMaterial;
+  nabooYellow: THREE.MeshLambertMaterial;
+  chromeSilver: THREE.MeshLambertMaterial;
+  impGrey: THREE.MeshLambertMaterial;
+  impDark: THREE.MeshLambertMaterial;
+  tieSolar: THREE.MeshLambertMaterial;
+  cisBrown: THREE.MeshLambertMaterial;
+  bountyGreen: THREE.MeshLambertMaterial;
+  canopy: THREE.MeshLambertMaterial;
+  plumeConeGeo: THREE.BufferGeometry;
+  engineDotGeo: THREE.BufferGeometry;
+}
+
+let ROGUE_CACHE: RogueLiteCache | null = null;
+
+function getRogueLiteCache(): RogueLiteCache {
+  if (ROGUE_CACHE) return ROGUE_CACHE;
+  const tex = getShipTextures();
+  ROGUE_CACHE = {
+    rebelIvory: new THREE.MeshLambertMaterial({ color: 0xe8e3d8, map: tex.rebelHull }),
+    rebelRed: new THREE.MeshLambertMaterial({ color: 0xb8342a, map: tex.liveryStripe }),
+    rebelGold: new THREE.MeshLambertMaterial({ color: 0xd6a032, map: tex.rebelHull }),
+    nabooYellow: new THREE.MeshLambertMaterial({ color: 0xf0c22e, map: tex.rebelHull }),
+    chromeSilver: new THREE.MeshLambertMaterial({ color: 0xd6e0ea }),
+    impGrey: new THREE.MeshLambertMaterial({ color: 0x9aa6b4, map: tex.imperialHull }),
+    impDark: new THREE.MeshLambertMaterial({ color: 0x3a434e }),
+    tieSolar: new THREE.MeshLambertMaterial({ color: 0xffffff, map: tex.tieSolar, side: THREE.DoubleSide }),
+    cisBrown: new THREE.MeshLambertMaterial({ color: 0x6e655c, map: tex.imperialHull }),
+    bountyGreen: new THREE.MeshLambertMaterial({ color: 0x4d6654, map: tex.imperialHull }),
+    canopy: new THREE.MeshLambertMaterial({ color: 0x162230, emissive: 0x09131d }),
+    plumeConeGeo: new THREE.ConeGeometry(0.28, 2.2, 6, 1, true).rotateX(-Math.PI / 2),
+    engineDotGeo: new THREE.SphereGeometry(0.22, 6, 5),
+  };
+  return ROGUE_CACHE;
+}
+
+export function buildRogueLiteFighterMesh(variant: string, _elite = false): BuiltShipMesh {
+  const rc = getRogueLiteCache();
+  const model = new THREE.Group();
+
+  const isTie =
+    variant === 'tie_fighter' ||
+    variant === 'tie_interceptor' ||
+    variant === 'tie_bomber' ||
+    variant === 'tie_phantom';
+  const isVulture = variant === 'vulture';
+  const isBlueIon =
+    variant === 'ywing' ||
+    variant === 'vwing' ||
+    variant === 'firespray' ||
+    variant === 'n1' ||
+    variant === 'uwing' ||
+    variant === 'yt1300' ||
+    variant === 'lambda' ||
+    variant === 'ewing';
+
+  const baseGlowHex = isTie ? 0x62ff96 : isVulture ? 0xff7038 : isBlueIon ? 0x5ae0ff : 0xff6e9a;
+  const boostGlowHex = isTie ? 0xd8ffe6 : 0xffffff;
+  const plumeOuterHex = isTie ? 0x3cff80 : isVulture ? 0xff4c24 : isBlueIon ? 0x3ec8ff : 0xff5a8a;
+  const plumeCoreHex = 0xfff6ff;
+
+  const plumeOuterMat = new THREE.MeshBasicMaterial({
+    color: plumeOuterHex,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const plumeCoreMat = new THREE.MeshBasicMaterial({
+    color: plumeCoreHex,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const glowMat = new THREE.MeshBasicMaterial({ color: baseGlowHex });
+
+  const engines: THREE.Mesh[] = [];
+  const plumes: THREE.Group[] = [];
+  const muzzleFlashes: THREE.Group[] = [];
+  let muzzleOffsets: THREE.Vector3[] = [new THREE.Vector3(-1.6, 0, 2.8), new THREE.Vector3(1.6, 0, 2.8)];
+  let contrailOffsets: THREE.Vector3[] = [new THREE.Vector3(-3.2, 0, -2.0), new THREE.Vector3(3.2, 0, -2.0)];
+
+  const addEngine = (x: number, y: number, z: number, scale = 1.0) => {
+    const dot = new THREE.Mesh(rc.engineDotGeo, glowMat);
+    dot.position.set(x, y, z);
+    dot.scale.setScalar(scale);
+    model.add(dot);
+    engines.push(dot);
+
+    const pg = new THREE.Group();
+    pg.position.set(x, y, z - 0.1);
+    const cone = new THREE.Mesh(rc.plumeConeGeo, plumeOuterMat);
+    cone.scale.set(scale, scale, scale);
+    cone.position.z = -1.1 * scale;
+    pg.add(cone);
+    model.add(pg);
+    plumes.push(pg);
+  };
+
+  if (variant === 'tie_fighter') {
+    const pod = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 1), rc.impGrey);
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.34, 0.38), rc.impGrey);
+    const viewport = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.2, 6).rotateX(Math.PI / 2), rc.canopy);
+    viewport.position.z = 0.88;
+    model.add(pod, strut, viewport);
+    for (const s of [-1, 1]) {
+      const wing = new THREE.Mesh(new THREE.CylinderGeometry(2.55, 2.55, 0.10, 6).rotateZ(Math.PI / 2), rc.tieSolar);
+      wing.position.x = s * 1.95;
+      model.add(wing);
+    }
+    addEngine(0, 0, -0.95, 0.78);
+    muzzleOffsets = [new THREE.Vector3(-0.35, -0.45, 1.2), new THREE.Vector3(0.35, -0.45, 1.2)];
+  } else if (variant === 'tie_interceptor' || variant === 'tie_phantom') {
+    const pod = new THREE.Mesh(new THREE.OctahedronGeometry(0.9, 1), rc.impGrey);
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.32, 0.36), rc.impGrey);
+    model.add(pod, strut);
+    for (const s of [-1, 1]) {
+      for (const v of [-1, 1]) {
+        const panel = new THREE.Mesh(new THREE.ConeGeometry(1.45, 3.8, 4).rotateX(Math.PI / 2), rc.tieSolar);
+        panel.scale.set(0.12, 0.95, 1.0);
+        panel.position.set(s * 1.65, v * 0.82, 0.35);
+        panel.rotation.z = s * v * 0.52;
+        model.add(panel);
+      }
+    }
+    addEngine(0, 0, -0.92, 0.78);
+    muzzleOffsets = [new THREE.Vector3(-1.8, 0.4, 2.2), new THREE.Vector3(1.8, -0.4, 2.2)];
+  } else if (variant === 'tie_bomber') {
+    for (const px of [-0.95, 0.95]) {
+      const hull = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.76, 3.6, 6).rotateX(Math.PI / 2), rc.impGrey);
+      hull.position.x = px;
+      model.add(hull);
+    }
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.35, 0.85), rc.impGrey);
+    model.add(bridge);
+    for (const s of [-1, 1]) {
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.4, 3.4), rc.tieSolar);
+      wing.position.x = s * 2.3;
+      wing.rotation.z = -s * 0.28;
+      model.add(wing);
+    }
+    addEngine(-0.95, 0, -1.85, 0.82);
+    addEngine(0.95, 0, -1.85, 0.82);
+  } else if (variant === 'vulture') {
+    const core = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.65, 3.4), rc.cisBrown);
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.4, 5).rotateX(Math.PI / 2), rc.impDark);
+    head.position.set(0, 0.18, 1.4);
+    model.add(core, head);
+    for (const s of [-1, 1]) {
+      const pylon = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.22, 0.7), rc.impDark);
+      pylon.position.set(s * 0.95, 0, -0.2);
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.85, 4.2), rc.cisBrown);
+      blade.position.set(s * 1.55, 0, 0.35);
+      model.add(pylon, blade);
+    }
+    addEngine(-0.35, 0, -1.75, 0.72);
+    addEngine(0.35, 0, -1.75, 0.72);
+  } else if (variant === 'awing' || variant === 'vwing') {
+    const wedge = new THREE.Mesh(new THREE.ConeGeometry(1.65, 4.8, 4).rotateX(Math.PI / 2), variant === 'awing' ? rc.rebelIvory : rc.impGrey);
+    wedge.scale.set(1.15, 0.42, 1.0);
+    const noseStripe = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.28, 2.6), rc.rebelRed);
+    noseStripe.position.set(0, 0.16, 0.4);
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.42, 1.35), rc.canopy);
+    glass.position.set(0, 0.34, -0.25);
+    model.add(wedge, noseStripe, glass);
+    for (const s of [-1, 1]) {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.25, 1.5), rc.rebelRed);
+      fin.position.set(s * 1.35, 0.2, -1.45);
+      fin.rotation.z = -s * 0.25;
+      model.add(fin);
+      addEngine(s * 0.78, 0, -2.35, 0.85);
+    }
+  } else if (variant === 'ywing') {
+    const head = new THREE.Mesh(new THREE.ConeGeometry(1.1, 2.6, 5).rotateX(Math.PI / 2), rc.rebelGold);
+    head.scale.set(1.15, 0.48, 1.0);
+    head.position.z = 2.1;
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.55, 3.2), rc.rebelIvory);
+    const crossbar = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.34, 0.72), rc.impGrey);
+    crossbar.position.z = -0.6;
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.38, 1.2), rc.canopy);
+    glass.position.set(0, 0.32, 1.9);
+    model.add(head, spine, crossbar, glass);
+    for (const s of [-1, 1]) {
+      const nacelle = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, 5.2, 6).rotateX(Math.PI / 2), rc.rebelIvory);
+      nacelle.position.set(s * 2.15, 0, -1.8);
+      model.add(nacelle);
+      addEngine(s * 2.15, 0, -4.4, 0.92);
+    }
+  } else if (variant === 'n1') {
+    const fuse = new THREE.Mesh(new THREE.ConeGeometry(0.75, 5.6, 6).rotateX(Math.PI / 2), rc.nabooYellow);
+    fuse.scale.set(1.0, 0.65, 1.0);
+    const chromeNose = new THREE.Mesh(new THREE.ConeGeometry(0.66, 2.0, 6).rotateX(Math.PI / 2), rc.chromeSilver);
+    chromeNose.scale.set(1.0, 0.62, 1.0);
+    chromeNose.position.z = 2.2;
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.14, 1.15), rc.nabooYellow);
+    wing.position.z = 1.05;
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.38, 1.2), rc.canopy);
+    glass.position.set(0, 0.34, -0.1);
+    model.add(fuse, chromeNose, wing, glass);
+    for (const s of [-1, 1]) {
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.22, 3.2, 6).rotateX(Math.PI / 2), rc.chromeSilver);
+      pod.position.set(s * 2.55, -0.1, 0.85);
+      model.add(pod);
+      addEngine(s * 2.55, -0.1, -0.75, 0.78);
+    }
+  } else if (variant === 'bwing' || variant === 'lambda') {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 4.4), variant === 'lambda' ? rc.rebelIvory : rc.impGrey);
+    const dorsalFin = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.8, 1.9), variant === 'lambda' ? rc.rebelIvory : rc.impGrey);
+    dorsalFin.position.set(0, 2.1, -0.4);
+    model.add(body, dorsalFin);
+    for (const s of [-1, 1]) {
+      const foil = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.14, 1.5), rc.rebelIvory);
+      foil.position.set(s * 1.6, -0.35, -0.2);
+      foil.rotation.z = variant === 'lambda' ? -s * 0.55 : 0;
+      model.add(foil);
+    }
+    addEngine(-0.38, 0, -2.25, 0.85);
+    addEngine(0.38, 0, -2.25, 0.85);
+  } else if (variant === 'yt1300' || variant === 'firespray') {
+    const disc = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.8, 3.0, 0.95, 8),
+      variant === 'firespray' ? rc.bountyGreen : rc.rebelIvory,
+    );
+    if (variant === 'firespray') disc.rotation.x = 0.42;
+    const mandibleL = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.55, 2.6), variant === 'firespray' ? rc.rebelRed : rc.rebelIvory);
+    mandibleL.position.set(-0.9, 0, 2.5);
+    const mandibleR = mandibleL.clone();
+    mandibleR.position.x = 0.9;
+    model.add(disc, mandibleL, mandibleR);
+    addEngine(-0.9, 0, -2.6, 1.05);
+    addEngine(0.9, 0, -2.6, 1.05);
+  } else {
+    // Classic Rogue Squadron X-Wing / ARC-170 / Z-95 / E-Wing / U-Wing
+    const isArc = variant === 'arc170';
+    const isFlatWing = variant === 'z95' || variant === 'ewing' || variant === 'uwing';
+    const fuse = new THREE.Mesh(new THREE.ConeGeometry(0.76, 6.4, 6).rotateX(Math.PI / 2), rc.rebelIvory);
+    fuse.scale.set(0.95, 0.68, 1.0);
+    fuse.position.z = 0.4;
+    const aftBox = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.82, 2.6), rc.rebelIvory);
+    aftBox.position.z = -1.4;
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.14, 3.8), rc.rebelRed);
+    stripe.position.set(0, 0.42, 0.4);
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.44, 1.55), rc.canopy);
+    glass.position.set(0, 0.46, -0.35);
+    model.add(fuse, aftBox, stripe, glass);
+
+    const wingAngles = isFlatWing ? [0] : [-0.24, 0.24];
+    const span = isArc ? 4.4 : 3.6;
+    for (const s of [-1, 1]) {
+      for (const ang of wingAngles) {
+        const wGroup = new THREE.Group();
+        wGroup.position.set(s * 0.55, 0, -1.25);
+        wGroup.rotation.z = s * ang;
+        const wing = new THREE.Mesh(new THREE.BoxGeometry(span, 0.11, 1.38), rc.rebelIvory);
+        wing.position.x = s * (span * 0.5);
+        const laser = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 2.4, 5).rotateX(Math.PI / 2), rc.impGrey);
+        laser.position.set(s * span, 0, 0.85);
+        wGroup.add(wing, laser);
+        model.add(wGroup);
+      }
+      addEngine(s * 0.88, 0.34, -2.72, 0.78);
+      if (!isFlatWing) addEngine(s * 0.88, -0.34, -2.72, 0.78);
+    }
+    muzzleOffsets = [new THREE.Vector3(-span, 0.4, 0.8), new THREE.Vector3(span, -0.4, 0.8)];
+    contrailOffsets = [new THREE.Vector3(-span, 0.3, -1.8), new THREE.Vector3(span, 0.3, -1.8)];
+  }
+
+  return {
+    model,
+    engines,
+    plumes,
+    plumeOuterMat,
+    plumeCoreMat,
+    muzzleFlashes,
+    muzzleOffsets,
+    contrailOffsets,
+    gearHeight: 1.5,
+    baseGlowHex,
+    boostGlowHex,
+    plumeOuterHex,
+    plumeCoreHex,
+  };
+}
