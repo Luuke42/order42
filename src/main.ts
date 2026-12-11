@@ -306,7 +306,7 @@ const pendingOpts = {
 
 type MenuView = 'main' | 'assault' | 'nonnah' | 'podrace' | 'options' | 'debug';
 let currentView: MenuView = 'main';
-let assaultStep = 0; // 0: Era -> 1: Planet -> 2: Faction -> 3: Starfighter
+let assaultStep = 0; // 0: Planet -> 1: Era -> 2: Faction -> 3: Starfighter
 let selectedEra: AssaultEra = 'clone_wars';
 let selectedMap: AssaultMapId = 'coruscant';
 let selectedFaction: AssaultFaction = 'alliance';
@@ -429,17 +429,17 @@ const updateAssaultPreview = () => {
       sub = hoverPreview.sub;
       focus = hoverPreview.focus ?? selectedMap;
     } else if (assaultStep === 0) {
-      const e = ASSAULT_ERAS.find((x) => x.id === selectedEra) ?? ASSAULT_ERAS[0];
-      img = eraImageUrl(e.id);
-      title = e.name;
-      sub = e.subtitle;
-      focus = 'assault';
-    } else if (assaultStep === 1) {
       const m = ASSAULT_MAPS.find((x) => x.id === selectedMap) ?? ASSAULT_MAPS[0];
       img = planetImageUrl(m.id);
       title = m.name;
       sub = m.subtitle;
       focus = m.id;
+    } else if (assaultStep === 1) {
+      const e = ASSAULT_ERAS.find((x) => x.id === selectedEra) ?? ASSAULT_ERAS[0];
+      img = eraImageUrl(e.id);
+      title = e.name;
+      sub = e.subtitle;
+      focus = selectedMap;
     } else if (assaultStep === 2) {
       const e = ASSAULT_ERAS.find((x) => x.id === selectedEra) ?? ASSAULT_ERAS[0];
       const ships = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction).map((s) => s.name).join(' / ');
@@ -488,10 +488,10 @@ const syncAssaultWizardChrome = () => {
 
   const padHints = isControllerActive();
   const tabHint = padHints ? '  [L1 / R1 STEP]' : '';
-  if (assaultStep === 0) saCrumb.textContent = `STEP 1 OF 4 / SELECT ERA${tabHint}`;
-  else if (assaultStep === 1) saCrumb.textContent = `${eraMeta.name} / SELECT PLANET${tabHint}`;
-  else if (assaultStep === 2) saCrumb.textContent = `${eraMeta.name} / ${mapMeta.name} / SELECT FACTION${tabHint}`;
-  else saCrumb.textContent = `${eraMeta.name} / ${mapMeta.name} / ${facName}${shipMeta ? ` / ${shipMeta.name}` : ''}${tabHint}`;
+  if (assaultStep === 0) saCrumb.textContent = `STEP 1 OF 4 / SELECT PLANET${tabHint}`;
+  else if (assaultStep === 1) saCrumb.textContent = `${mapMeta.name} / SELECT ERA${tabHint}`;
+  else if (assaultStep === 2) saCrumb.textContent = `${mapMeta.name} / ${eraMeta.name} / SELECT FACTION${tabHint}`;
+  else saCrumb.textContent = `${mapMeta.name} / ${eraMeta.name} / ${facName}${shipMeta ? ` / ${shipMeta.name}` : ''}${tabHint}`;
 
   saBackBtn.textContent = padHints ? 'Back [B]' : 'Back';
   saLaunchBtn.textContent = assaultStep < 3
@@ -551,7 +551,7 @@ const renderAssaultEras = () => {
   saEraCards.querySelectorAll<HTMLButtonElement>('[data-era]').forEach((b) => {
     const era = ASSAULT_ERAS.find((x) => x.id === b.dataset.era)!;
     b.addEventListener('mouseenter', () => {
-      hoverPreview = { img: eraImageUrl(era.id), title: era.name, sub: era.subtitle, focus: 'assault' };
+      hoverPreview = { img: eraImageUrl(era.id), title: era.name, sub: era.subtitle, focus: selectedMap };
       updateAssaultPreview();
     });
     b.addEventListener('mouseleave', () => { hoverPreview = null; updateAssaultPreview(); });
@@ -560,7 +560,7 @@ const renderAssaultEras = () => {
       selectedEra = era.id;
       const opts = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction);
       if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
-      setAssaultStep(1);
+      setAssaultStep(2);
     });
   });
 };
@@ -587,7 +587,7 @@ const renderAssaultMaps = () => {
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       selectedMap = map.id;
-      setAssaultStep(2);
+      setAssaultStep(1);
     });
   });
 };
@@ -672,8 +672,8 @@ const renderAssaultShips = () => {
 const setAssaultStep = (step: number) => {
   assaultStep = Math.max(0, Math.min(3, step));
   hoverPreview = null;
-  if (assaultStep === 0) renderAssaultEras();
-  else if (assaultStep === 1) renderAssaultMaps();
+  if (assaultStep === 0) renderAssaultMaps();
+  else if (assaultStep === 1) renderAssaultEras();
   else if (assaultStep === 2) renderAssaultFactions();
   else renderAssaultShips();
   syncAssaultWizardChrome();
@@ -1303,6 +1303,12 @@ const isModalDialogOpen = (): boolean =>
 const navigateAssaultGrid = (dx: number, dy: number) => {
   hoverPreview = null;
   if (assaultStep === 0) {
+    const cards = Array.from(saMapCards.querySelectorAll<HTMLButtonElement>('[data-map]'));
+    const cur = Math.max(0, cards.findIndex((b) => b.dataset.map === selectedMap));
+    const next = navigate2DGrid(cards, cur, dx, dy);
+    selectedMap = (cards[next]?.dataset.map as AssaultMapId) ?? selectedMap;
+    renderAssaultMaps();
+  } else if (assaultStep === 1) {
     const cards = Array.from(saEraCards.querySelectorAll<HTMLButtonElement>('[data-era]'));
     const cur = Math.max(0, cards.findIndex((b) => b.dataset.era === selectedEra));
     const next = navigate2DGrid(cards, cur, dx, dy);
@@ -1310,12 +1316,6 @@ const navigateAssaultGrid = (dx: number, dy: number) => {
     const opts = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction);
     if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
     renderAssaultEras();
-  } else if (assaultStep === 1) {
-    const cards = Array.from(saMapCards.querySelectorAll<HTMLButtonElement>('[data-map]'));
-    const cur = Math.max(0, cards.findIndex((b) => b.dataset.map === selectedMap));
-    const next = navigate2DGrid(cards, cur, dx, dy);
-    selectedMap = (cards[next]?.dataset.map as AssaultMapId) ?? selectedMap;
-    renderAssaultMaps();
   } else if (assaultStep === 2) {
     const cards = Array.from(saFactionCards.querySelectorAll<HTMLButtonElement>('[data-faction]'));
     const cur = Math.max(0, cards.findIndex((b) => b.dataset.faction === selectedFaction));

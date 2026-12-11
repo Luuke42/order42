@@ -1239,21 +1239,21 @@
           </div>
         </div>
 
-        <!-- Sub-View 1: Sequential 4-Step Starship Assault Wizard (Era -> Planet -> Faction -> Starfighter) -->
+        <!-- Sub-View 1: Sequential 4-Step Starship Assault Wizard (Planet -> Era -> Faction -> Starfighter) -->
         <div id="assaultSetup" class="subView">
           <div class="saSteps" id="saSteps">
-            <button class="saStepBtn active" data-step="0">01 Era</button>
-            <button class="saStepBtn" data-step="1">02 Planet</button>
+            <button class="saStepBtn active" data-step="0">01 Planet</button>
+            <button class="saStepBtn" data-step="1">02 Era</button>
             <button class="saStepBtn" data-step="2">03 Faction</button>
             <button class="saStepBtn" data-step="3">04 Ship</button>
           </div>
-          <div class="saCrumb" id="saCrumb">Select Era</div>
+          <div class="saCrumb" id="saCrumb">Select Planet</div>
 
           <div class="saStepPane active" data-pane="0">
-            <div class="saCards singleCol" id="saEraCards"></div>
+            <div class="saCards" id="saMapCards"></div>
           </div>
           <div class="saStepPane" data-pane="1">
-            <div class="saCards" id="saMapCards"></div>
+            <div class="saCards singleCol" id="saEraCards"></div>
           </div>
           <div class="saStepPane" data-pane="2">
             <div class="saCards singleCol" id="saFactionCards"></div>
