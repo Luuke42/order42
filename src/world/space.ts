@@ -11,6 +11,7 @@ import {
   buildXWingMesh,
 } from '../entities/shipMeshes';
 import { buildArc170Mesh } from '../entities/arc170Mesh';
+import { FighterStreak } from '../fx/fighterStreak';
 
 export const SPACE_START_ALT = 300;
 export const SPACE_FULL_ALT = 720;
@@ -3769,10 +3770,7 @@ class SpaceFighter implements SpaceTarget {
   private readonly muzzleFlashes: THREE.Group[];
   private readonly muzzleOffsets: THREE.Vector3[];
   private readonly muzzleTimers: number[];
-  private readonly trailLine: THREE.Line;
-  private readonly trailPts: Float32Array;
-  private trailSampleAcc = 0;
-  private static readonly TRAIL_N = 10;
+  private readonly streak: FighterStreak;
 
   constructor(
     private readonly sector: SpaceSector,
@@ -3818,31 +3816,16 @@ class SpaceFighter implements SpaceTarget {
     this.group.add(built.model, beacon);
     this.sector.group.add(this.group);
 
-    // Glowing 3D ion flight trail ribbon behind each fighter in orbit
-    this.trailPts = new Float32Array(SpaceFighter.TRAIL_N * 3);
-    const trailGeo = new THREE.BufferGeometry();
-    trailGeo.setAttribute('position', new THREE.BufferAttribute(this.trailPts, 3));
-    const trailMat = new THREE.LineBasicMaterial({
-      color: team === 'enemy' ? 0xff4836 : 0x48d8ff,
-      transparent: true,
-      opacity: team === 'enemy' ? 0.68 : 0.42,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    this.trailLine = new THREE.Line(trailGeo, trailMat);
-    this.trailLine.frustumCulled = false;
-    this.sector.group.add(this.trailLine);
+    // Soft translucent 3D ion flight wake ribbon behind each fighter in orbit
+    this.streak = new FighterStreak(team === 'enemy' ? 0xff9488 : 0xaeeaff, team === 'enemy' ? 0.14 : 0.12);
+    this.sector.group.add(this.streak.mesh);
 
     this.spawnInitial();
   }
 
   private resetTrail() {
-    for (let i = 0; i < SpaceFighter.TRAIL_N; i++) {
-      this.trailPts[i * 3] = this.pos.x;
-      this.trailPts[i * 3 + 1] = this.pos.y;
-      this.trailPts[i * 3 + 2] = this.pos.z;
-    }
-    (this.trailLine.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    this.streak.setVisible(true);
+    this.streak.reset(this.pos.x, this.pos.y, this.pos.z);
   }
 
   private spawnInitial() {
@@ -3863,7 +3846,7 @@ class SpaceFighter implements SpaceTarget {
     this.fireCD = this.rnd() * 1.1;
     this.retargetT = this.rnd() * 1.5;
     this.resetTrail();
-    this.syncTransform();
+    this.syncTransform(0);
   }
 
   forceLaunchIfWaiting() {
@@ -3878,7 +3861,7 @@ class SpaceFighter implements SpaceTarget {
     this.chasingPlayer = false;
     this.targetFighter = null;
     this.group.visible = true;
-    this.trailLine.visible = true;
+    this.streak.setVisible(true);
 
     if (this.team === 'enemy') {
       const carrier = this.sector.pickAliveStarDestroyer();
@@ -3922,7 +3905,7 @@ class SpaceFighter implements SpaceTarget {
     }
     this.speed = 115;
     this.vel.copy(this.fwd).multiplyScalar(this.speed);
-    this.syncTransform();
+    this.syncTransform(0);
   }
 
   damage(n: number, hitPoint?: THREE.Vector3, overkill = false) {
@@ -3951,7 +3934,7 @@ class SpaceFighter implements SpaceTarget {
       this.alive = false;
       this.hp = 0;
       this.group.visible = false;
-      this.trailLine.visible = false;
+      this.streak.setVisible(false);
       this.respawnT = 12 + this.rnd() * 7;
       for (const f of this.muzzleFlashes) f.visible = false;
 
@@ -4066,12 +4049,11 @@ class SpaceFighter implements SpaceTarget {
     activePlayerChasers: number,
   ): boolean {
     if (!this.alive) {
-      this.trailLine.visible = false;
+      this.streak.setVisible(false);
       this.respawnT -= dt;
       if (this.respawnT <= 0) { this.respawnWave(); this.resetTrail(); }
       return false;
     }
-    this.trailSampleAcc += dt;
 
     this.modeT -= dt;
     this.retargetT -= dt;
@@ -4197,7 +4179,7 @@ class SpaceFighter implements SpaceTarget {
       this.plumes[i].scale.set(0.95, 0.95, plumeScale);
     }
 
-    this.syncTransform();
+    this.syncTransform(dt);
 
     if (targetPos && this.fireCD <= 0 && this.sector.group.visible) {
       _sfTmpA.copy(targetPos).sub(this.pos);
@@ -4265,25 +4247,22 @@ class SpaceFighter implements SpaceTarget {
     }
   }
 
-  private syncTransform() {
+  private syncTransform(dt = 0) {
     _mat4.lookAt(_sfOrigin, _sfTmpA.copy(this.fwd).negate(), _upUnit);
     _q1.setFromRotationMatrix(_mat4);
     _q2.setFromAxisAngle(_fwdUnit, this.bankV);
     this.group.quaternion.copy(_q1).multiply(_q2);
     this.group.position.copy(this.pos);
 
-    if (this.trailSampleAcc >= 0.045) {
-      this.trailSampleAcc = 0;
-      for (let i = SpaceFighter.TRAIL_N - 1; i > 0; i--) {
-        this.trailPts[i * 3] = this.trailPts[(i - 1) * 3];
-        this.trailPts[i * 3 + 1] = this.trailPts[(i - 1) * 3 + 1];
-        this.trailPts[i * 3 + 2] = this.trailPts[(i - 1) * 3 + 2];
-      }
+    if (dt > 0) {
+      this.streak.update(
+        dt,
+        this.pos.x - this.fwd.x * 2.8,
+        this.pos.y - this.fwd.y * 2.8,
+        this.pos.z - this.fwd.z * 2.8,
+        this.game.camera.position,
+      );
     }
-    this.trailPts[0] = this.pos.x - this.fwd.x * 2.8;
-    this.trailPts[1] = this.pos.y - this.fwd.y * 2.8;
-    this.trailPts[2] = this.pos.z - this.fwd.z * 2.8;
-    (this.trailLine.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
   }
 }
 

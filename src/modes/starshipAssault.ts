@@ -20,6 +20,7 @@ import {
   getCoruscantSkyboxTexture,
 } from '../entities/fotgModels';
 import { HullDebrisField } from '../fx/spaceFx';
+import { FighterStreak } from '../fx/fighterStreak';
 
 // ============================================================================
 // Public Types & Metadata
@@ -1619,7 +1620,6 @@ function buildRealisticPalmGeometries(): { trunkGeo: THREE.BufferGeometry; crown
 // Internal Combat Entities (AI Fighters, Objectives, Visual Bolts, Colliders)
 // ============================================================================
 
-const TRAIL_LEN = 10;
 const FIGHTER_POOL_SIZE = 36;
 const PLANETARY_ACTIVE_FIGHTERS = 28;
 const ALL_MAP_IDS: readonly AssaultMapId[] = ['coruscant', 'hoth', 'scarif', 'kamino', 'death_star'];
@@ -1668,9 +1668,7 @@ interface AssaultAIFighter extends SpaceTarget {
   built: BuiltShipMesh;
   beacon: THREE.Sprite;
   beaconMat: THREE.SpriteMaterial;
-  trailLine: THREE.Line;
-  trailPositions: Float32Array;
-  trailMat: THREE.LineBasicMaterial;
+  streak: FighterStreak;
   quat: THREE.Quaternion;
   speed: number;
   baseSpeed: number;
@@ -8757,8 +8755,8 @@ export class StarshipAssaultMode {
     // Cleanly remove previous era's fighters when switching eras
     for (let i = 0; i < this.fighters.length; i++) {
       this.fighterGroup.remove(this.fighters[i].group);
-      this.fighterGroup.remove(this.fighters[i].trailLine);
-      this.fighters[i].trailLine.geometry.dispose();
+      this.fighterGroup.remove(this.fighters[i].streak.mesh);
+      this.fighters[i].streak.dispose();
     }
     this.fighters.length = 0;
 
@@ -8882,20 +8880,9 @@ export class StarshipAssaultMode {
 
         this.fighterGroup.add(fg);
 
-        // 3D ion contrail ribbon (preallocated buffer)
-        const trailPositions = new Float32Array(TRAIL_LEN * 3);
-        const trailGeo = new THREE.BufferGeometry();
-        trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPositions, 3));
-        const trailMat = new THREE.LineBasicMaterial({
-          color: faction === 'alliance' ? 0x62dcff : 0xff4c40,
-          transparent: true,
-          opacity: 0.56,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        });
-        const trailLine = new THREE.Line(trailGeo, trailMat);
-        trailLine.frustumCulled = false;
-        this.fighterGroup.add(trailLine);
+        // Soft translucent 3D ion wake ribbon that fades smoothly to 0 at its tail
+        const streak = new FighterStreak(faction === 'alliance' ? 0xaeeaff : 0xff9488, 0.13);
+        this.fighterGroup.add(streak.mesh);
 
         const scaledSpd = Math.round(sp.spd * 0.84);
         const fighter: AssaultAIFighter = {
@@ -8908,9 +8895,7 @@ export class StarshipAssaultMode {
           built,
           beacon,
           beaconMat,
-          trailLine,
-          trailPositions,
-          trailMat,
+          streak,
           pos: new THREE.Vector3(),
           vel: new THREE.Vector3(),
           quat: new THREE.Quaternion(),
@@ -8994,20 +8979,14 @@ export class StarshipAssaultMode {
     f.rollBias = (slotIdx % 2 === 0) ? 1 : -1;
     this.pickSweepWaypoint(f, f.waypoint);
     f.group.visible = true;
-    f.trailLine.visible = true;
 
     // Fixed faction team colors: Rebels & Galactic Republic = Blue, Empire & Separatists = Red
     const isAlliance = f.faction === 'alliance';
     f.beaconMat.color.setHex(isAlliance ? 0x48e0ff : 0xff3838);
-    f.trailMat.color.setHex(isAlliance ? 0x62dcff : 0xff4c40);
+    f.streak.setColor(isAlliance ? 0xaeeaff : 0xff9488);
+    f.streak.setVisible(true);
+    f.streak.reset(f.pos.x, f.pos.y, f.pos.z);
 
-    // Reset contrail buffer to spawn point
-    for (let k = 0; k < TRAIL_LEN; k++) {
-      f.trailPositions[k * 3] = f.pos.x;
-      f.trailPositions[k * 3 + 1] = f.pos.y;
-      f.trailPositions[k * 3 + 2] = f.pos.z;
-    }
-    (f.trailLine.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     f.group.position.copy(f.pos);
     f.group.quaternion.copy(f.quat);
   }
@@ -9178,7 +9157,7 @@ export class StarshipAssaultMode {
         f.slotActive = false;
         f.alive = false;
         f.group.visible = false;
-        f.trailLine.visible = false;
+        f.streak.setVisible(false);
       }
     }
   }
@@ -9250,7 +9229,7 @@ export class StarshipAssaultMode {
     f.hp = 0;
     f.respawnT = 4.2;
     f.group.visible = false;
-    f.trailLine.visible = false;
+    f.streak.setVisible(false);
 
     this.spawnAssaultCrash(f, hitPoint, overkill);
     f.lastHitPoint = undefined;
@@ -9956,17 +9935,14 @@ export class StarshipAssaultMode {
         }
       }
 
-      // Update 3D ion contrail ribbon (shift vertices backward, zero allocations)
-      const tp = f.trailPositions;
-      for (let k = TRAIL_LEN - 1; k > 0; k--) {
-        tp[k * 3] = tp[(k - 1) * 3];
-        tp[k * 3 + 1] = tp[(k - 1) * 3 + 1];
-        tp[k * 3 + 2] = tp[(k - 1) * 3 + 2];
-      }
-      tp[0] = f.pos.x - _v3.x * 3.1;
-      tp[1] = f.pos.y - _v3.y * 3.1;
-      tp[2] = f.pos.z - _v3.z * 3.1;
-      (f.trailLine.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      // Update soft translucent 3D ion wake ribbon (smoothly tapers & fades to 0 at tail)
+      f.streak.update(
+        dt,
+        f.pos.x - _v3.x * 3.1,
+        f.pos.y - _v3.y * 3.1,
+        f.pos.z - _v3.z * 3.1,
+        this.game.camera.position,
+      );
 
       // Trigger Imperial TIE howl or Separatist Vulture Droid flyby scream when whipping near the player!
       if (
