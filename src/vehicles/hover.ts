@@ -488,20 +488,33 @@ abstract class HoverBase implements HoverCraft {
     const prevVy = this.vy;
 
     let slopeVy = 0;
-    if (!isWater && gHit.normal.y > 0.35) {
+    if (!isWater && gHit.normal.y > 0.35 && (Math.abs(gHit.normal.x) > 1e-3 || Math.abs(gHit.normal.z) > 1e-3)) {
       slopeVy = clamp(
         -(this.vel.x * gHit.normal.x + this.vel.z * gHit.normal.z) / gHit.normal.y,
-        -26,
-        26,
+        -38,
+        38,
       );
+    } else if (phys.suppressIsland && v > 1.5) {
+      // floorOverride returns flat (0,1,0) normal: sample true forward ground gradient so Podracers hug downhill slopes!
+      const lookD = 2.0;
+      const invV = lookD / v;
+      const hFwd = this.surfaceHeightAt(
+        this.pos.x + this.vel.x * invV,
+        this.pos.z + this.vel.z * invV,
+        this.pos.y + 4.5,
+      );
+      slopeVy = clamp(((hFwd - surfH) / lookD) * v, -44, 44);
     }
 
-    if (clearance <= cfg.hoverHeight + 1.55) {
+    const isPod = this.kind === 'podracer';
+    const attachWindow = isPod ? 2.35 : 1.55;
+    if (clearance <= cfg.hoverHeight + attachWindow) {
       this.airborne = false;
       const err = targetY - this.pos.y;
-      const kSpring = 72;
-      const kDamp = 11.8;
-      const repulsorAcc = Math.max(-G * 1.25, err * kSpring + (slopeVy - this.vy) * kDamp);
+      const kSpring = isPod ? 138 : 72;
+      const kDamp = isPod ? 18.5 : 11.8;
+      const maxDownPull = isPod ? -G * 4.6 : -G * 1.25;
+      const repulsorAcc = Math.max(maxDownPull, err * kSpring + (slopeVy - this.vy) * kDamp);
       this.vy += repulsorAcc * dt;
       if (wasAirborne && prevVy < -3.8 && this.occupied) {
         const jolt = clamp(-prevVy / 16, 0.16, 0.62);
@@ -510,7 +523,7 @@ abstract class HoverBase implements HoverCraft {
       }
     } else {
       this.airborne = true;
-      this.vy -= G * 1.42 * dt;
+      this.vy -= G * (isPod ? 2.15 : 1.42) * dt;
     }
 
     this.pos.y += this.vy * dt;
@@ -1211,7 +1224,7 @@ export class SpeederBike extends HoverBase {
 const PODRACER_MAX_TILT = 1.35; // ~77.3 deg dramatic Episode I: Racer sideways canyon squeeze!
 
 const PODRACER_CFG: HoverConfig = {
-  hoverHeight: 1.25,
+  hoverHeight: 0.64,
   normalTopSpeed: 79,
   boostTopSpeed: 122,
   normalAccel: 46,
@@ -1226,7 +1239,7 @@ const PODRACER_CFG: HoverConfig = {
   latGrip: 9.8,
   carveLatGrip: 3.1,
   carveTurnMult: 1.74,
-  maxBank: 0.48,
+  maxBank: 0.2,
   pitchAccelScale: 0.0034,
   boostDrain: 26,
   boostRegen: 36,
@@ -1503,7 +1516,7 @@ export class Podracer extends HoverBase {
     // ---- Two Massive Realistic Mechanical Front Turbine Nacelles (x = +/-1.75, z = +3.8) ----
     const buildNacelle = (side: 1 | -1): TurbineNacelle => {
       const root = new THREE.Group();
-      root.position.set(side * 1.75, 0.14, 3.8);
+      root.position.set(side * 1.75, 0.06, 3.8);
 
       // Inner exposed dark gunmetal mechanical compressor drum + cooling ribs
       const coreBlock = new THREE.Mesh(
@@ -1778,8 +1791,8 @@ export class Podracer extends HoverBase {
     };
     this.cables = [makeCable(), makeCable()];
 
-    // ---- Realistic Mechanical Multi-Pod Racing Cockpit (centered around z = -2.2) ----
-    this.podGroup.position.set(0, 0, -2.2);
+    // ---- Realistic Mechanical Multi-Pod Racing Cockpit (centered around z = -2.2, low ground-skimming stance) ----
+    this.podGroup.position.set(0, -0.1, -2.2);
 
     // Sculpted rounded monocoque center fuselage + tapered aerodynamic prow + twin flanking repulsor pods
     const podHull = new THREE.Mesh(
@@ -2279,9 +2292,9 @@ export class Podracer extends HoverBase {
   private syncChassisPose(t: number): void {
     const spd = this.speed;
     const speedBank = clamp(spd / 26, 0.15, 1);
-    const podBob = Math.sin(t * 2.9) * 0.042;
-    // Lift the shared roll axis slightly as |roll| approaches 77 deg so the lower stacked turbine skims above ground
-    const rollLift = Math.abs(Math.sin(this.roll)) * 1.22;
+    const podBob = Math.sin(t * 2.9) * 0.016;
+    // Keep both engines & cockpit skimming ~15 cm above the sand; lift pivot proportionally with roll so lower engine never clips
+    const rollLift = Math.max(0, Math.abs(Math.sin(this.roll)) * 1.66 - 0.03);
 
     this.group.position.set(this.pos.x, this.pos.y, this.pos.z);
     this.group.rotation.set(0, this.yaw, 0);
@@ -2289,7 +2302,7 @@ export class Podracer extends HoverBase {
     this.chassis.position.set(0, rollLift, 0);
     this.chassis.rotation.set(this.pitch, 0, this.roll);
 
-    this.podGroup.position.set(-this.steer * 0.12 * speedBank, podBob, -2.2);
+    this.podGroup.position.set(-this.steer * 0.12 * speedBank, -0.1 + podBob, -2.2);
     this.podGroup.rotation.set(0, this.steer * 0.05 * speedBank, 0);
 
     // Dual cockpit throttle levers tilt forward with throttle & differentially with steering
@@ -2395,17 +2408,17 @@ export class Podracer extends HoverBase {
           flatWeight;
       }
 
-      const fireJitter = this.onFire ? (Math.random() - 0.5) * 0.05 : 0;
+      const fireJitter = this.onFire ? (Math.random() - 0.5) * 0.04 : 0;
       const bobY =
-        Math.sin(t * 4.3 + phase) * 0.06 +
-        Math.sin(t * 17.5 + phase) * (0.008 + this.boostVis * 0.018) +
+        Math.sin(t * 4.3 + phase) * 0.026 +
+        Math.sin(t * 17.5 + phase) * (0.006 + this.boostVis * 0.014) +
         localGroundDelta +
         fireJitter;
       // Outer engine surges forward slightly in turns; both sway slightly into the turn direction
       const swayX = s * 1.75 - this.steer * 0.24 * flatWeight;
       const surgeZ = 3.8 + s * this.steer * 0.22 + this.boostVis * 0.16;
 
-      nac.root.position.set(swayX, 0.14 + bobY, surgeZ);
+      nac.root.position.set(swayX, 0.08 + bobY, surgeZ);
       nac.root.rotation.set(
         Math.sin(t * 3.6 + phase) * 0.025,
         -this.steer * 0.12,

@@ -759,39 +759,39 @@ export class TatooinePodraceMode {
       if (frac < 0.085 || frac > 0.962) {
         // Sector 1: Mos Espa Grand Arena (low pit parapet so Grandstands & Hutt Palace tower cleanly!)
         halfW = 22.5;
-        wallH = 3.2;
-        slopeOut = 5.5;
+        wallH = 2.2;
+        slopeOut = 4.5;
       } else if (frac < 0.295) {
-        // Sector 2: Mushroom Mesa & Homestead Valley (open desert shoulders framed by tall freestanding monoliths)
-        halfW = 17.5 + Math.sin(frac * 28) * 1.8;
-        wallH = 4.2 + Math.max(0, Math.sin(frac * 22)) * 7.5;
-        slopeOut = 16;
+        // Sector 2: Mushroom Mesa & Homestead Valley (gentle sand shoulders framed by freestanding monoliths)
+        halfW = 17.5 + Math.sin(frac * 28) * 1.6;
+        wallH = 1.25 + Math.max(0, Math.sin(frac * 22)) * 2.8;
+        slopeOut = 8.5;
       } else if (frac < 0.515) {
         // Sector 3: Beggar's Canyon Gorge (narrow technical floor + sheer 88 m vertical cliff-dwelling walls!)
         const gorgeEnv = smoothstep(0.295, 0.325, frac) * (1 - smoothstep(0.495, 0.52, frac));
         halfW = lerp(17.2, 12.6, gorgeEnv);
-        wallH = lerp(18, 88, gorgeEnv);
-        slopeOut = lerp(12, 4.8, gorgeEnv);
+        wallH = lerp(12, 88, gorgeEnv);
+        slopeOut = lerp(8, 4.2, gorgeEnv);
       } else if (frac < 0.70) {
         // Sector 4: Laguna Crystal Cave (enclosed subterranean rock tunnel)
         halfW = 15.8;
-        wallH = 22;
-        slopeOut = 6.5;
+        wallH = 20;
+        slopeOut = 5.5;
       } else if (frac < 0.77) {
         // Sector 5A: Arch Canyon High Mesa & Cliff Drop Jump
         halfW = 18.2;
-        wallH = 14;
-        slopeOut = 11;
+        wallH = 10.5;
+        slopeOut = 8.5;
       } else if (frac < 0.915) {
-        // Sector 5B: Wide-Open Tatooine Dune Flats (Reference Image 5 - open horizon!)
+        // Sector 5B: Wide-Open Tatooine Dune Flats (gentle sand dune shoulder opening to horizon)
         halfW = 25.5;
-        wallH = 2.1;
-        slopeOut = 18;
+        wallH = 0.95;
+        slopeOut = 10;
       } else {
         // Final hard-braking Stadium Entry Hairpin Chicane
         halfW = 16.5;
-        wallH = 8.5;
-        slopeOut = 10;
+        wallH = 4.6;
+        slopeOut = 7.5;
       }
 
       this.samples.push({
@@ -810,6 +810,32 @@ export class TatooinePodraceMode {
         wallSlopeOut: slopeOut,
         inCave,
       });
+    }
+
+    // Smooth sector profile transitions (halfWidth, canyonWallH, wallSlopeOut) so zero abrupt steps occur
+    for (let pass = 0; pass < 2; pass++) {
+      const nextHW = new Float32Array(SAMPLE_COUNT);
+      const nextWH = new Float32Array(SAMPLE_COUNT);
+      const nextSL = new Float32Array(SAMPLE_COUNT);
+      for (let i = 0; i < SAMPLE_COUNT; i++) {
+        let sumHW = 0;
+        let sumWH = 0;
+        let sumSL = 0;
+        for (let k = -4; k <= 4; k++) {
+          const s = this.samples[(i + k + SAMPLE_COUNT) % SAMPLE_COUNT];
+          sumHW += s.halfWidth;
+          sumWH += s.canyonWallH;
+          sumSL += s.wallSlopeOut;
+        }
+        nextHW[i] = sumHW / 9;
+        nextWH[i] = sumWH / 9;
+        nextSL[i] = sumSL / 9;
+      }
+      for (let i = 0; i < SAMPLE_COUNT; i++) {
+        this.samples[i].halfWidth = nextHW[i];
+        this.samples[i].canyonWallH = nextWH[i];
+        this.samples[i].wallSlopeOut = nextSL[i];
+      }
     }
 
     // Compute exact horizontal curvature (rad/m) & populate 2D spatial hash grid
@@ -909,43 +935,197 @@ export class TatooinePodraceMode {
     this.group.add(this.skyGroup);
   }
 
+  private desertHeightAt(x: number, z: number): number {
+    // Natural rolling Tatooine Dune Sea elevation away from the track
+    const duneY =
+      17.5 +
+      Math.sin(x * 0.0028) * Math.cos(z * 0.0026) * 8.5 +
+      Math.sin((x - z) * 0.0068) * 3.2;
+
+    if (!this.samples.length) return duneY;
+
+    const n = this.samples.length;
+    const gx = Math.floor(x / GRID_CELL);
+    const gz = Math.floor(z / GRID_CELL);
+
+    let bestDSq = Infinity;
+    let bestIdx = -1;
+    let bestT = 0;
+
+    for (let dx = -4; dx <= 4; dx++) {
+      for (let dz = -4; dz <= 4; dz++) {
+        const key = (((gx + dx) + 4096) << 13) | (((gz + dz) + 4096) & 8191);
+        const bucket = this.spatialGrid.get(key);
+        if (!bucket) continue;
+        for (let k = 0; k < bucket.length; k++) {
+          const i0 = bucket[k];
+          const a = this.samples[i0];
+          const b = this.samples[(i0 + 1) % n];
+          const vx = b.x - a.x;
+          const vz = b.z - a.z;
+          const segLenSq = vx * vx + vz * vz || 1e-6;
+          const t = clamp(((x - a.x) * vx + (z - a.z) * vz) / segLenSq, 0, 1);
+          const px = a.x + vx * t;
+          const pz = a.z + vz * t;
+          const dSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+          if (dSq < bestDSq) {
+            bestDSq = dSq;
+            bestIdx = i0;
+            bestT = t;
+          }
+        }
+      }
+    }
+
+    // Far out in the open desert (> 165 m from any track leg)
+    if (bestIdx < 0) return duneY;
+
+    const a = this.samples[bestIdx];
+    const b = this.samples[(bestIdx + 1) % n];
+    const bestD = Math.sqrt(bestDSq);
+    const baseY = lerp(a.y, b.y, bestT);
+    const hw = lerp(a.halfWidth, b.halfWidth, bestT);
+    const whRaw = lerp(a.canyonWallH, b.canyonWallH, bestT);
+    const slopeOut = lerp(a.wallSlopeOut, b.wallSlopeOut, bestT);
+    const inCave = lerp(a.inCave, b.inCave, bestT);
+    const curv = lerp(a.curvature, b.curvature, bestT);
+    const wh = lerp(whRaw, 1.6, smoothstep(0.25, 0.65, inCave));
+
+    const safeTurnR = Math.abs(curv) > 1e-4 ? Math.max(26, 0.9 / Math.abs(curv)) : 200;
+    const outerLat = Math.min(safeTurnR, hw + 26.5);
+    const trenchLat = Math.min(outerLat - 5.2, hw + 20.0);
+
+    // Wide 20 m recessed trench under road (> 16.97 m grid diagonal) so ALL 3 vertices of any triangle over the road stay 12 m below!
+    if (bestD <= trenchLat) {
+      return baseY - 12.0;
+    }
+
+    // Target surrounding terrain height beyond the trackside curb / canyon wall
+    let farY: number;
+    const arenaBlend =
+      (1 - smoothstep(95, 165, Math.abs(x))) *
+      smoothstep(-370, -290, z) *
+      (1 - smoothstep(320, 405, z));
+
+    if (inCave > 0.08) {
+      const mountainY = Math.max(duneY, baseY + 34);
+      farY = lerp(duneY, mountainY, inCave * smoothstep(outerLat + 4, outerLat + 72, bestD));
+    } else {
+      const nearShoulderY = baseY + Math.min(wh * 0.2, 3.2);
+      farY = lerp(nearShoulderY, duneY, smoothstep(outerLat + 12, outerLat + 150, bestD));
+    }
+    if (arenaBlend > 0.001) {
+      farY = lerp(farY, 18.0, arenaBlend);
+    }
+
+    // Emerge smoothly through wallMesh's outer slope (which plunges to baseY - 15.5 at outerLat)
+    const emergeEnd = outerLat - 0.8;
+    if (bestD < emergeEnd) {
+      const t = (bestD - trenchLat) / Math.max(1, emergeEnd - trenchLat);
+      return lerp(baseY - 12.0, baseY + 0.2, t * t);
+    }
+    const t2 = smoothstep(emergeEnd, outerLat + 28, bestD);
+    return lerp(baseY + 0.2, farY, t2);
+  }
+
   private buildDesertTerrainTrackAndCaveMesh(): void {
     const sandTex = getSandTrackTexture();
     const { map: rockTex, bump: rockBump } = getCanyonRockTextures();
     const caveTex = getCaveRockTexture();
 
-    // Vast deep-horizon Dune Sea base plane placed safely at y = -22 m (below the deepest y = -10 m cave!)
+    // 0. True 2D Single-Valued 12 m Desert Heightfield covering 100% of actual track bounds + 180 m margin!
+    let minTX = Infinity;
+    let maxTX = -Infinity;
+    let minTZ = Infinity;
+    let maxTZ = -Infinity;
+    for (let i = 0; i < this.samples.length; i++) {
+      const s = this.samples[i];
+      if (s.x < minTX) minTX = s.x;
+      if (s.x > maxTX) maxTX = s.x;
+      if (s.z < minTZ) minTZ = s.z;
+      if (s.z > maxTZ) maxTZ = s.z;
+    }
+    const cell = 12.0;
+    const x0 = Math.floor(minTX - 180);
+    const z0 = Math.floor(minTZ - 180);
+    const countX = Math.ceil((Math.ceil(maxTX + 180) - x0) / cell);
+    const countZ = Math.ceil((Math.ceil(maxTZ + 180) - z0) / cell);
+
+    const xs: number[] = [];
+    const zs: number[] = [];
+    const skirtOffsets = [-3900, -2200, -1180, -600, -300, -150, -75, -36, -16];
+    for (const off of skirtOffsets) xs.push(x0 + off);
+    for (let ix = 0; ix <= countX; ix++) xs.push(x0 + ix * cell);
+    for (let k = skirtOffsets.length - 1; k >= 0; k--) xs.push(x0 + countX * cell - skirtOffsets[k]);
+
+    for (const off of skirtOffsets) zs.push(z0 + off);
+    for (let iz = 0; iz <= countZ; iz++) zs.push(z0 + iz * cell);
+    for (let k = skirtOffsets.length - 1; k >= 0; k--) zs.push(z0 + countZ * cell - skirtOffsets[k]);
+
+    const nxGrid = xs.length;
+    const nzGrid = zs.length;
+    const dPos = new Float32Array(nxGrid * nzGrid * 3);
+    const dUv = new Float32Array(nxGrid * nzGrid * 2);
+    const dIdx: number[] = [];
+
+    for (let iz = 0; iz < nzGrid; iz++) {
+      const z = zs[iz];
+      for (let ix = 0; ix < nxGrid; ix++) {
+        const x = xs[ix];
+        const vi = iz * nxGrid + ix;
+        dPos[vi * 3] = x;
+        dPos[vi * 3 + 1] = this.desertHeightAt(x, z);
+        dPos[vi * 3 + 2] = z;
+        dUv[vi * 2] = x / 44;
+        dUv[vi * 2 + 1] = z / 44;
+      }
+    }
+    for (let iz = 0; iz < nzGrid - 1; iz++) {
+      for (let ix = 0; ix < nxGrid - 1; ix++) {
+        const a = iz * nxGrid + ix;
+        const b = a + 1;
+        const c = a + nxGrid;
+        const d = c + 1;
+        dIdx.push(a, c, b, b, c, d);
+      }
+    }
+
+    const desertGeo = new THREE.BufferGeometry();
+    desertGeo.setAttribute('position', new THREE.BufferAttribute(dPos, 3));
+    desertGeo.setAttribute('uv', new THREE.BufferAttribute(dUv, 2));
+    desertGeo.setIndex(dIdx);
+    desertGeo.computeVertexNormals();
+
     const desertTex = sandTex.clone();
-    desertTex.repeat.set(180, 180);
     desertTex.needsUpdate = true;
     const desertFloor = new THREE.Mesh(
-      new THREE.PlaneGeometry(14000, 14000).rotateX(-Math.PI / 2),
+      desertGeo,
       new THREE.MeshStandardMaterial({
         map: desertTex,
-        color: 0xd9b382,
-        roughness: 0.92,
+        color: 0xe0bd8e,
+        roughness: 0.91,
         metalness: 0.02,
       }),
     );
-    desertFloor.position.y = -22;
     desertFloor.receiveShadow = true;
     this.group.add(desertFloor);
 
-    // 1. Continuous 9.4 km 3D Raceway Bed + Banked Corner Berms
+    // 1. Continuous 9.4 km Subdivided Flat-Bed Sand Raceway + Non-Folding Trackside Canyon / Berm Ribbon
     const n = this.samples.length;
-    const roadPos = new Float32Array((n + 1) * 4 * 3);
-    const roadUv = new Float32Array((n + 1) * 4 * 2);
+    const roadCols = 7;
+    const roadPos = new Float32Array((n + 1) * roadCols * 3);
+    const roadUv = new Float32Array((n + 1) * roadCols * 2);
     const roadIdx: number[] = [];
 
-    // 8-column flanking cliff + wide desert terrain skirt (slopes smoothly down to y = -22 m!)
-    const wallPos = new Float32Array((n + 1) * 8 * 3);
-    const wallCol = new Float32Array((n + 1) * 8 * 3);
-    const wallUv = new Float32Array((n + 1) * 8 * 2);
+    // 6-column flanking cliff + curb skirt strictly constrained inside local turn radius (never folds!)
+    const wallPos = new Float32Array((n + 1) * 6 * 3);
+    const wallCol = new Float32Array((n + 1) * 6 * 3);
+    const wallUv = new Float32Array((n + 1) * 6 * 2);
     const wallIdx: number[] = [];
 
     const stepLen = this.totalLen / n;
     const wallRnd = mulberry32(81234);
-    const cSand = new THREE.Color(0xe6ca9c);
+    const cSand = new THREE.Color(0xf2d6aa);
     const cCliff = new THREE.Color(0xc9a57a);
     const cTmp = new THREE.Color();
 
@@ -953,18 +1133,19 @@ export class TatooinePodraceMode {
       const smp = this.samples[i % n];
       const vCoord = (i * stepLen) / 22;
       const hw = smp.halfWidth;
-      // Subtle natural corner superelevation (outer edge banks up slightly in tight turns!)
-      const bankTilt = clamp(smp.curvature * 32, -0.11, 0.11);
 
       const offsets: [number, number, number][] = [
-        [-hw - 3.2, 1.25 - (-hw - 3.2) * bankTilt, 0.0],
-        [-hw, -(-hw) * bankTilt, 0.08],
-        [hw, -hw * bankTilt, 0.92],
-        [hw + 3.2, 1.25 - (hw + 3.2) * bankTilt, 1.0],
+        [-hw - 2.4, 0.55, 0.0],
+        [-hw, 0.0, 0.08],
+        [-hw * 0.5, 0.0, 0.29],
+        [0, 0.0, 0.5],
+        [hw * 0.5, 0.0, 0.71],
+        [hw, 0.0, 0.92],
+        [hw + 2.4, 0.55, 1.0],
       ];
-      for (let c = 0; c < 4; c++) {
+      for (let c = 0; c < roadCols; c++) {
         const [lat, dy, uCoord] = offsets[c];
-        const vi = i * 4 + c;
+        const vi = i * roadCols + c;
         roadPos[vi * 3] = smp.x + smp.nx * lat;
         roadPos[vi * 3 + 1] = smp.y + dy;
         roadPos[vi * 3 + 2] = smp.z + smp.nz * lat;
@@ -972,54 +1153,54 @@ export class TatooinePodraceMode {
         roadUv[vi * 2 + 1] = vCoord;
       }
 
-      // Rugged eroded sandstone cliff walls + outer desert dune skirt reaching y = -22
-      const wh = smp.canyonWallH;
-      const sl = smp.wallSlopeOut;
-      const jagL = (i < n ? (wallRnd() - 0.5) : 0) * Math.min(3.4, wh * 0.08);
-      const jagR = (i < n ? (wallRnd() - 0.5) : 0) * Math.min(3.4, wh * 0.08);
-      const skirtY = Math.min(smp.y - 4, -21.5) - smp.y;
+      // Narrow non-folding canyon walls & low desert berms dipping cleanly under desertFloor at outerLat
+      const wh = lerp(smp.canyonWallH, 1.4, smoothstep(0.25, 0.65, smp.inCave));
+      const safeTurnR = Math.abs(smp.curvature) > 1e-4 ? Math.max(26, 0.9 / Math.abs(smp.curvature)) : 200;
+      const innerLat = hw + 2.2;
+      const outerLat = Math.min(safeTurnR, hw + 26.5);
+      const crestBase = Math.min(outerLat - 7.5, hw + 2.4 + Math.min(6.2, smp.wallSlopeOut * 0.5));
+      const jagAmp = Math.min(1.8, wh * 0.045) * (1 - smp.inCave);
+      const jagL = (i < n ? (wallRnd() - 0.5) : 0) * jagAmp;
+      const jagR = (i < n ? (wallRnd() - 0.5) : 0) * jagAmp;
 
       const wallCross: [number, number, number][] = [
-        [-hw - 155, skirtY, 0.0],
-        [-hw - sl - 36, wh * 0.62, 0.35],
-        [-hw - sl + jagL, wh, 0.72],
-        [-hw - 2.9, 1.05 - (-hw - 2.9) * bankTilt, 1.0],
-        [hw + 2.9, 1.05 - (hw + 2.9) * bankTilt, 1.0],
-        [hw + sl + jagR, wh, 0.72],
-        [hw + sl + 36, wh * 0.62, 0.35],
-        [hw + 155, skirtY, 0.0],
+        [-outerLat, -15.5, 0.0],
+        [-crestBase + jagL, wh, 0.62],
+        [-innerLat, 0.48, 1.0],
+        [innerLat, 0.48, 1.0],
+        [crestBase + jagR, wh, 0.62],
+        [outerLat, -15.5, 0.0],
       ];
-      const cliffBlend = smoothstep(5, 32, wh);
-      for (let c = 0; c < 8; c++) {
+      const cliffBlend = smoothstep(7, 34, wh);
+      for (let c = 0; c < 6; c++) {
         const [lat, dy, uCoord] = wallCross[c];
-        const wi = i * 8 + c;
+        const wi = i * 6 + c;
         wallPos[wi * 3] = smp.x + smp.nx * lat;
         wallPos[wi * 3 + 1] = smp.y + dy;
         wallPos[wi * 3 + 2] = smp.z + smp.nz * lat;
-        wallUv[wi * 2] = uCoord * 2.4;
+        wallUv[wi * 2] = uCoord * (0.28 + cliffBlend * 1.95);
         wallUv[wi * 2 + 1] = vCoord * 0.42;
 
-        // Inner berm & low open-desert shoulders blend seamlessly with golden sand; tall canyon faces show buff rock
-        const isEdgeSand = c === 0 || c === 3 || c === 4 || c === 7;
-        cTmp.copy(cSand).lerp(cCliff, isEdgeSand ? cliffBlend * 0.45 : cliffBlend);
+        const isEdgeSand = c === 0 || c === 2 || c === 3 || c === 5;
+        cTmp.copy(cSand).lerp(cCliff, isEdgeSand ? cliffBlend * 0.35 : cliffBlend);
         wallCol[wi * 3] = cTmp.r;
         wallCol[wi * 3 + 1] = cTmp.g;
         wallCol[wi * 3 + 2] = cTmp.b;
       }
 
       if (i < n) {
-        const r0 = i * 4;
-        const r1 = (i + 1) * 4;
-        for (let c = 0; c < 3; c++) {
-          roadIdx.push(r0 + c, r1 + c, r0 + c + 1);
-          roadIdx.push(r0 + c + 1, r1 + c, r1 + c + 1);
+        const r0 = i * roadCols;
+        const r1 = (i + 1) * roadCols;
+        for (let c = 0; c < roadCols - 1; c++) {
+          roadIdx.push(r0 + c, r0 + c + 1, r1 + c);
+          roadIdx.push(r0 + c + 1, r1 + c + 1, r1 + c);
         }
 
-        const w0 = i * 8;
-        const w1 = (i + 1) * 8;
-        for (const c of [0, 1, 2, 4, 5, 6]) {
-          wallIdx.push(w0 + c, w1 + c, w0 + c + 1);
-          wallIdx.push(w0 + c + 1, w1 + c, w1 + c + 1);
+        const w0 = i * 6;
+        const w1 = (i + 1) * 6;
+        for (const c of [0, 1, 3, 4]) {
+          wallIdx.push(w0 + c, w0 + c + 1, w1 + c);
+          wallIdx.push(w0 + c + 1, w1 + c + 1, w1 + c);
         }
       }
     }
@@ -1105,8 +1286,8 @@ export class TatooinePodraceMode {
         const b0 = r * archPts;
         const b1 = (r + 1) * archPts;
         for (let a = 0; a < archPts - 1; a++) {
-          caveIdx.push(b0 + a, b1 + a, b0 + a + 1);
-          caveIdx.push(b0 + a + 1, b1 + a, b1 + a + 1);
+          caveIdx.push(b0 + a, b0 + a + 1, b1 + a);
+          caveIdx.push(b0 + a + 1, b1 + a + 1, b1 + a);
         }
       }
     }
@@ -1448,20 +1629,21 @@ export class TatooinePodraceMode {
       const idx = Math.floor(frac * SAMPLE_COUNT) % SAMPLE_COUNT;
       const smp = this.samples[idx];
       const side = i % 2 === 0 ? 1 : -1;
-      const dist = smp.halfWidth + (inSec2 ? 24 + this.rnd() * 88 : 42 + this.rnd() * 150);
+      const dist = smp.halfWidth + (inSec2 ? 32 + this.rnd() * 88 : 44 + this.rnd() * 150);
       const mx = smp.x + smp.nx * side * dist;
       const mz = smp.z + smp.nz * side * dist;
+      const gy = this.desertHeightAt(mx, mz);
       const h = 30 + this.rnd() * 42;
       const rScale = 0.75 + this.rnd() * 0.95;
 
       _m4.compose(
-        _v1.set(mx, smp.y + h * 0.34 - 4, mz),
+        _v1.set(mx, gy + h * 0.34 - 2.5, mz),
         _q1.setFromEuler(_e1.set(0, this.rnd() * 3.1, 0)),
         _v2.set(rScale, h * 0.68, rScale * 0.88),
       );
       hoodooBaseInst.setMatrixAt(i, _m4);
       _m4.compose(
-        _v1.set(mx, smp.y + h * 0.82 - 4, mz),
+        _v1.set(mx, gy + h * 0.82 - 2.5, mz),
         _q1.setFromEuler(_e1.set(0, this.rnd() * 3.1, 0)),
         _v2.set(rScale * 1.08, h * 0.38, rScale * 0.94),
       );
@@ -1482,9 +1664,10 @@ export class TatooinePodraceMode {
       const dist = smp.halfWidth + 115 + (i % 3) * 34;
       const ex = smp.x + smp.nx * side * dist;
       const ez = smp.z + smp.nz * dist * side;
+      const gy = this.desertHeightAt(ex, ez);
       const yaw = Math.atan2(smp.tx, smp.tz) + (this.rnd() - 0.5) * 0.4;
       _m4.compose(
-        _v1.set(ex, smp.y + 8, ez),
+        _v1.set(ex, gy + 7, ez),
         _q1.setFromEuler(_e1.set(0, yaw, 0)),
         _v2.set(28 + this.rnd() * 22, 16 + this.rnd() * 14, 42 + this.rnd() * 28),
       );
@@ -1500,11 +1683,13 @@ export class TatooinePodraceMode {
       const idx = Math.floor(homesteadFracs[h] * SAMPLE_COUNT) % SAMPLE_COUNT;
       const smp = this.samples[idx];
       const side = h % 2 === 0 ? -1 : 1;
-      const lat = side * (smp.halfWidth + 19);
+      const lat = side * (smp.halfWidth + 32);
       const yaw = Math.atan2(smp.tx, smp.tz) + (side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5);
+      const fx = smp.x + smp.nx * lat;
+      const fz = smp.z + smp.nz * lat;
 
       const farm = new THREE.Group();
-      farm.position.set(smp.x + smp.nx * lat, smp.y, smp.z + smp.nz * lat);
+      farm.position.set(fx, this.desertHeightAt(fx, fz) - 0.35, fz);
       farm.rotation.y = yaw;
 
       // Main cylindrical & domed Tatooine adobe dwelling + smaller secondary dome + vaporator spire
@@ -1804,8 +1989,10 @@ export class TatooinePodraceMode {
 
     const crawlerIdx = Math.floor(0.892 * SAMPLE_COUNT);
     const cs = this.samples[crawlerIdx];
+    const cx = cs.x + cs.nx * (cs.halfWidth + 34);
+    const cz = cs.z + cs.nz * (cs.halfWidth + 34);
     const crawler = new THREE.Group();
-    crawler.position.set(cs.x + cs.nx * (cs.halfWidth + 34), cs.y, cs.z + cs.nz * (cs.halfWidth + 34));
+    crawler.position.set(cx, this.desertHeightAt(cx, cz) - 0.4, cz);
     crawler.rotation.y = Math.atan2(cs.tx, cs.tz) + 0.35;
     const crawlerHull = new THREE.Mesh(new THREE.BoxGeometry(18, 20, 44), rustMat);
     crawlerHull.position.y = 12;
@@ -1962,27 +2149,27 @@ export class TatooinePodraceMode {
         depthWrite: false,
       });
 
-      // Realistic PBR mechanical cockpit pod (Sebulba/Mars Guo tri-pod Reference Image 5 layout!)
+      // Realistic PBR mechanical cockpit pod skimming low directly above the ground
       const podCenter = new THREE.Mesh(
         new THREE.CylinderGeometry(0.46, 0.52, 2.25, 18).rotateX(Math.PI / 2),
         priM,
       );
       podCenter.scale.set(1.08, 0.72, 1.0);
-      podCenter.position.set(0, 0.12, -2.45);
+      podCenter.position.set(0, -0.1, -2.45);
 
       const podNose = new THREE.Mesh(
         new THREE.CylinderGeometry(0.18, 0.44, 0.95, 16).rotateX(Math.PI / 2),
         secM,
       );
       podNose.scale.set(1.05, 0.7, 1.0);
-      podNose.position.set(0, 0.12, -0.92);
+      podNose.position.set(0, -0.1, -0.92);
 
       const pilotTorso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.38, 0.36), darkMechM);
-      pilotTorso.position.set(0, 0.46, -2.45);
+      pilotTorso.position.set(0, 0.24, -2.45);
       const pilotHelmet = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 10), steelM);
-      pilotHelmet.position.set(0, 0.74, -2.4);
+      pilotHelmet.position.set(0, 0.52, -2.4);
       const rollBar = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.032, 8, 14, Math.PI), steelM);
-      rollBar.position.set(0, 0.52, -2.75);
+      rollBar.position.set(0, 0.3, -2.75);
       chassis.add(podCenter, podNose, pilotTorso, pilotHelmet, rollBar);
 
       if (sp.triPodCockpit) {
@@ -1991,16 +2178,16 @@ export class TatooinePodraceMode {
             new THREE.CylinderGeometry(0.28, 0.25, 1.65, 16).rotateX(Math.PI / 2),
             priM,
           );
-          sidePod.position.set(s * 0.74, 0.1, -2.5);
+          sidePod.position.set(s * 0.74, -0.12, -2.5);
           const sideRim = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.03, 8, 14), steelM);
-          sideRim.position.set(s * 0.74, 0.1, -1.68);
+          sideRim.position.set(s * 0.74, -0.12, -1.68);
           const sideIntake = new THREE.Mesh(new THREE.CircleGeometry(0.24, 12), darkMechM);
-          sideIntake.position.set(s * 0.74, 0.1, -1.67);
+          sideIntake.position.set(s * 0.74, -0.12, -1.67);
           const strut = new THREE.Mesh(
             new THREE.CylinderGeometry(0.038, 0.038, 0.48, 8).rotateZ(Math.PI / 2),
             darkMechM,
           );
-          strut.position.set(s * 0.52, 0.12, -2.4);
+          strut.position.set(s * 0.52, -0.1, -2.4);
           chassis.add(sidePod, sideRim, sideIntake, strut);
         }
       }
@@ -2009,7 +2196,7 @@ export class TatooinePodraceMode {
 
       const buildNacelle = (side: 1 | -1) => {
         const nac = new THREE.Group();
-        nac.position.set(side * sp.nacelleSpan, 0.22, 3.8);
+        nac.position.set(side * sp.nacelleSpan, 0.06, 3.8);
 
         // Exposed dark mechanical inner turbine core + compressor rings + copper fuel pipes
         const core = new THREE.Mesh(
@@ -2141,7 +2328,7 @@ export class TatooinePodraceMode {
           new THREE.CylinderGeometry(0.028, 0.028, 4.5, 8).rotateX(Math.PI / 2),
           steelM,
         );
-        cable.position.set(side * sp.nacelleSpan * 0.54, 0.16, 0.42);
+        cable.position.set(side * sp.nacelleSpan * 0.54, -0.02, 0.42);
         cable.rotation.y = side * -0.22;
         chassis.add(cable);
 
@@ -2164,7 +2351,7 @@ export class TatooinePodraceMode {
           depthWrite: false,
         }),
       );
-      binderBeam.position.set(0, 0.22, 3.8 + sp.nacelleLen * 0.34);
+      binderBeam.position.set(0, 0.06, 3.8 + sp.nacelleLen * 0.34);
 
       const makeBinderArc = (color: number, opacity: number) => {
         const arr = new Float32Array(11 * 3);
@@ -2245,8 +2432,8 @@ export class TatooinePodraceMode {
     let bestIdx = -1;
     let bestDSq = Infinity;
 
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      for (let dz = -2; dz <= 2; dz++) {
         const key = (((gx + dx) + 4096) << 13) | (((gz + dz) + 4096) & 8191);
         const bucket = this.spatialGrid.get(key);
         if (!bucket) continue;
@@ -2321,16 +2508,13 @@ export class TatooinePodraceMode {
     }
 
     const signedLat = dx * cur.nx + dz * cur.nz;
-    const bankTilt = clamp(cur.curvature * 32, -0.11, 0.11);
-    const bankedH = baseH - signedLat * bankTilt;
-
     const lat = Math.abs(signedLat);
-    if (lat <= cur.halfWidth) return bankedH;
+    if (lat <= cur.halfWidth) return baseH;
     const over = lat - cur.halfWidth;
-    if (over <= 3.2) {
-      return bankedH + (over / 3.2) * 1.25;
+    if (over <= 2.4) {
+      return baseH + (over / 2.4) * 0.55;
     }
-    return bankedH + 1.25 + Math.min(26, (over - 3.2) * 1.6);
+    return baseH + 0.55 + Math.min(26, (over - 2.4) * 1.6);
   }
 
   // ==========================================================================
@@ -2679,8 +2863,7 @@ export class TatooinePodraceMode {
     const smp = this.sampleAtS(r.s);
     const wx = smp.x + smp.nx * r.laneOffset;
     const wz = smp.z + smp.nz * r.laneOffset;
-    const bankTilt = clamp(smp.curvature * 32, -0.11, 0.11);
-    const wy = smp.y - r.laneOffset * bankTilt + 1.28 + Math.sin(this.game.time * 4.2 + r.s * 0.05) * 0.07;
+    const wy = smp.y + 0.62 + Math.sin(this.game.time * 4.2 + r.s * 0.05) * 0.018;
     r.pos.set(wx, wy, wz);
     r.yaw = Math.atan2(smp.tx, smp.tz);
 
@@ -2688,7 +2871,7 @@ export class TatooinePodraceMode {
     r.group.rotation.set(0, r.yaw, 0);
     if (r.destroyed) return;
 
-    const rollLift = Math.abs(Math.sin(r.roll)) * 1.15;
+    const rollLift = Math.max(0, Math.abs(Math.sin(r.roll)) * 1.55 - 0.03);
     r.chassis.position.set(0, rollLift, 0);
     r.chassis.rotation.set(r.pitch, 0, r.roll);
 
