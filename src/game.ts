@@ -31,6 +31,16 @@ export type TeleportZone = 'skatepark' | 'circuit' | 'skyport' | 'temple' | 'spa
 export type GraphicsMode = 'auto' | 'performance' | 'quality';
 export type ShipCamMode = 'standard' | 'close' | 'cockpit';
 
+export interface UiNavInput {
+  dx: number;
+  dy: number;
+  confirm: boolean;
+  cancel: boolean;
+  start: boolean;
+  prevTab: boolean;
+  nextTab: boolean;
+}
+
 const FIXED = 1 / 120;
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _v = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
@@ -87,16 +97,19 @@ export class Game {
   started = false;
   paused = false;
   onPauseChange?: (paused: boolean) => void;
-  onPauseNav?: (dir: number, confirm: boolean, cancel: boolean) => void;
+  onUiNav?: (nav: UiNavInput) => void;
+  isUiModalOpen?: () => boolean;
   onStartRequest?: () => void;
   onMissionComplete?: () => void;
   onPodraceFinish?: (status: PodraceStatus) => void;
   onAssaultEnd?: (status: AssaultStatus) => void;
   onAssaultRespawnReady?: (status: AssaultStatus) => void;
-  onAssaultRespawnNav?: (dir: number, confirm: boolean) => void;
   private islandObjects: THREE.Object3D[] = [];
   private hitStopT = 0;
-  private menuNavCD = 0;
+  private navHoldX = 0;
+  private navHoldY = 0;
+  private navTimerX = 0;
+  private navTimerY = 0;
   private last = performance.now();
   private lastArea = '';
   private sunOffset = new THREE.Vector3();
@@ -968,43 +981,107 @@ export class Game {
     requestAnimationFrame(loop);
   }
 
+  private pollUiNav(dt: number): UiNavInput {
+    const inp = this.input;
+    const stickX = inp.pad.rawLx;
+    const stickY = inp.pad.rawLy;
+    const domX = Math.abs(stickX) >= Math.abs(stickY) * 0.92;
+    const domY = Math.abs(stickY) > Math.abs(stickX) * 0.92;
+
+    const wantX =
+      inp.padDown(PAD.RIGHT) || inp.down('ArrowRight') || inp.down('KeyD') ? 1 :
+      inp.padDown(PAD.LEFT) || inp.down('ArrowLeft') || inp.down('KeyA') ? -1 :
+      domX && stickX > 0.50 ? 1 :
+      domX && stickX < -0.50 ? -1 : 0;
+
+    const wantY =
+      inp.padDown(PAD.DOWN) || inp.down('ArrowDown') || inp.down('KeyS') ? 1 :
+      inp.padDown(PAD.UP) || inp.down('ArrowUp') || inp.down('KeyW') ? -1 :
+      domY && stickY > 0.50 ? 1 :
+      domY && stickY < -0.50 ? -1 : 0;
+
+    let dx = 0;
+    if (wantX === 0) {
+      if (Math.abs(stickX) < 0.34 && !inp.padDown(PAD.LEFT) && !inp.padDown(PAD.RIGHT) && !inp.down('ArrowLeft') && !inp.down('ArrowRight') && !inp.down('KeyA') && !inp.down('KeyD')) {
+        this.navHoldX = 0;
+        this.navTimerX = 0;
+      }
+    } else if (wantX !== this.navHoldX) {
+      this.navHoldX = wantX;
+      this.navTimerX = 0.28;
+      dx = wantX;
+    } else {
+      this.navTimerX -= dt;
+      if (this.navTimerX <= 0) {
+        this.navTimerX = 0.13;
+        dx = wantX;
+      }
+    }
+
+    let dy = 0;
+    if (wantY === 0) {
+      if (Math.abs(stickY) < 0.34 && !inp.padDown(PAD.UP) && !inp.padDown(PAD.DOWN) && !inp.down('ArrowUp') && !inp.down('ArrowDown') && !inp.down('KeyW') && !inp.down('KeyS')) {
+        this.navHoldY = 0;
+        this.navTimerY = 0;
+      }
+    } else if (wantY !== this.navHoldY) {
+      this.navHoldY = wantY;
+      this.navTimerY = 0.28;
+      dy = wantY;
+    } else {
+      this.navTimerY -= dt;
+      if (this.navTimerY <= 0) {
+        this.navTimerY = 0.13;
+        dy = wantY;
+      }
+    }
+
+    return {
+      dx,
+      dy,
+      confirm: inp.pressed('Enter') || inp.pressed('Space') || inp.padPressed(PAD.A),
+      cancel: inp.pressed('Escape') || inp.padPressed(PAD.B),
+      start: inp.padPressed(PAD.START),
+      prevTab: inp.pressed('KeyQ') || inp.padPressed(PAD.LB),
+      nextTab: inp.pressed('KeyE') || inp.padPressed(PAD.RB),
+    };
+  }
+
   private frame(dt: number) {
     const inp = this.input;
     inp.beginFrame();
-    this.menuNavCD = Math.max(0, this.menuNavCD - dt);
 
-    if (!this.started || this.paused) {
-      // Navigate the centered-left Main / Pause & Debug Menu via Gamepad or Keyboard!
-      let dir = 0;
-      if (inp.pressed('ArrowDown') || inp.pressed('ArrowRight') || inp.pressed('KeyS') || inp.pressed('KeyD') || inp.padPressed(PAD.DOWN) || inp.padPressed(PAD.RIGHT)) dir = 1;
-      else if (inp.pressed('ArrowUp') || inp.pressed('ArrowLeft') || inp.pressed('KeyW') || inp.pressed('KeyA') || inp.padPressed(PAD.UP) || inp.padPressed(PAD.LEFT)) dir = -1;
-      else if (this.menuNavCD <= 0 && (Math.abs(inp.pad.ly) > 0.55 || Math.abs(inp.pad.lx) > 0.55)) {
-        const axis = Math.abs(inp.pad.lx) >= Math.abs(inp.pad.ly) ? inp.pad.lx : inp.pad.ly;
-        dir = axis > 0 ? 1 : -1;
-        this.menuNavCD = 0.22;
-      }
-      const confirm = inp.pressed('Enter') || inp.pressed('Space') || inp.padPressed(PAD.A);
-      const cancel = inp.pressed('Escape') || inp.padPressed(PAD.START) || inp.padPressed(PAD.B);
-      if (dir !== 0 || confirm || cancel) {
+    const modalOpen = !!this.isUiModalOpen?.();
+    const inRespawnPicker = !!(this.assault?.active && this.assault.awaitingShipSelect);
+    const wasUiOverlay = !this.started || this.paused || modalOpen || inRespawnPicker;
+    const wasHelpOpen = !wasUiOverlay && this.hud.showHelp;
+    const wasMapOpen = !wasUiOverlay && !wasHelpOpen && this.hud.showBig;
+
+    if (wasUiOverlay) {
+      const nav = this.pollUiNav(dt);
+      if (nav.dx !== 0 || nav.dy !== 0 || nav.confirm || nav.cancel || nav.start || nav.prevTab || nav.nextTab) {
         this.audio.unlockMusic();
-        this.onPauseNav?.(dir, confirm, cancel);
+        this.onUiNav?.(nav);
       }
-    } else if (this.assault?.active && this.assault.awaitingShipSelect) {
-      // Navigate the Starfighter Respawn Ship Picker via Gamepad or Keyboard while the live battle continues!
-      if (inp.padPressed(PAD.START) || (inp.pressed('Escape') && !inp.locked)) {
-        this.setPaused(true);
-      } else {
-        let dir = 0;
-        if (inp.pressed('ArrowRight') || inp.pressed('ArrowDown') || inp.pressed('KeyD') || inp.pressed('KeyS') || inp.padPressed(PAD.RIGHT) || inp.padPressed(PAD.DOWN)) dir = 1;
-        else if (inp.pressed('ArrowLeft') || inp.pressed('ArrowUp') || inp.pressed('KeyA') || inp.pressed('KeyW') || inp.padPressed(PAD.LEFT) || inp.padPressed(PAD.UP)) dir = -1;
-        else if (this.menuNavCD <= 0 && (Math.abs(inp.pad.lx) > 0.55 || Math.abs(inp.pad.ly) > 0.55)) {
-          dir = (Math.abs(inp.pad.lx) >= Math.abs(inp.pad.ly) ? inp.pad.lx : inp.pad.ly) > 0 ? 1 : -1;
-          this.menuNavCD = 0.22;
-        }
-        const confirm = inp.pressed('Enter') || inp.pressed('Space') || inp.padPressed(PAD.A);
-        if (dir !== 0 || confirm) this.onAssaultRespawnNav?.(dir, confirm);
+    } else if (wasHelpOpen) {
+      this.navHoldX = this.navHoldY = 0;
+      if (
+        inp.pressed('KeyH') ||
+        inp.pressed('Escape') ||
+        inp.pressed('Enter') ||
+        inp.pressed('Space') ||
+        inp.padPressed(PAD.B) ||
+        inp.padPressed(PAD.A) ||
+        inp.padPressed(PAD.BACK) ||
+        inp.padPressed(PAD.START)
+      ) {
+        this.hud.toggleHelp(false);
       }
+    } else if (wasMapOpen) {
+      this.navHoldX = this.navHoldY = 0;
+      this.hud.updateBigMapInput(dt);
     } else {
+      this.navHoldX = this.navHoldY = 0;
       if (inp.padPressed(PAD.START) || (inp.pressed('Escape') && !inp.locked)) {
         this.setPaused(true);
       }
@@ -1018,16 +1095,18 @@ export class Game {
       if (inp.pressed('F7')) this.spawnNear('ywing');
       if (inp.pressed('F8')) this.spawnNear('tie_bomber');
       if (inp.pressed('F9')) this.spawnNear('arc170');
-    }
 
-    if (!inp.isMobile && this.started && !this.paused && (inp.pressed('KeyJ') || inp.pressed('F10') || inp.padPressed(PAD.L3))) {
-      this.hud.toggleUiHidden();
-    }
-    if (inp.pressed('KeyH')) this.hud.toggleHelp();
-    if (!this.order66?.active && !this.assault?.active && !this.nonnah?.active && !this.podrace?.active && (inp.pressed('KeyM') || inp.padPressed(PAD.BACK))) this.hud.toggleMap();
-    if (inp.pressed('KeyN')) {
-      this.audio.setMuted(!this.audio.muted);
-      this.hud.toast(this.audio.muted ? 'Audio muted (N)' : 'Audio unmuted (N)');
+      if (!inp.isMobile && (inp.pressed('KeyJ') || inp.pressed('F10') || inp.padPressed(PAD.L3))) {
+        this.hud.toggleUiHidden();
+      }
+      if (inp.pressed('KeyH')) this.hud.toggleHelp();
+      if (!this.order66?.active && !this.assault?.active && !this.nonnah?.active && !this.podrace?.active && (inp.pressed('KeyM') || inp.padPressed(PAD.BACK))) {
+        this.hud.toggleMap();
+      }
+      if (inp.pressed('KeyN')) {
+        this.audio.setMuted(!this.audio.muted);
+        this.hud.toast(this.audio.muted ? 'Audio muted (N)' : 'Audio unmuted (N)');
+      }
     }
 
     const wantMusic = !this.started || this.paused
@@ -1046,7 +1125,9 @@ export class Game {
       return;
     }
 
-    const running = this.isRunning;
+    // Keep live background battle running during Respawn Ship Picker; freeze player controls during modals/help/map
+    const blockGameplayUpdate = (wasUiOverlay && !inRespawnPicker) || wasHelpOpen || wasMapOpen;
+    const running = this.isRunning && !blockGameplayUpdate;
     if (running) {
       if (this.hitStopT > 0) {
         this.hitStopT = Math.max(0, this.hitStopT - dt);

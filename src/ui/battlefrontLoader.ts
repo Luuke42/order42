@@ -1,5 +1,6 @@
 import type { Audio } from '../core/audio';
 import { assetUrl } from '../core/assetUrl';
+import { getBestGamepad, PAD, readGamepadState } from '../core/input';
 
 export type BattlefrontDestId =
   | 'coruscant'
@@ -268,6 +269,10 @@ export class BattlefrontLoader {
     ctx.drawImage(img, (W - dw) * 0.5, (H - dh) * 0.5, dw, dh);
   }
 
+  isActive(): boolean {
+    return this.active;
+  }
+
   /**
    * Play the 3-stage Galaxy -> Planet -> Location zoom while running `onReadyMidway`
    * behind the opaque overlay so the level is initialized before the zoom completes.
@@ -335,12 +340,25 @@ export class BattlefrontLoader {
         }
         cancelAudio = audio.battlefrontLoadSeq();
         prevMs = performance.now();
+        let padReleasedSinceStart = false;
         const tick = () => {
           if (finished) return;
           const now = performance.now();
           const dt = Math.min(0.05, Math.max(0, (now - prevMs) / 1000));
           prevMs = now;
           elapsed += dt;
+          const gp = getBestGamepad();
+          if (gp) {
+            const st = readGamepadState(gp);
+            const skipPressed = !!(st.buttons[PAD.A] || st.buttons[PAD.B] || st.buttons[PAD.START]);
+            if (!skipPressed) {
+              padReleasedSinceStart = true;
+            } else if (padReleasedSinceStart && elapsed >= 0.5) {
+              cancelAudio();
+              finish();
+              return;
+            }
+          }
           this.drawFrame(spec, elapsed, TOTAL_S);
           if (elapsed >= TOTAL_S) {
             finish();

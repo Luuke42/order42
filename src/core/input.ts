@@ -18,6 +18,102 @@ export const PAD = {
   RIGHT: 15,
 } as const;
 
+export interface StandardizedPadState {
+  id: string;
+  lx: number;
+  ly: number;
+  rx: number;
+  ry: number;
+  lt: number;
+  rt: number;
+  buttons: boolean[];
+}
+
+export function getBestGamepad(): Gamepad | null {
+  if (!navigator.getGamepads) return null;
+  const pads = navigator.getGamepads();
+  if (!pads) return null;
+  const list = Array.from(pads).filter((p): p is Gamepad => !!p && p.connected);
+  return list.find((p) => p.mapping === 'standard') ?? list[0] ?? null;
+}
+
+/**
+ * Normalizes both W3C 'standard' gamepads (Xbox / XInput / standard-mapped DualShock/DualSense)
+ * and raw DirectInput controllers (including Sony DualShock 4 / DualSense over Bluetooth/USB
+ * with POV-hat D-pad on axes[9]) into the canonical W3C PAD layout.
+ */
+export function readGamepadState(gp: Gamepad): StandardizedPadState {
+  const btn = (i: number): boolean => !!(gp.buttons[i]?.pressed || (gp.buttons[i]?.value ?? 0) > 0.5);
+
+  if (gp.mapping === 'standard') {
+    const buttons: boolean[] = [];
+    const len = Math.max(16, gp.buttons.length);
+    for (let i = 0; i < len; i++) buttons[i] = btn(i);
+    return {
+      id: gp.id,
+      lx: gp.axes[0] ?? 0,
+      ly: gp.axes[1] ?? 0,
+      rx: gp.axes[2] ?? 0,
+      ry: gp.axes[3] ?? 0,
+      lt: gp.buttons[6]?.value ?? (buttons[6] ? 1 : 0),
+      rt: gp.buttons[7]?.value ?? (buttons[7] ? 1 : 0),
+      buttons,
+    };
+  }
+
+  // Non-standard / DirectInput fallback (e.g. raw DualShock / DualSense or generic DirectInput pad)
+  const isSonyRaw = /(054c|wireless controller|dualshock|dualsense|ps4|ps5)/i.test(gp.id);
+  const buttons = new Array<boolean>(16).fill(false);
+
+  if (isSonyRaw) {
+    buttons[PAD.A] = btn(1);     // Cross
+    buttons[PAD.B] = btn(2);     // Circle
+    buttons[PAD.X] = btn(0);     // Square
+    buttons[PAD.Y] = btn(3);     // Triangle
+    buttons[PAD.LB] = btn(4);
+    buttons[PAD.RB] = btn(5);
+    buttons[PAD.LT] = btn(6);
+    buttons[PAD.RT] = btn(7);
+    buttons[PAD.BACK] = btn(8);
+    buttons[PAD.START] = btn(9);
+    buttons[PAD.L3] = btn(10);
+    buttons[PAD.R3] = btn(11);
+  } else {
+    for (let i = 0; i < Math.min(16, gp.buttons.length); i++) buttons[i] = btn(i);
+  }
+
+  // Standard D-pad buttons if present, plus DirectInput 8-way POV Hat on axes[9]
+  let up = btn(12);
+  let down = btn(13);
+  let left = btn(14);
+  let right = btn(15);
+  const hatVal = gp.axes[9];
+  if (hatVal !== undefined && Math.abs(hatVal) > 0.05 && hatVal >= -1.05 && hatVal <= 1.05) {
+    const hat = Math.round((hatVal + 1) * 3.5);
+    up = up || hat === 7 || hat === 0 || hat === 1;
+    right = right || hat === 1 || hat === 2 || hat === 3;
+    down = down || hat === 3 || hat === 4 || hat === 5;
+    left = left || hat === 5 || hat === 6 || hat === 7;
+  }
+  buttons[PAD.UP] = up;
+  buttons[PAD.DOWN] = down;
+  buttons[PAD.LEFT] = left;
+  buttons[PAD.RIGHT] = right;
+
+  const lx = gp.axes[0] ?? 0;
+  const ly = gp.axes[1] ?? 0;
+  const rx = gp.axes[2] ?? 0;
+  const ry = isSonyRaw && gp.axes.length >= 6 ? (gp.axes[5] ?? 0) : (gp.axes[3] ?? 0);
+  const lt = isSonyRaw && gp.axes.length >= 6 && gp.buttons[6]?.value === (gp.buttons[6]?.pressed ? 1 : 0)
+    ? Math.max(buttons[PAD.LT] ? 1 : 0, ((gp.axes[3] ?? -1) + 1) * 0.5)
+    : (gp.buttons[6]?.value ?? (buttons[PAD.LT] ? 1 : 0));
+  const rt = isSonyRaw && gp.axes.length >= 6 && gp.buttons[7]?.value === (gp.buttons[7]?.pressed ? 1 : 0)
+    ? Math.max(buttons[PAD.RT] ? 1 : 0, ((gp.axes[4] ?? -1) + 1) * 0.5)
+    : (gp.buttons[7]?.value ?? (buttons[PAD.RT] ? 1 : 0));
+
+  return { id: gp.id, lx, ly, rx, ry, lt, rt, buttons };
+}
+
 function radialDeadzone(x: number, y: number, dz = 0.11): [number, number] {
   const m = Math.hypot(x, y);
   if (m <= dz) return [0, 0];
@@ -261,12 +357,7 @@ export class Input {
 
   /** Poll gamepad once per frame, before game logic. */
   beginFrame() {
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    let gp: Gamepad | null = null;
-    if (pads) {
-      const list = Array.from(pads).filter((p): p is Gamepad => !!p && p.connected);
-      gp = list.find((p) => p.mapping === 'standard') ?? list[0] ?? null;
-    }
+    const gp = getBestGamepad();
     this.activeGamepad = gp;
     const p = this.pad;
     p.prev = p.buttons.slice();
@@ -283,18 +374,19 @@ export class Input {
       p.buttons = [];
       return;
     }
+    const st = readGamepadState(gp);
     p.connected = true;
-    p.name = gp.id;
-    p.rawLx = gp.axes[0] ?? 0;
-    p.rawLy = gp.axes[1] ?? 0;
-    p.rawRx = gp.axes[2] ?? 0;
-    p.rawRy = gp.axes[3] ?? 0;
+    p.name = st.id;
+    p.rawLx = st.lx;
+    p.rawLy = st.ly;
+    p.rawRx = st.rx;
+    p.rawRy = st.ry;
     const [lx, ly] = radialDeadzone(p.rawLx, p.rawLy, 0.11);
     const [rx, ry] = radialDeadzone(p.rawRx, p.rawRy, 0.11);
     p.lx = lx; p.ly = ly; p.rx = rx; p.ry = ry;
-    p.buttons = gp.buttons.map((b) => b.pressed || b.value > 0.5);
-    p.lt = gp.buttons[6]?.value ?? 0;
-    p.rt = gp.buttons[7]?.value ?? 0;
+    p.buttons = st.buttons;
+    p.lt = st.lt;
+    p.rt = st.rt;
     if (Math.hypot(lx, ly) > 0.15 || Math.hypot(rx, ry) > 0.15 || p.lt > 0.2 || p.rt > 0.2 || p.buttons.some(Boolean)) {
       this.usingGamepad = true;
     }

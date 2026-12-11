@@ -253,8 +253,9 @@
         text-transform: uppercase; white-space: nowrap;
       }
       .menuBtn:hover, .menuBtn.sel {
-        background: rgba(10, 20, 36, 0.58);
+        background: rgba(20, 52, 90, 0.62);
         border-left-color: #88e0ff;
+        box-shadow: inset 0 0 0 1px rgba(136, 224, 255, 0.22);
         color: #ffffff;
         padding-left: 18px;
       }
@@ -346,7 +347,7 @@
       }
       .saCard.active, .saCard.sel {
         border-color: #88e0ff;
-        box-shadow: 0 0 0 1px #88e0ff, 0 10px 26px rgba(36, 150, 220, 0.34);
+        box-shadow: 0 0 0 2px #88e0ff, 0 10px 26px rgba(36, 150, 220, 0.42);
         color: #ffffff;
       }
       .saCard[data-faction="alliance"] {
@@ -401,12 +402,22 @@
         text-transform: uppercase; cursor: pointer;
         transition: background .12s, border-color .12s;
       }
-      .actionBtn:hover { background: rgba(255, 255, 255, 0.14); border-color: #ffffff; }
+      .actionBtn:hover, .actionBtn.sel {
+        background: rgba(110, 212, 255, 0.22);
+        border-color: #88e0ff;
+        color: #ffffff;
+        box-shadow: 0 0 0 1px #88e0ff, 0 0 16px rgba(104, 220, 255, 0.28);
+      }
       .actionBtn.solid {
         flex: 1;
         background: #ffffff; color: #050a14; border-color: #ffffff; font-weight: 700;
       }
-      .actionBtn.solid:hover { background: #d8f2ff; border-color: #d8f2ff; }
+      .actionBtn.solid:hover, .actionBtn.solid.sel {
+        background: #8ce6ff;
+        border-color: #ffffff;
+        color: #040912;
+        box-shadow: 0 0 0 2px #ffffff, 0 0 20px rgba(120, 226, 255, 0.45);
+      }
 
       #padStatus {
         margin-top: 22px;

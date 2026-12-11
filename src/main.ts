@@ -1,4 +1,5 @@
-import { Game, GraphicsMode, ShipCamMode, SpawnKind, TeleportZone } from './game';
+import { Game, GraphicsMode, ShipCamMode, SpawnKind, TeleportZone, UiNavInput } from './game';
+import { getBestGamepad, PAD, readGamepadState } from './core/input';
 import { Audio } from './core/audio';
 import { assetUrl } from './core/assetUrl';
 import { loadAvatarAssets } from './entities/avatar';
@@ -88,6 +89,8 @@ const mcReturnBtn = document.getElementById('mcReturnBtn') as HTMLButtonElement;
 const padNote = document.getElementById('padStatus')!;
 
 const allMenuBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('#menuOverlay .menuBtn'));
+const allBackBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('#menuOverlay [data-back="1"]'));
+allBackBtns.forEach((b) => { b.dataset.act = 'back'; });
 const sandboxOnlyEls = Array.from(document.querySelectorAll<HTMLElement>('#menuOverlay [data-sandbox-only="1"]'));
 
 function setProgress(pct: number, label: string) {
@@ -115,10 +118,85 @@ function hideLoadingScreen() {
   loadingScreen.style.display = 'none';
 }
 
+let uiUsingGamepad = false;
+
+function getActiveGamepad(): Gamepad | null {
+  return getBestGamepad();
+}
+
+function isControllerActive(): boolean {
+  return !!(uiUsingGamepad || game?.input.usingGamepad || getActiveGamepad());
+}
+
+/**
+ * Spatial 2D grid navigation across any 1-col, 2-col, 3-col, or horizontal button group.
+ * Groups items into visual rows from rendered bounding boxes so Up/Down moves vertically
+ * within the same visual column and Left/Right steps cleanly across cards.
+ */
+function navigate2DGrid(items: HTMLElement[], curIdx: number, dx: number, dy: number): number {
+  if (items.length <= 1) return 0;
+  const idx = Math.max(0, Math.min(items.length - 1, curIdx));
+  const rects = items.map((el) => el.getBoundingClientRect());
+  const hasLayout = rects[0].width > 0 && rects[0].height > 0;
+
+  const rows: number[][] = [];
+  if (hasLayout) {
+    let rowTop = -1e9;
+    for (let i = 0; i < items.length; i++) {
+      if (rows.length === 0 || Math.abs(rects[i].top - rowTop) > 20) {
+        rows.push([i]);
+        rowTop = rects[i].top;
+      } else {
+        rows[rows.length - 1].push(i);
+      }
+    }
+  } else {
+    for (let i = 0; i < items.length; i++) rows.push([i]);
+  }
+
+  let rIdx = 0;
+  let cIdx = 0;
+  for (let r = 0; r < rows.length; r++) {
+    const c = rows[r].indexOf(idx);
+    if (c >= 0) {
+      rIdx = r;
+      cIdx = c;
+      break;
+    }
+  }
+
+  if (dy !== 0) {
+    if (rows.length === 1) {
+      return (idx + dy + items.length) % items.length;
+    }
+    const nextR = (rIdx + dy + rows.length) % rows.length;
+    const targetRow = rows[nextR];
+    if (hasLayout) {
+      const curCx = rects[idx].left + rects[idx].width * 0.5;
+      let best = targetRow[0];
+      let bestDist = Infinity;
+      for (const cand of targetRow) {
+        const d = Math.abs(rects[cand].left + rects[cand].width * 0.5 - curCx);
+        if (d < bestDist) {
+          bestDist = d;
+          best = cand;
+        }
+      }
+      return best;
+    }
+    return targetRow[Math.min(cIdx, targetRow.length - 1)];
+  }
+
+  if (dx !== 0) {
+    return (idx + dx + items.length) % items.length;
+  }
+  return idx;
+}
+
 function updatePadStatus() {
-  const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
-  if (pads.length) {
-    padNote.textContent = `Controller connected: ${pads[0]!.id.slice(0, 34)}`;
+  const gp = getActiveGamepad();
+  if (gp) {
+    padNote.textContent = 'Gamepad active: D-Pad / Stick navigate | A select | B back';
     padNote.style.color = '#9be8ff';
     padNote.style.display = '';
   } else {
@@ -126,8 +204,22 @@ function updatePadStatus() {
     padNote.style.display = 'none';
   }
 }
-window.addEventListener('gamepadconnected', updatePadStatus);
-window.addEventListener('gamepaddisconnected', updatePadStatus);
+window.addEventListener('gamepadconnected', () => {
+  uiUsingGamepad = true;
+  updatePadStatus();
+  syncGamepadChrome();
+});
+window.addEventListener('gamepaddisconnected', () => {
+  if (!getActiveGamepad()) uiUsingGamepad = false;
+  updatePadStatus();
+  syncGamepadChrome();
+});
+window.addEventListener('pointerdown', () => {
+  if (uiUsingGamepad) {
+    uiUsingGamepad = false;
+    syncGamepadChrome();
+  }
+}, { passive: true });
 updatePadStatus();
 
 // Lightweight shared Audio & BattlefrontLoader created up-front (NO 3D scene loaded until a mission is chosen!)
@@ -291,14 +383,26 @@ const syncAssaultWizardChrome = () => {
     p.classList.toggle('active', Number(p.dataset.pane) === assaultStep);
   });
 
-  if (assaultStep === 0) saCrumb.textContent = 'STEP 1 OF 4 / SELECT ERA';
-  else if (assaultStep === 1) saCrumb.textContent = `${eraMeta.name} / SELECT PLANET`;
-  else if (assaultStep === 2) saCrumb.textContent = `${eraMeta.name} / ${mapMeta.name} / SELECT FACTION`;
-  else saCrumb.textContent = `${eraMeta.name} / ${mapMeta.name} / ${facName}${shipMeta ? ` / ${shipMeta.name}` : ''}`;
+  const padHints = isControllerActive();
+  const tabHint = padHints ? '  [L1 / R1 STEP]' : '';
+  if (assaultStep === 0) saCrumb.textContent = `STEP 1 OF 4 / SELECT ERA${tabHint}`;
+  else if (assaultStep === 1) saCrumb.textContent = `${eraMeta.name} / SELECT PLANET${tabHint}`;
+  else if (assaultStep === 2) saCrumb.textContent = `${eraMeta.name} / ${mapMeta.name} / SELECT FACTION${tabHint}`;
+  else saCrumb.textContent = `${eraMeta.name} / ${mapMeta.name} / ${facName}${shipMeta ? ` / ${shipMeta.name}` : ''}${tabHint}`;
 
-  saLaunchBtn.textContent = assaultStep < 3 ? 'Next' : 'Launch';
+  saBackBtn.textContent = padHints ? 'Back [B]' : 'Back';
+  saLaunchBtn.textContent = assaultStep < 3
+    ? (padHints ? 'Next [A]' : 'Next')
+    : (padHints ? 'Launch [A]' : 'Launch');
   updateAssaultPreview();
 };
+
+function syncGamepadChrome() {
+  const padHints = isControllerActive();
+  allBackBtns.forEach((b) => { b.textContent = padHints ? 'Back [B]' : 'Back'; });
+  rspDeployBtn.textContent = padHints ? 'Deploy [A]' : 'Deploy';
+  if (currentView === 'assault') syncAssaultWizardChrome();
+}
 
 const renderAssaultEras = () => {
   saEraCards.innerHTML = ASSAULT_ERAS.map((e) => {
@@ -471,7 +575,8 @@ const activeContainer = (): HTMLElement =>
 
 const visibleMenuBtns = () => {
   const box = activeContainer();
-  const base = Array.from(box.querySelectorAll<HTMLButtonElement>('.menuBtn')).filter((b) => b.style.display !== 'none');
+  const base = Array.from(box.querySelectorAll<HTMLButtonElement>('.menuBtn, .actionBtn[data-back="1"]'))
+    .filter((b) => b.style.display !== 'none');
   const updBannerEl = document.getElementById('updateBanner');
   const updBtnEl = document.getElementById('updateInstallBtn') as HTMLButtonElement | null;
   if (
@@ -492,6 +597,7 @@ const selectMenu = (idx: number) => {
   if (!vis.length) return;
   menuIdx = ((idx % vis.length) + vis.length) % vis.length;
   allMenuBtns.forEach((b) => b.classList.remove('sel'));
+  allBackBtns.forEach((b) => b.classList.remove('sel'));
   document.getElementById('updateInstallBtn')?.classList.remove('sel');
   const cur = vis[menuIdx];
   cur?.classList.add('sel');
@@ -501,7 +607,14 @@ const selectMenu = (idx: number) => {
   }
 };
 
+const scrollActiveAssaultCardIntoView = () => {
+  const pane = assaultSetup.querySelector<HTMLElement>(`.saStepPane[data-pane="${assaultStep}"]`);
+  const activeCard = pane?.querySelector<HTMLElement>('.saCard.active');
+  activeCard?.scrollIntoView({ block: 'nearest' });
+};
+
 const setView = (v: MenuView) => {
+  const prevView = currentView;
   currentView = v;
   hoverPreview = null;
   menuBody.style.display = v === 'main' ? 'block' : 'none';
@@ -509,13 +622,21 @@ const setView = (v: MenuView) => {
   optionsView.style.display = v === 'options' ? 'block' : 'none';
   debugView.style.display = v === 'debug' ? 'block' : 'none';
   menuOverlay.classList.add('galaxyBg');
+  syncGamepadChrome();
   if (v === 'assault') {
     setAssaultStep(0);
+    scrollActiveAssaultCardIntoView();
   } else {
     updateAssaultPreview();
     if (v !== 'main') galaxyFx.setFocus('none', false);
   }
-  selectMenu(0);
+  let targetIdx = 0;
+  if (v === 'main' && prevView !== 'main') {
+    const returnAct = prevView === 'assault' ? 'view:assault' : prevView === 'options' ? 'view:options' : 'view:debug';
+    const found = visibleMenuBtns().findIndex((b) => b.dataset.act === returnAct);
+    if (found >= 0) targetIdx = found;
+  }
+  selectMenu(targetIdx);
   galaxyFx.syncVisible();
 };
 
@@ -838,6 +959,8 @@ const renderRespawnPicker = () => {
       }
     });
   });
+  rspShipCards.querySelector<HTMLElement>('.saCard.sel')?.scrollIntoView({ block: 'nearest' });
+  syncGamepadChrome();
 };
 
 const openRespawnPicker = (st: AssaultStatus) => {
@@ -878,61 +1001,243 @@ rspDeployBtn.addEventListener('click', (e) => {
   confirmRespawnDeploy();
 });
 
-const cycleAssaultCard = (dir: number) => {
+let mcFocusIdx = 0;
+let arFocusIdx = 0;
+const mcBtns = [mcReplayBtn, mcReturnBtn];
+const arBtns = [arReplayBtn, arChangeBtn, arMenuBtn];
+
+const syncMcFocus = (idx = mcFocusIdx) => {
+  mcFocusIdx = ((idx % mcBtns.length) + mcBtns.length) % mcBtns.length;
+  mcBtns.forEach((b, i) => b.classList.toggle('sel', i === mcFocusIdx));
+};
+const syncArFocus = (idx = arFocusIdx) => {
+  arFocusIdx = ((idx % arBtns.length) + arBtns.length) % arBtns.length;
+  arBtns.forEach((b, i) => b.classList.toggle('sel', i === arFocusIdx));
+};
+mcBtns.forEach((b, i) => b.addEventListener('mouseenter', () => syncMcFocus(i)));
+arBtns.forEach((b, i) => b.addEventListener('mouseenter', () => syncArFocus(i)));
+
+const isModalDialogOpen = (): boolean =>
+  missionComplete.style.display === 'flex' ||
+  assaultResult.style.display === 'flex' ||
+  (assaultShipPickerOpen && assaultShipPicker.style.display === 'flex') ||
+  loadingScreen.style.display === 'block' ||
+  bfLoader.isActive();
+
+const navigateAssaultGrid = (dx: number, dy: number) => {
   hoverPreview = null;
   if (assaultStep === 0) {
-    const idx = Math.max(0, ASSAULT_ERAS.findIndex((e) => e.id === selectedEra));
-    selectedEra = ASSAULT_ERAS[(idx + dir + ASSAULT_ERAS.length) % ASSAULT_ERAS.length].id;
+    const cards = Array.from(saEraCards.querySelectorAll<HTMLButtonElement>('[data-era]'));
+    const cur = Math.max(0, cards.findIndex((b) => b.dataset.era === selectedEra));
+    const next = navigate2DGrid(cards, cur, dx, dy);
+    selectedEra = (cards[next]?.dataset.era as AssaultEra) ?? selectedEra;
     const opts = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction);
     if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
     renderAssaultEras();
   } else if (assaultStep === 1) {
-    const idx = Math.max(0, ASSAULT_MAPS.findIndex((m) => m.id === selectedMap));
-    selectedMap = ASSAULT_MAPS[(idx + dir + ASSAULT_MAPS.length) % ASSAULT_MAPS.length].id;
+    const cards = Array.from(saMapCards.querySelectorAll<HTMLButtonElement>('[data-map]'));
+    const cur = Math.max(0, cards.findIndex((b) => b.dataset.map === selectedMap));
+    const next = navigate2DGrid(cards, cur, dx, dy);
+    selectedMap = (cards[next]?.dataset.map as AssaultMapId) ?? selectedMap;
     renderAssaultMaps();
   } else if (assaultStep === 2) {
-    selectedFaction = selectedFaction === 'alliance' ? 'empire' : 'alliance';
+    const cards = Array.from(saFactionCards.querySelectorAll<HTMLButtonElement>('[data-faction]'));
+    const cur = Math.max(0, cards.findIndex((b) => b.dataset.faction === selectedFaction));
+    const next = navigate2DGrid(cards, cur, dx, dy);
+    selectedFaction = (cards[next]?.dataset.faction as AssaultFaction) ?? selectedFaction;
     const opts = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction);
     if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
     renderAssaultFactions();
   } else {
-    const opts = ASSAULT_SHIPS.filter((s) => s.era === selectedEra && s.faction === selectedFaction);
-    if (opts.length) {
-      const idx = Math.max(0, opts.findIndex((o) => o.variant === selectedShip));
-      selectedShip = opts[(idx + dir + opts.length) % opts.length].variant;
+    const cards = Array.from(saShipCards.querySelectorAll<HTMLButtonElement>('[data-ship]'));
+    if (cards.length) {
+      const cur = Math.max(0, cards.findIndex((b) => b.dataset.ship === selectedShip));
+      const next = navigate2DGrid(cards, cur, dx, dy);
+      selectedShip = (cards[next]?.dataset.ship as ShipVariant) ?? selectedShip;
       renderAssaultShips();
     }
   }
   syncAssaultWizardChrome();
+  scrollActiveAssaultCardIntoView();
 };
 
-const handleMenuNav = (dir: number, confirm: boolean, cancel: boolean) => {
-  if (currentView !== 'main') {
-    if (currentView === 'assault') {
-      if (cancel) {
-        if (assaultStep > 0) setAssaultStep(assaultStep - 1);
-        else setView('main');
-        return;
-      }
-      if (dir !== 0) {
-        cycleAssaultCard(dir);
-        return;
-      }
-      if (confirm) {
-        if (assaultStep < 3) setAssaultStep(assaultStep + 1);
-        else launchAssault();
-        return;
+const cycleOptionDir = (act: string, dir: number): boolean => {
+  if (act === 'graphics') {
+    const order: GraphicsMode[] = ['auto', 'performance', 'quality'];
+    const cur = game ? game.graphicsMode : pendingOpts.graphicsMode;
+    const next = order[(order.indexOf(cur) + dir + order.length) % order.length];
+    pendingOpts.graphicsMode = next;
+    if (game) {
+      game.setGraphicsMode(next);
+      const label = next === 'performance' ? 'Performance (High FPS)' : next === 'quality' ? 'Quality (Bloom + Shadows)' : 'Auto (Adaptive FPS)';
+      game.hud.toast(`Graphics: ${label}`, '#88dcff');
+    } else {
+      try { localStorage.setItem('eo42_gfx_mode', next); } catch {}
+    }
+    syncMenuLabels();
+    return true;
+  }
+  if (act === 'cockpitCam') {
+    const order: ShipCamMode[] = ['standard', 'close', 'cockpit'];
+    const cur = game ? game.shipCamMode : pendingOpts.shipCamMode;
+    const next = order[(order.indexOf(cur) + dir + order.length) % order.length];
+    pendingOpts.shipCamMode = next;
+    if (game) {
+      game.shipCamMode = next;
+      const label = next === 'cockpit' ? 'Cockpit' : next === 'close' ? 'Close' : 'Standard';
+      game.hud.toast(`Starship view: ${label} (C / R3)`, '#88dcff');
+    }
+    syncMenuLabels();
+    return true;
+  }
+  if (act === 'touchCtrl') {
+    const order: ('auto' | 'on' | 'off')[] = ['auto', 'on', 'off'];
+    const cur = game ? game.input.touchControlsMode : pendingOpts.touchControlsMode;
+    const next = order[(order.indexOf(cur) + dir + order.length) % order.length];
+    pendingOpts.touchControlsMode = next;
+    if (game) {
+      game.input.touchControlsMode = next;
+      game.hud.toast(`Touch controls: ${next.toUpperCase()}`, '#88dcff');
+    }
+    syncMenuLabels();
+    return true;
+  }
+  if (act === 'flightY' || act === 'skateMode' || act === 'mute' || act === 'music') {
+    runAction(act);
+    return true;
+  }
+  return false;
+};
+
+const dispatchUiNav = (nav: UiNavInput) => {
+  if (loadingPromise || loadingScreen.style.display === 'block' || bfLoader.isActive()) return;
+  if (game?.input.usingGamepad && !uiUsingGamepad) {
+    uiUsingGamepad = true;
+    syncGamepadChrome();
+  }
+
+  // 1. Mission Complete / Failed Modal (Order 66, Nonnah, Tatooine Podrace)
+  if (missionComplete.style.display === 'flex') {
+    if (nav.dx !== 0 || nav.dy !== 0) {
+      syncMcFocus(navigate2DGrid(mcBtns, mcFocusIdx, nav.dx, nav.dy));
+    } else if (nav.confirm || nav.start) {
+      mcBtns[mcFocusIdx]?.click();
+    } else if (nav.cancel) {
+      mcReturnBtn.click();
+    }
+    return;
+  }
+
+  // 2. Starship Assault Match Victory / Defeat Modal
+  if (assaultResult.style.display === 'flex') {
+    if (nav.dx !== 0 || nav.dy !== 0) {
+      syncArFocus(navigate2DGrid(arBtns, arFocusIdx, nav.dx, nav.dy));
+    } else if (nav.confirm || nav.start) {
+      arBtns[arFocusIdx]?.click();
+    } else if (nav.cancel) {
+      arMenuBtn.click();
+    }
+    return;
+  }
+
+  // 3. Mid-Match Starfighter Respawn / Redeploy Ship Picker
+  if (assaultShipPickerOpen && assaultShipPicker.style.display === 'flex') {
+    if (nav.start) {
+      game?.setPaused(true);
+      return;
+    }
+    const availCards = Array.from(rspShipCards.querySelectorAll<HTMLButtonElement>('[data-rsp-ship]:not(.claimed)'));
+    if (availCards.length === 0) return;
+    if (nav.dx !== 0 || nav.dy !== 0) {
+      const curIdx = Math.max(0, availCards.findIndex((b) => b.dataset.rspShip === respawnShipChoice));
+      const nextIdx = navigate2DGrid(availCards, curIdx, nav.dx, nav.dy);
+      respawnShipChoice = (availCards[nextIdx]?.dataset.rspShip as ShipVariant) ?? respawnShipChoice;
+      renderRespawnPicker();
+    } else if (nav.confirm && isRespawnShipAvail(respawnShipChoice)) {
+      confirmRespawnDeploy();
+    }
+    return;
+  }
+
+  // 4. Main / Pause Menu & Sub-Views (Starship Assault Wizard, Options, Debug)
+  if (menuOverlay.style.display === 'none') return;
+
+  if (currentView === 'assault') {
+    if (nav.cancel) {
+      if (assaultStep > 0) setAssaultStep(assaultStep - 1);
+      else setView('main');
+      scrollActiveAssaultCardIntoView();
+      return;
+    }
+    if (nav.prevTab) {
+      if (assaultStep > 0) {
+        setAssaultStep(assaultStep - 1);
+        scrollActiveAssaultCardIntoView();
       }
       return;
     }
-    if (cancel) { setView('main'); return; }
-    if (dir !== 0) selectMenu(menuIdx + dir);
-    if (confirm) runAction(visibleMenuBtns()[menuIdx]?.dataset.act || '');
+    if (nav.nextTab) {
+      if (assaultStep < 3) {
+        setAssaultStep(assaultStep + 1);
+        scrollActiveAssaultCardIntoView();
+      }
+      return;
+    }
+    if (nav.dx !== 0 || nav.dy !== 0) {
+      navigateAssaultGrid(nav.dx, nav.dy);
+      return;
+    }
+    if (nav.confirm || nav.start) {
+      if (assaultStep < 3) {
+        setAssaultStep(assaultStep + 1);
+        scrollActiveAssaultCardIntoView();
+      } else {
+        launchAssault();
+      }
+    }
     return;
   }
-  if (cancel && game?.started) { resume(game); return; }
-  if (dir !== 0) selectMenu(menuIdx + dir);
-  if (confirm) runAction(visibleMenuBtns()[menuIdx]?.dataset.act || 'resume');
+
+  if (currentView === 'options' || currentView === 'debug') {
+    if (nav.cancel) {
+      setView('main');
+      return;
+    }
+    if (nav.start && game?.started) {
+      resume(game);
+      return;
+    }
+    if (nav.dy !== 0) {
+      selectMenu(menuIdx + nav.dy);
+      return;
+    }
+    const curAct = visibleMenuBtns()[menuIdx]?.dataset.act || '';
+    if (nav.dx !== 0) {
+      if (currentView === 'options' && cycleOptionDir(curAct, nav.dx > 0 ? 1 : -1)) {
+        return;
+      }
+      selectMenu(menuIdx + nav.dx);
+      return;
+    }
+    if (nav.confirm) {
+      runAction(curAct);
+    }
+    return;
+  }
+
+  // Primary Main Menu
+  if ((nav.cancel || nav.start) && game?.started) {
+    resume(game);
+    return;
+  }
+  const stepDir = nav.dy !== 0 ? nav.dy : nav.dx;
+  if (stepDir !== 0) {
+    selectMenu(menuIdx + stepDir);
+    return;
+  }
+  if (nav.confirm || nav.start) {
+    runAction(visibleMenuBtns()[menuIdx]?.dataset.act || 'resume');
+  }
 };
 
 /**
@@ -1009,6 +1314,7 @@ async function ensureGame(): Promise<Game | null> {
           if (mcDesc) mcDesc.textContent = 'You escaped the Burning Jedi Temple, fought through the city, jungle, and orbital fleet battle, and recovered the Holocron on the Ice Moon.';
           mcReplayBtn.textContent = 'Replay Order 66';
         }
+        syncMcFocus(0);
         missionComplete.style.display = 'flex';
       };
       g.onPodraceFinish = (pst) => {
@@ -1028,22 +1334,11 @@ async function ensureGame(): Promise<Game | null> {
           mcDesc.textContent = `Official Boonta Eve circuit time: ${g.podrace.formatTime(pst.finishTime)}. Standings: ${summary}`;
         }
         mcReplayBtn.textContent = 'Race Again';
+        syncMcFocus(0);
         missionComplete.style.display = 'flex';
       };
       g.onAssaultRespawnReady = (st: AssaultStatus) => {
         openRespawnPicker(st);
-      };
-      g.onAssaultRespawnNav = (dir, confirm) => {
-        if (!assaultShipPickerOpen || respawnShipOpts.length === 0) return;
-        const availOpts = respawnShipOpts.filter((o) => isRespawnShipAvail(o.variant));
-        if (availOpts.length === 0) return;
-        if (dir !== 0) {
-          const idx = Math.max(0, availOpts.findIndex((o) => o.variant === respawnShipChoice));
-          const next = (idx + dir + availOpts.length) % availOpts.length;
-          respawnShipChoice = availOpts[next].variant;
-          renderRespawnPicker();
-        }
-        if (confirm && isRespawnShipAvail(respawnShipChoice)) confirmRespawnDeploy();
       };
       g.onAssaultEnd = (st: AssaultStatus) => {
         closeRespawnPicker();
@@ -1058,6 +1353,7 @@ async function ensureGame(): Promise<Game | null> {
         if (arEmpLabel) arEmpLabel.textContent = st.empireName || 'Empire';
         const winLabel = st.winner === 'alliance' ? (st.allianceName || 'Rebel Alliance') : (st.empireName || 'Galactic Empire');
         arStats.textContent = `${winLabel} wins the battle. Your score: ${st.playerKills} kills, ${st.playerDeaths} deaths.`;
+        syncArFocus(0);
         assaultResult.style.display = 'flex';
       };
       g.onPauseChange = (isPaused) => {
@@ -1080,10 +1376,12 @@ async function ensureGame(): Promise<Game | null> {
             runBackgroundUpdateCheck();
           }
           syncMenuLabels();
+          syncGamepadChrome();
           selectMenu(0);
         }
       };
-      g.onPauseNav = handleMenuNav;
+      g.isUiModalOpen = isModalDialogOpen;
+      g.onUiNav = dispatchUiNav;
 
       game = g;
       (window as unknown as { game: Game }).game = g;
@@ -1181,6 +1479,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-back="1"]').forEach((b) => {
 });
 
 const runAction = (act: string) => {
+  if (act === 'back') { setView('main'); return; }
   if (act === 'resume') { if (game) resume(game); return; }
   if (act === 'assaultSwitchShip') {
     if (game && game.assault.active) {
@@ -1385,6 +1684,11 @@ const runAction = (act: string) => {
     return;
   }
   if (act === 'help') {
+    if (game && game.started) {
+      resume(game);
+      game.hud.toggleHelp(true);
+      return;
+    }
     void (async () => {
       showLoadingScreen('Meridian Isle', 'Controls Reference');
       const g = await ensureGame();
@@ -1396,13 +1700,18 @@ const runAction = (act: string) => {
     return;
   }
   if (act === 'map') {
+    if (game && game.started) {
+      resume(game);
+      game.hud.toggleMap(true);
+      return;
+    }
     void (async () => {
       showLoadingScreen('Meridian Isle', 'Fast-Travel Map');
       const g = await ensureGame();
       if (!g) return;
       await g.prepareAndVerifyMission(() => {}, setProgress);
       resume(g);
-      g.hud.toggleMap();
+      g.hud.toggleMap(true);
     })();
     return;
   }
@@ -1418,67 +1727,136 @@ allMenuBtns.forEach((btn) => {
     runAction(btn.dataset.act || 'resume');
   });
 });
+allBackBtns.forEach((btn) => {
+  btn.addEventListener('mouseenter', () => {
+    const idx = visibleMenuBtns().indexOf(btn);
+    if (idx >= 0) selectMenu(idx);
+  });
+});
+updateInstallBtn?.addEventListener('mouseenter', () => {
+  const idx = visibleMenuBtns().indexOf(updateInstallBtn);
+  if (idx >= 0) selectMenu(idx);
+});
 
-// Lightweight menu keyboard + gamepad navigation & menu music fade BEFORE `Game` is loaded
+// Lightweight menu keyboard + full 2D gamepad navigation & menu music fade BEFORE `Game` is loaded
 window.addEventListener('keydown', (e) => {
   if (game || loadingPromise || menuOverlay.style.display === 'none') return;
-  if (e.code === 'ArrowDown' || e.code === 'ArrowRight' || e.code === 'KeyS' || e.code === 'KeyD') {
-    e.preventDefault();
-    audio.unlockMusic();
-    handleMenuNav(1, false, false);
-  } else if (e.code === 'ArrowUp' || e.code === 'ArrowLeft' || e.code === 'KeyW' || e.code === 'KeyA') {
-    e.preventDefault();
-    audio.unlockMusic();
-    handleMenuNav(-1, false, false);
-  } else if (e.code === 'Enter' || e.code === 'Space') {
-    e.preventDefault();
-    audio.unlockMusic();
-    handleMenuNav(0, true, false);
-  } else if (e.code === 'Escape') {
-    e.preventDefault();
-    audio.unlockMusic();
-    handleMenuNav(0, false, true);
+  if (uiUsingGamepad) {
+    uiUsingGamepad = false;
+    syncGamepadChrome();
   }
+  const nav: UiNavInput = { dx: 0, dy: 0, confirm: false, cancel: false, start: false, prevTab: false, nextTab: false };
+  if (e.code === 'ArrowDown' || e.code === 'KeyS') nav.dy = 1;
+  else if (e.code === 'ArrowUp' || e.code === 'KeyW') nav.dy = -1;
+  else if (e.code === 'ArrowRight' || e.code === 'KeyD') nav.dx = 1;
+  else if (e.code === 'ArrowLeft' || e.code === 'KeyA') nav.dx = -1;
+  else if (e.code === 'Enter' || e.code === 'Space') nav.confirm = true;
+  else if (e.code === 'Escape') nav.cancel = true;
+  else if (e.code === 'KeyQ') nav.prevTab = true;
+  else if (e.code === 'KeyE') nav.nextTab = true;
+  else return;
+
+  e.preventDefault();
+  audio.unlockMusic();
+  dispatchUiNav(nav);
 });
 
 let prePrevMs = performance.now();
-let prePadCD = 0;
+let preHoldX = 0;
+let preHoldY = 0;
+let preTimerX = 0;
+let preTimerY = 0;
 let prePadPrevA = false;
 let prePadPrevB = false;
-let prePadPrevUp = false;
-let prePadPrevDown = false;
+let prePadPrevStart = false;
+let prePadPrevLB = false;
+let prePadPrevRB = false;
+
 const preMenuTick = (now: number) => {
   if (game) return; // Game loop takes over music & menu nav once loaded
   const dt = Math.min(0.05, Math.max(0.001, (now - prePrevMs) / 1000));
   prePrevMs = now;
   audio.setMusic('menu');
   audio.updateMusic(dt);
-  prePadCD = Math.max(0, prePadCD - dt);
 
-  if (!loadingPromise && menuOverlay.style.display !== 'none' && navigator.getGamepads) {
-    const pad = Array.from(navigator.getGamepads()).find(Boolean);
+  if (!loadingPromise && menuOverlay.style.display !== 'none') {
+    const pad = getActiveGamepad();
     if (pad) {
-      const up = !!pad.buttons[12]?.pressed;
-      const down = !!pad.buttons[13]?.pressed;
-      const btnA = !!pad.buttons[0]?.pressed;
-      const btnB = !!pad.buttons[1]?.pressed;
-      const ly = pad.axes[1] ?? 0;
-      let dir = 0;
-      if (down && !prePadPrevDown) dir = 1;
-      else if (up && !prePadPrevUp) dir = -1;
-      else if (prePadCD <= 0 && Math.abs(ly) > 0.55) {
-        dir = ly > 0 ? 1 : -1;
-        prePadCD = 0.22;
+      if (padNote.style.display === 'none') updatePadStatus();
+      const st = readGamepadState(pad);
+      const up = !!st.buttons[PAD.UP];
+      const down = !!st.buttons[PAD.DOWN];
+      const left = !!st.buttons[PAD.LEFT];
+      const right = !!st.buttons[PAD.RIGHT];
+      const btnA = !!st.buttons[PAD.A];
+      const btnB = !!st.buttons[PAD.B];
+      const btnLB = !!st.buttons[PAD.LB];
+      const btnRB = !!st.buttons[PAD.RB];
+      const btnStart = !!st.buttons[PAD.START];
+
+      const stickX = st.lx;
+      const stickY = st.ly;
+      const domX = Math.abs(stickX) >= Math.abs(stickY) * 0.92;
+      const domY = Math.abs(stickY) > Math.abs(stickX) * 0.92;
+
+      const wantX = right ? 1 : left ? -1 : (domX && stickX > 0.50 ? 1 : domX && stickX < -0.50 ? -1 : 0);
+      const wantY = down ? 1 : up ? -1 : (domY && stickY > 0.50 ? 1 : domY && stickY < -0.50 ? -1 : 0);
+
+      let dx = 0;
+      if (wantX === 0) {
+        if (Math.abs(stickX) < 0.34 && !left && !right) {
+          preHoldX = 0;
+          preTimerX = 0;
+        }
+      } else if (wantX !== preHoldX) {
+        preHoldX = wantX;
+        preTimerX = 0.28;
+        dx = wantX;
+      } else {
+        preTimerX -= dt;
+        if (preTimerX <= 0) {
+          preTimerX = 0.13;
+          dx = wantX;
+        }
       }
+
+      let dy = 0;
+      if (wantY === 0) {
+        if (Math.abs(stickY) < 0.34 && !up && !down) {
+          preHoldY = 0;
+          preTimerY = 0;
+        }
+      } else if (wantY !== preHoldY) {
+        preHoldY = wantY;
+        preTimerY = 0.28;
+        dy = wantY;
+      } else {
+        preTimerY -= dt;
+        if (preTimerY <= 0) {
+          preTimerY = 0.13;
+          dy = wantY;
+        }
+      }
+
       const confirm = btnA && !prePadPrevA;
       const cancel = btnB && !prePadPrevB;
-      prePadPrevUp = up;
-      prePadPrevDown = down;
+      const start = btnStart && !prePadPrevStart;
+      const prevTab = btnLB && !prePadPrevLB;
+      const nextTab = btnRB && !prePadPrevRB;
+
       prePadPrevA = btnA;
       prePadPrevB = btnB;
-      if (dir !== 0 || confirm || cancel) {
+      prePadPrevStart = btnStart;
+      prePadPrevLB = btnLB;
+      prePadPrevRB = btnRB;
+
+      if (dx !== 0 || dy !== 0 || confirm || cancel || start || prevTab || nextTab) {
+        if (!uiUsingGamepad) {
+          uiUsingGamepad = true;
+          syncGamepadChrome();
+        }
         audio.unlockMusic();
-        handleMenuNav(dir, confirm, cancel);
+        dispatchUiNav({ dx, dy, confirm, cancel, start, prevTab, nextTab });
       }
     }
   }
@@ -1547,7 +1925,7 @@ menuOverlay.addEventListener('click', (e) => {
 document.addEventListener('pointerlockchange', () => {
   if (!game) return;
   const locked = document.pointerLockElement != null;
-  if (game.started && !locked && !assaultShipPickerOpen && !game.hud.showBig && !game.input.usingGamepad && !game.input.pad.connected && !game.input.isMobile) {
+  if (game.started && !locked && !isModalDialogOpen() && !game.hud.showBig && !game.hud.showHelp && !game.input.usingGamepad && !game.input.pad.connected && !game.input.isMobile) {
     game.setPaused(true);
   }
 });

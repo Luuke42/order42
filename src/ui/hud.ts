@@ -321,6 +321,41 @@ export class HUD {
   }
 
   toggleHelp(v?: boolean) { this.showHelp = v ?? !this.showHelp; this.show('help', this.showHelp); }
+
+  /** Dedicated gamepad + keyboard controller for the Full Fast-Travel Map (isolates gameplay inputs). */
+  updateBigMapInput(dt: number) {
+    if (!this.showBig) return;
+    const inp = this.game.input;
+    const step = 980 * Math.max(dt, 1 / 60);
+    const dpadX = (inp.padDown(PAD.RIGHT) || inp.down('ArrowRight') || inp.down('KeyD') ? 1 : 0)
+      - (inp.padDown(PAD.LEFT) || inp.down('ArrowLeft') || inp.down('KeyA') ? 1 : 0);
+    const dpadY = (inp.padDown(PAD.DOWN) || inp.down('ArrowDown') || inp.down('KeyS') ? 1 : 0)
+      - (inp.padDown(PAD.UP) || inp.down('ArrowUp') || inp.down('KeyW') ? 1 : 0);
+    const sx = Math.abs(inp.pad.lx) >= Math.abs(inp.pad.rx) ? inp.pad.lx : inp.pad.rx;
+    const sy = Math.abs(inp.pad.ly) >= Math.abs(inp.pad.ry) ? inp.pad.ly : inp.pad.ry;
+    const mx = Math.abs(sx) > 0.12 ? sx : dpadX * 0.85;
+    const my = Math.abs(sy) > 0.12 ? sy : dpadY * 0.85;
+    if (Math.hypot(mx, my) > 0.05) {
+      this.bigHover = null;
+      this.mapCursor.x = THREE.MathUtils.clamp(this.mapCursor.x + mx * step, -WORLD_HALF, WORLD_HALF);
+      this.mapCursor.y = THREE.MathUtils.clamp(this.mapCursor.y + my * step, -WORLD_HALF, WORLD_HALF);
+    }
+    if (inp.padPressed(PAD.A) || inp.pressed('Enter') || inp.pressed('Space')) {
+      this.game.fastTravelTo(this.mapCursor.x, this.mapCursor.y);
+      this.toggleMap(false);
+    } else if (inp.padPressed(PAD.X)) {
+      this.game.teleportTo('space');
+      this.toggleMap(false);
+    } else if (
+      inp.padPressed(PAD.B) ||
+      inp.padPressed(PAD.BACK) ||
+      inp.padPressed(PAD.START) ||
+      inp.pressed('Escape') ||
+      inp.pressed('KeyM')
+    ) {
+      this.toggleMap(false);
+    }
+  }
   toggleUiHidden(v?: boolean) {
     if (this.game.input.isMobile) return;
     this.uiHidden = v ?? !this.uiHidden;
@@ -451,24 +486,7 @@ export class HUD {
     const speedOp = mode === 'foot' && p.flashIntensity > 0.05 ? Math.min(0.95, p.flashIntensity) : 0;
     this.el['speedLines'].style.opacity = String(speedOp);
 
-    // Gamepad navigation inside Full Fast-Travel Map
-    if (this.showBig && inp.pad.connected) {
-      const step = 950 * Math.max(dt, 1 / 60);
-      if (Math.hypot(inp.pad.lx, inp.pad.ly) > 0.12) {
-        this.mapCursor.x = THREE.MathUtils.clamp(this.mapCursor.x + inp.pad.lx * step, -WORLD_HALF, WORLD_HALF);
-        this.mapCursor.y = THREE.MathUtils.clamp(this.mapCursor.y + inp.pad.ly * step, -WORLD_HALF, WORLD_HALF);
-      }
-      if (inp.padPressed(PAD.A)) {
-        game.fastTravelTo(this.mapCursor.x, this.mapCursor.y);
-        this.toggleMap(false);
-      } else if (inp.padPressed(PAD.X)) {
-        game.teleportTo('space');
-        this.toggleMap(false);
-      } else if (inp.padPressed(PAD.B)) {
-        this.toggleMap(false);
-      }
-    }
-
+    // Fast-Travel Map keyboard & gamepad controls are handled centrally via updateBigMapInput()
     this.show('vehicle', mode === 'car' || mode === 'hover');
     if (mode === 'car' && game.activeCar) this.carPanel();
     if (mode === 'hover' && game.activeHover) this.hoverPanel();
