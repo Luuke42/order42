@@ -45,7 +45,9 @@ function asShipVariant(v: ExtendedShipVariant): ShipVariant {
 }
 
 function cloneFotgSafe(key: string): THREE.Group | null {
-  return (cloneFotgModel as (k: string) => THREE.Group | null)(key);
+  const g = (cloneFotgModel as (k: string) => THREE.Group | null)(key);
+  if (g) g.userData.fotgKey = key;
+  return g;
 }
 
 function buildFotgFighterSafe(variant: string): BuiltShipMesh | null {
@@ -3026,10 +3028,38 @@ export class StarshipAssaultMode {
   }
 
   /**
+   * Unscaled 1.0x local-space interior hangar bay voids for Fate of the Galaxy Clone Wars capital ships.
+   * Carved out of fitted hull OBB slices so pilots can fly straight into and through the modeled 3D hangars
+   * while preserving solid collision on hangar floors, ceilings, bulkheads, and exterior armor.
+   */
+  private static readonly FOTG_HANGAR_VOIDS: Record<
+    string,
+    readonly { x0: number; x1: number; y0: number; y1: number; z0: number; z1: number }[]
+  > = {
+    venator: [
+      // Port-to-Starboard through-hull side hangar doorways
+      { x0: -96.0, x1: 96.0, y0: -22.3, y1: -16.0, z0: -39.8, z1: -25.2 },
+      // Vaulted central cross-hangar bay ceiling inside the side doors
+      { x0: -26.5, x1: 26.5, y0: -22.3, y1: -10.2, z0: -39.8, z1: -25.2 },
+      // Central longitudinal interior flight deck corridor (stepped ceiling follows sloping dorsal wedge)
+      { x0: -6.2, x1: 6.2, y0: -22.3, y1: -10.5, z0: -48.0, z1: 0.0 },
+      { x0: -6.2, x1: 6.2, y0: -22.3, y1: -12.4, z0: 0.0, z1: 55.0 },
+      { x0: -6.0, x1: 6.0, y0: -22.3, y1: -15.4, z0: 55.0, z1: 142.0 },
+      // Open ventral docking hangar bay underneath midship
+      { x0: -9.5, x1: 9.5, y0: -46.0, y1: -26.2, z0: -26.0, z1: 8.0 },
+    ],
+    dreadnaught: [
+      // Open ventral midship carrier hangar bay
+      { x0: -7.5, x1: 7.5, y0: -32.0, y1: -7.8, z0: -16.8, z1: 39.8 },
+      // Forward roofed and floored inner hangar deck pocket
+      { x0: -7.2, x1: 7.2, y0: -16.2, y1: -7.8, z0: 39.8, z1: 53.2 },
+    ],
+  };
+
+  /**
    * Samples all solid hull Mesh vertices inside `shipRoot` in its yaw-aligned local meter frame
-   * (skipping Sprites and MeshBasicMaterial indicator rings/halos/flares) and registers tight
-   * longitudinal Z-sliced + vertical Y-banded OBBs so triangular Star Destroyer / Venator wedges,
-   * narrow dorsal bridge towers, and slender Nebulon-B spars match the visible 3D mesh!
+   * (skipping Sprites and MeshBasicMaterial indicator rings/halos/flares), carves open any modeled
+   * 3D interior hangar bays, and registers tight longitudinal Z-sliced + vertical Y-banded OBBs.
    */
   private registerFittedShipColliders(
     mapId: AssaultMapId,
@@ -3044,6 +3074,11 @@ export class StarshipAssaultMode {
     const cos = Math.cos(yaw);
     const sin = Math.sin(yaw);
 
+    type LocalBox = { x0: number; x1: number; y0: number; y1: number; z0: number; z1: number };
+    const localVoids: LocalBox[] = [];
+    const scaleProbe = new THREE.Vector3();
+    const cornerProbe = new THREE.Vector3();
+
     const ptsX: number[] = [];
     const ptsY: number[] = [];
     const ptsZ: number[] = [];
@@ -3052,6 +3087,40 @@ export class StarshipAssaultMode {
     let maxZ = -Infinity;
 
     shipRoot.traverse((obj) => {
+      const fotgKey = obj.userData?.fotgKey as string | undefined;
+      if (fotgKey && StarshipAssaultMode.FOTG_HANGAR_VOIDS[fotgKey]) {
+        obj.getWorldScale(scaleProbe);
+        // Only carve fly-in hangars on full-scale capital warships (skip miniature escort frigate clones)
+        if (Math.min(scaleProbe.x, scaleProbe.y, scaleProbe.z) >= 1.2) {
+          for (const vd of StarshipAssaultMode.FOTG_HANGAR_VOIDS[fotgKey]) {
+            let vx0 = Infinity, vx1 = -Infinity;
+            let vy0 = Infinity, vy1 = -Infinity;
+            let vz0 = Infinity, vz1 = -Infinity;
+            for (let cx = 0; cx < 2; cx++) {
+              for (let cy = 0; cy < 2; cy++) {
+                for (let cz = 0; cz < 2; cz++) {
+                  cornerProbe
+                    .set(cx ? vd.x1 : vd.x0, cy ? vd.y1 : vd.y0, cz ? vd.z1 : vd.z0)
+                    .applyMatrix4(obj.matrixWorld);
+                  const dx = cornerProbe.x - origin.x;
+                  const dy = cornerProbe.y - origin.y;
+                  const dz = cornerProbe.z - origin.z;
+                  const lx = dx * cos - dz * sin;
+                  const lz = dx * sin + dz * cos;
+                  if (lx < vx0) vx0 = lx;
+                  if (lx > vx1) vx1 = lx;
+                  if (dy < vy0) vy0 = dy;
+                  if (dy > vy1) vy1 = dy;
+                  if (lz < vz0) vz0 = lz;
+                  if (lz > vz1) vz1 = lz;
+                }
+              }
+            }
+            localVoids.push({ x0: vx0, x1: vx1, y0: vy0, y1: vy1, z0: vz0, z1: vz1 });
+          }
+        }
+      }
+
       if (!(obj as THREE.Mesh).isMesh || (obj as THREE.Sprite).isSprite) return;
       const m = obj as THREE.Mesh;
       const mat = Array.isArray(m.material) ? m.material[0] : m.material;
@@ -3079,17 +3148,46 @@ export class StarshipAssaultMode {
     if (ptsZ.length < 4 || !(maxZ > minZ + 1)) return;
 
     const totalLen = maxZ - minZ;
-    const slices = Math.max(3, Math.min(12, numZSlices));
+    const slices = Math.max(3, Math.min(16, numZSlices));
     const sliceLen = totalLen / slices;
     const skinInset = 1.4;
-    const rawBoxes: { x0: number; x1: number; y0: number; y1: number; z0: number; z1: number }[] = [];
+    const rawBoxes: LocalBox[] = [];
 
-    const pushLocalBox = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => {
-      const rawHx = (x1 - x0) * 0.5;
-      const rawHy = (y1 - y0) * 0.5;
-      const rawHz = (z1 - z0) * 0.5;
-      if (rawHx < 1.2 || rawHy < 1.0 || rawHz < 1.2) return;
-      rawBoxes.push({ x0, x1, y0, y1, z0, z1 });
+    const pushCarvedLocalBox = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => {
+      let pieces: LocalBox[] = [{ x0, x1, y0, y1, z0, z1 }];
+      for (let vi = 0; vi < localVoids.length && pieces.length > 0; vi++) {
+        const v = localVoids[vi];
+        const next: LocalBox[] = [];
+        for (let pi = 0; pi < pieces.length; pi++) {
+          const b = pieces[pi];
+          const ox0 = Math.max(b.x0, v.x0);
+          const ox1 = Math.min(b.x1, v.x1);
+          const oy0 = Math.max(b.y0, v.y0);
+          const oy1 = Math.min(b.y1, v.y1);
+          const oz0 = Math.max(b.z0, v.z0);
+          const oz1 = Math.min(b.z1, v.z1);
+          if (ox1 <= ox0 + 0.05 || oy1 <= oy0 + 0.05 || oz1 <= oz0 + 0.05) {
+            next.push(b);
+            continue;
+          }
+          if (oz0 - b.z0 > 0.2) next.push({ x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1, z0: b.z0, z1: oz0 });
+          if (b.z1 - oz1 > 0.2) next.push({ x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1, z0: oz1, z1: b.z1 });
+          if (oy0 - b.y0 > 0.2) next.push({ x0: b.x0, x1: b.x1, y0: b.y0, y1: oy0, z0: oz0, z1: oz1 });
+          if (b.y1 - oy1 > 0.2) next.push({ x0: b.x0, x1: b.x1, y0: oy1, y1: b.y1, z0: oz0, z1: oz1 });
+          if (ox0 - b.x0 > 0.2) next.push({ x0: b.x0, x1: ox0, y0: oy0, y1: oy1, z0: oz0, z1: oz1 });
+          if (b.x1 - ox1 > 0.2) next.push({ x0: ox1, x1: b.x1, y0: oy0, y1: oy1, z0: oz0, z1: oz1 });
+        }
+        pieces = next;
+      }
+
+      for (let pi = 0; pi < pieces.length; pi++) {
+        const p = pieces[pi];
+        const rawHx = (p.x1 - p.x0) * 0.5;
+        const rawHy = (p.y1 - p.y0) * 0.5;
+        const rawHz = (p.z1 - p.z0) * 0.5;
+        if (rawHx < 1.2 || rawHy < 1.0 || rawHz < 1.2) continue;
+        rawBoxes.push(p);
+      }
     };
 
     for (let s = 0; s < slices; s++) {
@@ -3113,7 +3211,7 @@ export class StarshipAssaultMode {
       const sliceH = syMax - syMin;
       const bands = sliceH > 48 ? 3 : sliceH > 22 ? 2 : 1;
       if (bands === 1) {
-        pushLocalBox(sxMin, sxMax, syMin, syMax, zA, zB);
+        pushCarvedLocalBox(sxMin, sxMax, syMin, syMax, zA, zB);
       } else {
         const bandH = sliceH / bands;
         for (let b = 0; b < bands; b++) {
@@ -3133,7 +3231,7 @@ export class StarshipAssaultMode {
             bn++;
           }
           if (bn > 0) {
-            pushLocalBox(bx0, bx1, by0, by1, zA, zB);
+            pushCarvedLocalBox(bx0, bx1, by0, by1, zA, zB);
           }
         }
       }
@@ -3169,12 +3267,30 @@ export class StarshipAssaultMode {
         }
       }
 
+      // Never lock a collider face that borders an open hangar bay void, ensuring ships brushing
+      // the hangar deck, ceiling, or bulkheads are always pushed back into the open hangar interior.
+      for (let vi = 0; vi < localVoids.length; vi++) {
+        const v = localVoids[vi];
+        const xOv = spanOverlap(a.x0, a.x1, v.x0, v.x1) > 0.5;
+        if (!xOv) continue;
+        const zOv = spanOverlap(a.z0, a.z1, v.z0, v.z1) > 0.5;
+        if (zOv) {
+          if (Math.abs(a.y0 - v.y1) < 1.5) lockNegY = false;
+          if (Math.abs(a.y1 - v.y0) < 1.5) lockPosY = false;
+        }
+        const yOv = spanOverlap(a.y0, a.y1, v.y0, v.y1) > 0.5;
+        if (yOv) {
+          if (Math.abs(a.z0 - v.z1) < 1.5) lockNegZ = false;
+          if (Math.abs(a.z1 - v.z0) < 1.5) lockPosZ = false;
+        }
+      }
+
       const rawHx = wX * 0.5;
       const rawHy = wY * 0.5;
       const rawHz = wZ * 0.5;
-      const hx = Math.max(1.5, rawHx - Math.min(skinInset, rawHx * 0.25));
-      const hy = Math.max(1.3, rawHy - Math.min(skinInset * 0.75, rawHy * 0.25));
-      const hz = Math.max(1.5, rawHz - 0.35);
+      const hx = Math.max(Math.min(1.5, rawHx), rawHx - Math.min(skinInset, rawHx * 0.25));
+      const hy = Math.max(Math.min(1.3, rawHy), rawHy - Math.min(skinInset * 0.75, rawHy * 0.25));
+      const hz = Math.max(Math.min(1.5, rawHz), rawHz - 0.35);
       const clx = (a.x0 + a.x1) * 0.5;
       const cly = (a.y0 + a.y1) * 0.5;
       const clz = (a.z0 + a.z1) * 0.5;
@@ -4849,7 +4965,7 @@ export class StarshipAssaultMode {
     parent.add(ven);
     ven.updateMatrixWorld(true);
 
-    this.registerFittedShipColliders('coruscant', ven, yaw, 'clone_wars', 10);
+    this.registerFittedShipColliders('coruscant', ven, yaw, 'clone_wars', 14);
 
     const bridgeWorld = bridgeLocal.clone().applyMatrix4(ven.matrixWorld);
     this.createObjective(
@@ -4976,7 +5092,7 @@ export class StarshipAssaultMode {
     parent.add(dr);
     dr.updateMatrixWorld(true);
 
-    this.registerFittedShipColliders('coruscant', dr, yaw, 'clone_wars', 8);
+    this.registerFittedShipColliders('coruscant', dr, yaw, 'clone_wars', 10);
 
     const spireWorld = spireLocal.clone().applyMatrix4(dr.matrixWorld);
     this.createObjective(
@@ -8118,7 +8234,7 @@ export class StarshipAssaultMode {
       }
       parent.add(cg);
       cg.updateMatrixWorld(true);
-      this.registerFittedShipColliders('kamino', cg, yaw, eraLock, 8);
+      this.registerFittedShipColliders('kamino', cg, yaw, eraLock, modelKey === 'venator' ? 14 : 10);
     };
 
     // Clone Wars: Republic Venators hovering over Tipoca City + CIS Dreadnaughts in the storm mist!
