@@ -15,9 +15,12 @@ const DEBRIS_KEYS: FotgModelKey[] = ['debris01', 'debris02', 'debris03', 'debris
 export class HyperspaceTunnelFX {
   readonly group = new THREE.Group();
   private enclosureMesh: THREE.Mesh;
-  private enclosureMat: THREE.MeshBasicMaterial;
+  private enclosureMat: THREE.ShaderMaterial;
+  private innerTubeMesh: THREE.Mesh;
+  private innerTubeMat: THREE.ShaderMaterial;
   private tunnelModel: THREE.Group | null = null;
   private tunnelMats: THREE.MeshStandardMaterial[] = [];
+  private tunnelLight: THREE.PointLight;
   private streakLines: THREE.LineSegments;
   private streakPos: Float32Array;
   private streakBase: { x: number; y: number; z: number; spd: number }[] = [];
@@ -37,68 +40,169 @@ export class HyperspaceTunnelFX {
     this.group.name = 'hyperspace-tunnel-fx';
     this.group.visible = false;
 
-    // Seamless deep-hyperspace outer ellipsoid shell (blocks external sky/terrain during the 1s tunnel
-    // while depthTest keeps the player's own starfighter & cockpit crisp in the foreground)
-    const bgCanvas = document.createElement('canvas');
-    bgCanvas.width = 256;
-    bgCanvas.height = 256;
-    const bgCtx = bgCanvas.getContext('2d')!;
-    const bgGrad = bgCtx.createLinearGradient(0, 0, 0, 256);
-    bgGrad.addColorStop(0, '#072454');
-    bgGrad.addColorStop(0.26, '#041638');
-    bgGrad.addColorStop(0.62, '#02091d');
-    bgGrad.addColorStop(1, '#01040d');
-    bgCtx.fillStyle = bgGrad;
-    bgCtx.fillRect(0, 0, 256, 256);
-    // Smooth periodic cosine bands around circumference so u=0..1 wraps with zero seam
-    for (let x = 0; x < 256; x += 2) {
-      const a = (x / 256) * Math.PI * 2;
-      const wave = 0.5 + 0.3 * Math.sin(a * 5) + 0.2 * Math.cos(a * 11 + 0.9);
-      const streakG = bgCtx.createLinearGradient(0, 0, 0, 256);
-      streakG.addColorStop(0, `rgba(68, 182, 255, ${(0.22 * wave).toFixed(3)})`);
-      streakG.addColorStop(0.45, `rgba(26, 96, 204, ${(0.10 * wave).toFixed(3)})`);
-      streakG.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      bgCtx.fillStyle = streakG;
-      bgCtx.fillRect(x, 0, 2, 256);
-    }
-    const bgTex = new THREE.CanvasTexture(bgCanvas);
-    bgTex.wrapS = THREE.RepeatWrapping;
-    bgTex.colorSpace = THREE.SRGBColorSpace;
-    this.enclosureMat = new THREE.MeshBasicMaterial({
-      map: bgTex,
+    const vortexGLSL = `
+      float hsHash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+      float hsNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hsHash(i), hsHash(i + vec2(1.0, 0.0)), u.x),
+          mix(hsHash(i + vec2(0.0, 1.0)), hsHash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+      float hsFbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.52;
+        for (int i = 0; i < 4; i++) {
+          v += a * hsNoise(p);
+          p = p * 2.06 + vec2(13.7, -7.3);
+          a *= 0.5;
+        }
+        return v;
+      }
+    `;
+
+    // 1. Movie-accurate luminous blue-white outer hyperspace plasma enclosure
+    // Opaque during the 1s lightspeed tunnel so external skyboxes/clouds NEVER bleed in!
+    this.enclosureMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uOpacity: { value: 1 },
+        uExit: { value: 0 },
+      },
+      vertexShader: `
+        varying vec3 vLocalPos;
+        void main() {
+          vLocalPos = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uOpacity;
+        uniform float uExit;
+        varying vec3 vLocalPos;
+        ${vortexGLSL}
+        void main() {
+          vec3 d = normalize(vLocalPos);
+          float ang = atan(d.y, d.x);
+          // Periodic angular wrap (cos/sin) so there is zero UV seam anywhere around 360 deg
+          float zCoord = vLocalPos.z * 3.6 + uTime * 9.8;
+          vec2 p1 = vec2(cos(ang * 3.0) * 1.45 + sin(ang * 2.0) * 0.65, zCoord * 0.55 + sin(ang) * 0.55);
+          vec2 p2 = vec2(sin(ang * 6.0 - uTime * 1.9) * 1.35, zCoord * 1.15 - cos(ang * 4.0) * 0.5);
+          float n1 = hsFbm(p1);
+          float n2 = hsFbm(p2 + vec2(n1 * 1.35, uTime * 1.6));
+          float streaks = hsNoise(vec2(cos(ang * 14.0) * 2.4 + sin(ang * 9.0) * 1.6, zCoord * 2.4));
+
+          float plasma = clamp(n1 * 0.45 + n2 * 0.55, 0.0, 1.0);
+          float veins = smoothstep(0.56, 0.88, plasma) * 0.72 + smoothstep(0.68, 0.96, streaks) * 0.52;
+
+          // Bright Star Wars movie lightspeed palette: rich cobalt -> electric cerulean -> brilliant cyan -> searing white!
+          vec3 deepCobalt   = vec3(0.065, 0.25, 0.74);
+          vec3 brightBlue   = vec3(0.18, 0.62, 1.00);
+          vec3 electricCyan = vec3(0.58, 0.93, 1.00);
+          vec3 searingWhite = vec3(1.22, 1.38, 1.50);
+
+          vec3 col = mix(deepCobalt, brightBlue, smoothstep(0.16, 0.62, plasma));
+          col = mix(col, electricCyan, smoothstep(0.46, 0.84, plasma));
+          col = mix(col, searingWhite, clamp(veins, 0.0, 1.0));
+
+          // Bright forward & aft bore glow so looking ahead (or backward) sees a radiant white-cyan lightspeed core
+          float fwdCore = smoothstep(0.35, 0.985, d.z);
+          float aftCore = smoothstep(0.55, 0.99, -d.z) * 0.55;
+          col = mix(col, searingWhite, clamp(fwdCore * 0.88 + aftCore, 0.0, 0.95));
+          col += vec3(0.45, 0.82, 1.05) * uExit * 0.55;
+
+          gl_FragColor = vec4(col, uOpacity);
+        }
+      `,
       side: THREE.BackSide,
-      transparent: true,
-      opacity: 1,
-      depthWrite: false,
+      transparent: false,
+      depthWrite: true,
       depthTest: true,
       fog: false,
     });
-    // Align sphere poles along -Z / +Z tunnel bore so longitudinal streaks converge dead-ahead into the apex!
-    const encGeo = new THREE.SphereGeometry(1, 36, 24);
+    const encGeo = new THREE.SphereGeometry(1, 44, 32);
     encGeo.rotateX(Math.PI / 2);
     this.enclosureMesh = new THREE.Mesh(encGeo, this.enclosureMat);
-    this.enclosureMesh.scale.set(26, 26, 74);
+    this.enclosureMesh.scale.set(28, 28, 82);
     this.enclosureMesh.position.set(0, 0, 12);
     this.enclosureMesh.renderOrder = 1;
     this.enclosureMesh.frustumCulled = false;
     this.group.add(this.enclosureMesh);
 
-    // 300 additive 3D hyper-starlines streaming past the hull along -Z inside the vortex
-    const count = 300;
+    // 2. Inner counter-rotating additive plasma ribbon cylinder for layered 3D movie vortex depth
+    this.innerTubeMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uOpacity: { value: 0.82 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vPos;
+        void main() {
+          vUv = uv;
+          vPos = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        varying vec3 vPos;
+        ${vortexGLSL}
+        void main() {
+          float ang = vUv.x * 6.2831853;
+          float zFlow = vUv.y * 10.0 + uTime * 5.8;
+          float ribbon = hsFbm(vec2(cos(ang * 4.0 - uTime * 1.4) * 1.6, zFlow));
+          float fine = hsNoise(vec2(sin(ang * 16.0 + ribbon * 2.0) * 2.6, zFlow * 2.6));
+          float endFade = smoothstep(0.0, 0.16, vUv.y) * (1.0 - smoothstep(0.84, 1.0, vUv.y));
+          float alpha = (smoothstep(0.42, 0.86, ribbon) * 0.58 + smoothstep(0.62, 0.95, fine) * 0.48) * endFade * uOpacity;
+          vec3 col = mix(vec3(0.28, 0.80, 1.0), vec3(1.15, 1.35, 1.48), smoothstep(0.55, 0.92, fine));
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+      side: THREE.BackSide,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      depthTest: true,
+      fog: false,
+    });
+    const cylGeo = new THREE.CylinderGeometry(14.2, 14.2, 128, 36, 1, true);
+    cylGeo.rotateX(Math.PI / 2);
+    this.innerTubeMesh = new THREE.Mesh(cylGeo, this.innerTubeMat);
+    this.innerTubeMesh.position.set(0, 0, 12);
+    this.innerTubeMesh.renderOrder = 2;
+    this.innerTubeMesh.frustumCulled = false;
+    this.group.add(this.innerTubeMesh);
+
+    // 3. Dynamic cyan-white lightspeed bounce light so the player's metallic ship hull gleams blue-white in hyperspace!
+    this.tunnelLight = new THREE.PointLight(0x8ceaff, 3.6, 56, 0);
+    this.tunnelLight.position.set(0, 4.5, 10);
+    this.group.add(this.tunnelLight);
+
+    // 4. 360 bright white-cyan 3D hyper-starlines streaming past the hull along -Z inside the vortex
+    const count = 360;
     this.streakPos = new Float32Array(count * 6);
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const rad = 4.8 + Math.random() * 15.0;
-      const z = -54 + Math.random() * 128;
-      const spd = 250 + Math.random() * 240;
+      const rad = 4.4 + Math.random() * 17.5;
+      const z = -56 + Math.random() * 132;
+      const spd = 270 + Math.random() * 250;
       this.streakBase.push({ x: Math.cos(ang) * rad, y: Math.sin(ang) * rad, z, spd });
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(this.streakPos, 3));
     const mat = new THREE.LineBasicMaterial({
-      color: 0xc8f4ff,
+      color: 0xecfcff,
       transparent: true,
-      opacity: 0.94,
+      opacity: 0.96,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
@@ -108,14 +212,14 @@ export class HyperspaceTunnelFX {
     this.streakLines.frustumCulled = false;
     this.group.add(this.streakLines);
 
-    // Bright cyan-white radial glow texture shared by tunnel bore apex & reversion exit flash
+    // Bright white-cyan radial glow texture shared by tunnel bore apex & reversion exit flash
     const c = document.createElement('canvas');
     c.width = c.height = 128;
     const ctx = c.getContext('2d')!;
     const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
     g.addColorStop(0, 'rgba(255,255,255,1)');
-    g.addColorStop(0.26, 'rgba(162,238,255,0.92)');
-    g.addColorStop(0.58, 'rgba(48,162,255,0.34)');
+    g.addColorStop(0.32, 'rgba(195,246,255,0.96)');
+    g.addColorStop(0.66, 'rgba(72,188,255,0.48)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 128, 128);
@@ -124,23 +228,23 @@ export class HyperspaceTunnelFX {
 
     this.apexMat = new THREE.SpriteMaterial({
       map: tex,
-      color: 0x9ce8ff,
+      color: 0xd4f7ff,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.95,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
     });
     this.apexSprite = new THREE.Sprite(this.apexMat);
     this.apexSprite.position.set(0, 0, 72);
-    this.apexSprite.scale.set(46, 46, 1);
+    this.apexSprite.scale.set(58, 58, 1);
     this.apexSprite.renderOrder = 3;
     this.apexSprite.frustumCulled = false;
     this.group.add(this.apexSprite);
 
     this.flashMat = new THREE.SpriteMaterial({
       map: tex,
-      color: 0xb8f0ff,
+      color: 0xd8f8ff,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
@@ -149,7 +253,7 @@ export class HyperspaceTunnelFX {
     });
     this.flashSprite = new THREE.Sprite(this.flashMat);
     this.flashSprite.position.set(0, 0, 68);
-    this.flashSprite.scale.set(84, 84, 1);
+    this.flashSprite.scale.set(92, 92, 1);
     this.flashSprite.renderOrder = 4;
     this.flashSprite.frustumCulled = false;
     this.group.add(this.flashSprite);
@@ -257,8 +361,25 @@ export class HyperspaceTunnelFX {
     const fadeOut = inTunnel ? 1 : Math.max(0, 1 - exitU);
     const env = Math.min(1, fadeIn) * fadeOut;
 
-    this.enclosureMat.opacity = inTunnel ? 1 : Math.max(0, 1 - exitU / 0.24);
-    this.enclosureMesh.visible = this.enclosureMat.opacity > 0.005;
+    const encOpacity = inTunnel ? 1 : Math.max(0, 1 - exitU / 0.28);
+    if (this.enclosureMat.transparent !== !inTunnel) {
+      this.enclosureMat.transparent = !inTunnel;
+      this.enclosureMat.depthWrite = inTunnel;
+      this.enclosureMat.needsUpdate = true;
+    }
+    this.enclosureMat.uniforms.uTime.value = this.elapsed;
+    this.enclosureMat.uniforms.uOpacity.value = encOpacity;
+    this.enclosureMat.uniforms.uExit.value = exitU;
+    this.enclosureMesh.visible = encOpacity > 0.005;
+
+    this.innerTubeMat.uniforms.uTime.value = this.elapsed;
+    this.innerTubeMat.uniforms.uOpacity.value = env * 0.86;
+    const tubeExpand = inTunnel ? 1 : 1 + exitU * 2.3;
+    this.innerTubeMesh.scale.set(tubeExpand, tubeExpand, 1 + exitU * 0.65);
+    this.innerTubeMesh.rotation.z = -this.elapsed * 2.6;
+    this.innerTubeMesh.visible = env > 0.01;
+
+    this.tunnelLight.intensity = env * 3.8;
 
     if (this.tunnelModel) {
       const spinRate = inTunnel ? 4.4 : 2.2 + (1 - exitU) * 2.2;

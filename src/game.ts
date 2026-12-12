@@ -1645,12 +1645,30 @@ export class Game {
     const wantMusic = !this.started || this.paused
       ? 'menu'
       : this.sullust?.inHangar || this.jediStarfighter?.inHangar
-        ? 'menu'
-        : this.assault?.active || this.nonnah?.active || this.sullust?.active || this.jediStarfighter?.active
-          ? 'assault'
-          : this.order66?.active
-            ? 'order66'
-            : 'open_world';
+        ? 'hangar'
+        : this.sullust?.active
+          ? (this.sullust.completed ? 'victory' : 'assault_storm')
+          : this.nonnah?.active
+            ? (this.nonnah.completed ? 'victory' : 'squadron_nonnah')
+            : this.jediStarfighter?.active
+              ? (this.jediStarfighter.completed ? 'victory' : 'squadron_geonosis')
+              : this.assault?.active
+                ? (this.assault.mapId === 'kamino'
+                    ? 'assault_storm'
+                    : this.assault.mapId === 'cloud_city'
+                      ? 'assault_bespin'
+                      : this.assault.mapId === 'scarif' || this.assault.mapId === 'hoth'
+                        ? 'assault_atmo'
+                        : this.assault.era === 'clone_wars'
+                          ? 'assault_cw'
+                          : 'assault_gcw')
+                : this.podrace?.active
+                  ? 'podrace'
+                  : this.coruscantCity?.active
+                    ? (this.coruscantCity.modeKind === 'chase' ? 'speeder_chase' : 'coruscant_roam')
+                    : this.order66?.active
+                      ? 'order66'
+                      : 'open_world';
     this.audio.setMusic(wantMusic);
     this.audio.updateMusic(dt);
     this.updateStormRainAudio();
@@ -1675,7 +1693,28 @@ export class Game {
     }
     this.visuals(running && this.hitStopT <= 0 ? dt : 0);
     this.cinematic.updateCameraAndSun(this.world?.sun);
+    // During the enclosed 1s lightspeed tunnel, completely mask external planetary clouds/sky/maps
+    // so Bespin clouds or capital ships never bleed inside the hyperspace vortex before the exit flash!
+    const maskForHyperspace = !!this.hyperspace?.isInTunnel();
+    const maskedGroups: THREE.Object3D[] = [];
+    if (maskForHyperspace) {
+      for (const grp of [
+        this.assault?.group,
+        this.sullust?.worldGroup,
+        this.jediStarfighter?.worldGroup,
+        this.nonnah?.group,
+        this.space?.group,
+      ]) {
+        if (grp && grp.visible) {
+          grp.visible = false;
+          maskedGroups.push(grp);
+        }
+      }
+    }
     this.cinematic.render();
+    for (let i = 0; i < maskedGroups.length; i++) {
+      maskedGroups[i].visible = true;
+    }
     inp.endFrame();
   }
 

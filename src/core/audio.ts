@@ -36,14 +36,77 @@ const FOTG_SFX_KEYS = [
   'thunder_strike',
 ] as const;
 
-export type MusicTrack = 'menu' | 'open_world' | 'assault' | 'order66' | 'none';
+export type MusicTrack =
+  | 'menu'
+  | 'hangar'
+  | 'victory'
+  | 'open_world'
+  | 'assault'
+  | 'assault_gcw'
+  | 'assault_cw'
+  | 'assault_atmo'
+  | 'assault_storm'
+  | 'assault_bespin'
+  | 'squadron_nonnah'
+  | 'squadron_geonosis'
+  | 'podrace'
+  | 'speeder_chase'
+  | 'coruscant_roam'
+  | 'order66'
+  | 'none';
 
-const MUSIC_FILES: Record<Exclude<MusicTrack, 'none'>, { file: string; vol: number }> = {
-  menu: { file: 'mars.mp3', vol: 0.42 },       // Gustav Holst - Mars, the Bringer of War
-  open_world: { file: 'mercury.mp3', vol: 0.34 }, // Gustav Holst - Mercury, the Winged Messenger
-  assault: { file: 'neptune.mp3', vol: 0.38 },    // Gustav Holst - Neptune, the Mystic
-  order66: { file: 'saturn.mp3', vol: 0.38 },     // Gustav Holst - Saturn, the Bringer of Old Age
+type ClassicalFileId =
+  | 'mars'
+  | 'mercury'
+  | 'neptune'
+  | 'saturn'
+  | 'jupiter'
+  | 'dvorak_newworld4'
+  | 'dvorak_scherzo'
+  | 'bald_mountain'
+  | 'valkyries'
+  | 'scheherazade_festival'
+  | 'mountain_king';
+
+const CLASSICAL_LIBRARY: Record<ClassicalFileId, { file: string; vol: number }> = {
+  mars: { file: 'mars.mp3', vol: 0.42 },                                   // Gustav Holst - Mars, the Bringer of War (PD)
+  mercury: { file: 'mercury.mp3', vol: 0.34 },                             // Gustav Holst - Mercury, the Winged Messenger (PD)
+  neptune: { file: 'neptune.mp3', vol: 0.38 },                             // Gustav Holst - Neptune, the Mystic (PD)
+  saturn: { file: 'saturn.mp3', vol: 0.38 },                               // Gustav Holst - Saturn, the Bringer of Old Age (PD)
+  jupiter: { file: 'jupiter.mp3', vol: 0.40 },                             // Gustav Holst - Jupiter, the Bringer of Jollity (PD)
+  dvorak_newworld4: { file: 'dvorak_newworld4.mp3', vol: 0.41 },           // Antonin Dvorak - Symphony No. 9 IV. Allegro con fuoco (PD/CC0)
+  dvorak_scherzo: { file: 'dvorak_scherzo.mp3', vol: 0.39 },               // Antonin Dvorak - Symphony No. 9 III. Scherzo (PD/CC0)
+  bald_mountain: { file: 'bald_mountain.mp3', vol: 0.41 },                 // Modest Mussorgsky - Night on Bald Mountain (PD/CC0)
+  valkyries: { file: 'valkyries.mp3', vol: 0.39 },                         // Richard Wagner - Ride of the Valkyries (PD)
+  scheherazade_festival: { file: 'scheherazade_festival.mp3', vol: 0.40 }, // Nikolai Rimsky-Korsakov - Scheherazade IV (CC0)
+  mountain_king: { file: 'mountain_king.mp3', vol: 0.40 },                 // Edvard Grieg - In the Hall of the Mountain King (PD/CC0)
 };
+
+const MUSIC_PLAYLISTS: Record<Exclude<MusicTrack, 'none'>, readonly ClassicalFileId[]> = {
+  menu: ['mars', 'jupiter'],
+  hangar: ['jupiter', 'mercury'],
+  victory: ['jupiter', 'valkyries'],
+  open_world: ['mercury', 'jupiter', 'neptune'],
+  assault: ['dvorak_newworld4', 'mars', 'valkyries'],
+  assault_gcw: ['dvorak_newworld4', 'mars', 'valkyries'],
+  assault_cw: ['dvorak_scherzo', 'dvorak_newworld4', 'mars'],
+  assault_atmo: ['valkyries', 'dvorak_newworld4', 'jupiter'],
+  assault_storm: ['bald_mountain', 'dvorak_scherzo', 'neptune'],
+  assault_bespin: ['jupiter', 'dvorak_newworld4', 'mercury'],
+  squadron_nonnah: ['dvorak_scherzo', 'valkyries', 'dvorak_newworld4'],
+  squadron_geonosis: ['dvorak_newworld4', 'bald_mountain', 'valkyries'],
+  podrace: ['scheherazade_festival', 'mountain_king', 'mercury'],
+  speeder_chase: ['mountain_king', 'scheherazade_festival', 'dvorak_scherzo'],
+  coruscant_roam: ['neptune', 'mercury', 'saturn'],
+  order66: ['saturn', 'bald_mountain', 'neptune'],
+};
+
+export type AckbarVoiceKey =
+  | 'ackbar_sullust_brief'
+  | 'ackbar_sullust_intro'
+  | 'ackbar_sullust_shield_down'
+  | 'ackbar_sullust_outro'
+  | 'ackbar_nonnah_brief';
 
 /**
  * Gritty, cinematic WebAudio synthesis + Fate of the Galaxy Star Wars SFX engine.
@@ -150,10 +213,16 @@ export class Audio {
   muted = false;
   musicMuted = false;
   private musicBaseUrl = './assets/music/';
-  private musicEls = new Map<Exclude<MusicTrack, 'none'>, HTMLAudioElement>();
+  private voiceBaseUrl = './assets/voices/';
+  private musicEls = new Map<ClassicalFileId, HTMLAudioElement>();
+  private playlistCursor = new Map<Exclude<MusicTrack, 'none'>, number>();
   private desiredMusic: MusicTrack = 'none';
+  private musicOverride: MusicTrack | null = null;
   private activeMusicTrack: MusicTrack = 'none';
+  private activeClassicalId: ClassicalFileId | null = null;
   private musicNeedsUnlock = false;
+  private activeVoiceEl: HTMLAudioElement | null = null;
+  private voicePlaying = false;
 
   private makeCurve(drive: number, asym = 0): Float32Array<ArrayBuffer> {
     const n = 2048;
@@ -536,6 +605,7 @@ export class Audio {
   setMuted(m: boolean) {
     this.muted = m;
     if (this.master && this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.48, this.ctx.currentTime, 0.035);
+    if (this.activeVoiceEl) this.activeVoiceEl.muted = m;
     this.syncMusicMute();
   }
 
@@ -546,19 +616,53 @@ export class Audio {
 
   setMusicBaseUrl(baseUrl: string) {
     this.musicBaseUrl = baseUrl;
+    this.voiceBaseUrl = baseUrl.replace(/music\/?$/, 'voices/');
   }
 
-  private getMusicEl(track: Exclude<MusicTrack, 'none'>): HTMLAudioElement {
-    let el = this.musicEls.get(track);
+  setMusicOverride(track: MusicTrack | null) {
+    this.musicOverride = track;
+  }
+
+  getMusicOverride(): MusicTrack | null {
+    return this.musicOverride;
+  }
+
+  private getMusicEl(id: ClassicalFileId): HTMLAudioElement {
+    let el = this.musicEls.get(id);
     if (!el) {
-      el = new window.Audio(`${this.musicBaseUrl}${MUSIC_FILES[track].file}`);
-      el.loop = true;
-      el.preload = 'auto';
+      el = new window.Audio(`${this.musicBaseUrl}${CLASSICAL_LIBRARY[id].file}`);
+      el.loop = false;
+      el.preload = 'none';
       el.volume = 0;
       el.muted = this.muted || this.musicMuted;
-      this.musicEls.set(track, el);
+      el.addEventListener('ended', () => {
+        if (id === this.activeClassicalId && this.desiredMusic !== 'none') {
+          this.advancePlaylistTrack(this.desiredMusic);
+        }
+      });
+      this.musicEls.set(id, el);
     }
     return el;
+  }
+
+  private advancePlaylistTrack(mood: Exclude<MusicTrack, 'none'>) {
+    const list = MUSIC_PLAYLISTS[mood];
+    const nextIdx = ((this.playlistCursor.get(mood) ?? 0) + 1) % list.length;
+    this.playlistCursor.set(mood, nextIdx);
+    const nextId = list[nextIdx];
+    if (nextId === this.activeClassicalId) {
+      const el = this.getMusicEl(nextId);
+      el.currentTime = 0;
+      this.tryPlayMusic(el);
+      return;
+    }
+    this.activeClassicalId = nextId;
+    const el = this.getMusicEl(nextId);
+    el.currentTime = 0;
+    el.muted = this.muted || this.musicMuted;
+    if (!this.muted && !this.musicMuted) {
+      this.tryPlayMusic(el);
+    }
   }
 
   private tryPlayMusic(el: HTMLAudioElement) {
@@ -573,9 +677,9 @@ export class Audio {
 
   private syncMusicMute() {
     const silent = this.muted || this.musicMuted;
-    for (const [k, el] of this.musicEls) {
+    for (const [id, el] of this.musicEls) {
       el.muted = silent;
-      if (!silent && k === this.desiredMusic && el.paused) {
+      if (!silent && id === this.activeClassicalId && el.paused) {
         this.tryPlayMusic(el);
       }
     }
@@ -583,31 +687,38 @@ export class Audio {
 
   /** Called on user gesture (click / key / touch / gamepad) to start music if autoplay was blocked. */
   unlockMusic() {
-    if (this.desiredMusic === 'none' || this.muted || this.musicMuted) return;
-    const el = this.getMusicEl(this.desiredMusic);
+    if (!this.activeClassicalId || this.desiredMusic === 'none' || this.muted || this.musicMuted) return;
+    const el = this.getMusicEl(this.activeClassicalId);
     if (this.musicNeedsUnlock || el.paused) {
       this.musicNeedsUnlock = false;
       this.tryPlayMusic(el);
     }
   }
 
-  /** Switch Gustav Holst orchestral soundtrack track with smooth streaming crossfade. */
+  /** Switch classical CC0/Public-Domain orchestral mood with automatic multi-track rotation and smooth crossfade. */
   setMusic(track: MusicTrack) {
-    if (track === this.desiredMusic) {
-      if (track !== 'none' && !this.muted && !this.musicMuted && !this.musicNeedsUnlock) {
-        const el = this.getMusicEl(track);
+    const effTrack = this.musicOverride ?? track;
+    if (effTrack === this.desiredMusic) {
+      if (effTrack !== 'none' && this.activeClassicalId && !this.muted && !this.musicMuted && !this.musicNeedsUnlock) {
+        const el = this.getMusicEl(this.activeClassicalId);
         if (el.paused) this.tryPlayMusic(el);
       }
       return;
     }
-    this.desiredMusic = track;
-    this.activeMusicTrack = track;
-    if (track !== 'none') {
-      const el = this.getMusicEl(track);
-      el.muted = this.muted || this.musicMuted;
-      if (!this.muted && !this.musicMuted) {
-        this.tryPlayMusic(el);
-      }
+    this.desiredMusic = effTrack;
+    this.activeMusicTrack = effTrack;
+    if (effTrack === 'none') {
+      this.activeClassicalId = null;
+      return;
+    }
+    const list = MUSIC_PLAYLISTS[effTrack];
+    const idx = (this.playlistCursor.get(effTrack) ?? 0) % list.length;
+    const nextId = list[idx];
+    this.activeClassicalId = nextId;
+    const el = this.getMusicEl(nextId);
+    el.muted = this.muted || this.musicMuted;
+    if (!this.muted && !this.musicMuted) {
+      this.tryPlayMusic(el);
     }
   }
 
@@ -615,22 +726,95 @@ export class Audio {
     return this.activeMusicTrack;
   }
 
-  /** Smoothly crossfade active and outgoing Holst orchestral tracks every frame. */
+  /** Play gravelly Mon Calamari Admiral Ackbar Rebel Command voice-over with holocomm chime and automatic music ducking. */
+  playAckbarVoice(clip: AckbarVoiceKey, onEnded?: () => void) {
+    this.stopAckbarVoice();
+    this.playHolocommChime();
+    const el = new window.Audio(`${this.voiceBaseUrl}${clip}.mp3`);
+    el.preload = 'auto';
+    el.volume = 0.94;
+    el.muted = this.muted;
+    this.activeVoiceEl = el;
+    this.voicePlaying = true;
+    const finish = () => {
+      if (this.activeVoiceEl === el) {
+        this.activeVoiceEl = null;
+        this.voicePlaying = false;
+      }
+      onEnded?.();
+    };
+    el.addEventListener('ended', finish, { once: true });
+    el.addEventListener('error', finish, { once: true });
+    if (!this.muted) {
+      const p = el.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {
+          // Autoplay blocked before first gesture: retry automatically on next unlock
+        });
+      }
+    }
+  }
+
+  stopAckbarVoice() {
+    if (this.activeVoiceEl) {
+      try {
+        this.activeVoiceEl.pause();
+        this.activeVoiceEl.currentTime = 0;
+      } catch {
+        // ignore
+      }
+      this.activeVoiceEl = null;
+    }
+    this.voicePlaying = false;
+  }
+
+  isAckbarSpeaking(): boolean {
+    return this.voicePlaying && !!this.activeVoiceEl && !this.activeVoiceEl.paused;
+  }
+
+  private playHolocommChime() {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    for (const [freq, off] of [
+      [1180, 0.0],
+      [1560, 0.055],
+    ] as const) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + off);
+      g.gain.setValueAtTime(0.0001, now + off);
+      g.gain.linearRampToValueAtTime(0.08, now + off + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + off + 0.052);
+      osc.connect(g);
+      g.connect(this.bus);
+      osc.start(now + off);
+      osc.stop(now + off + 0.06);
+    }
+  }
+
+  /** Smoothly crossfade active and outgoing classical orchestral tracks (and duck during Admiral Ackbar voice comms). */
   updateMusic(dt: number) {
+    if (this.activeVoiceEl && !this.muted && this.activeVoiceEl.paused && this.voicePlaying) {
+      const p = this.activeVoiceEl.play();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    }
     if (this.musicEls.size === 0 || dt <= 0) return;
     const step = Math.min(0.1, dt) * 0.85; // ~1.15s smooth orchestral crossfade
     const silent = this.muted || this.musicMuted;
-    for (const [track, el] of this.musicEls) {
-      const isTarget = track === this.desiredMusic && !silent;
-      const targetVol = isTarget ? MUSIC_FILES[track].vol : 0;
+    const duck = this.voicePlaying && !this.muted ? 0.38 : 1.0;
+    for (const [id, el] of this.musicEls) {
+      const isTarget = id === this.activeClassicalId && this.desiredMusic !== 'none' && !silent;
+      const baseVol = CLASSICAL_LIBRARY[id].vol;
+      const targetVol = isTarget ? baseVol * duck : 0;
       if (isTarget) {
         if (el.volume < targetVol) {
-          el.volume = Math.min(targetVol, el.volume + step * targetVol);
+          el.volume = Math.min(targetVol, el.volume + step * baseVol);
         } else if (el.volume > targetVol) {
-          el.volume = Math.max(targetVol, el.volume - step * targetVol);
+          el.volume = Math.max(targetVol, el.volume - step * baseVol * 1.6);
         }
       } else if (el.volume > 0.001) {
-        el.volume = Math.max(0, el.volume - step * MUSIC_FILES[track].vol * 1.2);
+        el.volume = Math.max(0, el.volume - step * baseVol * 1.2);
         if (el.volume <= 0.001) {
           el.volume = 0;
           if (!el.paused) el.pause();

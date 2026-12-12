@@ -7,6 +7,7 @@ import { buildRogueLiteFighterMesh } from '../entities/shipMeshes';
 import type { Ship, ShipVariant } from '../vehicles/ship';
 import type { SpaceRadarContact, SpaceTarget } from '../world/space';
 import { clamp, damp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
+import { PAD } from '../core/input';
 import { buildFotgFighterMesh, CANON_SHIP_HIT_RADIUS, cloneFotgModel, computeParkedShipBounds } from '../entities/fotgModels';
 import { getTerrainPhotoUniform } from '../world/terrainTextures';
 
@@ -22,6 +23,8 @@ export interface SullustObjective {
   failed: boolean;
   failReason: string;
   kills: number;
+  deaths?: number;
+  medal?: 'BRONZE' | 'SILVER' | 'GOLD';
   objectivesDestroyed: number;
   shuttlesRemaining: number;
   escapePct: number;
@@ -451,25 +454,33 @@ export class SullustMission {
   private failReason = '';
   stage = 0; // 0: Canyon Radar Outposts, 1: 6 Shield Transmitters, 2: 4 Magma Reactors, 3: Intercept 3 Escaping Shuttles
   kills = 0;
+  deaths = 0;
   objectivesDestroyed = 0;
   elapsed = 0;
-  playerVariant: ShipVariant = 'ywing';
+  combatTime = 0;
+  medal: 'BRONZE' | 'SILVER' | 'GOLD' = 'BRONZE';
+  playerVariant: ShipVariant = 'starfighter';
   awaitingShipSelect = false;
   private respawnTimer = 0;
 
   onComplete?: () => void;
   onHangarStateChange?: (open: boolean) => void;
+  onCutsceneBannerChange?: (open: boolean, speaker: string, line: string, hint: string) => void;
   onCancelToMenu?: () => void;
 
   readonly group = new THREE.Group();
   private hangarGroup = new THREE.Group();
-  private worldGroup = new THREE.Group();
+  readonly worldGroup = new THREE.Group();
   private built = false;
   private hangarBuilt = false;
 
-  // Hangar state
-  private phase: 'hangar' | 'hangar_launch' | 'combat' = 'hangar';
-  private hangarIdx = 0; // default 0 = BTL-A4 Y-Wing (Recommended for Raid on Sullust)
+  // Hangar & Cinematic Intro/Outro state
+  private phase: 'hangar' | 'hangar_launch' | 'intro' | 'combat' | 'outro' = 'hangar';
+  private cutsceneT = 0;
+  private introVoicePlayed = false;
+  private outroBlastAcc = 0;
+  private outroJumped = false;
+  private hangarIdx = 1; // default 1 = Incom T-65B X-Wing (Rogue Squadron flagship fighter)
   private hangarCamPos = new THREE.Vector3();
   private hangarCamLook = new THREE.Vector3();
   private hangarOrbitYaw = 0;
@@ -526,7 +537,7 @@ export class SullustMission {
   }
 
   get isLaunchingFromHangar(): boolean {
-    return this.active && this.phase === 'hangar_launch';
+    return this.active && (this.phase === 'hangar_launch' || this.phase === 'intro' || this.phase === 'outro');
   }
 
   getSelectedHangarIndex(): number {
@@ -708,8 +719,15 @@ export class SullustMission {
     this.failReason = '';
     this.stage = 0;
     this.kills = 0;
+    this.deaths = 0;
     this.objectivesDestroyed = 0;
     this.elapsed = 0;
+    this.combatTime = 0;
+    this.medal = 'BRONZE';
+    this.cutsceneT = 0;
+    this.introVoicePlayed = false;
+    this.outroJumped = false;
+    this.onCutsceneBannerChange?.(false, '', '', '');
     this.respawnTimer = 0;
     this.awaitingShipSelect = false;
     this.shieldHitToastCD = 0;
@@ -720,7 +738,9 @@ export class SullustMission {
     this.game.space.group.visible = false;
     this.game.phys.suppressIsland = true;
     this.game.phys.floorOverride = (x, z) =>
-      this.phase === 'combat' ? Math.max(LAVA_Y - 1.5, sullustHeightAt(x, z)) : HANGAR_ORIGIN.y - 2;
+      this.phase !== 'hangar' && this.phase !== 'hangar_launch'
+        ? Math.max(LAVA_Y - 1.5, sullustHeightAt(x, z))
+        : HANGAR_ORIGIN.y - 2;
     this.game.phys.extraObbs = [];
     this.game.phys.extraWalkables = [];
 
@@ -780,7 +800,9 @@ export class SullustMission {
   }
 
   private beginCombatOnSullust(variant: ShipVariant, playHyperspace: boolean): void {
-    this.phase = 'combat';
+    this.phase = 'intro';
+    this.cutsceneT = 0;
+    this.introVoicePlayed = false;
     this.hangarGroup.visible = false;
     this.worldGroup.visible = true;
     this.onHangarStateChange?.(false);
@@ -819,7 +841,6 @@ export class SullustMission {
     if (playHyperspace) {
       this.game.hyperspace?.trigger(1.05, 0.75);
     }
-    this.game.hud.toast('Raid on Sullust - Destroy the 4 Canyon Radar Outposts', '#ff9e58');
   }
 
   exit(): void {
@@ -830,6 +851,8 @@ export class SullustMission {
     this.awaitingShipSelect = false;
     this.respawnTimer = 0;
     this.onHangarStateChange?.(false);
+    this.onCutsceneBannerChange?.(false, '', '', '');
+    this.game.audio.stopAckbarVoice();
     this.group.visible = false;
     this.clearBolts();
     this.game.hyperspace?.cancel();
@@ -850,7 +873,7 @@ export class SullustMission {
 
   private applyAtmosphere(): void {
     const scene = this.game.scene;
-    if (this.phase !== 'combat') {
+    if (this.phase === 'hangar' || this.phase === 'hangar_launch') {
       // Crisp Rebel Flagship Hangar & Orbital Launch lighting (low fog on launch so Sullust globe & fleet shine clearly!)
       if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x03050a);
       else scene.background.setHex(0x03050a);
@@ -2178,6 +2201,20 @@ export class SullustMission {
       return;
     }
 
+    if (this.phase === 'intro') {
+      this.updateIntroCutscene(dt);
+      return;
+    }
+
+    if (this.phase === 'outro') {
+      this.updateOutroCutscene(dt);
+      return;
+    }
+
+    if (!this.completed && !this.failed) {
+      this.combatTime += dt;
+    }
+
     // Combat phase on Sullust
     const ship = this.game.activeShip;
     if (this.skyDome) {
@@ -2209,6 +2246,7 @@ export class SullustMission {
         this.respawnTimer += dt;
         if (this.respawnTimer >= 1.5) {
           this.respawnTimer = 0;
+          this.deaths++;
           this.awaitingShipSelect = true;
           if (this.game.onSullustRespawnReady) {
             this.game.onSullustRespawnReady();
@@ -2370,6 +2408,233 @@ export class SullustMission {
       ship.sfoilTarget = 1;
       ship.boosting = false;
       this.beginCombatOnSullust(this.playerVariant, true);
+    }
+  }
+
+  private computeSullustMedal(): 'BRONZE' | 'SILVER' | 'GOLD' {
+    let score = 0;
+    if (this.combatTime <= 220) score += 2;
+    else if (this.combatTime <= 300) score += 1;
+    if (this.kills >= 26) score += 2;
+    else if (this.kills >= 18) score += 1;
+    if (this.deaths === 0) score += 2;
+    else if (this.deaths <= 1) score += 1;
+    return score >= 5 ? 'GOLD' : score >= 3 ? 'SILVER' : 'BRONZE';
+  }
+
+  private updateIntroCutscene(dt: number): void {
+    const ship = this.game.activeShip;
+    const cam = this.game.camera;
+    if (this.skyDome) this.skyDome.position.copy(cam.position);
+    if (this.lavaUniforms) {
+      this.lavaUniforms.uTime.value = this.elapsed;
+      this.lavaUniforms.uCameraPos.value.copy(cam.position);
+    }
+    if (this.shieldDomeUniforms) {
+      this.shieldDomeUniforms.uTime.value = this.elapsed;
+    }
+
+    // Wait while inside the enclosed 1s lightspeed tunnel so the ship rides smoothly through hyperspace first
+    if (this.game.hyperspace?.isInTunnel()) {
+      if (ship) {
+        cam.fov = 74;
+        cam.updateProjectionMatrix();
+        cam.position.set(ship.pos.x, ship.pos.y + 4.4, ship.pos.z + 15.5);
+        cam.lookAt(ship.pos.x, ship.pos.y + 0.5, ship.pos.z - 45);
+      }
+      return;
+    }
+
+    this.cutsceneT += dt;
+    const t = this.cutsceneT;
+    const inp = this.game.input;
+
+    if (!this.introVoicePlayed && t >= 0.12) {
+      this.introVoicePlayed = true;
+      this.game.audio.playAckbarVoice('ackbar_sullust_intro');
+      this.onCutsceneBannerChange?.(
+        true,
+        'ADMIRAL ACKBAR // REBEL FLAGSHIP HOME ONE',
+        'All wings report in! Fly low through the lava canyon, clear the radar stations, and destroy the six shield transmitters to drop that magma laser shield!',
+        'SPACE / ENTER / A: SKIP INTRO',
+      );
+    }
+
+    if (ship) {
+      // Cruise Rogue Leader & wingmen forward along the Sullust canyon entry vector
+      const zNow = START_Z - t * 32;
+      const xNow = sullustCenterX(zNow);
+      const yNow = Math.max(LAVA_Y + 84, sullustHeightAt(xNow, zNow) + 72);
+      ship.pos.set(xNow, yNow, zNow);
+      ship.q.setFromAxisAngle(_up, Math.PI);
+      ship.sfoilTarget = 1;
+      ship.speed = 98;
+      ship.throttle = 0.72;
+      ship.sync();
+      this.game.player.pos.copy(ship.pos);
+      for (const wm of this.wingmen) {
+        wm.pos.copy(ship.pos).add(wm.offset);
+        wm.group.position.copy(wm.pos);
+        wm.group.rotation.set(0, Math.PI, 0);
+      }
+    }
+
+    if (t < 2.4 && ship) {
+      // Shot 1 (0..2.4s): Heroic front-quarter flyby tracking Rogue Leader & wingmen entering Sullust's obsidian canyon
+      const u = t / 2.4;
+      cam.fov = 58;
+      cam.updateProjectionMatrix();
+      cam.position.set(
+        ship.pos.x + lerp(-15, -8, u),
+        ship.pos.y + lerp(3.2, 6.4, u),
+        ship.pos.z + lerp(-22, 16, u),
+      );
+      cam.lookAt(ship.pos.x + 1.5, ship.pos.y + 0.4, ship.pos.z - 8);
+    } else {
+      // Shot 2 (2.4..5.4s): Dramatic telephoto recon pan across Moff Seerdon's Glowing Magma Shield Dome & 6 Transmitter Pylons!
+      const u = clamp((t - 2.4) / 3.0, 0, 1);
+      const ang = lerp(0.88, 1.48, u);
+      cam.fov = 50;
+      cam.updateProjectionMatrix();
+      cam.position.set(
+        Math.cos(ang) * 320,
+        128 - u * 16,
+        CALDERA_Z + Math.sin(ang) * 340,
+      );
+      cam.lookAt(0, 56, CALDERA_Z);
+    }
+
+    const skip =
+      t > 0.35 &&
+      (inp.pressed('Space') ||
+        inp.pressed('Enter') ||
+        inp.pressed('Escape') ||
+        inp.mousePressed(0) ||
+        inp.padPressed(PAD.A) ||
+        inp.padPressed(PAD.START));
+
+    if (t >= 5.4 || skip) {
+      this.phase = 'combat';
+      this.onCutsceneBannerChange?.(false, '', '', '');
+      if (ship) {
+        cam.fov = 72;
+        cam.updateProjectionMatrix();
+        cam.position.set(ship.pos.x, ship.pos.y + 5.5, ship.pos.z + 18);
+        cam.lookAt(ship.pos.x, ship.pos.y - 1.5, ship.pos.z - 55);
+      }
+      this.game.hud.toast('Raid on Sullust - Destroy the 4 Canyon Radar Outposts', '#ff9e58');
+    }
+  }
+
+  private beginOutroCutscene(): void {
+    if (this.phase === 'outro' || this.completed) return;
+    this.phase = 'outro';
+    this.cutsceneT = 0;
+    this.outroBlastAcc = 0;
+    this.outroJumped = false;
+    this.medal = this.computeSullustMedal();
+    this.clearBolts();
+
+    this.game.audio.playAckbarVoice('ackbar_sullust_outro');
+    this.onCutsceneBannerChange?.(
+      true,
+      'ADMIRAL ACKBAR // REBEL ALLIANCE HIGH COMMAND',
+      'Magnificent flying, Rogue Squadron! The Sullust magma complex is destroyed and the Imperial shield grid has collapsed. Form up and jump back to the Rebel flagship!',
+      'SPACE / ENTER / A: CONTINUE TO MEDAL CEREMONY',
+    );
+  }
+
+  private finishSullustVictory(): void {
+    this.onCutsceneBannerChange?.(false, '', '', '');
+    this.phase = 'combat';
+    this.completed = true;
+    this.onComplete?.();
+  }
+
+  private updateOutroCutscene(dt: number): void {
+    this.cutsceneT += dt;
+    const t = this.cutsceneT;
+    const cam = this.game.camera;
+    const ship = this.game.activeShip;
+    const inp = this.game.input;
+
+    if (this.skyDome) this.skyDome.position.copy(cam.position);
+    if (this.lavaUniforms) {
+      this.lavaUniforms.uTime.value = this.elapsed;
+      this.lavaUniforms.uCameraPos.value.copy(cam.position);
+    }
+
+    // Secondary chain-reaction magma blasts erupting across Moff Seerdon's collapsed caldera core below!
+    this.outroBlastAcc += dt;
+    if (this.outroBlastAcc >= 0.62 && t < 4.6) {
+      this.outroBlastAcc = 0;
+      const bx = (this.rnd() - 0.5) * 140;
+      const bz = CALDERA_Z + (this.rnd() - 0.5) * 140;
+      const by = 24 + this.rnd() * 44;
+      _v3.set(bx, by, bz);
+      this.game.fx.explosion(_v3, 2.6);
+      this.game.audio.spaceExplosion(1.3, _v3);
+    }
+
+    if (ship) {
+      const climbU = clamp(t / 5.2, 0, 1);
+      const sx = Math.sin(t * 0.35) * 14;
+      const sy = lerp(142, 238, climbU);
+      const sz = lerp(CALDERA_Z + 110, CALDERA_Z - 260, climbU);
+      ship.pos.set(sx, sy, sz);
+      _q1.setFromEuler(new THREE.Euler(-0.18, Math.PI, -0.10, 'YXZ'));
+      ship.q.copy(_q1);
+      ship.sfoilTarget = t > 4.4 ? 0 : 1; // fold S-foils at 4.4s in preparation for hyperspace jump!
+      ship.boosting = t > 4.7;
+      ship.speed = t > 4.9 ? 360 : 118;
+      ship.throttle = 1.0;
+      ship.sync();
+      this.game.player.pos.copy(ship.pos);
+
+      for (const wm of this.wingmen) {
+        wm.pos.set(sx + wm.offset.x * 0.85, sy + wm.offset.y * 0.8, sz + 14);
+        wm.group.position.copy(wm.pos);
+        wm.group.quaternion.copy(ship.q);
+        wm.group.visible = !this.outroJumped;
+      }
+
+      if (!this.outroJumped && t >= 4.95) {
+        this.outroJumped = true;
+        ship.group.visible = false;
+        this.game.fx.flash(ship.pos, 0xb8f6ff, 34, 0.55);
+        this.game.fx.burst(ship.pos, 0x74ecff, 56, 44, { life: 0.75, gravity: 0 });
+        this.game.audio.hyperspaceJump();
+        this.game.hud.flare('#b8f4ff', 0.82, 0.5, 0.5, 0.45);
+      }
+
+      cam.fov = 56;
+      cam.updateProjectionMatrix();
+      if (t < 2.6) {
+        // Shot 1: Sweeping heroic angle looking past the climbing Rogue Squadron formation down onto the burning caldera!
+        const u = t / 2.6;
+        cam.position.set(sx + lerp(16, 22, u), sy + lerp(6, 11, u), sz - lerp(22, 10, u));
+        cam.lookAt(sx * 0.5, sy - 16, CALDERA_Z);
+      } else {
+        // Shot 2: Rear-quarter orbital climb framing Rogue Squadron's S-foils folding & jumping to lightspeed!
+        const anchorZ = this.outroJumped ? lerp(CALDERA_Z + 110, CALDERA_Z - 260, 4.95 / 5.2) : sz;
+        const anchorY = this.outroJumped ? lerp(142, 238, 4.95 / 5.2) : sy;
+        cam.position.set(sx - 9, anchorY - 2.5, anchorZ + 22);
+        cam.lookAt(sx, anchorY + 4, anchorZ - 80);
+      }
+    }
+
+    const skip =
+      t > 0.45 &&
+      (inp.pressed('Space') ||
+        inp.pressed('Enter') ||
+        inp.pressed('Escape') ||
+        inp.mousePressed(0) ||
+        inp.padPressed(PAD.A) ||
+        inp.padPressed(PAD.START));
+
+    if (t >= 5.75 || skip) {
+      if (ship) ship.group.visible = true;
+      this.finishSullustVictory();
     }
   }
 
@@ -2605,7 +2870,8 @@ export class SullustMission {
           this.game.audio.spaceExplosion(2.2, this.corePos);
         }
         this.activateStage(2);
-        this.game.hud.toast('Caldera Deflector Shield down - Destroy the 4 Magma Capacitor Reactors!', '#ff7842');
+        this.game.audio.playAckbarVoice('ackbar_sullust_shield_down');
+        this.game.hud.toast('ADMIRAL ACKBAR: Magma shield down - Destroy the 4 Geothermal Capacitors!', '#ff7842');
       }
     } else if (this.stage === 2) {
       const reactorsLeft = this.enemies.filter((e) => e.kind === 'magma_reactor' && e.alive).length;
@@ -2630,9 +2896,7 @@ export class SullustMission {
         }
       }
       if (shuttles.length === 0) {
-        this.completed = true;
-        this.game.hud.toast('All Imperial Shuttles destroyed - Raid on Sullust Complete!', '#70ff98');
-        this.onComplete?.();
+        this.beginOutroCutscene();
       }
     }
   }
@@ -2835,7 +3099,8 @@ export class SullustMission {
   }
 
   getObjective(): SullustObjective {
-    if (this.phase !== 'combat') {
+    const effTime = this.combatTime > 0 ? this.combatTime : this.elapsed;
+    if (this.phase === 'hangar' || this.phase === 'hangar_launch') {
       return {
         inHangar: this.phase === 'hangar',
         launching: this.phase === 'hangar_launch',
@@ -2848,10 +3113,12 @@ export class SullustMission {
         failed: false,
         failReason: '',
         kills: 0,
+        deaths: 0,
+        medal: this.medal,
         objectivesDestroyed: 0,
         shuttlesRemaining: 3,
         escapePct: 0,
-        elapsed: this.elapsed,
+        elapsed: effTime,
       };
     }
 
@@ -2870,10 +3137,12 @@ export class SullustMission {
         failed: false,
         failReason: '',
         kills: this.kills,
+        deaths: this.deaths,
+        medal: this.medal,
         objectivesDestroyed: this.objectivesDestroyed,
         shuttlesRemaining: 0,
         escapePct: 0,
-        elapsed: this.elapsed,
+        elapsed: effTime,
       };
     }
 

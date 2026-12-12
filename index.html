@@ -1218,6 +1218,316 @@
       @media (max-width: 520px) { .saCards { grid-template-columns: 1fr; } }
 
       /* Rogue Squadron 3D Interactive Rebel Hangar Bay HUD Overlay */
+      .sqMedalPill {
+        position: absolute;
+        top: 8px;
+        right: 10px;
+        z-index: 3;
+        padding: 2px 8px;
+        font-size: 9px;
+        font-weight: 800;
+        letter-spacing: .14em;
+        text-transform: uppercase;
+        border: 1px solid rgba(255, 255, 255, 0.32);
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
+      }
+      .sqMedalPill.gold {
+        color: #1c1202;
+        background: linear-gradient(135deg, #ffe98a, #f2b428 55%, #fff2b2);
+        border-color: #fff2a6;
+      }
+      .sqMedalPill.silver {
+        color: #0e1622;
+        background: linear-gradient(135deg, #eef6ff, #9fb4cc 55%, #f5faff);
+        border-color: #dcecff;
+      }
+      .sqMedalPill.bronze {
+        color: #1c0d04;
+        background: linear-gradient(135deg, #f3b888, #b86832 55%, #f2c49c);
+        border-color: #f0b88c;
+      }
+
+      /* Rogue Squadron 3D Tactical X-Wing Hologram Briefing Room */
+      #briefingOverlay {
+        z-index: 14;
+      }
+      .rbBox {
+        width: min(940px, 94vw);
+        max-width: 940px;
+        padding: 0;
+        overflow: hidden;
+        background: linear-gradient(180deg, rgba(5, 13, 26, 0.96), rgba(3, 8, 17, 0.98));
+        border: 1px solid rgba(102, 214, 255, 0.38);
+        border-top: 2px solid #66e0ff;
+        box-shadow: 0 30px 90px rgba(0, 0, 0, 0.92), 0 0 44px rgba(56, 184, 255, 0.18);
+        text-align: left;
+      }
+      .rbGrid {
+        display: grid;
+        grid-template-columns: minmax(290px, 1.05fr) minmax(300px, 1.15fr);
+        gap: 0;
+      }
+      .rbHoloPane {
+        position: relative;
+        padding: 18px 20px 16px;
+        background:
+          radial-gradient(circle at 50% 44%, rgba(36, 148, 230, 0.22), rgba(4, 10, 20, 0.96) 72%),
+          repeating-linear-gradient(180deg, rgba(96, 220, 255, 0.04) 0px, rgba(96, 220, 255, 0.04) 1px, transparent 1px, transparent 4px);
+        border-right: 1px solid rgba(102, 214, 255, 0.22);
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+      .rbHoloHead {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        font-size: 9.5px;
+        font-weight: 800;
+        letter-spacing: .16em;
+        text-transform: uppercase;
+        color: #7ee4ff;
+      }
+      .rbHoloTag {
+        padding: 2px 7px;
+        background: rgba(24, 118, 186, 0.28);
+        border: 1px solid rgba(114, 224, 255, 0.36);
+        color: #c8f4ff;
+      }
+      #briefingHoloCanvas {
+        width: 100%;
+        height: 224px;
+        display: block;
+        margin: 6px 0;
+      }
+      .rbSpecCard {
+        padding: 10px 12px;
+        background: rgba(6, 18, 34, 0.78);
+        border: 1px solid rgba(104, 212, 255, 0.24);
+      }
+      .rbSpecTitle {
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: .14em;
+        text-transform: uppercase;
+        color: #e8f8ff;
+        margin-bottom: 3px;
+      }
+      .rbSpecRow {
+        font-size: 10.5px;
+        color: #9ed8f6;
+        line-height: 1.45;
+      }
+      .rbDossierPane {
+        padding: 20px 24px 18px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .rbCommBar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 12px;
+        background: rgba(14, 42, 72, 0.45);
+        border: 1px solid rgba(112, 218, 255, 0.32);
+        border-left: 3px solid #ffb84d;
+      }
+      .rbSpeaker {
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: .16em;
+        text-transform: uppercase;
+        color: #ffd082;
+      }
+      .rbWave {
+        display: inline-flex;
+        align-items: flex-end;
+        gap: 2px;
+        height: 13px;
+      }
+      .rbWave i {
+        display: block;
+        width: 2.5px;
+        height: 4px;
+        background: #6ee4ff;
+        animation: rbEq 0.75s ease-in-out infinite alternate;
+      }
+      .rbWave i:nth-child(2) { animation-delay: 0.14s; }
+      .rbWave i:nth-child(3) { animation-delay: 0.28s; }
+      .rbWave i:nth-child(4) { animation-delay: 0.42s; }
+      .rbWave.idle i { animation: none; height: 3px; opacity: 0.4; }
+      @keyframes rbEq {
+        from { height: 3px; opacity: 0.55; }
+        to { height: 13px; opacity: 1; }
+      }
+      .rbTitle {
+        margin: 2px 0 4px;
+        font-size: clamp(20px, 2.4vw, 27px);
+        font-weight: 800;
+        letter-spacing: .16em;
+        text-transform: uppercase;
+        color: #ffffff;
+      }
+      .rbTranscript {
+        margin: 0;
+        font-size: 12px;
+        line-height: 1.58;
+        color: #cfe8fa;
+      }
+      .rbObjList {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+      }
+      .rbObjItem {
+        padding: 6px 9px;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: .08em;
+        text-transform: uppercase;
+        color: #ffe2a8;
+        background: rgba(255, 174, 66, 0.10);
+        border: 1px solid rgba(255, 184, 78, 0.28);
+      }
+      .rbMedalHint {
+        font-size: 10px;
+        letter-spacing: .09em;
+        text-transform: uppercase;
+        color: #ffd875;
+        padding: 6px 10px;
+        background: rgba(255, 208, 84, 0.08);
+        border: 1px solid rgba(255, 212, 96, 0.25);
+      }
+      .rbFooter {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 12px 20px;
+        background: rgba(3, 8, 16, 0.92);
+        border-top: 1px solid rgba(102, 214, 255, 0.2);
+        flex-wrap: wrap;
+      }
+
+      /* Raid on Sullust Cinematic Intro & Outro Cutscene Letterbox Subtitle Banner */
+      #cutsceneBanner {
+        position: fixed;
+        inset: 0;
+        display: none;
+        flex-direction: column;
+        justify-content: space-between;
+        pointer-events: none;
+        z-index: 11;
+      }
+      .csBarTop, .csBarBottom {
+        background: linear-gradient(180deg, rgba(2, 5, 11, 0.94), rgba(2, 5, 11, 0.86));
+        flex: 0 0 clamp(38px, 6.8vh, 64px);
+      }
+      .csBarTop { border-bottom: 1px solid rgba(110, 214, 255, 0.22); }
+      .csBarBottom {
+        flex: 0 0 auto;
+        min-height: clamp(66px, 10vh, 96px);
+        padding: 12px clamp(18px, 4vw, 48px) 16px;
+        border-top: 1px solid rgba(110, 214, 255, 0.26);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+      }
+      .csCommWrap { max-width: 780px; }
+      .csSpeaker {
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: .18em;
+        text-transform: uppercase;
+        color: #ffc86b;
+        margin-bottom: 4px;
+      }
+      .csLine {
+        font-size: clamp(12px, 1.35vw, 15px);
+        line-height: 1.45;
+        color: #eaf6ff;
+      }
+      .csHint {
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: .15em;
+        text-transform: uppercase;
+        color: #8ad8ff;
+        white-space: nowrap;
+      }
+
+      /* Rogue Squadron Post-Mission Medal Showcase */
+      .mcMedalWrap {
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        margin: 8px 0 12px;
+        padding: 12px 14px;
+        background: radial-gradient(circle at 50% 28%, rgba(255, 214, 102, 0.14), rgba(6, 15, 28, 0.72) 72%);
+        border: 1px solid rgba(142, 214, 255, 0.24);
+      }
+      .mcMedalWrap.active { display: flex; }
+      .mcMedalSvgBox {
+        position: relative;
+        width: 108px;
+        height: 132px;
+        filter: drop-shadow(0 10px 20px rgba(0, 0, 0, 0.78)) drop-shadow(0 0 18px rgba(255, 204, 72, 0.22));
+      }
+      .mcMedalTierLabel {
+        margin-top: 6px;
+        font-size: 14px;
+        font-weight: 800;
+        letter-spacing: .22em;
+        text-transform: uppercase;
+      }
+      .mcMedalTierLabel.gold { color: #ffe27a; text-shadow: 0 0 18px rgba(255, 204, 64, 0.55); }
+      .mcMedalTierLabel.silver { color: #e6f3ff; text-shadow: 0 0 18px rgba(176, 222, 255, 0.45); }
+      .mcMedalTierLabel.bronze { color: #f2b17e; text-shadow: 0 0 18px rgba(224, 132, 68, 0.45); }
+      .mcMedalGrid {
+        width: 100%;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 6px;
+        margin-top: 10px;
+      }
+      .mcStatCell {
+        padding: 6px 6px;
+        background: rgba(5, 13, 24, 0.78);
+        border: 1px solid rgba(124, 204, 255, 0.22);
+        text-align: center;
+      }
+      .mcStatVal {
+        font-size: 13px;
+        font-weight: 800;
+        color: #ffffff;
+        font-variant-numeric: tabular-nums;
+      }
+      .mcStatLbl {
+        font-size: 8.5px;
+        letter-spacing: .10em;
+        text-transform: uppercase;
+        color: #98c6e8;
+        margin-top: 2px;
+      }
+      .mcNextTarget {
+        margin-top: 8px;
+        font-size: 10px;
+        letter-spacing: .08em;
+        color: #ffd88a;
+        text-align: center;
+      }
+      @media (max-width: 780px) {
+        .rbGrid { grid-template-columns: 1fr; }
+        .rbHoloPane { border-right: none; border-bottom: 1px solid rgba(102, 214, 255, 0.22); }
+        #briefingHoloCanvas { height: 156px; }
+        .mcMedalGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      }
+
       #hangarOverlay {
         position: fixed;
         inset: 0;
@@ -1440,7 +1750,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape Order 42</h1>
-          <div class="menuMeta" id="versionBadge">v0.20.0</div>
+          <div class="menuMeta" id="versionBadge">v0.20.1</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -1701,6 +2011,7 @@
         <div class="hgActionFooter">
           <div class="hgHint" id="hgHint">Left / Right cycle hangar bays | Drag mouse or Right Stick to inspect | Enter launch | Esc Main Menu</div>
           <div class="hgBtnGroup">
+            <button type="button" class="actionBtn" id="hgBriefBtn">Briefing</button>
             <button type="button" class="actionBtn" id="hgBackBtn">Main Menu</button>
             <button type="button" class="actionBtn solid" id="hgLaunchBtn">Launch Sortie</button>
           </div>
@@ -1708,11 +2019,75 @@
       </div>
     </div>
 
-    <!-- Mission Complete / Failed Modal (Order 66 & Rogue Squadron M2: Nonnah) -->
+    <!-- Rogue Squadron 3D X-Wing Tactical Hologram Briefing Room -->
+    <div id="briefingOverlay" class="overlay centerModal">
+      <div class="modalBox rbBox">
+        <div class="rbGrid">
+          <div class="rbHoloPane">
+            <div class="rbHoloHead">
+              <span id="rbHoloLabel">Tactical Schematics // X-Wing</span>
+              <span class="rbHoloTag" id="rbTheaterTag">Sullust Sector</span>
+            </div>
+            <canvas id="briefingHoloCanvas" width="440" height="236"></canvas>
+            <div class="rbSpecCard">
+              <div class="rbSpecTitle" id="rbShipName">Incom T-65B X-Wing Starfighter</div>
+              <div class="rbSpecRow" id="rbShipArms">Armament: 4x KX9 Laser Cannons / 2x MG7 Proton Torpedo Launchers</div>
+              <div class="rbSpecRow" id="rbShipSys">Systems: Locking Attack S-Foils / Sublight Boost / R2 Field Repair</div>
+            </div>
+          </div>
+
+          <div class="rbDossierPane">
+            <div>
+              <div class="rbCommBar">
+                <span class="rbSpeaker" id="rbSpeaker">Admiral Ackbar // Rebel High Command</span>
+                <span class="rbWave" id="rbWave"><i></i><i></i><i></i><i></i></span>
+              </div>
+              <div class="modalSub" id="rbSeries" style="margin-top:10px">Rogue Squadron 3D / Mission 14</div>
+              <h2 class="rbTitle" id="rbTitle">Raid on Sullust</h2>
+              <p class="rbTranscript" id="rbTranscript"></p>
+            </div>
+
+            <div class="rbObjList" id="rbObjList"></div>
+            <div class="rbMedalHint" id="rbMedalHint"></div>
+          </div>
+        </div>
+
+        <div class="rbFooter">
+          <div class="mcActions" style="margin:0">
+            <button type="button" class="actionBtn" id="rbBackBtn">Back</button>
+            <button type="button" class="actionBtn" id="rbVoiceBtn">Replay Ackbar</button>
+          </div>
+          <div class="mcActions" style="margin:0">
+            <button type="button" class="actionBtn" id="rbHangarBtn">Select Craft in Hangar</button>
+            <button type="button" class="actionBtn solid" id="rbDeployXwingBtn">Deploy T-65B X-Wing</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Raid on Sullust Cinematic Intro & Outro Letterbox Subtitle Banner -->
+    <div id="cutsceneBanner">
+      <div class="csBarTop"></div>
+      <div class="csBarBottom">
+        <div class="csCommWrap">
+          <div class="csSpeaker" id="csSpeaker">ADMIRAL ACKBAR // REBEL COMMAND</div>
+          <div class="csLine" id="csLine"></div>
+        </div>
+        <div class="csHint" id="csHint">SPACE / A: SKIP</div>
+      </div>
+    </div>
+
+    <!-- Mission Complete / Failed Modal (Order 66 & Rogue Squadron Medal Ceremony) -->
     <div id="missionComplete" class="overlay centerModal">
-      <div class="modalBox">
+      <div class="modalBox" style="max-width:560px">
         <div class="modalSub" id="mcSub">Order 66 / Mission Complete</div>
         <h2 id="mcTitle">Holocron Recovered</h2>
+        <div class="mcMedalWrap" id="mcMedalShowcase">
+          <div class="mcMedalSvgBox" id="mcMedalSvgBox"></div>
+          <div class="mcMedalTierLabel gold" id="mcMedalTierLabel">GOLD MEDAL AWARDED</div>
+          <div class="mcMedalGrid" id="mcMedalGrid"></div>
+          <div class="mcNextTarget" id="mcNextTarget"></div>
+        </div>
         <p id="mcDesc">You escaped the Burning Jedi Temple, fought through the city, jungle, and orbital fleet battle, and recovered the Holocron on the Ice Moon.</p>
         <div class="mcActions">
           <button id="mcReplayBtn" class="actionBtn solid">Retry</button>
@@ -1870,7 +2245,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.20.0';
+          s.src = './dist/assets/game.js?v=0.20.1';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

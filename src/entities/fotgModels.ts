@@ -449,10 +449,12 @@ function getBrushedMetalDetailTexture(): THREE.DataTexture {
  * - Triplanar longitudinal brushed-durasteel micro-grain & geometric bevel edge burnishing
  * - Anodized gunmetal F0 floor on dark TIE solar grilles & dual-lobe grazing metallic Fresnel luster
  */
+export type ShipMetalProfile = 'weathered' | 'alloy' | 'chrome' | 'anodized';
+
 export function attachStarshipMetalShader(
   sm: THREE.MeshStandardMaterial,
   objGrainScale: number,
-  isChromeCraft = false,
+  profileOrChrome: ShipMetalProfile | boolean = 'weathered',
 ): void {
   if (!isMaterialTierEligible(sm) || sm.transparent || sm.blending === THREE.AdditiveBlending || _shipMetalHookedMats.has(sm)) {
     return;
@@ -462,16 +464,23 @@ export function attachStarshipMetalShader(
     return;
   }
   _shipMetalHookedMats.add(sm);
+  const profile: ShipMetalProfile =
+    typeof profileOrChrome === 'boolean' ? (profileOrChrome ? 'chrome' : 'alloy') : profileOrChrome;
+  const isChromeCraft = profile === 'chrome';
+  // uRoughProfile: 0.0 = Republic satin alloy (ARC-170) / Naboo chrome (N-1), 1.0 = Crisp rough weathered Rebel armor (X-Wing), 0.55 = Imperial cold satin steel
+  const roughProfileVal = profile === 'weathered' ? 1.0 : profile === 'anodized' ? 0.55 : 0.0;
   const grainScaleUniform = { value: objGrainScale };
   const chromeFlagUniform = { value: isChromeCraft ? 1.0 : 0.0 };
-  const keyStr = `${objGrainScale.toFixed(3)}-${isChromeCraft ? 1 : 0}`;
+  const roughProfileUniform = { value: roughProfileVal };
+  const keyStr = `${objGrainScale.toFixed(3)}-${profile}`;
 
-  sm.customProgramCacheKey = () => `eo42-starship-metal-pbr-v4-${keyStr}`;
+  sm.customProgramCacheKey = () => `eo42-starship-metal-pbr-v5-${keyStr}`;
   sm.onBeforeCompile = (shader) => {
     shader.uniforms.uBrushMetalTex = { value: getBrushedMetalDetailTexture() };
     shader.uniforms.uMetalGrainScale = grainScaleUniform;
     shader.uniforms.uShipMetalStrength = _shipMetalStrength;
     shader.uniforms.uIsChromeCraft = chromeFlagUniform;
+    shader.uniforms.uRoughProfile = roughProfileUniform;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -495,6 +504,7 @@ export function attachStarshipMetalShader(
         uniform float uMetalGrainScale;
         uniform float uShipMetalStrength;
         uniform float uIsChromeCraft;
+        uniform float uRoughProfile;
         varying vec3 vMetalObjPos;
         varying vec3 vMetalObjNorm;
 
@@ -547,30 +557,48 @@ export function attachStarshipMetalShader(
           }
 
           // Remap metallic response out of 0.28 plastic zone:
-          // - Vibrant painted livery (Naboo yellow, Rebel red/blue stripes) keeps rich pigment over metallic clearcoat (0.30..0.44)
-          // - Neutral hull durasteel / military alloy plates sit at crisp aerospace metal (0.62..0.76)
-          // - Bare mechanical steel, cannons, actuators & TIE frames sit at high conductor metal (0.82..0.92)
-          float paintedMetal = mix(0.66, 0.34, smoothstep(0.18, 0.56, eo42Sat));
-          float targetMetal = mix(paintedMetal, 0.88, bareAlloy);
+          // - uRoughProfile == 0.0 (ARC-170 / N-1): Republic satin alloy (0.62..0.88) & Royal Naboo mirror chrome (0.97)
+          // - uRoughProfile == 1.0 (X-Wing / Falcon / Rebel fleet): Crisp, rough battle-worn matte-satin military paint (0.24..0.34)
+          //   with contrasting machined dark-steel cannons, actuators, and R2 hardware (0.58..0.70)
+          float alloyPaintedMetal = mix(0.66, 0.34, smoothstep(0.18, 0.56, eo42Sat));
+          float alloyTargetMetal = mix(alloyPaintedMetal, 0.88, bareAlloy);
+
+          float darkMachinedSteel =
+            (1.0 - smoothstep(0.05, 0.16, eo42Sat)) *
+            smoothstep(0.10, 0.18, eo42Lum) *
+            (1.0 - smoothstep(0.32, 0.46, eo42Lum)) *
+            (1.0 - sootMask);
+          float weatheredPaintMetal = mix(0.28, 0.18, smoothstep(0.14, 0.50, eo42Sat));
+          float weatheredTargetMetal = mix(weatheredPaintMetal, 0.64, darkMachinedSteel);
+
+          float targetMetal = mix(alloyTargetMetal, weatheredTargetMetal, uRoughProfile);
           targetMetal = mix(targetMetal, 0.26, nabooYellowMask);
-          targetMetal = mix(targetMetal, 0.20, sootMask);
+          targetMetal = mix(targetMetal, 0.18, sootMask);
           targetMetal = mix(targetMetal, 0.97, eo42ChromeMask);
           float darkAnodized = (1.0 - smoothstep(0.03, 0.13, eo42Lum)) * (1.0 - uIsChromeCraft);
-          targetMetal = mix(targetMetal, 0.56, darkAnodized * (1.0 - sootMask));
-          metalnessFactor = mix(metalnessFactor, clamp(targetMetal, 0.15, 0.98), uShipMetalStrength);
+          targetMetal = mix(targetMetal, mix(0.56, 0.44, uRoughProfile), darkAnodized * (1.0 - sootMask));
+          metalnessFactor = mix(metalnessFactor, clamp(targetMetal, 0.14, 0.98), uShipMetalStrength);
 
-          // Expand compressed 0.65..0.75 GLB roughness into liquid-smooth satin aerospace metal (0.20..0.40) + mirror chrome (0.085)
-          float expandedRough = clamp(0.30 + (roughnessFactor - 0.69) * 1.95, 0.20, 0.70);
-          float targetRough = mix(expandedRough, 0.21, bareAlloy * 0.75);
+          // Roughness calibration:
+          // - ARC-170 / N-1 (uRoughProfile=0): sleek satin aerospace alloy (0.21..0.36) & mirror chrome (0.085)
+          // - X-Wing / Rebel fleet (uRoughProfile=1): crisp, tactile, rough weathered military hull armor (0.48..0.64) + satin dark steel (0.35)
+          float alloyRough = mix(clamp(0.30 + (roughnessFactor - 0.69) * 1.95, 0.20, 0.70), 0.21, bareAlloy * 0.75);
+          float weatheredRough = mix(
+            clamp(0.54 + (roughnessFactor - 0.69) * 1.65, 0.44, 0.72),
+            0.35,
+            darkMachinedSteel * 0.82
+          );
+          float targetRough = mix(alloyRough, weatheredRough, uRoughProfile);
           targetRough = mix(targetRough, 0.18, nabooYellowMask * 0.85);
-          targetRough = mix(targetRough, 0.24, darkAnodized * 0.68);
-          targetRough = mix(targetRough, 0.76, sootMask);
+          targetRough = mix(targetRough, mix(0.24, 0.36, uRoughProfile), darkAnodized * 0.68);
+          targetRough = mix(targetRough, 0.78, sootMask);
           targetRough = mix(targetRough, 0.085, eo42ChromeMask);
-          float grainDelta = ((eo42Brush.r - 0.5) * 0.042 + (eo42Brush.g - 0.5) * 0.035) * eo42BrushFade * (1.0 - eo42ChromeMask * 0.85);
+          float grainAmp = mix(0.040, 0.072, uRoughProfile);
+          float grainDelta = ((eo42Brush.r - 0.5) * grainAmp + (eo42Brush.g - 0.5) * (grainAmp * 0.85)) * eo42BrushFade * (1.0 - eo42ChromeMask * 0.85);
           roughnessFactor = mix(roughnessFactor, clamp(targetRough + grainDelta, 0.075, 0.88), uShipMetalStrength);
 
-          // Subtle brushed-sheet albedo sheen variation + mirror chromium F0 lift
-          diffuseColor.rgb *= 1.0 + (eo42Brush.r - 0.5) * 0.042 * eo42BrushFade;
+          // Crisp micro-scuff & armor plate contrast on weathered hulls + mirror chromium F0 lift on N-1
+          diffuseColor.rgb *= 1.0 + (eo42Brush.r - 0.5) * mix(0.042, 0.075, uRoughProfile) * eo42BrushFade;
           if (eo42ChromeMask > 0.02) {
             float chromeDetail = clamp(0.80 + (eo42Lum - 0.08) * 1.4, 0.72, 1.02);
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.90, 0.96) * chromeDetail, eo42ChromeMask * 0.92);
@@ -586,10 +614,11 @@ export function attachStarshipMetalShader(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
         if (uShipMetalStrength > 0.01) {
-          // Suppress 8x8 JPEG DCT mosquito noise in GLB normal maps on smooth metallic surfaces while preserving crisp >0.075 panel-line grooves!
+          // Suppress 8x8 JPEG DCT mosquito noise on smooth chrome/alloy while boosting crisp panel seams & rivets on weathered X-Wing hulls!
           vec3 nmDelta = normal - eo42BaseNorm;
           float nmMag = length(nmDelta);
-          float cleanGate = smoothstep(0.026, 0.095, nmMag) * mix(0.88, 0.25, eo42ChromeMask);
+          float gateGain = mix(0.88, 1.24, uRoughProfile);
+          float cleanGate = smoothstep(mix(0.026, 0.018, uRoughProfile), mix(0.095, 0.068, uRoughProfile), nmMag) * mix(gateGain, 0.25, eo42ChromeMask);
           normal = normalize(eo42BaseNorm + nmDelta * cleanGate);
         }`,
       )
@@ -597,17 +626,17 @@ export function attachStarshipMetalShader(
         '#include <lights_physical_fragment>',
         `#include <lights_physical_fragment>
         if (uShipMetalStrength > 0.01) {
-          // Physical conductor F0 reflectance (0.48..0.68 steel/titanium/durasteel, 0.88..0.96 Naboo chromium, 0.18..0.24 anodized gunmetal)
-          // even on dark-albedo GLB textures (ARC-170, V-Wing, TIE, Hyena), while preserving crisp squadron markings!
+          // Physical conductor F0 on alloy/chrome (ARC-170, N-1) vs restrained matte-armor F0 on weathered painted Rebel craft (X-Wing)!
           vec3 hueNorm = diffuseColor.rgb / max(eo42MaxC, 0.08);
-          vec3 steelF0 = mix(vec3(0.54, 0.58, 0.64), hueNorm * 0.64, 0.42) * smoothstep(0.035, 0.24, eo42Lum);
-          vec3 gunmetalFloor = vec3(0.18, 0.20, 0.24) * (1.0 - material.roughness * 0.30);
-          vec3 targetSpecF0 = mix(vec3(0.055), max(steelF0, gunmetalFloor), metalnessFactor);
+          float f0Scale = mix(0.58, 0.24, uRoughProfile);
+          vec3 steelF0 = mix(vec3(f0Scale * 0.94, f0Scale, f0Scale * 1.08), hueNorm * (f0Scale * 1.05), 0.42) * smoothstep(0.035, 0.24, eo42Lum);
+          vec3 gunmetalFloor = mix(vec3(0.18, 0.20, 0.24), vec3(0.08, 0.09, 0.11), uRoughProfile) * (1.0 - material.roughness * 0.30);
+          vec3 targetSpecF0 = mix(vec3(0.048), max(steelF0, gunmetalFloor), metalnessFactor);
           targetSpecF0 = mix(targetSpecF0, vec3(0.88, 0.91, 0.96), eo42ChromeMask);
-          material.specularColor = mix(material.specularColor, max(material.specularColor, targetSpecF0), uShipMetalStrength * 0.88);
+          material.specularColor = mix(material.specularColor, max(material.specularColor, targetSpecF0), uShipMetalStrength * mix(0.88, 0.62, uRoughProfile));
           material.diffuseColor = mix(
             material.diffuseColor,
-            diffuseColor.rgb * mix(0.96, 0.34, metalnessFactor) * (1.0 - eo42ChromeMask * 0.86),
+            diffuseColor.rgb * mix(0.96, mix(0.34, 0.68, uRoughProfile), metalnessFactor) * (1.0 - eo42ChromeMask * 0.86),
             uShipMetalStrength * 0.75
           );
         }`,
@@ -622,8 +651,10 @@ export function attachStarshipMetalShader(
           float smoothnessM = clamp(1.0 - roughnessFactor, 0.0, 1.0);
           float fresnelM = pow(1.0 - ndvM, 3.6) * (0.30 + 0.70 * smoothnessM);
           vec3 metalTint = mix(vec3(0.80, 0.87, 0.96), max(diffuseColor.rgb, vec3(0.30, 0.33, 0.38)), 0.45);
-          reflectedLight.indirectSpecular += metalTint * (fresnelM * 0.24 * uShipMetalStrength);
-          reflectedLight.directSpecular *= 1.0 + 0.28 * smoothnessM * uShipMetalStrength;
+          float rimWeight = mix(0.24, 0.065, uRoughProfile);
+          float dirSpecBoost = mix(0.28, 0.06, uRoughProfile);
+          reflectedLight.indirectSpecular += metalTint * (fresnelM * rimWeight * uShipMetalStrength);
+          reflectedLight.directSpecular *= 1.0 + dirSpecBoost * smoothnessM * uShipMetalStrength;
         }`,
       );
   };
@@ -695,12 +726,12 @@ export function attachAztecDetailShader(sm: THREE.MeshStandardMaterial, objTileF
         '#include <metalnessmap_fragment>',
         `#include <metalnessmap_fragment>
         if (uShipMetalStrength > 0.01) {
-          // Upgrade Capital Ship hull from 0.28/0.71 plastic into heavy battleship durasteel armor plating
-          float capPlateMetal = mix(0.62, 0.84, smoothstep(0.45, 0.92, azSample.r)) * mix(0.65, 1.0, azSample.g);
-          metalnessFactor = mix(metalnessFactor, clamp(capPlateMetal, 0.42, 0.88), uShipMetalStrength);
-          float capBaseRough = clamp(0.36 + (roughnessFactor - 0.70) * 1.9, 0.22, 0.64);
-          float capPlateRough = capBaseRough + (0.66 - azSample.r) * 0.26 + (1.0 - azSample.g) * 0.24;
-          roughnessFactor = mix(roughnessFactor, clamp(capPlateRough, 0.20, 0.78), uShipMetalStrength);
+          // Upgrade Capital Ship hull from 0.28/0.71 plastic into crisp battle-worn warship durasteel armor plating (non-glossy!)
+          float capPlateMetal = mix(0.38, 0.62, smoothstep(0.45, 0.92, azSample.r)) * mix(0.68, 1.0, azSample.g);
+          metalnessFactor = mix(metalnessFactor, clamp(capPlateMetal, 0.28, 0.66), uShipMetalStrength);
+          float capBaseRough = clamp(0.46 + (roughnessFactor - 0.70) * 1.75, 0.34, 0.72);
+          float capPlateRough = capBaseRough + (0.66 - azSample.r) * 0.22 + (1.0 - azSample.g) * 0.22;
+          roughnessFactor = mix(roughnessFactor, clamp(capPlateRough, 0.32, 0.84), uShipMetalStrength);
         }`,
       )
       .replace(
@@ -1060,6 +1091,230 @@ function splitConnectedWingSubmeshes(
   srcGeo.dispose();
 }
 
+/**
+ * Reconstruct the missing two-piece teardrop bubble canopy windshield & seated Rebel pilot silhouette
+ * on external `a-wing.glb` (whose transparent glass subobject was omitted from the FotG POF->GLB export).
+ */
+function attachAWingExternalCanopy(root: THREE.Group): void {
+  let hullMesh: THREE.Mesh | null = null;
+  root.traverse((o) => {
+    if (!hullMesh && (o as THREE.Mesh).isMesh) hullMesh = o as THREE.Mesh;
+  });
+  const targetParent = hullMesh ? ((hullMesh as THREE.Mesh).parent ?? root) : root;
+
+  // Measured millimeter sill/arch stations [z, halfWidth, sillY, topY] along a-wing.glb cockpit tub
+  const ctrl: readonly [number, number, number, number][] = [
+    [-1.34, 0.480, 0.680, 1.270],
+    [-1.00, 0.530, 0.680, 1.335],
+    [-0.55, 0.562, 0.682, 1.405],
+    [-0.10, 0.572, 0.690, 1.468],
+    [0.25, 0.576, 0.696, 1.448],
+    [0.50, 0.576, 0.702, 1.418], // transverse canopy hoop arch
+    [0.92, 0.570, 0.696, 1.355],
+    [1.36, 0.558, 0.688, 1.258],
+    [1.82, 0.534, 0.670, 1.115],
+    [2.22, 0.484, 0.642, 0.955],
+    [2.60, 0.412, 0.608, 0.785],
+    [2.86, 0.308, 0.574, 0.646],
+    [3.04, 0.195, 0.550, 0.560], // forward nose coaming apex
+  ];
+
+  const sampleStation = (u: number): [number, number, number, number] => {
+    const f = Math.max(0, Math.min(ctrl.length - 1.0001, u * (ctrl.length - 1)));
+    const i0 = Math.floor(f);
+    const t = f - i0;
+    const s = t * t * (3 - 2 * t);
+    const a = ctrl[i0];
+    const b = ctrl[Math.min(ctrl.length - 1, i0 + 1)];
+    return [
+      a[0] + (b[0] - a[0]) * t,
+      a[1] + (b[1] - a[1]) * s,
+      a[2] + (b[2] - a[2]) * s,
+      a[3] + (b[3] - a[3]) * s,
+    ];
+  };
+
+  const nz = 28;
+  const nx = 22;
+  const positions = new Float32Array((nz + 1) * (nx + 1) * 3);
+  const indices: number[] = [];
+  let pOff = 0;
+  for (let iz = 0; iz <= nz; iz++) {
+    const [z, hw, sillY, topY] = sampleStation(iz / nz);
+    const spanY = Math.max(0.008, topY - sillY);
+    for (let ix = 0; ix <= nx; ix++) {
+      const theta = ((ix / nx) * 2 - 1) * (Math.PI * 0.5);
+      const x = Math.sin(theta) * hw;
+      const arch = Math.pow(Math.max(0, Math.cos(theta)), 0.80);
+      const y = sillY + spanY * arch;
+      positions[pOff++] = x;
+      positions[pOff++] = y;
+      positions[pOff++] = z;
+    }
+  }
+  const rowStride = nx + 1;
+  for (let iz = 0; iz < nz; iz++) {
+    for (let ix = 0; ix < nx; ix++) {
+      const a = iz * rowStride + ix;
+      const b = a + 1;
+      const c = a + rowStride;
+      const d = c + 1;
+      indices.push(a, b, d, a, d, c);
+    }
+  }
+
+  const glassGeo = new THREE.BufferGeometry();
+  glassGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  glassGeo.setIndex(indices);
+  glassGeo.computeVertexNormals();
+
+  const glassMat = new THREE.MeshStandardMaterial({
+    name: 'awing_canopy_glass',
+    color: 0x0b1522,
+    emissive: 0x071422,
+    emissiveIntensity: 0.24,
+    roughness: 0.05,
+    metalness: 0.22,
+    envMapIntensity: 2.65,
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: true,
+    side: THREE.DoubleSide,
+  });
+
+  const canopyWrap = new THREE.Group();
+  canopyWrap.name = 'AWingCanopyGroup';
+  if (hullMesh) {
+    const hm = hullMesh as THREE.Mesh;
+    canopyWrap.position.copy(hm.position);
+    canopyWrap.quaternion.copy(hm.quaternion);
+    canopyWrap.scale.copy(hm.scale);
+  }
+
+  const glassMesh = new THREE.Mesh(glassGeo, glassMat);
+  glassMesh.name = 'AWingCanopyGlass';
+  canopyWrap.add(glassMesh);
+
+  // Transverse tilt-up windshield arch frame at z = +0.50 & forward nose brow trim
+  const frameMat = new THREE.MeshStandardMaterial({
+    name: 'awing_canopy_frame',
+    color: 0x7b838e,
+    roughness: 0.30,
+    metalness: 0.78,
+  });
+  const hoopPts: THREE.Vector3[] = [];
+  for (let i = 0; i <= 18; i++) {
+    const th = ((i / 18) * 2 - 1) * (Math.PI * 0.5);
+    hoopPts.push(
+      new THREE.Vector3(
+        Math.sin(th) * 0.582,
+        0.70 + 0.724 * Math.pow(Math.max(0, Math.cos(th)), 0.80),
+        0.50,
+      ),
+    );
+  }
+  const hoopGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(hoopPts), 18, 0.036, 8, false);
+  canopyWrap.add(new THREE.Mesh(hoopGeo, frameMat));
+
+  // Seated Rebel A-Wing pilot silhouette (flight torso + white/crimson flight helmet & dark blast visor)
+  const suitMat = new THREE.MeshStandardMaterial({
+    name: 'awing_pilot_suit',
+    color: 0x2a4032,
+    roughness: 0.65,
+    metalness: 0.15,
+  });
+  const helmetMat = new THREE.MeshStandardMaterial({
+    name: 'awing_pilot_helmet',
+    color: 0xd8dce2,
+    roughness: 0.26,
+    metalness: 0.35,
+  });
+  const visorMat = new THREE.MeshStandardMaterial({
+    name: 'awing_pilot_visor',
+    color: 0x080c12,
+    roughness: 0.08,
+    metalness: 0.45,
+  });
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.36, 0.34), suitMat);
+  torso.position.set(0, 0.78, -0.06);
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.165, 14, 12), helmetMat);
+  helmet.position.set(0, 1.07, -0.02);
+  const visor = new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 10), visorMat);
+  visor.scale.set(0.95, 0.58, 0.85);
+  visor.position.set(0, 1.08, 0.055);
+  const headrest = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.54, 0.14), frameMat);
+  headrest.position.set(0, 0.96, -0.30);
+  canopyWrap.add(torso, helmet, visor, headrest);
+
+  targetParent.add(canopyWrap);
+}
+
+/**
+ * Add subtle curved interior aerospace windshield glass reflection to first-person `cockpits/awing.glb`
+ * (matching the existing sculpted A-Wing canopy arch & latch handles without obstructing pilot sightlines).
+ */
+function attachAWingCockpitCanopy(root: THREE.Group): void {
+  const fpCtrl: readonly [number, number, number, number][] = [
+    [-0.45, 0.355, -0.10, 0.320],
+    [-0.10, 0.366, -0.095, 0.358],
+    [0.20, 0.368, -0.090, 0.368],
+    [0.55, 0.352, -0.098, 0.312],
+    [0.88, 0.310, -0.118, 0.195],
+    [1.12, 0.230, -0.140, 0.035],
+    [1.21, 0.175, -0.150, -0.125],
+  ];
+  const nz = 14;
+  const nx = 16;
+  const pos = new Float32Array((nz + 1) * (nx + 1) * 3);
+  const idx: number[] = [];
+  let po = 0;
+  for (let iz = 0; iz <= nz; iz++) {
+    const f = (iz / nz) * (fpCtrl.length - 1);
+    const i0 = Math.min(fpCtrl.length - 2, Math.floor(f));
+    const t = f - i0;
+    const a = fpCtrl[i0];
+    const b = fpCtrl[i0 + 1];
+    const z = a[0] + (b[0] - a[0]) * t;
+    const hw = a[1] + (b[1] - a[1]) * t;
+    const sy = a[2] + (b[2] - a[2]) * t;
+    const ty = a[3] + (b[3] - a[3]) * t;
+    for (let ix = 0; ix <= nx; ix++) {
+      const th = ((ix / nx) * 2 - 1) * (Math.PI * 0.5);
+      pos[po++] = Math.sin(th) * hw;
+      pos[po++] = sy + Math.max(0.01, ty - sy) * Math.pow(Math.max(0, Math.cos(th)), 0.82);
+      pos[po++] = z;
+    }
+  }
+  const rs = nx + 1;
+  for (let iz = 0; iz < nz; iz++) {
+    for (let ix = 0; ix < nx; ix++) {
+      const a = iz * rs + ix;
+      const b = a + 1;
+      const c = a + rs;
+      const d = c + 1;
+      idx.push(a, d, b, a, c, d); // inward-facing normals for 1st-person interior dome
+    }
+  }
+  const fpGlassGeo = new THREE.BufferGeometry();
+  fpGlassGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  fpGlassGeo.setIndex(idx);
+  fpGlassGeo.computeVertexNormals();
+  const fpGlassMat = new THREE.MeshStandardMaterial({
+    name: 'awing_fp_canopy_glass',
+    color: 0x7cb8ea,
+    roughness: 0.04,
+    metalness: 0.14,
+    envMapIntensity: 1.95,
+    transparent: true,
+    opacity: 0.085,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const fpGlassMesh = new THREE.Mesh(fpGlassGeo, fpGlassMat);
+  fpGlassMesh.frustumCulled = false;
+  root.add(fpGlassMesh);
+}
+
 /** Preload all Fate of the Galaxy PBR GLB models & Coruscant skybox texture (concurrency-throttled & VRAM-capped on mobile). */
 export async function loadFotgAssets(
   baseUrl: string,
@@ -1097,6 +1352,9 @@ export async function loadFotgAssets(
           new THREE.Vector3(0.76, -1.228, 0.0),
           new THREE.Vector3(-0.76, -1.228, 0.0),
         );
+      } else if (key === 'awing') {
+        // Reconstruct RZ-1 A-Wing curved teardrop bubble canopy windshield & Rebel pilot silhouette
+        attachAWingExternalCanopy(root);
       }
       const isCap = key === 'isd' || key === 'interdictor' || key === 'homeone' || key === 'mc40' || key === 'venator' || key === 'dreadnaught' || key === 'nebulonb' || key === 'arquitens' || key === 'gr75' || key === 'shield_gate';
       const isWalker = key === 'atat' || key === 'atst';
@@ -1140,6 +1398,30 @@ export async function loadFotgAssets(
                   downscaleMobileTexture(sm.roughnessMap, 256);
                   downscaleMobileTexture(sm.metalnessMap, 256);
                 }
+                const isAlloyCraft =
+                  key === 'arc170' ||
+                  key === 'delta7' ||
+                  key === 'eta2_anakin' ||
+                  key === 'eta2_obiwan' ||
+                  key === 'vwing' ||
+                  key === 'vulture' ||
+                  key === 'tridroid';
+                const isAnodizedCraft =
+                  key === 'tie_fighter' ||
+                  key === 'tie_interceptor' ||
+                  key === 'tie_bomber' ||
+                  key === 'tie_defender' ||
+                  key === 'tie_avenger' ||
+                  key === 'tie_phantom' ||
+                  key === 'lambda' ||
+                  key === 'hyena' ||
+                  key === 'nantex' ||
+                  key === 'cis_shuttle' ||
+                  isWalker ||
+                  key === 'probe';
+                const shipProfile: ShipMetalProfile =
+                  key === 'n1' ? 'chrome' : isAlloyCraft ? 'alloy' : isAnodizedCraft ? 'anodized' : 'weathered';
+
                 const matNameLower = (sm.name || '').toLowerCase();
                 const isGlassMat = sm.transparent || matNameLower.includes('glass') || matNameLower.includes('canopy');
                 if (isGlassMat) {
@@ -1147,21 +1429,20 @@ export async function loadFotgAssets(
                   sm.metalness = Math.min(sm.metalness ?? 0.25, 0.22);
                   sm.envMapIntensity = 2.45;
                 } else {
-                  sm.envMapIntensity = isCap ? 1.48 : 1.55;
+                  sm.envMapIntensity = isCap ? 1.18 : shipProfile === 'weathered' ? 1.06 : shipProfile === 'anodized' ? 1.28 : 1.55;
                   if (sm.normalMap) {
-                    // Keep normalScale moderate (1.05..1.25) so JPEG-compressed GLB normal maps stay razor-clean without block noise
-                    const nBoost = isCap ? 1.45 : 1.08;
+                    const nBoost = isCap ? 1.45 : shipProfile === 'weathered' ? 1.26 : 1.08;
                     sm.normalScale.set(nBoost, nBoost);
                   } else if (sm.map && !sm.bumpMap) {
                     sm.bumpMap = sm.map;
-                    sm.bumpScale = 0.014;
+                    sm.bumpScale = 0.016;
                   }
                 }
                 if (sm.emissiveMap) {
                   sm.emissive.setHex(0xffffff);
                   sm.emissiveIntensity = isCap ? 2.25 : key === 'tridroid' ? 2.25 : 1.85;
                 }
-                // Capital Ships receive tiled ILM Aztec durasteel plating; Starfighters & Walkers receive Brushed Aerospace Metal PBR!
+                // Capital Ships receive tiled ILM Aztec durasteel plating; Starfighters & Walkers receive tailored PBR metal profiles!
                 if (isCap) {
                   const capTileScale = 11.5 / maxSpan;
                   _capAztecScaleMap.set(sm, capTileScale);
@@ -1170,7 +1451,7 @@ export async function loadFotgAssets(
                   }
                 } else if (!isMobileDevice && !isGlassMat) {
                   const shipGrainScale = (isWalker ? 16.0 : 11.0) / maxSpan;
-                  attachStarshipMetalShader(sm, shipGrainScale, key === 'n1');
+                  attachStarshipMetalShader(sm, shipGrainScale, matNameLower.includes('r2') ? 'alloy' : shipProfile);
                 }
               }
               sm.needsUpdate = true;
@@ -1647,6 +1928,9 @@ export async function loadFotgCockpit(variant: ShipVariant): Promise<THREE.Group
         const rimLight = new THREE.PointLight(0xdce8ff, 0.24, 4.5, 0);
         rimLight.position.set(0, 0.25, -0.35);
         root.add(dashLight, rimLight);
+        if (variant === 'awing') {
+          attachAWingCockpitCanopy(root);
+        }
         cockpitCache[variant] = root;
         return root;
       })

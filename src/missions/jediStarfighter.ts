@@ -22,6 +22,7 @@ export interface JediStarfighterObjective {
   failed: boolean;
   failReason: string;
   kills: number;
+  deaths?: number;
   objectivesDestroyed: number;
   tothHullPct: number;
   elapsed: number;
@@ -378,7 +379,7 @@ export class JediStarfighterMission {
   readonly game: Game;
   readonly group = new THREE.Group();
   private readonly hangarGroup = new THREE.Group();
-  private readonly worldGroup = new THREE.Group();
+  readonly worldGroup = new THREE.Group();
   private readonly boltGroup = new THREE.Group();
   private readonly lightningGroup = new THREE.Group();
 
@@ -398,8 +399,10 @@ export class JediStarfighterMission {
   private hangarBuilt = false;
   private stage = 0;
   private kills = 0;
+  private deaths = 0;
   private objectivesDestroyed = 0;
   private elapsed = 0;
+  private combatTime = 0;
   private respawnTimer = 0;
   private dustAcc = 0;
   private rnd = mulberry32(4202);
@@ -644,8 +647,10 @@ export class JediStarfighterMission {
     this.failReason = '';
     this.stage = 0;
     this.kills = 0;
+    this.deaths = 0;
     this.objectivesDestroyed = 0;
     this.elapsed = 0;
+    this.combatTime = 0;
     this.respawnTimer = 0;
     this.awaitingShipSelect = false;
     this.group.visible = true;
@@ -1974,6 +1979,10 @@ export class JediStarfighterMission {
       return;
     }
 
+    if (!this.completed && !this.failed) {
+      this.combatTime += dt;
+    }
+
     const ship = this.game.activeShip;
     if (this.skyDome) {
       this.skyDome.position.copy(this.game.camera.position);
@@ -1992,6 +2001,7 @@ export class JediStarfighterMission {
         this.respawnTimer += dt;
         if (this.respawnTimer >= 1.5) {
           this.respawnTimer = 0;
+          this.deaths++;
           this.awaitingShipSelect = true;
           if (this.game.onJediRespawnReady) {
             this.game.onJediRespawnReady();
@@ -2577,9 +2587,10 @@ export class JediStarfighterMission {
         failed: false,
         failReason: '',
         kills: this.kills,
+        deaths: this.deaths,
         objectivesDestroyed: this.objectivesDestroyed,
         tothHullPct: 0,
-        elapsed: this.elapsed,
+        elapsed: this.combatTime > 0 ? this.combatTime : this.elapsed,
       };
     }
 

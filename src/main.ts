@@ -176,9 +176,37 @@ const hgValPower = document.getElementById('hgValPower')!;
 const hgBayTabs = document.getElementById('hgBayTabs')!;
 const hgPrevBtn = document.getElementById('hgPrevBtn') as HTMLButtonElement;
 const hgNextBtn = document.getElementById('hgNextBtn') as HTMLButtonElement;
+const hgBriefBtn = document.getElementById('hgBriefBtn') as HTMLButtonElement | null;
 const hgBackBtn = document.getElementById('hgBackBtn') as HTMLButtonElement;
 const hgLaunchBtn = document.getElementById('hgLaunchBtn') as HTMLButtonElement;
 const hgHint = document.getElementById('hgHint')!;
+
+const briefingOverlay = document.getElementById('briefingOverlay')!;
+const briefingHoloCanvas = document.getElementById('briefingHoloCanvas') as HTMLCanvasElement;
+const rbHoloLabel = document.getElementById('rbHoloLabel')!;
+const rbTheaterTag = document.getElementById('rbTheaterTag')!;
+const rbSpeaker = document.getElementById('rbSpeaker')!;
+const rbWave = document.getElementById('rbWave')!;
+const rbSeries = document.getElementById('rbSeries')!;
+const rbTitle = document.getElementById('rbTitle')!;
+const rbTranscript = document.getElementById('rbTranscript')!;
+const rbObjList = document.getElementById('rbObjList')!;
+const rbMedalHint = document.getElementById('rbMedalHint')!;
+const rbBackBtn = document.getElementById('rbBackBtn') as HTMLButtonElement;
+const rbVoiceBtn = document.getElementById('rbVoiceBtn') as HTMLButtonElement;
+const rbHangarBtn = document.getElementById('rbHangarBtn') as HTMLButtonElement;
+const rbDeployXwingBtn = document.getElementById('rbDeployXwingBtn') as HTMLButtonElement;
+
+const cutsceneBanner = document.getElementById('cutsceneBanner')!;
+const csSpeaker = document.getElementById('csSpeaker')!;
+const csLine = document.getElementById('csLine')!;
+const csHint = document.getElementById('csHint')!;
+
+const mcMedalShowcase = document.getElementById('mcMedalShowcase')!;
+const mcMedalSvgBox = document.getElementById('mcMedalSvgBox')!;
+const mcMedalTierLabel = document.getElementById('mcMedalTierLabel')!;
+const mcMedalGrid = document.getElementById('mcMedalGrid')!;
+const mcNextTarget = document.getElementById('mcNextTarget')!;
 const padNote = document.getElementById('padStatus')!;
 
 const allMenuBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('#menuOverlay .menuBtn'));
@@ -392,21 +420,21 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
     id: 'nonnah',
     title: 'The Search for the Nonnah',
     series: 'Rogue Squadron 3D / Mission 03',
-    subtitle: 'Chorax Fog Basin / Rescue & Escort',
-    description: 'Locate the crashed Lambda shuttle Nonnah in the Chorax lake mist, defend it from Imperial walkers and TIE Bombers, and escort its liftoff.',
+    subtitle: 'Chorax Fog Basin / X-Wing Briefing & Escort',
+    description: 'Receive Admiral Ackbar X-Wing tactical briefing, locate the crashed Lambda shuttle Nonnah in the Chorax lake mist, defend it from walkers and TIE Bombers, and escort its liftoff.',
     planetAsset: 'assets/maps/scarif.jpg',
     focus: 'nonnah',
-    actionLabel: 'Select Ship',
+    actionLabel: 'Mission Briefing',
   },
   {
     id: 'sullust',
     title: 'Raid on Sullust',
     series: 'Rogue Squadron 3D / Mission 14',
-    subtitle: 'Volcanic Caldera / 3D Rebel Hangar Bay',
-    description: 'Inspect 7 Rebel starfighters in the 3D Hangar Bay, collapse Sullust caldera shields across 6 transmitters, smash 4 magma capacitors, and intercept escaping shuttles.',
+    subtitle: 'Volcanic Caldera / X-Wing Briefing & 3D Rebel Hangar',
+    description: 'Receive Admiral Ackbar tactical briefing, deploy in the T-65B X-Wing or 3D Rebel Hangar fleet, collapse Sullust magma laser shields across 6 transmitters, and destroy 4 magma capacitors.',
     planetAsset: 'assets/maps/sullust.jpg',
     focus: 'sullust',
-    actionLabel: 'Enter Hangar',
+    actionLabel: 'Mission Briefing',
   },
   {
     id: 'geonosis_jedi',
@@ -437,6 +465,337 @@ let selectedPodraceCircuit: PodraceCircuitId = 'boonta_eve';
 let selectedPodracer: PodracerId = 'anakin';
 let assaultShipPickerOpen = false;
 let hangarOverlayOpen = false;
+let briefingOpen = false;
+let briefingMission: 'sullust' | 'nonnah' = 'sullust';
+let briefingFromHangar = false;
+let briefingFocusIdx = 3;
+let briefingHoloRaf = 0;
+
+type RogueMedalTier = 'BRONZE' | 'SILVER' | 'GOLD';
+const MEDAL_RANK: Record<RogueMedalTier, number> = { BRONZE: 1, SILVER: 2, GOLD: 3 };
+const MEDAL_STORAGE_KEY = 'eo42_squadron_medals_v1';
+
+function loadSavedSquadronMedals(): Partial<Record<SquadronMissionId, RogueMedalTier>> {
+  try {
+    const raw = localStorage.getItem(MEDAL_STORAGE_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as Partial<Record<SquadronMissionId, RogueMedalTier>>;
+  } catch {
+    return {};
+  }
+}
+
+function recordSquadronMedal(id: SquadronMissionId, tier: RogueMedalTier): void {
+  const cur = loadSavedSquadronMedals();
+  const prev = cur[id];
+  if (!prev || MEDAL_RANK[tier] > MEDAL_RANK[prev]) {
+    cur[id] = tier;
+    try {
+      localStorage.setItem(MEDAL_STORAGE_KEY, JSON.stringify(cur));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+}
+
+function formatClockMmSs(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+function buildRogueMedalSvg(tier: RogueMedalTier): string {
+  const pal =
+    tier === 'GOLD'
+      ? { hi: '#fff7be', mid: '#f3b72b', lo: '#8c5606', rim: '#ffe680', crest: '#fff8cf' }
+      : tier === 'SILVER'
+        ? { hi: '#ffffff', mid: '#b5c8de', lo: '#4e6278', rim: '#e4f1ff', crest: '#f5faff' }
+        : { hi: '#ffe0c2', mid: '#c6733b', lo: '#612d0e', rim: '#f3b787', crest: '#ffe8d1' };
+  return `
+    <svg viewBox="0 0 108 132" width="108" height="132" aria-label="${tier} Medal">
+      <defs>
+        <linearGradient id="medDiscG" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="${pal.hi}"/>
+          <stop offset="48%" stop-color="${pal.mid}"/>
+          <stop offset="100%" stop-color="${pal.lo}"/>
+        </linearGradient>
+        <linearGradient id="medInnerG" x1="1" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${pal.lo}"/>
+          <stop offset="52%" stop-color="${pal.mid}"/>
+          <stop offset="100%" stop-color="${pal.hi}"/>
+        </linearGradient>
+      </defs>
+      <!-- Rogue Squadron Crimson & Gold Military Suspension Ribbon -->
+      <polygon points="31,2 77,2 69,46 39,46" fill="#8e1b1b" stroke="rgba(255,220,140,0.45)" stroke-width="1"/>
+      <polygon points="39,2 45,2 44,46 40,46" fill="#f0b83a"/>
+      <polygon points="63,2 69,2 68,46 64,46" fill="#f0b83a"/>
+      <rect x="35" y="43" width="38" height="6" rx="2" fill="url(#medDiscG)" stroke="${pal.lo}" stroke-width="1"/>
+      <circle cx="54" cy="52" r="4.5" fill="none" stroke="url(#medDiscG)" stroke-width="2.4"/>
+      <!-- Embossed Medallion Outer Bevel & Inner Recessed Disc -->
+      <circle cx="54" cy="86" r="37" fill="url(#medDiscG)" stroke="${pal.rim}" stroke-width="1.6"/>
+      <circle cx="54" cy="86" r="31.5" fill="url(#medInnerG)" stroke="${pal.lo}" stroke-width="1.2"/>
+      <circle cx="54" cy="86" r="27.5" fill="none" stroke="${pal.hi}" stroke-width="0.9" stroke-dasharray="3.2 2.2" opacity="0.75"/>
+      <!-- Raised Rebel Alliance Phoenix Starbird Emblem -->
+      <path d="M54 61 C56 68, 57 74, 55.8 81 C59 80, 63 76, 65 70 C65.5 67, 64 63, 61.5 60.5 C69.5 64, 75 72.5, 74.5 82.5 C74 93.5, 65.2 102.5, 54 103.5 C42.8 102.5, 34 93.5, 33.5 82.5 C33 72.5, 38.5 64, 46.5 60.5 C44 63, 42.5 67, 43 70 C45 76, 49 80, 52.2 81 C51 74, 52 68, 54 61 Z"
+            fill="${pal.crest}" stroke="${pal.lo}" stroke-width="1.1"/>
+      <polygon points="54,57 57.5,64.5 54,62.5 50.5,64.5" fill="${pal.hi}"/>
+    </svg>
+  `;
+}
+
+function showRogueSquadronMedalCeremony(
+  missionId: SquadronMissionId,
+  tier: RogueMedalTier,
+  stats: { label: string; value: string }[],
+  nextHint: string,
+): void {
+  recordSquadronMedal(missionId, tier);
+  renderSquadronMissions();
+  audio.setMusicOverride('victory');
+  audio.setMusic('victory');
+
+  mcMedalSvgBox.innerHTML = buildRogueMedalSvg(tier);
+  mcMedalTierLabel.className = `mcMedalTierLabel ${tier.toLowerCase()}`;
+  mcMedalTierLabel.textContent = `${tier} MEDAL AWARDED`;
+  mcMedalGrid.innerHTML = stats
+    .map(
+      (s) => `
+      <div class="mcStatCell">
+        <div class="mcStatVal">${s.value}</div>
+        <div class="mcStatLbl">${s.label}</div>
+      </div>`,
+    )
+    .join('');
+  mcNextTarget.textContent = nextHint;
+  mcMedalShowcase.classList.add('active');
+}
+
+function clearRogueSquadronMedalCeremony(): void {
+  mcMedalShowcase.classList.remove('active');
+  if (audio.getMusicOverride() === 'victory') {
+    audio.setMusicOverride(null);
+  }
+}
+
+// ----------------------------------------------------------------------------
+// Rogue Squadron 3D X-Wing Wireframe Hologram Renderer & Admiral Ackbar Briefing
+// ----------------------------------------------------------------------------
+const XWING_HOLO_SEGMENTS: readonly [readonly [number, number, number], readonly [number, number, number]][] = (() => {
+  const segs: [[number, number, number], [number, number, number]][] = [];
+  const add = (a: [number, number, number], b: [number, number, number]) => segs.push([a, b]);
+  const mirrorX = (a: [number, number, number], b: [number, number, number]) => {
+    add(a, b);
+    add([-a[0], a[1], a[2]], [-b[0], b[1], b[2]]);
+  };
+  // Long tapered Incom T-65B fuselage & nose cone (Z = +4.8 nose -> -3.1 tail)
+  mirrorX([0.14, 0.04, 4.85], [0.42, 0.24, 1.85]);
+  mirrorX([0.14, -0.10, 4.85], [0.46, -0.28, 1.85]);
+  mirrorX([0.42, 0.24, 1.85], [0.58, 0.34, -2.85]);
+  mirrorX([0.46, -0.28, 1.85], [0.62, -0.36, -2.85]);
+  add([-0.14, 0.04, 4.85], [0.14, 0.04, 4.85]);
+  add([-0.58, 0.34, -2.85], [0.58, 0.34, -2.85]);
+  add([-0.62, -0.36, -2.85], [0.62, -0.36, -2.85]);
+  // Faceted Rebel cockpit canopy & R2 astromech dome
+  mirrorX([0.28, 0.24, 1.95], [0.22, 0.68, 0.85]);
+  mirrorX([0.22, 0.68, 0.85], [0.22, 0.66, -0.35]);
+  mirrorX([0.22, 0.66, -0.35], [0.34, 0.32, -1.05]);
+  add([-0.22, 0.68, 0.85], [0.22, 0.68, 0.85]);
+  add([-0.22, 0.66, -0.35], [0.22, 0.66, -0.35]);
+  // R2 Astromech dome behind canopy
+  for (let i = 0; i < 8; i++) {
+    const a0 = (i / 8) * Math.PI * 2;
+    const a1 = ((i + 1) / 8) * Math.PI * 2;
+    add([Math.cos(a0) * 0.22, 0.52, -1.35 + Math.sin(a0) * 0.22], [Math.cos(a1) * 0.22, 0.52, -1.35 + Math.sin(a1) * 0.22]);
+  }
+  // 4 Locked-Open Attack S-Foils + 4L4 Fusial Turbines + Wingtip KX9 Laser Cannons
+  for (const sy of [1, -1]) {
+    const wy0 = sy * 0.24;
+    const wyTip = sy * 1.48;
+    // Wing leading, trailing & tip edges
+    mirrorX([0.58, wy0, 0.05], [4.55, wyTip, -0.55]);
+    mirrorX([0.58, wy0, -2.55], [4.55, wyTip, -2.45]);
+    mirrorX([4.55, wyTip, -0.55], [4.55, wyTip, -2.45]);
+    // Mid-wing structural rib
+    mirrorX([2.45, (wy0 + wyTip) * 0.5, -0.25], [2.45, (wy0 + wyTip) * 0.5, -2.50]);
+    // Cylindrical 4L4 engine intake & nozzle
+    const ex = 1.12;
+    const ey = sy * 0.54;
+    mirrorX([ex - 0.26, ey + 0.24, 0.35], [ex - 0.22, ey + 0.22, -3.15]);
+    mirrorX([ex + 0.26, ey + 0.24, 0.35], [ex + 0.22, ey + 0.22, -3.15]);
+    mirrorX([ex - 0.26, ey - 0.24, 0.35], [ex - 0.22, ey - 0.22, -3.15]);
+    mirrorX([ex + 0.26, ey - 0.24, 0.35], [ex + 0.22, ey - 0.22, -3.15]);
+    // Wingtip Taim & Bak KX9 laser cannon barrel + crescent flashback suppressor
+    mirrorX([4.55, wyTip, -2.45], [4.55, wyTip, 2.95]);
+    mirrorX([4.42, wyTip + 0.14, 2.75], [4.68, wyTip - 0.14, 2.75]);
+  }
+  return segs;
+})();
+
+function drawXWingBriefingHologram(nowMs: number): void {
+  const ctx = briefingHoloCanvas.getContext('2d');
+  if (!ctx) return;
+  const W = briefingHoloCanvas.width;
+  const H = briefingHoloCanvas.height;
+  ctx.clearRect(0, 0, W, H);
+
+  const t = nowMs * 0.001;
+  const cx = W * 0.5;
+  const cy = H * 0.54;
+
+  // Holotable concentric range rings & crosshairs
+  ctx.save();
+  ctx.strokeStyle = 'rgba(72, 198, 255, 0.22)';
+  ctx.lineWidth = 1;
+  for (const r of [64, 112, 158]) {
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 44, r, r * 0.28, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.moveTo(cx - 172, cy + 44);
+  ctx.lineTo(cx + 172, cy + 44);
+  ctx.stroke();
+
+  // 3D rotation matrix (slow heroic Rogue Squadron 3D turntable yaw + slight tactical pitch)
+  const yaw = t * 0.72 + 0.55;
+  const pitch = 0.28 + Math.sin(t * 0.6) * 0.06;
+  const cyaw = Math.cos(yaw);
+  const syaw = Math.sin(yaw);
+  const cp = Math.cos(pitch);
+  const sp = Math.sin(pitch);
+
+  const proj = (p: readonly [number, number, number]): [number, number, number] => {
+    const x1 = p[0] * cyaw + p[2] * syaw;
+    const z1 = -p[0] * syaw + p[2] * cyaw;
+    const y2 = p[1] * cp - z1 * sp;
+    const z2 = p[1] * sp + z1 * cp;
+    const scale = 258 / (11.5 - z2);
+    return [cx + x1 * scale, cy - y2 * scale - 8, z2];
+  };
+
+  // Glowing cyan wireframe X-Wing outer halo + crisp bright core
+  for (const pass of [0, 1]) {
+    ctx.strokeStyle = pass === 0 ? 'rgba(42, 186, 255, 0.30)' : 'rgba(176, 244, 255, 0.92)';
+    ctx.lineWidth = pass === 0 ? 3.2 : 1.25;
+    ctx.beginPath();
+    for (let i = 0; i < XWING_HOLO_SEGMENTS.length; i++) {
+      const [a, b] = XWING_HOLO_SEGMENTS[i];
+      const pa = proj(a);
+      const pb = proj(b);
+      ctx.moveTo(pa[0], pa[1]);
+      ctx.lineTo(pb[0], pb[1]);
+    }
+    ctx.stroke();
+  }
+
+  // Upper-right mini target schematic (Sullust Magma Shield Dome + 6 Pylons, or Chorax Lagoon Shuttle)
+  const tx = W - 56;
+  const ty = 46;
+  ctx.strokeStyle = briefingMission === 'sullust' ? 'rgba(255, 152, 68, 0.78)' : 'rgba(116, 232, 255, 0.78)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(tx, ty, 24, Math.PI, 0);
+  ctx.ellipse(tx, ty, 24, 7, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  for (let k = 0; k < 6; k++) {
+    const a = (k / 6) * Math.PI * 2 + t * 0.5;
+    const px = tx + Math.cos(a) * 31;
+    const py = ty + Math.sin(a) * 9;
+    ctx.fillStyle = briefingMission === 'sullust' ? '#ffb45c' : '#86ecff';
+    ctx.fillRect(px - 1.5, py - 5, 3, 5);
+  }
+
+  // Animated holographic scanline sweep
+  const scanY = ((t * 68) % (H + 24)) - 12;
+  const grad = ctx.createLinearGradient(0, scanY - 12, 0, scanY + 12);
+  grad.addColorStop(0, 'rgba(110, 228, 255, 0)');
+  grad.addColorStop(0.5, 'rgba(140, 238, 255, 0.16)');
+  grad.addColorStop(1, 'rgba(110, 228, 255, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, scanY - 12, W, 24);
+  ctx.restore();
+
+  rbWave.classList.toggle('idle', !audio.isAckbarSpeaking());
+  if (briefingOpen) {
+    briefingHoloRaf = requestAnimationFrame(drawXWingBriefingHologram);
+  }
+}
+
+const briefingBtns: HTMLButtonElement[] = [rbBackBtn, rbVoiceBtn, rbHangarBtn, rbDeployXwingBtn];
+const syncBriefingFocus = (idx = briefingFocusIdx) => {
+  briefingFocusIdx = ((idx % briefingBtns.length) + briefingBtns.length) % briefingBtns.length;
+  briefingBtns.forEach((b, i) => b.classList.toggle('sel', i === briefingFocusIdx));
+};
+briefingBtns.forEach((b, i) => b.addEventListener('mouseenter', () => syncBriefingFocus(i)));
+
+function playCurrentBriefingVoice(): void {
+  audio.playAckbarVoice(briefingMission === 'sullust' ? 'ackbar_sullust_brief' : 'ackbar_nonnah_brief');
+}
+
+function openSquadronBriefing(mission: 'sullust' | 'nonnah', fromHangar = false): void {
+  briefingMission = mission;
+  briefingFromHangar = fromHangar;
+  briefingOpen = true;
+
+  if (mission === 'sullust') {
+    rbHoloLabel.textContent = 'Tactical Hologram // T-65B X-Wing';
+    rbTheaterTag.textContent = 'Sullust Volcanic Caldera';
+    rbSpeaker.textContent = 'Admiral Ackbar // Rebel Flagship Home One';
+    rbSeries.textContent = 'Rogue Squadron 3D / Mission 14';
+    rbTitle.textContent = 'Raid on Sullust';
+    rbTranscript.textContent =
+      "Rogue Squadron, this is Admiral Ackbar. Moff Seerdon has fortified an Imperial geothermal facility deep inside Sullust's volcanic caldera, powering fleet shields across the sector. Pilot your X-Wing through the canyon, knock out the four radar outposts, destroy all six magma laser shield transmitters to collapse the deflector dome, eliminate the four magma capacitors, and intercept Seerdon's escaping shuttles. May the Force be with you.";
+    rbObjList.innerHTML = [
+      '01 Destroy 4 Canyon Radars',
+      '02 Collapse 6 Magma Shield Pylons',
+      '03 Smash 4 Magma Capacitors',
+      '04 Intercept 3 Escape Shuttles',
+    ]
+      .map((s) => `<div class="rbObjItem">${s}</div>`)
+      .join('');
+    rbMedalHint.textContent = 'Gold Medal Target: Under 3:40 | 26+ Imperial Kills | 0 Craft Losses';
+    rbHangarBtn.textContent = fromHangar ? 'Return to 3D Hangar' : 'Select Craft in 3D Hangar';
+  } else {
+    rbHoloLabel.textContent = 'Tactical Hologram // T-65B X-Wing';
+    rbTheaterTag.textContent = 'Chorax Fog Lagoons';
+    rbSpeaker.textContent = 'Admiral Ackbar // Rebel Alliance Command';
+    rbSeries.textContent = 'Rogue Squadron 3D / Mission 03';
+    rbTitle.textContent = 'The Search for the Nonnah';
+    rbTranscript.textContent =
+      'Rogue Squadron, Admiral Ackbar speaking. Our supply shuttle Nonnah has crashed in the fog-shrouded lagoons of Chorax carrying vital Imperial cipher cores. Launch in your X-Wing, locate the downed shuttle in the mist, and protect its crew from Imperial walkers and TIE Bombers until they lift off into hyperspace!';
+    rbObjList.innerHTML = [
+      '01 Recon Chorax Fog Basin',
+      '02 Destroy 3 Imperial Walkers',
+      '03 Intercept TIE Bomber Waves',
+      '04 Escort Nonnah to Hyperspace',
+    ]
+      .map((s) => `<div class="rbObjItem">${s}</div>`)
+      .join('');
+    rbMedalHint.textContent = 'Gold Medal Target: 72%+ Nonnah Hull | 18+ Imperial Kills | Under 3:15';
+    rbHangarBtn.textContent = 'Choose Rebel Starfighter';
+  }
+
+  audio.setMusicOverride('hangar');
+  audio.setMusic('hangar');
+  playCurrentBriefingVoice();
+
+  syncBriefingFocus(3);
+  briefingOverlay.style.display = 'flex';
+  cancelAnimationFrame(briefingHoloRaf);
+  briefingHoloRaf = requestAnimationFrame(drawXWingBriefingHologram);
+}
+
+function closeSquadronBriefing(stopVoice = true): void {
+  if (!briefingOpen) return;
+  briefingOpen = false;
+  briefingOverlay.style.display = 'none';
+  cancelAnimationFrame(briefingHoloRaf);
+  if (stopVoice) audio.stopAckbarVoice();
+  if (audio.getMusicOverride() === 'hangar') {
+    audio.setMusicOverride(null);
+  }
+}
 let respawnShipChoice: ShipVariant = 'starfighter';
 let respawnShipOpts: typeof ASSAULT_SHIPS = [];
 
@@ -864,6 +1223,10 @@ const syncHangarOverlay = () => {
     });
   });
 
+  if (hgBriefBtn) {
+    hgBriefBtn.style.display = ctl.kind === 'sullust' ? '' : 'none';
+    hgBriefBtn.textContent = padHints ? 'Briefing [Y]' : 'Briefing';
+  }
   hgPrevBtn.textContent = padHints ? 'Prev [L1]' : 'Prev';
   hgNextBtn.textContent = padHints ? 'Next [R1]' : 'Next';
   hgBackBtn.textContent = padHints ? 'Main Menu [B]' : 'Main Menu';
@@ -895,6 +1258,11 @@ hgNextBtn.addEventListener('click', (e) => {
 hgBackBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   returnToMainMenu();
+});
+hgBriefBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (game?.jediStarfighter?.inHangar) return;
+  openSquadronBriefing('sullust', true);
 });
 hgLaunchBtn.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -1054,11 +1422,15 @@ saSteps.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => {
 });
 
 const renderSquadronMissions = () => {
+  const earned = loadSavedSquadronMedals();
   squadronCards.innerHTML = SQUADRON_MISSIONS.map((m) => {
     const img = assetUrl(m.planetAsset);
+    const med = earned[m.id];
+    const medBadge = med ? `<span class="sqMedalPill ${med.toLowerCase()}">${med} Medal</span>` : '';
     return `
     <button class="saCard ${m.id === selectedSquadronMission ? 'active' : ''}" data-sq-mission="${m.id}">
       <img class="saCardImg" src="${img}" alt="${m.title}" loading="eager" />
+      ${medBadge}
       <div class="saCardTitle">${m.title}</div>
       <div class="saCardSub">${m.series} / ${m.subtitle}</div>
     </button>
@@ -1955,6 +2327,7 @@ mcBtns.forEach((b, i) => b.addEventListener('mouseenter', () => syncMcFocus(i)))
 arBtns.forEach((b, i) => b.addEventListener('mouseenter', () => syncArFocus(i)));
 
 const isModalDialogOpen = (): boolean =>
+  briefingOpen ||
   missionComplete.style.display === 'flex' ||
   assaultResult.style.display === 'flex' ||
   (assaultShipPickerOpen && assaultShipPicker.style.display === 'flex') ||
@@ -2062,6 +2435,18 @@ const dispatchUiNav = (nav: UiNavInput) => {
   if (game?.input.usingGamepad && !uiUsingGamepad) {
     uiUsingGamepad = true;
     syncGamepadChrome();
+  }
+
+  // 0. Rogue Squadron 3D X-Wing Tactical Briefing Room Modal
+  if (briefingOpen && briefingOverlay.style.display === 'flex') {
+    if (nav.dx !== 0 || nav.dy !== 0) {
+      syncBriefingFocus(briefingFocusIdx + (nav.dx !== 0 ? (nav.dx > 0 ? 1 : -1) : (nav.dy > 0 ? 1 : -1)));
+    } else if (nav.confirm || nav.start) {
+      briefingBtns[briefingFocusIdx]?.click();
+    } else if (nav.cancel) {
+      rbBackBtn.click();
+    }
+    return;
   }
 
   // 1. Mission Complete / Failed Modal (Order 66, Nonnah, Tatooine Podrace)
@@ -2425,6 +2810,7 @@ async function ensureGame(): Promise<Game | null> {
       };
       g.onMissionComplete = () => {
         g.input.exitLock();
+        clearRogueSquadronMedalCeremony();
         const mcSub = document.getElementById('mcSub');
         const mcTitle = document.getElementById('mcTitle');
         const mcDesc = document.getElementById('mcDesc');
@@ -2432,28 +2818,97 @@ async function ensureGame(): Promise<Game | null> {
           const obj = g.jediStarfighter.getObjective();
           if (mcSub) mcSub.textContent = 'Star Wars: Jedi Starfighter / Geonosis: Hammer and Anvil';
           if (mcTitle) mcTitle.textContent = obj.failed ? 'Mission Failed' : 'Geonosis Secured';
+          if (!obj.failed) {
+            const deaths = obj.deaths ?? 0;
+            let pts = 0;
+            if (obj.elapsed <= 215) pts += 2;
+            else if (obj.elapsed <= 295) pts += 1;
+            if (obj.kills >= 24) pts += 2;
+            else if (obj.kills >= 16) pts += 1;
+            if (deaths === 0) pts += 2;
+            else if (deaths <= 1) pts += 1;
+            const tier: RogueMedalTier = pts >= 5 ? 'GOLD' : pts >= 3 ? 'SILVER' : 'BRONZE';
+            const nextHint =
+              tier === 'GOLD'
+                ? 'Supreme Republic Ace - Highest Medal Earned!'
+                : tier === 'SILVER'
+                  ? 'Gold Target: Under 3:35 | 24+ CIS Kills | 0 Losses'
+                  : 'Silver Target: Under 4:55 | 16+ CIS Kills | <= 1 Loss';
+            showRogueSquadronMedalCeremony(
+              'geonosis_jedi',
+              tier,
+              [
+                { label: 'Combat Time', value: formatClockMmSs(obj.elapsed) },
+                { label: 'CIS Kills', value: String(obj.kills) },
+                { label: 'Objectives', value: `${obj.objectivesDestroyed}` },
+                { label: 'Craft Losses', value: String(deaths) },
+              ],
+              nextHint,
+            );
+          }
           if (mcDesc) {
             mcDesc.textContent = obj.failed
               ? obj.detail
-              : `Flying alongside Captain Nym and Siri Tachi, you destroyed the Sabaoth canyon jammers, eliminated all 4 Trihexalon chemical depots, crippled 2 Sabaoth destroyers, and defeated Commander Cavik Toth with ${obj.kills} kills in ${Math.round(obj.elapsed)}s.`;
+              : `Flying alongside Captain Nym and Siri Tachi, you destroyed the Sabaoth canyon jammers, eliminated all 4 Trihexalon chemical depots, crippled 2 Sabaoth destroyers, and defeated Commander Cavik Toth.`;
           }
         } else if (g.sullust?.active) {
           const obj = g.sullust.getObjective();
           if (mcSub) mcSub.textContent = 'Rogue Squadron / Mission 14: Raid on Sullust';
           if (mcTitle) mcTitle.textContent = obj.failed ? 'Mission Failed' : 'Raid on Sullust Complete';
+          if (!obj.failed) {
+            const deaths = obj.deaths ?? 0;
+            const tier: RogueMedalTier = obj.medal ?? 'BRONZE';
+            const nextHint =
+              tier === 'GOLD'
+                ? 'Supreme Allied Commander Citation - Highest Medal Earned!'
+                : tier === 'SILVER'
+                  ? 'Gold Target: Under 3:40 | 26+ Imperial Kills | 0 Losses'
+                  : 'Silver Target: Under 5:00 | 18+ Imperial Kills | <= 1 Loss';
+            showRogueSquadronMedalCeremony(
+              'sullust',
+              tier,
+              [
+                { label: 'Combat Time', value: formatClockMmSs(obj.elapsed) },
+                { label: 'Enemies Down', value: String(obj.kills) },
+                { label: 'Targets Hit', value: '17 / 17' },
+                { label: 'Craft Losses', value: String(deaths) },
+              ],
+              nextHint,
+            );
+          }
           if (mcDesc) {
             mcDesc.textContent = obj.failed
               ? obj.detail
-              : `You cleared the Sullust canyon sensor outposts, collapsed the caldera deflector shield across 6 transmitter pylons, destroyed all 4 geothermal magma capacitors, and intercepted all 3 escaping Imperial Lambda shuttles with ${obj.kills} Imperial kills in ${Math.round(obj.elapsed)}s.`;
+              : `You cleared the Sullust canyon sensor outposts, collapsed the caldera magma shield across 6 transmitter pylons, destroyed all 4 geothermal capacitors, and intercepted all 3 escaping Imperial shuttles.`;
           }
         } else if (g.nonnah?.active) {
           const obj = g.nonnah.getObjective();
           if (mcSub) mcSub.textContent = 'Rogue Squadron / Mission 03: Chorax';
-          if (mcTitle) mcTitle.textContent = obj.failed ? 'Mission Failed' : `Nonnah Escaped (${obj.medal ?? 'BRONZE'} Medal)`;
+          if (mcTitle) mcTitle.textContent = obj.failed ? 'Mission Failed' : 'The Nonnah Escaped';
+          if (!obj.failed) {
+            const tier: RogueMedalTier = (obj.medal as RogueMedalTier) ?? 'BRONZE';
+            const nextHint =
+              tier === 'GOLD'
+                ? 'Supreme Allied Commander Citation - Highest Medal Earned!'
+                : tier === 'SILVER'
+                  ? 'Gold Target: 72%+ Nonnah Hull | 18+ Imperial Kills'
+                  : 'Silver Target: 42%+ Nonnah Hull | 10+ Imperial Kills';
+            showRogueSquadronMedalCeremony(
+              'nonnah',
+              tier,
+              [
+                { label: 'Combat Time', value: formatClockMmSs(obj.elapsed) },
+                { label: 'Enemies Down', value: String(obj.kills) },
+                { label: 'Nonnah Hull', value: `${obj.nonnahHullPct}%` },
+                { label: 'Escort Status', value: 'HYPERSPACE' },
+              ],
+              nextHint,
+            );
+          }
           if (mcDesc) {
             mcDesc.textContent = obj.failed
               ? 'The downed Lambda-class shuttle Nonnah was destroyed by Imperial AT-AT walkers and TIE Bombers before it could jump to hyperspace.'
-              : `You located the downed Lambda shuttle Nonnah in the Chorax fog, defended it against Imperial walkers and TIE Bombers, and escorted its liftoff to hyperspace with ${obj.nonnahHullPct}% hull remaining and ${obj.kills} kills in ${Math.round(obj.elapsed)}s.`;
+              : `You located the downed Lambda shuttle Nonnah in the Chorax fog, defended it against Imperial walkers and TIE Bombers, and escorted its liftoff into hyperspace.`;
           }
         } else {
           if (mcSub) mcSub.textContent = 'Order 66 / Mission Complete';
@@ -2466,6 +2921,7 @@ async function ensureGame(): Promise<Game | null> {
       };
       g.onPodraceFinish = (pst) => {
         g.input.exitLock();
+        clearRogueSquadronMedalCeremony();
         const mcSub = document.getElementById('mcSub');
         const mcTitle = document.getElementById('mcTitle');
         const mcDesc = document.getElementById('mcDesc');
@@ -2486,6 +2942,7 @@ async function ensureGame(): Promise<Game | null> {
       };
       g.onCoruscantFinish = (info) => {
         g.input.exitLock();
+        clearRogueSquadronMedalCeremony();
         const mcSub = document.getElementById('mcSub');
         const mcTitle = document.getElementById('mcTitle');
         const mcDesc = document.getElementById('mcDesc');
@@ -2524,6 +2981,14 @@ async function ensureGame(): Promise<Game | null> {
       };
       bindHangarCallbacks(g.sullust);
       bindHangarCallbacks(g.jediStarfighter);
+      g.sullust.onCutsceneBannerChange = (open, speaker, line, hint) => {
+        cutsceneBanner.style.display = open ? 'flex' : 'none';
+        if (open) {
+          csSpeaker.textContent = speaker;
+          csLine.textContent = line;
+          csHint.textContent = hint;
+        }
+      };
       const formatDebriefClock = (sec: number): string => {
         const s = Math.max(0, Math.round(sec));
         const m = Math.floor(s / 60);
@@ -2846,19 +3311,21 @@ const launchNonnah = () => {
   );
 };
 
-const launchSullust = () => {
+const launchSullust = (skipHangar = false, initialCraft: ShipVariant = 'starfighter') => {
+  closeSquadronBriefing(true);
   setView('main');
   void launchWithBattlefrontZoom(
     'sullust',
     (g) => {
-      g.startSullust(false, 'ywing');
+      g.startSullust(skipHangar, initialCraft);
     },
     'Raid on Sullust',
-    'Rogue Squadron / Mission 14 / Rebel Hangar Bay',
+    skipHangar ? 'Rogue Squadron / Mission 14 / Incom T-65B X-Wing' : 'Rogue Squadron / Mission 14 / Rebel Hangar Bay',
   );
 };
 
 const launchJediStarfighter = () => {
+  closeSquadronBriefing(true);
   setView('main');
   void launchWithBattlefrontZoom(
     'geonosis',
@@ -2872,13 +3339,58 @@ const launchJediStarfighter = () => {
 
 function confirmSquadronMission() {
   if (selectedSquadronMission === 'nonnah') {
-    setView('nonnah');
+    openSquadronBriefing('nonnah', false);
   } else if (selectedSquadronMission === 'sullust') {
-    launchSullust();
+    openSquadronBriefing('sullust', false);
   } else {
     launchJediStarfighter();
   }
 }
+
+rbBackBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const wasFromHangar = briefingFromHangar;
+  closeSquadronBriefing(true);
+  if (!wasFromHangar) {
+    setView('squadrons');
+  }
+});
+rbVoiceBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  playCurrentBriefingVoice();
+});
+rbHangarBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (briefingMission === 'sullust') {
+    if (briefingFromHangar && game?.sullust?.inHangar) {
+      closeSquadronBriefing(true);
+    } else {
+      launchSullust(false, 'starfighter');
+    }
+  } else {
+    closeSquadronBriefing(true);
+    selectedNonnahShip = 'starfighter';
+    setView('nonnah');
+  }
+});
+rbDeployXwingBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (briefingMission === 'sullust') {
+    if (briefingFromHangar && game?.sullust?.inHangar) {
+      closeSquadronBriefing(true);
+      const xwingIdx = SULLUST_HANGAR_SHIPS.findIndex((s) => s.variant === 'starfighter');
+      if (xwingIdx >= 0) game.sullust.selectHangarIndex(xwingIdx);
+      syncHangarOverlay();
+      confirmHangarSortieLaunch();
+    } else {
+      launchSullust(true, 'starfighter');
+    }
+  } else {
+    closeSquadronBriefing(true);
+    selectedNonnahShip = 'starfighter';
+    launchNonnah();
+  }
+});
 
 const launchPodrace = () => {
   const podMeta = getPodracerSpec(selectedPodracer);
@@ -3365,6 +3877,8 @@ const preMenuTick = (now: number) => {
 requestAnimationFrame(preMenuTick);
 
 mcReplayBtn.addEventListener('click', () => {
+  clearRogueSquadronMedalCeremony();
+  missionComplete.style.display = 'none';
   if (game?.coruscantCity?.active) {
     launchCoruscant();
     return;
@@ -3411,6 +3925,9 @@ mcReplayBtn.addEventListener('click', () => {
   }
 });
 const returnToMainMenu = () => {
+  closeSquadronBriefing(true);
+  clearRogueSquadronMedalCeremony();
+  cutsceneBanner.style.display = 'none';
   missionComplete.style.display = 'none';
   assaultResult.style.display = 'none';
   hangarOverlayOpen = false;
