@@ -5,6 +5,7 @@ import { assetUrl } from './core/assetUrl';
 import { loadAvatarAssets } from './entities/avatar';
 import { loadV5RCarAssets } from './entities/v5rCarMesh';
 import { loadFotgAssets } from './entities/fotgModels';
+import { preloadTerrainPhotoTextures } from './world/terrainTextures';
 import { Order66Mission } from './missions/order66';
 import { SULLUST_HANGAR_SHIPS } from './missions/sullust';
 import { JEDI_HANGAR_SHIPS } from './missions/jediStarfighter';
@@ -2129,11 +2130,14 @@ async function ensureGame(): Promise<Game | null> {
         console.warn('FotG asset fallback:', e);
       }
 
-      setProgress(30, 'Loading GT3 Corvette C5.R (Speed Dreams)...');
+      setProgress(30, 'Loading GT3 Corvette C5.R (Speed Dreams) & photogrammetry terrain...');
       try {
-        await loadV5RCarAssets(assetUrl('assets/v5r/'));
+        await Promise.all([
+          loadV5RCarAssets(assetUrl('assets/v5r/')),
+          preloadTerrainPhotoTextures(assetUrl('assets/terrain/')),
+        ]);
       } catch (e) {
-        console.warn('V5R load fallback:', e);
+        console.warn('V5R / terrain load fallback:', e);
       }
 
       const g = await Game.create(gameCanvas, (p, lbl) => {

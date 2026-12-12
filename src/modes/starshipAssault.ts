@@ -17,12 +17,14 @@ import {
 } from '../entities/shipMeshes';
 import { buildArc170Mesh } from '../entities/arc170Mesh';
 import {
+  applyAtActCargoShaderToFotgWalker,
   buildFotgFighterMesh,
   cloneFotgModel,
   getCoruscantSkyboxTexture,
 } from '../entities/fotgModels';
 import { HullDebrisField } from '../fx/spaceFx';
 import { FighterStreak } from '../fx/fighterStreak';
+import { getTerrainPhotoUniform } from '../world/terrainTextures';
 
 // ============================================================================
 // Public Types & Metadata
@@ -1729,13 +1731,17 @@ function enhanceScarifTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.Me
  * triplanar stratified dark alpine granite on steep valley cliffs, and sparkling ice micro-crystals.
  */
 function enhanceHothTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
-  mat.customProgramCacheKey = () => 'hoth-glacier-terrain-v3';
+  mat.customProgramCacheKey = () => 'hoth-glacier-terrain-v4';
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uPhotoSnow = getTerrainPhotoUniform('hoth_snow');
+    shader.uniforms.uPhotoRock = getTerrainPhotoUniform('sullust_basalt');
     injectSaWorldVaryings(shader);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
+        uniform sampler2D uPhotoSnow;
+        uniform sampler2D uPhotoRock;
         varying vec3 vSaWorldPos;
         varying vec3 vSaWorldNorm;
         ${SA_GLSL_NOISE}`,
@@ -1748,25 +1754,32 @@ function enhanceHothTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.Mesh
           float slope = clamp(1.0 - vSaWorldNorm.y, 0.0, 1.0);
           float driftA = saFbm2(wp.xz * 0.018);
           float driftB = saFbm2(wp.xz * 0.068 + vec2(driftA * 2.6, -driftA * 2.1));
-          float microSnow = saNoise2(wp.xz * 0.55);
 
-          // Physical Linear HDR Battlefront 2015 Outpost Beta palette:
-          // Crisp gleaming sunlit snow + glacier-blue sastrugi troughs + exposed dark stratified charcoal-basalt cliffs!
-          vec3 pureSnow    = vec3(0.93, 0.965, 1.00);
-          vec3 glacialIce  = vec3(0.38, 0.58, 0.82);
-          vec3 graniteDark = vec3(0.030, 0.036, 0.048);
-          vec3 graniteMid  = vec3(0.095, 0.112, 0.138);
+          // Dual-scale anti-tiled world-space Hoth photogrammetry snowpack & dark basalt cliffs
+          mat2 hRot = mat2(0.80, -0.60, 0.60, 0.80);
+          vec3 snowPhoto = mix(
+            texture2D(uPhotoSnow, wp.xz * 0.032).rgb,
+            texture2D(uPhotoSnow, (hRot * wp.xz) * 0.0085 + vec2(0.29, 0.63)).rgb,
+            0.38
+          );
+          vec3 aw = abs(vSaWorldNorm);
+          vec2 cliffUv = (aw.x > aw.z) ? wp.zy : wp.xy;
+          vec3 rockPhoto = mix(
+            texture2D(uPhotoRock, cliffUv * 0.035).rgb,
+            texture2D(uPhotoRock, (hRot * cliffUv) * 0.0095).rgb,
+            0.35
+          );
 
-          vec3 snowCol = mix(glacialIce, pureSnow, smoothstep(0.18, 0.78, driftB * 0.72 + driftA * 0.28));
-          snowCol *= (0.95 + 0.09 * microSnow);
+          vec3 pureSnow    = vec3(0.95, 0.98, 1.02);
+          vec3 glacialIce  = vec3(0.46, 0.66, 0.88);
+          vec3 snowTint = mix(glacialIce, pureSnow, smoothstep(0.18, 0.78, driftB * 0.72 + driftA * 0.28));
+          vec3 snowCol = snowPhoto * snowTint * 1.12;
+
           float strata = saFbm2(vec2((wp.x + wp.z) * 0.048, wp.y * 0.095));
-          float fissure = saNoise2(vec2((wp.x - wp.z) * 0.16, wp.y * 0.22));
-          vec3 rockCol = mix(graniteDark, graniteMid, smoothstep(0.20, 0.82, strata * 0.75 + fissure * 0.25));
-          // Snow-dusted horizontal rock ledges inside cliff strata
+          vec3 rockCol = rockPhoto * vec3(1.18, 1.26, 1.38);
           float snowLedge = smoothstep(0.62, 0.88, strata) * (1.0 - smoothstep(0.14, 0.42, slope));
-          rockCol = mix(rockCol, pureSnow * 0.88, snowLedge * 0.72);
+          rockCol = mix(rockCol, snowCol * 0.90, snowLedge * 0.75);
 
-          // Real alpine 18-36 deg slopes (1 - cos(theta) ~ 0.05..0.19) expose jagged dark basalt rock faces!
           float rockMask = smoothstep(0.052, 0.185, slope + (strata - 0.46) * 0.075) * smoothstep(6.0, 24.0, wp.y + driftA * 14.0);
           diffuseColor.rgb = mix(snowCol, rockCol, rockMask);
         }`,
@@ -2289,7 +2302,23 @@ export class StarshipAssaultMode {
     uCameraPos: { value: THREE.Vector3 };
   } | null = null;
   private scarifBeaconMats: THREE.MeshBasicMaterial[] = [];
-  private scarifAtActs: { group: THREE.Group; legs: { hip: THREE.Group; knee: THREE.Group; phase: number }[]; basePos: THREE.Vector3; walkPhase: number }[] = [];
+  private scarifAtActs: {
+    group: THREE.Group;
+    headSkin: AtAtHeadSkin | null;
+    chinFlashes: THREE.Sprite[];
+    wakeRings: THREE.Mesh[];
+    chinFlashT: number;
+    basePos: THREE.Vector3;
+    baseYaw: number;
+    headYaw: number;
+    headPitch: number;
+    walkPhase: number;
+    alive: boolean;
+    fallT: number;
+    fallDir: number;
+    objRef: AssaultObjective;
+  }[] = [];
+  private scarifAtActGroup: THREE.Group | null = null;
   private scarifAtSts: AtStWalker[] = [];
   private scarifAtStGroup: THREE.Group | null = null;
 
@@ -2589,6 +2618,9 @@ export class StarshipAssaultMode {
     }
     if (this.scarifAtStGroup) {
       this.scarifAtStGroup.visible = this.era === 'gcw';
+    }
+    if (this.scarifAtActGroup) {
+      this.scarifAtActGroup.visible = this.era === 'gcw';
     }
     if (this.cloudCityGcwGroup) {
       this.cloudCityGcwGroup.visible = this.era === 'gcw';
@@ -4507,6 +4539,18 @@ export class StarshipAssaultMode {
       }
       if (this.scarifShieldGateGroup) {
         this.scarifShieldGateGroup.rotation.set(0, 0, 0);
+      }
+      for (let i = 0; i < this.scarifAtActs.length; i++) {
+        const w = this.scarifAtActs[i];
+        w.alive = true;
+        w.fallT = 0;
+        w.chinFlashT = 0;
+        w.headYaw = 0;
+        w.headPitch = 0.1;
+        w.group.position.copy(w.basePos);
+        w.group.rotation.set(0, w.baseYaw, 0);
+        for (let cf = 0; cf < w.chinFlashes.length; cf++) w.chinFlashes[cf].visible = false;
+        for (let r = 0; r < w.wakeRings.length; r++) w.wakeRings[r].visible = true;
       }
       for (let i = 0; i < this.scarifAtSts.length; i++) {
         this.resetGroundAtSt(this.scarifAtSts[i]);
@@ -7726,10 +7770,15 @@ export class StarshipAssaultMode {
       );
     }
 
-    // 2 Patrolling Imperial AT-ACT Cargo Walker Silhouettes wading in shallow turquoise reefs!
+    // 2 Patrolling Imperial AT-ACT Cargo Walkers (authentic FotG atat.glb rescaled + Rogue One orange cargo bays) wading in shallow turquoise reefs!
     this.scarifAtActs = [];
-    this.buildScarifAtActWalker(g, -168, -76, 0.48, 0);
-    this.buildScarifAtActWalker(g, 174, -92, -0.56, 1);
+    const scarifAtActGrp = new THREE.Group();
+    scarifAtActGrp.name = 'scarif-atact-squad';
+    scarifAtActGrp.visible = this.era === 'gcw';
+    this.scarifAtActGroup = scarifAtActGrp;
+    g.add(scarifAtActGrp);
+    this.buildScarifAtActWalker(scarifAtActGrp, 'AT-ACT Reef Cargo 1', -168, -76, 0.48, 0);
+    this.buildScarifAtActWalker(scarifAtActGrp, 'AT-ACT Reef Cargo 2', 174, -92, -0.56, 1);
 
     // 4 Imperial AT-ST Scout Walkers patrolling Scarif sandbars & turquoise reef shallows (Galactic Civil War)
     this.scarifAtSts = [];
@@ -8503,89 +8552,200 @@ export class StarshipAssaultMode {
     }
   }
 
-  private buildScarifAtActWalker(parent: THREE.Group, x: number, z: number, yaw: number, idx: number): void {
+  private buildScarifAtActWalker(
+    parent: THREE.Group,
+    name: string,
+    x: number,
+    z: number,
+    yaw: number,
+    idx: number,
+  ): void {
+    const reefFloorY = Math.max(-3.6, Math.min(-1.8, scarifHeightAt(x, z)));
     const walker = new THREE.Group();
-    walker.position.set(x, -1.5, z);
+    walker.position.set(x, reefFloorY, z);
     walker.rotation.y = yaw;
 
-    const hullNorm = getImperialHullNormalTexture();
-    const armorWhite = pbrMat(0xd6dce2, 0.42, 0.38, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.4, 0.4) });
-    const armorMid = pbrMat(0x9ca6b2, 0.44, 0.46);
-    const jointDark = pbrMat(0x2d3640, 0.36, 0.72);
-    const cargoOrange = pbrMat(0xe87622, 0.46, 0.24);
-    const redGlow = pbrMat(0xff2c22, 0.16, 0.1, { emissive: 0xff281e, emissiveIntensity: 2.2 });
+    // Rescaled taller/leggier Rogue One AT-ACT proportions built directly from authentic Fate of the Galaxy atat.glb!
+    const sx = 1.26;
+    const sy = 1.48;
+    const sz = 1.38;
+    let headSkin: AtAtHeadSkin | null = null;
+    const fotgAtAt = cloneFotgModel('atat');
+    if (fotgAtAt) {
+      fotgAtAt.scale.set(sx, sy, sz);
+      applyAtActCargoShaderToFotgWalker(fotgAtAt);
+
+      fotgAtAt.traverse((obj) => {
+        if (headSkin || !(obj as THREE.Mesh).isMesh) return;
+        const m = obj as THREE.Mesh;
+        m.geometry = m.geometry.clone();
+        const posAttr = m.geometry.getAttribute('position') as THREE.BufferAttribute;
+        if (!posAttr) return;
+        const idxList: number[] = [];
+        const restList: number[] = [];
+        const wList: number[] = [];
+        for (let vi = 0; vi < posAttr.count; vi++) {
+          const vx = posAttr.getX(vi);
+          const vy = posAttr.getY(vi);
+          const vz = posAttr.getZ(vi);
+          if (vz > 14.9 && vy > -5.5) {
+            const w = smoothstep(14.9, 17.0, vz);
+            if (w > 1e-4) {
+              idxList.push(vi);
+              restList.push(vx, vy, vz);
+              wList.push(w);
+            }
+          }
+        }
+        if (idxList.length > 0) {
+          headSkin = {
+            mesh: m,
+            posAttr,
+            indices: new Uint32Array(idxList),
+            restPos: new Float32Array(restList),
+            weights: new Float32Array(wList),
+            pivotY: -0.8,
+            pivotZ: 15.6,
+            lastYaw: 99,
+            lastPitch: 99,
+          };
+        }
+      });
+
+      if (headSkin) {
+        this.applyAtAtHeadPose(headSkin, 0, 0.10);
+        (headSkin as AtAtHeadSkin).mesh.geometry.computeVertexNormals();
+      }
+
+      fotgAtAt.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(fotgAtAt);
+      fotgAtAt.position.y = -box.min.y;
+      walker.add(fotgAtAt);
+    }
+
+    // 4 turquoise reef water-wake foam rings aligned to atat.glb's exact 4 foot/leg waterline positions!
     const foamMat = new THREE.MeshBasicMaterial({
       color: 0xe6ffff,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.62,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-
-    const hullFront = new THREE.Mesh(new THREE.BoxGeometry(9.6, 11.2, 9.5), armorWhite);
-    hullFront.position.set(0, 35, 9.5);
-    const hullRear = new THREE.Mesh(new THREE.BoxGeometry(9.6, 11.2, 9.5), armorWhite);
-    hullRear.position.set(0, 35, -9.5);
-    const cargoBay = new THREE.Mesh(new THREE.BoxGeometry(8.4, 9.2, 11.5), cargoOrange);
-    cargoBay.position.set(0, 34.5, 0);
-    const topBridge = new THREE.Mesh(new THREE.BoxGeometry(8.2, 2.8, 28), armorMid);
-    topBridge.position.set(0, 41.5, 0);
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.7, 7.2, 10).rotateX(Math.PI / 2), jointDark);
-    neck.position.set(0, 34.8, 17.5);
-    const head = new THREE.Mesh(new THREE.BoxGeometry(7.8, 7.4, 10.6), armorWhite);
-    head.position.set(0, 34.4, 25.0);
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(5.4, 1.2, 0.8), redGlow);
-    visor.position.set(0, 35.6, 30.5);
-    const bodyGrp = new THREE.Group();
-    bodyGrp.add(hullFront, hullRear, cargoBay, topBridge, neck, head, visor);
-    mergeStaticGroupByMaterial(bodyGrp);
-    walker.add(bodyGrp);
-
-    const legSpecs: [number, number, number][] = [
-      [-5.4, 10.2, 0.0],
-      [5.4, 10.2, Math.PI],
-      [-5.4, -10.2, Math.PI * 0.5],
-      [5.4, -10.2, Math.PI * 1.5],
+    const footWaterCoords: [number, number][] = [
+      [-4.11 * sx, 6.32 * sz],
+      [4.11 * sx, 4.40 * sz],
+      [-4.10 * sx, -13.93 * sz],
+      [4.11 * sx, -15.87 * sz],
     ];
-    const legs: { hip: THREE.Group; knee: THREE.Group; phase: number }[] = [];
-    for (const [lx, lz, phase] of legSpecs) {
-      const hip = new THREE.Group();
-      hip.position.set(lx, 29, lz);
-      const upperLeg = new THREE.Mesh(new THREE.BoxGeometry(2.2, 15.5, 3.0), armorMid);
-      upperLeg.position.y = -7.7;
-      const knee = new THREE.Group();
-      knee.position.set(0, -15.2, 0);
-      const kneeDisc = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 2.4, 10).rotateZ(Math.PI / 2), jointDark);
-      const lowerLeg = new THREE.Mesh(new THREE.BoxGeometry(2.0, 15.0, 2.6), armorWhite);
-      lowerLeg.position.y = -7.5;
-      const foot = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 4.6, 2.4, 10), armorMid);
-      foot.position.y = -14.8;
-      knee.add(kneeDisc, lowerLeg, foot);
-      hip.add(upperLeg, knee);
-      walker.add(hip);
-      legs.push({ hip, knee, phase });
-
-      const splash = new THREE.Mesh(new THREE.RingGeometry(2.8, 6.2, 14).rotateX(-Math.PI / 2), foamMat);
-      splash.position.set(lx, 1.85, lz);
+    const wakeRings: THREE.Mesh[] = [];
+    const waterSurfaceLocalY = -reefFloorY + 0.16;
+    for (const [lx, lz] of footWaterCoords) {
+      const splash = new THREE.Mesh(new THREE.RingGeometry(2.9, 6.4, 18).rotateX(-Math.PI / 2), foamMat);
+      splash.position.set(lx, waterSurfaceLocalY, lz);
       walker.add(splash);
+      wakeRings.push(splash);
+    }
+
+    const chinFlashMat = new THREE.SpriteMaterial({
+      map: getBeaconTexture(),
+      color: 0xff3b2e,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const chinFlashes: THREE.Sprite[] = [];
+    for (const s of [-1, 1]) {
+      const sp = new THREE.Sprite(chinFlashMat);
+      sp.position.set(s * 2.5, 42.0, 29.0);
+      sp.scale.set(9.0, 9.0, 1);
+      sp.visible = false;
+      walker.add(sp);
+      chinFlashes.push(sp);
     }
 
     parent.add(walker);
-    this.scarifAtActs.push({
+
+    const wEntry: (typeof this.scarifAtActs)[number] = {
       group: walker,
-      legs,
-      basePos: new THREE.Vector3(x, -1.5, z),
+      headSkin,
+      chinFlashes,
+      wakeRings,
+      chinFlashT: 0,
+      basePos: new THREE.Vector3(x, reefFloorY, z),
+      baseYaw: yaw,
+      headYaw: 0,
+      headPitch: 0.10,
       walkPhase: idx * 2.1,
-    });
+      alive: true,
+      fallT: 0,
+      fallDir: idx % 2 === 0 ? 1 : -1,
+      objRef: null as unknown as AssaultObjective,
+    };
+
+    const obj = this.createObjective(
+      'scarif',
+      `scarif-atact-${idx + 1}`,
+      name,
+      'empire',
+      new THREE.Vector3(x, reefFloorY + 44, z),
+      25,
+      480,
+      walker,
+      [],
+      [],
+      () => {
+        wEntry.alive = false;
+        wEntry.fallT = 0.01;
+        for (const cf of wEntry.chinFlashes) cf.visible = false;
+        for (const r of wEntry.wakeRings) r.visible = false;
+        // Massive turquoise reef splash as the 60m AT-ACT collapses into the lagoon!
+        _v5.set(x, 1.5, z);
+        this.game.fx.burst(_v5, 0xadfdf6, 48, 28, { life: 1.1, gravity: 14, up: 18, drag: 1.1 });
+      },
+      'gcw',
+      8,
+    );
+    wEntry.objRef = obj;
+    this.scarifAtActs.push(wEntry);
+
     this.mapColliders.scarif.push({
-      pos: new THREE.Vector3(x, 22, z),
-      radius: 22,
+      pos: new THREE.Vector3(x, reefFloorY + 32, z),
+      radius: 26,
       kind: 'box',
-      hx: 9,
-      hy: 22,
-      hz: 19,
+      hx: 8.8,
+      hy: 32,
+      hz: 24,
       yaw,
     });
+  }
+
+  private getScarifAtActMuzzleWorld(
+    w: (typeof this.scarifAtActs)[number],
+    side: number,
+    out: THREE.Vector3,
+  ): THREE.Vector3 {
+    if (w.headSkin) {
+      const totalPitch = 0.98 + w.headPitch;
+      const rx = side * 1.9;
+      const ry = 11.1 - w.headSkin.pivotY;
+      const rz = 25.8 - w.headSkin.pivotZ;
+      const cp = Math.cos(totalPitch);
+      const sp = Math.sin(totalPitch);
+      const py = ry * cp - rz * sp;
+      const pz = ry * sp + rz * cp;
+      const cy = Math.cos(w.headYaw);
+      const sy = Math.sin(w.headYaw);
+      out.set(
+        rx * cy + pz * sy,
+        py + w.headSkin.pivotY,
+        -rx * sy + pz * cy + w.headSkin.pivotZ,
+      );
+      w.headSkin.mesh.updateMatrixWorld(true);
+      out.applyMatrix4(w.headSkin.mesh.matrixWorld);
+      return out;
+    }
+    return out.set(w.basePos.x + side * 2.5, w.basePos.y + 42, w.basePos.z + 24);
   }
 
   private updateScarif(dt: number): void {
@@ -8627,19 +8787,78 @@ export class StarshipAssaultMode {
       const pulse = Math.sin(this.elapsed * 4.5 + i * 1.05) > 0.15;
       this.scarifBeaconMats[i].color.setHex(pulse ? 0xff2c22 : 0x551210);
     }
-    // Gentle patrolling stride + active crimson beachhead cannon fire for the 2 reef-wading AT-ACT Cargo Walkers!
-    for (let i = 0; i < this.scarifAtActs.length; i++) {
-      const w = this.scarifAtActs[i];
-      w.walkPhase += dt * 0.95;
-      w.group.position.y = w.basePos.y + Math.abs(Math.sin(w.walkPhase * 2)) * 0.35;
-      for (let l = 0; l < w.legs.length; l++) {
-        const leg = w.legs[l];
-        const s = Math.sin(w.walkPhase + leg.phase);
-        leg.hip.rotation.x = s * 0.2;
-        leg.knee.rotation.x = Math.max(0, -s) * 0.26;
-      }
-    }
+    // Heavy patrolling reef stride, live articulated atat.glb head tracking & twin chin-cannon fire for the 2 orange AT-ACT Cargo Walkers!
     if (this.era === 'gcw') {
+      const playerShip = this.game.activeShip;
+      const trackPlayer =
+        !this.scarifShieldActive &&
+        this.playerFaction === 'alliance' &&
+        playerShip &&
+        playerShip.state === 'flying' &&
+        playerShip.pos.y < 360;
+
+      for (let i = 0; i < this.scarifAtActs.length; i++) {
+        const w = this.scarifAtActs[i];
+        if (w.alive) {
+          w.walkPhase += dt * 1.05;
+          const bob = Math.abs(Math.sin(w.walkPhase * 2)) * 0.52;
+          w.group.position.set(w.basePos.x, w.basePos.y + bob, w.basePos.z);
+          w.group.rotation.set(
+            Math.sin(w.walkPhase * 2) * 0.018,
+            w.baseYaw,
+            Math.sin(w.walkPhase) * 0.022,
+          );
+
+          for (let r = 0; r < w.wakeRings.length; r++) {
+            const pulse = 1.0 + Math.sin(w.walkPhase * 2.4 + r * 1.57) * 0.14;
+            w.wakeRings[r].position.y = -w.basePos.y - bob + 0.16;
+            w.wakeRings[r].scale.set(pulse, 1, pulse);
+          }
+
+          let wantYaw = Math.sin(this.elapsed * 0.45 + i * 1.9) * 0.36;
+          let wantPitch = 0.08 + Math.cos(this.elapsed * 0.35 + i) * 0.05;
+          if (trackPlayer && playerShip) {
+            const dx = playerShip.pos.x - w.basePos.x;
+            const dy = playerShip.pos.y - (w.basePos.y + 44);
+            const dz = playerShip.pos.z - w.basePos.z;
+            const hDist = Math.max(12, Math.hypot(dx, dz));
+            let relYaw = Math.atan2(dx, dz) - w.baseYaw;
+            while (relYaw > Math.PI) relYaw -= Math.PI * 2;
+            while (relYaw < -Math.PI) relYaw += Math.PI * 2;
+            if (Math.abs(relYaw) < 0.85 && hDist < 680) {
+              wantYaw = clamp(relYaw, -0.58, 0.58);
+              wantPitch = clamp(-Math.atan2(dy, hDist), -0.26, 0.32);
+            }
+          }
+          w.headYaw = lerp(w.headYaw, wantYaw, Math.min(1, dt * 2.6));
+          w.headPitch = lerp(w.headPitch, wantPitch, Math.min(1, dt * 2.6));
+          if (w.headSkin) {
+            this.applyAtAtHeadPose(w.headSkin, w.headYaw, w.headPitch);
+          }
+
+          if (w.chinFlashT > 0) {
+            w.chinFlashT = Math.max(0, w.chinFlashT - dt);
+            const flashOn = w.chinFlashT > 0;
+            const flashScale = 6.0 + (w.chinFlashT / 0.16) * 6.0;
+            w.group.updateMatrixWorld(true);
+            for (let cf = 0; cf < w.chinFlashes.length; cf++) {
+              w.chinFlashes[cf].visible = flashOn;
+              w.chinFlashes[cf].scale.set(flashScale, flashScale, 1);
+              if (flashOn && w.headSkin) {
+                this.getScarifAtActMuzzleWorld(w, cf === 0 ? -1 : 1, _v5);
+                w.group.worldToLocal(_v5);
+                w.chinFlashes[cf].position.copy(_v5);
+              }
+            }
+          }
+        } else if (w.fallT > 0 && w.fallT < 1) {
+          w.fallT = Math.min(1, w.fallT + dt * 0.44);
+          const ease = w.fallT * w.fallT;
+          w.group.rotation.z = w.fallDir * ease * 1.18;
+          w.group.rotation.x = ease * 0.22;
+          w.group.position.y = w.basePos.y - ease * 26;
+        }
+      }
       this.updateGroundAtStWalkers(this.scarifAtSts, dt);
     }
 
@@ -8658,18 +8877,34 @@ export class StarshipAssaultMode {
       this.scarifSpaceZone = newZone;
     }
 
-    // Ground combat fire: AT-ACT walkers & Citadel AA turrets shooting across the tropical beachhead once planetary shield is breached
-    if (!this.scarifShieldActive) {
+    // Ground combat fire: AT-ACT walkers firing twin heavy chin laser cannons across the tropical beachhead once planetary shield is breached
+    if (!this.scarifShieldActive && this.era === 'gcw') {
       this.scarifGroundFireCD -= dt;
       if (this.scarifGroundFireCD <= 0 && this.scarifAtActs.length > 0) {
-        this.scarifGroundFireCD = 0.28 + this.rnd() * 0.26;
-        const w = this.scarifAtActs[Math.floor(this.rnd() * this.scarifAtActs.length)];
-        _v1.set(w.basePos.x + (this.rnd() - 0.5) * 8, 34, w.basePos.z + 18);
-        _v2.set((this.rnd() - 0.5) * 280, 35 + this.rnd() * 145, 180 + this.rnd() * 240).sub(_v1);
-        const dist = _v2.length();
-        const spd = 430;
-        _v2.divideScalar(Math.max(1, dist)).multiplyScalar(spd);
-        this.spawnVisualBolt(_v1, _v2, 'empire', true, 0, 0xff3b2c, dist / spd, 22, 3.0);
+        this.scarifGroundFireCD = 0.72 + this.rnd() * 0.52;
+        const aliveActs = this.scarifAtActs.filter((a) => a.alive);
+        if (aliveActs.length > 0) {
+          const w = aliveActs[Math.floor(this.rnd() * aliveActs.length)];
+          w.chinFlashT = 0.16;
+          w.group.updateMatrixWorld(true);
+          const fwdX = Math.sin(w.baseYaw + w.headYaw);
+          const fwdZ = Math.cos(w.baseYaw + w.headYaw);
+          const aimX = w.basePos.x + fwdX * 260 + (this.rnd() - 0.5) * 90;
+          const aimY = 28 + this.rnd() * 115;
+          const aimZ = w.basePos.z + fwdZ * 260 + (this.rnd() - 0.5) * 90;
+          for (const side of [-1, 1]) {
+            this.getScarifAtActMuzzleWorld(w, side, _v1);
+            _v2.set(aimX + side * 2.2, aimY, aimZ).sub(_v1);
+            const dist = _v2.length();
+            const spd = 430;
+            _v2.divideScalar(Math.max(1, dist)).multiplyScalar(spd);
+            this.spawnVisualBolt(_v1, _v2, 'empire', true, 0, 0xff3b2c, dist / spd, 24, 3.2);
+          }
+          if (this.game.activeShip && w.basePos.distanceToSquared(this.game.activeShip.pos) < 340 * 340) {
+            this.getScarifAtActMuzzleWorld(w, 0, _v1);
+            this.extAudio.atatLaser?.(_v1);
+          }
+        }
       }
     }
 

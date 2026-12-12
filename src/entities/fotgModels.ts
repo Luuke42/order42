@@ -888,6 +888,87 @@ export function cloneFotgModel(key: FotgModelKey): THREE.Group | null {
   return src.clone(true);
 }
 
+function hookAtActOrangeCargoShader(mat: THREE.Material, cacheKey: string): void {
+  mat.customProgramCacheKey = () => cacheKey;
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vAtActPos;
+        varying vec3 vAtActNorm;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vAtActPos = position;
+        vAtActNorm = objectNormal;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vAtActPos;
+        varying vec3 vAtActNorm;`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        {
+          vec3 objN = normalize(vAtActNorm);
+          float sideFacing = sign(vAtActPos.x) * objN.x;
+          if (abs(vAtActPos.x) > 4.2 && sideFacing > 0.85 && abs(objN.z) < 0.14) {
+            float zIn = smoothstep(-3.98, -3.88, vAtActPos.z) * (1.0 - smoothstep(5.48, 5.58, vAtActPos.z));
+            float yIn = smoothstep(-2.78, -2.68, vAtActPos.y) * (1.0 - smoothstep(6.28, 6.38, vAtActPos.y));
+            float bayMask = zIn * yIn;
+            if (bayMask > 0.005) {
+              float zInner = smoothstep(-3.72, -3.62, vAtActPos.z) * (1.0 - smoothstep(5.22, 5.32, vAtActPos.z));
+              float yInner = smoothstep(-2.52, -2.42, vAtActPos.y) * (1.0 - smoothstep(6.02, 6.12, vAtActPos.y));
+              float orangeCore = zInner * yInner;
+
+              // 3 vertical modular cargo ribs + 1 horizontal container tie-down seam
+              float vRib1 = 1.0 - smoothstep(0.05, 0.13, abs(vAtActPos.z - (-1.45)));
+              float vRib2 = 1.0 - smoothstep(0.05, 0.13, abs(vAtActPos.z - 0.80));
+              float vRib3 = 1.0 - smoothstep(0.05, 0.13, abs(vAtActPos.z - 3.05));
+              float hRib  = 1.0 - smoothstep(0.04, 0.11, abs(vAtActPos.y - 1.80));
+              float ribSeam = clamp(max(max(vRib1, vRib2), max(vRib3, hRib * 0.72)), 0.0, 1.0);
+
+              float bakedLum = clamp(dot(diffuseColor.rgb, vec3(0.3333)) * 1.52, 0.30, 1.28);
+              vec3 cargoOrange = vec3(0.88, 0.305, 0.038) * bakedLum;
+              vec3 darkSteel = diffuseColor.rgb * 0.28;
+              vec3 moduleCol = mix(darkSteel, mix(cargoOrange, cargoOrange * 0.40, ribSeam), orangeCore);
+              diffuseColor.rgb = mix(diffuseColor.rgb, moduleCol, bayMask);
+            }
+          }
+        }`,
+      );
+  };
+  mat.needsUpdate = true;
+}
+
+/**
+ * Apply Rogue One industrial safety-orange AT-ACT modular cargo bay flanks directly onto a cloned
+ * Fate of the Galaxy atat.glb walker while preserving full PBR normal/AO detail and Mobile Phong tier support.
+ */
+export function applyAtActCargoShaderToFotgWalker(walkerRoot: THREE.Object3D): void {
+  let matSeq = 0;
+  walkerRoot.traverse((obj) => {
+    if (!(obj as THREE.Mesh).isMesh) return;
+    const m = obj as THREE.Mesh;
+    const cur = m.material;
+    if (!cur || Array.isArray(cur)) return;
+    const isCurrentlyPhong = !!(cur as THREE.MeshPhongMaterial).isMeshPhongMaterial;
+    const baseStd = (_phongToStdMap.get(cur as THREE.MeshPhongMaterial) ?? cur) as THREE.MeshStandardMaterial;
+    if (!baseStd.isMeshStandardMaterial) return;
+    const seq = ++matSeq;
+    const stdClone = baseStd.clone();
+    hookAtActOrangeCargoShader(stdClone, `eo42-atact-std-v1-${seq}`);
+    const phongClone = getOrCreateMobilePhong(stdClone);
+    hookAtActOrangeCargoShader(phongClone, `eo42-atact-phong-v1-${seq}`);
+    m.material = isCurrentlyPhong ? phongClone : stdClone;
+  });
+}
+
 /** Dynamically adjust texture anisotropy across all cached & shared FotG PBR hull/cockpit textures. */
 export function applyFotgTextureAnisotropy(aniso: number): void {
   const target = Math.max(1, Math.round(aniso));

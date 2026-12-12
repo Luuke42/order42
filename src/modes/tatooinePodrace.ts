@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Game } from '../game';
 import { clamp, damp, lerp, mulberry32, smoothstep } from '../core/math';
 import { getPodracerSpec, HoverCraft, PODRACER_ROSTER, Podracer, PodracerId } from '../vehicles/hover';
+import { getTerrainPhotoUniform } from '../world/terrainTextures';
 
 export type PodraceCircuitId = 'boonta_eve' | 'malastare_100';
 
@@ -234,14 +235,16 @@ function injectWorldPosVaryings(shader: THREE.WebGLProgramParametersWithUniforms
  * normal perturbation, and quartz micro-grain roughness modulation while preserving full PBR shadows.
  */
 function enhanceTatooineSandMaterial(mat: THREE.MeshStandardMaterial, isTrack: boolean): THREE.MeshStandardMaterial {
-  const key = isTrack ? 'tatooine-sand-track-v2' : 'tatooine-sand-dune-v2';
+  const key = isTrack ? 'tatooine-sand-track-v3' : 'tatooine-sand-dune-v3';
   mat.customProgramCacheKey = () => key;
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uPhotoSand = getTerrainPhotoUniform('tatooine_sand');
     injectWorldPosVaryings(shader);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
+        uniform sampler2D uPhotoSand;
         varying vec3 vTatWorldPos;
         varying vec3 vTatWorldNorm;
         ${TATOOINE_GLSL_NOISE}`,
@@ -251,29 +254,30 @@ function enhanceTatooineSandMaterial(mat: THREE.MeshStandardMaterial, isTrack: b
         `#include <map_fragment>
         vec2 sw = vTatWorldPos.xz;
         float macroTone = tatFbm2(sw * 0.0055);
-        float midDrift = tatFbm2(sw * 0.045 + vec2(3.7, -1.9));
-        float fineGrain = tatNoise2(sw * 1.9);
-        // Asymmetric wind-blown aeolian sand ripples oriented perpendicular to prevailing desert wind
-        float ripplePhase = dot(sw, vec2(0.82, 0.57)) * 2.35 + midDrift * 4.2;
-        float rippleWave = sin(ripplePhase);
-        float rippleAsym = rippleWave + 0.28 * sin(ripplePhase * 2.0);
-        vec3 colPaleSand = vec3(0.95, 0.85, 0.67);
-        vec3 colGolden   = vec3(0.86, 0.69, 0.47);
-        vec3 colTerracotta = vec3(0.75, 0.52, 0.33);
-        vec3 sandTint = mix(colTerracotta, colGolden, smoothstep(0.22, 0.62, macroTone));
-        sandTint = mix(sandTint, colPaleSand, smoothstep(0.55, 0.88, midDrift) * 0.65);
-        sandTint *= (0.95 + 0.05 * rippleAsym + (fineGrain - 0.5) * 0.06);
+        float midDrift = tatFbm2(sw * 0.038 + vec2(3.7, -1.9));
+        // Dual-scale rotated world-space photogrammetry desert sand & cracked hardpan clay (zero tiling!)
+        mat2 tatRot = mat2(0.80, -0.60, 0.60, 0.80);
+        vec3 photoNear = texture2D(uPhotoSand, sw * 0.058).rgb;
+        vec3 photoMid  = texture2D(uPhotoSand, (tatRot * sw) * 0.0155 + vec2(0.37, 0.61)).rgb;
+        vec3 photoSand = mix(photoNear, photoMid, 0.38);
+
+        vec3 colPaleSand = vec3(1.04, 0.96, 0.84);
+        vec3 colGolden   = vec3(0.96, 0.86, 0.72);
+        vec3 colTerracotta = vec3(0.84, 0.68, 0.52);
+        vec3 macroMod = mix(colTerracotta, colGolden, smoothstep(0.22, 0.65, macroTone));
+        macroMod = mix(macroMod, colPaleSand, smoothstep(0.55, 0.88, midDrift) * 0.55);
+        vec3 sandBase = photoSand * macroMod;
         ${
           isTrack
             ? `
-        // Compacted Podracer hardpack & scorched turbine groove subtle darkening, keeping clean sandy warmth
-        diffuseColor.rgb = mix(diffuseColor.rgb, sandTint, 0.58) * (0.94 + 0.10 * midDrift);
+        // Preserve subtle scorched turbine racing groove across track width while using pure photogrammetry sand/clay!
+        float grooveShade = clamp(dot(diffuseColor.rgb, vec3(0.3333)) * 1.18, 0.72, 1.06);
+        diffuseColor.rgb = sandBase * grooveShade * (0.95 + 0.08 * midDrift);
         `
             : `
-        // Steep dune slipfaces show slightly darker iron-rich sand
         float slopeFade = clamp(1.0 - vTatWorldNorm.y, 0.0, 1.0);
-        sandTint = mix(sandTint, colTerracotta * 0.88, smoothstep(0.18, 0.58, slopeFade) * 0.55);
-        diffuseColor.rgb = mix(diffuseColor.rgb, sandTint, 0.72);
+        sandBase = mix(sandBase, sandBase * vec3(0.82, 0.68, 0.54), smoothstep(0.18, 0.58, slopeFade) * 0.55);
+        diffuseColor.rgb = sandBase;
         `
         }`,
       )
@@ -281,7 +285,8 @@ function enhanceTatooineSandMaterial(mat: THREE.MeshStandardMaterial, isTrack: b
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
         float tatSpark = tatNoise2(vTatWorldPos.xz * 7.5);
-        roughnessFactor = clamp(roughnessFactor - smoothstep(0.82, 0.99, tatSpark) * 0.26 + (tatNoise2(vTatWorldPos.xz * 0.35) - 0.5) * 0.06, 0.42, 0.98);`,
+        float clayLum = dot(texture2D(uPhotoSand, vTatWorldPos.xz * 0.058).rgb, vec3(0.3333));
+        roughnessFactor = clamp(0.86 - clayLum * 0.14 - smoothstep(0.84, 0.99, tatSpark) * 0.22, 0.46, 0.98);`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -289,17 +294,18 @@ function enhanceTatooineSandMaterial(mat: THREE.MeshStandardMaterial, isTrack: b
         {
           vec2 rUv = vTatWorldPos.xz;
           float rDrift = tatNoise2(rUv * 0.08);
-          float rPh = dot(rUv, vec2(0.82, 0.57)) * 2.35 + rDrift * 3.8;
-          float rH = (sin(rPh) + 0.25 * sin(rPh * 2.0)) * ${isTrack ? '0.024' : '0.055'}
-                   + (tatNoise2(rUv * 2.1) - 0.5) * 0.018;
+          float rPh = dot(rUv, vec2(0.82, 0.57)) * 2.15 + rDrift * 3.6;
+          float photoBump = dot(texture2D(uPhotoSand, rUv * 0.058).rgb, vec3(0.3333));
+          float rH = (sin(rPh) + 0.25 * sin(rPh * 2.0)) * ${isTrack ? '0.014' : '0.036'}
+                   + (photoBump - 0.5) * 0.065;
           vec3 surfPos = -vViewPosition;
           vec3 vSigmaX = dFdx(surfPos);
           vec3 vSigmaY = dFdy(surfPos);
           vec3 R1 = cross(vSigmaY, normal);
           vec3 R2 = cross(normal, vSigmaX);
           float fDet = dot(vSigmaX, R1);
-          float dHx = clamp(dFdx(rH), -0.25, 0.25);
-          float dHy = clamp(dFdy(rH), -0.25, 0.25);
+          float dHx = clamp(dFdx(rH), -0.22, 0.22);
+          float dHy = clamp(dFdy(rH), -0.22, 0.22);
           vec3 vGrad = sign(fDet) * (dHx * R1 + dHy * R2);
           normal = normalize(abs(fDet) * normal - vGrad);
         }`,
@@ -309,14 +315,16 @@ function enhanceTatooineSandMaterial(mat: THREE.MeshStandardMaterial, isTrack: b
 }
 
 function enhanceMalastareGroundMaterial(mat: THREE.MeshStandardMaterial, isTrack: boolean): THREE.MeshStandardMaterial {
-  const key = isTrack ? 'malastare-slate-track-v1' : 'malastare-moss-ground-v1';
+  const key = isTrack ? 'malastare-slate-track-v2' : 'malastare-moss-ground-v2';
   mat.customProgramCacheKey = () => key;
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uPhotoBasalt = getTerrainPhotoUniform('sullust_basalt');
     injectWorldPosVaryings(shader);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
+        uniform sampler2D uPhotoBasalt;
         varying vec3 vTatWorldPos;
         varying vec3 vTatWorldNorm;
         ${TATOOINE_GLSL_NOISE}`,
@@ -328,25 +336,28 @@ function enhanceMalastareGroundMaterial(mat: THREE.MeshStandardMaterial, isTrack
           vec2 sw = vTatWorldPos.xz;
           float nMac = tatFbm2(sw * 0.0065);
           float nMid = tatFbm2(sw * 0.048 + vec2(2.3, -4.1));
-          float nFine = tatNoise2(sw * 1.6);
+          mat2 mRot = mat2(0.80, -0.60, 0.60, 0.80);
+          vec3 basNear = texture2D(uPhotoBasalt, sw * 0.055).rgb;
+          vec3 basMid  = texture2D(uPhotoBasalt, (mRot * sw) * 0.015).rgb;
+          float basDetail = clamp(dot(mix(basNear, basMid, 0.36), vec3(0.3333)) * 5.2, 0.42, 1.55);
           ${
             isTrack
               ? `
           vec3 slateDark = vec3(0.042, 0.052, 0.054);
-          vec3 slateMid  = vec3(0.078, 0.095, 0.092);
-          vec3 mossEdge  = vec3(0.045, 0.115, 0.068);
+          vec3 slateMid  = vec3(0.082, 0.100, 0.096);
+          vec3 mossEdge  = vec3(0.048, 0.122, 0.072);
           vec3 roadTint = mix(slateDark, slateMid, smoothstep(0.24, 0.76, nMid));
           roadTint = mix(roadTint, mossEdge, smoothstep(0.62, 0.92, nMac) * 0.35);
-          diffuseColor.rgb = roadTint * (0.86 + 0.28 * nFine);
+          diffuseColor.rgb = roadTint * basDetail;
           `
               : `
           float slopeM = clamp(1.0 - vTatWorldNorm.y, 0.0, 1.0);
-          vec3 basaltCol = vec3(0.024, 0.030, 0.034);
-          vec3 jungleMoss = vec3(0.032, 0.108, 0.056);
-          vec3 lushJade   = vec3(0.058, 0.165, 0.092);
+          vec3 basaltCol = vec3(0.026, 0.032, 0.036);
+          vec3 jungleMoss = vec3(0.034, 0.112, 0.058);
+          vec3 lushJade   = vec3(0.062, 0.172, 0.096);
           vec3 gCol = mix(jungleMoss, lushJade, smoothstep(0.28, 0.78, nMac * 0.65 + nMid * 0.35));
           gCol = mix(gCol, basaltCol, smoothstep(0.10, 0.36, slopeM));
-          diffuseColor.rgb = gCol * (0.82 + 0.34 * nFine);
+          diffuseColor.rgb = gCol * basDetail;
           `
           }
         }`,
@@ -402,13 +413,17 @@ function enhanceMalastareBasaltMaterial(mat: THREE.MeshStandardMaterial, keySuff
  * and windblown sand dusting on upward-facing rock ledges.
  */
 function enhanceTatooineRockMaterial(mat: THREE.MeshStandardMaterial, keySuffix = 'cliff'): THREE.MeshStandardMaterial {
-  mat.customProgramCacheKey = () => `tatooine-rock-strata-${keySuffix}`;
+  mat.customProgramCacheKey = () => `tatooine-rock-strata-v3-${keySuffix}`;
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uPhotoRock = getTerrainPhotoUniform('tatooine_sandstone');
+    shader.uniforms.uPhotoSand = getTerrainPhotoUniform('tatooine_sand');
     injectWorldPosVaryings(shader);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
+        uniform sampler2D uPhotoRock;
+        uniform sampler2D uPhotoSand;
         varying vec3 vTatWorldPos;
         varying vec3 vTatWorldNorm;
         ${TATOOINE_GLSL_NOISE}`,
@@ -417,35 +432,40 @@ function enhanceTatooineRockMaterial(mat: THREE.MeshStandardMaterial, keySuffix 
         '#include <map_fragment>',
         `#include <map_fragment>
         vec3 wp = vTatWorldPos;
+        vec3 aw = abs(vTatWorldNorm);
+        vec2 rockUv = (aw.x > aw.z) ? wp.zy : wp.xy;
+        mat2 rRot = mat2(0.80, -0.60, 0.60, 0.80);
+        vec3 rockPhoto = mix(
+          texture2D(uPhotoRock, rockUv * 0.038).rgb,
+          texture2D(uPhotoRock, (rRot * rockUv) * 0.011 + vec2(0.41, 0.19)).rgb,
+          0.36
+        );
+
         float lateral = dot(wp.xz, vec2(0.73, -0.68));
         float warp = tatFbm2(wp.xz * 0.016) * 11.5 + tatFbm2(vec2(lateral * 0.08, wp.y * 0.05)) * 3.8;
         float strataY = wp.y + warp;
         float bedA = sin(strataY * 0.52);
         float bedB = sin(strataY * 1.45 + tatNoise2(wp.xz * 0.09) * 2.4);
         float fineBed = tatNoise2(vec2(strataY * 2.2, lateral * 0.14));
-        float rockGrain = tatFbm2(vec2(lateral * 0.42, wp.y * 0.36));
-        float crack = tatFbm2(vec2(lateral * 0.16 + rockGrain * 0.9, wp.y * 0.085));
 
-        vec3 rockBuff  = vec3(0.86, 0.72, 0.54);
-        vec3 rockOchre = vec3(0.77, 0.57, 0.38);
-        vec3 rockTerra = vec3(0.64, 0.41, 0.25);
-        vec3 rockVarnish = vec3(0.36, 0.23, 0.15);
+        vec3 rockBuff  = vec3(1.06, 0.96, 0.84);
+        vec3 rockOchre = vec3(0.95, 0.82, 0.68);
+        vec3 rockTerra = vec3(0.80, 0.62, 0.46);
+        vec3 rockVarnish = vec3(0.48, 0.34, 0.24);
 
-        vec3 strataCol = mix(rockOchre, rockBuff, smoothstep(-0.4, 0.55, bedA));
-        strataCol = mix(strataCol, rockTerra, smoothstep(0.25, 0.85, bedB) * 0.65);
-        float seamMask = smoothstep(0.84, 0.98, abs(sin(strataY * 0.88 + fineBed * 1.4)));
-        strataCol = mix(strataCol, rockVarnish, seamMask * 0.65);
+        vec3 strataMod = mix(rockOchre, rockBuff, smoothstep(-0.4, 0.55, bedA));
+        strataMod = mix(strataMod, rockTerra, smoothstep(0.25, 0.85, bedB) * 0.60);
+        float seamMask = smoothstep(0.86, 0.98, abs(sin(strataY * 0.88 + fineBed * 1.4)));
+        strataMod = mix(strataMod, rockVarnish, seamMask * 0.55);
 
-        // Vertical fracture crevices & gritty sandstone micro-grain
-        float creviceAO = (1.0 - smoothstep(0.56, 0.85, crack) * 0.46) * (0.84 + 0.32 * rockGrain);
-        strataCol *= creviceAO;
+        vec3 strataCol = rockPhoto * strataMod;
 
-        // Windblown pale golden sand resting naturally on upward-facing rock ledges
+        // Windblown photogrammetry golden sand resting naturally on upward-facing rock ledges
         float upDust = smoothstep(0.54, 0.88, vTatWorldNorm.y);
-        vec3 ledgeSand = vec3(0.91, 0.78, 0.58);
-        strataCol = mix(strataCol, ledgeSand, upDust * 0.72);
+        vec3 ledgeSand = texture2D(uPhotoSand, wp.xz * 0.048).rgb;
+        strataCol = mix(strataCol, ledgeSand, upDust * 0.78);
 
-        diffuseColor.rgb = mix(diffuseColor.rgb, strataCol, 0.76);`,
+        diffuseColor.rgb = strataCol;`,
       )
       .replace(
         '#include <normal_fragment_maps>',

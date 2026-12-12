@@ -7,6 +7,7 @@ import type { Ship, ShipVariant } from '../vehicles/ship';
 import type { SpaceRadarContact, SpaceTarget } from '../world/space';
 import { clamp, damp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
 import { buildFotgFighterMesh, cloneFotgModel } from '../entities/fotgModels';
+import { getTerrainPhotoUniform } from '../world/terrainTextures';
 import type { HangarBayShipSpec } from './sullust';
 
 export interface JediStarfighterObjective {
@@ -269,8 +270,10 @@ function computeRedSpireCanyonH(x: number, z: number, dx: number): number {
 }
 
 function enhanceGeonosisSandstoneMaterial(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
-  mat.customProgramCacheKey = () => 'geonosis-red-sandstone-v1';
+  mat.customProgramCacheKey = () => 'geonosis-red-sandstone-v2';
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uPhotoRock = getTerrainPhotoUniform('tatooine_sandstone');
+    shader.uniforms.uPhotoSand = getTerrainPhotoUniform('tatooine_sand');
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -289,6 +292,8 @@ function enhanceGeonosisSandstoneMaterial(mat: THREE.MeshStandardMaterial): THRE
       .replace(
         '#include <common>',
         `#include <common>
+        uniform sampler2D uPhotoRock;
+        uniform sampler2D uPhotoSand;
         varying vec3 vGnWorldPos;
         varying vec3 vGnWorldNormal;
         ${GEONOSIS_GLSL_NOISE}`,
@@ -297,24 +302,33 @@ function enhanceGeonosisSandstoneMaterial(mat: THREE.MeshStandardMaterial): THRE
         '#include <color_fragment>',
         `#include <color_fragment>
         vec3 gnN = normalize(vGnWorldNormal);
+        vec3 aw = abs(gnN);
+        vec2 gUv = (aw.y >= aw.x && aw.y >= aw.z) ? vGnWorldPos.xz : ((aw.x >= aw.z) ? vGnWorldPos.zy : vGnWorldPos.xy);
+        mat2 gRot = mat2(0.80, -0.60, 0.60, 0.80);
+        vec3 rockPhoto = mix(
+          texture2D(uPhotoRock, gUv * 0.036).rgb,
+          texture2D(uPhotoRock, (gRot * gUv) * 0.0095 + vec2(0.31, 0.57)).rgb,
+          0.36
+        );
+        vec3 dustPhoto = texture2D(uPhotoSand, vGnWorldPos.xz * 0.042).rgb;
+
         float gnMacro = gnFbm2(vGnWorldPos.xz * 0.0045);
         float gnMid = gnFbm2(vGnWorldPos.xz * 0.026 + vec2(5.7, -2.4));
-        float gnGrain = gnNoise2(vGnWorldPos.xz * 0.14);
 
-        // Wind-carved horizontal Geonosian sedimentary strata bands
+        // Wind-carved horizontal Geonosian sedimentary strata bands modulated by photogrammetry rock plates
         float strataCoord = vGnWorldPos.y * 0.145 + gnMacro * 2.6 + gnMid * 0.55;
         float strataBand = sin(strataCoord * 6.28318) * 0.5 + 0.5;
         float sharpLedge = smoothstep(0.72, 0.94, strataBand);
 
-        vec3 terracotta = vec3(0.56, 0.23, 0.12);
-        vec3 ochreDust  = vec3(0.74, 0.42, 0.22);
-        vec3 rustCliff  = vec3(0.34, 0.12, 0.07);
+        vec3 terracotta = vec3(0.86, 0.40, 0.24);
+        vec3 ochreDust  = vec3(1.02, 0.64, 0.38);
+        vec3 rustCliff  = vec3(0.54, 0.22, 0.14);
 
         float flatTop = smoothstep(0.62, 0.92, gnN.y);
-        vec3 rock = mix(rustCliff, terracotta, 0.35 + 0.65 * strataBand);
-        rock = mix(rock, ochreDust, flatTop * (0.55 + 0.35 * gnMacro) + sharpLedge * 0.18);
-        rock *= 0.86 + 0.26 * gnMid + 0.08 * (gnGrain - 0.5);
-        diffuseColor.rgb = rock;`,
+        vec3 basePhoto = mix(rockPhoto, dustPhoto, flatTop * 0.68);
+        vec3 tint = mix(rustCliff, terracotta, 0.35 + 0.65 * strataBand);
+        tint = mix(tint, ochreDust, flatTop * (0.55 + 0.35 * gnMacro) + sharpLedge * 0.18);
+        diffuseColor.rgb = basePhoto * tint;`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
@@ -487,7 +501,9 @@ export class JediStarfighterMission {
       Math.PI,
       48,
     );
-    ship.throttle = 0.92;
+    ship.foldWingsForHangar();
+    ship.throttle = 0.96;
+    this.applyAtmosphere();
 
     const p = this.game.player;
     p.dead = false;
@@ -748,12 +764,13 @@ export class JediStarfighterMission {
   private applyAtmosphere(): void {
     const scene = this.game.scene;
     if (this.phase !== 'combat') {
-      if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x06070d);
-      else scene.background.setHex(0x06070d);
-      if (!(scene.fog instanceof THREE.FogExp2)) scene.fog = new THREE.FogExp2(0x0a0d16, 0.0020);
+      if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x04050a);
+      else scene.background.setHex(0x04050a);
+      const launchFog = this.phase === 'hangar_launch' ? 0.00008 : 0.00045;
+      if (!(scene.fog instanceof THREE.FogExp2)) scene.fog = new THREE.FogExp2(0x070912, launchFog);
       else {
-        scene.fog.color.setHex(0x0a0d16);
-        scene.fog.density = 0.0020;
+        scene.fog.color.setHex(0x070912);
+        scene.fog.density = launchFog;
       }
       if (this.game.world?.sun) {
         const sun = this.game.world.sun;
@@ -933,10 +950,19 @@ export class JediStarfighterMission {
       hg.add(cone);
       this.hangarBayBeams.push(cone);
 
-      // Authentic FotG / Sketchfab 3D Starfighter parked on the pad facing the Geonosis magnetic launch bay
+      // Authentic FotG / Sketchfab 3D Starfighter parked on the pad with radiator flaps / S-foils folded in!
       const holder = new THREE.Group();
       const built = buildFotgFighterMesh(sp.variant) ?? buildRogueLiteFighterMesh(sp.variant);
       built.model.scale.setScalar(sp.padScale);
+      if (built.foilPivots) {
+        for (const fp of built.foilPivots) {
+          const ax = fp.axis ?? 'z';
+          fp.group.rotation[ax] = fp.closedAngle;
+        }
+      }
+      const gearObj = built.model.getObjectByName('gear');
+      if (gearObj) gearObj.visible = true;
+      for (const pl of built.plumes) pl.visible = false;
       holder.add(built.model);
       holder.position.set(bx, oy + sp.padY, bz);
       holder.rotation.y = Math.PI;
@@ -991,46 +1017,176 @@ export class JediStarfighterMission {
     shieldPlane.position.set(ox, oy + 10.0, HANGAR_SHIELD_Z);
     hg.add(shieldPlane);
 
-    // Distant Geonosis Ringed Red Planet & Star Backdrop outside the Acclamator launch aperture
-    const planetMat = new THREE.ShaderMaterial({
+    // 360-degree Deep-Space Starfield Skybox + Colossal 3D Ringed Red Planet Geonosis outside the Acclamator launch aperture!
+    const spaceDomeMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
       depthWrite: false,
+      fog: false,
       vertexShader: `
-        varying vec2 vUv;
+        varying vec3 vDir;
         void main() {
-          vUv = uv;
+          vDir = normalize(position);
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         }
       `,
       fragmentShader: `
-        varying vec2 vUv;
+        varying vec3 vDir;
+        ${GEONOSIS_GLSL_NOISE}
         void main() {
-          vec2 p = (vUv - 0.5) * 2.0;
-          float r = length(p);
-          if (r > 1.0) discard;
-          float z = sqrt(max(0.0, 1.0 - r * r));
-          vec3 n = normalize(vec3(p, z));
-          float lit = clamp(dot(n, normalize(vec3(-0.55, 0.45, 0.70))), 0.04, 1.0);
-          float swirl = sin(p.y * 9.0 + p.x * 4.0) * 0.5 + 0.5;
-          vec3 rust = mix(vec3(0.46, 0.16, 0.07), vec3(0.84, 0.44, 0.20), swirl);
-          vec3 rim = vec3(1.0, 0.62, 0.34) * pow(1.0 - z, 3.0) * 0.55;
-          gl_FragColor = vec4(rust * lit + rim, 1.0);
+          vec3 d = normalize(vDir);
+          vec2 uvA = vec2(atan(d.z, d.x) * 96.0, d.y * 192.0);
+          vec2 cell = floor(uvA);
+          vec2 f = fract(uvA) - 0.5;
+          float rnd = gnHash2(cell);
+          float star = smoothstep(0.986, 0.999, rnd) * smoothstep(0.38, 0.04, length(f));
+          float neb = gnFbm2(d.xy * 3.2 + vec2(d.z * 1.9, -1.4));
+          vec3 base = vec3(0.008, 0.010, 0.022) + vec3(0.048, 0.022, 0.012) * smoothstep(0.42, 0.86, neb);
+          vec3 starCol = mix(vec3(0.76, 0.88, 1.0), vec3(1.0, 0.88, 0.72), gnHash2(cell + 23.7));
+          gl_FragColor = vec4(base + starCol * star * 1.38, 1.0);
         }
       `,
     });
-    const geonosisOrb = new THREE.Mesh(new THREE.PlaneGeometry(165, 165), planetMat);
-    geonosisOrb.position.set(ox - 28, oy - 8, HANGAR_SHIELD_Z - 240);
-    const ringGeo = new THREE.RingGeometry(102, 152, 64);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xc98a5b,
+    const spaceDome = new THREE.Mesh(new THREE.SphereGeometry(2250, 40, 28), spaceDomeMat);
+    spaceDome.position.set(ox, oy, HANGAR_SHIELD_Z - 480);
+    hg.add(spaceDome);
+
+    const geonosisPlanetMat = new THREE.ShaderMaterial({
+      fog: false,
+      vertexShader: `
+        varying vec3 vObjNorm;
+        varying vec3 vWorldNorm;
+        varying vec3 vWorldPos;
+        void main() {
+          vObjNorm = normalize(position);
+          vWorldNorm = normalize(mat3(modelMatrix) * normal);
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vObjNorm;
+        varying vec3 vWorldNorm;
+        varying vec3 vWorldPos;
+        ${GEONOSIS_GLSL_NOISE}
+        void main() {
+          vec3 N = normalize(vWorldNorm);
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          vec3 L = normalize(vec3(-0.56, 0.48, 0.67));
+          vec3 p = normalize(vObjNorm);
+          vec2 sph = vec2(atan(p.z, p.x) * 2.1, p.y * 3.8);
+
+          float continents = gnFbm2(sph * 2.6 + vec2(0.8, -1.5));
+          float canyons = 1.0 - abs(gnFbm2(sph * 6.8 + continents * 1.3) * 2.0 - 1.0);
+          float dust = gnFbm2(vec2(sph.x * 2.3 + continents * 0.65, sph.y * 4.4));
+
+          vec3 colRustDark = vec3(0.28, 0.085, 0.035);
+          vec3 colTerracotta = vec3(0.68, 0.27, 0.11);
+          vec3 colOchreSand = vec3(0.88, 0.56, 0.30);
+          vec3 surf = mix(colRustDark, colTerracotta, smoothstep(0.22, 0.72, continents));
+          surf = mix(surf, colOchreSand, smoothstep(0.55, 0.88, dust) * 0.55);
+          surf *= mix(1.0, 0.52, smoothstep(0.76, 0.96, canyons));
+
+          float ndl = dot(N, L);
+          float lit = smoothstep(-0.14, 0.78, ndl);
+          vec3 col = surf * (0.04 + 0.96 * lit);
+
+          // Swirling ochre dust storm bands in Geonosis's upper atmosphere
+          float stormMask = smoothstep(0.54, 0.84, gnFbm2(vec2(sph.x * 1.9 - 1.2, sph.y * 5.2)));
+          col = mix(col, vec3(0.95, 0.68, 0.44) * (0.05 + 0.95 * lit), stormMask * 0.36);
+
+          float rim = pow(1.0 - max(0.0, dot(N, V)), 3.2);
+          vec3 rimCol = mix(vec3(0.76, 0.30, 0.10), vec3(1.0, 0.68, 0.38), clamp(ndl * 0.5 + 0.5, 0.0, 1.0));
+          col += rimCol * rim * (0.28 + 0.60 * clamp(ndl + 0.35, 0.0, 1.0));
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const geonosisOrb = new THREE.Mesh(new THREE.SphereGeometry(520, 64, 48), geonosisPlanetMat);
+    geonosisOrb.position.set(ox - 28, oy - 165, HANGAR_SHIELD_Z - 800);
+    hg.add(geonosisOrb);
+
+    const geonosisLimbMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
       transparent: true,
-      opacity: 0.46,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+      vertexShader: `
+        varying vec3 vWorldNorm;
+        varying vec3 vWorldPos;
+        void main() {
+          vWorldNorm = normalize(mat3(modelMatrix) * normal);
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vWorldNorm;
+        varying vec3 vWorldPos;
+        void main() {
+          vec3 N = normalize(vWorldNorm);
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          vec3 L = normalize(vec3(-0.56, 0.48, 0.67));
+          float mu = clamp(dot(-N, V), 0.0, 1.0);
+          float rim = pow(smoothstep(0.0, 0.32, mu), 1.8) * exp(-max(0.0, mu - 0.28) * 7.5);
+          float sunSide = smoothstep(-0.35, 0.65, dot(-N, L));
+          vec3 col = mix(vec3(0.75, 0.28, 0.08), vec3(1.0, 0.66, 0.36), sunSide);
+          gl_FragColor = vec4(col, rim * (0.18 + 0.50 * sunSide));
+        }
+      `,
+    });
+    const geonosisLimb = new THREE.Mesh(new THREE.SphereGeometry(546, 48, 36), geonosisLimbMat);
+    geonosisLimb.position.copy(geonosisOrb.position);
+    hg.add(geonosisLimb);
+
+    // Concentric 3D Geonosian Rocky Asteroid Ring System spanning the horizon!
+    const ringGeo = new THREE.RingGeometry(635, 980, 96, 4);
+    const ringMat = new THREE.ShaderMaterial({
+      transparent: true,
       side: THREE.DoubleSide,
       depthWrite: false,
+      fog: false,
+      vertexShader: `
+        varying vec3 vLocal;
+        void main() {
+          vLocal = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vLocal;
+        ${GEONOSIS_GLSL_NOISE}
+        void main() {
+          float r = length(vLocal.xy);
+          float t = clamp((r - 635.0) / (980.0 - 635.0), 0.0, 1.0);
+          float bands = sin(t * 68.0) * 0.5 + 0.5;
+          float fine = sin(t * 210.0) * 0.5 + 0.5;
+          float cassiniGap = smoothstep(0.04, 0.11, abs(t - 0.56));
+          float edgeFade = smoothstep(0.0, 0.09, t) * (1.0 - smoothstep(0.88, 1.0, t));
+          float grit = gnNoise2(vLocal.xy * 0.09);
+          vec3 col = mix(vec3(0.54, 0.34, 0.20), vec3(0.92, 0.72, 0.50), bands * 0.65 + fine * 0.35);
+          col *= (0.78 + 0.42 * grit);
+          float alpha = edgeFade * cassiniGap * (0.28 + 0.44 * bands) * (0.75 + 0.35 * grit);
+          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.78));
+        }
+      `,
     });
     const geonosisRing = new THREE.Mesh(ringGeo, ringMat);
     geonosisRing.position.copy(geonosisOrb.position);
-    geonosisRing.rotation.set(1.18, 0.25, -0.32);
-    hg.add(geonosisOrb, geonosisRing);
+    geonosisRing.rotation.set(1.24, 0.22, -0.28);
+    hg.add(geonosisRing);
+
+    // Escorting Republic Venator Star Destroyer in Geonosis high orbit
+    const ven = cloneFotgModel('venator');
+    if (ven) {
+      ven.scale.setScalar(0.32);
+      ven.position.set(ox + 155, oy + 22, HANGAR_SHIELD_Z - 380);
+      ven.rotation.y = -0.52;
+      hg.add(ven);
+    }
 
     this.hangarSpot = new THREE.PointLight(0xffe4c4, 38, 42, 1.4);
     this.hangarFill = new THREE.PointLight(0x78c8ff, 18, 36, 1.5);
@@ -1879,16 +2035,24 @@ export class JediStarfighterMission {
       return;
     }
 
-    const lift = smoothstep(0.0, 0.62, t) * 5.2;
-    const accelDist = Math.pow(Math.max(0, t - 0.14), 2.15) * 44;
+    const lift = smoothstep(0.0, 0.65, t) * 5.2 - smoothstep(1.25, 2.6, t) * 9.5;
+    const accelDist = Math.pow(Math.max(0, t - 0.12), 1.95) * 34;
     ship.pos.set(
-      lerp(this.hangarLaunchStart.x, HANGAR_ORIGIN.x, smoothstep(0.2, 1.35, t) * 0.35),
+      lerp(this.hangarLaunchStart.x, HANGAR_ORIGIN.x - 4, smoothstep(0.2, 1.5, t) * 0.48),
       this.hangarLaunchStart.y + 0.6 + lift,
       this.hangarLaunchStart.z - accelDist,
     );
+    const divePitch = smoothstep(1.15, 2.55, t) * 0.14;
     ship.q.setFromAxisAngle(_up, Math.PI);
-    ship.speed = 48 + smoothstep(0.1, 1.45, t) * 148;
-    ship.boosting = t > 0.45;
+    if (divePitch > 0.0001) {
+      _q1.setFromAxisAngle(new THREE.Vector3(1, 0, 0), divePitch);
+      ship.q.multiply(_q1);
+    }
+    ship.speed = 48 + smoothstep(0.1, 2.2, t) * 122;
+    // Keep Eta-2 radiator flaps & ARC-170 S-foils folded inside the hangar, then pop open in Geonosis orbit!
+    const outsideHangar = ship.pos.z < HANGAR_SHIELD_Z - 6 && t > 0.98;
+    ship.sfoilTarget = outsideHangar ? 1 : 0;
+    ship.boosting = false;
     ship.throttle = 1.0;
     ship.sync();
     this.game.player.pos.copy(ship.pos);
@@ -1900,16 +2064,22 @@ export class JediStarfighterMission {
     }
 
     const cam = this.game.camera;
-    cam.fov = lerp(52, 74, smoothstep(0.0, 1.35, t));
+    cam.fov = lerp(52, 72, smoothstep(0.0, 1.75, t));
     cam.updateProjectionMatrix();
+    const outBlend = smoothstep(0.85, 1.85, t);
     cam.position.set(
-      HANGAR_ORIGIN.x + (ship.pos.x - HANGAR_ORIGIN.x) * 0.85,
-      ship.pos.y + 3.4,
-      Math.min(HANGAR_ORIGIN.z + 22, ship.pos.z + 13.5),
+      HANGAR_ORIGIN.x + lerp((ship.pos.x - HANGAR_ORIGIN.x) * 0.86, (ship.pos.x - HANGAR_ORIGIN.x) + 1.6, outBlend),
+      ship.pos.y + lerp(3.3, 4.4, outBlend),
+      Math.min(HANGAR_ORIGIN.z + 22, ship.pos.z + lerp(13.2, 15.2, outBlend)),
     );
-    cam.lookAt(ship.pos.x, ship.pos.y + 0.6, ship.pos.z - 28);
+    cam.lookAt(
+      ship.pos.x - outBlend * 4.5,
+      ship.pos.y + lerp(0.6, -5.2, outBlend),
+      ship.pos.z - 42,
+    );
 
-    if (t >= 1.48 || ship.pos.z < HANGAR_SHIELD_Z - 36) {
+    if (t >= 2.62 || ship.pos.z < HANGAR_SHIELD_Z - 175) {
+      ship.sfoilTarget = 1;
       ship.boosting = false;
       this.beginCombatOnGeonosis(this.playerVariant, true);
     }

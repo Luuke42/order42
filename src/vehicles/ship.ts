@@ -66,161 +66,161 @@ interface ShipSpec {
 export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
   starfighter: {
     name: 'X-Wing Starfighter',
-    cruiseMin: 47, cruiseSpan: 102, boostSpeed: 242, agility: 1.12,
+    cruiseMin: 18, cruiseSpan: 131, boostSpeed: 242, agility: 1.12,
     maxShields: 110, shieldRegen: 13, maxHull: 110,
     fireCD: 0.092, heatPerShot: 0.044, laserColor: 0xff463c, laserDmg: 10.5, missileCD: 2.8,
     camDist: 10.1, camHeight: 2.75,
   },
   awing: {
     name: 'A-Wing Interceptor',
-    cruiseMin: 57, cruiseSpan: 124, boostSpeed: 284, agility: 1.44,
+    cruiseMin: 21, cruiseSpan: 160, boostSpeed: 284, agility: 1.44,
     maxShields: 85, shieldRegen: 16, maxHull: 85,
     fireCD: 0.080, heatPerShot: 0.042, laserColor: 0xff4c4c, laserDmg: 9.5, missileCD: 2.3,
     camDist: 8.7, camHeight: 2.3,
   },
   tie_fighter: {
     name: 'TIE/ln Fighter',
-    cruiseMin: 52, cruiseSpan: 112, boostSpeed: 258, agility: 1.34,
+    cruiseMin: 19, cruiseSpan: 145, boostSpeed: 258, agility: 1.34,
     maxShields: 42, shieldRegen: 18, maxHull: 92,
     fireCD: 0.078, heatPerShot: 0.036, laserColor: 0x3eff5c, laserDmg: 8.8, missileCD: 3.1,
     camDist: 8.5, camHeight: 2.4,
   },
   tie_interceptor: {
     name: 'TIE Interceptor',
-    cruiseMin: 55, cruiseSpan: 119, boostSpeed: 274, agility: 1.40,
+    cruiseMin: 20, cruiseSpan: 154, boostSpeed: 274, agility: 1.40,
     maxShields: 60, shieldRegen: 22, maxHull: 105,
     fireCD: 0.070, heatPerShot: 0.034, laserColor: 0x3eff5c, laserDmg: 9, missileCD: 2.8,
     camDist: 9.0, camHeight: 2.5,
   },
   tie_phantom: {
     name: 'V38 TIE Phantom',
-    cruiseMin: 59, cruiseSpan: 128, boostSpeed: 294, agility: 1.50,
+    cruiseMin: 22, cruiseSpan: 165, boostSpeed: 294, agility: 1.50,
     maxShields: 95, shieldRegen: 22, maxHull: 112,
     fireCD: 0.068, heatPerShot: 0.036, laserColor: 0x3eff5c, laserDmg: 11.2, missileCD: 2.4,
     camDist: 10.8, camHeight: 3.0,
   },
   ywing: {
     name: 'Y-Wing Bomber',
-    cruiseMin: 39, cruiseSpan: 86, boostSpeed: 198, agility: 0.88,
+    cruiseMin: 14, cruiseSpan: 111, boostSpeed: 198, agility: 0.88,
     maxShields: 140, shieldRegen: 14, maxHull: 150,
     fireCD: 0.135, heatPerShot: 0.055, laserColor: 0xff6238, laserDmg: 14.5, missileCD: 1.65,
     camDist: 10.8, camHeight: 2.95,
   },
   uwing: {
     name: 'U-Wing Gunship',
-    cruiseMin: 42, cruiseSpan: 94, boostSpeed: 222, agility: 0.96,
+    cruiseMin: 15, cruiseSpan: 121, boostSpeed: 222, agility: 0.96,
     maxShields: 148, shieldRegen: 15, maxHull: 158,
     fireCD: 0.112, heatPerShot: 0.046, laserColor: 0xff463c, laserDmg: 14.5, missileCD: 1.9,
     camDist: 15.5, camHeight: 4.0,
   },
   bwing: {
     name: 'B-Wing Assault Fighter',
-    cruiseMin: 40, cruiseSpan: 91, boostSpeed: 214, agility: 0.94,
+    cruiseMin: 15, cruiseSpan: 116, boostSpeed: 214, agility: 0.94,
     maxShields: 158, shieldRegen: 16, maxHull: 152,
     fireCD: 0.108, heatPerShot: 0.044, laserColor: 0xff4838, laserDmg: 16.5, missileCD: 1.5,
     camDist: 20.8, camHeight: 10.5,
   },
   ewing: {
     name: 'E-Wing Escort Fighter',
-    cruiseMin: 54, cruiseSpan: 116, boostSpeed: 268, agility: 1.32,
+    cruiseMin: 20, cruiseSpan: 150, boostSpeed: 268, agility: 1.32,
     maxShields: 126, shieldRegen: 18, maxHull: 122,
     fireCD: 0.082, heatPerShot: 0.040, laserColor: 0xff483c, laserDmg: 12.5, missileCD: 2.1,
     camDist: 10.1, camHeight: 2.7,
   },
   yt1300: {
     name: 'YT-1300 Millennium Falcon',
-    cruiseMin: 47, cruiseSpan: 106, boostSpeed: 256, agility: 0.92,
+    cruiseMin: 17, cruiseSpan: 136, boostSpeed: 256, agility: 0.92,
     maxShields: 210, shieldRegen: 20, maxHull: 225,
     fireCD: 0.105, heatPerShot: 0.038, laserColor: 0xff4c38, laserDmg: 16.5, missileCD: 1.8,
     camDist: 20.4, camHeight: 5.7,
   },
   tie_bomber: {
     name: 'TIE Bomber',
-    cruiseMin: 39, cruiseSpan: 88, boostSpeed: 202, agility: 0.90,
+    cruiseMin: 14, cruiseSpan: 113, boostSpeed: 202, agility: 0.90,
     maxShields: 65, shieldRegen: 18, maxHull: 165,
     fireCD: 0.125, heatPerShot: 0.048, laserColor: 0x3eff5c, laserDmg: 13.5, missileCD: 1.55,
     camDist: 10.5, camHeight: 2.85,
   },
   lambda: {
     name: 'Lambda T-4a Shuttle',
-    cruiseMin: 37, cruiseSpan: 83, boostSpeed: 198, agility: 0.80,
+    cruiseMin: 13, cruiseSpan: 107, boostSpeed: 198, agility: 0.80,
     maxShields: 180, shieldRegen: 17, maxHull: 205,
     fireCD: 0.118, heatPerShot: 0.042, laserColor: 0x3eff5c, laserDmg: 15.5, missileCD: 1.9,
     camDist: 22.6, camHeight: 8.2,
   },
   arc170: {
     name: 'ARC-170 Starfighter',
-    cruiseMin: 46, cruiseSpan: 101, boostSpeed: 235, agility: 1.02,
+    cruiseMin: 17, cruiseSpan: 130, boostSpeed: 235, agility: 1.02,
     maxShields: 130, shieldRegen: 15, maxHull: 135,
     fireCD: 0.105, heatPerShot: 0.046, laserColor: 0x48ff68, laserDmg: 14, missileCD: 2.1,
     camDist: 12.6, camHeight: 3.2,
   },
   vwing: {
     name: 'Republic V-Wing',
-    cruiseMin: 57, cruiseSpan: 122, boostSpeed: 280, agility: 1.42,
+    cruiseMin: 21, cruiseSpan: 158, boostSpeed: 280, agility: 1.42,
     maxShields: 88, shieldRegen: 16, maxHull: 88,
     fireCD: 0.078, heatPerShot: 0.040, laserColor: 0x48ff72, laserDmg: 9.5, missileCD: 2.3,
     camDist: 8.5, camHeight: 2.3,
   },
   z95: {
     name: 'Z-95 Headhunter',
-    cruiseMin: 49, cruiseSpan: 108, boostSpeed: 249, agility: 1.22,
+    cruiseMin: 18, cruiseSpan: 139, boostSpeed: 249, agility: 1.22,
     maxShields: 105, shieldRegen: 14, maxHull: 108,
     fireCD: 0.088, heatPerShot: 0.042, laserColor: 0x48ff68, laserDmg: 11, missileCD: 2.2,
     camDist: 9.9, camHeight: 2.7,
   },
   n1: {
     name: 'Naboo N-1 Starfighter',
-    cruiseMin: 57, cruiseSpan: 124, boostSpeed: 285, agility: 1.48,
+    cruiseMin: 21, cruiseSpan: 160, boostSpeed: 285, agility: 1.48,
     maxShields: 92, shieldRegen: 18, maxHull: 88,
     fireCD: 0.076, heatPerShot: 0.038, laserColor: 0x48ff72, laserDmg: 10, missileCD: 2.3,
     camDist: 9.4, camHeight: 2.5,
   },
   delta7: {
     name: 'Delta-7 Aethersprite',
-    cruiseMin: 58, cruiseSpan: 125, boostSpeed: 288, agility: 1.72, rollSpeed: 4.35,
+    cruiseMin: 21, cruiseSpan: 162, boostSpeed: 288, agility: 1.72, rollSpeed: 4.35,
     maxShields: 115, shieldRegen: 19, maxHull: 105,
     fireCD: 0.076, heatPerShot: 0.036, laserColor: 0x48ff72, laserDmg: 12.5, missileCD: 2.1,
     camDist: 9.6, camHeight: 2.55,
   },
   eta2_anakin: {
     name: "Anakin's Eta-2 Interceptor",
-    cruiseMin: 61, cruiseSpan: 130, boostSpeed: 298, agility: 1.86, rollSpeed: 4.85,
+    cruiseMin: 22, cruiseSpan: 169, boostSpeed: 298, agility: 1.86, rollSpeed: 4.85,
     maxShields: 108, shieldRegen: 18, maxHull: 112,
     fireCD: 0.070, heatPerShot: 0.034, laserColor: 0x48ff72, laserDmg: 13.5, missileCD: 1.95,
     camDist: 9.2, camHeight: 2.45,
   },
   eta2_obiwan: {
     name: "Obi-Wan's Eta-2 Interceptor",
-    cruiseMin: 59, cruiseSpan: 126, boostSpeed: 292, agility: 1.80, rollSpeed: 4.65,
+    cruiseMin: 22, cruiseSpan: 163, boostSpeed: 292, agility: 1.80, rollSpeed: 4.65,
     maxShields: 124, shieldRegen: 21, maxHull: 114,
     fireCD: 0.074, heatPerShot: 0.034, laserColor: 0x48ff72, laserDmg: 12.5, missileCD: 2.05,
     camDist: 9.2, camHeight: 2.45,
   },
   vulture: {
     name: 'CIS Vulture Droid',
-    cruiseMin: 54, cruiseSpan: 118, boostSpeed: 270, agility: 1.46,
+    cruiseMin: 20, cruiseSpan: 152, boostSpeed: 270, agility: 1.46,
     maxShields: 55, shieldRegen: 20, maxHull: 95,
     fireCD: 0.074, heatPerShot: 0.036, laserColor: 0xff4234, laserDmg: 9, missileCD: 2.5,
     camDist: 8.4, camHeight: 2.25,
   },
   tridroid: {
     name: 'Droid Tri-Fighter',
-    cruiseMin: 59, cruiseSpan: 126, boostSpeed: 292, agility: 1.78, rollSpeed: 4.65,
+    cruiseMin: 22, cruiseSpan: 163, boostSpeed: 292, agility: 1.78, rollSpeed: 4.65,
     maxShields: 68, shieldRegen: 21, maxHull: 98,
     fireCD: 0.068, heatPerShot: 0.033, laserColor: 0xff3628, laserDmg: 9.5, missileCD: 2.15,
     camDist: 8.6, camHeight: 2.35,
   },
   firespray: {
     name: 'Firespray Gunship',
-    cruiseMin: 44, cruiseSpan: 99, boostSpeed: 230, agility: 0.96,
+    cruiseMin: 16, cruiseSpan: 127, boostSpeed: 230, agility: 0.96,
     maxShields: 145, shieldRegen: 15, maxHull: 155,
     fireCD: 0.115, heatPerShot: 0.048, laserColor: 0xff4632, laserDmg: 15, missileCD: 1.85,
     camDist: 20.8, camHeight: 10.2,
   },
   cloud_car: {
     name: 'Storm IV Twin-Pod Cloud Car',
-    cruiseMin: 53, cruiseSpan: 116, boostSpeed: 268, agility: 1.48, rollSpeed: 2.85,
+    cruiseMin: 19, cruiseSpan: 150, boostSpeed: 268, agility: 1.48, rollSpeed: 2.85,
     maxShields: 96, shieldRegen: 17, maxHull: 102,
     fireCD: 0.078, heatPerShot: 0.038, laserColor: 0xff4638, laserDmg: 10.5, missileCD: 2.2,
     camDist: 10.6, camHeight: 2.85,
@@ -501,7 +501,7 @@ export class Ship {
     this.state = 'flying';
     this.stateT = 5;
     this.speed = speed;
-    this.throttle = 0.5;
+    this.throttle = 0.58;
     this.hull = this.spec.maxHull;
     this.shields = this.spec.maxShields;
     this.heat = 0;
@@ -530,6 +530,14 @@ export class Ship {
       this.lastWantFoil = 0;
       this.applyFoils();
     }
+  }
+
+  /** Fold all variable-geometry S-foils / Jedi radiator flaps / wings closed while parked in a hangar bay. */
+  foldWingsForHangar() {
+    this.sfoilTarget = 0;
+    this.sfoilOpen = 0;
+    this.lastWantFoil = 0;
+    this.applyFoils();
   }
 
   get forward() { return _v.set(0, 0, 1).applyQuaternion(this.q).clone(); }
@@ -740,7 +748,7 @@ export class Ship {
       this.stick.set(0, 0);
       this.rollSmoothed = 0;
       this.roll = 0;
-      this.speed = this.spec.cruiseMin + this.spec.cruiseSpan * 0.58;
+      this.speed = this.spec.cruiseMin + this.spec.cruiseSpan * 0.65;
       this.sync();
       return;
     }
@@ -750,7 +758,8 @@ export class Ship {
     const padBtnThr = (inp.padDown(PAD.UP) ? 1 : 0) - (inp.padDown(PAD.DOWN) ? 1 : 0);
     const padStickThr = (inp.pad.connected || inp.virtualStick.active) ? -inp.pad.ly : 0;
     const thrIn = clamp(kbThr + padBtnThr + padStickThr, -1, 1);
-    this.throttle = clamp(this.throttle + thrIn * 0.7 * h, 0, 1);
+    const thrRate = thrIn < 0 ? 1.45 : 0.85;
+    this.throttle = clamp(this.throttle + thrIn * thrRate * h, 0, 1);
     this.throttleInput = thrIn;
 
     // Zoom in: LT (gamepad) or RMB (mouse) — tightens FOV and precision aim like Battlefront II!
@@ -777,8 +786,13 @@ export class Ship {
     }
 
     const foilSpeedBonus = this.foilPivots.length > 0 && this.sfoilOpen < 0.35 ? 1.15 : 1.0;
-    const target = (this.boosting ? this.spec.boostSpeed : this.spec.cruiseMin + this.throttle * this.spec.cruiseSpan) * foilSpeedBonus;
-    this.speed = damp(this.speed, target, this.boosting ? 2.4 : 1.65, h);
+    const brakeHold = !this.boosting && thrIn < -0.08 ? clamp(-thrIn, 0, 1) : 0;
+    const baseTarget = this.boosting
+      ? this.spec.boostSpeed
+      : Math.max(8, this.spec.cruiseMin * (1 - 0.36 * brakeHold) + this.throttle * this.spec.cruiseSpan);
+    const target = baseTarget * (brakeHold > 0.1 ? 1.0 : foilSpeedBonus);
+    const speedResponse = this.boosting ? 2.4 : brakeHold > 0 ? 3.8 : 1.85;
+    this.speed = damp(this.speed, target, speedResponse, h);
 
     // Roll: A/D or Left Stick X (switched sticks: LS = throttle/roll, RS = pitch/yaw; LB = boost, RB = auto-targeting rockets!)
     const kbRoll = (inp.down('KeyD') || inp.down('ArrowRight') ? 1 : 0) - (inp.down('KeyA') || inp.down('ArrowLeft') ? 1 : 0);
@@ -833,14 +847,14 @@ export class Ship {
         const push = game.assault.shipCollision(this.pos, 3.2);
         if (push) {
           this.pos.add(push);
-          this.speed = Math.max(28, this.speed * 0.52);
+          this.speed = Math.max(14, this.speed * 0.52);
           this.damage(16);
           game.fx.burst(this.pos, 0x80d8ff, 18, 9, { life: 0.3, gravity: 0 });
         }
       }
     } else if (game.space?.inSpace && game.space.shipCollision(this.pos, 3.2)) {
       this.pos.addScaledVector(this.forward, -this.speed * h * 2.5);
-      this.speed = Math.max(25, this.speed * 0.45);
+      this.speed = Math.max(14, this.speed * 0.45);
       this.damage(18);
       game.fx.burst(this.pos, 0x80d8ff, 18, 9, { life: 0.3, gravity: 0 });
     }
@@ -1687,7 +1701,7 @@ export class Ship {
       this.gearNode.visible = this.state === 'landed';
     }
 
-    if (!this.occupied) {
+    if (!this.occupied || this.game.sullust?.isLaunchingFromHangar || this.game.jediStarfighter?.isLaunchingFromHangar) {
       if (this.cockpitRoot) this.cockpitRoot.visible = false;
       this.model.visible = true;
       return;

@@ -1570,7 +1570,6 @@ export class Game {
       }
       case 'ship':
         av.setVisible(false);
-        if (this.sullust?.isLaunchingFromHangar) break;
         this.ship.frame(dt || 1 / 60);
         break;
     }
@@ -1588,7 +1587,7 @@ export class Game {
         av.updateGear(clothDt);
       }
     }
-    const inDedicatedMode = !!(this.assault?.active || this.nonnah?.active || this.sullust?.active || this.podrace?.active);
+    const inDedicatedMode = !!(this.assault?.active || this.nonnah?.active || this.sullust?.active || this.jediStarfighter?.active || this.podrace?.active);
     if (!inDedicatedMode && !this.order66?.active) {
       this.world.updateFX(this.time, dt);
     }

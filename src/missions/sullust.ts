@@ -8,6 +8,7 @@ import type { Ship, ShipVariant } from '../vehicles/ship';
 import type { SpaceRadarContact, SpaceTarget } from '../world/space';
 import { clamp, damp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
 import { buildFotgFighterMesh, cloneFotgModel } from '../entities/fotgModels';
+import { getTerrainPhotoUniform } from '../world/terrainTextures';
 
 export interface SullustObjective {
   inHangar: boolean;
@@ -315,8 +316,9 @@ function computeCanyonHeight(x: number, z: number, dx: number): number {
 }
 
 function enhanceSullustBasaltMaterial(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
-  mat.customProgramCacheKey = () => 'sullust-volcanic-basalt-v2';
+  mat.customProgramCacheKey = () => 'sullust-volcanic-basalt-v3';
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uPhotoBasalt = getTerrainPhotoUniform('sullust_basalt');
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -335,6 +337,7 @@ function enhanceSullustBasaltMaterial(mat: THREE.MeshStandardMaterial): THREE.Me
       .replace(
         '#include <common>',
         `#include <common>
+        uniform sampler2D uPhotoBasalt;
         varying vec3 vSlWorldPos;
         varying vec3 vSlWorldNorm;
         ${SULLUST_GLSL_NOISE}`,
@@ -347,20 +350,19 @@ function enhanceSullustBasaltMaterial(mat: THREE.MeshStandardMaterial): THREE.Me
           float h = wp.y;
           float slope = clamp(1.0 - vSlWorldNorm.y, 0.0, 1.0);
           float nMacro = slFbm2(wp.xz * 0.014);
-          float nMid   = slFbm2(wp.xz * 0.075 + vec2(wp.y * 0.032, -2.1));
-          float nFine  = slNoise2(wp.xz * 0.95 + vec2(wp.y * 0.14));
-          // Sharp 3D fractured columnar basalt rock plates (no periodic horizontal sine stripes!)
-          float cragA  = 1.0 - abs(slFbm2(wp.xz * 0.045 + vec2(wp.y * 0.022)) * 2.0 - 1.0);
+          vec3 aw = abs(vSlWorldNorm);
+          vec2 bUv = (aw.y >= aw.x && aw.y >= aw.z) ? wp.xz : ((aw.x >= aw.z) ? wp.zy : wp.xy);
+          mat2 sRot = mat2(0.80, -0.60, 0.60, 0.80);
+          vec3 basPhoto = mix(
+            texture2D(uPhotoBasalt, bUv * 0.038).rgb,
+            texture2D(uPhotoBasalt, (sRot * bUv) * 0.010 + vec2(0.42, 0.17)).rgb,
+            0.38
+          );
 
-          // Physical Linear HDR Battlefront 2015 Sullust charcoal-black volcanic obsidian & dark basalt ash
-          vec3 obsidian   = vec3(0.007, 0.008, 0.010);
-          vec3 basaltGrey = vec3(0.020, 0.021, 0.026);
-          vec3 volcanicAsh = vec3(0.036, 0.035, 0.036);
-
-          vec3 rock = mix(obsidian, basaltGrey, smoothstep(0.22, 0.84, cragA * 0.64 + nMid * 0.36));
+          // Physical Linear HDR Battlefront 2015 Sullust fractured volcanic basalt & obsidian ash
+          vec3 rock = basPhoto * 0.68;
           float ashMask = (1.0 - smoothstep(0.06, 0.22, slope)) * smoothstep(32.0, 92.0, h);
-          rock = mix(rock, volcanicAsh, ashMask * (0.30 + 0.32 * nMacro));
-          rock *= (0.82 + 0.34 * nFine);
+          rock = mix(rock, rock * 1.32 + vec3(0.012, 0.011, 0.012), ashMask * (0.32 + 0.34 * nMacro));
 
           diffuseColor.rgb = rock;
         }`,
@@ -573,7 +575,9 @@ export class SullustMission {
       Math.PI,
       48,
     );
-    ship.throttle = 0.92;
+    ship.foldWingsForHangar();
+    ship.throttle = 0.96;
+    this.applyAtmosphere();
 
     const p = this.game.player;
     p.dead = false;
@@ -830,13 +834,14 @@ export class SullustMission {
   private applyAtmosphere(): void {
     const scene = this.game.scene;
     if (this.phase !== 'combat') {
-      // Crisp Rebel Flagship Hangar lighting (zero per-frame allocations)
-      if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x04070e);
-      else scene.background.setHex(0x04070e);
-      if (!(scene.fog instanceof THREE.FogExp2)) scene.fog = new THREE.FogExp2(0x070d18, 0.0022);
+      // Crisp Rebel Flagship Hangar & Orbital Launch lighting (low fog on launch so Sullust globe & fleet shine clearly!)
+      if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x03050a);
+      else scene.background.setHex(0x03050a);
+      const launchFog = this.phase === 'hangar_launch' ? 0.00008 : 0.00045;
+      if (!(scene.fog instanceof THREE.FogExp2)) scene.fog = new THREE.FogExp2(0x050912, launchFog);
       else {
-        scene.fog.color.setHex(0x070d18);
-        scene.fog.density = 0.0022;
+        scene.fog.color.setHex(0x050912);
+        scene.fog.density = launchFog;
       }
       if (this.game.world?.sun) {
         const sun = this.game.world.sun;
@@ -1007,11 +1012,17 @@ export class SullustMission {
       cone.position.set(bx, oy + 11.2, bz);
       hg.add(cone);
 
-      // Parked 3D Rebel Starfighter facing -Z toward the open Magnetic Hangar Doorway!
-      // Canonical Return of the Jedi / Rogue Squadron hangar pose: B-Wing rests horizontally on its pod when landed!
+      // Parked 3D Rebel Starfighter facing -Z toward the open Magnetic Hangar Doorway with wings folded in!
+      // Canonical Return of the Jedi / Rogue Squadron hangar pose: S-foils / strike foils closed, B-Wing horizontal on its pod!
       const built = buildFotgFighterMesh(sp.variant) ?? buildRogueLiteFighterMesh(sp.variant);
       const shipWrap = new THREE.Group();
       built.model.scale.setScalar(sp.padScale);
+      if (built.foilPivots) {
+        for (const fp of built.foilPivots) {
+          const ax = fp.axis ?? 'z';
+          fp.group.rotation[ax] = fp.closedAngle;
+        }
+      }
       if (sp.variant === 'bwing') {
         built.model.rotation.z = Math.PI * 0.5;
       }
@@ -1065,33 +1076,165 @@ export class SullustMission {
     shieldAperture.position.set(ox, oy + 11.8, HANGAR_SHIELD_Z);
     hg.add(shieldAperture);
 
-    // Deep-space starfield & escorting Rebel Fleet visible right outside the Hangar Bay Door!
-    const starCount = 420;
+    // 360-degree Deep-Space Orbital Starfield Skybox + Colossal 3D Volcanic Planet Sullust outside the Hangar Bay Door!
+    const spaceDomeMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vDir;
+        ${SULLUST_GLSL_NOISE}
+        void main() {
+          vec3 d = normalize(vDir);
+          vec2 uvA = vec2(atan(d.z, d.x) * 95.0, d.y * 190.0);
+          vec2 cell = floor(uvA);
+          vec2 f = fract(uvA) - 0.5;
+          float rnd = slHash2(cell);
+          float star = smoothstep(0.986, 0.999, rnd) * smoothstep(0.38, 0.04, length(f));
+          float neb = slFbm2(d.xy * 3.4 + vec2(d.z * 1.8, 2.1));
+          vec3 base = vec3(0.008, 0.012, 0.024) + vec3(0.045, 0.018, 0.014) * smoothstep(0.42, 0.85, neb);
+          vec3 starCol = mix(vec3(0.75, 0.86, 1.0), vec3(1.0, 0.88, 0.74), slHash2(cell + 19.3));
+          gl_FragColor = vec4(base + starCol * star * 1.35, 1.0);
+        }
+      `,
+    });
+    const spaceDome = new THREE.Mesh(new THREE.SphereGeometry(2200, 40, 28), spaceDomeMat);
+    spaceDome.position.set(ox, oy, HANGAR_SHIELD_Z - 460);
+    hg.add(spaceDome);
+
+    const sullustPlanetMat = new THREE.ShaderMaterial({
+      fog: false,
+      vertexShader: `
+        varying vec3 vObjNorm;
+        varying vec3 vWorldNorm;
+        varying vec3 vWorldPos;
+        void main() {
+          vObjNorm = normalize(position);
+          vWorldNorm = normalize(mat3(modelMatrix) * normal);
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vObjNorm;
+        varying vec3 vWorldNorm;
+        varying vec3 vWorldPos;
+        ${SULLUST_GLSL_NOISE}
+        void main() {
+          vec3 N = normalize(vWorldNorm);
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          vec3 L = normalize(vec3(-0.58, 0.46, 0.67));
+          vec3 p = normalize(vObjNorm);
+          vec2 sph = vec2(atan(p.z, p.x) * 2.2, p.y * 3.6);
+
+          float crust = slFbm2(sph * 2.8 + vec2(1.4, -2.1));
+          float detail = slFbm2(sph * 8.5 + crust * 1.4);
+          float riftA = 1.0 - abs(slFbm2(sph * 5.2 + vec2(3.1, 0.8)) * 2.0 - 1.0);
+          float riftB = 1.0 - abs(slNoise2(sph * 14.5 + riftA * 2.1) * 2.0 - 1.0);
+          float riftWeb = pow(clamp(riftA, 0.0, 1.0), 3.0) * (0.52 + 0.48 * pow(clamp(riftB, 0.0, 1.0), 2.0));
+          float lavaCore = smoothstep(0.56, 0.90, riftWeb);
+          float lavaGlow = smoothstep(0.34, 0.72, riftWeb);
+
+          vec3 basaltDark = vec3(0.022, 0.021, 0.026);
+          vec3 basaltMid  = vec3(0.095, 0.086, 0.084);
+          vec3 ashSulfur  = vec3(0.18, 0.145, 0.115);
+          vec3 rock = mix(basaltDark, basaltMid, smoothstep(0.24, 0.76, crust));
+          rock = mix(rock, ashSulfur, smoothstep(0.56, 0.88, detail) * 0.45);
+
+          float clouds = slFbm2(vec2(sph.x * 2.4 + detail * 0.55, sph.y * 3.8));
+          float cloudMask = smoothstep(0.46, 0.78, clouds);
+
+          float ndl = dot(N, L);
+          float lit = smoothstep(-0.14, 0.75, ndl);
+          vec3 surf = rock * (0.04 + 0.96 * lit);
+          vec3 ashCloudCol = mix(vec3(0.055, 0.036, 0.032), vec3(0.32, 0.28, 0.26), lit);
+          surf = mix(surf, ashCloudCol, cloudMask * 0.68);
+
+          // Razor-sharp branching volcanic magma rivers & ember glow lacing Sullust's dark basalt crust!
+          surf += vec3(0.58, 0.11, 0.015) * lavaGlow * (0.85 - cloudMask * 0.55);
+          surf += vec3(1.45, 0.62, 0.12) * lavaCore * (1.15 - cloudMask * 0.45);
+
+          float rim = pow(1.0 - max(0.0, dot(N, V)), 3.2);
+          vec3 atmoCol = mix(vec3(0.72, 0.20, 0.06), vec3(1.0, 0.54, 0.22), clamp(ndl * 0.5 + 0.5, 0.0, 1.0));
+          surf += atmoCol * rim * (0.28 + 0.58 * clamp(ndl + 0.35, 0.0, 1.0));
+
+          gl_FragColor = vec4(surf, 1.0);
+        }
+      `,
+    });
+    const sullustGlobe = new THREE.Mesh(new THREE.SphereGeometry(510, 64, 48), sullustPlanetMat);
+    sullustGlobe.position.set(ox + 28, oy - 165, HANGAR_SHIELD_Z - 780);
+    hg.add(sullustGlobe);
+
+    const sullustLimbMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+      vertexShader: `
+        varying vec3 vWorldNorm;
+        varying vec3 vWorldPos;
+        void main() {
+          vWorldNorm = normalize(mat3(modelMatrix) * normal);
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vWorldNorm;
+        varying vec3 vWorldPos;
+        void main() {
+          vec3 N = normalize(vWorldNorm);
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          vec3 L = normalize(vec3(-0.58, 0.46, 0.67));
+          float mu = clamp(dot(-N, V), 0.0, 1.0);
+          float rim = pow(smoothstep(0.0, 0.32, mu), 1.8) * exp(-max(0.0, mu - 0.28) * 7.5);
+          float sunSide = smoothstep(-0.35, 0.65, dot(-N, L));
+          vec3 col = mix(vec3(0.68, 0.16, 0.04), vec3(1.0, 0.52, 0.18), sunSide);
+          gl_FragColor = vec4(col, rim * (0.18 + 0.52 * sunSide));
+        }
+      `,
+    });
+    const sullustLimb = new THREE.Mesh(new THREE.SphereGeometry(536, 48, 36), sullustLimbMat);
+    sullustLimb.position.copy(sullustGlobe.position);
+    hg.add(sullustLimb);
+
+    const starCount = 520;
     const starPos = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
-      starPos[i * 3] = ox + (this.rnd() - 0.5) * 900;
-      starPos[i * 3 + 1] = oy - 60 + this.rnd() * 340;
-      starPos[i * 3 + 2] = HANGAR_SHIELD_Z - 140 - this.rnd() * 680;
+      starPos[i * 3] = ox + (this.rnd() - 0.5) * 1400;
+      starPos[i * 3 + 1] = oy - 220 + this.rnd() * 620;
+      starPos[i * 3 + 2] = HANGAR_SHIELD_Z - 160 - this.rnd() * 980;
     }
     const starGeo = new THREE.BufferGeometry();
     starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
     const stars = new THREE.Points(
       starGeo,
-      new THREE.PointsMaterial({ color: 0xd8ecff, size: 1.6, sizeAttenuation: true }),
+      new THREE.PointsMaterial({ color: 0xd8ecff, size: 1.8, sizeAttenuation: true, fog: false }),
     );
     hg.add(stars);
 
     const neb = cloneFotgModel('nebulonb');
     if (neb) {
       neb.scale.setScalar(0.55);
-      neb.position.set(ox - 115, oy + 24, HANGAR_SHIELD_Z - 320);
+      neb.position.set(ox - 138, oy + 26, HANGAR_SHIELD_Z - 340);
       neb.rotation.y = 0.62;
       hg.add(neb);
     }
     const cr90 = cloneFotgModel('cr90');
     if (cr90) {
       cr90.scale.setScalar(0.52);
-      cr90.position.set(ox + 95, oy + 8, HANGAR_SHIELD_Z - 210);
+      cr90.position.set(ox + 115, oy + 12, HANGAR_SHIELD_Z - 235);
       cr90.rotation.y = -0.48;
       hg.add(cr90);
     }
@@ -1661,11 +1804,41 @@ export class SullustMission {
       const atatMdl = cloneFotgModel('atat');
       if (atatMdl) {
         atatMdl.scale.setScalar(1.18);
+        // Correct the steep +56 deg skyward rest head pose of atat.glb at its accordion neck bellows
+        const totalPitch = 0.98 + 0.12;
+        const pivotY = -0.8;
+        const pivotZ = 15.6;
+        let posed = false;
+        atatMdl.traverse((obj) => {
+          if (posed || !(obj as THREE.Mesh).isMesh) return;
+          const m = obj as THREE.Mesh;
+          m.geometry = m.geometry.clone();
+          const posAttr = m.geometry.getAttribute('position') as THREE.BufferAttribute;
+          if (!posAttr) return;
+          posed = true;
+          for (let vi = 0; vi < posAttr.count; vi++) {
+            const vx = posAttr.getX(vi);
+            const vy = posAttr.getY(vi);
+            const vz = posAttr.getZ(vi);
+            if (vz > 14.9 && vy > -5.5) {
+              const w = smoothstep(14.9, 17.0, vz);
+              if (w > 1e-4) {
+                const ry = vy - pivotY;
+                const rz = vz - pivotZ;
+                const p = totalPitch * w;
+                const cp = Math.cos(p);
+                const sp = Math.sin(p);
+                posAttr.setXYZ(vi, vx, ry * cp - rz * sp + pivotY, ry * sp + rz * cp + pivotZ);
+              }
+            }
+          }
+          posAttr.needsUpdate = true;
+          m.geometry.computeVertexNormals();
+        });
+        atatMdl.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(atatMdl);
+        atatMdl.position.y = -box.min.y;
         wgAtAt.add(atatMdl);
-      } else {
-        const box = new THREE.Mesh(new THREE.BoxGeometry(10, 18, 24), steelMat);
-        box.position.y = 14;
-        wgAtAt.add(box);
       }
       wgAtAt.position.set(wx, wy, wz);
       wgAtAt.lookAt(0, wy, CALDERA_Z);
@@ -1676,10 +1849,10 @@ export class SullustMission {
         stageReq: 1,
         isObjective: false,
         group: wgAtAt,
-        spawnPos: new THREE.Vector3(wx, wy + 15, wz),
+        spawnPos: new THREE.Vector3(wx, wy + 31, wz),
         hp: 210,
         maxHp: 210,
-        radius: 18,
+        radius: 22,
         fireCD: 1.4 + i * 0.6,
         phase: i * 2.0,
       });
@@ -1943,8 +2116,9 @@ export class SullustMission {
         e.group.position.set(e.spawnPos.x, e.spawnPos.y - 5.5, e.spawnPos.z);
         e.group.rotation.set(0, 0, 0);
       } else if (e.kind === 'atat') {
-        e.group.position.set(e.spawnPos.x, e.spawnPos.y - 15, e.spawnPos.z);
-        e.group.rotation.z = 0;
+        e.group.position.set(e.spawnPos.x, e.spawnPos.y - 31, e.spawnPos.z);
+        e.group.rotation.set(0, 0, 0);
+        e.group.lookAt(0, e.spawnPos.y - 31, CALDERA_Z);
       } else {
         e.group.position.copy(e.spawnPos);
         e.group.quaternion.identity();
@@ -2118,17 +2292,27 @@ export class SullustMission {
       return;
     }
 
-    // Smoothly lift off hangar pad and blast straight out through the glowing cyan Magnetic Containment Shield!
-    const lift = smoothstep(0.0, 0.62, t) * 5.2;
-    const accelDist = Math.pow(Math.max(0, t - 0.14), 2.15) * 44;
+    // Smoothly lift off hangar pad with folded wings, cross the Magnetic Containment Shield into open orbital space,
+    // lock S-foils open in attack position, and bank downward toward the glowing volcanic globe of Sullust!
+    const lift = smoothstep(0.0, 0.65, t) * 5.2 - smoothstep(1.25, 2.6, t) * 9.5;
+    const accelDist = Math.pow(Math.max(0, t - 0.12), 1.95) * 34;
     ship.pos.set(
-      lerp(this.hangarLaunchStart.x, HANGAR_ORIGIN.x, smoothstep(0.2, 1.35, t) * 0.35),
+      lerp(this.hangarLaunchStart.x, HANGAR_ORIGIN.x + 4, smoothstep(0.2, 1.5, t) * 0.48),
       this.hangarLaunchStart.y + 0.6 + lift,
       this.hangarLaunchStart.z - accelDist,
     );
+    const divePitch = smoothstep(1.15, 2.55, t) * 0.14;
+    const bwingRoll = this.playerVariant === 'bwing' ? (1 - smoothstep(0.85, 1.75, t)) * (Math.PI * 0.5) : 0;
     ship.q.setFromAxisAngle(_up, Math.PI);
-    ship.speed = 45 + smoothstep(0.1, 1.45, t) * 145;
-    ship.boosting = t > 0.45;
+    if (divePitch > 0.0001 || bwingRoll > 0.0001) {
+      _q1.setFromEuler(new THREE.Euler(divePitch, 0, bwingRoll, 'XYZ'));
+      ship.q.multiply(_q1);
+    }
+    ship.speed = 46 + smoothstep(0.1, 2.2, t) * 118;
+    // Keep wings folded inside the hangar, then lock S-foils / strike foils open once outside in Sullust orbit!
+    const outsideHangar = ship.pos.z < HANGAR_SHIELD_Z - 6 && t > 0.98;
+    ship.sfoilTarget = outsideHangar ? 1 : 0;
+    ship.boosting = false;
     ship.throttle = 1.0;
     ship.sync();
     this.game.player.pos.copy(ship.pos);
@@ -2139,18 +2323,24 @@ export class SullustMission {
       this.hangarShieldMat.uniforms.uPulse.value = shieldCross;
     }
 
-    // Dramatic hangar launch chase camera watching the ship cross the glowing blue magnetic hangar doorway!
+    // Cinematic orbital launch chase camera following the starfighter out into deep space toward volcanic Sullust!
     const cam = this.game.camera;
-    cam.fov = lerp(52, 74, smoothstep(0.0, 1.35, t));
+    cam.fov = lerp(52, 72, smoothstep(0.0, 1.75, t));
     cam.updateProjectionMatrix();
+    const outBlend = smoothstep(0.85, 1.85, t);
     cam.position.set(
-      ship.pos.x * 0.85,
-      ship.pos.y + 3.4,
-      Math.min(HANGAR_ORIGIN.z + 22, ship.pos.z + 13.5),
+      lerp(ship.pos.x * 0.86, ship.pos.x - 1.6, outBlend),
+      ship.pos.y + lerp(3.3, 4.4, outBlend),
+      Math.min(HANGAR_ORIGIN.z + 22, ship.pos.z + lerp(13.2, 15.2, outBlend)),
     );
-    cam.lookAt(ship.pos.x, ship.pos.y + 0.6, ship.pos.z - 28);
+    cam.lookAt(
+      ship.pos.x + outBlend * 4.5,
+      ship.pos.y + lerp(0.6, -5.2, outBlend),
+      ship.pos.z - 42,
+    );
 
-    if (t >= 1.48 || ship.pos.z < HANGAR_SHIELD_Z - 36) {
+    if (t >= 2.62 || ship.pos.z < HANGAR_SHIELD_Z - 175) {
+      ship.sfoilTarget = 1;
       ship.boosting = false;
       this.beginCombatOnSullust(this.playerVariant, true);
     }
