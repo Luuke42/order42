@@ -260,7 +260,8 @@ const PHOTOREAL_LENS_SHADER = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uTexel: { value: new THREE.Vector2(1 / 1920, 1 / 1080) },
-    uSharpness: { value: 0.48 },
+    uSharpness: { value: 0.36 },
+    uTime: { value: 0.0 },
   },
   vertexShader: `
     varying vec2 vUv;
@@ -273,6 +274,7 @@ const PHOTOREAL_LENS_SHADER = {
     uniform sampler2D tDiffuse;
     uniform vec2 uTexel;
     uniform float uSharpness;
+    uniform float uTime;
     varying vec2 vUv;
 
     float luma(vec3 c) {
@@ -283,9 +285,15 @@ const PHOTOREAL_LENS_SHADER = {
       vec2 centered = vUv - 0.5;
       float r2 = dot(centered, centered);
 
-      // 1. Razor-sharp center sample (zero artificial chromatic color-fringing) + Subpixel Edge-AA & CAS
+      // 1. Subtle Panavision Anamorphic peripheral lateral dispersion at outer corners only (center 70% untouched)
       vec4 centerSample = texture2D(tDiffuse, vUv);
       vec3 c = centerSample.rgb;
+      float edgeDisp = smoothstep(0.11, 0.44, r2);
+      if (edgeDisp > 0.005) {
+        vec2 dispOff = centered * uTexel * (2.6 * edgeDisp);
+        c.r = texture2D(tDiffuse, clamp(vUv + dispOff, 0.0005, 0.9995)).r;
+        c.b = texture2D(tDiffuse, clamp(vUv - dispOff, 0.0005, 0.9995)).b;
+      }
 
       vec3 n = texture2D(tDiffuse, vUv + vec2(0.0, uTexel.y)).rgb;
       vec3 s = texture2D(tDiffuse, vUv - vec2(0.0, uTexel.y)).rgb;
@@ -319,25 +327,43 @@ const PHOTOREAL_LENS_SHADER = {
         float lumB = luma(aaB);
         col = (lumB < lumMin || lumB > lumMax) ? aaA : aaB;
       } else {
-        // Interior surface texture / Aztec hull plate: Contrast-Adaptive Sharpening (CAS) without edge ringing
+        // Gentle optical MTF clarity without harsh video-game oversharpening
         float localContrast = clamp(1.0 - range, 0.0, 1.0);
-        float casWeight = -0.15 * uSharpness * (0.38 + 0.62 * localContrast);
+        float casWeight = -0.11 * uSharpness * (0.38 + 0.62 * localContrast);
         vec3 sharpened = clamp((c + (n + s + e + w) * casWeight) / (1.0 + 4.0 * casWeight), 0.0, 1.0);
-        col = mix(c, sharpened, 0.90);
+        col = mix(c, sharpened, 0.72);
       }
 
-      // 2. Battlefront 2015 Filmic Contrast Toe (deep true space blacks + gleaming metallic speculars)
-      vec3 toe = pow(max(col, vec3(0.0)), vec3(1.06));
+      // 2. Wide Horizontal Panavision Anamorphic Streak & 35mm Red-Amber Halation around bright lights
+      vec3 hStreak = vec3(0.0);
+      vec2 hStep = vec2(uTexel.x * 11.0, 0.0);
+      vec3 hs1 = max(texture2D(tDiffuse, clamp(vUv + hStep, 0.001, 0.999)).rgb - vec3(0.76), vec3(0.0));
+      vec3 hs2 = max(texture2D(tDiffuse, clamp(vUv - hStep, 0.001, 0.999)).rgb - vec3(0.76), vec3(0.0));
+      vec3 hs3 = max(texture2D(tDiffuse, clamp(vUv + hStep * 2.4, 0.001, 0.999)).rgb - vec3(0.80), vec3(0.0));
+      vec3 hs4 = max(texture2D(tDiffuse, clamp(vUv - hStep * 2.4, 0.001, 0.999)).rgb - vec3(0.80), vec3(0.0));
+      hStreak = (hs1 + hs2) * 0.16 + (hs3 + hs4) * 0.085;
+      float streakPeak = max(hStreak.r, max(hStreak.g, hStreak.b));
+      col += vec3(0.42, 0.76, 1.0) * streakPeak * 0.55 + hStreak * vec3(1.0, 0.44, 0.18) * 0.30;
+
+      // 3. Kodak 2383 Print-Film Split-Toning & ILM Studio Contrast Toe (deep velvet space + warm tungsten highlights)
+      vec3 toe = pow(max(col, vec3(0.0)), vec3(1.075));
       vec3 sCurve = toe * toe * (3.0 - 2.0 * toe);
-      col = mix(toe, sCurve, 0.18);
+      col = mix(toe, sCurve, 0.22);
+      float lumOut = luma(col);
+      vec3 shadowTint = vec3(0.94, 0.98, 1.06);
+      vec3 highlightTint = vec3(1.03, 1.005, 0.955);
+      col *= mix(shadowTint, highlightTint, smoothstep(0.06, 0.78, lumOut));
 
-      // 3. Subtle natural cos^4 optical camera lens vignette
-      float vig = 1.0 - r2 * 0.28;
-      col *= clamp(vig, 0.76, 1.0);
+      // 4. Panavision Elliptical Anamorphic Lens Vignette
+      vec2 anamCenter = vec2(centered.x * 0.92, centered.y * 1.18);
+      float vig = 1.0 - dot(anamCenter, anamCenter) * 0.34;
+      col *= clamp(vig, 0.73, 1.0);
 
-      // 4. Sub-bit optical film dither to eliminate 8-bit sky/fog gradient banding
-      float grain = fract(sin(dot(vUv * vec2(1389.7, 947.3), vec2(12.9898, 78.233))) * 43758.5453);
-      col += (grain - 0.5) * 0.0045;
+      // 5. Luminance-Weighted Animated 35mm Silver-Halide Film Grain (zero static in pitch-black space)
+      float grainMask = smoothstep(0.018, 0.14, lumOut) * (1.0 - smoothstep(0.82, 0.99, lumOut));
+      float gSeed = fract(uTime * 0.731);
+      float grain = fract(sin(dot(vUv * vec2(1389.7, 947.3) + gSeed * 71.3, vec2(12.9898, 78.233))) * 43758.5453);
+      col += (grain - 0.5) * (0.018 * grainMask + 0.0025);
 
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), centerSample.a);
     }
@@ -418,8 +444,11 @@ const PC_FILMIC_OUTPUT_SHADER = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     tBloom: { value: null as THREE.Texture | null },
-    uBloomStrength: { value: 0.32 },
+    tAnamorphic: { value: null as THREE.Texture | null },
+    uBloomStrength: { value: 0.34 },
     uExposure: { value: 1.02 },
+    uTexel: { value: new THREE.Vector2(1 / 1600, 1 / 900) },
+    uTime: { value: 0.0 },
   },
   vertexShader: `
     varying vec2 vUv;
@@ -431,9 +460,16 @@ const PC_FILMIC_OUTPUT_SHADER = {
   fragmentShader: `
     uniform sampler2D tDiffuse;
     uniform sampler2D tBloom;
+    uniform sampler2D tAnamorphic;
     uniform float uBloomStrength;
     uniform float uExposure;
+    uniform vec2 uTexel;
+    uniform float uTime;
     varying vec2 vUv;
+
+    float luma(vec3 c) {
+      return dot(c, vec3(0.2126, 0.7152, 0.0722));
+    }
 
     vec3 rrtAndOdtFit(vec3 v) {
       vec3 a = v * (v + 0.0245786) - 0.000090537;
@@ -466,23 +502,48 @@ const PC_FILMIC_OUTPUT_SHADER = {
     }
 
     void main() {
-      vec3 hdr = texture2D(tDiffuse, vUv).rgb;
-      if (uBloomStrength > 0.001) {
-        hdr += texture2D(tBloom, vUv).rgb * uBloomStrength;
-      }
-      vec3 col = linearToSrgb(acesFilmic(max(hdr, vec3(0.0))));
-
-      // Battlefront Filmic Contrast Toe + Subtle Lens Vignette + Sub-bit Dither in 1 fused pass
-      vec3 toe = pow(max(col, vec3(0.0)), vec3(1.045));
-      vec3 sCurve = toe * toe * (3.0 - 2.0 * toe);
-      col = mix(toe, sCurve, 0.14);
-
       vec2 centered = vUv - 0.5;
       float r2 = dot(centered, centered);
-      col *= clamp(1.0 - r2 * 0.24, 0.78, 1.0);
 
-      float grain = fract(sin(dot(vUv * vec2(1389.7, 947.3), vec2(12.9898, 78.233))) * 43758.5453);
-      col += (grain - 0.5) * 0.004;
+      // 1. Subtle Panavision Anamorphic outer-edge lateral refraction (center 70% stays razor-sharp)
+      vec3 hdr = texture2D(tDiffuse, vUv).rgb;
+      float edgeDisp = smoothstep(0.11, 0.44, r2);
+      if (edgeDisp > 0.005) {
+        vec2 dispOff = centered * uTexel * (2.4 * edgeDisp);
+        hdr.r = texture2D(tDiffuse, clamp(vUv + dispOff, 0.0005, 0.9995)).r;
+        hdr.b = texture2D(tDiffuse, clamp(vUv - dispOff, 0.0005, 0.9995)).b;
+      }
+
+      // 2. HDR Bloom + 35mm Kodak 5247 Red-Amber Emulsion Halation + Panavision Horizontal Anamorphic Flare Streak
+      if (uBloomStrength > 0.001) {
+        vec3 bl = texture2D(tBloom, vUv).rgb;
+        vec3 anam = texture2D(tAnamorphic, vUv).rgb;
+        float anamLum = max(anam.r, max(anam.g, anam.b));
+        vec3 halation = bl * vec3(1.0, 0.36, 0.13) * 0.24;
+        vec3 panavisionStreak = (vec3(0.42, 0.78, 1.0) * anamLum * 0.58 + anam * 0.26) * 0.62;
+        hdr += (bl + halation + panavisionStreak) * uBloomStrength;
+      }
+
+      vec3 col = linearToSrgb(acesFilmic(max(hdr, vec3(0.0))));
+
+      // 3. Kodak 2383 Cinema Print Curve: Deep ILM Velvet Space Toe + Cool Slate Shadows / Warm Tungsten Highlights
+      vec3 toe = pow(max(col, vec3(0.0)), vec3(1.07));
+      vec3 sCurve = toe * toe * (3.0 - 2.0 * toe);
+      col = mix(toe, sCurve, 0.20);
+      float lumOut = luma(col);
+      vec3 shadowTint = vec3(0.94, 0.98, 1.06);
+      vec3 highlightTint = vec3(1.03, 1.005, 0.955);
+      col *= mix(shadowTint, highlightTint, smoothstep(0.06, 0.78, lumOut));
+
+      // 4. Elliptical Panavision Anamorphic Lens Vignette
+      vec2 anamCenter = vec2(centered.x * 0.92, centered.y * 1.18);
+      col *= clamp(1.0 - dot(anamCenter, anamCenter) * 0.32, 0.74, 1.0);
+
+      // 5. Luminance-Weighted Animated 35mm Silver-Halide Film Grain (keeps black space pure velvet black)
+      float grainMask = smoothstep(0.018, 0.14, lumOut) * (1.0 - smoothstep(0.82, 0.99, lumOut));
+      float gSeed = fract(uTime * 0.731);
+      float grain = fract(sin(dot(vUv * vec2(1389.7, 947.3) + gSeed * 71.3, vec2(12.9898, 78.233))) * 43758.5453);
+      col += (grain - 0.5) * (0.017 * grainMask + 0.0025);
 
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     }
@@ -610,6 +671,7 @@ export class CinematicFX {
   private pcMsaaTarget: THREE.WebGLRenderTarget | null = null;
   private pcBloomTargetA: THREE.WebGLRenderTarget | null = null;
   private pcBloomTargetB: THREE.WebGLRenderTarget | null = null;
+  private pcAnamorphicTarget: THREE.WebGLRenderTarget | null = null;
   private pcBrightMat: THREE.ShaderMaterial;
   private pcBlurMat: THREE.ShaderMaterial;
   private pcOutputMat: THREE.ShaderMaterial;
@@ -704,6 +766,10 @@ export class CinematicFX {
       this.pcBloomTargetB.dispose();
       this.pcBloomTargetB = null;
     }
+    if (this.pcAnamorphicTarget) {
+      this.pcAnamorphicTarget.dispose();
+      this.pcAnamorphicTarget = null;
+    }
   }
 
   private ensurePcMsaaTargets(w: number, h: number) {
@@ -730,6 +796,12 @@ export class CinematicFX {
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
       });
+      this.pcAnamorphicTarget = new THREE.WebGLRenderTarget(qW, qH, {
+        type: THREE.HalfFloatType,
+        depthBuffer: false,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+      });
     } else {
       if (this.pcMsaaTarget.width !== effW || this.pcMsaaTarget.height !== effH) {
         this.pcMsaaTarget.setSize(effW, effH);
@@ -740,8 +812,12 @@ export class CinematicFX {
       if (this.pcBloomTargetB && (this.pcBloomTargetB.width !== qW || this.pcBloomTargetB.height !== qH)) {
         this.pcBloomTargetB.setSize(qW, qH);
       }
+      if (this.pcAnamorphicTarget && (this.pcAnamorphicTarget.width !== qW || this.pcAnamorphicTarget.height !== qH)) {
+        this.pcAnamorphicTarget.setSize(qW, qH);
+      }
     }
     this.pcBrightMat.uniforms['uTexel'].value.set(1 / effW, 1 / effH);
+    this.pcOutputMat.uniforms['uTexel'].value.set(1 / effW, 1 / effH);
   }
 
   private createComposer(hdrWithDepth: boolean): EffectComposer {
@@ -891,11 +967,12 @@ export class CinematicFX {
     const grad = g.createLinearGradient(0, 0, 0, h);
 
     if (preset === 'death_star') {
-      grad.addColorStop(0.0, '#000103');
-      grad.addColorStop(0.47, '#05080d');
-      grad.addColorStop(0.51, '#848e9c');
-      grad.addColorStop(0.70, '#9ea8b6');
-      grad.addColorStop(1.0, '#444c58');
+      // High key-to-fill ILM studio miniature lighting: pitch-black space zenith + crisp meridian trench bounce
+      grad.addColorStop(0.0, '#000002');
+      grad.addColorStop(0.49, '#020408');
+      grad.addColorStop(0.52, '#626c7a');
+      grad.addColorStop(0.72, '#7c8694');
+      grad.addColorStop(1.0, '#2c323c');
       g.fillStyle = grad;
       g.fillRect(0, 0, w, h);
       g.fillStyle = 'rgba(232,238,246,0.32)';
@@ -929,13 +1006,14 @@ export class CinematicFX {
       }
       this.drawHotSpot(g, 360 * sx, 176 * sy, 114 * sx, 'rgba(248,208,146,0.50)', 'rgba(198,142,82,0)');
     } else if (preset === 'coruscant') {
-      grad.addColorStop(0.0, '#000104');
-      grad.addColorStop(0.48, '#02060f');
-      grad.addColorStop(0.51, '#2678ea');
-      grad.addColorStop(0.56, '#8cd0ff');
-      grad.addColorStop(0.67, '#345e92');
-      grad.addColorStop(0.84, '#281d12');
-      grad.addColorStop(1.0, '#08060a');
+      // Revenge of the Sith opening battle IBL: deep velvet space + razor atmospheric limb + warm city-grid rim
+      grad.addColorStop(0.0, '#000002');
+      grad.addColorStop(0.49, '#010308');
+      grad.addColorStop(0.515, '#1e68da');
+      grad.addColorStop(0.555, '#84ccff');
+      grad.addColorStop(0.66, '#264872');
+      grad.addColorStop(0.84, '#24180e');
+      grad.addColorStop(1.0, '#050408');
       g.fillStyle = grad;
       g.fillRect(0, 0, w, h);
       this.drawHotSpot(g, 392 * sx, 68 * sy, 56 * sx, 'rgba(255,253,246,1)', 'rgba(140,205,255,0)');
@@ -1107,7 +1185,8 @@ export class CinematicFX {
   }
 
   render() {
-    if (this.pcMsaaEnabled && this.pcMsaaTarget && this.pcBloomTargetA && this.pcBloomTargetB) {
+    const filmClock = (performance.now() * 0.001) % 1000;
+    if (this.pcMsaaEnabled && this.pcMsaaTarget && this.pcBloomTargetA && this.pcBloomTargetB && this.pcAnamorphicTarget) {
       const r = this.renderer;
       const oldAutoClear = r.autoClear;
       r.autoClear = false;
@@ -1121,7 +1200,7 @@ export class CinematicFX {
 
       const doBloom = this.bloomEnabled && this.allowBloom && this.bloomPass.strength > 0.005;
       if (doBloom) {
-        // 2. Quarter-Res (0.25x = 1/16th pixels) Selective HDR Bright Downsample + Separable Blur
+        // 2. Quarter-Res (0.25x = 1/16th pixels) Selective HDR Bright Downsample + Separable Blur + Anamorphic Streak
         this.pcBrightMat.uniforms['tDiffuse'].value = this.pcMsaaTarget.texture;
         this.pcBrightMat.uniforms['uThreshold'].value = this.bloomPass.threshold;
         this.pcQuad.material = this.pcBrightMat;
@@ -1138,6 +1217,13 @@ export class CinematicFX {
         r.clear(true, false, false);
         this.pcQuad.render(r);
 
+        // Wide horizontal Panavision anamorphic flare streak pass (quarter-res 1D horizontal stretch)
+        this.pcBlurMat.uniforms['tDiffuse'].value = this.pcBloomTargetB.texture;
+        this.pcBlurMat.uniforms['uStep'].value.set(2.85 / qW, 0);
+        r.setRenderTarget(this.pcAnamorphicTarget);
+        r.clear(true, false, false);
+        this.pcQuad.render(r);
+
         this.pcBlurMat.uniforms['tDiffuse'].value = this.pcBloomTargetB.texture;
         this.pcBlurMat.uniforms['uStep'].value.set(0, 1 / qH);
         r.setRenderTarget(this.pcBloomTargetA);
@@ -1145,11 +1231,13 @@ export class CinematicFX {
         this.pcQuad.render(r);
       }
 
-      // 3. Single Fused ACES Filmic + Contrast Toe + Vignette + sRGB Output directly to Screen
+      // 3. Single Fused ACES + Kodak 2383 Print Grade + Panavision Anamorphic Streak + 35mm Halation & Film Grain
       this.pcOutputMat.uniforms['tDiffuse'].value = this.pcMsaaTarget.texture;
       this.pcOutputMat.uniforms['tBloom'].value = this.pcBloomTargetA.texture;
-      this.pcOutputMat.uniforms['uBloomStrength'].value = doBloom ? this.bloomPass.strength * 1.15 : 0.0;
+      this.pcOutputMat.uniforms['tAnamorphic'].value = this.pcAnamorphicTarget.texture;
+      this.pcOutputMat.uniforms['uBloomStrength'].value = doBloom ? this.bloomPass.strength * 1.18 : 0.0;
       this.pcOutputMat.uniforms['uExposure'].value = r.toneMappingExposure;
+      this.pcOutputMat.uniforms['uTime'].value = filmClock;
       this.pcQuad.material = this.pcOutputMat;
       r.setRenderTarget(null);
       r.clear(true, true, false);
@@ -1159,6 +1247,9 @@ export class CinematicFX {
       return;
     }
 
+    if (this.photorealEnabled) {
+      this.photorealPass.uniforms['uTime'].value = filmClock;
+    }
     const useComposer = this.photorealEnabled || (this.bloomEnabled && this.allowBloom);
     this.bloomPass.enabled = this.bloomEnabled && this.allowBloom;
     if (useComposer) {

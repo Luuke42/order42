@@ -748,10 +748,16 @@ export class Player {
     this.game.research.log('flash_lightning_attack', { hits });
   }
 
+  private isTouchAimActive(): boolean {
+    const inp = this.game.input;
+    return !!(this.game.hud?.touchControls?.shouldShow() || (inp.isTouch && !inp.pad.connected));
+  }
+
   private tryStartForceGrip() {
     if (this.force < 12) return;
     const camPos = this.game.camera.position;
     const camFwd = this.game.cam.forward(new THREE.Vector3());
+    const touchConeBonus = this.isTouchAimActive() ? 0.14 : 0;
     let bestScore = 1e9;
     let pick: Player['gripTarget'] = null;
 
@@ -763,7 +769,7 @@ export class Player {
         const dist = _d.length();
         if (dist > 26 || dist < 1.0) continue;
         const ang = camFwd.angleTo(_d.divideScalar(dist));
-        if (ang < 0.48) {
+        if (ang < 0.48 + touchConeBonus) {
           const score = dist + ang * 22;
           if (score < bestScore) { bestScore = score; pick = { kind: 'prop', prop: pr }; }
         }
@@ -776,7 +782,7 @@ export class Player {
       const dist = _d.length();
       if (dist > 22 || dist < 1.2) continue;
       const ang = camFwd.angleTo(_d.divideScalar(dist));
-      if (ang < 0.42) {
+      if (ang < 0.42 + touchConeBonus) {
         const score = dist + ang * 20;
         if (score < bestScore) { bestScore = score; pick = { kind: 'enemy', enemy: e }; }
       }
@@ -1157,7 +1163,7 @@ export class Player {
     let n = 0;
     let blockedByCover = false;
     const maxDist = isSaberCombo ? 15.0 : 12.5;
-    const minDot = isSaberCombo ? 0.28 : 0.55;
+    const minDot = isSaberCombo ? 0.28 : (this.isTouchAimActive() ? 0.42 : 0.55);
     for (const e of this.game.enemies.ground) {
       if (!e.alive) continue;
       _d.copy(e.pos).sub(this.pos); const dist = _d.length(); _d.y = 0; _d.normalize();
@@ -1198,9 +1204,9 @@ export class Player {
       this.game.audio.ignite(true);
     }
     const camFwd = this.game.cam.forward(new THREE.Vector3());
-    // Soft aim assist toward enemy near camera center
+    // Soft aim assist toward enemy near camera center (widened on touch screens)
     let dir = camFwd.clone();
-    let bestA = 0.36;
+    let bestA = this.isTouchAimActive() ? 0.50 : 0.36;
     const startPos = this.pos.clone().setY(this.pos.y + 1.32).addScaledVector(this.forward, 0.75);
     for (const e of this.game.enemies.ground) {
       if (!e.alive) continue;

@@ -8,6 +8,7 @@ import { FORCE_POWERS } from '../player/player';
 import { fmt } from '../vehicles/car';
 import { TouchControls } from './touchControls';
 import { LensFX } from './lensFx';
+import { drawCanvasAbilitySymbol, UI_ICONS } from './uiIcons';
 
 const _hudTmp = new THREE.Vector3();
 const _hudCamFwd = new THREE.Vector3();
@@ -41,9 +42,10 @@ const css = `
 .bar{height:5px;background:rgba(255,255,255,.10);margin:3px 0 6px;overflow:hidden;border:1px solid rgba(255,255,255,.06)}
 .bar>i{display:block;height:100%;transition:width .07s;box-shadow:0 0 8px currentColor}
 #stance{font-size:10.5px !important;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
-#forcePowers{display:flex;gap:3px;margin-top:5px}
-#forcePowers span{flex:1;text-align:center;font-size:8.5px;font-weight:800;letter-spacing:.06em;padding:2px 2px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.10);color:rgba(220,238,255,.55)}
-#forcePowers span.on{background:rgba(56,212,255,.26);border-color:#5ff0ff;color:#fff;box-shadow:0 0 8px rgba(88,224,255,.45)}
+#forcePowers{display:flex;gap:4px;margin-top:6px;pointer-events:auto}
+#forcePowers button{flex:1;height:24px;display:flex;align-items:center;justify-content:center;padding:2px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);color:rgba(220,238,255,.56);border-radius:3px;cursor:pointer}
+#forcePowers button svg.uiSym{width:15px;height:15px;pointer-events:none}
+#forcePowers button.on{background:rgba(56,212,255,.26);border-color:#5ff0ff;color:#fff;box-shadow:0 0 8px rgba(88,224,255,.45)}
 #meltdownBanner{position:absolute;top:112px;left:50%;transform:translateX(-50%);display:none;padding:7px 18px;font-size:12.5px;font-weight:900;letter-spacing:.09em;text-transform:uppercase;color:#fff;background:rgba(165,16,24,.90);border:1.5px solid #ff5858;box-shadow:0 0 26px rgba(255,35,35,.72);clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);white-space:nowrap}
 #assaultBar{position:absolute;top:max(8px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:2;display:none;width:min(460px,84vw);padding:5px 14px 6px;background:linear-gradient(180deg,rgba(8,24,48,.82),rgba(6,18,36,.72));clip-path:polygon(0 0,100% 0,calc(100% - 12px) 100%,12px 100%);border-top:2px solid rgba(112,216,255,.72);border-bottom:1px solid rgba(112,216,255,.38);box-shadow:0 4px 14px rgba(0,12,32,.36);text-align:center}
 #assaultBar .abRow{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px}
@@ -87,15 +89,17 @@ const css = `
 #stickLabel{font-size:9px;color:#9ad8ff;margin-top:1px;letter-spacing:.08em;text-transform:uppercase;font-weight:700}
 #bigmapWrap{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:none;flex-direction:column;align-items:center;gap:8px;padding:10px;clip-path:polygon(12px 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%,0 12px);background:rgba(8,13,22,.96);box-shadow:0 0 40px rgba(0,0,0,.78);border:1px solid rgba(56,212,255,.32);pointer-events:auto}
 #bigmapBar{width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12px;letter-spacing:.04em;text-transform:uppercase}
-#bigmapBar button{background:rgba(18,28,44,.85);color:#fff;border:1px solid rgba(95,216,255,.3);padding:5px 11px;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;cursor:pointer}
+#bigmapBar button{background:rgba(18,28,44,.85);color:#fff;border:1px solid rgba(95,216,255,.32);width:34px;height:30px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;cursor:pointer}
+#bigmapBar button svg.uiSym{width:17px;height:17px;pointer-events:none}
 #bigmapBar button:hover{background:rgba(56,185,255,.28);border-color:#5ff0ff}
 #bigmapBar button.orbitBtn{background:rgba(28,110,175,.45);border-color:#5ff0ff;color:#e6fbff}
 #bigmap{width:min(78vh,84vw);height:min(78vh,84vw);display:block;background:#070c14;cursor:crosshair;border:1px solid rgba(56,212,255,.22)}
 #help{left:50%;top:50%;transform:translate(-50%,-50%);width:min(840px,92vw);max-height:84vh;overflow:auto;font-size:12px;line-height:1.45;display:none;background:rgba(8,13,22,.95);pointer-events:auto;padding:14px 18px;border-left:3px solid #e63946}
 #help table{border-collapse:collapse;width:100%}#help td{padding:4px 8px;vertical-align:top;border-bottom:1px solid rgba(95,216,255,.10)}#help td:first-child{color:#ffd84f;white-space:nowrap;font-weight:700;text-transform:uppercase;font-size:11px;letter-spacing:.04em}
 #hint{display:none !important}
-#mobileBar{position:absolute;top:max(6px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));display:none;gap:4px;pointer-events:auto;z-index:8}
-#mobileBar button{background:rgba(10,16,26,.76);color:#e6f6ff;border:1px solid rgba(95,216,255,.28);padding:3px 7px;font-size:8.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
+#mobileBar{position:absolute;top:max(6px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));display:none;gap:5px;pointer-events:auto;z-index:8}
+#mobileBar button{background:rgba(10,16,26,.78);color:#e6f6ff;border:1px solid rgba(95,216,255,.32);width:32px;height:28px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:5px;clip-path:polygon(4px 0,100% 0,100% calc(100% - 4px),calc(100% - 4px) 100%,0 100%,0 4px);cursor:pointer}
+#mobileBar button svg.uiSym{width:16px;height:16px;pointer-events:none}
 @media (max-width: 960px), (max-height: 540px){
   #mapwrap{display:none !important}
   #assaultBar{top:max(4px,env(safe-area-inset-top));width:min(286px,56vw);padding:2px 7px 3px}
@@ -115,8 +119,9 @@ const css = `
   #vitalsLabel,#forceLabel{font-size:7px !important}
   .bar{height:3.5px;margin:2px 0 4px}
   #stance{font-size:8px !important}
-  #forcePowers{gap:2px;margin-top:3px}
-  #forcePowers span{font-size:6.5px;padding:1px;letter-spacing:.02em}
+  #forcePowers{gap:3px;margin-top:4px}
+  #forcePowers button{height:20px;padding:1px}
+  #forcePowers button svg.uiSym{width:13px;height:13px}
   #vehicle{min-width:120px;padding:4px 6px}
   #vehicle .big,#vehicle .gear{font-size:15px}
   #zone{padding:3px 6px;font-size:8px}#zone b{font-size:10px}
@@ -161,10 +166,10 @@ export class HUD {
       <div id="speedLines"></div>
       <div id="zone" class="panel"><b id="zoneName">Meridian Isle</b><span id="modeName"></span><div id="padBadge" style="display:none"></div></div>
       <div id="mobileBar">
-        <button id="mbPause">Pause</button>
-        <button id="mbMap">Map</button>
-        <button id="mbBoard">Board</button>
-        <button id="mbHelp">Controls</button>
+        <button type="button" id="mbPause" aria-label="Pause" title="Pause">${UI_ICONS.pause}</button>
+        <button type="button" id="mbMap" aria-label="Tactical Map" title="Tactical Map">${UI_ICONS.map}</button>
+        <button type="button" id="mbBoard" aria-label="Skateboard" title="Skateboard">${UI_ICONS.board}</button>
+        <button type="button" id="mbHelp" aria-label="Controls" title="Controls">${UI_ICONS.help}</button>
       </div>
       <div id="mapwrap" class="panel"><canvas id="minimap" width="200" height="200" title="Click anywhere to Fast Travel"></canvas><div id="miniTip">Click map / M: Fast Travel</div><div id="shards"></div></div>
       <div id="vitals" class="panel">
@@ -189,8 +194,8 @@ export class HUD {
         <div id="bigmapBar">
           <span id="bigmapInfo"><b>Fast Travel Map</b> - Click anywhere (or LS + A) to teleport</span>
           <div style="display:flex;gap:6px">
-            <button id="btnOrbitMap" class="orbitBtn">Launch to Space Battle</button>
-            <button id="btnCloseMap">Close (M)</button>
+            <button type="button" id="btnOrbitMap" class="orbitBtn" aria-label="Launch to Space Battle" title="Launch to Space Battle">${UI_ICONS.orbit}</button>
+            <button type="button" id="btnCloseMap" aria-label="Close Map" title="Close Map (M)">${UI_ICONS.close}</button>
           </div>
         </div>
         <canvas id="bigmap" width="900" height="900"></canvas>
@@ -264,13 +269,20 @@ export class HUD {
       this.toggleMap(false);
     });
 
-    if (game.input.isTouch) {
-      this.el['mobileBar'].style.display = 'flex';
-      this.el['mbPause'].addEventListener('click', () => game.setPaused(!game.paused));
-      this.el['mbMap'].addEventListener('click', () => this.toggleMap());
-      this.el['mbBoard'].addEventListener('click', () => game.input.virtualPress('KeyB'));
-      this.el['mbHelp'].addEventListener('click', () => this.toggleHelp());
-    }
+    this.el['mbPause'].addEventListener('click', (e) => { e.stopPropagation(); game.setPaused(!game.paused); });
+    this.el['mbMap'].addEventListener('click', (e) => { e.stopPropagation(); this.toggleMap(); });
+    this.el['mbBoard'].addEventListener('click', (e) => { e.stopPropagation(); game.input.virtualPress('KeyB'); });
+    this.el['mbHelp'].addEventListener('click', (e) => { e.stopPropagation(); this.toggleHelp(); });
+    this.el['forcePowers'].addEventListener('pointerdown', (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[data-fp-idx]');
+      if (!btn) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const idx = Number(btn.dataset.fpIdx);
+      if (Number.isFinite(idx) && idx >= 0 && idx < FORCE_POWERS.length) {
+        game.player.forcePower = idx;
+      }
+    });
   }
 
   private renderMap(T: Terrain): HTMLCanvasElement {
@@ -466,7 +478,18 @@ export class HUD {
           this.set('stance', p.flashIntensity > 0.2 ? '<span style="color:#ffe44d">SPEED FORCE</span>' : '<span style="opacity:.65">BLADE HOLSTERED (T / Right)</span>', true);
         }
         this.el['forcePowers'].style.display = 'flex';
-        const fpHtml = FORCE_POWERS.map((fp, i) => `<span class="${i === p.forcePower ? 'on' : ''}" style="${i === p.forcePower ? `border-color:${fp.color};color:${fp.color}` : ''}">${fp.short}</span>`).join('');
+        const fpIcons: Record<string, string> = {
+          speed: UI_ICONS.forceSpeed,
+          push: UI_ICONS.forcePush,
+          grab: UI_ICONS.forceGrab,
+          throw: UI_ICONS.forceThrow,
+          lightning: UI_ICONS.forceLightning,
+        };
+        const fpHtml = FORCE_POWERS.map((fp, i) => {
+          const icon = fpIcons[fp.id] ?? UI_ICONS.forceCast;
+          const active = i === p.forcePower;
+          return `<button type="button" data-fp-idx="${i}" aria-label="${fp.name}" title="${fp.name}" class="${active ? 'on' : ''}" style="${active ? `border-color:${fp.color};color:${fp.color}` : ''}">${icon}</button>`;
+        }).join('');
         this.set('forcePowers', fpHtml, true);
       } else {
         this.set('stance', '', true);
@@ -519,7 +542,9 @@ export class HUD {
     this.show('stick', mode === 'skate');
     if (mode === 'skate') this.drawDualStick();
     this.touchControls.update();
-    this.el['hud'].classList.toggle('touch-on', this.touchControls.shouldShow());
+    const touchVis = this.touchControls.shouldShow();
+    this.el['hud'].classList.toggle('touch-on', touchVis);
+    this.el['mobileBar'].style.display = touchVis ? 'flex' : 'none';
 
     // Order 66 Story Mission & Starship Assault HUD overlays
     const o66 = game.order66;
@@ -562,8 +587,9 @@ export class HUD {
       const gp = inp.usingGamepad;
       this.el['missionObj'].style.left = 'auto';
       this.el['missionObj'].style.right = 'max(10px,env(safe-area-inset-right))';
+      this.el['missionObj'].style.transform = 'none';
       this.el['missionObj'].style.top = this.touchControls.shouldShow()
-        ? 'max(30px,calc(env(safe-area-inset-top) + 26px))'
+        ? 'max(40px,calc(env(safe-area-inset-top) + 36px))'
         : 'max(10px,env(safe-area-inset-top))';
       if (cst.modeKind === 'chase') {
         const warnHtml = cst.loseTimer > 1.0
@@ -605,11 +631,17 @@ export class HUD {
       const ord = pst.place === 1 ? '1ST' : pst.place === 2 ? '2ND' : pst.place === 3 ? '3RD' : '4TH';
       const timeStr = game.podrace.formatTime(pst.elapsed);
       this.set('zoneName', `${pst.planetName} / ${pst.sectorName}`);
-      this.el['missionObj'].style.left = 'auto';
-      this.el['missionObj'].style.right = 'max(10px,env(safe-area-inset-right))';
-      this.el['missionObj'].style.top = this.touchControls.shouldShow()
-        ? 'max(30px,calc(env(safe-area-inset-top) + 26px))'
-        : 'max(10px,env(safe-area-inset-top))';
+      if (this.touchControls.shouldShow()) {
+        this.el['missionObj'].style.left = '50%';
+        this.el['missionObj'].style.right = 'auto';
+        this.el['missionObj'].style.transform = 'translateX(-50%)';
+        this.el['missionObj'].style.top = 'max(6px,env(safe-area-inset-top))';
+      } else {
+        this.el['missionObj'].style.left = 'auto';
+        this.el['missionObj'].style.right = 'max(10px,env(safe-area-inset-right))';
+        this.el['missionObj'].style.transform = 'none';
+        this.el['missionObj'].style.top = 'max(10px,env(safe-area-inset-top))';
+      }
       const rowsHtml = pst.standings.map((r) => {
         const gapStr = r.destroyed
           ? '<span style="color:#ff5e48;font-weight:800">WRECKED</span>'
@@ -647,8 +679,9 @@ export class HUD {
       this.set('zoneName', 'Chorax / The Search for the Nonnah');
       this.el['missionObj'].style.left = 'auto';
       this.el['missionObj'].style.right = 'max(10px,env(safe-area-inset-right))';
+      this.el['missionObj'].style.transform = 'none';
       this.el['missionObj'].style.top = this.touchControls.shouldShow()
-        ? 'max(30px,calc(env(safe-area-inset-top) + 26px))'
+        ? 'max(40px,calc(env(safe-area-inset-top) + 36px))'
         : 'max(10px,env(safe-area-inset-top))';
       this.set('missionObj', `<div class="mTag">ROGUE SQUADRON / MISSION 03</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`, true);
       if (!obj.completed && !obj.failed && obj.waypoint) {
@@ -672,8 +705,9 @@ export class HUD {
       this.set('zoneName', 'Sullust / Raid on Sullust');
       this.el['missionObj'].style.left = 'auto';
       this.el['missionObj'].style.right = 'max(10px,env(safe-area-inset-right))';
+      this.el['missionObj'].style.transform = 'none';
       this.el['missionObj'].style.top = this.touchControls.shouldShow()
-        ? 'max(30px,calc(env(safe-area-inset-top) + 26px))'
+        ? 'max(40px,calc(env(safe-area-inset-top) + 36px))'
         : 'max(10px,env(safe-area-inset-top))';
       this.set(
         'missionObj',
@@ -701,8 +735,9 @@ export class HUD {
       this.set('zoneName', 'Geonosis / Battle of Geonosis');
       this.el['missionObj'].style.left = 'auto';
       this.el['missionObj'].style.right = 'max(10px,env(safe-area-inset-right))';
+      this.el['missionObj'].style.transform = 'none';
       this.el['missionObj'].style.top = this.touchControls.shouldShow()
-        ? 'max(30px,calc(env(safe-area-inset-top) + 26px))'
+        ? 'max(40px,calc(env(safe-area-inset-top) + 36px))'
         : 'max(10px,env(safe-area-inset-top))';
       this.set(
         'missionObj',
@@ -728,6 +763,7 @@ export class HUD {
     } else if (inO66 && o66) {
       this.el['missionObj'].style.left = '';
       this.el['missionObj'].style.right = '';
+      this.el['missionObj'].style.transform = 'none';
       this.el['missionObj'].style.top = '';
       const obj = o66.getObjective();
       this.set('zoneName', obj.completed ? 'Order 66 / Complete' : `Order 66 / Act ${Math.min(obj.stage + 1, obj.totalStages)}/${obj.totalStages}`);
@@ -1335,15 +1371,15 @@ export class HUD {
         ty: number,
         hasLock: boolean,
       ) => {
-        const tw = 128;
-        const th = 27;
+        const tw = 92;
+        const th = 28;
         const x0 = tx - tw * 0.5;
         const y0 = ty;
         ctx.save();
         ctx.fillStyle = ab.active
-          ? 'rgba(18, 56, 86, 0.78)'
+          ? 'rgba(18, 56, 86, 0.80)'
           : ab.ready
-            ? 'rgba(6, 20, 42, 0.62)'
+            ? 'rgba(6, 20, 42, 0.64)'
             : 'rgba(5, 13, 26, 0.50)';
         ctx.strokeStyle = ab.active
           ? '#ffffff'
@@ -1364,28 +1400,34 @@ export class HUD {
 
         // Key prompt pill on left
         ctx.fillStyle = ab.active ? '#ffffff' : 'rgba(112, 218, 255, 0.18)';
-        ctx.fillRect(x0 + 4, y0 + 4, 30, 12);
+        ctx.fillRect(x0 + 4, y0 + 4, 26, 13);
         ctx.font = '800 8px "Segoe UI", Consolas, monospace';
         ctx.fillStyle = ab.active ? '#061528' : '#bceeff';
         ctx.textAlign = 'center';
-        ctx.fillText(keyLbl, x0 + 19, y0 + 13);
+        ctx.fillText(keyLbl, x0 + 17, y0 + 13.5);
 
-        // Ability title & right status tag
-        ctx.font = '700 8.5px "Segoe UI", system-ui, sans-serif';
-        ctx.fillStyle = ab.ready || ab.active ? '#eef9ff' : 'rgba(190, 220, 244, 0.62)';
-        ctx.textAlign = 'left';
-        ctx.fillText(ab.title.toUpperCase(), x0 + 38, y0 + 13);
+        // Vector ability symbol in center (replaces word label)
+        const symColor = ab.active ? '#ffffff' : ab.ready ? ab.accent : 'rgba(170, 212, 240, 0.58)';
+        drawCanvasAbilitySymbol(ctx, ab.id, x0 + 47, y0 + 11, 7.2, symColor);
 
         if (ab.cooldownSec > 0) {
           ctx.textAlign = 'right';
           ctx.fillStyle = '#9ec6e4';
           ctx.font = '700 8px Consolas, monospace';
-          ctx.fillText(`${ab.cooldownSec.toFixed(1)}s`, x0 + tw - 5, y0 + 13);
+          ctx.fillText(`${ab.cooldownSec.toFixed(1)}s`, x0 + tw - 5, y0 + 13.5);
         } else if (hasLock) {
-          ctx.textAlign = 'right';
-          ctx.fillStyle = '#ff8658';
-          ctx.font = '800 7.5px "Segoe UI", sans-serif';
-          ctx.fillText('LOCK', x0 + tw - 5, y0 + 13);
+          // Compact vector target-lock diamond pip
+          const lx = x0 + tw - 11;
+          const ly = y0 + 10.5;
+          ctx.strokeStyle = '#ff8658';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(lx, ly - 4.2);
+          ctx.lineTo(lx + 4.2, ly);
+          ctx.lineTo(lx, ly + 4.2);
+          ctx.lineTo(lx - 4.2, ly);
+          ctx.closePath();
+          ctx.stroke();
         }
 
         // Progress / charge / active duration bar along bottom edge
@@ -1398,11 +1440,11 @@ export class HUD {
       };
 
       const tileY = Math.min(h - 46, ay + arcR + 18);
-      drawAbilityTile(ab1, gp ? 'LB' : 'SHF', ax - 72, tileY, false);
+      drawAbilityTile(ab1, gp ? 'LB' : 'SHF', ax - 54, tileY, false);
       drawAbilityTile(
         ab2,
         gp ? 'RB' : 'E',
-        ax + 72,
+        ax + 54,
         tileY,
         !!(s.usesTargetLock && s.lock.target && s.lock.target.alive && s.lock.t >= 1 && ab2.ready),
       );
@@ -1421,7 +1463,14 @@ export class HUD {
           ? this.game.space.leadPoint(s.pos, s.forward, 560 + s.speed)
           : this.game.enemies.leadPoint(s.pos, s.forward, 560 + s.speed);
     const lp = lead ? this.project(lead.point) : null;
-    const onTarget = !!(lp && lp.vis && Math.hypot(lp.x - ax, lp.y - ay) < (compact ? 18 : 26));
+    const isTouchHud = this.touchControls.shouldShow();
+    const onTarget = !!(
+      lp &&
+      lp.vis &&
+      (isTouchHud
+        ? lead !== null && lead.angle < 0.175
+        : Math.hypot(lp.x - ax, lp.y - ay) < (compact ? 18 : 26))
+    );
     const boreR = compact ? 10 : 16;
     const tickIn = compact ? 7 : 11;
     const tickOut = compact ? 14 : 22;

@@ -1440,7 +1440,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape Order 42</h1>
-          <div class="menuMeta" id="versionBadge">v0.19.7</div>
+          <div class="menuMeta" id="versionBadge">v0.19.8</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -1696,9 +1696,9 @@
 
       <div class="hgBottomBar">
         <div class="hgCarousel">
-          <button type="button" class="hgStepArrow" id="hgPrevBtn">Prev</button>
+          <button type="button" class="hgStepArrow" id="hgPrevBtn" aria-label="Previous Bay" title="Previous Bay"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><path d="M15 6l-6 6 6 6"/></svg></button>
           <div class="hgBayTabs" id="hgBayTabs"></div>
-          <button type="button" class="hgStepArrow" id="hgNextBtn">Next</button>
+          <button type="button" class="hgStepArrow" id="hgNextBtn" aria-label="Next Bay" title="Next Bay"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><path d="M9 6l6 6-6 6"/></svg></button>
         </div>
         <div class="hgActionFooter">
           <div class="hgHint" id="hgHint">Left / Right cycle hangar bays | Drag mouse or Right Stick to inspect | Enter launch | Esc Main Menu</div>
@@ -1872,7 +1872,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.19.7';
+          s.src = './dist/assets/game.js?v=0.19.8';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

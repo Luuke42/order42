@@ -1,10 +1,13 @@
 import type { Game } from '../game';
+import { SHIP_ABILITY_ICONS, UI_ICONS } from './uiIcons';
 
 /**
  * Dual-Virtual-Stick responsive Mobile Touch Controls for Escape Order 42.
  * Sizing, full-radius travel, center deadzone, and exponential response curve (kennlinie)
  * calibrated after lukasroeseler/btsr (OmegaSim) for smooth low-end precision across
  * cars, hovercraft/podracers, starships, and on-foot combat.
+ * All buttons and stick badges use pure vector symbols (zero text clutter) with a dedicated
+ * left-hand Boost button across modes.
  */
 
 const TOUCH_CSS = `
@@ -39,59 +42,85 @@ const TOUCH_CSS = `
   background:radial-gradient(circle at 35% 35%, rgba(255,234,165,.62), rgba(210,140,38,.34))
 }
 .tStickTag{
-  position:absolute;bottom:7%;left:0;right:0;text-align:center;font-size:9px;font-weight:800;
-  letter-spacing:.09em;color:rgba(220,242,255,.56);pointer-events:none;text-transform:uppercase
+  position:absolute;bottom:6.5%;left:0;right:0;display:flex;align-items:center;justify-content:center;
+  color:rgba(210,238,255,.46);pointer-events:none
 }
+.tStickTag svg{width:14px;height:14px}
 #tBtns{
   position:absolute;right:var(--stick-r);bottom:calc(var(--stick-b) + var(--stick-size) + 10px);
   display:grid;grid-template-columns:repeat(3, minmax(46px, 1fr));width:var(--stick-size);gap:6px;pointer-events:none
 }
 #tBtns:empty,#tSubRow:empty{display:none !important}
 .tBtn{
-  pointer-events:auto;touch-action:none;height:38px;border-radius:7px;
+  position:relative;overflow:hidden;
+  pointer-events:auto;touch-action:none;height:42px;border-radius:7px;
   clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px);
-  background:rgba(10,16,26,.72);border:1px solid rgba(95,216,255,.32);color:#eef8ff;
-  font-size:9.5px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;
-  display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.1;
-  padding:2px 3px;box-shadow:0 2px 8px rgba(0,0,0,.26)
+  background:rgba(10,16,26,.72);border:1px solid rgba(95,216,255,.34);color:#eef8ff;
+  display:flex;align-items:center;justify-content:center;
+  padding:4px;box-shadow:0 2px 8px rgba(0,0,0,.28);transition:opacity .12s,border-color .12s
 }
-.tBtn.hot{background:rgba(180,38,44,.58);border-color:rgba(255,110,100,.68);color:#fff}
-.tBtn.gold{background:rgba(195,140,24,.56);border-color:rgba(255,220,95,.72);color:#fff8dc}
-.tBtn.cyan{background:rgba(24,125,180,.56);border-color:rgba(95,240,255,.72);color:#e6fbff}
-.tBtn.active{transform:scale(0.93);filter:brightness(1.35)}
+.tBtn svg.uiSym{
+  width:21px;height:21px;pointer-events:none;
+  filter:drop-shadow(0 1px 2px rgba(0,0,0,.55))
+}
+.tBtn.hot{background:rgba(182,38,44,.60);border-color:rgba(255,112,102,.72);color:#fff}
+.tBtn.gold{background:rgba(195,140,24,.56);border-color:rgba(255,220,95,.74);color:#fff8dc}
+.tBtn.cyan{background:rgba(22,126,184,.58);border-color:rgba(95,240,255,.76);color:#e6fbff}
+.tBtn.tBoostBtn,.tBtn.shipBoost{
+  background:linear-gradient(160deg,rgba(18,142,204,.68),rgba(14,88,150,.66));
+  border-color:rgba(112,246,255,.88);color:#f2feff;
+  box-shadow:0 0 12px rgba(72,224,255,.22),0 2px 8px rgba(0,0,0,.30)
+}
+.tBtn.active,.tBtn.abil-live{
+  transform:scale(0.93);filter:brightness(1.32);
+  border-color:#ffffff !important;box-shadow:0 0 14px rgba(130,244,255,.55)
+}
+.tBtn.cooling{opacity:.54}
+.tBtnMeter{
+  position:absolute;left:3px;right:3px;bottom:2px;height:2.5px;
+  background:rgba(255,255,255,.14);pointer-events:none;border-radius:2px;overflow:hidden
+}
+.tBtnMeter > i{
+  display:block;height:100%;width:100%;background:currentColor;
+  transform-origin:left center;transition:transform .06s linear
+}
 #tSubRow{
   position:absolute;left:var(--stick-l);bottom:calc(var(--stick-b) + var(--stick-size) + 10px);
-  display:flex;flex-wrap:wrap;width:var(--stick-size);gap:6px;pointer-events:none
+  display:flex;flex-wrap:nowrap;width:var(--stick-size);gap:6px;pointer-events:none
 }
-#tSubRow .tBtn{flex:1 1 42px;min-width:42px;height:34px;font-size:8.5px}
+#tSubRow .tBtn{flex:1 1 0;min-width:0;height:40px}
+#tSubRow .tBtn.tBoostBtn{flex:1.18 1 0}
 #touchUI.ship-mode #tSubRow{
   display:flex;flex-wrap:nowrap;justify-content:space-between;align-items:center;
   width:var(--stick-size);gap:5px
 }
-#touchUI.ship-mode #tSubRow .tBtn.shipBlaster{
-  flex:1.18 1 0;height:40px;font-size:9.5px;letter-spacing:.05em
-}
-#touchUI.ship-mode #tSubRow .tBtn.shipAbil{
-  flex:1 1 0;height:40px;font-size:8.5px;letter-spacing:.03em
-}
+#touchUI.ship-mode #tSubRow .tBtn.shipBoost{flex:1.12 1 0;height:44px}
+#touchUI.ship-mode #tSubRow .tBtn.shipBlaster{flex:1.18 1 0;height:44px}
+#touchUI.ship-mode #tSubRow .tBtn.shipAbil{flex:1 1 0;height:44px}
 @media (max-width: 960px), (max-height: 540px){
-  .tStickTag{font-size:7.5px;letter-spacing:.07em}
+  .tStickTag svg{width:12px;height:12px}
   #tBtns{gap:4px;bottom:calc(var(--stick-b) + var(--stick-size) + 8px)}
-  .tBtn{height:28px;font-size:7.5px;padding:1px 2px;background:rgba(10,16,26,.46);border-radius:5px;clip-path:polygon(4px 0,100% 0,100% calc(100% - 4px),calc(100% - 4px) 100%,0 100%,0 4px)}
+  .tBtn{height:34px;padding:3px;background:rgba(10,16,26,.50);border-radius:5px;clip-path:polygon(4px 0,100% 0,100% calc(100% - 4px),calc(100% - 4px) 100%,0 100%,0 4px)}
+  .tBtn svg.uiSym{width:18px;height:18px}
   #tSubRow{gap:4px;bottom:calc(var(--stick-b) + var(--stick-size) + 8px)}
-  #tSubRow .tBtn{min-width:36px;height:26px;font-size:7px}
+  #tSubRow .tBtn{height:34px}
   #touchUI.ship-mode #tSubRow{gap:4px}
-  #touchUI.ship-mode #tSubRow .tBtn.shipBlaster{height:34px;font-size:8.5px;letter-spacing:.04em}
-  #touchUI.ship-mode #tSubRow .tBtn.shipAbil{height:34px;font-size:7.5px;letter-spacing:.02em;min-width:0}
+  #touchUI.ship-mode #tSubRow .tBtn.shipBoost{height:38px}
+  #touchUI.ship-mode #tSubRow .tBtn.shipBlaster{height:38px}
+  #touchUI.ship-mode #tSubRow .tBtn.shipAbil{height:38px}
 }
 `;
 
+type MeterId = 'shipBoost' | 'shipAb1' | 'shipAb2' | 'corBoost' | 'hoverBoost';
+
 interface BtnDef {
-  label: string;
+  icon: string;
+  aria: string;
   cls?: string;
   key?: string;
   mouse?: 0 | 1 | 2;
   tap?: boolean;
+  meter?: MeterId;
   onTap?: () => void;
 }
 
@@ -160,6 +189,7 @@ export class TouchControls {
   private rightPointerId: number | null = null;
   private lastSignature = '';
   private activeHolds = new Map<HTMLElement, () => void>();
+  private meteredBtns = new Map<MeterId, { btn: HTMLButtonElement; bar: HTMLElement }>();
 
   constructor(private game: Game) {
     const st = document.createElement('style');
@@ -169,8 +199,8 @@ export class TouchControls {
     this.root = document.createElement('div');
     this.root.id = 'touchUI';
     this.root.innerHTML = `
-      <div id="tStickLeft" class="tStick"><div id="tStickLeftKnob" class="tStickKnob"></div><div id="tLeftTag" class="tStickTag">MOVE</div></div>
-      <div id="tStickRight" class="tStick"><div id="tStickRightKnob" class="tStickKnob"></div><div id="tRightTag" class="tStickTag">LOOK</div></div>
+      <div id="tStickLeft" class="tStick"><div id="tStickLeftKnob" class="tStickKnob"></div><div id="tLeftTag" class="tStickTag">${UI_ICONS.stickMove}</div></div>
+      <div id="tStickRight" class="tStick"><div id="tStickRightKnob" class="tStickKnob"></div><div id="tRightTag" class="tStickTag">${UI_ICONS.stickAim}</div></div>
       <div id="tSubRow"></div>
       <div id="tBtns"></div>
     `;
@@ -207,7 +237,8 @@ export class TouchControls {
       this.leftKnob.style.transform = `translate(${(rawX * visR).toFixed(1)}px, ${(rawY * visR).toFixed(1)}px)`;
 
       const mode = this.game.player.mode;
-      const isVehicle = mode === 'car' || mode === 'hover' || mode === 'ship';
+      const inCoruscant = !!this.game.coruscantCity?.active;
+      const isVehicle = mode === 'car' || mode === 'hover' || mode === 'ship' || inCoruscant;
       const [sx, sy] = shapeTouchStick(rawX, rawY, 0.10, isVehicle ? 1.85 : 1.72, isVehicle ? 0.08 : 0);
 
       const inp = this.game.input;
@@ -365,13 +396,23 @@ export class TouchControls {
 
   private renderButtons(main: BtnDef[], sub: BtnDef[]) {
     this.releaseAllHolds();
+    this.meteredBtns.clear();
     this.btnGrid.innerHTML = '';
     this.subRow.innerHTML = '';
 
     const wire = (container: HTMLElement, def: BtnDef) => {
       const b = document.createElement('button');
+      b.type = 'button';
       b.className = 'tBtn' + (def.cls ? ' ' + def.cls : '');
-      b.textContent = def.label;
+      b.setAttribute('aria-label', def.aria);
+      b.title = def.aria;
+      b.innerHTML = def.meter
+        ? `${def.icon}<span class="tBtnMeter"><i></i></span>`
+        : def.icon;
+      if (def.meter) {
+        const bar = b.querySelector('.tBtnMeter > i') as HTMLElement | null;
+        if (bar) this.meteredBtns.set(def.meter, { btn: b, bar });
+      }
       const inp = this.game.input;
 
       const down = (e: Event) => {
@@ -409,6 +450,42 @@ export class TouchControls {
     for (const d of sub) wire(this.subRow, d);
   }
 
+  private updateLiveMeters(mode: string, inCoruscant: boolean) {
+    if (this.meteredBtns.size === 0) return;
+
+    const apply = (id: MeterId, frac: number, live: boolean, cooling: boolean) => {
+      const m = this.meteredBtns.get(id);
+      if (!m) return;
+      const f = Math.max(0, Math.min(1, frac));
+      m.bar.style.transform = `scaleX(${f.toFixed(3)})`;
+      m.btn.classList.toggle('abil-live', live);
+      m.btn.classList.toggle('cooling', cooling);
+    };
+
+    if (inCoruscant && this.game.coruscantCity) {
+      const cc = this.game.coruscantCity;
+      apply('corBoost', cc.boost / Math.max(1, cc.spec.boostCap), cc.boosting, cc.boost <= 2);
+      return;
+    }
+
+    if (mode === 'hover' && this.game.activeHover) {
+      const hv = this.game.activeHover;
+      apply('hoverBoost', hv.boost / 100, hv.boosting, hv.heat >= 0.98 || hv.boost <= 2);
+      return;
+    }
+
+    if (mode === 'ship') {
+      const sh = this.game.activeShip ?? this.game.ship;
+      apply('shipBoost', sh.boost / 100, sh.boosting, sh.boost <= 1);
+      const ab1 = sh.getAbilityStatus(1);
+      if (ab1.id !== 'afterburner') {
+        apply('shipAb1', ab1.fillFrac, ab1.active, !ab1.ready && !ab1.active);
+      }
+      const ab2 = sh.getAbilityStatus(2);
+      apply('shipAb2', ab2.fillFrac, ab2.active, !ab2.ready && !ab2.active);
+    }
+  }
+
   shouldShow(): boolean {
     const inp = this.game.input;
     if (!this.game.started || this.game.paused || this.game.hud.showBig || this.game.hud.showHelp) return false;
@@ -430,124 +507,168 @@ export class TouchControls {
     this.root.classList.toggle('ship-mode', mode === 'ship' || inCoruscant);
     const saber = this.game.player.saberOn;
     const isPod = mode === 'hover' && this.game.activeHover?.kind === 'podracer';
+    const inPodCircuit = !!this.game.podrace?.active;
     const inO66 = !!this.game.order66?.active;
     const shipVar = mode === 'ship' ? (this.game.activeShip?.variant ?? 'starfighter') : '';
     const corKind = inCoruscant ? this.game.coruscantCity.modeKind : '';
-    const sig = `${mode}:${saber ? 1 : 0}:${isPod ? 1 : 0}:${inO66 ? 1 : 0}:${shipVar}:${corKind}`;
-    if (sig === this.lastSignature) return;
-    this.lastSignature = sig;
+    const sig = `${mode}:${saber ? 1 : 0}:${isPod ? 1 : 0}:${inPodCircuit ? 1 : 0}:${inO66 ? 1 : 0}:${shipVar}:${corKind}`;
+    if (sig !== this.lastSignature) {
+      this.lastSignature = sig;
+      this.rebuildLayout(mode, inCoruscant, saber, isPod, inPodCircuit, inO66);
+    }
 
+    this.updateLiveMeters(mode, inCoruscant);
+  }
+
+  private rebuildLayout(
+    mode: string,
+    inCoruscant: boolean,
+    saber: boolean,
+    isPod: boolean,
+    inPodCircuit: boolean,
+    inO66: boolean,
+  ) {
     if (inCoruscant) {
-      this.leftTag.textContent = 'THR/TURN';
-      this.rightTag.textContent = 'PITCH/AIM';
+      this.leftTag.innerHTML = UI_ICONS.stickFlight;
+      this.rightTag.innerHTML = UI_ICONS.stickAim;
       const sub: BtnDef[] = [
-        { label: 'Blaster', cls: 'hot shipBlaster', mouse: 0 },
-        { label: 'Boost', cls: 'cyan shipAbil', key: 'ShiftLeft' },
+        { icon: UI_ICONS.boost, aria: 'Boost', cls: 'cyan shipBoost', key: 'ShiftLeft', meter: 'corBoost' },
+        { icon: UI_ICONS.blaster, aria: 'Fire Blasters', cls: 'hot shipBlaster', mouse: 0 },
         this.game.coruscantCity.modeKind === 'freeroam'
-          ? { label: 'Ep2 Chase', cls: 'gold shipAbil', key: 'KeyG', tap: true }
-          : { label: 'Cam', cls: 'gold shipAbil', key: 'KeyC', tap: true },
+          ? { icon: UI_ICONS.chase, aria: 'Episode II Pursuit', cls: 'gold shipAbil', key: 'KeyG', tap: true }
+          : { icon: UI_ICONS.camera, aria: 'Cycle Camera', cls: 'gold shipAbil', key: 'KeyC', tap: true },
       ];
       this.renderButtons([], sub);
       return;
     }
 
     if (mode === 'foot') {
-      this.leftTag.textContent = 'MOVE';
-      this.rightTag.textContent = 'LOOK';
-      const main: BtnDef[] = saber ? [
-        { label: 'Force\nCast', cls: 'cyan', key: 'KeyV' },
-        { label: 'Block\nZoom', cls: 'cyan', mouse: 2 },
-        { label: 'Saber\nCombo', cls: 'hot', mouse: 0 },
-        { label: 'Force\nNext', key: 'KeyE', tap: true },
-        { label: 'Roll', key: 'KeyC', tap: true },
-        { label: 'Jump', cls: 'gold', key: 'Space', tap: true },
-      ] : [
-        { label: 'Blade', cls: 'cyan', key: 'KeyT', tap: true },
-        { label: 'Force\nCast', cls: 'gold', key: 'KeyV' },
-        { label: 'Jump', key: 'Space', tap: true },
-        inO66 ? { label: 'Staff', cls: 'cyan', key: 'KeyU', tap: true } : { label: 'Board', key: 'KeyB', tap: true },
-        { label: 'Sprint', key: 'ShiftLeft' },
-        { label: 'Enter', cls: 'cyan', key: 'KeyF', tap: true },
-      ];
-      const sub: BtnDef[] = saber ? [
-        { label: 'Force\nPrev', key: 'KeyQ', tap: true },
-        { label: 'Staff', cls: 'cyan', key: 'KeyU', tap: true },
-        { label: 'Holster', key: 'KeyT', tap: true },
-        { label: 'Flash', cls: 'gold', key: 'ControlLeft' },
-      ] : [
-        { label: 'Force\nNext', key: 'KeyE', tap: true },
-        { label: 'Staff', cls: 'cyan', key: 'KeyU', tap: true },
-        { label: 'Attack', cls: 'hot', mouse: 0 },
-      ];
+      this.leftTag.innerHTML = UI_ICONS.stickMove;
+      this.rightTag.innerHTML = UI_ICONS.stickAim;
+      const main: BtnDef[] = saber
+        ? [
+            { icon: UI_ICONS.forceCast, aria: 'Cast Force Power', cls: 'cyan', key: 'KeyV' },
+            { icon: UI_ICONS.block, aria: 'Saber Block', cls: 'cyan', mouse: 2 },
+            { icon: UI_ICONS.attack, aria: 'Saber Attack', cls: 'hot', mouse: 0 },
+            { icon: UI_ICONS.forceNext, aria: 'Next Force Power', key: 'KeyE', tap: true },
+            { icon: UI_ICONS.roll, aria: 'Evade / Roll', key: 'KeyC', tap: true },
+            { icon: UI_ICONS.jump, aria: 'Force Jump', cls: 'gold', key: 'Space', tap: true },
+          ]
+        : [
+            { icon: UI_ICONS.saber, aria: 'Ignite Lightsaber', cls: 'cyan', key: 'KeyT', tap: true },
+            { icon: UI_ICONS.forceCast, aria: 'Cast Force Power', cls: 'gold', key: 'KeyV' },
+            { icon: UI_ICONS.jump, aria: 'Jump', key: 'Space', tap: true },
+            inO66
+              ? { icon: UI_ICONS.staff, aria: 'Toggle Dual-Blade Staff', cls: 'cyan', key: 'KeyU', tap: true }
+              : { icon: UI_ICONS.board, aria: 'Mount Skateboard', key: 'KeyB', tap: true },
+            { icon: UI_ICONS.roll, aria: 'Dodge Roll', key: 'KeyC', tap: true },
+            { icon: UI_ICONS.exit, aria: 'Enter Vehicle', cls: 'cyan', key: 'KeyF', tap: true },
+          ];
+      const sub: BtnDef[] = saber
+        ? [
+            { icon: UI_ICONS.boost, aria: 'Speed Boost', cls: 'cyan tBoostBtn', key: 'ControlLeft' },
+            { icon: UI_ICONS.forcePrev, aria: 'Previous Force Power', key: 'KeyQ', tap: true },
+            { icon: UI_ICONS.staff, aria: 'Toggle Dual-Blade Staff', cls: 'cyan', key: 'KeyU', tap: true },
+            { icon: UI_ICONS.holster, aria: 'Holster Lightsaber', key: 'KeyT', tap: true },
+          ]
+        : [
+            { icon: UI_ICONS.boost, aria: 'Sprint Boost', cls: 'cyan tBoostBtn', key: 'ShiftLeft' },
+            { icon: UI_ICONS.forceNext, aria: 'Next Force Power', key: 'KeyE', tap: true },
+            { icon: UI_ICONS.staff, aria: 'Toggle Dual-Blade Staff', cls: 'cyan', key: 'KeyU', tap: true },
+            { icon: UI_ICONS.attack, aria: 'Saber Attack', cls: 'hot', mouse: 0 },
+          ];
       this.renderButtons(main, sub);
     } else if (mode === 'skate') {
-      this.leftTag.textContent = 'L FOOT';
-      this.rightTag.textContent = 'R FOOT';
+      this.leftTag.innerHTML = UI_ICONS.stickMove;
+      this.rightTag.innerHTML = UI_ICONS.stickMove;
       const main: BtnDef[] = [
-        { label: 'Kick\nFlip', cls: 'cyan', key: 'KeyQ' },
-        { label: 'Heel\nFlip', cls: 'cyan', key: 'KeyE' },
-        { label: '360\nFlip', cls: 'gold', key: 'KeyR', tap: true },
-        { label: 'Grab\nIndy', key: 'KeyC' },
-        { label: 'Brake', key: 'KeyS' },
-        { label: 'Ollie', cls: 'hot', key: 'Space', tap: true },
+        { icon: UI_ICONS.kickflip, aria: 'Kickflip', cls: 'cyan', key: 'KeyQ' },
+        { icon: UI_ICONS.heelflip, aria: 'Heelflip', cls: 'cyan', key: 'KeyE' },
+        { icon: UI_ICONS.treFlip, aria: '360 Flip', cls: 'gold', key: 'KeyR', tap: true },
+        { icon: UI_ICONS.grab, aria: 'Indy Grab', key: 'KeyC' },
+        { icon: UI_ICONS.brake, aria: 'Brake', key: 'KeyS' },
+        { icon: UI_ICONS.ollie, aria: 'Ollie', cls: 'hot', key: 'Space', tap: true },
       ];
       const sub: BtnDef[] = [
-        { label: 'Push', cls: 'gold', key: 'KeyW' },
-        { label: 'Hard\nFlip', key: 'KeyT', tap: true },
-        { label: 'Off', key: 'KeyB', tap: true },
+        { icon: UI_ICONS.boost, aria: 'Push Boost', cls: 'cyan tBoostBtn', key: 'KeyW' },
+        { icon: UI_ICONS.hardflip, aria: 'Hardflip', key: 'KeyT', tap: true },
+        { icon: UI_ICONS.exit, aria: 'Dismount Board', key: 'KeyB', tap: true },
       ];
       this.renderButtons(main, sub);
     } else if (mode === 'car') {
-      this.leftTag.textContent = 'STEER';
-      this.rightTag.textContent = 'CAM';
+      this.leftTag.innerHTML = UI_ICONS.stickSteer;
+      this.rightTag.innerHTML = UI_ICONS.stickAim;
       const main: BtnDef[] = [
-        { label: 'Shift\nDown', key: 'KeyQ', tap: true },
-        { label: 'Shift\nUp', key: 'KeyE', tap: true },
-        { label: 'Gas', cls: 'gold', key: 'KeyW' },
-        { label: 'Reset', key: 'KeyR', tap: true },
-        { label: 'Drift', cls: 'cyan', key: 'Space' },
-        { label: 'Brake', cls: 'hot', key: 'KeyS' },
+        { icon: UI_ICONS.shiftDown, aria: 'Shift Down', key: 'KeyQ', tap: true },
+        { icon: UI_ICONS.shiftUp, aria: 'Shift Up', key: 'KeyE', tap: true },
+        { icon: UI_ICONS.gas, aria: 'Throttle', cls: 'gold', key: 'KeyW' },
+        { icon: UI_ICONS.tc, aria: 'Traction Control', key: 'KeyC', tap: true },
+        { icon: UI_ICONS.drift, aria: 'Handbrake Drift', cls: 'cyan', key: 'Space' },
+        { icon: UI_ICONS.brake, aria: 'Brake / Reverse', cls: 'hot', key: 'KeyS' },
       ];
       const sub: BtnDef[] = [
-        { label: 'Exit', key: 'KeyF', tap: true },
+        { icon: UI_ICONS.boost, aria: 'Nitro Boost', cls: 'cyan tBoostBtn', key: 'ShiftLeft' },
+        { icon: UI_ICONS.reset, aria: 'Reset to Track', key: 'KeyR', tap: true },
+        { icon: UI_ICONS.exit, aria: 'Exit Car', key: 'KeyF', tap: true },
       ];
       this.renderButtons(main, sub);
     } else if (mode === 'hover') {
-      this.leftTag.textContent = 'STEER';
-      this.rightTag.textContent = isPod ? 'TILT' : 'LOOK';
-      const main: BtnDef[] = isPod ? [
-        { label: 'Tilt L', cls: 'cyan', key: 'KeyQ' },
-        { label: 'Tilt R', cls: 'cyan', key: 'KeyE' },
-        { label: 'Boost', cls: 'gold', key: 'ShiftLeft' },
-        { label: 'Repair', cls: 'cyan', key: 'KeyC' },
-        { label: 'Brake', key: 'KeyS' },
-        { label: 'Gas', cls: 'hot', key: 'KeyW' },
-      ] : [
-        { label: 'Drift', cls: 'cyan', key: 'Space' },
-        { label: 'Reset', key: 'KeyR', tap: true },
-        { label: 'Boost', cls: 'gold', key: 'ShiftLeft' },
-        { label: 'Exit', key: 'KeyF', tap: true },
-        { label: 'Brake', key: 'KeyS' },
-        { label: 'Gas', cls: 'hot', key: 'KeyW' },
-      ];
-      const sub: BtnDef[] = isPod ? [
-        { label: 'Reset', key: 'KeyR', tap: true },
-        { label: 'Exit', key: 'KeyF', tap: true },
-      ] : [];
+      this.leftTag.innerHTML = UI_ICONS.stickSteer;
+      this.rightTag.innerHTML = isPod ? UI_ICONS.stickTilt : UI_ICONS.stickAim;
+      const main: BtnDef[] = isPod
+        ? [
+            { icon: UI_ICONS.tiltL, aria: 'Bank Left', cls: 'cyan', key: 'KeyQ' },
+            { icon: UI_ICONS.tiltR, aria: 'Bank Right', cls: 'cyan', key: 'KeyE' },
+            { icon: UI_ICONS.repair, aria: 'Pit Repair', cls: 'gold', key: 'KeyC' },
+            { icon: UI_ICONS.drift, aria: 'Airbrake Carve', cls: 'cyan', key: 'Space' },
+            { icon: UI_ICONS.brake, aria: 'Airbrake', key: 'KeyS' },
+            { icon: UI_ICONS.gas, aria: 'Throttle', cls: 'hot', key: 'KeyW' },
+          ]
+        : [
+            { icon: UI_ICONS.drift, aria: 'Repulsor Carve', cls: 'cyan', key: 'Space' },
+            { icon: UI_ICONS.brake, aria: 'Brake', key: 'KeyS' },
+            { icon: UI_ICONS.gas, aria: 'Throttle', cls: 'hot', key: 'KeyW' },
+          ];
+      const sub: BtnDef[] = inPodCircuit
+        ? [
+            { icon: UI_ICONS.boost, aria: 'Engine Boost', cls: 'cyan tBoostBtn', key: 'ShiftLeft', meter: 'hoverBoost' },
+            { icon: UI_ICONS.reset, aria: 'Reset Podracer', key: 'KeyR', tap: true },
+          ]
+        : [
+            { icon: UI_ICONS.boost, aria: 'Engine Boost', cls: 'cyan tBoostBtn', key: 'ShiftLeft', meter: 'hoverBoost' },
+            { icon: UI_ICONS.reset, aria: 'Reset Craft', key: 'KeyR', tap: true },
+            { icon: UI_ICONS.exit, aria: 'Exit Craft', key: 'KeyF', tap: true },
+          ];
       this.renderButtons(main, sub);
     } else if (mode === 'ship') {
-      this.leftTag.textContent = 'THR/ROLL';
-      this.rightTag.textContent = 'AIM';
+      this.leftTag.innerHTML = UI_ICONS.stickFlight;
+      this.rightTag.innerHTML = UI_ICONS.stickAim;
       const sh = this.game.activeShip ?? this.game.ship;
       const ab1 = sh.getAbilityStatus(1);
       const ab2 = sh.getAbilityStatus(2);
-      // Blaster + both tailored starfighter abilities sit above the left stick so the right thumb never leaves AIM
+      const ab2Icon = SHIP_ABILITY_ICONS[ab2.id] ?? UI_ICONS.blaster;
       const main: BtnDef[] = [];
-      const sub: BtnDef[] = [
-        { label: 'Blaster', cls: 'hot shipBlaster', mouse: 0 },
-        { label: ab1.touchLabel, cls: 'cyan shipAbil', key: 'ShiftLeft', tap: ab1.mode === 'tap' },
-        { label: ab2.touchLabel, cls: 'gold shipAbil', key: 'KeyE', tap: true },
-      ];
+      // Dedicated Boost button is always leftmost above the left stick, followed by Blaster and tactical abilities
+      const sub: BtnDef[] =
+        ab1.id === 'afterburner'
+          ? [
+              { icon: UI_ICONS.boost, aria: ab1.title, cls: 'cyan shipBoost', key: 'ShiftLeft', meter: 'shipBoost' },
+              { icon: UI_ICONS.blaster, aria: 'Fire Lasers', cls: 'hot shipBlaster', mouse: 0 },
+              { icon: ab2Icon, aria: ab2.title, cls: 'gold shipAbil', key: 'KeyE', tap: true, meter: 'shipAb2' },
+            ]
+          : [
+              { icon: UI_ICONS.boost, aria: 'Sublight Boost', cls: 'cyan shipBoost', key: 'KeyZ', meter: 'shipBoost' },
+              { icon: UI_ICONS.blaster, aria: 'Fire Lasers', cls: 'hot shipBlaster', mouse: 0 },
+              {
+                icon: SHIP_ABILITY_ICONS[ab1.id] ?? UI_ICONS.repair,
+                aria: ab1.title,
+                cls: 'cyan shipAbil',
+                key: 'ShiftLeft',
+                tap: ab1.mode === 'tap',
+                meter: 'shipAb1',
+              },
+              { icon: ab2Icon, aria: ab2.title, cls: 'gold shipAbil', key: 'KeyE', tap: true, meter: 'shipAb2' },
+            ];
       this.renderButtons(main, sub);
     }
   }

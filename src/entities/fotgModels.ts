@@ -358,7 +358,7 @@ export function attachAztecDetailShader(sm: THREE.MeshStandardMaterial, objTileF
   const scaleVal = { value: objTileFreq };
 
   const scaleKey = objTileFreq.toFixed(4);
-  sm.customProgramCacheKey = () => `eo42-aztec-pbr-v2-${scaleKey}`;
+  sm.customProgramCacheKey = () => `eo42-aztec-pbr-v3-${scaleKey}`;
   sm.onBeforeCompile = (shader) => {
     shader.uniforms.uAztecTex = { value: getAztecDetailTexture() };
     shader.uniforms.uAztecScale = scaleVal;
@@ -432,6 +432,15 @@ export function attachAztecDetailShader(sm: THREE.MeshStandardMaterial, objTileF
           float det = dot(dPdx, r1);
           vec3 surfGrad = sign(det) * (dHdx * r1 + dHdy * r2);
           normal = normalize(abs(det) * normal - surfGrad * (0.10 * azDistFade));
+        }`,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        if (uAztecStrength > 0.5) {
+          float ilmNdv = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+          float ilmRim = pow(1.0 - ilmNdv, 4.2) * (1.0 - roughnessFactor * 0.52);
+          reflectedLight.indirectSpecular += diffuseColor.rgb * (ilmRim * 0.24) + vec3(0.76, 0.88, 1.0) * (ilmRim * 0.13);
         }`,
       );
   };

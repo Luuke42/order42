@@ -413,12 +413,12 @@ export class Game {
     const cssPixels = Math.max(320 * 200, innerWidth * innerHeight);
 
     if (this.perfTier >= 4) {
-      // Ultra Photorealistic PC Mode: HalfFloat HDR + 0.4x Bilateral GTAO + Contact Shadows + 2048 Soft Shadows + 16x Anisotropy
-      // Cap internal pixel budget at ~2.85M pixels (~1260p) so 4K / Windows HiDPI displays stay responsive
-      const prBudgetUltra = Math.sqrt(2_850_000 / cssPixels);
+      // Ultra Cinema PC Mode: HalfFloat HDR + 0.4x Bilateral GTAO + Contact Shadows + 35mm Panavision Anamorphic Grade
+      // Focuses GPU power on authentic movie lighting, halation, and shadows rather than wasteful 4K supersampling
+      const prBudgetUltra = Math.sqrt(1_800_000 / cssPixels);
       targetPR = this.input.isMobile
-        ? Math.min(Math.max(dpr, 1.12), 1.25)
-        : Math.min(Math.max(dpr, 1.15), 1.30, Math.max(0.85, prBudgetUltra));
+        ? Math.min(Math.max(dpr, 1.0), 1.15)
+        : Math.min(Math.max(dpr, 0.95), 1.06, Math.max(0.76, prBudgetUltra));
       allowBloom = true;
       photoreal = true;
       pcMsaa = false;
@@ -428,12 +428,12 @@ export class Game {
       shadowType = THREE.PCFSoftShadowMap;
       targetAniso = maxHwAniso;
     } else if (this.perfTier === 3) {
-      // PC High (60+ FPS Dedicated GPU Optimized): Native Hardware 4x MSAA + Quarter-Res Selective HDR Bloom + Fused ACES Filmic Output
-      // Smart ~1080p internal pixel ceiling (2.15M pixels * 4x MSAA) prevents 3020x1700 HiDPI bandwidth stalls while looking razor-sharp!
-      const prBudgetPc = Math.sqrt(2_150_000 / cssPixels);
+      // PC High (60+ FPS Movie Look): Native Hardware 4x MSAA + Panavision Anamorphic Streak + Kodak 2383 Print Grade
+      // Moderate ~900p-1000p internal pixel ceiling (1.52M pixels * 4x MSAA) runs ~30% faster while looking like 35mm film
+      const prBudgetPc = Math.sqrt(1_520_000 / cssPixels);
       const basePcPr = this.input.isMobile
-        ? Math.min(dpr, 1.05)
-        : Math.min(Math.max(dpr, 1.05), 1.25, Math.max(0.80, prBudgetPc));
+        ? Math.min(dpr, 1.0)
+        : Math.min(Math.max(dpr, 0.92), 1.00, Math.max(0.72, prBudgetPc));
       targetPR = basePcPr * this.pcDrsScale;
       allowBloom = true;
       photoreal = false;
@@ -557,18 +557,18 @@ export class Game {
       }
     }
 
-    // Smooth PC Dynamic Resolution Guardrail (0.76..1.00) in PC High mode keeps frame rate locked near 60 FPS under intense combat
+    // Smooth PC Dynamic Resolution Guardrail (0.68..1.00) in PC High mode keeps frame rate locked near 60 FPS under intense combat
     if (!this.input.isMobile && (this.graphicsMode === 'pc' || this.perfTier === 3)) {
       const dpr = window.devicePixelRatio || 1;
       const cssPixels = Math.max(320 * 200, innerWidth * innerHeight);
-      const prBudgetPc = Math.sqrt(2_150_000 / cssPixels);
-      const basePcPr = Math.min(Math.max(dpr, 1.05), 1.25, Math.max(0.80, prBudgetPc));
-      if (this.fps < 50 && this.pcDrsScale > 0.76) {
+      const prBudgetPc = Math.sqrt(1_520_000 / cssPixels);
+      const basePcPr = Math.min(Math.max(dpr, 0.92), 1.00, Math.max(0.72, prBudgetPc));
+      if (this.fps < 52 && this.pcDrsScale > 0.68) {
         this.pcDrsLowSec += rawDt;
         this.pcDrsHighSec = 0;
-        if (this.pcDrsLowSec >= 0.9) {
+        if (this.pcDrsLowSec >= 0.8) {
           this.pcDrsLowSec = 0;
-          this.pcDrsScale = Math.max(0.76, +(this.pcDrsScale - 0.06).toFixed(2));
+          this.pcDrsScale = Math.max(0.68, +(this.pcDrsScale - 0.06).toFixed(2));
           this.cinematic.setDynamicPixelRatio(basePcPr * this.pcDrsScale);
         }
       } else if (this.fps > 57 && this.pcDrsScale < 1.0) {

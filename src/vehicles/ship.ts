@@ -1055,8 +1055,11 @@ export class Ship {
     // Zoom in: LT (gamepad) or RMB (mouse) — tightens FOV and precision aim like Battlefront II!
     this.zooming = inp.mouseDown(2) || inp.pad.lt > 0.35 || inp.padDown(PAD.LT);
 
-    // Slot 1 Ability: Afterburner Boost (hold Shift / Q / LB / A) OR Tactical Tap Ability
+    // Slot 1 Ability: Afterburner Boost (hold Shift / Q / LB / A) OR Tactical Tap Ability.
+    // Touch screens also provide a dedicated left Boost button (KeyZ) so every starfighter can boost.
+    const auxTouchBoost = inp.down('KeyZ');
     const boostInput =
+      auxTouchBoost ||
       inp.down('ShiftLeft') ||
       inp.down('ShiftRight') ||
       inp.down('KeyQ') ||
@@ -1072,8 +1075,14 @@ export class Ship {
       if (this.boosting) this.boost = Math.max(0, this.boost - 24 * h);
       else this.boost = Math.min(100, this.boost + 11 * h);
     } else {
-      this.boosting = false;
-      this.boost = 100;
+      const wasBoosting = this.boosting;
+      this.boosting = auxTouchBoost && this.boost > 0;
+      if (this.boosting && !wasBoosting) {
+        inp.rumble(190, 0.36, 0.64);
+        (this.game.audio as unknown as { afterburnerStart?: () => void }).afterburnerStart?.();
+      }
+      if (this.boosting) this.boost = Math.max(0, this.boost - 25 * h);
+      else this.boost = Math.min(100, this.boost + 11 * h);
       if (this.slot1Queued) {
         this.slot1Queued = false;
         this.tryActivateSlot(1);
@@ -1123,6 +1132,32 @@ export class Ship {
     _q.setFromAxisAngle(UP, -bank * 0.62 * h * Math.min(1, this.speed / 60));
     this.q.premultiply(_q).normalize();
     this.roll = bank;
+
+    // Touch Auto-Aim: gentle roll-preserving nose magnetism toward enemy lead point when firing or aiming on touch
+    const fireHeld = inp.mouseDown(0) || inp.pad.rt > 0.35 || inp.padDown(PAD.RT) || inp.padDown(PAD.X);
+    const beamChanneling = this.isAbilityActive('composite_beam');
+    if (this.isTouchAimActive() && !this.boosting && !beamChanneling && (fireHeld || inp.virtualStick.rightActive)) {
+      const assistBoltSpd = (this.isAbilityActive('weapon_overcharge') ? 640 : 560) + this.speed;
+      const assistLead = this.currentLeadPoint(assistBoltSpd);
+      const magnetCone = 0.21;
+      if (assistLead && assistLead.angle > 0.003 && assistLead.angle < magnetCone) {
+        const curFwd = this.forward;
+        const toLead = _v.copy(assistLead.point).sub(this.pos);
+        if (toLead.lengthSq() > 4) {
+          toLead.normalize();
+          const rotAxis = _v2.copy(curFwd).cross(toLead);
+          const axisLen = rotAxis.length();
+          if (axisLen > 1e-4) {
+            rotAxis.divideScalar(axisLen);
+            const falloff = 1 - assistLead.angle / magnetCone;
+            const maxStep = (fireHeld ? 0.56 : 0.28) * (0.45 + 0.55 * falloff) * h;
+            _q.setFromAxisAngle(rotAxis, Math.min(assistLead.angle * 0.65, maxStep));
+            this.q.premultiply(_q).normalize();
+          }
+        }
+      }
+    }
+
     this.pos.addScaledVector(this.forward, this.speed * h);
     const isScarif = !!(game.assault?.active && game.assault.mapId === 'scarif');
     const maxShipY = isScarif ? 3850 : 2100;
@@ -1159,8 +1194,6 @@ export class Ship {
       game.fx.burst(this.pos, 0x80d8ff, 18, 9, { life: 0.3, gravity: 0 });
     }
     // weapons: RT / X / LMB fires lasers (disabled while boosting / power diverted to engines, or while channeling B-Wing Composite Beam)
-    const fireHeld = inp.mouseDown(0) || inp.pad.rt > 0.35 || inp.padDown(PAD.RT) || inp.padDown(PAD.X);
-    const beamChanneling = this.isAbilityActive('composite_beam');
     if (!this.boosting && !beamChanneling && fireHeld && this.fireCD <= 0 && !this.overheated) this.fireLaser();
     this.updateLockAndAbilities(h);
     if (this.variant === 'arc170' || this.variant === 'ywing' || this.variant === 'lambda' || this.variant === 'cis_shuttle') {
@@ -1181,6 +1214,20 @@ export class Ship {
     this.q.slerp(_q, 1 - Math.exp(-rate * h));
   }
 
+  private isTouchAimActive(): boolean {
+    const inp = this.game.input;
+    return !!(this.game.hud?.touchControls?.shouldShow() || (inp.isTouch && !inp.pad.connected));
+  }
+
+  private currentLeadPoint(boltSpd: number): { point: THREE.Vector3; angle: number } | null {
+    if (this.game.assault?.active) return this.game.assault.leadPoint(this.pos, this.forward, boltSpd);
+    if (this.game.nonnah?.active) return this.game.nonnah.leadPoint(this.pos, this.forward, boltSpd);
+    if (this.game.sullust?.active) return this.game.sullust.leadPoint(this.pos, this.forward, boltSpd);
+    if (this.game.jediStarfighter?.active) return this.game.jediStarfighter.leadPoint(this.pos, this.forward, boltSpd);
+    if (this.game.space?.inSpace) return this.game.space.leadPoint(this.pos, this.forward, boltSpd);
+    return this.game.enemies.leadPoint(this.pos, this.forward, boltSpd);
+  }
+
   private fireLaser() {
     const overcharged = this.isAbilityActive('weapon_overcharge');
     const heatSink = this.isAbilityActive('heat_sink');
@@ -1199,22 +1246,27 @@ export class Ship {
     const useFoilMuzzles = this.foilPivots.length > 0 && this.foilPivots.length === this.muzzleFlashes.length;
     const count = Math.max(1, useFoilMuzzles ? this.foilPivots.length : this.muzzleOffsets.length);
 
-    // converge on a point 250 m ahead (wider gimbal auto-tracking cone when Nantex Gimbal Overdrive or Overcharge is active!)
+    // converge on a point 250 m ahead (wider gimbal auto-tracking cone on touch controls, Nantex Gimbal Overdrive, or Overcharge)
     let aim = this.pos.clone().addScaledVector(this.forward, 250);
     const boltSpd = (overcharged ? 640 : 560) + this.speed;
-    const lead = this.game.assault?.active
-      ? this.game.assault.leadPoint(this.pos, this.forward, boltSpd)
-      : this.game.nonnah?.active
-        ? this.game.nonnah.leadPoint(this.pos, this.forward, boltSpd)
-        : this.game.sullust?.active
-          ? this.game.sullust.leadPoint(this.pos, this.forward, boltSpd)
-          : this.game.jediStarfighter?.active
-            ? this.game.jediStarfighter.leadPoint(this.pos, this.forward, boltSpd)
-        : this.game.space?.inSpace
-          ? this.game.space.leadPoint(this.pos, this.forward, boltSpd)
-          : this.game.enemies.leadPoint(this.pos, this.forward, boltSpd);
-    const maxAssistAngle = overcharged && this.variant === 'nantex' ? 0.19 : overcharged ? 0.085 : 0.055;
-    if (lead && lead.angle < maxAssistAngle) aim = lead.point;
+    const lead = this.currentLeadPoint(boltSpd);
+    const touchAim = this.isTouchAimActive();
+    const maxAssistAngle = touchAim
+      ? (overcharged ? 0.22 : 0.175)
+      : overcharged && this.variant === 'nantex'
+        ? 0.19
+        : overcharged
+          ? 0.085
+          : 0.055;
+    if (lead && lead.angle < maxAssistAngle) {
+      if (touchAim && lead.angle > 0.115) {
+        const blend = clamp(1 - (lead.angle - 0.115) / Math.max(0.02, maxAssistAngle - 0.115), 0.38, 1);
+        const leadDist = Math.max(40, lead.point.distanceTo(this.pos));
+        aim = this.pos.clone().addScaledVector(this.forward, leadDist).lerp(lead.point, blend);
+      } else {
+        aim = lead.point;
+      }
+    }
 
     const fireBarrel = (barrelIdx: number, dmgScale: number) => {
       let muzzle: THREE.Vector3;
@@ -1269,22 +1321,23 @@ export class Ship {
   }
 
   private bestLockTarget(): LockableTarget | null {
+    const touchBonus = this.isTouchAimActive() ? 0.09 : 0;
     if (this.game.assault?.active) {
-      return this.game.assault.bestTarget(this.pos, this.forward, 2350, 0.24);
+      return this.game.assault.bestTarget(this.pos, this.forward, 2350, 0.24 + touchBonus);
     }
     if (this.game.nonnah?.active) {
-      return this.game.nonnah.bestTarget(this.pos, this.forward, 1600, 0.24);
+      return this.game.nonnah.bestTarget(this.pos, this.forward, 1600, 0.24 + touchBonus);
     }
     if (this.game.sullust?.active) {
-      return this.game.sullust.bestTarget(this.pos, this.forward, 2100, 0.22);
+      return this.game.sullust.bestTarget(this.pos, this.forward, 2100, 0.22 + touchBonus);
     }
     if (this.game.jediStarfighter?.active) {
-      return this.game.jediStarfighter.bestTarget(this.pos, this.forward, 2150, 0.22);
+      return this.game.jediStarfighter.bestTarget(this.pos, this.forward, 2150, 0.22 + touchBonus);
     }
     if (this.game.space?.inSpace) {
-      return this.game.space.bestTarget(this.pos, this.forward, 1500, 0.22);
+      return this.game.space.bestTarget(this.pos, this.forward, 1500, 0.22 + touchBonus);
     }
-    return this.game.enemies.bestTarget(this.pos, this.forward, 1300, 0.18);
+    return this.game.enemies.bestTarget(this.pos, this.forward, 1300, 0.18 + touchBonus);
   }
 
   private updateLockAndAbilities(h: number) {
@@ -1292,7 +1345,7 @@ export class Ship {
       const cand = this.bestLockTarget();
       if (cand && cand.alive) {
         if (cand === this.lock.target) {
-          this.lock.t = Math.min(1, this.lock.t + h * 3.5);
+          this.lock.t = Math.min(1, this.lock.t + h * (this.isTouchAimActive() ? 4.2 : 3.5));
         } else {
           this.lock.target = cand;
           this.lock.t = 0.45;

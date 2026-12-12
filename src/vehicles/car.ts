@@ -375,7 +375,8 @@ export class Car {
       : 0;
     const kbTh = inp.down('KeyW') || inp.down('ArrowUp') ? 1 : 0;
     const kbBr = inp.down('KeyS') || inp.down('ArrowDown') ? 1 : 0;
-    let thIn = this.occupied ? Math.max(kbTh, inp.pad.connected ? inp.pad.rt : 0) : 0;
+    const nitroBoost = this.occupied && (inp.down('ShiftLeft') || inp.down('ShiftRight'));
+    let thIn = this.occupied ? Math.max(kbTh, nitroBoost ? 1 : 0, inp.pad.connected ? inp.pad.rt : 0) : 0;
     let brIn = this.occupied ? Math.max(kbBr, inp.pad.connected ? inp.pad.lt : 0) : 1;
     const hand = this.occupied && (inp.down('Space') || inp.padDown(PAD.A) || inp.padDown(PAD.B));
 
@@ -390,10 +391,11 @@ export class Car {
     if (this.gear === 0) { const t = thIn; thIn = brIn; brIn = t; }
     this.throttle = damp(this.throttle, thIn, 12, h);
     this.brake = damp(this.brake, brIn, 16, h);
-    for (let i = 0; i < sub; i++) this.step(dt, steerIn, hand);
+    if (nitroBoost && this.gear >= 2) this.backfireT = Math.max(this.backfireT, 0.06);
+    for (let i = 0; i < sub; i++) this.step(dt, steerIn, hand, nitroBoost && this.gear >= 2);
   }
 
-  private step(dt: number, steerIn: number, hand: boolean) {
+  private step(dt: number, steerIn: number, hand: boolean, nitroBoost = false) {
     const phys = this.game.phys;
     const inp = this.game.input;
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
@@ -432,7 +434,9 @@ export class Car {
     this.rpm = damp(this.rpm, engRpm, 18, dt);
     this.shiftT -= dt;
     let drive = 0;
-    if (this.gear !== 1 && this.shiftT <= 0 && this.rpm < LIMIT) drive = torqueAt(this.rpm) * this.throttle * ratio * EFF / R;
+    if (this.gear !== 1 && this.shiftT <= 0 && this.rpm < LIMIT) {
+      drive = torqueAt(this.rpm) * this.throttle * ratio * EFF / R * (nitroBoost ? 1.24 : 1);
+    }
     if (this.auto && this.gear >= 2) {
       if (this.rpm > 8200 && this.gear < GEARS.length - 1) {
         this.gear++; this.shiftT = 0.075;

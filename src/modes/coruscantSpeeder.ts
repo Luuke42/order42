@@ -2163,6 +2163,28 @@ export class CoruscantSpeederMode {
     }
     this.roll = damp(this.roll, clamp(-yawIn * 0.80, -0.88, 0.88), 8.8, h);
 
+    const wantFire = inp.mouseDown(0) || inp.padDown(PAD.RB) || inp.padDown(PAD.X);
+    const touchAim = !!(this.game.hud?.touchControls?.shouldShow() || (inp.isTouch && !inp.pad.connected));
+    if (touchAim && !this.boosting && (wantFire || inp.virtualStick.rightActive)) {
+      const cosPre = Math.cos(this.pitch);
+      const preFwd = _v1.set(Math.sin(this.yaw) * cosPre, Math.sin(this.pitch), Math.cos(this.yaw) * cosPre);
+      const leadTgt = this.findSpeederAimTarget(preFwd, 0.935);
+      if (leadTgt) {
+        _v3.copy(leadTgt).sub(this.pos);
+        const horiz = Math.hypot(_v3.x, _v3.z);
+        if (horiz > 3) {
+          const tgtYaw = Math.atan2(_v3.x, _v3.z);
+          let dYaw = tgtYaw - this.yaw;
+          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          const tgtPitch = clamp(Math.atan2(_v3.y, horiz), -1.1, 1.1);
+          const pull = (wantFire ? 1.9 : 0.85) * h;
+          this.yaw += clamp(dYaw, -0.35, 0.35) * Math.min(1, pull);
+          this.pitch = clamp(this.pitch + clamp(tgtPitch - this.pitch, -0.30, 0.30) * Math.min(1, pull), -1.38, 1.24);
+        }
+      }
+    }
+
     const strafeIn = (inp.down('KeyE') ? 1 : 0) - (inp.down('KeyQ') ? 1 : 0);
     this.strafeVel = damp(this.strafeVel, strafeIn * 28, 10, h);
 
@@ -2191,7 +2213,6 @@ export class CoruscantSpeederMode {
     }
 
     this.fireCD = Math.max(0, this.fireCD - h);
-    const wantFire = inp.mouseDown(0) || inp.padDown(PAD.RB) || inp.padDown(PAD.X);
     if (wantFire && this.fireCD <= 0) {
       this.firePlayerBlasters(fwd, right);
     }
@@ -2216,29 +2237,51 @@ export class CoruscantSpeederMode {
     this.syncPlayerTransform();
   }
 
-  private firePlayerBlasters(fwd: THREE.Vector3, right: THREE.Vector3) {
-    this.fireCD = this.spec.fireCD;
-    const aimDir = fwd.clone();
+  private findSpeederAimTarget(fwd: THREE.Vector3, minDot: number): THREE.Vector3 | null {
+    const boltSpd = this.speed + 420;
     if (this.modeKind === 'chase' && this.zamGroup.visible) {
       _v3.copy(this.zamPos).sub(this.pos);
       const dist = _v3.length();
-      if (dist < 420 && dist > 4) {
-        _v3.divideScalar(dist);
-        if (fwd.dot(_v3) > 0.955) aimDir.lerp(_v3, 0.75).normalize();
+      if (dist < 460 && dist > 4) {
+        const tLead = dist / boltSpd;
+        const leadPos = this.zamPos.clone();
+        if (this.zamRoute && this.zamRouteLen > 1) {
+          const u = (((this.zamS % this.zamRouteLen) + this.zamRouteLen) % this.zamRouteLen) / this.zamRouteLen;
+          leadPos.addScaledVector(this.zamRoute.getTangentAt(u), 92 * tLead * 0.72);
+        }
+        _v3.copy(leadPos).sub(this.pos).normalize();
+        if (fwd.dot(_v3) > minDot) return leadPos;
       }
-    } else {
-      for (const dr of this.dronePool) {
-        if (!dr.active) continue;
-        _v3.copy(dr.pos).sub(this.pos);
-        const dist = _v3.length();
-        if (dist < 360 && dist > 4) {
-          _v3.divideScalar(dist);
-          if (fwd.dot(_v3) > 0.94) {
-            aimDir.lerp(_v3, 0.8).normalize();
-            break;
-          }
+      return null;
+    }
+    let bestDot = minDot;
+    let bestPos: THREE.Vector3 | null = null;
+    for (const dr of this.dronePool) {
+      if (!dr.active) continue;
+      _v3.copy(dr.pos).sub(this.pos);
+      const dist = _v3.length();
+      if (dist < 390 && dist > 4) {
+        _v3.divideScalar(dist);
+        const d = fwd.dot(_v3);
+        if (d > bestDot) {
+          bestDot = d;
+          bestPos = dr.pos;
         }
       }
+    }
+    return bestPos ? bestPos.clone() : null;
+  }
+
+  private firePlayerBlasters(fwd: THREE.Vector3, right: THREE.Vector3) {
+    this.fireCD = this.spec.fireCD;
+    const inp = this.game.input;
+    const touchAim = !!(this.game.hud?.touchControls?.shouldShow() || (inp.isTouch && !inp.pad.connected));
+    const aimDir = fwd.clone();
+    const minDot = touchAim ? 0.912 : this.modeKind === 'chase' ? 0.955 : 0.94;
+    const tgt = this.findSpeederAimTarget(fwd, minDot);
+    if (tgt) {
+      _v3.copy(tgt).sub(this.pos).normalize();
+      aimDir.lerp(_v3, touchAim ? 0.92 : 0.78).normalize();
     }
 
     for (const s of [-1, 1]) {
