@@ -4070,10 +4070,12 @@ class SpaceFighter implements SpaceTarget {
     this.retargetT -= dt;
     this.fireCD -= dt;
 
-    for (let i = 0; i < this.muzzleTimers.length; i++) {
+    for (let i = 0; i < this.muzzleFlashes.length; i++) {
       if (this.muzzleTimers[i] > 0) {
         this.muzzleTimers[i] = Math.max(0, this.muzzleTimers[i] - dt);
-        this.muzzleFlashes[i].visible = this.muzzleTimers[i] > 0;
+        if (this.muzzleFlashes[i]) {
+          this.muzzleFlashes[i].visible = this.muzzleTimers[i] > 0;
+        }
       }
     }
 
@@ -4214,12 +4216,17 @@ class SpaceFighter implements SpaceTarget {
     firingAtPlayer: boolean,
     boltPool: SpaceVisualBoltPool,
   ) {
-    const count = this.muzzleOffsets.length;
+    const count = Math.max(1, this.muzzleOffsets.length);
     this.muzzleIdx = (this.muzzleIdx + 1) % count;
-    this.muzzleTimers[this.muzzleIdx] = 0.06;
-    this.muzzleFlashes[this.muzzleIdx].visible = true;
+    if (this.muzzleIdx < this.muzzleFlashes.length && this.muzzleFlashes[this.muzzleIdx]) {
+      this.muzzleTimers[this.muzzleIdx] = 0.06;
+      this.muzzleFlashes[this.muzzleIdx].visible = true;
+    }
 
-    const muzzle = _sfTmpA.copy(this.muzzleOffsets[this.muzzleIdx]).applyQuaternion(this.group.quaternion).add(this.pos);
+    const offset = this.muzzleOffsets[this.muzzleIdx];
+    const muzzle = offset
+      ? _sfTmpA.copy(offset).applyQuaternion(this.group.quaternion).add(this.pos)
+      : _sfTmpA.copy(this.pos);
     const boltSpeed = 430;
     const dist = muzzle.distanceTo(targetPos);
     const aim = _sfTmpB.copy(targetPos);
