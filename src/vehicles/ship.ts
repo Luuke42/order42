@@ -251,6 +251,7 @@ const _ttOrthoU = new THREE.Vector3();
 const _ttOrthoV = new THREE.Vector3();
 const _ttShotVel = new THREE.Vector3();
 const _ttAudioPos = new THREE.Vector3();
+const _ttShipUp = new THREE.Vector3();
 
 let _shipFireTex: THREE.CanvasTexture | null = null;
 function getShipFireTex(): THREE.CanvasTexture {
@@ -408,16 +409,22 @@ export class Ship {
     this.plumeOuterHex = built.plumeOuterHex;
     this.plumeCoreHex = built.plumeCoreHex;
 
-    // ARC-170 twin rear-facing tail gunner turret muzzle flashes & barrel offsets
-    if (this.variant === 'arc170') {
-      const tailX = fotgBuilt ? 0.20 : 0.125;
-      const tailY = fotgBuilt ? 0.16 : 0.11;
-      const tailZ = fotgBuilt ? -7.08 : -6.04;
-      const tailFlashGeo = new THREE.SphereGeometry(0.28, 8, 6);
+    // Automatic defensive gunner turrets:
+    // - ARC-170: twin rear-facing tail laser gunner
+    // - Y-Wing: twin dorsal rotating SW-4 ion cannon turret (electric cyan-blue ion bolts)
+    // - Lambda Shuttle: twin rear-facing stern laser cannon turret (Imperial green bolts)
+    if (this.variant === 'arc170' || this.variant === 'ywing' || this.variant === 'lambda') {
+      const isYWing = this.variant === 'ywing';
+      const isLambda = this.variant === 'lambda';
+      const tailX = isYWing ? (fotgBuilt ? 0.09 : 0.115) : isLambda ? (fotgBuilt ? 0.19 : 0.16) : (fotgBuilt ? 0.20 : 0.125);
+      const tailY = isYWing ? (fotgBuilt ? 1.11 : 0.83) : isLambda ? (fotgBuilt ? 1.91 : 0.35) : (fotgBuilt ? 0.16 : 0.11);
+      const tailZ = isYWing ? (fotgBuilt ? 3.55 : 1.56) : isLambda ? (fotgBuilt ? -4.47 : -2.30) : (fotgBuilt ? -7.08 : -6.04);
+      const turretColor = isYWing ? 0x4ce0ff : this.spec.laserColor;
+      const tailFlashGeo = new THREE.SphereGeometry(isYWing ? 0.24 : 0.28, 8, 6);
       const tailFlashMat = new THREE.MeshBasicMaterial({
-        color: this.spec.laserColor,
+        color: turretColor,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.92,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
@@ -841,7 +848,9 @@ export class Ship {
     const fireHeld = inp.mouseDown(0) || inp.pad.rt > 0.35 || inp.padDown(PAD.RT) || inp.padDown(PAD.X);
     if (!this.boosting && fireHeld && this.fireCD <= 0 && !this.overheated) this.fireLaser();
     this.updateLock(h);
-    if (this.variant === 'arc170') this.updateTailTurret(h);
+    if (this.variant === 'arc170' || this.variant === 'ywing' || this.variant === 'lambda') {
+      this.updateTailTurret(h);
+    }
     this.sync();
   }
 
@@ -966,14 +975,17 @@ export class Ship {
   }
 
   /**
-   * ARC-170 automatic rear-facing tail gunner turret:
-   * Scans enemy ships in the aft hemisphere, firing low-accuracy suppressive bursts while simply
+   * Automatic defensive gunner turret (ARC-170 aft tail gunner, Y-Wing dorsal SW-4 Ion Cannon, Lambda Shuttle aft laser cannon):
+   * Scans enemy ships in the turret's firing arc, firing low-accuracy suppressive bursts while simply
    * flying around (~9-12% hit rate) and ramping up lead precision, fire cadence, and cone tightness
    * (~75-82% hit rate) when an enemy starfighter is actively following on your six.
    */
   private updateTailTurret(h: number) {
     this.tailCD -= h;
     _ttShipFwd.set(0, 0, 1).applyQuaternion(this.q);
+    _ttShipUp.set(0, 1, 0).applyQuaternion(this.q);
+    const isYWingIon = this.variant === 'ywing';
+    const isLambdaTail = this.variant === 'lambda';
 
     const maxRange = 580;
     let found = false;
@@ -987,7 +999,15 @@ export class Ship {
       if (dist < 16 || dist > maxRange) return;
       _ttToE.divideScalar(dist);
       const aftDot = -_ttShipFwd.dot(_ttToE); // +1 = dead astern (6 o'clock), 0 = 90 deg abeam
-      if (aftDot < 0.20) return;
+      const upDot = _ttShipUp.dot(_ttToE); // +1 = dorsal zenith, -1 = ventral nadir
+      if (isYWingIon) {
+        // Y-Wing dorsal 360-deg SW-4 Ion Cannon covers aft + upper-dorsal hemisphere without shooting through its own hull
+        const inAftArc = aftDot >= 0.16 && upDot >= -0.48;
+        const inDorsalArc = upDot >= 0.16 && aftDot >= -0.62;
+        if (!inAftArc && !inDorsalArc) return;
+      } else {
+        if (aftDot < 0.20) return;
+      }
 
       let instFollow = 0;
       const eSpdSq = eVel.lengthSq();
@@ -996,17 +1016,18 @@ export class Ship {
         _ttEFwd.copy(eVel).divideScalar(eSpd);
         const aimAtUs = -_ttEFwd.dot(_ttToE);
         const coHeading = _ttEFwd.dot(_ttShipFwd);
-        const sixCone = smoothstep(0.55, 0.88, aftDot);
+        const sixCone = smoothstep(0.52, 0.88, aftDot);
         const noseLock = smoothstep(0.84, 0.97, aimAtUs);
         const headingMatch = smoothstep(0.35, 0.82, coHeading);
         const kinFollow = sixCone * noseLock * (0.25 + 0.75 * headingMatch);
         instFollow =
-          explicitChase && aftDot > 0.58 && aimAtUs > 0.82
+          explicitChase && aftDot > 0.55 && aimAtUs > 0.82
             ? Math.max(kinFollow, 0.78 + 0.22 * noseLock)
             : kinFollow;
       }
 
-      const priority = instFollow * 2.6 + aftDot * 0.75 + (1 - dist / maxRange) * 0.65;
+      const arcScore = isYWingIon ? Math.max(aftDot, upDot * 0.72) : aftDot;
+      const priority = instFollow * 2.6 + arcScore * 0.75 + (1 - dist / maxRange) * 0.65;
       if (priority > bestPriority) {
         bestPriority = priority;
         bestInstFollow = instFollow;
@@ -1051,7 +1072,7 @@ export class Ship {
     }
     this.tailBurstLeft--;
     if (this.tailBurstLeft > 0) {
-      this.tailCD = 0.125;
+      this.tailCD = isYWingIon ? 0.135 : 0.125;
     } else {
       const basePause = lerp(1.05, 0.50, effFollow);
       this.tailCD = basePause * (0.88 + Math.random() * 0.24);
@@ -1064,7 +1085,7 @@ export class Ship {
       _ttMuzzle.set(0, 0.14, -5.8).applyQuaternion(this.q).add(this.pos);
     }
 
-    const boltSpeed = 580;
+    const boltSpeed = isYWingIon ? 560 : 580;
     let tLead = _ttMuzzle.distanceTo(_ttBestPos) / boltSpeed;
     for (let it = 0; it < 3; it++) {
       _ttLead.copy(_ttBestPos).addScaledVector(_ttBestVel, tLead);
@@ -1096,28 +1117,43 @@ export class Ship {
       .addScaledVector(_ttOrthoV, Math.sin(errPhi) * tanErr)
       .normalize();
 
-    const fwdLeak = _ttShotVel.dot(_ttShipFwd);
-    if (fwdLeak > -0.10) {
-      _ttShotVel.addScaledVector(_ttShipFwd, -0.10 - fwdLeak).normalize();
+    if (isYWingIon) {
+      // Prevent dorsal SW-4 ion turret shots from clipping downward through the Y-Wing nose or engine nacelles
+      const fwdLeak = _ttShotVel.dot(_ttShipFwd);
+      const upComp = _ttShotVel.dot(_ttShipUp);
+      const minUp = fwdLeak > 0.05 ? 0.12 : -0.45;
+      if (upComp < minUp) {
+        _ttShotVel.addScaledVector(_ttShipUp, minUp - upComp).normalize();
+      }
+    } else {
+      const fwdLeak = _ttShotVel.dot(_ttShipFwd);
+      if (fwdLeak > -0.10) {
+        _ttShotVel.addScaledVector(_ttShipFwd, -0.10 - fwdLeak).normalize();
+      }
     }
     _ttShotVel.multiplyScalar(boltSpeed);
 
+    const boltColor = isYWingIon ? 0x4ce0ff : this.spec.laserColor;
     this.game.bolts.fire(_ttMuzzle, _ttShotVel, 'player', {
-      color: this.spec.laserColor,
-      damage: 7.5,
+      color: boltColor,
+      damage: isYWingIon ? 8.0 : 7.5,
       life: 1.45,
-      length: 4.6,
-      width: 1.45,
+      length: isYWingIon ? 4.8 : 4.6,
+      width: isYWingIon ? 1.65 : 1.45,
     });
 
     if (this.tailFlashT.length > this.tailBarrel) {
       this.tailFlashT[this.tailBarrel] = 0.055;
     }
-    this.game.fx.burst(_ttMuzzle, this.spec.laserColor, 2, 3.6, { life: 0.08, gravity: 0, drag: 5 });
+    this.game.fx.burst(_ttMuzzle, boltColor, isYWingIon ? 3 : 2, 3.8, { life: 0.09, gravity: 0, drag: 5 });
 
     const extA = this.game.audio as unknown as { awingLaser?: (at?: THREE.Vector3) => void };
-    _ttAudioPos.copy(this.pos).addScaledVector(_ttShipFwd, -38);
-    if (extA.awingLaser) extA.awingLaser(_ttAudioPos);
+    _ttAudioPos.copy(this.pos).addScaledVector(_ttShipFwd, isYWingIon ? -12 : -38);
+    if (isLambdaTail) {
+      this.game.audio.tieLaser();
+    } else if (extA.awingLaser) {
+      extA.awingLaser(_ttAudioPos);
+    }
     else this.game.audio.xwingLaser(_ttAudioPos);
   }
 

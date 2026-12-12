@@ -310,7 +310,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'gcw',
     name: 'Y-Wing',
     role: 'Heavy Bomber',
-    stats: 'Heavy Armor | High-Impact Cannons | Fast Rockets',
+    stats: 'Heavy Armor | Auto SW-4 Ion Turret | Fast Rockets',
   },
   {
     variant: asShipVariant('uwing'),
@@ -391,7 +391,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'gcw',
     name: 'Lambda Shuttle',
     role: 'Armored Gunship',
-    stats: 'Heavy Shields & Hull | Folding Wings | Quad Blasters',
+    stats: 'Heavy Shields & Hull | Auto Aft Cannon | Quad Blasters',
   },
   {
     variant: asShipVariant('firespray'),

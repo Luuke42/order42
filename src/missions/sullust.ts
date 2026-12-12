@@ -54,7 +54,7 @@ export const SULLUST_HANGAR_SHIPS: HangarBayShipSpec[] = [
     name: 'BTL-A4 Y-Wing',
     role: 'Heavy Assault Bomber',
     recommended: true,
-    weapons: 'Twin Heavy Cannons / Proton Torpedoes',
+    weapons: 'Twin Heavy Cannons / Auto SW-4 Ion Turret / Torpedoes',
     summary: 'Heavy armor and rapid high-yield torpedoes built for smashing Sullust transmitter pylons and magma capacitors.',
     stats: { speed: 58, agility: 56, armor: 92, firepower: 94 },
     padScale: 0.78,
