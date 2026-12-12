@@ -1,0 +1,65 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Optional local override for GameBaseDir -->
+  <Import Project="Directory.Build.props.local" Condition="Exists('Directory.Build.props.local')" />
+
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <AssemblyName>SkaterXLBoard</AssemblyName>
+    <RootNamespace>Luuke42.SkaterXLBoard</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GameBaseDir Condition="'$(GameBaseDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\BMX Streets</GameBaseDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- MelonLoader Core -->
+    <Reference Include="MelonLoader">
+      <HintPath>$(GameBaseDir)\MelonLoader\net6.0\MelonLoader.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(GameBaseDir)\MelonLoader\net6.0\0Harmony.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Il2CppInterop.Runtime">
+      <HintPath>$(GameBaseDir)\MelonLoader\net6.0\Il2CppInterop.Runtime.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+
+    <!-- Unity IL2CPP Interop Assemblies (generated on first launch with MelonLoader) -->
+    <Reference Include="Il2Cppmscorlib">
+      <HintPath>$(GameBaseDir)\MelonLoader\Il2CppAssemblies\Il2Cppmscorlib.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="UnityEngine">
+      <HintPath>$(GameBaseDir)\MelonLoader\Il2CppAssemblies\UnityEngine.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(GameBaseDir)\MelonLoader\Il2CppAssemblies\UnityEngine.CoreModule.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="UnityEngine.PhysicsModule">
+      <HintPath>$(GameBaseDir)\MelonLoader\Il2CppAssemblies\UnityEngine.PhysicsModule.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="UnityEngine.InputLegacyModule">
+      <HintPath>$(GameBaseDir)\MelonLoader\Il2CppAssemblies\UnityEngine.InputLegacyModule.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="UnityEngine.IMGUIModule">
+      <HintPath>$(GameBaseDir)\MelonLoader\Il2CppAssemblies\UnityEngine.IMGUIModule.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Automatically deploy built DLL to BMX Streets\Mods\ when GameBaseDir exists -->
+  <Target Name="DeployToModsFolder" AfterTargets="Build" Condition="Exists('$(GameBaseDir)\Mods')">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(GameBaseDir)\Mods" SkipUnchangedFiles="true" />
+    <Message Importance="High" Text="Deployed $(AssemblyName).dll to $(GameBaseDir)\Mods" />
+  </Target>
+
+</Project>

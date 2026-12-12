@@ -1,0 +1,101 @@
+{
+  "name": "Skatepark Bockenem - Jugendtreff Konfetti (1:1 Reference Rebuild)",
+  "location": "Karl-Binder-Strasse 6, 31167 Bockenem, Germany",
+  "manufacturer_reference": "Populaer precast concrete skatepark obstacles",
+  "coordinate_system": "Y-up meters: +Z = North (Roll-in & Flatrail), -Z = South (Quarter & Mannypad), +X = East (Jugendtreff Konfetti), -X = West (Open Plaza & Street Line)",
+  "pad_polygon_xz": [
+    [-14.2, 15.2],
+    [9.4, 15.8],
+    [10.2, -14.8],
+    [-14.6, -9.8]
+  ],
+  "pad_thickness": 0.16,
+  "spawn_point": {
+    "x": -3.0,
+    "y": 0.1,
+    "z": -8.2,
+    "yaw_deg": 0.0
+  },
+  "north_rollin_bank": {
+    "id": "north_populaer_rollin",
+    "x": 2.8,
+    "z": 11.8,
+    "width": 3.4,
+    "height": 1.50,
+    "lower_curve_len": 0.75,
+    "flat_slope_len": 1.65,
+    "upper_curve_len": 0.45,
+    "deck_depth": 1.25,
+    "railing_height": 1.05,
+    "rot_y_deg": 180.0
+  },
+  "south_quarter_pipe": {
+    "id": "south_populaer_quarter",
+    "x": 2.8,
+    "z": -10.4,
+    "width": 2.75,
+    "height": 1.50,
+    "radius": 2.05,
+    "deck_depth": 1.25,
+    "railing_height": 1.05,
+    "rot_y_deg": 0.0
+  },
+  "central_funbox": {
+    "id": "center_populaer_funbox",
+    "x": 2.8,
+    "z": 0.5,
+    "deck_width_x": 2.25,
+    "deck_length_z": 2.25,
+    "height": 0.72,
+    "north_bank_len": 2.55,
+    "south_bank_len": 2.55,
+    "west_hip_len": 2.15,
+    "hubba_width": 0.48,
+    "hubba_ledge_rise": 0.34,
+    "stair_count": 3,
+    "stair_width": 1.55,
+    "stair_tread": 0.36,
+    "rot_y_deg": 0.0
+  },
+  "concrete_curb": {
+    "id": "west_mannypad_curb",
+    "x": -8.8,
+    "z": -3.8,
+    "length": 3.80,
+    "width": 0.85,
+    "height": 0.30,
+    "rot_y_deg": 90.0
+  },
+  "square_flatbar": {
+    "id": "west_square_flatbar",
+    "x": -8.8,
+    "z": 8.8,
+    "length": 4.40,
+    "height": 0.34,
+    "bar_width": 0.065,
+    "bar_height": 0.065,
+    "legs": 4,
+    "rot_y_deg": 90.0
+  },
+  "scenery": {
+    "include_surroundings": true,
+    "konfetti_building": {
+      "x": 16.5,
+      "z": 0.5,
+      "width_x": 9.0,
+      "length_z": 24.5,
+      "wall_height": 5.6,
+      "roof_peak": 8.6,
+      "rot_y_deg": -2.0
+    },
+    "north_annex_building": {
+      "x": 15.2,
+      "z": 16.8,
+      "width_x": 7.5,
+      "length_z": 9.0,
+      "wall_height": 4.4,
+      "roof_peak": 7.4,
+      "rot_y_deg": -2.0
+    }
+  }
+}

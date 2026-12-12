@@ -1,0 +1,47 @@
+# Build & IDE artifacts
+bin/
+obj/
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# Unity generated folders (if Unity project is placed under unity-project/)
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+MemoryCaptures/
+Recordings/
+*.csproj
+!mods/skaterxl-skateboard/SkaterXLBoard.csproj
+*.sln
+*.unityproj
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+
+# Local game paths & compiled mod drops
+Directory.Build.props.local
+*.dll
+*.bundle
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Raw downloaded Sketchfab source archives (normalized Unity-ready meshes & 1024px textures live in output/foliage/)
+mods/bockenem-skatepark/assets/foliage/
+
+# OS
+.DS_Store
+Thumbs.db
