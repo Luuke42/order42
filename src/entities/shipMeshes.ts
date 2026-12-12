@@ -2555,6 +2555,7 @@ export function buildTieBomberMesh(opts: { eliteStripe?: boolean } = {}): BuiltS
 interface RogueLiteCache {
   rebelIvory: THREE.MeshLambertMaterial;
   rebelRed: THREE.MeshLambertMaterial;
+  republicMaroon: THREE.MeshLambertMaterial;
   rebelGold: THREE.MeshLambertMaterial;
   nabooYellow: THREE.MeshLambertMaterial;
   chromeSilver: THREE.MeshLambertMaterial;
@@ -2576,6 +2577,7 @@ function getRogueLiteCache(): RogueLiteCache {
   ROGUE_CACHE = {
     rebelIvory: new THREE.MeshLambertMaterial({ color: 0xe8e3d8, map: tex.rebelHull }),
     rebelRed: new THREE.MeshLambertMaterial({ color: 0xb8342a, map: tex.liveryStripe }),
+    republicMaroon: new THREE.MeshLambertMaterial({ color: 0x862220, map: tex.liveryStripe }),
     rebelGold: new THREE.MeshLambertMaterial({ color: 0xd6a032, map: tex.rebelHull }),
     nabooYellow: new THREE.MeshLambertMaterial({ color: 0xf0c22e, map: tex.rebelHull }),
     chromeSilver: new THREE.MeshLambertMaterial({ color: 0xd6e0ea }),
@@ -2872,25 +2874,89 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
   } else if (variant === 'v19') {
     const hull = new THREE.Mesh(new THREE.ConeGeometry(1.15, 5.2, 6).rotateX(Math.PI / 2), rc.rebelIvory);
     hull.scale.set(1.35, 0.62, 1.0);
+    const noseStripe = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 1.85), rc.republicMaroon);
+    noseStripe.position.set(0, 0.36, 1.45);
     const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.48, 1.35), rc.canopy);
-    canopy.position.set(0, 0.44, 0.55);
+    canopy.position.set(0, 0.44, 0.45);
     const centerFin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 3.8, 1.45), rc.rebelIvory);
     centerFin.position.set(0, -2.0, -0.6);
-    model.add(hull, canopy, centerFin);
+    const centerFinTip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.92, 1.48), rc.republicMaroon);
+    centerFinTip.position.set(0, -3.45, -0.6);
+    const centerFinLead = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.9, 0.36), rc.republicMaroon);
+    centerFinLead.position.set(0, -1.9, 0.02);
+    model.add(hull, noseStripe, canopy, centerFin, centerFinTip, centerFinLead);
     for (const s of [-1, 1]) {
+      const wingGrp = new THREE.Group();
+      wingGrp.position.set(s * 2.8, -1.25, 0.4);
+      wingGrp.rotation.z = -s * 0.58;
       const wing = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.12, 1.35), rc.rebelIvory);
-      wing.position.set(s * 2.8, -1.25, 0.4);
-      wing.rotation.z = -s * 0.58;
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.14, 0.65), rc.rebelRed);
-      stripe.position.set(s * 1.5, 0.18, -0.4);
-      model.add(wing, stripe);
+      const wingBand = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.14, 1.37), rc.republicMaroon);
+      wingBand.position.x = -s * 0.85;
+      const wingTipStripe = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.14, 1.25), rc.republicMaroon);
+      wingTipStripe.position.x = s * 1.35;
+      const cannon = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.9, 5).rotateX(Math.PI / 2), rc.impDark);
+      cannon.position.set(s * 2.05, 0, 0.85);
+      wingGrp.add(wing, wingBand, wingTipStripe, cannon);
+      const shoulderBand = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.46, 1.45), rc.republicMaroon);
+      shoulderBand.position.set(s * 1.45, 0.16, -0.85);
+      model.add(wingGrp, shoulderBand);
       addEngine(s * 1.45, 0.18, -2.35, 0.85);
     }
     muzzleOffsets = [new THREE.Vector3(-4.5, -2.2, 1.6), new THREE.Vector3(4.5, -2.2, 1.6)];
     contrailOffsets = [new THREE.Vector3(-4.6, -2.3, -0.4), new THREE.Vector3(4.6, -2.3, -0.4)];
+  } else if (variant === 'arc170') {
+    // Episode III: Revenge of the Sith ARC-170 Heavy Fighter (off-white hull + Republic maroon nose, spine, cowlings & main wing blocks)
+    const fuse = new THREE.Mesh(new THREE.ConeGeometry(0.76, 4.6, 6).rotateX(Math.PI / 2), rc.rebelIvory);
+    fuse.scale.set(0.95, 0.68, 1.0);
+    fuse.position.z = -0.15;
+    const noseCone = new THREE.Mesh(new THREE.ConeGeometry(0.46, 2.0, 6).rotateX(Math.PI / 2), rc.republicMaroon);
+    noseCone.scale.set(0.92, 0.66, 1.0);
+    noseCone.position.z = 2.75;
+    const aftBox = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.84, 2.8), rc.rebelIvory);
+    aftBox.position.z = -1.55;
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.16, 4.2), rc.republicMaroon);
+    spine.position.set(0, 0.43, 0.1);
+    const fwdGlass = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.44, 1.45), rc.canopy);
+    fwdGlass.position.set(0, 0.48, -0.25);
+    const aftGlass = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.38, 1.05), rc.canopy);
+    aftGlass.position.set(0, 0.46, -1.95);
+    model.add(fuse, noseCone, aftBox, spine, fwdGlass, aftGlass);
+
+    const mainSpan = 4.65;
+    const foilSpan = 3.25;
+    for (const s of [-1, 1]) {
+      // Sweeping horizontal main wing with Episode III Republic maroon armor block & heavy wingtip cannon
+      const mainWing = new THREE.Mesh(new THREE.BoxGeometry(mainSpan, 0.12, 1.52), rc.rebelIvory);
+      mainWing.position.set(s * (0.65 + mainSpan * 0.5), -0.04, -1.1);
+      const mainMaroon = new THREE.Mesh(new THREE.BoxGeometry(mainSpan * 0.62, 0.14, 0.92), rc.republicMaroon);
+      mainMaroon.position.set(s * (0.85 + mainSpan * 0.38), -0.04, -0.92);
+      const tipLaser = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 2.9, 5).rotateX(Math.PI / 2), rc.impDark);
+      tipLaser.position.set(s * (0.65 + mainSpan), -0.04, -0.05);
+      // Twin cylindrical engine nacelle with Republic maroon cowling ring
+      const nacelle = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 2.7, 7).rotateX(Math.PI / 2), rc.rebelIvory);
+      nacelle.position.set(s * 0.96, 0.05, -1.45);
+      const nacelleBand = new THREE.Mesh(new THREE.CylinderGeometry(0.375, 0.375, 0.62, 7).rotateX(Math.PI / 2), rc.republicMaroon);
+      nacelleBand.position.set(s * 0.96, 0.05, -0.65);
+      model.add(mainWing, mainMaroon, tipLaser, nacelle, nacelleBand);
+
+      // Upper & lower split auxiliary S-foil radiator blades
+      for (const ang of [-0.28, 0.28]) {
+        const fGrp = new THREE.Group();
+        fGrp.position.set(s * 0.85, 0, -1.28);
+        fGrp.rotation.z = s * ang;
+        const foil = new THREE.Mesh(new THREE.BoxGeometry(foilSpan, 0.08, 0.92), rc.rebelIvory);
+        foil.position.x = s * (foilSpan * 0.5);
+        const foilStripe = new THREE.Mesh(new THREE.BoxGeometry(foilSpan * 0.72, 0.095, 0.24), rc.republicMaroon);
+        foilStripe.position.set(s * (foilSpan * 0.48), 0, 0.30);
+        fGrp.add(foil, foilStripe);
+        model.add(fGrp);
+      }
+      addEngine(s * 0.96, 0.05, -2.82, 0.86);
+    }
+    muzzleOffsets = [new THREE.Vector3(-(0.65 + mainSpan), -0.04, 1.4), new THREE.Vector3(0.65 + mainSpan, -0.04, 1.4)];
+    contrailOffsets = [new THREE.Vector3(-(0.65 + mainSpan), 0.1, -1.8), new THREE.Vector3(0.65 + mainSpan, 0.1, -1.8)];
   } else {
-    // Classic Rogue Squadron X-Wing / ARC-170 / Z-95 / E-Wing / U-Wing
-    const isArc = variant === 'arc170';
+    // Classic Rogue Squadron X-Wing / Z-95 / E-Wing / U-Wing
     const isFlatWing = variant === 'z95' || variant === 'ewing' || variant === 'uwing';
     const fuse = new THREE.Mesh(new THREE.ConeGeometry(0.76, 6.4, 6).rotateX(Math.PI / 2), rc.rebelIvory);
     fuse.scale.set(0.95, 0.68, 1.0);
@@ -2904,7 +2970,7 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     model.add(fuse, aftBox, stripe, glass);
 
     const wingAngles = isFlatWing ? [0] : [-0.24, 0.24];
-    const span = isArc ? 4.4 : 3.6;
+    const span = 3.6;
     for (const s of [-1, 1]) {
       for (const ang of wingAngles) {
         const wGroup = new THREE.Group();

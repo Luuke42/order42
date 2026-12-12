@@ -1431,6 +1431,7 @@ export async function loadFotgAssets(
                 }
                 const isAlloyCraft =
                   key === 'arc170' ||
+                  key === 'v19' ||
                   key === 'delta7' ||
                   key === 'eta2_anakin' ||
                   key === 'eta2_obiwan' ||
