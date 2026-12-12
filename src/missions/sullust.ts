@@ -8,7 +8,13 @@ import type { Ship, ShipVariant } from '../vehicles/ship';
 import type { SpaceRadarContact, SpaceTarget } from '../world/space';
 import { clamp, damp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
 import { PAD } from '../core/input';
-import { buildFotgFighterMesh, CANON_SHIP_HIT_RADIUS, cloneFotgModel, computeParkedShipBounds } from '../entities/fotgModels';
+import {
+  buildFotgFighterMesh,
+  CANON_SHIP_HIT_RADIUS,
+  cloneFotgModel,
+  computeParkedShipBounds,
+  populateOpenGalaxyHangarScene,
+} from '../entities/fotgModels';
 import { getTerrainPhotoUniform } from '../world/terrainTextures';
 
 export interface SullustObjective {
@@ -886,7 +892,7 @@ export class SullustMission {
       if (this.game.world?.sun) {
         const sun = this.game.world.sun;
         sun.color.setHex(0xfff6ea);
-        sun.intensity = 3.35;
+        sun.intensity = 2.15;
         const padPos = this.hangarBayPositions[this.hangarIdx] ?? HANGAR_ORIGIN;
         sun.target.position.copy(padPos);
         // 3/4 overhead-side studio key angle so beveled metallic hull plates & rivets gleam with specular contrast
@@ -895,9 +901,9 @@ export class SullustMission {
         sun.updateMatrixWorld();
       }
       if (this.game.world?.hemi) {
-        this.game.world.hemi.color.setHex(0xa8d2ff);
-        this.game.world.hemi.groundColor.setHex(0x1b2230);
-        this.game.world.hemi.intensity = 0.62;
+        this.game.world.hemi.color.setHex(0xb8daff);
+        this.game.world.hemi.groundColor.setHex(0x283244);
+        this.game.world.hemi.intensity = 1.08;
       }
       return;
     }
@@ -939,71 +945,34 @@ export class SullustMission {
     const oz = HANGAR_ORIGIN.z;
 
     const staticArch = new THREE.Group();
-    const deckMat = new THREE.MeshStandardMaterial({ color: 0x1d2430, roughness: 0.42, metalness: 0.62 });
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x2c3544, roughness: 0.56, metalness: 0.48 });
-    const ribMat = new THREE.MeshStandardMaterial({ color: 0x465264, roughness: 0.46, metalness: 0.58 });
-    const hazardMat = new THREE.MeshStandardMaterial({ color: 0xe6a828, roughness: 0.48, metalness: 0.25 });
-    const crateOrangeMat = new THREE.MeshStandardMaterial({ color: 0xc85a24, roughness: 0.52, metalness: 0.28 });
-    const droidWhiteMat = new THREE.MeshStandardMaterial({ color: 0xe4eaf2, roughness: 0.35, metalness: 0.35 });
-    const droidBlueMat = new THREE.MeshStandardMaterial({ color: 0x2458a8, roughness: 0.35, metalness: 0.45 });
     const stripCyanMat = new THREE.MeshBasicMaterial({ color: 0x62e8ff });
     const stripAmberMat = new THREE.MeshBasicMaterial({ color: 0xffb248 });
 
-    // Main polished hangar floor, ceiling & perimeter walls (expanded 236m x 104m bay for 1:1 34.75m YT-1300 Falcon!)
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(236, 1.4, 104), deckMat);
-    deck.position.set(ox, oy - 0.7, oz + 3);
-    const ceiling = new THREE.Mesh(new THREE.BoxGeometry(236, 1.6, 104), wallMat);
-    ceiling.position.set(ox, oy + 31.0, oz + 3);
-    const rearWall = new THREE.Mesh(new THREE.BoxGeometry(236, 32, 2.2), wallMat);
-    rearWall.position.set(ox, oy + 15, oz + 53);
-    staticArch.add(deck, ceiling, rearWall);
-
-    for (const side of [-1, 1]) {
-      const sWall = new THREE.Mesh(new THREE.BoxGeometry(2.4, 32, 104), wallMat);
-      sWall.position.set(ox + side * 117, oy + 15, oz + 3);
-      // Side upper gantry catwalk
-      const catwalk = new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.5, 96), ribMat);
-      catwalk.position.set(ox + side * 111, oy + 13.5, oz + 4);
-      staticArch.add(sWall, catwalk);
-    }
-    // Rear briefing balcony catwalk overlooking all 7 starfighter bays
-    const rearCatwalk = new THREE.Mesh(new THREE.BoxGeometry(226, 0.6, 7.6), ribMat);
-    rearCatwalk.position.set(ox, oy + 13.5, oz + 47.5);
-    const rearStrip = new THREE.Mesh(new THREE.BoxGeometry(218, 0.18, 0.22), stripAmberMat);
-    rearStrip.position.set(ox, oy + 13.9, oz + 43.8);
-    staticArch.add(rearCatwalk, rearStrip);
-
-    // Overhead arched structural hangar ribs & warm ceiling light panels
-    for (let rx = -99; rx <= 99; rx += 18.0) {
-      const colRear = new THREE.Mesh(new THREE.BoxGeometry(1.8, 30, 2.2), ribMat);
-      colRear.position.set(ox + rx, oy + 15, oz + 51);
-      const roofBeam = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.9, 94), ribMat);
-      roofBeam.position.set(ox + rx, oy + 29.2, oz + 3);
-      const lightBar = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.18, 68), stripCyanMat);
-      lightBar.position.set(ox + rx, oy + 28.1, oz + 2);
-      staticArch.add(colRear, roofBeam, lightBar);
-    }
-
-    // Runway guide lights leading out toward the glowing Magnetic Containment Field aperture
-    for (let gz = -38; gz <= 32; gz += 6.0) {
-      for (const gx of [-84, -42, 0, 42, 84]) {
-        const dot = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, 0.35), stripCyanMat);
-        dot.position.set(ox + gx, oy + 0.04, oz + gz);
+    // Subtle flush deck approach LEDs leading out toward the Open-Galaxy Rebel Hangar Magnetic Portal
+    for (let gz = -36; gz <= 26; gz += 6.5) {
+      for (const gx of [-78, -39, 0, 39, 78]) {
+        const dot = new THREE.Mesh(
+          new THREE.BoxGeometry(0.85, 0.04, 0.28),
+          gz < -22 ? stripAmberMat : stripCyanMat,
+        );
+        dot.position.set(ox + gx, oy + 0.025, oz + gz);
         staticArch.add(dot);
       }
     }
 
-    // Build 7 Starfighter Hangar Bays, maintenance carts, astromech units & parked 3D Rebel ships
+    // Build 7 Starfighter Hangar Bays parked flush on the Open-Galaxy Rebel Carrier deck
     const beamTex = this.makeSpotlightConeTex();
     const beamMat = new THREE.MeshBasicMaterial({
       map: beamTex,
       color: 0xaadfff,
       transparent: true,
-      opacity: 0.13,
+      opacity: 0.11,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
+
+    const baySpecsForProps: { pos: THREE.Vector3; padRadius: number }[] = [];
 
     for (let i = 0; i < SULLUST_HANGAR_SHIPS.length; i++) {
       const sp = SULLUST_HANGAR_SHIPS[i];
@@ -1012,41 +981,18 @@ export class SullustMission {
       const bz = oz + 8.0 + Math.abs(i - 3) * 1.8;
       const bayPos = new THREE.Vector3(bx, oy, bz);
       this.hangarBayPositions.push(bayPos);
+      baySpecsForProps.push({ pos: bayPos, padRadius: padR });
 
-      // Raised octagonal landing pad + yellow hazard stripes proportioned to 1:1 craft footprint
-      const padBase = new THREE.Mesh(new THREE.CylinderGeometry(padR, padR + 0.65, 0.32, 8), ribMat);
-      padBase.position.set(bx, oy + 0.16, bz);
-      const padInner = new THREE.Mesh(new THREE.CylinderGeometry(padR - 1.05, padR - 1.05, 0.36, 8), deckMat);
-      padInner.position.set(bx, oy + 0.18, bz);
-      staticArch.add(padBase, padInner);
-
-      for (const s of [-1, 1]) {
-        const haz = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.06, padR * 1.25), hazardMat);
-        haz.position.set(bx + s * (padR + 0.45), oy + 0.04, bz);
-        staticArch.add(haz);
-      }
-
-      // Service munitions cart + 1.09m R2 astromech droid stationed outside the 1:1 pad perimeter
-      const propR = padR + 1.25;
-      const cart = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.05, 2.8), hazardMat);
-      cart.position.set(bx + propR * 0.72, oy + 0.52, bz + propR * 0.68);
-      const crate = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.9, 1.3), crateOrangeMat);
-      crate.position.set(bx + propR * 0.72 - 0.1, oy + 1.45, bz + propR * 0.68 - 0.2);
-      const r2Body = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.86, 10), droidWhiteMat);
-      r2Body.position.set(bx - propR * 0.70, oy + 0.55, bz + propR * 0.64);
-      const r2Dome = new THREE.Mesh(new THREE.SphereGeometry(0.36, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), droidBlueMat);
-      r2Dome.position.set(bx - propR * 0.70, oy + 0.98, bz + propR * 0.64);
-      staticArch.add(cart, crate, r2Body, r2Dome);
-
-      // Glowing bay selection ring (dynamic color per pad)
+      // Flush glowing bay selection ring over the textured Open-Galaxy Rebel Hangar steel deck plates
       const ringMat = new THREE.MeshBasicMaterial({
         color: 0x56d8ff,
         transparent: true,
         opacity: 0.35,
         side: THREE.DoubleSide,
+        depthWrite: false,
       });
-      const ring = new THREE.Mesh(new THREE.RingGeometry(padR - 0.90, padR - 0.35, 32).rotateX(-Math.PI / 2), ringMat);
-      ring.position.set(bx, oy + 0.38, bz);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(padR - 0.72, padR - 0.28, 40).rotateX(-Math.PI / 2), ringMat);
+      ring.position.set(bx, oy + 0.045, bz);
       hg.add(ring);
       this.hangarPadRings.push(ringMat);
 
@@ -1077,8 +1023,8 @@ export class SullustMission {
       if (sp.variant === 'bwing') {
         built.model.position.x = -bounds.center.x;
       }
-      sp.padY = 0.38 - bounds.minY;
-      sp.lookHeight = 0.38 + Math.max(0.95, bounds.size.y * 0.48);
+      sp.padY = 0.03 - bounds.minY;
+      sp.lookHeight = 0.03 + Math.max(0.95, bounds.size.y * 0.48);
       shipWrap.add(built.model);
       shipWrap.position.set(bx, oy + sp.padY, bz);
       shipWrap.rotation.y = Math.PI;
@@ -1086,11 +1032,24 @@ export class SullustMission {
       this.hangarBayModels.push(shipWrap);
     }
 
-    // Merge all static hangar deck/walls/gantries/carts/droids into 1 mesh per material (~8 draw calls total!)
     this.mergeGroupByMaterial(staticArch);
     hg.add(staticArch);
 
-    // Glowing Cyan Magnetic Containment Field Hangar Mouth at z = HANGAR_SHIELD_Z
+    // Mount authentic Open-Galaxy 3D Rebel Hangar Architecture, Yellow Boarding Ladders, Gantries, Containers & Droids!
+    populateOpenGalaxyHangarScene(hg, {
+      style: 'rebel',
+      origin: HANGAR_ORIGIN,
+      bays: baySpecsForProps,
+    });
+
+    // Warm overhead carrier deck illumination so textured steel floor stencils, girders & props read crisply
+    const deckCeilingKey = new THREE.PointLight(0xdceeff, 1.25, 260, 0);
+    deckCeilingKey.position.set(ox, oy + 20, oz + 8);
+    const deckWarmBack = new THREE.PointLight(0xffcfa0, 0.85, 240, 0);
+    deckWarmBack.position.set(ox, oy + 16, oz + 44);
+    hg.add(deckCeilingKey, deckWarmBack);
+
+    // Glowing Cyan Magnetic Containment Field Hangar Mouth aligned to Open-Galaxy Rebel Hangar portal
     this.hangarShieldMat = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
@@ -1112,9 +1071,9 @@ export class SullustMission {
           float border = 1.0 - smoothstep(0.0, 0.08, min(edge.x, edge.y * 0.55));
           float scan = sin(vUv.y * 85.0 - uTime * 3.2) * 0.5 + 0.5;
           float ripple = sin(length(vUv - vec2(0.5)) * 34.0 - uTime * 6.0) * 0.5 + 0.5;
-          float alpha = 0.08 + border * 0.48 + scan * 0.045 + uPulse * (0.32 + ripple * 0.25);
+          float alpha = 0.06 + border * 0.42 + scan * 0.035 + uPulse * (0.30 + ripple * 0.24);
           vec3 col = mix(vec3(0.18, 0.76, 1.0), vec3(0.82, 0.97, 1.0), border * 0.65 + uPulse * 0.5);
-          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.85));
+          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.82));
         }
       `,
       transparent: true,
@@ -1122,8 +1081,8 @@ export class SullustMission {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const shieldAperture = new THREE.Mesh(new THREE.PlaneGeometry(222, 28.5), this.hangarShieldMat);
-    shieldAperture.position.set(ox, oy + 14.5, HANGAR_SHIELD_Z);
+    const shieldAperture = new THREE.Mesh(new THREE.PlaneGeometry(186, 25.2), this.hangarShieldMat);
+    shieldAperture.position.set(ox, oy + 12.8, HANGAR_SHIELD_Z - 3.5);
     hg.add(shieldAperture);
 
     // 360-degree Deep-Space Orbital Starfield Skybox + Colossal 3D Volcanic Planet Sullust outside the Hangar Bay Door!
@@ -1290,8 +1249,8 @@ export class SullustMission {
     }
 
     // Dynamic key & rim lights that glide onto the selected starfighter bay
-    this.hangarSpot = new THREE.PointLight(0xfff4e0, 2.8, 62, 0);
-    this.hangarFill = new THREE.PointLight(0x72c8ff, 1.4, 54, 0);
+    this.hangarSpot = new THREE.PointLight(0xfff4e0, 0.85, 62, 0);
+    this.hangarFill = new THREE.PointLight(0x72c8ff, 0.45, 54, 0);
     hg.add(this.hangarSpot, this.hangarFill);
   }
 

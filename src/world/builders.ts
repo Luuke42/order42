@@ -3,7 +3,13 @@ import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mulberry32, smoothstep } from '../core/math';
 import { addInkOutline, toonMat } from '../core/toon';
-import { cloneFotgModel, protectCustomShaderMaterial } from '../entities/fotgModels';
+import {
+  cloneFotgHangarAssetSync,
+  cloneFotgModel,
+  loadFotgHangarAsset,
+  protectCustomShaderMaterial,
+  type FotgHangarAssetKey,
+} from '../entities/fotgModels';
 import { FLATTEN_ZONES, SHARDS, TEMPLE, TRACK_WIDTH, WALKER_SPAWNS } from './layout';
 import { Physics } from './physics';
 import { PathSample, Surface, Terrain, WATER_LEVEL } from './terrain';
@@ -851,6 +857,7 @@ export class WorldBuilder {
   private brazierHaloMat: THREE.MeshBasicMaterial | null = null;
   private parkedAtstRoot: THREE.Object3D | null = null;
   private parkedAtstBaseYaw = 0;
+  private skyportOpenGalaxyGroup: THREE.Group | null = null;
   private lastExplicitFXWall = -99;
 
   constructor(
@@ -1280,6 +1287,7 @@ export class WorldBuilder {
 
     const dynamicRoots = new Set<THREE.Object3D>();
     if (this.plazaHoloGroup) dynamicRoots.add(this.plazaHoloGroup);
+    if (this.skyportOpenGalaxyGroup) dynamicRoots.add(this.skyportOpenGalaxyGroup);
     if (this.plazaHoloCore) dynamicRoots.add(this.plazaHoloCore);
     for (const r of this.plazaHoloRings) dynamicRoots.add(r);
     for (const d of this.radarDishes) dynamicRoots.add(d.obj);
@@ -2699,21 +2707,92 @@ export class WorldBuilder {
       this.phys.addOBB(sx, sz, 0.6, 0.6, 0, y, y + 8.4);
     }
 
-    // ---- Star Wars Armored Hangar Bay (exact 46x16x34 OBB preserved!) ----
-    this.box(46, 16, 34, MAT.hangar, -555, y, 220, 0.3);
-    this.box(30, 12, 0.5, MAT.dark, -547, y, 237.5, 0.3, { collide: false, walk: false });
-    // Armored roof ribs, glowing cyan docking bay force-field frame & Aurebesh bay sign
+    // ---- Authentic Open-Galaxy 3D Rebel Outpost Hangar Bay & Deck Equipment at (-555, y, 220) ----
     const hYaw = 0.3;
     const hCos = Math.cos(hYaw), hSin = Math.sin(hYaw);
-    for (let r = -2; r <= 2; r++) {
-      const lx = r * 8.6;
-      this.box(1.6, 1.45, 35.4, MAT.swSlateDark, -555 + lx * hCos, y + 15.8, 220 - lx * hSin, hYaw, { collide: false, walk: false });
+    // Perimeter wall & roof OBB colliders so players & speeders can enter the hollow Open-Galaxy Rebel Hangar!
+    const addHangarLocalOBB = (lx: number, lz: number, hx: number, hz: number, y0: number, y1: number) => {
+      const wx = -555 + lx * hCos + lz * hSin;
+      const wz = 220 - lx * hSin + lz * hCos;
+      this.phys.addOBB(wx, wz, hx, hz, hYaw, y0, y1);
+    };
+    addHangarLocalOBB(-24.8, 0, 1.8, 20.5, y, y + 14.5); // left wall
+    addHangarLocalOBB(24.8, 0, 1.8, 20.5, y, y + 14.5);  // right wall
+    addHangarLocalOBB(0, -19.8, 25.5, 1.8, y, y + 14.5); // rear bulkhead
+
+    const ogGroup = new THREE.Group();
+    ogGroup.name = 'SkyportOpenGalaxyAssets';
+    this.skyportOpenGalaxyGroup = ogGroup;
+    this.scene.add(ogGroup);
+
+    const hangarInteriorLight = new THREE.PointLight(0xd8eeff, 2.25, 72, 0);
+    hangarInteriorLight.position.set(-555, y + 9.5, 223);
+    ogGroup.add(hangarInteriorLight);
+
+    // Rebel Hangar GLB has open portal along -Z; rotate by Math.PI + hYaw so open portal faces +Z (+hYaw) onto the flight deck!
+    const mountOutpostHall = (hall: THREE.Group) => {
+      hall.position.set(-555, y + 0.04, 220);
+      hall.rotation.y = Math.PI + hYaw;
+      hall.scale.set(0.22, 0.56, 0.28);
+      ogGroup.add(hall);
+    };
+    const syncOutpostHall = cloneFotgHangarAssetSync('rebel_hangar');
+    if (syncOutpostHall) {
+      mountOutpostHall(syncOutpostHall);
+    } else {
+      void loadFotgHangarAsset('rebel_hangar').then((hall) => {
+        if (hall) mountOutpostHall(hall);
+      });
     }
-    // Glowing cyan bay mouth surround strips
-    this.box(31.2, 0.48, 0.75, MAT.swGlowCyan, -547, y + 12.1, 237.6, hYaw, { collide: false, walk: false, shadow: false });
-    for (const sd of [-15.2, 15.2]) {
-      this.box(0.55, 12.2, 0.75, MAT.swGlowCyan, -547 + sd * hCos, y, 237.6 - sd * hSin, hYaw, { collide: false, walk: false, shadow: false });
+
+    // Dress the 3 Adelphi Flight Deck pads & hangar mouth with Open-Galaxy ladders, gantries, containers, lights & droids!
+    const skyportPropKeys: FotgHangarAssetKey[] = [
+      'yellow_ladder',
+      'gantry_platform',
+      'container_green',
+      'container_red',
+      'hangar_light',
+      'droid_r2',
+      'droid_gonk',
+      'droid_wed',
+    ];
+    const mountSkyportProps = ([lad, gantry, cGreen, cRed, hLight, r2, gonk, wed]: (THREE.Group | null)[]) => {
+      const place = (tpl: THREE.Group | null, px: number, pz: number, rotY: number) => {
+        if (!tpl) return;
+        const inst = tpl.clone(true);
+        inst.position.set(px, y + 0.02, pz);
+        inst.rotation.y = rotY;
+        ogGroup.add(inst);
+      };
+      // Main ARC-170 / X-Wing pad (-480, 300)
+      place(lad, -472.5, 294.0, -0.5);
+      place(r2, -491.0, 309.5, 0.85);
+      place(gonk, -494.2, 292.0, 1.4);
+      place(cRed, -495.5, 289.2, 0.35);
+      place(cGreen, -498.2, 291.4, -0.2);
+      place(hLight, -464.5, 311.5, -0.7);
+      // East A-Wing pad (-410, 360)
+      place(lad, -404.2, 355.5, -0.6);
+      place(wed, -420.5, 368.0, 1.1);
+      place(cGreen, -397.8, 371.5, 0.4);
+      // West pad (-560, 360) & Rebel Outpost Hangar apron (-547, 240)
+      place(lad, -553.5, 354.5, 0.55);
+      place(lad, -547.5, 232.5, 0.35);
+      place(r2, -542.5, 241.0, -0.4);
+      place(gonk, -560.5, 239.5, 0.7);
+      place(wed, -550.5, 246.0, -0.9);
+      place(gantry, -555.0 - 6.0 * hSin, 220.0 - 6.0 * hCos, Math.PI + hYaw);
+      place(cRed, -538.5, 238.5, hYaw);
+      place(cGreen, -564.0, 237.5, hYaw + 0.45);
+      place(hLight, -536.0, 246.5, hYaw - 0.5);
+    };
+    const syncSkyportProps = skyportPropKeys.map((k) => cloneFotgHangarAssetSync(k));
+    if (syncSkyportProps.every((g) => g !== null)) {
+      mountSkyportProps(syncSkyportProps);
+    } else {
+      void Promise.all(skyportPropKeys.map((k) => loadFotgHangarAsset(k))).then(mountSkyportProps);
     }
+
     const baySign = new THREE.Mesh(
       new THREE.BoxGeometry(9.2, 2.6, 0.25),
       new THREE.MeshStandardMaterial({
@@ -2724,7 +2803,7 @@ export class WorldBuilder {
         roughness: 0.28,
       }),
     );
-    baySign.position.set(-547, y + 14.1, 238.1);
+    baySign.position.set(-555 + 21.6 * hSin, y + 14.3, 220 + 21.6 * hCos);
     baySign.rotation.y = hYaw;
     this.scene.add(baySign);
 

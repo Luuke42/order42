@@ -29,12 +29,93 @@ export interface StandardizedPadState {
   buttons: boolean[];
 }
 
-export function getBestGamepad(): Gamepad | null {
-  if (!navigator.getGamepads) return null;
+export interface GamepadSlotState {
+  connected: boolean;
+  name: string;
+  lx: number;
+  ly: number;
+  rx: number;
+  ry: number;
+  rawLx: number;
+  rawLy: number;
+  rawRx: number;
+  rawRy: number;
+  lt: number;
+  rt: number;
+  prevLt: number;
+  prevRt: number;
+  buttons: boolean[];
+  prev: boolean[];
+}
+
+export interface InputLike {
+  mouseDX: number;
+  mouseDY: number;
+  locked: boolean;
+  readonly isTouch: boolean;
+  readonly isMobile: boolean;
+  usingGamepad: boolean;
+  virtualStick: {
+    lx: number;
+    ly: number;
+    rx: number;
+    ry: number;
+    active: boolean;
+    rightActive: boolean;
+  };
+  pad: GamepadSlotState;
+  down(code: string): boolean;
+  pressed(code: string): boolean;
+  mouseDown(b: number): boolean;
+  mousePressed(b: number): boolean;
+  mouseReleased(b: number): boolean;
+  padDown(i: number): boolean;
+  padPressed(i: number): boolean;
+  padReleased(i: number): boolean;
+  ltPressed(th?: number): boolean;
+  rtPressed(th?: number): boolean;
+  rumble(durationMs: number, weak?: number, strong?: number): void;
+  move(): { x: number; y: number };
+}
+
+export function makeEmptyPadSlot(): GamepadSlotState {
+  return {
+    connected: false,
+    name: '',
+    lx: 0,
+    ly: 0,
+    rx: 0,
+    ry: 0,
+    rawLx: 0,
+    rawLy: 0,
+    rawRx: 0,
+    rawRy: 0,
+    lt: 0,
+    rt: 0,
+    prevLt: 0,
+    prevRt: 0,
+    buttons: [],
+    prev: [],
+  };
+}
+
+export function getConnectedGamepads(): Gamepad[] {
+  if (!navigator.getGamepads) return [];
   const pads = navigator.getGamepads();
-  if (!pads) return null;
+  if (!pads) return [];
   const list = Array.from(pads).filter((p): p is Gamepad => !!p && p.connected);
-  return list.find((p) => p.mapping === 'standard') ?? list[0] ?? null;
+  // Prefer standard-mapped pads first while preserving player index order
+  list.sort((a, b) => {
+    const aStd = a.mapping === 'standard' ? 0 : 1;
+    const bStd = b.mapping === 'standard' ? 0 : 1;
+    if (aStd !== bStd) return aStd - bStd;
+    return a.index - b.index;
+  });
+  return list;
+}
+
+export function getBestGamepad(): Gamepad | null {
+  return getConnectedGamepads()[0] ?? null;
 }
 
 /**
@@ -127,7 +208,7 @@ function radialDeadzone(x: number, y: number, dz = 0.11): [number, number] {
  * Unified keyboard / mouse / gamepad / mobile input.
  * Supports full gameplay via gamepad (desktop & mobile) without requiring Pointer Lock.
  */
-export class Input {
+export class Input implements InputLike {
   private keys = new Set<string>();
   private virtualKeys = new Set<string>();
   private pressedKeys = new Set<string>();
@@ -147,21 +228,15 @@ export class Input {
   /** True when the most recent input came from a gamepad (drives dynamic HUD prompts). */
   usingGamepad = false;
   private activeGamepad: Gamepad | null = null;
+  private secondGamepad: Gamepad | null = null;
   private lastTouch: { id: number; x: number; y: number } | null = null;
   private lastUnlockedMouse: { x: number; y: number } | null = null;
 
-  pad = {
-    connected: false,
-    name: '',
-    lx: 0, ly: 0,
-    rx: 0, ry: 0,
-    rawLx: 0, rawLy: 0,
-    rawRx: 0, rawRy: 0,
-    lt: 0, rt: 0,
-    prevLt: 0, prevRt: 0,
-    buttons: [] as boolean[],
-    prev: [] as boolean[],
-  };
+  /** Optional WebXR motion-controller flight state injected per XR frame. */
+  private xrPadOverride: StandardizedPadState | null = null;
+
+  pad: GamepadSlotState = makeEmptyPadSlot();
+  pad2: GamepadSlotState = makeEmptyPadSlot();
 
   constructor(private canvas: HTMLCanvasElement) {
     this.isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
@@ -336,7 +411,15 @@ export class Input {
 
   /** Dual-rumble haptic feedback (silently ignored when unsupported). */
   rumble(durationMs: number, weak = 0.35, strong = 0.35) {
-    const gp = this.activeGamepad as (Gamepad & { vibrationActuator?: { playEffect?: (type: string, p: Record<string, number>) => Promise<void> } }) | null;
+    this.rumbleGamepad(this.activeGamepad, durationMs, weak, strong);
+  }
+
+  rumblePad2(durationMs: number, weak = 0.35, strong = 0.35) {
+    this.rumbleGamepad(this.secondGamepad, durationMs, weak, strong);
+  }
+
+  private rumbleGamepad(rawGp: Gamepad | null, durationMs: number, weak: number, strong: number) {
+    const gp = rawGp as (Gamepad & { vibrationActuator?: { playEffect?: (type: string, p: Record<string, number>) => Promise<void> } }) | null;
     if (!gp?.vibrationActuator?.playEffect) return;
     try {
       gp.vibrationActuator.playEffect('dual-rumble', {
@@ -346,6 +429,11 @@ export class Input {
         strongMagnitude: Math.min(1, Math.max(0, strong)),
       })?.catch?.(() => {});
     } catch { /* ignore */ }
+  }
+
+  /** Inject WebXR motion-controller flight axes/buttons (or null when inactive). */
+  setXrControllerState(state: StandardizedPadState | null) {
+    this.xrPadOverride = state;
   }
 
   /** Movement axes in [-1,1]: x = right, y = forward. */
@@ -363,44 +451,307 @@ export class Input {
     return { x, y };
   }
 
-  /** Poll gamepad once per frame, before game logic. */
-  beginFrame() {
-    const gp = getBestGamepad();
-    this.activeGamepad = gp;
-    const p = this.pad;
-    p.prev = p.buttons.slice();
-    p.prevLt = p.lt;
-    p.prevRt = p.rt;
-    if (!gp) {
-      p.connected = false; p.name = '';
-      p.lx = this.virtualStick.active ? this.virtualStick.lx : 0;
-      p.ly = this.virtualStick.active ? this.virtualStick.ly : 0;
-      p.rx = this.virtualStick.rightActive ? this.virtualStick.rx : 0;
-      p.ry = this.virtualStick.rightActive ? this.virtualStick.ry : 0;
-      p.rawLx = p.lx; p.rawLy = p.ly; p.rawRx = p.rx; p.rawRy = p.ry;
-      p.lt = 0; p.rt = 0;
-      p.buttons = [];
+  private updatePadSlot(slot: GamepadSlotState, gp: Gamepad | null, allowVirtualStick: boolean, xrState: StandardizedPadState | null) {
+    slot.prev = slot.buttons.slice();
+    slot.prevLt = slot.lt;
+    slot.prevRt = slot.rt;
+    if (!gp && !xrState) {
+      slot.connected = false;
+      slot.name = '';
+      slot.lx = allowVirtualStick && this.virtualStick.active ? this.virtualStick.lx : 0;
+      slot.ly = allowVirtualStick && this.virtualStick.active ? this.virtualStick.ly : 0;
+      slot.rx = allowVirtualStick && this.virtualStick.rightActive ? this.virtualStick.rx : 0;
+      slot.ry = allowVirtualStick && this.virtualStick.rightActive ? this.virtualStick.ry : 0;
+      slot.rawLx = slot.lx;
+      slot.rawLy = slot.ly;
+      slot.rawRx = slot.rx;
+      slot.rawRy = slot.ry;
+      slot.lt = 0;
+      slot.rt = 0;
+      slot.buttons = [];
       return;
     }
-    const st = readGamepadState(gp);
-    p.connected = true;
-    p.name = st.id;
-    p.rawLx = st.lx;
-    p.rawLy = st.ly;
-    p.rawRx = st.rx;
-    p.rawRy = st.ry;
-    const [lx, ly] = radialDeadzone(p.rawLx, p.rawLy, 0.11);
-    const [rx, ry] = radialDeadzone(p.rawRx, p.rawRy, 0.11);
-    p.lx = this.virtualStick.active ? this.virtualStick.lx : lx;
-    p.ly = this.virtualStick.active ? this.virtualStick.ly : ly;
-    p.rx = this.virtualStick.rightActive ? this.virtualStick.rx : rx;
-    p.ry = this.virtualStick.rightActive ? this.virtualStick.ry : ry;
-    p.buttons = st.buttons;
-    p.lt = st.lt;
-    p.rt = st.rt;
-    if (Math.hypot(lx, ly) > 0.15 || Math.hypot(rx, ry) > 0.15 || p.lt > 0.2 || p.rt > 0.2 || p.buttons.some(Boolean)) {
+    const baseSt = gp ? readGamepadState(gp) : null;
+    const st: StandardizedPadState = baseSt && xrState
+      ? {
+          id: `${baseSt.id} + XR`,
+          lx: Math.abs(xrState.lx) > Math.abs(baseSt.lx) ? xrState.lx : baseSt.lx,
+          ly: Math.abs(xrState.ly) > Math.abs(baseSt.ly) ? xrState.ly : baseSt.ly,
+          rx: Math.abs(xrState.rx) > Math.abs(baseSt.rx) ? xrState.rx : baseSt.rx,
+          ry: Math.abs(xrState.ry) > Math.abs(baseSt.ry) ? xrState.ry : baseSt.ry,
+          lt: Math.max(baseSt.lt, xrState.lt),
+          rt: Math.max(baseSt.rt, xrState.rt),
+          buttons: Array.from({ length: Math.max(baseSt.buttons.length, xrState.buttons.length) }, (_, i) =>
+            !!(baseSt.buttons[i] || xrState.buttons[i]),
+          ),
+        }
+      : (xrState ?? baseSt!);
+    slot.connected = true;
+    slot.name = st.id;
+    slot.rawLx = st.lx;
+    slot.rawLy = st.ly;
+    slot.rawRx = st.rx;
+    slot.rawRy = st.ry;
+    const [lx, ly] = radialDeadzone(slot.rawLx, slot.rawLy, 0.11);
+    const [rx, ry] = radialDeadzone(slot.rawRx, slot.rawRy, 0.11);
+    slot.lx = allowVirtualStick && this.virtualStick.active ? this.virtualStick.lx : lx;
+    slot.ly = allowVirtualStick && this.virtualStick.active ? this.virtualStick.ly : ly;
+    slot.rx = allowVirtualStick && this.virtualStick.rightActive ? this.virtualStick.rx : rx;
+    slot.ry = allowVirtualStick && this.virtualStick.rightActive ? this.virtualStick.ry : ry;
+    slot.buttons = st.buttons;
+    slot.lt = st.lt;
+    slot.rt = st.rt;
+  }
+
+  /** Poll up to 2 gamepads once per frame, before game logic. */
+  beginFrame() {
+    const pads = getConnectedGamepads();
+    this.activeGamepad = pads[0] ?? null;
+    this.secondGamepad = pads[1] ?? null;
+    this.updatePadSlot(this.pad, this.activeGamepad, true, this.xrPadOverride);
+    this.updatePadSlot(this.pad2, this.secondGamepad, false, null);
+    const p = this.pad;
+    if (
+      p.connected &&
+      (Math.hypot(p.lx, p.ly) > 0.15 ||
+        Math.hypot(p.rx, p.ry) > 0.15 ||
+        p.lt > 0.2 ||
+        p.rt > 0.2 ||
+        p.buttons.some(Boolean))
+    ) {
       this.usingGamepad = true;
     }
+  }
+
+  /**
+   * Builds zero-crosstalk Player 1 & Player 2 InputLike adapters for 2-Player Local Splitscreen:
+   * - 2+ Gamepads: P1 = Gamepad 1 + WASD/Mouse, P2 = Gamepad 2 + Arrows/IJKL
+   * - 1 Gamepad:   P1 = WASD/Mouse ONLY,        P2 = Gamepad 1 + Arrows/IJKL
+   * - 0 Gamepads:  P1 = WASD/Mouse,             P2 = Arrows/IJKL + Enter/Numpad0 + RightShift
+   */
+  createSplitscreenInputs(vehicleKind: 'ship' | 'podracer' = 'ship'): { p1: InputLike; p2: InputLike } {
+    const host = this;
+    const emptyStick = { lx: 0, ly: 0, rx: 0, ry: 0, active: false, rightActive: false };
+    const disconnectedPad = makeEmptyPadSlot();
+    const p2SynthPad = makeEmptyPadSlot();
+
+    // Keys reserved exclusively for Player 2 on shared keyboard so they never trigger Player 1
+    const p2ExclusiveKeys = new Set([
+      'ArrowUp',
+      'ArrowDown',
+      'ArrowLeft',
+      'ArrowRight',
+      'ShiftRight',
+      'Enter',
+      'NumpadEnter',
+      'Numpad0',
+      'NumpadDecimal',
+      'NumpadAdd',
+      'KeyI',
+      'KeyJ',
+      'KeyK',
+      'KeyL',
+      'KeyU',
+      'KeyO',
+      'KeyP',
+      'Backslash',
+      'Slash',
+      'Period',
+    ]);
+
+    const getP1Pad = (): GamepadSlotState => {
+      if (host.pad.connected && host.pad2.connected) return host.pad;
+      return disconnectedPad;
+    };
+
+    const p1: InputLike = {
+      get mouseDX() { return host.mouseDX; },
+      set mouseDX(v: number) { host.mouseDX = v; },
+      get mouseDY() { return host.mouseDY; },
+      set mouseDY(v: number) { host.mouseDY = v; },
+      get locked() { return host.locked; },
+      set locked(v: boolean) { host.locked = v; },
+      get isTouch() { return false; },
+      get isMobile() { return false; },
+      get usingGamepad() { return getP1Pad().connected; },
+      set usingGamepad(_v: boolean) {},
+      virtualStick: emptyStick,
+      get pad() { return getP1Pad(); },
+      down(code: string) {
+        if (p2ExclusiveKeys.has(code)) return false;
+        return host.down(code);
+      },
+      pressed(code: string) {
+        if (p2ExclusiveKeys.has(code)) return false;
+        return host.pressed(code);
+      },
+      mouseDown(b: number) { return host.mouseDown(b); },
+      mousePressed(b: number) { return host.mousePressed(b); },
+      mouseReleased(b: number) { return host.mouseReleased(b); },
+      padDown(i: number) { return !!getP1Pad().buttons[i]; },
+      padPressed(i: number) {
+        const p = getP1Pad();
+        return !!p.buttons[i] && !p.prev[i];
+      },
+      padReleased(i: number) {
+        const p = getP1Pad();
+        return !p.buttons[i] && !!p.prev[i];
+      },
+      ltPressed(th = 0.45) {
+        const p = getP1Pad();
+        return p.lt >= th && p.prevLt < th;
+      },
+      rtPressed(th = 0.45) {
+        const p = getP1Pad();
+        return p.rt >= th && p.prevRt < th;
+      },
+      rumble(durationMs: number, weak = 0.35, strong = 0.35) {
+        if (host.pad.connected && host.pad2.connected) host.rumble(durationMs, weak, strong);
+      },
+      move() {
+        const p = getP1Pad();
+        if (p.connected && Math.hypot(p.lx, p.ly) > 0.01) {
+          return { x: p.lx, y: -p.ly };
+        }
+        return {
+          x: (host.down('KeyD') ? 1 : 0) - (host.down('KeyA') ? 1 : 0),
+          y: (host.down('KeyW') ? 1 : 0) - (host.down('KeyS') ? 1 : 0),
+        };
+      },
+    };
+
+    // Map canonical vehicle keys requested by Ship / Podracer onto Player 2's right-hand keyboard cluster
+    const mapP2Key = (canonicalCode: string): string[] => {
+      const podArrows = vehicleKind === 'podracer';
+      switch (canonicalCode) {
+        case 'KeyW':
+          return podArrows ? ['KeyI', 'ArrowUp'] : ['KeyI'];
+        case 'KeyS':
+          return podArrows ? ['KeyK', 'ArrowDown'] : ['KeyK'];
+        case 'KeyA':
+          return podArrows ? ['KeyJ', 'ArrowLeft'] : ['KeyJ'];
+        case 'KeyD':
+          return podArrows ? ['KeyL', 'ArrowRight'] : ['KeyL'];
+        case 'ArrowUp':
+        case 'ArrowDown':
+        case 'ArrowLeft':
+        case 'ArrowRight':
+          return [];
+        case 'ShiftLeft':
+        case 'ShiftRight':
+          return ['ShiftRight', 'NumpadAdd'];
+        case 'KeyQ':
+          return ['KeyU'];
+        case 'KeyE':
+          return ['KeyO', 'Backslash', 'NumpadDecimal'];
+        case 'Space':
+          return ['Enter', 'NumpadEnter', 'Numpad0'];
+        case 'KeyC':
+          return ['KeyP', 'Period'];
+        case 'KeyX':
+          return ['Slash'];
+        case 'KeyR':
+          return ['Backspace'];
+        default:
+          return [];
+      }
+    };
+
+    const getP2Pad = (): GamepadSlotState => {
+      if (host.pad.connected && host.pad2.connected) return host.pad2;
+      if (host.pad.connected) return host.pad;
+      if (vehicleKind === 'podracer') {
+        p2SynthPad.connected = false;
+        return p2SynthPad;
+      }
+      // Synthesize analog right-stick pitch/yaw from Arrow keys when flying 2P starfighters on a single keyboard!
+      const rx = (host.down('ArrowRight') ? 1 : 0) - (host.down('ArrowLeft') ? 1 : 0);
+      const ry = (host.down('ArrowDown') ? 1 : 0) - (host.down('ArrowUp') ? 1 : 0);
+      p2SynthPad.connected = rx !== 0 || ry !== 0;
+      p2SynthPad.name = 'Keyboard P2';
+      p2SynthPad.rx = rx * 0.85;
+      p2SynthPad.ry = ry * 0.85;
+      p2SynthPad.rawRx = p2SynthPad.rx;
+      p2SynthPad.rawRy = p2SynthPad.ry;
+      p2SynthPad.lx = 0;
+      p2SynthPad.ly = 0;
+      p2SynthPad.lt = 0;
+      p2SynthPad.rt = 0;
+      return p2SynthPad;
+    };
+
+    const p2FireDown = () =>
+      host.down('Enter') || host.down('NumpadEnter') || host.down('Numpad0');
+    const p2FirePressed = () =>
+      host.pressed('Enter') || host.pressed('NumpadEnter') || host.pressed('Numpad0');
+
+    const p2: InputLike = {
+      mouseDX: 0,
+      mouseDY: 0,
+      locked: false,
+      isTouch: false,
+      isMobile: false,
+      get usingGamepad() { return getP2Pad().connected; },
+      set usingGamepad(_v: boolean) {},
+      virtualStick: emptyStick,
+      get pad() { return getP2Pad(); },
+      down(code: string) {
+        const mapped = mapP2Key(code);
+        for (let i = 0; i < mapped.length; i++) {
+          if (host.down(mapped[i])) return true;
+        }
+        return false;
+      },
+      pressed(code: string) {
+        const mapped = mapP2Key(code);
+        for (let i = 0; i < mapped.length; i++) {
+          if (host.pressed(mapped[i])) return true;
+        }
+        return false;
+      },
+      mouseDown(b: number) {
+        if (b === 0) return p2FireDown();
+        return false;
+      },
+      mousePressed(b: number) {
+        if (b === 0) return p2FirePressed();
+        return false;
+      },
+      mouseReleased(_b: number) { return false; },
+      padDown(i: number) { return !!getP2Pad().buttons[i]; },
+      padPressed(i: number) {
+        const p = getP2Pad();
+        return !!p.buttons[i] && !p.prev[i];
+      },
+      padReleased(i: number) {
+        const p = getP2Pad();
+        return !p.buttons[i] && !!p.prev[i];
+      },
+      ltPressed(th = 0.45) {
+        const p = getP2Pad();
+        return p.lt >= th && p.prevLt < th;
+      },
+      rtPressed(th = 0.45) {
+        const p = getP2Pad();
+        return p.rt >= th && p.prevRt < th;
+      },
+      rumble(durationMs: number, weak = 0.35, strong = 0.35) {
+        if (host.pad.connected && host.pad2.connected) host.rumblePad2(durationMs, weak, strong);
+        else if (host.pad.connected) host.rumble(durationMs, weak, strong);
+      },
+      move() {
+        const p = getP2Pad();
+        if ((host.pad.connected || host.pad2.connected) && Math.hypot(p.lx, p.ly) > 0.01) {
+          return { x: p.lx, y: -p.ly };
+        }
+        return {
+          x: (p2.down('KeyD') ? 1 : 0) - (p2.down('KeyA') ? 1 : 0),
+          y: (p2.down('KeyW') ? 1 : 0) - (p2.down('KeyS') ? 1 : 0),
+        };
+      },
+    };
+
+    return { p1, p2 };
   }
 
   endFrame() {

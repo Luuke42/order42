@@ -33,8 +33,8 @@ pub static NvOptimusEnablement: u32 = 0x00000001;
 pub static AmdPowerXpressRequestHighPerformance: i32 = 1;
 
 fn ensure_high_performance_gpu() {
-    // Force Chromium WebView2 / ANGLE D3D11 GPU process onto DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE (dedicated NVIDIA / AMD dGPU)
-    const GPU_ARGS: &str = "--force_high_performance_gpu --use-angle=d3d11 --ignore-gpu-blocklist --enable-gpu-rasterization --enable-zero-copy --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+    // Force Chromium WebView2 / ANGLE D3D11 GPU process onto dedicated dGPU + enable OpenXR / WebXR bridge for PCVR headsets
+    const GPU_ARGS: &str = "--force_high_performance_gpu --use-angle=d3d11 --ignore-gpu-blocklist --enable-gpu-rasterization --enable-zero-copy --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --enable-features=WebXR,WebXRIncubations";
     match std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
         Ok(existing) if !existing.trim().is_empty() => {
             if !existing.contains("--force_high_performance_gpu") {

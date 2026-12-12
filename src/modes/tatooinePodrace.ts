@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Game } from '../game';
+import type { InputLike } from '../core/input';
 import { clamp, damp, lerp, mulberry32, smoothstep } from '../core/math';
 import { getPodracerSpec, HoverCraft, PODRACER_ROSTER, Podracer, PodracerId } from '../vehicles/hover';
 import { getTerrainPhotoUniform } from '../world/terrainTextures';
@@ -57,12 +58,32 @@ export interface PodraceRivalStanding {
   destroyed: boolean;
 }
 
+export interface PodraceP2Status {
+  podId: PodracerId;
+  name: string;
+  accent: string;
+  place: number;
+  progressPct: number;
+  speedKmh: number;
+  boostPct: number;
+  heatPct: number;
+  hullPct: number;
+  onFire: boolean;
+  repairing: boolean;
+  destroyed: boolean;
+  finished: boolean;
+  finishTime: number;
+}
+
 export interface PodraceStatus {
   active: boolean;
+  splitscreen?: boolean;
   countdown: number; // > 0 during 3-2-1, <= 0 when racing
   goFlashT: number;
   elapsed: number;
   place: number; // 1..4
+  lap: number;
+  totalLaps: number;
   totalRacers: number;
   progressPct: number; // 0..100
   sectorName: string;
@@ -74,6 +95,7 @@ export interface PodraceStatus {
   finishTime: number;
   standings: PodraceRivalStanding[];
   inCave?: boolean;
+  p2?: PodraceP2Status;
 }
 
 interface TrackSample {
@@ -918,6 +940,10 @@ export class TatooinePodraceMode {
 
   private playerPod: Podracer | null = null;
   playerPodId: PodracerId = 'anakin';
+  splitscreen = false;
+  p2PodId: PodracerId = 'sebulba';
+  public p2Pod: Podracer | null = null;
+  private splitInputs: { p1: InputLike; p2: InputLike } | null = null;
   private allAiRacers: AIRacer[] = [];
   private aiRacers: AIRacer[] = [];
 
@@ -931,6 +957,13 @@ export class TatooinePodraceMode {
   private playerMaxCheckpoint = 0;
   private playerFinished = false;
   private playerFinishTime = 0;
+  private p2UnwrappedS = -24;
+  private p2LastSampleIdx = 0;
+  private p2MaxCheckpoint = 0;
+  private p2Finished = false;
+  private p2FinishTime = 0;
+  private p2WallScrapeCD = 0;
+  private p1p2HitCD = 0;
   private finishModalShown = false;
   private finishDelayT = 0;
   private wallScrapeCD = 0;
@@ -969,9 +1002,30 @@ export class TatooinePodraceMode {
     return this.active && this.countdown > 0;
   }
 
-  enter(podId: PodracerId = 'anakin', circuitId: PodraceCircuitId = 'boonta_eve'): void {
+  getP2Pod(): Podracer | null {
+    return this.active && this.splitscreen ? this.p2Pod : null;
+  }
+
+  syncSkyToCamera(cam: THREE.Camera): void {
+    if (!this.active) return;
+    this.skyGroup.position.set(cam.position.x, 0, cam.position.z);
+  }
+
+  enter(
+    podId: PodracerId = 'anakin',
+    circuitId: PodraceCircuitId = 'boonta_eve',
+    splitscreen = false,
+    p2PodId?: PodracerId,
+  ): void {
     this.playerPodId = podId;
     this.circuitId = circuitId;
+    this.splitscreen = splitscreen;
+    this.p2PodId =
+      p2PodId && p2PodId !== podId
+        ? p2PodId
+        : podId === 'sebulba'
+          ? 'anakin'
+          : 'sebulba';
     if (!this.racersBuilt) {
       this.buildAIRacers();
       this.racersBuilt = true;
@@ -1093,6 +1147,17 @@ export class TatooinePodraceMode {
     if (!this.active && !this.group.visible) return;
     this.active = false;
     this.group.visible = false;
+    if (this.playerPod) {
+      this.playerPod.inputOverride = undefined;
+      this.playerPod.setFirstPersonMode(false);
+    }
+    if (this.p2Pod) {
+      this.p2Pod.occupied = false;
+      this.p2Pod.group.visible = false;
+      this.p2Pod.inputOverride = undefined;
+      this.p2Pod.setStandaloneRider(false, false);
+    }
+    this.splitInputs = null;
 
     this.game.phys.suppressIsland = false;
     this.game.phys.extraObbs = [];
@@ -1170,11 +1235,16 @@ export class TatooinePodraceMode {
     this.elapsed = 0;
     this.playerFinished = false;
     this.playerFinishTime = 0;
+    this.p2Finished = false;
+    this.p2FinishTime = 0;
     this.finishModalShown = false;
     this.finishDelayT = 0;
     this.playerMaxCheckpoint = 0;
+    this.p2MaxCheckpoint = 0;
     this.wallScrapeCD = 0;
+    this.p2WallScrapeCD = 0;
     this.podHitCD = 0;
+    this.p1p2HitCD = 0;
 
     let pod = this.game.hovers.find((h) => h.kind === 'podracer') as Podracer | undefined;
     if (!pod) {
@@ -1188,9 +1258,30 @@ export class TatooinePodraceMode {
     for (const s of this.game.ships) s.group.visible = false;
     for (const h of this.game.hovers) h.group.visible = h === pod;
 
-    // Pick 3 distinct rival Podracers from the roster (never duplicating the player's chosen racer!)
+    if (this.splitscreen) {
+      this.splitInputs = this.game.input.createSplitscreenInputs('podracer');
+      pod.inputOverride = this.splitInputs.p1;
+      if (!this.p2Pod) {
+        this.p2Pod = new Podracer(this.game, 0, 0, 0, 'P2 Podracer');
+      }
+      this.p2Pod.setVariant(this.p2PodId);
+      this.p2Pod.inputOverride = this.splitInputs.p2;
+      this.p2Pod.group.visible = true;
+    } else {
+      this.splitInputs = null;
+      pod.inputOverride = undefined;
+      if (this.p2Pod) {
+        this.p2Pod.occupied = false;
+        this.p2Pod.group.visible = false;
+      }
+    }
+
+    // Pick distinct rival Podracers from the roster (2 AI rivals in 2P Splitscreen, 3 AI rivals in 1P Solo -> always 4 total racers!)
     const rivalOrder: PodracerId[] = ['sebulba', 'anakin', 'gasgano', 'mars_guo', 'mawhonic', 'quadinaros'];
-    const activeIds = rivalOrder.filter((id) => id !== this.playerPodId).slice(0, 3);
+    const aiCount = this.splitscreen ? 2 : 3;
+    const activeIds = rivalOrder
+      .filter((id) => id !== this.playerPodId && (!this.splitscreen || id !== this.p2PodId))
+      .slice(0, aiCount);
     this.aiRacers = [];
     for (const r of this.allAiRacers) {
       const keep = activeIds.includes(r.id as PodracerId);
@@ -1200,11 +1291,16 @@ export class TatooinePodraceMode {
     this.aiRacers.sort((a, b) => activeIds.indexOf(a.id as PodracerId) - activeIds.indexOf(b.id as PodracerId));
 
     // 2x2 Boonta Eve Starting Grid behind the Mos Espa Grand Arena Start Skybridge (s = 0):
-    const aiGrid: [number, number][] = [
-      [-11, -6.5],
-      [-14, 6.5],
-      [-23, -6.5],
-    ];
+    const aiGrid: [number, number][] = this.splitscreen
+      ? [
+          [-12, -6.5],
+          [-12, 6.5],
+        ]
+      : [
+          [-11, -6.5],
+          [-14, 6.5],
+          [-23, -6.5],
+        ];
     for (let i = 0; i < this.aiRacers.length; i++) {
       const r = this.aiRacers[i];
       const [gs, glane] = aiGrid[i] ?? [-16, 0];
@@ -1245,6 +1341,17 @@ export class TatooinePodraceMode {
 
     this.playerUnwrappedS = playerStartS;
     this.playerLastSampleIdx = this.closestSampleIndex(px, pz);
+
+    if (this.splitscreen && this.p2Pod) {
+      const p2x = sample.x - sample.nx * 6.5;
+      const p2z = sample.z - sample.nz * 6.5;
+      this.p2Pod.reset(p2x, p2z, pyaw);
+      this.p2Pod.occupied = true;
+      this.p2Pod.group.visible = true;
+      this.p2Pod.setStandaloneRider(true, this.game.p2CamMode !== 'cockpit');
+      this.p2UnwrappedS = playerStartS;
+      this.p2LastSampleIdx = this.closestSampleIndex(p2x, p2z);
+    }
 
     for (const m of this.startLampMats) m.color.setHex(0x2a1414);
   }
@@ -3496,9 +3603,22 @@ export class TatooinePodraceMode {
     if (!this.active || !this.built) return;
     const clampedDt = Math.min(dt, 0.05);
     this.wallScrapeCD = Math.max(0, this.wallScrapeCD - clampedDt);
+    this.p2WallScrapeCD = Math.max(0, this.p2WallScrapeCD - clampedDt);
     this.podHitCD = Math.max(0, this.podHitCD - clampedDt);
+    this.p1p2HitCD = Math.max(0, this.p1p2HitCD - clampedDt);
 
     this.skyGroup.position.set(this.game.camera.position.x, 0, this.game.camera.position.z);
+
+    // Step Player 2's dedicated Podracer physics & visuals when Splitscreen is active
+    const p2 = this.splitscreen ? this.p2Pod : null;
+    if (p2 && p2.group.visible) {
+      p2.pre();
+      const subSteps = 2;
+      const sh = clampedDt / subSteps;
+      for (let i = 0; i < subSteps; i++) p2.fixed(sh);
+      p2.setStandaloneRider(!p2.destroyed, this.game.p2CamMode !== 'cockpit');
+      p2.syncVisual(clampedDt);
+    }
 
     // Smoothly transition lighting & fog when plunging through the Laguna Subterranean Cave
     const pod = this.playerPod;
@@ -3537,13 +3657,17 @@ export class TatooinePodraceMode {
     }
 
     if (this.goFlashT > 0) this.goFlashT = Math.max(0, this.goFlashT - clampedDt);
-    if (!this.playerFinished) {
+    const allHumansFinished = this.splitscreen ? (this.playerFinished && this.p2Finished) : this.playerFinished;
+    if (!allHumansFinished) {
       this.elapsed += clampedDt;
     }
 
-    // 2. Player Progress, Canyon/Cave Wall Impacts & Stalagmite/Boulder/Pinch Collisions
+    // 2. Player 1 & Player 2 Progress, Canyon/Cave Wall Impacts & Stalagmite/Boulder/Pinch Collisions
     if (pod && !pod.destroyed) {
-      this.updatePlayerTrackContainment(pod, clampedDt);
+      this.updatePlayerTrackContainment(pod, clampedDt, false);
+    }
+    if (p2 && !p2.destroyed) {
+      this.updatePlayerTrackContainment(p2, clampedDt, true);
     }
 
     // 3. Rival AI Podracers + Mutual Combat Damage Collisions
@@ -3552,10 +3676,12 @@ export class TatooinePodraceMode {
     }
     this.resolvePodCollisions();
 
-    // 4. Finish Modal after crossing the Mos Espa Grand Arena Skybridge
-    if (this.playerFinished && !this.finishModalShown) {
+    // 4. Finish Modal after crossing the Grand Arena Skybridge
+    const anyHumanFinished = this.playerFinished || (this.splitscreen && this.p2Finished);
+    if (anyHumanFinished && !this.finishModalShown) {
       this.finishDelayT += clampedDt;
-      if (this.finishDelayT >= 1.25) {
+      const waitLimit = allHumansFinished ? 1.25 : 10.0;
+      if (this.finishDelayT >= waitLimit) {
         this.finishModalShown = true;
         this.onRaceFinish?.(this.getStatus());
       }
@@ -3574,39 +3700,62 @@ export class TatooinePodraceMode {
     }
   }
 
-  private updatePlayerTrackContainment(pod: Podracer, dt: number): void {
+  private updatePlayerTrackContainment(pod: Podracer, dt: number, isP2 = false): void {
     const idx = this.closestSampleIndex(pod.pos.x, pod.pos.z);
     const smp = this.samples[idx];
     const n = this.samples.length;
 
-    let dIdx = idx - this.playerLastSampleIdx;
+    const lastIdx = isP2 ? this.p2LastSampleIdx : this.playerLastSampleIdx;
+    let unwrappedS = isP2 ? this.p2UnwrappedS : this.playerUnwrappedS;
+    let maxCp = isP2 ? this.p2MaxCheckpoint : this.playerMaxCheckpoint;
+
+    let dIdx = idx - lastIdx;
     if (dIdx > n / 2) dIdx -= n;
     else if (dIdx < -n / 2) dIdx += n;
 
     if (Math.abs(dIdx) < n / 4) {
-      this.playerLastSampleIdx = idx;
       const stepLen = this.totalLen / n;
       const dx = pod.pos.x - smp.x;
       const dz = pod.pos.z - smp.z;
       const subAlong = clamp(dx * smp.tx + dz * smp.tz, -stepLen, stepLen);
-      this.playerUnwrappedS += dIdx * stepLen;
-      const lapTurn = Math.round((this.playerUnwrappedS - smp.s) / this.totalLen);
-      this.playerUnwrappedS = lapTurn * this.totalLen + smp.s + subAlong;
+      unwrappedS += dIdx * stepLen;
+      const lapTurn = Math.round((unwrappedS - smp.s) / this.totalLen);
+      unwrappedS = lapTurn * this.totalLen + smp.s + subAlong;
 
-      const cp = Math.floor(clamp(this.playerUnwrappedS / this.totalLen, 0, 0.999) * 20);
-      if (cp === this.playerMaxCheckpoint + 1) {
-        this.playerMaxCheckpoint = cp;
+      const cp = Math.floor(clamp(unwrappedS / this.totalLen, 0, 0.999) * 20);
+      if (cp === maxCp + 1) {
+        maxCp = cp;
+      }
+      if (isP2) {
+        this.p2LastSampleIdx = idx;
+        this.p2UnwrappedS = unwrappedS;
+        this.p2MaxCheckpoint = maxCp;
+      } else {
+        this.playerLastSampleIdx = idx;
+        this.playerUnwrappedS = unwrappedS;
+        this.playerMaxCheckpoint = maxCp;
       }
     }
 
-    if (!this.playerFinished && this.playerMaxCheckpoint >= 17 && this.playerUnwrappedS >= this.totalLen) {
-      this.playerFinished = true;
-      this.playerFinishTime = this.elapsed;
-      const st = this.getStatus();
-      const ord = st.place === 1 ? '1ST' : st.place === 2 ? '2ND' : st.place === 3 ? '3RD' : '4TH';
-      this.game.hud?.toast(`FINISH! ${ord} PLACE (${this.formatTime(this.playerFinishTime)})`, st.place === 1 ? '#5ef59a' : '#ffd84f');
-      this.game.hud?.flare('#ffd868', 0.65, 0.5, 0.45, 0.6);
-      this.game.input.rumble(380, 0.55, 0.85);
+    const alreadyFin = isP2 ? this.p2Finished : this.playerFinished;
+    if (!alreadyFin && maxCp >= 17 && unwrappedS >= this.totalLen) {
+      if (isP2) {
+        this.p2Finished = true;
+        this.p2FinishTime = this.elapsed;
+        const st = this.getStatus();
+        const p2Place = st.p2?.place ?? 2;
+        const ord = p2Place === 1 ? '1ST' : p2Place === 2 ? '2ND' : p2Place === 3 ? '3RD' : '4TH';
+        this.game.hud?.toast(`P2 FINISH! ${ord} PLACE (${this.formatTime(this.p2FinishTime)})`, p2Place === 1 ? '#5ef59a' : '#ffd84f');
+      } else {
+        this.playerFinished = true;
+        this.playerFinishTime = this.elapsed;
+        const st = this.getStatus();
+        const ord = st.place === 1 ? '1ST' : st.place === 2 ? '2ND' : st.place === 3 ? '3RD' : '4TH';
+        const tag = this.splitscreen ? 'P1 FINISH!' : 'FINISH!';
+        this.game.hud?.toast(`${tag} ${ord} PLACE (${this.formatTime(this.playerFinishTime)})`, st.place === 1 ? '#5ef59a' : '#ffd84f');
+        this.game.hud?.flare('#ffd868', 0.65, 0.5, 0.45, 0.6);
+      }
+      (pod.inputOverride ?? this.game.input).rumble(380, 0.55, 0.85);
     }
 
     // Track/canyon/cave wall containment - forgetting to brake into tight hairpins punishes speed & hull integrity!
@@ -3616,6 +3765,7 @@ export class TatooinePodraceMode {
     const podRoll = (pod.tilt ?? 0) * 1.35;
     const tiltNarrow = 1.75 * Math.abs(Math.cos(podRoll)) + 0.85;
     const maxLat = Math.max(4.5, smp.halfWidth + 1.0 - tiltNarrow);
+    const scrapeReady = isP2 ? this.p2WallScrapeCD <= 0 : this.wallScrapeCD <= 0;
 
     if (Math.abs(lat) > maxLat) {
       const sign = lat >= 0 ? 1 : -1;
@@ -3627,15 +3777,15 @@ export class TatooinePodraceMode {
       if (vNorm > 0) {
         pod.vel.x -= smp.nx * sign * vNorm * 1.22;
         pod.vel.z -= smp.nz * sign * vNorm * 1.22;
-        // Steep angle slam into outer corner wall bleeds more speed than a shallow brush
         const speedLoss = clamp(1 - vNorm * 0.0085, 0.72, 0.96);
         pod.vel.multiplyScalar(speedLoss);
-        if (vNorm > 10 && this.wallScrapeCD <= 0) {
-          this.wallScrapeCD = 0.18;
+        if (vNorm > 10 && scrapeReady) {
+          if (isP2) this.p2WallScrapeCD = 0.18;
+          else this.wallScrapeCD = 0.18;
           const wallDmg = clamp(vNorm * 0.34, 4, 24);
           this.game.fx.burst(pod.pos.clone().setY(pod.pos.y + 0.5), 0xffb24c, 14, 9, { life: 0.3 });
-          this.game.cam.shake(clamp(vNorm * 0.008, 0.08, 0.34));
-          this.game.input.rumble(105, 0.4, 0.62);
+          if (!isP2) this.game.cam.shake(clamp(vNorm * 0.008, 0.08, 0.34));
+          (pod.inputOverride ?? this.game.input).rumble(105, 0.4, 0.62);
           pod.applyCollisionDamage(wallDmg, smp.inCave > 0.5 ? 'Slammed cavern wall' : 'Crashed into canyon wall');
           if (pod.destroyed) return;
         }
@@ -3662,12 +3812,14 @@ export class TatooinePodraceMode {
           pod.vel.x -= nx * vn * 1.28;
           pod.vel.z -= nz * vn * 1.28;
           pod.vel.multiplyScalar(0.76);
-          if (this.wallScrapeCD <= 0) {
-            this.wallScrapeCD = 0.24;
+          const pilReady = isP2 ? this.p2WallScrapeCD <= 0 : this.wallScrapeCD <= 0;
+          if (pilReady) {
+            if (isP2) this.p2WallScrapeCD = 0.24;
+            else this.wallScrapeCD = 0.24;
             const hitDmg = clamp(10 + Math.abs(vn) * 0.36, 12, 30);
             this.game.fx.burst(pod.pos.clone().setY(pod.pos.y + 0.6), 0xff9234, 22, 11, { life: 0.36 });
-            this.game.cam.shake(0.34);
-            this.game.input.rumble(160, 0.58, 0.85);
+            if (!isP2) this.game.cam.shake(0.34);
+            (pod.inputOverride ?? this.game.input).rumble(160, 0.58, 0.85);
             pod.applyCollisionDamage(hitDmg, `Struck ${pil.label.toLowerCase()}`);
             if (pod.destroyed) return;
           }
@@ -3675,7 +3827,7 @@ export class TatooinePodraceMode {
       }
     }
 
-    // Desert sand rooster-tail behind player's turbines (suppressed on damp rock inside deepest cave)
+    // Desert sand rooster-tail behind turbines
     if (dt > 0 && smp.inCave < 0.7 && pod.speed > 26 && Math.random() < Math.min(1, dt * 30)) {
       _v1.set(
         pod.pos.x - Math.sin(pod.yaw) * 3.5 + (Math.random() - 0.5) * 2.6,
@@ -3911,8 +4063,54 @@ export class TatooinePodraceMode {
   }
 
   private resolvePodCollisions(): void {
-    const pod = this.playerPod;
-    if (pod && !pod.destroyed) {
+    const humanPods: Podracer[] = [];
+    if (this.playerPod && !this.playerPod.destroyed) humanPods.push(this.playerPod);
+    if (this.splitscreen && this.p2Pod && !this.p2Pod.destroyed) humanPods.push(this.p2Pod);
+
+    // 1. Head-to-head P1 vs P2 turbine clashing in 2P Splitscreen!
+    if (this.splitscreen && this.playerPod && !this.playerPod.destroyed && this.p2Pod && !this.p2Pod.destroyed) {
+      const a = this.playerPod;
+      const b = this.p2Pod;
+      const dx = a.pos.x - b.pos.x;
+      const dz = a.pos.z - b.pos.z;
+      const minR = 4.45;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < minR * minR && Math.abs(a.pos.y - b.pos.y) < 3.6) {
+        const d = Math.sqrt(Math.max(1e-4, dSq));
+        const nx = dx / d;
+        const nz = dz / d;
+        const pen = minR - d;
+        a.pos.x += nx * pen * 0.5;
+        a.pos.z += nz * pen * 0.5;
+        b.pos.x -= nx * pen * 0.5;
+        b.pos.z -= nz * pen * 0.5;
+        const relVx = a.vel.x - b.vel.x;
+        const relVz = a.vel.z - b.vel.z;
+        const closing = Math.max(0, -(relVx * nx + relVz * nz));
+        const imp = Math.max(7, closing * 0.65 + 5);
+        a.vel.x += nx * imp * (a.spec?.knockbackMult ?? 1);
+        a.vel.z += nz * imp * (a.spec?.knockbackMult ?? 1);
+        b.vel.x -= nx * imp * (b.spec?.knockbackMult ?? 1);
+        b.vel.z -= nz * imp * (b.spec?.knockbackMult ?? 1);
+        if (this.p1p2HitCD <= 0) {
+          this.p1p2HitCD = 0.28;
+          const baseDmg = clamp(9 + closing * 0.45, 9, 28);
+          _v1.copy(a.pos).add(b.pos).multiplyScalar(0.5);
+          _v1.y += 0.45;
+          this.game.fx.burst(_v1, 0xffaa38, 26, 12, { life: 0.34 });
+          this.game.fx.burst(_v1, 0xd858ff, 14, 9, { life: 0.26, gravity: 0 });
+          a.applyCollisionDamage(baseDmg * (b.spec?.ramDamageMult ?? 1), 'Clashed with Player 2');
+          b.applyCollisionDamage(baseDmg * (a.spec?.ramDamageMult ?? 1), 'Clashed with Player 1');
+          (a.inputOverride ?? this.game.input).rumble(150, 0.5, 0.78);
+          b.inputOverride?.rumble(150, 0.5, 0.78);
+        }
+      }
+    }
+
+    // 2. Human Podracers (P1 & P2) vs AI Rivals
+    for (let hpIdx = 0; hpIdx < humanPods.length; hpIdx++) {
+      const pod = humanPods[hpIdx];
+      if (pod.destroyed) continue;
       for (let i = 0; i < this.aiRacers.length; i++) {
         const ai = this.aiRacers[i];
         if (ai.destroyed) continue;
@@ -3990,7 +4188,7 @@ export class TatooinePodraceMode {
             }
 
             pod.applyCollisionDamage(rawPlayerDmg, `Collided with ${ai.name}`);
-            if (pod.destroyed) return;
+            if (pod.destroyed) break;
           }
         }
       }
@@ -4045,9 +4243,11 @@ export class TatooinePodraceMode {
   getStatus(): PodraceStatus {
     const pod = this.playerPod;
     const pSpec = getPodracerSpec(this.playerPodId);
+    const p2Spec = getPodracerSpec(this.p2PodId);
     const entries: {
       name: string;
       isPlayer: boolean;
+      isP2?: boolean;
       s: number;
       finished: boolean;
       finishTime: number;
@@ -4056,7 +4256,7 @@ export class TatooinePodraceMode {
       destroyed: boolean;
     }[] = [
       {
-        name: `${pSpec.shortPilot} (YOU)`,
+        name: this.splitscreen ? `${pSpec.shortPilot} (P1)` : `${pSpec.shortPilot} (YOU)`,
         isPlayer: true,
         s: this.playerUnwrappedS,
         finished: this.playerFinished,
@@ -4066,6 +4266,20 @@ export class TatooinePodraceMode {
         destroyed: !!pod?.destroyed,
       },
     ];
+
+    if (this.splitscreen && this.p2Pod) {
+      entries.push({
+        name: `${p2Spec.shortPilot} (P2)`,
+        isPlayer: false,
+        isP2: true,
+        s: this.p2UnwrappedS,
+        finished: this.p2Finished,
+        finishTime: this.p2FinishTime,
+        accent: p2Spec.accent,
+        hpPct: Math.round(clamp(this.p2Pod.integrity, 0, 100)),
+        destroyed: this.p2Pod.destroyed,
+      });
+    }
 
     for (const r of this.aiRacers) {
       entries.push({
@@ -4087,9 +4301,11 @@ export class TatooinePodraceMode {
     });
 
     let playerPlace = 1;
+    let p2Place = 2;
     const standings: PodraceRivalStanding[] = entries.map((e, idx) => {
       const place = idx + 1;
       if (e.isPlayer) playerPlace = place;
+      if (e.isP2) p2Place = place;
       return {
         name: e.name,
         isPlayer: e.isPlayer,
@@ -4108,13 +4324,37 @@ export class TatooinePodraceMode {
     const frac = clamp(this.playerUnwrappedS / this.totalLen, 0, 1);
 
     const cMeta = this.getCircuitMeta();
+    const p2Pod = this.p2Pod;
+    const p2Status: PodraceP2Status | undefined =
+      this.splitscreen && p2Pod
+        ? {
+            podId: this.p2PodId,
+            name: `${p2Spec.shortPilot} (P2)`,
+            accent: p2Spec.accent,
+            place: p2Place,
+            progressPct: this.p2Finished ? 100 : clamp((this.p2UnwrappedS / this.totalLen) * 100, 0, 100),
+            speedKmh: Math.round(p2Pod.speed * 3.6),
+            boostPct: Math.round(clamp(p2Pod.boost, 0, 100)),
+            heatPct: Math.round(clamp(p2Pod.heat * 100, 0, 100)),
+            hullPct: Math.round(clamp(p2Pod.integrity, 0, 100)),
+            onFire: p2Pod.onFire,
+            repairing: p2Pod.repairing,
+            destroyed: p2Pod.destroyed,
+            finished: this.p2Finished,
+            finishTime: this.p2FinishTime,
+          }
+        : undefined;
+
     return {
       active: this.active,
+      splitscreen: this.splitscreen,
       countdown: this.countdown,
       goFlashT: this.goFlashT,
       elapsed: this.playerFinished ? this.playerFinishTime : this.elapsed,
       place: playerPlace,
-      totalRacers: 4,
+      lap: 1,
+      totalLaps: 1,
+      totalRacers: entries.length,
       progressPct: pct,
       sectorName: this.getSectorName(frac),
       circuitId: cMeta.id,
@@ -4125,6 +4365,7 @@ export class TatooinePodraceMode {
       finishTime: this.playerFinishTime,
       standings,
       inCave: this.caveBlend > 0.45,
+      p2: p2Status,
     };
   }
 }

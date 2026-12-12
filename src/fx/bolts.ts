@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type Team = 'player' | 'enemy';
+export type Team = 'player' | 'p2' | 'enemy';
 export interface Bolt {
   mesh: THREE.Mesh;
   core: THREE.Mesh;

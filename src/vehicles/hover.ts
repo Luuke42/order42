@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Game } from '../game';
-import { PAD } from '../core/input';
+import { PAD, type InputLike } from '../core/input';
 import { clamp, damp, lerp } from '../core/math';
 import { addInkOutline, toonMat } from '../core/toon';
 import type { Avatar } from '../entities/avatar';
@@ -25,6 +25,7 @@ export interface HoverCraft {
   destroyed: boolean;
   tilt: number; // -1..1 sideways roll amount
   occupied: boolean;
+  inputOverride?: InputLike;
   readonly forward: THREE.Vector3;
   lap: {
     active: boolean;
@@ -153,6 +154,11 @@ abstract class HoverBase implements HoverCraft {
   destroyed = false;
   tilt = 0;
   occupied = false;
+  inputOverride?: InputLike;
+
+  protected get inp(): InputLike {
+    return this.inputOverride ?? this.game.input;
+  }
 
   lap = {
     active: false,
@@ -222,7 +228,7 @@ abstract class HoverBase implements HoverCraft {
 
   pre(): void {
     if (!this.occupied) return;
-    const inp = this.game.input;
+    const inp = this.inp;
     if (inp.pressed('KeyR') || inp.padPressed(PAD.X)) {
       this.resetToTrack();
     }
@@ -259,7 +265,7 @@ abstract class HoverBase implements HoverCraft {
   fixed(h: number): void {
     const sub = 2;
     const dt = h / sub;
-    const inp = this.game.input;
+    const inp = this.inp;
     this.rumbleCD = Math.max(0, this.rumbleCD - h);
 
     const kbSteer =
@@ -326,7 +332,7 @@ abstract class HoverBase implements HoverCraft {
 
   protected onBoostStart(): void {
     if (!this.occupied) return;
-    this.game.input.rumble(75, 0.32, 0.45);
+    this.inp.rumble(75, 0.32, 0.45);
     this.game.cam.shake(this.kind === 'podracer' ? 0.2 : 0.13);
   }
 
@@ -334,7 +340,7 @@ abstract class HoverBase implements HoverCraft {
     if (this.occupied) {
       this.game.hud.toast('Engines overheating!', '#ff7830');
       this.game.audio.backfire();
-      this.game.input.rumble(190, 0.55, 0.8);
+      this.inp.rumble(190, 0.55, 0.8);
       this.game.cam.shake(0.24);
     }
   }
@@ -350,7 +356,7 @@ abstract class HoverBase implements HoverCraft {
   protected step(dt: number, steerIn: number, carve: boolean): void {
     const cfg = this.cfg;
     const phys = this.game.phys;
-    const inp = this.game.input;
+    const inp = this.inp;
 
     const sy = Math.sin(this.yaw);
     const cy = Math.cos(this.yaw);
@@ -581,7 +587,7 @@ abstract class HoverBase implements HoverCraft {
     this.timing(dt);
   }
 
-  protected collideWalls(inp: Game['input']): void {
+  protected collideWalls(inp: InputLike): void {
     this.resolveWallProbe(0, 0, this.cfg.colliderRadius, inp);
     if (this.cfg.frontProbeZ > 0.1) {
       this.resolveWallProbe(0, this.cfg.frontProbeZ, this.cfg.frontProbeRadius, inp);
@@ -592,7 +598,7 @@ abstract class HoverBase implements HoverCraft {
     xOffset: number,
     zOffset: number,
     radius: number,
-    inp: Game['input'],
+    inp: InputLike,
   ): void {
     const fx = Math.sin(this.yaw);
     const fz = Math.cos(this.yaw);
@@ -1662,8 +1668,20 @@ export class Podracer extends HoverBase {
   private readonly paintPrimaryM: THREE.MeshStandardMaterial;
   private readonly paintSecondaryM: THREE.MeshStandardMaterial;
 
-  // Cockpit rider IK anchors
+  // Cockpit rider IK anchors & VR First-Person interior telemetry/limb rig
   private readonly seatAnchor = new THREE.Object3D();
+  private readonly cockpitEyeAnchor = new THREE.Object3D();
+  private readonly fpPilotGroup = new THREE.Group();
+  private readonly fpHelmetGroup = new THREE.Group();
+  private readonly fpHandL = new THREE.Group();
+  private readonly fpHandR = new THREE.Group();
+  private firstPersonMode = false;
+  private dashCanvas: HTMLCanvasElement | null = null;
+  private dashCtx: CanvasRenderingContext2D | null = null;
+  private dashTex: THREE.CanvasTexture | null = null;
+  private dashAcc = 0;
+  private dialNeedleL: THREE.Mesh | null = null;
+  private dialNeedleR: THREE.Mesh | null = null;
   private readonly leverPivotL = new THREE.Group();
   private readonly leverPivotR = new THREE.Group();
   readonly leverL = new THREE.Object3D();
@@ -2203,66 +2221,166 @@ export class Podracer extends HoverBase {
     };
     this.cables = [makeCable(), makeCable()];
 
-    // ---- Realistic Mechanical Multi-Pod Racing Cockpit (centered around z = -2.2, low ground-skimming stance) ----
+    // ---- Realistic Mechanical Multi-Pod Racing Cockpit (centered around z = -2.2, true hollow VR tub!) ----
     this.podGroup.position.set(0, -0.1, -2.2);
 
-    // Sculpted rounded monocoque center fuselage + tapered aerodynamic prow + twin flanking repulsor pods
-    const podHull = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.46, 0.52, 2.35, 18).rotateX(Math.PI / 2),
+    // Split outer fuselage fore & aft of the open cockpit tub (z = -0.64 .. +0.46) so VR & 1st-person look into a deep sculpted footwell!
+    const podFwdHull = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.44, 0.49, 0.58, 18).rotateX(Math.PI / 2),
       paintBlueM,
     );
-    podHull.scale.set(1.08, 0.68, 1.0);
-    podHull.position.set(0, -0.04, -0.1);
+    podFwdHull.scale.set(1.06, 0.68, 1.0);
+    podFwdHull.position.set(0, -0.04, 0.72);
+
+    const podAftHull = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.50, 0.46, 0.68, 18).rotateX(Math.PI / 2),
+      paintBlueM,
+    );
+    podAftHull.scale.set(1.08, 0.68, 1.0);
+    podAftHull.position.set(0, -0.02, -0.94);
+
+    // Sculpted painted outer cockpit tub side walls + recessed ribbed metal cockpit floor pan
+    const tubFloor = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.08, 1.18), darkMechM);
+    tubFloor.position.set(0, -0.20, -0.08);
+    for (let r = 0; r < 5; r++) {
+      const floorRib = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.018, 0.035), brushedSteelM);
+      floorRib.position.set(0, -0.155, -0.44 + r * 0.19);
+      this.podGroup.add(floorRib);
+    }
+
+    const tubFwdBulkhead = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.36, 0.10), darkMechM);
+    tubFwdBulkhead.position.set(0, -0.01, 0.46);
+    tubFwdBulkhead.rotation.x = -0.22;
+
+    const tubAftBulkhead = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.42, 0.12), darkMechM);
+    tubAftBulkhead.position.set(0, 0.02, -0.62);
+
+    for (const side of [1, -1]) {
+      const tubOuterWall = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.42, 1.16), paintBlueM);
+      tubOuterWall.position.set(side * 0.43, 0.01, -0.08);
+      tubOuterWall.rotation.z = side * -0.10;
+      const tubInnerPad = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.32, 1.04), leatherSeatM);
+      tubInnerPad.position.set(side * 0.36, 0.01, -0.08);
+      // Side mechanical throttle quadrant slot box + brass hydraulic lines
+      const quadBox = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.12, 0.38), darkMechM);
+      quadBox.position.set(side * 0.23, -0.10, 0.14);
+      const quadSlotTrim = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.016, 0.30), brushedSteelM);
+      quadSlotTrim.position.set(side * 0.23, -0.038, 0.14);
+      const hydroPipe = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.014, 0.014, 0.88, 8).rotateX(Math.PI / 2),
+        copperPipeM,
+      );
+      hydroPipe.position.set(side * 0.33, 0.09, -0.02);
+      // Footwell rudder / airbrake pedal assembly
+      const pedalArm = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.12, 0.028), brushedSteelM);
+      pedalArm.position.set(side * 0.16, -0.11, 0.38);
+      pedalArm.rotation.x = -0.35;
+      const pedalPad = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, 0.024), brushedSteelM);
+      pedalPad.position.set(side * 0.16, -0.09, 0.35);
+      pedalPad.rotation.x = -0.45;
+      this.podGroup.add(tubOuterWall, tubInnerPad, quadBox, quadSlotTrim, hydroPipe, pedalArm, pedalPad);
+    }
 
     const podProw = new THREE.Mesh(
       new THREE.CylinderGeometry(0.18, 0.44, 1.15, 16).rotateX(Math.PI / 2),
       paintAmberM,
     );
     podProw.scale.set(1.05, 0.66, 1.0);
-    podProw.position.set(0, -0.04, 1.24);
+    podProw.position.set(0, -0.04, 1.28);
 
     const prowNoseCap = new THREE.Mesh(
       new THREE.SphereGeometry(0.18, 14, 10),
       brushedSteelM,
     );
     prowNoseCap.scale.set(1.0, 0.68, 1.35);
-    prowNoseCap.position.set(0, -0.04, 1.8);
+    prowNoseCap.position.set(0, -0.04, 1.84);
 
-    const prowStripe = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.03, 1.65), decalCreamM);
-    prowStripe.position.set(0, 0.17, 0.72);
+    const prowStripe = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.03, 1.42), decalCreamM);
+    prowStripe.position.set(0, 0.16, 0.98);
     prowStripe.rotation.x = 0.07;
 
-    const podBelly = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.12, 2.35), darkMechM);
+    const podBelly = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.10, 2.35), darkMechM);
     podBelly.position.set(0, -0.27, -0.08);
 
-    // Open cockpit tub, leather racing bucket seat, curved polycarbonate windscreen & telemetry dash
-    const cockpitWell = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.24, 1.18), darkMechM);
-    cockpitWell.position.set(0, 0.11, -0.12);
-
     const windScreen = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.36, 0.40, 0.34, 14, 1, true, -Math.PI * 0.42, Math.PI * 0.84),
+      new THREE.CylinderGeometry(0.37, 0.41, 0.34, 18, 1, true, -Math.PI * 0.42, Math.PI * 0.84),
       glassM,
     );
-    windScreen.position.set(0, 0.30, 0.42);
+    windScreen.position.set(0, 0.33, 0.44);
     windScreen.rotation.x = -0.38;
 
-    const consoleBox = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.22, 0.34), darkMechM);
-    consoleBox.position.set(0, 0.22, 0.36);
-    consoleBox.rotation.x = -0.24;
+    const windScreenRim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.37, 0.016, 8, 20, Math.PI * 0.86),
+      brushedSteelM,
+    );
+    windScreenRim.position.set(0, 0.45, 0.38);
+    windScreenRim.rotation.set(Math.PI * 0.5 - 0.38, 0, Math.PI * 0.07);
 
-    const holoGauge = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, 0.035), this.heatGaugeMat);
-    holoGauge.position.set(0, 0.31, 0.22);
-    holoGauge.rotation.x = -0.45;
+    const consoleBox = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.22, 0.32), darkMechM);
+    consoleBox.position.set(0, 0.20, 0.39);
+    consoleBox.rotation.x = 0.36;
 
-    const seatCushion = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.46), leatherSeatM);
-    seatCushion.position.set(0, 0.02, -0.28);
+    const consoleHood = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.035, 0.24), brushedSteelM);
+    consoleHood.position.set(0, 0.33, 0.34);
+    consoleHood.rotation.x = 0.12;
 
-    const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.56, 0.13), leatherSeatM);
-    seatBack.position.set(0, 0.3, -0.52);
+    // Live 256x128 CanvasTexture Diegetic VR Podracer Telemetry Display (KM/H, Boost, Heat, Hull)
+    if (typeof document !== 'undefined') {
+      const cv = document.createElement('canvas');
+      cv.width = 256;
+      cv.height = 128;
+      this.dashCanvas = cv;
+      this.dashCtx = cv.getContext('2d');
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      this.dashTex = tex;
+    }
+    const holoScreenMat = this.dashTex
+      ? new THREE.MeshBasicMaterial({ map: this.dashTex })
+      : this.heatGaugeMat;
+    const holoGauge = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.135), holoScreenMat);
+    holoGauge.position.set(0, 0.255, 0.232);
+    holoGauge.rotation.set(0.46, Math.PI, 0);
+
+    const gaugeBezel = new THREE.Mesh(new THREE.BoxGeometry(0.37, 0.155, 0.03), brushedSteelM);
+    gaugeBezel.position.set(0, 0.248, 0.248);
+    gaugeBezel.rotation.x = 0.46;
+
+    // Flanking backlit analog turbine RPM dials + warning lamps on console face
+    const dialFaceMat = new THREE.MeshBasicMaterial({ color: 0x0b1622 });
+    const needleMat = new THREE.MeshBasicMaterial({ color: 0xff9d3b });
+    for (const side of [1, -1]) {
+      const dialGroup = new THREE.Group();
+      dialGroup.position.set(side * 0.245, 0.252, 0.236);
+      dialGroup.rotation.set(0.46, Math.PI, 0);
+      const bezel = new THREE.Mesh(new THREE.RingGeometry(0.044, 0.054, 18), brushedSteelM);
+      const face = new THREE.Mesh(new THREE.CircleGeometry(0.045, 18), dialFaceMat);
+      face.position.z = -0.002;
+      const arc = new THREE.Mesh(
+        new THREE.RingGeometry(0.033, 0.040, 16, 1, Math.PI * 0.2, Math.PI * 1.4),
+        this.heatGaugeMat,
+      );
+      arc.position.z = 0.001;
+      const needle = new THREE.Mesh(
+        new THREE.BoxGeometry(0.006, 0.034, 0.004).translate(0, 0.014, 0),
+        needleMat,
+      );
+      needle.position.z = 0.003;
+      dialGroup.add(bezel, face, arc, needle);
+      this.podGroup.add(dialGroup);
+      if (side > 0) this.dialNeedleL = needle;
+      else this.dialNeedleR = needle;
+    }
+
+    const seatCushion = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.09, 0.44), leatherSeatM);
+    seatCushion.position.set(0, -0.10, -0.28);
+
+    const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.62, 0.12), leatherSeatM);
+    seatBack.position.set(0, 0.22, -0.52);
     seatBack.rotation.x = -0.18;
 
     const headrest = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.12), leatherSeatM);
-    headrest.position.set(0, 0.61, -0.58);
+    headrest.position.set(0, 0.58, -0.58);
     headrest.rotation.x = -0.18;
 
     // Tubular steel roll-hoop behind pilot headrest + rear repulsor exhaust cone
@@ -2277,24 +2395,30 @@ export class Podracer extends HoverBase {
       paintBlueM,
     );
     tailCone.scale.set(1.04, 0.72, 1.0);
-    tailCone.position.set(0, 0.02, -1.46);
+    tailCone.position.set(0, 0.02, -1.52);
 
     const tailVent = new THREE.Mesh(
       new THREE.CylinderGeometry(0.15, 0.19, 0.22, 14).rotateX(Math.PI / 2),
       scorchedNozzleM,
     );
-    tailVent.position.set(0, 0.02, -1.94);
+    tailVent.position.set(0, 0.02, -2.0);
 
     this.podGroup.add(
-      podHull,
+      podFwdHull,
+      podAftHull,
+      tubFloor,
+      tubFwdBulkhead,
+      tubAftBulkhead,
       podProw,
       prowNoseCap,
       prowStripe,
       podBelly,
-      cockpitWell,
       windScreen,
+      windScreenRim,
       consoleBox,
+      consoleHood,
       holoGauge,
+      gaugeBezel,
       seatCushion,
       seatBack,
       headrest,
@@ -2377,31 +2501,85 @@ export class Podracer extends HoverBase {
     this.podHitchR.position.set(-0.58, 0.02, 1.26);
     this.podGroup.add(this.podHitchL, this.podHitchR);
 
-    // ---- Dual Cockpit Throttle Levers (leverL at +X, leverR at -X) ----
-    const buildThrottleLever = (side: 1 | -1, pivot: THREE.Group, gripAnchor: THREE.Object3D) => {
-      pivot.position.set(side * 0.23, 0.14, 0.16);
-      const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.24, 0.032), brushedSteelM);
-      stalk.position.set(0, 0.11, 0);
+    // ---- Dual Cockpit Throttle Levers (leverL at +X, leverR at -X) + VR Gloved Hands ----
+    const fpSuitM = new THREE.MeshStandardMaterial({ color: 0x9b7a52, roughness: 0.78, metalness: 0.06 });
+    const fpLeatherM = new THREE.MeshStandardMaterial({ color: 0x3a2618, roughness: 0.68, metalness: 0.10 });
+    const buildThrottleLever = (side: 1 | -1, pivot: THREE.Group, gripAnchor: THREE.Object3D, fpHand: THREE.Group) => {
+      pivot.position.set(side * 0.23, -0.02, 0.14);
+      const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.34, 0.032), brushedSteelM);
+      stalk.position.set(0, 0.17, 0);
       const tGrip = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.024, 0.024, 0.12, 10).rotateZ(Math.PI / 2),
+        new THREE.CylinderGeometry(0.024, 0.024, 0.13, 10).rotateZ(Math.PI / 2),
         darkMechM,
       );
-      tGrip.position.set(0, 0.23, 0);
-      gripAnchor.position.set(0, 0.23, 0);
-      pivot.add(stalk, tGrip, gripAnchor);
+      tGrip.position.set(0, 0.34, 0);
+      const thumbBtn = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.012, 8), this.turbineHeatMat);
+      thumbBtn.position.set(-side * 0.045, 0.358, -0.008);
+      gripAnchor.position.set(0, 0.34, 0);
+
+      // Headless VR pilot gloved hand & forearm gripping the moving throttle lever!
+      fpHand.visible = false;
+      const glove = new THREE.Mesh(new THREE.SphereGeometry(0.044, 10, 8), fpLeatherM);
+      glove.scale.set(1.12, 0.84, 1.15);
+      glove.position.set(0, 0.345, -0.01);
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.046, 0.075, 10).rotateX(Math.PI * 0.38), fpLeatherM);
+      cuff.position.set(side * 0.01, 0.31, -0.065);
+      const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.040, 0.048, 0.26, 10).rotateX(Math.PI * 0.40), fpSuitM);
+      forearm.position.set(side * 0.025, 0.23, -0.19);
+      forearm.rotation.z = side * 0.08;
+      fpHand.add(glove, cuff, forearm);
+
+      pivot.add(stalk, tGrip, thumbBtn, gripAnchor, fpHand);
       this.podGroup.add(pivot);
     };
-    buildThrottleLever(1, this.leverPivotL, this.leverL);
-    buildThrottleLever(-1, this.leverPivotR, this.leverR);
+    buildThrottleLever(1, this.leverPivotL, this.leverL, this.fpHandL);
+    buildThrottleLever(-1, this.leverPivotR, this.leverR, this.fpHandR);
 
-    // Cockpit seat, pedal & elbow pole anchors (in podGroup local space)
-    this.seatAnchor.position.set(0, 0.08, -0.28);
-    this.pedalL.position.set(0.16, -0.15, 0.36);
-    this.pedalR.position.set(-0.16, -0.15, 0.36);
-    this.elbowPoleL.position.set(0.52, 0.18, -0.12);
-    this.elbowPoleR.position.set(-0.52, 0.18, -0.12);
+    // Headless First-Person / VR Pilot Lower Torso, Thighs, Shins & Racing Boots inside cockpit tub
+    this.fpPilotGroup.visible = false;
+    const fpPelvis = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.22), fpSuitM);
+    fpPelvis.position.set(0, -0.03, -0.26);
+    const fpChest = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.16), fpLeatherM);
+    fpChest.position.set(0, 0.14, -0.35);
+    fpChest.rotation.x = 0.14;
+    this.fpHelmetGroup.visible = false;
+    const helmShell = new THREE.Mesh(new THREE.SphereGeometry(0.115, 14, 10), fpLeatherM);
+    helmShell.position.set(0, 0.44, -0.34);
+    const helmGoggles = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.055, 0.06), darkMechM);
+    helmGoggles.position.set(0, 0.44, -0.24);
+    this.fpHelmetGroup.add(helmShell, helmGoggles);
+    this.fpPilotGroup.add(fpPelvis, fpChest, this.fpHelmetGroup);
+    for (const side of [1, -1]) {
+      const thigh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.064, 0.074, 0.34, 10).rotateX(Math.PI * 0.47),
+        fpSuitM,
+      );
+      thigh.position.set(side * 0.115, -0.03, -0.06);
+      thigh.rotation.y = side * -0.08;
+      const knee = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), fpLeatherM);
+      knee.position.set(side * 0.135, -0.02, 0.11);
+      const shin = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.050, 0.058, 0.26, 10).rotateX(Math.PI * 0.34),
+        fpSuitM,
+      );
+      shin.position.set(side * 0.15, -0.065, 0.23);
+      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.072, 0.15), fpLeatherM);
+      boot.position.set(side * 0.16, -0.095, 0.33);
+      boot.rotation.x = -0.38;
+      this.fpPilotGroup.add(thigh, knee, shin, boot);
+    }
+    this.podGroup.add(this.fpPilotGroup);
+
+    // Cockpit seat, eye, pedal & elbow pole anchors (in podGroup local space)
+    this.seatAnchor.position.set(0, -0.02, -0.28);
+    this.cockpitEyeAnchor.position.set(0, 0.56, -0.34);
+    this.pedalL.position.set(0.16, -0.11, 0.35);
+    this.pedalR.position.set(-0.16, -0.11, 0.35);
+    this.elbowPoleL.position.set(0.52, 0.16, -0.12);
+    this.elbowPoleR.position.set(-0.52, 0.16, -0.12);
     this.podGroup.add(
       this.seatAnchor,
+      this.cockpitEyeAnchor,
       this.pedalL,
       this.pedalR,
       this.elbowPoleL,
@@ -2478,7 +2656,7 @@ export class Podracer extends HoverBase {
         { life: 0.42, gravity: 0, drag: 2.5 },
       );
       if (this.occupied) {
-        this.game.input.rumble(110, 0.28, 0.38);
+        this.inp.rumble(110, 0.28, 0.38);
       }
     }
   }
@@ -2486,7 +2664,7 @@ export class Podracer extends HoverBase {
   override pre(): void {
     super.pre();
     if (!this.occupied || this.destroyed) return;
-    const inp = this.game.input;
+    const inp = this.inp;
     if (inp.locked && inp.mouseDX !== 0) {
       if (inp.mouseDown(2)) {
         // Holding RMB + moving mouse X tilts the entire Podracer sideways (+mouseDX = right = +tilt)
@@ -2499,7 +2677,7 @@ export class Podracer extends HoverBase {
   }
 
   override fixed(h: number): void {
-    const inp = this.game.input;
+    const inp = this.inp;
     this.rumbleCD = Math.max(0, this.rumbleCD - h);
 
     if (this.destroyed) {
@@ -2680,7 +2858,7 @@ export class Podracer extends HoverBase {
     return base * (1 + Math.abs(this.tilt) * (carve ? 0.08 : 0.18));
   }
 
-  protected override collideWalls(inp: Game['input']): void {
+  protected override collideWalls(inp: InputLike): void {
     // Sideways roll stacks the twin engines vertically, narrowing the horizontal collision footprint!
     const absTilt = Math.abs(this.tilt);
     const cosRoll = Math.abs(Math.cos(this.roll));
@@ -2699,7 +2877,7 @@ export class Podracer extends HoverBase {
     xOffset: number,
     zOffset: number,
     radius: number,
-    inp: Game['input'],
+    inp: InputLike,
   ): void {
     const vx0 = this.vel.x;
     const vz0 = this.vel.z;
@@ -2721,9 +2899,9 @@ export class Podracer extends HoverBase {
     }
     this.game.audio.backfire();
     if (this.occupied) {
-      const btn = this.game.input.usingGamepad ? 'B' : 'C';
+      const btn = this.inp.usingGamepad ? 'B' : 'C';
       this.game.hud.toast(`ENGINES ON FIRE! Release boost or hold ${btn} to repair!`, '#ff7428');
-      this.game.input.rumble(180, 0.6, 0.82);
+      this.inp.rumble(180, 0.6, 0.82);
       this.game.cam.shake(0.26);
     }
   }
@@ -2760,7 +2938,7 @@ export class Podracer extends HoverBase {
     this.game.fx.explosion(this.pos, 2.3);
     this.game.audio.explosion();
     this.game.cam.shake(0.85);
-    this.game.input.rumble(450, 0.9, 1.0);
+    if (this.occupied) this.inp.rumble(450, 0.9, 1.0);
     this.game.hud.toast(`PODRACER WRECKED! ${reason} - respawning...`, '#ff4848');
   }
 
@@ -2842,6 +3020,20 @@ export class Podracer extends HoverBase {
     this.heatGaugeMat.color.setHex(gaugeHex);
     this.heatGaugeMat.emissive.setHex(gaugeHex);
     this.heatGaugeMat.emissiveIntensity = this.repairing ? 2.2 : this.onFire ? 3.0 : 1.2 + heatT * 1.6;
+
+    // Animate analog turbine RPM needles & live 3D VR cockpit telemetry screen
+    const rpmNorm = clamp(0.18 + this.throttle * 0.56 + this.boostVis * 0.34, 0, 1.08);
+    if (this.dialNeedleL && this.dialNeedleR) {
+      const angL = lerp(2.15, -2.15, clamp(rpmNorm + this.steer * 0.12, 0, 1.08));
+      const angR = lerp(2.15, -2.15, clamp(rpmNorm - this.steer * 0.12, 0, 1.08));
+      this.dialNeedleL.rotation.z = angL;
+      this.dialNeedleR.rotation.z = angR;
+    }
+    this.dashAcc += dt;
+    if (this.dashCtx && this.dashTex && (dt === 0 || this.dashAcc >= 0.065)) {
+      this.dashAcc = 0;
+      this.drawCockpitTelemetry(t);
+    }
 
     // Realistic fiery white-amber jet exhaust cones (intensifying to scorching blue-white plasma on full boost)
     if (this.onFire) {
@@ -3102,12 +3294,106 @@ export class Podracer extends HoverBase {
     (line.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
   }
 
+  private drawCockpitTelemetry(t: number): void {
+    const ctx = this.dashCtx;
+    const tex = this.dashTex;
+    if (!ctx || !tex) return;
+    const W = 256;
+    const H = 128;
+    ctx.fillStyle = '#071019';
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = this.onFire ? '#ff4220' : '#2aa6d6';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(3, 3, W - 6, H - 6);
+
+    const kmh = Math.round(this.speed * 3.6);
+    ctx.fillStyle = this.boosting ? '#7ef8ff' : '#ecf8ff';
+    ctx.font = 'bold 34px Consolas, monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${kmh}`, 14, 42);
+    ctx.fillStyle = '#7bb8d4';
+    ctx.font = 'bold 12px Consolas, monospace';
+    ctx.fillText('KM/H', 94, 40);
+
+    // Status pill top-right
+    const statusText = this.onFire
+      ? (Math.sin(t * 18) > 0 ? 'ENGINE FIRE' : 'HOLD REPAIR')
+      : this.repairing
+        ? 'REPAIRING'
+        : this.boosting
+          ? 'BOOSTING'
+          : 'TURBINE OK';
+    ctx.fillStyle = this.onFire ? '#ff3b1c' : this.repairing ? '#4cf2ff' : this.boosting ? '#62f4ff' : '#4ad688';
+    ctx.font = 'bold 13px Consolas, monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(statusText, W - 14, 28);
+
+    const drawBar = (y: number, label: string, frac: number, col: string) => {
+      ctx.fillStyle = '#89b4cc';
+      ctx.font = 'bold 11px Consolas, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(label, 14, y + 11);
+      ctx.fillStyle = '#122232';
+      ctx.fillRect(66, y, 174, 13);
+      ctx.fillStyle = col;
+      ctx.fillRect(66, y, Math.round(174 * clamp(frac, 0, 1)), 13);
+    };
+
+    drawBar(56, 'BOOST', this.boost / 100, '#3ce8ff');
+    drawBar(77, 'HEAT', this.heat, this.onFire ? '#ff2a14' : this.heat > 0.65 ? '#ff8420' : '#ffb838');
+    drawBar(98, 'HULL', this.integrity / 100, this.integrity < 35 ? '#ff4438' : '#4ee28a');
+    tex.needsUpdate = true;
+  }
+
+  /** Toggle headless first-person / VR cockpit limb rig vs full 3rd-person pilot avatar. */
+  setFirstPersonMode(fp: boolean): void {
+    this.firstPersonMode = fp;
+    this.fpPilotGroup.visible = fp && !this.destroyed;
+    this.fpHelmetGroup.visible = false;
+    this.fpHandL.visible = fp && !this.destroyed;
+    this.fpHandR.visible = fp && !this.destroyed;
+  }
+
+  /** Show built-in seated pilot body/hands (+ helmet in 3rd-person) for Splitscreen Player 2 Podracer. */
+  setStandaloneRider(showBody: boolean, showHelmet: boolean): void {
+    this.firstPersonMode = showBody && !showHelmet;
+    const vis = showBody && !this.destroyed;
+    this.fpPilotGroup.visible = vis;
+    this.fpHelmetGroup.visible = vis && showHelmet;
+    this.fpHandL.visible = vis;
+    this.fpHandR.visible = vis;
+  }
+
+  /** Compute exact 1:1 world-space pilot eye pose inside the sculpted Podracer cockpit tub. */
+  private static readonly _tmpWorldQuat = new THREE.Quaternion();
+
+  getCockpitCameraPose(
+    outPos: THREE.Vector3,
+    outForward: THREE.Vector3,
+    outUp: THREE.Vector3,
+    outQuat?: THREE.Quaternion,
+  ): void {
+    this.syncChassisPose(this.game.time + this.phaseSeed);
+    this.group.updateMatrixWorld(true);
+    this.cockpitEyeAnchor.getWorldPosition(outPos);
+    const q = outQuat ?? Podracer._tmpWorldQuat;
+    this.podGroup.getWorldQuaternion(q);
+    outForward.set(0, 0, 1).applyQuaternion(q).normalize();
+    outUp.set(0, 1, 0).applyQuaternion(q).normalize();
+  }
+
   poseRider(avatar: Avatar, dt: number): void {
-    if (this.destroyed) {
+    if (this.destroyed || this.firstPersonMode) {
       avatar.setVisible(false);
       avatar.saber.on = false;
+      this.fpPilotGroup.visible = this.firstPersonMode && !this.destroyed;
+      this.fpHandL.visible = this.firstPersonMode && !this.destroyed;
+      this.fpHandR.visible = this.firstPersonMode && !this.destroyed;
       return;
     }
+    this.fpPilotGroup.visible = false;
+    this.fpHandL.visible = false;
+    this.fpHandR.visible = false;
 
     this.syncChassisPose(this.game.time + this.phaseSeed);
     this.group.updateMatrixWorld(true);

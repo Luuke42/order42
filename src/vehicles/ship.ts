@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { Game } from '../game';
-import { PAD } from '../core/input';
+import type { CameraRig } from '../core/camera';
+import { PAD, type InputLike } from '../core/input';
+import type { Team } from '../fx/bolts';
 import { clamp, damp, lerp, smoothstep } from '../core/math';
 import { WATER_LEVEL } from '../world/terrain';
 import {
@@ -17,6 +19,7 @@ import {
   CANON_SHIP_GLB_SCALE,
   CANON_SHIP_HIT_RADIUS,
   loadFotgCockpit,
+  updateCockpitVrControls,
 } from '../entities/fotgModels';
 import {
   getShipAbilityLoadout,
@@ -434,7 +437,7 @@ export class Ship {
   private damagedEngineIdx = -1;
   private damageFireSprite: THREE.Sprite;
   private damageFireMat: THREE.SpriteMaterial;
-  private cockpitRoot: THREE.Group | null = null;
+  public cockpitRoot: THREE.Group | null = null;
   private cockpitRequested = false;
   private cockpitSwayX = 0;
   private cockpitSwayY = 0;
@@ -496,8 +499,15 @@ export class Ship {
   }
   boosting = false;
   zooming = false;
+  inputOverride?: InputLike;
+  boltTeam: Team = 'player';
+  isSecondaryPlayer = false;
   private lastHit = -99;
   private home = { x: 0, z: 0, yaw: 0 };
+
+  protected get inp(): InputLike {
+    return this.inputOverride ?? this.game.input;
+  }
 
   constructor(private game: Game, x: number, z: number, yaw: number, variant: ShipVariant = 'starfighter') {
     this.variant = variant;
@@ -780,7 +790,7 @@ export class Ship {
 
   // ---------------------------------------------------------------- input (per frame)
   pre(dt: number) {
-    const inp = this.game.input;
+    const inp = this.inp;
     // Switched sticks (Battlefront/Squadrons layout): Right Stick steers Pitch & Yaw; Left Stick controls Throttle & Roll!
     const touchAim = inp.virtualStick.rightActive && !inp.pad.connected;
     const padSteering =
@@ -841,10 +851,11 @@ export class Ship {
 
     // Cycle Starship Camera: Standard -> Close -> Cockpit (C on keyboard, R3 or D-pad Right on gamepad)
     if (inp.pressed('KeyC') || inp.padPressed(PAD.R3) || inp.padPressed(PAD.RIGHT)) {
-      const next = this.game.cycleShipCamMode();
+      const next = this.isSecondaryPlayer ? this.game.cycleP2CamMode() : this.game.cycleShipCamMode();
       inp.rumble(65, 0.18, 0.14);
+      const tag = this.isSecondaryPlayer ? 'P2 ' : '';
       const label = next === 'cockpit' ? 'Cockpit view' : next === 'close' ? 'Close chase view' : 'Standard chase view';
-      this.game.hud.toast(`${label} (C / R3)`, '#88dcff');
+      this.game.hud.toast(`${tag}${label}`, '#88dcff');
     }
   }
 
@@ -887,11 +898,11 @@ export class Ship {
     if (this.shields > 0) { this.shields -= n; if (this.shields < 0) { this.hull += this.shields; this.shields = 0; } }
     else this.hull -= n;
     if (this.occupied) {
-      this.game.hud.hurt();
+      if (!this.isSecondaryPlayer) this.game.hud.hurt();
       if (hadShields) (this.game.audio as unknown as { shieldHit?: () => void }).shieldHit?.();
       if (this.hull > 0) {
-        if (hadShields) this.game.input.rumble(145, 0.48, 0.52);
-        else this.game.input.rumble(190, 0.62, 0.8);
+        if (hadShields) this.inp.rumble(145, 0.48, 0.52);
+        else this.inp.rumble(190, 0.62, 0.8);
       }
     }
     if (this.hull <= 0) this.destroy();
@@ -909,8 +920,8 @@ export class Ship {
     this.damageFireSprite.visible = false;
     if (this.cockpitRoot) this.cockpitRoot.visible = false;
     this.model.visible = true;
-    if (this.engineSoundOn) { this.game.audio.shipEngine(false, 0, false); this.engineSoundOn = false; }
-    if (this.occupied) this.game.input.rumble(420, 0.88, 1.0);
+    if (this.engineSoundOn && !this.isSecondaryPlayer) { this.game.audio.shipEngine(false, 0, false); this.engineSoundOn = false; }
+    if (this.occupied) this.inp.rumble(420, 0.88, 1.0);
     this.group.visible = false;
     if (wasAirborne && this.game.crashes) {
       const inSpace = this.pos.y > 680 || (!!this.game.assault?.active && this.game.assault.mapId === 'coruscant');
@@ -929,7 +940,7 @@ export class Ship {
     }
     this.game.research.log('ship_destroyed', {});
     if (this.game.assault?.active) {
-      this.game.assault.onPlayerDestroyed();
+      this.game.assault.onPlayerDestroyed(this.isSecondaryPlayer);
     } else if (this.game.nonnah?.active || this.game.sullust?.active || this.game.jediStarfighter?.active) {
       if (this.occupied) this.game.hud.toast(`${this.spec.name} downed - Squadron reinforcement inbound`, '#ffd84f');
     } else if (this.occupied) {
@@ -939,7 +950,7 @@ export class Ship {
 
   // ---------------------------------------------------------------- physics
   fixed(h: number) {
-    const game = this.game, inp = game.input;
+    const game = this.game, inp = this.inp;
     this.stateT += h;
     this.fireCD -= h;
     this.missileCD = Math.max(0, this.slot2CD);
@@ -1140,7 +1151,7 @@ export class Ship {
     this.roll = bank;
 
     // Touch Auto-Aim: gentle roll-preserving nose magnetism toward enemy lead point when firing or aiming on touch
-    const fireHeld = inp.mouseDown(0) || inp.pad.rt > 0.35 || inp.padDown(PAD.RT) || inp.padDown(PAD.X);
+    const fireHeld = inp.mouseDown(0) || inp.down('Space') || inp.pad.rt > 0.35 || inp.padDown(PAD.RT) || inp.padDown(PAD.X);
     const beamChanneling = this.isAbilityActive('composite_beam');
     if (this.isTouchAimActive() && !this.boosting && !beamChanneling && (fireHeld || inp.virtualStick.rightActive)) {
       const assistBoltSpd = (this.isAbilityActive('weapon_overcharge') ? 640 : 560) + this.speed;
@@ -1222,12 +1233,13 @@ export class Ship {
   }
 
   private isTouchAimActive(): boolean {
-    const inp = this.game.input;
+    if (this.isSecondaryPlayer) return false;
+    const inp = this.inp;
     return !!(this.game.hud?.touchControls?.shouldShow() || (inp.isTouch && !inp.pad.connected));
   }
 
   private currentLeadPoint(boltSpd: number): { point: THREE.Vector3; angle: number } | null {
-    if (this.game.assault?.active) return this.game.assault.leadPoint(this.pos, this.forward, boltSpd);
+    if (this.game.assault?.active) return this.game.assault.leadPoint(this.pos, this.forward, boltSpd, this.isSecondaryPlayer);
     if (this.game.nonnah?.active) return this.game.nonnah.leadPoint(this.pos, this.forward, boltSpd);
     if (this.game.sullust?.active) return this.game.sullust.leadPoint(this.pos, this.forward, boltSpd);
     if (this.game.jediStarfighter?.active) return this.game.jediStarfighter.leadPoint(this.pos, this.forward, boltSpd);
@@ -1286,7 +1298,7 @@ export class Ship {
         muzzle = this.muzzleOffsets[barrelIdx % this.muzzleOffsets.length].clone().applyQuaternion(this.q).add(this.pos);
       }
       const dir = aim.clone().sub(muzzle).normalize();
-      this.game.bolts.fire(muzzle, dir.multiplyScalar(boltSpd), 'player', {
+      this.game.bolts.fire(muzzle, dir.multiplyScalar(boltSpd), this.boltTeam, {
         color: this.spec.laserColor,
         damage: this.spec.laserDmg * dmgScale * (cloakedAmbush ? 1.60 : 1.0),
         life: 1.6,
@@ -1307,7 +1319,7 @@ export class Ship {
       fireBarrel(this.wing, 1.0);
     }
 
-    if (this.occupied) this.game.input.rumble(overcharged ? 55 : 40, overcharged ? 0.20 : 0.13, overcharged ? 0.09 : 0.05);
+    if (this.occupied) this.inp.rumble(overcharged ? 55 : 40, overcharged ? 0.20 : 0.13, overcharged ? 0.09 : 0.05);
 
     if (!overcharged && !heatSink && !jediFocus) {
       this.heat += this.spec.heatPerShot;
@@ -1330,7 +1342,7 @@ export class Ship {
   private bestLockTarget(): LockableTarget | null {
     const touchBonus = this.isTouchAimActive() ? 0.09 : 0;
     if (this.game.assault?.active) {
-      return this.game.assault.bestTarget(this.pos, this.forward, 2350, 0.24 + touchBonus);
+      return this.game.assault.bestTarget(this.pos, this.forward, 2350, 0.24 + touchBonus, this.isSecondaryPlayer);
     }
     if (this.game.nonnah?.active) {
       return this.game.nonnah.bestTarget(this.pos, this.forward, 1600, 0.24 + touchBonus);
@@ -1657,7 +1669,7 @@ export class Ship {
     };
 
     if (this.game.assault?.active) {
-      this.game.assault.visitEnemyShips(evaluate);
+      this.game.assault.visitEnemyShips(evaluate, this.isSecondaryPlayer);
     } else if (this.game.nonnah?.active) {
       this.game.nonnah.visitEnemyShips(evaluate);
     } else if (this.game.sullust?.active) {
@@ -1752,7 +1764,7 @@ export class Ship {
     _ttShotVel.multiplyScalar(boltSpeed);
 
     const boltColor = isYWingIon ? 0x4ce0ff : this.spec.laserColor;
-    this.game.bolts.fire(_ttMuzzle, _ttShotVel, 'player', {
+    this.game.bolts.fire(_ttMuzzle, _ttShotVel, this.boltTeam, {
       color: boltColor,
       damage: isYWingIon ? 8.0 : 7.5,
       life: 1.45,
@@ -1777,7 +1789,7 @@ export class Ship {
 
   private fireProtonTorpedo(t: LockableTarget | null, lateralOffset = 0, damage = 115) {
     const muzzle = new THREE.Vector3(lateralOffset, -0.55, 2.2).applyQuaternion(this.q).add(this.pos);
-    this.game.bolts.fire(muzzle, this.forward.multiplyScalar(this.speed + 150), 'player', {
+    this.game.bolts.fire(muzzle, this.forward.multiplyScalar(this.speed + 150), this.boltTeam, {
       kind: 'missile',
       color: 0x48dcff,
       tailColor: 0x62e8ff,
@@ -1787,14 +1799,14 @@ export class Ship {
       life: 7,
       homing: t ? { target: t, turn: 3.6 } : undefined,
     });
-    if (this.occupied) this.game.input.rumble(220, 0.45, 0.72);
+    if (this.occupied) this.inp.rumble(220, 0.45, 0.72);
     this.game.audio.protonTorpedo();
   }
 
   private launchConcussionWarhead(t: LockableTarget | null, lateralOffset: number) {
     const muzzle = new THREE.Vector3(lateralOffset, -0.5, 2.1).applyQuaternion(this.q).add(this.pos);
     const vel = this.forward.multiplyScalar(this.speed + 165);
-    this.game.bolts.fire(muzzle, vel, 'player', {
+    this.game.bolts.fire(muzzle, vel, this.boltTeam, {
       kind: 'missile',
       color: 0xff8428,
       tailColor: 0xffaa44,
@@ -1804,13 +1816,13 @@ export class Ship {
       life: 6.5,
       homing: t ? { target: t, turn: 3.9 } : undefined,
     });
-    if (this.occupied) this.game.input.rumble(150, 0.34, 0.52);
+    if (this.occupied) this.inp.rumble(150, 0.34, 0.52);
     this.game.audio.protonTorpedo();
   }
 
   private fireBuzzDroidPod(t: LockableTarget | null) {
     const muzzle = new THREE.Vector3(0, -0.45, 2.2).applyQuaternion(this.q).add(this.pos);
-    this.game.bolts.fire(muzzle, this.forward.multiplyScalar(this.speed + 158), 'player', {
+    this.game.bolts.fire(muzzle, this.forward.multiplyScalar(this.speed + 158), this.boltTeam, {
       kind: 'missile',
       color: 0xff2e92,
       tailColor: 0xc858ff,
@@ -1821,7 +1833,7 @@ export class Ship {
       homing: t ? { target: t, turn: 4.1 } : undefined,
       onHit: (hitPos) => this.attachBuzzDroidSwarm(hitPos, t),
     });
-    if (this.occupied) this.game.input.rumble(200, 0.42, 0.65);
+    if (this.occupied) this.inp.rumble(200, 0.42, 0.65);
     this.game.audio.protonTorpedo();
   }
 
@@ -2403,14 +2415,16 @@ export class Ship {
     }
 
     // Engine roar audio (passes variant for authentic FotG TIE/X-Wing/Vulture loops!)
-    const soundOn = this.occupied && active && dt > 0;
-    (this.game.audio.shipEngine as (on: boolean, spd: number, boost: boolean, variant?: string) => void)(
-      soundOn,
-      this.speed,
-      this.boosting,
-      this.variant,
-    );
-    this.engineSoundOn = soundOn;
+    if (!this.isSecondaryPlayer) {
+      const soundOn = this.occupied && active && dt > 0;
+      (this.game.audio.shipEngine as (on: boolean, spd: number, boost: boolean, variant?: string) => void)(
+        soundOn,
+        this.speed,
+        this.boosting,
+        this.variant,
+      );
+      this.engineSoundOn = soundOn;
+    }
 
     // Reactive plasma thrusters: nozzle brightness, plume length/radius/opacity, and flicker
     // respond dynamically to throttle input, live speed, and afterburner boost!
@@ -2651,25 +2665,58 @@ export class Ship {
       this.gearNode.visible = this.state === 'landed';
     }
 
-    if (!this.occupied || this.game.sullust?.isLaunchingFromHangar || this.game.jediStarfighter?.isLaunchingFromHangar) {
+    if (!this.occupied || (!this.isSecondaryPlayer && (this.game.sullust?.isLaunchingFromHangar || this.game.jediStarfighter?.isLaunchingFromHangar))) {
       if (this.cockpitRoot) this.cockpitRoot.visible = false;
       this.model.visible = true;
       return;
     }
-    const cam = this.game.cam;
-    const useCockpit = this.game.cockpitView && this.state !== 'landed' && this.state !== 'destroyed';
+    if (!this.isSecondaryPlayer) {
+      const vrActive = !!this.game.vr?.isActive();
+      const mode = vrActive ? 'cockpit' : this.game.shipCamMode;
+      this.updateCameraFor(dt, this.game.cam, mode, vrActive);
+    }
+  }
+
+  /** Toggle interior 3D cockpit vs exterior 3D hull visibility per splitscreen/VR render pass. */
+  prepareViewportVisibility(showCockpitInterior: boolean): void {
+    if (this.state === 'destroyed') {
+      if (this.cockpitRoot) this.cockpitRoot.visible = false;
+      this.model.visible = false;
+      return;
+    }
+    if (showCockpitInterior && this.cockpitRoot) {
+      this.cockpitRoot.visible = true;
+      this.model.visible = false;
+    } else {
+      if (this.cockpitRoot) this.cockpitRoot.visible = false;
+      this.model.visible = true;
+    }
+  }
+
+  updateCameraFor(
+    dt: number,
+    cam: CameraRig,
+    camMode: 'standard' | 'close' | 'cockpit',
+    vrAnchored = false,
+  ): void {
+    const inHyperTunnel = !this.isSecondaryPlayer && this.occupied && !!this.game.hyperspace?.isInTunnel();
+    const useCockpit = camMode === 'cockpit' && this.state !== 'landed' && this.state !== 'destroyed';
     const boostSpan = Math.max(1, this.spec.boostSpeed - this.spec.cruiseMin);
     const speedNorm = clamp((this.speed - this.spec.cruiseMin) / boostSpan, 0, 1.2);
     const boostRush = clamp(this.boostVis * 0.62 + Math.max(0, speedNorm - 0.52) * 0.78, 0, 1);
 
     if (useCockpit) {
-      // Lazily load authentic Fate of the Galaxy 3D cockpit GLB on first cockpit entry
+      // Lazily load authentic Fate of the Galaxy + 360 VR-augmented 3D cockpit GLB on first cockpit entry
       if (!this.cockpitRequested) {
         this.cockpitRequested = true;
         void loadFotgCockpit(this.variant).then((grp) => {
           if (!grp) return;
           this.cockpitRoot = grp;
-          this.cockpitRoot.visible = this.occupied && this.game.cockpitView && this.state !== 'landed' && this.state !== 'destroyed';
+          this.cockpitRoot.visible =
+            this.occupied &&
+            (vrAnchored || camMode === 'cockpit') &&
+            this.state !== 'landed' &&
+            this.state !== 'destroyed';
           this.game.scene.add(this.cockpitRoot);
         });
       }
@@ -2679,24 +2726,35 @@ export class Ship {
         cam.camera.updateProjectionMatrix();
       }
       const fwd = this.forward, up = this.up;
-      const baseFov = this.zooming ? 36 : 74 + speedNorm * 3.2 + this.boostVis * 6.5 + (inHyperTunnel ? 7 : 0);
-      cam.camera.fov = damp(cam.camera.fov, baseFov, this.zooming ? 11 : 6.0, dt);
-      cam.camera.updateProjectionMatrix();
+      if (!vrAnchored) {
+        const baseFov = this.zooming ? 36 : 74 + speedNorm * 3.2 + this.boostVis * 6.5 + (inHyperTunnel ? 7 : 0);
+        cam.camera.fov = damp(cam.camera.fov, baseFov, this.zooming ? 11 : 6.0, dt);
+        cam.camera.updateProjectionMatrix();
+      }
 
       if (this.cockpitRoot) {
-        // Hide exterior hull so opaque exterior glass never occludes the 3D cockpit canopy
         this.model.visible = false;
         this.cockpitRoot.visible = true;
         cam.firstPerson(this.pos, fwd, up, dt);
 
-        // Subtle Squadrons-style G-force pilot head inertia sway inside the cockpit
-        this.cockpitSwayX = damp(this.cockpitSwayX, -this.stick.x * 0.045, 7, dt);
-        this.cockpitSwayY = damp(this.cockpitSwayY, -this.stick.y * 0.032, 7, dt);
-        this.cockpitRoot.position.copy(cam.camera.position);
-        _q.setFromEuler(_e.set(this.cockpitSwayY, this.cockpitSwayX, -this.stick.x * 0.03, 'XYZ'));
-        this.cockpitRoot.quaternion.copy(this.q).multiply(_q);
+        // Animate 3D VR HOTAS flight stick / yoke & left-hand throttle lever live with pilot input!
+        updateCockpitVrControls(this.cockpitRoot, this.stick.x, this.stick.y, this.throttle);
+
+        if (vrAnchored) {
+          // Strict 1:1 airframe anchoring in VR so 6DoF HMD head tracking leans naturally relative to the cockpit!
+          this.cockpitSwayX = 0;
+          this.cockpitSwayY = 0;
+          this.cockpitRoot.position.copy(this.pos);
+          this.cockpitRoot.quaternion.copy(this.q);
+        } else {
+          // Subtle Squadrons-style G-force pilot head inertia sway on flat monitors
+          this.cockpitSwayX = damp(this.cockpitSwayX, -this.stick.x * 0.045, 7, dt);
+          this.cockpitSwayY = damp(this.cockpitSwayY, -this.stick.y * 0.032, 7, dt);
+          this.cockpitRoot.position.copy(cam.camera.position);
+          _q.setFromEuler(_e.set(this.cockpitSwayY, this.cockpitSwayX, -this.stick.x * 0.03, 'XYZ'));
+          this.cockpitRoot.quaternion.copy(this.q).multiply(_q);
+        }
       } else {
-        // Unmanned CIS Droid optical visor nose-cam (or while cockpit GLB streams in)
         const isDroidFighter = this.variant === 'vulture' || this.variant === 'tridroid' || this.variant === 'hyena';
         this.model.visible = isDroidFighter;
         _v2.copy(this.pos);
@@ -2716,12 +2774,12 @@ export class Ship {
     }
 
     if (this.state === 'landed' || this.state === 'destroyed') {
-      cam.mouseLook(this.game.input, this.game.time);
+      cam.mouseLook(this.inp as never, this.game.time);
       cam.resetUp();
       cam.orbit(this.pos.clone().setY(this.pos.y + 1.5), this.spec.camDist + 1.5, dt);
     } else {
       const fwd = this.forward, up = this.up;
-      const isCloseCam = this.game.shipCamMode === 'close';
+      const isCloseCam = camMode === 'close';
       const isTallHull =
         this.variant === 'firespray' ||
         this.variant === 'bwing' ||

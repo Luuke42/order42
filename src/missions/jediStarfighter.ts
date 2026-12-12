@@ -6,7 +6,12 @@ import { buildRogueLiteFighterMesh } from '../entities/shipMeshes';
 import type { Ship, ShipVariant } from '../vehicles/ship';
 import type { SpaceRadarContact, SpaceTarget } from '../world/space';
 import { clamp, damp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
-import { buildFotgFighterMesh, cloneFotgModel, computeParkedShipBounds } from '../entities/fotgModels';
+import {
+  buildFotgFighterMesh,
+  cloneFotgModel,
+  computeParkedShipBounds,
+  populateOpenGalaxyHangarScene,
+} from '../entities/fotgModels';
 import { getTerrainPhotoUniform } from '../world/terrainTextures';
 import type { HangarBayShipSpec } from './sullust';
 
@@ -807,7 +812,7 @@ export class JediStarfighterMission {
       if (this.game.world?.sun) {
         const sun = this.game.world.sun;
         sun.color.setHex(0xfff2e0);
-        sun.intensity = 3.35;
+        sun.intensity = 2.15;
         const padPos = this.hangarBayPositions[this.hangarIdx] ?? HANGAR_ORIGIN;
         sun.target.position.copy(padPos);
         // 3/4 overhead-side studio key angle so beveled metallic hull plates & chrome/alloy details gleam crisply
@@ -816,9 +821,9 @@ export class JediStarfighterMission {
         sun.updateMatrixWorld();
       }
       if (this.game.world?.hemi) {
-        this.game.world.hemi.color.setHex(0xffd6b8);
-        this.game.world.hemi.groundColor.setHex(0x1e1920);
-        this.game.world.hemi.intensity = 0.64;
+        this.game.world.hemi.color.setHex(0xffdec4);
+        this.game.world.hemi.groundColor.setHex(0x2c2530);
+        this.game.world.hemi.intensity = 1.08;
       }
       return;
     }
@@ -876,55 +881,22 @@ export class JediStarfighterMission {
     const oz = HANGAR_ORIGIN.z;
 
     const staticArch = new THREE.Group();
-    const deckMat = new THREE.MeshStandardMaterial({ color: 0x20242d, roughness: 0.38, metalness: 0.65 });
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x313642, roughness: 0.54, metalness: 0.48 });
-    const ribMat = new THREE.MeshStandardMaterial({ color: 0x4d5462, roughness: 0.44, metalness: 0.58 });
     const republicRedMat = new THREE.MeshStandardMaterial({ color: 0x8e221e, roughness: 0.46, metalness: 0.34 });
-    const hazardGoldMat = new THREE.MeshStandardMaterial({ color: 0xe6a828, roughness: 0.45, metalness: 0.28 });
-    const droidWhiteMat = new THREE.MeshStandardMaterial({ color: 0xe8edf4, roughness: 0.34, metalness: 0.35 });
     const stripWarmMat = new THREE.MeshBasicMaterial({ color: 0xffd298 });
     const stripCyanMat = new THREE.MeshBasicMaterial({ color: 0x66e8ff });
 
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(184, 1.4, 90), deckMat);
-    deck.position.set(ox, oy - 0.7, oz + 2);
-    const crimsonCenterStripe = new THREE.Mesh(new THREE.BoxGeometry(170, 0.06, 3.2), republicRedMat);
-    crimsonCenterStripe.position.set(ox, oy + 0.03, oz - 16.5);
-    const ceiling = new THREE.Mesh(new THREE.BoxGeometry(184, 1.6, 90), wallMat);
-    ceiling.position.set(ox, oy + 28.0, oz + 2);
-    const rearWall = new THREE.Mesh(new THREE.BoxGeometry(184, 29, 2.2), wallMat);
-    rearWall.position.set(ox, oy + 13.5, oz + 45);
-    const rearStripe = new THREE.Mesh(new THREE.BoxGeometry(178, 2.8, 0.3), republicRedMat);
-    rearStripe.position.set(ox, oy + 7.2, oz + 43.8);
-    staticArch.add(deck, crimsonCenterStripe, ceiling, rearWall, rearStripe);
+    // Republic crimson flight-deck centerline & flush runway LEDs on top of Open-Galaxy Carrier Deck
+    const crimsonCenterStripe = new THREE.Mesh(new THREE.BoxGeometry(148, 0.02, 2.2), republicRedMat);
+    crimsonCenterStripe.position.set(ox, oy + 0.015, oz - 14.5);
+    staticArch.add(crimsonCenterStripe);
 
-    for (const side of [-1, 1]) {
-      const sWall = new THREE.Mesh(new THREE.BoxGeometry(2.4, 29, 90), wallMat);
-      sWall.position.set(ox + side * 91, oy + 13.5, oz + 2);
-      const catwalk = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.5, 82), ribMat);
-      catwalk.position.set(ox + side * 85, oy + 12.5, oz + 3);
-      staticArch.add(sWall, catwalk);
-    }
-
-    const rearCatwalk = new THREE.Mesh(new THREE.BoxGeometry(174, 0.6, 7.2), ribMat);
-    rearCatwalk.position.set(ox, oy + 12.5, oz + 40.0);
-    const rearLight = new THREE.Mesh(new THREE.BoxGeometry(168, 0.18, 0.22), stripWarmMat);
-    rearLight.position.set(ox, oy + 12.9, oz + 36.4);
-    staticArch.add(rearCatwalk, rearLight);
-
-    for (let rx = -78; rx <= 78; rx += 15.6) {
-      const colRear = new THREE.Mesh(new THREE.BoxGeometry(1.7, 27, 2.2), ribMat);
-      colRear.position.set(ox + rx, oy + 13.5, oz + 43);
-      const roofBeam = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.8, 82), ribMat);
-      roofBeam.position.set(ox + rx, oy + 26.2, oz + 2);
-      const lightBar = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.18, 58), stripWarmMat);
-      lightBar.position.set(ox + rx, oy + 25.1, oz + 1);
-      staticArch.add(colRear, roofBeam, lightBar);
-    }
-
-    for (let gz = -34; gz <= 26; gz += 5.5) {
-      for (const gx of [-64, -32, 0, 32, 64]) {
-        const dot = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.08, 0.35), stripCyanMat);
-        dot.position.set(ox + gx, oy + 0.04, oz + gz);
+    for (let gz = -32; gz <= 24; gz += 6.0) {
+      for (const gx of [-60, -30, 0, 30, 60]) {
+        const dot = new THREE.Mesh(
+          new THREE.BoxGeometry(0.85, 0.04, 0.28),
+          gz < -20 ? stripWarmMat : stripCyanMat,
+        );
+        dot.position.set(ox + gx, oy + 0.025, oz + gz);
         staticArch.add(dot);
       }
     }
@@ -934,12 +906,13 @@ export class JediStarfighterMission {
       map: beamTex,
       color: 0xffd7a8,
       transparent: true,
-      opacity: 0.14,
+      opacity: 0.12,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
 
+    const baySpecsForProps: { pos: THREE.Vector3; padRadius: number }[] = [];
     const bayMid = (JEDI_HANGAR_SHIPS.length - 1) * 0.5;
     for (let i = 0; i < JEDI_HANGAR_SHIPS.length; i++) {
       const sp = JEDI_HANGAR_SHIPS[i];
@@ -948,36 +921,17 @@ export class JediStarfighterMission {
       const bz = oz + 6.5 + Math.abs(i - bayMid) * 1.5;
       const bayPos = new THREE.Vector3(bx, oy, bz);
       this.hangarBayPositions.push(bayPos);
-
-      const padBase = new THREE.Mesh(new THREE.CylinderGeometry(padR, padR + 0.6, 0.32, 8), ribMat);
-      padBase.position.set(bx, oy + 0.16, bz);
-      const padInner = new THREE.Mesh(new THREE.CylinderGeometry(padR - 0.95, padR - 0.95, 0.36, 8), deckMat);
-      padInner.position.set(bx, oy + 0.18, bz);
-      staticArch.add(padBase, padInner);
-
-      for (const s of [-1, 1]) {
-        const haz = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.06, padR * 1.25), hazardGoldMat);
-        haz.position.set(bx + s * (padR + 0.42), oy + 0.04, bz);
-        staticArch.add(haz);
-      }
-
-      // Astromech unit & Republic ammo crate stationed outside the 1:1 pad perimeter
-      const propR = padR + 1.1;
-      const crate = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.1, 1.3), republicRedMat);
-      crate.position.set(bx + propR * 0.72, oy + 0.55, bz + propR * 0.68);
-      const astroBody = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.86, 10), droidWhiteMat);
-      astroBody.position.set(bx - propR * 0.70, oy + 0.55, bz + propR * 0.64);
-      const astroDome = new THREE.Mesh(new THREE.SphereGeometry(0.38, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), republicRedMat);
-      astroDome.position.set(bx - propR * 0.70, oy + 0.98, bz + propR * 0.64);
-      staticArch.add(crate, astroBody, astroDome);
+      baySpecsForProps.push({ pos: bayPos, padRadius: padR });
 
       const ringMat = new THREE.MeshBasicMaterial({
         color: 0xffaa4c,
         transparent: true,
         opacity: i === 0 ? 0.95 : 0.25,
+        side: THREE.DoubleSide,
+        depthWrite: false,
       });
-      const ring = new THREE.Mesh(new THREE.RingGeometry(padR - 0.82, padR - 0.32, 32).rotateX(-Math.PI / 2), ringMat);
-      ring.position.set(bx, oy + 0.38, bz);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(padR - 0.68, padR - 0.26, 40).rotateX(-Math.PI / 2), ringMat);
+      ring.position.set(bx, oy + 0.045, bz);
       hg.add(ring);
       this.hangarBayRings.push(ring);
 
@@ -1002,8 +956,8 @@ export class JediStarfighterMission {
       for (const pl of built.plumes) pl.visible = false;
       for (const mf of built.muzzleFlashes) mf.visible = false;
       const bounds = computeParkedShipBounds(built.model);
-      sp.padY = 0.38 - bounds.minY;
-      sp.lookHeight = 0.38 + Math.max(0.85, bounds.size.y * 0.46);
+      sp.padY = 0.03 - bounds.minY;
+      sp.lookHeight = 0.03 + Math.max(0.85, bounds.size.y * 0.46);
       holder.add(built.model);
       holder.position.set(bx, oy + sp.padY, bz);
       holder.rotation.y = Math.PI;
@@ -1011,18 +965,21 @@ export class JediStarfighterMission {
       this.hangarBayModels.push(holder);
     }
 
-    // Magnetic Containment Field Portal Frame + Glowing Blue Forcefield looking out over Geonosis Orbit
-    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(184, 4.2, 3.2), ribMat);
-    frameTop.position.set(ox, oy + 25.2, HANGAR_SHIELD_Z);
-    staticArch.add(frameTop);
-    for (const side of [-1, 1]) {
-      const jamb = new THREE.Mesh(new THREE.BoxGeometry(8.0, 25, 3.2), ribMat);
-      jamb.position.set(ox + side * 88, oy + 12.5, HANGAR_SHIELD_Z);
-      staticArch.add(jamb);
-    }
-
     this.mergeGroupByMaterial(staticArch);
     hg.add(staticArch);
+
+    // Mount authentic Open-Galaxy 3D Carrier Hangar Hall, Yellow Boarding Ladders, Gantries, Containers & Droids!
+    populateOpenGalaxyHangarScene(hg, {
+      style: 'republic',
+      origin: HANGAR_ORIGIN,
+      bays: baySpecsForProps,
+    });
+
+    const deckCeilingKey = new THREE.PointLight(0xe4f0ff, 1.25, 240, 0);
+    deckCeilingKey.position.set(ox, oy + 19, oz + 6);
+    const deckWarmBack = new THREE.PointLight(0xffcf9e, 0.85, 220, 0);
+    deckWarmBack.position.set(ox, oy + 15, oz + 38);
+    hg.add(deckCeilingKey, deckWarmBack);
 
     this.hangarShieldMat = new THREE.ShaderMaterial({
       transparent: true,
@@ -1049,13 +1006,13 @@ export class JediStarfighterMission {
           float border = 1.0 - smoothstep(0.0, 0.08, min(edge.x, edge.y));
           float scan = sin(vUv.y * 90.0 - uTime * 3.5) * 0.5 + 0.5;
           vec3 col = mix(vec3(0.20, 0.72, 1.0), vec3(0.75, 0.95, 1.0), border + uPulse * 0.6);
-          float alpha = 0.08 + border * 0.42 + scan * 0.03 + uPulse * 0.32;
+          float alpha = 0.06 + border * 0.38 + scan * 0.025 + uPulse * 0.30;
           gl_FragColor = vec4(col, alpha);
         }
       `,
     });
-    const shieldPlane = new THREE.Mesh(new THREE.PlaneGeometry(168, 23.6), this.hangarShieldMat);
-    shieldPlane.position.set(ox, oy + 11.8, HANGAR_SHIELD_Z);
+    const shieldPlane = new THREE.Mesh(new THREE.PlaneGeometry(178, 24.5), this.hangarShieldMat);
+    shieldPlane.position.set(ox, oy + 12.2, HANGAR_SHIELD_Z);
     hg.add(shieldPlane);
 
     // 360-degree Deep-Space Starfield Skybox + Colossal 3D Ringed Red Planet Geonosis outside the Acclamator launch aperture!
@@ -1229,8 +1186,8 @@ export class JediStarfighterMission {
       hg.add(ven);
     }
 
-    this.hangarSpot = new THREE.PointLight(0xffe4c4, 38, 42, 1.4);
-    this.hangarFill = new THREE.PointLight(0x78c8ff, 18, 36, 1.5);
+    this.hangarSpot = new THREE.PointLight(0xffe4c4, 0.85, 54, 0);
+    this.hangarFill = new THREE.PointLight(0x78c8ff, 0.45, 48, 0);
     hg.add(this.hangarSpot, this.hangarFill);
   }
 

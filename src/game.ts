@@ -3,6 +3,7 @@ import { Input, PAD } from './core/input';
 import { CameraRig } from './core/camera';
 import { Audio } from './core/audio';
 import { CinematicFX } from './core/cinematicFx';
+import { VRManager } from './core/vrManager';
 import { distPointSeg3, segSegDist, smoothstep } from './core/math';
 import { Terrain, WATER_LEVEL, WORLD_HALF } from './world/terrain';
 import { Physics } from './world/physics';
@@ -24,7 +25,7 @@ import { Order66Mission } from './missions/order66';
 import { NonnahMission } from './missions/nonnah';
 import { SullustMission } from './missions/sullust';
 import { JediStarfighterMission } from './missions/jediStarfighter';
-import { AssaultEra, AssaultFaction, AssaultMapId, AssaultStatus, StarshipAssaultMode } from './modes/starshipAssault';
+import { AssaultEra, AssaultFaction, AssaultMapId, AssaultSplitscreenMode, AssaultStatus, StarshipAssaultMode } from './modes/starshipAssault';
 import { PodraceCircuitId, PodraceStatus, TatooinePodraceMode } from './modes/tatooinePodrace';
 import { AirspeederId, CoruscantModeKind, CoruscantSpeederMode } from './modes/coruscantSpeeder';
 import { HUD } from './ui/hud';
@@ -79,9 +80,12 @@ export class Game {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
   camera: THREE.PerspectiveCamera;
+  camera2: THREE.PerspectiveCamera;
   cinematic!: CinematicFX;
   input: Input;
   cam: CameraRig;
+  cam2: CameraRig;
+  vr!: VRManager;
   audio: Audio;
   research = new ResearchLog();
   terrain: Terrain;
@@ -114,11 +118,28 @@ export class Game {
   coruscantCity!: CoruscantSpeederMode;
   invertFlightY = true;
   shipCamMode: ShipCamMode = 'standard';
+  podCamMode: ShipCamMode = 'standard';
+  p2CamMode: ShipCamMode = 'standard';
   get cockpitView(): boolean { return this.shipCamMode === 'cockpit'; }
   set cockpitView(v: boolean) { this.shipCamMode = v ? 'cockpit' : 'standard'; }
+  setCockpitView(v: boolean) { this.cockpitView = v; }
   cycleShipCamMode(): ShipCamMode {
     this.shipCamMode = this.shipCamMode === 'standard' ? 'close' : this.shipCamMode === 'close' ? 'cockpit' : 'standard';
     return this.shipCamMode;
+  }
+  cyclePodCamMode(): ShipCamMode {
+    this.podCamMode = this.podCamMode === 'standard' ? 'close' : this.podCamMode === 'close' ? 'cockpit' : 'standard';
+    return this.podCamMode;
+  }
+  cycleP2CamMode(): ShipCamMode {
+    this.p2CamMode = this.p2CamMode === 'standard' ? 'close' : this.p2CamMode === 'close' ? 'cockpit' : 'standard';
+    return this.p2CamMode;
+  }
+  isSplitscreenActive(): boolean {
+    return !!(
+      (this.assault?.active && this.assault.splitscreenMode !== 'off') ||
+      (this.podrace?.active && this.podrace.splitscreen)
+    );
   }
   graphicsMode: GraphicsMode = 'auto';
   perfTier = 3; // 0=Mobile, 1=Performance, 2=Balanced, 3=PC High (4x MSAA + 60+ FPS dGPU), 4=Ultra Photorealistic GTAO
@@ -181,12 +202,15 @@ export class Game {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.96;
     this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 38000);
+    this.camera2 = new THREE.PerspectiveCamera(70, innerWidth / Math.max(1, innerHeight * 0.5), 0.1, 38000);
     this.cinematic = new CinematicFX(this.renderer, this.scene, this.camera, this.input.isMobile);
     this.initGraphicsMode();
     window.addEventListener('resize', () => {
       this.renderer.setSize(innerWidth, innerHeight);
       this.camera.aspect = innerWidth / innerHeight;
       this.camera.updateProjectionMatrix();
+      this.camera2.aspect = innerWidth / Math.max(1, innerHeight * 0.5);
+      this.camera2.updateProjectionMatrix();
       this.cinematic.resize(innerWidth, innerHeight);
     });
 
@@ -200,6 +224,8 @@ export class Game {
     this.scene.updateMatrixWorld(true);
     this.sunOffset.copy(this.world.sun.position).normalize().multiplyScalar(250);
     this.cam = new CameraRig(this.camera, this.phys);
+    this.cam2 = new CameraRig(this.camera2, this.phys);
+    this.vr = new VRManager(this);
     this.fx = new FX(this.scene);
     this.bolts = new Bolts(this.scene, (x, z) => this.phys.floorAt(x, z));
     this.scorch = new ScorchMarks(this.scene);
@@ -520,6 +546,10 @@ export class Game {
       this.camera.far = wantFar;
       this.camera.updateProjectionMatrix();
     }
+    if (this.camera2 && this.camera2.far !== wantFar) {
+      this.camera2.far = wantFar;
+      this.camera2.updateProjectionMatrix();
+    }
 
     (this.enemies as unknown as { syncGraphicsTier?: () => void })?.syncGraphicsTier?.();
     (this.order66 as unknown as { syncGraphicsTier?: () => void })?.syncGraphicsTier?.();
@@ -774,13 +804,19 @@ export class Game {
     this.research.log('jedi_starfighter_start', { skipHangar, variant });
   }
 
-  startTatooinePodrace(podId: PodracerId = 'anakin', circuitId: PodraceCircuitId = 'boonta_eve') {
+  startTatooinePodrace(
+    podId: PodracerId = 'anakin',
+    circuitId: PodraceCircuitId = 'boonta_eve',
+    splitscreen = false,
+    p2PodId?: PodracerId,
+  ) {
     if (this.order66?.active) this.order66.exit();
     if (this.nonnah?.active) this.nonnah.exit();
     if (this.sullust?.active) this.sullust.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.coruscantCity?.active) this.coruscantCity.exit();
+    if (splitscreen && this.vr?.isActive()) void this.vr.exitVR();
     this.forceFoot();
     this.scorch.clear();
     this.debris.clear();
@@ -788,11 +824,11 @@ export class Game {
     this.hud.toggleMap(false);
     for (const o of this.islandObjects) o.visible = false;
     this.world.sky.visible = false;
-    this.podrace.enter(podId, circuitId);
+    this.podrace.enter(podId, circuitId, splitscreen, p2PodId);
     this.cinematic.setEnvPreset(circuitId === 'malastare_100' ? 'default' : 'tatooine');
     this.cinematic.setBloom(true, 0.24, 0.35, 1.18);
     this.applyPerfTier();
-    this.research.log('podrace_start', { podId, circuitId });
+    this.research.log('podrace_start', { podId, circuitId, splitscreen, p2PodId });
   }
 
   startCoruscantCity(modeKind: CoruscantModeKind = 'chase', speederId: AirspeederId = 'xj6') {
@@ -821,13 +857,21 @@ export class Game {
   }
 
   // ------------------------------------------------------------------ Starship Assault Mode (Battlefront II style)
-  startStarshipAssault(mapId: AssaultMapId, faction: AssaultFaction, variant: ShipVariant, era: AssaultEra = 'gcw') {
+  startStarshipAssault(
+    mapId: AssaultMapId,
+    faction: AssaultFaction,
+    variant: ShipVariant,
+    era: AssaultEra = 'gcw',
+    splitscreenMode: AssaultSplitscreenMode = 'off',
+    p2Variant?: ShipVariant,
+  ) {
     if (this.order66?.active) this.order66.exit();
     if (this.nonnah?.active) this.nonnah.exit();
     if (this.sullust?.active) this.sullust.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.podrace?.active) this.podrace.exit();
     if (this.coruscantCity?.active) this.coruscantCity.exit();
+    if (splitscreenMode !== 'off' && this.vr?.isActive()) void this.vr.exitVR();
     this.forceFoot();
     this.scorch.clear();
     this.crashes.clear();
@@ -836,7 +880,7 @@ export class Game {
     this.world.sky.visible = false;
     for (const c of this.cars) c.group.visible = false;
     for (const hv of this.hovers) hv.group.visible = false;
-    this.assault.enter(mapId, faction, variant, era);
+    this.assault.enter(mapId, faction, variant, era, splitscreenMode, p2Variant);
     this.cinematic.setEnvPreset(mapId);
     // Battlefront 2015 selective HDR bloom (high threshold so sunlit armor <= 1.0 stays crisp while HDR turbines/lasers > 1.8 bloom!)
     const qBloom = this.isQualityGraphics;
@@ -851,7 +895,7 @@ export class Game {
       : (mapId === 'hoth' ? 1.50 : mapId === 'scarif' || mapId === 'cloud_city' ? 1.44 : mapId === 'death_star' ? 1.38 : 1.32);
     this.cinematic.setBloom(true, bloomStrength, 0.38, bloomThresh);
     this.applyPerfTier();
-    this.research.log('assault_start', { mapId, faction, variant, era });
+    this.research.log('assault_start', { mapId, faction, variant, era, splitscreenMode, p2Variant });
   }
 
   exitStarshipAssault(restoreMeridian = true) {
@@ -1496,17 +1540,47 @@ export class Game {
     this.research.log('bolt_deflected', { aimed });
   }
 
+  syncSkyboxesToCamera(cam: THREE.Camera): void {
+    if (this.assault?.active) {
+      this.assault.syncSkyboxesToCamera(cam);
+    } else if (this.podrace?.active) {
+      this.podrace.syncSkyToCamera(cam);
+    } else if (this.world?.sky?.visible) {
+      this.world.sky.position.copy(cam.position);
+    }
+  }
+
+  getActiveLeadWorldPoint(): THREE.Vector3 | null {
+    if (this.player?.mode !== 'ship' || !this.activeShip || this.activeShip.state !== 'flying') return null;
+    const s = this.activeShip;
+    const boltSpd = 560;
+    if (this.assault?.active) {
+      return this.assault.leadPoint(s.pos, s.forward, boltSpd, false)?.point ?? null;
+    }
+    if (this.sullust?.active) {
+      return (this.sullust as unknown as { leadPoint?: (p: THREE.Vector3, f: THREE.Vector3, sp: number) => { point: THREE.Vector3 } | null }).leadPoint?.(s.pos, s.forward, boltSpd)?.point ?? null;
+    }
+    if (this.jediStarfighter?.active) {
+      return (this.jediStarfighter as unknown as { leadPoint?: (p: THREE.Vector3, f: THREE.Vector3, sp: number) => { point: THREE.Vector3 } | null }).leadPoint?.(s.pos, s.forward, boltSpd)?.point ?? null;
+    }
+    if (this.nonnah?.active) {
+      return (this.nonnah as unknown as { leadPoint?: (p: THREE.Vector3, f: THREE.Vector3, sp: number) => { point: THREE.Vector3 } | null }).leadPoint?.(s.pos, s.forward, boltSpd)?.point ?? null;
+    }
+    if (this.space?.inSpace) {
+      return this.space.leadPoint(s.pos, s.forward, boltSpd)?.point ?? null;
+    }
+    return null;
+  }
+
   // ------------------------------------------------------------------ main loop
   start() {
-    const loop = () => {
-      requestAnimationFrame(loop);
+    this.renderer.setAnimationLoop(() => {
       const now = performance.now();
       const raw = (now - this.last) / 1000;
       this.last = now;
       this.updateAdaptivePerf(raw);
       this.frame(Math.min(raw, 0.05));
-    };
-    requestAnimationFrame(loop);
+    });
   }
 
   private pollUiNav(dt: number): UiNavInput {
@@ -1577,6 +1651,7 @@ export class Game {
 
   private frame(dt: number) {
     const inp = this.input;
+    this.vr?.pollXrControllers(dt);
     inp.beginFrame();
 
     const modalOpen = !!this.isUiModalOpen?.();
@@ -1639,6 +1714,25 @@ export class Game {
       if (inp.pressed('KeyN')) {
         this.audio.setMuted(!this.audio.muted);
         this.hud.toast(this.audio.muted ? 'Audio muted (N)' : 'Audio unmuted (N)');
+      }
+      if (!inp.isMobile && inp.pressed('KeyV')) {
+        if (this.isSplitscreenActive()) {
+          this.hud.toast('Exit 2P Splitscreen first to activate VR Mode', '#ffb060');
+        } else {
+          void this.vr.toggleVR();
+        }
+      }
+      if (
+        this.player.mode === 'hover' &&
+        this.activeHover instanceof Podracer &&
+        (inp.pressed('KeyT') || inp.pressed('KeyC'))
+      ) {
+        const mode = this.cyclePodCamMode();
+        this.hud.toast(`Podracer camera: ${mode.toUpperCase()} (T)`, '#7ef4ff');
+      }
+      if (this.isSplitscreenActive() && inp.pressed('KeyP')) {
+        const mode = this.cycleP2CamMode();
+        this.hud.toast(`Player 2 camera: ${mode.toUpperCase()} (P)`, '#ffbe68');
       }
     }
 
@@ -1711,11 +1805,84 @@ export class Game {
         }
       }
     }
-    this.cinematic.render();
+    if (this.vr?.isWebXrSessionActive()) {
+      if (this.player.mode === 'ship' && this.activeShip) {
+        this.activeShip.prepareViewportVisibility(true);
+      } else if (this.player.mode === 'hover' && this.activeHover instanceof Podracer) {
+        this.activeHover.setFirstPersonMode(true);
+      }
+      this.vr.syncToActiveVehicle(dt);
+      this.syncSkyboxesToCamera(this.camera);
+      this.renderer.render(this.scene, this.camera);
+    } else if (this.vr?.isStereoPreviewActive()) {
+      if (this.player.mode === 'ship' && this.activeShip) {
+        this.activeShip.prepareViewportVisibility(true);
+      } else if (this.player.mode === 'hover' && this.activeHover instanceof Podracer) {
+        this.activeHover.setFirstPersonMode(true);
+      }
+      this.vr.syncToActiveVehicle(dt);
+      this.vr.renderStereoPreview();
+    } else if (this.isSplitscreenActive()) {
+      this.renderSplitscreen();
+    } else {
+      const fullAspect = innerWidth / Math.max(1, innerHeight);
+      if (Math.abs(this.camera.aspect - fullAspect) > 1e-4) {
+        this.camera.aspect = fullAspect;
+        this.camera.updateProjectionMatrix();
+      }
+      this.cinematic.render();
+    }
     for (let i = 0; i < maskedGroups.length; i++) {
       maskedGroups[i].visible = true;
     }
     inp.endFrame();
+  }
+
+  private renderSplitscreen(): void {
+    const W = innerWidth;
+    const H = innerHeight;
+    const halfH = Math.max(1, Math.floor(H * 0.5));
+    const topH = Math.max(1, H - halfH);
+
+    this.camera.aspect = W / topH;
+    this.camera.updateProjectionMatrix();
+    this.camera2.aspect = W / halfH;
+    this.camera2.updateProjectionMatrix();
+
+    // Top Viewport: Player 1
+    if (this.assault?.active) {
+      this.activeShip?.prepareViewportVisibility(this.shipCamMode === 'cockpit');
+      this.assault.p2Ship?.prepareViewportVisibility(false);
+    } else if (this.podrace?.active) {
+      if (this.activeHover instanceof Podracer) {
+        this.activeHover.setFirstPersonMode(this.podCamMode === 'cockpit');
+      }
+      this.podrace.p2Pod?.setFirstPersonMode(false);
+    }
+    this.syncSkyboxesToCamera(this.camera);
+    this.renderer.setViewport(0, halfH, W, topH);
+    this.renderer.setScissor(0, halfH, W, topH);
+    this.renderer.setScissorTest(true);
+    this.renderer.render(this.scene, this.camera);
+
+    // Bottom Viewport: Player 2
+    if (this.assault?.active) {
+      this.activeShip?.prepareViewportVisibility(false);
+      this.assault.p2Ship?.prepareViewportVisibility(this.p2CamMode === 'cockpit');
+    } else if (this.podrace?.active) {
+      if (this.activeHover instanceof Podracer) {
+        this.activeHover.setFirstPersonMode(false);
+      }
+      this.podrace.p2Pod?.setFirstPersonMode(this.p2CamMode === 'cockpit');
+    }
+    this.syncSkyboxesToCamera(this.camera2);
+    this.renderer.setViewport(0, 0, W, halfH);
+    this.renderer.setScissor(0, 0, W, halfH);
+    this.renderer.setScissorTest(true);
+    this.renderer.render(this.scene, this.camera2);
+
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, W, H);
   }
 
   private updateStormRainAudio() {
@@ -1856,18 +2023,76 @@ export class Game {
       }
       case 'hover': {
         const hv = this.activeHover!;
-        hv.poseRider(av, dt || 1 / 60);
-        const isPod = hv.kind === 'podracer';
-        const wantFov = THREE.MathUtils.clamp(72 + hv.speed * 0.22 + (hv.boosting ? 9 : 0), 72, 92);
-        this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, wantFov, 1 - Math.exp(-4 * (dt || 1 / 60)));
-        this.camera.updateProjectionMatrix();
-        this.cam.chase(hv.pos, hv.forward, UP, isPod ? 9.5 : 5.4, isPod ? 2.6 : 1.9, isPod ? 18 : 11, dt || 1 / 60, 8.5);
+        const isPod = hv instanceof Podracer;
+        if (isPod) {
+          const effPodCam: ShipCamMode = this.vr?.isActive() ? 'cockpit' : this.podCamMode;
+          if (effPodCam === 'cockpit') {
+            av.setVisible(false);
+            hv.setFirstPersonMode(true);
+            hv.getCockpitCameraPose(_a, _b, _v);
+            this.camera.fov = 76;
+            if (this.camera.near !== 0.04) this.camera.near = 0.04;
+            this.camera.updateProjectionMatrix();
+            this.cam.firstPerson(_a, _b, _v, dt || 1 / 60);
+          } else {
+            hv.setFirstPersonMode(false);
+            hv.poseRider(av, dt || 1 / 60);
+            if (this.camera.near !== 0.1) this.camera.near = 0.1;
+            const closeCam = effPodCam === 'close';
+            const wantFov = THREE.MathUtils.clamp(
+              (closeCam ? 69 : 72) + hv.speed * (closeCam ? 0.12 : 0.22) + (hv.boosting ? (closeCam ? 5 : 9) : 0),
+              69,
+              92,
+            );
+            this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, wantFov, 1 - Math.exp(-4 * (dt || 1 / 60)));
+            this.camera.updateProjectionMatrix();
+            this.cam.chase(hv.pos, hv.forward, UP, closeCam ? 6.8 : 9.5, closeCam ? 2.0 : 2.6, 18, dt || 1 / 60, closeCam ? 12 : 8.5);
+          }
+        } else {
+          hv.poseRider(av, dt || 1 / 60);
+          if (this.camera.near !== 0.1) this.camera.near = 0.1;
+          const wantFov = THREE.MathUtils.clamp(72 + hv.speed * 0.22 + (hv.boosting ? 9 : 0), 72, 92);
+          this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, wantFov, 1 - Math.exp(-4 * (dt || 1 / 60)));
+          this.camera.updateProjectionMatrix();
+          this.cam.chase(hv.pos, hv.forward, UP, 5.4, 1.9, 11, dt || 1 / 60, 8.5);
+        }
         break;
       }
       case 'ship':
         av.setVisible(false);
-        this.ship.frame(dt || 1 / 60);
+        if (this.vr?.isActive()) {
+          this.ship.updateCameraFor(dt || 1 / 60, this.cam, 'cockpit', true);
+        } else {
+          this.ship.frame(dt || 1 / 60);
+        }
         break;
+    }
+
+    // Update Player 2 camera rig when 2P Splitscreen is active
+    if (this.assault?.active && this.assault.splitscreenMode !== 'off' && this.assault.p2Ship) {
+      this.assault.p2Ship.updateCameraFor(dt || 1 / 60, this.cam2, this.p2CamMode, false);
+    } else if (this.podrace?.active && this.podrace.splitscreen && this.podrace.p2Pod) {
+      const p2Pod = this.podrace.p2Pod;
+      p2Pod.syncVisual(dt);
+      if (this.p2CamMode === 'cockpit') {
+        p2Pod.setFirstPersonMode(true);
+        p2Pod.getCockpitCameraPose(_a, _b, _v);
+        this.camera2.fov = 76;
+        if (this.camera2.near !== 0.04) this.camera2.near = 0.04;
+        this.camera2.updateProjectionMatrix();
+        this.cam2.firstPerson(_a, _b, _v, dt || 1 / 60);
+      } else {
+        p2Pod.setFirstPersonMode(false);
+        if (this.camera2.near !== 0.1) this.camera2.near = 0.1;
+        const close2 = this.p2CamMode === 'close';
+        this.camera2.fov = THREE.MathUtils.clamp(
+          (close2 ? 69 : 72) + p2Pod.speed * 0.18 + (p2Pod.boosting ? 7 : 0),
+          69,
+          90,
+        );
+        this.camera2.updateProjectionMatrix();
+        this.cam2.chase(p2Pod.pos, p2Pod.forward, UP, close2 ? 6.8 : 9.5, close2 ? 2.0 : 2.6, 18, dt || 1 / 60, close2 ? 12 : 8.5);
+      }
     }
     for (const c of this.cars) if (c.group.visible) c.syncVisual(dt);
     for (const hv of this.hovers) if (hv.group.visible) hv.syncVisual(dt);

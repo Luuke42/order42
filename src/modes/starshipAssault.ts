@@ -2,6 +2,7 @@
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Game } from '../game';
 import type { Audio } from '../core/audio';
+import type { InputLike } from '../core/input';
 import type { Bolt } from '../fx/bolts';
 import type { Ship, ShipVariant } from '../vehicles/ship';
 import type { SpaceRadarContact, SpaceTarget } from '../world/space';
@@ -34,6 +35,7 @@ import { getTerrainPhotoUniform } from '../world/terrainTextures';
 export type AssaultEra = 'gcw' | 'clone_wars';
 export type AssaultMapId = 'coruscant' | 'hoth' | 'scarif' | 'kamino' | 'death_star' | 'cloud_city';
 export type AssaultFaction = 'alliance' | 'empire';
+export type AssaultSplitscreenMode = 'off' | 'coop' | 'versus';
 
 /** Seconds at match start during which unique hero ships (YT-1300, Firespray, Delta-7, Anakin/Obi-Wan Eta-2) are reserved for the player before AI can claim them. */
 export const HERO_CLAIM_DELAY_SEC = 10;
@@ -198,6 +200,23 @@ export interface AssaultObjectiveReport {
   ticketValue: number;
 }
 
+export interface AssaultP2Status {
+  faction: AssaultFaction;
+  factionName: string;
+  shipName: string;
+  variant: ShipVariant;
+  speedKmh: number;
+  shieldsPct: number;
+  hullPct: number;
+  heatPct: number;
+  overheated: boolean;
+  boosting: boolean;
+  kills: number;
+  deaths: number;
+  respawnTimer: number;
+  alive: boolean;
+}
+
 export interface AssaultStatus {
   active: boolean;
   era: AssaultEra;
@@ -223,6 +242,8 @@ export interface AssaultStatus {
   awaitingShipSelect: boolean;
   winner: AssaultFaction | null;
   elapsed: number;
+  splitscreenMode: AssaultSplitscreenMode;
+  p2: AssaultP2Status | null;
 }
 
 export const STARTING_TICKETS = 35;
@@ -2257,6 +2278,10 @@ export class StarshipAssaultMode {
   mapId: AssaultMapId = 'coruscant';
   playerFaction: AssaultFaction = 'alliance';
   playerVariant: ShipVariant = 'starfighter';
+  splitscreenMode: AssaultSplitscreenMode = 'off';
+  p2Faction: AssaultFaction = 'alliance';
+  p2Variant: ShipVariant = 'awing';
+  p2Ship: Ship | null = null;
   waterSprayIntensity = 0;
 
   onMatchEnd?: (status: AssaultStatus) => void;
@@ -2518,6 +2543,35 @@ export class StarshipAssaultMode {
   private savedSceneBeforeRender: THREE.Scene['onBeforeRender'] | null = null;
   private savedIslandHidden: THREE.Object3D[] = [];
   private ownedFallbackShips: Partial<Record<ShipVariant, Ship>> = {};
+  private ownedP2Ships: Partial<Record<ShipVariant, Ship>> = {};
+  private p2Kills = 0;
+  private p2Deaths = 0;
+  private p2RespawnTimer = 0;
+  private p2DeadHandled = false;
+  private lastBoltKiller: 'p1' | 'p2' = 'p1';
+  private splitInputs: { p1: InputLike; p2: InputLike } | null = null;
+  private readonly p2PvpTarget: SpaceTarget = {
+    pos: new THREE.Vector3(),
+    vel: new THREE.Vector3(),
+    alive: false,
+    radius: 5.5,
+    name: 'Player 2',
+    isCapitalPart: false,
+    damage: (n: number) => {
+      if (this.p2Ship && this.p2Ship.state === 'flying') this.p2Ship.damage(n);
+    },
+  };
+  private readonly p1PvpTarget: SpaceTarget = {
+    pos: new THREE.Vector3(),
+    vel: new THREE.Vector3(),
+    alive: false,
+    radius: 5.5,
+    name: 'Player 1',
+    isCapitalPart: false,
+    damage: (n: number) => {
+      if (this.game.activeShip && this.game.activeShip.state === 'flying') this.game.activeShip.damage(n);
+    },
+  };
 
   private readonly rnd = mulberry32(501212);
 
@@ -2553,12 +2607,21 @@ export class StarshipAssaultMode {
   // Public Lifecycle: enter() / exit()
   // ==========================================================================
 
-  enter(mapId: AssaultMapId, faction: AssaultFaction, shipVariant: ShipVariant, era: AssaultEra = 'gcw'): void {
+  enter(
+    mapId: AssaultMapId,
+    faction: AssaultFaction,
+    shipVariant: ShipVariant,
+    era: AssaultEra = 'gcw',
+    splitscreenMode: AssaultSplitscreenMode = 'off',
+    p2Variant?: ShipVariant,
+  ): void {
     const wasActive = this.active;
     this.era = era;
     this.mapId = mapId;
     this.playerFaction = faction;
     this.playerVariant = shipVariant;
+    this.splitscreenMode = splitscreenMode;
+    this.clearSplitscreenState();
 
     if (!this.group.parent) {
       this.game.scene.add(this.group);
@@ -2602,14 +2665,16 @@ export class StarshipAssaultMode {
           child === this.game.hyperspace?.group ||
           (child as THREE.Sprite).isSprite ||
           child === this.game.player?.avatar?.root ||
-          child.name === 'order66-mission'
+          child.name === 'order66-mission' ||
+          child.name === 'VRCockpitRig'
         ) {
           continue;
         }
         // Keep ships & active bolt meshes managed separately
-        const isShip = this.game.ships?.some((s) => s.group === child);
+        const isShip = this.game.ships?.some((s) => s.group === child || s.cockpitRoot === child);
+        const isP2Ship = Object.values(this.ownedP2Ships).some((s) => s && (s.group === child || s.cockpitRoot === child));
         const isBolt = this.game.bolts?.list?.some((b) => b.mesh === child);
-        if (isShip || isBolt) continue;
+        if (isShip || isP2Ship || isBolt) continue;
         if (child.visible) {
           child.visible = false;
           this.savedIslandHidden.push(child);
@@ -2622,7 +2687,7 @@ export class StarshipAssaultMode {
       const sceneRef = this.game.scene;
       sceneRef.onBeforeRender = (...args: Parameters<THREE.Scene['onBeforeRender']>) => {
         if (prevHook) prevHook.apply(sceneRef, args);
-        if (this.active) this.applyMapAtmosphere();
+        if (this.active) this.applyMapAtmosphere(args[2] as THREE.Camera | undefined);
       };
     }
 
@@ -2739,29 +2804,27 @@ export class StarshipAssaultMode {
     // Place player flying their chosen starfighter at the friendly fleet entry point
     this.deployPlayerShip(shipVariant);
 
+    // Optional 2-Player Local Splitscreen deployment (Co-op wingman or Versus rival faction)
+    if (this.splitscreenMode !== 'off') {
+      this.splitInputs = this.game.input.createSplitscreenInputs('ship');
+      if (this.game.activeShip) {
+        this.game.activeShip.inputOverride = this.splitInputs.p1;
+      }
+      this.p2Faction =
+        this.splitscreenMode === 'versus'
+          ? (faction === 'alliance' ? 'empire' : 'alliance')
+          : faction;
+      const resolvedP2 =
+        p2Variant ??
+        (this.splitscreenMode === 'coop'
+          ? this.getSecondaryCoopVariant(this.p2Faction, this.playerVariant)
+          : this.getDefaultStandardVariant(this.p2Faction));
+      this.deployP2Ship(resolvedP2);
+    }
+
     // Sync camera-dependent skybox & ocean shader uniforms immediately for frame 0
     if (this.game.camera) {
-      if (this.coruscantSkyboxGroup) {
-        this.coruscantSkyboxGroup.position.copy(this.game.camera.position);
-      }
-      if (this.deathStarSkyboxGroup) {
-        this.deathStarSkyboxGroup.position.copy(this.game.camera.position);
-      }
-      if (this.scarifOceanUniforms) {
-        this.scarifOceanUniforms.uCameraPos.value.copy(this.game.camera.position);
-      }
-      if (this.kaminoOceanUniforms) {
-        this.kaminoOceanUniforms.uCameraPos.value.copy(this.game.camera.position);
-      }
-      if (this.cloudCitySkyboxGroup) {
-        this.cloudCitySkyboxGroup.position.copy(this.game.camera.position);
-      }
-      if (this.cloudCitySeaUniforms) {
-        this.cloudCitySeaUniforms.uCameraPos.value.copy(this.game.camera.position);
-      }
-      if (this.cloudCityTowerUniforms) {
-        this.cloudCityTowerUniforms.uCameraPos.value.copy(this.game.camera.position);
-      }
+      this.syncSkyboxesToCamera(this.game.camera);
     }
 
     // Refresh target list for radar & lock-on
@@ -2828,7 +2891,12 @@ export class StarshipAssaultMode {
     // Restore Meridian vehicles & ships visibility
     for (const c of this.game.cars) c.group.visible = true;
     for (const hv of this.game.hovers) hv.group.visible = true;
-    for (const s of this.game.ships) s.group.visible = true;
+    for (const s of this.game.ships) {
+      s.inputOverride = undefined;
+      s.group.visible = true;
+    }
+    this.clearSplitscreenState();
+    this.splitscreenMode = 'off';
     for (const v of Object.keys(this.ownedFallbackShips) as ShipVariant[]) {
       const fs = this.ownedFallbackShips[v];
       if (fs) {
@@ -2958,6 +3026,28 @@ export class StarshipAssaultMode {
       objectiveLabel = 'All enemy objectives destroyed - finish remaining fighters';
     }
 
+    let p2Status: AssaultP2Status | null = null;
+    if (this.splitscreenMode !== 'off') {
+      const p2 = this.p2Ship;
+      const p2Alive = !!(p2 && p2.state === 'flying');
+      p2Status = {
+        faction: this.p2Faction,
+        factionName: this.getFactionDisplayName(this.p2Faction),
+        shipName: p2?.name ?? this.p2Variant.toUpperCase(),
+        variant: this.p2Variant,
+        speedKmh: p2Alive ? Math.round(p2!.speed * 3.6) : 0,
+        shieldsPct: p2Alive ? clamp(Math.round((p2!.shields / Math.max(1, p2!.spec.maxShields)) * 100), 0, 100) : 0,
+        hullPct: p2Alive ? clamp(Math.round((p2!.hull / Math.max(1, p2!.spec.maxHull)) * 100), 0, 100) : 0,
+        heatPct: p2Alive ? clamp(Math.round(p2!.heat * 100), 0, 100) : 0,
+        overheated: p2Alive ? p2!.overheated : false,
+        boosting: p2Alive ? p2!.boosting : false,
+        kills: this.p2Kills,
+        deaths: this.p2Deaths,
+        respawnTimer: Math.max(0, this.p2RespawnTimer),
+        alive: p2Alive,
+      };
+    }
+
     return {
       active: this.active,
       era: this.era,
@@ -2983,10 +3073,29 @@ export class StarshipAssaultMode {
       awaitingShipSelect: this.awaitingShipSelect,
       winner: this.winner,
       elapsed: this.elapsed,
+      splitscreenMode: this.splitscreenMode,
+      p2: p2Status,
     };
   }
 
-  onPlayerDestroyed(): void {
+  onPlayerDestroyed(isPlayer2 = false): void {
+    if (isPlayer2) {
+      if (!this.active || this.splitscreenMode === 'off' || this.p2DeadHandled || this.winner) return;
+      this.p2DeadHandled = true;
+      this.p2Deaths++;
+      this.deductTicket(this.p2Faction, 1);
+      if (this.getTickets(this.p2Faction) <= 0) {
+        this.p2RespawnTimer = 0;
+        this.checkVictory();
+        return;
+      }
+      this.p2RespawnTimer = 2.4;
+      const p2Pos = this.p2Ship?.pos;
+      if (p2Pos) {
+        this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(1.3, p2Pos) : this.game.audio.explosion(p2Pos);
+      }
+      return;
+    }
     if (!this.active || this.playerDeadHandled || this.winner) return;
     this.playerDeadHandled = true;
     this.playerDeaths++;
@@ -3093,6 +3202,40 @@ export class StarshipAssaultMode {
     // Update player soft boundary & altitude guidance + water-skim / snow-dust FX
     this.updatePlayerFlightFX(clampedDt);
 
+    // Step Player 2 starfighter physics, arena constraints & auto-respawn in 2P Splitscreen mode
+    if (this.splitscreenMode !== 'off') {
+      if (this.game.activeShip && this.splitInputs) {
+        this.game.activeShip.inputOverride = this.splitInputs.p1;
+      }
+      const p2 = this.p2Ship;
+      if (p2 && p2.state === 'destroyed' && !this.p2DeadHandled && !this.winner) {
+        this.onPlayerDestroyed(true);
+      }
+      if (this.p2RespawnTimer > 0 && !this.winner) {
+        this.p2RespawnTimer -= clampedDt;
+        if (this.p2RespawnTimer <= 0) {
+          this.p2RespawnTimer = 0;
+          this.p2DeadHandled = false;
+          if (this.getTickets(this.p2Faction) > 0) {
+            this.deployP2Ship(this.p2Variant);
+          }
+        }
+      }
+      if (p2 && p2.occupied && p2.state === 'flying') {
+        if (this.splitInputs) p2.inputOverride = this.splitInputs.p2;
+        p2.pre(clampedDt);
+        const stepDt = this.game.perfTier <= 1 ? 1 / 60 : 1 / 120;
+        const maxSteps = this.game.perfTier === 0 ? 1 : this.game.perfTier === 1 ? 2 : 5;
+        const steps = Math.min(maxSteps, Math.max(1, Math.ceil(clampedDt / stepDt - 1e-6)));
+        const h = clampedDt / steps;
+        for (let s = 0; s < steps; s++) {
+          p2.fixed(h);
+        }
+        p2.sync();
+        this.applyP2ArenaConstraints(p2, clampedDt);
+      }
+    }
+
     // Update AI dogfight squadron & pooled laser bolts
     this.updateFighters(clampedDt);
     this.updateVisualBolts(clampedDt);
@@ -3113,25 +3256,68 @@ export class StarshipAssaultMode {
     return this.active ? this.targets : [];
   }
 
-  bestTarget(pos: THREE.Vector3, fwd: THREE.Vector3, range: number, maxAng: number): SpaceTarget | null {
+  bestTarget(
+    pos: THREE.Vector3,
+    fwd: THREE.Vector3,
+    range: number,
+    maxAng: number,
+    isPlayer2 = false,
+  ): SpaceTarget | null {
     if (!this.active) return null;
     let best: SpaceTarget | null = null;
     let bestScore = maxAng;
 
-    for (let i = 0; i < this.targets.length; i++) {
-      const t = this.targets[i];
-      if (!t.alive) continue;
+    const evalCandidate = (t: SpaceTarget) => {
+      if (!t.alive) return;
       _v1.copy(t.pos).sub(pos);
       const d = _v1.length();
-      if (d > range || d < 1e-3) continue;
+      if (d > range || d < 1e-3) return;
       const ang = fwd.angleTo(_v1.divideScalar(d));
-      // Slight preference toward close fighters and objectives near crosshair
       const score = ang * (t.isCapitalPart ? 1.06 : 1.0);
       if (ang < maxAng && score < bestScore) {
         bestScore = score;
         best = t;
       }
+    };
+
+    if (!isPlayer2 || this.p2Faction === this.playerFaction) {
+      for (let i = 0; i < this.targets.length; i++) {
+        evalCandidate(this.targets[i]);
+      }
+    } else {
+      // Versus P2: target P1's faction AI fighters & objectives
+      const enemyFac = this.playerFaction;
+      for (let i = 0; i < this.fighters.length; i++) {
+        const f = this.fighters[i];
+        if (f.slotActive && f.alive && f.faction === enemyFac) evalCandidate(f);
+      }
+      const objs = this.mapObjectives[this.mapId] ?? [];
+      for (let i = 0; i < objs.length; i++) {
+        const o = objs[i];
+        if (o.era && o.era !== this.era) continue;
+        if (this.isObjectiveShielded(o)) continue;
+        const isGatePart = o.id.startsWith('scarif-gate-gen-');
+        if (o.alive && (o.faction === enemyFac || (isGatePart && this.scarifShieldActive))) {
+          evalCandidate(o);
+        }
+      }
     }
+
+    // Versus PvP lock-on against the opposing human pilot
+    if (this.splitscreenMode === 'versus') {
+      if (!isPlayer2 && this.p2Ship && this.p2Ship.state === 'flying' && !this.p2Ship.isRadarHidden) {
+        this.p2PvpTarget.alive = true;
+        this.p2PvpTarget.pos.copy(this.p2Ship.pos);
+        this.p2PvpTarget.vel.copy(this.p2Ship.forward).multiplyScalar(this.p2Ship.speed);
+        evalCandidate(this.p2PvpTarget);
+      } else if (isPlayer2 && this.game.activeShip && this.game.activeShip.state === 'flying' && !this.game.activeShip.isRadarHidden) {
+        this.p1PvpTarget.alive = true;
+        this.p1PvpTarget.pos.copy(this.game.activeShip.pos);
+        this.p1PvpTarget.vel.copy(this.game.activeShip.forward).multiplyScalar(this.game.activeShip.speed);
+        evalCandidate(this.p1PvpTarget);
+      }
+    }
+
     return best;
   }
 
@@ -3139,9 +3325,10 @@ export class StarshipAssaultMode {
     pos: THREE.Vector3,
     fwd: THREE.Vector3,
     spd: number,
+    isPlayer2 = false,
   ): { point: THREE.Vector3; angle: number; target: SpaceTarget } | null {
     if (!this.active) return null;
-    const t = this.bestTarget(pos, fwd, 1500, 0.52);
+    const t = this.bestTarget(pos, fwd, 1500, 0.52, isPlayer2);
     if (!t) return null;
     const d = t.pos.distanceTo(pos);
     const travel = spd > 1 ? d / spd : 0;
@@ -3150,13 +3337,24 @@ export class StarshipAssaultMode {
     return { point, angle, target: t };
   }
 
-  visitEnemyShips(cb: (pos: THREE.Vector3, vel: THREE.Vector3, hitRadius: number, chasingPlayer: boolean) => void): void {
+  visitEnemyShips(
+    cb: (pos: THREE.Vector3, vel: THREE.Vector3, hitRadius: number, chasingPlayer: boolean) => void,
+    isPlayer2 = false,
+  ): void {
     if (!this.active) return;
-    const enemyFaction: AssaultFaction = this.playerFaction === 'alliance' ? 'empire' : 'alliance';
+    const myFaction = isPlayer2 ? this.p2Faction : this.playerFaction;
+    const enemyFaction: AssaultFaction = myFaction === 'alliance' ? 'empire' : 'alliance';
     for (let i = 0; i < this.fighters.length; i++) {
       const f = this.fighters[i];
       if (!f.slotActive || !f.alive || f.faction !== enemyFaction) continue;
       cb(f.pos, f.vel, f.radius, !!f.chasingPlayer);
+    }
+    if (this.splitscreenMode === 'versus') {
+      const opp = isPlayer2 ? this.game.activeShip : this.p2Ship;
+      if (opp && opp.state === 'flying' && !opp.isRadarHidden) {
+        _v5.copy(opp.forward).multiplyScalar(opp.speed);
+        cb(opp.pos, _v5, 5.2, true);
+      }
     }
   }
 
@@ -3165,9 +3363,35 @@ export class StarshipAssaultMode {
 
     const isMissile = b.kind === 'missile';
 
-    // 1. Player bolts hit enemy fighters & enemy map objectives
-    if (b.team === 'player') {
-      const enemyFaction: AssaultFaction = this.playerFaction === 'alliance' ? 'empire' : 'alliance';
+    // 1. Player 1 & Player 2 bolts hit enemy fighters, enemy objectives, and (in Versus) each other
+    if (b.team === 'player' || b.team === 'p2') {
+      const isP2 = b.team === 'p2';
+      const shooterFaction = isP2 ? this.p2Faction : this.playerFaction;
+      const enemyFaction: AssaultFaction = shooterFaction === 'alliance' ? 'empire' : 'alliance';
+
+      // Versus PvP direct dogfight hit test
+      if (this.splitscreenMode === 'versus') {
+        const oppShip = isP2 ? this.game.activeShip : this.p2Ship;
+        if (oppShip && oppShip.state === 'flying') {
+          const pvpHitR = isMissile ? 9.5 : 5.2;
+          if (distPointSeg3(oppShip.pos, from, to).d <= pvpHitR) {
+            if (!isP2) this.recordPlayerDamage(b.damage);
+            this.game.fx.burst(to, 0x80dcff, isMissile ? 28 : 14, 11, { life: 0.3, gravity: 0 });
+            oppShip.damage(b.damage);
+            if ((oppShip.state as string) === 'destroyed') {
+              if (isP2) {
+                this.p2Kills++;
+                this.game.hud?.toast('Player 2 shot down Player 1!', '#ff8468');
+              } else {
+                this.playerKills++;
+                this.ensurePlayerShipStat(this.playerVariant).kills++;
+                this.game.hud?.toast('Player 1 shot down Player 2!', '#66f0ff');
+              }
+            }
+            return true;
+          }
+        }
+      }
 
       // Check enemy AI fighters first
       for (let i = 0; i < this.fighters.length; i++) {
@@ -3178,9 +3402,13 @@ export class StarshipAssaultMode {
           f.hitByPlayerT = 4.0;
           f.lastHitPoint = (f.lastHitPoint ?? new THREE.Vector3()).copy(to);
           f.lastOverkill = isMissile;
-          this.recordPlayerDamage(Math.min(f.hp, b.damage));
+          if (!isP2) {
+            this.recordPlayerDamage(Math.min(f.hp, b.damage));
+          }
+          this.lastBoltKiller = isP2 ? 'p2' : 'p1';
           this.game.fx.burst(to, 0xffaa48, isMissile ? 30 : 12, 12, { life: 0.32, gravity: 0 });
           f.damage(b.damage);
+          this.lastBoltKiller = 'p1';
           return true;
         }
       }
@@ -3197,7 +3425,7 @@ export class StarshipAssaultMode {
         if (distPointSeg3(obj.pos, from, to).d <= hitR) {
           const dmg = isMissile ? b.damage * 1.45 : b.damage;
           obj.hitByPlayerT = 5.0;
-          if (obj.faction === enemyFaction) {
+          if (!isP2 && obj.faction === enemyFaction) {
             this.recordPlayerDamage(Math.min(obj.hp, dmg));
           }
           this.game.fx.burst(to, 0x70f0ff, isMissile ? 34 : 15, 14, { life: 0.36, gravity: 0 });
@@ -3962,6 +4190,11 @@ export class StarshipAssaultMode {
 
     this.game.activeShip = ship;
     ship.occupied = true;
+    ship.isSecondaryPlayer = false;
+    ship.boltTeam = 'player';
+    if (this.splitInputs) {
+      ship.inputOverride = this.splitInputs.p1;
+    }
     ship.placeFlying(spawnPos.x, spawnPos.y, spawnPos.z, sp.yaw, 80);
 
     const p = this.game.player;
@@ -3986,9 +4219,184 @@ export class StarshipAssaultMode {
     }
 
     // 1s lightspeed tunnel flight followed by the realspace reversion exit animation (atmospheric airspeeders deploy directly from hangar!)
-    if (resolved !== 'snowspeeder' && resolved !== 'cloud_car') {
+    if (resolved !== 'snowspeeder' && resolved !== 'cloud_car' && this.splitscreenMode === 'off') {
       this.game.hyperspace?.trigger(this.elapsed < 0.1 ? 1.12 : 1.02, 0.72);
     }
+  }
+
+  private clearSplitscreenState(): void {
+    if (this.game.activeShip) {
+      this.game.activeShip.inputOverride = undefined;
+    }
+    for (const v of Object.keys(this.ownedP2Ships) as ShipVariant[]) {
+      const s = this.ownedP2Ships[v];
+      if (s) {
+        s.occupied = false;
+        s.inputOverride = undefined;
+        s.group.visible = false;
+        if (s.cockpitRoot) s.cockpitRoot.visible = false;
+      }
+    }
+    this.p2Ship = null;
+    this.p2Kills = 0;
+    this.p2Deaths = 0;
+    this.p2RespawnTimer = 0;
+    this.p2DeadHandled = false;
+    this.splitInputs = null;
+  }
+
+  private getSecondaryCoopVariant(faction: AssaultFaction, p1Variant: ShipVariant): ShipVariant {
+    const candidates = ASSAULT_SHIPS.filter(
+      (s) => s.era === this.era && s.faction === faction && (!s.mapId || s.mapId === this.mapId),
+    );
+    const diff = candidates.find((c) => c.variant !== p1Variant && !isUniqueHeroShip(c.variant));
+    return diff ? diff.variant : this.getDefaultStandardVariant(faction);
+  }
+
+  private getP2ShipForVariant(variant: ShipVariant): Ship {
+    let target = this.ownedP2Ships[variant];
+    if (!target) {
+      const ShipCtor = this.game.ships[0].constructor as new (
+        g: Game,
+        x: number,
+        z: number,
+        yaw: number,
+        v: ShipVariant,
+      ) => Ship;
+      target = new ShipCtor(this.game, 0, 0, 0, variant);
+      target.isSecondaryPlayer = true;
+      target.boltTeam = 'p2';
+      this.ownedP2Ships[variant] = target;
+    }
+    return target;
+  }
+
+  private deployP2Ship(variant: ShipVariant): void {
+    const resolved =
+      isUniqueHeroShip(variant) && this.claimedHeroShips.has(variant)
+        ? this.getDefaultStandardVariant(this.p2Faction)
+        : variant;
+    this.p2Variant = resolved;
+    if (isUniqueHeroShip(resolved)) {
+      this.claimedHeroShips.add(resolved);
+    }
+
+    for (const v of Object.keys(this.ownedP2Ships) as ShipVariant[]) {
+      const s = this.ownedP2Ships[v];
+      if (s) {
+        s.occupied = false;
+        s.group.visible = false;
+        if (s.cockpitRoot) s.cockpitRoot.visible = false;
+      }
+    }
+
+    const sp =
+      this.mapId === 'hoth' && resolved === 'snowspeeder' && this.p2Faction === 'alliance'
+        ? { x: 24, y: 112, z: -315, yaw: 0 }
+        : this.getFactionSpawn(this.p2Faction);
+
+    const lateralOffset = this.splitscreenMode === 'coop' ? 30 : 0;
+    const rightX = -Math.cos(sp.yaw);
+    const rightZ = Math.sin(sp.yaw);
+    const spawnPos = _v7.set(
+      sp.x - Math.sin(sp.yaw) * 115 + rightX * lateralOffset,
+      sp.y + (this.splitscreenMode === 'coop' ? 6 : 0),
+      sp.z - Math.cos(sp.yaw) * 115 + rightZ * lateralOffset,
+    );
+    spawnPos.y = Math.max(spawnPos.y, this.safeMinY(spawnPos.x, spawnPos.z) + 46);
+    this.sanitizePointOutsideColliders(spawnPos, 42);
+
+    const p2 = this.getP2ShipForVariant(resolved);
+    p2.isSecondaryPlayer = true;
+    p2.boltTeam = 'p2';
+    p2.inputOverride = this.splitInputs?.p2;
+    p2.occupied = true;
+    p2.group.visible = true;
+    p2.placeFlying(spawnPos.x, spawnPos.y, spawnPos.z, sp.yaw, 80);
+    this.p2Ship = p2;
+
+    if (this.game.camera2) {
+      this.game.cam2?.resetUp();
+      const cd = p2.spec.camDist;
+      const ch = p2.spec.camHeight;
+      const backX = spawnPos.x - Math.sin(sp.yaw) * cd;
+      const backZ = spawnPos.z - Math.cos(sp.yaw) * cd;
+      this.game.camera2.position.set(backX, spawnPos.y + ch, backZ);
+      this.game.camera2.lookAt(
+        spawnPos.x + Math.sin(sp.yaw) * 44,
+        spawnPos.y + ch * 0.25,
+        spawnPos.z + Math.cos(sp.yaw) * 44,
+      );
+    }
+  }
+
+  private applyP2ArenaConstraints(ship: Ship, dt: number): void {
+    const px = ship.pos.x;
+    const py = ship.pos.y;
+    const pz = ship.pos.z;
+
+    if (this.mapId === 'death_star' && py < 0) {
+      const absX = Math.abs(px);
+      if (absX > DS_TRENCH_HALF_W - 3.5 && absX < DS_TRENCH_HALF_W + 14) {
+        const sign = px >= 0 ? 1 : -1;
+        ship.pos.x = lerp(px, sign * (DS_TRENCH_HALF_W - 4.2), Math.min(1, dt * 16));
+      }
+      if (py < DS_TRENCH_DEPTH + 3.2 && Math.abs(ship.pos.x) < DS_TRENCH_HALF_W - 2 && ship.forward.y > -0.45) {
+        ship.pos.y = lerp(py, DS_TRENCH_DEPTH + 4.0, Math.min(1, dt * 10));
+      }
+    }
+    if (this.enforcePlanetaryShield(ship, dt)) return;
+
+    const push = this.shipCollision(ship.pos, 3.4);
+    if (push) {
+      ship.pos.add(push.multiplyScalar(1.35));
+      ship.speed = Math.max(32, ship.speed * 0.55);
+      ship.damage(16);
+      this.game.fx.burst(ship.pos, 0x80dcff, 14, 10, { life: 0.3, gravity: 0 });
+    }
+
+    const radial = Math.hypot(px, pz);
+    const maxRadial =
+      this.mapId === 'scarif'
+        ? 3400
+        : this.mapId === 'death_star'
+          ? 2150
+          : this.mapId === 'coruscant'
+            ? 1850
+            : this.mapId === 'cloud_city'
+              ? 1350
+              : 1020;
+    if (radial > maxRadial) {
+      _v1.set(-px, 0, -pz).normalize();
+      _m4.lookAt(_v2.set(0, 0, 0), _v1.negate(), _upAxis);
+      ship.q.slerp(_q1.setFromRotationMatrix(_m4), 1 - Math.exp(-2.2 * dt));
+    }
+    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'death_star' ? 920 : 680;
+    if (this.mapId === 'coruscant') {
+      if (py < -220) ship.pos.y = lerp(py, -215, Math.min(1, dt * 3));
+      else if (py > maxAlt) ship.pos.y = lerp(py, maxAlt - 5, Math.min(1, dt * 3));
+    } else if (this.mapId === 'cloud_city') {
+      if (py < -26) ship.pos.y = lerp(py, -24, Math.min(1, dt * 5.5));
+      else if (py > maxAlt) ship.pos.y = lerp(py, maxAlt - 5, Math.min(1, dt * 2.5));
+    } else if (py > maxAlt) {
+      ship.pos.y = lerp(py, maxAlt - 5, Math.min(1, dt * 2.5));
+    }
+  }
+
+  /** Synchronize camera-centered skyboxes and ocean/cloud shader eye positions for multi-viewport (Splitscreen / VR). */
+  syncSkyboxesToCamera(cam: THREE.Camera): void {
+    const pos = cam.position;
+    if (this.coruscantSkyboxGroup) this.coruscantSkyboxGroup.position.copy(pos);
+    if (this.deathStarSkyboxGroup) this.deathStarSkyboxGroup.position.copy(pos);
+    if (this.cloudCitySkyboxGroup) this.cloudCitySkyboxGroup.position.copy(pos);
+    if (this.kaminoSkyDome) this.kaminoSkyDome.position.copy(pos);
+    if (this.hothSkyDome) this.hothSkyDome.position.set(pos.x, 0, pos.z);
+    if (this.scarifSkyDome) this.scarifSkyDome.position.copy(pos);
+    if (this.scarifSpaceStars) this.scarifSpaceStars.position.copy(pos);
+    if (this.scarifOceanUniforms) this.scarifOceanUniforms.uCameraPos.value.copy(pos);
+    if (this.kaminoOceanUniforms) this.kaminoOceanUniforms.uCameraPos.value.copy(pos);
+    if (this.cloudCitySeaUniforms) this.cloudCitySeaUniforms.uCameraPos.value.copy(pos);
+    if (this.cloudCityTowerUniforms) this.cloudCityTowerUniforms.uCameraPos.value.copy(pos);
   }
 
   deployRespawnShip(variant: ShipVariant): void {
@@ -4222,8 +4630,14 @@ export class StarshipAssaultMode {
   }
 
   /** Center directional shadow camera ahead of the active camera (snapped to texel grid) and place sun 980 m upstream. */
-  private positionFollowSun(sun: THREE.DirectionalLight, dirX: number, dirY: number, dirZ: number): void {
-    const cam = this.game.camera;
+  private positionFollowSun(
+    sun: THREE.DirectionalLight,
+    dirX: number,
+    dirY: number,
+    dirZ: number,
+    renderCam?: THREE.Camera,
+  ): void {
+    const cam = renderCam ?? this.game.camera;
     if (cam) {
       cam.getWorldDirection(_v1);
       const lead = this.game.isQualityGraphics ? 62 : 95;
@@ -4248,7 +4662,8 @@ export class StarshipAssaultMode {
     sun.updateMatrixWorld();
   }
 
-  private applyMapAtmosphere(): void {
+  private applyMapAtmosphere(renderCam?: THREE.Camera): void {
+    const activeCam = renderCam ?? this.game.camera;
     const scene = this.game.scene;
     const world = this.game.world;
     const isQ = this.game.isQualityGraphics;
@@ -4310,15 +4725,17 @@ export class StarshipAssaultMode {
           world.hemi.groundColor.setHex(0x4a7098);
           world.hemi.intensity = isQ ? 0.68 : 1.05;
         }
-        if (this.hothSkyDome && this.game.camera) {
-          this.hothSkyDome.position.set(this.game.camera.position.x, 0, this.game.camera.position.z);
+        if (this.hothSkyDome && activeCam) {
+          this.hothSkyDome.position.set(activeCam.position.x, 0, activeCam.position.z);
         }
         break;
       }
       case 'scarif': {
-        const camPos = this.game.camera?.position;
+        const camPos = activeCam?.position;
         const camY = camPos ? camPos.y : 110;
-        const shipY = this.game.activeShip ? this.game.activeShip.pos.y : camY;
+        const isCam2 = !!(this.game.camera2 && activeCam === this.game.camera2);
+        const refShip = isCam2 ? this.p2Ship : this.game.activeShip;
+        const shipY = refShip ? refShip.pos.y : camY;
         const sf = smoothstep(720, 2050, Math.max(camY, shipY));
 
         _cA.setHex(0x4eaef0).lerp(_cB.setHex(0x071d48), smoothstep(0.0, 0.54, sf));
@@ -13635,16 +14052,24 @@ export class StarshipAssaultMode {
     this.shipClassLosses.set(lostVariant, (this.shipClassLosses.get(lostVariant) ?? 0) + 1);
 
     const creditPlayer = byPlayer || f.hitByPlayerT > 0;
-    const isEnemy = f.faction !== this.playerFaction;
+    const isP2Kill = creditPlayer && this.lastBoltKiller === 'p2' && this.splitscreenMode !== 'off';
+    const isEnemy = f.faction !== (isP2Kill ? this.p2Faction : this.playerFaction);
 
     if (creditPlayer && isEnemy) {
-      this.playerKills++;
-      this.ensurePlayerShipStat(this.playerVariant).kills++;
-      this.shipClassPlayerKills.set(lostVariant, (this.shipClassPlayerKills.get(lostVariant) ?? 0) + 1);
-      this.deductTicket(f.faction, 1);
-      const facName = this.getFactionDisplayName(f.faction);
-      this.game.hud?.toast(`${f.name} destroyed (-1 ${facName})`, '#ffd84f');
-      this.game.input?.rumble(140, 0.35, 0.52);
+      if (isP2Kill) {
+        this.p2Kills++;
+        this.deductTicket(f.faction, 1);
+        const facName = this.getFactionDisplayName(f.faction);
+        this.game.hud?.toast(`P2 destroyed ${f.name} (-1 ${facName})`, '#78e6ff');
+      } else {
+        this.playerKills++;
+        this.ensurePlayerShipStat(this.playerVariant).kills++;
+        this.shipClassPlayerKills.set(lostVariant, (this.shipClassPlayerKills.get(lostVariant) ?? 0) + 1);
+        this.deductTicket(f.faction, 1);
+        const facName = this.getFactionDisplayName(f.faction);
+        this.game.hud?.toast(`${f.name} destroyed (-1 ${facName})`, '#ffd84f');
+        this.game.input?.rumble(140, 0.35, 0.52);
+      }
     } else if (!creditPlayer) {
       // Steady AI-vs-AI dogfight attrition (~1 shootdown every 10s), never stealing the final 2 tickets
       this.aiKillCooldown = 7.6 + this.rnd() * 3.0;
@@ -14646,10 +15071,25 @@ export class StarshipAssaultMode {
       }
 
       if (!b.fromCapital) {
-        // Check hit on player ship
+        // Check hit on player ship (P1)
         if (playerTargetable && b.faction !== this.playerFaction) {
           if (distPointSeg3(playerShip!.pos, b.prev, b.pos).d <= 4.4) {
             playerShip!.damage(7);
+            this.game.fx.burst(b.pos, b.color, isMob ? 5 : 10, 10, { life: 0.25, gravity: 0 });
+            b.active = false;
+            continue;
+          }
+        }
+        // Check hit on Player 2 ship in 2P Splitscreen
+        if (
+          this.splitscreenMode !== 'off' &&
+          this.p2Ship &&
+          this.p2Ship.state === 'flying' &&
+          !this.winner &&
+          b.faction !== this.p2Faction
+        ) {
+          if (distPointSeg3(this.p2Ship.pos, b.prev, b.pos).d <= 4.4) {
+            this.p2Ship.damage(7);
             this.game.fx.burst(b.pos, b.color, isMob ? 5 : 10, 10, { life: 0.25, gravity: 0 });
             b.active = false;
             continue;

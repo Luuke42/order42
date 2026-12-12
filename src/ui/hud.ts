@@ -62,6 +62,16 @@ const css = `
 #assaultRespawn{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:none;padding:12px 26px;font-size:14px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#e8f8ff;background:rgba(8,22,42,.78);border:1px solid rgba(112,216,255,.55);border-top:2px solid #ff5850;clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);text-align:center}
 #hud.assault-on #toasts{top:64px}
 #hud.assault-on #zone,#hud.assault-on #vitals,#hud.assault-on #vehicle,#hud.assault-on #cross,#hud.assault-on #lead,#hud.assault-on #lockbox{display:none !important}
+#hud.vr-on > *:not(#lensFx):not(#help):not(#bigmapWrap){display:none !important}
+#splitDivider{position:absolute;left:0;right:0;top:50%;height:2px;margin-top:-1px;background:linear-gradient(90deg,rgba(82,224,255,.35),rgba(140,238,255,.92) 50%,rgba(82,224,255,.35));box-shadow:0 0 12px rgba(82,224,255,.55);display:none;z-index:4;pointer-events:none}
+#splitDivider .spBadge{position:absolute;left:10px;padding:1px 7px;font-size:9px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;background:rgba(6,16,30,.86);border:1px solid rgba(110,224,255,.48)}
+#splitDivider .spBadge.p1{bottom:6px;color:#82f0ff}
+#splitDivider .spBadge.p2{top:6px;color:#ffcf78;border-color:rgba(255,196,102,.52)}
+#hud.split-on #splitDivider{display:block}
+#hud.split-on #vehicle{bottom:calc(50% + 12px)}
+#vehicleP2{bottom:max(14px,env(safe-area-inset-bottom));right:max(10px,env(safe-area-inset-right));min-width:196px;padding:7px 11px;font-variant-numeric:tabular-nums;display:none;border-right:2.5px solid #ffb84d}
+#vehicleP2 .big{font-size:25px;font-weight:800;line-height:1.0;letter-spacing:-.02em;color:#fff}
+#vehicleP2 .gear{font-size:16px;font-weight:800;float:right;line-height:1;color:#ffd878;background:rgba(255,204,96,.14);border:1px solid rgba(255,204,96,.48);padding:3px 7px;min-width:24px;text-align:center}
 #hud.ui-hidden > *:not(#lensFx):not(#help):not(#bigmapWrap){display:none !important}
 #prompt{bottom:96px;left:50%;transform:translateX(-50%);font-size:11.5px;padding:5px 14px;display:none;letter-spacing:.05em;text-transform:uppercase;border-left:2.5px solid #ffd84f}
 #cross{position:absolute;width:24px;height:24px;margin:-12px 0 0 -12px;border:1.5px solid rgba(110,240,255,.88);border-radius:50%;display:none;box-shadow:0 0 6px rgba(95,240,255,.45)}
@@ -187,7 +197,9 @@ export class HUD {
       <div id="cross"></div><div id="lead"></div><div id="lockbox"></div>
       <div id="missionObj" class="panel"></div>
       <div id="waypoint"><div class="wpDia"></div><div class="wpDist" id="wpDist"></div></div>
+      <div id="splitDivider"><span class="spBadge p1">P1</span><span class="spBadge p2">P2</span></div>
       <div id="vehicle" class="panel"></div>
+      <div id="vehicleP2" class="panel"></div>
       <div id="stick" class="panel"><canvas width="184" height="86"></canvas><div id="stickLabel"></div></div>
       <div id="bigmapWrap">
         <div id="bigmapBar">
@@ -398,6 +410,17 @@ export class HUD {
       this.el['hud'].classList.remove('ui-hidden');
     }
     this.lensFx.update(dt);
+    const vrOn = !!this.game.vr?.isActive();
+    const splitOn = !!this.game.isSplitscreenActive?.();
+    this.el['hud'].classList.toggle('vr-on', vrOn);
+    this.el['hud'].classList.toggle('split-on', splitOn && !vrOn);
+    if (vrOn) {
+      if (this.spaceDirty) {
+        this.spaceCtx.clearRect(0, 0, this.spaceCanvas.width, this.spaceCanvas.height);
+        this.spaceDirty = false;
+      }
+      return;
+    }
     if (this.uiHidden && !this.showBig && !this.showHelp) return;
     const game = this.game, p = game.player, mode = p.mode, inp = game.input;
     const pos = game.focusPos();
@@ -529,7 +552,10 @@ export class HUD {
     if (inCoruscant) this.coruscantPanel();
     else if (mode === 'car' && game.activeCar) this.carPanel();
     else if (mode === 'hover' && game.activeHover) this.hoverPanel();
-    this.shipReticle(!inCoruscant && mode === 'ship' && game.ship.state !== 'destroyed');
+    const showPodP2 = inPodrace && splitOn && !!game.podrace?.getStatus().p2;
+    this.show('vehicleP2', showPodP2);
+    if (showPodP2) this.podraceP2Panel();
+    this.shipReticle(!inCoruscant && mode === 'ship' && (game.ship.state !== 'destroyed' || (inAssault && splitOn)));
     this.show('cross', inCoruscant);
     if (inCoruscant) {
       this.el['cross'].style.left = `${innerWidth * 0.5}px`;
@@ -568,7 +594,7 @@ export class HUD {
             <div class="abCount" style="color:#ff8478">${st.empireTickets}</div>
           </div>
         </div>
-        <div class="abObj">${st.objectiveLabel}   |   KILLS ${st.playerKills}   DEATHS ${st.playerDeaths}</div>
+        <div class="abObj">${st.objectiveLabel}   |   ${st.p2 ? `P1 KILLS ${st.playerKills}  /  P2 KILLS ${st.p2.kills}` : `KILLS ${st.playerKills}   DEATHS ${st.playerDeaths}`}</div>
       `, true);
       this.show('assaultRespawn', false);
     } else {
@@ -887,6 +913,33 @@ export class HUD {
       ${this.game.podrace?.active ? `<div style="font-size:11px;opacity:.78;margin-top:4px;color:#ffd88a">${this.game.podrace.getStatus().circuitName} / ${this.game.podrace.getStatus().lengthKm} Circuit</div>` : lap.idx >= 0 ? `<div style="margin-top:6px;font-size:13px">Lap ${lap.count + 1} ${lap.active ? fmt(cur) : 'cross the line'} ${lap.valid ? '' : '<span style="color:#ff6060">INVALID</span>'} ${delta}<br>Last ${fmt(lap.last)} | Best <span style="color:#c08cff">${fmt(lap.best)}</span></div>` : '<div style="font-size:11px;opacity:.7;margin-top:4px">Race on Meridian Podrace Canyon for lap timing</div>'}`, true);
   }
 
+  private podraceP2Panel() {
+    const pst = this.game.podrace.getStatus();
+    const p2 = pst.p2;
+    if (!p2) return;
+    const ord = p2.place === 1 ? '1ST' : p2.place === 2 ? '2ND' : p2.place === 3 ? '3RD' : `${p2.place}TH`;
+    const p2Boosting = !!this.game.podrace.p2Pod?.boosting;
+    const statusLine = p2.destroyed
+      ? `<div style="font-size:11px;color:#ff4c4c;font-weight:700">WRECKED - RESPAWNING...</div>`
+      : p2.onFire
+        ? `<div style="font-size:11px;color:#ff5530;font-weight:700">ENGINES ON FIRE!</div>`
+        : p2.repairing
+          ? `<div style="font-size:11px;color:#5ff0ff;font-weight:700">REPAIRING ENGINES...</div>`
+          : `<div style="font-size:10px;opacity:.82;color:#ffe29a">${p2.name}</div>`;
+    this.set(
+      'vehicleP2',
+      `<span class="gear">P2 ${ord}</span><div class="big">${p2.speedKmh}<span style="font-size:13px"> km/h</span></div>` +
+      `<div style="font-size:10.5px;margin-top:4px">BOOST${p2Boosting ? ' / ACTIVE' : ''}</div>` +
+      `<div class="bar"><i style="width:${Math.round(p2.boostPct)}%;background:#5ff0ff"></i></div>` +
+      `<div style="font-size:10.5px">ENGINE TEMP${p2.heatPct > 78 ? ' <b style="color:#ff4c4c">DANGER</b>' : ''}</div>` +
+      `<div class="bar"><i style="width:${Math.round(p2.heatPct)}%;background:${p2.heatPct > 80 ? '#ff3828' : p2.heatPct > 62 ? '#ffaa30' : '#ff80f0'}"></i></div>` +
+      `<div style="font-size:10.5px">INTEGRITY ${Math.round(p2.hullPct)}%</div>` +
+      `<div class="bar"><i style="width:${Math.round(p2.hullPct)}%;background:${p2.hullPct < 35 ? '#ff4040' : '#5fe07a'}"></i></div>` +
+      statusLine,
+      true,
+    );
+  }
+
   private coruscantPanel() {
     const cst = this.game.coruscantCity.getStatus();
     const gp = this.game.input.usingGamepad;
@@ -952,9 +1005,18 @@ export class HUD {
       ${battleHtml}`, true);
   }
 
-  private project(v: THREE.Vector3): { x: number; y: number; vis: boolean } {
-    const p = v.clone().project(this.game.camera);
-    return { x: (p.x * 0.5 + 0.5) * innerWidth, y: (-p.y * 0.5 + 0.5) * innerHeight, vis: p.z < 1 && p.z > -1 };
+  private project(
+    v: THREE.Vector3,
+    cam: THREE.Camera = this.game.camera,
+    vy0 = 0,
+    vh = innerHeight,
+  ): { x: number; y: number; vis: boolean } {
+    const p = v.clone().project(cam);
+    return {
+      x: (p.x * 0.5 + 0.5) * innerWidth,
+      y: vy0 + (-p.y * 0.5 + 0.5) * vh,
+      vis: p.z < 1 && p.z > -1,
+    };
   }
 
   private shipReticle(on: boolean) {
@@ -976,24 +1038,100 @@ export class HUD {
     ctx.clearRect(0, 0, w, h);
     this.spaceDirty = true;
 
-    const cam = this.game.camera;
+    const splitAssault = !!(this.game.assault?.active && this.game.assault.splitscreenMode !== 'off');
+    if (splitAssault) {
+      const halfH = Math.floor(h * 0.5);
+      if (this.game.ship && this.game.ship.state !== 'destroyed') {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, w, halfH);
+        ctx.clip();
+        this.drawSpaceTacticalViewport(ctx, w, 0, halfH, this.game.camera, this.game.ship, false);
+        ctx.restore();
+      }
+      const p2 = this.game.assault.p2Ship;
+      if (p2 && p2.state !== 'destroyed') {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, halfH, w, h - halfH);
+        ctx.clip();
+        this.drawSpaceTacticalViewport(ctx, w, halfH, h - halfH, this.game.camera2, p2, true);
+        ctx.restore();
+      } else if (this.game.assault.getStatus().p2) {
+        const p2St = this.game.assault.getStatus().p2!;
+        ctx.save();
+        ctx.font = '800 13px "Segoe UI", Consolas, monospace';
+        ctx.fillStyle = '#ffd080';
+        ctx.textAlign = 'center';
+        ctx.fillText(
+          p2St.respawnTimer > 0 ? `PLAYER 2 RESPAWNING IN ${p2St.respawnTimer.toFixed(1)}S...` : 'PLAYER 2 DOWN',
+          w * 0.5,
+          halfH + (h - halfH) * 0.5,
+        );
+        ctx.restore();
+      }
+      return;
+    }
+
+    this.drawSpaceTacticalViewport(ctx, w, 0, h, this.game.camera, this.game.ship, false);
+  }
+
+  private drawSpaceTacticalViewport(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    vy0: number,
+    vh: number,
+    cam: THREE.Camera,
+    ship: Game['ship'],
+    isPlayer2: boolean,
+  ) {
     const camPos = cam.position;
-    const lockedTarget = this.game.ship.lock.target;
+    const lockedTarget = ship.lock.target;
     const inAssault = !!this.game.assault?.active;
     const inNonnah = !!this.game.nonnah?.active;
     const inSullust = !!this.game.sullust?.active;
     const inJedi = !!this.game.jediStarfighter?.active;
     const inSpace = !inAssault && !inNonnah && !inSullust && !inJedi && !!this.game.space?.inSpace;
+    const myFaction = inAssault
+      ? (isPlayer2 ? this.game.assault.p2Faction : this.game.assault.playerFaction)
+      : 'alliance';
     // In Starship Assault, Rebels & Galactic Republic ('alliance') are always Blue and Empire & Separatists ('empire') are always Red
-    const enemyIsBlue = inAssault && this.game.assault?.playerFaction === 'empire';
+    const enemyIsBlue = inAssault && myFaction === 'empire';
     const allyIsRed = enemyIsBlue;
 
     type Contact = { pos: THREE.Vector3; team: 'enemy' | 'ally' | 'capital'; name: string; dist: number };
     const contacts: Contact[] = [];
     if (inAssault && this.game.assault) {
+      const flipTeams = isPlayer2 && this.game.assault.p2Faction !== this.game.assault.playerFaction;
       for (const c of this.game.assault.getRadarContacts()) {
         const d = c.pos.distanceTo(camPos);
-        if (d < 2200) contacts.push({ ...c, dist: d });
+        if (d < 2200) {
+          const team: Contact['team'] = flipTeams
+            ? (c.team === 'enemy' ? 'ally' : c.team === 'ally' ? 'enemy' : 'capital')
+            : c.team;
+          contacts.push({ ...c, team, dist: d });
+        }
+      }
+      if (this.game.assault.splitscreenMode === 'versus') {
+        const opp = isPlayer2 ? this.game.activeShip : this.game.assault.p2Ship;
+        if (opp && opp.state === 'flying' && !opp.isRadarHidden) {
+          contacts.push({
+            pos: opp.pos,
+            team: 'enemy',
+            name: isPlayer2 ? 'PLAYER 1' : 'PLAYER 2',
+            dist: opp.pos.distanceTo(camPos),
+          });
+        }
+      } else if (this.game.assault.splitscreenMode === 'coop') {
+        const mate = isPlayer2 ? this.game.activeShip : this.game.assault.p2Ship;
+        if (mate && mate.state === 'flying') {
+          contacts.push({
+            pos: mate.pos,
+            team: 'ally',
+            name: isPlayer2 ? 'P1 WINGMAN' : 'P2 WINGMAN',
+            dist: mate.pos.distanceTo(camPos),
+          });
+        }
       }
     } else if (inNonnah && this.game.nonnah) {
       for (const c of this.game.nonnah.getRadarContacts()) {
@@ -1026,26 +1164,28 @@ export class HUD {
 
     const tmp = _hudTmp;
     const camFwd = _hudCamFwd.set(0, 0, -1).applyQuaternion(cam.quaternion);
-    const compact = w < 960 || h < 540 || this.touchControls.shouldShow();
+    const isSplitHalf = vh < this.spaceCanvas.height * 0.75;
+    const compact = w < 960 || vh < 340 || this.touchControls.shouldShow();
     const maxLabeled = compact ? 4 : 8;
     const maxArrows = compact ? 3 : 4;
     let labeledEnemies = 0;
     let edgeArrows = 0;
+    const cyMid = vy0 + vh * 0.5;
 
     for (let i = 0; i < contacts.length; i++) {
       const c = contacts[i];
       tmp.copy(c.pos).project(cam);
       const inFront = camFwd.dot(_hudRel.copy(c.pos).sub(camPos)) > 0;
       const sx = (tmp.x * 0.5 + 0.5) * w;
-      const sy = (-tmp.y * 0.5 + 0.5) * h;
-      const onScreen = inFront && sx >= 24 && sx <= w - 24 && sy >= 24 && sy <= h - 24;
+      const sy = vy0 + (-tmp.y * 0.5 + 0.5) * vh;
+      const onScreen = inFront && sx >= 24 && sx <= w - 24 && sy >= vy0 + 18 && sy <= vy0 + vh - 18;
 
       if (onScreen) {
         if (c.team === 'enemy') {
           const isLocked = !!(lockedTarget && lockedTarget.pos.distanceToSquared(c.pos) < 4);
-          const sz = (isLocked ? 14 : c.dist < 420 ? 11 : 8) * (compact ? 0.62 : 1);
+          const sz = (isLocked ? 14 : c.dist < 420 ? 11 : 8) * (compact ? 0.68 : 1);
           ctx.strokeStyle = isLocked ? '#ff9640' : enemyIsBlue ? '#48d4ff' : '#ff4848';
-          ctx.lineWidth = (isLocked ? 2.2 : 1.6) * (compact ? 0.72 : 1);
+          ctx.lineWidth = (isLocked ? 2.2 : 1.6) * (compact ? 0.78 : 1);
           // Crisp corner bracket box around enemy fighter!
           const b = sz * 0.45;
           ctx.beginPath();
@@ -1058,52 +1198,53 @@ export class HUD {
           if (labeledEnemies < maxLabeled) {
             labeledEnemies++;
             ctx.fillStyle = isLocked ? '#ffd080' : enemyIsBlue ? 'rgba(156,232,255,0.94)' : 'rgba(255,150,150,0.92)';
-            ctx.font = compact ? 'bold 7.5px Segoe UI, system-ui, sans-serif' : 'bold 10px Segoe UI, system-ui, sans-serif';
+            ctx.font = compact ? 'bold 8px Segoe UI, system-ui, sans-serif' : 'bold 10px Segoe UI, system-ui, sans-serif';
             ctx.textAlign = 'center';
-            ctx.fillText(`${Math.round(c.dist)}m`, sx, sy + sz + (compact ? 8 : 11));
+            const tag = c.name === 'PLAYER 1' || c.name === 'PLAYER 2' ? `${c.name} ${Math.round(c.dist)}m` : `${Math.round(c.dist)}m`;
+            ctx.fillText(tag, sx, sy + sz + (compact ? 9 : 11));
           }
         } else if (c.team === 'ally') {
-          const as = compact ? 0.64 : 1;
+          const as = compact ? 0.68 : 1;
           ctx.strokeStyle = allyIsRed ? 'rgba(255, 92, 84, 0.54)' : 'rgba(78, 220, 255, 0.50)';
-          ctx.lineWidth = compact ? 0.9 : 1.2;
+          ctx.lineWidth = compact ? 0.95 : 1.2;
           ctx.beginPath();
           ctx.moveTo(sx, sy - 6 * as); ctx.lineTo(sx + 5.5 * as, sy + 4.5 * as); ctx.lineTo(sx - 5.5 * as, sy + 4.5 * as); ctx.closePath();
           ctx.stroke();
         } else {
           // Hostile Capital Ship / Frigate diamond marker
-          const ds = compact ? 6 : 9;
+          const ds = compact ? 6.5 : 9;
           ctx.strokeStyle = inAssault
             ? (enemyIsBlue ? 'rgba(86, 224, 255, 0.90)' : 'rgba(255, 92, 78, 0.88)')
             : 'rgba(255, 198, 72, 0.85)';
-          ctx.lineWidth = compact ? 1.1 : 1.5;
+          ctx.lineWidth = compact ? 1.15 : 1.5;
           ctx.beginPath();
           ctx.moveTo(sx, sy - ds); ctx.lineTo(sx + ds, sy); ctx.lineTo(sx, sy + ds); ctx.lineTo(sx - ds, sy); ctx.closePath();
           ctx.stroke();
           ctx.fillStyle = inAssault
             ? (enemyIsBlue ? 'rgba(176, 240, 255, 0.90)' : 'rgba(255, 178, 168, 0.90)')
             : 'rgba(255, 224, 130, 0.85)';
-          ctx.font = compact ? 'bold 7.5px Segoe UI, system-ui, sans-serif' : 'bold 9.5px Segoe UI, system-ui, sans-serif';
+          ctx.font = compact ? 'bold 8px Segoe UI, system-ui, sans-serif' : 'bold 9.5px Segoe UI, system-ui, sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText(`${Math.round(c.dist)}m`, sx, sy + ds + (compact ? 8 : 11));
+          ctx.fillText(`${Math.round(c.dist)}m`, sx, sy + ds + (compact ? 9 : 11));
         }
       } else if (c.team === 'enemy' && edgeArrows < maxArrows) {
         // Off-screen directional chevron arrow pointing to nearest enemy fighters!
         edgeArrows++;
         let dx = sx - w * 0.5;
-        let dy = sy - h * 0.5;
+        let dy = sy - cyMid;
         if (!inFront) { dx = -dx; dy = -dy; }
         const ang = Math.atan2(dy, dx);
         const padX = w * 0.5 - (compact ? 18 : 32);
-        const padY = h * 0.5 - (compact ? 18 : 32);
+        const padY = vh * 0.5 - (compact ? 16 : 28);
         const cosA = Math.cos(ang), sinA = Math.sin(ang);
         const scale = Math.min(Math.abs(padX / (cosA || 1e-4)), Math.abs(padY / (sinA || 1e-4)));
         const ex = w * 0.5 + cosA * scale;
-        const ey = h * 0.5 + sinA * scale;
+        const ey = cyMid + sinA * scale;
 
         ctx.save();
         ctx.translate(ex, ey);
         ctx.rotate(ang);
-        if (compact) ctx.scale(0.65, 0.65);
+        if (compact) ctx.scale(0.7, 0.7);
         ctx.fillStyle = enemyIsBlue ? 'rgba(72, 208, 255, 0.86)' : 'rgba(255, 72, 72, 0.84)';
         ctx.beginPath();
         ctx.moveTo(10, 0);
@@ -1116,7 +1257,7 @@ export class HUD {
       }
     }
 
-    this.drawBattlefrontAssaultHUD(ctx, w, h, contacts);
+    this.drawBattlefrontAssaultHUD(ctx, w, vy0, vh, contacts, cam, ship, isPlayer2, isSplitHalf);
   }
 
   /**
@@ -1129,10 +1270,14 @@ export class HUD {
   private drawBattlefrontAssaultHUD(
     ctx: CanvasRenderingContext2D,
     w: number,
-    h: number,
+    vy0: number,
+    vh: number,
     contacts: { pos: THREE.Vector3; team: 'enemy' | 'ally' | 'capital'; name: string; dist: number }[],
+    cam: THREE.Camera = this.game.camera,
+    s: Game['ship'] = this.game.ship,
+    isPlayer2 = false,
+    isSplitHalf = false,
   ) {
-    const s = this.game.ship;
     const assault = this.game.assault;
     const inAssault = !!assault?.active;
     const inNonnah = !!this.game.nonnah?.active;
@@ -1140,7 +1285,7 @@ export class HUD {
     const inJedi = !!this.game.jediStarfighter?.active;
     const t = this.game.time;
     const touchOn = this.touchControls.shouldShow();
-    const compact = w < 960 || h < 540 || touchOn;
+    const compact = w < 960 || vh < 340 || touchOn;
 
     const shFrac = THREE.MathUtils.clamp(s.shields / Math.max(1, s.spec.maxShields), 0, 1);
     const hullFrac = THREE.MathUtils.clamp(s.hull / Math.max(1, s.spec.maxHull), 0, 1);
@@ -1197,10 +1342,10 @@ export class HUD {
     // ------------------------------------------------------------------
     // 1. TOP-LEFT CLASSIC BATTLEFRONT II CIRCULAR SPACE RADAR (desktop)
     // ------------------------------------------------------------------
-    if (!compact && (inAssault || inNonnah || inSullust || inJedi)) {
-      const rx = 80;
-      const ry = 82;
-      const R = 58;
+    if ((!compact || isSplitHalf) && (inAssault || inNonnah || inSullust || inJedi)) {
+      const rx = isSplitHalf ? 64 : 80;
+      const ry = vy0 + (isSplitHalf ? 62 : 82);
+      const R = isSplitHalf ? 42 : 58;
       ctx.save();
       // Translucent holo-blue circular radar disc
       const rg = ctx.createRadialGradient(rx, ry, 4, rx, ry, R);
@@ -1253,7 +1398,7 @@ export class HUD {
       const radarRange = (inNonnah || inSullust || inJedi) ? 1450 : assault.mapId === 'coruscant' ? 1650 : 1050;
       const rel = _hudRel;
 
-      const radarEnemyBlue = !inNonnah && !inSullust && !inJedi && assault.playerFaction === 'empire';
+      const radarEnemyBlue = !inNonnah && !inSullust && !inJedi && (isPlayer2 ? assault.p2Faction : assault.playerFaction) === 'empire';
       for (let i = 0; i < contacts.length; i++) {
         const c = contacts[i];
         rel.copy(c.pos).sub(s.pos);
@@ -1321,13 +1466,13 @@ export class HUD {
     // ------------------------------------------------------------------
     // 2. CENTER CLASSIC BF2 CURVED COCKPIT ARCS & BORE RETICLE
     // ------------------------------------------------------------------
-    const aim = this.project(_hudAim.copy(s.pos).addScaledVector(s.forward, 250));
+    const aim = this.project(_hudAim.copy(s.pos).addScaledVector(s.forward, 250), cam, vy0, vh);
     const ax = aim.vis ? THREE.MathUtils.clamp(aim.x, w * 0.2, w * 0.8) : w * 0.5;
-    const ay = aim.vis ? THREE.MathUtils.clamp(aim.y, h * 0.2, h * 0.8) : h * 0.5;
-    const arcR = compact ? Math.min(48, h * 0.13) : Math.min(126, h * 0.19);
-    const arcGap = compact ? 5.5 : 9;
-    const arcW1 = compact ? 2.4 : 4.2;
-    const arcW2 = compact ? 2.0 : 3.6;
+    const ay = aim.vis ? THREE.MathUtils.clamp(aim.y, vy0 + vh * 0.2, vy0 + vh * 0.8) : vy0 + vh * 0.5;
+    const arcR = isSplitHalf ? Math.min(72, vh * 0.21) : compact ? Math.min(48, vh * 0.13) : Math.min(126, vh * 0.19);
+    const arcGap = compact && !isSplitHalf ? 5.5 : 8.5;
+    const arcW1 = compact && !isSplitHalf ? 2.4 : 4.0;
+    const arcW2 = compact && !isSplitHalf ? 2.0 : 3.4;
 
     // Left Curved Cockpit Arcs: Shield (outer cyan) + Hull (inner green/amber/red)
     // Angles go bottom-left -> top-left so bars fill bottom-to-top naturally!
@@ -1343,7 +1488,7 @@ export class HUD {
     drawSegmentedArc(ax, ay, arcR - arcGap, Math.PI * 0.17, -Math.PI * 0.17, 10, heatFrac, heatColor, 'rgba(92,216,255,0.12)', arcW2);
 
     // Subtle crisp arc tip micro-readouts + Battlefront II Dual Starfighter Ability Widgets (desktop)
-    if (!compact) {
+    if (!compact || isSplitHalf) {
       ctx.save();
       ctx.font = '700 9.5px "Segoe UI", Consolas, monospace';
       if (this.game.perfTier > 1) {
@@ -1435,11 +1580,13 @@ export class HUD {
         ctx.restore();
       };
 
-      const tileY = Math.min(h - 46, ay + arcR + 18);
-      drawAbilityTile(ab1, gp ? 'LB' : 'SHF', ax - 54, tileY, false);
+      const tileY = Math.min(vy0 + vh - 36, ay + arcR + (isSplitHalf ? 10 : 18));
+      const k1Lbl = isPlayer2 ? 'P2-1' : gp ? 'LB' : 'SHF';
+      const k2Lbl = isPlayer2 ? 'P2-2' : gp ? 'RB' : 'E';
+      drawAbilityTile(ab1, k1Lbl, ax - 54, tileY, false);
       drawAbilityTile(
         ab2,
-        gp ? 'RB' : 'E',
+        k2Lbl,
         ax + 54,
         tileY,
         !!(s.usesTargetLock && s.lock.target && s.lock.target.alive && s.lock.t >= 1 && ab2.ready),
@@ -1454,11 +1601,11 @@ export class HUD {
         : inJedi
           ? this.game.jediStarfighter.leadPoint(s.pos, s.forward, 560 + s.speed)
         : inAssault
-        ? assault.leadPoint(s.pos, s.forward, 560 + s.speed)
+        ? assault.leadPoint(s.pos, s.forward, 560 + s.speed, isPlayer2)
         : this.game.space?.inSpace
           ? this.game.space.leadPoint(s.pos, s.forward, 560 + s.speed)
           : this.game.enemies.leadPoint(s.pos, s.forward, 560 + s.speed);
-    const lp = lead ? this.project(lead.point) : null;
+    const lp = lead ? this.project(lead.point, cam, vy0, vh) : null;
     const isTouchHud = this.touchControls.shouldShow();
     const onTarget = !!(
       lp &&
@@ -1499,7 +1646,7 @@ export class HUD {
     // Lead indicator diamond + subtle tether line from target
     if (lp && lp.vis) {
       if (s.lock.target && s.lock.target.alive) {
-        const tp = this.project(s.lock.target.pos);
+        const tp = this.project(s.lock.target.pos, cam, vy0, vh);
         if (tp.vis) {
           ctx.strokeStyle = 'rgba(255, 216, 79, 0.35)';
           ctx.lineWidth = 1;
@@ -1525,7 +1672,7 @@ export class HUD {
 
     // Auto-targeting missile lock-on rotating corner bracket
     if (s.lock.target && s.lock.target.alive) {
-      const lb = this.project(s.lock.target.pos);
+      const lb = this.project(s.lock.target.pos, cam, vy0, vh);
       if (lb.vis) {
         const locked = s.lock.t >= 1;
         const sz = (locked ? 20 : 34 - s.lock.t * 14) * (compact ? 0.64 : 1);
@@ -1660,6 +1807,7 @@ const HELP_HTML = `<h3 style="margin:0 0 8px;letter-spacing:.06em;text-transform
 <tr><td>Space Hangars &amp; Capital Ships</td><td>Fly straight UP into Meridian Orbit (or launch from Debug menu): <b>2 Imperial Star Destroyers + 2 Alliance Cruisers + Escort Frigates.</b> Fly into any illuminated <b>Hangar Bay</b> and press <b>F / Triangle (Y)</b> to land, board parked faction fighters (TIE Interceptor/Bomber or X-Wing/A-Wing/ARC-170), slash through the <b>Blast Door</b>, destroy the <b>Reactor Core</b>, and <b>evacuate within 20 seconds</b> before self-destruct detonation.</td></tr>
 <tr><td>Order 66 Campaign</td><td>5-act story mission with <b>auto-saving checkpoints</b>: Burning Jedi Temple, Rainy Cyberpunk City (Speeder Bike), Bioluminescent Alien Jungle (ARC-170), Orbital Space Battle, Abandoned Ice Moon Temple and Holocron.</td></tr>
 <tr><td>Repulsorcraft &amp; Starfighters</td><td><b>Speeder Bike / Podracer:</b> WASD / RT+LT+LS | Podracer Q/E or L1/R1 tilt, Shift/A boost, hold C/B repair | F / Triangle exit<br><b>Starfighters:</b> Space/A lift off | Mouse/RS pitch &amp; yaw | A/D &amp; LS roll/throttle | RMB/L2 zoom | <b>Shift (or Q) / L1 = Ability 1</b> (S-Foil Boost, Astromech Repair, ECM Jammer, Stygium Cloak, Deflector Surge, Seismic Charge, Force Reflexes) | <b>E (or R) / R1 = Ability 2</b> (Proton Torpedoes, Multi-Missile Salvo, Heat Sink, Laser Barrage, Composite Beam, Buzz-Droid Pod, Force Lightning) | LMB/R2 lasers | X/Left S-foils | F/Triangle land.</td></tr>
+<tr><td>2-Player Splitscreen &amp; PCVR</td><td><b>2P Splitscreen (Starship Assault Co-op / Versus &amp; Podracing):</b> Top = Player 1, Bottom = Player 2. Supports <b>2 Gamepads</b> (Pad 1 = P1, Pad 2 = P2), <b>1 Gamepad + KB/Mouse</b> (KB/Mouse = P1, Pad = P2), or <b>Shared Keyboard</b> (WASD/Mouse = P1, Arrow Keys / IJKL + Enter / Numpad 0 fire + Right Shift boost = P2). Press <b>P</b> to cycle Player 2 camera (Chase / Close / 3D Cockpit).<br><b>PCVR &amp; VR Stereo 360 Cockpit Mode:</b> Press <b>V</b> (or toggle VR Cockpit Mode in Menu / Options) to enter native <b>OpenXR / WebXR</b> headset stereo (SteamVR, Quest Link, Index, Vive) with motion controller flight input, or Desktop <b>Side-by-Side 64mm IPD Stereo 360 Cockpit</b> preview (hold <b>Alt + Mouse</b> or <b>[ / ]</b> &amp; <b>PageUp / PageDown</b> to look 360 degrees around the cockpit, <b>Home</b> or <b>Left Stick Click</b> to recenter). Press <b>T / C</b> in Podracers to enter 1st-person 3D Cockpit cam.</td></tr>
 <tr><td>Menu &amp; Debug</td><td><b>Esc / Options (Start)</b> opens the centered-left menu (Level Selection, Options, Debug Vehicle Spawner) | <b>J (or F10) / L3</b> Hide UI | Hotkeys: <b>F2-F9</b> spawn starfighters &amp; repulsorcraft | <b>M / Share</b> Fast-Travel Map</td></tr>
 </table>
 <p style="margin:8px 0 0;opacity:.78">Escape Order 42 - open-source prototype, no data collected. Character: Quaternius UAL (CC0).</p>`;

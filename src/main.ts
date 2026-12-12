@@ -3,12 +3,12 @@ import { getBestGamepad, PAD, readGamepadState } from './core/input';
 import { Audio } from './core/audio';
 import { assetUrl } from './core/assetUrl';
 import { loadAvatarAssets } from './entities/avatar';
-import { loadFotgAssets } from './entities/fotgModels';
+import { loadFotgAssets, preloadFotgHangarAssets } from './entities/fotgModels';
 import { preloadTerrainPhotoTextures } from './world/terrainTextures';
 import { Order66Mission } from './missions/order66';
 import { SULLUST_HANGAR_SHIPS } from './missions/sullust';
 import { JEDI_HANGAR_SHIPS } from './missions/jediStarfighter';
-import { ASSAULT_ERAS, ASSAULT_MAPS, ASSAULT_SHIPS, AssaultEra, AssaultFaction, AssaultMapId, AssaultStatus } from './modes/starshipAssault';
+import { ASSAULT_ERAS, ASSAULT_MAPS, ASSAULT_SHIPS, AssaultEra, AssaultFaction, AssaultMapId, AssaultSplitscreenMode, AssaultStatus } from './modes/starshipAssault';
 import { PODRACE_CIRCUITS, PodraceCircuitId } from './modes/tatooinePodrace';
 import { AIRSPEEDER_ROSTER, AirspeederId, AirspeederSpec, CORUSCANT_MODES, CoruscantModeKind } from './modes/coruscantSpeeder';
 import { getPodracerSpec, PODRACER_ROSTER, PodracerId, PodracerSpec } from './vehicles/hover';
@@ -182,6 +182,7 @@ const hgLaunchBtn = document.getElementById('hgLaunchBtn') as HTMLButtonElement;
 const hgHint = document.getElementById('hgHint')!;
 
 const briefingOverlay = document.getElementById('briefingOverlay')!;
+briefingOverlay.style.display = 'none';
 const briefingHoloCanvas = document.getElementById('briefingHoloCanvas') as HTMLCanvasElement;
 const rbHoloLabel = document.getElementById('rbHoloLabel')!;
 const rbTheaterTag = document.getElementById('rbTheaterTag')!;
@@ -399,6 +400,7 @@ const pendingOpts = {
   invertFlightY: true,
   shipCamMode: 'standard' as ShipCamMode,
   touchControlsMode: 'auto' as 'auto' | 'on' | 'off',
+  vrRequested: false,
 };
 
 type MenuView = 'main' | 'assault' | 'squadrons' | 'nonnah' | 'podrace' | 'coruscant' | 'options' | 'debug';
@@ -455,6 +457,8 @@ let selectedEra: AssaultEra = 'clone_wars';
 let selectedMap: AssaultMapId = 'coruscant';
 let selectedFaction: AssaultFaction = 'alliance';
 let selectedShip: ShipVariant = 'arc170';
+let selectedAssaultSplit: AssaultSplitscreenMode = 'off';
+let selectedAssaultP2Ship: ShipVariant = 'v19';
 let selectedSquadronMission: SquadronMissionId = 'nonnah';
 const NONNAH_REBEL_SHIPS = ASSAULT_SHIPS.filter((s) => s.era === 'gcw' && s.faction === 'alliance' && (!s.mapId || s.variant === 'snowspeeder'));
 const JEDI_RESPAWN_SHIPS = ASSAULT_SHIPS.filter((s) => s.era === 'clone_wars' && s.faction === 'alliance' && !s.mapId);
@@ -463,6 +467,8 @@ const getMapAssaultShips = (era: AssaultEra, fac: AssaultFaction, map: AssaultMa
 let selectedNonnahShip: ShipVariant = 'starfighter';
 let selectedPodraceCircuit: PodraceCircuitId = 'boonta_eve';
 let selectedPodracer: PodracerId = 'anakin';
+let selectedPodraceSplit = false;
+let selectedPodracerP2: PodracerId = 'sebulba';
 let assaultShipPickerOpen = false;
 let hangarOverlayOpen = false;
 let briefingOpen = false;
@@ -1021,6 +1027,102 @@ const updateAssaultPreview = () => {
   }
 };
 
+const saSplitPills = document.getElementById('saSplitPills');
+const saP2Row = document.getElementById('saP2Row');
+const saP2Label = document.getElementById('saP2Label');
+const saP2Prev = document.getElementById('saP2Prev') as HTMLButtonElement | null;
+const saP2Next = document.getElementById('saP2Next') as HTMLButtonElement | null;
+
+const podSplitPills = document.getElementById('podSplitPills');
+const podP2Row = document.getElementById('podP2Row');
+const podP2Label = document.getElementById('podP2Label');
+const podP2Prev = document.getElementById('podP2Prev') as HTMLButtonElement | null;
+const podP2Next = document.getElementById('podP2Next') as HTMLButtonElement | null;
+
+const getAssaultP2Faction = (): AssaultFaction =>
+  selectedAssaultSplit === 'versus'
+    ? (selectedFaction === 'alliance' ? 'empire' : 'alliance')
+    : selectedFaction;
+
+const syncAssaultSplitUI = () => {
+  const p2Fac = getAssaultP2Faction();
+  const p2Opts = getMapAssaultShips(selectedEra, p2Fac, selectedMap);
+  if (!p2Opts.some((s) => s.variant === selectedAssaultP2Ship) && p2Opts.length > 0) {
+    const fallback = p2Opts.find((s) => s.variant !== selectedShip) ?? p2Opts[0];
+    selectedAssaultP2Ship = fallback.variant;
+  }
+  saSplitPills?.querySelectorAll<HTMLButtonElement>('[data-sa-split]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.saSplit === selectedAssaultSplit);
+  });
+  if (saP2Row) {
+    saP2Row.classList.toggle('active', selectedAssaultSplit !== 'off');
+  }
+  if (saP2Label && selectedAssaultSplit !== 'off') {
+    const eraMeta = ASSAULT_ERAS.find((e) => e.id === selectedEra) ?? ASSAULT_ERAS[0];
+    const p2FacName = p2Fac === 'alliance' ? eraMeta.allianceName : eraMeta.empireName;
+    const p2ShipMeta = p2Opts.find((s) => s.variant === selectedAssaultP2Ship) ?? p2Opts[0];
+    const roleTag = selectedAssaultSplit === 'versus' ? `P2 (${p2FacName})` : 'P2 Wingman';
+    saP2Label.textContent = `${roleTag}: ${p2ShipMeta ? p2ShipMeta.name : selectedAssaultP2Ship}`;
+  }
+};
+
+const cycleAssaultP2Ship = (dir: number) => {
+  const p2Opts = getMapAssaultShips(selectedEra, getAssaultP2Faction(), selectedMap);
+  if (!p2Opts.length) return;
+  const curIdx = Math.max(0, p2Opts.findIndex((s) => s.variant === selectedAssaultP2Ship));
+  selectedAssaultP2Ship = p2Opts[(curIdx + dir + p2Opts.length) % p2Opts.length].variant;
+  syncAssaultSplitUI();
+};
+
+saSplitPills?.querySelectorAll<HTMLButtonElement>('[data-sa-split]').forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    selectedAssaultSplit = (btn.dataset.saSplit as AssaultSplitscreenMode) || 'off';
+    if (selectedAssaultSplit !== 'off') pendingOpts.vrRequested = false;
+    syncAssaultSplitUI();
+    syncMenuLabels();
+  });
+});
+saP2Prev?.addEventListener('click', (e) => { e.stopPropagation(); cycleAssaultP2Ship(-1); });
+saP2Next?.addEventListener('click', (e) => { e.stopPropagation(); cycleAssaultP2Ship(1); });
+
+const syncPodraceSplitUI = () => {
+  if (selectedPodraceSplit && selectedPodracerP2 === selectedPodracer && PODRACER_ROSTER.length > 1) {
+    const diff = PODRACER_ROSTER.find((p) => p.id !== selectedPodracer);
+    if (diff) selectedPodracerP2 = diff.id;
+  }
+  podSplitPills?.querySelectorAll<HTMLButtonElement>('[data-pod-split]').forEach((btn) => {
+    btn.classList.toggle('active', (btn.dataset.podSplit === '1') === selectedPodraceSplit);
+  });
+  if (podP2Row) {
+    podP2Row.classList.toggle('active', selectedPodraceSplit);
+  }
+  if (podP2Label && selectedPodraceSplit) {
+    const p2Meta = getPodracerSpec(selectedPodracerP2);
+    podP2Label.textContent = `P2 Racer: ${p2Meta.pilotName} - ${p2Meta.craftName}`;
+  }
+};
+
+const cyclePodraceP2 = (dir: number) => {
+  const avail = PODRACER_ROSTER.filter((p) => p.id !== selectedPodracer);
+  const list = avail.length > 0 ? avail : PODRACER_ROSTER;
+  const curIdx = Math.max(0, list.findIndex((p) => p.id === selectedPodracerP2));
+  selectedPodracerP2 = list[(curIdx + dir + list.length) % list.length].id;
+  syncPodraceSplitUI();
+};
+
+podSplitPills?.querySelectorAll<HTMLButtonElement>('[data-pod-split]').forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    selectedPodraceSplit = btn.dataset.podSplit === '1';
+    if (selectedPodraceSplit) pendingOpts.vrRequested = false;
+    syncPodraceSplitUI();
+    syncMenuLabels();
+  });
+});
+podP2Prev?.addEventListener('click', (e) => { e.stopPropagation(); cyclePodraceP2(-1); });
+podP2Next?.addEventListener('click', (e) => { e.stopPropagation(); cyclePodraceP2(1); });
+
 const syncAssaultWizardChrome = () => {
   const eraMeta = ASSAULT_ERAS.find((e) => e.id === selectedEra) ?? ASSAULT_ERAS[0];
   const mapMeta = ASSAULT_MAPS.find((m) => m.id === selectedMap) ?? ASSAULT_MAPS[0];
@@ -1047,6 +1149,7 @@ const syncAssaultWizardChrome = () => {
   saLaunchBtn.textContent = assaultStep < 3
     ? (padHints ? 'Next [A]' : 'Next')
     : (padHints ? 'Launch [A]' : 'Launch');
+  syncAssaultSplitUI();
   updateAssaultPreview();
 };
 
@@ -1091,6 +1194,7 @@ const syncPodraceChrome = () => {
     podraceLaunchBtn.textContent = padHints ? 'Race [A]' : 'Race';
   }
   podraceBackBtn.textContent = padHints ? 'Back [B]' : 'Back';
+  syncPodraceSplitUI();
   updateAssaultPreview();
 };
 
@@ -1882,6 +1986,8 @@ const btnFullscreen = document.getElementById('btnFullscreen');
 const btnQuitDesktop = document.getElementById('btnQuitDesktop');
 const btnFlightY = document.getElementById('btnFlightY');
 const btnCockpitCam = document.getElementById('btnCockpitCam');
+const btnVrModeMain = document.getElementById('btnVrModeMain');
+const btnVrMode = document.getElementById('btnVrMode');
 const btnTouchCtrl = document.getElementById('btnTouchCtrl');
 const btnMute = document.getElementById('btnMute');
 const btnMusic = document.getElementById('btnMusic');
@@ -2027,6 +2133,10 @@ if (isDesktopApp() && btnQuitDesktop) {
 if (isMobileDevice && btnFullscreen) {
   btnFullscreen.style.display = 'none';
 }
+if (isMobileDevice) {
+  if (btnVrModeMain) btnVrModeMain.style.display = 'none';
+  if (btnVrMode) btnVrMode.style.display = 'none';
+}
 
 const syncMenuLabels = () => {
   const inO66 = !!game?.order66?.active;
@@ -2108,6 +2218,14 @@ const syncMenuLabels = () => {
   if (btnCockpitCam) {
     const camLabel = camMode === 'cockpit' ? 'Cockpit' : camMode === 'close' ? 'Close' : 'Standard';
     btnCockpitCam.innerHTML = `Starship View <span class="key">${camLabel}</span>`;
+  }
+
+  if (!isMobileDevice) {
+    const vrLabel = game
+      ? (game.vr.isActive() ? `${game.vr.getModeLabel()} (V)` : `${game.vr.isWebXrAvailable() ? 'OpenXR Ready' : 'Off'} (V)`)
+      : (pendingOpts.vrRequested ? 'Arm on Launch (V)' : 'Off (V)');
+    if (btnVrMode) btnVrMode.innerHTML = `VR Cockpit Mode <span class="key">${vrLabel}</span>`;
+    if (btnVrModeMain) btnVrModeMain.innerHTML = `VR Cockpit Mode <span class="key">${vrLabel}</span>`;
   }
 
   const touchM = game ? game.input.touchControlsMode : pendingOpts.touchControlsMode;
@@ -2781,8 +2899,10 @@ async function ensureGame(): Promise<Game | null> {
       setProgress(19, 'Loading Fate of the Galaxy PBR starfighters & capital fleet...');
       try {
         await loadFotgAssets(assetUrl('assets/fotg/'), (r) => {
-          setProgress(19 + r * 11, 'Loading Fate of the Galaxy PBR starfighters & capital fleet...');
+          setProgress(19 + r * 9, 'Loading Fate of the Galaxy PBR starfighters & capital fleet...');
         }, isMobileDevice);
+        setProgress(28, 'Loading Open-Galaxy 3D hangars, gantries & droids...');
+        await preloadFotgHangarAssets();
       } catch (e) {
         console.warn('FotG asset fallback:', e);
       }
@@ -2804,6 +2924,7 @@ async function ensureGame(): Promise<Game | null> {
       g.invertFlightY = pendingOpts.invertFlightY;
       g.shipCamMode = pendingOpts.shipCamMode;
       g.input.touchControlsMode = pendingOpts.touchControlsMode;
+      g.vr.onStateChange = () => syncMenuLabels();
 
       g.onStartRequest = () => {
         runAction(visibleMenuBtns()[menuIdx]?.dataset.act || 'view:assault');
@@ -3280,6 +3401,10 @@ const launchWithBattlefrontZoom = async (
     () => {},
     () => {
       resume(g);
+      if (pendingOpts.vrRequested && !g.isSplitscreenActive() && !g.vr.isActive()) {
+        pendingOpts.vrRequested = false;
+        void g.vr.enterVR();
+      }
     },
   );
 };
@@ -3287,14 +3412,28 @@ const launchWithBattlefrontZoom = async (
 const launchAssault = () => {
   const mapMeta = ASSAULT_MAPS.find((m) => m.id === selectedMap) ?? ASSAULT_MAPS[0];
   const eraMeta = ASSAULT_ERAS.find((e) => e.id === selectedEra) ?? ASSAULT_ERAS[0];
+  syncAssaultSplitUI();
+  const splitTag =
+    selectedAssaultSplit === 'coop'
+      ? ' / 2P Splitscreen Co-op'
+      : selectedAssaultSplit === 'versus'
+        ? ' / 2P Splitscreen Versus'
+        : '';
   setView('main');
   void launchWithBattlefrontZoom(
     selectedMap,
     (g) => {
-      g.startStarshipAssault(selectedMap, selectedFaction, selectedShip, selectedEra);
+      g.startStarshipAssault(
+        selectedMap,
+        selectedFaction,
+        selectedShip,
+        selectedEra,
+        selectedAssaultSplit,
+        selectedAssaultP2Ship,
+      );
     },
     mapMeta.name,
-    `Starship Assault / ${eraMeta.name}`,
+    `Starship Assault / ${eraMeta.name}${splitTag}`,
   );
 };
 
@@ -3396,14 +3535,23 @@ const launchPodrace = () => {
   const podMeta = getPodracerSpec(selectedPodracer);
   const circuitMeta = PODRACE_CIRCUITS.find((c) => c.id === selectedPodraceCircuit) ?? PODRACE_CIRCUITS[0];
   const dest: BattlefrontDestId = circuitMeta.id === 'malastare_100' ? 'malastare' : 'tatooine';
+  syncPodraceSplitUI();
+  const splitSub = selectedPodraceSplit
+    ? ` / 2P Splitscreen vs ${getPodracerSpec(selectedPodracerP2).shortPilot}`
+    : '';
   setView('main');
   void launchWithBattlefrontZoom(
     dest,
     (g) => {
-      g.startTatooinePodrace(selectedPodracer, selectedPodraceCircuit);
+      g.startTatooinePodrace(
+        selectedPodracer,
+        selectedPodraceCircuit,
+        selectedPodraceSplit,
+        selectedPodracerP2,
+      );
     },
     `${circuitMeta.planet}: ${circuitMeta.name}`,
-    `${circuitMeta.subtitle} / ${podMeta.pilotName} (${podMeta.craftName})`,
+    `${circuitMeta.subtitle} / ${podMeta.pilotName} (${podMeta.craftName})${splitSub}`,
   );
 };
 
@@ -3649,6 +3797,26 @@ const runAction = (act: string) => {
     syncMenuLabels();
     return;
   }
+  if (act === 'vrMode') {
+    if (game && game.started) {
+      if (game.isSplitscreenActive()) {
+        game.hud.toast('Exit 2P Splitscreen first to activate VR Mode', '#ffb060');
+      } else {
+        resume(game);
+        void game.vr.toggleVR().then(() => syncMenuLabels());
+      }
+    } else {
+      pendingOpts.vrRequested = !pendingOpts.vrRequested;
+      if (pendingOpts.vrRequested) {
+        selectedAssaultSplit = 'off';
+        selectedPodraceSplit = false;
+        syncAssaultSplitUI();
+        syncPodraceSplitUI();
+      }
+      syncMenuLabels();
+    }
+    return;
+  }
   if (act === 'touchCtrl') {
     const cur = game ? game.input.touchControlsMode : pendingOpts.touchControlsMode;
     const next = cur === 'auto' ? 'on' : cur === 'on' ? 'off' : 'auto';
@@ -3889,7 +4057,7 @@ mcReplayBtn.addEventListener('click', () => {
     const dest: BattlefrontDestId = circuitMeta.id === 'malastare_100' ? 'malastare' : 'tatooine';
     void launchWithBattlefrontZoom(
       dest,
-      (g) => g.startTatooinePodrace(selectedPodracer, selectedPodraceCircuit),
+      (g) => g.startTatooinePodrace(selectedPodracer, selectedPodraceCircuit, selectedPodraceSplit, selectedPodracerP2),
       `${circuitMeta.planet}: ${circuitMeta.name}`,
       `${circuitMeta.subtitle} / ${podMeta.pilotName} (${podMeta.craftName})`,
     );
@@ -3960,7 +4128,19 @@ menuOverlay.addEventListener('click', (e) => {
 document.addEventListener('pointerlockchange', () => {
   if (!game) return;
   const locked = document.pointerLockElement != null;
-  if (game.started && !locked && !isModalDialogOpen() && !game.hud.showBig && !game.hud.showHelp && !game.input.usingGamepad && !game.input.pad.connected && !game.input.isMobile) {
+  const inHangar = hangarOverlayOpen || !!game.sullust?.inHangar || !!game.jediStarfighter?.inHangar;
+  if (
+    game.started &&
+    !locked &&
+    !inHangar &&
+    !game.vr?.isActive() &&
+    !isModalDialogOpen() &&
+    !game.hud.showBig &&
+    !game.hud.showHelp &&
+    !game.input.usingGamepad &&
+    !game.input.pad.connected &&
+    !game.input.isMobile
+  ) {
     game.setPaused(true);
   }
 });

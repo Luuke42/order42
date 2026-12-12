@@ -523,7 +523,7 @@
       .arScoreBox b { display: block; font-size: 26px; font-weight: 700; line-height: 1.1; }
       .arScoreBox span { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: rgba(200, 224, 250, 0.68); }
       .mcActions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
-      #missionComplete, #assaultResult, #assaultShipPicker { display: none; }
+      #missionComplete, #assaultResult, #assaultShipPicker, #briefingOverlay { display: none; }
 
       /* Spectacular Starship Assault Fleet & Squadron Debriefing Screen */
       .arDebriefBox {
@@ -1249,6 +1249,7 @@
 
       /* Rogue Squadron 3D Tactical X-Wing Hologram Briefing Room */
       #briefingOverlay {
+        display: none;
         z-index: 14;
       }
       .rbBox {
@@ -1739,6 +1740,99 @@
         .hgBayTab { padding: 5px 7px; font-size: 9px; }
         .hgStepArrow { padding: 5px 9px; font-size: 9.5px; }
       }
+
+      /* 2-Player Local Splitscreen Setup Strip in Starship Assault & Podracing Wizards */
+      .splitSetupBar {
+        margin: 8px 0 6px;
+        padding: 7px 10px;
+        background: rgba(8, 22, 42, 0.72);
+        border: 1px solid rgba(108, 214, 255, 0.24);
+        border-left: 2.5px solid #5ce6ff;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .splitModeRow {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .splitBarLbl {
+        font-size: 9.5px;
+        font-weight: 800;
+        letter-spacing: .12em;
+        text-transform: uppercase;
+        color: #9edfff;
+      }
+      .splitModePills {
+        display: flex;
+        gap: 5px;
+        flex-wrap: wrap;
+      }
+      .splitPill {
+        background: rgba(16, 34, 60, 0.78);
+        border: 1px solid rgba(116, 216, 255, 0.28);
+        color: rgba(214, 238, 255, 0.78);
+        font-size: 9.5px;
+        font-weight: 700;
+        letter-spacing: .09em;
+        text-transform: uppercase;
+        padding: 4px 9px;
+        cursor: pointer;
+        transition: background .14s, border-color .14s, color .14s;
+      }
+      .splitPill:hover {
+        background: rgba(44, 128, 198, 0.36);
+        border-color: #72e6ff;
+        color: #fff;
+      }
+      .splitPill.active {
+        background: linear-gradient(90deg, rgba(44, 162, 238, 0.48), rgba(76, 224, 255, 0.34));
+        border-color: #82f0ff;
+        color: #ffffff;
+        box-shadow: 0 0 12px rgba(82, 224, 255, 0.28);
+      }
+      .splitP2Row {
+        display: none;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding-top: 5px;
+        border-top: 1px solid rgba(116, 216, 255, 0.16);
+      }
+      .splitP2Row.active { display: flex; }
+      .splitP2Info {
+        font-size: 10px;
+        font-weight: 700;
+        color: #ffe29a;
+        letter-spacing: .05em;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .splitP2Stepper {
+        display: flex;
+        gap: 4px;
+        flex: 0 0 auto;
+      }
+      .splitStepBtn {
+        background: rgba(20, 40, 68, 0.85);
+        border: 1px solid rgba(255, 206, 112, 0.42);
+        color: #ffe8ad;
+        font-size: 10px;
+        font-weight: 800;
+        padding: 2px 8px;
+        cursor: pointer;
+      }
+      .splitStepBtn:hover {
+        background: rgba(255, 196, 88, 0.24);
+        border-color: #ffd86e;
+      }
+      @media (max-width: 900px) {
+        .splitSetupBar { display: none; }
+      }
     </style>
   </head>
   <body>
@@ -1750,7 +1844,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape Order 42</h1>
-          <div class="menuMeta" id="versionBadge">v0.20.1</div>
+          <div class="menuMeta" id="versionBadge">v0.21.0</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -1783,6 +1877,7 @@
           <div class="navDivider"></div>
 
           <div class="navGroup">
+            <button class="menuBtn" id="btnVrModeMain" data-act="vrMode">VR Cockpit Mode <span class="key">Off (V)</span></button>
             <button class="menuBtn" data-act="view:options">Options</button>
             <button class="menuBtn" data-act="view:debug">Debug <span class="key">Spawn</span></button>
             <button class="menuBtn" id="btnQuitDesktop" data-act="quitDesktop" style="display:none">Quit to Desktop</button>
@@ -1810,6 +1905,24 @@
           </div>
           <div class="saStepPane" data-pane="3">
             <div class="saCards" id="saShipCards"></div>
+          </div>
+
+          <div class="splitSetupBar" id="saSplitBar">
+            <div class="splitModeRow">
+              <span class="splitBarLbl">Players</span>
+              <div class="splitModePills" id="saSplitPills">
+                <button type="button" class="splitPill active" data-sa-split="off">1P Solo</button>
+                <button type="button" class="splitPill" data-sa-split="coop">2P Co-op</button>
+                <button type="button" class="splitPill" data-sa-split="versus">2P Versus</button>
+              </div>
+            </div>
+            <div class="splitP2Row" id="saP2Row">
+              <span class="splitP2Info" id="saP2Label">P2 Wingman: A-Wing</span>
+              <div class="splitP2Stepper">
+                <button type="button" class="splitStepBtn" id="saP2Prev" title="Previous Player 2 Starfighter">&lt;</button>
+                <button type="button" class="splitStepBtn" id="saP2Next" title="Next Player 2 Starfighter">&gt;</button>
+              </div>
+            </div>
           </div>
 
           <div class="actionRow">
@@ -1855,6 +1968,23 @@
             <div class="saCards" id="podraceCards"></div>
           </div>
 
+          <div class="splitSetupBar" id="podSplitBar">
+            <div class="splitModeRow">
+              <span class="splitBarLbl">Players</span>
+              <div class="splitModePills" id="podSplitPills">
+                <button type="button" class="splitPill active" data-pod-split="0">1P Solo</button>
+                <button type="button" class="splitPill" data-pod-split="1">2P Splitscreen</button>
+              </div>
+            </div>
+            <div class="splitP2Row" id="podP2Row">
+              <span class="splitP2Info" id="podP2Label">P2 Racer: Sebulba - Plug-F Mammoth</span>
+              <div class="splitP2Stepper">
+                <button type="button" class="splitStepBtn" id="podP2Prev" title="Previous Player 2 Podracer">&lt;</button>
+                <button type="button" class="splitStepBtn" id="podP2Next" title="Next Player 2 Podracer">&gt;</button>
+              </div>
+            </div>
+          </div>
+
           <div class="actionRow">
             <button class="actionBtn" id="podraceBackBtn">Back</button>
             <button class="actionBtn solid" id="podraceLaunchBtn">Next</button>
@@ -1891,6 +2021,7 @@
             <button class="menuBtn" id="btnFullscreen" data-act="fullscreen">Fullscreen <span class="key">F11</span></button>
             <button class="menuBtn" id="btnFlightY" data-act="flightY">Flight Pitch <span class="key">Inverted</span></button>
             <button class="menuBtn" id="btnCockpitCam" data-act="cockpitCam">Starship View <span class="key">Standard</span></button>
+            <button class="menuBtn" id="btnVrMode" data-act="vrMode">VR Cockpit Mode <span class="key">Off (V)</span></button>
             <button class="menuBtn" id="btnTouchCtrl" data-act="touchCtrl">Touch Controls <span class="key">Auto</span></button>
             <button class="menuBtn" id="btnMute" data-act="mute">Audio <span class="key">On</span></button>
             <button class="menuBtn" id="btnMusic" data-act="music">Music <span class="key">On</span></button>
@@ -2020,7 +2151,7 @@
     </div>
 
     <!-- Rogue Squadron 3D X-Wing Tactical Hologram Briefing Room -->
-    <div id="briefingOverlay" class="overlay centerModal">
+    <div id="briefingOverlay" class="overlay centerModal" style="display:none">
       <div class="modalBox rbBox">
         <div class="rbGrid">
           <div class="rbHoloPane">
@@ -2245,7 +2376,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.20.1';
+          s.src = './dist/assets/game.js?v=0.21.0';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };
