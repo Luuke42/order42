@@ -13,7 +13,9 @@ export type BattlefrontDestId =
   | 'meridian'
   | 'nonnah'
   | 'sullust'
+  | 'geonosis'
   | 'tatooine'
+  | 'malastare'
   | 'cloud_city';
 
 interface DestSpec {
@@ -41,7 +43,9 @@ const PLANET_REL_PATHS: Record<BattlefrontDestId, string> = {
   meridian: 'assets/maps/scarif.jpg',
   nonnah: 'assets/maps/scarif.jpg',
   sullust: 'assets/maps/sullust.jpg',
+  geonosis: 'assets/maps/geonosis.jpg',
   tatooine: 'assets/maps/tatooine.jpg',
+  malastare: 'assets/maps/malastare.jpg',
   cloud_city: 'assets/maps/cloud_city.jpg',
 };
 
@@ -209,6 +213,32 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     py: -0.04,
     accent: '#ff7a38',
     planetHue: ['#260d08', '#8c2c12', '#ff8c34'],
+  },
+  geonosis: {
+    id: 'geonosis',
+    planet: 'GEONOSIS',
+    region: 'OUTER RIM / ARKANIS SECTOR',
+    location: 'RED SPIRE CANYON / SABAOTH FOUNDRY BASIN',
+    coords: 'GRID R-16 / STALGASIN APPROACH',
+    gx: 0.78,
+    gy: 0.74,
+    px: 0.04,
+    py: -0.02,
+    accent: '#ff884a',
+    planetHue: ['#38140b', '#9e3f1c', '#f29e5e'],
+  },
+  malastare: {
+    id: 'malastare',
+    planet: 'MALASTARE',
+    region: 'MID RIM / DUSTIG SECTOR',
+    location: 'DUG SOVEREIGN SPEEDWAY / METHANE SEA',
+    coords: 'GRID N-16 / PIXELITO CIRCUIT',
+    gx: 0.58,
+    gy: 0.63,
+    px: -0.04,
+    py: 0.05,
+    accent: '#46f0b0',
+    planetHue: ['#0e2a24', '#1d6e58', '#68f2c2'],
   },
 };
 

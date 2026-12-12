@@ -294,6 +294,18 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        hideSystemUI();
+        if (webView != null) {
+            webView.evaluateJavascript(
+                    "window.__onNativeAppResume && window.__onNativeAppResume()",
+                    null
+            );
+        }
+    }
+
+    @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) hideSystemUI();

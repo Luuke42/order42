@@ -103,6 +103,7 @@ jobs:
             "setupExe": "Escape-Order-42-Setup.exe"
           }
           EOF
+          cp win-release/version.json win-release/version-windows.json
           ls -lh win-release/
 
       - name: Upload Escape Order 42 Windows EXE workflow artifact
@@ -125,6 +126,7 @@ jobs:
             "win-release/Escape-Order-42.exe"
             "win-release/Escape-Order-42-Setup.exe"
             "win-release/version.json"
+            "win-release/version-windows.json"
           )
           for attempt in 1 2 3 4 5; do
             echo "Uploading Windows EXEs to release ${TAG} (attempt ${attempt})..."

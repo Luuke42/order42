@@ -23,8 +23,9 @@ import { Duelist, EnemyManager } from './ai/enemies';
 import { Order66Mission } from './missions/order66';
 import { NonnahMission } from './missions/nonnah';
 import { SullustMission } from './missions/sullust';
+import { JediStarfighterMission } from './missions/jediStarfighter';
 import { AssaultEra, AssaultFaction, AssaultMapId, AssaultStatus, StarshipAssaultMode } from './modes/starshipAssault';
-import { PodraceStatus, TatooinePodraceMode } from './modes/tatooinePodrace';
+import { PodraceCircuitId, PodraceStatus, TatooinePodraceMode } from './modes/tatooinePodrace';
 import { HUD } from './ui/hud';
 import { ResearchLog } from './research/events';
 import { applyFotgTextureAnisotropy, syncSceneMaterialTier } from './entities/fotgModels';
@@ -81,6 +82,7 @@ export class Game {
   order66!: Order66Mission;
   nonnah!: NonnahMission;
   sullust!: SullustMission;
+  jediStarfighter!: JediStarfighterMission;
   assault!: StarshipAssaultMode;
   podrace!: TatooinePodraceMode;
   invertFlightY = true;
@@ -117,6 +119,7 @@ export class Game {
   onAssaultRespawnReady?: (status: AssaultStatus) => void;
   onNonnahRespawnReady?: () => void;
   onSullustRespawnReady?: () => void;
+  onJediRespawnReady?: () => void;
   private islandObjects: THREE.Object3D[] = [];
   private hitStopT = 0;
   private navHoldX = 0;
@@ -187,7 +190,7 @@ export class Game {
     this.enemies = new EnemyManager(this);
     this.space = new SpaceSector(this);
     this.phys.hangarFloorHook = (x, z, fromY) => {
-      if (this.assault?.active || this.nonnah?.active || this.sullust?.active || this.podrace?.active || !this.space?.group.visible) return null;
+      if (this.assault?.active || this.nonnah?.active || this.sullust?.active || this.jediStarfighter?.active || this.podrace?.active || !this.space?.group.visible) return null;
       const sp = this.space as unknown as { hangarFloorAt?: (x: number, z: number, fromY: number) => number | null };
       return sp?.hangarFloorAt?.(x, z, fromY) ?? null;
     };
@@ -196,6 +199,8 @@ export class Game {
     this.nonnah = new NonnahMission(this);
     this.sullust = new SullustMission(this);
     this.sullust.onComplete = () => this.onMissionComplete?.();
+    this.jediStarfighter = new JediStarfighterMission(this);
+    this.jediStarfighter.onComplete = () => this.onMissionComplete?.();
     this.assault = new StarshipAssaultMode(this);
     this.assault.onMatchEnd = (st) => this.onAssaultEnd?.(st);
     this.podrace = new TatooinePodraceMode(this);
@@ -330,7 +335,7 @@ export class Game {
 
   applyPerfTier() {
     const dpr = window.devicePixelRatio || 1;
-    const isAirMode = !!(this.assault?.active || this.nonnah?.active || this.sullust?.active);
+    const isAirMode = !!(this.assault?.active || this.nonnah?.active || this.sullust?.active || this.jediStarfighter?.active);
     const maxHwAniso = Math.min(16, this.renderer.capabilities.getMaxAnisotropy?.() || 4);
     let targetPR = dpr;
     let allowBloom = true;
@@ -397,7 +402,7 @@ export class Game {
     syncSceneMaterialTier(this.scene, this.perfTier === 0 ? 'mobile' : photoreal ? 'quality' : 'standard');
 
     // Enable subtle selective HDR bloom even in Open World & Order 66 when in Photorealistic Quality mode
-    const inDedicatedBloomMode = !!(this.assault?.active || this.nonnah?.active || this.sullust?.active || this.podrace?.active);
+    const inDedicatedBloomMode = !!(this.assault?.active || this.nonnah?.active || this.sullust?.active || this.jediStarfighter?.active || this.podrace?.active);
     if (!inDedicatedBloomMode) {
       if (photoreal) {
         this.cinematic.setBloom(true, this.order66?.active ? 0.34 : 0.24, 0.36, 1.08);
@@ -573,6 +578,7 @@ export class Game {
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.nonnah?.active) this.nonnah.exit();
     if (this.sullust?.active) this.sullust.exit();
+    if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.podrace?.active) this.podrace.exit();
     this.forceFoot();
     this.scorch.clear();
@@ -597,6 +603,7 @@ export class Game {
   startNonnah(variant: ShipVariant = 'starfighter') {
     if (this.order66?.active) this.order66.exit();
     if (this.sullust?.active) this.sullust.exit();
+    if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.podrace?.active) this.podrace.exit();
     this.forceFoot();
@@ -614,6 +621,7 @@ export class Game {
   startSullust(skipHangar = false, variant: ShipVariant = 'ywing') {
     if (this.order66?.active) this.order66.exit();
     if (this.nonnah?.active) this.nonnah.exit();
+    if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.podrace?.active) this.podrace.exit();
     this.forceFoot();
@@ -628,10 +636,29 @@ export class Game {
     this.research.log('sullust_start', { skipHangar, variant });
   }
 
-  startTatooinePodrace(podId: PodracerId = 'anakin') {
+  startJediStarfighter(skipHangar = false, variant: ShipVariant = 'delta7') {
     if (this.order66?.active) this.order66.exit();
     if (this.nonnah?.active) this.nonnah.exit();
     if (this.sullust?.active) this.sullust.exit();
+    if (this.assault?.active) this.exitStarshipAssault(false);
+    if (this.podrace?.active) this.podrace.exit();
+    this.forceFoot();
+    this.scorch.clear();
+    this.debris.clear();
+    this.crashes.clear();
+    this.hud.toggleMap(false);
+    this.jediStarfighter.enter(skipHangar, variant);
+    this.cinematic.setEnvPreset('tatooine');
+    this.cinematic.setBloom(true, 0.28, 0.38, 1.16);
+    this.applyPerfTier();
+    this.research.log('jedi_starfighter_start', { skipHangar, variant });
+  }
+
+  startTatooinePodrace(podId: PodracerId = 'anakin', circuitId: PodraceCircuitId = 'boonta_eve') {
+    if (this.order66?.active) this.order66.exit();
+    if (this.nonnah?.active) this.nonnah.exit();
+    if (this.sullust?.active) this.sullust.exit();
+    if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
     this.forceFoot();
     this.scorch.clear();
@@ -640,11 +667,11 @@ export class Game {
     this.hud.toggleMap(false);
     for (const o of this.islandObjects) o.visible = false;
     this.world.sky.visible = false;
-    this.podrace.enter(podId);
-    this.cinematic.setEnvPreset('tatooine');
+    this.podrace.enter(podId, circuitId);
+    this.cinematic.setEnvPreset(circuitId === 'malastare_100' ? 'default' : 'tatooine');
     this.cinematic.setBloom(true, 0.24, 0.35, 1.18);
     this.applyPerfTier();
-    this.research.log('podrace_start', { podId });
+    this.research.log('podrace_start', { podId, circuitId });
   }
 
   // ------------------------------------------------------------------ Starship Assault Mode (Battlefront II style)
@@ -652,6 +679,7 @@ export class Game {
     if (this.order66?.active) this.order66.exit();
     if (this.nonnah?.active) this.nonnah.exit();
     if (this.sullust?.active) this.sullust.exit();
+    if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.podrace?.active) this.podrace.exit();
     this.forceFoot();
     this.scorch.clear();
@@ -708,6 +736,7 @@ export class Game {
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.nonnah?.active) this.nonnah.exit();
     if (this.sullust?.active) this.sullust.exit();
+    if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.podrace?.active) {
       this.podrace.exit();
       this.cinematic.setEnvPreset('default');
@@ -743,7 +772,7 @@ export class Game {
   // ------------------------------------------------------------------ debug spawn & fast-travel
   /** Spawn (relocate) a GT3 car, starfighter, speeder bike or podracer right next to the player. */
   spawnNear(kind: SpawnKind) {
-    if (this.assault?.active || this.podrace?.active || this.nonnah?.active || this.sullust?.active) {
+    if (this.assault?.active || this.podrace?.active || this.nonnah?.active || this.sullust?.active || this.jediStarfighter?.active) {
       this.hud.toast('Vehicle spawner disabled during active event', '#ffb060');
       return;
     }
@@ -962,7 +991,7 @@ export class Game {
       case 'car': return this.activeCar!.speed < 4 ? `Press <b>${btnEnter}</b> to get out` : '';
       case 'hover': return (!this.podrace?.active && this.activeHover!.speed < 8) ? `Press <b>${btnEnter}</b> to dismount` : '';
       case 'ship': {
-        if (this.assault?.active || this.nonnah?.active || this.sullust?.active) return '';
+        if (this.assault?.active || this.nonnah?.active || this.sullust?.active || this.jediStarfighter?.active) return '';
         if (this.ship.state === 'landed') return `<b>${btnLift}</b> lift off | <b>${btnEnter}</b> get out`;
         const hg = this.space?.getHangarAt(this.ship.pos);
         if (this.ship.state === 'flying' && hg && this.ship.speed < 95) {
@@ -1094,7 +1123,7 @@ export class Game {
         break;
       }
       case 'ship': {
-        if (this.assault?.active || this.nonnah?.active || this.sullust?.active) break;
+        if (this.assault?.active || this.nonnah?.active || this.sullust?.active || this.jediStarfighter?.active) break;
         if (!f || !this.activeShip) break;
         const s = this.activeShip;
         if (s.state === 'landed') {
@@ -1145,6 +1174,9 @@ export class Game {
     }
     if (this.sullust?.active) {
       return this.sullust.checkBoltHit(b, from, to);
+    }
+    if (this.jediStarfighter?.active) {
+      return this.jediStarfighter.checkBoltHit(b, from, to);
     }
     // Deflected / player bolts are blocked by grounded cover barriers!
     const props = (this.world as { forceProps?: { pos: THREE.Vector3; radius: number; held: boolean; thrown: boolean }[] }).forceProps;
@@ -1303,11 +1335,12 @@ export class Game {
     inp.beginFrame();
 
     const modalOpen = !!this.isUiModalOpen?.();
-    const inHangarSelect = !!(this.sullust?.inHangar);
+    const inHangarSelect = !!(this.sullust?.inHangar || this.jediStarfighter?.inHangar);
     const inRespawnPicker = !!(
       (this.assault?.active && this.assault.awaitingShipSelect) ||
       (this.nonnah?.active && this.nonnah.awaitingShipSelect) ||
-      (this.sullust?.active && this.sullust.awaitingShipSelect)
+      (this.sullust?.active && this.sullust.awaitingShipSelect) ||
+      (this.jediStarfighter?.active && this.jediStarfighter.awaitingShipSelect)
     );
     const wasUiOverlay = !this.started || this.paused || modalOpen || inRespawnPicker || inHangarSelect;
     const wasHelpOpen = !wasUiOverlay && this.hud.showHelp;
@@ -1356,7 +1389,7 @@ export class Game {
         this.hud.toggleUiHidden();
       }
       if (inp.pressed('KeyH')) this.hud.toggleHelp();
-      if (!this.order66?.active && !this.assault?.active && !this.nonnah?.active && !this.sullust?.active && !this.podrace?.active && (inp.pressed('KeyM') || inp.padPressed(PAD.BACK))) {
+      if (!this.order66?.active && !this.assault?.active && !this.nonnah?.active && !this.sullust?.active && !this.jediStarfighter?.active && !this.podrace?.active && (inp.pressed('KeyM') || inp.padPressed(PAD.BACK))) {
         this.hud.toggleMap();
       }
       if (inp.pressed('KeyN')) {
@@ -1367,9 +1400,9 @@ export class Game {
 
     const wantMusic = !this.started || this.paused
       ? 'menu'
-      : this.sullust?.inHangar
+      : this.sullust?.inHangar || this.jediStarfighter?.inHangar
         ? 'menu'
-        : this.assault?.active || this.nonnah?.active || this.sullust?.active
+        : this.assault?.active || this.nonnah?.active || this.sullust?.active || this.jediStarfighter?.active
           ? 'assault'
           : this.order66?.active
             ? 'order66'
@@ -1425,7 +1458,12 @@ export class Game {
 
   private update(dt: number) {
     const p = this.player, inp = this.input;
-    const inHangarLock = !!(this.sullust?.inHangar || this.sullust?.isLaunchingFromHangar);
+    const inHangarLock = !!(
+      this.sullust?.inHangar ||
+      this.sullust?.isLaunchingFromHangar ||
+      this.jediStarfighter?.inHangar ||
+      this.jediStarfighter?.isLaunchingFromHangar
+    );
     if (!inHangarLock) {
       this.handleInteract();
       switch (p.mode) {
@@ -1463,6 +1501,8 @@ export class Game {
       this.nonnah.update(dt);
     } else if (this.sullust?.active) {
       this.sullust.update(dt);
+    } else if (this.jediStarfighter?.active) {
+      this.jediStarfighter.update(dt);
     } else if (this.podrace?.active) {
       this.podrace.update(dt);
     } else {
@@ -1485,12 +1525,12 @@ export class Game {
     this.crashes.update(dt);
     this.hyperspace.update(dt);
     this.scorch.update(dt);
-    if (!this.order66.active && !this.assault.active && !this.nonnah.active && !this.sullust.active && !this.podrace.active) {
+    if (!this.order66.active && !this.assault.active && !this.nonnah.active && !this.sullust.active && !this.jediStarfighter.active && !this.podrace.active) {
       this.collectShards();
       this.trackAreas();
     }
 
-    if (!this.order66.active && !this.assault.active && !this.nonnah.active && !this.sullust.active && !this.podrace.active && p.mode === 'foot' && !p.dead) {
+    if (!this.order66.active && !this.assault.active && !this.nonnah.active && !this.sullust.active && !this.jediStarfighter.active && !this.podrace.active && p.mode === 'foot' && !p.dead) {
       if (Math.hypot(p.pos.x - TEMPLE.x, p.pos.z - TEMPLE.z) < 160) p.respawnPoint.set(TEMPLE.x, 0, TEMPLE.z + 70);
       else if (Math.hypot(p.pos.x - SPAWNS.player.x, p.pos.z - SPAWNS.player.z) < 300) p.respawnPoint.set(SPAWNS.player.x, 0, SPAWNS.player.z);
     }
@@ -1501,7 +1541,7 @@ export class Game {
     const av = p.avatar;
     switch (p.mode) {
       case 'foot': {
-        if (this.sullust?.inHangar) {
+        if (this.sullust?.inHangar || this.jediStarfighter?.inHangar) {
           av.setVisible(false);
           break;
         }

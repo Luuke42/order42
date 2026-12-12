@@ -591,7 +591,7 @@ export class Ship {
   }
 
   tryLand(): boolean {
-    if (this.game.assault?.active || this.game.nonnah?.active || this.game.sullust?.active) {
+    if (this.game.assault?.active || this.game.nonnah?.active || this.game.sullust?.active || this.game.jediStarfighter?.active) {
       this.game.hud.toast('Stay airborne - mission in progress', '#70e8ff');
       return false;
     }
@@ -659,8 +659,8 @@ export class Ship {
     this.game.research.log('ship_destroyed', {});
     if (this.game.assault?.active) {
       this.game.assault.onPlayerDestroyed();
-    } else if (this.game.nonnah?.active || this.game.sullust?.active) {
-      if (this.occupied) this.game.hud.toast(`${this.spec.name} downed - Rogue reinforcement inbound`, '#ffd84f');
+    } else if (this.game.nonnah?.active || this.game.sullust?.active || this.game.jediStarfighter?.active) {
+      if (this.occupied) this.game.hud.toast(`${this.spec.name} downed - Squadron reinforcement inbound`, '#ffd84f');
     } else if (this.occupied) {
       this.game.hud.toast('Ship destroyed - returning to the Skyport', '#ff6060');
     }
@@ -677,7 +677,7 @@ export class Ship {
 
     switch (this.state) {
       case 'destroyed':
-        if (game.assault?.active || game.nonnah?.active || game.sullust?.active) return;
+        if (game.assault?.active || game.nonnah?.active || game.sullust?.active || game.jediStarfighter?.active) return;
         if (this.stateT > 3) { if (this.occupied) game.forceFoot(); this.resetHome(); }
         return;
       case 'landed':
@@ -879,6 +879,8 @@ export class Ship {
         ? this.game.nonnah.leadPoint(this.pos, this.forward, 560 + this.speed)
         : this.game.sullust?.active
           ? this.game.sullust.leadPoint(this.pos, this.forward, 560 + this.speed)
+          : this.game.jediStarfighter?.active
+            ? this.game.jediStarfighter.leadPoint(this.pos, this.forward, 560 + this.speed)
         : this.game.space?.inSpace
           ? this.game.space.leadPoint(this.pos, this.forward, 560 + this.speed)
           : this.game.enemies.leadPoint(this.pos, this.forward, 560 + this.speed);
@@ -923,6 +925,9 @@ export class Ship {
     if (this.game.sullust?.active) {
       return this.game.sullust.bestTarget(this.pos, this.forward, 2100, 0.22);
     }
+    if (this.game.jediStarfighter?.active) {
+      return this.game.jediStarfighter.bestTarget(this.pos, this.forward, 2150, 0.22);
+    }
     if (this.game.space?.inSpace) {
       return this.game.space.bestTarget(this.pos, this.forward, 1500, 0.22);
     }
@@ -947,7 +952,15 @@ export class Ship {
     if (this.rocketQueued) {
       this.rocketQueued = false;
       if (!this.boosting && this.missileCD <= 0) {
-        this.fireMissile(this.lock.target && this.lock.target.alive ? this.lock.target : null);
+        if (
+          this.game.jediStarfighter?.active &&
+          (this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan') &&
+          this.game.jediStarfighter.triggerForceLightning(this)
+        ) {
+          this.missileCD = 2.0;
+        } else {
+          this.fireMissile(this.lock.target && this.lock.target.alive ? this.lock.target : null);
+        }
       }
     }
   }
@@ -1010,6 +1023,8 @@ export class Ship {
       this.game.nonnah.visitEnemyShips(evaluate);
     } else if (this.game.sullust?.active) {
       this.game.sullust.visitEnemyShips(evaluate);
+    } else if (this.game.jediStarfighter?.active) {
+      this.game.jediStarfighter.visitEnemyShips(evaluate);
     } else if (this.game.space?.inSpace) {
       this.game.space.visitEnemyShips(evaluate);
     } else {

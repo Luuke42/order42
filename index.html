@@ -1414,7 +1414,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape Order 42</h1>
-          <div class="menuMeta" id="versionBadge">v0.18.1</div>
+          <div class="menuMeta" id="versionBadge">v0.19.0</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -1436,9 +1436,8 @@
             <button class="menuBtn primary sel" id="btnResume" data-act="resume" style="display:none">Resume <span class="key">Esc</span></button>
             <button class="menuBtn" id="btnAssaultSwitchShip" data-act="assaultSwitchShip" style="display:none">Change Starfighter <span class="key">Redeploy</span></button>
             <button class="menuBtn" id="btnAssaultSetup" data-act="view:assault">Starship Assault <span class="key">6 Maps / 2 Eras</span></button>
-            <button class="menuBtn" id="btnPodrace" data-act="view:podrace">Tatooine Podrace <span class="key">Boonta Eve</span></button>
-            <button class="menuBtn" id="btnSullust" data-act="level:sullust">Raid on Sullust <span class="key">Rogue M14</span></button>
-            <button class="menuBtn" id="btnNonnah" data-act="view:nonnah">The Search for the Nonnah <span class="key">Rogue M3</span></button>
+            <button class="menuBtn" id="btnSquadronsSetup" data-act="view:squadrons">Squadron Missions <span class="key">3 Missions</span></button>
+            <button class="menuBtn" id="btnPodrace" data-act="view:podrace">Podracing <span class="key">2 Circuits</span></button>
             <button class="menuBtn" id="btnO66Continue" data-act="level:o66_continue" style="display:none">Continue Order 66 <span class="key" id="o66CpLabel">Act 1</span></button>
             <button class="menuBtn" id="btnO66New" data-act="level:o66_new">Order 66 <span class="key">Story</span></button>
             <button class="menuBtn" id="btnMeridian" data-act="level:meridian">Meridian Isle <span class="key">Sandbox</span></button>
@@ -1482,7 +1481,18 @@
           </div>
         </div>
 
-        <!-- Sub-View 1b: The Search for the Nonnah Rebel Starfighter Selection -->
+        <!-- Sub-View 1b: Squadron Missions Hub (Rogue Squadron 3D & Jedi Starfighter Missions) -->
+        <div id="squadronSetup" class="subView">
+          <div class="subHeading">Squadron Missions</div>
+          <div class="saCrumb" id="squadronCrumb">Select Squadron Operation</div>
+          <div class="saCards singleCol" id="squadronCards"></div>
+          <div class="actionRow">
+            <button class="actionBtn" id="squadronBackBtn">Back</button>
+            <button class="actionBtn solid" id="squadronLaunchBtn">Deploy</button>
+          </div>
+        </div>
+
+        <!-- Sub-View 1b-2: The Search for the Nonnah Rebel Starfighter Selection (Nested under Squadron Missions) -->
         <div id="nonnahSetup" class="subView">
           <div class="subHeading">The Search for the Nonnah</div>
           <div class="saCrumb" id="nonnahCrumb">Chorax / Rebel Alliance / Select Starfighter</div>
@@ -1493,14 +1503,24 @@
           </div>
         </div>
 
-        <!-- Sub-View 1c: Tatooine Boonta Eve Podracer Selection -->
+        <!-- Sub-View 1c: Sequential 2-Step Podracing Wizard (01 Circuit -> 02 Podracer) -->
         <div id="podraceSetup" class="subView">
-          <div class="subHeading">Tatooine Boonta Eve Classic</div>
-          <div class="saCrumb" id="podraceCrumb">Mos Espa Arena / Select Podracer</div>
-          <div class="saCards" id="podraceCards"></div>
+          <div class="saSteps" id="podraceSteps">
+            <button class="saStepBtn active" data-pod-step="0">01 Circuit</button>
+            <button class="saStepBtn" data-pod-step="1">02 Podracer</button>
+          </div>
+          <div class="saCrumb" id="podraceCrumb">Select Podrace Circuit</div>
+
+          <div class="saStepPane active" data-pod-pane="0">
+            <div class="saCards singleCol" id="podraceCircuitCards"></div>
+          </div>
+          <div class="saStepPane" data-pod-pane="1">
+            <div class="saCards" id="podraceCards"></div>
+          </div>
+
           <div class="actionRow">
             <button class="actionBtn" id="podraceBackBtn">Back</button>
-            <button class="actionBtn solid" id="podraceLaunchBtn">Race</button>
+            <button class="actionBtn solid" id="podraceLaunchBtn">Next</button>
           </div>
         </div>
 
@@ -1596,10 +1616,10 @@
     <div id="hangarOverlay">
       <div class="hgTopRow">
         <div class="hgBriefBox">
-          <div class="hgKicker">Rogue Squadron / Mission 14 / Sullust</div>
-          <div class="hgMissionTitle">Raid on Sullust</div>
-          <p class="hgBriefText">Moff Seerdon's geothermal capacitor complex inside Sullust's volcanic caldera powers Imperial fleet shields. Fly low through the obsidian lava canyon, collapse the caldera deflector shield, destroy the magma capacitors, and intercept escaping Imperial shuttles.</p>
-          <div class="hgStagePills">
+          <div class="hgKicker" id="hgKicker">Rogue Squadron / Mission 14 / Sullust</div>
+          <div class="hgMissionTitle" id="hgMissionTitle">Raid on Sullust</div>
+          <p class="hgBriefText" id="hgBriefText">Moff Seerdon's geothermal capacitor complex inside Sullust's volcanic caldera powers Imperial fleet shields. Fly low through the obsidian lava canyon, collapse the caldera deflector shield, destroy the magma capacitors, and intercept escaping Imperial shuttles.</p>
+          <div class="hgStagePills" id="hgStagePills">
             <span class="hgStagePill">01 Canyon Radars</span>
             <span class="hgStagePill">02 6 Shield Transmitters</span>
             <span class="hgStagePill">03 4 Magma Capacitors</span>
@@ -1803,7 +1823,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.18.1';
+          s.src = './dist/assets/game.js?v=0.19.0';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

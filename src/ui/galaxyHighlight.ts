@@ -15,7 +15,9 @@ export type GalaxyFocusId =
   | 'meridian'
   | 'nonnah'
   | 'sullust'
+  | 'geonosis'
   | 'tatooine'
+  | 'malastare'
   | 'coruscant'
   | 'hoth'
   | 'scarif'
@@ -156,6 +158,28 @@ const NODES: Record<string, SectorNode> = {
     armAngle: -0.08,
     color: '#ff7a38',
     planetAsset: 'assets/maps/sullust.jpg',
+  },
+  geonosis: {
+    id: 'geonosis',
+    label: 'GEONOSIS',
+    sub: 'JEDI STARFIGHTER / OUTER RIM',
+    x: 0.78,
+    y: 0.74,
+    r: 0.14,
+    armAngle: -0.48,
+    color: '#ff884a',
+    planetAsset: 'assets/maps/geonosis.jpg',
+  },
+  malastare: {
+    id: 'malastare',
+    label: 'MALASTARE',
+    sub: 'MALASTARE 100 / DUG CIRCUIT',
+    x: 0.58,
+    y: 0.63,
+    r: 0.14,
+    armAngle: -0.18,
+    color: '#46f0b0',
+    planetAsset: 'assets/maps/malastare.jpg',
   },
 };
 

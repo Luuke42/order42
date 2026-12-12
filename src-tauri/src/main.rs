@@ -11,6 +11,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const VERSION_JSON_URL: &str =
     "https://github.com/Luuke42/order42/releases/latest/download/version.json";
+const VERSION_WIN_JSON_URL: &str =
+    "https://github.com/Luuke42/order42/releases/latest/download/version-windows.json";
 const RELEASES_API_URL: &str =
     "https://api.github.com/repos/Luuke42/order42/releases?per_page=5";
 const DOWNLOAD_BASE: &str = "https://github.com/Luuke42/order42/releases/download";
@@ -293,50 +295,69 @@ async fn check_desktop_update(app: tauri::AppHandle) -> Result<DesktopUpdateInfo
             .map(|d| d.as_millis())
             .unwrap_or(0);
 
-        // 1. Primary rate-limit-free check via GitHub Releases latest version.json
-        if let Ok(resp) = agent
-            .get(&format!("{}?t={}", VERSION_JSON_URL, stamp))
-            .set("User-Agent", "EscapeOrder42-Desktop")
-            .call()
-        {
-            if resp.status() >= 200 && resp.status() < 300 {
-                if let Ok(body) = resp.into_string() {
-                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
-                        let tag = val.get("tag").and_then(|v| v.as_str()).unwrap_or("");
-                        let ver = val
-                            .get("version")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or(tag)
-                            .trim_start_matches(['v', 'V']);
-                        let exe_name = val
-                            .get("exe")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("Escape-Order-42.exe");
-                        let setup_name = val
-                            .get("setupExe")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("Escape-Order-42-Setup.exe");
+        // 1. Primary rate-limit-free check via GitHub Releases latest version-windows.json / version.json
+        for json_url in [VERSION_WIN_JSON_URL, VERSION_JSON_URL] {
+            if let Ok(resp) = agent
+                .get(&format!("{}?t={}", json_url, stamp))
+                .set("User-Agent", "EscapeOrder42-Desktop")
+                .call()
+            {
+                if resp.status() >= 200 && resp.status() < 300 {
+                    if let Ok(body) = resp.into_string() {
+                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
+                            let tag = val.get("tag").and_then(|v| v.as_str()).unwrap_or("");
+                            let ver = val
+                                .get("version")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or(tag)
+                                .trim_start_matches(['v', 'V']);
+                            let exe_name = val
+                                .get("exe")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("Escape-Order-42.exe");
+                            let setup_name = val
+                                .get("setupExe")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("Escape-Order-42-Setup.exe");
 
-                        if !tag.is_empty() && !ver.is_empty() {
-                            let cand_exe = format!("{}/{}/{}", DOWNLOAD_BASE, tag, exe_name);
-                            let cand_setup = format!("{}/{}/{}", DOWNLOAD_BASE, tag, setup_name);
-                            let has_exe = url_exists(&agent, &cand_exe);
-                            let has_setup = url_exists(&agent, &cand_setup);
-                            if has_exe || has_setup {
-                                let avail =
-                                    compare_versions(ver, &current) == std::cmp::Ordering::Greater;
-                                return Ok(DesktopUpdateInfo {
-                                    available: avail,
-                                    current_version: current,
-                                    latest_version: ver.to_string(),
-                                    exe_url: if has_exe { Some(cand_exe) } else { None },
-                                    setup_exe_url: if has_setup { Some(cand_setup) } else { None },
-                                    release_url: format!(
-                                        "https://github.com/Luuke42/order42/releases/tag/{}",
-                                        tag
-                                    ),
-                                    notes: String::new(),
-                                });
+                            if !tag.is_empty() && !ver.is_empty() {
+                                // Check latest tag, and if Windows CI is still finishing for `tag`, also probe `code - 1` rate-limit-free!
+                                let mut candidate_tags: Vec<(String, String)> =
+                                    vec![(tag.to_string(), ver.to_string())];
+                                let parts = parse_version_parts(ver);
+                                if parts.len() >= 3 && parts[2] > 1 {
+                                    let prev_v =
+                                        format!("{}.{}.{}", parts[0], parts[1], parts[2] - 1);
+                                    candidate_tags.push((format!("v{}", prev_v), prev_v));
+                                }
+                                for (c_tag, c_ver) in candidate_tags {
+                                    let cand_exe =
+                                        format!("{}/{}/{}", DOWNLOAD_BASE, c_tag, exe_name);
+                                    let cand_setup =
+                                        format!("{}/{}/{}", DOWNLOAD_BASE, c_tag, setup_name);
+                                    let has_exe = url_exists(&agent, &cand_exe);
+                                    let has_setup = url_exists(&agent, &cand_setup);
+                                    if has_exe || has_setup {
+                                        let avail = compare_versions(&c_ver, &current)
+                                            == std::cmp::Ordering::Greater;
+                                        return Ok(DesktopUpdateInfo {
+                                            available: avail,
+                                            current_version: current,
+                                            latest_version: c_ver,
+                                            exe_url: if has_exe { Some(cand_exe) } else { None },
+                                            setup_exe_url: if has_setup {
+                                                Some(cand_setup)
+                                            } else {
+                                                None
+                                            },
+                                            release_url: format!(
+                                                "https://github.com/Luuke42/order42/releases/tag/{}",
+                                                c_tag
+                                            ),
+                                            notes: String::new(),
+                                        });
+                                    }
+                                }
                             }
                         }
                     }

@@ -1,5 +1,6 @@
 node_modules/
 dist/*
+!dist/version.json
 !dist/assets/
 dist/assets/*
 !dist/assets/game.js

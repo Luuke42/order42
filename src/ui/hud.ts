@@ -376,7 +376,12 @@ export class HUD {
   }
 
   update(dt: number) {
-    const inHangarPhase = !!(this.game.sullust?.inHangar || this.game.sullust?.isLaunchingFromHangar);
+    const inHangarPhase = !!(
+      this.game.sullust?.inHangar ||
+      this.game.sullust?.isLaunchingFromHangar ||
+      this.game.jediStarfighter?.inHangar ||
+      this.game.jediStarfighter?.isLaunchingFromHangar
+    );
     this.el['hud'].style.display = this.game.started && !inHangarPhase ? 'block' : 'none';
     if (!this.game.started || inHangarPhase) return;
     if (this.game.input.isMobile && this.uiHidden) {
@@ -391,17 +396,20 @@ export class HUD {
     const inAssault = !!game.assault?.active;
     const inNonnah = !!game.nonnah?.active;
     const inSullust = !!game.sullust?.active;
+    const inJedi = !!game.jediStarfighter?.active;
     const inPodrace = !!game.podrace?.active;
-    const inSpace = !inAssault && !inNonnah && !inSullust && !inPodrace && !!game.space?.inSpace;
-    const area = inSpace || inAssault || inNonnah || inSullust || inPodrace ? null : NAMED_AREAS.find((a) => Math.hypot(pos.x - a.x, pos.z - a.z) < a.r);
+    const inSpace = !inAssault && !inNonnah && !inSullust && !inJedi && !inPodrace && !!game.space?.inSpace;
+    const area = inSpace || inAssault || inNonnah || inSullust || inJedi || inPodrace ? null : NAMED_AREAS.find((a) => Math.hypot(pos.x - a.x, pos.z - a.z) < a.r);
     this.zone = inAssault
       ? game.assault.getStatus().mapName
       : inNonnah
         ? 'Chorax Lake Basin'
         : inSullust
           ? 'Sullust Volcanic Caldera'
+          : inJedi
+            ? 'Geonosis Red Spire Canyon'
           : inPodrace
-          ? 'Tatooine / Boonta Eve'
+          ? `${game.podrace.getStatus().planetName} / ${game.podrace.getStatus().circuitName}`
           : inSpace
             ? 'Meridian Orbit'
             : area
@@ -430,7 +438,7 @@ export class HUD {
     this.set('shards', `Shards ${taken}/${game.world.shards.length}`);
 
     // Vitals (hidden in starfighters & podrace because vehicle telemetry is shown instead)
-    this.show('vitals', mode !== 'ship' && !inAssault && !inNonnah && !inSullust && !inPodrace);
+    this.show('vitals', mode !== 'ship' && !inAssault && !inNonnah && !inSullust && !inJedi && !inPodrace);
     if (mode !== 'ship') {
       this.set('vitalsLabel', 'HEALTH');
       (this.el['hp'] as HTMLElement).style.width = `${p.health}%`;
@@ -503,7 +511,7 @@ export class HUD {
     // Order 66 Story Mission & Starship Assault HUD overlays
     const o66 = game.order66;
     const inO66 = !!o66?.active;
-    this.el['hud'].classList.toggle('assault-on', inAssault || inNonnah || inSullust);
+    this.el['hud'].classList.toggle('assault-on', inAssault || inNonnah || inSullust || inJedi);
     this.show('assaultBar', inAssault);
     if (inAssault) {
       const st = game.assault.getStatus();
@@ -532,15 +540,15 @@ export class HUD {
       this.show('assaultRespawn', false);
     }
 
-    this.show('mapwrap', !inO66 && !inAssault && !inNonnah && !inPodrace && !inSullust);
-    if (this.el['mbBoard']) this.el['mbBoard'].style.display = (inO66 || inAssault || inNonnah || inPodrace || inSullust) ? 'none' : '';
-    if (this.el['mbMap']) this.el['mbMap'].style.display = (inO66 || inAssault || inNonnah || inPodrace || inSullust) ? 'none' : '';
-    this.show('missionObj', inO66 || inNonnah || inPodrace || inSullust);
+    this.show('mapwrap', !inO66 && !inAssault && !inNonnah && !inPodrace && !inSullust && !inJedi);
+    if (this.el['mbBoard']) this.el['mbBoard'].style.display = (inO66 || inAssault || inNonnah || inPodrace || inSullust || inJedi) ? 'none' : '';
+    if (this.el['mbMap']) this.el['mbMap'].style.display = (inO66 || inAssault || inNonnah || inPodrace || inSullust || inJedi) ? 'none' : '';
+    this.show('missionObj', inO66 || inNonnah || inPodrace || inSullust || inJedi);
     if (inPodrace && game.podrace) {
       const pst = game.podrace.getStatus();
       const ord = pst.place === 1 ? '1ST' : pst.place === 2 ? '2ND' : pst.place === 3 ? '3RD' : '4TH';
       const timeStr = game.podrace.formatTime(pst.elapsed);
-      this.set('zoneName', `Tatooine / ${pst.sectorName}`);
+      this.set('zoneName', `${pst.planetName} / ${pst.sectorName}`);
       this.el['missionObj'].style.left = 'auto';
       this.el['missionObj'].style.right = 'max(10px,env(safe-area-inset-right))';
       this.el['missionObj'].style.top = this.touchControls.shouldShow()
@@ -568,7 +576,7 @@ export class HUD {
           : '';
       this.set(
         'missionObj',
-        `<div class="mTag">BOONTA EVE CLASSIC / ${pst.sectorName}</div>` +
+        `<div class="mTag">${pst.circuitName.toUpperCase()} / ${pst.sectorName}</div>` +
         `<div class="mTitle" style="display:flex;justify-content:space-between;align-items:baseline;gap:16px">` +
         `<span style="color:${pst.place === 1 ? '#5ef59a' : '#ffd868'}">${ord} / ${pst.totalRacers}</span>` +
         `<span style="font-variant-numeric:tabular-nums">${timeStr}</span></div>` +
@@ -614,6 +622,35 @@ export class HUD {
       this.set(
         'missionObj',
         `<div class="mTag">ROGUE SQUADRON / MISSION 14 / STAGE ${Math.min(obj.stage + 1, obj.totalStages)}/${obj.totalStages}</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`,
+        true,
+      );
+      if (!obj.completed && !obj.failed && obj.waypoint) {
+        const dist = Math.round(pos.distanceTo(obj.waypoint));
+        const wpProj = obj.waypoint.clone().project(game.camera);
+        if (wpProj.z < 1) {
+          const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 34, innerWidth - 34);
+          const sy = THREE.MathUtils.clamp((-wpProj.y * 0.5 + 0.5) * innerHeight, 44, innerHeight - 54);
+          this.show('waypoint', true);
+          this.el['waypoint'].style.left = `${sx}px`;
+          this.el['waypoint'].style.top = `${sy}px`;
+          this.set('wpDist', `${dist} m`);
+        } else {
+          this.show('waypoint', false);
+        }
+      } else {
+        this.show('waypoint', false);
+      }
+    } else if (inJedi && game.jediStarfighter) {
+      const obj = game.jediStarfighter.getObjective();
+      this.set('zoneName', 'Geonosis / Battle of Geonosis');
+      this.el['missionObj'].style.left = 'auto';
+      this.el['missionObj'].style.right = 'max(10px,env(safe-area-inset-right))';
+      this.el['missionObj'].style.top = this.touchControls.shouldShow()
+        ? 'max(30px,calc(env(safe-area-inset-top) + 26px))'
+        : 'max(10px,env(safe-area-inset-top))';
+      this.set(
+        'missionObj',
+        `<div class="mTag">JEDI STARFIGHTER / GEONOSIS / STAGE ${Math.min(obj.stage + 1, obj.totalStages)}/${obj.totalStages}</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`,
         true,
       );
       if (!obj.completed && !obj.failed && obj.waypoint) {
@@ -759,7 +796,7 @@ export class HUD {
     this.set('vehicle', `<span class="gear" style="font-size:18px;color:${hv.kind === 'podracer' ? '#ff80ff' : '#5ff0ff'}">${hv.kind === 'podracer' ? 'POD' : 'BIKE'}</span><div class="big">${kmh}<span style="font-size:14px"> km/h</span></div>
       <div style="font-size:11px;margin-top:4px">BOOST${hv.boosting ? ' / ACTIVE' : ''}</div><div class="bar"><i style="width:${Math.round(hv.boost)}%;background:#5ff0ff"></i></div>
       ${podExtra}
-      ${this.game.podrace?.active ? '<div style="font-size:11px;opacity:.78;margin-top:4px;color:#ffd88a">Boonta Eve Classic / 9.4 km Circuit</div>' : lap.idx >= 0 ? `<div style="margin-top:6px;font-size:13px">Lap ${lap.count + 1} ${lap.active ? fmt(cur) : 'cross the line'} ${lap.valid ? '' : '<span style="color:#ff6060">INVALID</span>'} ${delta}<br>Last ${fmt(lap.last)} | Best <span style="color:#c08cff">${fmt(lap.best)}</span></div>` : '<div style="font-size:11px;opacity:.7;margin-top:4px">Race on Meridian Ring for lap timing</div>'}`, true);
+      ${this.game.podrace?.active ? `<div style="font-size:11px;opacity:.78;margin-top:4px;color:#ffd88a">${this.game.podrace.getStatus().circuitName} / ${this.game.podrace.getStatus().lengthKm} Circuit</div>` : lap.idx >= 0 ? `<div style="margin-top:6px;font-size:13px">Lap ${lap.count + 1} ${lap.active ? fmt(cur) : 'cross the line'} ${lap.valid ? '' : '<span style="color:#ff6060">INVALID</span>'} ${delta}<br>Last ${fmt(lap.last)} | Best <span style="color:#c08cff">${fmt(lap.best)}</span></div>` : '<div style="font-size:11px;opacity:.7;margin-top:4px">Race on Meridian Ring for lap timing</div>'}`, true);
   }
 
   private shipPanel() {
@@ -835,7 +872,8 @@ export class HUD {
     const inAssault = !!this.game.assault?.active;
     const inNonnah = !!this.game.nonnah?.active;
     const inSullust = !!this.game.sullust?.active;
-    const inSpace = !inAssault && !inNonnah && !inSullust && !!this.game.space?.inSpace;
+    const inJedi = !!this.game.jediStarfighter?.active;
+    const inSpace = !inAssault && !inNonnah && !inSullust && !inJedi && !!this.game.space?.inSpace;
     // In Starship Assault, Rebels & Galactic Republic ('alliance') are always Blue and Empire & Separatists ('empire') are always Red
     const enemyIsBlue = inAssault && this.game.assault?.playerFaction === 'empire';
     const allyIsRed = enemyIsBlue;
@@ -854,6 +892,11 @@ export class HUD {
       }
     } else if (inSullust && this.game.sullust) {
       for (const c of this.game.sullust.getRadarContacts()) {
+        const d = c.pos.distanceTo(camPos);
+        if (d < 2200) contacts.push({ ...c, dist: d });
+      }
+    } else if (inJedi && this.game.jediStarfighter) {
+      for (const c of this.game.jediStarfighter.getRadarContacts()) {
         const d = c.pos.distanceTo(camPos);
         if (d < 2200) contacts.push({ ...c, dist: d });
       }
@@ -984,6 +1027,7 @@ export class HUD {
     const inAssault = !!assault?.active;
     const inNonnah = !!this.game.nonnah?.active;
     const inSullust = !!this.game.sullust?.active;
+    const inJedi = !!this.game.jediStarfighter?.active;
     const t = this.game.time;
     const touchOn = this.touchControls.shouldShow();
     const compact = w < 960 || h < 540 || touchOn;
@@ -1043,7 +1087,7 @@ export class HUD {
     // ------------------------------------------------------------------
     // 1. TOP-LEFT CLASSIC BATTLEFRONT II CIRCULAR SPACE RADAR (desktop)
     // ------------------------------------------------------------------
-    if (!compact && (inAssault || inNonnah || inSullust)) {
+    if (!compact && (inAssault || inNonnah || inSullust || inJedi)) {
       const rx = 80;
       const ry = 82;
       const R = 58;
@@ -1096,10 +1140,10 @@ export class HUD {
       const shipFwd = s.forward;
       const shipRight = _hudShipRight.set(-1, 0, 0).applyQuaternion(s.q);
       const shipUp = s.up;
-      const radarRange = (inNonnah || inSullust) ? 1450 : assault.mapId === 'coruscant' ? 1650 : 1050;
+      const radarRange = (inNonnah || inSullust || inJedi) ? 1450 : assault.mapId === 'coruscant' ? 1650 : 1050;
       const rel = _hudRel;
 
-      const radarEnemyBlue = !inNonnah && !inSullust && assault.playerFaction === 'empire';
+      const radarEnemyBlue = !inNonnah && !inSullust && !inJedi && assault.playerFaction === 'empire';
       for (let i = 0; i < contacts.length; i++) {
         const c = contacts[i];
         rel.copy(c.pos).sub(s.pos);
@@ -1114,7 +1158,7 @@ export class HUD {
         const by = ry + ny * R;
 
         if (c.team === 'capital') {
-          ctx.fillStyle = (inNonnah || inSullust) ? '#ffd84f' : (radarEnemyBlue ? '#58e0ff' : '#ff5c4e');
+          ctx.fillStyle = (inNonnah || inSullust || inJedi) ? '#ffd84f' : (radarEnemyBlue ? '#58e0ff' : '#ff5c4e');
           ctx.beginPath();
           ctx.moveTo(bx, by - 4); ctx.lineTo(bx + 4, by); ctx.lineTo(bx, by + 4); ctx.lineTo(bx - 4, by);
           ctx.closePath();
@@ -1209,6 +1253,8 @@ export class HUD {
       ? this.game.nonnah.leadPoint(s.pos, s.forward, 560 + s.speed)
       : inSullust
         ? this.game.sullust.leadPoint(s.pos, s.forward, 560 + s.speed)
+        : inJedi
+          ? this.game.jediStarfighter.leadPoint(s.pos, s.forward, 560 + s.speed)
         : inAssault
         ? assault.leadPoint(s.pos, s.forward, 560 + s.speed)
         : this.game.space?.inSpace

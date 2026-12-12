@@ -7,7 +7,9 @@ import { loadV5RCarAssets } from './entities/v5rCarMesh';
 import { loadFotgAssets } from './entities/fotgModels';
 import { Order66Mission } from './missions/order66';
 import { SULLUST_HANGAR_SHIPS } from './missions/sullust';
+import { JEDI_HANGAR_SHIPS } from './missions/jediStarfighter';
 import { ASSAULT_ERAS, ASSAULT_MAPS, ASSAULT_SHIPS, AssaultEra, AssaultFaction, AssaultMapId, AssaultStatus } from './modes/starshipAssault';
+import { PODRACE_CIRCUITS, PodraceCircuitId } from './modes/tatooinePodrace';
 import { getPodracerSpec, PODRACER_ROSTER, PodracerId, PodracerSpec } from './vehicles/hover';
 import type { ShipVariant } from './vehicles/ship';
 import { BattlefrontDestId, BattlefrontLoader, getGalaxyImageUrl, planetImageUrl } from './ui/battlefrontLoader';
@@ -46,17 +48,25 @@ const galaxyMapCanvas = document.getElementById('galaxyMapCanvas') as HTMLCanvas
 const galaxyFx = new GalaxyHighlighter(galaxyMapCanvas, menuOverlay);
 const menuBody = document.getElementById('menuBody')!;
 const assaultSetup = document.getElementById('assaultSetup')!;
+const squadronSetup = document.getElementById('squadronSetup')!;
 const nonnahSetup = document.getElementById('nonnahSetup')!;
 const podraceSetup = document.getElementById('podraceSetup')!;
 const optionsView = document.getElementById('optionsView')!;
 const debugView = document.getElementById('debugView')!;
+
+const squadronCrumb = document.getElementById('squadronCrumb')!;
+const squadronCards = document.getElementById('squadronCards')!;
+const squadronBackBtn = document.getElementById('squadronBackBtn') as HTMLButtonElement;
+const squadronLaunchBtn = document.getElementById('squadronLaunchBtn') as HTMLButtonElement;
 
 const nonnahCrumb = document.getElementById('nonnahCrumb')!;
 const nonnahShipCards = document.getElementById('nonnahShipCards')!;
 const nonnahBackBtn = document.getElementById('nonnahBackBtn') as HTMLButtonElement;
 const nonnahLaunchBtn = document.getElementById('nonnahLaunchBtn') as HTMLButtonElement;
 
+const podraceSteps = document.getElementById('podraceSteps')!;
 const podraceCrumb = document.getElementById('podraceCrumb')!;
+const podraceCircuitCards = document.getElementById('podraceCircuitCards')!;
 const podraceCards = document.getElementById('podraceCards')!;
 const podraceBackBtn = document.getElementById('podraceBackBtn') as HTMLButtonElement;
 const podraceLaunchBtn = document.getElementById('podraceLaunchBtn') as HTMLButtonElement;
@@ -136,6 +146,10 @@ const missionComplete = document.getElementById('missionComplete')!;
 const mcReplayBtn = document.getElementById('mcReplayBtn') as HTMLButtonElement;
 const mcReturnBtn = document.getElementById('mcReturnBtn') as HTMLButtonElement;
 const hangarOverlay = document.getElementById('hangarOverlay')!;
+const hgKicker = document.getElementById('hgKicker')!;
+const hgMissionTitle = document.getElementById('hgMissionTitle')!;
+const hgBriefText = document.getElementById('hgBriefText')!;
+const hgStagePills = document.getElementById('hgStagePills')!;
 const hgBayCode = document.getElementById('hgBayCode')!;
 const hgRecBadge = document.getElementById('hgRecBadge')!;
 const hgShipTitle = document.getElementById('hgShipTitle')!;
@@ -326,17 +340,67 @@ const pendingOpts = {
   skateScheme: 'skaterxl' as 'skaterxl' | 'skate3',
 };
 
-type MenuView = 'main' | 'assault' | 'nonnah' | 'podrace' | 'options' | 'debug';
+type MenuView = 'main' | 'assault' | 'squadrons' | 'nonnah' | 'podrace' | 'options' | 'debug';
+type SquadronMissionId = 'nonnah' | 'sullust' | 'geonosis_jedi';
+
+interface SquadronMissionMeta {
+  id: SquadronMissionId;
+  title: string;
+  series: string;
+  subtitle: string;
+  description: string;
+  planetAsset: string;
+  focus: GalaxyFocusId;
+  actionLabel: string;
+}
+
+const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
+  {
+    id: 'nonnah',
+    title: 'The Search for the Nonnah',
+    series: 'Rogue Squadron 3D / Mission 03',
+    subtitle: 'Chorax Fog Basin / Rescue & Escort',
+    description: 'Locate the crashed Lambda shuttle Nonnah in the Chorax lake mist, defend it from Imperial walkers and TIE Bombers, and escort its liftoff.',
+    planetAsset: 'assets/maps/scarif.jpg',
+    focus: 'nonnah',
+    actionLabel: 'Select Ship',
+  },
+  {
+    id: 'sullust',
+    title: 'Raid on Sullust',
+    series: 'Rogue Squadron 3D / Mission 14',
+    subtitle: 'Volcanic Caldera / 3D Rebel Hangar Bay',
+    description: 'Inspect 7 Rebel starfighters in the 3D Hangar Bay, collapse Sullust caldera shields across 6 transmitters, smash 4 magma capacitors, and intercept escaping shuttles.',
+    planetAsset: 'assets/maps/sullust.jpg',
+    focus: 'sullust',
+    actionLabel: 'Enter Hangar',
+  },
+  {
+    id: 'geonosis_jedi',
+    title: 'Geonosis: Hammer and Anvil',
+    series: 'Star Wars: Jedi Starfighter',
+    subtitle: 'Adi Gallia & Nym vs Cavik Toth / 3D Republic Hangar',
+    description: 'Launch from the 3D Republic Hangar in Adi Gallia Delta-7 or Jedi Interceptors, unleash chaining Force Lightning Storm, destroy Trihexalon depots with Nym, and defeat Cavik Toth.',
+    planetAsset: 'assets/maps/geonosis.jpg',
+    focus: 'geonosis',
+    actionLabel: 'Enter Hangar',
+  },
+];
+
 let currentView: MenuView = 'main';
 let assaultStep = 0; // 0: Planet -> 1: Era -> 2: Faction -> 3: Starfighter
+let podraceStep = 0; // 0: Circuit -> 1: Podracer
 let selectedEra: AssaultEra = 'clone_wars';
 let selectedMap: AssaultMapId = 'coruscant';
 let selectedFaction: AssaultFaction = 'alliance';
 let selectedShip: ShipVariant = 'arc170';
+let selectedSquadronMission: SquadronMissionId = 'nonnah';
 const NONNAH_REBEL_SHIPS = ASSAULT_SHIPS.filter((s) => s.era === 'gcw' && s.faction === 'alliance' && !s.mapId);
+const JEDI_RESPAWN_SHIPS = ASSAULT_SHIPS.filter((s) => s.era === 'clone_wars' && s.faction === 'alliance' && !s.mapId);
 const getMapAssaultShips = (era: AssaultEra, fac: AssaultFaction, map: AssaultMapId = selectedMap) =>
   ASSAULT_SHIPS.filter((s) => s.era === era && s.faction === fac && (!s.mapId || s.mapId === map));
 let selectedNonnahShip: ShipVariant = 'starfighter';
+let selectedPodraceCircuit: PodraceCircuitId = 'boonta_eve';
 let selectedPodracer: PodracerId = 'anakin';
 let assaultShipPickerOpen = false;
 let hangarOverlayOpen = false;
@@ -413,7 +477,12 @@ const syncPodStatBars = (sp: PodracerSpec | null) => {
 };
 
 const updateAssaultPreview = () => {
-  if (currentView !== 'assault' && currentView !== 'nonnah' && currentView !== 'podrace') {
+  if (
+    currentView !== 'assault' &&
+    currentView !== 'squadrons' &&
+    currentView !== 'nonnah' &&
+    currentView !== 'podrace'
+  ) {
     saPodStats.style.display = 'none';
     saPlanetStage.style.display = 'none';
     return;
@@ -421,16 +490,36 @@ const updateAssaultPreview = () => {
   let img = '';
   let title = '';
   let sub = '';
+  const activeCircuit = PODRACE_CIRCUITS.find((c) => c.id === selectedPodraceCircuit) ?? PODRACE_CIRCUITS[0];
   let focus: GalaxyFocusId =
-    currentView === 'nonnah' ? 'nonnah' : currentView === 'podrace' ? 'tatooine' : selectedMap;
+    currentView === 'nonnah'
+      ? 'nonnah'
+      : currentView === 'podrace'
+        ? (activeCircuit.id === 'malastare_100' ? 'malastare' : 'tatooine')
+        : selectedMap;
 
   if (currentView === 'podrace') {
-    const p = hoverPreview?.podSpec ?? getPodracerSpec(selectedPodracer);
-    img = hoverPreview?.img ?? podImageUrl(p.id);
-    title = hoverPreview?.title ?? `${p.pilotName} - ${p.craftName}`;
-    sub = hoverPreview?.sub ?? p.role;
-    focus = 'tatooine';
-    syncPodStatBars(p);
+    if (podraceStep === 0 && !hoverPreview?.podSpec) {
+      syncPodStatBars(null);
+      img = hoverPreview?.img ?? assetUrl(activeCircuit.image);
+      title = hoverPreview?.title ?? `${activeCircuit.planet}: ${activeCircuit.name}`;
+      sub = hoverPreview?.sub ?? `${activeCircuit.subtitle} - ${activeCircuit.stats}`;
+      focus = hoverPreview?.focus ?? activeCircuit.galaxyFocus;
+    } else {
+      const p = hoverPreview?.podSpec ?? getPodracerSpec(selectedPodracer);
+      img = hoverPreview?.img ?? podImageUrl(p.id);
+      title = hoverPreview?.title ?? `${p.pilotName} - ${p.craftName}`;
+      sub = hoverPreview?.sub ?? `${activeCircuit.name} / ${p.role}`;
+      focus = activeCircuit.galaxyFocus;
+      syncPodStatBars(p);
+    }
+  } else if (currentView === 'squadrons') {
+    syncPodStatBars(null);
+    const m = SQUADRON_MISSIONS.find((x) => x.id === selectedSquadronMission) ?? SQUADRON_MISSIONS[0];
+    img = hoverPreview?.img ?? assetUrl(m.planetAsset);
+    title = hoverPreview?.title ?? m.title;
+    sub = hoverPreview?.sub ?? `${m.series} - ${m.description}`;
+    focus = hoverPreview?.focus ?? m.focus;
   } else {
     syncPodStatBars(null);
     if (currentView === 'nonnah') {
@@ -525,21 +614,47 @@ const syncAssaultWizardChrome = () => {
   updateAssaultPreview();
 };
 
+const syncSquadronChrome = () => {
+  const m = SQUADRON_MISSIONS.find((x) => x.id === selectedSquadronMission) ?? SQUADRON_MISSIONS[0];
+  const padHints = isControllerActive();
+  squadronCrumb.textContent = `${m.series.toUpperCase()} / ${m.title.toUpperCase()}`;
+  squadronBackBtn.textContent = padHints ? 'Back [B]' : 'Back';
+  squadronLaunchBtn.textContent = padHints ? `${m.actionLabel} [A]` : m.actionLabel;
+  updateAssaultPreview();
+};
+
 const syncNonnahChrome = () => {
   const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
   const padHints = isControllerActive();
-  nonnahCrumb.textContent = `CHORAX / REBEL ALLIANCE${shipMeta ? ` / ${shipMeta.name}` : ''}`;
+  nonnahCrumb.textContent = `SQUADRON MISSIONS / CHORAX / REBEL ALLIANCE${shipMeta ? ` / ${shipMeta.name}` : ''}`;
   nonnahBackBtn.textContent = padHints ? 'Back [B]' : 'Back';
   nonnahLaunchBtn.textContent = padHints ? 'Launch [A]' : 'Launch';
   updateAssaultPreview();
 };
 
 const syncPodraceChrome = () => {
+  const circuitMeta = PODRACE_CIRCUITS.find((c) => c.id === selectedPodraceCircuit) ?? PODRACE_CIRCUITS[0];
   const podMeta = getPodracerSpec(selectedPodracer);
   const padHints = isControllerActive();
-  podraceCrumb.textContent = `TATOOINE / BOONTA EVE CLASSIC / ${podMeta.shortPilot}`;
+  const tabHint = padHints ? '  [L1 / R1 STEP]' : '';
+
+  podraceSteps.querySelectorAll<HTMLButtonElement>('[data-pod-step]').forEach((b) => {
+    const st = Number(b.dataset.podStep);
+    b.classList.toggle('active', st === podraceStep);
+    b.classList.toggle('done', st < podraceStep);
+  });
+  podraceSetup.querySelectorAll<HTMLElement>('[data-pod-pane]').forEach((p) => {
+    p.classList.toggle('active', Number(p.dataset.podPane) === podraceStep);
+  });
+
+  if (podraceStep === 0) {
+    podraceCrumb.textContent = `STEP 1 OF 2 / SELECT CIRCUIT / ${circuitMeta.planet.toUpperCase()}${tabHint}`;
+    podraceLaunchBtn.textContent = padHints ? 'Next [A]' : 'Next';
+  } else {
+    podraceCrumb.textContent = `${circuitMeta.planet.toUpperCase()} / ${circuitMeta.name.toUpperCase()} / ${podMeta.shortPilot}${tabHint}`;
+    podraceLaunchBtn.textContent = padHints ? 'Race [A]' : 'Race';
+  }
   podraceBackBtn.textContent = padHints ? 'Back [B]' : 'Back';
-  podraceLaunchBtn.textContent = padHints ? 'Race [A]' : 'Race';
   updateAssaultPreview();
 };
 
@@ -557,17 +672,50 @@ function syncGamepadChrome() {
       : 'Arrow keys navigate | Enter confirm | Esc Main Menu';
   }
   if (currentView === 'assault') syncAssaultWizardChrome();
+  if (currentView === 'squadrons') syncSquadronChrome();
   if (currentView === 'nonnah') syncNonnahChrome();
   if (currentView === 'podrace') syncPodraceChrome();
   if (hangarOverlayOpen) syncHangarOverlay();
 }
 
+const getActiveHangarController = () => {
+  if (game?.jediStarfighter?.inHangar) {
+    return {
+      kind: 'jedi' as const,
+      roster: JEDI_HANGAR_SHIPS,
+      mission: game.jediStarfighter,
+      kicker: 'Star Wars: Jedi Starfighter / Geonosis',
+      title: 'Geonosis: Hammer and Anvil',
+      brief:
+        'Commander Cavik Toth is staging his Sabaoth fleet and Trihexalon chemical depots inside Geonosis red-spire canyon ahead of the Jedi landing. Launch with Captain Nym, unleash chaining Force Lightning Storm, destroy the Trihexalon depots and Sabaoth cruisers, and defeat Cavik Toth.',
+      pills: ['01 4 Canyon Jammers', '02 4 Trihexalon Depots', '03 2 Sabaoth Cruisers', '04 Cavik Toth'],
+    };
+  }
+  return {
+    kind: 'sullust' as const,
+    roster: SULLUST_HANGAR_SHIPS,
+    mission: game?.sullust ?? null,
+    kicker: 'Rogue Squadron / Mission 14 / Sullust',
+    title: 'Raid on Sullust',
+    brief:
+      "Moff Seerdon's geothermal capacitor complex inside Sullust's volcanic caldera powers Imperial fleet shields. Fly low through the obsidian lava canyon, collapse the caldera deflector shield, destroy the magma capacitors, and intercept escaping Imperial shuttles.",
+    pills: ['01 Canyon Radars', '02 6 Shield Transmitters', '03 4 Magma Capacitors', '04 Intercept Shuttles'],
+  };
+};
+
 const syncHangarOverlay = () => {
-  const sp = game?.sullust ? game.sullust.getSelectedHangarShip() : SULLUST_HANGAR_SHIPS[0];
-  const curIdx = game?.sullust ? game.sullust.getSelectedHangarIndex() : 0;
+  const ctl = getActiveHangarController();
+  const roster = ctl.roster;
+  const sp = ctl.mission ? ctl.mission.getSelectedHangarShip() : roster[0];
+  const curIdx = ctl.mission ? ctl.mission.getSelectedHangarIndex() : 0;
   const padHints = isControllerActive();
 
-  hgBayCode.textContent = `${sp.code} / 0${SULLUST_HANGAR_SHIPS.length}`;
+  hgKicker.textContent = ctl.kicker;
+  hgMissionTitle.textContent = ctl.title;
+  hgBriefText.textContent = ctl.brief;
+  hgStagePills.innerHTML = ctl.pills.map((p) => `<span class="hgStagePill">${p}</span>`).join('');
+
+  hgBayCode.textContent = `${sp.code} / 0${roster.length}`;
   hgRecBadge.style.display = sp.recommended ? 'inline-block' : 'none';
   hgShipTitle.textContent = sp.name;
   hgShipRole.textContent = sp.role;
@@ -584,20 +732,30 @@ const syncHangarOverlay = () => {
   setBar(hgBarArmor, hgValArmor, sp.stats.armor, '#ffbe5c');
   setBar(hgBarPower, hgValPower, sp.stats.firepower, '#ff784c');
 
-  hgBayTabs.innerHTML = SULLUST_HANGAR_SHIPS.map((s, idx) => `
+  hgBayTabs.innerHTML = roster.map((s, idx) => `
     <button type="button" class="hgBayTab ${idx === curIdx ? 'active' : ''}" data-hg-idx="${idx}">
-      ${s.name.replace('BTL-A4 ', '').replace('T-65B ', '').replace('RZ-1 ', '').replace('A/SF-01 ', '').replace('UT-60D ', '').replace(' Escort', '').replace('YT-1300 ', '')}
+      ${s.name
+        .replace('BTL-A4 ', '')
+        .replace('T-65B ', '')
+        .replace('RZ-1 ', '')
+        .replace('A/SF-01 ', '')
+        .replace('UT-60D ', '')
+        .replace(' Escort', '')
+        .replace('YT-1300 ', '')
+        .replace('Alpha-3 Nimbus ', '')
+        .replace(' Heavy Fighter', '')
+        .replace(' Starfighter', '')}
     </button>
   `).join('');
   hgBayTabs.querySelectorAll<HTMLButtonElement>('[data-hg-idx]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      game?.sullust?.selectHangarIndex(Number(btn.dataset.hgIdx));
+      getActiveHangarController().mission?.selectHangarIndex(Number(btn.dataset.hgIdx));
       syncHangarOverlay();
     });
     btn.addEventListener('dblclick', (e) => {
       e.stopPropagation();
-      game?.sullust?.selectHangarIndex(Number(btn.dataset.hgIdx));
+      getActiveHangarController().mission?.selectHangarIndex(Number(btn.dataset.hgIdx));
       confirmHangarSortieLaunch();
     });
   });
@@ -612,21 +770,22 @@ const syncHangarOverlay = () => {
 };
 
 const confirmHangarSortieLaunch = () => {
-  if (!game?.sullust?.inHangar) return;
-  game.sullust.confirmHangarLaunch();
-  if (!game.input.usingGamepad && !game.input.pad.connected && !game.input.isMobile) {
+  const ctl = getActiveHangarController();
+  if (!ctl.mission?.inHangar) return;
+  ctl.mission.confirmHangarLaunch();
+  if (game && !game.input.usingGamepad && !game.input.pad.connected && !game.input.isMobile) {
     game.input.requestLock();
   }
 };
 
 hgPrevBtn.addEventListener('click', (e) => {
   e.stopPropagation();
-  game?.sullust?.selectHangarDelta(-1);
+  getActiveHangarController().mission?.selectHangarDelta(-1);
   syncHangarOverlay();
 });
 hgNextBtn.addEventListener('click', (e) => {
   e.stopPropagation();
-  game?.sullust?.selectHangarDelta(1);
+  getActiveHangarController().mission?.selectHangarDelta(1);
   syncHangarOverlay();
 });
 hgBackBtn.addEventListener('click', (e) => {
@@ -790,6 +949,53 @@ saSteps.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => {
   });
 });
 
+const renderSquadronMissions = () => {
+  squadronCards.innerHTML = SQUADRON_MISSIONS.map((m) => {
+    const img = assetUrl(m.planetAsset);
+    return `
+    <button class="saCard ${m.id === selectedSquadronMission ? 'active' : ''}" data-sq-mission="${m.id}">
+      <img class="saCardImg" src="${img}" alt="${m.title}" loading="eager" />
+      <div class="saCardTitle">${m.title}</div>
+      <div class="saCardSub">${m.series} / ${m.subtitle}</div>
+    </button>
+  `;
+  }).join('');
+  squadronCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
+  squadronCards.querySelectorAll<HTMLButtonElement>('[data-sq-mission]').forEach((b) => {
+    const m = SQUADRON_MISSIONS.find((x) => x.id === b.dataset.sqMission)!;
+    b.addEventListener('mouseenter', () => {
+      hoverPreview = {
+        img: assetUrl(m.planetAsset),
+        title: m.title,
+        sub: `${m.series} - ${m.description}`,
+        focus: m.focus,
+      };
+      updateAssaultPreview();
+    });
+    b.addEventListener('mouseleave', () => {
+      hoverPreview = null;
+      updateAssaultPreview();
+    });
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = b.dataset.sqMission as SquadronMissionId;
+      if (selectedSquadronMission === id) {
+        confirmSquadronMission();
+      } else {
+        selectedSquadronMission = id;
+        hoverPreview = null;
+        renderSquadronMissions();
+        syncSquadronChrome();
+      }
+    });
+    b.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      selectedSquadronMission = b.dataset.sqMission as SquadronMissionId;
+      confirmSquadronMission();
+    });
+  });
+};
+
 const renderNonnahShips = () => {
   if (!NONNAH_REBEL_SHIPS.some((o) => o.variant === selectedNonnahShip) && NONNAH_REBEL_SHIPS.length) {
     selectedNonnahShip = NONNAH_REBEL_SHIPS[0].variant;
@@ -828,10 +1034,48 @@ const renderNonnahShips = () => {
   });
 };
 
+const renderPodraceCircuits = () => {
+  podraceCircuitCards.innerHTML = PODRACE_CIRCUITS.map((c) => {
+    const img = assetUrl(c.image);
+    return `
+    <button class="saCard ${c.id === selectedPodraceCircuit ? 'active' : ''}" data-pod-circuit="${c.id}">
+      <img class="saCardImg" src="${img}" alt="${c.name}" loading="eager" />
+      <div class="saCardTitle">${c.planet}: ${c.name}</div>
+      <div class="saCardSub">${c.subtitle}</div>
+    </button>
+  `;
+  }).join('');
+  podraceCircuitCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
+  podraceCircuitCards.querySelectorAll<HTMLButtonElement>('[data-pod-circuit]').forEach((b) => {
+    const c = PODRACE_CIRCUITS.find((x) => x.id === b.dataset.podCircuit)!;
+    b.addEventListener('mouseenter', () => {
+      hoverPreview = {
+        img: assetUrl(c.image),
+        title: `${c.planet}: ${c.name}`,
+        sub: `${c.subtitle} - ${c.stats}`,
+        focus: c.galaxyFocus,
+      };
+      updateAssaultPreview();
+    });
+    b.addEventListener('mouseleave', () => {
+      hoverPreview = null;
+      updateAssaultPreview();
+    });
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectedPodraceCircuit = c.id;
+      hoverPreview = null;
+      setPodraceStep(1);
+    });
+  });
+};
+
 const renderPodracers = () => {
   if (!PODRACER_ROSTER.some((p) => p.id === selectedPodracer) && PODRACER_ROSTER.length) {
     selectedPodracer = PODRACER_ROSTER[0].id;
   }
+  const activeCircuit = PODRACE_CIRCUITS.find((c) => c.id === selectedPodraceCircuit) ?? PODRACE_CIRCUITS[0];
+  const circuitFocus: GalaxyFocusId = activeCircuit.id === 'malastare_100' ? 'malastare' : 'tatooine';
   podraceCards.innerHTML = PODRACER_ROSTER.map((p) => {
     const img = podImageUrl(p.id);
     return `
@@ -850,8 +1094,8 @@ const renderPodracers = () => {
       hoverPreview = {
         img: podImageUrl(opt.id),
         title: `${opt.pilotName} - ${opt.craftName}`,
-        sub: opt.role,
-        focus: 'tatooine',
+        sub: `${activeCircuit.name} / ${opt.role}`,
+        focus: circuitFocus,
         podSpec: opt,
       };
       updateAssaultPreview();
@@ -875,10 +1119,32 @@ const renderPodracers = () => {
   });
 };
 
+const setPodraceStep = (step: number) => {
+  podraceStep = Math.max(0, Math.min(1, step));
+  hoverPreview = null;
+  if (podraceStep === 0) renderPodraceCircuits();
+  else renderPodracers();
+  syncPodraceChrome();
+};
+
+podraceSteps.querySelectorAll<HTMLButtonElement>('[data-pod-step]').forEach((b) => {
+  b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setPodraceStep(Number(b.dataset.podStep));
+  });
+});
+
 const focusForMenuAct = (act?: string): GalaxyFocusId => {
   if (act === 'view:assault') return 'assault';
-  if (act === 'view:podrace' || act === 'level:podrace') return 'tatooine';
+  if (act === 'view:squadrons') {
+    const m = SQUADRON_MISSIONS.find((x) => x.id === selectedSquadronMission);
+    return m?.focus ?? 'sullust';
+  }
+  if (act === 'view:podrace' || act === 'level:podrace') {
+    return selectedPodraceCircuit === 'malastare_100' ? 'malastare' : 'tatooine';
+  }
   if (act === 'level:sullust') return 'sullust';
+  if (act === 'level:jedi') return 'geonosis';
   if (act === 'view:nonnah' || act === 'level:nonnah') return 'nonnah';
   if (act === 'level:o66_new' || act === 'level:o66_continue') return 'order66';
   if (act === 'level:meridian') return 'meridian';
@@ -889,11 +1155,14 @@ renderAssaultEras();
 renderAssaultMaps();
 renderAssaultFactions();
 renderAssaultShips();
+renderSquadronMissions();
 renderNonnahShips();
+renderPodraceCircuits();
 renderPodracers();
 
 const activeContainer = (): HTMLElement =>
   currentView === 'assault' ? assaultSetup :
+  currentView === 'squadrons' ? squadronSetup :
   currentView === 'nonnah' ? nonnahSetup :
   currentView === 'podrace' ? podraceSetup :
   currentView === 'options' ? optionsView :
@@ -939,13 +1208,19 @@ const scrollActiveAssaultCardIntoView = () => {
   activeCard?.scrollIntoView({ block: 'nearest' });
 };
 
+const scrollActiveSquadronCardIntoView = () => {
+  const activeCard = squadronCards.querySelector<HTMLElement>('.saCard.active');
+  activeCard?.scrollIntoView({ block: 'nearest' });
+};
+
 const scrollActiveNonnahCardIntoView = () => {
   const activeCard = nonnahShipCards.querySelector<HTMLElement>('.saCard.active');
   activeCard?.scrollIntoView({ block: 'nearest' });
 };
 
 const scrollActivePodraceCardIntoView = () => {
-  const activeCard = podraceCards.querySelector<HTMLElement>('.saCard.active');
+  const pane = podraceSetup.querySelector<HTMLElement>(`.saStepPane[data-pod-pane="${podraceStep}"]`);
+  const activeCard = pane?.querySelector<HTMLElement>('.saCard.active');
   activeCard?.scrollIntoView({ block: 'nearest' });
 };
 
@@ -955,6 +1230,7 @@ const setView = (v: MenuView) => {
   hoverPreview = null;
   menuBody.style.display = v === 'main' ? 'block' : 'none';
   assaultSetup.style.display = v === 'assault' ? 'block' : 'none';
+  squadronSetup.style.display = v === 'squadrons' ? 'block' : 'none';
   nonnahSetup.style.display = v === 'nonnah' ? 'block' : 'none';
   podraceSetup.style.display = v === 'podrace' ? 'block' : 'none';
   optionsView.style.display = v === 'options' ? 'block' : 'none';
@@ -964,13 +1240,16 @@ const setView = (v: MenuView) => {
   if (v === 'assault') {
     setAssaultStep(0);
     scrollActiveAssaultCardIntoView();
+  } else if (v === 'squadrons') {
+    renderSquadronMissions();
+    syncSquadronChrome();
+    scrollActiveSquadronCardIntoView();
   } else if (v === 'nonnah') {
     renderNonnahShips();
     syncNonnahChrome();
     scrollActiveNonnahCardIntoView();
   } else if (v === 'podrace') {
-    renderPodracers();
-    syncPodraceChrome();
+    setPodraceStep(0);
     scrollActivePodraceCardIntoView();
   } else {
     updateAssaultPreview();
@@ -980,7 +1259,7 @@ const setView = (v: MenuView) => {
   if (v === 'main' && prevView !== 'main') {
     const returnAct =
       prevView === 'assault' ? 'view:assault' :
-      prevView === 'nonnah' ? 'view:nonnah' :
+      prevView === 'squadrons' || prevView === 'nonnah' ? 'view:squadrons' :
       prevView === 'podrace' ? 'view:podrace' :
       prevView === 'options' ? 'view:options' : 'view:debug';
     const found = visibleMenuBtns().findIndex((b) => b.dataset.act === returnAct);
@@ -1139,7 +1418,30 @@ const ensureNativeUpdaterBooted = () => {
 };
 
 ensureNativeUpdaterBooted();
-window.setTimeout(ensureNativeUpdaterBooted, 220);
+for (const retryMs of [180, 650, 1600, 3200]) {
+  window.setTimeout(ensureNativeUpdaterBooted, retryMs);
+}
+
+const maybeRecheckNativeUpdate = (minElapsedMs = 30_000) => {
+  ensureNativeUpdaterBooted();
+  if (!isNativeInstallApp() || updateInProgress || latestUpdate?.available) return;
+  if (performance.now() - lastUpdateCheckAt >= minElapsedMs) {
+    runBackgroundUpdateCheck();
+  }
+};
+
+(window as unknown as { __onNativeAppResume?: () => void }).__onNativeAppResume = () => {
+  maybeRecheckNativeUpdate(15_000);
+};
+window.addEventListener('focus', () => maybeRecheckNativeUpdate(30_000));
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) maybeRecheckNativeUpdate(20_000);
+});
+window.setInterval(() => {
+  if (!document.hidden && menuOverlay.style.display !== 'none') {
+    maybeRecheckNativeUpdate(70_000);
+  }
+}, 75_000);
 
 if (isDesktopApp() && btnQuitDesktop) {
   btnQuitDesktop.style.display = 'flex';
@@ -1154,6 +1456,7 @@ const syncMenuLabels = () => {
   const inPodrace = !!game?.podrace?.active;
   const inNonnah = !!game?.nonnah?.active;
   const inSullust = !!game?.sullust?.active;
+  const inJedi = !!game?.jediStarfighter?.active;
   const isStarted = !!game?.started;
   menuOverlay.classList.toggle('titleScreen', !isStarted);
   btnResume.style.display = isStarted ? 'flex' : 'none';
@@ -1161,10 +1464,11 @@ const syncMenuLabels = () => {
     const canSwitch =
       (inAssault && !game?.assault.getStatus().winner) ||
       (inNonnah && !game?.nonnah.completed && !game?.nonnah.failed) ||
-      (inSullust && !game?.sullust.completed && !game?.sullust.failed && !game?.sullust.inHangar);
+      (inSullust && !game?.sullust.completed && !game?.sullust.failed && !game?.sullust.inHangar) ||
+      (inJedi && !game?.jediStarfighter.completed && !game?.jediStarfighter.failed && !game?.jediStarfighter.inHangar);
     btnAssaultSwitchShip.style.display = canSwitch ? 'flex' : 'none';
   }
-  sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inAssault || inPodrace || inNonnah || inSullust) ? 'none' : ''; });
+  sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inAssault || inPodrace || inNonnah || inSullust || inJedi) ? 'none' : ''; });
 
   const saved = Order66Mission.getSavedCheckpoint();
   if (saved && saved.cp > 0) {
@@ -1255,7 +1559,7 @@ const resume = (g: Game) => {
   assaultResult.style.display = 'none';
   g.started = true;
   g.setPaused(false);
-  if (hangarOverlayOpen && g.sullust?.inHangar) {
+  if (hangarOverlayOpen && (g.sullust?.inHangar || g.jediStarfighter?.inHangar)) {
     hangarOverlay.style.display = 'flex';
     syncHangarOverlay();
   }
@@ -1373,6 +1677,19 @@ const openSullustRespawnPicker = () => {
   assaultShipPicker.style.display = 'flex';
 };
 
+const openJediRespawnPicker = () => {
+  if (!game) return;
+  respawnShipOpts = JEDI_RESPAWN_SHIPS;
+  const currentVar = game.jediStarfighter.playerVariant;
+  respawnShipChoice = respawnShipOpts.some((s) => s.variant === currentVar) ? currentVar : 'delta7';
+  const obj = game.jediStarfighter.getObjective();
+  rspSub.textContent = `Geonosis / Jedi Strike Team / Stage ${Math.min(obj.stage + 1, obj.totalStages)} of ${obj.totalStages}`;
+  assaultShipPickerOpen = true;
+  game.input.exitLock();
+  renderRespawnPicker();
+  assaultShipPicker.style.display = 'flex';
+};
+
 const closeRespawnPicker = () => {
   assaultShipPickerOpen = false;
   assaultShipPicker.style.display = 'none';
@@ -1391,6 +1708,9 @@ const confirmRespawnDeploy = () => {
   } else if (game.sullust?.active && game.sullust.awaitingShipSelect) {
     closeRespawnPicker();
     game.sullust.deployRespawnShip(respawnShipChoice);
+  } else if (game.jediStarfighter?.active && game.jediStarfighter.awaitingShipSelect) {
+    closeRespawnPicker();
+    game.jediStarfighter.deployRespawnShip(respawnShipChoice);
   } else {
     return;
   }
@@ -1577,15 +1897,15 @@ const dispatchUiNav = (nav: UiNavInput) => {
     return;
   }
 
-  // 3b. Interactive 3D Rebel Hangar Bay Starfighter Selection (Raid on Sullust)
-  if (hangarOverlayOpen && game?.sullust?.inHangar && menuOverlay.style.display === 'none') {
+  // 3b. Interactive 3D Hangar Bay Starfighter Selection (Raid on Sullust & Jedi Starfighter Geonosis)
+  if (hangarOverlayOpen && (game?.sullust?.inHangar || game?.jediStarfighter?.inHangar) && menuOverlay.style.display === 'none') {
     if (nav.cancel) {
       returnToMainMenu();
       return;
     }
     if (nav.dx !== 0 || nav.prevTab || nav.nextTab) {
       const dir = nav.dx !== 0 ? (nav.dx > 0 ? 1 : -1) : (nav.nextTab ? 1 : -1);
-      game.sullust.selectHangarDelta(dir);
+      getActiveHangarController().mission?.selectHangarDelta(dir);
       syncHangarOverlay();
       return;
     }
@@ -1634,9 +1954,33 @@ const dispatchUiNav = (nav: UiNavInput) => {
     return;
   }
 
-  if (currentView === 'nonnah') {
+  if (currentView === 'squadrons') {
     if (nav.cancel) {
       setView('main');
+      return;
+    }
+    if (nav.dx !== 0 || nav.dy !== 0) {
+      hoverPreview = null;
+      const cards = Array.from(squadronCards.querySelectorAll<HTMLButtonElement>('[data-sq-mission]'));
+      if (cards.length) {
+        const cur = Math.max(0, cards.findIndex((b) => b.dataset.sqMission === selectedSquadronMission));
+        const next = navigate2DGrid(cards, cur, nav.dx, nav.dy);
+        selectedSquadronMission = (cards[next]?.dataset.sqMission as SquadronMissionId) ?? selectedSquadronMission;
+        renderSquadronMissions();
+        syncSquadronChrome();
+        scrollActiveSquadronCardIntoView();
+      }
+      return;
+    }
+    if (nav.confirm || nav.start) {
+      confirmSquadronMission();
+    }
+    return;
+  }
+
+  if (currentView === 'nonnah') {
+    if (nav.cancel) {
+      setView('squadrons');
       return;
     }
     if (nav.dx !== 0 || nav.dy !== 0) {
@@ -1660,24 +2004,57 @@ const dispatchUiNav = (nav: UiNavInput) => {
 
   if (currentView === 'podrace') {
     if (nav.cancel) {
-      setView('main');
+      if (podraceStep > 0) setPodraceStep(podraceStep - 1);
+      else setView('main');
+      scrollActivePodraceCardIntoView();
       return;
     }
-    if (nav.dx !== 0 || nav.dy !== 0) {
-      hoverPreview = null;
-      const cards = Array.from(podraceCards.querySelectorAll<HTMLButtonElement>('[data-podracer]'));
-      if (cards.length) {
-        const cur = Math.max(0, cards.findIndex((b) => b.dataset.podracer === selectedPodracer));
-        const next = navigate2DGrid(cards, cur, nav.dx, nav.dy);
-        selectedPodracer = (cards[next]?.dataset.podracer as PodracerId) ?? selectedPodracer;
-        renderPodracers();
-        syncPodraceChrome();
+    if (nav.prevTab) {
+      if (podraceStep > 0) {
+        setPodraceStep(podraceStep - 1);
         scrollActivePodraceCardIntoView();
       }
       return;
     }
+    if (nav.nextTab) {
+      if (podraceStep < 1) {
+        setPodraceStep(podraceStep + 1);
+        scrollActivePodraceCardIntoView();
+      }
+      return;
+    }
+    if (nav.dx !== 0 || nav.dy !== 0) {
+      hoverPreview = null;
+      if (podraceStep === 0) {
+        const cards = Array.from(podraceCircuitCards.querySelectorAll<HTMLButtonElement>('[data-pod-circuit]'));
+        if (cards.length) {
+          const cur = Math.max(0, cards.findIndex((b) => b.dataset.podCircuit === selectedPodraceCircuit));
+          const next = navigate2DGrid(cards, cur, nav.dx, nav.dy);
+          selectedPodraceCircuit = (cards[next]?.dataset.podCircuit as PodraceCircuitId) ?? selectedPodraceCircuit;
+          renderPodraceCircuits();
+          syncPodraceChrome();
+          scrollActivePodraceCardIntoView();
+        }
+      } else {
+        const cards = Array.from(podraceCards.querySelectorAll<HTMLButtonElement>('[data-podracer]'));
+        if (cards.length) {
+          const cur = Math.max(0, cards.findIndex((b) => b.dataset.podracer === selectedPodracer));
+          const next = navigate2DGrid(cards, cur, nav.dx, nav.dy);
+          selectedPodracer = (cards[next]?.dataset.podracer as PodracerId) ?? selectedPodracer;
+          renderPodracers();
+          syncPodraceChrome();
+          scrollActivePodraceCardIntoView();
+        }
+      }
+      return;
+    }
     if (nav.confirm || nav.start) {
-      launchPodrace();
+      if (podraceStep < 1) {
+        setPodraceStep(1);
+        scrollActivePodraceCardIntoView();
+      } else {
+        launchPodrace();
+      }
     }
     return;
   }
@@ -1782,7 +2159,16 @@ async function ensureGame(): Promise<Game | null> {
         const mcSub = document.getElementById('mcSub');
         const mcTitle = document.getElementById('mcTitle');
         const mcDesc = document.getElementById('mcDesc');
-        if (g.sullust?.active) {
+        if (g.jediStarfighter?.active) {
+          const obj = g.jediStarfighter.getObjective();
+          if (mcSub) mcSub.textContent = 'Star Wars: Jedi Starfighter / Geonosis: Hammer and Anvil';
+          if (mcTitle) mcTitle.textContent = obj.failed ? 'Mission Failed' : 'Geonosis Secured';
+          if (mcDesc) {
+            mcDesc.textContent = obj.failed
+              ? obj.detail
+              : `Flying alongside Captain Nym and Siri Tachi, you destroyed the Sabaoth canyon jammers, eliminated all 4 Trihexalon chemical depots, crippled 2 Sabaoth destroyers, and defeated Commander Cavik Toth with ${obj.kills} kills in ${Math.round(obj.elapsed)}s.`;
+          }
+        } else if (g.sullust?.active) {
           const obj = g.sullust.getObjective();
           if (mcSub) mcSub.textContent = 'Rogue Squadron / Mission 14: Raid on Sullust';
           if (mcTitle) mcTitle.textContent = obj.failed ? 'Mission Failed' : 'Raid on Sullust Complete';
@@ -1815,15 +2201,15 @@ async function ensureGame(): Promise<Game | null> {
         const mcTitle = document.getElementById('mcTitle');
         const mcDesc = document.getElementById('mcDesc');
         const ord = pst.place === 1 ? '1st Place' : pst.place === 2 ? '2nd Place' : pst.place === 3 ? '3rd Place' : '4th Place';
-        if (mcSub) mcSub.textContent = 'Tatooine / Boonta Eve Classic';
+        if (mcSub) mcSub.textContent = `${pst.planetName} / ${pst.circuitName}`;
         if (mcTitle) {
-          mcTitle.textContent = pst.place === 1 ? 'Boonta Eve Champion!' : `${ord} Finish`;
+          mcTitle.textContent = pst.place === 1 ? `${pst.circuitName} Champion!` : `${ord} Finish`;
         }
         if (mcDesc) {
           const summary = pst.standings
             .map((r) => `${r.place}. ${r.name} (${r.finished ? g.podrace.formatTime(r.finishTime) : `${Math.round(r.progressPct)}%`})`)
             .join(' | ');
-          mcDesc.textContent = `Official Boonta Eve circuit time: ${g.podrace.formatTime(pst.finishTime)}. Standings: ${summary}`;
+          mcDesc.textContent = `Official ${pst.circuitName} circuit time: ${g.podrace.formatTime(pst.finishTime)}. Standings: ${summary}`;
         }
         syncGamepadChrome();
         syncMcFocus(0);
@@ -1838,18 +2224,25 @@ async function ensureGame(): Promise<Game | null> {
       g.onSullustRespawnReady = () => {
         openSullustRespawnPicker();
       };
-      g.sullust.onHangarStateChange = (open: boolean) => {
-        hangarOverlayOpen = open;
-        const canShowNow = open && !g.paused && loadingScreen.style.display !== 'block' && !bfLoader.isActive();
-        hangarOverlay.style.display = canShowNow ? 'flex' : 'none';
-        if (open) {
-          g.input.exitLock();
-          syncHangarOverlay();
-        }
+      g.onJediRespawnReady = () => {
+        openJediRespawnPicker();
       };
-      g.sullust.onCancelToMenu = () => {
-        returnToMainMenu();
+      const bindHangarCallbacks = (mission: { onHangarStateChange?: (open: boolean) => void; onCancelToMenu?: () => void }) => {
+        mission.onHangarStateChange = (open: boolean) => {
+          hangarOverlayOpen = open;
+          const canShowNow = open && !g.paused && loadingScreen.style.display !== 'block' && !bfLoader.isActive();
+          hangarOverlay.style.display = canShowNow ? 'flex' : 'none';
+          if (open) {
+            g.input.exitLock();
+            syncHangarOverlay();
+          }
+        };
+        mission.onCancelToMenu = () => {
+          returnToMainMenu();
+        };
       };
+      bindHangarCallbacks(g.sullust);
+      bindHangarCallbacks(g.jediStarfighter);
       const formatDebriefClock = (sec: number): string => {
         const s = Math.max(0, Math.round(sec));
         const m = Math.floor(s / 60);
@@ -2042,7 +2435,7 @@ async function ensureGame(): Promise<Game | null> {
           assaultShipPicker.style.display = 'none';
           hangarOverlay.style.display = 'none';
         } else {
-          if (hangarOverlayOpen && g.sullust?.inHangar) {
+          if (hangarOverlayOpen && (g.sullust?.inHangar || g.jediStarfighter?.inHangar)) {
             hangarOverlay.style.display = 'flex';
             syncHangarOverlay();
           }
@@ -2050,7 +2443,8 @@ async function ensureGame(): Promise<Game | null> {
             assaultShipPickerOpen &&
             ((g.assault?.active && g.assault.awaitingShipSelect) ||
               (g.nonnah?.active && g.nonnah.awaitingShipSelect) ||
-              (g.sullust?.active && g.sullust.awaitingShipSelect))
+              (g.sullust?.active && g.sullust.awaitingShipSelect) ||
+              (g.jediStarfighter?.active && g.jediStarfighter.awaitingShipSelect))
           ) {
             assaultShipPicker.style.display = 'flex';
           }
@@ -2183,16 +2577,40 @@ const launchSullust = () => {
   );
 };
 
-const launchPodrace = () => {
-  const podMeta = getPodracerSpec(selectedPodracer);
+const launchJediStarfighter = () => {
   setView('main');
   void launchWithBattlefrontZoom(
-    'tatooine',
+    'geonosis',
     (g) => {
-      g.startTatooinePodrace(selectedPodracer);
+      g.startJediStarfighter(false, 'delta7');
     },
-    'Tatooine Podrace',
-    `Boonta Eve Classic / ${podMeta.pilotName} (${podMeta.craftName})`,
+    'Geonosis: Hammer and Anvil',
+    'Star Wars: Jedi Starfighter / Republic Hangar Bay',
+  );
+};
+
+function confirmSquadronMission() {
+  if (selectedSquadronMission === 'nonnah') {
+    setView('nonnah');
+  } else if (selectedSquadronMission === 'sullust') {
+    launchSullust();
+  } else {
+    launchJediStarfighter();
+  }
+}
+
+const launchPodrace = () => {
+  const podMeta = getPodracerSpec(selectedPodracer);
+  const circuitMeta = PODRACE_CIRCUITS.find((c) => c.id === selectedPodraceCircuit) ?? PODRACE_CIRCUITS[0];
+  const dest: BattlefrontDestId = circuitMeta.id === 'malastare_100' ? 'malastare' : 'tatooine';
+  setView('main');
+  void launchWithBattlefrontZoom(
+    dest,
+    (g) => {
+      g.startTatooinePodrace(selectedPodracer, selectedPodraceCircuit);
+    },
+    `${circuitMeta.planet}: ${circuitMeta.name}`,
+    `${circuitMeta.subtitle} / ${podMeta.pilotName} (${podMeta.craftName})`,
   );
 };
 
@@ -2206,9 +2624,17 @@ saLaunchBtn.addEventListener('click', (e) => {
   if (assaultStep < 3) setAssaultStep(assaultStep + 1);
   else launchAssault();
 });
-nonnahBackBtn.addEventListener('click', (e) => {
+squadronBackBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   setView('main');
+});
+squadronLaunchBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  confirmSquadronMission();
+});
+nonnahBackBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setView('squadrons');
 });
 nonnahLaunchBtn.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -2216,11 +2642,13 @@ nonnahLaunchBtn.addEventListener('click', (e) => {
 });
 podraceBackBtn.addEventListener('click', (e) => {
   e.stopPropagation();
-  setView('main');
+  if (podraceStep > 0) setPodraceStep(podraceStep - 1);
+  else setView('main');
 });
 podraceLaunchBtn.addEventListener('click', (e) => {
   e.stopPropagation();
-  launchPodrace();
+  if (podraceStep < 1) setPodraceStep(1);
+  else launchPodrace();
 });
 document.querySelectorAll<HTMLButtonElement>('[data-back="1"]').forEach((b) => {
   b.addEventListener('click', (e) => { e.stopPropagation(); setView('main'); });
@@ -2248,10 +2676,17 @@ const runAction = (act: string) => {
       gameCanvas.classList.add('activeScene');
       game.setPaused(false);
       game.sullust.requestPlayerShipSwitch();
+    } else if (game && game.jediStarfighter?.active) {
+      menuOverlay.style.display = 'none';
+      galaxyFx.syncVisible();
+      gameCanvas.classList.add('activeScene');
+      game.setPaused(false);
+      game.jediStarfighter.requestPlayerShipSwitch();
     }
     return;
   }
   if (act === 'view:assault') { setView('assault'); return; }
+  if (act === 'view:squadrons') { setView('squadrons'); return; }
   if (act === 'view:nonnah') { setView('nonnah'); return; }
   if (act === 'view:podrace') { setView('podrace'); return; }
   if (act === 'view:options') { setView('options'); return; }
@@ -2262,6 +2697,10 @@ const runAction = (act: string) => {
   }
   if (act === 'level:sullust') {
     launchSullust();
+    return;
+  }
+  if (act === 'level:jedi') {
+    launchJediStarfighter();
     return;
   }
   if (act === 'level:nonnah') {
@@ -2292,7 +2731,7 @@ const runAction = (act: string) => {
     void launchWithBattlefrontZoom(
       'meridian',
       (g) => {
-        if (g.order66?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.podrace?.active) g.returnToMeridianIsle();
+        if (g.order66?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.jediStarfighter?.active || g.podrace?.active) g.returnToMeridianIsle();
       },
       'Meridian Isle',
       'Open World Sandbox',
@@ -2329,7 +2768,7 @@ const runAction = (act: string) => {
         'meridian',
         (g) => {
           if (!g.started) g.started = true;
-          if (g.order66?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.podrace?.active) g.returnToMeridianIsle();
+          if (g.order66?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.jediStarfighter?.active || g.podrace?.active) g.returnToMeridianIsle();
           g.teleportTo(zone);
         },
         'Meridian Isle',
@@ -2631,11 +3070,20 @@ requestAnimationFrame(preMenuTick);
 mcReplayBtn.addEventListener('click', () => {
   if (game?.podrace?.active) {
     const podMeta = getPodracerSpec(selectedPodracer);
+    const circuitMeta = PODRACE_CIRCUITS.find((c) => c.id === selectedPodraceCircuit) ?? PODRACE_CIRCUITS[0];
+    const dest: BattlefrontDestId = circuitMeta.id === 'malastare_100' ? 'malastare' : 'tatooine';
     void launchWithBattlefrontZoom(
-      'tatooine',
-      (g) => g.startTatooinePodrace(selectedPodracer),
-      'Tatooine Podrace',
-      `Boonta Eve Classic / ${podMeta.pilotName} (${podMeta.craftName})`,
+      dest,
+      (g) => g.startTatooinePodrace(selectedPodracer, selectedPodraceCircuit),
+      `${circuitMeta.planet}: ${circuitMeta.name}`,
+      `${circuitMeta.subtitle} / ${podMeta.pilotName} (${podMeta.craftName})`,
+    );
+  } else if (game?.jediStarfighter?.active) {
+    void launchWithBattlefrontZoom(
+      'geonosis',
+      (g) => g.startJediStarfighter(false, g.jediStarfighter.playerVariant),
+      'Geonosis: Hammer and Anvil',
+      'Star Wars: Jedi Starfighter / Republic Hangar Bay',
     );
   } else if (game?.sullust?.active) {
     void launchWithBattlefrontZoom(
@@ -2680,6 +3128,7 @@ const returnToMainMenu = () => {
   syncGamepadChrome();
   selectMenu(0);
   galaxyFx.syncVisible();
+  maybeRecheckNativeUpdate(45_000);
 };
 
 mcReturnBtn.addEventListener('click', returnToMainMenu);

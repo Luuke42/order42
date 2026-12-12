@@ -1,0 +1,2449 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { Game } from '../game';
+import type { Bolt } from '../fx/bolts';
+import { buildRogueLiteFighterMesh } from '../entities/shipMeshes';
+import type { Ship, ShipVariant } from '../vehicles/ship';
+import type { SpaceRadarContact, SpaceTarget } from '../world/space';
+import { clamp, damp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
+import { buildFotgFighterMesh, cloneFotgModel } from '../entities/fotgModels';
+import type { HangarBayShipSpec } from './sullust';
+
+export interface JediStarfighterObjective {
+  inHangar: boolean;
+  launching: boolean;
+  stage: number;
+  totalStages: number;
+  title: string;
+  detail: string;
+  waypoint: THREE.Vector3 | null;
+  completed: boolean;
+  failed: boolean;
+  failReason: string;
+  kills: number;
+  objectivesDestroyed: number;
+  tothHullPct: number;
+  elapsed: number;
+}
+
+export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
+  {
+    variant: 'delta7',
+    code: 'BAY 01',
+    name: 'Adi Gallia Delta-7',
+    role: 'Jedi Council Interceptor',
+    recommended: true,
+    weapons: 'Twin Laser Cannons / Force Lightning Storm',
+    summary: 'Adi Gallia signature crimson-and-white Aethersprite with razor turn authority and chaining Force Lightning.',
+    stats: { speed: 92, agility: 98, armor: 68, firepower: 90 },
+    padScale: 0.86,
+    padY: 1.48,
+    camDist: 10.6,
+    camHeight: 2.9,
+  },
+  {
+    variant: 'eta2_obiwan',
+    code: 'BAY 02',
+    name: 'Obi-Wan Eta-2 Actis',
+    role: 'Jedi Master Interceptor',
+    weapons: 'Twin Ion-Lasers / Force Lightning Storm',
+    summary: 'Ultra-agile Kuat Actis interceptor with S-foil radiator wings and chaining Force Lightning discharge.',
+    stats: { speed: 94, agility: 99, armor: 64, firepower: 92 },
+    padScale: 0.88,
+    padY: 1.50,
+    camDist: 10.2,
+    camHeight: 2.85,
+  },
+  {
+    variant: 'eta2_anakin',
+    code: 'BAY 03',
+    name: 'Anakin Eta-2 Actis',
+    role: 'Jedi Knight Interceptor',
+    weapons: 'Heavy Interceptor Lasers / Force Lightning Storm',
+    summary: 'Aggressive gold-trimmed Jedi Interceptor tuned for high-speed canyon dogfights and Force Lightning.',
+    stats: { speed: 96, agility: 98, armor: 66, firepower: 95 },
+    padScale: 0.88,
+    padY: 1.50,
+    camDist: 10.2,
+    camHeight: 2.85,
+  },
+  {
+    variant: 'n1',
+    code: 'BAY 04',
+    name: 'Naboo N-1 Starfighter',
+    role: 'Royal Security Escort',
+    weapons: 'Twin Blaster Cannons / Proton Torpedoes',
+    summary: 'Sleek chromium-and-gold diplomatic escort fighter combining high sublight speed with homing torpedoes.',
+    stats: { speed: 90, agility: 90, armor: 70, firepower: 82 },
+    padScale: 0.78,
+    padY: 1.55,
+    camDist: 11.4,
+    camHeight: 3.1,
+  },
+  {
+    variant: 'arc170',
+    code: 'BAY 05',
+    name: 'ARC-170 Heavy Fighter',
+    role: 'Heavy Recon Starfighter',
+    weapons: 'Heavy Wing Cannons / Aft Turret / Torpedoes',
+    summary: 'Heavily shielded Republic strike craft with an automatic rear tail gunner that tracks pursuing Tri-Fighters.',
+    stats: { speed: 74, agility: 68, armor: 96, firepower: 96 },
+    padScale: 0.68,
+    padY: 1.68,
+    camDist: 13.4,
+    camHeight: 3.6,
+  },
+  {
+    variant: 'vwing',
+    code: 'BAY 06',
+    name: 'Alpha-3 Nimbus V-Wing',
+    role: 'Republic Fleet Interceptor',
+    weapons: 'Rapid Twin Lasers / Concussion Missiles',
+    summary: 'Compact Republic Navy fleet defender built for rapid-fire dogfighting against CIS Vulture Droids.',
+    stats: { speed: 93, agility: 94, armor: 66, firepower: 80 },
+    padScale: 0.84,
+    padY: 1.46,
+    camDist: 10.0,
+    camHeight: 2.8,
+  },
+];
+
+type GeonosisEnemyKind =
+  | 'jammer_pylon'
+  | 'trihexalon_bunker'
+  | 'cruiser_node'
+  | 'cavik_toth'
+  | 'turret'
+  | 'probe'
+  | 'atst'
+  | 'vulture'
+  | 'tridroid'
+  | 'sabaoth_fighter';
+
+interface GeonosisEnemy {
+  id: string;
+  kind: GeonosisEnemyKind;
+  name: string;
+  stageReq: number;
+  isObjective: boolean;
+  group: THREE.Group;
+  pos: THREE.Vector3;
+  spawnPos: THREE.Vector3;
+  vel: THREE.Vector3;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  alive: boolean;
+  active: boolean;
+  fireCD: number;
+  phase: number;
+  spinPart?: THREE.Object3D | null;
+  atstHead?: THREE.Object3D | null;
+  fallT?: number;
+  target: SpaceTarget;
+}
+
+interface GeonosisWingman {
+  name: string;
+  group: THREE.Group;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  offset: THREE.Vector3;
+  fireCD: number;
+  boltColor: 'blue' | 'green';
+}
+
+interface GeonosisBolt {
+  mesh: THREE.Mesh;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  life: number;
+  damage: number;
+  fromAlly: boolean;
+}
+
+interface ForceLightningArc {
+  line: THREE.Line;
+  glowLine: THREE.Line;
+  fromShip: boolean;
+  fromPos: THREE.Vector3;
+  target: GeonosisEnemy;
+  life: number;
+  maxLife: number;
+  seed: number;
+}
+
+const START_Z = 1820;
+const BASIN_Z = -520;
+const DUST_FLOOR_Y = 8.0;
+
+const HANGAR_ORIGIN = new THREE.Vector3(2400, 2650, 3400);
+const HANGAR_SHIELD_Z = HANGAR_ORIGIN.z - 31;
+
+const GEONOSIS_GLSL_NOISE = `
+  float gnHash2(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+  }
+  float gnNoise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(gnHash2(i), gnHash2(i + vec2(1.0, 0.0)), f.x),
+      mix(gnHash2(i + vec2(0.0, 1.0)), gnHash2(i + vec2(1.0, 1.0)), f.x),
+      f.y
+    );
+  }
+  float gnFbm2(vec2 p) {
+    mat2 m = mat2(0.80, 0.60, -0.60, 0.80);
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+      v += a * gnNoise2(p);
+      p = m * p * 2.03;
+      a *= 0.5;
+    }
+    return v;
+  }
+`;
+
+export function geonosisCenterX(z: number): number {
+  const canyonBlend = smoothstep(-140, 440, z);
+  return (Math.sin(z * 0.0039) * 175 + Math.cos(z * 0.0082) * 64) * canyonBlend;
+}
+
+export function geonosisHeightAt(x: number, z: number): number {
+  const cx = geonosisCenterX(z);
+  const dxCanyon = x - cx;
+  const basinDist = Math.hypot(x, z - BASIN_Z);
+
+  const inBasin = 1 - smoothstep(190, 460, z);
+  if (inBasin > 0.001) {
+    // Central Trihexalon Foundry Mesa & Geonosian Hive ring platforms
+    const coreMesa = (1 - smoothstep(115, 165, basinDist)) * 14.0;
+    let bunkerShelf = 0;
+    for (let k = 0; k < 4; k++) {
+      const ang = (k / 4) * Math.PI * 2 + 0.42;
+      const bx = Math.cos(ang) * 310;
+      const bz = BASIN_Z + Math.sin(ang) * 310;
+      const d = Math.hypot(x - bx, z - bz);
+      bunkerShelf = Math.max(bunkerShelf, (1 - smoothstep(44, 84, d)) * 16.0);
+    }
+
+    let rimLift = smoothstep(560, 860, basinDist) * 165;
+    const southAng = Math.atan2(x - geonosisCenterX(260), z - 260);
+    if (z > BASIN_Z && Math.abs(southAng) < 0.56) {
+      rimLift *= smoothstep(0.15, 0.54, Math.abs(southAng));
+    }
+
+    const n1 = fbm(x * 0.0048 + 7.4, z * 0.0048 - 3.9, 4);
+    const n2 = Math.abs(fbm(x * 0.013 - 2.2, z * 0.013 + 6.7, 4));
+    const terraces = Math.floor(clamp(n2 * 5.0, 0, 4)) * 4.5 * smoothstep(420, 720, basinDist);
+    const basinH =
+      DUST_FLOOR_Y +
+      coreMesa +
+      bunkerShelf +
+      rimLift * (0.72 + 0.48 * n2) +
+      n1 * 24 * smoothstep(450, 760, basinDist) +
+      terraces;
+
+    if (inBasin >= 0.999) return basinH;
+    const canyonH = computeRedSpireCanyonH(x, z, dxCanyon);
+    return lerp(canyonH, basinH, inBasin);
+  }
+
+  return computeRedSpireCanyonH(x, z, dxCanyon);
+}
+
+function computeRedSpireCanyonH(x: number, z: number, dx: number): number {
+  const adx = Math.abs(dx);
+  const shelf = smoothstep(48, 86, adx) * 19.5;
+  const cliff = smoothstep(138, 320, adx) * 144.0;
+  const n1 = fbm(x * 0.0055 + 3.1, z * 0.0055 - 5.8, 4);
+  const n2 = Math.abs(fbm(x * 0.017 + 8.3, z * 0.017 - 2.6, 3));
+  // Stepped sandstone mesa strata
+  const strata = Math.round(n2 * 4.0) * 5.2 * smoothstep(72, 220, adx);
+  return DUST_FLOOR_Y + shelf + cliff + n1 * 22 * smoothstep(65, 210, adx) + strata;
+}
+
+function enhanceGeonosisSandstoneMaterial(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  mat.customProgramCacheKey = () => 'geonosis-red-sandstone-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vGnWorldPos;
+        varying vec3 vGnWorldNormal;`,
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+        vGnWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vGnWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vGnWorldPos;
+        varying vec3 vGnWorldNormal;
+        ${GEONOSIS_GLSL_NOISE}`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        vec3 gnN = normalize(vGnWorldNormal);
+        float gnMacro = gnFbm2(vGnWorldPos.xz * 0.0045);
+        float gnMid = gnFbm2(vGnWorldPos.xz * 0.026 + vec2(5.7, -2.4));
+        float gnGrain = gnNoise2(vGnWorldPos.xz * 0.14);
+
+        // Wind-carved horizontal Geonosian sedimentary strata bands
+        float strataCoord = vGnWorldPos.y * 0.145 + gnMacro * 2.6 + gnMid * 0.55;
+        float strataBand = sin(strataCoord * 6.28318) * 0.5 + 0.5;
+        float sharpLedge = smoothstep(0.72, 0.94, strataBand);
+
+        vec3 terracotta = vec3(0.56, 0.23, 0.12);
+        vec3 ochreDust  = vec3(0.74, 0.42, 0.22);
+        vec3 rustCliff  = vec3(0.34, 0.12, 0.07);
+
+        float flatTop = smoothstep(0.62, 0.92, gnN.y);
+        vec3 rock = mix(rustCliff, terracotta, 0.35 + 0.65 * strataBand);
+        rock = mix(rock, ochreDust, flatTop * (0.55 + 0.35 * gnMacro) + sharpLedge * 0.18);
+        rock *= 0.86 + 0.26 * gnMid + 0.08 * (gnGrain - 0.5);
+        diffuseColor.rgb = rock;`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        float gnR = gnNoise2(vGnWorldPos.xz * 0.075);
+        roughnessFactor = clamp(0.84 + (gnR - 0.5) * 0.12, 0.72, 0.96);`,
+      );
+  };
+  return mat;
+}
+
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _v3 = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+const _q1 = new THREE.Quaternion();
+const _m4 = new THREE.Matrix4();
+
+export class JediStarfighterMission {
+  readonly game: Game;
+  readonly group = new THREE.Group();
+  private readonly hangarGroup = new THREE.Group();
+  private readonly worldGroup = new THREE.Group();
+  private readonly boltGroup = new THREE.Group();
+  private readonly lightningGroup = new THREE.Group();
+
+  active = false;
+  completed = false;
+  failed = false;
+  failReason = '';
+  playerVariant: ShipVariant = 'delta7';
+  awaitingShipSelect = false;
+
+  onComplete?: () => void;
+  onHangarStateChange?: (open: boolean) => void;
+  onCancelToMenu?: () => void;
+
+  private phase: 'hangar' | 'hangar_launch' | 'combat' = 'hangar';
+  private built = false;
+  private hangarBuilt = false;
+  private stage = 0;
+  private kills = 0;
+  private objectivesDestroyed = 0;
+  private elapsed = 0;
+  private respawnTimer = 0;
+  private dustAcc = 0;
+  private rnd = mulberry32(4202);
+
+  // Hangar 3D inspection & launch state
+  private hangarIdx = 0;
+  private hangarOrbitYaw = 0;
+  private hangarOrbitPitch = 0;
+  private hangarCamPos = new THREE.Vector3();
+  private hangarCamLook = new THREE.Vector3();
+  private hangarLaunchT = 0;
+  private hangarLaunchStart = new THREE.Vector3();
+  private hangarBayPositions: THREE.Vector3[] = [];
+  private hangarBayRings: THREE.Mesh[] = [];
+  private hangarBayBeams: THREE.Mesh[] = [];
+  private hangarBayModels: THREE.Group[] = [];
+  private hangarSpot: THREE.PointLight | null = null;
+  private hangarFill: THREE.PointLight | null = null;
+  private hangarShieldMat: THREE.ShaderMaterial | null = null;
+
+  // Geonosis world & combat entities
+  private skyDome: THREE.Mesh | null = null;
+  private sabaothCruisers: THREE.Group[] = [];
+  private readonly corePos = new THREE.Vector3(0, 56, BASIN_Z);
+  private enemies: GeonosisEnemy[] = [];
+  private wingmen: GeonosisWingman[] = [];
+  private bolts: GeonosisBolt[] = [];
+  private lightningArcs: ForceLightningArc[] = [];
+  private ownedFallbackShips: Partial<Record<ShipVariant, Ship>> = {};
+  private savedSceneBeforeRender: THREE.Scene['onBeforeRender'] | null = null;
+
+  private readonly enemyBoltGeo = new THREE.CylinderGeometry(0.24, 0.24, 9.2, 6).rotateX(Math.PI / 2);
+  private readonly enemyRedMat = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
+  private readonly enemyVioletMat = new THREE.MeshBasicMaterial({ color: 0xd85cff });
+  private readonly allyBlueMat = new THREE.MeshBasicMaterial({ color: 0x58d8ff });
+  private readonly allyGreenMat = new THREE.MeshBasicMaterial({ color: 0x56ff7a });
+  private readonly lightningCoreMat = new THREE.LineBasicMaterial({
+    color: 0xd6f4ff,
+    transparent: true,
+    opacity: 0.96,
+    blending: THREE.AdditiveBlending,
+  });
+  private readonly lightningGlowMat = new THREE.LineBasicMaterial({
+    color: 0x6c7dff,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+  });
+
+  constructor(game: Game) {
+    this.game = game;
+    this.group.name = 'JediStarfighterGeonosis';
+    this.group.visible = false;
+    this.group.add(this.hangarGroup, this.worldGroup);
+    this.worldGroup.add(this.boltGroup, this.lightningGroup);
+    this.game.scene.add(this.group);
+  }
+
+  get inHangar(): boolean {
+    return this.active && this.phase === 'hangar';
+  }
+
+  get isLaunchingFromHangar(): boolean {
+    return this.active && this.phase === 'hangar_launch';
+  }
+
+  getSelectedHangarIndex(): number {
+    return this.hangarIdx;
+  }
+
+  getSelectedHangarShip(): HangarBayShipSpec {
+    return JEDI_HANGAR_SHIPS[this.hangarIdx] ?? JEDI_HANGAR_SHIPS[0];
+  }
+
+  selectHangarDelta(delta: number): HangarBayShipSpec {
+    const n = JEDI_HANGAR_SHIPS.length;
+    this.hangarIdx = ((this.hangarIdx + delta) % n + n) % n;
+    this.hangarOrbitYaw = 0;
+    this.hangarOrbitPitch = 0;
+    this.playerVariant = JEDI_HANGAR_SHIPS[this.hangarIdx].variant;
+    this.syncHangarPadHighlights();
+    return this.getSelectedHangarShip();
+  }
+
+  selectHangarIndex(idx: number): HangarBayShipSpec {
+    const n = JEDI_HANGAR_SHIPS.length;
+    this.hangarIdx = ((idx % n) + n) % n;
+    this.hangarOrbitYaw = 0;
+    this.hangarOrbitPitch = 0;
+    this.playerVariant = JEDI_HANGAR_SHIPS[this.hangarIdx].variant;
+    this.syncHangarPadHighlights();
+    return this.getSelectedHangarShip();
+  }
+
+  cancelHangarToMenu(): void {
+    if (!this.inHangar) return;
+    this.onHangarStateChange?.(false);
+    this.onCancelToMenu?.();
+  }
+
+  confirmHangarLaunch(): void {
+    if (!this.inHangar) return;
+    const chosen = this.getSelectedHangarShip();
+    this.playerVariant = chosen.variant;
+    this.phase = 'hangar_launch';
+    this.hangarLaunchT = 0;
+    this.onHangarStateChange?.(false);
+
+    if (this.hangarBayModels[this.hangarIdx]) {
+      this.hangarBayModels[this.hangarIdx].visible = false;
+    }
+    const padPos = this.hangarBayPositions[this.hangarIdx] ?? HANGAR_ORIGIN;
+    this.hangarLaunchStart.set(padPos.x, HANGAR_ORIGIN.y + chosen.padY, padPos.z);
+
+    const ship = this.getShipForVariant(this.playerVariant);
+    for (const s of this.game.ships) {
+      s.occupied = false;
+      s.group.visible = s === ship;
+    }
+    this.game.activeShip = ship;
+    ship.occupied = true;
+    ship.placeFlying(
+      this.hangarLaunchStart.x,
+      this.hangarLaunchStart.y + 0.6,
+      this.hangarLaunchStart.z,
+      Math.PI,
+      48,
+    );
+    ship.throttle = 0.92;
+
+    const p = this.game.player;
+    p.dead = false;
+    p.health = 100;
+    p.mode = 'ship';
+    p.avatar.saber.on = false;
+    p.avatar.setVisible(false);
+    p.pos.copy(ship.pos);
+
+    this.game.input.rumble(220, 0.35, 0.55);
+  }
+
+  private getShipForVariant(variant: ShipVariant): Ship {
+    let target = this.game.ships.find((s) => s.variant === variant);
+    if (!target) {
+      target = this.ownedFallbackShips[variant];
+      if (!target) {
+        const ShipCtor = this.game.ships[0].constructor as new (
+          g: Game,
+          x: number,
+          z: number,
+          yaw: number,
+          v: ShipVariant,
+        ) => Ship;
+        target = new ShipCtor(this.game, 0, 0, 0, variant);
+        this.game.ships.push(target);
+        this.ownedFallbackShips[variant] = target;
+      }
+    }
+    return target;
+  }
+
+  requestPlayerShipSwitch(): boolean {
+    if (!this.active || this.completed || this.failed) return false;
+    this.enterHangarPhase();
+    return true;
+  }
+
+  deployRespawnShip(variant: ShipVariant): void {
+    if (!this.active) return;
+    this.playerVariant = variant;
+    this.awaitingShipSelect = false;
+    this.respawnTimer = 0;
+    this.phase = 'combat';
+    this.hangarGroup.visible = false;
+    this.worldGroup.visible = true;
+
+    const ship = this.getShipForVariant(variant);
+    for (const s of this.game.ships) {
+      s.occupied = false;
+      s.group.visible = s === ship;
+    }
+
+    const anchorZ =
+      this.stage === 0 ? 1560 :
+      this.stage === 1 ? 180 :
+      this.stage === 2 ? -60 : -140;
+    const rx = geonosisCenterX(anchorZ);
+    const ry = Math.max(DUST_FLOOR_Y + 88, geonosisHeightAt(rx, anchorZ) + 76);
+
+    this.game.activeShip = ship;
+    ship.occupied = true;
+    ship.placeFlying(rx, ry, anchorZ, Math.PI, 108);
+
+    const p = this.game.player;
+    p.dead = false;
+    p.health = 100;
+    p.mode = 'ship';
+    p.avatar.saber.on = false;
+    p.avatar.setVisible(false);
+    p.pos.copy(ship.pos);
+
+    this.game.cam.resetUp();
+    this.game.cinematic?.setEnvPreset('tatooine');
+    this.game.hyperspace?.trigger(1.02, 0.72);
+  }
+
+  enter(skipHangar = false, initialVariant: ShipVariant = 'delta7'): void {
+    if (this.game.order66?.active) this.game.order66.exit();
+    if (this.game.assault?.active) this.game.assault.exit();
+    if (this.game.nonnah?.active) this.game.nonnah.exit();
+    if (this.game.sullust?.active) this.game.sullust.exit();
+    if (this.game.podrace?.active) this.game.podrace.exit();
+
+    if (!this.hangarBuilt) {
+      this.buildRepublicHangar();
+      this.hangarBuilt = true;
+    }
+    if (!this.built) {
+      this.buildGeonosisWorld();
+      this.built = true;
+    }
+
+    if (!this.savedSceneBeforeRender) {
+      this.savedSceneBeforeRender = this.game.scene.onBeforeRender;
+      const prev = this.savedSceneBeforeRender;
+      const sceneRef = this.game.scene;
+      sceneRef.onBeforeRender = (...args: Parameters<THREE.Scene['onBeforeRender']>) => {
+        if (prev) prev.apply(sceneRef, args);
+        if (this.active) this.applyAtmosphere();
+      };
+    }
+
+    const initIdx = JEDI_HANGAR_SHIPS.findIndex((s) => s.variant === initialVariant);
+    if (initIdx >= 0) this.hangarIdx = initIdx;
+    this.playerVariant = JEDI_HANGAR_SHIPS[this.hangarIdx].variant;
+
+    this.active = true;
+    this.completed = false;
+    this.failed = false;
+    this.failReason = '';
+    this.stage = 0;
+    this.kills = 0;
+    this.objectivesDestroyed = 0;
+    this.elapsed = 0;
+    this.respawnTimer = 0;
+    this.awaitingShipSelect = false;
+    this.group.visible = true;
+
+    this.game.setIslandVisible(false);
+    this.game.space.group.visible = false;
+    this.game.phys.suppressIsland = true;
+    this.game.phys.floorOverride = (x, z) =>
+      this.phase === 'combat' ? geonosisHeightAt(x, z) : HANGAR_ORIGIN.y - 2;
+    this.game.phys.extraObbs = [];
+    this.game.phys.extraWalkables = [];
+
+    for (const c of this.game.cars) c.group.visible = false;
+    for (const h of this.game.hovers) h.group.visible = false;
+    for (const f of this.game.enemies.fighters) f.group.visible = false;
+
+    this.clearBolts();
+    this.clearLightningArcs();
+    this.resetMissionEntities();
+
+    if (skipHangar) {
+      this.beginCombatOnGeonosis(this.playerVariant, true);
+    } else {
+      this.enterHangarPhase();
+    }
+  }
+
+  private enterHangarPhase(): void {
+    this.phase = 'hangar';
+    this.hangarLaunchT = 0;
+    this.hangarOrbitYaw = 0;
+    this.hangarOrbitPitch = 0;
+    this.hangarGroup.visible = true;
+    this.worldGroup.visible = false;
+    for (let i = 0; i < this.hangarBayModels.length; i++) {
+      this.hangarBayModels[i].visible = true;
+    }
+    this.syncHangarPadHighlights();
+
+    for (const s of this.game.ships) {
+      s.occupied = false;
+      s.group.visible = false;
+    }
+    this.game.activeShip = null;
+    const p = this.game.player;
+    p.dead = false;
+    p.health = 100;
+    p.mode = 'foot';
+    p.avatar.saber.on = false;
+    p.avatar.setVisible(false);
+    p.pos.copy(HANGAR_ORIGIN);
+
+    this.computeDesiredHangarCamera(_v1, _v2);
+    this.hangarCamPos.copy(_v1);
+    this.hangarCamLook.copy(_v2);
+    this.game.camera.fov = 52;
+    this.game.camera.near = 0.1;
+    this.game.camera.updateProjectionMatrix();
+    this.game.camera.position.copy(this.hangarCamPos);
+    this.game.camera.lookAt(this.hangarCamLook);
+    this.game.cinematic?.setEnvPreset('coruscant');
+    this.applyAtmosphere();
+
+    this.onHangarStateChange?.(true);
+  }
+
+  private beginCombatOnGeonosis(variant: ShipVariant, playHyperspace: boolean): void {
+    this.phase = 'combat';
+    this.hangarGroup.visible = false;
+    this.worldGroup.visible = true;
+    this.onHangarStateChange?.(false);
+
+    const ship = this.getShipForVariant(variant);
+    for (const s of this.game.ships) {
+      s.occupied = false;
+      s.group.visible = s === ship;
+    }
+    const startX = geonosisCenterX(START_Z);
+    const startY = Math.max(DUST_FLOOR_Y + 92, geonosisHeightAt(startX, START_Z) + 78);
+
+    this.game.activeShip = ship;
+    ship.occupied = true;
+    ship.placeFlying(startX, startY, START_Z, Math.PI, 108);
+
+    const p = this.game.player;
+    p.dead = false;
+    p.health = 100;
+    p.mode = 'ship';
+    p.avatar.saber.on = false;
+    p.avatar.setVisible(false);
+    p.pos.copy(ship.pos);
+
+    for (const wm of this.wingmen) {
+      wm.pos.copy(ship.pos).add(wm.offset);
+      wm.group.position.copy(wm.pos);
+      wm.group.visible = true;
+    }
+
+    this.game.cinematic?.setEnvPreset('tatooine');
+    this.applyAtmosphere();
+    this.game.cam.resetUp();
+    this.game.camera.position.set(startX, startY + 6, START_Z + 20);
+    this.game.camera.lookAt(startX, startY - 3, START_Z - 60);
+    if (playHyperspace) {
+      this.game.hyperspace?.trigger(1.05, 0.75);
+    }
+    const isJediCraft = variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan';
+    this.game.hud.toast(
+      isJediCraft
+        ? 'Battle of Geonosis - Press E or RB for Force Lightning Storm!'
+        : 'Battle of Geonosis - Fly with Captain Nym and clear the Canyon Jammers!',
+      '#ff9858',
+    );
+  }
+
+  exit(): void {
+    if (!this.active) return;
+    this.active = false;
+    this.completed = false;
+    this.failed = false;
+    this.awaitingShipSelect = false;
+    this.respawnTimer = 0;
+    this.onHangarStateChange?.(false);
+    this.group.visible = false;
+    this.clearBolts();
+    this.clearLightningArcs();
+    this.game.hyperspace?.cancel();
+
+    if (this.savedSceneBeforeRender) {
+      this.game.scene.onBeforeRender = this.savedSceneBeforeRender;
+      this.savedSceneBeforeRender = null;
+    }
+
+    this.game.phys.suppressIsland = false;
+    this.game.phys.floorOverride = null;
+    this.game.phys.extraObbs = [];
+    this.game.phys.extraWalkables = [];
+    this.game.setIslandVisible(true);
+    this.game.space.group.visible = true;
+    for (const f of this.game.enemies.fighters) f.group.visible = f.alive;
+  }
+
+  private applyAtmosphere(): void {
+    const scene = this.game.scene;
+    if (this.phase !== 'combat') {
+      if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x06070d);
+      else scene.background.setHex(0x06070d);
+      if (!(scene.fog instanceof THREE.FogExp2)) scene.fog = new THREE.FogExp2(0x0a0d16, 0.0020);
+      else {
+        scene.fog.color.setHex(0x0a0d16);
+        scene.fog.density = 0.0020;
+      }
+      if (this.game.world?.sun) {
+        const sun = this.game.world.sun;
+        sun.color.setHex(0xfff0dc);
+        sun.intensity = 2.65;
+        const padPos = this.hangarBayPositions[this.hangarIdx] ?? HANGAR_ORIGIN;
+        sun.target.position.copy(padPos);
+        sun.position.set(padPos.x - 16, padPos.y + 27, padPos.z - 20);
+        sun.target.updateMatrixWorld();
+        sun.updateMatrixWorld();
+      }
+      if (this.game.world?.hemi) {
+        this.game.world.hemi.color.setHex(0xffd2b0);
+        this.game.world.hemi.groundColor.setHex(0x2c2428);
+        this.game.world.hemi.intensity = 1.45;
+      }
+      return;
+    }
+
+    // Sun-baked Geonosis Red Desert & Dusty Terracotta Atmosphere
+    if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x3a180d);
+    else scene.background.setHex(0x3a180d);
+    const dens = this.game.isMobileGraphics ? 0.00034 : 0.00026;
+    if (!(scene.fog instanceof THREE.FogExp2)) scene.fog = new THREE.FogExp2(0x7c391e, dens);
+    else {
+      scene.fog.color.setHex(0x7c391e);
+      scene.fog.density = dens;
+    }
+    if (this.game.world?.sun) {
+      const sun = this.game.world.sun;
+      sun.color.setHex(0xffdfba);
+      sun.intensity = this.game.isQualityGraphics ? 3.15 : 2.75;
+      const fp = this.game.activeShip?.pos ?? this.game.camera.position;
+      sun.target.position.set(Math.round(fp.x), Math.round(fp.y), Math.round(fp.z));
+      sun.position.set(sun.target.position.x + 280, sun.target.position.y + 370, sun.target.position.z - 260);
+      sun.target.updateMatrixWorld();
+      sun.updateMatrixWorld();
+    }
+    if (this.game.world?.hemi) {
+      this.game.world.hemi.color.setHex(0xffbe8c);
+      this.game.world.hemi.groundColor.setHex(0x582110);
+      this.game.world.hemi.intensity = this.game.isQualityGraphics ? 1.05 : 1.25;
+    }
+  }
+
+  // ============================================================================
+  // 1. 3D Republic Acclamator Assault Ship Forward Hangar Bay
+  // ============================================================================
+
+  private makeSpotlightConeTex(): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 128;
+    const ctx = c.getContext('2d')!;
+    const g = ctx.createLinearGradient(0, 0, 0, 128);
+    g.addColorStop(0.0, 'rgba(255, 224, 185, 0.58)');
+    g.addColorStop(0.55, 'rgba(255, 195, 145, 0.16)');
+    g.addColorStop(1.0, 'rgba(255, 175, 120, 0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 128);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private buildRepublicHangar(): void {
+    const hg = this.hangarGroup;
+    const ox = HANGAR_ORIGIN.x;
+    const oy = HANGAR_ORIGIN.y;
+    const oz = HANGAR_ORIGIN.z;
+
+    const staticArch = new THREE.Group();
+    const deckMat = new THREE.MeshStandardMaterial({ color: 0x20242d, roughness: 0.38, metalness: 0.65 });
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x313642, roughness: 0.54, metalness: 0.48 });
+    const ribMat = new THREE.MeshStandardMaterial({ color: 0x4d5462, roughness: 0.44, metalness: 0.58 });
+    const republicRedMat = new THREE.MeshStandardMaterial({ color: 0x8e221e, roughness: 0.46, metalness: 0.34 });
+    const hazardGoldMat = new THREE.MeshStandardMaterial({ color: 0xe6a828, roughness: 0.45, metalness: 0.28 });
+    const droidWhiteMat = new THREE.MeshStandardMaterial({ color: 0xe8edf4, roughness: 0.34, metalness: 0.35 });
+    const stripWarmMat = new THREE.MeshBasicMaterial({ color: 0xffd298 });
+    const stripCyanMat = new THREE.MeshBasicMaterial({ color: 0x66e8ff });
+
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(144, 1.4, 74), deckMat);
+    deck.position.set(ox, oy - 0.7, oz - 2);
+    const crimsonCenterStripe = new THREE.Mesh(new THREE.BoxGeometry(132, 0.06, 3.2), republicRedMat);
+    crimsonCenterStripe.position.set(ox, oy + 0.03, oz - 14.5);
+    const ceiling = new THREE.Mesh(new THREE.BoxGeometry(144, 1.6, 74), wallMat);
+    ceiling.position.set(ox, oy + 24.8, oz - 2);
+    const rearWall = new THREE.Mesh(new THREE.BoxGeometry(144, 26, 2.2), wallMat);
+    rearWall.position.set(ox, oy + 12, oz + 34);
+    const rearStripe = new THREE.Mesh(new THREE.BoxGeometry(140, 2.8, 0.3), republicRedMat);
+    rearStripe.position.set(ox, oy + 6.8, oz + 32.8);
+    staticArch.add(deck, crimsonCenterStripe, ceiling, rearWall, rearStripe);
+
+    for (const side of [-1, 1]) {
+      const sWall = new THREE.Mesh(new THREE.BoxGeometry(2.4, 26, 74), wallMat);
+      sWall.position.set(ox + side * 71, oy + 12, oz - 2);
+      const catwalk = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.5, 68), ribMat);
+      catwalk.position.set(ox + side * 66, oy + 11.5, oz - 1);
+      staticArch.add(sWall, catwalk);
+    }
+
+    const rearCatwalk = new THREE.Mesh(new THREE.BoxGeometry(136, 0.6, 7.0), ribMat);
+    rearCatwalk.position.set(ox, oy + 11.5, oz + 29.5);
+    const rearLight = new THREE.Mesh(new THREE.BoxGeometry(130, 0.18, 0.22), stripWarmMat);
+    rearLight.position.set(ox, oy + 11.9, oz + 26.0);
+    staticArch.add(rearCatwalk, rearLight);
+
+    for (let rx = -60; rx <= 60; rx += 15.0) {
+      const colRear = new THREE.Mesh(new THREE.BoxGeometry(1.7, 24, 2.2), ribMat);
+      colRear.position.set(ox + rx, oy + 12, oz + 32);
+      const roofBeam = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.8, 66), ribMat);
+      roofBeam.position.set(ox + rx, oy + 23.1, oz);
+      const lightBar = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.18, 46), stripWarmMat);
+      lightBar.position.set(ox + rx, oy + 22.1, oz - 1);
+      staticArch.add(colRear, roofBeam, lightBar);
+    }
+
+    for (let gz = -28; gz <= 22; gz += 5.5) {
+      for (const gx of [-48, -24, 0, 24, 48]) {
+        const dot = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.08, 0.35), stripCyanMat);
+        dot.position.set(ox + gx, oy + 0.04, oz + gz);
+        staticArch.add(dot);
+      }
+    }
+
+    const beamTex = this.makeSpotlightConeTex();
+    const beamMat = new THREE.MeshBasicMaterial({
+      map: beamTex,
+      color: 0xffd7a8,
+      transparent: true,
+      opacity: 0.14,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    for (let i = 0; i < JEDI_HANGAR_SHIPS.length; i++) {
+      const sp = JEDI_HANGAR_SHIPS[i];
+      const bx = ox + (i - 2.5) * 18.8;
+      const bz = oz + 4.5 + Math.abs(i - 2.5) * 1.6;
+      const bayPos = new THREE.Vector3(bx, oy, bz);
+      this.hangarBayPositions.push(bayPos);
+
+      const padBase = new THREE.Mesh(new THREE.CylinderGeometry(7.0, 7.6, 0.32, 8), ribMat);
+      padBase.position.set(bx, oy + 0.16, bz);
+      const padInner = new THREE.Mesh(new THREE.CylinderGeometry(6.0, 6.0, 0.36, 8), deckMat);
+      padInner.position.set(bx, oy + 0.18, bz);
+      staticArch.add(padBase, padInner);
+
+      for (const s of [-1, 1]) {
+        const haz = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.06, 9.4), hazardGoldMat);
+        haz.position.set(bx + s * 7.4, oy + 0.04, bz);
+        staticArch.add(haz);
+      }
+
+      // Astromech unit & Republic ammo crate beside each Jedi pad
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.1, 1.3), republicRedMat);
+      crate.position.set(bx + 5.8, oy + 0.55, bz + 4.4);
+      const astroBody = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.86, 10), droidWhiteMat);
+      astroBody.position.set(bx - 5.4, oy + 0.55, bz + 3.8);
+      const astroDome = new THREE.Mesh(new THREE.SphereGeometry(0.38, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), republicRedMat);
+      astroDome.position.set(bx - 5.4, oy + 0.98, bz + 3.8);
+      staticArch.add(crate, astroBody, astroDome);
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xffaa4c,
+        transparent: true,
+        opacity: i === 0 ? 0.95 : 0.25,
+      });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(6.15, 6.65, 32).rotateX(-Math.PI / 2), ringMat);
+      ring.position.set(bx, oy + 0.38, bz);
+      hg.add(ring);
+      this.hangarBayRings.push(ring);
+
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(8.2, 21.5, 20, 1, true), beamMat.clone());
+      cone.position.set(bx, oy + 11.0, bz);
+      hg.add(cone);
+      this.hangarBayBeams.push(cone);
+
+      // Authentic FotG / Sketchfab 3D Starfighter parked on the pad facing the Geonosis magnetic launch bay
+      const holder = new THREE.Group();
+      const built = buildFotgFighterMesh(sp.variant) ?? buildRogueLiteFighterMesh(sp.variant);
+      built.model.scale.setScalar(sp.padScale);
+      holder.add(built.model);
+      holder.position.set(bx, oy + sp.padY, bz);
+      holder.rotation.y = Math.PI;
+      hg.add(holder);
+      this.hangarBayModels.push(holder);
+    }
+
+    // Magnetic Containment Field Portal Frame + Glowing Blue Forcefield looking out over Geonosis Orbit
+    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(144, 4.2, 3.2), ribMat);
+    frameTop.position.set(ox, oy + 22.0, HANGAR_SHIELD_Z);
+    staticArch.add(frameTop);
+    for (const side of [-1, 1]) {
+      const jamb = new THREE.Mesh(new THREE.BoxGeometry(8.0, 22, 3.2), ribMat);
+      jamb.position.set(ox + side * 68, oy + 11, HANGAR_SHIELD_Z);
+      staticArch.add(jamb);
+    }
+
+    this.mergeGroupByMaterial(staticArch);
+    hg.add(staticArch);
+
+    this.hangarShieldMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uPulse: { value: 0 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec2 vUv;
+        uniform float uTime;
+        uniform float uPulse;
+        void main() {
+          vec2 edge = min(vUv, 1.0 - vUv);
+          float border = 1.0 - smoothstep(0.0, 0.08, min(edge.x, edge.y));
+          float scan = sin(vUv.y * 90.0 - uTime * 3.5) * 0.5 + 0.5;
+          vec3 col = mix(vec3(0.20, 0.72, 1.0), vec3(0.75, 0.95, 1.0), border + uPulse * 0.6);
+          float alpha = 0.08 + border * 0.42 + scan * 0.03 + uPulse * 0.32;
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+    const shieldPlane = new THREE.Mesh(new THREE.PlaneGeometry(128, 19.6), this.hangarShieldMat);
+    shieldPlane.position.set(ox, oy + 10.0, HANGAR_SHIELD_Z);
+    hg.add(shieldPlane);
+
+    // Distant Geonosis Ringed Red Planet & Star Backdrop outside the Acclamator launch aperture
+    const planetMat = new THREE.ShaderMaterial({
+      depthWrite: false,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec2 vUv;
+        void main() {
+          vec2 p = (vUv - 0.5) * 2.0;
+          float r = length(p);
+          if (r > 1.0) discard;
+          float z = sqrt(max(0.0, 1.0 - r * r));
+          vec3 n = normalize(vec3(p, z));
+          float lit = clamp(dot(n, normalize(vec3(-0.55, 0.45, 0.70))), 0.04, 1.0);
+          float swirl = sin(p.y * 9.0 + p.x * 4.0) * 0.5 + 0.5;
+          vec3 rust = mix(vec3(0.46, 0.16, 0.07), vec3(0.84, 0.44, 0.20), swirl);
+          vec3 rim = vec3(1.0, 0.62, 0.34) * pow(1.0 - z, 3.0) * 0.55;
+          gl_FragColor = vec4(rust * lit + rim, 1.0);
+        }
+      `,
+    });
+    const geonosisOrb = new THREE.Mesh(new THREE.PlaneGeometry(165, 165), planetMat);
+    geonosisOrb.position.set(ox - 28, oy - 8, HANGAR_SHIELD_Z - 240);
+    const ringGeo = new THREE.RingGeometry(102, 152, 64);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xc98a5b,
+      transparent: true,
+      opacity: 0.46,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const geonosisRing = new THREE.Mesh(ringGeo, ringMat);
+    geonosisRing.position.copy(geonosisOrb.position);
+    geonosisRing.rotation.set(1.18, 0.25, -0.32);
+    hg.add(geonosisOrb, geonosisRing);
+
+    this.hangarSpot = new THREE.PointLight(0xffe4c4, 38, 42, 1.4);
+    this.hangarFill = new THREE.PointLight(0x78c8ff, 18, 36, 1.5);
+    hg.add(this.hangarSpot, this.hangarFill);
+  }
+
+  private syncHangarPadHighlights(): void {
+    for (let i = 0; i < this.hangarBayRings.length; i++) {
+      const sel = i === this.hangarIdx;
+      const rMat = this.hangarBayRings[i].material as THREE.MeshBasicMaterial;
+      rMat.opacity = sel ? 0.96 : 0.22;
+      rMat.color.setHex(sel ? 0xffb24c : 0x4ca8cc);
+      const bMat = this.hangarBayBeams[i].material as THREE.MeshBasicMaterial;
+      bMat.opacity = sel ? 0.22 : 0.06;
+    }
+  }
+
+  private computeDesiredHangarCamera(outPos: THREE.Vector3, outLook: THREE.Vector3): void {
+    const sp = this.getSelectedHangarShip();
+    const padPos = this.hangarBayPositions[this.hangarIdx] ?? HANGAR_ORIGIN;
+    const baseYaw = -0.44 + this.hangarOrbitYaw;
+    const pitch = 0.16 + this.hangarOrbitPitch;
+    const horiz = Math.cos(pitch) * sp.camDist;
+    outPos.set(
+      padPos.x + Math.sin(baseYaw) * horiz,
+      padPos.y + sp.padY + sp.camHeight + Math.sin(pitch) * sp.camDist * 0.55,
+      padPos.z - Math.cos(baseYaw) * horiz,
+    );
+    outLook.set(padPos.x, padPos.y + sp.padY + 0.45, padPos.z);
+  }
+
+  // ============================================================================
+  // 2. Geonosis Red-Spire Canyon, Ringed Sky, Hive Spires & Sabaoth Forces
+  // ============================================================================
+
+  private buildGeonosisWorld(): void {
+    const wg = this.worldGroup;
+
+    // 1. Linear HDR Geonosis Sky Dome with Overhead Sunlit Rocky Asteroid Ring
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vDir;
+        void main() {
+          vec3 d = normalize(vDir);
+          float h = clamp(d.y, -0.2, 1.0);
+          vec3 horizon = vec3(0.68, 0.30, 0.14);
+          vec3 midSky  = vec3(0.32, 0.12, 0.08);
+          vec3 zenith  = vec3(0.08, 0.04, 0.06);
+          vec3 col = mix(horizon, midSky, smoothstep(0.0, 0.34, max(0.0, h)));
+          col = mix(col, zenith, smoothstep(0.28, 0.88, max(0.0, h)));
+
+          // Blazing Geonosis sun disc & dusty forward-scattering Mie halo
+          vec3 sunDir = normalize(vec3(0.52, 0.58, -0.62));
+          float sunCos = max(0.0, dot(d, sunDir));
+          col += vec3(1.0, 0.68, 0.38) * pow(sunCos, 7.0) * 0.42;
+          col += vec3(1.5, 1.25, 0.92) * smoothstep(0.9965, 0.9994, sunCos);
+
+          // Sweeping overhead Geonosis Orbital Asteroid Ring band!
+          vec3 ringNormal = normalize(vec3(-0.34, 0.62, 0.71));
+          float planeDist = abs(dot(d, ringNormal));
+          if (d.y > 0.04 && planeDist < 0.13) {
+            float band = 1.0 - smoothstep(0.01, 0.125, planeDist);
+            float riblets = 0.55 + 0.45 * sin(planeDist * 310.0) * cos(planeDist * 140.0);
+            float shadowCut = smoothstep(-0.35, -0.10, d.x);
+            vec3 ringCol = vec3(0.86, 0.58, 0.38) * riblets * (0.35 + 0.65 * shadowCut);
+            col += ringCol * band * smoothstep(0.04, 0.24, d.y) * 0.58;
+          }
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(4800, 32, 20), skyMat);
+    this.skyDome.frustumCulled = false;
+    wg.add(this.skyDome);
+
+    // 2. High-Detail Procedural Red-Sandstone Geonosis Terrain Mesh
+    const width = 2800;
+    const length = 4300;
+    const segX = this.game.isMobileGraphics ? 110 : 176;
+    const segZ = this.game.isMobileGraphics ? 160 : 256;
+    const tGeo = new THREE.PlaneGeometry(width, length, segX, segZ);
+    tGeo.rotateX(-Math.PI / 2);
+    tGeo.translate(0, 0, -140);
+    const posAttr = tGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < posAttr.count; i++) {
+      const vx = posAttr.getX(i);
+      const vz = posAttr.getZ(i);
+      posAttr.setY(i, geonosisHeightAt(vx, vz));
+    }
+    tGeo.computeVertexNormals();
+    const sandMat = enhanceGeonosisSandstoneMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x9c4824, roughness: 0.88, metalness: 0.04 }),
+    );
+    const terrainMesh = new THREE.Mesh(tGeo, sandMat);
+    terrainMesh.receiveShadow = true;
+    wg.add(terrainMesh);
+
+    // 3. Merged Static Geonosian Hive Cathedral Spires, Red Rock Hoodoo Arches & Foundry Platforms
+    const staticProps = new THREE.Group();
+    const hiveMat = new THREE.MeshStandardMaterial({ color: 0x7c3419, roughness: 0.86, metalness: 0.08 });
+    const foundrySteelMat = new THREE.MeshStandardMaterial({ color: 0x3b383c, roughness: 0.48, metalness: 0.64 });
+    const foundryDarkMat = new THREE.MeshStandardMaterial({ color: 0x222026, roughness: 0.56, metalness: 0.58 });
+    const trihexGreenMat = new THREE.MeshBasicMaterial({ color: 0x56ff82 });
+    const sabaothAmberMat = new THREE.MeshBasicMaterial({ color: 0xff8238 });
+
+    // Towering fluted Geonosian Hive Spires ringing the Foundry Basin & Canyon Rim
+    for (let i = 0; i < 18; i++) {
+      const inCanyon = i < 8;
+      let sx: number;
+      let sz: number;
+      if (inCanyon) {
+        sz = 1520 - i * 185;
+        const side = i % 2 === 0 ? 1 : -1;
+        sx = geonosisCenterX(sz) + side * (165 + (i % 3) * 32);
+      } else {
+        const k = i - 8;
+        const ang = (k / 10) * Math.PI * 2 + 0.18;
+        const rad = 520 + (k % 2) * 85;
+        sx = Math.cos(ang) * rad;
+        sz = BASIN_Z + Math.sin(ang) * rad;
+      }
+      const sy = geonosisHeightAt(sx, sz) - 6;
+      const h = 115 + (i % 4) * 32;
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(24 + (i % 3) * 6, h, 9), hiveMat);
+      spire.position.set(sx, sy + h * 0.5, sz);
+      const buttress1 = new THREE.Mesh(new THREE.ConeGeometry(13, h * 0.68, 7), sandMat);
+      buttress1.position.set(sx + 15, sy + h * 0.34, sz + 8);
+      const buttress2 = new THREE.Mesh(new THREE.ConeGeometry(12, h * 0.60, 7), sandMat);
+      buttress2.position.set(sx - 14, sy + h * 0.30, sz - 10);
+      staticProps.add(spire, buttress1, buttress2);
+    }
+
+    // Central Geonosis Droid Foundry Citadel in the Basin Core
+    const baseY = geonosisHeightAt(0, BASIN_Z);
+    const foundryBase = new THREE.Mesh(new THREE.CylinderGeometry(64, 78, 22, 12), foundryDarkMat);
+    foundryBase.position.set(0, baseY + 9, BASIN_Z);
+    const foundryTower = new THREE.Mesh(new THREE.CylinderGeometry(24, 38, 62, 10), hiveMat);
+    foundryTower.position.set(0, baseY + 46, BASIN_Z);
+    const smokestackRing = new THREE.Mesh(new THREE.TorusGeometry(26, 2.4, 8, 18).rotateX(Math.PI / 2), sabaothAmberMat);
+    smokestackRing.position.set(0, baseY + 58, BASIN_Z);
+    staticProps.add(foundryBase, foundryTower, smokestackRing);
+
+    this.mergeGroupByMaterial(staticProps);
+    wg.add(staticProps);
+
+    // 4. Allied Wingmen: Pirate Captain Nym ("Havoc" Bomber) & Jedi Knight Siri Tachi
+    this.wingmen = [];
+    const nymGroup = new THREE.Group();
+    const builtNym = buildFotgFighterMesh('uwing', true) ?? buildRogueLiteFighterMesh('uwing');
+    builtNym.model.scale.setScalar(0.84);
+    nymGroup.add(builtNym.model);
+    wg.add(nymGroup);
+    this.wingmen.push({
+      name: 'Captain Nym (Havoc)',
+      group: nymGroup,
+      pos: new THREE.Vector3(),
+      vel: new THREE.Vector3(),
+      offset: new THREE.Vector3(-24, 5, -16),
+      fireCD: 0.65,
+      boltColor: 'blue',
+    });
+
+    const siriGroup = new THREE.Group();
+    const builtSiri = buildFotgFighterMesh('delta7', true) ?? buildRogueLiteFighterMesh('delta7');
+    builtSiri.model.scale.setScalar(0.92);
+    siriGroup.add(builtSiri.model);
+    wg.add(siriGroup);
+    this.wingmen.push({
+      name: 'Jedi Siri Tachi',
+      group: siriGroup,
+      pos: new THREE.Vector3(),
+      vel: new THREE.Vector3(),
+      offset: new THREE.Vector3(24, 7, -20),
+      fireCD: 0.80,
+      boltColor: 'green',
+    });
+
+    // 5. Build All 4 Combat Stages of Enemy Objectives, Cruisers, Walkers & CIS Fighters
+    this.enemies = [];
+    const addEnemy = (cfg: Omit<GeonosisEnemy, 'pos' | 'vel' | 'alive' | 'active' | 'target'>) => {
+      const pos = cfg.spawnPos.clone();
+      const vel = new THREE.Vector3();
+      let rec!: GeonosisEnemy;
+      const target: SpaceTarget = {
+        pos: pos.clone(),
+        vel,
+        radius: cfg.radius,
+        alive: true,
+        name: cfg.name,
+        damage: (dmg: number, hit?: THREE.Vector3) => {
+          this.damageEnemy(rec, dmg, true, hit, false);
+        },
+      };
+      rec = {
+        ...cfg,
+        pos,
+        vel,
+        alive: true,
+        active: cfg.stageReq === 0,
+        target,
+      };
+      this.enemies.push(rec);
+      wg.add(cfg.group);
+    };
+
+    // ------------------------------------------------------------------------
+    // STAGE 1: 4 Sabaoth Canyon Sensor Jammer Pylons + Vulture Droids + AT-STs
+    // ------------------------------------------------------------------------
+    const jammerZList = [1380, 1020, 660, 320];
+    for (let i = 0; i < jammerZList.length; i++) {
+      const jz = jammerZList[i];
+      const side = i % 2 === 0 ? -1 : 1;
+      const jx = geonosisCenterX(jz) + side * 74;
+      const jy = geonosisHeightAt(jx, jz);
+
+      const jg = new THREE.Group();
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(8, 10.5, 16, 8), foundryDarkMat);
+      base.position.y = 8;
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(3.0, 4.4, 28, 8), foundrySteelMat);
+      mast.position.y = 26;
+      const dish = new THREE.Mesh(new THREE.OctahedronGeometry(5.2, 1), sabaothAmberMat);
+      dish.position.y = 40;
+      jg.add(base, mast, dish);
+      jg.position.set(jx, jy, jz);
+
+      addEnemy({
+        id: `jammer_${i}`,
+        kind: 'jammer_pylon',
+        name: `Sabaoth Jammer Pylon 0${i + 1}`,
+        stageReq: 0,
+        isObjective: true,
+        group: jg,
+        spawnPos: new THREE.Vector3(jx, jy + 26, jz),
+        hp: 115,
+        maxHp: 115,
+        radius: 15.5,
+        fireCD: 1.8,
+        phase: i * 1.3,
+        spinPart: dish,
+      });
+
+      // Guarding AT-ST Walker on opposite canyon shelf
+      const wx = geonosisCenterX(jz) - side * 68;
+      const wy = geonosisHeightAt(wx, jz);
+      const walker = this.buildAtStWalker();
+      walker.group.position.set(wx, wy, jz);
+      addEnemy({
+        id: `canyon_atst_${i}`,
+        kind: 'atst',
+        name: 'Sabaoth Recon Walker',
+        stageReq: 0,
+        isObjective: false,
+        group: walker.group,
+        spawnPos: new THREE.Vector3(wx, wy + 5.5, jz),
+        hp: 70,
+        maxHp: 70,
+        radius: 9.5,
+        fireCD: 1.5 + i * 0.3,
+        phase: i * 1.7,
+        atstHead: walker.head,
+      });
+    }
+
+    // 6 CIS Vulture Droids (white/blue RotS markings) patrolling the Red Spire Canyon
+    for (let i = 0; i < 6; i++) {
+      const vz = 1320 - i * 195;
+      const vx = geonosisCenterX(vz) + (i % 2 === 0 ? -42 : 42);
+      const vy = DUST_FLOOR_Y + 92 + (i % 3) * 18;
+      const vg = this.buildCisFighterGroup('vulture');
+      vg.position.set(vx, vy, vz);
+      addEnemy({
+        id: `canyon_vulture_${i}`,
+        kind: 'vulture',
+        name: 'CIS Vulture Droid',
+        stageReq: 0,
+        isObjective: false,
+        group: vg,
+        spawnPos: new THREE.Vector3(vx, vy, vz),
+        hp: 40,
+        maxHp: 40,
+        radius: 7.4,
+        fireCD: 1.1 + i * 0.2,
+        phase: i * 1.15,
+      });
+    }
+
+    // ------------------------------------------------------------------------
+    // STAGE 2: 4 Trihexalon Chemical Munitions Bunkers + CIS Droid Tri-Fighters
+    // ------------------------------------------------------------------------
+    for (let k = 0; k < 4; k++) {
+      const ang = (k / 4) * Math.PI * 2 + 0.42;
+      const bx = Math.cos(ang) * 310;
+      const bz = BASIN_Z + Math.sin(ang) * 310;
+      const by = geonosisHeightAt(bx, bz);
+
+      const bg = new THREE.Group();
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(14, 16.5, 12, 10), foundryDarkMat);
+      collar.position.y = 6;
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(12.2, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+        trihexGreenMat,
+      );
+      dome.position.y = 11.5;
+      const ribRing = new THREE.Mesh(new THREE.TorusGeometry(13.2, 1.1, 8, 18).rotateX(Math.PI / 2), foundrySteelMat);
+      ribRing.position.y = 12.2;
+      bg.add(collar, dome, ribRing);
+      bg.position.set(bx, by, bz);
+
+      addEnemy({
+        id: `trihex_bunker_${k}`,
+        kind: 'trihexalon_bunker',
+        name: `Trihexalon Depot 0${k + 1}`,
+        stageReq: 1,
+        isObjective: true,
+        group: bg,
+        spawnPos: new THREE.Vector3(bx, by + 13, bz),
+        hp: 155,
+        maxHp: 155,
+        radius: 17.5,
+        fireCD: 2.0,
+        phase: k * 1.4,
+      });
+    }
+
+    for (let i = 0; i < 6; i++) {
+      const kind: GeonosisEnemyKind = i < 3 ? 'tridroid' : 'vulture';
+      const ang = (i / 6) * Math.PI * 2;
+      const fx = Math.cos(ang) * 265;
+      const fz = BASIN_Z + Math.sin(ang) * 265;
+      const fy = DUST_FLOOR_Y + 118 + (i % 3) * 22;
+      const fg = this.buildCisFighterGroup(kind);
+      fg.position.set(fx, fy, fz);
+      addEnemy({
+        id: `basin_cis_${i}`,
+        kind,
+        name: kind === 'tridroid' ? 'CIS Droid Tri-Fighter' : 'Foundry Vulture Droid',
+        stageReq: 1,
+        isObjective: false,
+        group: fg,
+        spawnPos: new THREE.Vector3(fx, fy, fz),
+        hp: kind === 'tridroid' ? 52 : 42,
+        maxHp: kind === 'tridroid' ? 52 : 42,
+        radius: 7.5,
+        fireCD: 0.95 + i * 0.2,
+        phase: i * 1.1,
+      });
+    }
+
+    // ------------------------------------------------------------------------
+    // STAGE 3: 2 Hovering Sabaoth Destroyers (4 Bridge / Shield Array Nodes)
+    // ------------------------------------------------------------------------
+    this.sabaothCruisers = [];
+    const cruiserConfigs: [number, number, number, 'dreadnaught' | 'arquitens', string][] = [
+      [-235, 238, BASIN_Z - 140, 'dreadnaught', 'Sabaoth Destroyer Reaver'],
+      [245, 258, BASIN_Z - 210, 'arquitens', 'Sabaoth Cruiser Hexer'],
+    ];
+    for (let c = 0; c < cruiserConfigs.length; c++) {
+      const [cx, cy, cz, modelKey, cName] = cruiserConfigs[c];
+      const cg = new THREE.Group();
+      const mdl = cloneFotgModel(modelKey);
+      if (mdl) {
+        const box = new THREE.Box3().setFromObject(mdl);
+        const span = Math.max(1, box.max.x - box.min.x, box.max.z - box.min.z);
+        mdl.scale.setScalar(260 / span);
+        cg.add(mdl);
+      } else {
+        cg.add(new THREE.Mesh(new THREE.BoxGeometry(46, 28, 210), foundrySteelMat));
+      }
+      cg.position.set(cx, cy, cz);
+      cg.rotation.y = c === 0 ? 0.22 : -0.24;
+      wg.add(cg);
+      this.sabaothCruisers.push(cg);
+
+      // Two destructible Subsystem Arrays per Sabaoth Cruiser (Fore Shield Dome & Aft Command Bridge)
+      for (let n = 0; n < 2; n++) {
+        const zOff = n === 0 ? 58 : -54;
+        const nx = cx + Math.sin(cg.rotation.y) * zOff;
+        const nz = cz + Math.cos(cg.rotation.y) * zOff;
+        const ny = cy + 20;
+
+        const ng = new THREE.Group();
+        const ped = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 7.2, 8, 8), foundryDarkMat);
+        const orb = new THREE.Mesh(new THREE.OctahedronGeometry(6.2, 1), sabaothAmberMat);
+        orb.position.y = 7.5;
+        ng.add(ped, orb);
+        ng.position.set(nx, ny, nz);
+
+        addEnemy({
+          id: `cruiser_${c}_node_${n}`,
+          kind: 'cruiser_node',
+          name: `${cName} ${n === 0 ? 'Shield Generator' : 'Bridge Array'}`,
+          stageReq: 2,
+          isObjective: true,
+          group: ng,
+          spawnPos: new THREE.Vector3(nx, ny + 6, nz),
+          hp: 175,
+          maxHp: 175,
+          radius: 17.0,
+          fireCD: 1.35 + n * 0.4,
+          phase: c * 1.8 + n,
+          spinPart: orb,
+        });
+      }
+    }
+
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2 + 0.3;
+      const tx = Math.cos(ang) * 290;
+      const tz = BASIN_Z - 170 + Math.sin(ang) * 190;
+      const ty = 235 + (i % 2) * 26;
+      const tg = this.buildCisFighterGroup('tridroid');
+      tg.position.set(tx, ty, tz);
+      addEnemy({
+        id: `cruiser_tri_${i}`,
+        kind: 'tridroid',
+        name: 'Orbital Droid Tri-Fighter',
+        stageReq: 2,
+        isObjective: false,
+        group: tg,
+        spawnPos: new THREE.Vector3(tx, ty, tz),
+        hp: 54,
+        maxHp: 54,
+        radius: 7.5,
+        fireCD: 0.9 + i * 0.2,
+        phase: i * 1.5,
+      });
+    }
+
+    // ------------------------------------------------------------------------
+    // STAGE 4: Commander Cavik Toth Flagship Heavy Gunship + Sabaoth Wingmen
+    // ------------------------------------------------------------------------
+    const tothGroup = new THREE.Group();
+    const builtToth = buildFotgFighterMesh('firespray', true) ?? buildRogueLiteFighterMesh('firespray');
+    builtToth.model.scale.setScalar(1.18);
+    tothGroup.add(builtToth.model);
+    tothGroup.position.set(0, 225, BASIN_Z - 260);
+    tothGroup.visible = false;
+    addEnemy({
+      id: 'commander_cavik_toth',
+      kind: 'cavik_toth',
+      name: 'Commander Cavik Toth',
+      stageReq: 3,
+      isObjective: true,
+      group: tothGroup,
+      spawnPos: new THREE.Vector3(0, 225, BASIN_Z - 260),
+      hp: 460,
+      maxHp: 460,
+      radius: 14.5,
+      fireCD: 0.72,
+      phase: 0.4,
+    });
+
+    for (let i = 0; i < 4; i++) {
+      const sx = (i - 1.5) * 95;
+      const sz = BASIN_Z - 240 - (i % 2) * 55;
+      const sy = 205 + i * 14;
+      const sg = this.buildCisFighterGroup('sabaoth_fighter');
+      sg.position.set(sx, sy, sz);
+      sg.visible = false;
+      addEnemy({
+        id: `sabaoth_guard_${i}`,
+        kind: 'sabaoth_fighter',
+        name: 'Sabaoth Elite Fighter',
+        stageReq: 3,
+        isObjective: false,
+        group: sg,
+        spawnPos: new THREE.Vector3(sx, sy, sz),
+        hp: 62,
+        maxHp: 62,
+        radius: 7.8,
+        fireCD: 0.88 + i * 0.2,
+        phase: i * 1.4,
+      });
+    }
+  }
+
+  private buildAtStWalker(): { group: THREE.Group; head: THREE.Object3D | null } {
+    const g = new THREE.Group();
+    const mdl = cloneFotgModel('atst');
+    if (mdl) {
+      mdl.scale.setScalar(1.05);
+      g.add(mdl);
+      return { group: g, head: mdl.getObjectByName('Head') ?? null };
+    }
+    const mat = new THREE.MeshStandardMaterial({ color: 0x625a55, roughness: 0.52, metalness: 0.48 });
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.8, 4.4), mat);
+    cab.position.y = 7.4;
+    g.add(cab);
+    return { group: g, head: cab };
+  }
+
+  private buildCisFighterGroup(kind: 'vulture' | 'tridroid' | 'sabaoth_fighter'): THREE.Group {
+    const variant: ShipVariant = kind === 'sabaoth_fighter' ? 'z95' : kind;
+    const built =
+      (this.game.isMobileGraphics
+        ? buildRogueLiteFighterMesh(variant)
+        : buildFotgFighterMesh(variant, true)) ?? buildRogueLiteFighterMesh(variant);
+    const g = new THREE.Group();
+    built.model.scale.setScalar(0.88);
+    g.add(built.model);
+    return g;
+  }
+
+  private mergeGroupByMaterial(root: THREE.Group): void {
+    root.updateMatrixWorld(true);
+    const invRoot = root.matrixWorld.clone().invert();
+    const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    const toRemove: THREE.Mesh[] = [];
+    root.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const m = obj as THREE.Mesh;
+      if (Array.isArray(m.material) || !m.material || !m.geometry) return;
+      const rel = new THREE.Matrix4().multiplyMatrices(invRoot, m.matrixWorld);
+      const src = m.geometry;
+      const g = src.index ? src.toNonIndexed() : src.clone();
+      g.applyMatrix4(rel);
+      for (const k of Object.keys(g.attributes)) {
+        if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k);
+      }
+      if (!g.attributes.uv) {
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+      }
+      let arr = buckets.get(m.material);
+      if (!arr) {
+        arr = [];
+        buckets.set(m.material, arr);
+      }
+      arr.push(g);
+      toRemove.push(m);
+    });
+    for (const m of toRemove) m.parent?.remove(m);
+    for (const [mat, geos] of buckets.entries()) {
+      const mg = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+      if (geos.length > 1) for (const g of geos) g.dispose();
+      if (mg) root.add(new THREE.Mesh(mg, mat));
+    }
+  }
+
+  private resetMissionEntities(): void {
+    for (const c of this.sabaothCruisers) c.visible = true;
+    for (const e of this.enemies) {
+      e.hp = e.maxHp;
+      e.alive = true;
+      e.target.alive = true;
+      e.fallT = undefined;
+      e.pos.copy(e.spawnPos);
+      e.target.pos.copy(e.spawnPos);
+      e.vel.set(0, 0, 0);
+      e.active = e.stageReq === 0;
+      const hideUntilStage3 = e.stageReq === 3;
+      e.group.visible = !hideUntilStage3;
+      if (e.kind === 'jammer_pylon') {
+        e.group.position.set(e.spawnPos.x, e.spawnPos.y - 26, e.spawnPos.z);
+      } else if (e.kind === 'trihexalon_bunker') {
+        e.group.position.set(e.spawnPos.x, e.spawnPos.y - 13, e.spawnPos.z);
+      } else if (e.kind === 'cruiser_node') {
+        e.group.position.set(e.spawnPos.x, e.spawnPos.y - 6, e.spawnPos.z);
+      } else if (e.kind === 'atst') {
+        e.group.position.set(e.spawnPos.x, e.spawnPos.y - 5.5, e.spawnPos.z);
+        e.group.rotation.set(0, 0, 0);
+      } else {
+        e.group.position.copy(e.spawnPos);
+        e.group.quaternion.identity();
+      }
+    }
+  }
+
+  // ============================================================================
+  // 3. Adi Gallia Signature Force Power: Chaining Force Lightning Storm
+  // ============================================================================
+
+  triggerForceLightning(ship: Ship): boolean {
+    if (!this.active || this.phase !== 'combat' || this.completed || this.failed) return false;
+
+    const candidates: { e: GeonosisEnemy; score: number }[] = [];
+    for (const e of this.enemies) {
+      if (!e.alive || !e.active) continue;
+      const to = _v1.copy(e.target.pos).sub(ship.pos);
+      const d = to.length();
+      if (d > 620 || d < 8) continue;
+      const dot = to.dot(ship.forward) / d;
+      if (dot < 0.28) continue;
+      const objBonus = e.isObjective && e.stageReq === this.stage ? 0.35 : 0;
+      candidates.push({ e, score: dot * 2.1 - d / 620 + objBonus });
+    }
+
+    candidates.sort((a, b) => b.score - a.score);
+    const struck = candidates.slice(0, 4).map((c) => c.e);
+
+    // Always emit a dramatic forward Force Lightning discharge, chaining into up to 4 targets if in range!
+    const nose = ship.pos.clone().addScaledVector(ship.forward, 4.5);
+    this.game.fx.burst(nose, 0x92e8ff, 22, 14, { life: 0.32, gravity: 0 });
+    this.game.input.rumble(180, 0.42, 0.65);
+    this.game.audio.heavyLaser();
+
+    if (struck.length === 0) {
+      // Visual crackling arc straight ahead when no enemy is inside 620 m
+      const dummyPos = ship.pos.clone().addScaledVector(ship.forward, 190);
+      const fakeTarget: GeonosisEnemy = {
+        id: 'arc_air',
+        kind: 'probe',
+        name: 'Air',
+        stageReq: 0,
+        isObjective: false,
+        group: this.lightningGroup,
+        pos: dummyPos,
+        spawnPos: dummyPos,
+        vel: new THREE.Vector3(),
+        hp: 1,
+        maxHp: 1,
+        radius: 1,
+        alive: true,
+        active: true,
+        fireCD: 1,
+        phase: 0,
+        target: {
+          pos: dummyPos,
+          vel: new THREE.Vector3(),
+          radius: 1,
+          alive: true,
+          name: 'Air',
+          damage: () => {},
+        },
+      };
+      this.spawnLightningArc(true, nose, fakeTarget, 0.34);
+      return true;
+    }
+
+    for (let i = 0; i < struck.length; i++) {
+      const tgt = struck[i];
+      const fromShip = i === 0;
+      const origin = fromShip ? nose : struck[i - 1].target.pos.clone();
+      this.spawnLightningArc(fromShip, origin, tgt, 0.42);
+      const dmg = i === 0 ? 92 : 64;
+      this.game.fx.burst(tgt.target.pos, 0x8ad8ff, 20, 12, { life: 0.36, gravity: 0 });
+      this.damageEnemy(tgt, dmg, true, tgt.target.pos, true);
+    }
+    return true;
+  }
+
+  private spawnLightningArc(fromShip: boolean, fromPos: THREE.Vector3, target: GeonosisEnemy, maxLife: number): void {
+    const segs = 13;
+    const pts = new Float32Array((segs + 1) * 3);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+    const glowGeo = new THREE.BufferGeometry();
+    glowGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((segs + 1) * 3), 3));
+
+    const line = new THREE.Line(geo, this.lightningCoreMat);
+    const glowLine = new THREE.Line(glowGeo, this.lightningGlowMat);
+    line.frustumCulled = false;
+    glowLine.frustumCulled = false;
+    this.lightningGroup.add(line, glowLine);
+
+    const arc: ForceLightningArc = {
+      line,
+      glowLine,
+      fromShip,
+      fromPos: fromPos.clone(),
+      target,
+      life: maxLife,
+      maxLife,
+      seed: this.rnd() * 100,
+    };
+    this.refreshLightningGeometry(arc);
+    this.lightningArcs.push(arc);
+  }
+
+  private refreshLightningGeometry(arc: ForceLightningArc): void {
+    const ship = this.game.activeShip;
+    const start =
+      arc.fromShip && ship
+        ? _v1.copy(ship.pos).addScaledVector(ship.forward, 4.5)
+        : _v1.copy(arc.fromPos);
+    const end = arc.target.target.pos;
+    const segs = 13;
+    const span = start.distanceTo(end);
+    const jitterAmp = clamp(span * 0.055, 1.5, 11.0);
+
+    const coreAttr = arc.line.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const glowAttr = arc.glowLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let s = 0; s <= segs; s++) {
+      const t = s / segs;
+      const env = Math.sin(t * Math.PI);
+      const jx = (Math.sin(s * 12.7 + this.elapsed * 58 + arc.seed) + (this.rnd() - 0.5) * 0.8) * jitterAmp * env;
+      const jy = (Math.cos(s * 9.3 - this.elapsed * 53 + arc.seed) + (this.rnd() - 0.5) * 0.8) * jitterAmp * env;
+      const jz = (Math.sin(s * 7.1 + this.elapsed * 47 - arc.seed) + (this.rnd() - 0.5) * 0.8) * jitterAmp * env;
+      const px = lerp(start.x, end.x, t) + jx;
+      const py = lerp(start.y, end.y, t) + jy;
+      const pz = lerp(start.z, end.z, t) + jz;
+      coreAttr.setXYZ(s, px, py, pz);
+      glowAttr.setXYZ(s, px + env * 0.45, py - env * 0.35, pz);
+    }
+    coreAttr.needsUpdate = true;
+    glowAttr.needsUpdate = true;
+  }
+
+  private updateLightningArcs(dt: number): void {
+    for (let i = this.lightningArcs.length - 1; i >= 0; i--) {
+      const arc = this.lightningArcs[i];
+      arc.life -= dt;
+      if (arc.life <= 0) {
+        this.lightningGroup.remove(arc.line, arc.glowLine);
+        arc.line.geometry.dispose();
+        arc.glowLine.geometry.dispose();
+        this.lightningArcs.splice(i, 1);
+        continue;
+      }
+      this.refreshLightningGeometry(arc);
+    }
+  }
+
+  private clearLightningArcs(): void {
+    for (const arc of this.lightningArcs) {
+      this.lightningGroup.remove(arc.line, arc.glowLine);
+      arc.line.geometry.dispose();
+      arc.glowLine.geometry.dispose();
+    }
+    this.lightningArcs.length = 0;
+  }
+
+  // ============================================================================
+  // 4. Per-Frame Mission Update
+  // ============================================================================
+
+  update(dt: number): void {
+    if (!this.active) return;
+    this.elapsed += dt;
+
+    if (this.phase === 'hangar') {
+      this.updateHangarSelection(dt);
+      return;
+    }
+
+    if (this.phase === 'hangar_launch') {
+      this.updateHangarLaunch(dt);
+      return;
+    }
+
+    const ship = this.game.activeShip;
+    if (this.skyDome) {
+      this.skyDome.position.copy(this.game.camera.position);
+    }
+
+    if (ship && this.game.world?.sun) {
+      const sun = this.game.world.sun;
+      sun.target.position.copy(ship.pos);
+      sun.position.set(ship.pos.x + 170, ship.pos.y + 225, ship.pos.z - 150);
+      sun.target.updateMatrixWorld();
+      sun.updateMatrixWorld();
+    }
+
+    if (!this.completed && !this.failed && ship && ship.state === 'destroyed') {
+      if (!this.awaitingShipSelect) {
+        this.respawnTimer += dt;
+        if (this.respawnTimer >= 1.5) {
+          this.respawnTimer = 0;
+          this.awaitingShipSelect = true;
+          if (this.game.onJediRespawnReady) {
+            this.game.onJediRespawnReady();
+          } else {
+            this.deployRespawnShip(this.playerVariant);
+          }
+        }
+      }
+    }
+
+    if (ship && ship.state === 'flying' && !this.completed && !this.failed) {
+      if (Math.abs(ship.pos.x) > 1360 || ship.pos.z > 2050 || ship.pos.z < -2050) {
+        _v1.set(-ship.pos.x, 0, BASIN_Z - ship.pos.z).normalize();
+        _m4.lookAt(_v2.set(0, 0, 0), _v1.negate(), _up);
+        ship.q.slerp(_q1.setFromRotationMatrix(_m4), 1 - Math.exp(-2.4 * dt));
+      }
+
+      // Blowing red Geonosian sand motes
+      this.dustAcc += dt * (this.game.isMobileGraphics ? 6 : 14);
+      while (this.dustAcc >= 1) {
+        this.dustAcc -= 1;
+        _v3.set(
+          ship.pos.x + (this.rnd() - 0.5) * 140,
+          Math.max(DUST_FLOOR_Y + 2, ship.pos.y - 28 + (this.rnd() - 0.5) * 48),
+          ship.pos.z + (this.rnd() - 0.5) * 140,
+        );
+        this.game.fx.burst(_v3, 0xd87a42, 1, 5, { life: 0.75, gravity: -2.0, up: 2.5, drag: 0.9 });
+      }
+    }
+
+    if (ship && ship.state === 'flying') {
+      this.updateWingmen(dt, ship.pos, ship.forward);
+    }
+    this.updateEnemies(dt, ship?.pos ?? this.corePos);
+    this.updateBolts(dt);
+    this.updateLightningArcs(dt);
+    this.evaluateStageProgression();
+  }
+
+  private updateHangarSelection(dt: number): void {
+    const inp = this.game.input;
+    if (inp.mouseDown(0) || inp.mouseDown(2)) {
+      this.hangarOrbitYaw = clamp(this.hangarOrbitYaw - inp.mouseDX * 0.004, -0.68, 0.68);
+      this.hangarOrbitPitch = clamp(this.hangarOrbitPitch + inp.mouseDY * 0.003, -0.35, 0.55);
+    } else if (inp.pad.connected && Math.hypot(inp.pad.rx, inp.pad.ry) > 0.08) {
+      this.hangarOrbitYaw = clamp(this.hangarOrbitYaw + inp.pad.rx * 1.45 * dt, -0.68, 0.68);
+      this.hangarOrbitPitch = clamp(this.hangarOrbitPitch - inp.pad.ry * 0.95 * dt, -0.35, 0.55);
+    }
+
+    if (this.hangarShieldMat) {
+      this.hangarShieldMat.uniforms.uTime.value = this.elapsed;
+      this.hangarShieldMat.uniforms.uPulse.value = damp(this.hangarShieldMat.uniforms.uPulse.value, 0, 4, dt);
+    }
+
+    this.computeDesiredHangarCamera(_v1, _v2);
+    this.hangarCamPos.lerp(_v1, 1 - Math.exp(-6.5 * dt));
+    this.hangarCamLook.lerp(_v2, 1 - Math.exp(-8.0 * dt));
+
+    const cam = this.game.camera;
+    if (Math.abs(cam.fov - 52) > 0.2) {
+      cam.fov = 52;
+      cam.updateProjectionMatrix();
+    }
+    cam.position.copy(this.hangarCamPos);
+    cam.lookAt(this.hangarCamLook);
+
+    const bayPos = this.hangarBayPositions[this.hangarIdx] ?? HANGAR_ORIGIN;
+    if (this.hangarSpot) this.hangarSpot.position.set(bayPos.x - 3, HANGAR_ORIGIN.y + 9.5, bayPos.z - 5);
+    if (this.hangarFill) this.hangarFill.position.set(bayPos.x + 6, HANGAR_ORIGIN.y + 4.5, bayPos.z + 5);
+  }
+
+  private updateHangarLaunch(dt: number): void {
+    this.hangarLaunchT += dt;
+    const t = this.hangarLaunchT;
+    const ship = this.game.activeShip;
+    if (!ship) {
+      this.beginCombatOnGeonosis(this.playerVariant, true);
+      return;
+    }
+
+    const lift = smoothstep(0.0, 0.62, t) * 5.2;
+    const accelDist = Math.pow(Math.max(0, t - 0.14), 2.15) * 44;
+    ship.pos.set(
+      lerp(this.hangarLaunchStart.x, HANGAR_ORIGIN.x, smoothstep(0.2, 1.35, t) * 0.35),
+      this.hangarLaunchStart.y + 0.6 + lift,
+      this.hangarLaunchStart.z - accelDist,
+    );
+    ship.q.setFromAxisAngle(_up, Math.PI);
+    ship.speed = 48 + smoothstep(0.1, 1.45, t) * 148;
+    ship.boosting = t > 0.45;
+    ship.throttle = 1.0;
+    ship.sync();
+    this.game.player.pos.copy(ship.pos);
+
+    if (this.hangarShieldMat) {
+      this.hangarShieldMat.uniforms.uTime.value = this.elapsed;
+      const shieldCross = 1 - Math.min(1, Math.abs(ship.pos.z - HANGAR_SHIELD_Z) / 8);
+      this.hangarShieldMat.uniforms.uPulse.value = shieldCross;
+    }
+
+    const cam = this.game.camera;
+    cam.fov = lerp(52, 74, smoothstep(0.0, 1.35, t));
+    cam.updateProjectionMatrix();
+    cam.position.set(
+      HANGAR_ORIGIN.x + (ship.pos.x - HANGAR_ORIGIN.x) * 0.85,
+      ship.pos.y + 3.4,
+      Math.min(HANGAR_ORIGIN.z + 22, ship.pos.z + 13.5),
+    );
+    cam.lookAt(ship.pos.x, ship.pos.y + 0.6, ship.pos.z - 28);
+
+    if (t >= 1.48 || ship.pos.z < HANGAR_SHIELD_Z - 36) {
+      ship.boosting = false;
+      this.beginCombatOnGeonosis(this.playerVariant, true);
+    }
+  }
+
+  private updateWingmen(dt: number, playerPos: THREE.Vector3, playerFwd: THREE.Vector3): void {
+    const right = _v1.crossVectors(playerFwd, _up).normalize();
+    for (const wm of this.wingmen) {
+      const goal = _v2
+        .copy(playerPos)
+        .addScaledVector(right, wm.offset.x)
+        .addScaledVector(_up, wm.offset.y)
+        .addScaledVector(playerFwd, wm.offset.z);
+      const gFloor = geonosisHeightAt(goal.x, goal.z) + 18;
+      if (goal.y < gFloor) goal.y = gFloor;
+
+      wm.pos.lerp(goal, 1 - Math.exp(-3.4 * dt));
+      wm.group.position.copy(wm.pos);
+      _v3.copy(wm.pos).addScaledVector(playerFwd, 30);
+      wm.group.lookAt(_v3);
+
+      wm.fireCD -= dt;
+      if (wm.fireCD <= 0) {
+        wm.fireCD = 0.68 + this.rnd() * 0.55;
+        const tgt = this.bestTarget(wm.pos, playerFwd, 880, 0.32);
+        if (tgt) {
+          this.spawnMissionBolt(wm.pos, tgt.pos, 430, 8, true, wm.boltColor);
+        }
+      }
+    }
+  }
+
+  private updateEnemies(dt: number, playerPos: THREE.Vector3): void {
+    for (const e of this.enemies) {
+      if (!e.alive) {
+        if (e.fallT !== undefined && e.fallT > 0 && e.fallT < 1.2) {
+          e.fallT += dt;
+          e.group.rotation.z = Math.min(1.38, e.fallT * 1.25);
+          e.group.position.y -= dt * 2.2;
+        }
+        continue;
+      }
+      if (!e.active) continue;
+
+      if (e.spinPart) {
+        e.spinPart.rotation.y += dt * 1.8;
+      }
+
+      if (e.kind === 'jammer_pylon' || e.kind === 'trihexalon_bunker') {
+        continue;
+      }
+
+      if (e.kind === 'cruiser_node' || e.kind === 'atst' || e.kind === 'turret') {
+        const d = e.target.pos.distanceTo(playerPos);
+        if (e.kind === 'atst' && e.atstHead) {
+          const yaw = Math.atan2(playerPos.x - e.pos.x, playerPos.z - e.pos.z) - e.group.rotation.y;
+          e.atstHead.rotation.y = clamp(yaw, -1.2, 1.2);
+        }
+        if (d < 920) {
+          e.fireCD -= dt;
+          if (e.fireCD <= 0) {
+            e.fireCD = e.kind === 'cruiser_node' ? 1.20 : 1.65;
+            this.spawnMissionBolt(e.target.pos, playerPos, 330, e.kind === 'cruiser_node' ? 7 : 5, false, 'blue');
+          }
+        }
+        continue;
+      }
+
+      // Airborne CIS Vulture Droids, Droid Tri-Fighters, Sabaoth Fighters & Commander Cavik Toth!
+      const anchor =
+        this.stage === 0 ? playerPos :
+        this.stage >= 2 ? _v1.set(0, 230, BASIN_Z - 180) :
+        this.corePos;
+      const isToth = e.kind === 'cavik_toth';
+      const orbitR = isToth ? 155 : e.kind === 'tridroid' ? 175 : 205;
+      const rate = isToth ? 0.56 : e.kind === 'tridroid' ? 0.64 : 0.48;
+      const ang = this.elapsed * rate + e.phase;
+      const desired = _v2.set(
+        lerp(anchor.x, playerPos.x, isToth ? 0.62 : 0.48) + Math.cos(ang) * orbitR,
+        Math.max(DUST_FLOOR_Y + 68, lerp(anchor.y, playerPos.y, 0.56) + Math.sin(ang * 1.6) * 32),
+        lerp(anchor.z, playerPos.z, isToth ? 0.62 : 0.48) + Math.sin(ang) * orbitR,
+      );
+      const gH = geonosisHeightAt(desired.x, desired.z) + 34;
+      if (desired.y < gH) desired.y = gH;
+
+      _v3.copy(desired).sub(e.pos);
+      const spd = isToth ? 114 : e.kind === 'tridroid' ? 118 : 102;
+      if (_v3.lengthSq() > 1) _v3.normalize().multiplyScalar(spd);
+      e.vel.lerp(_v3, 1 - Math.exp(-2.5 * dt));
+      e.pos.addScaledVector(e.vel, dt);
+      e.target.pos.copy(e.pos);
+      e.group.position.copy(e.pos);
+      if (e.vel.lengthSq() > 4) {
+        e.group.lookAt(_v1.copy(e.pos).add(e.vel));
+      }
+
+      const dPlayer = e.pos.distanceTo(playerPos);
+      if (dPlayer < 760) {
+        e.fireCD -= dt;
+        if (e.fireCD <= 0) {
+          e.fireCD = isToth ? 0.72 : e.kind === 'tridroid' ? 0.98 : 1.32 + this.rnd() * 0.45;
+          _v1.copy(e.vel).normalize();
+          const toP = _v2.copy(playerPos).sub(e.pos).normalize();
+          if (_v1.dot(toP) > (isToth ? 0.18 : 0.32)) {
+            this.spawnMissionBolt(e.pos, playerPos, 370, isToth ? 7.5 : 5.0, false, 'blue');
+          }
+        }
+      }
+    }
+  }
+
+  private spawnMissionBolt(
+    from: THREE.Vector3,
+    targetPos: THREE.Vector3,
+    speed: number,
+    damage: number,
+    fromAlly: boolean,
+    allyTone: 'blue' | 'green',
+  ): void {
+    const dir = _v3.copy(targetPos).sub(from);
+    if (dir.lengthSq() < 1) return;
+    dir.normalize();
+    if (!fromAlly) {
+      dir.x += (this.rnd() - 0.5) * 0.055;
+      dir.y += (this.rnd() - 0.5) * 0.055;
+      dir.z += (this.rnd() - 0.5) * 0.055;
+      dir.normalize();
+    }
+    const mat = fromAlly
+      ? allyTone === 'green'
+        ? this.allyGreenMat
+        : this.allyBlueMat
+      : this.rnd() < 0.28
+        ? this.enemyVioletMat
+        : this.enemyRedMat;
+    const mesh = new THREE.Mesh(this.enemyBoltGeo, mat);
+    mesh.position.copy(from).addScaledVector(dir, 5);
+    mesh.lookAt(_v1.copy(mesh.position).add(dir));
+    this.boltGroup.add(mesh);
+    this.bolts.push({
+      mesh,
+      pos: mesh.position.clone(),
+      vel: dir.clone().multiplyScalar(speed),
+      life: 2.6,
+      damage,
+      fromAlly,
+    });
+  }
+
+  private updateBolts(dt: number): void {
+    const ship = this.game.activeShip;
+    for (let i = this.bolts.length - 1; i >= 0; i--) {
+      const b = this.bolts[i];
+      b.life -= dt;
+      b.pos.addScaledVector(b.vel, dt);
+      b.mesh.position.copy(b.pos);
+
+      let remove = b.life <= 0 || b.pos.y <= geonosisHeightAt(b.pos.x, b.pos.z);
+      if (!remove) {
+        if (b.fromAlly) {
+          for (const e of this.enemies) {
+            if (!e.alive || !e.active || e.isObjective) continue;
+            if (b.pos.distanceToSquared(e.target.pos) <= (e.radius + 3.5) * (e.radius + 3.5)) {
+              this.damageEnemy(e, b.damage, false, b.pos, false);
+              remove = true;
+              break;
+            }
+          }
+        } else if (ship && ship.state === 'flying' && b.pos.distanceToSquared(ship.pos) <= 5.2 * 5.2) {
+          ship.damage(b.damage);
+          this.game.fx.burst(b.pos, 0x70e4ff, 10, 6, { life: 0.25, gravity: 0 });
+          remove = true;
+        }
+      }
+
+      if (remove) {
+        this.boltGroup.remove(b.mesh);
+        this.bolts.splice(i, 1);
+      }
+    }
+  }
+
+  private clearBolts(): void {
+    for (const b of this.bolts) this.boltGroup.remove(b.mesh);
+    this.bolts.length = 0;
+  }
+
+  private activateStage(nextStage: number): void {
+    this.stage = nextStage;
+    for (const e of this.enemies) {
+      if (e.alive && e.stageReq <= nextStage) {
+        e.active = true;
+        e.group.visible = true;
+      }
+    }
+  }
+
+  private evaluateStageProgression(): void {
+    if (this.completed || this.failed) return;
+
+    if (this.stage === 0) {
+      const left = this.enemies.filter((e) => e.kind === 'jammer_pylon' && e.alive).length;
+      if (left === 0) {
+        this.activateStage(1);
+        this.game.hud.toast('Canyon Jammers offline - Destroy the 4 Trihexalon Munitions Depots with Nym!', '#6aff9d');
+      }
+    } else if (this.stage === 1) {
+      const left = this.enemies.filter((e) => e.kind === 'trihexalon_bunker' && e.alive).length;
+      if (left === 0) {
+        this.activateStage(2);
+        this.game.hud.toast('Trihexalon Depots neutralized - Climb and cripple the 2 Sabaoth Cruisers!', '#ffb258');
+      }
+    } else if (this.stage === 2) {
+      const left = this.enemies.filter((e) => e.kind === 'cruiser_node' && e.alive).length;
+      if (left === 0) {
+        for (const c of this.sabaothCruisers) {
+          this.game.fx.explosion(c.position, 4.4);
+          this.game.debris?.burst(c.position, 14, 1.9, 68);
+          this.game.audio.spaceExplosion(2.4, c.position);
+          c.visible = false;
+        }
+        this.activateStage(3);
+        this.game.hud.toast('Sabaoth Cruisers crippled - Commander Cavik Toth is engaging you personally!', '#ffd84f');
+      }
+    } else if (this.stage === 3) {
+      const tothAlive = this.enemies.some((e) => e.kind === 'cavik_toth' && e.alive);
+      if (!tothAlive) {
+        this.completed = true;
+        this.game.hud.toast('Commander Cavik Toth defeated - Geonosis Landing Zone Secured!', '#70ff98');
+        this.onComplete?.();
+      }
+    }
+  }
+
+  // ============================================================================
+  // 5. Combat Damage, Lock-On, Lead Reticle, Radar Contacts & HUD Objective API
+  // ============================================================================
+
+  checkBoltHit(b: Bolt, from: THREE.Vector3, to: THREE.Vector3): boolean {
+    if (this.phase !== 'combat' || b.team !== 'player') return false;
+
+    const extra = b.kind === 'missile' ? 12.0 : 4.0;
+    for (const e of this.enemies) {
+      if (!e.alive || !e.active) continue;
+      if (distPointSeg3(e.target.pos, from, to).d <= e.radius + extra) {
+        if (b.kind === 'missile') {
+          this.checkMissileHit(e.target.pos, 30, b.damage, to);
+          this.game.fx.explosion(e.target.pos, 1.7);
+        } else {
+          this.damageEnemy(e, b.damage, true, to, false);
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  checkMissileHit(pos: THREE.Vector3, radius: number, damage: number, hitPoint?: THREE.Vector3): boolean {
+    let hitAny = false;
+    for (const e of this.enemies) {
+      if (!e.alive || !e.active) continue;
+      if (pos.distanceTo(e.target.pos) <= e.radius + radius) {
+        this.damageEnemy(e, damage, true, hitPoint ?? pos, true);
+        hitAny = true;
+      }
+    }
+    return hitAny;
+  }
+
+  private damageEnemy(
+    e: GeonosisEnemy,
+    dmg: number,
+    creditPlayer: boolean,
+    hitPoint?: THREE.Vector3,
+    overkill = false,
+  ): void {
+    if (!e.alive) return;
+    e.hp -= dmg;
+    this.game.fx.burst(
+      hitPoint ?? e.target.pos,
+      e.kind === 'trihexalon_bunker' ? 0x62ff98 : e.isObjective ? 0xff9438 : 0x80dcff,
+      8,
+      7,
+      { life: 0.22, gravity: 0 },
+    );
+
+    const isAirShip =
+      e.kind === 'vulture' ||
+      e.kind === 'tridroid' ||
+      e.kind === 'sabaoth_fighter' ||
+      e.kind === 'cavik_toth';
+
+    if (e.hp <= 0) {
+      e.hp = 0;
+      e.alive = false;
+      e.target.alive = false;
+      if (creditPlayer) this.kills++;
+      if (e.isObjective) this.objectivesDestroyed++;
+
+      if (e.kind === 'atst') {
+        e.fallT = 0.01;
+        this.game.fx.explosion(e.target.pos, 2.0);
+        this.game.debris?.burst(e.target.pos, 8, 1.1, 44);
+        this.game.audio.spaceExplosion(1.6, e.target.pos);
+      } else if (isAirShip && this.game.crashes) {
+        e.group.visible = false;
+        const crashVariant: ShipVariant =
+          e.kind === 'cavik_toth'
+            ? 'firespray'
+            : e.kind === 'tridroid'
+              ? 'tridroid'
+              : e.kind === 'sabaoth_fighter'
+                ? 'z95'
+                : 'vulture';
+        this.game.crashes.spawn({
+          variant: crashVariant,
+          pos: e.pos,
+          quat: e.group.quaternion,
+          vel: e.vel.lengthSq() > 4 ? e.vel : new THREE.Vector3(0, -12, -55),
+          hitPoint,
+          overkill,
+          inSpace: false,
+          floorAt: (x, z) => geonosisHeightAt(x, z),
+        });
+        if (e.kind === 'cavik_toth') {
+          this.game.fx.explosion(e.pos, 3.6);
+          this.game.audio.spaceExplosion(2.5, e.pos);
+        }
+      } else {
+        e.group.visible = false;
+        this.game.fx.explosion(e.target.pos, e.isObjective ? 2.6 : 1.5);
+        this.game.debris?.burst(e.target.pos, e.isObjective ? 10 : 5, e.isObjective ? 1.25 : 0.75, 48);
+        this.game.audio.spaceExplosion(e.isObjective ? 1.8 : 1.2, e.target.pos);
+        if (e.isObjective) {
+          this.game.hud.toast(`${e.name} destroyed!`, '#ffb85c');
+        }
+      }
+    }
+  }
+
+  bestTarget(pos: THREE.Vector3, fwd: THREE.Vector3, maxRange = 2150, minDot = 0.22): SpaceTarget | null {
+    if (this.phase !== 'combat') return null;
+    let best: SpaceTarget | null = null;
+    let bestScore = -Infinity;
+    for (const e of this.enemies) {
+      if (!e.alive || !e.active) continue;
+      const to = _v1.copy(e.target.pos).sub(pos);
+      const d = to.length();
+      if (d > maxRange || d < 12) continue;
+      const dot = to.dot(fwd) / d;
+      if (dot < minDot) continue;
+      const objBonus = e.isObjective && e.stageReq === this.stage ? 0.34 : 0;
+      const score = dot * 2.0 - d / maxRange + objBonus;
+      if (score > bestScore) {
+        bestScore = score;
+        best = e.target;
+      }
+    }
+    return best;
+  }
+
+  leadPoint(
+    pos: THREE.Vector3,
+    fwd: THREE.Vector3,
+    boltSpeed: number,
+  ): { target: SpaceTarget; point: THREE.Vector3; angle: number } | null {
+    if (this.phase !== 'combat') return null;
+    const t = this.bestTarget(pos, fwd, 1650, 0.48);
+    if (!t) return null;
+    const e = this.enemies.find((x) => x.target === t);
+    const dist = pos.distanceTo(t.pos);
+    const pt = t.pos.clone();
+    if (e) pt.addScaledVector(e.vel, dist / Math.max(120, boltSpeed));
+    const dir = pt.clone().sub(pos).normalize();
+    return { target: t, point: pt, angle: Math.acos(clamp(fwd.dot(dir), -1, 1)) };
+  }
+
+  visitEnemyShips(cb: (pos: THREE.Vector3, vel: THREE.Vector3, hitRadius: number, chasingPlayer: boolean) => void): void {
+    if (!this.active || this.phase !== 'combat') return;
+    for (const e of this.enemies) {
+      if (!e.alive || !e.active || (e.isObjective && e.kind !== 'cavik_toth')) continue;
+      cb(e.target.pos, e.vel, e.radius, e.vel.lengthSq() > 25);
+    }
+  }
+
+  getRadarContacts(): SpaceRadarContact[] {
+    if (this.phase !== 'combat') return [];
+    const list: SpaceRadarContact[] = [];
+    for (const e of this.enemies) {
+      if (!e.alive || !e.active) continue;
+      list.push({
+        pos: e.target.pos,
+        team: e.isObjective && e.stageReq === this.stage ? 'capital' : 'enemy',
+        name: e.name,
+      });
+    }
+    for (const wm of this.wingmen) {
+      list.push({ pos: wm.pos, team: 'ally', name: wm.name });
+    }
+    return list;
+  }
+
+  private nearestStageObjectivePos(refPos: THREE.Vector3): THREE.Vector3 | null {
+    let best: THREE.Vector3 | null = null;
+    let bestD = Infinity;
+    for (const e of this.enemies) {
+      if (!e.alive || !e.active || !e.isObjective || e.stageReq !== this.stage) continue;
+      const d = refPos.distanceToSquared(e.target.pos);
+      if (d < bestD) {
+        bestD = d;
+        best = e.target.pos;
+      }
+    }
+    return best;
+  }
+
+  getObjective(): JediStarfighterObjective {
+    if (this.phase !== 'combat') {
+      return {
+        inHangar: this.phase === 'hangar',
+        launching: this.phase === 'hangar_launch',
+        stage: 0,
+        totalStages: 4,
+        title: 'Republic Hangar Bay - Select Jedi Starfighter',
+        detail: 'Choose your Republic or Jedi craft and launch Battle of Geonosis',
+        waypoint: null,
+        completed: false,
+        failed: false,
+        failReason: '',
+        kills: 0,
+        objectivesDestroyed: 0,
+        tothHullPct: 100,
+        elapsed: this.elapsed,
+      };
+    }
+
+    const refPos = this.game.activeShip?.pos ?? this.corePos;
+    const toth = this.enemies.find((e) => e.kind === 'cavik_toth');
+    const tothPct = toth && toth.alive ? Math.max(1, Math.round((toth.hp / toth.maxHp) * 100)) : 0;
+
+    if (this.completed) {
+      return {
+        inHangar: false,
+        launching: false,
+        stage: 4,
+        totalStages: 4,
+        title: 'Cavik Toth Defeated - Geonosis Secured',
+        detail: `Trihexalon Armada Neutralized with Captain Nym | Kills: ${this.kills}`,
+        waypoint: null,
+        completed: true,
+        failed: false,
+        failReason: '',
+        kills: this.kills,
+        objectivesDestroyed: this.objectivesDestroyed,
+        tothHullPct: 0,
+        elapsed: this.elapsed,
+      };
+    }
+
+    if (this.stage === 0) {
+      const left = this.enemies.filter((e) => e.kind === 'jammer_pylon' && e.alive).length;
+      return {
+        inHangar: false,
+        launching: false,
+        stage: 0,
+        totalStages: 4,
+        title: `Destroy Sabaoth Canyon Jammers (${4 - left}/4)`,
+        detail: `Fly low through Geonosis Red Spire Canyon with Nym | Jammers left: ${left} | Kills: ${this.kills}`,
+        waypoint: this.nearestStageObjectivePos(refPos),
+        completed: false,
+        failed: false,
+        failReason: '',
+        kills: this.kills,
+        objectivesDestroyed: this.objectivesDestroyed,
+        tothHullPct: 100,
+        elapsed: this.elapsed,
+      };
+    }
+
+    if (this.stage === 1) {
+      const left = this.enemies.filter((e) => e.kind === 'trihexalon_bunker' && e.alive).length;
+      return {
+        inHangar: false,
+        launching: false,
+        stage: 1,
+        totalStages: 4,
+        title: `Destroy Trihexalon Chemical Depots (${4 - left}/4)`,
+        detail: `Strike the glowing green Foundry Depots | Depots left: ${left} | Kills: ${this.kills}`,
+        waypoint: this.nearestStageObjectivePos(refPos),
+        completed: false,
+        failed: false,
+        failReason: '',
+        kills: this.kills,
+        objectivesDestroyed: this.objectivesDestroyed,
+        tothHullPct: 100,
+        elapsed: this.elapsed,
+      };
+    }
+
+    if (this.stage === 2) {
+      const left = this.enemies.filter((e) => e.kind === 'cruiser_node' && e.alive).length;
+      return {
+        inHangar: false,
+        launching: false,
+        stage: 2,
+        totalStages: 4,
+        title: `Cripple Sabaoth Cruisers (${4 - left}/4 Subsystems)`,
+        detail: `Climb above the Hive Spires and destroy Cruiser Bridge & Shield Arrays | Left: ${left} | Kills: ${this.kills}`,
+        waypoint: this.nearestStageObjectivePos(refPos),
+        completed: false,
+        failed: false,
+        failReason: '',
+        kills: this.kills,
+        objectivesDestroyed: this.objectivesDestroyed,
+        tothHullPct: 100,
+        elapsed: this.elapsed,
+      };
+    }
+
+    return {
+      inHangar: false,
+      launching: false,
+      stage: 3,
+      totalStages: 4,
+      title: `Defeat Commander Cavik Toth (${tothPct}% Hull)`,
+      detail: `Engage Cavik Toth Flagship Gunship & Sabaoth Wingmen | Kills: ${this.kills}`,
+      waypoint: this.nearestStageObjectivePos(refPos),
+      completed: false,
+      failed: false,
+      failReason: '',
+      kills: this.kills,
+      objectivesDestroyed: this.objectivesDestroyed,
+      tothHullPct: tothPct,
+      elapsed: this.elapsed,
+    };
+  }
+}

@@ -4,6 +4,45 @@ import type { Game } from '../game';
 import { clamp, damp, lerp, mulberry32, smoothstep } from '../core/math';
 import { getPodracerSpec, HoverCraft, PODRACER_ROSTER, Podracer, PodracerId } from '../vehicles/hover';
 
+export type PodraceCircuitId = 'boonta_eve' | 'malastare_100';
+
+export interface PodraceCircuitMeta {
+  id: PodraceCircuitId;
+  name: string;
+  planet: string;
+  subtitle: string;
+  stats: string;
+  lengthKm: string;
+  accent: string;
+  image: string;
+  galaxyFocus: 'tatooine' | 'malastare';
+}
+
+export const PODRACE_CIRCUITS: PodraceCircuitMeta[] = [
+  {
+    id: 'boonta_eve',
+    name: 'Boonta Eve Classic',
+    planet: 'Tatooine',
+    subtitle: "Mos Espa Arena / Beggar's Canyon / Laguna Cave",
+    stats: '9.4 km Technical Loop | Binary Suns | Tight Canyon Switchbacks',
+    lengthKm: '9.4 km',
+    accent: '#ffbf5e',
+    image: 'assets/maps/tatooine.jpg',
+    galaxyFocus: 'tatooine',
+  },
+  {
+    id: 'malastare_100',
+    name: 'Malastare 100',
+    planet: 'Malastare',
+    subtitle: 'Dug Speedway / Methane Lake / Emerald Basalt Gorge',
+    stats: '8.8 km High-Speed Circuit | Glowing Methane Basin | Viaduct Hairpins',
+    lengthKm: '8.8 km',
+    accent: '#46f0b0',
+    image: 'assets/maps/malastare.jpg',
+    galaxyFocus: 'malastare',
+  },
+];
+
 export interface PodraceRivalStanding {
   name: string;
   isPlayer: boolean;
@@ -26,6 +65,10 @@ export interface PodraceStatus {
   totalRacers: number;
   progressPct: number; // 0..100
   sectorName: string;
+  circuitId: PodraceCircuitId;
+  circuitName: string;
+  planetName: string;
+  lengthKm: string;
   finished: boolean;
   finishTime: number;
   standings: PodraceRivalStanding[];
@@ -265,6 +308,94 @@ function enhanceTatooineSandMaterial(mat: THREE.MeshStandardMaterial, isTrack: b
   return mat;
 }
 
+function enhanceMalastareGroundMaterial(mat: THREE.MeshStandardMaterial, isTrack: boolean): THREE.MeshStandardMaterial {
+  const key = isTrack ? 'malastare-slate-track-v1' : 'malastare-moss-ground-v1';
+  mat.customProgramCacheKey = () => key;
+  mat.onBeforeCompile = (shader) => {
+    injectWorldPosVaryings(shader);
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vTatWorldPos;
+        varying vec3 vTatWorldNorm;
+        ${TATOOINE_GLSL_NOISE}`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        {
+          vec2 sw = vTatWorldPos.xz;
+          float nMac = tatFbm2(sw * 0.0065);
+          float nMid = tatFbm2(sw * 0.048 + vec2(2.3, -4.1));
+          float nFine = tatNoise2(sw * 1.6);
+          ${
+            isTrack
+              ? `
+          vec3 slateDark = vec3(0.042, 0.052, 0.054);
+          vec3 slateMid  = vec3(0.078, 0.095, 0.092);
+          vec3 mossEdge  = vec3(0.045, 0.115, 0.068);
+          vec3 roadTint = mix(slateDark, slateMid, smoothstep(0.24, 0.76, nMid));
+          roadTint = mix(roadTint, mossEdge, smoothstep(0.62, 0.92, nMac) * 0.35);
+          diffuseColor.rgb = roadTint * (0.86 + 0.28 * nFine);
+          `
+              : `
+          float slopeM = clamp(1.0 - vTatWorldNorm.y, 0.0, 1.0);
+          vec3 basaltCol = vec3(0.024, 0.030, 0.034);
+          vec3 jungleMoss = vec3(0.032, 0.108, 0.056);
+          vec3 lushJade   = vec3(0.058, 0.165, 0.092);
+          vec3 gCol = mix(jungleMoss, lushJade, smoothstep(0.28, 0.78, nMac * 0.65 + nMid * 0.35));
+          gCol = mix(gCol, basaltCol, smoothstep(0.10, 0.36, slopeM));
+          diffuseColor.rgb = gCol * (0.82 + 0.34 * nFine);
+          `
+          }
+        }`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        {
+          // Subtle bioluminescent turquoise-emerald methane shore mist near y = 8.6 m
+          float shoreGlow = 1.0 - smoothstep(0.0, 5.5, abs(vTatWorldPos.y - 9.0));
+          totalEmissiveRadiance += vec3(0.04, 0.36, 0.24) * shoreGlow * 0.65;
+        }`,
+      );
+  };
+  return mat;
+}
+
+function enhanceMalastareBasaltMaterial(mat: THREE.MeshStandardMaterial, keySuffix = 'cliff'): THREE.MeshStandardMaterial {
+  mat.customProgramCacheKey = () => `malastare-basalt-${keySuffix}`;
+  mat.onBeforeCompile = (shader) => {
+    injectWorldPosVaryings(shader);
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vTatWorldPos;
+        varying vec3 vTatWorldNorm;
+        ${TATOOINE_GLSL_NOISE}`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        {
+          vec3 wp = vTatWorldPos;
+          float crag = tatFbm2(wp.xz * 0.045 + vec2(wp.y * 0.025));
+          float strata = sin((wp.y + tatFbm2(wp.xz * 0.018) * 9.0) * 0.55);
+          vec3 darkBasalt = vec3(0.018, 0.024, 0.028);
+          vec3 slateRock  = vec3(0.046, 0.058, 0.062);
+          vec3 emeraldMoss = vec3(0.038, 0.135, 0.068);
+          vec3 col = mix(darkBasalt, slateRock, smoothstep(-0.35, 0.55, strata) * 0.65 + crag * 0.35);
+          float upMoss = smoothstep(0.48, 0.86, vTatWorldNorm.y);
+          col = mix(col, emeraldMoss, upMoss * 0.78);
+          diffuseColor.rgb = col;
+        }`,
+      );
+  };
+  return mat;
+}
+
 /**
  * Photorealistic 3D world-space sedimentary sandstone shader for Beggar's Canyon walls, mesas, hoodoos & arches:
  * Warped horizontal geological strata, iron-oxide desert varnish seams, vertical erosion fractures, crevice AO,
@@ -352,7 +483,8 @@ function createSculptedSandstoneGeo(
   cragAmp: number,
   strataSteps: number,
 ): THREE.BufferGeometry {
-  const srcPos = baseGeo.attributes.position as THREE.BufferAttribute;
+  const nonIndexed = baseGeo.index ? baseGeo.toNonIndexed() : baseGeo;
+  const srcPos = nonIndexed.attributes.position as THREE.BufferAttribute;
   const vertMap = new Map<string, number>();
   const uniquePos: number[] = [];
   const indices: number[] = [];
@@ -382,6 +514,7 @@ function createSculptedSandstoneGeo(
     }
     indices.push(idx);
   }
+  if (nonIndexed !== baseGeo) nonIndexed.dispose();
   baseGeo.dispose();
 
   const out = new THREE.BufferGeometry();
@@ -735,12 +868,27 @@ function getPodMetalTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTe
   return { map: tA, bump: tB };
 }
 
+interface BuiltCircuitData {
+  rootGroup: THREE.Group;
+  skyGroup: THREE.Group;
+  startLampMats: THREE.MeshBasicMaterial[];
+  samples: TrackSample[];
+  totalLen: number;
+  spatialGrid: Map<number, number[]>;
+  hazardPillars: HazardPillar[];
+}
+
 export class TatooinePodraceMode {
   readonly group = new THREE.Group();
   active = false;
   onRaceFinish?: (status: PodraceStatus) => void;
+  circuitId: PodraceCircuitId = 'boonta_eve';
 
   private built = false;
+  private racersBuilt = false;
+  private circuitCache: Partial<Record<PodraceCircuitId, BuiltCircuitData>> = {};
+  private circuitRoot = new THREE.Group();
+  private racerGroup = new THREE.Group();
   private skyGroup = new THREE.Group();
   private startLampMats: THREE.MeshBasicMaterial[] = [];
   private samples: TrackSample[] = [];
@@ -789,20 +937,62 @@ export class TatooinePodraceMode {
   constructor(private game: Game) {
     this.group.name = 'tatooine-podrace-mode';
     this.group.visible = false;
+    this.group.add(this.racerGroup);
     this.game.scene.add(this.group);
+  }
+
+  getCircuitMeta(id: PodraceCircuitId = this.circuitId): PodraceCircuitMeta {
+    return PODRACE_CIRCUITS.find((c) => c.id === id) ?? PODRACE_CIRCUITS[0];
   }
 
   isCountdownLocked(): boolean {
     return this.active && this.countdown > 0;
   }
 
-  enter(podId: PodracerId = 'anakin'): void {
+  enter(podId: PodracerId = 'anakin', circuitId: PodraceCircuitId = 'boonta_eve'): void {
     this.playerPodId = podId;
-    if (!this.built) {
-      this.buildCircuitAndWorld();
+    this.circuitId = circuitId;
+    if (!this.racersBuilt) {
       this.buildAIRacers();
-      this.built = true;
+      this.racersBuilt = true;
     }
+
+    // Activate or lazily construct the requested Podrace circuit
+    for (const k of Object.keys(this.circuitCache) as PodraceCircuitId[]) {
+      const entry = this.circuitCache[k];
+      if (entry) entry.rootGroup.visible = false;
+    }
+    let cData = this.circuitCache[circuitId];
+    if (!cData) {
+      this.circuitRoot = new THREE.Group();
+      this.circuitRoot.name = `podrace-circuit-${circuitId}`;
+      this.skyGroup = new THREE.Group();
+      this.startLampMats = [];
+      this.samples = [];
+      this.spatialGrid = new Map<number, number[]>();
+      this.hazardPillars = [];
+      this.buildCircuitAndWorld();
+      this.group.add(this.circuitRoot);
+      cData = {
+        rootGroup: this.circuitRoot,
+        skyGroup: this.skyGroup,
+        startLampMats: this.startLampMats,
+        samples: this.samples,
+        totalLen: this.totalLen,
+        spatialGrid: this.spatialGrid,
+        hazardPillars: this.hazardPillars,
+      };
+      this.circuitCache[circuitId] = cData;
+    }
+    cData.rootGroup.visible = true;
+    this.circuitRoot = cData.rootGroup;
+    this.skyGroup = cData.skyGroup;
+    this.startLampMats = cData.startLampMats;
+    this.samples = cData.samples;
+    this.totalLen = cData.totalLen;
+    this.spatialGrid = cData.spatialGrid;
+    this.hazardPillars = cData.hazardPillars;
+    this.built = true;
 
     if (!this.active) {
       this.savedBg =
@@ -925,12 +1115,13 @@ export class TatooinePodraceMode {
     const world = this.game.world;
     if (world?.sky) world.sky.visible = false;
 
-    _cFog.setHex(0xead2ac).lerp(_cSky.setHex(0x131015), caveWeight);
+    const isMalastare = this.circuitId === 'malastare_100';
+    _cFog.setHex(isMalastare ? 0x5ea692 : 0xead2ac).lerp(_cSky.setHex(isMalastare ? 0x071a16 : 0x131015), caveWeight);
     if (!(scene.background instanceof THREE.Color)) scene.background = _cFog.clone();
     else scene.background.copy(_cFog);
 
-    const fogNear = lerp(560, 55, caveWeight);
-    const fogFar = lerp(3500, 460, caveWeight);
+    const fogNear = lerp(isMalastare ? 460 : 560, 55, caveWeight);
+    const fogFar = lerp(isMalastare ? 2900 : 3500, 460, caveWeight);
     if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(_cFog.getHex(), fogNear, fogFar);
     else {
       scene.fog.color.copy(_cFog);
@@ -939,15 +1130,15 @@ export class TatooinePodraceMode {
     }
 
     if (world?.sun) {
-      world.sun.color.setHex(0xfff3d8);
-      world.sun.intensity = lerp(3.05, 0.32, caveWeight);
+      world.sun.color.setHex(isMalastare ? 0xd8ffe8 : 0xfff3d8);
+      world.sun.intensity = lerp(isMalastare ? 2.75 : 3.05, 0.34, caveWeight);
     }
     if (world?.hemi) {
-      _cSky.setHex(0xbcd8f6).lerp(_cFog.setHex(0x365268), caveWeight);
-      _cGnd.setHex(0xb87e48).lerp(_cFog.setHex(0x3a2618), caveWeight);
+      _cSky.setHex(isMalastare ? 0x7ce2c8 : 0xbcd8f6).lerp(_cFog.setHex(isMalastare ? 0x1e5c4a : 0x365268), caveWeight);
+      _cGnd.setHex(isMalastare ? 0x264d36 : 0xb87e48).lerp(_cFog.setHex(isMalastare ? 0x12382a : 0x3a2618), caveWeight);
       world.hemi.color.copy(_cSky);
       world.hemi.groundColor.copy(_cGnd);
-      world.hemi.intensity = lerp(1.15, 0.82, caveWeight);
+      world.hemi.intensity = lerp(1.15, 0.85, caveWeight);
     }
     this.skyGroup.visible = caveWeight < 0.96;
   }
@@ -1043,7 +1234,7 @@ export class TatooinePodraceMode {
     const smp = this.samples[idx];
     const yaw = Math.atan2(smp.tx, smp.tz);
     craft.reset(smp.x, smp.z, yaw);
-    this.game.hud?.toast('Reconstructed on Boonta Eve circuit', '#ffd86b');
+    this.game.hud?.toast(`Reconstructed on ${this.getCircuitMeta().name}`, '#ffd86b');
   }
 
   // ==========================================================================
@@ -1051,9 +1242,64 @@ export class TatooinePodraceMode {
   // ==========================================================================
 
   private buildCircuitAndWorld(): void {
+    const isMalastare = this.circuitId === 'malastare_100';
+    const targetLen = isMalastare ? 8800 : TARGET_CIRCUIT_LENGTH;
+    // Malastare 100: Sebulba's homeworld high-speed serpentine viaduct, sunken Methane Lake causeway (y = 10.2 m over y = 8.6 m lake),
+    // bioluminescent Jade Cavern, and Pixelito Basalt Hairpins!
+    const malastareWaypoints: [number, number, number][] = [
+      // Sector 1: Dug Sovereign Speedway (y = 20 m)
+      [0, 20, -310],
+      [0, 20, 0],
+      [0, 20, 380],
+      [-95, 32, 620],
+      [-310, 52, 735],
+
+      // Sector 2: Methane Refinery Viaduct Climb (soars to y = 94 m!)
+      [-620, 76, 865],
+      [-940, 94, 980],
+      [-1260, 82, 910],
+      [-1465, 48, 690],
+      [-1520, 22, 420],
+
+      // Sector 3: Sunken Glowing Methane Lake Causeway & Acid Falls (y = 10.2..13 m skimming over y = 8.6 m Methane Sea!)
+      [-1360, 11.0, 165],
+      [-1180, 10.4, -75],
+      [-1385, 10.4, -310],
+      [-1590, 11.2, -555],
+      [-1495, 12.5, -830],
+      [-1245, 11.0, -1040],
+      [-1395, 16.0, -1290],
+
+      // Sector 4: Emerald Bioluminescent Jade Cavern (dives to y = -8 m, climbs to +56 m!)
+      [-1145, 10.0, -1465],
+      [-835, -5.0, -1585],
+      [-515, -8.0, -1725],
+      [-195, -2.0, -1595],
+      [115, 14.0, -1735],
+      [425, 36.0, -1615],
+      [695, 56.0, -1485],
+
+      // Sector 5: Pixelito Basalt Gorge Tight Braking Switchbacks
+      [985, 62.0, -1310],
+      [1245, 38.0, -1085],
+      [1485, 24.0, -820],
+      [1290, 19.0, -595],
+      [1520, 18.0, -345],
+      [1310, 17.0, -95],
+
+      // Sector 6: Sebulba Flats Blazing Jungle Straightaway & Final Dug Hairpin
+      [1460, 21.0, 240],
+      [1290, 25.0, 560],
+      [965, 24.0, 495],
+      [680, 21.0, 140],
+      [485, 20.0, -320],
+      [255, 20.0, -640],
+      [55, 20.0, -530],
+    ];
+
     // 41 non-intersecting 3D waypoints spanning 88 meters of vertical relief (-10 m cave to +78 m Arch Mesa)
     // and tight braking switchbacks / chicanes across all 5 iconic Episode I sectors!
-    const rawWaypoints: [number, number, number][] = [
+    const boontaWaypoints: [number, number, number][] = [
       // Sector 1: Mos Espa Grand Arena (y = 18 m)
       [0, 18, -320],         // 0: Arena main straight entry
       [0, 18, 0],            // 1: Start / Finish Skybridge (+Z)
@@ -1106,10 +1352,11 @@ export class TatooinePodraceMode {
       [-60, 18, -565],       // 40: Hairpin exit onto Mos Espa Grand Arena Straight
     ];
 
+    const rawWaypoints = isMalastare ? malastareWaypoints : boontaWaypoints;
     const unscaledPts = rawWaypoints.map(([x, y, z]) => new THREE.Vector3(x, y, z));
     const probeCurve = new THREE.CatmullRomCurve3(unscaledPts, true, 'centripetal', 0.42);
     const rawLen = probeCurve.getLength();
-    const xzScale = TARGET_CIRCUIT_LENGTH / rawLen;
+    const xzScale = targetLen / rawLen;
 
     const scaledPts = rawWaypoints.map(([x, y, z]) => new THREE.Vector3(x * xzScale, y, z * xzScale));
     const curve = new THREE.CatmullRomCurve3(scaledPts, true, 'centripetal', 0.42);
@@ -1263,9 +1510,10 @@ export class TatooinePodraceMode {
   }
 
   private buildSkyAndBinarySuns(): void {
-    this.skyGroup.name = 'tatooine-sky';
+    this.skyGroup.name = this.circuitId === 'malastare_100' ? 'malastare-sky' : 'tatooine-sky';
+    const isMalastare = this.circuitId === 'malastare_100';
 
-    // Physical Rayleigh + Dual-Sun Mie Atmospheric Scattering Sky Shader + High Cirrus & Desert Dust Horizon
+    // Physical Rayleigh + Mie Atmospheric Scattering Sky Shader
     const sun1Dir = new THREE.Vector3(1850, 1780, 3550).normalize();
     const sun2Dir = new THREE.Vector3(2380, 1430, 3460).normalize();
     const dome = new THREE.Mesh(
@@ -1277,6 +1525,7 @@ export class TatooinePodraceMode {
         uniforms: {
           uSun1: { value: sun1Dir },
           uSun2: { value: sun2Dir },
+          uMalastare: { value: isMalastare ? 1.0 : 0.0 },
         },
         vertexShader: `
           varying vec3 vDir;
@@ -1288,17 +1537,17 @@ export class TatooinePodraceMode {
         fragmentShader: `
           uniform vec3 uSun1;
           uniform vec3 uSun2;
+          uniform float uMalastare;
           varying vec3 vDir;
           ${TATOOINE_GLSL_NOISE}
           void main() {
             vec3 d = normalize(vDir);
             float y = d.y;
 
-            // Physical Rayleigh sky gradient from deep desert cobalt zenith to sun-bleached Tunisian sand haze
-            vec3 zenithCol = vec3(0.145, 0.365, 0.715);
-            vec3 midSkyCol = vec3(0.465, 0.685, 0.875);
-            vec3 horizCol  = vec3(0.918, 0.824, 0.675);
-            vec3 groundCol = vec3(0.790, 0.610, 0.405);
+            vec3 zenithCol = uMalastare > 0.5 ? vec3(0.025, 0.145, 0.165) : vec3(0.145, 0.365, 0.715);
+            vec3 midSkyCol = uMalastare > 0.5 ? vec3(0.095, 0.365, 0.325) : vec3(0.465, 0.685, 0.875);
+            vec3 horizCol  = uMalastare > 0.5 ? vec3(0.320, 0.640, 0.520) : vec3(0.918, 0.824, 0.675);
+            vec3 groundCol = uMalastare > 0.5 ? vec3(0.045, 0.165, 0.115) : vec3(0.790, 0.610, 0.405);
 
             vec3 sky;
             if (y < 0.0) {
@@ -1309,24 +1558,27 @@ export class TatooinePodraceMode {
               sky = mix(sky, horizCol, hCurve);
             }
 
-            // Subtle high-altitude desert cirrus wisps
             if (y > 0.04) {
               vec2 cUv = d.xz / (y + 0.16);
               float cirrus = tatFbm2(cUv * 0.75 + vec2(1.4, -0.8));
               float cirrusFine = tatFbm2(cUv * 2.1 + vec2(-2.2, 3.1));
-              float cMask = smoothstep(0.54, 0.88, cirrus * 0.72 + cirrusFine * 0.34) * smoothstep(0.04, 0.24, y);
-              sky = mix(sky, vec3(0.99, 0.96, 0.90), cMask * 0.26);
+              float cMask = smoothstep(0.50, 0.86, cirrus * 0.72 + cirrusFine * 0.34) * smoothstep(0.04, 0.24, y);
+              vec3 cloudTint = uMalastare > 0.5 ? vec3(0.62, 0.92, 0.80) : vec3(0.99, 0.96, 0.90);
+              sky = mix(sky, cloudTint, cMask * (uMalastare > 0.5 ? 0.38 : 0.26));
             }
 
-            // Anisotropic Mie forward solar scattering halos around Tatoo I & Tatoo II
             float mu1 = max(dot(d, uSun1), 0.0);
             float mu2 = max(dot(d, uSun2), 0.0);
-            sky += vec3(1.0, 0.91, 0.72) * (pow(mu1, 7.0) * 0.28 + pow(mu1, 48.0) * 0.55);
-            sky += vec3(1.0, 0.76, 0.46) * (pow(mu2, 8.0) * 0.22 + pow(mu2, 54.0) * 0.42);
+            if (uMalastare > 0.5) {
+              sky += vec3(0.62, 1.0, 0.84) * (pow(mu1, 7.0) * 0.28 + pow(mu1, 48.0) * 0.55);
+            } else {
+              sky += vec3(1.0, 0.91, 0.72) * (pow(mu1, 7.0) * 0.28 + pow(mu1, 48.0) * 0.55);
+              sky += vec3(1.0, 0.76, 0.46) * (pow(mu2, 8.0) * 0.22 + pow(mu2, 54.0) * 0.42);
+            }
 
-            // Distant heat-shimmer atmospheric dust veil along the horizon
             float dustBand = exp(-abs(y) * 15.5);
-            sky = mix(sky, vec3(0.93, 0.81, 0.64), dustBand * 0.38);
+            vec3 mistCol = uMalastare > 0.5 ? vec3(0.28, 0.68, 0.52) : vec3(0.93, 0.81, 0.64);
+            sky = mix(sky, mistCol, dustBand * 0.38);
 
             gl_FragColor = vec4(sky, 1.0);
           }
@@ -1336,7 +1588,6 @@ export class TatooinePodraceMode {
     dome.renderOrder = -12;
     this.skyGroup.add(dome);
 
-    // Iconic Twin Binary Suns of Tatooine (Tatoo I & Tatoo II)
     const glowTex = getSunGlowTex();
     const makeSun = (x: number, y: number, z: number, coreR: number, haloR: number, coreHex: number, haloHex: number) => {
       const disc = new THREE.Mesh(
@@ -1363,18 +1614,48 @@ export class TatooinePodraceMode {
       this.skyGroup.add(disc, halo);
     };
 
-    makeSun(1850, 1780, 3550, 134, 1080, 0xfffef2, 0xffe4a8);
-    makeSun(2380, 1430, 3460, 96, 760, 0xffd89e, 0xff9a46);
+    if (isMalastare) {
+      makeSun(1850, 1780, 3550, 128, 980, 0xe8fff4, 0x62f2ba);
+      // Giant emerald-banded Malastare orbital moon + planetary ring arc
+      const moon = new THREE.Mesh(
+        new THREE.SphereGeometry(310, 28, 20),
+        new THREE.MeshBasicMaterial({ color: 0x266858, fog: false, depthWrite: false }),
+      );
+      moon.position.set(-2250, 1620, 2950);
+      moon.renderOrder = -11;
+      const moonRing = new THREE.Mesh(
+        new THREE.RingGeometry(410, 590, 48),
+        new THREE.MeshBasicMaterial({
+          color: 0x76e6c2,
+          transparent: true,
+          opacity: 0.42,
+          side: THREE.DoubleSide,
+          fog: false,
+          depthWrite: false,
+        }),
+      );
+      moonRing.position.copy(moon.position);
+      moonRing.rotation.set(1.12, 0.35, -0.28);
+      moonRing.renderOrder = -11;
+      this.skyGroup.add(moon, moonRing);
+    } else {
+      makeSun(1850, 1780, 3550, 134, 1080, 0xfffef2, 0xffe4a8);
+      makeSun(2380, 1430, 3460, 96, 760, 0xffd89e, 0xff9a46);
+    }
 
-    this.group.add(this.skyGroup);
+    this.circuitRoot.add(this.skyGroup);
   }
 
   private desertHeightAt(x: number, z: number): number {
-    // Natural rolling Tatooine Dune Sea elevation away from the track
-    const duneY =
-      17.5 +
-      Math.sin(x * 0.0028) * Math.cos(z * 0.0026) * 8.5 +
-      Math.sin((x - z) * 0.0068) * 3.2;
+    const isMalastare = this.circuitId === 'malastare_100';
+    // Natural rolling elevation away from the track (sunken Methane Basin on west side of Malastare!)
+    const duneY = isMalastare
+      ? (x < -820 ? 5.2 : 18.5) +
+        Math.sin(x * 0.0032) * Math.cos(z * 0.0028) * 10.5 +
+        Math.sin((x - z) * 0.0072) * 3.8
+      : 17.5 +
+        Math.sin(x * 0.0028) * Math.cos(z * 0.0026) * 8.5 +
+        Math.sin((x - z) * 0.0068) * 3.2;
 
     if (!this.samples.length) return duneY;
 
@@ -1530,20 +1811,49 @@ export class TatooinePodraceMode {
     desertGeo.setIndex(dIdx);
     desertGeo.computeVertexNormals();
 
+    const isMalastare = this.circuitId === 'malastare_100';
     const desertTex = sandTex.clone();
     desertTex.needsUpdate = true;
-    const desertMat = enhanceTatooineSandMaterial(
-      new THREE.MeshStandardMaterial({
-        map: desertTex,
-        color: 0xe5c596,
-        roughness: 0.90,
-        metalness: 0.02,
-      }),
-      false,
-    );
+    const desertMat = isMalastare
+      ? enhanceMalastareGroundMaterial(
+          new THREE.MeshStandardMaterial({
+            map: desertTex,
+            color: 0x3b5c47,
+            roughness: 0.88,
+            metalness: 0.04,
+          }),
+          false,
+        )
+      : enhanceTatooineSandMaterial(
+          new THREE.MeshStandardMaterial({
+            map: desertTex,
+            color: 0xe5c596,
+            roughness: 0.90,
+            metalness: 0.02,
+          }),
+          false,
+        );
     const desertFloor = new THREE.Mesh(desertGeo, desertMat);
     desertFloor.receiveShadow = true;
-    this.group.add(desertFloor);
+    this.circuitRoot.add(desertFloor);
+
+    // Glowing Emerald-Turquoise Liquid Methane Sea across Malastare's sunken Methane Basin!
+    if (isMalastare) {
+      const methaneSea = new THREE.Mesh(
+        new THREE.PlaneGeometry(9000, 9000).rotateX(-Math.PI / 2),
+        new THREE.MeshStandardMaterial({
+          color: 0x0c8f6e,
+          emissive: 0x10b884,
+          emissiveIntensity: 0.72,
+          roughness: 0.14,
+          metalness: 0.35,
+          transparent: true,
+          opacity: 0.90,
+        }),
+      );
+      methaneSea.position.set(-950, 8.6, -320);
+      this.circuitRoot.add(methaneSea);
+    }
 
     // 1. Continuous 9.4 km Subdivided Flat-Bed Sand Raceway + Non-Folding Trackside Canyon / Berm Ribbon
     const n = this.samples.length;
@@ -1560,8 +1870,8 @@ export class TatooinePodraceMode {
 
     const stepLen = this.totalLen / n;
     const wallRnd = mulberry32(81234);
-    const cSand = new THREE.Color(0xf2d6aa);
-    const cCliff = new THREE.Color(0xc9a57a);
+    const cSand = new THREE.Color(isMalastare ? 0x3a5244 : 0xf2d6aa);
+    const cCliff = new THREE.Color(isMalastare ? 0x263832 : 0xc9a57a);
     const cTmp = new THREE.Color();
 
     for (let i = 0; i <= n; i++) {
@@ -1648,18 +1958,28 @@ export class TatooinePodraceMode {
 
     const roadTex = sandTex.clone();
     roadTex.needsUpdate = true;
-    const roadMat = enhanceTatooineSandMaterial(
-      new THREE.MeshStandardMaterial({
-        map: roadTex,
-        color: 0xead0a5,
-        roughness: 0.86,
-        metalness: 0.03,
-      }),
-      true,
-    );
+    const roadMat = isMalastare
+      ? enhanceMalastareGroundMaterial(
+          new THREE.MeshStandardMaterial({
+            map: roadTex,
+            color: 0x455852,
+            roughness: 0.78,
+            metalness: 0.12,
+          }),
+          true,
+        )
+      : enhanceTatooineSandMaterial(
+          new THREE.MeshStandardMaterial({
+            map: roadTex,
+            color: 0xead0a5,
+            roughness: 0.86,
+            metalness: 0.03,
+          }),
+          true,
+        );
     const roadMesh = new THREE.Mesh(roadGeo, roadMat);
     roadMesh.receiveShadow = true;
-    this.group.add(roadMesh);
+    this.circuitRoot.add(roadMesh);
 
     const wallGeo = new THREE.BufferGeometry();
     wallGeo.setAttribute('position', new THREE.BufferAttribute(wallPos, 3));
@@ -1670,22 +1990,35 @@ export class TatooinePodraceMode {
 
     const wallTex = rockTex.clone();
     wallTex.needsUpdate = true;
-    const wallMat = enhanceTatooineRockMaterial(
-      new THREE.MeshStandardMaterial({
-        map: wallTex,
-        bumpMap: rockBump,
-        bumpScale: 0.24,
-        vertexColors: true,
-        roughness: 0.88,
-        metalness: 0.03,
-        side: THREE.DoubleSide,
-      }),
-      'wall',
-    );
+    const wallMat = isMalastare
+      ? enhanceMalastareBasaltMaterial(
+          new THREE.MeshStandardMaterial({
+            map: wallTex,
+            bumpMap: rockBump,
+            bumpScale: 0.28,
+            vertexColors: true,
+            roughness: 0.84,
+            metalness: 0.08,
+            side: THREE.DoubleSide,
+          }),
+          'wall',
+        )
+      : enhanceTatooineRockMaterial(
+          new THREE.MeshStandardMaterial({
+            map: wallTex,
+            bumpMap: rockBump,
+            bumpScale: 0.24,
+            vertexColors: true,
+            roughness: 0.88,
+            metalness: 0.03,
+            side: THREE.DoubleSide,
+          }),
+          'wall',
+        );
     const wallMesh = new THREE.Mesh(wallGeo, wallMat);
     wallMesh.castShadow = !this.game.input.isMobile;
     wallMesh.receiveShadow = true;
-    this.group.add(wallMesh);
+    this.circuitRoot.add(wallMesh);
 
     // 2. Enclosed 3D Subterranean Laguna Cave Vaulted Tunnel Mesh (Sector 4: CAVE_START_FRAC .. CAVE_END_FRAC)
     const caveStartIdx = Math.max(0, Math.floor(CAVE_START_FRAC * n) - 2);
@@ -1742,8 +2075,8 @@ export class TatooinePodraceMode {
         map: caveTex,
         bumpMap: rockBump,
         bumpScale: 0.55,
-        color: 0x86705c,
-        emissive: 0x261f1a,
+        color: isMalastare ? 0x2c4a3e : 0x86705c,
+        emissive: isMalastare ? 0x0b3628 : 0x261f1a,
         emissiveIntensity: 0.85,
         roughness: 0.9,
         metalness: 0.06,
@@ -1752,20 +2085,32 @@ export class TatooinePodraceMode {
     );
     caveMesh.castShadow = !this.game.input.isMobile;
     caveMesh.receiveShadow = true;
-    this.group.add(caveMesh);
+    this.circuitRoot.add(caveMesh);
 
-    // Sculpted Sandstone Mountain Portals framing both Cave Entrance and Cave Exit
-    const portalMat = enhanceTatooineRockMaterial(
-      new THREE.MeshStandardMaterial({
-        map: rockTex,
-        bumpMap: rockBump,
-        bumpScale: 0.26,
-        color: 0xc89e72,
-        roughness: 0.88,
-        metalness: 0.04,
-      }),
-      'portal',
-    );
+    // Sculpted Mountain Portals framing both Cave Entrance and Cave Exit
+    const portalMat = isMalastare
+      ? enhanceMalastareBasaltMaterial(
+          new THREE.MeshStandardMaterial({
+            map: rockTex,
+            bumpMap: rockBump,
+            bumpScale: 0.28,
+            color: 0x364d42,
+            roughness: 0.84,
+            metalness: 0.08,
+          }),
+          'portal',
+        )
+      : enhanceTatooineRockMaterial(
+          new THREE.MeshStandardMaterial({
+            map: rockTex,
+            bumpMap: rockBump,
+            bumpScale: 0.26,
+            color: 0xc89e72,
+            roughness: 0.88,
+            metalness: 0.04,
+          }),
+          'portal',
+        );
     const browGeo = createSculptedSandstoneGeo(new THREE.IcosahedronGeometry(16, 2), 17, 0.26, 0.45);
     for (const pIdx of [caveStartIdx + 2, caveEndIdx - 2]) {
       const ps = this.samples[pIdx];
@@ -1783,7 +2128,7 @@ export class TatooinePodraceMode {
       browRock.scale.set(2.4, 1.1, 1.3);
       browRock.position.set(0, ps.halfWidth + 14, 0);
       portal.add(archRing, browRock);
-      this.group.add(portal);
+      this.circuitRoot.add(portal);
     }
   }
 
@@ -1805,47 +2150,60 @@ export class TatooinePodraceMode {
     stuccoBumpTile.repeat.set(3, 3);
     stuccoBumpTile.needsUpdate = true;
 
+    const isMalastare = this.circuitId === 'malastare_100';
     const stuccoCream = new THREE.MeshStandardMaterial({
       map: stuccoTile,
-      color: 0xf0e2c8,
+      color: isMalastare ? 0x4b5856 : 0xf0e2c8,
       bumpMap: stuccoBumpTile,
       bumpScale: 0.09,
-      roughness: 0.80,
-      metalness: 0.03,
+      roughness: isMalastare ? 0.62 : 0.80,
+      metalness: isMalastare ? 0.34 : 0.03,
     });
     const stuccoWarm = new THREE.MeshStandardMaterial({
       map: stuccoTile,
-      color: 0xd9bf9a,
+      color: isMalastare ? 0x2f443d : 0xd9bf9a,
       bumpMap: stuccoBumpTile,
       bumpScale: 0.11,
-      roughness: 0.83,
-      metalness: 0.04,
+      roughness: isMalastare ? 0.66 : 0.83,
+      metalness: isMalastare ? 0.36 : 0.04,
     });
     const stuccoDark = new THREE.MeshStandardMaterial({
       map: stuccoTile,
-      color: 0x866b4f,
+      color: isMalastare ? 0x1c2826 : 0x866b4f,
       bumpMap: stuccoBumpTile,
       bumpScale: 0.10,
       roughness: 0.86,
-      metalness: 0.06,
+      metalness: isMalastare ? 0.42 : 0.06,
     });
     const awningGold = new THREE.MeshStandardMaterial({
-      color: 0xd8a248,
+      color: isMalastare ? 0x1fb882 : 0xd8a248,
       roughness: 0.72,
       metalness: 0.08,
       side: THREE.DoubleSide,
     });
-    const cliffMat = enhanceTatooineRockMaterial(
-      new THREE.MeshStandardMaterial({
-        map: rockTex,
-        bumpMap: rockBump,
-        bumpScale: 0.28,
-        color: 0xd2a87a,
-        roughness: 0.88,
-        metalness: 0.03,
-      }),
-      'arena-crag',
-    );
+    const cliffMat = isMalastare
+      ? enhanceMalastareBasaltMaterial(
+          new THREE.MeshStandardMaterial({
+            map: rockTex,
+            bumpMap: rockBump,
+            bumpScale: 0.28,
+            color: 0x344a3f,
+            roughness: 0.84,
+            metalness: 0.08,
+          }),
+          'arena-crag',
+        )
+      : enhanceTatooineRockMaterial(
+          new THREE.MeshStandardMaterial({
+            map: rockTex,
+            bumpMap: rockBump,
+            bumpScale: 0.28,
+            color: 0xd2a87a,
+            roughness: 0.88,
+            metalness: 0.03,
+          }),
+          'arena-crag',
+        );
     const crowdMat = new THREE.MeshStandardMaterial({
       map: getGrandstandCrowdTexture(),
       roughness: 0.85,
@@ -2030,7 +2388,7 @@ export class TatooinePodraceMode {
     });
 
     this.mergeStaticGroup(arena, excludedArenaObjs);
-    this.group.add(arena);
+    this.circuitRoot.add(arena);
   }
 
   private mergeStaticGroup(root: THREE.Group, exclude?: Set<THREE.Object3D>): void {
@@ -2091,45 +2449,70 @@ export class TatooinePodraceMode {
     const caveTex = getCaveRockTexture();
     const castMob = !this.game.input.isMobile;
 
-    const mesaMat = enhanceTatooineRockMaterial(
-      new THREE.MeshStandardMaterial({
-        map: rockTex,
-        bumpMap: rockBump,
-        bumpScale: 0.26,
-        color: 0xdcbe96,
-        roughness: 0.88,
-        metalness: 0.03,
-      }),
-      'mesa',
-    );
-    const darkRockMat = enhanceTatooineRockMaterial(
-      new THREE.MeshStandardMaterial({
-        map: rockTex,
-        bumpMap: rockBump,
-        bumpScale: 0.30,
-        color: 0xbe966c,
-        roughness: 0.90,
-        metalness: 0.04,
-      }),
-      'dark-mesa',
-    );
+    const isMalastare = this.circuitId === 'malastare_100';
+    const mesaMat = isMalastare
+      ? enhanceMalastareBasaltMaterial(
+          new THREE.MeshStandardMaterial({
+            map: rockTex,
+            bumpMap: rockBump,
+            bumpScale: 0.28,
+            color: 0x354e41,
+            roughness: 0.84,
+            metalness: 0.08,
+          }),
+          'mesa',
+        )
+      : enhanceTatooineRockMaterial(
+          new THREE.MeshStandardMaterial({
+            map: rockTex,
+            bumpMap: rockBump,
+            bumpScale: 0.26,
+            color: 0xdcbe96,
+            roughness: 0.88,
+            metalness: 0.03,
+          }),
+          'mesa',
+        );
+    const darkRockMat = isMalastare
+      ? enhanceMalastareBasaltMaterial(
+          new THREE.MeshStandardMaterial({
+            map: rockTex,
+            bumpMap: rockBump,
+            bumpScale: 0.30,
+            color: 0x22332c,
+            roughness: 0.86,
+            metalness: 0.10,
+          }),
+          'dark-mesa',
+        )
+      : enhanceTatooineRockMaterial(
+          new THREE.MeshStandardMaterial({
+            map: rockTex,
+            bumpMap: rockBump,
+            bumpScale: 0.30,
+            color: 0xbe966c,
+            roughness: 0.90,
+            metalness: 0.04,
+          }),
+          'dark-mesa',
+        );
     const caveRockMat = new THREE.MeshStandardMaterial({
       map: caveTex,
       bumpMap: rockBump,
       bumpScale: 0.48,
-      color: 0x766250,
-      emissive: 0x221b16,
+      color: isMalastare ? 0x264438 : 0x766250,
+      emissive: isMalastare ? 0x0a3426 : 0x221b16,
       emissiveIntensity: 0.8,
       roughness: 0.9,
       metalness: 0.06,
     });
     const stuccoHutMat = new THREE.MeshStandardMaterial({
       map: stuccoMap,
-      color: 0xeadcc2,
+      color: isMalastare ? 0x425652 : 0xeadcc2,
       bumpMap: stuccoBump,
       bumpScale: 0.08,
-      roughness: 0.82,
-      metalness: 0.03,
+      roughness: isMalastare ? 0.58 : 0.82,
+      metalness: isMalastare ? 0.45 : 0.03,
     });
     const metalDarkMat = new THREE.MeshStandardMaterial({
       color: 0x3b4048,
@@ -2188,7 +2571,7 @@ export class TatooinePodraceMode {
     }
     hoodooBaseInst.instanceMatrix.needsUpdate = true;
     hoodooTopInst.instanceMatrix.needsUpdate = true;
-    this.group.add(hoodooBaseInst, hoodooTopInst);
+    this.circuitRoot.add(hoodooBaseInst, hoodooTopInst);
 
     // Distant Natural Rugged Mesa Crag Escarpments + Outer Horizon Mesa Ring (photogrammetric sculpted sandstone)
     const escarpGeo = createSculptedSandstoneGeo(new THREE.IcosahedronGeometry(1, 2), 303, 0.28, 5.2);
@@ -2229,10 +2612,10 @@ export class TatooinePodraceMode {
       escarpInst.setMatrixAt(i, _m4);
     }
     escarpInst.instanceMatrix.needsUpdate = true;
-    this.group.add(escarpInst);
+    this.circuitRoot.add(escarpInst);
 
-    // 2. Domed Tatooine Moisture-Farm Homesteads & GX-8 Vaporators alongside Sector 2 & Sector 5 (Reference Image 3!)
-    const homesteadFracs = [0.155, 0.228, 0.275, 0.815, 0.885];
+    // 2. Domed Tatooine Moisture-Farm Homesteads & GX-8 Vaporators alongside Sector 2 & Sector 5 (Tatooine only!)
+    const homesteadFracs = isMalastare ? [] : [0.155, 0.228, 0.275, 0.815, 0.885];
     const doorDarkMat = new THREE.MeshBasicMaterial({ color: 0x161210 });
     for (let h = 0; h < homesteadFracs.length; h++) {
       const idx = Math.floor(homesteadFracs[h] * SAMPLE_COUNT) % SAMPLE_COUNT;
@@ -2280,31 +2663,33 @@ export class TatooinePodraceMode {
       staticLandmarks.add(farm);
     }
 
-    // 3. Beggar's Canyon Cliff-Dwelling Window Alcoves & Carved Rock Ledges (Sector 3 - Reference Image 4!)
-    const alcoveCount = 150;
-    const alcoveFrameInst = new THREE.InstancedMesh(new THREE.BoxGeometry(3.8, 3.2, 3.4), stuccoHutMat, alcoveCount);
-    const alcoveHoleInst = new THREE.InstancedMesh(new THREE.BoxGeometry(2.2, 2.0, 3.7), doorDarkMat, alcoveCount);
-    for (let i = 0; i < alcoveCount; i++) {
-      const frac = 0.32 + (i / alcoveCount) * 0.19;
-      const idx = Math.floor(frac * SAMPLE_COUNT) % SAMPLE_COUNT;
-      const smp = this.samples[idx];
-      const side = i % 2 === 0 ? 1 : -1;
-      const elev = 14 + (i % 5) * 12.5 + this.rnd() * 6;
-      const wallLat = side * (smp.halfWidth + 4.2 + (elev / Math.max(20, smp.canyonWallH)) * smp.wallSlopeOut);
-      const ax = smp.x + smp.nx * wallLat;
-      const az = smp.z + smp.nz * wallLat;
-      const yaw = Math.atan2(smp.nx * -side, smp.nz * -side);
+    // 3. Beggar's Canyon Cliff-Dwelling Window Alcoves & Carved Rock Ledges (Tatooine Canyon Walls only!)
+    if (!isMalastare) {
+      const alcoveCount = 150;
+      const alcoveFrameInst = new THREE.InstancedMesh(new THREE.BoxGeometry(3.8, 3.2, 3.4), stuccoHutMat, alcoveCount);
+      const alcoveHoleInst = new THREE.InstancedMesh(new THREE.BoxGeometry(2.2, 2.0, 3.7), doorDarkMat, alcoveCount);
+      for (let i = 0; i < alcoveCount; i++) {
+        const frac = 0.32 + (i / alcoveCount) * 0.19;
+        const idx = Math.floor(frac * SAMPLE_COUNT) % SAMPLE_COUNT;
+        const smp = this.samples[idx];
+        const side = i % 2 === 0 ? 1 : -1;
+        const elev = 14 + (i % 5) * 12.5 + this.rnd() * 6;
+        const wallLat = side * (smp.halfWidth + 4.2 + (elev / Math.max(20, smp.canyonWallH)) * smp.wallSlopeOut);
+        const ax = smp.x + smp.nx * wallLat;
+        const az = smp.z + smp.nz * wallLat;
+        const yaw = Math.atan2(smp.nx * -side, smp.nz * -side);
 
-      _m4.compose(_v1.set(ax, smp.y + elev, az), _q1.setFromEuler(_e1.set(0, yaw, 0)), _v2.set(1, 1, 1));
-      alcoveFrameInst.setMatrixAt(i, _m4);
-      alcoveHoleInst.setMatrixAt(i, _m4);
+        _m4.compose(_v1.set(ax, smp.y + elev, az), _q1.setFromEuler(_e1.set(0, yaw, 0)), _v2.set(1, 1, 1));
+        alcoveFrameInst.setMatrixAt(i, _m4);
+        alcoveHoleInst.setMatrixAt(i, _m4);
+      }
+      alcoveFrameInst.instanceMatrix.needsUpdate = true;
+      alcoveHoleInst.instanceMatrix.needsUpdate = true;
+      this.circuitRoot.add(alcoveFrameInst, alcoveHoleInst);
     }
-    alcoveFrameInst.instanceMatrix.needsUpdate = true;
-    alcoveHoleInst.instanceMatrix.needsUpdate = true;
-    this.group.add(alcoveFrameInst, alcoveHoleInst);
 
-    // 4. Beggar's Canyon Towering Pinch-Gates (3 narrow squeezes rewarding sideways 77-deg Podracer tilt!)
-    const pinchFracs = [0.375, 0.435, 0.488];
+    // 4. Towering Canyon Pinch-Gates (Beggar's Canyon on Tatooine / Pixelito Basalt Gorge on Malastare!)
+    const pinchFracs = isMalastare ? [0.715, 0.758, 0.802] : [0.375, 0.435, 0.488];
     for (const pf of pinchFracs) {
       const idx = Math.floor(pf * SAMPLE_COUNT) % SAMPLE_COUNT;
       const smp = this.samples[idx];
@@ -2357,7 +2742,7 @@ export class TatooinePodraceMode {
       stalactiteInst.setMatrixAt(i, _m4);
     }
     stalactiteInst.instanceMatrix.needsUpdate = true;
-    this.group.add(stalactiteInst);
+    this.circuitRoot.add(stalactiteInst);
 
     // Bioluminescent Cave Crystal Clusters (alternating glowing cyan & amber mineral formations)
     const crystalCyanMat = new THREE.MeshStandardMaterial({
@@ -2530,45 +2915,74 @@ export class TatooinePodraceMode {
       }
     }
 
-    // 8. Sector 5 Open Fields Landmarks: Giant Krayt Dragon Skeleton & Weathered Jawa Sandcrawler
-    const kraytIdx = Math.floor(0.848 * SAMPLE_COUNT);
-    const ks = this.samples[kraytIdx];
-    const kYaw = Math.atan2(ks.tx, ks.tz);
-    const kraytGrp = new THREE.Group();
-    kraytGrp.position.set(ks.x, ks.y, ks.z);
-    kraytGrp.rotation.y = kYaw;
-    for (let r = 0; r < 9; r++) {
-      const rz = (r - 4) * 9.5;
-      for (const s of [-1, 1]) {
-        const rib = new THREE.Mesh(
-          new THREE.TorusGeometry(ks.halfWidth + 2, 1.15, 6, 14, Math.PI * 0.44),
-          boneMat,
+    // 8. Sector 5 Open Fields Landmarks (Tatooine only: Krayt Dragon Skeleton & Jawa Sandcrawler)
+    if (!isMalastare) {
+      const kraytIdx = Math.floor(0.848 * SAMPLE_COUNT);
+      const ks = this.samples[kraytIdx];
+      const kYaw = Math.atan2(ks.tx, ks.tz);
+      const kraytGrp = new THREE.Group();
+      kraytGrp.position.set(ks.x, ks.y, ks.z);
+      kraytGrp.rotation.y = kYaw;
+      for (let r = 0; r < 9; r++) {
+        const rz = (r - 4) * 9.5;
+        for (const s of [-1, 1]) {
+          const rib = new THREE.Mesh(
+            new THREE.TorusGeometry(ks.halfWidth + 2, 1.15, 6, 14, Math.PI * 0.44),
+            boneMat,
+          );
+          rib.position.set(s * 2, 0, rz);
+          rib.rotation.z = s > 0 ? 0.08 : Math.PI - 0.08;
+          if (s < 0) rib.scale.y = -1;
+          kraytGrp.add(rib);
+        }
+      }
+      staticLandmarks.add(kraytGrp);
+
+      const crawlerIdx = Math.floor(0.892 * SAMPLE_COUNT);
+      const cs = this.samples[crawlerIdx];
+      const cx = cs.x + cs.nx * (cs.halfWidth + 34);
+      const cz = cs.z + cs.nz * (cs.halfWidth + 34);
+      const crawler = new THREE.Group();
+      crawler.position.set(cx, this.desertHeightAt(cx, cz) - 0.4, cz);
+      crawler.rotation.y = Math.atan2(cs.tx, cs.tz) + 0.35;
+      const crawlerHull = new THREE.Mesh(new THREE.BoxGeometry(18, 20, 44), rustMat);
+      crawlerHull.position.y = 12;
+      const crawlerNose = new THREE.Mesh(new THREE.BoxGeometry(17, 18, 12), rustMat);
+      crawlerNose.position.set(0, 14, 25);
+      crawlerNose.rotation.x = 0.24;
+      crawler.add(crawlerHull, crawlerNose);
+      staticLandmarks.add(crawler);
+    }
+
+    if (isMalastare) {
+      // Malastare Fuel Refinery Methane Tanks & Overhead Fuel Conduit Arches along the Viaduct & Causeway!
+      const tankGlowMat = new THREE.MeshBasicMaterial({ color: 0x28f5a8 });
+      for (const tf of [0.145, 0.215, 0.305, 0.365, 0.865]) {
+        const idx = Math.floor(tf * SAMPLE_COUNT) % SAMPLE_COUNT;
+        const ts = this.samples[idx];
+        const yaw = Math.atan2(ts.tx, ts.tz);
+        const rig = new THREE.Group();
+        rig.position.set(ts.x, ts.y, ts.z);
+        rig.rotation.y = yaw;
+        for (const s of [-1, 1]) {
+          const tank = new THREE.Mesh(new THREE.CylinderGeometry(7.5, 8.2, 24, 14), stuccoHutMat);
+          tank.position.set(s * (ts.halfWidth + 13), 11, 0);
+          const band = new THREE.Mesh(new THREE.CylinderGeometry(8.35, 8.35, 1.8, 14), tankGlowMat);
+          band.position.set(s * (ts.halfWidth + 13), 17, 0);
+          rig.add(tank, band);
+        }
+        const pipe = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.6, 1.6, (ts.halfWidth + 13) * 2, 10).rotateZ(Math.PI / 2),
+          metalDarkMat,
         );
-        rib.position.set(s * 2, 0, rz);
-        rib.rotation.z = s > 0 ? 0.08 : Math.PI - 0.08;
-        if (s < 0) rib.scale.y = -1;
-        kraytGrp.add(rib);
+        pipe.position.y = 21.5;
+        rig.add(pipe);
+        staticLandmarks.add(rig);
       }
     }
-    staticLandmarks.add(kraytGrp);
-
-    const crawlerIdx = Math.floor(0.892 * SAMPLE_COUNT);
-    const cs = this.samples[crawlerIdx];
-    const cx = cs.x + cs.nx * (cs.halfWidth + 34);
-    const cz = cs.z + cs.nz * (cs.halfWidth + 34);
-    const crawler = new THREE.Group();
-    crawler.position.set(cx, this.desertHeightAt(cx, cz) - 0.4, cz);
-    crawler.rotation.y = Math.atan2(cs.tx, cs.tz) + 0.35;
-    const crawlerHull = new THREE.Mesh(new THREE.BoxGeometry(18, 20, 44), rustMat);
-    crawlerHull.position.y = 12;
-    const crawlerNose = new THREE.Mesh(new THREE.BoxGeometry(17, 18, 12), rustMat);
-    crawlerNose.position.set(0, 14, 25);
-    crawlerNose.rotation.x = 0.24;
-    crawler.add(crawlerHull, crawlerNose);
-    staticLandmarks.add(crawler);
 
     this.mergeStaticGroup(staticLandmarks);
-    this.group.add(staticLandmarks);
+    this.circuitRoot.add(staticLandmarks);
   }
 
   // ==========================================================================
@@ -2911,7 +3325,7 @@ export class TatooinePodraceMode {
       const arcB = makeBinderArc(sp.binderHex, 0.82);
       chassis.add(binderBeam, arcA.line, arcB.line);
 
-      this.group.add(group);
+      this.racerGroup.add(group);
       this.allAiRacers.push({
         id: sp.id,
         name: sp.name,
@@ -3094,7 +3508,7 @@ export class TatooinePodraceMode {
         this.goFlashT = 1.35;
         this.playRaceHorn(true);
         for (const m of this.startLampMats) m.color.setHex(0x38ff7a);
-        this.game.hud?.toast('BOONTA EVE CLASSIC - GO!', '#5ef59a');
+        this.game.hud?.toast(`${this.getCircuitMeta().name.toUpperCase()} - GO!`, '#5ef59a');
         this.game.input.rumble(220, 0.45, 0.7);
       } else {
         for (const r of this.aiRacers) this.placeAIAtS(r, clampedDt);
@@ -3583,6 +3997,14 @@ export class TatooinePodraceMode {
   // ==========================================================================
 
   private getSectorName(frac: number): string {
+    if (this.circuitId === 'malastare_100') {
+      if (frac < 0.095 || frac > 0.955) return 'DUG SOVEREIGN SPEEDWAY';
+      if (frac < 0.275) return 'METHANE REFINERY VIADUCT';
+      if (frac < 0.515) return 'TOXIC METHANE LAKE';
+      if (frac < 0.700) return 'BIOLUMINESCENT JADE CAVERN';
+      if (frac < 0.835) return 'PIXELITO BASALT GORGE';
+      return 'SEBULBA JUNGLE FLATS';
+    }
     if (frac < 0.095 || frac > 0.955) return 'MOS ESPA GRAND ARENA';
     if (frac < 0.305) return 'MUSHROOM MESA & HOMESTEADS';
     if (frac < 0.515) return 'BEGGARS CANYON GORGE';
@@ -3665,6 +4087,7 @@ export class TatooinePodraceMode {
     const pct = this.playerFinished ? 100 : clamp((this.playerUnwrappedS / this.totalLen) * 100, 0, 100);
     const frac = clamp(this.playerUnwrappedS / this.totalLen, 0, 1);
 
+    const cMeta = this.getCircuitMeta();
     return {
       active: this.active,
       countdown: this.countdown,
@@ -3674,6 +4097,10 @@ export class TatooinePodraceMode {
       totalRacers: 4,
       progressPct: pct,
       sectorName: this.getSectorName(frac),
+      circuitId: cMeta.id,
+      circuitName: cMeta.name,
+      planetName: cMeta.planet,
+      lengthKm: cMeta.lengthKm,
       finished: this.playerFinished,
       finishTime: this.playerFinishTime,
       standings,

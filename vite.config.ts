@@ -2,7 +2,8 @@ import { defineConfig } from 'vite';
 
 // Relative base so the built game works on GitHub Pages, Android WebViewAssetLoader, and Tauri v2.
 export default defineConfig(() => {
-  const buildVer = process.env.VITE_APP_VERSION || process.env.npm_package_version || '0.18.1';
+  const buildVer = process.env.VITE_APP_VERSION || process.env.npm_package_version || '0.19.0';
+  const buildTag = buildVer.startsWith('v') ? buildVer : `v${buildVer}`;
   return {
     base: './',
     define: {
@@ -16,6 +17,25 @@ export default defineConfig(() => {
             /src="(\.\/assets\/game\.js)"/g,
             `src="$1?v=${encodeURIComponent(buildVer)}"`,
           );
+        },
+        generateBundle() {
+          this.emitFile({
+            type: 'asset',
+            fileName: 'version.json',
+            source: JSON.stringify(
+              {
+                name: 'Escape Order 42',
+                version: buildVer,
+                tag: buildTag,
+                apk: 'Escape-Order-42.apk',
+                bundle: 'web-bundle.zip',
+                exe: 'Escape-Order-42.exe',
+                setupExe: 'Escape-Order-42-Setup.exe',
+              },
+              null,
+              2,
+            ),
+          });
         },
       },
     ],

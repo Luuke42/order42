@@ -11,7 +11,7 @@ declare const __APP_BUILD_VERSION__: string | undefined;
 export const APP_VERSION =
   typeof __APP_BUILD_VERSION__ === 'string' && __APP_BUILD_VERSION__.length > 0
     ? __APP_BUILD_VERSION__
-    : '0.18.1';
+    : '0.19.0';
 
 const RELEASES_LIST_API = 'https://api.github.com/repos/Luuke42/order42/releases?per_page=5';
 
@@ -57,8 +57,15 @@ function getAndroidBridge(): AndroidNativeBridge | null {
 
 function getTauriCore(): TauriCore | null {
   if (typeof window === 'undefined') return null;
-  const w = window as unknown as { __TAURI__?: { core?: TauriCore } };
-  return w.__TAURI__?.core?.invoke ? w.__TAURI__.core : null;
+  const w = window as unknown as {
+    __TAURI__?: { core?: TauriCore };
+    __TAURI_INTERNALS__?: { invoke?: TauriCore['invoke'] };
+  };
+  if (w.__TAURI__?.core?.invoke) return w.__TAURI__.core;
+  if (typeof w.__TAURI_INTERNALS__?.invoke === 'function') {
+    return { invoke: w.__TAURI_INTERNALS__.invoke.bind(w.__TAURI_INTERNALS__) };
+  }
+  return null;
 }
 
 function parseVersionParts(v: string): number[] {
@@ -171,6 +178,44 @@ export async function initInstalledVersion(): Promise<string> {
   return getInstalledVersion();
 }
 
+const PAGES_VERSION_JSON_URL = 'https://luuke42.github.io/order42/dist/version.json';
+const REPO_DOWNLOAD_BASE = 'https://github.com/Luuke42/order42/releases/download';
+
+async function checkViaPagesVersionJsonFallback(current: string, wantWindows: boolean): Promise<UpdateInfo | null> {
+  try {
+    const res = await fetch(`${PAGES_VERSION_JSON_URL}?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const vj = (await res.json()) as {
+      version?: string;
+      tag?: string;
+      apk?: string;
+      bundle?: string;
+      exe?: string;
+      setupExe?: string;
+    };
+    const tag = (vj.tag || '').trim();
+    const ver = (vj.version || tag).replace(/^v/i, '').trim();
+    if (!tag || !ver) return null;
+    const bundleUrl = `${REPO_DOWNLOAD_BASE}/${tag}/${vj.bundle || 'web-bundle.zip'}`;
+    const apkUrl = `${REPO_DOWNLOAD_BASE}/${tag}/${vj.apk || 'Escape-Order-42.apk'}`;
+    const exeUrl = `${REPO_DOWNLOAD_BASE}/${tag}/${vj.exe || 'Escape-Order-42.exe'}`;
+    const setupExeUrl = `${REPO_DOWNLOAD_BASE}/${tag}/${vj.setupExe || 'Escape-Order-42-Setup.exe'}`;
+    return {
+      available: isNewerVersion(ver, current),
+      currentVersion: current,
+      latestVersion: ver,
+      bundleUrl: wantWindows ? null : bundleUrl,
+      apkUrl: wantWindows ? null : apkUrl,
+      exeUrl: wantWindows ? exeUrl : null,
+      setupExeUrl: wantWindows ? setupExeUrl : null,
+      releaseUrl: `https://github.com/Luuke42/order42/releases/tag/${tag}`,
+      notes: '',
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function checkViaRestApiFallback(current: string, wantWindows: boolean): Promise<UpdateInfo> {
   const fallback: UpdateInfo = {
     available: false,
@@ -188,7 +233,10 @@ async function checkViaRestApiFallback(current: string, wantWindows: boolean): P
       headers: { Accept: 'application/vnd.github+json' },
       cache: 'no-store',
     });
-    if (!res.ok) return fallback;
+    if (!res.ok) {
+      const pagesRes = await checkViaPagesVersionJsonFallback(current, wantWindows);
+      return pagesRes ?? fallback;
+    }
     const list = (await res.json()) as {
       draft?: boolean;
       tag_name?: string;
@@ -227,9 +275,11 @@ async function checkViaRestApiFallback(current: string, wantWindows: boolean): P
         notes: (data.body || '').slice(0, 260),
       };
     }
-    return fallback;
+    const pagesRes = await checkViaPagesVersionJsonFallback(current, wantWindows);
+    return pagesRes ?? fallback;
   } catch {
-    return fallback;
+    const pagesRes = await checkViaPagesVersionJsonFallback(current, wantWindows);
+    return pagesRes ?? fallback;
   }
 }
 
@@ -266,9 +316,9 @@ export async function checkForUpdates(): Promise<UpdateInfo> {
         releaseUrl: string;
         notes: string;
       }>('check_desktop_update');
-      if (res && res.latestVersion) {
+      if (res && res.latestVersion && Boolean(res.exeUrl || res.setupExeUrl)) {
         return {
-          available: isNewerVersion(res.latestVersion, current) && Boolean(res.exeUrl || res.setupExeUrl),
+          available: isNewerVersion(res.latestVersion, current),
           currentVersion: current,
           latestVersion: res.latestVersion,
           bundleUrl: null,
