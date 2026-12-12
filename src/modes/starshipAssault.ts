@@ -4635,8 +4635,8 @@ export class StarshipAssaultMode {
     skyboxGroup.add(nebulaDome);
 
     // 2400 crisp multi-sized foreground cosmic stars (culled outside Coruscant's solid angle so zero stars draw in front of the planet!)
-    const planetCenter = new THREE.Vector3(780, -5180, -2480);
-    const planetRadius = 5050;
+    const planetCenter = new THREE.Vector3(1920, -12750, -8390);
+    const planetRadius = 14800;
     const planetDist = planetCenter.length();
     const planetAxis = planetCenter.clone().divideScalar(planetDist);
     const cosPlanetLimb = Math.sqrt(Math.max(0, 1 - Math.pow((planetRadius * 1.012) / planetDist, 2)));
@@ -4646,7 +4646,7 @@ export class StarshipAssaultMode {
     const starCol = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
       let dx = 0, dy = 1, dz = 0;
-      for (let attempt = 0; attempt < 16; attempt++) {
+      for (let attempt = 0; attempt < 32; attempt++) {
         const u = rnd() * 2 - 1;
         const th = rnd() * Math.PI * 2;
         const s = Math.sqrt(1 - u * u);
@@ -4718,7 +4718,7 @@ export class StarshipAssaultMode {
     const coruscantBackdropTex = getCoruscantSkyboxTexture() ?? getCoruscantPlanetTexture();
 
     const planetSphere = new THREE.Mesh(
-      new THREE.SphereGeometry(planetRadius, 72, 52),
+      new THREE.SphereGeometry(planetRadius, 112, 80),
       new THREE.ShaderMaterial({
         depthWrite: false,
         fog: false,
@@ -4777,7 +4777,7 @@ export class StarshipAssaultMode {
             float cloudMask = 0.0;
 
             if (uMobileLite > 0.5) {
-              vec3 baked = texture2D(uOrbitalCloudTex, N.xz * 2.8 + vec2(N.y * 0.45)).rgb;
+              vec3 baked = texture2D(uOrbitalCloudTex, N.xz * 5.0 + vec2(N.y * 0.82)).rgb;
               float contMaskM = smoothstep(0.32, 0.68, baked.b);
               daySurface = mix(oceanDeep, landSteel, contMaskM);
               float shadowMaskM = smoothstep(0.45, 0.72, baked.g);
@@ -4786,7 +4786,7 @@ export class StarshipAssaultMode {
               vec3 cloudColM = mix(vec3(0.24, 0.38, 0.60), vec3(0.92, 0.95, 1.00), smoothstep(0.45, 0.84, baked.r));
               daySurface = mix(daySurface, cloudColM, cloudMask * 0.96);
             } else {
-              float contNoise = orbitalClouds(N.xz * 6.8 + vec2(1.4, -2.1));
+              float contNoise = orbitalClouds(N.xz * 12.2 + vec2(1.4, -2.1));
               float contMask = smoothstep(0.36, 0.66, contNoise);
               daySurface = mix(oceanDeep, landSteel * (0.82 + 0.36 * contNoise), contMask);
 
@@ -4796,7 +4796,7 @@ export class StarshipAssaultMode {
               daySurface += vec3(0.58, 0.78, 1.0) * oceanSpec;
 
               // High-detail multi-scale swirling white Battlefront orbital cyclone cloud decks
-              vec2 spUv = N.xz * 19.5 + vec2(N.y * 4.2);
+              vec2 spUv = N.xz * 35.0 + vec2(N.y * 7.6);
               float warp = orbitalClouds(spUv * 0.85 + vec2(3.1, -1.7));
               float cld = orbitalClouds(spUv * 1.95 + vec2(warp * 1.65, -warp * 1.25));
               float cldFine = orbitalClouds(spUv * 5.6 - vec2(warp * 1.05, warp * 1.35));
@@ -4822,8 +4822,8 @@ export class StarshipAssaultMode {
             vec3 nightBase = vec3(0.0014, 0.0022, 0.0052);
             vec3 cityGlow = nightBase;
             if (nightMask > 0.004) {
-              // Spherical tangent projection scaled for low-orbit perspective (~800..4000 m altitude)
-              vec2 uvBase = N.xz * 108.0 + vec2(N.y * 26.0, -N.y * 19.0);
+              // Spherical tangent projection scaled for low-orbit perspective across the giant 14.8 km radius sphere
+              vec2 uvBase = N.xz * 350.0 + vec2(N.y * 86.0, -N.y * 62.0);
               float urbanContinent = smoothstep(0.28, 0.64, saFbm2(uvBase * 0.045 + vec2(2.7, -1.4)));
               // Deep dark industrial chasms & unlit durasteel canyons carving up the megacity
               float chasmMask = smoothstep(0.22, 0.52, abs(saNoise2(uvBase * 0.24) * 2.0 - 1.0));
@@ -4876,8 +4876,9 @@ export class StarshipAssaultMode {
 
     // Outer Physical Rayleigh Atmospheric Limb-Scatter Shell:
     // Uses exact world-space cameraPosition -> modelMatrix center vector so there is ZERO black gap at any camera offset!
+    const atmosOuterR = planetRadius * 1.016;
     const atmosShell = new THREE.Mesh(
-      new THREE.SphereGeometry(planetRadius * 1.030, 64, 40),
+      new THREE.SphereGeometry(atmosOuterR, 96, 64),
       new THREE.ShaderMaterial({
         side: THREE.BackSide,
         transparent: true,
@@ -4905,26 +4906,20 @@ export class StarshipAssaultMode {
           varying vec3 vCenterFromCam;
           void main() {
             vec3 rayDir = normalize(vFragFromCam);
-            // Exact tangent horizon distance b_horizon = R * sqrt(1 - (R/D)^2) from finite orbital altitude D!
-            float D = length(vCenterFromCam);
+            // Exact perpendicular ray impact parameter b = |C x d| against planet radius R and atmosphere outerR!
             float R = ${planetRadius.toFixed(1)};
-            float rOverD = clamp(R / max(D, R + 1.0), 0.0, 0.9999);
-            float bHorizon = R * sqrt(max(1e-5, 1.0 - rOverD * rOverD));
-            float outerR = ${(planetRadius * 1.030).toFixed(1)};
-            float roOuter = clamp(outerR / max(D, outerR + 1.0), 0.0, 0.9999);
-            float bOuter = outerR * sqrt(max(1e-5, 1.0 - roOuter * roOuter));
-
+            float outerR = ${atmosOuterR.toFixed(1)};
             float b = length(cross(vCenterFromCam, rayDir));
-            float bStart = bHorizon - 14.0;
+            float bStart = R - 18.0;
             if (b < bStart) discard;
-            float hFrac = clamp((b - bStart) / max(1.0, bOuter - bStart), 0.0, 1.0);
-            float limbProfile = smoothstep(0.0, 0.16, hFrac) * pow(1.0 - hFrac, 2.3);
+            float hFrac = clamp((b - bStart) / max(1.0, outerR - bStart), 0.0, 1.0);
+            float limbProfile = smoothstep(0.0, 0.18, hFrac) * pow(1.0 - hFrac, 2.4);
 
             vec3 N = normalize(vNormalL);
             vec3 L = normalize(uSunDir);
             float sunLit = smoothstep(-0.24, 0.52, dot(N, L));
             vec3 limbCol = mix(vec3(0.14, 0.54, 1.00), vec3(0.68, 0.92, 1.00), 1.0 - hFrac);
-            float alpha = limbProfile * (0.08 + 0.92 * sunLit);
+            float alpha = limbProfile * (0.10 + 0.90 * sunLit);
             gl_FragColor = vec4(limbCol * 1.15, alpha);
           }
         `,

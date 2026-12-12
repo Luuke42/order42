@@ -141,7 +141,7 @@ export class Game {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.96;
-    this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 24000);
+    this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 38000);
     this.cinematic = new CinematicFX(this.renderer, this.scene, this.camera, this.input.isMobile);
     this.initGraphicsMode();
     window.addEventListener('resize', () => {
@@ -427,7 +427,7 @@ export class Game {
       (this.assault?.active && (this.assault.mapId === 'coruscant' || this.assault.mapId === 'death_star' || this.assault.mapId === 'scarif' || this.assault.mapId === 'cloud_city')) ||
       (!this.assault?.active && !this.nonnah?.active && !this.podrace?.active && !this.order66?.active && this.space?.group?.visible)
     );
-    const wantFar = this.perfTier === 0 && !deepSpace ? 7500 : 24000;
+    const wantFar = this.perfTier === 0 && !deepSpace ? 7500 : 38000;
     if (this.camera.far !== wantFar) {
       this.camera.far = wantFar;
       this.camera.updateProjectionMatrix();
