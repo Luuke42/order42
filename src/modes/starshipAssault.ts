@@ -635,27 +635,29 @@ export function hothHeightAt(x: number, z: number): number {
 }
 
 const SCARIF_ATOLLS: readonly { x: number; z: number; r: number; h: number }[] = [
-  { x: 0, z: -180, r: 150, h: 14 },      // Central Imperial Citadel Island
-  { x: -325, z: -45, r: 112, h: 27 },    // West Palm Atoll
-  { x: 315, z: -70, r: 108, h: 25 },     // East Palm Atoll
-  { x: -245, z: 265, r: 96, h: 19 },     // Southwest Beach Cay
-  { x: 265, z: 245, r: 102, h: 21 },     // Southeast Reef Atoll
-  { x: -125, z: -475, r: 118, h: 31 },   // North Coral Ridge
+  { x: 0, z: -240, r: 225, h: 16 },       // Central Imperial Citadel Island
+  { x: -560, z: -85, r: 195, h: 34 },     // West Palm Atoll
+  { x: 545, z: -115, r: 188, h: 32 },     // East Palm Atoll
+  { x: -430, z: 465, r: 172, h: 25 },     // Southwest Beachhead Cay
+  { x: 460, z: 435, r: 178, h: 27 },      // Southeast Reef Atoll
+  { x: -220, z: -840, r: 205, h: 38 },    // North Coral Ridge
+  { x: -980, z: 320, r: 215, h: 36 },     // Outer West Barrier Atoll
+  { x: 960, z: -560, r: 210, h: 35 },     // Outer Northeast Lagoon Island
 ];
 
 export function scarifHeightAt(x: number, z: number): number {
   let maxH = -6;
-  const n = fbm(x * 0.008 + 4.1, z * 0.008 - 2.3, 3);
+  const n = fbm(x * 0.0065 + 4.1, z * 0.0065 - 2.3, 3);
   for (let i = 0; i < SCARIF_ATOLLS.length; i++) {
     const a = SCARIF_ATOLLS[i];
     const d = Math.hypot(x - a.x, z - a.z);
     const warpR = a.r * (0.86 + n * 0.28);
     if (d < warpR * 1.35) {
       const t = 1 - smoothstep(0, warpR, d);
-      let h = -4 + (a.h + 4) * Math.pow(t, 0.72) + (n - 0.5) * 4.5 * t;
+      let h = -4 + (a.h + 4) * Math.pow(t, 0.72) + (n - 0.5) * 5.2 * t;
       // Flatten central Citadel plaza neatly
-      if (i === 0 && d < 88) {
-        h = lerp(h, 11.5, smoothstep(88, 42, d));
+      if (i === 0 && d < 128) {
+        h = lerp(h, 12.5, smoothstep(128, 62, d));
       }
       if (h > maxH) maxH = h;
     }
@@ -710,7 +712,7 @@ function kaminoWaveHeightAndGrad(
 
 const DS_TRENCH_HALF_W = 52;
 const DS_TRENCH_DEPTH = -62;
-const SCARIF_SHIELD_Y = 655;
+const SCARIF_SHIELD_Y = 2150;
 
 export function deathStarFloorAt(x: number, z: number): number {
   const r = Math.hypot(x, z);
@@ -2335,7 +2337,9 @@ export class StarshipAssaultMode {
   private scarifClouds: THREE.Group | null = null;
   private scarifBroadsideCD = 0;
   private scarifGroundFireCD = 0;
-  private scarifSpaceZone = 0; // 0 = ground, 1 = ascent/gate, 2 = orbit
+  private scarifReentryAcc = 0;
+  private scarifCloudMistAcc = 0;
+  private scarifSpaceZone = 3; // 0 = surface archipelago, 1 = cloud deck, 2 = upper atmosphere, 3 = high orbit
   private scarifOceanUniforms: {
     uTime: { value: number };
     uSunDir: { value: THREE.Vector3 };
@@ -3500,7 +3504,7 @@ export class StarshipAssaultMode {
   }
 
   private getArenaMaxY(y: number): number {
-    if (this.mapId === 'scarif') return y > 460 ? 1260 : 335;
+    if (this.mapId === 'scarif') return y > 1250 ? 3480 : 620;
     if (this.mapId === 'coruscant') return 710;
     if (this.mapId === 'death_star') return 490;
     if (this.mapId === 'cloud_city') return 460;
@@ -3837,10 +3841,10 @@ export class StarshipAssaultMode {
           ? { x: 0, y: 248, z: -585, yaw: 0 }
           : { x: 0, y: 215, z: 770, yaw: Math.PI };
       case 'scarif':
-        // All starfighters spawn up in Scarif High Orbit above the planetary deflector shield!
+        // All starfighters spawn high in Scarif Orbit (y = 2,640+ m) above the planetary deflector shield!
         return isAlliance
-          ? { x: 0, y: 925, z: 980, yaw: Math.PI }
-          : { x: 0, y: 940, z: -1020, yaw: 0 };
+          ? { x: 0, y: 2640, z: 1580, yaw: Math.PI }
+          : { x: 0, y: 2660, z: -1640, yaw: 0 };
       case 'kamino':
         return isAlliance
           ? { x: 0, y: 125, z: 780, yaw: Math.PI }
@@ -4094,40 +4098,40 @@ export class StarshipAssaultMode {
       this.scarifShieldGateGroup.rotation.set(0.09, 0.05, 0.14);
     }
 
-    // Colossal chain-reaction orbital detonations & FotG hull debris across the Shield Gate superstructure
+    // Colossal chain-reaction orbital detonations & FotG hull debris across the 1 km Shield Gate superstructure
     const blastPts: [number, number, number, number][] = [
-      [0, SCARIF_SHIELD_Y + 12, -140, 4.8],
-      [-230, SCARIF_SHIELD_Y + 28, -295, 3.8],
-      [235, SCARIF_SHIELD_Y + 28, -295, 3.8],
-      [-235, SCARIF_SHIELD_Y + 24, 15, 3.8],
-      [230, SCARIF_SHIELD_Y + 24, 15, 3.8],
-      [0, SCARIF_SHIELD_Y + 18, -320, 4.2],
-      [0, SCARIF_SHIELD_Y + 18, 40, 4.2],
+      [0, SCARIF_SHIELD_Y + 16, -240, 5.6],
+      [-310, SCARIF_SHIELD_Y + 38, -450, 4.4],
+      [315, SCARIF_SHIELD_Y + 38, -450, 4.4],
+      [-315, SCARIF_SHIELD_Y + 32, -30, 4.4],
+      [310, SCARIF_SHIELD_Y + 32, -30, 4.4],
+      [0, SCARIF_SHIELD_Y + 24, -485, 4.8],
+      [0, SCARIF_SHIELD_Y + 24, 5, 4.8],
     ];
     for (const [bx, by, bz, sc] of blastPts) {
       _v5.set(bx, by, bz);
       this.game.fx.explosion(_v5, sc);
-      this.game.fx.flash(_v5, 0x8cf6ff, 36, 0.75);
-      this.game.debris?.burst(_v5, 8, 2.5, 68);
-      this.game.fx.burst(_v5, 0xff8c30, 55, 42, { life: 1.5, gravity: 0, drag: 1.1 });
-      this.game.fx.burst(_v5, 0x64f2ff, 35, 34, { life: 1.1, gravity: 0, drag: 1.4 });
+      this.game.fx.flash(_v5, 0x8cf6ff, 44, 0.85);
+      this.game.debris?.burst(_v5, 8, 2.8, 78);
+      this.game.fx.burst(_v5, 0xff8c30, 55, 48, { life: 1.6, gravity: 0, drag: 1.1 });
+      this.game.fx.burst(_v5, 0x64f2ff, 35, 38, { life: 1.2, gravity: 0, drag: 1.4 });
     }
     this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(2.2) : this.game.audio.explosion();
     this.game.input?.rumble(540, 0.85, 1.0);
     this.game.hud?.flare('#66f4ff', 0.92, 0.5, 0.48, 0.85);
-    this.game.hud?.toast('SCARIF SHIELD GATE BLOWN UP - PLANETARY SURFACE UNLOCKED!', '#5ef8c8');
+    this.game.hud?.toast('SCARIF SHIELD GATE BLOWN UP - DIVE INTO ATMOSPHERE!', '#5ef8c8');
 
-    // Unlock tropical beachhead & Citadel objectives and send half the AI squadrons diving to the surface!
+    // Unlock tropical archipelago & Citadel objectives and send half the AI squadrons diving from orbit through the atmosphere!
     for (let i = 0; i < this.fighters.length; i++) {
       const f = this.fighters[i];
       if (!f.slotActive || !f.alive) continue;
       if (i % 2 === 0) {
         f.retargetT = 0.05;
         f.aiState = 'reposition';
-        f.stateT = 4.5;
-        const tx = (this.rnd() - 0.5) * 560;
-        const tz = (this.rnd() - 0.5) * 420;
-        f.waypoint.set(tx, 120 + this.rnd() * 95, tz);
+        f.stateT = 8.5;
+        const tx = (this.rnd() - 0.5) * 1150;
+        const tz = (this.rnd() - 0.5) * 920;
+        f.waypoint.set(tx, 150 + this.rnd() * 165, tz);
       }
     }
     this.rebuildTargets();
@@ -4292,17 +4296,17 @@ export class StarshipAssaultMode {
         const camPos = this.game.camera?.position;
         const camY = camPos ? camPos.y : 110;
         const shipY = this.game.activeShip ? this.game.activeShip.pos.y : camY;
-        const sf = smoothstep(260, 640, Math.max(camY, shipY));
+        const sf = smoothstep(720, 2050, Math.max(camY, shipY));
 
-        _cA.setHex(0x4eaef0).lerp(_cB.setHex(0x091d42), smoothstep(0.0, 0.52, sf));
-        _cA.lerp(_cB.setHex(0x000103), smoothstep(0.42, 1.0, sf));
+        _cA.setHex(0x4eaef0).lerp(_cB.setHex(0x071d48), smoothstep(0.0, 0.54, sf));
+        _cA.lerp(_cB.setHex(0x000103), smoothstep(0.44, 1.0, sf));
         if (!(scene.background instanceof THREE.Color)) scene.background = _cA.clone();
         else scene.background.copy(_cA);
 
-        _cA.setHex(0x88daf8).lerp(_cB.setHex(0x081736), smoothstep(0.0, 0.55, sf));
-        _cA.lerp(_cB.setHex(0x010205), smoothstep(0.48, 1.0, sf));
-        const fogNear = lerp(1250, 3800, sf);
-        const fogFar = lerp(4800, 14500, sf);
+        _cA.setHex(0x88daf8).lerp(_cB.setHex(0x081a3e), smoothstep(0.0, 0.56, sf));
+        _cA.lerp(_cB.setHex(0x010205), smoothstep(0.50, 1.0, sf));
+        const fogNear = lerp(1800, 8500, sf);
+        const fogFar = lerp(9500, 28000, sf);
         if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(_cA.getHex(), fogNear, fogFar);
         else {
           scene.fog.color.copy(_cA);
@@ -4311,7 +4315,7 @@ export class StarshipAssaultMode {
         }
         if (world?.sun) {
           world.sun.color.setHex(0xfff4d8).lerp(_cB.setHex(0xfffaf2), sf);
-          world.sun.intensity = isQ ? lerp(3.45, 4.75, sf) : lerp(2.75, 3.15, sf);
+          world.sun.intensity = isQ ? lerp(3.45, 5.05, sf) : lerp(2.75, 3.25, sf);
           this.syncAssaultShadowFrustum('scarif');
           this.positionFollowSun(world.sun, 360, 415, -380);
         }
@@ -4321,8 +4325,8 @@ export class StarshipAssaultMode {
           world.hemi.intensity = isQ ? lerp(0.82, 0.22, sf) : lerp(1.22, 0.78, sf);
         }
         if (camPos && this.scarifSkyDome && this.scarifSkyOpacityUniform) {
-          this.scarifSkyDome.position.set(camPos.x, 0, camPos.z);
-          this.scarifSkyOpacityUniform.value = Math.max(0, 1 - sf * 1.18);
+          this.scarifSkyDome.position.copy(camPos);
+          this.scarifSkyOpacityUniform.value = Math.max(0, 1 - sf * 1.15);
           this.scarifSkyDome.visible = this.scarifSkyOpacityUniform.value > 0.01;
         }
         if (camPos && this.scarifSpaceStars && this.scarifSpaceStarsMat) {
@@ -4574,7 +4578,9 @@ export class StarshipAssaultMode {
       this.scarifShieldHitCD = 0;
       this.scarifShieldToastCD = 0;
       this.scarifGateWreckSmokeAcc = 0;
-      this.scarifSpaceZone = 2;
+      this.scarifReentryAcc = 0;
+      this.scarifCloudMistAcc = 0;
+      this.scarifSpaceZone = 3;
       if (this.scarifPlanetaryShieldMesh) {
         this.scarifPlanetaryShieldMesh.visible = true;
       }
@@ -7183,7 +7189,7 @@ export class StarshipAssaultMode {
 
     const rnd = mulberry32(201616);
 
-    // 1. Physical Rayleigh + Mie Tropical Sky Shader Dome (fades seamlessly to deep orbital space above y = 260..680 m)
+    // 1. Physical Rayleigh + Mie Tropical Sky Shader Dome (fades smoothly to stratospheric indigo & deep orbital space across y = 720..2050 m)
     const scarifSunVec = new THREE.Vector3(0.54, 0.62, -0.57).normalize();
     const scarifSkyOpacity = { value: 1.0 };
     this.scarifSkyOpacityUniform = scarifSkyOpacity;
@@ -7212,10 +7218,10 @@ export class StarshipAssaultMode {
           vec3 d = normalize(vDir);
           float y = d.y;
           // Physical Linear HDR Rogue One / Battlefront Scarif tropical sky gradient
-          vec3 zenith  = vec3(0.015, 0.095, 0.36);
-          vec3 midSky  = vec3(0.085, 0.285, 0.58);
-          vec3 horizon = vec3(0.38, 0.66, 0.82);
-          vec3 seaMist = vec3(0.06, 0.34, 0.40);
+          vec3 zenith  = vec3(0.012, 0.085, 0.34);
+          vec3 midSky  = vec3(0.075, 0.275, 0.58);
+          vec3 horizon = vec3(0.38, 0.66, 0.84);
+          vec3 seaMist = vec3(0.05, 0.32, 0.42);
 
           vec3 col = y < 0.0
             ? mix(horizon, seaMist, clamp(-y * 4.0, 0.0, 1.0))
@@ -7234,19 +7240,20 @@ export class StarshipAssaultMode {
         }
       `,
     });
-    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(3800, 36, 22), scarifSkyShader);
-    skyDome.renderOrder = -9;
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(26000, 40, 26), scarifSkyShader);
+    skyDome.renderOrder = -10;
+    skyDome.frustumCulled = false;
     this.scarifSkyDome = skyDome;
     g.add(skyDome);
 
-    // Camera-following deep-space starfield that emerges as you climb past the Shield Gate into Scarif Orbit!
-    const scStarCount = 2200;
+    // Camera-following deep-space starfield that emerges above the stratosphere into Scarif High Orbit!
+    const scStarCount = 2600;
     const scStarPos = new Float32Array(scStarCount * 3);
     const scStarCol = new Float32Array(scStarCount * 3);
     for (let i = 0; i < scStarCount; i++) {
       const u = rnd() * 2 - 1;
       const th = rnd() * Math.PI * 2;
-      const r = 5400 + rnd() * 1400;
+      const r = 28500 + rnd() * 4500;
       const s = Math.sqrt(1 - u * u);
       scStarPos[i * 3] = r * s * Math.cos(th);
       scStarPos[i * 3 + 1] = r * u;
@@ -7260,7 +7267,7 @@ export class StarshipAssaultMode {
     scStarGeo.setAttribute('position', new THREE.BufferAttribute(scStarPos, 3));
     scStarGeo.setAttribute('color', new THREE.BufferAttribute(scStarCol, 3));
     this.scarifSpaceStarsMat = new THREE.PointsMaterial({
-      size: 26,
+      size: 118,
       map: getBeaconTexture(),
       vertexColors: true,
       transparent: true,
@@ -7271,9 +7278,11 @@ export class StarshipAssaultMode {
     });
     this.scarifSpaceStars = new THREE.Points(scStarGeo, this.scarifSpaceStarsMat);
     this.scarifSpaceStars.renderOrder = -11;
+    this.scarifSpaceStars.frustumCulled = false;
     g.add(this.scarifSpaceStars);
 
-    // Self-shadowed volumetric sunlit tropical cumulus clouds (physical Linear HDR shading + feathered soft edges + orbital fade)
+    // Dual-Altitude 3D Volumetric Cloud Strata (Lower Tropical Cumulus at y = 480..740 m + High Stratospheric Trade-Wind Banks at y = 1080..1360 m)
+    // Kept visible from both orbit and atmosphere so diving ships physically punch straight through two layers of 3D clouds!
     const cloudGroup = new THREE.Group();
     const cloudMat = new THREE.ShaderMaterial({
       transparent: true,
@@ -7282,12 +7291,10 @@ export class StarshipAssaultMode {
       vertexShader: `
         varying vec3 vNormalW;
         varying vec3 vWorldPos;
-        varying float vLocalY;
         void main() {
           vec4 wp = modelMatrix * vec4(position, 1.0);
           vWorldPos = wp.xyz;
           vNormalW = normalize(mat3(modelMatrix) * normal);
-          vLocalY = position.y;
           gl_Position = projectionMatrix * viewMatrix * wp;
         }
       `,
@@ -7295,48 +7302,64 @@ export class StarshipAssaultMode {
         uniform vec3 uSunDir;
         varying vec3 vNormalW;
         varying vec3 vWorldPos;
-        varying float vLocalY;
         ${SA_GLSL_NOISE}
         void main() {
           vec3 N = normalize(vNormalW);
           vec3 V = normalize(cameraPosition - vWorldPos);
           vec3 L = normalize(uSunDir);
           float sunLit = clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
-          float billow = saFbm2(vWorldPos.xz * 0.022 + vec2(vWorldPos.y * 0.018));
-          float fineWisp = saNoise2(vWorldPos.xz * 0.075 - vec2(vWorldPos.y * 0.052));
-          float topMask = smoothstep(285.0, 445.0, vWorldPos.y);
-          // Physical Linear HDR tropical cumulus shading with airy sky-blue underside bounce
+          float billow = saFbm2(vWorldPos.xz * 0.014 + vec2(vWorldPos.y * 0.011));
+          float fineWisp = saNoise2(vWorldPos.xz * 0.048 - vec2(vWorldPos.y * 0.034));
+          float topMask = smoothstep(440.0, 1320.0, vWorldPos.y);
           vec3 shadowBase = vec3(0.18, 0.31, 0.48);
           vec3 midCloud   = vec3(0.50, 0.61, 0.74);
           vec3 sunlitTop  = vec3(1.02, 0.99, 0.93);
-          float lit = clamp(topMask * 0.44 + sunLit * 0.50 + (billow - 0.5) * 0.34, 0.0, 1.0);
+          float lit = clamp(topMask * 0.36 + sunLit * 0.54 + (billow - 0.5) * 0.34, 0.0, 1.0);
           vec3 col = mix(shadowBase, midCloud, smoothstep(0.04, 0.52, lit));
-          col = mix(col, sunlitTop, smoothstep(0.42, 0.94, lit));
-          // Silver-lining forward scatter toward the tropical sun
+          col = mix(col, sunlitTop, smoothstep(0.40, 0.94, lit));
           float fwdScatter = pow(max(dot(-V, L), 0.0), 6.0) * (1.0 - abs(dot(N, V)));
           col += vec3(0.65, 0.58, 0.42) * fwdScatter * 0.45;
-          // Organic FBM silhouette erosion so clouds break into wispy cumulus billows instead of smooth geometric ovals!
           float rimSoft = pow(clamp(abs(dot(N, V)), 0.0, 1.0), 1.15);
           float silhouette = rimSoft * 0.78 + (billow - 0.46) * 0.72 + (fineWisp - 0.5) * 0.28;
-          float orbitHide = 1.0 - smoothstep(520.0, 820.0, cameraPosition.y);
-          float alpha = smoothstep(0.18, 0.64, silhouette) * 0.84 * orbitHide;
+          // Soft camera near-fade so flying right through a 3D cloud bank feels like enveloping vapor without hard polygon clips!
+          float camDist = length(cameraPosition - vWorldPos);
+          float nearSoft = smoothstep(8.0, 75.0, camDist);
+          float orbitDim = mix(0.86, 0.56, smoothstep(1450.0, 2450.0, cameraPosition.y));
+          float alpha = smoothstep(0.18, 0.64, silhouette) * orbitDim * nearSoft;
           if (alpha < 0.01) discard;
           gl_FragColor = vec4(col, alpha);
         }
       `,
     });
     const puffGeo = new THREE.SphereGeometry(1, 16, 12);
-    for (let i = 0; i < 22; i++) {
+    // Lower Tropical Cumulus Deck (y = 480..740 m, r = 340..2550 m)
+    for (let i = 0; i < 26; i++) {
       const cg = new THREE.Group();
-      const ang = (i / 22) * Math.PI * 2 + rnd() * 0.25;
-      const dist = 460 + rnd() * 1060;
-      cg.position.set(Math.cos(ang) * dist, 295 + rnd() * 145, Math.sin(ang) * dist);
+      const ang = (i / 26) * Math.PI * 2 + rnd() * 0.24;
+      const dist = 360 + rnd() * 2180;
+      cg.position.set(Math.cos(ang) * dist, 480 + rnd() * 250, Math.sin(ang) * dist);
       for (let k = 0; k < 8; k++) {
         const p = new THREE.Mesh(puffGeo, cloudMat);
         const theta = (k / 8) * Math.PI * 2 + rnd() * 0.5;
-        const rad = k === 0 ? 0 : (14 + rnd() * 26);
-        p.position.set(Math.cos(theta) * rad * 1.35, (k === 0 ? 11 : (rnd() * 14 - 3)), Math.sin(theta) * rad);
-        p.scale.set(22 + rnd() * 24, 11 + rnd() * 13, 18 + rnd() * 20);
+        const rad = k === 0 ? 0 : (24 + rnd() * 44);
+        p.position.set(Math.cos(theta) * rad * 1.35, k === 0 ? 18 : rnd() * 24 - 6, Math.sin(theta) * rad);
+        p.scale.set(38 + rnd() * 42, 18 + rnd() * 22, 32 + rnd() * 36);
+        cg.add(p);
+      }
+      cloudGroup.add(cg);
+    }
+    // High Stratospheric Trade-Wind Cloud Deck (y = 1080..1380 m, r = 260..3150 m)
+    for (let i = 0; i < 20; i++) {
+      const cg = new THREE.Group();
+      const ang = (i / 20) * Math.PI * 2 + 0.15 + rnd() * 0.28;
+      const dist = 280 + rnd() * 2850;
+      cg.position.set(Math.cos(ang) * dist, 1080 + rnd() * 290, Math.sin(ang) * dist);
+      for (let k = 0; k < 7; k++) {
+        const p = new THREE.Mesh(puffGeo, cloudMat);
+        const theta = (k / 7) * Math.PI * 2 + rnd() * 0.5;
+        const rad = k === 0 ? 0 : (38 + rnd() * 68);
+        p.position.set(Math.cos(theta) * rad * 1.45, (rnd() - 0.5) * 18, Math.sin(theta) * rad);
+        p.scale.set(62 + rnd() * 68, 14 + rnd() * 18, 48 + rnd() * 56);
         cg.add(p);
       }
       cloudGroup.add(cg);
@@ -7345,7 +7368,8 @@ export class StarshipAssaultMode {
     this.scarifClouds = cloudGroup;
     g.add(cloudGroup);
 
-    // 2. Battlefront 2015 Custom GLSL PBR Tropical Ocean Shader (y = 0, 2800x2800, 80x80)
+    // 2. Curved 27 km x 27 km Planetary Ocean & Outer Archipelago Shader:
+    //    Flat (y = 0) inside the 2,650 m playable island theater, then curving downward along a vast planetary sphere arc (-3,924 m at the 13.5 km limb!)
     const scarifUniforms = {
       uTime: { value: 0 },
       uSunDir: { value: new THREE.Vector3(0.54, 0.62, -0.57).normalize() },
@@ -7370,11 +7394,17 @@ export class StarshipAssaultMode {
         void main() {
           vec3 p = position;
           vec4 wp = modelMatrix * vec4(p, 1.0);
-          // Subtle gentle tropical lagoon swell
+          float horizR = length(wp.xz);
           float swell = sin(wp.x * 0.022 + uTime * 1.15) * 0.28
                       + cos(wp.z * 0.027 - uTime * 0.95) * 0.22
                       + sin((wp.x + wp.z) * 0.016 + uTime * 0.72) * 0.16;
-          wp.y += swell;
+          // From High Orbit (y >= 2,000 m), full planetary sphere curvature against deep space;
+          // as you descend through the stratosphere into the atmosphere (y = 2,000 -> 520 m),
+          // the curved planetary limb smoothly unrolls into a vast endless ocean horizon!
+          float curveAmt = smoothstep(520.0, 2000.0, uCameraPos.y);
+          float curveExcess = max(0.0, horizR - 2650.0);
+          float planetDrop = -(curveExcess * curveExcess) / 30000.0 * curveAmt;
+          wp.y += swell * (1.0 - smoothstep(1800.0, 4200.0, horizR)) + planetDrop;
           vWorldPos = wp.xyz;
           vDist = length(wp.xyz - uCameraPos);
           gl_Position = projectionMatrix * viewMatrix * wp;
@@ -7384,7 +7414,7 @@ export class StarshipAssaultMode {
         uniform float uTime;
         uniform vec3 uSunDir;
         uniform vec3 uCameraPos;
-        uniform vec3 uAtolls[6];
+        uniform vec3 uAtolls[8];
         varying vec3 vWorldPos;
         varying float vDist;
 
@@ -7414,32 +7444,40 @@ export class StarshipAssaultMode {
           return v;
         }
         vec3 oceanNormal(vec2 xz, float t) {
-          float distFade = 1.0 - smoothstep(320.0, 1850.0, vDist);
+          float distFade = 1.0 - smoothstep(450.0, 3200.0, vDist);
           float e = 1.4;
           float h0 = fbmWater(xz * 0.042, t);
           float hx = fbmWater((xz + vec2(e, 0.0)) * 0.042, t);
           float hz = fbmWater((xz + vec2(0.0, e)) * 0.042, t);
-          float s = 0.42 * (0.28 + 0.72 * distFade);
+          float s = 0.42 * (0.20 + 0.80 * distFade);
           return normalize(vec3((h0 - hx) * s, 1.0, (h0 - hz) * s));
         }
 
         void main() {
           vec2 xz = vWorldPos.xz;
+          float rad = length(xz);
           vec3 N = oceanNormal(xz, uTime);
+          // Tilt planetary normal outward along the curved planet sphere beyond 2,650 m
+          if (rad > 2650.0) {
+            float curveAmtN = smoothstep(520.0, 2000.0, uCameraPos.y);
+            float slope = 2.0 * (rad - 2650.0) / 30000.0 * curveAmtN;
+            vec2 rDir = xz / max(1.0, rad);
+            N = normalize(vec3(N.x + rDir.x * slope, N.y, N.z + rDir.y * slope));
+          }
           vec3 V = normalize(uCameraPos - vWorldPos);
           vec3 L = normalize(uSunDir);
 
-          // Exact shallow-reef proximity across all 6 Scarif coral atolls
+          // Exact shallow-reef proximity across all 8 playable Scarif coral atolls
           float minNormDist = 10.0;
           float shoreWave = 0.0;
           float noiseBreak = fbmWater(xz * 0.06, uTime * 0.7);
-          for (int i = 0; i < 6; i++) {
+          for (int i = 0; i < 8; i++) {
             float d = length(xz - uAtolls[i].xy);
             float r = uAtolls[i].z;
             float nd = d / r;
             if (nd < minNormDist) {
               minNormDist = nd;
-              float ring = sin(d * 0.26 - uTime * 2.4 + noiseBreak * 3.0) * 0.5 + 0.5;
+              float ring = sin(d * 0.24 - uTime * 2.4 + noiseBreak * 3.0) * 0.5 + 0.5;
               float shoreBand = 1.0 - smoothstep(0.84, 1.12, nd);
               shoreWave = max(shoreWave, shoreBand * smoothstep(0.45, 0.90, ring));
             }
@@ -7447,68 +7485,91 @@ export class StarshipAssaultMode {
 
           // Physical Linear HDR Caribbean turquoise shallow reefs -> cerulean -> deep sapphire open ocean!
           float shallow = 1.0 - smoothstep(0.82, 2.05, minNormDist);
-          float midReef = 1.0 - smoothstep(1.35, 3.20, minNormDist);
+          float midReef = 1.0 - smoothstep(1.35, 3.30, minNormDist);
+
+          // Procedural Outer Planetary Coral Archipelago (rad = 1,950..11,800 m) visible from High Orbit & Descent!
+          float outerMask = smoothstep(1950.0, 2850.0, rad) * (1.0 - smoothstep(10500.0, 12600.0, rad));
+          float outerIsl = 0.0;
+          if (outerMask > 0.01) {
+            float archWarp = fbmWater(xz * 0.00055, 0.0);
+            float arch = fbmWater(xz * 0.00105 + vec2(archWarp * 1.4, -archWarp * 1.1), 0.0);
+            float outerReef = smoothstep(0.50, 0.64, arch) * outerMask;
+            shallow = max(shallow, outerReef * 0.92);
+            midReef = max(midReef, smoothstep(0.43, 0.56, arch) * outerMask);
+            outerIsl = smoothstep(0.61, 0.67, arch) * outerMask;
+          }
+
           vec3 colDeep = vec3(0.005, 0.038, 0.118);
           vec3 colMid  = vec3(0.012, 0.145, 0.265);
           vec3 colAqua = vec3(0.038, 0.425, 0.405);
 
           vec3 waterCol = mix(colDeep, colMid, midReef);
           waterCol = mix(waterCol, colAqua, shallow * 0.94);
-          // Submerged coral-head patch mottling & animated sunlit shallow-water caustics
+
           float coralPatch = vnoise(xz * 0.085) * vnoise(xz * 0.21 + vec2(3.1, -1.7));
           waterCol = mix(waterCol, vec3(0.008, 0.095, 0.125), shallow * smoothstep(0.18, 0.52, coralPatch) * 0.54);
           float causticA = sin(xz.x * 0.65 + uTime * 2.1 + noiseBreak * 5.0) * cos(xz.y * 0.62 - uTime * 1.8 + noiseBreak * 4.5);
-          waterCol += vec3(0.055, 0.14, 0.13) * shallow * smoothstep(0.35, 0.92, causticA) * 0.65;
+          waterCol += vec3(0.055, 0.14, 0.13) * shallow * (1.0 - outerMask) * smoothstep(0.35, 0.92, causticA) * 0.65;
+
+          // Render outer coral sandbars & emerald jungle cays on the curved distant planet!
+          if (outerIsl > 0.01) {
+            vec3 sandCol = vec3(0.86, 0.80, 0.64);
+            vec3 jungCol = vec3(0.09, 0.29, 0.11);
+            float innerJungle = smoothstep(0.65, 0.88, outerIsl / max(0.01, outerMask));
+            vec3 cayCol = mix(sandCol, jungCol, innerJungle);
+            waterCol = mix(waterCol, cayCol, outerIsl);
+          }
 
           float ndl = max(dot(N, L), 0.0);
-          waterCol *= (0.64 + 0.42 * ndl);
+          waterCol *= (0.58 + 0.48 * ndl);
 
           float foamMask = clamp(shoreWave * 0.78 + (1.0 - smoothstep(0.80, 0.94, minNormDist)) * 0.65, 0.0, 1.0);
           waterCol = mix(waterCol, vec3(0.76, 0.88, 0.94), foamMask * 0.82);
 
-          // Physical Schlick Fresnel sky reflection in Linear HDR
+          // Physical Schlick Fresnel sky reflection in Linear HDR (suppressed on dry outer cays)
           float ndv = max(dot(N, V), 0.0);
-          float fresnel = 0.02 + 0.98 * pow(1.0 - ndv, 4.8);
+          float fresnel = (0.02 + 0.98 * pow(1.0 - ndv, 4.8)) * (1.0 - outerIsl * 0.88);
           vec3 skyZenith = vec3(0.022, 0.125, 0.38);
           vec3 skyHorizon = vec3(0.24, 0.48, 0.68);
           vec3 skyRefl = mix(skyZenith, skyHorizon, pow(1.0 - ndv, 1.8));
           vec3 col = mix(waterCol, skyRefl, clamp(fresnel * 0.56, 0.0, 0.60));
 
-          // Crisp sunlit specular sparkle glints off wave facets
           vec3 H = normalize(L + V);
           float ndh = max(dot(N, H), 0.0);
           float sparkle = pow(ndh, 320.0) * 1.65;
           float sheen = pow(ndh, 36.0) * 0.18;
-          col += vec3(1.0, 0.93, 0.78) * (sparkle + sheen) * (1.0 - foamMask * 0.65);
+          col += vec3(1.0, 0.93, 0.78) * (sparkle + sheen) * (1.0 - foamMask * 0.65) * (1.0 - outerIsl);
 
-          // Swirling orbital cyclone cloud wisps & cloud shadows visible across the curved Scarif ocean from space!
-          float orbitFade = smoothstep(260.0, 660.0, uCameraPos.y);
-          float rad = length(xz);
-          if (orbitFade > 0.05) {
-            vec2 orbUv = xz * 0.0018 + vec2(uTime * 0.0025, -uTime * 0.0018);
-            float warpO = fbmWater(orbUv * 1.6, 0.0);
-            float orbCld = fbmWater(orbUv * 3.4 + vec2(warpO * 1.2, -warpO * 0.9), 0.0);
-            float orbShd = fbmWater((orbUv - vec2(0.025, 0.018)) * 3.4 + vec2(warpO * 1.2, -warpO * 0.9), 0.0);
-            // Keep central Citadel lagoon eye clear while framing outer ocean in Battlefront Rogue One cloud bands!
-            float outerRing = smoothstep(340.0, 920.0, rad);
-            float cldM = smoothstep(0.47, 0.76, orbCld) * outerRing * orbitFade;
-            float shdM = smoothstep(0.46, 0.74, orbShd) * outerRing * orbitFade;
+          // Swirling orbital cyclone cloud spirals & cloud shadows across the curved Scarif planet from space!
+          float orbitFade = smoothstep(720.0, 2050.0, uCameraPos.y);
+          if (orbitFade > 0.03) {
+            vec2 orbUv = xz * 0.00042 + vec2(uTime * 0.0014, -uTime * 0.0010);
+            float warpO = fbmWater(orbUv * 1.7, 0.0);
+            float orbCld = fbmWater(orbUv * 3.6 + vec2(warpO * 1.3, -warpO * 0.95), 0.0);
+            float orbShd = fbmWater((orbUv - vec2(0.018, 0.014)) * 3.6 + vec2(warpO * 1.3, -warpO * 0.95), 0.0);
+            // Clear hurricane eye over the central 8-island Citadel archipelago
+            float outerRing = smoothstep(1350.0, 3400.0, rad);
+            float cldM = smoothstep(0.46, 0.76, orbCld) * outerRing * orbitFade;
+            float shdM = smoothstep(0.45, 0.74, orbShd) * outerRing * orbitFade;
             col *= mix(1.0, 0.34, shdM * (1.0 - cldM));
-            vec3 orbCldCol = mix(vec3(0.24, 0.38, 0.56), vec3(0.88, 0.92, 0.97), smoothstep(0.48, 0.84, orbCld));
-            col = mix(col, orbCldCol, cldM * 0.88);
+            vec3 orbCldCol = mix(vec3(0.24, 0.38, 0.56), vec3(0.92, 0.95, 0.99), smoothstep(0.48, 0.84, orbCld));
+            col = mix(col, orbCldCol, cldM * 0.90);
           }
 
-          // Smooth atmospheric horizon fog fade + luminous Rayleigh sapphire-turquoise orbital limb halo!
-          float fogFactor = smoothstep(mix(1250.0, 1950.0, orbitFade), mix(4600.0, 5200.0, orbitFade), vDist);
-          vec3 fogCol = mix(vec3(0.28, 0.56, 0.76), vec3(0.025, 0.16, 0.46), orbitFade);
-          col = mix(col, fogCol, fogFactor * (1.0 - orbitFade * 0.38));
+          // Smooth atmospheric horizon scatter (matches scarifSkyShader horizon vec3(0.38, 0.66, 0.84) in atmosphere)
+          // + luminous curved Rayleigh sapphire-turquoise planetary limb halo in High Orbit!
+          float fogFactor = smoothstep(mix(2200.0, 5400.0, orbitFade), mix(9800.0, 14800.0, orbitFade), vDist);
+          vec3 fogCol = mix(vec3(0.38, 0.66, 0.84), vec3(0.035, 0.19, 0.52), orbitFade);
+          col = mix(col, fogCol, fogFactor * (1.0 - orbitFade * 0.45));
 
-          float limbInner = smoothstep(1450.0, 2280.0, rad);
-          float limbOuter = 1.0 - smoothstep(2320.0, 2680.0, rad);
-          vec3 limbRayleigh = mix(vec3(0.05, 0.28, 0.88), vec3(0.32, 0.78, 1.00), smoothstep(1950.0, 2450.0, rad));
-          col = mix(col, limbRayleigh, limbInner * orbitFade * 0.72);
-          col += limbRayleigh * limbInner * limbOuter * (0.22 + 0.78 * orbitFade);
-          float edgeAlpha = 1.0 - smoothstep(2220.0, 2680.0, rad);
+          float limbInner = smoothstep(8400.0, 12100.0, rad);
+          float limbOuter = 1.0 - smoothstep(12350.0, 13480.0, rad);
+          vec3 limbRayleigh = mix(vec3(0.05, 0.30, 0.92), vec3(0.36, 0.82, 1.00), smoothstep(10200.0, 12900.0, rad));
+          col = mix(col, limbRayleigh, limbInner * orbitFade * 0.82);
+          col += limbRayleigh * limbInner * limbOuter * orbitFade * 1.15;
+          // In atmosphere, smoothly blend outer rim into skyDome horizon before edgeAlpha taper so there is zero seam!
+          col = mix(col, vec3(0.38, 0.66, 0.84), smoothstep(9500.0, 12600.0, rad) * (1.0 - orbitFade));
+          float edgeAlpha = 1.0 - smoothstep(12200.0, 13480.0, rad);
 
           gl_FragColor = vec4(col, edgeAlpha);
         }
@@ -7516,13 +7577,29 @@ export class StarshipAssaultMode {
       transparent: true,
       fog: false,
     });
-    const lagoon = new THREE.Mesh(new THREE.PlaneGeometry(5400, 5400, 96, 96).rotateX(-Math.PI / 2), lagoonMat);
+    const oceanSegs = this.game.input.isMobile ? 96 : 144;
+    const oceanGeo = new THREE.PlaneGeometry(27000, 27000, oceanSegs, oceanSegs).rotateX(-Math.PI / 2);
+    // Radially concentrate vertices so the inner 3,600 m island theater retains dense wave-swell geometry while outer vertices form a clean circular 13.5 km planetary cap!
+    const op = oceanGeo.attributes.position;
+    for (let i = 0; i < op.count; i++) {
+      const vx = op.getX(i);
+      const vz = op.getZ(i);
+      const cheb = Math.max(Math.abs(vx), Math.abs(vz)) / 13500;
+      if (cheb > 1e-5) {
+        const dirLen = Math.hypot(vx, vz) || 1;
+        const targetR = 13500 * cheb * (0.24 + 0.76 * Math.pow(cheb, 1.35));
+        op.setX(i, (vx / dirLen) * targetR);
+        op.setZ(i, (vz / dirLen) * targetR);
+      }
+    }
+    const lagoon = new THREE.Mesh(oceanGeo, lagoonMat);
     lagoon.position.y = 0;
+    lagoon.frustumCulled = false;
     g.add(lagoon);
 
-    // 3. 6 Coral Atoll Islands (Wet Specular Shoreline, Maldives Coral Sand & Lush Jungle Interiors)
-    const scarifSegs = this.game.input.isMobile ? 96 : 168;
-    const atollGeo = new THREE.PlaneGeometry(2000, 2000, scarifSegs, scarifSegs);
+    // 3. 8 Expanded Coral Atoll Islands across 3.6 km (Wet Specular Shoreline, Maldives Coral Sand & Lush Jungle Interiors)
+    const scarifSegs = this.game.input.isMobile ? 112 : 196;
+    const atollGeo = new THREE.PlaneGeometry(3600, 3600, scarifSegs, scarifSegs);
     atollGeo.rotateX(-Math.PI / 2);
     const ap = atollGeo.attributes.position;
     for (let i = 0; i < ap.count; i++) {
@@ -7547,25 +7624,25 @@ export class StarshipAssaultMode {
     const bushSpots: { x: number; y: number; z: number; sx: number; sy: number; sz: number; yaw: number }[] = [];
     for (let i = 0; i < SCARIF_ATOLLS.length; i++) {
       const a = SCARIF_ATOLLS[i];
-      const count = i === 0 ? 34 : 38;
+      const count = i === 0 ? 52 : 58;
       for (let k = 0; k < count; k++) {
         const ang = rnd() * Math.PI * 2;
-        const minR = i === 0 ? 74 : 10;
-        const rad = minR + rnd() * (a.r * 0.76 - minR * 0.45);
+        const minR = i === 0 ? 108 : 14;
+        const rad = minR + rnd() * (a.r * 0.78 - minR * 0.45);
         const px = a.x + Math.cos(ang) * rad;
         const pz = a.z + Math.sin(ang) * rad;
         const py = scarifHeightAt(px, pz);
         if (py > 1.7) {
-          palmSpots.push({ x: px, y: py - 0.25, z: pz, scale: 0.85 + rnd() * 0.68, yaw: rnd() * Math.PI * 2, tilt: 0.05 + rnd() * 0.14 });
+          palmSpots.push({ x: px, y: py - 0.25, z: pz, scale: 0.92 + rnd() * 0.75, yaw: rnd() * Math.PI * 2, tilt: 0.05 + rnd() * 0.14 });
         }
         if (py > 3.8 && k % 2 === 0) {
           bushSpots.push({
-            x: px + (rnd() - 0.5) * 9,
+            x: px + (rnd() - 0.5) * 11,
             y: scarifHeightAt(px, pz) + 1.2,
-            z: pz + (rnd() - 0.5) * 9,
-            sx: 5.5 + rnd() * 6.5,
-            sy: 3.2 + rnd() * 3.8,
-            sz: 5.5 + rnd() * 6.5,
+            z: pz + (rnd() - 0.5) * 11,
+            sx: 6.2 + rnd() * 7.5,
+            sy: 3.5 + rnd() * 4.2,
+            sz: 6.2 + rnd() * 7.5,
             yaw: rnd() * Math.PI * 2,
           });
         }
@@ -7619,10 +7696,13 @@ export class StarshipAssaultMode {
       g.add(bushInst);
     }
 
-    // 5. Iconic Rogue One Imperial Citadel Data Tower ((0, 0, -180), ~255 m tall!) -- Brushed Durasteel PBR
-    const citY = Math.max(10, scarifHeightAt(0, -180));
+    // 5. Iconic Rogue One Imperial Citadel Data Tower ((0, 0, -240), ~385 m tall at 1.38x scale!) -- Brushed Durasteel PBR
+    const citScale = 1.38;
+    const citZ = -240;
+    const citY = Math.max(11, scarifHeightAt(0, citZ));
     const citGroup = new THREE.Group();
-    citGroup.position.set(0, citY, -180);
+    citGroup.position.set(0, citY, citZ);
+    citGroup.scale.setScalar(citScale);
 
     const hullNorm = getImperialHullNormalTexture();
     const citWhite = pbrMat(0xdce3ea, 0.36, 0.44, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.5, 0.5) });
@@ -7756,10 +7836,10 @@ export class StarshipAssaultMode {
     g.add(citGroup);
     mergeStaticGroupByMaterial(citGroup, new Set<THREE.Object3D>([radarPivot, ...citBeaconMeshes]));
 
-    // Colliders for Citadel Tower base & spire
+    // Colliders for Citadel Tower base & spire (scaled 1.38x)
     this.mapColliders.scarif.push(
-      { pos: new THREE.Vector3(0, citY + 42, -180), radius: 52, halfY: 44, kind: 'cylinder' },
-      { pos: new THREE.Vector3(0, citY + 150, -180), radius: 26, halfY: 72, kind: 'cylinder' },
+      { pos: new THREE.Vector3(0, citY + 42 * citScale, citZ), radius: 52 * citScale, halfY: 44 * citScale, kind: 'cylinder' },
+      { pos: new THREE.Vector3(0, citY + 150 * citScale, citZ), radius: 26 * citScale, halfY: 72 * citScale, kind: 'cylinder' },
     );
 
     this.createObjective(
@@ -7767,8 +7847,8 @@ export class StarshipAssaultMode {
       'scarif-citadel-dish',
       'Citadel Comm Radar Dish',
       'empire',
-      new THREE.Vector3(0, citY + 226, -180),
-      28,
+      new THREE.Vector3(0, citY + 226 * citScale, citZ),
+      38,
       280,
       citGroup,
       [dishBowl, dishCore],
@@ -7777,27 +7857,28 @@ export class StarshipAssaultMode {
 
     // 2 Flank Imperial AA Bunker Towers on Citadel Atoll (Alliance Objectives #2 & #3)
     for (const [id, label, bx] of [
-      ['scarif-aa-west', 'West AA Bunker Tower', -88],
-      ['scarif-aa-east', 'East AA Bunker Tower', 88],
+      ['scarif-aa-west', 'West AA Bunker Tower', -135],
+      ['scarif-aa-east', 'East AA Bunker Tower', 135],
     ] as const) {
-      const by = Math.max(4, scarifHeightAt(bx, -142));
+      const bz = -185;
+      const by = Math.max(4, scarifHeightAt(bx, bz));
       const bGroup = new THREE.Group();
-      bGroup.position.set(bx, by, -142);
-      const tower = new THREE.Mesh(new THREE.CylinderGeometry(9, 13, 28, 8), citMid);
-      tower.position.y = 14;
-      const turret = new THREE.Mesh(new THREE.BoxGeometry(11, 7, 14), citDark);
-      turret.position.y = 30;
+      bGroup.position.set(bx, by, bz);
+      const tower = new THREE.Mesh(new THREE.CylinderGeometry(11, 16, 34, 8), citMid);
+      tower.position.y = 17;
+      const turret = new THREE.Mesh(new THREE.BoxGeometry(13, 8.5, 16), citDark);
+      turret.position.y = 36;
       const aaGlow = new THREE.MeshBasicMaterial({ color: 0x52ff78 });
-      const aaRing = new THREE.Mesh(new THREE.TorusGeometry(10.5, 0.9, 6, 14), aaGlow);
+      const aaRing = new THREE.Mesh(new THREE.TorusGeometry(12.5, 1.0, 6, 14), aaGlow);
       aaRing.rotation.x = Math.PI / 2;
-      aaRing.position.y = 28;
+      aaRing.position.y = 34;
       bGroup.add(tower, turret, aaRing);
       g.add(bGroup);
 
       this.mapColliders.scarif.push({
-        pos: new THREE.Vector3(bx, by + 16, -142),
-        radius: 13,
-        halfY: 16,
+        pos: new THREE.Vector3(bx, by + 19, bz),
+        radius: 16,
+        halfY: 19,
         kind: 'cylinder',
       });
       this.createObjective(
@@ -7805,8 +7886,8 @@ export class StarshipAssaultMode {
         id,
         label,
         'empire',
-        new THREE.Vector3(bx, by + 28, -142),
-        18,
+        new THREE.Vector3(bx, by + 34, bz),
+        22,
         210,
         bGroup,
         [turret, aaRing],
@@ -7814,15 +7895,15 @@ export class StarshipAssaultMode {
       );
     }
 
-    // 2 Patrolling Imperial AT-ACT Cargo Walkers (authentic FotG atat.glb rescaled + Rogue One orange cargo bays) wading in shallow turquoise reefs!
+    // 2 Patrolling Imperial AT-ACT Cargo Walkers wading in shallow turquoise reefs offshore of Citadel Island!
     this.scarifAtActs = [];
     const scarifAtActGrp = new THREE.Group();
     scarifAtActGrp.name = 'scarif-atact-squad';
     scarifAtActGrp.visible = this.era === 'gcw';
     this.scarifAtActGroup = scarifAtActGrp;
     g.add(scarifAtActGrp);
-    this.buildScarifAtActWalker(scarifAtActGrp, 'AT-ACT Reef Cargo 1', -168, -76, 0.48, 0);
-    this.buildScarifAtActWalker(scarifAtActGrp, 'AT-ACT Reef Cargo 2', 174, -92, -0.56, 1);
+    this.buildScarifAtActWalker(scarifAtActGrp, 'AT-ACT Reef Cargo 1', -252, -108, 0.48, 0);
+    this.buildScarifAtActWalker(scarifAtActGrp, 'AT-ACT Reef Cargo 2', 258, -124, -0.56, 1);
 
     // 4 Imperial AT-ST Scout Walkers patrolling Scarif sandbars & turquoise reef shallows (Galactic Civil War)
     this.scarifAtSts = [];
@@ -7832,21 +7913,21 @@ export class StarshipAssaultMode {
     this.scarifAtStGroup = scarifAtStGrp;
     g.add(scarifAtStGrp);
     const scarifAtStCoords: [string, number, number, number][] = [
-      ['AT-ST Beach Scout 1', -112, -52, 0.25],
-      ['AT-ST Beach Scout 2', 116, -58, -0.25],
-      ['AT-ST Reef Scout 3', -235, 195, 0.35],
-      ['AT-ST Reef Scout 4', 242, 178, -0.35],
+      ['AT-ST Beach Scout 1', -156, -74, 0.25],
+      ['AT-ST Beach Scout 2', 162, -82, -0.25],
+      ['AT-ST Reef Scout 3', -410, 360, 0.35],
+      ['AT-ST Reef Scout 4', 440, 330, -0.35],
     ];
     for (let i = 0; i < scarifAtStCoords.length; i++) {
       const [sName, sx, sz, syaw] = scarifAtStCoords[i];
       this.buildGroundAtStWalker('scarif', scarifAtStGrp, sName, sx, sz, syaw, i, this.scarifAtSts);
     }
 
-    // 6. SCARIF HIGH ORBIT CAPITAL FLEET BATTLE (y = 660..1080 m - ALL Capital Ships are up in space!)
+    // 6. SCARIF HIGH ORBIT CAPITAL FLEET BATTLE (y = 2,520..2,900 m - over 2.5 km in Space above the tropical ocean!)
     //    Rebel Alliance Orbital Fleet: MC80 Home One Flagship "Profundity" + 2 CR90 Corvettes + Nebulon-B Frigate
     const corvetteSpecs: [string, string, number, number, number][] = [
-      ['scarif-corvette-1', 'Rebel Corvette Tantive Wing (Orbit)', -360, 865, 410],
-      ['scarif-corvette-2', 'Rebel Corvette Lightmaker (Orbit)', 370, 875, 400],
+      ['scarif-corvette-1', 'Rebel Corvette Tantive Wing (Orbit)', -540, 2540, 740],
+      ['scarif-corvette-2', 'Rebel Corvette Lightmaker (Orbit)', 560, 2560, 720],
     ];
     const rebCream = pbrMat(0xefe8da, 0.42, 0.34, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.4, 0.4) });
     const rebLight = pbrMat(0xd5cec0, 0.45, 0.38);
@@ -7979,9 +8060,9 @@ export class StarshipAssaultMode {
 
     // Rebel Orbital Flagship: Colossal MC80 Home One "Profundity" commanding Scarif High Orbit!
     const profGroup = new THREE.Group();
-    profGroup.position.set(0, 945, 560);
+    profGroup.position.set(0, 2680, 980);
     profGroup.rotation.y = Math.PI;
-    profGroup.scale.setScalar(2.1);
+    profGroup.scale.setScalar(2.35);
     const profGlow = new THREE.MeshBasicMaterial({ color: 0x56ecff });
     const profRing = new THREE.Mesh(new THREE.TorusGeometry(24, 1.4, 6, 20).rotateX(Math.PI / 2), profGlow);
     profRing.position.set(0, 26, 0);
@@ -8000,8 +8081,8 @@ export class StarshipAssaultMode {
       'scarif-profundity',
       'MC80 Flagship Profundity (Orbit)',
       'alliance',
-      new THREE.Vector3(0, 985, 560),
-      58,
+      new THREE.Vector3(0, 2725, 980),
+      64,
       380,
       profGroup,
       profModel ? [] : [profRing],
@@ -8015,18 +8096,21 @@ export class StarshipAssaultMode {
     const nebOrb = cloneFotgSafe('nebulonb');
     if (nebOrb) {
       const nebGrp = new THREE.Group();
-      nebGrp.position.set(-280, 1020, 520);
+      nebGrp.position.set(-460, 2790, 910);
       nebGrp.rotation.y = Math.PI + 0.14;
-      nebGrp.scale.setScalar(1.35);
+      nebGrp.scale.setScalar(1.5);
       nebGrp.add(nebOrb);
       g.add(nebGrp);
       this.registerFittedShipColliders('scarif', nebGrp, Math.PI + 0.14, undefined, 8);
     }
 
-    // 7. Colossal Imperial Orbital Shield Gate (FotG PBR shield-gate.glb + 4 Destructible Power Generators + Planet-Spanning Deflector Shield!)
+    // 7. Colossal Imperial Orbital Shield Gate (~1 km span at 1.35x super-scale, y = 2,150 m in geostationary orbit over Citadel!)
+    const gateScale = 1.35;
+    const gateZ = -240;
     const gateGroup = new THREE.Group();
-    gateGroup.position.set(0, SCARIF_SHIELD_Y, -140);
+    gateGroup.position.set(0, SCARIF_SHIELD_Y, gateZ);
     gateGroup.rotation.set(0, 0, 0);
+    gateGroup.scale.setScalar(gateScale);
     this.scarifShieldGateGroup = gateGroup;
     this.scarifShieldGateRing = null;
     this.scarifGateGenObjs = [];
@@ -8055,11 +8139,9 @@ export class StarshipAssaultMode {
       const genGrp = new THREE.Group();
       genGrp.position.set(lx, 35.5, lz);
 
-      // Permanent scorched armored base socket (remains smoking on the Shield Gate deck after the generator is blown off)
       const basePlinth = new THREE.Mesh(new THREE.CylinderGeometry(19, 22, 9, 8), genScorchMat);
       basePlinth.position.y = 2.5;
 
-      // Destructible armored reactor drum, cooling fins, emitter mast & glowing field-projector core
       const reactorDrum = new THREE.Mesh(new THREE.CylinderGeometry(13.5, 15.5, 21, 12), genArmorMat);
       reactorDrum.position.y = 16.5;
       const finA = new THREE.Mesh(new THREE.BoxGeometry(34, 15, 4.2), citDark);
@@ -8085,14 +8167,14 @@ export class StarshipAssaultMode {
       genGrp.add(basePlinth, reactorDrum, finA, finB, mast, projectorSphere, targetHalo);
       gateGroup.add(genGrp);
 
-      const worldGenPos = new THREE.Vector3(lx, SCARIF_SHIELD_Y + 57, -140 + lz);
+      const worldGenPos = new THREE.Vector3(lx * gateScale, SCARIF_SHIELD_Y + 57 * gateScale, gateZ + lz * gateScale);
       const genObj = this.createObjective(
         'scarif',
         gid,
         glabel,
         'empire',
         worldGenPos,
-        34,
+        46,
         125,
         genGrp,
         [reactorDrum, finA, finB, mast, projectorSphere, targetHalo],
@@ -8107,16 +8189,15 @@ export class StarshipAssaultMode {
     g.add(gateGroup);
     gateGroup.updateMatrixWorld(true);
 
-    // Register 4 outer structural frame box colliders matching shield-gate.glb (+/-371 x +/-310) while leaving the central 208x208 m aperture clear
+    // Register 4 outer structural frame box colliders scaled by 1.35x while leaving the central 280x280 m breach aperture clear
     this.mapColliders.scarif.push(
-      { pos: new THREE.Vector3(0, SCARIF_SHIELD_Y + 6, -140 - 206), radius: 375, kind: 'box', hx: 356, hy: 34, hz: 92, yaw: 0 },
-      { pos: new THREE.Vector3(0, SCARIF_SHIELD_Y + 6, -140 + 206), radius: 375, kind: 'box', hx: 356, hy: 34, hz: 92, yaw: 0 },
-      { pos: new THREE.Vector3(-238, SCARIF_SHIELD_Y + 6, -140), radius: 185, kind: 'box', hx: 126, hy: 34, hz: 112, yaw: 0 },
-      { pos: new THREE.Vector3(238, SCARIF_SHIELD_Y + 6, -140), radius: 185, kind: 'box', hx: 126, hy: 34, hz: 112, yaw: 0 },
+      { pos: new THREE.Vector3(0, SCARIF_SHIELD_Y + 8, gateZ - 206 * gateScale), radius: 375 * gateScale, kind: 'box', hx: 356 * gateScale, hy: 34 * gateScale, hz: 92 * gateScale, yaw: 0 },
+      { pos: new THREE.Vector3(0, SCARIF_SHIELD_Y + 8, gateZ + 206 * gateScale), radius: 375 * gateScale, kind: 'box', hx: 356 * gateScale, hy: 34 * gateScale, hz: 92 * gateScale, yaw: 0 },
+      { pos: new THREE.Vector3(-238 * gateScale, SCARIF_SHIELD_Y + 8, gateZ), radius: 185 * gateScale, kind: 'box', hx: 126 * gateScale, hy: 34 * gateScale, hz: 112 * gateScale, yaw: 0 },
+      { pos: new THREE.Vector3(238 * gateScale, SCARIF_SHIELD_Y + 8, gateZ), radius: 185 * gateScale, kind: 'box', hx: 126 * gateScale, hy: 34 * gateScale, hz: 112 * gateScale, yaw: 0 },
     );
 
-    // Planet-spanning deflector shield shader plane (18 km x 18 km): visually off/clear from orbit at rest so Scarif looks natural below,
-    // revealing a crisp Rogue One cyan hexagonal deflector grid & shockwave ripple whenever approached or struck, until the Shield Gate is blown up!
+    // Planet-spanning deflector shield shader plane (36 km x 36 km): flat across the playable arena and curving gently along the outer planetary limb!
     const shieldUniforms = {
       uTime: { value: 0 },
       uCameraPos: { value: new THREE.Vector3() },
@@ -8124,7 +8205,7 @@ export class StarshipAssaultMode {
     };
     this.scarifPlanetaryShieldUniforms = shieldUniforms;
     const shieldVeil = new THREE.Mesh(
-      new THREE.PlaneGeometry(18000, 18000, 1, 1).rotateX(-Math.PI / 2),
+      new THREE.PlaneGeometry(36000, 36000, 48, 48).rotateX(-Math.PI / 2),
       new THREE.ShaderMaterial({
         transparent: true,
         blending: THREE.AdditiveBlending,
@@ -8136,6 +8217,9 @@ export class StarshipAssaultMode {
           varying vec3 vWorldPos;
           void main() {
             vec4 wp = modelMatrix * vec4(position, 1.0);
+            float r = length(wp.xz);
+            float ex = max(0.0, r - 4800.0);
+            wp.y -= (ex * ex) / 34000.0;
             vWorldPos = wp.xyz;
             gl_Position = projectionMatrix * viewMatrix * wp;
           }
@@ -8147,7 +8231,7 @@ export class StarshipAssaultMode {
           varying vec3 vWorldPos;
 
           float hexEdge(vec2 p) {
-            p *= 0.055;
+            p *= 0.045;
             vec2 r = vec2(1.0, 1.7320508);
             vec2 h = r * 0.5;
             vec2 a = mod(p, r) - h;
@@ -8162,18 +8246,16 @@ export class StarshipAssaultMode {
             float camDist = length(vWorldPos - uCameraPos);
             float camAltDiff = abs(uCameraPos.y - vWorldPos.y);
 
-            // Proximity warning lattice only emerges when a ship dives right down within 85 m of the barrier
-            float prox = (1.0 - smoothstep(14.0, 88.0, camAltDiff)) * (1.0 - smoothstep(120.0, 680.0, camDist));
+            float prox = (1.0 - smoothstep(18.0, 120.0, camAltDiff)) * (1.0 - smoothstep(160.0, 920.0, camDist));
             float hex = hexEdge(xz);
             float alpha = prox * (0.045 + hex * 0.19);
 
-            // Expanding cyan-white deflector ripple ring when bolts or ships impact the planetary shield
             float age = uTime - uImpact.z;
             if (uImpact.w > 0.01 && age >= 0.0 && age < 0.95) {
               float impDist = length(xz - uImpact.xy);
-              float waveR = age * 145.0;
-              float ring = exp(-pow((impDist - waveR) / 14.0, 2.0));
-              float core = exp(-impDist / 32.0) * (1.0 - age / 0.95);
+              float waveR = age * 185.0;
+              float ring = exp(-pow((impDist - waveR) / 16.0, 2.0));
+              float core = exp(-impDist / 38.0) * (1.0 - age / 0.95);
               float fade = (1.0 - age / 0.95) * uImpact.w;
               alpha += (ring * (0.55 + hex * 0.45) + core * 0.65) * fade;
             }
@@ -8190,16 +8272,16 @@ export class StarshipAssaultMode {
     this.scarifPlanetaryShieldMesh = shieldVeil;
     g.add(shieldVeil);
 
-    // 2 Colossal Imperial Star Destroyers guarding Scarif Orbit above the Shield Gate!
+    // 2 Colossal Imperial Star Destroyers guarding Scarif High Orbit above the Shield Gate!
     const scarifIsdSpecs: [string, string, number, number, number, number][] = [
-      ['scarif-isd-west', 'ISD Persecutor (Orbit)', -460, 920, -490, 0.16],
-      ['scarif-isd-east', 'ISD Intimidator (Orbit)', 470, 955, -450, -0.18],
+      ['scarif-isd-west', 'ISD Persecutor (Orbit)', -720, 2640, -920, 0.16],
+      ['scarif-isd-east', 'ISD Intimidator (Orbit)', 740, 2690, -860, -0.18],
     ];
     for (const [id, label, ix, iy, iz, iyaw] of scarifIsdSpecs) {
       const ig = new THREE.Group();
       ig.position.set(ix, iy, iz);
       ig.rotation.y = iyaw;
-      ig.scale.setScalar(2.3);
+      ig.scale.setScalar(2.55);
       const isdGlow = new THREE.MeshBasicMaterial({ color: 0xff5a48 });
       const isdRing = new THREE.Mesh(new THREE.TorusGeometry(22, 1.4, 6, 18).rotateX(Math.PI / 2), isdGlow);
       isdRing.position.set(0, 44, -68);
@@ -8218,8 +8300,8 @@ export class StarshipAssaultMode {
         id,
         label,
         'empire',
-        new THREE.Vector3(ix, iy + 85, iz - 110),
-        52,
+        new THREE.Vector3(ix, iy + 94, iz - 122),
+        58,
         360,
         ig,
         isdModel ? [] : [isdRing],
@@ -8234,8 +8316,8 @@ export class StarshipAssaultMode {
     const interOrb = cloneFotgSafe('interdictor');
     if (interOrb) {
       const ig = new THREE.Group();
-      ig.position.set(0, 1055, -720);
-      ig.scale.setScalar(1.15);
+      ig.position.set(0, 2860, -1280);
+      ig.scale.setScalar(1.3);
       ig.add(interOrb);
       g.add(ig);
       this.registerFittedShipColliders('scarif', ig, 0, undefined, 10);
@@ -8243,9 +8325,9 @@ export class StarshipAssaultMode {
     const mc40Orb = cloneFotgSafe('mc40');
     if (mc40Orb) {
       const mg = new THREE.Group();
-      mg.position.set(360, 985, 510);
+      mg.position.set(540, 2740, 880);
       mg.rotation.y = Math.PI - 0.16;
-      mg.scale.setScalar(1.1);
+      mg.scale.setScalar(1.25);
       mg.add(mc40Orb);
       g.add(mg);
       this.registerFittedShipColliders('scarif', mg, Math.PI - 0.16, undefined, 8);
@@ -8253,14 +8335,14 @@ export class StarshipAssaultMode {
     const gr75Orb = cloneFotgSafe('gr75');
     if (gr75Orb) {
       const tg = new THREE.Group();
-      tg.position.set(-340, 880, 410);
+      tg.position.set(-510, 2580, 790);
       tg.rotation.y = Math.PI + 0.12;
-      tg.scale.setScalar(1.15);
+      tg.scale.setScalar(1.25);
       tg.add(gr75Orb);
       g.add(tg);
       this.registerFittedShipColliders('scarif', tg, Math.PI + 0.12, undefined, 6);
     }
-    HullDebrisField.buildAmbientWreckage(g, new THREE.Vector3(0, 920, -40), 540, 95, 420, 18, 1.3, 3.2, rnd);
+    HullDebrisField.buildAmbientWreckage(g, new THREE.Vector3(0, 2610, -110), 820, 140, 680, 22, 1.4, 3.6, rnd);
   }
 
   private buildGroundAtStWalker(
@@ -8809,9 +8891,9 @@ export class StarshipAssaultMode {
       if (this.scarifGateWreckSmokeAcc >= 0.24) {
         this.scarifGateWreckSmokeAcc = 0;
         const ang = this.rnd() * Math.PI * 2;
-        _v1.set(Math.cos(ang) * 215, SCARIF_SHIELD_Y + 18, -140 + Math.sin(ang) * 185);
-        this.game.fx.burst(_v1, 0x262a32, 4, 8, { life: 1.5, gravity: 0, drag: 0.9 });
-        this.game.fx.burst(_v1, 0xff7824, 3, 11, { life: 0.65, gravity: 0, drag: 1.3 });
+        _v1.set(Math.cos(ang) * 290, SCARIF_SHIELD_Y + 24, -240 + Math.sin(ang) * 250);
+        this.game.fx.burst(_v1, 0x262a32, 4, 10, { life: 1.6, gravity: 0, drag: 0.9 });
+        this.game.fx.burst(_v1, 0xff7824, 3, 13, { life: 0.72, gravity: 0, drag: 1.3 });
       }
     }
     if (this.scarifShieldGateRing) {
@@ -8839,7 +8921,7 @@ export class StarshipAssaultMode {
         this.playerFaction === 'alliance' &&
         playerShip &&
         playerShip.state === 'flying' &&
-        playerShip.pos.y < 360;
+        playerShip.pos.y < 560;
 
       for (let i = 0; i < this.scarifAtActs.length; i++) {
         const w = this.scarifAtActs[i];
@@ -8906,19 +8988,76 @@ export class StarshipAssaultMode {
       this.updateGroundAtStWalkers(this.scarifAtSts, dt);
     }
 
-    // Altitude transition toasts between Ground Sector and Orbital Space Battle
+    // 4-Stage Orbit-to-Atmosphere Descent Toasts + Physical Upper-Atmosphere Reentry Ionization & Cloud-Deck Vapor FX!
     const camPos = this.game.camera.position;
-    const alt = this.game.activeShip?.pos.y ?? camPos.y;
-    const newZone = alt > 680 ? 2 : alt > 410 ? 1 : 0;
+    const activeShip = this.game.activeShip;
+    const alt = activeShip?.pos.y ?? camPos.y;
+    const newZone = alt > 2180 ? 3 : alt > 1360 ? 2 : alt > 480 ? 1 : 0;
     if (newZone !== this.scarifSpaceZone) {
-      if (newZone === 2 && this.scarifSpaceZone < 2) {
+      if (newZone === 3 && this.scarifSpaceZone < 3) {
         this.game.hud?.toast('Scarif High Orbit - Capital Fleet Battle', '#70e8ff');
-      } else if (newZone === 1 && this.scarifSpaceZone === 0) {
-        this.game.hud?.toast('Ascending through Scarif Shield Gate', '#88f0ff');
+      } else if (newZone === 2 && this.scarifSpaceZone === 3) {
+        this.game.hud?.toast('Entering Scarif Upper Atmosphere', '#ffbe68');
+      } else if (newZone === 2 && this.scarifSpaceZone < 2) {
+        this.game.hud?.toast('Climbing Through Upper Atmosphere Toward Shield Gate', '#88f0ff');
+      } else if (newZone === 1 && this.scarifSpaceZone > 1) {
+        this.game.hud?.toast('Breaking Through Stratospheric Cloud Decks', '#9ce8ff');
       } else if (newZone === 0 && this.scarifSpaceZone > 0) {
-        this.game.hud?.toast('Scarif Atmosphere - Tropical Beachhead Sector', '#54f0d0');
+        this.game.hud?.toast('Scarif Tropical Archipelago - Citadel Sector', '#54f0d0');
       }
       this.scarifSpaceZone = newZone;
+    }
+
+    if (activeShip && activeShip.state === 'flying') {
+      const fwd = activeShip.forward;
+      const spd = activeShip.speed;
+      // 1. Upper-Atmosphere Reentry Plasma & Compression Streaks (diving steeply across y = 1180..2060 m!)
+      if (alt > 1180 && alt < 2060 && fwd.y < -0.22 && spd > 95) {
+        const entryIntensity = clamp((-fwd.y - 0.20) * 1.65, 0.15, 1.0) * clamp((spd - 85) / 130, 0.25, 1.0);
+        const bandEnv = Math.sin(clamp((alt - 1180) / 880, 0, 1) * Math.PI);
+        const strength = entryIntensity * (0.35 + 0.65 * bandEnv);
+        this.scarifReentryAcc += dt * (22 + strength * 48);
+        const right = _v4.set(-1, 0, 0).applyQuaternion(activeShip.q);
+        while (this.scarifReentryAcc >= 1) {
+          this.scarifReentryAcc -= 1;
+          for (const side of [-1, 1]) {
+            _v3.copy(activeShip.pos)
+              .addScaledVector(fwd, 3.8 + (this.rnd() - 0.5) * 2.5)
+              .addScaledVector(right, side * (3.2 + this.rnd() * 2.6));
+            this.game.fx.burst(_v3, this.rnd() < 0.68 ? 0xff9e42 : 0x9ef4ff, 2, 10 + strength * 14, {
+              life: 0.22 + strength * 0.14,
+              gravity: 0,
+              drag: 2.2,
+            });
+          }
+        }
+        if (strength > 0.35) {
+          this.game.input?.rumble(45, strength * 0.14, strength * 0.22);
+        }
+      }
+
+      // 2. Cloud-Punch Vapor Wisps when descending/climbing through the Stratospheric (1060..1360 m) or Lower Cumulus (460..730 m) Cloud Decks
+      const inHighClouds = alt > 1060 && alt < 1360;
+      const inLowClouds = alt > 460 && alt < 730;
+      if ((inHighClouds || inLowClouds) && !this.game.isMobileGraphics && spd > 70) {
+        this.scarifCloudMistAcc += dt * 16;
+        const right = _v4.set(-1, 0, 0).applyQuaternion(activeShip.q);
+        while (this.scarifCloudMistAcc >= 1) {
+          this.scarifCloudMistAcc -= 1;
+          _v3.copy(activeShip.pos)
+            .addScaledVector(fwd, 7.0)
+            .addScaledVector(right, (this.rnd() - 0.5) * 14);
+          _v3.y += (this.rnd() - 0.5) * 5;
+          this.game.fx.smoke(_v3, null, 1, {
+            color: 0xeef8ff,
+            life: 0.45,
+            startSize: 2.4,
+            endSize: 6.8,
+            opacity: 0.20,
+            spread: 3.5,
+          });
+        }
+      }
     }
 
     // Ground combat fire: AT-ACT walkers firing twin heavy chin laser cannons across the tropical beachhead once planetary shield is breached
@@ -8952,25 +9091,25 @@ export class StarshipAssaultMode {
       }
     }
 
-    // Orbital Space Capital Fleet Broadsides between the 2 Imperial Star Destroyers & MC80 Profundity / CR90s!
+    // Orbital Space Capital Fleet Broadsides between the 2 Imperial Star Destroyers & MC80 Profundity / CR90s at y ~ 2,650 m!
     this.scarifBroadsideCD -= dt;
     if (this.scarifBroadsideCD <= 0) {
       this.scarifBroadsideCD = 0.16 + this.rnd() * 0.16;
       const isdFiring = this.rnd() < 0.52;
       if (isdFiring) {
-        const sx = this.rnd() < 0.5 ? -460 : 470;
-        _v1.set(sx + (this.rnd() - 0.5) * 140, 925 + (this.rnd() - 0.5) * 55, -470 + (this.rnd() - 0.5) * 160);
-        _v2.set((this.rnd() - 0.5) * 420, 910 + (this.rnd() - 0.5) * 70, 480 + (this.rnd() - 0.5) * 150).sub(_v1);
+        const sx = this.rnd() < 0.5 ? -720 : 740;
+        _v1.set(sx + (this.rnd() - 0.5) * 180, 2660 + (this.rnd() - 0.5) * 75, -890 + (this.rnd() - 0.5) * 200);
+        _v2.set((this.rnd() - 0.5) * 560, 2640 + (this.rnd() - 0.5) * 85, 860 + (this.rnd() - 0.5) * 200).sub(_v1);
       } else {
-        _v1.set((this.rnd() - 0.5) * 380, 915 + (this.rnd() - 0.5) * 65, 510 + (this.rnd() - 0.5) * 140);
-        const tx = this.rnd() < 0.5 ? -460 : 470;
-        _v2.set(tx + (this.rnd() - 0.5) * 150, 930 + (this.rnd() - 0.5) * 60, -470 + (this.rnd() - 0.5) * 160).sub(_v1);
+        _v1.set((this.rnd() - 0.5) * 520, 2650 + (this.rnd() - 0.5) * 80, 880 + (this.rnd() - 0.5) * 190);
+        const tx = this.rnd() < 0.5 ? -720 : 740;
+        _v2.set(tx + (this.rnd() - 0.5) * 190, 2665 + (this.rnd() - 0.5) * 75, -890 + (this.rnd() - 0.5) * 200).sub(_v1);
       }
       const dist = _v2.length();
-      const spd = 560;
+      const spd = 680;
       _v2.divideScalar(Math.max(1, dist)).multiplyScalar(spd);
       const col = isdFiring ? 0x36ff64 : 0xff3c30;
-      this.spawnVisualBolt(_v1, _v2, isdFiring ? 'empire' : 'alliance', true, 0, col, dist / spd, 34, 4.4);
+      this.spawnVisualBolt(_v1, _v2, isdFiring ? 'empire' : 'alliance', true, 0, col, dist / spd, 38, 4.8);
     }
   }
 
@@ -12760,13 +12899,15 @@ export class StarshipAssaultMode {
     // 2. Soft arena boundary pull-back & altitude guidance
     const radial = Math.hypot(px, pz);
     const maxRadial =
-      this.mapId === 'death_star'
-        ? 2150
-        : this.mapId === 'coruscant' || this.mapId === 'scarif'
-          ? 1850
-          : this.mapId === 'cloud_city'
-            ? 1350
-            : 1020;
+      this.mapId === 'scarif'
+        ? 3400
+        : this.mapId === 'death_star'
+          ? 2150
+          : this.mapId === 'coruscant'
+            ? 1850
+            : this.mapId === 'cloud_city'
+              ? 1350
+              : 1020;
     if (radial > maxRadial) {
       _v1.set(-px, 0, -pz).normalize();
       _m4.lookAt(_v2.set(0, 0, 0), _v1.negate(), _upAxis);
@@ -12775,7 +12916,7 @@ export class StarshipAssaultMode {
         this.game.hud?.toast('Returning to combat zone', '#ffb060');
       }
     }
-    const maxAlt = this.mapId === 'scarif' ? 1580 : this.mapId === 'death_star' ? 920 : 680;
+    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'death_star' ? 920 : 680;
     if (this.mapId === 'coruscant') {
       if (py < -220) {
         ship.pos.y = lerp(py, -215, Math.min(1, dt * 3));
@@ -13098,20 +13239,20 @@ export class StarshipAssaultMode {
     const spreadY = (Math.floor(slotIdx / 6) - 0.5) * 32 + (this.rnd() - 0.5) * 18;
     const spreadZ = (this.rnd() - 0.5) * 65;
 
-    // On Scarif, 100% of fighters spawn in Space while the planetary shield is up; after Shield Gate breach, half dive to the surface!
+    // On Scarif, 100% of fighters spawn in High Orbit (y ~ 2,620 m) while the planetary shield is up; after Shield Gate breach, half dive to the surface archipelago!
     const scarifOrbitSpawn = this.mapId === 'scarif' && (this.scarifShieldActive || slotIdx % 2 === 1);
     const scarifBreachSurface = this.mapId === 'scarif' && !this.scarifShieldActive && slotIdx % 2 === 0;
     const baseY = scarifOrbitSpawn
-      ? 925 + (this.rnd() - 0.5) * 110
+      ? 2620 + (this.rnd() - 0.5) * 220
       : scarifBreachSurface
-        ? 185 + (this.rnd() - 0.5) * 65
+        ? 240 + (this.rnd() - 0.5) * 110
         : sp.y + spreadY;
     const baseZ = scarifOrbitSpawn
-      ? (f.faction === 'alliance' ? 890 : -960) + spreadZ
+      ? (f.faction === 'alliance' ? 1420 : -1500) + spreadZ
       : scarifBreachSurface
-        ? (f.faction === 'alliance' ? 680 : -680) + spreadZ
+        ? (f.faction === 'alliance' ? 1050 : -1080) + spreadZ
         : sp.z + spreadZ;
-    f.pos.set(sp.x + spreadX * (scarifOrbitSpawn ? 1.8 : 1), Math.max(this.safeMinY(sp.x + spreadX, baseZ), baseY), baseZ);
+    f.pos.set(sp.x + spreadX * (scarifOrbitSpawn ? 2.4 : 1), Math.max(this.safeMinY(sp.x + spreadX, baseZ), baseY), baseZ);
     this.sanitizePointOutsideColliders(f.pos, 38);
     f.quat.setFromAxisAngle(_upAxis, sp.yaw + (this.rnd() - 0.5) * 0.35);
     f.speed = f.baseSpeed;
@@ -13412,7 +13553,7 @@ export class StarshipAssaultMode {
       return;
     }
 
-    const highOrbitScarif = this.mapId === 'scarif' && f.pos.y > 580;
+    const highOrbitScarif = this.mapId === 'scarif' && f.pos.y > 1650;
     const inSpace = this.mapId === 'coruscant' || this.mapId === 'cloud_city' || highOrbitScarif;
 
     let floorAt: ((x: number, z: number) => number) | undefined;
@@ -13550,19 +13691,19 @@ export class StarshipAssaultMode {
       return;
     }
     if (this.mapId === 'scarif') {
-      // While the planetary shield is active, 100% of squadrons clash in High Orbit above the Shield Gate;
-      // once the Shield Gate is blown up, low-altitude squadrons dive to the tropical islands & Citadel Tower!
-      const inOrbit = this.scarifShieldActive || f.pos.y > 460;
+      // While the planetary shield is active, 100% of squadrons clash in High Orbit (y = 2,360..2,920 m) above the Shield Gate;
+      // once the Shield Gate is blown up, low-altitude squadrons dive through the cloud decks to the 8-island tropical archipelago & Citadel Tower!
+      const inOrbit = this.scarifShieldActive || f.pos.y > 1350;
       if (inOrbit) {
-        const targetZ = f.pos.z < 0 ? 320 + this.rnd() * 320 : -320 - this.rnd() * 320;
-        out.set((this.rnd() - 0.5) * 1100, 815 + this.rnd() * 265, targetZ);
-        this.sanitizePointOutsideColliders(out, 66);
+        const targetZ = f.pos.z < 0 ? 520 + this.rnd() * 580 : -520 - this.rnd() * 580;
+        out.set((this.rnd() - 0.5) * 1850, 2360 + this.rnd() * 560, targetZ);
+        this.sanitizePointOutsideColliders(out, 72);
       } else {
-        const targetZ = f.pos.z < 0 ? 210 + this.rnd() * 250 : -210 - this.rnd() * 250;
-        const targetX = (this.rnd() - 0.5) * 760;
+        const targetZ = f.pos.z < 0 ? 320 + this.rnd() * 480 : -320 - this.rnd() * 480;
+        const targetX = (this.rnd() - 0.5) * 1550;
         const minY = this.safeMinY(targetX, targetZ);
-        out.set(targetX, Math.max(minY + 55, 85 + this.rnd() * 145), targetZ);
-        this.sanitizePointOutsideColliders(out, 54);
+        out.set(targetX, Math.max(minY + 60, 95 + this.rnd() * 235), targetZ);
+        this.sanitizePointOutsideColliders(out, 58);
       }
       return;
     }
@@ -13941,19 +14082,25 @@ export class StarshipAssaultMode {
 
       // Arena boundary pull-back (graceful turn back into combat zone)
       const arenaR =
-        this.mapId === 'coruscant'
-          ? 1880
-          : this.mapId === 'death_star'
-            ? 1840
-            : this.mapId === 'scarif'
-              ? 1180
+        this.mapId === 'scarif'
+          ? 2450
+          : this.mapId === 'coruscant'
+            ? 1880
+            : this.mapId === 'death_star'
+              ? 1840
               : this.mapId === 'cloud_city'
                 ? 1180
                 : 1050;
       const radSq = f.pos.x * f.pos.x + f.pos.z * f.pos.z;
       if (radSq > arenaR * arenaR) {
         const pull = clamp((Math.sqrt(radSq) - arenaR) / 180, 0, 1.8);
-        _v5.set(-f.pos.x, (this.mapId === 'coruscant' ? 220 : 140) - f.pos.y, -f.pos.z).normalize();
+        const returnY =
+          this.mapId === 'scarif' && (this.scarifShieldActive || f.pos.y > 1350)
+            ? 2580
+            : this.mapId === 'coruscant'
+              ? 220
+              : 140;
+        _v5.set(-f.pos.x, returnY - f.pos.y, -f.pos.z).normalize();
         _v2.addScaledVector(_v5, pull * 2.1);
       }
 

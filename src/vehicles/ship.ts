@@ -1108,8 +1108,10 @@ export class Ship {
     this.q.premultiply(_q).normalize();
     this.roll = bank;
     this.pos.addScaledVector(this.forward, this.speed * h);
-    if (this.pos.y > 2100) this.pos.y = 2100;
-    const lim = 2800;
+    const isScarif = !!(game.assault?.active && game.assault.mapId === 'scarif');
+    const maxShipY = isScarif ? 3850 : 2100;
+    if (this.pos.y > maxShipY) this.pos.y = maxShipY;
+    const lim = isScarif ? 3800 : 2800;
     if (Math.abs(this.pos.x) > lim || Math.abs(this.pos.z) > lim) {
       // soft boundary: turn back towards the island / orbital battle
       _v.set(-this.pos.x, 0, -this.pos.z).normalize();
