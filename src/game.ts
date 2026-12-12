@@ -29,6 +29,7 @@ import { PodraceCircuitId, PodraceStatus, TatooinePodraceMode } from './modes/ta
 import { HUD } from './ui/hud';
 import { ResearchLog } from './research/events';
 import { applyFotgTextureAnisotropy, syncSceneMaterialTier } from './entities/fotgModels';
+import { applyTerrainTextureAnisotropy } from './world/terrainTextures';
 
 export type SpawnKind = 'car' | 'ship' | 'awing' | 'tie_interceptor' | 'ywing' | 'tie_bomber' | 'arc170' | 'vulture' | 'tridroid' | 'speeder' | 'podracer';
 export type TeleportZone = 'skatepark' | 'circuit' | 'skyport' | 'temple' | 'space';
@@ -296,6 +297,7 @@ export class Game {
     if (this.appliedAniso === aniso) return;
     this.appliedAniso = aniso;
     applyFotgTextureAnisotropy(aniso);
+    applyTerrainTextureAnisotropy(aniso);
     const seen = new Set<THREE.Texture>();
     const touch = (t: THREE.Texture | null | undefined) => {
       if (!t || typeof t !== 'object' || !(t as THREE.Texture).isTexture || seen.has(t)) return;

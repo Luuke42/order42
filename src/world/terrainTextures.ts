@@ -17,6 +17,7 @@ const _texCache: Partial<Record<TerrainPhotoKey, THREE.Texture>> = {};
 const _uniformCache: Partial<Record<TerrainPhotoKey, { value: THREE.Texture }>> = {};
 let _placeholder: THREE.DataTexture | null = null;
 let _preloadPromise: Promise<void> | null = null;
+let _currentAniso = 4;
 
 function getNeutralPlaceholder(): THREE.DataTexture {
   if (_placeholder) return _placeholder;
@@ -35,11 +36,26 @@ function getNeutralPlaceholder(): THREE.DataTexture {
   return dt;
 }
 
-function configureTerrainTex(tex: THREE.Texture): THREE.Texture {
+function downscaleForMobile(tex: THREE.Texture, maxDim = 512): void {
+  const img = tex.image as HTMLImageElement | HTMLCanvasElement | undefined;
+  if (!img || !img.width || !img.height) return;
+  if (img.width <= maxDim && img.height <= maxDim) return;
+  const scale = maxDim / Math.max(img.width, img.height);
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(img.width * scale));
+  c.height = Math.max(1, Math.round(img.height * scale));
+  const ctx = c.getContext('2d');
+  if (!ctx) return;
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  tex.image = c;
+}
+
+function configureTerrainTex(tex: THREE.Texture, isMobile = false): THREE.Texture {
+  if (isMobile) downscaleForMobile(tex, 512);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = isMobile ? 1 : _currentAniso;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
@@ -54,17 +70,20 @@ function defaultBaseUrl(): string {
 }
 
 /**
- * Preload all 4 seamless 1024x1024 photogrammetry terrain textures during boot
- * so WebGL2 allocates full 1024x1024 mipmapped GPU storage on the very first frame.
+ * Preload all 4 seamless photogrammetry terrain textures during boot with full GPU mipmap LoDs
+ * (1024x1024 -> 1x1 on PC, downscaled to 512x512 -> 1x1 on mobile devices to save VRAM).
  */
-export async function preloadTerrainPhotoTextures(baseUrl = defaultBaseUrl()): Promise<void> {
+export async function preloadTerrainPhotoTextures(
+  baseUrl = defaultBaseUrl(),
+  isMobileDevice = false,
+): Promise<void> {
   if (_preloadPromise) return _preloadPromise;
   const loader = new THREE.TextureLoader();
   const dir = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
   _preloadPromise = Promise.all(
     ALL_KEYS.map(async (key) => {
       try {
-        const tex = configureTerrainTex(await loader.loadAsync(`${dir}${key}.jpg`));
+        const tex = configureTerrainTex(await loader.loadAsync(`${dir}${key}.jpg`), isMobileDevice);
         _texCache[key] = tex;
         const u = _uniformCache[key];
         if (u) u.value = tex;
@@ -76,9 +95,21 @@ export async function preloadTerrainPhotoTextures(baseUrl = defaultBaseUrl()): P
   return _preloadPromise;
 }
 
+/** Dynamically adjust anisotropic filtering LoD across all cached photogrammetry terrain textures (1x Mobile -> 16x Quality). */
+export function applyTerrainTextureAnisotropy(aniso: number): void {
+  const target = Math.max(1, Math.round(aniso));
+  _currentAniso = target;
+  for (const key of ALL_KEYS) {
+    const t = _texCache[key];
+    if (t && t.anisotropy !== target) {
+      t.anisotropy = target;
+      t.needsUpdate = true;
+    }
+  }
+}
+
 /**
  * Return a shared shader uniform `{ value: THREE.Texture }` for a photogrammetry terrain texture.
- * Swaps in the freshly allocated 1024x1024 mipmapped Texture instance as soon as loaded (avoiding WebGL2 1x1 texStorage2D lock).
  */
 export function getTerrainPhotoUniform(key: TerrainPhotoKey): { value: THREE.Texture } {
   let u = _uniformCache[key];

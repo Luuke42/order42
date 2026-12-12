@@ -41,6 +41,11 @@ export type ShipVariant =
   | 'eta2_obiwan'
   | 'vulture'
   | 'tridroid'
+  | 'hyena'
+  | 'nantex'
+  | 'cis_shuttle'
+  | 'tie_defender'
+  | 'tie_avenger'
   | 'firespray'
   | 'cloud_car';
 
@@ -210,6 +215,41 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     maxShields: 68, shieldRegen: 21, maxHull: 98,
     fireCD: 0.068, heatPerShot: 0.033, laserColor: 0xff3628, laserDmg: 9.5, missileCD: 2.15,
     camDist: 8.6, camHeight: 2.35,
+  },
+  hyena: {
+    name: 'CIS Hyena Droid Bomber',
+    cruiseMin: 15, cruiseSpan: 116, boostSpeed: 210, agility: 0.94,
+    maxShields: 88, shieldRegen: 17, maxHull: 168,
+    fireCD: 0.120, heatPerShot: 0.046, laserColor: 0xff3c2a, laserDmg: 14.5, missileCD: 1.45,
+    camDist: 10.6, camHeight: 2.85,
+  },
+  nantex: {
+    name: 'Geonosian Nantex Starfighter',
+    cruiseMin: 22, cruiseSpan: 164, boostSpeed: 292, agility: 1.82, rollSpeed: 4.45,
+    maxShields: 74, shieldRegen: 21, maxHull: 92,
+    fireCD: 0.072, heatPerShot: 0.035, laserColor: 0xff6228, laserDmg: 10.5, missileCD: 2.25,
+    camDist: 10.2, camHeight: 2.65,
+  },
+  cis_shuttle: {
+    name: 'CIS Sheathipede Shuttle',
+    cruiseMin: 14, cruiseSpan: 109, boostSpeed: 204, agility: 0.84,
+    maxShields: 175, shieldRegen: 17, maxHull: 200,
+    fireCD: 0.116, heatPerShot: 0.042, laserColor: 0xff3a2c, laserDmg: 15.5, missileCD: 1.85,
+    camDist: 22.8, camHeight: 7.8,
+  },
+  tie_defender: {
+    name: 'TIE/D Defender',
+    cruiseMin: 22, cruiseSpan: 166, boostSpeed: 296, agility: 1.56, rollSpeed: 3.65,
+    maxShields: 135, shieldRegen: 22, maxHull: 120,
+    fireCD: 0.068, heatPerShot: 0.034, laserColor: 0x3eff5c, laserDmg: 11.5, missileCD: 1.95,
+    camDist: 11.4, camHeight: 3.15,
+  },
+  tie_avenger: {
+    name: 'TIE/ad Avenger',
+    cruiseMin: 21, cruiseSpan: 159, boostSpeed: 284, agility: 1.48, rollSpeed: 3.15,
+    maxShields: 112, shieldRegen: 20, maxHull: 114,
+    fireCD: 0.072, heatPerShot: 0.035, laserColor: 0x3eff5c, laserDmg: 10.8, missileCD: 2.05,
+    camDist: 10.2, camHeight: 2.75,
   },
   firespray: {
     name: 'Firespray Gunship',
@@ -413,12 +453,13 @@ export class Ship {
     // - ARC-170: twin rear-facing tail laser gunner
     // - Y-Wing: twin dorsal rotating SW-4 ion cannon turret (electric cyan-blue ion bolts)
     // - Lambda Shuttle: twin rear-facing stern laser cannon turret (Imperial green bolts)
-    if (this.variant === 'arc170' || this.variant === 'ywing' || this.variant === 'lambda') {
+    if (this.variant === 'arc170' || this.variant === 'ywing' || this.variant === 'lambda' || this.variant === 'cis_shuttle') {
       const isYWing = this.variant === 'ywing';
       const isLambda = this.variant === 'lambda';
-      const tailX = isYWing ? (fotgBuilt ? 0.09 : 0.115) : isLambda ? (fotgBuilt ? 0.19 : 0.16) : (fotgBuilt ? 0.20 : 0.125);
-      const tailY = isYWing ? (fotgBuilt ? 1.11 : 0.83) : isLambda ? (fotgBuilt ? 1.91 : 0.35) : (fotgBuilt ? 0.16 : 0.11);
-      const tailZ = isYWing ? (fotgBuilt ? 3.55 : 1.56) : isLambda ? (fotgBuilt ? -4.47 : -2.30) : (fotgBuilt ? -7.08 : -6.04);
+      const isCisShuttle = this.variant === 'cis_shuttle';
+      const tailX = isYWing ? (fotgBuilt ? 0.09 : 0.115) : isCisShuttle ? 0.24 : isLambda ? (fotgBuilt ? 0.19 : 0.16) : (fotgBuilt ? 0.20 : 0.125);
+      const tailY = isYWing ? (fotgBuilt ? 1.11 : 0.83) : isCisShuttle ? -1.45 : isLambda ? (fotgBuilt ? 1.91 : 0.35) : (fotgBuilt ? 0.16 : 0.11);
+      const tailZ = isYWing ? (fotgBuilt ? 3.55 : 1.56) : isCisShuttle ? -8.95 : isLambda ? (fotgBuilt ? -4.47 : -2.30) : (fotgBuilt ? -7.08 : -6.04);
       const turretColor = isYWing ? 0x4ce0ff : this.spec.laserColor;
       const tailFlashGeo = new THREE.SphereGeometry(isYWing ? 0.24 : 0.28, 8, 6);
       const tailFlashMat = new THREE.MeshBasicMaterial({
@@ -862,7 +903,7 @@ export class Ship {
     const fireHeld = inp.mouseDown(0) || inp.pad.rt > 0.35 || inp.padDown(PAD.RT) || inp.padDown(PAD.X);
     if (!this.boosting && fireHeld && this.fireCD <= 0 && !this.overheated) this.fireLaser();
     this.updateLock(h);
-    if (this.variant === 'arc170' || this.variant === 'ywing' || this.variant === 'lambda') {
+    if (this.variant === 'arc170' || this.variant === 'ywing' || this.variant === 'lambda' || this.variant === 'cis_shuttle') {
       this.updateTailTurret(h);
     }
     this.sync();
@@ -927,9 +968,9 @@ export class Ship {
     const extA = this.game.audio as unknown as { awingLaser?: () => void; yt1300Laser?: () => void };
     if (this.variant === 'yt1300' && extA.yt1300Laser) {
       extA.yt1300Laser();
-    } else if (this.variant === 'tie_fighter' || this.variant === 'tie_interceptor' || this.variant === 'tie_bomber' || this.variant === 'tie_phantom' || this.variant === 'vulture' || this.variant === 'tridroid') {
+    } else if (this.variant === 'tie_fighter' || this.variant === 'tie_interceptor' || this.variant === 'tie_bomber' || this.variant === 'tie_phantom' || this.variant === 'tie_defender' || this.variant === 'tie_avenger' || this.variant === 'vulture' || this.variant === 'tridroid' || this.variant === 'nantex') {
       this.game.audio.tieLaser();
-    } else if (this.variant === 'ywing' || this.variant === 'uwing' || this.variant === 'bwing' || this.variant === 'yt1300' || this.variant === 'lambda' || this.variant === 'arc170' || this.variant === 'firespray') {
+    } else if (this.variant === 'ywing' || this.variant === 'uwing' || this.variant === 'bwing' || this.variant === 'yt1300' || this.variant === 'lambda' || this.variant === 'cis_shuttle' || this.variant === 'hyena' || this.variant === 'arc170' || this.variant === 'firespray') {
       this.game.audio.heavyLaser();
     } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'n1' || this.variant === 'ewing' || this.variant === 'cloud_car' || this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan') && extA.awingLaser) {
       extA.awingLaser();
@@ -1747,11 +1788,11 @@ export class Ship {
         this.cockpitRoot.quaternion.copy(this.q).multiply(_q);
       } else {
         // Unmanned CIS Droid optical visor nose-cam (or while cockpit GLB streams in)
-        const isDroidFighter = this.variant === 'vulture' || this.variant === 'tridroid';
+        const isDroidFighter = this.variant === 'vulture' || this.variant === 'tridroid' || this.variant === 'hyena';
         this.model.visible = isDroidFighter;
         _v2.copy(this.pos);
         if (isDroidFighter) {
-          _v2.addScaledVector(fwd, this.variant === 'tridroid' ? 1.85 : 1.45).addScaledVector(up, 0.36);
+          _v2.addScaledVector(fwd, this.variant === 'tridroid' ? 1.85 : this.variant === 'hyena' ? 1.05 : 1.45).addScaledVector(up, this.variant === 'hyena' ? 0.65 : 0.36);
         }
         cam.firstPerson(_v2, fwd, up, dt);
       }

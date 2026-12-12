@@ -26,6 +26,11 @@ export type FotgModelKey =
   | 'eta2_obiwan'
   | 'vulture'
   | 'tridroid'
+  | 'hyena'
+  | 'nantex'
+  | 'cis_shuttle'
+  | 'tie_defender'
+  | 'tie_avenger'
   | 'firespray'
   | 'cloud_car'
   | 'isd'
@@ -70,6 +75,11 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   eta2_obiwan: 'eta2_obiwan.glb',
   vulture: 'vulture.glb',
   tridroid: 'tridroid.glb',
+  hyena: 'hyena.glb',
+  nantex: 'nantex.glb',
+  cis_shuttle: 'cis-shuttle.glb',
+  tie_defender: 'tie-defender.glb',
+  tie_avenger: 'tie-avenger.glb',
   firespray: 'firespray.glb',
   cloud_car: 'cloud_car.glb',
   isd: 'isd.glb',
@@ -119,6 +129,10 @@ const COCKPIT_FILES: Partial<Record<ShipVariant, string>> = {
   tie_interceptor: 'tie_interceptor.glb',
   tie_bomber: 'tie_bomber.glb',
   tie_phantom: 'tie_phantom.glb',
+  tie_defender: 'tie_interceptor.glb',
+  tie_avenger: 'tie_interceptor.glb',
+  nantex: 'nantex.glb',
+  cis_shuttle: 'cis_shuttle.glb',
   lambda: 'lambda.glb',
   firespray: 'firespray.glb',
   cloud_car: 'cloud_car.glb',
@@ -1060,14 +1074,16 @@ function getCisDroidVisorTex(): THREE.CanvasTexture {
   return t;
 }
 
-function buildCisDroidOpticCockpit(variant: 'tridroid' | 'vulture'): THREE.Group | null {
+function buildCisDroidOpticCockpit(variant: 'tridroid' | 'vulture' | 'hyena'): THREE.Group | null {
   const hull = cloneFotgModel(variant);
   if (!hull) return null;
   const root = new THREE.Group();
-  // Anchor camera eye (0,0,0) directly at the droid brain's central red photoreceptor lens
-  // looking forward (+Z) past the real 3D nose cannon & outer curved claw arms
+  // Anchor camera eye (0,0,0) directly at the droid brain's red photoreceptor lens
+  // looking forward (+Z) past the real 3D nose cannon & outer arms/prongs
   if (variant === 'tridroid') {
     hull.position.set(0, -0.34, -1.98);
+  } else if (variant === 'hyena') {
+    hull.position.set(0.84, -0.92, -0.95);
   } else {
     hull.position.set(0, -0.36, -1.52);
   }
@@ -1115,7 +1131,7 @@ function buildCisDroidOpticCockpit(variant: 'tridroid' | 'vulture'): THREE.Group
  * centered directly on the pilot's EYE point (0, 0, 0), or CIS photoreceptor visor for droid fighters.
  */
 export async function loadFotgCockpit(variant: ShipVariant): Promise<THREE.Group | null> {
-  if (variant === 'tridroid' || variant === 'vulture') {
+  if (variant === 'tridroid' || variant === 'vulture' || variant === 'hyena') {
     const cachedDroid = cockpitCache[variant];
     if (cachedDroid) return cachedDroid.clone(true);
     const builtDroid = buildCisDroidOpticCockpit(variant);
@@ -1196,11 +1212,17 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
   const gearObj = model.getObjectByName('gear');
   if (gearObj) gearObj.visible = false;
 
-  const isTie = variant === 'tie_fighter' || variant === 'tie_interceptor' || variant === 'tie_bomber' || variant === 'tie_phantom';
-  const isVulture = variant === 'vulture' || variant === 'tridroid';
+  const isTie =
+    variant === 'tie_fighter' ||
+    variant === 'tie_interceptor' ||
+    variant === 'tie_bomber' ||
+    variant === 'tie_phantom' ||
+    variant === 'tie_defender' ||
+    variant === 'tie_avenger';
+  const isVulture = variant === 'vulture' || variant === 'tridroid' || variant === 'hyena' || variant === 'nantex';
   const isArc170 = variant === 'arc170';
   const isJediHero = variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan';
-  const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'firespray' || variant === 'n1' || variant === 'uwing' || variant === 'yt1300' || variant === 'lambda' || variant === 'ewing' || variant === 'cloud_car' || isJediHero;
+  const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'firespray' || variant === 'n1' || variant === 'uwing' || variant === 'yt1300' || variant === 'lambda' || variant === 'cis_shuttle' || variant === 'ewing' || variant === 'cloud_car' || isJediHero;
   // Authentic Battlefront turbine palette:
   // - TIE Twin Ion Engine ports = recessed ruby-red ion pinpoints (Ref Image 3 & films!)
   // - ARC-170 = blazing crimson-red segmented stator turbines (Ref Image 1)
@@ -1731,6 +1753,84 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
       new THREE.Vector3(0.0, 2.30, -0.45),
       new THREE.Vector3(-2.02, -1.18, -0.45),
       new THREE.Vector3(2.02, -1.18, -0.45),
+    ];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'tie_defender') {
+    gearHeight = 2.8;
+    // Open-Galaxy TIE/D Defender: recessed twin ion engines + 3 tri-wing solar arrays & quad wingtip cannons
+    makePlume(root, -0.42, 0.0, -2.04, 0.17, 2.3);
+    makePlume(root, 0.42, 0.0, -2.04, 0.17, 2.3);
+    muzzleOffsets = [
+      new THREE.Vector3(0.0, 2.55, 4.55),
+      new THREE.Vector3(-2.25, -1.30, 4.55),
+      new THREE.Vector3(2.25, -1.30, 4.55),
+      new THREE.Vector3(0.0, -0.58, 1.45),
+    ];
+    contrailOffsets = [
+      new THREE.Vector3(0.0, 4.02, -1.5),
+      new THREE.Vector3(-4.42, -2.55, -1.5),
+      new THREE.Vector3(4.42, -2.55, -1.5),
+    ];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'tie_avenger') {
+    gearHeight = 1.95;
+    // Open-Galaxy TIE/ad Avenger: twin ion drive ports + quad forward dagger-wing laser cannons
+    makePlume(root, -0.64, 0.05, -2.96, 0.17, 2.3);
+    makePlume(root, 0.64, 0.05, -2.96, 0.17, 2.3);
+    muzzleOffsets = [
+      new THREE.Vector3(-2.05, 1.45, 5.32),
+      new THREE.Vector3(2.05, 1.45, 5.32),
+      new THREE.Vector3(-2.05, -1.45, 5.32),
+      new THREE.Vector3(2.05, -1.45, 5.32),
+    ];
+    contrailOffsets = [
+      new THREE.Vector3(-2.45, 1.75, -2.2),
+      new THREE.Vector3(2.45, 1.75, -2.2),
+      new THREE.Vector3(-2.45, -1.75, -2.2),
+      new THREE.Vector3(2.45, -1.75, -2.2),
+    ];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'hyena') {
+    gearHeight = 1.35;
+    // Open-Galaxy CIS Hyena Droid Bomber: twin fuselage thrusters + heavy forward wing-prong blasters
+    makePlume(root, -0.82, 0.18, -3.35, 0.22, 2.6);
+    makePlume(root, 0.82, 0.18, -3.35, 0.22, 2.6);
+    muzzleOffsets = [
+      new THREE.Vector3(-3.05, 0.0, 4.55),
+      new THREE.Vector3(3.05, 0.0, 4.55),
+    ];
+    contrailOffsets = [
+      new THREE.Vector3(-3.28, 0.85, -3.6),
+      new THREE.Vector3(3.28, 0.85, -3.6),
+    ];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'nantex') {
+    gearHeight = 1.3;
+    // Open-Galaxy Geonosian Nantex-class Starfighter: central plasma thruster + forward needle turret cannon
+    makePlume(root, 0.0, 0.04, -4.85, 0.22, 2.8);
+    muzzleOffsets = [
+      new THREE.Vector3(-0.08, 0.04, 5.75),
+      new THREE.Vector3(0.08, 0.04, 5.75),
+    ];
+    contrailOffsets = [
+      new THREE.Vector3(-1.02, 0.06, -1.8),
+      new THREE.Vector3(1.02, 0.06, -1.8),
+    ];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'cis_shuttle') {
+    gearHeight = 2.6;
+    // Open-Galaxy CIS Sheathipede Armored Shuttle: quad rear Neimoidian ion drive bars + wing-root heavy blasters
+    makePlume(root, -3.55, -2.05, -9.12, 0.32, 3.3);
+    makePlume(root, -1.42, -2.05, -9.12, 0.32, 3.3);
+    makePlume(root, 1.42, -2.05, -9.12, 0.32, 3.3);
+    makePlume(root, 3.55, -2.05, -9.12, 0.32, 3.3);
+    muzzleOffsets = [
+      new THREE.Vector3(-2.65, -2.05, 6.85),
+      new THREE.Vector3(2.65, -2.05, 6.85),
+    ];
+    contrailOffsets = [
+      new THREE.Vector3(-6.85, -2.1, -4.5),
+      new THREE.Vector3(6.85, -2.1, -4.5),
     ];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'cloud_car') {

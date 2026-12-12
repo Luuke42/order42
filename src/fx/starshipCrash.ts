@@ -189,14 +189,20 @@ function getArchetype(variant: ShipVariant): CrashArchetype {
     case 'eta2_anakin':
     case 'eta2_obiwan':
     case 'cloud_car':
+    case 'nantex':
       return 'razor_interceptor';
     case 'bwing':
     case 'uwing':
     case 'lambda':
+    case 'cis_shuttle':
       return 'asymmetric_heavy';
     case 'vulture':
     case 'tridroid':
+    case 'hyena':
       return 'droid';
+    case 'tie_defender':
+    case 'tie_avenger':
+      return 'tie';
     case 'yt1300':
     case 'firespray':
       return 'heavy_gunship';
@@ -215,6 +221,10 @@ function getEngineFireOffset(variant: ShipVariant, side: number): THREE.Vector3 
       return new THREE.Vector3(s * 1.95, 0, -2.35);
     case 'tie_phantom':
       return new THREE.Vector3(s * 1.2, 0.65, -2.1);
+    case 'tie_defender':
+      return new THREE.Vector3(s * 0.42, 0, -2.04);
+    case 'tie_avenger':
+      return new THREE.Vector3(s * 0.64, 0.05, -2.96);
     case 'starfighter':
       return new THREE.Vector3(s * 1.25, 1.15, -5.8);
     case 'arc170':
@@ -246,6 +256,12 @@ function getEngineFireOffset(variant: ShipVariant, side: number): THREE.Vector3 
       return new THREE.Vector3(s * 0.42, 0, -3.4);
     case 'tridroid':
       return new THREE.Vector3(0, 0, -3.26);
+    case 'hyena':
+      return new THREE.Vector3(s * 0.82, 0.18, -3.35);
+    case 'nantex':
+      return new THREE.Vector3(0, 0.04, -4.85);
+    case 'cis_shuttle':
+      return new THREE.Vector3(s * 2.4, -2.05, -9.12);
     case 'yt1300':
       return new THREE.Vector3(s * 2.1, 0.3, -7.4);
     case 'firespray':
@@ -272,6 +288,14 @@ function getPlaneCutSpec(variant: ShipVariant, preferProcedural: boolean): { axi
       return { axis: 'x', threshold: 3.90 };
     case 'tie_phantom':
       return { axis: 'x', threshold: 1.95 };
+    case 'tie_defender':
+      return { axis: 'x', threshold: 2.15 };
+    case 'tie_avenger':
+      return { axis: 'x', threshold: 1.65 };
+    case 'hyena':
+      return { axis: 'x', threshold: 2.10 };
+    case 'cis_shuttle':
+      return { axis: 'x', threshold: 3.80 };
     case 'ywing':
       return { axis: 'x', threshold: 2.05 };
     case 'n1':

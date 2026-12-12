@@ -2134,7 +2134,7 @@ async function ensureGame(): Promise<Game | null> {
       try {
         await Promise.all([
           loadV5RCarAssets(assetUrl('assets/v5r/')),
-          preloadTerrainPhotoTextures(assetUrl('assets/terrain/')),
+          preloadTerrainPhotoTextures(assetUrl('assets/terrain/'), isMobileDevice),
         ]);
       } catch (e) {
         console.warn('V5R / terrain load fallback:', e);

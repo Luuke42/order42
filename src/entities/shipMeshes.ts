@@ -2599,8 +2599,10 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     variant === 'tie_fighter' ||
     variant === 'tie_interceptor' ||
     variant === 'tie_bomber' ||
-    variant === 'tie_phantom';
-  const isVulture = variant === 'vulture' || variant === 'tridroid';
+    variant === 'tie_phantom' ||
+    variant === 'tie_defender' ||
+    variant === 'tie_avenger';
+  const isVulture = variant === 'vulture' || variant === 'tridroid' || variant === 'hyena' || variant === 'nantex';
   const isBlueIon =
     variant === 'ywing' ||
     variant === 'vwing' ||
@@ -2612,6 +2614,7 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     variant === 'uwing' ||
     variant === 'yt1300' ||
     variant === 'lambda' ||
+    variant === 'cis_shuttle' ||
     variant === 'ewing' ||
     variant === 'cloud_car';
 
@@ -2672,7 +2675,7 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     }
     addEngine(0, 0, -0.95, 0.78);
     muzzleOffsets = [new THREE.Vector3(-0.35, -0.45, 1.2), new THREE.Vector3(0.35, -0.45, 1.2)];
-  } else if (variant === 'tie_interceptor' || variant === 'tie_phantom') {
+  } else if (variant === 'tie_interceptor' || variant === 'tie_phantom' || variant === 'tie_defender' || variant === 'tie_avenger') {
     const pod = new THREE.Mesh(new THREE.OctahedronGeometry(0.9, 1), rc.impGrey);
     const strut = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.32, 0.36), rc.impGrey);
     model.add(pod, strut);
@@ -2703,7 +2706,7 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     }
     addEngine(-0.95, 0, -1.85, 0.82);
     addEngine(0.95, 0, -1.85, 0.82);
-  } else if (variant === 'vulture') {
+  } else if (variant === 'vulture' || variant === 'hyena') {
     const core = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.65, 3.4), rc.chromeSilver);
     const dorsalStripe = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.22, 1.8), rc.cisBrown);
     dorsalStripe.position.set(0, 0.24, -0.1);
@@ -2733,7 +2736,7 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     }
     addEngine(0, 0, -1.85, 0.92);
     muzzleOffsets = [new THREE.Vector3(0, 0, 2.6)];
-  } else if (variant === 'awing' || variant === 'vwing') {
+  } else if (variant === 'awing' || variant === 'vwing' || variant === 'nantex') {
     const wedge = new THREE.Mesh(new THREE.ConeGeometry(1.65, 4.8, 4).rotateX(Math.PI / 2), variant === 'awing' ? rc.rebelIvory : rc.impGrey);
     wedge.scale.set(1.15, 0.42, 1.0);
     const noseStripe = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.28, 2.6), rc.rebelRed);

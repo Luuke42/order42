@@ -1690,7 +1690,7 @@ export class JediStarfighterMission {
   }
 
   private buildCisFighterGroup(kind: 'vulture' | 'tridroid' | 'sabaoth_fighter'): THREE.Group {
-    const variant: ShipVariant = kind === 'sabaoth_fighter' ? 'z95' : kind;
+    const variant: ShipVariant = kind === 'sabaoth_fighter' ? 'nantex' : kind;
     const built =
       (this.game.isMobileGraphics
         ? buildRogueLiteFighterMesh(variant)

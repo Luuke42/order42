@@ -1635,7 +1635,7 @@ export class Audio {
     const endT = t + d;
     const p = 0.94 + Math.random() * 0.12;
     const isTie = variant.startsWith('tie_');
-    const isDroid = variant === 'vulture' || variant === 'tridroid';
+    const isDroid = variant === 'vulture' || variant === 'tridroid' || variant === 'hyena' || variant === 'nantex';
 
     const o1 = c.createOscillator();
     const o2 = c.createOscillator();
@@ -2347,13 +2347,13 @@ export class Audio {
     const v = (variant ?? '').toLowerCase();
     const engKey = v.startsWith('tie')
       ? 'eng_tie'
-      : v.includes('vulture') || v.includes('tridroid')
+      : v.includes('vulture') || v.includes('tridroid') || v.includes('hyena') || v.includes('nantex')
         ? 'eng_vulture'
         : v === 'n1'
           ? 'eng_n1'
           : v === 'yt1300'
             ? 'eng_falcon'
-            : v === 'lambda'
+            : v === 'lambda' || v === 'cis_shuttle'
               ? 'eng_lambda'
               : 'eng_xwing';
     const engBuf = this.sfxBufs.get(engKey);

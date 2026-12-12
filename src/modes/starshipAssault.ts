@@ -388,6 +388,22 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     stats: 'Stygium Cloak Boost | Max Agility | Tri-Wing Lasers',
   },
   {
+    variant: asShipVariant('tie_defender'),
+    faction: 'empire',
+    era: 'gcw',
+    name: 'TIE/D Defender',
+    role: 'Tri-Wing Superiority',
+    stats: 'Heavy Deflector Shields | Blistering Speed | Tri-Wing Lasers',
+  },
+  {
+    variant: asShipVariant('tie_avenger'),
+    faction: 'empire',
+    era: 'gcw',
+    name: 'TIE/ad Avenger',
+    role: 'Shielded Strike Fighter',
+    stats: 'Deflector Shields | Quad Dagger Lasers | Fast Torpedoes',
+  },
+  {
     variant: asShipVariant('lambda'),
     faction: 'empire',
     era: 'gcw',
@@ -484,6 +500,30 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     name: 'Droid Tri-Fighter',
     role: 'Apex Interceptor',
     stats: 'Blistering Speed | Quad Claw Cannons | Extreme Agility',
+  },
+  {
+    variant: asShipVariant('hyena'),
+    faction: 'empire',
+    era: 'clone_wars',
+    name: 'Hyena Droid Bomber',
+    role: 'Heavy Droid Bomber',
+    stats: 'Heavy Hull | Twin Assault Blasters | Rapid Torpedoes',
+  },
+  {
+    variant: asShipVariant('nantex'),
+    faction: 'empire',
+    era: 'clone_wars',
+    name: 'Geonosian Nantex',
+    role: 'Agile Interceptor',
+    stats: 'Extreme Turn Rate | Needle Plasma Turret | High Speed',
+  },
+  {
+    variant: asShipVariant('cis_shuttle'),
+    faction: 'empire',
+    era: 'clone_wars',
+    name: 'CIS Sheathipede Shuttle',
+    role: 'Armored Shuttle',
+    stats: 'Heavy Shields & Hull | Auto Aft Cannon | Wing-Root Blasters',
   },
   {
     variant: asShipVariant('firespray'),
@@ -12887,16 +12927,16 @@ export class StarshipAssaultMode {
       { variant: asShipVariant('tie_interceptor'), name: '181st TIE Interceptor', role: 'fighter', hp: 40, spd: 140, turn: 3.35 },
       { variant: asShipVariant('tie_interceptor'), name: 'Saber TIE', role: 'fighter', hp: 40, spd: 142, turn: 3.4 },
       { variant: asShipVariant('tie_phantom'), name: 'Sigma TIE Phantom', role: 'fighter', hp: 44, spd: 144, turn: 3.45 },
-      { variant: asShipVariant('tie_phantom'), name: 'Shadow TIE Phantom', role: 'fighter', hp: 44, spd: 146, turn: 3.5 },
-      { variant: asShipVariant('tie_fighter'), name: 'Alpha TIE', role: 'fighter', hp: 36, spd: 128, turn: 3.15 },
+      { variant: asShipVariant('tie_defender'), name: 'Onyx TIE Defender', role: 'fighter', hp: 56, spd: 148, turn: 3.55 },
+      { variant: asShipVariant('tie_avenger'), name: 'Alpha TIE Avenger', role: 'fighter', hp: 48, spd: 142, turn: 3.4 },
       { variant: asShipVariant('tie_bomber'), name: 'Scimitar TIE Bomber', role: 'bomber', hp: 64, spd: 86, turn: 2.15 },
       { variant: asShipVariant('tie_bomber'), name: 'Gamma TIE Bomber', role: 'bomber', hp: 64, spd: 84, turn: 2.1 },
       { variant: asShipVariant('tie_bomber'), name: 'TIE Bomber', role: 'bomber', hp: 62, spd: 88, turn: 2.2 },
       { variant: asShipVariant('tie_bomber'), name: 'Death Star Bomber', role: 'bomber', hp: 64, spd: 86, turn: 2.15 },
       { variant: asShipVariant('lambda'), name: 'Imperial Lambda Shuttle', role: 'bomber', hp: 82, spd: 82, turn: 1.95 },
       // Extra 4 Coruscant fleet wing slots (indices 14..17)
-      { variant: asShipVariant('tie_interceptor'), name: 'Shadow TIE', role: 'fighter', hp: 40, spd: 144, turn: 3.45 },
-      { variant: asShipVariant('tie_interceptor'), name: 'Scythe TIE', role: 'fighter', hp: 38, spd: 137, turn: 3.3 },
+      { variant: asShipVariant('tie_defender'), name: 'Thrawn TIE Defender', role: 'fighter', hp: 58, spd: 150, turn: 3.6 },
+      { variant: asShipVariant('tie_avenger'), name: 'Vanguard TIE Avenger', role: 'fighter', hp: 48, spd: 142, turn: 3.4 },
       { variant: asShipVariant('tie_bomber'), name: 'Titan TIE Bomber', role: 'bomber', hp: 66, spd: 90, turn: 2.2 },
       { variant: asShipVariant('tie_bomber'), name: 'Apex TIE Bomber', role: 'bomber', hp: 64, spd: 88, turn: 2.15 },
     ];
@@ -12931,18 +12971,18 @@ export class StarshipAssaultMode {
       { variant: asShipVariant('vulture'), name: 'DFS Vulture Droid', role: 'fighter', hp: 38, spd: 142, turn: 3.45 },
       { variant: asShipVariant('tridroid'), name: 'Hunter Tri-Fighter', role: 'fighter', hp: 40, spd: 146, turn: 3.55 },
       { variant: asShipVariant('vulture'), name: 'Hunter Vulture', role: 'fighter', hp: 36, spd: 138, turn: 3.35 },
-      { variant: asShipVariant('tridroid'), name: 'Colla Tri-Fighter', role: 'fighter', hp: 40, spd: 145, turn: 3.5 },
-      { variant: asShipVariant('vulture'), name: 'Vanguard Vulture', role: 'fighter', hp: 38, spd: 142, turn: 3.45 },
-      { variant: asShipVariant('vulture'), name: 'CIS Vulture Bomber', role: 'bomber', hp: 52, spd: 116, turn: 2.85 },
-      { variant: asShipVariant('vulture'), name: 'Heavy Vulture Droid', role: 'bomber', hp: 54, spd: 114, turn: 2.8 },
-      { variant: asShipVariant('vulture'), name: 'Armored Vulture', role: 'bomber', hp: 56, spd: 116, turn: 2.85 },
-      { variant: asShipVariant('vulture'), name: 'Mercenary Vulture', role: 'bomber', hp: 54, spd: 115, turn: 2.85 },
-      { variant: asShipVariant('vulture'), name: 'Apex Vulture Droid', role: 'fighter', hp: 40, spd: 145, turn: 3.5 },
+      { variant: asShipVariant('nantex'), name: 'Geonosian Nantex One', role: 'fighter', hp: 38, spd: 148, turn: 3.65 },
+      { variant: asShipVariant('nantex'), name: 'Geonosian Nantex Two', role: 'fighter', hp: 38, spd: 146, turn: 3.6 },
+      { variant: asShipVariant('hyena'), name: 'CIS Hyena Bomber', role: 'bomber', hp: 62, spd: 112, turn: 2.65 },
+      { variant: asShipVariant('hyena'), name: 'Heavy Hyena Droid', role: 'bomber', hp: 64, spd: 110, turn: 2.6 },
+      { variant: asShipVariant('hyena'), name: 'Siege Hyena Bomber', role: 'bomber', hp: 64, spd: 112, turn: 2.65 },
+      { variant: asShipVariant('cis_shuttle'), name: 'CIS Sheathipede Shuttle', role: 'bomber', hp: 82, spd: 96, turn: 2.15 },
+      { variant: asShipVariant('nantex'), name: 'Petranaki Nantex Ace', role: 'fighter', hp: 40, spd: 150, turn: 3.7 },
       // Extra 4 Coruscant fleet wing slots (indices 14..17)
       { variant: asShipVariant('tridroid'), name: 'Coruscant Tri-Fighter', role: 'fighter', hp: 40, spd: 146, turn: 3.55 },
-      { variant: asShipVariant('tridroid'), name: 'Tri-Fighter Ace', role: 'fighter', hp: 42, spd: 148, turn: 3.6 },
-      { variant: asShipVariant('vulture'), name: 'Siege Vulture', role: 'bomber', hp: 56, spd: 116, turn: 2.85 },
-      { variant: asShipVariant('vulture'), name: 'Raider Vulture', role: 'bomber', hp: 54, spd: 118, turn: 2.9 },
+      { variant: asShipVariant('nantex'), name: 'Spire Nantex Ace', role: 'fighter', hp: 40, spd: 149, turn: 3.65 },
+      { variant: asShipVariant('hyena'), name: 'Armored Hyena Bomber', role: 'bomber', hp: 66, spd: 112, turn: 2.65 },
+      { variant: asShipVariant('cis_shuttle'), name: 'Neimoidian Escort Shuttle', role: 'bomber', hp: 84, spd: 96, turn: 2.15 },
     ];
 
     if (this.mapId === 'cloud_city') {
@@ -14159,10 +14199,10 @@ export class StarshipAssaultMode {
         f.pos.distanceToSquared(playerShip!.pos) < 40 * 40
       ) {
         const vStr = f.variant as string;
-        if (vStr === 'vulture' || vStr === 'tridroid') {
+        if (vStr === 'vulture' || vStr === 'tridroid' || vStr === 'hyena' || vStr === 'nantex') {
           f.flybyCD = 5.5;
           this.extAudio.vultureFlyby?.();
-        } else if (vStr === 'tie_interceptor' || vStr === 'tie_bomber') {
+        } else if (vStr === 'tie_interceptor' || vStr === 'tie_bomber' || vStr === 'tie_defender' || vStr === 'tie_avenger') {
           f.flybyCD = 6.0;
           this.extAudio.tieFlyby?.();
         }
