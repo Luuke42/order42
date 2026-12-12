@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Game } from '../game';
 import { PAD } from '../core/input';
-import { NAMED_AREAS } from '../world/layout';
+import { NAMED_AREAS, WALKER_SPAWNS } from '../world/layout';
 import { Surface, Terrain, WORLD_HALF } from '../world/terrain';
 import { STANCES } from '../combat/saber';
 import { FORCE_POWERS } from '../player/player';
@@ -164,11 +164,10 @@ export class HUD {
     root.innerHTML = `
       <div id="vignette"></div>
       <div id="speedLines"></div>
-      <div id="zone" class="panel"><b id="zoneName">Meridian Isle</b><span id="modeName"></span><div id="padBadge" style="display:none"></div></div>
+      <div id="zone" class="panel"><b id="zoneName">Meridian Outpost</b><span id="modeName"></span><div id="padBadge" style="display:none"></div></div>
       <div id="mobileBar">
         <button type="button" id="mbPause" aria-label="Pause" title="Pause">${UI_ICONS.pause}</button>
         <button type="button" id="mbMap" aria-label="Tactical Map" title="Tactical Map">${UI_ICONS.map}</button>
-        <button type="button" id="mbBoard" aria-label="Skateboard" title="Skateboard">${UI_ICONS.board}</button>
         <button type="button" id="mbHelp" aria-label="Controls" title="Controls">${UI_ICONS.help}</button>
       </div>
       <div id="mapwrap" class="panel"><canvas id="minimap" width="200" height="200" title="Click anywhere to Fast Travel"></canvas><div id="miniTip">Click map / M: Fast Travel</div><div id="shards"></div></div>
@@ -271,7 +270,6 @@ export class HUD {
 
     this.el['mbPause'].addEventListener('click', (e) => { e.stopPropagation(); game.setPaused(!game.paused); });
     this.el['mbMap'].addEventListener('click', (e) => { e.stopPropagation(); this.toggleMap(); });
-    this.el['mbBoard'].addEventListener('click', (e) => { e.stopPropagation(); game.input.virtualPress('KeyB'); });
     this.el['mbHelp'].addEventListener('click', (e) => { e.stopPropagation(); this.toggleHelp(); });
     this.el['forcePowers'].addEventListener('pointerdown', (e) => {
       const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[data-fp-idx]');
@@ -295,12 +293,11 @@ export class HUD {
         const x = -WORLD_HALF + (i + 0.5) * ((2 * WORLD_HALF) / S), z = -WORLD_HALF + (j + 0.5) * ((2 * WORLD_HALF) / S);
         const h = T.heightAt(x, z), s = T.surfaceAt(x, z);
         let r: number, gg: number, b: number;
-        if (h < 0) { const d = Math.min(1, -h / 25); r = 30 - d * 15; gg = 95 - d * 40; b = 130 - d * 30; }
-        else if (s === Surface.Track || s === Surface.Curb) { r = 40; gg = 40; b = 46; }
-        else if (s === Surface.Road) { r = 70; gg = 70; b = 75; }
-        else if (s === Surface.Paved) { r = 150; gg = 148; b = 140; }
-        else if (h < 2.4) { r = 214; gg = 196; b = 148; }
-        else { const t = Math.min(1, h / 140); r = 70 + t * 110; gg = 120 + t * 60; b = 60 + t * 110; }
+        if (h < 0) { const d = Math.min(1, -h / 25); r = 28 - d * 14; gg = 108 - d * 48; b = 136 - d * 34; }
+        else if (s === Surface.Track || s === Surface.Curb) { r = 198; gg = 154; b = 98; }
+        else if (s === Surface.Paved) { r = 142; gg = 144; b = 142; }
+        else if (h < 2.4) { r = 216; gg = 198; b = 152; }
+        else { const t = Math.min(1, h / 140); r = 68 + t * 114; gg = 116 + t * 58; b = 58 + t * 102; }
         const k = (j * S + i) * 4;
         img.data[k] = r; img.data[k + 1] = gg; img.data[k + 2] = b; img.data[k + 3] = 255;
       }
@@ -429,7 +426,7 @@ export class HUD {
             ? 'Meridian Orbit'
             : area
               ? area.name
-              : 'Meridian Isle';
+              : 'Meridian Island';
     this.set('zoneName', this.zone);
     const skMode = (game.skate as unknown as { controlScheme?: string }).controlScheme === 'skate3' ? 'Skate 3' : 'Skater XL';
     const modeNames = {
@@ -579,7 +576,6 @@ export class HUD {
     }
 
     this.show('mapwrap', !inO66 && !inAssault && !inNonnah && !inPodrace && !inSullust && !inJedi && !inCoruscant);
-    if (this.el['mbBoard']) this.el['mbBoard'].style.display = (inO66 || inAssault || inNonnah || inPodrace || inSullust || inJedi || inCoruscant) ? 'none' : '';
     if (this.el['mbMap']) this.el['mbMap'].style.display = (inO66 || inAssault || inNonnah || inPodrace || inSullust || inJedi || inCoruscant) ? 'none' : '';
     this.show('missionObj', inO66 || inNonnah || inPodrace || inSullust || inJedi || inCoruscant);
     if (inCoruscant && game.coruscantCity) {
@@ -888,7 +884,7 @@ export class HUD {
     this.set('vehicle', `<span class="gear" style="font-size:18px;color:${hv.kind === 'podracer' ? '#ff80ff' : '#5ff0ff'}">${hv.kind === 'podracer' ? 'POD' : 'BIKE'}</span><div class="big">${kmh}<span style="font-size:14px"> km/h</span></div>
       <div style="font-size:11px;margin-top:4px">BOOST${hv.boosting ? ' / ACTIVE' : ''}</div><div class="bar"><i style="width:${Math.round(hv.boost)}%;background:#5ff0ff"></i></div>
       ${podExtra}
-      ${this.game.podrace?.active ? `<div style="font-size:11px;opacity:.78;margin-top:4px;color:#ffd88a">${this.game.podrace.getStatus().circuitName} / ${this.game.podrace.getStatus().lengthKm} Circuit</div>` : lap.idx >= 0 ? `<div style="margin-top:6px;font-size:13px">Lap ${lap.count + 1} ${lap.active ? fmt(cur) : 'cross the line'} ${lap.valid ? '' : '<span style="color:#ff6060">INVALID</span>'} ${delta}<br>Last ${fmt(lap.last)} | Best <span style="color:#c08cff">${fmt(lap.best)}</span></div>` : '<div style="font-size:11px;opacity:.7;margin-top:4px">Race on Meridian Ring for lap timing</div>'}`, true);
+      ${this.game.podrace?.active ? `<div style="font-size:11px;opacity:.78;margin-top:4px;color:#ffd88a">${this.game.podrace.getStatus().circuitName} / ${this.game.podrace.getStatus().lengthKm} Circuit</div>` : lap.idx >= 0 ? `<div style="margin-top:6px;font-size:13px">Lap ${lap.count + 1} ${lap.active ? fmt(cur) : 'cross the line'} ${lap.valid ? '' : '<span style="color:#ff6060">INVALID</span>'} ${delta}<br>Last ${fmt(lap.last)} | Best <span style="color:#c08cff">${fmt(lap.best)}</span></div>` : '<div style="font-size:11px;opacity:.7;margin-top:4px">Race on Meridian Podrace Canyon for lap timing</div>'}`, true);
   }
 
   private coruscantPanel() {
@@ -1587,7 +1583,18 @@ export class HUD {
     for (const s of game.world.shards) if (!s.taken) { const [x, y] = toPx(s.pos.x, s.pos.z); g.fillStyle = '#5ff0ff'; g.fillRect(x - 2.5 * scale, y - 2.5 * scale, 5 * scale, 5 * scale); }
     for (const e of game.enemies.ground) if (e.alive) { const [x, y] = toPx(e.pos.x, e.pos.z); g.fillStyle = '#ff4040'; g.beginPath(); g.arc(x, y, 2.5 * scale, 0, 7); g.fill(); }
     for (const f of game.enemies.fighters) if (f.alive) { const [x, y] = toPx(f.pos.x, f.pos.z); g.fillStyle = '#ff8a3a'; g.beginPath(); g.arc(x, y, 3 * scale, 0, 7); g.fill(); }
-    for (const c of game.cars) { const [x, y] = toPx(c.pos.x, c.pos.z); g.fillStyle = '#ffd84f'; g.fillRect(x - 3 * scale, y - 3 * scale, 6 * scale, 6 * scale); }
+    // Stationary Garrison AT-AT & AT-ST markers on Meridian Island map
+    if (!game.order66?.active) {
+      for (const [wx, wz, sz] of [
+        [WALKER_SPAWNS.atat.x, WALKER_SPAWNS.atat.z, 4.6],
+        [WALKER_SPAWNS.atst.x, WALKER_SPAWNS.atst.z, 3.4],
+      ] as const) {
+        const [mx, my] = toPx(wx, wz);
+        g.strokeStyle = '#ffd84f';
+        g.lineWidth = 1.4 * scale;
+        g.strokeRect(mx - sz * scale, my - sz * scale, sz * 2 * scale, sz * 2 * scale);
+      }
+    }
     for (const hv of game.hovers) { const [x, y] = toPx(hv.pos.x, hv.pos.z); g.fillStyle = hv.kind === 'podracer' ? '#ff70ff' : '#5ff0ff'; g.fillRect(x - 3 * scale, y - 3 * scale, 6 * scale, 6 * scale); }
     for (const s of game.ships) {
       const [x, y] = toPx(s.pos.x, s.pos.z);
@@ -1652,8 +1659,7 @@ const HELP_HTML = `<h3 style="margin:0 0 8px;letter-spacing:.06em;text-transform
 <tr><td>Force Powers &amp; Flash Speed</td><td><b>KB/Mouse:</b> <b>Q / E = Select Force Power</b> (<b>Flash Speed, Force Push, Force Grab, Saber Throw, Force Lightning</b>) | <b>F (or V) = Activate Force Power</b> (hold for Flash Speed / Force Grab drag-and-drop / Lightning; tap for Push / Boomerang Saber Throw) | <b>Ctrl + LMB = Flash Lightning Dash (1-hit KO)</b><br><b>DualShock/Pad:</b> <b>L1 / R1 (LB / RB) = Select Force Power</b> | <b>R2 (RT) = Activate Force Power</b></td></tr>
 <tr><td>Space Hangars &amp; Capital Ships</td><td>Fly straight UP into Meridian Orbit (or launch from Debug menu): <b>2 Imperial Star Destroyers + 2 Alliance Cruisers + Escort Frigates.</b> Fly into any illuminated <b>Hangar Bay</b> and press <b>F / Triangle (Y)</b> to land, board parked faction fighters (TIE Interceptor/Bomber or X-Wing/A-Wing/ARC-170), slash through the <b>Blast Door</b>, destroy the <b>Reactor Core</b>, and <b>evacuate within 20 seconds</b> before self-destruct detonation.</td></tr>
 <tr><td>Order 66 Campaign</td><td>5-act story mission with <b>auto-saving checkpoints</b>: Burning Jedi Temple, Rainy Cyberpunk City (Speeder Bike), Bioluminescent Alien Jungle (ARC-170), Orbital Space Battle, Abandoned Ice Moon Temple and Holocron.</td></tr>
-<tr><td>Skateboard (Meridian Isle)</td><td><b>Pad:</b> <b>LS = Left Foot</b>, <b>RS = Right Foot</b> | <b>LT/RT</b> carve | <b>A/X</b> dual-foot push | <b>LB/RB</b> 12 grabs | D-pad Left Skater XL / Skate 3 | Y/Down off<br><b>KB:</b> W/S push/brake | A/D carve | Space ollie | Q-P flips | Z/C/V + WASD grabs | B off</td></tr>
-<tr><td>Vehicles &amp; Starfighters</td><td><b>Car / Speeder / Podracer:</b> WASD / RT+LT+LS | Podracer Q/E or L1/R1 tilt, Shift/A boost, hold C/B repair | F / Triangle exit<br><b>Starfighters:</b> Space/A lift off | Mouse/RS pitch &amp; yaw | A/D &amp; LS roll/throttle | RMB/L2 zoom | <b>Shift (or Q) / L1 = Ability 1</b> (S-Foil Boost, Astromech Repair, ECM Jammer, Stygium Cloak, Deflector Surge, Seismic Charge, Force Reflexes) | <b>E (or R) / R1 = Ability 2</b> (Proton Torpedoes, Multi-Missile Salvo, Heat Sink, Laser Barrage, Composite Beam, Buzz-Droid Pod, Force Lightning) | LMB/R2 lasers | X/Left S-foils | F/Triangle land.</td></tr>
-<tr><td>Menu &amp; Debug</td><td><b>Esc / Options (Start)</b> opens the centered-left menu (Level Selection, Options, Debug Vehicle Spawner) | <b>J (or F10) / L3</b> Hide UI | Hotkeys: <b>F1-F9</b> spawn vehicles | <b>M / Share</b> Fast-Travel Map</td></tr>
+<tr><td>Repulsorcraft &amp; Starfighters</td><td><b>Speeder Bike / Podracer:</b> WASD / RT+LT+LS | Podracer Q/E or L1/R1 tilt, Shift/A boost, hold C/B repair | F / Triangle exit<br><b>Starfighters:</b> Space/A lift off | Mouse/RS pitch &amp; yaw | A/D &amp; LS roll/throttle | RMB/L2 zoom | <b>Shift (or Q) / L1 = Ability 1</b> (S-Foil Boost, Astromech Repair, ECM Jammer, Stygium Cloak, Deflector Surge, Seismic Charge, Force Reflexes) | <b>E (or R) / R1 = Ability 2</b> (Proton Torpedoes, Multi-Missile Salvo, Heat Sink, Laser Barrage, Composite Beam, Buzz-Droid Pod, Force Lightning) | LMB/R2 lasers | X/Left S-foils | F/Triangle land.</td></tr>
+<tr><td>Menu &amp; Debug</td><td><b>Esc / Options (Start)</b> opens the centered-left menu (Level Selection, Options, Debug Vehicle Spawner) | <b>J (or F10) / L3</b> Hide UI | Hotkeys: <b>F2-F9</b> spawn starfighters &amp; repulsorcraft | <b>M / Share</b> Fast-Travel Map</td></tr>
 </table>
 <p style="margin:8px 0 0;opacity:.78">Escape Order 42 - open-source prototype, no data collected. Character: Quaternius UAL (CC0).</p>`;

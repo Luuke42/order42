@@ -150,7 +150,7 @@ export class Player {
   get lightningActive(): boolean { return this.forceLightningActive; }
 
   constructor(private game: Game) {
-    this.avatar = new Avatar({ main: 0xdce3ec, joints: 0x2a4d7c, blade: 0x4fd8ff, bladeLight: true, jeans: true, gear: true });
+    this.avatar = new Avatar({ main: 0xc8c2b6, joints: 0x242830, blade: 0x4fd8ff, bladeLight: true, jeans: true, gear: true });
     game.scene.add(this.avatar.root);
     game.scene.add(this.avatar.saber.trail);
 

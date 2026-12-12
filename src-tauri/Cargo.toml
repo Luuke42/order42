@@ -1,6 +1,6 @@
 [package]
 name = "escape-order-42"
-version = "0.19.8"
+version = "0.19.9"
 description = "Escape Order 42"
 authors = ["Luuke42"]
 license = "AGPL-3.0-or-later"

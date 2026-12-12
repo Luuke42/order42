@@ -6,7 +6,7 @@ import { buildRogueLiteFighterMesh } from '../entities/shipMeshes';
 import type { Ship, ShipVariant } from '../vehicles/ship';
 import type { SpaceRadarContact, SpaceTarget } from '../world/space';
 import { clamp, damp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
-import { buildFotgFighterMesh, cloneFotgModel } from '../entities/fotgModels';
+import { buildFotgFighterMesh, cloneFotgModel, computeParkedShipBounds } from '../entities/fotgModels';
 import { getTerrainPhotoUniform } from '../world/terrainTextures';
 import type { HangarBayShipSpec } from './sullust';
 
@@ -37,10 +37,12 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     weapons: 'Force Reflexes / Force Lightning Storm',
     summary: 'Adi Gallia signature crimson-and-white Aethersprite pairing Jedi combat precognition with chaining Force Lightning.',
     stats: { speed: 92, agility: 98, armor: 68, firepower: 90 },
-    padScale: 0.86,
+    padScale: 1.0,
     padY: 1.48,
-    camDist: 10.6,
-    camHeight: 2.9,
+    camDist: 10.4,
+    camHeight: 2.4,
+    bayOffX: -60,
+    padRadius: 5.6,
   },
   {
     variant: 'eta2_obiwan',
@@ -50,10 +52,12 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     weapons: 'Radiator-Foil Boost / R4-P17 Astromech Repair',
     summary: 'Ultra-agile Kuat Actis interceptor with folding S-foil radiator flaps and onboard R4-P17 emergency hull and shield repair.',
     stats: { speed: 94, agility: 99, armor: 76, firepower: 88 },
-    padScale: 0.88,
-    padY: 1.50,
-    camDist: 10.2,
-    camHeight: 2.85,
+    padScale: 1.0,
+    padY: 1.25,
+    camDist: 8.4,
+    camHeight: 2.0,
+    bayOffX: -43,
+    padRadius: 4.8,
   },
   {
     variant: 'eta2_anakin',
@@ -63,10 +67,12 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     weapons: 'Radiator-Foil Boost / Force Lightning Storm',
     summary: 'Aggressive gold-trimmed Jedi Interceptor with folding radiator flaps and chaining Force Lightning discharge.',
     stats: { speed: 96, agility: 98, armor: 66, firepower: 95 },
-    padScale: 0.88,
-    padY: 1.50,
-    camDist: 10.2,
-    camHeight: 2.85,
+    padScale: 1.0,
+    padY: 1.25,
+    camDist: 8.4,
+    camHeight: 2.0,
+    bayOffX: -27,
+    padRadius: 4.8,
   },
   {
     variant: 'n1',
@@ -76,10 +82,12 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     weapons: 'R2 Astromech Repair / Dual Proton Torpedoes',
     summary: 'Sleek chromium-and-gold diplomatic escort fighter with onboard R2 field repairs and twin proton torpedo tubes.',
     stats: { speed: 90, agility: 90, armor: 74, firepower: 86 },
-    padScale: 0.78,
+    padScale: 1.0,
     padY: 1.55,
-    camDist: 11.4,
-    camHeight: 3.1,
+    camDist: 12.2,
+    camHeight: 2.8,
+    bayOffX: -8,
+    padRadius: 6.8,
   },
   {
     variant: 'arc170',
@@ -89,10 +97,12 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     weapons: 'S-Foil Boost / Aft Turret / Proton Torpedoes',
     summary: 'Heavily shielded Republic strike craft with folding S-foils, an automatic rear tail gunner, and heavy torpedoes.',
     stats: { speed: 74, agility: 68, armor: 96, firepower: 96 },
-    padScale: 0.68,
-    padY: 1.68,
-    camDist: 13.4,
-    camHeight: 3.6,
+    padScale: 1.0,
+    padY: 1.95,
+    camDist: 19.5,
+    camHeight: 4.3,
+    bayOffX: 19,
+    padRadius: 12.4,
   },
   {
     variant: 'vwing',
@@ -102,10 +112,12 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     weapons: 'Afterburner / Cryogenic Heat Sink',
     summary: 'Compact Republic Navy fleet defender with cryogenic weapon heat sinks for uninterrupted rapid-fire dogfighting.',
     stats: { speed: 93, agility: 94, armor: 66, firepower: 84 },
-    padScale: 0.84,
+    padScale: 1.0,
     padY: 1.46,
-    camDist: 10.0,
-    camHeight: 2.8,
+    camDist: 10.2,
+    camHeight: 2.4,
+    bayOffX: 44,
+    padRadius: 5.6,
   },
   {
     variant: 'v19',
@@ -115,10 +127,12 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     weapons: 'Tri-Foil Boost / Concussion Missile Salvo',
     summary: 'Slayn & Korpil Republic assault starfighter whose twin outer S-foils and center ventral fin fold upward when landed or boosting.',
     stats: { speed: 88, agility: 91, armor: 78, firepower: 90 },
-    padScale: 0.74,
-    padY: 0.58,
-    camDist: 11.4,
-    camHeight: 3.1,
+    padScale: 1.0,
+    padY: 0.78,
+    camDist: 13.8,
+    camHeight: 3.4,
+    bayOffX: 62,
+    padRadius: 6.6,
   },
 ];
 
@@ -192,7 +206,7 @@ const BASIN_Z = -520;
 const DUST_FLOOR_Y = 8.0;
 
 const HANGAR_ORIGIN = new THREE.Vector3(2400, 2650, 3400);
-const HANGAR_SHIELD_Z = HANGAR_ORIGIN.z - 31;
+const HANGAR_SHIELD_Z = HANGAR_ORIGIN.z - 38;
 
 const GEONOSIS_GLSL_NOISE = `
   float gnHash2(vec2 p) {
@@ -865,44 +879,44 @@ export class JediStarfighterMission {
     const stripWarmMat = new THREE.MeshBasicMaterial({ color: 0xffd298 });
     const stripCyanMat = new THREE.MeshBasicMaterial({ color: 0x66e8ff });
 
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(144, 1.4, 74), deckMat);
-    deck.position.set(ox, oy - 0.7, oz - 2);
-    const crimsonCenterStripe = new THREE.Mesh(new THREE.BoxGeometry(132, 0.06, 3.2), republicRedMat);
-    crimsonCenterStripe.position.set(ox, oy + 0.03, oz - 14.5);
-    const ceiling = new THREE.Mesh(new THREE.BoxGeometry(144, 1.6, 74), wallMat);
-    ceiling.position.set(ox, oy + 24.8, oz - 2);
-    const rearWall = new THREE.Mesh(new THREE.BoxGeometry(144, 26, 2.2), wallMat);
-    rearWall.position.set(ox, oy + 12, oz + 34);
-    const rearStripe = new THREE.Mesh(new THREE.BoxGeometry(140, 2.8, 0.3), republicRedMat);
-    rearStripe.position.set(ox, oy + 6.8, oz + 32.8);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(184, 1.4, 90), deckMat);
+    deck.position.set(ox, oy - 0.7, oz + 2);
+    const crimsonCenterStripe = new THREE.Mesh(new THREE.BoxGeometry(170, 0.06, 3.2), republicRedMat);
+    crimsonCenterStripe.position.set(ox, oy + 0.03, oz - 16.5);
+    const ceiling = new THREE.Mesh(new THREE.BoxGeometry(184, 1.6, 90), wallMat);
+    ceiling.position.set(ox, oy + 28.0, oz + 2);
+    const rearWall = new THREE.Mesh(new THREE.BoxGeometry(184, 29, 2.2), wallMat);
+    rearWall.position.set(ox, oy + 13.5, oz + 45);
+    const rearStripe = new THREE.Mesh(new THREE.BoxGeometry(178, 2.8, 0.3), republicRedMat);
+    rearStripe.position.set(ox, oy + 7.2, oz + 43.8);
     staticArch.add(deck, crimsonCenterStripe, ceiling, rearWall, rearStripe);
 
     for (const side of [-1, 1]) {
-      const sWall = new THREE.Mesh(new THREE.BoxGeometry(2.4, 26, 74), wallMat);
-      sWall.position.set(ox + side * 71, oy + 12, oz - 2);
-      const catwalk = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.5, 68), ribMat);
-      catwalk.position.set(ox + side * 66, oy + 11.5, oz - 1);
+      const sWall = new THREE.Mesh(new THREE.BoxGeometry(2.4, 29, 90), wallMat);
+      sWall.position.set(ox + side * 91, oy + 13.5, oz + 2);
+      const catwalk = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.5, 82), ribMat);
+      catwalk.position.set(ox + side * 85, oy + 12.5, oz + 3);
       staticArch.add(sWall, catwalk);
     }
 
-    const rearCatwalk = new THREE.Mesh(new THREE.BoxGeometry(136, 0.6, 7.0), ribMat);
-    rearCatwalk.position.set(ox, oy + 11.5, oz + 29.5);
-    const rearLight = new THREE.Mesh(new THREE.BoxGeometry(130, 0.18, 0.22), stripWarmMat);
-    rearLight.position.set(ox, oy + 11.9, oz + 26.0);
+    const rearCatwalk = new THREE.Mesh(new THREE.BoxGeometry(174, 0.6, 7.2), ribMat);
+    rearCatwalk.position.set(ox, oy + 12.5, oz + 40.0);
+    const rearLight = new THREE.Mesh(new THREE.BoxGeometry(168, 0.18, 0.22), stripWarmMat);
+    rearLight.position.set(ox, oy + 12.9, oz + 36.4);
     staticArch.add(rearCatwalk, rearLight);
 
-    for (let rx = -60; rx <= 60; rx += 15.0) {
-      const colRear = new THREE.Mesh(new THREE.BoxGeometry(1.7, 24, 2.2), ribMat);
-      colRear.position.set(ox + rx, oy + 12, oz + 32);
-      const roofBeam = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.8, 66), ribMat);
-      roofBeam.position.set(ox + rx, oy + 23.1, oz);
-      const lightBar = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.18, 46), stripWarmMat);
-      lightBar.position.set(ox + rx, oy + 22.1, oz - 1);
+    for (let rx = -78; rx <= 78; rx += 15.6) {
+      const colRear = new THREE.Mesh(new THREE.BoxGeometry(1.7, 27, 2.2), ribMat);
+      colRear.position.set(ox + rx, oy + 13.5, oz + 43);
+      const roofBeam = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.8, 82), ribMat);
+      roofBeam.position.set(ox + rx, oy + 26.2, oz + 2);
+      const lightBar = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.18, 58), stripWarmMat);
+      lightBar.position.set(ox + rx, oy + 25.1, oz + 1);
       staticArch.add(colRear, roofBeam, lightBar);
     }
 
-    for (let gz = -28; gz <= 22; gz += 5.5) {
-      for (const gx of [-48, -24, 0, 24, 48]) {
+    for (let gz = -34; gz <= 26; gz += 5.5) {
+      for (const gx of [-64, -32, 0, 32, 64]) {
         const dot = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.08, 0.35), stripCyanMat);
         dot.position.set(ox + gx, oy + 0.04, oz + gz);
         staticArch.add(dot);
@@ -923,30 +937,32 @@ export class JediStarfighterMission {
     const bayMid = (JEDI_HANGAR_SHIPS.length - 1) * 0.5;
     for (let i = 0; i < JEDI_HANGAR_SHIPS.length; i++) {
       const sp = JEDI_HANGAR_SHIPS[i];
-      const bx = ox + (i - bayMid) * 17.6;
-      const bz = oz + 4.5 + Math.abs(i - bayMid) * 1.45;
+      const padR = sp.padRadius ?? 6.8;
+      const bx = ox + (sp.bayOffX ?? (i - bayMid) * 19.0);
+      const bz = oz + 6.5 + Math.abs(i - bayMid) * 1.5;
       const bayPos = new THREE.Vector3(bx, oy, bz);
       this.hangarBayPositions.push(bayPos);
 
-      const padBase = new THREE.Mesh(new THREE.CylinderGeometry(7.0, 7.6, 0.32, 8), ribMat);
+      const padBase = new THREE.Mesh(new THREE.CylinderGeometry(padR, padR + 0.6, 0.32, 8), ribMat);
       padBase.position.set(bx, oy + 0.16, bz);
-      const padInner = new THREE.Mesh(new THREE.CylinderGeometry(6.0, 6.0, 0.36, 8), deckMat);
+      const padInner = new THREE.Mesh(new THREE.CylinderGeometry(padR - 0.95, padR - 0.95, 0.36, 8), deckMat);
       padInner.position.set(bx, oy + 0.18, bz);
       staticArch.add(padBase, padInner);
 
       for (const s of [-1, 1]) {
-        const haz = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.06, 9.4), hazardGoldMat);
-        haz.position.set(bx + s * 7.4, oy + 0.04, bz);
+        const haz = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.06, padR * 1.25), hazardGoldMat);
+        haz.position.set(bx + s * (padR + 0.42), oy + 0.04, bz);
         staticArch.add(haz);
       }
 
-      // Astromech unit & Republic ammo crate beside each Jedi pad
+      // Astromech unit & Republic ammo crate stationed outside the 1:1 pad perimeter
+      const propR = padR + 1.1;
       const crate = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.1, 1.3), republicRedMat);
-      crate.position.set(bx + 5.8, oy + 0.55, bz + 4.4);
+      crate.position.set(bx + propR * 0.72, oy + 0.55, bz + propR * 0.68);
       const astroBody = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.86, 10), droidWhiteMat);
-      astroBody.position.set(bx - 5.4, oy + 0.55, bz + 3.8);
+      astroBody.position.set(bx - propR * 0.70, oy + 0.55, bz + propR * 0.64);
       const astroDome = new THREE.Mesh(new THREE.SphereGeometry(0.38, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), republicRedMat);
-      astroDome.position.set(bx - 5.4, oy + 0.98, bz + 3.8);
+      astroDome.position.set(bx - propR * 0.70, oy + 0.98, bz + propR * 0.64);
       staticArch.add(crate, astroBody, astroDome);
 
       const ringMat = new THREE.MeshBasicMaterial({
@@ -954,17 +970,17 @@ export class JediStarfighterMission {
         transparent: true,
         opacity: i === 0 ? 0.95 : 0.25,
       });
-      const ring = new THREE.Mesh(new THREE.RingGeometry(6.15, 6.65, 32).rotateX(-Math.PI / 2), ringMat);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(padR - 0.82, padR - 0.32, 32).rotateX(-Math.PI / 2), ringMat);
       ring.position.set(bx, oy + 0.38, bz);
       hg.add(ring);
       this.hangarBayRings.push(ring);
 
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(8.2, 21.5, 20, 1, true), beamMat.clone());
-      cone.position.set(bx, oy + 11.0, bz);
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(Math.max(7.2, padR * 1.05), 24.5, 20, 1, true), beamMat.clone());
+      cone.position.set(bx, oy + 12.6, bz);
       hg.add(cone);
       this.hangarBayBeams.push(cone);
 
-      // Authentic FotG / Sketchfab 3D Starfighter parked on the pad with radiator flaps / S-foils folded in!
+      // Authentic FotG / Sketchfab 3D Starfighter parked at true 1:1 canon scale with wings folded & flush deck contact!
       const holder = new THREE.Group();
       const built = buildFotgFighterMesh(sp.variant) ?? buildRogueLiteFighterMesh(sp.variant);
       built.model.scale.setScalar(sp.padScale);
@@ -974,9 +990,14 @@ export class JediStarfighterMission {
           fp.group.rotation[ax] = fp.closedAngle;
         }
       }
-      const gearObj = built.model.getObjectByName('gear');
-      if (gearObj) gearObj.visible = true;
+      built.model.traverse((c) => {
+        if (c.name === 'gear') c.visible = true;
+      });
       for (const pl of built.plumes) pl.visible = false;
+      for (const mf of built.muzzleFlashes) mf.visible = false;
+      const bounds = computeParkedShipBounds(built.model);
+      sp.padY = 0.38 - bounds.minY;
+      sp.lookHeight = 0.38 + Math.max(0.85, bounds.size.y * 0.46);
       holder.add(built.model);
       holder.position.set(bx, oy + sp.padY, bz);
       holder.rotation.y = Math.PI;
@@ -985,12 +1006,12 @@ export class JediStarfighterMission {
     }
 
     // Magnetic Containment Field Portal Frame + Glowing Blue Forcefield looking out over Geonosis Orbit
-    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(144, 4.2, 3.2), ribMat);
-    frameTop.position.set(ox, oy + 22.0, HANGAR_SHIELD_Z);
+    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(184, 4.2, 3.2), ribMat);
+    frameTop.position.set(ox, oy + 25.2, HANGAR_SHIELD_Z);
     staticArch.add(frameTop);
     for (const side of [-1, 1]) {
-      const jamb = new THREE.Mesh(new THREE.BoxGeometry(8.0, 22, 3.2), ribMat);
-      jamb.position.set(ox + side * 68, oy + 11, HANGAR_SHIELD_Z);
+      const jamb = new THREE.Mesh(new THREE.BoxGeometry(8.0, 25, 3.2), ribMat);
+      jamb.position.set(ox + side * 88, oy + 12.5, HANGAR_SHIELD_Z);
       staticArch.add(jamb);
     }
 
@@ -1027,8 +1048,8 @@ export class JediStarfighterMission {
         }
       `,
     });
-    const shieldPlane = new THREE.Mesh(new THREE.PlaneGeometry(128, 19.6), this.hangarShieldMat);
-    shieldPlane.position.set(ox, oy + 10.0, HANGAR_SHIELD_Z);
+    const shieldPlane = new THREE.Mesh(new THREE.PlaneGeometry(168, 23.6), this.hangarShieldMat);
+    shieldPlane.position.set(ox, oy + 11.8, HANGAR_SHIELD_Z);
     hg.add(shieldPlane);
 
     // 360-degree Deep-Space Starfield Skybox + Colossal 3D Ringed Red Planet Geonosis outside the Acclamator launch aperture!
@@ -1224,12 +1245,13 @@ export class JediStarfighterMission {
     const baseYaw = -0.44 + this.hangarOrbitYaw;
     const pitch = 0.16 + this.hangarOrbitPitch;
     const horiz = Math.cos(pitch) * sp.camDist;
+    const lookY = sp.lookHeight ?? sp.padY + 0.45;
     outPos.set(
       padPos.x + Math.sin(baseYaw) * horiz,
-      padPos.y + sp.padY + sp.camHeight + Math.sin(pitch) * sp.camDist * 0.55,
+      padPos.y + lookY + sp.camHeight * 0.55 + Math.sin(pitch) * sp.camDist * 0.55,
       padPos.z - Math.cos(baseYaw) * horiz,
     );
-    outLook.set(padPos.x, padPos.y + sp.padY + 0.45, padPos.z);
+    outLook.set(padPos.x, padPos.y + lookY, padPos.z);
   }
 
   // ============================================================================
@@ -1361,7 +1383,7 @@ export class JediStarfighterMission {
     this.wingmen = [];
     const nymGroup = new THREE.Group();
     const builtNym = buildFotgFighterMesh('uwing', true) ?? buildRogueLiteFighterMesh('uwing');
-    builtNym.model.scale.setScalar(0.84);
+    builtNym.model.scale.setScalar(1.0);
     nymGroup.add(builtNym.model);
     wg.add(nymGroup);
     this.wingmen.push({
@@ -1376,7 +1398,7 @@ export class JediStarfighterMission {
 
     const siriGroup = new THREE.Group();
     const builtSiri = buildFotgFighterMesh('delta7', true) ?? buildRogueLiteFighterMesh('delta7');
-    builtSiri.model.scale.setScalar(0.92);
+    builtSiri.model.scale.setScalar(1.0);
     siriGroup.add(builtSiri.model);
     wg.add(siriGroup);
     this.wingmen.push({
@@ -1645,7 +1667,7 @@ export class JediStarfighterMission {
     // ------------------------------------------------------------------------
     const tothGroup = new THREE.Group();
     const builtToth = buildFotgFighterMesh('firespray', true) ?? buildRogueLiteFighterMesh('firespray');
-    builtToth.model.scale.setScalar(1.18);
+    builtToth.model.scale.setScalar(1.0);
     tothGroup.add(builtToth.model);
     tothGroup.position.set(0, 225, BASIN_Z - 260);
     tothGroup.visible = false;
@@ -1710,7 +1732,7 @@ export class JediStarfighterMission {
         ? buildRogueLiteFighterMesh(variant)
         : buildFotgFighterMesh(variant, true)) ?? buildRogueLiteFighterMesh(variant);
     const g = new THREE.Group();
-    built.model.scale.setScalar(0.88);
+    built.model.scale.setScalar(1.0);
     g.add(built.model);
     return g;
   }

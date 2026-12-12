@@ -1440,7 +1440,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape Order 42</h1>
-          <div class="menuMeta" id="versionBadge">v0.19.8</div>
+          <div class="menuMeta" id="versionBadge">v0.19.9</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -1467,7 +1467,7 @@
             <button class="menuBtn" id="btnCoruscant" data-act="view:coruscant">Coruscant Speeders <span class="key">Ep. II Chase &amp; City</span></button>
             <button class="menuBtn" id="btnO66Continue" data-act="level:o66_continue" style="display:none">Continue Order 66 <span class="key" id="o66CpLabel">Act 1</span></button>
             <button class="menuBtn" id="btnO66New" data-act="level:o66_new">Order 66 <span class="key">Story</span></button>
-            <button class="menuBtn" id="btnMeridian" data-act="level:meridian">Meridian Isle <span class="key">Sandbox</span></button>
+            <button class="menuBtn" id="btnMeridian" data-act="level:meridian">Meridian Outpost <span class="key">Island Base</span></button>
           </div>
 
           <div class="navDivider"></div>
@@ -1582,7 +1582,6 @@
             <button class="menuBtn" id="btnFlightY" data-act="flightY">Flight Pitch <span class="key">Inverted</span></button>
             <button class="menuBtn" id="btnCockpitCam" data-act="cockpitCam">Starship View <span class="key">Standard</span></button>
             <button class="menuBtn" id="btnTouchCtrl" data-act="touchCtrl">Touch Controls <span class="key">Auto</span></button>
-            <button class="menuBtn" data-sandbox-only="1" id="btnSkateMode" data-act="skateMode">Skate Controls <span class="key">Skater XL</span></button>
             <button class="menuBtn" id="btnMute" data-act="mute">Audio <span class="key">On</span></button>
             <button class="menuBtn" id="btnMusic" data-act="music">Music <span class="key">On</span></button>
             <button class="menuBtn" data-act="help">Controls Reference <span class="key">H</span></button>
@@ -1598,7 +1597,6 @@
         <div id="debugView" class="subView">
           <div class="subHeading">Debug Spawn &amp; Teleport</div>
           <div class="navGroup">
-            <button class="menuBtn" data-sandbox-only="1" data-act="spawn:car">GT3 Corvette C5.R <span class="key">F1</span></button>
             <button class="menuBtn" data-sandbox-only="1" data-act="spawn:ship">X-Wing <span class="key">F2</span></button>
             <button class="menuBtn" data-act="spawn:speeder">Speeder Bike <span class="key">F3</span></button>
             <button class="menuBtn" data-sandbox-only="1" data-act="spawn:podracer">Podracer <span class="key">F4</span></button>
@@ -1609,10 +1607,10 @@
             <button class="menuBtn" data-act="spawn:arc170">ARC-170 <span class="key">F9</span></button>
             <button class="menuBtn" data-sandbox-only="1" data-act="spawn:vulture">CIS Vulture Droid</button>
             <button class="menuBtn" data-sandbox-only="1" data-act="spawn:tridroid">Droid Tri-Fighter</button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="tp:garrison">Teleport: Garrison &amp; Walkers</button>
             <button class="menuBtn" data-sandbox-only="1" data-act="tp:temple">Teleport: Jedi Temple</button>
-            <button class="menuBtn" data-sandbox-only="1" data-act="tp:skatepark">Teleport: Skatepark</button>
-            <button class="menuBtn" data-sandbox-only="1" data-act="tp:circuit">Teleport: Race Circuit</button>
-            <button class="menuBtn" data-sandbox-only="1" data-act="tp:skyport">Teleport: Spaceport</button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="tp:circuit">Teleport: Podrace Canyon</button>
+            <button class="menuBtn" data-sandbox-only="1" data-act="tp:skyport">Teleport: Adelphi Flight Deck</button>
             <button class="menuBtn" data-act="tp:space">Orbit: Capital Ship Battle</button>
           </div>
           <div class="actionRow">
@@ -1872,7 +1870,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.19.8';
+          s.src = './dist/assets/game.js?v=0.19.9';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

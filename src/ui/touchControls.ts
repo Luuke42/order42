@@ -558,9 +558,7 @@ export class TouchControls {
             { icon: UI_ICONS.saber, aria: 'Ignite Lightsaber', cls: 'cyan', key: 'KeyT', tap: true },
             { icon: UI_ICONS.forceCast, aria: 'Cast Force Power', cls: 'gold', key: 'KeyV' },
             { icon: UI_ICONS.jump, aria: 'Jump', key: 'Space', tap: true },
-            inO66
-              ? { icon: UI_ICONS.staff, aria: 'Toggle Dual-Blade Staff', cls: 'cyan', key: 'KeyU', tap: true }
-              : { icon: UI_ICONS.board, aria: 'Mount Skateboard', key: 'KeyB', tap: true },
+            { icon: UI_ICONS.staff, aria: 'Toggle Dual-Blade Staff', cls: 'cyan', key: 'KeyU', tap: true },
             { icon: UI_ICONS.roll, aria: 'Dodge Roll', key: 'KeyC', tap: true },
             { icon: UI_ICONS.exit, aria: 'Enter Vehicle', cls: 'cyan', key: 'KeyF', tap: true },
           ];

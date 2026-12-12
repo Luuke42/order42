@@ -122,3 +122,8 @@ export function getTerrainPhotoUniform(key: TerrainPhotoKey): { value: THREE.Tex
   }
   return u;
 }
+
+/** Return the preloaded seamless photogrammetry `THREE.Texture` directly for MeshStandardMaterial maps/bumpMaps. */
+export function getTerrainPhotoTexture(key: TerrainPhotoKey): THREE.Texture {
+  return getTerrainPhotoUniform(key).value;
+}

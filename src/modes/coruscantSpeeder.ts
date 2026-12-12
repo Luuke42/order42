@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Game } from '../game';
 import { PAD } from '../core/input';
 import { clamp, damp, dampAngle, distPointSeg3, lerp, mulberry32 } from '../core/math';
+import { protectCustomShaderMaterial, protectCustomShaderObject } from '../entities/fotgModels';
 
 export type CoruscantModeKind = 'chase' | 'freeroam';
 export type AirspeederId = 'xj6' | 'koro2' | 'csf_patrol';
@@ -297,10 +298,11 @@ float corFloorFogAmount(float worldY) {
 function createCoruscantTowerMaterial(): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.42,
-    metalness: 0.44,
+    roughness: 0.44,
+    metalness: 0.18,
   });
-  mat.customProgramCacheKey = () => 'coruscant-infinite-facade-v2';
+  protectCustomShaderMaterial(mat);
+  mat.customProgramCacheKey = () => 'coruscant-infinite-facade-v3';
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -344,15 +346,15 @@ function createCoruscantTowerMaterial(): THREE.MeshStandardMaterial {
         vec3 cN = normalize(vCorWorldNrm);
         float uWall = abs(cN.x) > abs(cN.z) ? vCorWorldPos.z : vCorWorldPos.x;
         // Architectural fluted durasteel ribbing & spandrel ledges
-        float flute = 0.84 + 0.16 * sin(uWall * 2.32);
-        float ledge = 0.88 + 0.12 * step(0.82, fract(vCorWorldPos.y / 2.05));
-        vec3 baseHull = diffuseColor.rgb * vec3(0.22, 0.26, 0.34) * flute * ledge;
-        // Golden Coruscant sunset illumination on high spires (> +180 m)
-        float sunBand = smoothstep(150.0, 440.0, vCorWorldPos.y);
-        baseHull += sunBand * vec3(0.16, 0.095, 0.048) * max(0.0, cN.x * 0.65 + cN.y * 0.45 + 0.35);
+        float flute = 0.82 + 0.18 * sin(uWall * 2.32);
+        float ledge = 0.86 + 0.14 * step(0.82, fract(vCorWorldPos.y / 2.05));
+        vec3 baseHull = diffuseColor.rgb * vec3(0.24, 0.28, 0.37) * flute * ledge;
+        // Golden Coruscant sunset illumination on high spires (> +140 m)
+        float sunBand = smoothstep(135.0, 430.0, vCorWorldPos.y);
+        baseHull += sunBand * vec3(0.20, 0.115, 0.056) * max(0.0, cN.x * 0.65 + cN.y * 0.45 + 0.38);
         // Cool cyan-violet urban light-scattering in lower canyon levels
-        float deepBounce = 1.0 - smoothstep(-170.0, 40.0, vCorWorldPos.y);
-        baseHull += deepBounce * vec3(0.045, 0.068, 0.115);
+        float deepBounce = 1.0 - smoothstep(-170.0, 50.0, vCorWorldPos.y);
+        baseHull += deepBounce * vec3(0.055, 0.082, 0.138);
         diffuseColor.rgb = baseHull;`,
       )
       .replace(
@@ -1099,6 +1101,7 @@ export class CoruscantSpeederMode {
     // Rebuild selected player 3D speeder mesh + dedicated hero key light
     this.playerGroup.clear();
     const builtSpeeder = buildAirspeederMesh(this.speederId);
+    protectCustomShaderObject(builtSpeeder.root);
     this.playerGroup.add(builtSpeeder.root);
     this.playerLight.position.set(0, 3.1, -3.4);
     this.playerGroup.add(this.playerLight);
@@ -1269,12 +1272,13 @@ export class CoruscantSpeederMode {
     brRailB.dispose();
 
     const bridgeMat = new THREE.MeshStandardMaterial({
-      color: 0x384860,
-      metalness: 0.54,
-      roughness: 0.34,
-      emissive: new THREE.Color(0x224a72),
-      emissiveIntensity: 0.85,
+      color: 0x3e506a,
+      metalness: 0.24,
+      roughness: 0.36,
+      emissive: new THREE.Color(0x244e78),
+      emissiveIntensity: 0.88,
     });
+    protectCustomShaderMaterial(bridgeMat);
     applyHeightFloorFog(bridgeMat, 'coruscant-bridge-floorfog-v1');
     this.bridgeInst = new THREE.InstancedMesh(bridgeGeo, bridgeMat, MAX_BRIDGE);
 
@@ -1328,6 +1332,7 @@ export class CoruscantSpeederMode {
 
     // Zam Wesell's green Koro-2 Exodrive Assassin Speeder
     const builtZam = buildAirspeederMesh('koro2');
+    protectCustomShaderObject(builtZam.root);
     builtZam.root.scale.setScalar(1.26);
     this.zamGroup.add(builtZam.root);
     const zamBeacon = new THREE.PointLight(0x52ff8a, 2.0, 26);
@@ -1494,10 +1499,11 @@ export class CoruscantSpeederMode {
     cab.dispose();
 
     const hullMat = new THREE.MeshStandardMaterial({
-      color: 0xa8bcd4,
-      metalness: 0.40,
-      roughness: 0.28,
+      color: 0xb2c6de,
+      metalness: 0.22,
+      roughness: 0.30,
     });
+    protectCustomShaderMaterial(hullMat);
     applyHeightFloorFog(hullMat, 'coruscant-traffic-hull-floorfog-v1');
 
     // Twin pinpoint warm-white headlights (+Z) & sleek crimson-amber Coruscant taillight pods (-Z)
@@ -2107,18 +2113,18 @@ export class CoruscantSpeederMode {
       inp.rumble(60, 0.16, 0.14);
     }
 
-    // 1. Steering (A/D, LeftStick X, RightStick X, and Mouse X)
+    // 1. Steering (A/D, LeftStick X, RightStick X, Mouse X, or direct touch drag)
     const kbYaw = (inp.down('KeyA') ? 1 : 0) - (inp.down('KeyD') ? 1 : 0);
     const padLx = inp.pad.connected || inp.virtualStick.active ? -inp.pad.lx : 0;
     const padRx = inp.pad.connected || inp.virtualStick.rightActive ? -inp.pad.rx : 0;
-    const mouseYaw = !inp.isTouch ? clamp(-inp.mouseDX * 0.016, -1.25, 1.25) : 0;
-    const yawIn = clamp(kbYaw * 0.92 + padLx * 0.78 + padRx * 0.96 + mouseYaw, -1.25, 1.25);
+    const mouseYaw = !inp.virtualStick.rightActive ? clamp(-inp.mouseDX * 0.016, -1.25, 1.25) : 0;
+    const yawIn = clamp(kbYaw * 0.92 + padLx * 0.82 + padRx * 0.96 + mouseYaw, -1.25, 1.25);
 
     // 2. Full 3D Vertical Pitch (soar to +585 m spires or dive to -204 m canyon floor fog!)
     const invY = this.game.invertFlightY ? -1 : 1;
     const kbPitch = (inp.down('ArrowUp') || inp.down('KeyR') ? 1 : 0) - (inp.down('ArrowDown') || inp.down('KeyF') ? 1 : 0);
     const padRy = inp.pad.connected || inp.virtualStick.rightActive ? inp.pad.ry * invY : 0;
-    const mousePitch = !inp.isTouch ? clamp(inp.mouseDY * 0.014 * invY, -1.2, 1.2) : 0;
+    const mousePitch = !inp.virtualStick.rightActive ? clamp(inp.mouseDY * 0.014 * invY, -1.2, 1.2) : 0;
     const pitchIn = clamp(kbPitch * 0.9 + padRy * 0.95 + mousePitch, -1.2, 1.2);
 
     // 3. Throttle, Air-Brake, & Overdrive Boost

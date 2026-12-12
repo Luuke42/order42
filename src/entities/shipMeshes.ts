@@ -2924,16 +2924,53 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     contrailOffsets = [new THREE.Vector3(-span, 0.3, -1.8), new THREE.Vector3(span, 0.3, -1.8)];
   }
 
+  const ROGUE_LITE_CANON_SCALE: Record<string, number> = {
+    tie_fighter: 1.35,
+    tie_interceptor: 1.65,
+    tie_phantom: 1.68,
+    tie_defender: 1.62,
+    tie_avenger: 1.68,
+    tie_bomber: 1.85,
+    vulture: 1.55,
+    hyena: 2.55,
+    tridroid: 1.20,
+    awing: 1.44,
+    vwing: 1.64,
+    nantex: 2.04,
+    ywing: 2.08,
+    n1: 1.83,
+    delta7: 1.38,
+    eta2_anakin: 0.95,
+    eta2_obiwan: 0.95,
+    bwing: 2.60,
+    lambda: 3.10,
+    cis_shuttle: 3.10,
+    yt1300: 4.80,
+    firespray: 3.10,
+    cloud_car: 1.11,
+    snowspeeder: 0.73,
+    v19: 1.28,
+    arc170: 2.28,
+    uwing: 2.75,
+    starfighter: 1.65,
+    z95: 1.58,
+    ewing: 1.50,
+  };
+  const canonS = ROGUE_LITE_CANON_SCALE[variant] ?? 1.65;
+  const root = new THREE.Group();
+  model.scale.setScalar(canonS);
+  root.add(model);
+
   return {
-    model,
+    model: root,
     engines,
     plumes,
     plumeOuterMat,
     plumeCoreMat,
     muzzleFlashes,
-    muzzleOffsets,
-    contrailOffsets,
-    gearHeight: 1.5,
+    muzzleOffsets: muzzleOffsets.map((v) => v.multiplyScalar(canonS)),
+    contrailOffsets: contrailOffsets.map((v) => v.multiplyScalar(canonS)),
+    gearHeight: 1.5 * canonS,
     baseGlowHex,
     boostGlowHex,
     plumeOuterHex,

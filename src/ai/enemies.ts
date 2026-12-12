@@ -1497,7 +1497,7 @@ export class Fighter {
       (game.isMobileGraphics
         ? buildRogueLiteFighterMesh('tie_interceptor', elite)
         : buildTieInterceptorMesh({ eliteStripe: elite }));
-    built.model.children.forEach((c) => { if (c.name === 'gear') c.visible = false; });
+    built.model.traverse((c) => { if (c.name === 'gear') c.visible = false; });
     for (const p of built.plumes) {
       p.visible = true;
       p.scale.set(game.isMobileGraphics ? 1 : 0.95, game.isMobileGraphics ? 1 : 0.95, 0.9);
@@ -1643,17 +1643,6 @@ export class EnemyManager {
     for (const [dx, dz] of [[-9, 27], [9, 27], [-14, 44], [14, 44]]) {
       const d = new Duelist(game, new THREE.Vector3(x + dx, tY, z + dz));
       this.sandboxGround.push(d); this.duelists.push(d);
-    }
-    // 2 Imperial AT-ST Scout Walkers patrolling the Skyport outer perimeter & Temple outer approach plain
-    const walkerRoutes: [number, number][][] = [
-      [[-375, 225], [-335, 268], [-365, 295]],
-      [[-340, -295], [-305, -345], [-348, -360]],
-    ];
-    for (const route of walkerRoutes) {
-      const pts = route.map(([wx, wz]) => new THREE.Vector3(wx, game.terrain.heightAt(wx, wz), wz));
-      const w = new AtStWalkerEnemy(game, pts);
-      this.sandboxGround.push(w);
-      this.walkers.push(w);
     }
     this.ground = [...this.sandboxGround];
     // 12 patrolling Imperial TIE Interceptors in Meridian Isle skies (4 active in Mobile mode)

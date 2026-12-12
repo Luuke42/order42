@@ -86,65 +86,59 @@ function getDenimTexture(): THREE.Texture {
   const img = ctx.createImageData(size, size);
   const data = img.data;
 
-  // Base #294772 = (41, 71, 114), Dark twill #213a60 = (33, 58, 96), Light twill #385c8e = (56, 92, 142)
+  // Realistic weathered charcoal-slate Jedi / Ronin heavy cloth trousers (#25282e base)
   for (let y = 0; y < size; y++) {
     const v = y / size;
-    // Slight vertical slub yarn variation (periodic mod 256)
-    const warpSlub = (hash2D(y & 255, 17) - 0.5) * 6.5;
+    const warpSlub = (hash2D(y & 255, 17) - 0.5) * 5.0;
 
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      const weftSlub = (hash2D(x & 255, 53) - 0.5) * 5.5;
-      const microGrain = (hash2D(x & 255, y & 255) - 0.5) * 8.0;
+      const weftSlub = (hash2D(x & 255, 53) - 0.5) * 4.5;
+      const microGrain = (hash2D(x & 255, y & 255) - 0.5) * 6.5;
 
-      // Diagonal right-hand 4-px twill rib (tiles cleanly across 256)
       const diag = (x + y * 2) & 3;
-      let r = 41;
-      let g = 71;
-      let b = 114;
+      let r = 38;
+      let g = 41;
+      let b = 47;
       if (diag === 0) {
-        r = 33; g = 58; b = 96; // #213a60 deep indigo groove
+        r = 31; g = 34; b = 40;
       } else if (diag === 2) {
-        r = 56; g = 92; b = 142; // #385c8e raised twill ridge
+        r = 46; g = 50; b = 57;
       } else if (diag === 1) {
-        r = 45; g = 76; b = 121;
+        r = 41; g = 44; b = 51;
       }
 
-      // Subtle thigh & knee fade + horizontal whisker creases centered around front/back panel (u ~ 0.5, v ~ 0.22..0.56)
       const dxCenter = (u - 0.5) / 0.30;
       const dyFade = (v - 0.37) / 0.21;
       const radialFade = Math.max(0, 1 - (dxCenter * dxCenter + dyFade * dyFade));
-      let fadeLift = radialFade * radialFade * 17.0;
+      let fadeLift = radialFade * radialFade * 9.0;
 
-      // Whisker ripples near upper thigh & knee crease
       if (radialFade > 0.05) {
         const curveY = y + Math.round(dxCenter * dxCenter * 9);
         const whiskerWave = Math.sin((curveY / size) * Math.PI * 26);
         if (whiskerWave > 0.35) {
-          fadeLift += (whiskerWave - 0.35) * radialFade * 13.0;
+          fadeLift += (whiskerWave - 0.35) * radialFade * 7.0;
         }
       }
 
-      // Felled dark seam grooves right at inseam (x near 0) and outseam (x near 255)
       let seamShade = 0;
-      if (x <= 2 || x >= 253) seamShade = -14;
-      else if (x === 249) seamShade = -9;
+      if (x <= 2 || x >= 253) seamShade = -12;
+      else if (x === 249) seamShade = -7;
 
-      // Folded cuff hem shadow near bottom (y >= 248)
-      if (y >= 249) seamShade -= 10;
+      if (y >= 249) seamShade -= 8;
 
       const delta = warpSlub * 0.45 + weftSlub * 0.55 + microGrain + seamShade;
       const idx = (y * size + x) * 4;
-      data[idx] = Math.max(0, Math.min(255, Math.round(r + delta + fadeLift * 0.78)));
-      data[idx + 1] = Math.max(0, Math.min(255, Math.round(g + delta + fadeLift * 0.94)));
-      data[idx + 2] = Math.max(0, Math.min(255, Math.round(b + delta + fadeLift * 1.12)));
+      data[idx] = Math.max(0, Math.min(255, Math.round(r + delta + fadeLift * 0.85)));
+      data[idx + 1] = Math.max(0, Math.min(255, Math.round(g + delta + fadeLift * 0.88)));
+      data[idx + 2] = Math.max(0, Math.min(255, Math.round(b + delta + fadeLift * 0.92)));
       data[idx + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
 
-  // Crisp golden-ochre (#d69b3e) topstitching along side seams & ankle cuff hem
-  ctx.strokeStyle = '#d69b3e';
+  // Subtle dark slate reinforced combat seam stitching (no bright denim orange)
+  ctx.strokeStyle = '#3c424c';
   ctx.lineCap = 'round';
 
   // Double-needle outseam topstitching (near u = 1.0 -> x = 245.5 & 251.5)

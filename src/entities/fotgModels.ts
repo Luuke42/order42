@@ -247,9 +247,24 @@ const _skipTierObjects = new WeakSet<THREE.Object3D>();
 const _skipTierMaterials = new WeakSet<THREE.Material>();
 const _downscaledTextures = new WeakSet<THREE.Texture>();
 
+export function protectCustomShaderMaterial<T extends THREE.Material>(mat: T): T {
+  _skipTierMaterials.add(mat);
+  return mat;
+}
+
+export function protectCustomShaderObject<T extends THREE.Object3D>(obj: T): T {
+  obj.traverse((o) => _skipTierObjects.add(o));
+  return obj;
+}
+
 function isMaterialTierEligible(mt: THREE.Material | null | undefined): mt is THREE.MeshStandardMaterial {
   if (!mt || typeof mt !== 'object' || !(mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) return false;
   if (_skipTierMaterials.has(mt)) return false;
+  const hasCustomShader =
+    !_aztecHookedMats.has(mt) &&
+    typeof mt.onBeforeCompile === 'function' &&
+    mt.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile;
+  if (hasCustomShader) return false;
   return true;
 }
 
@@ -1089,18 +1104,159 @@ function getCisDroidVisorTex(): THREE.CanvasTexture {
   return t;
 }
 
+export const CANON_SHIP_GLB_SCALE: Record<ShipVariant, number> = {
+  starfighter: 1.025, // T-65B X-Wing: 12.20m GLB -> 12.50m canon length (11.24m span)
+  awing: 0.720, // RZ-1 A-Wing: 9.60m GLB -> 6.91m canon length (4.51m width)
+  ywing: 1.177, // BTL-A4 Y-Wing: 13.80m GLB -> 16.24m canon length (8.24m width)
+  uwing: 1.280, // UT-60D U-Wing: 14.60m GLB -> 18.69m hull / 24.98m folded canon length (27.3m open span)
+  bwing: 1.018, // A/SF-01 B-Wing: 16.61m GLB -> 16.91m canon airfoil span
+  ewing: 1.000, // E-Wing Escort: 11.20m canon length
+  yt1300: 1.782, // YT-1300 Millennium Falcon: 19.50m GLB -> 34.75m canon length (25.48m width)
+  arc170: 0.947, // ARC-170 Heavy Fighter: 23.87m GLB -> 22.60m canon wingspan (13.45m length)
+  tie_fighter: 0.941, // TIE/ln Fighter: 6.80m GLB -> 6.40m canon length (7.57m panel height)
+  tie_interceptor: 1.000, // TIE/IN Interceptor: 9.60m canon length
+  tie_bomber: 0.755, // TIE/sa Bomber: 10.60m GLB -> 8.00m canon length (8.69m width)
+  tie_phantom: 0.860, // V38 TIE Phantom: 11.40m GLB -> 9.80m canon length
+  lambda: 1.282, // Lambda T-4a Shuttle: 15.60m GLB -> 20.00m canon length
+  vwing: 0.963, // Alpha-3 Nimbus V-Wing: 8.20m GLB -> 7.90m canon length
+  z95: 1.035, // Z-95 Headhunter: 11.40m GLB -> 11.80m canon length
+  n1: 1.038, // Naboo N-1 Starfighter: 10.60m GLB -> 11.00m canon length
+  delta7: 0.860, // Delta-7 Aethersprite: 9.30m GLB -> 8.00m canon length (3.90m width)
+  eta2_anakin: 0.724, // Eta-2 Actis Interceptor: 7.56m GLB -> 5.47m canon length (4.60m width)
+  eta2_obiwan: 0.724, // Eta-2 Actis Interceptor: 7.56m GLB -> 5.47m canon length (4.60m width)
+  vulture: 0.967, // CIS Navy Vulture Droid: 7.20m GLB -> 6.96m canon length
+  tridroid: 0.794, // Droid Tri-Fighter: 6.80m GLB -> 5.40m canon length (3.30m width)
+  hyena: 1.377, // CIS Hyena Droid Bomber: 9.06m GLB -> 12.48m canon length (9.21m width)
+  nantex: 0.931, // Geonosian Nantex: 10.53m GLB -> 9.80m canon length
+  cis_shuttle: 1.033, // CIS Sheathipede Shuttle: 19.36m GLB -> 20.00m canon length
+  tie_defender: 0.955, // TIE/D Defender: 9.63m GLB -> 9.20m canon length
+  tie_avenger: 1.030, // TIE/ad Avenger: 9.49m GLB -> 9.77m canon length
+  firespray: 1.327, // Firespray-31 Patrol Craft: 16.20m GLB -> 21.50m canon flight length
+  cloud_car: 0.891, // Storm IV Twin-Pod Cloud Car: 7.86m GLB -> 7.00m canon length
+  snowspeeder: 0.656, // T-47 Snowspeeder: 8.08m GLB -> 5.30m canon length
+  v19: 0.955, // V-19 Torrent: 12.56m GLB -> 12.00m canon open wingspan
+};
+
+export const CANON_SHIP_HIT_RADIUS: Record<ShipVariant, number> = {
+  starfighter: 6.6,
+  awing: 4.8,
+  ywing: 7.6,
+  uwing: 10.2,
+  bwing: 8.4,
+  ewing: 6.2,
+  yt1300: 14.5,
+  arc170: 8.8,
+  tie_fighter: 5.4,
+  tie_interceptor: 5.8,
+  tie_bomber: 6.4,
+  tie_phantom: 6.4,
+  lambda: 10.8,
+  vwing: 5.2,
+  z95: 6.4,
+  n1: 5.8,
+  delta7: 5.0,
+  eta2_anakin: 4.5,
+  eta2_obiwan: 4.5,
+  vulture: 5.0,
+  tridroid: 4.5,
+  hyena: 7.2,
+  nantex: 5.4,
+  cis_shuttle: 10.2,
+  tie_defender: 6.6,
+  tie_avenger: 6.0,
+  firespray: 9.8,
+  cloud_car: 5.5,
+  snowspeeder: 4.6,
+  v19: 6.4,
+};
+
+/**
+ * Compute exact visible hull & landing-gear bounding box (excluding invisible flash helpers)
+ * so parked starships in every hangar bay rest flush on the deck at true 1:1 canon scale.
+ */
+export function computeParkedShipBounds(rootObj: THREE.Object3D): {
+  minY: number;
+  maxY: number;
+  spanX: number;
+  spanZ: number;
+  center: THREE.Vector3;
+  size: THREE.Vector3;
+} {
+  const prevPos = rootObj.position.clone();
+  rootObj.position.set(0, 0, 0);
+  rootObj.updateMatrixWorld(true);
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  const v = new THREE.Vector3();
+
+  rootObj.traverse((o) => {
+    if (!(o as THREE.Mesh).isMesh) return;
+    let cur: THREE.Object3D | null = o;
+    while (cur) {
+      if (!cur.visible) return;
+      if (cur === rootObj) break;
+      cur = cur.parent;
+    }
+    const geom = (o as THREE.Mesh).geometry;
+    const pos = geom?.getAttribute('position') as THREE.BufferAttribute | undefined;
+    if (!pos) return;
+    const mat = o.matrixWorld;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(mat);
+      if (v.x < minX) minX = v.x;
+      if (v.x > maxX) maxX = v.x;
+      if (v.y < minY) minY = v.y;
+      if (v.y > maxY) maxY = v.y;
+      if (v.z < minZ) minZ = v.z;
+      if (v.z > maxZ) maxZ = v.z;
+    }
+  });
+
+  rootObj.position.copy(prevPos);
+  rootObj.updateMatrixWorld(true);
+
+  if (!Number.isFinite(minY)) {
+    return {
+      minY: -1.4,
+      maxY: 1.6,
+      spanX: 8,
+      spanZ: 10,
+      center: new THREE.Vector3(0, 0.1, 0),
+      size: new THREE.Vector3(8, 3, 10),
+    };
+  }
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  const spanZ = maxZ - minZ;
+  return {
+    minY,
+    maxY,
+    spanX,
+    spanZ,
+    center: new THREE.Vector3((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5),
+    size: new THREE.Vector3(spanX, spanY, spanZ),
+  };
+}
+
 function buildCisDroidOpticCockpit(variant: 'tridroid' | 'vulture' | 'hyena'): THREE.Group | null {
   const hull = cloneFotgModel(variant);
   if (!hull) return null;
+  const s = CANON_SHIP_GLB_SCALE[variant] ?? 1.0;
+  hull.scale.setScalar(s);
   const root = new THREE.Group();
   // Anchor camera eye (0,0,0) directly at the droid brain's red photoreceptor lens
   // looking forward (+Z) past the real 3D nose cannon & outer arms/prongs
   if (variant === 'tridroid') {
-    hull.position.set(0, -0.34, -1.98);
+    hull.position.set(0, -0.34 * s, -1.98 * s);
   } else if (variant === 'hyena') {
-    hull.position.set(0.84, -0.92, -0.95);
+    hull.position.set(0.84 * s, -0.92 * s, -0.95 * s);
   } else {
-    hull.position.set(0, -0.36, -1.52);
+    hull.position.set(0, -0.36 * s, -1.52 * s);
   }
   hull.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
@@ -1222,8 +1378,12 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
   const model = cloneFotgModel(variant as FotgModelKey);
   if (!model) return null;
 
+  const canonScale = CANON_SHIP_GLB_SCALE[variant] ?? 1.0;
   const root = new THREE.Group();
-  root.add(model);
+  const craft = new THREE.Group();
+  craft.scale.setScalar(canonScale);
+  craft.add(model);
+  root.add(craft);
   const gearObj = model.getObjectByName('gear');
   if (gearObj) gearObj.visible = false;
   if (mobileAiLite) {
@@ -1318,7 +1478,8 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
     effLen: number;
   }[] = [];
 
-  const makePlume = (parent: THREE.Object3D, x: number, y: number, z: number, r = 0.24, len = 2.6) => {
+  const makePlume = (inParent: THREE.Object3D, x: number, y: number, z: number, r = 0.24, len = 2.6) => {
+    const parent = inParent === root ? craft : inParent;
     const effR = isTie ? r * 0.72 : r;
     const effLen = Math.max(0.20, len * (isTie ? 0.14 : 0.28));
 
@@ -1375,7 +1536,8 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
 
   const laserColor = isTie || variant === 'lambda' ? 0x48ff70 : isVulture || variant === 'firespray' ? 0xff4632 : variant === 'vwing' || variant === 'v19' || variant === 'n1' || isJediHero ? 0x44ff72 : variant === 'ywing' ? 0xff6e38 : 0xff463c;
   const flashGeo = new THREE.SphereGeometry(0.34, 8, 6);
-  const makeFlash = (parent: THREE.Object3D, x: number, y: number, z: number) => {
+  const makeFlash = (inParent: THREE.Object3D, x: number, y: number, z: number) => {
+    const parent = inParent === root ? craft : inParent;
     const grp = new THREE.Group();
     grp.position.set(x, y, z);
     if (mobileAiLite) return grp;
@@ -1964,15 +2126,15 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
 
   if (mobileAiLite) {
     // Collapse all static hull/wing submeshes & multi-engine nozzles of AI starfighters into 1 draw call per material
-    root.updateMatrixWorld(true);
-    const invRoot = root.matrixWorld.clone().invert();
+    craft.updateMatrixWorld(true);
+    const invCraft = craft.matrixWorld.clone().invert();
 
     if (pendingMobileNozzles.length > 0) {
       const worldPt = new THREE.Vector3();
       const rootPts: { x: number; y: number; z: number; effR: number; effLen: number }[] = [];
       let zSum = 0;
       for (const nz of pendingMobileNozzles) {
-        worldPt.set(nz.x, nz.y, nz.z).applyMatrix4(nz.parent.matrixWorld).applyMatrix4(invRoot);
+        worldPt.set(nz.x, nz.y, nz.z).applyMatrix4(nz.parent.matrixWorld).applyMatrix4(invCraft);
         rootPts.push({ x: worldPt.x, y: worldPt.y, z: worldPt.z, effR: nz.effR, effLen: nz.effLen });
         zSum += worldPt.z;
       }
@@ -2002,7 +2164,7 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
         const discMesh = new THREE.Mesh(mergedDiscGeo, turbineDiscMat);
         discMesh.castShadow = false;
         discMesh.receiveShadow = false;
-        root.add(discMesh);
+        craft.add(discMesh);
         engines.push(discMesh);
       }
       const mergedHubGeo = hubGeos.length === 1 ? hubGeos[0] : mergeGeometries(hubGeos, false);
@@ -2011,7 +2173,7 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
         const hubMesh = new THREE.Mesh(mergedHubGeo, turbineHubMat);
         hubMesh.castShadow = false;
         hubMesh.receiveShadow = false;
-        root.add(hubMesh);
+        craft.add(hubMesh);
       }
       const mergedConeGeo = coneGeos.length === 1 ? coneGeos[0] : mergeGeometries(coneGeos, false);
       if (coneGeos.length > 1) for (const g of coneGeos) g.dispose();
@@ -2022,7 +2184,7 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
         coneMesh.castShadow = false;
         coneMesh.receiveShadow = false;
         pGroup.add(coneMesh);
-        root.add(pGroup);
+        craft.add(pGroup);
         plumes.push(pGroup);
       }
     }
@@ -2073,6 +2235,12 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
         model.add(mm);
       }
     }
+  }
+
+  if (canonScale !== 1.0) {
+    for (const m of muzzleOffsets) m.multiplyScalar(canonScale);
+    for (const c of contrailOffsets) c.multiplyScalar(canonScale);
+    gearHeight *= canonScale;
   }
 
   return {

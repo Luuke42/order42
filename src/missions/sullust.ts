@@ -7,7 +7,7 @@ import { buildRogueLiteFighterMesh } from '../entities/shipMeshes';
 import type { Ship, ShipVariant } from '../vehicles/ship';
 import type { SpaceRadarContact, SpaceTarget } from '../world/space';
 import { clamp, damp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
-import { buildFotgFighterMesh, cloneFotgModel } from '../entities/fotgModels';
+import { buildFotgFighterMesh, CANON_SHIP_HIT_RADIUS, cloneFotgModel, computeParkedShipBounds } from '../entities/fotgModels';
 import { getTerrainPhotoUniform } from '../world/terrainTextures';
 
 export interface SullustObjective {
@@ -46,6 +46,9 @@ export interface HangarBayShipSpec {
   padY: number;
   camDist: number;
   camHeight: number;
+  bayOffX?: number;
+  padRadius?: number;
+  lookHeight?: number;
 }
 
 export const SULLUST_HANGAR_SHIPS: HangarBayShipSpec[] = [
@@ -58,10 +61,12 @@ export const SULLUST_HANGAR_SHIPS: HangarBayShipSpec[] = [
     weapons: 'Auto SW-4 Ion Turret / Astromech Repair / Dual Torpedoes',
     summary: 'Heavy armor, onboard R2 repairs, and twin proton torpedoes built for smashing Sullust transmitters and magma capacitors.',
     stats: { speed: 58, agility: 56, armor: 92, firepower: 94 },
-    padScale: 0.78,
+    padScale: 1.0,
     padY: 1.55,
-    camDist: 12.2,
-    camHeight: 3.4,
+    camDist: 16.2,
+    camHeight: 3.9,
+    bayOffX: -82,
+    padRadius: 9.2,
   },
   {
     variant: 'starfighter',
@@ -71,10 +76,12 @@ export const SULLUST_HANGAR_SHIPS: HangarBayShipSpec[] = [
     weapons: 'Quad S-Foil Lasers / S-Foil Boost / Proton Torpedo',
     summary: 'Balanced Rogue Squadron workhorse capable of canyon strike runs and high-altitude shuttle interception.',
     stats: { speed: 76, agility: 76, armor: 74, firepower: 78 },
-    padScale: 0.78,
+    padScale: 1.0,
     padY: 1.65,
-    camDist: 11.6,
-    camHeight: 3.2,
+    camDist: 14.0,
+    camHeight: 3.4,
+    bayOffX: -58,
+    padRadius: 7.8,
   },
   {
     variant: 'awing',
@@ -84,10 +91,12 @@ export const SULLUST_HANGAR_SHIPS: HangarBayShipSpec[] = [
     weapons: 'Rapid Wingtip Lasers / Afterburner / Heat Sink',
     summary: 'Blistering sublight speed and zero-heat blaster sinks for weaving through basalt canyons and catching escaping shuttles.',
     stats: { speed: 98, agility: 96, armor: 54, firepower: 76 },
-    padScale: 0.82,
-    padY: 1.42,
-    camDist: 9.8,
-    camHeight: 2.8,
+    padScale: 1.0,
+    padY: 1.15,
+    camDist: 9.4,
+    camHeight: 2.4,
+    bayOffX: -38,
+    padRadius: 5.4,
   },
   {
     variant: 'bwing',
@@ -97,10 +106,12 @@ export const SULLUST_HANGAR_SHIPS: HangarBayShipSpec[] = [
     weapons: 'Cross-Foil Boost / Composite Superlaser Beam',
     summary: 'Converges four airfoil emitters into a searing Composite Superlaser Beam that melts Imperial capacitor reactors.',
     stats: { speed: 62, agility: 60, armor: 94, firepower: 100 },
-    padScale: 0.72,
-    padY: 1.65,
-    camDist: 12.8,
-    camHeight: 3.4,
+    padScale: 1.0,
+    padY: 1.85,
+    camDist: 17.0,
+    camHeight: 3.8,
+    bayOffX: -15,
+    padRadius: 9.8,
   },
   {
     variant: 'uwing',
@@ -110,10 +121,12 @@ export const SULLUST_HANGAR_SHIPS: HangarBayShipSpec[] = [
     weapons: 'Strike-Foil Boost / Deflector Shield Surge',
     summary: 'Durable quad-engine gunship with sweeping strike foils and overshield surge for sustained caldera firefights.',
     stats: { speed: 68, agility: 64, armor: 97, firepower: 82 },
-    padScale: 0.62,
-    padY: 1.55,
-    camDist: 13.8,
-    camHeight: 3.7,
+    padScale: 1.0,
+    padY: 1.85,
+    camDist: 22.0,
+    camHeight: 5.0,
+    bayOffX: 13,
+    padRadius: 12.6,
   },
   {
     variant: 'ewing',
@@ -123,10 +136,12 @@ export const SULLUST_HANGAR_SHIPS: HangarBayShipSpec[] = [
     weapons: 'Afterburner / Triple Laser Overcharge',
     summary: 'Advanced New Republic prototype pairing interceptor speed with linked triple-cannon armor overcharge.',
     stats: { speed: 88, agility: 86, armor: 80, firepower: 90 },
-    padScale: 0.80,
+    padScale: 1.0,
     padY: 1.58,
-    camDist: 11.2,
-    camHeight: 3.1,
+    camDist: 13.2,
+    camHeight: 3.3,
+    bayOffX: 39,
+    padRadius: 7.4,
   },
   {
     variant: 'yt1300',
@@ -136,10 +151,12 @@ export const SULLUST_HANGAR_SHIPS: HangarBayShipSpec[] = [
     weapons: 'Sublight Boost / Special Modifications Overcharge',
     summary: 'Bonus hangar craft featuring massive deflector shields, reinforced hull plating, and supercharged quad turrets.',
     stats: { speed: 82, agility: 62, armor: 100, firepower: 96 },
-    padScale: 0.50,
-    padY: 1.95,
-    camDist: 15.2,
-    camHeight: 4.5,
+    padScale: 1.0,
+    padY: 3.65,
+    camDist: 31.5,
+    camHeight: 7.8,
+    bayOffX: 76,
+    padRadius: 17.8,
   },
 ];
 
@@ -209,7 +226,7 @@ const ESCAPE_Y = 440;
 const LAVA_Y = 14.0;
 
 const HANGAR_ORIGIN = new THREE.Vector3(0, 2600, 3400);
-const HANGAR_SHIELD_Z = HANGAR_ORIGIN.z - 31;
+const HANGAR_SHIELD_Z = HANGAR_ORIGIN.z - 42;
 
 const SULLUST_GLSL_NOISE = `
   float slHash2(vec2 p) {
@@ -908,45 +925,45 @@ export class SullustMission {
     const stripCyanMat = new THREE.MeshBasicMaterial({ color: 0x62e8ff });
     const stripAmberMat = new THREE.MeshBasicMaterial({ color: 0xffb248 });
 
-    // Main polished hangar floor, ceiling & perimeter walls
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(156, 1.4, 74), deckMat);
-    deck.position.set(ox, oy - 0.7, oz - 2);
-    const ceiling = new THREE.Mesh(new THREE.BoxGeometry(156, 1.6, 74), wallMat);
-    ceiling.position.set(ox, oy + 24.8, oz - 2);
-    const rearWall = new THREE.Mesh(new THREE.BoxGeometry(156, 26, 2.2), wallMat);
-    rearWall.position.set(ox, oy + 12, oz + 34);
+    // Main polished hangar floor, ceiling & perimeter walls (expanded 236m x 104m bay for 1:1 34.75m YT-1300 Falcon!)
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(236, 1.4, 104), deckMat);
+    deck.position.set(ox, oy - 0.7, oz + 3);
+    const ceiling = new THREE.Mesh(new THREE.BoxGeometry(236, 1.6, 104), wallMat);
+    ceiling.position.set(ox, oy + 31.0, oz + 3);
+    const rearWall = new THREE.Mesh(new THREE.BoxGeometry(236, 32, 2.2), wallMat);
+    rearWall.position.set(ox, oy + 15, oz + 53);
     staticArch.add(deck, ceiling, rearWall);
 
     for (const side of [-1, 1]) {
-      const sWall = new THREE.Mesh(new THREE.BoxGeometry(2.4, 26, 74), wallMat);
-      sWall.position.set(ox + side * 77, oy + 12, oz - 2);
+      const sWall = new THREE.Mesh(new THREE.BoxGeometry(2.4, 32, 104), wallMat);
+      sWall.position.set(ox + side * 117, oy + 15, oz + 3);
       // Side upper gantry catwalk
-      const catwalk = new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.5, 68), ribMat);
-      catwalk.position.set(ox + side * 72, oy + 11.5, oz - 1);
+      const catwalk = new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.5, 96), ribMat);
+      catwalk.position.set(ox + side * 111, oy + 13.5, oz + 4);
       staticArch.add(sWall, catwalk);
     }
     // Rear briefing balcony catwalk overlooking all 7 starfighter bays
-    const rearCatwalk = new THREE.Mesh(new THREE.BoxGeometry(148, 0.6, 7.2), ribMat);
-    rearCatwalk.position.set(ox, oy + 11.5, oz + 29.5);
-    const rearStrip = new THREE.Mesh(new THREE.BoxGeometry(142, 0.18, 0.22), stripAmberMat);
-    rearStrip.position.set(ox, oy + 11.9, oz + 26.0);
+    const rearCatwalk = new THREE.Mesh(new THREE.BoxGeometry(226, 0.6, 7.6), ribMat);
+    rearCatwalk.position.set(ox, oy + 13.5, oz + 47.5);
+    const rearStrip = new THREE.Mesh(new THREE.BoxGeometry(218, 0.18, 0.22), stripAmberMat);
+    rearStrip.position.set(ox, oy + 13.9, oz + 43.8);
     staticArch.add(rearCatwalk, rearStrip);
 
     // Overhead arched structural hangar ribs & warm ceiling light panels
-    for (let rx = -66; rx <= 66; rx += 16.5) {
-      const colRear = new THREE.Mesh(new THREE.BoxGeometry(1.7, 24, 2.2), ribMat);
-      colRear.position.set(ox + rx, oy + 12, oz + 32);
-      const roofBeam = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.8, 66), ribMat);
-      roofBeam.position.set(ox + rx, oy + 23.1, oz);
-      const lightBar = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.18, 46), stripCyanMat);
-      lightBar.position.set(ox + rx, oy + 22.1, oz - 1);
+    for (let rx = -99; rx <= 99; rx += 18.0) {
+      const colRear = new THREE.Mesh(new THREE.BoxGeometry(1.8, 30, 2.2), ribMat);
+      colRear.position.set(ox + rx, oy + 15, oz + 51);
+      const roofBeam = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.9, 94), ribMat);
+      roofBeam.position.set(ox + rx, oy + 29.2, oz + 3);
+      const lightBar = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.18, 68), stripCyanMat);
+      lightBar.position.set(ox + rx, oy + 28.1, oz + 2);
       staticArch.add(colRear, roofBeam, lightBar);
     }
 
     // Runway guide lights leading out toward the glowing Magnetic Containment Field aperture
-    for (let gz = -28; gz <= 22; gz += 5.5) {
-      for (const gx of [-56, -28, 0, 28, 56]) {
-        const dot = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.08, 0.35), stripCyanMat);
+    for (let gz = -38; gz <= 32; gz += 6.0) {
+      for (const gx of [-84, -42, 0, 42, 84]) {
+        const dot = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, 0.35), stripCyanMat);
         dot.position.set(ox + gx, oy + 0.04, oz + gz);
         staticArch.add(dot);
       }
@@ -966,33 +983,35 @@ export class SullustMission {
 
     for (let i = 0; i < SULLUST_HANGAR_SHIPS.length; i++) {
       const sp = SULLUST_HANGAR_SHIPS[i];
-      const bx = ox + (i - 3) * 18.2;
-      const bz = oz + 4.5 + Math.abs(i - 3) * 1.6;
+      const padR = sp.padRadius ?? 7.6;
+      const bx = ox + (sp.bayOffX ?? (i - 3) * 22.0);
+      const bz = oz + 8.0 + Math.abs(i - 3) * 1.8;
       const bayPos = new THREE.Vector3(bx, oy, bz);
       this.hangarBayPositions.push(bayPos);
 
-      // Raised octagonal landing pad + yellow hazard stripes
-      const padBase = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 7.8, 0.32, 8), ribMat);
+      // Raised octagonal landing pad + yellow hazard stripes proportioned to 1:1 craft footprint
+      const padBase = new THREE.Mesh(new THREE.CylinderGeometry(padR, padR + 0.65, 0.32, 8), ribMat);
       padBase.position.set(bx, oy + 0.16, bz);
-      const padInner = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 6.2, 0.36, 8), deckMat);
+      const padInner = new THREE.Mesh(new THREE.CylinderGeometry(padR - 1.05, padR - 1.05, 0.36, 8), deckMat);
       padInner.position.set(bx, oy + 0.18, bz);
       staticArch.add(padBase, padInner);
 
       for (const s of [-1, 1]) {
-        const haz = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.06, 9.6), hazardMat);
-        haz.position.set(bx + s * 7.6, oy + 0.04, bz);
+        const haz = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.06, padR * 1.25), hazardMat);
+        haz.position.set(bx + s * (padR + 0.45), oy + 0.04, bz);
         staticArch.add(haz);
       }
 
-      // Service munitions cart + R2 astromech droid beside each bay
+      // Service munitions cart + 1.09m R2 astromech droid stationed outside the 1:1 pad perimeter
+      const propR = padR + 1.25;
       const cart = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.05, 2.8), hazardMat);
-      cart.position.set(bx + 6.4, oy + 0.52, bz + 4.4);
+      cart.position.set(bx + propR * 0.72, oy + 0.52, bz + propR * 0.68);
       const crate = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.9, 1.3), crateOrangeMat);
-      crate.position.set(bx + 6.3, oy + 1.45, bz + 4.2);
+      crate.position.set(bx + propR * 0.72 - 0.1, oy + 1.45, bz + propR * 0.68 - 0.2);
       const r2Body = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.86, 10), droidWhiteMat);
-      r2Body.position.set(bx - 5.8, oy + 0.55, bz + 3.6);
+      r2Body.position.set(bx - propR * 0.70, oy + 0.55, bz + propR * 0.64);
       const r2Dome = new THREE.Mesh(new THREE.SphereGeometry(0.36, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), droidBlueMat);
-      r2Dome.position.set(bx - 5.8, oy + 0.98, bz + 3.6);
+      r2Dome.position.set(bx - propR * 0.70, oy + 0.98, bz + propR * 0.64);
       staticArch.add(cart, crate, r2Body, r2Dome);
 
       // Glowing bay selection ring (dynamic color per pad)
@@ -1002,18 +1021,17 @@ export class SullustMission {
         opacity: 0.35,
         side: THREE.DoubleSide,
       });
-      const ring = new THREE.Mesh(new THREE.RingGeometry(6.35, 6.85, 32).rotateX(-Math.PI / 2), ringMat);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(padR - 0.90, padR - 0.35, 32).rotateX(-Math.PI / 2), ringMat);
       ring.position.set(bx, oy + 0.38, bz);
       hg.add(ring);
       this.hangarPadRings.push(ringMat);
 
       // Overhead soft spotlight cone
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(8.2, 21.5, 18, 1, true), beamMat);
-      cone.position.set(bx, oy + 11.2, bz);
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(Math.max(8.2, padR * 1.05), 26.5, 18, 1, true), beamMat);
+      cone.position.set(bx, oy + 14.0, bz);
       hg.add(cone);
 
-      // Parked 3D Rebel Starfighter facing -Z toward the open Magnetic Hangar Doorway with wings folded in!
-      // Canonical Return of the Jedi / Rogue Squadron hangar pose: S-foils / strike foils closed, B-Wing horizontal on its pod!
+      // Parked 3D Rebel Starfighter at true 1:1 canon scale with folded foils & vertex-accurate deck contact!
       const built = buildFotgFighterMesh(sp.variant) ?? buildRogueLiteFighterMesh(sp.variant);
       const shipWrap = new THREE.Group();
       built.model.scale.setScalar(sp.padScale);
@@ -1026,9 +1044,17 @@ export class SullustMission {
       if (sp.variant === 'bwing') {
         built.model.rotation.z = Math.PI * 0.5;
       }
-      const gearObj = built.model.getObjectByName('gear');
-      if (gearObj) gearObj.visible = true;
+      built.model.traverse((c) => {
+        if (c.name === 'gear') c.visible = true;
+      });
       for (const pl of built.plumes) pl.visible = false;
+      for (const mf of built.muzzleFlashes) mf.visible = false;
+      const bounds = computeParkedShipBounds(built.model);
+      if (sp.variant === 'bwing') {
+        built.model.position.x = -bounds.center.x;
+      }
+      sp.padY = 0.38 - bounds.minY;
+      sp.lookHeight = 0.38 + Math.max(0.95, bounds.size.y * 0.48);
       shipWrap.add(built.model);
       shipWrap.position.set(bx, oy + sp.padY, bz);
       shipWrap.rotation.y = Math.PI;
@@ -1072,8 +1098,8 @@ export class SullustMission {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const shieldAperture = new THREE.Mesh(new THREE.PlaneGeometry(148, 23.5), this.hangarShieldMat);
-    shieldAperture.position.set(ox, oy + 11.8, HANGAR_SHIELD_Z);
+    const shieldAperture = new THREE.Mesh(new THREE.PlaneGeometry(222, 28.5), this.hangarShieldMat);
+    shieldAperture.position.set(ox, oy + 14.5, HANGAR_SHIELD_Z);
     hg.add(shieldAperture);
 
     // 360-degree Deep-Space Orbital Starfield Skybox + Colossal 3D Volcanic Planet Sullust outside the Hangar Bay Door!
@@ -1240,8 +1266,8 @@ export class SullustMission {
     }
 
     // Dynamic key & rim lights that glide onto the selected starfighter bay
-    this.hangarSpot = new THREE.PointLight(0xfff4e0, 2.8, 38, 0);
-    this.hangarFill = new THREE.PointLight(0x72c8ff, 1.4, 34, 0);
+    this.hangarSpot = new THREE.PointLight(0xfff4e0, 2.8, 62, 0);
+    this.hangarFill = new THREE.PointLight(0x72c8ff, 1.4, 54, 0);
     hg.add(this.hangarSpot, this.hangarFill);
   }
 
@@ -1277,10 +1303,10 @@ export class SullustMission {
     // Camera stands toward the hangar doorway (-Z) looking slightly back (+Z) across the selected ship & adjacent Rebel bays!
     outPos.set(
       bayPos.x + Math.sin(baseAng) * sp.camDist,
-      HANGAR_ORIGIN.y + clamp(elev, 1.4, 8.5),
+      HANGAR_ORIGIN.y + clamp(elev, 1.4, 15.0),
       bayPos.z - Math.cos(baseAng) * sp.camDist,
     );
-    outLook.set(bayPos.x, HANGAR_ORIGIN.y + sp.padY + 0.35, bayPos.z + 0.35);
+    outLook.set(bayPos.x, HANGAR_ORIGIN.y + (sp.lookHeight ?? sp.padY + 0.35), bayPos.z + 0.25);
   }
 
   // ============================================================================
@@ -1539,7 +1565,7 @@ export class SullustMission {
         (this.game.isMobileGraphics ? buildRogueLiteFighterMesh(ws.variant) : buildFotgFighterMesh(ws.variant, true)) ??
         buildRogueLiteFighterMesh(ws.variant);
       const g = new THREE.Group();
-      built.model.scale.setScalar(0.82);
+      built.model.scale.setScalar(1.0);
       g.add(built.model);
       wg.add(g);
       this.wingmen.push({
@@ -1955,12 +1981,12 @@ export class SullustMission {
       const builtLambda = buildFotgFighterMesh('lambda');
       let foils: FoilPivot[] = [];
       if (builtLambda) {
-        builtLambda.model.scale.setScalar(1.08);
+        builtLambda.model.scale.setScalar(1.0);
         foils = builtLambda.foilPivots ?? [];
         sg.add(builtLambda.model);
       } else {
         const fb = buildRogueLiteFighterMesh('lambda');
-        fb.model.scale.setScalar(1.3);
+        fb.model.scale.setScalar(1.0);
         sg.add(fb.model);
       }
       sg.position.set(sx, sy, sz);
@@ -2048,7 +2074,7 @@ export class SullustMission {
         ? buildRogueLiteFighterMesh(variant)
         : buildFotgFighterMesh(variant, true)) ?? buildRogueLiteFighterMesh(variant);
     const g = new THREE.Group();
-    built.model.scale.setScalar(0.86);
+    built.model.scale.setScalar(1.0);
     g.add(built.model);
     return g;
   }

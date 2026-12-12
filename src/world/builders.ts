@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mulberry32, smoothstep } from '../core/math';
-import { addInkOutline, toonGradient, toonMat } from '../core/toon';
-import { FLATTEN_ZONES, SHARDS, SKATEPARK, TEMPLE, TRACK_WIDTH } from './layout';
+import { addInkOutline, toonMat } from '../core/toon';
+import { cloneFotgModel, protectCustomShaderMaterial } from '../entities/fotgModels';
+import { FLATTEN_ZONES, SHARDS, TEMPLE, TRACK_WIDTH, WALKER_SPAWNS } from './layout';
 import { Physics } from './physics';
 import { PathSample, Surface, Terrain, WATER_LEVEL } from './terrain';
+import { getTerrainPhotoTexture } from './terrainTextures';
 
 export interface Shard { mesh: THREE.Mesh; pos: THREE.Vector3; taken: boolean }
 
@@ -740,6 +742,44 @@ function getSunGlowTexture(key: string, coreHex: string, midHex: string, outerRg
   });
 }
 
+/** Compacted ochre canyon sand with dual Podracer turbine scorch grooves & fine desert grit. */
+function getPodraceDirtTexture(): THREE.CanvasTexture {
+  return makeCanvas256('sw_podrace_dirt', true, (g) => {
+    const rnd = mulberry32(9317);
+    g.fillStyle = '#c89b67';
+    g.fillRect(0, 0, 256, 256);
+    // Warm sunlit ochre center & darker canyon-edge gravel shoulders
+    const edgeGrd = g.createLinearGradient(0, 0, 256, 0);
+    edgeGrd.addColorStop(0.0, 'rgba(92,62,38,0.44)');
+    edgeGrd.addColorStop(0.16, 'rgba(182,138,88,0.12)');
+    edgeGrd.addColorStop(0.5, 'rgba(236,196,138,0.18)');
+    edgeGrd.addColorStop(0.84, 'rgba(182,138,88,0.12)');
+    edgeGrd.addColorStop(1.0, 'rgba(92,62,38,0.44)');
+    g.fillStyle = edgeGrd;
+    g.fillRect(0, 0, 256, 256);
+    // Twin Podracer turbine heat-scorch ruts along the racing line
+    for (const cx of [82, 174]) {
+      const rut = g.createLinearGradient(cx - 26, 0, cx + 26, 0);
+      rut.addColorStop(0, 'rgba(72,48,30,0)');
+      rut.addColorStop(0.5, 'rgba(66,44,28,0.34)');
+      rut.addColorStop(1, 'rgba(72,48,30,0)');
+      g.fillStyle = rut;
+      g.fillRect(cx - 26, 0, 52, 256);
+    }
+    // Wind-blown sand ripples & coarse sandstone pebble speckle
+    for (let i = 0; i < 4400; i++) {
+      const x = Math.floor(rnd() * 256);
+      const y = Math.floor(rnd() * 256);
+      const shade = Math.floor((rnd() - 0.5) * 58);
+      const r = Math.min(255, Math.max(95, 198 + shade));
+      const gr = Math.min(255, Math.max(70, 154 + Math.round(shade * 0.85)));
+      const b = Math.min(255, Math.max(46, 102 + Math.round(shade * 0.7)));
+      g.fillStyle = `rgb(${r},${gr},${b})`;
+      g.fillRect(x, y, rnd() < 0.25 ? 2 : 1, rnd() < 0.18 ? 2 : 1);
+    }
+  });
+}
+
 const MAT = {
   concrete: new THREE.MeshStandardMaterial({ color: 0xc2bfb7, roughness: 0.86, side: THREE.DoubleSide }),
   concreteDark: new THREE.MeshStandardMaterial({ color: 0x8d8a83, roughness: 0.88, side: THREE.DoubleSide }),
@@ -809,6 +849,8 @@ export class WorldBuilder {
   private brazierGoldMat: THREE.MeshStandardMaterial | null = null;
   private brazierCyanMat: THREE.MeshStandardMaterial | null = null;
   private brazierHaloMat: THREE.MeshBasicMaterial | null = null;
+  private parkedAtstRoot: THREE.Object3D | null = null;
+  private parkedAtstBaseYaw = 0;
   private lastExplicitFXWall = -99;
 
   constructor(
@@ -917,6 +959,10 @@ export class WorldBuilder {
         const wave = 0.5 + 0.5 * Math.sin(time * 4.2 - ch.phase);
         ch.mat.opacity = 0.18 + wave * 0.52;
       }
+    }
+    if (this.parkedAtstRoot) {
+      // Subtle stationary sentinel head-pan while legs stay locked on the berth
+      this.parkedAtstRoot.rotation.y = this.parkedAtstBaseYaw + Math.sin(time * 0.52) * 0.24;
     }
     void dt;
     // 2. Giant levitating Kyber monolith crystal, satellite shards, point light & sky beam
@@ -1159,18 +1205,37 @@ export class WorldBuilder {
     scene.add(terrain.buildMesh());
     const waterTex = tileTex(getWaterRippleTexture(), 360, 360);
     this.waterTex = waterTex;
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: 0x1b7c96,
+      map: waterTex,
+      bumpMap: waterTex,
+      bumpScale: 0.14,
+      roughness: 0.12,
+      metalness: 0.24,
+      transparent: true,
+      opacity: 0.90,
+    });
+    waterMat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vOceanWPos;')
+        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvOceanWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vOceanWPos;')
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          float shoreR = length(vOceanWPos.xz);
+          float lagoon = 1.0 - smoothstep(560.0, 1180.0, shoreR);
+          vec3 shallowCol = vec3(0.14, 0.64, 0.68);
+          vec3 deepCol = vec3(0.03, 0.16, 0.29);
+          diffuseColor.rgb = mix(deepCol, shallowCol, lagoon) * (0.72 + diffuseColor.rgb * 0.52);`,
+        );
+    };
+    waterMat.customProgramCacheKey = () => 'meridian-scarif-lagoon-water-v1';
+    protectCustomShaderMaterial(waterMat);
     const water = new THREE.Mesh(
       new THREE.PlaneGeometry(40000, 40000).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({
-        color: 0x1d7392,
-        map: waterTex,
-        bumpMap: waterTex,
-        bumpScale: 0.16,
-        roughness: 0.11,
-        metalness: 0.26,
-        transparent: true,
-        opacity: 0.88,
-      }),
+      waterMat,
     );
     water.position.y = WATER_LEVEL;
     // Automatic fallback driver if external caller has not yet ticked updateFX this frame
@@ -1182,15 +1247,15 @@ export class WorldBuilder {
     };
     scene.add(water);
 
-    this.buildRoads();
     const trackStart = this.buildCircuit();
     const preArchChildren = new Set<THREE.Object3D>(scene.children);
     this.buildTown();
-    this.buildSkatepark();
+    this.buildGarrisonBase();
     this.buildSkyport();
     this.buildTemple();
     this.buildOutpost();
     this.batchStaticArchitecture(preArchChildren);
+    this.buildStationaryWalkers();
     const forceProps = this.buildForceProps();
     this.buildVegetation();
     this.buildClouds();
@@ -1353,151 +1418,197 @@ export class WorldBuilder {
     this.phys.walkables = newWalkables;
   }
 
-  // ---------------------------------------------------------------- roads & circuit
-  private buildRoads() {
-    const asphalt = new THREE.Color(0.2, 0.2, 0.22), line = new THREE.Color(0.85, 0.85, 0.8);
-    for (const rd of this.terrain.roads) {
-      const g = Terrain.ribbon(rd.samples, false, rd.width, 0.08, () => asphalt);
-      const m = new THREE.Mesh(g, MAT.asphalt);
-      m.receiveShadow = true;
-      m.material = MAT.asphalt.clone();
-      (m.material as THREE.MeshStandardMaterial).polygonOffset = true;
-      (m.material as THREE.MeshStandardMaterial).polygonOffsetFactor = -2;
-      this.scene.add(m);
-      // dashed centre line
-      const dash = Terrain.ribbon(rd.samples, false, 0.25, 0.1, (i) => (Math.floor(i / 2) % 2 ? asphalt : line));
-      const dm = new THREE.Mesh(dash, m.material);
-      this.scene.add(dm);
-    }
-  }
-
-  private offsetPath(samples: PathSample[], off: number): PathSample[] {
-    return samples.map((s) => ({ ...s, x: s.x - s.hz * off, z: s.z + s.hx * off }));
-  }
-
+  // ---------------------------------------------------------------- Meridian Podrace Canyon & Starting Arena
   private buildCircuit(): number {
-    const T = this.terrain, y = T.trackY;
-    const asphalt = new THREE.Color(0.16, 0.16, 0.18);
-    const mat = MAT.asphalt.clone();
-    mat.polygonOffset = true; mat.polygonOffsetFactor = -2;
-    const track = new THREE.Mesh(Terrain.ribbon(T.track, true, TRACK_WIDTH, 0.06, () => asphalt), mat);
+    const T = this.terrain;
+    const dirtTex = tileTex(getPodraceDirtTexture(), 1, 1);
+    const sandPhoto = getTerrainPhotoTexture('tatooine_sand');
+    const podTrackMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: dirtTex,
+      bumpMap: sandPhoto,
+      bumpScale: 0.035,
+      vertexColors: true,
+      roughness: 0.93,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    const warmSand = new THREE.Color(0xd2a46d);
+    const canyonShoulder = new THREE.Color(0xa67648);
+    const track = new THREE.Mesh(
+      Terrain.ribbon(T.track, true, TRACK_WIDTH, 0.045, (i) => {
+        const c = Math.min(1, Math.abs(T.track[i].curv) * 28);
+        return warmSand.clone().lerp(canyonShoulder, c * 0.25);
+      }),
+      podTrackMat,
+    );
     track.receiveShadow = true;
     this.scene.add(track);
-    const red = new THREE.Color(0.85, 0.1, 0.1), white = new THREE.Color(0.95, 0.95, 0.95), grassEdge = new THREE.Color(0.9, 0.9, 0.88);
-    for (const side of [-1, 1]) {
-      const edge = this.offsetPath(T.track, side * (TRACK_WIDTH / 2 + 0.8));
-      const g = Terrain.ribbon(edge, true, 1.6, 0.07, (i) => {
-        const curb = Math.abs(T.track[i].curv) > 0.006;
-        return curb ? (Math.floor(i / 1) % 2 ? red : white) : grassEdge;
-      });
-      this.scene.add(new THREE.Mesh(g, mat));
-    }
-    // start/finish
+
+    //Locate Starting Arena anchor around (300, 60)
     let start = 0, best = 1e9;
-    T.track.forEach((s, i) => { const d = Math.hypot(s.x - 300, s.z - 60); if (d < best) { best = d; start = i; } });
+    T.track.forEach((s, i) => {
+      const d = Math.hypot(s.x - 300, s.z - 60);
+      if (d < best) {
+        best = d;
+        start = i;
+      }
+    });
     const s0 = T.track[start];
-    const line = new THREE.Mesh(new THREE.BoxGeometry(TRACK_WIDTH, 0.05, 1.2), MAT.white);
-    line.position.set(s0.x, y + 0.09, s0.z);
-    line.rotation.y = Math.atan2(s0.hx, s0.hz);
-    this.scene.add(line);
-    // gantry over the start
+    const y = s0.y;
     const yaw = Math.atan2(s0.hx, s0.hz);
     const rx = -s0.hz, rz = s0.hx;
-    for (const sd of [-1, 1]) this.box(0.6, 7, 0.6, MAT.metal, s0.x + rx * sd * (TRACK_WIDTH / 2 + 2), y, s0.z + rz * sd * (TRACK_WIDTH / 2 + 2), yaw);
-    this.box(TRACK_WIDTH + 5, 1.2, 1, MAT.dark, s0.x, y + 6.5, s0.z, yaw, { collide: false });
-    this.box(TRACK_WIDTH + 4.4, 0.18, 1.04, MAT.white, s0.x, y + 7.55, s0.z, yaw, { collide: false, walk: false, shadow: false });
-    // glowing green/red start/finish gantry light pods (visible from both directions)
-    const redLightMat = new THREE.MeshStandardMaterial({ color: 0xff453a, emissive: 0xff1e14, emissiveIntensity: 2.6, roughness: 0.2 });
-    const greenLightMat = new THREE.MeshStandardMaterial({ color: 0x3dff74, emissive: 0x12e64c, emissiveIntensity: 2.8, roughness: 0.2 });
-    const redHaloMat = new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.22, depthWrite: false });
-    const greenHaloMat = new THREE.MeshBasicMaterial({ color: 0x2eff68, transparent: true, opacity: 0.24, depthWrite: false });
-    const podLensG = new THREE.SphereGeometry(0.17, 10, 8);
-    const podHaloG = new THREE.SphereGeometry(0.42, 8, 6);
+
+    // Glowing cyan/amber repulsor start-grid emitter trench embedded across the sandy track
+    const gridBar = new THREE.Mesh(new THREE.BoxGeometry(TRACK_WIDTH - 1.4, 0.08, 0.95), MAT.swSlateDark);
+    gridBar.position.set(s0.x, y + 0.06, s0.z);
+    gridBar.rotation.y = yaw;
+    const gridGlow = new THREE.Mesh(new THREE.BoxGeometry(TRACK_WIDTH - 2.2, 0.05, 0.34), MAT.swGlowCyan);
+    gridGlow.position.set(s0.x, y + 0.095, s0.z);
+    gridGlow.rotation.y = yaw;
+    this.scene.add(gridBar, gridGlow);
+
+    // Episode I Boonta Eve / Ord Ibanna Monumental Sandstone & Rusted-Durasteel Starting Arch
+    const pierOff = TRACK_WIDTH / 2 + 3.6;
+    const tuskMat = new THREE.MeshStandardMaterial({ color: 0x6c5442, roughness: 0.72, metalness: 0.38 });
+    for (const sd of [-1, 1]) {
+      const px = s0.x + rx * sd * pierOff;
+      const pz = s0.z + rz * sd * pierOff;
+      // Battered sandstone pylon base + upper rusted durasteel tower
+      this.box(4.6, 5.4, 4.8, MAT.stone, px, y, pz, yaw);
+      this.box(3.4, 6.2, 3.6, MAT.stoneDark, px - rx * sd * 0.35, y + 5.4, pz - rz * sd * 0.35, yaw);
+      this.box(3.9, 0.45, 4.1, MAT.swSlateDark, px, y + 5.25, pz, yaw, { collide: false, walk: false });
+      // Inward-curving rusted durasteel tusk ribs rising to central Race Control Pod
+      const rib = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.85, 8.6, 8), tuskMat);
+      rib.position.set(px - rx * sd * 3.2, y + 12.2, pz - rz * sd * 3.2);
+      rib.rotation.y = yaw;
+      rib.rotation.z = sd * 0.56;
+      rib.castShadow = true;
+      this.scene.add(rib);
+      // Hanging vertical Podrace guild banners flanking each pier
+      const bnr = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.75, 5.4),
+        new THREE.MeshStandardMaterial({ map: getOutpostBannerTexture(), roughness: 0.8, side: THREE.DoubleSide }),
+      );
+      bnr.position.set(px - rx * sd * 2.55, y + 7.2, pz - rz * sd * 2.55);
+      bnr.rotation.y = yaw;
+      this.scene.add(bnr);
+    }
+
+    // Overhead Podrace Truss Span & Suspended Central Announcer / Race Control Pod
+    this.box(TRACK_WIDTH + 7.5, 1.35, 2.2, MAT.swSlateDark, s0.x, y + 12.6, s0.z, yaw, { collide: false, walk: false });
+    this.box(7.4, 2.6, 4.2, MAT.swSlate, s0.x, y + 13.4, s0.z, yaw, { collide: false, walk: false });
+    this.box(6.6, 0.72, 4.42, MAT.swGlowCyan, s0.x, y + 14.3, s0.z, yaw, { collide: false, walk: false, shadow: false });
+    // Glowing Aurebesh Podrace Arena holoboards on both faces of the Starting Arch
+    const archSignMat = new THREE.MeshStandardMaterial({
+      map: getAurebeshSignTexture('amber'),
+      emissive: 0xffaa32,
+      emissiveMap: getAurebeshSignTexture('amber'),
+      emissiveIntensity: 1.25,
+      roughness: 0.28,
+    });
+    for (const face of [-1, 1]) {
+      const sg = new THREE.Mesh(new THREE.BoxGeometry(8.6, 2.1, 0.18), archSignMat);
+      sg.position.set(s0.x + s0.hx * face * 1.24, y + 12.1, s0.z + s0.hz * face * 1.24);
+      sg.rotation.y = yaw + (face < 0 ? Math.PI : 0);
+      this.scene.add(sg);
+    }
+    // Podrace countdown signal holo-lamps under the arch
+    const amberLampMat = new THREE.MeshStandardMaterial({ color: 0xffcf70, emissive: 0xff8c1a, emissiveIntensity: 2.5, roughness: 0.2 });
+    const greenLampMat = new THREE.MeshStandardMaterial({ color: 0x62ff8e, emissive: 0x18e858, emissiveIntensity: 2.7, roughness: 0.2 });
+    const lampSphere = new THREE.SphereGeometry(0.26, 10, 8);
     for (let p = -2; p <= 2; p++) {
-      const lat = p * 1.55;
-      const px = s0.x + rx * lat, pz = s0.z + rz * lat;
-      this.box(0.62, 1.32, 1.12, MAT.dark, px, y + 6.22, pz, yaw, { collide: false, walk: false, shadow: false });
-      for (const face of [-1, 1]) {
-        const lx = px + s0.hx * face * 0.56, lz = pz + s0.hz * face * 0.56;
-        const rl = new THREE.Mesh(podLensG, redLightMat);
-        rl.position.set(lx, y + 7.16, lz);
-        const rh = new THREE.Mesh(podHaloG, redHaloMat);
-        rh.position.copy(rl.position);
-        const gl = new THREE.Mesh(podLensG, greenLightMat);
-        gl.position.set(lx, y + 6.58, lz);
-        const gh = new THREE.Mesh(podHaloG, greenHaloMat);
-        gh.position.copy(gl.position);
-        this.scene.add(rl, rh, gl, gh);
+      const lx = s0.x + rx * (p * 2.4);
+      const lz = s0.z + rz * (p * 2.4);
+      const lMesh = new THREE.Mesh(lampSphere, Math.abs(p) === 2 ? amberLampMat : greenLampMat);
+      lMesh.position.set(lx, y + 12.35, lz);
+      this.scene.add(lMesh);
+    }
+
+    // Terraced Tatooine / Mos Espa Sandstone Grandstand Bleachers + Weathered Desert Sun-Canopies (West of Arena)
+    const canopyClothMat = new THREE.MeshStandardMaterial({ color: 0xb85a38, roughness: 0.88, side: THREE.DoubleSide });
+    const canopySandMat = new THREE.MeshStandardMaterial({ color: 0xd4be98, roughness: 0.9, side: THREE.DoubleSide });
+    for (let k = 0; k < 4; k++) {
+      this.box(5.5, 1.8 + k * 1.85, 98, k % 2 === 0 ? MAT.stone : MAT.stoneDark, 273 - k * 5.6, y, 8, 0);
+    }
+    // Sun-canopy shade sails & bronze support masts crowning the top grandstand terrace
+    for (let c = 0; c < 5; c++) {
+      const cz = -32 + c * 20;
+      for (const sd of [-7.5, 7.5]) {
+        this.box(0.32, 4.6, 0.32, MAT.swSlateDark, 255, y + 7.4, cz + sd, 0, { collide: false, walk: false });
+      }
+      const sail = new THREE.Mesh(new THREE.BoxGeometry(9.4, 0.14, 16.4), c % 2 === 0 ? canopyClothMat : canopySandMat);
+      sail.position.set(257.2, y + 11.7, cz);
+      sail.rotation.z = -0.14;
+      sail.castShadow = true;
+      this.scene.add(sail);
+    }
+
+    // Open-Bay Star Wars Podracer Pit Hangar, Ribbed Copper Domes & Fueling Vaporators (East of Arena)
+    const pitDomeGeo = this.makeRibbedDomeGeo();
+    this.box(16, 6.8, 86, MAT.swPlasterWarm, 338, y, 8, 0);
+    this.box(16.8, 0.55, 86.8, MAT.swSlate, 338, y + 6.8, 8, 0, { collide: false });
+    // 4 recessed open Podracer service bays facing the starting grid
+    for (let b = 0; b < 4; b++) {
+      const bz = -24 + b * 21.5;
+      this.box(0.55, 4.8, 13.5, MAT.dark, 329.8, y + 0.1, bz, 0, { collide: false, walk: false });
+      this.box(2.4, 0.28, 14.4, MAT.swSlateDark, 328.9, y + 5.05, bz, 0, { collide: false, walk: false });
+      this.box(0.18, 0.22, 12.6, b % 2 === 0 ? MAT.swGlowAmber : MAT.swGlowCyan, 329.6, y + 4.82, bz, 0, { collide: false, walk: false, shadow: false });
+      if (b % 2 === 0) {
+        const dm = new THREE.Mesh(pitDomeGeo, b === 0 ? MAT.swDomeCopper : MAT.swDomeSand);
+        dm.position.set(339, y + 7.35, bz + 5);
+        dm.scale.set(5.4, 3.6, 5.4);
+        dm.castShadow = true;
+        this.scene.add(dm);
       }
     }
-    // red/white distance brake-marker boards on the outside verge approaching major corners
+    this.buildMoistureVaporators([[326, -39], [326, 55]], y);
+
+    // 6 Canyon Repulsor Checkpoint Gate Pylons & 2 Natural Sandstone Overhang Arches spanning the Canyon!
     const tn = T.track.length;
-    const cornerPeaks: number[] = [];
-    for (let i = 0; i < tn; i++) {
-      const ac = Math.abs(T.track[i].curv);
-      if (ac < 0.015) continue;
-      let isPeak = true;
-      for (let d = -10; d <= 10; d++) {
-        if (d !== 0 && Math.abs(T.track[(i + d + tn) % tn].curv) > ac) { isPeak = false; break; }
+    const pylonShaftG = new THREE.CylinderGeometry(0.32, 0.72, 7.6, 7);
+    const pylonCapG = new THREE.OctahedronGeometry(0.52, 0);
+    const canyonArchG = this.makeSandstoneArchGeo();
+    const canyonArchMat = new THREE.MeshStandardMaterial({
+      color: 0xc29368,
+      map: tileTex(getSandstoneMasonryTexture(), 3, 2),
+      roughness: 0.92,
+    });
+
+    for (let gIdx = 1; gIdx <= 6; gIdx++) {
+      const ti = Math.floor((gIdx / 7) * tn);
+      const sm = T.track[(start + ti) % tn];
+      if (Math.hypot(sm.x - s0.x, sm.z - s0.z) < 55) continue;
+      const gyaw = Math.atan2(sm.hx, sm.hz);
+      const grx = -sm.hz, grz = sm.hx;
+      const span = TRACK_WIDTH / 2 + 2.8;
+      for (const sd of [-1, 1]) {
+        const gx = sm.x + grx * sd * span;
+        const gz = sm.z + grz * sd * span;
+        const gy = T.heightAt(gx, gz);
+        const shaft = new THREE.Mesh(pylonShaftG, MAT.swSlateDark);
+        shaft.position.set(gx, gy + 3.6, gz);
+        shaft.rotation.z = sd * 0.08;
+        shaft.rotation.y = gyaw;
+        shaft.castShadow = true;
+        const orb = new THREE.Mesh(pylonCapG, gIdx % 2 === 0 ? MAT.swGlowCyan : MAT.swGlowAmber);
+        orb.position.set(gx - grx * sd * 0.3, gy + 7.65, gz - grz * sd * 0.3);
+        this.scene.add(shaft, orb);
+        this.phys.addOBB(gx, gz, 0.75, 0.75, gyaw, gy, gy + 7.6);
       }
-      if (isPeak) cornerPeaks.push(i);
-    }
-    cornerPeaks.sort((a, b) => Math.abs(T.track[b].curv) - Math.abs(T.track[a].curv));
-    const majorCorners: number[] = [];
-    for (const idx of cornerPeaks) {
-      if (majorCorners.some((c) => Math.min(Math.abs(idx - c), tn - Math.abs(idx - c)) < 32)) continue;
-      majorCorners.push(idx);
-    }
-    const postG = new THREE.BoxGeometry(0.08, 0.55, 0.08);
-    const frameG = new THREE.BoxGeometry(1.52, 0.92, 0.08);
-    const faceG = new THREE.BoxGeometry(1.36, 0.76, 0.1);
-    const barG = new THREE.BoxGeometry(0.2, 0.68, 0.12);
-    for (const apex of majorCorners) {
-      const peakCurv = T.track[apex].curv;
-      const outSide = peakCurv >= 0 ? -1 : 1; // outside of the corner entry
-      let turnIn = apex;
-      for (let back = 1; back <= 12; back++) {
-        const ci = (apex - back + tn) % tn;
-        if (Math.abs(T.track[ci].curv) > 0.009 && Math.sign(T.track[ci].curv) === Math.sign(peakCurv)) turnIn = ci;
-        else break;
-      }
-      for (const [stepBack, bars] of [[9, 1], [18, 2], [27, 3]] as const) {
-        const si = (turnIn - stepBack + tn) % tn;
-        const sm = T.track[si];
-        if (Math.abs(sm.curv) > 0.016) continue;
-        if (Math.hypot(sm.x - s0.x, sm.z - s0.z) < 14) continue;
-        const lat = outSide * (TRACK_WIDTH / 2 + 2.9);
-        const bx = sm.x + (-sm.hz) * lat, bz = sm.z + sm.hx * lat;
-        let clear = true;
-        for (let q = 0; q < tn; q += 2) {
-          if (Math.hypot(T.track[q].x - bx, T.track[q].z - bz) < TRACK_WIDTH / 2 + 2.1) { clear = false; break; }
-        }
-        if (!clear) continue;
-        const grp = new THREE.Group();
-        grp.position.set(bx, y, bz);
-        grp.rotation.y = Math.atan2(sm.hx, sm.hz);
-        for (const sx of [-0.48, 0.48]) {
-          const st = new THREE.Mesh(postG, MAT.dark);
-          st.position.set(sx, 0.275, 0);
-          grp.add(st);
-        }
-        const fr = new THREE.Mesh(frameG, MAT.brakeRed);
-        fr.position.y = 0.88;
-        const fc = new THREE.Mesh(faceG, MAT.white);
-        fc.position.y = 0.88;
-        grp.add(fr, fc);
-        for (let b = 0; b < bars; b++) {
-          const br = new THREE.Mesh(barG, MAT.brakeRed);
-          br.position.set((b - (bars - 1) / 2) * 0.36, 0.88, 0);
-          br.rotation.z = -0.22;
-          grp.add(br);
-        }
-        this.scene.add(grp);
+      // Place natural Beggar's Canyon sandstone rock bridge arches over 2 deep eastern canyon sectors
+      if (gIdx === 2 || gIdx === 4) {
+        const arch = new THREE.Mesh(canyonArchG, canyonArchMat);
+        arch.position.set(sm.x, sm.y - 1.2, sm.z);
+        arch.rotation.y = gyaw + Math.PI / 2;
+        arch.scale.set(1.85, 1.65, 1.55);
+        arch.castShadow = true;
+        arch.receiveShadow = true;
+        this.scene.add(arch);
       }
     }
-    // grandstands west of the main straight, pit building east
-    for (let k = 0; k < 4; k++) this.box(6, 2 + k * 2, 110, MAT.concreteDark, 274 - k * 6, y, -40, 0);
-    this.box(14, 6, 90, MAT.hangar, 335, y, -40, 0);
+
     return start;
   }
 
@@ -1597,15 +1708,15 @@ export class WorldBuilder {
     const bannerGeo = new THREE.PlaneGeometry(1.35, 3.6);
 
     let tries = 0;
-    while (placed.length < 30 && tries++ < 800) {
-      const w = 10 + rnd() * 14, d = 10 + rnd() * 12, h = 6 + rnd() * 18;
-      const x = town.cx + (rnd() * 2 - 1) * (town.hx! - 12);
-      const z = town.cz + (rnd() * 2 - 1) * (town.hz! - 10);
+    while (placed.length < 28 && tries++ < 900) {
+      // Grounded 1-to-2 story Star Wars frontier cantinas, guild halls & adobe-domed dwellings (no modern skyscrapers!)
+      const w = 10.5 + rnd() * 14.5, d = 10.5 + rnd() * 12.5, h = 4.8 + rnd() * 6.6;
+      const x = -155 + rnd() * 212; // keep x > 62 open for the Garrison & Walker Staging Bay
+      const z = town.cz + (rnd() * 2 - 1) * (town.hz! - 14);
       const r = Math.hypot(w, d) / 2;
-      if (Math.abs(z - 380) < 10 + r) continue; // road
-      if (Math.abs(x - SKATEPARK.x) < SKATEPARK.w / 2 + r + 6 && Math.abs(z - SKATEPARK.z) < SKATEPARK.d / 2 + r + 6) continue;
-      if (Math.hypot(x - 0, z - 320) < 34 + r) continue; // plaza
-      if (placed.some((p) => Math.hypot(p.x - x, p.z - z) < p.r + r + 5)) continue;
+      if (Math.hypot(x - 0, z - 320) < 38 + r) continue; // central Holo-Monument plaza & bazaar ring
+      if (Math.abs(z - 318) < 9.5 && x > 24) continue;   // open promenade leading east to Garrison & Walkers
+      if (placed.some((p) => Math.hypot(p.x - x, p.z - z) < p.r + r + 5.5)) continue;
       placed.push({ x, z, r });
 
       const wallColor = swPalette[Math.floor(rnd() * swPalette.length)];
@@ -1995,25 +2106,98 @@ export class WorldBuilder {
     this.plazaHoloGroup.add(coreGrp);
     this.scene.add(this.plazaHoloGroup);
 
-    // ---- Iconic Star Wars Street Dressing: Moisture Vaporators ----
+    // ---- Iconic Star Wars Outpost Bazaar Stalls, Entrance Archway, Droids & Moisture Vaporators ----
+    const stallCanopyA = new THREE.MeshStandardMaterial({ color: 0xb64e32, roughness: 0.88, side: THREE.DoubleSide });
+    const stallCanopyB = new THREE.MeshStandardMaterial({ color: 0x3b6874, roughness: 0.86, side: THREE.DoubleSide });
+    const stallSpots: [number, number, number][] = [
+      [-31, 304, 0.46],
+      [-31, 336, -0.46],
+      [29, 297, 2.52],
+      [31, 341, -2.52],
+    ];
+    for (let si = 0; si < stallSpots.length; si++) {
+      const [sx, sz, syaw] = stallSpots[si];
+      const cos = Math.cos(syaw), sin = Math.sin(syaw);
+      // Sandstone counter bar + metallic service top
+      this.box(5.4, 1.05, 1.15, MAT.stone, sx, base, sz, syaw);
+      this.box(5.55, 0.1, 1.28, MAT.swSlateDark, sx, base + 1.05, sz, syaw, { collide: false, walk: false });
+      // 4 slim bronze canopy poles + slanted desert cloth awning
+      for (const px of [-2.4, 2.4]) {
+        for (const pz of [-1.45, 1.45]) {
+          const wx = sx + px * cos + pz * sin;
+          const wz = sz - px * sin + pz * cos;
+          this.box(0.14, 3.15, 0.14, MAT.swBronze, wx, base, wz, syaw, { collide: false, walk: false });
+        }
+      }
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(5.9, 0.12, 3.6), si % 2 === 0 ? stallCanopyA : stallCanopyB);
+      canopy.position.set(sx, base + 3.22, sz);
+      canopy.rotation.set(0.11, syaw, 0);
+      canopy.castShadow = true;
+      this.scene.add(canopy);
+    }
+
+    // Armored Star Wars Outpost East Archway framing the promenade from Meridian Outpost into the Walker Garrison
+    const archX = 56, archZ = 318;
+    for (const sd of [-6.8, 6.8]) {
+      this.box(2.8, 7.6, 3.2, MAT.stone, archX, base, archZ + sd, 0);
+      this.box(3.1, 0.45, 3.5, MAT.swSlateDark, archX, base + 7.45, archZ + sd, 0, { collide: false, walk: false });
+    }
+    this.box(2.4, 1.45, 16.8, MAT.swSlate, archX, base + 7.6, archZ, 0, { collide: false });
+    this.box(2.55, 0.22, 12.6, MAT.swGlowCyan, archX, base + 7.48, archZ, 0, { collide: false, walk: false, shadow: false });
+
+    // Stationary Astromech (R2-series) & GNK ("Gonk") Power Droids stationed around the Outpost Cantina Plaza
+    const r2Spots: [number, number, number][] = [[-20.5, 314, 0.8], [21.5, 326, -2.1]];
+    for (let ri = 0; ri < r2Spots.length; ri++) {
+      const [dx, dz, dyaw] = r2Spots[ri];
+      const dGrp = new THREE.Group();
+      dGrp.position.set(dx, base, dz);
+      dGrp.rotation.y = dyaw;
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.78, 14), MAT.white);
+      body.position.y = 0.56;
+      body.castShadow = true;
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), ri === 0 ? MAT.metal : MAT.swDomeCopper);
+      dome.position.y = 0.95;
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.348, 0.348, 0.14, 14), MAT.swSlate);
+      band.position.y = 0.84;
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 6), MAT.swGlowCyan);
+      eye.position.set(0, 1.1, 0.31);
+      for (const ls of [-0.39, 0.39]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.72, 0.2), MAT.white);
+        leg.position.set(ls, 0.42, 0);
+        const foot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.34), MAT.swSlate);
+        foot.position.set(ls, 0.06, 0.04);
+        dGrp.add(leg, foot);
+      }
+      dGrp.add(body, dome, band, eye);
+      this.scene.add(dGrp);
+      this.phys.addOBB(dx, dz, 0.48, 0.48, dyaw, base, base + 1.32);
+    }
+    const gonkSpots: [number, number, number][] = [[-27.5, 306.5, 0.3], [33.5, 338.5, -1.2]];
+    for (const [gx, gz, gyaw] of gonkSpots) {
+      this.box(0.72, 0.88, 0.58, MAT.swSlateDark, gx, base + 0.28, gz, gyaw);
+      this.box(0.78, 0.14, 0.64, MAT.rust, gx, base + 0.68, gz, gyaw, { collide: false, walk: false });
+      for (const lx of [-0.18, 0.18]) {
+        this.box(0.16, 0.28, 0.24, MAT.metal, gx + lx * Math.cos(gyaw), base, gz - lx * Math.sin(gyaw), gyaw, { collide: false, walk: false });
+      }
+    }
+
     const vaporatorSpots: [number, number][] = [
       [-23, 304], [23, 304], [-25, 336], [25, 336],
-      [-74, 368], [-22, 368], [32, 368], [76, 368],
-      [-118, 344], [62, 274],
+      [-74, 356], [-22, 364], [32, 362], [-118, 344], [48, 282],
     ];
     this.buildMoistureVaporators(vaporatorSpots, base);
 
-    // ---- Star Wars Curved / Angled Sci-Fi Street Lamp Pylons (Coastal Road + Plaza Ring) ----
-    const lampSpots: { x: number; z: number; yaw: number; cyan: boolean }[] = [];
-    for (let x = -160; x <= 220; x += 30) {
-      lampSpots.push({ x, z: 372, yaw: 0, cyan: Math.abs(x) % 60 === 0 });
-      lampSpots.push({ x, z: 388, yaw: Math.PI, cyan: Math.abs(x) % 60 !== 0 });
-    }
+    // ---- Star Wars Outpost Lamp Pylons (Plaza Ring + Garrison Promenade, ZERO asphalt street grid) ----
+    const lampSpots: { x: number; z: number; yaw: number; cyan: boolean }[] = [
+      { x: 38, z: 310, yaw: 0, cyan: true },
+      { x: 38, z: 326, yaw: Math.PI, cyan: false },
+      { x: 68, z: 310, yaw: 0, cyan: false },
+      { x: 68, z: 326, yaw: Math.PI, cyan: true },
+    ];
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
       const lx = Math.cos(a) * 23.2;
       const lz = 320 + Math.sin(a) * 23.2;
-      // Face inward toward the Holo-Monument
       lampSpots.push({ x: lx, z: lz, yaw: Math.atan2(-lx, 320 - lz), cyan: i % 2 === 0 });
     }
     this.buildStarWarsLampPylons(lampSpots, base);
@@ -2108,79 +2292,7 @@ export class WorldBuilder {
     }
   }
 
-  // ---------------------------------------------------------------- skatepark
-  private quarterPipe(R: number, maxDeg: number, width: number, deck: number) {
-    const steps = 18, maxA = THREE.MathUtils.degToRad(maxDeg);
-    const prof: [number, number][] = [];
-    for (let i = 0; i <= steps; i++) {
-      const a = (i / steps) * maxA;
-      prof.push([R * Math.sin(a), R * (1 - Math.cos(a))]);
-    }
-    const [lipX, H] = prof[steps];
-    const endX = lipX + deck;
-    // curved riding surface
-    const pos: number[] = [];
-    const idx: number[] = [];
-    for (let i = 0; i <= steps; i++) {
-      const [x, y] = prof[i];
-      pos.push(x, y, -width / 2, x, y, width / 2);
-    }
-    for (let i = 0; i < steps; i++) {
-      const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
-      idx.push(a, b, c, b, d, c);
-    }
-    const curve = new THREE.BufferGeometry();
-    curve.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    curve.setIndex(idx);
-    curve.computeVertexNormals();
-    // deck top
-    const deckG = new THREE.BoxGeometry(deck, 0.1, width).translate(lipX + deck / 2, H - 0.05, 0);
-    // sides + back (flat shading)
-    const side: number[] = [];
-    for (const zz of [-width / 2, width / 2]) {
-      for (let i = 0; i < steps; i++) {
-        side.push(endX, 0, zz, prof[i][0], prof[i][1], zz, prof[i + 1][0], prof[i + 1][1], zz);
-      }
-      side.push(endX, 0, zz, lipX, H, zz, endX, H, zz);
-      side.push(endX, 0, zz, 0, 0, zz, prof[0][0], prof[0][1], zz);
-    }
-    side.push(endX, 0, -width / 2, endX, H, -width / 2, endX, H, width / 2, endX, 0, -width / 2, endX, H, width / 2, endX, 0, width / 2);
-    const sideG = new THREE.BufferGeometry();
-    sideG.setAttribute('position', new THREE.Float32BufferAttribute(side, 3));
-    sideG.computeVertexNormals();
-    return { curve, deckG, sideG, lipX, H, endX };
-  }
-
-  private placeQP(x: number, y: number, z: number, yaw: number, R: number, width: number, deck: number, copingMat: THREE.Material = MAT.copingMetal) {
-    const qp = this.quarterPipe(R, 80, width, deck);
-    const grp = new THREE.Group();
-    grp.position.set(x, y, z);
-    grp.rotation.y = yaw;
-    const cm = new THREE.Mesh(qp.curve, MAT.concrete);
-    const dm = new THREE.Mesh(qp.deckG, MAT.concreteDark);
-    const sm = new THREE.Mesh(qp.sideG, MAT.concreteDark);
-    // bright metallic painted coping bar + flush dark concrete coping trim
-    const copingBar = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, width + 0.08, 12).rotateX(Math.PI / 2), copingMat);
-    copingBar.position.set(qp.lipX, qp.H, 0);
-    const lipTrim = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.104, width + 0.02), MAT.concreteTrim);
-    lipTrim.position.set(qp.lipX + 0.18, qp.H - 0.049, 0);
-    const backTrim = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.104, width + 0.02), MAT.concreteTrim);
-    backTrim.position.set(qp.endX - 0.1, qp.H - 0.049, 0);
-    for (const m of [cm, dm, sm, copingBar, lipTrim, backTrim]) { m.castShadow = true; m.receiveShadow = true; grp.add(m); }
-    this.scene.add(grp);
-    grp.updateMatrixWorld(true);
-    this.phys.walkables.push(cm, dm);
-    // local +X is the riding direction into the ramp: local (lx,lz) -> world
-    const toW = (lx: number, lz: number) => new THREE.Vector3(x + lx * Math.cos(yaw) + lz * Math.sin(yaw), 0, z - lx * Math.sin(yaw) + lz * Math.cos(yaw));
-    const c = toW((qp.lipX + 0.35 + qp.endX) / 2, 0);
-    this.phys.addOBB(c.x, c.z, (qp.endX - qp.lipX - 0.35) / 2, width / 2, yaw, y, y + qp.H);
-    // coping rail
-    const a = toW(qp.lipX, -width / 2), b = toW(qp.lipX, width / 2);
-    a.y = b.y = y + qp.H;
-    this.addRail(a, b, 'Coping', 0.05, false);
-    return qp;
-  }
-
+  // ---------------------------------------------------------------- Star Wars Garrison Staging Bay & Stationary Walkers
   private wedge(len: number, h: number, width: number) {
     // ramp rising along +X from (0,0) to (len,h)
     const v = [
@@ -2197,259 +2309,226 @@ export class WorldBuilder {
     return g;
   }
 
-  private placeWedge(x: number, y: number, z: number, yaw: number, len: number, h: number, width: number) {
-    const m = new THREE.Mesh(this.wedge(len, h, width), MAT.concrete);
-    m.position.set(x, y, z);
-    m.rotation.y = yaw;
-    m.castShadow = m.receiveShadow = true;
-    this.scene.add(m);
-    m.updateMatrixWorld(true);
-    this.phys.walkables.push(m);
-    // collider on the tall back end only
-    const lx = len - 0.3;
-    this.phys.addOBB(x + lx * Math.cos(yaw), z - lx * Math.sin(yaw), 0.3, width / 2, yaw, y, y + h);
-  }
-
-  addRail(a: THREE.Vector3, b: THREE.Vector3, name: string, radius = 0.04, visual = true, mat: THREE.Material = MAT.metal) {
-    this.phys.rails.push({ a: a.clone(), b: b.clone(), name });
-    if (!visual) return;
-    const len = a.distanceTo(b);
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, 10), mat);
-    m.position.copy(a).add(b).multiplyScalar(0.5);
-    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
-    m.castShadow = true;
-    this.scene.add(m);
-    // posts + mounting base plates
-    for (const t of [0.1, 0.9]) {
-      const p = a.clone().lerp(b, t);
-      const ground = this.terrain.heightAt(p.x, p.z);
-      const ph = p.y - ground;
-      if (ph > 0.05) {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, ph, 8), mat);
-        post.position.set(p.x, ground + ph / 2, p.z);
-        post.castShadow = true;
-        const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.095, 0.025, 8), MAT.concreteTrim);
-        plate.position.set(p.x, ground + 0.015, p.z);
-        this.scene.add(post, plate);
-      }
-    }
-  }
-
-  private plazaLine(w: number, d: number, x: number, y: number, z: number, yaw: number, mat: THREE.Material) {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), mat);
-    m.position.set(x, y, z);
-    m.rotation.y = yaw;
-    m.receiveShadow = true;
-    this.scene.add(m);
-  }
-
-  private plazaArrow(x: number, y: number, z: number, yaw: number, mat: THREE.Material, scale = 1) {
-    const grp = new THREE.Group();
-    grp.position.set(x, y, z);
-    grp.rotation.y = yaw;
-    grp.scale.setScalar(scale);
-    const shaft = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.22).rotateX(-Math.PI / 2), mat);
-    shaft.position.x = -0.35;
-    shaft.receiveShadow = true;
-    grp.add(shaft);
-    for (const s of [-1, 1]) {
-      const wing = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.22).rotateX(-Math.PI / 2), mat);
-      wing.position.set(0.55, 0, s * 0.34);
-      wing.rotation.y = s * 0.72;
-      wing.receiveShadow = true;
-      grp.add(wing);
-    }
-    this.scene.add(grp);
-  }
-
-  private buildSkatepark() {
+  private buildGarrisonBase() {
     const y = this.terrain.zoneHeight['town'];
-    const { x: cx, z: cz, w, d } = SKATEPARK;
-    const skatePadTex = tileTex(getConcreteGridTexture(), w / 4, d / 4);
-    const pad = new THREE.Mesh(
-      new THREE.BoxGeometry(w, 0.04, d),
-      new THREE.MeshStandardMaterial({
-        color: 0xd4d0c7,
-        map: skatePadTex,
-        bumpMap: skatePadTex,
-        bumpScale: 0.018,
-        roughness: 0.74,
-      }),
-    );
-    pad.position.set(cx, y + 0.0, cz);
-    pad.receiveShadow = true;
-    this.scene.add(pad);
+    const cx = 132, cz = 314;
 
-    // subtle Skate-3 plaza court lines, emblem & directional flow arrows on the pad
-    const mkPaint = (color: number) => {
-      const m = new THREE.MeshStandardMaterial({ color, roughness: 0.82, polygonOffset: true, polygonOffsetFactor: -2 });
-      return m;
-    };
-    const paintCream = mkPaint(0xe4dfd2);
-    const paintTeal = mkPaint(0x52a9ab);
-    const paintGold = mkPaint(0xd8b455);
-    const paintRed = mkPaint(0xcf6355);
-    const py = y + 0.025;
-    // inner court border lines
-    this.plazaLine(w - 7, 0.16, cx, py, cz - (d / 2 - 3.5), 0, paintCream);
-    this.plazaLine(w - 7, 0.16, cx, py, cz + (d / 2 - 3.5), 0, paintCream);
-    this.plazaLine(0.16, d - 7, cx - (w / 2 - 3.5), py, cz, 0, paintCream);
-    this.plazaLine(0.16, d - 7, cx + (w / 2 - 3.5), py, cz, 0, paintCream);
-    // center plaza ring emblem
-    const emblemOuter = new THREE.Mesh(new THREE.RingGeometry(4.4, 4.68, 40).rotateX(-Math.PI / 2), paintTeal);
-    emblemOuter.position.set(cx - 4, py, cz + 2);
-    emblemOuter.receiveShadow = true;
-    const emblemInner = new THREE.Mesh(new THREE.RingGeometry(2.2, 2.38, 32).rotateX(-Math.PI / 2), paintGold);
-    emblemInner.position.set(cx - 4, py, cz + 2);
-    emblemInner.receiveShadow = true;
-    this.scene.add(emblemOuter, emblemInner);
-    // flow lane stripes & arrows for key lines (kicker->funbox->big QP, halfpipe, street stair-set)
-    for (const zz of [cz + 13.2, cz + 20.8]) this.plazaLine(62, 0.12, cx + 4, py, zz, 0, paintCream);
-    this.plazaArrow(cx - 36, py + 0.001, cz + 15, 0, paintGold, 1.0);
-    this.plazaArrow(cx - 12, py + 0.001, cz + 18, 0, paintRed, 1.0);
-    this.plazaArrow(cx + 26, py + 0.001, cz + 15, 0, paintGold, 1.1);
-    this.plazaArrow(cx - 1.4, py + 0.001, cz - 20, Math.PI, paintTeal, 0.85);
-    this.plazaArrow(cx + 1.4, py + 0.001, cz - 20, 0, paintTeal, 0.85);
-    for (const zz of [cz - 25.4, cz - 18.6]) this.plazaLine(24, 0.12, cx + 25, py, zz, 0, paintTeal);
-    this.plazaArrow(cx + 12, py + 0.001, cz - 22, 0, paintRed, 0.95);
-    this.plazaArrow(cx + 35, py + 0.001, cz - 22, 0, paintRed, 0.95);
+    // Weathered ferrocrete Garrison Walker Staging Apron (Scarif / Endor Imperial Bunker aesthetic)
+    const apronTex = tileTex(getConcreteGridTexture(), 26, 22);
+    const apronMat = new THREE.MeshStandardMaterial({
+      color: 0x868c92,
+      map: apronTex,
+      bumpMap: apronTex,
+      bumpScale: 0.02,
+      roughness: 0.86,
+      metalness: 0.14,
+    });
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(122, 0.06, 98), apronMat);
+    apron.position.set(cx, y + 0.01, cz);
+    apron.receiveShadow = true;
+    this.scene.add(apron);
 
-    // concrete perimeter curb & spectator bench border (with wide open entrances on all 4 sides)
-    const curbH = 0.22, curbW = 0.75;
-    for (const sz of [-1, 1]) {
-      for (const sx of [-1, 1]) {
-        const segLen = 36;
-        const bx = cx + sx * (w / 2 - 0.8 - segLen / 2);
-        const bz = cz + sz * (d / 2 - 0.8);
-        this.box(segLen, curbH, curbW, MAT.concrete, bx, y, bz, 0);
-        this.box(segLen + 0.04, 0.05, curbW + 0.04, MAT.concreteTrim, bx, y + curbH - 0.045, bz, 0, { collide: false, walk: false });
-      }
-    }
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        const segLen = 28;
-        const bx = cx + sx * (w / 2 - 0.8);
-        const bz = cz + sz * (d / 2 - 1.2 - segLen / 2);
-        this.box(curbW, curbH, segLen, MAT.concrete, bx, y, bz, 0);
-        this.box(curbW + 0.04, 0.05, segLen + 0.04, MAT.concreteTrim, bx, y + curbH - 0.045, bz, 0, { collide: false, walk: false });
-      }
-    }
-    const benchSpots: [number, number, number][] = [
-      [cx - 32, cz - 37.2, 0],
-      [cx + 32, cz - 37.2, 0],
-      [cx - 32, cz + 37.2, 0],
-      [cx + 32, cz + 37.2, 0],
-      [cx - 47.2, cz - 24, Math.PI / 2],
-      [cx - 47.2, cz + 24, Math.PI / 2],
-    ];
-    for (const [bx, bz, byaw] of benchSpots) {
-      const bLen = 4.6;
-      this.box(bLen, 0.44, 0.78, MAT.concrete, bx, y, bz, byaw);
-      this.box(bLen + 0.08, 0.08, 0.84, MAT.concreteTrim, bx, y + 0.37, bz, byaw, { collide: false, walk: false });
-      const dx = Math.cos(byaw) * (bLen / 2), dz = -Math.sin(byaw) * (bLen / 2);
-      const ox = Math.sin(byaw) * 0.39, oz = Math.cos(byaw) * 0.39;
-      for (const s of [-1, 1]) {
-        this.addRail(new THREE.Vector3(bx - dx + ox * s, y + 0.44, bz - dz + oz * s), new THREE.Vector3(bx + dx + ox * s, y + 0.44, bz + dz + oz * s), 'Bench', 0.03, false);
-      }
+    // Armored perimeter blast walls with open western promenade & southern patrol gate
+    for (const [wx, wz, ww, wd] of [
+      [cx, cz - 48.5, 118, 1.8],
+      [cx + 59.5, cz, 1.8, 94],
+      [cx + 28, cz + 48.5, 62, 1.8],
+    ] as const) {
+      this.box(ww, 2.35, wd, MAT.swSlateDark, wx, y, wz, 0);
+      this.box(ww + 0.25, 0.28, wd + 0.25, MAT.swSlate, wx, y + 2.35, wz, 0, { collide: false, walk: false });
     }
 
-    // mini halfpipe (two quarter pipes facing each other along x), at the north part of the park
-    const hz = cz - 20, flat = 4;
-    this.placeQP(cx - flat, y, hz, Math.PI, 3.4, 12, 2.5, MAT.copingMetal);   // rises towards -x
-    this.placeQP(cx + flat, y, hz, 0, 3.4, 12, 2.5, MAT.copingMetal);         // rises towards +x
-    // big single quarter pipe on the east edge (rises toward +x)
-    this.placeQP(cx + 40, y, cz + 15, 0, 4.2, 14, 2.5, MAT.copingGold);
-    // kicker ramp
-    this.placeWedge(cx - 30, y, cz + 15, 0, 3.2, 1.1, 3);
-    // funbox with dark concrete coping trim & painted red rail
-    this.placeWedge(cx - 2, y, cz + 18, 0, 3, 0.8, 4);
-    this.box(4, 0.8, 4, MAT.concreteDark, cx + 3, y, cz + 18, 0);
-    for (const s of [-1, 1]) {
-      this.box(4.04, 0.08, 0.22, MAT.concreteTrim, cx + 3, y + 0.725, cz + 18 + s * 1.9, 0, { collide: false, walk: false });
-    }
-    this.placeWedge(cx + 8, y, cz + 18, Math.PI, 3, 0.8, 4);
-    this.addRail(new THREE.Vector3(cx - 1, y + 0.8 + 0.35, cz + 18), new THREE.Vector3(cx + 7, y + 0.8 + 0.35, cz + 18), 'Rail', 0.045, true, MAT.railRed);
-    // ledges with dark concrete coping trim
-    for (const [lx, lz, len, yaw] of [[cx - 25, cz - 10, 7, 0], [cx + 18, cz + 32, 9, 0.3]] as [number, number, number, number][]) {
-      this.box(len, 0.45, 0.9, MAT.concrete, lx, y, lz, yaw);
-      this.box(len + 0.05, 0.075, 0.95, MAT.concreteTrim, lx, y + 0.38, lz, yaw, { collide: false, walk: false });
-      const dx = Math.cos(yaw) * len / 2, dz = -Math.sin(yaw) * len / 2;
-      const ox = Math.sin(yaw) * 0.45, oz = Math.cos(yaw) * 0.45;
-      for (const s of [-1, 1]) {
-        this.addRail(new THREE.Vector3(lx - dx + ox * s, y + 0.45, lz - dz + oz * s), new THREE.Vector3(lx + dx + ox * s, y + 0.45, lz + dz + oz * s), 'Ledge', 0.03, false);
+    // Yellow & Cyan Imperial/Rebel Walker Staging Berth Rings under the parked AT-AT and AT-ST
+    const atatRing = new THREE.Mesh(new THREE.RingGeometry(15.2, 16.3, 40).rotateX(-Math.PI / 2), MAT.stripe);
+    atatRing.position.set(WALKER_SPAWNS.atat.x, y + 0.055, WALKER_SPAWNS.atat.z);
+    const atatInner = new THREE.Mesh(new THREE.RingGeometry(10.8, 11.2, 36).rotateX(-Math.PI / 2), MAT.swGlowAmber);
+    atatInner.position.set(WALKER_SPAWNS.atat.x, y + 0.058, WALKER_SPAWNS.atat.z);
+    const atstRing = new THREE.Mesh(new THREE.RingGeometry(6.4, 7.1, 32).rotateX(-Math.PI / 2), MAT.stripe);
+    atstRing.position.set(WALKER_SPAWNS.atst.x, y + 0.055, WALKER_SPAWNS.atst.z);
+    const atstInner = new THREE.Mesh(new THREE.RingGeometry(4.2, 4.5, 28).rotateX(-Math.PI / 2), MAT.swGlowCyan);
+    atstInner.position.set(WALKER_SPAWNS.atst.x, y + 0.058, WALKER_SPAWNS.atst.z);
+    this.scene.add(atatRing, atatInner, atstRing, atstInner);
+
+    // 19 m Tall AT-AT Maintenance & Boarding Service Gantry beside the parked AT-AT
+    const gx = WALKER_SPAWNS.atat.x + 15.5, gz = WALKER_SPAWNS.atat.z - 5.5;
+    for (const sx of [-3.6, 3.6]) {
+      for (const sz of [-5.2, 5.2]) {
+        this.box(0.85, 19.2, 0.85, MAT.swSlateDark, gx + sx, y, gz + sz, 0);
       }
     }
-    // colorful painted flat bars (yellow & teal)
-    this.addRail(new THREE.Vector3(cx - 20, y + 0.4, cz + 30), new THREE.Vector3(cx - 8, y + 0.4, cz + 30), 'Flat bar', 0.042, true, MAT.railYellow);
-    this.addRail(new THREE.Vector3(cx - 38, y + 0.5, cz - 25), new THREE.Vector3(cx - 38, y + 0.5, cz - 8), 'Flat bar', 0.042, true, MAT.railTeal);
-    // manual pad with dark concrete edge coping trim
-    this.box(5, 0.25, 2.5, MAT.concrete, cx + 20, y, cz - 2, 0);
-    this.box(5.06, 0.055, 2.56, MAT.concreteTrim, cx + 20, y + 0.2, cz - 2, 0, { collide: false, walk: false });
+    // Upper catwalk deck + cantilevered boarding arm extending toward the AT-AT crew hatch
+    this.box(8.6, 0.45, 12.2, MAT.swSlate, gx, y + 14.6, gz, 0);
+    this.box(7.2, 0.38, 3.2, MAT.metal, gx - 6.2, y + 14.65, gz + 1.2, 0);
+    this.box(8.8, 0.42, 12.4, MAT.swSlateDark, gx, y + 19.0, gz, 0, { collide: false });
+    this.box(0.18, 0.22, 11.4, MAT.swGlowAmber, gx - 4.35, y + 14.8, gz, 0, { collide: false, walk: false, shadow: false });
 
-    // smooth street stair-set with roll-up approach bank, hubbas & painted down-rail (NE plaza quadrant)
-    const sz = cz - 22, stW = 5.4, stH = 1.0;
-    const bankX0 = cx + 15.5, bankLen = 4.0;
-    const deckLen = 5.2, deckX0 = bankX0 + bankLen, stairX0 = deckX0 + deckLen;
-    const steps = 7, stairLen = 4.9, stairEnd = stairX0 + stairLen;
-    // west roll-up approach bank (walkable, no vertical snag OBB)
-    const bankM = new THREE.Mesh(this.wedge(bankLen, stH, stW), MAT.concrete);
-    bankM.position.set(bankX0, y, sz);
-    bankM.castShadow = bankM.receiveShadow = true;
-    this.scene.add(bankM);
-    bankM.updateMatrixWorld(true);
-    this.phys.walkables.push(bankM);
-    // raised top terrace deck (inset OBB so rolling up/down either side never snags)
-    this.box(deckLen, stH, stW, MAT.concrete, deckX0 + deckLen / 2, y, sz, 0, { collide: false });
-    this.phys.addOBB(deckX0 + deckLen / 2, sz, deckLen / 2 - 0.25, stW / 2, 0, y, y + stH);
-    for (const s of [-1, 1]) {
-      this.box(deckLen + 0.04, 0.08, 0.24, MAT.concreteTrim, deckX0 + deckLen / 2, y + stH - 0.075, sz + s * (stW / 2 - 0.1), 0, { collide: false, walk: false });
+    // Sloped-Armor Scarif / Endor Garrison Command Bunker (East side of Staging Apron, walkable roof deck!)
+    const bx = 164, bz = 308;
+    this.box(26, 7.2, 22, MAT.swSlateDark, bx, y, bz, 0);
+    // Battered sloped armor glacis plates on 4 sides
+    this.box(28.4, 2.6, 24.4, MAT.swSlate, bx, y, bz, 0);
+    this.box(24.2, 0.55, 20.2, MAT.hangar, bx, y + 7.2, bz, 0, { collide: false });
+    // Recessed armored command blast door + glowing cyan/crimson tactical slit visor
+    this.box(0.6, 4.2, 5.6, MAT.obsidian, bx - 13.1, y, bz, 0, { collide: false, walk: false });
+    this.box(0.75, 0.24, 14.5, MAT.swGlowCyan, bx - 13.05, y + 5.65, bz, 0, { collide: false, walk: false, shadow: false });
+    // Walkable sloped access ramp leading up to the Garrison Bunker roof deck & Kyber shard!
+    const rampM = new THREE.Mesh(this.wedge(12.5, 7.2, 4.6), MAT.swSlate);
+    rampM.position.set(bx - 6.2, y, bz + 14.2);
+    rampM.castShadow = rampM.receiveShadow = true;
+    this.scene.add(rampM);
+    rampM.updateMatrixWorld(true);
+    this.phys.walkables.push(rampM);
+    // Bunker rooftop holo-comms radar mast
+    const commDish = new THREE.Group();
+    commDish.position.set(bx + 5.5, y + 7.8, bz - 4.5);
+    const dishPost = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.48, 3.2, 8), MAT.swSlateDark);
+    dishPost.position.y = 1.6;
+    const dishHead = new THREE.Group();
+    dishHead.position.y = 3.3;
+    const bowl = new THREE.Mesh(new THREE.SphereGeometry(2.1, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.45), MAT.metal);
+    bowl.rotation.x = Math.PI * 0.66;
+    dishHead.add(bowl);
+    commDish.add(dishPost, dishHead);
+    this.scene.add(commDish);
+    this.radarDishes.push({ obj: dishHead, speed: 0.38, phase: 1.4 });
+
+    // 2 XX-9 Coastal Defense Turbolaser Towers guarding the Garrison Sea Approach
+    for (const [tx, tz, tyaw] of [[176, 350, -0.55], [96, 356, 0.35]] as const) {
+      this.box(5.6, 7.8, 5.6, MAT.swSlateDark, tx, y, tz, 0);
+      this.box(6.4, 1.4, 6.4, MAT.swSlate, tx, y, tz, 0);
+      this.box(4.4, 2.6, 4.8, MAT.hangar, tx, y + 7.8, tz, tyaw);
+      const cos = Math.cos(tyaw), sin = Math.sin(tyaw);
+      for (const s of [-0.95, 0.95]) {
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 5.2, 8).rotateX(Math.PI / 2), MAT.metal);
+        barrel.position.set(tx + s * cos + 3.4 * sin, y + 9.2, tz - s * sin + 3.4 * cos);
+        barrel.rotation.y = tyaw;
+        barrel.castShadow = true;
+        this.scene.add(barrel);
+      }
     }
-    // 7 visual concrete street steps + dark concrete step nosing trim
-    for (let k = 1; k < steps; k++) {
-      const run = (k / steps) * stairLen;
-      const sh = ((steps - k) / steps) * stH;
-      this.box(run, sh, stW, MAT.concrete, stairX0 + run / 2, y, sz, 0, { walk: false, collide: false });
-      this.box(0.1, 0.045, stW + 0.01, MAT.concreteTrim, stairX0 + run - 0.045, y + sh - 0.04, sz, 0, { walk: false, collide: false, shadow: false });
+
+    // Armored Rhydonium Fuel Pods & Cargo Stacks along North Garrison Wall
+    for (let i = 0; i < 3; i++) {
+      const fx = 104 + i * 11.5, fz = 274;
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 3.1, 6.4, 18), MAT.white);
+      cyl.position.set(fx, y + 3.2, fz);
+      cyl.castShadow = true;
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(3.1, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), MAT.swSlate);
+      cap.position.set(fx, y + 6.4, fz);
+      cap.scale.y = 0.45;
+      const stripe = new THREE.Mesh(new THREE.CylinderGeometry(3.22, 3.22, 0.44, 18), MAT.stripe);
+      stripe.position.set(fx, y + 4.5, fz);
+      this.scene.add(cyl, cap, stripe);
+      this.phys.addOBB(fx, fz, 3.0, 3.0, 0, y, y + 7.2);
     }
-    // invisible raycast-enabled smooth walkable slope flush across every step nose
-    const stairWalkMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false, side: THREE.DoubleSide });
-    const stairWalk = new THREE.Mesh(this.wedge(stairLen, stH, stW), stairWalkMat);
-    stairWalk.position.set(stairEnd, y, sz);
-    stairWalk.rotation.y = Math.PI;
-    this.scene.add(stairWalk);
-    stairWalk.updateMatrixWorld(true);
-    this.phys.walkables.push(stairWalk);
-    // slanted side hubba walls with dark concrete coping & grindable hubba edges
-    const hubbaSlope = Math.atan2(stH, stairLen);
-    const hubbaHyp = Math.hypot(stairLen, stH);
-    for (const s of [-1, 1]) {
-      const hzPos = sz + s * (stW / 2 + 0.22);
-      const hubba = new THREE.Mesh(new THREE.BoxGeometry(hubbaHyp, 0.28, 0.42), MAT.concreteDark);
-      hubba.position.set(stairX0 + stairLen / 2, y + stH / 2 + 0.1, hzPos);
-      hubba.rotation.z = -hubbaSlope;
-      hubba.castShadow = hubba.receiveShadow = true;
-      const hubbaCap = new THREE.Mesh(new THREE.BoxGeometry(hubbaHyp + 0.04, 0.065, 0.46), MAT.concreteTrim);
-      hubbaCap.position.set(stairX0 + stairLen / 2, y + stH / 2 + 0.22, hzPos);
-      hubbaCap.rotation.z = -hubbaSlope;
-      hubbaCap.castShadow = true;
-      this.scene.add(hubba, hubbaCap);
-      this.addRail(
-        new THREE.Vector3(stairX0, y + stH + 0.25, hzPos - s * 0.18),
-        new THREE.Vector3(stairEnd, y + 0.25, hzPos - s * 0.18),
-        'Hubba',
-        0.03,
-        false,
-      );
+  }
+
+  /**
+   * Spawns a stationary full-scale Imperial AT-AT and AT-ST parked on overwatch at the Garrison Staging Bay.
+   * Called right after `batchStaticArchitecture` so FotG multi-material PBR meshes stay intact.
+   */
+  private buildStationaryWalkers() {
+    const y = this.terrain.zoneHeight['town'];
+
+    // 1. Stationary 22.5 m Canon Full-Scale AT-AT Heavy Armored Transport
+    const atatMdl = cloneFotgModel('atat');
+    if (atatMdl) {
+      // Correct the steep +56 deg skyward rest head pose of atat.glb at its accordion neck bellows
+      const totalPitch = 1.10;
+      const pivotY = -0.8;
+      const pivotZ = 15.6;
+      let posed = false;
+      atatMdl.traverse((obj) => {
+        if (!(obj as THREE.Mesh).isMesh) return;
+        const m = obj as THREE.Mesh;
+        m.castShadow = true;
+        m.receiveShadow = true;
+        if (posed) return;
+        m.geometry = m.geometry.clone();
+        const posAttr = m.geometry.getAttribute('position') as THREE.BufferAttribute;
+        if (!posAttr) return;
+        posed = true;
+        for (let vi = 0; vi < posAttr.count; vi++) {
+          const vx = posAttr.getX(vi);
+          const vy = posAttr.getY(vi);
+          const vz = posAttr.getZ(vi);
+          if (vz > 14.9 && vy > -5.5) {
+            const w = smoothstep(14.9, 17.0, vz);
+            if (w > 1e-4) {
+              const ry = vy - pivotY;
+              const rz = vz - pivotZ;
+              const p = totalPitch * w;
+              const cp = Math.cos(p);
+              const sp = Math.sin(p);
+              posAttr.setXYZ(vi, vx, ry * cp - rz * sp + pivotY, ry * sp + rz * cp + pivotZ);
+            }
+          }
+        }
+        posAttr.needsUpdate = true;
+        m.geometry.computeVertexNormals();
+      });
+
+      atatMdl.scale.setScalar(1);
+      atatMdl.updateMatrixWorld(true);
+      const rawBox = new THREE.Box3().setFromObject(atatMdl);
+      const rawH = Math.max(1, rawBox.max.y - rawBox.min.y);
+      const canonScale = 22.5 / rawH; // 22.5 m canon AT-AT height
+      atatMdl.scale.setScalar(canonScale);
+      atatMdl.updateMatrixWorld(true);
+      const scaledBox = new THREE.Box3().setFromObject(atatMdl);
+
+      const atatGrp = new THREE.Group();
+      atatGrp.name = 'meridian-stationary-atat';
+      atatMdl.position.y = -scaledBox.min.y + 0.04;
+      atatGrp.add(atatMdl);
+      atatGrp.position.set(WALKER_SPAWNS.atat.x, y, WALKER_SPAWNS.atat.z);
+      atatGrp.rotation.y = WALKER_SPAWNS.atat.yaw;
+      this.scene.add(atatGrp);
+
+      // Register realistic 4-footpad leg OBBs (so Jedi/speeders can walk right underneath its belly!) + elevated hull OBB
+      const ay = WALKER_SPAWNS.atat.yaw;
+      const cos = Math.cos(ay), sin = Math.sin(ay);
+      for (const lx of [-3.3, 3.3]) {
+        for (const lz of [-5.8, 5.8]) {
+          const wx = WALKER_SPAWNS.atat.x + lx * cos + lz * sin;
+          const wz = WALKER_SPAWNS.atat.z - lx * sin + lz * cos;
+          this.phys.addOBB(wx, wz, 1.9, 1.9, ay, y, y + 13.5);
+        }
+      }
+      this.phys.addOBB(WALKER_SPAWNS.atat.x, WALKER_SPAWNS.atat.z, 4.6, 11.2, ay, y + 12.2, y + 22.8);
     }
-    // grindable painted handrail down the center of the street stair-set
-    this.addRail(
-      new THREE.Vector3(stairX0 - 0.45, y + stH + 0.42, sz),
-      new THREE.Vector3(stairEnd + 0.2, y + 0.36, sz),
-      'Down rail',
-      0.045,
-      true,
-      MAT.railRed,
-    );
+
+    // 2. Stationary 8.8 m Canon Full-Scale AT-ST Scout Walker (legs planted, subtle sentinel head scan)
+    const atstMdl = cloneFotgModel('atst');
+    if (atstMdl) {
+      atstMdl.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+        }
+      });
+      atstMdl.scale.setScalar(1.05); // ~8.8-9.0 m canon AT-ST height
+      atstMdl.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(atstMdl);
+      const atstGrp = new THREE.Group();
+      atstGrp.name = 'meridian-stationary-atst';
+      atstMdl.position.y = -box.min.y + 0.03;
+      atstGrp.add(atstMdl);
+      atstGrp.position.set(WALKER_SPAWNS.atst.x, y, WALKER_SPAWNS.atst.z);
+      atstGrp.rotation.y = WALKER_SPAWNS.atst.yaw;
+      this.scene.add(atstGrp);
+
+      const headNode = atstMdl.getObjectByName('Head');
+      if (headNode) {
+        this.parkedAtstRoot = headNode;
+        this.parkedAtstBaseYaw = headNode.rotation.y;
+      } else {
+        this.parkedAtstRoot = null;
+      }
+
+      // Solid leg & cockpit OBB collider
+      this.phys.addOBB(WALKER_SPAWNS.atst.x, WALKER_SPAWNS.atst.z, 2.3, 2.5, WALKER_SPAWNS.atst.yaw, y, y + 9.0);
+    }
   }
 
   // ---------------------------------------------------------------- skyport (Star Wars Spaceport Docking Bay)
@@ -3513,13 +3592,34 @@ export class WorldBuilder {
   private buildOutpost() {
     const y = this.terrain.zoneHeight['outpost'];
     const cx = 300, cz = -1150;
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(14, 14, 0.3, 40), MAT.pad);
-    pad.position.set(cx, y + 0.15, cz);
-    this.scene.add(pad); pad.updateMatrixWorld(); this.phys.walkables.push(pad);
-    this.box(14, 8, 10, MAT.rust, cx - 25, y, cz + 10, 0.4);
-    this.box(8, 14, 8, MAT.dark, cx + 22, y, cz - 14, 0.2);
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(14.5, 15.1, 0.32, 40), MAT.pad);
+    pad.position.set(cx, y + 0.16, cz);
+    pad.receiveShadow = true;
+    const padRing = new THREE.Mesh(new THREE.RingGeometry(13.2, 13.85, 40).rotateX(-Math.PI / 2), MAT.swGlowCyan);
+    padRing.position.set(cx, y + 0.33, cz);
+    this.scene.add(pad, padRing);
+    pad.updateMatrixWorld();
+    this.phys.walkables.push(pad);
+
+    // Rebel / Corsair Sensor Bunker & Deep-Space Subspace Relay Spire
+    this.box(14.5, 6.4, 10.5, MAT.swSlateDark, cx - 24, y, cz + 10, 0.4);
+    this.box(15.2, 0.45, 11.2, MAT.swSlate, cx - 24, y + 6.4, cz + 10, 0.4, { collide: false });
+    const dome = new THREE.Mesh(this.makeRibbedDomeGeo(), MAT.swDomeTeal);
+    dome.position.set(cx - 24, y + 6.85, cz + 10);
+    dome.scale.set(4.2, 2.8, 4.2);
+    this.scene.add(dome);
+
+    this.box(7.2, 13.5, 7.2, MAT.swSlateDark, cx + 22, y, cz - 14, 0.2);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.42, 9.5, 8), MAT.metal);
+    mast.position.set(cx + 22, y + 18.2, cz - 14);
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.45, 10, 8), MAT.swGlowAmber);
+    beacon.position.set(cx + 22, y + 23.1, cz - 14);
+    this.scene.add(mast, beacon);
+
     const rnd = mulberry32(5);
-    for (let i = 0; i < 8; i++) this.box(2, 2, 2, MAT.rust, cx - 10 + rnd() * 20, y, cz + 18 + rnd() * 8, rnd() * 3);
+    for (let i = 0; i < 8; i++) {
+      this.box(1.9, 1.9, 1.9, i % 2 === 0 ? MAT.swSlate : MAT.swPlasterWarm, cx - 10 + rnd() * 20, y, cz + 18 + rnd() * 8, rnd() * 3);
+    }
   }
 
   // ---------------------------------------------------------------- Force-interactive physics props (24 total)
@@ -3726,16 +3826,15 @@ export class WorldBuilder {
       registerProp(grp, px, pz, yaw, 0.58, 1.15, 'Rhydonium Fuel Cylinder');
     });
 
-    // ---- C. 6 Movable Concrete Barriers & Skate Supply Crates near Skatepark Perimeter ----
-    const { x: skX, z: skZ } = SKATEPARK;
-    const skateBarriers: [number, number, number][] = [
-      [skX - 48.6, skZ - 7.4, Math.PI / 2],
-      [skX - 10.6, skZ + 41.2, 0.08],
-      [skX + 10.6, skZ + 41.2, -0.08],
+    // ---- C. 6 Armored Imperial Blast Barricades & Ordnance Crates at the Garrison Staging Bay ----
+    const garrisonBarriers: [number, number, number][] = [
+      [78.0, 310.0, Math.PI * 0.48],
+      [78.0, 324.0, -Math.PI * 0.48],
+      [104.0, 344.0, 0.12],
     ];
-    skateBarriers.forEach(([px, pz, yaw]) => {
+    garrisonBarriers.forEach(([px, pz, yaw]) => {
       const grp = new THREE.Group();
-      const hull = new THREE.Mesh(barrierHullG, matBarrierConc);
+      const hull = new THREE.Mesh(barrierHullG, matImpHull);
       hull.castShadow = hull.receiveShadow = true;
       addInkOutline(hull, 1.03);
       const stripe = new THREE.Mesh(barrierStripeG, matHazardYellow);
@@ -3743,28 +3842,25 @@ export class WorldBuilder {
       const baseTrim = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.14, 0.78), matObsidianTrim);
       baseTrim.position.y = -0.55;
       grp.add(hull, stripe, baseTrim);
-      registerProp(grp, px, pz, yaw, 0.62, 2.35, 'Concrete Barrier');
+      registerProp(grp, px, pz, yaw, 0.62, 2.35, 'Imperial Blast Barricade');
     });
 
-    const skateCrates: [number, number, number][] = [
-      [skX - 48.6, skZ + 7.4, 0.35],
-      [skX - 10.6, skZ - 41.2, -0.22],
-      [skX + 10.6, skZ - 41.2, 0.28],
+    const garrisonCrates: [number, number, number][] = [
+      [142.0, 326.0, 0.35],
+      [145.5, 323.2, -0.22],
+      [98.0, 314.0, 0.28],
     ];
-    skateCrates.forEach(([px, pz, yaw], idx) => {
+    garrisonCrates.forEach(([px, pz, yaw], idx) => {
       const grp = new THREE.Group();
-      const hull = new THREE.Mesh(skateCrateG, idx % 2 === 0 ? matSkateTeal : matSkateCoral);
+      const hull = new THREE.Mesh(impCrateHullG, idx % 2 === 0 ? matImpHull : matImpTan);
       hull.castShadow = hull.receiveShadow = true;
       addInkOutline(hull, 1.03);
-      const frTop = new THREE.Mesh(skateFrameG, matObsidianTrim);
-      frTop.position.y = 0.49;
-      frTop.castShadow = true;
-      const frBot = new THREE.Mesh(skateFrameG, matObsidianTrim);
-      frBot.position.y = -0.49;
-      frBot.castShadow = true;
-      const badge = new THREE.Mesh(skateBadgeG, matHazardYellow);
-      grp.add(hull, frTop, frBot, badge);
-      registerProp(grp, px, pz, yaw, 0.58, 1.25, 'Skate Supply Crate');
+      const ribH = new THREE.Mesh(impCrateRibHG, matImpRib);
+      const lock = new THREE.Mesh(impCrateLockG, matObsidianTrim);
+      const led = new THREE.Mesh(impCrateLedG, idx % 2 === 0 ? matPlasmaAmber : matRuneCyan);
+      led.position.y = 0.28;
+      grp.add(hull, ribH, lock, led);
+      registerProp(grp, px, pz, yaw, 0.6, 1.55, 'Garrison Ordnance Crate');
     });
 
     // ---- D. 16 Extra Chest-High Tactical Cover Barriers & Temple Rubble Debris (Enemies hide & crouch behind these!) ----
@@ -3889,30 +3985,51 @@ export class WorldBuilder {
 
   private makeAlienPalmTrunkGeo(): THREE.BufferGeometry {
     const parts: THREE.BufferGeometry[] = [];
-    const seg1 = new THREE.CylinderGeometry(0.24, 0.36, 2.1, 6);
-    seg1.rotateZ(0.12);
-    seg1.translate(-0.1, 1.0, 0);
-    parts.push(seg1);
-    const seg2 = new THREE.CylinderGeometry(0.17, 0.24, 2.3, 6);
-    seg2.rotateZ(0.24);
-    seg2.translate(-0.48, 3.05, 0);
-    parts.push(seg2);
+    // Slender curved Scarif Areca palm trunk (5 ringed segments sweeping gracefully)
+    let cx = 0, cy = 0;
+    for (let s = 0; s < 5; s++) {
+      const h = 1.35;
+      const tilt = 0.08 + s * 0.055;
+      const rBot = 0.28 - s * 0.032;
+      const rTop = 0.245 - s * 0.032;
+      const seg = new THREE.CylinderGeometry(Math.max(0.09, rTop), Math.max(0.11, rBot), h, 7);
+      const nx = cx - Math.sin(tilt) * h * 0.5;
+      const ny = cy + Math.cos(tilt) * h * 0.5;
+      seg.rotateZ(tilt);
+      seg.translate(nx, ny, 0);
+      parts.push(seg);
+      cx -= Math.sin(tilt) * h;
+      cy += Math.cos(tilt) * h;
+    }
     return mergeGeos(parts);
   }
 
   private makeAlienPalmCrownGeo(): THREE.BufferGeometry {
     const parts: THREE.BufferGeometry[] = [];
-    const hub = new THREE.DodecahedronGeometry(0.45, 0);
-    hub.translate(-0.78, 4.15, 0);
+    const topX = -1.32, topY = 6.52;
+    const hub = new THREE.SphereGeometry(0.32, 7, 6);
+    hub.translate(topX, topY, 0);
     parts.push(hub);
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2;
-      const frond = new THREE.BoxGeometry(2.85, 0.14, 0.72);
-      frond.rotateZ(-0.28);
-      frond.translate(1.35, 0.18, 0);
-      frond.rotateY(a);
-      frond.translate(-0.78, 4.18, 0);
-      parts.push(frond);
+    // 10 arching 3-segment Scarif tropical palm fronds
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + (i % 2) * 0.14;
+      const droopBase = i % 2 === 0 ? -0.12 : 0.08;
+      let fx = 0, fy = 0;
+      for (let seg = 0; seg < 3; seg++) {
+        const len = 1.22 - seg * 0.14;
+        const wid = 0.58 - seg * 0.13;
+        const pitch = droopBase - seg * 0.34;
+        const blade = new THREE.BoxGeometry(len, 0.05, wid);
+        const mx = fx + Math.cos(pitch) * len * 0.5;
+        const my = fy + Math.sin(pitch) * len * 0.5;
+        blade.rotateZ(pitch);
+        blade.translate(mx, my, 0);
+        blade.rotateY(a);
+        blade.translate(topX, topY, 0);
+        parts.push(blade);
+        fx += Math.cos(pitch) * len;
+        fy += Math.sin(pitch) * len;
+      }
     }
     return mergeGeos(parts);
   }
@@ -3976,11 +4093,24 @@ export class WorldBuilder {
     const archMax = this.isMobile ? 8 : 12;
     const maxTries = Math.round(32000 * vegScale);
 
-    const barkMat = toonMat(0x5d4739);
-    const canopyMat = toonMat(0xffffff);
-    const palmMat = toonMat(0x4b7f48);
-    const sandstoneRockMat = toonMat(0xa58968);
-    const sandstoneFinMat = toonMat(0xffffff);
+    const sandstonePhoto = getTerrainPhotoTexture('tatooine_sandstone');
+    const barkMat = new THREE.MeshStandardMaterial({ color: 0x6a5340, roughness: 0.92 });
+    const canopyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84 });
+    const palmMat = new THREE.MeshStandardMaterial({ color: 0x4f8444, roughness: 0.76 });
+    const sandstoneRockMat = new THREE.MeshStandardMaterial({
+      color: 0xb48e67,
+      map: sandstonePhoto,
+      bumpMap: sandstonePhoto,
+      bumpScale: 0.05,
+      roughness: 0.92,
+    });
+    const sandstoneFinMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: sandstonePhoto,
+      bumpMap: sandstonePhoto,
+      bumpScale: 0.06,
+      roughness: 0.91,
+    });
 
     const umbTrunks = new THREE.InstancedMesh(umbTrunkG, barkMat, umbMax);
     const umbLeaves = new THREE.InstancedMesh(umbLeafG, canopyMat, umbMax);
@@ -4026,12 +4156,18 @@ export class WorldBuilder {
       const h = T.heightAt(x, z);
       if (h < 1.5 || blocked(x, z)) continue;
       const surf = T.surfaceAt(x, z);
-      if (surf === Surface.Road || surf === Surface.Track) continue;
-      // keep road shoulders clear
-      if (T.surfaceAt(x + 8, z) === Surface.Road || T.surfaceAt(x - 8, z) === Surface.Road || T.surfaceAt(x, z + 8) === Surface.Road || T.surfaceAt(x, z - 8) === Surface.Road) continue;
+      if (surf === Surface.Road || surf === Surface.Track || surf === Surface.Paved) continue;
+      if (T.surfaceAt(x + 9, z) === Surface.Track || T.surfaceAt(x - 9, z) === Surface.Track || T.surfaceAt(x, z + 9) === Surface.Track || T.surfaceAt(x, z - 9) === Surface.Track) continue;
       T.normalAt(x, z, n);
 
-      if (n.y > 0.86 && h > 2.6 && h < 115 && (ui < umbMax || ci < cypMax) && rnd() < 0.8 * smoothstep(0, 1, rnd() + 0.3)) {
+      if (h >= 1.1 && h < 8.5 && n.y > 0.88 && pi < palmMax && rnd() < 0.72) {
+        const sc = 0.85 + rnd() * 0.62;
+        q.setFromAxisAngle(upAxis, rnd() * 6.28);
+        m4.compose(p.set(x, h - 0.18, z), q, s.set(sc, sc * (0.95 + rnd() * 0.35), sc));
+        palmTrunks.setMatrixAt(pi, m4);
+        palmCrowns.setMatrixAt(pi, m4);
+        pi++;
+      } else if (n.y > 0.86 && h > 3.2 && h < 115 && (ui < umbMax || ci < cypMax) && rnd() < 0.78 * smoothstep(0, 1, rnd() + 0.3)) {
         const sc = 0.72 + rnd() * 0.85;
         q.setFromAxisAngle(upAxis, rnd() * 6.28);
         const col = canopyPalette[Math.floor(rnd() * canopyPalette.length)];
@@ -4049,13 +4185,6 @@ export class WorldBuilder {
           cypLeaves.setColorAt(ci, col);
           ci++;
         }
-      } else if (h >= 1.5 && h < 4 && n.y > 0.9 && pi < palmMax) {
-        const sc = 0.82 + rnd() * 0.52;
-        q.setFromAxisAngle(upAxis, rnd() * 6.28);
-        m4.compose(p.set(x, h - 0.2, z), q, s.set(sc, sc * 1.15, sc));
-        palmTrunks.setMatrixAt(pi, m4);
-        palmCrowns.setMatrixAt(pi, m4);
-        pi++;
       } else if (n.y < 0.92 && h > 14 && ai < archMax && !blocked(x, z, 36) && archPlaced.every(([ax, az]) => Math.hypot(ax - x, az - z) > 135)) {
         const sc = 0.85 + rnd() * 0.75;
         q.setFromAxisAngle(upAxis, rnd() * 6.28);
@@ -4098,14 +4227,16 @@ export class WorldBuilder {
     const rnd = mulberry32(7331);
     const clusterCount = 28;
     const maxPuffs = clusterCount * 8;
-    const puffGeo = new THREE.IcosahedronGeometry(1, 1);
+    const puffGeo = new THREE.SphereGeometry(1, 14, 10);
     const cloudMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      emissive: 0xdbe6f2,
-      emissiveIntensity: 0.2,
-      roughness: 0.92,
+      emissive: 0xe6eef8,
+      emissiveIntensity: 0.26,
+      roughness: 0.96,
       metalness: 0,
-      flatShading: true,
+      transparent: true,
+      opacity: 0.86,
+      depthWrite: false,
     });
     const clouds = new THREE.InstancedMesh(puffGeo, cloudMat, maxPuffs);
     const centers: { x: number; z: number }[] = [];

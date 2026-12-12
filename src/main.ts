@@ -3,7 +3,6 @@ import { getBestGamepad, PAD, readGamepadState } from './core/input';
 import { Audio } from './core/audio';
 import { assetUrl } from './core/assetUrl';
 import { loadAvatarAssets } from './entities/avatar';
-import { loadV5RCarAssets } from './entities/v5rCarMesh';
 import { loadFotgAssets } from './entities/fotgModels';
 import { preloadTerrainPhotoTextures } from './world/terrainTextures';
 import { Order66Mission } from './missions/order66';
@@ -372,7 +371,6 @@ const pendingOpts = {
   invertFlightY: true,
   shipCamMode: 'standard' as ShipCamMode,
   touchControlsMode: 'auto' as 'auto' | 'on' | 'off',
-  skateScheme: 'skaterxl' as 'skaterxl' | 'skate3',
 };
 
 type MenuView = 'main' | 'assault' | 'squadrons' | 'nonnah' | 'podrace' | 'coruscant' | 'options' | 'debug';
@@ -1510,7 +1508,6 @@ window.addEventListener('keydown', (e) => {
 const btnGraphics = document.getElementById('btnGraphics');
 const btnFullscreen = document.getElementById('btnFullscreen');
 const btnQuitDesktop = document.getElementById('btnQuitDesktop');
-const btnSkateMode = document.getElementById('btnSkateMode');
 const btnFlightY = document.getElementById('btnFlightY');
 const btnCockpitCam = document.getElementById('btnCockpitCam');
 const btnTouchCtrl = document.getElementById('btnTouchCtrl');
@@ -1685,15 +1682,6 @@ const syncMenuLabels = () => {
     o66CpLabel.textContent = `Act ${saved.act}`;
   } else {
     btnO66Continue.style.display = 'none';
-  }
-
-  const skateScheme = game
-    ? ((game.skate as unknown as { controlScheme?: string }).controlScheme ?? 'skaterxl')
-    : pendingOpts.skateScheme;
-  if (btnSkateMode) {
-    btnSkateMode.innerHTML = skateScheme === 'skate3'
-      ? 'Skate Controls <span class="key">Skate 3</span>'
-      : 'Skate Controls <span class="key">Skater XL</span>';
   }
 
   const gfxMode = game ? game.graphicsMode : pendingOpts.graphicsMode;
@@ -2062,7 +2050,7 @@ const cycleOptionDir = (act: string, dir: number): boolean => {
     syncMenuLabels();
     return true;
   }
-  if (act === 'flightY' || act === 'skateMode' || act === 'mute' || act === 'music') {
+  if (act === 'flightY' || act === 'mute' || act === 'music') {
     runAction(act);
     return true;
   }
@@ -2414,14 +2402,11 @@ async function ensureGame(): Promise<Game | null> {
         console.warn('FotG asset fallback:', e);
       }
 
-      setProgress(30, 'Loading GT3 Corvette C5.R (Speed Dreams) & photogrammetry terrain...');
+      setProgress(30, 'Loading photogrammetry terrain & Star Wars textures...');
       try {
-        await Promise.all([
-          loadV5RCarAssets(assetUrl('assets/v5r/')),
-          preloadTerrainPhotoTextures(assetUrl('assets/terrain/'), isMobileDevice),
-        ]);
+        await preloadTerrainPhotoTextures(assetUrl('assets/terrain/'), isMobileDevice);
       } catch (e) {
-        console.warn('V5R / terrain load fallback:', e);
+        console.warn('Terrain texture load fallback:', e);
       }
 
       const g = await Game.create(gameCanvas, (p, lbl) => {
@@ -2434,10 +2419,6 @@ async function ensureGame(): Promise<Game | null> {
       g.invertFlightY = pendingOpts.invertFlightY;
       g.shipCamMode = pendingOpts.shipCamMode;
       g.input.touchControlsMode = pendingOpts.touchControlsMode;
-      const sk = g.skate as unknown as { controlScheme?: string; toggleControlScheme?: () => void };
-      if (pendingOpts.skateScheme === 'skate3' && sk.controlScheme !== 'skate3') {
-        sk.toggleControlScheme?.();
-      }
 
       g.onStartRequest = () => {
         runAction(visibleMenuBtns()[menuIdx]?.dataset.act || 'view:assault');
@@ -3100,17 +3081,6 @@ const runAction = (act: string) => {
         `Fast Travel / ${zone.toUpperCase()}`,
       );
     }
-    return;
-  }
-  if (act === 'skateMode') {
-    if (game) {
-      const sk = game.skate as unknown as { controlScheme?: string; toggleControlScheme?: () => void };
-      sk.toggleControlScheme?.();
-      pendingOpts.skateScheme = sk.controlScheme === 'skate3' ? 'skate3' : 'skaterxl';
-    } else {
-      pendingOpts.skateScheme = pendingOpts.skateScheme === 'skaterxl' ? 'skate3' : 'skaterxl';
-    }
-    syncMenuLabels();
     return;
   }
   if (act === 'fullscreen') {

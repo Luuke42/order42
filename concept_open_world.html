@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Escape Order 42 - Open-World Campaign Concept (Kelleran Beq &amp; Meridian)</title>
+  <style>
+    :root {
+      --bg: #070b12;
+      --bg-elev: #0e1522;
+      --card: #121b2b;
+      --card-alt: #162236;
+      --fg: #ecf3ff;
+      --muted: #9ab0cc;
+      --border: rgba(108, 178, 240, 0.22);
+      --cyan: #4ad8ff;
+      --cyan-soft: rgba(74, 216, 255, 0.14);
+      --gold: #f4be4f;
+      --gold-soft: rgba(244, 190, 79, 0.14);
+      --red: #ff5c58;
+      --red-soft: rgba(255, 92, 88, 0.14);
+      --green: #4fe09a;
+      --green-soft: rgba(79, 224, 154, 0.14);
+      --purple: #b88cff;
+      --radius: 12px;
+      --font-sans: 'Segoe UI', Inter, system-ui, -apple-system, Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: radial-gradient(circle at 50% 0%, #13233c 0%, var(--bg) 55%);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .wrap {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: max(16px, env(safe-area-inset-top)) 14px max(36px, env(safe-area-inset-bottom));
+    }
+
+    .hero {
+      background: linear-gradient(145deg, rgba(20, 34, 56, 0.94), rgba(10, 17, 29, 0.96));
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--cyan);
+      border-radius: var(--radius);
+      padding: 18px 16px;
+      margin-bottom: 14px;
+    }
+
+    .kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--cyan);
+      background: var(--cyan-soft);
+      padding: 4px 9px;
+      border-radius: 6px;
+    }
+
+    h1 {
+      margin: 10px 0 6px;
+      font-size: clamp(22px, 5.4vw, 32px);
+      line-height: 1.18;
+      letter-spacing: -0.01em;
+    }
+
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-top: 13px;
+    }
+
+    .pill {
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--fg);
+    }
+    .pill.gold { border-color: rgba(244, 190, 79, 0.45); color: var(--gold); background: var(--gold-soft); }
+    .pill.red { border-color: rgba(255, 92, 88, 0.45); color: var(--red); background: var(--red-soft); }
+    .pill.green { border-color: rgba(79, 224, 154, 0.45); color: var(--green); background: var(--green-soft); }
+
+    .nav-tabs {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 8px 2px 10px;
+      margin-bottom: 10px;
+      background: rgba(7, 11, 18, 0.88);
+      backdrop-filter: blur(10px);
+    }
+
+    .tab-btn {
+      flex: 0 0 auto;
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--bg-elev);
+      color: var(--muted);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      font-weight: 700;
+      padding: 8px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+    .tab-btn.active {
+      background: var(--cyan-soft);
+      color: var(--fg);
+      border-color: var(--cyan);
+    }
+
+    section.panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+
+    .sec-head {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin-bottom: 10px;
+    }
+
+    .sec-head svg {
+      width: 20px;
+      height: 20px;
+      flex-shrink: 0;
+      color: var(--cyan);
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 17px;
+      letter-spacing: 0.01em;
+    }
+
+    h3 {
+      margin: 0 0 5px;
+      font-size: 14.5px;
+      color: var(--fg);
+    }
+
+    p { margin: 0 0 10px; font-size: 13.5px; color: var(--muted); }
+    p:last-child { margin-bottom: 0; }
+    strong { color: var(--fg); }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+    @media (min-width: 640px) {
+      .grid-2 { grid-template-columns: 1fr 1fr; }
+    }
+
+    .subcard {
+      background: var(--card-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 13px;
+    }
+    .subcard.accent-gold { border-left: 3px solid var(--gold); }
+    .subcard.accent-cyan { border-left: 3px solid var(--cyan); }
+    .subcard.accent-red { border-left: 3px solid var(--red); }
+    .subcard.accent-green { border-left: 3px solid var(--green); }
+
+    .tag {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-bottom: 5px;
+      color: var(--cyan);
+    }
+    .tag.gold { color: var(--gold); }
+    .tag.red { color: var(--red); }
+    .tag.green { color: var(--green); }
+
+    .timeline {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .step {
+      display: grid;
+      grid-template-columns: 30px 1fr;
+      gap: 10px;
+      align-items: start;
+      background: var(--card-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+    }
+    .step-num {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      background: var(--cyan-soft);
+      border: 1px solid var(--cyan);
+      color: var(--cyan);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .nms-box {
+      background: #080d16;
+      border: 1px solid rgba(74, 216, 255, 0.36);
+      border-radius: 10px;
+      padding: 14px;
+      margin-top: 10px;
+    }
+    .nms-glyphs {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.16em;
+      color: var(--gold);
+      margin-bottom: 6px;
+      text-transform: uppercase;
+    }
+    .nms-quote {
+      font-size: 13.5px;
+      color: var(--fg);
+      margin-bottom: 10px;
+      font-style: italic;
+    }
+    .nms-choices {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .nms-choice {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 7px 10px;
+      border-radius: 7px;
+      background: rgba(74, 216, 255, 0.08);
+      border: 1px solid rgba(74, 216, 255, 0.28);
+      color: var(--cyan);
+    }
+
+    .clue-list {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 9px;
+    }
+    @media (min-width: 640px) {
+      .clue-list { grid-template-columns: 1fr 1fr; }
+    }
+
+    .scope-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+      margin-top: 8px;
+    }
+    .scope-table th, .scope-table td {
+      text-align: left;
+      padding: 8px 9px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    .scope-table th {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--cyan);
+    }
+
+    .hidden-panel { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="kicker">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <polygon points="12 2 15 9 22 12 15 15 12 22 9 15 2 12 9 9 12 2"/>
+        </svg>
+        Open-World Campaign Concept / Design Document
+      </div>
+      <h1>Escape Order 42: Echoes of the Whills</h1>
+      <p class="subtitle">
+        A focused, atmospheric Star Wars open-world action campaign starring Samurai-ronin Jedi Master <strong>Kelleran Beq</strong> across a procedurally generated origin planet (<strong>Meridian</strong>), randomized Jedi/Sith Holocron temples, No Man's Sky-style dialogue encounters, Rebel distress sorties, and Emperor Palpatine's secret self-cloning contingency.
+      </p>
+      <div class="pill-row">
+        <span class="pill gold">Protagonist: Kelleran Beq (Ronin Style)</span>
+        <span class="pill">Procedural Planet Meridian</span>
+        <span class="pill red">MacGuffin: Palpatine Cloning Contingency</span>
+        <span class="pill green">Philosophy: The Whills &amp; Cosmic Balance</span>
+      </div>
+    </header>
+
+    <nav class="nav-tabs" aria-label="Concept Sections">
+      <button class="tab-btn active" data-filter="all" type="button">All Sections</button>
+      <button class="tab-btn" data-filter="story" type="button">01 Story &amp; Whills</button>
+      <button class="tab-btn" data-filter="planet" type="button">02 Procedural Meridian</button>
+      <button class="tab-btn" data-filter="cloning" type="button">03 Cloning Puzzle</button>
+      <button class="tab-btn" data-filter="systems" type="button">04 NMS Dialogue &amp; Raids</button>
+      <button class="tab-btn" data-filter="scope" type="button">05 Scope &amp; Troopers</button>
+    </nav>
+
+    <!-- 01. PROTAGONIST & FIVE-PHASE STORY ARC -->
+    <section class="panel" data-sec="story">
+      <div class="sec-head">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.5 4l5.5 5.5-11 11H3.5V15l11-11z"/><path d="M12 6.5l5.5 5.5"/></svg>
+        <h2>01. Protagonist &amp; Narrative Arc: From Order 66 to the Whills</h2>
+      </div>
+      <div class="grid-2" style="margin-bottom:10px">
+        <div class="subcard accent-gold">
+          <div class="tag gold">Protagonist</div>
+          <h3>Master Kelleran Beq ("The Sabered Hand")</h3>
+          <p>
+            After spiriting younglings away during the Jedi Temple purge, Kelleran Beq goes into deep exile styled as a <strong>wandering Samurai-ronin Jedi Master</strong>: weathered charcoal hakama combat trousers, layered kimono tunic, segmented shoulder sode plates, removable woven Kasa travel hat, tattered Haori cloak, and Jar'Kai single / dual-staff saber mastery.
+          </p>
+        </div>
+        <div class="subcard accent-cyan">
+          <div class="tag">Core Spiritual Shift</div>
+          <h3>From Rebel Warrior to Guardian of the Whills</h3>
+          <p>
+            Early on, Kelleran answers Rebel distress calls directly as a frontline general. As Imperials track his Force signature and Meridian's ancient Holocrons reveal the <strong>teachings of the Whills</strong>, he grasps the everlasting cycle of Light and Dark - realizing Palpatine's unnatural self-cloning corrupts the Cosmic Force itself.
+          </p>
+        </div>
+      </div>
+
+      <div class="timeline">
+        <div class="step">
+          <div class="step-num">01</div>
+          <div>
+            <h3>Prologue: Night of Order 66 Escape (Coruscant)</h3>
+            <p>Fight out of the burning Jedi Temple against <strong>501st Phase II Clone Troopers</strong>, dive through rainy Coruscant underworld skylanes on a speeder, and break out past Venator cruisers in a stolen ARC-170.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="step-num">02</div>
+          <div>
+            <h3>Act I: The Abandoned Ice Moon &amp; Hidden Coordinates</h3>
+            <p>Following a pre-Republic Jedi emergency frequency to a frozen Ice Moon sanctuary, Kelleran recovers a primeval Holocron containing erased hyperspace coordinates to <strong>Meridian</strong> - the forgotten cradle where Jedi and Sith first diverged.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="step-num">03</div>
+          <div>
+            <h3>Act II: Procedural Planet Meridian, Rebel Aid &amp; Imperial Hunters</h3>
+            <p>Touch down on Meridian Island camp. Explore the procedural planet to unlock randomized Jedi/Sith temples while answering encrypted <strong>Rebel distress calls</strong> off-world. Each off-world intervention yields a fragment of Palpatine's secret cloning fallback plan - but draws Imperial Probe Droids and raiding parties back to Meridian.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="step-num">04</div>
+          <div>
+            <h3>Act III: The Whills Revelation &amp; The Adelphi Rebel Outpost</h3>
+            <p>Unlocking Meridian's deepest primeval Holocrons reveals the <strong>Shamanic Record of the Whills</strong> and the eternal interplay of Light and Dark. Meanwhile, rescued pilots and mechanics transform Meridian Island into a thriving <strong>Mandalorian-style Adelphi Rebel / New Republic Outpost</strong> capable of striking Palpatine's cloning network while Kelleran safeguards the origin temples.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 02. PROCEDURAL PLANET MERIDIAN & RANDOMIZED TEMPLES -->
+    <section class="panel" data-sec="planet">
+      <div class="sec-head">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+        <h2>02. Procedural Planet Meridian: Origin World of Jedi &amp; Sith</h2>
+      </div>
+      <p>
+        Instead of a single static map, <strong>Meridian</strong> expands into an entire seed-generated, streamable planet (built by extending our heightfield + photogrammetry tri-planar terrain shader into streaming planetary regions and seamless surface-to-orbit transitions).
+      </p>
+      <div class="grid-2" style="margin-top:10px">
+        <div class="subcard accent-cyan">
+          <div class="tag">Randomized Force Sanctuaries</div>
+          <h3>Procedural Jedi &amp; Primeval Sith Temples</h3>
+          <p>
+            Every region generates distinct ruined temples from modular architectural kits (stepped ziggurats, sunken Force Mandala dueling rings, obsidian monoliths, fractured fluted colonnades, cavern shrines). Each holds a <strong>Holocron</strong> unlocked via saber trials against spectral echoes, Force telekinesis puzzles, or clearing Imperial excavation teams.
+          </p>
+        </div>
+        <div class="subcard accent-green">
+          <div class="tag green">Evolving Home Base</div>
+          <h3>Meridian Island -&gt; Mandalorian Rebel Outpost</h3>
+          <p>
+            Your primary landing zone on Meridian Island begins as a hidden camp beside an ancient temple, dusty Podrace canyon, and salvaged Clone Wars / Imperial walkers (stationary captured <strong>AT-AT</strong> &amp; <strong>AT-ST</strong>). As Rebel allies arrive, the cantina fills with X-Wing pilots, astromechs, Gonk droids, and parked hero ships - mirroring the frontier Adelphi Ranger base in <em>The Mandalorian</em>.
+          </p>
+        </div>
+        <div class="subcard accent-gold">
+          <div class="tag gold">Planetary Biomes</div>
+          <h3>Discoverable Regions Across the Globe</h3>
+          <p>
+            <strong>Turquoise Coral Archipelagos</strong> (Scarif-like atolls), <strong>Red Sandstone Mesas &amp; Podrace Canyons</strong>, <strong>Storm-Lashed Basalt Highlands</strong> (where the ancient Sith schism began), and <strong>Misty Kyber Fault Valleys</strong>. Traverse freely on foot, 74-Z Speeder Bike, Podracer, or low-flying starfighter.
+          </p>
+        </div>
+        <div class="subcard accent-red">
+          <div class="tag red">Holocron Codex &amp; Upgrades</div>
+          <h3>Learning the Dual Lore</h3>
+          <p>
+            <strong>Ashla (Light) Holocrons</strong> teach serenity, Force deflection mastery, and the history of the first Dawn Keepers. <strong>Bogan (Early Sith) Holocrons</strong> expose how ancient dark-siders attempted essence transfer - the exact forbidden ritual Palpatine is now industrializing with cloning tech. <strong>Whills Tablets</strong> bridge both.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 03. THE MACGUFFIN: PALPATINE'S SELF-CLONING PUZZLE -->
+    <section class="panel" data-sec="cloning">
+      <div class="sec-head">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9zM9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/></svg>
+        <h2>03. The MacGuffin: Palpatine's Secret Self-Cloning Fallback Plan</h2>
+      </div>
+      <p>
+        Occasional encrypted <strong>calls for aid from early Rebel cells</strong> pull Kelleran into curated off-world battles using our existing planet theaters. Each mission uncovers one physical or data fragment of Sidious's classified immortality contingency (<em>Project Necromancer</em> precursor):
+      </p>
+      <div class="clue-list" style="margin-top:10px">
+        <div class="subcard accent-cyan">
+          <div class="tag">Puzzle Piece 01 / Kamino</div>
+          <h3>Omega-Strand Cloning Templates</h3>
+          <p>Aid a Rebel intelligence extraction during a lightning storm over <strong>Tipoca City</strong> against Phase II Clone Purge units and Imperial Star Destroyers. Recover seized Kaminoan cloning cylinder schematics.</p>
+        </div>
+        <div class="subcard accent-gold">
+          <div class="tag gold">Puzzle Piece 02 / Chorax (Nonnah)</div>
+          <h3>M-Count Blood Cryo-Manifest</h3>
+          <p>Respond to a downed shuttle beacon in the Chorax mist basin (<strong>Search for the Nonnah</strong>). Defend the wreck from <strong>AT-ATs, AT-STs, and TIE Bombers</strong> to secure high-midichlorian blood stabilization logs.</p>
+        </div>
+        <div class="subcard accent-green">
+          <div class="tag green">Puzzle Piece 03 / Bespin &amp; Sullust</div>
+          <h3>Cryo-Tibanna &amp; Magma Relays</h3>
+          <p>Raid Imperial logistics platforms at <strong>Cloud City</strong> and geothermal capacitors on <strong>Sullust</strong> to trace off-ledger Tibanna cryo-coolant and heavy power cores routed to secret Deep-Core cloning vats.</p>
+        </div>
+        <div class="subcard accent-red">
+          <div class="tag red">Puzzle Piece 04 / Scarif + Meridian</div>
+          <h3>Essence-Transfer Vault &amp; Dossier</h3>
+          <p>Breach the <strong>Scarif Orbital Shield Gate</strong> to combine Imperial laboratory coordinates with Meridian's primeval Sith Holocron warnings - completing the full Cloning Contingency Dossier for the Rebellion.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 04. NO MAN'S SKY DIALOGUE, REBEL CALLS & IMPERIAL TRACKING RAIDS -->
+    <section class="panel" data-sec="systems">
+      <div class="sec-head">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <h2>04. No Man's Sky-Style Dialogue &amp; Dynamic Imperial Tracking</h2>
+      </div>
+      <div class="grid-2">
+        <div class="subcard accent-cyan">
+          <div class="tag">Narrative Presentation</div>
+          <h3>No Man's Sky-Style Text Dialogue (Voice-Ready Later)</h3>
+          <p>
+            All campaign conversations (ancient Holocron spirits, Rebel holotable commanders, Outpost mechanics, captured Imperial officers) use a clean, atmospheric <strong>NMS-inspired interface</strong>: slow camera framing, ambient synth/Force chimes, undeciphered Aurebesh / Primeval Whills words that auto-translate as you collect Holocrons, and 2-3 meaningful choices. Every line is stored as structured JSON (<code>speakerId, mood, text</code>) so generated or recorded voices can plug in effortlessly later.
+          </p>
+        </div>
+        <div class="subcard accent-red">
+          <div class="tag red">Dynamic Threat Loop</div>
+          <h3>Imperial Force-Signature Tracking &amp; Raids</h3>
+          <p>
+            Igniting your lightsaber off-world or answering Rebel distress calls raises your <strong>Imperial Trace Meter</strong>. Periodically, an ISB Viper Probe Droid drops onto Meridian; if not destroyed quickly, an Imperial Star Destroyer exits hyperspace in Meridian Orbit and deploys <strong>Stormtrooper dropships, AT-ST scouts, or TIE Fighter patrols</strong> to attack Kelleran on the surface or raid Meridian Outpost.
+          </p>
+        </div>
+      </div>
+
+      <div class="nms-box">
+        <div class="nms-glyphs">[ HOLOCRON OF THE WHILLS // GLYPH TRANSLATION: 78% ]</div>
+        <div class="nms-quote">
+          " A crystalline presence hums above the sunken altar. You feel two ancient currents - Ashla and Bogan - braided like twin suns. The voice speaks without sound: 'When a mortal emperor cages his spirit in borrowed flesh, the wheel of the Force does not stop... it fractures. Will you strike in anger as a soldier, Sabered Hand, or mend the fracture?' "
+        </div>
+        <div class="nms-choices">
+          <div class="nms-choice">[1] Meditate on the Whills cipher (Unlock primeval Force insight + lower Imperial Trace)</div>
+          <div class="nms-choice">[2] Extract the Sith essence-transfer coordinates for the Rebel Outpost (+1 Cloning Clue)</div>
+          <div class="nms-choice">[3] Seal the temple vault so Inquisitor scouts cannot claim it</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 05. FOCUSED CAMPAIGN SCOPE, TROOPERS & EXISTING ASSET REUSE -->
+    <section class="panel" data-sec="scope">
+      <div class="sec-head">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l8 4v6c0 5.5-3.8 9.7-8 10-4.2-.3-8-4.5-8-10V6l8-4z"/></svg>
+        <h2>05. Focused Campaign Scope, Clone/Stormtroopers &amp; Asset Reuse</h2>
+      </div>
+      <p>
+        <strong>No Forced Mode Bloat:</strong> The campaign stays cohesive and does <em>not</em> force every arcade mode into the story. Modes outside Kelleran's arc remain standalone arcade/holotable activities from the main menu or Outpost cantina.
+      </p>
+      <table class="scope-table">
+        <thead>
+          <tr>
+            <th>Existing System / Mode</th>
+            <th>Role in Campaign</th>
+            <th>New Work Needed</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Order 66 (5-Act Mission)</strong></td>
+            <td><strong>Core Campaign Prologue &amp; Act I</strong> (Temple escape -&gt; Ice Moon Holocron coordinates to Meridian).</td>
+            <td>Add Kelleran Beq preset + closing NMS Holocron scene revealing Meridian.</td>
+          </tr>
+          <tr>
+            <td><strong>Meridian Island + Orbit</strong></td>
+            <td><strong>Core Open-World Hub &amp; Procedural Planet</strong> (Randomized temples, Outpost evolution, Imperial raids).</td>
+            <td>Chunked procedural island/region generator + modular temple placer + Outpost upgrade stages.</td>
+          </tr>
+          <tr>
+            <td><strong>Selected Assault &amp; Squadron Maps</strong></td>
+            <td><strong>Optional/Curated Rebel Distress Calls</strong> (Kamino, Chorax Nonnah, Sullust, Bespin, Scarif).</td>
+            <td>NMS holotable briefing + Cloning Contingency puzzle-piece reward hooks.</td>
+          </tr>
+          <tr>
+            <td><strong>Podracing, Clone Wars &amp; Ep. II Chase</strong></td>
+            <td><strong>Not Required for Campaign</strong> (Available anytime as standalone arcade modes or Outpost side activities).</td>
+            <td>Zero campaign coupling required; keeps story pacing tight.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="grid-2" style="margin-top:12px">
+        <div class="subcard accent-cyan">
+          <div class="tag">Trooper Roster (Ready on UAL Rig)</div>
+          <h3>Phase II Clone Troopers -&gt; Imperial Stormtroopers</h3>
+          <p>
+            Our humanoid combat rig + tactical cover AI directly supports era-accurate enemies: <strong>501st Phase II Clone Troopers</strong> in the Order 66 prologue, <strong>Clone Purge Troopers</strong> guarding Kamino's decommissioned vats, and <strong>Imperial TK / Classic Stormtroopers, Scout Troopers, AT-STs, and AT-ATs</strong> hunting Kelleran on Meridian.
+          </p>
+        </div>
+        <div class="subcard accent-gold">
+          <div class="tag gold">IP &amp; Licensing Note</div>
+          <h3>Fan Research Prototype vs. Original Skin</h3>
+          <p>
+            For your non-commercial research/fan game (<em>Escape Order 42</em>), using Kelleran Beq, Clone Troopers, and Stormtroopers matches our existing Star Wars fleet seamlessly. Because the procedural planet, randomized temples, and NMS dialogue are data-driven, all canon names/helmets remain decoupled if an original sci-fi skin is ever desired.
+          </p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      var btns = document.querySelectorAll('.tab-btn');
+      var panels = document.querySelectorAll('section.panel');
+      btns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var f = btn.getAttribute('data-filter');
+          btns.forEach(function (b) { b.classList.toggle('active', b === btn); });
+          panels.forEach(function (p) {
+            var show = f === 'all' || p.getAttribute('data-sec') === f;
+            p.classList.toggle('hidden-panel', !show);
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

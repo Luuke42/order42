@@ -1,7 +1,7 @@
 {
   "name": "Escape Order 42",
-  "version": "0.19.8",
-  "tag": "v0.19.8",
+  "version": "0.19.9",
+  "tag": "v0.19.9",
   "apk": "Escape-Order-42.apk",
   "bundle": "web-bundle.zip",
   "exe": "Escape-Order-42.exe",

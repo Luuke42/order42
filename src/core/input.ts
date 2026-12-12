@@ -391,7 +391,10 @@ export class Input {
     p.rawRy = st.ry;
     const [lx, ly] = radialDeadzone(p.rawLx, p.rawLy, 0.11);
     const [rx, ry] = radialDeadzone(p.rawRx, p.rawRy, 0.11);
-    p.lx = lx; p.ly = ly; p.rx = rx; p.ry = ry;
+    p.lx = this.virtualStick.active ? this.virtualStick.lx : lx;
+    p.ly = this.virtualStick.active ? this.virtualStick.ly : ly;
+    p.rx = this.virtualStick.rightActive ? this.virtualStick.rx : rx;
+    p.ry = this.virtualStick.rightActive ? this.virtualStick.ry : ry;
     p.buttons = st.buttons;
     p.lt = st.lt;
     p.rt = st.rt;

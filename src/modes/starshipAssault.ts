@@ -19,6 +19,7 @@ import { buildArc170Mesh } from '../entities/arc170Mesh';
 import {
   applyAtActCargoShaderToFotgWalker,
   buildFotgFighterMesh,
+  CANON_SHIP_HIT_RADIUS,
   cloneFotgModel,
   getCoruscantSkyboxTexture,
 } from '../entities/fotgModels';
@@ -12600,7 +12601,7 @@ export class StarshipAssaultMode {
         const ionBot = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), cloudCarIonMat);
         ionBot.position.set(0, -0.98, -0.40);
         cg.add(ionTop, ionBot);
-        cg.scale.setScalar(1.05);
+        cg.scale.setScalar(0.814);
         return cg;
       }
       const cg = new THREE.Group();
@@ -13176,7 +13177,7 @@ export class StarshipAssaultMode {
         const built = this.buildAssaultFighterMesh(sp.variant, i);
 
         const fg = new THREE.Group();
-        fg.scale.setScalar(0.88);
+        fg.scale.setScalar(1.0);
         fg.add(built.model);
 
         // Glowing additive engine-beacon sprite for crisp readability across space/snow/tropical/storm skies
@@ -13221,7 +13222,7 @@ export class StarshipAssaultMode {
           hp: sp.hp,
           maxHp: sp.hp,
           alive: true,
-          radius: 6.2,
+          radius: CANON_SHIP_HIT_RADIUS[sp.variant] ?? 6.2,
           respawnT: 0,
           fireCD: 0.35 + this.rnd() * 1.15,
           burstLeft: 0,
@@ -13368,7 +13369,7 @@ export class StarshipAssaultMode {
         }
       });
     }
-    built.model.children.forEach((c) => { if (c.name === 'gear') c.visible = false; });
+    built.model.traverse((c) => { if (c.name === 'gear') c.visible = false; });
     if (built.foilPivots) {
       for (const fp of built.foilPivots) {
         const ax = fp.axis ?? 'z';

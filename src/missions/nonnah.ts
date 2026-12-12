@@ -795,14 +795,14 @@ export class NonnahMission {
       this.group.add(bg);
     }
 
-    // 6. Stranded / Repairable Lambda-class T-4a Shuttle "Nonnah" (Authentic FotG lambda.glb!)
+    // 6. Stranded / Repairable Lambda-class T-4a Shuttle "Nonnah" (Authentic FotG lambda.glb at 1:1 20m canon scale!)
     const crashGroundY = Math.max(WATER_Y + 0.6, choraxHeightAt(this.nonnahCrashPos.x, this.nonnahCrashPos.z));
-    this.nonnahCrashPos.y = crashGroundY + 4.4;
+    this.nonnahCrashPos.y = crashGroundY + 3.15;
 
     this.nonnahGroup = new THREE.Group();
     const builtLambda = buildFotgFighterMesh('lambda');
     if (builtLambda) {
-      builtLambda.model.scale.setScalar(1.85);
+      builtLambda.model.scale.setScalar(1.0);
       this.nonnahModelRoot = builtLambda.model;
       this.nonnahFoils = builtLambda.foilPivots ?? [];
       this.nonnahPlumes = builtLambda.plumes;
@@ -810,7 +810,7 @@ export class NonnahMission {
     } else {
       const rawLambda = cloneFotgModel('lambda');
       if (rawLambda) {
-        rawLambda.scale.setScalar(1.85);
+        rawLambda.scale.setScalar(1.282);
         this.nonnahModelRoot = rawLambda;
         this.nonnahGroup.add(rawLambda);
       }
@@ -874,7 +874,7 @@ export class NonnahMission {
         buildFotgFighterMesh('starfighter', true) ??
         buildRogueLiteFighterMesh('starfighter');
       if (built) {
-        built.model.scale.setScalar(0.86);
+        built.model.scale.setScalar(1.0);
         wg.add(built.model);
       }
       this.group.add(wg);
@@ -1368,7 +1368,7 @@ export class NonnahMission {
         buildFotgFighterMesh(kind, true) ??
         buildRogueLiteFighterMesh(kind);
       if (built) {
-        built.model.scale.setScalar(0.92);
+        built.model.scale.setScalar(1.0);
         g.add(built.model);
       }
     } else if (kind === 'atat') {

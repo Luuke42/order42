@@ -11,7 +11,7 @@ import {
   buildXWingMesh,
 } from '../entities/shipMeshes';
 import { buildArc170Mesh } from '../entities/arc170Mesh';
-import { buildFotgFighterMesh } from '../entities/fotgModels';
+import { buildFotgFighterMesh, computeParkedShipBounds } from '../entities/fotgModels';
 import { FighterStreak } from '../fx/fighterStreak';
 
 export const SPACE_START_ALT = 300;
@@ -1998,7 +1998,7 @@ class CapitalShip {
                 : buildXWingMesh());
 
       // Configure parked landed visual state (landing gear extended, plumes off, S-foils closed flat)
-      built.model.children.forEach((c) => {
+      built.model.traverse((c) => {
         if (c.name === 'gear') c.visible = true;
       });
       for (const p of built.plumes) p.visible = false;
@@ -2014,7 +2014,8 @@ class CapitalShip {
         }
       }
 
-      const ly = this.hangarFloorLocalY + built.gearHeight;
+      const bounds = computeParkedShipBounds(built.model);
+      const ly = this.hangarFloorLocalY + Math.max(0.4, 0.04 - bounds.minY);
       const holder = new THREE.Group();
       holder.position.set(sp.lx, ly, sp.lz);
       holder.rotation.y = sp.localYaw;
@@ -3796,15 +3797,14 @@ class SpaceFighter implements SpaceTarget {
     built.model.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) o.castShadow = false;
     });
-    built.model.children.forEach((c) => {
+    built.model.traverse((c) => {
       if (c.name === 'gear') c.visible = false;
     });
-    // Slightly boost orbital scale & engine plumes so fighters read sharply across vast space!
-    const shipScale = team === 'enemy' ? 1.42 : 1.26;
-    built.model.scale.setScalar(shipScale);
+    // True 1:1 Star Wars canon scale matching hangar and playable flight
+    built.model.scale.setScalar(1.0);
     for (const p of built.plumes) {
       p.visible = true;
-      p.scale.set(1.35, 1.35, 1.55);
+      p.scale.set(1.15, 1.15, 1.30);
     }
     this.plumes = built.plumes;
     this.muzzleFlashes = built.muzzleFlashes;

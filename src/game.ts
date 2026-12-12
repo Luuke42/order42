@@ -8,7 +8,7 @@ import { Terrain, WATER_LEVEL, WORLD_HALF } from './world/terrain';
 import { Physics } from './world/physics';
 import { WorldBuild, WorldBuilder } from './world/builders';
 import { ORBIT_Y, SpaceSector } from './world/space';
-import { SKATEPARK, SPAWNS, TEMPLE } from './world/layout';
+import { SPAWNS, TEMPLE } from './world/layout';
 import { FX } from './fx/fx';
 import { Bolt, Bolts } from './fx/bolts';
 import { ScorchMarks } from './fx/scorchMarks';
@@ -57,7 +57,7 @@ export function formatGpuAdapterLabel(rawRenderer: string): { label: string; isI
 }
 
 export type SpawnKind = 'car' | 'ship' | 'awing' | 'tie_interceptor' | 'ywing' | 'tie_bomber' | 'arc170' | 'vulture' | 'tridroid' | 'speeder' | 'podracer';
-export type TeleportZone = 'skatepark' | 'circuit' | 'skyport' | 'temple' | 'space';
+export type TeleportZone = 'garrison' | 'circuit' | 'skyport' | 'temple' | 'space';
 export type GraphicsMode = 'mobile' | 'performance' | 'auto' | 'pc' | 'quality';
 export type ShipCamMode = 'standard' | 'close' | 'cockpit';
 
@@ -209,10 +209,13 @@ export class Game {
     this.hud = new HUD(this, this.terrain);
     this.player = new Player(this);
     this.skate = new Skate(this);
-    this.cars.push(new Car(this, 0xe84838, SPAWNS.townCar.x, SPAWNS.townCar.z, SPAWNS.townCar.yaw, 'Vulture V5.R Street', false));
-    this.cars.push(new Car(this, 0xffffff, SPAWNS.trackCar.x, SPAWNS.trackCar.z, SPAWNS.trackCar.yaw, 'Corvette C5.R (V5.R)', true));
+    // Meridian Island Base: repulsorlift Speeder Bikes & Podracers only (no modern cars)
     this.hovers.push(new SpeederBike(this, SPAWNS.speeder.x, SPAWNS.speeder.z, SPAWNS.speeder.yaw));
+    this.hovers.push(new SpeederBike(this, SPAWNS.outpostSpeeder.x, SPAWNS.outpostSpeeder.z, SPAWNS.outpostSpeeder.yaw, '74-Z Outpost Speeder'));
     this.hovers.push(new Podracer(this, SPAWNS.podracer.x, SPAWNS.podracer.z, SPAWNS.podracer.yaw));
+    const sebulbaPod = new Podracer(this, SPAWNS.podracerSebulba.x, SPAWNS.podracerSebulba.z, SPAWNS.podracerSebulba.yaw);
+    sebulbaPod.setVariant('sebulba');
+    this.hovers.push(sebulbaPod);
     this.ships.push(new Ship(this, SPAWNS.ship.x, SPAWNS.ship.z, SPAWNS.ship.yaw, 'starfighter'));
     this.ships.push(new Ship(this, SPAWNS.awing.x, SPAWNS.awing.z, SPAWNS.awing.yaw, 'awing'));
     this.ships.push(new Ship(this, SPAWNS.tieInterceptor.x, SPAWNS.tieInterceptor.z, SPAWNS.tieInterceptor.yaw, 'tie_interceptor'));
@@ -901,10 +904,13 @@ export class Game {
     for (const o of this.islandObjects) o.visible = true;
     this.world.sky.visible = true;
     for (const c of this.cars) c.group.visible = true;
-    for (const hv of this.hovers) {
+    this.hovers.forEach((hv, idx) => {
       hv.group.visible = true;
-      if (hv.kind === 'speeder') hv.reset(SPAWNS.speeder.x, SPAWNS.speeder.z, SPAWNS.speeder.yaw);
-    }
+      if (hv.kind === 'speeder') {
+        const sp = idx === 0 ? SPAWNS.speeder : SPAWNS.outpostSpeeder;
+        hv.reset(sp.x, sp.z, sp.yaw);
+      }
+    });
     const islandShips = new Set<string>(['starfighter', 'awing', 'tie_interceptor', 'ywing', 'tie_bomber', 'arc170']);
     for (const s of this.ships) {
       const keep = islandShips.has(s.variant);
@@ -944,10 +950,12 @@ export class Game {
     if (this.player.mode === 'hover' && (kind === 'speeder' || kind === 'podracer')) this.forceFoot();
 
     if (kind === 'car') {
-      const car = this.cars[0];
-      car.reset(fp.x + fx * 5.5 + rx * 2, fp.z + fz * 5.5 + rz * 2, yaw);
-      this.fx.burst(car.pos.clone().setY(car.pos.y + 1), 0xffd84f, 30, 5, { life: 0.45 });
-      this.hud.toast(`GT3 Car spawned nearby - press ${btn} to drive`, '#ffd84f');
+      // Modern cars removed from Meridian Island; spawn a 74-Z Speeder Bike instead if ever invoked
+      const craft = this.hovers.find((h) => h.kind === 'speeder');
+      if (!craft) return;
+      craft.reset(fp.x + fx * 5.0 + rx * 2, fp.z + fz * 5.0 + rz * 2, yaw);
+      this.fx.burst(craft.pos.clone().setY(craft.pos.y + 1.2), 0x5ff0ff, 35, 6, { life: 0.45 });
+      this.hud.toast(`${craft.name} spawned nearby - press ${btn} to ride`, '#5ff0ff');
     } else if (isShipKind) {
       const variant: ShipVariant = kind === 'ship' ? 'starfighter' : kind;
       const targetShip = this.ships.find((s) => s.variant === variant) ?? this.ships[0];
@@ -975,10 +983,10 @@ export class Game {
     }
     this.forceFoot();
     const targets: Record<Exclude<TeleportZone, 'space'>, [number, number, number, string]> = {
-      skatepark: [SKATEPARK.x - 10, SKATEPARK.z + 18, Math.PI / 2, 'Concrete Plaza Skatepark'],
-      circuit: [305, 58, Math.PI, 'Meridian Ring Grid'],
-      skyport: [SPAWNS.ship.x + 15, SPAWNS.ship.z + 8, Math.PI * 1.4, 'Skyport'],
-      temple: [TEMPLE.x, TEMPLE.z + 55, Math.PI, 'Old Temple Ruins'],
+      garrison: [78, 326, Math.PI * 0.42, 'Garrison & Walker Bay'],
+      circuit: [305, 58, Math.PI, 'Meridian Podrace Canyon'],
+      skyport: [SPAWNS.ship.x + 15, SPAWNS.ship.z + 8, Math.PI * 1.4, 'Adelphi Flight Deck'],
+      temple: [TEMPLE.x, TEMPLE.z + 55, Math.PI, 'Ancient Jedi Temple'],
     };
     const [x, z, yaw, label] = targets[zone];
     this.player.place(x, z, yaw);
@@ -1242,7 +1250,7 @@ export class Game {
             return;
           }
         }
-        if (b && !this.order66?.active && (p.grounded || !p.swimming)) { this.skate.enter(); this.setMode('skate'); }
+        // Skateboard removed from Meridian Island Base
         break;
       }
       case 'skate':
@@ -1613,8 +1621,7 @@ export class Game {
       if (inp.padPressed(PAD.START) || (inp.pressed('Escape') && !inp.locked)) {
         this.setPaused(true);
       }
-      // Instant debug spawn hotkeys while playing
-      if (inp.pressed('F1')) this.spawnNear('car');
+      // Instant debug spawn hotkeys while playing (Star Wars fleet & repulsorcraft)
       if (inp.pressed('F2')) this.spawnNear('ship');
       if (inp.pressed('F3')) this.spawnNear('speeder');
       if (inp.pressed('F4')) this.spawnNear('podracer');
@@ -1781,6 +1788,12 @@ export class Game {
   private visuals(dt: number) {
     if (this.coruscantCity?.active) {
       this.player.avatar.setVisible(false);
+      this.audio.listener.copy(this.camera.position);
+      this.hud.touchControls.update();
+      this.hudFrameToggle = (this.hudFrameToggle + 1) & 1;
+      if (this.perfTier > 0 || this.hudFrameToggle === 0) {
+        this.hud.update(this.perfTier === 0 ? dt * 2 : dt);
+      }
       return;
     }
     const p = this.player;
