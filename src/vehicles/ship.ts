@@ -68,7 +68,9 @@ export type ShipVariant =
   | 'tie_defender'
   | 'tie_avenger'
   | 'firespray'
-  | 'cloud_car';
+  | 'cloud_car'
+  | 'snowspeeder'
+  | 'v19';
 
 interface ShipSpec {
   name: string;
@@ -286,6 +288,20 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     fireCD: 0.078, heatPerShot: 0.038, laserColor: 0xff4638, laserDmg: 10.5, missileCD: 2.2,
     camDist: 10.6, camHeight: 2.85,
   },
+  snowspeeder: {
+    name: 'T-47 Snowspeeder',
+    cruiseMin: 16, cruiseSpan: 136, boostSpeed: 246, agility: 1.54, rollSpeed: 3.10,
+    maxShields: 95, shieldRegen: 17, maxHull: 128,
+    fireCD: 0.082, heatPerShot: 0.038, laserColor: 0xff462c, laserDmg: 13.0, missileCD: 2.2,
+    camDist: 9.8, camHeight: 2.6,
+  },
+  v19: {
+    name: 'V-19 Torrent Starfighter',
+    cruiseMin: 20, cruiseSpan: 155, boostSpeed: 282, agility: 1.50, rollSpeed: 3.75,
+    maxShields: 106, shieldRegen: 17, maxHull: 110,
+    fireCD: 0.078, heatPerShot: 0.038, laserColor: 0x48ff72, laserDmg: 11.2, missileCD: 2.05,
+    camDist: 11.8, camHeight: 3.1,
+  },
 };
 
 /**
@@ -488,7 +504,7 @@ export class Ship {
     const fotgBuilt = buildFotgFighterMesh(variant);
     const built =
       fotgBuilt ?? (
-        variant === 'awing' || variant === 'vwing' || variant === 'n1' || variant === 'ewing' || variant === 'cloud_car' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' ? buildAWingMesh() :
+        variant === 'awing' || variant === 'vwing' || variant === 'n1' || variant === 'ewing' || variant === 'cloud_car' || variant === 'snowspeeder' || variant === 'v19' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' ? buildAWingMesh() :
         variant === 'tie_fighter' || variant === 'tie_interceptor' || variant === 'tie_phantom' || variant === 'vulture' || variant === 'tridroid' ? buildTieInterceptorMesh({ eliteStripe: false }) :
         variant === 'ywing' || variant === 'uwing' || variant === 'bwing' || variant === 'yt1300' || variant === 'firespray' ? buildYWingMesh() :
         variant === 'tie_bomber' || variant === 'lambda' ? buildTieBomberMesh() :
@@ -1245,7 +1261,7 @@ export class Ship {
       this.game.audio.tieLaser();
     } else if (this.variant === 'ywing' || this.variant === 'uwing' || this.variant === 'bwing' || this.variant === 'yt1300' || this.variant === 'lambda' || this.variant === 'cis_shuttle' || this.variant === 'hyena' || this.variant === 'arc170' || this.variant === 'firespray') {
       this.game.audio.heavyLaser();
-    } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'n1' || this.variant === 'ewing' || this.variant === 'cloud_car' || this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan') && extA.awingLaser) {
+    } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'v19' || this.variant === 'n1' || this.variant === 'ewing' || this.variant === 'cloud_car' || this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan') && extA.awingLaser) {
       extA.awingLaser();
     } else {
       this.game.audio.xwingLaser();

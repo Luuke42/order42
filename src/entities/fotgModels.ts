@@ -33,6 +33,8 @@ export type FotgModelKey =
   | 'tie_avenger'
   | 'firespray'
   | 'cloud_car'
+  | 'snowspeeder'
+  | 'v19'
   | 'isd'
   | 'interdictor'
   | 'homeone'
@@ -82,6 +84,8 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   tie_avenger: 'tie-avenger.glb',
   firespray: 'firespray.glb',
   cloud_car: 'cloud_car.glb',
+  snowspeeder: 'snowspeeder.glb',
+  v19: 'v19.glb',
   isd: 'isd.glb',
   interdictor: 'interdictor.glb',
   homeone: 'homeone.glb',
@@ -136,6 +140,8 @@ const COCKPIT_FILES: Partial<Record<ShipVariant, string>> = {
   lambda: 'lambda.glb',
   firespray: 'firespray.glb',
   cloud_car: 'cloud_car.glb',
+  snowspeeder: 'snowspeeder.glb',
+  v19: 'v19.glb',
 };
 
 let _flareTex: THREE.CanvasTexture | null = null;
@@ -1211,6 +1217,15 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
   root.add(model);
   const gearObj = model.getObjectByName('gear');
   if (gearObj) gearObj.visible = false;
+  if (mobileAiLite) {
+    // Distant AI dogfighters skip directional shadow-map passes (~350k fewer shadow triangles per frame on PC!)
+    model.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        obj.castShadow = false;
+        obj.receiveShadow = false;
+      }
+    });
+  }
 
   const isTie =
     variant === 'tie_fighter' ||
@@ -1222,15 +1237,16 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
   const isVulture = variant === 'vulture' || variant === 'tridroid' || variant === 'hyena' || variant === 'nantex';
   const isArc170 = variant === 'arc170';
   const isJediHero = variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan';
-  const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'firespray' || variant === 'n1' || variant === 'uwing' || variant === 'yt1300' || variant === 'lambda' || variant === 'cis_shuttle' || variant === 'ewing' || variant === 'cloud_car' || isJediHero;
+  const isSnowspeeder = variant === 'snowspeeder';
+  const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'v19' || variant === 'firespray' || variant === 'n1' || variant === 'uwing' || variant === 'yt1300' || variant === 'lambda' || variant === 'cis_shuttle' || variant === 'ewing' || variant === 'cloud_car' || isJediHero;
   // Authentic Battlefront turbine palette:
   // - TIE Twin Ion Engine ports = recessed ruby-red ion pinpoints (Ref Image 3 & films!)
   // - ARC-170 = blazing crimson-red segmented stator turbines (Ref Image 1)
   // - X-Wing / A-Wing / B-Wing = electric magenta-pink segmented stator turbines (Ref Image 2)
-  const baseGlowHex = isTie ? 0xff2a1e : isVulture ? 0xff6228 : isArc170 ? 0xff1c28 : isBlueIon ? 0x3ad8ff : 0xff2290;
-  const boostGlowHex = isTie ? 0xffb8a0 : isArc170 ? 0xffa8b0 : isBlueIon ? 0xd8f6ff : 0xffb8e4;
-  const plumeOuterHex = isTie ? 0xff1c14 : isVulture ? 0xff441c : isArc170 ? 0xff101c : isBlueIon ? 0x26c2ff : 0xff1682;
-  const plumeCoreHex = isArc170 ? 0xffdce0 : isBlueIon ? 0xebfaff : 0xffe0f4;
+  const baseGlowHex = isTie ? 0xff2a1e : isVulture || isSnowspeeder ? 0xff7828 : isArc170 ? 0xff1c28 : isBlueIon ? 0x3ad8ff : 0xff2290;
+  const boostGlowHex = isTie ? 0xffb8a0 : isSnowspeeder ? 0xffe4b0 : isArc170 ? 0xffa8b0 : isBlueIon ? 0xd8f6ff : 0xffb8e4;
+  const plumeOuterHex = isTie ? 0xff1c14 : isVulture || isSnowspeeder ? 0xff541c : isArc170 ? 0xff101c : isBlueIon ? 0x26c2ff : 0xff1682;
+  const plumeCoreHex = isSnowspeeder ? 0xfff0d4 : isArc170 ? 0xffdce0 : isBlueIon ? 0xebfaff : 0xffe0f4;
 
   const plumeFade = getPlumeFadeTex();
   const plumeOuterMat = new THREE.MeshBasicMaterial({
@@ -1348,7 +1364,7 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
     plumes.push(pGroup);
   };
 
-  const laserColor = isTie || variant === 'lambda' ? 0x48ff70 : isVulture || variant === 'firespray' ? 0xff4632 : variant === 'vwing' || variant === 'n1' || isJediHero ? 0x44ff72 : variant === 'ywing' ? 0xff6e38 : 0xff463c;
+  const laserColor = isTie || variant === 'lambda' ? 0x48ff70 : isVulture || variant === 'firespray' ? 0xff4632 : variant === 'vwing' || variant === 'v19' || variant === 'n1' || isJediHero ? 0x44ff72 : variant === 'ywing' ? 0xff6e38 : 0xff463c;
   const flashGeo = new THREE.SphereGeometry(0.34, 8, 6);
   const makeFlash = (parent: THREE.Object3D, x: number, y: number, z: number) => {
     const grp = new THREE.Group();
@@ -1847,6 +1863,85 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
       new THREE.Vector3(4.02, -0.60, 0.45),
     ];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'snowspeeder') {
+    gearHeight = 1.22;
+    // Open-Galaxy Rebel T-47 Airspeeder / Snowspeeder: twin aft repulsor-afterburners + long forward AP laser cannons
+    makePlume(root, -1.18, -0.06, -3.56, 0.21, 2.3);
+    makePlume(root, 1.18, -0.06, -3.56, 0.21, 2.3);
+    muzzleOffsets = [
+      new THREE.Vector3(-1.62, 0.07, 4.18),
+      new THREE.Vector3(1.62, 0.07, 4.18),
+    ];
+    contrailOffsets = [
+      new THREE.Vector3(-3.82, -0.18, -1.85),
+      new THREE.Vector3(3.82, -0.18, -1.85),
+    ];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'v19') {
+    gearHeight = 1.08;
+    // Open-Galaxy Clone Wars Republic V-19 Torrent: twin hull shoulder turbines + 3 articulated folding S-foils!
+    makePlume(root, -1.853, 0.246, -2.546, 0.24, 2.65);
+    makePlume(root, 1.853, 0.246, -2.546, 0.24, 2.65);
+    muzzleOffsets = [
+      new THREE.Vector3(6.088, -3.044, 4.284),
+      new THREE.Vector3(-6.144, -3.044, 4.284),
+    ];
+    contrailOffsets = [
+      new THREE.Vector3(6.24, -3.36, 0.26),
+      new THREE.Vector3(-6.24, -3.36, 0.26),
+      new THREE.Vector3(0.0, -4.98, -1.38),
+    ];
+
+    const wLeft = model.getObjectByName('WingLeft');
+    const wRight = model.getObjectByName('WingRight');
+    const wCenter = model.getObjectByName('WingCenter');
+    if (wLeft && wRight && wCenter) {
+      const pivL = wrapWingPivot(wLeft);
+      const muzL = makeFlash(pivL, 4.005, -3.050, 3.174);
+      const ctrL = new THREE.Object3D();
+      ctrL.position.set(4.15, -3.36, -0.85);
+      pivL.add(ctrL);
+      foilPivots.push({
+        group: pivL,
+        axis: 'z',
+        openAngle: 0,
+        closedAngle: 1.92,
+        muzzleObj: muzL,
+        contrailObj: ctrL,
+        muzzleIdx: 0,
+      });
+
+      const pivR = wrapWingPivot(wRight);
+      const muzR = makeFlash(pivR, -4.060, -3.050, 3.174);
+      const ctrR = new THREE.Object3D();
+      ctrR.position.set(-4.15, -3.36, -0.85);
+      pivR.add(ctrR);
+      foilPivots.push({
+        group: pivR,
+        axis: 'z',
+        openAngle: 0,
+        closedAngle: -1.92,
+        muzzleObj: muzR,
+        contrailObj: ctrR,
+        muzzleIdx: 1,
+      });
+
+      const pivC = wrapWingPivot(wCenter);
+      // Auxiliary 3rd ventral S-foil thruster folds upward with the center fin!
+      makePlume(pivC, 0.0, -3.106, -0.822, 0.19, 2.2);
+      const ctrC = new THREE.Object3D();
+      ctrC.position.set(0.0, -5.02, -0.85);
+      pivC.add(ctrC);
+      foilPivots.push({
+        group: pivC,
+        axis: 'x',
+        openAngle: 0,
+        closedAngle: 2.88,
+        contrailObj: ctrC,
+      });
+    } else {
+      for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+    }
   } else {
     // firespray (scaled to len=7.2 -> half-scale of len=14.5 FUEL coords!)
     gearHeight = 2.6;

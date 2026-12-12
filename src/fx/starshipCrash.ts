@@ -177,6 +177,7 @@ function getArchetype(variant: ShipVariant): CrashArchetype {
       return 'tie';
     case 'starfighter':
     case 'arc170':
+    case 'v19':
     case 'ewing':
     case 'z95':
       return 'snub_sfoil';
@@ -189,6 +190,7 @@ function getArchetype(variant: ShipVariant): CrashArchetype {
     case 'eta2_anakin':
     case 'eta2_obiwan':
     case 'cloud_car':
+    case 'snowspeeder':
     case 'nantex':
       return 'razor_interceptor';
     case 'bwing':
@@ -268,6 +270,10 @@ function getEngineFireOffset(variant: ShipVariant, side: number): THREE.Vector3 
       return new THREE.Vector3(s * 1.45, 0.96, -2.25);
     case 'cloud_car':
       return new THREE.Vector3(0, -0.78, -0.42);
+    case 'snowspeeder':
+      return new THREE.Vector3(s * 1.18, -0.06, -3.56);
+    case 'v19':
+      return new THREE.Vector3(s * 1.85, 0.25, -2.55);
   }
 }
 
@@ -323,6 +329,10 @@ function getPlaneCutSpec(variant: ShipVariant, preferProcedural: boolean): { axi
       return { axis: 'x', threshold: 1.15 };
     case 'cloud_car':
       return { axis: 'x', threshold: 1.45 };
+    case 'snowspeeder':
+      return { axis: 'x', threshold: 1.85 };
+    case 'v19':
+      return { axis: 'x', threshold: 2.15 };
     default:
       return null;
   }
@@ -340,6 +350,8 @@ function getMasterVisualGroup(variant: ShipVariant, preferProcedural: boolean): 
       case 'awing':
       case 'vwing':
       case 'cloud_car':
+      case 'snowspeeder':
+      case 'v19':
         built = buildAWingMesh();
         break;
       case 'ywing':

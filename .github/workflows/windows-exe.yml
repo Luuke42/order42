@@ -69,10 +69,11 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "code=${COMMIT_COUNT}" >> "$GITHUB_OUTPUT"
 
-      - name: Build lightweight Native Windows EXE via Tauri v2
+      - name: Build lightweight Native Windows EXE via Tauri v2 (PC Discrete GPU Edition)
         shell: bash
         env:
           VITE_APP_VERSION: ${{ steps.ver.outputs.version }}
+          VITE_PLATFORM: pc
         run: |
           npx --yes @tauri-apps/cli@^2 build --bundles nsis
 
@@ -86,6 +87,7 @@ jobs:
           fi
           test -s "$PORTABLE_EXE"
           cp "$PORTABLE_EXE" "win-release/Escape-Order-42.exe"
+          cp "$PORTABLE_EXE" "win-release/Escape-Order-42-PC.exe"
 
           SETUP_EXE=$(ls src-tauri/target/release/bundle/nsis/*-setup.exe | head -n 1)
           test -s "$SETUP_EXE"
@@ -100,6 +102,7 @@ jobs:
             "apk": "Escape-Order-42.apk",
             "bundle": "web-bundle.zip",
             "exe": "Escape-Order-42.exe",
+            "pcExe": "Escape-Order-42-PC.exe",
             "setupExe": "Escape-Order-42-Setup.exe"
           }
           EOF
@@ -112,6 +115,7 @@ jobs:
           name: Escape-Order-42-Windows-x64
           path: |
             win-release/Escape-Order-42.exe
+            win-release/Escape-Order-42-PC.exe
             win-release/Escape-Order-42-Setup.exe
           if-no-files-found: error
 
@@ -121,9 +125,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.ver.outputs.tag }}
         run: |
-          NOTES="Automated release for Escape Order 42 (${TAG}). Both Android (Escape-Order-42.apk) and Windows PC (Escape-Order-42.exe / Escape-Order-42-Setup.exe) update automatically inside the main menu."
+          NOTES="Automated release for Escape Order 42 (${TAG}). Includes dedicated PC Discrete-GPU Optimized Windows Edition (Escape-Order-42-PC.exe / Escape-Order-42.exe / Escape-Order-42-Setup.exe) and Android (Escape-Order-42.apk) with automatic in-menu updates."
           FILES=(
             "win-release/Escape-Order-42.exe"
+            "win-release/Escape-Order-42-PC.exe"
             "win-release/Escape-Order-42-Setup.exe"
             "win-release/version.json"
             "win-release/version-windows.json"

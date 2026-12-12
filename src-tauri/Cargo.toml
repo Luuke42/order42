@@ -1,6 +1,6 @@
 [package]
 name = "escape-order-42"
-version = "0.19.6"
+version = "0.19.7"
 description = "Escape Order 42"
 authors = ["Luuke42"]
 license = "AGPL-3.0-or-later"
@@ -24,5 +24,5 @@ ureq = "2.10"
 panic = "abort"
 codegen-units = 1
 lto = true
-opt-level = "s"
+opt-level = 3
 strip = true

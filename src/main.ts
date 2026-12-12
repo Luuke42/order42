@@ -1,4 +1,4 @@
-import { Game, GraphicsMode, ShipCamMode, SpawnKind, TeleportZone, UiNavInput } from './game';
+import { formatGpuAdapterLabel, Game, GraphicsMode, IS_DEDICATED_PC_BUILD, ShipCamMode, SpawnKind, TeleportZone, UiNavInput } from './game';
 import { getBestGamepad, PAD, readGamepadState } from './core/input';
 import { Audio } from './core/audio';
 import { assetUrl } from './core/assetUrl';
@@ -336,11 +336,36 @@ let loadingPromise: Promise<Game | null> | null = null;
 // Pre-launch option state so Options menu works immediately before 3D engine is loaded
 const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && innerWidth < 1024);
 const isTauriDesktopApp = Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
-let savedGfx: GraphicsMode = isMobileDevice ? 'mobile' : isTauriDesktopApp ? 'quality' : 'auto';
+let savedGfx: GraphicsMode = isMobileDevice ? 'mobile' : 'pc';
 try {
-  const g = localStorage.getItem('eo42_gfx_mode');
-  if (g === 'mobile' || g === 'auto' || g === 'performance' || g === 'quality') savedGfx = g;
+  const g = localStorage.getItem('eo42_gfx_mode_v2');
+  if (g === 'mobile' || g === 'auto' || g === 'performance' || g === 'pc' || g === 'quality') savedGfx = g;
 } catch {}
+
+let probedGpuInfo: { label: string; isIntegratedOrSoftware: boolean } | null = null;
+function getProbedGpuInfo(): { label: string; isIntegratedOrSoftware: boolean } {
+  if (game) {
+    return { label: game.gpuAdapterName, isIntegratedOrSoftware: game.isIntegratedOrSoftwareGpu };
+  }
+  if (probedGpuInfo) return probedGpuInfo;
+  try {
+    const c = document.createElement('canvas');
+    c.width = 1;
+    c.height = 1;
+    const gl = c.getContext('webgl2', { powerPreference: 'high-performance' }) || c.getContext('webgl', { powerPreference: 'high-performance' });
+    if (gl) {
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const raw = dbg
+        ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '')
+        : String(gl.getParameter(gl.RENDERER) || '');
+      probedGpuInfo = formatGpuAdapterLabel(raw);
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return probedGpuInfo;
+    }
+  } catch {}
+  probedGpuInfo = { label: 'WebGL2 Hardware GPU', isIntegratedOrSoftware: false };
+  return probedGpuInfo;
+}
 
 const pendingOpts = {
   graphicsMode: savedGfx,
@@ -405,7 +430,7 @@ let selectedMap: AssaultMapId = 'coruscant';
 let selectedFaction: AssaultFaction = 'alliance';
 let selectedShip: ShipVariant = 'arc170';
 let selectedSquadronMission: SquadronMissionId = 'nonnah';
-const NONNAH_REBEL_SHIPS = ASSAULT_SHIPS.filter((s) => s.era === 'gcw' && s.faction === 'alliance' && !s.mapId);
+const NONNAH_REBEL_SHIPS = ASSAULT_SHIPS.filter((s) => s.era === 'gcw' && s.faction === 'alliance' && (!s.mapId || s.variant === 'snowspeeder'));
 const JEDI_RESPAWN_SHIPS = ASSAULT_SHIPS.filter((s) => s.era === 'clone_wars' && s.faction === 'alliance' && !s.mapId);
 const getMapAssaultShips = (era: AssaultEra, fac: AssaultFaction, map: AssaultMapId = selectedMap) =>
   ASSAULT_SHIPS.filter((s) => s.era === era && s.faction === fac && (!s.mapId || s.mapId === map));
@@ -1678,10 +1703,27 @@ const syncMenuLabels = () => {
         ? 'Mobile'
         : gfxMode === 'performance'
           ? 'Performance'
-          : gfxMode === 'quality'
-            ? 'Quality'
-            : 'Auto';
+          : gfxMode === 'pc'
+            ? 'PC High (4x MSAA)'
+            : gfxMode === 'quality'
+              ? 'Ultra (GTAO)'
+              : 'Auto';
     btnGraphics.innerHTML = `Graphics <span class="key">${gLabel}</span>`;
+  }
+  const gpuInfoBadge = document.getElementById('gpuInfoBadge');
+  if (gpuInfoBadge) {
+    const gpu = getProbedGpuInfo();
+    const edition = isTauriDesktopApp || IS_DEDICATED_PC_BUILD
+      ? 'PC Native Edition (dGPU Enforced)'
+      : isMobileDevice
+        ? 'Mobile WebGL2'
+        : 'Browser WebGL2 (high-performance)';
+    const fpsTag = game && game.started ? ` / ${Math.round(game.fps)} FPS` : '';
+    const tip = !isMobileDevice && gpu.isIntegratedOrSoftware
+      ? 'Integrated/Software GPU active - use Escape-Order-42-PC.exe or set browser to High Performance GPU in Windows Graphics Settings.'
+      : `${edition}${fpsTag}`;
+    gpuInfoBadge.classList.toggle('warn', !isMobileDevice && gpu.isIntegratedOrSoftware);
+    gpuInfoBadge.innerHTML = `<b>GPU:</b> ${gpu.label}<span class="gpuSub">${tip}</span>`;
   }
   if (btnFullscreen && !isMobileDevice) {
     const tauri = getTauri();
@@ -1972,7 +2014,7 @@ const navigateAssaultGrid = (dx: number, dy: number) => {
 
 const cycleOptionDir = (act: string, dir: number): boolean => {
   if (act === 'graphics') {
-    const order: GraphicsMode[] = ['mobile', 'performance', 'auto', 'quality'];
+    const order: GraphicsMode[] = ['mobile', 'performance', 'auto', 'pc', 'quality'];
     const cur = game ? game.graphicsMode : pendingOpts.graphicsMode;
     const next = order[(order.indexOf(cur) + dir + order.length) % order.length];
     pendingOpts.graphicsMode = next;
@@ -1983,12 +2025,14 @@ const cycleOptionDir = (act: string, dir: number): boolean => {
           ? 'Mobile (Rogue Squadron 3D Fast)'
           : next === 'performance'
             ? 'Performance (High FPS)'
-            : next === 'quality'
-              ? 'Quality (Photorealistic PC)'
-              : 'Auto (Adaptive FPS)';
+            : next === 'pc'
+              ? 'PC High (4x MSAA + 60+ FPS dGPU)'
+              : next === 'quality'
+                ? 'Ultra Quality (Photorealistic GTAO)'
+                : 'Auto (Adaptive FPS)';
       game.hud.toast(`Graphics: ${label}`, '#88dcff');
     } else {
-      try { localStorage.setItem('eo42_gfx_mode', next); } catch {}
+      try { localStorage.setItem('eo42_gfx_mode_v2', next); } catch {}
     }
     syncMenuLabels();
     return true;
@@ -3086,16 +3130,18 @@ const runAction = (act: string) => {
           ? 'Mobile (Rogue Squadron 3D Fast)'
           : next === 'performance'
             ? 'Performance (High FPS)'
-            : next === 'quality'
-              ? 'Quality (Photorealistic PC)'
-              : 'Auto (Adaptive FPS)';
+            : next === 'pc'
+              ? 'PC High (4x MSAA + 60+ FPS dGPU)'
+              : next === 'quality'
+                ? 'Ultra Quality (Photorealistic GTAO)'
+                : 'Auto (Adaptive FPS)';
       game.hud.toast(`Graphics: ${label}`, '#88dcff');
     } else {
-      const order: GraphicsMode[] = ['mobile', 'performance', 'auto', 'quality'];
+      const order: GraphicsMode[] = ['mobile', 'performance', 'auto', 'pc', 'quality'];
       const cur = pendingOpts.graphicsMode;
       const next: GraphicsMode = order[(order.indexOf(cur) + 1) % order.length];
       pendingOpts.graphicsMode = next;
-      try { localStorage.setItem('eo42_gfx_mode', next); } catch {}
+      try { localStorage.setItem('eo42_gfx_mode_v2', next); } catch {}
     }
     syncMenuLabels();
     return;

@@ -242,6 +242,10 @@ export const SHIP_ABILITY_LOADOUTS: Record<ShipVariant, ShipAbilityLoadout> = {
     slot1: slot('ecm_jammer', 'Sensor Jammer', 'Jammer'),
     slot2: slot('weapon_overcharge', 'Twin-Pod Barrage', 'Barrage'),
   },
+  snowspeeder: {
+    slot1: slot('afterburner', 'Repulsor Boost', 'Boost'),
+    slot2: slot('weapon_overcharge', 'AT-AT Overcharge', 'Barrage'),
+  },
 
   // --- Galactic Empire (GCW) ---
   tie_fighter: {
@@ -281,6 +285,10 @@ export const SHIP_ABILITY_LOADOUTS: Record<ShipVariant, ShipAbilityLoadout> = {
   arc170: {
     slot1: slot('afterburner', 'S-Foil Boost', 'Boost'),
     slot2: slot('proton_torpedo', 'Proton Torpedo', 'Torpedo', 2.6),
+  },
+  v19: {
+    slot1: slot('afterburner', 'Tri-Foil Boost', 'Boost'),
+    slot2: slot('missile_barrage', 'Concussion Salvo', 'Salvo', 4.2),
   },
   vwing: {
     slot1: slot('afterburner', 'Afterburner', 'Boost'),

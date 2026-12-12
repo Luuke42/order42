@@ -32,9 +32,33 @@ import { ResearchLog } from './research/events';
 import { applyFotgTextureAnisotropy, syncSceneMaterialTier } from './entities/fotgModels';
 import { applyTerrainTextureAnisotropy } from './world/terrainTextures';
 
+declare const __EO42_PC_BUILD__: boolean | undefined;
+
+export const IS_DEDICATED_PC_BUILD = typeof __EO42_PC_BUILD__ === 'boolean' && __EO42_PC_BUILD__;
+
+export function formatGpuAdapterLabel(rawRenderer: string): { label: string; isIntegratedOrSoftware: boolean } {
+  const raw = (rawRenderer || '').trim();
+  if (!raw) return { label: 'WebGL2 Hardware GPU', isIntegratedOrSoftware: false };
+  // Unwrap Chromium ANGLE strings like "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Direct3D11 vs_5_0 ps_5_0, D3D11)"
+  let cleaned = raw;
+  const angleMatch = raw.match(/^ANGLE\s*\((.+)\)$/i);
+  if (angleMatch) {
+    const parts = angleMatch[1].split(',').map((s) => s.trim()).filter(Boolean);
+    const gpuPart = (parts.length >= 2 ? parts[1] : parts[0])
+      .replace(/\s*\(0x[0-9a-f]+\)/gi, '')
+      .replace(/\s*Direct3D11.*$/i, '')
+      .replace(/\s*vs_\d+_\d+.*$/i, '')
+      .trim();
+    const apiPart = parts.find((p) => /^(D3D11|D3D12|Vulkan|OpenGL|Metal)/i.test(p));
+    cleaned = apiPart ? `${gpuPart} (${apiPart.split(/\s+/)[0]})` : gpuPart;
+  }
+  const isIntegratedOrSoftware = /SwiftShader|Basic Render|llvmpipe|Software|Intel\(R\)\s*(UHD|HD|Iris)|Radeon\(TM\)\s*Graphics$/i.test(cleaned);
+  return { label: cleaned || raw, isIntegratedOrSoftware };
+}
+
 export type SpawnKind = 'car' | 'ship' | 'awing' | 'tie_interceptor' | 'ywing' | 'tie_bomber' | 'arc170' | 'vulture' | 'tridroid' | 'speeder' | 'podracer';
 export type TeleportZone = 'skatepark' | 'circuit' | 'skyport' | 'temple' | 'space';
-export type GraphicsMode = 'mobile' | 'performance' | 'auto' | 'quality';
+export type GraphicsMode = 'mobile' | 'performance' | 'auto' | 'pc' | 'quality';
 export type ShipCamMode = 'standard' | 'close' | 'cockpit';
 
 export interface UiNavInput {
@@ -97,8 +121,10 @@ export class Game {
     return this.shipCamMode;
   }
   graphicsMode: GraphicsMode = 'auto';
-  perfTier = 3; // 0=Mobile (Rogue Squadron 3D), 1=Performance, 2=Balanced, 3=High, 4=Photorealistic Quality
+  perfTier = 3; // 0=Mobile, 1=Performance, 2=Balanced, 3=PC High (4x MSAA + 60+ FPS dGPU), 4=Ultra Photorealistic GTAO
   fps = 60;
+  gpuAdapterName = 'Detecting GPU...';
+  isIntegratedOrSoftwareGpu = false;
   private lowFpsSec = 0;
   private highFpsSec = 0;
   private perfToastShown = false;
@@ -109,6 +135,9 @@ export class Game {
   private mobileDrsRatio = 1.18;
   private mobileDrsLowSec = 0;
   private mobileDrsHighSec = 0;
+  private pcDrsScale = 1.0;
+  private pcDrsLowSec = 0;
+  private pcDrsHighSec = 0;
   time = 0;
   started = false;
   paused = false;
@@ -138,11 +167,17 @@ export class Game {
     this.audio = sharedAudio ?? new Audio();
     this.input = new Input(canvas);
     // Hardware MSAA on the direct canvas backbuffer resolves inside on-chip tile SRAM on ARM Mali Valhall (Galaxy A16) for crisp edges at near-zero bandwidth cost
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.input.isMobile ? 1.18 : 1.4));
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+      stencil: false,
+    });
+    this.detectWebGLGpuAdapter();
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.input.isMobile ? 1.18 : 1.25));
     this.renderer.setSize(innerWidth, innerHeight);
     this.renderer.shadowMap.enabled = !this.input.isMobile;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.96;
     this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 38000);
@@ -241,32 +276,51 @@ export class Game {
 
   hitStop(dur: number) { this.hitStopT = Math.max(this.hitStopT, dur); }
 
+  private detectWebGLGpuAdapter() {
+    try {
+      const gl = this.renderer.getContext();
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const raw = dbg
+        ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '')
+        : String(gl.getParameter(gl.RENDERER) || '');
+      const parsed = formatGpuAdapterLabel(raw);
+      this.gpuAdapterName = parsed.label;
+      this.isIntegratedOrSoftwareGpu = parsed.isIntegratedOrSoftware;
+    } catch {
+      this.gpuAdapterName = 'WebGL2 Hardware GPU';
+      this.isIntegratedOrSoftwareGpu = false;
+    }
+  }
+
   get isMobileGraphics(): boolean {
     return this.graphicsMode === 'mobile' || this.perfTier === 0;
   }
 
+  get isPcHighGraphics(): boolean {
+    return this.graphicsMode === 'pc' || (!this.input.isMobile && this.perfTier === 3);
+  }
+
   get isQualityGraphics(): boolean {
-    return this.graphicsMode === 'quality' || this.perfTier >= 4;
+    return this.graphicsMode === 'quality' || this.perfTier >= 4 || this.isPcHighGraphics;
   }
 
   private defaultGraphicsMode(): GraphicsMode {
-    const isTauriDesktop = typeof window !== 'undefined' && Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
     if (this.input.isMobile) return 'mobile';
-    if (isTauriDesktop) return 'quality';
-    return 'auto';
+    return 'pc';
   }
 
   private tierForMode(mode: GraphicsMode): number {
     if (mode === 'mobile') return 0;
     if (mode === 'performance') return 1;
+    if (mode === 'pc') return 3;
     if (mode === 'quality') return 4;
     return this.input.isMobile ? 1 : 3;
   }
 
   private initGraphicsMode() {
     let saved: string | null = null;
-    try { saved = localStorage.getItem('eo42_gfx_mode'); } catch {}
-    if (saved === 'mobile' || saved === 'performance' || saved === 'quality' || saved === 'auto') {
+    try { saved = localStorage.getItem('eo42_gfx_mode_v2'); } catch {}
+    if (saved === 'mobile' || saved === 'performance' || saved === 'pc' || saved === 'quality' || saved === 'auto') {
       this.graphicsMode = saved;
     } else {
       this.graphicsMode = this.defaultGraphicsMode();
@@ -278,9 +332,12 @@ export class Game {
   setGraphicsMode(mode: GraphicsMode) {
     const prevMobile = this.isMobileGraphics;
     this.graphicsMode = mode;
-    try { localStorage.setItem('eo42_gfx_mode', mode); } catch {}
+    try { localStorage.setItem('eo42_gfx_mode_v2', mode); } catch {}
     this.lowFpsSec = 0;
     this.highFpsSec = 0;
+    this.pcDrsScale = 1.0;
+    this.pcDrsLowSec = 0;
+    this.pcDrsHighSec = 0;
     this.perfTier = this.tierForMode(mode);
     this.applyPerfTier();
     if (prevMobile !== this.isMobileGraphics) {
@@ -291,7 +348,7 @@ export class Game {
   }
 
   cycleGraphicsMode(): GraphicsMode {
-    const order: GraphicsMode[] = ['mobile', 'performance', 'auto', 'quality'];
+    const order: GraphicsMode[] = ['mobile', 'performance', 'auto', 'pc', 'quality'];
     const next = order[(order.indexOf(this.graphicsMode) + 1) % order.length];
     this.setGraphicsMode(next);
     return next;
@@ -346,72 +403,91 @@ export class Game {
     let targetPR = dpr;
     let allowBloom = true;
     let photoreal = false;
+    let pcMsaa = false;
     let envEnabled = true;
     let shadows = true;
     let shadowRes = 2048;
+    let shadowType: THREE.ShadowMapType = THREE.PCFShadowMap;
     let targetAniso = 4;
 
+    const cssPixels = Math.max(320 * 200, innerWidth * innerHeight);
+
     if (this.perfTier >= 4) {
-      // Battlefront 2015 Photorealistic PC Quality Mode: HalfFloat HDR + Half-Res Bilateral GTAO + Contact Shadows + 2048 Tight-Frustum Shadows + 16x Anisotropy
-      // Smart ~1440p internal pixel ceiling keeps 4K / Windows HiDPI displays locked at fluent 60+ FPS with CAS sharpening!
-      const shortSide = Math.max(540, Math.min(innerWidth, innerHeight));
-      const prCap1440 = Math.max(1.0, 1440 / shortSide);
+      // Ultra Photorealistic PC Mode: HalfFloat HDR + 0.4x Bilateral GTAO + Contact Shadows + 2048 Soft Shadows + 16x Anisotropy
+      // Cap internal pixel budget at ~2.85M pixels (~1260p) so 4K / Windows HiDPI displays stay responsive
+      const prBudgetUltra = Math.sqrt(2_850_000 / cssPixels);
       targetPR = this.input.isMobile
         ? Math.min(Math.max(dpr, 1.12), 1.25)
-        : Math.min(Math.max(dpr, 1.18), 1.32, prCap1440);
+        : Math.min(Math.max(dpr, 1.15), 1.30, Math.max(0.85, prBudgetUltra));
       allowBloom = true;
       photoreal = true;
+      pcMsaa = false;
       envEnabled = true;
       shadows = true;
       shadowRes = 2048;
+      shadowType = THREE.PCFSoftShadowMap;
       targetAniso = maxHwAniso;
     } else if (this.perfTier === 3) {
-      targetPR = Math.min(dpr, this.input.isMobile ? 1.05 : 1.35);
+      // PC High (60+ FPS Dedicated GPU Optimized): Native Hardware 4x MSAA + Quarter-Res Selective HDR Bloom + Fused ACES Filmic Output
+      // Smart ~1080p internal pixel ceiling (2.15M pixels * 4x MSAA) prevents 3020x1700 HiDPI bandwidth stalls while looking razor-sharp!
+      const prBudgetPc = Math.sqrt(2_150_000 / cssPixels);
+      const basePcPr = this.input.isMobile
+        ? Math.min(dpr, 1.05)
+        : Math.min(Math.max(dpr, 1.05), 1.25, Math.max(0.80, prBudgetPc));
+      targetPR = basePcPr * this.pcDrsScale;
       allowBloom = true;
       photoreal = false;
+      pcMsaa = !this.input.isMobile;
       envEnabled = true;
       shadows = !isAirMode || !this.input.isMobile;
       shadowRes = this.input.isMobile ? 1024 : 2048;
+      shadowType = THREE.PCFShadowMap;
       targetAniso = Math.min(8, maxHwAniso);
     } else if (this.perfTier === 2) {
       targetPR = Math.min(dpr, 1.0);
       allowBloom = !this.input.isMobile;
       photoreal = false;
+      pcMsaa = false;
       envEnabled = true;
       shadows = !isAirMode;
       shadowRes = 1024;
+      shadowType = THREE.PCFShadowMap;
       targetAniso = 4;
     } else if (this.perfTier === 1) {
       // Performance Mode: Fast 60 FPS HD with clean PBR reflections, no shadows or post-bloom
-      targetPR = Math.min(dpr, 1.35);
+      targetPR = Math.min(dpr, 1.25);
       allowBloom = false;
       photoreal = false;
+      pcMsaa = false;
       envEnabled = true;
       shadows = false;
       shadowRes = 1024;
+      shadowType = THREE.PCFShadowMap;
       targetAniso = 4;
     } else {
       // Mobile Mode (Samsung Galaxy A16): Crisp HD resolution (0.92..1.32 DRS) + on-chip 4x MSAA + specular Blinn-Phong + trilinear mipmaps
       targetPR = Math.min(dpr, this.mobileDrsRatio);
       allowBloom = false;
       photoreal = false;
+      pcMsaa = false;
       envEnabled = false;
       shadows = false;
       shadowRes = 512;
+      shadowType = THREE.PCFShadowMap;
       targetAniso = 2;
     }
 
-    this.cinematic.setQuality(targetPR, allowBloom, photoreal, envEnabled);
-    this.renderer.toneMappingExposure = photoreal ? 1.05 : this.perfTier === 0 ? 1.06 : 0.96;
+    this.cinematic.setQuality(targetPR, allowBloom, photoreal, envEnabled, pcMsaa);
+    this.renderer.toneMappingExposure = photoreal || pcMsaa ? 1.04 : this.perfTier === 0 ? 1.06 : 0.96;
 
-    // Swap scene & FotG materials between Mobile Gouraud Lambert, Standard PBR, and Battlefront Quality Aztec Detail PBR
-    syncSceneMaterialTier(this.scene, this.perfTier === 0 ? 'mobile' : photoreal ? 'quality' : 'standard');
+    // Swap scene & FotG materials between Mobile Phong, Standard PBR, and Battlefront Quality Aztec Capital-Ship Detail PBR
+    syncSceneMaterialTier(this.scene, this.perfTier === 0 ? 'mobile' : photoreal || pcMsaa ? 'quality' : 'standard');
 
-    // Enable subtle selective HDR bloom even in Open World & Order 66 when in Photorealistic Quality mode
-    const inDedicatedBloomMode = !!(this.assault?.active || this.nonnah?.active || this.sullust?.active || this.jediStarfighter?.active || this.podrace?.active);
+    // Enable subtle selective HDR bloom even in Open World & Order 66 when in PC High or Ultra Quality mode
+    const inDedicatedBloomMode = !!(this.assault?.active || this.nonnah?.active || this.sullust?.active || this.jediStarfighter?.active || this.podrace?.active || this.coruscantCity?.active);
     if (!inDedicatedBloomMode) {
-      if (photoreal) {
-        this.cinematic.setBloom(true, this.order66?.active ? 0.34 : 0.24, 0.36, 1.08);
+      if (photoreal || pcMsaa) {
+        this.cinematic.setBloom(true, this.order66?.active ? 0.32 : 0.22, 0.36, 1.12);
       } else {
         this.cinematic.setBloom(false);
       }
@@ -419,6 +495,10 @@ export class Game {
 
     if (shadows) {
       this.applyShadowResolution(shadowRes);
+    }
+    if (this.renderer.shadowMap.type !== shadowType) {
+      this.renderer.shadowMap.type = shadowType;
+      this.renderer.shadowMap.needsUpdate = true;
     }
     if (this.renderer.shadowMap.enabled !== shadows) {
       this.renderer.shadowMap.enabled = shadows;
@@ -474,6 +554,34 @@ export class Game {
       } else {
         this.mobileDrsLowSec = Math.max(0, this.mobileDrsLowSec - rawDt * 0.5);
         this.mobileDrsHighSec = Math.max(0, this.mobileDrsHighSec - rawDt * 0.5);
+      }
+    }
+
+    // Smooth PC Dynamic Resolution Guardrail (0.76..1.00) in PC High mode keeps frame rate locked near 60 FPS under intense combat
+    if (!this.input.isMobile && (this.graphicsMode === 'pc' || this.perfTier === 3)) {
+      const dpr = window.devicePixelRatio || 1;
+      const cssPixels = Math.max(320 * 200, innerWidth * innerHeight);
+      const prBudgetPc = Math.sqrt(2_150_000 / cssPixels);
+      const basePcPr = Math.min(Math.max(dpr, 1.05), 1.25, Math.max(0.80, prBudgetPc));
+      if (this.fps < 50 && this.pcDrsScale > 0.76) {
+        this.pcDrsLowSec += rawDt;
+        this.pcDrsHighSec = 0;
+        if (this.pcDrsLowSec >= 0.9) {
+          this.pcDrsLowSec = 0;
+          this.pcDrsScale = Math.max(0.76, +(this.pcDrsScale - 0.06).toFixed(2));
+          this.cinematic.setDynamicPixelRatio(basePcPr * this.pcDrsScale);
+        }
+      } else if (this.fps > 57 && this.pcDrsScale < 1.0) {
+        this.pcDrsHighSec += rawDt;
+        this.pcDrsLowSec = 0;
+        if (this.pcDrsHighSec >= 2.5) {
+          this.pcDrsHighSec = 0;
+          this.pcDrsScale = Math.min(1.0, +(this.pcDrsScale + 0.05).toFixed(2));
+          this.cinematic.setDynamicPixelRatio(basePcPr * this.pcDrsScale);
+        }
+      } else {
+        this.pcDrsLowSec = Math.max(0, this.pcDrsLowSec - rawDt * 0.5);
+        this.pcDrsHighSec = Math.max(0, this.pcDrsHighSec - rawDt * 0.5);
       }
     }
 

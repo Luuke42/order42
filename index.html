@@ -459,6 +459,32 @@
         box-shadow: 0 0 0 2px #ffffff, 0 0 20px rgba(120, 226, 255, 0.45);
       }
 
+      #gpuInfoBadge {
+        margin: 2px 0 8px;
+        padding: 7px 11px;
+        background: rgba(10, 22, 40, 0.72);
+        border: 1px solid rgba(124, 214, 255, 0.22);
+        border-left: 2px solid #68e0ff;
+        font-size: 10.5px;
+        letter-spacing: .05em;
+        line-height: 1.38;
+        color: rgba(214, 238, 255, 0.90);
+      }
+      #gpuInfoBadge.warn {
+        border-left-color: #ffbe58;
+      }
+      #gpuInfoBadge b {
+        color: #ffffff;
+        font-weight: 700;
+        letter-spacing: .08em;
+        text-transform: uppercase;
+      }
+      #gpuInfoBadge .gpuSub {
+        display: block;
+        margin-top: 2px;
+        font-size: 9.5px;
+        color: rgba(176, 216, 248, 0.74);
+      }
       #padStatus {
         margin-top: 22px;
         font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase;
@@ -1414,7 +1440,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape Order 42</h1>
-          <div class="menuMeta" id="versionBadge">v0.19.6</div>
+          <div class="menuMeta" id="versionBadge">v0.19.7</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -1549,8 +1575,9 @@
         <!-- Sub-View 2: Options -->
         <div id="optionsView" class="subView">
           <div class="subHeading">Options</div>
+          <div id="gpuInfoBadge"><b>GPU:</b> Detecting WebGL2 adapter...</div>
           <div class="navGroup">
-            <button class="menuBtn" id="btnGraphics" data-act="graphics">Graphics <span class="key">Auto</span></button>
+            <button class="menuBtn" id="btnGraphics" data-act="graphics">Graphics <span class="key">PC High</span></button>
             <button class="menuBtn" id="btnFullscreen" data-act="fullscreen">Fullscreen <span class="key">F11</span></button>
             <button class="menuBtn" id="btnFlightY" data-act="flightY">Flight Pitch <span class="key">Inverted</span></button>
             <button class="menuBtn" id="btnCockpitCam" data-act="cockpitCam">Starship View <span class="key">Standard</span></button>
@@ -1845,7 +1872,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.19.6';
+          s.src = './dist/assets/game.js?v=0.19.7';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

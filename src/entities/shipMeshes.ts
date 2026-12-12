@@ -2616,6 +2616,7 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     variant === 'lambda' ||
     variant === 'cis_shuttle' ||
     variant === 'ewing' ||
+    variant === 'v19' ||
     variant === 'cloud_car';
 
   const baseGlowHex = isTie ? 0x62ff96 : isVulture ? 0xff7038 : isBlueIon ? 0x5ae0ff : 0xff6e9a;
@@ -2849,6 +2850,44 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     addEngine(0, -0.62, -0.65, 0.92);
     muzzleOffsets = [new THREE.Vector3(-2.35, -0.35, 4.1), new THREE.Vector3(2.35, -0.35, 4.1)];
     contrailOffsets = [new THREE.Vector3(-3.3, -0.35, 0.3), new THREE.Vector3(3.3, -0.35, 0.3)];
+  } else if (variant === 'snowspeeder') {
+    const wedge = new THREE.Mesh(new THREE.ConeGeometry(2.8, 6.2, 4).rotateX(Math.PI / 2), rc.rebelIvory);
+    wedge.scale.set(1.18, 0.28, 1.0);
+    wedge.position.set(0, -0.05, 0.35);
+    const aftBlock = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.65, 2.2), rc.impGrey);
+    aftBlock.position.set(0, 0.05, -2.15);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.12, 1.15), rc.rebelRed);
+    stripe.position.set(0, 0.22, -0.65);
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.56, 2.15), rc.canopy);
+    canopy.position.set(0, 0.42, -0.35);
+    model.add(wedge, aftBlock, stripe, canopy);
+    for (const s of [-1, 1]) {
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.10, 4.4, 6).rotateX(Math.PI / 2), rc.impDark);
+      barrel.position.set(s * 1.55, 0.02, 1.85);
+      model.add(barrel);
+      addEngine(s * 1.12, -0.05, -3.28, 0.82);
+    }
+    muzzleOffsets = [new THREE.Vector3(-1.55, 0.02, 4.05), new THREE.Vector3(1.55, 0.02, 4.05)];
+    contrailOffsets = [new THREE.Vector3(-3.3, -0.1, -1.8), new THREE.Vector3(3.3, -0.1, -1.8)];
+  } else if (variant === 'v19') {
+    const hull = new THREE.Mesh(new THREE.ConeGeometry(1.15, 5.2, 6).rotateX(Math.PI / 2), rc.rebelIvory);
+    hull.scale.set(1.35, 0.62, 1.0);
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.48, 1.35), rc.canopy);
+    canopy.position.set(0, 0.44, 0.55);
+    const centerFin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 3.8, 1.45), rc.rebelIvory);
+    centerFin.position.set(0, -2.0, -0.6);
+    model.add(hull, canopy, centerFin);
+    for (const s of [-1, 1]) {
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.12, 1.35), rc.rebelIvory);
+      wing.position.set(s * 2.8, -1.25, 0.4);
+      wing.rotation.z = -s * 0.58;
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.14, 0.65), rc.rebelRed);
+      stripe.position.set(s * 1.5, 0.18, -0.4);
+      model.add(wing, stripe);
+      addEngine(s * 1.45, 0.18, -2.35, 0.85);
+    }
+    muzzleOffsets = [new THREE.Vector3(-4.5, -2.2, 1.6), new THREE.Vector3(4.5, -2.2, 1.6)];
+    contrailOffsets = [new THREE.Vector3(-4.6, -2.3, -0.4), new THREE.Vector3(4.6, -2.3, -0.4)];
   } else {
     // Classic Rogue Squadron X-Wing / ARC-170 / Z-95 / E-Wing / U-Wing
     const isArc = variant === 'arc170';

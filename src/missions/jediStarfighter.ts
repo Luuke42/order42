@@ -107,6 +107,19 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     camDist: 10.0,
     camHeight: 2.8,
   },
+  {
+    variant: 'v19',
+    code: 'BAY 07',
+    name: 'V-19 Torrent',
+    role: 'Clone Tri-Wing Assault Fighter',
+    weapons: 'Tri-Foil Boost / Concussion Missile Salvo',
+    summary: 'Slayn & Korpil Republic assault starfighter whose twin outer S-foils and center ventral fin fold upward when landed or boosting.',
+    stats: { speed: 88, agility: 91, armor: 78, firepower: 90 },
+    padScale: 0.74,
+    padY: 0.58,
+    camDist: 11.4,
+    camHeight: 3.1,
+  },
 ];
 
 type GeonosisEnemyKind =
@@ -907,10 +920,11 @@ export class JediStarfighterMission {
       side: THREE.DoubleSide,
     });
 
+    const bayMid = (JEDI_HANGAR_SHIPS.length - 1) * 0.5;
     for (let i = 0; i < JEDI_HANGAR_SHIPS.length; i++) {
       const sp = JEDI_HANGAR_SHIPS[i];
-      const bx = ox + (i - 2.5) * 18.8;
-      const bz = oz + 4.5 + Math.abs(i - 2.5) * 1.6;
+      const bx = ox + (i - bayMid) * 17.6;
+      const bz = oz + 4.5 + Math.abs(i - bayMid) * 1.45;
       const bayPos = new THREE.Vector3(bx, oy, bz);
       this.hangarBayPositions.push(bayPos);
 

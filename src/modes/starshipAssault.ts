@@ -299,6 +299,15 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     stats: 'Quad Lasers | S-Foil Boost | Proton Torpedo',
   },
   {
+    variant: asShipVariant('snowspeeder'),
+    faction: 'alliance',
+    era: 'gcw',
+    mapId: 'hoth',
+    name: 'T-47 Snowspeeder',
+    role: 'Rogue Squadron Airspeeder',
+    stats: 'AP Dual Cannons | Repulsor Boost | AT-AT Overcharge',
+  },
+  {
     variant: asShipVariant('awing'),
     faction: 'alliance',
     era: 'gcw',
@@ -427,6 +436,14 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     name: 'ARC-170',
     role: 'Heavy Gunship',
     stats: 'Auto Tail Turret | S-Foil Boost | Proton Torpedo',
+  },
+  {
+    variant: asShipVariant('v19'),
+    faction: 'alliance',
+    era: 'clone_wars',
+    name: 'V-19 Torrent',
+    role: 'Tri-Wing Assault Fighter',
+    stats: '3 Folding S-Foils | Tri-Foil Boost | Concussion Salvo',
   },
   {
     variant: asShipVariant('vwing'),
@@ -3922,7 +3939,10 @@ export class StarshipAssaultMode {
     if (isUniqueHeroShip(resolved)) {
       this.claimedHeroShips.add(resolved);
     }
-    const sp = this.getFactionSpawn(this.playerFaction);
+    const sp =
+      this.mapId === 'hoth' && resolved === 'snowspeeder' && this.playerFaction === 'alliance'
+        ? { x: 0, y: 108, z: -315, yaw: 0 }
+        : this.getFactionSpawn(this.playerFaction);
     // Stage player 115m behind their friendly AI wave so lightspeed reversion surveys the approaching fleet ahead
     const spawnPos = _v7.set(
       sp.x - Math.sin(sp.yaw) * 115,
@@ -3964,8 +3984,10 @@ export class StarshipAssaultMode {
       this.game.camera.lookAt(spawnPos.x + Math.sin(sp.yaw) * 44, spawnPos.y + ch * 0.25, spawnPos.z + Math.cos(sp.yaw) * 44);
     }
 
-    // 1s lightspeed tunnel flight followed by the realspace reversion exit animation!
-    this.game.hyperspace?.trigger(this.elapsed < 0.1 ? 1.12 : 1.02, 0.72);
+    // 1s lightspeed tunnel flight followed by the realspace reversion exit animation (atmospheric airspeeders deploy directly from hangar!)
+    if (resolved !== 'snowspeeder' && resolved !== 'cloud_car') {
+      this.game.hyperspace?.trigger(this.elapsed < 0.1 ? 1.12 : 1.02, 0.72);
+    }
   }
 
   deployRespawnShip(variant: ShipVariant): void {
@@ -13091,14 +13113,14 @@ export class StarshipAssaultMode {
       { variant: asShipVariant('arc170'), name: 'Odd Ball ARC-170', role: 'fighter', hp: 60, spd: 116, turn: 2.6 },
       { variant: asShipVariant('vwing'), name: 'Nimbus V-Wing', role: 'fighter', hp: 38, spd: 140, turn: 3.35 },
       { variant: asShipVariant('vwing'), name: 'Vanguard V-Wing', role: 'fighter', hp: 38, spd: 142, turn: 3.45 },
-      { variant: asShipVariant('z95'), name: '501st Z-95 Headhunter', role: 'fighter', hp: 48, spd: 126, turn: 3.0 },
+      { variant: asShipVariant('v19'), name: 'Blue Leader V-19', role: 'fighter', hp: 50, spd: 136, turn: 3.25 },
       { variant: asShipVariant('z95'), name: 'Wolfpack Z-95', role: 'fighter', hp: 48, spd: 128, turn: 3.05 },
       { variant: asShipVariant('n1'), name: 'Bravo Leader N-1', role: 'fighter', hp: 42, spd: 144, turn: 3.45 },
-      { variant: asShipVariant('n1'), name: 'Bravo Two N-1', role: 'fighter', hp: 42, spd: 142, turn: 3.4 },
+      { variant: asShipVariant('v19'), name: 'Gold Squadron V-19', role: 'fighter', hp: 50, spd: 138, turn: 3.3 },
       { variant: asShipVariant('arc170'), name: '212th ARC-170', role: 'fighter', hp: 60, spd: 115, turn: 2.6 },
       { variant: asShipVariant('vwing'), name: 'Red V-Wing', role: 'fighter', hp: 38, spd: 141, turn: 3.4 },
       { variant: asShipVariant('arc170'), name: 'Shadow ARC-170', role: 'bomber', hp: 66, spd: 108, turn: 2.45 },
-      { variant: asShipVariant('arc170'), name: 'Razor ARC-170', role: 'bomber', hp: 66, spd: 108, turn: 2.45 },
+      { variant: asShipVariant('v19'), name: 'Torrent Strike V-19', role: 'bomber', hp: 56, spd: 126, turn: 3.05 },
       { variant: asShipVariant('z95'), name: 'Red Z-95 Headhunter', role: 'fighter', hp: 48, spd: 127, turn: 3.0 },
       { variant: asShipVariant('z95'), name: 'Blue Z-95 Headhunter', role: 'fighter', hp: 48, spd: 126, turn: 3.0 },
       // Extra 4 Coruscant fleet wing slots (indices 14..17)
@@ -13136,6 +13158,13 @@ export class StarshipAssaultMode {
       gcwAllianceSpecs[8] = { variant: asShipVariant('cloud_car'), name: 'Bespin Wing Guard Two', role: 'fighter', hp: 46, spd: 136, turn: 3.4 };
       cwRepublicSpecs[3] = { variant: asShipVariant('cloud_car'), name: 'Bespin Security One', role: 'fighter', hp: 46, spd: 134, turn: 3.35 };
       cwRepublicSpecs[9] = { variant: asShipVariant('cloud_car'), name: 'Bespin Security Two', role: 'fighter', hp: 46, spd: 136, turn: 3.4 };
+    } else if (this.mapId === 'hoth') {
+      // Deploy Rogue Squadron T-47 Snowspeeders low across Echo Valley strafing Imperial AT-AT walkers & TIE patrols!
+      gcwAllianceSpecs[2] = { variant: asShipVariant('snowspeeder'), name: 'Rogue Leader Snowspeeder', role: 'bomber', hp: 58, spd: 124, turn: 3.35 };
+      gcwAllianceSpecs[4] = { variant: asShipVariant('snowspeeder'), name: 'Rogue Two Snowspeeder', role: 'fighter', hp: 52, spd: 128, turn: 3.45 };
+      gcwAllianceSpecs[8] = { variant: asShipVariant('snowspeeder'), name: 'Rogue Three Snowspeeder', role: 'fighter', hp: 52, spd: 126, turn: 3.4 };
+      gcwAllianceSpecs[11] = { variant: asShipVariant('snowspeeder'), name: 'Rogue Four Snowspeeder', role: 'bomber', hp: 58, spd: 122, turn: 3.3 };
+      gcwAllianceSpecs[12] = { variant: asShipVariant('snowspeeder'), name: 'Rogue Five Snowspeeder', role: 'bomber', hp: 58, spd: 124, turn: 3.35 };
     }
 
     const allianceSpecs = this.era === 'clone_wars' ? cwRepublicSpecs : gcwAllianceSpecs;
@@ -13664,12 +13693,17 @@ export class StarshipAssaultMode {
 
   private pickSweepWaypoint(f: AssaultAIFighter, out: THREE.Vector3): void {
     if (this.mapId === 'hoth') {
-      // Sweep cleanly down Echo Valley between Echo Base (z=-320) and Imperial staging (z=+420)
+      // Sweep cleanly down Echo Valley between Echo Base (z=-320) and Imperial staging (z=+420); Rogue Squadron Snowspeeders skim low past AT-ATs!
       const targetZ = f.pos.z < 40 ? 220 + this.rnd() * 220 : -260 + this.rnd() * 180;
       const targetX = (this.rnd() - 0.5) * 340;
       const groundY = hothHeightAt(targetX, targetZ);
-      out.set(targetX, Math.max(groundY + 75, 115 + this.rnd() * 95), targetZ);
-      this.sanitizePointOutsideColliders(out, 52);
+      const isLowSpeeder = f.variant === 'snowspeeder';
+      out.set(
+        targetX,
+        isLowSpeeder ? Math.max(groundY + 30, 44 + this.rnd() * 44) : Math.max(groundY + 75, 115 + this.rnd() * 95),
+        targetZ,
+      );
+      this.sanitizePointOutsideColliders(out, isLowSpeeder ? 40 : 52);
       return;
     }
     if (this.mapId === 'death_star') {

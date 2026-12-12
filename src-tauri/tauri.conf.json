@@ -2,12 +2,12 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Escape Order 42",
   "mainBinaryName": "Escape-Order-42",
-  "version": "0.19.6",
+  "version": "0.19.7",
   "identifier": "io.github.luuke42.order42",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run build:pc",
     "frontendDist": "../dist"
   },
   "app": {
