@@ -671,7 +671,7 @@ export class Ship {
 
   /** Fold attack S-foils closed while inside the 1s hyperspace tunnel so they lock open on exit. */
   onHyperspaceEnter() {
-    if (this.foilPivots.length > 0 && this.variant !== 'lambda') {
+    if (this.foilPivots.length > 0 && this.variant !== 'lambda' && this.variant !== 'v19') {
       this.sfoilOpen = 0;
       this.lastWantFoil = 0;
       this.applyFoils();
@@ -1106,7 +1106,10 @@ export class Ship {
       }
     }
 
-    const foilSpeedBonus = this.foilPivots.length > 0 && this.sfoilOpen < 0.35 ? 1.15 : 1.0;
+    const foilSpeedBonus =
+      (this.foilPivots.length > 0 && this.sfoilOpen < 0.35) || (this.variant === 'v19' && this.boosting)
+        ? 1.15
+        : 1.0;
     const abilitySpeedBonus =
       this.isAbilityActive('stygium_cloak') || this.isAbilityActive('jedi_focus') ? 1.22 : 1.0;
     const brakeHold = !this.boosting && thrIn < -0.08 ? clamp(-thrIn, 0, 1) : 0;
@@ -2376,11 +2379,11 @@ export class Ship {
     const active = this.state !== 'landed' && this.state !== 'destroyed';
     this.boostVis = dt > 0 ? damp(this.boostVis, active && this.boosting ? 1 : 0, 10, dt) : (active && this.boosting ? 1 : 0);
 
-    // Smooth X-Wing, ARC-170 & Lambda Shuttle wing folding animation
-    // (X-Wing & ARC-170 stay folded in hyperspace/boost and lock open on exit; Lambda keeps wings open in flight!)
+    // Smooth variable-geometry S-foil & wing folding animation
+    // (Lambda Shuttle and V-19 Torrent only fold wings when landed/parked, never while boosting in flight)
     const inHyperTunnel = this.occupied && !!this.game.hyperspace?.isInTunnel();
     if (this.foilPivots.length > 0) {
-      const autoFoldOnBoost = this.variant !== 'lambda';
+      const autoFoldOnBoost = this.variant !== 'lambda' && this.variant !== 'v19';
       const want = (this.state === 'landed' || this.state === 'landing' || (autoFoldOnBoost && (this.boosting || inHyperTunnel))) ? 0 : this.sfoilTarget;
       if (dt > 0 && this.occupied && want !== this.lastWantFoil) {
         this.lastWantFoil = want;

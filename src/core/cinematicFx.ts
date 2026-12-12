@@ -1035,80 +1035,88 @@ export class CinematicFX {
       }
       this.drawHotSpot(g, 360 * sx, 176 * sy, 114 * sx, 'rgba(248,208,146,0.50)', 'rgba(198,142,82,0)');
     } else if (preset === 'coruscant') {
-      // Revenge of the Sith opening battle IBL: cool starlit steel zenith + blazing orbital sun + razor atmospheric limb + warm city-grid rim
-      grad.addColorStop(0.0, '#0a1324');
-      grad.addColorStop(0.32, '#14243e');
-      grad.addColorStop(0.485, '#1e365c');
-      grad.addColorStop(0.515, '#2b7cf2');
-      grad.addColorStop(0.555, '#9ed8ff');
-      grad.addColorStop(0.66, '#2e5686');
-      grad.addColorStop(0.84, '#2e1e12');
-      grad.addColorStop(1.0, '#0c0a12');
+      // Revenge of the Sith / Battlefront II orbital Coruscant IBL:
+      // Deep starlit zenith + blazing orbital sun + sapphire Rayleigh atmospheric limb + warm golden ecumenopolis ring bounce!
+      grad.addColorStop(0.0, '#081020');
+      grad.addColorStop(0.32, '#12223c');
+      grad.addColorStop(0.485, '#1d3862');
+      grad.addColorStop(0.515, '#2e82f6');
+      grad.addColorStop(0.555, '#a8deff');
+      grad.addColorStop(0.68, '#385e90');
+      grad.addColorStop(0.82, '#5c3a18');
+      grad.addColorStop(1.0, '#18100a');
       g.fillStyle = grad;
       g.fillRect(0, 0, w, h);
       this.drawHotSpot(g, 392 * sx, 68 * sy, 64 * sx, 'rgba(255,253,246,1)', 'rgba(140,205,255,0)');
       this.drawHotSpot(g, 124 * sx, 72 * sy, 86 * sx, 'rgba(156,204,255,0.48)', 'rgba(42,78,136,0)');
-      this.drawHotSpot(g, 256 * sx, 146 * sy, 175 * sx, 'rgba(132,214,255,0.92)', 'rgba(24,84,175,0)');
-      this.drawHotSpot(g, 152 * sx, 186 * sy, 102 * sx, 'rgba(255,186,92,0.52)', 'rgba(255,140,42,0)');
+      this.drawHotSpot(g, 286 * sx, 146 * sy, 175 * sx, 'rgba(136,216,255,0.94)', 'rgba(24,84,175,0)');
+      this.drawHotSpot(g, 144 * sx, 188 * sy, 124 * sx, 'rgba(255,184,78,0.74)', 'rgba(220,110,24,0)');
+      this.drawHotSpot(g, 368 * sx, 206 * sy, 96 * sx, 'rgba(255,204,116,0.52)', 'rgba(195,96,24,0)');
       if (hiRes) {
         this.drawHotSpot(g, 392 * sx, 68 * sy, 18 * sx, 'rgba(255,255,255,1)', 'rgba(255,255,255,0)');
-        g.fillStyle = 'rgba(176,234,255,0.62)';
-        g.fillRect(Math.round(70 * sx), Math.round(134 * sy), Math.round(370 * sx), Math.round(5 * sy));
+        g.fillStyle = 'rgba(182,238,255,0.68)';
+        g.fillRect(Math.round(64 * sx), Math.round(134 * sy), Math.round(384 * sx), Math.round(5 * sy));
       }
     } else if (preset === 'hoth') {
-      // Battlefront 2015 Outpost Beta (Hoth): Rich cobalt polar sky zenith + blazing alpine sun + glacier-blue snow bounce
-      grad.addColorStop(0.0, '#16468c');
-      grad.addColorStop(0.30, '#4e8ed4');
-      grad.addColorStop(0.48, '#cce6fc');
-      grad.addColorStop(0.53, '#f6fbff');
-      grad.addColorStop(0.75, '#b8d8f4');
-      grad.addColorStop(1.0, '#78a2cc');
+      // Battlefront Outpost Beta (Hoth): Rich cobalt polar sky zenith + blazing alpine sun + high-albedo snow-pack bounce
+      grad.addColorStop(0.0, '#144288');
+      grad.addColorStop(0.28, '#4a8cd4');
+      grad.addColorStop(0.47, '#d4ebff');
+      grad.addColorStop(0.52, '#ffffff');
+      grad.addColorStop(0.74, '#d2e8fa');
+      grad.addColorStop(1.0, '#96bce0');
       g.fillStyle = grad;
       g.fillRect(0, 0, w, h);
-      this.drawHotSpot(g, 350 * sx, 66 * sy, 64 * sx, 'rgba(255,255,255,1)', 'rgba(195,228,255,0)');
+      this.drawHotSpot(g, 350 * sx, 66 * sy, 66 * sx, 'rgba(255,255,255,1)', 'rgba(195,228,255,0)');
       if (hiRes) {
         this.drawHotSpot(g, 350 * sx, 66 * sy, 20 * sx, 'rgba(255,255,255,1)', 'rgba(255,255,255,0)');
       }
-      this.drawHotSpot(g, 350 * sx, 180 * sy, 118 * sx, 'rgba(235,248,255,0.72)', 'rgba(155,196,232,0)');
+      this.drawHotSpot(g, 350 * sx, 182 * sy, 136 * sx, 'rgba(248,252,255,0.86)', 'rgba(170,210,244,0)');
+      this.drawHotSpot(g, 140 * sx, 190 * sy, 118 * sx, 'rgba(225,242,255,0.68)', 'rgba(145,188,228,0)');
     } else if (preset === 'scarif') {
       grad.addColorStop(0.0, '#0a489e');
       grad.addColorStop(0.34, '#3c9ee6');
-      grad.addColorStop(0.48, '#bdeeff');
-      grad.addColorStop(0.52, '#e6fbff');
-      grad.addColorStop(0.62, '#1cbeb8');
-      grad.addColorStop(0.80, '#0d7e9c');
-      grad.addColorStop(1.0, '#063c58');
+      grad.addColorStop(0.48, '#c6f0ff');
+      grad.addColorStop(0.52, '#f0fcff');
+      grad.addColorStop(0.62, '#22cabe');
+      grad.addColorStop(0.80, '#0e84a2');
+      grad.addColorStop(1.0, '#063e5c');
       g.fillStyle = grad;
       g.fillRect(0, 0, w, h);
       this.drawHotSpot(g, 360 * sx, 56 * sy, 70 * sx, 'rgba(255,253,236,1)', 'rgba(255,230,150,0)');
-      this.drawHotSpot(g, 360 * sx, 168 * sy, 108 * sx, 'rgba(124,246,236,0.56)', 'rgba(28,168,184,0)');
+      if (hiRes) {
+        this.drawHotSpot(g, 360 * sx, 56 * sy, 20 * sx, 'rgba(255,255,248,1)', 'rgba(255,246,210,0)');
+      }
+      this.drawHotSpot(g, 360 * sx, 168 * sy, 118 * sx, 'rgba(134,250,238,0.66)', 'rgba(28,176,188,0)');
     } else if (preset === 'kamino') {
-      grad.addColorStop(0.0, '#040910');
-      grad.addColorStop(0.42, '#142434');
-      grad.addColorStop(0.50, '#365672');
-      grad.addColorStop(0.72, '#0b1c2c');
+      grad.addColorStop(0.0, '#050b14');
+      grad.addColorStop(0.40, '#16283a');
+      grad.addColorStop(0.50, '#466c8e');
+      grad.addColorStop(0.70, '#0d2032');
       grad.addColorStop(1.0, '#03080f');
       g.fillStyle = grad;
       g.fillRect(0, 0, w, h);
-      this.drawHotSpot(g, 128 * sx, 76 * sy, 78 * sx, 'rgba(195,236,255,0.95)', 'rgba(50,115,175,0)');
-      this.drawHotSpot(g, 396 * sx, 88 * sy, 60 * sx, 'rgba(150,210,255,0.78)', 'rgba(35,80,130,0)');
+      this.drawHotSpot(g, 128 * sx, 76 * sy, 82 * sx, 'rgba(205,240,255,0.96)', 'rgba(54,122,184,0)');
+      this.drawHotSpot(g, 396 * sx, 88 * sy, 66 * sx, 'rgba(162,218,255,0.82)', 'rgba(38,88,140,0)');
+      this.drawHotSpot(g, 256 * sx, 142 * sy, 120 * sx, 'rgba(140,224,248,0.44)', 'rgba(24,68,98,0)');
     } else if (preset === 'cloud_city') {
-      grad.addColorStop(0.0, '#8c6642');
-      grad.addColorStop(0.26, '#e69848');
-      grad.addColorStop(0.46, '#ffd27d');
-      grad.addColorStop(0.52, '#ffbc5e');
-      grad.addColorStop(0.70, '#c25e26');
-      grad.addColorStop(0.86, '#52261c');
-      grad.addColorStop(1.0, '#24100d');
+      // EA Battlefront Bespin dual-tone IBL: cool stratospheric steel-blue zenith + blazing golden sunset horizon + warm sienna cloud bounce
+      grad.addColorStop(0.0, '#4a6892');
+      grad.addColorStop(0.24, '#9a8478');
+      grad.addColorStop(0.44, '#ffc874');
+      grad.addColorStop(0.52, '#ffbe62');
+      grad.addColorStop(0.70, '#c86026');
+      grad.addColorStop(0.86, '#58281c');
+      grad.addColorStop(1.0, '#28110d');
       g.fillStyle = grad;
       g.fillRect(0, 0, w, h);
       this.drawHotSpot(g, 240 * sx, 88 * sy, 98 * sx, 'rgba(255,252,226,1)', 'rgba(255,178,74,0)');
       if (hiRes) {
         this.drawHotSpot(g, 240 * sx, 88 * sy, 28 * sx, 'rgba(255,255,245,1)', 'rgba(255,232,164,0)');
       }
-      this.drawHotSpot(g, 240 * sx, 168 * sy, 140 * sx, 'rgba(255,198,112,0.68)', 'rgba(196,92,38,0)');
-      this.drawHotSpot(g, 92 * sx, 148 * sy, 96 * sx, 'rgba(255,176,96,0.48)', 'rgba(140,60,28,0)');
-      this.drawHotSpot(g, 412 * sx, 152 * sy, 96 * sx, 'rgba(255,176,96,0.48)', 'rgba(140,60,28,0)');
+      this.drawHotSpot(g, 240 * sx, 168 * sy, 140 * sx, 'rgba(255,198,112,0.74)', 'rgba(196,92,38,0)');
+      this.drawHotSpot(g, 92 * sx, 148 * sy, 96 * sx, 'rgba(255,176,96,0.52)', 'rgba(140,60,28,0)');
+      this.drawHotSpot(g, 412 * sx, 152 * sy, 96 * sx, 'rgba(255,176,96,0.52)', 'rgba(140,60,28,0)');
     } else if (preset === 'sullust') {
       // Battlefront 2015 Sullust Volcanic IBL: dark sulfurous ash zenith + warm ember horizon + incandescent magma under-bounce!
       grad.addColorStop(0.0, '#0d0c10');

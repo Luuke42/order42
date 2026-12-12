@@ -466,11 +466,12 @@ function applyHeightFloorFog(mat: THREE.Material, cacheKey: string) {
 
 /**
  * Custom 360-degree Coruscant Dusk-to-Night Ecumenopolis Sky Dome:
- * - Warm golden sunset glow, atmospheric urban light-dome haze, distant horizon megaspires,
- *   Senate Rotunda & 5-Spire Jedi Temple silhouettes, and seamlessly matched canyon floor-fog nadir.
+ * - Multi-octave sheared dusk cloud decks backlit by Coruscant's golden-hour sunset (zero sin*cos grid artifacts)
+ * - 3-depth-layer parallax megacity skyline with stepped arcologies, glowing window tiers, Senate Rotunda & 5-Spire Jedi Temple
+ * - Multi-altitude distant orbital & skylane traffic streams and seamlessly matched canyon floor-fog nadir
  */
 function createCoruscantSkyDome(): THREE.Mesh {
-  const geo = new THREE.SphereGeometry(9500, 48, 32);
+  const geo = new THREE.SphereGeometry(9500, 56, 36);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -485,76 +486,151 @@ function createCoruscantSkyDome(): THREE.Mesh {
     fragmentShader: `
       uniform float uTime;
       varying vec3 vDir;
+
       float h1(float n) { return fract(sin(n) * 43758.5453123); }
+      float h2(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 34.23);
+        return fract(p.x * p.y);
+      }
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(h2(i), h2(i + vec2(1.0, 0.0)), f.x),
+          mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+      float fbmCloud(vec2 p) {
+        mat2 m = mat2(0.80, 0.60, -0.60, 0.80);
+        float v = 0.0;
+        float a = 0.52;
+        for (int i = 0; i < 4; i++) {
+          v += a * vnoise(p);
+          p = m * p * 2.06 + vec2(1.7, -2.3);
+          a *= 0.48;
+        }
+        return v;
+      }
 
       void main() {
         vec3 d = normalize(vDir);
         float y = d.y;
 
-        // Match lower hemisphere smoothly to the luminous New York Race canyon floor fog
-        vec3 floorMist = vec3(0.115, 0.145, 0.265);
-        vec3 horizonFog = vec3(0.22, 0.135, 0.23);
-        vec3 midSky = vec3(0.055, 0.095, 0.215);
-        vec3 zenith = vec3(0.012, 0.022, 0.058);
+        vec3 sunDir = normalize(vec3(0.76, 0.078, -0.645));
+        float sunMu = max(0.0, dot(d, sunDir));
+        float azimSun = pow(max(0.0, dot(normalize(vec2(d.x, d.z) + vec2(1e-5)), normalize(vec2(sunDir.x, sunDir.z)))), 1.7);
 
-        vec3 col = mix(horizonFog, midSky, smoothstep(-0.01, 0.30, y));
-        col = mix(col, zenith, smoothstep(0.26, 0.82, y));
+        // Match lower hemisphere smoothly to the luminous New York Race canyon floor fog
+        vec3 floorMist  = vec3(0.115, 0.145, 0.265);
+        vec3 horizonFog = mix(vec3(0.18, 0.125, 0.24), vec3(0.52, 0.24, 0.18), azimSun);
+        vec3 midSky     = mix(vec3(0.045, 0.088, 0.215), vec3(0.18, 0.13, 0.26), azimSun * 0.65);
+        vec3 zenith     = vec3(0.010, 0.020, 0.056);
+
+        vec3 col = mix(horizonFog, midSky, smoothstep(-0.01, 0.34, y));
+        col = mix(col, zenith, smoothstep(0.28, 0.86, y));
         col = mix(floorMist, col, smoothstep(-0.22, 0.02, y));
 
-        // Episode II Golden Coruscant Sunset in the West
-        vec3 sunDir = normalize(vec3(0.76, 0.075, -0.64));
-        float sunMu = max(0.0, dot(d, sunDir));
-        float horizonBand = exp(-abs(y - 0.035) * 10.0);
-        col += vec3(0.98, 0.40, 0.16) * pow(sunMu, 3.0) * 0.65;
-        col += vec3(1.22, 0.68, 0.28) * pow(sunMu, 13.0) * 0.90;
-        col += vec3(1.75, 1.28, 0.78) * smoothstep(0.9962, 0.9994, sunMu) * 1.65;
-        col += vec3(0.42, 0.18, 0.25) * horizonBand * (0.4 + 0.6 * max(0.0, d.x));
+        // Episode II / Battlefront II Golden Coruscant Sunset & urban sodium horizon glow
+        float horizonBand = exp(-abs(y - 0.032) * 11.5);
+        col += vec3(1.02, 0.42, 0.15) * pow(sunMu, 3.4) * 0.62;
+        col += vec3(1.28, 0.72, 0.28) * pow(sunMu, 15.0) * 0.88;
+        col += vec3(1.85, 1.42, 0.92) * smoothstep(0.9972, 0.9996, sunMu) * 1.75;
+        col += mix(vec3(0.28, 0.14, 0.22), vec3(0.72, 0.32, 0.14), azimSun) * horizonBand * 0.48;
 
-        // High-altitude dusk cloud bands backlit by city glow
-        if (y > 0.01 && y < 0.36) {
-          float cl = sin(d.x * 19.0 + uTime * 0.03) * cos(d.z * 17.0 - uTime * 0.02);
-          float clMask = smoothstep(0.15, 0.85, cl * 0.5 + 0.5) * exp(-abs(y - 0.11) * 14.0);
-          col += mix(vec3(0.28, 0.14, 0.22), vec3(0.78, 0.38, 0.18), pow(sunMu, 2.0)) * clMask * 0.38;
+        // Multi-octave sheared dusk cloud strata backlit by golden sunset & warm city light-dome
+        if (y > 0.004 && y < 0.44) {
+          vec2 cUv = (d.xz / (y + 0.13)) * vec2(0.42, 0.76) + vec2(uTime * 0.0045, -uTime * 0.0028);
+          float warp = fbmCloud(cUv * 0.75);
+          float c1 = fbmCloud(cUv * 1.65 + vec2(warp * 1.15, -warp * 0.85));
+          float c2 = fbmCloud(cUv * 3.8 - vec2(warp * 0.7, warp * 0.9));
+          float cloudShape = smoothstep(0.42, 0.78, c1 * 0.64 + c2 * 0.36);
+          float altMask = smoothstep(0.006, 0.055, y) * (1.0 - smoothstep(0.18, 0.42, y));
+          vec3 cloudShadow = vec3(0.085, 0.075, 0.145);
+          vec3 cloudLit    = mix(vec3(0.44, 0.21, 0.22), vec3(1.06, 0.58, 0.22), pow(sunMu, 1.5));
+          vec3 cloudRim    = vec3(1.25, 0.86, 0.46) * pow(sunMu, 5.0) * smoothstep(0.52, 0.84, c2);
+          vec3 cCol = mix(cloudShadow, cloudLit, smoothstep(0.36, 0.76, c1)) + cloudRim;
+          col = mix(col, cCol, cloudShape * altMask * 0.72);
         }
 
-        // Faint stars strictly near the high zenith
-        if (y > 0.32) {
-          vec2 sg = floor(d.xz / max(0.3, y + 0.2) * 210.0);
-          float sh = fract(sin(dot(sg, vec2(12.9898, 78.233))) * 43758.5453);
-          if (sh > 0.9945) {
-            col += vec3(0.72, 0.85, 1.0) * smoothstep(0.32, 0.68, y) * (0.4 + 0.45 * sin(uTime * 2.2 + sh * 80.0));
+        // Crisp multi-magnitude twilight stars near the upper indigo zenith
+        if (y > 0.26) {
+          vec2 sg = d.xz / max(0.25, y + 0.18) * 260.0;
+          vec2 cell = floor(sg);
+          vec2 f = fract(sg) - 0.5;
+          float sh = h2(cell);
+          if (sh > 0.986) {
+            float starCore = exp(-dot(f, f) * 34.0);
+            float tw = 0.65 + 0.35 * sin(uTime * 2.0 + sh * 90.0);
+            vec3 sTint = sh > 0.996 ? vec3(1.0, 0.88, 0.68) : vec3(0.76, 0.88, 1.0);
+            col += sTint * starCore * smoothstep(0.26, 0.66, y) * tw * (sh > 0.996 ? 1.35 : 0.75);
           }
         }
 
-        // Infinite Ecumenopolis Horizon Skyline + 5-Spire Jedi Temple + Senate Rotunda
+        // 3-Layer Parallax Ecumenopolis Horizon Skyline + 5-Spire Jedi Temple Ziggurat + Galactic Senate Rotunda
         float az = atan(d.z, d.x);
-        float towerSector = floor((az + 3.14159265) * 44.0);
-        float th = h1(towerSector * 17.3);
-        float spireH = 0.018 + pow(th, 2.1) * 0.088;
+        float uAz = (az + 3.14159265) / 6.2831853;
 
+        // Far hazy megaspire layer
+        float secFar = floor(uAz * 340.0);
+        float hFar = h1(secFar * 13.7 + 4.1);
+        float topFar = 0.028 + pow(hFar, 2.4) * 0.105;
+
+        // Landmark silhouettes integrated into far/mid skyline
         float dTemple = abs(az - 0.75);
-        if (dTemple < 0.11) {
-          float zigg = (1.0 - smoothstep(0.04, 0.11, dTemple)) * 0.044;
-          float cSpire = (1.0 - smoothstep(0.004, 0.011, dTemple)) * 0.118;
-          float oSpire = (1.0 - smoothstep(0.004, 0.010, abs(dTemple - 0.036))) * 0.094;
-          spireH = max(spireH, zigg + max(cSpire, oSpire));
+        float isTemple = 0.0;
+        if (dTemple < 0.115) {
+          float zigg = (1.0 - smoothstep(0.038, 0.11, dTemple)) * 0.048;
+          float cSpire = (1.0 - smoothstep(0.0035, 0.0095, dTemple)) * 0.132;
+          float oSpire1 = (1.0 - smoothstep(0.0032, 0.0085, abs(dTemple - 0.032))) * 0.102;
+          float oSpire2 = (1.0 - smoothstep(0.0028, 0.0075, abs(dTemple - 0.056))) * 0.086;
+          float tH = zigg + max(cSpire, max(oSpire1, oSpire2));
+          if (tH > topFar) {
+            topFar = tH;
+            isTemple = 1.0;
+          }
         }
         float dSenate = abs(az + 0.95);
-        if (dSenate < 0.13) {
-          float dome = sqrt(max(0.0, 1.0 - pow(dSenate / 0.12, 2.0))) * 0.054;
-          spireH = max(spireH, dome);
+        if (dSenate < 0.135) {
+          float dome = sqrt(max(0.0, 1.0 - pow(dSenate / 0.125, 2.0))) * 0.058;
+          float collar = (1.0 - smoothstep(0.09, 0.135, dSenate)) * 0.022;
+          topFar = max(topFar, max(dome, collar));
         }
 
-        if (y > -0.08 && y < spireH) {
-          vec3 sil = vec3(0.038, 0.046, 0.082);
-          float winRows = step(0.48, fract(y * 420.0)) * step(0.38, h1(towerSector + floor(y * 420.0) * 3.1));
-          sil += mix(vec3(0.68, 0.42, 0.18), vec3(0.28, 0.58, 0.88), th) * winRows * 0.36;
-          col = mix(col, sil, smoothstep(-0.08, 0.005, y));
+        if (y > -0.09 && y < topFar) {
+          vec3 farSil = mix(vec3(0.068, 0.064, 0.118), horizonFog * 0.62, 0.52);
+          farSil += vec3(0.45, 0.22, 0.10) * azimSun * smoothstep(topFar - 0.025, topFar, y) * 0.55;
+          float farWin = step(0.56, fract(y * 540.0)) * step(0.52, h1(secFar + floor(y * 540.0) * 5.3));
+          farSil += vec3(0.85, 0.52, 0.22) * farWin * (0.24 + 0.22 * isTemple);
+          col = mix(col, farSil, smoothstep(-0.09, -0.005, y) * 0.88);
         }
 
-        // Distant orbital traffic ribbons
-        float ringBand = exp(-abs(y - 0.058 - 0.016 * sin(az * 3.0)) * 230.0);
-        col += vec3(0.95, 0.64, 0.30) * ringBand * 0.34;
+        // Mid-ground stepped arcology towers
+        float secMid = floor(uAz * 210.0 + 0.37);
+        float hMid = h1(secMid * 29.3 + 9.7);
+        float crownTaper = smoothstep(0.18, 0.82, abs(fract(uAz * 210.0 + 0.37) - 0.5) * 2.0);
+        float topMid = (0.016 + pow(hMid, 1.95) * 0.078 - crownTaper * 0.012) * step(0.24, hMid);
+        if (y > -0.09 && y < topMid) {
+          vec3 midSil = mix(vec3(0.036, 0.042, 0.080), horizonFog * 0.38, 0.32);
+          float sunEdge = smoothstep(0.72, 0.96, fract(uAz * 210.0 + 0.37)) * azimSun;
+          midSil += vec3(0.82, 0.42, 0.16) * sunEdge * 0.36;
+          float midWin = step(0.46, fract(y * 440.0)) * step(0.40, h1(secMid * 3.7 + floor(y * 440.0) * 7.1));
+          vec3 wCol = mix(vec3(0.96, 0.62, 0.24), vec3(0.36, 0.74, 1.0), step(0.78, hMid));
+          midSil += wCol * midWin * 0.42;
+          col = mix(col, midSil, smoothstep(-0.09, 0.002, y));
+        }
+
+        // Multi-altitude distant airspeeder skylane traffic ribbons weaving across the megacity
+        for (int li = 0; li < 3; li++) {
+          float fl = float(li);
+          float laneY = 0.022 + fl * 0.024 + 0.008 * sin(az * (2.0 + fl) + fl * 1.7);
+          float laneBand = exp(-abs(y - laneY) * 320.0);
+          float pulse = smoothstep(0.35, 0.92, sin(az * (58.0 + fl * 22.0) + uTime * (1.6 - fl * 0.9) * (li == 1 ? -1.0 : 1.0)));
+          vec3 tCol = li == 1 ? vec3(1.0, 0.36, 0.22) : vec3(1.0, 0.74, 0.34);
+          col += tCol * laneBand * (0.16 + 0.42 * pulse);
+        }
 
         gl_FragColor = vec4(col, 1.0);
       }

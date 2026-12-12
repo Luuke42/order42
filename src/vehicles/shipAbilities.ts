@@ -287,7 +287,7 @@ export const SHIP_ABILITY_LOADOUTS: Record<ShipVariant, ShipAbilityLoadout> = {
     slot2: slot('proton_torpedo', 'Proton Torpedo', 'Torpedo', 2.6),
   },
   v19: {
-    slot1: slot('afterburner', 'Tri-Foil Boost', 'Boost'),
+    slot1: slot('afterburner', 'Afterburner', 'Boost'),
     slot2: slot('missile_barrage', 'Concussion Salvo', 'Salvo', 4.2),
   },
   vwing: {
