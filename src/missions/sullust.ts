@@ -773,7 +773,7 @@ export class SullustMission {
     this.game.camera.updateProjectionMatrix();
     this.game.camera.position.copy(this.hangarCamPos);
     this.game.camera.lookAt(this.hangarCamLook);
-    this.game.cinematic?.setEnvPreset('coruscant');
+    this.game.cinematic?.setEnvPreset('hangar');
     this.applyAtmosphere();
 
     this.onHangarStateChange?.(true);
@@ -862,18 +862,19 @@ export class SullustMission {
       }
       if (this.game.world?.sun) {
         const sun = this.game.world.sun;
-        sun.color.setHex(0xfff4e4);
-        sun.intensity = 2.6;
+        sun.color.setHex(0xfff6ea);
+        sun.intensity = 3.35;
         const padPos = this.hangarBayPositions[this.hangarIdx] ?? HANGAR_ORIGIN;
         sun.target.position.copy(padPos);
-        sun.position.set(padPos.x - 18, padPos.y + 28, padPos.z - 22);
+        // 3/4 overhead-side studio key angle so beveled metallic hull plates & rivets gleam with specular contrast
+        sun.position.set(padPos.x + 26, padPos.y + 27, padPos.z + 16);
         sun.target.updateMatrixWorld();
         sun.updateMatrixWorld();
       }
       if (this.game.world?.hemi) {
-        this.game.world.hemi.color.setHex(0x9ec8ff);
-        this.game.world.hemi.groundColor.setHex(0x2a3342);
-        this.game.world.hemi.intensity = 1.45;
+        this.game.world.hemi.color.setHex(0xa8d2ff);
+        this.game.world.hemi.groundColor.setHex(0x1b2230);
+        this.game.world.hemi.intensity = 0.62;
       }
       return;
     }

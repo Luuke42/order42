@@ -8,6 +8,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
 export type EnvPreset =
   | 'default'
+  | 'hangar'
   | 'coruscant'
   | 'death_star'
   | 'tatooine'
@@ -251,7 +252,13 @@ const BILATERAL_AO_COMPOSITE_SHADER = {
 
       vec2 filtered = sum / max(wSum, 1e-4);
       float shade = mix(filtered.x * filtered.y, 1.0, hdrProtect);
-      gl_FragColor = vec4(base.rgb * shade, base.a);
+      vec3 outHdr = base.rgb * shade;
+      // Soft-knee logarithmic highlight roll-off prevents wide GGX metallic sun-glints from blowing out UnrealBloomPass
+      float hdrPeak = max(outHdr.r, max(outHdr.g, outHdr.b));
+      if (hdrPeak > 2.10) {
+        outHdr *= (2.10 + log(1.0 + (hdrPeak - 2.10)) * 0.65) / hdrPeak;
+      }
+      gl_FragColor = vec4(outHdr, base.a);
     }
   `,
 };
@@ -966,24 +973,46 @@ export class CinematicFX {
     const g = c.getContext('2d')!;
     const grad = g.createLinearGradient(0, 0, 0, h);
 
-    if (preset === 'death_star') {
-      // High key-to-fill ILM studio miniature lighting: pitch-black space zenith + crisp meridian trench bounce
-      grad.addColorStop(0.0, '#000002');
-      grad.addColorStop(0.49, '#020408');
-      grad.addColorStop(0.52, '#626c7a');
+    if (preset === 'hangar') {
+      // Smooth ILM Studio / Carrier Hangar Bay Softbox IBL:
+      // Broad cool-white overhead ceiling softboxes + crisp neutral steel horizon band + subtle cyan portal rim (zero harsh narrow stripes!)
+      grad.addColorStop(0.0, '#182436');
+      grad.addColorStop(0.28, '#283a54');
+      grad.addColorStop(0.46, '#627c9c');
+      grad.addColorStop(0.51, '#9ab4d2');
+      grad.addColorStop(0.56, '#364456');
+      grad.addColorStop(0.76, '#1c2430');
+      grad.addColorStop(1.0, '#0c1018');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+      // 4 broad studio softbox light panels overhead (wide smooth radial gradients prevent any PMREM Monte-Carlo stippling!)
+      for (const lxFrac of [0.16, 0.39, 0.62, 0.85]) {
+        this.drawHotSpot(g, lxFrac * w, 54 * sy, 76 * sx, 'rgba(248,252,255,0.98)', 'rgba(130,175,225,0)');
+      }
+      // Forward cyan magnetic hangar portal glow + soft neutral steel deck reflection
+      this.drawHotSpot(g, 256 * sx, 126 * sy, 148 * sx, 'rgba(182,232,255,0.72)', 'rgba(56,112,168,0)');
+      this.drawHotSpot(g, 110 * sx, 134 * sy, 115 * sx, 'rgba(235,238,244,0.42)', 'rgba(72,82,96,0)');
+      this.drawHotSpot(g, 402 * sx, 134 * sy, 115 * sx, 'rgba(235,238,244,0.42)', 'rgba(72,82,96,0)');
+    } else if (preset === 'death_star') {
+      // High key-to-fill ILM studio miniature lighting: cold starlit steel zenith + crisp meridian trench & armor bounce
+      grad.addColorStop(0.0, '#0c121c');
+      grad.addColorStop(0.32, '#162030');
+      grad.addColorStop(0.49, '#243042');
+      grad.addColorStop(0.515, '#96a2b2');
       grad.addColorStop(0.72, '#7c8694');
       grad.addColorStop(1.0, '#2c323c');
       g.fillStyle = grad;
       g.fillRect(0, 0, w, h);
-      g.fillStyle = 'rgba(232,238,246,0.32)';
+      g.fillStyle = 'rgba(236,242,250,0.42)';
       for (let x = 0; x < w; x += Math.round(24 * sx)) {
-        g.fillRect(x, Math.round(130 * sy), Math.round(19 * sx), Math.round(120 * sy));
+        g.fillRect(x, Math.round(128 * sy), Math.round(17 * sx), Math.round(118 * sy));
       }
-      this.drawHotSpot(g, 392 * sx, 62 * sy, 52 * sx, 'rgba(255,255,255,1)', 'rgba(210,218,228,0)');
+      this.drawHotSpot(g, 392 * sx, 62 * sy, 58 * sx, 'rgba(255,255,255,1)', 'rgba(210,222,238,0)');
+      this.drawHotSpot(g, 136 * sx, 74 * sy, 74 * sx, 'rgba(182,206,236,0.46)', 'rgba(64,86,118,0)');
       if (hiRes) {
-        this.drawHotSpot(g, 392 * sx, 62 * sy, 18 * sx, 'rgba(255,255,255,1)', 'rgba(255,255,255,0)');
+        this.drawHotSpot(g, 392 * sx, 62 * sy, 20 * sx, 'rgba(255,255,255,1)', 'rgba(255,255,255,0)');
       }
-      this.drawHotSpot(g, 184 * sx, 184 * sy, 98 * sx, 'rgba(224,230,240,0.48)', 'rgba(130,136,146,0)');
+      this.drawHotSpot(g, 184 * sx, 184 * sy, 108 * sx, 'rgba(232,238,248,0.62)', 'rgba(130,136,146,0)');
     } else if (preset === 'tatooine') {
       grad.addColorStop(0.0, '#18448c');
       grad.addColorStop(0.28, '#4e88c4');
@@ -1006,18 +1035,20 @@ export class CinematicFX {
       }
       this.drawHotSpot(g, 360 * sx, 176 * sy, 114 * sx, 'rgba(248,208,146,0.50)', 'rgba(198,142,82,0)');
     } else if (preset === 'coruscant') {
-      // Revenge of the Sith opening battle IBL: deep velvet space + razor atmospheric limb + warm city-grid rim
-      grad.addColorStop(0.0, '#000002');
-      grad.addColorStop(0.49, '#010308');
-      grad.addColorStop(0.515, '#1e68da');
-      grad.addColorStop(0.555, '#84ccff');
-      grad.addColorStop(0.66, '#264872');
-      grad.addColorStop(0.84, '#24180e');
-      grad.addColorStop(1.0, '#050408');
+      // Revenge of the Sith opening battle IBL: cool starlit steel zenith + blazing orbital sun + razor atmospheric limb + warm city-grid rim
+      grad.addColorStop(0.0, '#0a1324');
+      grad.addColorStop(0.32, '#14243e');
+      grad.addColorStop(0.485, '#1e365c');
+      grad.addColorStop(0.515, '#2b7cf2');
+      grad.addColorStop(0.555, '#9ed8ff');
+      grad.addColorStop(0.66, '#2e5686');
+      grad.addColorStop(0.84, '#2e1e12');
+      grad.addColorStop(1.0, '#0c0a12');
       g.fillStyle = grad;
       g.fillRect(0, 0, w, h);
-      this.drawHotSpot(g, 392 * sx, 68 * sy, 56 * sx, 'rgba(255,253,246,1)', 'rgba(140,205,255,0)');
-      this.drawHotSpot(g, 256 * sx, 146 * sy, 165 * sx, 'rgba(116,204,255,0.82)', 'rgba(24,84,175,0)');
+      this.drawHotSpot(g, 392 * sx, 68 * sy, 64 * sx, 'rgba(255,253,246,1)', 'rgba(140,205,255,0)');
+      this.drawHotSpot(g, 124 * sx, 72 * sy, 86 * sx, 'rgba(156,204,255,0.48)', 'rgba(42,78,136,0)');
+      this.drawHotSpot(g, 256 * sx, 146 * sy, 175 * sx, 'rgba(132,214,255,0.92)', 'rgba(24,84,175,0)');
       this.drawHotSpot(g, 152 * sx, 186 * sy, 102 * sx, 'rgba(255,186,92,0.52)', 'rgba(255,140,42,0)');
       if (hiRes) {
         this.drawHotSpot(g, 392 * sx, 68 * sy, 18 * sx, 'rgba(255,255,255,1)', 'rgba(255,255,255,0)');
@@ -1106,6 +1137,41 @@ export class CinematicFX {
       if (hiRes) {
         this.drawHotSpot(g, 360 * sx, 64 * sy, 22 * sx, 'rgba(255,255,255,1)', 'rgba(255,250,230,0)');
       }
+    }
+
+    // Convert 8-bit sRGB canvas into a clean 32-bit Float linear HDR equirectangular DataTexture on WebGL2 PC GPUs
+    // using perceptual luminance + balanced 3.4x softbox HDR headroom (silky-smooth metallic sheen with zero Monte-Carlo stippling!)
+    if (!this.isMobile && this.renderer.capabilities.isWebGL2) {
+      const src = g.getImageData(0, 0, w, h).data;
+      const hdr = new Float32Array(w * h * 4);
+      // Flip rows vertically in CPU buffer (canvas y=0 top -> equirectangular row h-1 top) so flipY=false matches CanvasTexture orientation 1:1
+      for (let y = 0; y < h; y++) {
+        const srcRow = y * w * 4;
+        const dstRow = (h - 1 - y) * w * 4;
+        for (let x = 0; x < w; x++) {
+          const so = srcRow + x * 4;
+          const dstO = dstRow + x * 4;
+          const lr = Math.pow(src[so] / 255, 2.2);
+          const lg = Math.pow(src[so + 1] / 255, 2.2);
+          const lb = Math.pow(src[so + 2] / 255, 2.2);
+          const lum = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+          const hdrBoost = lum > 0.52 ? 1.0 + Math.pow((lum - 0.52) / 0.48, 1.65) * 2.65 : 1.0;
+          hdr[dstO] = lr * hdrBoost;
+          hdr[dstO + 1] = lg * hdrBoost;
+          hdr[dstO + 2] = lb * hdrBoost;
+          hdr[dstO + 3] = 1.0;
+        }
+      }
+      const hdrEq = new THREE.DataTexture(hdr, w, h, THREE.RGBAFormat, THREE.FloatType);
+      hdrEq.mapping = THREE.EquirectangularReflectionMapping;
+      hdrEq.colorSpace = THREE.LinearSRGBColorSpace;
+      hdrEq.minFilter = THREE.LinearFilter;
+      hdrEq.magFilter = THREE.LinearFilter;
+      hdrEq.flipY = false;
+      hdrEq.needsUpdate = true;
+      const rt = this.pmrem.fromEquirectangular(hdrEq);
+      hdrEq.dispose();
+      return rt.texture;
     }
 
     const eq = new THREE.CanvasTexture(c);

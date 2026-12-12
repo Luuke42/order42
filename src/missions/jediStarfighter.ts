@@ -706,7 +706,7 @@ export class JediStarfighterMission {
     this.game.camera.updateProjectionMatrix();
     this.game.camera.position.copy(this.hangarCamPos);
     this.game.camera.lookAt(this.hangarCamLook);
-    this.game.cinematic?.setEnvPreset('coruscant');
+    this.game.cinematic?.setEnvPreset('hangar');
     this.applyAtmosphere();
 
     this.onHangarStateChange?.(true);
@@ -801,18 +801,19 @@ export class JediStarfighterMission {
       }
       if (this.game.world?.sun) {
         const sun = this.game.world.sun;
-        sun.color.setHex(0xfff0dc);
-        sun.intensity = 2.65;
+        sun.color.setHex(0xfff2e0);
+        sun.intensity = 3.35;
         const padPos = this.hangarBayPositions[this.hangarIdx] ?? HANGAR_ORIGIN;
         sun.target.position.copy(padPos);
-        sun.position.set(padPos.x - 16, padPos.y + 27, padPos.z - 20);
+        // 3/4 overhead-side studio key angle so beveled metallic hull plates & chrome/alloy details gleam crisply
+        sun.position.set(padPos.x + 24, padPos.y + 25, padPos.z + 15);
         sun.target.updateMatrixWorld();
         sun.updateMatrixWorld();
       }
       if (this.game.world?.hemi) {
-        this.game.world.hemi.color.setHex(0xffd2b0);
-        this.game.world.hemi.groundColor.setHex(0x2c2428);
-        this.game.world.hemi.intensity = 1.45;
+        this.game.world.hemi.color.setHex(0xffd6b8);
+        this.game.world.hemi.groundColor.setHex(0x1e1920);
+        this.game.world.hemi.intensity = 0.64;
       }
       return;
     }

@@ -237,12 +237,15 @@ function getPlumeFadeTex(): THREE.CanvasTexture {
 // ============================================================================
 
 let _aztecDetailTex: THREE.DataTexture | null = null;
+let _brushedMetalTex: THREE.DataTexture | null = null;
 const _aztecDetailStrength = { value: 0.0 };
+const _shipMetalStrength = { value: 1.0 };
 const _origMeshMaterials = new WeakMap<THREE.Mesh, THREE.Material | THREE.Material[]>();
 const _mobilePhongMap = new WeakMap<THREE.MeshStandardMaterial, THREE.MeshPhongMaterial>();
 const _phongToStdMap = new WeakMap<THREE.MeshPhongMaterial, THREE.MeshStandardMaterial>();
 const _capAztecScaleMap = new WeakMap<THREE.MeshStandardMaterial, number>();
 const _aztecHookedMats = new WeakSet<THREE.Material>();
+const _shipMetalHookedMats = new WeakSet<THREE.Material>();
 const _skipTierObjects = new WeakSet<THREE.Object3D>();
 const _skipTierMaterials = new WeakSet<THREE.Material>();
 const _downscaledTextures = new WeakSet<THREE.Texture>();
@@ -262,6 +265,7 @@ function isMaterialTierEligible(mt: THREE.Material | null | undefined): mt is TH
   if (_skipTierMaterials.has(mt)) return false;
   const hasCustomShader =
     !_aztecHookedMats.has(mt) &&
+    !_shipMetalHookedMats.has(mt) &&
     typeof mt.onBeforeCompile === 'function' &&
     mt.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile;
   if (hasCustomShader) return false;
@@ -366,18 +370,279 @@ function getAztecDetailTexture(): THREE.DataTexture {
   return tex;
 }
 
-/** Attach Frostbite-style object-space triplanar Aztec hull micro-detail to a PBR MeshStandardMaterial. */
+/**
+ * Seamless 512x512 procedural brushed aerospace durasteel / rolled-aluminum micro-detail map:
+ * - R: Anisotropic longitudinal brushed-metal grain (stretched along airflow axis)
+ * - G: Micro-burnish & fine alloy wear variation (breaks up uniform CG roughness)
+ * - B: Subtle machined micro-height field for close-range metallic normal bite
+ */
+function getBrushedMetalDetailTexture(): THREE.DataTexture {
+  if (_brushedMetalTex) return _brushedMetalTex;
+  const N = 512;
+  const data = new Uint8Array(N * N * 4);
+
+  const hash2 = (ix: number, iy: number, seed: number): number => {
+    const x = ((ix % N) + N) % N;
+    const y = ((iy % N) + N) % N;
+    let h = (x * 374761393 + y * 668265263 + seed * 1442695041) | 0;
+    h = ((h ^ (h >>> 13)) * 1274126177) | 0;
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+  };
+
+  const bilerpNoise = (fx: number, fy: number, period: number, seed: number): number => {
+    const x0 = Math.floor(fx);
+    const y0 = Math.floor(fy);
+    const tx = fx - x0;
+    const ty = fy - y0;
+    const ux = tx * tx * (3 - 2 * tx);
+    const uy = ty * ty * (3 - 2 * ty);
+    const i0 = ((x0 % period) + period) % period;
+    const i1 = (i0 + 1) % period;
+    const j0 = ((y0 % period) + period) % period;
+    const j1 = (j0 + 1) % period;
+    const a = hash2(i0, j0, seed);
+    const b = hash2(i1, j0, seed);
+    const c = hash2(i0, j1, seed);
+    const d = hash2(i1, j1, seed);
+    return (a * (1 - ux) + b * ux) * (1 - uy) + (c * (1 - ux) + d * ux) * uy;
+  };
+
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      // Smooth longitudinal brushed aluminum streaks (zero per-pixel hash noise so specular reflections stay liquid-smooth!)
+      const streak1 = bilerpNoise((x / N) * 96, (y / N) * 10, 96, 17);
+      const streak2 = bilerpNoise((x / N) * 192, (y / N) * 20, 192, 43);
+      const crossLap = bilerpNoise((x / N) * 16, (y / N) * 64, 64, 71);
+      const brush = Math.max(0, Math.min(1, 0.5 + (streak1 - 0.5) * 0.48 + (streak2 - 0.5) * 0.28 + (crossLap - 0.5) * 0.14));
+
+      // Medium-scale rolled-sheet sheen patches (subtle hand-worked aircraft skin variation)
+      const patchA = bilerpNoise((x / N) * 8, (y / N) * 8, 8, 97);
+      const patchB = bilerpNoise((x / N) * 20, (y / N) * 20, 20, 131);
+      const sheen = Math.max(0, Math.min(1, 0.5 + (patchA - 0.5) * 0.52 + (patchB - 0.5) * 0.30));
+      const heightVal = Math.max(0, Math.min(1, brush * 0.58 + sheen * 0.42));
+
+      const o = (y * N + x) * 4;
+      data[o] = Math.round(brush * 255);
+      data[o + 1] = Math.round(sheen * 255);
+      data[o + 2] = Math.round(heightVal * 255);
+      data[o + 3] = 255;
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 16;
+  tex.needsUpdate = true;
+  _brushedMetalTex = tex;
+  return tex;
+}
+
+/**
+ * Upgrade starfighter, freighter, walker, and cockpit PBR materials out of the legacy GLB
+ * plastic zone (metalness ~0.28, flat roughness ~0.70) into authentic weathered Star Wars aerospace metal:
+ * - High conductor metalness on bare alloy/chrome/engines (0.80..0.97) and metallic aircraft skin under paint (0.54..0.74)
+ * - Expanded microfacet roughness contrast (0.14..0.46 across metal plates vs 0.72+ in carbon blast soot)
+ * - Triplanar longitudinal brushed-durasteel micro-grain & geometric bevel edge burnishing
+ * - Anodized gunmetal F0 floor on dark TIE solar grilles & dual-lobe grazing metallic Fresnel luster
+ */
+export function attachStarshipMetalShader(
+  sm: THREE.MeshStandardMaterial,
+  objGrainScale: number,
+  isChromeCraft = false,
+): void {
+  if (!isMaterialTierEligible(sm) || sm.transparent || sm.blending === THREE.AdditiveBlending || _shipMetalHookedMats.has(sm)) {
+    return;
+  }
+  const lowerName = (sm.name || '').toLowerCase();
+  if (lowerName.includes('glow') || lowerName.includes('hud') || lowerName.includes('glass') || lowerName.includes('trans')) {
+    return;
+  }
+  _shipMetalHookedMats.add(sm);
+  const grainScaleUniform = { value: objGrainScale };
+  const chromeFlagUniform = { value: isChromeCraft ? 1.0 : 0.0 };
+  const keyStr = `${objGrainScale.toFixed(3)}-${isChromeCraft ? 1 : 0}`;
+
+  sm.customProgramCacheKey = () => `eo42-starship-metal-pbr-v4-${keyStr}`;
+  sm.onBeforeCompile = (shader) => {
+    shader.uniforms.uBrushMetalTex = { value: getBrushedMetalDetailTexture() };
+    shader.uniforms.uMetalGrainScale = grainScaleUniform;
+    shader.uniforms.uShipMetalStrength = _shipMetalStrength;
+    shader.uniforms.uIsChromeCraft = chromeFlagUniform;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vMetalObjPos;
+        varying vec3 vMetalObjNorm;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vMetalObjPos = position;
+        vMetalObjNorm = normal;`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uBrushMetalTex;
+        uniform float uMetalGrainScale;
+        uniform float uShipMetalStrength;
+        uniform float uIsChromeCraft;
+        varying vec3 vMetalObjPos;
+        varying vec3 vMetalObjNorm;
+
+        vec3 sampleBrushedMetalTri(vec3 pIn, vec3 n) {
+          vec3 p = vec3(pIn.x * 1.15, pIn.y * 1.15, pIn.z * 0.36);
+          vec3 w = pow(abs(normalize(n + vec3(1e-5))), vec3(4.0));
+          w /= max(w.x + w.y + w.z, 1e-4);
+          vec3 tx = texture2D(uBrushMetalTex, p.zy).rgb;
+          vec3 ty = texture2D(uBrushMetalTex, p.xz).rgb;
+          vec3 tz = texture2D(uBrushMetalTex, p.xy).rgb;
+          return tx * w.x + ty * w.y + tz * w.z;
+        }`,
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        `#include <metalnessmap_fragment>
+        float eo42BrushFade = uShipMetalStrength * (1.0 - smoothstep(45.0, 160.0, length(vViewPosition)));
+        vec3 eo42Brush = vec3(0.5);
+        if (eo42BrushFade > 0.005) {
+          eo42Brush = sampleBrushedMetalTri(vMetalObjPos * uMetalGrainScale, vMetalObjNorm);
+        }
+        float eo42Lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+        float eo42MaxC = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
+        float eo42MinC = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+        float eo42Chroma = eo42MaxC - eo42MinC;
+        float eo42Sat = eo42Chroma / max(eo42MaxC, 1e-4);
+        float eo42ChromeMask = 0.0;
+
+        if (uShipMetalStrength > 0.01) {
+          // Separate carbon blast-scorch / exhaust soot from painted military alloy & exposed bare mechanical steel
+          float sootMask = smoothstep(0.74, 0.86, roughnessFactor) * (1.0 - smoothstep(0.05, 0.24, eo42Lum));
+          float bareAlloy = clamp(
+            smoothstep(0.32, 0.58, metalnessFactor) +
+            (1.0 - smoothstep(0.04, 0.15, eo42Sat)) * smoothstep(0.16, 0.56, eo42Lum) * (1.0 - smoothstep(0.68, 0.86, eo42Lum)) * 0.52,
+            0.0,
+            1.0
+          ) * (1.0 - sootMask);
+
+          // Royal Naboo mirror chromium on neutral N-1 forward cowling & nacelles (handles underexposed 0.08..0.14 linear GLB chrome!)
+          // while lifting N-1's dark-baked yellow tail into rich Episode I Royal Naboo Yellow metallic lacquer!
+          eo42ChromeMask = uIsChromeCraft * (1.0 - smoothstep(0.08, 0.19, eo42Sat)) * smoothstep(0.025, 0.085, eo42Lum);
+          float nabooYellowMask =
+            uIsChromeCraft *
+            smoothstep(0.18, 0.36, eo42Sat) *
+            smoothstep(0.020, 0.065, eo42Lum) *
+            step(diffuseColor.b * 1.25, diffuseColor.r);
+          if (nabooYellowMask > 0.01) {
+            vec3 liftedGold = clamp(diffuseColor.rgb * vec3(5.6, 4.7, 1.7), vec3(0.0), vec3(0.96, 0.68, 0.07));
+            diffuseColor.rgb = mix(diffuseColor.rgb, liftedGold, nabooYellowMask * 0.90);
+          }
+
+          // Remap metallic response out of 0.28 plastic zone:
+          // - Vibrant painted livery (Naboo yellow, Rebel red/blue stripes) keeps rich pigment over metallic clearcoat (0.30..0.44)
+          // - Neutral hull durasteel / military alloy plates sit at crisp aerospace metal (0.62..0.76)
+          // - Bare mechanical steel, cannons, actuators & TIE frames sit at high conductor metal (0.82..0.92)
+          float paintedMetal = mix(0.66, 0.34, smoothstep(0.18, 0.56, eo42Sat));
+          float targetMetal = mix(paintedMetal, 0.88, bareAlloy);
+          targetMetal = mix(targetMetal, 0.26, nabooYellowMask);
+          targetMetal = mix(targetMetal, 0.20, sootMask);
+          targetMetal = mix(targetMetal, 0.97, eo42ChromeMask);
+          float darkAnodized = (1.0 - smoothstep(0.03, 0.13, eo42Lum)) * (1.0 - uIsChromeCraft);
+          targetMetal = mix(targetMetal, 0.56, darkAnodized * (1.0 - sootMask));
+          metalnessFactor = mix(metalnessFactor, clamp(targetMetal, 0.15, 0.98), uShipMetalStrength);
+
+          // Expand compressed 0.65..0.75 GLB roughness into liquid-smooth satin aerospace metal (0.20..0.40) + mirror chrome (0.085)
+          float expandedRough = clamp(0.30 + (roughnessFactor - 0.69) * 1.95, 0.20, 0.70);
+          float targetRough = mix(expandedRough, 0.21, bareAlloy * 0.75);
+          targetRough = mix(targetRough, 0.18, nabooYellowMask * 0.85);
+          targetRough = mix(targetRough, 0.24, darkAnodized * 0.68);
+          targetRough = mix(targetRough, 0.76, sootMask);
+          targetRough = mix(targetRough, 0.085, eo42ChromeMask);
+          float grainDelta = ((eo42Brush.r - 0.5) * 0.042 + (eo42Brush.g - 0.5) * 0.035) * eo42BrushFade * (1.0 - eo42ChromeMask * 0.85);
+          roughnessFactor = mix(roughnessFactor, clamp(targetRough + grainDelta, 0.075, 0.88), uShipMetalStrength);
+
+          // Subtle brushed-sheet albedo sheen variation + mirror chromium F0 lift
+          diffuseColor.rgb *= 1.0 + (eo42Brush.r - 0.5) * 0.042 * eo42BrushFade;
+          if (eo42ChromeMask > 0.02) {
+            float chromeDetail = clamp(0.80 + (eo42Lum - 0.08) * 1.4, 0.72, 1.02);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.90, 0.96) * chromeDetail, eo42ChromeMask * 0.92);
+          }
+        }`,
+      )
+      .replace(
+        '#include <normal_fragment_begin>',
+        `#include <normal_fragment_begin>
+        vec3 eo42BaseNorm = normal;`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        if (uShipMetalStrength > 0.01) {
+          // Suppress 8x8 JPEG DCT mosquito noise in GLB normal maps on smooth metallic surfaces while preserving crisp >0.075 panel-line grooves!
+          vec3 nmDelta = normal - eo42BaseNorm;
+          float nmMag = length(nmDelta);
+          float cleanGate = smoothstep(0.026, 0.095, nmMag) * mix(0.88, 0.25, eo42ChromeMask);
+          normal = normalize(eo42BaseNorm + nmDelta * cleanGate);
+        }`,
+      )
+      .replace(
+        '#include <lights_physical_fragment>',
+        `#include <lights_physical_fragment>
+        if (uShipMetalStrength > 0.01) {
+          // Physical conductor F0 reflectance (0.48..0.68 steel/titanium/durasteel, 0.88..0.96 Naboo chromium, 0.18..0.24 anodized gunmetal)
+          // even on dark-albedo GLB textures (ARC-170, V-Wing, TIE, Hyena), while preserving crisp squadron markings!
+          vec3 hueNorm = diffuseColor.rgb / max(eo42MaxC, 0.08);
+          vec3 steelF0 = mix(vec3(0.54, 0.58, 0.64), hueNorm * 0.64, 0.42) * smoothstep(0.035, 0.24, eo42Lum);
+          vec3 gunmetalFloor = vec3(0.18, 0.20, 0.24) * (1.0 - material.roughness * 0.30);
+          vec3 targetSpecF0 = mix(vec3(0.055), max(steelF0, gunmetalFloor), metalnessFactor);
+          targetSpecF0 = mix(targetSpecF0, vec3(0.88, 0.91, 0.96), eo42ChromeMask);
+          material.specularColor = mix(material.specularColor, max(material.specularColor, targetSpecF0), uShipMetalStrength * 0.88);
+          material.diffuseColor = mix(
+            material.diffuseColor,
+            diffuseColor.rgb * mix(0.96, 0.34, metalnessFactor) * (1.0 - eo42ChromeMask * 0.86),
+            uShipMetalStrength * 0.75
+          );
+        }`,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        if (uShipMetalStrength > 0.01) {
+          // Dual-lobe anodized aerospace metal luster + smooth grazing Schlick Fresnel metallic rim
+          vec3 viewDirM = normalize(vViewPosition);
+          float ndvM = clamp(dot(normal, viewDirM), 0.0, 1.0);
+          float smoothnessM = clamp(1.0 - roughnessFactor, 0.0, 1.0);
+          float fresnelM = pow(1.0 - ndvM, 3.6) * (0.30 + 0.70 * smoothnessM);
+          vec3 metalTint = mix(vec3(0.80, 0.87, 0.96), max(diffuseColor.rgb, vec3(0.30, 0.33, 0.38)), 0.45);
+          reflectedLight.indirectSpecular += metalTint * (fresnelM * 0.24 * uShipMetalStrength);
+          reflectedLight.directSpecular *= 1.0 + 0.28 * smoothnessM * uShipMetalStrength;
+        }`,
+      );
+  };
+  sm.needsUpdate = true;
+}
+
+/** Attach Frostbite-style object-space triplanar Aztec hull micro-detail to a Capital-Ship PBR MeshStandardMaterial. */
 export function attachAztecDetailShader(sm: THREE.MeshStandardMaterial, objTileFreq: number): void {
   if (!isMaterialTierEligible(sm) || sm.transparent || sm.blending === THREE.AdditiveBlending || _aztecHookedMats.has(sm)) return;
   _aztecHookedMats.add(sm);
   const scaleVal = { value: objTileFreq };
 
   const scaleKey = objTileFreq.toFixed(4);
-  sm.customProgramCacheKey = () => `eo42-aztec-pbr-v3-${scaleKey}`;
+  sm.customProgramCacheKey = () => `eo42-aztec-pbr-v4-${scaleKey}`;
   sm.onBeforeCompile = (shader) => {
     shader.uniforms.uAztecTex = { value: getAztecDetailTexture() };
     shader.uniforms.uAztecScale = scaleVal;
     shader.uniforms.uAztecStrength = _aztecDetailStrength;
+    shader.uniforms.uShipMetalStrength = _shipMetalStrength;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -400,6 +665,7 @@ export function attachAztecDetailShader(sm: THREE.MeshStandardMaterial, objTileF
         uniform sampler2D uAztecTex;
         uniform float uAztecScale;
         uniform float uAztecStrength;
+        uniform float uShipMetalStrength;
         varying vec3 vAztecObjPos;
         varying vec3 vAztecObjNorm;
 
@@ -417,20 +683,24 @@ export function attachAztecDetailShader(sm: THREE.MeshStandardMaterial, objTileF
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
-        float azDistFade = uAztecStrength * (1.0 - smoothstep(340.0, 1050.0, length(vViewPosition)));
+        float azDistFade = uAztecStrength * (1.0 - smoothstep(420.0, 1450.0, length(vViewPosition)));
         vec2 azSample = vec2(0.66, 1.0);
         if (azDistFade > 0.005) {
           azSample = sampleAztecTri(vAztecObjPos * uAztecScale, vAztecObjNorm);
-          float azAlbedoMod = mix(1.0, (0.72 + azSample.r * 0.42) * mix(0.58, 1.0, azSample.g), azDistFade * 0.82);
+          float azAlbedoMod = mix(1.0, (0.74 + azSample.r * 0.42) * mix(0.54, 1.0, azSample.g), azDistFade * 0.86);
           diffuseColor.rgb *= azAlbedoMod;
         }`,
       )
       .replace(
-        '#include <roughnessmap_fragment>',
-        `#include <roughnessmap_fragment>
-        if (azDistFade > 0.005) {
-          float plateRoughDelta = (0.88 - azSample.r) * 0.36 + (1.0 - azSample.g) * 0.14;
-          roughnessFactor = clamp(roughnessFactor + plateRoughDelta * azDistFade, 0.12, 0.92);
+        '#include <metalnessmap_fragment>',
+        `#include <metalnessmap_fragment>
+        if (uShipMetalStrength > 0.01) {
+          // Upgrade Capital Ship hull from 0.28/0.71 plastic into heavy battleship durasteel armor plating
+          float capPlateMetal = mix(0.62, 0.84, smoothstep(0.45, 0.92, azSample.r)) * mix(0.65, 1.0, azSample.g);
+          metalnessFactor = mix(metalnessFactor, clamp(capPlateMetal, 0.42, 0.88), uShipMetalStrength);
+          float capBaseRough = clamp(0.36 + (roughnessFactor - 0.70) * 1.9, 0.22, 0.64);
+          float capPlateRough = capBaseRough + (0.66 - azSample.r) * 0.26 + (1.0 - azSample.g) * 0.24;
+          roughnessFactor = mix(roughnessFactor, clamp(capPlateRough, 0.20, 0.78), uShipMetalStrength);
         }`,
       )
       .replace(
@@ -446,16 +716,18 @@ export function attachAztecDetailShader(sm: THREE.MeshStandardMaterial, objTileF
           vec3 r2 = cross(normal, dPdx);
           float det = dot(dPdx, r1);
           vec3 surfGrad = sign(det) * (dHdx * r1 + dHdy * r2);
-          normal = normalize(abs(det) * normal - surfGrad * (0.10 * azDistFade));
+          normal = normalize(abs(det) * normal - surfGrad * (0.13 * azDistFade));
         }`,
       )
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
-        if (uAztecStrength > 0.5) {
+        if (uShipMetalStrength > 0.01) {
           float ilmNdv = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
-          float ilmRim = pow(1.0 - ilmNdv, 4.2) * (1.0 - roughnessFactor * 0.52);
-          reflectedLight.indirectSpecular += diffuseColor.rgb * (ilmRim * 0.24) + vec3(0.76, 0.88, 1.0) * (ilmRim * 0.13);
+          float ilmSmooth = clamp(1.0 - roughnessFactor, 0.0, 1.0);
+          float ilmRim = pow(1.0 - ilmNdv, 3.8) * (0.38 + 0.62 * ilmSmooth);
+          reflectedLight.indirectSpecular += diffuseColor.rgb * (ilmRim * 0.28) + vec3(0.76, 0.88, 1.0) * (ilmRim * 0.16);
+          reflectedLight.directSpecular *= 1.0 + 0.30 * ilmSmooth;
         }`,
       );
   };
@@ -547,6 +819,7 @@ export function syncSceneMaterialTier(
   tier: 'mobile' | 'standard' | 'quality',
 ): void {
   _aztecDetailStrength.value = tier === 'quality' ? 1.0 : 0.0;
+  _shipMetalStrength.value = tier === 'mobile' ? 0.0 : 1.0;
 
   const resolveCanonical = (mt: THREE.Material): THREE.Material => {
     const std = _phongToStdMap.get(mt as THREE.MeshPhongMaterial);
@@ -867,22 +1140,37 @@ export async function loadFotgAssets(
                   downscaleMobileTexture(sm.roughnessMap, 256);
                   downscaleMobileTexture(sm.metalnessMap, 256);
                 }
-                sm.envMapIntensity = isCap ? 1.08 : key === 'tridroid' ? 1.55 : 1.38;
-                if (key === 'tridroid' && sm.map && !sm.normalMap && !sm.bumpMap) {
-                  sm.bumpMap = sm.map;
-                  sm.bumpScale = 0.016;
+                const matNameLower = (sm.name || '').toLowerCase();
+                const isGlassMat = sm.transparent || matNameLower.includes('glass') || matNameLower.includes('canopy');
+                if (isGlassMat) {
+                  sm.roughness = Math.min(sm.roughness ?? 0.12, 0.08);
+                  sm.metalness = Math.min(sm.metalness ?? 0.25, 0.22);
+                  sm.envMapIntensity = 2.45;
+                } else {
+                  sm.envMapIntensity = isCap ? 1.48 : 1.55;
+                  if (sm.normalMap) {
+                    // Keep normalScale moderate (1.05..1.25) so JPEG-compressed GLB normal maps stay razor-clean without block noise
+                    const nBoost = isCap ? 1.45 : 1.08;
+                    sm.normalScale.set(nBoost, nBoost);
+                  } else if (sm.map && !sm.bumpMap) {
+                    sm.bumpMap = sm.map;
+                    sm.bumpScale = 0.014;
+                  }
                 }
                 if (sm.emissiveMap) {
                   sm.emissive.setHex(0xffffff);
                   sm.emissiveIntensity = isCap ? 2.25 : key === 'tridroid' ? 2.25 : 1.85;
                 }
-                // Apply tiled ILM Aztec hull micro-detail strictly to massive Capital Ships so starfighters keep smooth painted metal wings
+                // Capital Ships receive tiled ILM Aztec durasteel plating; Starfighters & Walkers receive Brushed Aerospace Metal PBR!
                 if (isCap) {
                   const capTileScale = 11.5 / maxSpan;
                   _capAztecScaleMap.set(sm, capTileScale);
                   if (!isMobileDevice) {
                     attachAztecDetailShader(sm, capTileScale);
                   }
+                } else if (!isMobileDevice && !isGlassMat) {
+                  const shipGrainScale = (isWalker ? 16.0 : 11.0) / maxSpan;
+                  attachStarshipMetalShader(sm, shipGrainScale, key === 'n1');
                 }
               }
               sm.needsUpdate = true;
@@ -1334,11 +1622,15 @@ export async function loadFotgCockpit(variant: ShipVariant): Promise<THREE.Group
             for (const mat of mats) {
               if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
                 const sm = mat as THREE.MeshStandardMaterial;
-                sm.envMapIntensity = 1.15;
-                if (sm.name.toLowerCase().includes('hud')) {
+                const ckName = (sm.name || '').toLowerCase();
+                sm.envMapIntensity = 1.65;
+                if (ckName.includes('hud')) {
                   sm.transparent = true;
                   sm.opacity = 0.28;
                   sm.depthWrite = false;
+                } else if (!sm.transparent && !ckName.includes('glass')) {
+                  if (sm.normalMap) sm.normalScale.set(1.08, 1.08);
+                  attachStarshipMetalShader(sm, 4.2, variant === 'n1');
                 }
                 if (sm.emissiveMap) {
                   sm.emissive.setHex(0xffffff);

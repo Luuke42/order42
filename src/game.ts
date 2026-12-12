@@ -417,11 +417,10 @@ export class Game {
 
     if (this.perfTier >= 4) {
       // Ultra Cinema PC Mode: HalfFloat HDR + 0.4x Bilateral GTAO + Contact Shadows + 35mm Panavision Anamorphic Grade
-      // Focuses GPU power on authentic movie lighting, halation, and shadows rather than wasteful 4K supersampling
-      const prBudgetUltra = Math.sqrt(1_800_000 / cssPixels);
+      const prBudgetUltra = Math.sqrt(3_200_000 / cssPixels);
       targetPR = this.input.isMobile
         ? Math.min(Math.max(dpr, 1.0), 1.15)
-        : Math.min(Math.max(dpr, 0.95), 1.06, Math.max(0.76, prBudgetUltra));
+        : Math.min(Math.max(dpr, 1.0), 1.35, Math.max(0.92, prBudgetUltra));
       allowBloom = true;
       photoreal = true;
       pcMsaa = false;
@@ -431,12 +430,11 @@ export class Game {
       shadowType = THREE.PCFSoftShadowMap;
       targetAniso = maxHwAniso;
     } else if (this.perfTier === 3) {
-      // PC High (60+ FPS Movie Look): Native Hardware 4x MSAA + Panavision Anamorphic Streak + Kodak 2383 Print Grade
-      // Moderate ~900p-1000p internal pixel ceiling (1.52M pixels * 4x MSAA) runs ~30% faster while looking like 35mm film
-      const prBudgetPc = Math.sqrt(1_520_000 / cssPixels);
+      // PC High (Native Crisp Resolution + Hardware 4x MSAA + Brushed Metal HDR IBL + Panavision Kodak 2383 Grade)
+      const prBudgetPc = Math.sqrt(2_950_000 / cssPixels);
       const basePcPr = this.input.isMobile
         ? Math.min(dpr, 1.0)
-        : Math.min(Math.max(dpr, 0.92), 1.00, Math.max(0.72, prBudgetPc));
+        : Math.min(Math.max(dpr, 1.0), 1.25, Math.max(0.88, prBudgetPc));
       targetPR = basePcPr * this.pcDrsScale;
       allowBloom = true;
       photoreal = false;
@@ -445,7 +443,7 @@ export class Game {
       shadows = !isAirMode || !this.input.isMobile;
       shadowRes = this.input.isMobile ? 1024 : 2048;
       shadowType = THREE.PCFShadowMap;
-      targetAniso = Math.min(8, maxHwAniso);
+      targetAniso = maxHwAniso;
     } else if (this.perfTier === 2) {
       targetPR = Math.min(dpr, 1.0);
       allowBloom = !this.input.isMobile;
@@ -751,8 +749,8 @@ export class Game {
     this.crashes.clear();
     this.hud.toggleMap(false);
     this.sullust.enter(skipHangar, variant);
-    this.cinematic.setEnvPreset('sullust');
-    this.cinematic.setBloom(true, 0.30, 0.38, 1.16);
+    this.cinematic.setEnvPreset(skipHangar ? 'sullust' : 'hangar');
+    this.cinematic.setBloom(true, 0.24, 0.36, 1.42);
     this.applyPerfTier();
     this.research.log('sullust_start', { skipHangar, variant });
   }
@@ -770,8 +768,8 @@ export class Game {
     this.crashes.clear();
     this.hud.toggleMap(false);
     this.jediStarfighter.enter(skipHangar, variant);
-    this.cinematic.setEnvPreset('tatooine');
-    this.cinematic.setBloom(true, 0.28, 0.38, 1.16);
+    this.cinematic.setEnvPreset(skipHangar ? 'tatooine' : 'hangar');
+    this.cinematic.setBloom(true, 0.24, 0.36, 1.42);
     this.applyPerfTier();
     this.research.log('jedi_starfighter_start', { skipHangar, variant });
   }
@@ -843,14 +841,14 @@ export class Game {
     // Battlefront 2015 selective HDR bloom (high threshold so sunlit armor <= 1.0 stays crisp while HDR turbines/lasers > 1.8 bloom!)
     const qBloom = this.isQualityGraphics;
     const bloomStrength =
-      mapId === 'coruscant' ? (qBloom ? 0.44 : 0.52) :
-      mapId === 'kamino' ? (qBloom ? 0.40 : 0.46) :
-      mapId === 'death_star' ? (qBloom ? 0.36 : 0.30) :
-      mapId === 'hoth' ? (qBloom ? 0.26 : 0.22) :
-      mapId === 'cloud_city' ? (qBloom ? 0.28 : 0.24) : (qBloom ? 0.32 : 0.26);
+      mapId === 'coruscant' ? (qBloom ? 0.24 : 0.44) :
+      mapId === 'kamino' ? (qBloom ? 0.24 : 0.42) :
+      mapId === 'death_star' ? (qBloom ? 0.22 : 0.28) :
+      mapId === 'hoth' ? (qBloom ? 0.18 : 0.22) :
+      mapId === 'cloud_city' ? (qBloom ? 0.20 : 0.24) : (qBloom ? 0.22 : 0.26);
     const bloomThresh = qBloom
-      ? (mapId === 'hoth' ? 1.18 : mapId === 'scarif' || mapId === 'cloud_city' ? 1.14 : 1.08)
-      : (mapId === 'hoth' ? 1.28 : mapId === 'scarif' || mapId === 'cloud_city' ? 1.24 : mapId === 'death_star' ? 1.22 : 0.88);
+      ? (mapId === 'hoth' ? 1.68 : mapId === 'scarif' || mapId === 'cloud_city' ? 1.62 : 1.58)
+      : (mapId === 'hoth' ? 1.50 : mapId === 'scarif' || mapId === 'cloud_city' ? 1.44 : mapId === 'death_star' ? 1.38 : 1.32);
     this.cinematic.setBloom(true, bloomStrength, 0.38, bloomThresh);
     this.applyPerfTier();
     this.research.log('assault_start', { mapId, faction, variant, era });
