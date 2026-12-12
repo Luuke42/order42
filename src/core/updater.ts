@@ -11,7 +11,7 @@ declare const __APP_BUILD_VERSION__: string | undefined;
 export const APP_VERSION =
   typeof __APP_BUILD_VERSION__ === 'string' && __APP_BUILD_VERSION__.length > 0
     ? __APP_BUILD_VERSION__
-    : '0.19.4';
+    : '0.19.5';
 
 const RELEASES_LIST_API = 'https://api.github.com/repos/Luuke42/order42/releases?per_page=5';
 

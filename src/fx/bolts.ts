@@ -15,6 +15,8 @@ export interface Bolt {
   homing?: { target: { pos: THREE.Vector3; alive: boolean } | null; turn: number };
   kind: 'laser' | 'missile';
   trailAcc: number;
+  trailColor: number;
+  onHit?: (pos: THREE.Vector3) => void;
 }
 
 const _p0 = new THREE.Vector3();
@@ -69,7 +71,19 @@ export class Bolts {
     pos: THREE.Vector3,
     vel: THREE.Vector3,
     team: Team,
-    opts: { color?: number; damage?: number; life?: number; length?: number; width?: number; kind?: 'laser' | 'missile'; homing?: Bolt['homing'] } = {},
+    opts: {
+      color?: number;
+      tailColor?: number;
+      trailColor?: number;
+      scale?: number;
+      damage?: number;
+      life?: number;
+      length?: number;
+      width?: number;
+      kind?: 'laser' | 'missile';
+      homing?: Bolt['homing'];
+      onHit?: (pos: THREE.Vector3) => void;
+    } = {},
   ) {
     let b = this.list.find((x) => !x.active);
     const kind = opts.kind ?? 'laser';
@@ -80,16 +94,18 @@ export class Bolts {
       tail.visible = false;
       mesh.add(core, tail);
       this.scene.add(mesh);
-      b = { mesh, core, tail, pos: new THREE.Vector3(), vel: new THREE.Vector3(), team, life: 0, damage: 0, active: false, deflected: false, kind, trailAcc: 0 };
+      b = { mesh, core, tail, pos: new THREE.Vector3(), vel: new THREE.Vector3(), team, life: 0, damage: 0, active: false, deflected: false, kind, trailAcc: 0, trailColor: 0x70f0ff };
       this.list.push(b);
     }
     if (kind === 'missile') {
-      // High-visibility Star Wars Proton Torpedo (blazing cyan-white core + 12.5m glowing ion wake tail!)
+      // High-visibility Star Wars Torpedo / Concussion Missile / CIS Discord Pod
       b.mesh.geometry = this.torpedoOuterGeo;
-      b.mesh.material = this.mat(0x48dcff, 0.94);
+      b.mesh.material = this.mat(opts.color ?? 0x48dcff, 0.94);
       b.core.geometry = this.torpedoCoreGeo;
+      b.tail.material = opts.tailColor ? this.mat(opts.tailColor, 0.78) : this.tailMat;
       b.tail.visible = true;
-      b.mesh.scale.set(1.0, 1.0, 1.0);
+      const sc = opts.scale ?? 1.0;
+      b.mesh.scale.set(sc, sc, sc);
     } else {
       b.mesh.geometry = this.outerGeo;
       b.mesh.material = this.mat(opts.color ?? (team === 'enemy' ? 0xff2828 : 0x38ff5c), 0.88);
@@ -108,6 +124,8 @@ export class Bolts {
     b.kind = kind;
     b.homing = opts.homing;
     b.trailAcc = 0;
+    b.trailColor = opts.trailColor ?? opts.color ?? 0x70f0ff;
+    b.onHit = opts.onHit;
     b.mesh.visible = true;
     this.orient(b);
     return b;
@@ -129,7 +147,7 @@ export class Bolts {
     dt: number,
     collide: (b: Bolt, from: THREE.Vector3, to: THREE.Vector3) => boolean,
     onGround: (b: Bolt) => void,
-    onMissileTrail?: (pos: THREE.Vector3) => void,
+    onMissileTrail?: (pos: THREE.Vector3, trailColor: number) => void,
   ) {
     for (const b of this.list) {
       if (!b.active) continue;
@@ -147,11 +165,22 @@ export class Bolts {
         b.trailAcc += dt;
         if (b.trailAcc >= 0.014) {
           b.trailAcc = 0;
-          onMissileTrail(b.pos);
+          onMissileTrail(b.pos, b.trailColor);
         }
       }
-      if (collide(b, fromC, b.pos)) { this.kill(b); continue; }
-      if (b.pos.y < this.floorAt(b.pos.x, b.pos.z)) { onGround(b); this.kill(b); continue; }
+      if (collide(b, fromC, b.pos)) {
+        const cb = b.onHit;
+        b.onHit = undefined;
+        if (cb) cb(b.pos);
+        this.kill(b);
+        continue;
+      }
+      if (b.pos.y < this.floorAt(b.pos.x, b.pos.z)) {
+        onGround(b);
+        b.onHit = undefined;
+        this.kill(b);
+        continue;
+      }
       this.orient(b);
     }
   }

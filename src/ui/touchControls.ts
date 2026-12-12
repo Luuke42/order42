@@ -66,13 +66,13 @@ const TOUCH_CSS = `
 #tSubRow .tBtn{flex:1 1 42px;min-width:42px;height:34px;font-size:8.5px}
 #touchUI.ship-mode #tSubRow{
   display:flex;flex-wrap:nowrap;justify-content:space-between;align-items:center;
-  width:var(--stick-size);gap:8px
+  width:var(--stick-size);gap:5px
 }
 #touchUI.ship-mode #tSubRow .tBtn.shipBlaster{
-  flex:1.25 1 0;height:42px;font-size:10.5px;letter-spacing:.08em
+  flex:1.18 1 0;height:40px;font-size:9.5px;letter-spacing:.05em
 }
-#touchUI.ship-mode #tSubRow .tBtn.shipRocket{
-  flex:1 1 0;height:42px;font-size:10px;letter-spacing:.07em
+#touchUI.ship-mode #tSubRow .tBtn.shipAbil{
+  flex:1 1 0;height:40px;font-size:8.5px;letter-spacing:.03em
 }
 @media (max-width: 960px), (max-height: 540px){
   .tStickTag{font-size:7.5px;letter-spacing:.07em}
@@ -80,9 +80,9 @@ const TOUCH_CSS = `
   .tBtn{height:28px;font-size:7.5px;padding:1px 2px;background:rgba(10,16,26,.46);border-radius:5px;clip-path:polygon(4px 0,100% 0,100% calc(100% - 4px),calc(100% - 4px) 100%,0 100%,0 4px)}
   #tSubRow{gap:4px;bottom:calc(var(--stick-b) + var(--stick-size) + 8px)}
   #tSubRow .tBtn{min-width:36px;height:26px;font-size:7px}
-  #touchUI.ship-mode #tSubRow{gap:6px}
-  #touchUI.ship-mode #tSubRow .tBtn.shipBlaster{height:36px;font-size:9.5px;letter-spacing:.07em}
-  #touchUI.ship-mode #tSubRow .tBtn.shipRocket{height:36px;font-size:9px;letter-spacing:.06em}
+  #touchUI.ship-mode #tSubRow{gap:4px}
+  #touchUI.ship-mode #tSubRow .tBtn.shipBlaster{height:34px;font-size:8.5px;letter-spacing:.04em}
+  #touchUI.ship-mode #tSubRow .tBtn.shipAbil{height:34px;font-size:7.5px;letter-spacing:.02em;min-width:0}
 }
 `;
 
@@ -426,13 +426,30 @@ export class TouchControls {
     }
 
     const mode = this.game.player.mode;
-    this.root.classList.toggle('ship-mode', mode === 'ship');
+    const inCoruscant = !!this.game.coruscantCity?.active;
+    this.root.classList.toggle('ship-mode', mode === 'ship' || inCoruscant);
     const saber = this.game.player.saberOn;
     const isPod = mode === 'hover' && this.game.activeHover?.kind === 'podracer';
     const inO66 = !!this.game.order66?.active;
-    const sig = `${mode}:${saber ? 1 : 0}:${isPod ? 1 : 0}:${inO66 ? 1 : 0}`;
+    const shipVar = mode === 'ship' ? (this.game.activeShip?.variant ?? 'starfighter') : '';
+    const corKind = inCoruscant ? this.game.coruscantCity.modeKind : '';
+    const sig = `${mode}:${saber ? 1 : 0}:${isPod ? 1 : 0}:${inO66 ? 1 : 0}:${shipVar}:${corKind}`;
     if (sig === this.lastSignature) return;
     this.lastSignature = sig;
+
+    if (inCoruscant) {
+      this.leftTag.textContent = 'THR/TURN';
+      this.rightTag.textContent = 'PITCH/AIM';
+      const sub: BtnDef[] = [
+        { label: 'Blaster', cls: 'hot shipBlaster', mouse: 0 },
+        { label: 'Boost', cls: 'cyan shipAbil', key: 'ShiftLeft' },
+        this.game.coruscantCity.modeKind === 'freeroam'
+          ? { label: 'Ep2 Chase', cls: 'gold shipAbil', key: 'KeyG', tap: true }
+          : { label: 'Cam', cls: 'gold shipAbil', key: 'KeyC', tap: true },
+      ];
+      this.renderButtons([], sub);
+      return;
+    }
 
     if (mode === 'foot') {
       this.leftTag.textContent = 'MOVE';
@@ -521,11 +538,15 @@ export class TouchControls {
     } else if (mode === 'ship') {
       this.leftTag.textContent = 'THR/ROLL';
       this.rightTag.textContent = 'AIM';
-      // Both Blaster and Rocket sit above the left stick so the right thumb never leaves AIM
+      const sh = this.game.activeShip ?? this.game.ship;
+      const ab1 = sh.getAbilityStatus(1);
+      const ab2 = sh.getAbilityStatus(2);
+      // Blaster + both tailored starfighter abilities sit above the left stick so the right thumb never leaves AIM
       const main: BtnDef[] = [];
       const sub: BtnDef[] = [
         { label: 'Blaster', cls: 'hot shipBlaster', mouse: 0 },
-        { label: 'Rocket', cls: 'gold shipRocket', key: 'KeyE', tap: true },
+        { label: ab1.touchLabel, cls: 'cyan shipAbil', key: 'ShiftLeft', tap: ab1.mode === 'tap' },
+        { label: ab2.touchLabel, cls: 'gold shipAbil', key: 'KeyE', tap: true },
       ];
       this.renderButtons(main, sub);
     }

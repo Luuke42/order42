@@ -1774,6 +1774,67 @@ export class Audio {
     }
   }
 
+  /** R2-D2 / R4-P17 astromech droid happy 4-syllable electronic repair whistle. */
+  astromechChirp() {
+    if (!this.ctx || !this.gate('astroChirp', 0.5)) return;
+    this.tone('sine', 1120, 1780, 0.16, 0.085, undefined, 0.006, 0.0);
+    this.tone('triangle', 1860, 1340, 0.14, 0.075, undefined, 0.005, 0.09);
+    this.tone('sine', 1420, 2320, 0.17, 0.10, undefined, 0.006, 0.18);
+    this.tone('sine', 2180, 1680, 0.13, 0.12, undefined, 0.006, 0.30);
+  }
+
+  /** Deflector shield surge harmonic capacitor charge sweep. */
+  shieldSurge() {
+    if (!this.ctx || !this.gate('shieldSurge', 0.4)) return;
+    this.tone('sine', 220, 680, 0.22, 0.38, undefined, 0.015, 0);
+    this.tone('triangle', 440, 1180, 0.15, 0.34, undefined, 0.02, 0.04);
+  }
+
+  /** Electronic Countermeasures / Stygium Cloak phase-jammer pulse. */
+  ecmPulse() {
+    if (!this.ctx || !this.gate('ecmPulse', 0.4)) return;
+    this.tone('sawtooth', 520, 118, 0.18, 0.36, undefined, 0.008, 0, this.warmCurve);
+    this.tone('sine', 940, 260, 0.14, 0.30, undefined, 0.01, 0.03);
+    this.noise(this.pinkBuf, 1800, 320, 2.2, 0.14, 0.28, undefined, 'bandpass', 0.01, 0);
+  }
+
+  /** Cryogenic plasma heat-sink vent hiss + ready lock chime. */
+  heatSinkVent() {
+    if (!this.ctx || !this.gate('heatSink', 0.4)) return;
+    this.noise(this.pinkBuf, 3200, 780, 1.1, 0.22, 0.34, undefined, 'bandpass', 0.008, 0);
+    this.tone('triangle', 740, 1120, 0.14, 0.16, undefined, 0.008, 0.16);
+  }
+
+  /** Laser Barrage / Special Modifications capacitor overcharge whine. */
+  weaponOvercharge() {
+    if (!this.ctx || !this.gate('wepOvercharge', 0.4)) return;
+    this.tone('sawtooth', 180, 620, 0.20, 0.28, undefined, 0.01, 0, this.plasmaCurve);
+    this.tone('triangle', 360, 980, 0.15, 0.24, undefined, 0.01, 0.03);
+  }
+
+  /** B-Wing 4-emitter converging Composite Superlaser Beam ignition & sustained plasma roar. */
+  compositeBeamFire() {
+    if (!this.ctx || !this.gate('compBeam', 0.5)) return;
+    this.tone('sawtooth', 110, 168, 0.26, 2.4, undefined, 0.05, 0, this.plasmaCurve);
+    this.tone('triangle', 330, 520, 0.18, 0.45, undefined, 0.015, 0);
+    this.noise(this.brownBuf, 420, 240, 1.4, 0.24, 2.3, undefined, 'lowpass', 0.04, 0, this.warmCurve);
+  }
+
+  /** Jedi Starfighter Force Lightning storm crackle. */
+  forceLightningArc() {
+    if (!this.ctx || !this.gate('forceArc', 0.25)) return;
+    this.noise(this.pinkBuf, 2800, 920, 1.8, 0.24, 0.36, undefined, 'bandpass', 0.004, 0, this.plasmaCurve);
+    this.tone('sawtooth', 880, 210, 0.17, 0.28, undefined, 0.004, 0, this.plasmaCurve);
+    this.tone('square', 1460, 420, 0.09, 0.18, undefined, 0.003, 0.06);
+  }
+
+  /** CIS Discord Buzz-Droid swarm hull-sawing chatter. */
+  buzzDroidLatch(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('buzzLatch', 0.25)) return;
+    this.tone('sawtooth', 640, 1180, 0.15, 0.14, at, 0.004, 0, this.plasmaCurve, 180);
+    this.noise(this.pinkBuf, 2400, 1400, 2.6, 0.16, 0.16, at, 'bandpass', 0.004, 0.02);
+  }
+
   /**
    * Smooth continuous ocean wave-skim wash (Tipoca City / Kamino & Scarif low passes).
    * Modulates a persistent looping surf filter smoothly without discrete raindrop-like puffs.

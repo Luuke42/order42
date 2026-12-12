@@ -55,8 +55,8 @@ export const SULLUST_HANGAR_SHIPS: HangarBayShipSpec[] = [
     name: 'BTL-A4 Y-Wing',
     role: 'Heavy Assault Bomber',
     recommended: true,
-    weapons: 'Twin Heavy Cannons / Auto SW-4 Ion Turret / Torpedoes',
-    summary: 'Heavy armor and rapid high-yield torpedoes built for smashing Sullust transmitter pylons and magma capacitors.',
+    weapons: 'Auto SW-4 Ion Turret / Astromech Repair / Dual Torpedoes',
+    summary: 'Heavy armor, onboard R2 repairs, and twin proton torpedoes built for smashing Sullust transmitters and magma capacitors.',
     stats: { speed: 58, agility: 56, armor: 92, firepower: 94 },
     padScale: 0.78,
     padY: 1.55,
@@ -68,7 +68,7 @@ export const SULLUST_HANGAR_SHIPS: HangarBayShipSpec[] = [
     code: 'BAY 02',
     name: 'T-65B X-Wing',
     role: 'Multi-Role Starfighter',
-    weapons: 'Quad S-Foil Lasers / Proton Torpedoes',
+    weapons: 'Quad S-Foil Lasers / S-Foil Boost / Proton Torpedo',
     summary: 'Balanced Rogue Squadron workhorse capable of canyon strike runs and high-altitude shuttle interception.',
     stats: { speed: 76, agility: 76, armor: 74, firepower: 78 },
     padScale: 0.78,
@@ -81,9 +81,9 @@ export const SULLUST_HANGAR_SHIPS: HangarBayShipSpec[] = [
     code: 'BAY 03',
     name: 'RZ-1 A-Wing',
     role: 'High-Speed Interceptor',
-    weapons: 'Rapid Wingtip Lasers / Concussion Missiles',
-    summary: 'Blistering sublight speed and razor turn rate for weaving through basalt canyons and catching escaping shuttles.',
-    stats: { speed: 98, agility: 96, armor: 54, firepower: 68 },
+    weapons: 'Rapid Wingtip Lasers / Afterburner / Heat Sink',
+    summary: 'Blistering sublight speed and zero-heat blaster sinks for weaving through basalt canyons and catching escaping shuttles.',
+    stats: { speed: 98, agility: 96, armor: 54, firepower: 76 },
     padScale: 0.82,
     padY: 1.42,
     camDist: 9.8,
@@ -94,9 +94,9 @@ export const SULLUST_HANGAR_SHIPS: HangarBayShipSpec[] = [
     code: 'BAY 04',
     name: 'A/SF-01 B-Wing',
     role: 'Heavy Strike Fighter',
-    weapons: 'Heavy Auto-Blasters / Rapid Torpedo Salvo',
-    summary: 'Maximum strike firepower and reinforced deflector shields to obliterate fortified Imperial capacitor reactors.',
-    stats: { speed: 62, agility: 60, armor: 94, firepower: 98 },
+    weapons: 'Cross-Foil Boost / Composite Superlaser Beam',
+    summary: 'Converges four airfoil emitters into a searing Composite Superlaser Beam that melts Imperial capacitor reactors.',
+    stats: { speed: 62, agility: 60, armor: 94, firepower: 100 },
     padScale: 0.72,
     padY: 1.65,
     camDist: 12.8,
@@ -107,9 +107,9 @@ export const SULLUST_HANGAR_SHIPS: HangarBayShipSpec[] = [
     code: 'BAY 05',
     name: 'UT-60D U-Wing',
     role: 'Armored Strike Gunship',
-    weapons: 'Twin Heavy Assault Blasters / Ordnance Pods',
-    summary: 'Durable quad-engine gunship with sweeping strike foils and heavy shields for sustained caldera firefights.',
-    stats: { speed: 68, agility: 64, armor: 95, firepower: 84 },
+    weapons: 'Strike-Foil Boost / Deflector Shield Surge',
+    summary: 'Durable quad-engine gunship with sweeping strike foils and overshield surge for sustained caldera firefights.',
+    stats: { speed: 68, agility: 64, armor: 97, firepower: 82 },
     padScale: 0.62,
     padY: 1.55,
     camDist: 13.8,
@@ -120,9 +120,9 @@ export const SULLUST_HANGAR_SHIPS: HangarBayShipSpec[] = [
     code: 'BAY 06',
     name: 'E-Wing Escort',
     role: 'Elite Escort Fighter',
-    weapons: 'Triple Heavy Laser Cannons / Proton Torpedoes',
-    summary: 'Advanced New Republic prototype pairing interceptor speed with heavy triple-cannon armor penetration.',
-    stats: { speed: 88, agility: 86, armor: 80, firepower: 86 },
+    weapons: 'Afterburner / Triple Laser Overcharge',
+    summary: 'Advanced New Republic prototype pairing interceptor speed with linked triple-cannon armor overcharge.',
+    stats: { speed: 88, agility: 86, armor: 80, firepower: 90 },
     padScale: 0.80,
     padY: 1.58,
     camDist: 11.2,
@@ -133,8 +133,8 @@ export const SULLUST_HANGAR_SHIPS: HangarBayShipSpec[] = [
     code: 'BAY 07',
     name: 'YT-1300 Falcon',
     role: 'Modified Corellian Freighter',
-    weapons: 'Quad Laser Turrets / Concussion Missiles',
-    summary: 'Bonus hangar craft featuring massive deflector shields, reinforced hull plating, and devastating quad turrets.',
+    weapons: 'Sublight Boost / Special Modifications Overcharge',
+    summary: 'Bonus hangar craft featuring massive deflector shields, reinforced hull plating, and supercharged quad turrets.',
     stats: { speed: 82, agility: 62, armor: 100, firepower: 96 },
     padScale: 0.50,
     padY: 1.95,
@@ -2759,6 +2759,13 @@ export class SullustMission {
     if (e) pt.addScaledVector(e.vel, dist / Math.max(120, boltSpeed));
     const dir = pt.clone().sub(pos).normalize();
     return { target: t, point: pt, angle: Math.acos(clamp(fwd.dot(dir), -1, 1)) };
+  }
+
+  getEnemyTargets(): SpaceTarget[] {
+    if (!this.active || this.phase !== 'combat') return [];
+    const out: SpaceTarget[] = [];
+    for (const e of this.enemies) if (e.alive && e.active) out.push(e.target);
+    return out;
   }
 
   visitEnemyShips(cb: (pos: THREE.Vector3, vel: THREE.Vector3, hitRadius: number, chasingPlayer: boolean) => void): void {

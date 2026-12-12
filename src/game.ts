@@ -26,6 +26,7 @@ import { SullustMission } from './missions/sullust';
 import { JediStarfighterMission } from './missions/jediStarfighter';
 import { AssaultEra, AssaultFaction, AssaultMapId, AssaultStatus, StarshipAssaultMode } from './modes/starshipAssault';
 import { PodraceCircuitId, PodraceStatus, TatooinePodraceMode } from './modes/tatooinePodrace';
+import { AirspeederId, CoruscantModeKind, CoruscantSpeederMode } from './modes/coruscantSpeeder';
 import { HUD } from './ui/hud';
 import { ResearchLog } from './research/events';
 import { applyFotgTextureAnisotropy, syncSceneMaterialTier } from './entities/fotgModels';
@@ -86,6 +87,7 @@ export class Game {
   jediStarfighter!: JediStarfighterMission;
   assault!: StarshipAssaultMode;
   podrace!: TatooinePodraceMode;
+  coruscantCity!: CoruscantSpeederMode;
   invertFlightY = true;
   shipCamMode: ShipCamMode = 'standard';
   get cockpitView(): boolean { return this.shipCamMode === 'cockpit'; }
@@ -116,6 +118,7 @@ export class Game {
   onStartRequest?: () => void;
   onMissionComplete?: () => void;
   onPodraceFinish?: (status: PodraceStatus) => void;
+  onCoruscantFinish?: (info: { sub: string; title: string; desc: string; won: boolean }) => void;
   onAssaultEnd?: (status: AssaultStatus) => void;
   onAssaultRespawnReady?: (status: AssaultStatus) => void;
   onNonnahRespawnReady?: () => void;
@@ -206,6 +209,7 @@ export class Game {
     this.assault.onMatchEnd = (st) => this.onAssaultEnd?.(st);
     this.podrace = new TatooinePodraceMode(this);
     this.podrace.onRaceFinish = (st) => this.onPodraceFinish?.(st);
+    this.coruscantCity = new CoruscantSpeederMode(this);
     this.applyPerfTier();
     this.player.place(SPAWNS.player.x, SPAWNS.player.z, SPAWNS.player.yaw);
     this.player.respawnPoint.set(SPAWNS.player.x, 0, SPAWNS.player.z);
@@ -426,6 +430,7 @@ export class Game {
 
     // Tighten far clip plane in Mobile mode on ground/planetary maps for better depth precision & early frustum culling
     const deepSpace = !!(
+      this.coruscantCity?.active ||
       (this.assault?.active && (this.assault.mapId === 'coruscant' || this.assault.mapId === 'death_star' || this.assault.mapId === 'scarif' || this.assault.mapId === 'cloud_city')) ||
       (!this.assault?.active && !this.nonnah?.active && !this.podrace?.active && !this.order66?.active && this.space?.group?.visible)
     );
@@ -582,6 +587,7 @@ export class Game {
     if (this.sullust?.active) this.sullust.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.podrace?.active) this.podrace.exit();
+    if (this.coruscantCity?.active) this.coruscantCity.exit();
     this.forceFoot();
     this.scorch.clear();
     this.crashes.clear();
@@ -608,6 +614,7 @@ export class Game {
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.podrace?.active) this.podrace.exit();
+    if (this.coruscantCity?.active) this.coruscantCity.exit();
     this.forceFoot();
     this.scorch.clear();
     this.debris.clear();
@@ -626,6 +633,7 @@ export class Game {
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.podrace?.active) this.podrace.exit();
+    if (this.coruscantCity?.active) this.coruscantCity.exit();
     this.forceFoot();
     this.scorch.clear();
     this.debris.clear();
@@ -644,6 +652,7 @@ export class Game {
     if (this.sullust?.active) this.sullust.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.podrace?.active) this.podrace.exit();
+    if (this.coruscantCity?.active) this.coruscantCity.exit();
     this.forceFoot();
     this.scorch.clear();
     this.debris.clear();
@@ -662,6 +671,7 @@ export class Game {
     if (this.sullust?.active) this.sullust.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
+    if (this.coruscantCity?.active) this.coruscantCity.exit();
     this.forceFoot();
     this.scorch.clear();
     this.debris.clear();
@@ -676,6 +686,31 @@ export class Game {
     this.research.log('podrace_start', { podId, circuitId });
   }
 
+  startCoruscantCity(modeKind: CoruscantModeKind = 'chase', speederId: AirspeederId = 'xj6') {
+    if (this.order66?.active) this.order66.exit();
+    if (this.nonnah?.active) this.nonnah.exit();
+    if (this.sullust?.active) this.sullust.exit();
+    if (this.jediStarfighter?.active) this.jediStarfighter.exit();
+    if (this.assault?.active) this.exitStarshipAssault(false);
+    if (this.podrace?.active) this.podrace.exit();
+    this.forceFoot();
+    this.scorch.clear();
+    this.debris.clear();
+    this.crashes.clear();
+    this.hud.toggleMap(false);
+    for (const o of this.islandObjects) o.visible = false;
+    this.world.sky.visible = false;
+    for (const c of this.cars) c.group.visible = false;
+    for (const hv of this.hovers) hv.group.visible = false;
+    for (const s of this.ships) s.group.visible = false;
+    this.player.avatar.setVisible(false);
+    this.coruscantCity.enter(modeKind, speederId);
+    this.cinematic.setEnvPreset('coruscant');
+    this.cinematic.setBloom(true, this.isQualityGraphics ? 0.42 : 0.36, 0.38, this.isQualityGraphics ? 1.02 : 1.12);
+    this.applyPerfTier();
+    this.research.log('coruscant_city_start', { modeKind, speederId });
+  }
+
   // ------------------------------------------------------------------ Starship Assault Mode (Battlefront II style)
   startStarshipAssault(mapId: AssaultMapId, faction: AssaultFaction, variant: ShipVariant, era: AssaultEra = 'gcw') {
     if (this.order66?.active) this.order66.exit();
@@ -683,6 +718,7 @@ export class Game {
     if (this.sullust?.active) this.sullust.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.podrace?.active) this.podrace.exit();
+    if (this.coruscantCity?.active) this.coruscantCity.exit();
     this.forceFoot();
     this.scorch.clear();
     this.crashes.clear();
@@ -741,6 +777,11 @@ export class Game {
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.podrace?.active) {
       this.podrace.exit();
+      this.cinematic.setEnvPreset('default');
+      this.cinematic.setBloom(false);
+    }
+    if (this.coruscantCity?.active) {
+      this.coruscantCity.exit();
       this.cinematic.setEnvPreset('default');
       this.cinematic.setBloom(false);
     }
@@ -900,6 +941,7 @@ export class Game {
 
   // ------------------------------------------------------------------ helpers
   focusPos(): THREE.Vector3 {
+    if (this.coruscantCity?.active) return this.coruscantCity.pos;
     switch (this.player.mode) {
       case 'skate': return this.skate.pos;
       case 'car': return this.activeCar!.pos;
@@ -1227,6 +1269,93 @@ export class Game {
     return false;
   };
 
+  private _probeBolt: Bolt | null = null;
+  private _probeA = new THREE.Vector3();
+  private _probeB = new THREE.Vector3();
+
+  private getProbeBolt(damage: number, asMissile = false): Bolt {
+    if (!this._probeBolt) {
+      const dummy = new THREE.Mesh();
+      this._probeBolt = {
+        mesh: dummy,
+        core: dummy,
+        tail: dummy,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(0, 0, 1),
+        team: 'player',
+        life: 1,
+        damage,
+        active: false,
+        deflected: false,
+        kind: 'laser',
+        trailAcc: 0,
+        trailColor: 0x70f0ff,
+      };
+    }
+    this._probeBolt.team = 'player';
+    this._probeBolt.damage = damage;
+    this._probeBolt.kind = asMissile ? 'missile' : 'laser';
+    return this._probeBolt;
+  }
+
+  /** Deal direct player-attributed damage to a world target position across any active combat mode. */
+  damagePointFromPlayer(targetPos: THREE.Vector3, damage: number, asMissile = false): boolean {
+    const probe = this.getProbeBolt(damage, asMissile);
+    this._probeA.copy(targetPos).addScalar(-0.45);
+    this._probeB.copy(targetPos).addScalar(0.45);
+    probe.pos.copy(targetPos);
+    return this.boltCollide(probe, this._probeA, this._probeB);
+  }
+
+  /**
+   * Step-trace a continuous superlaser beam (B-Wing Composite Beam) from `from` along `dir` up to `maxLen`.
+   * When `damage > 0`, applies native player-attributed damage on the first enemy/objective/surface hit.
+   */
+  tracePlayerBeam(
+    from: THREE.Vector3,
+    dir: THREE.Vector3,
+    maxLen: number,
+    damage: number,
+    hitOut?: THREE.Vector3,
+  ): { hit: boolean; length: number } {
+    const steps = 14;
+    const stepLen = maxLen / steps;
+    const probe = damage > 0 ? this.getProbeBolt(damage, false) : null;
+    for (let i = 0; i < steps; i++) {
+      const d0 = i * stepLen;
+      const d1 = (i + 1) * stepLen;
+      this._probeA.copy(from).addScaledVector(dir, d0);
+      this._probeB.copy(from).addScaledVector(dir, d1);
+      if (probe) {
+        probe.pos.copy(this._probeB);
+        if (this.boltCollide(probe, this._probeA, this._probeB)) {
+          if (hitOut) hitOut.copy(this._probeB);
+          return { hit: true, length: (d0 + d1) * 0.5 };
+        }
+      }
+      const fl = this.phys.floorAt(this._probeB.x, this._probeB.z, this._probeB.y + 4);
+      if (this._probeB.y <= fl || this.phys.insideOBB(this._probeB, 0.5)) {
+        if (hitOut) hitOut.copy(this._probeB);
+        return { hit: true, length: d1 };
+      }
+    }
+    if (hitOut) hitOut.copy(from).addScaledVector(dir, maxLen);
+    return { hit: false, length: maxLen };
+  }
+
+  /** Collect all live lockable enemy targets across whichever mode is active (for Force Lightning, Buzz-Droid DoT, and AoE blasts). */
+  collectEnemyTargets(): { pos: THREE.Vector3; alive: boolean }[] {
+    if (this.assault?.active) return this.assault.getEnemyTargets();
+    if (this.jediStarfighter?.active) return this.jediStarfighter.getEnemyTargets();
+    if (this.sullust?.active) return this.sullust.getEnemyTargets();
+    if (this.nonnah?.active) return this.nonnah.getEnemyTargets();
+    if (this.space?.inSpace) return this.space.targets.filter((t) => t.alive);
+    const out: { pos: THREE.Vector3; alive: boolean }[] = [];
+    for (const f of this.enemies.fighters) if (f.enabled && f.alive) out.push(f);
+    for (const g of this.enemies.ground) if (g.alive) out.push(g);
+    return out;
+  }
+
   private deflect(b: Bolt, chest: THREE.Vector3, aimed: boolean) {
     const speed = b.vel.length() * 1.22;
     let dir: THREE.Vector3;
@@ -1461,6 +1590,7 @@ export class Game {
   private update(dt: number) {
     const p = this.player, inp = this.input;
     const inHangarLock = !!(
+      this.coruscantCity?.active ||
       this.sullust?.inHangar ||
       this.sullust?.isLaunchingFromHangar ||
       this.jediStarfighter?.inHangar ||
@@ -1507,6 +1637,8 @@ export class Game {
       this.jediStarfighter.update(dt);
     } else if (this.podrace?.active) {
       this.podrace.update(dt);
+    } else if (this.coruscantCity?.active) {
+      this.coruscantCity.update(dt);
     } else {
       this.enemies.update(dt);
       this.space.update(dt);
@@ -1516,9 +1648,9 @@ export class Game {
       dt,
       this.boltCollide,
       (b) => this.fx.burst(b.pos, b.team === 'enemy' ? 0xff6040 : 0x80ff90, 6, 3, { life: 0.3 }),
-      (mPos) => {
-        // High-visibility proton torpedo glowing cyan-white comet streak!
-        this.fx.burst(mPos, 0x70f0ff, 2, 1.4, { life: 0.55, gravity: 0, drag: 1.5 });
+      (mPos, trailCol) => {
+        // High-visibility torpedo / concussion / discord missile comet streak!
+        this.fx.burst(mPos, trailCol ?? 0x70f0ff, 2, 1.4, { life: 0.55, gravity: 0, drag: 1.5 });
         this.fx.burst(mPos, 0xffffff, 1, 0.6, { life: 0.32, gravity: 0, drag: 2.0 });
       },
     );
@@ -1539,6 +1671,10 @@ export class Game {
   }
 
   private visuals(dt: number) {
+    if (this.coruscantCity?.active) {
+      this.player.avatar.setVisible(false);
+      return;
+    }
     const p = this.player;
     const av = p.avatar;
     switch (p.mode) {

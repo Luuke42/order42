@@ -11,6 +11,7 @@ import { SULLUST_HANGAR_SHIPS } from './missions/sullust';
 import { JEDI_HANGAR_SHIPS } from './missions/jediStarfighter';
 import { ASSAULT_ERAS, ASSAULT_MAPS, ASSAULT_SHIPS, AssaultEra, AssaultFaction, AssaultMapId, AssaultStatus } from './modes/starshipAssault';
 import { PODRACE_CIRCUITS, PodraceCircuitId } from './modes/tatooinePodrace';
+import { AIRSPEEDER_ROSTER, AirspeederId, AirspeederSpec, CORUSCANT_MODES, CoruscantModeKind } from './modes/coruscantSpeeder';
 import { getPodracerSpec, PODRACER_ROSTER, PodracerId, PodracerSpec } from './vehicles/hover';
 import type { ShipVariant } from './vehicles/ship';
 import { BattlefrontDestId, BattlefrontLoader, getGalaxyImageUrl, planetImageUrl } from './ui/battlefrontLoader';
@@ -52,6 +53,7 @@ const assaultSetup = document.getElementById('assaultSetup')!;
 const squadronSetup = document.getElementById('squadronSetup')!;
 const nonnahSetup = document.getElementById('nonnahSetup')!;
 const podraceSetup = document.getElementById('podraceSetup')!;
+const coruscantSetup = document.getElementById('coruscantSetup')!;
 const optionsView = document.getElementById('optionsView')!;
 const debugView = document.getElementById('debugView')!;
 
@@ -71,6 +73,13 @@ const podraceCircuitCards = document.getElementById('podraceCircuitCards')!;
 const podraceCards = document.getElementById('podraceCards')!;
 const podraceBackBtn = document.getElementById('podraceBackBtn') as HTMLButtonElement;
 const podraceLaunchBtn = document.getElementById('podraceLaunchBtn') as HTMLButtonElement;
+
+const coruscantSteps = document.getElementById('coruscantSteps')!;
+const coruscantCrumb = document.getElementById('coruscantCrumb')!;
+const coruscantModeCards = document.getElementById('coruscantModeCards')!;
+const coruscantSpeederCards = document.getElementById('coruscantSpeederCards')!;
+const coruscantBackBtn = document.getElementById('coruscantBackBtn') as HTMLButtonElement;
+const coruscantLaunchBtn = document.getElementById('coruscantLaunchBtn') as HTMLButtonElement;
 
 const saPodStats = document.getElementById('saPodStats')!;
 const podStatSpeed = document.getElementById('podStatSpeed')!;
@@ -341,7 +350,7 @@ const pendingOpts = {
   skateScheme: 'skaterxl' as 'skaterxl' | 'skate3',
 };
 
-type MenuView = 'main' | 'assault' | 'squadrons' | 'nonnah' | 'podrace' | 'options' | 'debug';
+type MenuView = 'main' | 'assault' | 'squadrons' | 'nonnah' | 'podrace' | 'coruscant' | 'options' | 'debug';
 type SquadronMissionId = 'nonnah' | 'sullust' | 'geonosis_jedi';
 
 interface SquadronMissionMeta {
@@ -458,7 +467,32 @@ let hoverPreview: {
   sub: string;
   focus?: GalaxyFocusId;
   podSpec?: PodracerSpec;
+  speederSpec?: AirspeederSpec;
 } | null = null;
+
+let coruscantStep = 0;
+let selectedCoruscantMode: CoruscantModeKind = 'chase';
+let selectedAirspeeder: AirspeederId = 'xj6';
+
+const coruscantCityImageUrl = () => assetUrl('assets/cards/coruscant_city.jpg');
+const speederImageUrl = (id: AirspeederId) => assetUrl(`assets/cards/speeder_${id}.jpg`);
+
+const syncSpeederStatBars = (sp: AirspeederSpec | null) => {
+  if (!sp) {
+    saPodStats.style.display = 'none';
+    return;
+  }
+  saPodStats.style.display = 'flex';
+  const applyRow = (bar: HTMLElement, valEl: HTMLElement, n: number) => {
+    bar.style.width = `${Math.max(8, Math.min(100, n))}%`;
+    bar.style.backgroundColor = sp.accent;
+    valEl.textContent = String(n);
+  };
+  applyRow(podStatSpeed, podValSpeed, sp.uiStats.speed);
+  applyRow(podStatHandling, podValHandling, sp.uiStats.handling);
+  applyRow(podStatStability, podValStability, sp.uiStats.stability);
+  applyRow(podStatBoost, podValBoost, sp.uiStats.boost);
+};
 
 const syncPodStatBars = (sp: PodracerSpec | null) => {
   if (!sp) {
@@ -482,7 +516,8 @@ const updateAssaultPreview = () => {
     currentView !== 'assault' &&
     currentView !== 'squadrons' &&
     currentView !== 'nonnah' &&
-    currentView !== 'podrace'
+    currentView !== 'podrace' &&
+    currentView !== 'coruscant'
   ) {
     saPodStats.style.display = 'none';
     saPlanetStage.style.display = 'none';
@@ -495,11 +530,29 @@ const updateAssaultPreview = () => {
   let focus: GalaxyFocusId =
     currentView === 'nonnah'
       ? 'nonnah'
+      : currentView === 'coruscant'
+        ? 'coruscant'
       : currentView === 'podrace'
         ? (activeCircuit.id === 'malastare_100' ? 'malastare' : 'tatooine')
         : selectedMap;
 
-  if (currentView === 'podrace') {
+  if (currentView === 'coruscant') {
+    const activeMode = CORUSCANT_MODES.find((m) => m.id === selectedCoruscantMode) ?? CORUSCANT_MODES[0];
+    if (coruscantStep === 0 && !hoverPreview?.speederSpec) {
+      syncPodStatBars(null);
+      img = hoverPreview?.img ?? coruscantCityImageUrl();
+      title = hoverPreview?.title ?? activeMode.name;
+      sub = hoverPreview?.sub ?? `${activeMode.subtitle} - ${activeMode.stats}`;
+      focus = 'coruscant';
+    } else {
+      const sp = hoverPreview?.speederSpec ?? (AIRSPEEDER_ROSTER.find((s) => s.id === selectedAirspeeder) ?? AIRSPEEDER_ROSTER[0]);
+      img = hoverPreview?.img ?? speederImageUrl(sp.id);
+      title = hoverPreview?.title ?? `${sp.pilotName} - ${sp.name}`;
+      sub = hoverPreview?.sub ?? `${sp.role} / ${sp.weapons}`;
+      focus = 'coruscant';
+      syncSpeederStatBars(sp);
+    }
+  } else if (currentView === 'podrace') {
     if (podraceStep === 0 && !hoverPreview?.podSpec) {
       syncPodStatBars(null);
       img = hoverPreview?.img ?? assetUrl(activeCircuit.image);
@@ -659,6 +712,32 @@ const syncPodraceChrome = () => {
   updateAssaultPreview();
 };
 
+const syncCoruscantChrome = () => {
+  const modeMeta = CORUSCANT_MODES.find((m) => m.id === selectedCoruscantMode) ?? CORUSCANT_MODES[0];
+  const spMeta = AIRSPEEDER_ROSTER.find((s) => s.id === selectedAirspeeder) ?? AIRSPEEDER_ROSTER[0];
+  const padHints = isControllerActive();
+  const tabHint = padHints ? '  [L1 / R1 STEP]' : '';
+
+  coruscantSteps.querySelectorAll<HTMLButtonElement>('[data-cor-step]').forEach((b) => {
+    const st = Number(b.dataset.corStep);
+    b.classList.toggle('active', st === coruscantStep);
+    b.classList.toggle('done', st < coruscantStep);
+  });
+  coruscantSetup.querySelectorAll<HTMLElement>('[data-cor-pane]').forEach((p) => {
+    p.classList.toggle('active', Number(p.dataset.corPane) === coruscantStep);
+  });
+
+  if (coruscantStep === 0) {
+    coruscantCrumb.textContent = `STEP 1 OF 2 / CORUSCANT SKYLANES / ${modeMeta.name.toUpperCase()}${tabHint}`;
+    coruscantLaunchBtn.textContent = padHints ? 'Next [A]' : 'Next';
+  } else {
+    coruscantCrumb.textContent = `CORUSCANT / ${modeMeta.id === 'chase' ? 'EPISODE II CHASE' : 'FREE-ROAM'} / ${spMeta.name.toUpperCase()}${tabHint}`;
+    coruscantLaunchBtn.textContent = padHints ? 'Launch [A]' : 'Launch';
+  }
+  coruscantBackBtn.textContent = padHints ? 'Back [B]' : 'Back';
+  updateAssaultPreview();
+};
+
 function syncGamepadChrome() {
   const padHints = isControllerActive();
   allBackBtns.forEach((b) => { b.textContent = padHints ? 'Back [B]' : 'Back'; });
@@ -676,6 +755,7 @@ function syncGamepadChrome() {
   if (currentView === 'squadrons') syncSquadronChrome();
   if (currentView === 'nonnah') syncNonnahChrome();
   if (currentView === 'podrace') syncPodraceChrome();
+  if (currentView === 'coruscant') syncCoruscantChrome();
   if (hangarOverlayOpen) syncHangarOverlay();
 }
 
@@ -1135,6 +1215,98 @@ podraceSteps.querySelectorAll<HTMLButtonElement>('[data-pod-step]').forEach((b) 
   });
 });
 
+const renderCoruscantModes = () => {
+  const img = coruscantCityImageUrl();
+  coruscantModeCards.innerHTML = CORUSCANT_MODES.map((m) => `
+    <button class="saCard ${m.id === selectedCoruscantMode ? 'active' : ''}" data-cor-mode="${m.id}">
+      <img class="saCardImg" src="${img}" alt="${m.name}" loading="eager" />
+      <div class="saCardTitle">${m.name}</div>
+      <div class="saCardSub">${m.subtitle}</div>
+    </button>
+  `).join('');
+  coruscantModeCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
+  coruscantModeCards.querySelectorAll<HTMLButtonElement>('[data-cor-mode]').forEach((b) => {
+    const m = CORUSCANT_MODES.find((x) => x.id === b.dataset.corMode)!;
+    b.addEventListener('mouseenter', () => {
+      hoverPreview = {
+        img,
+        title: m.name,
+        sub: `${m.subtitle} - ${m.stats}`,
+        focus: 'coruscant',
+      };
+      updateAssaultPreview();
+    });
+    b.addEventListener('mouseleave', () => {
+      hoverPreview = null;
+      updateAssaultPreview();
+    });
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectedCoruscantMode = m.id;
+      hoverPreview = null;
+      setCoruscantStep(1);
+    });
+  });
+};
+
+const renderCoruscantSpeeders = () => {
+  coruscantSpeederCards.innerHTML = AIRSPEEDER_ROSTER.map((sp) => {
+    const img = speederImageUrl(sp.id);
+    return `
+    <button class="saCard ${sp.id === selectedAirspeeder ? 'active' : ''}" data-cor-speeder="${sp.id}">
+      <img class="saCardImg" src="${img}" alt="${sp.name}" loading="eager" />
+      <div class="saCardTitle">${sp.name}</div>
+      <div class="saCardSub">${sp.pilotName} / ${sp.role}</div>
+    </button>
+  `;
+  }).join('');
+  coruscantSpeederCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
+  coruscantSpeederCards.querySelectorAll<HTMLButtonElement>('[data-cor-speeder]').forEach((b) => {
+    const sp = AIRSPEEDER_ROSTER.find((x) => x.id === b.dataset.corSpeeder)!;
+    b.addEventListener('mouseenter', () => {
+      hoverPreview = {
+        img: speederImageUrl(sp.id),
+        title: `${sp.pilotName} - ${sp.name}`,
+        sub: `${sp.role} / ${sp.weapons}`,
+        focus: 'coruscant',
+        speederSpec: sp,
+      };
+      updateAssaultPreview();
+    });
+    b.addEventListener('mouseleave', () => {
+      hoverPreview = null;
+      updateAssaultPreview();
+    });
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectedAirspeeder = sp.id;
+      hoverPreview = null;
+      renderCoruscantSpeeders();
+      syncCoruscantChrome();
+    });
+    b.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      selectedAirspeeder = sp.id;
+      launchCoruscant();
+    });
+  });
+};
+
+const setCoruscantStep = (step: number) => {
+  coruscantStep = Math.max(0, Math.min(1, step));
+  hoverPreview = null;
+  if (coruscantStep === 0) renderCoruscantModes();
+  else renderCoruscantSpeeders();
+  syncCoruscantChrome();
+};
+
+coruscantSteps.querySelectorAll<HTMLButtonElement>('[data-cor-step]').forEach((b) => {
+  b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setCoruscantStep(Number(b.dataset.corStep));
+  });
+});
+
 const focusForMenuAct = (act?: string): GalaxyFocusId => {
   if (act === 'view:assault') return 'assault';
   if (act === 'view:squadrons') {
@@ -1144,6 +1316,7 @@ const focusForMenuAct = (act?: string): GalaxyFocusId => {
   if (act === 'view:podrace' || act === 'level:podrace') {
     return selectedPodraceCircuit === 'malastare_100' ? 'malastare' : 'tatooine';
   }
+  if (act === 'view:coruscant') return 'coruscant';
   if (act === 'level:sullust') return 'sullust';
   if (act === 'level:jedi') return 'geonosis';
   if (act === 'view:nonnah' || act === 'level:nonnah') return 'nonnah';
@@ -1160,12 +1333,15 @@ renderSquadronMissions();
 renderNonnahShips();
 renderPodraceCircuits();
 renderPodracers();
+renderCoruscantModes();
+renderCoruscantSpeeders();
 
 const activeContainer = (): HTMLElement =>
   currentView === 'assault' ? assaultSetup :
   currentView === 'squadrons' ? squadronSetup :
   currentView === 'nonnah' ? nonnahSetup :
   currentView === 'podrace' ? podraceSetup :
+  currentView === 'coruscant' ? coruscantSetup :
   currentView === 'options' ? optionsView :
   currentView === 'debug' ? debugView : menuBody;
 
@@ -1225,6 +1401,12 @@ const scrollActivePodraceCardIntoView = () => {
   activeCard?.scrollIntoView({ block: 'nearest' });
 };
 
+const scrollActiveCoruscantCardIntoView = () => {
+  const pane = coruscantSetup.querySelector<HTMLElement>(`.saStepPane[data-cor-pane="${coruscantStep}"]`);
+  const activeCard = pane?.querySelector<HTMLElement>('.saCard.active');
+  activeCard?.scrollIntoView({ block: 'nearest' });
+};
+
 const setView = (v: MenuView) => {
   const prevView = currentView;
   currentView = v;
@@ -1234,6 +1416,7 @@ const setView = (v: MenuView) => {
   squadronSetup.style.display = v === 'squadrons' ? 'block' : 'none';
   nonnahSetup.style.display = v === 'nonnah' ? 'block' : 'none';
   podraceSetup.style.display = v === 'podrace' ? 'block' : 'none';
+  coruscantSetup.style.display = v === 'coruscant' ? 'block' : 'none';
   optionsView.style.display = v === 'options' ? 'block' : 'none';
   debugView.style.display = v === 'debug' ? 'block' : 'none';
   menuOverlay.classList.add('galaxyBg');
@@ -2060,6 +2243,63 @@ const dispatchUiNav = (nav: UiNavInput) => {
     return;
   }
 
+  if (currentView === 'coruscant') {
+    if (nav.cancel) {
+      if (coruscantStep > 0) setCoruscantStep(coruscantStep - 1);
+      else setView('main');
+      scrollActiveCoruscantCardIntoView();
+      return;
+    }
+    if (nav.prevTab) {
+      if (coruscantStep > 0) {
+        setCoruscantStep(coruscantStep - 1);
+        scrollActiveCoruscantCardIntoView();
+      }
+      return;
+    }
+    if (nav.nextTab) {
+      if (coruscantStep < 1) {
+        setCoruscantStep(coruscantStep + 1);
+        scrollActiveCoruscantCardIntoView();
+      }
+      return;
+    }
+    if (nav.dx !== 0 || nav.dy !== 0) {
+      hoverPreview = null;
+      if (coruscantStep === 0) {
+        const cards = Array.from(coruscantModeCards.querySelectorAll<HTMLButtonElement>('[data-cor-mode]'));
+        if (cards.length) {
+          const cur = Math.max(0, cards.findIndex((b) => b.dataset.corMode === selectedCoruscantMode));
+          const next = navigate2DGrid(cards, cur, nav.dx, nav.dy);
+          selectedCoruscantMode = (cards[next]?.dataset.corMode as CoruscantModeKind) ?? selectedCoruscantMode;
+          renderCoruscantModes();
+          syncCoruscantChrome();
+          scrollActiveCoruscantCardIntoView();
+        }
+      } else {
+        const cards = Array.from(coruscantSpeederCards.querySelectorAll<HTMLButtonElement>('[data-cor-speeder]'));
+        if (cards.length) {
+          const cur = Math.max(0, cards.findIndex((b) => b.dataset.corSpeeder === selectedAirspeeder));
+          const next = navigate2DGrid(cards, cur, nav.dx, nav.dy);
+          selectedAirspeeder = (cards[next]?.dataset.corSpeeder as AirspeederId) ?? selectedAirspeeder;
+          renderCoruscantSpeeders();
+          syncCoruscantChrome();
+          scrollActiveCoruscantCardIntoView();
+        }
+      }
+      return;
+    }
+    if (nav.confirm || nav.start) {
+      if (coruscantStep < 1) {
+        setCoruscantStep(1);
+        scrollActiveCoruscantCardIntoView();
+      } else {
+        launchCoruscant();
+      }
+    }
+    return;
+  }
+
   if (currentView === 'options' || currentView === 'debug') {
     if (nav.cancel) {
       setView('main');
@@ -2215,6 +2455,18 @@ async function ensureGame(): Promise<Game | null> {
             .join(' | ');
           mcDesc.textContent = `Official ${pst.circuitName} circuit time: ${g.podrace.formatTime(pst.finishTime)}. Standings: ${summary}`;
         }
+        syncGamepadChrome();
+        syncMcFocus(0);
+        missionComplete.style.display = 'flex';
+      };
+      g.onCoruscantFinish = (info) => {
+        g.input.exitLock();
+        const mcSub = document.getElementById('mcSub');
+        const mcTitle = document.getElementById('mcTitle');
+        const mcDesc = document.getElementById('mcDesc');
+        if (mcSub) mcSub.textContent = info.sub;
+        if (mcTitle) mcTitle.textContent = info.title;
+        if (mcDesc) mcDesc.textContent = info.desc;
         syncGamepadChrome();
         syncMcFocus(0);
         missionComplete.style.display = 'flex';
@@ -2618,6 +2870,20 @@ const launchPodrace = () => {
   );
 };
 
+const launchCoruscant = () => {
+  const modeMeta = CORUSCANT_MODES.find((m) => m.id === selectedCoruscantMode) ?? CORUSCANT_MODES[0];
+  const spMeta = AIRSPEEDER_ROSTER.find((s) => s.id === selectedAirspeeder) ?? AIRSPEEDER_ROSTER[0];
+  setView('main');
+  void launchWithBattlefrontZoom(
+    'coruscant',
+    (g) => {
+      g.startCoruscantCity(selectedCoruscantMode, selectedAirspeeder);
+    },
+    `Coruscant: ${modeMeta.name}`,
+    `${spMeta.name} (${spMeta.pilotName})`,
+  );
+};
+
 saBackBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   if (assaultStep > 0) setAssaultStep(assaultStep - 1);
@@ -2653,6 +2919,16 @@ podraceLaunchBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   if (podraceStep < 1) setPodraceStep(1);
   else launchPodrace();
+});
+coruscantBackBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (coruscantStep > 0) setCoruscantStep(coruscantStep - 1);
+  else setView('main');
+});
+coruscantLaunchBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (coruscantStep < 1) setCoruscantStep(1);
+  else launchCoruscant();
 });
 document.querySelectorAll<HTMLButtonElement>('[data-back="1"]').forEach((b) => {
   b.addEventListener('click', (e) => { e.stopPropagation(); setView('main'); });
@@ -2693,6 +2969,7 @@ const runAction = (act: string) => {
   if (act === 'view:squadrons') { setView('squadrons'); return; }
   if (act === 'view:nonnah') { setView('nonnah'); return; }
   if (act === 'view:podrace') { setView('podrace'); return; }
+  if (act === 'view:coruscant') { setCoruscantStep(0); setView('coruscant'); return; }
   if (act === 'view:options') { setView('options'); return; }
   if (act === 'view:debug') { setView('debug'); return; }
   if (act === 'level:podrace') {
@@ -3072,6 +3349,10 @@ const preMenuTick = (now: number) => {
 requestAnimationFrame(preMenuTick);
 
 mcReplayBtn.addEventListener('click', () => {
+  if (game?.coruscantCity?.active) {
+    launchCoruscant();
+    return;
+  }
   if (game?.podrace?.active) {
     const podMeta = getPodracerSpec(selectedPodracer);
     const circuitMeta = PODRACE_CIRCUITS.find((c) => c.id === selectedPodraceCircuit) ?? PODRACE_CIRCUITS[0];

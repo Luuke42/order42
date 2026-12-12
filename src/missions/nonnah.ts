@@ -2207,6 +2207,13 @@ export class NonnahMission {
     return { target: t, point: pt, angle };
   }
 
+  getEnemyTargets(): SpaceTarget[] {
+    if (!this.active) return [];
+    const out: SpaceTarget[] = [];
+    for (const e of this.enemies) if (e.alive && e.active) out.push(e.target);
+    return out;
+  }
+
   visitEnemyShips(cb: (pos: THREE.Vector3, vel: THREE.Vector3, hitRadius: number, chasingPlayer: boolean) => void): void {
     if (!this.active) return;
     for (let i = 0; i < this.enemies.length; i++) {

@@ -296,7 +296,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'gcw',
     name: 'X-Wing',
     role: 'Multi-Role',
-    stats: 'Balanced Speed | Quad Lasers | Deflector Shields',
+    stats: 'Quad Lasers | S-Foil Boost | Proton Torpedo',
   },
   {
     variant: asShipVariant('awing'),
@@ -304,7 +304,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'gcw',
     name: 'A-Wing',
     role: 'Fast Interceptor',
-    stats: 'Max Speed | Razor Agility | Rapid Lasers',
+    stats: 'Rapid Lasers | Afterburner | Heat Sink',
   },
   {
     variant: asShipVariant('ywing'),
@@ -312,7 +312,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'gcw',
     name: 'Y-Wing',
     role: 'Heavy Bomber',
-    stats: 'Heavy Armor | Auto SW-4 Ion Turret | Fast Rockets',
+    stats: 'Auto SW-4 Ion Turret | Astromech Repair | Dual Torpedoes',
   },
   {
     variant: asShipVariant('uwing'),
@@ -320,7 +320,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'gcw',
     name: 'U-Wing',
     role: 'Assault Gunship',
-    stats: 'Heavy Shields | Quad Engines | Twin Assault Blasters',
+    stats: 'Twin Blasters | Strike-Foil Boost | Deflector Surge',
   },
   {
     variant: asShipVariant('bwing'),
@@ -328,7 +328,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'gcw',
     name: 'B-Wing',
     role: 'Heavy Assault',
-    stats: 'Max Firepower | Heavy Shields | Rapid Torpedoes',
+    stats: 'Heavy Cannons | Cross-Foil Boost | Composite Beam',
   },
   {
     variant: asShipVariant('ewing'),
@@ -336,7 +336,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'gcw',
     name: 'E-Wing',
     role: 'Elite Escort',
-    stats: 'High Speed | Triple Lasers | Heavy Shields',
+    stats: 'Heavy Shields | Afterburner | Triple Overcharge',
   },
   {
     variant: asShipVariant('yt1300'),
@@ -344,7 +344,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'gcw',
     name: 'YT-1300 Falcon',
     role: 'Corellian Freighter',
-    stats: 'Max Shields & Hull | Fast Sublight | Quad Turrets',
+    stats: 'Quad Turrets | Sublight Boost | Special Mods',
   },
   {
     variant: asShipVariant('cloud_car'),
@@ -353,7 +353,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     mapId: 'cloud_city',
     name: 'Twin-Pod Cloud Car',
     role: 'Bespin Wing Guard',
-    stats: 'High Atmospheric Agility | Twin Pod Blasters | Stacked Ion Drive',
+    stats: 'Atmospheric Agility | Sensor Jammer | Twin-Pod Barrage',
   },
   {
     variant: asShipVariant('tie_fighter'),
@@ -361,7 +361,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'gcw',
     name: 'TIE Fighter',
     role: 'Line Fighter',
-    stats: 'Agile Frame | Rapid Twin Ion Lasers | Fast Boost',
+    stats: 'Agile Frame | Afterburner | Laser Barrage',
   },
   {
     variant: asShipVariant('tie_interceptor'),
@@ -369,7 +369,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'gcw',
     name: 'TIE Interceptor',
     role: 'Fast Interceptor',
-    stats: 'Blistering Speed | Quad Rapid Fire | Elite Agility',
+    stats: 'Quad Rapid Fire | Afterburner | Heat Sink',
   },
   {
     variant: asShipVariant('tie_bomber'),
@@ -377,7 +377,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'gcw',
     name: 'TIE Bomber',
     role: 'Heavy Assault',
-    stats: 'Reinforced Hull | Heavy Lasers | Rapid Ordnance',
+    stats: 'Reinforced Hull | ECM Jammer | Multi-Missile Salvo',
   },
   {
     variant: asShipVariant('tie_phantom'),
@@ -385,7 +385,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'gcw',
     name: 'TIE Phantom',
     role: 'Stealth Striker',
-    stats: 'Stygium Cloak Boost | Max Agility | Tri-Wing Lasers',
+    stats: 'Max Agility | Stygium Cloak | Tri-Laser Surge',
   },
   {
     variant: asShipVariant('tie_defender'),
@@ -393,7 +393,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'gcw',
     name: 'TIE/D Defender',
     role: 'Tri-Wing Superiority',
-    stats: 'Heavy Deflector Shields | Blistering Speed | Tri-Wing Lasers',
+    stats: 'Tri-Wing Lasers | Deflector Surge | Ion-Missile Salvo',
   },
   {
     variant: asShipVariant('tie_avenger'),
@@ -401,7 +401,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'gcw',
     name: 'TIE/ad Avenger',
     role: 'Shielded Strike Fighter',
-    stats: 'Deflector Shields | Quad Dagger Lasers | Fast Torpedoes',
+    stats: 'Quad Dagger Lasers | ECM Jammer | Concussion Salvo',
   },
   {
     variant: asShipVariant('lambda'),
@@ -409,7 +409,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'gcw',
     name: 'Lambda Shuttle',
     role: 'Armored Gunship',
-    stats: 'Heavy Shields & Hull | Auto Aft Cannon | Quad Blasters',
+    stats: 'Auto Aft Cannon | Deflector Surge | Wing Overcharge',
   },
   {
     variant: asShipVariant('firespray'),
@@ -417,7 +417,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'gcw',
     name: 'Firespray Gunship',
     role: 'Bounty Patrol',
-    stats: 'Armored Hull | Heavy Blasters | Seismic Charge',
+    stats: 'Heavy Blasters | Seismic Charge | Concussion Salvo',
   },
   // Clone Wars (Galactic Republic vs Separatist Alliance - 100% Fate of the Galaxy models)
   {
@@ -426,7 +426,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'clone_wars',
     name: 'ARC-170',
     role: 'Heavy Gunship',
-    stats: 'Heavy Shields | Wing Cannons | Folding S-Foils',
+    stats: 'Auto Tail Turret | S-Foil Boost | Proton Torpedo',
   },
   {
     variant: asShipVariant('vwing'),
@@ -434,7 +434,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'clone_wars',
     name: 'V-Wing',
     role: 'Fast Interceptor',
-    stats: 'Blistering Speed | Rapid Twin Lasers | High Agility',
+    stats: 'Rapid Twin Lasers | Afterburner | Heat Sink',
   },
   {
     variant: asShipVariant('z95'),
@@ -442,7 +442,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'clone_wars',
     name: 'Z-95 Headhunter',
     role: 'Multi-Role',
-    stats: 'Balanced Hull | Quad Engines | Wingtip Lasers',
+    stats: 'Wingtip Lasers | Field Repair | Concussion Salvo',
   },
   {
     variant: asShipVariant('n1'),
@@ -450,7 +450,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'clone_wars',
     name: 'Naboo N-1',
     role: 'Agile Interceptor',
-    stats: 'Chrome Hull | High Speed | Twin Blasters',
+    stats: 'Chrome Hull | R2 Astromech | Dual Torpedoes',
   },
   {
     variant: asShipVariant('delta7'),
@@ -458,7 +458,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'clone_wars',
     name: 'Delta-7 Aethersprite',
     role: 'Jedi Hero Fighter',
-    stats: 'Razor Agility | Twin Jedi Lasers | Unique Hero',
+    stats: 'Force Reflexes | Force Lightning | Unique Hero',
   },
   {
     variant: asShipVariant('eta2_anakin'),
@@ -466,7 +466,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'clone_wars',
     name: "Anakin's Eta-2",
     role: 'Jedi Hero Interceptor',
-    stats: 'Blistering Speed | Folding S-Foils | Unique Hero',
+    stats: 'Radiator Boost | Force Lightning | Unique Hero',
   },
   {
     variant: asShipVariant('eta2_obiwan'),
@@ -474,7 +474,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'clone_wars',
     name: "Obi-Wan's Eta-2",
     role: 'Jedi Hero Interceptor',
-    stats: 'Reinforced Shields | Folding S-Foils | Unique Hero',
+    stats: 'Radiator Boost | R4-P17 Repair | Unique Hero',
   },
   {
     variant: asShipVariant('cloud_car'),
@@ -483,7 +483,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     mapId: 'cloud_city',
     name: 'Twin-Pod Cloud Car',
     role: 'Bespin Security Patrol',
-    stats: 'High Atmospheric Agility | Twin Pod Blasters | Stacked Ion Drive',
+    stats: 'Atmospheric Agility | Sensor Jammer | Twin-Pod Barrage',
   },
   {
     variant: asShipVariant('vulture'),
@@ -491,7 +491,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'clone_wars',
     name: 'Vulture Droid',
     role: 'Swarm Fighter',
-    stats: 'Razor Turn Rate | Rapid Blasters | Swarm Agility',
+    stats: 'Swarm Agility | Droid Heat Sink | Buzz-Droid Pod',
   },
   {
     variant: asShipVariant('tridroid'),
@@ -499,7 +499,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'clone_wars',
     name: 'Droid Tri-Fighter',
     role: 'Apex Interceptor',
-    stats: 'Blistering Speed | Quad Claw Cannons | Extreme Agility',
+    stats: 'Quad Claw Cannons | Afterburner | Buzz-Droid Pod',
   },
   {
     variant: asShipVariant('hyena'),
@@ -507,7 +507,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'clone_wars',
     name: 'Hyena Droid Bomber',
     role: 'Heavy Droid Bomber',
-    stats: 'Heavy Hull | Twin Assault Blasters | Rapid Torpedoes',
+    stats: 'Heavy Hull | ECM Jammer | Multi-Torpedo Salvo',
   },
   {
     variant: asShipVariant('nantex'),
@@ -515,7 +515,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'clone_wars',
     name: 'Geonosian Nantex',
     role: 'Agile Interceptor',
-    stats: 'Extreme Turn Rate | Needle Plasma Turret | High Speed',
+    stats: 'Extreme Agility | Afterburner | Gimbal Overdrive',
   },
   {
     variant: asShipVariant('cis_shuttle'),
@@ -523,7 +523,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'clone_wars',
     name: 'CIS Sheathipede Shuttle',
     role: 'Armored Shuttle',
-    stats: 'Heavy Shields & Hull | Auto Aft Cannon | Wing-Root Blasters',
+    stats: 'Auto Aft Cannon | Deflector Surge | Assault Barrage',
   },
   {
     variant: asShipVariant('firespray'),
@@ -531,7 +531,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     era: 'clone_wars',
     name: 'Firespray Gunship',
     role: 'Heavy Patrol',
-    stats: 'Armored Hull | Heavy Blasters | Seismic Charge',
+    stats: 'Heavy Blasters | Seismic Charge | Concussion Salvo',
   },
 ];
 
@@ -3086,6 +3086,10 @@ export class StarshipAssaultMode {
   // ==========================================================================
   // Combat Targeting, Radar, Bolt Hit-Testing & Collisions
   // ==========================================================================
+
+  getEnemyTargets(): SpaceTarget[] {
+    return this.active ? this.targets : [];
+  }
 
   bestTarget(pos: THREE.Vector3, fwd: THREE.Vector3, range: number, maxAng: number): SpaceTarget | null {
     if (!this.active) return null;
@@ -13861,6 +13865,7 @@ export class StarshipAssaultMode {
 
         if (
           playerAlive &&
+          !playerShip!.isRadarHidden &&
           f.faction !== this.playerFaction &&
           f.role === 'fighter' &&
           playerChasers < 3 &&

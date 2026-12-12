@@ -1414,7 +1414,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape Order 42</h1>
-          <div class="menuMeta" id="versionBadge">v0.19.4</div>
+          <div class="menuMeta" id="versionBadge">v0.19.5</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -1438,6 +1438,7 @@
             <button class="menuBtn" id="btnAssaultSetup" data-act="view:assault">Starship Assault <span class="key">6 Maps / 2 Eras</span></button>
             <button class="menuBtn" id="btnSquadronsSetup" data-act="view:squadrons">Squadron Missions <span class="key">3 Missions</span></button>
             <button class="menuBtn" id="btnPodrace" data-act="view:podrace">Podracing <span class="key">2 Circuits</span></button>
+            <button class="menuBtn" id="btnCoruscant" data-act="view:coruscant">Coruscant Speeders <span class="key">Ep. II Chase &amp; City</span></button>
             <button class="menuBtn" id="btnO66Continue" data-act="level:o66_continue" style="display:none">Continue Order 66 <span class="key" id="o66CpLabel">Act 1</span></button>
             <button class="menuBtn" id="btnO66New" data-act="level:o66_new">Order 66 <span class="key">Story</span></button>
             <button class="menuBtn" id="btnMeridian" data-act="level:meridian">Meridian Isle <span class="key">Sandbox</span></button>
@@ -1521,6 +1522,27 @@
           <div class="actionRow">
             <button class="actionBtn" id="podraceBackBtn">Back</button>
             <button class="actionBtn solid" id="podraceLaunchBtn">Next</button>
+          </div>
+        </div>
+
+        <!-- Sub-View 1d: Sequential 2-Step Coruscant Speeders Wizard (01 Mode -> 02 Airspeeder) -->
+        <div id="coruscantSetup" class="subView">
+          <div class="saSteps" id="coruscantSteps">
+            <button class="saStepBtn active" data-cor-step="0">01 Mode</button>
+            <button class="saStepBtn" data-cor-step="1">02 Airspeeder</button>
+          </div>
+          <div class="saCrumb" id="coruscantCrumb">Select Coruscant Skylane Mode</div>
+
+          <div class="saStepPane active" data-cor-pane="0">
+            <div class="saCards singleCol" id="coruscantModeCards"></div>
+          </div>
+          <div class="saStepPane" data-cor-pane="1">
+            <div class="saCards" id="coruscantSpeederCards"></div>
+          </div>
+
+          <div class="actionRow">
+            <button class="actionBtn" id="coruscantBackBtn">Back</button>
+            <button class="actionBtn solid" id="coruscantLaunchBtn">Next</button>
           </div>
         </div>
 
@@ -1823,7 +1845,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.19.4';
+          s.src = './dist/assets/game.js?v=0.19.5';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

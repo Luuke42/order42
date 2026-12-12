@@ -34,8 +34,8 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     name: 'Adi Gallia Delta-7',
     role: 'Jedi Council Interceptor',
     recommended: true,
-    weapons: 'Twin Laser Cannons / Force Lightning Storm',
-    summary: 'Adi Gallia signature crimson-and-white Aethersprite with razor turn authority and chaining Force Lightning.',
+    weapons: 'Force Reflexes / Force Lightning Storm',
+    summary: 'Adi Gallia signature crimson-and-white Aethersprite pairing Jedi combat precognition with chaining Force Lightning.',
     stats: { speed: 92, agility: 98, armor: 68, firepower: 90 },
     padScale: 0.86,
     padY: 1.48,
@@ -47,9 +47,9 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     code: 'BAY 02',
     name: 'Obi-Wan Eta-2 Actis',
     role: 'Jedi Master Interceptor',
-    weapons: 'Twin Ion-Lasers / Force Lightning Storm',
-    summary: 'Ultra-agile Kuat Actis interceptor with S-foil radiator wings and chaining Force Lightning discharge.',
-    stats: { speed: 94, agility: 99, armor: 64, firepower: 92 },
+    weapons: 'Radiator-Foil Boost / R4-P17 Astromech Repair',
+    summary: 'Ultra-agile Kuat Actis interceptor with folding S-foil radiator flaps and onboard R4-P17 emergency hull and shield repair.',
+    stats: { speed: 94, agility: 99, armor: 76, firepower: 88 },
     padScale: 0.88,
     padY: 1.50,
     camDist: 10.2,
@@ -60,8 +60,8 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     code: 'BAY 03',
     name: 'Anakin Eta-2 Actis',
     role: 'Jedi Knight Interceptor',
-    weapons: 'Heavy Interceptor Lasers / Force Lightning Storm',
-    summary: 'Aggressive gold-trimmed Jedi Interceptor tuned for high-speed canyon dogfights and Force Lightning.',
+    weapons: 'Radiator-Foil Boost / Force Lightning Storm',
+    summary: 'Aggressive gold-trimmed Jedi Interceptor with folding radiator flaps and chaining Force Lightning discharge.',
     stats: { speed: 96, agility: 98, armor: 66, firepower: 95 },
     padScale: 0.88,
     padY: 1.50,
@@ -73,9 +73,9 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     code: 'BAY 04',
     name: 'Naboo N-1 Starfighter',
     role: 'Royal Security Escort',
-    weapons: 'Twin Blaster Cannons / Proton Torpedoes',
-    summary: 'Sleek chromium-and-gold diplomatic escort fighter combining high sublight speed with homing torpedoes.',
-    stats: { speed: 90, agility: 90, armor: 70, firepower: 82 },
+    weapons: 'R2 Astromech Repair / Dual Proton Torpedoes',
+    summary: 'Sleek chromium-and-gold diplomatic escort fighter with onboard R2 field repairs and twin proton torpedo tubes.',
+    stats: { speed: 90, agility: 90, armor: 74, firepower: 86 },
     padScale: 0.78,
     padY: 1.55,
     camDist: 11.4,
@@ -86,8 +86,8 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     code: 'BAY 05',
     name: 'ARC-170 Heavy Fighter',
     role: 'Heavy Recon Starfighter',
-    weapons: 'Heavy Wing Cannons / Aft Turret / Torpedoes',
-    summary: 'Heavily shielded Republic strike craft with an automatic rear tail gunner that tracks pursuing Tri-Fighters.',
+    weapons: 'S-Foil Boost / Aft Turret / Proton Torpedoes',
+    summary: 'Heavily shielded Republic strike craft with folding S-foils, an automatic rear tail gunner, and heavy torpedoes.',
     stats: { speed: 74, agility: 68, armor: 96, firepower: 96 },
     padScale: 0.68,
     padY: 1.68,
@@ -99,9 +99,9 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     code: 'BAY 06',
     name: 'Alpha-3 Nimbus V-Wing',
     role: 'Republic Fleet Interceptor',
-    weapons: 'Rapid Twin Lasers / Concussion Missiles',
-    summary: 'Compact Republic Navy fleet defender built for rapid-fire dogfighting against CIS Vulture Droids.',
-    stats: { speed: 93, agility: 94, armor: 66, firepower: 80 },
+    weapons: 'Afterburner / Cryogenic Heat Sink',
+    summary: 'Compact Republic Navy fleet defender with cryogenic weapon heat sinks for uninterrupted rapid-fire dogfighting.',
+    stats: { speed: 93, agility: 94, armor: 66, firepower: 84 },
     padScale: 0.84,
     padY: 1.46,
     camDist: 10.0,
@@ -2455,6 +2455,13 @@ export class JediStarfighterMission {
     if (e) pt.addScaledVector(e.vel, dist / Math.max(120, boltSpeed));
     const dir = pt.clone().sub(pos).normalize();
     return { target: t, point: pt, angle: Math.acos(clamp(fwd.dot(dir), -1, 1)) };
+  }
+
+  getEnemyTargets(): SpaceTarget[] {
+    if (!this.active || this.phase !== 'combat') return [];
+    const out: SpaceTarget[] = [];
+    for (const e of this.enemies) if (e.alive && e.active) out.push(e.target);
+    return out;
   }
 
   visitEnemyShips(cb: (pos: THREE.Vector3, vel: THREE.Vector3, hitRadius: number, chasingPlayer: boolean) => void): void {

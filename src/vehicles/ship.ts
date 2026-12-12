@@ -13,6 +13,27 @@ import {
 } from '../entities/shipMeshes';
 import { buildArc170Mesh } from '../entities/arc170Mesh';
 import { buildFotgFighterMesh, loadFotgCockpit } from '../entities/fotgModels';
+import {
+  getShipAbilityLoadout,
+  SHIP_ABILITY_DEFS,
+  shipUsesTargetLock,
+  type ShipAbilityId,
+  type ShipAbilityLoadout,
+  type ShipAbilitySlotSpec,
+} from './shipAbilities';
+
+export interface ShipAbilityHudState {
+  id: ShipAbilityId;
+  title: string;
+  touchLabel: string;
+  accent: string;
+  mode: 'hold' | 'tap';
+  active: boolean;
+  ready: boolean;
+  fillFrac: number;
+  cooldownSec: number;
+  activeSec: number;
+}
 
 export interface LockableTarget {
   pos: THREE.Vector3;
@@ -329,9 +350,39 @@ interface SeismicChargeFx {
   detonated: boolean;
 }
 
+interface BuzzDroidSwarmFx {
+  target: LockableTarget;
+  timeLeft: number;
+  tickAcc: number;
+}
+
+interface ForceLightningArcFx {
+  core: THREE.Line;
+  glow: THREE.Line;
+  fromShip: boolean;
+  fromPos: THREE.Vector3;
+  target: LockableTarget;
+  life: number;
+  maxLife: number;
+  seed: number;
+}
+
+interface CompositeBeamFx {
+  root: THREE.Group;
+  mainOuter: THREE.Mesh;
+  mainCore: THREE.Mesh;
+  feeders: THREE.Mesh[];
+  focalGlow: THREE.Sprite;
+  impactGlow: THREE.Sprite;
+  outerMat: THREE.MeshBasicMaterial;
+  coreMat: THREE.MeshBasicMaterial;
+}
+
 export class Ship {
   readonly variant: ShipVariant;
   readonly spec: ShipSpec;
+  readonly abilities: ShipAbilityLoadout;
+  readonly usesTargetLock: boolean;
   get name() { return this.spec.name; }
   group = new THREE.Group();
   private model = new THREE.Group();
@@ -368,7 +419,25 @@ export class Ship {
   private cockpitSwayY = 0;
   private gearNode: THREE.Object3D | null = null;
   private seismicCharges: SeismicChargeFx[] = [];
-  private seismicTriggerHeld = false;
+  private buzzSwarms: BuzzDroidSwarmFx[] = [];
+  private lightningArcs: ForceLightningArcFx[] = [];
+  private lightningCoreMat: THREE.LineBasicMaterial | null = null;
+  private lightningGlowMat: THREE.LineBasicMaterial | null = null;
+  private compositeBeamFx: CompositeBeamFx | null = null;
+  private compBeamDmgAcc = 0;
+  private auraRing: THREE.Mesh | null = null;
+  private auraRingMat: THREE.MeshBasicMaterial | null = null;
+  private salvoLeft = 0;
+  private salvoTimer = 0;
+  private salvoSide = 1;
+  private salvoTarget: LockableTarget | null = null;
+  slot1CD = 0;
+  slot2CD = 0;
+  slot1ActiveT = 0;
+  slot2ActiveT = 0;
+  private slot1Queued = false;
+  private slot2Queued = false;
+  private cloakUnshimmerT = 0;
   private tailMuzzleFlashes: THREE.Group[] = [];
   private tailFlashT: number[] = [];
   private tailOffsets: THREE.Vector3[] = [];
@@ -406,13 +475,14 @@ export class Ship {
   }
   boosting = false;
   zooming = false;
-  private rocketQueued = false;
   private lastHit = -99;
   private home = { x: 0, z: 0, yaw: 0 };
 
   constructor(private game: Game, x: number, z: number, yaw: number, variant: ShipVariant = 'starfighter') {
     this.variant = variant;
     this.spec = SHIP_SPECS[variant];
+    this.abilities = getShipAbilityLoadout(variant);
+    this.usesTargetLock = shipUsesTargetLock(variant);
     this.home = { x, z, yaw };
 
     const fotgBuilt = buildFotgFighterMesh(variant);
@@ -507,6 +577,7 @@ export class Ship {
     this.state = 'landed'; this.speed = 0; this.throttle = 0.4;
     this.hull = this.spec.maxHull; this.shields = this.spec.maxShields; this.heat = 0; this.boost = 100;
     this.boosting = false; this.boostVis = 0; this.thrustVis = 0; this.throttleInput = 0; this.muzzleFlashT.fill(0);
+    this.resetAbilities();
     this.tailCD = 0.45; this.tailBurstLeft = 0; this.tailFollowLevel = 0; this.tailFlashT.fill(0);
     this.damagedEngineIdx = -1; this.dmgSmokeAcc = 0; this.dmgSparkAcc = 0; this.damageFireSprite.visible = false;
     this.sfoilTarget = 0; this.sfoilOpen = 0;
@@ -526,6 +597,7 @@ export class Ship {
     this.state = 'landed'; this.speed = 0; this.throttle = 0.4;
     this.hull = this.spec.maxHull; this.shields = this.spec.maxShields; this.heat = 0; this.boost = 100;
     this.boosting = false; this.boostVis = 0; this.thrustVis = 0; this.throttleInput = 0; this.muzzleFlashT.fill(0);
+    this.resetAbilities();
     this.tailCD = 0.45; this.tailBurstLeft = 0; this.tailFollowLevel = 0; this.tailFlashT.fill(0);
     this.damagedEngineIdx = -1; this.dmgSmokeAcc = 0; this.dmgSparkAcc = 0; this.damageFireSprite.visible = false;
     this.sfoilTarget = 0; this.sfoilOpen = 0;
@@ -549,6 +621,7 @@ export class Ship {
     this.overheated = false;
     this.boost = 100;
     this.boosting = false;
+    this.resetAbilities();
     this.damagedEngineIdx = -1;
     this.dmgSmokeAcc = 0;
     this.dmgSparkAcc = 0;
@@ -584,6 +657,104 @@ export class Ship {
   get forward() { return _v.set(0, 0, 1).applyQuaternion(this.q).clone(); }
   get up() { return _v.set(0, 1, 0).applyQuaternion(this.q).clone(); }
   get altitude() { return this.pos.y - this.game.phys.floorAt(this.pos.x, this.pos.z, this.pos.y + 4); }
+
+  private resetAbilities() {
+    this.slot1CD = 0;
+    this.slot2CD = 0;
+    this.slot1ActiveT = 0;
+    this.slot2ActiveT = 0;
+    this.slot1Queued = false;
+    this.slot2Queued = false;
+    this.cloakUnshimmerT = 0;
+    this.salvoLeft = 0;
+    this.salvoTimer = 0;
+    this.salvoTarget = null;
+    this.compBeamDmgAcc = 0;
+    if (this.compositeBeamFx) {
+      this.compositeBeamFx.root.visible = false;
+      this.compositeBeamFx.impactGlow.visible = false;
+    }
+    if (this.auraRing) this.auraRing.visible = false;
+  }
+
+  isAbilityActive(id: ShipAbilityId): boolean {
+    if (id === 'afterburner') return this.boosting;
+    return (
+      (this.abilities.slot1.id === id && this.slot1ActiveT > 0) ||
+      (this.abilities.slot2.id === id && this.slot2ActiveT > 0)
+    );
+  }
+
+  /** True when Stygium Cloak or Electronic Countermeasures is actively hiding this ship from enemy AI tracking. */
+  get isRadarHidden(): boolean {
+    return this.isAbilityActive('stygium_cloak') || this.isAbilityActive('ecm_jammer');
+  }
+
+  private slotMaxCooldown(slotSpec: ShipAbilitySlotSpec): number {
+    return slotSpec.cooldownOverride ?? SHIP_ABILITY_DEFS[slotSpec.id].cooldown;
+  }
+
+  getAbilityStatus(slotNum: 1 | 2): ShipAbilityHudState {
+    const slotSpec = slotNum === 1 ? this.abilities.slot1 : this.abilities.slot2;
+    const def = SHIP_ABILITY_DEFS[slotSpec.id];
+    if (slotSpec.id === 'afterburner') {
+      return {
+        id: slotSpec.id,
+        title: slotSpec.title,
+        touchLabel: slotSpec.touchLabel,
+        accent: def.accent,
+        mode: 'hold',
+        active: this.boosting,
+        ready: this.boost > 8,
+        fillFrac: clamp(this.boost / 100, 0, 1),
+        cooldownSec: 0,
+        activeSec: 0,
+      };
+    }
+    const cd = slotNum === 1 ? this.slot1CD : this.slot2CD;
+    const actT = slotNum === 1 ? this.slot1ActiveT : this.slot2ActiveT;
+    const maxCd = Math.max(0.1, this.slotMaxCooldown(slotSpec));
+    if (actT > 0 && def.duration > 0) {
+      return {
+        id: slotSpec.id,
+        title: slotSpec.title,
+        touchLabel: slotSpec.touchLabel,
+        accent: def.accent,
+        mode: 'tap',
+        active: true,
+        ready: false,
+        fillFrac: clamp(actT / def.duration, 0, 1),
+        cooldownSec: 0,
+        activeSec: actT,
+      };
+    }
+    if (cd > 0) {
+      return {
+        id: slotSpec.id,
+        title: slotSpec.title,
+        touchLabel: slotSpec.touchLabel,
+        accent: def.accent,
+        mode: 'tap',
+        active: false,
+        ready: false,
+        fillFrac: clamp(1 - cd / maxCd, 0, 1),
+        cooldownSec: cd,
+        activeSec: 0,
+      };
+    }
+    return {
+      id: slotSpec.id,
+      title: slotSpec.title,
+      touchLabel: slotSpec.touchLabel,
+      accent: def.accent,
+      mode: 'tap',
+      active: false,
+      ready: true,
+      fillFrac: 1,
+      cooldownSec: 0,
+      activeSec: 0,
+    };
+  }
 
   // ---------------------------------------------------------------- input (per frame)
   pre(dt: number) {
@@ -623,11 +794,20 @@ export class Ship {
       this.game.research.log('ship_takeoff', {});
     }
 
-    if (
-      this.state === 'flying' &&
-      (inp.padPressed(PAD.RB) || inp.pressed('KeyE') || inp.pressed('KeyR'))
-    ) {
-      this.rocketQueued = true;
+    if (this.state === 'flying') {
+      if (
+        this.abilities.slot1.id !== 'afterburner' &&
+        (inp.pressed('ShiftLeft') ||
+          inp.pressed('ShiftRight') ||
+          inp.pressed('KeyQ') ||
+          inp.padPressed(PAD.LB) ||
+          inp.padPressed(PAD.A))
+      ) {
+        this.slot1Queued = true;
+      }
+      if (inp.padPressed(PAD.RB) || inp.pressed('KeyE') || inp.pressed('KeyR')) {
+        this.slot2Queued = true;
+      }
     }
 
     // Toggle X-Wing / ARC-170 S-foils open/closed in flight (X on keyboard or D-pad Left on gamepad)
@@ -668,6 +848,18 @@ export class Ship {
   damage(n: number) {
     if (this.state === 'destroyed') return;
     if (this.occupied && this.game.hyperspace?.isInTunnel()) return;
+    if (this.isAbilityActive('jedi_focus')) {
+      // Jedi combat precognition deflects 72% of incoming laser energy with cyan Force sparks
+      n *= 0.28;
+      this.game.fx.burst(this.pos, 0x7ef2ff, 10, 8, { life: 0.22, gravity: 0 });
+    } else if (this.isAbilityActive('stygium_cloak')) {
+      n *= 0.25;
+    } else if (this.isAbilityActive('ecm_jammer')) {
+      n *= 0.34;
+    }
+    if (this.isAbilityActive('shield_surge')) {
+      n *= 0.65;
+    }
     this.lastHit = this.game.time;
     const hadShields = this.shields > 0;
     if (this.shields > 0) { this.shields -= n; if (this.shields < 0) { this.hull += this.shields; this.shields = 0; } }
@@ -691,6 +883,7 @@ export class Ship {
     const wasAirborne = this.state === 'flying' || this.state === 'takeoff' || this.state === 'landing';
     this.state = 'destroyed'; this.stateT = 0;
     this.boosting = false;
+    this.resetAbilities();
     this.damageFireSprite.visible = false;
     if (this.cockpitRoot) this.cockpitRoot.visible = false;
     this.model.visible = true;
@@ -726,10 +919,49 @@ export class Ship {
   fixed(h: number) {
     const game = this.game, inp = game.input;
     this.stateT += h;
-    this.fireCD -= h; this.missileCD -= h;
-    this.heat = Math.max(0, this.heat - (this.overheated ? 0.35 : 0.22) * h);
-    if (this.overheated && this.heat < 0.25) this.overheated = false;
-    if (game.time - this.lastHit > 4) this.shields = Math.min(this.spec.maxShields, this.shields + this.spec.shieldRegen * h);
+    this.fireCD -= h;
+    this.missileCD = Math.max(0, this.slot2CD);
+    if (this.slot1ActiveT > 0) {
+      this.slot1ActiveT = Math.max(0, this.slot1ActiveT - h);
+    } else if (this.slot1CD > 0) {
+      this.slot1CD = Math.max(0, this.slot1CD - h);
+    }
+    if (this.slot2ActiveT > 0) {
+      this.slot2ActiveT = Math.max(0, this.slot2ActiveT - h);
+    } else if (this.slot2CD > 0) {
+      this.slot2CD = Math.max(0, this.slot2CD - h);
+    }
+    if (this.cloakUnshimmerT > 0) {
+      this.cloakUnshimmerT = Math.max(0, this.cloakUnshimmerT - h);
+      if (this.cloakUnshimmerT <= 0) {
+        if (this.abilities.slot1.id === 'stygium_cloak') this.slot1ActiveT = 0;
+        if (this.abilities.slot2.id === 'stygium_cloak') this.slot2ActiveT = 0;
+      }
+    }
+
+    const noHeatActive =
+      this.isAbilityActive('heat_sink') ||
+      this.isAbilityActive('weapon_overcharge') ||
+      this.isAbilityActive('jedi_focus');
+    if (noHeatActive) {
+      this.heat = 0;
+      this.overheated = false;
+    } else {
+      this.heat = Math.max(0, this.heat - (this.overheated ? 0.35 : 0.22) * h);
+      if (this.overheated && this.heat < 0.25) this.overheated = false;
+    }
+
+    if (this.isAbilityActive('astromech_repair')) {
+      this.hull = Math.min(this.spec.maxHull, this.hull + this.spec.maxHull * 0.10 * h);
+      this.shields = Math.min(this.spec.maxShields, this.shields + this.spec.maxShields * 0.14 * h);
+    }
+
+    const shieldCap = this.isAbilityActive('shield_surge') ? this.spec.maxShields * 1.6 : this.spec.maxShields;
+    if (this.shields > shieldCap) {
+      this.shields = Math.max(shieldCap, this.shields - this.spec.shieldRegen * 1.8 * h);
+    } else if (game.time - this.lastHit > 4 && this.shields < this.spec.maxShields) {
+      this.shields = Math.min(this.spec.maxShields, this.shields + this.spec.shieldRegen * h);
+    }
 
     switch (this.state) {
       case 'destroyed':
@@ -785,7 +1017,8 @@ export class Ship {
     if (game.hyperspace?.isInTunnel()) {
       this.boosting = false;
       this.zooming = false;
-      this.rocketQueued = false;
+      this.slot1Queued = false;
+      this.slot2Queued = false;
       this.stick.set(0, 0);
       this.rollSmoothed = 0;
       this.roll = 0;
@@ -806,16 +1039,14 @@ export class Ship {
     // Zoom in: LT (gamepad) or RMB (mouse) — tightens FOV and precision aim like Battlefront II!
     this.zooming = inp.mouseDown(2) || inp.pad.lt > 0.35 || inp.padDown(PAD.LT);
 
-    // Boost (or Seismic Charge on Firespray Gunship!): LB, A, or Shift (L3 toggles Hide UI)
-    const boostInput = inp.down('ShiftLeft') || inp.down('ShiftRight') || inp.padDown(PAD.LB) || inp.padDown(PAD.A);
-    if (this.variant === 'firespray') {
-      this.boosting = false;
-      if (boostInput && !this.seismicTriggerHeld && this.boost >= 99.5) {
-        this.dropSeismicCharge();
-      }
-      this.seismicTriggerHeld = boostInput;
-      this.boost = Math.min(100, this.boost + 11.5 * h);
-    } else {
+    // Slot 1 Ability: Afterburner Boost (hold Shift / Q / LB / A) OR Tactical Tap Ability
+    const boostInput =
+      inp.down('ShiftLeft') ||
+      inp.down('ShiftRight') ||
+      inp.down('KeyQ') ||
+      inp.padDown(PAD.LB) ||
+      inp.padDown(PAD.A);
+    if (this.abilities.slot1.id === 'afterburner') {
       const wasBoosting = this.boosting;
       this.boosting = boostInput && this.boost > 0;
       if (this.boosting && !wasBoosting) {
@@ -824,18 +1055,27 @@ export class Ship {
       }
       if (this.boosting) this.boost = Math.max(0, this.boost - 24 * h);
       else this.boost = Math.min(100, this.boost + 11 * h);
+    } else {
+      this.boosting = false;
+      this.boost = 100;
+      if (this.slot1Queued) {
+        this.slot1Queued = false;
+        this.tryActivateSlot(1);
+      }
     }
 
     const foilSpeedBonus = this.foilPivots.length > 0 && this.sfoilOpen < 0.35 ? 1.15 : 1.0;
+    const abilitySpeedBonus =
+      this.isAbilityActive('stygium_cloak') || this.isAbilityActive('jedi_focus') ? 1.22 : 1.0;
     const brakeHold = !this.boosting && thrIn < -0.08 ? clamp(-thrIn, 0, 1) : 0;
     const baseTarget = this.boosting
       ? this.spec.boostSpeed
       : Math.max(8, this.spec.cruiseMin * (1 - 0.36 * brakeHold) + this.throttle * this.spec.cruiseSpan);
-    const target = baseTarget * (brakeHold > 0.1 ? 1.0 : foilSpeedBonus);
+    const target = baseTarget * (brakeHold > 0.1 ? 1.0 : foilSpeedBonus * abilitySpeedBonus);
     const speedResponse = this.boosting ? 2.4 : brakeHold > 0 ? 3.8 : 1.85;
     this.speed = damp(this.speed, target, speedResponse, h);
 
-    // Roll: A/D or Left Stick X (switched sticks: LS = throttle/roll, RS = pitch/yaw; LB = boost, RB = auto-targeting rockets!)
+    // Roll: A/D or Left Stick X
     const kbRoll = (inp.down('KeyD') || inp.down('ArrowRight') ? 1 : 0) - (inp.down('KeyA') || inp.down('ArrowLeft') ? 1 : 0);
     const rawLx = (inp.pad.connected || inp.virtualStick.active) ? clamp(inp.pad.lx, -1, 1) : 0;
     const padStickRoll =
@@ -843,12 +1083,13 @@ export class Ship {
         ? rawLx
         : Math.sign(rawLx) * Math.pow(Math.abs(rawLx), 1.4);
     const rollIn = clamp(kbRoll + padStickRoll, -1, 1);
-    const maxRollSpd = this.spec.rollSpeed ?? 1.72;
+    const focusAgilMult = this.isAbilityActive('jedi_focus') ? 1.38 : 1.0;
+    const maxRollSpd = (this.spec.rollSpeed ?? 1.72) * focusAgilMult;
     this.rollSmoothed = damp(this.rollSmoothed, rollIn, maxRollSpd > 3.0 ? 15.0 : 8.5, h);
 
     // rotation rates (local): inverted yoke by default (pull back = nose up); zooming tightens aim precision
     const zoomSens = this.zooming ? 0.56 : 1.0;
-    const agility = clamp(1.25 - this.speed / 460, 0.72, 1.25) * this.spec.agility * zoomSens;
+    const agility = clamp(1.25 - this.speed / 460, 0.72, 1.25) * this.spec.agility * focusAgilMult * zoomSens;
     const pitchSign = this.game.invertFlightY ? -1 : 1;
     const pitchRate = this.stick.y * pitchSign * 1.26 * agility;
     const yawRate = -this.stick.x * 0.65 * agility;
@@ -899,10 +1140,11 @@ export class Ship {
       this.damage(18);
       game.fx.burst(this.pos, 0x80d8ff, 18, 9, { life: 0.3, gravity: 0 });
     }
-    // weapons: RT / X / LMB fires lasers (disabled while boosting / power diverted to engines)
+    // weapons: RT / X / LMB fires lasers (disabled while boosting / power diverted to engines, or while channeling B-Wing Composite Beam)
     const fireHeld = inp.mouseDown(0) || inp.pad.rt > 0.35 || inp.padDown(PAD.RT) || inp.padDown(PAD.X);
-    if (!this.boosting && fireHeld && this.fireCD <= 0 && !this.overheated) this.fireLaser();
-    this.updateLock(h);
+    const beamChanneling = this.isAbilityActive('composite_beam');
+    if (!this.boosting && !beamChanneling && fireHeld && this.fireCD <= 0 && !this.overheated) this.fireLaser();
+    this.updateLockAndAbilities(h);
     if (this.variant === 'arc170' || this.variant === 'ywing' || this.variant === 'lambda' || this.variant === 'cis_shuttle') {
       this.updateTailTurret(h);
     }
@@ -922,49 +1164,78 @@ export class Ship {
   }
 
   private fireLaser() {
-    this.fireCD = this.spec.fireCD;
+    const overcharged = this.isAbilityActive('weapon_overcharge');
+    const heatSink = this.isAbilityActive('heat_sink');
+    const jediFocus = this.isAbilityActive('jedi_focus');
+    const cloakedAmbush = this.isAbilityActive('stygium_cloak');
+    if (cloakedAmbush && this.cloakUnshimmerT <= 0) {
+      this.cloakUnshimmerT = 0.38;
+    }
+
+    this.fireCD = overcharged
+      ? this.spec.fireCD * 1.18
+      : heatSink
+        ? this.spec.fireCD * 0.76
+        : this.spec.fireCD;
+
     const useFoilMuzzles = this.foilPivots.length > 0 && this.foilPivots.length === this.muzzleFlashes.length;
     const count = Math.max(1, useFoilMuzzles ? this.foilPivots.length : this.muzzleOffsets.length);
-    this.wing = (this.wing + 1) % count;
-    let muzzle: THREE.Vector3;
-    const indexedFoil = this.foilPivots.find((fp) => fp.muzzleIdx === this.wing && fp.muzzleObj);
-    const foilMuzzleObj = indexedFoil?.muzzleObj ?? (useFoilMuzzles ? this.foilPivots[this.wing]?.muzzleObj : undefined);
-    if (foilMuzzleObj) {
-      this.group.updateMatrixWorld(true);
-      muzzle = foilMuzzleObj.getWorldPosition(new THREE.Vector3());
-    } else {
-      muzzle = this.muzzleOffsets[this.wing].clone().applyQuaternion(this.q).add(this.pos);
-    }
-    // converge on a point 250 m ahead (slight aim assist toward the lead marker if close)
+
+    // converge on a point 250 m ahead (wider gimbal auto-tracking cone when Nantex Gimbal Overdrive or Overcharge is active!)
     let aim = this.pos.clone().addScaledVector(this.forward, 250);
+    const boltSpd = (overcharged ? 640 : 560) + this.speed;
     const lead = this.game.assault?.active
-      ? this.game.assault.leadPoint(this.pos, this.forward, 560 + this.speed)
+      ? this.game.assault.leadPoint(this.pos, this.forward, boltSpd)
       : this.game.nonnah?.active
-        ? this.game.nonnah.leadPoint(this.pos, this.forward, 560 + this.speed)
+        ? this.game.nonnah.leadPoint(this.pos, this.forward, boltSpd)
         : this.game.sullust?.active
-          ? this.game.sullust.leadPoint(this.pos, this.forward, 560 + this.speed)
+          ? this.game.sullust.leadPoint(this.pos, this.forward, boltSpd)
           : this.game.jediStarfighter?.active
-            ? this.game.jediStarfighter.leadPoint(this.pos, this.forward, 560 + this.speed)
+            ? this.game.jediStarfighter.leadPoint(this.pos, this.forward, boltSpd)
         : this.game.space?.inSpace
-          ? this.game.space.leadPoint(this.pos, this.forward, 560 + this.speed)
-          : this.game.enemies.leadPoint(this.pos, this.forward, 560 + this.speed);
-    if (lead && lead.angle < 0.055) aim = lead.point;
-    const dir = aim.sub(muzzle).normalize();
-    this.game.bolts.fire(muzzle, dir.multiplyScalar(560 + this.speed), 'player', {
-      color: this.spec.laserColor,
-      damage: this.spec.laserDmg,
-      life: 1.6,
-      length: 5,
-      width: 1.6,
-    });
+          ? this.game.space.leadPoint(this.pos, this.forward, boltSpd)
+          : this.game.enemies.leadPoint(this.pos, this.forward, boltSpd);
+    const maxAssistAngle = overcharged && this.variant === 'nantex' ? 0.19 : overcharged ? 0.085 : 0.055;
+    if (lead && lead.angle < maxAssistAngle) aim = lead.point;
 
-    // Muzzle flash on active cannon + subtle spark + very light haptic tick
-    this.muzzleFlashT[this.wing] = 0.055;
-    this.game.fx.burst(muzzle, this.spec.laserColor, 3, 4.5, { life: 0.09, gravity: 0, drag: 5 });
-    if (this.occupied) this.game.input.rumble(40, 0.13, 0.05);
+    const fireBarrel = (barrelIdx: number, dmgScale: number) => {
+      let muzzle: THREE.Vector3;
+      const indexedFoil = this.foilPivots.find((fp) => fp.muzzleIdx === barrelIdx && fp.muzzleObj);
+      const foilMuzzleObj = indexedFoil?.muzzleObj ?? (useFoilMuzzles ? this.foilPivots[barrelIdx]?.muzzleObj : undefined);
+      if (foilMuzzleObj) {
+        this.group.updateMatrixWorld(true);
+        muzzle = foilMuzzleObj.getWorldPosition(new THREE.Vector3());
+      } else {
+        muzzle = this.muzzleOffsets[barrelIdx % this.muzzleOffsets.length].clone().applyQuaternion(this.q).add(this.pos);
+      }
+      const dir = aim.clone().sub(muzzle).normalize();
+      this.game.bolts.fire(muzzle, dir.multiplyScalar(boltSpd), 'player', {
+        color: this.spec.laserColor,
+        damage: this.spec.laserDmg * dmgScale * (cloakedAmbush ? 1.60 : 1.0),
+        life: 1.6,
+        length: overcharged || cloakedAmbush ? 6.4 : 5,
+        width: overcharged || cloakedAmbush ? 2.15 : 1.6,
+      });
+      if (this.muzzleFlashT.length > barrelIdx) this.muzzleFlashT[barrelIdx] = 0.06;
+      this.game.fx.burst(muzzle, this.spec.laserColor, 3, 4.5, { life: 0.09, gravity: 0, drag: 5 });
+    };
 
-    this.heat += this.spec.heatPerShot;
-    if (this.heat >= 1) { this.overheated = true; this.heat = 1; this.game.hud.toast('Lasers overheated!', '#ff8040'); }
+    if (overcharged) {
+      // Linked multi-barrel Laser Barrage / Special Modifications volley!
+      const perBarrelScale = count >= 4 ? 0.56 : count === 3 ? 0.72 : 0.94;
+      this.group.updateMatrixWorld(true);
+      for (let b = 0; b < count; b++) fireBarrel(b, perBarrelScale);
+    } else {
+      this.wing = (this.wing + 1) % count;
+      fireBarrel(this.wing, 1.0);
+    }
+
+    if (this.occupied) this.game.input.rumble(overcharged ? 55 : 40, overcharged ? 0.20 : 0.13, overcharged ? 0.09 : 0.05);
+
+    if (!overcharged && !heatSink && !jediFocus) {
+      this.heat += this.spec.heatPerShot;
+      if (this.heat >= 1) { this.overheated = true; this.heat = 1; this.game.hud.toast('Lasers overheated!', '#ff8040'); }
+    }
     const extA = this.game.audio as unknown as { awingLaser?: () => void; yt1300Laser?: () => void };
     if (this.variant === 'yt1300' && extA.yt1300Laser) {
       extA.yt1300Laser();
@@ -998,34 +1269,248 @@ export class Ship {
     return this.game.enemies.bestTarget(this.pos, this.forward, 1300, 0.18);
   }
 
-  private updateLock(h: number) {
-    // Passive auto-targeting: automatically tracks the best target in the forward cone so RB / E launches homing rockets instantly!
-    const cand = this.bestLockTarget();
-    if (cand && cand.alive) {
-      if (cand === this.lock.target) {
-        this.lock.t = Math.min(1, this.lock.t + h * 3.5);
+  private updateLockAndAbilities(h: number) {
+    if (this.usesTargetLock) {
+      const cand = this.bestLockTarget();
+      if (cand && cand.alive) {
+        if (cand === this.lock.target) {
+          this.lock.t = Math.min(1, this.lock.t + h * 3.5);
+        } else {
+          this.lock.target = cand;
+          this.lock.t = 0.45;
+        }
       } else {
-        this.lock.target = cand;
-        this.lock.t = 0.45;
+        this.lock.target = null;
+        this.lock.t = 0;
       }
     } else {
       this.lock.target = null;
       this.lock.t = 0;
     }
 
-    if (this.rocketQueued) {
-      this.rocketQueued = false;
-      if (!this.boosting && this.missileCD <= 0) {
-        if (
-          this.game.jediStarfighter?.active &&
-          (this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan') &&
-          this.game.jediStarfighter.triggerForceLightning(this)
-        ) {
-          this.missileCD = 2.0;
-        } else {
-          this.fireMissile(this.lock.target && this.lock.target.alive ? this.lock.target : null);
+    if (this.slot2Queued) {
+      this.slot2Queued = false;
+      if (!this.boosting) {
+        this.tryActivateSlot(2);
+      }
+    }
+
+    // Staggered 3-missile Concussion Salvo queue
+    if (this.salvoLeft > 0) {
+      this.salvoTimer -= h;
+      if (this.salvoTimer <= 0) {
+        this.salvoLeft--;
+        this.salvoTimer = 0.13;
+        this.salvoSide = -this.salvoSide;
+        const tgt = this.salvoTarget && this.salvoTarget.alive
+          ? this.salvoTarget
+          : (this.lock.target && this.lock.target.alive ? this.lock.target : null);
+        this.launchConcussionWarhead(tgt, this.salvoSide * 1.15);
+      }
+    }
+
+    // Active CIS Buzz-Droid Sabotage Swarms sawing enemy hulls over 4 seconds
+    for (let i = this.buzzSwarms.length - 1; i >= 0; i--) {
+      const sw = this.buzzSwarms[i];
+      if (!sw.target.alive || sw.timeLeft <= 0) {
+        this.buzzSwarms.splice(i, 1);
+        continue;
+      }
+      sw.timeLeft -= h;
+      sw.tickAcc += h;
+      if (sw.tickAcc >= 0.40) {
+        sw.tickAcc -= 0.40;
+        this.game.fx.burst(sw.target.pos, 0xffcc38, 12, 10, { life: 0.24, gravity: 0 });
+        this.game.fx.burst(sw.target.pos, 0x58e8ff, 8, 8, { life: 0.20, gravity: 0 });
+        (this.game.audio as unknown as { buzzDroidLatch?: (at?: THREE.Vector3) => void }).buzzDroidLatch?.(sw.target.pos);
+        this.game.damagePointFromPlayer(sw.target.pos, 11.5, false);
+      }
+    }
+
+    // B-Wing Composite Superlaser Beam continuous ray-damage ticks
+    if (this.isAbilityActive('composite_beam')) {
+      this.compBeamDmgAcc += h;
+      if (this.compBeamDmgAcc >= 0.075) {
+        this.compBeamDmgAcc -= 0.075;
+        const focalWorld = _v3.set(0, -1.6 * 0.82, 7.6 * 0.82).applyQuaternion(this.q).add(this.pos);
+        const hitPt = new THREE.Vector3();
+        const res = this.game.tracePlayerBeam(focalWorld, this.forward, 380, 20.5, hitPt);
+        if (res.hit) {
+          this.game.fx.burst(hitPt, 0x4eff7a, 10, 14, { life: 0.22, gravity: 0 });
+          this.game.fx.burst(hitPt, 0xffaa38, 6, 9, { life: 0.16, gravity: 0 });
         }
       }
+    }
+  }
+
+  private tryActivateSlot(slotNum: 1 | 2) {
+    const slotSpec = slotNum === 1 ? this.abilities.slot1 : this.abilities.slot2;
+    const def = SHIP_ABILITY_DEFS[slotSpec.id];
+    const cd = slotNum === 1 ? this.slot1CD : this.slot2CD;
+    const act = slotNum === 1 ? this.slot1ActiveT : this.slot2ActiveT;
+    if (cd > 0 || act > 0) return;
+
+    const maxCd = this.slotMaxCooldown(slotSpec);
+    const setTimers = (duration: number, cooldown: number) => {
+      if (slotNum === 1) {
+        this.slot1ActiveT = duration;
+        this.slot1CD = cooldown;
+      } else {
+        this.slot2ActiveT = duration;
+        this.slot2CD = cooldown;
+      }
+    };
+
+    const extA = this.game.audio as unknown as {
+      astromechChirp?: () => void;
+      shieldSurge?: () => void;
+      ecmPulse?: () => void;
+      heatSinkVent?: () => void;
+      weaponOvercharge?: () => void;
+      compositeBeamFire?: () => void;
+      forceLightningArc?: () => void;
+      buzzDroidLatch?: (at?: THREE.Vector3) => void;
+    };
+    const locked = this.lock.target && this.lock.target.alive ? this.lock.target : null;
+
+    switch (slotSpec.id) {
+      case 'astromech_repair': {
+        setTimers(def.duration, maxCd);
+        this.damagedEngineIdx = -1;
+        this.damageFireSprite.visible = false;
+        this.hull = Math.min(this.spec.maxHull, this.hull + this.spec.maxHull * 0.45);
+        this.shields = Math.min(this.spec.maxShields, this.shields + this.spec.maxShields * 0.55);
+        if (this.occupied) {
+          this.game.input.rumble(135, 0.28, 0.36);
+          this.game.hud.flare('#4ef59a', 0.30, 0.5, 0.5, 0.34);
+          extA.astromechChirp?.();
+        }
+        this.triggerAuraRing(0x4ef59a);
+        break;
+      }
+      case 'shield_surge': {
+        setTimers(def.duration, maxCd);
+        this.shields = this.spec.maxShields * 1.60;
+        if (this.occupied) {
+          this.game.input.rumble(155, 0.35, 0.46);
+          this.game.hud.flare('#52dcff', 0.34, 0.5, 0.5, 0.34);
+          extA.shieldSurge?.();
+        }
+        this.triggerAuraRing(0x52dcff);
+        break;
+      }
+      case 'ecm_jammer': {
+        setTimers(def.duration, maxCd);
+        if (this.occupied) {
+          this.game.input.rumble(125, 0.26, 0.32);
+          this.game.hud.flare('#9fa8ff', 0.30, 0.5, 0.5, 0.32);
+          extA.ecmPulse?.();
+        }
+        this.game.fx.burst(this.pos, 0x9fa8ff, 22, 16, { life: 0.36, gravity: 0 });
+        this.triggerAuraRing(0x9fa8ff);
+        break;
+      }
+      case 'stygium_cloak': {
+        setTimers(def.duration, maxCd);
+        this.cloakUnshimmerT = 0;
+        if (this.occupied) {
+          this.game.input.rumble(145, 0.30, 0.38);
+          this.game.hud.flare('#b488ff', 0.36, 0.5, 0.5, 0.36);
+          extA.ecmPulse?.();
+        }
+        this.game.fx.burst(this.pos, 0xb488ff, 24, 14, { life: 0.36, gravity: 0 });
+        break;
+      }
+      case 'jedi_focus': {
+        setTimers(def.duration, maxCd);
+        this.heat = 0;
+        this.overheated = false;
+        if (this.occupied) {
+          this.game.input.rumble(135, 0.28, 0.38);
+          this.game.hud.flare('#7cf2ff', 0.34, 0.5, 0.5, 0.32);
+          extA.shieldSurge?.();
+        }
+        this.triggerAuraRing(0x7cf2ff);
+        break;
+      }
+      case 'seismic_charge': {
+        setTimers(def.duration, maxCd);
+        this.dropSeismicCharge();
+        break;
+      }
+      case 'heat_sink': {
+        setTimers(def.duration, maxCd);
+        this.heat = 0;
+        this.overheated = false;
+        if (this.occupied) {
+          this.game.input.rumble(110, 0.24, 0.30);
+          this.game.hud.flare('#ffd454', 0.26, 0.5, 0.5, 0.26);
+          extA.heatSinkVent?.();
+        }
+        break;
+      }
+      case 'weapon_overcharge': {
+        setTimers(def.duration, maxCd);
+        this.heat = 0;
+        this.overheated = false;
+        if (this.occupied) {
+          this.game.input.rumble(165, 0.38, 0.52);
+          this.game.hud.flare('#ff6e48', 0.32, 0.5, 0.5, 0.30);
+          extA.weaponOvercharge?.();
+        }
+        break;
+      }
+      case 'composite_beam': {
+        setTimers(def.duration, maxCd);
+        this.compBeamDmgAcc = 0.075;
+        if (this.occupied) {
+          this.game.input.rumble(260, 0.52, 0.78);
+          this.game.hud.flare('#48ff7a', 0.42, 0.5, 0.5, 0.38);
+          extA.compositeBeamFire?.();
+        }
+        this.ensureCompositeBeamFx();
+        break;
+      }
+      case 'proton_torpedo': {
+        setTimers(0, maxCd);
+        this.fireProtonTorpedo(locked, 0, 115);
+        break;
+      }
+      case 'dual_torpedo': {
+        setTimers(0, maxCd);
+        this.fireProtonTorpedo(locked, -1.15, 88);
+        this.fireProtonTorpedo(locked, 1.15, 88);
+        break;
+      }
+      case 'missile_barrage': {
+        setTimers(def.duration, maxCd);
+        this.salvoTarget = locked;
+        this.salvoSide = 1;
+        this.launchConcussionWarhead(locked, -1.15);
+        this.salvoLeft = 2;
+        this.salvoTimer = 0.13;
+        break;
+      }
+      case 'buzz_droid_rocket': {
+        setTimers(0, maxCd);
+        this.fireBuzzDroidPod(locked);
+        break;
+      }
+      case 'force_lightning': {
+        setTimers(def.duration, maxCd);
+        if (
+          this.game.jediStarfighter?.active &&
+          this.game.jediStarfighter.triggerForceLightning(this)
+        ) {
+          extA.forceLightningArc?.();
+        } else {
+          this.castUniversalForceLightning();
+          extA.forceLightningArc?.();
+        }
+        break;
+      }
+      default:
+        break;
     }
   }
 
@@ -1212,18 +1697,361 @@ export class Ship {
     else this.game.audio.xwingLaser(_ttAudioPos);
   }
 
-  private fireMissile(t: LockableTarget | null) {
-    this.missileCD = this.spec.missileCD;
-    const muzzle = new THREE.Vector3(0, -0.6, 2).applyQuaternion(this.q).add(this.pos);
-    this.game.bolts.fire(muzzle, this.forward.multiplyScalar(this.speed + 145), 'player', {
+  private fireProtonTorpedo(t: LockableTarget | null, lateralOffset = 0, damage = 115) {
+    const muzzle = new THREE.Vector3(lateralOffset, -0.55, 2.2).applyQuaternion(this.q).add(this.pos);
+    this.game.bolts.fire(muzzle, this.forward.multiplyScalar(this.speed + 150), 'player', {
       kind: 'missile',
-      damage: 100,
+      color: 0x48dcff,
+      tailColor: 0x62e8ff,
+      trailColor: 0x70f0ff,
+      scale: lateralOffset !== 0 ? 0.90 : 1.0,
+      damage,
       life: 7,
-      homing: t ? { target: t, turn: 3.4 } : undefined,
+      homing: t ? { target: t, turn: 3.6 } : undefined,
     });
     if (this.occupied) this.game.input.rumble(220, 0.45, 0.72);
-    this.game.hud.toast(t ? 'Auto-target rocket away!' : 'Rocket away');
     this.game.audio.protonTorpedo();
+  }
+
+  private launchConcussionWarhead(t: LockableTarget | null, lateralOffset: number) {
+    const muzzle = new THREE.Vector3(lateralOffset, -0.5, 2.1).applyQuaternion(this.q).add(this.pos);
+    const vel = this.forward.multiplyScalar(this.speed + 165);
+    this.game.bolts.fire(muzzle, vel, 'player', {
+      kind: 'missile',
+      color: 0xff8428,
+      tailColor: 0xffaa44,
+      trailColor: 0xff9238,
+      scale: 0.78,
+      damage: 60,
+      life: 6.5,
+      homing: t ? { target: t, turn: 3.9 } : undefined,
+    });
+    if (this.occupied) this.game.input.rumble(150, 0.34, 0.52);
+    this.game.audio.protonTorpedo();
+  }
+
+  private fireBuzzDroidPod(t: LockableTarget | null) {
+    const muzzle = new THREE.Vector3(0, -0.45, 2.2).applyQuaternion(this.q).add(this.pos);
+    this.game.bolts.fire(muzzle, this.forward.multiplyScalar(this.speed + 158), 'player', {
+      kind: 'missile',
+      color: 0xff2e92,
+      tailColor: 0xc858ff,
+      trailColor: 0xff3ea0,
+      scale: 0.92,
+      damage: 64,
+      life: 7,
+      homing: t ? { target: t, turn: 4.1 } : undefined,
+      onHit: (hitPos) => this.attachBuzzDroidSwarm(hitPos, t),
+    });
+    if (this.occupied) this.game.input.rumble(200, 0.42, 0.65);
+    this.game.audio.protonTorpedo();
+  }
+
+  private attachBuzzDroidSwarm(hitPos: THREE.Vector3, preferred: LockableTarget | null) {
+    this.game.fx.burst(hitPos, 0xffcc38, 22, 16, { life: 0.42, gravity: 0 });
+    this.game.fx.burst(hitPos, 0xff3ca4, 16, 12, { life: 0.35, gravity: 0 });
+    (this.game.audio as unknown as { buzzDroidLatch?: (at?: THREE.Vector3) => void }).buzzDroidLatch?.(hitPos);
+
+    let victim: LockableTarget | null =
+      preferred && preferred.alive && preferred.pos.distanceTo(hitPos) < 42 ? preferred : null;
+    if (!victim) {
+      let bestD = 38;
+      for (const cand of this.game.collectEnemyTargets()) {
+        if (!cand.alive) continue;
+        const d = cand.pos.distanceTo(hitPos);
+        if (d < bestD) {
+          bestD = d;
+          victim = cand;
+        }
+      }
+    }
+    if (victim) {
+      this.buzzSwarms.push({ target: victim, timeLeft: 4.0, tickAcc: 0 });
+    }
+  }
+
+  /** Universal Jedi Starfighter Force Lightning chaining across up to 4 targets in ANY combat mode. */
+  private castUniversalForceLightning() {
+    const fwd = this.forward;
+    const nose = this.pos.clone().addScaledVector(fwd, 4.4);
+    this.game.fx.burst(nose, 0x92e8ff, 22, 14, { life: 0.32, gravity: 0 });
+    if (this.occupied) {
+      this.game.input.rumble(190, 0.44, 0.68);
+      this.game.hud.flare('#8ce6ff', 0.32, 0.5, 0.5, 0.28);
+    }
+
+    const candidates: { t: LockableTarget; score: number }[] = [];
+    for (const t of this.game.collectEnemyTargets()) {
+      if (!t.alive) continue;
+      _v2.copy(t.pos).sub(this.pos);
+      const d = _v2.length();
+      if (d > 620 || d < 6) continue;
+      const dot = _v2.dot(fwd) / d;
+      if (dot < 0.26) continue;
+      candidates.push({ t, score: dot * 2.1 - d / 620 });
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    const struck = candidates.slice(0, 4).map((c) => c.t);
+
+    if (struck.length === 0) {
+      const dummyPos = this.pos.clone().addScaledVector(fwd, 185);
+      this.spawnUniversalLightningArc(true, nose, { pos: dummyPos, alive: true }, 0.34);
+      return;
+    }
+
+    for (let i = 0; i < struck.length; i++) {
+      const tgt = struck[i];
+      const fromShip = i === 0;
+      const origin = fromShip ? nose : struck[i - 1].pos.clone();
+      this.spawnUniversalLightningArc(fromShip, origin, tgt, 0.42);
+      const dmg = i === 0 ? 96 : 68;
+      this.game.fx.burst(tgt.pos, 0x8ad8ff, 20, 12, { life: 0.36, gravity: 0 });
+      this.game.damagePointFromPlayer(tgt.pos, dmg, false);
+    }
+  }
+
+  private spawnUniversalLightningArc(fromShip: boolean, fromPos: THREE.Vector3, target: LockableTarget, maxLife: number) {
+    if (!this.lightningCoreMat) {
+      this.lightningCoreMat = new THREE.LineBasicMaterial({
+        color: 0xf4fbff,
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      this.lightningGlowMat = new THREE.LineBasicMaterial({
+        color: 0x58c8ff,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+    }
+    const segs = 13;
+    const coreGeo = new THREE.BufferGeometry();
+    coreGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((segs + 1) * 3), 3));
+    const glowGeo = new THREE.BufferGeometry();
+    glowGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((segs + 1) * 3), 3));
+    const core = new THREE.Line(coreGeo, this.lightningCoreMat);
+    const glow = new THREE.Line(glowGeo, this.lightningGlowMat!);
+    core.frustumCulled = false;
+    glow.frustumCulled = false;
+    this.game.scene.add(core, glow);
+    this.lightningArcs.push({
+      core,
+      glow,
+      fromShip,
+      fromPos: fromPos.clone(),
+      target,
+      life: maxLife,
+      maxLife,
+      seed: Math.random() * 100,
+    });
+  }
+
+  private updateUniversalLightningArcs(dt: number) {
+    if (this.lightningArcs.length === 0) return;
+    const fwd = this.forward;
+    for (let i = this.lightningArcs.length - 1; i >= 0; i--) {
+      const a = this.lightningArcs[i];
+      a.life -= dt;
+      if (a.life <= 0) {
+        this.game.scene.remove(a.core, a.glow);
+        a.core.geometry.dispose();
+        a.glow.geometry.dispose();
+        this.lightningArcs.splice(i, 1);
+        continue;
+      }
+      const p0 = a.fromShip ? _v2.copy(this.pos).addScaledVector(fwd, 4.2) : a.fromPos;
+      const p1 = a.target.pos;
+      const segs = 13;
+      const cArr = (a.core.geometry.getAttribute('position') as THREE.BufferAttribute).array as Float32Array;
+      const gArr = (a.glow.geometry.getAttribute('position') as THREE.BufferAttribute).array as Float32Array;
+      const jitter = Math.min(8.5, p0.distanceTo(p1) * 0.055);
+      const tPhase = this.game.time * 42 + a.seed;
+      for (let s = 0; s <= segs; s++) {
+        const f = s / segs;
+        const env = Math.sin(f * Math.PI);
+        const jx = Math.sin(tPhase + s * 2.7) * jitter * env;
+        const jy = Math.cos(tPhase * 1.13 + s * 3.4) * jitter * env;
+        const jz = Math.sin(tPhase * 0.87 + s * 4.1) * jitter * env;
+        const idx = s * 3;
+        const bx = lerp(p0.x, p1.x, f);
+        const by = lerp(p0.y, p1.y, f);
+        const bz = lerp(p0.z, p1.z, f);
+        cArr[idx] = bx + jx;
+        cArr[idx + 1] = by + jy;
+        cArr[idx + 2] = bz + jz;
+        gArr[idx] = bx + jx * 1.45;
+        gArr[idx + 1] = by + jy * 1.45;
+        gArr[idx + 2] = bz + jz * 1.45;
+      }
+      a.core.geometry.getAttribute('position').needsUpdate = true;
+      a.glow.geometry.getAttribute('position').needsUpdate = true;
+    }
+  }
+
+  private triggerAuraRing(colorHex: number) {
+    if (!this.auraRing) {
+      this.auraRingMat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      this.auraRing = new THREE.Mesh(
+        new THREE.RingGeometry(3.4, 4.4, 40).rotateX(-Math.PI / 2),
+        this.auraRingMat,
+      );
+      this.group.add(this.auraRing);
+    }
+    this.auraRingMat!.color.setHex(colorHex);
+    this.auraRing.visible = true;
+  }
+
+  private ensureCompositeBeamFx(): CompositeBeamFx {
+    if (this.compositeBeamFx) {
+      this.compositeBeamFx.root.visible = true;
+      return this.compositeBeamFx;
+    }
+    const root = new THREE.Group();
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0x38ff6a,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xf4fff2,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    const focalLocal = new THREE.Vector3(0, -1.6, 7.6);
+    // Unit-length cylinder along +Z starting at Z=0 -> Z=1 so scale.z sets exact beam length in meters!
+    const outerGeo = new THREE.CylinderGeometry(0.46, 0.62, 1, 10, 1, true).rotateX(Math.PI / 2);
+    outerGeo.translate(0, 0, 0.5);
+    const coreGeo = new THREE.CylinderGeometry(0.18, 0.24, 1, 8, 1, true).rotateX(Math.PI / 2);
+    coreGeo.translate(0, 0, 0.5);
+
+    const mainOuter = new THREE.Mesh(outerGeo, outerMat);
+    const mainCore = new THREE.Mesh(coreGeo, coreMat);
+    mainOuter.position.copy(focalLocal);
+    mainCore.position.copy(focalLocal);
+    mainOuter.frustumCulled = false;
+    mainCore.frustumCulled = false;
+    root.add(mainOuter, mainCore);
+
+    // 4 converging B-Wing airfoil emitter feeder beams meeting at focalLocal
+    const emitterPts = [
+      new THREE.Vector3(-5.15, 2.33, 3.15),
+      new THREE.Vector3(5.15, 2.33, 3.15),
+      new THREE.Vector3(0.0, 3.85, 1.35),
+      new THREE.Vector3(0.0, -7.72, 1.70),
+    ];
+    const feeders: THREE.Mesh[] = [];
+    for (const ep of emitterPts) {
+      const segVec = focalLocal.clone().sub(ep);
+      const len = segVec.length();
+      const fg = new THREE.CylinderGeometry(0.13, 0.16, len, 6, 1, true);
+      const fm = new THREE.Mesh(fg, outerMat);
+      fm.position.copy(ep).addScaledVector(segVec, 0.5);
+      fm.quaternion.setFromUnitVectors(UP, segVec.clone().normalize());
+      root.add(fm);
+      feeders.push(fm);
+    }
+
+    const focalGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: getShipFireTex(),
+        color: 0x82ffa4,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    focalGlow.position.copy(focalLocal);
+    focalGlow.scale.set(4.6, 4.6, 1);
+    root.add(focalGlow);
+
+    const impactGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: getShipFireTex(),
+        color: 0xa8ff88,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    impactGlow.scale.set(9.5, 9.5, 1);
+    impactGlow.visible = false;
+    this.game.scene.add(impactGlow);
+
+    this.model.add(root);
+    this.compositeBeamFx = {
+      root,
+      mainOuter,
+      mainCore,
+      feeders,
+      focalGlow,
+      impactGlow,
+      outerMat,
+      coreMat,
+    };
+    return this.compositeBeamFx;
+  }
+
+  private updateCompositeBeamAndAuras(dt: number) {
+    // 1. Holographic ship aura ring (Astromech Repair / Deflector Surge / ECM / Jedi Reflexes)
+    if (this.auraRing && this.auraRingMat) {
+      const hasAura =
+        this.isAbilityActive('astromech_repair') ||
+        this.isAbilityActive('shield_surge') ||
+        this.isAbilityActive('ecm_jammer') ||
+        this.isAbilityActive('jedi_focus');
+      this.auraRing.visible = hasAura && this.state === 'flying';
+      if (this.auraRing.visible) {
+        const wave = (this.game.time * 2.2) % 1;
+        this.auraRing.position.set(0, -1.6 + wave * 3.6, 0);
+        const sc = 0.78 + Math.sin(wave * Math.PI) * 0.55;
+        this.auraRing.scale.setScalar(sc);
+        this.auraRingMat.opacity = 0.65 * Math.sin(wave * Math.PI);
+      }
+    }
+
+    // 2. B-Wing 4-emitter converging Composite Superlaser Beam
+    if (this.compositeBeamFx) {
+      const beamOn = this.isAbilityActive('composite_beam') && this.state === 'flying';
+      this.compositeBeamFx.root.visible = beamOn;
+      if (!beamOn) {
+        this.compositeBeamFx.impactGlow.visible = false;
+      } else {
+        const focalWorld = _v2.set(0, -1.6 * 0.82, 7.6 * 0.82).applyQuaternion(this.q).add(this.pos);
+        const hitPt = _v3;
+        const res = this.game.tracePlayerBeam(focalWorld, this.forward, 380, 0, hitPt);
+        const localLen = Math.max(8, res.length / 0.82);
+        const pulse = 0.88 + Math.sin(this.game.time * 54) * 0.16;
+        this.compositeBeamFx.mainOuter.scale.set(pulse, pulse, localLen);
+        this.compositeBeamFx.mainCore.scale.set(pulse, pulse, localLen);
+        this.compositeBeamFx.focalGlow.scale.setScalar(4.4 * pulse);
+        if (res.hit) {
+          this.compositeBeamFx.impactGlow.visible = true;
+          this.compositeBeamFx.impactGlow.position.copy(hitPt);
+          this.compositeBeamFx.impactGlow.scale.setScalar(10.5 * pulse);
+        } else {
+          this.compositeBeamFx.impactGlow.visible = false;
+        }
+      }
+    }
+
+    this.updateUniversalLightningArcs(dt);
   }
 
   /**
@@ -1375,15 +2203,14 @@ export class Ship {
           this.game.fx.burst(p, 0x62f4ff, 58, 34, { life: 0.72, gravity: 0, drag: 1.3 });
           this.game.fx.burst(p, 0xffffff, 28, 22, { life: 0.42, gravity: 0, drag: 1.8 });
 
-          // Devastating 165 m AoE sonic blast damage!
+          // Devastating 165 m AoE sonic blast damage across ALL combat modes!
           let kills = 0;
           if (this.game.assault?.active) {
             kills = this.game.assault.seismicBlast(p, 165, 280);
-          } else if (this.game.space?.inSpace) {
-            // Damage nearby orbital TIEs / targets in Meridian Orbit or Order 66
-            for (const tgt of this.game.space.targets) {
+          } else {
+            for (const tgt of this.game.collectEnemyTargets()) {
               if (tgt.alive && tgt.pos.distanceTo(p) <= 165) {
-                tgt.damage(260);
+                this.game.damagePointFromPlayer(tgt.pos, 260, true);
                 if (!tgt.alive) kills++;
               }
             }
@@ -1471,9 +2298,10 @@ export class Ship {
       this.applyFoils();
     }
 
-    // V38 TIE Phantom Stygium Cloak shimmer while boosting!
+    // V38 TIE Phantom Stygium Cloak shimmer while cloaked!
     if (this.variant === 'tie_phantom') {
-      const cloakOp = this.boosting && active ? 0.24 : 1.0;
+      const cloaked = this.isAbilityActive('stygium_cloak') && active;
+      const cloakOp = cloaked ? 0.18 : 1.0;
       this.model.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const m = obj as THREE.Mesh;
@@ -1738,6 +2566,7 @@ export class Ship {
     }
 
     this.updateSeismicCharges(dt);
+    this.updateCompositeBeamAndAuras(dt);
     if (this.gearNode) {
       this.gearNode.visible = this.state === 'landed';
     }
