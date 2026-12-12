@@ -2196,9 +2196,11 @@ export class CoruscantSpeederMode {
     const mouseYaw = !inp.virtualStick.rightActive ? clamp(-inp.mouseDX * 0.016, -1.25, 1.25) : 0;
     const yawIn = clamp(kbYaw * 0.92 + padLx * 0.82 + padRx * 0.96 + mouseYaw, -1.25, 1.25);
 
-    // 2. Full 3D Vertical Pitch (soar to +585 m spires or dive to -204 m canyon floor fog!)
-    const invY = this.game.invertFlightY ? -1 : 1;
-    const kbPitch = (inp.down('ArrowUp') || inp.down('KeyR') ? 1 : 0) - (inp.down('ArrowDown') || inp.down('KeyF') ? 1 : 0);
+    // 2. Full 3D Vertical Pitch (inverted flight yoke by default matching starfighters: pull down = climb, push up = dive)
+    const invY = this.game.invertFlightY ? 1 : -1;
+    const arrowPitch = ((inp.down('ArrowDown') ? 1 : 0) - (inp.down('ArrowUp') ? 1 : 0)) * invY;
+    const rfPitch = (inp.down('KeyR') ? 1 : 0) - (inp.down('KeyF') ? 1 : 0);
+    const kbPitch = clamp(arrowPitch + rfPitch, -1, 1);
     const padRy = inp.pad.connected || inp.virtualStick.rightActive ? inp.pad.ry * invY : 0;
     const mousePitch = !inp.virtualStick.rightActive ? clamp(inp.mouseDY * 0.014 * invY, -1.2, 1.2) : 0;
     const pitchIn = clamp(kbPitch * 0.9 + padRy * 0.95 + mousePitch, -1.2, 1.2);
@@ -2858,21 +2860,21 @@ export class CoruscantSpeederMode {
     if (u < 0.34) {
       return {
         stage: 2,
-        title: '440 m Skyscraper Freefall Dive',
-        detail: 'Pitch nose-down into the vertical drop-shaft past 6 tiers of traffic toward the canyon floor fog!',
+        title: 'Vertical Skyscraper Freefall Dive',
+        detail: 'Pitch nose-down into the vertical drop-shaft past multi-tier traffic toward the canyon floor fog!',
       };
     }
     if (u < 0.62) {
       return {
         stage: 3,
         title: 'Deep Floor-Fog Power Couplings',
-        detail: 'Skim the glowing floor fog while weaving past crackling 3D plasma power couplings and fire blasters!',
+        detail: 'Skim the glowing floor fog while weaving past crackling plasma power couplings and fire blasters!',
       };
     }
     return {
       stage: 4,
       title: 'Outlander Neon Takedown',
-      detail: "Thread the lower neon skybridges and blast or close within 28 m to bring Zam's speeder down!",
+      detail: "Thread the lower neon skybridges and close in or blast Zam's speeder to bring her down!",
     };
   }
 

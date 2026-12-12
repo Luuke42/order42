@@ -1074,20 +1074,21 @@ export class CinematicFX {
       this.drawHotSpot(g, 350 * sx, 182 * sy, 136 * sx, 'rgba(248,252,255,0.86)', 'rgba(170,210,244,0)');
       this.drawHotSpot(g, 140 * sx, 190 * sy, 118 * sx, 'rgba(225,242,255,0.68)', 'rgba(145,188,228,0)');
     } else if (preset === 'scarif') {
-      grad.addColorStop(0.0, '#0a489e');
-      grad.addColorStop(0.34, '#3c9ee6');
-      grad.addColorStop(0.48, '#c6f0ff');
-      grad.addColorStop(0.52, '#f0fcff');
-      grad.addColorStop(0.62, '#22cabe');
-      grad.addColorStop(0.80, '#0e84a2');
-      grad.addColorStop(1.0, '#063e5c');
+      // Rogue One Scarif Tropical Marine Mist IBL: muted slate-cerulean zenith + humid silvery-celadon horizon + jade sandflat bounce
+      grad.addColorStop(0.0, '#26485e');
+      grad.addColorStop(0.34, '#6d9098');
+      grad.addColorStop(0.48, '#c2d2d0');
+      grad.addColorStop(0.52, '#dce6e3');
+      grad.addColorStop(0.64, '#49988f');
+      grad.addColorStop(0.82, '#1d5c62');
+      grad.addColorStop(1.0, '#0c2c36');
       g.fillStyle = grad;
       g.fillRect(0, 0, w, h);
-      this.drawHotSpot(g, 360 * sx, 56 * sy, 70 * sx, 'rgba(255,253,236,1)', 'rgba(255,230,150,0)');
+      this.drawHotSpot(g, 360 * sx, 58 * sy, 78 * sx, 'rgba(255,250,236,0.96)', 'rgba(210,224,218,0)');
       if (hiRes) {
-        this.drawHotSpot(g, 360 * sx, 56 * sy, 20 * sx, 'rgba(255,255,248,1)', 'rgba(255,246,210,0)');
+        this.drawHotSpot(g, 360 * sx, 58 * sy, 22 * sx, 'rgba(255,253,245,1)', 'rgba(245,244,226,0)');
       }
-      this.drawHotSpot(g, 360 * sx, 168 * sy, 118 * sx, 'rgba(134,250,238,0.66)', 'rgba(28,176,188,0)');
+      this.drawHotSpot(g, 356 * sx, 170 * sy, 128 * sx, 'rgba(126,208,196,0.56)', 'rgba(36,118,118,0)');
     } else if (preset === 'kamino') {
       grad.addColorStop(0.0, '#050b14');
       grad.addColorStop(0.40, '#16283a');

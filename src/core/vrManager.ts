@@ -576,33 +576,17 @@ export class VRManager {
     ctx.lineWidth = 2.5;
     ctx.strokeRect(3, 3, W - 6, H - 6);
 
-    const kmh = Math.round(ship.speed * 3.6);
-    ctx.fillStyle = '#e8fbff';
-    ctx.font = 'bold 28px Consolas, monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText(`${kmh}`, 14, 34);
-    ctx.fillStyle = '#78cde8';
-    ctx.font = 'bold 11px Consolas, monospace';
-    ctx.fillText('KM/H', 82, 33);
-
-    // Battle / Mission status top-right
-    let statusLine = ship.spec.name.toUpperCase();
-    if (this.game.assault?.active) {
-      const st = this.game.assault.getStatus();
-      statusLine = `${st.allianceTickets} VS ${st.empireTickets}`;
-    } else if (this.game.sullust?.active) {
-      statusLine = `SULLUST STG ${this.game.sullust.stage + 1}/4`;
-    }
-    ctx.fillStyle = '#8ce8ff';
-    ctx.font = 'bold 13px Consolas, monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText(statusLine, W - 14, 28);
-
+    const spdFrac = clamp(ship.speed / Math.max(1, ship.spec.boostSpeed), 0, 1);
     const shdFrac = ship.spec.maxShields > 0 ? clamp(ship.shields / ship.spec.maxShields, 0, 1) : 0;
     const hullFrac = clamp(ship.hull / Math.max(1, ship.spec.maxHull), 0, 1);
     const heatFrac = clamp(ship.heat, 0, 1);
     const ab1 = ship.getAbilityStatus(1);
     const ab2 = ship.getAbilityStatus(2);
+
+    ctx.fillStyle = '#8ce8ff';
+    ctx.font = 'bold 13px Consolas, monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(ship.spec.name.toUpperCase(), 14, 26);
 
     const drawBar = (x: number, y: number, w: number, label: string, frac: number, col: string) => {
       ctx.fillStyle = '#8ab8d0';
@@ -615,9 +599,10 @@ export class VRManager {
       ctx.fillRect(x + 42, y, Math.round((w - 42) * frac), 11);
     };
 
-    drawBar(14, 48, 172, 'SHD', shdFrac, '#48e4ff');
-    drawBar(14, 68, 172, 'HULL', hullFrac, hullFrac < 0.35 ? '#ff4438' : '#4ce88e');
-    drawBar(14, 88, 172, 'HEAT', heatFrac, ship.overheated ? '#ff2e1c' : '#ffaa38');
+    drawBar(14, 42, 172, 'SPD', spdFrac, ship.boosting ? '#e8feff' : '#7ae8ff');
+    drawBar(14, 62, 172, 'SHD', shdFrac, '#48e4ff');
+    drawBar(14, 82, 172, 'HULL', hullFrac, hullFrac < 0.35 ? '#ff4438' : '#4ce88e');
+    drawBar(14, 102, 172, 'HEAT', heatFrac, ship.overheated ? '#ff2e1c' : '#ffaa38');
 
     drawBar(202, 54, 168, 'AB1', ab1.fillFrac, ab1.active ? '#ffffff' : ab1.accent);
     drawBar(202, 80, 168, 'AB2', ab2.fillFrac, ab2.active ? '#ffffff' : ab2.accent);
@@ -649,22 +634,18 @@ export class VRManager {
     ctx.strokeRect(4, 24, W - 8, 76);
 
     const pr = this.game.podrace?.active ? this.game.podrace.getStatus() : null;
-    const rankStr = pr ? `POS ${pr.place}/${pr.totalRacers}` : 'PODRACER';
-    const lapStr = pr ? `LAP ${pr.lap}/${pr.totalLaps}` : '';
-    const kmh = `${Math.round(pod.speed * 3.6)} KM/H`;
+    const ord = pr ? (pr.place === 1 ? '1ST' : pr.place === 2 ? '2ND' : pr.place === 3 ? '3RD' : '4TH') : 'PODRACER';
+    const spdFrac = clamp((pod.speed * 3.6) / 880, 0, 1);
 
     ctx.fillStyle = '#ffd866';
     ctx.font = 'bold 22px Consolas, monospace';
     ctx.textAlign = 'left';
-    ctx.fillText(rankStr, 18, 68);
+    ctx.fillText(ord, 18, 68);
 
-    ctx.fillStyle = '#d8f6ff';
-    ctx.textAlign = 'center';
-    ctx.fillText(lapStr, W * 0.5, 68);
-
-    ctx.fillStyle = pod.boosting ? '#6cf8ff' : '#ecfaff';
-    ctx.textAlign = 'right';
-    ctx.fillText(kmh, W - 18, 68);
+    ctx.fillStyle = 'rgba(18, 38, 58, 0.9)';
+    ctx.fillRect(140, 52, W - 162, 18);
+    ctx.fillStyle = pod.boosting ? '#6cf8ff' : '#48d8ff';
+    ctx.fillRect(140, 52, Math.round((W - 162) * spdFrac), 18);
 
     this.hudTex.needsUpdate = true;
   }

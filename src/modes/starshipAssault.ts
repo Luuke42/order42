@@ -675,34 +675,129 @@ export function hothHeightAt(x: number, z: number): number {
   return h;
 }
 
-const SCARIF_ATOLLS: readonly { x: number; z: number; r: number; h: number }[] = [
-  { x: 0, z: -240, r: 225, h: 16 },       // Central Imperial Citadel Island
-  { x: -560, z: -85, r: 195, h: 34 },     // West Palm Atoll
-  { x: 545, z: -115, r: 188, h: 32 },     // East Palm Atoll
-  { x: -430, z: 465, r: 172, h: 25 },     // Southwest Beachhead Cay
-  { x: 460, z: 435, r: 178, h: 27 },      // Southeast Reef Atoll
-  { x: -220, z: -840, r: 205, h: 38 },    // North Coral Ridge
-  { x: -980, z: 320, r: 215, h: 36 },     // Outer West Barrier Atoll
-  { x: 960, z: -560, r: 210, h: 35 },     // Outer Northeast Lagoon Island
+// Winding sinuous Rogue One Scarif tropical ribbon islands & peninsulas: [ax, az, bx, bz, halfWidth, peakHeight]
+const SCARIF_RIBBONS: readonly [number, number, number, number, number, number][] = [
+  // 1. South Landing Pad (SW-0608) pointed peninsula & meandering eastward jungle spit
+  [-176, 454, 0, 434, 42, 6.2],
+  [0, 434, 154, 412, 44, 6.5],
+  [154, 412, 292, 264, 34, 6.9],
+  [292, 264, 224, 116, 30, 6.4],
+  [224, 116, 394, 22, 32, 6.7],
+  // 2. Mid-South Causeway stepping-stone ribbon & flanking sandbar cays
+  [-116, 116, 84, 96, 28, 5.8],
+  [-268, 224, -144, 196, 22, 5.2],
+  [110, 198, 204, 222, 20, 5.0],
+  // 3. West-Southwest Landing Pad ribbon network
+  [-780, 196, -586, 110, 48, 7.1],
+  [-586, 110, -432, 184, 35, 6.8],
+  [-432, 184, -354, 356, 34, 6.9],
+  [-586, 110, -666, -112, 32, 6.7],
+  // 4. Detached Northwest Imperial Outpost bunker cay
+  [-556, -314, -424, -284, 36, 6.4],
+  // 5. East-Southeast Landing Pad & barrier ribbon network
+  [394, 22, 596, 100, 46, 7.0],
+  [596, 100, 776, -46, 36, 7.2],
+  [776, -46, 704, -286, 34, 7.0],
+  [596, 100, 676, 316, 32, 6.8],
+  // 6. Northeast Archive Pad & northern barrier ribbons
+  [384, -610, 520, -700, 44, 7.0],
+  [520, -700, 812, -576, 34, 7.2],
+  [-386, -666, -90, -740, 38, 7.2],
+  [-90, -740, 216, -686, 36, 7.0],
+  [-866, -486, -616, -596, 38, 7.4],
+  // 7. Outer & connecting sinuous barrier ribbons weaving continuous branching lagoon channels
+  [-354, 356, -245, 428, 30, 6.6],
+  [-245, 428, -155, 454, 32, 6.4],
+  [292, 264, 436, 402, 32, 6.8],
+  [436, 402, 498, 586, 36, 7.0],
+  [-1140, -86, -940, 246, 42, 7.5],
+  [490, 586, 896, 466, 40, 7.2],
+];
+
+const SCARIF_CARGO_PADS: readonly {
+  id: string;
+  cx0: number;
+  cz0: number;
+  cx1: number;
+  cz1: number;
+  px: number;
+  pz: number;
+  pw: number;
+  pd: number;
+}[] = [
+  // Foreground South Transit Causeway -> Beachhead Cargo Pad SW-0608
+  { id: 'SW-0608', cx0: 0, cz0: -158, cx1: 0, cz1: 376, px: 0, pz: 428, pw: 76, pd: 64 },
+  // West-Southwest Transit Causeway -> West Cargo Pad
+  { id: 'SW-0614', cx0: -70, cz0: -214, cx1: -542, cz1: 82, px: -586, pz: 110, pw: 68, pd: 58 },
+  // East-Southeast Transit Causeway -> East Cargo Pad
+  { id: 'SE-0602', cx0: 70, cz0: -214, cx1: 552, cz1: 74, px: 596, pz: 100, pw: 68, pd: 58 },
+  // Northeast Archive Causeway -> Northeast Pad
+  { id: 'NE-0519', cx0: 58, cz0: -296, cx1: 436, cz1: -638, px: 474, pz: -672, pw: 64, pd: 56 },
 ];
 
 export function scarifHeightAt(x: number, z: number): number {
-  let maxH = -6;
-  const n = fbm(x * 0.0065 + 4.1, z * 0.0065 - 2.3, 3);
-  for (let i = 0; i < SCARIF_ATOLLS.length; i++) {
-    const a = SCARIF_ATOLLS[i];
-    const d = Math.hypot(x - a.x, z - a.z);
-    const warpR = a.r * (0.86 + n * 0.28);
-    if (d < warpR * 1.35) {
-      const t = 1 - smoothstep(0, warpR, d);
-      let h = -4 + (a.h + 4) * Math.pow(t, 0.72) + (n - 0.5) * 5.2 * t;
-      // Flatten central Citadel plaza neatly
-      if (i === 0 && d < 128) {
-        h = lerp(h, 12.5, smoothstep(128, 62, d));
-      }
+  let maxH = -5.6;
+
+  // 1. Central Citadel Fortress Island Podium around (0, -240)
+  const dCit = Math.hypot(x, z + 240);
+  if (dCit < 168) {
+    const citT = 1 - smoothstep(66, 156, dCit);
+    maxH = Math.max(maxH, -2.5 + 8.0 * citT);
+  }
+
+  // Attenuate domain warp near the Citadel and 4 Cargo Landing Pads so straight causeways meet peninsulas cleanly
+  let warpScale = smoothstep(140, 260, dCit);
+  for (let p = 0; p < SCARIF_CARGO_PADS.length; p++) {
+    const pad = SCARIF_CARGO_PADS[p];
+    const dp = Math.hypot(x - pad.px, z - pad.pz);
+    warpScale = Math.min(warpScale, 0.16 + 0.84 * smoothstep(55, 145, dp));
+  }
+
+  const n1 = fbm(x * 0.0056 + 4.1, z * 0.0056 - 2.3, 3);
+  const n2 = fbm(x * 0.0056 - 3.4, z * 0.0056 + 5.1, 3);
+  const nFine = fbm(x * 0.019 + 1.3, z * 0.019 - 2.7, 2);
+  const wx = x + (n1 - 0.5) * 74 * warpScale;
+  const wz = z + (n2 - 0.5) * 74 * warpScale;
+
+  // 2. Winding sinuous tropical jungle & coral-sand ribbon peninsulas
+  for (let i = 0; i < SCARIF_RIBBONS.length; i++) {
+    const r = SCARIF_RIBBONS[i];
+    const abx = r[2] - r[0];
+    const abz = r[3] - r[1];
+    const lenSq = abx * abx + abz * abz;
+    const tProj = lenSq > 1e-3 ? clamp(((wx - r[0]) * abx + (wz - r[1]) * abz) / lenSq, 0, 1) : 0;
+    const dx = wx - (r[0] + abx * tProj);
+    const dz = wz - (r[1] + abz * tProj);
+    const dist = Math.hypot(dx, dz);
+    // Taper ends slightly into pointed sandbar spits
+    const tipTaper = 0.74 + 0.26 * Math.sin(Math.PI * clamp(tProj * 0.84 + 0.08, 0, 1));
+    const effW = r[4] * tipTaper * (0.78 + n1 * 0.40 + (nFine - 0.5) * 0.18);
+    if (dist < effW * 1.48) {
+      const u = 1 - smoothstep(0, effW * 1.18, dist);
+      // Distinct coral-sand beach apron around low flat-topped rainforest interior
+      const h = -2.6 + (r[5] + 2.6) * smoothstep(0.0, 0.74, u) + (nFine - 0.5) * 1.45 * u;
       if (h > maxH) maxH = h;
     }
   }
+
+  // 3. Level dry sandy island shelves directly underneath the 4 Cargo Landing Pads
+  for (let p = 0; p < SCARIF_CARGO_PADS.length; p++) {
+    const pad = SCARIF_CARGO_PADS[p];
+    const dp = Math.max(Math.abs(x - pad.px) - pad.pw * 0.46, Math.abs(z - pad.pz) - pad.pd * 0.46);
+    if (dp < 34) {
+      const flatW = 1 - smoothstep(0, 32, Math.max(0, dp));
+      maxH = lerp(maxH, 2.85, flatW * 0.92);
+    }
+  }
+
+  // 4. Guarantee knee-deep shallow turquoise coral sandflats along the 2 AT-ACT wading zones
+  const dAct1 = Math.hypot(x + 152, z - 152);
+  const dAct2 = Math.hypot(x - 162, z - 142);
+  const dAct = Math.min(dAct1, dAct2);
+  if (dAct < 50) {
+    maxH = lerp(-2.45, maxH, smoothstep(26, 50, dAct));
+  }
+
   return maxH;
 }
 
@@ -1824,8 +1919,12 @@ function injectSaWorldVaryings(shader: THREE.WebGLProgramParametersWithUniforms)
  * Gives scaled InstancedMesh greebles, trench walls, and towers meter-accurate panel seams on every face
  * (eliminating stretched/squashed UVs), view-space bevel normals, and realistic contact AO at deck/trench bases.
  */
-function enhanceDeathStarHullMaterial(mat: THREE.MeshStandardMaterial, keySuffix: string): THREE.MeshStandardMaterial {
-  mat.customProgramCacheKey = () => `ds-triplanar-hull-${keySuffix}`;
+function enhanceDeathStarHullMaterial(
+  mat: THREE.MeshStandardMaterial,
+  keySuffix: string,
+  allowMicroWindows = true,
+): THREE.MeshStandardMaterial {
+  mat.customProgramCacheKey = () => `ds-triplanar-hull-${keySuffix}-${allowMicroWindows ? 'w1' : 'w0'}`;
   mat.onBeforeCompile = (shader) => {
     injectSaWorldVaryings(shader);
     shader.fragmentShader = shader.fragmentShader
@@ -1872,7 +1971,8 @@ function enhanceDeathStarHullMaterial(mat: THREE.MeshStandardMaterial, keySuffix
       )
       .replace(
         '#include <emissivemap_fragment>',
-        `#include <emissivemap_fragment>
+        allowMicroWindows
+          ? `#include <emissivemap_fragment>
         {
           // Subtle recessed warm-tungsten & cool-cyan Imperial control-room / hangar micro-window clusters on vertical tower & trench faces
           vec3 wpE = vSaWorldPos;
@@ -1889,7 +1989,8 @@ function enhanceDeathStarHullMaterial(mat: THREE.MeshStandardMaterial, keySuffix
               totalEmissiveRadiance += winTint * winLit * subOn * 0.68;
             }
           }
-        }`,
+        }`
+          : '#include <emissivemap_fragment>',
       )
       .replace(
         '#include <roughnessmap_fragment>',
@@ -1933,7 +2034,7 @@ function enhanceDeathStarHullMaterial(mat: THREE.MeshStandardMaterial, keySuffix
  * lush multi-tone jungle canopy relief, and exposed coastal limestone on steep embankments.
  */
 function enhanceScarifTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
-  mat.customProgramCacheKey = () => 'scarif-atoll-terrain-v3-bf2';
+  mat.customProgramCacheKey = () => 'scarif-atoll-terrain-v4-rogueone';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uPhotoSand = getTerrainPhotoUniform('tatooine_sand');
     injectSaWorldVaryings(shader);
@@ -1953,41 +2054,41 @@ function enhanceScarifTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.Me
           vec3 wp = vSaWorldPos;
           float h = wp.y;
           float slope = clamp(1.0 - vSaWorldNorm.y, 0.0, 1.0);
-          float nMacro = saFbm2(wp.xz * 0.024);
+          float nMacro = saFbm2(wp.xz * 0.026);
           float nMid   = saFbm2(wp.xz * 0.14 + vec2(4.2, -1.7));
           float nFine  = saNoise2(wp.xz * 1.65);
 
-          // Anti-tiled photogrammetry coral beach sand bleached to Maldives ivory-gold
+          // Anti-tiled photogrammetry coral beach sand bleached to Rogue One pale ivory-shell white
           mat2 sRot = mat2(0.80, -0.60, 0.60, 0.80);
           vec3 sandTex = mix(
             texture2D(uPhotoSand, wp.xz * 0.065).rgb,
             texture2D(uPhotoSand, (sRot * wp.xz) * 0.017 + vec2(0.31, 0.57)).rgb,
             0.38
           );
-          float sandGrain = mix(0.86, 1.10, smoothstep(0.20, 0.85, dot(sandTex, vec3(0.3333))));
+          float sandGrain = mix(0.88, 1.08, smoothstep(0.20, 0.85, dot(sandTex, vec3(0.3333))));
 
-          vec3 colReefSand  = vec3(0.24, 0.78, 0.74) * sandGrain;
-          vec3 colWetSand   = vec3(0.68, 0.58, 0.42) * sandGrain;
-          vec3 colDrySand   = vec3(0.97, 0.92, 0.80) * sandGrain;
-          vec3 colCoastalScrub = vec3(0.24, 0.44, 0.16);
-          vec3 colJungleDeep   = vec3(0.055, 0.22, 0.075);
-          vec3 colJunglePalm   = vec3(0.14, 0.37, 0.12);
-          vec3 colLimestone    = vec3(0.64, 0.62, 0.55) * sandGrain;
+          vec3 colReefSand     = vec3(0.22, 0.52, 0.48) * sandGrain;
+          vec3 colWetSand      = vec3(0.50, 0.48, 0.41) * sandGrain;
+          vec3 colDrySand      = vec3(0.85, 0.83, 0.74) * sandGrain;
+          vec3 colCoastalScrub = vec3(0.095, 0.185, 0.082);
+          vec3 colJungleDeep   = vec3(0.024, 0.072, 0.032);
+          vec3 colJunglePalm   = vec3(0.058, 0.132, 0.052);
+          vec3 colFerrocrete   = vec3(0.42, 0.44, 0.44) * sandGrain;
 
-          vec3 c = mix(colReefSand, colWetSand, smoothstep(-0.45, 0.22, h));
-          c = mix(c, colDrySand * (0.95 + 0.08 * nMid), smoothstep(0.30, 1.55, h));
-          float vegEdge = 2.9 + nMacro * 1.6 + (nMid - 0.5) * 0.7;
-          float vegMask = smoothstep(vegEdge, vegEdge + 1.85, h);
-          float canopyCell = saFbm2(wp.xz * 0.42);
-          float palmFrond  = saNoise2(wp.xz * 1.35 + vec2(canopyCell * 1.8));
-          vec3 vegCol = mix(colCoastalScrub, mix(colJungleDeep, colJunglePalm, smoothstep(0.28, 0.76, nMid * 0.6 + palmFrond * 0.4)), smoothstep(3.6, 8.2, h));
-          vegCol *= (0.68 + 0.54 * canopyCell) * (0.88 + 0.24 * nFine);
+          vec3 c = mix(colReefSand, colWetSand, smoothstep(-0.45, 0.18, h));
+          c = mix(c, colDrySand * (0.96 + 0.06 * nMid), smoothstep(0.22, 1.18, h));
+          float vegEdge = 1.65 + nMacro * 0.85 + (nMid - 0.5) * 0.45;
+          float vegMask = smoothstep(vegEdge, vegEdge + 1.05, h);
+          float canopyCell = saFbm2(wp.xz * 0.46);
+          float palmFrond  = saNoise2(wp.xz * 1.45 + vec2(canopyCell * 1.8));
+          vec3 vegCol = mix(colCoastalScrub, mix(colJungleDeep, colJunglePalm, smoothstep(0.26, 0.76, nMid * 0.6 + palmFrond * 0.4)), smoothstep(2.2, 5.4, h));
+          vegCol *= (0.72 + 0.48 * canopyCell) * (0.88 + 0.22 * nFine);
           c = mix(c, vegCol, vegMask);
 
-          // Exposed weathered coral limestone on steeper island bluffs & Imperial Citadel plaza foundations
-          float citadelApron = (1.0 - smoothstep(52.0, 96.0, length(wp.xz - vec2(0.0, -240.0)))) * smoothstep(9.0, 12.2, h);
-          float rockMask = smoothstep(0.24, 0.50, slope) * smoothstep(1.4, 4.8, h);
-          c = mix(c, colLimestone * (0.86 + 0.24 * nMid), clamp(rockMask + citadelApron * 0.55, 0.0, 1.0));
+          // Weathered Imperial ferrocrete & coral limestone around Citadel fortress base
+          float citadelApron = (1.0 - smoothstep(74.0, 128.0, length(wp.xz - vec2(0.0, -240.0)))) * smoothstep(1.2, 4.8, h);
+          float rockMask = smoothstep(0.26, 0.52, slope) * smoothstep(1.2, 4.2, h);
+          c = mix(c, colFerrocrete * (0.88 + 0.20 * nMid), clamp(rockMask * 0.65 + citadelApron * 0.85, 0.0, 1.0));
 
           diffuseColor.rgb = c;
         }`,
@@ -5000,15 +5101,16 @@ export class StarshipAssaultMode {
         const shipY = refShip ? refShip.pos.y : camY;
         const sf = smoothstep(720, 2050, Math.max(camY, shipY));
 
-        _cA.setHex(0x4eaef0).lerp(_cB.setHex(0x071d48), smoothstep(0.0, 0.54, sf));
+        // Rogue One humid tropical marine mist palette (silvery-celadon sea haze -> stratospheric slate -> deep space)
+        _cA.setHex(0x9fb4b3).lerp(_cB.setHex(0x0b1f34), smoothstep(0.0, 0.54, sf));
         _cA.lerp(_cB.setHex(0x000103), smoothstep(0.44, 1.0, sf));
         if (!(scene.background instanceof THREE.Color)) scene.background = _cA.clone();
         else scene.background.copy(_cA);
 
-        _cA.setHex(0x88daf8).lerp(_cB.setHex(0x081a3e), smoothstep(0.0, 0.56, sf));
+        _cA.setHex(0xb4c7c5).lerp(_cB.setHex(0x0a1c30), smoothstep(0.0, 0.56, sf));
         _cA.lerp(_cB.setHex(0x010205), smoothstep(0.50, 1.0, sf));
-        const fogNear = lerp(1800, 8500, sf);
-        const fogFar = lerp(9500, 28000, sf);
+        const fogNear = lerp(340, 8500, sf);
+        const fogFar = lerp(2950, 28000, sf);
         if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(_cA.getHex(), fogNear, fogFar);
         else {
           scene.fog.color.copy(_cA);
@@ -5016,15 +5118,15 @@ export class StarshipAssaultMode {
           scene.fog.far = fogFar;
         }
         if (world?.sun) {
-          world.sun.color.setHex(0xfff4d8).lerp(_cB.setHex(0xfffaf2), sf);
-          world.sun.intensity = isQ ? lerp(3.45, 5.05, sf) : lerp(2.75, 3.25, sf);
+          world.sun.color.setHex(0xfff5e2).lerp(_cB.setHex(0xfffaf2), sf);
+          world.sun.intensity = isQ ? lerp(3.18, 5.05, sf) : lerp(2.55, 3.25, sf);
           this.syncAssaultShadowFrustum('scarif');
           this.positionFollowSun(world.sun, 360, 415, -380);
         }
         if (world?.hemi) {
-          world.hemi.color.setHex(0xa8e4ff).lerp(_cB.setHex(isQ ? 0x16325e : 0x6a9ce0), sf);
-          world.hemi.groundColor.setHex(0x2c948e).lerp(_cB.setHex(isQ ? 0x2682b8 : 0x1b3c58), sf);
-          world.hemi.intensity = isQ ? lerp(0.82, 0.22, sf) : lerp(1.22, 0.78, sf);
+          world.hemi.color.setHex(0xbcd4d6).lerp(_cB.setHex(isQ ? 0x16325e : 0x6a9ce0), sf);
+          world.hemi.groundColor.setHex(0x366e68).lerp(_cB.setHex(isQ ? 0x2682b8 : 0x1b3c58), sf);
+          world.hemi.intensity = isQ ? lerp(0.88, 0.22, sf) : lerp(1.18, 0.78, sf);
         }
         if (camPos && this.scarifSkyDome && this.scarifSkyOpacityUniform) {
           this.scarifSkyDome.position.copy(camPos);
@@ -8045,7 +8147,7 @@ export class StarshipAssaultMode {
 
     const rnd = mulberry32(201616);
 
-    // 1. Physical Rayleigh + Mie Tropical Sky Shader Dome (fades smoothly to stratospheric indigo & deep orbital space across y = 720..2050 m)
+    // 1. Rogue One Humid Tropical Marine Sky Shader Dome (fades smoothly to stratospheric slate & deep orbital space across y = 720..2050 m)
     const scarifSunVec = new THREE.Vector3(0.54, 0.62, -0.57).normalize();
     const scarifSkyOpacity = { value: 1.0 };
     this.scarifSkyOpacityUniform = scarifSkyOpacity;
@@ -8073,25 +8175,27 @@ export class StarshipAssaultMode {
         void main() {
           vec3 d = normalize(vDir);
           float y = d.y;
-          // Physical Linear HDR Rogue One / Battlefront Scarif tropical sky gradient
-          vec3 zenith  = vec3(0.012, 0.085, 0.34);
-          vec3 midSky  = vec3(0.075, 0.275, 0.58);
-          vec3 horizon = vec3(0.38, 0.66, 0.84);
-          vec3 seaMist = vec3(0.05, 0.32, 0.42);
+          // Physical Linear HDR Rogue One Scarif humid tropical marine mist sky gradient
+          vec3 zenith  = vec3(0.052, 0.142, 0.252);
+          vec3 midSky  = vec3(0.188, 0.322, 0.406);
+          vec3 horizon = vec3(0.455, 0.555, 0.548);
+          vec3 seaMist = vec3(0.165, 0.312, 0.326);
 
           vec3 col = y < 0.0
-            ? mix(horizon, seaMist, clamp(-y * 4.0, 0.0, 1.0))
-            : mix(mix(zenith, midSky, smoothstep(0.05, 0.70, 1.0 - y)), horizon, pow(1.0 - clamp(y, 0.0, 1.0), 3.8));
+            ? mix(horizon, seaMist, clamp(-y * 3.6, 0.0, 1.0))
+            : mix(mix(zenith, midSky, smoothstep(0.04, 0.72, 1.0 - y)), horizon, pow(1.0 - clamp(y, 0.0, 1.0), 2.8));
 
-          // Soft trade-wind tropical cirrus bands
-          if (y > 0.03) {
-            vec2 uv = d.xz / (y + 0.16);
-            float wisp = saFbm2(uv * 0.75 + vec2(1.9, -2.4));
-            col = mix(col, vec3(0.92, 0.94, 0.96), smoothstep(0.52, 0.88, wisp) * smoothstep(0.03, 0.25, y) * 0.32);
+          // Soft humid marine stratus & trade-wind cloud veil near the horizon
+          if (y > 0.005) {
+            vec2 uv = d.xz / (y + 0.14);
+            float wispA = saFbm2(uv * 0.58 + vec2(1.9, -2.4));
+            float wispB = saFbm2(uv * 1.25 - vec2(0.8, 1.3));
+            float veil = smoothstep(0.42, 0.84, wispA * 0.68 + wispB * 0.32);
+            col = mix(col, vec3(0.68, 0.74, 0.73), veil * smoothstep(0.005, 0.18, y) * (1.0 - smoothstep(0.22, 0.62, y)) * 0.42);
           }
 
           float mu = max(dot(d, uSunDir), 0.0);
-          col += vec3(1.0, 0.92, 0.74) * (pow(mu, 16.0) * 0.24 + pow(mu, 160.0) * 1.25);
+          col += vec3(0.96, 0.92, 0.80) * (pow(mu, 10.0) * 0.22 + pow(mu, 120.0) * 0.95);
           gl_FragColor = vec4(col, uOpacity);
         }
       `,
@@ -8115,8 +8219,7 @@ export class StarshipAssaultMode {
     this.scarifSpaceStars.renderOrder = -11;
     g.add(this.scarifSpaceStars);
 
-    // Dual-Altitude 3D Sculpted Cauliflower Cumulus Cloud Strata (Lower Trade-Wind Cumulus at y = 480..740 m + High Stratospheric Banks at y = 1080..1360 m)
-    // Vertex-displaced flat-bottomed cumulus billows + FBM-eroded vapor silhouettes eliminate any spherical marshmallow shapes!
+    // Dual-Altitude 3D Sculpted Marine Cumulus Cloud Strata (Lower Trade-Wind Cumulus at y = 480..740 m + High Stratospheric Banks at y = 1080..1360 m)
     const cloudGroup = new THREE.Group();
     const cloudMat = new THREE.ShaderMaterial({
       transparent: true,
@@ -8128,7 +8231,6 @@ export class StarshipAssaultMode {
         varying float vLocalBottom;
         ${SA_GLSL_NOISE}
         void main() {
-          // Flatten lower condensation base & sculpt organic cauliflower cumulus turrets in vertex space
           vec3 p = position;
           if (p.y < -0.18) {
             p.y = -0.18 + (p.y + 0.18) * 0.22;
@@ -8160,32 +8262,32 @@ export class StarshipAssaultMode {
           float billowMid   = saFbm2(vWorldPos.xz * 0.036 - vec2(vWorldPos.y * 0.026));
           float fineWisp    = saNoise2(vWorldPos.xz * 0.095 + vec2(vWorldPos.y * 0.065));
 
-          // Perturb cloud lighting normal with multi-scale cauliflower lobes
           vec3 N_cld = normalize(N + vec3((billowMid - 0.5) * 0.85, (billowMacro - 0.45) * 0.65, (fineWisp - 0.5) * 0.85));
           float sunLit = clamp(dot(N_cld, L) * 0.5 + 0.5, 0.0, 1.0);
           float topMask = clamp(vLocalBottom * 0.72 + smoothstep(460.0, 1340.0, vWorldPos.y) * 0.28, 0.0, 1.0);
 
-          // Cool tropical lagoon-tinted shadow undersides -> crisp warm-white sunlit cumulus crowns
-          vec3 shadowBase = vec3(0.22, 0.36, 0.52);
-          vec3 midCloud   = vec3(0.58, 0.68, 0.79);
-          vec3 sunlitTop  = vec3(1.03, 1.00, 0.95);
+          // Rogue One humid marine cumulus tones: celadon-slate shadow bases -> soft warm-ivory sunlit tops
+          vec3 shadowBase = vec3(0.30, 0.38, 0.40);
+          vec3 midCloud   = vec3(0.53, 0.61, 0.62);
+          vec3 sunlitTop  = vec3(0.92, 0.93, 0.89);
           float lit = clamp(topMask * 0.44 + sunLit * 0.50 + (billowMacro - 0.5) * 0.28, 0.0, 1.0);
           vec3 col = mix(shadowBase, midCloud, smoothstep(0.06, 0.50, lit));
           col = mix(col, sunlitTop, smoothstep(0.38, 0.90, lit));
 
-          // Silver-lining Mie forward solar scattering along thin cloud rims
           float edgeFres = 1.0 - abs(dot(N, V));
           float fwdScatter = pow(max(dot(-V, L), 0.0), 5.0) * edgeFres;
-          col += vec3(0.85, 0.76, 0.58) * fwdScatter * 0.52;
+          col += vec3(0.80, 0.76, 0.64) * fwdScatter * 0.42;
 
-          // FBM-eroded vapor silhouette (strongly breaks up outer rim so zero geometric sphere edges remain!)
           float coreFacing = pow(clamp(abs(dot(N, V)), 0.0, 1.0), 1.35);
           float vaporNoise = billowMacro * 0.52 + billowMid * 0.32 + fineWisp * 0.16;
           float silhouette = coreFacing * 0.62 + (vaporNoise - 0.34) * 0.92;
 
           float camDist = length(cameraPosition - vWorldPos);
           float nearSoft = smoothstep(10.0, 82.0, camDist);
-          float orbitDim = mix(0.88, 0.54, smoothstep(1450.0, 2450.0, cameraPosition.y));
+          float mistBlend = smoothstep(1100.0, 3400.0, camDist) * (1.0 - smoothstep(900.0, 1800.0, cameraPosition.y));
+          col = mix(col, vec3(0.455, 0.555, 0.548), mistBlend * 0.65);
+
+          float orbitDim = mix(0.84, 0.52, smoothstep(1450.0, 2450.0, cameraPosition.y));
           float alpha = smoothstep(0.24, 0.68, silhouette) * orbitDim * nearSoft;
           if (alpha < 0.012) discard;
           gl_FragColor = vec4(col, alpha);
@@ -8195,12 +8297,11 @@ export class StarshipAssaultMode {
     const puffSegW = this.game.input.isMobile ? 14 : 24;
     const puffSegH = this.game.input.isMobile ? 10 : 18;
     const puffGeo = new THREE.SphereGeometry(1, puffSegW, puffSegH);
-    // Lower Tropical Cumulus Deck (y = 480..740 m, r = 340..2550 m)
     for (let i = 0; i < 26; i++) {
       const cg = new THREE.Group();
       const ang = (i / 26) * Math.PI * 2 + rnd() * 0.24;
-      const dist = 360 + rnd() * 2180;
-      cg.position.set(Math.cos(ang) * dist, 480 + rnd() * 250, Math.sin(ang) * dist);
+      const dist = 460 + rnd() * 2180;
+      cg.position.set(Math.cos(ang) * dist, 510 + rnd() * 250, Math.sin(ang) * dist);
       for (let k = 0; k < 9; k++) {
         const p = new THREE.Mesh(puffGeo, cloudMat);
         const theta = (k / 9) * Math.PI * 2 + rnd() * 0.55;
@@ -8211,11 +8312,10 @@ export class StarshipAssaultMode {
       }
       cloudGroup.add(cg);
     }
-    // High Stratospheric Trade-Wind Cloud Deck (y = 1080..1380 m, r = 260..3150 m)
     for (let i = 0; i < 20; i++) {
       const cg = new THREE.Group();
       const ang = (i / 20) * Math.PI * 2 + 0.15 + rnd() * 0.28;
-      const dist = 280 + rnd() * 2850;
+      const dist = 340 + rnd() * 2850;
       cg.position.set(Math.cos(ang) * dist, 1080 + rnd() * 290, Math.sin(ang) * dist);
       for (let k = 0; k < 7; k++) {
         const p = new THREE.Mesh(puffGeo, cloudMat);
@@ -8231,14 +8331,16 @@ export class StarshipAssaultMode {
     this.scarifClouds = cloudGroup;
     g.add(cloudGroup);
 
-    // 2. Curved 27 km x 27 km Planetary Ocean & Outer Archipelago Shader:
-    //    Flat (y = 0) inside the 2,650 m playable island theater, then curving downward along a vast planetary sphere arc (-3,924 m at the 13.5 km limb!)
+    // 2. Curved 27 km x 27 km Rogue One Coral Sandflat Lagoon & Deep Slate-Teal Tidal Channel Shader
     const scarifUniforms = {
       uTime: { value: 0 },
       uSunDir: { value: new THREE.Vector3(0.54, 0.62, -0.57).normalize() },
       uCameraPos: { value: new THREE.Vector3() },
-      uAtolls: {
-        value: SCARIF_ATOLLS.map((a) => new THREE.Vector3(a.x, a.z, a.r)),
+      uRibbons: {
+        value: SCARIF_RIBBONS.map((r) => new THREE.Vector4(r[0], r[1], r[2], r[3])),
+      },
+      uRibbonW: {
+        value: SCARIF_RIBBONS.map((r) => r[4]),
       },
     };
     this.scarifOceanUniforms = {
@@ -8258,12 +8360,9 @@ export class StarshipAssaultMode {
           vec3 p = position;
           vec4 wp = modelMatrix * vec4(p, 1.0);
           float horizR = length(wp.xz);
-          float swell = sin(wp.x * 0.022 + uTime * 1.15) * 0.28
-                      + cos(wp.z * 0.027 - uTime * 0.95) * 0.22
-                      + sin((wp.x + wp.z) * 0.016 + uTime * 0.72) * 0.16;
-          // From High Orbit (y >= 2,000 m), full planetary sphere curvature against deep space;
-          // as you descend through the stratosphere into the atmosphere (y = 2,000 -> 520 m),
-          // the curved planetary limb smoothly unrolls into a vast endless ocean horizon!
+          float swell = sin(wp.x * 0.022 + uTime * 1.05) * 0.18
+                      + cos(wp.z * 0.027 - uTime * 0.88) * 0.14
+                      + sin((wp.x + wp.z) * 0.016 + uTime * 0.68) * 0.10;
           float curveAmt = smoothstep(520.0, 2000.0, uCameraPos.y);
           float curveExcess = max(0.0, horizR - 2650.0);
           float planetDrop = -(curveExcess * curveExcess) / 30000.0 * curveAmt;
@@ -8277,7 +8376,8 @@ export class StarshipAssaultMode {
         uniform float uTime;
         uniform vec3 uSunDir;
         uniform vec3 uCameraPos;
-        uniform vec3 uAtolls[8];
+        uniform vec4 uRibbons[28];
+        uniform float uRibbonW[28];
         varying vec3 vWorldPos;
         varying float vDist;
 
@@ -8298,10 +8398,10 @@ export class StarshipAssaultMode {
           mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
           float v = 0.0;
           float a = 0.52;
-          p += vec2(t * 0.28, -t * 0.19);
+          p += vec2(t * 0.24, -t * 0.17);
           for (int i = 0; i < 4; i++) {
             v += a * vnoise(p);
-            p = rot * p * 2.07 + vec2(t * 0.14, t * 0.11);
+            p = rot * p * 2.07 + vec2(t * 0.12, t * 0.09);
             a *= 0.48;
           }
           return v;
@@ -8309,10 +8409,10 @@ export class StarshipAssaultMode {
         vec3 oceanNormal(vec2 xz, float t) {
           float distFade = 1.0 - smoothstep(450.0, 3200.0, vDist);
           float e = 1.4;
-          float h0 = fbmWater(xz * 0.042, t);
-          float hx = fbmWater((xz + vec2(e, 0.0)) * 0.042, t);
-          float hz = fbmWater((xz + vec2(0.0, e)) * 0.042, t);
-          float s = 0.42 * (0.20 + 0.80 * distFade);
+          float h0 = fbmWater(xz * 0.044, t);
+          float hx = fbmWater((xz + vec2(e, 0.0)) * 0.044, t);
+          float hz = fbmWater((xz + vec2(0.0, e)) * 0.044, t);
+          float s = 0.34 * (0.18 + 0.82 * distFade);
           return normalize(vec3((h0 - hx) * s, 1.0, (h0 - hz) * s));
         }
 
@@ -8320,7 +8420,6 @@ export class StarshipAssaultMode {
           vec2 xz = vWorldPos.xz;
           float rad = length(xz);
           vec3 N = oceanNormal(xz, uTime);
-          // Tilt planetary normal outward along the curved planet sphere beyond 2,650 m
           if (rad > 2650.0) {
             float curveAmtN = smoothstep(520.0, 2000.0, uCameraPos.y);
             float slope = 2.0 * (rad - 2650.0) / 30000.0 * curveAmtN;
@@ -8330,113 +8429,122 @@ export class StarshipAssaultMode {
           vec3 V = normalize(uCameraPos - vWorldPos);
           vec3 L = normalize(uSunDir);
 
-          // Exact shallow-reef proximity across all 8 playable Scarif coral atolls
-          float minNormDist = 10.0;
-          float shoreWave = 0.0;
-          float noiseBreak = fbmWater(xz * 0.06, uTime * 0.7);
-          for (int i = 0; i < 8; i++) {
-            float d = length(xz - uAtolls[i].xy);
-            float r = uAtolls[i].z;
-            float nd = d / r;
-            if (nd < minNormDist) {
-              minNormDist = nd;
-              float ring = sin(d * 0.24 - uTime * 2.4 + noiseBreak * 3.0) * 0.5 + 0.5;
-              float shoreBand = 1.0 - smoothstep(0.84, 1.12, nd);
-              shoreWave = max(shoreWave, shoreBand * smoothstep(0.45, 0.90, ring));
-            }
+          // Exact distance to the Citadel hub & all 24 winding ribbon peninsulas
+          float wA = vnoise(xz * 0.0062 + vec2(3.7, -2.1)) - 0.5;
+          float wB = vnoise(xz * 0.0062 - vec2(2.9, 4.4)) - 0.5;
+          vec2 wxz = xz + vec2(wA, wB) * 56.0 * smoothstep(140.0, 280.0, length(xz - vec2(0.0, -240.0)));
+
+          float minNormDist = length(xz - vec2(0.0, -240.0)) / 162.0;
+          for (int i = 0; i < 28; i++) {
+            vec2 a = uRibbons[i].xy;
+            vec2 b = uRibbons[i].zw;
+            vec2 ab = b - a;
+            float lSq = max(1.0, dot(ab, ab));
+            float tP = clamp(dot(wxz - a, ab) / lSq, 0.0, 1.0);
+            float d = length(wxz - (a + ab * tP));
+            float nd = d / max(12.0, uRibbonW[i] * 1.15);
+            if (nd < minNormDist) minNormDist = nd;
           }
 
-          // Physical Linear HDR Caribbean turquoise shallow reefs -> cerulean -> deep sapphire open ocean!
-          float shallow = 1.0 - smoothstep(0.82, 2.05, minNormDist);
-          float midReef = 1.0 - smoothstep(1.35, 3.30, minNormDist);
+          float noiseBreak = fbmWater(xz * 0.055, uTime * 0.65);
+          float ring = sin(minNormDist * 11.5 - uTime * 2.1 + noiseBreak * 3.0) * 0.5 + 0.5;
+          float shoreWave = (1.0 - smoothstep(0.84, 1.26, minNormDist)) * smoothstep(0.48, 0.92, ring);
 
-          // Procedural Outer Planetary Coral Archipelago (rad = 1,950..11,800 m) visible from High Orbit & Descent!
+          // Vast Rogue One shallow celadon-turquoise coral sandflats crisscrossed by deep slate-teal tidal channels!
+          float nearRibbon = 1.0 - smoothstep(0.78, 2.75, minNormDist);
+          float reefWarp = vnoise(xz * 0.0018 + vec2(1.4, -2.6));
+          float reefShelf = fbmWater(xz * 0.0028 + vec2(reefWarp * 1.35, -reefWarp * 1.15), 0.0);
+          float innerLagoonMask = 1.0 - smoothstep(1750.0, 2550.0, rad);
+          float sandflatShelf = smoothstep(0.41, 0.58, reefShelf + nearRibbon * 0.36) * innerLagoonMask;
+          float paleSandbar   = smoothstep(0.56, 0.72, reefShelf + nearRibbon * 0.42) * innerLagoonMask;
+
+          float shallow = clamp(max(nearRibbon * 0.94, sandflatShelf), 0.0, 1.0);
+          float midReef = clamp(max(1.0 - smoothstep(1.5, 4.1, minNormDist), smoothstep(0.30, 0.48, reefShelf + nearRibbon * 0.24) * innerLagoonMask), 0.0, 1.0);
+
+          // Procedural Outer Planetary Coral Archipelago (rad = 1,950..11,800 m)
           float outerMask = smoothstep(1950.0, 2850.0, rad) * (1.0 - smoothstep(10500.0, 12600.0, rad));
           float outerIsl = 0.0;
           if (outerMask > 0.01) {
-            float archWarp = fbmWater(xz * 0.00055, 0.0);
-            float arch = fbmWater(xz * 0.00105 + vec2(archWarp * 1.4, -archWarp * 1.1), 0.0);
-            float outerReef = smoothstep(0.50, 0.64, arch) * outerMask;
-            shallow = max(shallow, outerReef * 0.92);
-            midReef = max(midReef, smoothstep(0.43, 0.56, arch) * outerMask);
-            outerIsl = smoothstep(0.61, 0.67, arch) * outerMask;
+            float archWarp = fbmWater(xz * 0.00065, 0.0);
+            float arch = fbmWater(xz * 0.00125 + vec2(archWarp * 1.5, -archWarp * 1.2), 0.0);
+            float outerReef = smoothstep(0.48, 0.62, arch) * outerMask;
+            shallow = max(shallow, outerReef * 0.90);
+            midReef = max(midReef, smoothstep(0.40, 0.54, arch) * outerMask);
+            outerIsl = smoothstep(0.60, 0.66, arch) * outerMask;
           }
 
-          vec3 colDeep = vec3(0.005, 0.038, 0.118);
-          vec3 colMid  = vec3(0.012, 0.145, 0.265);
-          vec3 colAqua = vec3(0.038, 0.425, 0.405);
+          // Authentic Rogue One Scarif water palette: deep pewter-navy -> dark slate-teal channels -> milky celadon-jade sandflats
+          vec3 colDeep    = vec3(0.010, 0.038, 0.068);
+          vec3 colChannel = vec3(0.020, 0.086, 0.122);
+          vec3 colAqua    = vec3(0.142, 0.432, 0.402);
+          vec3 colSandbar = vec3(0.305, 0.548, 0.496);
 
-          vec3 waterCol = mix(colDeep, colMid, midReef);
-          waterCol = mix(waterCol, colAqua, shallow * 0.94);
+          vec3 waterCol = mix(colDeep, colChannel, midReef);
+          waterCol = mix(waterCol, colAqua, shallow * 0.95);
+          waterCol = mix(waterCol, colSandbar, paleSandbar * 0.68);
 
-          float coralPatch = vnoise(xz * 0.085) * vnoise(xz * 0.21 + vec2(3.1, -1.7));
-          waterCol = mix(waterCol, vec3(0.008, 0.095, 0.125), shallow * smoothstep(0.18, 0.52, coralPatch) * 0.54);
-          // Organic dual-warped refractive coral-reef caustic web (zero sin*cos polka-dot grid artifacts!)
+          float coralPatch = vnoise(xz * 0.045) * vnoise(xz * 0.14 + vec2(3.1, -1.7));
+          waterCol = mix(waterCol, vec3(0.024, 0.115, 0.128), shallow * smoothstep(0.18, 0.50, coralPatch) * 0.48);
+
           vec2 cWarp = vec2(vnoise(xz * 0.09 + vec2(uTime * 0.35, -uTime * 0.28)), vnoise(xz * 0.09 + vec2(-uTime * 0.31, uTime * 0.34))) * 2.2;
           float cRidge1 = 1.0 - abs(vnoise(xz * 0.26 + cWarp + vec2(uTime * 0.42, 0.0)) * 2.0 - 1.0);
           float cRidge2 = 1.0 - abs(vnoise((mat2(0.8, -0.6, 0.6, 0.8) * xz) * 0.34 - cWarp + vec2(0.0, -uTime * 0.38)) * 2.0 - 1.0);
           float causticNet = pow(clamp(cRidge1 * cRidge2, 0.0, 1.0), 2.4);
-          float causticDistFade = 1.0 - smoothstep(240.0, 1150.0, vDist);
-          waterCol += vec3(0.065, 0.19, 0.18) * shallow * (1.0 - outerMask) * causticNet * causticDistFade * 0.85;
+          float causticDistFade = 1.0 - smoothstep(220.0, 980.0, vDist);
+          waterCol += vec3(0.055, 0.16, 0.15) * shallow * (1.0 - outerMask) * causticNet * causticDistFade * 0.72;
 
-          // Render outer coral sandbars & emerald jungle cays on the curved distant planet!
           if (outerIsl > 0.01) {
-            vec3 sandCol = vec3(0.86, 0.80, 0.64);
-            vec3 jungCol = vec3(0.09, 0.29, 0.11);
-            float innerJungle = smoothstep(0.65, 0.88, outerIsl / max(0.01, outerMask));
+            vec3 sandCol = vec3(0.82, 0.80, 0.71);
+            vec3 jungCol = vec3(0.042, 0.105, 0.048);
+            float innerJungle = smoothstep(0.64, 0.86, outerIsl / max(0.01, outerMask));
             vec3 cayCol = mix(sandCol, jungCol, innerJungle);
             waterCol = mix(waterCol, cayCol, outerIsl);
           }
 
           float ndl = max(dot(N, L), 0.0);
-          waterCol *= (0.58 + 0.48 * ndl);
+          waterCol *= (0.62 + 0.44 * ndl);
 
-          float foamMask = clamp(shoreWave * 0.78 + (1.0 - smoothstep(0.80, 0.94, minNormDist)) * 0.65, 0.0, 1.0);
-          waterCol = mix(waterCol, vec3(0.76, 0.88, 0.94), foamMask * 0.82);
+          float foamMask = clamp(shoreWave * 0.68 + (1.0 - smoothstep(0.76, 0.96, minNormDist)) * 0.58, 0.0, 1.0);
+          waterCol = mix(waterCol, vec3(0.78, 0.85, 0.84), foamMask * 0.76);
 
-          // Physical Schlick Fresnel sky reflection in Linear HDR (suppressed on dry outer cays)
           float ndv = max(dot(N, V), 0.0);
           float fresnel = (0.02 + 0.98 * pow(1.0 - ndv, 4.8)) * (1.0 - outerIsl * 0.88);
-          vec3 skyZenith = vec3(0.022, 0.125, 0.38);
-          vec3 skyHorizon = vec3(0.24, 0.48, 0.68);
-          vec3 skyRefl = mix(skyZenith, skyHorizon, pow(1.0 - ndv, 1.8));
-          vec3 col = mix(waterCol, skyRefl, clamp(fresnel * 0.56, 0.0, 0.60));
+          vec3 skyZenith  = vec3(0.06, 0.16, 0.26);
+          vec3 skyHorizon = vec3(0.40, 0.51, 0.51);
+          vec3 skyRefl = mix(skyZenith, skyHorizon, pow(1.0 - ndv, 1.7));
+          vec3 col = mix(waterCol, skyRefl, clamp(fresnel * 0.52, 0.0, 0.56));
 
           vec3 H = normalize(L + V);
           float ndh = max(dot(N, H), 0.0);
-          float sparkle = pow(ndh, 320.0) * 1.65;
-          float sheen = pow(ndh, 36.0) * 0.18;
-          col += vec3(1.0, 0.93, 0.78) * (sparkle + sheen) * (1.0 - foamMask * 0.65) * (1.0 - outerIsl);
+          float sparkle = pow(ndh, 320.0) * 1.25;
+          float sheen = pow(ndh, 32.0) * 0.14;
+          col += vec3(0.98, 0.93, 0.82) * (sparkle + sheen) * (1.0 - foamMask * 0.65) * (1.0 - outerIsl);
 
-          // Swirling orbital cyclone cloud spirals & cloud shadows across the curved Scarif planet from space!
           float orbitFade = smoothstep(720.0, 2050.0, uCameraPos.y);
           if (orbitFade > 0.03) {
             vec2 orbUv = xz * 0.00042 + vec2(uTime * 0.0014, -uTime * 0.0010);
             float warpO = fbmWater(orbUv * 1.7, 0.0);
             float orbCld = fbmWater(orbUv * 3.6 + vec2(warpO * 1.3, -warpO * 0.95), 0.0);
             float orbShd = fbmWater((orbUv - vec2(0.018, 0.014)) * 3.6 + vec2(warpO * 1.3, -warpO * 0.95), 0.0);
-            // Clear hurricane eye over the central 8-island Citadel archipelago
             float outerRing = smoothstep(1350.0, 3400.0, rad);
             float cldM = smoothstep(0.46, 0.76, orbCld) * outerRing * orbitFade;
             float shdM = smoothstep(0.45, 0.74, orbShd) * outerRing * orbitFade;
             col *= mix(1.0, 0.34, shdM * (1.0 - cldM));
-            vec3 orbCldCol = mix(vec3(0.24, 0.38, 0.56), vec3(0.92, 0.95, 0.99), smoothstep(0.48, 0.84, orbCld));
+            vec3 orbCldCol = mix(vec3(0.28, 0.40, 0.48), vec3(0.92, 0.95, 0.96), smoothstep(0.48, 0.84, orbCld));
             col = mix(col, orbCldCol, cldM * 0.90);
           }
 
-          // Smooth atmospheric horizon scatter (matches scarifSkyShader horizon vec3(0.38, 0.66, 0.84) in atmosphere)
-          // + luminous curved Rayleigh sapphire-turquoise planetary limb halo in High Orbit!
-          float fogFactor = smoothstep(mix(2200.0, 5400.0, orbitFade), mix(9800.0, 14800.0, orbitFade), vDist);
-          vec3 fogCol = mix(vec3(0.38, 0.66, 0.84), vec3(0.035, 0.19, 0.52), orbitFade);
+          // Humid tropical marine mist perspective matching scarifSkyShader horizon vec3(0.455, 0.555, 0.548)
+          float fogFactor = smoothstep(mix(420.0, 5400.0, orbitFade), mix(3250.0, 14800.0, orbitFade), vDist);
+          vec3 fogCol = mix(vec3(0.455, 0.555, 0.548), vec3(0.04, 0.19, 0.46), orbitFade);
           col = mix(col, fogCol, fogFactor * (1.0 - orbitFade * 0.45));
 
           float limbInner = smoothstep(8400.0, 12100.0, rad);
           float limbOuter = 1.0 - smoothstep(12350.0, 13480.0, rad);
-          vec3 limbRayleigh = mix(vec3(0.05, 0.30, 0.92), vec3(0.36, 0.82, 1.00), smoothstep(10200.0, 12900.0, rad));
+          vec3 limbRayleigh = mix(vec3(0.06, 0.32, 0.86), vec3(0.38, 0.82, 0.96), smoothstep(10200.0, 12900.0, rad));
           col = mix(col, limbRayleigh, limbInner * orbitFade * 0.82);
           col += limbRayleigh * limbInner * limbOuter * orbitFade * 1.15;
-          // In atmosphere, smoothly blend outer rim into skyDome horizon before edgeAlpha taper so there is zero seam!
-          col = mix(col, vec3(0.38, 0.66, 0.84), smoothstep(9500.0, 12600.0, rad) * (1.0 - orbitFade));
+          col = mix(col, vec3(0.455, 0.555, 0.548), smoothstep(2600.0, 8200.0, rad) * (1.0 - orbitFade));
           float edgeAlpha = 1.0 - smoothstep(12200.0, 13480.0, rad);
 
           gl_FragColor = vec4(col, edgeAlpha);
@@ -8465,9 +8573,9 @@ export class StarshipAssaultMode {
     lagoon.frustumCulled = false;
     g.add(lagoon);
 
-    // 3. 8 Expanded Coral Atoll Islands across 3.6 km (Wet Specular Shoreline, Maldives Coral Sand & Lush Jungle Interiors)
-    const scarifSegs = this.game.input.isMobile ? 112 : 196;
-    const atollGeo = new THREE.PlaneGeometry(3600, 3600, scarifSegs, scarifSegs);
+    // 3. Winding Sinuous Ribbon Archipelago across 3.8 km (Pale Ivory Coral Sand Beaches & Dark Olive Rainforest Spits)
+    const scarifSegs = this.game.input.isMobile ? 120 : 236;
+    const atollGeo = new THREE.PlaneGeometry(3800, 3800, scarifSegs, scarifSegs);
     atollGeo.rotateX(-Math.PI / 2);
     const ap = atollGeo.attributes.position;
     for (let i = 0; i < ap.count; i++) {
@@ -8477,48 +8585,81 @@ export class StarshipAssaultMode {
     const atollMat = enhanceScarifTerrainMaterial(
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.78,
-        metalness: 0.03,
-        envMapIntensity: 0.95,
+        roughness: 0.80,
+        metalness: 0.02,
+        envMapIntensity: 0.88,
       }),
     );
     const atollMesh = new THREE.Mesh(atollGeo, atollMat);
     atollMesh.receiveShadow = true;
     g.add(atollMesh);
 
-    // 4. Curved Ringed Coconut Palms with 9 Arching 3D Pinnate Fronds + Lush Jungle Canopy Clusters
+    // 4. Dense Dark-Olive Coconut Palms & Rainforest Canopy along Every Winding Ribbon Island
+    //    (Strictly clear of the Citadel Fortress, 4 Elevated Transit Causeways, and 4 Rectangular Cargo Landing Pads)
+    const isClearOfImperialStructures = (px: number, pz: number): boolean => {
+      if (Math.hypot(px, pz + 240) < 205) return false;
+      if (Math.hypot(px + 484, pz + 298) < 48) return false;
+      for (let p = 0; p < SCARIF_CARGO_PADS.length; p++) {
+        const pad = SCARIF_CARGO_PADS[p];
+        if (Math.abs(px - pad.px) < pad.pw * 0.64 && Math.abs(pz - pad.pz) < pad.pd * 0.64) return false;
+        const dx = pad.cx1 - pad.cx0;
+        const dz = pad.cz1 - pad.cz0;
+        const lSq = Math.max(1, dx * dx + dz * dz);
+        const t = clamp(((px - pad.cx0) * dx + (pz - pad.cz0) * dz) / lSq, 0, 1);
+        const distC = Math.hypot(px - (pad.cx0 + dx * t), pz - (pad.cz0 + dz * t));
+        if (distC < 22) return false;
+      }
+      return true;
+    };
+
     const castScarif = !this.game.input.isMobile;
     const palmSpots: { x: number; y: number; z: number; scale: number; yaw: number; tilt: number }[] = [];
     const bushSpots: { x: number; y: number; z: number; sx: number; sy: number; sz: number; yaw: number }[] = [];
-    for (let i = 0; i < SCARIF_ATOLLS.length; i++) {
-      const a = SCARIF_ATOLLS[i];
-      const count = i === 0 ? 52 : 58;
-      for (let k = 0; k < count; k++) {
-        const ang = rnd() * Math.PI * 2;
-        const minR = i === 0 ? 108 : 14;
-        const rad = minR + rnd() * (a.r * 0.78 - minR * 0.45);
-        const px = a.x + Math.cos(ang) * rad;
-        const pz = a.z + Math.sin(ang) * rad;
+    const palmsPerRibbon = this.game.input.isMobile ? 22 : 38;
+    for (let i = 0; i < SCARIF_RIBBONS.length; i++) {
+      const r = SCARIF_RIBBONS[i];
+      for (let k = 0; k < palmsPerRibbon; k++) {
+        const u = rnd();
+        const perp = (rnd() - 0.5) * 2 * r[4] * 1.15;
+        const alongX = r[2] - r[0];
+        const alongZ = r[3] - r[1];
+        const segLen = Math.hypot(alongX, alongZ) || 1;
+        const nx = -alongZ / segLen;
+        const nz = alongX / segLen;
+        const px = r[0] + alongX * u + nx * perp + (rnd() - 0.5) * 18;
+        const pz = r[1] + alongZ * u + nz * perp + (rnd() - 0.5) * 18;
+        if (!isClearOfImperialStructures(px, pz)) continue;
         const py = scarifHeightAt(px, pz);
-        if (py > 1.7) {
-          palmSpots.push({ x: px, y: py - 0.25, z: pz, scale: 0.92 + rnd() * 0.75, yaw: rnd() * Math.PI * 2, tilt: 0.05 + rnd() * 0.14 });
-        }
-        if (py > 3.8 && k % 2 === 0) {
-          bushSpots.push({
-            x: px + (rnd() - 0.5) * 11,
-            y: scarifHeightAt(px, pz) + 1.2,
-            z: pz + (rnd() - 0.5) * 11,
-            sx: 6.2 + rnd() * 7.5,
-            sy: 3.5 + rnd() * 4.2,
-            sz: 6.2 + rnd() * 7.5,
+        if (py > 1.85) {
+          palmSpots.push({
+            x: px,
+            y: py - 0.25,
+            z: pz,
+            scale: 0.88 + rnd() * 0.72,
             yaw: rnd() * Math.PI * 2,
+            tilt: 0.05 + rnd() * 0.14,
           });
+        }
+        if (py > 2.65 && k % 2 === 0) {
+          const bx = px + (rnd() - 0.5) * 10;
+          const bz = pz + (rnd() - 0.5) * 10;
+          if (isClearOfImperialStructures(bx, bz)) {
+            bushSpots.push({
+              x: bx,
+              y: scarifHeightAt(bx, bz) + 1.0,
+              z: bz,
+              sx: 6.5 + rnd() * 7.8,
+              sy: 3.4 + rnd() * 3.8,
+              sz: 6.5 + rnd() * 7.8,
+              yaw: rnd() * Math.PI * 2,
+            });
+          }
         }
       }
     }
     const { trunkGeo, crownGeo } = buildRealisticPalmGeometries();
-    const palmBarkMat = pbrMat(0x82664a, 0.88, 0.02);
-    const palmFrondMat = pbrMat(0x2f7d32, 0.62, 0.04, { side: THREE.DoubleSide });
+    const palmBarkMat = pbrMat(0x64513e, 0.90, 0.02);
+    const palmFrondMat = pbrMat(0x1b3b1d, 0.68, 0.03, { side: THREE.DoubleSide });
     const trunkInst = new THREE.InstancedMesh(trunkGeo, palmBarkMat, palmSpots.length);
     const crownInst = new THREE.InstancedMesh(crownGeo, palmFrondMat, palmSpots.length);
     trunkInst.castShadow = castScarif;
@@ -8538,7 +8679,6 @@ export class StarshipAssaultMode {
     g.add(trunkInst, crownInst);
 
     if (bushSpots.length > 0) {
-      // Irregular multi-lobed tropical bush/canopy geometry (no smooth spherical golf-balls)
       const bushGeo = new THREE.IcosahedronGeometry(1, 2);
       const bp = bushGeo.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < bp.count; i++) {
@@ -8549,14 +8689,14 @@ export class StarshipAssaultMode {
         bp.setXYZ(i, x * lobe, Math.max(-0.25, y * lobe * 0.72), z * lobe);
       }
       bushGeo.computeVertexNormals();
-      const bushMat = pbrMat(0x235220, 0.86, 0.02);
+      const bushMat = pbrMat(0x142c16, 0.88, 0.02);
       const bushInst = new THREE.InstancedMesh(bushGeo, bushMat, bushSpots.length);
       bushInst.castShadow = castScarif;
       bushInst.receiveShadow = true;
       for (let i = 0; i < bushSpots.length; i++) {
         const b = bushSpots[i];
         _q1.setFromAxisAngle(_upAxis, b.yaw);
-        _v1.set(b.sx * 0.78, b.sy * 0.68, b.sz * 0.78);
+        _v1.set(b.sx * 0.82, b.sy * 0.66, b.sz * 0.82);
         _m4.compose(_v2.set(b.x, b.y - 0.6, b.z), _q1, _v1);
         bushInst.setMatrixAt(i, _m4);
       }
@@ -8564,138 +8704,260 @@ export class StarshipAssaultMode {
       g.add(bushInst);
     }
 
-    // 5. Iconic Rogue One Imperial Citadel Data Tower ((0, 0, -240), ~385 m tall at 1.38x scale!) -- Brushed Durasteel PBR
-    const citScale = 1.38;
+    // 5. Authentic Rogue One Asymmetric Brutalist Imperial Citadel Monolith ((0, citY, -240), ~404 m tall!)
+    //    + 8-Pronged Radial Fortress Bastions + 4 Elevated Lagoon Transit Causeways + Rectangular Tan Cargo Landing Pads (SW-0608)
     const citZ = -240;
-    const citY = Math.max(11, scarifHeightAt(0, citZ));
+    const citY = 5.4;
     const citGroup = new THREE.Group();
     citGroup.position.set(0, citY, citZ);
-    citGroup.scale.setScalar(citScale);
 
     const hullNorm = getImperialHullNormalTexture();
-    const citWhite = pbrMat(0xdce3ea, 0.36, 0.44, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.5, 0.5) });
+    const citSlateMain = enhanceDeathStarHullMaterial(
+      pbrMat(0x5c6266, 0.62, 0.34, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.45, 0.45) }),
+      'scarif-citadel-main',
+      false,
+    );
+    const citSlateDark = enhanceDeathStarHullMaterial(
+      pbrMat(0x42484c, 0.68, 0.38, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.50, 0.50) }),
+      'scarif-citadel-dark',
+      false,
+    );
+    const citSlateLight = enhanceDeathStarHullMaterial(
+      pbrMat(0x6e7478, 0.56, 0.30, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.40, 0.40) }),
+      'scarif-citadel-light',
+      false,
+    );
     const citMid = pbrMat(0x96a3b2, 0.38, 0.54, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.55, 0.55) });
     const citDark = pbrMat(0x28313d, 0.32, 0.72, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.45, 0.45) });
-    const citBrutalist = pbrMat(0x3a4452, 0.36, 0.64, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.55, 0.55) });
-    const tacRed = pbrMat(0xff382e, 0.16, 0.1, { emissive: 0xff2c22, emissiveIntensity: 2.3 });
-    const tacAmber = pbrMat(0xffae3a, 0.18, 0.1, { emissive: 0xff9224, emissiveIntensity: 2.1 });
     const tacCyan = pbrMat(0x62f2ff, 0.16, 0.1, { emissive: 0x4ae8ff, emissiveIntensity: 2.2 });
+    const citRecess = pbrMat(0x1a1f23, 0.84, 0.22);
+    const citFloodWarm = new THREE.MeshBasicMaterial({ color: 0xfff2d4 });
+    const citPadTan = pbrMat(0xc8c0a8, 0.86, 0.05);
+    const citPadService = pbrMat(0x474c4e, 0.80, 0.14);
+    const citCargoOrange = pbrMat(0xd86b24, 0.50, 0.24);
 
-    // Flared hexagonal dark-armored brutalist base plinth
-    const hexPlinthLower = new THREE.Mesh(new THREE.CylinderGeometry(48, 66, 26, 6), citBrutalist);
-    hexPlinthLower.position.y = 13;
-    const hexPlinthUpper = new THREE.Mesh(new THREE.CylinderGeometry(36, 48, 22, 6), citDark);
-    hexPlinthUpper.position.y = 36;
-    const baseAmberBand = new THREE.Mesh(new THREE.CylinderGeometry(49.2, 49.2, 2.2, 6), tacAmber);
-    baseAmberBand.position.y = 24.5;
+    // Helper to extrude a 2D X-Y architectural profile centered along Z
+    const extrudeCenteredZ = (pts: readonly [number, number][], depth: number, bevel = 0.7): THREE.ExtrudeGeometry => {
+      const sh = new THREE.Shape();
+      sh.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) sh.lineTo(pts[i][0], pts[i][1]);
+      sh.closePath();
+      const geo = new THREE.ExtrudeGeometry(sh, {
+        depth,
+        bevelEnabled: bevel > 0,
+        bevelThickness: bevel,
+        bevelSize: bevel * 0.8,
+        bevelSegments: 1,
+      });
+      geo.translate(0, 0, -depth * 0.5);
+      return geo;
+    };
 
-    // Central dark-grooved tapered data-vault shaft
-    const midShaft = new THREE.Mesh(new THREE.CylinderGeometry(20, 32, 68, 6), citMid);
-    midShaft.position.y = 78;
-    const upperShaft = new THREE.Mesh(new THREE.CylinderGeometry(12.5, 20, 96, 6), citWhite);
-    upperShaft.position.y = 156;
+    // A. Circular Armored Rotunda Podium & 3 Warm-White Floodlit Dock Portals at Front-Right Base
+    const rotundaSub = new THREE.Mesh(new THREE.CylinderGeometry(70, 78, 10, 32), citSlateDark);
+    rotundaSub.position.y = -3;
+    const rotundaMain = new THREE.Mesh(new THREE.CylinderGeometry(54, 66, 18, 32), citSlateLight);
+    rotundaMain.position.y = 9;
+    const rotundaCrown = new THREE.Mesh(new THREE.CylinderGeometry(48, 54, 4.2, 32), citSlateMain);
+    rotundaCrown.position.y = 19.6;
+    citGroup.add(rotundaSub, rotundaMain, rotundaCrown);
 
-    // 3 sweeping sloped structural armored fin buttresses climbing the central shaft (120 deg apart)
-    const finShape = new THREE.Shape();
-    finShape.moveTo(0, 0);
-    finShape.lineTo(54, 0);
-    finShape.lineTo(44, 24);
-    finShape.lineTo(25, 92);
-    finShape.lineTo(13, 178);
-    finShape.lineTo(0, 186);
-    finShape.closePath();
-    const finGeo = new THREE.ExtrudeGeometry(finShape, {
-      depth: 7.5,
-      bevelEnabled: true,
-      bevelThickness: 0.8,
-      bevelSize: 0.6,
-      bevelSegments: 1,
-    });
-    finGeo.translate(0, 0, -3.75);
-    for (let f = 0; f < 3; f++) {
-      const fAng = (f * Math.PI * 2) / 3 + Math.PI / 6;
-      const fin = new THREE.Mesh(finGeo, citDark);
-      fin.position.y = 6;
-      fin.rotation.y = fAng;
-      citGroup.add(fin);
-
-      // Vertical glowing amber/red & cyan tactical window slits along each tower spine face
-      const slitAng = fAng + Math.PI / 3;
-      const slitGroup = new THREE.Group();
-      slitGroup.rotation.y = slitAng;
-      const groove = new THREE.Mesh(new THREE.BoxGeometry(5.2, 138, 2.4), citDark);
-      groove.position.set(0, 128, 17.5);
-      const amberSlit = new THREE.Mesh(new THREE.BoxGeometry(1.4, 62, 1.2), tacAmber);
-      amberSlit.position.set(-1.3, 152, 18.8);
-      const cyanSlit = new THREE.Mesh(new THREE.BoxGeometry(1.4, 52, 1.2), tacCyan);
-      cyanSlit.position.set(1.3, 94, 22.8);
-      const redSlit = new THREE.Mesh(new THREE.BoxGeometry(1.2, 26, 1.2), tacRed);
-      redSlit.position.set(0, 182, 16.5);
-      slitGroup.add(groove, amberSlit, cyanSlit, redSlit);
-      citGroup.add(slitGroup);
+    for (let b = 0; b < 3; b++) {
+      const bx = 13 + b * 8.5;
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(6.8, 14.5, 8.5), citRecess);
+      frame.position.set(bx, 6.8, 57.5 - b * 2.2);
+      const glow = new THREE.Mesh(new THREE.BoxGeometry(4.4, 12.2, 2.2), citFloodWarm);
+      glow.position.set(bx, 6.8, 60.4 - b * 2.2);
+      citGroup.add(frame, glow);
     }
 
-    // Overhanging circular mid-tower command & landing platform ring with blinking red beacon lights
-    const midRingGroup = new THREE.Group();
-    midRingGroup.position.y = 112;
-    const midDeck = new THREE.Mesh(new THREE.CylinderGeometry(36, 30, 8.5, 24), citBrutalist);
-    const midDeckTop = new THREE.Mesh(new THREE.CylinderGeometry(36.4, 36.4, 1.4, 24), citMid);
-    midDeckTop.position.y = 4.5;
-    const midCyanRing = new THREE.Mesh(new THREE.TorusGeometry(36.6, 0.9, 6, 32).rotateX(Math.PI / 2), tacCyan);
-    midCyanRing.position.y = 4.6;
-    midRingGroup.add(midDeck, midDeckTop, midCyanRing);
+    // B. Front Elevated Cantilevered Shuttle Hangar Bay & Sloped Truss Spine (+Z face)
+    const rampSpine = new THREE.Mesh(new THREE.BoxGeometry(18, 9, 34), citSlateDark);
+    rampSpine.position.set(0, 29, 34);
+    rampSpine.rotation.x = 0.54;
+    const rampRailL = new THREE.Mesh(new THREE.BoxGeometry(2.4, 11.5, 35), citSlateLight);
+    rampRailL.position.set(-9.5, 30.2, 34);
+    rampRailL.rotation.x = 0.54;
+    const rampRailR = rampRailL.clone();
+    rampRailR.position.x = 9.5;
 
+    const shuttleBayHull = new THREE.Mesh(new THREE.BoxGeometry(30, 16, 28), citSlateMain);
+    shuttleBayHull.position.set(0, 46, 24);
+    const shuttleBayVoid = new THREE.Mesh(new THREE.BoxGeometry(22, 10.5, 16), citRecess);
+    shuttleBayVoid.position.set(0, 45.6, 31.2);
+    const shuttleBayLight = new THREE.Mesh(new THREE.BoxGeometry(15, 0.9, 8), citFloodWarm);
+    shuttleBayLight.position.set(0, 50.1, 28);
+    const shuttleBayVisor = new THREE.Mesh(new THREE.BoxGeometry(32.5, 2.8, 31), citSlateLight);
+    shuttleBayVisor.position.set(0, 54.6, 25.2);
+    citGroup.add(rampSpine, rampRailL, rampRailR, shuttleBayHull, shuttleBayVoid, shuttleBayLight, shuttleBayVisor);
+
+    // C. Sheer Grooved Rectangular/Trapezoidal Data-Vault Monolith Core + Asymmetric Stepped Upper Blade
+    const lowerCoreGeo = extrudeCenteredZ(
+      [
+        [-20.5, 18],
+        [20.5, 18],
+        [16.8, 206],
+        [-16.8, 206],
+      ],
+      30,
+      0.8,
+    );
+    const lowerCore = new THREE.Mesh(lowerCoreGeo, citSlateMain);
+
+    const upperBladeGeo = extrudeCenteredZ(
+      [
+        [-16.8, 198],
+        [16.8, 198],
+        [14.6, 280],
+        [4.4, 288],
+        [3.4, 322],
+        [-3.6, 348],
+        [-4.8, 366],
+        [-9.8, 366],
+        [-12.0, 338],
+        [-15.0, 276],
+      ],
+      22,
+      0.7,
+    );
+    const upperBlade = new THREE.Mesh(upperBladeGeo, citSlateMain);
+
+    const upperInnerGeo = extrudeCenteredZ(
+      [
+        [-10.8, 200],
+        [5.0, 200],
+        [3.8, 316],
+        [-3.2, 346],
+        [-8.8, 346],
+      ],
+      25.5,
+      0.5,
+    );
+    const upperInner = new THREE.Mesh(upperInnerGeo, citSlateLight);
+
+    const diagCrest = new THREE.Mesh(new THREE.BoxGeometry(4.2, 54, 24.5), citSlateDark);
+    diagCrest.position.set(-4.2, 265, 0);
+    diagCrest.rotation.z = -0.36;
+
+    for (const gx of [-7.5, 0, 7.5]) {
+      const flute = new THREE.Mesh(new THREE.BoxGeometry(2.8, 248, 32.2), citSlateDark);
+      flute.position.set(gx, 144, 0);
+      citGroup.add(flute);
+    }
+    citGroup.add(lowerCore, upperBlade, upperInner, diagCrest);
+
+    // D. Massive Right (+X) Sweeping 53-Deg Triangular Dorsal Sail-Wing Buttress + Cantilevered Wing-Spar + Tip Mast
+    const eastSailGeo = extrudeCenteredZ(
+      [
+        [15, 16],
+        [112, 16],
+        [112, 33.5],
+        [144, 39.5],
+        [144, 42.6],
+        [110, 43.8],
+        [17.5, 204],
+        [15, 204],
+      ],
+      15.5,
+      0.7,
+    );
+    const eastSail = new THREE.Mesh(eastSailGeo, citSlateMain);
+
+    const eastShoulderGeo = extrudeCenteredZ(
+      [
+        [15, 16],
+        [88, 16],
+        [88, 34],
+        [17, 166],
+        [15, 166],
+      ],
+      23,
+      0.6,
+    );
+    const eastShoulder = new THREE.Mesh(eastShoulderGeo, citSlateDark);
+
+    for (let s = 0; s < 3; s++) {
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(3.4, 13.5, 17.6), citRecess);
+      slot.position.set(91 + s * 6.8, 23.5, 0);
+      citGroup.add(slot);
+    }
+    const eastTipMast = new THREE.Mesh(new THREE.CylinderGeometry(0.40, 1.18, 34, 6), citSlateLight);
+    eastTipMast.position.set(141.8, 59.5, 0);
+    citGroup.add(eastSail, eastShoulder, eastTipMast);
+
+    // E. Steep Left (-X) Faceted Buttress & Upturned Cantilevered Sensor Horn Mast
+    const westButtressGeo = extrudeCenteredZ(
+      [
+        [-15, 16],
+        [-54, 16],
+        [-54, 30],
+        [-70, 34.5],
+        [-70, 37.4],
+        [-53, 38.4],
+        [-17, 194],
+        [-15, 194],
+      ],
+      15,
+      0.6,
+    );
+    const westButtress = new THREE.Mesh(westButtressGeo, citSlateDark);
+    const westTipMast = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 1.05, 30, 6), citSlateLight);
+    westTipMast.position.set(-68.2, 52.2, 0);
+    citGroup.add(westButtress, westTipMast);
+
+    // F. Summit Tilted Parabolic Saucer Transmission Dish + Central Feed-Horn Spike (Alliance Objective #1)
     this.scarifBeaconMats = [];
     const citBeaconMeshes: THREE.Object3D[] = [];
-    const beaconGeo = new THREE.SphereGeometry(1.7, 8, 6);
-    for (let b = 0; b < 6; b++) {
-      const ba = (b * Math.PI * 2) / 6;
+    const beaconGeo = new THREE.SphereGeometry(1.15, 8, 6);
+    for (const [bx, by, bz] of [
+      [141.8, 77.0, 0],
+      [-68.2, 67.6, 0],
+      [14.6, 282.0, 0],
+    ] as const) {
       const bMat = new THREE.MeshBasicMaterial({ color: 0xff2820 });
       this.scarifBeaconMats.push(bMat);
       const bMesh = new THREE.Mesh(beaconGeo, bMat);
-      bMesh.position.set(Math.cos(ba) * 37.2, 5.2, Math.sin(ba) * 37.2);
-      midRingGroup.add(bMesh);
+      bMesh.position.set(bx, by, bz);
+      citGroup.add(bMesh);
       citBeaconMeshes.push(bMesh);
     }
-    citGroup.add(midRingGroup);
 
-    // Cantilevered upper data-vault crown + glowing crimson tactical windows
-    const crownDeck = new THREE.Mesh(new THREE.CylinderGeometry(24, 15, 16, 8), citMid);
-    crownDeck.position.y = 200;
-    const crownCap = new THREE.Mesh(new THREE.CylinderGeometry(18, 24, 7, 8), citDark);
-    crownCap.position.y = 211;
-    const crownWin = new THREE.Mesh(new THREE.CylinderGeometry(24.5, 24.5, 3.2, 8), tacRed);
-    crownWin.position.y = 201;
-
-    // Iconic tall sharp needle communications spire rising from the peak
-    const peakSpire = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 3.4, 58, 8), citDark);
-    peakSpire.position.set(-5.5, 240, -4);
-    const spireTip = new THREE.Mesh(new THREE.SphereGeometry(2.0, 8, 6), tacRed);
-    spireTip.position.set(-5.5, 270, -4);
-
-    // Huge angled Communications Radar Dish near the summit (Alliance Objective #1)
     const radarPivot = new THREE.Group();
-    radarPivot.position.set(0, 214, 0);
-    const dishStem = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 4.8, 16, 8), citDark);
-    dishStem.position.y = 8;
-    const dishBowl = new THREE.Mesh(new THREE.SphereGeometry(27, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.44), citWhite);
-    dishBowl.position.set(0, 18, 10);
-    dishBowl.rotation.x = Math.PI * 0.36;
-    const dishRim = new THREE.Mesh(new THREE.TorusGeometry(26.4, 1.1, 6, 24), citDark);
-    dishRim.position.set(0, 26.5, 19.5);
-    dishRim.rotation.x = Math.PI * 0.36 - Math.PI / 2;
-    const radarGlow = new THREE.MeshBasicMaterial({ color: 0x52ff78 });
-    const dishCore = new THREE.Mesh(new THREE.SphereGeometry(6.0, 10, 8), radarGlow);
-    dishCore.position.set(0, 27, 22);
-    radarPivot.add(dishStem, dishBowl, dishRim, dishCore);
-    this.scarifRadarDish = radarPivot;
+    radarPivot.position.set(-7.2, 366, 0);
+    const dishMast = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 2.3, 28, 8), citSlateDark);
+    dishMast.position.y = 14;
 
-    citGroup.add(hexPlinthLower, hexPlinthUpper, baseAmberBand, midShaft, upperShaft, crownDeck, crownCap, crownWin, peakSpire, spireTip, radarPivot);
+    const dishHead = new THREE.Group();
+    dishHead.position.y = 28;
+    dishHead.rotation.set(0.34, 0, -0.10);
+    const dishSaucer = new THREE.Mesh(new THREE.CylinderGeometry(27.5, 6.2, 3.8, 32), citSlateLight);
+    const dishRim = new THREE.Mesh(new THREE.CylinderGeometry(28.2, 27.5, 1.1, 32), citSlateMain);
+    dishRim.position.y = 1.6;
+    const dishHub = new THREE.Mesh(new THREE.CylinderGeometry(5.4, 2.8, 5.2, 12), citSlateDark);
+    dishHub.position.y = -2.2;
+    const feedSpike = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 1.18, 21, 8), citSlateDark);
+    feedSpike.position.y = 11.2;
+    for (let st = 0; st < 3; st++) {
+      const sa = (st * Math.PI * 2) / 3;
+      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 19.5, 5), citSlateDark);
+      strut.position.set(Math.cos(sa) * 7.8, 7.2, Math.sin(sa) * 7.8);
+      strut.lookAt(0, 16.5, 0);
+      strut.rotateX(Math.PI * 0.5);
+      dishHead.add(strut);
+    }
+    const radarTipBeacon = new THREE.MeshBasicMaterial({ color: 0xff3224 });
+    this.scarifBeaconMats.push(radarTipBeacon);
+    const dishBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.95, 8, 6), radarTipBeacon);
+    dishBeacon.position.y = 22.0;
+    dishHead.add(dishSaucer, dishRim, dishHub, feedSpike, dishBeacon);
+    radarPivot.add(dishMast, dishHead);
+    this.scarifRadarDish = radarPivot;
+    citGroup.add(radarPivot);
+
     citGroup.traverse((o) => {
-      if ((o as THREE.Mesh).isMesh && !(o as THREE.Mesh).material) return;
       if ((o as THREE.Mesh).isMesh) {
         const m = o as THREE.Mesh;
-        if (!(m.material as THREE.MeshBasicMaterial).isMeshBasicMaterial) {
+        if (m.material && !(m.material as THREE.MeshBasicMaterial).isMeshBasicMaterial) {
           m.castShadow = castScarif;
           m.receiveShadow = true;
         }
@@ -8704,49 +8966,187 @@ export class StarshipAssaultMode {
     g.add(citGroup);
     mergeStaticGroupByMaterial(citGroup, new Set<THREE.Object3D>([radarPivot, ...citBeaconMeshes]));
 
-    // Colliders for Citadel Tower base & spire (scaled 1.38x)
+    // Accurate multi-tier colliders for the Citadel Rotunda, Sail-Wing Base, Monolith Spine & Summit Dish
     this.mapColliders.scarif.push(
-      { pos: new THREE.Vector3(0, citY + 42 * citScale, citZ), radius: 52 * citScale, halfY: 44 * citScale, kind: 'cylinder' },
-      { pos: new THREE.Vector3(0, citY + 150 * citScale, citZ), radius: 26 * citScale, halfY: 72 * citScale, kind: 'cylinder' },
+      { pos: new THREE.Vector3(0, citY + 24, citZ), radius: 72, halfY: 28, kind: 'cylinder' },
+      { pos: new THREE.Vector3(46, citY + 72, citZ), radius: 48, halfY: 56, kind: 'cylinder' },
+      { pos: new THREE.Vector3(0, citY + 205, citZ), radius: 28, halfY: 96, kind: 'cylinder' },
+      { pos: new THREE.Vector3(-6, citY + 345, citZ), radius: 24, halfY: 58, kind: 'cylinder' },
     );
 
     this.createObjective(
       'scarif',
       'scarif-citadel-dish',
-      'Citadel Comm Radar Dish',
+      'Citadel Transmission Dish',
       'empire',
-      new THREE.Vector3(0, citY + 226 * citScale, citZ),
-      38,
+      new THREE.Vector3(-7.2, citY + 394, citZ),
+      44,
       280,
       citGroup,
-      [dishBowl, dishCore],
-      [radarGlow],
+      [dishSaucer, dishRim, dishHub, feedSpike, dishBeacon],
+      [radarTipBeacon],
     );
 
-    // 2 Flank Imperial AA Bunker Towers on Citadel Atoll (Alliance Objectives #2 & #3)
-    for (const [id, label, bx] of [
-      ['scarif-aa-west', 'West AA Bunker Tower', -135],
-      ['scarif-aa-east', 'East AA Bunker Tower', 135],
+    // 5B. Sprawling 8-Pronged Radial Imperial Fortress Base, Detached Bunker Cay,
+    //     4 Elevated Lagoon Transit Causeways & 4 Rectangular Tan Cargo Landing Pads (SW-0608)
+    const complexGroup = new THREE.Group();
+    const seawallOct = new THREE.Mesh(new THREE.CylinderGeometry(128, 146, 8.6, 8), citSlateDark);
+    seawallOct.position.set(0, 0.8, citZ);
+    const fortressDeck = new THREE.Mesh(new THREE.CylinderGeometry(118, 128, 2.6, 8), citSlateMain);
+    fortressDeck.position.set(0, 5.6, citZ);
+    complexGroup.add(seawallOct, fortressDeck);
+
+    const bastionHullGeo = new THREE.CylinderGeometry(11, 24, 15, 4);
+    bastionHullGeo.rotateY(Math.PI * 0.25);
+    for (let w = 0; w < 8; w++) {
+      const ang = (w * Math.PI) / 4 + Math.PI * 0.125;
+      const wingGrp = new THREE.Group();
+      wingGrp.position.set(Math.cos(ang) * 142, 0, citZ + Math.sin(ang) * 142);
+      wingGrp.rotation.y = -ang + Math.PI * 0.5;
+
+      const spine = new THREE.Mesh(new THREE.BoxGeometry(22, 10.5, 66), citSlateMain);
+      spine.position.set(0, 5.2, -26);
+      const glacis = new THREE.Mesh(bastionHullGeo, w % 2 === 0 ? citSlateLight : citSlateDark);
+      glacis.scale.set(1.15, 1.0, 1.65);
+      glacis.position.set(0, 7.5, 8);
+      const casemate = new THREE.Mesh(new THREE.BoxGeometry(14, 5.5, 18), citSlateDark);
+      casemate.position.set(0, 16.5, 4);
+      const blastDoor = new THREE.Mesh(new THREE.BoxGeometry(9.5, 7.5, 4.0), citRecess);
+      blastDoor.position.set(0, 4.8, 35.5);
+      wingGrp.add(spine, glacis, casemate, blastDoor);
+      complexGroup.add(wingGrp);
+    }
+
+    // Twin Sloped Pyramidal Imperial Security Bunkers on the Detached Northwest Cay (left midground)
+    for (const [ox, oz, sc] of [
+      [-502, -304, 1.12],
+      [-462, -292, 0.96],
     ] as const) {
-      const bz = -185;
-      const by = Math.max(4, scarifHeightAt(bx, bz));
+      const oy = Math.max(2.5, scarifHeightAt(ox, oz));
+      const pyr = new THREE.Mesh(bastionHullGeo, citSlateMain);
+      pyr.scale.set(1.15 * sc, 1.18 * sc, 1.35 * sc);
+      pyr.position.set(ox, oy + 7.2 * sc, oz);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(10 * sc, 4.5 * sc, 12 * sc), citSlateDark);
+      cap.position.set(ox, oy + 15.6 * sc, oz);
+      complexGroup.add(pyr, cap);
+    }
+
+    // 4 Long Straight Elevated Lagoon Transit Causeways + Sloped Transit Bunkers + Rectangular Tan Cargo Landing Pads
+    const crateGeo = new THREE.BoxGeometry(4.2, 2.8, 6.4);
+    for (let p = 0; p < SCARIF_CARGO_PADS.length; p++) {
+      const pad = SCARIF_CARGO_PADS[p];
+      const dx = pad.cx1 - pad.cx0;
+      const dz = pad.cz1 - pad.cz0;
+      const len = Math.hypot(dx, dz);
+      const yaw = Math.atan2(dx, dz);
+
+      const cwGroup = new THREE.Group();
+      cwGroup.position.set((pad.cx0 + pad.cx1) * 0.5, 0, (pad.cz0 + pad.cz1) * 0.5);
+      cwGroup.rotation.y = yaw;
+
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(13.6, 2.0, len), citSlateDark);
+      deck.position.y = 4.4;
+      const railSlot = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.45, len), citRecess);
+      railSlot.position.y = 5.45;
+      const wallL = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.35, len), citSlateLight);
+      wallL.position.set(-6.1, 5.65, 0);
+      const wallR = wallL.clone();
+      wallR.position.x = 6.1;
+      cwGroup.add(deck, railSlot, wallL, wallR);
+
+      const pierCount = Math.max(3, Math.floor(len / 38));
+      for (let k = 0; k <= pierCount; k++) {
+        const zOff = -len * 0.46 + (k / pierCount) * len * 0.92;
+        const pier = new THREE.Mesh(new THREE.BoxGeometry(11.6, 9.2, 4.6), citSlateMain);
+        pier.position.set(0, 0.2, zOff);
+        cwGroup.add(pier);
+      }
+      complexGroup.add(cwGroup);
+
+      const bunkerGrp = new THREE.Group();
+      bunkerGrp.position.set(pad.cx1, 0, pad.cz1);
+      bunkerGrp.rotation.y = yaw;
+      const bBase = new THREE.Mesh(bastionHullGeo, citSlateLight);
+      bBase.scale.set(0.92, 0.90, 0.88);
+      bBase.position.set(0, 6.8, 6);
+      const bArch = new THREE.Mesh(new THREE.BoxGeometry(9.5, 6.8, 6.0), citRecess);
+      bArch.position.set(0, 5.2, 18.5);
+      bunkerGrp.add(bBase, bArch);
+      complexGroup.add(bunkerGrp);
+
+      const padGrp = new THREE.Group();
+      padGrp.position.set(pad.px, 0, pad.pz);
+      padGrp.rotation.y = yaw;
+
+      const padCurb = new THREE.Mesh(new THREE.BoxGeometry(pad.pw + 6, 3.6, pad.pd + 6), citSlateMain);
+      padCurb.position.y = 1.85;
+      const padSlab = new THREE.Mesh(new THREE.BoxGeometry(pad.pw, 0.65, pad.pd), citPadTan);
+      padSlab.position.y = 3.75;
+      const serviceBay = new THREE.Mesh(new THREE.BoxGeometry(18, 0.55, pad.pd * 0.52), citPadService);
+      serviceBay.position.set(-pad.pw * 0.5 - 12, 3.35, 4);
+      padGrp.add(padCurb, padSlab, serviceBay);
+
+      for (const [cx, cz, cyRot] of [
+        [-pad.pw * 0.32, -pad.pd * 0.26, 0.04],
+        [-pad.pw * 0.32, -pad.pd * 0.12, -0.03],
+        [pad.pw * 0.30, pad.pd * 0.18, 0.08],
+      ] as const) {
+        const cr = new THREE.Mesh(crateGeo, citCargoOrange);
+        cr.position.set(cx, 5.4, cz);
+        cr.rotation.y = cyRot;
+        padGrp.add(cr);
+      }
+      complexGroup.add(padGrp);
+    }
+
+    complexGroup.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) {
+        const m = o as THREE.Mesh;
+        m.castShadow = castScarif;
+        m.receiveShadow = true;
+      }
+    });
+    g.add(complexGroup);
+    mergeStaticGroupByMaterial(complexGroup);
+
+    // 2 Flanking Sloped Brutalist Imperial Heavy AA / Command Bastions (Alliance Objectives #2 & #3)
+    for (const [id, label, bx] of [
+      ['scarif-aa-west', 'West Citadel Bastion', -172],
+      ['scarif-aa-east', 'East Citadel Bastion', 172],
+    ] as const) {
+      const bz = -188;
+      const by = Math.max(1.5, scarifHeightAt(bx, bz));
       const bGroup = new THREE.Group();
       bGroup.position.set(bx, by, bz);
-      const tower = new THREE.Mesh(new THREE.CylinderGeometry(11, 16, 34, 8), citMid);
-      tower.position.y = 17;
-      const turret = new THREE.Mesh(new THREE.BoxGeometry(13, 8.5, 16), citDark);
-      turret.position.y = 36;
-      const aaGlow = new THREE.MeshBasicMaterial({ color: 0x52ff78 });
-      const aaRing = new THREE.Mesh(new THREE.TorusGeometry(12.5, 1.0, 6, 14), aaGlow);
-      aaRing.rotation.x = Math.PI / 2;
-      aaRing.position.y = 34;
-      bGroup.add(tower, turret, aaRing);
+
+      const bunker = new THREE.Mesh(bastionHullGeo, citSlateMain);
+      bunker.scale.set(1.12, 1.32, 1.18);
+      bunker.position.y = 9.5;
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(22, 5.5, 24), citSlateDark);
+      plinth.position.y = 20.5;
+      const turretHead = new THREE.Mesh(new THREE.BoxGeometry(13.5, 7.5, 16.5), citSlateLight);
+      turretHead.position.y = 26.8;
+      const barrelL = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.05, 14, 8).rotateX(Math.PI * 0.5), citSlateDark);
+      barrelL.position.set(-3.2, 27.4, 11.5);
+      const barrelR = barrelL.clone();
+      barrelR.position.x = 3.2;
+      const aaOpticMat = new THREE.MeshBasicMaterial({ color: 0xff3b28 });
+      const aaOptic = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.2, 1.0), aaOpticMat);
+      aaOptic.position.set(0, 28.2, 8.4);
+
+      bGroup.add(bunker, plinth, turretHead, barrelL, barrelR, aaOptic);
+      bGroup.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh && o !== aaOptic) {
+          o.castShadow = castScarif;
+          o.receiveShadow = true;
+        }
+      });
       g.add(bGroup);
 
       this.mapColliders.scarif.push({
-        pos: new THREE.Vector3(bx, by + 19, bz),
-        radius: 16,
-        halfY: 19,
+        pos: new THREE.Vector3(bx, by + 16, bz),
+        radius: 22,
+        halfY: 16,
         kind: 'cylinder',
       });
       this.createObjective(
@@ -8754,26 +9154,26 @@ export class StarshipAssaultMode {
         id,
         label,
         'empire',
-        new THREE.Vector3(bx, by + 34, bz),
-        22,
+        new THREE.Vector3(bx, by + 27, bz),
+        24,
         210,
         bGroup,
-        [turret, aaRing],
-        [aaGlow],
+        [turretHead, barrelL, barrelR, aaOptic],
+        [aaOpticMat],
       );
     }
 
-    // 2 Patrolling Imperial AT-ACT Cargo Walkers wading in shallow turquoise reefs offshore of Citadel Island!
+    // 2 Patrolling Imperial AT-ACT Cargo Walkers wading knee-deep in shallow celadon-turquoise coral sandflats!
     this.scarifAtActs = [];
     const scarifAtActGrp = new THREE.Group();
     scarifAtActGrp.name = 'scarif-atact-squad';
     scarifAtActGrp.visible = this.era === 'gcw';
     this.scarifAtActGroup = scarifAtActGrp;
     g.add(scarifAtActGrp);
-    this.buildScarifAtActWalker(scarifAtActGrp, 'AT-ACT Reef Cargo 1', -252, -108, 0.48, 0);
-    this.buildScarifAtActWalker(scarifAtActGrp, 'AT-ACT Reef Cargo 2', 258, -124, -0.56, 1);
+    this.buildScarifAtActWalker(scarifAtActGrp, 'AT-ACT Reef Cargo 1', -152, 152, 0.42, 0);
+    this.buildScarifAtActWalker(scarifAtActGrp, 'AT-ACT Reef Cargo 2', 162, 142, -0.48, 1);
 
-    // 4 Imperial AT-ST Scout Walkers patrolling Scarif sandbars & turquoise reef shallows (Galactic Civil War)
+    // 4 Imperial AT-ST Scout Walkers patrolling Scarif coral beaches & landing pad approaches (Galactic Civil War)
     this.scarifAtSts = [];
     const scarifAtStGrp = new THREE.Group();
     scarifAtStGrp.name = 'scarif-atst-squad';
@@ -8781,10 +9181,10 @@ export class StarshipAssaultMode {
     this.scarifAtStGroup = scarifAtStGrp;
     g.add(scarifAtStGrp);
     const scarifAtStCoords: [string, number, number, number][] = [
-      ['AT-ST Beach Scout 1', -156, -74, 0.25],
-      ['AT-ST Beach Scout 2', 162, -82, -0.25],
-      ['AT-ST Reef Scout 3', -410, 360, 0.35],
-      ['AT-ST Reef Scout 4', 440, 330, -0.35],
+      ['AT-ST Beach Scout 1', -72, 108, 0.25],
+      ['AT-ST Beach Scout 2', 112, 412, -0.35],
+      ['AT-ST Reef Scout 3', -465, 165, 0.35],
+      ['AT-ST Reef Scout 4', 445, 42, -0.35],
     ];
     for (let i = 0; i < scarifAtStCoords.length; i++) {
       const [sName, sx, sz, syaw] = scarifAtStCoords[i];
@@ -9747,7 +10147,8 @@ export class StarshipAssaultMode {
     this.scarifShieldToastCD = Math.max(0, this.scarifShieldToastCD - dt);
 
     if (this.scarifRadarDish) {
-      this.scarifRadarDish.rotation.y += dt * 0.42;
+      // Subtle dish alignment tracking toward the Orbital Shield Gate (keeps iconic angled Rogue One profile)
+      this.scarifRadarDish.rotation.y = Math.sin(this.elapsed * 0.22) * 0.08;
     }
     if (this.scarifPlanetaryShieldUniforms) {
       this.scarifPlanetaryShieldUniforms.uTime.value = this.elapsed;

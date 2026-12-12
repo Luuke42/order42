@@ -5,7 +5,6 @@ import { NAMED_AREAS, WALKER_SPAWNS } from '../world/layout';
 import { Surface, Terrain, WORLD_HALF } from '../world/terrain';
 import { STANCES } from '../combat/saber';
 import { FORCE_POWERS } from '../player/player';
-import { fmt } from '../vehicles/car';
 import { TouchControls } from './touchControls';
 import { LensFX } from './lensFx';
 import { drawCanvasAbilitySymbol, UI_ICONS } from './uiIcons';
@@ -85,6 +84,7 @@ const css = `
 #waypoint{position:absolute;display:none;transform:translate(-50%,-50%);text-align:center;pointer-events:none}
 #waypoint .wpDia{width:14px;height:14px;margin:0 auto 2px;border:2px solid #ffd84f;background:rgba(255,216,79,.22);transform:rotate(45deg);box-shadow:0 0 10px rgba(255,216,79,.7)}
 #waypoint .wpDist{font-size:10px;font-weight:800;color:#ffe680;letter-spacing:.05em;background:rgba(8,12,20,.7);padding:1px 5px;border-radius:3px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#waypoint .wpDist:empty{display:none}
 #vehicle{bottom:max(24px,env(safe-area-inset-bottom));right:max(10px,env(safe-area-inset-right));min-width:196px;padding:7px 11px;font-variant-numeric:tabular-nums;display:none;border-right:2.5px solid #e63946}
 #vehicle .big{font-size:25px;font-weight:800;line-height:1.0;letter-spacing:-.02em;color:#fff}
 #vehicle .gear{font-size:19px;font-weight:800;float:right;line-height:1;color:#ffd84f;background:rgba(255,216,79,.12);border:1px solid rgba(255,216,79,.45);padding:3px 8px;min-width:24px;text-align:center}
@@ -469,8 +469,8 @@ export class HUD {
     this.show('padBadge', inp.pad.connected);
     if (inp.pad.connected) this.set('padBadge', 'Gamepad active');
 
-    const taken = game.world.shards.filter((s) => s.taken).length;
-    this.set('shards', `Shards ${taken}/${game.world.shards.length}`);
+      const taken = game.world.shards.filter((s) => s.taken).length;
+    this.set('shards', taken >= game.world.shards.length && game.world.shards.length > 0 ? 'All Shards Found' : '');
 
     // Vitals (hidden in starfighters, podrace & Coruscant speeders because vehicle telemetry is shown instead)
     this.show('vitals', mode !== 'ship' && !inAssault && !inNonnah && !inSullust && !inJedi && !inPodrace && !inCoruscant);
@@ -524,7 +524,7 @@ export class HUD {
       const pulse = Math.sin(game.time * (md.timeLeft < 6 ? 26 : 14)) > 0;
       this.show('meltdownBanner', true);
       this.el['meltdownBanner'].style.opacity = pulse ? '1' : '0.45';
-      this.set('meltdownBanner', `ALERT: ${md.shipName} REACTOR CRITICAL - ${md.inside ? 'EVACUATE HANGAR!' : 'DETONATION IN'} ${md.timeLeft.toFixed(1)}s`);
+      this.set('meltdownBanner', `ALERT: ${md.shipName} REACTOR CRITICAL - ${md.inside ? 'EVACUATE HANGAR!' : 'IMMINENT DETONATION!'}`);
     } else {
       this.show('meltdownBanner', false);
     }
@@ -580,21 +580,20 @@ export class HUD {
       const empPct = Math.max(0, Math.min(100, (st.empireTickets / Math.max(1, st.maxTickets)) * 100));
       const allLabel = (st.allianceName || 'Alliance').replace('Galactic ', '').replace('Rebel ', '').toUpperCase();
       const empLabel = (st.empireName || 'Empire').replace('Galactic ', '').replace('Separatist ', 'CIS ').trim().toUpperCase();
+      const cleanObj = (st.objectiveLabel || '').replace(/\s*\(\d+\s*\/\s*\d+[^)]*\)/g, '').trim();
       this.set('assaultBar', `
         <div class="abRow">
           <div class="abSide all">
             <div class="abLabel" style="color:#78e6ff">${allLabel}${st.playerFaction === 'alliance' ? ' *' : ''}</div>
             <div class="abTrack"><i style="width:${allPct.toFixed(1)}%;background:linear-gradient(90deg,#1a78d8,#68e8ff);box-shadow:0 0 8px #48d8ff"></i></div>
-            <div class="abCount" style="color:#88f0ff">${st.allianceTickets}</div>
           </div>
           <div class="abMid">${st.mapName}</div>
           <div class="abSide emp">
             <div class="abLabel" style="color:#ff786e">${empLabel}${st.playerFaction === 'empire' ? ' *' : ''}</div>
             <div class="abTrack"><i style="width:${empPct.toFixed(1)}%;background:linear-gradient(90deg,#ff5644,#c81e28);box-shadow:0 0 8px #ff4848"></i></div>
-            <div class="abCount" style="color:#ff8478">${st.empireTickets}</div>
           </div>
         </div>
-        <div class="abObj">${st.objectiveLabel}   |   ${st.p2 ? `P1 KILLS ${st.playerKills}  /  P2 KILLS ${st.p2.kills}` : `KILLS ${st.playerKills}   DEATHS ${st.playerDeaths}`}</div>
+        <div class="abObj">${cleanObj}</div>
       `, true);
       this.show('assaultRespawn', false);
     } else {
@@ -615,13 +614,13 @@ export class HUD {
         : 'max(10px,env(safe-area-inset-top))';
       if (cst.modeKind === 'chase') {
         const warnHtml = cst.loseTimer > 1.0
-          ? `<div style="margin-top:5px;padding:3px 7px;background:rgba(255,60,48,0.28);border:1px solid #ff5e4c;color:#ffd4c8;font-weight:800;text-align:center;letter-spacing:.10em">LOSING ZAM - ${Math.max(1, Math.ceil(10 - cst.loseTimer))}S!</div>`
+          ? `<div style="margin-top:5px;padding:3px 7px;background:rgba(255,60,48,0.28);border:1px solid #ff5e4c;color:#ffd4c8;font-weight:800;text-align:center;letter-spacing:.10em">LOSING ZAM!</div>`
           : '';
         this.set(
           'missionObj',
-          `<div class="mTag">EPISODE II / STAGE ${cst.chaseStage}/${cst.chaseTotalStages}</div>` +
-          `<div class="mTitle" style="display:flex;justify-content:space-between;gap:12px"><span>${cst.chaseStageTitle}</span><span style="color:#62ff98;font-variant-numeric:tabular-nums">${cst.zamDistM} m</span></div>` +
-          `<div style="font-size:9.5px;margin-top:4px;color:#b8f5cc;font-weight:700">ZAM KORO-2 ENGINE INTEGRITY ${cst.zamHullPct}%</div>` +
+          `<div class="mTag">EPISODE II / PURSUIT</div>` +
+          `<div class="mTitle">${cst.chaseStageTitle}</div>` +
+          `<div style="font-size:9.5px;margin-top:4px;color:#b8f5cc;font-weight:700">ZAM KORO-2 ENGINE INTEGRITY</div>` +
           `<div style="height:5px;background:rgba(255,255,255,0.12);margin:3px 0 6px;overflow:hidden">` +
           `<div style="height:100%;width:${cst.zamHullPct}%;background:linear-gradient(90deg,#38d868,#88ff9e)"></div></div>` +
           `<div class="mDetail">${cst.chaseDetail}</div>${warnHtml}`,
@@ -633,7 +632,7 @@ export class HUD {
           this.show('waypoint', true);
           this.el['waypoint'].style.left = `${sx}px`;
           this.el['waypoint'].style.top = `${sy}px`;
-          this.set('wpDist', `ZAM ${cst.zamDistM} m`);
+          this.set('wpDist', 'ZAM');
         } else {
           this.show('waypoint', false);
         }
@@ -642,8 +641,7 @@ export class HUD {
           'missionObj',
           `<div class="mTag">CORUSCANT SKYLANES / FREE-ROAM</div>` +
           `<div class="mTitle">${cst.districtName}</div>` +
-          `<div class="mDetail">Near-Misses: <b>${cst.nearMisses}</b> | Boost Gates: <b>${cst.gatesPassed}</b> | Drones: <b>${cst.dronesDestroyed}</b><br>` +
-          `<span style="color:#ffd868">Press ${gp ? 'Y' : 'G'} anytime to start Episode II Zam Wesell Chase</span></div>`,
+          `<div class="mDetail"><span style="color:#ffd868">Press ${gp ? 'Y' : 'G'} anytime to start Episode II Zam Wesell Chase</span></div>`,
           true,
         );
         this.show('waypoint', false);
@@ -651,7 +649,6 @@ export class HUD {
     } else if (inPodrace && game.podrace) {
       const pst = game.podrace.getStatus();
       const ord = pst.place === 1 ? '1ST' : pst.place === 2 ? '2ND' : pst.place === 3 ? '3RD' : '4TH';
-      const timeStr = game.podrace.formatTime(pst.elapsed);
       this.set('zoneName', `${pst.planetName} / ${pst.sectorName}`);
       if (this.touchControls.shouldShow()) {
         this.el['missionObj'].style.left = '50%';
@@ -668,28 +665,24 @@ export class HUD {
         const gapStr = r.destroyed
           ? '<span style="color:#ff5e48;font-weight:800">WRECKED</span>'
           : r.finished
-            ? game.podrace.formatTime(r.finishTime)
-            : r.isPlayer
-              ? `${Math.round(r.progressPct)}%`
-              : `${r.gapMeters >= 0 ? '+' : ''}${r.gapMeters} m`;
+            ? '<span style="color:#5ef59a;font-weight:800">FIN</span>'
+            : '';
         const hpCol = r.hpPct > 55 ? '#5ef59a' : r.hpPct > 28 ? '#ffb848' : '#ff4e3c';
         const hpBar =
-          `<span style="display:inline-block;width:32px;height:4px;background:rgba(255,255,255,0.14);vertical-align:middle;margin:0 6px">` +
+          `<span style="display:inline-block;width:36px;height:4px;background:rgba(255,255,255,0.14);vertical-align:middle;margin:0 4px">` +
           `<span style="display:block;height:100%;width:${r.hpPct}%;background:${hpCol}"></span></span>`;
         const wgt = r.isPlayer ? 'font-weight:800;color:#ffffff' : 'opacity:0.88';
-        return `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:10.5px;${wgt}"><span style="color:${r.accent}">${r.place}. ${r.name}</span><span style="display:flex;align-items:center">${hpBar}${gapStr}</span></div>`;
+        return `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:10.5px;${wgt}"><span style="color:${r.accent}">${r.name}</span><span style="display:flex;align-items:center">${hpBar}${gapStr}</span></div>`;
       }).join('');
       const cdHtml = pst.countdown > 0
-        ? `<div style="margin-top:6px;padding:4px 8px;background:rgba(255,70,40,0.22);border:1px solid #ff6848;color:#ffd8a8;font-weight:800;text-align:center;letter-spacing:.14em">START IN ${Math.ceil(pst.countdown)}</div>`
+        ? `<div style="margin-top:6px;padding:4px 8px;background:rgba(255,70,40,0.22);border:1px solid #ff6848;color:#ffd8a8;font-weight:800;text-align:center;letter-spacing:.14em">READY</div>`
         : pst.goFlashT > 0
           ? `<div style="margin-top:6px;padding:4px 8px;background:rgba(60,245,130,0.22);border:1px solid #58f59a;color:#9effc4;font-weight:800;text-align:center;letter-spacing:.18em">GO!</div>`
           : '';
       this.set(
         'missionObj',
         `<div class="mTag">${pst.circuitName.toUpperCase()} / ${pst.sectorName}</div>` +
-        `<div class="mTitle" style="display:flex;justify-content:space-between;align-items:baseline;gap:16px">` +
-        `<span style="color:${pst.place === 1 ? '#5ef59a' : '#ffd868'}">${ord} / ${pst.totalRacers}</span>` +
-        `<span style="font-variant-numeric:tabular-nums">${timeStr}</span></div>` +
+        `<div class="mTitle"><span style="color:${pst.place === 1 ? '#5ef59a' : '#ffd868'}">${ord}</span></div>` +
         `<div style="height:5px;background:rgba(255,255,255,0.12);margin:6px 0 7px;overflow:hidden">` +
         `<div style="height:100%;width:${pst.progressPct.toFixed(1)}%;background:linear-gradient(90deg,#ff9c38,#ffe478)"></div></div>` +
         `<div class="mDetail" style="display:flex;flex-direction:column;gap:2px">${rowsHtml}</div>${cdHtml}`,
@@ -705,9 +698,8 @@ export class HUD {
       this.el['missionObj'].style.top = this.touchControls.shouldShow()
         ? 'max(40px,calc(env(safe-area-inset-top) + 36px))'
         : 'max(10px,env(safe-area-inset-top))';
-      this.set('missionObj', `<div class="mTag">ROGUE SQUADRON / MISSION 03</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`, true);
+      this.set('missionObj', `<div class="mTag">ROGUE SQUADRON</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`, true);
       if (!obj.completed && !obj.failed && obj.waypoint) {
-        const dist = Math.round(pos.distanceTo(obj.waypoint));
         const wpProj = obj.waypoint.clone().project(game.camera);
         if (wpProj.z < 1) {
           const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 34, innerWidth - 34);
@@ -715,7 +707,7 @@ export class HUD {
           this.show('waypoint', true);
           this.el['waypoint'].style.left = `${sx}px`;
           this.el['waypoint'].style.top = `${sy}px`;
-          this.set('wpDist', `${dist} m`);
+          this.set('wpDist', '');
         } else {
           this.show('waypoint', false);
         }
@@ -733,11 +725,10 @@ export class HUD {
         : 'max(10px,env(safe-area-inset-top))';
       this.set(
         'missionObj',
-        `<div class="mTag">ROGUE SQUADRON / MISSION 14 / STAGE ${Math.min(obj.stage + 1, obj.totalStages)}/${obj.totalStages}</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`,
+        `<div class="mTag">ROGUE SQUADRON / SULLUST</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`,
         true,
       );
       if (!obj.completed && !obj.failed && obj.waypoint) {
-        const dist = Math.round(pos.distanceTo(obj.waypoint));
         const wpProj = obj.waypoint.clone().project(game.camera);
         if (wpProj.z < 1) {
           const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 34, innerWidth - 34);
@@ -745,7 +736,7 @@ export class HUD {
           this.show('waypoint', true);
           this.el['waypoint'].style.left = `${sx}px`;
           this.el['waypoint'].style.top = `${sy}px`;
-          this.set('wpDist', `${dist} m`);
+          this.set('wpDist', '');
         } else {
           this.show('waypoint', false);
         }
@@ -763,11 +754,10 @@ export class HUD {
         : 'max(10px,env(safe-area-inset-top))';
       this.set(
         'missionObj',
-        `<div class="mTag">JEDI STARFIGHTER / GEONOSIS / STAGE ${Math.min(obj.stage + 1, obj.totalStages)}/${obj.totalStages}</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`,
+        `<div class="mTag">JEDI STARFIGHTER / GEONOSIS</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`,
         true,
       );
       if (!obj.completed && !obj.failed && obj.waypoint) {
-        const dist = Math.round(pos.distanceTo(obj.waypoint));
         const wpProj = obj.waypoint.clone().project(game.camera);
         if (wpProj.z < 1) {
           const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 34, innerWidth - 34);
@@ -775,7 +765,7 @@ export class HUD {
           this.show('waypoint', true);
           this.el['waypoint'].style.left = `${sx}px`;
           this.el['waypoint'].style.top = `${sy}px`;
-          this.set('wpDist', `${dist} m`);
+          this.set('wpDist', '');
         } else {
           this.show('waypoint', false);
         }
@@ -788,10 +778,9 @@ export class HUD {
       this.el['missionObj'].style.transform = 'none';
       this.el['missionObj'].style.top = '';
       const obj = o66.getObjective();
-      this.set('zoneName', obj.completed ? 'Order 66 / Complete' : `Order 66 / Act ${Math.min(obj.stage + 1, obj.totalStages)}/${obj.totalStages}`);
-      this.set('missionObj', `<div class="mTag">MISSION OBJECTIVE / ACT ${Math.min(obj.stage + 1, obj.totalStages)}/${obj.totalStages}</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`, true);
+      this.set('zoneName', obj.completed ? 'Order 66 / Complete' : 'Order 66');
+      this.set('missionObj', `<div class="mTag">MISSION OBJECTIVE</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`, true);
       if (!obj.completed && obj.waypoint) {
-        const dist = Math.round(pos.distanceTo(obj.waypoint));
         const wpProj = obj.waypoint.clone().project(game.camera);
         if (wpProj.z < 1) {
           const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 34, innerWidth - 34);
@@ -799,7 +788,7 @@ export class HUD {
           this.show('waypoint', true);
           this.el['waypoint'].style.left = `${sx}px`;
           this.el['waypoint'].style.top = `${sy}px`;
-          this.set('wpDist', `${dist} m`);
+          this.set('wpDist', '');
         } else {
           this.show('waypoint', false);
         }
@@ -861,7 +850,7 @@ export class HUD {
 
   private carPanel() {
     const c = this.game.activeCar!;
-    const kmh = Math.round(c.speed * 3.6);
+    const spdPct = Math.min(100, Math.round((c.speed * 3.6 / 240) * 100));
     const rpmFrac = Math.min(1, c.rpm / 8600);
     const segs = 16;
     const lit = Math.round(rpmFrac * segs);
@@ -870,21 +859,15 @@ export class HUD {
       const col = i >= 13 ? '#ff3238' : i >= 10 ? '#ffd84f' : '#32e676';
       leds += `<span style="background:${i < lit ? col : 'rgba(255,255,255,.08)'}"></span>`;
     }
-    const lap = c.lap;
-    const cur = lap.active ? this.game.time - lap.start : 0;
-    const delta = lap.delta ? `<span style="color:${lap.delta < 0 ? '#32e676' : '#ff4d5a'};font-weight:700;margin-left:4px">${lap.delta > 0 ? '+' : ''}${lap.delta.toFixed(3)}</span>` : '';
-    this.set('vehicle', `<span class="gear">${c.gearLabel}</span><div class="big">${kmh}<span style="font-size:11px;opacity:.7;margin-left:3px">KM/H</span></div>
+    this.set('vehicle', `<span class="gear">${c.gearLabel}</span><div style="font-size:10.5px;font-weight:700;letter-spacing:.08em">SPEED</div>
+      <div class="bar"><i style="width:${spdPct}%;background:#66e8ff"></i></div>
       <div id="rpm">${leds}</div>
-      <div style="font-size:9.5px;letter-spacing:.08em;color:#9ad8ff">${c.auto ? 'AUTO' : 'MANUAL'} | TC ${c.tc ? 'ON' : 'OFF'} | ABS ON</div>
-      ${lap.idx >= 0 ? `<div style="margin-top:5px;font-size:11px;border-top:1px solid rgba(255,255,255,.09);padding-top:4px">LAP ${lap.count + 1} / ${lap.active ? fmt(cur) : 'GRID'} ${lap.valid ? '' : '<span style="color:#ff4d5a">INV</span>'}${delta}<br><span style="opacity:.72">LAST ${fmt(lap.last)} | BEST</span> <span style="color:#c898ff">${fmt(lap.best)}</span></div>` : '<div style="font-size:9.5px;opacity:.6;margin-top:4px;text-transform:uppercase">Meridian Ring / Live Telemetry</div>'}`, true);
+      <div style="font-size:9.5px;letter-spacing:.08em;color:#9ad8ff">${c.auto ? 'AUTO' : 'MANUAL'} | TC ${c.tc ? 'ON' : 'OFF'} | ABS ON</div>`, true);
   }
 
   private hoverPanel() {
     const hv = this.game.activeHover!;
-    const kmh = Math.round(hv.speed * 3.6);
-    const lap = hv.lap;
-    const cur = lap.active ? this.game.time - lap.start : 0;
-    const delta = lap.delta ? `<span style="color:${lap.delta < 0 ? '#60ff80' : '#ff7070'}">${lap.delta > 0 ? '+' : ''}${lap.delta.toFixed(3)}</span>` : '';
+    const spdPct = Math.min(100, Math.round((hv.speed * 3.6 / (hv.kind === 'podracer' ? 880 : 320)) * 100));
     const gp = this.game.input.usingGamepad;
     let podExtra = '';
     if (hv.kind === 'podracer') {
@@ -892,32 +875,33 @@ export class HUD {
       const onFire = !!hv.onFire;
       const repairing = !!hv.repairing;
       const destroyed = !!hv.destroyed;
-      const tiltDeg = Math.round((hv.tilt ?? 0) * 77);
       const statusHtml = destroyed
         ? `<div style="font-size:12px;color:#ff4c4c;font-weight:700">ENGINES DESTROYED - RESPAWNING...</div>`
         : onFire
           ? `<div style="font-size:12px;color:#ff5530;font-weight:700">ENGINES ON FIRE! RELEASE BOOST OR HOLD ${gp ? 'B' : 'C'} TO REPAIR</div>`
           : repairing
             ? `<div style="font-size:12px;color:#5ff0ff;font-weight:700">REPAIRING ENGINES...</div>`
-            : `<div style="font-size:11px;opacity:.8">TILT ${tiltDeg >= 0 ? '+' : ''}${tiltDeg} deg | Hold ${gp ? 'B' : 'C'} to repair</div>`;
+            : `<div style="font-size:10.5px;opacity:.8">Hold ${gp ? 'B' : 'C'} to repair</div>`;
       podExtra = `
         <div style="font-size:11px;margin-top:4px">ENGINE TEMP${hv.heat > 0.78 ? ' <b style="color:#ff4c4c">DANGER</b>' : ''}</div>
         <div class="bar"><i style="width:${Math.round(hv.heat * 100)}%;background:${hv.heat > 0.8 ? '#ff3828' : hv.heat > 0.62 ? '#ffaa30' : '#ff80f0'}"></i></div>
-        <div style="font-size:11px">INTEGRITY ${integ}%</div>
+        <div style="font-size:11px">INTEGRITY</div>
         <div class="bar"><i style="width:${integ}%;background:${integ < 35 ? '#ff4040' : repairing ? '#5ff0ff' : '#5fe07a'}"></i></div>
         ${statusHtml}`;
     }
-    this.set('vehicle', `<span class="gear" style="font-size:18px;color:${hv.kind === 'podracer' ? '#ff80ff' : '#5ff0ff'}">${hv.kind === 'podracer' ? 'POD' : 'BIKE'}</span><div class="big">${kmh}<span style="font-size:14px"> km/h</span></div>
+    this.set('vehicle', `<span class="gear" style="font-size:15px;color:${hv.kind === 'podracer' ? '#ff80ff' : '#5ff0ff'}">${hv.kind === 'podracer' ? 'POD' : 'BIKE'}</span>
+      <div style="font-size:11px">SPEED</div><div class="bar"><i style="width:${spdPct}%;background:#7ceeff"></i></div>
       <div style="font-size:11px;margin-top:4px">BOOST${hv.boosting ? ' / ACTIVE' : ''}</div><div class="bar"><i style="width:${Math.round(hv.boost)}%;background:#5ff0ff"></i></div>
       ${podExtra}
-      ${this.game.podrace?.active ? `<div style="font-size:11px;opacity:.78;margin-top:4px;color:#ffd88a">${this.game.podrace.getStatus().circuitName} / ${this.game.podrace.getStatus().lengthKm} Circuit</div>` : lap.idx >= 0 ? `<div style="margin-top:6px;font-size:13px">Lap ${lap.count + 1} ${lap.active ? fmt(cur) : 'cross the line'} ${lap.valid ? '' : '<span style="color:#ff6060">INVALID</span>'} ${delta}<br>Last ${fmt(lap.last)} | Best <span style="color:#c08cff">${fmt(lap.best)}</span></div>` : '<div style="font-size:11px;opacity:.7;margin-top:4px">Race on Meridian Podrace Canyon for lap timing</div>'}`, true);
+      ${this.game.podrace?.active ? `<div style="font-size:11px;opacity:.78;margin-top:4px;color:#ffd88a">${this.game.podrace.getStatus().circuitName}</div>` : ''}`, true);
   }
 
   private podraceP2Panel() {
     const pst = this.game.podrace.getStatus();
     const p2 = pst.p2;
     if (!p2) return;
-    const ord = p2.place === 1 ? '1ST' : p2.place === 2 ? '2ND' : p2.place === 3 ? '3RD' : `${p2.place}TH`;
+    const ord = p2.place === 1 ? '1ST' : p2.place === 2 ? '2ND' : p2.place === 3 ? '3RD' : '4TH';
+    const spdPct = Math.min(100, Math.round((p2.speedKmh / 880) * 100));
     const p2Boosting = !!this.game.podrace.p2Pod?.boosting;
     const statusLine = p2.destroyed
       ? `<div style="font-size:11px;color:#ff4c4c;font-weight:700">WRECKED - RESPAWNING...</div>`
@@ -928,12 +912,14 @@ export class HUD {
           : `<div style="font-size:10px;opacity:.82;color:#ffe29a">${p2.name}</div>`;
     this.set(
       'vehicleP2',
-      `<span class="gear">P2 ${ord}</span><div class="big">${p2.speedKmh}<span style="font-size:13px"> km/h</span></div>` +
+      `<span class="gear">P2 ${ord}</span>` +
+      `<div style="font-size:10.5px">SPEED</div>` +
+      `<div class="bar"><i style="width:${spdPct}%;background:#7ceeff"></i></div>` +
       `<div style="font-size:10.5px;margin-top:4px">BOOST${p2Boosting ? ' / ACTIVE' : ''}</div>` +
       `<div class="bar"><i style="width:${Math.round(p2.boostPct)}%;background:#5ff0ff"></i></div>` +
       `<div style="font-size:10.5px">ENGINE TEMP${p2.heatPct > 78 ? ' <b style="color:#ff4c4c">DANGER</b>' : ''}</div>` +
       `<div class="bar"><i style="width:${Math.round(p2.heatPct)}%;background:${p2.heatPct > 80 ? '#ff3828' : p2.heatPct > 62 ? '#ffaa30' : '#ff80f0'}"></i></div>` +
-      `<div style="font-size:10.5px">INTEGRITY ${Math.round(p2.hullPct)}%</div>` +
+      `<div style="font-size:10.5px">INTEGRITY</div>` +
       `<div class="bar"><i style="width:${Math.round(p2.hullPct)}%;background:${p2.hullPct < 35 ? '#ff4040' : '#5fe07a'}"></i></div>` +
       statusLine,
       true,
@@ -943,66 +929,18 @@ export class HUD {
   private coruscantPanel() {
     const cst = this.game.coruscantCity.getStatus();
     const gp = this.game.input.usingGamepad;
+    const spdPct = Math.min(100, Math.round((cst.speedKmh / 650) * 100));
     this.set(
       'vehicle',
-      `<span class="gear" style="font-size:14px;color:#ffd24c">ALT ${cst.altitudeM}m</span>` +
-      `<div class="big">${cst.speedKmh}<span style="font-size:12px"> km/h</span></div>` +
+      `<div style="font-size:10.5px">SPEED</div>` +
+      `<div class="bar"><i style="width:${spdPct}%;background:#7ceeff"></i></div>` +
       `<div style="font-size:10.5px;margin-top:5px">OVERDRIVE (${gp ? 'LB' : 'Shift'})${cst.boosting ? ' / ACTIVE' : ''}</div>` +
       `<div class="bar"><i style="width:${cst.boostPct}%;background:#5ce8ff"></i></div>` +
-      `<div style="font-size:10.5px">REPULSOR SHIELD ${cst.shieldPct}%</div>` +
+      `<div style="font-size:10.5px">REPULSOR SHIELD</div>` +
       `<div class="bar"><i style="width:${cst.shieldPct}%;background:${cst.shieldPct < 30 ? '#ff4840' : '#5ef29a'}"></i></div>` +
-      `<div style="font-size:9.5px;opacity:.82;color:#bfe8ff">Near-Miss +Boost: <b>${cst.nearMisses}</b> | ${gp ? 'RB' : 'LMB'} Blasters | ${gp ? 'R3' : 'C'} Cam</div>`,
+      `<div style="font-size:9.5px;opacity:.82;color:#bfe8ff">${gp ? 'RB' : 'LMB'} Blasters | ${gp ? 'R3' : 'C'} Cam</div>`,
       true,
     );
-  }
-
-  private shipPanel() {
-    const s = this.game.ship;
-    const gp = this.game.input.usingGamepad;
-    const inAssault = !!this.game.assault?.active;
-    const alt = Math.round(s.altitude);
-    const space = this.game.space;
-    let altNote = space?.inSpace ? 'ORBIT' : alt > 320 ? `ALT ${alt} m / SPACE` : `ALT ${alt} m`;
-    if (inAssault) {
-      if (this.game.assault.mapId === 'coruscant') altNote = 'ORBITAL SPACE';
-      else if (this.game.assault.mapId === 'cloud_city') altNote = s.pos.y < -12 ? 'CLOUD DECK' : `CLOUD ALT ${Math.max(1, Math.round(s.pos.y + 34))} m`;
-      else if (this.game.assault.mapId === 'death_star') altNote = s.pos.y < -2 ? `TRENCH | ${Math.max(1, alt)} m` : `SURFACE | ${Math.max(0, alt)} m`;
-      else if (this.game.assault.waterSprayIntensity > 0.12) altNote = `WAVE SKIM | ${Math.max(1, alt)} m`;
-      else altNote = `ALT ${Math.max(0, alt)} m`;
-    }
-    const st = s.state === 'landed' ? `LANDED - ${gp ? 'A' : 'Space'} to lift off` : s.state === 'flying' ? `${Math.round(s.speed * 3.6)} km/h | ${altNote}` : s.state.toUpperCase();
-    let battleHtml = '';
-    if (inAssault) {
-      const ast = this.game.assault.getStatus();
-      battleHtml = `<div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(95,216,255,.22);font-size:10px;color:#bfe8ff;letter-spacing:.03em">
-        <b>STARSHIP ASSAULT</b><br>
-        ${ast.objectiveLabel}<br>
-        Kills: ${ast.playerKills} | Deaths: ${ast.playerDeaths}
-      </div>`;
-    } else if (space?.inSpace) {
-      const bs = space.getBattleStatus() as { enemyFighters: number; sdSystems: number; sdSystemsTotal: number; kills: number; sdHullPct?: number; sdDestroyed?: boolean; frigatesAlive?: number; frigatesTotal?: number };
-      const hullLine = bs.sdDestroyed
-        ? '<b style="color:#ffd84f">STAR DESTROYER DESTROYED!</b>'
-        : `SD Hull: <b>${Math.round(bs.sdHullPct ?? 100)}%</b> | Sys: ${bs.sdSystems}/${bs.sdSystemsTotal}`;
-      const frigLine = bs.frigatesTotal ? ` | Frigates: ${bs.frigatesAlive ?? 0}/${bs.frigatesTotal}` : '';
-      battleHtml = `<div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(95,216,255,.22);font-size:10px;color:#bfe8ff;letter-spacing:.03em">
-        <b>ORBITAL FLEET TELEMETRY</b><br>
-        ${hullLine}<br>
-        TIEs: ${bs.enemyFighters}${frigLine} | Kills: ${bs.kills}
-      </div>`;
-    }
-    const ab1 = s.getAbilityStatus(1);
-    const ab2 = s.getAbilityStatus(2);
-    const k1 = gp ? 'LB' : 'Shift';
-    const k2 = gp ? 'RB' : 'E';
-    const s1Txt = ab1.active ? 'ACTIVE' : ab1.cooldownSec > 0 ? `${ab1.cooldownSec.toFixed(1)}s` : `${Math.round(ab1.fillFrac * 100)}%`;
-    const s2Txt = ab2.active ? 'ACTIVE' : ab2.cooldownSec > 0 ? `${ab2.cooldownSec.toFixed(1)}s` : 'READY';
-    this.set('vehicle', `<div style="font-size:16px;font-weight:700">${st}</div>
-      <div style="font-size:10.5px;margin-top:4px">THROTTLE</div><div class="bar"><i style="width:${(s.throttle * 100).toFixed(0)}%;background:#ffd84f"></i></div>
-      <div style="font-size:10.5px">${ab1.title.toUpperCase()} (${k1}) - ${s1Txt}</div><div class="bar"><i style="width:${Math.round(ab1.fillFrac * 100)}%;background:${ab1.accent}"></i></div>
-      <div style="font-size:10.5px">${ab2.title.toUpperCase()} (${k2}) - ${s2Txt}</div><div class="bar"><i style="width:${Math.round(ab2.fillFrac * 100)}%;background:${ab2.accent}"></i></div>
-      <div style="font-size:10.5px">LASER HEAT</div><div class="bar"><i style="width:${(s.heat * 100).toFixed(0)}%;background:${s.overheated ? '#ff4040' : '#ff9a40'}"></i></div>
-      ${battleHtml}`, true);
   }
 
   private project(
@@ -1064,7 +1002,7 @@ export class HUD {
         ctx.fillStyle = '#ffd080';
         ctx.textAlign = 'center';
         ctx.fillText(
-          p2St.respawnTimer > 0 ? `PLAYER 2 RESPAWNING IN ${p2St.respawnTimer.toFixed(1)}S...` : 'PLAYER 2 DOWN',
+          p2St.respawnTimer > 0 ? 'PLAYER 2 RESPAWNING...' : 'PLAYER 2 DOWN',
           w * 0.5,
           halfH + (h - halfH) * 0.5,
         );
@@ -1195,13 +1133,12 @@ export class HUD {
           ctx.moveTo(sx + sz - b, sy + sz); ctx.lineTo(sx + sz, sy + sz); ctx.lineTo(sx + sz, sy + sz - b);
           ctx.stroke();
 
-          if (labeledEnemies < maxLabeled) {
+          if ((c.name === 'PLAYER 1' || c.name === 'PLAYER 2') && labeledEnemies < maxLabeled) {
             labeledEnemies++;
             ctx.fillStyle = isLocked ? '#ffd080' : enemyIsBlue ? 'rgba(156,232,255,0.94)' : 'rgba(255,150,150,0.92)';
             ctx.font = compact ? 'bold 8px Segoe UI, system-ui, sans-serif' : 'bold 10px Segoe UI, system-ui, sans-serif';
             ctx.textAlign = 'center';
-            const tag = c.name === 'PLAYER 1' || c.name === 'PLAYER 2' ? `${c.name} ${Math.round(c.dist)}m` : `${Math.round(c.dist)}m`;
-            ctx.fillText(tag, sx, sy + sz + (compact ? 9 : 11));
+            ctx.fillText(c.name, sx, sy + sz + (compact ? 9 : 11));
           }
         } else if (c.team === 'ally') {
           const as = compact ? 0.68 : 1;
@@ -1211,7 +1148,7 @@ export class HUD {
           ctx.moveTo(sx, sy - 6 * as); ctx.lineTo(sx + 5.5 * as, sy + 4.5 * as); ctx.lineTo(sx - 5.5 * as, sy + 4.5 * as); ctx.closePath();
           ctx.stroke();
         } else {
-          // Hostile Capital Ship / Frigate diamond marker
+          // Hostile Capital Ship / Frigate / Ground Objective diamond marker (clean graphical diamond, zero distance numbers)
           const ds = compact ? 6.5 : 9;
           ctx.strokeStyle = inAssault
             ? (enemyIsBlue ? 'rgba(86, 224, 255, 0.90)' : 'rgba(255, 92, 78, 0.88)')
@@ -1220,12 +1157,6 @@ export class HUD {
           ctx.beginPath();
           ctx.moveTo(sx, sy - ds); ctx.lineTo(sx + ds, sy); ctx.lineTo(sx, sy + ds); ctx.lineTo(sx - ds, sy); ctx.closePath();
           ctx.stroke();
-          ctx.fillStyle = inAssault
-            ? (enemyIsBlue ? 'rgba(176, 240, 255, 0.90)' : 'rgba(255, 178, 168, 0.90)')
-            : 'rgba(255, 224, 130, 0.85)';
-          ctx.font = compact ? 'bold 8px Segoe UI, system-ui, sans-serif' : 'bold 9.5px Segoe UI, system-ui, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText(`${Math.round(c.dist)}m`, sx, sy + ds + (compact ? 9 : 11));
         }
       } else if (c.team === 'enemy' && edgeArrows < maxArrows) {
         // Off-screen directional chevron arrow pointing to nearest enemy fighters!
@@ -1291,7 +1222,6 @@ export class HUD {
     const hullFrac = THREE.MathUtils.clamp(s.hull / Math.max(1, s.spec.maxHull), 0, 1);
     const spdFrac = THREE.MathUtils.clamp(s.speed / Math.max(1, s.spec.boostSpeed), 0, 1);
     const heatFrac = THREE.MathUtils.clamp(s.heat, 0, 1);
-    const kmh = Math.round(s.speed * 3.6);
     const hullColor =
       hullFrac > 0.5
         ? '#38ec78'
@@ -1487,24 +1417,13 @@ export class HUD {
     drawSegmentedArc(ax, ay, arcR, Math.PI * 0.20, -Math.PI * 0.20, 12, spdFrac, spdColor, 'rgba(92,216,255,0.16)', arcW1);
     drawSegmentedArc(ax, ay, arcR - arcGap, Math.PI * 0.17, -Math.PI * 0.17, 10, heatFrac, heatColor, 'rgba(92,216,255,0.12)', arcW2);
 
-    // Subtle crisp arc tip micro-readouts + Battlefront II Dual Starfighter Ability Widgets (desktop)
-    if (!compact || isSplitHalf) {
-      ctx.save();
-      ctx.font = '700 9.5px "Segoe UI", Consolas, monospace';
-      if (this.game.perfTier > 1) {
-        ctx.shadowColor = 'rgba(2, 10, 24, 0.95)';
-        ctx.shadowBlur = 4;
-      }
-      ctx.fillStyle = '#d4f6ff';
-      ctx.textAlign = 'right';
-      ctx.fillText(`SHD ${Math.round(shFrac * 100)}`, ax - arcR * 0.78, ay + arcR * 0.68);
-      ctx.textAlign = 'left';
-      ctx.fillText(`${kmh} KM/H`, ax + arcR * 0.78, ay + arcR * 0.68);
-      ctx.restore();
-
+    // Battlefront II Dual Starfighter Special Ability Tiles anchored cleanly at the bottom edge of the screen (zero numeric readouts!)
+    if (!touchOn || isSplitHalf) {
       const gp = this.game.input.usingGamepad;
       const ab1 = s.getAbilityStatus(1);
       const ab2 = s.getAbilityStatus(2);
+      const tw = compact && !isSplitHalf ? 84 : 102;
+      const th = compact && !isSplitHalf ? 26 : 31;
       const drawAbilityTile = (
         ab: ReturnType<typeof s.getAbilityStatus>,
         keyLbl: string,
@@ -1512,61 +1431,54 @@ export class HUD {
         ty: number,
         hasLock: boolean,
       ) => {
-        const tw = 92;
-        const th = 28;
         const x0 = tx - tw * 0.5;
         const y0 = ty;
         ctx.save();
         ctx.fillStyle = ab.active
-          ? 'rgba(18, 56, 86, 0.80)'
+          ? 'rgba(18, 56, 86, 0.84)'
           : ab.ready
-            ? 'rgba(6, 20, 42, 0.64)'
-            : 'rgba(5, 13, 26, 0.50)';
+            ? 'rgba(6, 20, 42, 0.72)'
+            : 'rgba(5, 13, 26, 0.56)';
         ctx.strokeStyle = ab.active
           ? '#ffffff'
           : ab.ready
             ? ab.accent
-            : 'rgba(110, 185, 225, 0.28)';
-        ctx.lineWidth = ab.active ? 1.6 : 1.1;
+            : 'rgba(110, 185, 225, 0.30)';
+        ctx.lineWidth = ab.active ? 1.7 : 1.15;
         ctx.beginPath();
-        ctx.moveTo(x0 + 5, y0);
+        ctx.moveTo(x0 + 6, y0);
         ctx.lineTo(x0 + tw, y0);
-        ctx.lineTo(x0 + tw, y0 + th - 5);
-        ctx.lineTo(x0 + tw - 5, y0 + th);
+        ctx.lineTo(x0 + tw, y0 + th - 6);
+        ctx.lineTo(x0 + tw - 6, y0 + th);
         ctx.lineTo(x0, y0 + th);
-        ctx.lineTo(x0, y0 + 5);
+        ctx.lineTo(x0, y0 + 6);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
 
         // Key prompt pill on left
         ctx.fillStyle = ab.active ? '#ffffff' : 'rgba(112, 218, 255, 0.18)';
-        ctx.fillRect(x0 + 4, y0 + 4, 26, 13);
-        ctx.font = '800 8px "Segoe UI", Consolas, monospace';
+        ctx.fillRect(x0 + 5, y0 + 5, 28, 14);
+        ctx.font = '800 8.5px "Segoe UI", Consolas, monospace';
         ctx.fillStyle = ab.active ? '#061528' : '#bceeff';
         ctx.textAlign = 'center';
-        ctx.fillText(keyLbl, x0 + 17, y0 + 13.5);
+        ctx.fillText(keyLbl, x0 + 19, y0 + 14.8);
 
-        // Vector ability symbol in center (replaces word label)
-        const symColor = ab.active ? '#ffffff' : ab.ready ? ab.accent : 'rgba(170, 212, 240, 0.58)';
-        drawCanvasAbilitySymbol(ctx, ab.id, x0 + 47, y0 + 11, 7.2, symColor);
+        // Vector ability symbol in center
+        const symColor = ab.active ? '#ffffff' : ab.ready ? ab.accent : 'rgba(170, 212, 240, 0.52)';
+        drawCanvasAbilitySymbol(ctx, ab.id, x0 + tw * 0.56, y0 + 12, 7.8, symColor);
 
-        if (ab.cooldownSec > 0) {
-          ctx.textAlign = 'right';
-          ctx.fillStyle = '#9ec6e4';
-          ctx.font = '700 8px Consolas, monospace';
-          ctx.fillText(`${ab.cooldownSec.toFixed(1)}s`, x0 + tw - 5, y0 + 13.5);
-        } else if (hasLock) {
+        if (hasLock && ab.cooldownSec <= 0) {
           // Compact vector target-lock diamond pip
-          const lx = x0 + tw - 11;
-          const ly = y0 + 10.5;
+          const lx = x0 + tw - 12;
+          const ly = y0 + 11.5;
           ctx.strokeStyle = '#ff8658';
           ctx.lineWidth = 1.4;
           ctx.beginPath();
-          ctx.moveTo(lx, ly - 4.2);
-          ctx.lineTo(lx + 4.2, ly);
-          ctx.lineTo(lx, ly + 4.2);
-          ctx.lineTo(lx - 4.2, ly);
+          ctx.moveTo(lx, ly - 4.4);
+          ctx.lineTo(lx + 4.4, ly);
+          ctx.lineTo(lx, ly + 4.4);
+          ctx.lineTo(lx - 4.4, ly);
           ctx.closePath();
           ctx.stroke();
         }
@@ -1574,20 +1486,23 @@ export class HUD {
         // Progress / charge / active duration bar along bottom edge
         const barW = tw - 10;
         ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
-        ctx.fillRect(x0 + 5, y0 + th - 6, barW, 3);
+        ctx.fillRect(x0 + 5, y0 + th - 6, barW, 3.2);
         ctx.fillStyle = ab.active ? '#ffffff' : ab.ready ? ab.accent : 'rgba(130, 206, 245, 0.55)';
-        ctx.fillRect(x0 + 5, y0 + th - 6, barW * THREE.MathUtils.clamp(ab.fillFrac, 0, 1), 3);
+        ctx.fillRect(x0 + 5, y0 + th - 6, barW * THREE.MathUtils.clamp(ab.fillFrac, 0, 1), 3.2);
         ctx.restore();
       };
 
-      const tileY = Math.min(vy0 + vh - 36, ay + arcR + (isSplitHalf ? 10 : 18));
+      const bottomMargin = isSplitHalf ? 12 : 18;
+      const tileY = vy0 + vh - th - bottomMargin;
+      const centerX = w * 0.5;
+      const halfGap = tw * 0.5 + 8;
       const k1Lbl = isPlayer2 ? 'P2-1' : gp ? 'LB' : 'SHF';
       const k2Lbl = isPlayer2 ? 'P2-2' : gp ? 'RB' : 'E';
-      drawAbilityTile(ab1, k1Lbl, ax - 54, tileY, false);
+      drawAbilityTile(ab1, k1Lbl, centerX - halfGap, tileY, false);
       drawAbilityTile(
         ab2,
         k2Lbl,
-        ax + 54,
+        centerX + halfGap,
         tileY,
         !!(s.usesTargetLock && s.lock.target && s.lock.target.alive && s.lock.t >= 1 && ab2.ready),
       );
