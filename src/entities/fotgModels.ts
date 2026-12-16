@@ -2597,6 +2597,8 @@ export async function preloadFotgForMap(
     scarif: ['gozanti', 'sentinel_shuttle'],
     death_star: ['gozanti', 'sentinel_shuttle'],
     nonnah: ['atpt', 'sentinel_shuttle'],
+    corellia: ['atpt', 'isd'],
+    kile2: ['atpt', 'sentinel_shuttle'],
     tatooine_podrace: ['t16_skyhopper'],
   };
   const list = MAP_PRELOAD[mapId];

@@ -947,7 +947,7 @@ export class Ship {
     this.sync();
   }
 
-  /** Relocate this ship landed at (x, z, yaw) — used by the Debug Spawner & Missions. */
+  /** Relocate this ship landed at (x, z, yaw) - used by the Debug Spawner & Missions. */
   placeLanded(x: number, z: number, yaw: number, fromY = 500) {
     const g = this.game.phys.ground(x, z, fromY, _g);
     this.occupied = false;
@@ -1496,7 +1496,7 @@ export class Ship {
   }
 
   tryLand(): boolean {
-    if (this.game.assault?.active || this.game.nonnah?.active || this.game.sullust?.active || this.game.jediStarfighter?.active) {
+    if (this.game.assault?.active || this.game.nonnah?.active || this.game.sullust?.active || this.game.corellia?.active || this.game.kile2?.active || this.game.jediStarfighter?.active) {
       this.game.hud.toast('Stay airborne - mission in progress', '#70e8ff');
       return false;
     }
@@ -1585,7 +1585,7 @@ export class Ship {
     this.game.research.log('ship_destroyed', {});
     if (this.game.assault?.active) {
       this.game.assault.onPlayerDestroyed(this.isSecondaryPlayer);
-    } else if (this.game.nonnah?.active || this.game.sullust?.active || this.game.jediStarfighter?.active) {
+    } else if (this.game.nonnah?.active || this.game.sullust?.active || this.game.corellia?.active || this.game.kile2?.active || this.game.jediStarfighter?.active) {
       if (this.occupied) this.game.hud.toast(`${this.spec.name} downed - Squadron reinforcement inbound`, '#ffd84f');
     } else if (this.occupied) {
       this.game.hud.toast('Ship destroyed - returning to the Skyport', '#ff6060');
@@ -1646,7 +1646,7 @@ export class Ship {
 
     switch (this.state) {
       case 'destroyed':
-        if (game.assault?.active || game.nonnah?.active || game.sullust?.active || game.jediStarfighter?.active) return;
+        if (game.assault?.active || game.nonnah?.active || game.sullust?.active || game.corellia?.active || game.kile2?.active || game.jediStarfighter?.active) return;
         if (this.stateT > 3) { if (this.occupied) game.forceFoot(); this.resetHome(); }
         return;
       case 'landed':
@@ -1663,7 +1663,7 @@ export class Ship {
           if (this.stateT > 0.65 && this.foilPivots.length > 0) this.sfoilTarget = 1;
           if (this.stateT > 1.05) { this.state = 'flying'; this.speed = 46; this.throttle = 0.45; }
         } else {
-          // Brisk vertical repulsor climb + gentle 10° nose-up attitude so takeoff always clears terrain/hills!
+          // Brisk vertical repulsor climb + gentle 10 deg nose-up attitude so takeoff always clears terrain/hills!
           this.pos.y += 12.2 * h;
           const targetPitch = this.stateT > 1.0 ? -0.18 : 0;
           this.levelOut(h, 3.8, targetPitch);
@@ -1744,7 +1744,7 @@ export class Ship {
     this.throttle = clamp(this.throttle + thrIn * thrRate * h, 0, 1);
     this.throttleInput = thrIn;
 
-    // Zoom in: LT (gamepad) or RMB (mouse) — tightens FOV and precision aim like Battlefront II!
+    // Zoom in: LT (gamepad) or RMB (mouse) - tightens FOV and precision aim like Battlefront II!
     this.zooming = inp.mouseDown(2) || inp.pad.lt > 0.35 || inp.padDown(PAD.LT);
 
     // Slot 1 Ability: Afterburner Boost (hold Shift / Q / LB / A) OR Tactical Tap Ability.
@@ -1926,6 +1926,8 @@ export class Ship {
     if (this.game.assault?.active) return this.game.assault.leadPoint(this.pos, this.forward, boltSpd, this.isSecondaryPlayer);
     if (this.game.nonnah?.active) return this.game.nonnah.leadPoint(this.pos, this.forward, boltSpd);
     if (this.game.sullust?.active) return this.game.sullust.leadPoint(this.pos, this.forward, boltSpd);
+    if (this.game.corellia?.active) return this.game.corellia.leadPoint(this.pos, this.forward, boltSpd);
+    if (this.game.kile2?.active) return this.game.kile2.leadPoint(this.pos, this.forward, boltSpd);
     if (this.game.jediStarfighter?.active) return this.game.jediStarfighter.leadPoint(this.pos, this.forward, boltSpd);
     if (this.game.space?.inSpace) return this.game.space.leadPoint(this.pos, this.forward, boltSpd);
     return this.game.enemies.leadPoint(this.pos, this.forward, boltSpd);
@@ -2081,6 +2083,12 @@ export class Ship {
     }
     if (this.game.sullust?.active) {
       return this.game.sullust.bestTarget(this.pos, this.forward, 2100, 0.22 + touchBonus);
+    }
+    if (this.game.corellia?.active) {
+      return this.game.corellia.bestTarget(this.pos, this.forward, 1950, 0.22 + touchBonus);
+    }
+    if (this.game.kile2?.active) {
+      return this.game.kile2.bestTarget(this.pos, this.forward, 1950, 0.22 + touchBonus);
     }
     if (this.game.jediStarfighter?.active) {
       return this.game.jediStarfighter.bestTarget(this.pos, this.forward, 2150, 0.22 + touchBonus);
@@ -2522,6 +2530,10 @@ export class Ship {
       this.game.nonnah.visitEnemyShips(evaluate);
     } else if (this.game.sullust?.active) {
       this.game.sullust.visitEnemyShips(evaluate);
+    } else if (this.game.corellia?.active) {
+      this.game.corellia.visitEnemyShips(evaluate);
+    } else if (this.game.kile2?.active) {
+      this.game.kile2.visitEnemyShips(evaluate);
     } else if (this.game.jediStarfighter?.active) {
       this.game.jediStarfighter.visitEnemyShips(evaluate);
     } else if (this.game.space?.inSpace) {

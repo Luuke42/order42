@@ -345,10 +345,15 @@ function computeCanyonHeight(x: number, z: number, dx: number): number {
   return 7.5 + shelf + wall + crag;
 }
 
-function enhanceSullustBasaltMaterial(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
-  mat.customProgramCacheKey = () => 'sullust-volcanic-basalt-v3';
+function enhanceSullustBasaltMaterial(
+  mat: THREE.MeshStandardMaterial,
+  timeUniform: { value: number },
+): THREE.MeshStandardMaterial {
+  mat.customProgramCacheKey = () => 'sullust-bf2017-volcanic-basalt-v4';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uPhotoBasalt = getTerrainPhotoUniform('sullust_basalt');
+    shader.uniforms.uPhotoRock = getTerrainPhotoUniform('tatooine_sandstone');
+    shader.uniforms.uTime = timeUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -368,60 +373,81 @@ function enhanceSullustBasaltMaterial(mat: THREE.MeshStandardMaterial): THREE.Me
         '#include <common>',
         `#include <common>
         uniform sampler2D uPhotoBasalt;
+        uniform sampler2D uPhotoRock;
+        uniform float uTime;
         varying vec3 vSlWorldPos;
         varying vec3 vSlWorldNorm;
-        ${SULLUST_GLSL_NOISE}`,
+        ${SULLUST_GLSL_NOISE}
+        vec3 slTriPlanar(sampler2D tex, vec3 wp, vec3 wn, float sc) {
+          vec3 w = pow(abs(wn), vec3(4.0));
+          w /= max(0.0001, w.x + w.y + w.z);
+          vec3 cx = texture2D(tex, wp.zy * sc).rgb;
+          vec3 cy = texture2D(tex, wp.xz * sc).rgb;
+          vec3 cz = texture2D(tex, wp.xy * sc).rgb;
+          return cx * w.x + cy * w.y + cz * w.z;
+        }`,
       )
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
         {
           vec3 wp = vSlWorldPos;
+          vec3 wn = normalize(vSlWorldNorm);
           float h = wp.y;
-          float slope = clamp(1.0 - vSlWorldNorm.y, 0.0, 1.0);
-          float nMacro = slFbm2(wp.xz * 0.014);
-          vec3 aw = abs(vSlWorldNorm);
-          vec2 bUv = (aw.y >= aw.x && aw.y >= aw.z) ? wp.xz : ((aw.x >= aw.z) ? wp.zy : wp.xy);
-          mat2 sRot = mat2(0.80, -0.60, 0.60, 0.80);
+          float slope = clamp(1.0 - wn.y, 0.0, 1.0);
+          float nMacro = slFbm2(wp.xz * 0.012);
+          float nStrata = sin((wp.y + slFbm2(wp.xz * 0.018) * 14.0) * 0.58);
+
+          // True tri-planar BF2-2017 volcanic obsidian-basalt strata + sharp layered rock crevices
           vec3 basPhoto = mix(
-            texture2D(uPhotoBasalt, bUv * 0.038).rgb,
-            texture2D(uPhotoBasalt, (sRot * bUv) * 0.010 + vec2(0.42, 0.17)).rgb,
+            slTriPlanar(uPhotoBasalt, wp, wn, 0.042),
+            slTriPlanar(uPhotoBasalt, wp * 0.28 + vec3(7.1, -3.4, 5.2), wn, 0.042),
             0.38
           );
+          vec3 rockPhoto = slTriPlanar(uPhotoRock, wp, wn, 0.032);
+          float rockLum = dot(rockPhoto, vec3(0.3333));
 
-          // Physical Linear HDR Battlefront 2015 Sullust fractured volcanic basalt & obsidian ash
-          vec3 rock = basPhoto * 0.68;
-          float ashMask = (1.0 - smoothstep(0.06, 0.22, slope)) * smoothstep(32.0, 92.0, h);
-          rock = mix(rock, rock * 1.32 + vec3(0.012, 0.011, 0.012), ashMask * (0.32 + 0.34 * nMacro));
+          vec3 obsidian = basPhoto * (0.58 + 0.26 * smoothstep(-0.5, 0.65, nStrata));
+          obsidian *= mix(0.84, 1.18, rockLum);
+          // Sulfurous ochre-amber mineral crust & matte volcanic ash dusting flat ledges
+          float ashMask = (1.0 - smoothstep(0.06, 0.26, slope)) * smoothstep(26.0, 96.0, h);
+          float sulfurMask = smoothstep(0.56, 0.86, slFbm2(wp.xz * 0.035 + vec2(3.1, -4.2)))
+                           * smoothstep(16.0, 48.0, h) * (1.0 - smoothstep(48.0, 118.0, h));
+          obsidian = mix(obsidian, obsidian * 1.38 + vec3(0.018, 0.016, 0.018), ashMask * (0.34 + 0.34 * nMacro));
+          obsidian = mix(obsidian, vec3(0.14, 0.105, 0.045) * (0.65 + rockLum * 0.5), sulfurMask * 0.36);
 
-          diffuseColor.rgb = rock;
+          diffuseColor.rgb = obsidian;
         }`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
         {
-          // Natural satin-matte basalt roughness without 1-pixel mirror glitter
-          float basaltVar = slFbm2(vSlWorldPos.xz * 0.14 + vec2(vSlWorldPos.y * 0.06));
-          roughnessFactor = clamp(0.82 - basaltVar * 0.24, 0.56, 0.88);
+          // Glossy glassy volcanic obsidian ridges contrasting against matte soot & sulfur ash
+          float basaltVar = slFbm2(vSlWorldPos.xz * 0.12 + vec2(vSlWorldPos.y * 0.06));
+          float obsidianShelf = smoothstep(0.62, 0.90, basaltVar);
+          roughnessFactor = clamp(0.84 - basaltVar * 0.24 - obsidianShelf * 0.20, 0.36, 0.90);
         }`,
       )
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
         {
-          // Bold multi-meter columnar basalt fracture ridges (no sub-pixel Nyquist noise in dFdx/dFdy!)
           vec3 wp = vSlWorldPos;
-          float rockH = (slFbm2(wp.xz * 0.065 + vec2(wp.y * 0.038)) - 0.5) * 0.42
-                      + (1.0 - abs(slNoise2(wp.xz * 0.17 - vec2(wp.y * 0.075)) * 2.0 - 1.0)) * 0.16;
+          vec3 wn = normalize(vSlWorldNorm);
+          float photoH = dot(slTriPlanar(uPhotoBasalt, wp, wn, 0.044), vec3(0.3333));
+          float rockH = (slFbm2(wp.xz * 0.062 + vec2(wp.y * 0.042)) - 0.5) * 0.44
+                      + sin((wp.y + slFbm2(wp.xz * 0.016) * 12.0) * 0.88) * 0.16
+                      + (1.0 - abs(slNoise2(wp.xz * 0.16 - vec2(wp.y * 0.07)) * 2.0 - 1.0)) * 0.16
+                      + (photoH - 0.5) * 0.24;
           vec3 surfPos = -vViewPosition;
           vec3 vSigmaX = dFdx(surfPos);
           vec3 vSigmaY = dFdy(surfPos);
           vec3 R1 = cross(vSigmaY, normal);
           vec3 R2 = cross(normal, vSigmaX);
           float fDet = dot(vSigmaX, R1);
-          float dHx = clamp(dFdx(rockH), -0.15, 0.15);
-          float dHy = clamp(dFdy(rockH), -0.15, 0.15);
+          float dHx = clamp(dFdx(rockH), -0.18, 0.18);
+          float dHy = clamp(dFdy(rockH), -0.18, 0.18);
           vec3 vGrad = sign(fDet) * (dHx * R1 + dHy * R2);
           normal = normalize(abs(fDet) * normal - vGrad);
         }`,
@@ -430,15 +456,18 @@ function enhanceSullustBasaltMaterial(mat: THREE.MeshStandardMaterial): THREE.Me
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         {
-          // Incandescent cooling magma veins along the lava shoreline + fiery radiant bounce on steep lower cliffs!
+          // Pulsing incandescent magma cracks along shoreline & cliff fractures + fiery radiant underglow!
           float hSl = vSlWorldPos.y;
           float slopeSl = clamp(1.0 - vSlWorldNorm.y, 0.0, 1.0);
-          float shoreBand = 1.0 - smoothstep(0.0, 4.8, abs(hSl - ${(LAVA_Y + 0.7).toFixed(1)}));
-          float crack = smoothstep(0.70, 0.93, slFbm2(vSlWorldPos.xz * 0.16));
-          float cliffLavaGlow = (1.0 - smoothstep(${LAVA_Y.toFixed(1)}, ${(LAVA_Y + 26.0).toFixed(1)}, hSl))
-                              * smoothstep(0.10, 0.55, slopeSl);
-          totalEmissiveRadiance += vec3(2.35, 0.56, 0.07) * shoreBand * (0.30 + 0.95 * crack)
-                                 + vec3(0.28, 0.052, 0.008) * cliffLavaGlow;
+          float pulse = 0.86 + 0.14 * sin(uTime * 1.9 + vSlWorldPos.x * 0.03 + vSlWorldPos.z * 0.03);
+          float shoreBand = 1.0 - smoothstep(0.0, 6.2, abs(hSl - ${(LAVA_Y + 0.8).toFixed(1)}));
+          float crackWeb = 1.0 - abs(slFbm2(vSlWorldPos.xz * 0.085 + vec2(hSl * 0.04)) * 2.0 - 1.0);
+          float magmaCrack = pow(clamp(crackWeb, 0.0, 1.0), 4.2) * (1.0 - smoothstep(${(LAVA_Y + 4.0).toFixed(1)}, ${(LAVA_Y + 34.0).toFixed(1)}, hSl));
+          float cliffLavaGlow = (1.0 - smoothstep(${LAVA_Y.toFixed(1)}, ${(LAVA_Y + 36.0).toFixed(1)}, hSl))
+                              * smoothstep(0.10, 0.58, slopeSl);
+          totalEmissiveRadiance += (vec3(2.45, 0.62, 0.08) * shoreBand * (0.28 + 0.92 * crackWeb)
+                                 + vec3(2.80, 0.78, 0.12) * magmaCrack * 1.35
+                                 + vec3(0.36, 0.072, 0.014) * cliffLavaGlow) * pulse;
         }`,
       );
   };
@@ -495,8 +524,6 @@ export class SullustMission {
   private hangarCamLook = new THREE.Vector3();
   private hangarOrbitYaw = 0;
   private hangarOrbitPitch = 0;
-  private hangarSpot: THREE.PointLight | null = null;
-  private hangarFill: THREE.PointLight | null = null;
   private hangarBayPositions: THREE.Vector3[] = [];
   private hangarBayModels: THREE.Group[] = [];
   private hangarPadRings: THREE.MeshBasicMaterial[] = [];
@@ -519,6 +546,11 @@ export class SullustMission {
     uTime: { value: number };
     uCameraPos: { value: THREE.Vector3 };
   } | null = null;
+  private skyUniforms: { uTime: { value: number } } | null = null;
+  private terrainTimeUniform = { value: 0 };
+  private heatHazeUniforms: { uTime: { value: number }; uCameraPos: { value: THREE.Vector3 } } | null = null;
+  private ashPlumes: { sprite: THREE.Sprite; baseX: number; baseY: number; baseZ: number; riseH: number; spd: number; ph: number; isSteam: boolean }[] = [];
+  private warningBeaconMat: THREE.MeshBasicMaterial | null = null;
   private skyDome: THREE.Mesh | null = null;
   private centralSpireIntact: THREE.Group | null = null;
   private centralSpireWreck: THREE.Group | null = null;
@@ -703,6 +735,8 @@ export class SullustMission {
     if (this.game.order66?.active) this.game.order66.exit();
     if (this.game.assault?.active) this.game.assault.exit();
     if (this.game.nonnah?.active) this.game.nonnah.exit();
+    if (this.game.corellia?.active) this.game.corellia.exit();
+    if (this.game.kile2?.active) this.game.kile2.exit();
     if (this.game.podrace?.active) this.game.podrace.exit();
 
     void preloadFotgForMap('sullust', this.game.isMobileGraphics);
@@ -906,7 +940,7 @@ export class SullustMission {
       if (this.game.world?.sun) {
         const sun = this.game.world.sun;
         sun.color.setHex(0xfff6ea);
-        sun.intensity = 2.15;
+        sun.intensity = 2.65;
         const padPos = this.hangarBayPositions[this.hangarIdx] ?? HANGAR_ORIGIN;
         sun.target.position.copy(padPos);
         // 3/4 overhead-side studio key angle so beveled metallic hull plates & rivets gleam with specular contrast
@@ -915,26 +949,26 @@ export class SullustMission {
         sun.updateMatrixWorld();
       }
       if (this.game.world?.hemi) {
-        this.game.world.hemi.color.setHex(0xb8daff);
-        this.game.world.hemi.groundColor.setHex(0x283244);
-        this.game.world.hemi.intensity = 1.08;
+        this.game.world.hemi.color.setHex(0xc8e4ff);
+        this.game.world.hemi.groundColor.setHex(0x3a465c);
+        this.game.world.hemi.intensity = 1.48;
       }
       return;
     }
 
-    // Battlefront 2015 Sullust Volcanic Ash Sky, Rim Sun & Incandescent Magma Underglow (zero per-frame allocations)
-    if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x0c0706);
-    else scene.background.setHex(0x0c0706);
-    const dens = this.game.isMobileGraphics ? 0.00038 : 0.00032;
-    if (!(scene.fog instanceof THREE.FogExp2)) scene.fog = new THREE.FogExp2(0x180b08, dens);
+    // Battlefront II (2017) Sullust Sulfur-Amber & Indigo Dusk Sky, Rim Sun & Incandescent Magma Underglow (zero dynamic lights)
+    if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x160c14);
+    else scene.background.setHex(0x160c14);
+    const dens = this.game.isMobileGraphics ? 0.00036 : 0.00030;
+    if (!(scene.fog instanceof THREE.FogExp2)) scene.fog = new THREE.FogExp2(0x28130d, dens);
     else {
-      scene.fog.color.setHex(0x180b08);
+      scene.fog.color.setHex(0x28130d);
       scene.fog.density = dens;
     }
     if (this.game.world?.sun) {
       const sun = this.game.world.sun;
-      sun.color.setHex(0xffe6d2);
-      sun.intensity = this.game.isQualityGraphics ? 2.65 : 2.35;
+      sun.color.setHex(0xffd2a4);
+      sun.intensity = this.game.isQualityGraphics ? 2.85 : 2.45;
       const fp = this.game.activeShip?.pos ?? this.game.camera.position;
       sun.target.position.set(Math.round(fp.x), Math.round(fp.y), Math.round(fp.z));
       sun.position.set(sun.target.position.x - 240, sun.target.position.y + 340, sun.target.position.z - 310);
@@ -942,9 +976,9 @@ export class SullustMission {
       sun.updateMatrixWorld();
     }
     if (this.game.world?.hemi) {
-      this.game.world.hemi.color.setHex(0x5c6a82);
-      this.game.world.hemi.groundColor.setHex(0x3d160a);
-      this.game.world.hemi.intensity = this.game.isQualityGraphics ? 0.88 : 1.15;
+      this.game.world.hemi.color.setHex(0x525e8c);
+      this.game.world.hemi.groundColor.setHex(0x541d0c);
+      this.game.world.hemi.intensity = this.game.isQualityGraphics ? 0.96 : 1.22;
     }
   }
 
@@ -1056,12 +1090,7 @@ export class SullustMission {
       bays: baySpecsForProps,
     });
 
-    // Warm overhead carrier deck illumination so textured steel floor stencils, girders & props read crisply
-    const deckCeilingKey = new THREE.PointLight(0xdceeff, 1.25, 260, 0);
-    deckCeilingKey.position.set(ox, oy + 20, oz + 8);
-    const deckWarmBack = new THREE.PointLight(0xffcfa0, 0.85, 240, 0);
-    deckWarmBack.position.set(ox, oy + 16, oz + 44);
-    hg.add(deckCeilingKey, deckWarmBack);
+    // Hangar illumination uses permanent scene directional/hemisphere lights + HDR hangar IBL (zero dynamic PointLights!)
 
     // Glowing Cyan Magnetic Containment Field Hangar Mouth aligned to Open-Galaxy Rebel Hangar portal
     this.hangarShieldMat = new THREE.ShaderMaterial({
@@ -1262,10 +1291,7 @@ export class SullustMission {
       hg.add(cr90);
     }
 
-    // Dynamic key & rim lights that glide onto the selected starfighter bay
-    this.hangarSpot = new THREE.PointLight(0xfff4e0, 0.85, 62, 0);
-    this.hangarFill = new THREE.PointLight(0x72c8ff, 0.45, 54, 0);
-    hg.add(this.hangarSpot, this.hangarFill);
+    // Selected bay emphasis uses glowing pad ring + additive overhead beam cone (constant scene light count!)
   }
 
   private makeSpotlightConeTex(): THREE.CanvasTexture {
@@ -1314,12 +1340,14 @@ export class SullustMission {
     const wg = this.worldGroup;
     const isMob = this.game.isMobileGraphics;
 
-    // 1. Dark Sulfurous Volcanic Sky Dome with Glowing Magma Horizon Haze
-    const skyGeo = new THREE.SphereGeometry(6800, 32, 20);
+    // 1. Battlefront II (2017) Sulfur-Amber & Indigo Dusk Volcanic Sky Dome with Swirling Ash Cloud Decks
+    this.skyUniforms = { uTime: { value: 0 } };
+    const skyGeo = new THREE.SphereGeometry(6800, 40, 26);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
+      uniforms: this.skyUniforms,
       vertexShader: `
         varying vec3 vDir;
         void main() {
@@ -1328,25 +1356,41 @@ export class SullustMission {
         }
       `,
       fragmentShader: `
+        uniform float uTime;
         varying vec3 vDir;
         ${SULLUST_GLSL_NOISE}
         void main() {
-          float y = clamp(vDir.y, -0.2, 1.0);
-          // Physical Linear HDR Battlefront 2015 Sullust volcanic ash storm sky & glowing magma cloud under-scatter
-          vec3 zenith    = vec3(0.007, 0.007, 0.011);
-          vec3 midAsh    = vec3(0.032, 0.016, 0.013);
-          vec3 lavaHoriz = vec3(0.24, 0.056, 0.012);
-          vec2 cUv = vDir.xz / max(0.16, y + 0.24);
-          float clouds = slFbm2(cUv * 2.2);
-          float detail = slFbm2(cUv * 5.4 + vec2(clouds * 1.4, -1.1));
-          vec3 col = mix(lavaHoriz, midAsh, smoothstep(-0.04, 0.26, y));
-          col = mix(col, zenith, smoothstep(0.20, 0.80, y));
-          // Glowing magma-lit storm cloud undersides contrasting against dark volcanic ash billow bases
-          float underLit = smoothstep(0.44, 0.82, clouds * 0.65 + detail * 0.35) * (1.0 - smoothstep(0.0, 0.42, abs(y - 0.08)));
-          col += vec3(0.22, 0.052, 0.010) * underLit;
-          // Subtle pale turquoise-white sulfur upper-atmosphere break (signature Battlefront 2015 Sullust sky accent!)
-          float highBreak = smoothstep(0.62, 0.90, clouds) * smoothstep(0.16, 0.55, y) * (1.0 - smoothstep(0.55, 0.95, y));
-          col += vec3(0.045, 0.062, 0.078) * highBreak;
+          vec3 d = normalize(vDir);
+          float y = clamp(d.y, -0.2, 1.0);
+          // Battlefront II (2017) Sullust palette: deep indigo dusk zenith, sulfurous amber haze, fiery magma cloud under-scatter
+          vec3 indigoZenith = vec3(0.018, 0.022, 0.062);
+          vec3 duskMid      = vec3(0.088, 0.048, 0.072);
+          vec3 sulfurAmber  = vec3(0.36, 0.135, 0.036);
+          vec3 lavaHoriz    = vec3(0.42, 0.11, 0.024);
+
+          vec2 cUv = d.xz / max(0.15, y + 0.22);
+          vec2 drift = vec2(uTime * 0.008, -uTime * 0.005);
+          float clouds = slFbm2(cUv * 2.0 + drift);
+          float detail = slFbm2(cUv * 5.2 + vec2(clouds * 1.45, -1.1) - drift * 1.4);
+
+          vec3 col = mix(lavaHoriz, sulfurAmber, smoothstep(-0.04, 0.12, y));
+          col = mix(col, duskMid, smoothstep(0.08, 0.34, y));
+          col = mix(col, indigoZenith, smoothstep(0.28, 0.84, y));
+
+          // Swirling dark volcanic ash clouds lit from beneath by caldera lava & rim-lit by low amber sun
+          float cloudMask = smoothstep(0.38, 0.82, clouds * 0.62 + detail * 0.38);
+          float underLit = cloudMask * (1.0 - smoothstep(0.0, 0.46, abs(y - 0.07)));
+          col = mix(col, vec3(0.032, 0.020, 0.028), cloudMask * smoothstep(0.10, 0.55, y) * 0.55);
+          col += vec3(0.42, 0.125, 0.022) * underLit;
+
+          // Low sulfurous-amber solar dusk break on the western caldera horizon
+          vec3 sunDir = normalize(vec3(-0.56, 0.20, -0.80));
+          float mu = max(dot(d, sunDir), 0.0);
+          col += vec3(0.95, 0.54, 0.18) * (pow(mu, 6.0) * 0.22 + pow(mu, 36.0) * 0.44);
+
+          // Pale indigo-cyan upper stratosphere twilight rift
+          float highBreak = smoothstep(0.60, 0.90, clouds) * smoothstep(0.22, 0.62, y) * (1.0 - smoothstep(0.62, 0.96, y));
+          col += vec3(0.065, 0.092, 0.165) * highBreak;
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -1384,12 +1428,13 @@ export class SullustMission {
             roughness: 0.84,
             metalness: 0.14,
           }),
+          this.terrainTimeUniform,
         );
     const terrMesh = new THREE.Mesh(terrGeo, terrMat);
     terrMesh.receiveShadow = !isMob;
     wg.add(terrMesh);
 
-    // 3. Animated Incandescent Molten Lava River & Caldera Lake Plane (y = LAVA_Y)
+    // 3. Animated Incandescent Molten Lava River & Caldera Lake Plane + Thermal Heat-Haze Layer
     this.lavaUniforms = {
       uTime: { value: 0 },
       uCameraPos: { value: new THREE.Vector3() },
@@ -1410,31 +1455,73 @@ export class SullustMission {
         varying vec3 vWorldPos;
         ${SULLUST_GLSL_NOISE}
         void main() {
-          vec2 flowUv = vWorldPos.xz * 0.020 + vec2(0.0, uTime * 0.085);
+          vec2 flowUv = vWorldPos.xz * 0.019 + vec2(0.0, uTime * 0.095);
           float crust = slFbm2(flowUv);
-          float fissures = slFbm2(vWorldPos.xz * 0.056 - vec2(uTime * 0.04, uTime * 0.11));
-          float veins = 1.0 - abs(slFbm2(vWorldPos.xz * 0.036 + vec2(4.2, -1.7)) * 2.0 - 1.0);
-          float magma = smoothstep(0.49, 0.80, (1.0 - crust) * 0.52 + fissures * 0.42 + pow(veins, 2.4) * 0.36);
+          float fissures = slFbm2(vWorldPos.xz * 0.058 - vec2(uTime * 0.045, uTime * 0.125) + crust * 0.55);
+          float veins = 1.0 - abs(slFbm2(vWorldPos.xz * 0.038 + vec2(4.2 + uTime * 0.02, -1.7)) * 2.0 - 1.0);
+          float magma = smoothstep(0.46, 0.80, (1.0 - crust) * 0.50 + fissures * 0.44 + pow(veins, 2.2) * 0.40);
 
-          vec3 darkCrust = vec3(0.055, 0.022, 0.014);
-          vec3 emberCrust = vec3(0.24, 0.055, 0.015);
-          vec3 orangeLava = vec3(1.52, 0.34, 0.04);
-          vec3 whiteHot = vec3(2.35, 1.25, 0.25);
+          vec3 darkCrust  = vec3(0.045, 0.020, 0.016);
+          vec3 emberCrust = vec3(0.30, 0.068, 0.016);
+          vec3 orangeLava = vec3(1.72, 0.42, 0.045);
+          vec3 whiteHot   = vec3(2.65, 1.48, 0.34);
 
-          vec3 col = mix(darkCrust, emberCrust, smoothstep(0.05, 0.35, magma));
-          col = mix(col, orangeLava, smoothstep(0.30, 0.72, magma));
-          col = mix(col, whiteHot, smoothstep(0.75, 0.97, magma));
+          vec3 col = mix(darkCrust, emberCrust, smoothstep(0.04, 0.34, magma));
+          col = mix(col, orangeLava, smoothstep(0.28, 0.72, magma));
+          col = mix(col, whiteHot, smoothstep(0.74, 0.96, magma));
 
-          // Distance atmospheric ash blend
+          // Distance atmospheric sulfur-dusk blend
           float d = length(vWorldPos - uCameraPos);
-          float fogF = 1.0 - exp(-pow(d * 0.00038, 2.0));
-          col = mix(col, vec3(0.13, 0.065, 0.045), clamp(fogF, 0.0, 0.92));
+          float fogF = 1.0 - exp(-pow(d * 0.00034, 2.0));
+          col = mix(col, vec3(0.18, 0.082, 0.056), clamp(fogF, 0.0, 0.92));
           gl_FragColor = vec4(col, 1.0);
         }
       `,
     });
     const lavaMesh = new THREE.Mesh(new THREE.PlaneGeometry(3200, 4400).rotateX(-Math.PI / 2), lavaMat);
     lavaMesh.position.set(0, LAVA_Y, -200);
+
+    // Thermal heat-haze distortion glow layer skimming above the molten lava rivers and caldera floor
+    this.heatHazeUniforms = {
+      uTime: { value: 0 },
+      uCameraPos: { value: new THREE.Vector3() },
+    };
+    const heatHazeMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      fog: false,
+      uniforms: this.heatHazeUniforms,
+      vertexShader: `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uCameraPos;
+        varying vec3 vWorldPos;
+        ${SULLUST_GLSL_NOISE}
+        void main() {
+          vec2 uv = vWorldPos.xz * 0.008;
+          float wave = slFbm2(uv + vec2(sin(uTime * 0.45) * 0.25, uTime * 0.16));
+          float shimmer = smoothstep(0.38, 0.85, wave) * (0.65 + 0.35 * sin(vWorldPos.z * 0.04 - uTime * 3.8));
+          float d = length(vWorldPos - uCameraPos);
+          float fade = smoothstep(35.0, 180.0, d) * (1.0 - smoothstep(1300.0, 2600.0, d));
+          float viewAng = abs(normalize(uCameraPos - vWorldPos).y);
+          float graze = smoothstep(0.03, 0.25, viewAng);
+          gl_FragColor = vec4(vec3(1.0, 0.38, 0.08), shimmer * fade * graze * 0.22);
+        }
+      `,
+    });
+    const heatHazeMesh = new THREE.Mesh(new THREE.PlaneGeometry(2400, 3600).rotateX(-Math.PI / 2), heatHazeMat);
+    heatHazeMesh.position.set(0, LAVA_Y + 7.5, -220);
+    heatHazeMesh.renderOrder = 2;
+    wg.add(heatHazeMesh);
 
     // 3B. Imperial Orbital Overwatch: Executor-Class Super Star Destroyer + Patrolling Gozanti & Sentinel Craft
     const mountLazyShip = (parent: THREE.Group, key: FotgModelKey, scale: number, glowCol: number, flareScale: number) => {
@@ -1468,12 +1555,13 @@ export class SullustMission {
     }
     wg.add(lavaMesh);
 
-    // 4. Static Imperial Steel Lava-Chasm Bridges & Central Geothermal Fortress Base
+    // 4. Static Imperial Steel Lava-Chasm Bridges, Metallic Refinery Towers, Warning Beacons & Steam Vents
     const staticImperial = new THREE.Group();
-    const impSteelMat = new THREE.MeshStandardMaterial({ color: 0x3a404a, roughness: 0.48, metalness: 0.68 });
-    const impDarkMat = new THREE.MeshStandardMaterial({ color: 0x1e222a, roughness: 0.56, metalness: 0.58 });
+    const impSteelMat = new THREE.MeshStandardMaterial({ color: 0x454e5a, roughness: 0.36, metalness: 0.78 });
+    const impDarkMat = new THREE.MeshStandardMaterial({ color: 0x1c2129, roughness: 0.42, metalness: 0.72 });
     const impGlowMat = new THREE.MeshBasicMaterial({ color: 0xff6a24 });
     const winGlowMat = new THREE.MeshBasicMaterial({ color: 0x9ee6ff });
+    this.warningBeaconMat = new THREE.MeshBasicMaterial({ color: 0xff3624 });
 
     // Two Imperial Steel Pipe-Bridges spanning the Sullust Lava Canyon (Stage 1 setpieces!)
     for (const bz of [1120, 560]) {
@@ -1488,18 +1576,41 @@ export class SullustMission {
       for (const px of [-54, 54]) {
         const pier = new THREE.Mesh(new THREE.BoxGeometry(8, 32, 14), impDarkMat);
         pier.position.set(cx + px, LAVA_Y + 8, bz);
-        staticImperial.add(pier);
+        const ventStack = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 3.2, 18, 8), impSteelMat);
+        ventStack.position.set(cx + px, LAVA_Y + 33, bz);
+        staticImperial.add(pier, ventStack);
+        const beacon = new THREE.Mesh(new THREE.SphereGeometry(1.3, 6, 6), this.warningBeaconMat);
+        beacon.position.set(cx + px, LAVA_Y + 43, bz);
+        wg.add(beacon);
       }
     }
 
-    // Central Imperial Geothermal Capacitor Fortress Platform at (0, y~23, CALDERA_Z)
+    // Central Imperial Geothermal Capacitor Fortress Platform + 4 Perimeter Refinery Steam Stacks
     const baseRing = new THREE.Mesh(new THREE.CylinderGeometry(86, 98, 14, 12), impDarkMat);
     baseRing.position.set(0, 21, CALDERA_Z);
     const upperDeck = new THREE.Mesh(new THREE.CylinderGeometry(64, 72, 8, 12), impSteelMat);
     upperDeck.position.set(0, 30, CALDERA_Z);
+    const deckRim = new THREE.Mesh(new THREE.TorusGeometry(66, 1.4, 8, 28).rotateX(Math.PI / 2), impGlowMat);
+    deckRim.position.set(0, 34, CALDERA_Z);
     const magmaTap = new THREE.Mesh(new THREE.CylinderGeometry(22, 26, 28, 12), impGlowMat);
     magmaTap.position.set(0, 16, CALDERA_Z);
-    staticImperial.add(baseRing, upperDeck, magmaTap);
+    staticImperial.add(baseRing, upperDeck, deckRim, magmaTap);
+
+    const steamVentCoords: [number, number, number][] = [];
+    for (let k = 0; k < 4; k++) {
+      const ang = (k / 4) * Math.PI * 2 + Math.PI * 0.25;
+      const sx = Math.cos(ang) * 74;
+      const sz = CALDERA_Z + Math.sin(ang) * 74;
+      const stack = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 5.4, 34, 8), impSteelMat);
+      stack.position.set(sx, 45, sz);
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.9, 6, 12).rotateX(Math.PI / 2), impDarkMat);
+      collar.position.set(sx, 58, sz);
+      staticImperial.add(stack, collar);
+      const bMesh = new THREE.Mesh(new THREE.SphereGeometry(1.4, 6, 6), this.warningBeaconMat);
+      bMesh.position.set(sx, 63, sz);
+      wg.add(bMesh);
+      steamVentCoords.push([sx, 64, sz]);
+    }
 
     // 3 Outer Imperial Landing Docks in northern caldera (where the 3 escaping Lambda Shuttles launch in Stage 4!)
     for (const [dx, dz] of [[-235, CALDERA_Z - 265], [240, CALDERA_Z - 285], [10, CALDERA_Z - 390]] as const) {
@@ -1507,23 +1618,99 @@ export class SullustMission {
       pad.position.set(dx, LAVA_Y + 7, dz);
       const rim = new THREE.Mesh(new THREE.TorusGeometry(23.5, 0.7, 6, 20).rotateX(Math.PI / 2), impGlowMat);
       rim.position.set(dx, LAVA_Y + 16.2, dz);
-      staticImperial.add(pad, rim);
+      const tower = new THREE.Mesh(new THREE.BoxGeometry(5, 22, 5), impDarkMat);
+      tower.position.set(dx + 22, LAVA_Y + 18, dz);
+      staticImperial.add(pad, rim, tower);
+      const dockBeacon = new THREE.Mesh(new THREE.SphereGeometry(1.2, 6, 6), this.warningBeaconMat);
+      dockBeacon.position.set(dx + 22, LAVA_Y + 30, dz);
+      wg.add(dockBeacon);
     }
 
     this.mergeGroupByMaterial(staticImperial);
     wg.add(staticImperial);
 
-    // Intact vs Wrecked Central Imperial Command Spire (collapses dramatically when Stage 3 completes!)
+    // 4B. Swirling Volcanic Ash Plumes & Refinery Geothermal Steam Vents
+    const makePlumeTex = (inner: string, mid: string, outer: string) => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 128;
+      const ctx = c.getContext('2d')!;
+      const g = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+      g.addColorStop(0, inner);
+      g.addColorStop(0.5, mid);
+      g.addColorStop(1, outer);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 128, 128);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    };
+    const ashTex = makePlumeTex('rgba(56,34,26,0.52)', 'rgba(34,22,20,0.26)', 'rgba(18,12,12,0)');
+    const steamTex = makePlumeTex('rgba(235,200,165,0.44)', 'rgba(175,148,132,0.18)', 'rgba(90,72,66,0)');
+    const ashMat = new THREE.SpriteMaterial({ map: ashTex, transparent: true, opacity: 0.80, depthWrite: false });
+    const steamMat = new THREE.SpriteMaterial({ map: steamTex, transparent: true, opacity: 0.72, depthWrite: false });
+    this.ashPlumes.length = 0;
+
+    // Towering caldera rim volcanic ash plumes
+    for (let k = 0; k < (isMob ? 8 : 16); k++) {
+      const ang = (k / (isMob ? 8 : 16)) * Math.PI * 2 + 0.18;
+      const rad = 520 + (k % 3) * 145;
+      const px = Math.cos(ang) * rad;
+      const pz = CALDERA_Z + Math.sin(ang) * rad;
+      const py = Math.max(LAVA_Y + 35, sullustHeightAt(px, pz) + 18);
+      const sp = new THREE.Sprite(ashMat);
+      const sz = 140 + (k % 4) * 55;
+      sp.scale.set(sz, sz * 1.35, 1);
+      sp.position.set(px, py, pz);
+      wg.add(sp);
+      this.ashPlumes.push({
+        sprite: sp,
+        baseX: px,
+        baseY: py,
+        baseZ: pz,
+        riseH: 95 + (k % 3) * 45,
+        spd: 0.14 + (k % 5) * 0.03,
+        ph: k * 1.17,
+        isSteam: false,
+      });
+    }
+    // Pressurized geothermal steam vents atop the Imperial refinery exhaust stacks
+    for (let i = 0; i < steamVentCoords.length; i++) {
+      const [vx, vy, vz] = steamVentCoords[i];
+      for (let j = 0; j < 2; j++) {
+        const sp = new THREE.Sprite(steamMat);
+        sp.scale.set(34 + j * 14, 48 + j * 16, 1);
+        sp.position.set(vx, vy + j * 16, vz);
+        wg.add(sp);
+        this.ashPlumes.push({
+          sprite: sp,
+          baseX: vx,
+          baseY: vy,
+          baseZ: vz,
+          riseH: 52,
+          spd: 0.45 + j * 0.12,
+          ph: i * 1.4 + j * 3.1,
+          isSteam: true,
+        });
+      }
+    }
+
+    // Intact vs Wrecked Central Imperial Command Spire (metallic flanged refinery ribs + beacons!)
     this.centralSpireIntact = new THREE.Group();
     const towerShaft = new THREE.Mesh(new THREE.CylinderGeometry(11, 18, 66, 10), impSteelMat);
     towerShaft.position.set(0, 64, CALDERA_Z);
+    const finRingA = new THREE.Mesh(new THREE.TorusGeometry(17.5, 1.8, 6, 16).rotateX(Math.PI / 2), impDarkMat);
+    finRingA.position.set(0, 52, CALDERA_Z);
+    const finRingB = new THREE.Mesh(new THREE.TorusGeometry(14.5, 1.5, 6, 16).rotateX(Math.PI / 2), impGlowMat);
+    finRingB.position.set(0, 74, CALDERA_Z);
     const crownPod = new THREE.Mesh(new THREE.CylinderGeometry(21, 14, 14, 10), impDarkMat);
     crownPod.position.set(0, 96, CALDERA_Z);
     const crownWin = new THREE.Mesh(new THREE.CylinderGeometry(21.4, 21.4, 2.4, 10), winGlowMat);
     crownWin.position.set(0, 97, CALDERA_Z);
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 2.4, 32, 8), impSteelMat);
-    mast.position.set(0, 116, CALDERA_Z);
-    this.centralSpireIntact.add(towerShaft, crownPod, crownWin, mast);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 2.4, 34, 8), impSteelMat);
+    mast.position.set(0, 117, CALDERA_Z);
+    const spireBeacon = new THREE.Mesh(new THREE.SphereGeometry(2.0, 8, 8), this.warningBeaconMat);
+    spireBeacon.position.set(0, 134, CALDERA_Z);
+    this.centralSpireIntact.add(towerShaft, finRingA, finRingB, crownPod, crownWin, mast, spireBeacon);
     wg.add(this.centralSpireIntact);
 
     this.centralSpireWreck = new THREE.Group();
@@ -2228,6 +2415,25 @@ export class SullustMission {
       this.lavaUniforms.uTime.value = this.elapsed;
       this.lavaUniforms.uCameraPos.value.copy(this.game.camera.position);
     }
+    if (this.skyUniforms) this.skyUniforms.uTime.value = this.elapsed;
+    this.terrainTimeUniform.value = this.elapsed;
+    if (this.heatHazeUniforms) {
+      this.heatHazeUniforms.uTime.value = this.elapsed;
+      this.heatHazeUniforms.uCameraPos.value.copy(this.game.camera.position);
+    }
+    if (this.warningBeaconMat) {
+      const bp = 0.45 + 0.55 * Math.pow(0.5 + 0.5 * Math.sin(this.elapsed * 4.2), 2.0);
+      this.warningBeaconMat.color.setRGB(1.0 * bp, 0.20 * bp, 0.12 * bp);
+    }
+    for (let i = 0; i < this.ashPlumes.length; i++) {
+      const pl = this.ashPlumes[i];
+      const cyc = (this.elapsed * pl.spd + pl.ph) % 1;
+      const sway = Math.sin(this.elapsed * 0.65 + pl.ph * 2.0) * (pl.isSteam ? 7 : 28);
+      pl.sprite.position.set(pl.baseX + sway, pl.baseY + cyc * pl.riseH, pl.baseZ + sway * 0.55);
+      const grow = pl.isSteam ? (0.75 + cyc * 0.95) : (0.85 + cyc * 0.72);
+      const baseSz = pl.isSteam ? 36 : 165;
+      pl.sprite.scale.set(baseSz * grow, baseSz * grow * 1.25, 1);
+    }
     if (this.shieldDomeUniforms) {
       this.shieldDomeUniforms.uTime.value = this.elapsed;
       this.shieldDomeUniforms.uHitT.value = Math.max(0, this.shieldDomeUniforms.uHitT.value - dt * 2.8);
@@ -2358,9 +2564,7 @@ export class SullustMission {
     cam.position.copy(this.hangarCamPos);
     cam.lookAt(this.hangarCamLook);
 
-    const bayPos = this.hangarBayPositions[this.hangarIdx] ?? HANGAR_ORIGIN;
-    if (this.hangarSpot) this.hangarSpot.position.set(bayPos.x - 3, HANGAR_ORIGIN.y + 9.5, bayPos.z - 5);
-    if (this.hangarFill) this.hangarFill.position.set(bayPos.x + 6, HANGAR_ORIGIN.y + 4.5, bayPos.z + 5);
+    // Bay spotlighting handled via permanent scene sun/hemi + additive overhead bay cones (constant light count)
   }
 
   private updateHangarLaunch(dt: number): void {
@@ -2444,6 +2648,12 @@ export class SullustMission {
     if (this.lavaUniforms) {
       this.lavaUniforms.uTime.value = this.elapsed;
       this.lavaUniforms.uCameraPos.value.copy(cam.position);
+    }
+    if (this.skyUniforms) this.skyUniforms.uTime.value = this.elapsed;
+    this.terrainTimeUniform.value = this.elapsed;
+    if (this.heatHazeUniforms) {
+      this.heatHazeUniforms.uTime.value = this.elapsed;
+      this.heatHazeUniforms.uCameraPos.value.copy(cam.position);
     }
     if (this.shieldDomeUniforms) {
       this.shieldDomeUniforms.uTime.value = this.elapsed;
@@ -2577,6 +2787,12 @@ export class SullustMission {
     if (this.lavaUniforms) {
       this.lavaUniforms.uTime.value = this.elapsed;
       this.lavaUniforms.uCameraPos.value.copy(cam.position);
+    }
+    if (this.skyUniforms) this.skyUniforms.uTime.value = this.elapsed;
+    this.terrainTimeUniform.value = this.elapsed;
+    if (this.heatHazeUniforms) {
+      this.heatHazeUniforms.uTime.value = this.elapsed;
+      this.heatHazeUniforms.uCameraPos.value.copy(cam.position);
     }
 
     // Secondary chain-reaction magma blasts erupting across Moff Seerdon's collapsed caldera core below!

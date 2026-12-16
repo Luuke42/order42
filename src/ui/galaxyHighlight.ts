@@ -18,6 +18,8 @@ export type GalaxyFocusId =
   | 'meridian'
   | 'nonnah'
   | 'sullust'
+  | 'corellia'
+  | 'kile2'
   | 'geonosis'
   | 'rc_geonosis'
   | 'tatooine'
@@ -185,6 +187,28 @@ const NODES: Record<string, SectorNode> = {
     armAngle: -0.08,
     color: '#ff7a38',
     planetAsset: 'assets/maps/sullust.jpg',
+  },
+  corellia: {
+    id: 'corellia',
+    label: 'CORELLIA',
+    sub: 'DEFECTION AT CORELLIA / ROGUE M04',
+    x: 0.55,
+    y: 0.54,
+    r: 0.14,
+    armAngle: -0.26,
+    color: '#ffbe66',
+    planetAsset: 'assets/maps/coruscant.jpg',
+  },
+  kile2: {
+    id: 'kile2',
+    label: 'KILE II',
+    sub: 'ASSAULT ON KILE II / ROGUE M08',
+    x: 0.68,
+    y: 0.62,
+    r: 0.14,
+    armAngle: -0.34,
+    color: '#ff9652',
+    planetAsset: 'assets/maps/tatooine.jpg',
   },
   geonosis: {
     id: 'geonosis',

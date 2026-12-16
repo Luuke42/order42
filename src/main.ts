@@ -452,6 +452,8 @@ type MenuView = 'main' | 'assault' | 'squadrons' | 'nonnah' | 'podrace' | 'corus
 type MissionCategory = 'starfighter' | 'on_foot';
 type SquadronMissionId =
   | 'nonnah'
+  | 'corellia'
+  | 'kile2'
   | 'sullust'
   | 'geonosis_jedi'
   | 'escape_order_campaign'
@@ -483,6 +485,28 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
     description: 'Receive Admiral Ackbar X-Wing tactical briefing, locate the crashed Lambda shuttle Nonnah in the Chorax lake mist, defend it from walkers and TIE Bombers, and escort its liftoff.',
     accent: '#5cead8',
     focus: 'nonnah',
+    actionLabel: 'Mission Briefing',
+  },
+  {
+    id: 'corellia',
+    category: 'starfighter',
+    title: 'Defection at Corellia',
+    series: 'Rogue Squadron 3D / Mission 04',
+    subtitle: 'Coronet City Coastal Bay / Madine Escort',
+    description: 'Fly above golden-hour Coronet City under a looming Star Destroyer, escort General Crix Madine defector Lambda shuttle past harbor turbolasers and TIE wings, and collapse the jamming blockade.',
+    accent: '#ffbe66',
+    focus: 'corellia',
+    actionLabel: 'Mission Briefing',
+  },
+  {
+    id: 'kile2',
+    category: 'starfighter',
+    title: 'Assault on Kile II',
+    series: 'Rogue Squadron 3D / Mission 08',
+    subtitle: 'Ochre Sandstone Canyons / Imperial Spaceport',
+    description: 'Thread twisting red sandstone canyons to knock out 4 Imperial Sensor Arrays, storm the elevated Spaceport plateau, smash fuel silos and Sentinel transports, and demolish the Command Center.',
+    accent: '#ff9652',
+    focus: 'kile2',
     actionLabel: 'Mission Briefing',
   },
   {
@@ -602,6 +626,7 @@ const ensureMapMatchesEra = () => {
 const getMapAssaultShips = (era: AssaultEra, fac: AssaultFaction, map: AssaultMapId = selectedMap) =>
   getCanonMapShips(era, fac, map);
 let selectedNonnahShip: ShipVariant = 'starfighter';
+let pendingRebelMission: 'nonnah' | 'corellia' | 'kile2' = 'nonnah';
 let selectedPodraceCircuit: PodraceCircuitId = 'boonta_eve';
 let selectedPodracer: PodracerId = 'anakin';
 let selectedPodraceSplit = false;
@@ -609,7 +634,7 @@ let selectedPodracerP2: PodracerId = 'sebulba';
 let assaultShipPickerOpen = false;
 let hangarOverlayOpen = false;
 let briefingOpen = false;
-let briefingMission: 'sullust' | 'nonnah' = 'sullust';
+let briefingMission: 'sullust' | 'nonnah' | 'corellia' | 'kile2' = 'sullust';
 let briefingFromHangar = false;
 let briefingFocusIdx = 3;
 let briefingHoloRaf = 0;
@@ -873,10 +898,18 @@ const syncBriefingFocus = (idx = briefingFocusIdx) => {
 briefingBtns.forEach((b, i) => b.addEventListener('mouseenter', () => syncBriefingFocus(i)));
 
 function playCurrentBriefingVoice(): void {
-  audio.playAckbarVoice(briefingMission === 'sullust' ? 'ackbar_sullust_brief' : 'ackbar_nonnah_brief');
+  const clip =
+    briefingMission === 'sullust'
+      ? 'ackbar_sullust_brief'
+      : briefingMission === 'corellia'
+        ? 'ackbar_corellia_brief'
+        : briefingMission === 'kile2'
+          ? 'ackbar_kile2_brief'
+          : 'ackbar_nonnah_brief';
+  audio.playAckbarVoice(clip);
 }
 
-function openSquadronBriefing(mission: 'sullust' | 'nonnah', fromHangar = false): void {
+function openSquadronBriefing(mission: 'sullust' | 'nonnah' | 'corellia' | 'kile2', fromHangar = false): void {
   briefingMission = mission;
   briefingFromHangar = fromHangar;
   briefingOpen = true;
@@ -899,6 +932,42 @@ function openSquadronBriefing(mission: 'sullust' | 'nonnah', fromHangar = false)
       .join('');
     rbMedalHint.textContent = 'Gold Medal Target: Under 3:40 | 26+ Imperial Kills | 0 Craft Losses';
     rbHangarBtn.textContent = fromHangar ? 'Return to 3D Hangar' : 'Select Craft in 3D Hangar';
+  } else if (mission === 'corellia') {
+    rbHoloLabel.textContent = 'Tactical Hologram // T-65B X-Wing';
+    rbTheaterTag.textContent = 'Coronet City Coastal Bay';
+    rbSpeaker.textContent = 'Admiral Ackbar // Rebel Alliance Command';
+    rbSeries.textContent = 'Rogue Squadron 3D / Mission 04';
+    rbTitle.textContent = 'Defection at Corellia';
+    rbTranscript.textContent =
+      'Rogue Squadron, Admiral Ackbar speaking. Imperial General Crix Madine is defecting from Coronet Spaceport with vital Imperial intelligence. Rendezvous with his Lambda shuttle over Coronet Bay, eliminate harbor turbolasers, AT-PT patrols, and TIE Interceptor/Bomber wings, and destroy the 3 harbor jamming pylons so Madine punches cleanly to hyperspace!';
+    rbObjList.innerHTML = [
+      '01 Escort Madine Lambda Shuttle',
+      '02 Clear Harbor Turbolasers & AT-PTs',
+      '03 Collapse 3 Blockade Jammers',
+      '04 Squadron Sky Rendezvous Jump',
+    ]
+      .map((s) => `<div class="rbObjItem">${s}</div>`)
+      .join('');
+    rbMedalHint.textContent = 'Gold Medal Target: 72%+ Shuttle Hull | 16+ Imperial Kills | 0 Craft Losses';
+    rbHangarBtn.textContent = 'Choose Rebel Starfighter';
+  } else if (mission === 'kile2') {
+    rbHoloLabel.textContent = 'Tactical Hologram // T-65B X-Wing';
+    rbTheaterTag.textContent = 'Kile II Sandstone Canyons';
+    rbSpeaker.textContent = 'Admiral Ackbar // Rebel Alliance Command';
+    rbSeries.textContent = 'Rogue Squadron 3D / Mission 08';
+    rbTitle.textContent = 'Assault on Kile II';
+    rbTranscript.textContent =
+      'Rogue Squadron, Admiral Ackbar here. Imperial Intelligence operates a hidden spaceport atop the ochre canyons of Kile II. Fly low through the sandstone gorge to destroy 4 Imperial Sensor Arrays, storm the Spaceport mesa to eliminate fuel silos and anchored Sentinel transports, and demolish the Command Center!';
+    rbObjList.innerHTML = [
+      '01 Destroy 4 Canyon Sensor Arrays',
+      '02 Smash 4 Silos & 2 Sentinels',
+      '03 Demolish Spaceport Command',
+      '04 Squadron Sky Rendezvous Jump',
+    ]
+      .map((s) => `<div class="rbObjItem">${s}</div>`)
+      .join('');
+    rbMedalHint.textContent = 'Gold Medal Target: Under 3:40 | 18+ Imperial Kills | 0 Craft Losses';
+    rbHangarBtn.textContent = 'Choose Rebel Starfighter';
   } else {
     rbHoloLabel.textContent = 'Tactical Hologram // T-65B X-Wing';
     rbTheaterTag.textContent = 'Chorax Fog Lagoons';
@@ -1038,7 +1107,7 @@ const updateAssaultPreview = () => {
   const activeCircuit = PODRACE_CIRCUITS.find((c) => c.id === selectedPodraceCircuit) ?? PODRACE_CIRCUITS[0];
   let focus: GalaxyFocusId =
     currentView === 'nonnah'
-      ? 'nonnah'
+      ? pendingRebelMission
       : currentView === 'coruscant'
         ? 'coruscant'
         : currentView === 'podrace'
@@ -1118,7 +1187,7 @@ const updateAssaultPreview = () => {
         preview = hoverPreview.preview;
         title = hoverPreview.title;
         sub = hoverPreview.sub;
-        focus = hoverPreview.focus ?? 'nonnah';
+        focus = hoverPreview.focus ?? pendingRebelMission;
       } else {
         const s = NONNAH_REBEL_SHIPS.find((x) => x.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
         if (s) {
@@ -1126,7 +1195,7 @@ const updateAssaultPreview = () => {
           title = s.name;
           sub = `${s.role} / ${s.stats}`;
         }
-        focus = 'nonnah';
+        focus = pendingRebelMission;
       }
     } else if (hoverPreview) {
       preview = hoverPreview.preview;
@@ -1438,7 +1507,8 @@ missionCategoryTabs.querySelectorAll<HTMLButtonElement>('[data-mission-cat]').fo
 const syncNonnahChrome = () => {
   const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
   const padHints = isControllerActive();
-  nonnahCrumb.textContent = `SQUADRON MISSIONS / CHORAX / REBEL ALLIANCE${shipMeta ? ` / ${shipMeta.name}` : ''}`;
+  const planetTag = pendingRebelMission === 'corellia' ? 'CORELLIA' : pendingRebelMission === 'kile2' ? 'KILE II' : 'CHORAX';
+  nonnahCrumb.textContent = `SQUADRON MISSIONS / ${planetTag} / REBEL ALLIANCE${shipMeta ? ` / ${shipMeta.name}` : ''}`;
   nonnahBackBtn.textContent = padHints ? 'Back [B]' : 'Back';
   nonnahLaunchBtn.textContent = padHints ? 'Launch [A]' : 'Launch';
   updateAssaultPreview();
@@ -1905,7 +1975,7 @@ const renderNonnahShips = () => {
         preview: { kind: 'ship', variant: opt.variant },
         title: opt.name,
         sub: `${opt.role} / ${opt.stats}`,
-        focus: 'nonnah',
+        focus: pendingRebelMission,
       };
       updateAssaultPreview();
     });
@@ -2482,6 +2552,8 @@ const syncMenuLabels = () => {
   const inPodrace = !!game?.podrace?.active;
   const inNonnah = !!game?.nonnah?.active;
   const inSullust = !!game?.sullust?.active;
+  const inCorellia = !!game?.corellia?.active;
+  const inKile2 = !!game?.kile2?.active;
   const inJedi = !!game?.jediStarfighter?.active;
   const inRc = !!game?.republicCommando?.active;
   const isStarted = !!game?.started;
@@ -2491,11 +2563,13 @@ const syncMenuLabels = () => {
     const canSwitch =
       (inAssault && !game?.assault.getStatus().winner) ||
       (inNonnah && !game?.nonnah.completed && !game?.nonnah.failed) ||
+      (inCorellia && !game?.corellia.completed && !game?.corellia.failed) ||
+      (inKile2 && !game?.kile2.completed && !game?.kile2.failed) ||
       (inSullust && !game?.sullust.completed && !game?.sullust.failed && !game?.sullust.inHangar) ||
       (inJedi && !game?.jediStarfighter.completed && !game?.jediStarfighter.failed && !game?.jediStarfighter.inHangar);
     btnAssaultSwitchShip.style.display = canSwitch ? 'flex' : 'none';
   }
-  sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inCampaign || inAssault || inPodrace || inNonnah || inSullust || inJedi || inRc) ? 'none' : ''; });
+  sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inCampaign || inAssault || inPodrace || inNonnah || inSullust || inCorellia || inKile2 || inJedi || inRc) ? 'none' : ''; });
 
   const campSaved = EscapeOrderCampaign.getSavedCheckpoint();
   if (btnCampaignContinue && campaignCpLabel) {
@@ -2742,6 +2816,32 @@ const openSullustRespawnPicker = () => {
   assaultShipPicker.style.display = 'flex';
 };
 
+const openCorelliaRespawnPicker = () => {
+  if (!game) return;
+  respawnShipOpts = NONNAH_REBEL_SHIPS;
+  const currentVar = game.corellia.playerVariant;
+  respawnShipChoice = respawnShipOpts.some((s) => s.variant === currentVar) ? currentVar : 'starfighter';
+  const obj = game.corellia.getObjective();
+  rspSub.textContent = `Corellia / Rebel Alliance / Madine Shuttle ${obj.shuttleHullPct}%`;
+  assaultShipPickerOpen = true;
+  game.input.exitLock();
+  renderRespawnPicker();
+  assaultShipPicker.style.display = 'flex';
+};
+
+const openKile2RespawnPicker = () => {
+  if (!game) return;
+  respawnShipOpts = NONNAH_REBEL_SHIPS;
+  const currentVar = game.kile2.playerVariant;
+  respawnShipChoice = respawnShipOpts.some((s) => s.variant === currentVar) ? currentVar : 'starfighter';
+  const obj = game.kile2.getObjective();
+  rspSub.textContent = `Kile II / Rebel Alliance / Stage ${Math.min(obj.stage + 1, obj.totalStages)} of ${obj.totalStages}`;
+  assaultShipPickerOpen = true;
+  game.input.exitLock();
+  renderRespawnPicker();
+  assaultShipPicker.style.display = 'flex';
+};
+
 const openJediRespawnPicker = () => {
   if (!game) return;
   respawnShipOpts = JEDI_RESPAWN_SHIPS;
@@ -2782,6 +2882,14 @@ const confirmRespawnDeploy = () => {
   } else if (game.sullust?.active && game.sullust.awaitingShipSelect) {
     closeRespawnPicker();
     game.sullust.deployRespawnShip(respawnShipChoice);
+  } else if (game.corellia?.active && game.corellia.awaitingShipSelect) {
+    closeRespawnPicker();
+    selectedNonnahShip = respawnShipChoice;
+    game.corellia.deployRespawnShip(respawnShipChoice);
+  } else if (game.kile2?.active && game.kile2.awaitingShipSelect) {
+    closeRespawnPicker();
+    selectedNonnahShip = respawnShipChoice;
+    game.kile2.deployRespawnShip(respawnShipChoice);
   } else if (game.jediStarfighter?.active && game.jediStarfighter.awaitingShipSelect) {
     closeRespawnPicker();
     game.jediStarfighter.deployRespawnShip(respawnShipChoice);
@@ -3508,6 +3616,66 @@ async function ensureGame(): Promise<Game | null> {
               ? obj.detail
               : `You cleared the Sullust canyon sensor outposts, collapsed the caldera magma shield across 6 transmitter pylons, destroyed all 4 geothermal capacitors, and intercepted all 3 escaping Imperial shuttles.`;
           }
+        } else if (g.corellia?.active) {
+          const obj = g.corellia.getObjective();
+          missionWon = !obj.failed;
+          if (mcSub) mcSub.textContent = 'Rogue Squadron / Mission 04: Corellia';
+          if (mcTitle) mcTitle.textContent = obj.failed ? 'Mission Failed' : 'Defection at Corellia Complete';
+          if (!obj.failed) {
+            const tier: RogueMedalTier = (obj.medal as RogueMedalTier) ?? 'BRONZE';
+            const nextHint =
+              tier === 'GOLD'
+                ? 'Supreme Allied Commander Citation - Highest Medal Earned!'
+                : tier === 'SILVER'
+                  ? 'Gold Target: 72%+ Shuttle Hull | 16+ Imperial Kills | 0 Losses'
+                  : 'Silver Target: 44%+ Shuttle Hull | 10+ Imperial Kills';
+            showRogueSquadronMedalCeremony(
+              'corellia',
+              tier,
+              [
+                { label: 'Combat Time', value: formatClockMmSs(obj.elapsed) },
+                { label: 'Enemies Down', value: String(obj.kills) },
+                { label: 'Shuttle Hull', value: `${obj.shuttleHullPct}%` },
+                { label: 'Craft Losses', value: String(obj.deaths) },
+              ],
+              nextHint,
+            );
+          }
+          if (mcDesc) {
+            mcDesc.textContent = obj.failed
+              ? 'General Crix Madine defector Lambda shuttle was destroyed over Coronet Bay before reaching hyperspace.'
+              : 'You escorted General Crix Madine past the Coronet City harbor turbolasers and TIE squadrons, collapsed the jamming blockade, and jumped safely to hyperspace with Rogue Squadron.';
+          }
+        } else if (g.kile2?.active) {
+          const obj = g.kile2.getObjective();
+          missionWon = !obj.failed;
+          if (mcSub) mcSub.textContent = 'Rogue Squadron / Mission 08: Kile II';
+          if (mcTitle) mcTitle.textContent = obj.failed ? 'Mission Failed' : 'Assault on Kile II Complete';
+          if (!obj.failed) {
+            const tier: RogueMedalTier = (obj.medal as RogueMedalTier) ?? 'BRONZE';
+            const nextHint =
+              tier === 'GOLD'
+                ? 'Supreme Allied Commander Citation - Highest Medal Earned!'
+                : tier === 'SILVER'
+                  ? 'Gold Target: Under 3:40 | 18+ Imperial Kills | 0 Losses'
+                  : 'Silver Target: Under 5:20 | 12+ Imperial Kills';
+            showRogueSquadronMedalCeremony(
+              'kile2',
+              tier,
+              [
+                { label: 'Combat Time', value: formatClockMmSs(obj.elapsed) },
+                { label: 'Enemies Down', value: String(obj.kills) },
+                { label: 'Objectives', value: `${obj.objectivesDestroyed}` },
+                { label: 'Craft Losses', value: String(obj.deaths) },
+              ],
+              nextHint,
+            );
+          }
+          if (mcDesc) {
+            mcDesc.textContent = obj.failed
+              ? 'Rogue Squadron failed to neutralize the Kile II Imperial Spaceport.'
+              : 'You threaded the ochre canyons of Kile II to knock out all 4 Imperial Sensor Arrays, destroyed the Spaceport fuel silos and Sentinel transports, demolished the Command Center, and jumped safely to hyperspace.';
+          }
         } else if (g.nonnah?.active) {
           const obj = g.nonnah.getObjective();
           missionWon = !obj.failed;
@@ -3625,6 +3793,12 @@ async function ensureGame(): Promise<Game | null> {
       };
       g.onNonnahRespawnReady = () => {
         openNonnahRespawnPicker();
+      };
+      g.onCorelliaRespawnReady = () => {
+        openCorelliaRespawnPicker();
+      };
+      g.onKile2RespawnReady = () => {
+        openKile2RespawnPicker();
       };
       g.onSullustRespawnReady = () => {
         openSullustRespawnPicker();
@@ -3863,6 +4037,8 @@ async function ensureGame(): Promise<Game | null> {
             assaultShipPickerOpen &&
             ((g.assault?.active && g.assault.awaitingShipSelect) ||
               (g.nonnah?.active && g.nonnah.awaitingShipSelect) ||
+          (g.corellia?.active && g.corellia.awaitingShipSelect) ||
+          (g.kile2?.active && g.kile2.awaitingShipSelect) ||
               (g.sullust?.active && g.sullust.awaitingShipSelect) ||
               (g.jediStarfighter?.active && g.jediStarfighter.awaitingShipSelect))
           ) {
@@ -3995,6 +4171,28 @@ const launchAssault = () => {
 const launchNonnah = () => {
   const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
   setView('main');
+  if (pendingRebelMission === 'corellia') {
+    void launchWithBattlefrontZoom(
+      'corellia',
+      (g) => {
+        g.startCorelliaMission(selectedNonnahShip);
+      },
+      'Defection at Corellia',
+      `Rogue Squadron / Coronet Bay / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
+    );
+    return;
+  }
+  if (pendingRebelMission === 'kile2') {
+    void launchWithBattlefrontZoom(
+      'kile2',
+      (g) => {
+        g.startKile2Mission(selectedNonnahShip);
+      },
+      'Assault on Kile II',
+      `Rogue Squadron / Kile II Canyons / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
+    );
+    return;
+  }
   void launchWithBattlefrontZoom(
     'nonnah',
     (g) => {
@@ -4046,7 +4244,14 @@ const launchRepublicCommando = () => {
 
 function confirmSquadronMission() {
   if (selectedSquadronMission === 'nonnah') {
+    pendingRebelMission = 'nonnah';
     openSquadronBriefing('nonnah', false);
+  } else if (selectedSquadronMission === 'corellia') {
+    pendingRebelMission = 'corellia';
+    openSquadronBriefing('corellia', false);
+  } else if (selectedSquadronMission === 'kile2') {
+    pendingRebelMission = 'kile2';
+    openSquadronBriefing('kile2', false);
   } else if (selectedSquadronMission === 'sullust') {
     openSquadronBriefing('sullust', false);
   } else if (selectedSquadronMission === 'geonosis_jedi') {
@@ -4098,6 +4303,7 @@ rbHangarBtn.addEventListener('click', (e) => {
     }
   } else {
     closeSquadronBriefing(true);
+    pendingRebelMission = briefingMission === 'corellia' ? 'corellia' : briefingMission === 'kile2' ? 'kile2' : 'nonnah';
     selectedNonnahShip = 'starfighter';
     setView('nonnah');
   }
@@ -4116,6 +4322,7 @@ rbDeployXwingBtn.addEventListener('click', (e) => {
     }
   } else {
     closeSquadronBriefing(true);
+    pendingRebelMission = briefingMission === 'corellia' ? 'corellia' : briefingMission === 'kile2' ? 'kile2' : 'nonnah';
     selectedNonnahShip = 'starfighter';
     launchNonnah();
   }
@@ -4225,6 +4432,18 @@ const runAction = (act: string) => {
       gameCanvas.classList.add('activeScene');
       game.setPaused(false);
       game.nonnah.requestPlayerShipSwitch();
+    } else if (game && game.corellia?.active) {
+      menuOverlay.style.display = 'none';
+      galaxyFx.syncVisible();
+      gameCanvas.classList.add('activeScene');
+      game.setPaused(false);
+      game.corellia.requestPlayerShipSwitch();
+    } else if (game && game.kile2?.active) {
+      menuOverlay.style.display = 'none';
+      galaxyFx.syncVisible();
+      gameCanvas.classList.add('activeScene');
+      game.setPaused(false);
+      game.kile2.requestPlayerShipSwitch();
     } else if (game && game.sullust?.active) {
       menuOverlay.style.display = 'none';
       galaxyFx.syncVisible();
@@ -4351,7 +4570,7 @@ const runAction = (act: string) => {
     void launchWithBattlefrontZoom(
       'meridian',
       (g) => {
-        if (g.order66?.active || g.campaign?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.jediStarfighter?.active || g.republicCommando?.active || g.podrace?.active) g.returnToMeridianIsle();
+        if (g.order66?.active || g.campaign?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.corellia?.active || g.kile2?.active || g.jediStarfighter?.active || g.republicCommando?.active || g.podrace?.active) g.returnToMeridianIsle();
       },
       'Meridian Isle',
       'Open World Sandbox',
@@ -4388,7 +4607,7 @@ const runAction = (act: string) => {
         'meridian',
         (g) => {
           if (!g.started) g.started = true;
-          if (g.order66?.active || g.campaign?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.jediStarfighter?.active || g.republicCommando?.active || g.podrace?.active) g.returnToMeridianIsle();
+          if (g.order66?.active || g.campaign?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.corellia?.active || g.kile2?.active || g.jediStarfighter?.active || g.republicCommando?.active || g.podrace?.active) g.returnToMeridianIsle();
           g.teleportTo(zone);
         },
         'Meridian Isle',
@@ -4732,6 +4951,22 @@ mcReplayBtn.addEventListener('click', () => {
       (g) => g.startSullust(false, g.sullust.playerVariant),
       'Raid on Sullust',
       'Rogue Squadron / Mission 14 / Rebel Hangar Bay',
+    );
+  } else if (game?.corellia?.active) {
+    const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
+    void launchWithBattlefrontZoom(
+      'corellia',
+      (g) => g.startCorelliaMission(selectedNonnahShip),
+      'Defection at Corellia',
+      `Rogue Squadron / Coronet Bay / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
+    );
+  } else if (game?.kile2?.active) {
+    const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
+    void launchWithBattlefrontZoom(
+      'kile2',
+      (g) => g.startKile2Mission(selectedNonnahShip),
+      'Assault on Kile II',
+      `Rogue Squadron / Kile II Canyons / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
     );
   } else if (game?.nonnah?.active) {
     const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];

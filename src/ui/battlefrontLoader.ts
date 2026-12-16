@@ -16,6 +16,8 @@ export type BattlefrontDestId =
   | 'meridian'
   | 'nonnah'
   | 'sullust'
+  | 'corellia'
+  | 'kile2'
   | 'geonosis'
   | 'rc_geonosis'
   | 'tatooine'
@@ -51,6 +53,8 @@ const PLANET_REL_PATHS: Record<BattlefrontDestId, string> = {
   meridian: 'assets/maps/scarif.jpg',
   nonnah: 'assets/maps/scarif.jpg',
   sullust: 'assets/maps/sullust.jpg',
+  corellia: 'assets/maps/coruscant.jpg',
+  kile2: 'assets/maps/tatooine.jpg',
   geonosis: 'assets/maps/geonosis.jpg',
   rc_geonosis: 'assets/maps/geonosis.jpg',
   tatooine: 'assets/maps/tatooine.jpg',
@@ -262,6 +266,32 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     py: -0.04,
     accent: '#ff7a38',
     planetHue: ['#260d08', '#8c2c12', '#ff8c34'],
+  },
+  corellia: {
+    id: 'corellia',
+    planet: 'CORELLIA',
+    region: 'CORE WORLDS / ROGUE SQUADRON M04',
+    location: 'CORONET CITY BAY / SPACEPORT HARBOR',
+    coords: 'GRID M-11 / 21.14 N 104.08 E',
+    gx: 0.55,
+    gy: 0.54,
+    px: -0.06,
+    py: 0.08,
+    accent: '#ffbe66',
+    planetHue: ['#1c2842', '#525870', '#f0a658'],
+  },
+  kile2: {
+    id: 'kile2',
+    planet: 'KILE II',
+    region: 'OUTER RIM / ROGUE SQUADRON M08',
+    location: 'SANDSTONE CANYONS / IMPERIAL SPACEPORT MESA',
+    coords: 'GRID Q-14 / RED CANYON SECTOR 08',
+    gx: 0.68,
+    gy: 0.62,
+    px: 0.04,
+    py: -0.05,
+    accent: '#ff9652',
+    planetHue: ['#482012', '#a85228', '#f2a464'],
   },
   geonosis: {
     id: 'geonosis',
@@ -855,6 +885,35 @@ export class BattlefrontLoader {
         ctx.fill();
         ctx.stroke();
       }
+    } else if (spec.id === 'corellia') {
+      // Coronet waterfront skyline, coastal bridge span & outer harbor jamming blockade line
+      ctx.strokeRect(-S * 0.72, -S * 0.62, S * 0.28, S * 1.24);
+      ctx.fillRect(-S * 0.72, -S * 0.62, S * 0.28, S * 1.24);
+      ctx.beginPath();
+      ctx.moveTo(-S * 0.44, 0);
+      ctx.lineTo(S * 0.54, 0);
+      ctx.moveTo(-S * 0.36, -S * 0.44);
+      ctx.lineTo(S * 0.44, -S * 0.44);
+      ctx.stroke();
+      for (const jx of [-0.32, 0, 0.32]) {
+        ctx.beginPath();
+        ctx.arc(jx * S, -S * 0.44, S * 0.08, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else if (spec.id === 'kile2') {
+      // Sandstone canyon approach leading to Kile II Spaceport mesa & Command Center
+      ctx.beginPath();
+      ctx.moveTo(-S * 0.24, S * 0.72);
+      ctx.bezierCurveTo(-S * 0.40, S * 0.34, S * 0.02, S * 0.06, -S * 0.22, -S * 0.22);
+      ctx.moveTo(S * 0.24, S * 0.72);
+      ctx.bezierCurveTo(S * 0.08, S * 0.34, S * 0.46, S * 0.06, S * 0.22, -S * 0.22);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, -S * 0.44, S * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeRect(-S * 0.10, -S * 0.54, S * 0.20, S * 0.20);
     } else if (spec.id === 'nonnah') {
       // Winding Barkhesh canyon walls + downed CR90 Nonnah + 4-vehicle Rebel convoy route to GR-75 pad
       ctx.beginPath();

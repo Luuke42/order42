@@ -212,6 +212,8 @@ export type VoiceClipKey =
   | 'ackbar_sullust_shield_down'
   | 'ackbar_sullust_outro'
   | 'ackbar_nonnah_brief'
+  | 'ackbar_corellia_brief'
+  | 'ackbar_kile2_brief'
   | 'mon_mothma_brief'
   | 'hangar_pa_welcome'
   | 'hangar_pa_launch';
@@ -290,6 +292,22 @@ const VOICE_CLIP_META: Record<VoiceClipKey, VoiceClipMeta> = {
     rate: 1.02,
     transcript:
       'Clear the magnetic containment field. Squadron launch sequence initiated. All wings cleared for orbital departure.',
+  },
+  ackbar_corellia_brief: {
+    channel: 'radio',
+    gender: 'male',
+    pitch: 0.74,
+    rate: 0.96,
+    transcript:
+      'Rogue Squadron, this is Admiral Ackbar. Imperial General Crix Madine is defecting from Coronet City on Corellia. Escort his Lambda shuttle across Coronet Bay, eliminate harbor turbolasers and TIE waves, and collapse the jamming blockade so he reaches hyperspace.',
+  },
+  ackbar_kile2_brief: {
+    channel: 'radio',
+    gender: 'male',
+    pitch: 0.74,
+    rate: 0.96,
+    transcript:
+      'Rogue Squadron, this is Admiral Ackbar. Imperial Intelligence has fortified a hidden spaceport atop the canyons of Kile Two. Fly low to destroy the four canyon sensor arrays, smash the fuel silos and Sentinel transports, and demolish the Spaceport Command Center.',
   },
 };
 
@@ -462,7 +480,7 @@ export class Audio {
   private voicePlaybackToken = 0;
   private voiceFallbackTimer: ReturnType<typeof setTimeout> | null = null;
   private voiceBufs = new Map<VoiceClipKey, AudioBuffer>();
-  private missingVoiceClips = new Set<VoiceClipKey>();
+  private missingVoiceClips = new Set<VoiceClipKey>(['ackbar_corellia_brief', 'ackbar_kile2_brief']);
 
   // Procedural WebAudio orchestral music & voice buses (Cathedral Pipe-Organ, Star Cluster synth, Voice FX)
   private musicSynthMaster: GainNode | null = null;

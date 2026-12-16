@@ -477,11 +477,13 @@ export class HUD {
     const inAssault = !!game.assault?.active;
     const inNonnah = !!game.nonnah?.active;
     const inSullust = !!game.sullust?.active;
+    const inCorellia = !!game.corellia?.active;
+    const inKile2 = !!game.kile2?.active;
     const inJedi = !!game.jediStarfighter?.active;
     const inPodrace = !!game.podrace?.active;
     const inCoruscant = !!game.coruscantCity?.active;
-    const inSpace = !inAssault && !inNonnah && !inSullust && !inJedi && !inPodrace && !inCoruscant && !!game.space?.inSpace;
-    const area = inSpace || inAssault || inNonnah || inSullust || inJedi || inPodrace || inCoruscant ? null : NAMED_AREAS.find((a) => Math.hypot(pos.x - a.x, pos.z - a.z) < a.r);
+    const inSpace = !inAssault && !inNonnah && !inSullust && !inCorellia && !inKile2 && !inJedi && !inPodrace && !inCoruscant && !!game.space?.inSpace;
+    const area = inSpace || inAssault || inNonnah || inSullust || inCorellia || inKile2 || inJedi || inPodrace || inCoruscant ? null : NAMED_AREAS.find((a) => Math.hypot(pos.x - a.x, pos.z - a.z) < a.r);
     this.zone = inAssault
       ? game.assault.getStatus().mapName
       : inCoruscant
@@ -490,7 +492,11 @@ export class HUD {
         ? 'Chorax Lake Basin'
         : inSullust
           ? 'Sullust Volcanic Caldera'
-          : inJedi
+          : inCorellia
+            ? 'Corellia / Coronet Bay'
+            : inKile2
+              ? 'Kile II Sandstone Canyons'
+              : inJedi
             ? 'Geonosis Red Spire Canyon'
           : inPodrace
           ? `${game.podrace.getStatus().planetName} / ${game.podrace.getStatus().circuitName}`
@@ -522,7 +528,7 @@ export class HUD {
     this.set('shards', taken >= game.world.shards.length && game.world.shards.length > 0 ? 'All Shards Found' : '');
 
     // Vitals (hidden in starfighters, podrace & Coruscant speeders because vehicle telemetry is shown instead)
-    this.show('vitals', mode !== 'ship' && !inAssault && !inNonnah && !inSullust && !inJedi && !inPodrace && !inCoruscant);
+    this.show('vitals', mode !== 'ship' && !inAssault && !inNonnah && !inSullust && !inCorellia && !inKile2 && !inJedi && !inPodrace && !inCoruscant);
     if (mode !== 'ship') {
       this.set('vitalsLabel', 'HEALTH');
       (this.el['hp'] as HTMLElement).style.width = `${p.health}%`;
@@ -637,7 +643,7 @@ export class HUD {
     const inO66 = !!o66?.active;
     const camp = game.campaign;
     const inCampaign = !!camp?.active;
-    this.el['hud'].classList.toggle('assault-on', inAssault || inNonnah || inSullust || inJedi);
+    this.el['hud'].classList.toggle('assault-on', inAssault || inNonnah || inSullust || inCorellia || inKile2 || inJedi);
     this.show('assaultBar', inAssault);
     if (inAssault) {
       const st = game.assault.getStatus();
@@ -665,9 +671,9 @@ export class HUD {
       this.show('assaultRespawn', false);
     }
 
-    this.show('mapwrap', !inO66 && !inCampaign && !inAssault && !inNonnah && !inPodrace && !inSullust && !inJedi && !inCoruscant);
-    if (this.el['mbMap']) this.el['mbMap'].style.display = (inO66 || inCampaign || inAssault || inNonnah || inPodrace || inSullust || inJedi || inCoruscant) ? 'none' : '';
-    this.show('missionObj', inO66 || inCampaign || inNonnah || inPodrace || inSullust || inJedi || inCoruscant);
+    this.show('mapwrap', !inO66 && !inCampaign && !inAssault && !inNonnah && !inPodrace && !inSullust && !inCorellia && !inKile2 && !inJedi && !inCoruscant);
+    if (this.el['mbMap']) this.el['mbMap'].style.display = (inO66 || inCampaign || inAssault || inNonnah || inPodrace || inSullust || inCorellia || inKile2 || inJedi || inCoruscant) ? 'none' : '';
+    this.show('missionObj', inO66 || inCampaign || inNonnah || inPodrace || inSullust || inCorellia || inKile2 || inJedi || inCoruscant);
     if (inCoruscant && game.coruscantCity) {
       const cst = game.coruscantCity.getStatus();
       const gp = inp.usingGamepad;
@@ -823,6 +829,81 @@ export class HUD {
           this.el['waypoint'].style.left = `${sx}px`;
           this.el['waypoint'].style.top = `${sy}px`;
           this.set('wpDist', '');
+        } else {
+          this.show('waypoint', false);
+        }
+      } else {
+        this.show('waypoint', false);
+      }
+    } else if (inCorellia && game.corellia) {
+      const obj = game.corellia.getObjective();
+      this.set('zoneName', 'Corellia / Defection at Corellia');
+      this.el['missionObj'].style.left = 'auto';
+      this.el['missionObj'].style.right = 'max(10px,env(safe-area-inset-right))';
+      this.el['missionObj'].style.transform = 'none';
+      this.el['missionObj'].style.top = this.touchControls.shouldShow()
+        ? 'max(40px,calc(env(safe-area-inset-top) + 36px))'
+        : 'max(10px,env(safe-area-inset-top))';
+      let shuttleBarHtml = '';
+      if (obj.showHealthBar) {
+        const pct = THREE.MathUtils.clamp(obj.shuttleHullPct, 0, 100);
+        const crit = pct <= 35;
+        const warn = pct <= 65 && !crit;
+        const pulse = crit && Math.sin(game.time * 14) > 0;
+        const barCol = crit
+          ? (pulse ? 'linear-gradient(90deg,#ff2820,#ff7860)' : 'linear-gradient(90deg,#b81c18,#e83c30)')
+          : warn
+            ? 'linear-gradient(90deg,#e07c18,#ffc448)'
+            : 'linear-gradient(90deg,#28b86e,#6ef5a8)';
+        const lblCol = crit ? '#ff7c6e' : warn ? '#ffd070' : '#9ef5cb';
+        shuttleBarHtml =
+          `<div style="font-size:9px;margin-top:5px;letter-spacing:.12em;color:${lblCol};font-weight:800">MADINE SHUTTLE INTEGRITY${crit ? ' - CRITICAL' : ''}</div>` +
+          `<div style="height:6px;background:rgba(255,255,255,0.12);border:1px solid rgba(150,220,255,0.22);margin:3px 0 6px;overflow:hidden">` +
+          `<div style="height:100%;width:${pct.toFixed(1)}%;background:${barCol};transition:width .18s ease-out"></div></div>`;
+      }
+      this.set(
+        'missionObj',
+        `<div class="mTag">ROGUE SQUADRON / CORELLIA</div><div class="mTitle">${obj.title}</div>${shuttleBarHtml}<div class="mDetail">${obj.detail}</div>`,
+        true,
+      );
+      if (!obj.completed && !obj.failed && obj.waypoint) {
+        const wpProj = obj.waypoint.clone().project(game.camera);
+        if (wpProj.z < 1) {
+          const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 34, innerWidth - 34);
+          const sy = THREE.MathUtils.clamp((-wpProj.y * 0.5 + 0.5) * innerHeight, 44, innerHeight - 54);
+          this.show('waypoint', true);
+          this.el['waypoint'].style.left = `${sx}px`;
+          this.el['waypoint'].style.top = `${sy}px`;
+          this.set('wpDist', obj.extractionActive ? 'HYPERSPACE' : '');
+        } else {
+          this.show('waypoint', false);
+        }
+      } else {
+        this.show('waypoint', false);
+      }
+    } else if (inKile2 && game.kile2) {
+      const obj = game.kile2.getObjective();
+      this.set('zoneName', 'Kile II / Assault on Kile II');
+      this.el['missionObj'].style.left = 'auto';
+      this.el['missionObj'].style.right = 'max(10px,env(safe-area-inset-right))';
+      this.el['missionObj'].style.transform = 'none';
+      this.el['missionObj'].style.top = this.touchControls.shouldShow()
+        ? 'max(40px,calc(env(safe-area-inset-top) + 36px))'
+        : 'max(10px,env(safe-area-inset-top))';
+      this.set(
+        'missionObj',
+        `<div class="mTag">ROGUE SQUADRON / KILE II</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`,
+        true,
+      );
+      if (!obj.completed && !obj.failed && obj.waypoint) {
+        const wpProj = obj.waypoint.clone().project(game.camera);
+        if (wpProj.z < 1) {
+          const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 34, innerWidth - 34);
+          const sy = THREE.MathUtils.clamp((-wpProj.y * 0.5 + 0.5) * innerHeight, 44, innerHeight - 54);
+          this.show('waypoint', true);
+          this.el['waypoint'].style.left = `${sx}px`;
+          this.el['waypoint'].style.top = `${sy}px`;
+          this.set('wpDist', obj.extractionActive ? 'HYPERSPACE' : '');
         } else {
           this.show('waypoint', false);
         }
@@ -1483,8 +1564,10 @@ export class HUD {
     const inAssault = !!this.game.assault?.active;
     const inNonnah = !!this.game.nonnah?.active;
     const inSullust = !!this.game.sullust?.active;
+    const inCorellia = !!this.game.corellia?.active;
+    const inKile2 = !!this.game.kile2?.active;
     const inJedi = !!this.game.jediStarfighter?.active;
-    const inSpace = !inAssault && !inNonnah && !inSullust && !inJedi && !!this.game.space?.inSpace;
+    const inSpace = !inAssault && !inNonnah && !inSullust && !inCorellia && !inKile2 && !inJedi && !!this.game.space?.inSpace;
     const myFaction = inAssault
       ? (isPlayer2 ? this.game.assault.p2Faction : this.game.assault.playerFaction)
       : 'alliance';
@@ -1533,6 +1616,16 @@ export class HUD {
       }
     } else if (inSullust && this.game.sullust) {
       for (const c of this.game.sullust.getRadarContacts()) {
+        const d = c.pos.distanceTo(camPos);
+        if (d < 2200) contacts.push({ ...c, dist: d });
+      }
+    } else if (inCorellia && this.game.corellia) {
+      for (const c of this.game.corellia.getRadarContacts()) {
+        const d = c.pos.distanceTo(camPos);
+        if (d < 2200) contacts.push({ ...c, dist: d });
+      }
+    } else if (inKile2 && this.game.kile2) {
+      for (const c of this.game.kile2.getRadarContacts()) {
         const d = c.pos.distanceTo(camPos);
         if (d < 2200) contacts.push({ ...c, dist: d });
       }
@@ -1673,6 +1766,8 @@ export class HUD {
     const inAssault = !!assault?.active;
     const inNonnah = !!this.game.nonnah?.active;
     const inSullust = !!this.game.sullust?.active;
+    const inCorellia = !!this.game.corellia?.active;
+    const inKile2 = !!this.game.kile2?.active;
     const inJedi = !!this.game.jediStarfighter?.active;
     const t = this.game.time;
     const touchOn = this.touchControls.shouldShow();
@@ -1732,7 +1827,7 @@ export class HUD {
     // ------------------------------------------------------------------
     // 1. TOP-LEFT CLASSIC BATTLEFRONT II CIRCULAR SPACE RADAR (desktop)
     // ------------------------------------------------------------------
-    if ((!compact || isSplitHalf) && (inAssault || inNonnah || inSullust || inJedi)) {
+    if ((!compact || isSplitHalf) && (inAssault || inNonnah || inSullust || inCorellia || inKile2 || inJedi)) {
       const rx = isSplitHalf ? 64 : 80;
       const ry = vy0 + (isSplitHalf ? 62 : 82);
       const R = isSplitHalf ? 42 : 58;
@@ -1785,10 +1880,10 @@ export class HUD {
       const shipFwd = s.forward;
       const shipRight = _hudShipRight.set(-1, 0, 0).applyQuaternion(s.q);
       const shipUp = s.up;
-      const radarRange = (inNonnah || inSullust || inJedi) ? 1450 : assault.mapId === 'coruscant' ? 1650 : 1050;
+      const radarRange = (inNonnah || inSullust || inCorellia || inKile2 || inJedi) ? 1450 : assault.mapId === 'coruscant' ? 1650 : 1050;
       const rel = _hudRel;
 
-      const radarEnemyBlue = !inNonnah && !inSullust && !inJedi && (isPlayer2 ? assault.p2Faction : assault.playerFaction) === 'empire';
+      const radarEnemyBlue = !inNonnah && !inSullust && !inCorellia && !inKile2 && !inJedi && (isPlayer2 ? assault.p2Faction : assault.playerFaction) === 'empire';
       for (let i = 0; i < contacts.length; i++) {
         const c = contacts[i];
         rel.copy(c.pos).sub(s.pos);
@@ -1803,7 +1898,7 @@ export class HUD {
         const by = ry + ny * R;
 
         if (c.team === 'capital') {
-          ctx.fillStyle = (inNonnah || inSullust || inJedi) ? '#ffd84f' : (radarEnemyBlue ? '#58e0ff' : '#ff5c4e');
+          ctx.fillStyle = (inNonnah || inSullust || inCorellia || inKile2 || inJedi) ? '#ffd84f' : (radarEnemyBlue ? '#58e0ff' : '#ff5c4e');
           ctx.beginPath();
           ctx.moveTo(bx, by - 4); ctx.lineTo(bx + 4, by); ctx.lineTo(bx, by + 4); ctx.lineTo(bx - 4, by);
           ctx.closePath();

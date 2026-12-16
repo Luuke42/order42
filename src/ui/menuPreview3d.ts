@@ -1961,6 +1961,8 @@ export function resolveStagePaintingPath(spec: MenuPreviewSpec): string | null {
     const missionPaths: Record<string, string> = {
       nonnah: 'assets/maps/scarif.jpg',
       sullust: 'assets/maps/sullust.jpg',
+      corellia: 'assets/maps/coruscant.jpg',
+      kile2: 'assets/maps/tatooine.jpg',
       geonosis_jedi: 'assets/maps/geonosis.jpg',
       republic_commando: 'assets/cards/mission_republic_commando.jpg',
       escape_order_campaign: 'assets/cards/campaign_escape_order.jpg',
@@ -2314,7 +2316,7 @@ export class MenuPreview3D {
       }
 
       if (spec.kind === 'mission') {
-        if (spec.id === 'nonnah' || spec.id === 'sullust') {
+        if (spec.id === 'nonnah' || spec.id === 'sullust' || spec.id === 'corellia' || spec.id === 'kile2') {
           await loadFotgModel('starfighter', mob, base);
           if (tok !== this.loadToken) return;
           const built = buildFotgFighterMesh('starfighter', false) ?? buildRogueLiteFighterMesh('starfighter');
