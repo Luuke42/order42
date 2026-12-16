@@ -4029,4 +4029,118 @@ export class Audio {
     this.tone('triangle', 2150, 680, 0.14, 0.09, at, 0.001, 0, this.plasmaCurve);
     this.noise(this.crackleBuf, 2800, 1400, 2.8, 0.22, 0.075, at, 'bandpass', 0.001, 0, this.crunchCurve);
   }
+
+  // =========================================================================
+  // 5. REPUBLIC COMMANDO: GEONOSIS HIVE FPS SFX
+  // =========================================================================
+
+  /** Punchy DC-17m rapid blaster rifle bark with tight metallic chamber snap. */
+  rcBlaster(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate(at ? 'rc_blaster_ai' : 'rc_blaster', at ? 0.045 : 0.05)) return;
+    const gainScale = at ? 0.65 : 1.0;
+    this.tone('sawtooth', 840, 165, 0.24 * gainScale, 0.085, at, 0.001, 0, this.plasmaCurve, 42);
+    this.tone('triangle', 220, 62, 0.26 * gainScale, 0.075, at, 0.001, 0, this.warmCurve, 42);
+    this.noise(this.whiteBuf, 2650, 920, 1.9, 0.22 * gainScale, 0.055, at, 'bandpass', 0.001, 0, this.crunchCurve, 42);
+  }
+
+  /** High-energy DC-17m precision sniper attachment piercing crack + resonant whine. */
+  rcSniper() {
+    if (!this.ctx || !this.gate('rc_sniper', 0.18)) return;
+    this.tone('sawtooth', 1920, 210, 0.32, 0.22, undefined, 0.001, 0, this.crunchCurve);
+    this.tone('sine', 135, 38, 0.38, 0.18, undefined, 0.002);
+    this.tone('triangle', 3100, 1120, 0.16, 0.24, undefined, 0.002, 0.015, this.plasmaCurve);
+    this.noise(this.crackleBuf, 3400, 740, 2.2, 0.36, 0.18, undefined, 'bandpass', 0.001, 0, this.crunchCurve);
+  }
+
+  /** Heavy DC-17m anti-armor concussion grenade launcher hollow thump + propellant hiss. */
+  rcAntiArmor() {
+    if (!this.ctx || !this.gate('rc_aa', 0.25)) return;
+    this.tone('sine', 155, 36, 0.48, 0.26, undefined, 0.002, 0, this.warmCurve);
+    this.tone('triangle', 340, 88, 0.28, 0.16, undefined, 0.002, 0, this.plasmaCurve);
+    this.noise(this.brownBuf, 540, 140, 1.1, 0.42, 0.24, undefined, 'lowpass', 0.003, 0, this.plasmaCurve);
+    this.noise(this.pinkBuf, 1800, 620, 1.6, 0.22, 0.14, undefined, 'bandpass', 0.002, 0.018);
+  }
+
+  /** Katarn wrist vibroblade high-frequency electric slash + visceral impact crunch. */
+  rcVibroblade(hit = false) {
+    if (!this.ctx || !this.gate('rc_vibro', 0.16)) return;
+    this.tone('sawtooth', 1480, 460, 0.22, 0.15, undefined, 0.002, 0, this.crunchCurve);
+    this.tone('triangle', 2650, 980, 0.14, 0.12, undefined, 0.001, 0.01);
+    this.noise(this.crackleBuf, 2900, 1150, 2.4, 0.26, 0.14, undefined, 'bandpass', 0.002, 0, this.plasmaCurve);
+    if (hit) {
+      this.tone('sine', 138, 42, 0.44, 0.16, undefined, 0.001, 0.025, this.warmCurve);
+      this.noise(this.brownBuf, 860, 210, 1.3, 0.42, 0.14, undefined, 'lowpass', 0.002, 0.02, this.crunchCurve);
+    }
+  }
+
+  /** Mechanical DC-17m magazine eject + fresh cell snap-in. */
+  rcReload() {
+    if (!this.ctx || !this.gate('rc_reload', 0.2)) return;
+    this.tone('triangle', 760, 320, 0.18, 0.055, undefined, 0.001);
+    this.noise(this.whiteBuf, 2200, 1200, 2.4, 0.16, 0.04, undefined, 'bandpass', 0.001);
+    this.tone('triangle', 480, 920, 0.22, 0.075, undefined, 0.002, 0.22, this.warmCurve);
+    this.noise(this.pinkBuf, 1900, 960, 2.2, 0.20, 0.055, undefined, 'bandpass', 0.001, 0.22);
+  }
+
+  /** Heavy B2 Super Battle Droid twin wrist blaster / wrist rocket discharge. */
+  rcB2Cannon(at?: THREE.Vector3, rocket = false) {
+    if (!this.ctx || !this.gate(rocket ? 'rc_b2_r' : 'rc_b2_c', 0.09)) return;
+    if (rocket) {
+      this.tone('sawtooth', 260, 72, 0.38, 0.28, at, 0.003, 0, this.crunchCurve, 48);
+      this.noise(this.brownBuf, 980, 240, 1.1, 0.36, 0.32, at, 'bandpass', 0.004, 0, this.plasmaCurve, 48);
+    } else {
+      this.tone('sawtooth', 520, 118, 0.32, 0.14, at, 0.002, 0, this.plasmaCurve, 45);
+      this.tone('sine', 165, 52, 0.30, 0.12, at, 0.002, 0, this.warmCurve, 45);
+      this.noise(this.pinkBuf, 1650, 520, 1.5, 0.24, 0.10, at, 'bandpass', 0.001, 0, this.crunchCurve, 45);
+    }
+  }
+
+  /** Eerie insectoid Geonosian zombie screech and chittering lunge hiss. */
+  rcGeonosianScreech(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('rc_geo_screech', 0.22)) return;
+    this.tone('sawtooth', 1620, 740, 0.22, 0.26, at, 0.01, 0, this.crunchCurve, 36);
+    this.tone('triangle', 2480, 1340, 0.15, 0.19, at, 0.008, 0.04, this.plasmaCurve, 36);
+    this.noise(this.crackleBuf, 3200, 1450, 3.2, 0.20, 0.24, at, 'bandpass', 0.006, 0, this.crunchCurve, 36);
+  }
+
+  /** Katarn helmet shield hit, recharge hum, critical low-shield chirp, or electric visor wiper sweep. */
+  rcShieldSfx(kind: 'hit' | 'recharge' | 'low' | 'visor_wipe') {
+    if (!this.ctx) return;
+    if (kind === 'hit') {
+      if (!this.gate('rc_sh_hit', 0.09)) return;
+      this.tone('sawtooth', 420, 150, 0.24, 0.14, undefined, 0.002, 0, this.plasmaCurve);
+      this.noise(this.crackleBuf, 2200, 820, 2.4, 0.22, 0.12, undefined, 'bandpass', 0.001, 0, this.crunchCurve);
+    } else if (kind === 'recharge') {
+      if (!this.gate('rc_sh_rec', 0.45)) return;
+      this.tone('sine', 280, 740, 0.14, 0.42, undefined, 0.04);
+      this.tone('triangle', 560, 1120, 0.08, 0.36, undefined, 0.06, 0.05);
+    } else if (kind === 'low') {
+      if (!this.gate('rc_sh_low', 0.75)) return;
+      this.tone('square', 960, 880, 0.11, 0.09, undefined, 0.002);
+      this.tone('square', 960, 880, 0.11, 0.09, undefined, 0.002, 0.14);
+    } else if (kind === 'visor_wipe') {
+      if (!this.gate('rc_wipe', 0.35)) return;
+      this.tone('sine', 620, 1780, 0.12, 0.28, undefined, 0.01);
+      this.noise(this.crackleBuf, 2800, 4200, 3.0, 0.10, 0.24, undefined, 'bandpass', 0.01);
+    }
+  }
+
+  /** Heavy LAAT/i crash impact boom + twisting durasteel screech. */
+  rcCrashImpact() {
+    if (!this.ctx || !this.gate('rc_crash', 0.6)) return;
+    this.tone('sine', 120, 26, 0.65, 0.95, undefined, 0.003, 0, this.warmCurve);
+    this.noise(this.brownBuf, 420, 80, 0.9, 0.62, 1.15, undefined, 'lowpass', 0.005, 0, this.plasmaCurve);
+    this.tone('sawtooth', 620, 145, 0.22, 0.52, undefined, 0.01, 0.06, this.crunchCurve);
+    this.noise(this.crackleBuf, 2400, 680, 1.8, 0.34, 0.58, undefined, 'bandpass', 0.006, 0.08, this.crunchCurve);
+  }
+
+  /** Abyssal Geonosian Hive Queen subterranean roar for the cliffhanger finale. */
+  rcQueenRoar() {
+    if (!this.ctx || !this.gate('rc_queen', 1.2)) return;
+    this.tone('sawtooth', 112, 34, 0.58, 1.65, undefined, 0.05, 0, this.crunchCurve);
+    this.tone('sawtooth', 320, 138, 0.34, 1.35, undefined, 0.08, 0.06, this.plasmaCurve);
+    this.tone('triangle', 1580, 620, 0.24, 0.95, undefined, 0.04, 0.14, this.crunchCurve);
+    this.noise(this.brownBuf, 520, 110, 1.0, 0.54, 1.55, undefined, 'lowpass', 0.04, 0, this.plasmaCurve);
+    this.noise(this.crackleBuf, 2800, 920, 2.4, 0.26, 1.10, undefined, 'bandpass', 0.03, 0.12, this.crunchCurve);
+  }
 }

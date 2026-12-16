@@ -16,6 +16,7 @@ export type GalaxyFocusId =
   | 'nonnah'
   | 'sullust'
   | 'geonosis'
+  | 'rc_geonosis'
   | 'tatooine'
   | 'malastare'
   | 'coruscant'
@@ -170,6 +171,17 @@ const NODES: Record<string, SectorNode> = {
     armAngle: -0.48,
     color: '#ff884a',
     planetAsset: 'assets/maps/geonosis.jpg',
+  },
+  rc_geonosis: {
+    id: 'rc_geonosis',
+    label: 'GEONOSIS HIVE',
+    sub: 'REPUBLIC COMMANDO / DELTA SQUAD',
+    x: 0.78,
+    y: 0.74,
+    r: 0.14,
+    armAngle: -0.48,
+    color: '#5ce8ff',
+    planetAsset: 'assets/cards/mission_republic_commando.jpg',
   },
   malastare: {
     id: 'malastare',

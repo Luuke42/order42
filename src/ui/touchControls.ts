@@ -504,6 +504,7 @@ export class TouchControls {
 
     const mode = this.game.player.mode;
     const inCoruscant = !!this.game.coruscantCity?.active;
+    const inRc = !!this.game.republicCommando?.active;
     this.root.classList.toggle('ship-mode', mode === 'ship' || inCoruscant);
     const saber = this.game.player.saberOn;
     const isPod = mode === 'hover' && this.game.activeHover?.kind === 'podracer';
@@ -511,10 +512,10 @@ export class TouchControls {
     const inO66 = !!this.game.order66?.active;
     const shipVar = mode === 'ship' ? (this.game.activeShip?.variant ?? 'starfighter') : '';
     const corKind = inCoruscant ? this.game.coruscantCity.modeKind : '';
-    const sig = `${mode}:${saber ? 1 : 0}:${isPod ? 1 : 0}:${inPodCircuit ? 1 : 0}:${inO66 ? 1 : 0}:${shipVar}:${corKind}`;
+    const sig = `${mode}:${saber ? 1 : 0}:${isPod ? 1 : 0}:${inPodCircuit ? 1 : 0}:${inO66 ? 1 : 0}:${inRc ? 1 : 0}:${shipVar}:${corKind}`;
     if (sig !== this.lastSignature) {
       this.lastSignature = sig;
-      this.rebuildLayout(mode, inCoruscant, saber, isPod, inPodCircuit, inO66);
+      this.rebuildLayout(mode, inCoruscant, saber, isPod, inPodCircuit, inO66, inRc);
     }
 
     this.updateLiveMeters(mode, inCoruscant);
@@ -527,7 +528,28 @@ export class TouchControls {
     isPod: boolean,
     inPodCircuit: boolean,
     inO66: boolean,
+    inRc = false,
   ) {
+    if (inRc) {
+      this.leftTag.innerHTML = UI_ICONS.stickMove;
+      this.rightTag.innerHTML = UI_ICONS.stickAim;
+      const main: BtnDef[] = [
+        { icon: UI_ICONS.block, aria: 'ADS Zoom', cls: 'cyan', mouse: 2 },
+        { icon: UI_ICONS.attack, aria: 'Vibroblade Melee', cls: 'gold', key: 'KeyV', tap: true },
+        { icon: UI_ICONS.blaster, aria: 'Fire DC-17m', cls: 'hot', mouse: 0 },
+        { icon: UI_ICONS.reset, aria: 'Reload', key: 'KeyR', tap: true },
+        { icon: UI_ICONS.forceNext, aria: 'Switch Attachment', cls: 'cyan', key: 'KeyQ', tap: true },
+        { icon: UI_ICONS.jump, aria: 'Jump', key: 'Space', tap: true },
+      ];
+      const sub: BtnDef[] = [
+        { icon: UI_ICONS.boost, aria: 'Sprint', cls: 'cyan tBoostBtn', key: 'ShiftLeft' },
+        { icon: UI_ICONS.repair, aria: 'Interact / Breach / Revive', cls: 'gold', key: 'KeyF' },
+        { icon: UI_ICONS.camera, aria: 'Helmet Flashlight', key: 'KeyL', tap: true },
+      ];
+      this.renderButtons(main, sub);
+      return;
+    }
+
     if (inCoruscant) {
       this.leftTag.innerHTML = UI_ICONS.stickFlight;
       this.rightTag.innerHTML = UI_ICONS.stickAim;

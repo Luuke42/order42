@@ -14,6 +14,7 @@ export type BattlefrontDestId =
   | 'nonnah'
   | 'sullust'
   | 'geonosis'
+  | 'rc_geonosis'
   | 'tatooine'
   | 'malastare'
   | 'cloud_city'
@@ -45,6 +46,7 @@ const PLANET_REL_PATHS: Record<BattlefrontDestId, string> = {
   nonnah: 'assets/maps/scarif.jpg',
   sullust: 'assets/maps/sullust.jpg',
   geonosis: 'assets/maps/geonosis.jpg',
+  rc_geonosis: 'assets/maps/geonosis.jpg',
   tatooine: 'assets/maps/tatooine.jpg',
   malastare: 'assets/maps/malastare.jpg',
   cloud_city: 'assets/maps/cloud_city.jpg',
@@ -228,6 +230,19 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     py: -0.02,
     accent: '#ff884a',
     planetHue: ['#38140b', '#9e3f1c', '#f29e5e'],
+  },
+  rc_geonosis: {
+    id: 'rc_geonosis',
+    planet: 'GEONOSIS',
+    region: 'OUTER RIM / DELTA SQUAD DEPLOYMENT',
+    location: 'STALGASIN HIVE / SUBTERRANEAN CHASM',
+    coords: 'GRID R-16 / DEEP HIVE CONDUIT SECTOR',
+    gx: 0.78,
+    gy: 0.74,
+    px: -0.06,
+    py: 0.08,
+    accent: '#5ce8ff',
+    planetHue: ['#280e08', '#862e14', '#5ce8ff'],
   },
   malastare: {
     id: 'malastare',

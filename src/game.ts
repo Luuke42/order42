@@ -25,6 +25,7 @@ import { Order66Mission } from './missions/order66';
 import { NonnahMission } from './missions/nonnah';
 import { SullustMission } from './missions/sullust';
 import { JediStarfighterMission } from './missions/jediStarfighter';
+import { RepublicCommandoMission } from './missions/republicCommando';
 import { AssaultEra, AssaultFaction, AssaultMapId, AssaultSplitscreenMode, AssaultStatus, StarshipAssaultMode } from './modes/starshipAssault';
 import { PodraceCircuitId, PodraceStatus, TatooinePodraceMode } from './modes/tatooinePodrace';
 import { AirspeederId, CoruscantModeKind, CoruscantSpeederMode } from './modes/coruscantSpeeder';
@@ -114,6 +115,7 @@ export class Game {
   nonnah!: NonnahMission;
   sullust!: SullustMission;
   jediStarfighter!: JediStarfighterMission;
+  republicCommando!: RepublicCommandoMission;
   assault!: StarshipAssaultMode;
   podrace!: TatooinePodraceMode;
   coruscantCity!: CoruscantSpeederMode;
@@ -291,6 +293,8 @@ export class Game {
     this.sullust.onComplete = () => this.onMissionComplete?.();
     this.jediStarfighter = new JediStarfighterMission(this);
     this.jediStarfighter.onComplete = () => this.onMissionComplete?.();
+    this.republicCommando = new RepublicCommandoMission(this);
+    this.republicCommando.onComplete = () => this.onMissionComplete?.();
     this.assault = new StarshipAssaultMode(this);
     this.assault.onMatchEnd = (st) => this.onAssaultEnd?.(st);
     this.podrace = new TatooinePodraceMode(this);
@@ -533,7 +537,7 @@ export class Game {
     syncSceneMaterialTier(this.scene, this.perfTier === 0 ? 'mobile' : photoreal || pcMsaa ? 'quality' : 'standard');
 
     // Enable subtle selective HDR bloom even in Open World & Order 66 when in PC High or Ultra Quality mode
-    const inDedicatedBloomMode = !!(this.assault?.active || this.nonnah?.active || this.sullust?.active || this.jediStarfighter?.active || this.podrace?.active || this.coruscantCity?.active);
+    const inDedicatedBloomMode = !!(this.assault?.active || this.nonnah?.active || this.sullust?.active || this.jediStarfighter?.active || this.republicCommando?.active || this.podrace?.active || this.coruscantCity?.active);
     if (!inDedicatedBloomMode) {
       if (photoreal || pcMsaa) {
         this.cinematic.setBloom(true, this.order66?.active ? 0.32 : 0.22, 0.36, 1.12);
@@ -682,6 +686,8 @@ export class Game {
     if (this.paused === p) return;
     this.paused = p;
     if (p) {
+      const rcHud = document.getElementById('rcVisorHud');
+      if (rcHud) rcHud.style.display = 'none';
       this.input.exitLock();
       this.audio.engine(false, 0, 0);
       this.audio.hum(0, 0);
@@ -730,6 +736,9 @@ export class Game {
     if (this.coruscantCity?.active) {
       preloadTasks.push(this.coruscantCity.ensureAssetsReady());
     }
+    if (this.republicCommando?.active) {
+      preloadTasks.push(this.republicCommando.prepareAssetsAndRebuild(this.renderer));
+    }
     if (this.assault?.active && this.assault.mapId === 'geonosis') {
       preloadTasks.push(loadFotgAnimatedModel('atte', this.isMobileGraphics));
     }
@@ -740,7 +749,8 @@ export class Game {
         !this.podrace?.active &&
         !this.nonnah?.active &&
         !this.sullust?.active &&
-        !this.jediStarfighter?.active)
+        !this.jediStarfighter?.active &&
+        !this.republicCommando?.active)
     ) {
       preloadTasks.push(this.enemies.ensureTrooperSkinsReady());
     }
@@ -799,6 +809,7 @@ export class Game {
       [this.assault?.group, !!this.assault?.active],
       [this.sullust?.worldGroup, !!this.sullust?.active],
       [this.jediStarfighter?.worldGroup, !!this.jediStarfighter?.active],
+      [this.republicCommando?.worldGroup, !!this.republicCommando?.active],
       [this.nonnah?.group, !!this.nonnah?.active],
       [this.space?.group, !!this.space?.inSpace],
     ];
@@ -861,6 +872,7 @@ export class Game {
     if (this.nonnah?.active) this.nonnah.exit();
     if (this.sullust?.active) this.sullust.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
+    if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.podrace?.active) this.podrace.exit();
     if (this.coruscantCity?.active) this.coruscantCity.exit();
     this.forceFoot();
@@ -887,6 +899,7 @@ export class Game {
     if (this.order66?.active) this.order66.exit();
     if (this.sullust?.active) this.sullust.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
+    if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.podrace?.active) this.podrace.exit();
     if (this.coruscantCity?.active) this.coruscantCity.exit();
@@ -906,6 +919,7 @@ export class Game {
     if (this.order66?.active) this.order66.exit();
     if (this.nonnah?.active) this.nonnah.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
+    if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.podrace?.active) this.podrace.exit();
     if (this.coruscantCity?.active) this.coruscantCity.exit();
@@ -925,6 +939,7 @@ export class Game {
     if (this.order66?.active) this.order66.exit();
     if (this.nonnah?.active) this.nonnah.exit();
     if (this.sullust?.active) this.sullust.exit();
+    if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.podrace?.active) this.podrace.exit();
     if (this.coruscantCity?.active) this.coruscantCity.exit();
@@ -940,6 +955,32 @@ export class Game {
     this.research.log('jedi_starfighter_start', { skipHangar, variant });
   }
 
+  startRepublicCommando() {
+    if (this.order66?.active) this.order66.exit();
+    if (this.nonnah?.active) this.nonnah.exit();
+    if (this.sullust?.active) this.sullust.exit();
+    if (this.jediStarfighter?.active) this.jediStarfighter.exit();
+    if (this.assault?.active) this.exitStarshipAssault(false);
+    if (this.podrace?.active) this.podrace.exit();
+    if (this.coruscantCity?.active) this.coruscantCity.exit();
+    this.forceFoot();
+    this.scorch.clear();
+    this.debris.clear();
+    this.crashes.clear();
+    this.hud.toggleMap(false);
+    for (const o of this.islandObjects) o.visible = false;
+    this.world.sky.visible = false;
+    for (const c of this.cars) c.group.visible = false;
+    for (const hv of this.hovers) hv.group.visible = false;
+    for (const s of this.ships) s.group.visible = false;
+    this.player.avatar.setVisible(false);
+    this.republicCommando.enter();
+    this.cinematic.setEnvPreset('geonosis');
+    this.cinematic.setBloom(true, 0.28, 0.36, 1.16);
+    this.applyPerfTier();
+    this.research.log('republic_commando_start', {});
+  }
+
   startTatooinePodrace(
     podId: PodracerId = 'anakin',
     circuitId: PodraceCircuitId = 'boonta_eve',
@@ -950,6 +991,7 @@ export class Game {
     if (this.nonnah?.active) this.nonnah.exit();
     if (this.sullust?.active) this.sullust.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
+    if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.coruscantCity?.active) this.coruscantCity.exit();
     if (splitscreen && this.vr?.isActive()) void this.vr.exitVR();
@@ -972,6 +1014,7 @@ export class Game {
     if (this.nonnah?.active) this.nonnah.exit();
     if (this.sullust?.active) this.sullust.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
+    if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.podrace?.active) this.podrace.exit();
     this.forceFoot();
@@ -1005,6 +1048,7 @@ export class Game {
     if (this.nonnah?.active) this.nonnah.exit();
     if (this.sullust?.active) this.sullust.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
+    if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.podrace?.active) this.podrace.exit();
     if (this.coruscantCity?.active) this.coruscantCity.exit();
     if (splitscreenMode !== 'off' && this.vr?.isActive()) void this.vr.exitVR();
@@ -1064,6 +1108,11 @@ export class Game {
     if (this.nonnah?.active) this.nonnah.exit();
     if (this.sullust?.active) this.sullust.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
+    if (this.republicCommando?.active) {
+      this.republicCommando.exit();
+      this.cinematic.setEnvPreset('default');
+      this.cinematic.setBloom(false);
+    }
     if (this.podrace?.active) {
       this.podrace.exit();
       this.cinematic.setEnvPreset('default');
@@ -1107,7 +1156,7 @@ export class Game {
   // ------------------------------------------------------------------ debug spawn & fast-travel
   /** Spawn (relocate) a GT3 car, starfighter, speeder bike or podracer right next to the player. */
   spawnNear(kind: SpawnKind) {
-    if (this.assault?.active || this.podrace?.active || this.nonnah?.active || this.sullust?.active || this.jediStarfighter?.active) {
+    if (this.assault?.active || this.podrace?.active || this.nonnah?.active || this.sullust?.active || this.jediStarfighter?.active || this.republicCommando?.active) {
       this.hud.toast('Vehicle spawner disabled during active event', '#ffb060');
       return;
     }
@@ -1236,6 +1285,7 @@ export class Game {
   // ------------------------------------------------------------------ helpers
   focusPos(): THREE.Vector3 {
     if (this.coruscantCity?.active) return this.coruscantCity.pos;
+    if (this.republicCommando?.active) return this.republicCommando.pos;
     switch (this.player.mode) {
       case 'skate': return this.skate.pos;
       case 'car': return this.activeCar!.pos;
@@ -1246,6 +1296,7 @@ export class Game {
   }
 
   focusYaw(): number {
+    if (this.republicCommando?.active) return this.republicCommando.yaw;
     switch (this.player.mode) {
       case 'skate': return Math.atan2(this.skate.heading.x, this.skate.heading.z);
       case 'car': return this.activeCar!.yaw;
@@ -1844,14 +1895,14 @@ export class Game {
         this.hud.toggleUiHidden();
       }
       if (inp.pressed('KeyH')) this.hud.toggleHelp();
-      if (!this.order66?.active && !this.assault?.active && !this.nonnah?.active && !this.sullust?.active && !this.jediStarfighter?.active && !this.podrace?.active && (inp.pressed('KeyM') || inp.padPressed(PAD.BACK))) {
+      if (!this.order66?.active && !this.assault?.active && !this.nonnah?.active && !this.sullust?.active && !this.jediStarfighter?.active && !this.republicCommando?.active && !this.podrace?.active && (inp.pressed('KeyM') || inp.padPressed(PAD.BACK))) {
         this.hud.toggleMap();
       }
       if (inp.pressed('KeyN')) {
         this.audio.setMuted(!this.audio.muted);
         this.hud.toast(this.audio.muted ? 'Audio muted (N)' : 'Audio unmuted (N)');
       }
-      if (!inp.isMobile && inp.pressed('KeyV')) {
+      if (!inp.isMobile && !this.republicCommando?.active && inp.pressed('KeyV')) {
         if (this.isSplitscreenActive()) {
           this.hud.toast('Exit 2P Splitscreen first to activate VR Mode', '#ffb060');
         } else {
@@ -1900,9 +1951,17 @@ export class Game {
                   ? 'podrace'
                   : this.coruscantCity?.active
                     ? (this.coruscantCity.modeKind === 'chase' ? 'speeder_chase' : 'coruscant_roam')
-                    : this.order66?.active
-                      ? 'order66'
-                      : this.resolveOpenWorldMusic(dt);
+                    : this.republicCommando?.active
+                      ? (this.republicCommando.completed
+                          ? 'victory'
+                          : this.republicCommando.phase === 'finale'
+                            ? 'dark_scene'
+                            : this.republicCommando.getHudState().zoneIndex >= 2
+                              ? 'open_world_foot_combat'
+                              : 'order66')
+                      : this.order66?.active
+                        ? 'order66'
+                        : this.resolveOpenWorldMusic(dt);
     this.audio.setMusic(wantMusic);
     this.audio.updateMusic(dt);
     this.updateStormRainAudio();
@@ -2232,6 +2291,7 @@ export class Game {
     const p = this.player, inp = this.input;
     const inHangarLock = !!(
       this.coruscantCity?.active ||
+      this.republicCommando?.active ||
       this.nonnah?.isCutsceneActive() ||
       this.sullust?.inHangar ||
       this.sullust?.isLaunchingFromHangar ||
@@ -2281,6 +2341,8 @@ export class Game {
       this.podrace.update(dt);
     } else if (this.coruscantCity?.active) {
       this.coruscantCity.update(dt);
+    } else if (this.republicCommando?.active) {
+      this.republicCommando.update(dt);
     } else {
       this.enemies.update(dt);
       this.space.update(dt);
@@ -2301,12 +2363,12 @@ export class Game {
     this.crashes.update(dt);
     this.hyperspace.update(dt);
     this.scorch.update(dt);
-    if (!this.order66.active && !this.assault.active && !this.nonnah.active && !this.sullust.active && !this.jediStarfighter.active && !this.podrace.active) {
+    if (!this.order66.active && !this.assault.active && !this.nonnah.active && !this.sullust.active && !this.jediStarfighter.active && !this.republicCommando.active && !this.podrace.active) {
       this.collectShards();
       this.trackAreas();
     }
 
-    if (!this.order66.active && !this.assault.active && !this.nonnah.active && !this.sullust.active && !this.jediStarfighter.active && !this.podrace.active && p.mode === 'foot' && !p.dead) {
+    if (!this.order66.active && !this.assault.active && !this.nonnah.active && !this.sullust.active && !this.jediStarfighter.active && !this.republicCommando.active && !this.podrace.active && p.mode === 'foot' && !p.dead) {
       if (Math.hypot(p.pos.x - TEMPLE.x, p.pos.z - TEMPLE.z) < 160) p.respawnPoint.set(TEMPLE.x, 0, TEMPLE.z + 70);
       else if (Math.hypot(p.pos.x - SPAWNS.player.x, p.pos.z - SPAWNS.player.z) < 300) p.respawnPoint.set(SPAWNS.player.x, 0, SPAWNS.player.z);
     }
@@ -2355,7 +2417,7 @@ export class Game {
 
   private visuals(dt: number) {
     this.syncCockpitLights(false);
-    if (this.coruscantCity?.active) {
+    if (this.coruscantCity?.active || this.republicCommando?.active) {
       this.player.avatar.setVisible(false);
       this.audio.listener.copy(this.camera.position);
       this.hud.touchControls.update();

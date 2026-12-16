@@ -413,6 +413,11 @@ export class HUD {
       this.game.jediStarfighter?.inHangar ||
       this.game.jediStarfighter?.isLaunchingFromHangar
     );
+    const rcHudEl = document.getElementById('rcVisorHud');
+    const inRc = !!this.game.republicCommando?.active;
+    if (rcHudEl) {
+      rcHudEl.style.display = this.game.started && !this.game.paused && inRc && !this.uiHidden ? 'block' : 'none';
+    }
     this.el['hud'].style.display = this.game.started && !inHangarPhase ? 'block' : 'none';
     if (!this.game.started || inHangarPhase) return;
     if (this.game.input.isMobile && this.uiHidden) {
@@ -432,6 +437,10 @@ export class HUD {
       return;
     }
     if (this.uiHidden && !this.showBig && !this.showHelp) return;
+    if (inRc && this.game.republicCommando) {
+      this.updateRepublicCommandoHud(dt);
+      return;
+    }
     const game = this.game, p = game.player, mode = p.mode, inp = game.input;
     const pos = game.focusPos();
 
@@ -832,6 +841,272 @@ export class HUD {
       this.show('waypoint', false);
       this.drawMinimap(pos);
       if (this.showBig) this.drawBig();
+    }
+  }
+
+  private updateRepublicCommandoHud(dt: number) {
+    const rc = this.game.republicCommando;
+    if (!rc) return;
+    const st = rc.getHudState();
+
+    // Hide standard HUD panels cleanly while curved Katarn helmet visor is active
+    this.show('zone', false);
+    this.show('vitals', false);
+    this.show('mapwrap', false);
+    this.show('missionObj', false);
+    this.show('vehicle', false);
+    this.show('vehicleP2', false);
+    this.show('cross', false);
+    this.show('lead', false);
+    this.show('lockbox', false);
+    this.show('prompt', false);
+    this.show('stick', false);
+    this.show('assaultBar', false);
+    this.show('assaultRespawn', false);
+    this.show('meltdownBanner', false);
+    if (this.spaceDirty) {
+      this.spaceCtx.clearRect(0, 0, this.spaceCanvas.width, this.spaceCanvas.height);
+      this.spaceDirty = false;
+    }
+
+    this.vignetteT -= dt;
+    this.el['vignette'].style.opacity = this.vignetteT > 0 ? String(Math.min(1, this.vignetteT * 3)) : '0';
+    this.el['speedLines'].style.opacity = '0';
+
+    this.touchControls.update();
+    const touchVis = this.touchControls.shouldShow();
+    this.el['hud'].classList.toggle('touch-on', touchVis);
+    this.el['mobileBar'].style.display = touchVis ? 'flex' : 'none';
+    if (this.el['mbMap']) this.el['mbMap'].style.display = 'none';
+
+    const byId = (id: string) => document.getElementById(id);
+
+    // Compass heading + objective distance
+    const deg = (Math.round((((-st.yaw + Math.PI) * 180) / Math.PI) % 360) + 360) % 360;
+    const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    const card = dirs[Math.round(deg / 45) % 8];
+    const compEl = byId('rcCompass');
+    if (compEl) {
+      compEl.textContent = st.objectivePos
+        ? `HDG ${String(deg).padStart(3, '0')} ${card} | OBJ ${st.objectiveDist}M`
+        : `HDG ${String(deg).padStart(3, '0')} ${card} | DELTA-38`;
+    }
+
+    const zEl = byId('rcZoneTag');
+    const oEl = byId('rcObjTitle');
+    const sEl = byId('rcObjSub');
+    if (zEl) zEl.textContent = st.zoneName;
+    if (oEl) oEl.textContent = st.objectiveTitle;
+    if (sEl) sEl.textContent = st.objectiveDetail;
+
+    // 3D objective waypoint marker on visor
+    if (st.phase === 'combat' && st.objectivePos) {
+      const wpProj = st.objectivePos.clone().project(this.game.camera);
+      if (wpProj.z < 1) {
+        const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 42, innerWidth - 42);
+        const sy = THREE.MathUtils.clamp((-wpProj.y * 0.5 + 0.5) * innerHeight, 74, innerHeight - 74);
+        this.show('waypoint', true);
+        this.el['waypoint'].style.left = `${sx}px`;
+        this.el['waypoint'].style.top = `${sy}px`;
+        this.set('wpDist', `${st.objectiveDist}M`);
+      } else {
+        this.show('waypoint', false);
+      }
+    } else {
+      this.show('waypoint', false);
+    }
+
+    // Shield & Vitality bars
+    const shVal = byId('rcShieldVal');
+    const shBar = byId('rcShieldBar');
+    const hpVal = byId('rcHpVal');
+    const hpBar = byId('rcHpBar');
+    const ltTag = byId('rcLightTag');
+    if (shVal) shVal.textContent = st.shieldRecharging ? `${st.shield}% RECHARGING` : `${st.shield}%`;
+    if (shBar) {
+      shBar.style.width = `${Math.max(0, Math.min(100, (st.shield / Math.max(1, st.maxShield)) * 100))}%`;
+      shBar.style.background = st.shield <= 20
+        ? 'linear-gradient(90deg,#ff3a2c,#ff8460)'
+        : 'linear-gradient(90deg,#1ea4ff,#74f8ff)';
+    }
+    if (hpVal) hpVal.textContent = st.playerDbno ? 'CRITICAL - REVIVE' : `${st.hp}%`;
+    if (hpBar) {
+      hpBar.style.width = `${Math.max(0, Math.min(100, (st.hp / Math.max(1, st.maxHp)) * 100))}%`;
+      hpBar.style.background = st.hp <= 30
+        ? 'linear-gradient(90deg,#c81c24,#ff5248)'
+        : 'linear-gradient(90deg,#22c878,#70ffa8)';
+    }
+    if (ltTag) {
+      const gp = this.game.input.usingGamepad;
+      ltTag.textContent = gp
+        ? `VISOR LIGHT: ${st.flashlightOn ? 'ON' : 'OFF'} | [R3] VIBROBLADE`
+        : `[L] VISOR LIGHT: ${st.flashlightOn ? 'ON' : 'OFF'} | [V] VIBROBLADE`;
+    }
+
+    // Weapon & DC-17m Attachment Telemetry
+    const wepEl = byId('rcWepName');
+    const magEl = byId('rcAmmoMag');
+    const resEl = byId('rcAmmoRes');
+    const relBar = byId('rcReloadBar');
+    if (wepEl) {
+      wepEl.textContent =
+        st.attachment === 'blaster'
+          ? 'DC-17m RAPID BLASTER'
+          : st.attachment === 'sniper'
+            ? 'DC-17m SNIPER ATTACHMENT'
+            : 'DC-17m ANTI-ARMOR';
+    }
+    if (magEl) magEl.textContent = st.reloading ? 'RLD' : String(st.ammo).padStart(2, '0');
+    if (resEl) resEl.textContent = st.infiniteReserve ? '/ INF' : `/ ${st.reserve}`;
+    if (relBar) {
+      const fillPct = st.reloading
+        ? st.reloadFrac * 100
+        : (st.ammo / Math.max(1, st.magSize)) * 100;
+      relBar.style.width = `${Math.max(0, Math.min(100, fillPct))}%`;
+      relBar.style.background = st.reloading ? '#ffd058' : st.attachment === 'anti_armor' ? '#ffa238' : '#5ef2ff';
+    }
+    byId('rcAtt1')?.classList.toggle('active', st.attachment === 'blaster');
+    byId('rcAtt2')?.classList.toggle('active', st.attachment === 'sniper');
+    byId('rcAtt3')?.classList.toggle('active', st.attachment === 'anti_armor');
+
+    // Delta Squad Strip
+    const sqEl = byId('rcSquadList');
+    if (sqEl) {
+      const sqHtml = st.squad
+        .map(
+          (m) => `
+          <div class="rcMateCard ${m.state === 'DOWN' ? 'down' : ''}" style="border-left-color:${m.accent}">
+            <div class="rcMateTop">
+              <span>${m.callsign} ${m.code}</span>
+              <span class="rcMateState">${m.state}</span>
+            </div>
+            <div class="rcMateBar"><i style="width:${Math.max(0, Math.min(100, m.hp))}%;background:${m.state === 'DOWN' ? '#ff5244' : m.accent}"></i></div>
+          </div>`,
+        )
+        .join('');
+      if (this.cache['rcSquadList'] !== sqHtml) {
+        this.cache['rcSquadList'] = sqHtml;
+        sqEl.innerHTML = sqHtml;
+      }
+    }
+    const ordEl = byId('rcOrderRow');
+    if (ordEl) {
+      ordEl.textContent =
+        st.squadOrder === 'form_up'
+          ? '[4] FORM UP (ACTIVE) | [5] S&D'
+          : '[4] FORM UP | [5] S&D (ACTIVE)';
+    }
+
+    // Dynamic FPS Crosshair & Sniper Scope
+    const scopeEl = byId('rcSniperScope');
+    const chEl = byId('rcCrosshair');
+    if (scopeEl) scopeEl.style.display = st.sniperScope ? 'block' : 'none';
+    if (chEl) {
+      chEl.style.display = st.phase === 'combat' && !st.sniperScope && !st.playerDbno ? 'block' : 'none';
+      const gap = Math.max(4, Math.round(st.spreadPx));
+      const tEl = byId('rcChTop');
+      const bEl = byId('rcChBot');
+      const lEl = byId('rcChLeft');
+      const rEl = byId('rcChRight');
+      if (tEl) tEl.style.top = `${-gap - 8}px`;
+      if (bEl) bEl.style.top = `${gap}px`;
+      if (lEl) lEl.style.left = `${-gap - 8}px`;
+      if (rEl) rEl.style.left = `${gap}px`;
+    }
+
+    // Hitmarker & Directional Damage Arc
+    const hmEl = byId('rcHitMarker');
+    if (hmEl) {
+      hmEl.style.opacity = String(st.hitMarkerAlpha);
+      hmEl.style.transform = st.hitMarkerCrit ? 'scale(1.22)' : 'scale(1.0)';
+    }
+    const dmgEl = byId('rcDmgArc');
+    if (dmgEl) {
+      dmgEl.style.opacity = String(st.damageDirAlpha);
+      dmgEl.style.transform = `rotate(${((st.damageDirAngle * 180) / Math.PI).toFixed(1)}deg)`;
+    }
+
+    // Visor Plasma / Geonosian Ichor Splatter + Electric Blue Wiper Sweep
+    const splEl = byId('rcSplatter');
+    if (splEl) {
+      splEl.style.opacity = String(st.splatterAlpha * 0.72);
+      if (st.splatterAlpha > 0.01) {
+        splEl.style.background =
+          st.splatterColor === 'ichor'
+            ? 'radial-gradient(circle at 28% 36%, rgba(92,255,88,0.58) 0%, rgba(44,170,42,0.28) 12%, transparent 24%), radial-gradient(circle at 72% 62%, rgba(110,255,90,0.52) 0%, rgba(36,152,38,0.22) 10%, transparent 22%), radial-gradient(circle at 58% 24%, rgba(86,245,78,0.44) 0%, transparent 14%)'
+            : 'radial-gradient(circle at 34% 40%, rgba(255,148,58,0.42) 0%, rgba(30,22,18,0.48) 12%, transparent 24%), radial-gradient(circle at 66% 58%, rgba(255,120,42,0.36) 0%, rgba(24,18,16,0.45) 11%, transparent 22%)';
+      }
+    }
+    const wipEl = byId('rcWiper');
+    if (wipEl) {
+      if (st.wiperFrac > 0 && st.wiperFrac < 1) {
+        wipEl.style.display = 'block';
+        wipEl.style.top = `${(st.wiperFrac * 100).toFixed(1)}%`;
+      } else {
+        wipEl.style.display = 'none';
+      }
+    }
+
+    // Intro Visor Boot Calibration & Skip Hint
+    const bootEl = byId('rcBootOverlay');
+    const bootPctEl = byId('rcBootPct');
+    if (bootEl) {
+      const showBoot = st.phase === 'intro' && st.visorBootFrac > 0 && st.visorBootFrac < 0.99;
+      bootEl.style.display = showBoot ? 'flex' : 'none';
+      if (showBoot && bootPctEl) {
+        bootPctEl.textContent = `REBOOTING OPTICS... ${Math.round(st.visorBootFrac * 100)}%`;
+      }
+    }
+    const skipEl = byId('rcSkipHint');
+    if (skipEl) {
+      skipEl.style.display = st.introSkipHint ? 'block' : 'none';
+    }
+
+    // Delta Squad Radio Comms Strip
+    const commBox = byId('rcCommsBox');
+    const commSpk = byId('rcCommsSpk');
+    const commLine = byId('rcCommsLine');
+    if (commBox) {
+      if (st.commsText) {
+        commBox.style.display = 'block';
+        commBox.style.borderLeftColor = st.commsAccent;
+        if (commSpk) {
+          commSpk.textContent = st.commsSpeaker;
+          commSpk.style.color = st.commsAccent;
+        }
+        if (commLine) commLine.textContent = st.commsText;
+      } else {
+        commBox.style.display = 'none';
+      }
+    }
+
+    // Context Interact / Breach / Revive Progress
+    const intBox = byId('rcInteractBox');
+    const intTxt = byId('rcInteractText');
+    const intFill = byId('rcInteractFill');
+    if (intBox) {
+      if (st.interactPrompt) {
+        intBox.style.display = 'block';
+        if (intTxt) intTxt.textContent = st.interactPrompt;
+        if (intFill) intFill.style.width = `${Math.round(st.interactFrac * 100)}%`;
+      } else {
+        intBox.style.display = 'none';
+      }
+    }
+
+    // Cliffhanger Finale Blackout Card
+    const clEl = byId('rcCliffhanger');
+    if (clEl) {
+      if (st.cliffhangerAlpha > 0.01) {
+        clEl.style.display = 'flex';
+        clEl.style.opacity = String(st.cliffhangerAlpha);
+        const ct = byId('rcCliffTitle');
+        const cs = byId('rcCliffSub');
+        if (ct) ct.textContent = st.cliffhangerTitle;
+        if (cs) cs.textContent = st.cliffhangerSub;
+      } else {
+        clEl.style.display = 'none';
+      }
     }
   }
 
@@ -1891,6 +2166,7 @@ const HELP_HTML = `<h3 style="margin:0 0 8px;letter-spacing:.06em;text-transform
 <tr><td>Force Powers &amp; Flash Speed</td><td><b>KB/Mouse:</b> <b>Q / E = Select Force Power</b> (<b>Flash Speed, Force Push, Force Grab, Saber Throw, Force Lightning</b>) | <b>F (or V) = Activate Force Power</b> (hold for Flash Speed / Force Grab drag-and-drop / Lightning; tap for Push / Boomerang Saber Throw) | <b>Ctrl + LMB = Flash Lightning Dash (1-hit KO)</b><br><b>DualShock/Pad:</b> <b>L1 / R1 (LB / RB) = Select Force Power</b> | <b>R2 (RT) = Activate Force Power</b></td></tr>
 <tr><td>Space Hangars &amp; Capital Ships</td><td>Fly straight UP into Meridian Orbit (or launch from Debug menu): <b>2 Imperial Star Destroyers + 2 Alliance Cruisers + Escort Frigates.</b> Fly into any illuminated <b>Hangar Bay</b> and press <b>F / Triangle (Y)</b> to land, board parked faction fighters (TIE Interceptor/Bomber or X-Wing/A-Wing/ARC-170), slash through the <b>Blast Door</b>, destroy the <b>Reactor Core</b>, and <b>evacuate within 20 seconds</b> before self-destruct detonation.</td></tr>
 <tr><td>Order 66 Campaign</td><td>5-act story mission with <b>auto-saving checkpoints</b>: Burning Jedi Temple, Rainy Cyberpunk City (Speeder Bike), Bioluminescent Alien Jungle (ARC-170), Orbital Space Battle, Abandoned Ice Moon Temple and Holocron.</td></tr>
+<tr><td>Republic Commando (FPS)</td><td><b>KB/Mouse:</b> <b>WASD</b> move | <b>Shift</b> sprint | <b>Space</b> jump | <b>LMB</b> fire | <b>RMB</b> ADS / Sniper Scope | <b>R</b> reload | <b>1 / 2 / 3</b> or <b>Wheel</b> DC-17m attachments (Blaster / Sniper / Anti-Armor) | <b>V</b> Wrist Vibroblade melee | <b>L</b> Helmet Flashlight | <b>F</b> Breach / Bacta-Revive / Resupply | <b>4 / 5</b> Squad Orders (Form Up / Search &amp; Destroy)<br><b>Gamepad:</b> <b>LS</b> move | <b>RS</b> aim | <b>R2</b> fire | <b>L2</b> zoom | <b>Square (X)</b> reload | <b>R3</b> Vibroblade | <b>D-Pad Left/Right</b> switch attachment | <b>D-Pad Up/Down</b> squad orders | <b>Triangle (Y)</b> Breach / Revive.</td></tr>
 <tr><td>Repulsorcraft &amp; Starfighters</td><td><b>Speeder Bike / Podracer:</b> WASD / RT+LT+LS | Podracer Q/E or L1/R1 tilt, Shift/A boost, hold C/B repair | F / Triangle exit<br><b>Starfighters:</b> Space/A lift off | Mouse/RS pitch &amp; yaw | A/D &amp; LS roll/throttle | RMB/L2 zoom | <b>Shift (or Q) / L1 = Ability 1</b> (S-Foil Boost, Astromech Repair, ECM Jammer, Stygium Cloak, Deflector Surge, Seismic Charge, Force Reflexes) | <b>E (or R) / R1 = Ability 2</b> (Proton Torpedoes, Multi-Missile Salvo, Heat Sink, Laser Barrage, Composite Beam, Buzz-Droid Pod, Force Lightning) | LMB/R2 lasers | X/Left S-foils | F/Triangle land.</td></tr>
 <tr><td>2-Player Splitscreen &amp; PCVR</td><td><b>2P Splitscreen (Starship Assault Co-op / Versus &amp; Podracing):</b> Top = Player 1, Bottom = Player 2. Supports <b>2 Gamepads</b> (Pad 1 = P1, Pad 2 = P2), <b>1 Gamepad + KB/Mouse</b> (KB/Mouse = P1, Pad = P2), or <b>Shared Keyboard</b> (WASD/Mouse = P1, Arrow Keys / IJKL + Enter / Numpad 0 fire + Right Shift boost = P2). Press <b>P</b> to cycle Player 2 camera (Chase / Close / 3D Cockpit).<br><b>PCVR &amp; VR Stereo 360 Cockpit Mode:</b> Press <b>V</b> (or toggle VR Cockpit Mode in Menu / Options) to enter native <b>OpenXR / WebXR</b> headset stereo (SteamVR, Quest Link, Index, Vive) with motion controller flight input, or Desktop <b>Side-by-Side 64mm IPD Stereo 360 Cockpit</b> preview (hold <b>Alt + Mouse</b> or <b>[ / ]</b> &amp; <b>PageUp / PageDown</b> to look 360 degrees around the cockpit, <b>Home</b> or <b>Left Stick Click</b> to recenter). Press <b>T / C</b> in Podracers to enter 1st-person 3D Cockpit cam.</td></tr>
 <tr><td>Menu &amp; Debug</td><td><b>Esc / Options (Start)</b> opens the centered-left menu (Level Selection, Options, Debug Vehicle Spawner) | <b>J (or F10) / L3</b> Hide UI | Hotkeys: <b>F2-F9</b> spawn starfighters &amp; repulsorcraft | <b>M / Share</b> Fast-Travel Map</td></tr>

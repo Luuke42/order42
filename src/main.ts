@@ -72,6 +72,7 @@ const sc3dCredit = document.getElementById('sc3dCredit')!;
 const sc3dBackBtn = document.getElementById('sc3dBackBtn') as HTMLButtonElement;
 const swScreenWipe = document.getElementById('swScreenWipe')!;
 
+const missionCategoryTabs = document.getElementById('missionCategoryTabs')!;
 const squadronCrumb = document.getElementById('squadronCrumb')!;
 const squadronCards = document.getElementById('squadronCards')!;
 const squadronBackBtn = document.getElementById('squadronBackBtn') as HTMLButtonElement;
@@ -420,10 +421,12 @@ const pendingOpts = {
 };
 
 type MenuView = 'main' | 'assault' | 'squadrons' | 'nonnah' | 'podrace' | 'coruscant' | 'options' | 'debug' | 'credits' | 'showcase';
-type SquadronMissionId = 'nonnah' | 'sullust' | 'geonosis_jedi';
+type MissionCategory = 'starfighter' | 'on_foot';
+type SquadronMissionId = 'nonnah' | 'sullust' | 'geonosis_jedi' | 'order66_campaign' | 'republic_commando';
 
 interface SquadronMissionMeta {
   id: SquadronMissionId;
+  category: MissionCategory;
   title: string;
   series: string;
   subtitle: string;
@@ -436,6 +439,7 @@ interface SquadronMissionMeta {
 const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
   {
     id: 'nonnah',
+    category: 'starfighter',
     title: 'The Search for the Nonnah',
     series: 'Rogue Squadron 3D / Mission 03',
     subtitle: 'Chorax Fog Basin / X-Wing Briefing & Escort',
@@ -446,6 +450,7 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
   },
   {
     id: 'sullust',
+    category: 'starfighter',
     title: 'Raid on Sullust',
     series: 'Rogue Squadron 3D / Mission 14',
     subtitle: 'Volcanic Caldera / X-Wing Briefing & 3D Rebel Hangar',
@@ -456,6 +461,7 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
   },
   {
     id: 'geonosis_jedi',
+    category: 'starfighter',
     title: 'Geonosis: Hammer and Anvil',
     series: 'Star Wars: Jedi Starfighter',
     subtitle: 'Adi Gallia & Nym vs Cavik Toth / 3D Republic Hangar',
@@ -464,7 +470,33 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
     focus: 'geonosis',
     actionLabel: 'Enter Hangar',
   },
+  {
+    id: 'order66_campaign',
+    category: 'on_foot',
+    title: 'Order 66: Escape to the Ice Moon',
+    series: 'On Foot Story Campaign / 5 Acts',
+    subtitle: 'Coruscant Temple -> Cyberpunk City -> Jungle -> Orbit -> Ice Moon',
+    description: 'Survive Directive 66 with your lightsaber and 5 Force powers across 5 connected acts with auto-saving checkpoints, speeder bike chase, ARC-170 orbital escape, and the Ice Moon Holocron.',
+    planetAsset: 'assets/maps/coruscant.jpg',
+    focus: 'order66',
+    actionLabel: 'Deploy Story',
+  },
+  {
+    id: 'republic_commando',
+    category: 'on_foot',
+    title: 'Republic Commando: Geonosis Hive',
+    series: 'First-Person Tactical Shooter / Delta Squad',
+    subtitle: 'Boss, Sev, Fixer & Scorch / Dark Subterranean Hive',
+    description: 'Crash-land in a burning LAAT/i inside Stalgasin Hive. Command Delta Squad through dark catacombs, wield the 3-mode DC-17m rifle & wrist vibroblade, breach the foundry blast door, and destroy 3 Core Conduits.',
+    planetAsset: 'assets/cards/mission_republic_commando.jpg',
+    focus: 'rc_geonosis',
+    actionLabel: 'Deploy Delta Squad',
+  },
 ];
+
+let selectedMissionCategory: MissionCategory = 'starfighter';
+const getMissionsInCategory = (cat: MissionCategory = selectedMissionCategory) =>
+  SQUADRON_MISSIONS.filter((m) => m.category === cat);
 
 let currentView: MenuView = 'main';
 let assaultStep = 0; // 0: Planet -> 1: Era -> 2: Faction -> 3: Starfighter
@@ -1170,13 +1202,50 @@ const syncAssaultWizardChrome = () => {
 };
 
 const syncSquadronChrome = () => {
-  const m = SQUADRON_MISSIONS.find((x) => x.id === selectedSquadronMission) ?? SQUADRON_MISSIONS[0];
+  const list = getMissionsInCategory(selectedMissionCategory);
+  if (!list.some((x) => x.id === selectedSquadronMission) && list.length > 0) {
+    selectedSquadronMission = list[0].id;
+  }
+  const m = list.find((x) => x.id === selectedSquadronMission) ?? list[0] ?? SQUADRON_MISSIONS[0];
   const padHints = isControllerActive();
-  squadronCrumb.textContent = `${m.series.toUpperCase()} / ${m.title.toUpperCase()}`;
+  const tabHint = padHints ? '  [L1 / R1 CATEGORY]' : '  [Q / E OR LEFT / RIGHT CATEGORY]';
+  missionCategoryTabs.querySelectorAll<HTMLButtonElement>('[data-mission-cat]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.missionCat === selectedMissionCategory);
+  });
+  const catLabel = selectedMissionCategory === 'starfighter' ? 'STARFIGHTER' : 'ON FOOT';
+  squadronCrumb.textContent = `${catLabel} / ${m.title.toUpperCase()}${tabHint}`;
   squadronBackBtn.textContent = padHints ? 'Back [B]' : 'Back';
-  squadronLaunchBtn.textContent = padHints ? `${m.actionLabel} [A]` : m.actionLabel;
+  let actLbl = m.actionLabel;
+  if (m.id === 'order66_campaign') {
+    const saved = Order66Mission.getSavedCheckpoint();
+    if (saved && saved.cp > 0) actLbl = `Continue Act ${saved.act}`;
+  }
+  squadronLaunchBtn.textContent = padHints ? `${actLbl} [A]` : actLbl;
   updateAssaultPreview();
 };
+
+const setMissionCategory = (cat: MissionCategory) => {
+  if (selectedMissionCategory === cat) return;
+  selectedMissionCategory = cat;
+  hoverPreview = null;
+  const list = getMissionsInCategory(cat);
+  if (list.length > 0 && !list.some((x) => x.id === selectedSquadronMission)) {
+    selectedSquadronMission = list[0].id;
+  }
+  renderSquadronMissions();
+  syncSquadronChrome();
+  scrollActiveSquadronCardIntoView();
+};
+
+missionCategoryTabs.querySelectorAll<HTMLButtonElement>('[data-mission-cat]').forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const cat = btn.dataset.missionCat as MissionCategory;
+    if (cat === 'starfighter' || cat === 'on_foot') {
+      setMissionCategory(cat);
+    }
+  });
+});
 
 const syncNonnahChrome = () => {
   const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
@@ -1543,10 +1612,18 @@ saSteps.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => {
 
 const renderSquadronMissions = () => {
   const earned = loadSavedSquadronMedals();
-  squadronCards.innerHTML = SQUADRON_MISSIONS.map((m) => {
+  const list = getMissionsInCategory(selectedMissionCategory);
+  if (!list.some((x) => x.id === selectedSquadronMission) && list.length > 0) {
+    selectedSquadronMission = list[0].id;
+  }
+  const o66Saved = Order66Mission.getSavedCheckpoint();
+  squadronCards.innerHTML = list.map((m) => {
     const img = assetUrl(m.planetAsset);
     const med = earned[m.id];
-    const medBadge = med ? `<span class="sqMedalPill ${med.toLowerCase()}">${med} Medal</span>` : '';
+    let medBadge = med ? `<span class="sqMedalPill ${med.toLowerCase()}">${med} Medal</span>` : '';
+    if (!medBadge && m.id === 'order66_campaign' && o66Saved && o66Saved.cp > 0) {
+      medBadge = `<span class="sqMedalPill silver">Act ${o66Saved.act} Saved</span>`;
+    }
     return `
     <button class="saCard ${m.id === selectedSquadronMission ? 'active' : ''}" data-sq-mission="${m.id}">
       <img class="saCardImg" src="${img}" alt="${m.title}" loading="eager" />
@@ -1558,7 +1635,7 @@ const renderSquadronMissions = () => {
   }).join('');
   squadronCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
   squadronCards.querySelectorAll<HTMLButtonElement>('[data-sq-mission]').forEach((b) => {
-    const m = SQUADRON_MISSIONS.find((x) => x.id === b.dataset.sqMission)!;
+    const m = list.find((x) => x.id === b.dataset.sqMission)!;
     b.addEventListener('mouseenter', () => {
       hoverPreview = {
         img: assetUrl(m.planetAsset),
@@ -2167,6 +2244,7 @@ const syncMenuLabels = () => {
   const inNonnah = !!game?.nonnah?.active;
   const inSullust = !!game?.sullust?.active;
   const inJedi = !!game?.jediStarfighter?.active;
+  const inRc = !!game?.republicCommando?.active;
   const isStarted = !!game?.started;
   menuOverlay.classList.toggle('titleScreen', !isStarted);
   btnResume.style.display = isStarted ? 'flex' : 'none';
@@ -2178,7 +2256,7 @@ const syncMenuLabels = () => {
       (inJedi && !game?.jediStarfighter.completed && !game?.jediStarfighter.failed && !game?.jediStarfighter.inHangar);
     btnAssaultSwitchShip.style.display = canSwitch ? 'flex' : 'none';
   }
-  sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inAssault || inPodrace || inNonnah || inSullust || inJedi) ? 'none' : ''; });
+  sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inAssault || inPodrace || inNonnah || inSullust || inJedi || inRc) ? 'none' : ''; });
 
   const saved = Order66Mission.getSavedCheckpoint();
   if (saved && saved.cp > 0) {
@@ -2709,12 +2787,17 @@ const dispatchUiNav = (nav: UiNavInput) => {
       setView('main');
       return;
     }
-    if (nav.dx !== 0 || nav.dy !== 0) {
+    if (nav.prevTab || nav.nextTab || nav.dx !== 0) {
+      const nextCat: MissionCategory = selectedMissionCategory === 'starfighter' ? 'on_foot' : 'starfighter';
+      setMissionCategory(nextCat);
+      return;
+    }
+    if (nav.dy !== 0) {
       hoverPreview = null;
       const cards = Array.from(squadronCards.querySelectorAll<HTMLButtonElement>('[data-sq-mission]'));
       if (cards.length) {
         const cur = Math.max(0, cards.findIndex((b) => b.dataset.sqMission === selectedSquadronMission));
-        const next = navigate2DGrid(cards, cur, nav.dx, nav.dy);
+        const next = navigate2DGrid(cards, cur, 0, nav.dy);
         selectedSquadronMission = (cards[next]?.dataset.sqMission as SquadronMissionId) ?? selectedSquadronMission;
         renderSquadronMissions();
         syncSquadronChrome();
@@ -3014,7 +3097,44 @@ async function ensureGame(): Promise<Game | null> {
         const mcTitle = document.getElementById('mcTitle');
         const mcDesc = document.getElementById('mcDesc');
         let missionWon = true;
-        if (g.jediStarfighter?.active) {
+        if (g.republicCommando?.active) {
+          const st = g.republicCommando.getHudState();
+          missionWon = !st.failed;
+          if (mcSub) mcSub.textContent = 'Republic Commando / Geonosis: Stalgasin Hive';
+          if (mcTitle) mcTitle.textContent = st.failed ? 'Delta Squad Down' : 'Conduits Destroyed - To Be Continued';
+          if (!st.failed) {
+            let pts = 0;
+            if (st.elapsed <= 240) pts += 2;
+            else if (st.elapsed <= 340) pts += 1;
+            if (st.kills >= 20) pts += 2;
+            else if (st.kills >= 12) pts += 1;
+            if (st.downs === 0) pts += 2;
+            else if (st.downs <= 1) pts += 1;
+            const tier: RogueMedalTier = pts >= 5 ? 'GOLD' : pts >= 3 ? 'SILVER' : 'BRONZE';
+            const nextHint =
+              tier === 'GOLD'
+                ? 'Delta Squad Elite Commando Citation - Highest Medal Earned!'
+                : tier === 'SILVER'
+                  ? 'Gold Target: Under 4:00 | 20+ Hostiles Neutralized | 0 Downs'
+                  : 'Silver Target: Under 5:40 | 12+ Hostiles Neutralized | <= 1 Down';
+            showRogueSquadronMedalCeremony(
+              'republic_commando',
+              tier,
+              [
+                { label: 'Mission Time', value: formatClockMmSs(st.elapsed) },
+                { label: 'Hostiles Down', value: String(st.kills) },
+                { label: 'Conduits', value: '3 / 3' },
+                { label: 'Boss Downs', value: String(st.downs) },
+              ],
+              nextHint,
+            );
+          }
+          if (mcDesc) {
+            mcDesc.textContent = st.failed
+              ? 'Delta Squad was overwhelmed inside Stalgasin Hive. Regroup and breach the catacombs again.'
+              : 'Delta Squad survived the LAAT/i crash, fought through Geonosian Zombies, B1 droids, and B2 Super Battle Droids, breached the foundry blast door, and destroyed all 3 Core Conduits - awakening the Hive Queen in the abyss below.';
+          }
+        } else if (g.jediStarfighter?.active) {
           const obj = g.jediStarfighter.getObjective();
           missionWon = !obj.failed;
           if (mcSub) mcSub.textContent = 'Star Wars: Jedi Starfighter / Geonosis: Hammer and Anvil';
@@ -3114,6 +3234,8 @@ async function ensureGame(): Promise<Game | null> {
               : `You located the downed Lambda shuttle Nonnah in the Chorax fog, defended it against Imperial walkers and TIE Bombers, and escorted its liftoff into hyperspace.`;
           }
         } else {
+          recordSquadronMedal('order66_campaign', 'GOLD');
+          renderSquadronMissions();
           if (mcSub) mcSub.textContent = 'Order 66 / Mission Complete';
           if (mcTitle) mcTitle.textContent = 'Holocron Recovered';
           if (mcDesc) mcDesc.textContent = 'You escaped the Burning Jedi Temple, fought through the city, jungle, and orbital fleet battle, and recovered the Holocron on the Ice Moon.';
@@ -3567,13 +3689,35 @@ const launchJediStarfighter = () => {
   );
 };
 
+const launchRepublicCommando = () => {
+  closeSquadronBriefing(true);
+  setView('main');
+  void launchWithBattlefrontZoom(
+    'rc_geonosis',
+    (g) => {
+      g.startRepublicCommando();
+    },
+    'Republic Commando: Geonosis Hive',
+    'Delta Squad / Dark First-Person Tactical Insertion',
+  );
+};
+
 function confirmSquadronMission() {
   if (selectedSquadronMission === 'nonnah') {
     openSquadronBriefing('nonnah', false);
   } else if (selectedSquadronMission === 'sullust') {
     openSquadronBriefing('sullust', false);
-  } else {
+  } else if (selectedSquadronMission === 'geonosis_jedi') {
     launchJediStarfighter();
+  } else if (selectedSquadronMission === 'republic_commando') {
+    launchRepublicCommando();
+  } else if (selectedSquadronMission === 'order66_campaign') {
+    const saved = Order66Mission.getSavedCheckpoint();
+    if (saved && saved.cp > 0) {
+      runAction('level:o66_continue');
+    } else {
+      runAction('level:o66_new');
+    }
   }
 }
 
@@ -3762,6 +3906,10 @@ const runAction = (act: string) => {
     launchJediStarfighter();
     return;
   }
+  if (act === 'level:republic_commando') {
+    launchRepublicCommando();
+    return;
+  }
   if (act === 'level:nonnah') {
     launchNonnah();
     return;
@@ -3790,7 +3938,7 @@ const runAction = (act: string) => {
     void launchWithBattlefrontZoom(
       'meridian',
       (g) => {
-        if (g.order66?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.jediStarfighter?.active || g.podrace?.active) g.returnToMeridianIsle();
+        if (g.order66?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.jediStarfighter?.active || g.republicCommando?.active || g.podrace?.active) g.returnToMeridianIsle();
       },
       'Meridian Isle',
       'Open World Sandbox',
@@ -3827,7 +3975,7 @@ const runAction = (act: string) => {
         'meridian',
         (g) => {
           if (!g.started) g.started = true;
-          if (g.order66?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.jediStarfighter?.active || g.podrace?.active) g.returnToMeridianIsle();
+          if (g.order66?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.jediStarfighter?.active || g.republicCommando?.active || g.podrace?.active) g.returnToMeridianIsle();
           g.teleportTo(zone);
         },
         'Meridian Isle',
@@ -4140,6 +4288,10 @@ requestAnimationFrame(preMenuTick);
 mcReplayBtn.addEventListener('click', () => {
   clearRogueSquadronMedalCeremony();
   missionComplete.style.display = 'none';
+  if (game?.republicCommando?.active) {
+    launchRepublicCommando();
+    return;
+  }
   if (game?.coruscantCity?.active) {
     launchCoruscant();
     return;
@@ -4188,6 +4340,8 @@ mcReplayBtn.addEventListener('click', () => {
 const returnToMainMenu = () => {
   closeSquadronBriefing(true);
   clearRogueSquadronMedalCeremony();
+  const rcHud = document.getElementById('rcVisorHud');
+  if (rcHud) rcHud.style.display = 'none';
   cutsceneBanner.style.display = 'none';
   missionComplete.style.display = 'none';
   assaultResult.style.display = 'none';

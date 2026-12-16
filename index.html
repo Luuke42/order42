@@ -1983,6 +1983,475 @@
       @media (max-width: 900px) {
         .splitSetupBar { display: none; }
       }
+
+      /* Missions Category Tabs (Starfighter / On Foot) */
+      .missionTabs {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+        margin-bottom: 10px;
+      }
+      .missionTabBtn {
+        padding: 8px 10px;
+        border: 1px solid rgba(132, 214, 255, 0.22);
+        border-bottom: 2px solid rgba(255, 255, 255, 0.14);
+        background: rgba(8, 16, 30, 0.68);
+        color: rgba(196, 224, 252, 0.68);
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: .12em;
+        text-transform: uppercase;
+        cursor: pointer;
+        transition: color .12s, border-color .12s, background .12s;
+      }
+      .missionTabBtn:hover {
+        color: #ffffff;
+        border-color: rgba(136, 224, 255, 0.56);
+      }
+      .missionTabBtn.active {
+        color: #ffffff;
+        background: rgba(52, 148, 216, 0.28);
+        border-color: rgba(136, 224, 255, 0.62);
+        border-bottom-color: #7eeeff;
+        box-shadow: 0 0 14px rgba(82, 218, 255, 0.22);
+      }
+
+      /* Republic Commando Curved Katarn Helmet Visor HUD */
+      #rcVisorHud {
+        position: fixed;
+        inset: 0;
+        display: none;
+        pointer-events: none;
+        z-index: 7;
+        font-family: 'Segoe UI', Consolas, system-ui, sans-serif;
+        color: #b8f2ff;
+        user-select: none;
+        -webkit-user-select: none;
+        overflow: hidden;
+      }
+      .rcHelmetFrame {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      .rcVisorTint {
+        position: absolute;
+        inset: 0;
+        background:
+          radial-gradient(ellipse at 50% 50%, rgba(56, 200, 255, 0.0) 56%, rgba(8, 36, 56, 0.22) 86%, rgba(3, 12, 20, 0.68) 100%);
+      }
+      .rcTopDeck {
+        position: absolute;
+        top: max(12px, env(safe-area-inset-top));
+        left: 50%;
+        transform: translateX(-50%);
+        width: min(460px, 78vw);
+        text-align: center;
+      }
+      .rcCompass {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        padding: 3px 16px;
+        background: rgba(5, 18, 30, 0.72);
+        border: 1px solid rgba(92, 224, 255, 0.34);
+        border-top: 2px solid #66eeff;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: .16em;
+        color: #88f0ff;
+        font-variant-numeric: tabular-nums;
+      }
+      .rcObjStrip {
+        margin-top: 6px;
+        padding: 5px 14px;
+        background: rgba(5, 16, 28, 0.72);
+        border: 1px solid rgba(92, 224, 255, 0.24);
+        clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+      }
+      .rcZoneTag {
+        font-size: 9px;
+        font-weight: 700;
+        letter-spacing: .18em;
+        color: #7ad8f5;
+      }
+      .rcObjTitle {
+        font-size: 13px;
+        font-weight: 800;
+        letter-spacing: .12em;
+        color: #ffffff;
+        text-shadow: 0 0 10px rgba(88, 228, 255, 0.45);
+      }
+      .rcObjSub {
+        font-size: 10px;
+        color: rgba(188, 232, 250, 0.85);
+        margin-top: 1px;
+      }
+      .rcSquadPanel {
+        position: absolute;
+        left: max(22px, env(safe-area-inset-left));
+        top: 50%;
+        transform: translateY(-50%);
+        width: 176px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .rcSquadHead {
+        font-size: 9px;
+        font-weight: 800;
+        letter-spacing: .16em;
+        color: #7ee8ff;
+        padding: 3px 8px;
+        background: rgba(5, 18, 30, 0.72);
+        border-left: 2px solid #62ecff;
+      }
+      .rcMateCard {
+        padding: 5px 8px;
+        background: rgba(5, 16, 28, 0.76);
+        border: 1px solid rgba(98, 220, 255, 0.24);
+        border-left: 3px solid #62ecff;
+      }
+      .rcMateCard.down {
+        border-color: rgba(255, 110, 72, 0.65);
+        background: rgba(46, 12, 10, 0.80);
+      }
+      .rcMateTop {
+        display: flex;
+        justify-content: space-between;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: .10em;
+        color: #e8faff;
+      }
+      .rcMateState {
+        font-size: 8.5px;
+        color: #8ee8ff;
+      }
+      .rcMateCard.down .rcMateState {
+        color: #ff7e58;
+      }
+      .rcMateBar {
+        height: 4px;
+        margin-top: 4px;
+        background: rgba(255, 255, 255, 0.12);
+        overflow: hidden;
+      }
+      .rcMateBar > i {
+        display: block;
+        height: 100%;
+        background: #5ce8ff;
+        transition: width .12s;
+      }
+      .rcOrderRow {
+        font-size: 9px;
+        letter-spacing: .09em;
+        color: rgba(176, 228, 248, 0.85);
+        padding: 4px 7px;
+        background: rgba(5, 16, 28, 0.68);
+        border: 1px solid rgba(98, 220, 255, 0.20);
+      }
+      .rcVitalsPanel {
+        position: absolute;
+        left: max(26px, env(safe-area-inset-left));
+        bottom: max(26px, env(safe-area-inset-bottom));
+        width: 236px;
+        padding: 9px 12px;
+        background: rgba(4, 16, 28, 0.78);
+        border: 1px solid rgba(92, 224, 255, 0.34);
+        border-left: 3px solid #56eeff;
+        clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%);
+      }
+      .rcBarLabel {
+        display: flex;
+        justify-content: space-between;
+        font-size: 9.5px;
+        font-weight: 800;
+        letter-spacing: .14em;
+        color: #8eeeff;
+        font-variant-numeric: tabular-nums;
+      }
+      .rcBarTrack {
+        height: 7px;
+        margin: 3px 0 7px;
+        background: rgba(120, 224, 255, 0.12);
+        border: 1px solid rgba(98, 224, 255, 0.28);
+        overflow: hidden;
+      }
+      .rcBarTrack > i {
+        display: block;
+        height: 100%;
+        transition: width .08s;
+      }
+      .rcShieldFill {
+        background: linear-gradient(90deg, #1ea4ff, #74f8ff);
+        box-shadow: 0 0 12px rgba(96, 242, 255, 0.65);
+      }
+      .rcHpFill {
+        background: linear-gradient(90deg, #22c878, #70ffa8);
+        box-shadow: 0 0 10px rgba(72, 255, 152, 0.45);
+      }
+      .rcLightTag {
+        font-size: 9px;
+        font-weight: 700;
+        letter-spacing: .12em;
+        color: #9be8ff;
+        opacity: 0.85;
+      }
+      .rcWeaponPanel {
+        position: absolute;
+        right: max(26px, env(safe-area-inset-right));
+        bottom: max(26px, env(safe-area-inset-bottom));
+        width: 248px;
+        padding: 9px 12px;
+        background: rgba(4, 16, 28, 0.78);
+        border: 1px solid rgba(92, 224, 255, 0.34);
+        border-right: 3px solid #56eeff;
+        clip-path: polygon(12px 0, 100% 0, 100% 100%, 0 100%, 0 12px);
+        text-align: right;
+      }
+      .rcWepName {
+        font-size: 9.5px;
+        font-weight: 800;
+        letter-spacing: .14em;
+        color: #82e8ff;
+      }
+      .rcAmmoRow {
+        display: flex;
+        align-items: baseline;
+        justify-content: flex-end;
+        gap: 6px;
+        margin: 2px 0 5px;
+        font-variant-numeric: tabular-nums;
+      }
+      .rcAmmoMag {
+        font-size: 30px;
+        font-weight: 800;
+        line-height: 1;
+        color: #ffffff;
+        text-shadow: 0 0 12px rgba(88, 236, 255, 0.55);
+      }
+      .rcAmmoRes {
+        font-size: 13px;
+        font-weight: 700;
+        color: #7ad8f5;
+      }
+      .rcAttRow {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 4px;
+        margin-top: 5px;
+      }
+      .rcAttPill {
+        padding: 3px 4px;
+        font-size: 8px;
+        font-weight: 800;
+        letter-spacing: .08em;
+        text-align: center;
+        background: rgba(16, 38, 58, 0.55);
+        border: 1px solid rgba(102, 218, 255, 0.22);
+        color: rgba(182, 226, 248, 0.68);
+      }
+      .rcAttPill.active {
+        background: rgba(66, 218, 255, 0.26);
+        border-color: #7ef4ff;
+        color: #ffffff;
+      }
+      .rcCrosshair {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 0;
+        height: 0;
+      }
+      .rcChTick {
+        position: absolute;
+        background: rgba(110, 244, 255, 0.92);
+        box-shadow: 0 0 6px rgba(96, 240, 255, 0.7);
+      }
+      .rcChDot {
+        position: absolute;
+        left: -1.5px;
+        top: -1.5px;
+        width: 3px;
+        height: 3px;
+        border-radius: 50%;
+        background: #ffffff;
+      }
+      .rcHitMarker {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 24px;
+        height: 24px;
+        margin: -12px 0 0 -12px;
+        opacity: 0;
+      }
+      .rcDmgArc {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 140px;
+        height: 140px;
+        margin: -70px 0 0 -70px;
+        opacity: 0;
+      }
+      .rcSniperScope {
+        position: absolute;
+        inset: 0;
+        display: none;
+        background: radial-gradient(circle at 50% 50%, rgba(40, 190, 255, 0.06) 0%, rgba(18, 92, 138, 0.14) 30%, rgba(2, 8, 16, 0.94) 36%);
+      }
+      .rcScopeRing {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: min(62vh, 62vw);
+        height: min(62vh, 62vw);
+        transform: translate(-50%, -50%);
+        border: 2px solid rgba(102, 238, 255, 0.85);
+        border-radius: 50%;
+        box-shadow: 0 0 24px rgba(82, 232, 255, 0.35), inset 0 0 24px rgba(82, 232, 255, 0.25);
+      }
+      .rcScopeH, .rcScopeV {
+        position: absolute;
+        background: rgba(110, 242, 255, 0.55);
+      }
+      .rcScopeH { left: 0; right: 0; top: 50%; height: 1px; }
+      .rcScopeV { top: 0; bottom: 0; left: 50%; width: 1px; }
+      .rcSplatter {
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+        transition: opacity .08s;
+      }
+      .rcWiper {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: -10px;
+        height: 6px;
+        display: none;
+        background: linear-gradient(90deg, transparent, #5cf0ff 18%, #ffffff 50%, #5cf0ff 82%, transparent);
+        box-shadow: 0 0 22px #42e8ff, 0 0 42px #26c6ff;
+      }
+      .rcBootOverlay {
+        position: absolute;
+        inset: 0;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        gap: 8px;
+        background:
+          repeating-linear-gradient(180deg, rgba(64, 224, 255, 0.08) 0px, rgba(64, 224, 255, 0.08) 1px, transparent 1px, transparent 4px),
+          rgba(2, 10, 18, 0.72);
+        color: #82f0ff;
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: .22em;
+        text-transform: uppercase;
+      }
+      .rcCommsBox {
+        position: absolute;
+        left: 50%;
+        bottom: max(110px, 14vh);
+        transform: translateX(-50%);
+        max-width: min(580px, 84vw);
+        padding: 7px 16px;
+        display: none;
+        background: rgba(4, 14, 24, 0.84);
+        border: 1px solid rgba(102, 224, 255, 0.34);
+        border-left: 3px solid #66eeff;
+        text-align: left;
+      }
+      .rcCommsSpk {
+        font-size: 9.5px;
+        font-weight: 800;
+        letter-spacing: .16em;
+        text-transform: uppercase;
+      }
+      .rcCommsLine {
+        font-size: 12.5px;
+        color: #eef9ff;
+        margin-top: 2px;
+        line-height: 1.35;
+      }
+      .rcInteractBox {
+        position: absolute;
+        left: 50%;
+        top: 63%;
+        transform: translateX(-50%);
+        display: none;
+        padding: 7px 16px;
+        background: rgba(4, 16, 28, 0.86);
+        border: 1px solid #66eeff;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: .12em;
+        color: #ffffff;
+        text-align: center;
+      }
+      .rcInteractTrack {
+        height: 4px;
+        margin-top: 5px;
+        background: rgba(255, 255, 255, 0.16);
+      }
+      .rcInteractTrack > i {
+        display: block;
+        height: 100%;
+        width: 0%;
+        background: #5ef2ff;
+      }
+      .rcSkipHint {
+        position: absolute;
+        right: 28px;
+        top: 28px;
+        display: none;
+        padding: 5px 12px;
+        background: rgba(4, 14, 24, 0.78);
+        border: 1px solid rgba(102, 228, 255, 0.45);
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: .16em;
+        color: #9beeff;
+      }
+      .rcCliffhanger {
+        position: absolute;
+        inset: 0;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        gap: 10px;
+        background: #020306;
+        opacity: 0;
+        text-align: center;
+        padding: 24px;
+      }
+      .rcCliffTitle {
+        font-size: clamp(20px, 3vw, 34px);
+        font-weight: 800;
+        letter-spacing: .24em;
+        color: #ffffff;
+        text-shadow: 0 0 24px rgba(255, 76, 48, 0.55);
+      }
+      .rcCliffSub {
+        font-size: clamp(11px, 1.4vw, 15px);
+        font-weight: 700;
+        letter-spacing: .22em;
+        color: #ff7e56;
+      }
+      @media (max-width: 900px) {
+        .rcSquadPanel { width: 126px; left: 8px; }
+        .rcVitalsPanel { width: 158px; left: 10px; bottom: 8px; padding: 5px 7px; }
+        .rcWeaponPanel { width: 164px; right: 10px; bottom: 8px; padding: 5px 7px; }
+        .rcAmmoMag { font-size: 20px; }
+        .rcCommsBox { bottom: 68px; padding: 5px 10px; }
+      }
     </style>
   </head>
   <body>
@@ -1994,7 +2463,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape the Order</h1>
-          <div class="menuMeta" id="versionBadge">v0.21.9</div>
+          <div class="menuMeta" id="versionBadge">v0.22.0</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -2016,7 +2485,7 @@
             <button class="menuBtn primary sel" id="btnResume" data-act="resume" style="display:none">Resume <span class="key">Esc</span></button>
             <button class="menuBtn" id="btnAssaultSwitchShip" data-act="assaultSwitchShip" style="display:none">Change Starfighter <span class="key">Redeploy</span></button>
             <button class="menuBtn" id="btnAssaultSetup" data-act="view:assault">Starship Assault <span class="key">8 Maps / 2 Eras</span></button>
-            <button class="menuBtn" id="btnSquadronsSetup" data-act="view:squadrons">Squadron Missions <span class="key">3 Missions</span></button>
+            <button class="menuBtn" id="btnSquadronsSetup" data-act="view:squadrons">Missions <span class="key">5 Missions</span></button>
             <button class="menuBtn" id="btnPodrace" data-act="view:podrace">Podracing <span class="key">2 Circuits</span></button>
             <button class="menuBtn" id="btnCoruscant" data-act="view:coruscant">Coruscant Speeders <span class="key">Ep. II Chase &amp; City</span></button>
             <button class="menuBtn" id="btnO66Continue" data-act="level:o66_continue" style="display:none">Continue Order 66 <span class="key" id="o66CpLabel">Act 1</span></button>
@@ -2083,10 +2552,14 @@
           </div>
         </div>
 
-        <!-- Sub-View 1b: Squadron Missions Hub (Rogue Squadron 3D & Jedi Starfighter Missions) -->
+        <!-- Sub-View 1b: Missions Hub (Starfighter & On Foot Categories) -->
         <div id="squadronSetup" class="subView">
-          <div class="subHeading">Squadron Missions</div>
-          <div class="saCrumb" id="squadronCrumb">Select Squadron Operation</div>
+          <div class="subHeading">Missions</div>
+          <div class="missionTabs" id="missionCategoryTabs">
+            <button type="button" class="missionTabBtn active" data-mission-cat="starfighter">Starfighter (3)</button>
+            <button type="button" class="missionTabBtn" data-mission-cat="on_foot">On Foot (2)</button>
+          </div>
+          <div class="saCrumb" id="squadronCrumb">Select Mission</div>
           <div class="saCards singleCol" id="squadronCards"></div>
           <div class="actionRow">
             <button class="actionBtn" id="squadronBackBtn">Back</button>
@@ -2191,6 +2664,12 @@
               <div>"At-st Gg" by super7 / "Delta-7" &amp; "Eta-2" by DrEgguin &amp; Rowen Halpern - CC BY 4.0</div>
               <div>"AT-TE Walker (Animated)" by R3negadeAidan / "Vulture Droid" by A308 Digital - CC BY 4.0</div>
               <div>"Lucrehulk Battleship" (Orbital Ring-Dock Battleship 3D model)</div>
+              <div>"Delta-38 (Boss)", "Delta-07 (Sev)", "Delta-40 (Fixxer)", "Delta-62 (Scorch)" by jance (sketchfab.com/spyfire01) - CC BY 4.0</div>
+              <div>"B1 Battle Droid Star Wars" by leoxx300 (sketchfab.com/leoxx300) - CC BY 4.0</div>
+              <div>"Star Wars B1 battle droid blaster" by eknightger (sketchfab.com/eknightger) - CC BY 4.0</div>
+              <div>"Battle Droid B2" by Andres Kuiper (sketchfab.com/kuiperesteve) - CC BY 4.0</div>
+              <div>"Geonosian Zombie" by StrangeUsernames1 (sketchfab.com/StrangeUsernames1) - CC BY 4.0</div>
+              <div>"Star Wars LAAT/i Gunship" by smithson17 (sketchfab.com/smithson17) - CC BY 4.0</div>
             </div>
           </details>
           <div class="actionRow">
@@ -2246,6 +2725,12 @@
               <div>"At-st Gg" by super7 / "Delta-7" &amp; "Eta-2" by DrEgguin &amp; Rowen Halpern</div>
               <div>"AT-TE Walker (Animated)" by R3negadeAidan / "Vulture Droid" by A308 Digital</div>
               <div>"Lucrehulk Battleship" (Orbital Ring-Dock 3D model)</div>
+              <div>"Delta-38 (Boss)", "Delta-07 (Sev)", "Delta-40 (Fixxer)", "Delta-62 (Scorch)" by jance (sketchfab.com/spyfire01) - CC BY 4.0</div>
+              <div>"B1 Battle Droid Star Wars" by leoxx300 (sketchfab.com/leoxx300) - CC BY 4.0</div>
+              <div>"Star Wars B1 battle droid blaster" by eknightger (sketchfab.com/eknightger) - CC BY 4.0</div>
+              <div>"Battle Droid B2" by Andres Kuiper (sketchfab.com/kuiperesteve) - CC BY 4.0</div>
+              <div>"Geonosian Zombie" by StrangeUsernames1 (sketchfab.com/StrangeUsernames1) - CC BY 4.0</div>
+              <div>"Star Wars LAAT/i Gunship" by smithson17 (sketchfab.com/smithson17) - CC BY 4.0</div>
             </div>
             <div style="padding:8px 10px;background:rgba(12,26,48,0.52);border:1px solid rgba(110,206,255,0.16)">
               <div style="font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#8ee4ff;margin-bottom:4px">Classical Music (Public Domain / CC0)</div>
@@ -2577,6 +3062,118 @@
     <!-- Classic Star Wars Soft-Edged Screen Wipe Overlay -->
     <div id="swScreenWipe"></div>
 
+    <!-- Republic Commando Curved Katarn-Class Helmet Visor HUD -->
+    <div id="rcVisorHud">
+      <div class="rcVisorTint"></div>
+      <div class="rcSplatter" id="rcSplatter"></div>
+      <div class="rcWiper" id="rcWiper"></div>
+      <svg class="rcHelmetFrame" viewBox="0 0 1600 900" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="rcSteelTop" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#0a0e14" stop-opacity="0.96"/>
+            <stop offset="65%" stop-color="#1c242e" stop-opacity="0.88"/>
+            <stop offset="100%" stop-color="#364658" stop-opacity="0.35"/>
+          </linearGradient>
+          <linearGradient id="rcSteelBot" x1="0" y1="1" x2="0" y2="0">
+            <stop offset="0%" stop-color="#080c12" stop-opacity="0.96"/>
+            <stop offset="70%" stop-color="#19212b" stop-opacity="0.84"/>
+            <stop offset="100%" stop-color="#344456" stop-opacity="0.25"/>
+          </linearGradient>
+        </defs>
+        <!-- Top Helmet Brow Bezel -->
+        <path d="M0,0 L1600,0 L1600,118 L1495,52 L1140,26 L1045,42 L555,42 L460,26 L105,52 L0,118 Z" fill="url(#rcSteelTop)"/>
+        <path d="M0,118 L105,52 L460,26 L555,42 L1045,42 L1140,26 L1495,52 L1600,118" fill="none" stroke="rgba(102,232,255,0.42)" stroke-width="2.2"/>
+        <!-- Bottom Respirator Chin Bezel -->
+        <path d="M0,900 L1600,900 L1600,792 L1490,858 L1120,876 L1040,852 L560,852 L480,876 L110,858 L0,792 Z" fill="url(#rcSteelBot)"/>
+        <path d="M0,792 L110,858 L480,876 L560,852 L1040,852 L1120,876 L1490,858 L1600,792" fill="none" stroke="rgba(102,232,255,0.34)" stroke-width="2"/>
+        <!-- Side Helmet Cheek Guards -->
+        <path d="M0,118 L24,250 L24,650 L0,792 Z" fill="rgba(12,18,26,0.82)"/>
+        <path d="M1600,118 L1576,250 L1576,650 L1600,792 Z" fill="rgba(12,18,26,0.82)"/>
+      </svg>
+
+      <div class="rcSniperScope" id="rcSniperScope">
+        <div class="rcScopeRing">
+          <div class="rcScopeH"></div>
+          <div class="rcScopeV"></div>
+        </div>
+      </div>
+
+      <div class="rcTopDeck">
+        <div class="rcCompass" id="rcCompass">HDG 000 N | OBJ 48M</div>
+        <div class="rcObjStrip">
+          <div class="rcZoneTag" id="rcZoneTag">ZONE 01 // CRASH RIM</div>
+          <div class="rcObjTitle" id="rcObjTitle">SECURE THE CRASH RIM</div>
+          <div class="rcObjSub" id="rcObjSub">Eliminate B1 scouts and advance through the cavern arch.</div>
+        </div>
+      </div>
+
+      <div class="rcSquadPanel">
+        <div class="rcSquadHead">DELTA SQUAD // TACTICAL</div>
+        <div id="rcSquadList"></div>
+        <div class="rcOrderRow" id="rcOrderRow">[4] FORM UP | [5] S&amp;D: SEARCH &amp; DESTROY</div>
+      </div>
+
+      <div class="rcVitalsPanel">
+        <div class="rcBarLabel"><span>SHIELD INTEGRITY</span><span id="rcShieldVal">100%</span></div>
+        <div class="rcBarTrack"><i class="rcShieldFill" id="rcShieldBar" style="width:100%"></i></div>
+        <div class="rcBarLabel"><span>VITALITY</span><span id="rcHpVal">100%</span></div>
+        <div class="rcBarTrack"><i class="rcHpFill" id="rcHpBar" style="width:100%"></i></div>
+        <div class="rcLightTag" id="rcLightTag">[L] VISOR LIGHT: ON | [V] VIBROBLADE</div>
+      </div>
+
+      <div class="rcWeaponPanel">
+        <div class="rcWepName" id="rcWepName">DC-17m RAPID BLASTER</div>
+        <div class="rcAmmoRow">
+          <span class="rcAmmoMag" id="rcAmmoMag">60</span>
+          <span class="rcAmmoRes" id="rcAmmoRes">/ INF</span>
+        </div>
+        <div class="rcBarTrack" style="height:4px;margin:2px 0 4px"><i class="rcShieldFill" id="rcReloadBar" style="width:100%"></i></div>
+        <div class="rcAttRow">
+          <div class="rcAttPill active" id="rcAtt1">[1] BLASTER</div>
+          <div class="rcAttPill" id="rcAtt2">[2] SNIPER</div>
+          <div class="rcAttPill" id="rcAtt3">[3] ANTI-ARMOR</div>
+        </div>
+      </div>
+
+      <div class="rcCrosshair" id="rcCrosshair">
+        <div class="rcChDot"></div>
+        <div class="rcChTick" id="rcChTop" style="left:-1px;width:2px;height:8px"></div>
+        <div class="rcChTick" id="rcChBot" style="left:-1px;width:2px;height:8px"></div>
+        <div class="rcChTick" id="rcChLeft" style="top:-1px;height:2px;width:8px"></div>
+        <div class="rcChTick" id="rcChRight" style="top:-1px;height:2px;width:8px"></div>
+      </div>
+
+      <svg class="rcHitMarker" id="rcHitMarker" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4,4 L9,9 M20,4 L15,9 M4,20 L9,15 M20,20 L15,15" stroke="#ff5244" stroke-width="2.2" stroke-linecap="round"/>
+      </svg>
+
+      <svg class="rcDmgArc" id="rcDmgArc" viewBox="0 0 140 140" aria-hidden="true">
+        <path d="M40,14 A62,62 0 0,1 100,14" fill="none" stroke="#ff3e2e" stroke-width="6" stroke-linecap="round"/>
+      </svg>
+
+      <div class="rcInteractBox" id="rcInteractBox">
+        <div id="rcInteractText">HOLD [F] TO BREACH</div>
+        <div class="rcInteractTrack"><i id="rcInteractFill"></i></div>
+      </div>
+
+      <div class="rcCommsBox" id="rcCommsBox">
+        <div class="rcCommsSpk" id="rcCommsSpk">RC-1207 SEV</div>
+        <div class="rcCommsLine" id="rcCommsLine"></div>
+      </div>
+
+      <div class="rcSkipHint" id="rcSkipHint">SPACE / ENTER / A : SKIP INTRO</div>
+
+      <div class="rcBootOverlay" id="rcBootOverlay">
+        <div>KATARN MK.III TACTICAL VISOR</div>
+        <div id="rcBootPct">REBOOTING OPTICS... 0%</div>
+      </div>
+
+      <div class="rcCliffhanger" id="rcCliffhanger">
+        <div class="rcCliffTitle" id="rcCliffTitle">REPUBLIC COMMANDO // GEONOSIS HIVE</div>
+        <div class="rcCliffSub" id="rcCliffSub">THE HIVE QUEEN AWAKENS - TO BE CONTINUED</div>
+      </div>
+    </div>
+
     <script>
       (function () {
         function showErr(msg) {
@@ -2606,7 +3203,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.21.9';
+          s.src = './dist/assets/game.js?v=0.22.0';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };
