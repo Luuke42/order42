@@ -538,7 +538,9 @@ export class HUD {
         this.show('forcePowers', false);
         this.show('vaapadWrap', false);
       } else if (mode === 'foot') {
-        if (p.saberOn) {
+        if (p.saberLocked) {
+          this.set('stance', '<span style="color:#b46cff">FORCE ONLY (NO SABER)</span>', true);
+        } else if (p.saberOn) {
           const st = STANCES[p.stance];
           const lk = p.gripTarget ? ' / GRIP' : p.lockTarget ? ' / LOCK' : '';
           this.set('stance', `<span style="color:${st.color}">[ ${st.name} ]</span> <span style="opacity:.6">(${inp.usingGamepad ? 'D-Up' : 'Wheel / 5'})</span>${lk}`, true);
@@ -628,9 +630,11 @@ export class HUD {
     this.el['hud'].classList.toggle('touch-on', touchVis);
     this.el['mobileBar'].style.display = touchVis ? 'flex' : 'none';
 
-    // Order 66 Story Mission & Starship Assault HUD overlays
+    // Order 66 Story Mission, Escape the Order Story Campaign & Starship Assault HUD overlays
     const o66 = game.order66;
     const inO66 = !!o66?.active;
+    const camp = game.campaign;
+    const inCampaign = !!camp?.active;
     this.el['hud'].classList.toggle('assault-on', inAssault || inNonnah || inSullust || inJedi);
     this.show('assaultBar', inAssault);
     if (inAssault) {
@@ -659,9 +663,9 @@ export class HUD {
       this.show('assaultRespawn', false);
     }
 
-    this.show('mapwrap', !inO66 && !inAssault && !inNonnah && !inPodrace && !inSullust && !inJedi && !inCoruscant);
-    if (this.el['mbMap']) this.el['mbMap'].style.display = (inO66 || inAssault || inNonnah || inPodrace || inSullust || inJedi || inCoruscant) ? 'none' : '';
-    this.show('missionObj', inO66 || inNonnah || inPodrace || inSullust || inJedi || inCoruscant);
+    this.show('mapwrap', !inO66 && !inCampaign && !inAssault && !inNonnah && !inPodrace && !inSullust && !inJedi && !inCoruscant);
+    if (this.el['mbMap']) this.el['mbMap'].style.display = (inO66 || inCampaign || inAssault || inNonnah || inPodrace || inSullust || inJedi || inCoruscant) ? 'none' : '';
+    this.show('missionObj', inO66 || inCampaign || inNonnah || inPodrace || inSullust || inJedi || inCoruscant);
     if (inCoruscant && game.coruscantCity) {
       const cst = game.coruscantCity.getStatus();
       const gp = inp.usingGamepad;
@@ -846,6 +850,39 @@ export class HUD {
           this.el['waypoint'].style.left = `${sx}px`;
           this.el['waypoint'].style.top = `${sy}px`;
           this.set('wpDist', '');
+        } else {
+          this.show('waypoint', false);
+        }
+      } else {
+        this.show('waypoint', false);
+      }
+    } else if (inCampaign && camp) {
+      this.el['missionObj'].style.left = '';
+      this.el['missionObj'].style.right = '';
+      this.el['missionObj'].style.transform = 'none';
+      this.el['missionObj'].style.top = '';
+      const obj = camp.getObjective();
+      this.set('zoneName', obj.completed ? 'Escape the Order / Act II Complete' : `Escape the Order / Act ${obj.act}`);
+      const progBar =
+        obj.progressLabel && typeof obj.progressPct === 'number'
+          ? `<div style="font-size:9.5px;margin-top:5px;color:#d8b8ff;font-weight:700">${obj.progressLabel} (${obj.progressPct}%)</div>` +
+            `<div style="height:5px;background:rgba(255,255,255,0.14);margin:3px 0 4px;overflow:hidden">` +
+            `<div style="height:100%;width:${obj.progressPct}%;background:linear-gradient(90deg,#8b46ff,#e8d4ff)"></div></div>`
+          : '';
+      this.set(
+        'missionObj',
+        `<div class="mTag">${obj.stageTag}</div><div class="mTitle">${obj.title}</div>${progBar}<div class="mDetail">${obj.detail}</div>`,
+        true,
+      );
+      if (!obj.completed && !camp.isCutsceneActive() && obj.waypoint) {
+        const wpProj = obj.waypoint.clone().project(game.camera);
+        if (wpProj.z < 1) {
+          const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 34, innerWidth - 34);
+          const sy = THREE.MathUtils.clamp((-wpProj.y * 0.5 + 0.5) * innerHeight, 44, innerHeight - 54);
+          this.show('waypoint', true);
+          this.el['waypoint'].style.left = `${sx}px`;
+          this.el['waypoint'].style.top = `${sy}px`;
+          this.set('wpDist', obj.waypointLabel ?? '');
         } else {
           this.show('waypoint', false);
         }

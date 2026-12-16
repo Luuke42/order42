@@ -12,6 +12,7 @@ import {
 import { loadCloneTrooperSource } from './entities/cloneTrooper';
 import { preloadTerrainPhotoTextures } from './world/terrainTextures';
 import { Order66Mission } from './missions/order66';
+import { EscapeOrderCampaign } from './missions/campaign';
 import { SULLUST_HANGAR_SHIPS } from './missions/sullust';
 import { JEDI_HANGAR_SHIPS } from './missions/jediStarfighter';
 import { ASSAULT_ERAS, ASSAULT_MAPS, ASSAULT_SHIPS, AssaultEra, AssaultFaction, AssaultMapId, AssaultSplitscreenMode, AssaultStatus } from './modes/starshipAssault';
@@ -169,6 +170,8 @@ const btnResume = document.getElementById('btnResume') as HTMLButtonElement;
 const btnAssaultSwitchShip = document.getElementById('btnAssaultSwitchShip') as HTMLButtonElement | null;
 const btnO66Continue = document.getElementById('btnO66Continue') as HTMLButtonElement;
 const o66CpLabel = document.getElementById('o66CpLabel')!;
+const btnCampaignContinue = document.getElementById('btnCampaignContinue') as HTMLButtonElement | null;
+const campaignCpLabel = document.getElementById('campaignCpLabel');
 const missionComplete = document.getElementById('missionComplete')!;
 const mcReplayBtn = document.getElementById('mcReplayBtn') as HTMLButtonElement;
 const mcReturnBtn = document.getElementById('mcReturnBtn') as HTMLButtonElement;
@@ -423,7 +426,7 @@ const pendingOpts = {
 
 type MenuView = 'main' | 'assault' | 'squadrons' | 'nonnah' | 'podrace' | 'coruscant' | 'options' | 'debug' | 'credits' | 'showcase';
 type MissionCategory = 'starfighter' | 'on_foot';
-type SquadronMissionId = 'nonnah' | 'sullust' | 'geonosis_jedi' | 'order66_campaign' | 'republic_commando';
+type SquadronMissionId = 'nonnah' | 'sullust' | 'geonosis_jedi' | 'escape_order_campaign' | 'order66_campaign' | 'republic_commando';
 
 interface SquadronMissionMeta {
   id: SquadronMissionId;
@@ -470,6 +473,17 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
     planetAsset: 'assets/maps/geonosis.jpg',
     focus: 'geonosis',
     actionLabel: 'Enter Hangar',
+  },
+  {
+    id: 'escape_order_campaign',
+    category: 'on_foot',
+    title: 'Escape the Order (Acts I & II)',
+    series: 'Story Campaign / Playable Mace Windu',
+    subtitle: 'Coruscant Depths -> Star Destroyer -> Ice Moon -> Crimson Hyperspace',
+    description: 'Play as Mace Windu after the fall of the Order: survive Coruscant Level 1313 using only the Force, shatter an Imperial Star Destroyer in your Purple Eta-2, purify a bleeding Sith crystal on a spherical Ice Moon, and breach the crimson Star Cluster toward Tython.',
+    planetAsset: 'assets/cards/campaign_escape_order.jpg',
+    focus: 'escape_campaign',
+    actionLabel: 'Start Campaign',
   },
   {
     id: 'order66_campaign',
@@ -864,7 +878,10 @@ const factionImageUrl = (era: AssaultEra, fac: AssaultFaction): string => {
   return assetUrl(fac === 'alliance' ? 'assets/cards/faction_rebel.jpg' : 'assets/cards/faction_empire.jpg');
 };
 
-const shipImageUrl = (variant: string): string => assetUrl(`assets/cards/ship_${variant}.jpg`);
+const shipImageUrl = (variant: string): string =>
+  variant === 'eta2_mace'
+    ? assetUrl('assets/cards/campaign_escape_order.jpg')
+    : assetUrl(`assets/cards/ship_${variant}.jpg`);
 const podImageUrl = (id: PodracerId): string => assetUrl(`assets/cards/pod_${id}.jpg`);
 
 /** Automatic dual-path image fallback (`./assets/...` <-> `./public/assets/...`) so previews never 404. */
@@ -1220,6 +1237,9 @@ const syncSquadronChrome = () => {
   if (m.id === 'order66_campaign') {
     const saved = Order66Mission.getSavedCheckpoint();
     if (saved && saved.cp > 0) actLbl = `Continue Act ${saved.act}`;
+  } else if (m.id === 'escape_order_campaign') {
+    const saved = EscapeOrderCampaign.getSavedCheckpoint();
+    if (saved && saved.cp > 0) actLbl = `Continue ${saved.stageTag}`;
   }
   squadronLaunchBtn.textContent = padHints ? `${actLbl} [A]` : actLbl;
   updateAssaultPreview();
@@ -1618,12 +1638,15 @@ const renderSquadronMissions = () => {
     selectedSquadronMission = list[0].id;
   }
   const o66Saved = Order66Mission.getSavedCheckpoint();
+  const campSaved = EscapeOrderCampaign.getSavedCheckpoint();
   squadronCards.innerHTML = list.map((m) => {
     const img = assetUrl(m.planetAsset);
     const med = earned[m.id];
     let medBadge = med ? `<span class="sqMedalPill ${med.toLowerCase()}">${med} Medal</span>` : '';
     if (!medBadge && m.id === 'order66_campaign' && o66Saved && o66Saved.cp > 0) {
       medBadge = `<span class="sqMedalPill silver">Act ${o66Saved.act} Saved</span>`;
+    } else if (!medBadge && m.id === 'escape_order_campaign' && campSaved && campSaved.cp > 0) {
+      medBadge = `<span class="sqMedalPill silver">${campSaved.stageTag}</span>`;
     }
     return `
     <button class="saCard ${m.id === selectedSquadronMission ? 'active' : ''}" data-sq-mission="${m.id}">
@@ -1914,6 +1937,7 @@ const focusForMenuAct = (act?: string): GalaxyFocusId => {
   if (act === 'level:jedi') return 'geonosis';
   if (act === 'view:nonnah' || act === 'level:nonnah') return 'nonnah';
   if (act === 'level:o66_new' || act === 'level:o66_continue') return 'order66';
+  if (act === 'level:campaign_new' || act === 'level:campaign_continue') return 'escape_campaign';
   if (act === 'level:meridian') return 'meridian';
   return 'none';
 };
@@ -2240,6 +2264,7 @@ if (isMobileDevice) {
 
 const syncMenuLabels = () => {
   const inO66 = !!game?.order66?.active;
+  const inCampaign = !!game?.campaign?.active;
   const inAssault = !!game?.assault?.active;
   const inPodrace = !!game?.podrace?.active;
   const inNonnah = !!game?.nonnah?.active;
@@ -2257,7 +2282,17 @@ const syncMenuLabels = () => {
       (inJedi && !game?.jediStarfighter.completed && !game?.jediStarfighter.failed && !game?.jediStarfighter.inHangar);
     btnAssaultSwitchShip.style.display = canSwitch ? 'flex' : 'none';
   }
-  sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inAssault || inPodrace || inNonnah || inSullust || inJedi || inRc) ? 'none' : ''; });
+  sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inCampaign || inAssault || inPodrace || inNonnah || inSullust || inJedi || inRc) ? 'none' : ''; });
+
+  const campSaved = EscapeOrderCampaign.getSavedCheckpoint();
+  if (btnCampaignContinue && campaignCpLabel) {
+    if (campSaved && campSaved.cp > 0) {
+      btnCampaignContinue.style.display = 'flex';
+      campaignCpLabel.textContent = campSaved.stageTag;
+    } else {
+      btnCampaignContinue.style.display = 'none';
+    }
+  }
 
   const saved = Order66Mission.getSavedCheckpoint();
   if (saved && saved.cp > 0) {
@@ -3236,6 +3271,27 @@ async function ensureGame(): Promise<Game | null> {
               ? 'The downed Lambda-class shuttle Nonnah was destroyed by Imperial AT-AT walkers and TIE Bombers before it could jump to hyperspace.'
               : `You located the downed Lambda shuttle Nonnah in the Chorax fog, defended it against Imperial walkers and TIE Bombers, and escorted its liftoff into hyperspace.`;
           }
+        } else if (g.campaign?.active) {
+          recordSquadronMedal('escape_order_campaign', 'GOLD');
+          renderSquadronMissions();
+          syncMenuLabels();
+          showRogueSquadronMedalCeremony(
+            'escape_order_campaign',
+            'GOLD',
+            [
+              { label: 'Campaign Time', value: formatClockMmSs(g.campaign.elapsed) },
+              { label: 'Kyber Crystal', value: 'PURIFIED WHITE' },
+              { label: 'Star Destroyer', value: 'DESTROYED' },
+              { label: 'Next Theater', value: 'TYTHON (ACT III)' },
+            ],
+            'Act III Checkpoint Saved - Beyond the Crimson Star Cluster Awaits Tython!',
+          );
+          if (mcSub) mcSub.textContent = 'Escape the Order / Acts I & II Complete';
+          if (mcTitle) mcTitle.textContent = 'Tython - World of the Whills';
+          if (mcDesc) {
+            mcDesc.textContent =
+              'Mace Windu survived Coruscant Level 1313 using only the Force, shattered an Imperial Star Destroyer in his Purple Eta-2, healed a bleeding Sith crystal to radiant white on the spherical Ice Moon, and pierced the crimson Star Cluster nebula to reach ancient Tython.';
+          }
         } else {
           recordSquadronMedal('order66_campaign', 'GOLD');
           renderSquadronMissions();
@@ -3316,6 +3372,14 @@ async function ensureGame(): Promise<Game | null> {
       bindHangarCallbacks(g.sullust);
       bindHangarCallbacks(g.jediStarfighter);
       g.sullust.onCutsceneBannerChange = (open, speaker, line, hint) => {
+        cutsceneBanner.style.display = open ? 'flex' : 'none';
+        if (open) {
+          csSpeaker.textContent = speaker;
+          csLine.textContent = line;
+          csHint.textContent = hint;
+        }
+      };
+      g.campaign.onCutsceneBannerChange = (open, speaker, line, hint) => {
         cutsceneBanner.style.display = open ? 'flex' : 'none';
         if (open) {
           csSpeaker.textContent = speaker;
@@ -3714,6 +3778,13 @@ function confirmSquadronMission() {
     launchJediStarfighter();
   } else if (selectedSquadronMission === 'republic_commando') {
     launchRepublicCommando();
+  } else if (selectedSquadronMission === 'escape_order_campaign') {
+    const saved = EscapeOrderCampaign.getSavedCheckpoint();
+    if (saved && saved.cp > 0) {
+      runAction('level:campaign_continue');
+    } else {
+      runAction('level:campaign_new');
+    }
   } else if (selectedSquadronMission === 'order66_campaign') {
     const saved = Order66Mission.getSavedCheckpoint();
     if (saved && saved.cp > 0) {
@@ -3918,6 +3989,25 @@ const runAction = (act: string) => {
     launchNonnah();
     return;
   }
+  if (act === 'level:campaign_continue') {
+    const saved = EscapeOrderCampaign.getSavedCheckpoint();
+    void launchWithBattlefrontZoom(
+      'escape_campaign',
+      (g) => g.startCampaign(true),
+      'Escape the Order',
+      saved ? `Continuing Story Campaign / ${saved.stageTag}` : 'Story Campaign / Acts I & II',
+    );
+    return;
+  }
+  if (act === 'level:campaign_new') {
+    void launchWithBattlefrontZoom(
+      'escape_campaign',
+      (g) => g.startCampaign(false),
+      'Escape the Order',
+      'Story Campaign / Act I: Coruscant Depths',
+    );
+    return;
+  }
   if (act === 'level:o66_continue') {
     const saved = Order66Mission.getSavedCheckpoint();
     const dest: BattlefrontDestId = saved && saved.act >= 5 ? 'icemoon' : 'order66';
@@ -3942,7 +4032,7 @@ const runAction = (act: string) => {
     void launchWithBattlefrontZoom(
       'meridian',
       (g) => {
-        if (g.order66?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.jediStarfighter?.active || g.republicCommando?.active || g.podrace?.active) g.returnToMeridianIsle();
+        if (g.order66?.active || g.campaign?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.jediStarfighter?.active || g.republicCommando?.active || g.podrace?.active) g.returnToMeridianIsle();
       },
       'Meridian Isle',
       'Open World Sandbox',
@@ -3979,7 +4069,7 @@ const runAction = (act: string) => {
         'meridian',
         (g) => {
           if (!g.started) g.started = true;
-          if (g.order66?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.jediStarfighter?.active || g.republicCommando?.active || g.podrace?.active) g.returnToMeridianIsle();
+          if (g.order66?.active || g.campaign?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.jediStarfighter?.active || g.republicCommando?.active || g.podrace?.active) g.returnToMeridianIsle();
           g.teleportTo(zone);
         },
         'Meridian Isle',
@@ -4332,6 +4422,13 @@ mcReplayBtn.addEventListener('click', () => {
       'The Search for the Nonnah',
       `Rogue Squadron / Chorax / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
     );
+  } else if (game?.campaign?.active) {
+    void launchWithBattlefrontZoom(
+      'escape_campaign',
+      (g) => g.startCampaign(false),
+      'Escape the Order',
+      'Story Campaign / Act I: Coruscant Depths',
+    );
   } else {
     void launchWithBattlefrontZoom(
       'order66',
@@ -4438,6 +4535,7 @@ const SHOWCASE_SHIPS: readonly ShowcaseEntry[] = [
   { variant: 'eta2_anakin', name: 'Eta-2 Actis (Anakin)', faction: 'Jedi Order', role: 'Jedi Interceptor (Yellow)', credit: '3D Model: "Eta-2" by Rowen Halpern (Sketchfab, CC BY 4.0) & FotG cockpit' },
   { variant: 'eta2_obiwan', name: 'Eta-2 Actis (Obi-Wan)', faction: 'Jedi Order', role: 'Jedi Interceptor (Crimson)', credit: '3D Model: "Eta-2" by Rowen Halpern (Sketchfab, CC BY 4.0) & FotG cockpit' },
   { variant: 'eta2_ahsoka', name: 'Eta-2 Actis (Ahsoka Tano)', faction: 'Jedi Order', role: 'Clone Wars Jedi Interceptor', credit: '3D Model: "Eta-2" by Rowen Halpern (CC BY 4.0), Ahsoka Clone Wars livery' },
+  { variant: 'eta2_mace', name: 'Eta-2 Actis (Mace Windu)', faction: 'Jedi Order', role: 'Amethyst Jedi Master Interceptor', credit: '3D Model: "Eta-2" by Rowen Halpern (CC BY 4.0), Mace Windu Royal Amethyst livery' },
   { variant: 'laat', name: 'LAAT/i Coruscant Guard Gunship', faction: 'Galactic Republic', role: 'Heavy Assault Gunship', credit: '3D Model: "Laat Coruscant Corps" by Just Ryk (sketchfab.com/dryk4085, CC BY 4.0)' },
   { variant: 'vulture', name: 'Vulture-Class Droid Fighter', faction: 'Separatist Alliance', role: 'Swarm Droid Starfighter', credit: FOTG_CREDIT },
   { variant: 'tridroid', name: 'Droid Tri-Fighter', faction: 'Separatist Alliance', role: 'Elite Buzz-Droid Interceptor', credit: FOTG_CREDIT },

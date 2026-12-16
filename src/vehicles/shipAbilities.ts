@@ -333,6 +333,10 @@ export const SHIP_ABILITY_LOADOUTS: Record<ShipVariant, ShipAbilityLoadout> = {
     slot1: slot('afterburner', 'Radiator Boost', 'Boost'),
     slot2: slot('jedi_focus', 'Force Reflexes', 'Reflex'),
   },
+  eta2_mace: {
+    slot1: slot('afterburner', 'Radiator Boost', 'Boost'),
+    slot2: slot('force_lightning', 'Vaapad Force Arc', 'Force Arc'),
+  },
 
   // --- Separatist Alliance / CIS (Clone Wars) ---
   vulture: {

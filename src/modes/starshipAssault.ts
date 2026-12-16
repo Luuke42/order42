@@ -52,7 +52,8 @@ export function isUniqueHeroShip(v: ShipVariant): boolean {
     v === 'delta7' ||
     v === 'eta2_anakin' ||
     v === 'eta2_obiwan' ||
-    v === 'eta2_ahsoka'
+    v === 'eta2_ahsoka' ||
+    v === 'eta2_mace'
   );
 }
 
@@ -560,6 +561,14 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     name: "Ahsoka's Eta-2",
     role: 'Jedi Hero Interceptor',
     stats: 'Radiator Boost | Force Reflexes | Unique Hero',
+  },
+  {
+    variant: asShipVariant('eta2_mace'),
+    faction: 'alliance',
+    era: 'clone_wars',
+    name: "Mace Windu's Eta-2",
+    role: 'Jedi Master Interceptor',
+    stats: 'Radiator Boost | Vaapad Force Arc | Unique Hero',
   },
   {
     variant: asShipVariant('cloud_car'),
@@ -17945,6 +17954,7 @@ export class StarshipAssaultMode {
       case 'eta2_anakin':
       case 'eta2_obiwan':
       case 'eta2_ahsoka':
+      case 'eta2_mace':
         return cw && this.mapId !== 'kamino' && this.mapId !== 'geonosis';
       default:
         return true;
@@ -19381,9 +19391,11 @@ export class StarshipAssaultMode {
             : (chasePlayer ? 0.78 + this.rnd() * 0.45 : 0.52 + this.rnd() * 0.46);
 
           const isJediInterceptor =
-            f.variant === 'delta7' || f.variant === 'eta2_anakin' || f.variant === 'eta2_obiwan' || f.variant === 'eta2_ahsoka';
-          const bCol = isJediInterceptor
-            ? 0x44ff72
+            f.variant === 'delta7' || f.variant === 'eta2_anakin' || f.variant === 'eta2_obiwan' || f.variant === 'eta2_ahsoka' || f.variant === 'eta2_mace';
+          const bCol = f.variant === 'eta2_mace'
+            ? 0xb44fff
+            : isJediInterceptor
+              ? 0x44ff72
             : this.era === 'clone_wars'
               ? f.faction === 'alliance'
                 ? 0x44ccff

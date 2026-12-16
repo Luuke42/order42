@@ -1823,7 +1823,7 @@ export class EnemyManager {
 
   syncGraphicsTier() {
     const lite = this.game.isMobileGraphics;
-    const inOrder66 = !!this.game.order66?.active;
+    const inOrder66 = !!(this.game.order66?.active || this.game.campaign?.active);
     const inDedicatedMode = !!(this.game.assault?.active || this.game.nonnah?.active || this.game.sullust?.active || this.game.podrace?.active);
     if (inDedicatedMode) {
       for (const e of this.sandboxGround) e.setEnabled(false);
@@ -1902,7 +1902,7 @@ export class EnemyManager {
 
   update(dt: number) {
     for (const e of this.ground) e.update(dt);
-    if (!this.game.order66?.active) {
+    if (!this.game.order66?.active && !this.game.campaign?.active) {
       for (const f of this.fighters) f.update(dt);
     }
   }
@@ -1930,7 +1930,7 @@ export class EnemyManager {
   }
 
   visitEnemyShips(cb: (pos: THREE.Vector3, vel: THREE.Vector3, hitRadius: number, chasingPlayer: boolean) => void): void {
-    if (this.game.order66?.active) return;
+    if (this.game.order66?.active || this.game.campaign?.active) return;
     for (let i = 0; i < this.fighters.length; i++) {
       const f = this.fighters[i];
       if (!f.enabled || !f.alive) continue;

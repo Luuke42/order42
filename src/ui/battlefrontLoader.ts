@@ -9,6 +9,7 @@ export type BattlefrontDestId =
   | 'kamino'
   | 'death_star'
   | 'order66'
+  | 'escape_campaign'
   | 'icemoon'
   | 'meridian'
   | 'nonnah'
@@ -41,6 +42,7 @@ const PLANET_REL_PATHS: Record<BattlefrontDestId, string> = {
   kamino: 'assets/maps/kamino.jpg',
   death_star: 'assets/maps/death_star.jpg',
   order66: 'assets/maps/coruscant.jpg',
+  escape_campaign: 'assets/cards/campaign_escape_order.jpg',
   icemoon: 'assets/maps/hoth.jpg',
   meridian: 'assets/maps/scarif.jpg',
   nonnah: 'assets/maps/scarif.jpg',
@@ -139,6 +141,19 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     py: -0.10,
     accent: '#ff7a68',
     planetHue: ['#26141a', '#522428', '#d46448'],
+  },
+  escape_campaign: {
+    id: 'escape_campaign',
+    planet: 'CORUSCANT DEPTHS',
+    region: 'STORY CAMPAIGN / ACTS I & II',
+    location: 'LEVEL 1313 -> ORBIT -> ICE MOON -> STAR CLUSTER',
+    coords: 'GRID L-09 -> UNKNOWN REGIONS',
+    gx: 0.52,
+    gy: 0.48,
+    px: 0.0,
+    py: 0.0,
+    accent: '#b46cff',
+    planetHue: ['#1c1030', '#4a1e96', '#b46cff'],
   },
   icemoon: {
     id: 'icemoon',

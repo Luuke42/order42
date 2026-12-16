@@ -4,6 +4,7 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { Saber } from './humanoid';
 import { DenimJeans } from './jeansCloth';
 import { CharacterGear } from './characterGear';
+import type { MaceWinduSkin } from './maceWindu';
 import { toonGradient } from '../core/toon';
 
 /**
@@ -65,6 +66,9 @@ export class Avatar {
   saber: Saber;
   jeans: DenimJeans | null = null;
   gear: CharacterGear | null = null;
+  maceWinduSkin: MaceWinduSkin | null = null;
+  maceWinduMissingArm = false;
+  private baseSkinnedMeshes: THREE.Object3D[] = [];
   private actions = new Map<string, THREE.AnimationAction>();
   private bones = new Map<string, THREE.Bone>();
   private savedQuats = new Map<THREE.Bone, THREE.Quaternion>();
@@ -97,6 +101,7 @@ export class Avatar {
         };
         m.material = Array.isArray(m.material) ? m.material.map(recolor) : recolor(m.material);
         m.castShadow = true; m.frustumCulled = false;
+        this.baseSkinnedMeshes.push(m);
       }
       if ((o as THREE.Bone).isBone) this.bones.set(norm(o.name), o as THREE.Bone);
     });
@@ -130,11 +135,51 @@ export class Avatar {
   }
 
   updateJeans(dt: number) {
+    if (this.maceWinduSkin) return;
     if (this.jeans) this.jeans.update(dt);
   }
 
   updateGear(dt: number) {
+    if (this.maceWinduSkin) return;
     if (this.gear) this.gear.update(dt);
+  }
+
+  /** Attach or detach the rigged Mace Windu character skin (used in Escape the Order Story Campaign). */
+  setMaceWinduSkin(skin: MaceWinduSkin | null, missingRightArm = false) {
+    if (this.maceWinduSkin && this.maceWinduSkin !== skin) {
+      this.body.remove(this.maceWinduSkin.group);
+    }
+    this.maceWinduSkin = skin;
+    this.maceWinduMissingArm = !!skin && missingRightArm;
+    if (skin) {
+      if (skin.group.parent !== this.body) {
+        this.body.add(skin.group);
+      }
+      skin.setMissingRightArm(this.maceWinduMissingArm);
+      for (const sm of this.baseSkinnedMeshes) sm.visible = false;
+      if (this.jeans) this.jeans.setVisible(false);
+      if (this.gear) this.gear.setVisible(false);
+      skin.syncFromAvatar(this);
+    } else {
+      for (const sm of this.baseSkinnedMeshes) sm.visible = true;
+      if (this.jeans) this.jeans.setVisible(this.root.visible);
+      if (this.gear) this.gear.setVisible(this.root.visible);
+    }
+  }
+
+  /** Toggle Mace Windu's missing right forearm stump (true during Acts I & II, false for Act III). */
+  setMaceWinduMissingArm(missing: boolean) {
+    this.maceWinduMissingArm = missing;
+    if (this.maceWinduSkin) {
+      this.maceWinduSkin.setMissingRightArm(missing);
+    }
+  }
+
+  /** Sync Mace Windu's rigged skeleton after all locomotion & IK passes have completed. */
+  syncMaceWinduSkin() {
+    if (this.maceWinduSkin) {
+      this.maceWinduSkin.syncFromAvatar(this);
+    }
   }
 
   /** Toggle the lightsaber blade state and play cinema-authentic `saberOn` / `saberOff` audio if provided. */
@@ -314,7 +359,8 @@ export class Avatar {
 
   setVisible(v: boolean) {
     this.root.visible = v;
-    if (this.jeans) this.jeans.setVisible(v);
-    if (this.gear) this.gear.setVisible(v);
+    const showDefaultGear = v && !this.maceWinduSkin;
+    if (this.jeans) this.jeans.setVisible(showDefaultGear);
+    if (this.gear) this.gear.setVisible(showDefaultGear);
   }
 }

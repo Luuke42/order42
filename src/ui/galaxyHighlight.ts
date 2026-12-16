@@ -12,6 +12,7 @@ export type GalaxyFocusId =
   | 'none'
   | 'assault'
   | 'order66'
+  | 'escape_campaign'
   | 'meridian'
   | 'nonnah'
   | 'sullust'
@@ -294,7 +295,7 @@ export class GalaxyHighlighter {
     if (this.focus === 'assault') {
       return (ASSAULT_IDS as readonly string[]).includes(id);
     }
-    if (this.focus === 'order66') {
+    if (this.focus === 'order66' || this.focus === 'escape_campaign') {
       return id === 'coruscant' || id === 'icemoon';
     }
     return this.focus === id;
@@ -388,6 +389,7 @@ export class GalaxyHighlighter {
     }
 
     const isOrder66 = this.focus === 'order66';
+    const isCampaign = this.focus === 'escape_campaign';
     const isAssault = this.focus === 'assault';
 
     // Subtle hyperspace links ONLY when hovering Starship Assault (never cluttering the galaxy otherwise)
@@ -468,7 +470,12 @@ export class GalaxyHighlighter {
 
       const nx = node.x * W;
       const ny = node.y * H;
-      const accent = isOrder66 && (id === 'coruscant' || id === 'icemoon') ? '#ff7c58' : node.color;
+      const accent =
+        isCampaign && (id === 'coruscant' || id === 'icemoon')
+          ? '#b46cff'
+          : isOrder66 && (id === 'coruscant' || id === 'icemoon')
+            ? '#ff7c58'
+            : node.color;
 
       // Screen-blended elliptical glow oriented along the spiral arm so the galaxy photo itself lights up!
       ctx.save();
@@ -518,8 +525,18 @@ export class GalaxyHighlighter {
       ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
       ctx.shadowBlur = 7 * dpr;
       ctx.textAlign = alignRight ? 'right' : 'left';
-      const title = isOrder66 && id === 'coruscant' ? 'JEDI TEMPLE' : node.label;
-      const sub = isOrder66 && id === 'coruscant' ? 'CORUSCANT / ORDER 66' : node.sub;
+      const title =
+        isCampaign && id === 'coruscant'
+          ? 'CORUSCANT DEPTHS'
+          : isOrder66 && id === 'coruscant'
+            ? 'JEDI TEMPLE'
+            : node.label;
+      const sub =
+        isCampaign && id === 'coruscant'
+          ? 'STORY CAMPAIGN / ESCAPE THE ORDER'
+          : isOrder66 && id === 'coruscant'
+            ? 'CORUSCANT / ORDER 66'
+            : node.sub;
 
       ctx.font = `700 ${Math.round(12 * dpr)}px "Segoe UI", Consolas, monospace`;
       ctx.fillStyle = '#ffffff';

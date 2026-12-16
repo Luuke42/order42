@@ -27,6 +27,7 @@ export type FotgModelKey =
   | 'eta2_anakin'
   | 'eta2_obiwan'
   | 'eta2_ahsoka'
+  | 'eta2_mace'
   | 'firespray_jango'
   | 'vulture'
   | 'tridroid'
@@ -84,8 +85,9 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   delta7: 'delta7.glb',
   eta2_anakin: 'eta2_anakin.glb',
   eta2_obiwan: 'eta2_obiwan.glb',
-  // Ahsoka flies Anakin's Eta-2 airframe repainted at load time; Jango's Slave I shares Boba's hull geometry
+  // Ahsoka and Mace fly Anakin's Eta-2 airframe repainted at load time; Jango's Slave I shares Boba's hull geometry
   eta2_ahsoka: 'eta2_anakin.glb',
+  eta2_mace: 'eta2_anakin.glb',
   firespray_jango: 'firespray.glb',
   vulture: 'vulture.glb',
   tridroid: 'tridroid.glb',
@@ -179,6 +181,7 @@ const COCKPIT_FILES: Partial<Record<ShipVariant, string>> = {
   eta2_anakin: 'eta2_anakin.glb',
   eta2_obiwan: 'eta2_obiwan.glb',
   eta2_ahsoka: 'eta2_anakin.glb',
+  eta2_mace: 'eta2_anakin.glb',
   tie_fighter: 'tie_interceptor.glb',
   tie_interceptor: 'tie_interceptor.glb',
   tie_bomber: 'tie_bomber.glb',
@@ -1165,9 +1168,43 @@ function paintAhsokaEta2(map: THREE.Texture, isWingMap: boolean): void {
   });
 }
 
+/** Mace Windu's Eta-2: Royal Amethyst Purple hull panels (#6a32cc / #4a1e96) with ivory-white accents. */
+function paintMaceEta2(map: THREE.Texture, isWingMap: boolean): void {
+  const royalPurple: Rgb = [0.416, 0.196, 0.800];
+  const deepAmethyst: Rgb = [0.290, 0.118, 0.588];
+  const ivoryWhite: Rgb = [0.90, 0.89, 0.86];
+  const base = isWingMap ? royalPurple : ivoryWhite;
+  const marking = isWingMap ? ivoryWhite : deepAmethyst;
+  repaintTexture(map, (px) => {
+    for (let j = 0; j < px.length; j += 4) {
+      const r = px[j] / 255, g = px[j + 1] / 255, b = px[j + 2] / 255;
+      const mx = Math.max(r, g, b);
+      const sat = (mx - Math.min(r, g, b)) / Math.max(mx, 1e-3);
+      const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+      let c: Rgb;
+      let k: number;
+      if (sat > 0.42 && r > b * 1.5 && mx > 0.28 && lum < 0.8) {
+        c = isWingMap ? deepAmethyst : royalPurple;
+        k = Math.min(1.18, Math.max(0.38, mx / 0.78));
+      } else if (sat < 0.24 && lum > 0.24 && lum < 0.62) {
+        c = base;
+        k = Math.min(1.15, Math.max(0.32, lum / 0.44));
+      } else if (sat < 0.22 && lum >= 0.62) {
+        c = marking;
+        k = Math.min(1.1, Math.max(0.55, lum / 0.75));
+      } else {
+        continue;
+      }
+      px[j] = Math.min(255, c[0] * k * 255);
+      px[j + 1] = Math.min(255, c[1] * k * 255);
+      px[j + 2] = Math.min(255, c[2] * k * 255);
+    }
+  });
+}
+
 /** Apply the canon paint scheme to a freshly loaded GLB (in place, so metal shader hooks and material tiers keep working). */
 function paintCustomLivery(key: FotgModelKey, root: THREE.Object3D): void {
-  if (key !== 'firespray' && key !== 'firespray_jango' && key !== 'eta2_ahsoka') return;
+  if (key !== 'firespray' && key !== 'firespray_jango' && key !== 'eta2_ahsoka' && key !== 'eta2_mace') return;
   const seen = new Set<THREE.Material>();
   try {
     root.traverse((obj) => {
@@ -1179,6 +1216,11 @@ function paintCustomLivery(key: FotgModelKey, root: THREE.Object3D): void {
         if (sm.name === 'R2_Dome') sm.color.setRGB(0.72, 0.68, 0.60);
         else if (sm.map && (sm.name === 'Eta2_Body' || sm.name === 'Eta2_Wings')) {
           paintAhsokaEta2(sm.map, sm.name === 'Eta2_Wings');
+        }
+      } else if (key === 'eta2_mace') {
+        if (sm.name === 'R2_Dome') sm.color.setRGB(0.68, 0.54, 0.88);
+        else if (sm.map && (sm.name === 'Eta2_Body' || sm.name === 'Eta2_Wings')) {
+          paintMaceEta2(sm.map, sm.name === 'Eta2_Wings');
         }
       } else if (sm.map && sm.name === 'firespray') {
         paintFirespray(root, sm.map, key === 'firespray_jango' ? 'jango' : 'boba');
@@ -2077,6 +2119,7 @@ export async function loadFotgAssets(
                   key === 'eta2_anakin' ||
                   key === 'eta2_obiwan' ||
                   key === 'eta2_ahsoka' ||
+                  key === 'eta2_mace' ||
                   key === 'vwing' ||
                   key === 'vulture' ||
                   key === 'vulture_walker' ||
@@ -3212,6 +3255,7 @@ export const CANON_SHIP_GLB_SCALE: Record<ShipVariant, number> = {
   eta2_anakin: 0.724, // Eta-2 Actis Interceptor: 7.56m GLB -> 5.47m canon length (4.60m width)
   eta2_obiwan: 0.724, // Eta-2 Actis Interceptor: 7.56m GLB -> 5.47m canon length (4.60m width)
   eta2_ahsoka: 0.724,
+  eta2_mace: 0.724,
   vulture: 0.967, // CIS Navy Vulture Droid: 7.20m GLB -> 6.96m canon length
   tridroid: 0.794, // Droid Tri-Fighter: 6.80m GLB -> 5.40m canon length (3.30m width)
   hyena: 1.377, // CIS Hyena Droid Bomber: 9.06m GLB -> 12.48m canon length (9.21m width)
@@ -3247,6 +3291,7 @@ export const CANON_SHIP_HIT_RADIUS: Record<ShipVariant, number> = {
   eta2_anakin: 4.5,
   eta2_obiwan: 4.5,
   eta2_ahsoka: 4.5,
+  eta2_mace: 4.5,
   vulture: 5.0,
   tridroid: 4.5,
   hyena: 7.2,
@@ -3836,7 +3881,7 @@ function augmentStarfighterCockpitForVR(root: THREE.Group, variant: ShipVariant)
 
   // Jedi Starfighters (Delta-7 Aethersprite & Eta-2 Actis): reparent visible Astromech dome meshes
   // around their vertical dome center so R2-D2 / R4-P17 can scan left & right live from the cockpit!
-  if (variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka') {
+  if (variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace') {
     const domeMeshes: THREE.Mesh[] = [];
     root.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -4185,7 +4230,7 @@ export function buildFotgFighterMesh(
     variant === 'tie_avenger';
   const isVulture = variant === 'vulture' || variant === 'tridroid' || variant === 'hyena' || variant === 'nantex';
   const isArc170 = variant === 'arc170';
-  const isJediHero = variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka';
+  const isJediHero = variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace';
   const isSnowspeeder = variant === 'snowspeeder';
   const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'v19' || variant === 'laat' || variant === 'firespray' || variant === 'n1' || variant === 'uwing' || variant === 'yt1300' || variant === 'lambda' || variant === 'cis_shuttle' || variant === 'ewing' || variant === 'cloud_car' || isJediHero;
   // Authentic Battlefront turbine palette:
@@ -4659,7 +4704,7 @@ export function buildFotgFighterMesh(
     muzzleOffsets = [new THREE.Vector3(-1.05, -0.05, 1.45), new THREE.Vector3(1.05, -0.05, 1.45)];
     contrailOffsets = [new THREE.Vector3(-2.45, -0.14, -1.9), new THREE.Vector3(2.45, -0.14, -1.9)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
-  } else if (variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka') {
+  } else if (variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace') {
     gearHeight = 1.5;
     // Episode III Eta-2 Actis Jedi Interceptor: 4 articulated S-foil radiator wings + twin Kuat ion engines
     const wingSpecs = [

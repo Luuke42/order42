@@ -192,6 +192,7 @@ function getArchetype(variant: ShipVariant): CrashArchetype {
     case 'eta2_anakin':
     case 'eta2_obiwan':
     case 'eta2_ahsoka':
+    case 'eta2_mace':
     case 'cloud_car':
     case 'snowspeeder':
     case 'nantex':
@@ -248,6 +249,7 @@ function getEngineFireOffset(variant: ShipVariant, side: number): THREE.Vector3 
     case 'eta2_anakin':
     case 'eta2_obiwan':
     case 'eta2_ahsoka':
+    case 'eta2_mace':
       return new THREE.Vector3(s * 0.42, -0.09, -4.05);
     case 'ewing':
       return new THREE.Vector3(s * 2.9, -0.85, -2.75);
@@ -322,6 +324,7 @@ function getPlaneCutSpec(variant: ShipVariant, preferProcedural: boolean): { axi
     case 'eta2_anakin':
     case 'eta2_obiwan':
     case 'eta2_ahsoka':
+    case 'eta2_mace':
       return { axis: 'x', threshold: 1.65 };
     case 'bwing':
       return { axis: 'y', threshold: -3.20 };
@@ -887,7 +890,7 @@ export class StarshipCrashSystem {
       return { breakup: 'intact', missingSide: hitSide };
     }
 
-    if (variant === 'uwing' || variant === 'ewing' || variant === 'z95' || variant === 'vulture' || variant === 'v19' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka') {
+    if (variant === 'uwing' || variant === 'ewing' || variant === 'z95' || variant === 'vulture' || variant === 'v19' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace') {
       if (r < 0.88 || overkill) {
         return { breakup: hitSide > 0 ? 'left' : 'right', missingSide: hitSide };
       }

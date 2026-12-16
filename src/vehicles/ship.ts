@@ -75,6 +75,7 @@ export type ShipVariant =
   | 'eta2_anakin'
   | 'eta2_obiwan'
   | 'eta2_ahsoka'
+  | 'eta2_mace'
   | 'vulture'
   | 'tridroid'
   | 'hyena'
@@ -246,6 +247,13 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     cruiseMin: 22, cruiseSpan: 168, boostSpeed: 296, agility: 1.90, rollSpeed: 4.95,
     maxShields: 112, shieldRegen: 20, maxHull: 108,
     fireCD: 0.070, heatPerShot: 0.034, laserColor: 0x48ff72, laserDmg: 13, missileCD: 2.0,
+    camDist: 7.5, camHeight: 2.05,
+  },
+  eta2_mace: {
+    name: "Mace Windu's Eta-2 Interceptor",
+    cruiseMin: 22, cruiseSpan: 170, boostSpeed: 300, agility: 1.92, rollSpeed: 4.95,
+    maxShields: 120, shieldRegen: 21, maxHull: 118,
+    fireCD: 0.068, heatPerShot: 0.033, laserColor: 0xb44fff, laserDmg: 14, missileCD: 1.9,
     camDist: 7.5, camHeight: 2.05,
   },
   vulture: {
@@ -604,7 +612,7 @@ export class Ship {
     const fotgBuilt = buildFotgFighterMesh(variant);
     const built =
       fotgBuilt ?? (
-        variant === 'awing' || variant === 'vwing' || variant === 'n1' || variant === 'ewing' || variant === 'cloud_car' || variant === 'snowspeeder' || variant === 'v19' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' ? buildAWingMesh() :
+        variant === 'awing' || variant === 'vwing' || variant === 'n1' || variant === 'ewing' || variant === 'cloud_car' || variant === 'snowspeeder' || variant === 'v19' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' ? buildAWingMesh() :
         variant === 'tie_fighter' || variant === 'tie_interceptor' || variant === 'tie_phantom' || variant === 'vulture' || variant === 'tridroid' ? buildTieInterceptorMesh({ eliteStripe: false }) :
         variant === 'ywing' || variant === 'uwing' || variant === 'bwing' || variant === 'yt1300' || variant === 'firespray' || variant === 'laat' ? buildYWingMesh() :
         variant === 'tie_bomber' || variant === 'lambda' ? buildTieBomberMesh() :
@@ -1829,7 +1837,7 @@ export class Ship {
       this.game.audio.tieLaser();
     } else if (this.variant === 'ywing' || this.variant === 'uwing' || this.variant === 'bwing' || this.variant === 'yt1300' || this.variant === 'lambda' || this.variant === 'cis_shuttle' || this.variant === 'hyena' || this.variant === 'arc170' || this.variant === 'firespray' || this.variant === 'laat') {
       this.game.audio.heavyLaser();
-    } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'v19' || this.variant === 'n1' || this.variant === 'ewing' || this.variant === 'cloud_car' || this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan' || this.variant === 'eta2_ahsoka') && extA.awingLaser) {
+    } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'v19' || this.variant === 'n1' || this.variant === 'ewing' || this.variant === 'cloud_car' || this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan' || this.variant === 'eta2_ahsoka' || this.variant === 'eta2_mace') && extA.awingLaser) {
       extA.awingLaser();
     } else {
       this.game.audio.xwingLaser();
@@ -1849,6 +1857,9 @@ export class Ship {
     }
     if (this.game.jediStarfighter?.active) {
       return this.game.jediStarfighter.bestTarget(this.pos, this.forward, 2150, 0.22 + touchBonus);
+    }
+    if (this.game.campaign?.active) {
+      return this.game.campaign.bestTarget(this.pos, this.forward, 2150, 0.26 + touchBonus);
     }
     if (this.game.space?.inSpace) {
       return this.game.space.bestTarget(this.pos, this.forward, 1500, 0.22 + touchBonus);
@@ -3574,7 +3585,7 @@ export class Ship {
         if (
           !this.isSecondaryPlayer &&
           this.state === 'flying' &&
-          (this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan' || this.variant === 'eta2_ahsoka')
+          (this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan' || this.variant === 'eta2_ahsoka' || this.variant === 'eta2_mace')
         ) {
           this.astromechChirpCD -= dt;
           if (this.astromechChirpCD <= 0) {

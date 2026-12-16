@@ -2874,7 +2874,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape the Order</h1>
-          <div class="menuMeta" id="versionBadge">v0.22.1</div>
+          <div class="menuMeta" id="versionBadge">v0.22.2</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -2895,8 +2895,10 @@
           <div class="navGroup">
             <button class="menuBtn primary sel" id="btnResume" data-act="resume" style="display:none">Resume <span class="key">Esc</span></button>
             <button class="menuBtn" id="btnAssaultSwitchShip" data-act="assaultSwitchShip" style="display:none">Change Starfighter <span class="key">Redeploy</span></button>
+            <button class="menuBtn primary" id="btnCampaignContinue" data-act="level:campaign_continue" style="display:none">Continue Story Campaign <span class="key" id="campaignCpLabel">Act I</span></button>
+            <button class="menuBtn primary" id="btnCampaignNew" data-act="level:campaign_new">Story Campaign: Escape the Order <span class="key">Acts I &amp; II</span></button>
             <button class="menuBtn" id="btnAssaultSetup" data-act="view:assault">Starship Assault <span class="key">8 Maps / 2 Eras</span></button>
-            <button class="menuBtn" id="btnSquadronsSetup" data-act="view:squadrons">Missions <span class="key">5 Missions</span></button>
+            <button class="menuBtn" id="btnSquadronsSetup" data-act="view:squadrons">Missions <span class="key">6 Missions</span></button>
             <button class="menuBtn" id="btnPodrace" data-act="view:podrace">Podracing <span class="key">2 Circuits</span></button>
             <button class="menuBtn" id="btnCoruscant" data-act="view:coruscant">Coruscant Speeders <span class="key">Ep. II Chase &amp; City</span></button>
             <button class="menuBtn" id="btnO66Continue" data-act="level:o66_continue" style="display:none">Continue Order 66 <span class="key" id="o66CpLabel">Act 1</span></button>
@@ -3083,6 +3085,7 @@
               <div>"Geonosian Zombie" by StrangeUsernames1 (sketchfab.com/StrangeUsernames1) - CC BY 4.0</div>
               <div>"Star Wars LAAT/i Gunship" by smithson17 (sketchfab.com/smithson17) - CC BY 4.0</div>
               <div>"Mace Windu - Lightsaber" (https://skfb.ly/6RYCF) by denniswelling - CC BY 4.0</div>
+              <div>"Mace Windu" (https://sketchfab.com/3d-models/mace-windu-ba2eaba7ff6b45c89c1b2c4919e46880) by Mind Mulch for The Masses - CC BY 4.0</div>
             </div>
           </details>
           <div class="actionRow">
@@ -3145,6 +3148,7 @@
               <div>"Geonosian Zombie" by StrangeUsernames1 (sketchfab.com/StrangeUsernames1) - CC BY 4.0</div>
               <div>"Star Wars LAAT/i Gunship" by smithson17 (sketchfab.com/smithson17) - CC BY 4.0</div>
               <div>"Mace Windu - Lightsaber" (https://skfb.ly/6RYCF) by denniswelling - CC BY 4.0</div>
+              <div>"Mace Windu" (https://sketchfab.com/3d-models/mace-windu-ba2eaba7ff6b45c89c1b2c4919e46880) by Mind Mulch for The Masses - CC BY 4.0</div>
             </div>
             <div style="padding:8px 10px;background:rgba(12,26,48,0.52);border:1px solid rgba(110,206,255,0.16)">
               <div style="font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#8ee4ff;margin-bottom:4px">Classical Music (Public Domain / CC0)</div>
@@ -3673,7 +3677,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.22.1';
+          s.src = './dist/assets/game.js?v=0.22.2';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

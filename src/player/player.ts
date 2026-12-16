@@ -48,6 +48,8 @@ export class Player {
   respawnPoint = new THREE.Vector3();
 
   // combat
+  saberLocked = false; // True in Act I of Escape the Order (Force-only tutorial without lightsaber)
+  onForcePush?: (origin: THREE.Vector3, dir: THREE.Vector3) => void;
   stance = 4; // Defaults to Mace Windu's Form VII Vaapad (can cycle 1-5 anytime)
   guardDir: GuardDir = 'top';
   vaapadResonance = 0; // 0..100 Form VII resonance gauge (>85 = Abyss Edge)
@@ -259,6 +261,19 @@ export class Player {
     b.copy(this.pos).y += 1.65;
   }
 
+  /** Toggle weaponless Force-only mode (hides lightsaber and locks saber attacks/ignitions). */
+  setSaberLocked(locked: boolean) {
+    this.saberLocked = locked;
+    if (locked) {
+      this.avatar.saber.on = false;
+      this.avatar.saber.group.visible = false;
+      this.swing = null;
+      this.saberThrow = null;
+      this.blockHeld = false;
+      this.blockZoom = 0;
+    }
+  }
+
   /** Apply a Fallen-Order Lightsaber Workbench configuration live onto the player's saber. */
   applySaberConfig(cfg: SaberConfig) {
     this.saberConfig = { ...cfg };
@@ -407,6 +422,7 @@ export class Player {
   }
 
   cycleStance(dir = 1) {
+    if (this.saberLocked) return;
     const sab = this.avatar.saber;
     if (!sab.on) {
       this.avatar.setSaberOn(true, this.game.audio, this.pos);
@@ -466,8 +482,16 @@ export class Player {
       this.lockTarget = null;
     }
 
+    if (this.saberLocked) {
+      sab.on = false;
+      sab.group.visible = false;
+      this.swing = null;
+      this.saberThrow = null;
+      this.blockHeld = false;
+    }
+
     // Ignite / holster blade: KeyT, Digit1, or D-pad Right
-    if (inp.pressed('KeyT') || inp.pressed('Digit1') || inp.padPressed(PAD.RIGHT)) {
+    if (!this.saberLocked && (inp.pressed('KeyT') || inp.pressed('Digit1') || inp.padPressed(PAD.RIGHT))) {
       this.avatar.setSaberOn(!sab.on, this.game.audio, this.pos);
       this.game.input.rumble(70, 0.25, 0.2);
       this.game.hud.toast(sab.on ? `Blade ignited (${STANCES[this.stance].name})` : 'Blade holstered', sab.on ? STANCES[this.stance].color : '#ffffff');
@@ -475,24 +499,26 @@ export class Player {
     }
 
     // Direct stance hotkeys: Digit5 = Vaapad (Form VII); Mouse Wheel / D-pad Up cycles all 5 stances
-    if (inp.pressed('Digit5')) {
-      if (!sab.on) this.avatar.setSaberOn(true, this.game.audio, this.pos);
-      this.stance = 4;
-      sab.staffMode = false;
-      this.game.audio.saberOn(this.pos);
-      this.game.hud.toast('Vaapad (Form VII) stance', STANCES[4].color);
-    } else if (inp.wheel !== 0) {
-      this.cycleStance(inp.wheel > 0 ? 1 : -1);
-    } else if (inp.padPressed(PAD.UP)) {
-      this.cycleStance(1);
-    }
-    // Quick toggle Dual-Blade Staff on KeyU or D-pad Left
-    if (inp.pressed('KeyU') || inp.padPressed(PAD.LEFT)) {
-      if (!sab.on) this.avatar.setSaberOn(true, this.game.audio, this.pos);
-      if (STANCES[this.stance].isStaff) { this.stance = 4; sab.staffMode = false; }
-      else { this.stance = 3; sab.staffMode = true; }
-      this.game.audio.saberOn(this.pos);
-      this.game.hud.toast(sab.staffMode ? 'Dual-Blade Lightsaber Staff!' : 'Single Blade (Vaapad)', STANCES[this.stance].color);
+    if (!this.saberLocked) {
+      if (inp.pressed('Digit5')) {
+        if (!sab.on) this.avatar.setSaberOn(true, this.game.audio, this.pos);
+        this.stance = 4;
+        sab.staffMode = false;
+        this.game.audio.saberOn(this.pos);
+        this.game.hud.toast('Vaapad (Form VII) stance', STANCES[4].color);
+      } else if (inp.wheel !== 0) {
+        this.cycleStance(inp.wheel > 0 ? 1 : -1);
+      } else if (inp.padPressed(PAD.UP)) {
+        this.cycleStance(1);
+      }
+      // Quick toggle Dual-Blade Staff on KeyU or D-pad Left
+      if (inp.pressed('KeyU') || inp.padPressed(PAD.LEFT)) {
+        if (!sab.on) this.avatar.setSaberOn(true, this.game.audio, this.pos);
+        if (STANCES[this.stance].isStaff) { this.stance = 4; sab.staffMode = false; }
+        else { this.stance = 3; sab.staffMode = true; }
+        this.game.audio.saberOn(this.pos);
+        this.game.hud.toast(sab.staffMode ? 'Dual-Blade Lightsaber Staff!' : 'Single Blade (Vaapad)', STANCES[this.stance].color);
+      }
     }
 
     // Lock-on: Tab OR Right-Stick Click (R3) when enemies are nearby (falls back to stance cycle if no enemies)
@@ -615,7 +641,11 @@ export class Player {
 
     // 3. Lightsaber Throw (hurl spinning saber forward and boomerang it back)
     if (selectedPower === 'throw' && forceKeyPressed && !this.isRolling && !this.saberThrow && this.saberThrowCD <= 0) {
-      this.startSaberThrow();
+      if (this.saberLocked) {
+        this.game.hud.toast('No lightsaber - use Force Push or Force Grab!', '#80e4ff');
+      } else {
+        this.startSaberThrow();
+      }
     }
 
     // 4. Force Lightning (hold F / V / R2 when Force Lightning is selected)
@@ -716,6 +746,8 @@ export class Player {
         }
       } else if (this.saberThrow) {
         this.saberThrow.returning = true;
+      } else if (this.saberLocked) {
+        this.forcePush();
       } else {
         if (!sab.on) {
           this.avatar.setSaberOn(true, this.game.audio, this.pos);
@@ -1443,6 +1475,7 @@ export class Player {
     }
     const spaceAny = this.game.space as unknown as { hitHangarRadius?: (c: THREE.Vector3, r: number, d: number) => number };
     spaceAny?.hitHangarRadius?.(chest.clone().addScaledVector(f, 3.2), 6.5, 45);
+    this.onForcePush?.(chest, f);
     this.game.research.log('force_push', { affected: n });
   }
 
@@ -2061,11 +2094,17 @@ export class Player {
       o66.respawnAtCheckpoint();
       return;
     }
+    const camp = (this.game as unknown as { campaign?: { active?: boolean; respawnAtCheckpoint?: () => void } }).campaign;
+    if (camp?.active && camp.respawnAtCheckpoint) {
+      camp.respawnAtCheckpoint();
+      return;
+    }
     this.place(this.respawnPoint.x, this.respawnPoint.z, this.yaw);
   }
 
   clampWorld() {
-    const lim = this.game.order66?.active ? 2600 : 1350;
+    const campActive = !!(this.game as unknown as { campaign?: { active?: boolean } }).campaign?.active;
+    const lim = campActive ? 8500 : this.game.order66?.active ? 2600 : 1350;
     this.pos.x = clamp(this.pos.x, -lim, lim);
     this.pos.z = clamp(this.pos.z, -lim, lim);
   }
@@ -2080,6 +2119,7 @@ export class Player {
     if (this.dead) {
       this.clearFlashVisuals();
       av.update(dt);
+      av.syncMaceWinduSkin();
       sab.on = false;
       sab.update(dt, true, false);
       return;
@@ -2159,6 +2199,10 @@ export class Player {
         this.smoothDir.lerp(_d, k).normalize();
       }
       sab.pose(this.smoothHilt, this.smoothDir);
+      if (av.maceWinduMissingArm) {
+        sab.hiltLocal.x = Math.abs(sab.hiltLocal.x) + 0.08;
+        sab.pose(sab.hiltLocal, this.smoothDir);
+      }
       const sprintingOneHand = this.sprintPoseBlend > 0.35 && !this.swing && !this.blockHeld;
       const twoHanded = !castingLeft && !sprintingOneHand && (STANCES[this.stance].twoHanded || !!this.swing || this.blockBlend > 0.25);
       poseAvatarToSaber(av, twoHanded, swingPose.twistYaw, swingPose.twistPitch);
@@ -2217,7 +2261,14 @@ export class Player {
     }
     sab.vaapadIntensity = this.isVaapad && armed ? clamp(this.vaapadResonance / 100, 0, 1) : 0;
     sab.unblockableGlow = this.swing?.unblockable ? 1 : 0;
-    sab.update(dt, (armed || !!this.saberThrow) && !this.isRolling, (!!this.swing && this.bladeActive) || !!this.saberThrow);
+    if (this.saberLocked) {
+      sab.on = false;
+      sab.group.visible = false;
+      sab.update(dt, false, false);
+    } else {
+      sab.update(dt, (armed || !!this.saberThrow) && !this.isRolling, (!!this.swing && this.bladeActive) || !!this.saberThrow);
+    }
+    av.syncMaceWinduSkin();
   }
 
   private updateStrikeAndGripFX(dt: number) {

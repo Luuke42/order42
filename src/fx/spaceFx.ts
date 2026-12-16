@@ -33,6 +33,7 @@ export class HyperspaceTunnelFX {
   private elapsed = 0;
   private tunnelDuration = 1.08;
   private exitDuration = 0.72;
+  private theme: 'blue' | 'red' = 'blue';
   private jumpSoundPlayed = false;
   private exitPlayed = false;
   private built = false;
@@ -74,6 +75,7 @@ export class HyperspaceTunnelFX {
         uTime: { value: 0 },
         uOpacity: { value: 1 },
         uExit: { value: 0 },
+        uRedMix: { value: 0 },
       },
       vertexShader: `
         varying vec3 vLocalPos;
@@ -86,6 +88,7 @@ export class HyperspaceTunnelFX {
         uniform float uTime;
         uniform float uOpacity;
         uniform float uExit;
+        uniform float uRedMix;
         varying vec3 vLocalPos;
         ${vortexGLSL}
         void main() {
@@ -102,21 +105,22 @@ export class HyperspaceTunnelFX {
           float plasma = clamp(n1 * 0.45 + n2 * 0.55, 0.0, 1.0);
           float veins = smoothstep(0.56, 0.88, plasma) * 0.72 + smoothstep(0.68, 0.96, streaks) * 0.52;
 
-          // Bright Star Wars movie lightspeed palette: rich cobalt -> electric cerulean -> brilliant cyan -> searing white!
-          vec3 deepCobalt   = vec3(0.065, 0.25, 0.74);
-          vec3 brightBlue   = vec3(0.18, 0.62, 1.00);
-          vec3 electricCyan = vec3(0.58, 0.93, 1.00);
-          vec3 searingWhite = vec3(1.22, 1.38, 1.50);
+          // Blue movie lightspeed palette blended smoothly with crimson-scarlet Unknown Regions hyperspace when uRedMix > 0
+          vec3 deepCol  = mix(vec3(0.065, 0.25, 0.74), vec3(0.38, 0.015, 0.045), uRedMix);
+          vec3 midCol   = mix(vec3(0.18, 0.62, 1.00),  vec3(0.92, 0.09, 0.14),   uRedMix);
+          vec3 hiCol    = mix(vec3(0.58, 0.93, 1.00),  vec3(1.00, 0.42, 0.52),   uRedMix);
+          vec3 coreCol  = mix(vec3(1.22, 1.38, 1.50),  vec3(1.48, 1.14, 1.22),   uRedMix);
 
-          vec3 col = mix(deepCobalt, brightBlue, smoothstep(0.16, 0.62, plasma));
-          col = mix(col, electricCyan, smoothstep(0.46, 0.84, plasma));
-          col = mix(col, searingWhite, clamp(veins, 0.0, 1.0));
+          vec3 col = mix(deepCol, midCol, smoothstep(0.16, 0.62, plasma));
+          col = mix(col, hiCol, smoothstep(0.46, 0.84, plasma));
+          col = mix(col, coreCol, clamp(veins, 0.0, 1.0));
 
-          // Bright forward & aft bore glow so looking ahead (or backward) sees a radiant white-cyan lightspeed core
+          // Bright forward & aft bore glow so looking ahead (or backward) sees a radiant lightspeed core
           float fwdCore = smoothstep(0.35, 0.985, d.z);
           float aftCore = smoothstep(0.55, 0.99, -d.z) * 0.55;
-          col = mix(col, searingWhite, clamp(fwdCore * 0.88 + aftCore, 0.0, 0.95));
-          col += vec3(0.45, 0.82, 1.05) * uExit * 0.55;
+          col = mix(col, coreCol, clamp(fwdCore * 0.88 + aftCore, 0.0, 0.95));
+          vec3 exitGlow = mix(vec3(0.45, 0.82, 1.05), vec3(1.08, 0.22, 0.30), uRedMix);
+          col += exitGlow * uExit * 0.55;
 
           gl_FragColor = vec4(col, uOpacity);
         }
@@ -141,6 +145,7 @@ export class HyperspaceTunnelFX {
       uniforms: {
         uTime: { value: 0 },
         uOpacity: { value: 0.82 },
+        uRedMix: { value: 0 },
       },
       vertexShader: `
         varying vec2 vUv;
@@ -154,6 +159,7 @@ export class HyperspaceTunnelFX {
       fragmentShader: `
         uniform float uTime;
         uniform float uOpacity;
+        uniform float uRedMix;
         varying vec2 vUv;
         varying vec3 vPos;
         ${vortexGLSL}
@@ -164,7 +170,9 @@ export class HyperspaceTunnelFX {
           float fine = hsNoise(vec2(sin(ang * 16.0 + ribbon * 2.0) * 2.6, zFlow * 2.6));
           float endFade = smoothstep(0.0, 0.16, vUv.y) * (1.0 - smoothstep(0.84, 1.0, vUv.y));
           float alpha = (smoothstep(0.42, 0.86, ribbon) * 0.58 + smoothstep(0.62, 0.95, fine) * 0.48) * endFade * uOpacity;
-          vec3 col = mix(vec3(0.28, 0.80, 1.0), vec3(1.15, 1.35, 1.48), smoothstep(0.55, 0.92, fine));
+          vec3 colA = mix(vec3(0.28, 0.80, 1.0), vec3(0.96, 0.14, 0.22), uRedMix);
+          vec3 colB = mix(vec3(1.15, 1.35, 1.48), vec3(1.50, 1.10, 1.20), uRedMix);
+          vec3 col = mix(colA, colB, smoothstep(0.55, 0.92, fine));
           gl_FragColor = vec4(col, alpha);
         }
       `,
@@ -306,17 +314,35 @@ export class HyperspaceTunnelFX {
     this.group.add(m);
   }
 
+  private applyThemeColors(theme: 'blue' | 'red') {
+    const isRed = theme === 'red';
+    const redMix = isRed ? 1 : 0;
+    this.enclosureMat.uniforms.uRedMix.value = redMix;
+    this.innerTubeMat.uniforms.uRedMix.value = redMix;
+    this.tunnelLight.color.setHex(isRed ? 0xff3a48 : 0x8ceaff);
+    (this.streakLines.material as THREE.LineBasicMaterial).color.setHex(isRed ? 0xffcdd4 : 0xecfcff);
+    this.apexMat.color.setHex(isRed ? 0xff7082 : 0xd4f7ff);
+    this.flashMat.color.setHex(isRed ? 0xff5a6e : 0xd8f8ff);
+    const emisHex = isRed ? 0xff283c : 0x6ae0ff;
+    for (let i = 0; i < this.tunnelMats.length; i++) {
+      this.tunnelMats[i].emissive.setHex(emisHex);
+    }
+  }
+
   /**
    * Trigger a 2-stage Star Wars hyperspace arrival:
    * 1) `tunnelDuration` (~1.08s) of pure enclosed lightspeed tunnel flight
    * 2) `exitDuration` (~0.72s) reversion flash, boom & tunnel expansion into realspace
+   * Supports `'blue'` (classic Republic/Alliance) and `'red'` (crimson Unknown Regions hyperspace).
    */
-  trigger(tunnelDuration = 1.08, exitDuration = 0.72) {
+  trigger(tunnelDuration = 1.08, exitDuration = 0.72, theme: 'blue' | 'red' = 'blue') {
     this.ensureTunnelModel();
     this.active = true;
     this.elapsed = 0;
     this.tunnelDuration = Math.max(0.5, tunnelDuration);
     this.exitDuration = Math.max(0.45, exitDuration);
+    this.theme = theme;
+    this.applyThemeColors(theme);
     this.jumpSoundPlayed = false;
     this.exitPlayed = false;
     this.group.visible = true;
@@ -466,7 +492,7 @@ export class HyperspaceTunnelFX {
       this.exitPlayed = true;
       this.game.audio.hyperspaceExit();
       this.game.audio.playHyperspaceExitSting();
-      this.game.hud.flare('#9eeeff', 0.88, 0.5, 0.5, 0.42);
+      this.game.hud.flare(this.theme === 'red' ? '#ff586c' : '#9eeeff', 0.88, 0.5, 0.5, 0.42);
       this.game.cam.shake(0.32);
       // Surge forward out of lightspeed into combat cruise!
       ship.speed = Math.max(ship.speed, ship.spec.cruiseMin + ship.spec.cruiseSpan * 0.92);

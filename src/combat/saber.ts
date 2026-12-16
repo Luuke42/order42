@@ -644,6 +644,10 @@ export function bladePose(
 export function poseAvatarToSaber(avatar: Avatar, twoHanded: boolean, twistYaw: number, twistPitch: number) {
   avatar.twist(twistYaw, twistPitch, 0);
   const hilt = avatar.saber.hiltLocal;
+  if (avatar.maceWinduMissingArm) {
+    avatar.reach('L', hilt, 1);
+    return;
+  }
   avatar.reach('R', hilt, 1);
   if (twoHanded) {
     const lowerGrip = _off.copy(hilt).addScaledVector(avatar.saber.dirLocal, -0.16);
