@@ -32,12 +32,16 @@ export class SaberWorkbench {
   private cfg: SaberConfig = loadSaberConfig();
   private yaw = 0.55;
   private pitch = 0.16;
-  private dist = 0.72;
+  private dist = 0.78;
+  private targetYaw = 0.55;
+  private targetPitch = 0.16;
+  private targetDist = 0.78;
   private autoSpin = true;
   private autoResumeT = 0;
   private bladeLit = false;
   private uiBound = false;
   private dragging = false;
+  private dragPointerId = -1;
   private lastX = 0;
   private lastY = 0;
   private pinchDist = 0;
@@ -67,9 +71,12 @@ export class SaberWorkbench {
       this.saber.on = false;
       this.saber.update(0, true, false);
     }
-    this.yaw = 0.58;
-    this.pitch = 0.16;
-    this.dist = this.cfg.bladeConfig === 'staff' ? 1.05 : 0.72;
+    this.yaw = 0.42;
+    this.pitch = 0.22;
+    this.dist = this.cfg.bladeConfig === 'staff' ? 1.05 : 0.78;
+    this.targetYaw = this.yaw;
+    this.targetPitch = this.pitch;
+    this.targetDist = this.dist;
     this.autoSpin = true;
     this.autoResumeT = 0;
     this.active = true;
@@ -103,16 +110,16 @@ export class SaberWorkbench {
   }
 
   public orbit(dYaw: number, dPitch: number): void {
-    this.yaw += dYaw;
-    this.pitch = Math.max(-1.05, Math.min(1.05, this.pitch + dPitch));
+    this.targetYaw += dYaw;
+    this.targetPitch = Math.max(-1.05, Math.min(1.05, this.targetPitch + dPitch));
     this.autoSpin = false;
     this.autoResumeT = 4.0;
   }
 
   public zoom(mult: number): void {
     const minD = 0.36;
-    const maxD = this.bladeLit ? 3.2 : 1.75;
-    this.dist = Math.max(minD, Math.min(maxD, this.dist * mult));
+    const maxD = this.bladeLit ? 3.8 : 2.1;
+    this.targetDist = Math.max(minD, Math.min(maxD, this.targetDist * mult));
   }
 
   public toggleIgnite(): void {
@@ -123,12 +130,12 @@ export class SaberWorkbench {
     }
     if (this.bladeLit) {
       this.audio.saberOn();
-      // Pull camera out gracefully so the full glowing plasma blade is framed cleanly
-      const targetDist = this.cfg.bladeConfig === 'staff' ? 2.55 : 1.85;
-      if (this.dist < targetDist) this.dist = targetDist;
+      // Pull camera out gracefully so the entire horizontal glowing plasma blade(s) frame cleanly left of the panel
+      const wanted = this.cfg.bladeConfig === 'staff' ? 2.85 : 2.15;
+      if (this.targetDist < wanted) this.targetDist = wanted;
     } else {
       this.audio.saberOff();
-      if (this.dist > 1.2) this.dist = this.cfg.bladeConfig === 'staff' ? 1.05 : 0.72;
+      if (this.targetDist > 1.35) this.targetDist = this.cfg.bladeConfig === 'staff' ? 1.05 : 0.78;
     }
     this.syncIgniteButton();
   }
@@ -150,13 +157,23 @@ export class SaberWorkbench {
       if (this.autoResumeT <= 0) this.autoSpin = true;
     }
     if (this.autoSpin) {
-      this.yaw += 0.38 * dt;
+      this.targetYaw += 0.34 * dt;
     }
 
-    // Gentle floating levitation & rotating holoprojector rings
+    const dampK = 1 - Math.exp(-12 * dt);
+    this.yaw += (this.targetYaw - this.yaw) * dampK;
+    this.pitch += (this.targetPitch - this.pitch) * dampK;
+    this.dist += (this.targetDist - this.dist) * dampK;
+
+    // Horizontal orientation hovering cleanly above the holoprojector pedestal so neither single nor dual-blade clips!
     const now = performance.now() * 0.001;
-    this.saber.group.position.y = Math.sin(now * 1.9) * 0.012 + (this.cfg.bladeConfig === 'staff' ? 0.18 : 0.06);
-    this.saber.group.rotation.set(0, 0, this.bladeLit ? -0.34 : -0.46);
+    const isStaff = this.cfg.bladeConfig === 'staff';
+    this.saber.group.position.set(
+      this.bladeLit && !isStaff ? 0.42 : 0,
+      0.08 + Math.sin(now * 1.9) * 0.014,
+      0,
+    );
+    this.saber.group.rotation.set(0, 0, Math.PI * 0.5);
     this.saber.vaapadIntensity = this.cfg.crystalColor === 'amethyst' && this.bladeLit ? 0.42 : 0;
     this.saber.update(dt, true, false);
     this.audio.hum(this.saber.extended, this.bladeLit ? 3.2 : 0);
@@ -165,7 +182,7 @@ export class SaberWorkbench {
       this.holoRings[i].rotation.z += (i % 2 === 0 ? 0.45 : -0.32) * dt;
     }
 
-    // Offset look center slightly left so the hilt sits cleanly beside the right selector panel
+    // Offset look center slightly left so the horizontal hilt & blades sit cleanly beside the right selector panel
     const aspect = innerWidth / Math.max(1, innerHeight);
     if (Math.abs(this.cam.aspect - aspect) > 1e-4) {
       this.cam.aspect = aspect;
@@ -173,13 +190,12 @@ export class SaberWorkbench {
     }
     const cosP = Math.cos(this.pitch);
     const sinP = Math.sin(this.pitch);
-    const focusY = this.bladeLit ? (this.cfg.bladeConfig === 'staff' ? 0.02 : 0.42) : 0.02;
-    const rightBias = innerWidth > 860 ? 0.14 * this.dist : 0;
+    const focusY = 0.08;
+    const rightBias = innerWidth > 860 ? 0.16 * this.dist : 0;
     const cx = Math.sin(this.yaw) * cosP * this.dist;
     const cy = focusY + sinP * this.dist;
     const cz = Math.cos(this.yaw) * cosP * this.dist;
 
-    // Shift camera target slightly to the right in camera space so the lightsaber sits centered in the open left viewport
     const camRightX = Math.cos(this.yaw);
     const camRightZ = -Math.sin(this.yaw);
     this.cam.position.set(cx + camRightX * rightBias, cy, cz + camRightZ * rightBias);
@@ -371,6 +387,8 @@ export class SaberWorkbench {
           this.bladeLit = true;
           this.syncIgniteButton();
         }
+        const wanted = next.bladeConfig === 'staff' ? 2.85 : 2.15;
+        if (this.targetDist < wanted) this.targetDist = wanted;
       } else {
         this.audio.dialogueChime('passive');
       }
@@ -389,21 +407,34 @@ export class SaberWorkbench {
     const canvas = this.renderer.domElement;
     canvas.addEventListener('pointerdown', (e) => {
       if (!this.active) return;
+      e.preventDefault();
       this.dragging = true;
+      this.dragPointerId = e.pointerId;
       this.lastX = e.clientX;
       this.lastY = e.clientY;
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch { /* ignore unsupported capture */ }
     });
-    window.addEventListener('pointermove', (e) => {
-      if (!this.active || !this.dragging) return;
+    canvas.addEventListener('pointermove', (e) => {
+      if (!this.active || !this.dragging || e.pointerId !== this.dragPointerId) return;
+      e.preventDefault();
       const dx = e.clientX - this.lastX;
       const dy = e.clientY - this.lastY;
       this.lastX = e.clientX;
       this.lastY = e.clientY;
       this.orbit(-dx * 0.009, dy * 0.007);
     });
-    window.addEventListener('pointerup', () => {
+    const endDrag = (e: PointerEvent) => {
+      if (!this.dragging || e.pointerId !== this.dragPointerId) return;
       this.dragging = false;
-    });
+      this.dragPointerId = -1;
+      try {
+        if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+      } catch { /* ignore */ }
+    };
+    canvas.addEventListener('pointerup', endDrag);
+    canvas.addEventListener('pointercancel', endDrag);
     canvas.addEventListener(
       'wheel',
       (e) => {

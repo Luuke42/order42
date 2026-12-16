@@ -220,6 +220,9 @@ const hangarAssetCache: Partial<Record<FotgHangarAssetKey, THREE.Group>> = {};
 const hangarAssetPending: Partial<Record<FotgHangarAssetKey, Promise<THREE.Group | null>>> = {};
 
 let fotgBaseUrl = './assets/fotg/';
+export function setFotgBaseUrl(base: string): void {
+  if (base) fotgBaseUrl = base.endsWith('/') ? base : `${base}/`;
+}
 let coruscantTex: THREE.Texture | null = null;
 let loaded = false;
 

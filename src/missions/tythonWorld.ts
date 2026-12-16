@@ -1212,6 +1212,7 @@ export class TythonWorld {
   readonly obbs: OBB[] = [];
 
   active = false;
+  freeRoamMode = false;
   private built = false;
   private elapsed = 0;
 
@@ -1381,6 +1382,7 @@ export class TythonWorld {
   }
 
   getRebelBaseTier(): number {
+    if (this.freeRoamMode) return 7;
     let tier = 0;
     if (this.progress.firstTempleDone) tier++;
     if (this.progress.townsLiberated[0]) tier++;
@@ -1439,41 +1441,52 @@ export class TythonWorld {
     return 0;
   }
 
-  /** Activate Tython planet at a specific Act III/IV checkpoint (5..9 Act III, 10 Act IV Monolith Finale, 11 Complete Free-Roam). */
+  /** Activate Tython planet at a specific Act III/IV checkpoint (5..9 Act III, 10 Act IV Monolith Finale, 11 Complete Free-Roam, or freeRoam = true sandbox). */
   enter(
     maceEta2: Ship | null,
     maceSkin: MaceWinduSkin | null,
     savedProgress: TythonProgressState | null,
     startCp: number,
+    freeRoam = false,
   ): void {
     if (!this.built) {
       this.buildWorld(maceEta2);
       this.built = true;
     }
     this.active = true;
+    this.freeRoamMode = freeRoam;
     this.group.visible = true;
     this.elapsed = 0;
 
     // Apply saved or checkpoint-derived Tython progress
     this.progress = savedProgress ? { ...defaultTythonProgress(), ...savedProgress, townsLiberated: [...savedProgress.townsLiberated] as [boolean, boolean, boolean] } : defaultTythonProgress();
 
-    if (startCp >= 6) {
-      this.progress.firstTempleDone = true;
+    if (freeRoam) {
+      // Tython Free Roam: Full Samurai-Jedi armor, Battle-Droid arm, purified white staff, ALL Rebel ships unlocked,
+      // all temples / towns / patrols active, and ZERO forced linear story cutscene locks!
       this.progress.droidArmEquipped = true;
       this.progress.samuraiOutfitEquipped = true;
-    }
-    if (startCp >= 7) {
-      this.progress.sithTempleDone = true;
-      this.progress.whillsTempleDone = true;
-    }
-    if (startCp >= 9) {
-      this.progress.atatDefeated = true;
-    }
-    if (startCp === 10) {
-      this.progress.act4Completed = false;
-    }
-    if (startCp >= 11) {
       this.progress.act4Completed = true;
+      this.progress.act4Ending = 'light';
+    } else {
+      if (startCp >= 6) {
+        this.progress.firstTempleDone = true;
+        this.progress.droidArmEquipped = true;
+        this.progress.samuraiOutfitEquipped = true;
+      }
+      if (startCp >= 7) {
+        this.progress.sithTempleDone = true;
+        this.progress.whillsTempleDone = true;
+      }
+      if (startCp >= 9) {
+        this.progress.atatDefeated = true;
+      }
+      if (startCp === 10) {
+        this.progress.act4Completed = false;
+      }
+      if (startCp >= 11) {
+        this.progress.act4Completed = true;
+      }
     }
 
     // Apply Mace Windu Act III/IV outfit & arm state
@@ -1488,10 +1501,10 @@ export class TythonWorld {
       maceSkin.setSamuraiJediOutfit(this.progress.samuraiOutfitEquipped);
     }
 
-    // Ensure white lightsaber (and staff if First Temple completed)
+    // Ensure white lightsaber (and staff if First Temple completed or Free Roam active)
     const cfg = loadSaberConfig();
     cfg.crystalColor = 'white';
-    if (this.progress.firstTempleDone) cfg.bladeConfig = 'staff';
+    if (this.progress.firstTempleDone || freeRoam) cfg.bladeConfig = 'staff';
     saveSaberConfig(cfg);
     this.game.player.applySaberConfig(cfg);
     this.game.player.setSaberLocked(false);
@@ -1546,6 +1559,7 @@ export class TythonWorld {
 
   exit(): void {
     this.active = false;
+    this.freeRoamMode = false;
     this.group.visible = false;
     this.podraceActive = false;
     this.act4Stage = 'idle';
@@ -3326,6 +3340,16 @@ export class TythonWorld {
       };
     }
 
+    if (this.freeRoamMode) {
+      return {
+        stageTag: 'TYTHON FREE ROAM // REBEL BASE TIER 7/7',
+        title: 'Explore Planet Tython Freely',
+        detail: `All 8 Rebel starfighters, Workbench, Podrace circuit, Whills Temples, 3 Imperial towns (${townsDone}/3 liberated) & patrols active.`,
+        waypoint: null,
+        completed: false,
+      };
+    }
+
     if (!this.progress.firstTempleDone) {
       return {
         stageTag: `ACT III // TYTHON (BASE TIER ${tier}/7)`,
@@ -4035,8 +4059,8 @@ export class TythonWorld {
       this.monolithThrawn.syncPose(this.elapsed, this.monolithThrawnState, dt);
     }
 
-    // 2. Auto-trigger Act IV when approaching Tython Mountain Monolith (< 44m) after AT-AT defeated!
-    if (this.act4Stage === 'idle' && !this.progress.act4Completed && this.progress.atatDefeated) {
+    // 2. Auto-trigger Act IV when approaching Tython Mountain Monolith (< 44m) after AT-AT defeated (never in Free Roam)!
+    if (!this.freeRoamMode && this.act4Stage === 'idle' && !this.progress.act4Completed && this.progress.atatDefeated) {
       if (fp.distanceTo(TYTHON_MONOLITH_POS) < 44 && !isDialogueOpen()) {
         this.beginAct4MonolithSequence();
         return;

@@ -24,6 +24,8 @@ const _hudAim = new THREE.Vector3();
  */
 const css = `
 #hud{position:fixed;inset:0;pointer-events:none;font-family:'Segoe UI',Inter,system-ui,-apple-system,Roboto,sans-serif;color:#eef6ff;text-shadow:0 1px 2px rgba(0,0,0,.6);user-select:none;-webkit-user-select:none}
+#hud.showcase-hidden{display:none !important}
+#touchUI.showcase-hidden{display:none !important}
 #hud .panel{position:absolute;background:linear-gradient(155deg,rgba(10,16,26,.84),rgba(6,10,18,.88));clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px);padding:6px 10px;border:1px solid rgba(95,212,255,.20);box-shadow:0 4px 14px rgba(0,0,0,.32)}
 #zone{top:max(10px,env(safe-area-inset-top));left:max(10px,env(safe-area-inset-left));font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;padding:5px 11px;border-left:2.5px solid #38d4ff}
 #zone b{font-size:13px;font-weight:800;display:block;letter-spacing:.07em;color:#fff}

@@ -8,6 +8,7 @@ import {
   loadFotgAssets,
   preloadFotgCockpits,
   preloadFotgHangarAssets,
+  setFotgBaseUrl,
 } from './entities/fotgModels';
 import { loadCloneTrooperSource } from './entities/cloneTrooper';
 import { preloadTerrainPhotoTextures } from './world/terrainTextures';
@@ -15,13 +16,21 @@ import { Order66Mission } from './missions/order66';
 import { EscapeOrderCampaign } from './missions/campaign';
 import { SULLUST_HANGAR_SHIPS } from './missions/sullust';
 import { JEDI_HANGAR_SHIPS } from './missions/jediStarfighter';
-import { ASSAULT_ERAS, ASSAULT_MAPS, ASSAULT_SHIPS, AssaultEra, AssaultFaction, AssaultMapId, AssaultSplitscreenMode, AssaultStatus } from './modes/starshipAssault';
+import { ASSAULT_ERAS, ASSAULT_MAPS, ASSAULT_SHIPS, AssaultEra, AssaultFaction, AssaultMapId, AssaultSplitscreenMode, AssaultStatus, getCanonMapShips } from './modes/starshipAssault';
 import { PODRACE_CIRCUITS, PodraceCircuitId } from './modes/tatooinePodrace';
 import { AIRSPEEDER_ROSTER, AirspeederId, AirspeederSpec, CORUSCANT_MODES, CoruscantModeKind } from './modes/coruscantSpeeder';
 import { getPodracerSpec, PODRACER_ROSTER, PodracerId, PodracerSpec } from './vehicles/hover';
 import type { ShipVariant } from './vehicles/ship';
 import { BattlefrontDestId, BattlefrontLoader, getGalaxyImageUrl, planetImageUrl } from './ui/battlefrontLoader';
 import { GalaxyFocusId, GalaxyHighlighter } from './ui/galaxyHighlight';
+import {
+  getShowcaseItemsByCategory,
+  MenuPreview3D,
+  type MenuPreviewSpec,
+  SHOWCASE_CATEGORIES,
+  type ShowcaseCategoryId,
+  type ShowcaseItem,
+} from './ui/menuPreview3d';
 import { alignmentLabel, getAlignmentState, isDialogueOpen } from './ui/dialogue';
 import {
   checkForUpdates,
@@ -37,7 +46,8 @@ import {
 
 (window as unknown as { __MERIDIAN_BOOTED__?: boolean }).__MERIDIAN_BOOTED__ = true;
 
-// Ensure CSS background variables point to the active asset base (Vite, APK, or GitHub Pages)
+// Ensure CSS background variables and FotG asset base point to the active asset base (Vite, APK, or GitHub Pages)
+setFotgBaseUrl(assetUrl('assets/fotg/'));
 document.documentElement.style.setProperty('--galaxy-bg', `url('${getGalaxyImageUrl()}')`);
 document.documentElement.style.setProperty('--saber-bg', `url('${assetUrl('icons/saber-bg.jpg')}')`);
 
@@ -64,13 +74,22 @@ const coruscantSetup = document.getElementById('coruscantSetup')!;
 const optionsView = document.getElementById('optionsView')!;
 const debugView = document.getElementById('debugView')!;
 const creditsView = document.getElementById('creditsView')!;
+const creditsRoll = document.getElementById('creditsRoll')!;
+const creditsToggleBtn = document.getElementById('creditsToggleBtn') as HTMLButtonElement;
+const creditsRestartBtn = document.getElementById('creditsRestartBtn') as HTMLButtonElement;
 const showcaseView = document.getElementById('showcaseView')!;
+const showcaseHeading = document.getElementById('showcaseHeading')!;
+const showcaseCrumb = document.getElementById('showcaseCrumb')!;
 const showcaseGrid = document.getElementById('showcaseGrid')!;
+const showcaseBackCatBtn = document.getElementById('showcaseBackCatBtn') as HTMLButtonElement;
 const showcase3dOverlay = document.getElementById('showcase3dOverlay')!;
+const showcase3dDragLayer = document.getElementById('showcase3dDragLayer')!;
 const sc3dKicker = document.getElementById('sc3dKicker')!;
 const sc3dTitle = document.getElementById('sc3dTitle')!;
 const sc3dMeta = document.getElementById('sc3dMeta')!;
 const sc3dCredit = document.getElementById('sc3dCredit')!;
+const sc3dFeatureBar = document.getElementById('sc3dFeatureBar')!;
+const sc3dResetCamBtn = document.getElementById('sc3dResetCamBtn') as HTMLButtonElement;
 const sc3dBackBtn = document.getElementById('sc3dBackBtn') as HTMLButtonElement;
 const swScreenWipe = document.getElementById('swScreenWipe')!;
 
@@ -116,7 +135,7 @@ const saMapCards = document.getElementById('saMapCards')!;
 const saFactionCards = document.getElementById('saFactionCards')!;
 const saShipCards = document.getElementById('saShipCards')!;
 const saPlanetStage = document.getElementById('saPlanetStage')!;
-const saPlanetImg = document.getElementById('saPlanetImg') as HTMLImageElement;
+const menuPreview3dCanvas = document.getElementById('menuPreview3d') as HTMLCanvasElement;
 const saPlanetTitle = document.getElementById('saPlanetTitle')!;
 const saPlanetSub = document.getElementById('saPlanetSub')!;
 const saBackBtn = document.getElementById('saBackBtn') as HTMLButtonElement;
@@ -143,8 +162,6 @@ const arKpiDmg = document.getElementById('arKpiDmg')!;
 const arKpiKd = document.getElementById('arKpiKd')!;
 const arSortieMeta = document.getElementById('arSortieMeta')!;
 const arPlayerShips = document.getElementById('arPlayerShips')!;
-const arBannerAllImg = document.getElementById('arBannerAllImg') as HTMLImageElement | null;
-const arBannerEmpImg = document.getElementById('arBannerEmpImg') as HTMLImageElement | null;
 const arColAllName = document.getElementById('arColAllName')!;
 const arColAllTag = document.getElementById('arColAllTag')!;
 const arColEmpName = document.getElementById('arColEmpName')!;
@@ -161,7 +178,6 @@ const arMenuBtn = document.getElementById('arMenuBtn') as HTMLButtonElement;
 
 const assaultShipPicker = document.getElementById('assaultShipPicker')!;
 const rspSub = document.getElementById('rspSub')!;
-const rspPreviewImg = document.getElementById('rspPreviewImg') as HTMLImageElement | null;
 const rspShipCards = document.getElementById('rspShipCards')!;
 const rspShipStats = document.getElementById('rspShipStats')!;
 const rspDeployBtn = document.getElementById('rspDeployBtn') as HTMLButtonElement;
@@ -386,6 +402,7 @@ let loadingPromise: Promise<Game | null> | null = null;
 
 // Pre-launch option state so Options menu works immediately before 3D engine is loaded
 const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && innerWidth < 1024);
+const menuPreview3d = new MenuPreview3D(menuPreview3dCanvas, saPlanetStage, menuOverlay, isMobileDevice);
 const isTauriDesktopApp = Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
 let savedGfx: GraphicsMode = isMobileDevice ? 'mobile' : 'pc';
 try {
@@ -434,6 +451,7 @@ type SquadronMissionId =
   | 'geonosis_jedi'
   | 'escape_order_campaign'
   | 'escape_order_tython'
+  | 'tython_free_roam'
   | 'escape_order_monolith'
   | 'order66_campaign'
   | 'republic_commando';
@@ -445,7 +463,7 @@ interface SquadronMissionMeta {
   series: string;
   subtitle: string;
   description: string;
-  planetAsset: string;
+  accent: string;
   focus: GalaxyFocusId;
   actionLabel: string;
 }
@@ -458,7 +476,7 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
     series: 'Rogue Squadron 3D / Mission 03',
     subtitle: 'Chorax Fog Basin / X-Wing Briefing & Escort',
     description: 'Receive Admiral Ackbar X-Wing tactical briefing, locate the crashed Lambda shuttle Nonnah in the Chorax lake mist, defend it from walkers and TIE Bombers, and escort its liftoff.',
-    planetAsset: 'assets/maps/scarif.jpg',
+    accent: '#5cead8',
     focus: 'nonnah',
     actionLabel: 'Mission Briefing',
   },
@@ -469,7 +487,7 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
     series: 'Rogue Squadron 3D / Mission 14',
     subtitle: 'Volcanic Caldera / X-Wing Briefing & 3D Rebel Hangar',
     description: 'Receive Admiral Ackbar tactical briefing, deploy in the T-65B X-Wing or 3D Rebel Hangar fleet, collapse Sullust magma laser shields across 6 transmitters, and destroy 4 magma capacitors.',
-    planetAsset: 'assets/maps/sullust.jpg',
+    accent: '#ff8a46',
     focus: 'sullust',
     actionLabel: 'Mission Briefing',
   },
@@ -480,7 +498,7 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
     series: 'Star Wars: Jedi Starfighter',
     subtitle: 'Adi Gallia & Nym vs Cavik Toth / 3D Republic Hangar',
     description: 'Launch from the 3D Republic Hangar in Adi Gallia Delta-7 or Jedi Interceptors, unleash chaining Force Lightning Storm, destroy Trihexalon depots with Nym, and defeat Cavik Toth.',
-    planetAsset: 'assets/maps/geonosis.jpg',
+    accent: '#ff9a4a',
     focus: 'geonosis',
     actionLabel: 'Enter Hangar',
   },
@@ -490,8 +508,8 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
     title: 'Escape the Order (Acts I - IV)',
     series: 'Story Campaign / Playable Mace Windu',
     subtitle: 'Coruscant -> Star Destroyer -> Ice Moon -> Tython -> Monolith Finale',
-    description: 'Play as Mace Windu across all 4 Acts: survive Coruscant Level 1313 using only the Force, shatter an Imperial Star Destroyer in your Purple Eta-2, purify a Sith crystal on the Ice Moon, liberate Tython with your Battle-Droid arm and Rebel Base, and ascend the Mountain Monolith for the Darth Jar Jar finale.',
-    planetAsset: 'assets/cards/campaign_escape_order.jpg',
+    description: 'Play as Mace Windu across all 4 Acts: survive Coruscant Level 1313 using only the Force, shatter an Imperial Star Destroyer in your Purple Eta-2, purify a Sith crystal on the Ice Moon, liberate Tython with your Battle-Droid arm and Rebel Base, and ascend the Tython Monolith Summit to face the Shadow Master.',
+    accent: '#c288ff',
     focus: 'escape_campaign',
     actionLabel: 'Start Campaign',
   },
@@ -502,18 +520,29 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
     series: 'Escape the Order / Direct Chapter Jump',
     subtitle: 'Whills Temples / Battle-Droid Arm / Chiss Inquisitors / AT-AT Boss',
     description: 'Jump directly into Act III on explorable Planet Tython: salvage a Battle-Droid right arm and Samurai-Jedi Clone armor, duel Eleventh Sister & Twelfth Brother, liberate 3 Imperial towns to expand your Rebel Base fleet, race the Tython Podrace circuit, and Force-topple an Imperial AT-AT off the stormy western cliffs.',
-    planetAsset: 'assets/cards/campaign_tython.jpg',
+    accent: '#78ecff',
     focus: 'tython',
     actionLabel: 'Deploy to Tython',
   },
   {
+    id: 'tython_free_roam',
+    category: 'on_foot',
+    title: 'Tython Free Roam',
+    series: 'Open World Sandbox / All Gear & Fleet Unlocked',
+    subtitle: 'Mace Cliffside Sanctuary / All Rebel Base Starfighters / Temples & Patrols',
+    description: 'Explore Planet Tython freely with zero forced story locks: full Samurai-Jedi armor, Battle-Droid right arm, purified white lightsaber staff, all Force powers, Lightsaber Workbench, every Rebel Base starfighter unlocked, plus all Whills Temples, Imperial towns, Podrace circuit, and patrols active.',
+    accent: '#68f2c8',
+    focus: 'tython',
+    actionLabel: 'Explore Tython',
+  },
+  {
     id: 'escape_order_monolith',
     category: 'on_foot',
-    title: 'Act IV: Monolith Finale (Darth Jar Jar)',
+    title: 'Act IV: Tython Monolith Summit',
     series: 'Escape the Order / Act IV Climax',
-    subtitle: 'Tython Summit / Thrawn Fakeout / 3-Phase Sith Boss Duel',
-    description: 'Ascend Tython northern summit in full Samurai-Jedi armor with your Purified White Lightsaber Staff. Confront Grand Admiral Thrawn at the obsidian altar, witness the shocking Shadow Master reveal, and duel Darth Jar Jar across 3 For-Honor phases to decide the fate of the Whills.',
-    planetAsset: 'assets/cards/campaign_monolith.jpg',
+    subtitle: 'Tython Summit / Grand Admiral Thrawn / 3-Phase Shadow Master Duel',
+    description: 'Ascend Tython northern summit in full Samurai-Jedi armor with your Purified White Lightsaber Staff. Confront Grand Admiral Thrawn at the obsidian altar, uncover the true Shadow Master behind the Empire, and duel across 3 For-Honor phases to decide the fate of the Whills.',
+    accent: '#ff5670',
     focus: 'monolith',
     actionLabel: 'Ascend Monolith',
   },
@@ -524,7 +553,7 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
     series: 'On Foot Story Campaign / 5 Acts',
     subtitle: 'Coruscant Temple -> Cyberpunk City -> Jungle -> Orbit -> Ice Moon',
     description: 'Survive Directive 66 with your lightsaber and 5 Force powers across 5 connected acts with auto-saving checkpoints, speeder bike chase, ARC-170 orbital escape, and the Ice Moon Holocron.',
-    planetAsset: 'assets/maps/coruscant.jpg',
+    accent: '#7cc8ff',
     focus: 'order66',
     actionLabel: 'Deploy Story',
   },
@@ -535,7 +564,7 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
     series: 'First-Person Tactical Shooter / Delta Squad',
     subtitle: 'Boss, Sev, Fixer & Scorch / Dark Subterranean Hive',
     description: 'Crash-land in a burning LAAT/i inside Stalgasin Hive. Command Delta Squad through dark catacombs, wield the 3-mode DC-17m rifle & wrist vibroblade, breach the foundry blast door, and destroy 3 Core Conduits.',
-    planetAsset: 'assets/cards/mission_republic_commando.jpg',
+    accent: '#5ee8ff',
     focus: 'rc_geonosis',
     actionLabel: 'Deploy Delta Squad',
   },
@@ -546,7 +575,7 @@ const getMissionsInCategory = (cat: MissionCategory = selectedMissionCategory) =
   SQUADRON_MISSIONS.filter((m) => m.category === cat);
 
 let currentView: MenuView = 'main';
-let assaultStep = 0; // 0: Planet -> 1: Era -> 2: Faction -> 3: Starfighter
+let assaultStep = 0; // 0: Era -> 1: Planet -> 2: Faction -> 3: Starfighter
 let podraceStep = 0; // 0: Circuit -> 1: Podracer
 let selectedEra: AssaultEra = 'clone_wars';
 let selectedMap: AssaultMapId = 'coruscant';
@@ -557,8 +586,16 @@ let selectedAssaultP2Ship: ShipVariant = 'v19';
 let selectedSquadronMission: SquadronMissionId = 'nonnah';
 const NONNAH_REBEL_SHIPS = ASSAULT_SHIPS.filter((s) => s.era === 'gcw' && s.faction === 'alliance' && (!s.mapId || s.variant === 'snowspeeder'));
 const JEDI_RESPAWN_SHIPS = ASSAULT_SHIPS.filter((s) => s.era === 'clone_wars' && s.faction === 'alliance' && !s.mapId);
+const getEraAssaultMaps = (era: AssaultEra = selectedEra) =>
+  ASSAULT_MAPS.filter((m) => m.era === era);
+const ensureMapMatchesEra = () => {
+  const eraMaps = getEraAssaultMaps(selectedEra);
+  if (!eraMaps.some((m) => m.id === selectedMap) && eraMaps.length > 0) {
+    selectedMap = eraMaps[0].id;
+  }
+};
 const getMapAssaultShips = (era: AssaultEra, fac: AssaultFaction, map: AssaultMapId = selectedMap) =>
-  ASSAULT_SHIPS.filter((s) => s.era === era && s.faction === fac && (!s.mapId || s.mapId === map));
+  getCanonMapShips(era, fac, map);
 let selectedNonnahShip: ShipVariant = 'starfighter';
 let selectedPodraceCircuit: PodraceCircuitId = 'boonta_eve';
 let selectedPodracer: PodracerId = 'anakin';
@@ -900,23 +937,7 @@ function closeSquadronBriefing(stopVoice = true): void {
 let respawnShipChoice: ShipVariant = 'starfighter';
 let respawnShipOpts: typeof ASSAULT_SHIPS = [];
 
-const eraImageUrl = (era: AssaultEra): string =>
-  era === 'clone_wars' ? assetUrl('assets/maps/era_clone_wars.jpg') : assetUrl('assets/maps/era_gcw.jpg');
-
-const factionImageUrl = (era: AssaultEra, fac: AssaultFaction): string => {
-  if (era === 'clone_wars') {
-    return assetUrl(fac === 'alliance' ? 'assets/cards/faction_republic.jpg' : 'assets/cards/faction_separatist.jpg');
-  }
-  return assetUrl(fac === 'alliance' ? 'assets/cards/faction_rebel.jpg' : 'assets/cards/faction_empire.jpg');
-};
-
-const shipImageUrl = (variant: string): string =>
-  variant === 'eta2_mace'
-    ? assetUrl('assets/cards/campaign_escape_order.jpg')
-    : assetUrl(`assets/cards/ship_${variant}.jpg`);
-const podImageUrl = (id: PodracerId): string => assetUrl(`assets/cards/pod_${id}.jpg`);
-
-/** Automatic dual-path image fallback (`./assets/...` <-> `./public/assets/...`) so previews never 404. */
+/** Automatic dual-path image fallback (`./assets/...` <-> `./public/assets/...`) so planet/backdrop images never 404. */
 function bindImgFallback(img: HTMLImageElement | null) {
   if (!img || img.dataset.fbBound === '1') return;
   img.dataset.fbBound = '1';
@@ -944,11 +965,8 @@ function setImgWithFallback(img: HTMLImageElement | null, url: string) {
   }
 }
 
-bindImgFallback(saPlanetImg);
-bindImgFallback(rspPreviewImg);
-
 let hoverPreview: {
-  img: string;
+  preview: MenuPreviewSpec;
   title: string;
   sub: string;
   focus?: GalaxyFocusId;
@@ -959,9 +977,7 @@ let hoverPreview: {
 let coruscantStep = 0;
 let selectedCoruscantMode: CoruscantModeKind = 'chase';
 let selectedAirspeeder: AirspeederId = 'xj6';
-
-const coruscantCityImageUrl = () => assetUrl('assets/cards/coruscant_city.jpg');
-const speederImageUrl = (id: AirspeederId) => assetUrl(`assets/cards/speeder_${id}.jpg`);
+let showcaseSelectedCategory: ShowcaseCategoryId | null = null;
 
 const syncSpeederStatBars = (sp: AirspeederSpec | null) => {
   if (!sp) {
@@ -1003,13 +1019,15 @@ const updateAssaultPreview = () => {
     currentView !== 'squadrons' &&
     currentView !== 'nonnah' &&
     currentView !== 'podrace' &&
-    currentView !== 'coruscant'
+    currentView !== 'coruscant' &&
+    currentView !== 'showcase'
   ) {
     saPodStats.style.display = 'none';
     saPlanetStage.style.display = 'none';
+    menuPreview3d.syncVisible();
     return;
   }
-  let img = '';
+  let preview: MenuPreviewSpec | null = null;
   let title = '';
   let sub = '';
   const activeCircuit = PODRACE_CIRCUITS.find((c) => c.id === selectedPodraceCircuit) ?? PODRACE_CIRCUITS[0];
@@ -1018,21 +1036,45 @@ const updateAssaultPreview = () => {
       ? 'nonnah'
       : currentView === 'coruscant'
         ? 'coruscant'
-      : currentView === 'podrace'
-        ? (activeCircuit.id === 'malastare_100' ? 'malastare' : 'tatooine')
-        : selectedMap;
+        : currentView === 'podrace'
+          ? (activeCircuit.id === 'malastare_100' ? 'malastare' : 'tatooine')
+          : currentView === 'showcase'
+            ? 'none'
+            : selectedMap;
 
-  if (currentView === 'coruscant') {
+  if (currentView === 'showcase') {
+    syncPodStatBars(null);
+    if (hoverPreview) {
+      preview = hoverPreview.preview;
+      title = hoverPreview.title;
+      sub = hoverPreview.sub;
+    } else if (showcaseSelectedCategory) {
+      const cat = SHOWCASE_CATEGORIES.find((c) => c.id === showcaseSelectedCategory) ?? SHOWCASE_CATEGORIES[0];
+      const items = getShowcaseItemsByCategory(cat.id);
+      const first = items[0];
+      if (first) {
+        preview = { kind: 'showcase', itemId: first.id };
+        title = first.name;
+        sub = `${first.faction} / ${first.role}`;
+      }
+    } else {
+      const cat = SHOWCASE_CATEGORIES[0];
+      preview = { kind: 'showcase', itemId: cat.heroItemId };
+      title = cat.name;
+      sub = cat.subtitle;
+    }
+    focus = 'none';
+  } else if (currentView === 'coruscant') {
     const activeMode = CORUSCANT_MODES.find((m) => m.id === selectedCoruscantMode) ?? CORUSCANT_MODES[0];
     if (coruscantStep === 0 && !hoverPreview?.speederSpec) {
       syncPodStatBars(null);
-      img = hoverPreview?.img ?? coruscantCityImageUrl();
+      preview = hoverPreview?.preview ?? { kind: 'planet', mapId: 'coruscant' };
       title = hoverPreview?.title ?? activeMode.name;
       sub = hoverPreview?.sub ?? `${activeMode.subtitle} - ${activeMode.stats}`;
       focus = 'coruscant';
     } else {
       const sp = hoverPreview?.speederSpec ?? (AIRSPEEDER_ROSTER.find((s) => s.id === selectedAirspeeder) ?? AIRSPEEDER_ROSTER[0]);
-      img = hoverPreview?.img ?? speederImageUrl(sp.id);
+      preview = hoverPreview?.preview ?? { kind: 'speeder', id: sp.id };
       title = hoverPreview?.title ?? `${sp.pilotName} - ${sp.name}`;
       sub = hoverPreview?.sub ?? `${sp.role} / ${sp.weapons}`;
       focus = 'coruscant';
@@ -1041,13 +1083,16 @@ const updateAssaultPreview = () => {
   } else if (currentView === 'podrace') {
     if (podraceStep === 0 && !hoverPreview?.podSpec) {
       syncPodStatBars(null);
-      img = hoverPreview?.img ?? assetUrl(activeCircuit.image);
+      preview = hoverPreview?.preview ?? {
+        kind: 'planet',
+        mapId: activeCircuit.id === 'malastare_100' ? 'malastare' : 'tatooine',
+      };
       title = hoverPreview?.title ?? `${activeCircuit.planet}: ${activeCircuit.name}`;
       sub = hoverPreview?.sub ?? `${activeCircuit.subtitle} - ${activeCircuit.stats}`;
       focus = hoverPreview?.focus ?? activeCircuit.galaxyFocus;
     } else {
       const p = hoverPreview?.podSpec ?? getPodracerSpec(selectedPodracer);
-      img = hoverPreview?.img ?? podImageUrl(p.id);
+      preview = hoverPreview?.preview ?? { kind: 'podracer', id: p.id };
       title = hoverPreview?.title ?? `${p.pilotName} - ${p.craftName}`;
       sub = hoverPreview?.sub ?? `${activeCircuit.name} / ${p.role}`;
       focus = activeCircuit.galaxyFocus;
@@ -1057,13 +1102,7 @@ const updateAssaultPreview = () => {
     syncPodStatBars(null);
     const m = SQUADRON_MISSIONS.find((x) => x.id === selectedSquadronMission) ?? SQUADRON_MISSIONS[0];
     const campSaved = m.id === 'escape_order_campaign' ? EscapeOrderCampaign.getSavedCheckpoint() : null;
-    const defaultAsset =
-      m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 9
-        ? 'assets/cards/campaign_monolith.jpg'
-        : m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 5
-          ? 'assets/cards/campaign_tython.jpg'
-          : m.planetAsset;
-    img = hoverPreview?.img ?? assetUrl(defaultAsset);
+    preview = hoverPreview?.preview ?? { kind: 'mission', id: m.id };
     title = hoverPreview?.title ?? m.title;
     sub = hoverPreview?.sub ?? `${m.series} - ${m.description}`;
     focus = hoverPreview?.focus ?? (m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 9 ? 'monolith' : m.focus);
@@ -1071,40 +1110,41 @@ const updateAssaultPreview = () => {
     syncPodStatBars(null);
     if (currentView === 'nonnah') {
       if (hoverPreview) {
-        img = hoverPreview.img;
+        preview = hoverPreview.preview;
         title = hoverPreview.title;
         sub = hoverPreview.sub;
         focus = hoverPreview.focus ?? 'nonnah';
       } else {
         const s = NONNAH_REBEL_SHIPS.find((x) => x.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
         if (s) {
-          img = shipImageUrl(s.variant);
+          preview = { kind: 'ship', variant: s.variant };
           title = s.name;
           sub = `${s.role} / ${s.stats}`;
         }
         focus = 'nonnah';
       }
     } else if (hoverPreview) {
-      img = hoverPreview.img;
+      preview = hoverPreview.preview;
       title = hoverPreview.title;
       sub = hoverPreview.sub;
       focus = hoverPreview.focus ?? selectedMap;
     } else if (assaultStep === 0) {
-      const m = ASSAULT_MAPS.find((x) => x.id === selectedMap) ?? ASSAULT_MAPS[0];
-      img = planetImageUrl(m.id);
-      title = m.name;
-      sub = m.subtitle;
-      focus = m.id;
-    } else if (assaultStep === 1) {
       const e = ASSAULT_ERAS.find((x) => x.id === selectedEra) ?? ASSAULT_ERAS[0];
-      img = eraImageUrl(e.id);
+      preview = { kind: 'era', era: e.id };
       title = e.name;
       sub = e.subtitle;
       focus = selectedMap;
+    } else if (assaultStep === 1) {
+      ensureMapMatchesEra();
+      const m = ASSAULT_MAPS.find((x) => x.id === selectedMap) ?? getEraAssaultMaps(selectedEra)[0] ?? ASSAULT_MAPS[0];
+      preview = { kind: 'planet', mapId: m.id };
+      title = m.name;
+      sub = m.subtitle;
+      focus = m.id;
     } else if (assaultStep === 2) {
       const e = ASSAULT_ERAS.find((x) => x.id === selectedEra) ?? ASSAULT_ERAS[0];
       const ships = getMapAssaultShips(selectedEra, selectedFaction).map((s) => s.name).join(' / ');
-      img = factionImageUrl(selectedEra, selectedFaction);
+      preview = { kind: 'faction', era: selectedEra, faction: selectedFaction };
       title = selectedFaction === 'alliance' ? e.allianceName : e.empireName;
       sub = ships;
       focus = selectedMap;
@@ -1112,7 +1152,8 @@ const updateAssaultPreview = () => {
       const mapOpts = getMapAssaultShips(selectedEra, selectedFaction);
       const s = mapOpts.find((x) => x.variant === selectedShip) ?? mapOpts[0];
       if (s) {
-        img = shipImageUrl(s.variant);
+        const liv = s.variant === 'firespray' ? (selectedEra === 'clone_wars' ? 'jango' : 'boba') : undefined;
+        preview = { kind: 'ship', variant: s.variant, livery: liv };
         title = s.name;
         sub = `${s.role} / ${s.stats}`;
       }
@@ -1120,15 +1161,16 @@ const updateAssaultPreview = () => {
     }
   }
 
-  // Hide small circular planet badge when the large right-side theater preview stage is open
+  // Hide small circular planet badge when the large right-side live 3D preview stage is open
   galaxyFx.setFocus(focus, false);
-  if (img) {
-    setImgWithFallback(saPlanetImg, img);
+  if (preview) {
     saPlanetTitle.textContent = title;
     saPlanetSub.textContent = sub;
     saPlanetStage.style.display = 'block';
+    menuPreview3d.show(preview);
   } else {
     saPlanetStage.style.display = 'none';
+    menuPreview3d.syncVisible();
   }
 };
 
@@ -1229,8 +1271,9 @@ podP2Prev?.addEventListener('click', (e) => { e.stopPropagation(); cyclePodraceP
 podP2Next?.addEventListener('click', (e) => { e.stopPropagation(); cyclePodraceP2(1); });
 
 const syncAssaultWizardChrome = () => {
+  ensureMapMatchesEra();
   const eraMeta = ASSAULT_ERAS.find((e) => e.id === selectedEra) ?? ASSAULT_ERAS[0];
-  const mapMeta = ASSAULT_MAPS.find((m) => m.id === selectedMap) ?? ASSAULT_MAPS[0];
+  const mapMeta = ASSAULT_MAPS.find((m) => m.id === selectedMap) ?? getEraAssaultMaps(selectedEra)[0] ?? ASSAULT_MAPS[0];
   const facName = selectedFaction === 'alliance' ? eraMeta.allianceName : eraMeta.empireName;
   const shipMeta = getMapAssaultShips(selectedEra, selectedFaction).find((s) => s.variant === selectedShip);
 
@@ -1245,10 +1288,10 @@ const syncAssaultWizardChrome = () => {
 
   const padHints = isControllerActive();
   const tabHint = padHints ? '  [L1 / R1 STEP]' : '';
-  if (assaultStep === 0) saCrumb.textContent = `STEP 1 OF 4 / SELECT PLANET${tabHint}`;
-  else if (assaultStep === 1) saCrumb.textContent = `${mapMeta.name} / SELECT ERA${tabHint}`;
-  else if (assaultStep === 2) saCrumb.textContent = `${mapMeta.name} / ${eraMeta.name} / SELECT FACTION${tabHint}`;
-  else saCrumb.textContent = `${mapMeta.name} / ${eraMeta.name} / ${facName}${shipMeta ? ` / ${shipMeta.name}` : ''}${tabHint}`;
+  if (assaultStep === 0) saCrumb.textContent = `STEP 1 OF 4 / SELECT ERA${tabHint}`;
+  else if (assaultStep === 1) saCrumb.textContent = `${eraMeta.name} / SELECT PLANET${tabHint}`;
+  else if (assaultStep === 2) saCrumb.textContent = `${eraMeta.name} / ${mapMeta.name} / SELECT FACTION${tabHint}`;
+  else saCrumb.textContent = `${eraMeta.name} / ${mapMeta.name} / ${facName}${shipMeta ? ` / ${shipMeta.name}` : ''}${tabHint}`;
 
   saBackBtn.textContent = padHints ? 'Back [B]' : 'Back';
   saLaunchBtn.textContent = assaultStep < 3
@@ -1523,49 +1566,49 @@ hgLaunchBtn.addEventListener('click', (e) => {
 
 const renderAssaultEras = () => {
   saEraCards.innerHTML = ASSAULT_ERAS.map((e) => {
-    const img = eraImageUrl(e.id);
+    const accent = e.id === 'clone_wars' ? '#68dcff' : '#ffb85c';
+    const planetCount = getEraAssaultMaps(e.id).length;
     return `
-    <button class="saCard ${e.id === selectedEra ? 'active' : ''}" data-era="${e.id}">
-      <img class="saCardImg" src="${img}" alt="${e.name}" loading="eager" />
+    <button class="saCard ${e.id === selectedEra ? 'active' : ''}" data-era="${e.id}" style="--card-accent:${accent}">
+      <span class="saCardBadge">${planetCount} Canon Theaters</span>
       <div class="saCardTitle">${e.name}</div>
       <div class="saCardSub">${e.subtitle}</div>
     </button>
   `;
   }).join('');
-  saEraCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
   saEraCards.querySelectorAll<HTMLButtonElement>('[data-era]').forEach((b) => {
     const era = ASSAULT_ERAS.find((x) => x.id === b.dataset.era)!;
+    const firstMap = getEraAssaultMaps(era.id)[0]?.id ?? selectedMap;
     b.addEventListener('mouseenter', () => {
-      hoverPreview = { img: eraImageUrl(era.id), title: era.name, sub: era.subtitle, focus: selectedMap };
+      hoverPreview = { preview: { kind: 'era', era: era.id }, title: era.name, sub: era.subtitle, focus: firstMap };
       updateAssaultPreview();
     });
     b.addEventListener('mouseleave', () => { hoverPreview = null; updateAssaultPreview(); });
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       selectedEra = era.id;
+      ensureMapMatchesEra();
       const opts = getMapAssaultShips(selectedEra, selectedFaction);
       if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
-      setAssaultStep(2);
+      setAssaultStep(1);
     });
   });
 };
 
 const renderAssaultMaps = () => {
-  saMapCards.innerHTML = ASSAULT_MAPS.map((m) => {
-    const thumb = planetImageUrl(m.id);
-    return `
-    <button class="saCard ${m.id === selectedMap ? 'active' : ''}" data-map="${m.id}">
-      <img class="saCardImg" src="${thumb}" alt="${m.name}" loading="eager" />
+  ensureMapMatchesEra();
+  const eraMaps = getEraAssaultMaps(selectedEra);
+  saMapCards.innerHTML = eraMaps.map((m) => `
+    <button class="saCard ${m.id === selectedMap ? 'active' : ''}" data-map="${m.id}" style="--card-accent:${m.accent}">
+      <span class="saCardBadge">${m.environment}</span>
       <div class="saCardTitle">${m.name}</div>
       <div class="saCardSub">${m.subtitle}</div>
     </button>
-  `;
-  }).join('');
-  saMapCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
+  `).join('');
   saMapCards.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((b) => {
-    const map = ASSAULT_MAPS.find((m) => m.id === b.dataset.map)!;
+    const map = eraMaps.find((m) => m.id === b.dataset.map)!;
     b.addEventListener('mouseenter', () => {
-      hoverPreview = { img: planetImageUrl(map.id), title: map.name, sub: map.subtitle, focus: map.id };
+      hoverPreview = { preview: { kind: 'planet', mapId: map.id }, title: map.name, sub: map.subtitle, focus: map.id };
       updateAssaultPreview();
     });
     b.addEventListener('mouseleave', () => { hoverPreview = null; updateAssaultPreview(); });
@@ -1574,37 +1617,36 @@ const renderAssaultMaps = () => {
       selectedMap = map.id;
       const opts = getMapAssaultShips(selectedEra, selectedFaction);
       if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
-      setAssaultStep(1);
+      setAssaultStep(2);
     });
   });
 };
 
 const renderAssaultFactions = () => {
+  ensureMapMatchesEra();
   const eraMeta = ASSAULT_ERAS.find((e) => e.id === selectedEra) ?? ASSAULT_ERAS[0];
-  const allShips = getMapAssaultShips(selectedEra, 'alliance').map((s) => s.name).join(' / ');
-  const empShips = getMapAssaultShips(selectedEra, 'empire').map((s) => s.name).join(' / ');
-  const allImg = factionImageUrl(selectedEra, 'alliance');
-  const empImg = factionImageUrl(selectedEra, 'empire');
+  const allList = getMapAssaultShips(selectedEra, 'alliance');
+  const empList = getMapAssaultShips(selectedEra, 'empire');
+  const allShips = allList.map((s) => s.name).join(' / ');
+  const empShips = empList.map((s) => s.name).join(' / ');
   saFactionCards.innerHTML = `
-    <button class="saCard ${selectedFaction === 'alliance' ? 'active' : ''}" data-faction="alliance">
-      <img class="saCardImg" src="${allImg}" alt="${eraMeta.allianceName}" loading="eager" />
+    <button class="saCard ${selectedFaction === 'alliance' ? 'active' : ''}" data-faction="alliance" style="--card-accent:#68e0ff">
+      <span class="saCardBadge">${allList.length} Canon Craft</span>
       <div class="saCardTitle">${eraMeta.allianceName}</div>
       <div class="saCardSub">${allShips}</div>
     </button>
-    <button class="saCard ${selectedFaction === 'empire' ? 'active' : ''}" data-faction="empire">
-      <img class="saCardImg" src="${empImg}" alt="${eraMeta.empireName}" loading="eager" />
+    <button class="saCard ${selectedFaction === 'empire' ? 'active' : ''}" data-faction="empire" style="--card-accent:#ff685e">
+      <span class="saCardBadge">${empList.length} Canon Craft</span>
       <div class="saCardTitle">${eraMeta.empireName}</div>
       <div class="saCardSub">${empShips}</div>
     </button>
   `;
-  saFactionCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
   saFactionCards.querySelectorAll<HTMLButtonElement>('[data-faction]').forEach((b) => {
     const fac = b.dataset.faction as AssaultFaction;
-    const img = fac === 'alliance' ? allImg : empImg;
     const title = fac === 'alliance' ? eraMeta.allianceName : eraMeta.empireName;
     const sub = fac === 'alliance' ? allShips : empShips;
     b.addEventListener('mouseenter', () => {
-      hoverPreview = { img, title, sub, focus: selectedMap };
+      hoverPreview = { preview: { kind: 'faction', era: selectedEra, faction: fac }, title, sub, focus: selectedMap };
       updateAssaultPreview();
     });
     b.addEventListener('mouseleave', () => { hoverPreview = null; updateAssaultPreview(); });
@@ -1619,24 +1661,28 @@ const renderAssaultFactions = () => {
 };
 
 const renderAssaultShips = () => {
+  ensureMapMatchesEra();
   const opts = getMapAssaultShips(selectedEra, selectedFaction);
   if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
-  saShipCards.innerHTML = opts.map((o) => {
-    const img = shipImageUrl(o.variant);
-    return `
-    <button class="saCard ${o.variant === selectedShip ? 'active' : ''}" data-ship="${o.variant}">
-      <img class="saCardImg" src="${img}" alt="${o.name}" loading="eager" />
+  const facAccent = selectedFaction === 'alliance' ? '#68e0ff' : '#ff685e';
+  saShipCards.innerHTML = opts.map((o) => `
+    <button class="saCard ${o.variant === selectedShip ? 'active' : ''}" data-faction="${selectedFaction}" data-ship="${o.variant}" style="--card-accent:${facAccent}">
+      <span class="saCardBadge">${o.role}</span>
       <div class="saCardTitle">${o.name}</div>
-      <div class="saCardSub">${o.role}</div>
+      <div class="saCardSub">${o.stats}</div>
     </button>
-  `;
-  }).join('');
-  saShipCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
+  `).join('');
   saShipCards.querySelectorAll<HTMLButtonElement>('[data-ship]').forEach((b) => {
     const opt = opts.find((o) => o.variant === b.dataset.ship);
     b.addEventListener('mouseenter', () => {
       if (!opt) return;
-      hoverPreview = { img: shipImageUrl(opt.variant), title: opt.name, sub: `${opt.role} / ${opt.stats}`, focus: selectedMap };
+      const liv = opt.variant === 'firespray' ? (selectedEra === 'clone_wars' ? 'jango' : 'boba') : undefined;
+      hoverPreview = {
+        preview: { kind: 'ship', variant: opt.variant, livery: liv },
+        title: opt.name,
+        sub: `${opt.role} / ${opt.stats}`,
+        focus: selectedMap,
+      };
       updateAssaultPreview();
     });
     b.addEventListener('mouseleave', () => { hoverPreview = null; updateAssaultPreview(); });
@@ -1659,8 +1705,8 @@ const renderAssaultShips = () => {
 const setAssaultStep = (step: number) => {
   assaultStep = Math.max(0, Math.min(3, step));
   hoverPreview = null;
-  if (assaultStep === 0) renderAssaultMaps();
-  else if (assaultStep === 1) renderAssaultEras();
+  if (assaultStep === 0) renderAssaultEras();
+  else if (assaultStep === 1) renderAssaultMaps();
   else if (assaultStep === 2) renderAssaultFactions();
   else renderAssaultShips();
   syncAssaultWizardChrome();
@@ -1682,13 +1728,6 @@ const renderSquadronMissions = () => {
   const o66Saved = Order66Mission.getSavedCheckpoint();
   const campSaved = EscapeOrderCampaign.getSavedCheckpoint();
   squadronCards.innerHTML = list.map((m) => {
-    const assetPath =
-      m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 9
-        ? 'assets/cards/campaign_monolith.jpg'
-        : m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 5
-          ? 'assets/cards/campaign_tython.jpg'
-          : m.planetAsset;
-    const img = assetUrl(assetPath);
     const med = earned[m.id];
     let medBadge = med ? `<span class="sqMedalPill ${med.toLowerCase()}">${med} Medal</span>` : '';
     if (!medBadge && m.id === 'order66_campaign' && o66Saved && o66Saved.cp > 0) {
@@ -1697,27 +1736,20 @@ const renderSquadronMissions = () => {
       medBadge = `<span class="sqMedalPill silver">${campSaved.stageTag}</span>`;
     }
     return `
-    <button class="saCard ${m.id === selectedSquadronMission ? 'active' : ''}" data-sq-mission="${m.id}">
-      <img class="saCardImg" src="${img}" alt="${m.title}" loading="eager" />
+    <button class="saCard ${m.id === selectedSquadronMission ? 'active' : ''}" data-sq-mission="${m.id}" style="--card-accent:${m.accent}">
       ${medBadge}
+      <span class="saCardBadge">${m.series}</span>
       <div class="saCardTitle">${m.title}</div>
-      <div class="saCardSub">${m.series} / ${m.subtitle}</div>
+      <div class="saCardSub">${m.subtitle}</div>
     </button>
   `;
   }).join('');
-  squadronCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
   squadronCards.querySelectorAll<HTMLButtonElement>('[data-sq-mission]').forEach((b) => {
     const m = list.find((x) => x.id === b.dataset.sqMission)!;
-    const hovAsset =
-      m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 9
-        ? 'assets/cards/campaign_monolith.jpg'
-        : m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 5
-          ? 'assets/cards/campaign_tython.jpg'
-          : m.planetAsset;
     const hovFocus = m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 9 ? 'monolith' : m.focus;
     b.addEventListener('mouseenter', () => {
       hoverPreview = {
-        img: assetUrl(hovAsset),
+        preview: { kind: 'mission', id: m.id },
         title: m.title,
         sub: `${m.series} - ${m.description}`,
         focus: hovFocus,
@@ -1752,22 +1784,23 @@ const renderNonnahShips = () => {
   if (!NONNAH_REBEL_SHIPS.some((o) => o.variant === selectedNonnahShip) && NONNAH_REBEL_SHIPS.length) {
     selectedNonnahShip = NONNAH_REBEL_SHIPS[0].variant;
   }
-  nonnahShipCards.innerHTML = NONNAH_REBEL_SHIPS.map((o) => {
-    const img = shipImageUrl(o.variant);
-    return `
-    <button class="saCard ${o.variant === selectedNonnahShip ? 'active' : ''}" data-faction="alliance" data-nonnah-ship="${o.variant}">
-      <img class="saCardImg" src="${img}" alt="${o.name}" loading="eager" />
+  nonnahShipCards.innerHTML = NONNAH_REBEL_SHIPS.map((o) => `
+    <button class="saCard ${o.variant === selectedNonnahShip ? 'active' : ''}" data-faction="alliance" data-nonnah-ship="${o.variant}" style="--card-accent:#68e0ff">
+      <span class="saCardBadge">${o.role}</span>
       <div class="saCardTitle">${o.name}</div>
-      <div class="saCardSub">${o.role}</div>
+      <div class="saCardSub">${o.stats}</div>
     </button>
-  `;
-  }).join('');
-  nonnahShipCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
+  `).join('');
   nonnahShipCards.querySelectorAll<HTMLButtonElement>('[data-nonnah-ship]').forEach((b) => {
     const opt = NONNAH_REBEL_SHIPS.find((o) => o.variant === b.dataset.nonnahShip);
     b.addEventListener('mouseenter', () => {
       if (!opt) return;
-      hoverPreview = { img: shipImageUrl(opt.variant), title: opt.name, sub: `${opt.role} / ${opt.stats}`, focus: 'nonnah' };
+      hoverPreview = {
+        preview: { kind: 'ship', variant: opt.variant },
+        title: opt.name,
+        sub: `${opt.role} / ${opt.stats}`,
+        focus: 'nonnah',
+      };
       updateAssaultPreview();
     });
     b.addEventListener('mouseleave', () => { hoverPreview = null; updateAssaultPreview(); });
@@ -1788,21 +1821,20 @@ const renderNonnahShips = () => {
 
 const renderPodraceCircuits = () => {
   podraceCircuitCards.innerHTML = PODRACE_CIRCUITS.map((c) => {
-    const img = assetUrl(c.image);
+    const accent = c.id === 'malastare_100' ? '#46f0b0' : '#ffbf5e';
     return `
-    <button class="saCard ${c.id === selectedPodraceCircuit ? 'active' : ''}" data-pod-circuit="${c.id}">
-      <img class="saCardImg" src="${img}" alt="${c.name}" loading="eager" />
+    <button class="saCard ${c.id === selectedPodraceCircuit ? 'active' : ''}" data-pod-circuit="${c.id}" style="--card-accent:${accent}">
+      <span class="saCardBadge">${c.planet}</span>
       <div class="saCardTitle">${c.planet}: ${c.name}</div>
       <div class="saCardSub">${c.subtitle}</div>
     </button>
   `;
   }).join('');
-  podraceCircuitCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
   podraceCircuitCards.querySelectorAll<HTMLButtonElement>('[data-pod-circuit]').forEach((b) => {
     const c = PODRACE_CIRCUITS.find((x) => x.id === b.dataset.podCircuit)!;
     b.addEventListener('mouseenter', () => {
       hoverPreview = {
-        img: assetUrl(c.image),
+        preview: { kind: 'planet', mapId: c.id === 'malastare_100' ? 'malastare' : 'tatooine' },
         title: `${c.planet}: ${c.name}`,
         sub: `${c.subtitle} - ${c.stats}`,
         focus: c.galaxyFocus,
@@ -1828,23 +1860,19 @@ const renderPodracers = () => {
   }
   const activeCircuit = PODRACE_CIRCUITS.find((c) => c.id === selectedPodraceCircuit) ?? PODRACE_CIRCUITS[0];
   const circuitFocus: GalaxyFocusId = activeCircuit.id === 'malastare_100' ? 'malastare' : 'tatooine';
-  podraceCards.innerHTML = PODRACER_ROSTER.map((p) => {
-    const img = podImageUrl(p.id);
-    return `
-    <button class="saCard ${p.id === selectedPodracer ? 'active' : ''}" data-podracer="${p.id}">
-      <img class="saCardImg" src="${img}" alt="${p.pilotName}" loading="eager" />
+  podraceCards.innerHTML = PODRACER_ROSTER.map((p) => `
+    <button class="saCard ${p.id === selectedPodracer ? 'active' : ''}" data-podracer="${p.id}" style="--card-accent:${p.accent}">
+      <span class="saCardBadge">${p.role}</span>
       <div class="saCardTitle">${p.pilotName}</div>
       <div class="saCardSub">${p.craftName}</div>
     </button>
-  `;
-  }).join('');
-  podraceCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
+  `).join('');
   podraceCards.querySelectorAll<HTMLButtonElement>('[data-podracer]').forEach((b) => {
     const opt = PODRACER_ROSTER.find((p) => p.id === b.dataset.podracer);
     b.addEventListener('mouseenter', () => {
       if (!opt) return;
       hoverPreview = {
-        img: podImageUrl(opt.id),
+        preview: { kind: 'podracer', id: opt.id },
         title: `${opt.pilotName} - ${opt.craftName}`,
         sub: `${activeCircuit.name} / ${opt.role}`,
         focus: circuitFocus,
@@ -1887,20 +1915,18 @@ podraceSteps.querySelectorAll<HTMLButtonElement>('[data-pod-step]').forEach((b) 
 });
 
 const renderCoruscantModes = () => {
-  const img = coruscantCityImageUrl();
   coruscantModeCards.innerHTML = CORUSCANT_MODES.map((m) => `
-    <button class="saCard ${m.id === selectedCoruscantMode ? 'active' : ''}" data-cor-mode="${m.id}">
-      <img class="saCardImg" src="${img}" alt="${m.name}" loading="eager" />
+    <button class="saCard ${m.id === selectedCoruscantMode ? 'active' : ''}" data-cor-mode="${m.id}" style="--card-accent:${m.id === 'chase' ? '#ff9e48' : '#68dcff'}">
+      <span class="saCardBadge">Coruscant Skylanes</span>
       <div class="saCardTitle">${m.name}</div>
       <div class="saCardSub">${m.subtitle}</div>
     </button>
   `).join('');
-  coruscantModeCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
   coruscantModeCards.querySelectorAll<HTMLButtonElement>('[data-cor-mode]').forEach((b) => {
     const m = CORUSCANT_MODES.find((x) => x.id === b.dataset.corMode)!;
     b.addEventListener('mouseenter', () => {
       hoverPreview = {
-        img,
+        preview: { kind: 'planet', mapId: 'coruscant' },
         title: m.name,
         sub: `${m.subtitle} - ${m.stats}`,
         focus: 'coruscant',
@@ -1921,22 +1947,18 @@ const renderCoruscantModes = () => {
 };
 
 const renderCoruscantSpeeders = () => {
-  coruscantSpeederCards.innerHTML = AIRSPEEDER_ROSTER.map((sp) => {
-    const img = speederImageUrl(sp.id);
-    return `
-    <button class="saCard ${sp.id === selectedAirspeeder ? 'active' : ''}" data-cor-speeder="${sp.id}">
-      <img class="saCardImg" src="${img}" alt="${sp.name}" loading="eager" />
+  coruscantSpeederCards.innerHTML = AIRSPEEDER_ROSTER.map((sp) => `
+    <button class="saCard ${sp.id === selectedAirspeeder ? 'active' : ''}" data-cor-speeder="${sp.id}" style="--card-accent:${sp.accent}">
+      <span class="saCardBadge">${sp.pilotName}</span>
       <div class="saCardTitle">${sp.name}</div>
-      <div class="saCardSub">${sp.pilotName} / ${sp.role}</div>
+      <div class="saCardSub">${sp.role}</div>
     </button>
-  `;
-  }).join('');
-  coruscantSpeederCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
+  `).join('');
   coruscantSpeederCards.querySelectorAll<HTMLButtonElement>('[data-cor-speeder]').forEach((b) => {
     const sp = AIRSPEEDER_ROSTER.find((x) => x.id === b.dataset.corSpeeder)!;
     b.addEventListener('mouseenter', () => {
       hoverPreview = {
-        img: speederImageUrl(sp.id),
+        preview: { kind: 'speeder', id: sp.id },
         title: `${sp.pilotName} - ${sp.name}`,
         sub: `${sp.role} / ${sp.weapons}`,
         focus: 'coruscant',
@@ -2083,6 +2105,24 @@ const scrollActiveCoruscantCardIntoView = () => {
   activeCard?.scrollIntoView({ block: 'nearest' });
 };
 
+const restartCreditsRoll = () => {
+  creditsRoll.classList.remove('paused');
+  creditsRoll.style.animation = 'none';
+  void creditsRoll.offsetWidth;
+  creditsRoll.style.animation = '';
+  creditsToggleBtn.textContent = 'Pause';
+};
+
+creditsToggleBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const isPaused = creditsRoll.classList.toggle('paused');
+  creditsToggleBtn.textContent = isPaused ? 'Resume' : 'Pause';
+});
+creditsRestartBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  restartCreditsRoll();
+});
+
 const setView = (v: MenuView) => {
   const prevView = currentView;
   currentView = v;
@@ -2113,6 +2153,14 @@ const setView = (v: MenuView) => {
   } else if (v === 'podrace') {
     setPodraceStep(0);
     scrollActivePodraceCardIntoView();
+  } else if (v === 'showcase') {
+    renderShowcaseGrid();
+    updateAssaultPreview();
+    galaxyFx.setFocus('none', false);
+  } else if (v === 'credits') {
+    restartCreditsRoll();
+    updateAssaultPreview();
+    galaxyFx.setFocus('none', false);
   } else {
     updateAssaultPreview();
     if (v !== 'main') galaxyFx.setFocus('none', false);
@@ -2123,6 +2171,7 @@ const setView = (v: MenuView) => {
       prevView === 'assault' ? 'view:assault' :
       prevView === 'squadrons' || prevView === 'nonnah' ? 'view:squadrons' :
       prevView === 'podrace' ? 'view:podrace' :
+      prevView === 'coruscant' ? 'view:coruscant' :
       prevView === 'options' ? 'view:options' :
       prevView === 'credits' ? 'view:credits' :
       prevView === 'showcase' ? 'view:showcase' : 'view:debug';
@@ -2131,6 +2180,7 @@ const setView = (v: MenuView) => {
   }
   selectMenu(targetIdx);
   galaxyFx.syncVisible();
+  menuPreview3d.syncVisible();
 };
 
 interface TauriGlobal {
@@ -2467,6 +2517,7 @@ const resume = (g: Game) => {
   gameCanvas.classList.add('activeScene');
   menuOverlay.style.display = 'none';
   galaxyFx.syncVisible();
+  menuPreview3d.syncVisible();
   missionComplete.style.display = 'none';
   assaultResult.style.display = 'none';
   g.started = true;
@@ -2485,24 +2536,22 @@ const isRespawnShipAvail = (v: ShipVariant): boolean =>
 
 const renderRespawnPicker = () => {
   rspShipCards.innerHTML = respawnShipOpts.map((o) => {
-    const img = shipImageUrl(o.variant);
     const avail = isRespawnShipAvail(o.variant);
-    const sub = avail ? o.role : 'Claimed (1 per match)';
+    const sub = avail ? o.stats : 'Claimed (1 per match)';
+    const accent = o.faction === 'alliance' ? '#68e0ff' : '#ff685e';
     return `
-    <button class="saCard ${respawnShipChoice === o.variant && avail ? 'sel' : ''} ${avail ? '' : 'claimed'}" data-rsp-ship="${o.variant}">
-      <img class="saCardImg" src="${img}" alt="${o.name}" loading="eager" />
+    <button class="saCard ${respawnShipChoice === o.variant && avail ? 'sel' : ''} ${avail ? '' : 'claimed'}" data-rsp-ship="${o.variant}" style="--card-accent:${accent}">
+      <span class="saCardBadge">${o.role}</span>
       <span class="saCardTitle">${o.name}</span>
       <span class="saCardSub">${sub}</span>
     </button>
   `;
   }).join('');
-  rspShipCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
   const cur = respawnShipOpts.find((o) => o.variant === respawnShipChoice && isRespawnShipAvail(o.variant))
     ?? respawnShipOpts.find((o) => isRespawnShipAvail(o.variant))
     ?? respawnShipOpts[0];
   if (cur) {
     respawnShipChoice = cur.variant;
-    setImgWithFallback(rspPreviewImg, shipImageUrl(cur.variant));
     rspShipStats.textContent = `${cur.name} / ${cur.role} / ${cur.stats}`;
   } else {
     rspShipStats.textContent = '';
@@ -2512,7 +2561,6 @@ const renderRespawnPicker = () => {
       const opt = respawnShipOpts.find((o) => o.variant === b.dataset.rspShip);
       if (opt) {
         const avail = isRespawnShipAvail(opt.variant);
-        setImgWithFallback(rspPreviewImg, shipImageUrl(opt.variant));
         rspShipStats.textContent = avail
           ? `${opt.name} / ${opt.role} / ${opt.stats}`
           : `${opt.name} / Already claimed in this match (1 per match)`;
@@ -2521,7 +2569,6 @@ const renderRespawnPicker = () => {
     b.addEventListener('mouseleave', () => {
       const sel = respawnShipOpts.find((o) => o.variant === respawnShipChoice) ?? respawnShipOpts[0];
       if (sel) {
-        setImgWithFallback(rspPreviewImg, shipImageUrl(sel.variant));
         rspShipStats.textContent = `${sel.name} / ${sel.role} / ${sel.stats}`;
       }
     });
@@ -2674,6 +2721,15 @@ const isModalDialogOpen = (): boolean =>
 const navigateAssaultGrid = (dx: number, dy: number) => {
   hoverPreview = null;
   if (assaultStep === 0) {
+    const cards = Array.from(saEraCards.querySelectorAll<HTMLButtonElement>('[data-era]'));
+    const cur = Math.max(0, cards.findIndex((b) => b.dataset.era === selectedEra));
+    const next = navigate2DGrid(cards, cur, dx, dy);
+    selectedEra = (cards[next]?.dataset.era as AssaultEra) ?? selectedEra;
+    ensureMapMatchesEra();
+    const opts = getMapAssaultShips(selectedEra, selectedFaction);
+    if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
+    renderAssaultEras();
+  } else if (assaultStep === 1) {
     const cards = Array.from(saMapCards.querySelectorAll<HTMLButtonElement>('[data-map]'));
     const cur = Math.max(0, cards.findIndex((b) => b.dataset.map === selectedMap));
     const next = navigate2DGrid(cards, cur, dx, dy);
@@ -2681,14 +2737,6 @@ const navigateAssaultGrid = (dx: number, dy: number) => {
     const opts = getMapAssaultShips(selectedEra, selectedFaction);
     if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
     renderAssaultMaps();
-  } else if (assaultStep === 1) {
-    const cards = Array.from(saEraCards.querySelectorAll<HTMLButtonElement>('[data-era]'));
-    const cur = Math.max(0, cards.findIndex((b) => b.dataset.era === selectedEra));
-    const next = navigate2DGrid(cards, cur, dx, dy);
-    selectedEra = (cards[next]?.dataset.era as AssaultEra) ?? selectedEra;
-    const opts = getMapAssaultShips(selectedEra, selectedFaction);
-    if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
-    renderAssaultEras();
   } else if (assaultStep === 2) {
     const cards = Array.from(saFactionCards.querySelectorAll<HTMLButtonElement>('[data-faction]'));
     const cur = Math.max(0, cards.findIndex((b) => b.dataset.faction === selectedFaction));
@@ -3059,6 +3107,46 @@ const dispatchUiNav = (nav: UiNavInput) => {
     return;
   }
 
+  if (currentView === 'credits') {
+    if (nav.cancel) {
+      setView('main');
+      return;
+    }
+    if (nav.confirm) {
+      creditsToggleBtn.click();
+    }
+    return;
+  }
+
+  if (currentView === 'showcase') {
+    if (nav.cancel) {
+      if (showcaseSelectedCategory !== null) {
+        showcaseSelectedCategory = null;
+        renderShowcaseGrid();
+        updateAssaultPreview();
+      } else {
+        setView('main');
+      }
+      return;
+    }
+    const tiles = Array.from(showcaseGrid.querySelectorAll<HTMLButtonElement>('.scTile'));
+    if (tiles.length) {
+      const curIdx = Math.max(0, tiles.findIndex((t) => t.classList.contains('sel')));
+      if (nav.dx !== 0 || nav.dy !== 0) {
+        const nextIdx = navigate2DGrid(tiles, curIdx, nav.dx, nav.dy);
+        tiles.forEach((t, i) => t.classList.toggle('sel', i === nextIdx));
+        tiles[nextIdx]?.scrollIntoView({ block: 'nearest' });
+        tiles[nextIdx]?.dispatchEvent(new MouseEvent('mouseenter'));
+        return;
+      }
+      if (nav.confirm || nav.start) {
+        tiles[curIdx]?.click();
+        return;
+      }
+    }
+    return;
+  }
+
   if (currentView === 'options' || currentView === 'debug') {
     if (nav.cancel) {
       setView('main');
@@ -3113,6 +3201,7 @@ async function ensureGame(): Promise<Game | null> {
     try {
       menuOverlay.style.display = 'none';
       galaxyFx.syncVisible();
+      menuPreview3d.syncVisible();
       loadingScreen.style.display = 'block';
 
       setProgress(4, 'Loading animated character (CC0 glTF)...');
@@ -3372,7 +3461,7 @@ async function ensureGame(): Promise<Game | null> {
           if (mcTitle) mcTitle.textContent = 'Master of the Whills';
           if (mcDesc) {
             mcDesc.textContent =
-              'From Coruscant Level 1313 to the Imperial Star Destroyer, the Spherical Ice Moon, Planet Tython, and the Obsidian Mountain Monolith, Mace Windu unmasked Grand Admiral Thrawn fakeout, defeated Darth Jar Jar - the true Shadow Master - and decided the destiny of the Whills. Full Tython Free-Roam is now unlocked.';
+              'From Coruscant Level 1313 to the Imperial Star Destroyer, the Spherical Ice Moon, Planet Tython, and the Obsidian Mountain Monolith, Mace Windu unmasked Grand Admiral Thrawn fakeout, defeated the Shadow Master, and decided the destiny of the Whills. Full Tython Free-Roam is now unlocked.';
           }
         } else {
           recordSquadronMedal('order66_campaign', 'GOLD');
@@ -3544,7 +3633,6 @@ async function ensureGame(): Promise<Game | null> {
           return `
             <div class="arMyShipCard ${isMvp ? 'mvp' : ''}">
               <div class="arMyShipVisual">
-                <img class="arDynImg" src="${shipImageUrl(s.variant)}" alt="${s.name}" loading="eager" />
                 ${isMvp ? `<span class="arMvpTag">${badgeLabel}</span>` : ''}
                 <div class="arMyShipTitleWrap">
                   <div class="arMyShipName">${s.name}</div>
@@ -3562,8 +3650,6 @@ async function ensureGame(): Promise<Game | null> {
         }).join('');
 
         // 3. Two-Column Fleet & Capital Ship Battle Overview
-        setImgWithFallback(arBannerAllImg, factionImageUrl(st.era, 'alliance'));
-        setImgWithFallback(arBannerEmpImg, factionImageUrl(st.era, 'empire'));
         arColAllName.textContent = allName;
         arColEmpName.textContent = empName;
         arColAllTag.textContent = st.playerFaction === 'alliance' ? 'Your Fleet' : 'Opposing Fleet';
@@ -3626,7 +3712,6 @@ async function ensureGame(): Promise<Game | null> {
             }
             return `
               <div class="arShipRow ${hi ? 'highlight' : ''}">
-                <img class="arShipThumb arDynImg" src="${shipImageUrl(r.variant)}" alt="${r.name}" loading="eager" />
                 <div class="arShipInfo">
                   <div class="arShipName">${r.name}</div>
                   <div class="arShipRole">${r.role}</div>
@@ -3685,6 +3770,7 @@ async function ensureGame(): Promise<Game | null> {
         }
         menuOverlay.style.display = showMenu ? 'flex' : 'none';
         galaxyFx.syncVisible();
+        menuPreview3d.syncVisible();
         if (isPaused) {
           if (isNativeInstallApp() && !latestUpdate?.available && performance.now() - lastUpdateCheckAt > 180_000) {
             runBackgroundUpdateCheck();
@@ -3733,6 +3819,7 @@ const launchWithBattlefrontZoom = async (
   audio.init();
   menuOverlay.style.display = 'none';
   galaxyFx.syncVisible();
+  menuPreview3d.syncVisible();
   missionComplete.style.display = 'none';
   assaultResult.style.display = 'none';
   assaultShipPickerOpen = false;
@@ -3869,6 +3956,8 @@ function confirmSquadronMission() {
     }
   } else if (selectedSquadronMission === 'escape_order_tython') {
     runAction('level:campaign_tython');
+  } else if (selectedSquadronMission === 'tython_free_roam') {
+    runAction('level:tython_free_roam');
   } else if (selectedSquadronMission === 'escape_order_monolith') {
     runAction('level:campaign_act4');
   } else if (selectedSquadronMission === 'order66_campaign') {
@@ -4053,7 +4142,7 @@ const runAction = (act: string) => {
   if (act === 'view:options') { setView('options'); return; }
   if (act === 'view:debug') { setView('debug'); return; }
   if (act === 'view:credits') { setView('credits'); return; }
-  if (act === 'view:showcase') { renderShowcaseGrid(); setView('showcase'); return; }
+  if (act === 'view:showcase') { showcaseSelectedCategory = null; setView('showcase'); return; }
   if (act === 'workbench') { void openMainMenuWorkbench(); return; }
   if (act === 'level:podrace') {
     launchPodrace();
@@ -4111,6 +4200,15 @@ const runAction = (act: string) => {
       (g) => g.startCampaign(false, 5),
       'Escape the Order',
       'Story Campaign / Act III: Planet Tython',
+    );
+    return;
+  }
+  if (act === 'level:tython_free_roam') {
+    void launchWithBattlefrontZoom(
+      'tython',
+      (g) => g.startTythonFreeRoam(),
+      'Tython Free Roam',
+      'Open World Sandbox / All Gear, Workbench & Rebel Fleet Unlocked',
     );
     return;
   }
@@ -4574,6 +4672,7 @@ const returnToMainMenu = () => {
     game.closeShipShowcase();
     game.closeSaberWorkbench();
     showcase3dOverlay.style.display = 'none';
+    menuPreview3d.setSuppressed(false);
     game.returnToMeridianIsle(true);
     game.started = false;
     game.setPaused(true);
@@ -4586,6 +4685,7 @@ const returnToMainMenu = () => {
   syncGamepadChrome();
   selectMenu(0);
   galaxyFx.syncVisible();
+  menuPreview3d.syncVisible();
   maybeRecheckNativeUpdate(45_000);
 };
 
@@ -4617,155 +4717,294 @@ document.addEventListener('pointerlockchange', () => {
   }
 });
 
-// ---- 3D Starfighter Showcase Menu & Full-Screen Interactive Viewer ----
-interface ShowcaseEntry {
-  variant: ShipVariant;
-  livery?: 'boba' | 'jango';
-  name: string;
-  faction: string;
-  role: string;
-  credit: string;
-}
+// ---- Two-Level 3D Showcase Menu & Full-Screen Interactive Viewer ----
+let activeShowcaseItem: ShowcaseItem | null = null;
 
-const FOTG_CREDIT = '3D Model: Star Wars: Fate of the Galaxy / OpenGalaxy community assets';
-const SHOWCASE_SHIPS: readonly ShowcaseEntry[] = [
-  { variant: 'starfighter', name: 'T-65B X-Wing', faction: 'Rebel Alliance', role: 'Space Superiority Fighter', credit: FOTG_CREDIT },
-  { variant: 'awing', name: 'RZ-1 A-Wing', faction: 'Rebel Alliance', role: 'High-Speed Interceptor', credit: FOTG_CREDIT },
-  { variant: 'ywing', name: 'BTL-A4 Y-Wing', faction: 'Rebel Alliance', role: 'Heavy Assault Bomber', credit: FOTG_CREDIT },
-  { variant: 'bwing', name: 'A/SF-01 B-Wing', faction: 'Rebel Alliance', role: 'Heavy Assault Starfighter', credit: FOTG_CREDIT },
-  { variant: 'uwing', name: 'UT-60D U-Wing', faction: 'Rebel Alliance', role: 'Tactical Gunship / Transport', credit: FOTG_CREDIT },
-  { variant: 'ewing', name: 'E-Wing Escort', faction: 'New Republic', role: 'Advanced Escort Fighter', credit: FOTG_CREDIT },
-  { variant: 'yt1300', name: 'YT-1300 Corellian Freighter', faction: 'Rebel Alliance', role: 'Modified Light Freighter', credit: FOTG_CREDIT },
-  { variant: 'snowspeeder', name: 'T-47 Airspeeder (Snowspeeder)', faction: 'Rebel Alliance', role: 'Atmospheric Low-Altitude Striker', credit: FOTG_CREDIT },
-  { variant: 'cloud_car', name: 'Storm IV Twin-Pod Cloud Car', faction: 'Bespin Wing Guard', role: 'Atmospheric Patrol Craft', credit: FOTG_CREDIT },
-  { variant: 'tie_fighter', name: 'TIE/ln Starfighter', faction: 'Galactic Empire', role: 'Agile Fleet Interceptor', credit: FOTG_CREDIT },
-  { variant: 'tie_interceptor', name: 'TIE/in Interceptor', faction: 'Galactic Empire', role: 'High-Speed Strike Interceptor', credit: FOTG_CREDIT },
-  { variant: 'tie_bomber', name: 'TIE/sa Bomber', faction: 'Galactic Empire', role: 'Heavy Ordnance Bomber', credit: FOTG_CREDIT },
-  { variant: 'tie_phantom', name: 'V38 TIE Phantom', faction: 'Galactic Empire', role: 'Stygium Stealth Fighter', credit: FOTG_CREDIT },
-  { variant: 'tie_defender', name: 'TIE/d Defender', faction: 'Galactic Empire', role: 'Shielded Elite Tri-Wing Fighter', credit: FOTG_CREDIT },
-  { variant: 'tie_avenger', name: 'TIE/ad Avenger', faction: 'Galactic Empire', role: 'Advanced Prototype Starfighter', credit: FOTG_CREDIT },
-  { variant: 'lambda', name: 'Lambda-Class T-4a Shuttle', faction: 'Galactic Empire', role: 'Armed Imperial Command Shuttle', credit: FOTG_CREDIT },
-  { variant: 'firespray', livery: 'boba', name: 'Firespray-31 (Boba Fett)', faction: 'Bounty Hunter / Empire', role: 'Patrol & Attack Craft (Slave I)', credit: FOTG_CREDIT },
-  { variant: 'firespray', livery: 'jango', name: 'Firespray-31 (Jango Fett)', faction: 'Bounty Hunter / CIS', role: 'Patrol & Attack Craft (Kamino Livery)', credit: FOTG_CREDIT },
-  { variant: 'arc170', name: 'ARC-170 Starfighter', faction: 'Galactic Republic', role: 'Heavy Reconnaissance Fighter', credit: FOTG_CREDIT },
-  { variant: 'v19', name: 'V-19 Torrent', faction: 'Galactic Republic', role: 'Tri-Wing Assault Fighter', credit: FOTG_CREDIT },
-  { variant: 'vwing', name: 'Alpha-3 Nimbus V-Wing', faction: 'Galactic Republic', role: 'High-Speed Escort Interceptor', credit: FOTG_CREDIT },
-  { variant: 'z95', name: 'Z-95 Headhunter', faction: 'Galactic Republic', role: 'Multi-Role Starfighter', credit: FOTG_CREDIT },
-  { variant: 'n1', name: 'Naboo N-1 Starfighter', faction: 'Royal Naboo / Republic', role: 'Chromium Space Patrol Fighter', credit: FOTG_CREDIT },
-  { variant: 'delta7', name: 'Delta-7 Aethersprite', faction: 'Jedi Order', role: 'Jedi Starfighter', credit: '3D Model: "Delta-7" by DrEgguin (Sketchfab, CC BY 4.0) & FotG cockpit' },
-  { variant: 'eta2_anakin', name: 'Eta-2 Actis (Anakin)', faction: 'Jedi Order', role: 'Jedi Interceptor (Yellow)', credit: '3D Model: "Eta-2" by Rowen Halpern (Sketchfab, CC BY 4.0) & FotG cockpit' },
-  { variant: 'eta2_obiwan', name: 'Eta-2 Actis (Obi-Wan)', faction: 'Jedi Order', role: 'Jedi Interceptor (Crimson)', credit: '3D Model: "Eta-2" by Rowen Halpern (Sketchfab, CC BY 4.0) & FotG cockpit' },
-  { variant: 'eta2_ahsoka', name: 'Eta-2 Actis (Ahsoka Tano)', faction: 'Jedi Order', role: 'Clone Wars Jedi Interceptor', credit: '3D Model: "Eta-2" by Rowen Halpern (CC BY 4.0), Ahsoka Clone Wars livery' },
-  { variant: 'eta2_mace', name: 'Eta-2 Actis (Mace Windu)', faction: 'Jedi Order', role: 'Amethyst Jedi Master Interceptor', credit: '3D Model: "Eta-2" by Rowen Halpern (CC BY 4.0), Mace Windu Royal Amethyst livery' },
-  { variant: 'laat', name: 'LAAT/i Coruscant Guard Gunship', faction: 'Galactic Republic', role: 'Heavy Assault Gunship', credit: '3D Model: "Laat Coruscant Corps" by Just Ryk (sketchfab.com/dryk4085, CC BY 4.0)' },
-  { variant: 'vulture', name: 'Vulture-Class Droid Fighter', faction: 'Separatist Alliance', role: 'Swarm Droid Starfighter', credit: FOTG_CREDIT },
-  { variant: 'tridroid', name: 'Droid Tri-Fighter', faction: 'Separatist Alliance', role: 'Elite Buzz-Droid Interceptor', credit: FOTG_CREDIT },
-  { variant: 'hyena', name: 'Hyena-Class Droid Bomber', faction: 'Separatist Alliance', role: 'Heavy Separatist Bomber', credit: FOTG_CREDIT },
-  { variant: 'nantex', name: 'Nantex-Class Territorial Fighter', faction: 'Geonosian / CIS', role: 'Pinpoint Gimbal Starfighter', credit: FOTG_CREDIT },
-  { variant: 'cis_shuttle', name: 'Sheathipede / CIS Command Shuttle', faction: 'Separatist Alliance', role: 'Armed Command Transport', credit: FOTG_CREDIT },
-];
-
-let showcaseGridBuilt = false;
 function renderShowcaseGrid() {
-  if (showcaseGridBuilt) return;
-  showcaseGridBuilt = true;
   showcaseGrid.innerHTML = '';
-  for (const entry of SHOWCASE_SHIPS) {
+  if (showcaseSelectedCategory === null) {
+    showcaseGrid.classList.add('catMode');
+    showcaseHeading.textContent = '3D Showcase Hangar';
+    showcaseCrumb.textContent = 'STEP 1 OF 2 / SELECT CATEGORY (5 CATEGORIES)';
+    showcaseBackCatBtn.style.display = 'none';
+    SHOWCASE_CATEGORIES.forEach((cat, idx) => {
+      const items = getShowcaseItemsByCategory(cat.id);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `scTile${idx === 0 ? ' sel' : ''}`;
+      btn.style.setProperty('--sc-accent', cat.accent);
+      const head = document.createElement('div');
+      head.className = 'scTileHead';
+      const nm = document.createElement('span');
+      nm.textContent = cat.name;
+      const badge = document.createElement('span');
+      badge.className = 'scCountBadge';
+      badge.textContent = `${items.length} Models`;
+      head.append(nm, badge);
+      const sub = document.createElement('small');
+      sub.textContent = cat.subtitle;
+      btn.append(head, sub);
+      btn.addEventListener('mouseenter', () => {
+        showcaseGrid.querySelectorAll('.scTile').forEach((t) => t.classList.remove('sel'));
+        btn.classList.add('sel');
+        hoverPreview = {
+          preview: { kind: 'showcase', itemId: cat.heroItemId },
+          title: cat.name,
+          sub: `${items.length} interactive 3D models - ${cat.subtitle}`,
+        };
+        updateAssaultPreview();
+      });
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        showcaseSelectedCategory = cat.id;
+        hoverPreview = null;
+        renderShowcaseGrid();
+        updateAssaultPreview();
+      });
+      showcaseGrid.appendChild(btn);
+    });
+    return;
+  }
+
+  const catMeta = SHOWCASE_CATEGORIES.find((c) => c.id === showcaseSelectedCategory) ?? SHOWCASE_CATEGORIES[0];
+  const items = getShowcaseItemsByCategory(catMeta.id);
+  showcaseGrid.classList.remove('catMode');
+  showcaseHeading.textContent = `3D Showcase - ${catMeta.name}`;
+  showcaseCrumb.textContent = `STEP 2 OF 2 / ${catMeta.name.toUpperCase()} (${items.length} MODELS)`;
+  showcaseBackCatBtn.style.display = '';
+
+  items.forEach((item, idx) => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'scTile';
-    const img = document.createElement('img');
-    img.alt = entry.name;
-    img.loading = 'lazy';
-    setImgWithFallback(img, shipImageUrl(entry.variant));
+    btn.className = `scTile${idx === 0 ? ' sel' : ''}`;
+    btn.style.setProperty('--sc-accent', catMeta.accent);
     const nm = document.createElement('span');
-    nm.textContent = entry.name;
+    nm.textContent = item.name;
     const sub = document.createElement('small');
-    sub.textContent = `${entry.faction} - ${entry.role}`;
-    btn.append(img, nm, sub);
-    btn.addEventListener('click', () => {
-      void openShowcaseViewer(entry);
+    sub.textContent = `${item.faction} - ${item.role}`;
+    btn.append(nm, sub);
+    btn.addEventListener('mouseenter', () => {
+      showcaseGrid.querySelectorAll('.scTile').forEach((t) => t.classList.remove('sel'));
+      btn.classList.add('sel');
+      hoverPreview = {
+        preview: { kind: 'showcase', itemId: item.id },
+        title: item.name,
+        sub: `${item.faction} / ${item.role}`,
+      };
+      updateAssaultPreview();
+    });
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void openShowcaseViewer(item);
     });
     showcaseGrid.appendChild(btn);
+  });
+}
+
+showcaseBackCatBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  showcaseSelectedCategory = null;
+  hoverPreview = null;
+  renderShowcaseGrid();
+  updateAssaultPreview();
+});
+
+function renderShowcaseFeatureBar(item: ShowcaseItem) {
+  sc3dFeatureBar.innerHTML = '';
+  if (!game) return;
+  const st = game.getShowcaseState();
+
+  for (const feat of item.features) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sc3dFeatBtn';
+    if (feat === 'sfoils') {
+      btn.textContent = st.sfoilsOpen ? 'Fold S-Foils' : 'Unfold S-Foils';
+      btn.classList.toggle('active', st.sfoilsOpen);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!game) return;
+        const open = game.toggleShowcaseSfoils();
+        btn.textContent = open ? 'Fold S-Foils' : 'Unfold S-Foils';
+        btn.classList.toggle('active', open);
+      });
+    } else if (feat === 'airbrakes') {
+      btn.textContent = st.airbrakesOpen ? 'Close Airbrakes & Flaps' : 'Open Airbrakes & Flaps';
+      btn.classList.toggle('active', st.airbrakesOpen);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!game) return;
+        const open = game.toggleShowcaseAirbrakes();
+        btn.textContent = open ? 'Close Airbrakes & Flaps' : 'Open Airbrakes & Flaps';
+        btn.classList.toggle('active', open);
+      });
+    } else if (feat === 'engines') {
+      btn.textContent = st.enginesLit ? 'Shut Down Engines' : 'Ignite Engines / Plumes';
+      btn.classList.toggle('active', st.enginesLit);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!game) return;
+        const lit = game.toggleShowcaseEngines();
+        btn.textContent = lit ? 'Shut Down Engines' : 'Ignite Engines / Plumes';
+        btn.classList.toggle('active', lit);
+      });
+    } else if (feat === 'livery') {
+      btn.textContent = item.shipVariant === 'firespray' ? 'Switch Livery (Boba / Jango)' : 'Switch Jedi Livery';
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!game) return;
+        void game.cycleShowcaseLivery().then((nextItem) => {
+          if (!nextItem) return;
+          activeShowcaseItem = nextItem;
+          syncShowcaseViewerChrome(nextItem);
+          renderShowcaseFeatureBar(nextItem);
+        });
+      });
+    } else if (feat === 'action') {
+      const baseLbl = item.actionLabel ?? 'Walk / Action Animation';
+      btn.textContent = st.actionActive ? `Stop ${baseLbl}` : baseLbl;
+      btn.classList.toggle('active', st.actionActive);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!game) return;
+        const active = game.toggleShowcaseAction();
+        btn.textContent = active ? `Stop ${baseLbl}` : baseLbl;
+        btn.classList.toggle('active', active);
+      });
+    }
+    sc3dFeatureBar.appendChild(btn);
   }
 }
 
+function syncShowcaseViewerChrome(item: ShowcaseItem) {
+  const catName = SHOWCASE_CATEGORIES.find((c) => c.id === item.category)?.name ?? '3D Showcase';
+  sc3dKicker.textContent = `3D Showcase // ${catName} - ${item.faction}`;
+  sc3dTitle.textContent = item.name;
+  sc3dMeta.textContent = `${item.faction} / ${item.role}`;
+  sc3dCredit.textContent = item.credit;
+}
+
 async function openMainMenuWorkbench() {
+  menuPreview3d.setSuppressed(true);
   const g = await ensureGame();
-  if (!g) return;
+  if (!g) {
+    menuPreview3d.setSuppressed(false);
+    return;
+  }
   const returnToMenu = !g.started || g.paused;
   menuOverlay.style.display = 'none';
   galaxyFx.syncVisible();
+  menuPreview3d.syncVisible();
   g.openSaberWorkbench(() => {
+    menuPreview3d.setSuppressed(false);
     if (returnToMenu) {
       menuOverlay.style.display = 'flex';
       setView('main');
       galaxyFx.syncVisible();
+      menuPreview3d.syncVisible();
     }
   });
 }
 
-async function openShowcaseViewer(entry: ShowcaseEntry) {
+async function openShowcaseViewer(item: ShowcaseItem) {
+  menuPreview3d.setSuppressed(true);
   const g = await ensureGame();
-  if (!g) return;
+  if (!g) {
+    menuPreview3d.setSuppressed(false);
+    return;
+  }
   menuOverlay.style.display = 'none';
   galaxyFx.syncVisible();
-  sc3dKicker.textContent = `3D Starfighter Showcase - ${entry.faction}`;
-  sc3dTitle.textContent = entry.name;
-  sc3dMeta.textContent = `${entry.faction} / ${entry.role}`;
-  sc3dCredit.textContent = entry.credit;
-  g.openShipShowcase(entry.variant, entry.livery);
+  menuPreview3d.syncVisible();
+  activeShowcaseItem = item;
+  syncShowcaseViewerChrome(item);
   showcase3dOverlay.style.display = 'flex';
+  await g.openShowcaseItem(item);
+  if (g.showcaseActive && activeShowcaseItem?.id === item.id) {
+    renderShowcaseFeatureBar(item);
+  }
 }
 
 function closeShowcaseViewer() {
   if (!game?.showcaseActive) return;
+  activeShowcaseItem = null;
   game.closeShipShowcase();
   showcase3dOverlay.style.display = 'none';
+  menuPreview3d.setSuppressed(false);
   menuOverlay.style.display = 'flex';
   setView('showcase');
   galaxyFx.syncVisible();
+  menuPreview3d.syncVisible();
 }
 
-sc3dBackBtn.addEventListener('click', closeShowcaseViewer);
+sc3dBackBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  closeShowcaseViewer();
+});
+sc3dResetCamBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  game?.resetShipShowcaseCamera();
+});
 
-// Smooth mouse drag, wheel zoom, touch drag, and 2-finger pinch zoom for full-screen 3D Showcase
+// Silky-smooth pointer-capture drag-to-orbit, wheel zoom, and 2-finger pinch zoom (zero click-freeze!)
 let scDragging = false;
+let scDragPointerId = -1;
 let scLastX = 0;
 let scLastY = 0;
 let scPinchDist = 0;
 
-gameCanvas.addEventListener('pointerdown', (e) => {
+showcase3dDragLayer.addEventListener('pointerdown', (e) => {
   if (!game?.showcaseActive) return;
+  e.preventDefault();
+  e.stopPropagation();
   scDragging = true;
+  scDragPointerId = e.pointerId;
   scLastX = e.clientX;
   scLastY = e.clientY;
+  showcase3dDragLayer.classList.add('dragging');
+  try {
+    showcase3dDragLayer.setPointerCapture(e.pointerId);
+  } catch { /* ignore */ }
 });
-window.addEventListener('pointermove', (e) => {
-  if (!scDragging || !game?.showcaseActive) return;
+showcase3dDragLayer.addEventListener('pointermove', (e) => {
+  if (!scDragging || e.pointerId !== scDragPointerId || !game?.showcaseActive) return;
+  e.preventDefault();
   const dx = e.clientX - scLastX;
   const dy = e.clientY - scLastY;
   scLastX = e.clientX;
   scLastY = e.clientY;
   game.orbitShipShowcase(-dx * 0.0085, dy * 0.0065);
 });
-window.addEventListener('pointerup', () => { scDragging = false; });
-gameCanvas.addEventListener('wheel', (e) => {
+const endShowcaseDrag = (e: PointerEvent) => {
+  if (!scDragging || e.pointerId !== scDragPointerId) return;
+  scDragging = false;
+  scDragPointerId = -1;
+  showcase3dDragLayer.classList.remove('dragging');
+  try {
+    if (showcase3dDragLayer.hasPointerCapture(e.pointerId)) {
+      showcase3dDragLayer.releasePointerCapture(e.pointerId);
+    }
+  } catch { /* ignore */ }
+};
+showcase3dDragLayer.addEventListener('pointerup', endShowcaseDrag);
+showcase3dDragLayer.addEventListener('pointercancel', endShowcaseDrag);
+showcase3dDragLayer.addEventListener('wheel', (e) => {
   if (!game?.showcaseActive) return;
   e.preventDefault();
   game.zoomShipShowcase(e.deltaY > 0 ? 1.1 : 0.91);
 }, { passive: false });
-gameCanvas.addEventListener('touchstart', (e) => {
+showcase3dDragLayer.addEventListener('touchstart', (e) => {
   if (!game?.showcaseActive) return;
   if (e.touches.length === 2) {
     scDragging = false;
+    showcase3dDragLayer.classList.remove('dragging');
     scPinchDist = Math.hypot(
       e.touches[0].clientX - e.touches[1].clientX,
       e.touches[0].clientY - e.touches[1].clientY,
     );
   }
 }, { passive: true });
-gameCanvas.addEventListener('touchmove', (e) => {
+showcase3dDragLayer.addEventListener('touchmove', (e) => {
   if (!game?.showcaseActive) return;
   if (e.touches.length === 2 && scPinchDist > 10) {
     const d = Math.hypot(

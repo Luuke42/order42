@@ -32,10 +32,17 @@ import { PodraceCircuitId, PodraceStatus, TatooinePodraceMode } from './modes/ta
 import { AirspeederId, CoruscantModeKind, CoruscantSpeederMode } from './modes/coruscantSpeeder';
 import { HUD } from './ui/hud';
 import { SaberWorkbench } from './ui/saberWorkbench';
+import {
+  buildShowcaseModel,
+  findShowcaseItem,
+  SHOWCASE_ITEMS,
+  type ShowcaseAnimState,
+  type ShowcaseBuiltModel,
+  type ShowcaseItem,
+} from './ui/menuPreview3d';
 import { closeDialogue, handleDialogueNav, isDialogueOpen, MERIDIAN_HOLOCRON_DIALOGUE, openDialogue } from './ui/dialogue';
 import { ResearchLog } from './research/events';
-import { applyFotgTextureAnisotropy, buildFotgFighterMesh, FiresprayLivery, loadFotgAnimatedModel, syncSceneMaterialTier } from './entities/fotgModels';
-import { buildRogueLiteFighterMesh } from './entities/shipMeshes';
+import { applyFotgTextureAnisotropy, FiresprayLivery, loadFotgAnimatedModel, syncSceneMaterialTier } from './entities/fotgModels';
 import { applyTerrainTextureAnisotropy } from './world/terrainTextures';
 
 declare const __EO42_PC_BUILD__: boolean | undefined;
@@ -194,7 +201,7 @@ export class Game {
   private openWorldCombatHoldT = 0;
   private sunOffset = new THREE.Vector3();
 
-  // Full-screen interactive 3D Ship Showcase stage (reuses existing renderer & loaded FotG GLBs)
+  // Full-screen interactive 3D Showcase stage (reuses existing renderer & loaded GLBs)
   public showcaseActive = false;
   private showcaseScene: THREE.Scene | null = null;
   private showcaseCam: THREE.PerspectiveCamera | null = null;
@@ -202,9 +209,24 @@ export class Game {
   private showcaseYaw = 0.68;
   private showcasePitch = 0.24;
   private showcaseDist = 14;
+  private showcaseTargetYaw = 0.68;
+  private showcaseTargetPitch = 0.24;
+  private showcaseTargetDist = 14;
   private showcaseBaseDist = 14;
   private showcaseAutoSpin = true;
   private showcaseAutoResumeT = 0;
+  private showcaseElapsed = 0;
+  private showcaseLoadToken = 0;
+  private showcaseCurrentItem: ShowcaseItem | null = null;
+  private showcaseBuilt: ShowcaseBuiltModel | null = null;
+  private showcaseState: ShowcaseAnimState = {
+    sfoilsOpen: true,
+    airbrakesOpen: false,
+    enginesLit: false,
+    actionActive: false,
+    sfoilBlend: 1,
+    airbrakeBlend: 0,
+  };
 
   // Persistent scene-level cockpit lights (kept always visible with intensity=0 when inactive so toggling Cockpit view never changes NUM_POINT_LIGHTS or triggers WebGL2 shader recompiles)
   private cockpitDashLight = new THREE.PointLight(0xa8dcff, 0, 4.5, 0);
@@ -910,6 +932,32 @@ export class Game {
     this.research.log('campaign_start', { useCheckpoint, forcedCp });
   }
 
+  /** Jump straight into unlocked Planet Tython Free Roam (all Rebel ships, armor, lightsaber, temples, towns & patrols active). */
+  startTythonFreeRoam() {
+    if (this.assault?.active) this.exitStarshipAssault(false);
+    if (this.order66?.active) this.order66.exit();
+    if (this.nonnah?.active) this.nonnah.exit();
+    if (this.sullust?.active) this.sullust.exit();
+    if (this.jediStarfighter?.active) this.jediStarfighter.exit();
+    if (this.republicCommando?.active) this.republicCommando.exit();
+    if (this.podrace?.active) this.podrace.exit();
+    if (this.coruscantCity?.active) this.coruscantCity.exit();
+    this.forceFoot();
+    this.scorch.clear();
+    this.debris.clear();
+    this.crashes.clear();
+    this.hud.toggleMap(false);
+    for (const o of this.islandObjects) o.visible = false;
+    this.world.sky.visible = false;
+    for (const c of this.cars) c.group.visible = false;
+    for (const hv of this.hovers) hv.group.visible = false;
+    this.campaign.startTythonFreeRoam();
+    this.cinematic.setEnvPreset('default');
+    this.cinematic.setBloom(true, this.isQualityGraphics ? 0.30 : 0.34, 0.38, 1.14);
+    this.applyPerfTier();
+    this.research.log('tython_free_roam_start', {});
+  }
+
   // ------------------------------------------------------------------ Map 2: Order 66 Story Mission
   startOrder66Mission(useCheckpoint = false) {
     if (this.assault?.active) this.exitStarshipAssault(false);
@@ -1436,19 +1484,28 @@ export class Game {
     return false;
   }
 
-  public openSaberWorkbench(onClose?: () => void): void {
-    this.input.exitLock();
-    const gw = document.getElementById('guardWidget');
-    if (gw) gw.style.display = 'none';
+  private setShowcaseHudHidden(hidden: boolean): void {
     const hudEl = document.getElementById('hud');
-    if (hudEl) hudEl.style.display = 'none';
+    if (hudEl) hudEl.classList.toggle('showcase-hidden', hidden);
+    const touchEl = document.getElementById('touchUI');
+    if (touchEl) touchEl.classList.toggle('showcase-hidden', hidden);
+    const gw = document.getElementById('guardWidget');
+    if (hidden && gw) gw.style.display = 'none';
+    const rcHud = document.getElementById('rcVisorHud');
+    if (hidden && rcHud) rcHud.style.display = 'none';
+  }
+
+  public openSaberWorkbench(onClose?: () => void): void {
+    this.input.lockSuppressed = true;
+    this.input.exitLock();
+    this.setShowcaseHudHidden(true);
     this.workbench.open({
       onApply: (cfg) => this.player.applySaberConfig(cfg),
       onClose: () => {
+        this.input.lockSuppressed = false;
+        this.setShowcaseHudHidden(false);
         if (!this.started) {
           this.renderer.domElement.classList.remove('activeScene');
-        } else if (hudEl) {
-          hudEl.style.display = 'block';
         }
         onClose?.();
       },
@@ -1457,6 +1514,8 @@ export class Game {
 
   public closeSaberWorkbench(): void {
     this.workbench.close();
+    this.input.lockSuppressed = false;
+    this.setShowcaseHudHidden(false);
   }
 
   public openHolocronDialogue(): void {
@@ -2213,111 +2272,156 @@ export class Game {
     inp.endFrame();
   }
 
-  /** Open the full-screen interactive 3D Ship Showcase viewer for any starship variant & livery. */
-  public openShipShowcase(variant: ShipVariant, livery?: FiresprayLivery): void {
-    if (!this.showcaseScene) {
-      const sc = new THREE.Scene();
-      sc.background = new THREE.Color(0x040812);
-      sc.environment = this.scene.environment;
-      sc.fog = new THREE.FogExp2(0x040812, 0.0042);
+  private ensureShowcaseScene(): void {
+    if (this.showcaseScene) return;
+    const sc = new THREE.Scene();
+    sc.background = new THREE.Color(0x040812);
+    sc.environment = this.scene.environment;
+    sc.fog = new THREE.FogExp2(0x040812, 0.0022);
 
-      // Studio Battlefront-II hangar 3-point lighting for crisp metal reflections
-      const keyLight = new THREE.DirectionalLight(0xfff1dc, 2.75);
-      keyLight.position.set(16, 22, 18);
-      sc.add(keyLight);
-      const rimLight = new THREE.DirectionalLight(0x6ecbff, 1.55);
-      rimLight.position.set(-18, 10, -20);
-      sc.add(rimLight);
-      const fillLight = new THREE.HemisphereLight(0x7ca6d8, 0x1a2234, 0.85);
-      sc.add(fillLight);
+    // Studio Battlefront-II hangar 3-point lighting (constant light count = 3!)
+    const keyLight = new THREE.DirectionalLight(0xfff1dc, 2.75);
+    keyLight.position.set(16, 22, 18);
+    sc.add(keyLight);
+    const rimLight = new THREE.DirectionalLight(0x6ecbff, 1.55);
+    rimLight.position.set(-18, 10, -20);
+    sc.add(rimLight);
+    const fillLight = new THREE.HemisphereLight(0x7ca6d8, 0x1a2234, 0.88);
+    sc.add(fillLight);
 
-      // Crisp deep-space starfield shell surrounding the showcase bay
-      const starCount = 900;
-      const starPos = new Float32Array(starCount * 3);
-      for (let i = 0; i < starCount; i++) {
-        const u = Math.random() * 2 - 1;
-        const th = Math.random() * Math.PI * 2;
-        const r = 160 + Math.random() * 90;
-        const sr = Math.sqrt(Math.max(0, 1 - u * u));
-        starPos[i * 3] = Math.cos(th) * sr * r;
-        starPos[i * 3 + 1] = u * r;
-        starPos[i * 3 + 2] = Math.sin(th) * sr * r;
-      }
-      const starGeo = new THREE.BufferGeometry();
-      starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-      const starMat = new THREE.PointsMaterial({ color: 0xdcecff, size: 1.05, sizeAttenuation: true, transparent: true, opacity: 0.78 });
-      sc.add(new THREE.Points(starGeo, starMat));
-
-      // Sleek holographic hangar turntable ring beneath the ship
-      const ringGeo = new THREE.RingGeometry(5.6, 5.85, 64);
-      ringGeo.rotateX(-Math.PI / 2);
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: 0x4fd8ff,
-        transparent: true,
-        opacity: 0.34,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const ring = new THREE.Mesh(ringGeo, ringMat);
-      ring.name = 'ShowcaseRing';
-      sc.add(ring);
-
-      const holder = new THREE.Group();
-      sc.add(holder);
-      this.showcaseScene = sc;
-      this.showcaseShipHolder = holder;
-      this.showcaseCam = new THREE.PerspectiveCamera(42, innerWidth / Math.max(1, innerHeight), 0.1, 450);
+    // Crisp deep-space starfield shell surrounding the showcase bay
+    const starCount = 900;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const u = Math.random() * 2 - 1;
+      const th = Math.random() * Math.PI * 2;
+      const r = 180 + Math.random() * 120;
+      const sr = Math.sqrt(Math.max(0, 1 - u * u));
+      starPos[i * 3] = Math.cos(th) * sr * r;
+      starPos[i * 3 + 1] = u * r;
+      starPos[i * 3 + 2] = Math.sin(th) * sr * r;
     }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    const starMat = new THREE.PointsMaterial({ color: 0xdcecff, size: 1.05, sizeAttenuation: true, transparent: true, opacity: 0.78 });
+    sc.add(new THREE.Points(starGeo, starMat));
+
+    // Sleek holographic hangar turntable ring beneath the inspected asset
+    const ringGeo = new THREE.RingGeometry(5.6, 5.85, 64);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x4fd8ff,
+      transparent: true,
+      opacity: 0.34,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.name = 'ShowcaseRing';
+    sc.add(ring);
+
+    const holder = new THREE.Group();
+    sc.add(holder);
+    this.showcaseScene = sc;
+    this.showcaseShipHolder = holder;
+    this.showcaseCam = new THREE.PerspectiveCamera(42, innerWidth / Math.max(1, innerHeight), 0.08, 1200);
+  }
+
+  /** Open the full-screen interactive 3D Showcase viewer for any catalog entry (Starfighters, Walkers, Speeders, Characters, Capitals). */
+  public async openShowcaseItem(item: ShowcaseItem, preserveCamera = false): Promise<void> {
+    this.ensureShowcaseScene();
+    this.input.lockSuppressed = true;
+    this.input.exitLock();
+    this.setShowcaseHudHidden(true);
+    this.showcaseActive = true;
+    this.showcaseCurrentItem = item;
+    this.renderer.domElement.classList.add('activeScene');
+
+    const tok = ++this.showcaseLoadToken;
+    const built = await buildShowcaseModel(item, this.isMobileGraphics);
+    if (tok !== this.showcaseLoadToken || !this.showcaseActive) return;
 
     const holder = this.showcaseShipHolder!;
     while (holder.children.length > 0) {
       holder.remove(holder.children[0]);
     }
+    this.showcaseBuilt = built;
+    this.showcaseState = {
+      sfoilsOpen: true,
+      airbrakesOpen: false,
+      enginesLit: false,
+      actionActive: false,
+      sfoilBlend: 1,
+      airbrakeBlend: 0,
+    };
 
-    const built = buildFotgFighterMesh(variant, false, livery) ?? buildRogueLiteFighterMesh(variant);
-    const shipObj = built.model;
-    // Open S-foils in showcase so iconic X-Wing / ARC-170 / Eta-2 silhouettes shine!
-    if (built.foilPivots && built.foilPivots.length > 0) {
-      for (const fp of built.foilPivots) {
-        const ax = fp.axis ?? 'z';
-        fp.group.rotation[ax] = fp.openAngle;
-      }
-    }
-    // Hide landing gear & muzzle flashes, keep subtle glowing engines
-    for (const f of built.muzzleFlashes) f.visible = false;
-    for (const p of built.plumes) p.visible = false;
-    shipObj.traverse((c) => {
-      if (c.name === 'gear') c.visible = false;
-    });
-
-    holder.add(shipObj);
+    const obj = built.root;
+    holder.add(obj);
     holder.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(shipObj);
+    const box = new THREE.Box3().setFromObject(obj);
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
-    const radius = Math.max(2.5, size.length() * 0.5);
-    shipObj.position.sub(center);
+    const maxDim = Math.max(0.5, size.x, size.y, size.z);
+    // Normalize extreme capital ships / tiny weapons into a comfortable showcase scale (~12m max span)
+    const targetSpan = item.category === 'capitals' ? 16 : item.category === 'troopers' ? 3.2 : 11;
+    const normScale = targetSpan / maxDim;
+    obj.scale.multiplyScalar(normScale);
+    obj.position.sub(center.multiplyScalar(normScale));
 
-    const ring = this.showcaseScene.getObjectByName('ShowcaseRing');
+    holder.updateMatrixWorld(true);
+    const box2 = new THREE.Box3().setFromObject(obj);
+    const size2 = box2.getSize(new THREE.Vector3());
+    const radius = Math.max(1.2, size2.length() * 0.5);
+
+    const ring = this.showcaseScene!.getObjectByName('ShowcaseRing');
     if (ring) {
-      const rScale = Math.max(0.7, radius / 5.4);
+      const rScale = Math.max(0.32, radius / 5.4);
       ring.scale.setScalar(rScale);
-      ring.position.set(0, -size.y * 0.52 - 0.65, 0);
+      ring.position.set(0, -size2.y * 0.52 - 0.35, 0);
     }
 
-    this.showcaseBaseDist = Math.max(6.5, radius * 2.35);
-    this.showcaseDist = this.showcaseBaseDist;
-    this.showcaseYaw = 0.64;
-    this.showcasePitch = 0.24;
-    this.showcaseAutoSpin = true;
-    this.showcaseAutoResumeT = 0;
-    this.showcaseActive = true;
-    this.renderer.domElement.classList.add('activeScene');
+    this.showcaseBaseDist = Math.max(3.2, radius * 2.25);
+    if (!preserveCamera) {
+      this.showcaseDist = this.showcaseBaseDist;
+      this.showcaseTargetDist = this.showcaseBaseDist;
+      this.showcaseYaw = item.category === 'troopers' ? 0.32 : 0.64;
+      this.showcasePitch = item.category === 'troopers' ? 0.14 : 0.24;
+      this.showcaseTargetYaw = this.showcaseYaw;
+      this.showcaseTargetPitch = this.showcasePitch;
+      this.showcaseAutoSpin = true;
+      this.showcaseAutoResumeT = 0;
+    }
+  }
+
+  /** Backward-compatible helper for opening any starfighter variant & livery in full-screen Showcase. */
+  public openShipShowcase(variant: ShipVariant, livery?: FiresprayLivery): void {
+    const match =
+      SHOWCASE_ITEMS.find(
+        (it) => it.kind === 'ship' && it.shipVariant === variant && (livery ? it.livery === livery : true),
+      ) ??
+      findShowcaseItem(`ship_${variant}`) ?? {
+        id: `ship_${variant}`,
+        category: 'starfighters' as const,
+        name: variant.toUpperCase(),
+        faction: 'Fleet',
+        role: 'Starfighter',
+        credit: '3D Model: Star Wars: Fate of the Galaxy / OpenGalaxy community assets',
+        kind: 'ship' as const,
+        shipVariant: variant,
+        livery,
+        features: ['engines'] as const,
+      };
+    void this.openShowcaseItem(match);
   }
 
   public closeShipShowcase(): void {
+    this.showcaseLoadToken++;
     this.showcaseActive = false;
+    this.showcaseCurrentItem = null;
+    this.showcaseBuilt = null;
+    this.input.lockSuppressed = false;
+    this.setShowcaseHudHidden(false);
     if (this.showcaseShipHolder) {
       while (this.showcaseShipHolder.children.length > 0) {
         this.showcaseShipHolder.remove(this.showcaseShipHolder.children[0]);
@@ -2329,21 +2433,103 @@ export class Game {
   }
 
   public orbitShipShowcase(dYaw: number, dPitch: number): void {
-    this.showcaseYaw += dYaw;
-    this.showcasePitch = Math.max(-1.25, Math.min(1.25, this.showcasePitch + dPitch));
+    this.showcaseTargetYaw += dYaw;
+    this.showcaseTargetPitch = Math.max(-1.25, Math.min(1.25, this.showcaseTargetPitch + dPitch));
     this.showcaseAutoSpin = false;
-    this.showcaseAutoResumeT = 3.5;
+    this.showcaseAutoResumeT = 3.8;
   }
 
   public zoomShipShowcase(mult: number): void {
-    this.showcaseDist = Math.max(
-      this.showcaseBaseDist * 0.42,
-      Math.min(this.showcaseBaseDist * 2.4, this.showcaseDist * mult),
+    this.showcaseTargetDist = Math.max(
+      this.showcaseBaseDist * 0.36,
+      Math.min(this.showcaseBaseDist * 2.5, this.showcaseTargetDist * mult),
     );
+  }
+
+  public resetShipShowcaseCamera(): void {
+    const isChar = this.showcaseCurrentItem?.category === 'troopers';
+    this.showcaseTargetYaw = isChar ? 0.32 : 0.64;
+    this.showcaseTargetPitch = isChar ? 0.14 : 0.24;
+    this.showcaseTargetDist = this.showcaseBaseDist;
+    this.showcaseAutoSpin = true;
+    this.showcaseAutoResumeT = 0;
+  }
+
+  public getShowcaseState(): ShowcaseAnimState {
+    return { ...this.showcaseState };
+  }
+
+  public toggleShowcaseSfoils(): boolean {
+    this.showcaseState.sfoilsOpen = !this.showcaseState.sfoilsOpen;
+    this.audio.dialogueChime('passive');
+    return this.showcaseState.sfoilsOpen;
+  }
+
+  public toggleShowcaseAirbrakes(): boolean {
+    this.showcaseState.airbrakesOpen = !this.showcaseState.airbrakesOpen;
+    this.audio.dialogueChime('passive');
+    return this.showcaseState.airbrakesOpen;
+  }
+
+  public toggleShowcaseEngines(): boolean {
+    this.showcaseState.enginesLit = !this.showcaseState.enginesLit;
+    if (this.showcaseBuilt) {
+      for (const p of this.showcaseBuilt.plumes) {
+        p.visible = this.showcaseState.enginesLit;
+      }
+      if (this.showcaseBuilt.capitalGlowGroup) {
+        this.showcaseBuilt.capitalGlowGroup.visible = this.showcaseState.enginesLit;
+      }
+    }
+    this.audio.dialogueChime('passive');
+    return this.showcaseState.enginesLit;
+  }
+
+  public toggleShowcaseAction(): boolean {
+    this.showcaseState.actionActive = !this.showcaseState.actionActive;
+    if (this.showcaseCurrentItem?.kind === 'mace_windu') {
+      if (this.showcaseState.actionActive) this.audio.saberOn();
+      else this.audio.saberOff();
+    } else {
+      this.audio.dialogueChime('passive');
+    }
+    return this.showcaseState.actionActive;
+  }
+
+  public async cycleShowcaseLivery(): Promise<ShowcaseItem | null> {
+    const cur = this.showcaseCurrentItem;
+    if (!cur) return null;
+    let nextId: string | null = null;
+    if (cur.shipVariant === 'firespray') {
+      nextId = cur.livery === 'jango' ? 'ship_firespray_boba' : 'ship_firespray_jango';
+    } else if (
+      cur.shipVariant === 'eta2_anakin' ||
+      cur.shipVariant === 'eta2_obiwan' ||
+      cur.shipVariant === 'eta2_ahsoka' ||
+      cur.shipVariant === 'eta2_mace'
+    ) {
+      const order = ['ship_eta2_anakin', 'ship_eta2_obiwan', 'ship_eta2_ahsoka', 'ship_eta2_mace'];
+      const idx = order.indexOf(cur.id);
+      nextId = order[(idx + 1) % order.length];
+    }
+    if (!nextId) return null;
+    const nextItem = findShowcaseItem(nextId);
+    if (!nextItem) return null;
+    const prevSfoils = this.showcaseState.sfoilsOpen;
+    const prevEngines = this.showcaseState.enginesLit;
+    await this.openShowcaseItem(nextItem, true);
+    this.showcaseState.sfoilsOpen = prevSfoils;
+    this.showcaseState.enginesLit = prevEngines;
+    if (this.showcaseBuilt) {
+      for (const p of this.showcaseBuilt.plumes) p.visible = prevEngines;
+    }
+    this.audio.dialogueChime('passive');
+    return nextItem;
   }
 
   private renderShowcase(dt: number): void {
     if (!this.showcaseScene || !this.showcaseCam) return;
+    this.showcaseElapsed += dt;
     const pad = this.input.pad;
     if (pad.connected) {
       if (Math.abs(pad.rx) > 0.14 || Math.abs(pad.ry) > 0.14) {
@@ -2358,7 +2544,44 @@ export class Game {
       if (this.showcaseAutoResumeT <= 0) this.showcaseAutoSpin = true;
     }
     if (this.showcaseAutoSpin) {
-      this.showcaseYaw += 0.34 * dt;
+      this.showcaseTargetYaw += 0.34 * dt;
+    }
+
+    const dampK = 1 - Math.exp(-11 * dt);
+    this.showcaseYaw += (this.showcaseTargetYaw - this.showcaseYaw) * dampK;
+    this.showcasePitch += (this.showcaseTargetPitch - this.showcasePitch) * dampK;
+    this.showcaseDist += (this.showcaseTargetDist - this.showcaseDist) * dampK;
+
+    // Animate interactive features (S-foils, Snowspeeder airbrakes, engines, walk/action!)
+    if (this.showcaseBuilt) {
+      const st = this.showcaseState;
+      const targetSfoil = st.sfoilsOpen ? 1 : 0;
+      st.sfoilBlend += (targetSfoil - st.sfoilBlend) * (1 - Math.exp(-7 * dt));
+      if (this.showcaseBuilt.foilPivots.length > 0) {
+        for (const fp of this.showcaseBuilt.foilPivots) {
+          const ax = fp.axis ?? 'z';
+          fp.group.rotation[ax] = fp.closedAngle + (fp.openAngle - fp.closedAngle) * st.sfoilBlend;
+        }
+      }
+
+      const targetBrake = st.airbrakesOpen ? 1 : 0;
+      st.airbrakeBlend += (targetBrake - st.airbrakeBlend) * (1 - Math.exp(-8 * dt));
+      if (this.showcaseBuilt.airbrakeL && this.showcaseBuilt.airbrakeR) {
+        const buffet = st.airbrakeBlend * Math.sin(this.showcaseElapsed * 28) * 0.015;
+        this.showcaseBuilt.airbrakeL.rotation.x = st.airbrakeBlend * 1.05 + buffet;
+        this.showcaseBuilt.airbrakeR.rotation.x = st.airbrakeBlend * 1.05 - buffet;
+      }
+
+      if (st.enginesLit && this.showcaseBuilt.plumes.length > 0) {
+        const flick = 0.92 + Math.sin(this.showcaseElapsed * 38) * 0.14;
+        for (const p of this.showcaseBuilt.plumes) {
+          p.scale.set(1, 1, flick);
+        }
+      }
+
+      if (this.showcaseBuilt.animate) {
+        this.showcaseBuilt.animate(dt, this.showcaseElapsed, st);
+      }
     }
 
     const aspect = innerWidth / Math.max(1, innerHeight);

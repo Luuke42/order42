@@ -217,6 +217,7 @@ function makeSoftGlowTex(innerRgba: string, midRgba: string, outerRgba: string):
 export class EscapeOrderCampaign {
   readonly worldGroup = new THREE.Group();
   active = false;
+  freeRoamMode = false;
   completed = false;
   elapsed = 0;
   onComplete?: () => void;
@@ -337,11 +338,12 @@ export class EscapeOrderCampaign {
     // Act III & IV Explorable Planet Tython + Monolith Finale (reuses fxLightA & fxLightB -> zero added scene lights!)
     this.tythonWorld = new TythonWorld(this.game, this.fxLightA, this.fxLightB);
     this.tythonWorld.onMilestoneSaved = (cp, toastMsg) => {
-      this.saveCheckpoint(cp, false);
+      if (!this.freeRoamMode) this.saveCheckpoint(cp, false);
       this.game.hud?.toast(toastMsg, '#90f4ff');
     };
     this.tythonWorld.onAtAtDefeated = () => {
-      this.saveCheckpoint(9, true);
+      if (!this.freeRoamMode) this.saveCheckpoint(9, true);
+      else this.game.hud?.toast('Imperial AT-AT Toppled on the Western Cliffs!', '#90f4ff');
     };
     this.tythonWorld.onCutsceneBannerChange = (open, speaker, line, hint) => {
       this.onCutsceneBannerChange?.(open, speaker, line, hint);
@@ -436,10 +438,10 @@ export class EscapeOrderCampaign {
       }
     }
     if (this.active && this.maceSkin) {
-      const useDroid = this.phase === 'act3_tython' && this.tythonWorld.progress.droidArmEquipped;
+      const useDroid = this.phase === 'act3_tython' && (this.tythonWorld.progress.droidArmEquipped || this.freeRoamMode);
       this.game.player.avatar.setMaceWinduSkin(this.maceSkin, !useDroid);
       if (useDroid) this.maceSkin.setProstheticDroidArm(true);
-      if (this.phase === 'act3_tython' && this.tythonWorld.progress.samuraiOutfitEquipped) {
+      if (this.phase === 'act3_tython' && (this.tythonWorld.progress.samuraiOutfitEquipped || this.freeRoamMode)) {
         this.maceSkin.setSamuraiJediOutfit(true);
       }
     }
@@ -792,6 +794,7 @@ export class EscapeOrderCampaign {
   // Lifecycle: enter / respawnAtCheckpoint / exit
   // ---------------------------------------------------------------------------
   enter(useCheckpoint = false, forcedCp?: number): void {
+    this.freeRoamMode = false;
     if (!this.built) {
       this.buildScene();
       this.built = true;
@@ -877,6 +880,92 @@ export class EscapeOrderCampaign {
     this.applyAtmosphereOverrides();
   }
 
+  /** Boot directly into unlocked Planet Tython Free Roam (full Samurai-Jedi gear, Droid arm, purified saber, all Rebel ships, zero story locks). */
+  startTythonFreeRoam(): void {
+    if (!this.built) {
+      this.buildScene();
+      this.built = true;
+    }
+    if (!this.worldGroup.parent) {
+      this.game.scene.add(this.worldGroup);
+    }
+
+    const wasActive = this.active;
+    this.active = true;
+    this.freeRoamMode = true;
+    this.completed = false;
+    this.elapsed = 0;
+    this.purifiedWhite = true;
+    this.currentCp = 5;
+    this.shipRespawnT = 0;
+
+    this.worldGroup.visible = true;
+    this.worldGroup.updateMatrixWorld(true);
+
+    if (!this.maceEta2) {
+      this.maceEta2 = new Ship(this.game, ACT1_SHIP_PAD.x, ACT1_SHIP_PAD.z, Math.PI, 'eta2_mace');
+      this.game.ships.push(this.maceEta2);
+    }
+    for (const s of this.game.ships) {
+      s.group.visible = false;
+    }
+
+    const phys = this.game.phys;
+    phys.suppressIsland = true;
+    phys.extraObbs = this.tythonWorld.obbs;
+    phys.extraWalkables = [];
+    phys.floorOverride = (x, z, fromY) => this.floorAt(x, z, fromY);
+
+    if (!wasActive && this.game.world?.forceProps) {
+      this.savedMeridianForceProps = this.game.world.forceProps;
+    }
+
+    if (!wasActive) {
+      this.savedSceneBeforeRender = this.game.scene.onBeforeRender;
+      const prevHook = this.savedSceneBeforeRender;
+      const sceneRef = this.game.scene;
+      sceneRef.onBeforeRender = (...args: Parameters<THREE.Scene['onBeforeRender']>) => {
+        if (prevHook) prevHook.apply(sceneRef, args);
+        if (this.active) this.applyAtmosphereOverrides();
+      };
+    }
+
+    const p = this.game.player;
+    this.game.forceFoot();
+    p.dead = false;
+    p.health = 100;
+    p.force = 100;
+    this.clearActiveBolts();
+    this.game.debris.clear();
+    this.game.hyperspace.cancel();
+
+    if (this.maceSkin) {
+      p.avatar.setMaceWinduSkin(this.maceSkin, false);
+      this.maceSkin.setProstheticDroidArm(true);
+      this.maceSkin.setSamuraiJediOutfit(true);
+    } else {
+      void this.ensureAssetsReady();
+    }
+
+    p.onForcePush = (origin, dir) => this.handlePlayerForcePush(origin, dir);
+
+    this.act1Group.visible = false;
+    this.spaceBackdropGroup.visible = false;
+    this.isdGroup.visible = false;
+    this.iceMoonGroup.visible = false;
+    this.ringGroup.visible = false;
+    this.clusterGroup.visible = false;
+    this.tythonWorld.exit();
+
+    this.setPhase('act3_tython');
+    this.tythonWorld.enter(this.maceEta2, this.maceSkin, null, 5, true);
+    if (this.game.world) {
+      this.game.world.forceProps = this.tythonWorld.getForceProps();
+    }
+    this.applyAtmosphereOverrides();
+    this.game.hud?.toast('Tython Free Roam: All Rebel Base Starfighters, Workbench & Temples Unlocked!', '#88f2ff');
+  }
+
   respawnAtCheckpoint(): void {
     if (!this.active) {
       this.enter(true);
@@ -896,6 +985,7 @@ export class EscapeOrderCampaign {
       this.maceSkin.setSamuraiJediOutfit(false);
     }
     this.active = false;
+    this.freeRoamMode = false;
     this.worldGroup.visible = false;
     this.onCutsceneBannerChange?.(false, '', '', '');
 

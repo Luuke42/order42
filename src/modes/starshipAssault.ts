@@ -173,6 +173,7 @@ export interface AssaultEraMeta {
 
 export interface AssaultMapMeta {
   id: AssaultMapId;
+  era: AssaultEra;
   name: string;
   subtitle: string;
   environment: string;
@@ -288,61 +289,133 @@ export const ASSAULT_ERAS: AssaultEraMeta[] = [
 export const ASSAULT_MAPS: AssaultMapMeta[] = [
   {
     id: 'coruscant',
+    era: 'clone_wars',
     name: 'Battle over Coruscant',
     subtitle: 'Capital Fleet Space Assault',
     environment: 'Orbital Space',
     accent: '#66d8ff',
   },
   {
-    id: 'hoth',
-    name: 'Hoth Rebel Outpost',
-    subtitle: 'AT-AT Assault & Echo Base',
-    environment: 'Frozen Tundra',
-    accent: '#b8e4ff',
-  },
-  {
-    id: 'scarif',
-    name: 'Scarif Tropical Islands',
-    subtitle: 'Ground Beachhead & Orbital Space Battle',
-    environment: 'Ground & Orbit',
-    accent: '#36e6c8',
-  },
-  {
-    id: 'kamino',
-    name: 'Kamino: Tipoca City',
-    subtitle: 'Stormy Ocean & Rolling Swells',
-    environment: 'Storm Ocean',
-    accent: '#52b8ff',
-  },
-  {
-    id: 'death_star',
-    name: 'Death Star Trench',
-    subtitle: 'Surface Towers & Thermal Exhaust Port',
-    environment: 'Battle Station',
-    accent: '#98c8ff',
-  },
-  {
-    id: 'cloud_city',
-    name: 'Bespin: Cloud City',
-    subtitle: 'Tibanna Gas Platforms & Golden Clouds',
-    environment: 'Gas Giant Sky',
-    accent: '#ffb85c',
-  },
-  {
     id: 'geonosis',
+    era: 'clone_wars',
     name: 'Battle of Geonosis',
     subtitle: 'AT-TE Assault & CIS Core Ships (Episode II)',
     environment: 'Desert Sandstorm',
     accent: '#ff9a4a',
   },
   {
+    id: 'kamino',
+    era: 'clone_wars',
+    name: 'Kamino: Tipoca City',
+    subtitle: 'Stormy Ocean & Rolling Swells',
+    environment: 'Storm Ocean',
+    accent: '#52b8ff',
+  },
+  {
     id: 'lucrehulk_dock',
+    era: 'clone_wars',
     name: 'Orbital Ring-Dock: Lucrehulk',
     subtitle: 'Space Elevator Tiers & 3 Docked Lucrehulks',
     environment: 'Low Planet Orbit',
     accent: '#78d8ff',
   },
+  {
+    id: 'death_star',
+    era: 'gcw',
+    name: 'Death Star Trench',
+    subtitle: 'Surface Towers & Thermal Exhaust Port',
+    environment: 'Battle Station',
+    accent: '#98c8ff',
+  },
+  {
+    id: 'hoth',
+    era: 'gcw',
+    name: 'Hoth Rebel Outpost',
+    subtitle: 'AT-AT Assault & Echo Base',
+    environment: 'Frozen Tundra',
+    accent: '#b8e4ff',
+  },
+  {
+    id: 'cloud_city',
+    era: 'gcw',
+    name: 'Bespin: Cloud City',
+    subtitle: 'Tibanna Gas Platforms & Golden Clouds',
+    environment: 'Gas Giant Sky',
+    accent: '#ffb85c',
+  },
+  {
+    id: 'scarif',
+    era: 'gcw',
+    name: 'Scarif Tropical Islands',
+    subtitle: 'Ground Beachhead & Orbital Space Battle',
+    environment: 'Ground & Orbit',
+    accent: '#36e6c8',
+  },
 ];
+
+/** Single source of truth for strictly canon starfighters per Assault map & faction (Player, P2, Respawn & NPCs). */
+export const CANON_MAP_SHIPS: Record<AssaultMapId, Record<AssaultFaction, readonly ShipVariant[]>> = {
+  geonosis: {
+    alliance: ['laat', 'delta7'],
+    empire: ['nantex', 'vulture', 'cis_shuttle'],
+  },
+  coruscant: {
+    alliance: ['arc170', 'vwing', 'eta2_anakin', 'eta2_obiwan', 'eta2_ahsoka', 'eta2_mace', 'v19', 'z95'],
+    empire: ['vulture', 'tridroid', 'hyena', 'cis_shuttle'],
+  },
+  kamino: {
+    alliance: ['arc170', 'v19', 'delta7', 'laat', 'eta2_anakin', 'eta2_obiwan', 'eta2_ahsoka'],
+    empire: ['vulture', 'tridroid', 'hyena', 'firespray', 'cis_shuttle'],
+  },
+  lucrehulk_dock: {
+    alliance: ['arc170', 'v19', 'vwing', 'delta7', 'eta2_anakin', 'eta2_obiwan', 'eta2_ahsoka', 'z95'],
+    empire: ['vulture', 'tridroid', 'hyena', 'cis_shuttle'],
+  },
+  death_star: {
+    alliance: ['starfighter', 'ywing', 'yt1300'],
+    empire: ['tie_fighter', 'tie_interceptor', 'tie_bomber'],
+  },
+  hoth: {
+    alliance: ['snowspeeder', 'starfighter', 'ywing', 'yt1300'],
+    empire: ['tie_fighter', 'tie_bomber', 'tie_interceptor', 'lambda'],
+  },
+  cloud_city: {
+    alliance: ['cloud_car', 'starfighter', 'awing', 'yt1300'],
+    empire: ['tie_fighter', 'tie_interceptor', 'tie_bomber', 'firespray', 'lambda'],
+  },
+  scarif: {
+    alliance: ['starfighter', 'ywing', 'uwing'],
+    empire: ['tie_fighter', 'tie_interceptor', 'tie_bomber', 'lambda'],
+  },
+};
+
+export function getCanonMapShips(
+  era: AssaultEra,
+  faction: AssaultFaction,
+  mapId: AssaultMapId,
+): AssaultShipOption[] {
+  const allowed = CANON_MAP_SHIPS[mapId]?.[faction];
+  if (!allowed || allowed.length === 0) {
+    return ASSAULT_SHIPS.filter((s) => s.era === era && s.faction === faction && (!s.mapId || s.mapId === mapId));
+  }
+  const out: AssaultShipOption[] = [];
+  for (const variant of allowed) {
+    const found =
+      ASSAULT_SHIPS.find((s) => s.era === era && s.faction === faction && s.variant === variant) ??
+      ASSAULT_SHIPS.find((s) => s.faction === faction && s.variant === variant);
+    if (found) out.push(found);
+  }
+  return out;
+}
+
+export function getCanonNpcShipPool(
+  mapId: AssaultMapId,
+  faction: AssaultFaction,
+): readonly ShipVariant[] {
+  const all = CANON_MAP_SHIPS[mapId]?.[faction] ?? [];
+  const standard = all.filter((v) => !isUniqueHeroShip(v));
+  return standard.length > 0 ? standard : all;
+}
 
 export const ASSAULT_SHIPS: AssaultShipOption[] = [
   // Galactic Civil War (Rebel Alliance vs Galactic Empire)
@@ -3789,7 +3862,10 @@ export class StarshipAssaultMode {
       }
     }
 
-    const eraShips = ASSAULT_SHIPS.filter((s) => s.era === this.era && (!s.mapId || s.mapId === this.mapId));
+    const eraShips = [
+      ...getCanonMapShips(this.era, 'alliance', this.mapId),
+      ...getCanonMapShips(this.era, 'empire', this.mapId),
+    ];
     const fleetRoster: AssaultFleetShipReport[] = eraShips.map((s) => {
       let activeSlots = 0;
       for (let i = 0; i < this.fighters.length; i++) {
@@ -5211,6 +5287,8 @@ export class StarshipAssaultMode {
   }
 
   getDefaultStandardVariant(faction: AssaultFaction = this.playerFaction): ShipVariant {
+    const pool = getCanonNpcShipPool(this.mapId, faction);
+    if (pool.length > 0) return pool[0];
     if (this.era === 'clone_wars') {
       return asShipVariant(faction === 'alliance' ? 'arc170' : 'vulture');
     }
@@ -5329,9 +5407,7 @@ export class StarshipAssaultMode {
   }
 
   private getSecondaryCoopVariant(faction: AssaultFaction, p1Variant: ShipVariant): ShipVariant {
-    const candidates = ASSAULT_SHIPS.filter(
-      (s) => s.era === this.era && s.faction === faction && (!s.mapId || s.mapId === this.mapId),
-    );
+    const candidates = getCanonMapShips(this.era, faction, this.mapId);
     const diff = candidates.find((c) => c.variant !== p1Variant && !isUniqueHeroShip(c.variant));
     return diff ? diff.variant : this.getDefaultStandardVariant(faction);
   }
@@ -18584,7 +18660,7 @@ export class StarshipAssaultMode {
       names.map((name) => ({ variant, name, role, ...(FLIGHT[variant] ?? { hp: 46, spd: 118, turn: 2.8 }) }));
 
     if (this.era === 'gcw' && this.mapId === 'scarif') {
-      // Battle of Scarif: Red and Blue Squadron X-Wings, Gold Squadron Y-Wings, U-Wing troop carriers. No A-Wings.
+      // Battle of Scarif: Red and Blue Squadron X-Wings, Gold Squadron Y-Wings, U-Wing troop carriers. ZERO A-Wings/B-Wings!
       allianceSpecs = [
         ...wing('starfighter', 'fighter', 'Red Leader X-Wing', 'Red Two X-Wing', 'Red Three X-Wing'),
         ...wing('starfighter', 'fighter', 'Blue Leader X-Wing', 'Blue Two X-Wing', 'Blue Three X-Wing'),
@@ -18594,16 +18670,24 @@ export class StarshipAssaultMode {
         ...wing('starfighter', 'fighter', 'Red Five X-Wing', 'Red Seven X-Wing', 'Red Nine X-Wing', 'Red Twelve X-Wing'),
       ];
     } else if (this.era === 'gcw' && this.mapId === 'hoth') {
-      // Echo Base: Rogue Group T-47s low over the snow, X-Wing / Y-Wing / A-Wing cover above
+      // Echo Base: Rogue Group T-47s low over the snow, X-Wing & Y-Wing cover above (strictly canon)
       allianceSpecs = [
         ...wing('snowspeeder', 'bomber', 'Rogue Leader Snowspeeder'),
         ...wing('snowspeeder', 'fighter', 'Rogue Two Snowspeeder', 'Rogue Three Snowspeeder'),
         ...wing('starfighter', 'fighter', 'Red X-Wing', 'Rogue X-Wing', 'Vanguard X-Wing'),
         ...wing('snowspeeder', 'bomber', 'Rogue Four Snowspeeder', 'Rogue Five Snowspeeder'),
         ...wing('snowspeeder', 'fighter', 'Rogue Six Snowspeeder', 'Rogue Seven Snowspeeder'),
-        ...wing('awing', 'fighter', 'Green A-Wing', 'Phoenix A-Wing'),
-        ...wing('ywing', 'bomber', 'Gold Y-Wing', 'Gold Two Y-Wing'),
+        ...wing('ywing', 'bomber', 'Gold Y-Wing', 'Gold Two Y-Wing', 'Gold Three Y-Wing', 'Gold Four Y-Wing'),
         ...wing('starfighter', 'fighter', 'Escort X-Wing One', 'Escort X-Wing Two', 'Escort X-Wing Three', 'Escort X-Wing Four'),
+      ];
+    } else if (this.era === 'gcw' && this.mapId === 'death_star') {
+      // Battle of Yavin: Strictly Red Squadron X-Wings & Gold Squadron Y-Wings (YT-1300 arrives as Hero!)
+      allianceSpecs = [
+        ...wing('starfighter', 'fighter', 'Red Leader X-Wing', 'Red Two X-Wing', 'Red Three X-Wing'),
+        ...wing('starfighter', 'fighter', 'Red Five X-Wing', 'Red Six X-Wing', 'Red Seven X-Wing'),
+        ...wing('ywing', 'bomber', 'Gold Leader Y-Wing', 'Gold Two Y-Wing', 'Gold Three Y-Wing', 'Gold Five Y-Wing'),
+        ...wing('starfighter', 'fighter', 'Red Eight X-Wing', 'Red Nine X-Wing', 'Red Ten X-Wing', 'Red Eleven X-Wing'),
+        ...wing('ywing', 'bomber', 'Gold Six Y-Wing', 'Gold Seven Y-Wing', 'Gold Eight Y-Wing', 'Gold Nine Y-Wing'),
       ];
     } else if (this.era === 'gcw' && this.mapId === 'cloud_city') {
       // Bespin: Wing Guard cloud cars with X-Wing and A-Wing support (the YT-1300 arrives as the hero ship)
@@ -18617,7 +18701,7 @@ export class StarshipAssaultMode {
         ...wing('awing', 'fighter', 'Blade A-Wing', 'Sabre A-Wing'),
       ];
     } else if (this.era === 'clone_wars' && this.mapId === 'kamino') {
-      // Defence of Tipoca City: V-19 Torrents, ARC-170s and LAAT/i gunships (Delta-7 arrives as the Jedi hero)
+      // Defence of Tipoca City: V-19 Torrents, ARC-170s and LAAT/i gunships (Delta-7 & Eta-2s arrive as Jedi heroes)
       allianceSpecs = [
         ...wing('v19', 'fighter', 'Blue Leader V-19', 'Blue Two V-19', 'Blue Three V-19'),
         ...wing('arc170', 'fighter', 'Squad Seven ARC-170', 'Odd Ball ARC-170', '212th ARC-170'),
@@ -18626,16 +18710,12 @@ export class StarshipAssaultMode {
         ...wing('arc170', 'bomber', 'Shadow ARC-170', 'Shadow Two ARC-170'),
         ...wing('v19', 'fighter', 'Torrent Strike V-19', 'Torrent Two V-19', 'Torrent Three V-19', 'Torrent Four V-19'),
       ];
-    } else if (this.era === 'clone_wars' && this.mapId === 'cloud_city') {
-      const guards = wing('cloud_car', 'fighter', 'Bespin Security One', 'Bespin Security Two', 'Bespin Security Three');
-      allianceSpecs.splice(3, 3, ...guards);
     } else if (this.era === 'clone_wars' && this.mapId === 'coruscant' && !this.game.isMobileGraphics) {
       // Episode III Battle of Coruscant mega-battle: ~20 ARC-170s + ~20 V-19 Torrents vs ~30 Vulture Droids
       const callsigns = ['Squad Seven', 'Odd Ball', 'Blue', 'Gold', 'Red', 'Shadow', 'Warden', 'Hawk', 'Spectre', 'Lancer'];
       const ord = ['Lead', 'Two', 'Three', 'Four'];
       const named = (kind: string, sq: number, n: number) => `${callsigns[sq % callsigns.length]} ${ord[n] ?? n + 1} ${kind}`;
       allianceSpecs = [];
-      // Squadron runs of 3,3,4,4,4,4... alternate ARC-170 and V-19 squadrons
       const sizes = [3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 2];
       let arcLeft = 20;
       let v19Left = 20;
@@ -18659,24 +18739,22 @@ export class StarshipAssaultMode {
         turn: 3.3 + (i % 3) * 0.05,
       }));
     } else if (this.mapId === 'geonosis' && this.era === 'clone_wars') {
-      // Battle of Geonosis (Episode II): LAAT/i gunships, Jedi Delta-7s and V-19 Torrents. No Eta-2 Interceptors.
+      // Battle of Geonosis (Episode II): STRICTLY LAAT/i Gunships & Jedi Delta-7s vs Geonosian Nantex, Vulture Droids & CIS Shuttles!
       FLIGHT.delta7 = { hp: 74, spd: 122, turn: 3.9 };
       allianceSpecs = [
         ...wing('laat', 'bomber', 'Gunship Lead LAAT/i', 'Gunship Two LAAT/i', 'Gunship Three LAAT/i'),
-        ...wing('v19', 'fighter', 'Blue Leader V-19', 'Blue Two V-19', 'Blue Three V-19'),
-        ...wing('delta7', 'fighter', 'Jedi Escort Delta-7', 'Jedi Vanguard Delta-7', 'Jedi Shield Delta-7', 'Jedi Sentinel Delta-7'),
+        ...wing('delta7', 'fighter', 'Jedi Escort Delta-7', 'Jedi Vanguard Delta-7', 'Jedi Shield Delta-7'),
         ...wing('laat', 'bomber', 'Ironfist LAAT/i', 'Lancer LAAT/i', 'Hammer LAAT/i', 'Anvil LAAT/i'),
-        ...wing('v19', 'fighter', 'Gold Leader V-19', 'Gold Two V-19', 'Gold Three V-19', 'Gold Four V-19'),
+        ...wing('delta7', 'fighter', 'Jedi Sentinel Delta-7', 'Jedi Guardian Delta-7', 'Jedi Ace Delta-7', 'Jedi Striker Delta-7'),
+        ...wing('laat', 'bomber', 'Crumb Bomber LAAT/i', 'Plo Bro LAAT/i', 'Wolfpack LAAT/i', '212th LAAT/i'),
       ];
-      if (this.era === 'clone_wars') {
-        empireSpecs = [
-          ...[0, 1, 2].map((i): FighterSpec => ({ variant: asShipVariant('vulture'), name: `Geonosis Vulture ${i + 1}`, role: 'fighter', hp: 36, spd: 136, turn: 3.35 })),
-          ...[0, 1, 2].map((i): FighterSpec => ({ variant: asShipVariant('nantex'), name: `Geonosian Nantex ${i + 1}`, role: 'fighter', hp: 38, spd: 148, turn: 3.65 })),
-          ...[0, 1, 2, 3].map((i): FighterSpec => ({ variant: asShipVariant('hyena'), name: `Hyena Bomber ${i + 1}`, role: 'bomber', hp: 62, spd: 112, turn: 2.65 })),
-          ...[3, 4, 5, 6].map((i): FighterSpec => ({ variant: asShipVariant('vulture'), name: `Geonosis Vulture ${i + 1}`, role: 'fighter', hp: 36, spd: 138, turn: 3.4 })),
-          ...[3, 4, 5, 6].map((i): FighterSpec => ({ variant: asShipVariant('nantex'), name: `Petranaki Nantex ${i}`, role: 'fighter', hp: 40, spd: 150, turn: 3.7 })),
-        ];
-      }
+      empireSpecs = [
+        ...[0, 1, 2].map((i): FighterSpec => ({ variant: asShipVariant('vulture'), name: `Geonosis Vulture ${i + 1}`, role: 'fighter', hp: 36, spd: 136, turn: 3.35 })),
+        ...[0, 1, 2].map((i): FighterSpec => ({ variant: asShipVariant('nantex'), name: `Geonosian Nantex ${i + 1}`, role: 'fighter', hp: 38, spd: 148, turn: 3.65 })),
+        ...[0, 1, 2, 3].map((i): FighterSpec => ({ variant: asShipVariant('cis_shuttle'), name: `CIS Command Shuttle ${i + 1}`, role: 'bomber', hp: 82, spd: 96, turn: 2.15 })),
+        ...[3, 4, 5, 6].map((i): FighterSpec => ({ variant: asShipVariant('vulture'), name: `Geonosis Vulture ${i + 1}`, role: 'fighter', hp: 36, spd: 138, turn: 3.4 })),
+        ...[3, 4, 5, 6].map((i): FighterSpec => ({ variant: asShipVariant('nantex'), name: `Petranaki Nantex ${i}`, role: 'fighter', hp: 40, spd: 150, turn: 3.7 })),
+      ];
     } else if (this.mapId === 'lucrehulk_dock' && this.era === 'clone_wars') {
       // Orbital Ring-Dock: Lucrehulk canon Clone Wars orbital squadrons (ARC-170, V-19, V-Wing, Z-95 vs Vulture, Tri-Fighter, Hyena, CIS Shuttle)
       FLIGHT.vwing = { hp: 38, spd: 142, turn: 3.45 };
@@ -18697,6 +18775,31 @@ export class StarshipAssaultMode {
         ...[0, 1].map((i): FighterSpec => ({ variant: asShipVariant('cis_shuttle'), name: `CIS Sheathipede Shuttle ${i + 1}`, role: 'bomber', hp: 82, spd: 96, turn: 2.15 })),
       ];
     }
+
+    // Enforce single-source-of-truth CANON_MAP_SHIPS on EVERY NPC fighter slot so zero non-canon ships ever spawn!
+    const enforceCanonSpecs = (faction: AssaultFaction, specs: FighterSpec[]): FighterSpec[] => {
+      const allowedSet = new Set(CANON_MAP_SHIPS[this.mapId]?.[faction] ?? []);
+      const npcPool = getCanonNpcShipPool(this.mapId, faction);
+      if (allowedSet.size === 0 || npcPool.length === 0) return specs;
+      const poolSpecs: FighterSpec[] = specs.filter((s) => allowedSet.has(s.variant));
+      return specs.map((sp, idx) => {
+        if (allowedSet.has(sp.variant)) return sp;
+        const fallbackSpec = poolSpecs.length > 0 ? poolSpecs[idx % poolSpecs.length] : null;
+        if (fallbackSpec) {
+          return { ...fallbackSpec, name: `${fallbackSpec.name} ${idx + 1}` };
+        }
+        const v = npcPool[idx % npcPool.length];
+        const fl = FLIGHT[v] ?? { hp: 46, spd: 122, turn: 2.9 };
+        return {
+          variant: v,
+          name: `${v.toUpperCase()} ${idx + 1}`,
+          role: v === 'ywing' || v === 'tie_bomber' || v === 'hyena' || v === 'laat' || v === 'lambda' || v === 'cis_shuttle' ? 'bomber' : 'fighter',
+          ...fl,
+        };
+      });
+    };
+    allianceSpecs = enforceCanonSpecs('alliance', allianceSpecs);
+    empireSpecs = enforceCanonSpecs('empire', empireSpecs);
 
     this.squads = [];
     const addSquadron = (faction: AssaultFaction, specs: FighterSpec[]) => {
@@ -18906,25 +19009,11 @@ export class StarshipAssaultMode {
     return this.era === 'clone_wars' ? 'jango' : 'boba';
   }
 
-  /** Whether a unique hero ship may appear as an AI pilot in this battle (players can still fly any of them). */
-  private isHeroCanonForNpc(v: ShipVariant): boolean {
-    const cw = this.era === 'clone_wars';
-    switch (v) {
-      case 'firespray':
-        // Boba over Bespin, Jango over Kamino. Never Hoth, Scarif, Coruscant or the Death Star.
-        return cw ? this.mapId === 'kamino' : this.mapId === 'cloud_city';
-      case 'yt1300':
-        return !cw && this.mapId !== 'hoth' && this.mapId !== 'scarif';
-      case 'delta7':
-        return cw;
-      case 'eta2_anakin':
-      case 'eta2_obiwan':
-      case 'eta2_ahsoka':
-      case 'eta2_mace':
-        return cw && this.mapId !== 'kamino' && this.mapId !== 'geonosis';
-      default:
-        return true;
-    }
+  /** Whether a unique hero ship may appear as an AI pilot in this battle (strictly enforced via CANON_MAP_SHIPS). */
+  private isHeroCanonForNpc(v: ShipVariant, faction: AssaultFaction): boolean {
+    const allowed = CANON_MAP_SHIPS[this.mapId]?.[faction];
+    if (!allowed) return false;
+    return allowed.includes(v);
   }
 
   private buildAssaultFighterMesh(variant: ShipVariant, idx: number): BuiltShipMesh {
@@ -19037,7 +19126,7 @@ export class StarshipAssaultMode {
     const heroCap = this.desiredSquadronPerSide() <= 6 ? 2 : 4;
     for (let h = 0; h < heroSpecs.length; h++) {
       const hs = heroSpecs[h];
-      if (this.claimedHeroShips.has(hs.variant) || !this.isHeroCanonForNpc(hs.variant)) continue;
+      if (this.claimedHeroShips.has(hs.variant) || !this.isHeroCanonForNpc(hs.variant, hs.faction)) continue;
       if (this.aiHeroClaims[hs.faction] >= heroCap) continue;
       if (this.getTickets(hs.faction) <= 0) continue;
 

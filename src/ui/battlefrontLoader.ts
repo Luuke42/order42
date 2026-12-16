@@ -46,7 +46,7 @@ const PLANET_REL_PATHS: Record<BattlefrontDestId, string> = {
   order66: 'assets/maps/coruscant.jpg',
   escape_campaign: 'assets/cards/campaign_escape_order.jpg',
   tython: 'assets/cards/campaign_tython.jpg',
-  monolith: 'assets/cards/campaign_monolith.jpg',
+  monolith: 'assets/cards/campaign_tython.jpg',
   icemoon: 'assets/maps/hoth.jpg',
   meridian: 'assets/maps/scarif.jpg',
   nonnah: 'assets/maps/scarif.jpg',

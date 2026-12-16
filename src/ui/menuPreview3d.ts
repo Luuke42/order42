@@ -1,0 +1,2215 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { assetUrl } from '../core/assetUrl';
+import {
+  attachCapitalEngineGlows,
+  buildFotgFighterMesh,
+  buildVenatorDorsalHangar,
+  cloneFotgAnimatedModel,
+  cloneFotgModel,
+  type FiresprayLivery,
+  type FotgModelKey,
+  loadFotgAnimatedModel,
+  loadFotgModel,
+  preloadFotgModels,
+} from '../entities/fotgModels';
+import { buildRogueLiteFighterMesh, type FoilPivot } from '../entities/shipMeshes';
+import { buildStaticHangarCloneGuard } from '../entities/cloneTrooper';
+import { loadMaceWinduSource, MaceWinduSkin } from '../entities/maceWindu';
+import {
+  InquisitorSkin,
+  loadRcDroidSource,
+  loadScoutTrooperSource,
+} from '../entities/campaignChars';
+import { buildBlasterRifle, buildStormtrooperHelmet } from '../entities/characterGear';
+import { Saber } from '../entities/humanoid';
+import { buildAirspeederMesh, type AirspeederId } from '../modes/coruscantSpeeder';
+import { getPodracerSpec, type PodracerId } from '../vehicles/hover';
+import type { ShipVariant } from '../vehicles/ship';
+import type { AssaultEra, AssaultFaction, AssaultMapId } from '../modes/starshipAssault';
+
+// ============================================================================
+// Showcase Catalog (5 Categories, 75 Entries - STRICTLY ZERO SPOILERS)
+// ============================================================================
+
+export type ShowcaseCategoryId = 'starfighters' | 'walkers' | 'speeders' | 'troopers' | 'capitals';
+
+export interface ShowcaseCategoryMeta {
+  id: ShowcaseCategoryId;
+  name: string;
+  subtitle: string;
+  accent: string;
+  heroItemId: string;
+}
+
+export type ShowcaseFeatureId = 'sfoils' | 'airbrakes' | 'engines' | 'livery' | 'action';
+
+export interface ShowcaseItem {
+  id: string;
+  category: ShowcaseCategoryId;
+  name: string;
+  faction: string;
+  role: string;
+  credit: string;
+  kind:
+    | 'ship'
+    | 'fotg_model'
+    | 'atte'
+    | 'venator_hangar'
+    | 'speeder_glb'
+    | 'speeder_bike'
+    | 'podracer'
+    | 'mace_windu'
+    | 'clone_guard'
+    | 'stormtrooper'
+    | 'scout_trooper'
+    | 'rc_droid'
+    | 'chiss_inquisitor'
+    | 'dc17m';
+  shipVariant?: ShipVariant;
+  livery?: FiresprayLivery;
+  fotgKey?: FotgModelKey;
+  speederId?: AirspeederId;
+  podracerId?: PodracerId;
+  cloneVariant?: 'clone_p1' | 'clone_p2';
+  droidKind?: 'b1' | 'b2';
+  features: readonly ShowcaseFeatureId[];
+  actionLabel?: string;
+}
+
+export interface ShowcaseAnimState {
+  sfoilsOpen: boolean;
+  airbrakesOpen: boolean;
+  enginesLit: boolean;
+  actionActive: boolean;
+  sfoilBlend: number;
+  airbrakeBlend: number;
+}
+
+export interface ShowcaseBuiltModel {
+  root: THREE.Group;
+  foilPivots: FoilPivot[];
+  airbrakeL: THREE.Object3D | null;
+  airbrakeR: THREE.Object3D | null;
+  plumes: THREE.Object3D[];
+  capitalGlowGroup: THREE.Group | null;
+  mixer: THREE.AnimationMixer | null;
+  animate?: (dt: number, t: number, state: ShowcaseAnimState) => void;
+}
+
+const FOTG_CREDIT = '3D Model: Star Wars: Fate of the Galaxy / OpenGalaxy community assets';
+
+export const SHOWCASE_CATEGORIES: readonly ShowcaseCategoryMeta[] = [
+  {
+    id: 'starfighters',
+    name: 'Starfighters',
+    subtitle: '34 Republic, CIS, Rebel & Imperial craft',
+    accent: '#68dcff',
+    heroItemId: 'ship_starfighter',
+  },
+  {
+    id: 'walkers',
+    name: 'Walkers & Ground',
+    subtitle: 'AT-AT, AT-TE, AT-ST, AT-PT, AAT & CIS Droids',
+    accent: '#ffaa58',
+    heroItemId: 'walker_atat',
+  },
+  {
+    id: 'speeders',
+    name: 'Speeders & Podracers',
+    subtitle: 'Coruscant Airspeeders, Skyhopper, 74-Z & Pods',
+    accent: '#ffd866',
+    heroItemId: 'speeder_xj6',
+  },
+  {
+    id: 'troopers',
+    name: 'Troopers & Heroes',
+    subtitle: 'Mace Windu, Clones, Stormtroopers, Droids & Gear',
+    accent: '#c288ff',
+    heroItemId: 'char_mace_windu',
+  },
+  {
+    id: 'capitals',
+    name: 'Capital Ships & Shuttles',
+    subtitle: 'Venators, Star Destroyers, Executor & Lucrehulk',
+    accent: '#76f0c8',
+    heroItemId: 'cap_venator',
+  },
+];
+
+const SFOIL_VARIANTS = new Set<ShipVariant>([
+  'starfighter',
+  'arc170',
+  'bwing',
+  'uwing',
+  'lambda',
+  'v19',
+  'eta2_anakin',
+  'eta2_obiwan',
+  'eta2_ahsoka',
+  'eta2_mace',
+]);
+
+function shipFeatures(v: ShipVariant): ShowcaseFeatureId[] {
+  const f: ShowcaseFeatureId[] = [];
+  if (SFOIL_VARIANTS.has(v)) f.push('sfoils');
+  if (v === 'snowspeeder') f.push('airbrakes');
+  f.push('engines');
+  if (
+    v === 'firespray' ||
+    v === 'eta2_anakin' ||
+    v === 'eta2_obiwan' ||
+    v === 'eta2_ahsoka' ||
+    v === 'eta2_mace'
+  ) {
+    f.push('livery');
+  }
+  return f;
+}
+
+const STARFIGHTER_DEFS: readonly {
+  variant: ShipVariant;
+  livery?: FiresprayLivery;
+  name: string;
+  faction: string;
+  role: string;
+  credit: string;
+}[] = [
+  { variant: 'starfighter', name: 'T-65B X-Wing', faction: 'Rebel Alliance', role: 'Space Superiority Fighter', credit: FOTG_CREDIT },
+  { variant: 'awing', name: 'RZ-1 A-Wing', faction: 'Rebel Alliance', role: 'High-Speed Interceptor', credit: FOTG_CREDIT },
+  { variant: 'ywing', name: 'BTL-A4 Y-Wing', faction: 'Rebel Alliance', role: 'Heavy Assault Bomber', credit: FOTG_CREDIT },
+  { variant: 'bwing', name: 'A/SF-01 B-Wing', faction: 'Rebel Alliance', role: 'Heavy Assault Starfighter', credit: FOTG_CREDIT },
+  { variant: 'uwing', name: 'UT-60D U-Wing', faction: 'Rebel Alliance', role: 'Tactical Gunship / Transport', credit: FOTG_CREDIT },
+  { variant: 'ewing', name: 'E-Wing Escort', faction: 'New Republic', role: 'Advanced Escort Fighter', credit: FOTG_CREDIT },
+  { variant: 'yt1300', name: 'YT-1300 Corellian Freighter', faction: 'Rebel Alliance', role: 'Modified Light Freighter', credit: FOTG_CREDIT },
+  { variant: 'snowspeeder', name: 'T-47 Airspeeder (Snowspeeder)', faction: 'Rebel Alliance', role: 'Atmospheric Low-Altitude Striker', credit: FOTG_CREDIT },
+  { variant: 'cloud_car', name: 'Storm IV Twin-Pod Cloud Car', faction: 'Bespin Wing Guard', role: 'Atmospheric Patrol Craft', credit: FOTG_CREDIT },
+  { variant: 'tie_fighter', name: 'TIE/ln Starfighter', faction: 'Galactic Empire', role: 'Agile Fleet Interceptor', credit: FOTG_CREDIT },
+  { variant: 'tie_interceptor', name: 'TIE/in Interceptor', faction: 'Galactic Empire', role: 'High-Speed Strike Interceptor', credit: FOTG_CREDIT },
+  { variant: 'tie_bomber', name: 'TIE/sa Bomber', faction: 'Galactic Empire', role: 'Heavy Ordnance Bomber', credit: FOTG_CREDIT },
+  { variant: 'tie_phantom', name: 'V38 TIE Phantom', faction: 'Galactic Empire', role: 'Stygium Stealth Fighter', credit: FOTG_CREDIT },
+  { variant: 'tie_defender', name: 'TIE/d Defender', faction: 'Galactic Empire', role: 'Shielded Elite Tri-Wing Fighter', credit: FOTG_CREDIT },
+  { variant: 'tie_avenger', name: 'TIE/ad Avenger', faction: 'Galactic Empire', role: 'Advanced Prototype Starfighter', credit: FOTG_CREDIT },
+  { variant: 'lambda', name: 'Lambda-Class T-4a Shuttle', faction: 'Galactic Empire', role: 'Armed Imperial Command Shuttle', credit: FOTG_CREDIT },
+  { variant: 'firespray', livery: 'boba', name: 'Firespray-31 (Boba Fett)', faction: 'Bounty Hunter / Empire', role: 'Patrol & Attack Craft (Slave I)', credit: FOTG_CREDIT },
+  { variant: 'firespray', livery: 'jango', name: 'Firespray-31 (Jango Fett)', faction: 'Bounty Hunter / CIS', role: 'Patrol & Attack Craft (Kamino Livery)', credit: FOTG_CREDIT },
+  { variant: 'arc170', name: 'ARC-170 Starfighter', faction: 'Galactic Republic', role: 'Heavy Reconnaissance Fighter', credit: FOTG_CREDIT },
+  { variant: 'v19', name: 'V-19 Torrent', faction: 'Galactic Republic', role: 'Tri-Wing Assault Fighter', credit: FOTG_CREDIT },
+  { variant: 'vwing', name: 'Alpha-3 Nimbus V-Wing', faction: 'Galactic Republic', role: 'High-Speed Escort Interceptor', credit: FOTG_CREDIT },
+  { variant: 'z95', name: 'Z-95 Headhunter', faction: 'Galactic Republic', role: 'Multi-Role Starfighter', credit: FOTG_CREDIT },
+  { variant: 'n1', name: 'Naboo N-1 Starfighter', faction: 'Royal Naboo / Republic', role: 'Chromium Space Patrol Fighter', credit: FOTG_CREDIT },
+  { variant: 'delta7', name: 'Delta-7 Aethersprite', faction: 'Jedi Order', role: 'Jedi Starfighter', credit: '3D Model: "Delta-7" by DrEgguin (Sketchfab, CC BY 4.0) & FotG cockpit' },
+  { variant: 'eta2_anakin', name: 'Eta-2 Actis (Anakin)', faction: 'Jedi Order', role: 'Jedi Interceptor (Yellow)', credit: '3D Model: "Eta-2" by Rowen Halpern (Sketchfab, CC BY 4.0) & FotG cockpit' },
+  { variant: 'eta2_obiwan', name: 'Eta-2 Actis (Obi-Wan)', faction: 'Jedi Order', role: 'Jedi Interceptor (Crimson)', credit: '3D Model: "Eta-2" by Rowen Halpern (Sketchfab, CC BY 4.0) & FotG cockpit' },
+  { variant: 'eta2_ahsoka', name: 'Eta-2 Actis (Ahsoka Tano)', faction: 'Jedi Order', role: 'Clone Wars Jedi Interceptor', credit: '3D Model: "Eta-2" by Rowen Halpern (CC BY 4.0), Ahsoka Clone Wars livery' },
+  { variant: 'eta2_mace', name: 'Eta-2 Actis (Mace Windu)', faction: 'Jedi Order', role: 'Amethyst Jedi Master Interceptor', credit: '3D Model: "Eta-2" by Rowen Halpern (CC BY 4.0), Mace Windu Royal Amethyst livery' },
+  { variant: 'laat', name: 'LAAT/i Coruscant Guard Gunship', faction: 'Galactic Republic', role: 'Heavy Assault Gunship', credit: '3D Model: "Laat Coruscant Corps" by Just Ryk (sketchfab.com/dryk4085, CC BY 4.0)' },
+  { variant: 'vulture', name: 'Vulture-Class Droid Fighter', faction: 'Separatist Alliance', role: 'Swarm Droid Starfighter', credit: FOTG_CREDIT },
+  { variant: 'tridroid', name: 'Droid Tri-Fighter', faction: 'Separatist Alliance', role: 'Elite Buzz-Droid Interceptor', credit: FOTG_CREDIT },
+  { variant: 'hyena', name: 'Hyena-Class Droid Bomber', faction: 'Separatist Alliance', role: 'Heavy Separatist Bomber', credit: FOTG_CREDIT },
+  { variant: 'nantex', name: 'Nantex-Class Territorial Fighter', faction: 'Geonosian / CIS', role: 'Pinpoint Gimbal Starfighter', credit: FOTG_CREDIT },
+  { variant: 'cis_shuttle', name: 'Sheathipede / CIS Command Shuttle', faction: 'Separatist Alliance', role: 'Armed Command Transport', credit: FOTG_CREDIT },
+];
+
+export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
+  // 1. Starfighters (34)
+  ...STARFIGHTER_DEFS.map(
+    (s): ShowcaseItem => ({
+      id: s.livery ? `ship_${s.variant}_${s.livery}` : `ship_${s.variant}`,
+      category: 'starfighters',
+      name: s.name,
+      faction: s.faction,
+      role: s.role,
+      credit: s.credit,
+      kind: 'ship',
+      shipVariant: s.variant,
+      livery: s.livery,
+      features: shipFeatures(s.variant),
+    }),
+  ),
+
+  // 2. Walkers & Ground (9)
+  {
+    id: 'walker_atat',
+    category: 'walkers',
+    name: 'AT-AT Walker',
+    faction: 'Galactic Empire',
+    role: 'All Terrain Armored Transport',
+    credit: FOTG_CREDIT,
+    kind: 'fotg_model',
+    fotgKey: 'atat',
+    features: ['action'],
+    actionLabel: 'Walk / Head Sweep',
+  },
+  {
+    id: 'walker_atst',
+    category: 'walkers',
+    name: 'AT-ST Scout Walker',
+    faction: 'Galactic Empire',
+    role: 'All Terrain Scout Transport',
+    credit: '3D Model: "At-st Gg" by super7 (Sketchfab, CC BY 4.0)',
+    kind: 'fotg_model',
+    fotgKey: 'atst',
+    features: ['action'],
+    actionLabel: 'Scout Stride',
+  },
+  {
+    id: 'walker_atte',
+    category: 'walkers',
+    name: 'AT-TE Republic Walker',
+    faction: 'Galactic Republic',
+    role: 'All Terrain Tactical Enforcer',
+    credit: '3D Model: "AT-TE Walker (Animated)" by R3negadeAidan (Sketchfab, CC BY 4.0)',
+    kind: 'atte',
+    features: ['action'],
+    actionLabel: 'Walk Cycle',
+  },
+  {
+    id: 'walker_atpt',
+    category: 'walkers',
+    name: 'AT-PT Assault Walker',
+    faction: 'Galactic Republic / Empire',
+    role: 'All Terrain Personal Transport',
+    credit: '3D Model: "AT-PT Walker" by Mcflower\'s Creations (Sketchfab, CC BY 4.0)',
+    kind: 'fotg_model',
+    fotgKey: 'atpt',
+    features: ['action'],
+    actionLabel: 'Assault Stride',
+  },
+  {
+    id: 'ground_aat',
+    category: 'walkers',
+    name: 'CIS AAT Hover Tank',
+    faction: 'Separatist Alliance',
+    role: 'Armored Assault Tank',
+    credit: '3D Model: "Star Wars AAT" by ARKON-83 (Sketchfab, CC BY 4.0)',
+    kind: 'fotg_model',
+    fotgKey: 'aat',
+    features: ['action'],
+    actionLabel: 'Turret Sweep & Hover',
+  },
+  {
+    id: 'ground_hailfire',
+    category: 'walkers',
+    name: 'IG-227 Hailfire Droid',
+    faction: 'Separatist Alliance',
+    role: 'Wheeled Missile Artillery Droid',
+    credit: '3D Model: "Hailfire Droid" by Pedro Valim (Sketchfab, CC BY 4.0)',
+    kind: 'fotg_model',
+    fotgKey: 'hailfire',
+    features: ['action'],
+    actionLabel: 'Roll & Aim Salvo',
+  },
+  {
+    id: 'ground_homing_spider',
+    category: 'walkers',
+    name: 'OG-9 Homing Spider Droid',
+    faction: 'Separatist Alliance',
+    role: 'Heavy Anti-Armor Quadruped Droid',
+    credit: '3D Model: "Homing Spider Droid" by Mind Mulch for The Masses (Sketchfab, CC BY 4.0)',
+    kind: 'fotg_model',
+    fotgKey: 'homing_spider',
+    features: ['action'],
+    actionLabel: 'Laser Tracking Sweep',
+  },
+  {
+    id: 'ground_dwarf_spider',
+    category: 'walkers',
+    name: 'DSD1 Dwarf Spider Droid',
+    faction: 'Separatist Alliance',
+    role: 'All-Terrain Recon Artillery Droid',
+    credit: '3D Model: "Dwarf Spider Droid" by Mind Mulch for The Masses (Sketchfab, CC BY 4.0)',
+    kind: 'fotg_model',
+    fotgKey: 'dwarf_spider',
+    features: ['action'],
+    actionLabel: 'Skitter & Aim',
+  },
+  {
+    id: 'ground_vulture_walker',
+    category: 'walkers',
+    name: 'CIS Vulture Walker',
+    faction: 'Separatist Alliance',
+    role: 'Articulated Ground-Mode Droid Starfighter',
+    credit: '3D Model: "Vulture Droid" by A308 Digital (Sketchfab, CC BY 4.0)',
+    kind: 'fotg_model',
+    fotgKey: 'vulture_walker',
+    features: ['action'],
+    actionLabel: 'Prowl Stance',
+  },
+
+  // 3. Speeders & Podracers (9)
+  {
+    id: 'speeder_xj6',
+    category: 'speeders',
+    name: 'XJ-6 Airspeeder',
+    faction: 'Coruscant Civilian / Jedi',
+    role: 'Open-Top Sports Airspeeder (Ep. II)',
+    credit: '3D Model: "Star Wars: Hunters - XJ-6 Airspeeder" by Zorg_Sinister (Sketchfab, CC BY 4.0)',
+    kind: 'speeder_glb',
+    speederId: 'xj6',
+    fotgKey: 'xj6',
+    features: ['engines'],
+  },
+  {
+    id: 'speeder_koro2',
+    category: 'speeders',
+    name: 'Koro-2 Exodrive',
+    faction: 'Bounty Hunter / Zam Wesell',
+    role: 'High-Speed Pursuit Airspeeder',
+    credit: '3D Model: "Star Wars Galaxies - Koro-2 Exodrive Airspeeder" by Zorg_Sinister (Sketchfab, CC BY 4.0)',
+    kind: 'speeder_glb',
+    speederId: 'koro2',
+    fotgKey: 'koro2',
+    features: ['engines'],
+  },
+  {
+    id: 'speeder_t16',
+    category: 'speeders',
+    name: 'Incom T-16 Skyhopper',
+    faction: 'Tatooine / Rebel Pilots',
+    role: 'Tri-Wing Atmospheric Airspeeder',
+    credit: '3D Model: "Luke\'s T-16 Skyhopper" by LarsH. (Sketchfab, CC BY 4.0)',
+    kind: 'fotg_model',
+    fotgKey: 't16_skyhopper',
+    features: ['engines'],
+  },
+  {
+    id: 'speeder_snowspeeder',
+    category: 'speeders',
+    name: 'T-47 Snowspeeder',
+    faction: 'Rebel Alliance',
+    role: 'Modified Incom Atmospheric Airspeeder',
+    credit: FOTG_CREDIT,
+    kind: 'ship',
+    shipVariant: 'snowspeeder',
+    features: ['airbrakes', 'engines'],
+  },
+  {
+    id: 'speeder_74z',
+    category: 'speeders',
+    name: '74-Z Speeder Bike',
+    faction: 'Galactic Republic / Empire',
+    role: 'High-Speed Repulsor Recon Bike',
+    credit: '3D Model: Escape Order 42 Procedural Repulsor Craft',
+    kind: 'speeder_bike',
+    features: ['engines', 'action'],
+    actionLabel: 'Overdrive Hover',
+  },
+  {
+    id: 'pod_anakin',
+    category: 'speeders',
+    name: "Anakin's Podracer",
+    faction: 'Tatooine Boonta Eve',
+    role: 'Radon-Ulzer 620C Custom Twin-Turbine',
+    credit: '3D Model: Escape Order 42 Procedural Podracer Craft',
+    kind: 'podracer',
+    podracerId: 'anakin',
+    features: ['engines', 'action'],
+    actionLabel: 'Energy Binder Surge',
+  },
+  {
+    id: 'pod_sebulba',
+    category: 'speeders',
+    name: "Sebulba's Podracer",
+    faction: 'Malastare / Dug Champion',
+    role: 'Collor Pondrat Plug-F Mammoth Split-X',
+    credit: '3D Model: Escape Order 42 Procedural Podracer Craft',
+    kind: 'podracer',
+    podracerId: 'sebulba',
+    features: ['engines', 'action'],
+    actionLabel: 'Energy Binder Surge',
+  },
+  {
+    id: 'pod_quadinaros',
+    category: 'speeders',
+    name: "Ben Quadinaros's Podracer",
+    faction: 'Tund / Boonta Eve',
+    role: 'BT310 Quadra-Pod Four-Turbine Racer',
+    credit: '3D Model: Escape Order 42 Procedural Podracer Craft',
+    kind: 'podracer',
+    podracerId: 'quadinaros',
+    features: ['engines', 'action'],
+    actionLabel: 'Energy Binder Surge',
+  },
+  {
+    id: 'pod_gasgano',
+    category: 'speeders',
+    name: "Gasgano's Podracer",
+    faction: 'Troiken / Xexto Racer',
+    role: 'Ord Pedrovia Sleek Razor Podracer',
+    credit: '3D Model: Escape Order 42 Procedural Podracer Craft',
+    kind: 'podracer',
+    podracerId: 'gasgano',
+    features: ['engines', 'action'],
+    actionLabel: 'Energy Binder Surge',
+  },
+
+  // 4. Troopers & Heroes (9 - Spoiler-Free Roster)
+  {
+    id: 'char_mace_windu',
+    category: 'troopers',
+    name: 'Mace Windu (Jedi Master)',
+    faction: 'Jedi High Council',
+    role: 'Master of Vaapad Form VII',
+    credit: '3D Model: "Mace Windu" by Mind Mulch for The Masses & "Mace Windu - Lightsaber" by denniswelling (CC BY 4.0)',
+    kind: 'mace_windu',
+    features: ['action'],
+    actionLabel: 'Ignite Lightsaber',
+  },
+  {
+    id: 'char_clone_p1',
+    category: 'troopers',
+    name: 'Clone Trooper (Phase I)',
+    faction: 'Galactic Republic',
+    role: 'Coruscant Guard Phase I Armor',
+    credit: '3D Model: "Clone Trooper Phase1 (Coruscant Guard)" by Admiral Tributon (sketchfab.com/doctor10, CC BY 4.0)',
+    kind: 'clone_guard',
+    cloneVariant: 'clone_p1',
+    features: ['action'],
+    actionLabel: 'Combat Stance',
+  },
+  {
+    id: 'char_clone_p2',
+    category: 'troopers',
+    name: 'Clone Trooper (Phase II)',
+    faction: 'Galactic Republic',
+    role: 'Coruscant Guard Phase II Armor',
+    credit: '3D Model: "Clone Trooper Phase2 (Coruscant Guard)" by Admiral Tributon (sketchfab.com/doctor10, CC BY 4.0)',
+    kind: 'clone_guard',
+    cloneVariant: 'clone_p2',
+    features: ['action'],
+    actionLabel: 'Combat Stance',
+  },
+  {
+    id: 'char_stormtrooper',
+    category: 'troopers',
+    name: 'Imperial Stormtrooper',
+    faction: 'Galactic Empire',
+    role: 'Imperial Shock Infantry (E-11)',
+    credit: '3D Model: Escape Order 42 Plastoid Armor & E-11 Carbine',
+    kind: 'stormtrooper',
+    features: ['action'],
+    actionLabel: 'Combat Stance',
+  },
+  {
+    id: 'char_scout_trooper',
+    category: 'troopers',
+    name: 'Imperial Scout Trooper',
+    faction: 'Galactic Empire',
+    role: 'Light Recon & Speeder Specialist',
+    credit: '3D Model: "Scout Trooper Starwars" by twitte_king (Sketchfab, CC BY 4.0)',
+    kind: 'scout_trooper',
+    features: ['action'],
+    actionLabel: 'Recon Stance',
+  },
+  {
+    id: 'char_b1_droid',
+    category: 'troopers',
+    name: 'B1 Battle Droid',
+    faction: 'Separatist Alliance',
+    role: 'Baktoid Infantry Battle Droid',
+    credit: '3D Model: "B1 Battle Droid Star Wars" by leoxx300 (sketchfab.com/leoxx300, CC BY 4.0)',
+    kind: 'rc_droid',
+    droidKind: 'b1',
+    features: ['action'],
+    actionLabel: 'Combat Pose',
+  },
+  {
+    id: 'char_b2_droid',
+    category: 'troopers',
+    name: 'B2 Super Battle Droid',
+    faction: 'Separatist Alliance',
+    role: 'Heavy Armored Wrist-Blaster Droid',
+    credit: '3D Model: "Battle Droid B2" by Andres Kuiper (sketchfab.com/kuiperesteve, CC BY 4.0)',
+    kind: 'rc_droid',
+    droidKind: 'b2',
+    features: ['action'],
+    actionLabel: 'Wrist-Cannon Stance',
+  },
+  {
+    id: 'char_chiss_inquisitor',
+    category: 'troopers',
+    name: 'Chiss Inquisitor',
+    faction: 'Imperial Inquisitorius',
+    role: 'Eleventh Sister - Spinning Double-Blade Hunter',
+    credit: '3D Model: "Inquisitor body" by Cyber_Monkey & "Woman Walking" by Arion Digital (Sketchfab, CC BY 4.0)',
+    kind: 'chiss_inquisitor',
+    features: ['action'],
+    actionLabel: 'Spin Ring Saber',
+  },
+  {
+    id: 'gear_dc17m',
+    category: 'troopers',
+    name: 'DC-17m Commando Blaster',
+    faction: 'Republic Commando / Delta Squad',
+    role: 'Interchangeable Weapon System',
+    credit: '3D Model: "Republic DC-17m Blaster" by witt-commando(RC-3106) (Sketchfab, CC BY 4.0)',
+    kind: 'dc17m',
+    features: ['action'],
+    actionLabel: 'Inspect Barrel',
+  },
+
+  // 5. Capital Ships & Shuttles (14)
+  {
+    id: 'cap_venator',
+    category: 'capitals',
+    name: 'Venator (Open Hangar)',
+    faction: 'Galactic Republic',
+    role: 'Jedi Cruiser w/ Dorsal Launch Bay',
+    credit: FOTG_CREDIT,
+    kind: 'venator_hangar',
+    fotgKey: 'venator',
+    features: ['engines'],
+  },
+  {
+    id: 'cap_venator_republic',
+    category: 'capitals',
+    name: 'Venator (Republic HD)',
+    faction: 'Galactic Republic',
+    role: 'Open Circle Fleet Star Destroyer',
+    credit: '3D Model: "Venator Class Star Destroyer" by ForkyForklift (Sketchfab, CC BY 4.0)',
+    kind: 'fotg_model',
+    fotgKey: 'venator_republic',
+    features: ['engines'],
+  },
+  {
+    id: 'cap_isd',
+    category: 'capitals',
+    name: 'Imperial-I Star Destroyer',
+    faction: 'Galactic Empire',
+    role: 'Kuat Drive Yards Capital Warship',
+    credit: FOTG_CREDIT,
+    kind: 'fotg_model',
+    fotgKey: 'isd',
+    features: ['engines'],
+  },
+  {
+    id: 'cap_executor',
+    category: 'capitals',
+    name: 'Executor Super Star Destroyer',
+    faction: 'Galactic Empire',
+    role: '19 km Dreadnought Command Ship',
+    credit: '3D Model: "Executor-Class Star Destroyer" by Daniel (Sketchfab, CC BY 4.0)',
+    kind: 'fotg_model',
+    fotgKey: 'executor',
+    features: ['engines'],
+  },
+  {
+    id: 'cap_lucrehulk',
+    category: 'capitals',
+    name: 'Lucrehulk Battleship',
+    faction: 'Separatist Alliance',
+    role: 'Trade Federation Ring Carrier',
+    credit: '3D Model: "Lucrehulk Battleship" Orbital Ring-Dock 3D model',
+    kind: 'fotg_model',
+    fotgKey: 'lucrehulk',
+    features: ['engines'],
+  },
+  {
+    id: 'cap_core_ship',
+    category: 'capitals',
+    name: 'CIS Separatist Core Ship',
+    faction: 'Separatist Alliance',
+    role: 'Geonosis Planetary Invasion Sphere',
+    credit: '3D Model: "Star Wars Separatist Core Ship" by ThrillDaWill (Sketchfab, CC BY 4.0)',
+    kind: 'fotg_model',
+    fotgKey: 'core_ship',
+    features: ['engines'],
+  },
+  {
+    id: 'cap_munificent',
+    category: 'capitals',
+    name: 'Munificent Star Frigate',
+    faction: 'Separatist Alliance',
+    role: 'Banking Clan Communications Frigate',
+    credit: '3D Model: "Munificent-Class Star Frigate (S7 Style)" by lolqeeeeeeeeee / A308 Digital (Sketchfab, CC BY 4.0)',
+    kind: 'fotg_model',
+    fotgKey: 'munificent',
+    features: ['engines'],
+  },
+  {
+    id: 'cap_gozanti',
+    category: 'capitals',
+    name: 'Gozanti Light Cruiser',
+    faction: 'Galactic Empire',
+    role: 'Armed Freighter & TIE Carrier',
+    credit: '3D Model: "Gozanti Light Cruiser" by Cpt.Kirk (Sketchfab, CC BY 4.0)',
+    kind: 'fotg_model',
+    fotgKey: 'gozanti',
+    features: ['engines'],
+  },
+  {
+    id: 'cap_sentinel',
+    category: 'capitals',
+    name: 'Sentinel Landing Craft',
+    faction: 'Galactic Empire / Republic',
+    role: 'Armored Assault Troop Transport',
+    credit: '3D Model: "Sentinel Shuttle (Clone Wars Style)" by IGB (Sketchfab, CC BY 4.0)',
+    kind: 'fotg_model',
+    fotgKey: 'sentinel_shuttle',
+    features: ['engines'],
+  },
+  {
+    id: 'cap_homeone',
+    category: 'capitals',
+    name: 'MC80 Home One',
+    faction: 'Rebel Alliance',
+    role: 'Mon Calamari Fleet Command Cruiser',
+    credit: FOTG_CREDIT,
+    kind: 'fotg_model',
+    fotgKey: 'homeone',
+    features: ['engines'],
+  },
+  {
+    id: 'cap_nebulonb',
+    category: 'capitals',
+    name: 'Nebulon-B Frigate',
+    faction: 'Rebel Alliance',
+    role: 'EF76 Escort & Medical Frigate',
+    credit: FOTG_CREDIT,
+    kind: 'fotg_model',
+    fotgKey: 'nebulonb',
+    features: ['engines'],
+  },
+  {
+    id: 'cap_cr90',
+    category: 'capitals',
+    name: 'CR90 Corvette',
+    faction: 'Rebel Alliance',
+    role: 'Corellian Blockade Runner',
+    credit: FOTG_CREDIT,
+    kind: 'fotg_model',
+    fotgKey: 'cr90',
+    features: ['engines'],
+  },
+  {
+    id: 'cap_arquitens',
+    category: 'capitals',
+    name: 'Arquitens Cruiser',
+    faction: 'Galactic Republic / Empire',
+    role: 'Light Command & Patrol Cruiser',
+    credit: FOTG_CREDIT,
+    kind: 'fotg_model',
+    fotgKey: 'arquitens',
+    features: ['engines'],
+  },
+  {
+    id: 'cap_shield_gate',
+    category: 'capitals',
+    name: 'Scarif Shield Gate',
+    faction: 'Galactic Empire',
+    role: 'Orbital Planetary Deflector Station',
+    credit: FOTG_CREDIT,
+    kind: 'fotg_model',
+    fotgKey: 'shield_gate',
+    features: ['engines'],
+  },
+];
+
+export function getShowcaseItemsByCategory(cat: ShowcaseCategoryId): ShowcaseItem[] {
+  return SHOWCASE_ITEMS.filter((it) => it.category === cat);
+}
+
+export function findShowcaseItem(id: string): ShowcaseItem | undefined {
+  return SHOWCASE_ITEMS.find((it) => it.id === id);
+}
+
+// ============================================================================
+// Shared Standalone 3D Display Builders (Podracers, Speeder Bike, Troopers,
+// DC-17m, Planetary Globes, Era/Faction Dioramas, Monolith Diorama)
+// ============================================================================
+
+let dc17mCache: THREE.Group | null = null;
+let dc17mPending: Promise<THREE.Group | null> | null = null;
+
+async function loadDc17mGlb(): Promise<THREE.Group | null> {
+  if (dc17mCache) return dc17mCache.clone(true);
+  if (!dc17mPending) {
+    const loader = new GLTFLoader();
+    dc17mPending = loader
+      .loadAsync(assetUrl('assets/rc/dc17m.glb'))
+      .then((gltf) => {
+        const g = new THREE.Group();
+        g.add(gltf.scene);
+        g.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of mats) {
+            const sm = mat as THREE.MeshStandardMaterial;
+            if (sm && sm.isMeshStandardMaterial) {
+              sm.envMapIntensity = 1.25;
+              sm.needsUpdate = true;
+            }
+          }
+        });
+        dc17mCache = g;
+        return g;
+      })
+      .catch(() => null);
+  }
+  const res = await dc17mPending;
+  return res ? res.clone(true) : null;
+}
+
+/** Build a detailed standalone 3D Podracer craft matching PODRACER_ROSTER specs. */
+export function buildPodracerDisplayModel(id: PodracerId): {
+  root: THREE.Group;
+  plumes: THREE.Object3D[];
+  binderGroup: THREE.Group;
+  fans: THREE.Object3D[];
+} {
+  const spec = getPodracerSpec(id);
+  const root = new THREE.Group();
+  const plumes: THREE.Object3D[] = [];
+  const fans: THREE.Object3D[] = [];
+
+  const primaryM = new THREE.MeshStandardMaterial({
+    color: spec.primaryHex,
+    roughness: 0.38,
+    metalness: 0.62,
+  });
+  const secondaryM = new THREE.MeshStandardMaterial({
+    color: spec.secondaryHex,
+    roughness: 0.42,
+    metalness: 0.55,
+  });
+  const steelM = new THREE.MeshStandardMaterial({
+    color: 0xaab4c2,
+    roughness: 0.30,
+    metalness: 0.86,
+  });
+  const darkM = new THREE.MeshStandardMaterial({
+    color: 0x22262e,
+    roughness: 0.46,
+    metalness: 0.80,
+  });
+  const plumeOuterMat = new THREE.MeshBasicMaterial({
+    color: spec.plumeHex,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const plumeCoreMat = new THREE.MeshBasicMaterial({
+    color: 0xc2f6ff,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+
+  const span = spec.nacelleSpan;
+  const engLen = 3.2 * spec.nacelleScale[2];
+  const engRad = 0.56 * spec.nacelleScale[0];
+
+  const buildNacelle = (xPos: number, yPos: number, zPos: number, radScale = 1): THREE.Group => {
+    const ng = new THREE.Group();
+    ng.position.set(xPos, yPos, zPos);
+    const r = engRad * radScale;
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.84, r, engLen, 16), primaryM);
+    body.rotation.x = Math.PI * 0.5;
+    ng.add(body);
+
+    const intake = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.12, r * 0.92, engLen * 0.24, 16), secondaryM);
+    intake.rotation.x = Math.PI * 0.5;
+    intake.position.z = engLen * 0.54;
+    ng.add(intake);
+
+    const noseCone = new THREE.Mesh(new THREE.ConeGeometry(r * 0.42, engLen * 0.26, 12), steelM);
+    noseCone.rotation.x = Math.PI * 0.5;
+    noseCone.position.z = engLen * 0.72;
+    ng.add(noseCone);
+
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.86, r * 0.64, engLen * 0.22, 16), darkM);
+    nozzle.rotation.x = Math.PI * 0.5;
+    nozzle.position.z = -engLen * 0.56;
+    ng.add(nozzle);
+
+    // Three intake radiator fins
+    for (let k = 0; k < 3; k++) {
+      const a = (k / 3) * Math.PI * 2 + 0.35;
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(r * 0.14, r * 0.72, engLen * 0.34), secondaryM);
+      fin.position.set(Math.cos(a) * r * 1.1, Math.sin(a) * r * 1.1, engLen * 0.45);
+      fin.rotation.z = a - Math.PI * 0.5;
+      ng.add(fin);
+    }
+
+    // Sebulba split-X radiator vents
+    if (spec.splitX) {
+      for (const sy of [-1, 1]) {
+        const wing = new THREE.Mesh(new THREE.BoxGeometry(r * 1.15, r * 0.14, engLen * 0.44), secondaryM);
+        wing.position.set(Math.sign(xPos) * r * 0.82, sy * r * 0.52, engLen * 0.22);
+        wing.rotation.z = Math.sign(xPos) * sy * 0.55;
+        ng.add(wing);
+      }
+    }
+
+    // Spinning turbine fan inside intake
+    const fan = new THREE.Group();
+    fan.position.z = engLen * 0.58;
+    for (let b = 0; b < 6; b++) {
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(r * 0.12, r * 1.55, 0.04), steelM);
+      blade.rotation.z = (b / 6) * Math.PI;
+      fan.add(blade);
+    }
+    ng.add(fan);
+    fans.push(fan);
+
+    // Exhaust plume
+    const pg = new THREE.Group();
+    pg.position.z = -engLen * 0.7;
+    const outer = new THREE.Mesh(new THREE.ConeGeometry(r * 0.74, 2.6, 12, 1, true), plumeOuterMat);
+    outer.rotation.x = -Math.PI * 0.5;
+    outer.position.z = -1.3;
+    const core = new THREE.Mesh(new THREE.ConeGeometry(r * 0.36, 1.85, 10, 1, true), plumeCoreMat);
+    core.rotation.x = -Math.PI * 0.5;
+    core.position.z = -0.92;
+    pg.add(outer, core);
+    ng.add(pg);
+    plumes.push(pg);
+
+    return ng;
+  };
+
+  for (const s of [-1, 1] as const) {
+    root.add(buildNacelle(s * span, 0.25, 2.5));
+    if (spec.quadEngines) {
+      root.add(buildNacelle(s * span * 0.82, 1.05, 2.2, 0.78));
+    }
+  }
+
+  // Trailing control pod cockpit
+  const pod = new THREE.Group();
+  pod.position.set(0, 0.0, -3.2);
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.72, 2.25), primaryM);
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.62, 1.25, 6), secondaryM);
+  nose.rotation.x = Math.PI * 0.5;
+  nose.position.z = 1.68;
+  const canopy = new THREE.Mesh(
+    new THREE.BoxGeometry(0.76, 0.38, 1.05),
+    new THREE.MeshStandardMaterial({ color: 0x1a2c3e, roughness: 0.12, metalness: 0.4, transparent: true, opacity: 0.65 }),
+  );
+  canopy.position.set(0, 0.42, 0.1);
+  const tailFinL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.65, 0.85), secondaryM);
+  tailFinL.position.set(-0.62, 0.28, -0.78);
+  tailFinL.rotation.z = 0.26;
+  const tailFinR = tailFinL.clone();
+  tailFinR.position.x = 0.62;
+  tailFinR.rotation.z = -0.26;
+  pod.add(hull, nose, canopy, tailFinL, tailFinR);
+  root.add(pod);
+
+  // Steel control cables linking pod to turbines
+  const cableMat = new THREE.MeshStandardMaterial({ color: 0x5c6674, metalness: 0.85, roughness: 0.35 });
+  for (const s of [-1, 1] as const) {
+    const start = new THREE.Vector3(s * 0.52, 0.05, -2.0);
+    const end = new THREE.Vector3(s * span, 0.22, 1.3);
+    const dir = end.clone().sub(start);
+    const len = dir.length();
+    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, len, 6), cableMat);
+    cyl.position.copy(start).add(end).multiplyScalar(0.5);
+    cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    root.add(cyl);
+  }
+
+  // Crackling plasma energy binder between front turbine noses
+  const binderGroup = new THREE.Group();
+  binderGroup.position.set(0, 0.25, 2.5 + engLen * 0.52);
+  const binderCore = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.055, 0.055, span * 2, 10),
+    new THREE.MeshBasicMaterial({
+      color: 0xffb8ff,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  binderCore.rotation.z = Math.PI * 0.5;
+  const binderHalo = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.16, 0.16, span * 2, 10),
+    new THREE.MeshBasicMaterial({
+      color: spec.binderHex,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  binderHalo.rotation.z = Math.PI * 0.5;
+  binderGroup.add(binderCore, binderHalo);
+  root.add(binderGroup);
+
+  return { root, plumes, binderGroup, fans };
+}
+
+/** Build a crisp 3D 74-Z Speeder Bike display model (standalone, no Game dependency). */
+export function buildSpeederBikeDisplayModel(): { root: THREE.Group; plumes: THREE.Object3D[] } {
+  const root = new THREE.Group();
+  const brownM = new THREE.MeshStandardMaterial({ color: 0x5c3c24, roughness: 0.52, metalness: 0.35 });
+  const darkM = new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.44, metalness: 0.78 });
+  const steelM = new THREE.MeshStandardMaterial({ color: 0x8a94a2, roughness: 0.34, metalness: 0.85 });
+  const glowM = new THREE.MeshBasicMaterial({ color: 0x58eaff });
+
+  const spine = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 2.2), darkM);
+  const cowl = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.26, 1.35), brownM);
+  cowl.position.set(0, 0.16, 0.35);
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.22, 0.88), brownM);
+  tail.position.set(0, 0.14, -0.82);
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.12, 0.72), darkM);
+  seat.position.set(0, 0.30, -0.35);
+  root.add(spine, cowl, tail, seat);
+
+  // Iconic forward steering outrigger forks & vanes
+  for (const s of [-1, 1] as const) {
+    const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 1.75, 8), steelM);
+    fork.rotation.x = Math.PI * 0.5;
+    fork.position.set(s * 0.26, 0.08, 1.62);
+    const vane = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.035, 0.46), brownM);
+    vane.position.set(s * 0.34, 0.08, 2.38);
+    vane.rotation.z = s * 0.28;
+    const flap = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.32, 0.42), brownM);
+    flap.position.set(s * 0.38, 0.18, -1.18);
+    flap.rotation.z = -s * 0.35;
+    root.add(fork, vane, flap);
+  }
+  const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.65, 8), darkM);
+  gun.rotation.x = Math.PI * 0.5;
+  gun.position.set(0, -0.14, 1.15);
+  const coil = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.04, 1.15), glowM);
+  coil.position.set(0, -0.15, 0.0);
+  root.add(gun, coil);
+
+  const plume = new THREE.Group();
+  plume.position.set(0, 0.06, -1.28);
+  const pOuter = new THREE.Mesh(
+    new THREE.ConeGeometry(0.2, 1.4, 10, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0x26d4ff, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+  );
+  pOuter.rotation.x = -Math.PI * 0.5;
+  pOuter.position.z = -0.7;
+  const pCore = new THREE.Mesh(
+    new THREE.ConeGeometry(0.09, 0.95, 8, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xeaffff, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  pCore.rotation.x = -Math.PI * 0.5;
+  pCore.position.z = -0.46;
+  plume.add(pOuter, pCore);
+  root.add(plume);
+
+  return { root, plumes: [plume] };
+}
+
+/** Build a clean standalone Imperial Stormtrooper display model with plastoid armor, helmet & E-11 blaster. */
+function buildStormtrooperDisplayModel(): { root: THREE.Group; armR: THREE.Group; armL: THREE.Group } {
+  const root = new THREE.Group();
+  const whiteM = new THREE.MeshStandardMaterial({ color: 0xf0f4f8, roughness: 0.24, metalness: 0.14 });
+  const undersuitM = new THREE.MeshStandardMaterial({ color: 0x16181e, roughness: 0.78, metalness: 0.08 });
+  const beltM = new THREE.MeshStandardMaterial({ color: 0xe6ecf4, roughness: 0.34, metalness: 0.12 });
+
+  // Legs
+  for (const s of [-1, 1] as const) {
+    const leg = new THREE.Group();
+    leg.position.set(s * 0.115, 0.45, 0);
+    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.072, 0.42, 10), whiteM);
+    thigh.position.y = 0.20;
+    const knee = new THREE.Mesh(new THREE.SphereGeometry(0.072, 10, 8), undersuitM);
+    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.064, 0.42, 10), whiteM);
+    shin.position.y = -0.22;
+    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.09, 0.24), whiteM);
+    boot.position.set(0, -0.41, 0.04);
+    leg.add(thigh, knee, shin, boot);
+    root.add(leg);
+  }
+
+  // Pelvis, Belt & Chestplate
+  const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.22), whiteM);
+  pelvis.position.y = 0.90;
+  const belt = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.07, 0.24), beltM);
+  belt.position.y = 0.99;
+  const abdomen = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.14, 0.22, 12), undersuitM);
+  abdomen.position.y = 1.09;
+  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.34, 0.26), whiteM);
+  chest.position.y = 1.32;
+  const backPack = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.30, 0.10), whiteM);
+  backPack.position.set(0, 1.32, -0.16);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.075, 0.10, 10), undersuitM);
+  neck.position.y = 1.52;
+  root.add(pelvis, belt, abdomen, chest, backPack, neck);
+
+  // Helmet
+  const helmet = buildStormtrooperHelmet();
+  helmet.position.set(0, 1.66, 0);
+  root.add(helmet);
+
+  // Arms + E-11 Blaster
+  const makeArm = (s: -1 | 1): THREE.Group => {
+    const ag = new THREE.Group();
+    ag.position.set(s * 0.24, 1.42, 0);
+    const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.092, 10, 8), whiteM);
+    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.056, 0.28, 10), whiteM);
+    upper.position.y = -0.15;
+    const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.054, 8, 8), undersuitM);
+    elbow.position.y = -0.30;
+    const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.048, 0.26, 10), whiteM);
+    fore.position.set(0, -0.43, 0.06);
+    fore.rotation.x = -0.35;
+    ag.add(pauldron, upper, elbow, fore);
+    return ag;
+  };
+  const armL = makeArm(1);
+  const armR = makeArm(-1);
+  const rifle = buildBlasterRifle();
+  rifle.position.set(0.02, -0.48, 0.22);
+  rifle.rotation.set(0.08, 0.15, 0);
+  armR.add(rifle);
+  armR.rotation.x = -0.58;
+  armL.rotation.x = -0.42;
+  armL.rotation.z = -0.18;
+  root.add(armL, armR);
+
+  return { root, armR, armL };
+}
+
+/** Build a procedural CanvasTexture planetary sphere (zero external AI card dependency). */
+const planetTexCache = new Map<string, { map: THREE.CanvasTexture; emissive?: THREE.CanvasTexture }>();
+
+function getPlanetTextures(id: string): { map: THREE.CanvasTexture; emissive?: THREE.CanvasTexture } {
+  const existing = planetTexCache.get(id);
+  if (existing) return existing;
+
+  const W = 512;
+  const H = 256;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d')!;
+
+  let seed = 1337;
+  for (let i = 0; i < id.length; i++) seed = (seed * 31 + id.charCodeAt(i)) >>> 0;
+  const rnd = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  let emCanvas: HTMLCanvasElement | null = null;
+  let emCtx: CanvasRenderingContext2D | null = null;
+
+  if (id === 'coruscant') {
+    ctx.fillStyle = '#182436';
+    ctx.fillRect(0, 0, W, H);
+    emCanvas = document.createElement('canvas');
+    emCanvas.width = W;
+    emCanvas.height = H;
+    emCtx = emCanvas.getContext('2d')!;
+    emCtx.fillStyle = '#000000';
+    emCtx.fillRect(0, 0, W, H);
+    for (let i = 0; i < 420; i++) {
+      const x = rnd() * W;
+      const y = 24 + rnd() * (H - 48);
+      const rw = 4 + rnd() * 24;
+      const rh = 2 + rnd() * 8;
+      ctx.fillStyle = rnd() > 0.3 ? '#26364c' : '#3a4a62';
+      ctx.fillRect(x, y, rw, rh);
+      emCtx.fillStyle = rnd() > 0.22 ? '#ffba52' : '#78d8ff';
+      emCtx.globalAlpha = 0.35 + rnd() * 0.65;
+      emCtx.fillRect(x, y, rw * 0.72, Math.max(1.2, rh * 0.55));
+    }
+    emCtx.globalAlpha = 1;
+    for (let k = 0; k < 28; k++) {
+      const y = 30 + rnd() * (H - 60);
+      emCtx.strokeStyle = k % 3 === 0 ? 'rgba(116, 218, 255, 0.55)' : 'rgba(255, 192, 92, 0.7)';
+      emCtx.lineWidth = 1.2;
+      emCtx.beginPath();
+      emCtx.moveTo(0, y);
+      emCtx.lineTo(W, y + (rnd() - 0.5) * 18);
+      emCtx.stroke();
+    }
+  } else if (id === 'hoth') {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#eef7ff');
+    g.addColorStop(0.5, '#c4dcf0');
+    g.addColorStop(1, '#e8f5ff');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    for (let i = 0; i < 160; i++) {
+      ctx.fillStyle = rnd() > 0.45 ? 'rgba(255,255,255,0.48)' : 'rgba(126,166,204,0.32)';
+      ctx.beginPath();
+      ctx.ellipse(rnd() * W, rnd() * H, 12 + rnd() * 44, 5 + rnd() * 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (id === 'scarif') {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#105c7a');
+    g.addColorStop(0.5, '#1ca6b2');
+    g.addColorStop(1, '#125e7c');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    for (let i = 0; i < 64; i++) {
+      const x = rnd() * W;
+      const y = 32 + rnd() * (H - 64);
+      const r = 6 + rnd() * 18;
+      ctx.fillStyle = 'rgba(72, 232, 210, 0.48)';
+      ctx.beginPath();
+      ctx.ellipse(x, y, r * 1.4, r * 0.9, rnd() * 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#d4c496';
+      ctx.beginPath();
+      ctx.ellipse(x, y, r * 0.85, r * 0.55, rnd() * 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#2d7a46';
+      ctx.beginPath();
+      ctx.ellipse(x, y, r * 0.62, r * 0.38, rnd() * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (let i = 0; i < 45; i++) {
+      ctx.fillStyle = 'rgba(255,255,255,0.28)';
+      ctx.beginPath();
+      ctx.ellipse(rnd() * W, rnd() * H, 18 + rnd() * 46, 4 + rnd() * 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (id === 'kamino') {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#0a1f3c');
+    g.addColorStop(0.5, '#133864');
+    g.addColorStop(1, '#091a32');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    for (let i = 0; i < 120; i++) {
+      ctx.strokeStyle = rnd() > 0.35 ? 'rgba(176, 216, 250, 0.42)' : 'rgba(98, 168, 224, 0.35)';
+      ctx.lineWidth = 2 + rnd() * 5;
+      ctx.beginPath();
+      const cx = rnd() * W;
+      const cy = rnd() * H;
+      ctx.arc(cx, cy, 10 + rnd() * 26, rnd() * Math.PI, rnd() * Math.PI + 2.4);
+      ctx.stroke();
+    }
+  } else if (id === 'death_star') {
+    ctx.fillStyle = '#6f7782';
+    ctx.fillRect(0, 0, W, H);
+    for (let y = 0; y < H; y += 8) {
+      for (let x = 0; x < W; x += 12) {
+        const v = 96 + Math.floor(rnd() * 44);
+        ctx.fillStyle = `rgb(${v},${v + 3},${v + 8})`;
+        ctx.fillRect(x + 1, y + 1, 10, 6);
+      }
+    }
+    // Dark equatorial trench
+    ctx.fillStyle = '#1c2028';
+    ctx.fillRect(0, H * 0.48, W, 10);
+    // Superlaser concave dish in northern hemisphere
+    const dx = W * 0.38;
+    const dy = H * 0.30;
+    const dg = ctx.createRadialGradient(dx, dy, 2, dx, dy, 32);
+    dg.addColorStop(0, '#202630');
+    dg.addColorStop(0.65, '#4c5460');
+    dg.addColorStop(0.92, '#343a44');
+    dg.addColorStop(1, 'rgba(110,118,128,0)');
+    ctx.fillStyle = dg;
+    ctx.beginPath();
+    ctx.arc(dx, dy, 32, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'cloud_city') {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#b85c28');
+    g.addColorStop(0.25, '#e89846');
+    g.addColorStop(0.48, '#ffd28e');
+    g.addColorStop(0.72, '#d87c3a');
+    g.addColorStop(1, '#8c3e1c');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    for (let i = 0; i < 64; i++) {
+      ctx.fillStyle = rnd() > 0.5 ? 'rgba(255,238,200,0.28)' : 'rgba(164,68,24,0.22)';
+      ctx.fillRect(0, rnd() * H, W, 2 + rnd() * 7);
+    }
+  } else if (id === 'geonosis') {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#8a3e1c');
+    g.addColorStop(0.5, '#c46432');
+    g.addColorStop(1, '#7c3416');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    for (let i = 0; i < 150; i++) {
+      ctx.fillStyle = rnd() > 0.45 ? 'rgba(235,144,82,0.34)' : 'rgba(92,34,12,0.34)';
+      ctx.beginPath();
+      ctx.ellipse(rnd() * W, rnd() * H, 10 + rnd() * 34, 4 + rnd() * 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (id === 'tatooine') {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#c89652');
+    g.addColorStop(0.5, '#e8ba74');
+    g.addColorStop(1, '#b68042');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    for (let i = 0; i < 130; i++) {
+      ctx.fillStyle = rnd() > 0.5 ? 'rgba(255,228,176,0.35)' : 'rgba(148,96,42,0.28)';
+      ctx.beginPath();
+      ctx.ellipse(rnd() * W, rnd() * H, 14 + rnd() * 44, 5 + rnd() * 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (id === 'malastare') {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#16463a');
+    g.addColorStop(0.5, '#2c7e62');
+    g.addColorStop(1, '#12382e');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    for (let i = 0; i < 110; i++) {
+      ctx.fillStyle = rnd() > 0.5 ? 'rgba(92,224,168,0.28)' : 'rgba(16,42,34,0.34)';
+      ctx.beginPath();
+      ctx.ellipse(rnd() * W, rnd() * H, 14 + rnd() * 40, 4 + rnd() * 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    ctx.fillStyle = '#244e78';
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  const result: { map: THREE.CanvasTexture; emissive?: THREE.CanvasTexture } = { map };
+  if (emCanvas) {
+    const em = new THREE.CanvasTexture(emCanvas);
+    em.colorSpace = THREE.SRGBColorSpace;
+    em.wrapS = THREE.RepeatWrapping;
+    result.emissive = em;
+  }
+  planetTexCache.set(id, result);
+  return result;
+}
+
+export async function buildPlanetDiorama(
+  mapId: AssaultMapId | 'tatooine' | 'malastare',
+  isMobile = false,
+): Promise<{ root: THREE.Group; animate: (dt: number, t: number) => void }> {
+  const root = new THREE.Group();
+  const base = assetUrl('assets/fotg/');
+
+  if (mapId === 'lucrehulk_dock') {
+    await loadFotgModel('lucrehulk', isMobile, base);
+    const lh = cloneFotgModel('lucrehulk');
+    if (lh) {
+      const box = new THREE.Box3().setFromObject(lh);
+      const sz = box.getSize(new THREE.Vector3());
+      const cen = box.getCenter(new THREE.Vector3());
+      const sc = 4.6 / Math.max(0.001, Math.max(sz.x, sz.y, sz.z));
+      lh.scale.setScalar(sc);
+      lh.position.copy(cen).multiplyScalar(-sc);
+      lh.position.y += 0.35;
+      root.add(lh);
+    }
+    const arc = new THREE.Mesh(
+      new THREE.SphereGeometry(5.8, 36, 24),
+      new THREE.MeshStandardMaterial({ color: 0x1b4e86, roughness: 0.65, metalness: 0.1 }),
+    );
+    arc.position.set(0, -6.9, -1.6);
+    root.add(arc);
+    return {
+      root,
+      animate: (dt) => {
+        if (lh) lh.rotation.y += dt * 0.28;
+      },
+    };
+  }
+
+  const tex = getPlanetTextures(mapId);
+  const isStation = mapId === 'death_star';
+  const radius = 1.95;
+  const sphereMat = new THREE.MeshStandardMaterial({
+    map: tex.map,
+    emissiveMap: tex.emissive ?? null,
+    emissive: tex.emissive ? new THREE.Color(0xffffff) : new THREE.Color(0x000000),
+    emissiveIntensity: tex.emissive ? 1.45 : 0,
+    roughness: isStation ? 0.56 : 0.78,
+    metalness: isStation ? 0.58 : 0.08,
+  });
+  const planet = new THREE.Mesh(new THREE.SphereGeometry(radius, 42, 30), sphereMat);
+  root.add(planet);
+
+  // Atmospheric Fresnel rim shell for planets (skip on armored Death Star)
+  if (!isStation) {
+    const atmoHex =
+      mapId === 'coruscant'
+        ? 0x76c8ff
+        : mapId === 'hoth'
+          ? 0xbce8ff
+          : mapId === 'scarif'
+            ? 0x42f0d4
+            : mapId === 'kamino'
+              ? 0x4898ff
+              : mapId === 'cloud_city'
+                ? 0xffb866
+                : mapId === 'geonosis'
+                  ? 0xe87c42
+                  : mapId === 'tatooine'
+                    ? 0xffcf78
+                    : 0x48e8a8;
+    const atmo = new THREE.Mesh(
+      new THREE.SphereGeometry(radius * 1.07, 36, 24),
+      new THREE.MeshBasicMaterial({
+        color: atmoHex,
+        transparent: true,
+        opacity: 0.17,
+        blending: THREE.AdditiveBlending,
+        side: THREE.BackSide,
+        depthWrite: false,
+      }),
+    );
+    root.add(atmo);
+  }
+
+  const orbiters: { node: THREE.Object3D; r: number; spd: number; phase: number; y: number }[] = [];
+
+  if (mapId === 'hoth') {
+    const moonMat = new THREE.MeshStandardMaterial({ color: 0xb8c8d8, roughness: 0.85, metalness: 0.05 });
+    for (let i = 0; i < 3; i++) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.14 + i * 0.04, 14, 12), moonMat);
+      root.add(m);
+      orbiters.push({ node: m, r: 2.55 + i * 0.42, spd: 0.65 - i * 0.14, phase: i * 2.1, y: (i - 1) * 0.45 });
+    }
+  } else if (mapId === 'scarif') {
+    const gateRing = new THREE.Mesh(
+      new THREE.TorusGeometry(2.38, 0.045, 10, 64),
+      new THREE.MeshBasicMaterial({
+        color: 0x56f2ff,
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    gateRing.rotation.x = Math.PI * 0.42;
+    gateRing.rotation.y = 0.25;
+    root.add(gateRing);
+    const gateNode = new THREE.Mesh(
+      new THREE.TorusGeometry(0.24, 0.05, 8, 24),
+      new THREE.MeshStandardMaterial({ color: 0x9aa8b8, metalness: 0.72, roughness: 0.35 }),
+    );
+    root.add(gateNode);
+    orbiters.push({ node: gateNode, r: 2.38, spd: 0.45, phase: 0.6, y: 0.35 });
+  } else if (mapId === 'cloud_city') {
+    const cc = new THREE.Group();
+    const disc = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.24, 0.14, 24),
+      new THREE.MeshStandardMaterial({ color: 0xf4eee4, roughness: 0.38, metalness: 0.32 }),
+    );
+    const spire = new THREE.Mesh(
+      new THREE.ConeGeometry(0.08, 0.78, 12),
+      new THREE.MeshStandardMaterial({ color: 0xd8d2c8, roughness: 0.42, metalness: 0.48 }),
+    );
+    spire.rotation.x = Math.PI;
+    spire.position.y = -0.44;
+    cc.add(disc, spire);
+    root.add(cc);
+    orbiters.push({ node: cc, r: 2.55, spd: 0.42, phase: 0.8, y: 0.42 });
+  } else if (mapId === 'geonosis' || mapId === 'malastare') {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(2.45, 3.25, 64),
+      new THREE.MeshBasicMaterial({
+        color: mapId === 'geonosis' ? 0xd48a54 : 0x56dca8,
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    ring.rotation.x = Math.PI * 0.42;
+    ring.rotation.y = 0.22;
+    root.add(ring);
+  } else if (mapId === 'tatooine') {
+    const sun1 = new THREE.Mesh(
+      new THREE.SphereGeometry(0.44, 18, 14),
+      new THREE.MeshBasicMaterial({ color: 0xfff0b2 }),
+    );
+    sun1.position.set(-2.3, 1.35, -1.6);
+    const sun2 = new THREE.Mesh(
+      new THREE.SphereGeometry(0.30, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xff9b48 }),
+    );
+    sun2.position.set(-1.55, 0.95, -1.8);
+    root.add(sun1, sun2);
+  } else if (mapId === 'death_star') {
+    const dishRim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.46, 0.04, 8, 28),
+      new THREE.MeshStandardMaterial({ color: 0x404650, metalness: 0.72, roughness: 0.4 }),
+    );
+    dishRim.position.set(0.0, 0.72, radius * 0.88);
+    dishRim.rotation.x = -0.38;
+    planet.add(dishRim);
+  }
+
+  return {
+    root,
+    animate: (dt, t) => {
+      planet.rotation.y += dt * 0.22;
+      for (const ob of orbiters) {
+        const a = t * ob.spd + ob.phase;
+        ob.node.position.set(Math.cos(a) * ob.r, ob.y, Math.sin(a) * ob.r);
+        ob.node.rotation.y = -a;
+      }
+    },
+  };
+}
+
+/** Normalize any loaded GLB/Group so its largest dimension equals `targetSize` centered at origin. */
+function normalizeModelToSize(obj: THREE.Object3D, targetSize: number): THREE.Group {
+  const wrap = new THREE.Group();
+  wrap.add(obj);
+  wrap.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(obj);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  const maxDim = Math.max(0.001, size.x, size.y, size.z);
+  const sc = targetSize / maxDim;
+  obj.scale.multiplyScalar(sc);
+  obj.position.sub(center.multiplyScalar(sc));
+  return wrap;
+}
+
+/** Build a complete interactive Showcase model for ANY ShowcaseItem (used by both Full-Screen Showcase & Menu Preview!). */
+export async function buildShowcaseModel(
+  item: ShowcaseItem,
+  isMobile = false,
+): Promise<ShowcaseBuiltModel> {
+  const base = assetUrl('assets/fotg/');
+  const root = new THREE.Group();
+  const foilPivots: FoilPivot[] = [];
+  let airbrakeL: THREE.Object3D | null = null;
+  let airbrakeR: THREE.Object3D | null = null;
+  const plumes: THREE.Object3D[] = [];
+  let capitalGlowGroup: THREE.Group | null = null;
+  let mixer: THREE.AnimationMixer | null = null;
+  let animate: ((dt: number, t: number, state: ShowcaseAnimState) => void) | undefined;
+
+  if (item.kind === 'ship' && item.shipVariant) {
+    const v = item.shipVariant;
+    const keyToLoad: FotgModelKey =
+      v === 'firespray' && item.livery === 'jango' ? 'firespray_jango' : (v as FotgModelKey);
+    await loadFotgModel(keyToLoad, isMobile, base);
+    if (v === 'firespray') {
+      await loadFotgModel('firespray', isMobile, base);
+    }
+    const built = buildFotgFighterMesh(v, false, item.livery) ?? buildRogueLiteFighterMesh(v);
+    for (const f of built.muzzleFlashes) f.visible = false;
+    for (const p of built.plumes) {
+      p.visible = false;
+      plumes.push(p);
+    }
+    built.model.traverse((c) => {
+      if (c.name === 'gear') c.visible = false;
+    });
+    if (built.foilPivots) {
+      for (const fp of built.foilPivots) {
+        foilPivots.push(fp);
+        const ax = fp.axis ?? 'z';
+        fp.group.rotation[ax] = fp.openAngle;
+      }
+    }
+    if (v === 'snowspeeder') {
+      airbrakeL = built.model.getObjectByName('SnowspeederAirbrakeL') ?? null;
+      airbrakeR = built.model.getObjectByName('SnowspeederAirbrakeR') ?? null;
+    }
+    root.add(built.model);
+  } else if (item.kind === 'venator_hangar') {
+    await loadFotgModel('venator', isMobile, base);
+    const ven = cloneFotgModel('venator');
+    if (ven) {
+      const hangar = buildVenatorDorsalHangar(isMobile);
+      ven.add(hangar.group);
+      capitalGlowGroup = attachCapitalEngineGlows(ven, 'venator', { color: 0x5cd8ff, plumeLen: 2.2, flares: !isMobile });
+      if (capitalGlowGroup) capitalGlowGroup.visible = false;
+      root.add(ven);
+    }
+  } else if (item.kind === 'atte') {
+    await loadFotgAnimatedModel('atte', isMobile);
+    const anim = cloneFotgAnimatedModel('atte');
+    if (anim) {
+      root.add(anim.root);
+      if (anim.clips.length > 0) {
+        mixer = new THREE.AnimationMixer(anim.root);
+        const act = mixer.clipAction(anim.clips[0]);
+        act.play();
+      }
+      animate = (dt, t, st) => {
+        if (mixer && st.actionActive) {
+          mixer.update(dt * 1.15);
+        } else if (st.actionActive) {
+          anim.root.position.y = Math.abs(Math.sin(t * 3.8)) * 0.14;
+        }
+      };
+    }
+  } else if (item.kind === 'speeder_glb' && item.speederId) {
+    if (item.fotgKey) await loadFotgModel(item.fotgKey, isMobile, base);
+    const builtSp = buildAirspeederMesh(item.speederId);
+    for (const th of builtSp.thrusters) {
+      th.visible = false;
+      plumes.push(th);
+    }
+    root.add(builtSp.root);
+  } else if (item.kind === 'speeder_bike') {
+    const sb = buildSpeederBikeDisplayModel();
+    for (const p of sb.plumes) {
+      p.visible = false;
+      plumes.push(p);
+    }
+    root.add(sb.root);
+    animate = (_dt, t, st) => {
+      sb.root.position.y = st.actionActive ? Math.sin(t * 7.5) * 0.12 + 0.12 : Math.sin(t * 2.2) * 0.04;
+      sb.root.rotation.z = st.actionActive ? Math.sin(t * 3.6) * 0.14 : 0;
+    };
+  } else if (item.kind === 'podracer' && item.podracerId) {
+    const pod = buildPodracerDisplayModel(item.podracerId);
+    for (const p of pod.plumes) {
+      p.visible = false;
+      plumes.push(p);
+    }
+    root.add(pod.root);
+    animate = (dt, t, st) => {
+      const fanSpd = st.enginesLit || st.actionActive ? 14 : 2.8;
+      for (const f of pod.fans) f.rotation.z += dt * fanSpd;
+      const surge = st.actionActive ? 1.55 + Math.sin(t * 24) * 0.35 : 0.95 + Math.sin(t * 8) * 0.08;
+      pod.binderGroup.scale.set(1, surge, surge);
+      pod.root.position.y = Math.sin(t * 3.1) * (st.actionActive ? 0.14 : 0.05);
+    };
+  } else if (item.kind === 'mace_windu') {
+    const src = await loadMaceWinduSource(isMobile);
+    const saber = new Saber(0xb84cff, false);
+    saber.group.position.set(-0.34, 1.06, 0.28);
+    saber.group.rotation.set(0.32, 0, -0.22);
+    saber.on = false;
+    if (src) {
+      const skin = new MaceWinduSkin(src, isMobile);
+      skin.setMissingRightArm(false);
+      root.add(skin.group);
+    }
+    root.add(saber.group);
+    animate = (dt, t, st) => {
+      saber.on = st.actionActive;
+      saber.vaapadIntensity = st.actionActive ? 0.45 : 0;
+      saber.update(dt, true, false);
+      saber.group.rotation.set(
+        st.actionActive ? 0.58 + Math.sin(t * 2.8) * 0.12 : 0.25,
+        st.actionActive ? Math.sin(t * 2.0) * 0.18 : 0,
+        st.actionActive ? -0.36 : -0.18,
+      );
+    };
+  } else if (item.kind === 'clone_guard' && item.cloneVariant) {
+    const guard = await buildStaticHangarCloneGuard(item.cloneVariant, isMobile);
+    if (guard) {
+      root.add(guard);
+      animate = (_dt, t, st) => {
+        guard.rotation.y = st.actionActive ? Math.sin(t * 2.4) * 0.32 : 0;
+      };
+    }
+  } else if (item.kind === 'stormtrooper') {
+    const stModel = buildStormtrooperDisplayModel();
+    root.add(stModel.root);
+    animate = (_dt, t, st) => {
+      stModel.armR.rotation.x = st.actionActive ? -1.18 + Math.sin(t * 5) * 0.06 : -0.58;
+      stModel.armL.rotation.x = st.actionActive ? -0.95 : -0.42;
+    };
+  } else if (item.kind === 'scout_trooper') {
+    const src = await loadScoutTrooperSource(isMobile);
+    if (src) {
+      const grp = src.scene.clone(true);
+      root.add(grp);
+      animate = (_dt, t, st) => {
+        grp.rotation.y = st.actionActive ? Math.sin(t * 2.6) * 0.38 : 0;
+      };
+    }
+  } else if (item.kind === 'rc_droid' && item.droidKind) {
+    const src = await loadRcDroidSource(item.droidKind, isMobile);
+    if (src) {
+      const grp = src.scene.clone(true);
+      root.add(grp);
+      animate = (_dt, t, st) => {
+        grp.position.y = st.actionActive ? Math.abs(Math.sin(t * 4.5)) * 0.08 : 0;
+        grp.rotation.y = st.actionActive ? Math.sin(t * 2.2) * 0.28 : 0;
+      };
+    }
+  } else if (item.kind === 'chiss_inquisitor') {
+    const inq = new InquisitorSkin(isMobile);
+    root.add(inq.group);
+    animate = (dt, t, st) => {
+      inq.syncPose(t, st.actionActive ? 'attack_top' : 'idle', dt);
+    };
+  } else if (item.kind === 'dc17m') {
+    const gun = await loadDc17mGlb();
+    if (gun) {
+      root.add(gun);
+      animate = (_dt, t, st) => {
+        gun.rotation.x = st.actionActive ? Math.sin(t * 2.2) * 0.35 : 0;
+      };
+    }
+  } else if (item.kind === 'fotg_model' && item.fotgKey) {
+    await loadFotgModel(item.fotgKey, isMobile, base);
+    const m = cloneFotgModel(item.fotgKey);
+    if (m) {
+      if (item.category === 'capitals') {
+        capitalGlowGroup = attachCapitalEngineGlows(m, item.fotgKey, {
+          color: item.faction.includes('Separatist') ? 0xff9248 : 0x5cd8ff,
+          plumeLen: 2.2,
+          flares: !isMobile,
+        });
+        if (capitalGlowGroup) capitalGlowGroup.visible = false;
+      }
+      root.add(m);
+      if (item.category === 'walkers') {
+        animate = (_dt, t, st) => {
+          if (!st.actionActive) {
+            m.position.y = 0;
+            m.rotation.z = 0;
+            return;
+          }
+          if (item.fotgKey === 'aat') {
+            m.position.y = Math.sin(t * 3.4) * 0.16;
+            m.rotation.y = Math.sin(t * 1.4) * 0.24;
+          } else {
+            m.position.y = Math.abs(Math.sin(t * 4.6)) * 0.12;
+            m.rotation.z = Math.sin(t * 4.6) * 0.04;
+          }
+        };
+      }
+    }
+  }
+
+  return {
+    root,
+    foilPivots,
+    airbrakeL,
+    airbrakeR,
+    plumes,
+    capitalGlowGroup,
+    mixer,
+    animate,
+  };
+}
+
+// ============================================================================
+// Unified Live 3D Menu Preview Panel (mounted inside #saPlanetStage)
+// ============================================================================
+
+export type MenuPreviewSpec =
+  | { kind: 'era'; era: AssaultEra }
+  | { kind: 'planet'; mapId: AssaultMapId | 'tatooine' | 'malastare' }
+  | { kind: 'faction'; era: AssaultEra; faction: AssaultFaction }
+  | { kind: 'ship'; variant: ShipVariant; livery?: FiresprayLivery }
+  | { kind: 'speeder'; id: AirspeederId }
+  | { kind: 'podracer'; id: PodracerId }
+  | { kind: 'mission'; id: string }
+  | { kind: 'showcase'; itemId: string };
+
+export class MenuPreview3D {
+  private renderer: THREE.WebGLRenderer | null = null;
+  private scene: THREE.Scene;
+  private cam: THREE.PerspectiveCamera;
+  private holder = new THREE.Group();
+  private ringMesh: THREE.Mesh;
+  private raf = 0;
+  private running = false;
+  private suppressed = false;
+  private prevMs = 0;
+  private elapsed = 0;
+  private yaw = 0.65;
+  private pitch = 0.22;
+  private dist = 7.2;
+  private currentKey = '';
+  private loadToken = 0;
+  private activeAnimate: ((dt: number, t: number) => void) | null = null;
+  private isMobile: boolean;
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private stageEl: HTMLElement,
+    private menuOverlayEl: HTMLElement,
+    isMobile = false,
+  ) {
+    this.isMobile = isMobile;
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x050a14);
+
+    // Fixed 3-point studio lighting rig (constant light count = 3, never mutated)
+    const key = new THREE.DirectionalLight(0xfff2dc, 2.75);
+    key.position.set(10, 14, 12);
+    const rim = new THREE.DirectionalLight(0x6ad4ff, 1.55);
+    rim.position.set(-12, 8, -12);
+    const hemi = new THREE.HemisphereLight(0x88bce8, 0x161d2e, 0.92);
+    this.scene.add(key, rim, hemi);
+
+    // Subtle deep-space starfield
+    const starCount = 360;
+    const starPos = new Float32Array(starCount * 3);
+    let seed = 42421;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < starCount; i++) {
+      const u = rnd() * 2 - 1;
+      const th = rnd() * Math.PI * 2;
+      const r = 42 + rnd() * 24;
+      const sr = Math.sqrt(Math.max(0, 1 - u * u));
+      starPos[i * 3] = Math.cos(th) * sr * r;
+      starPos[i * 3 + 1] = u * r;
+      starPos[i * 3 + 2] = Math.sin(th) * sr * r;
+    }
+    const sGeo = new THREE.BufferGeometry();
+    sGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    const sMat = new THREE.PointsMaterial({ color: 0xdceeff, size: 0.28, transparent: true, opacity: 0.78 });
+    this.scene.add(new THREE.Points(sGeo, sMat));
+
+    // Holographic turntable ring
+    const rGeo = new THREE.RingGeometry(2.35, 2.48, 56);
+    rGeo.rotateX(-Math.PI * 0.5);
+    const rMat = new THREE.MeshBasicMaterial({
+      color: 0x56d8ff,
+      transparent: true,
+      opacity: 0.34,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.ringMesh = new THREE.Mesh(rGeo, rMat);
+    this.ringMesh.position.y = -1.35;
+    this.scene.add(this.ringMesh);
+
+    this.scene.add(this.holder);
+    this.cam = new THREE.PerspectiveCamera(40, 16 / 9, 0.1, 140);
+  }
+
+  private ensureRenderer(): THREE.WebGLRenderer | null {
+    if (this.renderer) return this.renderer;
+    try {
+      const r = new THREE.WebGLRenderer({
+        canvas: this.canvas,
+        antialias: !this.isMobile,
+        alpha: false,
+        powerPreference: 'high-performance',
+      });
+      r.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.25 : 1.5));
+      r.outputColorSpace = THREE.SRGBColorSpace;
+      r.toneMapping = THREE.ACESFilmicToneMapping;
+      r.toneMappingExposure = 1.12;
+      this.renderer = r;
+      return r;
+    } catch {
+      return null;
+    }
+  }
+
+  public setSuppressed(flag: boolean): void {
+    this.suppressed = flag;
+    this.syncVisible();
+  }
+
+  private shouldRender(): boolean {
+    if (this.suppressed) return false;
+    if (document.hidden) return false;
+    if (this.menuOverlayEl.style.display === 'none') return false;
+    if (this.stageEl.style.display === 'none') return false;
+    const rect = this.stageEl.getBoundingClientRect();
+    return rect.width > 16 && rect.height > 16;
+  }
+
+  public syncVisible(): void {
+    const active = this.shouldRender();
+    if (active && !this.running) {
+      this.running = true;
+      this.prevMs = performance.now();
+      this.raf = requestAnimationFrame(this.tick);
+    } else if (!active && this.running) {
+      this.running = false;
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+    }
+  }
+
+  public show(spec: MenuPreviewSpec): void {
+    const key = JSON.stringify(spec);
+    this.syncVisible();
+    if (key === this.currentKey) return;
+    this.currentKey = key;
+    const tok = ++this.loadToken;
+    void this.loadSpec(spec, tok);
+  }
+
+  private clearHolder(): void {
+    this.activeAnimate = null;
+    while (this.holder.children.length > 0) {
+      this.holder.remove(this.holder.children[0]);
+    }
+  }
+
+  private mountNormalized(obj: THREE.Object3D, showRing: boolean, targetRadius = 2.25): void {
+    this.clearHolder();
+    this.holder.add(obj);
+    this.holder.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(obj);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const rad = Math.max(0.25, size.length() * 0.5);
+    const scale = targetRadius / rad;
+    obj.scale.multiplyScalar(scale);
+    obj.position.sub(center.multiplyScalar(scale));
+
+    this.holder.updateMatrixWorld(true);
+    const box2 = new THREE.Box3().setFromObject(obj);
+    const sz2 = box2.getSize(new THREE.Vector3());
+    this.ringMesh.visible = showRing;
+    this.ringMesh.position.y = -sz2.y * 0.52 - 0.16;
+    const rScale = Math.max(0.65, Math.max(sz2.x, sz2.z) * 0.34);
+    this.ringMesh.scale.setScalar(rScale);
+
+    this.dist = 6.2;
+    this.pitch = showRing ? 0.24 : 0.16;
+    this.yaw = 0.62;
+  }
+
+  private async loadSpec(spec: MenuPreviewSpec, tok: number): Promise<void> {
+    const base = assetUrl('assets/fotg/');
+    const mob = this.isMobile;
+
+    try {
+      if (spec.kind === 'planet') {
+        const diorama = await buildPlanetDiorama(spec.mapId, mob);
+        if (tok !== this.loadToken) return;
+        this.mountNormalized(diorama.root, false, 2.35);
+        this.activeAnimate = diorama.animate;
+        return;
+      }
+
+      if (spec.kind === 'era') {
+        const grp = new THREE.Group();
+        if (spec.era === 'clone_wars') {
+          await preloadFotgModels(['venator', 'lucrehulk', 'munificent'], mob);
+          if (tok !== this.loadToken) return;
+          const ven = cloneFotgModel('venator');
+          const lh = cloneFotgModel('lucrehulk');
+          const mun = cloneFotgModel('munificent');
+          if (ven) {
+            const w = normalizeModelToSize(ven, 2.8);
+            w.position.set(-1.55, 0.28, 0.35);
+            w.rotation.y = 0.55;
+            grp.add(w);
+          }
+          if (lh) {
+            const w = normalizeModelToSize(lh, 2.6);
+            w.position.set(1.55, -0.18, -0.35);
+            w.rotation.y = -0.65;
+            grp.add(w);
+          }
+          if (mun) {
+            const w = normalizeModelToSize(mun, 1.5);
+            w.position.set(1.2, 0.72, 0.95);
+            w.rotation.y = -0.5;
+            grp.add(w);
+          }
+        } else {
+          await preloadFotgModels(['homeone', 'starfighter', 'isd', 'executor'], mob);
+          if (tok !== this.loadToken) return;
+          const h1 = cloneFotgModel('homeone');
+          const xw = cloneFotgModel('starfighter');
+          const isd = cloneFotgModel('isd');
+          const ex = cloneFotgModel('executor');
+          if (h1) {
+            const w = normalizeModelToSize(h1, 2.5);
+            w.position.set(-1.55, -0.1, 0.45);
+            w.rotation.y = 0.65;
+            grp.add(w);
+          }
+          if (xw) {
+            const w = normalizeModelToSize(xw, 0.95);
+            w.position.set(-0.55, 0.65, 1.1);
+            w.rotation.y = 0.75;
+            grp.add(w);
+          }
+          if (isd) {
+            const w = normalizeModelToSize(isd, 2.6);
+            w.position.set(1.55, 0.15, -0.2);
+            w.rotation.y = -0.75;
+            grp.add(w);
+          }
+          if (ex) {
+            const w = normalizeModelToSize(ex, 2.9);
+            w.position.set(1.1, 0.85, -1.25);
+            w.rotation.y = -0.6;
+            grp.add(w);
+          }
+        }
+        this.mountNormalized(grp, true, 2.45);
+        return;
+      }
+
+      if (spec.kind === 'faction') {
+        const grp = new THREE.Group();
+        const keys: FotgModelKey[] =
+          spec.era === 'clone_wars'
+            ? spec.faction === 'alliance'
+              ? ['venator', 'arc170', 'eta2_anakin']
+              : ['munificent', 'vulture', 'tridroid']
+            : spec.faction === 'alliance'
+              ? ['homeone', 'starfighter', 'awing']
+              : ['isd', 'tie_fighter', 'tie_interceptor'];
+        await preloadFotgModels(keys, mob);
+        if (tok !== this.loadToken) return;
+        const cap = cloneFotgModel(keys[0]);
+        const f1 = cloneFotgModel(keys[1]);
+        const f2 = cloneFotgModel(keys[2]);
+        if (cap) {
+          const w = normalizeModelToSize(cap, 3.2);
+          w.position.set(0, 0.1, -0.35);
+          grp.add(w);
+        }
+        if (f1) {
+          const w = normalizeModelToSize(f1, 1.15);
+          w.position.set(-1.25, 0.48, 1.15);
+          grp.add(w);
+        }
+        if (f2) {
+          const w = normalizeModelToSize(f2, 1.0);
+          w.position.set(1.22, -0.22, 1.2);
+          grp.add(w);
+        }
+        this.mountNormalized(grp, true, 2.35);
+        return;
+      }
+
+      if (spec.kind === 'ship') {
+        const keyToLoad: FotgModelKey =
+          spec.variant === 'firespray' && spec.livery === 'jango'
+            ? 'firespray_jango'
+            : (spec.variant as FotgModelKey);
+        await loadFotgModel(keyToLoad, mob, base);
+        if (spec.variant === 'firespray') await loadFotgModel('firespray', mob, base);
+        if (tok !== this.loadToken) return;
+        const built = buildFotgFighterMesh(spec.variant, false, spec.livery) ?? buildRogueLiteFighterMesh(spec.variant);
+        for (const f of built.muzzleFlashes) f.visible = false;
+        for (const p of built.plumes) p.visible = true;
+        built.model.traverse((c) => {
+          if (c.name === 'gear') c.visible = false;
+        });
+        if (built.foilPivots) {
+          for (const fp of built.foilPivots) {
+            const ax = fp.axis ?? 'z';
+            fp.group.rotation[ax] = fp.openAngle;
+          }
+        }
+        this.mountNormalized(built.model, true, 2.25);
+        return;
+      }
+
+      if (spec.kind === 'speeder') {
+        const keyMap: Partial<Record<AirspeederId, FotgModelKey>> = {
+          xj6: 'xj6',
+          koro2: 'koro2',
+          laat_guard: 'laat',
+        };
+        const fk = keyMap[spec.id];
+        if (fk) await loadFotgModel(fk, mob, base);
+        if (tok !== this.loadToken) return;
+        const sp = buildAirspeederMesh(spec.id);
+        this.mountNormalized(sp.root, true, 2.2);
+        return;
+      }
+
+      if (spec.kind === 'podracer') {
+        const pod = buildPodracerDisplayModel(spec.id);
+        if (tok !== this.loadToken) return;
+        this.mountNormalized(pod.root, true, 2.3);
+        this.activeAnimate = (dt, t) => {
+          for (const f of pod.fans) f.rotation.z += dt * 10;
+          const s = 1 + Math.sin(t * 16) * 0.18;
+          pod.binderGroup.scale.set(1, s, s);
+        };
+        return;
+      }
+
+      if (spec.kind === 'mission') {
+        if (spec.id === 'nonnah' || spec.id === 'sullust') {
+          await loadFotgModel('starfighter', mob, base);
+          if (tok !== this.loadToken) return;
+          const built = buildFotgFighterMesh('starfighter', false) ?? buildRogueLiteFighterMesh('starfighter');
+          for (const f of built.muzzleFlashes) f.visible = false;
+          this.mountNormalized(built.model, true, 2.25);
+          return;
+        }
+        if (spec.id === 'geonosis_jedi') {
+          await loadFotgModel('delta7', mob, base);
+          if (tok !== this.loadToken) return;
+          const built = buildFotgFighterMesh('delta7', false) ?? buildRogueLiteFighterMesh('delta7');
+          for (const f of built.muzzleFlashes) f.visible = false;
+          this.mountNormalized(built.model, true, 2.25);
+          return;
+        }
+        if (spec.id === 'republic_commando') {
+          const [gun, b2] = await Promise.all([loadDc17mGlb(), loadRcDroidSource('b2', mob)]);
+          if (tok !== this.loadToken) return;
+          const grp = new THREE.Group();
+          if (b2) {
+            const wB2 = normalizeModelToSize(b2.scene.clone(true), 2.5);
+            wB2.position.set(0.95, 0, -0.3);
+            wB2.rotation.y = -0.35;
+            grp.add(wB2);
+          }
+          if (gun) {
+            const wGun = normalizeModelToSize(gun, 2.1);
+            wGun.position.set(-0.85, 0.12, 0.45);
+            wGun.rotation.set(0.15, 0.55, -0.1);
+            grp.add(wGun);
+          }
+          this.mountNormalized(grp, true, 2.3);
+          return;
+        }
+        if (spec.id === 'order66_campaign') {
+          const [, guard] = await Promise.all([
+            loadFotgModel('arc170', mob, base),
+            buildStaticHangarCloneGuard('clone_p2', mob),
+          ]);
+          if (tok !== this.loadToken) return;
+          const grp = new THREE.Group();
+          const arc = cloneFotgModel('arc170');
+          if (arc) {
+            const w = normalizeModelToSize(arc, 2.5);
+            w.position.set(-0.65, 0.45, -0.45);
+            grp.add(w);
+          }
+          if (guard) {
+            const w = normalizeModelToSize(guard, 2.1);
+            w.position.set(0.95, -0.25, 0.6);
+            grp.add(w);
+          }
+          this.mountNormalized(grp, true, 2.35);
+          return;
+        }
+        // Campaign / Tython / Tython Free Roam / Act IV Monolith:
+        // 3D Mace Windu standing before the towering Obsidian Monolith (spoiler-free)
+        const maceSrc = await loadMaceWinduSource(mob);
+        if (tok !== this.loadToken) return;
+        const grp = new THREE.Group();
+        const isTython = spec.id === 'escape_order_tython' || spec.id === 'tython_free_roam';
+        const monolith = new THREE.Mesh(
+          new THREE.BoxGeometry(1.05, 3.6, 0.52),
+          new THREE.MeshStandardMaterial({
+            color: isTython ? 0x1c2838 : 0x12101a,
+            roughness: 0.28,
+            metalness: 0.65,
+          }),
+        );
+        monolith.position.set(0, 1.8, -1.15);
+        const runeGlow = new THREE.Mesh(
+          new THREE.BoxGeometry(0.16, 2.65, 0.56),
+          new THREE.MeshBasicMaterial({
+            color: isTython ? 0x62e8ff : 0xc254ff,
+            transparent: true,
+            opacity: 0.85,
+          }),
+        );
+        runeGlow.position.set(0, 1.85, -1.15);
+        const plinth = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.55, 1.85, 0.24, 16),
+          new THREE.MeshStandardMaterial({ color: 0x242834, roughness: 0.72, metalness: 0.35 }),
+        );
+        plinth.position.y = -0.12;
+        grp.add(monolith, runeGlow, plinth);
+
+        const saber = new Saber(isTython ? 0xeef8ff : 0xb84cff, false);
+        saber.on = true;
+        saber.group.position.set(-0.34, 1.05, 0.86);
+        saber.group.rotation.set(0.45, 0, -0.26);
+        saber.update(0.5, true, false);
+        grp.add(saber.group);
+
+        if (maceSrc) {
+          const skin = new MaceWinduSkin(maceSrc, mob);
+          skin.setMissingRightArm(false);
+          skin.group.position.set(0, 0, 0.58);
+          grp.add(skin.group);
+        }
+        this.mountNormalized(grp, true, 2.35);
+        this.activeAnimate = (dt, t) => {
+          saber.update(dt, true, false);
+          runeGlow.scale.x = 0.88 + Math.sin(t * 3.4) * 0.14;
+        };
+        return;
+      }
+
+      if (spec.kind === 'showcase') {
+        const item = findShowcaseItem(spec.itemId);
+        if (!item) return;
+        const built = await buildShowcaseModel(item, mob);
+        if (tok !== this.loadToken) return;
+        for (const p of built.plumes) p.visible = true;
+        if (built.capitalGlowGroup) built.capitalGlowGroup.visible = true;
+        this.mountNormalized(built.root, true, 2.25);
+        const previewState: ShowcaseAnimState = {
+          sfoilsOpen: true,
+          airbrakesOpen: false,
+          enginesLit: true,
+          actionActive: item.kind === 'mace_windu' || item.kind === 'podracer' || item.kind === 'atte',
+          sfoilBlend: 1,
+          airbrakeBlend: 0,
+        };
+        if (built.animate) {
+          const fn = built.animate;
+          this.activeAnimate = (dt, t) => fn(dt, t, previewState);
+        }
+      }
+    } catch (e) {
+      console.warn('MenuPreview3D load fallback:', e);
+    }
+  }
+
+  private tick = (now: number): void => {
+    if (!this.running) return;
+    if (!this.shouldRender()) {
+      this.running = false;
+      this.raf = 0;
+      return;
+    }
+
+    const dt = Math.min(0.05, Math.max(0.001, (now - this.prevMs) * 0.001));
+    this.prevMs = now;
+    this.elapsed += dt;
+    this.yaw += dt * 0.42;
+
+    if (this.activeAnimate) {
+      this.activeAnimate(dt, this.elapsed);
+    }
+
+    const r = this.ensureRenderer();
+    if (r) {
+      const w = Math.max(120, Math.round(this.canvas.clientWidth || 560));
+      const h = Math.max(80, Math.round(this.canvas.clientHeight || 315));
+      if (this.canvas.width !== Math.round(w * r.getPixelRatio()) || this.canvas.height !== Math.round(h * r.getPixelRatio())) {
+        r.setSize(w, h, false);
+      }
+      const asp = w / Math.max(1, h);
+      if (Math.abs(this.cam.aspect - asp) > 1e-4) {
+        this.cam.aspect = asp;
+        this.cam.updateProjectionMatrix();
+      }
+      const cosP = Math.cos(this.pitch);
+      const sinP = Math.sin(this.pitch);
+      this.cam.position.set(
+        Math.sin(this.yaw) * cosP * this.dist,
+        sinP * this.dist,
+        Math.cos(this.yaw) * cosP * this.dist,
+      );
+      this.cam.lookAt(0, 0, 0);
+      r.render(this.scene, this.cam);
+    }
+
+    this.raf = requestAnimationFrame(this.tick);
+  };
+
+  public dispose(): void {
+    this.running = false;
+    cancelAnimationFrame(this.raf);
+    this.renderer?.dispose();
+    this.renderer = null;
+  }
+}

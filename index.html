@@ -82,18 +82,17 @@
         display: none;
         margin-left: clamp(24px, 4.5vw, 72px);
         width: min(560px, 46vw);
-        background: rgba(5, 10, 20, 0.78);
-        border: 1px solid rgba(152, 214, 255, 0.30);
-        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+        background: rgba(5, 10, 20, 0.82);
+        border: 1px solid rgba(152, 214, 255, 0.34);
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72), 0 0 32px rgba(72, 188, 255, 0.14);
         overflow: hidden;
         pointer-events: none;
       }
-      #saPlanetStage img {
+      #saPlanetStage canvas {
         display: block;
         width: 100%;
         aspect-ratio: 16 / 9;
-        object-fit: cover;
-        background: #081224;
+        background: #050a14;
       }
       .saPlanetMeta {
         padding: 12px 16px 14px;
@@ -381,39 +380,39 @@
       .saCard {
         position: relative;
         display: flex; flex-direction: column; justify-content: flex-end;
-        min-height: 104px;
-        text-align: left; padding: 9px 11px;
-        border: 1px solid rgba(255, 255, 255, 0.22);
-        background-color: #081224;
-        background-size: cover; background-position: center;
+        min-height: 78px;
+        text-align: left; padding: 10px 12px;
+        border: 1px solid rgba(132, 212, 255, 0.24);
+        border-left: 3px solid var(--card-accent, rgba(120, 214, 255, 0.55));
+        background: linear-gradient(150deg, rgba(12, 24, 46, 0.86) 0%, rgba(6, 13, 26, 0.92) 100%);
         color: rgba(235, 244, 255, 0.96);
         cursor: pointer; overflow: hidden;
-        transition: border-color .14s, transform .14s, box-shadow .14s;
+        transition: border-color .14s, transform .14s, box-shadow .14s, background .14s;
       }
-      .saCardImg {
-        position: absolute;
-        inset: 0;
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-        object-position: center;
-        z-index: 0;
-        pointer-events: none;
-        transition: transform .18s ease;
+      .saCardBadge {
+        display: inline-block;
+        align-self: flex-start;
+        margin-bottom: 5px;
+        padding: 2px 6px;
+        font-size: 8.5px;
+        font-weight: 800;
+        letter-spacing: .12em;
+        text-transform: uppercase;
+        color: var(--card-accent, #8ce6ff);
+        background: rgba(120, 216, 255, 0.10);
+        border: 1px solid rgba(120, 216, 255, 0.24);
       }
-      .saCard:hover .saCardImg, .saCard.active .saCardImg, .saCard.sel .saCardImg {
-        transform: scale(1.04);
-      }
-      .saCards.singleCol .saCard { min-height: 132px; padding: 12px 14px; }
+      .saCards.singleCol .saCard { min-height: 86px; padding: 11px 14px; }
       .saCard::before {
         content: ''; position: absolute; inset: 0;
-        background: linear-gradient(180deg, rgba(4, 10, 20, 0.0) 0%, rgba(4, 10, 20, 0.08) 54%, rgba(4, 10, 20, 0.84) 100%);
-        z-index: 1;
+        background: radial-gradient(circle at 92% 14%, rgba(112, 216, 255, 0.14), transparent 58%);
+        z-index: 0;
         pointer-events: none; transition: opacity .14s;
       }
-      .saCard > *:not(.saCardImg) { position: relative; z-index: 2; }
+      .saCard > * { position: relative; z-index: 1; }
       .saCard:hover {
-        border-color: rgba(255, 255, 255, 0.68);
+        background: linear-gradient(150deg, rgba(20, 44, 78, 0.92) 0%, rgba(8, 18, 36, 0.94) 100%);
+        border-color: rgba(164, 232, 255, 0.68);
         transform: translateY(-1px);
         box-shadow: 0 8px 22px rgba(0, 0, 0, 0.50);
       }
@@ -794,21 +793,15 @@
       }
       .arMyShipVisual {
         position: relative;
-        height: 104px;
-        background: #060e1c;
+        height: 68px;
+        background: linear-gradient(135deg, rgba(16, 38, 70, 0.94), rgba(6, 14, 28, 0.96));
         overflow: hidden;
-      }
-      .arMyShipVisual img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-        display: block;
       }
       .arMyShipVisual::after {
         content: '';
         position: absolute;
         inset: 0;
-        background: linear-gradient(180deg, rgba(4, 10, 20, 0.05) 0%, rgba(4, 10, 20, 0.18) 46%, rgba(5, 11, 22, 0.92) 100%);
+        background: radial-gradient(circle at 86% 20%, rgba(102, 224, 255, 0.18), transparent 60%);
       }
       .arMvpTag {
         position: absolute;
@@ -993,12 +986,16 @@
       }
       .arShipRow {
         display: grid;
-        grid-template-columns: 66px 1fr auto;
+        grid-template-columns: 1fr auto;
         align-items: center;
         gap: 9px;
-        padding: 5px 8px 5px 5px;
+        padding: 6px 10px;
         background: rgba(4, 9, 18, 0.68);
         border: 1px solid rgba(255, 255, 255, 0.07);
+        border-left: 2.5px solid rgba(110, 214, 255, 0.42);
+      }
+      .arFleetCol.emp .arShipRow {
+        border-left-color: rgba(255, 98, 88, 0.45);
       }
       .arShipRow.highlight {
         border-color: rgba(120, 224, 255, 0.36);
@@ -1535,7 +1532,7 @@
         animation: medalSpin3d 4.8s linear infinite;
       }
 
-      /* 3D Ship Showcase Menu & Full-Screen Viewer */
+      /* 3D Showcase Two-Level Category Menu & Full-Screen Viewer */
       .scGrid {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1546,46 +1543,50 @@
         margin-bottom: 10px;
         -webkit-overflow-scrolling: touch;
       }
+      .scGrid.catMode {
+        grid-template-columns: 1fr;
+      }
       .scTile {
         position: relative;
         display: flex;
         flex-direction: column;
-        justify-content: flex-end;
-        min-height: 82px;
-        padding: 8px 9px;
+        justify-content: center;
+        min-height: 66px;
+        padding: 9px 11px;
         text-align: left;
-        background: rgba(10, 20, 38, 0.86);
+        background: linear-gradient(150deg, rgba(12, 24, 46, 0.88), rgba(6, 13, 26, 0.92));
         border: 1px solid rgba(126, 208, 255, 0.24);
+        border-left: 3px solid var(--sc-accent, #68dcff);
         color: #f0f8ff;
         cursor: pointer;
         overflow: hidden;
-        transition: border-color .15s, transform .15s;
+        transition: border-color .15s, transform .15s, background .15s, box-shadow .15s;
       }
       .scTile:hover, .scTile.sel {
+        background: linear-gradient(150deg, rgba(22, 46, 82, 0.92), rgba(8, 18, 36, 0.96));
         border-color: #7eeeff;
+        box-shadow: 0 6px 20px rgba(32, 146, 224, 0.26);
         transform: translateY(-1px);
       }
-      .scTile img {
-        position: absolute;
-        inset: 0;
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-        opacity: 0.56;
-        pointer-events: none;
-        transition: opacity .18s, transform .22s;
+      .scTileHead {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
       }
-      .scTile:hover img, .scTile.sel img { opacity: 0.80; transform: scale(1.04); }
-      .scTile::after {
-        content: '';
-        position: absolute;
-        inset: 0;
-        background: linear-gradient(180deg, rgba(4, 10, 20, 0.08) 10%, rgba(4, 10, 20, 0.90) 92%);
-        pointer-events: none;
+      .scCountBadge {
+        flex: 0 0 auto;
+        padding: 2px 7px;
+        font-size: 9px;
+        font-weight: 800;
+        letter-spacing: .12em;
+        text-transform: uppercase;
+        color: var(--sc-accent, #7eeeff);
+        background: rgba(110, 214, 255, 0.12);
+        border: 1px solid rgba(110, 214, 255, 0.30);
       }
-      .scTile > span, .scTile > small { position: relative; z-index: 1; }
-      .scTile > span { font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
-      .scTile > small { font-size: 9px; color: rgba(188, 224, 252, 0.78); letter-spacing: .05em; }
+      .scTile > span, .scTileHead > span { font-size: 11.5px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
+      .scTile > small { margin-top: 3px; font-size: 9.5px; color: rgba(188, 224, 252, 0.78); letter-spacing: .04em; }
 
       #showcase3dOverlay {
         position: fixed;
@@ -1596,12 +1597,34 @@
         pointer-events: none;
         z-index: 26;
       }
+      #showcase3dDragLayer {
+        position: fixed;
+        inset: 0;
+        z-index: 0;
+        pointer-events: auto;
+        touch-action: none;
+        cursor: grab;
+      }
+      #showcase3dDragLayer.dragging {
+        cursor: grabbing;
+      }
       .sc3dTop {
+        position: relative;
+        z-index: 2;
         display: flex;
         align-items: center;
         justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
         padding: 16px 24px;
-        background: linear-gradient(180deg, rgba(3, 7, 16, 0.82), rgba(3, 7, 16, 0));
+        background: linear-gradient(180deg, rgba(3, 7, 16, 0.84), rgba(3, 7, 16, 0));
+        pointer-events: none;
+      }
+      .sc3dTopRight {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        pointer-events: auto;
       }
       .sc3dKicker {
         font-size: 10px;
@@ -1616,13 +1639,51 @@
         color: rgba(206, 232, 255, 0.78);
       }
       .sc3dBottom {
+        position: relative;
+        z-index: 2;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 14px 24px 20px;
+        background: linear-gradient(0deg, rgba(3, 7, 16, 0.94) 40%, rgba(3, 7, 16, 0));
+        pointer-events: none;
+      }
+      .sc3dFeatureBar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        pointer-events: auto;
+      }
+      .sc3dFeatBtn {
+        padding: 7px 13px;
+        border: 1px solid rgba(118, 218, 255, 0.36);
+        background: rgba(8, 20, 38, 0.84);
+        color: #dff4ff;
+        font-family: inherit;
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: .11em;
+        text-transform: uppercase;
+        cursor: pointer;
+        transition: background .12s, border-color .12s, color .12s, box-shadow .12s;
+      }
+      .sc3dFeatBtn:hover {
+        background: rgba(34, 108, 172, 0.52);
+        border-color: #82ecff;
+        color: #ffffff;
+      }
+      .sc3dFeatBtn.active {
+        background: rgba(54, 184, 245, 0.34);
+        border-color: #8cf2ff;
+        color: #ffffff;
+        box-shadow: 0 0 14px rgba(88, 224, 255, 0.36);
+      }
+      .sc3dBottomRow {
         display: flex;
         align-items: flex-end;
         justify-content: space-between;
         gap: 14px;
         flex-wrap: wrap;
-        padding: 16px 24px 20px;
-        background: linear-gradient(0deg, rgba(3, 7, 16, 0.92) 30%, rgba(3, 7, 16, 0));
         pointer-events: auto;
       }
       .sc3dTitle {
@@ -1642,7 +1703,90 @@
         margin-top: 5px;
         font-size: 10.5px;
         color: rgba(204, 224, 246, 0.74);
-        max-width: 680px;
+        max-width: 720px;
+      }
+
+      /* Star Wars Cinema Vertical Scrolling Credits Stage */
+      .creditsStage {
+        position: relative;
+        height: min(56vh, 470px);
+        overflow: hidden;
+        background: radial-gradient(ellipse at 50% 35%, rgba(16, 30, 56, 0.56), rgba(4, 8, 16, 0.88) 78%);
+        border: 1px solid rgba(130, 214, 255, 0.24);
+        border-top: 2px solid #ffd86e;
+        border-bottom: 1px solid rgba(255, 216, 110, 0.36);
+        mask-image: linear-gradient(180deg, transparent 0%, #000 13%, #000 87%, transparent 100%);
+        -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 13%, #000 87%, transparent 100%);
+      }
+      .creditsRoll {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        padding: 18px 22px 44px;
+        animation: creditsRoll 68s linear infinite;
+        will-change: transform;
+      }
+      .creditsStage:hover .creditsRoll,
+      .creditsRoll.paused {
+        animation-play-state: paused;
+      }
+      @keyframes creditsRoll {
+        0% { transform: translateY(420px); }
+        100% { transform: translateY(-100%); }
+      }
+      .crBanner {
+        font-size: 20px;
+        font-weight: 800;
+        letter-spacing: .26em;
+        text-transform: uppercase;
+        color: #ffe285;
+        text-shadow: 0 0 22px rgba(255, 208, 76, 0.45);
+        margin: 8px 0 4px;
+      }
+      .crTagline {
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: .22em;
+        text-transform: uppercase;
+        color: #82e4ff;
+        margin-bottom: 18px;
+      }
+      .crDivider {
+        width: 72%;
+        height: 1px;
+        margin: 16px 0 14px;
+        background: linear-gradient(90deg, transparent, rgba(132, 224, 255, 0.65) 35%, rgba(255, 218, 108, 0.8) 50%, rgba(132, 224, 255, 0.65) 65%, transparent);
+      }
+      .crSecTitle {
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: .22em;
+        text-transform: uppercase;
+        color: #ffd86e;
+        margin: 4px 0 10px;
+      }
+      .crRole {
+        font-size: 9px;
+        font-weight: 700;
+        letter-spacing: .16em;
+        text-transform: uppercase;
+        color: #7ee2ff;
+        margin-top: 8px;
+      }
+      .crName {
+        font-size: 13.5px;
+        font-weight: 700;
+        letter-spacing: .08em;
+        color: #ffffff;
+        margin-top: 2px;
+      }
+      .crLine {
+        font-size: 11px;
+        line-height: 1.65;
+        color: rgba(218, 236, 255, 0.86);
+        max-width: 340px;
       }
 
       /* Classic Star Wars Soft-Edged Screen Wipe Overlay */
@@ -2911,7 +3055,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape the Order</h1>
-          <div class="menuMeta" id="versionBadge">v0.22.6</div>
+          <div class="menuMeta" id="versionBadge">v0.22.7</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -2945,7 +3089,7 @@
               <button class="menuBtn campChBtn finale" id="btnCampaignAct4" data-act="level:campaign_act4">Act IV: Monolith Finale</button>
             </div>
             <button class="menuBtn" id="btnAssaultSetup" data-act="view:assault">Starship Assault <span class="key">8 Maps / 2 Eras</span></button>
-            <button class="menuBtn" id="btnSquadronsSetup" data-act="view:squadrons">Missions <span class="key">8 Missions</span></button>
+            <button class="menuBtn" id="btnSquadronsSetup" data-act="view:squadrons">Missions <span class="key">9 Missions</span></button>
             <button class="menuBtn" id="btnPodrace" data-act="view:podrace">Podracing <span class="key">2 Circuits</span></button>
             <button class="menuBtn" id="btnCoruscant" data-act="view:coruscant">Coruscant Speeders <span class="key">Ep. II Chase &amp; City</span></button>
             <button class="menuBtn" id="btnO66Continue" data-act="level:o66_continue" style="display:none">Continue Order 66 <span class="key" id="o66CpLabel">Act 1</span></button>
@@ -2966,21 +3110,21 @@
           </div>
         </div>
 
-        <!-- Sub-View 1: Sequential 4-Step Starship Assault Wizard (Planet -> Era -> Faction -> Starfighter) -->
+        <!-- Sub-View 1: Sequential 4-Step Starship Assault Wizard (Era -> Planet -> Faction -> Starfighter) -->
         <div id="assaultSetup" class="subView">
           <div class="saSteps" id="saSteps">
-            <button class="saStepBtn active" data-step="0">01 Planet</button>
-            <button class="saStepBtn" data-step="1">02 Era</button>
+            <button class="saStepBtn active" data-step="0">01 Era</button>
+            <button class="saStepBtn" data-step="1">02 Planet</button>
             <button class="saStepBtn" data-step="2">03 Faction</button>
             <button class="saStepBtn" data-step="3">04 Ship</button>
           </div>
-          <div class="saCrumb" id="saCrumb">Select Planet</div>
+          <div class="saCrumb" id="saCrumb">Select Era</div>
 
           <div class="saStepPane active" data-pane="0">
-            <div class="saCards" id="saMapCards"></div>
+            <div class="saCards singleCol" id="saEraCards"></div>
           </div>
           <div class="saStepPane" data-pane="1">
-            <div class="saCards singleCol" id="saEraCards"></div>
+            <div class="saCards" id="saMapCards"></div>
           </div>
           <div class="saStepPane" data-pane="2">
             <div class="saCards singleCol" id="saFactionCards"></div>
@@ -3018,7 +3162,7 @@
           <div class="subHeading">Missions</div>
           <div class="missionTabs" id="missionCategoryTabs">
             <button type="button" class="missionTabBtn active" data-mission-cat="starfighter">Starfighter (3)</button>
-            <button type="button" class="missionTabBtn" data-mission-cat="on_foot">On Foot (5)</button>
+            <button type="button" class="missionTabBtn" data-mission-cat="on_foot">On Foot (6)</button>
           </div>
           <div class="saCrumb" id="squadronCrumb">Select Mission</div>
           <div class="saCards singleCol" id="squadronCards"></div>
@@ -3138,7 +3282,7 @@
               <div>"Woman Walking" (Chiss head) (https://sketchfab.com/3d-models/woman-walking-7fdd3ab66966442db81cc8a7f4f741aa) by Arion Digital - CC BY 4.0</div>
               <div>"Inquisitor body" (https://sketchfab.com/3d-models/inquisitor-body-61c0f1a9e01b483a920d9bab1217b7bd) by Cyber_Monkey - CC BY 4.0</div>
               <div>"Scout Trooper Starwars" (https://sketchfab.com/3d-models/scout-trooper-starwars-d4e82e4467324f04a80c0652fc6d901b) by twitte_king - CC BY 4.0</div>
-              <div>"Jar Jar Binks" (https://sketchfab.com/3d-models/jar-jar-binks-85aef3e496d44e9b95c7386035c0ef10) by Mind Mulch for The Masses - CC BY 4.0</div>
+              <div>"Secret Finale Character" by Mind Mulch for The Masses (Sketchfab) - CC BY 4.0</div>
               <div>"Clone trooper (Phase I) || Episode II: AOTC" (https://sketchfab.com/3d-models/clone-trooper-phase-i-episode-ii-aotc-c64ea97f5e854920b092d1d29763c935) by Aurek - CC BY 4.0</div>
               <div>"Star Wars AAT" by ARKON-83 (Sketchfab) - CC BY 4.0</div>
               <div>"Droid B2 Juggernaut" by darman_clone (Sketchfab) - CC BY 4.0</div>
@@ -3185,87 +3329,106 @@
           </div>
         </div>
 
-        <!-- Sub-View 4: Credits & Attributions -->
+        <!-- Sub-View 4: Star Wars Cinema Vertical Scrolling Credits -->
         <div id="creditsView" class="subView">
-          <div class="subHeading">Credits - Escape the Order</div>
-          <div style="display:flex;flex-direction:column;gap:8px;max-height:54vh;overflow-y:auto;padding-right:4px;font-size:11.5px;line-height:1.5;color:rgba(218,234,252,0.86)">
-            <div style="padding:8px 10px;background:rgba(12,26,48,0.68);border:1px solid rgba(110,206,255,0.22);border-left:2.5px solid #5ce6ff">
-              <div style="font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#8ee4ff;margin-bottom:4px">Development</div>
-              <div><b>Prompting, Direction &amp; Design:</b> Luuke42</div>
-              <div><b>Programming &amp; Engineering:</b> Gemini 4 Neon &amp; Gemini 4 Carbon</div>
-              <div><b>Engine:</b> Three.js / WebGL2 / Tauri v2 (PC) / Capacitor (Android)</div>
-            </div>
-            <div style="padding:8px 10px;background:rgba(12,26,48,0.52);border:1px solid rgba(110,206,255,0.16)">
-              <div style="font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#8ee4ff;margin-bottom:4px">Starships, Cockpits &amp; SFX</div>
-              <div>Starfighter models, 3D cockpits &amp; weapon/engine audio inspired by &amp; adapted from the <b>Star Wars: Fate of the Galaxy</b> / OpenGalaxy FreeSpace Open community project.</div>
-            </div>
-            <div style="padding:8px 10px;background:rgba(12,26,48,0.52);border:1px solid rgba(110,206,255,0.16)">
-              <div style="font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#8ee4ff;margin-bottom:4px">3D Assets (CC BY 4.0)</div>
-              <div>"Laat Coruscant Corps" by Just Ryk (sketchfab.com/dryk4085)</div>
-              <div>"Clone Trooper Phase1 &amp; Phase2 (Coruscant Guard)" by Admiral Tributon (sketchfab.com/doctor10)</div>
-              <div>"Star Wars: Buildings Coruscant" by Daniel (sketchfab.com/DanielAndersson)</div>
-              <div>"Star Wars: Hunters - XJ-6 Airspeeder" &amp; "Star Wars Galaxies - Koro-2 Exodrive Airspeeder" by Zorg_Sinister</div>
-              <div>"At-st Gg" by super7 / "Delta-7" &amp; "Eta-2" by DrEgguin &amp; Rowen Halpern</div>
-              <div>"AT-TE Walker (Animated)" by R3negadeAidan / "Vulture Droid" by A308 Digital</div>
-              <div>"Lucrehulk Battleship" (Orbital Ring-Dock 3D model)</div>
-              <div>"Delta-38 (Boss)", "Delta-07 (Sev)", "Delta-40 (Fixxer)", "Delta-62 (Scorch)" by jance (sketchfab.com/spyfire01) - CC BY 4.0</div>
-              <div>"B1 Battle Droid Star Wars" by leoxx300 (sketchfab.com/leoxx300) - CC BY 4.0</div>
-              <div>"Star Wars B1 battle droid blaster" by eknightger (sketchfab.com/eknightger) - CC BY 4.0</div>
-              <div>"Battle Droid B2" by Andres Kuiper (sketchfab.com/kuiperesteve) - CC BY 4.0</div>
-              <div>"Geonosian Zombie" by StrangeUsernames1 (sketchfab.com/StrangeUsernames1) - CC BY 4.0</div>
-              <div>"Star Wars LAAT/i Gunship" by smithson17 (sketchfab.com/smithson17) - CC BY 4.0</div>
-              <div>"Mace Windu - Lightsaber" (https://skfb.ly/6RYCF) by denniswelling - CC BY 4.0</div>
-              <div>"Mace Windu" (https://sketchfab.com/3d-models/mace-windu-ba2eaba7ff6b45c89c1b2c4919e46880) by Mind Mulch for The Masses - CC BY 4.0</div>
-              <div>"Samurai character" (https://sketchfab.com/3d-models/samurai-character-fe444532b1284e93b3ff10d1954052ee) by Marfa4</div>
-              <div>"Grand Admiral Thrawn" (https://sketchfab.com/3d-models/grand-admiral-thrawn-4939efc40ae44556894a56d95dbb1d36) by Tigerar1</div>
-              <div>"Woman Walking" (Chiss head) (https://sketchfab.com/3d-models/woman-walking-7fdd3ab66966442db81cc8a7f4f741aa) by Arion Digital - CC BY 4.0</div>
-              <div>"Inquisitor body" (https://sketchfab.com/3d-models/inquisitor-body-61c0f1a9e01b483a920d9bab1217b7bd) by Cyber_Monkey - CC BY 4.0</div>
-              <div>"Scout Trooper Starwars" (https://sketchfab.com/3d-models/scout-trooper-starwars-d4e82e4467324f04a80c0652fc6d901b) by twitte_king - CC BY 4.0</div>
-              <div>"Jar Jar Binks" (https://sketchfab.com/3d-models/jar-jar-binks-85aef3e496d44e9b95c7386035c0ef10) by Mind Mulch for The Masses - CC BY 4.0</div>
-              <div>"Clone trooper (Phase I) || Episode II: AOTC" (https://sketchfab.com/3d-models/clone-trooper-phase-i-episode-ii-aotc-c64ea97f5e854920b092d1d29763c935) by Aurek - CC BY 4.0</div>
-              <div>"Star Wars AAT" by ARKON-83 (Sketchfab) - CC BY 4.0</div>
-              <div>"Droid B2 Juggernaut" by darman_clone (Sketchfab) - CC BY 4.0</div>
-              <div>"Dwarf Spider Droid" &amp; "Homing Spider Droid" by Mind Mulch for The Masses (Sketchfab) - CC BY 4.0</div>
-              <div>"AT-PT Walker" by Mcflower's Creations (Sketchfab) - CC BY 4.0</div>
-              <div>"Gozanti Light Cruiser" by Cpt.Kirk (Sketchfab) - CC BY 4.0</div>
-              <div>"Hailfire Droid" by Pedro Valim (Sketchfab) - CC BY 4.0</div>
-              <div>"Luke's T-16 Skyhopper" by LarsH. (Sketchfab) - CC BY 4.0</div>
-              <div>"Munificent-Class Star Frigate (S7 Style)" by lolqeeeeeeeeee / A308 Digital (Sketchfab) - CC BY 4.0</div>
-              <div>"Republic DC-17m Blaster" by witt-commando(RC-3106) (Sketchfab) - CC BY 4.0</div>
-              <div>"Sentinel Shuttle (Clone Wars Style)" by IGB (Sketchfab) - CC BY 4.0</div>
-              <div>"Executor-Class Star Destroyer" by Daniel (Sketchfab) - CC BY 4.0</div>
-              <div>"Star Wars Separatist Core Ship" by ThrillDaWill (Sketchfab) - CC BY 4.0</div>
-              <div>"Venator Class Star Destroyer" by ForkyForklift (Sketchfab) - CC BY 4.0</div>
-            </div>
-            <div style="padding:8px 10px;background:rgba(12,26,48,0.52);border:1px solid rgba(110,206,255,0.16)">
-              <div style="font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#8ee4ff;margin-bottom:4px">Classical Music (Public Domain / CC0)</div>
-              <div>"Bach/Marcello, Adagio BWV 974" performed by Constantin Stephan (2019)</div>
-              <div>"Vivaldi's Summer, RV 315 - III. Presto" performed by The Modena Chamber Orchestra (PDM-owner, via Wikimedia Commons)</div>
-              <div>J.S. Bach (Toccata &amp; Fugue in D minor, BWV 565), Ludwig van Beethoven (Symphony No. 7, II. Allegretto), Sergei Rachmaninoff (Rhapsody on a Theme of Paganini, Op. 43) - Public Domain</div>
-              <div>Gustav Holst (The Planets), Antonin Dvorak (Symphony No. 9), Modest Mussorgsky (Night on Bald Mountain), Nikolai Rimsky-Korsakov (Scheherazade), Edvard Grieg (In the Hall of the Mountain King).</div>
+          <div class="subHeading">Credits</div>
+          <div class="creditsStage" id="creditsStage">
+            <div class="creditsRoll" id="creditsRoll">
+              <div class="crBanner">ESCAPE THE ORDER</div>
+              <div class="crTagline">A Star Wars Fan Action Saga</div>
+
+              <div class="crDivider"></div>
+              <div class="crSecTitle">Creation &amp; Direction</div>
+              <div class="crRole">Prompting, Direction &amp; Design</div>
+              <div class="crName">Luuke42</div>
+              <div class="crRole">Programming &amp; Engineering</div>
+              <div class="crName">Gemini 4 Neon &amp; Gemini 4 Carbon</div>
+              <div class="crRole">Architecture, Polish &amp; Review</div>
+              <div class="crName">Claude Opus</div>
+              <div class="crRole">Engine &amp; Runtime</div>
+              <div class="crLine">Three.js / WebGL2 / Tauri v2 (Windows) / Capacitor (Android)</div>
+
+              <div class="crDivider"></div>
+              <div class="crSecTitle">Starships, Cockpits &amp; Audio</div>
+              <div class="crLine">Starfighter models, 3D VR cockpits, capital fleets &amp; weapon/engine audio inspired by and adapted from the Star Wars: Fate of the Galaxy / OpenGalaxy FreeSpace Open community project.</div>
+
+              <div class="crDivider"></div>
+              <div class="crSecTitle">3D Assets (CC BY 4.0 / Sketchfab)</div>
+              <div class="crLine">"Laat Coruscant Corps" - Just Ryk (sketchfab.com/dryk4085)</div>
+              <div class="crLine">"Clone Trooper Phase 1 &amp; Phase 2 (Coruscant Guard)" - Admiral Tributon</div>
+              <div class="crLine">"Clone Trooper Phase I (Episode II: AOTC)" - Aurek</div>
+              <div class="crLine">"Star Wars: Buildings Coruscant" &amp; "Executor-Class Star Destroyer" - Daniel</div>
+              <div class="crLine">"XJ-6 Airspeeder" &amp; "Koro-2 Exodrive Airspeeder" - Zorg_Sinister</div>
+              <div class="crLine">"AT-ST" - super7</div>
+              <div class="crLine">"Delta-7 Aethersprite" - DrEgguin</div>
+              <div class="crLine">"Eta-2 Actis Interceptor" - Rowen Halpern</div>
+              <div class="crLine">"AT-TE Walker (Animated)" - R3negadeAidan</div>
+              <div class="crLine">"Vulture Droid" &amp; "Munificent-Class Star Frigate" - A308 Digital / lolqeeeeeeeeee</div>
+              <div class="crLine">"Lucrehulk Battleship" - Orbital Ring-Dock 3D Model</div>
+              <div class="crLine">"Delta-38 (Boss)", "Delta-07 (Sev)", "Delta-40 (Fixer)", "Delta-62 (Scorch)" - jance</div>
+              <div class="crLine">"B1 Battle Droid Star Wars" - leoxx300</div>
+              <div class="crLine">"B1 Battle Droid Blaster" - eknightger</div>
+              <div class="crLine">"Battle Droid B2" - Andres Kuiper</div>
+              <div class="crLine">"Droid B2 Juggernaut" - darman_clone</div>
+              <div class="crLine">"Geonosian Zombie" - StrangeUsernames1</div>
+              <div class="crLine">"Star Wars LAAT/i Gunship" - smithson17</div>
+              <div class="crLine">"Mace Windu - Lightsaber" - denniswelling</div>
+              <div class="crLine">"Mace Windu", "Dwarf Spider Droid", "Homing Spider Droid" &amp; Secret Finale Model - Mind Mulch for The Masses</div>
+              <div class="crLine">"Samurai Character" - Marfa4</div>
+              <div class="crLine">"Grand Admiral Thrawn" - Tigerar1</div>
+              <div class="crLine">"Woman Walking" (Chiss Head) - Arion Digital</div>
+              <div class="crLine">"Inquisitor Body" - Cyber_Monkey</div>
+              <div class="crLine">"Scout Trooper Star Wars" - twitte_king</div>
+              <div class="crLine">"Star Wars AAT" - ARKON-83</div>
+              <div class="crLine">"AT-PT Walker" - Mcflower's Creations</div>
+              <div class="crLine">"Gozanti Light Cruiser" - Cpt.Kirk</div>
+              <div class="crLine">"Hailfire Droid" - Pedro Valim</div>
+              <div class="crLine">"Luke's T-16 Skyhopper" - LarsH.</div>
+              <div class="crLine">"Republic DC-17m Blaster" - witt-commando(RC-3106)</div>
+              <div class="crLine">"Sentinel Shuttle (Clone Wars Style)" - IGB</div>
+              <div class="crLine">"Star Wars Separatist Core Ship" - ThrillDaWill</div>
+              <div class="crLine">"Venator Class Star Destroyer" - ForkyForklift</div>
+
+              <div class="crDivider"></div>
+              <div class="crSecTitle">Classical Music (Public Domain / CC0)</div>
+              <div class="crLine">"Bach/Marcello, Adagio BWV 974" - Constantin Stephan (2019)</div>
+              <div class="crLine">"Vivaldi's Summer, RV 315 - III. Presto" - The Modena Chamber Orchestra</div>
+              <div class="crLine">J.S. Bach - Toccata &amp; Fugue in D minor, BWV 565</div>
+              <div class="crLine">Ludwig van Beethoven - Symphony No. 7, II. Allegretto</div>
+              <div class="crLine">Sergei Rachmaninoff - Rhapsody on a Theme of Paganini, Op. 43</div>
+              <div class="crLine">Gustav Holst - The Planets | Antonin Dvorak - Symphony No. 9</div>
+              <div class="crLine">Modest Mussorgsky - Night on Bald Mountain</div>
+              <div class="crLine">Nikolai Rimsky-Korsakov - Scheherazade</div>
+              <div class="crLine">Edvard Grieg - In the Hall of the Mountain King</div>
+
+              <div class="crDivider"></div>
+              <div class="crTagline" style="margin-top:12px">May the Force Be With You</div>
             </div>
           </div>
           <div class="actionRow">
             <button class="actionBtn" data-back="1">Back</button>
+            <button class="actionBtn" id="creditsToggleBtn" type="button">Pause</button>
+            <button class="actionBtn" id="creditsRestartBtn" type="button">Restart</button>
           </div>
         </div>
 
-        <!-- Sub-View 5: 3D Starfighter Showcase Grid -->
+        <!-- Sub-View 5: Two-Level 3D Showcase (Categories -> Items) -->
         <div id="showcaseView" class="subView">
-          <div class="subHeading">3D Starfighter Showcase</div>
-          <div class="saCrumb">Select any starship to inspect in full-screen 3D</div>
-          <div class="scGrid" id="showcaseGrid"></div>
+          <div class="subHeading" id="showcaseHeading">3D Showcase Hangar</div>
+          <div class="saCrumb" id="showcaseCrumb">Select a category to inspect in full-screen 3D</div>
+          <div class="scGrid catMode" id="showcaseGrid"></div>
           <div class="actionRow">
-            <button class="actionBtn" data-back="1">Back</button>
+            <button class="actionBtn" id="showcaseBackCatBtn" type="button" style="display:none">Back to Categories</button>
+            <button class="actionBtn" data-back="1">Main Menu</button>
           </div>
         </div>
 
         <div id="padStatus"></div>
       </div>
 
-      <!-- Right-side Planetary Theater Preview over the Spiral Galaxy backdrop -->
+      <!-- Right-side Unified Live 3D Menu Preview Panel over the Spiral Galaxy backdrop -->
       <div id="saPlanetStage">
-        <img id="saPlanetImg" alt="Selected theater preview" />
+        <canvas id="menuPreview3d" width="560" height="315"></canvas>
         <div class="saPlanetMeta">
           <div class="saPlanetTitle" id="saPlanetTitle">Hoth Rebel Outpost</div>
           <div class="saPlanetSub" id="saPlanetSub">AT-AT assault vs Echo Base &amp; Ion Cannon</div>
@@ -3433,7 +3596,6 @@
       <div class="modalBox respawnBox">
         <div class="modalSub" id="rspSub">Battle over Coruscant / Galactic Republic</div>
         <h2>Select Starfighter</h2>
-        <div class="respawnPreview"><img id="rspPreviewImg" alt="Starfighter preview" /></div>
         <div class="respawnGrid" id="rspShipCards"></div>
         <div class="respawnStats" id="rspShipStats"></div>
         <div class="mcActions">
@@ -3513,7 +3675,6 @@
             <div class="arFleetGrid">
               <div class="arFleetCol all">
                 <div class="arFleetBanner">
-                  <img class="arFleetBannerImg" id="arBannerAllImg" alt="" />
                   <span class="arFleetName" id="arColAllName">Rebel Alliance</span>
                   <span class="arFleetTag" id="arColAllTag">Your Fleet</span>
                 </div>
@@ -3525,7 +3686,6 @@
 
               <div class="arFleetCol emp">
                 <div class="arFleetBanner">
-                  <img class="arFleetBannerImg" id="arBannerEmpImg" alt="" />
                   <span class="arFleetName" id="arColEmpName">Galactic Empire</span>
                   <span class="arFleetTag" id="arColEmpTag">Opposing Fleet</span>
                 </div>
@@ -3548,19 +3708,26 @@
       </div>
     </div>
 
-    <!-- Full-Screen Interactive 3D Ship Showcase Viewer Chrome -->
+    <!-- Full-Screen Interactive 3D Showcase Viewer Chrome -->
     <div id="showcase3dOverlay">
+      <div id="showcase3dDragLayer"></div>
       <div class="sc3dTop">
-        <div class="sc3dKicker" id="sc3dKicker">3D Starfighter Showcase</div>
-        <div class="sc3dHint">Drag / Right Stick to Orbit - Wheel / Pinch / Left Stick to Zoom</div>
+        <div class="sc3dKicker" id="sc3dKicker">3D Showcase Hangar</div>
+        <div class="sc3dTopRight">
+          <div class="sc3dHint">Drag / Right Stick to Orbit - Wheel / Pinch / Left Stick to Zoom</div>
+          <button id="sc3dResetCamBtn" class="actionBtn" type="button">Reset Camera</button>
+        </div>
       </div>
       <div class="sc3dBottom">
-        <div>
-          <div class="sc3dTitle" id="sc3dTitle">T-65B X-Wing</div>
-          <div class="sc3dMeta" id="sc3dMeta">Rebel Alliance - Space Superiority Fighter</div>
-          <div class="sc3dCredit" id="sc3dCredit">3D Model: Star Wars: Fate of the Galaxy / OpenGalaxy community assets</div>
+        <div class="sc3dFeatureBar" id="sc3dFeatureBar"></div>
+        <div class="sc3dBottomRow">
+          <div>
+            <div class="sc3dTitle" id="sc3dTitle">T-65B X-Wing</div>
+            <div class="sc3dMeta" id="sc3dMeta">Rebel Alliance - Space Superiority Fighter</div>
+            <div class="sc3dCredit" id="sc3dCredit">3D Model: Star Wars: Fate of the Galaxy / OpenGalaxy community assets</div>
+          </div>
+          <button id="sc3dBackBtn" class="actionBtn solid" type="button">Back to Showcase</button>
         </div>
-        <button id="sc3dBackBtn" class="actionBtn solid" type="button">Back to Showcase</button>
       </div>
     </div>
 
@@ -3764,7 +3931,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.22.6';
+          s.src = './dist/assets/game.js?v=0.22.7';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

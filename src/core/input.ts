@@ -221,6 +221,7 @@ export class Input implements InputLike {
   private mousePressedFlags = [false, false, false];
   private mouseReleasedFlags = [false, false, false];
   locked = false;
+  public lockSuppressed = false;
   wheel = 0;
 
   readonly isTouch: boolean;
@@ -264,10 +265,11 @@ export class Input implements InputLike {
     });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     const isGameplayTarget = (t: EventTarget | null): boolean => {
+      if (this.lockSuppressed) return false;
       if (!this.canvas.classList.contains('activeScene')) return false;
       if (t === this.canvas) return true;
       if (t instanceof Element) {
-        return !t.closest('.overlay, #loadingScreen, #bfLoader, #workbenchOverlay, #dialogueOverlay, #guardWidget, button, a, input, select, #bigmap');
+        return !t.closest('.overlay, #loadingScreen, #bfLoader, #workbenchOverlay, #showcase3dOverlay, #showcase3dDragLayer, #dialogueOverlay, #guardWidget, button, a, input, select, #bigmap');
       }
       return false;
     };
@@ -361,6 +363,7 @@ export class Input implements InputLike {
   }
 
   requestLock() {
+    if (this.lockSuppressed) return;
     if (this.isMobile) return;
     try {
       const res = this.canvas.requestPointerLock?.() as unknown as Promise<void> | undefined;
