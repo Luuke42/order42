@@ -2690,11 +2690,16 @@ export async function loadFotgModel(
                   sm.emissive.setHex(0xff3818);
                   sm.emissiveIntensity = 2.05;
                 } else if (key === 'executor' && matNameLower.includes('redengine')) {
-                  sm.emissive.setHex(0xff4220);
-                  sm.emissiveIntensity = 2.4;
+                  sm.emissive.setHex(0xff4420);
+                  sm.emissiveIntensity = 2.65;
                 } else if (key === 'executor' && matNameLower.includes('bluelight')) {
-                  sm.emissive.setHex(0x8cd8ff);
-                  sm.emissiveIntensity = 1.85;
+                  sm.emissive.setHex(0x9ce2ff);
+                  sm.emissiveIntensity = 2.15;
+                } else if (key === 'executor') {
+                  // Battlefront II cold Imperial durasteel PBR tuning for the colossal Super Star Destroyer hull
+                  sm.envMapIntensity = Math.max(sm.envMapIntensity ?? 1.0, 1.15);
+                  sm.roughness = Math.min(sm.roughness, 0.50);
+                  sm.metalness = Math.max(sm.metalness, 0.36);
                 } else if (key === 'venator_republic' && matNameLower.includes('emission')) {
                   sm.emissive.setHex(0x88e8ff);
                   sm.emissiveIntensity = 2.4;
@@ -2813,6 +2818,7 @@ export async function preloadFotgForMap(
     coruscant: ['munificent', 'venator_republic'],
     kamino: ['munificent', 'venator_republic'],
     lucrehulk_dock: ['lucrehulk', 'munificent', 'venator_republic'],
+    endor_executor: ['executor', 'gozanti', 'sentinel_shuttle'],
     hoth: ['executor', 'gozanti', 'sentinel_shuttle'],
     bespin: ['executor', 'gozanti', 'sentinel_shuttle'],
     cloud_city: ['executor', 'gozanti', 'sentinel_shuttle'],
@@ -3208,13 +3214,15 @@ export const FOTG_CAPITAL_ENGINES: Partial<Record<FotgModelKey, readonly Capital
     nz(0, 0.2, -31.8, 2.3),
     ...mirrorNz(6.2, -0.4, -31.6, 2.1),
   ],
-  // Executor-Class Super Star Destroyer (720 m canonical): 13 stern crimson-orange ion thrusters
+  // Executor-Class Super Star Destroyer (716 m raw GLB): exact 13 measured stern crimson-orange ion thrusters
   executor: [
-    nz(0, -5.2, -269.8, 4.8),
-    ...mirrorNz(14.5, -8.5, -248.0, 5.2),
-    ...mirrorNz(29.0, -9.5, -228.0, 5.2),
-    ...mirrorNz(43.5, -10.5, -206.0, 4.8),
-    ...mirrorNz(56.5, -11.5, -186.0, 4.4),
+    nz(0, -5.19, -269.77, 2.35),
+    ...mirrorNz(17.93, -4.04, -268.83, 2.35),
+    ...mirrorNz(27.30, -4.04, -220.08, 1.75),
+    ...mirrorNz(37.48, -4.04, -220.08, 2.35),
+    ...mirrorNz(37.29, -14.29, -174.32, 2.15),
+    ...mirrorNz(49.75, -14.29, -174.32, 2.85),
+    ...mirrorNz(62.20, -14.29, -174.32, 2.15),
   ],
   // Venator-Class Star Destroyer Republic (420 m canonical): 8 exact measured stern ion nozzles
   venator_republic: [

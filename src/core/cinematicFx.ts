@@ -18,6 +18,7 @@ export type EnvPreset =
   | 'cloud_city'
   | 'geonosis'
   | 'lucrehulk_dock'
+  | 'endor_executor'
   | 'sullust';
 
 /**
@@ -1072,6 +1073,25 @@ export class CinematicFX {
       this.drawHotSpot(g, 180 * sx, 192 * sy, 128 * sx, 'rgba(224,174,108,0.62)', 'rgba(136,96,48,0)');
       if (hiRes) {
         this.drawHotSpot(g, 386 * sx, 64 * sy, 18 * sx, 'rgba(255,255,255,1)', 'rgba(255,255,255,0)');
+      }
+    } else if (preset === 'endor_executor') {
+      // Battle of Endor IBL: deep starry vacuum zenith + bright orbital sun + emerald Forest Moon atmospheric rim + Death Star II golden-green contrast
+      grad.addColorStop(0.0, '#040812');
+      grad.addColorStop(0.32, '#091426');
+      grad.addColorStop(0.47, '#12323a');
+      grad.addColorStop(0.515, '#2ea874');
+      grad.addColorStop(0.565, '#68e8a8');
+      grad.addColorStop(0.70, '#265c42');
+      grad.addColorStop(0.86, '#143322');
+      grad.addColorStop(1.0, '#091610');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+      this.drawHotSpot(g, 382 * sx, 62 * sy, 62 * sx, 'rgba(255,252,240,1)', 'rgba(182,235,255,0)');
+      this.drawHotSpot(g, 118 * sx, 74 * sy, 78 * sx, 'rgba(255,186,88,0.52)', 'rgba(184,116,32,0)');
+      this.drawHotSpot(g, 146 * sx, 84 * sy, 52 * sx, 'rgba(92,255,146,0.44)', 'rgba(32,168,82,0)');
+      this.drawHotSpot(g, 256 * sx, 162 * sy, 184 * sx, 'rgba(84,228,158,0.78)', 'rgba(22,96,68,0)');
+      if (hiRes) {
+        this.drawHotSpot(g, 382 * sx, 62 * sy, 18 * sx, 'rgba(255,255,255,1)', 'rgba(255,255,255,0)');
       }
     } else if (preset === 'coruscant') {
       // Revenge of the Sith / Battlefront II orbital Coruscant IBL:

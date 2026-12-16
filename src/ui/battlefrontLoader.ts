@@ -23,7 +23,8 @@ export type BattlefrontDestId =
   | 'tatooine'
   | 'malastare'
   | 'cloud_city'
-  | 'lucrehulk_dock';
+  | 'lucrehulk_dock'
+  | 'endor_executor';
 
 interface DestSpec {
   id: BattlefrontDestId;
@@ -61,6 +62,7 @@ const PLANET_REL_PATHS: Record<BattlefrontDestId, string> = {
   malastare: 'assets/maps/malastare.jpg',
   cloud_city: 'assets/maps/cloud_city.jpg',
   lucrehulk_dock: 'assets/cards/map_lucrehulk_dock.jpg',
+  endor_executor: 'assets/cards/map_endor_executor.jpg',
 };
 
 export function getGalaxyImageUrl(): string {
@@ -344,6 +346,19 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     py: 0.06,
     accent: '#78d8ff',
     planetHue: ['#12263c', '#2a5a7e', '#d8a866'],
+  },
+  endor_executor: {
+    id: 'endor_executor',
+    planet: 'ENDOR',
+    region: 'OUTER RIM / MODELL SECTOR',
+    location: 'FOREST MOON ORBIT / EXECUTOR SSD',
+    coords: 'GRID H-16 / SANCTUARY MOON',
+    gx: 0.24,
+    gy: 0.72,
+    px: 0.04,
+    py: -0.04,
+    accent: '#66f098',
+    planetHue: ['#0e2b1d', '#246b42', '#66f098'],
   },
 };
 
@@ -883,6 +898,33 @@ export class BattlefrontLoader {
         ctx.beginPath();
         ctx.arc(lx, ly, S * 0.06, 0, Math.PI * 2);
         ctx.fill();
+        ctx.stroke();
+      }
+    } else if (spec.id === 'endor_executor') {
+      // Colossal Executor dagger-wedge hull + twin bridge shield domes + Death Star II arc + flanking Rebel cruisers
+      ctx.beginPath();
+      ctx.moveTo(0, S * 0.74);
+      ctx.lineTo(-S * 0.24, -S * 0.34);
+      ctx.lineTo(-S * 0.08, -S * 0.72);
+      ctx.lineTo(S * 0.08, -S * 0.72);
+      ctx.lineTo(S * 0.24, -S * 0.34);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Twin command bridge deflector shield domes
+      for (const dx of [-S * 0.08, S * 0.08]) {
+        ctx.beginPath();
+        ctx.arc(dx, -S * 0.34, S * 0.045, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // Partially constructed Death Star II silhouette in upper quadrant
+      ctx.beginPath();
+      ctx.arc(-S * 0.62, -S * 0.52, S * 0.22, 0.35, Math.PI * 1.65);
+      ctx.stroke();
+      // Rebel capital line ahead of bow
+      for (const rx of [-S * 0.44, S * 0.44]) {
+        ctx.beginPath();
+        ctx.ellipse(rx, S * 0.48, S * 0.08, S * 0.18, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
     } else if (spec.id === 'corellia') {

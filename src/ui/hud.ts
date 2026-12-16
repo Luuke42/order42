@@ -1954,7 +1954,13 @@ export class HUD {
       const shipFwd = s.forward;
       const shipRight = _hudShipRight.set(-1, 0, 0).applyQuaternion(s.q);
       const shipUp = s.up;
-      const radarRange = (inNonnah || inSullust || inCorellia || inKile2 || inJedi) ? 1450 : assault.mapId === 'coruscant' ? 1650 : 1050;
+      const radarRange = (inNonnah || inSullust || inCorellia || inKile2 || inJedi)
+        ? 1450
+        : (assault.mapId === 'endor_executor' || assault.mapId === 'lucrehulk_dock')
+          ? 2200
+          : assault.mapId === 'coruscant'
+            ? 1650
+            : 1050;
       const rel = _hudRel;
 
       const radarEnemyBlue = !inNonnah && !inSullust && !inCorellia && !inKile2 && !inJedi && (isPlayer2 ? assault.p2Faction : assault.playerFaction) === 'empire';

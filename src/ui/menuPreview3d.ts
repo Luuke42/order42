@@ -1552,6 +1552,33 @@ export async function buildPlanetDiorama(
     };
   }
 
+  if (mapId === 'endor_executor') {
+    await loadFotgModel('executor', isMobile, base);
+    const ex = cloneFotgModel('executor');
+    if (ex) {
+      const box = new THREE.Box3().setFromObject(ex);
+      const sz = box.getSize(new THREE.Vector3());
+      const cen = box.getCenter(new THREE.Vector3());
+      const sc = 4.9 / Math.max(0.001, Math.max(sz.x, sz.y, sz.z));
+      ex.scale.setScalar(sc);
+      ex.position.copy(cen).multiplyScalar(-sc);
+      ex.position.y += 0.45;
+      root.add(ex);
+    }
+    const moon = new THREE.Mesh(
+      new THREE.SphereGeometry(5.8, 36, 24),
+      new THREE.MeshStandardMaterial({ color: 0x1e663d, roughness: 0.72, metalness: 0.08 }),
+    );
+    moon.position.set(0, -6.9, -1.6);
+    root.add(moon);
+    return {
+      root,
+      animate: (dt) => {
+        if (ex) ex.rotation.y += dt * 0.24;
+      },
+    };
+  }
+
   const tex = getPlanetTextures(mapId);
   const isStation = mapId === 'death_star';
   const radius = 1.95;
@@ -2287,6 +2314,7 @@ export function resolveStagePaintingPath(spec: MenuPreviewSpec): string | null {
       cloud_city: 'assets/maps/cloud_city.jpg',
       geonosis: 'assets/maps/geonosis.jpg',
       lucrehulk_dock: 'assets/cards/map_lucrehulk_dock.jpg',
+      endor_executor: 'assets/cards/map_endor_executor.jpg',
       tatooine: 'assets/maps/tatooine.jpg',
       malastare: 'assets/maps/malastare.jpg',
       tython: 'assets/cards/campaign_tython.jpg',

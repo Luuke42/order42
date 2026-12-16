@@ -60,7 +60,7 @@ import { getTerrainPhotoUniform } from '../world/terrainTextures';
 // ============================================================================
 
 export type AssaultEra = 'gcw' | 'clone_wars';
-export type AssaultMapId = 'coruscant' | 'hoth' | 'scarif' | 'kamino' | 'death_star' | 'cloud_city' | 'geonosis' | 'lucrehulk_dock';
+export type AssaultMapId = 'coruscant' | 'hoth' | 'scarif' | 'kamino' | 'death_star' | 'cloud_city' | 'geonosis' | 'lucrehulk_dock' | 'endor_executor';
 export type AssaultFaction = 'alliance' | 'empire';
 export type AssaultSplitscreenMode = 'off' | 'coop' | 'versus';
 
@@ -378,6 +378,14 @@ export const ASSAULT_MAPS: AssaultMapMeta[] = [
     environment: 'Ground & Orbit',
     accent: '#36e6c8',
   },
+  {
+    id: 'endor_executor',
+    era: 'gcw',
+    name: 'Battle of Endor: Executor SSD',
+    subtitle: 'Super Star Destroyer Siege & Death Star II',
+    environment: 'Forest Moon Orbit',
+    accent: '#66f098',
+  },
 ];
 
 /** Single source of truth for strictly canon starfighters per Assault map & faction (Player, P2, Respawn & NPCs). */
@@ -412,6 +420,10 @@ export const CANON_MAP_SHIPS: Record<AssaultMapId, Record<AssaultFaction, readon
   },
   scarif: {
     alliance: ['starfighter', 'ywing', 'uwing'],
+    empire: ['tie_fighter', 'tie_interceptor', 'tie_bomber', 'lambda'],
+  },
+  endor_executor: {
+    alliance: ['starfighter', 'awing', 'ywing', 'bwing', 'yt1300'],
     empire: ['tie_fighter', 'tie_interceptor', 'tie_bomber', 'lambda'],
   },
 };
@@ -2667,7 +2679,7 @@ function mergeStaticGroupByMaterial(root: THREE.Group, exclude?: Set<THREE.Objec
 
 const FIGHTER_POOL_SIZE = 36;
 const PLANETARY_ACTIVE_FIGHTERS = 28;
-const ALL_MAP_IDS: readonly AssaultMapId[] = ['coruscant', 'hoth', 'scarif', 'kamino', 'death_star', 'cloud_city', 'geonosis', 'lucrehulk_dock'];
+const ALL_MAP_IDS: readonly AssaultMapId[] = ['coruscant', 'hoth', 'scarif', 'kamino', 'death_star', 'cloud_city', 'geonosis', 'lucrehulk_dock', 'endor_executor'];
 
 interface AssaultObjective extends SpaceTarget {
   id: string;
@@ -3175,6 +3187,7 @@ export class StarshipAssaultMode {
     cloud_city: [],
     geonosis: [],
     lucrehulk_dock: [],
+    endor_executor: [],
   };
   private mapColliders: Record<AssaultMapId, AssaultCollider[]> = {
     coruscant: [],
@@ -3185,6 +3198,7 @@ export class StarshipAssaultMode {
     cloud_city: [],
     geonosis: [],
     lucrehulk_dock: [],
+    endor_executor: [],
   };
 
   // Coruscant dynamic refs
@@ -3435,6 +3449,50 @@ export class StarshipAssaultMode {
   private lucrehulkDockLucrehulkPos: THREE.Vector3[] = [];
   private lucrehulkDockOverwatchPos: THREE.Vector3[] = [];
 
+  // Battle of Endor: Executor Super Star Destroyer dynamic refs
+  private endorSkyboxGroup: THREE.Group | null = null;
+  private endorExecutorRoot: THREE.Group | null = null;
+  private endorExecutorBasePos = new THREE.Vector3(0, 40, -180);
+  private endorExecutorScale = 3.22;
+  private endorExecutorDying = false;
+  private endorExecutorDeathT = 0;
+  private endorExecutorBlastAcc = 0;
+  private endorExecutorSmokeAcc = 0;
+  private endorShieldDomeObjs: AssaultObjective[] = [];
+  private endorShieldDomeCages: THREE.Mesh[] = [];
+  private endorShieldDomeCageMats: THREE.MeshBasicMaterial[] = [];
+  private endorBridgeObj: AssaultObjective | null = null;
+  private endorBridgeShieldMesh: THREE.Mesh | null = null;
+  private endorBridgeShieldMat: THREE.MeshBasicMaterial | null = null;
+  private endorBridgeShieldFlashT = 0;
+  private endorBridgeShieldToastCD = 0;
+  private endorBridgeVulnGroup: THREE.Group | null = null;
+  private endorBridgeVulnMat: THREE.MeshBasicMaterial | null = null;
+  private endorTurretBaseInst: THREE.InstancedMesh | null = null;
+  private endorTurretHeadInst: THREE.InstancedMesh | null = null;
+  private endorTurretBarrelInst: THREE.InstancedMesh | null = null;
+  private endorTurrets: {
+    clusterIdx: number;
+    localPos: THREE.Vector3;
+    yaw: number;
+    pitch: number;
+    fireCD: number;
+    flashT: number;
+    flashSprite: THREE.Sprite;
+    alive: boolean;
+  }[] = [];
+  private endorBatteryObjs: AssaultObjective[] = [];
+  private endorRebelShipPos: THREE.Vector3[] = [];
+  private endorImperialEscortPos: THREE.Vector3[] = [];
+  private endorBroadsideCD = 0;
+  private endorTurboAudioCD = 0;
+  private endorDsBeamGroup: THREE.Group | null = null;
+  private endorDsBeamMat: THREE.MeshBasicMaterial | null = null;
+  private endorDsChargeSprite: THREE.Sprite | null = null;
+  private endorDsBeamState: 'idle' | 'charge' | 'fire' = 'idle';
+  private endorDsBeamT = 7.5;
+  private endorDsBeamDur = 0;
+
   // Shared 36-fighter pool & 2-draw-call instanced visual bolt pool
   private fighters: AssaultAIFighter[] = [];
   private fightersBuilt = false;
@@ -3486,7 +3544,7 @@ export class StarshipAssaultMode {
   private savedShadowFar = 600;
   private savedShadowBias = -0.0005;
   private savedShadowNormalBias = 0.045;
-  private deathStarShadowMode: 'none' | 'death_star' | 'hoth' | 'scarif' | 'coruscant' | 'kamino' | 'cloud_city' | 'geonosis' | 'lucrehulk_dock' = 'none';
+  private deathStarShadowMode: 'none' | 'death_star' | 'hoth' | 'scarif' | 'coruscant' | 'kamino' | 'cloud_city' | 'geonosis' | 'lucrehulk_dock' | 'endor_executor' = 'none';
   private kaminoCloudLightningUniform: { value: number } | null = null;
   private savedSceneBeforeRender: THREE.Scene['onBeforeRender'] | null = null;
   private savedIslandHidden: THREE.Object3D[] = [];
@@ -4027,6 +4085,25 @@ export class StarshipAssaultMode {
         this.playerFaction === 'alliance'
           ? `Destroy ${firstGateGenName} (${gateGensAlive}/${gateGensTotal} Gate Parts left) to unlock surface`
           : `Defend Orbital Shield Gate (${gateGensAlive}/${gateGensTotal} Gate Parts intact) & destroy ${firstAliveName || 'Rebel Fleet'}`;
+    } else if (this.mapId === 'endor_executor') {
+      const domesAlive = this.endorShieldDomeObjs.filter((d) => d.alive).length;
+      const bridgeAlive = !!this.endorBridgeObj?.alive;
+      if (this.playerFaction === 'alliance') {
+        if (domesAlive > 0) {
+          objectiveLabel = `Destroy Executor Bridge Shield Domes (${domesAlive}/2 left) to expose Command Bridge`;
+        } else if (bridgeAlive) {
+          objectiveLabel = 'BRIDGE SHIELDS DOWN - Destroy Executor Command Bridge!';
+        } else if (alive > 0) {
+          objectiveLabel = `Destroy remaining Imperial Fleet (${alive}/${total} left)`;
+        } else {
+          objectiveLabel = 'Executor & Imperial Fleet crippled - finish remaining fighters';
+        }
+      } else {
+        objectiveLabel =
+          alive > 0
+            ? `Defend Executor SSD & destroy ${firstAliveName || 'Rebel Fleet'} (${alive}/${total} left)`
+            : 'Rebel Fleet shattered - eliminate remaining Rebel starfighters';
+      }
     } else if (alive > 0) {
       objectiveLabel = `Destroy ${firstAliveName || 'Enemy Objectives'} (${alive}/${total} left)`;
     } else {
@@ -4146,6 +4223,8 @@ export class StarshipAssaultMode {
         return geonosisHeightAt(x, z);
       case 'lucrehulk_dock':
         return -9999;
+      case 'endor_executor':
+        return -9999;
     }
   }
 
@@ -4213,6 +4292,9 @@ export class StarshipAssaultMode {
         break;
       case 'lucrehulk_dock':
         this.updateLucrehulkDock(clampedDt);
+        break;
+      case 'endor_executor':
+        this.updateEndorExecutor(clampedDt);
         break;
     }
     if (this.venatorLaunchBays.length > 0) this.updateVenatorLaunches(clampedDt);
@@ -4442,13 +4524,22 @@ export class StarshipAssaultMode {
         if (obj.era && obj.era !== this.era) continue;
         const isGatePart = obj.id.startsWith('scarif-gate-gen-');
         if (!obj.alive || (!isGatePart && obj.faction !== enemyFaction)) continue;
-        if (this.isObjectiveShielded(obj)) continue;
         const hitR = obj.radius + (isMissile ? 7.0 : 2.8);
+        if (this.isObjectiveShielded(obj)) {
+          if (obj.id === 'endor-executor-bridge' && distPointSeg3(obj.pos, from, to).d <= hitR + 8) {
+            this.onEndorBridgeShieldDeflect(to, isMissile);
+            return true;
+          }
+          continue;
+        }
         if (distPointSeg3(obj.pos, from, to).d <= hitR) {
           const dmg = isMissile ? b.damage * 1.45 : b.damage;
           obj.hitByPlayerT = 5.0;
           if (!isP2 && obj.faction === enemyFaction) {
             this.recordPlayerDamage(Math.min(obj.hp, dmg));
+          }
+          if (obj.id.startsWith('endor-shield-')) {
+            this.flashEndorShieldDome(obj.id);
           }
           this.game.fx.burst(to, 0x70f0ff, isMissile ? 34 : 15, 14, { life: 0.36, gravity: 0 });
           this.game.fx.flash(to, 0xffb850, isMissile ? 7.5 : 3.4, 0.16);
@@ -4550,7 +4641,12 @@ export class StarshipAssaultMode {
       if (obj.era && obj.era !== this.era) continue;
       const isGatePart = obj.id.startsWith('scarif-gate-gen-');
       if (!obj.alive || (!isGatePart && obj.faction !== enemyFaction)) continue;
-      if (this.isObjectiveShielded(obj)) continue;
+      if (this.isObjectiveShielded(obj)) {
+        if (obj.id === 'endor-executor-bridge' && obj.pos.distanceTo(center) - obj.radius <= radius) {
+          this.onEndorBridgeShieldDeflect(obj.pos, true);
+        }
+        continue;
+      }
       const dist = obj.pos.distanceTo(center) - obj.radius;
       if (dist <= radius) {
         const falloff = clamp(1 - Math.max(0, dist) / (radius * 1.15), 0.35, 1);
@@ -4805,6 +4901,7 @@ export class StarshipAssaultMode {
   private getArenaMaxY(y: number): number {
     if (this.mapId === 'scarif') return y > 1250 ? 3480 : 620;
     if (this.mapId === 'lucrehulk_dock') return 2550;
+    if (this.mapId === 'endor_executor') return 2200;
     if (this.mapId === 'coruscant') return 710;
     if (this.mapId === 'death_star') return 490;
     if (this.mapId === 'cloud_city') return 460;
@@ -5391,6 +5488,10 @@ export class StarshipAssaultMode {
         return isAlliance
           ? { x: -320, y: 520, z: 2850, yaw: Math.PI }
           : { x: 260, y: 420, z: -2750, yaw: 0 };
+      case 'endor_executor':
+        return isAlliance
+          ? { x: -240, y: 310, z: 2280, yaw: Math.PI }
+          : { x: 240, y: 310, z: -2150, yaw: 0 };
     }
   }
 
@@ -5657,25 +5758,27 @@ export class StarshipAssaultMode {
     const maxRadial =
       this.mapId === 'lucrehulk_dock'
         ? 3800
-        : this.mapId === 'scarif'
-          ? 3400
-          : this.mapId === 'death_star'
-            ? 2150
-            : this.mapId === 'coruscant'
-              ? 1850
-              : this.mapId === 'geonosis'
-                ? 1550
-                : this.mapId === 'cloud_city'
-                  ? 1350
-                  : 1020;
+        : this.mapId === 'endor_executor'
+          ? 3200
+          : this.mapId === 'scarif'
+            ? 3400
+            : this.mapId === 'death_star'
+              ? 2150
+              : this.mapId === 'coruscant'
+                ? 1850
+                : this.mapId === 'geonosis'
+                  ? 1550
+                  : this.mapId === 'cloud_city'
+                    ? 1350
+                    : 1020;
     if (radial > maxRadial) {
       _v1.set(-px, 0, -pz).normalize();
       _m4.lookAt(_v2.set(0, 0, 0), _v1.negate(), _upAxis);
       ship.q.slerp(_q1.setFromRotationMatrix(_m4), 1 - Math.exp(-2.2 * dt));
     }
-    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'death_star' ? 920 : 680;
-    if (this.mapId === 'coruscant' || this.mapId === 'lucrehulk_dock') {
-      const minFloorY = this.mapId === 'lucrehulk_dock' ? -1200 : -220;
+    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'endor_executor' ? 2200 : this.mapId === 'death_star' ? 920 : 680;
+    if (this.mapId === 'coruscant' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor') {
+      const minFloorY = this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor' ? -1200 : -220;
       if (py < minFloorY) ship.pos.y = lerp(py, minFloorY + 5, Math.min(1, dt * 3));
       else if (py > maxAlt) ship.pos.y = lerp(py, maxAlt - 5, Math.min(1, dt * 3));
     } else if (this.mapId === 'cloud_city') {
@@ -5691,6 +5794,7 @@ export class StarshipAssaultMode {
     const pos = cam.position;
     if (this.coruscantSkyboxGroup) this.coruscantSkyboxGroup.position.copy(pos);
     if (this.lucrehulkDockSkyboxGroup) this.lucrehulkDockSkyboxGroup.position.copy(pos);
+    if (this.endorSkyboxGroup) this.endorSkyboxGroup.position.copy(pos);
     if (this.deathStarSkyboxGroup) this.deathStarSkyboxGroup.position.copy(pos);
     if (this.cloudCitySkyboxGroup) this.cloudCitySkyboxGroup.position.copy(pos);
     if (this.kaminoSkyDome) this.kaminoSkyDome.position.copy(pos);
@@ -5763,8 +5867,14 @@ export class StarshipAssaultMode {
     }
   }
 
+  private isEndorBridgeShielded(): boolean {
+    return this.mapId === 'endor_executor' && this.endorShieldDomeObjs.some((d) => d.alive);
+  }
+
   private isObjectiveShielded(o: AssaultObjective): boolean {
-    return this.mapId === 'scarif' && this.scarifShieldActive && o.pos.y < SCARIF_SHIELD_Y - 25;
+    if (this.mapId === 'scarif' && this.scarifShieldActive && o.pos.y < SCARIF_SHIELD_Y - 25) return true;
+    if (this.mapId === 'endor_executor' && o.id === 'endor-executor-bridge' && this.isEndorBridgeShielded()) return true;
+    return false;
   }
 
   private triggerScarifShieldImpact(wx: number, wz: number, strength = 1.0): void {
@@ -5901,7 +6011,7 @@ export class StarshipAssaultMode {
   // Atmosphere Configuration per Map (called via scene.onBeforeRender too!)
   // ==========================================================================
 
-  private syncAssaultShadowFrustum(mode: 'none' | 'death_star' | 'hoth' | 'scarif' | 'coruscant' | 'kamino' | 'cloud_city' | 'geonosis' | 'lucrehulk_dock'): void {
+  private syncAssaultShadowFrustum(mode: 'none' | 'death_star' | 'hoth' | 'scarif' | 'coruscant' | 'kamino' | 'cloud_city' | 'geonosis' | 'lucrehulk_dock' | 'endor_executor'): void {
     const sun = this.game.world?.sun;
     const q = this.game.isQualityGraphics;
     if (!sun || (this.deathStarShadowMode === mode && this.lastShadowQuality === q)) return;
@@ -5910,8 +6020,8 @@ export class StarshipAssaultMode {
       // In PC Quality mode (2048x2048 shadow map), use a tight 165-190 m follow-cam frustum (~16 cm precision at 4x faster rasterization!)
       // so Star Destroyer bridges, Venator trenches, TIE solar panels, and X-Wing S-foils cast razor-sharp Battlefront shadows!
       const ext = q
-        ? (mode === 'death_star' ? 165 : mode === 'coruscant' || mode === 'lucrehulk_dock' ? 180 : 190)
-        : (mode === 'hoth' || mode === 'geonosis' ? 420 : mode === 'coruscant' || mode === 'kamino' || mode === 'lucrehulk_dock' ? 375 : 460);
+        ? (mode === 'death_star' ? 165 : mode === 'coruscant' || mode === 'lucrehulk_dock' || mode === 'endor_executor' ? 185 : 190)
+        : (mode === 'hoth' || mode === 'geonosis' ? 420 : mode === 'coruscant' || mode === 'kamino' || mode === 'lucrehulk_dock' || mode === 'endor_executor' ? 385 : 460);
       sc.left = -ext;
       sc.right = ext;
       sc.top = ext;
@@ -6181,6 +6291,25 @@ export class StarshipAssaultMode {
         }
         break;
       }
+      case 'endor_executor': {
+        if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x000205);
+        else scene.background.setHex(0x000205);
+        this.game.setSceneFog(0x010306, 0.000005);
+        if (world?.sun) {
+          // Razor-sharp Return of the Jedi orbital sunlight cutting across the 2.3 km Executor cityscape & bridge tower
+          world.sun.color.setHex(0xfffaf2);
+          world.sun.intensity = isQ ? 5.35 : isMob ? 3.05 : 3.85;
+          this.syncAssaultShadowFrustum('endor_executor');
+          this.positionFollowSun(world.sun, 3400, 2100, -3000, activeCam);
+        }
+        if (world?.hemi) {
+          // Cold cosmic space fill above + emerald-teal Forest Moon of Endor bounce light from below
+          world.hemi.color.setHex(isQ ? 0x1b3458 : 0x5882b0);
+          world.hemi.groundColor.setHex(isQ ? 0x2a8f5c : 0x246246);
+          world.hemi.intensity = isQ ? 0.50 : isMob ? 0.82 : 0.64;
+        }
+        break;
+      }
     }
     if (this.coruscantPlanetBounce) {
       this.coruscantPlanetBounce.intensity =
@@ -6201,6 +6330,7 @@ export class StarshipAssaultMode {
       this.mapId !== 'cloud_city' &&
       this.mapId !== 'geonosis' &&
       this.mapId !== 'lucrehulk_dock' &&
+      this.mapId !== 'endor_executor' &&
       !this.game.isQualityGraphics
     ) {
       this.syncAssaultShadowFrustum('none');
@@ -6251,6 +6381,7 @@ export class StarshipAssaultMode {
       onDestroyExtra,
       damage: (n: number) => {
         if (!obj.alive || this.winner) return;
+        if (obj.id === 'endor-executor-bridge' && this.isEndorBridgeShielded()) return;
         obj.hp -= n;
         if (obj.hp <= 0) {
           this.destroyObjective(obj);
@@ -6502,6 +6633,59 @@ export class StarshipAssaultMode {
       this.lucrehulkDockBroadsideCD = 0.25;
       this.lucrehulkDockTurboAudioCD = 0;
     }
+    if (mapId === 'endor_executor') {
+      this.endorExecutorDying = false;
+      this.endorExecutorDeathT = 0;
+      this.endorExecutorBlastAcc = 0;
+      this.endorExecutorSmokeAcc = 0;
+      this.endorBridgeShieldFlashT = 0;
+      this.endorBridgeShieldToastCD = 0;
+      this.endorBroadsideCD = 0.22;
+      this.endorTurboAudioCD = 0;
+      this.endorDsBeamState = 'idle';
+      this.endorDsBeamT = 6.5;
+      this.endorDsBeamDur = 0;
+      if (this.endorExecutorRoot) {
+        this.endorExecutorRoot.position.copy(this.endorExecutorBasePos);
+        this.endorExecutorRoot.rotation.set(0, 0, 0);
+        this.endorExecutorRoot.updateMatrixWorld(true);
+      }
+      if (this.endorBridgeShieldMesh) this.endorBridgeShieldMesh.visible = true;
+      if (this.endorBridgeShieldMat) {
+        this.endorBridgeShieldMat.color.setHex(0x4ef2ff);
+        this.endorBridgeShieldMat.opacity = 0.34;
+      }
+      if (this.endorBridgeVulnGroup) this.endorBridgeVulnGroup.visible = false;
+      for (let i = 0; i < this.endorShieldDomeCages.length; i++) {
+        this.endorShieldDomeCages[i].visible = true;
+      }
+      for (let i = 0; i < this.endorShieldDomeCageMats.length; i++) {
+        this.endorShieldDomeCageMats[i].color.setHex(0x4ef2ff);
+        this.endorShieldDomeCageMats[i].opacity = 0.72;
+      }
+      for (let i = 0; i < this.endorShieldDomeObjs.length; i++) {
+        for (const gm of this.endorShieldDomeObjs[i].glowMats) {
+          gm.color.setHex(0x52f2ff);
+        }
+      }
+      for (let i = 0; i < this.endorBatteryObjs.length; i++) {
+        for (const gm of this.endorBatteryObjs[i].glowMats) {
+          gm.color.setHex(0x3eff72);
+        }
+      }
+      if (this.endorDsBeamGroup) this.endorDsBeamGroup.visible = false;
+      if (this.endorDsChargeSprite) this.endorDsChargeSprite.visible = false;
+      for (let i = 0; i < this.endorTurrets.length; i++) {
+        const t = this.endorTurrets[i];
+        t.alive = true;
+        t.yaw = 0;
+        t.pitch = 0.28;
+        t.fireCD = 0.2 + (i % 9) * 0.24;
+        t.flashT = 0;
+        t.flashSprite.visible = false;
+      }
+      this.syncEndorTurretInstances();
+    }
   }
 
   private ensureMapBuilt(mapId: AssaultMapId): void {
@@ -6530,6 +6714,9 @@ export class StarshipAssaultMode {
         break;
       case 'lucrehulk_dock':
         this.buildLucrehulkDockMap();
+        break;
+      case 'endor_executor':
+        this.buildEndorExecutorMap();
         break;
     }
   }
@@ -19156,6 +19343,1156 @@ export class StarshipAssaultMode {
   }
 
   // ==========================================================================
+  // MAP 9: BATTLE OF ENDOR: EXECUTOR SUPER STAR DESTROYER (GCW)
+  // ==========================================================================
+
+  private buildEndorExecutorMap(): void {
+    const g = new THREE.Group();
+    g.name = 'assault-map-endor-executor';
+    this.mapGroups.endor_executor = g;
+    this.group.add(g);
+
+    const rnd = mulberry32(19830525);
+    const isMob = this.game.input.isMobile;
+    this.endorShieldDomeObjs = [];
+    this.endorShieldDomeCages = [];
+    this.endorShieldDomeCageMats = [];
+    this.endorBridgeObj = null;
+    this.endorTurrets = [];
+    this.endorBatteryObjs = [];
+    this.endorRebelShipPos = [];
+    this.endorImperialEscortPos = [];
+
+    // 1. Camera-Following Deep-Space Skybox + Forest Moon of Endor + Partially Built Death Star II
+    const skybox = new THREE.Group();
+    skybox.name = 'endor-executor-skybox';
+    this.endorSkyboxGroup = skybox;
+
+    const sunDir = new THREE.Vector3(3400, 2100, -3000).normalize();
+    const nebulaDome = new THREE.Mesh(
+      new THREE.SphereGeometry(13200, 36, 22),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        uniforms: { uMobileLite: this.coruscantMobileLiteUniform },
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uMobileLite;
+          varying vec3 vDir;
+          ${SA_GLSL_NOISE}
+          void main() {
+            vec3 d = normalize(vDir);
+            float gal = exp(-abs(d.y * 1.55 - d.x * 0.38 + d.z * 0.26) * 3.2);
+            vec3 col = vec3(0.0004, 0.0009, 0.0016);
+            if (uMobileLite > 0.5) {
+              col += vec3(0.004, 0.014, 0.018) * gal * 0.6;
+              gl_FragColor = vec4(col, 1.0);
+              return;
+            }
+            float dust = saFbm2(d.xz / (abs(d.y) + 0.36) * 1.7);
+            col += vec3(0.006, 0.022, 0.032) * gal * smoothstep(0.24, 0.84, dust);
+            col += vec3(0.014, 0.018, 0.010) * gal * smoothstep(0.56, 0.90, dust) * 0.35;
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
+    );
+    nebulaDome.renderOrder = -13;
+    skybox.add(nebulaDome);
+
+    // Forest Moon of Endor curving dramatically below the battleline (r = 11,500 m)
+    const moonRadius = 11500;
+    const moonCenter = new THREE.Vector3(-900, -(moonRadius + 2650), 1750);
+    const moonDist = moonCenter.length();
+    const moonAxis = moonCenter.clone().divideScalar(moonDist);
+    const cosMoonLimb = Math.sqrt(Math.max(0, 1 - Math.pow((moonRadius * 1.01) / moonDist, 2)));
+
+    const { points: stars } = createBattlefrontStarfield({
+      count: isMob ? 1900 : 4000,
+      minRadius: 7400,
+      maxRadius: 9000,
+      rnd,
+      occluderAxis: moonAxis,
+      cosOccluderLimb: cosMoonLimb,
+      initialOpacity: 0.98,
+    });
+    stars.renderOrder = -12;
+    skybox.add(stars);
+
+    const endorMoonSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(moonRadius, 96, 72),
+      new THREE.ShaderMaterial({
+        depthWrite: false,
+        fog: false,
+        uniforms: {
+          uOrbitalCloudTex: { value: getBakedOrbitalCloudTex() },
+          uSunDir: { value: sunDir.clone() },
+        },
+        vertexShader: `
+          varying vec3 vNormalL;
+          varying vec3 vFragFromCam;
+          void main() {
+            vNormalL = normalize(normal);
+            vFragFromCam = (modelMatrix * vec4(position, 1.0)).xyz - cameraPosition;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform sampler2D uOrbitalCloudTex;
+          uniform vec3 uSunDir;
+          varying vec3 vNormalL;
+          varying vec3 vFragFromCam;
+          void main() {
+            vec3 N = normalize(vNormalL);
+            vec3 V = normalize(-vFragFromCam);
+            vec3 L = normalize(uSunDir);
+            float ndl = dot(N, L);
+            float dayLit = smoothstep(-0.16, 0.38, ndl);
+            float limb = pow(1.0 - max(dot(N, V), 0.0), 2.55);
+
+            vec2 sp = N.xz / (1.0 + max(N.y, -0.65));
+            vec3 texA = texture2D(uOrbitalCloudTex, sp * 4.2 + vec2(0.14, 0.22)).rgb;
+            vec3 texB = texture2D(uOrbitalCloudTex, sp * 10.4 + vec2(-0.27, 0.41)).rgb;
+
+            // Lush emerald-pine forest continents & deep sapphire coastal bays
+            float landMask = smoothstep(0.36, 0.48, texA.b * 0.72 + texB.b * 0.28);
+            vec3 deepBay = vec3(0.03, 0.14, 0.24);
+            vec3 coastalSea = vec3(0.06, 0.30, 0.38);
+            vec3 seaCol = mix(deepBay, coastalSea, smoothstep(0.20, 0.42, texA.b));
+
+            vec3 darkPine = vec3(0.05, 0.22, 0.09);
+            vec3 emeraldCanopy = vec3(0.14, 0.42, 0.18);
+            vec3 sunlitMeadow = vec3(0.24, 0.50, 0.22);
+            vec3 forestCol = mix(darkPine, emeraldCanopy, smoothstep(0.32, 0.68, texB.r));
+            forestCol = mix(forestCol, sunlitMeadow, smoothstep(0.68, 0.92, texA.g) * 0.55);
+            vec3 surface = mix(seaCol, forestCol, landMask);
+
+            // Drifting sunlit white cumulus cloud decks + soft cloud shadows
+            float cloudCov = smoothstep(0.46, 0.80, texA.r * 0.66 + texB.r * 0.34);
+            float cloudShd = smoothstep(0.48, 0.82, texA.g * 0.68 + texB.g * 0.32);
+            surface *= 1.0 - cloudShd * 0.26;
+            surface = mix(surface, vec3(0.92, 0.97, 0.96), cloudCov * 0.74);
+
+            vec3 lit = surface * (0.045 + clamp(ndl * 1.18 + 0.08, 0.0, 1.0) * 1.14);
+            // Crisp Rayleigh blue-emerald atmospheric limb
+            vec3 atmoRim = mix(vec3(0.12, 0.68, 0.64), vec3(0.46, 0.96, 0.78), limb);
+            float twilight = smoothstep(-0.18, 0.08, ndl) * (1.0 - smoothstep(0.06, 0.32, ndl));
+            lit = mix(lit, atmoRim, clamp(limb * 0.88, 0.0, 0.95) * (0.22 + 0.78 * dayLit));
+            lit += vec3(0.42, 0.88, 0.56) * twilight * limb * 0.38;
+            gl_FragColor = vec4(lit, 1.0);
+          }
+        `,
+      }),
+    );
+    endorMoonSphere.position.copy(moonCenter);
+    endorMoonSphere.renderOrder = -11;
+    skybox.add(endorMoonSphere);
+
+    // Outer additive Rayleigh blue-emerald atmospheric halo around Endor
+    const endorHalo = new THREE.Mesh(
+      new THREE.SphereGeometry(moonRadius * 1.022, 64, 48),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+        uniforms: { uSunDir: { value: sunDir.clone() } },
+        vertexShader: `
+          varying vec3 vNormalL;
+          varying vec3 vFragFromCam;
+          void main() {
+            vNormalL = normalize(normal);
+            vFragFromCam = (modelMatrix * vec4(position, 1.0)).xyz - cameraPosition;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uSunDir;
+          varying vec3 vNormalL;
+          varying vec3 vFragFromCam;
+          void main() {
+            vec3 N = normalize(-vNormalL);
+            vec3 V = normalize(-vFragFromCam);
+            float rim = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 3.2);
+            float sunSide = smoothstep(-0.25, 0.45, dot(N, normalize(uSunDir)));
+            vec3 col = vec3(0.24, 0.86, 0.68) * rim * (0.30 + 0.95 * sunSide);
+            gl_FragColor = vec4(col, rim * 0.74);
+          }
+        `,
+      }),
+    );
+    endorHalo.position.copy(moonCenter);
+    endorHalo.renderOrder = -10;
+    skybox.add(endorHalo);
+
+    // Gigantic Partially Constructed Death Star II looming in the upper starry sky!
+    const ds2Group = new THREE.Group();
+    ds2Group.name = 'endor-death-star-ii';
+    const ds2Pos = new THREE.Vector3(-3100, 2250, -5450);
+    const ds2R = 1780;
+    ds2Group.position.copy(ds2Pos);
+    // Tilt so the completed armored western hemisphere + jagged amber unfinished eastern superstructure + northern superlaser dish face the battle!
+    ds2Group.rotation.set(0.18, 0.42, -0.14);
+
+    const ds2Sphere = new THREE.Mesh(
+      new THREE.SphereGeometry(ds2R, 64, 48),
+      new THREE.ShaderMaterial({
+        depthWrite: false,
+        fog: false,
+        uniforms: { uSunDir: { value: sunDir.clone() } },
+        vertexShader: `
+          varying vec3 vPosL;
+          varying vec3 vNormW;
+          void main() {
+            vPosL = normalize(position);
+            vNormW = normalize(mat3(modelMatrix) * normal);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uSunDir;
+          varying vec3 vPosL;
+          varying vec3 vNormW;
+          void main() {
+            vec3 p = normalize(vPosL);
+            vec3 N = normalize(vNormW);
+            float ndl = dot(N, normalize(uSunDir));
+            float litK = 0.14 + clamp(ndl * 1.15 + 0.12, 0.0, 1.0) * 0.92;
+
+            // Jagged construction seam separating completed battleship armor (left/south) from exposed golden-amber superstructure (right/upper)
+            float lat = asin(clamp(p.y, -1.0, 1.0));
+            float lon = atan(p.x, p.z);
+            float jag = sin(lat * 15.0) * 0.12 + sin(lat * 31.0 + 1.4) * 0.06 + cos(lon * 9.0) * 0.08;
+            float unfinished = smoothstep(0.06, 0.14, p.x * 0.82 - p.y * 0.24 + jag);
+
+            // Armored hull panels + equatorial trench + micro city lights
+            float gridLat = abs(fract(lat * 18.0) - 0.5);
+            float gridLon = abs(fract(lon * 22.0) - 0.5);
+            float panelTone = 0.38 + 0.14 * step(0.22, fract(sin(floor(lat * 18.0) * 12.9898 + floor(lon * 22.0) * 78.233) * 43758.5453));
+            float eqTrench = 1.0 - smoothstep(0.015, 0.042, abs(p.y));
+            vec3 steelCol = vec3(panelTone * 0.86, panelTone * 0.90, panelTone * 0.96) * litK;
+            steelCol *= 1.0 - eqTrench * 0.55;
+            float winSpark = step(0.965, fract(sin(floor(lat * 95.0) * 31.7 + floor(lon * 115.0) * 57.3) * 19381.2));
+            steelCol += vec3(0.65, 0.84, 1.0) * winSpark * 0.35 * (1.0 - eqTrench);
+
+            // Exposed skeletal Death Star II latticework: radial ribs, concentric deck rings & warm golden-amber reactor glow
+            float ribRing = smoothstep(0.36, 0.48, abs(fract(lat * 14.0) - 0.5) * 2.0);
+            float ribSpoke = smoothstep(0.38, 0.49, abs(fract(lon * 16.0) - 0.5) * 2.0);
+            float strut = max(ribRing, ribSpoke);
+            float voidHole = smoothstep(0.34, 0.72, p.x - p.y * 0.18 + jag * 0.8) * (1.0 - strut);
+            vec3 girderCol = vec3(0.18, 0.19, 0.22) * (0.28 + litK * 0.75);
+            float coreGlow = exp(-length(vec2(p.x - 0.36, p.y - 0.04)) * 3.1);
+            vec3 amberGlow = vec3(1.0, 0.62, 0.18) * (0.28 + coreGlow * 1.15) * (0.55 + 0.45 * sin(lat * 44.0) * sin(lon * 44.0));
+            vec3 unfinCol = mix(amberGlow, girderCol, strut * 0.82);
+            unfinCol = mix(unfinCol, vec3(0.015, 0.018, 0.028), voidHole * 0.62);
+
+            // Sunken concave polar Superlaser Focusing Dish on upper-front quadrant
+            vec3 dishAxis = normalize(vec3(-0.22, 0.44, 0.87));
+            float dishDot = dot(p, dishAxis);
+            float dishMask = smoothstep(0.942, 0.954, dishDot);
+            float dishRim = smoothstep(0.936, 0.946, dishDot) * (1.0 - smoothstep(0.950, 0.962, dishDot));
+            float dishCenter = smoothstep(0.992, 0.9985, dishDot);
+            vec3 dishCol = vec3(0.14, 0.18, 0.22) * litK + vec3(0.24, 0.92, 0.44) * dishCenter * 1.45 + vec3(0.45, 0.52, 0.58) * dishRim * 0.45;
+
+            vec3 finalCol = mix(steelCol, unfinCol, unfinished);
+            finalCol = mix(finalCol, dishCol, dishMask);
+            gl_FragColor = vec4(finalCol, 1.0);
+          }
+        `,
+      }),
+    );
+    ds2Sphere.renderOrder = -9;
+    ds2Group.add(ds2Sphere);
+
+    // Superlaser dish 8-strut focusing array + periodic emerald-green Superlaser test beam (ZERO dynamic lights!)
+    const dishDirLocal = new THREE.Vector3(-0.22, 0.44, 0.87).normalize();
+    const dishAnchor = dishDirLocal.clone().multiplyScalar(ds2R * 0.995);
+    const beamTargetLocal = new THREE.Vector3(2400, -1350, 3900);
+    const beamVec = beamTargetLocal.clone().sub(dishAnchor);
+    const beamLen = beamVec.length();
+    const beamMid = dishAnchor.clone().addScaledVector(beamVec, 0.5);
+
+    const dsBeamGroup = new THREE.Group();
+    dsBeamGroup.name = 'endor-ds2-superlaser-beam';
+    const dsBeamMat = new THREE.MeshBasicMaterial({
+      color: 0x3eff72,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
+    const dsBeamCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xd8ffe6,
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
+    const dsBeamOuter = new THREE.Mesh(new THREE.CylinderGeometry(42, 68, beamLen, 10, 1, true), dsBeamMat);
+    const dsBeamCore = new THREE.Mesh(new THREE.CylinderGeometry(16, 24, beamLen, 8, 1, true), dsBeamCoreMat);
+    dsBeamOuter.position.copy(beamMid);
+    dsBeamCore.position.copy(beamMid);
+    const beamQuat = new THREE.Quaternion().setFromUnitVectors(_upAxis, beamVec.clone().normalize());
+    dsBeamOuter.quaternion.copy(beamQuat);
+    dsBeamCore.quaternion.copy(beamQuat);
+    dsBeamOuter.renderOrder = -7;
+    dsBeamCore.renderOrder = -7;
+    dsBeamGroup.add(dsBeamOuter, dsBeamCore);
+
+    // 8 tributary converging green laser filaments from dish rim to focal node
+    const focalNode = dishAnchor.clone().addScaledVector(beamVec.clone().normalize(), 420);
+    const dishUp = new THREE.Vector3(0, 1, 0);
+    const dishRight = new THREE.Vector3().crossVectors(dishDirLocal, dishUp).normalize();
+    const dishPerpUp = new THREE.Vector3().crossVectors(dishRight, dishDirLocal).normalize();
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      const rimPt = dishAnchor
+        .clone()
+        .addScaledVector(dishRight, Math.cos(a) * 340)
+        .addScaledVector(dishPerpUp, Math.sin(a) * 340);
+      const seg = focalNode.clone().sub(rimPt);
+      const tri = new THREE.Mesh(new THREE.CylinderGeometry(7, 10, seg.length(), 6, 1, true), dsBeamMat);
+      tri.position.copy(rimPt).addScaledVector(seg, 0.5);
+      tri.quaternion.setFromUnitVectors(_upAxis, seg.clone().normalize());
+      tri.renderOrder = -7;
+      dsBeamGroup.add(tri);
+    }
+    dsBeamGroup.visible = false;
+    ds2Group.add(dsBeamGroup);
+    this.endorDsBeamGroup = dsBeamGroup;
+    this.endorDsBeamMat = dsBeamMat;
+
+    const dsChargeSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: getBeaconTexture(),
+        color: 0x4cff82,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    dsChargeSprite.position.copy(focalNode);
+    dsChargeSprite.scale.set(520, 520, 1);
+    dsChargeSprite.visible = false;
+    dsChargeSprite.renderOrder = -6;
+    ds2Group.add(dsChargeSprite);
+    this.endorDsChargeSprite = dsChargeSprite;
+
+    skybox.add(ds2Group);
+
+    // Blazing Endor orbital sun disc & flare sprite
+    const sunCore = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: getBeaconTexture(),
+        color: 0xfffdf2,
+        transparent: true,
+        opacity: 0.98,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    sunCore.position.copy(sunDir.clone().multiplyScalar(8200));
+    sunCore.scale.set(1200, 1200, 1);
+    sunCore.renderOrder = -8;
+    skybox.add(sunCore);
+    g.add(skybox);
+
+    // 2. Colossal Playable Executor Super Star Destroyer (~2,306 m long x 590 m wide x 162 m tall)
+    const hullNorm = getImperialHullNormalTexture();
+    const steelLight = pbrMat(0xb6c2cf, 0.42, 0.56, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.55, 0.55) });
+    const steelMid = pbrMat(0x6d7886, 0.46, 0.64, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.5, 0.5) });
+    const steelDark = pbrMat(0x2d3540, 0.44, 0.72);
+    const domeMetal = pbrMat(0xa8b4c2, 0.36, 0.62);
+
+    const exScale = this.endorExecutorScale;
+    const exBase = this.endorExecutorBasePos;
+    const exRoot = new THREE.Group();
+    exRoot.name = 'endor-executor-root';
+    exRoot.position.copy(exBase);
+    this.endorExecutorRoot = exRoot;
+    g.add(exRoot);
+
+    const exModelHolder = new THREE.Group();
+    exModelHolder.name = 'endor-executor-hull';
+    exRoot.add(exModelHolder);
+
+    const buildExecutorFallback = (): THREE.Group => {
+      const fb = new THREE.Group();
+      const wedge = new THREE.Mesh(new THREE.ConeGeometry(92, 716, 4).rotateX(Math.PI / 2), steelMid);
+      wedge.scale.set(1, 0.20, 1);
+      const spine = new THREE.Mesh(new THREE.BoxGeometry(36, 18, 360), steelDark);
+      spine.position.set(0, 11, -110);
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(10, 9, 10), steelLight);
+      bridge.position.set(0, 22, -195);
+      fb.add(wedge, spine, bridge);
+      return fb;
+    };
+
+    const fbExec = !hasFotgModel('executor') ? buildExecutorFallback() : null;
+    if (fbExec) {
+      fbExec.scale.setScalar(exScale);
+      exModelHolder.add(fbExec);
+    }
+    this.attachLazyFotgModel(exModelHolder, 'executor', {
+      scale: exScale,
+      fallback: fbExec,
+      engineGlowColor: 0xff4624,
+      flareScale: 4.8,
+    });
+
+    // Calibrated Multi-Section Colliders matching measured executor.glb cross-sections
+    // Leaves wedge slopes & dorsal cityscape trench open for exhilarating low-altitude trench runs without invisible walls!
+    const pushExCollider = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => {
+      const cx = (x0 + x1) * 0.5 * exScale;
+      const cy = (y0 + y1) * 0.5 * exScale;
+      const cz = (z0 + z1) * 0.5 * exScale;
+      const hx = Math.abs(x1 - x0) * 0.5 * exScale;
+      const hy = Math.abs(y1 - y0) * 0.5 * exScale;
+      const hz = Math.abs(z1 - z0) * 0.5 * exScale;
+      this.mapColliders.endor_executor.push({
+        kind: 'box',
+        pos: new THREE.Vector3(exBase.x + cx, exBase.y + cy, exBase.z + cz),
+        radius: Math.hypot(hx, hy, hz),
+        hx,
+        hy,
+        hz,
+        yaw: 0,
+      });
+    };
+    // Tapered outer dagger-wedge hull slices (bow +354 -> widest beam -175 -> aft stern -348)
+    pushExCollider(-10, 10, -13, 0, 285, 354);
+    pushExCollider(-21, 21, -14, 1, 215, 285);
+    pushExCollider(-33, 33, -15, 2, 145, 215);
+    pushExCollider(-46, 46, -15, 2, 70, 145);
+    pushExCollider(-58, 58, -19, 2, -5, 70);
+    pushExCollider(-71, 71, -21, 3, -80, -5);
+    pushExCollider(-83, 83, -23, 4, -150, -80);
+    pushExCollider(-88, 88, -23, 5, -205, -150);
+    pushExCollider(-54, 54, -18, 6, -260, -205);
+    pushExCollider(-30, 30, -14, 9, -342, -260);
+    // Stepped dorsal cityscape spine (tight width so fighters can weave along both sides of the spine!)
+    pushExCollider(-14, 14, 2, 10, 45, 130);
+    pushExCollider(-17, 17, 3, 15.5, -55, 45);
+    pushExCollider(-18, 18, 4, 18.2, -180, -55);
+    pushExCollider(-14, 14, 6, 17.5, -295, -205);
+    // Command Bridge Tower neck & T-head (matches measured x[-4.8..4.8], y[18.5..25.6], z[-200..-192])
+    pushExCollider(-2.2, 2.2, 18.0, 21.8, -199.5, -192.2);
+    pushExCollider(-5.2, 5.2, 21.6, 25.8, -199.5, -192.0);
+
+    // 3. 36 Actively Firing Dual-Barrel Green Imperial Turbolaser Turrets (4 Destructible Clusters!)
+    // Exact measured raw GLB surface coordinates (verified via downward triangle raycast)
+    const turretSpecs: [number, number, number, number][] = [
+      // Cluster 0: Bow Dorsal Gun Deck (9 turrets)
+      [0, 0, 1.0, 295],
+      [0, -8, 1.4, 265],
+      [0, 8, 1.4, 265],
+      [0, -14, 1.6, 225],
+      [0, 14, 1.6, 225],
+      [0, 0, 3.6, 190],
+      [0, -20, 2.2, 165],
+      [0, 20, 2.2, 165],
+      [0, 0, 5.6, 130],
+      // Cluster 1: Port Wedge Flank Battery (9 turrets)
+      [1, -28, 2.2, 120],
+      [1, -36, 1.6, 75],
+      [1, -44, 2.1, 25],
+      [1, -50, 2.5, -25],
+      [1, -58, 2.0, -75],
+      [1, -64, 2.7, -125],
+      [1, -72, 2.6, -165],
+      [1, -48, 7.0, -195],
+      [1, -34, 9.9, -230],
+      // Cluster 2: Starboard Wedge Flank Battery (9 turrets)
+      [2, 28, 2.2, 120],
+      [2, 36, 1.6, 75],
+      [2, 44, 2.1, 25],
+      [2, 50, 2.5, -25],
+      [2, 58, 2.0, -75],
+      [2, 64, 2.7, -125],
+      [2, 72, 2.6, -165],
+      [2, 48, 7.0, -195],
+      [2, 34, 9.9, -230],
+      // Cluster 3: Cityscape Spine & Bridge Escort Battery (9 turrets)
+      [3, 0, 10.0, 75],
+      [3, -8, 15.9, 30],
+      [3, 8, 15.9, 30],
+      [3, -17, 8.2, -30],
+      [3, 17, 8.2, -30],
+      [3, -17, 15.9, -95],
+      [3, 17, 15.9, -95],
+      [3, -16, 15.8, -158],
+      [3, 16, 15.8, -158],
+    ];
+
+    const turretCount = turretSpecs.length;
+    const baseGeo = new THREE.CylinderGeometry(5.6, 7.4, 5.2, 8);
+    const headGeo = new THREE.BoxGeometry(8.8, 5.6, 10.2);
+    // Merged twin heavy Imperial turbolaser barrels per turret head (offset +/- 2.4 m on X, extending +14 m along +Z)
+    const barrelL = new THREE.CylinderGeometry(0.85, 1.15, 15.5, 6).rotateX(Math.PI / 2).translate(-2.3, 0.5, 9.8);
+    const barrelR = new THREE.CylinderGeometry(0.85, 1.15, 15.5, 6).rotateX(Math.PI / 2).translate(2.3, 0.5, 9.8);
+    const mergedBarrels = mergeGeometries([barrelL, barrelR], false);
+    const barrelGeo = mergedBarrels ?? barrelL;
+
+    const baseInst = new THREE.InstancedMesh(baseGeo, steelDark, turretCount);
+    const headInst = new THREE.InstancedMesh(headGeo, steelLight, turretCount);
+    const barrelInst = new THREE.InstancedMesh(barrelGeo, steelMid, turretCount);
+    baseInst.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+    headInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    barrelInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    baseInst.frustumCulled = false;
+    headInst.frustumCulled = false;
+    barrelInst.frustumCulled = false;
+    exRoot.add(baseInst, headInst, barrelInst);
+    this.endorTurretBaseInst = baseInst;
+    this.endorTurretHeadInst = headInst;
+    this.endorTurretBarrelInst = barrelInst;
+
+    const muzzleMatShared = new THREE.SpriteMaterial({
+      map: getBeaconTexture(),
+      color: 0x4cff72,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    for (let i = 0; i < turretCount; i++) {
+      const [clusterIdx, rx, ry, rz] = turretSpecs[i];
+      const localPos = new THREE.Vector3(rx * exScale, ry * exScale + 2.6, rz * exScale);
+      const spr = new THREE.Sprite(muzzleMatShared);
+      spr.scale.set(22, 22, 1);
+      spr.position.copy(localPos).add(new THREE.Vector3(0, 6, 0));
+      spr.visible = false;
+      exRoot.add(spr);
+
+      this.endorTurrets.push({
+        clusterIdx,
+        localPos,
+        yaw: 0,
+        pitch: 0.28,
+        fireCD: 0.2 + (i % 9) * 0.24,
+        flashT: 0,
+        flashSprite: spr,
+        alive: true,
+      });
+    }
+    this.syncEndorTurretInstances();
+
+    // 4 Destructible Turbolaser Battery Control Clusters (destroying a cluster silences its 9 turrets!)
+    const clusterMeta: { id: string; name: string; rx: number; ry: number; rz: number }[] = [
+      { id: 'endor-battery-bow', name: 'Executor Bow Turbolaser Battery', rx: 0, ry: 3.8, rz: 205 },
+      { id: 'endor-battery-port', name: 'Executor Port Flank Battery', rx: -54, ry: 2.6, rz: -55 },
+      { id: 'endor-battery-stbd', name: 'Executor Starboard Flank Battery', rx: 54, ry: 2.6, rz: -55 },
+      { id: 'endor-battery-spine', name: 'Executor Cityscape Turbolaser Battery', rx: 0, ry: 18.2, rz: -115 },
+    ];
+    for (let ci = 0; ci < clusterMeta.length; ci++) {
+      const cm = clusterMeta[ci];
+      const localP = new THREE.Vector3(cm.rx * exScale, cm.ry * exScale + 12, cm.rz * exScale);
+      const worldP = localP.clone().add(exBase);
+      const batGrp = new THREE.Group();
+      batGrp.position.copy(localP);
+      const bunker = new THREE.Mesh(new THREE.CylinderGeometry(14, 18, 12, 8), steelDark);
+      const batGlowMat = new THREE.MeshBasicMaterial({ color: 0x3eff72 });
+      const batBeacon = new THREE.Mesh(new THREE.OctahedronGeometry(10.5, 1), batGlowMat);
+      batBeacon.position.y = 11;
+      const batRing = new THREE.Mesh(new THREE.TorusGeometry(19, 2.2, 6, 20).rotateX(Math.PI / 2), batGlowMat);
+      batRing.position.y = 9;
+      batGrp.add(bunker, batBeacon, batRing);
+      exRoot.add(batGrp);
+
+      const clusterIdx = ci;
+      const batObj = this.createObjective(
+        'endor_executor',
+        cm.id,
+        cm.name,
+        'empire',
+        worldP.clone().add(new THREE.Vector3(0, 10, 0)),
+        48,
+        420,
+        batGrp,
+        [batBeacon, batRing],
+        [batGlowMat],
+        () => {
+          // Silence all 9 turrets in this cluster in dramatic chained bursts!
+          for (let ti = 0; ti < this.endorTurrets.length; ti++) {
+            const t = this.endorTurrets[ti];
+            if (t.clusterIdx !== clusterIdx || !t.alive) continue;
+            t.alive = false;
+            t.flashSprite.visible = false;
+            if (this.endorExecutorRoot) {
+              _v6.copy(t.localPos).applyMatrix4(this.endorExecutorRoot.matrixWorld);
+              this.game.fx.explosion(_v6, 1.55);
+              this.game.fx.burst(_v6, 0x4cff72, 16, 18, { life: 0.7, gravity: 0, drag: 1.4 });
+            }
+          }
+          this.syncEndorTurretInstances();
+        },
+        'gcw',
+        5,
+      );
+      this.endorBatteryObjs.push(batObj);
+    }
+
+    // 4. Twin Destructible Bridge Deflector Shield Generator Domes + Shielded Command Bridge
+    // Measured bridge crown at raw GLB y=25.64, z=-193.8 -> mounted prominently on armored stalks at local x=+/-16.8, y=89.5, z=-625
+    const domeSpecs: { id: string; name: string; side: -1 | 1 }[] = [
+      { id: 'endor-shield-port', name: 'Port Bridge Shield Generator Dome', side: -1 },
+      { id: 'endor-shield-stbd', name: 'Starboard Bridge Shield Generator Dome', side: 1 },
+    ];
+    for (let di = 0; di < domeSpecs.length; di++) {
+      const ds = domeSpecs[di];
+      const domeLocal = new THREE.Vector3(ds.side * 5.4 * exScale, 28.0 * exScale, -194.2 * exScale);
+      const domeWorld = domeLocal.clone().add(exBase);
+      const domeGrp = new THREE.Group();
+      domeGrp.position.copy(domeLocal);
+
+      const stalk = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 5.4, 15, 10), steelDark);
+      stalk.position.y = -11;
+      const domeSphere = new THREE.Mesh(new THREE.IcosahedronGeometry(10.8, 1), domeMetal);
+      const domeCoreMat = new THREE.MeshBasicMaterial({ color: 0x52f2ff });
+      const domeEquat = new THREE.Mesh(new THREE.TorusGeometry(11.4, 1.2, 6, 20).rotateX(Math.PI / 2), domeCoreMat);
+
+      // Glowing cyan geodesic deflector cage around each shield generator dome
+      const cageMat = new THREE.MeshBasicMaterial({
+        color: 0x4ef2ff,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const cageMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(14.6, 1), cageMat);
+      domeGrp.add(stalk, domeSphere, domeEquat, cageMesh);
+      exRoot.add(domeGrp);
+
+      this.endorShieldDomeCages.push(cageMesh);
+      this.endorShieldDomeCageMats.push(cageMat);
+
+      const domeObj = this.createObjective(
+        'endor_executor',
+        ds.id,
+        ds.name,
+        'empire',
+        domeWorld,
+        28,
+        460,
+        domeGrp,
+        [domeSphere, domeEquat, cageMesh],
+        [domeCoreMat, cageMat],
+        () => {
+          this.onEndorShieldDomeDestroyed();
+        },
+        'gcw',
+        7,
+      );
+      this.endorShieldDomeObjs.push(domeObj);
+    }
+
+    // Executor Command Bridge target at exact measured ReflectiveGlass viewport (0, 23.08, -192.4)
+    const bridgeLocal = new THREE.Vector3(0, 23.1 * exScale, -191.6 * exScale);
+    const bridgeWorld = bridgeLocal.clone().add(exBase);
+    const bridgeGrp = new THREE.Group();
+    bridgeGrp.position.copy(bridgeLocal);
+
+    // Invulnerable cyan deflector shield bubble protecting the Command Bridge until BOTH Shield Domes are destroyed
+    const bridgeShieldMat = new THREE.MeshBasicMaterial({
+      color: 0x4ef2ff,
+      transparent: true,
+      opacity: 0.34,
+      wireframe: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const bridgeShieldMesh = new THREE.Mesh(new THREE.SphereGeometry(28, 18, 12), bridgeShieldMat);
+    bridgeShieldMesh.scale.set(1.25, 0.72, 0.95);
+    bridgeGrp.add(bridgeShieldMesh);
+    this.endorBridgeShieldMesh = bridgeShieldMesh;
+    this.endorBridgeShieldMat = bridgeShieldMat;
+
+    // Red vulnerability beacon rings (hidden while bridge shields hold; ignite dramatically once both domes fall!)
+    const vulnGrp = new THREE.Group();
+    const vulnMat = new THREE.MeshBasicMaterial({
+      color: 0xff3b28,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const vulnRingA = new THREE.Mesh(new THREE.TorusGeometry(22, 2.4, 8, 28), vulnMat);
+    const vulnRingB = new THREE.Mesh(new THREE.TorusGeometry(28, 1.8, 8, 28).rotateX(Math.PI / 2), vulnMat);
+    const vulnCore = new THREE.Mesh(new THREE.SphereGeometry(8.5, 12, 10), vulnMat);
+    vulnGrp.add(vulnRingA, vulnRingB, vulnCore);
+    vulnGrp.visible = false;
+    bridgeGrp.add(vulnGrp);
+    this.endorBridgeVulnGroup = vulnGrp;
+    this.endorBridgeVulnMat = vulnMat;
+
+    exRoot.add(bridgeGrp);
+
+    this.endorBridgeObj = this.createObjective(
+      'endor_executor',
+      'endor-executor-bridge',
+      'Executor Command Bridge',
+      'empire',
+      bridgeWorld,
+      34,
+      950,
+      bridgeGrp,
+      [vulnRingA, vulnRingB, vulnCore],
+      [vulnMat],
+      () => {
+        this.triggerEndorExecutorDeath();
+      },
+      'gcw',
+      28,
+    );
+
+    // 5. Canonical Battle of Endor Capital Fleets (ISD Chimaera & Accuser vs MC80 Home One, Liberty, Nebulon-B Redemption, MC40, GR-75)
+    const spawnEndorFleetShip = (
+      modelKey: 'isd' | 'homeone' | 'nebulonb' | 'mc40' | 'gr75',
+      label: string,
+      faction: AssaultFaction,
+      scale: number,
+      x: number,
+      y: number,
+      z: number,
+      yaw: number,
+      engineColor: number,
+      withObj: boolean,
+      ticketVal: number,
+      hp: number,
+    ) => {
+      const cg = new THREE.Group();
+      cg.name = `endor-ship-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+      cg.position.set(x, y, z);
+      cg.rotation.y = yaw;
+      cg.scale.setScalar(scale);
+
+      const mdl = cloneFotgSafe(modelKey);
+      if (mdl) {
+        cg.add(mdl);
+        attachCapitalEngineGlows(mdl, modelKey, { color: engineColor, lite: isMob, flareScale: 3.4 });
+      } else {
+        const fb = new THREE.Mesh(new THREE.ConeGeometry(46, 210, 4).rotateX(Math.PI / 2), steelLight);
+        fb.scale.set(1, 0.25, 1);
+        cg.add(fb);
+      }
+
+      g.add(cg);
+      cg.updateMatrixWorld(true);
+      this.registerFittedShipColliders('endor_executor', cg, yaw, 'gcw', modelKey === 'isd' ? 10 : 8);
+
+      if (faction === 'alliance') this.endorRebelShipPos.push(new THREE.Vector3(x, y, z));
+      else this.endorImperialEscortPos.push(new THREE.Vector3(x, y, z));
+
+      if (withObj) {
+        const localBridge =
+          modelKey === 'isd'
+            ? new THREE.Vector3(0, 42, -74)
+            : modelKey === 'homeone'
+              ? new THREE.Vector3(0, 30, -24)
+              : new THREE.Vector3(0, 14, -18);
+        const worldBridge = localBridge.applyMatrix4(cg.matrixWorld);
+        const objGrp = new THREE.Group();
+        objGrp.position.copy(worldBridge);
+        const objGlow = new THREE.MeshBasicMaterial({ color: faction === 'empire' ? 0xff463c : 0x56ecff });
+        const beacon = new THREE.Mesh(new THREE.SphereGeometry(13, 10, 8), objGlow);
+        objGrp.add(beacon);
+        g.add(objGrp);
+
+        this.createObjective(
+          'endor_executor',
+          `endor-fleet-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+          `${label} Command Bridge`,
+          faction,
+          worldBridge,
+          42,
+          hp,
+          objGrp,
+          [beacon],
+          [objGlow],
+          undefined,
+          'gcw',
+          ticketVal,
+        );
+      }
+    };
+
+    // Imperial Escort Star Destroyers flanking the Executor
+    spawnEndorFleetShip('isd', 'ISD Chimaera', 'empire', 1.55, 890, 125, -490, -0.18, 0x70dcff, true, 8, 440);
+    spawnEndorFleetShip('isd', 'ISD Accuser', 'empire', 1.55, -910, 95, -530, 0.20, 0x70dcff, true, 8, 440);
+
+    // Imperial Gozanti cruisers & Sentinel patrol craft screening the Executor flanks
+    this.spawnAmbientPatrolCraft(g, 'endor_executor', 'gcw', 'gozanti', 1.5, -580, 195, -180, 260, 420, 0.14, 0.4);
+    this.spawnAmbientPatrolCraft(g, 'endor_executor', 'gcw', 'gozanti', 1.5, 600, 165, -240, 240, 400, -0.13, 2.2);
+    this.spawnAmbientPatrolCraft(g, 'endor_executor', 'gcw', 'sentinel_shuttle', 1.4, 340, 290, -520, 320, 260, 0.19, 1.1);
+
+    // Rebel Alliance Battleline facing the Executor across +Z
+    spawnEndorFleetShip('homeone', 'MC80 Home One', 'alliance', 1.78, -440, 140, 1520, Math.PI - 0.14, 0x5ae2ff, true, 10, 520);
+    spawnEndorFleetShip('homeone', 'MC80 Liberty', 'alliance', 1.62, 780, 185, 1380, Math.PI + 0.24, 0x5ae2ff, true, 8, 460);
+    spawnEndorFleetShip('nebulonb', 'Nebulon-B Redemption', 'alliance', 1.52, 130, 45, 1680, Math.PI + 0.08, 0x70e8ff, true, 5, 320);
+    spawnEndorFleetShip('mc40', 'MC40 Defiance', 'alliance', 1.48, -980, 60, 1180, Math.PI - 0.34, 0x60dcff, true, 5, 340);
+    spawnEndorFleetShip('gr75', 'GR-75 Rebel Transport 1', 'alliance', 1.65, -690, -35, 1740, Math.PI - 0.12, 0xffaa44, false, 0, 200);
+    spawnEndorFleetShip('gr75', 'GR-75 Rebel Transport 2', 'alliance', 1.65, 480, -20, 1790, Math.PI + 0.14, 0xffaa44, false, 0, 200);
+  }
+
+  private flashEndorShieldDome(objId: string): void {
+    const idx = objId === 'endor-shield-port' ? 0 : 1;
+    const mat = this.endorShieldDomeCageMats[idx];
+    if (mat) {
+      mat.color.setHex(0xffffff);
+      mat.opacity = 1.0;
+    }
+  }
+
+  private onEndorBridgeShieldDeflect(hitPos: THREE.Vector3, isMissile: boolean): void {
+    this.endorBridgeShieldFlashT = 0.42;
+    if (this.endorBridgeShieldMat) {
+      this.endorBridgeShieldMat.color.setHex(0xd8ffff);
+      this.endorBridgeShieldMat.opacity = 0.88;
+    }
+    this.game.fx.burst(hitPos, 0x58f4ff, isMissile ? 28 : 14, 15, { life: 0.34, gravity: 0 });
+    this.game.fx.flash(hitPos, 0x6ef6ff, isMissile ? 9.0 : 4.5, 0.18);
+    if (this.endorBridgeShieldToastCD <= 0) {
+      this.endorBridgeShieldToastCD = 2.8;
+      this.game.hud?.toast('DESTROY BRIDGE SHIELD DOMES FIRST!', '#66f0ff');
+    }
+  }
+
+  private onEndorShieldDomeDestroyed(): void {
+    const rem = this.endorShieldDomeObjs.filter((d) => d.alive).length;
+    if (rem > 0) {
+      this.game.hud?.toast('1 BRIDGE SHIELD DOME DESTROYED - 1 DOME REMAINING!', '#68f2ff');
+      return;
+    }
+    // BOTH Shield Domes destroyed -> collapse Command Bridge deflector shield & expose bridge weak point!
+    if (this.endorBridgeShieldMesh) this.endorBridgeShieldMesh.visible = false;
+    if (this.endorBridgeVulnGroup) this.endorBridgeVulnGroup.visible = true;
+    if (this.endorBridgeObj) {
+      this.game.fx.burst(this.endorBridgeObj.pos, 0x58f2ff, 65, 36, { life: 1.0, gravity: 0, drag: 1.3 });
+      this.game.fx.flash(this.endorBridgeObj.pos, 0x80f8ff, 34, 0.55);
+    }
+    this.game.hud?.flare('#66f4ff', 0.85, 0.5, 0.45, 0.72);
+    this.game.hud?.toast('BRIDGE SHIELDS COLLAPSED - STRIKE EXECUTOR COMMAND BRIDGE!', '#ff5c48');
+    this.rebuildTargets();
+  }
+
+  private triggerEndorExecutorDeath(): void {
+    if (this.endorExecutorDying) return;
+    this.endorExecutorDying = true;
+    this.endorExecutorDeathT = 0;
+    this.endorExecutorBlastAcc = 0;
+    this.endorExecutorSmokeAcc = 0;
+    if (this.endorBridgeVulnGroup) this.endorBridgeVulnGroup.visible = false;
+    // Silence all remaining Executor turbolaser batteries as power fails across the 2.3 km hull!
+    for (let i = 0; i < this.endorTurrets.length; i++) {
+      this.endorTurrets[i].alive = false;
+      this.endorTurrets[i].flashSprite.visible = false;
+    }
+    this.syncEndorTurretInstances();
+    if (this.endorBridgeObj) {
+      this.game.fx.explosion(this.endorBridgeObj.pos, 6.2);
+      this.game.fx.flash(this.endorBridgeObj.pos, 0xffaa42, 65, 0.95);
+      this.game.debris?.burst(this.endorBridgeObj.pos, 22, 3.2, 85);
+    }
+    this.game.hud?.flare('#ff9438', 0.95, 0.5, 0.46, 0.95);
+    this.game.hud?.toast('EXECUTOR COMMAND BRIDGE SHATTERED - SUPER STAR DESTROYER GOING DOWN!', '#ffd84f');
+  }
+
+  private syncEndorTurretInstances(): void {
+    const baseInst = this.endorTurretBaseInst;
+    const headInst = this.endorTurretHeadInst;
+    const barrelInst = this.endorTurretBarrelInst;
+    if (!baseInst || !headInst || !barrelInst) return;
+
+    for (let i = 0; i < this.endorTurrets.length; i++) {
+      const t = this.endorTurrets[i];
+      const sc = t.alive ? 1 : 0.001;
+      _wA.set(sc, sc, sc);
+      _q1.identity();
+      _m4.compose(t.localPos, _q1, _wA);
+      baseInst.setMatrixAt(i, _m4);
+
+      _wB.set(t.localPos.x, t.localPos.y + 4.4, t.localPos.z);
+      _q1.setFromAxisAngle(_upAxis, t.yaw);
+      _m4.compose(_wB, _q1, _wA);
+      headInst.setMatrixAt(i, _m4);
+
+      _q2.setFromAxisAngle(_wC.set(1, 0, 0), -t.pitch);
+      _q1.multiply(_q2);
+      _m4.compose(_wB, _q1, _wA);
+      barrelInst.setMatrixAt(i, _m4);
+    }
+    baseInst.instanceMatrix.needsUpdate = true;
+    headInst.instanceMatrix.needsUpdate = true;
+    barrelInst.instanceMatrix.needsUpdate = true;
+  }
+
+  private updateEndorExecutor(dt: number): void {
+    if (this.endorSkyboxGroup) {
+      this.endorSkyboxGroup.position.copy(this.game.camera.position);
+    }
+
+    // 1. Decay shield dome hit flashes & bridge deflector pulse
+    this.endorBridgeShieldToastCD = Math.max(0, this.endorBridgeShieldToastCD - dt);
+    if (this.endorBridgeShieldFlashT > 0) {
+      this.endorBridgeShieldFlashT = Math.max(0, this.endorBridgeShieldFlashT - dt);
+    }
+    if (this.endorBridgeShieldMat && this.endorBridgeShieldMesh?.visible) {
+      const k = this.endorBridgeShieldFlashT / 0.42;
+      _cA.setHex(0x4ef2ff).lerp(_cB.setHex(0xffffff), k);
+      this.endorBridgeShieldMat.color.copy(_cA);
+      this.endorBridgeShieldMat.opacity = 0.28 + Math.sin(this.elapsed * 4.2) * 0.06 + k * 0.52;
+    }
+    for (let i = 0; i < this.endorShieldDomeCageMats.length; i++) {
+      const mat = this.endorShieldDomeCageMats[i];
+      _cA.setHex(0x4ef2ff);
+      mat.color.lerp(_cA, Math.min(1, dt * 6));
+      mat.opacity = lerp(mat.opacity, 0.66 + Math.sin(this.elapsed * 3.8 + i) * 0.12, Math.min(1, dt * 6));
+    }
+    if (this.endorBridgeVulnGroup?.visible && this.endorBridgeVulnMat) {
+      this.endorBridgeVulnGroup.rotation.y += dt * 1.4;
+      const pulse = 0.55 + 0.45 * Math.sin(this.elapsed * 7.5);
+      this.endorBridgeVulnMat.opacity = 0.48 + pulse * 0.50;
+      const s = 0.92 + pulse * 0.22;
+      this.endorBridgeVulnGroup.scale.setScalar(s);
+    }
+
+    // 2. Periodic Death Star II Emerald-Green Superlaser Test Beam in the distant skybox (ZERO dynamic lights!)
+    this.endorDsBeamT -= dt;
+    if (this.endorDsBeamState === 'idle') {
+      if (this.endorDsBeamT <= 0) {
+        this.endorDsBeamState = 'charge';
+        this.endorDsBeamT = 1.65;
+        this.endorDsBeamDur = 1.65;
+        if (this.endorDsChargeSprite) this.endorDsChargeSprite.visible = true;
+      }
+    } else if (this.endorDsBeamState === 'charge') {
+      const p = clamp(1 - this.endorDsBeamT / Math.max(0.01, this.endorDsBeamDur), 0, 1);
+      if (this.endorDsChargeSprite) {
+        const sc = 220 + p * 680;
+        this.endorDsChargeSprite.scale.set(sc, sc, 1);
+      }
+      if (this.endorDsBeamT <= 0) {
+        this.endorDsBeamState = 'fire';
+        this.endorDsBeamT = 2.35;
+        this.endorDsBeamDur = 2.35;
+        if (this.endorDsBeamGroup) this.endorDsBeamGroup.visible = true;
+      }
+    } else if (this.endorDsBeamState === 'fire') {
+      const rem = clamp(this.endorDsBeamT / Math.max(0.01, this.endorDsBeamDur), 0, 1);
+      const fade = rem < 0.28 ? rem / 0.28 : 1.0;
+      if (this.endorDsBeamMat) this.endorDsBeamMat.opacity = 0.94 * fade;
+      if (this.endorDsChargeSprite) {
+        const sc = (780 + Math.sin(this.elapsed * 32) * 90) * fade;
+        this.endorDsChargeSprite.scale.set(sc, sc, 1);
+      }
+      if (this.endorDsBeamT <= 0) {
+        this.endorDsBeamState = 'idle';
+        this.endorDsBeamT = 11.5 + this.rnd() * 5.0;
+        if (this.endorDsBeamGroup) this.endorDsBeamGroup.visible = false;
+        if (this.endorDsChargeSprite) this.endorDsChargeSprite.visible = false;
+      }
+    }
+
+    // 3. Return-of-the-Jedi Super Star Destroyer Death Sequence (stern-to-bow chain explosions & dramatic nose-heavy roll & plunge!)
+    if (this.endorExecutorDying && this.endorExecutorRoot) {
+      this.endorExecutorDeathT += dt;
+      const p = clamp(this.endorExecutorDeathT / 14.0, 0, 1);
+      const ease = p * p * (3 - 2 * p);
+      // Dramatic ~0.38 rad roll + nose-down pitch + plunging descent toward the Forest Moon horizon
+      this.endorExecutorRoot.rotation.z = ease * 0.38;
+      this.endorExecutorRoot.rotation.x = ease * 0.24;
+      this.endorExecutorRoot.position.set(
+        this.endorExecutorBasePos.x - ease * 110,
+        this.endorExecutorBasePos.y - ease * 420,
+        this.endorExecutorBasePos.z + ease * 185,
+      );
+      this.endorExecutorRoot.updateMatrixWorld(true);
+
+      this.endorExecutorBlastAcc += dt;
+      if (this.endorExecutorDeathT < 13.5 && this.endorExecutorBlastAcc >= 0.24) {
+        this.endorExecutorBlastAcc = 0;
+        // Sweep stern (-240) -> bow (+300) in raw GLB coordinates
+        const sweepZ = lerp(-240, 300, clamp(this.endorExecutorDeathT / 11.5, 0, 1)) + (this.rnd() - 0.5) * 85;
+        const sweepX = (this.rnd() - 0.5) * 84;
+        const sweepY = 4 + this.rnd() * 18;
+        _v1.set(sweepX * this.endorExecutorScale, sweepY * this.endorExecutorScale, sweepZ * this.endorExecutorScale)
+          .applyMatrix4(this.endorExecutorRoot.matrixWorld);
+        this.game.fx.explosion(_v1, 2.8 + this.rnd() * 2.4);
+        this.game.fx.flash(_v1, 0xffaa44, 34, 0.42);
+        this.game.fx.burst(_v1, 0xff7824, 36, 28, { life: 1.25, gravity: 0, drag: 1.1 });
+        if (this.rnd() < 0.45) {
+          this.game.debris?.burst(_v1, 6, 2.4, 62);
+        }
+        if (this.rnd() < 0.55) {
+          this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(1.6, _v1) : this.game.audio.explosion(_v1);
+        }
+      }
+
+      this.endorExecutorSmokeAcc += dt;
+      if (this.endorExecutorSmokeAcc >= 0.16) {
+        this.endorExecutorSmokeAcc = 0;
+        _v2.set((this.rnd() - 0.5) * 48, 22 * this.endorExecutorScale, -192 * this.endorExecutorScale)
+          .applyMatrix4(this.endorExecutorRoot.matrixWorld);
+        this.game.fx.burst(_v2, 0x2a2420, 14, 18, { life: 2.2, gravity: 0, drag: 0.7 });
+      }
+      return;
+    }
+
+    // 4. 36 Actively Tracking & Firing Green Imperial Turbolaser Turrets along the Executor Hull
+    this.endorTurboAudioCD = Math.max(0, this.endorTurboAudioCD - dt);
+    const playerShip = this.game.activeShip;
+    const playerPos = playerShip?.pos;
+    const playerIsRebel = this.playerFaction === 'alliance' && playerShip?.state === 'flying';
+    let turretPoseChanged = false;
+
+    for (let i = 0; i < this.endorTurrets.length; i++) {
+      const t = this.endorTurrets[i];
+      if (!t.alive) continue;
+
+      if (t.flashT > 0) {
+        t.flashT -= dt;
+        if (t.flashT <= 0) {
+          t.flashSprite.visible = false;
+        }
+      }
+
+      t.fireCD -= dt;
+      if (t.fireCD > 0) continue;
+
+      t.fireCD = (this.game.isMobileGraphics ? 1.55 : 0.92) + this.rnd() * 0.95;
+
+      // World position of this turret emplacement
+      _v1.copy(t.localPos).add(this.endorExecutorBasePos);
+      _v1.y += 5.5;
+
+      // Pick nearest Rebel starfighter (or player Rebel ship, or Rebel cruiser fallback)
+      let hasTarget = false;
+      let bestDistSq = 1550 * 1550;
+      if (playerIsRebel && playerPos) {
+        const dSq = playerPos.distanceToSquared(_v1);
+        if (dSq < bestDistSq && this.rnd() < 0.55) {
+          bestDistSq = dSq;
+          _v2.copy(playerPos);
+          hasTarget = true;
+        }
+      }
+      if (!hasTarget) {
+        for (let fi = 0; fi < this.fighters.length; fi++) {
+          const f = this.fighters[fi];
+          if (!f.alive || !f.slotActive || f.faction !== 'alliance') continue;
+          const dSq = f.pos.distanceToSquared(_v1);
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            _v2.copy(f.pos);
+            hasTarget = true;
+          }
+        }
+      }
+      if (!hasTarget && this.endorRebelShipPos.length > 0) {
+        const rc = this.endorRebelShipPos[i % this.endorRebelShipPos.length];
+        _v2.set(
+          rc.x + (this.rnd() - 0.5) * 260,
+          rc.y + (this.rnd() - 0.5) * 90,
+          rc.z + (this.rnd() - 0.5) * 260,
+        );
+        hasTarget = true;
+      }
+      if (!hasTarget) continue;
+
+      // Aim vector with cinematic spread so the Executor airspace fills with dense emerald green flak & bolts!
+      _v3.copy(_v2)
+        .add(_v4.set((this.rnd() - 0.5) * 78, (this.rnd() - 0.5) * 52, (this.rnd() - 0.5) * 78))
+        .sub(_v1);
+      const dist = _v3.length();
+      if (dist < 25) continue;
+
+      t.yaw = Math.atan2(_v3.x, _v3.z);
+      const horiz = Math.max(1, Math.hypot(_v3.x, _v3.z));
+      t.pitch = clamp(Math.atan2(_v3.y, horiz), 0.04, 1.18);
+      turretPoseChanged = true;
+
+      // Muzzle flash sprite right at barrel tip (ZERO dynamic lights!)
+      const cosP = Math.cos(t.pitch);
+      _wD.set(Math.sin(t.yaw) * cosP, Math.sin(t.pitch), Math.cos(t.yaw) * cosP);
+      t.flashSprite.position.copy(t.localPos).add(_wC.set(_wD.x * 16.5, 5.2 + _wD.y * 16.5, _wD.z * 16.5));
+      t.flashSprite.visible = true;
+      t.flashT = 0.095;
+
+      const boltSpd = 690;
+      _v3.divideScalar(dist).multiplyScalar(boltSpd);
+      _v5.copy(_v1).addScaledVector(_wD, 16.5);
+      // Heavy emerald-green Imperial turbolaser bolt (0x42ff66)
+      this.spawnVisualBolt(_v5, _v3, 'empire', true, 5, 0x42ff66, Math.min(3.4, dist / boltSpd), 38, 4.4);
+
+      // Periodic green Imperial flak bursts in Executor airspace for Return-of-the-Jedi cinema
+      if (this.rnd() < 0.14) {
+        const flakD = Math.min(dist * 0.72, 420 + this.rnd() * 380);
+        _v6.copy(_v5).addScaledVector(_wD, flakD);
+        this.game.fx.burst(_v6, 0x42ff66, 12, 18, { life: 0.45, gravity: 0, drag: 1.8 });
+        this.game.fx.flash(_v6, 0x58ff84, 16, 0.16);
+      }
+
+      if (this.endorTurboAudioCD <= 0 && playerPos && _v1.distanceToSquared(playerPos) < 950 * 950) {
+        this.endorTurboAudioCD = 0.28 + this.rnd() * 0.22;
+        this.extAudio.turbolaser?.(_v1);
+      }
+    }
+
+    if (turretPoseChanged) {
+      this.syncEndorTurretInstances();
+    }
+
+    // 5. Capital Ship Broadsides (ISD Chimaera / Accuser & Executor vs MC80 Home One / Liberty / Nebulon-B / MC40)
+    this.endorBroadsideCD -= dt;
+    if (this.endorBroadsideCD <= 0 && this.endorRebelShipPos.length > 0 && this.endorImperialEscortPos.length > 0) {
+      this.endorBroadsideCD = this.game.isMobileGraphics ? 0.18 : 0.085 + this.rnd() * 0.075;
+      const salvo = this.rnd() < 0.55 ? 3 : 2;
+      for (let s = 0; s < salvo; s++) {
+        const imperialFiring = this.rnd() < 0.52;
+        const impSrc =
+          this.rnd() < 0.45
+            ? this.endorExecutorBasePos
+            : this.endorImperialEscortPos[Math.floor(this.rnd() * this.endorImperialEscortPos.length)];
+        const rebSrc = this.endorRebelShipPos[Math.floor(this.rnd() * this.endorRebelShipPos.length)];
+        const src = imperialFiring ? impSrc : rebSrc;
+        const dst = imperialFiring ? rebSrc : impSrc;
+        const srcSpread = src === this.endorExecutorBasePos ? 640 : 210;
+        const dstSpread = dst === this.endorExecutorBasePos ? 640 : 210;
+        _v1.set(
+          src.x + (this.rnd() - 0.5) * srcSpread,
+          src.y + (this.rnd() - 0.5) * 95,
+          src.z + (this.rnd() - 0.5) * srcSpread,
+        );
+        _v2.set(
+          dst.x + (this.rnd() - 0.5) * dstSpread,
+          dst.y + (this.rnd() - 0.5) * 95,
+          dst.z + (this.rnd() - 0.5) * dstSpread,
+        ).sub(_v1);
+        const dist = _v2.length();
+        const spd = 760;
+        _v2.divideScalar(Math.max(1, dist)).multiplyScalar(spd);
+        const col = imperialFiring ? 0x42ff66 : 0xff3b2c;
+        this.spawnVisualBolt(_v1, _v2, imperialFiring ? 'empire' : 'alliance', true, 0, col, Math.min(4.2, dist / spd), 44, 5.2);
+      }
+    }
+  }
+
+  // ==========================================================================
   // Player Flight Boundary, Wave-Skim Water FX, Snow Kick & Hull Collision
   // ==========================================================================
 
@@ -19211,17 +20548,19 @@ export class StarshipAssaultMode {
     const maxRadial =
       this.mapId === 'lucrehulk_dock'
         ? 3800
-        : this.mapId === 'scarif'
-          ? 3400
-          : this.mapId === 'death_star'
-            ? 2150
-            : this.mapId === 'coruscant'
-              ? 1850
-              : this.mapId === 'geonosis'
-                ? 1550
-                : this.mapId === 'cloud_city'
-                  ? 1350
-                  : 1020;
+        : this.mapId === 'endor_executor'
+          ? 3200
+          : this.mapId === 'scarif'
+            ? 3400
+            : this.mapId === 'death_star'
+              ? 2150
+              : this.mapId === 'coruscant'
+                ? 1850
+                : this.mapId === 'geonosis'
+                  ? 1550
+                  : this.mapId === 'cloud_city'
+                    ? 1350
+                    : 1020;
     if (radial > maxRadial) {
       _v1.set(-px, 0, -pz).normalize();
       _m4.lookAt(_v2.set(0, 0, 0), _v1.negate(), _upAxis);
@@ -19230,9 +20569,9 @@ export class StarshipAssaultMode {
         this.game.hud?.toast('Returning to combat zone', '#ffb060');
       }
     }
-    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'death_star' ? 920 : 680;
-    if (this.mapId === 'coruscant' || this.mapId === 'lucrehulk_dock') {
-      const minFloorY = this.mapId === 'lucrehulk_dock' ? -1200 : -220;
+    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'endor_executor' ? 2200 : this.mapId === 'death_star' ? 920 : 680;
+    if (this.mapId === 'coruscant' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor') {
+      const minFloorY = this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor' ? -1200 : -220;
       if (py < minFloorY) {
         ship.pos.y = lerp(py, minFloorY + 5, Math.min(1, dt * 3));
       } else if (py > maxAlt) {
@@ -19599,6 +20938,21 @@ export class StarshipAssaultMode {
         ...[3, 4, 5, 6].map((i): FighterSpec => ({ variant: asShipVariant('vulture'), name: `Swarm Vulture ${i}`, role: 'fighter', hp: 36, spd: 138, turn: 3.4 })),
         ...[3, 4, 5].map((i): FighterSpec => ({ variant: asShipVariant('tridroid'), name: `Apex Tri-Fighter ${i}`, role: 'fighter', hp: 42, spd: 148, turn: 3.6 })),
         { variant: asShipVariant('cis_shuttle'), name: 'CIS Sheathipede Shuttle', role: 'bomber', hp: 82, spd: 96, turn: 2.15 },
+      ];
+    } else if (this.mapId === 'endor_executor') {
+      // Battle of Endor canon GCW squadrons: Red X-Wings, Green A-Wings, Gold Y-Wings, Blue B-Wings vs Obsidian TIE/ln, 181st Interceptors, Scimitar Bombers + max 1 Lambda shuttle
+      FLIGHT.bwing = { hp: 66, spd: 112, turn: 2.72 };
+      allianceSpecs = [
+        ...wing('starfighter', 'fighter', 'Red Leader X-Wing', 'Red Two X-Wing', 'Red Three X-Wing', 'Red Four X-Wing', 'Red Five X-Wing'),
+        ...wing('awing', 'fighter', 'Green Leader A-Wing', 'Green Two A-Wing', 'Green Three A-Wing', 'Green Four A-Wing', 'Green Five A-Wing'),
+        ...wing('ywing', 'bomber', 'Gold Leader Y-Wing', 'Gold Two Y-Wing', 'Gold Three Y-Wing', 'Gold Four Y-Wing'),
+        ...wing('bwing', 'bomber', 'Blue Leader B-Wing', 'Blue Two B-Wing', 'Blue Three B-Wing', 'Blue Four B-Wing'),
+      ];
+      empireSpecs = [
+        ...[0, 1, 2, 3, 4, 5, 6].map((i): FighterSpec => ({ variant: asShipVariant('tie_fighter'), name: `Obsidian TIE/ln ${i + 1}`, role: 'fighter', hp: 34, spd: 134, turn: 3.28 })),
+        ...[0, 1, 2, 3, 4, 5].map((i): FighterSpec => ({ variant: asShipVariant('tie_interceptor'), name: `181st TIE Interceptor ${i + 1}`, role: 'fighter', hp: 38, spd: 152, turn: 3.68 })),
+        ...[0, 1, 2, 3].map((i): FighterSpec => ({ variant: asShipVariant('tie_bomber'), name: `Scimitar TIE Bomber ${i + 1}`, role: 'bomber', hp: 66, spd: 108, turn: 2.55 })),
+        { variant: asShipVariant('lambda'), name: 'Imperial Shuttle Tydirium-Escort', role: 'bomber', hp: 88, spd: 94, turn: 2.05 },
       ];
     }
 
@@ -20040,7 +21394,7 @@ export class StarshipAssaultMode {
 
   private desiredSquadronPerSide(): number {
     const basePerSide =
-      this.mapId === 'coruscant' || this.mapId === 'scarif' || this.mapId === 'lucrehulk_dock'
+      this.mapId === 'coruscant' || this.mapId === 'scarif' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor'
         ? FIGHTER_POOL_SIZE / 2
         : PLANETARY_ACTIVE_FIGHTERS / 2;
     if (this.game.isMobileGraphics) return 6; // 6 vs 6 (12 fighters) in Rogue Squadron Mobile mode
@@ -20194,6 +21548,7 @@ export class StarshipAssaultMode {
   private safeMinY(x: number, z: number): number {
     if (this.mapId === 'coruscant') return -120;
     if (this.mapId === 'lucrehulk_dock') return -1120;
+    if (this.mapId === 'endor_executor') return -1080;
     if (this.mapId === 'cloud_city') return 26;
     if (this.mapId === 'kamino') return Math.max(40, kaminoWaveHeight(x, z, this.elapsed) + 22);
     if (this.mapId === 'scarif') {
@@ -20222,7 +21577,7 @@ export class StarshipAssaultMode {
     }
 
     const highOrbitScarif = this.mapId === 'scarif' && f.pos.y > 1650;
-    const inSpace = this.mapId === 'coruscant' || this.mapId === 'cloud_city' || this.mapId === 'lucrehulk_dock' || highOrbitScarif;
+    const inSpace = this.mapId === 'coruscant' || this.mapId === 'cloud_city' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor' || highOrbitScarif;
 
     let floorAt: ((x: number, z: number) => number) | undefined;
     let waterAt: ((x: number, z: number) => number | null) | undefined;
@@ -20380,6 +21735,18 @@ export class StarshipAssaultMode {
       const tierY = -620 + this.rnd() * 2050;
       out.set(Math.cos(ang) * rad, tierY, Math.sin(ang) * rad);
       this.sanitizePointOutsideColliders(out, 115);
+      return;
+    }
+    if (this.mapId === 'endor_executor') {
+      if (this.rnd() < 0.36) {
+        // Low-altitude strafing sweep along the 2.3 km Executor cityscape superstructure & bridge corridor
+        const targetZ = f.pos.z < -200 ? 780 + this.rnd() * 480 : -920 - this.rnd() * 320;
+        out.set((this.rnd() - 0.5) * 420, 145 + this.rnd() * 165, targetZ);
+      } else {
+        const targetZ = f.pos.z < 0 ? 520 + this.rnd() * 1100 : -520 - this.rnd() * 1100;
+        out.set((this.rnd() - 0.5) * 2100, -140 + this.rnd() * 780, targetZ);
+      }
+      this.sanitizePointOutsideColliders(out, 85);
       return;
     }
     if (this.mapId === 'scarif') {
@@ -21080,17 +22447,19 @@ export class StarshipAssaultMode {
       const arenaR =
         this.mapId === 'lucrehulk_dock'
           ? 3550
-          : this.mapId === 'scarif'
-            ? 2450
-            : this.mapId === 'coruscant'
-              ? 1880
-              : this.mapId === 'death_star'
-                ? 1840
-                : this.mapId === 'geonosis'
-                  ? 1300
-                  : this.mapId === 'cloud_city'
-                    ? 1180
-                    : 1050;
+          : this.mapId === 'endor_executor'
+            ? 3100
+            : this.mapId === 'scarif'
+              ? 2450
+              : this.mapId === 'coruscant'
+                ? 1880
+                : this.mapId === 'death_star'
+                  ? 1840
+                  : this.mapId === 'geonosis'
+                    ? 1300
+                    : this.mapId === 'cloud_city'
+                      ? 1180
+                      : 1050;
       const radSq = f.pos.x * f.pos.x + f.pos.z * f.pos.z;
       if (radSq > arenaR * arenaR) {
         const pull = clamp((Math.sqrt(radSq) - arenaR) / 180, 0, 1.8);
@@ -21099,9 +22468,11 @@ export class StarshipAssaultMode {
             ? 2580
             : this.mapId === 'lucrehulk_dock'
               ? 340
-              : this.mapId === 'coruscant'
-                ? 220
-                : 140;
+              : this.mapId === 'endor_executor'
+                ? 240
+                : this.mapId === 'coruscant'
+                  ? 220
+                  : 140;
         _v5.set(-f.pos.x, returnY - f.pos.y, -f.pos.z).normalize();
         _v2.addScaledVector(_v5, pull * 2.1);
       }

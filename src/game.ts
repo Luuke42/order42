@@ -658,7 +658,7 @@ export class Game {
     const deepSpace = !!(
       this.coruscantCity?.active ||
       this.campaign?.active ||
-      (this.assault?.active && (this.assault.mapId === 'coruscant' || this.assault.mapId === 'death_star' || this.assault.mapId === 'scarif' || this.assault.mapId === 'cloud_city' || this.assault.mapId === 'lucrehulk_dock')) ||
+      (this.assault?.active && (this.assault.mapId === 'coruscant' || this.assault.mapId === 'death_star' || this.assault.mapId === 'scarif' || this.assault.mapId === 'cloud_city' || this.assault.mapId === 'lucrehulk_dock' || this.assault.mapId === 'endor_executor')) ||
       (!this.assault?.active && !this.nonnah?.active && !this.corellia?.active && !this.kile2?.active && !this.podrace?.active && !this.order66?.active && this.space?.group?.visible)
     );
     const wantFar = this.perfTier === 0 && !deepSpace ? 7500 : 38000;
@@ -1357,7 +1357,7 @@ export class Game {
     // Battlefront 2015 selective HDR bloom (high threshold so sunlit armor <= 1.0 stays crisp while HDR turbines/lasers > 1.8 bloom!)
     const qBloom = this.isQualityGraphics;
     const bloomStrength =
-      mapId === 'coruscant' || mapId === 'lucrehulk_dock' ? (qBloom ? 0.24 : 0.44) :
+      mapId === 'coruscant' || mapId === 'lucrehulk_dock' || mapId === 'endor_executor' ? (qBloom ? 0.24 : 0.44) :
       mapId === 'kamino' ? (qBloom ? 0.24 : 0.42) :
       mapId === 'death_star' ? (qBloom ? 0.22 : 0.28) :
       mapId === 'hoth' ? (qBloom ? 0.18 : 0.22) :
@@ -2443,7 +2443,7 @@ export class Game {
                       ? 'assault_bespin'
                       : this.assault.mapId === 'scarif' || this.assault.mapId === 'hoth'
                         ? 'assault_atmo'
-                        : this.assault.mapId === 'death_star'
+                        : this.assault.mapId === 'death_star' || this.assault.mapId === 'endor_executor'
                           ? 'assault_gcw'
                           : this.assault.mapId === 'lucrehulk_dock' || this.assault.mapId === 'coruscant'
                             ? (this.assault.era === 'clone_wars' ? 'assault_cw' : 'assault_gcw')

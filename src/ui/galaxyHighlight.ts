@@ -30,7 +30,8 @@ export type GalaxyFocusId =
   | 'kamino'
   | 'death_star'
   | 'cloud_city'
-  | 'lucrehulk_dock';
+  | 'lucrehulk_dock'
+  | 'endor_executor';
 
 interface SectorNode {
   id: string;
@@ -254,9 +255,20 @@ const NODES: Record<string, SectorNode> = {
     color: '#78d8ff',
     planetAsset: 'assets/cards/map_lucrehulk_dock.jpg',
   },
+  endor_executor: {
+    id: 'endor_executor',
+    label: 'ENDOR',
+    sub: 'EXECUTOR SSD / DEATH STAR II',
+    x: 0.24,
+    y: 0.72,
+    r: 0.15,
+    armAngle: 0.42,
+    color: '#66f098',
+    planetAsset: 'assets/cards/map_endor_executor.jpg',
+  },
 };
 
-const ASSAULT_IDS = ['coruscant', 'death_star', 'kamino', 'scarif', 'hoth', 'cloud_city', 'geonosis', 'lucrehulk_dock'] as const;
+const ASSAULT_IDS = ['coruscant', 'death_star', 'kamino', 'scarif', 'hoth', 'cloud_city', 'geonosis', 'lucrehulk_dock', 'endor_executor'] as const;
 
 function hexToRgba(hex: string, alpha: number): string {
   const n = parseInt(hex.replace('#', ''), 16);
@@ -460,6 +472,8 @@ export class GalaxyHighlighter {
         ['kamino', 'scarif'],
         ['coruscant', 'lucrehulk_dock'],
         ['lucrehulk_dock', 'kamino'],
+        ['cloud_city', 'endor_executor'],
+        ['hoth', 'endor_executor'],
       ];
       ctx.beginPath();
       for (const [a, b] of routes) {
