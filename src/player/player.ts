@@ -322,14 +322,22 @@ export class Player {
   }
 
   /**
-   * For-Honor mouse guard mode: blade ignited AND (hard lock-on via Tab/R3 OR holding RMB block).
-   * While active, mouse deltas drive the guard vector and the camera auto-tracks the duelist.
+   * For-Honor mouse guard mode: blade ignited AND (hard lock-on via Tab/R3 OR holding RMB block
+   * with a melee duelist nearby within 14 m). While active, mouse deltas drive the guard vector
+   * and the camera auto-tracks the duelist. Holding RMB peacefully with no duelists nearby keeps
+   * free mouse camera look smooth.
    */
   isMouseGuardActive(): boolean {
     if (this.mode !== 'foot' || this.dead || this.saberLocked || !this.saberOn) return false;
     if (this.saberThrow || this.gripTarget || this.forceLightningActive) return false;
     if (this.lockTarget && this.lockTarget.alive) return true;
-    return this.game.input.mouseDown(2);
+    if (!this.game.input.mouseDown(2)) return false;
+    if (this.softLockTarget && this.softLockTarget.alive) return true;
+    for (const e of this.game.enemies.ground) {
+      if (!e.alive || e.kind !== 'duelist') continue;
+      if (e.pos.distanceToSquared(this.pos) <= 14 * 14) return true;
+    }
+    return false;
   }
 
   /** Opponent the orbit camera should auto-frame (hard lock, else RMB soft lock while guarding). */
@@ -1932,7 +1940,8 @@ export class Player {
       }
       this.jumpQueued = false;
     }
-    this.vel.y -= 18 * h;
+    const grav = this.game.campaign?.isOnAshlaMoon(this.pos) ? 6.8 : 18;
+    this.vel.y -= grav * h;
 
     const oldX = this.pos.x, oldZ = this.pos.z, oldY = this.pos.y;
     this.pos.addScaledVector(this.vel, h);

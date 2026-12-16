@@ -306,6 +306,8 @@ export interface TythonPlanetHandle {
   group: THREE.Group;
   ashla: MoonHandle;
   bogan: MoonHandle;
+  setSunDir(sunDir: THREE.Vector3): void;
+  setOpacity(opacity: number): void;
   update(time: number): void;
 }
 
@@ -318,6 +320,7 @@ export function createTythonPlanet(radius: number, sunDir: THREE.Vector3, isMobi
     uSunDir: { value: L },
     uTime: { value: 0 },
     uCloudRot: { value: 0 },
+    uOpacity: { value: 1.0 },
   };
 
   const surfaceMat = new THREE.ShaderMaterial({
@@ -327,18 +330,22 @@ export function createTythonPlanet(radius: number, sunDir: THREE.Vector3, isMobi
       uniform vec3 uSunDir;
       uniform float uTime;
       uniform float uCloudRot;
+      uniform float uOpacity;
       varying vec3 vObj;
       varying vec3 vWN;
       varying vec3 vWP;
       ${CELESTIAL_GLSL_NOISE}
 
+      // Delicate scattered wispy white cloud patches (~32% coverage)
       float cloudField(vec3 p) {
         float c = cos(uCloudRot), s = sin(uCloudRot);
         vec3 q = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
-        vec3 w = vec3(cFbm3(q * 2.4 + 3.1), cFbm3(q * 2.4 - 1.7), cFbm3(q * 2.4 + 8.4));
-        float f = cFbm3(q * 3.2 + w * 1.6);
-        float band = 0.55 + 0.45 * cos(q.y * 9.0 + w.x * 3.0);
-        return smoothstep(0.5, 0.74, f * (0.82 + 0.28 * band));
+        vec3 w = vec3(cFbm3(q * 2.5 + 3.1), cFbm3(q * 2.5 - 1.7), cFbm3(q * 2.5 + 8.4));
+        float f = cFbm3(q * 3.4 + w * 1.45);
+        float wisp = cFbm3(q * 8.2 - w * 1.9);
+        float band = 0.62 + 0.38 * cos(q.y * 7.5 + w.x * 2.4);
+        float combined = f * 0.72 + wisp * 0.28;
+        return smoothstep(0.565, 0.76, combined * (0.85 + 0.24 * band));
       }
 
       void main() {
@@ -347,71 +354,91 @@ export function createTythonPlanet(radius: number, sunDir: THREE.Vector3, isMobi
         vec3 V = normalize(cameraPosition - vWP);
         vec3 L = normalize(uSunDir);
 
-        // Continents: warped fbm, coastal detail, latitude
-        vec3 warp = vec3(cFbm3(p * 1.6 + 4.2), cFbm3(p * 1.6 - 2.9), cFbm3(p * 1.6 + 9.1)) - 0.5;
-        float cont = cFbm3(p * 1.9 + warp * 0.9) * 0.78 + cFbm3(p * 7.5 + warp) * 0.22;
-        float sea = 0.515;
-        float elev = cont - sea;
+        // Grounded Mandalorian Tython continents (~65-70% landmass) + winding coastal fjords & inland seas
+        vec3 warp = vec3(cFbm3(p * 1.7 + 4.2), cFbm3(p * 1.7 - 2.9), cFbm3(p * 1.7 + 9.1)) - 0.5;
+        float cont = cFbm3(p * 1.95 + warp * 0.95) * 0.76 + cFbm3(p * 7.2 + warp * 1.1) * 0.24;
+        // Winding inland seas, rivers & fjords carved through continents
+        float riverField = abs(cFbm3(p * 3.8 + warp * 1.65) - 0.50);
+        float fjordCut = (1.0 - smoothstep(0.008, 0.042, riverField)) * 0.085;
+        float sea = 0.445;
+        float elev = cont - sea - fjordCut;
         float lat = abs(p.y);
-        float ridge = cRidged3(p * 6.0 + warp * 2.0);
-        float moist = cFbm3(p * 3.4 + 11.7);
+        float ridge = cRidged3(p * 6.4 + warp * 2.1);
+        float canyonN = cFbm3(p * 4.2 - warp * 1.4);
+        float moist = cFbm3(p * 3.2 + 11.7);
 
         vec3 albedo;
-        float isOcean = 1.0 - smoothstep(-0.004, 0.006, elev);
+        float isOcean = 1.0 - smoothstep(-0.005, 0.006, elev);
         float spec = 0.0;
         if (elev < 0.0) {
-          // Beer-Lambert style depth absorption: turquoise shallows -> deep sapphire
+          // Dark teal inland seas, rivers & coastal fjords (#265359 coastal -> #1c3e44 deep teal)
           float depth = clamp(-elev / 0.14, 0.0, 1.0);
-          vec3 shallow = vec3(0.07, 0.58, 0.62);
-          vec3 mid = vec3(0.02, 0.27, 0.46);
-          vec3 deep = vec3(0.008, 0.06, 0.2);
-          albedo = mix(shallow, mid, smoothstep(0.0, 0.25, depth));
-          albedo = mix(albedo, deep, smoothstep(0.25, 1.0, depth));
-          spec = 1.0;
+          vec3 fjordShallow = vec3(0.026, 0.098, 0.112); // #265359 linear
+          vec3 inlandTeal = vec3(0.015, 0.056, 0.068);   // #1c3e44 linear
+          vec3 abyssTeal = vec3(0.008, 0.028, 0.040);
+          albedo = mix(fjordShallow, inlandTeal, smoothstep(0.0, 0.35, depth));
+          albedo = mix(albedo, abyssTeal, smoothstep(0.35, 1.0, depth));
+          spec = 0.85;
         } else {
-          float e = elev / 0.2;
-          vec3 sand = vec3(0.78, 0.7, 0.52);
-          vec3 emerald = vec3(0.07, 0.26, 0.1);
-          vec3 grass = vec3(0.27, 0.42, 0.16);
-          vec3 plateau = vec3(0.67, 0.47, 0.28);
-          vec3 rock = vec3(0.36, 0.33, 0.31);
-          vec3 snow = vec3(0.92, 0.95, 0.98);
-          albedo = mix(grass, emerald, smoothstep(0.42, 0.62, moist));
-          albedo = mix(albedo, plateau, smoothstep(0.42, 0.3, moist) * smoothstep(0.1, 0.4, e));
-          albedo = mix(sand, albedo, smoothstep(0.0, 0.08, e));
-          albedo = mix(albedo, rock, smoothstep(0.45, 0.75, ridge * e * 1.6));
-          albedo = mix(albedo, snow, smoothstep(0.78, 0.95, e + ridge * 0.25) + smoothstep(0.82, 0.92, lat));
+          float e = clamp(elev / 0.24, 0.0, 1.0);
+          // Grounded muted olive-sage & deep forest continents (#4a5c3a, #35482e)
+          vec3 oliveSage = vec3(0.082, 0.126, 0.052);    // #4a5c3a linear
+          vec3 deepForest = vec3(0.042, 0.075, 0.032);   // #35482e linear
+          // Weathered ochre-brown rocky mountain ridges & canyon basins (#7a6854, #8e765c)
+          vec3 ochreRock = vec3(0.205, 0.146, 0.094);    // #7a6854 linear
+          vec3 canyonBasin = vec3(0.278, 0.188, 0.114);  // #8e765c linear
+          vec3 coastalSilt = vec3(0.145, 0.125, 0.085);
+          vec3 highSlate = vec3(0.165, 0.148, 0.130);
+          vec3 frostCap = vec3(0.64, 0.70, 0.74);
+
+          albedo = mix(oliveSage, deepForest, smoothstep(0.40, 0.64, moist));
+          // Intertwined weathered ochre-brown canyon basins & rocky mountain spines
+          float aridMask = smoothstep(0.48, 0.28, moist) * smoothstep(0.05, 0.36, e) + smoothstep(0.56, 0.76, canyonN) * 0.55;
+          albedo = mix(albedo, canyonBasin, clamp(aridMask * 0.72, 0.0, 0.85));
+          albedo = mix(albedo, ochreRock, smoothstep(0.38, 0.72, ridge * (0.55 + e * 1.1)));
+          albedo = mix(coastalSilt, albedo, smoothstep(0.0, 0.065, e));
+          albedo = mix(albedo, highSlate, smoothstep(0.68, 0.90, ridge * e * 1.45));
+          albedo = mix(albedo, frostCap, smoothstep(0.86, 0.97, lat) * 0.72);
         }
-        albedo = mix(albedo, vec3(0.9, 0.94, 0.98), smoothstep(0.88, 0.96, lat) * isOcean);
+        albedo = mix(albedo, vec3(0.52, 0.62, 0.68), smoothstep(0.90, 0.98, lat) * isOcean * 0.6);
 
         // Terrain relief normal (land only)
-        float hgt = max(elev, 0.0) * 1.2 + ridge * max(elev, 0.0) * 0.6;
-        vec3 Nb = cPerturbNormal(vWP, N, hgt, 9.0);
+        float hgt = max(elev, 0.0) * 1.25 + ridge * max(elev, 0.0) * 0.72;
+        vec3 Nb = cPerturbNormal(vWP, N, hgt, 10.5);
 
+        float ndlRaw = dot(N, L);
         float ndl = dot(Nb, L);
-        float day = smoothstep(-0.08, 0.18, dot(N, L));
-        float diff = max(ndl, 0.0);
+        // Dramatic soft twilight-to-night shadow terminator
+        float terminator = smoothstep(-0.14, 0.24, ndlRaw);
+        float diff = max(ndl, 0.0) * smoothstep(-0.18, 0.16, ndlRaw);
 
-        // Soft projected cloud shadows (cloud field sampled offset toward the sun)
-        float shadow = cloudField(normalize(p + L * 0.012)) * 0.62;
+        // Soft dark cloud shadows projected onto continents below
+        float shadow = cloudField(normalize(p + L * 0.013)) * 0.66;
 
-        vec3 col = albedo * diff * (1.0 - shadow) * 1.25;
-        col += albedo * vec3(0.05, 0.07, 0.1) * (0.35 + 0.65 * day);
+        vec3 sunWarm = vec3(1.04, 0.99, 0.92);
+        vec3 col = albedo * sunWarm * diff * (1.0 - shadow) * 1.38;
+        // Soft twilight band along the terminator + very deep night shadow
+        float twilight = exp(-pow((ndlRaw + 0.02) / 0.14, 2.0));
+        col += albedo * vec3(0.24, 0.18, 0.14) * twilight * 0.35;
+        col += albedo * vec3(0.012, 0.018, 0.028) * (0.28 + 0.72 * terminator);
 
-        // Crisp sun specular glint on oceans (Blinn-Phong + Schlick)
+        // Subtle teal-sun specular sheen on inland seas & fjords
         vec3 H = normalize(L + V);
         float fres = 0.02 + 0.98 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
-        float glint = pow(max(dot(N, H), 0.0), 220.0) * 2.4 + pow(max(dot(N, H), 0.0), 28.0) * 0.18;
-        col += vec3(1.0, 0.95, 0.84) * glint * spec * isOcean * day * (1.0 - shadow);
-        col += vec3(0.34, 0.6, 0.95) * fres * isOcean * day * 0.35;
+        float glint = pow(max(dot(N, H), 0.0), 180.0) * 1.15 + pow(max(dot(N, H), 0.0), 26.0) * 0.10;
+        col += vec3(0.92, 0.96, 0.94) * glint * spec * isOcean * terminator * (1.0 - shadow);
+        col += vec3(0.30, 0.62, 0.88) * fres * isOcean * terminator * 0.28;
 
-        // Rayleigh in-scatter toward the limb on the lit side
-        float limb = pow(1.0 - max(dot(N, V), 0.0), 2.2);
-        col = mix(col, vec3(0.32, 0.62, 1.0), limb * 0.55 * day);
-        gl_FragColor = vec4(col, 1.0);
+        // Crisp pale ice-blue Rayleigh atmospheric in-scatter (#8ad0ff) on the sunlit limb
+        float limb = pow(1.0 - max(dot(N, V), 0.0), 2.5);
+        float sunLimb = smoothstep(-0.18, 0.38, ndlRaw);
+        col = mix(col, vec3(0.32, 0.68, 1.0), limb * 0.62 * sunLimb);
+        gl_FragColor = vec4(col, uOpacity);
         #include <colorspace_fragment>
       }
     `,
+    transparent: true,
+    depthWrite: true,
   });
   const surface = new THREE.Mesh(new THREE.SphereGeometry(radius, seg, Math.round(seg * 0.66)), surfaceMat);
 
@@ -421,6 +448,7 @@ export function createTythonPlanet(radius: number, sunDir: THREE.Vector3, isMobi
     fragmentShader: /* glsl */ `
       uniform vec3 uSunDir;
       uniform float uCloudRot;
+      uniform float uOpacity;
       varying vec3 vObj;
       varying vec3 vWN;
       varying vec3 vWP;
@@ -429,21 +457,22 @@ export function createTythonPlanet(radius: number, sunDir: THREE.Vector3, isMobi
         vec3 p = vObj;
         float c = cos(uCloudRot), s = sin(uCloudRot);
         vec3 q = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
-        vec3 w = vec3(cFbm3(q * 2.4 + 3.1), cFbm3(q * 2.4 - 1.7), cFbm3(q * 2.4 + 8.4));
-        float f = cFbm3(q * 3.2 + w * 1.6);
-        float band = 0.55 + 0.45 * cos(q.y * 9.0 + w.x * 3.0);
-        float dens = smoothstep(0.5, 0.74, f * (0.82 + 0.28 * band));
-        float detail = cFbm3(q * 14.0 + w * 3.0);
-        dens *= 0.7 + 0.5 * detail;
+        vec3 w = vec3(cFbm3(q * 2.5 + 3.1), cFbm3(q * 2.5 - 1.7), cFbm3(q * 2.5 + 8.4));
+        float f = cFbm3(q * 3.4 + w * 1.45);
+        float wisp = cFbm3(q * 8.2 - w * 1.9);
+        float band = 0.62 + 0.38 * cos(q.y * 7.5 + w.x * 2.4);
+        float dens = smoothstep(0.565, 0.76, (f * 0.72 + wisp * 0.28) * (0.85 + 0.24 * band));
+        float fine = cFbm3(q * 15.0 + w * 2.6);
+        dens *= 0.58 + 0.58 * fine;
         vec3 N = normalize(vWN);
         vec3 V = normalize(cameraPosition - vWP);
         vec3 L = normalize(uSunDir);
         float ndl = dot(N, L);
-        float lit = smoothstep(-0.12, 0.35, ndl);
-        vec3 col = mix(vec3(0.26, 0.32, 0.42), vec3(1.0, 0.98, 0.95), lit);
-        col += vec3(1.0, 0.7, 0.45) * smoothstep(0.25, -0.05, abs(ndl - 0.02)) * 0.25; // warm terminator
+        float lit = smoothstep(-0.14, 0.30, ndl);
+        vec3 col = mix(vec3(0.06, 0.09, 0.14), vec3(0.96, 0.97, 0.98), lit);
+        col += vec3(0.92, 0.64, 0.44) * exp(-pow((ndl + 0.01) / 0.13, 2.0)) * 0.22;
         float edge = max(dot(N, V), 0.0);
-        float a = clamp(dens * 0.92, 0.0, 0.95) * smoothstep(0.0, 0.18, edge) * (0.15 + 0.85 * smoothstep(-0.3, 0.1, ndl));
+        float a = clamp(dens * 0.88, 0.0, 0.90) * smoothstep(0.0, 0.16, edge) * (0.04 + 0.96 * smoothstep(-0.22, 0.12, ndl)) * uOpacity;
         gl_FragColor = vec4(col, a);
         #include <colorspace_fragment>
       }
@@ -451,22 +480,24 @@ export function createTythonPlanet(radius: number, sunDir: THREE.Vector3, isMobi
     transparent: true,
     depthWrite: false,
   });
-  const clouds = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.014, seg, Math.round(seg * 0.66)), cloudMat);
+  const clouds = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.012, seg, Math.round(seg * 0.66)), cloudMat);
 
   const atmoMat = new THREE.ShaderMaterial({
     uniforms: shared,
     vertexShader: SPHERE_VERT,
     fragmentShader: /* glsl */ `
       uniform vec3 uSunDir;
+      uniform float uOpacity;
       varying vec3 vWN;
       varying vec3 vWP;
       void main() {
         vec3 N = normalize(vWN);
         vec3 V = normalize(cameraPosition - vWP);
-        float rim = pow(1.0 - abs(dot(N, V)), 2.6);
-        float sunSide = smoothstep(-0.35, 0.55, dot(N, normalize(uSunDir)));
-        vec3 col = mix(vec3(0.18, 0.46, 1.0), vec3(0.6, 0.92, 1.0), rim);
-        gl_FragColor = vec4(col * rim * sunSide * 1.35, 1.0);
+        float rim = pow(1.0 - abs(dot(N, V)), 3.0);
+        float sunSide = smoothstep(-0.20, 0.45, dot(N, normalize(uSunDir)));
+        // Crisp pale ice-blue Rayleigh atmospheric rim (#8ad0ff)
+        vec3 col = mix(vec3(0.28, 0.68, 1.0), vec3(0.68, 0.92, 1.0), rim);
+        gl_FragColor = vec4(col * rim * sunSide * 1.48 * uOpacity, 1.0);
         #include <colorspace_fragment>
       }
     `,
@@ -474,22 +505,23 @@ export function createTythonPlanet(radius: number, sunDir: THREE.Vector3, isMobi
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const atmo = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.045, seg, Math.round(seg * 0.66)), atmoMat);
+  const atmo = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.038, seg, Math.round(seg * 0.66)), atmoMat);
 
   const hazeMat = new THREE.ShaderMaterial({
     uniforms: shared,
     vertexShader: SPHERE_VERT,
     fragmentShader: /* glsl */ `
       uniform vec3 uSunDir;
+      uniform float uOpacity;
       varying vec3 vWN;
       varying vec3 vWP;
       void main() {
         vec3 N = normalize(vWN);
         vec3 V = normalize(cameraPosition - vWP);
         // BackSide: visible far-shell normals face away from the viewer (dot < 0); glow peaks hugging the limb
-        float f = pow(max(-dot(N, V), 0.0), 3.0);
-        float sunSide = smoothstep(-0.4, 0.6, dot(N, normalize(uSunDir)));
-        gl_FragColor = vec4(vec3(0.3, 0.62, 1.0) * f * 0.42 * (0.35 + 0.65 * sunSide), 1.0);
+        float f = pow(max(-dot(N, V), 0.0), 3.4);
+        float sunSide = smoothstep(-0.24, 0.52, dot(N, normalize(uSunDir)));
+        gl_FragColor = vec4(vec3(0.42, 0.78, 1.0) * f * 0.46 * sunSide * uOpacity, 1.0);
         #include <colorspace_fragment>
       }
     `,
@@ -498,7 +530,7 @@ export function createTythonPlanet(radius: number, sunDir: THREE.Vector3, isMobi
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const haze = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.16, 48, 32), hazeMat);
+  const haze = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.13, 48, 32), hazeMat);
 
   for (const m of [surface, clouds, atmo, haze]) {
     m.userData.noShadow = true;
@@ -516,6 +548,20 @@ export function createTythonPlanet(radius: number, sunDir: THREE.Vector3, isMobi
 
   const tilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.32, 0, 0.18));
   const tmp = new THREE.Vector3();
+  const setSunDir = (dir: THREE.Vector3): void => {
+    shared.uSunDir.value.copy(dir).normalize();
+    ashla.uniforms.uLightDir.value.copy(shared.uSunDir.value);
+    bogan.uniforms.uLightDir.value.copy(shared.uSunDir.value);
+  };
+  const setOpacity = (opacity: number): void => {
+    const a = THREE.MathUtils.clamp(opacity, 0, 1);
+    shared.uOpacity.value = a;
+    surfaceMat.depthWrite = a > 0.85;
+    ashla.uniforms.uVisibility.value = a;
+    bogan.uniforms.uVisibility.value = a;
+    ashlaGlow.material.opacity = 0.42 * a;
+    boganGlow.material.opacity = 0.22 * a;
+  };
   const update = (time: number): void => {
     shared.uTime.value = time;
     shared.uCloudRot.value = time * 0.012;
@@ -532,5 +578,5 @@ export function createTythonPlanet(radius: number, sunDir: THREE.Vector3, isMobi
     bogan.mesh.rotation.y = -time * 0.015;
   };
   update(0);
-  return { group, ashla, bogan, update };
+  return { group, ashla, bogan, setSunDir, setOpacity, update };
 }

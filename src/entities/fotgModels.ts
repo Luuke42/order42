@@ -1236,32 +1236,101 @@ function paintFirespray(root: THREE.Object3D, map: THREE.Texture, livery: Firesp
   });
 }
 
-/** Ahsoka's Eta-2: crimson wings with off-white markings, off-white fuselage and radiator foils with crimson edging. */
-function paintAhsokaEta2(map: THREE.Texture, isWingMap: boolean): void {
-  const crimson: Rgb = [0.53, 0.07, 0.088];
-  const offWhite: Rgb = [0.85, 0.83, 0.78];
-  const base = isWingMap ? crimson : offWhite;
-  const marking = isWingMap ? offWhite : crimson;
-  repaintTexture(map, (px) => {
-    for (let j = 0; j < px.length; j += 4) {
+/**
+ * Ahsoka Tano's Clone Wars Eta-2 Actis Livery (3D-space UV zone painting):
+ * - Deep weathered burgundy-maroon wings & cockpit flanks (#7a2224 / #88282b)
+ * - Crisp off-white / warm light-grey (#d6d2c8) sweeping curved wing crest, sharp inner-wing white
+ *   triangular fangs, and light-grey upper canopy frame & rear cowling
+ * - Subtle olive-yellow / chartreuse accent trim (#a8a034) along lower cockpit cheek seam
+ * - Dark gunmetal-black inner nose prongs (#26292e)
+ */
+function paintAhsokaEta2(root: THREE.Object3D, map: THREE.Texture, isWingMap: boolean): void {
+  const burgundyDark: Rgb = [0.478, 0.133, 0.141]; // #7a2224
+  const burgundyMid: Rgb = [0.533, 0.157, 0.169];  // #88282b
+  const offWhite: Rgb = [0.839, 0.824, 0.784];     // #d6d2c8
+  const oliveYellow: Rgb = [0.659, 0.627, 0.204];  // #a8a034
+  const gunmetal: Rgb = [0.149, 0.161, 0.180];     // #26292e
+
+  const matName = isWingMap ? 'Eta2_Wings' : 'Eta2_Body';
+  repaintTexture(map, (px, w, h) => {
+    const zones = rasterizeUvZones(root, matName, w, h, (x, y, z) => {
+      const ax = Math.abs(x);
+      if (isWingMap) {
+        // Zone 1: Dark gunmetal-black inner nose prongs (forward inner fork walls)
+        if (ax < 1.08 && z > 0.35) return 1;
+        // Zone 2: Bold off-white sweeping curved wing crest + sharp inner-wing white triangular fangs
+        const crestCenter = 2.08 - 0.17 * (z + 0.35) + 0.14 * Math.sin((z + 1.2) * 0.65);
+        if (z > -2.35 && z < 2.28 && Math.abs(ax - crestCenter) < 0.34) return 2;
+        // Two crisp inner-wing triangular fangs jutting outward from the inner wing seam
+        const fang1 = z > -1.85 && z < -0.55 && ax >= 0.96 && ax < 1.08 + 0.56 * (1 - Math.abs(z + 1.2) / 0.68);
+        const fang2 = z > 0.45 && z < 1.85 && ax >= 0.96 && ax < 1.06 + 0.58 * (1 - Math.abs(z - 1.15) / 0.72);
+        if (fang1 || fang2) return 2;
+        // Zone 3: Subtle olive-yellow/chartreuse trim along the lower wing/cockpit cheek root
+        if (ax > 0.82 && ax < 1.26 && y < 0.05 && z > -2.2 && z < 0.48) return 3;
+        return 0;
+      } else {
+        // Eta2_Body: cockpit pod + rear cowling + S-foil radiator wings (|x| > 2.4)
+        // Zone 3: Subtle olive-yellow/chartreuse accent trim along lower cockpit cheek seam
+        if (ax > 0.52 && ax < 1.04 && y <= -0.02 && y > -0.26 && z > -2.4 && z < -0.52) return 3;
+        // Zone 4: Dark gunmetal underside/vent housing
+        if (ax < 1.05 && y <= -0.26) return 4;
+        // Zone 1: Warm light-grey upper canopy frame, rear cowling & radiator foil interiors
+        if ((ax < 1.05 && (y > 0.38 || z < -2.48)) || (ax > 2.3 && ax < 2.94)) return 1;
+        // Zone 2: Deep weathered burgundy-maroon cockpit flanks & outer foil trim
+        return 2;
+      }
+    });
+
+    for (let i = 0, j = 0; i < zones.length; i++, j += 4) {
       const r = px[j] / 255, g = px[j + 1] / 255, b = px[j + 2] / 255;
       const mx = Math.max(r, g, b);
       const sat = (mx - Math.min(r, g, b)) / Math.max(mx, 1e-3);
       const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+      // Preserve dark recessed panel grooves and scorched vent pits
+      if (lum <= 0.11) continue;
+
+      const zone = zones[i];
       let c: Rgb;
-      let k: number;
-      if (sat > 0.42 && r > b * 1.5 && mx > 0.28 && lum < 0.8) {
-        c = marking;
-        k = Math.min(1.15, Math.max(0.35, mx / 0.82));
-      } else if (sat < 0.24 && lum > 0.24 && lum < 0.62) {
-        c = base;
-        k = Math.min(1.15, Math.max(0.3, lum / 0.44));
+      let refLum = 0.46;
+
+      if (isWingMap) {
+        if (zone === 1) {
+          c = gunmetal;
+          refLum = 0.38;
+        } else if (zone === 2) {
+          c = offWhite;
+          refLum = 0.56;
+        } else if (zone === 3) {
+          c = oliveYellow;
+          refLum = 0.50;
+        } else if (sat > 0.38 && r > b * 1.4 && mx > 0.28) {
+          // Repaint Anakin yellow markings into crisp warm off-white or deep burgundy contrast
+          c = lum > 0.48 ? offWhite : burgundyMid;
+          refLum = 0.56;
+        } else {
+          c = lum > 0.48 ? burgundyMid : burgundyDark;
+          refLum = 0.46;
+        }
       } else {
-        continue;
+        if (zone === 1) {
+          c = offWhite;
+          refLum = 0.58;
+        } else if (zone === 3) {
+          c = oliveYellow;
+          refLum = 0.50;
+        } else if (zone === 4) {
+          c = gunmetal;
+          refLum = 0.36;
+        } else {
+          c = sat > 0.38 && r > b * 1.4 ? burgundyMid : burgundyDark;
+          refLum = 0.46;
+        }
       }
-      px[j] = c[0] * k * 255;
-      px[j + 1] = c[1] * k * 255;
-      px[j + 2] = c[2] * k * 255;
+
+      const k = Math.min(1.18, Math.max(0.32, lum / refLum));
+      px[j] = Math.min(255, c[0] * k * 255);
+      px[j + 1] = Math.min(255, c[1] * k * 255);
+      px[j + 2] = Math.min(255, c[2] * k * 255);
     }
   });
 }
@@ -1311,9 +1380,9 @@ function paintCustomLivery(key: FotgModelKey, root: THREE.Object3D): void {
       const sm = m.material as THREE.MeshStandardMaterial;
       seen.add(sm);
       if (key === 'eta2_ahsoka') {
-        if (sm.name === 'R2_Dome') sm.color.setRGB(0.72, 0.68, 0.60);
+        if (sm.name === 'R2_Dome') sm.color.setRGB(0.60, 0.58, 0.54);
         else if (sm.map && (sm.name === 'Eta2_Body' || sm.name === 'Eta2_Wings')) {
-          paintAhsokaEta2(sm.map, sm.name === 'Eta2_Wings');
+          paintAhsokaEta2(root, sm.map, sm.name === 'Eta2_Wings');
         }
       } else if (key === 'eta2_mace') {
         if (sm.name === 'R2_Dome') sm.color.setRGB(0.68, 0.54, 0.88);
@@ -4441,6 +4510,209 @@ function attachSnowspeederControlSurfaces(model: THREE.Object3D): void {
   }
 }
 
+export type AstromechStyle = 'r2d2' | 'r4p17' | 'r7a7' | 'r8b7' | 'r5';
+
+interface AstromechPalette {
+  domeHex: string;
+  panelHex: string;
+  accentHex: string;
+  collarHex: number;
+  ledHex: number;
+  metalness: number;
+  roughness: number;
+}
+
+const ASTROMECH_PALETTES: Record<AstromechStyle, AstromechPalette> = {
+  // R2-D2: silver metallic dome, royal blue panels (#1f58c4), red status LED
+  r2d2: { domeHex: '#cdd4dc', panelHex: '#1f58c4', accentHex: '#2c6be0', collarHex: 0x3b424c, ledHex: 0xff2828, metalness: 0.72, roughness: 0.28 },
+  // R4-P17 / R4-G9: white dome, crimson-red panels (#a82428), bronze optic
+  r4p17: { domeHex: '#eceae4', panelHex: '#a82428', accentHex: '#c87e34', collarHex: 0x524844, ledHex: 0xd88836, metalness: 0.36, roughness: 0.38 },
+  // R7-A7 (Ahsoka): white/silver dome, lime-green lower band & top cap (#82b838), glowing cyan optic, maroon collar
+  r7a7: { domeHex: '#e2e6ea', panelHex: '#82b838', accentHex: '#5a8e24', collarHex: 0x7a2224, ledHex: 0x56f0ff, metalness: 0.48, roughness: 0.34 },
+  // R8-B7 (Mace Windu): off-white dome, royal amethyst-purple (#6a32cc) & gold panels, cyan optic
+  r8b7: { domeHex: '#ece8e0', panelHex: '#6a32cc', accentHex: '#d8b248', collarHex: 0x3f2468, ledHex: 0x62f0ff, metalness: 0.45, roughness: 0.34 },
+  // R5 / R2 Rebel Y-Wing unit: off-white dome, crimson-red & slate panels, amber optic
+  r5: { domeHex: '#e8e4da', panelHex: '#b8322c', accentHex: '#4a5562', collarHex: 0x424852, ledHex: 0xffaa38, metalness: 0.38, roughness: 0.40 },
+};
+
+const _astromechTexCache = new Map<AstromechStyle, THREE.CanvasTexture>();
+
+function getAstromechDomeTexture(style: AstromechStyle): THREE.CanvasTexture {
+  const cached = _astromechTexCache.get(style);
+  if (cached) return cached;
+  const pal = ASTROMECH_PALETTES[style];
+  const w = 256;
+  const h = 128;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+
+  // Base metallic/painted dome finish
+  ctx.fillStyle = pal.domeHex;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle horizontal seam grooves
+  ctx.strokeStyle = 'rgba(20, 26, 34, 0.32)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, 34);
+  ctx.lineTo(w, 34);
+  ctx.moveTo(0, 96);
+  ctx.lineTo(w, 96);
+  ctx.stroke();
+
+  // Top cap crown ring
+  ctx.fillStyle = pal.panelHex;
+  ctx.fillRect(0, 0, w, style === 'r7a7' ? 28 : 18);
+
+  // Geometric trapezoid/rectangular astromech dome panels around circumference
+  const panels = 8;
+  for (let i = 0; i < panels; i++) {
+    const x0 = (i / panels) * w + 4;
+    const pw = w / panels - 8;
+    // Upper trapezoid panel
+    ctx.fillStyle = i % 3 === 0 && style === 'r8b7' ? pal.accentHex : pal.panelHex;
+    ctx.beginPath();
+    ctx.moveTo(x0 + 3, 38);
+    ctx.lineTo(x0 + pw - 3, 38);
+    ctx.lineTo(x0 + pw, 68);
+    ctx.lineTo(x0, 68);
+    ctx.closePath();
+    ctx.fill();
+
+    // Lower rectangular band blocks
+    ctx.fillStyle = style === 'r7a7' ? pal.panelHex : i % 2 === 0 ? pal.panelHex : pal.accentHex;
+    ctx.fillRect(x0 + 1, 78, pw - 2, 16);
+  }
+
+  // Lower trim band (solid lime-green band on R7-A7, crisp accent band on others)
+  ctx.fillStyle = style === 'r7a7' ? pal.panelHex : pal.accentHex;
+  ctx.fillRect(0, 102, w, style === 'r7a7' ? 20 : 12);
+
+  // Rear sensor strip (around u = 0.75)
+  ctx.fillStyle = '#1b2028';
+  ctx.fillRect(w * 0.70, 50, 26, 14);
+  ctx.fillStyle = '#58c8ff';
+  ctx.fillRect(w * 0.71, 53, 8, 8);
+  ctx.fillStyle = '#90f0a0';
+  ctx.fillRect(w * 0.75, 53, 8, 8);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  _astromechTexCache.set(style, tex);
+  return tex;
+}
+
+/**
+ * Build a crisp low-poly Canon Astromech Droid Dome seated at local y = 0 (dome rises +Y, eye faces +Z).
+ * Rotating the returned Group around local Y spins the astromech head smoothly inside its starfighter socket!
+ */
+export function buildAstromechDroid(style: AstromechStyle, radius: number): THREE.Group {
+  const pal = ASTROMECH_PALETTES[style];
+  const root = new THREE.Group();
+  root.name = `CanonAstromech_${style}`;
+
+  // Static-feeling lower neck collar recessed into socket
+  const collarMat = new THREE.MeshStandardMaterial({
+    color: pal.collarHex,
+    roughness: 0.46,
+    metalness: 0.55,
+  });
+  const collar = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.99, radius * 1.03, radius * 0.34, 16),
+    collarMat,
+  );
+  collar.position.y = -radius * 0.06;
+  root.add(collar);
+
+  // Painted metallic hemisphere dome
+  const domeMat = new THREE.MeshStandardMaterial({
+    map: getAstromechDomeTexture(style),
+    roughness: pal.roughness,
+    metalness: pal.metalness,
+  });
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(radius, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.54),
+    domeMat,
+  );
+  dome.position.y = radius * 0.08;
+  root.add(dome);
+
+  // Dark chamfered front photoreceptor eye housing (+Z) + glossy dark lens
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x161a22, roughness: 0.25, metalness: 0.72 });
+  const housing = new THREE.Mesh(new THREE.BoxGeometry(radius * 0.44, radius * 0.28, radius * 0.22), darkMat);
+  housing.position.set(0, radius * 0.54, radius * 0.80);
+  housing.rotation.x = -0.34;
+  root.add(housing);
+
+  const lens = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.11, radius * 0.11, radius * 0.08, 12).rotateX(Math.PI * 0.5),
+    new THREE.MeshStandardMaterial({ color: 0x090c12, roughness: 0.08, metalness: 0.92 }),
+  );
+  lens.position.set(0, radius * 0.56, radius * 0.90);
+  lens.rotation.x = -0.34;
+  root.add(lens);
+
+  // Glowing holo-projector / status LED beside the photoreceptor
+  const led = new THREE.Mesh(
+    new THREE.SphereGeometry(radius * 0.085, 8, 6),
+    new THREE.MeshBasicMaterial({ color: pal.ledHex }),
+  );
+  led.position.set(radius * 0.30, radius * 0.36, radius * 0.87);
+  root.add(led);
+
+  // Front holo-projector lens bezel on upper-left brow
+  const holo = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.08, radius * 0.09, radius * 0.10, 10).rotateX(Math.PI * 0.35),
+    collarMat,
+  );
+  holo.position.set(-radius * 0.32, radius * 0.66, radius * 0.68);
+  root.add(holo);
+
+  // Rear sensor strip badge (-Z)
+  const rearStrip = new THREE.Mesh(
+    new THREE.BoxGeometry(radius * 0.38, radius * 0.14, radius * 0.10),
+    darkMat,
+  );
+  rearStrip.position.set(0, radius * 0.42, -radius * 0.88);
+  rearStrip.rotation.x = 0.28;
+  root.add(rearStrip);
+
+  // Initialize smooth scanning animation state on userData
+  root.userData.astroYaw = 0;
+  root.userData.astroTarget = (Math.random() - 0.5) * 1.4;
+  root.userData.astroTimer = 1.6 + Math.random() * 2.4;
+  return root;
+}
+
+/**
+ * Smoothly animate a Canon Astromech Droid Dome:
+ * - Idle / cruise: turns to a new look angle in [-1.15, +1.15] rad every ~2.2-5.2 seconds with damped ease.
+ * - Alert (boosting, firing, taking hits, or buzz droids): rapid alert scanning!
+ */
+export function animateAstromechDome(dome: THREE.Object3D | null | undefined, dt: number, alert = false): void {
+  if (!dome || dt <= 0) return;
+  const ud = dome.userData;
+  if (typeof ud.astroTimer !== 'number') {
+    ud.astroYaw = dome.rotation.y;
+    ud.astroTarget = 0;
+    ud.astroTimer = 1.5;
+  }
+  ud.astroTimer -= dt * (alert ? 3.2 : 1.0);
+  if (ud.astroTimer <= 0) {
+    ud.astroTimer = alert ? 0.55 + Math.random() * 0.75 : 2.2 + Math.random() * 3.0;
+    ud.astroTarget = (Math.random() * 2 - 1) * 1.15;
+  }
+  const easeSpeed = alert ? 8.5 : 3.4;
+  const k = 1 - Math.exp(-easeSpeed * dt);
+  ud.astroYaw += (ud.astroTarget - ud.astroYaw) * k;
+  dome.rotation.y = ud.astroYaw;
+}
+
 /**
  * Wrap a Fate of the Galaxy PBR starfighter GLB into the exact BuiltShipMesh contract,
  * using millimeter-exact POF FUEL thruster nozzle coordinates and proper S-foil wing folding
@@ -5335,6 +5607,59 @@ export function buildFotgFighterMesh(
     }
   }
 
+  // Mount animated rotating Canon Astromech Droid Dome at calibrated millimeter GLB socket coordinates (zero z-fighting!)
+  let astromechDome: THREE.Object3D | undefined;
+  if (!mobileAiLite) {
+    const astroSpec: {
+      style: AstromechStyle;
+      pos: [number, number, number];
+      radius: number;
+      hideMatRe?: RegExp;
+    } | null =
+      variant === 'eta2_anakin'
+        ? { style: 'r2d2', pos: [1.062, 0.14, -0.064], radius: 0.345 }
+        : variant === 'eta2_obiwan'
+          ? { style: 'r4p17', pos: [1.062, 0.14, -0.064], radius: 0.345 }
+          : variant === 'eta2_ahsoka'
+            ? { style: 'r7a7', pos: [1.062, 0.14, -0.064], radius: 0.345 }
+            : variant === 'eta2_mace'
+              ? { style: 'r8b7', pos: [1.062, 0.14, -0.064], radius: 0.345 }
+              : variant === 'delta7'
+                ? {
+                    style: 'r4p17',
+                    pos: [0.785, 0.32, -0.611],
+                    radius: 0.285,
+                    hideMatRe: /^(Astromech_VW|R2D2_eye|R2_glow|R2_glow_green|BlueGlow|BlueGlow_trans|RedGlow|WhiteGlow)$/i,
+                  }
+                : variant === 'starfighter'
+                  ? { style: 'r2d2', pos: [0.0, 0.98, -2.0], radius: 0.35, hideMatRe: /^r2red$/i }
+                  : variant === 'ywing'
+                    ? { style: 'r5', pos: [0.0, 0.35, 1.44], radius: 0.255, hideMatRe: /^r2red$/i }
+                    : variant === 'n1'
+                      ? { style: 'r2d2', pos: [0.0, 0.5, 0.56], radius: 0.21, hideMatRe: /^r2red$/i }
+                      : variant === 'arc170'
+                        ? { style: 'r4p17', pos: [0.0, 1.3, -3.0], radius: 0.35 }
+                        : null;
+
+    if (astroSpec) {
+      if (astroSpec.hideMatRe) {
+        const re = astroSpec.hideMatRe;
+        model.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh || !m.material) return;
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          if (mats.some((mt) => re.test(mt.name ?? ''))) {
+            m.visible = false;
+          }
+        });
+      }
+      const dome = buildAstromechDroid(astroSpec.style, astroSpec.radius);
+      dome.position.set(astroSpec.pos[0], astroSpec.pos[1], astroSpec.pos[2]);
+      craft.add(dome);
+      astromechDome = dome;
+    }
+  }
+
   if (canonScale !== 1.0) {
     for (const m of muzzleOffsets) m.multiplyScalar(canonScale);
     for (const c of contrailOffsets) c.multiplyScalar(canonScale);
@@ -5351,6 +5676,7 @@ export function buildFotgFighterMesh(
     muzzleOffsets,
     contrailOffsets,
     foilPivots: foilPivots.length ? foilPivots : undefined,
+    astromechDome,
     gearHeight,
     baseGlowHex,
     boostGlowHex,

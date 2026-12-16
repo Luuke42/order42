@@ -15,6 +15,7 @@ import {
 } from '../entities/shipMeshes';
 import { buildArc170Mesh } from '../entities/arc170Mesh';
 import {
+  animateAstromechDome,
   applyFiresprayLivery,
   attachVultureWalkerStance,
   buildFotgFighterMesh,
@@ -421,16 +422,177 @@ interface ForceLightningArcFx {
   seed: number;
 }
 
-/** Total time a latched Buzz-Droid swarm needs to saw through ~87.5% of the hull. */
-const BUZZ_DROID_SEC = 5.5;
-const BUZZ_DROID_HULL_FRAC = 0.875;
+/** Total time a latched Buzz-Droid swarm needs to saw through ~60% of the hull (enough window to crush with S-Foils!). */
+const BUZZ_DROID_SEC = 8.5;
+const BUZZ_DROID_HULL_FRAC = 0.62;
 /** Deflector charge above which Buzz Droids burn up on the shields instead of latching. */
 const BUZZ_DROID_SHIELD_MIN = 8;
 
 interface LatchedBuzzDroid {
   root: THREE.Group;
   spark: THREE.Mesh;
+  sawBlade: THREE.Mesh;
   phase: number;
+}
+
+interface FlyingBuzzShell {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  rotVel: THREE.Vector3;
+  life: number;
+}
+
+let _buzzHoneycombTex: THREE.CanvasTexture | null = null;
+function getBuzzHoneycombTexture(): THREE.CanvasTexture {
+  if (_buzzHoneycombTex) return _buzzHoneycombTex;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#1b1d20';
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.strokeStyle = '#3c4046';
+  ctx.lineWidth = 2;
+  const r = 10;
+  const dx = r * 1.5;
+  const dy = r * Math.sqrt(3);
+  for (let row = -1; row < 10; row++) {
+    for (let col = -1; col < 10; col++) {
+      const cx = col * dx;
+      const cy = row * dy + (col % 2 === 0 ? 0 : dy * 0.5);
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        const px = cx + Math.cos(a) * (r * 0.86);
+        const py = cy + Math.sin(a) * (r * 0.86);
+        if (k === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+  _buzzHoneycombTex = new THREE.CanvasTexture(c);
+  _buzzHoneycombTex.wrapS = THREE.RepeatWrapping;
+  _buzzHoneycombTex.wrapT = THREE.RepeatWrapping;
+  _buzzHoneycombTex.colorSpace = THREE.SRGBColorSpace;
+  _buzzHoneycombTex.needsUpdate = true;
+  return _buzzHoneycombTex;
+}
+
+/**
+ * Movie-authentic Episode III Pistoeka Sabotage (Buzz) Droid 3D mesh:
+ * - Twin open yellow-ochre (#d8c058) & gunmetal-rimmed hemispherical clamshell halves with dark honeycomb interior
+ * - Central weathered silver-steel body, vertical stack of THREE blazing orange-amber glowing photoreceptor eyes
+ *   (small top #ff8818, large center #ff5c0c, small bottom #ff8818), dark dome cap, and tall dorsal antenna spike
+ * - 6 spindly articulated gunmetal spider legs, spinning circular buzz-saw blade, plasma drill, grapple claw & sparks
+ */
+function buildEpisode3BuzzDroidMesh(size: number, sparkHex: number): { root: THREE.Group; spark: THREE.Mesh; sawBlade: THREE.Mesh } {
+  const root = new THREE.Group();
+  const shellMat = new THREE.MeshStandardMaterial({ color: 0xd8c058, roughness: 0.44, metalness: 0.32 });
+  const innerMat = new THREE.MeshStandardMaterial({
+    map: getBuzzHoneycombTexture(),
+    color: 0x4a4e54,
+    roughness: 0.82,
+    metalness: 0.35,
+    side: THREE.BackSide,
+  });
+  const gunmetalMat = new THREE.MeshStandardMaterial({ color: 0x303640, roughness: 0.42, metalness: 0.78 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x8e98a4, roughness: 0.34, metalness: 0.76 });
+  const darkCapMat = new THREE.MeshStandardMaterial({ color: 0x20242c, roughness: 0.48, metalness: 0.65 });
+
+  // Central weathered silver-steel chassis
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(size * 0.68, size * 0.74, size * 0.72, 12), steelMat);
+  body.position.y = size * 0.96;
+  const domeCap = new THREE.Mesh(
+    new THREE.SphereGeometry(size * 0.66, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5),
+    darkCapMat,
+  );
+  domeCap.position.y = size * 1.3;
+  // Tall dorsal antenna spike
+  const antenna = new THREE.Mesh(new THREE.CylinderGeometry(size * 0.03, size * 0.06, size * 1.15, 6), gunmetalMat);
+  antenna.position.set(-size * 0.14, size * 2.15, -size * 0.18);
+  antenna.rotation.z = 0.12;
+  root.add(body, domeCap, antenna);
+
+  // Vertical stack of THREE blazing orange-amber glowing photoreceptor eyes on front (+Z)
+  const eyeTop = new THREE.Mesh(new THREE.SphereGeometry(size * 0.13, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff8818 }));
+  eyeTop.position.set(0, size * 1.24, size * 0.68);
+  const eyeMid = new THREE.Mesh(new THREE.SphereGeometry(size * 0.24, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff5c0c }));
+  eyeMid.position.set(0, size * 0.96, size * 0.74);
+  const eyeBot = new THREE.Mesh(new THREE.SphereGeometry(size * 0.13, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff8818 }));
+  eyeBot.position.set(0, size * 0.68, size * 0.68);
+  root.add(eyeTop, eyeMid, eyeBot);
+
+  // Twin open yellow-ochre hemispherical clamshell halves with gunmetal rim & honeycomb interior on twin struts
+  const shellGeo = new THREE.SphereGeometry(size * 1.05, 12, 8, 0, Math.PI, 0, Math.PI);
+  const rimGeo = new THREE.TorusGeometry(size * 1.05, size * 0.08, 6, 16);
+  const strutGeo = new THREE.CylinderGeometry(size * 0.07, size * 0.07, size * 0.72, 6);
+  for (const side of [-1, 1]) {
+    const shellPivot = new THREE.Group();
+    shellPivot.position.set(side * size * 0.56, size * 1.04, 0);
+    shellPivot.rotation.set(0.18, side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5, side * -0.58);
+
+    const outer = new THREE.Mesh(shellGeo, shellMat);
+    const inner = new THREE.Mesh(shellGeo, innerMat);
+    inner.scale.setScalar(0.97);
+    const rim = new THREE.Mesh(rimGeo, gunmetalMat);
+    const strut = new THREE.Mesh(strutGeo, gunmetalMat);
+    strut.position.set(0, -size * 0.2, -size * 0.22);
+    strut.rotation.x = 0.55;
+    shellPivot.add(outer, inner, rim, strut);
+    root.add(shellPivot);
+  }
+
+  // 6 spindly articulated two-segment gunmetal spider legs gripping the wing plating
+  const upperLegGeo = new THREE.CylinderGeometry(size * 0.075, size * 0.055, size * 0.85, 5);
+  const lowerLegGeo = new THREE.CylinderGeometry(size * 0.055, size * 0.03, size * 0.95, 5);
+  for (let k = 0; k < 6; k++) {
+    const a = (k / 6) * Math.PI * 2 + 0.32;
+    const legG = new THREE.Group();
+    legG.position.set(Math.cos(a) * size * 0.62, size * 0.74, Math.sin(a) * size * 0.62);
+    legG.rotation.y = -a + Math.PI * 0.5;
+    const uLeg = new THREE.Mesh(upperLegGeo, gunmetalMat);
+    uLeg.position.set(0, 0.08 * size, size * 0.36);
+    uLeg.rotation.x = 1.12;
+    const lLeg = new THREE.Mesh(lowerLegGeo, gunmetalMat);
+    lLeg.position.set(0, -size * 0.36, size * 0.78);
+    lLeg.rotation.x = -0.22;
+    legG.add(uLeg, lLeg);
+    root.add(legG);
+  }
+
+  // Spinning circular buzz-saw blade, plasma drill & central grapple claw facing forward-down into the wing!
+  const sawArm = new THREE.Mesh(new THREE.CylinderGeometry(size * 0.055, size * 0.055, size * 0.95, 6), gunmetalMat);
+  sawArm.position.set(size * 0.34, size * 0.48, size * 0.78);
+  sawArm.rotation.x = 0.92;
+  const sawBlade = new THREE.Mesh(
+    new THREE.CylinderGeometry(size * 0.44, size * 0.44, size * 0.055, 14).rotateZ(Math.PI * 0.5),
+    steelMat,
+  );
+  sawBlade.position.set(size * 0.36, size * 0.16, size * 1.08);
+  const drill = new THREE.Mesh(new THREE.ConeGeometry(size * 0.14, size * 0.66, 8).rotateX(Math.PI * 0.72), gunmetalMat);
+  drill.position.set(-size * 0.34, size * 0.36, size * 0.96);
+  const claw = new THREE.Mesh(new THREE.TorusGeometry(size * 0.22, size * 0.05, 6, 10, Math.PI * 1.4), gunmetalMat);
+  claw.position.set(0, size * 0.28, size * 0.95);
+  claw.rotation.x = Math.PI * 0.4;
+  root.add(sawArm, sawBlade, drill, claw);
+
+  // Blazing orange/cyan cutting spark core right where the buzz-saw meets the wing
+  const spark = new THREE.Mesh(
+    new THREE.SphereGeometry(size * 0.48, 7, 5),
+    new THREE.MeshBasicMaterial({
+      color: sparkHex,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  spark.position.set(size * 0.36, size * 0.14, size * 1.12);
+  root.add(spark);
+
+  return { root, spark, sawBlade };
 }
 
 interface CompositeBeamFx {
@@ -492,6 +654,8 @@ export class Ship {
   private buzzRollAcc = 0;
   private buzzFoilAtLatch = 0;
   private buzzDroids: LatchedBuzzDroid[] = [];
+  private cockpitBuzzDroids: LatchedBuzzDroid[] = [];
+  private buzzDebris: FlyingBuzzShell[] = [];
   private buzzAnchors: { p: THREE.Vector3; n: THREE.Vector3 }[] | null = null;
   /** True while the automated AT-AT tow-cable run is flying this Snowspeeder. */
   towing = false;
@@ -516,6 +680,7 @@ export class Ship {
   private cockpitSwayX = 0;
   private cockpitSwayY = 0;
   private cockpitMuzzleFlashT = 0;
+  private astromechDome: THREE.Object3D | null = null;
   private astromechChirpCD = 12 + Math.random() * 14;
   private camLookMode: 'normal' | 'rear' | 'top' = 'normal';
   private freeOrbitActive = false;
@@ -643,6 +808,7 @@ export class Ship {
     this.muzzleOffsets = built.muzzleOffsets;
     this.contrailOffsets = built.contrailOffsets;
     this.foilPivots = built.foilPivots ?? [];
+    this.astromechDome = built.astromechDome ?? null;
     this.muzzleFlashT = new Array(this.muzzleFlashes.length).fill(0);
     this.gearHeight = built.gearHeight;
     if (variant === 'vulture' && fotgBuilt && this.model.children[0]) {
@@ -898,13 +1064,25 @@ export class Ship {
     return this.buzzLatchT;
   }
 
+  /** True for Episode III / Clone Wars Eta-2 Actis Jedi Interceptors (4 S-foil radiator wings crush buzz droids). */
+  get isEta2Interceptor(): boolean {
+    return (
+      this.variant === 'eta2_anakin' ||
+      this.variant === 'eta2_obiwan' ||
+      this.variant === 'eta2_ahsoka' ||
+      this.variant === 'eta2_mace'
+    );
+  }
+
   /**
    * Resolve a Buzz-Droid Discord Missile impact on this ship.
-   * Charged deflectors burn the droids up; an unshielded hull is sabotaged until the pilot shears them off.
+   * Charged deflectors burn the droids up; Eta-2 Actis interceptors have minimal deflectors so buzz droids
+   * latch onto the wings unless shields are actively surging, letting the pilot crush them with S-Foils!
    */
   receiveBuzzDroids(): 'repelled' | 'latched' {
-    if (this.shields > BUZZ_DROID_SHIELD_MIN) {
-      this.shields = Math.max(0, this.shields - this.spec.maxShields * 0.22);
+    const shieldMin = this.isEta2Interceptor ? this.spec.maxShields * 0.72 : BUZZ_DROID_SHIELD_MIN;
+    if (this.shields > shieldMin && !this.isAbilityActive('shield_surge')) {
+      this.shields = Math.max(0, this.shields - this.spec.maxShields * 0.28);
       this.lastHit = this.game.time;
       this.triggerAuraRing(0x52dcff);
       this.game.fx.burst(this.pos, 0x6ae4ff, 30, 20, { life: 0.4, gravity: 0 });
@@ -940,10 +1118,17 @@ export class Ship {
       meshes.push(m);
     });
     const r = CANON_SHIP_HIT_RADIUS[this.variant] ?? 6.2;
-    const spots: [number, number, number, number][] = [
-      [0.10, 0.12, 1, 0.1], [-0.16, -0.20, 1, -0.2], [0.34, -0.14, 1, 0.3], [-0.36, 0.02, 1, -0.3],
-      [0.05, 0.42, 1, 0], [0.22, -0.34, -1, 0.2], [-0.24, 0.10, -1, -0.2],
-    ];
+    // On Eta-2 Actis, place 3 Buzz Droids directly on the upper forward wings & wingtip S-foil zone!
+    const spots: [number, number, number, number][] = this.isEta2Interceptor
+      ? [
+          [0.34, 0.24, 1, 0.05],
+          [-0.38, 0.16, 1, -0.05],
+          [-0.24, 0.44, 1, 0.0],
+        ]
+      : [
+          [0.10, 0.12, 1, 0.1], [-0.16, -0.20, 1, -0.2], [0.34, -0.14, 1, 0.3], [-0.36, 0.02, 1, -0.3],
+          [0.05, 0.42, 1, 0],
+        ];
     const ray = new THREE.Raycaster();
     const out: { p: THREE.Vector3; n: THREE.Vector3 }[] = [];
     for (const [fx, fz, side, lean] of spots) {
@@ -970,42 +1155,11 @@ export class Ship {
   private mountBuzzDroids(): void {
     const anchors = this.getBuzzAnchors();
     if (this.buzzDroids.length === 0) {
-      const size = clamp((CANON_SHIP_HIT_RADIUS[this.variant] ?? 6.2) * 0.045, 0.17, 0.42);
-      const bodyGeo = new THREE.SphereGeometry(size, 10, 8);
-      const legGeo = new THREE.CylinderGeometry(size * 0.09, size * 0.06, size * 1.5, 5).translate(0, -size * 0.75, 0);
-      const eyeGeo = new THREE.SphereGeometry(size * 0.3, 8, 6);
-      const sparkGeo = new THREE.SphereGeometry(size * 0.6, 6, 5);
-      const bodyMat = new THREE.MeshStandardMaterial({ color: 0x7d8794, roughness: 0.38, metalness: 0.78 });
-      bodyMat.name = 'buzz_droid_body';
-      const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff3a22 });
+      const size = this.isEta2Interceptor ? 0.29 : clamp((CANON_SHIP_HIT_RADIUS[this.variant] ?? 6.2) * 0.048, 0.20, 0.42);
       for (let i = 0; i < anchors.length; i++) {
-        const root = new THREE.Group();
-        const body = new THREE.Mesh(bodyGeo, bodyMat);
-        body.position.y = size * 1.05;
-        const eye = new THREE.Mesh(eyeGeo, eyeMat);
-        eye.position.set(0, size * 1.3, size * 0.82);
-        root.add(body, eye);
-        for (let k = 0; k < 4; k++) {
-          const leg = new THREE.Mesh(legGeo, bodyMat);
-          const a = (k / 4) * Math.PI * 2 + 0.4;
-          leg.position.set(Math.cos(a) * size * 0.7, size * 1.0, Math.sin(a) * size * 0.7);
-          leg.rotation.set(-Math.sin(a) * 0.7, 0, Math.cos(a) * 0.7);
-          root.add(leg);
-        }
-        const spark = new THREE.Mesh(
-          sparkGeo,
-          new THREE.MeshBasicMaterial({
-            color: i % 2 === 0 ? 0xffd060 : 0x7cecff,
-            transparent: true,
-            opacity: 0.9,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-          }),
-        );
-        spark.position.set(0, size * 0.2, size * 1.0);
-        root.add(spark);
-        this.model.add(root);
-        this.buzzDroids.push({ root, spark, phase: Math.random() * 10 });
+        const built = buildEpisode3BuzzDroidMesh(size, i % 2 === 0 ? 0xff9c38 : 0xffcc58);
+        this.model.add(built.root);
+        this.buzzDroids.push({ root: built.root, spark: built.spark, sawBlade: built.sawBlade, phase: Math.random() * 10 });
       }
     }
     for (let i = 0; i < this.buzzDroids.length; i++) {
@@ -1014,6 +1168,27 @@ export class Ship {
       d.root.quaternion.setFromUnitVectors(UP, anchors[i].n);
       d.root.visible = true;
     }
+
+    // Mount 2 visible Buzz Droids directly outside the 1st-person cockpit canopy glass on forward wings!
+    if (this.cockpitRoot && this.cockpitBuzzDroids.length === 0) {
+      const cockpitSpots: [number, number, number, number][] = this.isEta2Interceptor
+        ? [
+            [-0.74, -0.30, 1.48, 0.42],
+            [0.86, -0.34, 1.88, -0.52],
+          ]
+        : [
+            [-0.82, -0.38, 1.95, 0.35],
+          ];
+      for (let i = 0; i < cockpitSpots.length; i++) {
+        const [cx, cy, cz, yaw] = cockpitSpots[i];
+        const built = buildEpisode3BuzzDroidMesh(0.24, 0xff9834);
+        built.root.position.set(cx, cy, cz);
+        built.root.rotation.set(0.18, Math.PI + yaw, 0);
+        this.cockpitRoot.add(built.root);
+        this.cockpitBuzzDroids.push({ root: built.root, spark: built.spark, sawBlade: built.sawBlade, phase: Math.random() * 10 });
+      }
+    }
+    for (const cd of this.cockpitBuzzDroids) cd.root.visible = true;
   }
 
   private clearBuzzDroids(): void {
@@ -1021,10 +1196,44 @@ export class Ship {
     this.buzzShedT = 0;
     this.buzzRollAcc = 0;
     for (const d of this.buzzDroids) d.root.visible = false;
+    for (const cd of this.cockpitBuzzDroids) cd.root.visible = false;
   }
 
-  /** Latched swarm: steady hull sawing until boost, a wing fold, or a sustained barrel roll shears the droids off. */
+  /** Spawn spinning flying yellow-ochre clamshell halves blasting off the wings when S-Foils crush buzz droids! */
+  private spawnFlyingBuzzClamshells(origin: THREE.Vector3): void {
+    const shellGeo = new THREE.SphereGeometry(0.32, 8, 6, 0, Math.PI, 0, Math.PI);
+    const shellMat = new THREE.MeshStandardMaterial({ color: 0xd8c058, roughness: 0.42, metalness: 0.32, side: THREE.DoubleSide });
+    for (let k = 0; k < 2; k++) {
+      const m = new THREE.Mesh(shellGeo, shellMat);
+      m.position.copy(origin);
+      m.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      this.game.scene.add(m);
+      const outDir = new THREE.Vector3((Math.random() - 0.5) * 2, 0.5 + Math.random(), (Math.random() - 0.5) * 2).normalize();
+      const vel = this.forward.clone().multiplyScalar(this.speed * 0.45).addScaledVector(outDir, 18 + Math.random() * 14);
+      const rotVel = new THREE.Vector3((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18);
+      this.buzzDebris.push({ mesh: m, vel, rotVel, life: 1.5 });
+    }
+  }
+
+  /** Latched swarm: steady hull sawing until S-Foil Boost crush, wing fold, or barrel roll blasts them off! */
   private updateBuzzDroids(h: number, rollRate: number): void {
+    // Animate flying yellow clamshell debris even after droids are crushed
+    for (let i = this.buzzDebris.length - 1; i >= 0; i--) {
+      const db = this.buzzDebris[i];
+      db.life -= h;
+      if (db.life <= 0) {
+        this.game.scene.remove(db.mesh);
+        db.mesh.geometry.dispose();
+        (db.mesh.material as THREE.Material).dispose();
+        this.buzzDebris.splice(i, 1);
+      } else {
+        db.mesh.position.addScaledVector(db.vel, h);
+        db.mesh.rotation.x += db.rotVel.x * h;
+        db.mesh.rotation.y += db.rotVel.y * h;
+        db.mesh.rotation.z += db.rotVel.z * h;
+      }
+    }
+
     if (this.buzzLatchT <= 0) return;
     const step = Math.min(h, this.buzzLatchT);
     this.buzzLatchT -= h;
@@ -1037,29 +1246,37 @@ export class Ship {
       this.foilPivots.length > 0 &&
       Math.abs(this.sfoilTarget - this.buzzFoilAtLatch) > 0.5 &&
       Math.abs(this.sfoilOpen - this.sfoilTarget) < 0.5;
-    if (this.buzzShedT > 0.22 || wingsMoved || this.buzzRollAcc > Math.PI * 2) {
+    const boostCrushReady = this.isEta2Interceptor ? this.buzzShedT > 0.14 : this.buzzShedT > 0.22;
+    if (boostCrushReady || wingsMoved || this.buzzRollAcc > Math.PI * 2) {
+      const crushedByFoils = this.isEta2Interceptor && (boostCrushReady || wingsMoved);
       for (const d of this.buzzDroids) {
         if (!d.root.visible) continue;
         d.root.getWorldPosition(_v);
-        this.game.fx.burst(_v, 0xffb040, 9, 15, { life: 0.4, gravity: 0 });
-        this.game.fx.burst(_v, 0x9aa6b4, 5, 10, { life: 0.5, gravity: 0 });
+        this.game.fx.burst(_v, 0xff9828, 14, 18, { life: 0.45, gravity: 0 });
+        this.game.fx.burst(_v, 0xffdd78, 8, 14, { life: 0.38, gravity: 0 });
+        this.spawnFlyingBuzzClamshells(_v);
       }
       this.clearBuzzDroids();
       this.game.audio.buzzDroidCrush();
-      if (this.occupied) this.inp.rumble(190, 0.5, 0.6);
-      this.game.hud.notice('BUZZ DROIDS DESTROYED', '#6cf0a8', 1.9, this.isSecondaryPlayer);
+      if (this.occupied) {
+        this.inp.rumble(210, 0.55, 0.7);
+        if (!this.isSecondaryPlayer) this.game.cam.shake(0.24);
+      }
+      const msg = crushedByFoils ? 'BUZZ DROIDS CRUSHED BY S-FOILS!' : 'BUZZ DROIDS DESTROYED';
+      this.game.hud.notice(msg, '#6cf0a8', 2.2, this.isSecondaryPlayer);
+      if (this.occupied && !this.isSecondaryPlayer) this.game.hud.toast(msg, '#6cf0a8');
       return;
     }
 
     this.hull -= (this.spec.maxHull * BUZZ_DROID_HULL_FRAC * step) / BUZZ_DROID_SEC;
     this.buzzTickAcc += h;
-    if (this.buzzTickAcc >= 0.3) {
-      this.buzzTickAcc -= 0.3;
+    if (this.buzzTickAcc >= 0.34) {
+      this.buzzTickAcc -= 0.34;
       const d = this.buzzDroids[Math.floor(Math.random() * this.buzzDroids.length)];
       if (d) {
         d.root.getWorldPosition(_v);
-        this.game.fx.burst(_v, 0xffcc48, 8, 9, { life: 0.26, gravity: 0 });
-        this.game.fx.burst(_v, 0x6ceaff, 5, 7, { life: 0.2, gravity: 0 });
+        this.game.fx.burst(_v, 0xff9828, 10, 10, { life: 0.28, gravity: 0 });
+        this.game.fx.burst(_v, 0xffe078, 6, 8, { life: 0.22, gravity: 0 });
       }
       this.game.audio.buzzDroidLatch();
       if (this.occupied) {
@@ -1287,7 +1504,8 @@ export class Ship {
     const hg = this.game.space?.getHangarAt(this.pos);
     const g = this.game.phys.ground(this.pos.x, this.pos.z, this.pos.y + 2, _g);
     const maxSpd = hg ? 96 : 90;
-    if (this.speed < maxSpd && this.pos.y - Math.max(g.h, WATER_LEVEL) < 45 && g.h > WATER_LEVEL + 0.5 && g.normal.y > 0.9) {
+    const minNormalY = g.h > 2000 ? 0.80 : 0.9;
+    if (this.speed < maxSpd && this.pos.y - Math.max(g.h, WATER_LEVEL) < 45 && g.h > WATER_LEVEL + 0.5 && g.normal.y > minNormalY) {
       this.state = 'landing'; this.stateT = 0;
       this.boosting = false;
       this.game.hud.toast(hg ? `Landing in ${hg.shipName} Hangar...` : 'Landing...');
@@ -1641,10 +1859,11 @@ export class Ship {
 
     this.pos.addScaledVector(this.forward, this.speed * h);
     const isScarif = !!(game.assault?.active && game.assault.mapId === 'scarif');
+    const isTythonFlight = !!game.campaign?.isTythonFreeFlight();
     const isCampaign = !!game.campaign?.active;
-    const maxShipY = isScarif ? 3850 : isCampaign ? 2800 : 2100;
+    const maxShipY = isTythonFlight ? 3800 : isScarif ? 3850 : isCampaign ? 2800 : 2100;
     if (this.pos.y > maxShipY) this.pos.y = maxShipY;
-    const lim = isCampaign ? 14000 : isScarif ? 3800 : 2800;
+    const lim = isTythonFlight ? 3800 : isCampaign ? 14000 : isScarif ? 3800 : 2800;
     if (Math.abs(this.pos.x) > lim || Math.abs(this.pos.z) > lim) {
       // soft boundary: turn back towards the island / orbital battle
       _v.set(-this.pos.x, 0, -this.pos.z).normalize();
@@ -3181,15 +3400,31 @@ export class Ship {
       this.vultureStance.setStance(this.vultureStanceK);
     }
 
-    // Latched Buzz Droids scuttle, saw and throw sparks on the plating
+    // Smoothly animate rotating Canon Astromech Droid Dome (R2-D2, R4-P17, R7-A7, R8-B7, R5)
+    if (this.astromechDome && dt > 0) {
+      const alertScan =
+        this.boosting ||
+        this.sinceLastShotT < 0.65 ||
+        this.game.time - this.lastHit < 1.3 ||
+        this.buzzLatchT > 0;
+      animateAstromechDome(this.astromechDome, dt, alertScan);
+    }
+
+    // Latched Buzz Droids scuttle, spin circular buzz-saw blades, and throw orange sparks on the wing plating
     if (this.buzzLatchT > 0) {
       const tNow = this.game.time;
-      for (const d of this.buzzDroids) {
-        d.root.rotateY(Math.sin(tNow * 2.1 + d.phase) * 2.4 * dt);
-        const fl = Math.abs(Math.sin(tNow * 31 + d.phase * 7)) * Math.abs(Math.sin(tNow * 13 + d.phase));
-        d.spark.scale.setScalar(0.35 + fl * 1.5);
-        (d.spark.material as THREE.MeshBasicMaterial).opacity = 0.25 + fl * 0.75;
-      }
+      const animateList = (list: LatchedBuzzDroid[]) => {
+        for (const d of list) {
+          if (!d.root.visible) continue;
+          d.root.rotateY(Math.sin(tNow * 2.4 + d.phase) * 1.9 * dt);
+          d.sawBlade.rotation.x += dt * 36;
+          const fl = Math.abs(Math.sin(tNow * 33 + d.phase * 7)) * Math.abs(Math.sin(tNow * 15 + d.phase));
+          d.spark.scale.setScalar(0.35 + fl * 1.65);
+          (d.spark.material as THREE.MeshBasicMaterial).opacity = 0.25 + fl * 0.75;
+        }
+      };
+      animateList(this.buzzDroids);
+      animateList(this.cockpitBuzzDroids);
     }
 
     // V38 TIE Phantom Stygium Cloak shimmer while cloaked!

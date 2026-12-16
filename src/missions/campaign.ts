@@ -16,7 +16,7 @@ import type { ForceProp } from '../world/builders';
 import type { OBB } from '../world/physics';
 import type { Bolt } from '../fx/bolts';
 import { Ship, type LockableTarget } from '../vehicles/ship';
-import { TythonWorld, tythonHeight, type TythonProgressState } from './tythonWorld';
+import { TythonWorld, isPosOnAshlaMoon, tythonFloorAt, tythonHeight, type TythonProgressState } from './tythonWorld';
 
 export interface CampaignCheckpoint {
   cp: number; // 0..11 (0..1 Act I, 2..4 Act II, 5..9 Act III Tython, 10..11 Act IV Monolith Finale)
@@ -487,9 +487,26 @@ export class EscapeOrderCampaign {
     return this.captainSkinPromise;
   }
 
-  /** True during Act III Planet Tython open-world free flight (allows landing any ship anywhere on Tython). */
+  /** True during Act III Planet Tython open-world free flight (allows landing any ship anywhere on Tython or Ashla moon). */
   isTythonFreeFlight(): boolean {
     return this.active && this.phase === 'act3_tython';
+  }
+
+  /** True when the given world position is on the tidally locked abandoned moon Ashla above Tython. */
+  isOnAshlaMoon(pos: THREE.Vector3): boolean {
+    return this.active && this.phase === 'act3_tython' && isPosOnAshlaMoon(pos);
+  }
+
+  /** Starfighter radar contacts for Tython (airborne TIEs + POIs + Ashla moon). */
+  getTythonRadarContacts(): { pos: THREE.Vector3; team: 'enemy' | 'ally' | 'capital'; name: string }[] {
+    if (!this.active || this.phase !== 'act3_tython') return [];
+    return this.tythonWorld.getRadarContacts();
+  }
+
+  /** Live compass & nearest POI readout during Tython surface/orbital exploration. */
+  getTythonCompassStatus(): { zoneLabel: string; nearestPoi: string; nearestDist: number; altitude: number; inOrbit: boolean; onMoon: boolean } | null {
+    if (!this.active || this.phase !== 'act3_tython') return null;
+    return this.tythonWorld.getCompassStatus();
   }
 
   /** Notify Tython First Temple tutorial when Mace deflects an enemy blaster bolt. */
@@ -1205,9 +1222,9 @@ export class EscapeOrderCampaign {
   // Physics Floor Surface (Act I Catwalks + Act II-B True Spherical Ice Moon)
   // ---------------------------------------------------------------------------
   private floorAt(x: number, z: number, fromY: number): number | null {
-    // Act III: Explorable Whills Planet Tython terrain
+    // Act III: Explorable Whills Planet Tython terrain + tidally locked landable abandoned moon Ashla
     if (this.phase === 'act3_tython' && this.tythonWorld.active) {
-      return tythonHeight(x, z);
+      return tythonFloorAt(x, z, fromY);
     }
 
     // Act II-B: True Spherical 3D Ice Moon Polar Cap surface (radial sphere curvature!)

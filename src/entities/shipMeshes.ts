@@ -27,6 +27,7 @@ export interface BuiltShipMesh {
   plumeOuterHex: number;
   plumeCoreHex: number;
   foilPivots?: FoilPivot[];
+  astromechDome?: THREE.Object3D;
 }
 
 // ---------------------------------------------------------------------------

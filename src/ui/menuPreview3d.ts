@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { assetUrl } from '../core/assetUrl';
 import {
+  animateAstromechDome,
   attachCapitalEngineGlows,
   buildFotgFighterMesh,
   buildVenatorDorsalHangar,
@@ -24,6 +25,7 @@ import {
 import { buildBlasterRifle, buildStormtrooperHelmet } from '../entities/characterGear';
 import { Saber } from '../entities/humanoid';
 import { buildAirspeederMesh, type AirspeederId } from '../modes/coruscantSpeeder';
+import { createTythonPlanet } from '../fx/celestialBodies';
 import { getPodracerSpec, type PodracerId } from '../vehicles/hover';
 import type { ShipVariant } from '../vehicles/ship';
 import type { AssaultEra, AssaultFaction, AssaultMapId } from '../modes/starshipAssault';
@@ -92,6 +94,7 @@ export interface ShowcaseBuiltModel {
   airbrakeL: THREE.Object3D | null;
   airbrakeR: THREE.Object3D | null;
   plumes: THREE.Object3D[];
+  astromechDome?: THREE.Object3D | null;
   capitalGlowGroup: THREE.Group | null;
   mixer: THREE.AnimationMixer | null;
   animate?: (dt: number, t: number, state: ShowcaseAnimState) => void;
@@ -1263,6 +1266,67 @@ function getPlanetTextures(id: string): { map: THREE.CanvasTexture; emissive?: T
       ctx.ellipse(rnd() * W, rnd() * H, 14 + rnd() * 40, 4 + rnd() * 10, 0, 0, Math.PI * 2);
       ctx.fill();
     }
+  } else if (id === 'tython') {
+    // Mandalorian Orbital Tython Palette: dark teal inland seas & fjords (#1c3e44, #265359)
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#1c3e44');
+    g.addColorStop(0.5, '#265359');
+    g.addColorStop(1, '#1c3e44');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    // Grounded muted olive-sage & deep forest continents (~68% landmass: #4a5c3a, #35482e)
+    for (let i = 0; i < 88; i++) {
+      const cx = rnd() * W;
+      const cy = 18 + rnd() * (H - 36);
+      const rx = 24 + rnd() * 58;
+      const ry = 14 + rnd() * 34;
+      ctx.fillStyle = rnd() > 0.42 ? '#4a5c3a' : '#35482e';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, rnd() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Weathered ochre-brown rocky mountain ridges & canyon basins (#7a6854, #8e765c)
+    for (let i = 0; i < 95; i++) {
+      const cx = rnd() * W;
+      const cy = 22 + rnd() * (H - 44);
+      const rx = 10 + rnd() * 32;
+      const ry = 4 + rnd() * 14;
+      ctx.fillStyle = rnd() > 0.48 ? 'rgba(122, 104, 84, 0.78)' : 'rgba(142, 118, 92, 0.72)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, rnd() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Winding dark teal inland seas, rivers & coastal fjords
+    for (let i = 0; i < 24; i++) {
+      ctx.strokeStyle = i % 2 === 0 ? '#1c3e44' : '#265359';
+      ctx.lineWidth = 2 + rnd() * 5;
+      ctx.beginPath();
+      let rx = rnd() * W;
+      let ry = 26 + rnd() * (H - 52);
+      ctx.moveTo(rx, ry);
+      for (let s = 0; s < 5; s++) {
+        rx += (rnd() - 0.35) * 44;
+        ry += (rnd() - 0.5) * 24;
+        ctx.lineTo(rx, ry);
+      }
+      ctx.stroke();
+    }
+    // Delicate scattered wispy white cloud patches (~32% coverage) with soft dark cloud shadows
+    for (let i = 0; i < 52; i++) {
+      const cx = rnd() * W;
+      const cy = 16 + rnd() * (H - 32);
+      const rx = 14 + rnd() * 34;
+      const ry = 3 + rnd() * 8;
+      const rot = (rnd() - 0.5) * 0.45;
+      ctx.fillStyle = 'rgba(10, 16, 18, 0.24)';
+      ctx.beginPath();
+      ctx.ellipse(cx + 3, cy + 3, rx, ry, rot, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(244, 248, 252, 0.56)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, rot, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else {
     ctx.fillStyle = '#244e78';
     ctx.fillRect(0, 0, W, H);
@@ -1283,11 +1347,22 @@ function getPlanetTextures(id: string): { map: THREE.CanvasTexture; emissive?: T
 }
 
 export async function buildPlanetDiorama(
-  mapId: AssaultMapId | 'tatooine' | 'malastare',
+  mapId: AssaultMapId | 'tatooine' | 'malastare' | 'tython',
   isMobile = false,
 ): Promise<{ root: THREE.Group; animate: (dt: number, t: number) => void }> {
   const root = new THREE.Group();
   const base = assetUrl('assets/fotg/');
+
+  if (mapId === 'tython') {
+    const tython = createTythonPlanet(1.92, new THREE.Vector3(0.76, 0.34, 0.55).normalize(), isMobile);
+    root.add(tython.group);
+    return {
+      root,
+      animate: (_dt, t) => {
+        tython.update(t);
+      },
+    };
+  }
 
   if (mapId === 'lucrehulk_dock') {
     await loadFotgModel('lucrehulk', isMobile, base);
@@ -1481,6 +1556,7 @@ export async function buildShowcaseModel(
   let airbrakeL: THREE.Object3D | null = null;
   let airbrakeR: THREE.Object3D | null = null;
   const plumes: THREE.Object3D[] = [];
+  let astromechDome: THREE.Object3D | null = null;
   let capitalGlowGroup: THREE.Group | null = null;
   let mixer: THREE.AnimationMixer | null = null;
   let animate: ((dt: number, t: number, state: ShowcaseAnimState) => void) | undefined;
@@ -1512,6 +1588,13 @@ export async function buildShowcaseModel(
     if (v === 'snowspeeder') {
       airbrakeL = built.model.getObjectByName('SnowspeederAirbrakeL') ?? null;
       airbrakeR = built.model.getObjectByName('SnowspeederAirbrakeR') ?? null;
+    }
+    if (built.astromechDome) {
+      astromechDome = built.astromechDome;
+      const domeRef = astromechDome;
+      animate = (dt, _t, st) => {
+        animateAstromechDome(domeRef, dt, st.enginesLit);
+      };
     }
     root.add(built.model);
   } else if (item.kind === 'venator_hangar') {
@@ -1683,6 +1766,7 @@ export async function buildShowcaseModel(
     airbrakeL,
     airbrakeR,
     plumes,
+    astromechDome,
     capitalGlowGroup,
     mixer,
     animate,
@@ -1695,7 +1779,7 @@ export async function buildShowcaseModel(
 
 export type MenuPreviewSpec =
   | { kind: 'era'; era: AssaultEra }
-  | { kind: 'planet'; mapId: AssaultMapId | 'tatooine' | 'malastare' }
+  | { kind: 'planet'; mapId: AssaultMapId | 'tatooine' | 'malastare' | 'tython' }
   | { kind: 'faction'; era: AssaultEra; faction: AssaultFaction }
   | { kind: 'ship'; variant: ShipVariant; livery?: FiresprayLivery }
   | { kind: 'speeder'; id: AirspeederId }
@@ -2086,15 +2170,22 @@ export class MenuPreview3D {
           return;
         }
         // Campaign / Tython / Tython Free Roam / Act IV Monolith:
-        // 3D Mace Windu standing before the towering Obsidian Monolith (spoiler-free)
+        // Mandalorian Orbital Tython Globe for Tython modes; Mace + Monolith for Campaign / Act IV (spoiler-free)
+        const isTython = spec.id === 'escape_order_tython' || spec.id === 'tython_free_roam';
+        if (isTython) {
+          const diorama = await buildPlanetDiorama('tython', mob);
+          if (tok !== this.loadToken) return;
+          this.mountNormalized(diorama.root, false, 2.35);
+          this.activeAnimate = diorama.animate;
+          return;
+        }
         const maceSrc = await loadMaceWinduSource(mob);
         if (tok !== this.loadToken) return;
         const grp = new THREE.Group();
-        const isTython = spec.id === 'escape_order_tython' || spec.id === 'tython_free_roam';
         const monolith = new THREE.Mesh(
           new THREE.BoxGeometry(1.05, 3.6, 0.52),
           new THREE.MeshStandardMaterial({
-            color: isTython ? 0x1c2838 : 0x12101a,
+            color: 0x12101a,
             roughness: 0.28,
             metalness: 0.65,
           }),
@@ -2103,7 +2194,7 @@ export class MenuPreview3D {
         const runeGlow = new THREE.Mesh(
           new THREE.BoxGeometry(0.16, 2.65, 0.56),
           new THREE.MeshBasicMaterial({
-            color: isTython ? 0x62e8ff : 0xc254ff,
+            color: 0xc254ff,
             transparent: true,
             opacity: 0.85,
           }),
@@ -2116,7 +2207,7 @@ export class MenuPreview3D {
         plinth.position.y = -0.12;
         grp.add(monolith, runeGlow, plinth);
 
-        const saber = new Saber(isTython ? 0xeef8ff : 0xb84cff, false);
+        const saber = new Saber(0xb84cff, false);
         saber.on = true;
         saber.group.position.set(-0.34, 1.05, 0.86);
         saber.group.rotation.set(0.45, 0, -0.26);

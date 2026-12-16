@@ -9930,10 +9930,17 @@ export class StarshipAssaultMode {
     this.hostileMissileSearchT[1] = 0;
   }
 
-  /** Pick an enemy starfighter in launch position. Clone Wars Tri-Fighters may answer with a buzz-droid discord missile. */
+  /** Pick an enemy starfighter in launch position. Clone Wars Tri-Fighters / CIS interceptors launch buzz-droid discord pods! */
   private tryLaunchHostileMissile(ship: Ship, relaxed: boolean): boolean {
     const faction = ship.isSecondaryPlayer ? this.p2Faction : this.playerFaction;
-    const wantDiscord = this.era === 'clone_wars' && Math.random() < 0.5;
+    const isEta2 = ship.isEta2Interceptor;
+    const isCloneWarsBuzzMap =
+      this.era === 'clone_wars' ||
+      this.mapId === 'coruscant' ||
+      this.mapId === 'kamino' ||
+      this.mapId === 'lucrehulk_dock' ||
+      this.mapId === 'geonosis';
+    const wantDiscord = isCloneWarsBuzzMap && Math.random() < (isEta2 ? 0.80 : 0.55);
     let best: AssaultAIFighter | null = null;
     let bestScore = -Infinity;
     for (const f of this.fighters) {
@@ -9945,7 +9952,8 @@ export class StarshipAssaultMode {
       const facing = _wB.dot(_wA) / d;
       if (!relaxed && facing < 0.25) continue;
       let score = facing * 1.4 - Math.abs(d - 400) / 420 + Math.random() * 0.5;
-      if (wantDiscord && f.variant === 'tridroid') score += 4;
+      if (wantDiscord && f.variant === 'tridroid') score += 4.5;
+      else if (wantDiscord && f.variant === 'vulture') score += 2.0;
       if (score > bestScore) {
         bestScore = score;
         best = f;
@@ -9953,7 +9961,8 @@ export class StarshipAssaultMode {
     }
     if (!best) return false;
 
-    const kind: HostileMissile['kind'] = wantDiscord && best.variant === 'tridroid' ? 'discord' : 'homing';
+    const kind: HostileMissile['kind'] =
+      wantDiscord && (best.variant === 'tridroid' || (isEta2 && best.variant === 'vulture')) ? 'discord' : 'homing';
     const dir = new THREE.Vector3().copy(ship.pos).sub(best.pos).normalize();
     const fwd = _wB.set(0, 0, 1).applyQuaternion(best.quat);
     dir.lerp(fwd, 0.45).normalize();
@@ -9998,7 +10007,10 @@ export class StarshipAssaultMode {
         this.game.hud?.notice('Shields repelled Buzz Droids!', '#6ae4ff', 2.4, p2);
         this.game.hud?.toast('Shields repelled Buzz Droids!', '#6ae4ff');
       } else {
-        this.game.hud?.toast('BUZZ DROIDS ON HULL - BOOST / FOLD WINGS TO CRUSH!', '#ffb02e');
+        const msg = ship.isEta2Interceptor
+          ? 'BUZZ DROIDS ON WINGS! HIT BOOST (SHIFT) TO CRUSH WITH S-FOILS!'
+          : 'BUZZ DROIDS ON HULL - BOOST / FOLD WINGS TO CRUSH!';
+        this.game.hud?.toast(msg, '#ffb02e');
       }
       this.explodeHostileMissile(i, 0.7);
       return;
@@ -10030,7 +10042,10 @@ export class StarshipAssaultMode {
       const busy = ship.buzzDroidTimeLeft > 0 || ship.isRadarHidden || this.hostileMissiles.some((m) => m.target === ship);
       this.hostileMissileSearchT[p] += 1.5;
       if (!busy && this.tryLaunchHostileMissile(ship, this.hostileMissileSearchT[p] > 9)) {
-        this.hostileMissileCD[p] = MISSILE_INTERVAL_MIN + Math.random() * MISSILE_INTERVAL_SPAN;
+        const eta2CloneWars = ship.isEta2Interceptor && this.era === 'clone_wars';
+        this.hostileMissileCD[p] = eta2CloneWars
+          ? 42 + Math.random() * 26
+          : MISSILE_INTERVAL_MIN + Math.random() * MISSILE_INTERVAL_SPAN;
         this.hostileMissileSearchT[p] = 0;
       } else {
         this.hostileMissileCD[p] = 1.5;

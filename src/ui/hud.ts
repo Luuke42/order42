@@ -864,14 +864,25 @@ export class HUD {
       this.el['missionObj'].style.transform = 'none';
       this.el['missionObj'].style.top = '';
       const obj = camp.getObjective();
-      this.set(
-        'zoneName',
-        obj.completed
-          ? 'Escape the Order / Act III Complete'
-          : obj.act === 3
-            ? 'Escape the Order / Act III - Tython'
-            : `Escape the Order / Act ${obj.act}`,
-      );
+      const tyComp = camp.getTythonCompassStatus();
+      if (tyComp) {
+        const camFwd = _hudCamFwd.set(0, 0, -1).applyQuaternion(game.camera.quaternion);
+        const deg = (Math.round(((Math.atan2(camFwd.x, -camFwd.z) * 180) / Math.PI + 360) % 360) + 360) % 360;
+        const card = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8];
+        this.set(
+          'zoneName',
+          `${tyComp.zoneLabel} | HDG ${String(deg).padStart(3, '0')} ${card} | ${tyComp.nearestPoi} ${tyComp.nearestDist}M | ALT ${tyComp.altitude}M`,
+        );
+      } else {
+        this.set(
+          'zoneName',
+          obj.completed
+            ? 'Escape the Order / Act III Complete'
+            : obj.act === 3
+              ? 'Escape the Order / Act III - Tython'
+              : `Escape the Order / Act ${obj.act}`,
+        );
+      }
       const progBar =
         obj.progressLabel && typeof obj.progressPct === 'number'
           ? `<div style="font-size:9.5px;margin-top:5px;color:#d8b8ff;font-weight:700">${obj.progressLabel} (${obj.progressPct}%)</div>` +
@@ -1530,6 +1541,11 @@ export class HUD {
         const d = c.pos.distanceTo(camPos);
         if (d < 2200) contacts.push({ ...c, dist: d });
       }
+    } else if (this.game.campaign?.isTythonFreeFlight()) {
+      for (const c of this.game.campaign.getTythonRadarContacts()) {
+        const d = c.pos.distanceTo(camPos);
+        if (d < 4200) contacts.push({ ...c, dist: d });
+      }
     } else if (inSpace && this.game.space) {
       for (const c of this.game.space.getRadarContacts()) {
         const d = c.pos.distanceTo(camPos);
@@ -2161,7 +2177,10 @@ export class HUD {
 
     if (s.buzzDroidTimeLeft > 0) {
       const on = Math.sin(now * 15) > -0.35;
-      banner('BUZZ DROIDS ON HULL - BOOST / FOLD WINGS TO CRUSH!', on ? '#ffb02e' : '#ff5a34', on ? 1 : 0.72, s.hull / Math.max(1, s.spec.maxHull));
+      const buzzText = s.isEta2Interceptor
+        ? 'BUZZ DROIDS ON WINGS! HIT BOOST (SHIFT) TO CRUSH WITH S-FOILS!'
+        : 'BUZZ DROIDS ON HULL - BOOST / FOLD WINGS TO CRUSH!';
+      banner(buzzText, on ? '#ffb02e' : '#ff5a34', on ? 1 : 0.72, s.hull / Math.max(1, s.spec.maxHull));
     }
 
     if (inAssault) {

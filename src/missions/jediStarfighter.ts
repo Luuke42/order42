@@ -424,6 +424,7 @@ export class JediStarfighterMission {
   private elapsed = 0;
   private combatTime = 0;
   private respawnTimer = 0;
+  private buzzPodCD = 32;
   private dustAcc = 0;
   private rnd = mulberry32(4202);
 
@@ -1959,11 +1960,33 @@ export class JediStarfighterMission {
       return;
     }
 
+    const ship = this.game.activeShip;
     if (!this.completed && !this.failed) {
       this.combatTime += dt;
+      if (ship && ship.state === 'flying' && ship.occupied && ship.buzzDroidTimeLeft <= 0) {
+        this.buzzPodCD -= dt;
+        if (this.buzzPodCD <= 0) {
+          const triNear = this.enemies.find(
+            (e) => e.alive && e.active && e.kind === 'tridroid' && e.pos.distanceTo(ship.pos) < 420,
+          );
+          if (triNear) {
+            this.buzzPodCD = 46 + Math.random() * 24;
+            const res = ship.receiveBuzzDroids();
+            if (res === 'repelled') {
+              this.game.hud.notice('Shields repelled Buzz Droids!', '#6ae4ff', 2.2);
+            } else {
+              const msg = ship.isEta2Interceptor
+                ? 'BUZZ DROIDS ON WINGS! HIT BOOST (SHIFT) TO CRUSH WITH S-FOILS!'
+                : 'BUZZ DROIDS ON HULL - BOOST / FOLD WINGS TO CRUSH!';
+              this.game.hud.toast(msg, '#ffb02e');
+            }
+          } else {
+            this.buzzPodCD = 3.0;
+          }
+        }
+      }
     }
 
-    const ship = this.game.activeShip;
     if (this.skyDome) {
       this.skyDome.position.copy(this.game.camera.position);
     }

@@ -22,7 +22,7 @@ export const TYTHON_SUN_DIR = new THREE.Vector3().setFromSphericalCoords(
   THREE.MathUtils.degToRad(205),
 );
 
-const TERRAIN_HALF = 1200;
+const TERRAIN_HALF = 3600;
 
 export interface TythonHeightField {
   texture: THREE.DataTexture;
@@ -39,6 +39,7 @@ export interface TythonSharedUniforms {
   uSunCol: { value: THREE.Color };
   uSkyCol: { value: THREE.Color };
   uStorm: { value: number };
+  uSpaceBlend: { value: number };
 }
 
 const HEIGHT_GLSL = /* glsl */ `
@@ -122,6 +123,7 @@ export function createTythonSharedUniforms(field: TythonHeightField): TythonShar
     uSunCol: { value: new THREE.Color(1.0, 0.9, 0.72) },
     uSkyCol: { value: new THREE.Color(0x6e9bc2) },
     uStorm: { value: 0 },
+    uSpaceBlend: { value: 0 },
   };
 }
 
@@ -145,8 +147,8 @@ export function addTerrainValleyAO(geo: THREE.BufferGeometry, segs: number): voi
   geo.setAttribute('aAO', new THREE.BufferAttribute(ao, 1));
 }
 
-/** Upgrade the vertex-colored Tython terrain material to a world-space tri-planar photogrammetry PBR blend. */
-export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial): void {
+/** Upgrade the vertex-colored Tython terrain material to a world-space tri-planar photogrammetry PBR blend with subtle planetary horizon curvature. */
+export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, shared?: TythonSharedUniforms): void {
   const uSand = getTerrainPhotoUniform('tatooine_sand');
   const uBasalt = getTerrainPhotoUniform('sullust_basalt');
   const uStone = getTerrainPhotoUniform('tatooine_sandstone');
@@ -156,10 +158,12 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial): v
     shader.uniforms.uTexBasalt = uBasalt;
     shader.uniforms.uTexStone = uStone;
     shader.uniforms.uTexSnow = uSnow;
+    shader.uniforms.uCam = shared ? shared.uCam : { value: new THREE.Vector3() };
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
+        uniform vec3 uCam;
         attribute float aAO;
         varying vec3 vTyWPos;
         varying vec3 vTyWNrm;
@@ -168,7 +172,12 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial): v
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        vTyWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vec3 tyWorldRaw = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vec2 tyHorD = tyWorldRaw.xz - uCam.xz;
+        float tyHorD2 = dot(tyHorD, tyHorD);
+        float tyCurve = max(0.0, tyHorD2 - 129600.0) * 0.000024;
+        transformed.y -= tyCurve;
+        vTyWPos = tyWorldRaw;
         vTyWNrm = normalize(mat3(modelMatrix) * objectNormal);
         vTyAO = aAO;`,
       );
@@ -260,6 +269,7 @@ export function createTythonWaterMaterial(
     shader.uniforms.uWindWake = wakeUniforms.uWindWake;
     const gerstner = /* glsl */ `
       uniform float uTime;
+      uniform vec3 uCam;
       uniform vec4 uWindWake[6];
       uniform float uStorm;
       ${HEIGHT_GLSL}
@@ -313,6 +323,8 @@ export function createTythonWaterMaterial(
         }
         transformed += tyDisp;
         transformed.y += wakeDisp;
+        vec2 tyWatD = tyWp0.xz - uCam.xz;
+        transformed.y -= max(0.0, dot(tyWatD, tyWatD) - 129600.0) * 0.000024;
         vWaterWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
         vWakeRipple = clamp(wakeGlow, 0.0, 1.5);
         vWaveCrest = clamp(tyDisp.y / max(0.25, 1.4 * tyAmp) * 0.5 + 0.5, 0.0, 1.0);`,
@@ -402,7 +414,17 @@ export interface TythonSkyHandle {
   group: THREE.Group;
   ashla: MoonHandle;
   bogan: MoonHandle;
-  setAtmosphere(zenith: THREE.Color, horizon: THREE.Color, storm: number, mono: number, flash: number, flashCol: THREE.Color): void;
+  setAtmosphere(
+    zenith: THREE.Color,
+    horizon: THREE.Color,
+    storm: number,
+    mono: number,
+    flash: number,
+    flashCol: THREE.Color,
+    sunDir?: THREE.Vector3,
+    spaceBlend?: number,
+    nightAmt?: number,
+  ): void;
   update(time: number): void;
 }
 
@@ -429,9 +451,11 @@ export function createTythonSky(isMobile: boolean): TythonSkyHandle {
     uMono: { value: 0 },
     uFlash: { value: 0 },
     uFlashCol: { value: new THREE.Color(0xcce8ff) },
+    uSpaceBlend: { value: 0 },
+    uNight: { value: 0 },
   };
   const dome = new THREE.Mesh(
-    new THREE.SphereGeometry(5200, isMobile ? 32 : 48, isMobile ? 20 : 28),
+    new THREE.SphereGeometry(7600, isMobile ? 32 : 48, isMobile ? 20 : 28),
     new THREE.ShaderMaterial({
       uniforms,
       side: THREE.BackSide,
@@ -453,6 +477,8 @@ export function createTythonSky(isMobile: boolean): TythonSkyHandle {
         uniform float uMono;
         uniform float uFlash;
         uniform vec3 uFlashCol;
+        uniform float uSpaceBlend;
+        uniform float uNight;
         varying vec3 vDir;
         ${CELESTIAL_GLSL_NOISE}
         void main() {
@@ -462,20 +488,22 @@ export function createTythonSky(isMobile: boolean): TythonSkyHandle {
           float mu = dot(d, L);
           float hor = pow(1.0 - clamp(y, 0.0, 1.0), 4.0);
           vec3 col = mix(uZenith, uHorizon, hor);
-          if (y < 0.0) col = mix(uHorizon, uHorizon * 0.84, clamp(-y * 4.0, 0.0, 1.0));
-          // Rayleigh phase shaping + warm Mie forward scattering around the sun
+          if (y < 0.0) col = mix(uHorizon, uHorizon * 0.72, clamp(-y * 4.0, 0.0, 1.0));
+          // Rayleigh phase shaping + warm Mie forward scattering around the orbiting sun
+          float sunUp = smoothstep(-0.18, 0.14, L.y);
+          float dusk = exp(-pow((L.y - 0.04) / 0.16, 2.0));
           col *= 0.84 + 0.16 * (0.75 * (1.0 + mu * mu));
-          vec3 sunCol = vec3(1.0, 0.86, 0.62);
-          float mie = pow(max(mu, 0.0), 6.0) * 0.3 + pow(max(mu, 0.0), 48.0) * 0.55;
-          col += sunCol * mie * (1.0 - uStorm * 0.75) * (0.55 + 0.45 * hor);
+          vec3 sunCol = mix(vec3(1.0, 0.88, 0.68), vec3(1.0, 0.42, 0.18), dusk * 0.82);
+          float mie = pow(max(mu, 0.0), 6.0) * 0.34 + pow(max(mu, 0.0), 48.0) * 0.6;
+          col += sunCol * mie * (1.0 - uStorm * 0.75) * (0.55 + 0.45 * hor) * sunUp * (1.0 - uSpaceBlend * 0.7);
           // Brooding storm banks: western AT-AT cliffs (-X) & northern Monolith peak (-Z)
           vec2 hz = normalize(d.xz + vec2(1e-5));
           float westM = smoothstep(0.35, 0.92, dot(hz, vec2(-1.0, 0.0)));
           float northM = smoothstep(0.6, 0.97, dot(hz, vec2(0.0, -1.0)));
-          float storm = clamp(max(westM * 0.72, northM * 0.85) * 0.75 + uStorm + uMono * 0.9, 0.0, 1.0);
+          float storm = clamp(max(westM * 0.72, northM * 0.85) * 0.75 + uStorm + uMono * 0.9, 0.0, 1.0) * (1.0 - uSpaceBlend);
           float cloudA = 0.0;
           vec3 cloudCol = vec3(0.0);
-          if (y > 0.0) {
+          if (y > 0.0 && uSpaceBlend < 0.95) {
             vec2 uv = d.xz / (y + 0.09) * 0.9;
             vec2 drift = vec2(uTime * 0.006, uTime * 0.0025);
             vec3 q = vec3(uv + drift, uTime * 0.004);
@@ -486,16 +514,31 @@ export function createTythonSky(isMobile: boolean): TythonSkyHandle {
             vec2 sunUv = normalize(L.xz + vec2(1e-5));
             float towardSun = cFbm3(vec3(uv + drift + sunUv * 0.07, uTime * 0.004) * 1.1);
             float shade = smoothstep(-0.02, 0.22, base - towardSun + 0.06);
-            vec3 litC = mix(vec3(1.0, 0.97, 0.93), vec3(1.0, 0.86, 0.66), pow(max(mu, 0.0), 3.0));
-            vec3 darkC = mix(vec3(0.5, 0.57, 0.68), vec3(0.13, 0.15, 0.2), storm);
+            vec3 dayLit = mix(vec3(1.0, 0.97, 0.93), vec3(1.0, 0.56, 0.30), dusk * 0.85);
+            vec3 litC = mix(dayLit, vec3(0.24, 0.30, 0.42), uNight);
+            vec3 darkC = mix(mix(vec3(0.5, 0.57, 0.68), vec3(0.08, 0.11, 0.17), uNight), vec3(0.13, 0.15, 0.2), storm);
             cloudCol = mix(darkC, litC * (1.0 - storm * 0.62), shade);
-            cloudCol += sunCol * pow(max(mu, 0.0), 12.0) * (1.0 - dens) * 1.4;
-            cloudA = dens * smoothstep(0.0, 0.12, y) * mix(1.0, 0.72, hor);
+            cloudCol += sunCol * pow(max(mu, 0.0), 12.0) * (1.0 - dens) * 1.3 * sunUp;
+            cloudA = dens * smoothstep(0.0, 0.12, y) * mix(1.0, 0.72, hor) * (1.0 - uSpaceBlend);
           }
           col = mix(col, cloudCol, cloudA);
           col = mix(col, col * vec3(0.42, 0.46, 0.56), storm * 0.62 * (1.0 - cloudA * 0.3));
-          // Sun disc behind clouds
-          col += sunCol * pow(max(mu, 0.0), 1400.0) * 6.0 * (1.0 - cloudA) * (1.0 - uStorm);
+          // Seamless ascent to deep cobalt -> outer space black + crisp procedural starfield
+          vec3 spaceBg = vec3(0.004, 0.007, 0.016);
+          col = mix(col, spaceBg, smoothstep(0.08, 0.92, uSpaceBlend));
+          float starVis = clamp(max(uSpaceBlend * 1.15, uNight * smoothstep(0.04, 0.35, y) * (1.0 - cloudA * 0.88) * (1.0 - storm)), 0.0, 1.0);
+          if (starVis > 0.01) {
+            vec3 sCell = floor(d * 240.0);
+            vec3 sRnd = cHash33(sCell);
+            float starOn = step(0.986, sRnd.x);
+            vec3 sCtr = normalize(sCell + 0.2 + sRnd * 0.6);
+            float starSharp = smoothstep(0.0026, 0.0005, length(d - sCtr));
+            float tw = 0.78 + 0.22 * sin(uTime * 2.2 + sRnd.y * 40.0);
+            vec3 sTint = mix(vec3(0.76, 0.88, 1.0), vec3(1.0, 0.90, 0.74), sRnd.z);
+            col += sTint * starOn * starSharp * tw * starVis * 1.6;
+          }
+          // Sun disc (crisp in space, filtered through clouds in atmosphere)
+          col += mix(sunCol, vec3(1.0, 0.98, 0.92), uSpaceBlend) * pow(max(mu, 0.0), 1400.0) * 6.0 * (1.0 - cloudA) * (1.0 - uStorm * (1.0 - uSpaceBlend)) * max(sunUp, uSpaceBlend);
           // Warm golden sun shafts radiating through cloud gaps
           vec3 upv = abs(L.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
           vec3 t1 = normalize(cross(upv, L));
@@ -503,7 +546,7 @@ export function createTythonSky(isMobile: boolean): TythonSkyHandle {
           float ang = atan(dot(d, t2), dot(d, t1));
           float shafts = 0.5 + 0.5 * sin(ang * 21.0 + cNoise3(vec3(ang * 3.0, uTime * 0.05, 0.0)) * 6.0);
           shafts = shafts * shafts * shafts;
-          col += sunCol * shafts * pow(max(mu, 0.0), 3.0) * 0.24 * (1.0 - uStorm) * (0.35 + 0.65 * cloudA);
+          col += sunCol * shafts * pow(max(mu, 0.0), 3.0) * 0.22 * (1.0 - uStorm) * (0.35 + 0.65 * cloudA) * sunUp * (1.0 - uSpaceBlend);
           col = mix(col, uFlashCol, uFlash * (0.15 + 0.45 * storm));
           gl_FragColor = vec4(col, 1.0);
           #include <colorspace_fragment>
@@ -516,25 +559,25 @@ export function createTythonSky(isMobile: boolean): TythonSkyHandle {
   followCamera(dome);
   group.add(dome);
 
-  // Ashla (Light Side) high over the southern ocean bay; Bogan (Dark Side) over the western temples
-  const ashlaDir = new THREE.Vector3(0.3, 0.6, 0.74).normalize();
-  const boganDir = new THREE.Vector3(-0.6, 0.46, 0.65).normalize();
+  // Tidally locked Ashla direction matches physical orbital Ashla moon at (480, 2650, -620); Bogan opposite in western sky
+  const ashlaDir = new THREE.Vector3(480, 2650, -620).normalize();
+  const boganDir = new THREE.Vector3(-0.62, 0.44, 0.65).normalize();
   const skyTint = new THREE.Color(0x6e9bc2);
-  const ashla = createMoon({ kind: 'ashla', radius: 300, lightDir: TYTHON_SUN_DIR, skyTint, skyBlend: 0.5, segments: isMobile ? 40 : 64, seed: 2.3 });
+  const ashla = createMoon({ kind: 'ashla', radius: 340, lightDir: TYTHON_SUN_DIR, skyTint, skyBlend: 0.48, segments: isMobile ? 40 : 64, seed: 2.3 });
   const bogan = createMoon({
     kind: 'bogan',
-    radius: 220,
-    lightDir: crescentLightDir(boganDir, TYTHON_SUN_DIR, 0.2),
+    radius: 230,
+    lightDir: crescentLightDir(boganDir, TYTHON_SUN_DIR, 0.25),
     skyTint,
-    skyBlend: 0.38,
+    skyBlend: 0.36,
     segments: isMobile ? 36 : 56,
     seed: 5.7,
   });
-  ashla.mesh.position.copy(ashlaDir).multiplyScalar(4600);
-  bogan.mesh.position.copy(boganDir).multiplyScalar(4600);
-  const ashlaGlow = createGlowSprite(0xa8ecff, 1500, 0.3);
+  ashla.mesh.position.copy(ashlaDir).multiplyScalar(6200);
+  bogan.mesh.position.copy(boganDir).multiplyScalar(6200);
+  const ashlaGlow = createGlowSprite(0xa8ecff, 1800, 0.28);
   ashlaGlow.position.copy(ashla.mesh.position);
-  const boganGlow = createGlowSprite(0xff6a28, 760, 0.16);
+  const boganGlow = createGlowSprite(0xff6a28, 860, 0.16);
   boganGlow.position.copy(bogan.mesh.position);
   for (const o of [ashla.mesh, bogan.mesh, ashlaGlow, boganGlow]) {
     o.renderOrder = -19;
@@ -546,15 +589,30 @@ export function createTythonSky(isMobile: boolean): TythonSkyHandle {
     group,
     ashla,
     bogan,
-    setAtmosphere(zenith, horizon, storm, mono, flash, flashCol) {
+    setAtmosphere(zenith, horizon, storm, mono, flash, flashCol, sunDir, spaceBlend = 0, nightAmt = 0) {
       uniforms.uZenith.value.copy(zenith);
       uniforms.uHorizon.value.copy(horizon);
       uniforms.uStorm.value = storm;
       uniforms.uMono.value = mono;
       uniforms.uFlash.value = flash;
       uniforms.uFlashCol.value.copy(flashCol);
+      uniforms.uSpaceBlend.value = spaceBlend;
+      uniforms.uNight.value = nightAmt;
+      if (sunDir) {
+        uniforms.uSunDir.value.copy(sunDir).normalize();
+        ashla.uniforms.uLightDir.value.copy(uniforms.uSunDir.value);
+        bogan.uniforms.uLightDir.value.copy(uniforms.uSunDir.value);
+      }
       ashla.uniforms.uSkyTint.value.copy(horizon);
       bogan.uniforms.uSkyTint.value.copy(horizon);
+      ashla.uniforms.uSkyBlend.value = THREE.MathUtils.lerp(0.48 * (1 - nightAmt * 0.85), 0.0, spaceBlend);
+      bogan.uniforms.uSkyBlend.value = THREE.MathUtils.lerp(0.36 * (1 - nightAmt * 0.85), 0.0, spaceBlend);
+      // Fade sky-dome Ashla billboard out as physical landable Ashla moon becomes close & visible in space!
+      const skyAshlaVis = 1 - THREE.MathUtils.smoothstep(spaceBlend, 0.12, 0.45);
+      ashla.uniforms.uVisibility.value = skyAshlaVis;
+      ashlaGlow.material.opacity = 0.28 * skyAshlaVis;
+      ashla.mesh.visible = skyAshlaVis > 0.01;
+      ashlaGlow.visible = skyAshlaVis > 0.01;
     },
     update(time) {
       uniforms.uTime.value = time;
@@ -1219,4 +1277,128 @@ export function buildTythonSeaStacks(heightAt: (x: number, z: number) => number,
     out.push(m);
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Winding highland rivers with animated current foam (pure ShaderMaterial, zero lights)
+// ---------------------------------------------------------------------------------------------
+
+export interface TythonRiverSpec {
+  points: readonly [number, number][];
+  width: number;
+}
+
+export function buildTythonRivers(
+  rivers: readonly TythonRiverSpec[],
+  heightAt: (x: number, z: number) => number,
+  shared: TythonSharedUniforms,
+): THREE.Mesh | null {
+  const parts: THREE.BufferGeometry[] = [];
+  for (const rv of rivers) {
+    if (rv.points.length < 2) continue;
+    const curve = new THREE.CatmullRomCurve3(
+      rv.points.map(([x, z]) => new THREE.Vector3(x, 0, z)),
+    );
+    const steps = rv.points.length * 14;
+    const pts = curve.getPoints(steps);
+    const pos: number[] = [];
+    const uvs: number[] = [];
+    const idx: number[] = [];
+    let accLen = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const prev = pts[Math.max(0, i - 1)];
+      const next = pts[Math.min(pts.length - 1, i + 1)];
+      if (i > 0) accLen += p.distanceTo(prev);
+      const tx = next.x - prev.x;
+      const tz = next.z - prev.z;
+      const tLen = Math.hypot(tx, tz) || 1;
+      const nx = -tz / tLen;
+      const nz = tx / tLen;
+      const w = rv.width * (0.7 + 0.55 * (i / (pts.length - 1)));
+      const lx = p.x - nx * w;
+      const lz = p.z - nz * w;
+      const rx = p.x + nx * w;
+      const rz = p.z + nz * w;
+      const cy = Math.max(0.18, heightAt(p.x, p.z) + 0.85);
+      const ly = Math.max(0.18, Math.min(cy + 0.35, heightAt(lx, lz) + 0.55));
+      const ry = Math.max(0.18, Math.min(cy + 0.35, heightAt(rx, rz) + 0.55));
+      const base = i * 2;
+      pos.push(lx, ly, lz, rx, ry, rz);
+      uvs.push(0, accLen * 0.04, 1, accLen * 0.04);
+      if (i < pts.length - 1) {
+        idx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    parts.push(g);
+  }
+  if (parts.length === 0) return null;
+  const merged = mergeGeometries(parts)!;
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: shared.uTime,
+      uCam: shared.uCam,
+      uSunDir: shared.uSunDir,
+      uSunCol: shared.uSunCol,
+      uSkyCol: shared.uSkyCol,
+    },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      uniform vec3 uCam;
+      varying vec2 vUv;
+      varying vec3 vWPos;
+      void main() {
+        vUv = uv;
+        vec3 wp = (modelMatrix * vec4(position, 1.0)).xyz;
+        vec2 hd = wp.xz - uCam.xz;
+        wp.y -= max(0.0, dot(hd, hd) - 129600.0) * 0.000024;
+        vWPos = wp;
+        gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunCol;
+      uniform vec3 uSkyCol;
+      varying vec2 vUv;
+      varying vec3 vWPos;
+      ${NOISE2_GLSL}
+      void main() {
+        vec2 flow = vec2(vUv.x * 4.5, vUv.y * 2.2 - uTime * 1.45);
+        float n1 = tyNoise2(flow * 2.4);
+        float n2 = tyNoise2(flow * 6.2 + vec2(3.1, -uTime * 1.1));
+        float bank = min(vUv.x, 1.0 - vUv.x);
+        float edgeAlpha = smoothstep(0.0, 0.16, bank);
+        float bankFoam = (1.0 - smoothstep(0.05, 0.24, bank)) * smoothstep(0.32, 0.72, n1);
+        float rapidFoam = smoothstep(0.66, 0.90, n1 * 0.55 + n2 * 0.45) * 0.72;
+        float foam = clamp(bankFoam + rapidFoam, 0.0, 1.0);
+        vec3 deepC = vec3(0.06, 0.34, 0.42);
+        vec3 shallowC = vec3(0.16, 0.64, 0.66);
+        vec3 col = mix(deepC, shallowC, 0.4 + 0.45 * n1);
+        vec3 V = normalize(cameraPosition - vWPos);
+        vec3 N = normalize(vec3((n1 - 0.5) * 0.25, 1.0, (n2 - 0.5) * 0.25));
+        vec3 L = normalize(uSunDir);
+        float fres = 0.04 + 0.96 * pow(1.0 - max(dot(N, V), 0.0), 4.0);
+        float spec = pow(max(dot(reflect(-L, N), V), 0.0), 96.0);
+        col = mix(col, uSkyCol * 0.95, fres * 0.5);
+        col += uSunCol * spec * 1.35;
+        col = mix(col, vec3(0.92, 0.98, 1.0) * (0.55 + 0.45 * max(L.y, 0.1)), foam);
+        gl_FragColor = vec4(col, edgeAlpha * (0.78 + foam * 0.22));
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  const mesh = new THREE.Mesh(merged, mat);
+  mesh.renderOrder = 2;
+  mesh.frustumCulled = false;
+  mesh.userData.noShadow = true;
+  return mesh;
 }
