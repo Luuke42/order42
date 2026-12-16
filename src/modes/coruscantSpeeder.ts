@@ -51,15 +51,15 @@ export const CORUSCANT_MODES: CoruscantModeMeta[] = [
   {
     id: 'chase',
     name: 'Episode II: Zam Wesell Chase',
-    subtitle: 'High Senate Spires / 440 m Freefall Dive / Deep Fog Power Couplings / Outlander Neon',
-    stats: 'High-to-Deep Vertical Pursuit | Volumetric Canyon Floor Fog | Blaster Takedown',
+    subtitle: 'Midnight Senate Spires / 440 m Freefall Dive / Glowing Undercity Arteries / Outlander Neon',
+    stats: 'Ep. II Night Pursuit | Cruisers, Holo Pillars & Fly-Through Tunnels | Blaster Takedown',
     accent: '#ffd24c',
   },
   {
     id: 'freeroam',
     name: 'Coruscant Skylanes: Infinite Free-Roam',
-    subtitle: 'Endless Procedural Ecumenopolis / 6 Vertical Levels / New York Race Canyon Floor Fog',
-    stats: 'Infinite Streaming Megacity | High Spires to Deep Fog Chasms | Press G for Chase',
+    subtitle: 'Midnight Ecumenopolis / 9-Tier Traffic / The Works Gas Flares / 5-Color Lower Districts',
+    stats: 'Infinite Night Megacity | Capital Cruisers & Building Tunnels | Press G for Chase',
     accent: '#5ce8ff',
   },
 ];
@@ -189,6 +189,25 @@ interface ProceduralCouplingSpec {
   seed: number;
 }
 
+interface HoloPillarSpec {
+  pos: THREE.Vector3;
+  radius: number;
+  height: number;
+  colorHex: number;
+  seed: number;
+}
+
+interface BuildingTunnelSpec {
+  key: string;
+  axis: 'x' | 'z';
+  cx: number;
+  cy: number;
+  cz: number;
+  halfW: number;
+  halfH: number;
+  halfL: number;
+}
+
 interface ProceduralBlockData {
   gx: number;
   gz: number;
@@ -206,6 +225,11 @@ interface ProceduralBlockData {
   spires: THREE.Matrix4[];
   bridgeMats: THREE.Matrix4[];
   neons: { m: THREE.Matrix4; c: THREE.Color }[];
+  pipes: { m: THREE.Matrix4; c: THREE.Color }[];
+  tanks: { m: THREE.Matrix4; c: THREE.Color }[];
+  flarePositions: THREE.Vector3[];
+  holoPillars: HoloPillarSpec[];
+  tunnel: BuildingTunnelSpec | null;
   coupling: ProceduralCouplingSpec | null;
   gatePos: THREE.Vector3 | null;
   gateYaw: number;
@@ -225,6 +249,37 @@ interface TrafficCar {
   scaleY: number;
   scaleZ: number;
   nearMissCD: number;
+}
+
+interface LargeCruiser {
+  axis: 'x' | 'z';
+  dir: 1 | -1;
+  avenueMod: number;
+  laneOffset: number;
+  y: number;
+  s: number;
+  speed: number;
+  len: number;
+  wid: number;
+  hgt: number;
+  nearMissCD: number;
+}
+
+interface PooledGasFlare {
+  group: THREE.Group;
+  pos: THREE.Vector3;
+}
+
+interface PooledHoloPillar {
+  group: THREE.Group;
+  outerMat: THREE.ShaderMaterial;
+  innerMat: THREE.ShaderMaterial;
+  ringMat: THREE.MeshBasicMaterial;
+}
+
+interface PooledBuildingTunnel {
+  group: THREE.Group;
+  activeSpec: BuildingTunnelSpec | null;
 }
 
 interface PooledBoostGate {
@@ -297,38 +352,88 @@ function valueNoise2D(x: number, z: number): number {
   return lerp(lerp(n00, n10, ux), lerp(n01, n11, ux), uz);
 }
 
+interface DistrictPalette {
+  id: number;
+  hex: number;
+  r: number;
+  g: number;
+  b: number;
+  colorName: string;
+  label: string;
+}
+
+const DISTRICT_PALETTES: DistrictPalette[] = [
+  { id: 0, hex: 0xff8a24, r: 1.0, g: 0.541, b: 0.141, colorName: 'Orange', label: 'Lower Galactic Arteries' },
+  { id: 1, hex: 0xee2838, r: 0.933, g: 0.157, b: 0.220, colorName: 'Crimson', label: 'Foundry Sector' },
+  { id: 2, hex: 0xff38b4, r: 1.0, g: 0.220, b: 0.706, colorName: 'Pink', label: 'Outlander Quarter' },
+  { id: 3, hex: 0x289cff, r: 0.157, g: 0.612, b: 1.0, colorName: 'Blue', label: 'Midnight Concourse' },
+  { id: 4, hex: 0x28e878, r: 0.157, g: 0.910, b: 0.471, colorName: 'Green', label: 'Bio-Works Trench' },
+];
+
+function getDistrictPaletteAt(gx: number, gz: number): DistrictPalette {
+  const cx = gx * GRID_PITCH + 100;
+  const cz = gz * GRID_PITCH + 100;
+  const px = cx / 560 + 0.25 * Math.sin(cz * 0.0022);
+  const pz = cz / 560 + 0.25 * Math.cos(cx * 0.0022);
+  const ix = Math.floor(px);
+  const iz = Math.floor(pz);
+  const idx = (((ix + iz * 2) % 5) + 5) % 5;
+  return DISTRICT_PALETTES[idx];
+}
+
 /**
- * Shared GLSL snippet that dissolves lower skyscraper walls, windows, skybridges,
- * neon signs, and pylons seamlessly into the luminous New York Race canyon floor fog!
+ * Shared GLSL 5-Color Lower-Level District Variation + Subtle Undercity Ground Haze.
+ * Keeps deep chasms crystal-clear so the glowing golden-orange street grid and multi-tier
+ * traffic rivers shine up cleanly from y = -238 m!
  */
 const GLSL_FLOOR_FOG_FUNCS = `
+vec3 corDistrictPalette(float idx) {
+  if (idx < 0.5) return vec3(1.000, 0.541, 0.141); // Orange / Amber (#ff8a24)
+  if (idx < 1.5) return vec3(0.933, 0.157, 0.220); // Reddish / Crimson (#ee2838)
+  if (idx < 2.5) return vec3(1.000, 0.220, 0.706); // Pink / Magenta (#ff38b4)
+  if (idx < 3.5) return vec3(0.157, 0.612, 1.000); // Blue / Cyan (#289cff)
+  return vec3(0.157, 0.910, 0.471);                // Green / Emerald (#28e878)
+}
+float corDistrictIdx(vec2 c) {
+  return floor(mod(mod(c.x + c.y * 2.0, 5.0) + 5.0, 5.0));
+}
+vec3 corDistrictColor(vec2 xz) {
+  vec2 p = xz / 560.0 + 0.25 * vec2(sin(xz.y * 0.0022), cos(xz.x * 0.0022));
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = smoothstep(0.22, 0.78, f);
+  vec3 c00 = corDistrictPalette(corDistrictIdx(i));
+  vec3 c10 = corDistrictPalette(corDistrictIdx(i + vec2(1.0, 0.0)));
+  vec3 c01 = corDistrictPalette(corDistrictIdx(i + vec2(0.0, 1.0)));
+  vec3 c11 = corDistrictPalette(corDistrictIdx(i + vec2(1.0, 1.0)));
+  return mix(mix(c00, c10, u.x), mix(c01, c11, u.x), u.y);
+}
 vec3 corFloorFogColor(vec3 wp) {
-  float wave = 0.5 + 0.5 * sin(wp.x * 0.0045 + cos(wp.z * 0.0042) * 1.6);
-  vec3 coolMist = vec3(0.095, 0.165, 0.305);
-  vec3 warmSmog = vec3(0.195, 0.105, 0.215);
-  return mix(coolMist, warmSmog, wave);
+  vec3 dCol = corDistrictColor(wp.xz);
+  vec3 warmAmber = vec3(0.115, 0.056, 0.024);
+  return mix(warmAmber, dCol * 0.20 + vec3(0.020, 0.014, 0.026), 0.46);
 }
 float corFloorFogAmount(float worldY) {
-  float f = 1.0 - smoothstep(-216.0, -78.0, worldY);
-  return clamp(pow(f, 1.28), 0.0, 1.0);
+  float f = 1.0 - smoothstep(-238.0, -205.0, worldY);
+  return clamp(f * 0.22, 0.0, 0.22);
 }
 `;
 
 /**
- * Custom GLSL 200-Story Coruscant Fluted Megatower Shader with Height Floor-Fog Dissolution:
- * - Dense 1.35 m x 2.05 m window grid (4x architectural micro-detail)
- * - Sculpted fluted durasteel spandrels & pilasters so buildings read as 3D metallic architecture
- * - Natural horizontal office suite clusters (~34% lit) with interior ceiling-to-floor glow gradients
- * - Golden sunset crown illumination on high spires & seamless dissolution into glowing floor fog below y = -80 m
+ * Custom GLSL Episode II Midnight Coruscant Megatower Shader:
+ * - Dark brooding midnight durasteel/gunmetal monolith facades with fluted ribs & spandrels
+ * - Crisp high-contrast illuminated window clusters, mechanical truss bands & thin glowing trim strips
+ * - 5-color lower-canyon district bounce illumination (y < +45 m) & industrial rust-steel warmth
+ * - Clear deep canyon visibility all the way down to the glowing undercity street network
  */
 function createCoruscantTowerMaterial(): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.44,
-    metalness: 0.18,
+    roughness: 0.46,
+    metalness: 0.26,
   });
   protectCustomShaderMaterial(mat);
-  mat.customProgramCacheKey = () => 'coruscant-infinite-facade-v3';
+  mat.customProgramCacheKey = () => 'coruscant-midnight-facade-v4';
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -372,15 +477,19 @@ function createCoruscantTowerMaterial(): THREE.MeshStandardMaterial {
         vec3 cN = normalize(vCorWorldNrm);
         float uWall = abs(cN.x) > abs(cN.z) ? vCorWorldPos.z : vCorWorldPos.x;
         // Architectural fluted durasteel ribbing & spandrel ledges
-        float flute = 0.82 + 0.18 * sin(uWall * 2.32);
-        float ledge = 0.86 + 0.14 * step(0.82, fract(vCorWorldPos.y / 2.05));
-        vec3 baseHull = diffuseColor.rgb * vec3(0.24, 0.28, 0.37) * flute * ledge;
-        // Golden Coruscant sunset illumination on high spires (> +140 m)
-        float sunBand = smoothstep(135.0, 430.0, vCorWorldPos.y);
-        baseHull += sunBand * vec3(0.20, 0.115, 0.056) * max(0.0, cN.x * 0.65 + cN.y * 0.45 + 0.38);
-        // Cool cyan-violet urban light-scattering in lower canyon levels
-        float deepBounce = 1.0 - smoothstep(-170.0, 50.0, vCorWorldPos.y);
-        baseHull += deepBounce * vec3(0.055, 0.082, 0.138);
+        float flute = 0.78 + 0.22 * sin(uWall * 2.32);
+        float ledge = 0.84 + 0.16 * step(0.82, fract(vCorWorldPos.y / 2.05));
+        vec3 baseHull = diffuseColor.rgb * vec3(0.075, 0.095, 0.140) * flute * ledge;
+        // Subtle warm rust/gunmetal steel shift on industrial blocks
+        float rustHint = smoothstep(1.06, 1.24, diffuseColor.r / max(0.001, diffuseColor.b));
+        baseHull = mix(baseHull, baseHull * vec3(1.26, 0.94, 0.78) + vec3(0.018, 0.008, 0.004), rustHint);
+        // Subtle cold midnight moonlit edge on tallest spires (no orange sunset wash)
+        float nightCrown = smoothstep(190.0, 480.0, vCorWorldPos.y);
+        baseHull += nightCrown * vec3(0.014, 0.022, 0.044) * max(0.0, cN.y * 0.5 + 0.5);
+        // 5-Color lower-level district bounce illumination below y = +45 m
+        float deepBounce = 1.0 - smoothstep(-215.0, 45.0, vCorWorldPos.y);
+        vec3 distCol = corDistrictColor(vCorWorldPos.xz);
+        baseHull += deepBounce * distCol * 0.15;
         diffuseColor.rgb = baseHull;`,
       )
       .replace(
@@ -388,6 +497,8 @@ function createCoruscantTowerMaterial(): THREE.MeshStandardMaterial {
         `#include <emissivemap_fragment>
         vec3 wN = normalize(vCorWorldNrm);
         float wallMask = 1.0 - smoothstep(0.45, 0.75, abs(wN.y));
+        vec3 distColEm = corDistrictColor(vCorWorldPos.xz);
+        float lowerZone = 1.0 - smoothstep(-210.0, 45.0, vCorWorldPos.y);
         if (wallMask > 0.01) {
           float uCoord = abs(wN.x) > abs(wN.z) ? vCorWorldPos.z : vCorWorldPos.x;
           float vCoord = vCorWorldPos.y;
@@ -409,40 +520,48 @@ function createCoruscantTowerMaterial(): THREE.MeshStandardMaterial {
           float paneY = smoothstep(0.20, 0.28, cellUv.y) * (1.0 - smoothstep(0.76, 0.84, cellUv.y));
           float pane = paneX * paneY * pier * (1.0 - mechFloor);
 
-          // Clustered horizontal office suites (~34% realistic occupancy instead of noisy polka-dots)
+          // Clustered horizontal office suites (~30% crisp midnight occupancy)
           vec2 suiteId = vec2(floor(cellId.x / 4.0), cellId.y);
           float hSuite = corHash2(suiteId + bSeed * 11.3);
           float hRoom = corHash2(cellId + bSeed * 17.9);
           float hFloor = corHash2(vec2(cellId.y * 0.41, bSeed.x * 3.0 + bSeed.y * 9.0));
-          float lit = step(0.48, hSuite) * step(0.28, hRoom) * step(0.18, hFloor);
+          float lit = step(0.50, hSuite) * step(0.28, hRoom) * step(0.20, hFloor);
 
           // Interior room ceiling-to-floor lighting falloff
-          float roomGrad = 0.58 + 0.55 * cellUv.y;
+          float roomGrad = 0.62 + 0.58 * cellUv.y;
 
-          vec3 warmTungsten = vec3(1.42, 0.96, 0.50);
-          vec3 senateGold = vec3(1.62, 0.78, 0.30);
-          vec3 holoCyan = vec3(0.50, 1.08, 1.52);
-          vec3 outlanderMagenta = vec3(1.38, 0.40, 0.96);
+          vec3 warmTungsten = vec3(1.58, 1.06, 0.52);
+          vec3 crispWhite = vec3(1.42, 1.48, 1.62);
+          vec3 senateGold = vec3(1.80, 0.88, 0.30);
+          vec3 holoCyan = vec3(0.45, 1.18, 1.68);
 
-          vec3 roomCol = mix(warmTungsten, holoCyan, smoothstep(0.45, 0.84, corHash2(suiteId * 1.9 + 3.7)));
-          if (hRoom > 0.87) roomCol = senateGold;
-          float neonZone = (1.0 - smoothstep(-135.0, 45.0, vCoord)) * step(0.74, hFloor);
-          roomCol = mix(roomCol, outlanderMagenta, neonZone);
+          float tonePick = corHash2(suiteId * 1.9 + 3.7);
+          vec3 roomCol = mix(warmTungsten, holoCyan, smoothstep(0.54, 0.86, tonePick));
+          if (tonePick > 0.32 && tonePick < 0.44) roomCol = crispWhite;
+          if (hRoom > 0.86) roomCol = senateGold;
 
-          // Sleek architectural trim line on mechanical floors
+          // Lower-canyon district-colored illuminated floors & neon suites
+          float distSuite = lowerZone * step(0.62, hFloor);
+          roomCol = mix(roomCol, distColEm * 1.65, distSuite);
+
+          // Crisp thin architectural trim strip on mechanical floors (tinted by district in lower levels)
           float strip = mechFloor * smoothstep(0.42, 0.50, cellUv.y) * (1.0 - smoothstep(0.54, 0.62, cellUv.y));
-          vec3 stripCol = mix(vec3(0.32, 0.92, 1.45), vec3(1.52, 0.88, 0.32), styleHash);
+          vec3 upperStrip = mix(vec3(0.38, 1.02, 1.62), vec3(1.65, 0.96, 0.34), styleHash);
+          vec3 stripCol = mix(upperStrip, distColEm * 1.68, lowerZone * 0.88);
 
           float vDist = length(vViewPosition);
-          float fineFade = 1.0 - smoothstep(260.0, 1320.0, vDist);
-          vec3 fineGlow = roomCol * (pane * lit * roomGrad * (0.48 + 0.68 * hRoom)) + stripCol * (strip * 0.65);
-          vec3 farGlow = mix(warmTungsten, holoCyan, 0.38) * (0.15 + 0.08 * sin(vCoord * 0.18));
+          float fineFade = 1.0 - smoothstep(280.0, 1420.0, vDist);
+          vec3 fineGlow = roomCol * (pane * lit * roomGrad * (0.56 + 0.74 * hRoom)) + stripCol * (strip * (0.78 + 0.45 * lowerZone));
+          vec3 farGlow = mix(warmTungsten, distColEm * 1.25, lowerZone * 0.65) * (0.14 + 0.08 * sin(vCoord * 0.18));
 
-          totalEmissiveRadiance += mix(farGlow, fineGlow, fineFade) * wallMask;
+          // Soft colored lower-district atmospheric up-bounce along canyon walls
+          vec3 wallBounce = distColEm * lowerZone * (0.085 + 0.045 * (1.0 - smoothstep(-230.0, -110.0, vCoord)));
+
+          totalEmissiveRadiance += (mix(farGlow, fineGlow, fineFade) + wallBounce) * wallMask;
         } else {
-          // Subtle rooftop landing pad / skylight glow on tower tops
+          // Subtle rooftop landing pad / skylight marker lights on dark tower roofs
           float rGrid = step(0.92, fract(vCorWorldPos.x / 9.0)) * step(0.92, fract(vCorWorldPos.z / 9.0));
-          totalEmissiveRadiance += vec3(0.95, 0.65, 0.32) * rGrid * 0.45;
+          totalEmissiveRadiance += mix(vec3(1.05, 0.72, 0.32), distColEm * 1.3, lowerZone * 0.7) * rGrid * 0.52;
         }`,
       )
       .replace(
@@ -491,10 +610,11 @@ function applyHeightFloorFog(mat: THREE.Material, cacheKey: string) {
 }
 
 /**
- * Custom 360-degree Coruscant Dusk-to-Night Ecumenopolis Sky Dome:
- * - Multi-octave sheared dusk cloud decks backlit by Coruscant's golden-hour sunset (zero sin*cos grid artifacts)
- * - 3-depth-layer parallax megacity skyline with stepped arcologies, glowing window tiers, Senate Rotunda & 5-Spire Jedi Temple
- * - Multi-altitude distant orbital & skylane traffic streams and seamlessly matched canyon floor-fog nadir
+ * Custom 360-degree Episode II Coruscant at Night Sky Dome:
+ * - Deep pitch-midnight zenith & faint dark nocturnal cloud bands underlit by the ecumenopolis
+ * - Subtle warm distant megacity rim glow (zero bright sunset sun-disc!)
+ * - High-contrast dark megatower silhouettes (plus 5-Spire Jedi Temple & Senate Rotunda) with pinpoint window clusters
+ * - Dark amber-tinted canyon nadir seamlessly matching the glowing undercity street grid
  */
 function createCoruscantSkyDome(): THREE.Mesh {
   const geo = new THREE.SphereGeometry(9500, 56, 36);
@@ -545,66 +665,58 @@ function createCoruscantSkyDome(): THREE.Mesh {
         vec3 d = normalize(vDir);
         float y = d.y;
 
-        vec3 sunDir = normalize(vec3(0.76, 0.078, -0.645));
-        float sunMu = max(0.0, dot(d, sunDir));
-        float azimSun = pow(max(0.0, dot(normalize(vec2(d.x, d.z) + vec2(1e-5)), normalize(vec2(sunDir.x, sunDir.z)))), 1.7);
+        // Deep Episode II pitch-midnight sky gradient
+        vec3 floorNadir = vec3(0.036, 0.020, 0.014);
+        vec3 horizonFog = vec3(0.036, 0.030, 0.052);
+        vec3 midSky     = vec3(0.012, 0.022, 0.052);
+        vec3 zenith     = vec3(0.003, 0.006, 0.018);
 
-        // Match lower hemisphere smoothly to the luminous New York Race canyon floor fog
-        vec3 floorMist  = vec3(0.115, 0.145, 0.265);
-        vec3 horizonFog = mix(vec3(0.18, 0.125, 0.24), vec3(0.52, 0.24, 0.18), azimSun);
-        vec3 midSky     = mix(vec3(0.045, 0.088, 0.215), vec3(0.18, 0.13, 0.26), azimSun * 0.65);
-        vec3 zenith     = vec3(0.010, 0.020, 0.056);
+        vec3 col = mix(horizonFog, midSky, smoothstep(-0.01, 0.30, y));
+        col = mix(col, zenith, smoothstep(0.24, 0.82, y));
+        col = mix(floorNadir, col, smoothstep(-0.24, 0.02, y));
 
-        vec3 col = mix(horizonFog, midSky, smoothstep(-0.01, 0.34, y));
-        col = mix(col, zenith, smoothstep(0.28, 0.86, y));
-        col = mix(floorMist, col, smoothstep(-0.22, 0.02, y));
+        // Subtle warm distant megacity rim light-pollution glow (no bright sun-disc)
+        float az = atan(d.z, d.x);
+        float horizonBand = exp(-abs(y - 0.022) * 14.0);
+        float cityPulse = 0.65 + 0.35 * sin(az * 3.0 + 1.1) * cos(az * 2.0 - 0.7);
+        col += mix(vec3(0.045, 0.042, 0.088), vec3(0.115, 0.062, 0.030), cityPulse) * horizonBand * 0.65;
 
-        // Episode II / Battlefront II Golden Coruscant Sunset & urban sodium horizon glow
-        float horizonBand = exp(-abs(y - 0.032) * 11.5);
-        col += vec3(1.02, 0.42, 0.15) * pow(sunMu, 3.4) * 0.62;
-        col += vec3(1.28, 0.72, 0.28) * pow(sunMu, 15.0) * 0.88;
-        col += vec3(1.85, 1.42, 0.92) * smoothstep(0.9972, 0.9996, sunMu) * 1.75;
-        col += mix(vec3(0.28, 0.14, 0.22), vec3(0.72, 0.32, 0.14), azimSun) * horizonBand * 0.48;
-
-        // Multi-octave sheared dusk cloud strata backlit by golden sunset & warm city light-dome
-        if (y > 0.004 && y < 0.44) {
-          vec2 cUv = (d.xz / (y + 0.13)) * vec2(0.42, 0.76) + vec2(uTime * 0.0045, -uTime * 0.0028);
-          float warp = fbmCloud(cUv * 0.75);
-          float c1 = fbmCloud(cUv * 1.65 + vec2(warp * 1.15, -warp * 0.85));
-          float c2 = fbmCloud(cUv * 3.8 - vec2(warp * 0.7, warp * 0.9));
-          float cloudShape = smoothstep(0.42, 0.78, c1 * 0.64 + c2 * 0.36);
-          float altMask = smoothstep(0.006, 0.055, y) * (1.0 - smoothstep(0.18, 0.42, y));
-          vec3 cloudShadow = vec3(0.085, 0.075, 0.145);
-          vec3 cloudLit    = mix(vec3(0.44, 0.21, 0.22), vec3(1.06, 0.58, 0.22), pow(sunMu, 1.5));
-          vec3 cloudRim    = vec3(1.25, 0.86, 0.46) * pow(sunMu, 5.0) * smoothstep(0.52, 0.84, c2);
-          vec3 cCol = mix(cloudShadow, cloudLit, smoothstep(0.36, 0.76, c1)) + cloudRim;
-          col = mix(col, cCol, cloudShape * altMask * 0.72);
+        // Faint dark nocturnal cloud bands softly underlit by city light-dome
+        if (y > 0.004 && y < 0.48) {
+          vec2 cUv = (d.xz / (y + 0.14)) * vec2(0.42, 0.76) + vec2(uTime * 0.0035, -uTime * 0.0022);
+          float warp = fbmCloud(cUv * 0.72);
+          float c1 = fbmCloud(cUv * 1.65 + vec2(warp * 1.10, -warp * 0.85));
+          float c2 = fbmCloud(cUv * 3.7 - vec2(warp * 0.65, warp * 0.85));
+          float cloudShape = smoothstep(0.44, 0.80, c1 * 0.64 + c2 * 0.36);
+          float altMask = smoothstep(0.008, 0.065, y) * (1.0 - smoothstep(0.22, 0.46, y));
+          vec3 cloudShadow = vec3(0.006, 0.010, 0.024);
+          vec3 cloudUnderlit = vec3(0.042, 0.034, 0.058) + vec3(0.034, 0.020, 0.010) * smoothstep(0.52, 0.84, c2);
+          vec3 cCol = mix(cloudShadow, cloudUnderlit, smoothstep(0.36, 0.78, c1));
+          col = mix(col, cCol, cloudShape * altMask * 0.62);
         }
 
-        // Crisp multi-magnitude twilight stars near the upper indigo zenith
-        if (y > 0.26) {
-          vec2 sg = d.xz / max(0.25, y + 0.18) * 260.0;
+        // Crisp multi-magnitude nocturnal stars across upper midnight sky
+        if (y > 0.16) {
+          vec2 sg = d.xz / max(0.22, y + 0.16) * 265.0;
           vec2 cell = floor(sg);
           vec2 f = fract(sg) - 0.5;
           float sh = h2(cell);
-          if (sh > 0.986) {
-            float starCore = exp(-dot(f, f) * 34.0);
-            float tw = 0.65 + 0.35 * sin(uTime * 2.0 + sh * 90.0);
-            vec3 sTint = sh > 0.996 ? vec3(1.0, 0.88, 0.68) : vec3(0.76, 0.88, 1.0);
-            col += sTint * starCore * smoothstep(0.26, 0.66, y) * tw * (sh > 0.996 ? 1.35 : 0.75);
+          if (sh > 0.982) {
+            float starCore = exp(-dot(f, f) * 38.0);
+            float tw = 0.62 + 0.38 * sin(uTime * 2.1 + sh * 95.0);
+            vec3 sTint = sh > 0.995 ? vec3(1.0, 0.90, 0.72) : vec3(0.76, 0.88, 1.0);
+            col += sTint * starCore * smoothstep(0.16, 0.52, y) * tw * (sh > 0.995 ? 1.45 : 0.82);
           }
         }
 
-        // 3-Layer Parallax Ecumenopolis Horizon Skyline + 5-Spire Jedi Temple Ziggurat + Galactic Senate Rotunda
-        float az = atan(d.z, d.x);
+        // High-contrast dark megatower horizon skyline + 5-Spire Jedi Temple + Galactic Senate Rotunda
         float uAz = (az + 3.14159265) / 6.2831853;
 
-        // Far hazy megaspire layer
         float secFar = floor(uAz * 340.0);
         float hFar = h1(secFar * 13.7 + 4.1);
-        float topFar = 0.028 + pow(hFar, 2.4) * 0.105;
+        float topFar = 0.028 + pow(hFar, 2.35) * 0.108;
 
-        // Landmark silhouettes integrated into far/mid skyline
+        // Landmark silhouettes integrated into far skyline
         float dTemple = abs(az - 0.75);
         float isTemple = 0.0;
         if (dTemple < 0.115) {
@@ -626,36 +738,38 @@ function createCoruscantSkyDome(): THREE.Mesh {
         }
 
         if (y > -0.09 && y < topFar) {
-          vec3 farSil = mix(vec3(0.068, 0.064, 0.118), horizonFog * 0.62, 0.52);
-          farSil += vec3(0.45, 0.22, 0.10) * azimSun * smoothstep(topFar - 0.025, topFar, y) * 0.55;
-          float farWin = step(0.56, fract(y * 540.0)) * step(0.52, h1(secFar + floor(y * 540.0) * 5.3));
-          farSil += vec3(0.85, 0.52, 0.22) * farWin * (0.24 + 0.22 * isTemple);
-          col = mix(col, farSil, smoothstep(-0.09, -0.005, y) * 0.88);
+          vec3 farSil = vec3(0.012, 0.015, 0.030);
+          float wRow = floor(y * 560.0);
+          float farWin = step(0.58, fract(y * 560.0)) * step(0.50, h1(secFar + wRow * 5.3));
+          float tone = h1(secFar * 2.1 + wRow * 1.7);
+          vec3 fwCol = tone > 0.76 ? vec3(0.42, 0.92, 1.25) : tone > 0.42 ? vec3(1.15, 0.80, 0.34) : vec3(0.96, 0.96, 1.0);
+          farSil += fwCol * farWin * (0.34 + 0.28 * isTemple);
+          col = mix(col, farSil, smoothstep(-0.09, -0.005, y) * 0.94);
         }
 
-        // Mid-ground stepped arcology towers
+        // Mid-ground dark stepped arcology monoliths with crisp pinpoint window clusters
         float secMid = floor(uAz * 210.0 + 0.37);
         float hMid = h1(secMid * 29.3 + 9.7);
         float crownTaper = smoothstep(0.18, 0.82, abs(fract(uAz * 210.0 + 0.37) - 0.5) * 2.0);
-        float topMid = (0.016 + pow(hMid, 1.95) * 0.078 - crownTaper * 0.012) * step(0.24, hMid);
+        float topMid = (0.016 + pow(hMid, 1.95) * 0.080 - crownTaper * 0.012) * step(0.24, hMid);
         if (y > -0.09 && y < topMid) {
-          vec3 midSil = mix(vec3(0.036, 0.042, 0.080), horizonFog * 0.38, 0.32);
-          float sunEdge = smoothstep(0.72, 0.96, fract(uAz * 210.0 + 0.37)) * azimSun;
-          midSil += vec3(0.82, 0.42, 0.16) * sunEdge * 0.36;
-          float midWin = step(0.46, fract(y * 440.0)) * step(0.40, h1(secMid * 3.7 + floor(y * 440.0) * 7.1));
-          vec3 wCol = mix(vec3(0.96, 0.62, 0.24), vec3(0.36, 0.74, 1.0), step(0.78, hMid));
-          midSil += wCol * midWin * 0.42;
+          vec3 midSil = vec3(0.007, 0.010, 0.021);
+          float mRow = floor(y * 460.0);
+          float midWin = step(0.50, fract(y * 460.0)) * step(0.42, h1(secMid * 3.7 + mRow * 7.1));
+          float mTone = h1(secMid * 4.3 + mRow * 2.9);
+          vec3 wCol = mTone > 0.74 ? vec3(0.36, 0.88, 1.32) : mTone > 0.36 ? vec3(1.22, 0.78, 0.28) : vec3(1.0, 0.98, 0.92);
+          midSil += wCol * midWin * 0.56;
           col = mix(col, midSil, smoothstep(-0.09, 0.002, y));
         }
 
-        // Multi-altitude distant airspeeder skylane traffic ribbons weaving across the megacity
-        for (int li = 0; li < 3; li++) {
+        // Multi-altitude distant nocturnal airspeeder skylane traffic ribbons
+        for (int li = 0; li < 4; li++) {
           float fl = float(li);
-          float laneY = 0.022 + fl * 0.024 + 0.008 * sin(az * (2.0 + fl) + fl * 1.7);
-          float laneBand = exp(-abs(y - laneY) * 320.0);
-          float pulse = smoothstep(0.35, 0.92, sin(az * (58.0 + fl * 22.0) + uTime * (1.6 - fl * 0.9) * (li == 1 ? -1.0 : 1.0)));
-          vec3 tCol = li == 1 ? vec3(1.0, 0.36, 0.22) : vec3(1.0, 0.74, 0.34);
-          col += tCol * laneBand * (0.16 + 0.42 * pulse);
+          float laneY = 0.014 + fl * 0.021 + 0.007 * sin(az * (2.0 + fl) + fl * 1.7);
+          float laneBand = exp(-abs(y - laneY) * 340.0);
+          float pulse = smoothstep(0.32, 0.94, sin(az * (64.0 + fl * 22.0) + uTime * (1.8 - fl * 0.7) * (mod(fl, 2.0) > 0.5 ? -1.0 : 1.0)));
+          vec3 tCol = mod(fl, 2.0) > 0.5 ? vec3(1.15, 0.26, 0.16) : vec3(1.18, 0.84, 0.36);
+          col += tCol * laneBand * (0.18 + 0.52 * pulse);
         }
 
         gl_FragColor = vec4(col, 1.0);
@@ -668,136 +782,345 @@ function createCoruscantSkyDome(): THREE.Mesh {
 }
 
 /**
- * Builds the New York Race Multi-Layered Volumetric Canyon Floor Fog System:
- * - 1 Opaque Deep Smog Sea at y = -232 m (matches tower shader height-fog seamlessly, zero sharp floor stripes)
- * - 3 Stacked Animated Translucent FBM Cloud/Mist Layers at y = -196 m, -170 m, and -144 m
- *   that follow (camera.x, camera.z) infinitely while locking noise coordinates to world XZ!
+ * Episode II Luminous Undercity Arterial Street Network at y = FOG_BASE_Y (-238 m):
+ * Single crisp ground-plane shader locked horizontally to camera XZ rendering:
+ * - Dark chamfered city-block islands (#0a0808)
+ * - Multi-width golden-orange & molten-amber arterial avenues, branching cross-streets,
+ *   curved interchange ramps, and circular plaza roundabouts (#ff9c34, #ffd870, #ff6c1c)
+ * - Animated pinpoint vehicle light beads streaming along bottom arteries
+ * - Subtle 5-color district tint blending (corDistrictColor) on junctions & sub-decks
  */
-function createVolumetricFloorFogGroup(): { group: THREE.Group; materials: THREE.ShaderMaterial[] } {
+function createGlowingUndercityFloorGroup(): { group: THREE.Group; materials: THREE.ShaderMaterial[] } {
   const group = new THREE.Group();
-  const materials: THREE.ShaderMaterial[] = [];
-
-  // 1. Deep Opaque Fog Bed at y = -232 m
-  const baseGeo = new THREE.PlaneGeometry(5800, 5800).rotateX(-Math.PI / 2);
+  const baseGeo = new THREE.PlaneGeometry(6600, 6600).rotateX(-Math.PI / 2);
   const baseMat = new THREE.ShaderMaterial({
     uniforms: { uTime: { value: 0 } },
     vertexShader: `
       varying vec3 vWp;
+      varying float vCamDist;
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWp = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
+        vec4 vp = viewMatrix * wp;
+        vCamDist = length(vp.xyz);
+        gl_Position = projectionMatrix * vp;
       }
     `,
     fragmentShader: `
       uniform float uTime;
       varying vec3 vWp;
+      varying float vCamDist;
       ${GLSL_FLOOR_FOG_FUNCS}
-      float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float vnoise(vec2 p) {
-        vec2 i = floor(p); vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), u.x),
-                   mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), u.x), u.y);
+
+      float h2(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 34.23);
+        return fract(p.x * p.y);
       }
+
       void main() {
         vec2 p = vWp.xz;
-        vec3 col = corFloorFogColor(vWp);
-        // Soft, heavily diffused sub-fog light scattering along deep canyon avenues (no hard edges!)
-        float ax = abs(mod(p.x + 100.0, 200.0) - 100.0);
-        float az = abs(mod(p.y + 100.0, 200.0) - 100.0);
-        float canyonGlow = max(1.0 - smoothstep(0.0, 52.0, ax), 1.0 - smoothstep(0.0, 52.0, az));
-        float billow = vnoise(p * 0.011 + vec2(uTime * 0.14, -uTime * 0.09)) * 0.6
-                     + vnoise(p * 0.024 - vec2(uTime * 0.10, uTime * 0.13)) * 0.4;
-        vec3 subLight = mix(vec3(0.08, 0.24, 0.42), vec3(0.38, 0.16, 0.24), vnoise(p * 0.0035));
-        col += subLight * canyonGlow * billow * 0.55;
+        vec3 dCol = corDistrictColor(p);
+
+        // Local coordinates relative to 200 m avenue intersections (0,0) and block centers (100,100)
+        vec2 cellPos = mod(p + 100.0, 200.0) - 100.0;
+        vec2 cellId = floor((p + 100.0) / 200.0);
+        float ax = abs(cellPos.x);
+        float az = abs(cellPos.y);
+
+        // Dark chamfered city-block island base (#0a0808)
+        vec3 col = vec3(0.039, 0.031, 0.031);
+
+        // Subtle micro-vent & rooftop skylight pins on dark lower city blocks
+        vec2 subCell = fract(p / 14.0);
+        float microPin = step(0.86, h2(floor(p / 14.0))) * step(0.35, subCell.x) * step(subCell.x, 0.65) * step(0.35, subCell.y) * step(subCell.y, 0.65);
+        col += mix(vec3(0.42, 0.22, 0.08), dCol * 0.45, 0.45) * microPin * 0.45;
+
+        // Branching secondary cross-streets every 50 m inside lower block decks
+        float sx = abs(mod(p.x + 25.0, 50.0) - 25.0);
+        float sz = abs(mod(p.y + 25.0, 50.0) - 25.0);
+        float subRoad = max(1.0 - smoothstep(1.2, 4.4, sx), 1.0 - smoothstep(1.2, 4.4, sz));
+        float subCore = max(1.0 - smoothstep(0.0, 1.35, sx), 1.0 - smoothstep(0.0, 1.35, sz));
+        col += vec3(0.95, 0.42, 0.11) * subRoad * 0.34;
+        col += mix(vec3(1.0, 0.68, 0.26), dCol * 0.95, 0.32) * subCore * 0.42;
+
+        // Primary 58 m canyon arterial avenues (molten amber outer aura -> golden-orange lanes -> hot center veins)
+        float mainDist = min(ax, az);
+        float aveAura = 1.0 - smoothstep(8.0, 34.0, mainDist);
+        float aveDeck = 1.0 - smoothstep(2.0, 22.0, mainDist);
+        float laneA = 1.0 - smoothstep(0.0, 2.2, abs(mainDist - 7.5));
+        float laneB = 1.0 - smoothstep(0.0, 2.0, abs(mainDist - 15.5));
+        float centerVein = 1.0 - smoothstep(0.0, 2.6, mainDist);
+
+        // Chamfered diagonal interchange slip-ramps at corners of each intersection
+        float cornerDiag = abs((ax + az) - 34.0);
+        float rampMask = (1.0 - smoothstep(0.0, 3.2, cornerDiag)) * step(6.0, ax) * step(6.0, az) * step(ax, 30.0) * step(az, 30.0);
+
+        // Circular plaza roundabouts centered on every 200 m intersection (k*200, m*200)
+        float rInt = length(cellPos);
+        float plazaOuter = 1.0 - smoothstep(0.0, 3.8, abs(rInt - 24.0));
+        float plazaInner = 1.0 - smoothstep(0.0, 2.4, abs(rInt - 12.5));
+        float plazaCore = 1.0 - smoothstep(0.0, 7.5, rInt);
+        float plazaGlow = max(plazaOuter, plazaInner * 0.92);
+
+        vec3 orangeGlow = vec3(1.00, 0.424, 0.110); // #ff6c1c
+        vec3 amberGlow  = vec3(1.00, 0.612, 0.204); // #ff9c34
+        vec3 goldHot    = vec3(1.00, 0.847, 0.439); // #ffd870
+
+        col += orangeGlow * aveAura * 0.48;
+        col += amberGlow * aveDeck * 0.46;
+        col += goldHot * (centerVein * 0.62 + (laneA + laneB) * 0.56);
+        col += amberGlow * rampMask * 0.85;
+        col += mix(goldHot, dCol * 1.35, 0.28) * plazaGlow * 0.95;
+        col += mix(amberGlow, dCol * 1.15, 0.45) * plazaCore * 0.55;
+
+        // Animated pinpoint vehicle light beads streaming rapidly along bottom X & Z avenues
+        // Z-avenues (along cellPos.y, lanes at cellPos.x = +-7.5 and +-15.5)
+        float dirZ = cellPos.x >= 0.0 ? 1.0 : -1.0;
+        float speedZ = abs(cellPos.x) > 11.5 ? 72.0 : 108.0;
+        float beadTrackZ = p.y - dirZ * uTime * speedZ + cellId.x * 37.0;
+        float bIdZ = floor(beadTrackZ / 16.0);
+        float bUvZ = fract(beadTrackZ / 16.0);
+        float beadZ = smoothstep(0.10, 0.26, bUvZ) * (1.0 - smoothstep(0.26, 0.52, bUvZ)) * step(0.32, h2(vec2(bIdZ, cellId.x + dirZ * 3.0)));
+        float onLaneZ = max(1.0 - smoothstep(0.0, 2.1, abs(ax - 7.5)), 1.0 - smoothstep(0.0, 2.1, abs(ax - 15.5)));
+
+        // X-avenues (along cellPos.x, lanes at cellPos.y = +-7.5 and +-15.5)
+        float dirX = cellPos.y >= 0.0 ? 1.0 : -1.0;
+        float speedX = abs(cellPos.y) > 11.5 ? 68.0 : 102.0;
+        float beadTrackX = p.x - dirX * uTime * speedX + cellId.y * 53.0;
+        float bIdX = floor(beadTrackX / 16.0);
+        float bUvX = fract(beadTrackX / 16.0);
+        float beadX = smoothstep(0.10, 0.26, bUvX) * (1.0 - smoothstep(0.26, 0.52, bUvX)) * step(0.32, h2(vec2(bIdX, cellId.y + dirX * 5.0)));
+        float onLaneX = max(1.0 - smoothstep(0.0, 2.1, abs(az - 7.5)), 1.0 - smoothstep(0.0, 2.1, abs(az - 15.5)));
+
+        // Rotating vehicle beads circling the plaza roundabouts
+        float ang = atan(cellPos.y, cellPos.x);
+        float ringBead = smoothstep(0.55, 0.96, sin(ang * 14.0 + uTime * 3.4 + cellId.x + cellId.y)) * plazaOuter;
+
+        vec3 headBeadCol = vec3(1.65, 1.48, 1.05);
+        vec3 tailBeadCol = vec3(1.70, 0.34, 0.14);
+        col += mix(headBeadCol, tailBeadCol, step(0.0, cellPos.x)) * beadZ * onLaneZ * 1.15;
+        col += mix(headBeadCol, tailBeadCol, step(0.0, cellPos.y)) * beadX * onLaneX * 1.15;
+        col += headBeadCol * ringBead * 0.95;
+
+        // Subtle 5-color district ambient glow on undercity plazas & sub-street cross-sections
+        col += dCol * (aveAura * 0.14 + plazaGlow * 0.24 + subRoad * 0.08);
+
+        // Smooth distance attenuation into dark midnight horizon
+        float distFade = 1.0 - smoothstep(1650.0, 3150.0, vCamDist);
+        col = mix(vec3(0.014, 0.018, 0.036), col, distFade);
         gl_FragColor = vec4(col, 1.0);
       }
     `,
   });
   const baseMesh = new THREE.Mesh(baseGeo, baseMat);
-  baseMesh.position.y = -232;
+  baseMesh.position.y = FOG_BASE_Y;
   baseMesh.frustumCulled = false;
   group.add(baseMesh);
-  materials.push(baseMat);
+  return { group, materials: [baseMat] };
+}
 
-  // 2. Three Stacked Translucent Rolling Canyon Fog Sheets (-196 m, -170 m, -144 m)
-  const layerConfigs = [
-    { y: -196, maxAlpha: 0.72, scale: 0.0085, speedX: 0.22, speedZ: -0.14, tint: new THREE.Vector3(0.14, 0.23, 0.40) },
-    { y: -170, maxAlpha: 0.46, scale: 0.0115, speedX: -0.18, speedZ: 0.21, tint: new THREE.Vector3(0.17, 0.26, 0.44) },
-    { y: -144, maxAlpha: 0.24, scale: 0.0155, speedX: 0.27, speedZ: 0.16, tint: new THREE.Vector3(0.21, 0.30, 0.48) },
-  ];
+/**
+ * Procedural Aurebesh-style neon ad texture for Cylindrical Hologram Pillars:
+ * blocky galactic glyphs, chevron bands, speeder silhouettes, and crisp scanlines.
+ */
+function createHoloPillarTexture(): THREE.CanvasTexture {
+  const cv = document.createElement('canvas');
+  cv.width = 512;
+  cv.height = 512;
+  const g = cv.getContext('2d')!;
+  g.clearRect(0, 0, 512, 512);
 
-  for (const cfg of layerConfigs) {
-    const lGeo = new THREE.PlaneGeometry(4600, 4600).rotateX(-Math.PI / 2);
-    const lMat = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      uniforms: {
-        uTime: { value: 0 },
-        uMaxAlpha: { value: cfg.maxAlpha },
-        uScale: { value: cfg.scale },
-        uVel: { value: new THREE.Vector2(cfg.speedX, cfg.speedZ) },
-        uTint: { value: cfg.tint },
-      },
-      vertexShader: `
-        varying vec3 vWp;
-        varying float vCamDist;
-        void main() {
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          vWp = wp.xyz;
-          vec4 vp = viewMatrix * wp;
-          vCamDist = length(vp.xyz);
-          gl_Position = projectionMatrix * vp;
-        }
-      `,
-      fragmentShader: `
-        uniform float uTime;
-        uniform float uMaxAlpha;
-        uniform float uScale;
-        uniform vec2 uVel;
-        uniform vec3 uTint;
-        varying vec3 vWp;
-        varying float vCamDist;
+  // Horizontal framing borders
+  g.fillStyle = 'rgba(255,255,255,0.82)';
+  g.fillRect(0, 14, 512, 5);
+  g.fillRect(0, 492, 512, 5);
+  g.fillStyle = 'rgba(255,255,255,0.45)';
+  g.fillRect(0, 128, 512, 3);
+  g.fillRect(0, 368, 512, 3);
 
-        float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float vnoise(vec2 p) {
-          vec2 i = floor(p); vec2 f = fract(p);
-          vec2 u = f * f * (3.0 - 2.0 * f);
-          return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), u.x),
-                     mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), u.x), u.y);
-        }
-        void main() {
-          vec2 p = vWp.xz;
-          vec2 uv = p * uScale + uVel * uTime;
-          float f = vnoise(uv) * 0.55 + vnoise(uv * 2.13 - uVel * uTime * 0.6) * 0.30 + vnoise(uv * 4.27) * 0.15;
-          float wisps = smoothstep(0.32, 0.84, f);
+  // Rotating chevron speed bands near top & bottom
+  g.fillStyle = 'rgba(255,255,255,0.78)';
+  for (let i = 0; i < 16; i++) {
+    const x = i * 32;
+    g.beginPath();
+    g.moveTo(x + 2, 42);
+    g.lineTo(x + 18, 42);
+    g.lineTo(x + 28, 62);
+    g.lineTo(x + 18, 82);
+    g.lineTo(x + 2, 82);
+    g.lineTo(x + 12, 62);
+    g.closePath();
+    g.fill();
 
-          // Fog gathers thickest along the deep avenue trenches
-          float ax = abs(mod(p.x + 100.0, 200.0) - 100.0);
-          float az = abs(mod(p.y + 100.0, 200.0) - 100.0);
-          float trench = 0.55 + 0.45 * max(1.0 - smoothstep(10.0, 48.0, ax), 1.0 - smoothstep(10.0, 48.0, az));
-
-          float edgeFade = 1.0 - smoothstep(1350.0, 2250.0, vCamDist);
-          // Soft camera proximity fade so flying directly through a sheet never shows a sharp plane cut
-          float nearFade = smoothstep(4.0, 28.0, vCamDist);
-
-          vec3 warmScatter = vec3(0.32, 0.16, 0.28) * vnoise(p * 0.004 + 5.2);
-          vec3 col = uTint + warmScatter * 0.45 + vec3(0.08, 0.16, 0.24) * wisps;
-          float alpha = wisps * trench * uMaxAlpha * edgeFade * nearFade;
-          gl_FragColor = vec4(col, alpha);
-        }
-      `,
-    });
-    const lMesh = new THREE.Mesh(lGeo, lMat);
-    lMesh.position.y = cfg.y;
-    lMesh.frustumCulled = false;
-    group.add(lMesh);
-    materials.push(lMat);
+    g.beginPath();
+    g.moveTo(x + 26, 412);
+    g.lineTo(x + 10, 412);
+    g.lineTo(x, 432);
+    g.lineTo(x + 10, 452);
+    g.lineTo(x + 26, 452);
+    g.lineTo(x + 16, 432);
+    g.closePath();
+    g.fill();
   }
 
-  return { group, materials };
+  // Stylized blocky Aurebesh-inspired neon glyph blocks (two rows)
+  const drawGlyph = (gx: number, gy: number, w: number, h: number, kind: number) => {
+    g.fillStyle = 'rgba(255,255,255,0.92)';
+    const k = kind % 6;
+    if (k === 0) {
+      g.fillRect(gx, gy, w, 7);
+      g.fillRect(gx, gy, 7, h);
+      g.fillRect(gx + w - 8, gy + 12, 8, h - 12);
+      g.fillRect(gx, gy + h * 0.5, w * 0.72, 6);
+    } else if (k === 1) {
+      g.beginPath();
+      g.moveTo(gx, gy + h);
+      g.lineTo(gx + w * 0.5, gy);
+      g.lineTo(gx + w, gy + h);
+      g.lineTo(gx + w - 9, gy + h);
+      g.lineTo(gx + w * 0.5, gy + 14);
+      g.lineTo(gx + 9, gy + h);
+      g.closePath();
+      g.fill();
+      g.fillRect(gx + 4, gy + h - 8, w - 8, 6);
+    } else if (k === 2) {
+      g.fillRect(gx, gy, w, 7);
+      g.fillRect(gx, gy + h - 7, w, 7);
+      g.fillRect(gx + w * 0.35, gy, 8, h);
+      g.fillRect(gx + w - 7, gy, 7, h * 0.42);
+    } else if (k === 3) {
+      g.fillRect(gx, gy, 8, h);
+      g.fillRect(gx + w - 8, gy, 8, h);
+      g.fillRect(gx, gy + 10, w, 6);
+      g.fillRect(gx + 8, gy + h - 16, w - 16, 6);
+    } else if (k === 4) {
+      g.fillRect(gx, gy, w, 8);
+      g.fillRect(gx + w - 9, gy, 9, h);
+      g.fillRect(gx, gy + h * 0.48, w * 0.65, 7);
+      g.fillRect(gx, gy + h - 7, w * 0.55, 7);
+    } else {
+      g.fillRect(gx + 4, gy, w - 8, 7);
+      g.fillRect(gx, gy + 14, w, 7);
+      g.fillRect(gx + w - 8, gy + 14, 8, h - 14);
+      g.fillRect(gx, gy + h - 7, w - 10, 7);
+    }
+  };
+  for (let i = 0; i < 11; i++) {
+    drawGlyph(14 + i * 45, 146, 32, 54, i * 5 + 1);
+    drawGlyph(14 + i * 45, 296, 32, 48, i * 7 + 3);
+  }
+
+  // Stylized glowing airspeeder / cruiser silhouette marquee band in middle
+  g.fillStyle = 'rgba(255,255,255,0.90)';
+  for (let i = 0; i < 3; i++) {
+    const sx = 34 + i * 170;
+    g.beginPath();
+    g.moveTo(sx, 250);
+    g.lineTo(sx + 56, 232);
+    g.lineTo(sx + 122, 238);
+    g.lineTo(sx + 136, 252);
+    g.lineTo(sx + 108, 266);
+    g.lineTo(sx + 26, 266);
+    g.closePath();
+    g.fill();
+    // Speed streak lines trailing craft
+    g.fillStyle = 'rgba(255,255,255,0.52)';
+    g.fillRect(sx - 26, 244, 24, 4);
+    g.fillRect(sx - 18, 256, 18, 3);
+    g.fillStyle = 'rgba(255,255,255,0.90)';
+  }
+
+  // Crisp holographic horizontal scanlines
+  g.fillStyle = 'rgba(0,0,0,0.28)';
+  for (let y = 0; y < 512; y += 6) {
+    g.fillRect(0, y, 512, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Animated additive Gas Flare Stack ShaderMaterial for Episode II "The Works" industrial chimneys:
+ * fierce flickering yellow-white core, orange turbulent flame tongue, and rising glowing embers.
+ */
+function createGasFlareMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: { uTime: { value: 0 } },
+    vertexShader: `
+      varying vec2 vUv;
+      varying float vSeed;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        vSeed = fract(sin(dot(floor(wp.xz * 0.2), vec2(12.9898, 78.233))) * 43758.5453) * 62.83;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      varying float vSeed;
+
+      float h2(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 34.23);
+        return fract(p.x * p.y);
+      }
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(h2(i), h2(i + vec2(1.0, 0.0)), f.x),
+          mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+
+      void main() {
+        float t = uTime * 3.8 + vSeed;
+        float sway = sin(t * 1.4 + vUv.y * 5.2) * 0.14 * vUv.y;
+        float x = (vUv.x - 0.5) * 2.0 + sway;
+        float y = vUv.y;
+
+        float turb = vnoise(vec2(x * 3.2, y * 4.5 - t * 1.65)) * 0.62
+                   + vnoise(vec2(x * 6.5, y * 9.0 - t * 2.8)) * 0.38;
+
+        // Tapered flame silhouette with flickering tongue height
+        float flicker = 0.82 + 0.18 * sin(t * 4.7) * cos(t * 2.9);
+        float maxW = (1.0 - pow(y, 0.82)) * (0.68 + 0.38 * turb) * flicker;
+        float flameMask = (1.0 - smoothstep(maxW * 0.25, maxW, abs(x))) * smoothstep(0.0, 0.08, y) * (1.0 - smoothstep(0.58, 0.98, y));
+
+        // Hot yellow-white core near chimney lip transitioning to deep orange tip
+        float core = (1.0 - smoothstep(0.0, maxW * 0.48, abs(x))) * (1.0 - smoothstep(0.08, 0.56, y));
+        vec3 outerOrange = vec3(1.55, 0.46, 0.06);
+        vec3 midAmber    = vec3(1.85, 0.88, 0.18);
+        vec3 hotCore     = vec3(2.20, 2.05, 1.35);
+        vec3 col = mix(outerOrange, midAmber, clamp(turb * 1.2, 0.0, 1.0));
+        col = mix(col, hotCore, core);
+
+        // Rising orange ember sparks drifting above the flame tongue
+        vec2 eg = vec2((vUv.x - 0.5) * 9.0, vUv.y * 14.0 - t * 2.6);
+        vec2 eCell = floor(eg);
+        vec2 eUv = fract(eg) - 0.5;
+        float eh = h2(eCell + vec2(vSeed, 3.1));
+        float ember = step(0.86, eh) * exp(-dot(eUv, eUv) * 26.0) * smoothstep(0.20, 0.55, y) * (1.0 - smoothstep(0.72, 1.0, y)) * (1.0 - smoothstep(0.25, 0.85, abs(x)));
+
+        float alpha = clamp(flameMask * 0.92 + ember * 0.95, 0.0, 1.0);
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(col * flameMask + vec3(1.9, 0.82, 0.22) * ember, alpha);
+      }
+    `,
+  });
 }
 
 /**
@@ -1218,12 +1541,14 @@ export class CoruscantSpeederMode {
   private floorFogGroup!: THREE.Group;
   private floorFogMats: THREE.ShaderMaterial[] = [];
 
-  // Pre-allocated Infinite Streaming GPU Pools (~7 draw calls for infinite megacity!)
+  // Pre-allocated Infinite Streaming GPU Pools for infinite midnight megacity
   private boxInst!: THREE.InstancedMesh;
   private octInst!: THREE.InstancedMesh;
   private spireInst!: THREE.InstancedMesh;
   private bridgeInst!: THREE.InstancedMesh;
   private neonInst!: THREE.InstancedMesh;
+  private pipeInst!: THREE.InstancedMesh;
+  private tankInst!: THREE.InstancedMesh;
   private heroBuildingPools: THREE.InstancedMesh[][] = [];
   private heroBuildingsReadyPromise: Promise<void> | null = null;
 
@@ -1255,16 +1580,32 @@ export class CoruscantSpeederMode {
   private dronePool: PooledDrone[] = [];
   private destroyedDrones = new Map<string, number>();
 
+  // The Works Gas Flare Stacks, Cylindrical Hologram Ad Pillars & Illuminated Fly-Through Building Tunnels
+  private gasFlarePool: PooledGasFlare[] = [];
+  private gasFlareMat!: THREE.ShaderMaterial;
+  private holoPillarPool: PooledHoloPillar[] = [];
+  private holoPillarTex!: THREE.CanvasTexture;
+  private tunnelPool: PooledBuildingTunnel[] = [];
+  private activeTunnelState: { key: string; entrySign: number } | null = null;
+  private tunnelCooldowns = new Map<string, number>();
+
   private traffic: TrafficCar[] = [];
   private trafficBodyInst!: THREE.InstancedMesh;
   private trafficGlowInst!: THREE.InstancedMesh;
 
+  // Large Capital Cruisers / Sky-Liners Pool
+  private cruisers: LargeCruiser[] = [];
+  private cruiserHullInst!: THREE.InstancedMesh;
+  private cruiserWindowInst!: THREE.InstancedMesh;
+  private cruiserEngineInst!: THREE.InstancedMesh;
+
   private bolts: SpeederBolt[] = [];
   private boltGeo = new THREE.CylinderGeometry(0.14, 0.14, 5.4, 6).rotateX(Math.PI / 2);
 
-  // Player 3D Airspeeder state
+  // Player 3D Airspeeder state (lights kept permanently on scene with intensity=0 when inactive)
   playerGroup = new THREE.Group();
-  private playerLight = new THREE.PointLight(0xffe8cc, 2.2, 24);
+  private playerLight = new THREE.PointLight(0xffe8cc, 0, 24);
+  private zamBeacon = new THREE.PointLight(0x52ff8a, 0, 26);
   private playerThrusters: THREE.Mesh[] = [];
   private playerStrobeL?: THREE.Mesh;
   private playerStrobeR?: THREE.Mesh;
@@ -1310,11 +1651,16 @@ export class CoruscantSpeederMode {
 
   private savedBg: THREE.Color | THREE.Texture | null = null;
   private savedFog: THREE.Fog | THREE.FogExp2 | null = null;
-  private cityFog = new THREE.FogExp2(0x16142c, 0.00048);
+  private cityFog = new THREE.FogExp2(0x050814, 0.00028);
 
   constructor(private game: Game) {
     this.group.visible = false;
     this.game.scene.add(this.group);
+    // Constant scene light count for WebGL2/ANGLE: keep both PointLights permanently on scene
+    // and modulate intensity to 0 when inactive instead of toggling visibility or group membership.
+    this.playerLight.intensity = 0;
+    this.zamBeacon.intensity = 0;
+    this.game.scene.add(this.playerLight, this.zamBeacon);
   }
 
   enter(modeKind: CoruscantModeKind = 'chase', speederId: AirspeederId = 'xj6') {
@@ -1331,27 +1677,26 @@ export class CoruscantSpeederMode {
 
     this.savedBg = this.game.scene.background;
     this.savedFog = this.game.scene.fog;
-    this.game.scene.background = new THREE.Color(0x0b0f22);
-    this.cityFog.color.setHex(0x16142c);
-    this.cityFog.density = 0.00048;
+    this.game.scene.background = new THREE.Color(0x03050c);
+    this.cityFog.color.setHex(0x050814);
+    this.cityFog.density = 0.00028;
     this.game.scene.fog = this.cityFog;
 
     if (this.game.world) {
-      this.game.world.sun.color.setHex(0xffb878);
-      this.game.world.sun.intensity = 2.55;
+      this.game.world.sun.color.setHex(0x8ea8d4);
+      this.game.world.sun.intensity = 0.62;
       this.game.world.sun.position.set(920, 460, -760);
-      this.game.world.hemi.color.setHex(0x78b2ff);
-      this.game.world.hemi.groundColor.setHex(0x2a3862);
-      this.game.world.hemi.intensity = 1.55;
+      this.game.world.hemi.color.setHex(0x283e66);
+      this.game.world.hemi.groundColor.setHex(0x281408);
+      this.game.world.hemi.intensity = 0.45;
     }
 
-    // Rebuild selected player 3D speeder mesh + dedicated hero key light
+    // Rebuild selected player 3D speeder mesh (hero key light stays permanently on scene)
     this.playerGroup.clear();
     const builtSpeeder = buildAirspeederMesh(this.speederId);
     protectCustomShaderObject(builtSpeeder.root);
     this.playerGroup.add(builtSpeeder.root);
-    this.playerLight.position.set(0, 3.1, -3.4);
-    this.playerGroup.add(this.playerLight);
+    this.playerLight.intensity = 2.2;
     this.playerThrusters = builtSpeeder.thrusters;
     this.playerStrobeL = builtSpeeder.strobeL;
     this.playerStrobeR = builtSpeeder.strobeR;
@@ -1370,6 +1715,8 @@ export class CoruscantSpeederMode {
     this.strafeVel = 0;
     this.roll = 0;
     this.gateCooldowns.clear();
+    this.tunnelCooldowns.clear();
+    this.activeTunnelState = null;
     this.destroyedDrones.clear();
 
     if (modeKind === 'chase') {
@@ -1377,7 +1724,8 @@ export class CoruscantSpeederMode {
     } else {
       this.chaseCouplingSpecs = [];
       this.zamGroup.visible = false;
-      // Spawn high in Senate Spire Skyways looking out across the sunset & deep fog canyons
+      this.zamBeacon.intensity = 0;
+      // Spawn high in midnight Senate Spire Skyways looking down into glowing undercity arteries
       this.pos.set(0, 275, 620);
       this.yaw = Math.PI;
       this.pitch = -0.04;
@@ -1400,6 +1748,7 @@ export class CoruscantSpeederMode {
     this.failed = false;
     this.loseTimer = 0;
     this.elapsed = 0;
+    this.activeTunnelState = null;
     const anchorX = Math.round(this.pos.x / GRID_PITCH) * GRID_PITCH;
     const anchorZ = Math.round(this.pos.z / GRID_PITCH) * GRID_PITCH;
     this.setupZamChaseAt(anchorX, anchorZ - 800);
@@ -1413,6 +1762,7 @@ export class CoruscantSpeederMode {
     this.completed = false;
     this.failed = false;
     this.zamGroup.visible = false;
+    this.zamBeacon.intensity = 0;
     this.chaseCouplingSpecs = [];
     this.updateStreamingWindow(true);
   }
@@ -1424,12 +1774,12 @@ export class CoruscantSpeederMode {
       new THREE.Vector3(anchorX, 294, anchorZ + 1020),
       new THREE.Vector3(anchorX, 312, anchorZ + 580),
       new THREE.Vector3(anchorX, 304, anchorZ + 235),
-      // Stage 2: Iconic 440 m Skyscraper Freefall Dive through 6 vertical levels down to the glowing floor fog!
+      // Stage 2: Iconic 440 m Skyscraper Freefall Dive through 9 traffic tiers down toward glowing undercity streets!
       new THREE.Vector3(anchorX, 130, anchorZ + 200),
       new THREE.Vector3(anchorX, -118, anchorZ + 195),
       new THREE.Vector3(anchorX - 195, -132, anchorZ + 200),
       new THREE.Vector3(anchorX - 395, -134, anchorZ + 180),
-      // Stage 3: Deep Canyon Floor-Fog & Volumetric 3D Plasma Power Coupling Chasm (y = -138..-122 m)
+      // Stage 3: Deep Undercity & Volumetric 3D Plasma Power Coupling Chasm (y = -138..-122 m)
       new THREE.Vector3(anchorX - 400, -138, anchorZ - 40),
       new THREE.Vector3(anchorX - 400, -132, anchorZ - 320),
       new THREE.Vector3(anchorX - 400, -136, anchorZ - 585),
@@ -1446,7 +1796,7 @@ export class CoruscantSpeederMode {
     this.zamRoute = new THREE.CatmullRomCurve3(routePts, true, 'catmullrom', 0.22);
     this.zamRouteLen = this.zamRoute.getLength();
 
-    // Guarantee 6 blazing 3D Plasma Power Couplings spanning the Deep Fog Chasm along Avenue x = anchorX - 400!
+    // Guarantee 6 blazing 3D Plasma Power Couplings spanning the Industrial Chasm along Avenue x = anchorX - 400!
     this.chaseCouplingSpecs = [-540, -420, -300, -180, -60, 60].map((dz, idx) => ({
       axis: 'x',
       cx: anchorX - 400,
@@ -1460,6 +1810,7 @@ export class CoruscantSpeederMode {
     this.zamHull = this.zamMaxHull;
     this.zamFireCD = 2.0;
     this.zamGroup.visible = true;
+    this.zamBeacon.intensity = 2.0;
     this.updateZamAlongSpline(0, 0);
 
     const startPt = this.zamRoute.getPointAt(0.002);
@@ -1475,6 +1826,9 @@ export class CoruscantSpeederMode {
     if (!this.active) return;
     this.active = false;
     this.group.visible = false;
+    this.playerLight.intensity = 0;
+    this.zamBeacon.intensity = 0;
+    this.activeTunnelState = null;
     this.clearBolts();
     this.game.audio.shipEngine(false, 0, false);
     if (this.savedBg !== null) this.game.scene.background = this.savedBg;
@@ -1482,25 +1836,29 @@ export class CoruscantSpeederMode {
   }
 
   // ============================================================================
-  // Infinite Procedural Megacity Pool Setup (~8 GPU Draw Calls Total)
+  // Infinite Procedural Midnight Megacity Pool Setup
   // ============================================================================
   private initInfiniteMegacityPools() {
     this.skyDome = createCoruscantSkyDome();
-    const builtFog = createVolumetricFloorFogGroup();
-    this.floorFogGroup = builtFog.group;
-    this.floorFogMats = builtFog.materials;
+    const builtFloor = createGlowingUndercityFloorGroup();
+    this.floorFogGroup = builtFloor.group;
+    this.floorFogMats = builtFloor.materials;
     this.group.add(this.skyDome, this.floorFogGroup);
 
     const towerMat = createCoruscantTowerMaterial();
     const boxUnit = new THREE.BoxGeometry(1, 1, 1);
     const cylOct = new THREE.CylinderGeometry(0.48, 0.54, 1, 8);
     const spireGeo = new THREE.CylinderGeometry(0.25, 1.4, 1, 6);
+    const pipeGeo = new THREE.CylinderGeometry(1, 1, 1, 8).rotateZ(Math.PI * 0.5);
+    const tankGeo = new THREE.CylinderGeometry(1, 1, 1, 12);
 
-    const MAX_BOX = 2200;
+    const MAX_BOX = 2600;
     const MAX_OCT = 1100;
     const MAX_SPIRE = 750;
     const MAX_BRIDGE = 600;
-    const MAX_NEON = 1200;
+    const MAX_NEON = 1400;
+    const MAX_PIPE = 340;
+    const MAX_TANK = 220;
 
     this.boxInst = new THREE.InstancedMesh(boxUnit, towerMat, MAX_BOX);
     this.octInst = new THREE.InstancedMesh(cylOct, towerMat, MAX_OCT);
@@ -1519,28 +1877,39 @@ export class CoruscantSpeederMode {
     brRailB.dispose();
 
     const bridgeMat = new THREE.MeshStandardMaterial({
-      color: 0x3e506a,
-      metalness: 0.24,
-      roughness: 0.36,
-      emissive: new THREE.Color(0x244e78),
-      emissiveIntensity: 0.88,
+      color: 0x263144,
+      metalness: 0.34,
+      roughness: 0.38,
+      emissive: new THREE.Color(0x1a3c64),
+      emissiveIntensity: 0.82,
     });
     protectCustomShaderMaterial(bridgeMat);
-    applyHeightFloorFog(bridgeMat, 'coruscant-bridge-floorfog-v1');
+    applyHeightFloorFog(bridgeMat, 'coruscant-bridge-floorfog-v2');
     this.bridgeInst = new THREE.InstancedMesh(bridgeGeo, bridgeMat, MAX_BRIDGE);
 
     const neonMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.94,
     });
-    applyHeightFloorFog(neonMat, 'coruscant-neon-floorfog-v1');
+    applyHeightFloorFog(neonMat, 'coruscant-neon-floorfog-v2');
     this.neonInst = new THREE.InstancedMesh(boxUnit, neonMat, MAX_NEON);
 
-    for (const inst of [this.boxInst, this.octInst, this.spireInst, this.bridgeInst, this.neonInst]) {
+    const worksMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      metalness: 0.62,
+      roughness: 0.44,
+      emissive: new THREE.Color(0x180c06),
+      emissiveIntensity: 0.45,
+    });
+    protectCustomShaderMaterial(worksMat);
+    applyHeightFloorFog(worksMat, 'coruscant-works-floorfog-v1');
+    this.pipeInst = new THREE.InstancedMesh(pipeGeo, worksMat, MAX_PIPE);
+    this.tankInst = new THREE.InstancedMesh(tankGeo, worksMat, MAX_TANK);
+
+    for (const inst of [this.boxInst, this.octInst, this.spireInst, this.bridgeInst, this.neonInst, this.pipeInst, this.tankInst]) {
       inst.frustumCulled = false;
       inst.count = 0;
-      // Allocate instanceColor buffer upfront where needed
       if (inst !== this.spireInst && inst !== this.bridgeInst) {
         inst.setColorAt(0, new THREE.Color(0xffffff));
       }
@@ -1553,7 +1922,7 @@ export class CoruscantSpeederMode {
     const beamMat = new THREE.MeshBasicMaterial({
       color: 0x8cd8ff,
       transparent: true,
-      opacity: 0.095,
+      opacity: 0.085,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -1565,7 +1934,7 @@ export class CoruscantSpeederMode {
       this.searchlights.push({ mesh: sm, phase: i * 1.37 });
     }
 
-    // 18 Pooled Volumetric 3D Electrical Plasma Power Couplings (thick glowing plasma cores + dual crackling arcs!)
+    // 18 Pooled Volumetric 3D Electrical Plasma Power Couplings
     this.initPowerCouplingPool(18);
 
     // 22 Pooled Sleek Holographic Skylane Boost Portals
@@ -1574,19 +1943,26 @@ export class CoruscantSpeederMode {
     // 14 Pooled Free-Roam Underworld & Spire Bounty Drones
     this.initDronePool(14);
 
-    // 6-Level Infinite Toroidal 3D Skylane Airspeeder Traffic
+    // 22 Pooled "The Works" Flickering Gas Flare Stacks (16-24 on desktop)
+    this.initGasFlarePool(this.game.input.isMobile ? 14 : 22);
+
+    // 28 Pooled Tall Cylindrical Hologram Ad Pillars (24-32 on desktop)
+    this.initHoloPillarPool(this.game.input.isMobile ? 16 : 28);
+
+    // 10 Pooled Illuminated Fly-Through Megastructure Building Tunnels (8-10 on desktop)
+    this.initBuildingTunnelPool(this.game.input.isMobile ? 6 : 10);
+
+    // 9-Tier Dense Infinite Toroidal Skylane Airspeeder Traffic + Large Capital Cruisers / Sky-Liners
     this.initSkylaneTraffic();
+    this.initLargeCruisers();
     this.initPatrolGunships();
     this.heroBuildingsReadyPromise = this.initHeroBuildingPools();
 
-    // Zam Wesell's green Koro-2 Exodrive Assassin Speeder
+    // Zam Wesell's green Koro-2 Exodrive Assassin Speeder (zamBeacon PointLight lives permanently on scene)
     const builtZam = buildAirspeederMesh('koro2');
     protectCustomShaderObject(builtZam.root);
     builtZam.root.scale.setScalar(1.26);
     this.zamGroup.add(builtZam.root);
-    const zamBeacon = new THREE.PointLight(0x52ff8a, 2.0, 26);
-    zamBeacon.position.set(0, 1.5, -1.5);
-    this.zamGroup.add(zamBeacon);
     this.zamThrusters = builtZam.thrusters;
     this.group.add(this.zamGroup);
 
@@ -1734,11 +2110,306 @@ export class CoruscantSpeederMode {
     }
   }
 
+  private initGasFlarePool(poolSize: number) {
+    this.gasFlareMat = createGasFlareMaterial();
+    const planeGeo = new THREE.PlaneGeometry(14, 34);
+    planeGeo.translate(0, 17, 0);
+    const haloGeo = new THREE.CircleGeometry(6.2, 14).rotateX(-Math.PI * 0.5);
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: 0xff8c28,
+      transparent: true,
+      opacity: 0.58,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const collarGeo = new THREE.CylinderGeometry(2.6, 3.2, 3.2, 10);
+    const collarMat = new THREE.MeshStandardMaterial({
+      color: 0x302624,
+      metalness: 0.72,
+      roughness: 0.45,
+      emissive: new THREE.Color(0x6e2404),
+      emissiveIntensity: 0.85,
+    });
+
+    for (let i = 0; i < poolSize; i++) {
+      const grp = new THREE.Group();
+      const collar = new THREE.Mesh(collarGeo, collarMat);
+      collar.position.y = -1.2;
+      const flameA = new THREE.Mesh(planeGeo, this.gasFlareMat);
+      const flameB = new THREE.Mesh(planeGeo, this.gasFlareMat);
+      flameB.rotation.y = Math.PI * 0.5;
+      const flameC = new THREE.Mesh(planeGeo, this.gasFlareMat);
+      flameC.rotation.y = Math.PI * 0.25;
+      flameC.scale.set(0.75, 0.86, 0.75);
+      const halo = new THREE.Mesh(haloGeo, haloMat);
+      halo.position.y = 0.6;
+      grp.add(collar, flameA, flameB, flameC, halo);
+      grp.visible = false;
+      this.group.add(grp);
+      this.gasFlarePool.push({ group: grp, pos: new THREE.Vector3() });
+    }
+  }
+
+  private initHoloPillarPool(poolSize: number) {
+    this.holoPillarTex = createHoloPillarTexture();
+    const outerCylGeo = new THREE.CylinderGeometry(1.0, 1.0, 1.0, 20, 1, true);
+    const innerCylGeo = new THREE.CylinderGeometry(0.84, 0.84, 0.94, 16, 1, true);
+    const baseRingGeo = new THREE.CylinderGeometry(1.16, 1.24, 0.055, 20);
+    const emitterTorusGeo = new THREE.TorusGeometry(1.04, 0.032, 6, 24).rotateX(Math.PI * 0.5);
+    const projMetalMat = new THREE.MeshStandardMaterial({
+      color: 0x1a2232,
+      metalness: 0.68,
+      roughness: 0.34,
+    });
+
+    const holoVert = `
+      varying vec2 vUv;
+      varying vec3 vNormalV;
+      varying vec3 vViewPos;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewPos = -mvPos.xyz;
+        vNormalV = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `;
+    const holoFrag = `
+      uniform sampler2D uMap;
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform float uSeed;
+      uniform float uLayer;
+      varying vec2 vUv;
+      varying vec3 vNormalV;
+      varying vec3 vViewPos;
+      void main() {
+        float dir = uLayer > 0.5 ? -1.0 : 1.0;
+        vec2 uv = vec2(fract(vUv.x * 2.0 + uTime * 0.14 * dir + uSeed), fract(vUv.y + uTime * 0.05 * dir));
+        vec4 tex = texture2D(uMap, uv);
+        vec3 n = normalize(vNormalV);
+        vec3 v = normalize(vViewPos);
+        float fresnel = pow(1.0 - abs(dot(n, v)), 1.55);
+        float scan = 0.84 + 0.16 * sin(vUv.y * 110.0 - uTime * 7.5 + uSeed * 6.0);
+        float flicker = 0.92 + 0.08 * sin(uTime * 11.0 + uSeed * 19.0);
+        float edgeFade = smoothstep(0.0, 0.08, vUv.y) * (1.0 - smoothstep(0.92, 1.0, vUv.y));
+        float glyph = tex.a;
+        float glassGlow = 0.14 + 0.52 * fresnel;
+        float alpha = (glyph * 0.78 + glassGlow * (uLayer > 0.5 ? 0.45 : 0.68)) * scan * flicker * edgeFade;
+        vec3 col = uColor * (0.85 + 0.95 * glyph + 0.55 * fresnel);
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.92));
+      }
+    `;
+
+    for (let i = 0; i < poolSize; i++) {
+      const grp = new THREE.Group();
+      const outerMat = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        uniforms: {
+          uMap: { value: this.holoPillarTex },
+          uTime: { value: 0 },
+          uColor: { value: new THREE.Color(0x32f0ff) },
+          uSeed: { value: i * 1.31 },
+          uLayer: { value: 0 },
+        },
+        vertexShader: holoVert,
+        fragmentShader: holoFrag,
+      });
+      const innerMat = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        uniforms: {
+          uMap: { value: this.holoPillarTex },
+          uTime: { value: 0 },
+          uColor: { value: new THREE.Color(0x32f0ff) },
+          uSeed: { value: i * 1.31 + 2.7 },
+          uLayer: { value: 1 },
+        },
+        vertexShader: holoVert,
+        fragmentShader: holoFrag,
+      });
+      const ringMat = new THREE.MeshBasicMaterial({ color: 0x32f0ff });
+
+      const outerCyl = new THREE.Mesh(outerCylGeo, outerMat);
+      const innerCyl = new THREE.Mesh(innerCylGeo, innerMat);
+      const botRing = new THREE.Mesh(baseRingGeo, projMetalMat);
+      botRing.position.y = -0.51;
+      const topRing = new THREE.Mesh(baseRingGeo, projMetalMat);
+      topRing.position.y = 0.51;
+      const botGlow = new THREE.Mesh(emitterTorusGeo, ringMat);
+      botGlow.position.y = -0.475;
+      const topGlow = new THREE.Mesh(emitterTorusGeo, ringMat);
+      topGlow.position.y = 0.475;
+
+      grp.add(outerCyl, innerCyl, botRing, topRing, botGlow, topGlow);
+      grp.visible = false;
+      this.group.add(grp);
+      this.holoPillarPool.push({ group: grp, outerMat, innerMat, ringMat });
+    }
+  }
+
+  private initBuildingTunnelPool(poolSize: number) {
+    // Tunnel dimensions: length = 148 m (Z), width = 34 m (X), height = 24 m (Y)
+    const L = 148;
+    const W = 34;
+    const H = 24;
+    const halfL = L * 0.5;
+    const halfW = W * 0.5;
+    const halfH = H * 0.5;
+
+    const hullMat = new THREE.MeshStandardMaterial({
+      color: 0x182030,
+      metalness: 0.58,
+      roughness: 0.34,
+      emissive: new THREE.Color(0x0c1828),
+      emissiveIntensity: 0.55,
+      side: THREE.DoubleSide,
+    });
+    const ribMat = new THREE.MeshStandardMaterial({
+      color: 0x263246,
+      metalness: 0.65,
+      roughness: 0.30,
+      emissive: new THREE.Color(0x102238),
+      emissiveIntensity: 0.48,
+    });
+    const ceilLightMat = new THREE.MeshBasicMaterial({ color: 0xd0f8ff });
+    const floorLaneMat = new THREE.MeshBasicMaterial({ color: 0x2cb8ff });
+    const wallAmberMat = new THREE.MeshBasicMaterial({ color: 0xff9c34 });
+    const portalCyanMat = new THREE.MeshBasicMaterial({ color: 0x4ef2ff });
+
+    // Merge static dark titanium interior hull shell (floor, side walls, upper bevel vaults, ceiling)
+    const hullParts: THREE.BufferGeometry[] = [];
+    const deck = new THREE.BoxGeometry(W + 1.6, 1.2, L);
+    deck.translate(0, -halfH - 0.4, 0);
+    hullParts.push(deck);
+    const roof = new THREE.BoxGeometry(W - 6.0, 1.2, L);
+    roof.translate(0, halfH + 0.4, 0);
+    hullParts.push(roof);
+    for (const s of [-1, 1]) {
+      const lowerWall = new THREE.BoxGeometry(1.2, H * 0.62, L);
+      lowerWall.translate(s * (halfW + 0.4), -halfH + H * 0.31, 0);
+      hullParts.push(lowerWall);
+      const bevelWall = new THREE.BoxGeometry(1.2, 10.6, L);
+      bevelWall.rotateZ(s * 0.44);
+      bevelWall.translate(s * (halfW - 1.6), halfH - 4.4, 0);
+      hullParts.push(bevelWall);
+    }
+    const hullGeo = mergeGeometries(hullParts, false)!;
+    for (const g of hullParts) g.dispose();
+
+    // Merge arched structural rib bulkheads every 18 m along the 148 m tunnel
+    const ribParts: THREE.BufferGeometry[] = [];
+    for (let z = -63; z <= 63; z += 18) {
+      const topRib = new THREE.BoxGeometry(W - 4.8, 1.5, 1.9);
+      topRib.translate(0, halfH - 0.45, z);
+      ribParts.push(topRib);
+      for (const s of [-1, 1]) {
+        const sideRib = new THREE.BoxGeometry(1.5, H - 5.0, 1.9);
+        sideRib.translate(s * (halfW - 0.55), -2.0, z);
+        ribParts.push(sideRib);
+        const cornerRib = new THREE.BoxGeometry(1.5, 9.2, 1.9);
+        cornerRib.rotateZ(s * 0.44);
+        cornerRib.translate(s * (halfW - 2.1), halfH - 4.1, z);
+        ribParts.push(cornerRib);
+      }
+    }
+    const ribGeo = mergeGeometries(ribParts, false)!;
+    for (const g of ribParts) g.dispose();
+
+    // Bright cyan-white angled ceiling strip lights
+    const ceilParts: THREE.BufferGeometry[] = [];
+    for (const s of [-1, 1]) {
+      const strip = new THREE.BoxGeometry(0.95, 0.55, L - 2);
+      strip.rotateZ(s * 0.44);
+      strip.translate(s * (halfW - 3.0), halfH - 2.3, 0);
+      ceilParts.push(strip);
+      const upperStrip = new THREE.BoxGeometry(1.2, 0.38, L - 2);
+      upperStrip.translate(s * 7.5, halfH - 0.25, 0);
+      ceilParts.push(upperStrip);
+    }
+    const ceilGeo = mergeGeometries(ceilParts, false)!;
+    for (const g of ceilParts) g.dispose();
+
+    // Glowing blue floor lane markers + dashed center lane guide
+    const floorParts: THREE.BufferGeometry[] = [];
+    for (const s of [-1, 1]) {
+      const laneEdge = new THREE.BoxGeometry(0.75, 0.25, L - 1);
+      laneEdge.translate(s * 11.2, -halfH + 0.28, 0);
+      floorParts.push(laneEdge);
+    }
+    for (let z = -66; z <= 66; z += 14) {
+      const dash = new THREE.BoxGeometry(0.9, 0.24, 6.2);
+      dash.translate(0, -halfH + 0.28, z);
+      floorParts.push(dash);
+    }
+    const floorGeo = mergeGeometries(floorParts, false)!;
+    for (const g of floorParts) g.dispose();
+
+    // Warm amber mid-wall trim strips + portal threshold accent bars
+    const amberParts: THREE.BufferGeometry[] = [];
+    for (const s of [-1, 1]) {
+      const wallStrip = new THREE.BoxGeometry(0.45, 0.72, L - 2);
+      wallStrip.translate(s * (halfW - 0.22), -1.8, 0);
+      amberParts.push(wallStrip);
+      const lowStrip = new THREE.BoxGeometry(0.35, 0.42, L - 2);
+      lowStrip.translate(s * (halfW - 0.22), -halfH + 3.0, 0);
+      amberParts.push(lowStrip);
+    }
+    for (const endS of [-1, 1]) {
+      const sill = new THREE.BoxGeometry(W + 1.2, 0.9, 1.4);
+      sill.translate(0, -halfH + 0.3, endS * halfL);
+      amberParts.push(sill);
+    }
+    const amberGeo = mergeGeometries(amberParts, false)!;
+    for (const g of amberParts) g.dispose();
+
+    // Bright cyan entry & exit portal arch frames visible down the avenue
+    const portalParts: THREE.BufferGeometry[] = [];
+    for (const endS of [-1, 1]) {
+      const zEnd = endS * halfL;
+      const topArch = new THREE.BoxGeometry(W - 3.6, 1.4, 1.8);
+      topArch.translate(0, halfH + 0.2, zEnd);
+      portalParts.push(topArch);
+      for (const s of [-1, 1]) {
+        const post = new THREE.BoxGeometry(1.4, H - 3.2, 1.8);
+        post.translate(s * (halfW + 0.3), -1.4, zEnd);
+        portalParts.push(post);
+        const corner = new THREE.BoxGeometry(1.4, 9.6, 1.8);
+        corner.rotateZ(s * 0.44);
+        corner.translate(s * (halfW - 1.5), halfH - 3.8, zEnd);
+        portalParts.push(corner);
+      }
+    }
+    const portalGeo = mergeGeometries(portalParts, false)!;
+    for (const g of portalParts) g.dispose();
+
+    for (let i = 0; i < poolSize; i++) {
+      const grp = new THREE.Group();
+      grp.add(
+        new THREE.Mesh(hullGeo, hullMat),
+        new THREE.Mesh(ribGeo, ribMat),
+        new THREE.Mesh(ceilGeo, ceilLightMat),
+        new THREE.Mesh(floorGeo, floorLaneMat),
+        new THREE.Mesh(amberGeo, wallAmberMat),
+        new THREE.Mesh(portalGeo, portalCyanMat),
+      );
+      grp.visible = false;
+      this.group.add(grp);
+      this.tunnelPool.push({ group: grp, activeSpec: null });
+    }
+  }
+
   private initSkylaneTraffic() {
     const rng = mulberry32(884211);
-    const COUNT = this.game.input.isMobile ? 210 : 380;
+    const COUNT = this.game.input.isMobile ? 420 : 880;
 
-    // Streamlined multi-part traffic airspeeder hull (fuselage + cabin + twin side pontoons)
+    // Streamlined multi-part traffic airspeeder hull (fuselage + cabin)
     const mainFus = new THREE.CylinderGeometry(0.55, 0.78, 5.2, 8).rotateX(Math.PI / 2);
     mainFus.scale(1.35, 0.58, 1);
     const cab = new THREE.BoxGeometry(1.35, 0.42, 2.0);
@@ -1748,22 +2419,24 @@ export class CoruscantSpeederMode {
     cab.dispose();
 
     const hullMat = new THREE.MeshStandardMaterial({
-      color: 0xb2c6de,
-      metalness: 0.22,
-      roughness: 0.30,
+      color: 0x6c8098,
+      metalness: 0.36,
+      roughness: 0.34,
     });
     protectCustomShaderMaterial(hullMat);
-    applyHeightFloorFog(hullMat, 'coruscant-traffic-hull-floorfog-v1');
+    applyHeightFloorFog(hullMat, 'coruscant-traffic-hull-floorfog-v2');
 
-    // Twin pinpoint warm-white headlights (+Z) & sleek crimson-amber Coruscant taillight pods (-Z)
-    const hlL = new THREE.BoxGeometry(0.42, 0.20, 0.28);
-    hlL.translate(-0.62, 0.04, 2.62);
-    const hlR = new THREE.BoxGeometry(0.42, 0.20, 0.28);
-    hlR.translate(0.62, 0.04, 2.62);
-    const tlL = new THREE.BoxGeometry(0.65, 0.22, 0.28);
-    tlL.translate(-0.56, 0.08, -2.62);
-    const tlR = new THREE.BoxGeometry(0.65, 0.22, 0.28);
-    tlR.translate(0.56, 0.08, -2.62);
+    // Bright twin golden-white headlights (+Z) & glowing crimson-red horizontal anamorphic taillight bars (-Z)
+    const hlL = new THREE.BoxGeometry(0.46, 0.24, 0.34);
+    hlL.translate(-0.62, 0.04, 2.66);
+    const hlR = new THREE.BoxGeometry(0.46, 0.24, 0.34);
+    hlR.translate(0.62, 0.04, 2.66);
+    const tlBar = new THREE.BoxGeometry(1.88, 0.26, 0.36);
+    tlBar.translate(0, 0.08, -2.66);
+    const tlL = new THREE.BoxGeometry(0.52, 0.34, 0.32);
+    tlL.translate(-0.84, 0.08, -2.68);
+    const tlR = new THREE.BoxGeometry(0.52, 0.34, 0.32);
+    tlR.translate(0.84, 0.08, -2.68);
 
     const setVCol = (g: THREE.BufferGeometry, r: number, gr: number, b: number) => {
       const n = g.attributes.position.count;
@@ -1775,43 +2448,46 @@ export class CoruscantSpeederMode {
       }
       g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
     };
-    setVCol(hlL, 1.55, 1.46, 1.18);
-    setVCol(hlR, 1.55, 1.46, 1.18);
-    setVCol(tlL, 1.85, 0.24, 0.14);
-    setVCol(tlR, 1.85, 0.24, 0.14);
+    setVCol(hlL, 2.15, 1.94, 1.42);
+    setVCol(hlR, 2.15, 1.94, 1.42);
+    setVCol(tlBar, 2.25, 0.22, 0.14);
+    setVCol(tlL, 2.55, 0.30, 0.16);
+    setVCol(tlR, 2.55, 0.30, 0.16);
 
-    const glowGeo = mergeGeometries([hlL, hlR, tlL, tlR], false)!;
+    const glowGeo = mergeGeometries([hlL, hlR, tlBar, tlL, tlR], false)!;
     hlL.dispose();
     hlR.dispose();
+    tlBar.dispose();
     tlL.dispose();
     tlR.dispose();
 
     const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true });
-    applyHeightFloorFog(glowMat, 'coruscant-traffic-glow-floorfog-v1');
+    applyHeightFloorFog(glowMat, 'coruscant-traffic-glow-floorfog-v2');
 
     this.trafficBodyInst = new THREE.InstancedMesh(hullGeo, hullMat, COUNT);
     this.trafficGlowInst = new THREE.InstancedMesh(glowGeo, glowMat, COUNT);
     this.trafficBodyInst.frustumCulled = false;
     this.trafficGlowInst.frustumCulled = false;
 
-    // 6 distinct vertical traffic tiers spanning from Deep Floor-Fog Conduits (-124 m) up to High Spire Express (+330 m)!
-    const tiers = [-124, -42, 48, 138, 232, 330];
+    // 9 distinct vertical traffic tiers spanning from deep undercity (-192 m) up to high expressways (+305 m)!
+    const tiers = [-192, -148, -96, -38, 22, 86, 152, 225, 305];
+    const laneSubs = [6.5, 13.0, 19.5];
     const carColors = [
-      new THREE.Color(0xebb028), // Coruscant yellow air-taxi
-      new THREE.Color(0x5e7898), // Executive slate sedan
-      new THREE.Color(0xb8323a), // Crimson sport speeder
-      new THREE.Color(0x4e8478), // Corellian teal transport
-      new THREE.Color(0xcad8ea), // Silver diplomat shuttle
+      new THREE.Color(0xdca428), // Coruscant yellow air-taxi
+      new THREE.Color(0x4c627e), // Executive slate sedan
+      new THREE.Color(0xa62c34), // Crimson sport speeder
+      new THREE.Color(0x3e6e68), // Corellian teal transport
+      new THREE.Color(0xa8b8cc), // Silver diplomat shuttle
     ];
 
     for (let i = 0; i < COUNT; i++) {
       const axis: 'x' | 'z' = i % 2 === 0 ? 'z' : 'x';
       const dir: 1 | -1 = rng() > 0.5 ? 1 : -1;
       const avenueMod = i % 12; // 12 avenues across 2400 m toroidal window
-      const laneSub = rng() > 0.5 ? 10.5 : 18.0;
+      const laneSub = laneSubs[Math.floor(rng() * laneSubs.length)];
       const laneOffset = dir > 0 ? laneSub : -laneSub;
-      const tierY = tiers[i % tiers.length] + (rng() - 0.5) * 10;
-      const isBus = rng() > 0.82;
+      const tierY = tiers[i % tiers.length] + (rng() - 0.5) * 9;
+      const isBus = rng() > 0.84;
       this.traffic.push({
         axis,
         dir,
@@ -1819,16 +2495,204 @@ export class CoruscantSpeederMode {
         laneOffset,
         y: tierY,
         s: (rng() * 2 - 1) * TRAFFIC_HALF,
-        speed: (isBus ? 40 : 56) + rng() * 38,
-        scaleX: isBus ? 1.45 : 0.92 + rng() * 0.25,
-        scaleY: isBus ? 1.55 : 0.92 + rng() * 0.25,
-        scaleZ: isBus ? 2.15 : 0.94 + rng() * 0.34,
+        speed: (isBus ? 40 : 58) + rng() * 40,
+        scaleX: isBus ? 1.48 : 0.94 + rng() * 0.25,
+        scaleY: isBus ? 1.56 : 0.94 + rng() * 0.25,
+        scaleZ: isBus ? 2.18 : 0.96 + rng() * 0.34,
         nearMissCD: 0,
       });
       this.trafficBodyInst.setColorAt(i, carColors[Math.floor(rng() * carColors.length)]);
     }
     if (this.trafficBodyInst.instanceColor) this.trafficBodyInst.instanceColor.needsUpdate = true;
     this.group.add(this.trafficBodyInst, this.trafficGlowInst);
+  }
+
+  private initLargeCruisers() {
+    const rng = mulberry32(441923);
+    const COUNT = this.game.input.isMobile ? 14 : 22; // 16-24 Large Cruisers / Sky-Liners on desktop
+
+    // Unit-normalized (1x1x1) sleek elongated dark Capital Cruiser / Sky-Liner geometry scaled per instance
+    const hullParts: THREE.BufferGeometry[] = [];
+    const mainBody = new THREE.BoxGeometry(0.86, 0.58, 0.88);
+    hullParts.push(mainBody);
+    const bowWedge = new THREE.ConeGeometry(0.48, 0.24, 4);
+    bowWedge.rotateY(Math.PI * 0.25);
+    bowWedge.rotateX(Math.PI * 0.5);
+    bowWedge.scale(1.22, 0.72, 1.0);
+    bowWedge.translate(0, -0.02, 0.52);
+    hullParts.push(bowWedge);
+    const dorsalDeck = new THREE.BoxGeometry(0.56, 0.24, 0.62);
+    dorsalDeck.translate(0, 0.36, -0.06);
+    hullParts.push(dorsalDeck);
+    const bridgeFin = new THREE.BoxGeometry(0.20, 0.30, 0.22);
+    bridgeFin.translate(0, 0.54, -0.22);
+    hullParts.push(bridgeFin);
+    const ventralKeel = new THREE.BoxGeometry(0.44, 0.22, 0.74);
+    ventralKeel.translate(0, -0.34, -0.02);
+    hullParts.push(ventralKeel);
+    for (const s of [-1, 1]) {
+      const sponson = new THREE.BoxGeometry(0.18, 0.34, 0.68);
+      sponson.translate(s * 0.48, -0.04, -0.06);
+      hullParts.push(sponson);
+    }
+    const cruiserHullGeo = mergeGeometries(hullParts, false)!;
+    for (const g of hullParts) g.dispose();
+
+    const cruiserHullMat = new THREE.MeshStandardMaterial({
+      color: 0x1c2536,
+      metalness: 0.58,
+      roughness: 0.36,
+      emissive: new THREE.Color(0x0a101c),
+      emissiveIntensity: 0.45,
+    });
+    protectCustomShaderMaterial(cruiserHullMat);
+    applyHeightFloorFog(cruiserHullMat, 'coruscant-cruiser-hull-v1');
+
+    // Glowing golden-orange panoramic side promenade window strips + bridge viewport + ventral nav beacons
+    const winParts: THREE.BufferGeometry[] = [];
+    const setVCol = (g: THREE.BufferGeometry, r: number, gr: number, b: number) => {
+      const n = g.attributes.position.count;
+      const arr = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) {
+        arr[i * 3] = r;
+        arr[i * 3 + 1] = gr;
+        arr[i * 3 + 2] = b;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+    };
+    for (const s of [-1, 1]) {
+      const upperStrip = new THREE.BoxGeometry(0.05, 0.11, 0.72);
+      upperStrip.translate(s * 0.455, 0.11, 0.02);
+      setVCol(upperStrip, 1.95, 1.24, 0.44);
+      winParts.push(upperStrip);
+
+      const lowerStrip = new THREE.BoxGeometry(0.05, 0.09, 0.64);
+      lowerStrip.translate(s * 0.575, -0.04, -0.05);
+      setVCol(lowerStrip, 1.75, 0.92, 0.30);
+      winParts.push(lowerStrip);
+    }
+    const bridgeSlit = new THREE.BoxGeometry(0.23, 0.08, 0.05);
+    bridgeSlit.translate(0, 0.56, -0.10);
+    setVCol(bridgeSlit, 1.85, 1.48, 0.72);
+    winParts.push(bridgeSlit);
+
+    for (const bz of [-0.34, 0.02, 0.34]) {
+      const beacon = new THREE.BoxGeometry(0.09, 0.08, 0.09);
+      beacon.translate(0, -0.46, bz);
+      setVCol(beacon, 1.9, 0.36, 0.18);
+      winParts.push(beacon);
+    }
+    const cruiserWinGeo = mergeGeometries(winParts, false)!;
+    for (const g of winParts) g.dispose();
+    const cruiserWinMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+
+    // Broad turquoise/amber engine thruster cluster at aft (-Z)
+    const engParts: THREE.BufferGeometry[] = [];
+    for (const ex of [-0.26, 0, 0.26]) {
+      const nozzle = new THREE.BoxGeometry(0.20, 0.24, 0.08);
+      nozzle.translate(ex, 0.0, -0.46);
+      setVCol(nozzle, ex === 0 ? 0.52 : 1.75, ex === 0 ? 1.85 : 1.12, ex === 0 ? 2.15 : 0.42);
+      engParts.push(nozzle);
+    }
+    const cruiserEngGeo = mergeGeometries(engParts, false)!;
+    for (const g of engParts) g.dispose();
+    const cruiserEngMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+
+    this.cruiserHullInst = new THREE.InstancedMesh(cruiserHullGeo, cruiserHullMat, COUNT);
+    this.cruiserWindowInst = new THREE.InstancedMesh(cruiserWinGeo, cruiserWinMat, COUNT);
+    this.cruiserEngineInst = new THREE.InstancedMesh(cruiserEngGeo, cruiserEngMat, COUNT);
+    this.cruiserHullInst.frustumCulled = false;
+    this.cruiserWindowInst.frustumCulled = false;
+    this.cruiserEngineInst.frustumCulled = false;
+
+    for (let i = 0; i < COUNT; i++) {
+      const axis: 'x' | 'z' = i % 2 === 0 ? 'z' : 'x';
+      const dir: 1 | -1 = rng() > 0.5 ? 1 : -1;
+      const avenueMod = (i * 2 + (axis === 'x' ? 1 : 0)) % 12;
+      const laneOffset = dir > 0 ? 7.5 : -7.5;
+      this.cruisers.push({
+        axis,
+        dir,
+        avenueMod,
+        laneOffset,
+        y: 52 + rng() * 168, // 52..220 m altitude along main avenues
+        s: (rng() * 2 - 1) * TRAFFIC_HALF,
+        speed: 24 + rng() * 14, // 24..38 m/s steady stately glide
+        len: 65 + rng() * 70, // 65..135 m long
+        wid: 14 + rng() * 8, // 14..22 m wide
+        hgt: 10 + rng() * 6, // 10..16 m tall
+        nearMissCD: 0,
+      });
+    }
+    this.group.add(this.cruiserHullInst, this.cruiserWindowInst, this.cruiserEngineInst);
+  }
+
+  private updateLargeCruisers(h: number) {
+    const R = 3.2;
+    for (let i = 0; i < this.cruisers.length; i++) {
+      const cr = this.cruisers[i];
+      cr.s += cr.dir * cr.speed * h;
+      if (cr.nearMissCD > 0) cr.nearMissCD -= h;
+
+      const playerAlong = cr.axis === 'x' ? this.pos.x : this.pos.z;
+      const playerPerp = cr.axis === 'x' ? this.pos.z : this.pos.x;
+      if (cr.s - playerAlong > TRAFFIC_HALF) cr.s -= TRAFFIC_SPAN;
+      else if (cr.s - playerAlong < -TRAFFIC_HALF) cr.s += TRAFFIC_SPAN;
+
+      const modBase = cr.avenueMod * GRID_PITCH;
+      const worldAvenue = Math.round((playerPerp - modBase) / TRAFFIC_SPAN) * TRAFFIC_SPAN + modBase;
+      const laneCoord = worldAvenue + cr.laneOffset;
+      const wx = cr.axis === 'x' ? cr.s : laneCoord;
+      const wz = cr.axis === 'z' ? cr.s : laneCoord;
+      const yaw = cr.axis === 'z' ? (cr.dir > 0 ? 0 : Math.PI) : cr.dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+
+      _q1.setFromAxisAngle(UP, yaw);
+      _m4.compose(_v1.set(wx, cr.y, wz), _q1, _sc.set(cr.wid, cr.hgt, cr.len));
+      this.cruiserHullInst.setMatrixAt(i, _m4);
+      this.cruiserWindowInst.setMatrixAt(i, _m4);
+      this.cruiserEngineInst.setMatrixAt(i, _m4);
+
+      // Axis-aligned exact OBB bounce & scrape + CRUISER FLYBY near-miss bonus
+      const halfX = (cr.axis === 'x' ? cr.len : cr.wid) * 0.5;
+      const halfZ = (cr.axis === 'z' ? cr.len : cr.wid) * 0.5;
+      const halfY = cr.hgt * 0.5;
+      const dx = this.pos.x - wx;
+      const dy = this.pos.y - cr.y;
+      const dz = this.pos.z - wz;
+
+      if (Math.abs(dx) < halfX + R && Math.abs(dy) < halfY + R && Math.abs(dz) < halfZ + R) {
+        const penX = halfX + R - Math.abs(dx);
+        const penY = halfY + R - Math.abs(dy);
+        const penZ = halfZ + R - Math.abs(dz);
+        if (penY <= penX && penY <= penZ) {
+          this.pos.y = cr.y + (dy >= 0 ? halfY + R : -(halfY + R));
+        } else if (penX <= penZ) {
+          this.pos.x = wx + (dx >= 0 ? halfX + R : -(halfX + R));
+        } else {
+          this.pos.z = wz + (dz >= 0 ? halfZ + R : -(halfZ + R));
+        }
+        this.speed = Math.max(35, this.speed * 0.74);
+        if (this.elapsed - this.lastHitT > 0.35) {
+          this.applyPlayerScrape(16, 0xffb448);
+        }
+      } else if (
+        cr.nearMissCD <= 0 &&
+        this.speed > 55 &&
+        Math.abs(dx) < halfX + 15 &&
+        Math.abs(dy) < halfY + 13 &&
+        Math.abs(dz) < halfZ + 15
+      ) {
+        cr.nearMissCD = 5.0;
+        this.nearMisses++;
+        this.boost = Math.min(this.spec.boostCap, this.boost + 24);
+        this.game.hud.notice('CRUISER FLYBY! +BOOST', '#ffd268', 2.0);
+        this.game.hud.flare('#ffb448', 0.24, 0.5, 0.5, 0.24);
+        this.game.input.rumble(75, 0.22, 0.28);
+      }
+    }
+    this.cruiserHullInst.instanceMatrix.needsUpdate = true;
+    this.cruiserWindowInst.instanceMatrix.needsUpdate = true;
+    this.cruiserEngineInst.instanceMatrix.needsUpdate = true;
   }
 
   /** Await all 3D Coruscant skyscraper pools behind the loading screen so spawning never stutters. */
@@ -1958,6 +2822,11 @@ export class CoruscantSpeederMode {
       const along = tc.axis === 'x' ? this.pos.x : this.pos.z;
       tc.s = along + (((i * 137.5) % TRAFFIC_SPAN) - TRAFFIC_HALF);
     }
+    for (let i = 0; i < this.cruisers.length; i++) {
+      const cr = this.cruisers[i];
+      const along = cr.axis === 'x' ? this.pos.x : this.pos.z;
+      cr.s = along + (((i * 317.3) % TRAFFIC_SPAN) - TRAFFIC_HALF);
+    }
   }
 
   // ============================================================================
@@ -1996,19 +2865,30 @@ export class CoruscantSpeederMode {
       biome = 'commercial';
     }
 
-    const palette = [
-      new THREE.Color(0xa6c2e6),
-      new THREE.Color(0xd8bc96),
-      new THREE.Color(0x92acd2),
-      new THREE.Color(0xc2a6b6),
-      new THREE.Color(0x88a2c4),
-    ];
+    const dPal = getDistrictPaletteAt(gx, gz);
+    const palette =
+      biome === 'industrial'
+        ? [
+            new THREE.Color(0xa87658),
+            new THREE.Color(0x926854),
+            new THREE.Color(0x7c6a64),
+            new THREE.Color(0xb47c54),
+            new THREE.Color(0x6e6a74),
+          ]
+        : [
+            new THREE.Color(0x96b4da),
+            new THREE.Color(0xcab090),
+            new THREE.Color(0x849ec6),
+            new THREE.Color(0xb498ae),
+            new THREE.Color(0x7c96b8),
+          ];
     const neonPalettes: Record<BiomeKind, number[]> = {
-      senate: [0x58e4ff, 0xffbe42],
-      commercial: [0x48dcff, 0xffae38, 0xff486c],
-      outlander: [0xff2e98, 0x38f2ff, 0xffaa28, 0xc44dff],
-      industrial: [0x38dcff, 0xff7a28],
+      senate: [0x58e4ff, 0xffbe42, dPal.hex],
+      commercial: [0x48dcff, 0xffae38, 0xff486c, dPal.hex],
+      outlander: [0xff2e98, 0x38f2ff, 0xffaa28, 0xc44dff, dPal.hex],
+      industrial: [0xff8a24, 0x38dcff, 0xff5a28, dPal.hex],
     };
+    const holoColors = [0x32f0ff, 0x42ff84, 0xffe048, 0xff42c8];
 
     const boxes: { m: THREE.Matrix4; c: THREE.Color }[] = [];
     const octs: { m: THREE.Matrix4; c: THREE.Color }[] = [];
@@ -2016,12 +2896,36 @@ export class CoruscantSpeederMode {
     const spires: THREE.Matrix4[] = [];
     const bridgeMats: THREE.Matrix4[] = [];
     const neons: { m: THREE.Matrix4; c: THREE.Color }[] = [];
+    const pipes: { m: THREE.Matrix4; c: THREE.Color }[] = [];
+    const tanks: { m: THREE.Matrix4; c: THREE.Color }[] = [];
+    const flarePositions: THREE.Vector3[] = [];
+    const holoPillars: HoloPillarSpec[] = [];
     const towers: { minX: number; maxX: number; minZ: number; maxZ: number; topY: number }[] = [];
     const bridges: SkybridgeCollider[] = [];
 
-    // Deep foundation pedestal plunging all the way down into FOG_BASE_Y (-238 m)
-    // Low pedestal tops in industrial/outlander create wide multi-tier deep canyons above the floor fog!
-    const pedTop =
+    const nearOpeningDrop = Math.abs(cx - 100) < 120 && Math.abs(cz - 200) < 180;
+    const awayFromOpeningDrop = !(Math.abs(cx) < 220 && Math.abs(cz - 200) < 240);
+
+    // Deterministic Illuminated Fly-Through Megastructure Tunnel on wide commercial / senate / industrial blocks
+    let tunnel: BuildingTunnelSpec | null = null;
+    if (biome !== 'outlander' && awayFromOpeningDrop && rng() > 0.74) {
+      const tunnelLevels = [-95, -20, 65];
+      const ty = tunnelLevels[Math.floor(rng() * tunnelLevels.length)];
+      const tAxis: 'x' | 'z' = rng() > 0.5 ? 'x' : 'z';
+      tunnel = {
+        key: `t:${gx},${gz}`,
+        axis: tAxis,
+        cx,
+        cy: ty,
+        cz,
+        halfW: 17, // 34 m wide
+        halfH: 12, // 24 m tall
+        halfL: 74, // 148 m long, cleanly piercing the 142 m block from avenue to avenue
+      };
+    }
+
+    // Deep foundation pedestal plunging all the way down to FOG_BASE_Y (-238 m)
+    const rawPedTop =
       biome === 'industrial'
         ? -168 + rng() * 48
         : biome === 'outlander'
@@ -2029,20 +2933,74 @@ export class CoruscantSpeederMode {
           : biome === 'commercial'
             ? -82 + rng() * 72
             : -48 + rng() * 68;
-    const pedH = pedTop - FOG_BASE_Y;
+    const pedTop = tunnel ? Math.max(rawPedTop, tunnel.cy + tunnel.halfH + 18) : rawPedTop;
     const pedW = 142;
+    const pedCol = palette[Math.floor(rng() * palette.length)];
 
-    const mPed = new THREE.Matrix4().compose(
-      _v1.set(cx, FOG_BASE_Y + pedH * 0.5, cz),
-      _q1.identity(),
-      _sc.set(pedW, pedH, pedW),
-    );
-    boxes.push({ m: mPed, c: palette[Math.floor(rng() * palette.length)] });
+    if (tunnel) {
+      // Visually carve a genuine 34 m x 24 m hollow bore through the 142 m megastructure pedestal!
+      const tunBot = tunnel.cy - tunnel.halfH;
+      const tunTop = tunnel.cy + tunnel.halfH;
+      const lowH = tunBot - FOG_BASE_Y;
+      if (lowH > 2) {
+        boxes.push({
+          m: new THREE.Matrix4().compose(
+            _v1.set(cx, FOG_BASE_Y + lowH * 0.5, cz),
+            _q1.identity(),
+            _sc.set(pedW, lowH, pedW),
+          ),
+          c: pedCol,
+        });
+      }
+      const highH = pedTop - tunTop;
+      if (highH > 2) {
+        boxes.push({
+          m: new THREE.Matrix4().compose(
+            _v1.set(cx, tunTop + highH * 0.5, cz),
+            _q1.identity(),
+            _sc.set(pedW, highH, pedW),
+          ),
+          c: pedCol,
+        });
+      }
+      const flankSpan = pedW * 0.5 - tunnel.halfW; // 71 - 17 = 54 m per flank
+      const flankCenter = tunnel.halfW + flankSpan * 0.5;
+      const boreH = tunnel.halfH * 2;
+      for (const s of [-1, 1]) {
+        if (tunnel.axis === 'x') {
+          boxes.push({
+            m: new THREE.Matrix4().compose(
+              _v1.set(cx, tunnel.cy, cz + s * flankCenter),
+              _q1.identity(),
+              _sc.set(pedW, boreH, flankSpan),
+            ),
+            c: pedCol,
+          });
+        } else {
+          boxes.push({
+            m: new THREE.Matrix4().compose(
+              _v1.set(cx + s * flankCenter, tunnel.cy, cz),
+              _q1.identity(),
+              _sc.set(flankSpan, boreH, pedW),
+            ),
+            c: pedCol,
+          });
+        }
+      }
+    } else {
+      const pedH = pedTop - FOG_BASE_Y;
+      const mPed = new THREE.Matrix4().compose(
+        _v1.set(cx, FOG_BASE_Y + pedH * 0.5, cz),
+        _q1.identity(),
+        _sc.set(pedW, pedH, pedW),
+      );
+      boxes.push({ m: mPed, c: pedCol });
+    }
 
     // 1 to 3 Skyscrapers rising from the deep pedestal up into the high Coruscant skyways
     const numTowers = biome === 'senate' ? 2 + (rng() > 0.42 ? 1 : 0) : 1 + (rng() > 0.32 ? 1 : 0);
     let highestSpirePos: THREE.Vector3 | null = null;
-    let highestY = -999;
+    let highestY = pedTop;
 
     for (let t = 0; t < numTowers; t++) {
       const tw = numTowers === 1 ? 78 + rng() * 38 : 45 + rng() * 27;
@@ -2052,7 +3010,7 @@ export class CoruscantSpeederMode {
       const tx = cx + offX;
       const tz = cz + offZ;
 
-      const maxTop =
+      const rawMaxTop =
         biome === 'senate'
           ? 350 + rng() * 195 // up to +545 m!
           : biome === 'industrial'
@@ -2060,6 +3018,7 @@ export class CoruscantSpeederMode {
             : biome === 'outlander'
               ? 195 + rng() * 185
               : 245 + rng() * 205;
+      const maxTop = Math.max(rawMaxTop, pedTop + 72);
 
       const th = maxTop - pedTop;
       const useOct = biome === 'industrial' ? rng() > 0.42 : rng() > 0.56;
@@ -2137,39 +3096,140 @@ export class CoruscantSpeederMode {
         topY: finalTop,
       });
 
-      // Vertical Neon Avenue Holo-Billboards (spanning both Lower Neon levels and Mid-City levels!)
-      const neonChance = biome === 'outlander' ? 0.88 : biome === 'commercial' ? 0.55 : 0.34;
+      // Vertical Neon Avenue Holo-Billboards (lower levels saturated with 5-color district hues!)
+      const neonChance = biome === 'outlander' ? 0.90 : biome === 'commercial' ? 0.62 : 0.40;
       if (rng() < neonChance) {
         const pal = neonPalettes[biome];
-        const nCol = new THREE.Color(pal[Math.floor(rng() * pal.length)]);
         const signH = 28 + rng() * 44;
-        const minSignY = biome === 'outlander' ? -115 : -45;
+        const minSignY = biome === 'outlander' ? -135 : -85;
         const maxSignY = Math.max(minSignY + 30, Math.min(185, maxTop - 55));
         const signY = minSignY + rng() * (maxSignY - minSignY);
+        const nCol = new THREE.Color(signY < 45 && rng() < 0.68 ? dPal.hex : pal[Math.floor(rng() * pal.length)]);
         const faceX = rng() > 0.5;
         const signW = 10 + rng() * 9;
         const sx = faceX ? (offX >= 0 ? cx + 71.6 : cx - 71.6) : tx;
         const sz = faceX ? tz : offZ >= 0 ? cz + 71.6 : cz - 71.6;
+        // Keep signs clear of any carved tunnel opening on this block
+        const blocksTunnelFace =
+          tunnel !== null &&
+          Math.abs(signY - tunnel.cy) < tunnel.halfH + signH * 0.55 &&
+          ((faceX && tunnel.axis === 'x' && Math.abs(sz - tunnel.cz) < tunnel.halfW + signW) ||
+            (!faceX && tunnel.axis === 'z' && Math.abs(sx - tunnel.cx) < tunnel.halfW + signW));
+        if (!blocksTunnelFace) {
+          neons.push({
+            m: new THREE.Matrix4().compose(
+              _v1.set(sx, signY, sz),
+              _q1.identity(),
+              _sc.set(faceX ? 0.9 : signW, signH, faceX ? signW : 0.9),
+            ),
+            c: nCol,
+          });
+        }
+      }
+    }
+
+    // Lower-Level District Neon Trim Strips along pedestal ledges for vivid 5-color lower canyon identity
+    if (rng() < 0.72) {
+      const stripY = clamp(pedTop - 16 - rng() * 42, -195, 36);
+      const stripClearOfTunnel = !tunnel || Math.abs(stripY - tunnel.cy) > tunnel.halfH + 6;
+      if (stripClearOfTunnel) {
+        const sCol = new THREE.Color(dPal.hex);
+        const onXFace = rng() > 0.5;
+        const sideSign = rng() > 0.5 ? 1 : -1;
         neons.push({
           m: new THREE.Matrix4().compose(
-            _v1.set(sx, signY, sz),
+            _v1.set(onXFace ? cx + sideSign * 71.5 : cx, stripY, onXFace ? cz : cz + sideSign * 71.5),
             _q1.identity(),
-            _sc.set(faceX ? 0.9 : signW, signH, faceX ? signW : 0.9),
+            _sc.set(onXFace ? 0.85 : 96, 2.2, onXFace ? 96 : 0.85),
           ),
-          c: nCol,
+          c: sCol,
         });
       }
     }
 
-    // Multi-Level Cross-Avenue Skybridges spanning from Deep Underworld (-138 m) up to High Skyways (+302 m)!
-    // Leave the opening vertical Freefall Shaft around avenue (x=0, z=200) unobstructed
-    const nearOpeningDrop = Math.abs(cx - 100) < 120 && Math.abs(cz - 200) < 180;
+    // "The Works" Industrial Zones: Heavy Refinery Pipelines, Storage Tanks & Flickering Gas Flare Chimneys
+    if (biome === 'industrial') {
+      const rustCols = [
+        new THREE.Color(0x6e4a38),
+        new THREE.Color(0x525864),
+        new THREE.Color(0x82543a),
+        new THREE.Color(0x464a52),
+      ];
+      // 3 to 5 horizontal industrial conduits crisscrossing lower refinery decks (y = -185..-85 m)
+      const pipeCount = 3 + Math.floor(rng() * 3);
+      for (let p = 0; p < pipeCount; p++) {
+        const py = -185 + rng() * 100;
+        if (tunnel && Math.abs(py - tunnel.cy) < tunnel.halfH + 8) continue;
+        const alongX = p % 2 === 0;
+        const pRad = 1.6 + rng() * 1.6;
+        const pLen = 62 + rng() * 78;
+        const edgeSide = (p % 3 === 0 ? -1 : 1) * (54 + rng() * 19);
+        const px = alongX ? cx + (rng() - 0.5) * 14 : cx + edgeSide;
+        const pz = alongX ? cz + edgeSide : cz + (rng() - 0.5) * 14;
+        if (alongX) _q1.identity();
+        else _q1.setFromAxisAngle(UP, Math.PI * 0.5);
+        pipes.push({
+          m: new THREE.Matrix4().compose(_v1.set(px, py, pz), _q1, _sc.set(pLen, pRad, pRad)),
+          c: rustCols[Math.floor(rng() * rustCols.length)],
+        });
+      }
+
+      // 2 to 3 heavy refinery tanks & tall smokestack chimneys crowned with flickering gas flares
+      const stackCount = 2 + (rng() > 0.45 ? 1 : 0);
+      for (let st = 0; st < stackCount; st++) {
+        const isChimney = st < 2;
+        const sx = cx + (st === 0 ? -52 : st === 1 ? 52 : (rng() - 0.5) * 60);
+        const sz = cz + (st === 0 ? 50 : st === 1 ? -50 : 54);
+        const rad = isChimney ? 3.2 + rng() * 1.6 : 7.0 + rng() * 3.5;
+        const hgt = isChimney ? 54 + rng() * 58 : 26 + rng() * 24;
+        const baseY = pedTop;
+        tanks.push({
+          m: new THREE.Matrix4().compose(
+            _v1.set(sx, baseY + hgt * 0.5, sz),
+            _q1.identity(),
+            _sc.set(rad, hgt, rad),
+          ),
+          c: rustCols[Math.floor(rng() * rustCols.length)],
+        });
+        if (isChimney && rng() < 0.78) {
+          flarePositions.push(new THREE.Vector3(sx, baseY + hgt + 0.8, sz));
+        }
+      }
+    }
+
+    // Tall Cylindrical Hologram Ad Pillars mounted along commercial, outlander & senate ledges
+    const holoChance = biome === 'outlander' ? 0.84 : biome === 'commercial' ? 0.68 : biome === 'senate' ? 0.46 : 0;
+    if (holoChance > 0 && rng() < holoChance) {
+      const hCount = biome === 'outlander' && rng() > 0.52 ? 2 : 1;
+      for (let hp = 0; hp < hCount; hp++) {
+        const radius = 6.0 + rng() * 2.0; // 6..8 m radius
+        const height = 36.0 + rng() * 16.0; // 36..52 m tall
+        const hy = clamp(-110 + rng() * 350, -110, Math.min(240, highestY - 30));
+        const cornerX = (hp === 0 ? 1 : -1) * (rng() > 0.5 ? 1 : -1);
+        const cornerZ = rng() > 0.5 ? 1 : -1;
+        const hx = cx + cornerX * (58 + rng() * 15);
+        const hz = cz + cornerZ * (58 + rng() * 15);
+        // Keep hologram pillars outside tunnel portals
+        if (tunnel && Math.abs(hy - tunnel.cy) < tunnel.halfH + height * 0.55) continue;
+        const colorHex = holoColors[Math.floor(rng() * holoColors.length)];
+        holoPillars.push({
+          pos: new THREE.Vector3(hx, hy, hz),
+          radius,
+          height,
+          colorHex,
+          seed: (cellHash32(gx, gz, 307 + hp * 17) & 0xff) * 0.04,
+        });
+      }
+    }
+
+    // Multi-Level Cross-Avenue Skybridges spanning from Deep Underworld (-138 m) up to High Skyways (+298 m)!
     const bridgeLevels = [-138, -62, 22, 112, 202, 298];
     if (!nearOpeningDrop && rng() > 0.44) {
       const bCount = biome === 'outlander' || biome === 'commercial' ? (rng() > 0.55 ? 2 : 1) : 1;
       for (let b = 0; b < bCount; b++) {
         const by = bridgeLevels[(Math.floor(rng() * bridgeLevels.length) + b * 2) % bridgeLevels.length];
         if (by > highestY - 25) continue;
+        if (tunnel && Math.abs(by - tunnel.cy) < 30) continue;
         const spanZ = b === 1;
         if (!spanZ) {
           const avX = (gx + 1) * GRID_PITCH;
@@ -2202,7 +3262,7 @@ export class CoruscantSpeederMode {
       }
     }
 
-    // Deep-Level Volumetric 3D Plasma Power Couplings in Industrial Sectors (spanning right above the floor fog!)
+    // Deep-Level Volumetric 3D Plasma Power Couplings in Industrial Sectors
     let coupling: ProceduralCouplingSpec | null = null;
     if (biome === 'industrial' && rng() > 0.42) {
       const spanAlongX = rng() > 0.45;
@@ -2210,7 +3270,7 @@ export class CoruscantSpeederMode {
         axis: spanAlongX ? 'x' : 'z',
         cx: spanAlongX ? gx * GRID_PITCH : cx,
         cz: spanAlongX ? cz : gz * GRID_PITCH,
-        y: -146 + Math.floor(rng() * 3) * 28, // -146, -118, or -90 m just above the canyon floor fog!
+        y: -146 + Math.floor(rng() * 3) * 28,
         span: 48,
         seed: (cellHash32(gx, gz, 99) & 0xff) * 0.37,
       };
@@ -2257,6 +3317,11 @@ export class CoruscantSpeederMode {
       spires,
       bridgeMats,
       neons,
+      pipes,
+      tanks,
+      flarePositions,
+      holoPillars,
+      tunnel,
       coupling,
       gatePos,
       gateYaw,
@@ -2283,12 +3348,16 @@ export class CoruscantSpeederMode {
     let nSpire = 0;
     let nBridge = 0;
     let nNeon = 0;
+    let nPipe = 0;
+    let nTank = 0;
 
     const maxBox = this.boxInst.instanceMatrix.count;
     const maxOct = this.octInst.instanceMatrix.count;
     const maxSpire = this.spireInst.instanceMatrix.count;
     const maxBridge = this.bridgeInst.instanceMatrix.count;
     const maxNeon = this.neonInst.instanceMatrix.count;
+    const maxPipe = this.pipeInst.instanceMatrix.count;
+    const maxTank = this.tankInst.instanceMatrix.count;
     const hasHeroPools = this.heroBuildingPools.length > 0;
     const nHero = new Array<number>(this.heroBuildingPools.length).fill(0);
     const maxHero = hasHeroPools ? (this.heroBuildingPools[0][0]?.instanceMatrix.count ?? 0) : 0;
@@ -2297,6 +3366,9 @@ export class CoruscantSpeederMode {
     const candidateGates: { key: string; pos: THREE.Vector3; yaw: number; distSq: number }[] = [];
     const candidateDrones: { key: string; pos: THREE.Vector3; distSq: number }[] = [];
     const candidateLights: { pos: THREE.Vector3; distSq: number }[] = [];
+    const candidateFlares: { pos: THREE.Vector3; distSq: number }[] = [];
+    const candidateHolos: { spec: HoloPillarSpec; distSq: number }[] = [];
+    const candidateTunnels: { spec: BuildingTunnelSpec; distSq: number }[] = [];
 
     // Also include dedicated Stage 3 chase power couplings when in Episode II Chase
     if (this.modeKind === 'chase') {
@@ -2350,6 +3422,25 @@ export class CoruscantSpeederMode {
           this.neonInst.setColorAt(nNeon, blk.neons[i].c);
           nNeon++;
         }
+        for (let i = 0; i < blk.pipes.length && nPipe < maxPipe; i++) {
+          this.pipeInst.setMatrixAt(nPipe, blk.pipes[i].m);
+          this.pipeInst.setColorAt(nPipe, blk.pipes[i].c);
+          nPipe++;
+        }
+        for (let i = 0; i < blk.tanks.length && nTank < maxTank; i++) {
+          this.tankInst.setMatrixAt(nTank, blk.tanks[i].m);
+          this.tankInst.setColorAt(nTank, blk.tanks[i].c);
+          nTank++;
+        }
+        for (let i = 0; i < blk.flarePositions.length; i++) {
+          candidateFlares.push({ pos: blk.flarePositions[i], distSq: dSq });
+        }
+        for (let i = 0; i < blk.holoPillars.length; i++) {
+          if (dSq <= 36) candidateHolos.push({ spec: blk.holoPillars[i], distSq: dSq });
+        }
+        if (blk.tunnel && dSq <= 25) {
+          candidateTunnels.push({ spec: blk.tunnel, distSq: dSq });
+        }
 
         if (blk.coupling && dSq <= 25) candidateCouplings.push(blk.coupling);
         if (blk.gatePos && dSq <= 25) {
@@ -2391,11 +3482,68 @@ export class CoruscantSpeederMode {
     this.neonInst.instanceMatrix.needsUpdate = true;
     if (this.neonInst.instanceColor) this.neonInst.instanceColor.needsUpdate = true;
 
+    this.pipeInst.count = nPipe;
+    this.pipeInst.instanceMatrix.needsUpdate = true;
+    if (this.pipeInst.instanceColor) this.pipeInst.instanceColor.needsUpdate = true;
+
+    this.tankInst.count = nTank;
+    this.tankInst.instanceMatrix.needsUpdate = true;
+    if (this.tankInst.instanceColor) this.tankInst.instanceColor.needsUpdate = true;
+
     for (let v = 0; v < this.heroBuildingPools.length; v++) {
       const cnt = nHero[v];
       for (const inst of this.heroBuildingPools[v]) {
         inst.count = cnt;
         inst.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    // Bind nearest "The Works" Flickering Gas Flare Stacks
+    candidateFlares.sort((a, b) => a.distSq - b.distSq);
+    for (let i = 0; i < this.gasFlarePool.length; i++) {
+      const slot = this.gasFlarePool[i];
+      const f = candidateFlares[i];
+      if (f) {
+        slot.pos.copy(f.pos);
+        slot.group.position.copy(f.pos);
+        slot.group.visible = true;
+      } else {
+        slot.group.visible = false;
+      }
+    }
+
+    // Bind nearest Tall Cylindrical Hologram Ad Pillars
+    candidateHolos.sort((a, b) => a.distSq - b.distSq);
+    for (let i = 0; i < this.holoPillarPool.length; i++) {
+      const slot = this.holoPillarPool[i];
+      const h = candidateHolos[i];
+      if (h) {
+        slot.group.position.copy(h.spec.pos);
+        slot.group.scale.set(h.spec.radius, h.spec.height, h.spec.radius);
+        slot.outerMat.uniforms.uColor.value.setHex(h.spec.colorHex);
+        slot.outerMat.uniforms.uSeed.value = h.spec.seed;
+        slot.innerMat.uniforms.uColor.value.setHex(h.spec.colorHex);
+        slot.innerMat.uniforms.uSeed.value = h.spec.seed + 2.7;
+        slot.ringMat.color.setHex(h.spec.colorHex);
+        slot.group.visible = true;
+      } else {
+        slot.group.visible = false;
+      }
+    }
+
+    // Bind nearest Illuminated Fly-Through Megastructure Tunnels
+    candidateTunnels.sort((a, b) => a.distSq - b.distSq);
+    for (let i = 0; i < this.tunnelPool.length; i++) {
+      const slot = this.tunnelPool[i];
+      const t = candidateTunnels[i];
+      if (t) {
+        slot.activeSpec = t.spec;
+        slot.group.position.set(t.spec.cx, t.spec.cy, t.spec.cz);
+        slot.group.rotation.y = t.spec.axis === 'z' ? 0 : Math.PI * 0.5;
+        slot.group.visible = true;
+      } else {
+        slot.activeSpec = null;
+        slot.group.visible = false;
       }
     }
 
@@ -2469,7 +3617,7 @@ export class CoruscantSpeederMode {
   }
 
   // ============================================================================
-  // Frame Update: Infinite Streaming, Floor Fog, 6-Tier Traffic & Speeder Flight
+  // Frame Update: Infinite Streaming, Undercity Streets, 9-Tier Traffic & Flight
   // ============================================================================
   update(dt: number) {
     if (!this.active) return;
@@ -2480,6 +3628,14 @@ export class CoruscantSpeederMode {
     if (uTimeSky) uTimeSky.value = this.elapsed;
     for (const fm of this.floorFogMats) {
       fm.uniforms.uTime.value = this.elapsed;
+    }
+    if (this.gasFlareMat) {
+      this.gasFlareMat.uniforms.uTime.value = this.elapsed;
+    }
+    for (const hp of this.holoPillarPool) {
+      if (!hp.group.visible) continue;
+      hp.outerMat.uniforms.uTime.value = this.elapsed;
+      hp.innerMat.uniforms.uTime.value = this.elapsed;
     }
 
     for (const sl of this.searchlights) {
@@ -2504,20 +3660,25 @@ export class CoruscantSpeederMode {
 
     this.updatePowerCouplings();
     this.updateTraffic(h);
+    this.updateLargeCruisers(h);
     this.updatePatrolGunships(h);
     this.updateCamera(h);
 
-    // Keep infinite Sky Dome and Volumetric Floor-Fog Sheets locked horizontally to camera!
+    // Keep infinite Sky Dome and Glowing Undercity Street Floor locked horizontally to camera!
     this.skyDome.position.copy(this.game.camera.position);
     this.floorFogGroup.position.set(this.game.camera.position.x, 0, this.game.camera.position.z);
 
-    // Dynamic New York Race Floor-Fog Immersion as you dive deep below y = -80 m!
-    const deepImmersion = clamp((-80 - this.game.camera.position.y) / 120, 0, 1);
-    this.cityFog.density = lerp(0.00046, 0.0042, deepImmersion * deepImmersion);
+    // Keep distance fog crisp and clear (0.00026..0.00042) with subtle dark-amber/district tint in deep chasms
+    const deepImmersion = clamp((-40 - this.game.camera.position.y) / 180, 0, 1);
+    const camPal = getDistrictPaletteAt(
+      Math.floor(this.game.camera.position.x / GRID_PITCH),
+      Math.floor(this.game.camera.position.z / GRID_PITCH),
+    );
+    this.cityFog.density = lerp(0.00026, 0.00042, deepImmersion);
     this.cityFog.color.setRGB(
-      lerp(0.086, 0.115, deepImmersion),
-      lerp(0.078, 0.175, deepImmersion),
-      lerp(0.172, 0.315, deepImmersion),
+      lerp(0.020, 0.032 + camPal.r * 0.042, deepImmersion),
+      lerp(0.031, 0.025 + camPal.g * 0.034, deepImmersion),
+      lerp(0.078, 0.042 + camPal.b * 0.038, deepImmersion),
     );
   }
 
@@ -2764,10 +3925,44 @@ export class CoruscantSpeederMode {
       for (let dx = -1; dx <= 1; dx++) {
         const b = this.getOrGenerateBlock(gx0 + dx, gz0 + dz);
         if (this.pos.x >= b.minX - 6 && this.pos.x <= b.maxX + 6 && this.pos.z >= b.minZ - 6 && this.pos.z <= b.maxZ + 6) {
-          pushOutBox(b.minX, b.maxX, b.pedestalTop, b.minZ, b.maxZ);
-          for (let t = 0; t < b.towers.length; t++) {
-            const tw = b.towers[t];
-            pushOutBox(tw.minX, tw.maxX, tw.topY, tw.minZ, tw.maxZ, b.pedestalTop);
+          let inTunnelCorridor = false;
+          const tun = b.tunnel;
+          if (tun) {
+            const along = tun.axis === 'x' ? this.pos.x - tun.cx : this.pos.z - tun.cz;
+            const perp = tun.axis === 'x' ? this.pos.z - tun.cz : this.pos.x - tun.cx;
+            const dy = this.pos.y - tun.cy;
+            // Exempt pedestal & tower push-out when flying inside the carved tunnel corridor
+            if (
+              Math.abs(along) <= tun.halfL + R + 3.0 &&
+              Math.abs(perp) < tun.halfW &&
+              Math.abs(dy) < tun.halfH
+            ) {
+              inTunnelCorridor = true;
+              const maxPerp = tun.halfW - R;
+              const maxDy = tun.halfH - R;
+              if (Math.abs(perp) > maxPerp) {
+                const clampedPerp = Math.sign(perp) * maxPerp;
+                if (tun.axis === 'x') this.pos.z = tun.cz + clampedPerp;
+                else this.pos.x = tun.cx + clampedPerp;
+                scraped = true;
+              }
+              if (dy > maxDy) {
+                this.pos.y = tun.cy + maxDy;
+                this.pitch = Math.min(this.pitch, -0.03);
+                scraped = true;
+              } else if (dy < -maxDy) {
+                this.pos.y = tun.cy - maxDy;
+                this.pitch = Math.max(this.pitch, 0.03);
+                scraped = true;
+              }
+            }
+          }
+          if (!inTunnelCorridor) {
+            pushOutBox(b.minX, b.maxX, b.pedestalTop, b.minZ, b.maxZ);
+            for (let t = 0; t < b.towers.length; t++) {
+              const tw = b.towers[t];
+              pushOutBox(tw.minX, tw.maxX, tw.topY, tw.minZ, tw.maxZ, b.pedestalTop);
+            }
           }
         }
         for (let i = 0; i < b.bridges.length; i++) {
@@ -2809,6 +4004,41 @@ export class CoruscantSpeederMode {
         this.game.input.rumble(105, 0.24, 0.36);
         (this.game.audio as unknown as { shieldSurge?: () => void }).shieldSurge?.();
       }
+    }
+
+    // Illuminated Building Tunnel Fly-Through Detection & +28% Boost Reward
+    let insideAnyTunnel = false;
+    for (const tp of this.tunnelPool) {
+      const sp = tp.activeSpec;
+      if (!sp || !tp.group.visible) continue;
+      const along = sp.axis === 'x' ? this.pos.x - sp.cx : this.pos.z - sp.cz;
+      const perp = sp.axis === 'x' ? this.pos.z - sp.cz : this.pos.x - sp.cx;
+      const dy = this.pos.y - sp.cy;
+      if (Math.abs(along) < sp.halfL && Math.abs(perp) < sp.halfW && Math.abs(dy) < sp.halfH) {
+        insideAnyTunnel = true;
+        if (Math.abs(along) > 22) {
+          const curSign = Math.sign(along);
+          if (!this.activeTunnelState || this.activeTunnelState.key !== sp.key) {
+            this.activeTunnelState = { key: sp.key, entrySign: curSign };
+          } else if (curSign === -this.activeTunnelState.entrySign) {
+            const cdUntil = this.tunnelCooldowns.get(sp.key) ?? 0;
+            if (this.elapsed >= cdUntil) {
+              this.tunnelCooldowns.set(sp.key, this.elapsed + 8.0);
+              this.boost = Math.min(this.spec.boostCap, this.boost + this.spec.boostCap * 0.28);
+              this.speed = Math.min(this.spec.boostSpeed + 16, this.speed + 20);
+              this.game.hud.notice('BUILDING TUNNEL CLEARED! +BOOST', '#58f4ff', 2.4);
+              this.game.hud.flare('#58f4ff', 0.30, 0.5, 0.5, 0.28);
+              this.game.input.rumble(120, 0.26, 0.40);
+              (this.game.audio as unknown as { shieldSurge?: () => void }).shieldSurge?.();
+            }
+            this.activeTunnelState = null;
+          }
+        }
+        break;
+      }
+    }
+    if (!insideAnyTunnel) {
+      this.activeTunnelState = null;
     }
 
     // Electrical Plasma Power Coupling Hazard Check
@@ -2927,6 +4157,9 @@ export class CoruscantSpeederMode {
     this.zamQuat.setFromRotationMatrix(lookMat);
     this.zamGroup.position.copy(this.zamPos);
     this.zamGroup.quaternion.copy(this.zamQuat);
+    // Keep scene-attached zamBeacon synced to Zam's world transform (constant scene light count)
+    _v3.set(0, 1.5, -1.5).applyQuaternion(this.zamQuat).add(this.zamPos);
+    this.zamBeacon.position.copy(_v3);
     for (const th of this.zamThrusters) {
       th.scale.set(1.15, 1.15, 1.85 + Math.sin(this.elapsed * 32) * 0.25);
     }
@@ -2977,11 +4210,12 @@ export class CoruscantSpeederMode {
       this.loseTimer += h;
       if (this.loseTimer >= 10.0) {
         this.failed = true;
+        this.zamBeacon.intensity = 0;
         this.game.audio.shipEngine(false, 0, false);
         this.game.onCoruscantFinish?.({
           sub: 'Coruscant Skylanes / Episode II Chase',
-          title: 'Zam Escaped Into The Fog',
-          desc: 'Zam Wesell vanished into the deep Coruscant skylanes. Dive straight down the 440 m skyscraper freefall shaft into the floor fog to stay on her tail.',
+          title: 'Zam Escaped Into The Night',
+          desc: 'Zam Wesell vanished into the midnight Coruscant skylanes. Dive straight down the 440 m skyscraper freefall shaft toward the glowing undercity streets to stay on her tail.',
           won: false,
         });
       }
@@ -2996,6 +4230,7 @@ export class CoruscantSpeederMode {
     this.game.fx.burst(hitPos, 0x62ff8a, 10, 11, { life: 0.25, gravity: 0 });
     if (this.zamHull <= 0) {
       this.completed = true;
+      this.zamBeacon.intensity = 0;
       this.game.fx.explosion(this.zamPos, 2.2);
       this.game.audio.spaceExplosion(1.8, this.zamPos);
       this.game.audio.shipEngine(false, 0, false);
@@ -3097,6 +4332,9 @@ export class CoruscantSpeederMode {
     _e1.set(-this.pitch, this.yaw, this.roll, 'YXZ');
     this.playerGroup.quaternion.setFromEuler(_e1);
     this.playerGroup.position.copy(this.pos);
+    // Keep scene-attached playerLight synced to player world transform (constant scene light count)
+    _v1.set(0, 3.1, -3.4).applyQuaternion(this.playerGroup.quaternion).add(this.pos);
+    this.playerLight.position.copy(_v1);
   }
 
   snapCameraImmediate() {
@@ -3172,25 +4410,24 @@ export class CoruscantSpeederMode {
     const gx = Math.floor(this.pos.x / GRID_PITCH);
     const gz = Math.floor(this.pos.z / GRID_PITCH);
     const biome = this.blockCache.get(`${gx},${gz}`)?.biome ?? 'commercial';
+    const dPal = getDistrictPaletteAt(gx, gz);
     const sector =
-      biome === 'senate'
-        ? 'Senate Spire Sector'
-        : biome === 'industrial'
-          ? 'Industrial Reactor Sector'
-          : biome === 'outlander'
-            ? 'Outlander Neon Sector'
-            : 'Galactic Plaza Sector';
+      biome === 'industrial'
+        ? `Industrial The Works - ${dPal.colorName}`
+        : biome === 'senate' && this.pos.y >= 45
+          ? 'Senate Spire Sector'
+          : `${dPal.label} - ${dPal.colorName}`;
 
     const level =
       this.pos.y > 280
         ? 'High Skyways'
         : this.pos.y > 125
           ? 'Upper Skylanes'
-          : this.pos.y > -10
+          : this.pos.y > 45
             ? 'Mid-City Avenues'
             : this.pos.y > -105
               ? 'Lower Neon Level'
-              : 'Deep Floor-Fog Chasm';
+              : 'Undercity Street Chasm';
 
     return `${sector} / ${level}`;
   }
@@ -3200,22 +4437,22 @@ export class CoruscantSpeederMode {
     if (u < 0.18) {
       return {
         stage: 1,
-        title: 'High Senate Spire Skyways',
-        detail: "Stay on Zam Wesell's green Koro-2 tail across the sunlit high-altitude Senate skylanes.",
+        title: 'Midnight Senate Spire Skyways',
+        detail: "Stay on Zam Wesell's green Koro-2 tail across the high-altitude midnight Senate skylanes.",
       };
     }
     if (u < 0.34) {
       return {
         stage: 2,
         title: 'Vertical Skyscraper Freefall Dive',
-        detail: 'Pitch nose-down into the vertical drop-shaft past multi-tier traffic toward the canyon floor fog!',
+        detail: 'Pitch nose-down into the vertical drop-shaft past 9 traffic tiers toward the glowing undercity streets!',
       };
     }
     if (u < 0.62) {
       return {
         stage: 3,
-        title: 'Deep Floor-Fog Power Couplings',
-        detail: 'Skim the glowing floor fog while weaving past crackling plasma power couplings and fire blasters!',
+        title: 'The Works Power Couplings Chasm',
+        detail: 'Skim the glowing golden arteries while weaving past crackling plasma power couplings and gas flares!',
       };
     }
     return {

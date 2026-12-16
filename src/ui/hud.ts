@@ -1379,6 +1379,39 @@ export class HUD {
     const ctx = this.spaceCtx;
     const w = this.spaceCanvas.width, h = this.spaceCanvas.height;
     if (!on || this.game.hyperspace?.isInTunnel()) {
+      if (this.game.coruscantCity?.active && this.notices.length > 0 && !this.game.hyperspace?.isInTunnel()) {
+        const now = this.game.time;
+        const activeNotices = this.notices.filter((n) => n.until > now && !n.p2);
+        if (activeNotices.length > 0) {
+          ctx.clearRect(0, 0, w, h);
+          this.spaceDirty = true;
+          const fs = Math.max(12, Math.min(16, Math.round(Math.min(w, h) * 0.022)));
+          let y = Math.round(h * 0.24);
+          ctx.save();
+          ctx.font = `800 ${fs}px "Segoe UI", system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          for (const n of activeNotices) {
+            const left = n.until - now;
+            const alpha = Math.min(1, left / 0.35);
+            const tw = ctx.measureText(n.text).width;
+            const padX = 14;
+            const boxH = fs + 12;
+            ctx.globalAlpha = alpha * 0.72;
+            ctx.fillStyle = 'rgba(6,12,24,0.88)';
+            ctx.fillRect(w * 0.5 - tw * 0.5 - padX, y - boxH * 0.5, tw + padX * 2, boxH);
+            ctx.globalAlpha = alpha;
+            ctx.strokeStyle = n.color;
+            ctx.lineWidth = 1.4;
+            ctx.strokeRect(w * 0.5 - tw * 0.5 - padX, y - boxH * 0.5, tw + padX * 2, boxH);
+            ctx.fillStyle = n.color;
+            ctx.fillText(n.text, w * 0.5, y);
+            y += boxH + 8;
+          }
+          ctx.restore();
+          return;
+        }
+      }
       if (this.spaceDirty) { ctx.clearRect(0, 0, w, h); this.spaceDirty = false; }
       return;
     }
