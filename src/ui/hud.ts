@@ -862,7 +862,14 @@ export class HUD {
       this.el['missionObj'].style.transform = 'none';
       this.el['missionObj'].style.top = '';
       const obj = camp.getObjective();
-      this.set('zoneName', obj.completed ? 'Escape the Order / Act II Complete' : `Escape the Order / Act ${obj.act}`);
+      this.set(
+        'zoneName',
+        obj.completed
+          ? 'Escape the Order / Act III Complete'
+          : obj.act === 3
+            ? 'Escape the Order / Act III - Tython'
+            : `Escape the Order / Act ${obj.act}`,
+      );
       const progBar =
         obj.progressLabel && typeof obj.progressPct === 'number'
           ? `<div style="font-size:9.5px;margin-top:5px;color:#d8b8ff;font-weight:700">${obj.progressLabel} (${obj.progressPct}%)</div>` +

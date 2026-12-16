@@ -426,7 +426,14 @@ const pendingOpts = {
 
 type MenuView = 'main' | 'assault' | 'squadrons' | 'nonnah' | 'podrace' | 'coruscant' | 'options' | 'debug' | 'credits' | 'showcase';
 type MissionCategory = 'starfighter' | 'on_foot';
-type SquadronMissionId = 'nonnah' | 'sullust' | 'geonosis_jedi' | 'escape_order_campaign' | 'order66_campaign' | 'republic_commando';
+type SquadronMissionId =
+  | 'nonnah'
+  | 'sullust'
+  | 'geonosis_jedi'
+  | 'escape_order_campaign'
+  | 'escape_order_tython'
+  | 'order66_campaign'
+  | 'republic_commando';
 
 interface SquadronMissionMeta {
   id: SquadronMissionId;
@@ -477,13 +484,24 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
   {
     id: 'escape_order_campaign',
     category: 'on_foot',
-    title: 'Escape the Order (Acts I & II)',
+    title: 'Escape the Order (Acts I - III)',
     series: 'Story Campaign / Playable Mace Windu',
-    subtitle: 'Coruscant Depths -> Star Destroyer -> Ice Moon -> Crimson Hyperspace',
-    description: 'Play as Mace Windu after the fall of the Order: survive Coruscant Level 1313 using only the Force, shatter an Imperial Star Destroyer in your Purple Eta-2, purify a bleeding Sith crystal on a spherical Ice Moon, and breach the crimson Star Cluster toward Tython.',
+    subtitle: 'Coruscant Depths -> Star Destroyer -> Ice Moon -> Planet Tython',
+    description: 'Play as Mace Windu across Acts I - III: survive Coruscant Level 1313 using only the Force, shatter an Imperial Star Destroyer in your Purple Eta-2, purify a Sith crystal on the spherical Ice Moon, and explore ancient Tython with your Battle-Droid arm, Samurai-Jedi armor, growing Rebel Base, and AT-AT boss.',
     planetAsset: 'assets/cards/campaign_escape_order.jpg',
     focus: 'escape_campaign',
     actionLabel: 'Start Campaign',
+  },
+  {
+    id: 'escape_order_tython',
+    category: 'on_foot',
+    title: 'Act III: Planet Tython (Open World)',
+    series: 'Escape the Order / Direct Chapter Jump',
+    subtitle: 'Whills Temples / Battle-Droid Arm / Chiss Inquisitors / AT-AT Boss',
+    description: 'Jump directly into Act III on explorable Planet Tython: salvage a Battle-Droid right arm and Samurai-Jedi Clone armor, duel Eleventh Sister & Twelfth Brother, liberate 3 Imperial towns to expand your Rebel Base fleet, race the Tython Podrace circuit, and Force-topple an Imperial AT-AT off the stormy western cliffs.',
+    planetAsset: 'assets/cards/campaign_tython.jpg',
+    focus: 'tython',
+    actionLabel: 'Deploy to Tython',
   },
   {
     id: 'order66_campaign',
@@ -1640,7 +1658,11 @@ const renderSquadronMissions = () => {
   const o66Saved = Order66Mission.getSavedCheckpoint();
   const campSaved = EscapeOrderCampaign.getSavedCheckpoint();
   squadronCards.innerHTML = list.map((m) => {
-    const img = assetUrl(m.planetAsset);
+    const assetPath =
+      m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 5
+        ? 'assets/cards/campaign_tython.jpg'
+        : m.planetAsset;
+    const img = assetUrl(assetPath);
     const med = earned[m.id];
     let medBadge = med ? `<span class="sqMedalPill ${med.toLowerCase()}">${med} Medal</span>` : '';
     if (!medBadge && m.id === 'order66_campaign' && o66Saved && o66Saved.cp > 0) {
@@ -1938,6 +1960,7 @@ const focusForMenuAct = (act?: string): GalaxyFocusId => {
   if (act === 'view:nonnah' || act === 'level:nonnah') return 'nonnah';
   if (act === 'level:o66_new' || act === 'level:o66_continue') return 'order66';
   if (act === 'level:campaign_new' || act === 'level:campaign_continue') return 'escape_campaign';
+  if (act === 'level:campaign_tython') return 'tython';
   if (act === 'level:meridian') return 'meridian';
   return 'none';
 };
@@ -3280,17 +3303,17 @@ async function ensureGame(): Promise<Game | null> {
             'GOLD',
             [
               { label: 'Campaign Time', value: formatClockMmSs(g.campaign.elapsed) },
-              { label: 'Kyber Crystal', value: 'PURIFIED WHITE' },
-              { label: 'Star Destroyer', value: 'DESTROYED' },
-              { label: 'Next Theater', value: 'TYTHON (ACT III)' },
+              { label: 'Kyber Crystal', value: 'PURIFIED WHITE STAFF' },
+              { label: 'AT-AT Walker', value: 'FORCE TOPPLED' },
+              { label: 'Next Theater', value: 'MONOLITH (ACT IV)' },
             ],
-            'Act III Checkpoint Saved - Beyond the Crimson Star Cluster Awaits Tython!',
+            'Act III Complete - Tython Liberated & Ready for the Mountain Monolith Finale!',
           );
-          if (mcSub) mcSub.textContent = 'Escape the Order / Acts I & II Complete';
+          if (mcSub) mcSub.textContent = 'Escape the Order / Acts I - III Complete';
           if (mcTitle) mcTitle.textContent = 'Tython - World of the Whills';
           if (mcDesc) {
             mcDesc.textContent =
-              'Mace Windu survived Coruscant Level 1313 using only the Force, shattered an Imperial Star Destroyer in his Purple Eta-2, healed a bleeding Sith crystal to radiant white on the spherical Ice Moon, and pierced the crimson Star Cluster nebula to reach ancient Tython.';
+              'Mace Windu survived Coruscant Level 1313, shattered an Imperial Star Destroyer, purified his kyber crystal, forged his Battle-Droid arm and Samurai-Jedi armor on Tython, defeated the Chiss Inquisitors, grew a Rebel Base, and ripped an Imperial AT-AT off the stormy western cliffs.';
           }
         } else {
           recordSquadronMedal('order66_campaign', 'GOLD');
@@ -3785,6 +3808,8 @@ function confirmSquadronMission() {
     } else {
       runAction('level:campaign_new');
     }
+  } else if (selectedSquadronMission === 'escape_order_tython') {
+    runAction('level:campaign_tython');
   } else if (selectedSquadronMission === 'order66_campaign') {
     const saved = Order66Mission.getSavedCheckpoint();
     if (saved && saved.cp > 0) {
@@ -3991,18 +4016,28 @@ const runAction = (act: string) => {
   }
   if (act === 'level:campaign_continue') {
     const saved = EscapeOrderCampaign.getSavedCheckpoint();
+    const dest: BattlefrontDestId = saved && saved.cp >= 5 ? 'tython' : 'escape_campaign';
     void launchWithBattlefrontZoom(
-      'escape_campaign',
+      dest,
       (g) => g.startCampaign(true),
       'Escape the Order',
-      saved ? `Continuing Story Campaign / ${saved.stageTag}` : 'Story Campaign / Acts I & II',
+      saved ? `Continuing Story Campaign / ${saved.stageTag}` : 'Story Campaign / Acts I - III',
+    );
+    return;
+  }
+  if (act === 'level:campaign_tython') {
+    void launchWithBattlefrontZoom(
+      'tython',
+      (g) => g.startCampaign(false, 5),
+      'Escape the Order',
+      'Story Campaign / Act III: Planet Tython',
     );
     return;
   }
   if (act === 'level:campaign_new') {
     void launchWithBattlefrontZoom(
       'escape_campaign',
-      (g) => g.startCampaign(false),
+      (g) => g.startCampaign(false, 0),
       'Escape the Order',
       'Story Campaign / Act I: Coruscant Depths',
     );

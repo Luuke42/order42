@@ -10,6 +10,7 @@ export type BattlefrontDestId =
   | 'death_star'
   | 'order66'
   | 'escape_campaign'
+  | 'tython'
   | 'icemoon'
   | 'meridian'
   | 'nonnah'
@@ -43,6 +44,7 @@ const PLANET_REL_PATHS: Record<BattlefrontDestId, string> = {
   death_star: 'assets/maps/death_star.jpg',
   order66: 'assets/maps/coruscant.jpg',
   escape_campaign: 'assets/cards/campaign_escape_order.jpg',
+  tython: 'assets/cards/campaign_tython.jpg',
   icemoon: 'assets/maps/hoth.jpg',
   meridian: 'assets/maps/scarif.jpg',
   nonnah: 'assets/maps/scarif.jpg',
@@ -145,8 +147,8 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
   escape_campaign: {
     id: 'escape_campaign',
     planet: 'CORUSCANT DEPTHS',
-    region: 'STORY CAMPAIGN / ACTS I & II',
-    location: 'LEVEL 1313 -> ORBIT -> ICE MOON -> STAR CLUSTER',
+    region: 'STORY CAMPAIGN / ACTS I - III',
+    location: 'LEVEL 1313 -> ORBIT -> ICE MOON -> TYTHON',
     coords: 'GRID L-09 -> UNKNOWN REGIONS',
     gx: 0.52,
     gy: 0.48,
@@ -154,6 +156,19 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     py: 0.0,
     accent: '#b46cff',
     planetHue: ['#1c1030', '#4a1e96', '#b46cff'],
+  },
+  tython: {
+    id: 'tython',
+    planet: 'TYTHON',
+    region: 'ACT III // WORLD OF THE WHILLS',
+    location: 'CLIFFSIDE SANCTUARY / TEMPLES / WESTERN CLIFFS',
+    coords: 'GRID L-10 / UNKNOWN REGIONS',
+    gx: 0.44,
+    gy: 0.42,
+    px: 0.0,
+    py: 0.0,
+    accent: '#78e8ff',
+    planetHue: ['#163248', '#2a6b88', '#8ee6ff'],
   },
   icemoon: {
     id: 'icemoon',

@@ -119,6 +119,11 @@ src/
   - "Star Wars LAAT/i Gunship" by smithson17 (sketchfab.com/smithson17) - CC BY 4.0
   - "Mace Windu - Lightsaber" (https://skfb.ly/6RYCF) by denniswelling - CC BY 4.0
   - "Mace Windu" (https://sketchfab.com/3d-models/mace-windu-ba2eaba7ff6b45c89c1b2c4919e46880) by Mind Mulch for The Masses - CC BY 4.0
+  - "Samurai character" (https://sketchfab.com/3d-models/samurai-character-fe444532b1284e93b3ff10d1954052ee) by Marfa4
+  - "Grand Admiral Thrawn" (https://sketchfab.com/3d-models/grand-admiral-thrawn-4939efc40ae44556894a56d95dbb1d36) by Tigerar1
+  - "Woman Walking" (Chiss head) (https://sketchfab.com/3d-models/woman-walking-7fdd3ab66966442db81cc8a7f4f741aa) by Arion Digital - CC BY 4.0
+  - "Inquisitor body" (https://sketchfab.com/3d-models/inquisitor-body-61c0f1a9e01b483a920d9bab1217b7bd) by Cyber_Monkey - CC BY 4.0
+  - "Scout Trooper Starwars" (https://sketchfab.com/3d-models/scout-trooper-starwars-d4e82e4467324f04a80c0652fc6d901b) by twitte_king - CC BY 4.0
 - **Classical Music (Public Domain / CC0):**
   - "Bach/Marcello, Adagio BWV 974" performed by Constantin Stephan (2019)
   - "Vivaldi's Summer, RV 315 - III. Presto" performed by The Modena Chamber Orchestra (PDM-owner, via Wikimedia Commons)

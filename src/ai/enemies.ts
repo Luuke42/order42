@@ -1782,12 +1782,13 @@ export class Fighter {
 
 // ======================================================================= manager
 export class EnemyManager {
-  ground: (Droid | Duelist | AtStWalkerEnemy)[] = [];
+  ground: GroundEnemy[] = [];
   duelists: Duelist[] = [];
   walkers: AtStWalkerEnemy[] = [];
   fighters: Fighter[] = [];
   private sandboxGround: (Droid | Duelist | AtStWalkerEnemy)[] = [];
   private missionTroopers: Droid[] = [];
+  private customGround: GroundEnemy[] = [];
 
   constructor(private game: Game) {
     const tY = game.terrain.zoneHeight['temple'];
@@ -1876,6 +1877,7 @@ export class EnemyManager {
     for (const f of this.fighters) f.group.visible = !active && f.alive;
     for (const t of this.missionTroopers) t.dispose();
     this.missionTroopers = [];
+    this.customGround = [];
     if (active) {
       for (let i = 0; i < spawns.length; i++) {
         const sp = spawns[i];
@@ -1889,6 +1891,19 @@ export class EnemyManager {
       this.ground = [...this.sandboxGround];
     }
     this.syncGraphicsTier();
+  }
+
+  /** Register custom mission GroundEnemy instances (e.g., Act III Tython Inquisitors, Scout Troopers & Droids). */
+  setCustomGroundEnemies(enemies: GroundEnemy[]): void {
+    for (const e of this.sandboxGround) e.setEnabled(false);
+    for (const f of this.fighters) {
+      f.enabled = false;
+      f.group.visible = false;
+    }
+    for (const t of this.missionTroopers) t.dispose();
+    this.missionTroopers = [];
+    this.customGround = [...enemies];
+    this.ground = [...this.customGround];
   }
 
   /** Await all active ground troopers' 3D Clone Trooper skins behind the loading screen so spawning never stutters. */

@@ -884,8 +884,8 @@ export class Game {
     await yieldFrame();
   }
 
-  // ------------------------------------------------------------------ Story Campaign: Escape the Order (Acts I & II)
-  startCampaign(useCheckpoint = false) {
+  // ------------------------------------------------------------------ Story Campaign: Escape the Order (Acts I - III)
+  startCampaign(useCheckpoint = false, forcedCp?: number) {
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.order66?.active) this.order66.exit();
     if (this.nonnah?.active) this.nonnah.exit();
@@ -903,11 +903,11 @@ export class Game {
     this.world.sky.visible = false;
     for (const c of this.cars) c.group.visible = false;
     for (const hv of this.hovers) hv.group.visible = false;
-    this.campaign.enter(useCheckpoint);
-    this.cinematic.setEnvPreset('coruscant');
+    this.campaign.enter(useCheckpoint, forcedCp);
+    this.cinematic.setEnvPreset(this.campaign.isTythonFreeFlight() ? 'default' : 'coruscant');
     this.cinematic.setBloom(true, this.isQualityGraphics ? 0.30 : 0.34, 0.38, 1.14);
     this.applyPerfTier();
-    this.research.log('campaign_start', { useCheckpoint });
+    this.research.log('campaign_start', { useCheckpoint, forcedCp });
   }
 
   // ------------------------------------------------------------------ Map 2: Order 66 Story Mission
@@ -1658,7 +1658,7 @@ export class Game {
           this.activeShip = null;
           p.place(s.pos.x + lx * 6, s.pos.z + lz * 6, Math.atan2(fw.x, fw.z), s.pos.y + 6);
           this.setMode('foot');
-        } else if (!this.campaign?.active) {
+        } else if (!this.campaign?.active || this.campaign.isTythonFreeFlight()) {
           s.tryLand();
         }
         break;
@@ -1678,6 +1678,7 @@ export class Game {
             const perfect = p.isPerfectParry();
             this.deflect(b, p.pos.clone().setY(p.pos.y + 1.25), p.blockHeld);
             p.onBlocked(perfect);
+            this.campaign?.onPlayerDeflectedBolt(perfect);
             return false;
           }
           p.takeDamage(b.damage);

@@ -13,14 +13,16 @@ import type { ForceProp } from '../world/builders';
 import type { OBB } from '../world/physics';
 import type { Bolt } from '../fx/bolts';
 import { Ship, type LockableTarget } from '../vehicles/ship';
+import { TythonWorld, tythonHeight, type TythonProgressState } from './tythonWorld';
 
 export interface CampaignCheckpoint {
-  cp: number; // 0..4 (or 5 when Act II completed / Act III ready)
+  cp: number; // 0..9 (0..1 Act I, 2..4 Act II, 5..9 Act III Tython)
   act: number; // 1..3
   stageTag: string;
   label: string;
   elapsed: number;
   purifiedWhite: boolean;
+  tython?: TythonProgressState;
 }
 
 export interface CampaignObjective {
@@ -50,6 +52,11 @@ const CHECKPOINT_DEFS: readonly CheckpointDef[] = [
   { cp: 2, act: 2, stageTag: 'ACT II-A', label: 'Act II-A: Orbital Star Destroyer Ambush' },
   { cp: 3, act: 2, stageTag: 'ACT II-B', label: 'Act II-B: Ice Moon Sith Shrine' },
   { cp: 4, act: 2, stageTag: 'ACT II-C', label: 'Act II-C: Hyperspace Ring & Star Cluster' },
+  { cp: 5, act: 3, stageTag: 'ACT III-A', label: 'Act III-A: Planet Tython - Cliffside Sanctuary' },
+  { cp: 6, act: 3, stageTag: 'ACT III-B', label: 'Act III-B: Tython - Rebel Base & Temples' },
+  { cp: 7, act: 3, stageTag: 'ACT III-C', label: 'Act III-C: Tython - Whills Sanctuary & Western Storm' },
+  { cp: 8, act: 3, stageTag: 'ACT III-D', label: 'Act III-D: Tython Cliffs - Imperial AT-AT Boss' },
+  { cp: 9, act: 3, stageTag: 'ACT III COMPLETE', label: 'Act III Complete - Tython Liberated (Act IV Ready)' },
 ];
 
 type CampaignPhase =
@@ -69,6 +76,7 @@ type CampaignPhase =
   | 'act2_red_hyperspace'
   | 'act2_star_cluster'
   | 'act2_finale_cutscene'
+  | 'act3_tython'
   | 'complete';
 
 interface IsdSubsystem {
@@ -225,6 +233,8 @@ export class EscapeOrderCampaign {
   private iceMoonGroup = new THREE.Group();
   private ringGroup = new THREE.Group();
   private clusterGroup = new THREE.Group();
+  private tythonWorld: TythonWorld;
+  private pendingTythonProgress: TythonProgressState | null = null;
 
   // Physics & ForceProps
   private act1Obbs: OBB[] = [];
@@ -312,6 +322,16 @@ export class EscapeOrderCampaign {
     this.fxLightA = new THREE.PointLight(0x80e4ff, 0, 95, 1.4);
     this.fxLightB = new THREE.PointLight(0xff3844, 0, 95, 1.4);
     this.game.scene.add(this.fxLightA, this.fxLightB);
+
+    // Act III Explorable Planet Tython (reuses fxLightA & fxLightB -> zero added scene lights!)
+    this.tythonWorld = new TythonWorld(this.game, this.fxLightA, this.fxLightB);
+    this.tythonWorld.onMilestoneSaved = (cp, toastMsg) => {
+      this.saveCheckpoint(cp, false);
+      this.game.hud?.toast(toastMsg, '#90f4ff');
+    };
+    this.tythonWorld.onAtAtDefeated = () => {
+      this.saveCheckpoint(9, true);
+    };
   }
 
   // ---------------------------------------------------------------------------
@@ -324,8 +344,8 @@ export class EscapeOrderCampaign {
       if (!raw) return null;
       const p = JSON.parse(raw) as Partial<CampaignCheckpoint> | null;
       if (!p || typeof p.cp !== 'number' || !Number.isFinite(p.cp)) return null;
-      const cp = clamp(Math.floor(p.cp), 0, CHECKPOINT_DEFS.length);
-      const def = CHECKPOINT_DEFS[Math.min(cp, CHECKPOINT_DEFS.length - 1)];
+      const cp = clamp(Math.floor(p.cp), 0, CHECKPOINT_DEFS.length - 1);
+      const def = CHECKPOINT_DEFS[cp];
       return {
         cp,
         act: typeof p.act === 'number' && Number.isFinite(p.act) ? clamp(Math.floor(p.act), 1, 3) : def.act,
@@ -333,6 +353,7 @@ export class EscapeOrderCampaign {
         label: typeof p.label === 'string' && p.label.length > 0 ? p.label : def.label,
         elapsed: typeof p.elapsed === 'number' && Number.isFinite(p.elapsed) && p.elapsed >= 0 ? p.elapsed : 0,
         purifiedWhite: !!p.purifiedWhite,
+        tython: p.tython,
       };
     } catch {
       return null;
@@ -348,25 +369,18 @@ export class EscapeOrderCampaign {
   }
 
   private saveCheckpoint(cp: number, showToast: boolean, act3Ready = false): void {
-    const def = CHECKPOINT_DEFS[clamp(cp, 0, CHECKPOINT_DEFS.length - 1)];
-    this.currentCp = clamp(cp, 0, CHECKPOINT_DEFS.length - 1);
-    const payload: CampaignCheckpoint = act3Ready
-      ? {
-          cp: CHECKPOINT_DEFS.length,
-          act: 3,
-          stageTag: 'ACT III READY',
-          label: 'Act II Complete - Tython Rim (Act III Ready)',
-          elapsed: Number(this.elapsed.toFixed(2)),
-          purifiedWhite: true,
-        }
-      : {
-          cp: def.cp,
-          act: def.act,
-          stageTag: def.stageTag,
-          label: def.label,
-          elapsed: Number(this.elapsed.toFixed(2)),
-          purifiedWhite: this.purifiedWhite,
-        };
+    const targetCp = act3Ready ? 5 : clamp(cp, 0, CHECKPOINT_DEFS.length - 1);
+    const def = CHECKPOINT_DEFS[targetCp];
+    this.currentCp = targetCp;
+    const payload: CampaignCheckpoint = {
+      cp: def.cp,
+      act: def.act,
+      stageTag: def.stageTag,
+      label: def.label,
+      elapsed: Number(this.elapsed.toFixed(2)),
+      purifiedWhite: this.purifiedWhite || targetCp >= 4,
+      tython: targetCp >= 5 ? this.tythonWorld.progress : undefined,
+    };
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -386,16 +400,36 @@ export class EscapeOrderCampaign {
     if (!this.maceSkin) {
       const src = await loadMaceWinduSource(this.game.input.isMobile);
       if (src) {
-        this.maceSkin = new MaceWinduSkin(src);
+        this.maceSkin = new MaceWinduSkin(src, this.game.input.isMobile);
       }
     }
     if (this.active && this.maceSkin) {
-      this.game.player.avatar.setMaceWinduSkin(this.maceSkin, true);
+      const useDroid = this.phase === 'act3_tython' && this.tythonWorld.progress.droidArmEquipped;
+      this.game.player.avatar.setMaceWinduSkin(this.maceSkin, !useDroid);
+      if (useDroid) this.maceSkin.setProstheticDroidArm(true);
+      if (this.phase === 'act3_tython' && this.tythonWorld.progress.samuraiOutfitEquipped) {
+        this.maceSkin.setSamuraiJediOutfit(true);
+      }
     }
     if (this.maceEta2) {
       await this.maceEta2.preloadCockpit();
     }
-    await this.game.enemies.ensureTrooperSkinsReady();
+    await Promise.all([
+      this.game.enemies.ensureTrooperSkinsReady(),
+      this.tythonWorld.preloadAssets(),
+    ]);
+  }
+
+  /** True during Act III Planet Tython open-world free flight (allows landing any ship anywhere on Tython). */
+  isTythonFreeFlight(): boolean {
+    return this.active && this.phase === 'act3_tython';
+  }
+
+  /** Notify Tython First Temple tutorial when Mace deflects an enemy blaster bolt. */
+  onPlayerDeflectedBolt(perfect: boolean): void {
+    if (this.active && this.phase === 'act3_tython') {
+      this.tythonWorld.onPlayerDeflectedBolt(perfect);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -414,6 +448,7 @@ export class EscapeOrderCampaign {
   }
 
   getDesiredMusic(): MusicTrack {
+    if (this.phase === 'act3_tython') return this.tythonWorld.getDesiredMusic();
     if (this.completed || this.phase === 'complete' || this.phase === 'act2_finale_cutscene') return 'victory';
     if (
       this.phase === 'act1_intro_cutscene' ||
@@ -445,6 +480,7 @@ export class EscapeOrderCampaign {
 
   getDesiredRainLevel(): number {
     if (!this.active) return 0;
+    if (this.phase === 'act3_tython') return this.tythonWorld.getDesiredRainLevel();
     if (
       this.phase === 'act1_intro_cutscene' ||
       this.phase === 'act1_push_tutorial' ||
@@ -458,6 +494,7 @@ export class EscapeOrderCampaign {
 
   getCustomInteractPrompt(): string {
     if (!this.active || this.isCutsceneActive()) return '';
+    if (this.phase === 'act3_tython') return this.tythonWorld.getCustomInteractPrompt();
     const gp = this.game.input.usingGamepad;
     const btn = gp ? 'Y' : 'F';
     const fBtn = gp ? 'R2' : 'F';
@@ -691,13 +728,27 @@ export class EscapeOrderCampaign {
           completed: false,
         };
       }
+      case 'act3_tython': {
+        const tobj = this.tythonWorld.getObjective();
+        return {
+          act: 3,
+          stageTag: tobj.stageTag,
+          title: tobj.title,
+          detail: tobj.detail,
+          progressLabel: tobj.progressLabel,
+          progressPct: tobj.progressPct,
+          waypoint: tobj.waypoint,
+          waypointLabel: tobj.waypointLabel,
+          completed: tobj.completed,
+        };
+      }
       case 'act2_finale_cutscene':
       case 'complete':
         return {
           act: 2,
-          stageTag: 'ACTS I & II COMPLETE',
+          stageTag: 'ACT II COMPLETE',
           title: 'Tython - World of the Whills',
-          detail: 'Beyond the crimson nebula shines ancient Tython. Act III checkpoint saved.',
+          detail: 'Beyond the crimson nebula shines ancient Tython. Descending to Act III...',
           waypoint: null,
           completed: this.phase === 'complete',
         };
@@ -707,7 +758,7 @@ export class EscapeOrderCampaign {
   // ---------------------------------------------------------------------------
   // Lifecycle: enter / respawnAtCheckpoint / exit
   // ---------------------------------------------------------------------------
-  enter(useCheckpoint = false): void {
+  enter(useCheckpoint = false, forcedCp?: number): void {
     if (!this.built) {
       this.buildScene();
       this.built = true;
@@ -717,12 +768,21 @@ export class EscapeOrderCampaign {
     }
 
     const saved = useCheckpoint ? EscapeOrderCampaign.getSavedCheckpoint() : null;
-    const resumeCp = saved ? Math.min(saved.cp, CHECKPOINT_DEFS.length - 1) : 0;
+    const resumeCp =
+      typeof forcedCp === 'number'
+        ? clamp(Math.floor(forcedCp), 0, CHECKPOINT_DEFS.length - 1)
+        : saved
+          ? clamp(saved.cp, 0, CHECKPOINT_DEFS.length - 1)
+          : 0;
+    this.pendingTythonProgress =
+      typeof forcedCp === 'number'
+        ? null
+        : saved?.tython ?? null;
 
     const wasActive = this.active;
     this.active = true;
     this.completed = false;
-    this.elapsed = saved && useCheckpoint ? saved.elapsed : 0;
+    this.elapsed = saved && useCheckpoint && typeof forcedCp !== 'number' ? saved.elapsed : 0;
     this.purifiedWhite = saved && useCheckpoint ? saved.purifiedWhite : resumeCp >= 4;
     this.currentCp = resumeCp;
     this.shipRespawnT = 0;
@@ -775,10 +835,12 @@ export class EscapeOrderCampaign {
     // Hook player Force Push for Act I barricade shattering
     this.game.player.onForcePush = (origin, dir) => this.handlePlayerForcePush(origin, dir);
 
-    if (!useCheckpoint || !saved) {
+    if (!useCheckpoint && typeof forcedCp !== 'number') {
       this.saveCheckpoint(0, false);
+    } else if (typeof forcedCp === 'number') {
+      this.saveCheckpoint(resumeCp, false);
     }
-    this.stageAtCheckpoint(resumeCp, !useCheckpoint);
+    this.stageAtCheckpoint(resumeCp, !useCheckpoint && resumeCp === 0);
     this.applyAtmosphereOverrides();
   }
 
@@ -795,6 +857,11 @@ export class EscapeOrderCampaign {
 
   exit(): void {
     if (!this.active && !this.worldGroup.visible) return;
+    this.tythonWorld.exit();
+    if (this.maceSkin) {
+      this.maceSkin.setProstheticDroidArm(false);
+      this.maceSkin.setSamuraiJediOutfit(false);
+    }
     this.active = false;
     this.worldGroup.visible = false;
     this.onCutsceneBannerChange?.(false, '', '', '');
@@ -875,6 +942,27 @@ export class EscapeOrderCampaign {
     this.iceMoonGroup.visible = false;
     this.ringGroup.visible = false;
     this.clusterGroup.visible = false;
+    this.tythonWorld.exit();
+
+    if (cp >= 5) {
+      // Act III: Explorable Whills Planet Tython!
+      this.game.phys.extraObbs = this.tythonWorld.obbs;
+      this.game.phys.extraWalkables = [];
+      this.setPhase('act3_tython');
+      this.tythonWorld.enter(this.maceEta2, this.maceSkin, this.pendingTythonProgress, cp);
+      this.pendingTythonProgress = null;
+      this.saveCheckpoint(cp, false);
+      return;
+    }
+
+    // Restore Act I/II OBBs & Mace Act I-II stump appearance
+    this.game.phys.extraObbs = this.act1Obbs;
+    this.game.phys.extraWalkables = this.act1Walkables;
+    if (this.maceSkin) {
+      this.maceSkin.setProstheticDroidArm(false);
+      this.maceSkin.setSamuraiJediOutfit(false);
+      this.maceSkin.setMissingRightArm(true);
+    }
 
     if (cp <= 1) {
       // Act I: Depths of Coruscant (Level 1313)
@@ -955,6 +1043,11 @@ export class EscapeOrderCampaign {
   // Physics Floor Surface (Act I Catwalks + Act II-B True Spherical Ice Moon)
   // ---------------------------------------------------------------------------
   private floorAt(x: number, z: number, fromY: number): number | null {
+    // Act III: Explorable Whills Planet Tython terrain
+    if (this.phase === 'act3_tython' && this.tythonWorld.active) {
+      return tythonHeight(x, z);
+    }
+
     // Act II-B: True Spherical 3D Ice Moon Polar Cap surface (radial sphere curvature!)
     if (this.iceMoonGroup.visible && fromY > SPACE_Y - 10) {
       const dx = x - ICE_MOON_CENTER.x;
@@ -1010,6 +1103,7 @@ export class EscapeOrderCampaign {
       this.iceMoonGroup,
       this.ringGroup,
       this.clusterGroup,
+      this.tythonWorld.group,
     );
 
     this.buildAct1CoruscantDepths();
@@ -1954,7 +2048,12 @@ export class EscapeOrderCampaign {
   // Act I Interactive Triggers (Force Push Barricade, Force Grab Bridge, Dialogue)
   // ---------------------------------------------------------------------------
   private handlePlayerForcePush(origin: THREE.Vector3, dir: THREE.Vector3): void {
-    if (!this.active || this.phase !== 'act1_push_tutorial' || this.barricadeBroken) return;
+    if (!this.active) return;
+    if (this.phase === 'act3_tython') {
+      this.tythonWorld.handlePlayerForcePush(origin, dir);
+      return;
+    }
+    if (this.phase !== 'act1_push_tutorial' || this.barricadeBroken) return;
     const dist = Math.abs(origin.z - ACT1_BARRICADE_Z);
     if (dist < 16 && dir.z < -0.25) {
       this.barricadeBroken = true;
@@ -2113,7 +2212,9 @@ export class EscapeOrderCampaign {
   // Starfighter Targeting & Combat Hooks (wired into Game & Ship)
   // ---------------------------------------------------------------------------
   getEnemyTargets(): { pos: THREE.Vector3; alive: boolean }[] {
-    if (!this.active || this.phase !== 'act2_isd_battle') return [];
+    if (!this.active) return [];
+    if (this.phase === 'act3_tython') return this.tythonWorld.getEnemyTargets();
+    if (this.phase !== 'act2_isd_battle') return [];
     const out: { pos: THREE.Vector3; alive: boolean }[] = [];
     for (const s of this.isdSubsystems) if (s.alive) out.push({ pos: s.worldPos, alive: true });
     for (const t of this.ties) if (t.alive) out.push({ pos: t.pos, alive: true });
@@ -2121,7 +2222,9 @@ export class EscapeOrderCampaign {
   }
 
   bestTarget(pos: THREE.Vector3, fwd: THREE.Vector3, range: number, maxAngle: number): LockableTarget | null {
-    if (!this.active || this.phase !== 'act2_isd_battle') return null;
+    if (!this.active) return null;
+    if (this.phase === 'act3_tython') return this.tythonWorld.bestTarget(pos, fwd, range, maxAngle);
+    if (this.phase !== 'act2_isd_battle') return null;
     let best: LockableTarget | null = null;
     let bestA = maxAngle;
     const zeroVel = _v4.set(0, 0, 0);
@@ -2162,7 +2265,9 @@ export class EscapeOrderCampaign {
   }
 
   checkBoltHit(b: Bolt, from: THREE.Vector3, to: THREE.Vector3): boolean {
-    if (!this.active || this.phase !== 'act2_isd_battle') return false;
+    if (!this.active) return false;
+    if (this.phase === 'act3_tython') return this.tythonWorld.checkBoltHit(b, from, to);
+    if (this.phase !== 'act2_isd_battle') return false;
 
     const shieldsAlive = this.isdSubsystems.some(
       (s) => (s.id === 'port_shield' || s.id === 'stbd_shield') && s.alive,
@@ -2240,6 +2345,10 @@ export class EscapeOrderCampaign {
   // Atmosphere Overrides (called in scene.onBeforeRender while campaign is active)
   // ---------------------------------------------------------------------------
   private applyAtmosphereOverrides(): void {
+    if (this.phase === 'act3_tython' && this.tythonWorld.active) {
+      this.tythonWorld.applyAtmosphereOverrides();
+      return;
+    }
     const sc = this.game.scene;
     const sun = this.game.world?.sun;
     const hemi = this.game.world?.hemi;
@@ -2318,7 +2427,8 @@ export class EscapeOrderCampaign {
     }
 
     // Handle ship destruction -> smooth respawn at current checkpoint
-    if (this.game.player.mode === 'ship' && this.maceEta2 && this.maceEta2.state === 'destroyed') {
+    const curShip = this.game.activeShip ?? this.maceEta2;
+    if (this.game.player.mode === 'ship' && curShip && curShip.state === 'destroyed') {
       this.shipRespawnT += dt;
       if (this.shipRespawnT >= 2.4) {
         this.respawnAtCheckpoint();
@@ -2374,6 +2484,9 @@ export class EscapeOrderCampaign {
         break;
       case 'act2_finale_cutscene':
         this.updateAct2FinaleCutscene(dt, skipPressed);
+        break;
+      case 'act3_tython':
+        this.tythonWorld.update(dt);
         break;
       case 'complete':
         break;
@@ -3087,9 +3200,9 @@ export class EscapeOrderCampaign {
     cam.lookAt(TYTHON_POS.x, TYTHON_POS.y, TYTHON_POS.z);
 
     if (this.phaseT >= dur || (this.cutsceneSkipArmed && skipPressed)) {
-      this.completed = true;
-      this.setPhase('complete');
-      this.onComplete?.();
+      // Transition seamlessly from Act II Tython Rim straight into Act III: Explorable Planet Tython!
+      this.stageAtCheckpoint(5, false);
+      this.game.hud.toast('ACT III: WELCOME TO TYTHON - WORLD OF THE WHILLS!', '#90f4ff');
     }
   }
 }
