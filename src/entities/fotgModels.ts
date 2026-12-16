@@ -63,7 +63,19 @@ export type FotgModelKey =
   | 'debris02'
   | 'debris03'
   | 'debris04'
-  | 'vulture_walker';
+  | 'vulture_walker'
+  | 'aat'
+  | 'dwarf_spider'
+  | 'homing_spider'
+  | 'hailfire'
+  | 'core_ship'
+  | 'atpt'
+  | 't16_skyhopper'
+  | 'sentinel_shuttle'
+  | 'munificent'
+  | 'gozanti'
+  | 'executor'
+  | 'venator_republic';
 
 const MODEL_FILES: Record<FotgModelKey, string> = {
   starfighter: 'x-wing.glb',
@@ -125,9 +137,55 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   debris04: 'debris04.glb',
   // "Vulture Droid" by A308 Digital (CC BY 4.0): articulated walking-mode droid used for the landed / parked stance
   vulture_walker: 'vulture_walker.glb',
+  // Lazy-loaded battle-specific vehicles, droids, walkers, and capital ships (loaded on demand in preloadFotgForMap)
+  aat: 'aat.glb',
+  dwarf_spider: 'dwarf_spider.glb',
+  homing_spider: 'homing_spider.glb',
+  hailfire: 'hailfire.glb',
+  core_ship: 'core_ship.glb',
+  atpt: 'atpt.glb',
+  t16_skyhopper: 't16_skyhopper.glb',
+  sentinel_shuttle: 'sentinel_shuttle.glb',
+  munificent: 'munificent.glb',
+  gozanti: 'gozanti.glb',
+  executor: 'executor.glb',
+  venator_republic: 'venator_republic.glb',
+};
+
+/** Battle-specific GLBs excluded from initial boot preload so startup remains fast and RAM usage stays low. */
+const LAZY_FOTG_MODELS: ReadonlySet<FotgModelKey> = new Set<FotgModelKey>([
+  'aat',
+  'dwarf_spider',
+  'homing_spider',
+  'hailfire',
+  'core_ship',
+  'atpt',
+  't16_skyhopper',
+  'sentinel_shuttle',
+  'munificent',
+  'gozanti',
+  'executor',
+  'venator_republic',
+]);
+
+/** Canonical reference dimensions (meters) for normalized lazy-loaded FotG GLBs. */
+export const FOTG_CANONICAL_SIZES: Partial<Record<FotgModelKey, { axis: 'x' | 'y' | 'z' | 'max'; meters: number }>> = {
+  aat: { axis: 'z', meters: 9.7 },
+  dwarf_spider: { axis: 'y', meters: 2.5 },
+  homing_spider: { axis: 'y', meters: 7.5 },
+  hailfire: { axis: 'max', meters: 8.5 },
+  core_ship: { axis: 'y', meters: 140 },
+  atpt: { axis: 'y', meters: 3.5 },
+  t16_skyhopper: { axis: 'max', meters: 10.4 },
+  sentinel_shuttle: { axis: 'z', meters: 38 },
+  munificent: { axis: 'z', meters: 260 },
+  gozanti: { axis: 'z', meters: 64 },
+  executor: { axis: 'z', meters: 720 },
+  venator_republic: { axis: 'z', meters: 420 },
 };
 
 const cache: Partial<Record<FotgModelKey, THREE.Group>> = {};
+const modelPending: Partial<Record<FotgModelKey, Promise<THREE.Group | null>>> = {};
 const cockpitCache: Partial<Record<ShipVariant, THREE.Group>> = {};
 const cockpitPending: Partial<Record<ShipVariant, Promise<THREE.Group | null>>> = {};
 
@@ -1015,7 +1073,7 @@ function rasterizeUvZones(
   matName: string,
   w: number,
   h: number,
-  zoneOf: (x: number, y: number, z: number) => 0 | 1 | 2 | 3,
+  zoneOf: (x: number, y: number, z: number) => number,
 ): Uint8Array {
   const out = new Uint8Array(w * h);
   const c = document.createElement('canvas');
@@ -1025,7 +1083,7 @@ function rasterizeUvZones(
   if (!ctx) return out;
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, w, h);
-  const paths = [new Path2D(), new Path2D(), new Path2D()];
+  const paths = [new Path2D(), new Path2D(), new Path2D(), new Path2D(), new Path2D()];
   const a = new THREE.Vector3();
   const b = new THREE.Vector3();
   const d = new THREE.Vector3();
@@ -1046,7 +1104,7 @@ function rasterizeUvZones(
       b.fromBufferAttribute(pos, i1).applyMatrix4(m.matrixWorld);
       d.fromBufferAttribute(pos, i2).applyMatrix4(m.matrixWorld);
       const zone = zoneOf((a.x + b.x + d.x) / 3, (a.y + b.y + d.y) / 3, (a.z + b.z + d.z) / 3);
-      if (zone === 0) continue;
+      if (zone <= 0 || zone > paths.length) continue;
       const u0 = uv.getX(i0), u1 = uv.getX(i1), u2 = uv.getX(i2);
       const v0 = uv.getY(i0), v1 = uv.getY(i1), v2 = uv.getY(i2);
       const fu = Math.floor((u0 + u1 + u2) / 3);
@@ -1058,8 +1116,8 @@ function rasterizeUvZones(
       p.closePath();
     }
   });
-  const cols = ['#f00', '#0f0', '#00f'];
-  for (let k = 0; k < 3; k++) {
+  const cols = ['#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff'];
+  for (let k = 0; k < paths.length; k++) {
     ctx.fillStyle = cols[k];
     ctx.strokeStyle = cols[k];
     ctx.lineWidth = 1.5;
@@ -1069,43 +1127,69 @@ function rasterizeUvZones(
   const px = ctx.getImageData(0, 0, w, h).data;
   for (let i = 0; i < out.length; i++) {
     const r = px[i * 4], g = px[i * 4 + 1], bl = px[i * 4 + 2];
-    if (r > 110 && r >= g && r >= bl) out[i] = 1;
-    else if (g > 110 && g >= bl) out[i] = 2;
-    else if (bl > 110) out[i] = 3;
+    const rHi = r > 110;
+    const gHi = g > 110;
+    const bHi = bl > 110;
+    if (rHi && gHi && !bHi) out[i] = 4;
+    else if (rHi && bHi && !gHi) out[i] = 5;
+    else if (rHi && r >= g && r >= bl) out[i] = 1;
+    else if (gHi && g >= bl) out[i] = 2;
+    else if (bHi) out[i] = 3;
   }
   return out;
 }
 
 const FIRESPRAY_PAINT: Record<
   FiresprayLivery,
-  { body: Rgb; skirt: Rgb; stripe: Rgb; collar: Rgb; wing: Rgb; accent: Rgb }
+  { body: Rgb; skirt: Rgb; stripe: Rgb; collar: Rgb; wing: Rgb; wingEdge: Rgb; accent: Rgb }
 > = {
   boba: {
-    body: [0.34, 0.415, 0.295],
-    skirt: [0.42, 0.175, 0.135],
-    stripe: [0.62, 0.48, 0.16],
-    collar: [0.40, 0.42, 0.36],
-    wing: [0.80, 0.80, 0.74],
-    accent: [1.0, 0.86, 0.6],
+    // Weathered olive-sage green upper hull (#4f6646)
+    body: [0.310, 0.400, 0.275],
+    // Weathered crimson-maroon rounded base skirt (#6e2620)
+    skirt: [0.431, 0.149, 0.125],
+    // Ochre-yellow spine & collar trim stripe (#c89a28)
+    stripe: [0.784, 0.604, 0.157],
+    // Deep sage-olive crown / cockpit housing
+    collar: [0.275, 0.365, 0.245],
+    // Battered warm sand-gray stabilizer wings
+    wing: [0.760, 0.715, 0.615],
+    // Weathered rust-maroon stabilizer edge trim
+    wingEdge: [0.490, 0.265, 0.205],
+    // Warm ochre-gold accent tint
+    accent: [0.96, 0.78, 0.32],
   },
   jango: {
-    body: [0.82, 0.85, 0.89],
-    skirt: [0.15, 0.285, 0.56],
-    stripe: [0.17, 0.33, 0.63],
-    collar: [0.58, 0.63, 0.70],
-    wing: [1.04, 1.08, 1.16],
-    accent: [0.36, 0.80, 4.6],
+    // Clean metallic silver-steel upper hull (#c8d2de)
+    body: [0.784, 0.824, 0.871],
+    // Royal Mandalorian blue rounded base skirt (#1e4fa8)
+    skirt: [0.118, 0.310, 0.659],
+    // Cobalt-blue racing spine & trim (#2256b8)
+    stripe: [0.133, 0.337, 0.722],
+    // Cobalt-blue upper cockpit racing panel (#2256b8)
+    collar: [0.133, 0.337, 0.722],
+    // Crisp cool silver-white stabilizer wings
+    wing: [0.855, 0.895, 0.955],
+    // Royal cobalt-blue wing edge trim
+    wingEdge: [0.133, 0.337, 0.722],
+    // Deep royal blue/silver accent override
+    accent: [0.16, 0.38, 0.84],
   },
 };
 
 function paintFirespray(root: THREE.Object3D, map: THREE.Texture, livery: FiresprayLivery): void {
   const pal = FIRESPRAY_PAINT[livery];
   repaintTexture(map, (px, w, h) => {
-    // Zones in GLB space (+Z front, -Y tail gun end): 1 = flared base skirt, 2 = tail spine stripe, 3 = crown collar
+    // Zones in firespray.glb space (+Z forward hull/cockpit, -Z rounded skirt, -Y lower nose, +/-X wings):
+    // 1 = rounded base skirt/saucer rim, 2 = spine & collar trim stripe, 3 = upper cockpit crown,
+    // 4 = wing stabilizers, 5 = outer wing edge trim, 0 = main upper hull/nose spine
     const zones = rasterizeUvZones(root, 'firespray', w, h, (x, y, z) => {
-      if (z < -0.15 && y > -7.5) return 1;
-      if (y < -3.2 && Math.abs(x) < 0.42 && z > 1.2) return 2;
-      if (y > 2.2 && z > 0.4) return 3;
+      const ax = Math.abs(x);
+      if (ax > 6.35) return 5;
+      if (ax > 4.25) return 4;
+      if (z < -0.15) return 1;
+      if ((y < -2.4 && ax < 0.72 && z > 0.65) || (Math.abs(y - 2.3) < 0.55 && z > 0.45 && ax < 3.6)) return 2;
+      if (y > 2.85 && z > 0.2) return 3;
       return 0;
     });
     for (let i = 0, j = 0; i < zones.length; i++, j += 4) {
@@ -1113,26 +1197,37 @@ function paintFirespray(root: THREE.Object3D, map: THREE.Texture, livery: Firesp
       const mx = Math.max(r, g, b);
       const sat = (mx - Math.min(r, g, b)) / Math.max(mx, 1e-3);
       const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+      // Preserve dark cockpit canopy glass & recessed panel gaps (lum <= 0.14)
+      if (lum <= 0.14) continue;
+
       let c: Rgb | null = null;
       let k = 1;
-      let tint: Rgb | null = null;
-      if (sat > 0.45 && r > b * 1.6 && mx > 0.35) {
-        tint = pal.accent;
-      } else if (lum >= 0.55) {
-        tint = pal.wing;
-      } else if (b < r + 0.012 && lum > 0.12 && sat < 0.2) {
+      if (sat > 0.35 && r > b * 1.35 && mx > 0.30) {
+        // Repaint warm yellow/orange trim bands cleanly per pilot livery
+        c = pal.accent;
+        k = Math.min(1.22, Math.max(0.45, mx / 0.78));
+      } else if (sat < 0.34) {
+        // Repaint ALL neutral-gray, cool slate-gray, and bright-white hull/skirt/wing panels with zero gray patches left behind
         const zone = zones[i];
-        c = zone === 1 ? pal.skirt : zone === 2 ? pal.stripe : zone === 3 ? pal.collar : pal.body;
-        k = Math.min(1.25, Math.max(0.35, lum / 0.43));
+        c =
+          zone === 1
+            ? pal.skirt
+            : zone === 2
+              ? pal.stripe
+              : zone === 3
+                ? pal.collar
+                : zone === 4
+                  ? pal.wing
+                  : zone === 5
+                    ? pal.wingEdge
+                    : pal.body;
+        const refLum = zone === 4 ? 0.58 : 0.46;
+        k = Math.min(1.28, Math.max(0.32, lum / refLum));
       }
       if (c) {
-        px[j] = c[0] * k * 255;
-        px[j + 1] = c[1] * k * 255;
-        px[j + 2] = c[2] * k * 255;
-      } else if (tint) {
-        px[j] = Math.min(255, px[j] * tint[0]);
-        px[j + 1] = Math.min(255, px[j + 1] * tint[1]);
-        px[j + 2] = Math.min(255, px[j + 2] * tint[2]);
+        px[j] = Math.min(255, c[0] * k * 255);
+        px[j + 1] = Math.min(255, c[1] * k * 255);
+        px[j + 2] = Math.min(255, c[2] * k * 255);
       }
     }
   });
@@ -2020,26 +2115,23 @@ function attachAWingCockpitCanopy(root: THREE.Group): void {
   root.add(fpGlassMesh);
 }
 
-/** Preload all Fate of the Galaxy PBR GLB models & Coruscant skybox texture (concurrency-throttled & VRAM-capped on mobile). */
-export async function loadFotgAssets(
-  baseUrl: string,
-  onProgress?: (ratio: number) => void,
+/** Load and cache a single FotG PBR GLB model on demand (deduplicated with loadFotgAssets). */
+export async function loadFotgModel(
+  key: FotgModelKey,
   isMobileDevice = false,
-): Promise<void> {
-  fotgBaseUrl = baseUrl;
-  const loader = new GLTFLoader();
-  const texLoader = new THREE.TextureLoader();
-  const keys = Object.keys(MODEL_FILES) as FotgModelKey[];
-  const total = keys.length + 1;
-  let done = 0;
-  const bump = () => {
-    done++;
-    onProgress?.(done / total);
-  };
+  baseUrlOverride?: string,
+): Promise<THREE.Group | null> {
+  if (cache[key]) return cache[key]!.clone(true);
+  if (modelPending[key]) {
+    const res = await modelPending[key];
+    return res ? res.clone(true) : null;
+  }
 
-  const loadSingleKey = async (key: FotgModelKey) => {
+  const base = baseUrlOverride ?? fotgBaseUrl;
+  const loader = new GLTFLoader();
+  const pending = (async (): Promise<THREE.Group | null> => {
     try {
-      const gltf = await loader.loadAsync(`${baseUrl}${MODEL_FILES[key]}`);
+      const gltf = await loader.loadAsync(`${base}${MODEL_FILES[key]}`);
       const root = gltf.scene;
       if (key === 'uwing') {
         // Split UT-60D U-Wing port/starboard variable-geometry strike foils around their circular shoulder pivot drums
@@ -2067,9 +2159,53 @@ export async function loadFotgAssets(
         // Split ARC-170 dorsal aft twin-barrel laser turret into 2-axis aiming mount pointing horizontally aft (-Z)
         splitArc170TailTurret(root);
       }
-      const isCap = key === 'isd' || key === 'interdictor' || key === 'homeone' || key === 'mc40' || key === 'venator' || key === 'dreadnaught' || key === 'lucrehulk' || key === 'nebulonb' || key === 'arquitens' || key === 'gr75' || key === 'shield_gate';
-      const isWalker = key === 'atat' || key === 'atst';
+      const isCap =
+        key === 'isd' ||
+        key === 'interdictor' ||
+        key === 'homeone' ||
+        key === 'mc40' ||
+        key === 'venator' ||
+        key === 'venator_republic' ||
+        key === 'dreadnaught' ||
+        key === 'lucrehulk' ||
+        key === 'core_ship' ||
+        key === 'munificent' ||
+        key === 'gozanti' ||
+        key === 'executor' ||
+        key === 'sentinel_shuttle' ||
+        key === 'nebulonb' ||
+        key === 'arquitens' ||
+        key === 'gr75' ||
+        key === 'shield_gate';
+      const isWalker =
+        key === 'atat' ||
+        key === 'atst' ||
+        key === 'atpt' ||
+        key === 'aat' ||
+        key === 'dwarf_spider' ||
+        key === 'homing_spider' ||
+        key === 'hailfire';
       const isTunnel = key === 'hyperspace_tunnel';
+
+      // Enforce canonical meter scale for newly packed normalized GLBs if ever out of range
+      const canonSpec = FOTG_CANONICAL_SIZES[key];
+      if (canonSpec) {
+        const preBox = new THREE.Box3().setFromObject(root);
+        const preSize = new THREE.Vector3();
+        preBox.getSize(preSize);
+        const curDim =
+          canonSpec.axis === 'x'
+            ? preSize.x
+            : canonSpec.axis === 'y'
+              ? preSize.y
+              : canonSpec.axis === 'z'
+                ? preSize.z
+                : Math.max(preSize.x, preSize.y, preSize.z);
+        if (curDim > 1e-4 && Math.abs(curDim - canonSpec.meters) / canonSpec.meters > 0.08) {
+          root.scale.multiplyScalar(canonSpec.meters / curDim);
+          root.updateMatrixWorld(true);
+        }
+      }
 
       // Calibrate object-space Aztec hull armor plate frequency automatically from model dimensions
       const bbox = new THREE.Box3().setFromObject(root);
@@ -2077,6 +2213,7 @@ export async function loadFotgAssets(
       bbox.getSize(bSize);
       const maxSpan = Math.max(1, bSize.x, bSize.y, bSize.z);
       const aztecFreq = isCap ? (26.0 / maxSpan) : isWalker ? (9.5 / maxSpan) : (5.5 / maxSpan);
+      void aztecFreq;
 
       root.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
@@ -2165,6 +2302,21 @@ export async function loadFotgAssets(
                 } else if (key === 'xj6' && matNameLower.includes('taillights')) {
                   sm.emissive.setHex(0xff3818);
                   sm.emissiveIntensity = 2.05;
+                } else if (key === 'executor' && matNameLower.includes('redengine')) {
+                  sm.emissive.setHex(0xff4220);
+                  sm.emissiveIntensity = 2.4;
+                } else if (key === 'executor' && matNameLower.includes('bluelight')) {
+                  sm.emissive.setHex(0x8cd8ff);
+                  sm.emissiveIntensity = 1.85;
+                } else if (key === 'venator_republic' && matNameLower.includes('emission')) {
+                  sm.emissive.setHex(0x8ae4ff);
+                  sm.emissiveIntensity = 2.1;
+                } else if (key === 'dwarf_spider' && matNameLower.includes('eye')) {
+                  sm.emissive.setHex(0xff2c1a);
+                  sm.emissiveIntensity = 2.2;
+                } else if (key === 'sentinel_shuttle' && matNameLower.includes('engines')) {
+                  sm.emissive.setHex(0x70d8ff);
+                  sm.emissiveIntensity = 1.9;
                 }
                 // Capital Ships receive tiled ILM Aztec durasteel plating; Starfighters & Walkers receive tailored PBR metal profiles!
                 if (isCap) {
@@ -2185,8 +2337,39 @@ export async function loadFotgAssets(
       });
       paintCustomLivery(key, root);
       cache[key] = root;
+      return root;
     } catch (e) {
       console.warn(`FotG model fallback (${key}):`, e);
+      return null;
+    } finally {
+      delete modelPending[key];
+    }
+  })();
+
+  modelPending[key] = pending;
+  const res = await pending;
+  return res ? res.clone(true) : null;
+}
+
+/** Preload all Fate of the Galaxy PBR GLB models & Coruscant skybox texture (concurrency-throttled & VRAM-capped on mobile). */
+export async function loadFotgAssets(
+  baseUrl: string,
+  onProgress?: (ratio: number) => void,
+  isMobileDevice = false,
+): Promise<void> {
+  fotgBaseUrl = baseUrl;
+  const texLoader = new THREE.TextureLoader();
+  const keys = (Object.keys(MODEL_FILES) as FotgModelKey[]).filter((k) => !LAZY_FOTG_MODELS.has(k));
+  const total = keys.length + 1;
+  let done = 0;
+  const bump = () => {
+    done++;
+    onProgress?.(done / total);
+  };
+
+  const loadSingleKey = async (key: FotgModelKey) => {
+    try {
+      await loadFotgModel(key, isMobileDevice, baseUrl);
     } finally {
       bump();
     }
@@ -2217,6 +2400,46 @@ export async function loadFotgAssets(
     await Promise.all([...keys.map(loadSingleKey), skyPromise]);
   }
   loaded = true;
+}
+
+/** Preload an explicit list of lazy FotG GLB models on demand (deduplicated & non-fatal). */
+export async function preloadFotgModels(
+  keys: readonly FotgModelKey[],
+  isMobileDevice = false,
+): Promise<void> {
+  await Promise.all(keys.map((k) => loadFotgModel(k, isMobileDevice).catch(() => null)));
+}
+
+/** Preload battle/mode-specific lazy GLBs when entering a map so initial boot stays fast and lean. */
+export async function preloadFotgForMap(
+  mapId: string,
+  isMobileDevice = false,
+): Promise<void> {
+  const MAP_PRELOAD: Record<string, readonly FotgModelKey[]> = {
+    geonosis: ['aat', 'homing_spider', 'dwarf_spider', 'hailfire', 'core_ship', 'vulture_walker'],
+    coruscant: ['munificent', 'venator_republic'],
+    kamino: ['munificent', 'venator_republic'],
+    lucrehulk_dock: ['munificent', 'venator_republic'],
+    hoth: ['executor', 'gozanti', 'sentinel_shuttle'],
+    bespin: ['executor', 'gozanti', 'sentinel_shuttle'],
+    cloud_city: ['executor', 'gozanti', 'sentinel_shuttle'],
+    sullust: ['executor', 'gozanti', 'sentinel_shuttle'],
+    scarif: ['gozanti', 'sentinel_shuttle'],
+    death_star: ['gozanti', 'sentinel_shuttle'],
+    nonnah: ['atpt', 'sentinel_shuttle'],
+    tatooine_podrace: ['t16_skyhopper'],
+  };
+  const list = MAP_PRELOAD[mapId];
+  const tasks: Promise<unknown>[] = [];
+  if (list && list.length > 0) {
+    tasks.push(preloadFotgModels(list, isMobileDevice));
+  }
+  if (mapId === 'geonosis') {
+    tasks.push(loadFotgAnimatedModel('atte', isMobileDevice).catch(() => null));
+  }
+  if (tasks.length > 0) {
+    await Promise.all(tasks);
+  }
 }
 
 /** Return a clean clone of a loaded FotG PBR model (shares GPU geometries & textures). */
@@ -2575,6 +2798,34 @@ export const FOTG_CAPITAL_ENGINES: Partial<Record<FotgModelKey, readonly Capital
     ...mirrorNz(9.24, -5.67, -39, 1.9, -0.1),
   ],
   gr75: [nz(0, -4.4, -37.9, 1.2), ...mirrorNz(3.78, -3.67, -36.9, 1.15)],
+  // Munificent-Class Star Frigate (260 m canonical): twin primary + twin secondary stern bells
+  munificent: [
+    ...mirrorNz(16.0, -2.0, -100.0, 6.2),
+    ...mirrorNz(30.0, -4.0, -96.0, 3.6),
+  ],
+  // Gozanti-Class Light Cruiser (64 m canonical): 3 stern ion nozzles
+  gozanti: [
+    nz(0, 0.2, -31.8, 2.3),
+    ...mirrorNz(6.2, -0.4, -31.6, 2.1),
+  ],
+  // Executor-Class Super Star Destroyer (720 m canonical): 13 stern crimson-orange ion thrusters
+  executor: [
+    nz(0, -5.2, -269.8, 4.8),
+    ...mirrorNz(14.5, -8.5, -248.0, 5.2),
+    ...mirrorNz(29.0, -9.5, -228.0, 5.2),
+    ...mirrorNz(43.5, -10.5, -206.0, 4.8),
+    ...mirrorNz(56.5, -11.5, -186.0, 4.4),
+  ],
+  // Venator-Class Star Destroyer Republic (420 m canonical): 8 stern ion nozzles
+  venator_republic: [
+    ...mirrorNz(20.0, -26.0, -201.4, 8.6),
+    ...mirrorNz(38.0, -28.0, -196.0, 5.4),
+    ...mirrorNz(11.0, -18.5, -194.0, 4.0),
+  ],
+  // Sentinel-Class Landing Craft (38 m canonical): twin aft sublight thruster ports
+  sentinel_shuttle: [
+    ...mirrorNz(4.6, -5.3, -17.1, 1.85),
+  ],
 };
 
 export interface CapitalEngineGlowOptions {
@@ -4485,34 +4736,34 @@ export function buildFotgFighterMesh(
     contrailOffsets = [new THREE.Vector3(10.2, -0.4, -2.4), new THREE.Vector3(-10.2, -0.4, -2.4)];
   } else if (variant === 'awing') {
     gearHeight = 1.35;
-    // Exact POF FUEL coordinates for a-wing.pof: (-1.52, -0.21, -4.0) & (+1.52, -0.21, -4.0)
-    makePlume(root, -1.52, -0.21, -4.0, 0.42, 3.0);
-    makePlume(root, 1.52, -0.21, -4.0, 0.42, 3.0);
+    // Exact calibrated GLB emissive nozzle rings for a-wing.glb: (+/-1.51, -0.21, -3.39)
+    makePlume(root, -1.51, -0.21, -3.39, 0.41, 3.0);
+    makePlume(root, 1.51, -0.21, -3.39, 0.41, 3.0);
     muzzleOffsets = [new THREE.Vector3(-2.95, -0.22, 1.55), new THREE.Vector3(2.95, -0.22, 1.55)];
     contrailOffsets = [new THREE.Vector3(-2.95, 0.1, -3.5), new THREE.Vector3(2.95, 0.1, -3.5)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'ywing') {
     gearHeight = 1.55;
-    // Exact POF FUEL coordinates for y-wing.pof: (-2.87, -0.14, -3.91) & (+2.87, -0.14, -3.91)
-    makePlume(root, -2.87, -0.14, -3.91, 0.42, 3.6);
-    makePlume(root, 2.87, -0.14, -3.91, 0.42, 3.6);
+    // Exact calibrated GLB emissive engine bells ahead of stabilizer struts for y-wing.glb: (+/-2.874, -0.14, -3.835)
+    makePlume(root, -2.874, -0.14, -3.835, 0.36, 3.6);
+    makePlume(root, 2.874, -0.14, -3.835, 0.36, 3.6);
     muzzleOffsets = [new THREE.Vector3(-0.55, -0.15, 6.2), new THREE.Vector3(0.55, -0.15, 6.2)];
     contrailOffsets = [new THREE.Vector3(-2.87, -0.14, -5.8), new THREE.Vector3(2.87, -0.14, -5.8)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'tie_fighter') {
     gearHeight = 1.9;
-    // Exact POF FUEL coordinates for t-lnfighter.pof
-    makePlume(root, -0.82, 0.0, -0.96, 0.14, 1.9);
-    makePlume(root, 0.82, 0.0, -0.96, 0.14, 1.9);
+    // Exact calibrated GLB red ion port faces for tie-fighter.glb
+    makePlume(root, -0.825, -0.007, -0.945, 0.14, 1.9);
+    makePlume(root, 0.825, -0.007, -0.945, 0.14, 1.9);
     muzzleOffsets = [new THREE.Vector3(-0.45, -0.65, 2.2), new THREE.Vector3(0.45, -0.65, 2.2)];
     contrailOffsets = [new THREE.Vector3(-2.8, 0.0, -1.2), new THREE.Vector3(2.8, 0.0, -1.2)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'tie_phantom') {
     gearHeight = 2.0;
-    // Exact POF FUEL coordinates for t-phantom.pof (tri-wing stealth cluster)
-    makePlume(root, 1.23, 0.71, -2.12, 0.18, 2.5);
-    makePlume(root, 0.0, -1.41, -2.12, 0.18, 2.5);
-    makePlume(root, -1.23, 0.71, -2.12, 0.18, 2.5);
+    // Exact calibrated GLB tri-wing red ion port faces for tie-phantom.glb (z = -5.70)
+    makePlume(root, 1.227, -0.593, -5.70, 0.16, 2.5);
+    makePlume(root, 0.0, -2.723, -5.70, 0.16, 2.5);
+    makePlume(root, -1.227, -0.593, -5.70, 0.16, 2.5);
     muzzleOffsets = [
       new THREE.Vector3(-2.6, 1.45, 3.6),
       new THREE.Vector3(2.6, 1.45, 3.6),
@@ -4525,18 +4776,18 @@ export function buildFotgFighterMesh(
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'yt1300') {
     gearHeight = 2.5;
-    // Exact POF FUEL wide curved sublight thruster ribbon for yt1300_falcon.pof!
-    for (const [fx, fz] of [[-3.1, -7.1], [-2.1, -7.45], [-1.05, -7.68], [0.0, -7.76], [1.05, -7.68], [2.1, -7.45], [3.1, -7.1]] as const) {
-      makePlume(root, fx, 0.0, fz, 0.36, 3.4);
+    // Exact calibrated GLB curved rear rim sublight vent for yt1300.glb (y = -0.25, z = -8.08..-9.10)
+    for (const [fx, fz] of [[-4.08, -8.08], [-2.72, -8.72], [-1.36, -9.02], [0.0, -9.10], [1.36, -9.02], [2.72, -8.72], [4.08, -8.08]] as const) {
+      makePlume(root, fx, -0.25, fz, 0.38, 3.4);
     }
     muzzleOffsets = [new THREE.Vector3(0.0, 2.2, 1.8), new THREE.Vector3(0.0, -1.8, 1.8)];
     contrailOffsets = [new THREE.Vector3(-7.4, 0.0, -3.2), new THREE.Vector3(7.4, 0.0, -3.2)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'ewing') {
     gearHeight = 1.55;
-    // Exact POF FUEL coordinates for e-wing.pof
-    makePlume(root, -2.93, -0.85, -2.79, 0.30, 3.2);
-    makePlume(root, 2.91, -0.85, -2.79, 0.30, 3.2);
+    // Exact calibrated GLB emissive aft nozzles for e-wing.glb: (+/-2.91, -0.925, -3.97)
+    makePlume(root, -2.91, -0.925, -3.97, 0.28, 3.2);
+    makePlume(root, 2.91, -0.925, -3.97, 0.28, 3.2);
     muzzleOffsets = [
       new THREE.Vector3(-3.3, -0.85, 3.6),
       new THREE.Vector3(3.3, -0.85, 3.6),
@@ -4567,17 +4818,17 @@ export function buildFotgFighterMesh(
         });
       }
     }
-    // Exact POF FUEL twin wide cyan sublight bars for lambda.pof
-    for (const fx of [-2.85, -1.85, -0.95, 0.95, 1.85, 2.85]) {
-      makePlume(root, fx, 0.0, -3.97, 0.36, 3.4);
+    // Exact calibrated GLB twin horizontal cyan sublight bars at stern face of lambda.glb (y = -2.14, z = -5.86)
+    for (const fx of [-3.05, -1.90, -0.75, 0.75, 1.90, 3.05]) {
+      makePlume(root, fx, -2.14, -5.86, 0.44, 3.4);
     }
     muzzleOffsets = [new THREE.Vector3(-4.2, -1.9, 2.4), new THREE.Vector3(4.2, -1.9, 2.4)];
     contrailOffsets = [new THREE.Vector3(-11.5, -12.5, -3.6), new THREE.Vector3(11.5, -12.5, -3.6)];
   } else if (variant === 'tie_interceptor') {
     gearHeight = 1.95;
-    // Exact POF FUEL coordinates for t-interc.pof: (-0.92, 0.0, -3.09) & (+0.92, 0.0, -3.09)
-    makePlume(root, -0.92, 0.0, -3.09, 0.16, 2.1);
-    makePlume(root, 0.92, 0.0, -3.09, 0.16, 2.1);
+    // Exact calibrated GLB red ion port faces for tie-interceptor.glb: (+/-0.921, -0.007, -3.045)
+    makePlume(root, -0.921, -0.007, -3.045, 0.16, 2.1);
+    makePlume(root, 0.921, -0.007, -3.045, 0.16, 2.1);
     muzzleOffsets = [
       new THREE.Vector3(-2.45, 1.35, 3.8),
       new THREE.Vector3(2.45, -1.35, 3.8),
@@ -4690,17 +4941,17 @@ export function buildFotgFighterMesh(
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'n1') {
     gearHeight = 1.35;
-    // Exact POF FUEL coordinates for n-1.pof (twin J-type outboard nacelle turbines)
-    makePlume(root, -2.65, -0.41, 2.38, 0.24, 2.9);
-    makePlume(root, 2.65, -0.41, 2.38, 0.24, 2.9);
+    // Exact calibrated GLB emissive aft nacelle nozzles for n-1.glb: (+/-2.65, -0.306, 2.656)
+    makePlume(root, -2.65, -0.306, 2.656, 0.28, 2.9);
+    makePlume(root, 2.65, -0.306, 2.656, 0.28, 2.9);
     muzzleOffsets = [new THREE.Vector3(-0.34, 0.03, 3.68), new THREE.Vector3(0.34, 0.03, 3.68)];
     contrailOffsets = [new THREE.Vector3(-2.72, -0.41, -1.9), new THREE.Vector3(2.72, -0.41, -1.9)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'delta7') {
     gearHeight = 1.45;
-    // Episode II Delta-7 Aethersprite Jedi Starfighter twin J-type sublight drives & recessed wing laser cannons
-    makePlume(root, -0.66, -0.22, -3.18, 0.27, 3.0);
-    makePlume(root, 0.66, -0.22, -3.18, 0.27, 3.0);
+    // Episode II Delta-7 Aethersprite twin J-type sublight nozzles calibrated to delta7.glb: (+/-0.665, -0.22, -3.17)
+    makePlume(root, -0.665, -0.22, -3.17, 0.29, 3.0);
+    makePlume(root, 0.665, -0.22, -3.17, 0.29, 3.0);
     muzzleOffsets = [new THREE.Vector3(-1.05, -0.05, 1.45), new THREE.Vector3(1.05, -0.05, 1.45)];
     contrailOffsets = [new THREE.Vector3(-2.45, -0.14, -1.9), new THREE.Vector3(2.45, -0.14, -1.9)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
@@ -4742,19 +4993,17 @@ export function buildFotgFighterMesh(
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'vulture') {
     gearHeight = 1.25;
-    // Clone Wars CIS Vulture Droid twin rear thruster ports
-    makePlume(root, -0.42, 0.0, -3.45, 0.17, 2.4);
-    makePlume(root, 0.42, 0.0, -3.45, 0.17, 2.4);
+    // Clone Wars CIS Vulture Droid central aft thruster calibrated to vulture.glb (0.0, 0.04, -3.22)
+    makePlume(root, 0.0, 0.04, -3.22, 0.18, 2.4);
     muzzleOffsets = [new THREE.Vector3(-1.8, 0.0, 2.4), new THREE.Vector3(1.8, 0.0, 2.4)];
     contrailOffsets = [new THREE.Vector3(-1.9, 0.0, -2.4), new THREE.Vector3(1.9, 0.0, -2.4)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'tridroid') {
     gearHeight = 1.35;
-    // Clone Wars CIS Droid Tri-Fighter: exact 3 rear thruster ring centers (r = 0.525 at +90, -150, -30 deg)
-    // + heavy central nose laser cannon & 3 outer curved claw cannons
-    makePlume(root, 0.0, 0.525, -3.32, 0.20, 2.5);
-    makePlume(root, -0.455, -0.262, -3.32, 0.20, 2.5);
-    makePlume(root, 0.455, -0.262, -3.32, 0.20, 2.5);
+    // Clone Wars CIS Droid Tri-Fighter: exact calibrated GLB emissive nozzle rings at z = -2.875
+    makePlume(root, 0.0, 0.70, -2.875, 0.19, 2.5);
+    makePlume(root, -0.604, -0.346, -2.875, 0.19, 2.5);
+    makePlume(root, 0.604, -0.346, -2.875, 0.19, 2.5);
     muzzleOffsets = [
       new THREE.Vector3(0.0, 0.003, 3.41),
       new THREE.Vector3(0.0, 1.96, 2.10),
@@ -4769,9 +5018,10 @@ export function buildFotgFighterMesh(
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'tie_defender') {
     gearHeight = 2.8;
-    // Open-Galaxy TIE/D Defender: recessed twin ion engines + 3 tri-wing solar arrays & quad wingtip cannons
-    makePlume(root, -0.42, 0.0, -2.04, 0.17, 2.3);
-    makePlume(root, 0.42, 0.0, -2.04, 0.17, 2.3);
+    // Open-Galaxy TIE/D Defender: exact calibrated GLB tri-symmetric red ion ports at z = -2.04
+    makePlume(root, -0.806, 0.470, -2.04, 0.14, 2.3);
+    makePlume(root, 0.806, 0.470, -2.04, 0.14, 2.3);
+    makePlume(root, 0.0, -0.932, -2.04, 0.14, 2.3);
     muzzleOffsets = [
       new THREE.Vector3(0.0, 2.55, 4.55),
       new THREE.Vector3(-2.25, -1.30, 4.55),
@@ -4804,9 +5054,9 @@ export function buildFotgFighterMesh(
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'hyena') {
     gearHeight = 1.35;
-    // Open-Galaxy CIS Hyena Droid Bomber: twin fuselage thrusters + heavy forward wing-prong blasters
-    makePlume(root, -0.82, 0.18, -3.35, 0.22, 2.6);
-    makePlume(root, 0.82, 0.18, -3.35, 0.22, 2.6);
+    // Open-Galaxy CIS Hyena Droid Bomber: calibrated twin fuselage thruster faces (+/-0.80, 0.06, -3.38)
+    makePlume(root, -0.80, 0.06, -3.38, 0.21, 2.6);
+    makePlume(root, 0.80, 0.06, -3.38, 0.21, 2.6);
     muzzleOffsets = [
       new THREE.Vector3(-3.05, 0.0, 4.55),
       new THREE.Vector3(3.05, 0.0, 4.55),
@@ -4818,8 +5068,8 @@ export function buildFotgFighterMesh(
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'nantex') {
     gearHeight = 1.3;
-    // Open-Galaxy Geonosian Nantex-class Starfighter: central plasma thruster + forward needle turret cannon
-    makePlume(root, 0.0, 0.04, -4.85, 0.22, 2.8);
+    // Open-Galaxy Geonosian Nantex-class Starfighter: calibrated central plasma thruster (0.0, 0.04, -4.72)
+    makePlume(root, 0.0, 0.04, -4.72, 0.22, 2.8);
     muzzleOffsets = [
       new THREE.Vector3(-0.08, 0.04, 5.75),
       new THREE.Vector3(0.08, 0.04, 5.75),
@@ -4831,11 +5081,11 @@ export function buildFotgFighterMesh(
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'cis_shuttle') {
     gearHeight = 2.6;
-    // Open-Galaxy CIS Sheathipede Armored Shuttle: quad rear Neimoidian ion drive bars + wing-root heavy blasters
-    makePlume(root, -3.55, -2.05, -9.12, 0.32, 3.3);
-    makePlume(root, -1.42, -2.05, -9.12, 0.32, 3.3);
-    makePlume(root, 1.42, -2.05, -9.12, 0.32, 3.3);
-    makePlume(root, 3.55, -2.05, -9.12, 0.32, 3.3);
+    // Open-Galaxy CIS Sheathipede Armored Shuttle: calibrated quad emissive ion drive bars (y = -2.02, z = -9.11)
+    makePlume(root, -3.85, -2.02, -9.11, 0.38, 3.3);
+    makePlume(root, -1.55, -2.02, -9.11, 0.38, 3.3);
+    makePlume(root, 1.55, -2.02, -9.11, 0.38, 3.3);
+    makePlume(root, 3.85, -2.02, -9.11, 0.38, 3.3);
     muzzleOffsets = [
       new THREE.Vector3(-2.65, -2.05, 6.85),
       new THREE.Vector3(2.65, -2.05, 6.85),
@@ -4861,9 +5111,9 @@ export function buildFotgFighterMesh(
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'snowspeeder') {
     gearHeight = 1.22;
-    // Open-Galaxy Rebel T-47 Airspeeder / Snowspeeder: twin aft repulsor-afterburners + long forward AP laser cannons
-    makePlume(root, -1.18, -0.06, -3.56, 0.21, 2.3);
-    makePlume(root, 1.18, -0.06, -3.56, 0.21, 2.3);
+    // Open-Galaxy Rebel T-47 Snowspeeder: twin recessed aft repulsor vents calibrated to snowspeeder.glb (+/-0.76, -0.15, -3.86)
+    makePlume(root, -0.76, -0.15, -3.86, 0.22, 2.3);
+    makePlume(root, 0.76, -0.15, -3.86, 0.22, 2.3);
     muzzleOffsets = [
       new THREE.Vector3(-1.62, 0.07, 4.18),
       new THREE.Vector3(1.62, 0.07, 4.18),
@@ -4876,9 +5126,9 @@ export function buildFotgFighterMesh(
     if (!mobileAiLite) attachSnowspeederControlSurfaces(model);
   } else if (variant === 'v19') {
     gearHeight = 1.08;
-    // Open-Galaxy Clone Wars Republic V-19 Torrent: twin hull shoulder turbines + 3 articulated folding S-foils!
-    makePlume(root, -1.853, 0.246, -2.546, 0.24, 2.65);
-    makePlume(root, 1.853, 0.246, -2.546, 0.24, 2.65);
+    // Open-Galaxy Clone Wars Republic V-19 Torrent: calibrated shoulder turbine mouths (+/-1.877, 0.224, -1.94)
+    makePlume(root, -1.877, 0.224, -1.94, 0.23, 2.65);
+    makePlume(root, 1.877, 0.224, -1.94, 0.23, 2.65);
     muzzleOffsets = [
       new THREE.Vector3(6.088, -3.044, 4.284),
       new THREE.Vector3(-6.144, -3.044, 4.284),
@@ -4924,8 +5174,8 @@ export function buildFotgFighterMesh(
       });
 
       const pivC = wrapWingPivot(wCenter);
-      // Auxiliary 3rd ventral S-foil thruster folds upward with the center fin!
-      makePlume(pivC, 0.0, -3.106, -0.822, 0.19, 2.2);
+      // Auxiliary 3rd ventral S-foil thruster in WingCenter local space (world z=-0.70 minus pivot z=-0.527 = -0.173)
+      makePlume(pivC, 0.0, -3.129, -0.175, 0.18, 2.2);
       const ctrC = new THREE.Object3D();
       ctrC.position.set(0.0, -5.02, -0.85);
       pivC.add(ctrC);
@@ -4957,11 +5207,13 @@ export function buildFotgFighterMesh(
     ];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else {
-    // firespray (scaled to len=7.2 -> half-scale of len=14.5 FUEL coords!)
+    // firespray: exact calibrated GLB emissive main drives (+/-1.43, 0.96, -2.07) & upper thruster bar (y = 3.83, z = -1.95)
     gearHeight = 2.6;
-    makePlume(root, -1.45, 0.96, -2.25, 0.56, 3.6);
-    makePlume(root, 1.45, 0.96, -2.25, 0.56, 3.6);
-    makePlume(root, 0.0, 3.82, -2.42, 0.42, 3.0);
+    makePlume(root, -1.43, 0.96, -2.07, 0.56, 3.6);
+    makePlume(root, 1.43, 0.96, -2.07, 0.56, 3.6);
+    makePlume(root, -1.45, 3.83, -1.95, 0.35, 3.0);
+    makePlume(root, 0.0, 3.83, -1.95, 0.35, 3.0);
+    makePlume(root, 1.45, 3.83, -1.95, 0.35, 3.0);
     muzzleOffsets = [new THREE.Vector3(-0.6, -6.2, 2.2), new THREE.Vector3(0.6, -6.2, 2.2)];
     contrailOffsets = [new THREE.Vector3(-6.2, 2.6, -1.6), new THREE.Vector3(6.2, 2.6, -1.6)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);

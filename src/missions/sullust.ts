@@ -9,11 +9,15 @@ import type { SpaceRadarContact, SpaceTarget } from '../world/space';
 import { clamp, damp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
 import { PAD } from '../core/input';
 import {
+  attachCapitalEngineGlows,
   buildFotgFighterMesh,
   CANON_SHIP_HIT_RADIUS,
   cloneFotgModel,
   computeParkedShipBounds,
+  loadFotgModel,
   populateOpenGalaxyHangarScene,
+  preloadFotgForMap,
+  type FotgModelKey,
 } from '../entities/fotgModels';
 import { getTerrainPhotoUniform } from '../world/terrainTextures';
 
@@ -518,6 +522,7 @@ export class SullustMission {
   private skyDome: THREE.Mesh | null = null;
   private centralSpireIntact: THREE.Group | null = null;
   private centralSpireWreck: THREE.Group | null = null;
+  private patrolShips: { group: THREE.Group; cx: number; cy: number; cz: number; rx: number; rz: number; speed: number; phase: number }[] = [];
   private corePos = new THREE.Vector3(0, 38, CALDERA_Z);
   private shieldHitToastCD = 0;
   private lavaBurnCD = 0;
@@ -699,6 +704,8 @@ export class SullustMission {
     if (this.game.assault?.active) this.game.assault.exit();
     if (this.game.nonnah?.active) this.game.nonnah.exit();
     if (this.game.podrace?.active) this.game.podrace.exit();
+
+    void preloadFotgForMap('sullust', this.game.isMobileGraphics);
 
     if (!this.hangarBuilt) {
       this.buildRebelHangar();
@@ -1428,6 +1435,37 @@ export class SullustMission {
     });
     const lavaMesh = new THREE.Mesh(new THREE.PlaneGeometry(3200, 4400).rotateX(-Math.PI / 2), lavaMat);
     lavaMesh.position.set(0, LAVA_Y, -200);
+
+    // 3B. Imperial Orbital Overwatch: Executor-Class Super Star Destroyer + Patrolling Gozanti & Sentinel Craft
+    const mountLazyShip = (parent: THREE.Group, key: FotgModelKey, scale: number, glowCol: number, flareScale: number) => {
+      const attach = (mdl: THREE.Group) => {
+        mdl.scale.setScalar(scale);
+        parent.add(mdl);
+        attachCapitalEngineGlows(mdl, key, { color: glowCol, lite: isMob, flareScale });
+      };
+      const cached = cloneFotgModel(key);
+      if (cached) attach(cached);
+      else void loadFotgModel(key, isMob).then((m) => { if (m) attach(m); }).catch(() => {});
+    };
+
+    const execGrp = new THREE.Group();
+    execGrp.position.set(-260, 740, -1620);
+    execGrp.rotation.y = 0.22;
+    wg.add(execGrp);
+    mountLazyShip(execGrp, 'executor', 1.75, 0xff4624, 4.4);
+
+    const patrolSpecs: { key: 'gozanti' | 'sentinel_shuttle'; scale: number; cx: number; cy: number; cz: number; rx: number; rz: number; speed: number; phase: number }[] = [
+      { key: 'gozanti', scale: 1.15, cx: 0, cy: 295, cz: -720, rx: 420, rz: 280, speed: 0.11, phase: 0.5 },
+      { key: 'sentinel_shuttle', scale: 1.0, cx: 80, cy: 195, cz: -360, rx: 320, rz: 240, speed: -0.15, phase: 2.3 },
+    ];
+    for (let i = 0; i < patrolSpecs.length; i++) {
+      const ps = patrolSpecs[i];
+      const pg = new THREE.Group();
+      pg.position.set(ps.cx + Math.cos(ps.phase) * ps.rx, ps.cy, ps.cz + Math.sin(ps.phase) * ps.rz);
+      wg.add(pg);
+      mountLazyShip(pg, ps.key, ps.scale, 0x6ce4ff, 2.8);
+      this.patrolShips.push({ group: pg, cx: ps.cx, cy: ps.cy, cz: ps.cz, rx: ps.rx, rz: ps.rz, speed: ps.speed, phase: ps.phase });
+    }
     wg.add(lavaMesh);
 
     // 4. Static Imperial Steel Lava-Chasm Bridges & Central Geothermal Fortress Base
@@ -2196,6 +2234,17 @@ export class SullustMission {
     }
     if (this.shieldHitToastCD > 0) this.shieldHitToastCD = Math.max(0, this.shieldHitToastCD - dt);
     if (this.lavaBurnCD > 0) this.lavaBurnCD = Math.max(0, this.lavaBurnCD - dt);
+    for (let i = 0; i < this.patrolShips.length; i++) {
+      const p = this.patrolShips[i];
+      p.phase += dt * p.speed;
+      const nx = p.cx + Math.cos(p.phase) * p.rx;
+      const nz = p.cz + Math.sin(p.phase) * p.rz;
+      const dx = -Math.sin(p.phase) * p.rx * p.speed;
+      const dz = Math.cos(p.phase) * p.rz * p.speed;
+      p.group.position.set(nx, p.cy + Math.sin(p.phase * 1.5) * 6, nz);
+      p.group.rotation.y = Math.atan2(dx, dz);
+      p.group.rotation.z = clamp(-p.speed * 0.65, -0.18, 0.18);
+    }
 
     // Tight follow-sun shadow rig around player starfighter
     if (ship && this.game.world?.sun) {

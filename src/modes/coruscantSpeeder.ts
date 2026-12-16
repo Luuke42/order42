@@ -6,6 +6,7 @@ import { clamp, damp, dampAngle, distPointSeg3, lerp, mulberry32 } from '../core
 import {
   cloneFotgModel,
   loadCoruscantBuildingTemplates,
+  loadFotgModel,
   protectCustomShaderMaterial,
   protectCustomShaderObject,
 } from '../entities/fotgModels';
@@ -1226,7 +1227,7 @@ export function buildAirspeederMesh(kind: AirspeederId): {
       root.add(holoDash);
 
       for (const s of [-1, 1]) {
-        addAfterburner(s * 0.66, -0.02, -3.40, 0.27, 0x88f8ff, 0x38d8ff);
+        addAfterburner(s * 0.96, 0.06, -3.36, 0.27, 0x88f8ff, 0x38d8ff);
       }
       return { root, thrusters };
     }
@@ -1343,7 +1344,7 @@ export function buildAirspeederMesh(kind: AirspeederId): {
       koroGlb.position.set(0, -0.56, 0);
       root.add(koroGlb);
       for (const s of [-1, 1]) {
-        addAfterburner(s * 0.64, 0.08, -4.05, 0.24, 0x98ffb4, 0x3eff78);
+        addAfterburner(s * 0.60, -0.06, -4.16, 0.24, 0x98ffb4, 0x3eff78);
       }
       return { root, thrusters };
     }
@@ -1474,7 +1475,7 @@ export function buildAirspeederMesh(kind: AirspeederId): {
         const cannon = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 1.15, 8).rotateX(Math.PI / 2), chromeMat);
         cannon.position.set(s * 0.84, -0.08, 3.35);
         root.add(cannon);
-        addAfterburner(s * 0.68, -0.02, -3.45, 0.27, 0xffa488, 0xff5438);
+        addAfterburner(s * 0.98, 0.06, -3.41, 0.27, 0xffa488, 0xff5438);
       }
       return { root, thrusters, strobeL, strobeR };
     }
@@ -1692,14 +1693,25 @@ export class CoruscantSpeederMode {
     }
 
     // Rebuild selected player 3D speeder mesh (hero key light stays permanently on scene)
-    this.playerGroup.clear();
-    const builtSpeeder = buildAirspeederMesh(this.speederId);
-    protectCustomShaderObject(builtSpeeder.root);
-    this.playerGroup.add(builtSpeeder.root);
+    this.rebuildPlayerSpeederMesh();
     this.playerLight.intensity = 2.2;
-    this.playerThrusters = builtSpeeder.thrusters;
-    this.playerStrobeL = builtSpeeder.strobeL;
-    this.playerStrobeR = builtSpeeder.strobeR;
+
+    // If any hero speeder GLBs (xj6, koro2, laat) were not cached yet, load them now and hot-swap
+    if (!cloneFotgModel('xj6') || !cloneFotgModel('koro2') || !cloneFotgModel('laat')) {
+      const isMob = this.game.input.isMobile;
+      void Promise.all([
+        loadFotgModel('xj6', isMob),
+        loadFotgModel('koro2', isMob),
+        loadFotgModel('laat', isMob),
+      ]).then(() => {
+        if (!this.built) return;
+        this.rebuildZamSpeederMesh();
+        this.rebuildPatrolGunshipMeshes();
+        if (this.active) {
+          this.rebuildPlayerSpeederMesh();
+        }
+      });
+    }
 
     this.clearBolts();
     this.elapsed = 0;
@@ -1959,14 +1971,51 @@ export class CoruscantSpeederMode {
     this.heroBuildingsReadyPromise = this.initHeroBuildingPools();
 
     // Zam Wesell's green Koro-2 Exodrive Assassin Speeder (zamBeacon PointLight lives permanently on scene)
+    this.rebuildZamSpeederMesh();
+    this.group.add(this.zamGroup);
+
+    this.group.add(this.playerGroup);
+  }
+
+  private rebuildPlayerSpeederMesh(): void {
+    this.playerGroup.clear();
+    const builtSpeeder = buildAirspeederMesh(this.speederId);
+    protectCustomShaderObject(builtSpeeder.root);
+    this.playerGroup.add(builtSpeeder.root);
+    this.playerThrusters = builtSpeeder.thrusters;
+    this.playerStrobeL = builtSpeeder.strobeL;
+    this.playerStrobeR = builtSpeeder.strobeR;
+  }
+
+  private rebuildZamSpeederMesh(): void {
+    this.zamGroup.clear();
     const builtZam = buildAirspeederMesh('koro2');
     protectCustomShaderObject(builtZam.root);
     builtZam.root.scale.setScalar(1.26);
     this.zamGroup.add(builtZam.root);
     this.zamThrusters = builtZam.thrusters;
-    this.group.add(this.zamGroup);
+  }
 
-    this.group.add(this.playerGroup);
+  private rebuildPatrolGunshipMeshes(): void {
+    for (let i = 0; i < this.patrolGunships.length; i++) {
+      const pg = this.patrolGunships[i];
+      if (pg.group.children.length > 0) {
+        const oldRoot = pg.group.children[0];
+        pg.group.remove(oldRoot);
+      }
+      const built = buildAirspeederMesh('laat_guard');
+      built.root.scale.setScalar(1.46);
+      protectCustomShaderObject(built.root);
+      pg.group.add(built.root);
+      // Keep the searchlight beam at the end and swap the newly built root in front
+      if (pg.group.children.length >= 2) {
+        const last = pg.group.children.pop()!;
+        pg.group.children.unshift(last);
+      }
+      pg.thrusters = built.thrusters;
+      pg.strobeL = built.strobeL!;
+      pg.strobeR = built.strobeR!;
+    }
   }
 
   private initPowerCouplingPool(poolSize: number) {
@@ -2695,13 +2744,24 @@ export class CoruscantSpeederMode {
     this.cruiserEngineInst.instanceMatrix.needsUpdate = true;
   }
 
-  /** Await all 3D Coruscant skyscraper pools behind the loading screen so spawning never stutters. */
+  /** Await all 3D Coruscant skyscraper pools & hero speeder GLBs behind the loading screen so spawning never stutters. */
   public async ensureAssetsReady(): Promise<void> {
+    const isMob = this.game.input.isMobile;
     if (!this.heroBuildingsReadyPromise) {
       this.heroBuildingsReadyPromise = this.initHeroBuildingPools();
     }
-    await this.heroBuildingsReadyPromise;
+    await Promise.all([
+      loadFotgModel('xj6', isMob),
+      loadFotgModel('koro2', isMob),
+      loadFotgModel('laat', isMob),
+      this.heroBuildingsReadyPromise,
+    ]);
+    if (this.built) {
+      this.rebuildZamSpeederMesh();
+      this.rebuildPatrolGunshipMeshes();
+    }
     if (this.active) {
+      this.rebuildPlayerSpeederMesh();
       this.updateStreamingWindow(true);
     }
   }

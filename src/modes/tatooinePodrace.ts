@@ -5,6 +5,7 @@ import type { InputLike } from '../core/input';
 import { clamp, damp, lerp, mulberry32, smoothstep } from '../core/math';
 import { getPodracerSpec, HoverCraft, PODRACER_ROSTER, Podracer, PodracerId } from '../vehicles/hover';
 import { getTerrainPhotoUniform } from '../world/terrainTextures';
+import { cloneFotgModel, loadFotgModel, preloadFotgForMap } from '../entities/fotgModels';
 
 export type PodraceCircuitId = 'boonta_eve' | 'malastare_100';
 
@@ -938,6 +939,15 @@ function getPodMetalTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTe
   return { map: tA, bump: tB };
 }
 
+interface AmbientSkyhopper {
+  group: THREE.Group;
+  s: number;
+  speed: number;
+  baseAlt: number;
+  latPhase: number;
+  latAmp: number;
+}
+
 interface BuiltCircuitData {
   rootGroup: THREE.Group;
   skyGroup: THREE.Group;
@@ -948,6 +958,7 @@ interface BuiltCircuitData {
   hazardPillars: HazardPillar[];
   jumpRamps: TrackJumpRamp[];
   shortcuts: TrackShortcut[];
+  skyhoppers: AmbientSkyhopper[];
 }
 
 export class TatooinePodraceMode {
@@ -969,8 +980,10 @@ export class TatooinePodraceMode {
   private hazardPillars: HazardPillar[] = [];
   private jumpRamps: TrackJumpRamp[] = [];
   private shortcuts: TrackShortcut[] = [];
+  private skyhoppers: AmbientSkyhopper[] = [];
   private playerShortcutIdx = -1;
   private p2ShortcutIdx = -1;
+  private activeFloorShortcutHint: number | null = null;
   private playerRampCD = 0;
   private p2RampCD = 0;
 
@@ -1067,6 +1080,10 @@ export class TatooinePodraceMode {
       this.racersBuilt = true;
     }
 
+    if (circuitId === 'boonta_eve') {
+      void preloadFotgForMap('tatooine_podrace', this.game.isMobileGraphics);
+    }
+
     // Activate or lazily construct the requested Podrace circuit
     for (const k of Object.keys(this.circuitCache) as PodraceCircuitId[]) {
       const entry = this.circuitCache[k];
@@ -1083,7 +1100,11 @@ export class TatooinePodraceMode {
       this.hazardPillars = [];
       this.jumpRamps = [];
       this.shortcuts = [];
+      this.skyhoppers = [];
       this.buildCircuitAndWorld();
+      if (circuitId === 'boonta_eve') {
+        this.buildAmbientSkyhoppers();
+      }
       this.group.add(this.circuitRoot);
       cData = {
         rootGroup: this.circuitRoot,
@@ -1095,6 +1116,7 @@ export class TatooinePodraceMode {
         hazardPillars: this.hazardPillars,
         jumpRamps: this.jumpRamps,
         shortcuts: this.shortcuts,
+        skyhoppers: this.skyhoppers,
       };
       this.circuitCache[circuitId] = cData;
     }
@@ -1108,6 +1130,7 @@ export class TatooinePodraceMode {
     this.hazardPillars = cData.hazardPillars;
     this.jumpRamps = cData.jumpRamps;
     this.shortcuts = cData.shortcuts;
+    this.skyhoppers = cData.skyhoppers;
     this.built = true;
 
     if (!this.active) {
@@ -2480,6 +2503,23 @@ export class TatooinePodraceMode {
       browRock.position.set(0, ps.halfWidth + 14, 0);
       portal.add(archRing, browRock);
       this.circuitRoot.add(portal);
+
+      // Register both Cave Entrance/Exit Portal arch legs in hazardPillars so racers cannot clip through rock bases
+      const cosP = Math.cos(pYaw);
+      const sinP = Math.sin(pYaw);
+      const legOffset = ps.halfWidth + 4.5;
+      for (const side of [-1, 1]) {
+        const lx = side * legOffset;
+        this.hazardPillars.push({
+          x: ps.x + lx * cosP,
+          y: ps.y,
+          z: ps.z - lx * sinP,
+          radius: 6.2,
+          height: ps.halfWidth + 12,
+          label: 'cave portal arch',
+          isPinch: true,
+        });
+      }
     }
   }
 
@@ -2614,14 +2654,28 @@ export class TatooinePodraceMode {
       // Glowing Holographic Shortcut Entry Gate Pylons & Overhead Arch (clearly signposts the split branch!)
       const ent = smps[4];
       const gateGrp = new THREE.Group();
+      const gateYaw = Math.atan2(ent.tx, ent.tz);
+      const cosG = Math.cos(gateYaw);
+      const sinG = Math.sin(gateYaw);
       gateGrp.position.set(ent.x, ent.y, ent.z);
-      gateGrp.rotation.y = Math.atan2(ent.tx, ent.tz);
+      gateGrp.rotation.y = gateYaw;
       for (const side of [-1, 1]) {
+        const pylonX = side * (ent.halfWidth + 1.2);
         const pylon = new THREE.Mesh(new THREE.BoxGeometry(1.8, 16, 2.2), rampSteelMat);
-        pylon.position.set(side * (ent.halfWidth + 1.2), 8, 0);
+        pylon.position.set(pylonX, 8, 0);
         const strip = new THREE.Mesh(new THREE.BoxGeometry(0.6, 13, 0.8), chevronCyan);
         strip.position.set(side * (ent.halfWidth + 0.3), 8, 1.0);
         gateGrp.add(pylon, strip);
+        // Register shortcut entry gate pylon collider in hazardPillars
+        this.hazardPillars.push({
+          x: ent.x + pylonX * cosG,
+          y: ent.y,
+          z: ent.z - pylonX * sinG,
+          radius: 1.45,
+          height: 16.5,
+          label: `${sc.name} gate pylon`,
+          isPinch: true,
+        });
       }
       const header = new THREE.Mesh(new THREE.BoxGeometry(ent.halfWidth * 2 + 4.4, 2.2, 2.6), rampSteelMat);
       header.position.set(0, 16.2, 0);
@@ -2740,6 +2794,7 @@ export class TatooinePodraceMode {
     x: number,
     z: number,
     activeScIdx: number,
+    allowJunctionTips = false,
   ): { scIdx: number; sampleIdx: number; s: number; lat: number; distSq: number; smp: TrackSample } | null {
     let best: { scIdx: number; sampleIdx: number; s: number; lat: number; distSq: number; smp: TrackSample } | null = null;
     for (let si = 0; si < this.shortcuts.length; si++) {
@@ -2752,10 +2807,12 @@ export class TatooinePodraceMode {
         const dSq = dx * dx + dz * dz;
         const acceptR = activeScIdx === si ? s.halfWidth + 14 : s.halfWidth + 4.5;
         if (dSq < acceptR * acceptR && (!best || dSq < best.distSq)) {
-          // Avoid capturing cars still squarely on the main track right at the entry/exit tip unless already committed!
+          // Support racers cleanly across shortcut junction tips (i <= 2 || i >= m - 3) when committed, floor-querying, or inside the shortcut mouth
           const atJunctionTip = i <= 2 || i >= smps.length - 3;
-          if (atJunctionTip && activeScIdx !== si) continue;
           const lat = dx * s.nx + dz * s.nz;
+          if (atJunctionTip && activeScIdx !== si && !allowJunctionTips && Math.abs(lat) > s.halfWidth + 1.8) {
+            continue;
+          }
           const stepL = sc.branchLen / (smps.length - 1);
           const along = clamp(dx * s.tx + dz * s.tz, -stepL, stepL);
           best = { scIdx: si, sampleIdx: i, s: clamp(s.s + along, 0, sc.branchLen), lat, distSq: dSq, smp: s };
@@ -2769,9 +2826,10 @@ export class TatooinePodraceMode {
     for (let i = 0; i < this.jumpRamps.length; i++) {
       const rp = this.jumpRamps[i];
       if (rp.shortcutIdx !== shortcutIdx) continue;
-      if (sVal >= rp.startS && sVal <= rp.endS + 2.5 && Math.abs(lat - rp.latOffset) <= rp.halfWidth + 1.5) {
+      if (sVal >= rp.startS && sVal <= rp.endS + 0.6 && Math.abs(lat - rp.latOffset) <= rp.halfWidth + 0.4) {
         const u = clamp((sVal - rp.startS) / rp.len, 0, 1);
-        return { lift: Math.pow(u, 1.35) * rp.height, ramp: rp, u };
+        // Matches buildShortcutMeshesAndJumpRamps deck elevation 1:1 (Math.pow(u, 1.35) * rp.height + 0.14)
+        return { lift: Math.pow(u, 1.35) * rp.height + 0.14, ramp: rp, u };
       }
     }
     return { lift: 0, ramp: null, u: 0 };
@@ -2856,6 +2914,8 @@ export class TatooinePodraceMode {
     });
 
     // 1. Twin Cylindrical Cream-Sandstone Start/Finish Gate Towers + Skybridge + Central Domed Pod (Reference Image 2!)
+    const cosA = Math.cos(arenaYaw);
+    const sinA = Math.sin(arenaYaw);
     for (const s of [-1, 1]) {
       const tx = s * 29.5;
       const tower = new THREE.Mesh(new THREE.CylinderGeometry(8.6, 10.2, 26, 20), stuccoCream);
@@ -2876,6 +2936,17 @@ export class TatooinePodraceMode {
         arena.add(buttress);
       }
       arena.add(tower, towerDome, collar);
+
+      // Register Start/Finish Gate Tower solid cylindrical base in hazardPillars
+      this.hazardPillars.push({
+        x: startSmp.x + tx * cosA,
+        y: startSmp.y,
+        z: startSmp.z - tx * sinA,
+        radius: 10.2,
+        height: 34,
+        label: 'start gate tower',
+        isPinch: true,
+      });
     }
 
     const skyBridge = new THREE.Mesh(new THREE.BoxGeometry(48, 3.8, 4.6), stuccoCream);
@@ -3006,6 +3077,17 @@ export class TatooinePodraceMode {
       const podRoof = new THREE.Mesh(new THREE.ConeGeometry(7.6, 2.6, 16), stuccoWarm);
       podRoof.position.set(tx, th + 3.8, tz);
       arena.add(stalk, podDisc, podRoof);
+
+      // Register Grand Arena Observation Tower stalk collider in hazardPillars
+      this.hazardPillars.push({
+        x: startSmp.x + tx * cosA + tz * sinA,
+        y: startSmp.y,
+        z: startSmp.z - tx * sinA + tz * cosA,
+        radius: 2.5,
+        height: th + 5,
+        label: 'observation tower',
+        isPinch: false,
+      });
     }
 
     const arenaCragGeo = createSculptedSandstoneGeo(new THREE.IcosahedronGeometry(1, 2), 41, 0.28, 3.8);
@@ -4090,18 +4172,80 @@ export class TatooinePodraceMode {
     };
   }
 
-  floorAt(x: number, z: number): number {
+  private buildAmbientSkyhoppers(): void {
+    // Ambient Luke's T-16 Skyhopper (t16_skyhopper.glb) low-altitude canyon flybys swooping through Beggar's Canyon
+    const count = this.game.isMobileGraphics ? 1 : 2;
+    for (let i = 0; i < count; i++) {
+      const grp = new THREE.Group();
+      const mount = (mdl: THREE.Group) => {
+        mdl.scale.setScalar(1.35);
+        grp.add(mdl);
+      };
+      const cached = cloneFotgModel('t16_skyhopper');
+      if (cached) {
+        mount(cached);
+      } else {
+        void loadFotgModel('t16_skyhopper', this.game.isMobileGraphics)
+          .then((m) => { if (m) mount(m); })
+          .catch(() => {});
+      }
+      this.circuitRoot.add(grp);
+      this.skyhoppers.push({
+        group: grp,
+        s: this.totalLen * (0.14 + i * 0.44),
+        speed: 142 + i * 22,
+        baseAlt: 24 + i * 10,
+        latPhase: i * 2.4,
+        latAmp: 0.58,
+      });
+    }
+  }
+
+  private updateAmbientSkyhoppers(dt: number): void {
+    if (!this.skyhoppers.length || !this.samples.length) return;
+    for (let i = 0; i < this.skyhoppers.length; i++) {
+      const sh = this.skyhoppers[i];
+      sh.s = (sh.s + sh.speed * dt) % this.totalLen;
+      sh.latPhase += dt * 1.15;
+      const smp = this.sampleAtS(sh.s);
+      const ahead = this.sampleAtS((sh.s + 26) % this.totalLen);
+      const lat = Math.sin(sh.latPhase) * smp.halfWidth * sh.latAmp;
+      const latAhead = Math.sin(sh.latPhase + 0.22) * ahead.halfWidth * sh.latAmp;
+      // Climb cleanly above Laguna Cave roof whenever passing over the subterranean section
+      const caveClimb = smp.inCave * 44;
+      const y = smp.y + sh.baseAlt + Math.sin(sh.latPhase * 1.6) * 4.5 + caveClimb;
+      const yAhead = ahead.y + sh.baseAlt + Math.sin(sh.latPhase * 1.6 + 0.3) * 4.5 + ahead.inCave * 44;
+      const x = smp.x + smp.nx * lat;
+      const z = smp.z + smp.nz * lat;
+      const ax = ahead.x + ahead.nx * latAhead;
+      const az = ahead.z + ahead.nz * latAhead;
+      sh.group.position.set(x, y, z);
+      sh.group.rotation.order = 'YXZ';
+      sh.group.rotation.y = Math.atan2(ax - x, az - z);
+      sh.group.rotation.x = clamp(-Math.atan2(yAhead - y, Math.max(8, Math.hypot(ax - x, az - z))), -0.35, 0.35);
+      sh.group.rotation.z = clamp(-Math.cos(sh.latPhase) * 0.42 - smp.curvature * 14, -0.68, 0.68);
+    }
+  }
+
+  floorAt(x: number, z: number, shortcutHint?: number): number {
     if (!this.samples.length) return 18;
-    // Check if Podracer is currently inside a Split Track Shortcut corridor
-    const scHit = this.findClosestShortcutHit(x, z, this.playerShortcutIdx);
+    // Check if Podracer is currently inside a Split Track Shortcut corridor (supports both P1 and P2 across junction tips!)
+    const hint = shortcutHint !== undefined ? shortcutHint : (this.activeFloorShortcutHint ?? this.playerShortcutIdx);
+    const scHit = this.findClosestShortcutHit(x, z, hint, true);
     if (scHit && scHit.distSq < (scHit.smp.halfWidth + 5.5) * (scHit.smp.halfWidth + 5.5)) {
-      const smp = this.sampleShortcutAtS(scHit.scIdx, scHit.s);
-      const rampEval = this.evalRampHeight(scHit.s, scHit.lat, scHit.scIdx);
-      const lat = Math.abs(scHit.lat);
-      if (lat <= smp.halfWidth) return smp.y + rampEval.lift;
-      const over = lat - smp.halfWidth;
-      if (over <= 2.2) return smp.y + rampEval.lift + (over / 2.2) * 0.45;
-      return smp.y + 0.45 + Math.min(24, (over - 2.2) * 1.6);
+      const mainIdx = this.closestSampleIndex(x, z);
+      const mainCur = this.samples[mainIdx];
+      const mainDistSq = (x - mainCur.x) * (x - mainCur.x) + (z - mainCur.z) * (z - mainCur.z);
+      // Prefer shortcut surface when committed to it or closer to shortcut centerline than main road
+      if (hint === scHit.scIdx || scHit.distSq <= mainDistSq) {
+        const smp = this.sampleShortcutAtS(scHit.scIdx, scHit.s);
+        const rampEval = this.evalRampHeight(scHit.s, scHit.lat, scHit.scIdx);
+        const lat = Math.abs(scHit.lat);
+        if (lat <= smp.halfWidth) return smp.y + rampEval.lift;
+        const over = lat - smp.halfWidth;
+        if (over <= 2.2) return smp.y + rampEval.lift + (over / 2.2) * 0.45;
+        return smp.y + 0.45 + Math.min(24, (over - 2.2) * 1.6);
+      }
     }
 
     const idx = this.closestSampleIndex(x, z);
@@ -4154,9 +4298,16 @@ export class TatooinePodraceMode {
       p2.pre();
       const subSteps = 2;
       const sh = clampedDt / subSteps;
+      this.activeFloorShortcutHint = this.p2ShortcutIdx;
       for (let i = 0; i < subSteps; i++) p2.fixed(sh);
+      this.activeFloorShortcutHint = null;
       p2.setStandaloneRider(!p2.destroyed, this.game.p2CamMode !== 'cockpit');
       p2.syncVisual(clampedDt);
+    }
+
+    // Swoop ambient Luke's T-16 Skyhoppers through Beggar's Canyon
+    if (this.skyhoppers.length > 0) {
+      this.updateAmbientSkyhoppers(clampedDt);
     }
 
     // Smoothly transition lighting & fog when plunging through the Laguna Subterranean Cave
@@ -4365,15 +4516,15 @@ export class TatooinePodraceMode {
     const lat = activeLat;
     const podRoll = (pod.tilt ?? 0) * 1.35;
     const tiltNarrow = 1.75 * Math.abs(Math.cos(podRoll)) + 0.85;
-    const maxLat = Math.max(4.5, smp.halfWidth + 1.0 - tiltNarrow);
+    const maxLat = Math.max(4.5, smp.halfWidth + 0.6 - tiltNarrow);
     const scrapeReady = isP2 ? this.p2WallScrapeCD <= 0 : this.wallScrapeCD <= 0;
 
     let openSide = 0;
     if (activeScIdx < 0) {
       for (let si = 0; si < this.shortcuts.length; si++) {
         const sc = this.shortcuts[si];
-        if (Math.abs(mainSmp.s - sc.startS) < 42) openSide = sc.entrySide;
-        else if (Math.abs(mainSmp.s - sc.endS) < 42) openSide = sc.exitSide;
+        if (Math.abs(mainSmp.s - sc.startS) < 24) openSide = sc.entrySide;
+        else if (Math.abs(mainSmp.s - sc.endS) < 24) openSide = sc.exitSide;
       }
     }
 

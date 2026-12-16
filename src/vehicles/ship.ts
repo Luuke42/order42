@@ -566,6 +566,7 @@ export class Ship {
   boost = 100;
   heat = 0;
   overheated = false;
+  private sinceLastShotT = 99;
   shields = 100;
   hull = 100;
   state: State = 'landed';
@@ -760,7 +761,7 @@ export class Ship {
     this.pos.set(this.home.x, g.h + this.gearHeight, this.home.z);
     this.q.setFromAxisAngle(UP, this.home.yaw);
     this.state = 'landed'; this.speed = 0; this.throttle = 0.4;
-    this.hull = this.spec.maxHull; this.shields = this.spec.maxShields; this.heat = 0; this.boost = 100;
+    this.hull = this.spec.maxHull; this.shields = this.spec.maxShields; this.heat = 0; this.overheated = false; this.sinceLastShotT = 99; this.boost = 100;
     this.boosting = false; this.boostVis = 0; this.thrustVis = 0; this.throttleInput = 0; this.muzzleFlashT.fill(0);
     this.resetAbilities();
     this.engagedTarget = null;
@@ -785,7 +786,7 @@ export class Ship {
     const g = this.game.phys.ground(x, z, fromY, _g);
     this.occupied = false;
     this.state = 'landed'; this.speed = 0; this.throttle = 0.4;
-    this.hull = this.spec.maxHull; this.shields = this.spec.maxShields; this.heat = 0; this.boost = 100;
+    this.hull = this.spec.maxHull; this.shields = this.spec.maxShields; this.heat = 0; this.overheated = false; this.sinceLastShotT = 99; this.boost = 100;
     this.boosting = false; this.boostVis = 0; this.thrustVis = 0; this.throttleInput = 0; this.muzzleFlashT.fill(0);
     this.resetAbilities();
     this.engagedTarget = null;
@@ -813,6 +814,7 @@ export class Ship {
     this.shields = this.spec.maxShields;
     this.heat = 0;
     this.overheated = false;
+    this.sinceLastShotT = 99;
     this.boost = 100;
     this.boosting = false;
     this.resetAbilities();
@@ -1377,6 +1379,7 @@ export class Ship {
     const game = this.game, inp = this.inp;
     this.stateT += h;
     this.fireCD -= h;
+    this.sinceLastShotT += h;
     this.missileCD = Math.max(0, this.slot2CD);
     if (this.slot1ActiveT > 0) {
       this.slot1ActiveT = Math.max(0, this.slot1ActiveT - h);
@@ -1403,9 +1406,12 @@ export class Ship {
     if (noHeatActive) {
       this.heat = 0;
       this.overheated = false;
+    } else if (this.overheated) {
+      this.heat = Math.max(0, this.heat - 0.19 * h);
+      if (this.heat <= 0.08) this.overheated = false;
     } else {
-      this.heat = Math.max(0, this.heat - (this.overheated ? 0.35 : 0.22) * h);
-      if (this.overheated && this.heat < 0.25) this.overheated = false;
+      const coolRate = this.sinceLastShotT < 0.16 ? 0.08 : 0.85;
+      this.heat = Math.max(0, this.heat - coolRate * h);
     }
 
     if (this.isAbilityActive('astromech_repair')) {
@@ -1635,9 +1641,10 @@ export class Ship {
 
     this.pos.addScaledVector(this.forward, this.speed * h);
     const isScarif = !!(game.assault?.active && game.assault.mapId === 'scarif');
-    const maxShipY = isScarif ? 3850 : 2100;
+    const isCampaign = !!game.campaign?.active;
+    const maxShipY = isScarif ? 3850 : isCampaign ? 2800 : 2100;
     if (this.pos.y > maxShipY) this.pos.y = maxShipY;
-    const lim = isScarif ? 3800 : 2800;
+    const lim = isCampaign ? 14000 : isScarif ? 3800 : 2800;
     if (Math.abs(this.pos.x) > lim || Math.abs(this.pos.z) > lim) {
       // soft boundary: turn back towards the island / orbital battle
       _v.set(-this.pos.x, 0, -this.pos.z).normalize();
@@ -1751,6 +1758,7 @@ export class Ship {
   }
 
   private fireLaser() {
+    this.sinceLastShotT = 0;
     this.engagedFireHoldT = Math.max(this.engagedFireHoldT, 0.55);
     const overcharged = this.isAbilityActive('weapon_overcharge');
     const heatSink = this.isAbilityActive('heat_sink');

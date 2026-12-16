@@ -7,7 +7,13 @@ import type { Ship, ShipVariant } from '../vehicles/ship';
 import type { SpaceRadarContact, SpaceTarget } from '../world/space';
 import { clamp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
 import { PAD } from '../core/input';
-import { buildFotgFighterMesh, cloneFotgModel } from '../entities/fotgModels';
+import {
+  attachCapitalEngineGlows,
+  buildFotgFighterMesh,
+  cloneFotgModel,
+  loadFotgModel,
+  preloadFotgForMap,
+} from '../entities/fotgModels';
 import { HullDebrisField } from '../fx/spaceFx';
 import { getTerrainPhotoUniform } from '../world/terrainTextures';
 
@@ -49,7 +55,7 @@ interface AtAtWaterWake {
 
 interface ChoraxEnemy {
   id: string;
-  kind: 'probe' | 'turret' | 'atat' | 'atst' | 'tie_fighter' | 'tie_interceptor' | 'tie_bomber';
+  kind: 'probe' | 'turret' | 'atat' | 'atst' | 'atpt' | 'tie_fighter' | 'tie_interceptor' | 'tie_bomber';
   name: string;
   group: THREE.Group;
   pos: THREE.Vector3;
@@ -497,6 +503,8 @@ export class NonnahMission {
     if (this.game.order66?.active) this.game.order66.exit();
     if (this.game.assault?.active) this.game.assault.exit();
     if (this.game.podrace?.active) this.game.podrace.exit();
+
+    void preloadFotgForMap('nonnah', this.game.isMobileGraphics);
 
     if (!this.built) {
       this.buildWorld();
@@ -1146,6 +1154,19 @@ export class NonnahMission {
       11.5,
       98,
     );
+    const atpt1X = this.nonnahCrashPos.x + 86;
+    const atpt1Z = this.nonnahCrashPos.z + 138;
+    this.spawnEnemy(
+      'atpt',
+      'Imperial AT-PT Assault 1',
+      atpt1X,
+      Math.max(WATER_Y - 2.6, choraxHeightAt(atpt1X, atpt1Z)),
+      atpt1Z,
+      1,
+      54,
+      9.2,
+      82,
+    );
     for (let i = 0; i < 3; i++) {
       this.spawnEnemy(
         'tie_fighter',
@@ -1211,6 +1232,19 @@ export class NonnahMission {
       11.5,
       96,
     );
+    const atpt2X = this.nonnahCrashPos.x - 134;
+    const atpt2Z = this.nonnahCrashPos.z + 78;
+    this.spawnEnemy(
+      'atpt',
+      'Imperial AT-PT Assault 2',
+      atpt2X,
+      Math.max(WATER_Y - 2.6, choraxHeightAt(atpt2X, atpt2Z)),
+      atpt2Z,
+      2,
+      58,
+      9.2,
+      80,
+    );
     for (let i = 0; i < (mob ? 3 : 4); i++) {
       this.spawnEnemy(
         'tie_fighter',
@@ -1262,6 +1296,19 @@ export class NonnahMission {
       74,
       11.5,
       90,
+    );
+    const atpt3X = this.nonnahCrashPos.x + 92;
+    const atpt3Z = this.nonnahCrashPos.z - 122;
+    this.spawnEnemy(
+      'atpt',
+      'Imperial AT-PT Assault 3',
+      atpt3X,
+      Math.max(WATER_Y - 2.6, choraxHeightAt(atpt3X, atpt3Z)),
+      atpt3Z,
+      3,
+      60,
+      9.2,
+      78,
     );
     for (let i = 0; i < (mob ? 3 : 4); i++) {
       this.spawnEnemy(
@@ -1333,7 +1380,7 @@ export class NonnahMission {
 
   private buildImperialDropships(): void {
     const waveWalkers = (w: number) =>
-      this.enemies.filter((e) => e.wave === w && (e.kind === 'atat' || e.kind === 'atst'));
+      this.enemies.filter((e) => e.wave === w && (e.kind === 'atat' || e.kind === 'atst' || e.kind === 'atpt'));
 
     const buildOne = (wave: number, payload: ChoraxEnemy[], approachOffX: number, approachOffZ: number) => {
       if (payload.length === 0) return;
@@ -1347,18 +1394,41 @@ export class NonnahMission {
       const g = new THREE.Group();
       let foils: FoilPivot[] = [];
       let plumes: THREE.Group[] = [];
+      let fallbackShip: THREE.Object3D | null = null;
       const built = buildFotgFighterMesh('lambda', true);
       if (built) {
-        built.model.scale.setScalar(1.55); // Heavy Imperial Assault Dropship variant
+        built.model.scale.setScalar(1.55); // Fallback Lambda while sentinel_shuttle.glb loads
         foils = built.foilPivots ?? [];
         plumes = built.plumes;
+        fallbackShip = built.model;
         g.add(built.model);
       } else {
         const raw = cloneFotgModel('lambda');
         if (raw) {
           raw.scale.setScalar(1.95);
+          fallbackShip = raw;
           g.add(raw);
         }
+      }
+
+      // Mount authentic Imperial Sentinel-Class Landing Craft (sentinel_shuttle.glb) for Chorax reinforcement drops
+      const mountSentinel = (mdl: THREE.Group) => {
+        mdl.scale.setScalar(1.08);
+        g.add(mdl);
+        attachCapitalEngineGlows(mdl, 'sentinel_shuttle', {
+          color: 0x6ce4ff,
+          lite: this.game.isMobileGraphics,
+          flareScale: 2.8,
+        });
+        if (fallbackShip) fallbackShip.visible = false;
+      };
+      const cachedSent = cloneFotgModel('sentinel_shuttle');
+      if (cachedSent) {
+        mountSentinel(cachedSent);
+      } else {
+        void loadFotgModel('sentinel_shuttle', this.game.isMobileGraphics)
+          .then((m) => { if (m) mountSentinel(m); })
+          .catch(() => {});
       }
 
       const beam = new THREE.Mesh(
@@ -1497,7 +1567,7 @@ export class NonnahMission {
     const wake = e.waterWake;
     if (!wake) return;
     const submergedDepth = WATER_Y - e.group.position.y;
-    const minSub = e.kind === 'atst' ? 0.35 : 1.2;
+    const minSub = e.kind === 'atst' || e.kind === 'atpt' ? 0.35 : 1.2;
     if (!e.alive || submergedDepth < minSub) {
       wake.root.visible = false;
       return;
@@ -1642,6 +1712,28 @@ export class NonnahMission {
         g.add(fotgAtSt);
       }
       waterWake = this.buildAtStWaterWake(g);
+    } else if (kind === 'atpt') {
+      // Iconic Rogue Squadron Imperial AT-PT Assault Walker (atpt.glb, canonical height 3.5m -> scaled 2.65x for aerial readability)
+      const fbAtPt = new THREE.Mesh(
+        new THREE.BoxGeometry(3.4, 7.2, 4.4),
+        new THREE.MeshStandardMaterial({ color: 0x76828e, roughness: 0.55, metalness: 0.45 }),
+      );
+      fbAtPt.position.y = 4.5;
+      g.add(fbAtPt);
+      const mountAtPt = (mdl: THREE.Group) => {
+        mdl.scale.setScalar(2.65);
+        g.add(mdl);
+        fbAtPt.visible = false;
+      };
+      const cachedAtPt = cloneFotgModel('atpt');
+      if (cachedAtPt) {
+        mountAtPt(cachedAtPt);
+      } else {
+        void loadFotgModel('atpt', this.game.isMobileGraphics)
+          .then((m) => { if (m) mountAtPt(m); })
+          .catch(() => {});
+      }
+      waterWake = this.buildAtStWaterWake(g);
     } else {
       const base = new THREE.Mesh(
         new THREE.CylinderGeometry(4.2, 5.6, 5.2, 8),
@@ -1661,7 +1753,7 @@ export class NonnahMission {
     }
 
     this.group.add(g);
-    const hitYOffset = kind === 'atat' ? 26 : kind === 'atst' ? 10.8 : 0;
+    const hitYOffset = kind === 'atat' ? 26 : kind === 'atst' ? 10.8 : kind === 'atpt' ? 7.0 : 0;
     const hitPos = new THREE.Vector3(x, y + hitYOffset, z);
     const vel = new THREE.Vector3();
     const enemyRef: ChoraxEnemy = {
@@ -1695,7 +1787,7 @@ export class NonnahMission {
       radius,
       alive: wave === 0,
       name,
-      isCapitalPart: kind === 'atat' || kind === 'atst',
+      isCapitalPart: kind === 'atat' || kind === 'atst' || kind === 'atpt',
       damage: (amt: number) => this.damageEnemy(enemyRef, amt),
     };
     this.enemies.push(enemyRef);
@@ -1747,6 +1839,8 @@ export class NonnahMission {
         e.pos.y = choraxHeightAt(e.pos.x, e.pos.z);
       } else if (e.kind === 'atst') {
         e.pos.y = Math.max(WATER_Y - 5.2, choraxHeightAt(e.pos.x, e.pos.z));
+      } else if (e.kind === 'atpt') {
+        e.pos.y = Math.max(WATER_Y - 2.6, choraxHeightAt(e.pos.x, e.pos.z));
       }
       e.vel.set(0, 0, 0);
       e.group.position.copy(e.pos);
@@ -1754,10 +1848,10 @@ export class NonnahMission {
       if (e.atstHead) e.atstHead.rotation.set(0, 0, 0);
       if (e.atstLegL) e.atstLegL.rotation.set(0, 0, 0);
       if (e.atstLegR) e.atstLegR.rotation.set(0, 0, 0);
-      if (e.kind === 'atat' || e.kind === 'atst') this.syncAtAtWaterWake(e);
+      if (e.kind === 'atat' || e.kind === 'atst' || e.kind === 'atpt') this.syncAtAtWaterWake(e);
       e.active = e.wave === 0;
       e.target.alive = e.active;
-      const resetYOff = e.kind === 'atat' ? 26 : e.kind === 'atst' ? 10.8 : 0;
+      const resetYOff = e.kind === 'atat' ? 26 : e.kind === 'atst' ? 10.8 : e.kind === 'atpt' ? 7.0 : 0;
       e.target.pos.set(e.pos.x, e.pos.y + resetYOff, e.pos.z);
       e.group.visible = e.active;
     }
@@ -2151,7 +2245,7 @@ export class NonnahMission {
     let n = 0;
     for (const e of this.enemies) {
       if (!e.alive || (!e.active && !e.deploying)) continue;
-      if (e.wave >= 1 && (e.kind === 'atat' || e.kind === 'atst' || e.kind === 'tie_bomber' || e.kind === 'tie_fighter')) n++;
+      if (e.wave >= 1 && (e.kind === 'atat' || e.kind === 'atst' || e.kind === 'atpt' || e.kind === 'tie_bomber' || e.kind === 'tie_fighter')) n++;
     }
     return n;
   }
@@ -2160,7 +2254,7 @@ export class NonnahMission {
     let n = 0;
     for (const e of this.enemies) {
       if (!e.alive || (!e.active && !e.deploying)) continue;
-      if (e.kind === 'atat' || e.kind === 'atst' || e.kind === 'tie_bomber') n++;
+      if (e.kind === 'atat' || e.kind === 'atst' || e.kind === 'atpt' || e.kind === 'tie_bomber') n++;
     }
     return n;
   }
@@ -2379,7 +2473,7 @@ export class NonnahMission {
       let tgt: ChoraxEnemy | null = null;
       let bestScore = 620;
       for (const e of this.enemies) {
-        if (!e.alive || !e.active || e.kind === 'atat' || e.kind === 'atst') continue;
+        if (!e.alive || !e.active || e.kind === 'atat' || e.kind === 'atst' || e.kind === 'atpt') continue;
         const d = wm.pos.distanceTo(e.pos);
         const score = e.kind === 'tie_bomber' ? d * 0.68 : d;
         if (d < 560 && score < bestScore) {
@@ -2417,14 +2511,14 @@ export class NonnahMission {
 
     for (const e of this.enemies) {
       if (!e.alive) {
-        // Animate toppling AT-AT / AT-ST collapse into the Chorax lagoon!
-        if (e.kind === 'atat' || e.kind === 'atst') {
+        // Animate toppling AT-AT / AT-ST / AT-PT collapse into the Chorax lagoon!
+        if (e.kind === 'atat' || e.kind === 'atst' || e.kind === 'atpt') {
           if (e.waterWake) e.waterWake.root.visible = false;
           if (e.fallT !== undefined && e.fallT > 0 && e.fallT < 1.5) {
             e.fallT += dt;
-            const p = clamp(e.fallT / (e.kind === 'atst' ? 0.95 : 1.2), 0, 1);
+            const p = clamp(e.fallT / (e.kind === 'atat' ? 1.2 : 0.95), 0, 1);
             e.group.rotation.z = p * p * 1.38;
-            e.group.position.y = e.pos.y - p * p * (e.kind === 'atst' ? 4.2 : 5.5);
+            e.group.position.y = e.pos.y - p * p * (e.kind === 'atat' ? 5.5 : 4.2);
             if (e.fallT >= 1.45) e.group.visible = false;
           }
         }
@@ -2495,8 +2589,9 @@ export class NonnahMission {
             this.game.audio.atatLaser(muzzle);
           }
         }
-      } else if (e.kind === 'atst') {
-        // Agile Imperial AT-ST Scout Walker wading IN the Chorax lagoon shallows & firing twin chin blasters!
+      } else if (e.kind === 'atst' || e.kind === 'atpt') {
+        // Agile Imperial AT-ST / AT-PT Walkers wading IN the Chorax lagoon shallows & firing twin chin blasters!
+        const isAtPt = e.kind === 'atpt';
         if (this.game.isMobileGraphics) {
           e.group.visible = e.pos.distanceToSquared(playerPos) <= 520 * 520;
         } else if (!e.group.visible) {
@@ -2507,19 +2602,20 @@ export class NonnahMission {
         const horizDist = Math.hypot(dx, dz) || 1;
         const yaw = Math.atan2(dx, dz);
 
-        const stopD = e.stopDist ?? 94;
+        const stopD = e.stopDist ?? (isAtPt ? 80 : 94);
+        const floorSub = isAtPt ? WATER_Y - 2.6 : WATER_Y - 5.2;
         if (horizDist > stopD && this.nonnahState === 'crashed') {
-          const walkSpd = 8.4;
+          const walkSpd = isAtPt ? 10.6 : 8.4;
           e.pos.x += (dx / horizDist) * walkSpd * dt;
           e.pos.z += (dz / horizDist) * walkSpd * dt;
-          e.pos.y = Math.max(WATER_Y - 5.2, choraxHeightAt(e.pos.x, e.pos.z));
-          const s = Math.sin(e.phase * 3.4);
+          e.pos.y = Math.max(floorSub, choraxHeightAt(e.pos.x, e.pos.z));
+          const s = Math.sin(e.phase * (isAtPt ? 4.4 : 3.4));
           if (e.atstLegL) e.atstLegL.rotation.x = s * 0.35;
           if (e.atstLegR) e.atstLegR.rotation.x = -s * 0.35;
-          e.group.position.set(e.pos.x, e.pos.y + Math.abs(s) * 0.38, e.pos.z);
-          e.group.rotation.set(0, yaw, Math.cos(e.phase * 3.4) * 0.032);
+          e.group.position.set(e.pos.x, e.pos.y + Math.abs(s) * (isAtPt ? 0.32 : 0.38), e.pos.z);
+          e.group.rotation.set(0, yaw, Math.cos(e.phase * (isAtPt ? 4.4 : 3.4)) * (isAtPt ? 0.048 : 0.032));
         } else {
-          e.pos.y = Math.max(WATER_Y - 5.2, choraxHeightAt(e.pos.x, e.pos.z));
+          e.pos.y = Math.max(floorSub, choraxHeightAt(e.pos.x, e.pos.z));
           e.group.position.copy(e.pos);
           e.group.rotation.set(0, yaw, 0);
           if (e.atstLegL) e.atstLegL.rotation.x = lerp(e.atstLegL.rotation.x, 0, Math.min(1, dt * 5));
@@ -2527,7 +2623,7 @@ export class NonnahMission {
         }
         this.syncAtAtWaterWake(e);
 
-        const muzzleY = e.pos.y + 11.0;
+        const muzzleY = e.pos.y + (isAtPt ? 6.8 : 11.0);
         const distToPlayer = e.pos.distanceTo(playerPos);
         const aimAtPlayer = distToPlayer < 190 && playerPos.y < 145;
         const aimTarget = aimAtPlayer ? playerPos : this.nonnahPos;
@@ -2542,17 +2638,17 @@ export class NonnahMission {
           e.atstHead.rotation.x = clamp(-Math.atan2(aimTarget.y - muzzleY, aHoriz), -0.52, 0.38);
         }
 
-        e.target.pos.set(e.pos.x, e.pos.y + 10.8, e.pos.z);
+        e.target.pos.set(e.pos.x, e.pos.y + (isAtPt ? 7.0 : 10.8), e.pos.z);
         e.fireCD -= dt;
         if ((shuttleVulnerable || aimAtPlayer) && e.fireCD <= 0 && aHoriz < 360 && Math.abs(relYaw) < 1.25) {
-          e.fireCD = 2.8 + this.rnd() * 1.1;
+          e.fireCD = (isAtPt ? 2.1 : 2.8) + this.rnd() * 1.0;
           const aimYaw = yaw + clamp(relYaw, -1.15, 1.15);
           const muzzle = new THREE.Vector3(
-            e.pos.x + Math.sin(aimYaw) * 5.4,
+            e.pos.x + Math.sin(aimYaw) * (isAtPt ? 3.8 : 5.4),
             muzzleY,
-            e.pos.z + Math.cos(aimYaw) * 5.4,
+            e.pos.z + Math.cos(aimYaw) * (isAtPt ? 3.8 : 5.4),
           );
-          this.spawnBolt(muzzle, aimTarget, 345, aimAtPlayer ? 5.0 : 3.2, 0xff3628, false, false);
+          this.spawnBolt(muzzle, aimTarget, 345, aimAtPlayer ? 4.6 : 2.8, 0xff3628, false, false);
           if (muzzle.distanceToSquared(playerPos) < 340 * 340) {
             this.game.audio.tieLaser(muzzle);
           }
@@ -2723,11 +2819,11 @@ export class NonnahMission {
       e.target.alive = false;
       if (creditPlayer) this.kills++;
 
-      if (e.kind === 'atat' || e.kind === 'atst') {
+      if (e.kind === 'atat' || e.kind === 'atst' || e.kind === 'atpt') {
         e.fallT = 0.01;
-        this.game.fx.explosion(e.target.pos, e.kind === 'atst' ? 2.0 : 2.8);
-        this.game.debris?.burst(e.target.pos, e.kind === 'atst' ? 6 : 9, e.kind === 'atst' ? 1.0 : 1.4, 46);
-        this.game.audio.spaceExplosion(e.kind === 'atst' ? 1.4 : 1.9, e.target.pos);
+        this.game.fx.explosion(e.target.pos, e.kind === 'atat' ? 2.8 : 2.0);
+        this.game.debris?.burst(e.target.pos, e.kind === 'atat' ? 9 : 6, e.kind === 'atat' ? 1.4 : 1.0, 46);
+        this.game.audio.spaceExplosion(e.kind === 'atat' ? 1.9 : 1.4, e.target.pos);
         this.game.hud.toast(`${e.name} toppled!`, '#ffd84f');
       } else if (isTie && this.game.crashes) {
         e.group.visible = false;
@@ -2761,7 +2857,7 @@ export class NonnahMission {
       if (d > maxRange || d < 12) continue;
       const dot = to.dot(fwd) / d;
       if (dot < minDot) continue;
-      const priorityBonus = e.kind === 'tie_bomber' ? 0.16 : e.kind === 'atat' || e.kind === 'atst' ? 0.12 : 0;
+      const priorityBonus = e.kind === 'tie_bomber' ? 0.16 : e.kind === 'atat' || e.kind === 'atst' || e.kind === 'atpt' ? 0.12 : 0;
       const score = dot * 2 - d / maxRange + priorityBonus;
       if (score > bestScore) {
         bestScore = score;
@@ -2811,7 +2907,7 @@ export class NonnahMission {
     }
     for (const ds of this.dropships) {
       if (ds.phase === 'inbound' || ds.phase === 'dropping') {
-        list.push({ pos: ds.pos, team: 'enemy', name: 'Imperial Lambda Dropship' });
+        list.push({ pos: ds.pos, team: 'enemy', name: 'Imperial Sentinel Dropship' });
       }
     }
     if (this.stage >= 1 && this.nonnahGroup.visible) {
@@ -2923,7 +3019,7 @@ export class NonnahMission {
     }
     if (this.stage === 1) {
       const bombers = this.enemies.filter((e) => e.alive && e.active && e.kind === 'tie_bomber').length;
-      const walkers = this.enemies.filter((e) => e.alive && (e.active || e.deploying) && (e.kind === 'atat' || e.kind === 'atst')).length;
+      const walkers = this.enemies.filter((e) => e.alive && (e.active || e.deploying) && (e.kind === 'atat' || e.kind === 'atst' || e.kind === 'atpt')).length;
       return {
         stage: 1,
         totalStages: 4,
