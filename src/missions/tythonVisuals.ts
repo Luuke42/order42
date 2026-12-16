@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { getTerrainPhotoUniform } from '../world/terrainTextures';
+import { getTerrainPhotoUniform, getWbwBannerTexture } from '../world/terrainTextures';
 import { protectCustomShaderMaterial } from '../entities/fotgModels';
 import { CELESTIAL_GLSL_NOISE, createGlowSprite, createMoon, crescentLightDir, type MoonHandle } from '../fx/celestialBodies';
 
@@ -147,15 +147,19 @@ export function addTerrainValleyAO(geo: THREE.BufferGeometry, segs: number): voi
   geo.setAttribute('aAO', new THREE.BufferAttribute(ao, 1));
 }
 
-/** Upgrade the vertex-colored Tython terrain material to a multi-scale tri-planar photogrammetry PBR blend with glossy wet shoreline swash, coastal pebbles, and atmospheric aerial perspective. */
+/** Upgrade the vertex-colored Tython terrain material to a photorealistic dual-scale anti-tiled photogrammetry PBR blend (meadow, tri-planar granite cliffs, forest floor, Sanctuary courtyard stonework, rocky coastal pebbles, and micro-relief normal perturbation). */
 export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, shared?: TythonSharedUniforms): void {
+  const uMeadow = getTerrainPhotoUniform('tython_meadow');
+  const uGranite = getTerrainPhotoUniform('tython_granite');
+  const uForest = getTerrainPhotoUniform('tython_forest');
   const uSand = getTerrainPhotoUniform('tatooine_sand');
-  const uBasalt = getTerrainPhotoUniform('sullust_basalt');
   const uStone = getTerrainPhotoUniform('tatooine_sandstone');
   const uSnow = getTerrainPhotoUniform('hoth_snow');
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTexMeadow = uMeadow;
+    shader.uniforms.uTexGranite = uGranite;
+    shader.uniforms.uTexForest = uForest;
     shader.uniforms.uTexSand = uSand;
-    shader.uniforms.uTexBasalt = uBasalt;
     shader.uniforms.uTexStone = uStone;
     shader.uniforms.uTexSnow = uSnow;
     shader.uniforms.uCam = shared ? shared.uCam : { value: new THREE.Vector3() };
@@ -192,8 +196,10 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
       .replace(
         '#include <common>',
         `#include <common>
+        uniform sampler2D uTexMeadow;
+        uniform sampler2D uTexGranite;
+        uniform sampler2D uTexForest;
         uniform sampler2D uTexSand;
-        uniform sampler2D uTexBasalt;
         uniform sampler2D uTexStone;
         uniform sampler2D uTexSnow;
         uniform vec3 uCam;
@@ -207,8 +213,37 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
         varying float vTyAO;
         varying float vTyDist;
         ${NOISE2_GLSL}
+        const mat2 TY_ROT_A = mat2(0.7986, -0.6018, 0.6018, 0.7986);
+        const mat2 TY_ROT_B = mat2(-0.5446, 0.8387, -0.8387, -0.5446);
         vec3 tyTri(sampler2D t, vec3 p, vec3 bw, float s) {
           return texture2D(t, p.zy * s).rgb * bw.x + texture2D(t, p.xz * s).rgb * bw.y + texture2D(t, p.xy * s).rgb * bw.z;
+        }
+        // Dual-scale rotated/offset anti-tiling 2D ground sampler (zero visible grid repetition near or aerial)
+        vec3 tyAntiTile2D(sampler2D t, vec2 p, float sNear, float sFar, float nearMix) {
+          vec2 pA = p * sNear;
+          vec2 pB = (TY_ROT_A * p) * (sNear * 0.71) + vec2(3.71, 7.13);
+          float wNear = smoothstep(0.24, 0.76, tyNoise2(p * (sNear * 0.44) + vec2(2.3, -4.1)));
+          vec3 cNear = mix(texture2D(t, pA).rgb, texture2D(t, pB).rgb, wNear);
+          vec2 pF1 = p * sFar;
+          vec2 pF2 = (TY_ROT_B * p) * (sFar * 0.63) + vec2(-5.4, 2.9);
+          float wFar = smoothstep(0.22, 0.78, tyNoise2(p * (sFar * 0.40) - vec2(6.1, 1.7)));
+          vec3 cFar = mix(texture2D(t, pF1).rgb, texture2D(t, pF2).rgb, wFar);
+          float farL = dot(cFar, vec3(0.299, 0.587, 0.114));
+          vec3 blendedNear = cNear * (0.74 + 0.52 * farL);
+          return mix(cFar, blendedNear, 0.34 + 0.60 * nearMix);
+        }
+        // Dual-scale rotated/offset tri-planar cliff sampler for granite/slate rock faces
+        vec3 tyTriAntiTile(sampler2D t, vec3 p, vec3 bw, float sNear, float sFar, float nearMix) {
+          vec3 cNear = tyTri(t, p, bw, sNear);
+          vec3 pRot = vec3(TY_ROT_A * p.xz, p.y + 4.3);
+          vec3 cRot = texture2D(t, pRot.zy * (sNear * 0.68) + vec2(1.9, 3.1)).rgb * bw.x
+            + texture2D(t, pRot.xy * (sNear * 0.68) + vec2(4.7, 2.3)).rgb * bw.y
+            + texture2D(t, pRot.xz * (sNear * 0.68) + vec2(2.8, 6.1)).rgb * bw.z;
+          float wN = smoothstep(0.26, 0.74, tyNoise2(p.xz * (sNear * 0.48) + p.y * 0.09));
+          vec3 nearMixC = mix(cNear, cRot, wN * 0.65);
+          vec3 cFar = tyTri(t, p + vec3(11.3, 4.7, -7.9), bw, sFar);
+          float farL = dot(cFar, vec3(0.299, 0.587, 0.114));
+          return mix(cFar, nearMixC * (0.74 + 0.52 * farL), 0.36 + 0.58 * nearMix);
         }`,
       )
       .replace(
@@ -218,6 +253,11 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
         float tySwash = 0.0;
         float tySnowW = 0.0;
         float tyPebble = 0.0;
+        float tyRockW = 0.0;
+        float tyPlazaW = 0.0;
+        float tyMicroH = 0.5;
+        float tyBumpWeight = 0.35;
+        float tyBumpNear = 0.0;
         {
           vec3 P = vTyWPos;
           vec3 Nw = normalize(vTyWNrm);
@@ -225,73 +265,140 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
           bw /= (bw.x + bw.y + bw.z + 1e-4);
           float slope = 1.0 - Nw.y;
           float h = P.y;
-          // Multi-scale tri-planar detail (crisp micro-grain up close, tile-free macro tone afar)
-          float nearMix = 1.0 - smoothstep(45.0, 260.0, vTyDist);
-          vec3 sandMacro = tyTri(uTexSand, P, bw, 0.095);
-          vec3 sandMicro = tyTri(uTexSand, P, bw, 0.36);
-          vec3 sandT = mix(sandMacro, sandMacro * (0.72 + 0.56 * sandMicro), nearMix * 0.72);
-          vec3 basaltMacro = tyTri(uTexBasalt, P, bw, 0.042);
-          vec3 basaltMicro = tyTri(uTexBasalt, P, bw, 0.185);
-          vec3 basaltT = mix(basaltMacro, basaltMacro * (0.68 + 0.64 * basaltMicro), nearMix * 0.76);
-          vec3 stoneMacro = tyTri(uTexStone, P, bw, 0.072);
-          vec3 stoneMicro = tyTri(uTexStone, P, bw, 0.28);
-          vec3 stoneT = mix(stoneMacro, stoneMacro * (0.72 + 0.56 * stoneMicro), nearMix * 0.72);
-          vec3 snowT = tyTri(uTexSnow, P, bw, 0.06);
+          float nearMix = 1.0 - smoothstep(38.0, 240.0, vTyDist);
+          tyBumpNear = 1.0 - smoothstep(18.0, 145.0, vTyDist);
 
-          float gN = tyNoise2(P.xz * 0.85) * 0.45 + tyNoise2(P.xz * 3.4) * 0.33 + tyNoise2(P.xz * 12.5) * 0.22;
-          float microG = tyNoise2(P.xz * 24.0 + 5.2);
-          float clover = smoothstep(0.60, 0.82, tyNoise2(P.xz * 0.34 + 13.0));
-          float meadowTone = tyNoise2(P.xz * 0.07 - 4.1);
+          // Sample genuine photogrammetry ground albedos with dual-scale rotated anti-tiling
+          vec3 meadowT = tyAntiTile2D(uTexMeadow, P.xz, 0.145, 0.031, nearMix);
+          vec3 forestT = tyAntiTile2D(uTexForest, P.xz, 0.155, 0.034, nearMix);
+          vec3 graniteT = tyTriAntiTile(uTexGranite, P, bw, 0.095, 0.022, nearMix);
+          vec3 sandT = tyAntiTile2D(uTexSand, P.xz, 0.175, 0.038, nearMix);
+          vec3 stoneT = tyAntiTile2D(uTexStone, P.xz, 0.135, 0.029, nearMix);
+          vec3 snowT = tyTri(uTexSnow, P, bw, 0.048);
+
+          // Organic macro landscape breakup (heather patches, damp soil hollows, sunlit dry grass)
+          float macroA = tyNoise2(P.xz * 0.019 + vec2(4.2, -2.7));
+          float macroB = tyNoise2(P.xz * 0.068 - vec2(7.1, 3.4));
+          float detailN = tyNoise2(P.xz * 0.42 + vec2(1.4, 5.8)) * 0.6 + tyNoise2(P.xz * 1.85 - vec2(3.2, 2.1)) * 0.4;
           vec3 biome = diffuseColor.rgb;
-          float stoneL = dot(stoneT, vec3(0.3333));
-          vec3 grass = biome
-            * (0.70 + 0.52 * gN + 0.10 * (microG - 0.5) * nearMix)
-            * mix(vec3(0.96, 1.02, 0.90), vec3(0.80, 1.12, 0.74), clover)
-            * mix(vec3(0.92, 0.96, 0.88), vec3(1.06, 1.02, 0.90), meadowTone)
-            * (0.80 + 0.40 * stoneL);
 
-          // Glossy wet shoreline sand & subtle animated wave-wash band (y = 0..2.2m)
+          // 1. Highland Meadow (real grass/moss/soil/stone photo modulated gently by earthy/heather biome tone)
+          vec3 heatherTint = mix(vec3(0.95, 0.94, 0.88), vec3(1.10, 0.99, 0.84), smoothstep(0.32, 0.78, macroA));
+          vec3 soilPatch = mix(vec3(0.88, 0.92, 0.86), vec3(1.04, 0.96, 0.86), macroB);
+          vec3 meadowCol = meadowT * (biome * 1.18) * heatherTint * soilPatch;
+
+          // 2. Highland Forest Floor (leaf litter, pine needles, humus, moss in wooded valleys & groves)
+          float groveField = tyNoise2(P.xz * 0.024 + vec2(-9.2, 5.6)) * 0.62 + tyNoise2(P.xz * 0.078 + vec2(3.1, -6.4)) * 0.38;
+          float valleyShade = clamp((1.0 - vTyAO) * 2.2, 0.0, 1.0);
+          float forestElev = smoothstep(8.5, 22.0, h) * (1.0 - smoothstep(56.0, 84.0, h));
+          vec2 baseRel = P.xz - vec2(0.0, 380.0);
+          float baseDist = length(baseRel);
+          float baseClear = smoothstep(46.0, 86.0, baseDist);
+          float wForest = clamp((smoothstep(0.42, 0.72, groveField) * 0.82 + valleyShade * 0.55) * forestElev * baseClear, 0.0, 0.92);
+          vec3 forestCol = forestT * mix(vec3(0.92, 0.90, 0.84), biome * 1.16, 0.45);
+
+          // 3. Granite Cliffs, Stratified Escarpments & Exposed Highland Outcrops
+          float strata = 0.5 + 0.5 * sin(h * 1.05 + tyNoise2(P.xz * 0.036) * 5.8);
+          float crevice = smoothstep(0.28, 0.76, tyNoise2(P.xz * 0.38 + vec2(h * 0.16, -h * 0.12)));
+          vec3 graniteTint = mix(vec3(0.86, 0.85, 0.82), biome * 1.25, 0.28);
+          vec3 cliffCol = graniteT * graniteTint * (0.76 + 0.32 * strata) * (0.82 + 0.28 * crevice);
+          float rockMoss = smoothstep(0.66, 0.90, Nw.y) * smoothstep(6.0, 34.0, h) * smoothstep(0.36, 0.74, macroB);
+          cliffCol = mix(cliffCol, meadowT * vec3(0.82, 0.88, 0.74), rockMoss * 0.48);
+
+          float wCliff = smoothstep(0.17, 0.39, slope + (detailN - 0.5) * 0.11);
+          float outcropN = tyNoise2(P.xz * 0.052 + vec2(6.3, -1.8)) * 0.62 + tyNoise2(P.xz * 0.165 - vec2(2.4, 8.1)) * 0.38;
+          float wOutcrop = smoothstep(0.64, 0.84, outcropN) * smoothstep(14.0, 34.0, h) * (1.0 - wCliff) * baseClear * 0.68;
+
+          // 4. Sanctuary Courtyard Stone, Highland Gravel & Worn Earth Paths around TYTHON_BASE_POS (0, 380)
+          float courtNoise = tyNoise2(P.xz * 0.11 + vec2(1.7, 3.9)) * 0.6 + tyNoise2(P.xz * 0.34 - vec2(4.2, 1.1)) * 0.4;
+          float courtCore = 1.0 - smoothstep(26.0, 56.0, baseDist + (courtNoise - 0.5) * 14.0);
+          // Worn ceremonial path along the north-south Sanctuary axis (x ~ 0, z in [320..424]) & west to Mace's Home (-34, 392)
+          float axisPath = (1.0 - smoothstep(5.5, 13.5, abs(baseRel.x) + (courtNoise - 0.5) * 3.5))
+            * smoothstep(-62.0, -48.0, baseRel.y) * (1.0 - smoothstep(34.0, 48.0, baseRel.y));
+          vec2 toHome = baseRel - vec2(-34.0, 12.0);
+          float homeLine = abs(baseRel.x * 0.33 + (baseRel.y - 12.0) * 0.94);
+          float homePath = (1.0 - smoothstep(3.8, 9.2, homeLine + (courtNoise - 0.5) * 2.8))
+            * smoothstep(-40.0, -28.0, baseRel.x) * (1.0 - smoothstep(4.0, 12.0, baseRel.x));
+          float homePad = 1.0 - smoothstep(9.5, 16.5, length(toHome));
+          float pathMask = clamp(max(max(courtCore * 0.68, axisPath * 0.90), max(homePath * 0.84, homePad * 0.88)), 0.0, 1.0);
+          // Let natural meadow grass tufts peek through stone joints & courtyard fringes
+          float flagstoneTuft = smoothstep(0.62, 0.85, tyNoise2(P.xz * 0.55 + vec2(8.1, -3.5)));
+          tyPlazaW = pathMask * (1.0 - flagstoneTuft * 0.34) * (1.0 - wCliff);
+          vec3 gravelCol = mix(stoneT * vec3(0.84, 0.80, 0.72), graniteT * vec3(0.88, 0.86, 0.81), smoothstep(0.32, 0.72, detailN));
+          gravelCol *= 0.88 + 0.22 * tyNoise2(P.xz * 0.72);
+
+          // 5. Rocky Shoreline, Wet Swash Sand & Coastal Pebble Transition near TYTHON_WATER_Y (y = 0)
           float swashWave = sin(uTime * 1.45 + tyNoise2(P.xz * 0.085) * 5.2) * 0.22;
           tySwash = 1.0 - smoothstep(-0.15, 0.82 + swashWave, h);
           tyWet = 1.0 - smoothstep(0.10, 2.25 + swashWave * 0.45, h);
-          vec3 sand = sandT * vec3(0.96, 0.90, 0.79) * mix(1.0, 0.42, tyWet) * mix(1.0, 0.78, tySwash);
+          vec3 sandCol = sandT * vec3(0.92, 0.87, 0.78) * mix(1.0, 0.44, tyWet) * mix(1.0, 0.80, tySwash);
+          float pebField = tyNoise2(P.xz * 3.8 + 1.7) * 0.56 + tyNoise2(P.xz * 11.4 - 3.3) * 0.44;
+          float pebZone = (1.0 - smoothstep(2.6, 6.2, h + (macroB - 0.5) * 1.6)) * smoothstep(-1.4, 0.35, h);
+          tyPebble = smoothstep(0.36, 0.76, pebField) * pebZone;
+          vec3 pebbleCol = graniteT * mix(vec3(0.68, 0.66, 0.62), vec3(0.86, 0.81, 0.73), detailN) * mix(1.0, 0.50, tyWet);
+          sandCol = mix(sandCol, pebbleCol, tyPebble * 0.72);
+          float wSand = 1.0 - smoothstep(2.2, 5.6, h + detailN * 1.6);
 
-          // Organic shoreline pebble & gravel scatter feel near beaches and riverbanks
-          float pebField = tyNoise2(P.xz * 4.9 + 1.7) * 0.58 + tyNoise2(P.xz * 14.2 - 3.3) * 0.42;
-          float pebDots = smoothstep(0.55, 0.80, pebField);
-          float pebZone = (1.0 - smoothstep(2.4, 5.2, h)) * smoothstep(-1.4, 0.35, h);
-          tyPebble = pebDots * pebZone;
-          vec3 pebbleCol = mix(vec3(0.46, 0.44, 0.41), vec3(0.64, 0.58, 0.49), tyNoise2(P.xz * 2.1 + 9.4)) * mix(1.0, 0.55, tyWet);
-          sand = mix(sand, pebbleCol * (0.78 + 0.45 * stoneL), tyPebble * 0.55);
+          // 6. High-altitude Alpine Snow (Monolith & Seeing Stone flanks)
+          tySnowW = smoothstep(106.0, 134.0, h + detailN * 9.0) * (1.0 - wCliff * 0.68);
 
-          float strata = 0.5 + 0.5 * sin(h * 1.25 + tyNoise2(P.xz * 0.04) * 6.5);
-          float crevice = smoothstep(0.32, 0.74, tyNoise2(P.xz * 0.45 + vec2(h * 0.18, -h * 0.14)));
-          vec3 cliff = basaltT * vec3(0.65, 0.63, 0.66) * (0.64 + 0.44 * strata) * (0.78 + 0.34 * crevice);
-          vec3 moss = stoneT * vec3(0.45, 0.62, 0.35) * (0.82 + 0.36 * gN);
-          float wSand = 1.0 - smoothstep(2.1, 4.9, h + gN * 1.5);
-          float wCliff = smoothstep(0.26, 0.46, slope + (gN - 0.5) * 0.08);
-          float wMoss = smoothstep(0.13, 0.27, slope) * (1.0 - wCliff) * smoothstep(22.0, 54.0, h);
-          tySnowW = smoothstep(108.0, 132.0, h + gN * 8.0) * (1.0 - wCliff * 0.6);
+          // Composite all layers naturally
+          vec3 col = mix(meadowCol, forestCol, wForest);
+          col = mix(col, cliffCol, wOutcrop);
+          col = mix(col, gravelCol, tyPlazaW);
+          col = mix(col, sandCol, wSand * (1.0 - wCliff));
+          col = mix(col, cliffCol, wCliff);
+          col = mix(col, snowT * vec3(0.96, 0.98, 1.0), tySnowW);
 
-          vec3 col = grass;
-          col = mix(col, moss, wMoss);
-          col = mix(col, sand, wSand * (1.0 - wCliff));
-          col = mix(col, cliff * mix(vec3(1.0), biome * 2.2, 0.18), wCliff);
-          col = mix(col, snowT, tySnowW);
           float shoreFactor = wSand * (1.0 - wCliff);
           tyWet *= shoreFactor;
           tySwash *= shoreFactor;
           tyPebble *= shoreFactor;
-          diffuseColor.rgb = col * mix(0.46, 1.0, vTyAO);
+          tyRockW = clamp(wCliff + wOutcrop * 0.8 + tyPebble * 0.6, 0.0, 1.0);
+
+          // Micro-relief scalar height signal for fragment-level dFdx/dFdy normal perturbation
+          float lumMeadow = dot(meadowT, vec3(0.299, 0.587, 0.114));
+          float lumForest = dot(forestT, vec3(0.299, 0.587, 0.114));
+          float lumGranite = dot(graniteT, vec3(0.299, 0.587, 0.114));
+          float lumStone = dot(stoneT, vec3(0.299, 0.587, 0.114));
+          float lumSand = dot(sandT, vec3(0.299, 0.587, 0.114));
+          float hGround = mix(lumMeadow, lumForest, wForest);
+          hGround = mix(hGround, lumGranite, wOutcrop);
+          hGround = mix(hGround, mix(lumStone, lumGranite, 0.5), tyPlazaW);
+          hGround = mix(hGround, mix(lumSand, lumGranite, tyPebble * 0.75), shoreFactor);
+          tyMicroH = mix(hGround, lumGranite * (0.7 + 0.3 * strata), wCliff);
+          tyMicroH = mix(tyMicroH, 0.5, tySnowW * 0.75);
+          tyBumpWeight = clamp(0.38 + tyRockW * 0.45 + tyPlazaW * 0.22 + wForest * 0.18 - tySwash * 0.35, 0.08, 1.0);
+
+          diffuseColor.rgb = col * mix(0.52, 1.0, vTyAO);
+        }`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        if (tyBumpNear > 0.01) {
+          vec3 sigS = dFdx(-vViewPosition);
+          vec3 sigT = dFdy(-vViewPosition);
+          vec3 r1 = cross(sigT, normal);
+          vec3 r2 = cross(normal, sigS);
+          float det = dot(sigS, r1);
+          if (abs(det) > 1e-8) {
+            float bumpStr = mix(0.16, 0.54, tyBumpWeight) * tyBumpNear;
+            vec3 grad = sign(det) * (dFdx(tyMicroH) * r1 + dFdy(tyMicroH) * r2);
+            normal = normalize(abs(det) * normal - bumpStr * grad);
+          }
         }`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.72, tyPebble * 0.5);
+        roughnessFactor = mix(roughnessFactor, 0.92, 1.0 - tyRockW);
+        roughnessFactor = mix(roughnessFactor, 0.78, tyRockW * 0.75);
+        roughnessFactor = mix(roughnessFactor, 0.82, tyPlazaW * 0.65);
+        roughnessFactor = mix(roughnessFactor, 0.68, tyPebble * 0.55);
         roughnessFactor = mix(roughnessFactor, 0.24, tyWet);
         roughnessFactor = mix(roughnessFactor, 0.11, tySwash);
-        roughnessFactor = mix(roughnessFactor, 0.58, tySnowW);`,
+        roughnessFactor = mix(roughnessFactor, 0.56, tySnowW);`,
       )
       .replace(
         '#include <opaque_fragment>',
@@ -306,7 +413,7 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => 'tython-terrain-triplanar-v2';
+  mat.customProgramCacheKey = () => 'tython-terrain-triplanar-v3';
   mat.needsUpdate = true;
   protectCustomShaderMaterial(mat);
 }
@@ -725,10 +832,179 @@ interface FoliageOptions {
   scaleMax: number;
   rnd: () => number;
   colors?: THREE.Color[];
+  map?: THREE.Texture;
+  alphaTest?: number;
+}
+
+function createCutoutCanvasTexture(
+  draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+  w = 256,
+  h = 256,
+): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  // Faint low-alpha foliage base prevents dark mipmap halos while remaining far below alphaTest >= 0.45
+  ctx.fillStyle = 'rgba(74, 84, 52, 0.02)';
+  ctx.fillRect(0, 0, w, h);
+  draw(ctx, w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = THREE.ClampToEdgeWrapping;
+  t.wrapT = THREE.ClampToEdgeWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  return t;
+}
+
+function makeGrassCardTexture(rnd: () => number): THREE.CanvasTexture {
+  return createCutoutCanvasTexture((ctx, w, h) => {
+    const blades = 26;
+    for (let i = 0; i < blades; i++) {
+      const bx = w * (0.14 + (i / (blades - 1)) * 0.72) + (rnd() - 0.5) * 10;
+      const tipH = h * (0.36 + rnd() * 0.58);
+      const lean = (bx - w * 0.5) * (0.35 + rnd() * 0.55) + (rnd() - 0.5) * 34;
+      const bw = 4.2 + rnd() * 4.4;
+      const dry = rnd() < 0.28;
+      const grad = ctx.createLinearGradient(bx, h, bx + lean, h - tipH);
+      if (dry) {
+        grad.addColorStop(0.0, 'rgba(54, 48, 30, 1.0)');
+        grad.addColorStop(0.45, 'rgba(116, 104, 62, 1.0)');
+        grad.addColorStop(1.0, 'rgba(176, 156, 98, 1.0)');
+      } else {
+        const oliveShift = Math.floor(rnd() * 24);
+        grad.addColorStop(0.0, `rgba(${38 + oliveShift}, ${52 + oliveShift}, 28, 1.0)`);
+        grad.addColorStop(0.5, `rgba(${78 + oliveShift}, ${98 + oliveShift}, 50, 1.0)`);
+        grad.addColorStop(1.0, `rgba(${132 + oliveShift}, ${144 + oliveShift}, 82, 1.0)`);
+      }
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(bx - bw * 0.5, h);
+      ctx.quadraticCurveTo(bx + lean * 0.42 - bw * 0.3, h - tipH * 0.54, bx + lean, h - tipH);
+      ctx.quadraticCurveTo(bx + lean * 0.48 + bw * 0.35, h - tipH * 0.52, bx + bw * 0.5, h);
+      ctx.closePath();
+      ctx.fill();
+
+      // Occasional delicate highland grass seed-head spikes
+      if (rnd() < 0.22) {
+        ctx.fillStyle = 'rgba(182, 164, 114, 1.0)';
+        for (let s = 0; s < 5; s++) {
+          const t = 0.72 + s * 0.055;
+          const sx = bx + lean * t + (s % 2 === 0 ? -2.2 : 2.2);
+          const sy = h - tipH * t;
+          ctx.beginPath();
+          ctx.ellipse(sx, sy, 2.2, 4.4, (s % 2 === 0 ? -0.4 : 0.4), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }, 256, 256);
+}
+
+function makeFernFrondTexture(rnd: () => number): THREE.CanvasTexture {
+  return createCutoutCanvasTexture((ctx, w, h) => {
+    const cx = w * 0.5;
+    // Central woody olive rachis
+    ctx.strokeStyle = 'rgba(66, 76, 38, 1.0)';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(cx, h - 2);
+    ctx.lineTo(cx, h * 0.06);
+    ctx.stroke();
+
+    const pairs = 19;
+    for (let i = 0; i < pairs; i++) {
+      const t = i / (pairs - 1);
+      const y = h * (0.91 - t * 0.82);
+      const env = Math.sin(Math.pow(t, 0.78) * Math.PI);
+      const pinnaLen = w * (0.08 + 0.39 * env);
+      const pinnaW = 5.5 + 5.0 * env;
+      for (const side of [-1, 1]) {
+        const tipX = cx + side * pinnaLen;
+        const tipY = y - pinnaLen * (0.18 + t * 0.14);
+        const shade = Math.floor(t * 28 + rnd() * 14);
+        ctx.fillStyle = `rgba(${56 + shade}, ${82 + shade}, ${40 + Math.floor(shade * 0.5)}, 1.0)`;
+        ctx.beginPath();
+        ctx.moveTo(cx, y + pinnaW * 0.28);
+        ctx.quadraticCurveTo(cx + side * pinnaLen * 0.48, y - pinnaW * 0.72, tipX, tipY);
+        ctx.quadraticCurveTo(cx + side * pinnaLen * 0.54, y + pinnaW * 0.62, cx, y - pinnaW * 0.25);
+        ctx.closePath();
+        ctx.fill();
+
+        // Serrated sub-lobes along each pinna
+        const lobes = Math.max(2, Math.floor(pinnaLen / 16));
+        for (let l = 1; l < lobes; l++) {
+          const lt = l / lobes;
+          const lx = cx + side * pinnaLen * lt;
+          const ly = y + (tipY - y) * lt;
+          ctx.fillStyle = `rgba(${74 + shade}, ${102 + shade}, ${48 + Math.floor(shade * 0.5)}, 1.0)`;
+          ctx.beginPath();
+          ctx.ellipse(lx, ly, pinnaW * 0.34, pinnaW * 0.58, side * 0.45, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }, 256, 256);
+}
+
+function makeWildflowerTexture(rnd: () => number): THREE.CanvasTexture {
+  return createCutoutCanvasTexture((ctx, w, h) => {
+    const stems = 7;
+    for (let i = 0; i < stems; i++) {
+      const bx = w * (0.28 + (i / (stems - 1)) * 0.44) + (rnd() - 0.5) * 10;
+      const topX = w * (0.16 + (i / (stems - 1)) * 0.68) + (rnd() - 0.5) * 18;
+      const topY = h * (0.14 + rnd() * 0.30);
+      // Slender sage-olive stem
+      ctx.strokeStyle = 'rgba(72, 92, 52, 1.0)';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(bx, h);
+      ctx.quadraticCurveTo((bx + topX) * 0.5, h * 0.58, topX, topY);
+      ctx.stroke();
+
+      // Tiny paired leaves along mid-stem
+      for (let lf = 0; lf < 3; lf++) {
+        const lt = 0.28 + lf * 0.2;
+        const lx = bx + (topX - bx) * lt;
+        const ly = h - (h - topY) * lt;
+        ctx.fillStyle = 'rgba(84, 106, 58, 1.0)';
+        ctx.beginPath();
+        ctx.ellipse(lx + (lf % 2 === 0 ? -9 : 9), ly, 10, 4.2, lf % 2 === 0 ? -0.55 : 0.55, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Delicate cluster of pale florets (white/cream so instanceColor tints cleanly into heather/yarrow/buttercup)
+      const florets = 5 + Math.floor(rnd() * 4);
+      for (let f = 0; f < florets; f++) {
+        const ang = (f / florets) * Math.PI * 2 + rnd() * 0.5;
+        const rad = f === 0 ? 0 : 7 + rnd() * 9;
+        const fx = topX + Math.cos(ang) * rad;
+        const fy = topY + Math.sin(ang) * rad * 0.85;
+        const fr = 4.6 + rnd() * 3.4;
+        ctx.fillStyle = 'rgba(244, 240, 228, 1.0)';
+        ctx.beginPath();
+        ctx.arc(fx, fy, fr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(206, 186, 128, 1.0)';
+        ctx.beginPath();
+        ctx.arc(fx, fy, fr * 0.34, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }, 256, 256);
 }
 
 function createWrappedFoliage(shared: TythonSharedUniforms, o: FoliageOptions, cacheKey: string): THREE.InstancedMesh {
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  const mat = new THREE.MeshLambertMaterial({
+    map: o.map,
+    alphaTest: o.alphaTest ?? 0,
+    vertexColors: true,
+    side: THREE.DoubleSide,
+  });
   const local = {
     uTile: { value: o.tile },
     uFade: { value: new THREE.Vector2(o.fadeStart, o.fadeEnd) },
@@ -772,7 +1048,7 @@ function createWrappedFoliage(shared: TythonSharedUniforms, o: FoliageOptions, c
         tyRel.xz += tyWind * tyGust * uSway * tyHt * tyHt;
         tyRel.y -= uSway * 0.18 * abs(tyGust) * tyHt * tyHt;
         tyRel *= tyFade;
-        vec4 mvPosition = modelViewMatrix * vec4(tyW.x + tyRel.x, tyS.r - 0.1 + tyRel.y, tyW.y + tyRel.z, 1.0);
+        vec4 mvPosition = modelViewMatrix * vec4(tyW.x + tyRel.x, tyS.r - 0.08 + tyRel.y, tyW.y + tyRel.z, 1.0);
         gl_Position = projectionMatrix * mvPosition;`,
       );
     // Keep soft up-facing normals on both blade faces (no dark back-face flip)
@@ -790,9 +1066,9 @@ function createWrappedFoliage(shared: TythonSharedUniforms, o: FoliageOptions, c
   const col = new THREE.Color();
   for (let i = 0; i < o.count; i++) {
     dummy.position.set(o.rnd() * o.tile, 0, o.rnd() * o.tile);
-    dummy.rotation.set((o.rnd() - 0.5) * 0.2, o.rnd() * Math.PI * 2, (o.rnd() - 0.5) * 0.2);
+    dummy.rotation.set((o.rnd() - 0.5) * 0.18, o.rnd() * Math.PI * 2, (o.rnd() - 0.5) * 0.18);
     const s = o.scaleMin + o.rnd() * (o.scaleMax - o.scaleMin);
-    dummy.scale.set(s, s * (0.8 + o.rnd() * 0.45), s);
+    dummy.scale.set(s, s * (0.78 + o.rnd() * 0.46), s);
     dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
     if (o.colors) {
@@ -809,10 +1085,11 @@ function createWrappedFoliage(shared: TythonSharedUniforms, o: FoliageOptions, c
   return mesh;
 }
 
-function finishGeo(positions: number[], colors: number[]): THREE.BufferGeometry {
+function finishGeo(positions: number[], colors: number[], uvs?: number[]): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  if (uvs) g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   const normals = new Float32Array(positions.length);
   for (let i = 0; i < normals.length; i += 3) {
     normals[i + 1] = 1; // soft up-facing normals: grass reads evenly lit like key-art foliage
@@ -829,6 +1106,7 @@ function pushQuadStrip(
   side: THREE.Vector3,
   c0: THREE.Color,
   c1: THREE.Color,
+  uvArr?: number[],
 ): void {
   for (let s = 0; s < pts.length - 1; s++) {
     const a = pts[s];
@@ -843,9 +1121,18 @@ function pushQuadStrip(
     const tb = (s + 1) / (pts.length - 1);
     const ca = c0.clone().lerp(c1, ta);
     const cb = c0.clone().lerp(c1, tb);
-    for (const [v, c] of [[al, ca], [ar, ca], [br, cb], [al, ca], [br, cb], [bl, cb]] as [THREE.Vector3, THREE.Color][]) {
+    const verts: [THREE.Vector3, THREE.Color, number, number][] = [
+      [al, ca, 0, ta],
+      [ar, ca, 1, ta],
+      [br, cb, 1, tb],
+      [al, ca, 0, ta],
+      [br, cb, 1, tb],
+      [bl, cb, 0, tb],
+    ];
+    for (const [v, c, u, vv] of verts) {
       pos.push(v.x, v.y, v.z);
       colArr.push(c.r, c.g, c.b);
+      if (uvArr) uvArr.push(u, vv);
     }
   }
 }
@@ -853,57 +1140,73 @@ function pushQuadStrip(
 function buildGrassTuftGeometry(rnd: () => number): THREE.BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];
-  const blades = 6;
-  for (let b = 0; b < blades; b++) {
-    const ang = (b / blades) * Math.PI * 2 + rnd() * 0.6;
-    const lean = 0.08 + rnd() * 0.22;
-    const hgt = 0.42 + rnd() * 0.38;
-    const dir = new THREE.Vector3(Math.cos(ang), 0, Math.sin(ang));
-    const side = new THREE.Vector3(-dir.z, 0, dir.x);
-    const base = dir.clone().multiplyScalar(0.04 + rnd() * 0.06);
-    const pts = [0, 0.5, 1].map((t) => base.clone().addScaledVector(dir, lean * t * t).setY(hgt * t));
-    const c0 = new THREE.Color(0.07 + rnd() * 0.03, 0.17 + rnd() * 0.05, 0.05);
-    const c1 = new THREE.Color(0.38 + rnd() * 0.14, 0.56 + rnd() * 0.1, 0.18 + rnd() * 0.06);
-    pushQuadStrip(pos, col, pts, [0.07, 0.05, 0.008], side, c0, c1);
+  const uvs: number[] = [];
+  // 3 intersecting slightly bowed botanical grass cards at 0 / 60 / 120 deg
+  const cLo = new THREE.Color(0.62, 0.64, 0.58);
+  const cHi = new THREE.Color(1.0, 1.0, 0.95);
+  for (let c = 0; c < 3; c++) {
+    const ang = (c / 3) * Math.PI + rnd() * 0.35;
+    const side = new THREE.Vector3(Math.cos(ang), 0, Math.sin(ang));
+    const bow = new THREE.Vector3(-side.z, 0, side.x);
+    const w = 0.62 + rnd() * 0.24;
+    const hgt = 0.44 + rnd() * 0.28;
+    const tilt = (rnd() - 0.5) * 0.16;
+    const pts = [
+      new THREE.Vector3(0, 0, 0),
+      bow.clone().multiplyScalar(tilt * 0.45).setY(hgt * 0.52),
+      bow.clone().multiplyScalar(tilt).setY(hgt),
+    ];
+    pushQuadStrip(pos, col, pts, [w * 0.92, w, w * 1.06], side, cLo, cHi, uvs);
   }
-  return finishGeo(pos, col);
+  return finishGeo(pos, col, uvs);
 }
 
 function buildFernGeometry(rnd: () => number): THREE.BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];
-  const fronds = 7;
+  const uvs: number[] = [];
+  const cLo = new THREE.Color(0.58, 0.62, 0.54);
+  const cHi = new THREE.Color(1.0, 1.0, 0.94);
+  const fronds = 6;
   for (let f = 0; f < fronds; f++) {
-    const ang = (f / fronds) * Math.PI * 2 + rnd() * 0.4;
-    const len = 0.75 + rnd() * 0.45;
+    const ang = (f / fronds) * Math.PI * 2 + rnd() * 0.45;
+    const len = 0.82 + rnd() * 0.46;
     const dir = new THREE.Vector3(Math.cos(ang), 0, Math.sin(ang));
     const side = new THREE.Vector3(-dir.z, 0, dir.x);
     const pts: THREE.Vector3[] = [];
     const widths: number[] = [];
-    for (let s = 0; s <= 5; s++) {
-      const t = s / 5;
-      // arched frond: rises then droops
-      pts.push(dir.clone().multiplyScalar(len * t).setY(Math.sin(t * Math.PI * 0.8) * len * 0.55));
-      widths.push(Math.sin(t * Math.PI) * 0.26 + 0.02);
+    const cardW = 0.54 + rnd() * 0.18;
+    for (let s = 0; s <= 4; s++) {
+      const t = s / 4;
+      pts.push(dir.clone().multiplyScalar(len * t).setY(Math.sin(t * Math.PI * 0.82) * len * 0.48));
+      widths.push(cardW);
     }
-    pushQuadStrip(pos, col, pts, widths, side, new THREE.Color(0.05, 0.16, 0.06), new THREE.Color(0.2, 0.42, 0.14));
+    pushQuadStrip(pos, col, pts, widths, side, cLo, cHi, uvs);
   }
-  return finishGeo(pos, col);
+  return finishGeo(pos, col, uvs);
 }
 
 function buildFlowerGeometry(): THREE.BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];
-  const stemSide = new THREE.Vector3(1, 0, 0);
-  pushQuadStrip(pos, col, [new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0.32, 0)], [0.015, 0.012], stemSide, new THREE.Color(0.08, 0.2, 0.06), new THREE.Color(0.18, 0.36, 0.1));
-  // petal cross (white vertex color, tinted per instance)
-  const w = new THREE.Color(1, 1, 1);
+  const uvs: number[] = [];
+  const cLo = new THREE.Color(0.76, 0.78, 0.72);
+  const cHi = new THREE.Color(1.0, 1.0, 1.0);
   for (let k = 0; k < 2; k++) {
-    const a = k * Math.PI * 0.5;
+    const a = k * Math.PI * 0.5 + 0.2;
     const side = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
-    pushQuadStrip(pos, col, [new THREE.Vector3(0, 0.28, 0), new THREE.Vector3(0, 0.4, 0)], [0.13, 0.13], side, w, w);
+    pushQuadStrip(
+      pos,
+      col,
+      [new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0.48, 0)],
+      [0.44, 0.48],
+      side,
+      cLo,
+      cHi,
+      uvs,
+    );
   }
-  return finishGeo(pos, col);
+  return finishGeo(pos, col, uvs);
 }
 
 export interface TythonFoliage {
@@ -913,73 +1216,97 @@ export interface TythonFoliage {
 }
 
 export function createTythonFoliage(shared: TythonSharedUniforms, isMobile: boolean, rnd: () => number): TythonFoliage {
+  const grassTex = makeGrassCardTexture(rnd);
+  const fernTex = makeFernFrondTexture(rnd);
+  const flowerTex = makeWildflowerTexture(rnd);
+  const grassCols = [
+    new THREE.Color(0.92, 0.95, 0.84),
+    new THREE.Color(0.84, 0.88, 0.76),
+    new THREE.Color(0.98, 0.90, 0.74),
+    new THREE.Color(0.78, 0.84, 0.72),
+    new THREE.Color(0.90, 0.86, 0.72),
+  ];
   const grass = createWrappedFoliage(
     shared,
     {
       geometry: buildGrassTuftGeometry(rnd),
-      count: isMobile ? 2600 : 9000,
+      count: isMobile ? 2400 : 8200,
       tile: isMobile ? 90 : 120,
       fadeStart: isMobile ? 26 : 42,
       fadeEnd: isMobile ? 40 : 60,
-      minH: 3.2,
-      maxH: 96,
+      minH: 3.4,
+      maxH: 94,
       minNy: 0.84,
-      sway: 0.55,
-      scaleMin: 0.8,
-      scaleMax: 1.5,
+      sway: 0.48,
+      scaleMin: 0.78,
+      scaleMax: 1.45,
       rnd,
+      colors: grassCols,
+      map: grassTex,
+      alphaTest: 0.48,
     },
-    'tython-grass-v1',
+    'tython-grass-v2',
   );
+  const fernCols = [
+    new THREE.Color(0.88, 0.94, 0.82),
+    new THREE.Color(0.76, 0.84, 0.70),
+    new THREE.Color(0.94, 0.88, 0.72),
+  ];
   const ferns = createWrappedFoliage(
     shared,
     {
       geometry: buildFernGeometry(rnd),
-      count: isMobile ? 420 : 1500,
+      count: isMobile ? 420 : 1450,
       tile: isMobile ? 120 : 160,
       fadeStart: isMobile ? 34 : 58,
       fadeEnd: isMobile ? 50 : 82,
-      minH: 2.8,
+      minH: 3.0,
       maxH: 72,
       minNy: 0.76,
       sway: 0.22,
-      scaleMin: 0.8,
-      scaleMax: 1.7,
+      scaleMin: 0.82,
+      scaleMax: 1.65,
       rnd,
+      colors: fernCols,
+      map: fernTex,
+      alphaTest: 0.48,
     },
-    'tython-fern-v1',
+    'tython-fern-v2',
   );
+  // Muted highland heather, yarrow cream, pale ochre-gold & dusty mountain flora (never neon)
   const flowerCols = [
-    new THREE.Color(1.0, 0.97, 0.9),
-    new THREE.Color(1.0, 0.86, 0.25),
-    new THREE.Color(0.7, 0.48, 1.0),
-    new THREE.Color(1.0, 0.5, 0.42),
-    new THREE.Color(0.55, 0.78, 1.0),
+    new THREE.Color(0.95, 0.92, 0.84),
+    new THREE.Color(0.92, 0.84, 0.56),
+    new THREE.Color(0.76, 0.64, 0.82),
+    new THREE.Color(0.84, 0.68, 0.62),
+    new THREE.Color(0.74, 0.80, 0.88),
   ];
   const flowers = createWrappedFoliage(
     shared,
     {
       geometry: buildFlowerGeometry(),
-      count: isMobile ? 700 : 2400,
+      count: isMobile ? 620 : 2100,
       tile: isMobile ? 80 : 110,
       fadeStart: isMobile ? 22 : 36,
       fadeEnd: isMobile ? 34 : 52,
-      minH: 4.0,
+      minH: 4.2,
       maxH: 70,
       minNy: 0.88,
-      sway: 0.7,
+      sway: 0.58,
       scaleMin: 0.8,
       scaleMax: 1.35,
       rnd,
       colors: flowerCols,
+      map: flowerTex,
+      alphaTest: 0.46,
     },
-    'tython-flower-v1',
+    'tython-flower-v2',
   );
   return { grass, ferns, flowers };
 }
 
 // ---------------------------------------------------------------------------------------------
-// Organic trees
+// Organic trees (alpha-cutout botanical broadleaf & conifer canopy cards on gnarled branches)
 // ---------------------------------------------------------------------------------------------
 
 function canvasTexture(draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void, w = 256, h = 256): THREE.Texture {
@@ -997,13 +1324,13 @@ function canvasTexture(draw: (ctx: CanvasRenderingContext2D, w: number, h: numbe
 
 function makeBarkTexture(rnd: () => number): THREE.Texture {
   return canvasTexture((ctx, w, h) => {
-    ctx.fillStyle = '#4a3a2c';
+    ctx.fillStyle = '#483b2f';
     ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 220; i++) {
+    for (let i = 0; i < 240; i++) {
       const x = rnd() * w;
-      const shade = 40 + Math.floor(rnd() * 50);
-      ctx.strokeStyle = `rgba(${shade + 18},${shade + 6},${shade - 8},${0.25 + rnd() * 0.45})`;
-      ctx.lineWidth = 1 + rnd() * 3;
+      const shade = 38 + Math.floor(rnd() * 48);
+      ctx.strokeStyle = `rgba(${shade + 18},${shade + 9},${shade - 4},${0.26 + rnd() * 0.44})`;
+      ctx.lineWidth = 1 + rnd() * 3.2;
       ctx.beginPath();
       ctx.moveTo(x, 0);
       let cx = x;
@@ -1013,32 +1340,167 @@ function makeBarkTexture(rnd: () => number): THREE.Texture {
       }
       ctx.stroke();
     }
-    for (let i = 0; i < 60; i++) {
-      ctx.fillStyle = `rgba(70,96,52,${0.08 + rnd() * 0.14})`;
-      ctx.fillRect(rnd() * w, rnd() * h, 6 + rnd() * 18, 4 + rnd() * 10);
+    for (let i = 0; i < 75; i++) {
+      ctx.fillStyle = `rgba(78,94,58,${0.10 + rnd() * 0.16})`;
+      ctx.fillRect(rnd() * w, rnd() * h, 6 + rnd() * 18, 4 + rnd() * 11);
     }
   });
 }
 
-function makeLeafTexture(rnd: () => number): THREE.Texture {
-  return canvasTexture((ctx, w, h) => {
-    ctx.fillStyle = '#3c6a34';
-    ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 900; i++) {
-      const g = 70 + Math.floor(rnd() * 90);
-      ctx.fillStyle = `rgba(${Math.floor(g * 0.45)},${g},${Math.floor(g * 0.35)},${0.35 + rnd() * 0.5})`;
-      const x = rnd() * w;
-      const y = rnd() * h;
-      const r = 2 + rnd() * 6;
+function makeBroadleafCanopyTexture(rnd: () => number): THREE.CanvasTexture {
+  return createCutoutCanvasTexture((ctx, w, h) => {
+    const cx = w * 0.5;
+    const cy = h * 0.54;
+    // Woody interior twigs fanning out from branch hub
+    const twigs = 9;
+    const twigTips: [number, number][] = [];
+    for (let t = 0; t < twigs; t++) {
+      const ang = -Math.PI * 0.92 + (t / (twigs - 1)) * Math.PI * 1.84 + (rnd() - 0.5) * 0.28;
+      const len = w * (0.24 + rnd() * 0.17);
+      const tx = cx + Math.cos(ang) * len;
+      const ty = cy + Math.sin(ang) * len * 0.92;
+      twigTips.push([tx, ty]);
+      ctx.strokeStyle = 'rgba(66, 54, 40, 1.0)';
+      ctx.lineWidth = 4.5 + rnd() * 2.5;
       ctx.beginPath();
-      ctx.ellipse(x, y, r, r * 0.55, rnd() * Math.PI, 0, Math.PI * 2);
+      ctx.moveTo(cx, cy + 28);
+      ctx.quadraticCurveTo((cx + tx) * 0.5 + (rnd() - 0.5) * 18, (cy + ty) * 0.5, tx, ty);
+      ctx.stroke();
+    }
+
+    // Layered botanical leaves (deep shaded olive interior -> sunlit sage/ochre outer leaves)
+    const leafCount = 92;
+    for (let i = 0; i < leafCount; i++) {
+      const hub = i < twigs * 6 ? twigTips[i % twigs] : [cx, cy];
+      const rad = i < twigs * 6 ? 12 + rnd() * 64 : 16 + rnd() * 135;
+      const ang = rnd() * Math.PI * 2;
+      const lx = Math.max(26, Math.min(w - 26, hub[0] + Math.cos(ang) * rad));
+      const ly = Math.max(26, Math.min(h - 26, hub[1] + Math.sin(ang) * rad * 0.92));
+      const distNorm = Math.min(1, Math.hypot(lx - cx, ly - cy) / (w * 0.44));
+      const len = 24 + rnd() * 22;
+      const wid = len * (0.42 + rnd() * 0.18);
+      const rot = Math.atan2(ly - cy, lx - cx) + (rnd() - 0.5) * 0.9;
+      const warmOchre = rnd() < 0.16;
+      const lit = 0.55 + distNorm * 0.45 + (rnd() - 0.5) * 0.16;
+      const r = Math.min(255, Math.floor((warmOchre ? 128 : 76) * lit));
+      const g = Math.min(255, Math.floor((warmOchre ? 114 : 98) * lit));
+      const b = Math.min(255, Math.floor((warmOchre ? 64 : 54) * lit));
+
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(rot);
+      ctx.fillStyle = `rgba(${r},${g},${b},1.0)`;
+      ctx.beginPath();
+      ctx.moveTo(-len * 0.52, 0);
+      ctx.quadraticCurveTo(-len * 0.1, -wid, len * 0.55, 0);
+      ctx.quadraticCurveTo(-len * 0.1, wid, -len * 0.52, 0);
+      ctx.closePath();
       ctx.fill();
+      // Subtle central midrib vein
+      ctx.strokeStyle = `rgba(${Math.min(255, r + 22)},${Math.min(255, g + 24)},${Math.min(255, b + 12)},0.75)`;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-len * 0.44, 0);
+      ctx.lineTo(len * 0.42, 0);
+      ctx.stroke();
+      ctx.restore();
     }
-    for (let i = 0; i < 160; i++) {
-      ctx.fillStyle = `rgba(10,30,12,${0.2 + rnd() * 0.3})`;
-      ctx.fillRect(rnd() * w, rnd() * h, 2 + rnd() * 5, 2 + rnd() * 5);
+  }, 512, 512);
+}
+
+function makeConiferBoughTexture(rnd: () => number): THREE.CanvasTexture {
+  return createCutoutCanvasTexture((ctx, w, h) => {
+    const cx = w * 0.5;
+    // Central woody branch running from base (y=h) to tip (y=0.06*h)
+    ctx.strokeStyle = 'rgba(68, 52, 38, 1.0)';
+    ctx.lineWidth = 11;
+    ctx.beginPath();
+    ctx.moveTo(cx, h);
+    ctx.lineTo(cx, h * 0.08);
+    ctx.stroke();
+
+    // Lateral sub-twigs & feathery highland pine/hemlock needle clusters
+    const rows = 15;
+    for (let r = 0; r < rows; r++) {
+      const t = r / (rows - 1);
+      const y = h * (0.94 - t * 0.84);
+      const span = w * (0.09 + 0.39 * Math.sin(Math.pow(t, 0.72) * Math.PI));
+      for (const side of [-1, 1]) {
+        const endX = cx + side * span;
+        const endY = y - span * (0.34 + t * 0.20);
+        ctx.strokeStyle = 'rgba(62, 48, 34, 1.0)';
+        ctx.lineWidth = 4.2 * (1 - t * 0.55);
+        ctx.beginPath();
+        ctx.moveTo(cx, y);
+        ctx.lineTo(endX, endY);
+        ctx.stroke();
+
+        const needles = 16 + Math.floor(span * 0.14);
+        for (let n = 0; n < needles; n++) {
+          const nt = n / needles;
+          const nx = cx + (endX - cx) * nt;
+          const ny = y + (endY - y) * nt;
+          const nLen = 14 + rnd() * 20 * (1 - nt * 0.35);
+          const nAng = Math.atan2(endY - y, endX - cx) + (n % 2 === 0 ? -0.68 : 0.68) + (rnd() - 0.5) * 0.25;
+          const lit = 0.62 + nt * 0.32 + t * 0.14 + (rnd() - 0.5) * 0.14;
+          const cr = Math.min(255, Math.floor(54 * lit));
+          const cg = Math.min(255, Math.floor(84 * lit));
+          const cb = Math.min(255, Math.floor(54 * lit));
+          ctx.strokeStyle = `rgba(${cr},${cg},${cb},1.0)`;
+          ctx.lineWidth = 2.6 + rnd() * 1.4;
+          ctx.beginPath();
+          ctx.moveTo(nx, ny);
+          ctx.lineTo(nx + Math.cos(nAng) * nLen, ny + Math.sin(nAng) * nLen);
+          ctx.stroke();
+        }
+      }
     }
-  });
+    // Dense apex needle tuft
+    for (let k = 0; k < 24; k++) {
+      const a = -Math.PI * 0.85 + (k / 23) * Math.PI * 0.7;
+      const len = 18 + rnd() * 24;
+      ctx.strokeStyle = 'rgba(72, 102, 66, 1.0)';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(cx, h * 0.11);
+      ctx.lineTo(cx + Math.cos(a) * len, h * 0.11 + Math.sin(a) * len);
+      ctx.stroke();
+    }
+  }, 512, 512);
+}
+
+function makeScrubBushTexture(rnd: () => number): THREE.CanvasTexture {
+  return createCutoutCanvasTexture((ctx, w, h) => {
+    const cx = w * 0.5;
+    // Woody highland scrub stems fanning up from ground base
+    for (let s = 0; s < 11; s++) {
+      const bx = cx + (rnd() - 0.5) * 36;
+      const tx = w * (0.12 + (s / 10) * 0.76) + (rnd() - 0.5) * 16;
+      const ty = h * (0.14 + rnd() * 0.34);
+      ctx.strokeStyle = 'rgba(72, 58, 44, 1.0)';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(bx, h);
+      ctx.quadraticCurveTo((bx + tx) * 0.5, h * 0.62, tx, ty);
+      ctx.stroke();
+
+      const clusters = 9;
+      for (let c = 0; c < clusters; c++) {
+        const ct = 0.25 + (c / (clusters - 1)) * 0.75;
+        const lx = bx + (tx - bx) * ct + (rnd() - 0.5) * 20;
+        const ly = h - (h - ty) * ct + (rnd() - 0.5) * 16;
+        const warm = rnd() < 0.25;
+        const lit = 0.65 + ct * 0.35 + (rnd() - 0.5) * 0.14;
+        const r = Math.min(255, Math.floor((warm ? 126 : 82) * lit));
+        const g = Math.min(255, Math.floor((warm ? 112 : 98) * lit));
+        const b = Math.min(255, Math.floor((warm ? 66 : 60) * lit));
+        ctx.fillStyle = `rgba(${r},${g},${b},1.0)`;
+        ctx.beginPath();
+        ctx.ellipse(lx, ly, 10 + rnd() * 8, 5 + rnd() * 4, rnd() * Math.PI, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }, 256, 256);
 }
 
 function prepGeo(g: THREE.BufferGeometry, color: THREE.Color, topColor?: THREE.Color): THREE.BufferGeometry {
@@ -1094,40 +1556,113 @@ function branch(from: THREE.Vector3, dir: THREE.Vector3, len: number, r0: number
   return g;
 }
 
+function makeBotanicalCard(
+  center: THREE.Vector3,
+  width: number,
+  height: number,
+  rotY: number,
+  tiltX: number,
+  tiltZ: number,
+  crownCenter: THREE.Vector3,
+  cLo: THREE.Color,
+  cHi: THREE.Color,
+): THREE.BufferGeometry {
+  // Slightly cupped 2x2 plane so canopy cards read full and volumetric from every viewing angle
+  const g = new THREE.PlaneGeometry(width, height, 2, 2);
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i) / (width * 0.5);
+    const py = pos.getY(i) / (height * 0.5);
+    pos.setZ(i, -(px * px + py * py) * 0.16 * Math.min(width, height));
+  }
+  g.rotateX(tiltX);
+  g.rotateZ(tiltZ);
+  g.rotateY(rotY);
+  g.translate(center.x, center.y, center.z);
+  const ng = g.toNonIndexed();
+  const nPos = ng.attributes.position as THREE.BufferAttribute;
+  const nrm = new Float32Array(nPos.count * 3);
+  const col = new Float32Array(nPos.count * 3);
+  const tmpN = new THREE.Vector3();
+  const tmpC = new THREE.Color();
+  for (let i = 0; i < nPos.count; i++) {
+    tmpN.set(nPos.getX(i) - crownCenter.x, nPos.getY(i) - crownCenter.y + 1.8, nPos.getZ(i) - crownCenter.z).normalize();
+    nrm[i * 3] = tmpN.x;
+    nrm[i * 3 + 1] = tmpN.y;
+    nrm[i * 3 + 2] = tmpN.z;
+    const ht = THREE.MathUtils.clamp((nPos.getY(i) - (crownCenter.y - 3.2)) / 6.2, 0, 1);
+    tmpC.copy(cLo).lerp(cHi, ht);
+    col[i * 3] = tmpC.r;
+    col[i * 3 + 1] = tmpC.g;
+    col[i * 3 + 2] = tmpC.b;
+  }
+  ng.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  ng.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return ng;
+}
+
 function buildBroadleafTree(rnd: () => number): { bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry } {
-  const barkCol = new THREE.Color(0.8, 0.76, 0.72);
+  const barkCol = new THREE.Color(0.82, 0.78, 0.72);
   const barkParts: THREE.BufferGeometry[] = [];
   const leafParts: THREE.BufferGeometry[] = [];
-  const trunkTop = new THREE.Vector3(0.25, 4.6, 0.1);
-  barkParts.push(branch(new THREE.Vector3(0, -0.3, 0), trunkTop.clone().add(new THREE.Vector3(0, 0.3, 0)), trunkTop.length() + 0.3, 0.42, 0.26));
-  const leafLo = new THREE.Color(0.12, 0.26, 0.1);
-  const leafHi = new THREE.Color(0.42, 0.62, 0.26);
-  const nb = 4;
-  for (let b = 0; b < nb; b++) {
-    const az = (b / nb) * Math.PI * 2 + rnd() * 0.7;
-    const startY = 2.9 + rnd() * 1.5;
-    const start = new THREE.Vector3(trunkTop.x * (startY / 4.6), startY, trunkTop.z * (startY / 4.6));
-    const tilt = 0.75 + rnd() * 0.45;
-    const dir = new THREE.Vector3(Math.cos(az) * Math.sin(tilt), Math.cos(tilt), Math.sin(az) * Math.sin(tilt));
-    const len = 2.6 + rnd() * 1.6;
-    barkParts.push(branch(start, dir, len, 0.17, 0.07));
-    const tip = start.clone().addScaledVector(dir, len);
-    // twig fork
-    const dir2 = dir.clone().add(new THREE.Vector3((rnd() - 0.5) * 0.8, 0.5, (rnd() - 0.5) * 0.8)).normalize();
-    const mid = start.clone().addScaledVector(dir, len * 0.6);
-    barkParts.push(branch(mid, dir2, len * 0.55, 0.08, 0.035));
-    for (const c of [tip, mid.clone().addScaledVector(dir2, len * 0.55)]) {
-      const r = 1.5 + rnd() * 0.9;
-      const blob = jitterBlob(new THREE.IcosahedronGeometry(r, 1), rnd, 0.32);
-      blob.scale(1, 0.72, 1);
-      blob.translate(c.x, c.y + 0.3, c.z);
-      leafParts.push(prepGeo(blob, leafLo, leafHi));
+
+  // Flared root buttress + crooked gnarled trunk in two segments
+  const midTrunk = new THREE.Vector3(0.14, 2.3, -0.08);
+  const trunkTop = new THREE.Vector3(0.28, 4.9, 0.12);
+  barkParts.push(branch(new THREE.Vector3(0, -0.35, 0), midTrunk.clone().add(new THREE.Vector3(0, 0.35, 0)), midTrunk.length() + 0.35, 0.48, 0.32));
+  barkParts.push(branch(midTrunk, trunkTop.clone().sub(midTrunk), trunkTop.distanceTo(midTrunk), 0.32, 0.22));
+
+  const crownCenter = new THREE.Vector3(trunkTop.x, trunkTop.y + 1.3, trunkTop.z);
+  const leafLo = new THREE.Color(0.56, 0.60, 0.50);
+  const leafHi = new THREE.Color(1.0, 1.0, 0.94);
+
+  const addCanopyCluster = (pos: THREE.Vector3, size: number) => {
+    // 3 intersecting angled botanical leaf cards per bough hub (airy silhouette, zero spheres!)
+    for (let k = 0; k < 3; k++) {
+      const ry = (k / 3) * Math.PI + rnd() * 0.45;
+      const tx = (rnd() - 0.5) * 0.65 + (k === 2 ? 0.68 : 0.2);
+      const tz = (rnd() - 0.5) * 0.55;
+      leafParts.push(
+        makeBotanicalCard(
+          pos.clone().add(new THREE.Vector3((rnd() - 0.5) * 0.4, (rnd() - 0.5) * 0.35, (rnd() - 0.5) * 0.4)),
+          size * (0.95 + rnd() * 0.25),
+          size * (0.85 + rnd() * 0.22),
+          ry,
+          tx,
+          tz,
+          crownCenter,
+          leafLo,
+          leafHi,
+        ),
+      );
     }
+  };
+
+  const nb = 5;
+  for (let b = 0; b < nb; b++) {
+    const az = (b / nb) * Math.PI * 2 + rnd() * 0.55;
+    const startY = 2.8 + rnd() * 1.7;
+    const frac = startY / 4.9;
+    const start = new THREE.Vector3(trunkTop.x * frac, startY, trunkTop.z * frac);
+    const tilt = 0.72 + rnd() * 0.42;
+    const dir = new THREE.Vector3(Math.cos(az) * Math.sin(tilt), Math.cos(tilt), Math.sin(az) * Math.sin(tilt));
+    const len = 2.5 + rnd() * 1.5;
+    barkParts.push(branch(start, dir, len, 0.16, 0.065));
+    const tip = start.clone().addScaledVector(dir, len);
+
+    const dir2 = dir.clone().add(new THREE.Vector3((rnd() - 0.5) * 0.85, 0.48, (rnd() - 0.5) * 0.85)).normalize();
+    const mid = start.clone().addScaledVector(dir, len * 0.56);
+    barkParts.push(branch(mid, dir2, len * 0.58, 0.08, 0.032));
+    const tip2 = mid.clone().addScaledVector(dir2, len * 0.58);
+
+    addCanopyCluster(tip, 3.1 + rnd() * 0.9);
+    addCanopyCluster(tip2, 2.6 + rnd() * 0.8);
   }
-  const crown = jitterBlob(new THREE.IcosahedronGeometry(2.4, 1), rnd, 0.3);
-  crown.scale(1.1, 0.78, 1.1);
-  crown.translate(trunkTop.x, trunkTop.y + 1.6, trunkTop.z);
-  leafParts.push(prepGeo(crown, leafLo, leafHi));
+
+  // Crown apex botanical clusters
+  addCanopyCluster(trunkTop.clone().add(new THREE.Vector3(0, 1.5, 0)), 3.8);
+  addCanopyCluster(trunkTop.clone().add(new THREE.Vector3(0.5, 2.3, -0.4)), 3.0);
+
   return {
     bark: mergeGeometries(barkParts.map((g) => prepGeo(g, barkCol)))!,
     leaves: mergeGeometries(leafParts)!,
@@ -1135,32 +1670,70 @@ function buildBroadleafTree(rnd: () => number): { bark: THREE.BufferGeometry; le
 }
 
 function buildConiferTree(rnd: () => number): { bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry } {
-  const barkCol = new THREE.Color(0.7, 0.64, 0.6);
-  const trunk = branch(new THREE.Vector3(0, -0.3, 0), new THREE.Vector3(0, 1, 0), 12.2, 0.36, 0.1);
-  const tiers: THREE.BufferGeometry[] = [];
-  const lo = new THREE.Color(0.06, 0.18, 0.09);
-  const hi = new THREE.Color(0.22, 0.4, 0.2);
-  const n = 5;
-  for (let i = 0; i < n; i++) {
-    const t = i / (n - 1);
-    const r = 3.3 - t * 2.3 + rnd() * 0.25;
-    const hgt = 3.6 - t * 1.2;
-    const cone = new THREE.ConeGeometry(r, hgt, 10, 2, true);
-    // droop the skirt edge for a layered, weighted bough silhouette
-    const p = cone.attributes.position as THREE.BufferAttribute;
-    for (let k = 0; k < p.count; k++) {
-      const y = p.getY(k);
-      if (y < -hgt * 0.45) {
-        const a = Math.atan2(p.getZ(k), p.getX(k));
-        p.setY(k, y - 0.25 - Math.sin(a * 5 + i) * 0.18);
+  const barkCol = new THREE.Color(0.74, 0.68, 0.62);
+  const barkParts: THREE.BufferGeometry[] = [];
+  barkParts.push(branch(new THREE.Vector3(0, -0.35, 0), new THREE.Vector3(0, 1, 0), 12.8, 0.36, 0.07));
+
+  const boughPos: number[] = [];
+  const boughCol: number[] = [];
+  const boughUv: number[] = [];
+  const boughNrm: number[] = [];
+  const lo = new THREE.Color(0.50, 0.56, 0.48);
+  const hi = new THREE.Color(0.98, 1.0, 0.92);
+
+  // 7 ascending whorls of arched, drooping pine/cedar needle bough cards (zero cones!)
+  const tiers = 7;
+  for (let i = 0; i < tiers; i++) {
+    const t = i / (tiers - 1);
+    const yBase = 2.6 + t * 9.0;
+    const boughs = i < 4 ? 6 : 5;
+    const bLen = (3.6 - t * 2.55) * (0.9 + rnd() * 0.22);
+    const bWid = bLen * 0.78;
+    for (let b = 0; b < boughs; b++) {
+      const ang = (b / boughs) * Math.PI * 2 + i * 0.62 + (rnd() - 0.5) * 0.35;
+      const dir = new THREE.Vector3(Math.cos(ang), 0, Math.sin(ang));
+      const side = new THREE.Vector3(-dir.z, 0, dir.x);
+      const droop = 0.65 - t * 0.42;
+      const p0 = dir.clone().multiplyScalar(0.12).setY(yBase);
+      const p1 = dir.clone().multiplyScalar(bLen * 0.52).setY(yBase - droop * 0.35 + t * 0.22);
+      const p2 = dir.clone().multiplyScalar(bLen).setY(yBase - droop + t * 0.16);
+
+      const startIdx = boughPos.length / 3;
+      pushQuadStrip(boughPos, boughCol, [p0, p1, p2], [bWid * 0.72, bWid, bWid * 0.88], side, lo, hi, boughUv);
+      const endIdx = boughPos.length / 3;
+      const nrmVec = dir.clone().multiplyScalar(0.45).setY(0.89).normalize();
+      for (let v = startIdx; v < endIdx; v++) {
+        boughNrm.push(nrmVec.x, nrmVec.y, nrmVec.z);
       }
     }
-    cone.computeVertexNormals();
-    cone.rotateY(rnd() * Math.PI);
-    cone.translate(0, 3.2 + t * 7.4, 0);
-    tiers.push(prepGeo(cone, lo, hi));
   }
-  return { bark: prepGeo(trunk, barkCol), leaves: mergeGeometries(tiers)! };
+
+  // Crossed apical leader bough cards at the tree crown
+  for (let k = 0; k < 2; k++) {
+    const a = k * Math.PI * 0.5 + rnd() * 0.5;
+    const side = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+    const startIdx = boughPos.length / 3;
+    pushQuadStrip(
+      boughPos,
+      boughCol,
+      [new THREE.Vector3(0, 11.2, 0), new THREE.Vector3(0, 13.6, 0)],
+      [1.35, 0.95],
+      side,
+      lo,
+      hi,
+      boughUv,
+    );
+    const endIdx = boughPos.length / 3;
+    for (let v = startIdx; v < endIdx; v++) boughNrm.push(0, 1, 0);
+  }
+
+  const leaves = new THREE.BufferGeometry();
+  leaves.setAttribute('position', new THREE.Float32BufferAttribute(boughPos, 3));
+  leaves.setAttribute('color', new THREE.Float32BufferAttribute(boughCol, 3));
+  leaves.setAttribute('uv', new THREE.Float32BufferAttribute(boughUv, 2));
+  leaves.setAttribute('normal', new THREE.Float32BufferAttribute(boughNrm, 3));
+
+  return { bark: mergeGeometries(barkParts.map((g) => prepGeo(g, barkCol)))!, leaves };
 }
 
 function applyCanopySway(mat: THREE.MeshStandardMaterial, shared: TythonSharedUniforms, strength: number, key: string): void {
@@ -1176,7 +1749,7 @@ function applyCanopySway(mat: THREE.MeshStandardMaterial, shared: TythonSharedUn
         #else
           vec3 tyO = vec3(0.0);
         #endif
-        float tyH = max(transformed.y - 2.0, 0.0) / 10.0;
+        float tyH = max(transformed.y - 1.4, 0.0) / 10.0;
         float tyB = sin(uTime * 1.25 + tyO.x * 0.05 + tyO.z * 0.07) * 0.7 + sin(uTime * 2.9 + tyO.x * 0.11 + transformed.y * 0.6) * 0.3;
         transformed.x += tyB * ${strength.toFixed(3)} * tyH * tyH * 10.0;
         transformed.z += tyB * ${(strength * 0.55).toFixed(3)} * tyH * tyH * 10.0;`,
@@ -1186,7 +1759,7 @@ function applyCanopySway(mat: THREE.MeshStandardMaterial, shared: TythonSharedUn
   protectCustomShaderMaterial(mat);
 }
 
-/** Replace cone/sphere forests with instanced multi-branch broadleaf + tiered conifer trees (2 draw calls each). */
+/** Instanced botanical multi-card broadleaf & tiered conifer trees (2 draw calls each, alpha-cutout canopy cards, gentle wind sway). */
 export function buildTythonTrees(
   transforms: THREE.Matrix4[],
   heights: number[],
@@ -1196,39 +1769,484 @@ export function buildTythonTrees(
 ): THREE.Object3D[] {
   const barkTex = makeBarkTexture(rnd);
   barkTex.repeat.set(2, 3);
-  const leafTex = makeLeafTexture(rnd);
-  leafTex.repeat.set(3, 3);
+  const broadleafTex = makeBroadleafCanopyTexture(rnd);
+  const coniferTex = makeConiferBoughTexture(rnd);
+
   const barkMat = new THREE.MeshStandardMaterial({ map: barkTex, vertexColors: true, roughness: 0.94, metalness: 0.0 });
   protectCustomShaderMaterial(barkMat);
-  const leafMat = new THREE.MeshStandardMaterial({ map: leafTex, vertexColors: true, roughness: 0.82, metalness: 0.0 });
-  applyCanopySway(leafMat, shared, 0.05, 'tython-canopy-sway-v1');
-  const coniferLeafMat = new THREE.MeshStandardMaterial({ map: leafTex, vertexColors: true, roughness: 0.86, metalness: 0.0, side: THREE.DoubleSide });
-  applyCanopySway(coniferLeafMat, shared, 0.03, 'tython-conifer-sway-v1');
+  const leafMat = new THREE.MeshStandardMaterial({
+    map: broadleafTex,
+    alphaTest: 0.46,
+    vertexColors: true,
+    roughness: 0.86,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
+  });
+  applyCanopySway(leafMat, shared, 0.048, 'tython-canopy-sway-v2');
+  const coniferLeafMat = new THREE.MeshStandardMaterial({
+    map: coniferTex,
+    alphaTest: 0.46,
+    vertexColors: true,
+    roughness: 0.88,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
+  });
+  applyCanopySway(coniferLeafMat, shared, 0.032, 'tython-conifer-sway-v2');
 
   const broad = buildBroadleafTree(rnd);
   const conif = buildConiferTree(rnd);
   const broadIdx: number[] = [];
   const conifIdx: number[] = [];
   for (let i = 0; i < transforms.length; i++) {
-    if (heights[i] > 44 || (heights[i] > 30 && rnd() < 0.4)) conifIdx.push(i);
+    if (heights[i] > 44 || (heights[i] > 30 && rnd() < 0.42)) conifIdx.push(i);
     else broadIdx.push(i);
   }
+
+  const broadPalette = [
+    new THREE.Color(0.92, 0.95, 0.85),
+    new THREE.Color(0.84, 0.88, 0.78),
+    new THREE.Color(0.98, 0.90, 0.74),
+    new THREE.Color(0.82, 0.86, 0.72),
+  ];
+  const conifPalette = [
+    new THREE.Color(0.88, 0.94, 0.88),
+    new THREE.Color(0.78, 0.86, 0.80),
+    new THREE.Color(0.92, 0.92, 0.82),
+  ];
+
   const out: THREE.Object3D[] = [];
-  const make = (geo: THREE.BufferGeometry, mat: THREE.Material, idx: number[], shadow: boolean) => {
+  const make = (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    idx: number[],
+    shadow: boolean,
+    palette?: THREE.Color[],
+  ) => {
     if (idx.length === 0) return;
     const m = new THREE.InstancedMesh(geo, mat, idx.length);
-    for (let k = 0; k < idx.length; k++) m.setMatrixAt(k, transforms[idx[k]]);
+    for (let k = 0; k < idx.length; k++) {
+      m.setMatrixAt(k, transforms[idx[k]]);
+      if (palette) m.setColorAt(k, palette[Math.floor(rnd() * palette.length)]);
+    }
     m.instanceMatrix.needsUpdate = true;
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
     m.castShadow = shadow && !isMobile;
     m.receiveShadow = true;
     m.computeBoundingSphere();
     out.push(m);
   };
   make(broad.bark, barkMat, broadIdx, false);
-  make(broad.leaves, leafMat, broadIdx, true);
+  make(broad.leaves, leafMat, broadIdx, true, broadPalette);
   make(conif.bark, barkMat, conifIdx, false);
-  make(conif.leaves, coniferLeafMat, conifIdx, true);
+  make(conif.leaves, coniferLeafMat, conifIdx, true, conifPalette);
   return out;
+}
+
+/** Instanced botanical highland scrub / heather bushes using alpha-cutout foliage cards (zero spheres/icosahedrons). */
+export function buildTythonScrubBushes(
+  transforms: THREE.Matrix4[],
+  shared: TythonSharedUniforms,
+  isMobile: boolean,
+  rnd: () => number,
+): THREE.InstancedMesh | null {
+  if (transforms.length === 0) return null;
+  const tex = makeScrubBushTexture(rnd);
+  const pos: number[] = [];
+  const col: number[] = [];
+  const uvs: number[] = [];
+  const cLo = new THREE.Color(0.58, 0.60, 0.52);
+  const cHi = new THREE.Color(1.0, 0.98, 0.92);
+  const cards = 5;
+  for (let c = 0; c < cards; c++) {
+    const a = (c / cards) * Math.PI * 2 + rnd() * 0.4;
+    const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+    const side = new THREE.Vector3(-dir.z, 0, dir.x);
+    const w = 1.25 + rnd() * 0.45;
+    const h = 0.95 + rnd() * 0.45;
+    const lean = 0.24 + rnd() * 0.24;
+    const pts = [
+      dir.clone().multiplyScalar(0.08).setY(0),
+      dir.clone().multiplyScalar(lean * 0.55).setY(h * 0.52),
+      dir.clone().multiplyScalar(lean).setY(h),
+    ];
+    pushQuadStrip(pos, col, pts, [w * 0.82, w, w * 0.96], side, cLo, cHi, uvs);
+  }
+  const geo = finishGeo(pos, col, uvs);
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    alphaTest: 0.46,
+    vertexColors: true,
+    roughness: 0.9,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = shared.uTime;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nuniform float uTime;`)
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec3 sbO = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+        #else
+          vec3 sbO = vec3(0.0);
+        #endif
+        float sbH = max(transformed.y, 0.0);
+        float sbW = sin(uTime * 1.55 + sbO.x * 0.14 + sbO.z * 0.11) * 0.08 * sbH * sbH;
+        transformed.x += sbW;
+        transformed.z += sbW * 0.55;`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'tython-scrub-bush-v1';
+  protectCustomShaderMaterial(mat);
+
+  const palette = [
+    new THREE.Color(0.90, 0.92, 0.80),
+    new THREE.Color(0.80, 0.84, 0.72),
+    new THREE.Color(0.96, 0.88, 0.72),
+    new THREE.Color(0.76, 0.80, 0.70),
+  ];
+  const mesh = new THREE.InstancedMesh(geo, mat, transforms.length);
+  for (let i = 0; i < transforms.length; i++) {
+    mesh.setMatrixAt(i, transforms[i]);
+    mesh.setColorAt(i, palette[Math.floor(rnd() * palette.length)]);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.castShadow = !isMobile;
+  mesh.receiveShadow = true;
+  mesh.computeBoundingSphere();
+  return mesh;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Weathered Tython Sanctuary PBR materials & World-Between-Worlds vertical cloth banners
+// ---------------------------------------------------------------------------------------------
+
+let _cachedMetalTex: THREE.Texture | null = null;
+let _cachedTimberTex: THREE.Texture | null = null;
+let _cachedCanvasTex: THREE.Texture | null = null;
+
+function getWeatheredMetalTexture(): THREE.Texture {
+  if (_cachedMetalTex) return _cachedMetalTex;
+  let s = 4219;
+  const rnd = () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+  _cachedMetalTex = canvasTexture((ctx, w, h) => {
+    ctx.fillStyle = '#8b9094';
+    ctx.fillRect(0, 0, w, h);
+    // Brushed horizontal grain & panel seams
+    for (let i = 0; i < 420; i++) {
+      const y = rnd() * h;
+      const v = 112 + Math.floor(rnd() * 48);
+      ctx.fillStyle = `rgba(${v},${v + 2},${v + 4},${0.08 + rnd() * 0.12})`;
+      ctx.fillRect(0, y, w, 1 + rnd() * 2);
+    }
+    // Panel seam grid + weathered edge grime
+    ctx.strokeStyle = 'rgba(34, 38, 42, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(4, 4, w - 8, h * 0.5 - 6);
+    ctx.strokeRect(4, h * 0.5 + 2, w - 8, h * 0.5 - 6);
+    // Corner rivets & highland dust patina
+    ctx.fillStyle = 'rgba(42, 46, 50, 0.65)';
+    for (const rx of [14, w - 14]) {
+      for (const ry of [14, h * 0.5 - 12, h * 0.5 + 12, h - 14]) {
+        ctx.beginPath();
+        ctx.arc(rx, ry, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    for (let i = 0; i < 95; i++) {
+      ctx.fillStyle = `rgba(88, 82, 68, ${0.06 + rnd() * 0.12})`;
+      ctx.fillRect(rnd() * w, rnd() * h, 8 + rnd() * 26, 6 + rnd() * 22);
+    }
+  }, 256, 256);
+  _cachedMetalTex.repeat.set(2, 2);
+  return _cachedMetalTex;
+}
+
+function getWeatheredTimberTexture(): THREE.Texture {
+  if (_cachedTimberTex) return _cachedTimberTex;
+  let s = 9137;
+  const rnd = () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+  _cachedTimberTex = canvasTexture((ctx, w, h) => {
+    ctx.fillStyle = '#5c4a38';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 280; i++) {
+      const x = rnd() * w;
+      const sh = 48 + Math.floor(rnd() * 44);
+      ctx.strokeStyle = `rgba(${sh + 22},${sh + 11},${sh - 2},${0.22 + rnd() * 0.36})`;
+      ctx.lineWidth = 1 + rnd() * 2.5;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      let cx = x;
+      for (let y = 0; y <= h; y += 20) {
+        cx += (rnd() - 0.5) * 4;
+        ctx.lineTo(cx, y);
+      }
+      ctx.stroke();
+    }
+    // Weathered plank joints & subtle moss wear
+    ctx.strokeStyle = 'rgba(28, 22, 16, 0.45)';
+    ctx.lineWidth = 2;
+    for (let p = 1; p < 4; p++) {
+      ctx.beginPath();
+      ctx.moveTo((w / 4) * p, 0);
+      ctx.lineTo((w / 4) * p, h);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 55; i++) {
+      ctx.fillStyle = `rgba(76, 92, 56, ${0.08 + rnd() * 0.14})`;
+      ctx.fillRect(rnd() * w, rnd() * h, 8 + rnd() * 20, 6 + rnd() * 14);
+    }
+  }, 256, 256);
+  _cachedTimberTex.repeat.set(2, 2);
+  return _cachedTimberTex;
+}
+
+function getWeatheredCanvasTexture(): THREE.Texture {
+  if (_cachedCanvasTex) return _cachedCanvasTex;
+  let s = 7723;
+  const rnd = () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+  _cachedCanvasTex = canvasTexture((ctx, w, h) => {
+    ctx.fillStyle = '#8b8878';
+    ctx.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y += 4) {
+      ctx.fillStyle = y % 8 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.07)';
+      ctx.fillRect(0, y, w, 2);
+    }
+    for (let x = 0; x < w; x += 4) {
+      ctx.fillStyle = x % 8 === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.06)';
+      ctx.fillRect(x, 0, 2, h);
+    }
+    for (let i = 0; i < 120; i++) {
+      ctx.fillStyle = `rgba(74, 70, 56, ${0.06 + rnd() * 0.12})`;
+      ctx.fillRect(rnd() * w, rnd() * h, 10 + rnd() * 28, 10 + rnd() * 28);
+    }
+  }, 256, 256);
+  _cachedCanvasTex.repeat.set(2, 2);
+  return _cachedCanvasTex;
+}
+
+/** Tri-planar weathered granite/sandstone masonry material with lichen/moss patina & micro-relief bump (zero untextured flat blocks). */
+export function createTythonWeatheredStoneMaterial(
+  tintHex = 0xa8a498,
+  scale = 0.24,
+  mossStrength = 0.55,
+): THREE.MeshStandardMaterial {
+  const uGranite = getTerrainPhotoUniform('tython_granite');
+  const mat = new THREE.MeshStandardMaterial({
+    color: tintHex,
+    roughness: 0.88,
+    metalness: 0.05,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTexGranite = uGranite;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vArchW;\nvarying vec3 vArchN;`)
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vArchW = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vArchN = normalize(mat3(modelMatrix) * objectNormal);`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uTexGranite;
+        varying vec3 vArchW;
+        varying vec3 vArchN;
+        ${NOISE2_GLSL}`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float archMicro = 0.5;
+        {
+          vec3 Nw = normalize(vArchN);
+          vec3 bw = pow(abs(Nw), vec3(4.0));
+          bw /= (bw.x + bw.y + bw.z + 1e-4);
+          vec3 g1 = texture2D(uTexGranite, vArchW.zy * ${scale.toFixed(3)}).rgb * bw.x
+            + texture2D(uTexGranite, vArchW.xz * ${scale.toFixed(3)}).rgb * bw.y
+            + texture2D(uTexGranite, vArchW.xy * ${scale.toFixed(3)}).rgb * bw.z;
+          float patina = tyNoise2(vArchW.xz * 0.45 + vArchW.y * 0.28);
+          float mortar = smoothstep(0.03, 0.08, abs(fract(vArchW.y * 0.85) - 0.5));
+          vec3 stCol = diffuseColor.rgb * g1 * (0.95 + 0.38 * patina) * mix(0.76, 1.0, mortar);
+          float moss = smoothstep(0.55, 0.90, Nw.y) * smoothstep(0.38, 0.78, patina) * ${mossStrength.toFixed(2)};
+          stCol = mix(stCol, vec3(0.28, 0.34, 0.21) * (0.78 + 0.44 * g1.g), moss);
+          diffuseColor.rgb = stCol;
+          archMicro = dot(g1, vec3(0.299, 0.587, 0.114)) * mix(0.65, 1.0, mortar);
+        }`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          vec3 sigS = dFdx(-vViewPosition);
+          vec3 sigT = dFdy(-vViewPosition);
+          vec3 r1 = cross(sigT, normal);
+          vec3 r2 = cross(normal, sigS);
+          float det = dot(sigS, r1);
+          if (abs(det) > 1e-8) {
+            vec3 grad = sign(det) * (dFdx(archMicro) * r1 + dFdy(archMicro) * r2);
+            normal = normalize(abs(det) * normal - 0.36 * grad);
+          }
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => `tython-arch-stone-${scale.toFixed(2)}-${mossStrength.toFixed(2)}`;
+  protectCustomShaderMaterial(mat);
+  return mat;
+}
+
+export function createTythonWeatheredMetalMaterial(
+  tintHex = 0x5d646b,
+  roughness = 0.56,
+  metalness = 0.58,
+): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    color: tintHex,
+    map: getWeatheredMetalTexture(),
+    roughness,
+    metalness,
+  });
+  protectCustomShaderMaterial(mat);
+  return mat;
+}
+
+export function createTythonWeatheredTimberMaterial(tintHex = 0x9e8c78): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    color: tintHex,
+    map: getWeatheredTimberTexture(),
+    roughness: 0.86,
+    metalness: 0.04,
+  });
+  protectCustomShaderMaterial(mat);
+  return mat;
+}
+
+export function createTythonWeatheredCanvasMaterial(tintHex = 0x767864): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    color: tintHex,
+    map: getWeatheredCanvasTexture(),
+    roughness: 0.90,
+    metalness: 0.02,
+  });
+  protectCustomShaderMaterial(mat);
+  return mat;
+}
+
+let _wbwClothMat: THREE.MeshStandardMaterial | null = null;
+let _wbwClothMatTimeRef: { value: number } | null = null;
+let _wbwMetalMat: THREE.MeshStandardMaterial | null = null;
+let _wbwBronzeMat: THREE.MeshStandardMaterial | null = null;
+let _wbwStoneMat: THREE.MeshStandardMaterial | null = null;
+
+/** Shared animated cloth material textured with `assets/terrain/wbw_banner.jpg` (ClampToEdgeWrapping, gentle wind wave). */
+export function getTythonWbwBannerClothMaterial(shared: TythonSharedUniforms): THREE.MeshStandardMaterial {
+  if (_wbwClothMat && _wbwClothMatTimeRef === shared.uTime) return _wbwClothMat;
+  const tex = getWbwBannerTexture();
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    color: 0xf4f0e6,
+    roughness: 0.78,
+    metalness: 0.05,
+    side: THREE.DoubleSide,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = shared.uTime;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nuniform float uTime;`)
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        float bPin = clamp(1.0 - uv.y, 0.0, 1.0);
+        float bPinW = bPin * bPin;
+        vec3 bOrigin = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        float bPh = bOrigin.x * 0.17 + bOrigin.z * 0.13;
+        float bWave1 = sin(uTime * 1.85 + uv.y * 4.4 + uv.x * 2.2 + bPh) * 0.14;
+        float bWave2 = sin(uTime * 3.10 - uv.y * 6.5 + uv.x * 3.8 + bPh * 1.4) * 0.045;
+        float bBillow = (0.065 + 0.045 * sin(uTime * 0.92 + bPh)) * bPin;
+        transformed.z += (bWave1 + bWave2 + bBillow) * bPinW;
+        transformed.x += sin(uTime * 1.42 + uv.y * 3.1 + bPh) * 0.032 * bPinW;`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'tython-wbw-banner-cloth-v1';
+  protectCustomShaderMaterial(mat);
+  _wbwClothMat = mat;
+  _wbwClothMatTimeRef = shared.uTime;
+  return mat;
+}
+
+export interface WbwBannerOptions {
+  width?: number;
+  height?: number;
+  poleHeight?: number;
+  yaw?: number;
+}
+
+/** Build a dignified World-Between-Worlds vertical Jedi banner standard (stone plinth, weathered pole, crossbeam finials & animated cloth). */
+export function buildTythonWbwBanner(
+  shared: TythonSharedUniforms,
+  opts: WbwBannerOptions = {},
+): THREE.Group {
+  const w = opts.width ?? 2.2;
+  const h = opts.height ?? 3.3;
+  const poleH = opts.poleHeight ?? 7.4;
+
+  if (!_wbwMetalMat) _wbwMetalMat = createTythonWeatheredMetalMaterial(0x444a52, 0.54, 0.62);
+  if (!_wbwBronzeMat) _wbwBronzeMat = createTythonWeatheredMetalMaterial(0x8e7d5e, 0.44, 0.68);
+  if (!_wbwStoneMat) _wbwStoneMat = createTythonWeatheredStoneMaterial(0x8c897e, 0.32, 0.58);
+  const clothMat = getTythonWbwBannerClothMaterial(shared);
+
+  const g = new THREE.Group();
+  // Carved highland stone plinth base
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.62, 0.72, 8), _wbwStoneMat);
+  plinth.position.y = 0.36;
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.34, 0.32, 8), _wbwBronzeMat);
+  collar.position.y = 0.84;
+
+  // Tapered weathered gunmetal vertical pole + top finial spear
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.135, poleH, 8), _wbwMetalMat);
+  pole.position.y = poleH * 0.5 + 0.4;
+  const finialTop = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), _wbwBronzeMat);
+  finialTop.scale.set(0.75, 1.55, 0.75);
+  finialTop.position.y = poleH + 0.62;
+
+  // Horizontal crossbeam mounted near top of pole (banner hangs cleanly centered below crossbeam)
+  const crossY = poleH - 0.35;
+  const crossLen = w + 0.48;
+  const cross = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.055, 0.055, crossLen, 8).rotateZ(Math.PI * 0.5),
+    _wbwBronzeMat,
+  );
+  cross.position.set(0, crossY, 0.16);
+  const capL = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), _wbwBronzeMat);
+  capL.position.set(-crossLen * 0.5, crossY, 0.16);
+  const capR = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), _wbwBronzeMat);
+  capR.position.set(crossLen * 0.5, crossY, 0.16);
+  // Short bracket offsetting crossbeam slightly forward of the pole so cloth drapes cleanly without Z-fighting
+  const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, 0.24), _wbwMetalMat);
+  bracket.position.set(0, crossY, 0.08);
+
+  // Subdivided vertical cloth banner (2:3 aspect matching 512x768 wbw_banner.jpg)
+  const clothGeo = new THREE.PlaneGeometry(w, h, 8, 16);
+  const cloth = new THREE.Mesh(clothGeo, clothMat);
+  cloth.position.set(0, crossY - h * 0.5 - 0.05, 0.18);
+
+  g.add(plinth, collar, pole, finialTop, cross, capL, capR, bracket, cloth);
+  if (opts.yaw !== undefined) g.rotation.y = opts.yaw;
+  return g;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1236,10 +2254,10 @@ export function buildTythonTrees(
 // ---------------------------------------------------------------------------------------------
 
 function makeBasaltRockMaterial(): THREE.MeshStandardMaterial {
-  const uBasalt = getTerrainPhotoUniform('sullust_basalt');
-  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.93, metalness: 0.02 });
+  const uGranite = getTerrainPhotoUniform('tython_granite');
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.91, metalness: 0.03 });
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uTexBasalt = uBasalt;
+    shader.uniforms.uTexGranite = uGranite;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vRkW;\nvarying vec3 vRkN;`)
       .replace(
@@ -1257,7 +2275,7 @@ function makeBasaltRockMaterial(): THREE.MeshStandardMaterial {
       .replace(
         '#include <common>',
         `#include <common>
-        uniform sampler2D uTexBasalt;
+        uniform sampler2D uTexGranite;
         varying vec3 vRkW;
         varying vec3 vRkN;
         ${NOISE2_GLSL}`,
@@ -1269,18 +2287,18 @@ function makeBasaltRockMaterial(): THREE.MeshStandardMaterial {
           vec3 Nw = normalize(vRkN);
           vec3 bw = pow(abs(Nw), vec3(4.0));
           bw /= (bw.x + bw.y + bw.z + 1e-4);
-          vec3 t = texture2D(uTexBasalt, vRkW.zy * 0.06).rgb * bw.x + texture2D(uTexBasalt, vRkW.xz * 0.06).rgb * bw.y + texture2D(uTexBasalt, vRkW.xy * 0.06).rgb * bw.z;
+          vec3 t = texture2D(uTexGranite, vRkW.zy * 0.065).rgb * bw.x + texture2D(uTexGranite, vRkW.xz * 0.065).rgb * bw.y + texture2D(uTexGranite, vRkW.xy * 0.065).rgb * bw.z;
           float strata = 0.5 + 0.5 * sin(vRkW.y * 1.6 + tyNoise2(vRkW.xz * 0.08) * 4.0);
           float wetBand = 1.0 - smoothstep(0.0, 3.5, vRkW.y);
-          float guano = smoothstep(0.8, 0.95, Nw.y) * smoothstep(8.0, 20.0, vRkW.y) * 0.5;
-          vec3 c = t * vec3(0.6, 0.6, 0.64) * (0.66 + 0.5 * strata);
+          float guano = smoothstep(0.8, 0.95, Nw.y) * smoothstep(8.0, 20.0, vRkW.y) * 0.45;
+          vec3 c = t * vec3(0.68, 0.68, 0.70) * (0.68 + 0.46 * strata);
           c *= mix(1.0, 0.45, wetBand);
-          c = mix(c, vec3(0.78, 0.78, 0.72), guano);
+          c = mix(c, vec3(0.76, 0.76, 0.70), guano);
           diffuseColor.rgb = c;
         }`,
       );
   };
-  mat.customProgramCacheKey = () => 'tython-basalt-stack-v1';
+  mat.customProgramCacheKey = () => 'tython-basalt-stack-v2';
   protectCustomShaderMaterial(mat);
   return mat;
 }
@@ -1496,7 +2514,7 @@ export function buildTythonRivers(
 // ---------------------------------------------------------------------------------------------
 
 function makeShoreStoneMaterial(shared: TythonSharedUniforms): THREE.MeshStandardMaterial {
-  const uStone = getTerrainPhotoUniform('tatooine_sandstone');
+  const uStone = getTerrainPhotoUniform('tython_granite');
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, metalness: 0.04 });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTexStone = uStone;

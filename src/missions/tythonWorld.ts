@@ -38,13 +38,20 @@ import {
   addTerrainValleyAO,
   buildTythonHeightField,
   buildTythonRivers,
+  buildTythonScrubBushes,
   buildTythonSeaStacks,
   buildTythonShoreDetails,
   buildTythonTrees,
+  buildTythonWbwBanner,
   createTythonFoliage,
   createTythonSharedUniforms,
   createTythonSky,
   createTythonWaterMaterial,
+  createTythonWeatheredCanvasMaterial,
+  createTythonWeatheredMetalMaterial,
+  createTythonWeatheredStoneMaterial,
+  createTythonWeatheredTimberMaterial,
+  getTythonWbwBannerClothMaterial,
   upgradeTythonTerrainMaterial,
   type TythonRiverSpec,
   type TythonSharedUniforms,
@@ -1833,11 +1840,15 @@ export class TythonWorld {
       p.respawnPoint.set(sx, tythonHeight(sx, sz), sz);
       this.startAtAtBossEncounter();
     } else {
-      // Spawn at Mace's Cliffside Sanctuary overlooking the bay & growing Rebel Base!
-      const sx = TYTHON_BASE_POS.x - 14;
-      const sz = TYTHON_BASE_POS.z + 14;
-      p.place(sx, sz, Math.PI * 1.12, tythonHeight(sx, sz) + 4);
-      p.respawnPoint.set(sx, tythonHeight(sx, sz), sz);
+      // Spawn on the unobstructed Sanctuary Southern Courtyard Terrace overlooking the WBW banners,
+      // weathered Sanctuary pavilion & fleet pads, granite highlands, and orbital sky vista.
+      const sx = TYTHON_BASE_POS.x;
+      const sz = TYTHON_BASE_POS.z + 34;
+      const sy = tythonFloorAt(sx, sz, TYTHON_BASE_POS.y + 4);
+      const spawnYaw = Math.PI * 0.96;
+      p.place(sx, sz, spawnYaw, sy + 2.5);
+      p.respawnPoint.set(sx, sy, sz);
+      this.game.cam.pitch = 0.14;
     }
   }
 
@@ -2028,14 +2039,18 @@ export class TythonWorld {
   }
 
   private fillTerrainVertexColors(pos: THREE.BufferAttribute, cols: Float32Array): void {
-    const cSand = new THREE.Color(0xc2b086);
-    const cGrass = new THREE.Color(0x4a5c3a);
-    const cForest = new THREE.Color(0x35482e);
-    const cOchre = new THREE.Color(0x7a6854);
-    const cCanyon = new THREE.Color(0x8e765c);
-    const cRock = new THREE.Color(0x4b525c);
-    const cVolc = new THREE.Color(0x2a242c);
-    const cSnow = new THREE.Color(0xdce6f0);
+    // Subtle near-neutral earthy/rocky/sage/heather modulation so photogrammetry PBR textures
+    // (tython_meadow, tython_granite, tython_forest) render with authentic natural hues, never flat green.
+    const cSand = new THREE.Color(0xc4b89e);
+    const cMeadow = new THREE.Color(0xa8a894);
+    const cSage = new THREE.Color(0x969e8a);
+    const cHeather = new THREE.Color(0xb09f88);
+    const cSoil = new THREE.Color(0x8c8472);
+    const cCourtyard = new THREE.Color(0xb2a896);
+    const cCanyon = new THREE.Color(0xbeb29c);
+    const cRock = new THREE.Color(0x82888e);
+    const cVolc = new THREE.Color(0x504952);
+    const cSnow = new THREE.Color(0xdce4ee);
     const tmpC = new THREE.Color();
 
     for (let i = 0; i < pos.count; i++) {
@@ -2043,35 +2058,41 @@ export class TythonWorld {
       const z = pos.getZ(i);
       const h = pos.getY(i);
 
+      const baseD = Math.hypot(x - TYTHON_BASE_POS.x, z - TYTHON_BASE_POS.z);
       const sithD = Math.hypot(x - TYTHON_SITH_TEMPLE_POS.x, z - TYTHON_SITH_TEMPLE_POS.z);
       const cliffD = Math.hypot(x - TYTHON_ATAT_CLIFF_POS.x, z - TYTHON_ATAT_CLIFF_POS.z);
       const seeD = Math.hypot(x - TYTHON_SEEING_STONE_POS.x, z - TYTHON_SEEING_STONE_POS.z);
+      const patchA = Math.sin(x * 0.0041 + z * 0.0033) * 0.5 + 0.5;
+      const patchB = Math.cos(x * 0.0078 - z * 0.0064 + 1.3) * 0.5 + 0.5;
 
-      if (h < 2.6) {
+      if (h < 2.8) {
         tmpC.copy(cSand);
       } else if (h < 18) {
-        tmpC.copy(cSand).lerp(cGrass, smoothstep(2.6, 12, h));
+        tmpC.copy(cSand).lerp(cMeadow, smoothstep(2.8, 12, h));
+        tmpC.lerp(cSage, patchA * 0.25);
       } else if (h < 68) {
-        const fMix = smoothstep(20, 50, h);
-        tmpC.copy(cGrass).lerp(cForest, fMix);
-        // Subtle ochre-brown highland ridges on outer continents matching orbital Tython palette
-        const arid = smoothstep(0.35, 0.85, Math.sin(x * 0.0022 + z * 0.0017) * 0.5 + 0.5);
-        if (Math.hypot(x, z) > 1050) tmpC.lerp(cOchre, arid * 0.58);
-      } else if (h < 118) {
-        tmpC.copy(cForest).lerp(cOchre, smoothstep(64, 96, h));
+        const elevMix = smoothstep(20, 54, h);
+        tmpC.copy(cMeadow).lerp(cSage, elevMix * 0.65);
+        tmpC.lerp(cHeather, smoothstep(0.35, 0.85, patchA) * 0.38);
+        tmpC.lerp(cSoil, smoothstep(0.45, 0.90, patchB) * 0.24);
+        if (Math.hypot(x, z) > 1050) tmpC.lerp(cHeather, smoothstep(0.3, 0.85, patchA) * 0.35);
+      } else if (h < 116) {
+        tmpC.copy(cSoil).lerp(cHeather, smoothstep(66, 98, h));
       } else {
-        tmpC.copy(cOchre).lerp(cSnow, smoothstep(118, 148, h));
+        tmpC.copy(cHeather).lerp(cSnow, smoothstep(116, 146, h));
       }
 
+      if (baseD < 68) {
+        tmpC.lerp(cCourtyard, (1 - smoothstep(22, 68, baseD)) * 0.55);
+      }
       if (seeD < 260) {
-        // Pale sandstone/granite Seeing Stone massif dotted with olive-sage scrub
-        tmpC.lerp(cCanyon, (1 - smoothstep(35, 260, seeD)) * 0.78);
+        tmpC.lerp(cCanyon, (1 - smoothstep(35, 260, seeD)) * 0.72);
       }
       if (sithD < 150) {
-        tmpC.lerp(cVolc, (1 - smoothstep(45, 150, sithD)) * 0.85);
+        tmpC.lerp(cVolc, (1 - smoothstep(45, 150, sithD)) * 0.82);
       }
       if (cliffD < 135) {
-        tmpC.lerp(cRock, (1 - smoothstep(45, 135, cliffD)) * 0.72);
+        tmpC.lerp(cRock, (1 - smoothstep(45, 135, cliffD)) * 0.68);
       }
 
       cols[i * 3] = tmpC.r;
@@ -2333,39 +2354,50 @@ export class TythonWorld {
     baseG.position.copy(TYTHON_BASE_POS);
     this.group.add(baseG);
 
-    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x767268, roughness: 0.84, metalness: 0.08 });
-    const timberMat = new THREE.MeshStandardMaterial({ color: 0x563d2a, roughness: 0.82, metalness: 0.05 });
-    const metalMat = new THREE.MeshStandardMaterial({ color: 0x5c6672, roughness: 0.44, metalness: 0.68 });
-    const padMat = new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.52, metalness: 0.58 });
+    const stoneMat = createTythonWeatheredStoneMaterial(0x9a968b, 0.24, 0.56);
+    const darkStoneMat = createTythonWeatheredStoneMaterial(0x6d706a, 0.28, 0.44);
+    const timberMat = createTythonWeatheredTimberMaterial(0x887460);
+    const metalMat = createTythonWeatheredMetalMaterial(0x5e666e, 0.50, 0.62);
+    const padMat = createTythonWeatheredMetalMaterial(0x3f464e, 0.58, 0.52);
+    const oliveDrabMat = createTythonWeatheredMetalMaterial(0x525a46, 0.68, 0.28);
+    const slateTrimMat = createTythonWeatheredMetalMaterial(0x3c4248, 0.56, 0.48);
+    const canvasMat = createTythonWeatheredCanvasMaterial(0x7c7966);
     const cyanGlow = new THREE.MeshBasicMaterial({ color: 0x5ce8ff });
-    const goldGlow = new THREE.MeshBasicMaterial({ color: 0xffd268 });
-    const rebelOrange = new THREE.MeshStandardMaterial({ color: 0xd4622a, roughness: 0.5, metalness: 0.2 });
+    const goldGlow = new THREE.MeshBasicMaterial({ color: 0xd9b86c });
 
     // 1. Mace's Cliffside Jedi Home (-34, 0, +12 relative to TYTHON_BASE_POS -> TYTHON_HOME_POS)
     const homeG = new THREE.Group();
     homeG.position.set(TYTHON_HOME_POS.x - TYTHON_BASE_POS.x, 0, TYTHON_HOME_POS.z - TYTHON_BASE_POS.z);
 
-    // Circular stone foundation + open sanctuary pavilion roof + timber pillars so player walks straight in!
-    const homeFloor = new THREE.Mesh(new THREE.CylinderGeometry(8.2, 8.8, 0.5, 16), stoneMat);
+    // Circular weathered stone foundation + open sanctuary pavilion roof + timber pillars so player walks straight in!
+    const homeFloor = new THREE.Mesh(new THREE.CylinderGeometry(8.2, 8.9, 0.55, 18), stoneMat);
     homeFloor.position.y = 0.25;
-    homeG.add(homeFloor);
+    homeFloor.receiveShadow = true;
+    const homeStep = new THREE.Mesh(new THREE.CylinderGeometry(8.9, 9.4, 0.24, 18), darkStoneMat);
+    homeStep.position.y = 0.1;
+    homeG.add(homeFloor, homeStep);
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + 0.28;
       // Leave front doorway clear on +X/+Z side
       const pil = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 4.4, 8), timberMat);
       pil.position.set(Math.cos(a) * 6.8, 2.4, Math.sin(a) * 6.8);
-      homeG.add(pil);
+      const pilBase = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.52, 0.45, 8), darkStoneMat);
+      pilBase.position.set(Math.cos(a) * 6.8, 0.65, Math.sin(a) * 6.8);
+      homeG.add(pil, pilBase);
     }
-    // Curved rear stone wall arc
+    // Curved rear weathered stone wall arc
+    const rearWallMat = createTythonWeatheredStoneMaterial(0x928e82, 0.26, 0.52);
+    rearWallMat.side = THREE.DoubleSide;
     const rearWall = new THREE.Mesh(
-      new THREE.CylinderGeometry(7.2, 7.2, 4.2, 12, 1, true, Math.PI * 0.75, Math.PI * 1.15),
-      stoneMat,
+      new THREE.CylinderGeometry(7.2, 7.2, 4.2, 14, 1, true, Math.PI * 0.75, Math.PI * 1.15),
+      rearWallMat,
     );
-    rearWall.material.side = THREE.DoubleSide;
     rearWall.position.y = 2.3;
     const roof = new THREE.Mesh(new THREE.ConeGeometry(9.4, 3.2, 12), timberMat);
     roof.position.y = 5.9;
-    homeG.add(rearWall, roof);
+    const roofCap = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 1.1, 0.65, 12), darkStoneMat);
+    roofCap.position.y = 7.45;
+    homeG.add(rearWall, roof, roofCap);
 
     // Physical Fallen-Order 3D Lightsaber Workbench inside Mace's Home!
     const benchBase = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.05, 1.15), metalMat);
@@ -2382,6 +2414,31 @@ export class TythonWorld {
     homeG.add(benchBase, benchTop, holoRing, this.workbenchHolocrystal);
     baseG.add(homeG);
 
+    // 1b. Always-visible Dignified World-Between-Worlds Sanctuary Courtyard & Avenue Banners
+    if (this.visShared) {
+      const sanctuaryBanners: readonly { x: number; z: number; yaw: number; w: number; h: number; poleH: number }[] = [
+        // Southern Courtyard Gate pair framing the unobstructed spawn overlook
+        { x: -7.5, z: 15.0, yaw: 0.16, w: 2.2, h: 3.3, poleH: 7.4 },
+        { x: 7.5, z: 15.0, yaw: -0.16, w: 2.2, h: 3.3, poleH: 7.4 },
+        // Northern Sanctuary Avenue pair flanking the path toward the fleet & Beacon Arch
+        { x: -10.5, z: -16.0, yaw: 0.12, w: 2.2, h: 3.3, poleH: 7.6 },
+        { x: 10.5, z: -16.0, yaw: -0.12, w: 2.2, h: 3.3, poleH: 7.6 },
+        // Mace's Home threshold standard
+        { x: -25.5, z: 16.5, yaw: 0.72, w: 1.9, h: 2.85, poleH: 6.8 },
+      ];
+      for (const b of sanctuaryBanners) {
+        const wy = tythonHeight(TYTHON_BASE_POS.x + b.x, TYTHON_BASE_POS.z + b.z) - TYTHON_BASE_POS.y;
+        const banner = buildTythonWbwBanner(this.visShared, {
+          width: b.w,
+          height: b.h,
+          poleHeight: b.poleH,
+          yaw: b.yaw,
+        });
+        banner.position.set(b.x, wy, b.z);
+        baseG.add(banner);
+      }
+    }
+
     // 2. Growing Rebel Base Tiers (0..7) with landing pads, bunkers, radar dish, turrets & playable starfighters!
     for (let tier = 0; tier <= 7; tier++) {
       const tg = new THREE.Group();
@@ -2392,11 +2449,12 @@ export class TythonWorld {
       const worldZ = TYTHON_BASE_POS.z + pz;
       const worldY = tythonHeight(worldX, worldZ);
 
-      // Landing pad deck + glowing perimeter ring
+      // Landing pad deck + subtle recessed perimeter ring
       const pad = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 9.4, 0.45, 18), padMat);
       pad.position.set(px, worldY - TYTHON_BASE_POS.y + 0.22, pz);
+      pad.receiveShadow = true;
       const padGlow = new THREE.Mesh(
-        new THREE.RingGeometry(7.2, 7.9, 28).rotateX(-Math.PI * 0.5),
+        new THREE.RingGeometry(7.2, 7.8, 28).rotateX(-Math.PI * 0.5),
         tier === 0 ? cyanGlow : goldGlow,
       );
       padGlow.position.set(px, worldY - TYTHON_BASE_POS.y + 0.48, pz);
@@ -2407,17 +2465,33 @@ export class TythonWorld {
         // Tier 1: Rebel Comm Relay Dish
         const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 1.1, 8.5, 8), metalMat);
         tower.position.set(16, 4.2, 16);
-        const dish = new THREE.Mesh(new THREE.ConeGeometry(3.2, 1.4, 14, 1, true), metalMat);
+        const towerBase = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.0, 1.1, 8), darkStoneMat);
+        towerBase.position.set(16, 0.55, 16);
+        const dish = new THREE.Mesh(new THREE.ConeGeometry(3.2, 1.4, 14, 1, true), slateTrimMat);
         dish.position.set(16, 8.8, 16);
         dish.rotation.x = Math.PI * 0.65;
-        tg.add(tower, dish);
+        tg.add(tower, towerBase, dish);
       } else if (tier === 2) {
-        // Tier 2: Rebel Supply Bunker, Fuel Tanks & Republic-Remnant AOTC Phase I Clone Honor Guards!
+        // Tier 2: Weathered Highland Stone & Durasteel Supply Bunker + Olive-Drab Crates + Clone Honor Guards!
         const bunker = new THREE.Mesh(new THREE.BoxGeometry(10, 4.2, 7), stoneMat);
         bunker.position.set(-18, 2.1, 14);
-        const stripe = new THREE.Mesh(new THREE.BoxGeometry(10.2, 0.5, 7.2), rebelOrange);
-        stripe.position.set(-18, 3.6, 14);
-        tg.add(bunker, stripe);
+        const roofCap = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.52, 7.5), slateTrimMat);
+        roofCap.position.set(-18, 4.35, 14);
+        const fascia = new THREE.Mesh(new THREE.BoxGeometry(10.24, 0.46, 7.24), oliveDrabMat);
+        fascia.position.set(-18, 3.55, 14);
+        const visor = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.55, 7.16), padMat);
+        visor.position.set(-18, 2.55, 14);
+        // Weathered olive-drab supply crates & dusty canvas cargo cases beside bunker
+        const crateA = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.1, 1.3), oliveDrabMat);
+        crateA.position.set(-12.2, 0.55, 12.2);
+        crateA.rotation.y = 0.18;
+        const crateB = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.9, 1.2), canvasMat);
+        crateB.position.set(-12.4, 1.52, 12.1);
+        crateB.rotation.y = -0.14;
+        const crateC = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.0, 1.4), slateTrimMat);
+        crateC.position.set(-23.8, 0.5, 15.6);
+        crateC.rotation.y = 0.32;
+        tg.add(bunker, roofCap, fascia, visor, crateA, crateB, crateC);
 
         const isMob = this.game.input.isMobile;
         const guardOffsets: [number, number, number][] = [
@@ -2436,16 +2510,23 @@ export class TythonWorld {
           this.cloneGuards.push({ skin: clone, baseYaw: gyaw });
         }
       } else if (tier === 3) {
-        // Tier 3: Command Shelter & Medbay Canopy
-        const cmd = new THREE.Mesh(new THREE.BoxGeometry(12, 4.8, 8.5), padMat);
+        // Tier 3: Weathered Durasteel Command Shelter & Dusty Canvas Medbay Canopy
+        const cmd = new THREE.Mesh(new THREE.BoxGeometry(12, 4.8, 8.5), darkStoneMat);
         cmd.position.set(34, 2.4, 8);
-        const beacon = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.3, 0.4), cyanGlow);
-        beacon.position.set(34, 4.9, 12.2);
-        tg.add(cmd, beacon);
+        const cmdRoof = new THREE.Mesh(new THREE.BoxGeometry(12.6, 0.55, 9.1), slateTrimMat);
+        cmdRoof.position.set(34, 4.95, 8);
+        const cmdTrim = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.38, 8.7), oliveDrabMat);
+        cmdTrim.position.set(34, 4.1, 8);
+        const awning = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.16, 3.2), canvasMat);
+        awning.position.set(34, 3.45, 13.6);
+        awning.rotation.x = 0.16;
+        const beacon = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.24, 0.28), cyanGlow);
+        beacon.position.set(34, 4.9, 12.55);
+        tg.add(cmd, cmdRoof, cmdTrim, awning, beacon);
       } else if (tier === 4) {
         // Tier 4: Perimeter Defense Turrets
         for (const tx of [-38, 44]) {
-          const baseT = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 2.3, 2.4, 10), metalMat);
+          const baseT = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 2.3, 2.4, 10), darkStoneMat);
           baseT.position.set(tx, 1.2, -14);
           const dome = new THREE.Mesh(new THREE.SphereGeometry(1.6, 12, 8), padMat);
           dome.position.set(tx, 2.6, -14);
@@ -2464,19 +2545,25 @@ export class TythonWorld {
         holo.position.set(0, 2.6, -22);
         tg.add(table, holo);
       } else if (tier === 6) {
-        // Tier 6: Rebel Alliance Banner Pylons & Sensor Array
-        for (const bx of [-14, 14]) {
-          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 9, 6), metalMat);
-          pole.position.set(bx, 4.5, 22);
-          const flag = new THREE.Mesh(new THREE.BoxGeometry(2.6, 3.6, 0.12), rebelOrange);
-          flag.position.set(bx + 1.3, 7.0, 22);
-          tg.add(pole, flag);
+        // Tier 6: Grand World-Between-Worlds Sanctuary Banner Standards
+        if (this.visShared) {
+          for (const bx of [-14, 14]) {
+            const wy = tythonHeight(TYTHON_BASE_POS.x + bx, TYTHON_BASE_POS.z + 22) - TYTHON_BASE_POS.y;
+            const std = buildTythonWbwBanner(this.visShared, {
+              width: 2.35,
+              height: 3.5,
+              poleHeight: 8.4,
+              yaw: bx < 0 ? 0.24 : -0.24,
+            });
+            std.position.set(bx, wy, 22);
+            tg.add(std);
+          }
         }
       } else if (tier === 7) {
-        // Tier 7: Grand Outpost Beacon Arch
-        const arch = new THREE.Mesh(new THREE.TorusGeometry(14, 0.65, 8, 28, Math.PI), metalMat);
+        // Tier 7: Grand Outpost Stone & Durasteel Beacon Arch
+        const arch = new THREE.Mesh(new THREE.TorusGeometry(14, 0.68, 8, 28, Math.PI), metalMat);
         arch.position.set(0, 0, -54);
-        const archGlow = new THREE.Mesh(new THREE.TorusGeometry(13.2, 0.18, 6, 28, Math.PI), goldGlow);
+        const archGlow = new THREE.Mesh(new THREE.TorusGeometry(13.2, 0.16, 6, 28, Math.PI), goldGlow);
         archGlow.position.set(0, 0, -54);
         tg.add(arch, archGlow);
       }
@@ -2508,8 +2595,8 @@ export class TythonWorld {
     g.position.copy(TYTHON_FIRST_TEMPLE_POS);
     this.group.add(g);
 
-    const mossyStone = new THREE.MeshStandardMaterial({ color: 0x626c58, roughness: 0.9, metalness: 0.06 });
-    const darkStone = new THREE.MeshStandardMaterial({ color: 0x424844, roughness: 0.88, metalness: 0.08 });
+    const mossyStone = createTythonWeatheredStoneMaterial(0x888f7e, 0.22, 0.72);
+    const darkStone = createTythonWeatheredStoneMaterial(0x5e645e, 0.28, 0.54);
     const glowCyan = new THREE.MeshBasicMaterial({ color: 0x72f2ff });
 
     // Ancient Jedi terraced stone courtyard + broken monolithic pillars
@@ -2974,9 +3061,8 @@ export class TythonWorld {
     const g = new THREE.Group();
     g.position.copy(TYTHON_SEEING_STONE_POS);
 
-    const sandstoneMat = new THREE.MeshStandardMaterial({ color: 0xb6a890, roughness: 0.92, metalness: 0.04 });
-    const darkGraniteMat = new THREE.MeshStandardMaterial({ color: 0x7e7464, roughness: 0.88, metalness: 0.08 });
-    const scrubMat = new THREE.MeshStandardMaterial({ color: 0x4b5e3b, roughness: 0.94, metalness: 0.0 });
+    const sandstoneMat = createTythonWeatheredStoneMaterial(0xb6aa94, 0.22, 0.32);
+    const darkGraniteMat = createTythonWeatheredStoneMaterial(0x80786a, 0.26, 0.42);
     const runeMat = new THREE.MeshBasicMaterial({
       color: 0x8ceeff,
       transparent: true,
@@ -3015,7 +3101,25 @@ export class TythonWorld {
       g.add(slab);
     }
 
-    // Rugged pale sandstone/granite boulders & Mediterranean olive-sage scrub bushes across the summit flanks
+    // Two weathered World-Between-Worlds banners flanking the Seeing Stone approach path
+    if (this.visShared) {
+      for (const bz of [-5.2, 5.2]) {
+        const bx = -16.5;
+        const by = tythonHeight(TYTHON_SEEING_STONE_POS.x + bx, TYTHON_SEEING_STONE_POS.z + bz) - TYTHON_SEEING_STONE_POS.y;
+        const bnr = buildTythonWbwBanner(this.visShared, {
+          width: 2.0,
+          height: 3.0,
+          poleHeight: 6.8,
+          yaw: -Math.PI * 0.5,
+        });
+        bnr.position.set(bx, by, bz);
+        g.add(bnr);
+      }
+    }
+
+    // Rugged pale sandstone/granite boulders & alpha-cutout botanical scrub bushes across the summit flanks
+    const scrubMatrices: THREE.Matrix4[] = [];
+    const scrubDummy = new THREE.Object3D();
     for (let i = 0; i < 34; i++) {
       const a = this.rnd() * Math.PI * 2;
       const r = 15 + this.rnd() * 34;
@@ -3030,11 +3134,20 @@ export class TythonWorld {
       g.add(boulder);
 
       if (i % 2 === 0) {
-        const bush = new THREE.Mesh(new THREE.IcosahedronGeometry(0.85 + this.rnd() * 0.9, 1), scrubMat);
-        bush.scale.set(1.2, 0.72, 1.15);
-        bush.position.set(bx + (this.rnd() - 0.5) * 3.5, by + 0.45, bz + (this.rnd() - 0.5) * 3.5);
-        g.add(bush);
+        const sbx = bx + (this.rnd() - 0.5) * 3.5;
+        const sbz = bz + (this.rnd() - 0.5) * 3.5;
+        const sby = tythonHeight(TYTHON_SEEING_STONE_POS.x + sbx, TYTHON_SEEING_STONE_POS.z + sbz) - TYTHON_SEEING_STONE_POS.y;
+        const sc = 0.85 + this.rnd() * 0.75;
+        scrubDummy.position.set(sbx, sby - 0.08, sbz);
+        scrubDummy.rotation.set(0, this.rnd() * Math.PI * 2, 0);
+        scrubDummy.scale.set(sc * 1.15, sc * 0.92, sc * 1.15);
+        scrubDummy.updateMatrix();
+        scrubMatrices.push(scrubDummy.matrix.clone());
       }
+    }
+    if (this.visShared && scrubMatrices.length > 0) {
+      const scrubMesh = buildTythonScrubBushes(scrubMatrices, this.visShared, this.game.input.isMobile, this.rnd);
+      if (scrubMesh) g.add(scrubMesh);
     }
 
     // Shimmering translucent pale-cyan/ice-blue Force energy beam pillar rising straight into the clouds
@@ -3087,10 +3200,12 @@ export class TythonWorld {
   }
 
   private buildImperialTowns(isMobile: boolean): void {
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x7a766e, roughness: 0.8, metalness: 0.12 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: 0x424a56, roughness: 0.6, metalness: 0.4 });
-    const impRedMat = new THREE.MeshBasicMaterial({ color: 0xff2834 });
-    const rebBlueMat = new THREE.MeshBasicMaterial({ color: 0x4ae0ff });
+    const wallMat = createTythonWeatheredStoneMaterial(0x88847a, 0.24, 0.42);
+    const roofMat = createTythonWeatheredMetalMaterial(0x464e58, 0.58, 0.46);
+    const impRedMat = createTythonWeatheredCanvasMaterial(0x7c282e);
+    const rebBannerMat = this.visShared
+      ? getTythonWbwBannerClothMaterial(this.visShared)
+      : createTythonWeatheredCanvasMaterial(0x526272);
 
     for (let idx = 0; idx < TYTHON_TOWN_SPECS.length; idx++) {
       const spec = TYTHON_TOWN_SPECS[idx];
@@ -3131,10 +3246,10 @@ export class TythonWorld {
       // Central flag pole & liberation beacon
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 14, 8), roofMat);
       pole.position.y = 7;
-      const impBanner = new THREE.Mesh(new THREE.BoxGeometry(3.2, 4.4, 0.14), impRedMat);
-      impBanner.position.set(1.7, 11.2, 0);
-      const rebBanner = new THREE.Mesh(new THREE.BoxGeometry(3.2, 4.4, 0.14), rebBlueMat);
-      rebBanner.position.set(1.7, 11.2, 0);
+      const impBanner = new THREE.Mesh(new THREE.BoxGeometry(3.0, 4.4, 0.12), impRedMat);
+      impBanner.position.set(1.6, 11.2, 0);
+      const rebBanner = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 4.35, 6, 12), rebBannerMat);
+      rebBanner.position.set(1.6, 11.2, 0);
       rebBanner.visible = false;
       const beaconBeam = new THREE.Mesh(
         new THREE.CylinderGeometry(0.8, 2.2, 95, 12, 1, true),
@@ -3183,12 +3298,14 @@ export class TythonWorld {
   }
 
   private buildImperialSpaceports(isMobile: boolean): void {
-    const padMat = new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.65, metalness: 0.45 });
-    const towerMat = new THREE.MeshStandardMaterial({ color: 0x525a66, roughness: 0.55, metalness: 0.52 });
-    const cargoMat = new THREE.MeshStandardMaterial({ color: 0x8e6b46, roughness: 0.78, metalness: 0.22 });
+    const padMat = createTythonWeatheredMetalMaterial(0x3f464f, 0.62, 0.46);
+    const towerMat = createTythonWeatheredMetalMaterial(0x525a66, 0.56, 0.52);
+    const cargoMat = createTythonWeatheredCanvasMaterial(0x5d624f);
     const glowCyan = new THREE.MeshBasicMaterial({ color: 0x62e8ff });
-    const impRedMat = new THREE.MeshBasicMaterial({ color: 0xff2834 });
-    const rebBlueMat = new THREE.MeshBasicMaterial({ color: 0x4ae0ff });
+    const impRedMat = createTythonWeatheredCanvasMaterial(0x7c282e);
+    const rebBannerMat = this.visShared
+      ? getTythonWbwBannerClothMaterial(this.visShared)
+      : createTythonWeatheredCanvasMaterial(0x526272);
 
     for (let idx = 0; idx < TYTHON_SPACEPORT_SPECS.length; idx++) {
       const spec = TYTHON_SPACEPORT_SPECS[idx];
@@ -3271,10 +3388,10 @@ export class TythonWorld {
       // Spaceport liberation flagpole & beacon
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 16, 8), towerMat);
       pole.position.set(0, 8, 12);
-      const impBanner = new THREE.Mesh(new THREE.BoxGeometry(3.8, 5.0, 0.16), impRedMat);
-      impBanner.position.set(2.0, 13.0, 12);
-      const rebBanner = new THREE.Mesh(new THREE.BoxGeometry(3.8, 5.0, 0.16), rebBlueMat);
-      rebBanner.position.set(2.0, 13.0, 12);
+      const impBanner = new THREE.Mesh(new THREE.BoxGeometry(3.4, 5.0, 0.14), impRedMat);
+      impBanner.position.set(1.9, 13.0, 12);
+      const rebBanner = new THREE.Mesh(new THREE.PlaneGeometry(3.3, 4.95, 6, 12), rebBannerMat);
+      rebBanner.position.set(1.9, 13.0, 12);
       rebBanner.visible = false;
       const beaconBeam = new THREE.Mesh(
         new THREE.CylinderGeometry(1.0, 2.8, 135, 12, 1, true),
@@ -3320,8 +3437,8 @@ export class TythonWorld {
   }
 
   private buildExtraPois(_isMobile: boolean): void {
-    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x8e8678, roughness: 0.88, metalness: 0.08 });
-    const darkMetal = new THREE.MeshStandardMaterial({ color: 0x383e48, roughness: 0.5, metalness: 0.65 });
+    const stoneMat = createTythonWeatheredStoneMaterial(0x969084, 0.22, 0.48);
+    const darkMetal = createTythonWeatheredMetalMaterial(0x3e444e, 0.52, 0.62);
 
     // 1. Crashed Republic Venator Wreckage half-buried in a western canyon
     const wreckG = new THREE.Group();

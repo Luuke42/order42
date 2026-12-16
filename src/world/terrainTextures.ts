@@ -4,17 +4,25 @@ export type TerrainPhotoKey =
   | 'tatooine_sand'
   | 'tatooine_sandstone'
   | 'hoth_snow'
-  | 'sullust_basalt';
+  | 'sullust_basalt'
+  | 'tython_meadow'
+  | 'tython_granite'
+  | 'tython_forest';
 
 const ALL_KEYS: readonly TerrainPhotoKey[] = [
   'tatooine_sand',
   'tatooine_sandstone',
   'hoth_snow',
   'sullust_basalt',
+  'tython_meadow',
+  'tython_granite',
+  'tython_forest',
 ];
 
 const _texCache: Partial<Record<TerrainPhotoKey, THREE.Texture>> = {};
 const _uniformCache: Partial<Record<TerrainPhotoKey, { value: THREE.Texture }>> = {};
+let _wbwBannerTex: THREE.Texture | null = null;
+let _wbwBannerLoaded = false;
 let _placeholder: THREE.DataTexture | null = null;
 let _preloadPromise: Promise<void> | null = null;
 let _currentAniso = 4;
@@ -63,6 +71,19 @@ function configureTerrainTex(tex: THREE.Texture, isMobile = false): THREE.Textur
   return tex;
 }
 
+function configureBannerTex(tex: THREE.Texture, isMobile = false): THREE.Texture {
+  if (isMobile) downscaleForMobile(tex, 512);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = isMobile ? 1 : _currentAniso;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function defaultBaseUrl(): string {
   const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL || './';
   const normalized = base.endsWith('/') ? base : `${base}/`;
@@ -70,8 +91,8 @@ function defaultBaseUrl(): string {
 }
 
 /**
- * Preload all 4 seamless photogrammetry terrain textures during boot with full GPU mipmap LoDs
- * (1024x1024 -> 1x1 on PC, downscaled to 512x512 -> 1x1 on mobile devices to save VRAM).
+ * Preload all seamless photogrammetry terrain textures (plus the vertical World-Between-Worlds banner)
+ * during boot with full GPU mipmap LoDs (1024x1024 -> 1x1 on PC, downscaled to 512x512 on mobile).
  */
 export async function preloadTerrainPhotoTextures(
   baseUrl = defaultBaseUrl(),
@@ -80,22 +101,36 @@ export async function preloadTerrainPhotoTextures(
   if (_preloadPromise) return _preloadPromise;
   const loader = new THREE.TextureLoader();
   const dir = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
-  _preloadPromise = Promise.all(
-    ALL_KEYS.map(async (key) => {
-      try {
-        const tex = configureTerrainTex(await loader.loadAsync(`${dir}${key}.jpg`), isMobileDevice);
-        _texCache[key] = tex;
-        const u = _uniformCache[key];
-        if (u) u.value = tex;
-      } catch (e) {
-        console.warn(`Terrain texture fallback (${key}):`, e);
+  const terrainJobs = ALL_KEYS.map(async (key) => {
+    try {
+      const tex = configureTerrainTex(await loader.loadAsync(`${dir}${key}.jpg`), isMobileDevice);
+      _texCache[key] = tex;
+      const u = _uniformCache[key];
+      if (u) u.value = tex;
+    } catch (e) {
+      console.warn(`Terrain texture fallback (${key}):`, e);
+    }
+  });
+  const bannerJob = (async () => {
+    try {
+      const loaded = await loader.loadAsync(`${dir}wbw_banner.jpg`);
+      if (_wbwBannerTex) {
+        _wbwBannerTex.image = loaded.image;
+        configureBannerTex(_wbwBannerTex, isMobileDevice);
+        loaded.dispose();
+      } else {
+        _wbwBannerTex = configureBannerTex(loaded, isMobileDevice);
       }
-    }),
-  ).then(() => undefined);
+      _wbwBannerLoaded = true;
+    } catch (e) {
+      console.warn('WBW banner texture fallback:', e);
+    }
+  })();
+  _preloadPromise = Promise.all([...terrainJobs, bannerJob]).then(() => undefined);
   return _preloadPromise;
 }
 
-/** Dynamically adjust anisotropic filtering LoD across all cached photogrammetry terrain textures (1x Mobile -> 16x Quality). */
+/** Dynamically adjust anisotropic filtering LoD across all cached photogrammetry terrain & banner textures (1x Mobile -> 16x Quality). */
 export function applyTerrainTextureAnisotropy(aniso: number): void {
   const target = Math.max(1, Math.round(aniso));
   _currentAniso = target;
@@ -106,6 +141,37 @@ export function applyTerrainTextureAnisotropy(aniso: number): void {
       t.needsUpdate = true;
     }
   }
+  if (_wbwBannerTex && _wbwBannerTex.anisotropy !== target) {
+    _wbwBannerTex.anisotropy = target;
+    _wbwBannerTex.needsUpdate = true;
+  }
+}
+
+/**
+ * Return the single cached non-tiling vertical World-Between-Worlds banner texture
+ * (`assets/terrain/wbw_banner.jpg`, ClampToEdgeWrapping, sRGBColorSpace) shared across all banners.
+ */
+export function getWbwBannerTexture(baseUrl = defaultBaseUrl(), isMobileDevice = false): THREE.Texture {
+  if (_wbwBannerTex) return _wbwBannerTex;
+  const dir = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+  const loader = new THREE.TextureLoader();
+  const tex = loader.load(`${dir}wbw_banner.jpg`, (loaded) => {
+    if (isMobileDevice) downscaleForMobile(loaded, 512);
+    loaded.needsUpdate = true;
+    _wbwBannerLoaded = true;
+  });
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = isMobileDevice ? 1 : _currentAniso;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  _wbwBannerTex = tex;
+  if (!_wbwBannerLoaded && !_preloadPromise) {
+    void preloadTerrainPhotoTextures(baseUrl, isMobileDevice);
+  }
+  return tex;
 }
 
 /**
