@@ -290,6 +290,10 @@ export const SHIP_ABILITY_LOADOUTS: Record<ShipVariant, ShipAbilityLoadout> = {
     slot1: slot('afterburner', 'Afterburner', 'Boost'),
     slot2: slot('missile_barrage', 'Concussion Salvo', 'Salvo', 4.2),
   },
+  laat: {
+    slot1: slot('afterburner', 'Turbine Boost', 'Boost'),
+    slot2: slot('composite_beam', 'Ball-Turret Beam', 'Beam'),
+  },
   vwing: {
     slot1: slot('afterburner', 'Afterburner', 'Boost'),
     slot2: slot('heat_sink', 'Heat Sink', 'Heatsink'),

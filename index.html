@@ -10,7 +10,7 @@
     <link id="fav1" rel="icon" type="image/png" sizes="192x192" href="./favicon.png" />
     <link id="fav2" rel="shortcut icon" type="image/png" href="./icons/icon-192.png" />
     <link id="fav3" rel="apple-touch-icon" href="./icons/icon-512.png" />
-    <title>Escape Order 42</title>
+    <title>Escape the Order</title>
     <style>
       :root {
         --galaxy-bg: url('./assets/maps/galaxy.jpg');
@@ -161,12 +161,7 @@
           overflow-y: auto;
         }
         #saPlanetStage {
-          margin-left: 0;
-          width: min(360px, 88vw);
-          order: -1;
-        }
-        #saPlanetStage img {
-          max-height: 22vh;
+          display: none !important;
         }
         .saPlanetMeta {
           padding: 7px 10px 8px;
@@ -1843,8 +1838,8 @@
       <canvas id="galaxyMapCanvas"></canvas>
       <div class="menuShell">
         <div class="menuHeader">
-          <h1>Escape Order 42</h1>
-          <div class="menuMeta" id="versionBadge">v0.21.4</div>
+          <h1>Escape the Order</h1>
+          <div class="menuMeta" id="versionBadge">v0.21.5</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -1880,6 +1875,7 @@
             <button class="menuBtn" id="btnVrModeMain" data-act="vrMode">VR Cockpit Mode <span class="key">Off (V)</span></button>
             <button class="menuBtn" data-act="view:options">Options</button>
             <button class="menuBtn" data-act="view:debug">Debug <span class="key">Spawn</span></button>
+            <button class="menuBtn" data-act="view:credits">Credits <span class="key">Team &amp; Assets</span></button>
             <button class="menuBtn" id="btnQuitDesktop" data-act="quitDesktop" style="display:none">Quit to Desktop</button>
           </div>
         </div>
@@ -2029,6 +2025,16 @@
             <button class="menuBtn" data-sandbox-only="1" data-act="map">Fast-Travel Map <span class="key">M</span></button>
             <button class="menuBtn" id="btnUpdate" data-act="checkUpdate" style="display:none">Check for Updates <span class="key">v0.16.0</span></button>
           </div>
+          <details style="margin:10px 0 6px;font-size:11px;color:rgba(210,224,244,0.74);line-height:1.45">
+            <summary style="cursor:pointer;font-weight:600;color:rgba(232,240,255,0.88)">3D Model Credits (CC BY 4.0)</summary>
+            <div style="margin-top:6px;max-height:110px;overflow-y:auto;padding-right:4px">
+              <div>"Laat Coruscant Corps" by Just Ryk (sketchfab.com/dryk4085) - CC BY 4.0</div>
+              <div>"Clone Trooper Phase2 (Coruscant Guard)" &amp; "Clone Trooper Phase1 (Coruscant Guard)" by Admiral Tributon (sketchfab.com/doctor10) - CC BY 4.0</div>
+              <div>"Star Wars: Buildings Coruscant" by Daniel (sketchfab.com/DanielAndersson) - CC BY 4.0</div>
+              <div>"Star Wars: Hunters - XJ-6 Airspeeder" by Zorg_Sinister - CC BY 4.0</div>
+              <div>"At-st Gg" by super7 / "Delta-7" &amp; "Eta-2" by DrEgguin &amp; Rowen Halpern - CC BY 4.0</div>
+            </div>
+          </details>
           <div class="actionRow">
             <button class="actionBtn" data-back="1">Back</button>
           </div>
@@ -2059,6 +2065,38 @@
           </div>
         </div>
 
+        <!-- Sub-View 4: Credits & Attributions -->
+        <div id="creditsView" class="subView">
+          <div class="subHeading">Credits - Escape the Order</div>
+          <div style="display:flex;flex-direction:column;gap:8px;max-height:54vh;overflow-y:auto;padding-right:4px;font-size:11.5px;line-height:1.5;color:rgba(218,234,252,0.86)">
+            <div style="padding:8px 10px;background:rgba(12,26,48,0.68);border:1px solid rgba(110,206,255,0.22);border-left:2.5px solid #5ce6ff">
+              <div style="font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#8ee4ff;margin-bottom:4px">Development</div>
+              <div><b>Prompting, Direction &amp; Design:</b> Luuke42</div>
+              <div><b>Programming &amp; Engineering:</b> Gemini 4 Neon &amp; Gemini 4 Carbon</div>
+              <div><b>Engine:</b> Three.js / WebGL2 / Tauri v2 (PC) / Capacitor (Android)</div>
+            </div>
+            <div style="padding:8px 10px;background:rgba(12,26,48,0.52);border:1px solid rgba(110,206,255,0.16)">
+              <div style="font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#8ee4ff;margin-bottom:4px">Starships, Cockpits &amp; SFX</div>
+              <div>Starfighter models, 3D cockpits &amp; weapon/engine audio inspired by &amp; adapted from the <b>Star Wars: Fate of the Galaxy</b> / OpenGalaxy FreeSpace Open community project.</div>
+            </div>
+            <div style="padding:8px 10px;background:rgba(12,26,48,0.52);border:1px solid rgba(110,206,255,0.16)">
+              <div style="font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#8ee4ff;margin-bottom:4px">3D Assets (CC BY 4.0)</div>
+              <div>"Laat Coruscant Corps" by Just Ryk (sketchfab.com/dryk4085)</div>
+              <div>"Clone Trooper Phase1 &amp; Phase2 (Coruscant Guard)" by Admiral Tributon (sketchfab.com/doctor10)</div>
+              <div>"Star Wars: Buildings Coruscant" by Daniel (sketchfab.com/DanielAndersson)</div>
+              <div>"Star Wars: Hunters - XJ-6 Airspeeder" by Zorg_Sinister</div>
+              <div>"At-st Gg" by super7 / "Delta-7" &amp; "Eta-2" by DrEgguin &amp; Rowen Halpern</div>
+            </div>
+            <div style="padding:8px 10px;background:rgba(12,26,48,0.52);border:1px solid rgba(110,206,255,0.16)">
+              <div style="font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#8ee4ff;margin-bottom:4px">Classical Music (Public Domain / CC0)</div>
+              <div>Gustav Holst (The Planets), Antonin Dvorak (Symphony No. 9), Modest Mussorgsky (Night on Bald Mountain), Nikolai Rimsky-Korsakov (Scheherazade), Edvard Grieg (In the Hall of the Mountain King).</div>
+            </div>
+          </div>
+          <div class="actionRow">
+            <button class="actionBtn" data-back="1">Back</button>
+          </div>
+        </div>
+
         <div id="padStatus"></div>
       </div>
 
@@ -2082,7 +2120,7 @@
     <div id="loadingScreen">
       <div class="loadHeader">
         <div class="loadSub" id="loadSub">Preparing Mission</div>
-        <div class="loadTitle" id="loadTitle">Escape Order 42</div>
+        <div class="loadTitle" id="loadTitle">Escape the Order</div>
         <div class="loadSteps" id="loadSteps">
           <div class="loadStep active" data-lstep="0">01 Assets</div>
           <div class="loadStep" data-lstep="1">02 World</div>
@@ -2376,7 +2414,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.21.4';
+          s.src = './dist/assets/game.js?v=0.21.5';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

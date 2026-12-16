@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import type { Game } from '../game';
 import { clamp, lerp, mulberry32, smoothstep } from '../core/math';
 import { addInkOutline, toonMat } from '../core/toon';
-import { buildAWingMesh, buildTieInterceptorMesh } from '../entities/shipMeshes';
+import { buildAWingMesh, buildRogueLiteFighterMesh, buildTieInterceptorMesh } from '../entities/shipMeshes';
+import { buildFotgFighterMesh } from '../entities/fotgModels';
 import type { ForceProp } from '../world/builders';
 import type { OBB } from '../world/physics';
 import { Ship } from '../vehicles/ship';
@@ -2115,8 +2116,26 @@ export class Order66Mission {
     this.skyFighters.length = 0;
     this.skyTracers.length = 0;
 
+    const slConeGeo = new THREE.ConeGeometry(12, 85, 12, 1, true);
+    slConeGeo.translate(0, -42.5, 0);
+    const slMat = new THREE.MeshBasicMaterial({
+      color: 0xdff2ff,
+      transparent: true,
+      opacity: 0.11,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
     const makeAtmosphericFighter = (kind: 'awing' | 'tie', elite = false): THREE.Group => {
-      const built = kind === 'awing' ? buildAWingMesh() : buildTieInterceptorMesh({ eliteStripe: elite });
+      const variant = kind === 'awing' ? 'eta2_obiwan' : elite ? 'laat' : 'vwing';
+      const built =
+        buildFotgFighterMesh(variant, true) ??
+        (variant === 'laat'
+          ? buildRogueLiteFighterMesh('laat')
+          : kind === 'awing'
+            ? buildAWingMesh()
+            : buildTieInterceptorMesh({ eliteStripe: elite }));
       built.model.children.forEach((c) => {
         if (c.name === 'gear') c.visible = false;
       });
@@ -2125,8 +2144,14 @@ export class Order66Mission {
         pl.scale.set(1.05, 1.05, 1.15);
       }
       const holder = new THREE.Group();
-      holder.scale.setScalar(1.22);
+      holder.scale.setScalar(variant === 'laat' ? 1.10 : 1.22);
       holder.add(built.model);
+      if (variant === 'laat') {
+        const beam = new THREE.Mesh(slConeGeo, slMat);
+        beam.position.set(0, -2.1, 6.2);
+        beam.rotation.x = 0.34;
+        holder.add(beam);
+      }
       this.skyDogfightGroup.add(holder);
       return holder;
     };

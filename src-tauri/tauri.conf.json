@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Escape Order 42",
   "mainBinaryName": "Escape-Order-42",
-  "version": "0.21.4",
+  "version": "0.21.5",
   "identifier": "io.github.luuke42.order42",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -15,14 +15,15 @@
     "windows": [
       {
         "label": "main",
-        "title": "Escape Order 42",
+        "title": "Escape the Order",
         "width": 1440,
         "height": 840,
         "minWidth": 960,
         "minHeight": 540,
         "resizable": true,
-        "fullscreen": false,
-        "maximized": true,
+        "decorations": true,
+        "fullscreen": true,
+        "maximized": false,
         "backgroundColor": "#03050a"
       }
     ],

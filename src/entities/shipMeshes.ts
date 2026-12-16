@@ -2619,6 +2619,7 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     variant === 'cis_shuttle' ||
     variant === 'ewing' ||
     variant === 'v19' ||
+    variant === 'laat' ||
     variant === 'cloud_car';
 
   const baseGlowHex = isTie ? 0x62ff96 : isVulture ? 0xff7038 : isBlueIon ? 0x5ae0ff : 0xff6e9a;
@@ -2955,6 +2956,31 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     }
     muzzleOffsets = [new THREE.Vector3(-(0.65 + mainSpan), -0.04, 1.4), new THREE.Vector3(0.65 + mainSpan, -0.04, 1.4)];
     contrailOffsets = [new THREE.Vector3(-(0.65 + mainSpan), 0.1, -1.8), new THREE.Vector3(0.65 + mainSpan, 0.1, -1.8)];
+  } else if (variant === 'laat') {
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.55, 1.55, 5.6), rc.rebelIvory);
+    cabin.position.set(0, -0.25, -0.4);
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.92, 2.8, 5).rotateX(Math.PI / 2), rc.republicMaroon);
+    nose.scale.set(0.95, 0.78, 1.0);
+    nose.position.set(0, -0.25, 3.6);
+    const canopyLower = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.56, 1.4), rc.canopy);
+    canopyLower.position.set(0, 0.36, 2.25);
+    const canopyUpper = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.52, 1.3), rc.canopy);
+    canopyUpper.position.set(0, 0.78, 1.15);
+    model.add(cabin, nose, canopyLower, canopyUpper);
+    for (const s of [-1, 1]) {
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 3.6, 6).rotateX(Math.PI / 2), rc.republicMaroon);
+      pod.position.set(s * 0.68, 0.96, -1.55);
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.14, 1.85), rc.rebelIvory);
+      wing.position.set(s * 2.45, 0.10, -0.35);
+      wing.rotation.z = -s * 0.36;
+      const wingStripe = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.16, 1.87), rc.republicMaroon);
+      wingStripe.position.set(s * 1.65, 0.22, -0.35);
+      wingStripe.rotation.z = -s * 0.36;
+      model.add(pod, wing, wingStripe);
+      addEngine(s * 0.68, 0.96, -3.38, 0.88);
+    }
+    muzzleOffsets = [new THREE.Vector3(-0.42, -0.82, 4.4), new THREE.Vector3(0.42, -0.82, 4.4)];
+    contrailOffsets = [new THREE.Vector3(-4.2, -0.6, -0.8), new THREE.Vector3(4.2, -0.6, -0.8)];
   } else {
     // Classic Rogue Squadron X-Wing / Z-95 / E-Wing / U-Wing
     const isFlatWing = variant === 'z95' || variant === 'ewing' || variant === 'uwing';
@@ -3016,6 +3042,7 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     cloud_car: 1.11,
     snowspeeder: 0.73,
     v19: 1.28,
+    laat: 2.35,
     arc170: 2.28,
     uwing: 2.75,
     starfighter: 1.65,

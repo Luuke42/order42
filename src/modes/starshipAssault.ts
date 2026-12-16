@@ -468,6 +468,14 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     stats: 'Tri-Wing Airframe | Afterburner | Concussion Salvo',
   },
   {
+    variant: asShipVariant('laat'),
+    faction: 'alliance',
+    era: 'clone_wars',
+    name: 'LAAT/i Coruscant Gunship',
+    role: 'Republic Assault Gunship',
+    stats: 'Chin Cannons | Turbine Boost | Ball-Turret Beam',
+  },
+  {
     variant: asShipVariant('vwing'),
     faction: 'alliance',
     era: 'clone_wars',
@@ -14317,14 +14325,14 @@ export class StarshipAssaultMode {
       { variant: asShipVariant('arc170'), name: '212th ARC-170', role: 'fighter', hp: 60, spd: 115, turn: 2.6 },
       { variant: asShipVariant('vwing'), name: 'Red V-Wing', role: 'fighter', hp: 38, spd: 141, turn: 3.4 },
       { variant: asShipVariant('arc170'), name: 'Shadow ARC-170', role: 'bomber', hp: 66, spd: 108, turn: 2.45 },
-      { variant: asShipVariant('v19'), name: 'Torrent Strike V-19', role: 'bomber', hp: 56, spd: 126, turn: 3.05 },
+      { variant: asShipVariant('laat'), name: 'Coruscant Guard LAAT/i', role: 'bomber', hp: 84, spd: 104, turn: 2.25 },
       { variant: asShipVariant('z95'), name: 'Red Z-95 Headhunter', role: 'fighter', hp: 48, spd: 127, turn: 3.0 },
       { variant: asShipVariant('z95'), name: 'Blue Z-95 Headhunter', role: 'fighter', hp: 48, spd: 126, turn: 3.0 },
       // Extra 4 Coruscant fleet wing slots (indices 14..17)
       { variant: asShipVariant('n1'), name: 'Royal Guard N-1', role: 'fighter', hp: 44, spd: 146, turn: 3.5 },
       { variant: asShipVariant('vwing'), name: 'Blade V-Wing', role: 'fighter', hp: 38, spd: 145, turn: 3.45 },
-      { variant: asShipVariant('arc170'), name: 'Blue ARC-170', role: 'fighter', hp: 60, spd: 116, turn: 2.6 },
-      { variant: asShipVariant('arc170'), name: 'Anaxes ARC-170', role: 'bomber', hp: 68, spd: 110, turn: 2.5 },
+      { variant: asShipVariant('v19'), name: 'Torrent Strike V-19', role: 'fighter', hp: 56, spd: 126, turn: 3.05 },
+      { variant: asShipVariant('laat'), name: 'Shock Wing LAAT/i', role: 'bomber', hp: 86, spd: 102, turn: 2.25 },
     ];
 
     const cwSeparatistSpecs: FighterSpec[] = [

@@ -3,10 +3,16 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Game } from '../game';
 import { PAD } from '../core/input';
 import { clamp, damp, dampAngle, distPointSeg3, lerp, mulberry32 } from '../core/math';
-import { protectCustomShaderMaterial, protectCustomShaderObject } from '../entities/fotgModels';
+import {
+  cloneFotgModel,
+  loadCoruscantBuildingTemplates,
+  protectCustomShaderMaterial,
+  protectCustomShaderObject,
+} from '../entities/fotgModels';
+import { buildRogueLiteFighterMesh } from '../entities/shipMeshes';
 
 export type CoruscantModeKind = 'chase' | 'freeroam';
-export type AirspeederId = 'xj6' | 'koro2' | 'csf_patrol';
+export type AirspeederId = 'xj6' | 'koro2' | 'csf_patrol' | 'laat_guard';
 
 export interface CoruscantModeMeta {
   id: CoruscantModeKind;
@@ -116,6 +122,25 @@ export const AIRSPEEDER_ROSTER: AirspeederSpec[] = [
     boltDmg: 11.5,
     uiStats: { speed: 86, handling: 84, stability: 96, boost: 88 },
   },
+  {
+    id: 'laat_guard',
+    name: 'LAAT/i Coruscant Guard',
+    pilotName: 'Coruscant Shock Troopers',
+    role: 'Republic Patrol Gunship',
+    weapons: 'Twin Chin Cannons / Patrol Searchlights',
+    accent: '#ff4848',
+    laserHex: 0x48ff72,
+    cruiseSpeed: 108,
+    boostSpeed: 170,
+    minSpeed: 18,
+    turnRate: 1.88,
+    pitchRate: 1.65,
+    maxShield: 195,
+    boostCap: 100,
+    fireCD: 0.098,
+    boltDmg: 14.5,
+    uiStats: { speed: 88, handling: 82, stability: 99, boost: 92 },
+  },
 ];
 
 export interface CoruscantStatus {
@@ -175,6 +200,7 @@ interface ProceduralBlockData {
   pedestalTop: number;
   towers: { minX: number; maxX: number; minZ: number; maxZ: number; topY: number }[];
   bridges: SkybridgeCollider[];
+  heroTowers: { variant: number; m: THREE.Matrix4; c: THREE.Color; useOct: boolean }[];
   boxes: { m: THREE.Matrix4; c: THREE.Color }[];
   octs: { m: THREE.Matrix4; c: THREE.Color }[];
   spires: THREE.Matrix4[];
@@ -852,6 +878,36 @@ export function buildAirspeederMesh(kind: AirspeederId): {
   };
 
   if (kind === 'xj6') {
+    const xj6Glb = cloneFotgModel('xj6');
+    if (xj6Glb) {
+      xj6Glb.scale.setScalar(1.22);
+      xj6Glb.position.set(0, -0.58, 0);
+      root.add(xj6Glb);
+
+      // Seated Anakin & Obi-Wan pilots inside the open cockpit tub behind the translucent windscreen
+      const robeMat = new THREE.MeshStandardMaterial({ color: 0x3e2a1e, roughness: 0.75 });
+      const tunicMat = new THREE.MeshStandardMaterial({ color: 0xcab08c, roughness: 0.68 });
+      const headMat = new THREE.MeshStandardMaterial({ color: 0xe2b290, roughness: 0.52 });
+      for (const [px, mat] of [[-0.41, robeMat], [0.41, tunicMat]] as const) {
+        const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.28, 4, 8), mat);
+        torso.position.set(px, 0.24, -0.36);
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.145, 10, 8), headMat);
+        head.position.set(px, 0.56, -0.36);
+        root.add(torso, head);
+      }
+      const holoDash = new THREE.Mesh(
+        new THREE.BoxGeometry(0.96, 0.10, 0.16),
+        new THREE.MeshBasicMaterial({ color: 0x52f2ff }),
+      );
+      holoDash.position.set(0, 0.36, 0.26);
+      root.add(holoDash);
+
+      for (const s of [-1, 1]) {
+        addAfterburner(s * 0.66, -0.02, -3.40, 0.27, 0x88f8ff, 0x38d8ff);
+      }
+      return { root, thrusters };
+    }
+
     const yellowMat = new THREE.MeshStandardMaterial({
       color: 0xffc21e,
       metalness: 0.28,
@@ -1001,7 +1057,96 @@ export function buildAirspeederMesh(kind: AirspeederId): {
       addAfterburner(s * 0.52, 0.06, -2.42, 0.23, 0x98ffb4, 0x3eff78);
     }
     addAfterburner(0, 0.12, -2.52, 0.27, 0xb8ffd0, 0x52ff8a);
+  } else if (kind === 'laat_guard') {
+    const laatGlb = cloneFotgModel('laat') ?? buildRogueLiteFighterMesh('laat').model;
+    const gunshipScale = 0.58;
+    laatGlb.scale.setScalar(gunshipScale);
+    root.add(laatGlb);
+
+    // Flashing Coruscant Guard crimson & cyan patrol beacons atop dorsal wings
+    const strobeL = new THREE.Mesh(
+      new THREE.SphereGeometry(0.16, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0xff2838 }),
+    );
+    strobeL.position.set(-0.92, 1.88, -0.85);
+    const strobeR = new THREE.Mesh(
+      new THREE.SphereGeometry(0.16, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0x38a4ff }),
+    );
+    strobeR.position.set(0.92, 1.88, -0.85);
+    root.add(strobeL, strobeR);
+
+    // Twin forward downward-sweeping volumetric Coruscant Guard searchlight cones
+    const slConeGeo = new THREE.ConeGeometry(2.6, 22, 12, 1, true);
+    slConeGeo.translate(0, -11, 0);
+    const slMat = new THREE.MeshBasicMaterial({
+      color: 0xdff4ff,
+      transparent: true,
+      opacity: 0.13,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    for (const s of [-1, 1]) {
+      const cone = new THREE.Mesh(slConeGeo, slMat);
+      cone.position.set(s * 0.85, -1.05, 3.85);
+      cone.rotation.x = 0.52;
+      cone.rotation.z = s * 0.10;
+      root.add(cone);
+      addAfterburner(s * 0.74, 1.07, -4.32, 0.24, 0x9cf8ff, 0x38d8ff);
+    }
+    addAfterburner(0, 0.38, -4.72, 0.27, 0xb8fcff, 0x48e0ff);
+    return { root, thrusters, strobeL, strobeR };
   } else {
+    const csfGlb = cloneFotgModel('xj6');
+    if (csfGlb) {
+      csfGlb.scale.setScalar(1.24);
+      csfGlb.position.set(0, -0.58, 0);
+      csfGlb.traverse((obj) => {
+        if (!(obj as THREE.Mesh).isMesh) return;
+        const m = obj as THREE.Mesh;
+        const mat = m.material as THREE.MeshStandardMaterial;
+        if (mat && mat.isMeshStandardMaterial && (mat.name || '').toLowerCase().includes('anakinspeeder') && !mat.transparent) {
+          const nm = (mat.name || '').toLowerCase();
+          if (!nm.includes('lights')) {
+            const csfHull = mat.clone();
+            csfHull.color.setHex(0x4c586e);
+            csfHull.emissive.setHex(0x28060a);
+            csfHull.emissiveIntensity = 0.25;
+            m.material = csfHull;
+          }
+        }
+      });
+      root.add(csfGlb);
+
+      const crimsonTrim = new THREE.MeshStandardMaterial({
+        color: 0xc8242e,
+        metalness: 0.38,
+        roughness: 0.28,
+      });
+      const lightBarBase = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.10, 0.34), crimsonTrim);
+      lightBarBase.position.set(0, 0.82, -0.78);
+      const strobeL = new THREE.Mesh(
+        new THREE.BoxGeometry(0.60, 0.14, 0.24),
+        new THREE.MeshBasicMaterial({ color: 0xff2838 }),
+      );
+      strobeL.position.set(-0.38, 0.92, -0.78);
+      const strobeR = new THREE.Mesh(
+        new THREE.BoxGeometry(0.60, 0.14, 0.24),
+        new THREE.MeshBasicMaterial({ color: 0x2898ff }),
+      );
+      strobeR.position.set(0.38, 0.92, -0.78);
+      root.add(lightBarBase, strobeL, strobeR);
+
+      for (const s of [-1, 1]) {
+        const cannon = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 1.15, 8).rotateX(Math.PI / 2), chromeMat);
+        cannon.position.set(s * 0.84, -0.08, 3.35);
+        root.add(cannon);
+        addAfterburner(s * 0.68, -0.02, -3.45, 0.27, 0xffa488, 0xff5438);
+      }
+      return { root, thrusters, strobeL, strobeR };
+    }
+
     const crimsonMat = new THREE.MeshStandardMaterial({
       color: 0xd42a34,
       metalness: 0.34,
@@ -1070,6 +1215,23 @@ export class CoruscantSpeederMode {
   private spireInst!: THREE.InstancedMesh;
   private bridgeInst!: THREE.InstancedMesh;
   private neonInst!: THREE.InstancedMesh;
+  private heroBuildingPools: THREE.InstancedMesh[][] = [];
+  private heroBuildingsReadyPromise: Promise<void> | null = null;
+
+  private patrolGunships: {
+    group: THREE.Group;
+    thrusters: THREE.Mesh[];
+    strobeL: THREE.Mesh;
+    strobeR: THREE.Mesh;
+    axis: 'x' | 'z';
+    dir: 1 | -1;
+    avenueMod: number;
+    laneOffset: number;
+    y: number;
+    s: number;
+    speed: number;
+    phase: number;
+  }[] = [];
 
   private blockCache = new Map<string, ProceduralBlockData>();
   private activeBlocks: ProceduralBlockData[] = [];
@@ -1405,6 +1567,8 @@ export class CoruscantSpeederMode {
 
     // 6-Level Infinite Toroidal 3D Skylane Airspeeder Traffic
     this.initSkylaneTraffic();
+    this.initPatrolGunships();
+    this.heroBuildingsReadyPromise = this.initHeroBuildingPools();
 
     // Zam Wesell's green Koro-2 Exodrive Assassin Speeder
     const builtZam = buildAirspeederMesh('koro2');
@@ -1658,6 +1822,127 @@ export class CoruscantSpeederMode {
     this.group.add(this.trafficBodyInst, this.trafficGlowInst);
   }
 
+  /** Await all 3D Coruscant skyscraper pools behind the loading screen so spawning never stutters. */
+  public async ensureAssetsReady(): Promise<void> {
+    if (!this.heroBuildingsReadyPromise) {
+      this.heroBuildingsReadyPromise = this.initHeroBuildingPools();
+    }
+    await this.heroBuildingsReadyPromise;
+    if (this.active) {
+      this.updateStreamingWindow(true);
+    }
+  }
+
+  private async initHeroBuildingPools() {
+    const templates = await loadCoruscantBuildingTemplates(this.game.input.isMobile);
+    if (!templates || templates.length === 0 || this.heroBuildingPools.length > 0) return;
+
+    const MAX_HERO = this.game.input.isMobile ? 12 : 24;
+    const hookedMats = new Set<THREE.Material>();
+    let matSeq = 0;
+
+    const pools: THREE.InstancedMesh[][] = [];
+    for (const tpl of templates) {
+      const partInsts: THREE.InstancedMesh[] = [];
+      for (const part of tpl.parts) {
+        if (!hookedMats.has(part.material)) {
+          hookedMats.add(part.material);
+          protectCustomShaderMaterial(part.material);
+          applyHeightFloorFog(part.material, `coruscant-hero-bld-floorfog-v1-${++matSeq}`);
+          part.material.needsUpdate = true;
+        }
+        const inst = new THREE.InstancedMesh(part.geometry, part.material, MAX_HERO);
+        inst.frustumCulled = false;
+        inst.castShadow = part.castShadow;
+        inst.receiveShadow = part.receiveShadow;
+        inst.count = 0;
+        this.group.add(inst);
+        partInsts.push(inst);
+      }
+      pools.push(partInsts);
+    }
+    this.heroBuildingPools = pools;
+    if (this.active) {
+      this.updateStreamingWindow(true);
+    }
+  }
+
+  private initPatrolGunships() {
+    const count = this.game.input.isMobile ? 2 : 4;
+    const slConeGeo = new THREE.ConeGeometry(16, 165, 12, 1, true);
+    slConeGeo.translate(0, -82.5, 0);
+    const slMat = new THREE.MeshBasicMaterial({
+      color: 0xdaf2ff,
+      transparent: true,
+      opacity: 0.085,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const tiers = [245, 132, 34, -68];
+
+    for (let i = 0; i < count; i++) {
+      const grp = new THREE.Group();
+      const built = buildAirspeederMesh('laat_guard');
+      // Full heroic 14.5 m Coruscant Guard patrol gunships cruising the avenues (0.58 * 1.46 = 0.85x canon 17 m)
+      built.root.scale.setScalar(1.46);
+      protectCustomShaderObject(built.root);
+      grp.add(built.root);
+
+      const bigBeam = new THREE.Mesh(slConeGeo, slMat);
+      bigBeam.position.set(0, -1.6, 4.2);
+      bigBeam.rotation.x = 0.28;
+      grp.add(bigBeam);
+
+      this.group.add(grp);
+      this.patrolGunships.push({
+        group: grp,
+        thrusters: built.thrusters,
+        strobeL: built.strobeL!,
+        strobeR: built.strobeR!,
+        axis: i % 2 === 0 ? 'z' : 'x',
+        dir: i < 2 ? -1 : 1,
+        avenueMod: i * 2,
+        laneOffset: (i % 2 === 0 ? 1 : -1) * 14.5,
+        y: tiers[i % tiers.length],
+        s: (i - 1.5) * 320,
+        speed: 62 + i * 7,
+        phase: i * 1.7,
+      });
+    }
+  }
+
+  private updatePatrolGunships(h: number) {
+    const span = 1600;
+    const half = span * 0.5;
+    const flash = Math.sin(this.elapsed * 18) > 0;
+    for (const pg of this.patrolGunships) {
+      pg.s += pg.dir * pg.speed * h;
+      const playerAlong = pg.axis === 'x' ? this.pos.x : this.pos.z;
+      const playerPerp = pg.axis === 'x' ? this.pos.z : this.pos.x;
+      if (pg.s - playerAlong > half) pg.s -= span;
+      else if (pg.s - playerAlong < -half) pg.s += span;
+
+      const modBase = pg.avenueMod * GRID_PITCH;
+      const worldAvenue = Math.round((playerPerp - modBase) / 800) * 800 + modBase;
+      const laneCoord = worldAvenue + pg.laneOffset;
+      const gx = pg.axis === 'x' ? pg.s : laneCoord;
+      const gz = pg.axis === 'z' ? pg.s : laneCoord;
+      const gy = pg.y + Math.sin(this.elapsed * 0.8 + pg.phase) * 3.5;
+      const yaw = pg.axis === 'z' ? (pg.dir > 0 ? 0 : Math.PI) : pg.dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+
+      pg.group.position.set(gx, gy, gz);
+      pg.group.rotation.set(0, yaw, Math.sin(this.elapsed * 0.65 + pg.phase) * 0.06);
+      if (pg.strobeL && pg.strobeR) {
+        (pg.strobeL.material as THREE.MeshBasicMaterial).color.setHex(flash ? 0xff2838 : 0x38080c);
+        (pg.strobeR.material as THREE.MeshBasicMaterial).color.setHex(!flash ? 0x38a4ff : 0x081c38);
+      }
+      for (const th of pg.thrusters) {
+        th.scale.set(1.05, 1.05, 1.35 + Math.sin(this.elapsed * 34 + pg.phase) * 0.12);
+      }
+    }
+  }
+
   private resetTrafficAroundPlayer() {
     for (let i = 0; i < this.traffic.length; i++) {
       const tc = this.traffic[i];
@@ -1718,6 +2003,7 @@ export class CoruscantSpeederMode {
 
     const boxes: { m: THREE.Matrix4; c: THREE.Color }[] = [];
     const octs: { m: THREE.Matrix4; c: THREE.Color }[] = [];
+    const heroTowers: { variant: number; m: THREE.Matrix4; c: THREE.Color; useOct: boolean }[] = [];
     const spires: THREE.Matrix4[] = [];
     const bridgeMats: THREE.Matrix4[] = [];
     const neons: { m: THREE.Matrix4; c: THREE.Color }[] = [];
@@ -1769,17 +2055,29 @@ export class CoruscantSpeederMode {
       const th = maxTop - pedTop;
       const useOct = biome === 'industrial' ? rng() > 0.42 : rng() > 0.56;
       const tint = palette[Math.floor(rng() * palette.length)];
+      const heroVariant = rng() < 0.72 ? Math.floor(rng() * 5) : -1;
 
-      const mMain = new THREE.Matrix4().compose(
-        _v1.set(tx, pedTop + th * 0.5, tz),
-        _q1.identity(),
-        _sc.set(tw, th, td),
-      );
-      if (useOct) octs.push({ m: mMain, c: tint });
-      else boxes.push({ m: mMain, c: tint });
+      if (heroVariant >= 0) {
+        const flip180 = rng() > 0.5 ? Math.PI : 0;
+        _q1.setFromAxisAngle(UP, flip180);
+        const mHero = new THREE.Matrix4().compose(
+          _v1.set(tx, pedTop + th * 0.5, tz),
+          _q1,
+          _sc.set(tw, th, td),
+        );
+        heroTowers.push({ variant: heroVariant, m: mHero, c: tint, useOct });
+      } else {
+        const mMain = new THREE.Matrix4().compose(
+          _v1.set(tx, pedTop + th * 0.5, tz),
+          _q1.identity(),
+          _sc.set(tw, th, td),
+        );
+        if (useOct) octs.push({ m: mMain, c: tint });
+        else boxes.push({ m: mMain, c: tint });
+      }
 
       // Mid-altitude architectural shoulder terrace so towers have rich stepped Art-Deco profiles from high to deep
-      if (th > 280 && numTowers <= 2) {
+      if (heroVariant < 0 && th > 280 && numTowers <= 2) {
         const shTop = pedTop + th * (0.42 + rng() * 0.16);
         const shH = shTop - pedTop;
         const shW = Math.min(136, tw * 1.24);
@@ -1794,7 +2092,7 @@ export class CoruscantSpeederMode {
 
       // Upper Art-Deco crown setback + spire antenna
       let finalTop = maxTop;
-      if (maxTop > 275) {
+      if (heroVariant < 0 && maxTop > 275) {
         const subH = 38 + rng() * 54;
         const subW = tw * 0.60;
         const subD = td * 0.60;
@@ -1944,6 +2242,7 @@ export class CoruscantSpeederMode {
       pedestalTop: pedTop,
       towers,
       bridges,
+      heroTowers,
       boxes,
       octs,
       spires,
@@ -1981,6 +2280,9 @@ export class CoruscantSpeederMode {
     const maxSpire = this.spireInst.instanceMatrix.count;
     const maxBridge = this.bridgeInst.instanceMatrix.count;
     const maxNeon = this.neonInst.instanceMatrix.count;
+    const hasHeroPools = this.heroBuildingPools.length > 0;
+    const nHero = new Array<number>(this.heroBuildingPools.length).fill(0);
+    const maxHero = hasHeroPools ? (this.heroBuildingPools[0][0]?.instanceMatrix.count ?? 0) : 0;
 
     const candidateCouplings: ProceduralCouplingSpec[] = [];
     const candidateGates: { key: string; pos: THREE.Vector3; yaw: number; distSq: number }[] = [];
@@ -1992,8 +2294,10 @@ export class CoruscantSpeederMode {
       for (const cs of this.chaseCouplingSpecs) candidateCouplings.push(cs);
     }
 
+    const heroMaxDistSq = this.game.input.isMobile ? 4 : 9;
     for (let dz = -R; dz <= R; dz++) {
       for (let dx = -R; dx <= R; dx++) {
+        const dSq = dx * dx + dz * dz;
         const blk = this.getOrGenerateBlock(cellX + dx, cellZ + dz);
         this.activeBlocks.push(blk);
 
@@ -2007,6 +2311,25 @@ export class CoruscantSpeederMode {
           this.octInst.setColorAt(nOct, blk.octs[i].c);
           nOct++;
         }
+        for (let i = 0; i < blk.heroTowers.length; i++) {
+          const ht = blk.heroTowers[i];
+          const vIdx = hasHeroPools && dSq <= heroMaxDistSq ? ht.variant % this.heroBuildingPools.length : -1;
+          if (vIdx >= 0 && nHero[vIdx] < maxHero) {
+            const idx = nHero[vIdx]++;
+            const pool = this.heroBuildingPools[vIdx];
+            for (let p = 0; p < pool.length; p++) {
+              pool[p].setMatrixAt(idx, ht.m);
+            }
+          } else if (ht.useOct && nOct < maxOct) {
+            this.octInst.setMatrixAt(nOct, ht.m);
+            this.octInst.setColorAt(nOct, ht.c);
+            nOct++;
+          } else if (nBox < maxBox) {
+            this.boxInst.setMatrixAt(nBox, ht.m);
+            this.boxInst.setColorAt(nBox, ht.c);
+            nBox++;
+          }
+        }
         for (let i = 0; i < blk.spires.length && nSpire < maxSpire; i++) {
           this.spireInst.setMatrixAt(nSpire++, blk.spires[i]);
         }
@@ -2019,7 +2342,6 @@ export class CoruscantSpeederMode {
           nNeon++;
         }
 
-        const dSq = dx * dx + dz * dz;
         if (blk.coupling && dSq <= 25) candidateCouplings.push(blk.coupling);
         if (blk.gatePos && dSq <= 25) {
           candidateGates.push({
@@ -2059,6 +2381,14 @@ export class CoruscantSpeederMode {
     this.neonInst.count = nNeon;
     this.neonInst.instanceMatrix.needsUpdate = true;
     if (this.neonInst.instanceColor) this.neonInst.instanceColor.needsUpdate = true;
+
+    for (let v = 0; v < this.heroBuildingPools.length; v++) {
+      const cnt = nHero[v];
+      for (const inst of this.heroBuildingPools[v]) {
+        inst.count = cnt;
+        inst.instanceMatrix.needsUpdate = true;
+      }
+    }
 
     // Bind nearest Power Couplings to pool
     for (let i = 0; i < this.couplingPool.length; i++) {
@@ -2165,6 +2495,7 @@ export class CoruscantSpeederMode {
 
     this.updatePowerCouplings();
     this.updateTraffic(h);
+    this.updatePatrolGunships(h);
     this.updateCamera(h);
 
     // Keep infinite Sky Dome and Volumetric Floor-Fog Sheets locked horizontally to camera!
@@ -2777,13 +3108,19 @@ export class CoruscantSpeederMode {
     const fwd = _v1.set(Math.sin(this.yaw) * cosP, Math.sin(this.pitch), Math.cos(this.yaw) * cosP);
 
     if (this.camMode === 'cockpit') {
-      this.playerGroup.visible = this.speederId === 'xj6';
+      this.playerGroup.visible = this.speederId === 'xj6' || this.speederId === 'laat_guard';
       const wantFov = clamp(75 + (this.boosting ? 9 : 0), 74, 88);
       cam.fov = damp(cam.fov, wantFov, 7, dt);
       cam.updateProjectionMatrix();
+      const localEye =
+        this.speederId === 'laat_guard'
+          ? new THREE.Vector3(0, 0.56, 2.46)
+          : this.speederId === 'xj6'
+            ? new THREE.Vector3(0, 0.68, -0.32)
+            : new THREE.Vector3(0, 0.96, -0.52);
       const seat = _v2
         .copy(this.pos)
-        .add(new THREE.Vector3(0, 0.96, -0.52).applyQuaternion(this.playerGroup.quaternion));
+        .add(localEye.applyQuaternion(this.playerGroup.quaternion));
       cam.position.copy(seat);
       cam.lookAt(_v3.copy(seat).addScaledVector(fwd, 60));
       return;
@@ -2791,6 +3128,7 @@ export class CoruscantSpeederMode {
 
     this.playerGroup.visible = true;
     const isClose = this.camMode === 'close';
+    const isGunship = this.speederId === 'laat_guard';
     if (dt >= 0.9) {
       this.camYaw = this.yaw;
       this.camPitch = this.pitch;
@@ -2800,8 +3138,8 @@ export class CoruscantSpeederMode {
     }
     this.camDistBoost = damp(this.camDistBoost, this.boosting ? 0.65 : 0, 5.5, dt);
 
-    const dist = (isClose ? 5.6 : 7.8) + this.camDistBoost;
-    const height = isClose ? 1.55 : 2.15;
+    const dist = (isGunship ? (isClose ? 9.8 : 13.4) : isClose ? 5.6 : 7.8) + this.camDistBoost;
+    const height = isGunship ? (isClose ? 2.65 : 3.65) : isClose ? 1.55 : 2.15;
     const speedRatio = clamp(this.speed / Math.max(1, this.spec.boostSpeed), 0, 1.15);
     const wantFov = clamp((isClose ? 70 : 72) + speedRatio * 7 + (this.boosting ? 6.5 : 0), 70, 88);
     cam.fov = damp(cam.fov, wantFov, 6.5, dt);

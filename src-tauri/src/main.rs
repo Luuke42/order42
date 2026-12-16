@@ -604,6 +604,13 @@ fn main() {
     ensure_high_performance_gpu();
     cleanup_old_exe_files();
     tauri::Builder::default()
+        .setup(|app| {
+            use tauri::Manager;
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.set_fullscreen(true);
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             toggle_fullscreen,
             is_fullscreen,

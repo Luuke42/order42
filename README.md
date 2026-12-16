@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="public/icons/icon-192.png" alt="Escape Order 42" width="112" style="border-radius:18px" />
+  <img src="public/icons/icon-192.png" alt="Escape the Order" width="112" style="border-radius:18px" />
 </p>
 
-<h1 align="center">Escape Order 42</h1>
+<h1 align="center">Escape the Order</h1>
 
 <p align="center">
   <em>An open-source 3D Jedi action story prototype &amp; Starfighter Assault game - playable natively on Windows PC (.exe), Android (.apk), and in the browser.</em>
@@ -101,6 +101,11 @@ src/
   - "Delta-7 Aethersprite-class Light Interceptor" (https://skfb.ly/oOZJx) by DrEgguin, licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/)
   - "Eta-2 Actis-class Light Interceptor" (https://skfb.ly/ozHtX) by DrEgguin, licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/)
   - "Jedi Eta-2 Interceptor" (https://skfb.ly/oJqNC) by Rowen Halpern, licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/)
+  - "Laat Coruscant Corps" (https://sketchfab.com/3d-models/laat-coruscant-corps-2c907e5d0ea44ef0a5272b5ddd956539) by Just Ryk (https://sketchfab.com/dryk4085), licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/)
+  - "Clone Trooper Phase2 (Coruscant Guard)" (https://sketchfab.com/3d-models/clone-trooper-phase2-coruscant-guard-b523a380441f4269ba5da15450b3af69) by Admiral Tributon (https://sketchfab.com/doctor10), licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/)
+  - "Clone Trooper Phase1 (Coruscant Guard)" (https://sketchfab.com/3d-models/clone-trooper-phase1-coruscant-guard-d1b99496719447179c5015fedaf32389) by Admiral Tributon (https://sketchfab.com/doctor10), licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/)
+  - "Star Wars: Buildings Coruscant" (https://sketchfab.com/3d-models/star-wars-buildings-coruscant-cf2f3b9d265e45f7ab36b440c8bf690d) by Daniel (https://sketchfab.com/DanielAndersson), licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/)
+  - "Star Wars: Hunters - XJ-6 Airspeeder" (https://sketchfab.com/3d-models/star-wars-hunters-xj-6-airspeeder-e3544a7b83624ef498829404578b17ab) by Zorg_Sinister (https://sketchfab.com/4130ff15fe394c239cc064b5286c43), licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/)
 - **GT3 Corvette C5.R (`Vulture V5.R`) Mesh:** Free Art License 1.3 (Speed Dreams / `Luuke42/omegasim`)
 - **Documentation:** CC-BY-4.0 · Procedural geometry & audio: CC0
 

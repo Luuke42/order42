@@ -47,7 +47,7 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     padY: 1.48,
     camDist: 10.4,
     camHeight: 2.4,
-    bayOffX: -60,
+    bayOffX: -70,
     padRadius: 5.6,
   },
   {
@@ -62,7 +62,7 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     padY: 1.25,
     camDist: 8.4,
     camHeight: 2.0,
-    bayOffX: -43,
+    bayOffX: -54,
     padRadius: 4.8,
   },
   {
@@ -77,7 +77,7 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     padY: 1.25,
     camDist: 8.4,
     camHeight: 2.0,
-    bayOffX: -27,
+    bayOffX: -39,
     padRadius: 4.8,
   },
   {
@@ -92,7 +92,7 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     padY: 1.55,
     camDist: 12.2,
     camHeight: 2.8,
-    bayOffX: -8,
+    bayOffX: -22,
     padRadius: 6.8,
   },
   {
@@ -107,7 +107,7 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     padY: 1.95,
     camDist: 19.5,
     camHeight: 4.3,
-    bayOffX: 19,
+    bayOffX: 3,
     padRadius: 12.4,
   },
   {
@@ -122,7 +122,7 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     padY: 1.46,
     camDist: 10.2,
     camHeight: 2.4,
-    bayOffX: 44,
+    bayOffX: 26,
     padRadius: 5.6,
   },
   {
@@ -137,8 +137,23 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     padY: 0.78,
     camDist: 13.8,
     camHeight: 3.4,
-    bayOffX: 62,
+    bayOffX: 44,
     padRadius: 6.6,
+  },
+  {
+    variant: 'laat',
+    code: 'BAY 08',
+    name: 'LAAT/i Coruscant Gunship',
+    role: 'Republic Assault Gunship',
+    weapons: 'Turbine Boost / Composite Ball-Turret Beam',
+    summary: 'Armored Coruscant Guard infantry gunship armed with twin chin antipersonnel cannons and converging wingtip composite laser beams.',
+    stats: { speed: 76, agility: 72, armor: 99, firepower: 98 },
+    padScale: 1.0,
+    padY: 3.25,
+    camDist: 21.5,
+    camHeight: 5.2,
+    bayOffX: 68,
+    padRadius: 10.6,
   },
 ];
 

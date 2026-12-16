@@ -64,7 +64,6 @@ type ClassicalFileId =
   | 'dvorak_newworld4'
   | 'dvorak_scherzo'
   | 'bald_mountain'
-  | 'valkyries'
   | 'scheherazade_festival'
   | 'mountain_king';
 
@@ -77,7 +76,6 @@ const CLASSICAL_LIBRARY: Record<ClassicalFileId, { file: string; vol: number }> 
   dvorak_newworld4: { file: 'dvorak_newworld4.mp3', vol: 0.41 },           // Antonin Dvorak - Symphony No. 9 IV. Allegro con fuoco (PD/CC0)
   dvorak_scherzo: { file: 'dvorak_scherzo.mp3', vol: 0.39 },               // Antonin Dvorak - Symphony No. 9 III. Scherzo (PD/CC0)
   bald_mountain: { file: 'bald_mountain.mp3', vol: 0.41 },                 // Modest Mussorgsky - Night on Bald Mountain (PD/CC0)
-  valkyries: { file: 'valkyries.mp3', vol: 0.39 },                         // Richard Wagner - Ride of the Valkyries (PD)
   scheherazade_festival: { file: 'scheherazade_festival.mp3', vol: 0.40 }, // Nikolai Rimsky-Korsakov - Scheherazade IV (CC0)
   mountain_king: { file: 'mountain_king.mp3', vol: 0.40 },                 // Edvard Grieg - In the Hall of the Mountain King (PD/CC0)
 };
@@ -85,16 +83,16 @@ const CLASSICAL_LIBRARY: Record<ClassicalFileId, { file: string; vol: number }> 
 const MUSIC_PLAYLISTS: Record<Exclude<MusicTrack, 'none'>, readonly ClassicalFileId[]> = {
   menu: ['mars', 'jupiter'],
   hangar: ['jupiter', 'mercury'],
-  victory: ['jupiter', 'valkyries'],
+  victory: ['jupiter', 'dvorak_newworld4'],
   open_world: ['mercury', 'jupiter', 'neptune'],
-  assault: ['dvorak_newworld4', 'mars', 'valkyries'],
-  assault_gcw: ['dvorak_newworld4', 'mars', 'valkyries'],
+  assault: ['dvorak_newworld4', 'mars', 'bald_mountain'],
+  assault_gcw: ['dvorak_newworld4', 'mars', 'bald_mountain'],
   assault_cw: ['dvorak_scherzo', 'dvorak_newworld4', 'mars'],
-  assault_atmo: ['valkyries', 'dvorak_newworld4', 'jupiter'],
+  assault_atmo: ['dvorak_newworld4', 'bald_mountain', 'jupiter'],
   assault_storm: ['bald_mountain', 'dvorak_scherzo', 'neptune'],
   assault_bespin: ['jupiter', 'dvorak_newworld4', 'mercury'],
-  squadron_nonnah: ['dvorak_scherzo', 'valkyries', 'dvorak_newworld4'],
-  squadron_geonosis: ['dvorak_newworld4', 'bald_mountain', 'valkyries'],
+  squadron_nonnah: ['dvorak_scherzo', 'dvorak_newworld4', 'mars'],
+  squadron_geonosis: ['dvorak_newworld4', 'bald_mountain', 'mars'],
   podrace: ['scheherazade_festival', 'mountain_king', 'mercury'],
   speeder_chase: ['mountain_king', 'scheherazade_festival', 'dvorak_scherzo'],
   coruscant_roam: ['neptune', 'mercury', 'saturn'],
@@ -1958,13 +1956,50 @@ export class Audio {
     }
   }
 
-  /** R2-D2 / R4-P17 astromech droid happy 4-syllable electronic repair whistle. */
-  astromechChirp() {
+  /** R2-D2 / R4-P17 astromech droid expressive whistle/warble (repair & Jedi Starfighter cockpit). */
+  astromechChirp(mood: 'curious' | 'happy' | 'alert' = 'happy') {
     if (!this.ctx || !this.gate('astroChirp', 0.5)) return;
-    this.tone('sine', 1120, 1780, 0.16, 0.085, undefined, 0.006, 0.0);
-    this.tone('triangle', 1860, 1340, 0.14, 0.075, undefined, 0.005, 0.09);
-    this.tone('sine', 1420, 2320, 0.17, 0.10, undefined, 0.006, 0.18);
-    this.tone('sine', 2180, 1680, 0.13, 0.12, undefined, 0.006, 0.30);
+    const t = this.ctx.currentTime;
+    const patterns: Record<typeof mood, Array<[number, number, number, number]>> = {
+      curious: [
+        [0.0, 1480, 2120, 0.09],
+        [0.11, 2340, 1680, 0.08],
+        [0.21, 1820, 2680, 0.13],
+      ],
+      happy: [
+        [0.0, 1120, 1780, 0.085],
+        [0.09, 1860, 1340, 0.075],
+        [0.18, 1420, 2320, 0.10],
+        [0.30, 2180, 1680, 0.12],
+      ],
+      alert: [
+        [0.0, 2620, 1520, 0.11],
+        [0.13, 2940, 1340, 0.14],
+        [0.30, 1760, 2740, 0.09],
+      ],
+    };
+    const notes = patterns[mood];
+    for (const [d, f0, f1, dur] of notes) {
+      const osc = this.ctx.createOscillator();
+      const vib = this.ctx.createOscillator();
+      const vibG = this.ctx.createGain();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f0, t + d);
+      osc.frequency.exponentialRampToValueAtTime(f1, t + d + dur);
+      vib.type = 'triangle';
+      vib.frequency.setValueAtTime(34, t + d);
+      vibG.gain.setValueAtTime(60, t + d);
+      vib.connect(vibG).connect(osc.frequency);
+      g.gain.setValueAtTime(0.0005, t + d);
+      g.gain.linearRampToValueAtTime(0.11, t + d + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + d + dur);
+      osc.connect(g).connect(this.bus);
+      osc.start(t + d);
+      vib.start(t + d);
+      osc.stop(t + d + dur + 0.01);
+      vib.stop(t + d + dur + 0.01);
+    }
   }
 
   /** Deflector shield surge harmonic capacitor charge sweep. */
@@ -2582,12 +2617,19 @@ export class Audio {
     this.shipLoopKey = key;
   }
 
-  /** Deeper dual-ion turbine roar + heavy boost afterburner rumble (uses real FotG engine loop when decoded). */
-  shipEngine(on: boolean, speed: number, boosting: boolean, variant?: string) {
+  /**
+   * Deeper dual-ion turbine roar + heavy boost afterburner rumble (uses real FotG engine loop when decoded).
+   * `gravityClimb` in [-1, 1] modulates engine strain pitch when climbing/diving under planetary gravity
+   * (0 in zero-G orbital space so pitch stays purely speed/boost-driven).
+   */
+  shipEngine(on: boolean, speed: number, boosting: boolean, variant?: string, gravityClimb = 0) {
     if (!this.ctx || !this.boostGain || !this.turbineGain) return;
     const t = this.ctx.currentTime;
     const spd = Math.max(0, speed);
-    const normSpd = Math.min(1, spd / 220);
+    const normSpd = Math.min(1, spd / 215);
+    const gClimb = Math.max(-1, Math.min(1, gravityClimb));
+    // Climbing nose-up under gravity raises turbine strain; diving dips smoothly
+    const gravPitchDelta = gClimb >= 0 ? gClimb * 0.115 : gClimb * 0.068;
 
     const v = (variant ?? '').toLowerCase();
     const engKey = v.startsWith('tie')
@@ -2608,15 +2650,19 @@ export class Audio {
         this.startShipLoop(engKey, engBuf);
       }
       if (this.shipLoopSrc && this.shipLoopGain) {
-        const rate = 0.78 + Math.min(0.62, spd / 340) + (boosting ? 0.22 : 0);
+        const rate = Math.max(0.58, 0.80 + Math.min(0.64, spd / 320) + (boosting ? 0.24 : 0) + gravPitchDelta);
         this.shipLoopSrc.playbackRate.setTargetAtTime(rate, t, 0.09);
-        const loopVol = 0.14 + normSpd * 0.14 + (boosting ? 0.09 : 0);
+        const loopVol = 0.24 + normSpd * 0.19 + (boosting ? 0.12 : 0) + Math.max(0, gClimb) * 0.035;
         this.shipLoopGain.gain.setTargetAtTime(loopVol, t, 0.1);
       }
-      // Mute procedural turbine oscillators so the real starfighter engine leads; keep subtle boost sub-rumble
-      this.turbineGain.gain.setTargetAtTime(0, t, 0.08);
-      this.boostFilter.frequency.setTargetAtTime(boosting ? 320 : 160, t, 0.1);
-      this.boostGain.gain.setTargetAtTime(boosting ? 0.045 : 0, t, 0.1);
+      // Subtle harmonic turbine undertone + boost sub-rumble for extra punch under the real sample
+      this.turbineGain.gain.setTargetAtTime(0.008 + normSpd * 0.012 + (boosting ? 0.016 : 0), t, 0.09);
+      const underBase = (98 + normSpd * 135 + (boosting ? 60 : 0)) * (1 + gravPitchDelta * 0.8);
+      this.turbineOsc1.frequency.setTargetAtTime(underBase, t, 0.09);
+      this.turbineOsc2.frequency.setTargetAtTime(underBase * 1.515, t, 0.09);
+      this.turbineFilter.frequency.setTargetAtTime(310 + normSpd * 480 + (boosting ? 280 : 0), t, 0.1);
+      this.boostFilter.frequency.setTargetAtTime(boosting ? 350 : 175, t, 0.1);
+      this.boostGain.gain.setTargetAtTime(boosting ? 0.068 : 0.016 + normSpd * 0.018, t, 0.1);
       return;
     }
 
@@ -2625,16 +2671,88 @@ export class Audio {
       this.shipLoopGain.gain.setTargetAtTime(0, t, 0.09);
     }
 
-    const rumbleLvl = on ? 0.048 + Math.min(0.1, spd / 1500) + (boosting ? 0.115 : 0) : 0;
-    this.boostFilter.frequency.setTargetAtTime(boosting ? 560 : 195 + normSpd * 240, t, 0.1);
+    const rumbleLvl = on ? 0.075 + Math.min(0.13, spd / 1200) + (boosting ? 0.14 : 0) : 0;
+    this.boostFilter.frequency.setTargetAtTime(boosting ? 580 : 210 + normSpd * 260, t, 0.1);
     this.boostGain.gain.setTargetAtTime(rumbleLvl, t, 0.09);
 
     // Twin-ion turbine scream harmonic layer
-    const turbBase = 92 + normSpd * 135 + (boosting ? 58 : 0);
+    const turbBase = (96 + normSpd * 140 + (boosting ? 62 : 0)) * (1 + gravPitchDelta * 0.9);
     this.turbineOsc1.frequency.setTargetAtTime(turbBase, t, 0.09);
     this.turbineOsc2.frequency.setTargetAtTime(turbBase * 1.515, t, 0.09);
-    this.turbineFilter.frequency.setTargetAtTime(290 + normSpd * 480 + (boosting ? 260 : 0), t, 0.1);
-    this.turbineGain.gain.setTargetAtTime(on ? 0.018 + normSpd * 0.028 + (boosting ? 0.028 : 0) : 0, t, 0.09);
+    this.turbineFilter.frequency.setTargetAtTime(320 + normSpd * 520 + (boosting ? 280 : 0), t, 0.1);
+    this.turbineGain.gain.setTargetAtTime(on ? 0.032 + normSpd * 0.044 + (boosting ? 0.04 : 0) : 0, t, 0.09);
+  }
+
+  /**
+   * Rhythmic wavy TIE-fighter spin-out shriek: engine pitch oscillates upward in smooth waves
+   * synchronized to the tumbling rotation frequency (~1.0-1.6 Hz).
+   */
+  tieSpinOutShriek(spinRadPerSec = 7.2, dur = 1.65) {
+    if (!this.ctx || !this.gate('tie_spin_shriek', 0.22)) return;
+    const t = this.ctx.currentTime;
+    const spinHz = Math.max(0.85, Math.min(2.6, Math.abs(spinRadPerSec) / (Math.PI * 2)));
+    const len = Math.max(0.85, Math.min(2.6, dur));
+    const tieBuf = this.sfxBufs.get('eng_tie');
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.001, t);
+    env.gain.linearRampToValueAtTime(0.24, t + 0.06);
+    env.gain.setValueAtTime(0.22, t + len * 0.68);
+    env.gain.exponentialRampToValueAtTime(0.001, t + len);
+    env.connect(this.bus);
+
+    // LFO pulsing pitch slightly higher in rhythm with each spin revolution
+    const lfo = this.ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(spinHz, t);
+    lfo.frequency.linearRampToValueAtTime(spinHz * 1.18, t + len);
+
+    if (tieBuf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = tieBuf;
+      src.loop = true;
+      src.playbackRate.setValueAtTime(1.18, t);
+      src.playbackRate.linearRampToValueAtTime(1.36, t + len * 0.85);
+      const lfoGain = this.ctx.createGain();
+      lfoGain.gain.setValueAtTime(0.18, t);
+      lfo.connect(lfoGain).connect(src.playbackRate);
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1150, t);
+      bp.Q.setValueAtTime(1.4, t);
+      src.connect(bp).connect(env);
+      src.start(t);
+      src.stop(t + len + 0.04);
+    } else {
+      const o1 = this.ctx.createOscillator();
+      const o2 = this.ctx.createOscillator();
+      o1.type = 'sawtooth';
+      o2.type = 'sawtooth';
+      o1.frequency.setValueAtTime(410, t);
+      o1.frequency.linearRampToValueAtTime(485, t + len);
+      o2.frequency.setValueAtTime(618, t);
+      o2.frequency.linearRampToValueAtTime(730, t + len);
+      const lfoG1 = this.ctx.createGain();
+      const lfoG2 = this.ctx.createGain();
+      lfoG1.gain.setValueAtTime(68, t);
+      lfoG2.gain.setValueAtTime(102, t);
+      lfo.connect(lfoG1).connect(o1.frequency);
+      lfo.connect(lfoG2).connect(o2.frequency);
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1080, t);
+      bp.Q.setValueAtTime(2.6, t);
+      o1.connect(bp);
+      o2.connect(bp);
+      bp.connect(env);
+      o1.start(t);
+      o2.start(t);
+      o1.stop(t + len + 0.04);
+      o2.stop(t + len + 0.04);
+    }
+    lfo.start(t);
+    lfo.stop(t + len + 0.04);
   }
 
   // ---- Skateboard Soundscape ----

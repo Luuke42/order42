@@ -1,7 +1,7 @@
 {
-  "name": "Escape Order 42",
-  "short_name": "Escape Order 42",
-  "description": "Escape Order 42 - Jedi saber combat, Force powers, Order 66 campaign, Starfighter Assault, Rogue Squadron canyon missions, skating and racing.",
+  "name": "Escape the Order",
+  "short_name": "Escape the Order",
+  "description": "Escape the Order - Jedi saber combat, Force powers, Order 66 campaign, Starfighter Assault, Squadron Missions, Coruscant Speeders and Podracing.",
   "start_url": "./",
   "display": "fullscreen",
   "orientation": "landscape",

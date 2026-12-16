@@ -1,0 +1,491 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import type { Avatar } from './avatar';
+import { protectCustomShaderObject } from './fotgModels';
+
+export type CloneGuardVariant = 'clone_p2' | 'clone_p1';
+
+interface CloneSource {
+  scene: THREE.Object3D;
+  scale: number;
+  yawFix: number;
+  offset: THREE.Vector3;
+}
+
+const CLONE_FILES: Record<CloneGuardVariant, string> = {
+  clone_p2: './assets/fotg/clone_p2_guard.glb',
+  clone_p1: './assets/fotg/clone_p1_guard.glb',
+};
+
+const sourceCache: Partial<Record<CloneGuardVariant, CloneSource>> = {};
+const sourcePending: Partial<Record<CloneGuardVariant, Promise<CloneSource | null>>> = {};
+
+function downscaleTexIfMobile(tex: THREE.Texture | null | undefined, maxDim: number): void {
+  if (!tex || !tex.image) return;
+  const img = tex.image as { width?: number; height?: number };
+  const w = img.width ?? 0;
+  const h = img.height ?? 0;
+  if (w <= maxDim && h <= maxDim) return;
+  if (typeof document === 'undefined') return;
+  const scale = maxDim / Math.max(w, h);
+  const nw = Math.max(4, Math.round(w * scale));
+  const nh = Math.max(4, Math.round(h * scale));
+  const c = document.createElement('canvas');
+  c.width = nw;
+  c.height = nh;
+  const ctx = c.getContext('2d');
+  if (!ctx) return;
+  try {
+    ctx.drawImage(tex.image as CanvasImageSource, 0, 0, nw, nh);
+    tex.image = c;
+    tex.needsUpdate = true;
+  } catch {
+    // Ignore cross-origin / non-drawable image sources
+  }
+}
+
+export async function loadCloneTrooperSource(
+  variant: CloneGuardVariant,
+  isMobile = false,
+): Promise<CloneSource | null> {
+  const cached = sourceCache[variant];
+  if (cached) return cached;
+
+  let pending = sourcePending[variant];
+  if (!pending) {
+    const loader = new GLTFLoader();
+    pending = loader
+      .loadAsync(CLONE_FILES[variant])
+      .then((gltf) => {
+        const scene = gltf.scene;
+        scene.traverse((obj) => {
+          const sm = obj as THREE.SkinnedMesh;
+          if ((obj as THREE.Mesh).isMesh) {
+            obj.castShadow = !isMobile;
+            obj.receiveShadow = true;
+            if (sm.isSkinnedMesh) {
+              sm.frustumCulled = false;
+            }
+            const mats = Array.isArray(sm.material) ? sm.material : [sm.material];
+            for (const mat of mats) {
+              if (mat && (mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+                const std = mat as THREE.MeshStandardMaterial;
+                if (isMobile) {
+                  downscaleTexIfMobile(std.map, 512);
+                  downscaleTexIfMobile(std.normalMap, 256);
+                  downscaleTexIfMobile(std.roughnessMap, 256);
+                  downscaleTexIfMobile(std.metalnessMap, 256);
+                } else {
+                  for (const t of [std.map, std.normalMap, std.roughnessMap, std.metalnessMap]) {
+                    if (t) {
+                      t.anisotropy = 8;
+                      t.needsUpdate = true;
+                    }
+                  }
+                }
+                std.envMapIntensity = 1.25;
+                std.needsUpdate = true;
+              }
+            }
+          }
+        });
+
+        scene.updateMatrixWorld(true);
+        // Measure true humanoid height & ground plane directly from the rigged skeleton bones
+        // (FBX->GLTF SkinnedMesh bounding boxes include huge unskinned node transforms and are unreliable!)
+        let minBoneY = Infinity;
+        let maxBoneY = -Infinity;
+        let hipsBone: THREE.Object3D | null = null;
+        let footBone: THREE.Object3D | null = null;
+        let toeBone: THREE.Object3D | null = null;
+        const tmpV = new THREE.Vector3();
+        scene.traverse((o) => {
+          if (!(o as THREE.Bone).isBone) return;
+          o.getWorldPosition(tmpV);
+          if (tmpV.y < minBoneY) minBoneY = tmpV.y;
+          if (tmpV.y > maxBoneY) maxBoneY = tmpV.y;
+          const base = o.name.split('_')[0];
+          if (base === 'Hips' && !hipsBone) hipsBone = o;
+          else if (base === 'LeftFoot' && !footBone) footBone = o;
+          else if (base === 'LeftToeBase' && !toeBone) toeBone = o;
+        });
+
+        let rawH = maxBoneY - minBoneY;
+        let cx = 0;
+        let cz = 0;
+        let groundY = minBoneY;
+        if (!Number.isFinite(rawH) || rawH < 0.05) {
+          const box = new THREE.Box3().setFromObject(scene, true);
+          rawH = Math.max(0.1, box.max.y - box.min.y);
+          cx = (box.min.x + box.max.x) * 0.5;
+          cz = (box.min.z + box.max.z) * 0.5;
+          groundY = box.min.y;
+        } else {
+          if (hipsBone) {
+            (hipsBone as THREE.Object3D).getWorldPosition(tmpV);
+            cx = tmpV.x;
+            cz = tmpV.z;
+          }
+          // Account for ~3% boot-sole thickness below LeftToeBase joint
+          groundY = minBoneY - rawH * 0.03;
+          rawH = rawH * 1.03;
+        }
+        const scale = 1.82 / rawH;
+
+        // Self-calibrate facing (+Z) using LeftFoot -> LeftToeBase world direction
+        let yawFix = 0;
+        if (footBone && toeBone) {
+          const fp = new THREE.Vector3();
+          const tp = new THREE.Vector3();
+          (footBone as THREE.Object3D).getWorldPosition(fp);
+          (toeBone as THREE.Object3D).getWorldPosition(tp);
+          if (tp.z - fp.z < -0.001) {
+            yawFix = Math.PI;
+          }
+        }
+
+        const cosY = Math.cos(yawFix);
+        const offset = new THREE.Vector3(-cx * scale * cosY, -groundY * scale, -cz * scale * cosY);
+        const src: CloneSource = { scene, scale, yawFix, offset };
+        sourceCache[variant] = src;
+        return src;
+      })
+      .catch((e) => {
+        console.warn(`Clone Trooper GLB load fallback (${variant}):`, e);
+        return null;
+      });
+    sourcePending[variant] = pending;
+  }
+  return pending;
+}
+
+const _vA = new THREE.Vector3();
+const _vB = new THREE.Vector3();
+const _vFrom = new THREE.Vector3();
+const _vTo = new THREE.Vector3();
+const _vUp = new THREE.Vector3();
+const _vLeft = new THREE.Vector3();
+const _vFwd = new THREE.Vector3();
+const _qRot = new THREE.Quaternion();
+const _qParent = new THREE.Quaternion();
+const _qBody = new THREE.Quaternion();
+const _qTarget = new THREE.Quaternion();
+const _qId = new THREE.Quaternion();
+const _mBasis = new THREE.Matrix4();
+
+function rotateBoneWorldDir(
+  bone: THREE.Bone | null,
+  boneChild: THREE.Object3D | null,
+  targetFrom: THREE.Object3D,
+  targetTo: THREE.Object3D,
+  weight = 1,
+): void {
+  if (!bone || !boneChild || !bone.parent) return;
+  bone.getWorldPosition(_vA);
+  boneChild.getWorldPosition(_vB);
+  _vFrom.subVectors(_vB, _vA);
+  targetFrom.getWorldPosition(_vA);
+  targetTo.getWorldPosition(_vB);
+  _vTo.subVectors(_vB, _vA);
+  if (_vFrom.lengthSq() < 1e-10 || _vTo.lengthSq() < 1e-10) return;
+
+  _qRot.setFromUnitVectors(_vFrom.normalize(), _vTo.normalize());
+  if (weight < 1) _qRot.slerp(_qId, 1 - weight);
+  bone.parent.getWorldQuaternion(_qParent);
+  const localDelta = _qParent.clone().invert().multiply(_qRot).multiply(_qParent);
+  bone.quaternion.premultiply(localDelta);
+  bone.updateMatrixWorld(true);
+}
+
+function setBoneWorldQuat(bone: THREE.Bone | null, worldQuat: THREE.Quaternion): void {
+  if (!bone || !bone.parent) return;
+  bone.parent.getWorldQuaternion(_qParent);
+  bone.quaternion.copy(_qParent.invert().multiply(worldQuat));
+  bone.updateMatrixWorld(true);
+}
+
+/**
+ * Retargetable 3D Phase I / Phase II Coruscant Guard Clone Trooper rigged skin.
+ * Attaches inside `Avatar.body` and aligns its humanoid skeleton in real time to `Avatar`'s
+ * walk/sprint locomotion, cover crouch, blaster-rifle IK aim, Force-grab flail, and ragdoll physics.
+ */
+export class CloneTrooperSkin {
+  readonly group = new THREE.Group();
+  readonly model: THREE.Object3D;
+
+  private hips: THREE.Bone | null = null;
+  private spine: THREE.Bone | null = null;
+  private spine1: THREE.Bone | null = null;
+  private spine2: THREE.Bone | null = null;
+  private neck: THREE.Bone | null = null;
+  private head: THREE.Bone | null = null;
+
+  private armL: THREE.Bone | null = null;
+  private foreArmL: THREE.Bone | null = null;
+  private handL: THREE.Bone | null = null;
+
+  private armR: THREE.Bone | null = null;
+  private foreArmR: THREE.Bone | null = null;
+  private handR: THREE.Bone | null = null;
+
+  private upLegL: THREE.Bone | null = null;
+  private legL: THREE.Bone | null = null;
+  private footL: THREE.Bone | null = null;
+  private toeL: THREE.Bone | null = null;
+
+  private upLegR: THREE.Bone | null = null;
+  private legR: THREE.Bone | null = null;
+  private footR: THREE.Bone | null = null;
+  private toeR: THREE.Bone | null = null;
+
+  private controlledBones: THREE.Bone[] = [];
+  private restLocalQuats = new Map<THREE.Bone, THREE.Quaternion>();
+  private hipsRestLocalPos = new THREE.Vector3();
+  private hipsRestBodyY = 0.96;
+  private hipsParentWorldScale = 1.0;
+  private hipsRestBodyQuat = new THREE.Quaternion();
+  private headRestBodyQuat = new THREE.Quaternion();
+  private footLRestBodyQuat = new THREE.Quaternion();
+  private footRRestBodyQuat = new THREE.Quaternion();
+
+  constructor(src: CloneSource) {
+    this.model = SkeletonUtils.clone(src.scene);
+    this.model.scale.setScalar(src.scale);
+    this.model.rotation.y = src.yawFix;
+    this.model.position.copy(src.offset);
+    protectCustomShaderObject(this.model);
+    this.group.add(this.model);
+
+    const byBase = new Map<string, THREE.Bone>();
+    this.model.traverse((o) => {
+      if ((o as THREE.Bone).isBone) {
+        const base = o.name.split('_')[0];
+        if (!byBase.has(base)) {
+          byBase.set(base, o as THREE.Bone);
+        }
+      }
+    });
+
+    this.hips = byBase.get('Hips') ?? null;
+    this.spine = byBase.get('Spine') ?? null;
+    this.spine1 = byBase.get('Spine1') ?? null;
+    this.spine2 = byBase.get('Spine2') ?? null;
+    this.neck = byBase.get('Neck') ?? null;
+    this.head = byBase.get('Head') ?? null;
+
+    this.armL = byBase.get('LeftArm') ?? null;
+    this.foreArmL = byBase.get('LeftForeArm') ?? null;
+    this.handL = byBase.get('LeftHand') ?? null;
+
+    this.armR = byBase.get('RightArm') ?? null;
+    this.foreArmR = byBase.get('RightForeArm') ?? null;
+    this.handR = byBase.get('RightHand') ?? null;
+
+    this.upLegL = byBase.get('LeftUpLeg') ?? null;
+    this.legL = byBase.get('LeftLeg') ?? null;
+    this.footL = byBase.get('LeftFoot') ?? null;
+    this.toeL = byBase.get('LeftToeBase') ?? null;
+
+    this.upLegR = byBase.get('RightUpLeg') ?? null;
+    this.legR = byBase.get('RightLeg') ?? null;
+    this.footR = byBase.get('RightFoot') ?? null;
+    this.toeR = byBase.get('RightToeBase') ?? null;
+
+    for (const b of [
+      this.hips,
+      this.spine,
+      this.spine1,
+      this.spine2,
+      this.neck,
+      this.head,
+      this.armL,
+      this.foreArmL,
+      this.handL,
+      this.armR,
+      this.foreArmR,
+      this.handR,
+      this.upLegL,
+      this.legL,
+      this.footL,
+      this.upLegR,
+      this.legR,
+      this.footR,
+    ]) {
+      if (b) {
+        this.controlledBones.push(b);
+        this.restLocalQuats.set(b, b.quaternion.clone());
+      }
+    }
+
+    // Measure rest-pose body-space transforms at identity group transform
+    this.group.position.set(0, 0, 0);
+    this.group.quaternion.identity();
+    this.group.scale.set(1, 1, 1);
+    this.group.updateMatrixWorld(true);
+
+    if (this.hips) {
+      this.hipsRestLocalPos.copy(this.hips.position);
+      this.hips.getWorldPosition(_vA);
+      this.hipsRestBodyY = _vA.y;
+      this.hips.getWorldQuaternion(this.hipsRestBodyQuat);
+      if (this.hips.parent) {
+        this.hips.parent.getWorldScale(_vB);
+        this.hipsParentWorldScale = Math.max(1e-5, Math.abs(_vB.y));
+      }
+    }
+    if (this.head) this.head.getWorldQuaternion(this.headRestBodyQuat);
+    if (this.footL) this.footL.getWorldQuaternion(this.footLRestBodyQuat);
+    if (this.footR) this.footR.getWorldQuaternion(this.footRRestBodyQuat);
+  }
+
+  getRightHandWorldPosition(out: THREE.Vector3): THREE.Vector3 {
+    if (this.handR) {
+      return this.handR.getWorldPosition(out);
+    }
+    return this.group.getWorldPosition(out);
+  }
+
+  getRightHandWorldQuaternion(out: THREE.Quaternion): THREE.Quaternion {
+    if (this.handR) {
+      return this.handR.getWorldQuaternion(out);
+    }
+    return this.group.getWorldQuaternion(out);
+  }
+
+  /** Align the Clone Trooper's rigged armor skeleton to `av`'s animated + IK-aimed pose. */
+  syncFromAvatar(av: Avatar): void {
+    for (const b of this.controlledBones) {
+      const rq = this.restLocalQuats.get(b);
+      if (rq) b.quaternion.copy(rq);
+    }
+    if (this.hips) {
+      this.hips.position.copy(this.hipsRestLocalPos);
+    }
+    this.group.updateMatrixWorld(true);
+    this.group.getWorldQuaternion(_qBody);
+
+    // 1. Pelvis / Hips orientation + subtle vertical stride bounce from av.hips
+    if (this.hips) {
+      av.hips.getWorldPosition(_vA);
+      // Convert av.hips position into av.body local Y to track walk bounce / crouch cleanly
+      const localHipsY = _vB.copy(_vA).applyMatrix4(_mBasis.copy(av.body.matrixWorld).invert()).y;
+      const dyBody = Math.max(-0.55, Math.min(0.28, localHipsY - this.hipsRestBodyY));
+      this.hips.position.y = this.hipsRestLocalPos.y + dyBody / this.hipsParentWorldScale;
+
+      av.spine[0].getWorldPosition(_vB);
+      _vUp.subVectors(_vB, _vA);
+      if (_vUp.lengthSq() < 1e-6) _vUp.set(0, 1, 0).applyQuaternion(_qBody);
+      else _vUp.normalize();
+
+      av.leg.L[0].getWorldPosition(_vFrom);
+      av.leg.R[0].getWorldPosition(_vTo);
+      _vLeft.subVectors(_vFrom, _vTo);
+      _vLeft.addScaledVector(_vUp, -_vLeft.dot(_vUp));
+      if (_vLeft.lengthSq() < 1e-6) _vLeft.set(1, 0, 0).applyQuaternion(_qBody);
+      else _vLeft.normalize();
+
+      _vFwd.crossVectors(_vLeft, _vUp).normalize();
+      _vUp.crossVectors(_vFwd, _vLeft).normalize();
+      _mBasis.makeBasis(_vLeft, _vUp, _vFwd);
+      _qTarget.setFromRotationMatrix(_mBasis).multiply(this.hipsRestBodyQuat);
+      setBoneWorldQuat(this.hips, _qTarget);
+    }
+
+    // 2. Spine Chain
+    rotateBoneWorldDir(this.spine, this.spine1, av.hips, av.spine[0]);
+    rotateBoneWorldDir(this.spine1, this.spine2, av.spine[0], av.spine[1]);
+    rotateBoneWorldDir(this.spine2, this.neck ?? this.head, av.spine[1], av.head);
+
+    // 3. Armored Phase I / II Helmet Head tracking
+    if (this.head) {
+      av.head.getWorldPosition(_vB);
+      av.spine[2].getWorldPosition(_vA);
+      _vUp.subVectors(_vB, _vA);
+      if (_vUp.lengthSq() < 1e-6) _vUp.set(0, 1, 0).applyQuaternion(_qBody);
+      else _vUp.normalize();
+
+      av.arm.L[0].getWorldPosition(_vFrom);
+      av.arm.R[0].getWorldPosition(_vTo);
+      _vLeft.subVectors(_vFrom, _vTo);
+      _vLeft.addScaledVector(_vUp, -_vLeft.dot(_vUp));
+      if (_vLeft.lengthSq() < 1e-6) _vLeft.set(1, 0, 0).applyQuaternion(_qBody);
+      else _vLeft.normalize();
+
+      _vFwd.crossVectors(_vLeft, _vUp).normalize();
+      _vUp.crossVectors(_vFwd, _vLeft).normalize();
+      _mBasis.makeBasis(_vLeft, _vUp, _vFwd);
+      _qTarget.setFromRotationMatrix(_mBasis).multiply(this.headRestBodyQuat);
+      setBoneWorldQuat(this.head, _qTarget);
+    }
+
+    // 4. Left & Right Arms (handles A-pose -> T-pose / two-handed blaster rifle IK automatically!)
+    rotateBoneWorldDir(this.armL, this.foreArmL, av.arm.L[0], av.arm.L[1]);
+    rotateBoneWorldDir(this.foreArmL, this.handL, av.arm.L[1], av.arm.L[2]);
+    rotateBoneWorldDir(this.armR, this.foreArmR, av.arm.R[0], av.arm.R[1]);
+    rotateBoneWorldDir(this.foreArmR, this.handR, av.arm.R[1], av.arm.R[2]);
+
+    // 5. Left & Right Legs + planted armored boots
+    rotateBoneWorldDir(this.upLegL, this.legL, av.leg.L[0], av.leg.L[1]);
+    rotateBoneWorldDir(this.legL, this.footL, av.leg.L[1], av.leg.L[2]);
+    rotateBoneWorldDir(this.upLegR, this.legR, av.leg.R[0], av.leg.R[1]);
+    rotateBoneWorldDir(this.legR, this.footR, av.leg.R[1], av.leg.R[2]);
+
+    if (this.footL) {
+      _qTarget.copy(_qBody).multiply(this.footLRestBodyQuat);
+      setBoneWorldQuat(this.footL, _qTarget);
+    }
+    if (this.footR) {
+      _qTarget.copy(_qBody).multiply(this.footRRestBodyQuat);
+      setBoneWorldQuat(this.footR, _qTarget);
+    }
+  }
+
+  /** Apply a clean standing two-handed Republic guard patrol stance for static hangar deck sentries. */
+  poseHangarGuard(): void {
+    if (this.armR && this.foreArmR) {
+      this.armR.rotation.x -= 0.45;
+      this.armR.rotation.z += 0.22;
+      this.foreArmR.rotation.x -= 0.72;
+      this.foreArmR.rotation.y -= 0.35;
+    }
+    if (this.armL && this.foreArmL) {
+      this.armL.rotation.x -= 0.52;
+      this.armL.rotation.z -= 0.28;
+      this.foreArmL.rotation.x -= 0.78;
+      this.foreArmL.rotation.y += 0.42;
+    }
+    this.group.updateMatrixWorld(true);
+  }
+}
+
+/** Build a lightweight static DC-15S blaster carbine for Republic hangar sentry Clone Troopers. */
+function buildStaticDc15Carbine(): THREE.Group {
+  const g = new THREE.Group();
+  const metal = new THREE.MeshStandardMaterial({ color: 0x1e232c, metalness: 0.72, roughness: 0.34 });
+  const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.095, 0.46), metal);
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.38, 8).rotateX(Math.PI * 0.5), metal);
+  barrel.position.set(0, 0.015, 0.36);
+  const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.22, 8).rotateX(Math.PI * 0.5), metal);
+  scope.position.set(0, 0.072, 0.02);
+  g.add(receiver, barrel, scope);
+  return g;
+}
+
+export async function buildStaticHangarCloneGuard(
+  variant: CloneGuardVariant,
+  isMobile = false,
+): Promise<THREE.Group | null> {
+  const src = await loadCloneTrooperSource(variant, isMobile);
+  if (!src) return null;
+  const skin = new CloneTrooperSkin(src);
+  skin.poseHangarGuard();
+
+  const carbine = buildStaticDc15Carbine();
+  const handPos = new THREE.Vector3();
+  skin.getRightHandWorldPosition(handPos);
+  carbine.position.copy(handPos).add(new THREE.Vector3(0.04, 0.03, 0.10));
+  carbine.rotation.set(0.12, -0.38, 0);
+  skin.group.add(carbine);
+  return skin.group;
+}

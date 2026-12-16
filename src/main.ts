@@ -3,7 +3,13 @@ import { getBestGamepad, PAD, readGamepadState } from './core/input';
 import { Audio } from './core/audio';
 import { assetUrl } from './core/assetUrl';
 import { loadAvatarAssets } from './entities/avatar';
-import { loadFotgAssets, preloadFotgHangarAssets } from './entities/fotgModels';
+import {
+  loadCoruscantBuildingTemplates,
+  loadFotgAssets,
+  preloadFotgCockpits,
+  preloadFotgHangarAssets,
+} from './entities/fotgModels';
+import { loadCloneTrooperSource } from './entities/cloneTrooper';
 import { preloadTerrainPhotoTextures } from './world/terrainTextures';
 import { Order66Mission } from './missions/order66';
 import { SULLUST_HANGAR_SHIPS } from './missions/sullust';
@@ -55,6 +61,7 @@ const podraceSetup = document.getElementById('podraceSetup')!;
 const coruscantSetup = document.getElementById('coruscantSetup')!;
 const optionsView = document.getElementById('optionsView')!;
 const debugView = document.getElementById('debugView')!;
+const creditsView = document.getElementById('creditsView')!;
 
 const squadronCrumb = document.getElementById('squadronCrumb')!;
 const squadronCards = document.getElementById('squadronCards')!;
@@ -403,7 +410,7 @@ const pendingOpts = {
   vrRequested: false,
 };
 
-type MenuView = 'main' | 'assault' | 'squadrons' | 'nonnah' | 'podrace' | 'coruscant' | 'options' | 'debug';
+type MenuView = 'main' | 'assault' | 'squadrons' | 'nonnah' | 'podrace' | 'coruscant' | 'options' | 'debug' | 'credits';
 type SquadronMissionId = 'nonnah' | 'sullust' | 'geonosis_jedi';
 
 interface SquadronMissionMeta {
@@ -1842,7 +1849,8 @@ const activeContainer = (): HTMLElement =>
   currentView === 'podrace' ? podraceSetup :
   currentView === 'coruscant' ? coruscantSetup :
   currentView === 'options' ? optionsView :
-  currentView === 'debug' ? debugView : menuBody;
+  currentView === 'debug' ? debugView :
+  currentView === 'credits' ? creditsView : menuBody;
 
 const visibleMenuBtns = () => {
   const box = activeContainer();
@@ -1918,6 +1926,7 @@ const setView = (v: MenuView) => {
   coruscantSetup.style.display = v === 'coruscant' ? 'block' : 'none';
   optionsView.style.display = v === 'options' ? 'block' : 'none';
   debugView.style.display = v === 'debug' ? 'block' : 'none';
+  creditsView.style.display = v === 'credits' ? 'block' : 'none';
   menuOverlay.classList.add('galaxyBg');
   syncGamepadChrome();
   if (v === 'assault') {
@@ -1944,7 +1953,8 @@ const setView = (v: MenuView) => {
       prevView === 'assault' ? 'view:assault' :
       prevView === 'squadrons' || prevView === 'nonnah' ? 'view:squadrons' :
       prevView === 'podrace' ? 'view:podrace' :
-      prevView === 'options' ? 'view:options' : 'view:debug';
+      prevView === 'options' ? 'view:options' :
+      prevView === 'credits' ? 'view:credits' : 'view:debug';
     const found = visibleMenuBtns().findIndex((b) => b.dataset.act === returnAct);
     if (found >= 0) targetIdx = found;
   }
@@ -2901,8 +2911,20 @@ async function ensureGame(): Promise<Game | null> {
         await loadFotgAssets(assetUrl('assets/fotg/'), (r) => {
           setProgress(19 + r * 9, 'Loading Fate of the Galaxy PBR starfighters & capital fleet...');
         }, isMobileDevice);
-        setProgress(28, 'Loading Open-Galaxy 3D hangars, gantries & droids...');
+        setProgress(24, 'Loading Open-Galaxy 3D hangars, gantries & droids...');
         await preloadFotgHangarAssets();
+        if (!isMobileDevice) {
+          setProgress(26, 'Preloading 3D starfighter cockpits & VR interiors...');
+          await preloadFotgCockpits((r) => {
+            setProgress(26 + r * 3, 'Preloading 3D starfighter cockpits & VR interiors...');
+          }, false);
+          setProgress(29, 'Preloading Coruscant 3D skyscrapers & Clone Troopers...');
+          await Promise.all([
+            loadCoruscantBuildingTemplates(false),
+            loadCloneTrooperSource('clone_p2', false),
+            loadCloneTrooperSource('clone_p1', false),
+          ]);
+        }
       } catch (e) {
         console.warn('FotG asset fallback:', e);
       }
@@ -2915,9 +2937,10 @@ async function ensureGame(): Promise<Game | null> {
       }
 
       const g = await Game.create(gameCanvas, (p, lbl) => {
-        setProgress(32 + Math.round((p / 100) * 36), lbl);
+        setProgress(32 + Math.round((p / 100) * 34), lbl);
       }, audio);
-      (audio as unknown as { loadFotgSfx?: (base: string) => Promise<void> }).loadFotgSfx?.(assetUrl('assets/fotg/sfx/')).catch(() => {});
+      setProgress(67, 'Preloading Star Wars starfighter & weapon audio...');
+      await ((audio as unknown as { loadFotgSfx?: (base: string) => Promise<void> }).loadFotgSfx?.(assetUrl('assets/fotg/sfx/')).catch(() => {}) ?? Promise.resolve());
 
       // Apply any options configured in the menu prior to engine boot
       g.setGraphicsMode(pendingOpts.graphicsMode);
@@ -3657,6 +3680,7 @@ const runAction = (act: string) => {
   if (act === 'view:coruscant') { setCoruscantStep(0); setView('coruscant'); return; }
   if (act === 'view:options') { setView('options'); return; }
   if (act === 'view:debug') { setView('debug'); return; }
+  if (act === 'view:credits') { setView('credits'); return; }
   if (act === 'level:podrace') {
     launchPodrace();
     return;
@@ -3846,7 +3870,7 @@ const runAction = (act: string) => {
         if (updateSubText && updateBanner && updateBanner.style.display !== 'none') {
           updateBanner.style.display = 'none';
         }
-        game?.hud.toast(`Escape Order 42 v${info.currentVersion} is up to date`, '#70ffaa');
+        game?.hud.toast(`Escape the Order v${info.currentVersion} is up to date`, '#70ffaa');
         syncMenuLabels();
       }
     });

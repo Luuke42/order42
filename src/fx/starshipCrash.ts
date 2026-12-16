@@ -207,6 +207,7 @@ function getArchetype(variant: ShipVariant): CrashArchetype {
       return 'tie';
     case 'yt1300':
     case 'firespray':
+    case 'laat':
       return 'heavy_gunship';
   }
 }
@@ -274,6 +275,8 @@ function getEngineFireOffset(variant: ShipVariant, side: number): THREE.Vector3 
       return new THREE.Vector3(s * 1.18, -0.06, -3.56);
     case 'v19':
       return new THREE.Vector3(s * 1.85, 0.25, -2.55);
+    case 'laat':
+      return new THREE.Vector3(s * 1.28, 1.85, -7.45);
   }
 }
 
@@ -333,6 +336,8 @@ function getPlaneCutSpec(variant: ShipVariant, preferProcedural: boolean): { axi
       return { axis: 'x', threshold: 1.85 };
     case 'v19':
       return { axis: 'x', threshold: 2.15 };
+    case 'laat':
+      return { axis: 'x', threshold: 3.15 };
     default:
       return null;
   }
@@ -371,7 +376,8 @@ function getMasterVisualGroup(variant: ShipVariant, preferProcedural: boolean): 
         built = buildTieInterceptorMesh();
         break;
       case 'tridroid':
-        built = buildRogueLiteFighterMesh('tridroid');
+      case 'laat':
+        built = buildRogueLiteFighterMesh(variant);
         break;
       default:
         built = buildXWingMesh();
@@ -841,8 +847,8 @@ export class StarshipCrashSystem {
     }
 
     if (variant === 'starfighter' || variant === 'arc170') {
-      // ~68% shear off the struck S-foil wing!
-      if (r < 0.68 || overkill) {
+      // ~90% shear off the struck S-foil wing so Rebel/Republic fighters shed wings cleanly without violent spinning!
+      if (r < 0.90 || overkill) {
         const foil: BreakupKind =
           hitSide > 0
             ? (hitVert > 0 ? 'sfoil_tl' : 'sfoil_bl')
@@ -853,30 +859,30 @@ export class StarshipCrashSystem {
     }
 
     if (archetype === 'nacelle_bomber') {
-      // Y-Wing & Naboo N-1: ~68% blow off an entire outboard engine nacelle
-      if (r < 0.68 || overkill) {
+      // Y-Wing & Naboo N-1: ~88% blow off an entire outboard engine nacelle
+      if (r < 0.88 || overkill) {
         return { breakup: hitSide > 0 ? 'left' : 'right', missingSide: hitSide };
       }
       return { breakup: 'intact', missingSide: hitSide };
     }
 
     if (archetype === 'razor_interceptor') {
-      // A-Wing & V-Wing: ~52% shear a stabilizer/radiator fin during high-speed Executor drill-dive
-      if (r < 0.52 || overkill) {
+      // A-Wing & V-Wing: ~85% shear a stabilizer/radiator wing fin cleanly
+      if (r < 0.85 || overkill) {
         return { breakup: hitSide > 0 ? 'left' : 'right', missingSide: hitSide };
       }
       return { breakup: 'intact', missingSide: hitSide };
     }
 
     if (variant === 'bwing') {
-      if (r < 0.66 || overkill) {
+      if (r < 0.86 || overkill) {
         return { breakup: 'ventral', missingSide: hitSide };
       }
       return { breakup: 'intact', missingSide: hitSide };
     }
 
-    if (variant === 'uwing' || variant === 'ewing' || variant === 'z95' || variant === 'vulture') {
-      if (r < 0.66 || overkill) {
+    if (variant === 'uwing' || variant === 'ewing' || variant === 'z95' || variant === 'vulture' || variant === 'v19' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan') {
+      if (r < 0.88 || overkill) {
         return { breakup: hitSide > 0 ? 'left' : 'right', missingSide: hitSide };
       }
       return { breakup: 'intact', missingSide: hitSide };
@@ -1048,86 +1054,88 @@ export class StarshipCrashSystem {
     switch (archetype) {
       case 'tie': {
         if (breakup === 'both') {
-          // Wingless spherical TIE pod tumbling wildly across all 3 axes!
+          // Wingless spherical TIE pod tumbling across axes at readable cinematic speed
           angVelLocal.set(
-            (Math.random() < 0.5 ? -1 : 1) * (11 + Math.random() * 5),
-            missingSide * (12 + Math.random() * 5),
-            rollSign * (18 + Math.random() * 7),
+            (Math.random() < 0.5 ? -1 : 1) * (4.2 + Math.random() * 2.2),
+            missingSide * (4.6 + Math.random() * 2.4),
+            rollSign * (6.2 + Math.random() * 2.6),
           );
-          corkscrewForce = 18;
-          maxLife = 1.15 + Math.random() * 0.45;
+          corkscrewForce = 15;
+          maxLife = 1.45 + Math.random() * 0.45;
         } else {
-          // Signature Star Wars one-winged / crippled TIE screaming high-RPM corkscrew spin!
+          // Signature Star Wars crippled TIE spin-out (weighty readable RPM synced with wavy shriek!)
           angVelLocal.set(
-            -2.4 + (Math.random() - 0.5) * 3.4,
-            missingSide * (5.2 + Math.random() * 3.4),
-            rollSign * (19.5 + Math.random() * 7.5),
+            -1.45 + (Math.random() - 0.5) * 1.4,
+            missingSide * (2.6 + Math.random() * 1.4),
+            rollSign * (6.8 + Math.random() * 2.6),
           );
-          corkscrewForce = breakup !== 'intact' ? 36 : 26;
-          maxLife = 1.45 + Math.random() * 0.65;
+          corkscrewForce = breakup !== 'intact' ? 24 : 18;
+          maxLife = 1.65 + Math.random() * 0.65;
         }
         gravity = opts.inSpace ? 4 : 36;
         drag = 0.16;
+        // Rhythmic wavy TIE spin-out engine shriek synced to rotation rate
+        this.game.audio.tieSpinOutShriek(Math.abs(angVelLocal.z), maxLife);
         break;
       }
       case 'razor_interceptor': {
-        // Return of the Jedi A-Wing / V-Wing runaway-afterburner high-speed bullet drill-dive!
-        vel.multiplyScalar(1.08);
+        // Non-TIE interceptor: sheared stabilizer fin + smoking steep nose-dive without rapid top-spinning
+        vel.multiplyScalar(1.04);
         angVelLocal.set(
-          -1.7 + (Math.random() - 0.5) * 1.4,
-          missingSide * 2.4,
-          rollSign * (23.0 + Math.random() * 7.5),
+          -1.45 + (Math.random() - 0.5) * 0.6,
+          missingSide * 1.2,
+          rollSign * (2.2 + Math.random() * 1.1),
         );
-        corkscrewForce = 24;
-        drag = 0.04;
+        corkscrewForce = 12;
+        drag = 0.06;
         gravity = opts.inSpace ? 3 : 34;
-        maxLife = 1.30 + Math.random() * 0.55;
+        maxLife = 1.40 + Math.random() * 0.50;
         break;
       }
       case 'snub_sfoil': {
-        // X-Wing / ARC-170 / E-Wing / Z-95 wounded-aileron fighter spiral with turbine fire
+        // X-Wing / ARC-170 / E-Wing / Z-95 / Jedi fighters: shed S-foil wing & bank heavily downward without spinning wildly
         angVelLocal.set(
-          -2.2 - Math.random() * 1.3,
-          missingSide * (2.2 + Math.random() * 1.6),
-          rollSign * (10.8 + Math.random() * 4.5),
+          -1.65 - Math.random() * 0.75,
+          missingSide * (1.05 + Math.random() * 0.65),
+          rollSign * (1.45 + Math.random() * 0.95),
         );
-        corkscrewForce = 25;
+        corkscrewForce = 10;
         gravity = opts.inSpace ? 3 : 32;
-        maxLife = 1.55 + Math.random() * 0.65;
+        maxLife = 1.60 + Math.random() * 0.60;
         break;
       }
       case 'nacelle_bomber': {
-        // Y-Wing / Naboo N-1 single-nacelle asymmetric thrust pinwheel corkscrew
+        // Y-Wing / Naboo N-1: sheared engine nacelle + heavy yawing banking list
         angVelLocal.set(
-          -2.4 - Math.random() * 1.2,
-          missingSide * (6.8 + Math.random() * 2.8),
-          rollSign * (9.6 + Math.random() * 4.2),
+          -1.6 - Math.random() * 0.7,
+          missingSide * (2.2 + Math.random() * 1.1),
+          rollSign * (1.5 + Math.random() * 0.9),
         );
-        corkscrewForce = 32;
+        corkscrewForce = 14;
         gravity = opts.inSpace ? 4 : 34;
-        maxLife = 1.60 + Math.random() * 0.65;
+        maxLife = 1.65 + Math.random() * 0.60;
         break;
       }
       case 'asymmetric_heavy': {
         if (variant === 'bwing') {
-          // Off-center gyroscopic cross-foil end-over-end cartwheel
+          // B-Wing heavy wounded roll-list after shedding ventral foil
           angVelLocal.set(
-            (Math.random() < 0.5 ? 1 : -1) * (8.4 + Math.random() * 3.2),
-            missingSide * 3.4,
-            rollSign * (9.2 + Math.random() * 3.4),
+            (Math.random() < 0.5 ? 1 : -1) * (1.8 + Math.random() * 0.8),
+            missingSide * 1.3,
+            rollSign * (2.1 + Math.random() * 0.9),
           );
-          corkscrewForce = 26;
-          maxLife = 1.60 + Math.random() * 0.60;
+          corkscrewForce = 12;
+          maxLife = 1.65 + Math.random() * 0.55;
         } else if (variant === 'uwing') {
           // Swept swing-wing gunship stall & steep sideslip plunge
-          angVelLocal.set(-2.6, missingSide * 3.6, rollSign * (6.8 + Math.random() * 2.5));
-          corkscrewForce = 28;
+          angVelLocal.set(-1.7, missingSide * 1.4, rollSign * (1.6 + Math.random() * 0.8));
+          corkscrewForce = 12;
           gravity = opts.inSpace ? 5 : 40;
           maxLife = 1.65 + Math.random() * 0.60;
         } else {
           // Imperial Lambda Shuttle heavy warship list with collapsing wing hydraulics
-          angVelLocal.set(-1.65, missingSide * 1.4, rollSign * (3.8 + Math.random() * 1.8));
-          corkscrewForce = 18;
+          angVelLocal.set(-1.35, missingSide * 1.0, rollSign * (1.4 + Math.random() * 0.7));
+          corkscrewForce = 10;
           gravity = opts.inSpace ? 5 : 35;
           maxLife = 1.85 + Math.random() * 0.65;
           radius = 6.2 * scale;
@@ -1135,11 +1143,11 @@ export class StarshipCrashSystem {
         break;
       }
       case 'droid': {
-        // CIS Vulture & Tri-Fighter neural short-circuit gyroscopic twitch-spin
-        const spinRate = variant === 'tridroid' ? 21.5 + Math.random() * 7.5 : 16.5 + Math.random() * 6.5;
+        // CIS Vulture & Tri-Fighter neural short-circuit gyroscopic spin (toned to readable cinematic RPM)
+        const spinRate = variant === 'tridroid' ? 9.5 + Math.random() * 3.5 : 7.5 + Math.random() * 3.0;
         angVelLocal.set(
-          (Math.random() - 0.5) * (variant === 'tridroid' ? 8.5 : 6.5),
-          missingSide * (variant === 'tridroid' ? 6.4 : 5.2),
+          (Math.random() - 0.5) * (variant === 'tridroid' ? 4.2 : 3.2),
+          missingSide * (variant === 'tridroid' ? 3.4 : 2.6),
           rollSign * spinRate,
         );
         corkscrewForce = 28;

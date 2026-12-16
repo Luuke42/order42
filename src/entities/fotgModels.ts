@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ShipVariant } from '../vehicles/ship';
 import type { BuiltShipMesh, FoilPivot } from './shipMeshes';
+import { buildStaticHangarCloneGuard } from './cloneTrooper';
 
 export type FotgModelKey =
   | 'starfighter'
@@ -35,6 +36,8 @@ export type FotgModelKey =
   | 'cloud_car'
   | 'snowspeeder'
   | 'v19'
+  | 'laat'
+  | 'xj6'
   | 'isd'
   | 'interdictor'
   | 'homeone'
@@ -86,6 +89,8 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   cloud_car: 'cloud_car.glb',
   snowspeeder: 'snowspeeder.glb',
   v19: 'v19.glb',
+  laat: 'laat.glb',
+  xj6: 'xj6.glb',
   isd: 'isd.glb',
   interdictor: 'interdictor.glb',
   homeone: 'homeone.glb',
@@ -1281,6 +1286,379 @@ function attachAWingExternalCanopy(root: THREE.Group): void {
 }
 
 /**
+ * Extract the ARC-170 dorsal aft twin-barrel laser turret out of `arc170.glb`'s merged `hull` mesh
+ * into an articulated 2-axis mount (`Arc170TailYaw` -> `Arc170TailPitch`), rotating the twin barrels
+ * -90 deg around X from their FreeSpace 2 POF vertical (+Y) bind pose to a natural horizontal aft (-Z) aim!
+ */
+function splitArc170TailTurret(root: THREE.Group): void {
+  let hullMesh: THREE.Mesh | null = null;
+  root.traverse((o) => {
+    if (!hullMesh && (o as THREE.Mesh).isMesh && o.name === 'hull') hullMesh = o as THREE.Mesh;
+  });
+  if (!hullMesh) {
+    root.traverse((o) => {
+      if (!hullMesh && (o as THREE.Mesh).isMesh) hullMesh = o as THREE.Mesh;
+    });
+  }
+  if (!hullMesh) return;
+  const hm = hullMesh as THREE.Mesh;
+  const srcGeo = hm.geometry;
+  const posAttr = srcGeo.getAttribute('position') as THREE.BufferAttribute | undefined;
+  if (!posAttr) return;
+
+  const idxAttr = srcGeo.getIndex();
+  const triCount = idxAttr ? Math.floor(idxAttr.count / 3) : Math.floor(posAttr.count / 3);
+  if (triCount <= 0) return;
+
+  const getVi = (k: number) => (idxAttr ? idxAttr.getX(k) : k);
+  const posToTris = new Map<string, number[]>();
+  for (let t = 0; t < triCount; t++) {
+    for (let j = 0; j < 3; j++) {
+      const vi = getVi(t * 3 + j);
+      const key = `${Math.round(posAttr.getX(vi) * 1000)},${Math.round(posAttr.getY(vi) * 1000)},${Math.round(posAttr.getZ(vi) * 1000)}`;
+      let arr = posToTris.get(key);
+      if (!arr) {
+        arr = [];
+        posToTris.set(key, arr);
+      }
+      arr.push(t);
+    }
+  }
+
+  const visited = new Uint8Array(triCount);
+  const hullTris: number[] = [];
+  const yawBaseTris: number[] = [];
+  const barrelTris: number[] = [];
+  const queue = new Int32Array(triCount);
+
+  for (let t0 = 0; t0 < triCount; t0++) {
+    if (visited[t0]) continue;
+    let qHead = 0;
+    let qTail = 0;
+    queue[qTail++] = t0;
+    visited[t0] = 1;
+
+    let minX = Infinity, maxX = -Infinity;
+    let minY = Infinity, maxY = -Infinity;
+    let minZ = Infinity, maxZ = -Infinity;
+    const comp: number[] = [];
+
+    while (qHead < qTail) {
+      const t = queue[qHead++];
+      comp.push(t);
+      for (let j = 0; j < 3; j++) {
+        const vi = getVi(t * 3 + j);
+        const x = posAttr.getX(vi);
+        const y = posAttr.getY(vi);
+        const z = posAttr.getZ(vi);
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        if (z < minZ) minZ = z;
+        if (z > maxZ) maxZ = z;
+
+        const key = `${Math.round(x * 1000)},${Math.round(y * 1000)},${Math.round(z * 1000)}`;
+        const nbrs = posToTris.get(key);
+        if (nbrs) {
+          for (let n = 0; n < nbrs.length; n++) {
+            const nt = nbrs[n];
+            if (!visited[nt]) {
+              visited[nt] = 1;
+              queue[qTail++] = nt;
+            }
+          }
+        }
+      }
+    }
+
+    // All 7 dorsal tail-turret sub-components sit strictly inside |X| < 0.50, minY > 1.05, Z in [-5.05, -4.05]
+    if (minX > -0.50 && maxX < 0.50 && minY > 1.05 && maxZ < -4.05 && minZ > -5.05) {
+      if (minY >= 1.38) {
+        for (let k = 0; k < comp.length; k++) barrelTris.push(comp[k]);
+      } else {
+        for (let k = 0; k < comp.length; k++) yawBaseTris.push(comp[k]);
+      }
+    } else {
+      for (let k = 0; k < comp.length; k++) hullTris.push(comp[k]);
+    }
+  }
+
+  if (barrelTris.length === 0) return;
+
+  const normAttr = srcGeo.getAttribute('normal') as THREE.BufferAttribute | undefined;
+  const uvAttr = srcGeo.getAttribute('uv') as THREE.BufferAttribute | undefined;
+  const buildSubGeo = (tris: number[], pivot: THREE.Vector3, rotNeg90X = false): THREE.BufferGeometry => {
+    const vCount = tris.length * 3;
+    const pArr = new Float32Array(vCount * 3);
+    const nArr = normAttr ? new Float32Array(vCount * 3) : null;
+    const uArr = uvAttr ? new Float32Array(vCount * 2) : null;
+    let pOff = 0, uOff = 0;
+    for (let i = 0; i < tris.length; i++) {
+      const t = tris[i];
+      for (let j = 0; j < 3; j++) {
+        const vi = getVi(t * 3 + j);
+        const lx = posAttr.getX(vi) - pivot.x;
+        const ly = posAttr.getY(vi) - pivot.y;
+        const lz = posAttr.getZ(vi) - pivot.z;
+        if (rotNeg90X) {
+          // Rotate -90 deg around X: (x, y, z) -> (x, z, -y) so +Y barrels point straight aft (-Z)!
+          pArr[pOff] = lx;
+          pArr[pOff + 1] = lz;
+          pArr[pOff + 2] = -ly;
+        } else {
+          pArr[pOff] = lx;
+          pArr[pOff + 1] = ly;
+          pArr[pOff + 2] = lz;
+        }
+        if (nArr && normAttr) {
+          const nx = normAttr.getX(vi);
+          const ny = normAttr.getY(vi);
+          const nz = normAttr.getZ(vi);
+          if (rotNeg90X) {
+            nArr[pOff] = nx;
+            nArr[pOff + 1] = nz;
+            nArr[pOff + 2] = -ny;
+          } else {
+            nArr[pOff] = nx;
+            nArr[pOff + 1] = ny;
+            nArr[pOff + 2] = nz;
+          }
+        }
+        if (uArr && uvAttr) {
+          uArr[uOff++] = uvAttr.getX(vi);
+          uArr[uOff++] = uvAttr.getY(vi);
+        }
+        pOff += 3;
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pArr, 3));
+    if (nArr) g.setAttribute('normal', new THREE.BufferAttribute(nArr, 3));
+    else g.computeVertexNormals();
+    if (uArr) g.setAttribute('uv', new THREE.BufferAttribute(uArr, 2));
+    return g;
+  };
+
+  const parentObj = hm.parent ?? root;
+  const zeroOff = new THREE.Vector3(0, 0, 0);
+  const yawPivot = new THREE.Vector3(0.0, 1.326, -4.543);
+  const pitchPivot = new THREE.Vector3(0.0, 1.710, -4.3055);
+
+  hm.geometry = buildSubGeo(hullTris, zeroOff, false);
+
+  const yawGroup = new THREE.Group();
+  yawGroup.name = 'Arc170TailYaw';
+  yawGroup.position.copy(hm.position).add(yawPivot);
+  yawGroup.quaternion.copy(hm.quaternion);
+  yawGroup.scale.copy(hm.scale);
+
+  if (yawBaseTris.length > 0) {
+    const baseMesh = new THREE.Mesh(buildSubGeo(yawBaseTris, yawPivot, false), hm.material);
+    baseMesh.name = 'Arc170TailBaseMesh';
+    baseMesh.castShadow = hm.castShadow;
+    baseMesh.receiveShadow = hm.receiveShadow;
+    yawGroup.add(baseMesh);
+  }
+
+  const pitchGroup = new THREE.Group();
+  pitchGroup.name = 'Arc170TailPitch';
+  pitchGroup.position.copy(pitchPivot).sub(yawPivot);
+  const barrelMesh = new THREE.Mesh(buildSubGeo(barrelTris, pitchPivot, true), hm.material);
+  barrelMesh.name = 'Arc170TailBarrelsMesh';
+  barrelMesh.castShadow = hm.castShadow;
+  barrelMesh.receiveShadow = hm.receiveShadow;
+  pitchGroup.add(barrelMesh);
+
+  // Millimeter-exact muzzle tip anchors on the twin aft barrels (pointing along -Z after -90 deg X rest fix)
+  const muzL = new THREE.Object3D();
+  muzL.name = 'Arc170TailMuzzleL';
+  muzL.position.set(-0.119, 0.0, -1.98);
+  const muzR = new THREE.Object3D();
+  muzR.name = 'Arc170TailMuzzleR';
+  muzR.position.set(0.119, 0.0, -1.98);
+  pitchGroup.add(muzL, muzR);
+
+  yawGroup.add(pitchGroup);
+  parentObj.add(yawGroup);
+  srcGeo.dispose();
+}
+
+/**
+ * Reconstruct the missing Alpha-3 Nimbus V-Wing external canopy windshield glass, gunmetal frame struts,
+ * and seated Clone V-Wing pilot on `v-wing.glb` (whose transparent glass subobject was omitted from the FotG export).
+ */
+function attachVWingExternalCanopy(root: THREE.Group): void {
+  let hullMesh: THREE.Mesh | null = null;
+  root.traverse((o) => {
+    if (!hullMesh && (o as THREE.Mesh).isMesh) hullMesh = o as THREE.Mesh;
+  });
+  const targetParent = hullMesh ? ((hullMesh as THREE.Mesh).parent ?? root) : root;
+
+  // Measured hull-local cockpit rim stations [z, halfWidth, sillY, topY] from raised spine (-0.22) to nose coaming (+1.68)
+  const ctrl: readonly [number, number, number, number][] = [
+    [-0.24, 0.375, 0.30, 1.125],
+    [-0.02, 0.440, 0.24, 1.075],
+    [0.24, 0.515, 0.20, 0.995],
+    [0.52, 0.535, 0.18, 0.875],
+    [0.80, 0.534, 0.17, 0.720], // main transverse canopy frame arch
+    [1.08, 0.465, 0.13, 0.520],
+    [1.34, 0.345, 0.07, 0.295],
+    [1.54, 0.205, 0.02, 0.125],
+    [1.68, 0.080, -0.01, 0.015], // forward nose coaming apex
+  ];
+
+  const sampleStation = (u: number): [number, number, number, number] => {
+    const f = Math.max(0, Math.min(ctrl.length - 1.0001, u * (ctrl.length - 1)));
+    const i0 = Math.floor(f);
+    const t = f - i0;
+    const s = t * t * (3 - 2 * t);
+    const a = ctrl[i0];
+    const b = ctrl[Math.min(ctrl.length - 1, i0 + 1)];
+    return [
+      a[0] + (b[0] - a[0]) * t,
+      a[1] + (b[1] - a[1]) * s,
+      a[2] + (b[2] - a[2]) * s,
+      a[3] + (b[3] - a[3]) * s,
+    ];
+  };
+
+  const nz = 24;
+  const nx = 18;
+  const positions = new Float32Array((nz + 1) * (nx + 1) * 3);
+  const indices: number[] = [];
+  let pOff = 0;
+  for (let iz = 0; iz <= nz; iz++) {
+    const [z, hw, sillY, topY] = sampleStation(iz / nz);
+    const spanY = Math.max(0.01, topY - sillY);
+    for (let ix = 0; ix <= nx; ix++) {
+      const theta = ((ix / nx) * 2 - 1) * (Math.PI * 0.5);
+      const x = Math.sin(theta) * hw;
+      const arch = Math.pow(Math.max(0, Math.cos(theta)), 0.74);
+      const y = sillY + spanY * arch;
+      positions[pOff++] = x;
+      positions[pOff++] = y;
+      positions[pOff++] = z;
+    }
+  }
+  const rowStride = nx + 1;
+  for (let iz = 0; iz < nz; iz++) {
+    for (let ix = 0; ix < nx; ix++) {
+      const a = iz * rowStride + ix;
+      const b = a + 1;
+      const c = a + rowStride;
+      const d = c + 1;
+      indices.push(a, b, d, a, d, c);
+    }
+  }
+
+  const glassGeo = new THREE.BufferGeometry();
+  glassGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  glassGeo.setIndex(indices);
+  glassGeo.computeVertexNormals();
+
+  const glassMat = new THREE.MeshStandardMaterial({
+    name: 'vwing_canopy_glass',
+    color: 0x0b1624,
+    emissive: 0x081626,
+    emissiveIntensity: 0.24,
+    roughness: 0.05,
+    metalness: 0.24,
+    envMapIntensity: 2.65,
+    transparent: true,
+    opacity: 0.86,
+    depthWrite: true,
+    side: THREE.DoubleSide,
+  });
+
+  const canopyWrap = new THREE.Group();
+  canopyWrap.name = 'VWingCanopyGroup';
+  if (hullMesh) {
+    const hm = hullMesh as THREE.Mesh;
+    canopyWrap.position.copy(hm.position);
+    canopyWrap.quaternion.copy(hm.quaternion);
+    canopyWrap.scale.copy(hm.scale);
+  }
+
+  const glassMesh = new THREE.Mesh(glassGeo, glassMat);
+  glassMesh.name = 'VWingCanopyGlass';
+  canopyWrap.add(glassMesh);
+
+  // Republic Alpha-3 Nimbus gunmetal canopy framing: transverse arch rib + twin raked windscreen struts
+  const frameMat = new THREE.MeshStandardMaterial({
+    name: 'vwing_canopy_frame',
+    color: 0x5c6470,
+    roughness: 0.34,
+    metalness: 0.76,
+  });
+  for (const archZ of [0.22, 0.80]) {
+    const uArch = (archZ - ctrl[0][0]) / (ctrl[ctrl.length - 1][0] - ctrl[0][0]);
+    const [, hw, sillY, topY] = sampleStation(uArch);
+    const hoopPts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 16; i++) {
+      const th = ((i / 16) * 2 - 1) * (Math.PI * 0.5);
+      hoopPts.push(
+        new THREE.Vector3(
+          Math.sin(th) * (hw + 0.012),
+          sillY + (topY - sillY + 0.014) * Math.pow(Math.max(0, Math.cos(th)), 0.74),
+          archZ,
+        ),
+      );
+    }
+    canopyWrap.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(hoopPts), 16, 0.028, 7, false), frameMat));
+  }
+  for (const side of [-1, 1]) {
+    const strutPts = [
+      new THREE.Vector3(side * 0.21, 0.85, 0.22),
+      new THREE.Vector3(side * 0.24, 0.62, 0.80),
+      new THREE.Vector3(side * 0.16, 0.26, 1.34),
+      new THREE.Vector3(side * 0.06, 0.02, 1.66),
+    ];
+    canopyWrap.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(strutPts), 12, 0.022, 6, false), frameMat));
+  }
+
+  // Seated Republic Clone V-Wing Pilot inside the cockpit tub (dark flight suit + white/maroon sealed Clone helmet)
+  const suitMat = new THREE.MeshStandardMaterial({
+    name: 'vwing_pilot_suit',
+    color: 0x262a32,
+    roughness: 0.65,
+    metalness: 0.15,
+  });
+  const helmetMat = new THREE.MeshStandardMaterial({
+    name: 'vwing_pilot_helmet',
+    color: 0xe2e6ec,
+    roughness: 0.28,
+    metalness: 0.30,
+  });
+  const maroonMat = new THREE.MeshStandardMaterial({
+    name: 'vwing_pilot_crest',
+    color: 0x7c1d22,
+    roughness: 0.36,
+    metalness: 0.22,
+  });
+  const visorMat = new THREE.MeshStandardMaterial({
+    name: 'vwing_pilot_visor',
+    color: 0x070a10,
+    roughness: 0.08,
+    metalness: 0.45,
+  });
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.36, 0.32), suitMat);
+  torso.position.set(0, 0.38, 0.32);
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.155, 14, 12), helmetMat);
+  helmet.position.set(0, 0.67, 0.34);
+  const crest = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.07, 0.22), maroonMat);
+  crest.position.set(0, 0.81, 0.32);
+  const visor = new THREE.Mesh(new THREE.SphereGeometry(0.135, 12, 10), visorMat);
+  visor.scale.set(0.95, 0.56, 0.85);
+  visor.position.set(0, 0.68, 0.415);
+  const headrest = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.52, 0.14), frameMat);
+  headrest.position.set(0, 0.56, 0.08);
+  canopyWrap.add(torso, helmet, crest, visor, headrest);
+
+  targetParent.add(canopyWrap);
+}
+
+/**
  * Add subtle curved interior aerospace windshield glass reflection to first-person `cockpits/awing.glb`
  * (matching the existing sculpted A-Wing canopy arch & latch handles without obstructing pilot sightlines).
  */
@@ -1386,6 +1764,12 @@ export async function loadFotgAssets(
       } else if (key === 'awing') {
         // Reconstruct RZ-1 A-Wing curved teardrop bubble canopy windshield & Rebel pilot silhouette
         attachAWingExternalCanopy(root);
+      } else if (key === 'vwing') {
+        // Reconstruct Alpha-3 Nimbus V-Wing external teardrop canopy windshield, frame struts & Clone pilot
+        attachVWingExternalCanopy(root);
+      } else if (key === 'arc170') {
+        // Split ARC-170 dorsal aft twin-barrel laser turret into 2-axis aiming mount pointing horizontally aft (-Z)
+        splitArc170TailTurret(root);
       }
       const isCap = key === 'isd' || key === 'interdictor' || key === 'homeone' || key === 'mc40' || key === 'venator' || key === 'dreadnaught' || key === 'nebulonb' || key === 'arquitens' || key === 'gr75' || key === 'shield_gate';
       const isWalker = key === 'atat' || key === 'atst';
@@ -1432,6 +1816,8 @@ export async function loadFotgAssets(
                 const isAlloyCraft =
                   key === 'arc170' ||
                   key === 'v19' ||
+                  key === 'laat' ||
+                  key === 'xj6' ||
                   key === 'delta7' ||
                   key === 'eta2_anakin' ||
                   key === 'eta2_obiwan' ||
@@ -1473,6 +1859,12 @@ export async function loadFotgAssets(
                 if (sm.emissiveMap) {
                   sm.emissive.setHex(0xffffff);
                   sm.emissiveIntensity = isCap ? 2.25 : key === 'tridroid' ? 2.25 : 1.85;
+                } else if (key === 'xj6' && matNameLower.includes('headlights')) {
+                  sm.emissive.setHex(0xfff0c8);
+                  sm.emissiveIntensity = 2.15;
+                } else if (key === 'xj6' && matNameLower.includes('taillights')) {
+                  sm.emissive.setHex(0xff3818);
+                  sm.emissiveIntensity = 2.05;
                 }
                 // Capital Ships receive tiled ILM Aztec durasteel plating; Starfighters & Walkers receive tailored PBR metal profiles!
                 if (isCap) {
@@ -1855,6 +2247,21 @@ export function populateOpenGalaxyHangarScene(
     }
 
     hangarGroup.add(propsRoot);
+
+    if (style === 'republic') {
+      for (let i = 0; i < bays.length; i++) {
+        if (i % 2 !== 0 && i !== bays.length - 1) continue;
+        const bay = bays[i];
+        const variant = i % 4 === 0 ? 'clone_p1' : 'clone_p2';
+        void buildStaticHangarCloneGuard(variant).then((guard) => {
+          if (!guard) return;
+          const side = i % 2 === 0 ? 1 : -1;
+          guard.position.set(bay.pos.x + side * Math.min(bay.padRadius * 0.68, 6.2), oy, bay.pos.z - Math.min(bay.padRadius * 0.42, 3.8));
+          guard.rotation.y = Math.PI + side * 0.36;
+          propsRoot.add(guard);
+        });
+      }
+    }
   };
 
   if (propKeys.every((k) => Boolean(hangarAssetCache[k]))) {
@@ -1950,6 +2357,7 @@ export const CANON_SHIP_GLB_SCALE: Record<ShipVariant, number> = {
   cloud_car: 0.891, // Storm IV Twin-Pod Cloud Car: 7.86m GLB -> 7.00m canon length
   snowspeeder: 0.656, // T-47 Snowspeeder: 8.08m GLB -> 5.30m canon length
   v19: 0.955, // V-19 Torrent: 12.56m GLB -> 12.00m canon open wingspan
+  laat: 1.000, // LAAT/i Coruscant Guard Gunship: 17.00m canon length (18.62m wingspan)
 };
 
 export const CANON_SHIP_HIT_RADIUS: Record<ShipVariant, number> = {
@@ -1983,6 +2391,7 @@ export const CANON_SHIP_HIT_RADIUS: Record<ShipVariant, number> = {
   cloud_car: 5.5,
   snowspeeder: 4.6,
   v19: 6.4,
+  laat: 8.8,
 };
 
 /**
@@ -2191,7 +2600,7 @@ function augmentStarfighterCockpitForVR(root: THREE.Group, variant: ShipVariant)
   const isImperial =
     variant.startsWith('tie_') || variant === 'lambda';
   const isRepublic =
-    variant === 'arc170' || variant === 'vwing' || variant === 'v19' || variant === 'n1' || variant === 'delta7' || variant.startsWith('eta2_');
+    variant === 'arc170' || variant === 'vwing' || variant === 'v19' || variant === 'laat' || variant === 'n1' || variant === 'delta7' || variant.startsWith('eta2_');
   const isJedi = variant === 'delta7' || variant.startsWith('eta2_');
   const isYokeCraft =
     isImperial || variant === 'yt1300' || variant === 'cloud_car' || variant === 'cis_shuttle' || variant === 'uwing';
@@ -2531,8 +2940,8 @@ function augmentStarfighterCockpitForVR(root: THREE.Group, variant: ShipVariant)
     domeMesh.frustumCulled = false;
     vrStation.add(domeMesh);
 
-    // Subtle overhead canopy longitudinal / transverse arch rib on X-Wing / Snowspeeder / V-19 / ARC-170
-    if (variant === 'starfighter' || variant === 'snowspeeder' || variant === 'arc170' || variant === 'z95' || variant === 'v19') {
+    // Subtle overhead canopy longitudinal / transverse arch rib on X-Wing / Snowspeeder / V-19 / V-Wing / ARC-170
+    if (variant === 'starfighter' || variant === 'snowspeeder' || variant === 'arc170' || variant === 'z95' || variant === 'v19' || variant === 'vwing') {
       const hoopPts: THREE.Vector3[] = [];
       for (let i = 0; i <= 16; i++) {
         const th = ((i / 16) * 2 - 1) * (Math.PI * 0.5);
@@ -2561,14 +2970,48 @@ function augmentStarfighterCockpitForVR(root: THREE.Group, variant: ShipVariant)
     }
   });
   root.add(vrStation);
+
+  // Jedi Starfighters (Delta-7 Aethersprite & Eta-2 Actis): reparent visible Astromech dome meshes
+  // around their vertical dome center so R2-D2 / R4-P17 can scan left & right live from the cockpit!
+  if (variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan') {
+    const domeMeshes: THREE.Mesh[] = [];
+    root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || !m.material) return;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      if (mats.some((mt) => /Astromech_VW|R2D2_eye|R2_glow|R2_Dome/i.test(mt.name ?? ''))) {
+        domeMeshes.push(m);
+      }
+    });
+    if (domeMeshes.length > 0 && domeMeshes[0].parent) {
+      root.updateMatrixWorld(true);
+      const box = new THREE.Box3();
+      for (const dm of domeMeshes) box.expandByObject(dm);
+      if (!box.isEmpty()) {
+        const worldCenter = box.getCenter(new THREE.Vector3());
+        const host = domeMeshes[0].parent;
+        const localCenter = host.worldToLocal(worldCenter.clone());
+        const pivot = new THREE.Group();
+        pivot.name = 'JediCockpitDroidDome';
+        pivot.position.copy(localCenter);
+        host.add(pivot);
+        pivot.updateMatrixWorld(true);
+        for (const dm of domeMeshes) {
+          pivot.attach(dm);
+        }
+      }
+    }
+  }
 }
 
-/** Animate 3D cockpit flight stick / yoke & throttle lever in real time during Cockpit & VR flight! */
+/** Animate 3D cockpit flight stick / yoke, throttle lever & Jedi Astromech dome in real time during Cockpit & VR flight! */
 export function updateCockpitVrControls(
   cockpitRoot: THREE.Object3D | null | undefined,
   stickX: number,
   stickY: number,
   throttle: number,
+  dt = 0,
+  time = 0,
 ): void {
   if (!cockpitRoot) return;
   const stick = cockpitRoot.getObjectByName('vrFlightStickPivot');
@@ -2580,13 +3023,91 @@ export function updateCockpitVrControls(
   if (thr) {
     thr.rotation.x = -0.32 + Math.max(0, Math.min(1, throttle)) * 0.68;
   }
+  const dome = cockpitRoot.getObjectByName('JediCockpitDroidDome');
+  if (dome) {
+    // Expressive R2-D2 / R4-P17 dome scanning: periodic curious head turns + glancing into banks
+    const slowScan = Math.sin(time * 0.42) * 0.52 + Math.sin(time * 1.13) * 0.24;
+    const targetYaw = Math.max(-1.35, Math.min(1.35, slowScan - stickX * 0.55));
+    const blend = dt > 0 ? 1 - Math.exp(-3.6 * dt) : 1;
+    dome.rotation.y += (targetYaw - dome.rotation.y) * blend;
+  }
 }
 
 /**
  * Lazily load and clone an authentic Fate of the Galaxy 3D first-person cockpit GLB
  * centered directly on the pilot's EYE point (0, 0, 0), or CIS photoreceptor visor for droid fighters.
  */
+function buildLaatGunshipCockpit(): THREE.Group | null {
+  const hull = cloneFotgModel('laat');
+  if (!hull) return null;
+  const root = new THREE.Group();
+  // Anchor pilot eye (0, 0, 0) inside the upper command/pilot bubble canopy at (0, +0.96, +4.25),
+  // looking forward (+Z) over the lower forward canopy, twin chin cannons, and wide Republic gunship wings!
+  hull.position.set(0, -0.96, -4.25);
+  hull.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const m = obj as THREE.Mesh;
+      m.castShadow = false;
+      m.receiveShadow = false;
+      m.frustumCulled = false;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mat of mats) {
+        if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial && mat.transparent) {
+          const glassClone = mat.clone();
+          glassClone.opacity = 0.14;
+          glassClone.depthWrite = false;
+          glassClone.side = THREE.DoubleSide;
+          m.material = glassClone;
+        }
+      }
+    }
+  });
+  root.add(hull);
+
+  // Interior Republic Gunship instrument console, armored pilot seat, and animated flight stick + throttle
+  const consoleMat = new THREE.MeshStandardMaterial({
+    name: 'laat_ck_console',
+    color: 0x242932,
+    roughness: 0.46,
+    metalness: 0.65,
+    envMapIntensity: 1.25,
+  });
+  const maroonTrim = new THREE.MeshStandardMaterial({
+    name: 'laat_ck_maroon',
+    color: 0x7c1d20,
+    roughness: 0.40,
+    metalness: 0.45,
+  });
+  const dash = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.24, 0.34), consoleMat);
+  dash.position.set(0, -0.34, 0.56);
+  dash.rotation.x = -0.28;
+  const visorLip = new THREE.Mesh(new THREE.BoxGeometry(0.70, 0.04, 0.14), maroonTrim);
+  visorLip.position.set(0, -0.21, 0.48);
+  const holoScreen = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.28, 0.12),
+    new THREE.MeshBasicMaterial({ color: 0x48e884, transparent: true, opacity: 0.75 }),
+  );
+  holoScreen.position.set(0, -0.24, 0.41);
+  holoScreen.rotation.x = -0.32;
+  const dashFill = new THREE.PointLight(0x88f0b0, 0.34, 3.6, 0);
+  dashFill.position.set(0, 0.12, 0.10);
+  root.add(dash, visorLip, holoScreen, dashFill);
+
+  augmentStarfighterCockpitForVR(root, 'laat');
+  return root;
+}
+
 export async function loadFotgCockpit(variant: ShipVariant): Promise<THREE.Group | null> {
+  if (variant === 'laat') {
+    const cachedLaat = cockpitCache.laat;
+    if (cachedLaat) return cachedLaat.clone(true);
+    const builtLaat = buildLaatGunshipCockpit();
+    if (builtLaat) {
+      cockpitCache.laat = builtLaat;
+      return builtLaat.clone(true);
+    }
+    return null;
+  }
   if (variant === 'tridroid' || variant === 'vulture' || variant === 'hyena') {
     const cachedDroid = cockpitCache[variant];
     if (cachedDroid) return cachedDroid.clone(true);
@@ -2662,6 +3183,45 @@ export async function loadFotgCockpit(variant: ShipVariant): Promise<THREE.Group
 }
 
 /**
+ * Preload all 3D starfighter cockpit GLBs into RAM during startup (concurrency-throttled)
+ * so switching cameras to Cockpit / VR view during gameplay never stalls on network or GLB parsing.
+ */
+export async function preloadFotgCockpits(
+  onProgress?: (ratio: number) => void,
+  isMobile = false,
+): Promise<void> {
+  // On low-RAM mobile devices, cockpits load during the mission loading screen for the chosen ship instead
+  if (isMobile) {
+    onProgress?.(1);
+    return;
+  }
+  const variants: ShipVariant[] = [
+    ...(Object.keys(COCKPIT_FILES) as ShipVariant[]),
+    'laat',
+    'tridroid',
+    'vulture',
+    'hyena',
+  ];
+  // Deduplicate GLB fetches where variants share a cockpit file, while populating every cockpitCache slot
+  let done = 0;
+  let cursor = 0;
+  const total = variants.length;
+  const workers = Array.from({ length: 4 }, async () => {
+    while (cursor < variants.length) {
+      const v = variants[cursor++];
+      try {
+        await loadFotgCockpit(v);
+      } catch {
+        // Ignore individual cockpit failures
+      }
+      done++;
+      onProgress?.(done / total);
+    }
+  });
+  await Promise.all(workers);
+}
+
+/**
  * Wrap a Fate of the Galaxy PBR starfighter GLB into the exact BuiltShipMesh contract,
  * using millimeter-exact POF FUEL thruster nozzle coordinates and proper S-foil wing folding
  * (X-Wing & ARC-170 models start in open attack pose, so openAngle = 0 and closedAngle folds flat!).
@@ -2700,7 +3260,7 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
   const isArc170 = variant === 'arc170';
   const isJediHero = variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan';
   const isSnowspeeder = variant === 'snowspeeder';
-  const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'v19' || variant === 'firespray' || variant === 'n1' || variant === 'uwing' || variant === 'yt1300' || variant === 'lambda' || variant === 'cis_shuttle' || variant === 'ewing' || variant === 'cloud_car' || isJediHero;
+  const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'v19' || variant === 'laat' || variant === 'firespray' || variant === 'n1' || variant === 'uwing' || variant === 'yt1300' || variant === 'lambda' || variant === 'cis_shuttle' || variant === 'ewing' || variant === 'cloud_car' || isJediHero;
   // Authentic Battlefront turbine palette:
   // - TIE Twin Ion Engine ports = recessed ruby-red ion pinpoints (Ref Image 3 & films!)
   // - ARC-170 = blazing crimson-red segmented stator turbines (Ref Image 1)
@@ -2827,7 +3387,7 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
     plumes.push(pGroup);
   };
 
-  const laserColor = isTie || variant === 'lambda' ? 0x48ff70 : isVulture || variant === 'firespray' ? 0xff4632 : variant === 'vwing' || variant === 'v19' || variant === 'n1' || isJediHero ? 0x44ff72 : variant === 'ywing' ? 0xff6e38 : 0xff463c;
+  const laserColor = isTie || variant === 'lambda' ? 0x48ff70 : isVulture || variant === 'firespray' ? 0xff4632 : variant === 'vwing' || variant === 'v19' || variant === 'laat' || variant === 'n1' || isJediHero ? 0x44ff72 : variant === 'ywing' ? 0xff6e38 : 0xff463c;
   const flashGeo = new THREE.SphereGeometry(0.34, 8, 6);
   const makeFlash = (inParent: THREE.Object3D, x: number, y: number, z: number) => {
     const parent = inParent === root ? craft : inParent;
@@ -3406,6 +3966,24 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
     } else {
       for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
     }
+  } else if (variant === 'laat') {
+    gearHeight = 3.25;
+    // Republic LAAT/i Coruscant Guard Gunship (17.0m length x 18.6m wingspan):
+    // Twin dorsal rear rocket/turbine pods + central aft sublight drive, twin forward chin antipersonnel laser turrets & wingtip ball turrets!
+    makePlume(root, -1.28, 1.85, -7.45, 0.34, 3.2);
+    makePlume(root, 1.28, 1.85, -7.45, 0.34, 3.2);
+    makePlume(root, 0.0, 0.65, -8.15, 0.38, 3.4);
+    muzzleOffsets = [
+      new THREE.Vector3(-0.74, -2.12, 8.38),
+      new THREE.Vector3(0.74, -2.12, 8.38),
+      new THREE.Vector3(-8.82, -1.58, 0.62),
+      new THREE.Vector3(8.82, -1.58, 0.62),
+    ];
+    contrailOffsets = [
+      new THREE.Vector3(-9.25, -1.42, -1.25),
+      new THREE.Vector3(9.25, -1.42, -1.25),
+    ];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else {
     // firespray (scaled to len=7.2 -> half-scale of len=14.5 FUEL coords!)
     gearHeight = 2.6;
@@ -3552,4 +4130,185 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
     plumeOuterHex,
     plumeCoreHex,
   };
+}
+
+export interface CoruscantHeroBuildingPart {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  castShadow: boolean;
+  receiveShadow: boolean;
+}
+
+export interface CoruscantHeroBuildingTemplate {
+  name: string;
+  parts: CoruscantHeroBuildingPart[];
+}
+
+let _coruscantBuildingTemplates: CoruscantHeroBuildingTemplate[] | null = null;
+let _coruscantBuildingPending: Promise<CoruscantHeroBuildingTemplate[]> | null = null;
+
+/**
+ * Lazily load and unit-box-normalize the 5 curated 3D Coruscant skyscrapers (`coruscant_buildings.glb`)
+ * so each building's submesh geometries sit in `[-0.5..+0.5]^3` and drop directly onto procedural
+ * Coruscant block tower slots `(tx, pedTop + th * 0.5, tz)` with `scale(tw, th, td)`.
+ */
+export async function loadCoruscantBuildingTemplates(isMobile = false): Promise<CoruscantHeroBuildingTemplate[]> {
+  if (_coruscantBuildingTemplates) return _coruscantBuildingTemplates;
+  if (!_coruscantBuildingPending) {
+    const loader = new GLTFLoader();
+    _coruscantBuildingPending = loader
+      .loadAsync(`${fotgBaseUrl}coruscant_buildings.glb`)
+      .then((gltf) => {
+        const scene = gltf.scene;
+        scene.updateMatrixWorld(true);
+
+        const touchedMats = new Set<THREE.Material>();
+        scene.traverse((obj) => {
+          if (!(obj as THREE.Mesh).isMesh) return;
+          const m = obj as THREE.Mesh;
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of mats) {
+            if (!mat || touchedMats.has(mat)) continue;
+            touchedMats.add(mat);
+            if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+              const sm = mat as THREE.MeshStandardMaterial;
+              const nm = (sm.name || '').toLowerCase();
+              if (isMobile) {
+                downscaleMobileTexture(sm.map, 512);
+                downscaleMobileTexture(sm.normalMap, 256);
+                downscaleMobileTexture(sm.roughnessMap, 256);
+                downscaleMobileTexture(sm.metalnessMap, 256);
+              } else {
+                for (const tex of [sm.map, sm.normalMap, sm.roughnessMap, sm.metalnessMap, sm.emissiveMap]) {
+                  if (tex) {
+                    tex.anisotropy = 8;
+                    tex.needsUpdate = true;
+                  }
+                }
+              }
+              if (nm.includes('whitelight')) {
+                sm.emissive.setHex(0xffeac4);
+                sm.emissiveIntensity = 2.35;
+              } else if (nm.includes('bluelight')) {
+                sm.emissive.setHex(0x3caeff);
+                sm.emissiveIntensity = 2.75;
+              } else if (nm.includes('yellowlight')) {
+                sm.emissive.setHex(0xffc83c);
+                sm.emissiveIntensity = 2.40;
+              } else if (nm.includes('windows')) {
+                if (sm.map && !sm.emissiveMap) {
+                  sm.emissiveMap = sm.map;
+                }
+                sm.emissive.setHex(0xffd69a);
+                sm.emissiveIntensity = 0.92;
+                sm.roughness = Math.min(sm.roughness ?? 0.35, 0.28);
+                sm.metalness = Math.max(sm.metalness ?? 0.45, 0.55);
+                sm.envMapIntensity = 1.45;
+              } else {
+                sm.envMapIntensity = 1.22;
+              }
+              sm.needsUpdate = true;
+            }
+          }
+        });
+
+        const keepOrder = ['Building1', 'Building5', 'Building7', 'Building8', 'Building12'];
+        const templates: CoruscantHeroBuildingTemplate[] = [];
+        const vTmp = new THREE.Vector3();
+
+        for (const bName of keepOrder) {
+          const bNode = scene.getObjectByName(bName);
+          if (!bNode) continue;
+
+          // Measure structural hull bounds (excluding thin rooftop spire antennas so walls match tower AABB!)
+          const bodyBox = new THREE.Box3();
+          const fullBox = new THREE.Box3();
+          const meshes: THREE.Mesh[] = [];
+          bNode.traverse((o) => {
+            if (!(o as THREE.Mesh).isMesh) return;
+            const m = o as THREE.Mesh;
+            if (!m.geometry || !m.material || Array.isArray(m.material)) return;
+            meshes.push(m);
+            const matName = ((m.material as THREE.Material).name || '').toLowerCase();
+            const isSpireOnly = matName === 'metal' || matName === 'bluelight';
+            const pos = m.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+            if (!pos) return;
+            for (let i = 0; i < pos.count; i++) {
+              vTmp.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+              fullBox.expandByPoint(vTmp);
+              if (!isSpireOnly) bodyBox.expandByPoint(vTmp);
+            }
+          });
+          if (meshes.length === 0) continue;
+          const refBox = bodyBox.isEmpty() ? fullBox : bodyBox;
+          if (refBox.isEmpty()) continue;
+
+          const center = new THREE.Vector3();
+          const size = new THREE.Vector3();
+          refBox.getCenter(center);
+          refBox.getSize(size);
+          const normMat = new THREE.Matrix4()
+            .makeScale(
+              1 / Math.max(0.1, size.x),
+              1 / Math.max(0.1, size.y),
+              1 / Math.max(0.1, size.z),
+            )
+            .multiply(new THREE.Matrix4().makeTranslation(-center.x, -center.y, -center.z));
+
+          const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
+          for (const m of meshes) {
+            const mat = m.material as THREE.Material;
+            const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+            g.applyMatrix4(m.matrixWorld);
+            g.applyMatrix4(normMat);
+            g.computeVertexNormals();
+            for (const attrKey of Object.keys(g.attributes)) {
+              if (attrKey !== 'position' && attrKey !== 'normal' && attrKey !== 'uv') {
+                g.deleteAttribute(attrKey);
+              }
+            }
+            if (!g.attributes.uv) {
+              g.setAttribute(
+                'uv',
+                new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2),
+              );
+            }
+            let arr = byMat.get(mat);
+            if (!arr) {
+              arr = [];
+              byMat.set(mat, arr);
+            }
+            arr.push(g);
+          }
+
+          const parts: CoruscantHeroBuildingPart[] = [];
+          for (const [mat, geos] of byMat.entries()) {
+            const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+            if (geos.length > 1) for (const g of geos) g.dispose();
+            if (!merged) continue;
+            merged.computeBoundingSphere();
+            const matName = (mat.name || '').toLowerCase();
+            const isLight = matName.includes('light');
+            parts.push({
+              geometry: merged,
+              material: mat,
+              castShadow: false,
+              receiveShadow: !isLight,
+            });
+          }
+          if (parts.length > 0) {
+            templates.push({ name: bName, parts });
+          }
+        }
+
+        _coruscantBuildingTemplates = templates;
+        return templates;
+      })
+      .catch((e) => {
+        console.warn('Coruscant 3D buildings load fallback:', e);
+        _coruscantBuildingTemplates = [];
+        return [];
+      });
+  }
+  return _coruscantBuildingPending;
 }

@@ -677,9 +677,9 @@ export class Game {
   }
 
   /**
-   * Builds/enters a target mission behind the loading screen, compiles all active WebGL shaders,
-   * uploads GPU textures/geometries, and ticks + renders 2 real live frames to guarantee 60 FPS
-   * readiness before dropping the player into gameplay.
+   * Builds/enters a target mission behind the loading screen, preloads all active 3D cockpits,
+   * Coruscant buildings, and rigged Clone Trooper skins, uploads GPU textures/shaders (including
+   * 1st-person cockpit interiors so camera switches never hitch), and renders live warm-up frames.
    */
   async prepareAndVerifyMission(
     setupFn: () => void,
@@ -689,11 +689,95 @@ export class Game {
     onStep?.(72, 'Constructing mission geometry & squadrons...');
     await yieldFrame();
     setupFn();
+
+    // 1. Await all mission-relevant async GLBs (starfighter cockpits, 3D Coruscant skyscrapers, Clone Troopers)
+    onStep?.(79, 'Preloading 3D cockpits & mission character assets...');
+    await yieldFrame();
+    const activeShips: Ship[] = [];
+    const addShipUnique = (s: Ship | null | undefined) => {
+      if (s && !activeShips.includes(s)) activeShips.push(s);
+    };
+    addShipUnique(this.activeShip);
+    addShipUnique(this.assault?.p2Ship);
+    if (!this.input.isMobile && this.ships) {
+      for (const s of this.ships) {
+        if (s.group.visible) addShipUnique(s);
+      }
+    }
+    const preloadTasks: Promise<unknown>[] = activeShips.map((s) => s.preloadCockpit());
+    if (this.coruscantCity?.active) {
+      preloadTasks.push(this.coruscantCity.ensureAssetsReady());
+    }
+    if (
+      this.order66?.active ||
+      (!this.assault?.active &&
+        !this.coruscantCity?.active &&
+        !this.podrace?.active &&
+        !this.nonnah?.active &&
+        !this.sullust?.active &&
+        !this.jediStarfighter?.active)
+    ) {
+      preloadTasks.push(this.enemies.ensureTrooperSkinsReady());
+    }
+    if (preloadTasks.length > 0) {
+      await Promise.all(preloadTasks);
+    }
+
     this.scene.updateMatrixWorld(true);
 
-    onStep?.(86, 'Compiling mission shaders & uploading GPU assets...');
+    // 2. Temporarily expose & GPU-upload all active cockpit meshes + textures so switching cameras to Cockpit never hitches!
+    onStep?.(88, 'Compiling shaders & warming cockpit VRAM...');
     await yieldFrame();
+    const warmTex = (root: THREE.Object3D | null | undefined) => {
+      if (!root) return;
+      root.traverse((o) => {
+        if (!(o as THREE.Mesh).isMesh) return;
+        const mats = Array.isArray((o as THREE.Mesh).material)
+          ? ((o as THREE.Mesh).material as THREE.Material[])
+          : [(o as THREE.Mesh).material as THREE.Material];
+        for (const m of mats) {
+          const sm = m as THREE.MeshStandardMaterial;
+          if (!sm) continue;
+          for (const t of [sm.map, sm.normalMap, sm.roughnessMap, sm.metalnessMap, sm.emissiveMap, sm.aoMap, sm.bumpMap]) {
+            if (t) this.renderer.initTexture(t);
+          }
+        }
+      });
+    };
+
+    const savedCockpitStates: {
+      root: THREE.Group;
+      vis: boolean;
+      pos: THREE.Vector3;
+      quat: THREE.Quaternion;
+    }[] = [];
+    for (const sh of activeShips) {
+      warmTex(sh.group);
+      if (sh.cockpitRoot) {
+        savedCockpitStates.push({
+          root: sh.cockpitRoot,
+          vis: sh.cockpitRoot.visible,
+          pos: sh.cockpitRoot.position.clone(),
+          quat: sh.cockpitRoot.quaternion.clone(),
+        });
+        sh.cockpitRoot.position.copy(this.camera.position);
+        sh.cockpitRoot.quaternion.copy(this.camera.quaternion);
+        sh.cockpitRoot.visible = true;
+        warmTex(sh.cockpitRoot);
+      }
+    }
+
+    this.scene.updateMatrixWorld(true);
     this.renderer.compile(this.scene, this.camera);
+    if (savedCockpitStates.length > 0) {
+      // Flush cockpit vertex buffers, shaders & PBR maps directly into GPU memory behind the loading screen
+      this.cinematic.render();
+      for (const st of savedCockpitStates) {
+        st.root.visible = st.vis;
+        st.root.position.copy(st.pos);
+        st.root.quaternion.copy(st.quat);
+      }
+    }
 
     onStep?.(95, 'Verifying live simulation & frame render...');
     await yieldFrame();

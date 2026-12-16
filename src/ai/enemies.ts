@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import type { Game } from '../game';
 import { Avatar } from '../entities/avatar';
+import { CloneTrooperSkin, loadCloneTrooperSource, type CloneGuardVariant } from '../entities/cloneTrooper';
+
+export type TrooperVariant = 'stormtrooper' | CloneGuardVariant;
 import { buildBlasterRifle, buildStormtrooperHelmet } from '../entities/characterGear';
 import { buildFotgFighterMesh, cloneFotgModel } from '../entities/fotgModels';
 import { buildRogueLiteFighterMesh, buildTieInterceptorMesh } from '../entities/shipMeshes';
@@ -497,9 +500,26 @@ export class Droid implements GroundEnemy {
   private lodToggle = 0;
   private grabRig = new ForceGrabRig();
   private bar = makeHealthBar('#ff5248');
+  private cloneSkin: CloneTrooperSkin | null = null;
+  private cloneSkinPromise: Promise<void> | null = null;
+  private avatarSkinnedMeshes: THREE.Object3D[] = [];
+  private disposed = false;
 
-  constructor(private game: Game, private patrol: THREE.Vector3[], private noRespawn = false) {
-    this.avatar = new Avatar({ main: 0xf1f4f8, joints: 0x151921 });
+  constructor(
+    private game: Game,
+    private patrol: THREE.Vector3[],
+    private noRespawn = false,
+    public readonly trooperVariant: TrooperVariant = 'stormtrooper',
+  ) {
+    const isClone = trooperVariant !== 'stormtrooper';
+    this.avatar = new Avatar(
+      isClone ? { main: 0xebeef4, joints: 0x8c1e24 } : { main: 0xf1f4f8, joints: 0x151921 },
+    );
+    this.avatar.model.traverse((o) => {
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh) {
+        this.avatarSkinnedMeshes.push(o);
+      }
+    });
     this.avatar.saber.on = false;
     this.avatar.saber.group.visible = false;
     this.bar.spr.position.y = 2.18;
@@ -513,17 +533,38 @@ export class Droid implements GroundEnemy {
 
     this.pos.copy(patrol[0]);
     this.avatar.root.position.copy(this.pos);
+
+    if (isClone) {
+      this.cloneSkinPromise = loadCloneTrooperSource(trooperVariant, game.input.isMobile)
+        .then((src) => {
+          if (!src || this.disposed) return;
+          this.cloneSkin = new CloneTrooperSkin(src);
+          this.avatar.body.add(this.cloneSkin.group);
+          for (const sm of this.avatarSkinnedMeshes) {
+            sm.visible = false;
+          }
+          this.helmet.visible = false;
+          this.syncGearTransforms();
+        })
+        .catch(() => {});
+    }
+  }
+
+  /** Wait until this trooper's rigged 3D Clone Trooper skin is attached (called behind loading screen). */
+  public async ensureSkinReady(): Promise<void> {
+    if (this.cloneSkinPromise) await this.cloneSkinPromise;
   }
 
   setEnabled(v: boolean) {
     this.enabled = v;
     const vis = v && (this.alive || this.dyingT > 0);
     this.avatar.setVisible(vis);
-    this.helmet.visible = vis;
+    this.helmet.visible = vis && !this.cloneSkin;
     this.rifle.visible = vis && this.alive;
   }
 
   dispose() {
+    this.disposed = true;
     this.game.scene.remove(this.avatar.root);
     this.game.scene.remove(this.helmet);
     this.game.scene.remove(this.rifle);
@@ -632,6 +673,20 @@ export class Droid implements GroundEnemy {
 
   private syncGearTransforms() {
     const av = this.avatar;
+    if (this.cloneSkin) {
+      this.helmet.visible = false;
+      this.cloneSkin.syncFromAvatar(av);
+      if (this.alive) {
+        this.cloneSkin.getRightHandWorldPosition(_handP);
+        this.rifle.position.copy(_handP);
+        if (this.grabRig.active) {
+          this.cloneSkin.getRightHandWorldQuaternion(this.rifle.quaternion);
+        } else {
+          this.rifle.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw);
+        }
+      }
+      return;
+    }
     av.head.getWorldPosition(_headP);
     av.spine[2].getWorldPosition(_spP);
     av.arm.L[0].getWorldPosition(_armLP);
@@ -687,7 +742,7 @@ export class Droid implements GroundEnemy {
         this.alive = true; this.hp = this.maxHp; this.pos.copy(this.patrol[0]);
         av.body.position.set(0, 0, 0); av.body.rotation.set(0, 0, 0);
         av.setVisible(true); av.clearShot(0); av.play('Idle_Loop', 0);
-        this.helmet.visible = true; this.rifle.visible = true;
+        this.helmet.visible = !this.cloneSkin; this.rifle.visible = true;
         this.vel.set(0, 0, 0);
         this.ragdoll = null;
       }
@@ -704,7 +759,7 @@ export class Droid implements GroundEnemy {
       return;
     }
     av.setVisible(true);
-    this.helmet.visible = true;
+    this.helmet.visible = !this.cloneSkin;
     this.rifle.visible = !this.grabRig.active || this.grabRig.phase === 'getup';
 
     if (this.grabRig.active) {
@@ -875,8 +930,14 @@ export class Droid implements GroundEnemy {
     const target = p.pos.clone().add(new THREE.Vector3((rnd() - 0.5) * 1.5, 1.15 + (rnd() - 0.5) * 0.55, (rnd() - 0.5) * 1.5));
     target.addScaledVector(p.vel, (muzzle.distanceTo(target) / 42) * 0.52);
     const v = target.sub(muzzle).normalize().multiplyScalar(42);
-    this.game.bolts.fire(muzzle, v, 'enemy', { damage: 8, life: 2.5, length: 1.65, color: 0xff2e28 });
-    this.game.fx.flash(muzzle, 0xff4030, 0.5, 0.06);
+    const isClone = this.trooperVariant !== 'stormtrooper';
+    this.game.bolts.fire(muzzle, v, 'enemy', {
+      damage: 8,
+      life: 2.5,
+      length: 1.65,
+      color: isClone ? 0x3898ff : 0xff2e28,
+    });
+    this.game.fx.flash(muzzle, isClone ? 0x54b8ff : 0xff4030, 0.5, 0.06);
     this.game.audio.blaster(this.pos);
   }
 }
@@ -1631,7 +1692,9 @@ export class EnemyManager {
       const pts: THREE.Vector3[] = [];
       for (let k = 0; k < 4; k++) { const a = a0 + k * 0.45; pts.push(new THREE.Vector3(x + Math.cos(a) * r, tY, z + Math.sin(a) * r)); }
       pts.push(...pts.slice(1, -1).reverse());
-      this.sandboxGround.push(new Droid(game, pts));
+      const templeVariant: TrooperVariant =
+        i === 1 || i === 4 ? 'clone_p2' : i === 7 ? 'clone_p1' : 'stormtrooper';
+      this.sandboxGround.push(new Droid(game, pts, false, templeVariant));
     }
     // 4 Town Plaza & Outpost Stormtrooper patrols
     for (const [px, pz] of [[-560, -330], [-600, -200], [-14, 316], [14, 322]]) {
@@ -1707,9 +1770,11 @@ export class EnemyManager {
     for (const t of this.missionTroopers) t.dispose();
     this.missionTroopers = [];
     if (active) {
-      for (const sp of spawns) {
+      for (let i = 0; i < spawns.length; i++) {
+        const sp = spawns[i];
         const p2 = sp.clone().add(new THREE.Vector3(4, 0, -4));
-        const trooper = new Droid(this.game, [sp.clone(), p2], true);
+        const cloneVariant: TrooperVariant = i % 3 === 2 ? 'clone_p1' : 'clone_p2';
+        const trooper = new Droid(this.game, [sp.clone(), p2], true, cloneVariant);
         this.missionTroopers.push(trooper);
       }
       this.ground = [...this.missionTroopers];
@@ -1717,6 +1782,15 @@ export class EnemyManager {
       this.ground = [...this.sandboxGround];
     }
     this.syncGraphicsTier();
+  }
+
+  /** Await all active ground troopers' 3D Clone Trooper skins behind the loading screen so spawning never stutters. */
+  public async ensureTrooperSkinsReady(): Promise<void> {
+    const tasks: Promise<void>[] = [];
+    for (const e of this.ground) {
+      if (e instanceof Droid) tasks.push(e.ensureSkinReady());
+    }
+    if (tasks.length > 0) await Promise.all(tasks);
   }
 
   update(dt: number) {

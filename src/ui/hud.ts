@@ -1508,18 +1508,8 @@ export class HUD {
       );
     }
 
-    // Classic Battlefront II / Rogue Squadron Central Bore Sight + Lead Diamond + Missile Lock Box
-    const lead = inNonnah
-      ? this.game.nonnah.leadPoint(s.pos, s.forward, 560 + s.speed)
-      : inSullust
-        ? this.game.sullust.leadPoint(s.pos, s.forward, 560 + s.speed)
-        : inJedi
-          ? this.game.jediStarfighter.leadPoint(s.pos, s.forward, 560 + s.speed)
-        : inAssault
-        ? assault.leadPoint(s.pos, s.forward, 560 + s.speed, isPlayer2)
-        : this.game.space?.inSpace
-          ? this.game.space.leadPoint(s.pos, s.forward, 560 + s.speed)
-          : this.game.enemies.leadPoint(s.pos, s.forward, 560 + s.speed);
+    // Classic Battlefront II / Rogue Squadron Central Bore Sight + Sticky Lead Diamond + Missile Lock Box
+    const lead = s.getLeadPoint(560 + s.speed);
     const lp = lead ? this.project(lead.point, cam, vy0, vh) : null;
     const isTouchHud = this.touchControls.shouldShow();
     const onTarget = !!(
@@ -1558,10 +1548,11 @@ export class HUD {
     ctx.arc(ax, ay, compact ? 1.6 : 2.2, 0, Math.PI * 2);
     ctx.fill();
 
-    // Lead indicator diamond + subtle tether line from target
+    // Lead indicator diamond + subtle tether line from the sticky locked/engaged target
     if (lp && lp.vis) {
-      if (s.lock.target && s.lock.target.alive) {
-        const tp = this.project(s.lock.target.pos, cam, vy0, vh);
+      const tetherTarget = lead?.target && lead.target.alive ? lead.target : s.lock.target;
+      if (tetherTarget && tetherTarget.alive) {
+        const tp = this.project(tetherTarget.pos, cam, vy0, vh);
         if (tp.vis) {
           ctx.strokeStyle = 'rgba(255, 216, 79, 0.35)';
           ctx.lineWidth = 1;
