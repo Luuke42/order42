@@ -2514,6 +2514,35 @@ export async function loadFotgModel(
       } else if (key === 'arc170') {
         // Split ARC-170 dorsal aft twin-barrel laser turret into 2-axis aiming mount pointing horizontally aft (-Z)
         splitArc170TailTurret(root);
+      } else if (key === 'venator_republic') {
+        // Open the closed dorsal hangar cover triangles inside the 'doors' primitive (|x| < 18.2, z > 9.5)
+        // while keeping the port/starboard side hangar doors completely intact so the real recessed bay opens cleanly!
+        root.traverse((obj) => {
+          if (!(obj as THREE.Mesh).isMesh) return;
+          const mesh = obj as THREE.Mesh;
+          const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+          if (!mat || (mat.name || '').toLowerCase() !== 'doors') return;
+          const geo = mesh.geometry;
+          const pos = geo.getAttribute('position') as THREE.BufferAttribute | undefined;
+          if (!pos) return;
+          const srcIdx = geo.getIndex();
+          const kept: number[] = [];
+          const triCount = srcIdx ? Math.floor(srcIdx.count / 3) : Math.floor(pos.count / 3);
+          for (let t = 0; t < triCount; t++) {
+            const i0 = srcIdx ? srcIdx.getX(t * 3) : t * 3;
+            const i1 = srcIdx ? srcIdx.getX(t * 3 + 1) : t * 3 + 1;
+            const i2 = srcIdx ? srcIdx.getX(t * 3 + 2) : t * 3 + 2;
+            const cx = (pos.getX(i0) + pos.getX(i1) + pos.getX(i2)) / 3;
+            const cz = (pos.getZ(i0) + pos.getZ(i1) + pos.getZ(i2)) / 3;
+            if (Math.abs(cx) < 18.2 && cz > 9.5) continue;
+            kept.push(i0, i1, i2);
+          }
+          if (kept.length > 0 && kept.length < triCount * 3) {
+            geo.setIndex(kept);
+            geo.computeBoundingBox();
+            geo.computeBoundingSphere();
+          }
+        });
       }
       const isCap =
         key === 'isd' ||
@@ -2667,8 +2696,14 @@ export async function loadFotgModel(
                   sm.emissive.setHex(0x8cd8ff);
                   sm.emissiveIntensity = 1.85;
                 } else if (key === 'venator_republic' && matNameLower.includes('emission')) {
-                  sm.emissive.setHex(0x8ae4ff);
-                  sm.emissiveIntensity = 2.1;
+                  sm.emissive.setHex(0x88e8ff);
+                  sm.emissiveIntensity = 2.4;
+                } else if (key === 'venator_republic') {
+                  // Crisp Republic matte light-durasteel hull armor & crimson spine livery catching orbital sunlight sharply
+                  sm.color.setRGB(1.18, 1.20, 1.24);
+                  sm.roughness = 0.44;
+                  sm.metalness = 0.34;
+                  sm.envMapIntensity = 1.05;
                 } else if (key === 'dwarf_spider' && matNameLower.includes('eye')) {
                   sm.emissive.setHex(0xff2c1a);
                   sm.emissiveIntensity = 2.2;
@@ -2777,7 +2812,7 @@ export async function preloadFotgForMap(
     geonosis: ['delta7_yellow', 'delta7_blue', 'aat', 'homing_spider', 'dwarf_spider', 'hailfire', 'core_ship', 'vulture_walker'],
     coruscant: ['munificent', 'venator_republic'],
     kamino: ['munificent', 'venator_republic'],
-    lucrehulk_dock: ['munificent', 'venator_republic'],
+    lucrehulk_dock: ['lucrehulk', 'munificent', 'venator_republic'],
     hoth: ['executor', 'gozanti', 'sentinel_shuttle'],
     bespin: ['executor', 'gozanti', 'sentinel_shuttle'],
     cloud_city: ['executor', 'gozanti', 'sentinel_shuttle'],
@@ -2800,6 +2835,11 @@ export async function preloadFotgForMap(
   if (tasks.length > 0) {
     await Promise.all(tasks);
   }
+}
+
+/** Check whether a FotG PBR model is already loaded in the template cache (zero-alloc). */
+export function hasFotgModel(key: FotgModelKey): boolean {
+  return Boolean(cache[key]);
 }
 
 /** Return a clean clone of a loaded FotG PBR model (shares GPU geometries & textures). */
@@ -3176,11 +3216,18 @@ export const FOTG_CAPITAL_ENGINES: Partial<Record<FotgModelKey, readonly Capital
     ...mirrorNz(43.5, -10.5, -206.0, 4.8),
     ...mirrorNz(56.5, -11.5, -186.0, 4.4),
   ],
-  // Venator-Class Star Destroyer Republic (420 m canonical): 8 stern ion nozzles
+  // Venator-Class Star Destroyer Republic (420 m canonical): 8 exact measured stern ion nozzles
   venator_republic: [
-    ...mirrorNz(20.0, -26.0, -201.4, 8.6),
-    ...mirrorNz(38.0, -28.0, -196.0, 5.4),
-    ...mirrorNz(11.0, -18.5, -194.0, 4.0),
+    ...mirrorNz(23.1, -33.8, -201.0, 8.2),
+    ...mirrorNz(43.0, -25.7, -171.6, 6.2),
+    ...mirrorNz(19.2, -14.4, -165.0, 3.6),
+    ...mirrorNz(10.1, -29.0, -150.5, 3.6),
+  ],
+  // Lucrehulk-Class CIS Battleship (400 m raw GLB): stern ion thruster array
+  lucrehulk: [
+    nz(0, -2.0, -199.0, 11.5),
+    ...mirrorNz(28.0, -2.0, -197.5, 9.8),
+    ...mirrorNz(52.0, -2.0, -194.5, 8.2),
   ],
   // Sentinel-Class Landing Craft (38 m canonical): twin aft sublight thruster ports
   sentinel_shuttle: [
@@ -3323,16 +3370,28 @@ export function attachCapitalEngineGlows(target: THREE.Object3D, key: FotgModelK
 }
 
 // ---------------------------------------------------------------------------------------------
-// Venator open dorsal hangar bay: cyan mag-con forcefield + amber runway lights recessed along
-// the red centreline trench. Profile measured from venator.glb (top of the spine at x = 0).
+// Venator open deep dorsal hangar bay: splayed open crimson-and-durasteel armored blast doors,
+// deep recessed illuminated bay floor & bulkheads, warm amber runway + cyan interior floodstrips,
+// shimmering mag-con forcefield, and parked miniature Republic starfighter silhouettes!
 // ---------------------------------------------------------------------------------------------
-const VENATOR_SPINE_PROFILE: readonly [number, number][] = [
-  [118, -10.4],
-  [96, -9.5],
-  [76, -8.6],
-  [52, -6.6],
-  [28, -5.7],
-  [10, -6.9],
+// [z, rimY, halfWidth] measured along dorsal spine centerline
+const VENATOR_SPINE_PROFILE: readonly [number, number, number][] = [
+  [118, -10.4, 5.0],
+  [96, -9.5, 5.3],
+  [76, -8.6, 5.6],
+  [52, -6.6, 6.0],
+  [28, -5.7, 6.2],
+  [10, -6.9, 6.2],
+];
+
+// Measured directly from public/assets/fotg/venator_republic.glb Venator_Body_Top inner dorsal slot rim
+const VENATOR_REPUBLIC_SPINE_PROFILE: readonly [number, number, number][] = [
+  [196, -22.2, 9.6],
+  [168, -20.2, 11.5],
+  [130, -18.0, 13.4],
+  [92, -15.8, 15.2],
+  [54, -14.0, 16.4],
+  [18, -12.6, 17.0],
 ];
 
 export interface VenatorDorsalHangar {
@@ -3365,48 +3424,124 @@ function getHangarFieldTex(): THREE.CanvasTexture {
   return t;
 }
 
-/** Build the illuminated open dorsal hangar on a Venator (model local space; add to the model or a parent at identity). */
-export function buildVenatorDorsalHangar(lite = false): VenatorDorsalHangar {
+/** Build the visibly OPEN deep recessed dorsal hangar bay on a Venator (model local space; add to the model or parent at identity). */
+export function buildVenatorDorsalHangar(
+  lite = false,
+  variant: 'venator' | 'venator_republic' = 'venator',
+): VenatorDorsalHangar {
   const group = new THREE.Group();
-  group.name = 'venator-dorsal-hangar';
-  const halfW = 4.6;
-  const prof = VENATOR_SPINE_PROFILE;
+  group.name = `venator-dorsal-hangar-${variant}`;
+  const isRep = variant === 'venator_republic';
+  const prof = isRep ? VENATOR_REPUBLIC_SPINE_PROFILE : VENATOR_SPINE_PROFILE;
+  const bayDepth = isRep ? 8.2 : 2.6;
+  const wallInset = isRep ? 1.8 : 0.7;
 
-  // Recessed dark bay floor + glowing forcefield ribbon following the sloped spine
+  const sampleProfile = (z: number): [number, number] => {
+    for (let i = 1; i < prof.length; i++) {
+      const [z0, y0, w0] = prof[i - 1];
+      const [z1, y1, w1] = prof[i];
+      if (z <= z0 && z >= z1) {
+        const t = (z - z0) / (z1 - z0);
+        return [y0 + t * (y1 - y0), w0 + t * (w1 - w0)];
+      }
+    }
+    const last = prof[prof.length - 1];
+    return [last[1], last[2]];
+  };
+
+  // 1. Deep recessed dark metallic hangar bay floor, angled inner bulkheads, end bulkheads & glowing mag-con forcefield
+  const floorPos: number[] = [];
   const fieldPos: number[] = [];
   const fieldUv: number[] = [];
-  const floorPos: number[] = [];
-  const idx: number[] = [];
+  const wallPos: number[] = [];
+  const ribbonIdx: number[] = [];
+  const wallIdx: number[] = [];
+
   for (let i = 0; i < prof.length; i++) {
-    const [z, y] = prof[i];
-    const v = (prof[0][0] - z) / 18;
-    fieldPos.push(-halfW, y + 0.45, z, halfW, y + 0.45, z);
+    const [z, rimY, hw] = prof[i];
+    const floorY = isRep ? rimY - bayDepth : rimY + 0.14;
+    const fieldY = isRep ? rimY - 1.35 : rimY + 0.55;
+    const floorHW = Math.max(2.0, hw - wallInset);
+    const v = (prof[0][0] - z) / 22;
+
+    floorPos.push(-floorHW, floorY, z, floorHW, floorY, z);
+    fieldPos.push(-(hw - 0.35), fieldY, z, hw - 0.35, fieldY, z);
     fieldUv.push(0, v, 1, v);
-    floorPos.push(-halfW, y + 0.18, z, halfW, y + 0.18, z);
+
+    // Inner recessed side bulkheads (port = -X, starboard = +X)
+    wallPos.push(-hw, rimY + 0.35, z, -floorHW, floorY, z, hw, rimY + 0.35, z, floorHW, floorY, z);
+
     if (i > 0) {
       const a = (i - 1) * 2;
-      idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      ribbonIdx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      const wa = (i - 1) * 4;
+      const wb = i * 4;
+      // Port wall quad
+      wallIdx.push(wa, wb, wa + 1, wa + 1, wb, wb + 1);
+      // Starboard wall quad
+      wallIdx.push(wa + 2, wa + 3, wb + 2, wa + 3, wb + 3, wb + 2);
     }
   }
+
+  // Close bow & aft recessed end bulkheads
+  const endOff = wallPos.length / 3;
+  const [zBow, yBow, wBow] = prof[0];
+  const [zAft, yAft, wAft] = prof[prof.length - 1];
+  const fbBow = isRep ? yBow - bayDepth : yBow + 0.14;
+  const fbAft = isRep ? yAft - bayDepth : yAft + 0.14;
+  wallPos.push(
+    -wBow, yBow + 0.35, zBow, wBow, yBow + 0.35, zBow, -(wBow - wallInset), fbBow, zBow, wBow - wallInset, fbBow, zBow,
+    -wAft, yAft + 0.35, zAft, wAft, yAft + 0.35, zAft, -(wAft - wallInset), fbAft, zAft, wAft - wallInset, fbAft, zAft,
+  );
+  wallIdx.push(
+    endOff, endOff + 1, endOff + 2, endOff + 1, endOff + 3, endOff + 2,
+    endOff + 4, endOff + 6, endOff + 5, endOff + 5, endOff + 6, endOff + 7,
+  );
+
   const floorGeo = new THREE.BufferGeometry();
   floorGeo.setAttribute('position', new THREE.Float32BufferAttribute(floorPos, 3));
-  floorGeo.setIndex(idx);
-  const floorMat = new THREE.MeshBasicMaterial({ color: 0x0a1016, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  floorGeo.setIndex(ribbonIdx);
+  floorGeo.computeVertexNormals();
+  const floorMat = new THREE.MeshStandardMaterial({
+    color: 0x1a222c,
+    roughness: 0.56,
+    metalness: 0.62,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
   _skipTierMaterials.add(floorMat);
   const floor = new THREE.Mesh(floorGeo, floorMat);
   floor.castShadow = false;
   floor.receiveShadow = false;
   _skipTierObjects.add(floor);
 
+  const wallGeo = new THREE.BufferGeometry();
+  wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
+  wallGeo.setIndex(wallIdx);
+  wallGeo.computeVertexNormals();
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: 0x2c3644,
+    roughness: 0.52,
+    metalness: 0.58,
+    side: THREE.DoubleSide,
+  });
+  _skipTierMaterials.add(wallMat);
+  const walls = new THREE.Mesh(wallGeo, wallMat);
+  walls.castShadow = false;
+  walls.receiveShadow = false;
+  _skipTierObjects.add(walls);
+
   const fieldGeo = new THREE.BufferGeometry();
   fieldGeo.setAttribute('position', new THREE.Float32BufferAttribute(fieldPos, 3));
   fieldGeo.setAttribute('uv', new THREE.Float32BufferAttribute(fieldUv, 2));
-  fieldGeo.setIndex(idx.slice());
+  fieldGeo.setIndex(ribbonIdx.slice());
   const fieldMat = new THREE.MeshBasicMaterial({
     map: getHangarFieldTex(),
     color: 0x5ee8ff,
     transparent: true,
-    opacity: 0.62,
+    opacity: 0.58,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
@@ -3417,56 +3552,238 @@ export function buildVenatorDorsalHangar(lite = false): VenatorDorsalHangar {
   field.receiveShadow = false;
   field.renderOrder = 3;
   _skipTierObjects.add(field);
-  group.add(floor, field);
+  group.add(floor, walls, field);
 
-  // Warm amber runway strip lights recessed along both bay edges (one instanced draw call)
-  const lightsPerSide = lite ? 9 : 18;
-  const lampGeo = new THREE.BoxGeometry(0.9, 0.35, 1.6);
-  const lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffb347).multiplyScalar(1.7) });
-  _skipTierMaterials.add(lampMat);
-  const lamps = new THREE.InstancedMesh(lampGeo, lampMat, lightsPerSide * 2 + lightsPerSide);
-  const m4 = new THREE.Matrix4();
-  const spineY = (z: number): number => {
-    for (let i = 1; i < prof.length; i++) {
-      const [z0, y0] = prof[i - 1];
-      const [z1, y1] = prof[i];
-      if (z <= z0 && z >= z1) return y0 + ((z - z0) / (z1 - z0)) * (y1 - y0);
+  // 2. Splayed Open Armored Dorsal Hangar Blast Doors (thick crimson-and-durasteel doors retracted outward at open angle!)
+  const doorCrimsonMat = new THREE.MeshStandardMaterial({
+    color: 0xa42824,
+    roughness: 0.44,
+    metalness: 0.32,
+    side: THREE.DoubleSide,
+  });
+  const doorArmorMat = new THREE.MeshStandardMaterial({
+    color: 0xc8d0da,
+    roughness: 0.46,
+    metalness: 0.36,
+    side: THREE.DoubleSide,
+  });
+  _skipTierMaterials.add(doorCrimsonMat);
+  _skipTierMaterials.add(doorArmorMat);
+
+  const doorPanelGeos: THREE.BufferGeometry[] = [];
+  const doorTrimGeos: THREE.BufferGeometry[] = [];
+  const doorThick = isRep ? 1.55 : 0.85;
+  const openTilt = 0.44; // ~25 deg outward/upward splay so open dorsal doors read unmistakably from all angles!
+
+  for (let i = 1; i < prof.length; i++) {
+    const [z0, y0, w0] = prof[i - 1];
+    const [z1, y1, w1] = prof[i];
+    const segLen = Math.abs(z0 - z1) + 0.6;
+    const zMid = 0.5 * (z0 + z1);
+    const yMid = 0.5 * (y0 + y1);
+    const wMid = 0.5 * (w0 + w1);
+    const slopePitch = Math.atan2(y0 - y1, z0 - z1);
+    const doorW = Math.max(3.2, wMid * 0.72);
+
+    for (const side of [-1, 1]) {
+      const mat4 = new THREE.Matrix4();
+      const qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -slopePitch);
+      const qSplay = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), side * openTilt);
+      qYaw.multiply(qSplay);
+
+      // Hinge sits at the dorsal trench rim (side * (wMid + 0.35), yMid + 0.55) and door slab swings outward + up
+      const outX = Math.cos(openTilt) * (doorW * 0.52);
+      const liftY = Math.sin(openTilt) * (doorW * 0.52) + doorThick * 0.4;
+      mat4.compose(
+        new THREE.Vector3(side * (wMid + 0.35 + outX), yMid + 0.55 + liftY, zMid),
+        qYaw,
+        new THREE.Vector3(1, 1, 1),
+      );
+
+      const panelGeo = new THREE.BoxGeometry(doorW, doorThick, segLen);
+      panelGeo.applyMatrix4(mat4);
+      doorPanelGeos.push(panelGeo);
+
+      // Durasteel outer bevel trim rail along the raised lip of each open door
+      const trimMat4 = new THREE.Matrix4().compose(
+        new THREE.Vector3(side * (wMid + 0.35 + outX * 1.48), yMid + 0.55 + liftY * 1.42, zMid),
+        qYaw,
+        new THREE.Vector3(1, 1, 1),
+      );
+      const trimGeo = new THREE.BoxGeometry(doorW * 0.28, doorThick * 1.18, segLen * 0.98);
+      trimGeo.applyMatrix4(trimMat4);
+      doorTrimGeos.push(trimGeo);
     }
-    return prof[prof.length - 1][1];
-  };
+  }
+  const mergedDoors = mergeGeometries(doorPanelGeos, false);
+  for (const dg of doorPanelGeos) dg.dispose();
+  if (mergedDoors) {
+    const doorsMesh = new THREE.Mesh(mergedDoors, doorCrimsonMat);
+    doorsMesh.castShadow = false;
+    doorsMesh.receiveShadow = true;
+    _skipTierObjects.add(doorsMesh);
+    group.add(doorsMesh);
+  }
+  const mergedTrim = mergeGeometries(doorTrimGeos, false);
+  for (const tg of doorTrimGeos) tg.dispose();
+  if (mergedTrim) {
+    const trimMesh = new THREE.Mesh(mergedTrim, doorArmorMat);
+    trimMesh.castShadow = false;
+    trimMesh.receiveShadow = true;
+    _skipTierObjects.add(trimMesh);
+    group.add(trimMesh);
+  }
+
+  // 3. Structural inner hangar wall ribs (1 instanced draw call)
+  const ribCount = lite ? 8 : 16;
+  const ribGeo = new THREE.BoxGeometry(isRep ? 1.5 : 0.75, isRep ? bayDepth * 0.92 : 2.2, isRep ? 2.2 : 1.1);
+  const ribInst = new THREE.InstancedMesh(ribGeo, doorArmorMat, ribCount * 2);
+  const m4 = new THREE.Matrix4();
+  const zA = prof[0][0] - (isRep ? 6 : 3);
+  const zB = prof[prof.length - 1][0] + (isRep ? 6 : 3);
+  let ri = 0;
+  for (let i = 0; i < ribCount; i++) {
+    const z = zA + ((zB - zA) * i) / (ribCount - 1);
+    const [rimY, hw] = sampleProfile(z);
+    const ribY = isRep ? rimY - bayDepth * 0.48 : rimY + 0.6;
+    for (const sx of [-1, 1]) {
+      m4.makeTranslation(sx * (hw - wallInset * 0.45), ribY, z);
+      ribInst.setMatrixAt(ri++, m4);
+    }
+  }
+  ribInst.count = ri;
+  ribInst.castShadow = false;
+  ribInst.receiveShadow = false;
+  _skipTierObjects.add(ribInst);
+  group.add(ribInst);
+
+  // 4. Crisp warm amber runway strip lights on deck floor + cool cyan/white interior deck floodstrips (ZERO dynamic PointLights!)
+  const lightsPerSide = lite ? 10 : 20;
+  const lampGeo = new THREE.BoxGeometry(isRep ? 1.35 : 0.9, isRep ? 0.55 : 0.35, isRep ? 2.4 : 1.6);
+  const lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffb84c).multiplyScalar(1.85) });
+  _skipTierMaterials.add(lampMat);
+  const lamps = new THREE.InstancedMesh(lampGeo, lampMat, lightsPerSide * 3);
+
+  const floodGeo = new THREE.BoxGeometry(isRep ? 0.95 : 0.6, isRep ? 0.85 : 0.45, isRep ? 5.6 : 3.2);
+  const floodMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xdcf7ff).multiplyScalar(1.65) });
+  _skipTierMaterials.add(floodMat);
+  const floods = new THREE.InstancedMesh(floodGeo, floodMat, lightsPerSide * 2);
+
   let li = 0;
-  const zA = prof[0][0] - 3;
-  const zB = prof[prof.length - 1][0] + 3;
+  let fi = 0;
+  const sclTmp = new THREE.Vector3();
   for (let i = 0; i < lightsPerSide; i++) {
     const z = zA + ((zB - zA) * i) / (lightsPerSide - 1);
-    const y = spineY(z) + 0.55;
+    const [rimY, hw] = sampleProfile(z);
+    const deckY = isRep ? rimY - bayDepth + 0.42 : rimY + 0.55;
+    const wallLightY = isRep ? rimY - bayDepth * 0.36 : rimY + 0.72;
+    const laneX = Math.max(2.2, hw - wallInset - (isRep ? 1.6 : 0.4));
     for (const sx of [-1, 1]) {
-      m4.makeTranslation(sx * (halfW + 0.55), y, z);
+      // Deck amber runway edge strip
+      m4.makeTranslation(sx * laneX, deckY, z);
       lamps.setMatrixAt(li++, m4);
+      // Recessed cyan/white bulkhead floodstrip illuminating the bay walls
+      m4.makeTranslation(sx * (hw - wallInset * 0.35), wallLightY, z);
+      floods.setMatrixAt(fi++, m4);
     }
-    // Centreline runway guide lamps
-    m4.makeTranslation(0, y - 0.05, z);
-    m4.scale(new THREE.Vector3(0.6, 0.6, 0.8));
+    // Centreline amber runway guide lamps
+    m4.makeTranslation(0, deckY + 0.05, z);
+    sclTmp.set(0.65, 0.7, 0.85);
+    m4.scale(sclTmp);
     lamps.setMatrixAt(li++, m4);
   }
   lamps.count = li;
   lamps.castShadow = false;
   lamps.receiveShadow = false;
+  floods.count = fi;
+  floods.castShadow = false;
+  floods.receiveShadow = false;
   _skipTierObjects.add(lamps);
-  group.add(lamps);
+  _skipTierObjects.add(floods);
+  group.add(lamps, floods);
 
-  // Soft cyan glow sprites over the bay mouth so it reads from long range
+  // 5. Parked miniature Republic ARC-170 / V-Wing / Eta-2 starfighter silhouettes staged inside the open bay!
+  if (!lite) {
+    const parkedFuselageGeos: THREE.BufferGeometry[] = [];
+    const parkedTrimGeos: THREE.BufferGeometry[] = [];
+    const parkedSlots = isRep ? 6 : 4;
+    for (let p = 0; p < parkedSlots; p++) {
+      const z = zA + ((zB - zA) * (p + 0.5)) / parkedSlots;
+      const [rimY, hw] = sampleProfile(z);
+      const deckY = isRep ? rimY - bayDepth + 1.05 : rimY + 0.95;
+      const side = p % 2 === 0 ? -1 : 1;
+      const px = side * Math.max(2.4, (hw - wallInset) * 0.52);
+      const yaw = side * -0.28; // Angled slightly toward central takeoff lane
+      const sc = isRep ? 1.35 : 0.82;
+      const craftM = new THREE.Matrix4().compose(
+        new THREE.Vector3(px, deckY, z),
+        new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw),
+        new THREE.Vector3(sc, sc, sc),
+      );
+      if (p % 3 === 0) {
+        // Miniature ARC-170 silhouette (wide wings + nose fuselage + twin engine pods)
+        const f1 = new THREE.BoxGeometry(1.1, 0.75, 4.8);
+        const w1 = new THREE.BoxGeometry(6.8, 0.24, 1.55).translate(0, 0.05, -0.4);
+        const eL = new THREE.BoxGeometry(0.65, 0.65, 2.2).translate(-1.3, 0.1, -0.8);
+        const eR = new THREE.BoxGeometry(0.65, 0.65, 2.2).translate(1.3, 0.1, -0.8);
+        for (const g0 of [f1, w1, eL, eR]) {
+          g0.applyMatrix4(craftM);
+          parkedFuselageGeos.push(g0);
+        }
+        const t1 = new THREE.BoxGeometry(0.9, 0.45, 2.1).translate(0, 0.36, 0.2);
+        t1.applyMatrix4(craftM);
+        parkedTrimGeos.push(t1);
+      } else {
+        // Miniature Eta-2 / V-Wing wedge interceptor silhouette
+        const f1 = new THREE.BoxGeometry(1.0, 0.62, 3.6);
+        const w1 = new THREE.BoxGeometry(4.4, 0.20, 2.4).translate(0, 0, -0.25);
+        for (const g0 of [f1, w1]) {
+          g0.applyMatrix4(craftM);
+          parkedFuselageGeos.push(g0);
+        }
+        const t1 = new THREE.BoxGeometry(0.75, 0.40, 1.4).translate(0, 0.30, -0.1);
+        t1.applyMatrix4(craftM);
+        parkedTrimGeos.push(t1);
+      }
+    }
+    const mergedCraft = mergeGeometries(parkedFuselageGeos, false);
+    for (const g0 of parkedFuselageGeos) g0.dispose();
+    if (mergedCraft) {
+      const craftMesh = new THREE.Mesh(mergedCraft, doorArmorMat);
+      craftMesh.castShadow = false;
+      craftMesh.receiveShadow = false;
+      _skipTierObjects.add(craftMesh);
+      group.add(craftMesh);
+    }
+    const mergedCraftTrim = mergeGeometries(parkedTrimGeos, false);
+    for (const g0 of parkedTrimGeos) g0.dispose();
+    if (mergedCraftTrim) {
+      const craftTrimMesh = new THREE.Mesh(mergedCraftTrim, doorCrimsonMat);
+      craftTrimMesh.castShadow = false;
+      craftTrimMesh.receiveShadow = false;
+      _skipTierObjects.add(craftTrimMesh);
+      group.add(craftTrimMesh);
+    }
+  }
+
+  // 6. Soft cyan/warm interior bay glow sprites over the open mouth so it reads unmistakably from long range
   if (!lite) {
     const glowMat = capFlareMat(0x56e4ff);
-    for (const z of [100, 62, 24]) {
+    const glowZs = isRep ? [168, 122, 76, 34] : [100, 62, 24];
+    for (const z of glowZs) {
+      const [rimY, hw] = sampleProfile(z);
       const sp = new THREE.Sprite(glowMat);
-      sp.position.set(0, spineY(z) + 2.2, z);
-      sp.scale.set(24, 9, 1);
+      sp.position.set(0, rimY + (isRep ? 1.5 : 2.2), z);
+      sp.scale.set(hw * (isRep ? 2.6 : 4.2), isRep ? 12 : 9, 1);
       group.add(sp);
     }
   }
 
-  const launchPoints = [96, 70, 44, 20].map((z) => new THREE.Vector3(0, spineY(z) + 7, z));
+  const launchZs = isRep ? [170, 128, 86, 44] : [96, 70, 44, 20];
+  const launchPoints = launchZs.map((z) => {
+    const [rimY] = sampleProfile(z);
+    return new THREE.Vector3(0, rimY + (isRep ? 5.5 : 7.0), z);
+  });
   return { group, launchPoints, fieldMat };
 }
 
