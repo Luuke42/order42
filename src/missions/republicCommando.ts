@@ -820,6 +820,17 @@ export class RepublicCommandoMission {
   private reloadDur = 1.35;
   private aiming = false;
   private adsBlend = 0;
+  private crouched = false;
+  private coverBox: CoverBox | null = null;
+  private coverNormal = new THREE.Vector3(0, 0, 1);
+  private coverTangent = new THREE.Vector3(1, 0, 0);
+  private coverEdgePeek = 0;
+  private curEyeH = 1.66;
+  private blindfireBlend = 0;
+  private coverVaultT = 0;
+  private coverVaultDur = 0.36;
+  private coverVaultStart = new THREE.Vector3();
+  private coverVaultEnd = new THREE.Vector3();
   private recoilKick = 0;
   private recoilPitch = 0;
   private muzzleFlashT = 0;
@@ -1109,6 +1120,12 @@ export class RepublicCommandoMission {
     this.reloadT = 0;
     this.aiming = false;
     this.adsBlend = 0;
+    this.crouched = false;
+    this.coverBox = null;
+    this.coverEdgePeek = 0;
+    this.curEyeH = 1.66;
+    this.blindfireBlend = 0;
+    this.coverVaultT = 0;
     this.recoilKick = 0;
     this.recoilPitch = 0;
     this.muzzleFlashT = 0;
@@ -3764,10 +3781,27 @@ export class RepublicCommandoMission {
       this.game.audio.rcReload();
     }
 
-    // Movement (WASD / Left Stick / Touch Left Stick)
+    // Movement (WASD / Left Stick / Touch Left Stick) + The Division Tactical Cover-Snap, Crouch, Peek-ADS, Blindfire & Vault
     const mv = inp.move();
-    const sprinting = !this.aiming && (inp.down('ShiftLeft') || inp.down('ShiftRight') || inp.padDown(PAD.L3)) && mv.y > 0.25;
-    const moveSpeed = this.aiming ? 3.8 : sprinting ? 8.6 : 6.1;
+    const crouchBtn = inp.pressed('KeyC') || inp.pressed('ControlLeft') || inp.padPressed(PAD.B);
+    if (crouchBtn && this.grounded && this.coverVaultT <= 0) {
+      if (this.coverBox) {
+        this.coverBox = null;
+        this.crouched = false;
+      } else {
+        const snap = this.findBestCoverSnap();
+        if (snap) {
+          this.coverBox = snap.box;
+          this.coverNormal.copy(snap.normal);
+          this.coverTangent.copy(snap.tangent);
+          this.crouched = true;
+          this.game.audio.rcFootstep(false);
+          this.game.input.rumble(45, 0.22, 0.16);
+        } else {
+          this.crouched = !this.crouched;
+        }
+      }
+    }
 
     _fwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     _right.set(-Math.cos(this.yaw), 0, Math.sin(this.yaw));
@@ -3778,25 +3812,128 @@ export class RepublicCommandoMission {
     const nx = wishLen > 1 ? wishX / wishLen : wishX;
     const nz = wishLen > 1 ? wishZ / wishLen : wishZ;
 
-    const accel = this.grounded ? 16 : 5;
-    this.vel.x = THREE.MathUtils.lerp(this.vel.x, nx * moveSpeed, 1 - Math.exp(-accel * dt));
-    this.vel.z = THREE.MathUtils.lerp(this.vel.z, nz * moveSpeed, 1 - Math.exp(-accel * dt));
+    // ADS Zoom (RMB / L2)
+    this.aiming = (inp.mouseDown(2) || inp.pad.lt > 0.35) && this.reloadT <= 0 && this.meleeT <= 0 && this.coverVaultT <= 0;
+    this.adsBlend = THREE.MathUtils.lerp(this.adsBlend, this.aiming ? 1 : 0, 1 - Math.exp(-14 * dt));
 
-    if (this.grounded && (inp.pressed('Space') || inp.padPressed(PAD.A))) {
-      this.vel.y = 6.2;
-      this.grounded = false;
-    }
-    this.vel.y -= 17.5 * dt;
+    const sprinting =
+      !this.aiming &&
+      !this.crouched &&
+      !this.coverBox &&
+      (inp.down('ShiftLeft') || inp.down('ShiftRight') || inp.padDown(PAD.L3)) &&
+      mv.y > 0.25;
 
-    this.pos.x += this.vel.x * dt;
-    this.pos.y += this.vel.y * dt;
-    this.pos.z += this.vel.z * dt;
-    if (this.pos.y <= 0) {
-      this.pos.y = 0;
-      this.vel.y = 0;
-      this.grounded = true;
+    if (this.coverVaultT > 0) {
+      this.coverVaultT = Math.max(0, this.coverVaultT - dt);
+      const u = 1 - this.coverVaultT / Math.max(0.01, this.coverVaultDur);
+      const s = u * u * (3 - 2 * u);
+      this.pos.lerpVectors(this.coverVaultStart, this.coverVaultEnd, s);
+      this.pos.y = Math.sin(u * Math.PI) * 1.15;
+      this.vel.set(0, 0, 0);
+      this.grounded = this.coverVaultT <= 0;
+      if (this.grounded) {
+        this.pos.y = 0;
+        this.clampToCavern(this.pos, 0.55);
+      }
+    } else if (this.coverBox) {
+      const b = this.coverBox;
+      // Space / A while snapped to low cover triggers smooth Cover Vault arc over the cover box!
+      if (inp.pressed('Space') || inp.padPressed(PAD.A)) {
+        const thickX = b.maxX - b.minX;
+        const thickZ = b.maxZ - b.minZ;
+        const depth = Math.abs(this.coverNormal.x) > 0.5 ? thickX : thickZ;
+        this.coverVaultStart.copy(this.pos);
+        this.coverVaultEnd
+          .copy(this.pos)
+          .addScaledVector(this.coverNormal, -(depth + 1.25));
+        this.coverVaultEnd.y = 0;
+        this.clampToCavern(this.coverVaultEnd, 0.55);
+        this.coverVaultDur = 0.36;
+        this.coverVaultT = this.coverVaultDur;
+        this.coverBox = null;
+        this.crouched = false;
+        this.grounded = false;
+        this.game.audio.rcFootstep(false);
+        this.game.input.rumble(70, 0.32, 0.24);
+      } else {
+        // Pull away from cover cleanly when moving strongly opposite cover face or pressing sprint
+        const awayDot = nx * this.coverNormal.x + nz * this.coverNormal.z;
+        const wantBreak = (awayDot > 0.68 && wishLen > 0.55) || (inp.down('ShiftLeft') && wishLen > 0.4);
+        if (wantBreak) {
+          this.coverBox = null;
+          this.crouched = false;
+        } else {
+          // Slide laterally along the cover segment while staying anchored snugly against the face
+          const tangSpeed = (nx * this.coverTangent.x + nz * this.coverTangent.z) * (this.aiming ? 2.4 : 3.9);
+          this.vel.x = THREE.MathUtils.lerp(this.vel.x, this.coverTangent.x * tangSpeed, 1 - Math.exp(-16 * dt));
+          this.vel.z = THREE.MathUtils.lerp(this.vel.z, this.coverTangent.z * tangSpeed, 1 - Math.exp(-16 * dt));
+          this.pos.x += this.vel.x * dt;
+          this.pos.z += this.vel.z * dt;
+          this.pos.y = 0;
+          this.grounded = true;
+
+          // Keep anchored to cover face & clamped within cover width
+          const anchorOff = 0.62;
+          if (Math.abs(this.coverNormal.z) > 0.5) {
+            const faceZ = this.coverNormal.z > 0 ? b.maxZ + anchorOff : b.minZ - anchorOff;
+            this.pos.z = THREE.MathUtils.lerp(this.pos.z, faceZ, 1 - Math.exp(-14 * dt));
+            this.pos.x = THREE.MathUtils.clamp(this.pos.x, b.minX - 0.15, b.maxX + 0.15);
+            const distLeft = this.pos.x - (b.minX - 0.15);
+            const distRight = (b.maxX + 0.15) - this.pos.x;
+            const wantPeek = this.aiming
+              ? (distLeft < 0.55 ? -1 : distRight < 0.55 ? 1 : 0)
+              : 0;
+            this.coverEdgePeek = THREE.MathUtils.lerp(this.coverEdgePeek, wantPeek, 1 - Math.exp(-12 * dt));
+          } else {
+            const faceX = this.coverNormal.x > 0 ? b.maxX + anchorOff : b.minX - anchorOff;
+            this.pos.x = THREE.MathUtils.lerp(this.pos.x, faceX, 1 - Math.exp(-14 * dt));
+            this.pos.z = THREE.MathUtils.clamp(this.pos.z, b.minZ - 0.15, b.maxZ + 0.15);
+            const distLow = this.pos.z - (b.minZ - 0.15);
+            const distHigh = (b.maxZ + 0.15) - this.pos.z;
+            const wantPeek = this.aiming
+              ? (distLow < 0.55 ? -1 : distHigh < 0.55 ? 1 : 0)
+              : 0;
+            this.coverEdgePeek = THREE.MathUtils.lerp(this.coverEdgePeek, wantPeek, 1 - Math.exp(-12 * dt));
+          }
+          this.clampToCavern(this.pos, 0.55);
+        }
+      }
+    } else {
+      this.coverEdgePeek = THREE.MathUtils.lerp(this.coverEdgePeek, 0, 1 - Math.exp(-12 * dt));
+      const moveSpeed = this.aiming ? 3.8 : this.crouched ? 3.5 : sprinting ? 8.6 : 6.1;
+      const accel = this.grounded ? 16 : 5;
+      this.vel.x = THREE.MathUtils.lerp(this.vel.x, nx * moveSpeed, 1 - Math.exp(-accel * dt));
+      this.vel.z = THREE.MathUtils.lerp(this.vel.z, nz * moveSpeed, 1 - Math.exp(-accel * dt));
+
+      if (this.grounded && (inp.pressed('Space') || inp.padPressed(PAD.A))) {
+        if (this.crouched) {
+          this.crouched = false;
+        } else {
+          this.vel.y = 6.2;
+          this.grounded = false;
+        }
+      }
+      this.vel.y -= 17.5 * dt;
+
+      this.pos.x += this.vel.x * dt;
+      this.pos.y += this.vel.y * dt;
+      this.pos.z += this.vel.z * dt;
+      if (this.pos.y <= 0) {
+        this.pos.y = 0;
+        this.vel.y = 0;
+        this.grounded = true;
+      }
+      this.clampToCavern(this.pos, 0.55);
     }
-    this.clampToCavern(this.pos, 0.55);
+
+    const wantEyeH = this.playerDbno
+      ? 0.48
+      : this.coverBox
+        ? (this.aiming ? Math.max(1.58, this.coverBox.topY + 0.24) : 1.04)
+        : this.crouched
+          ? 1.12
+          : 1.66;
+    this.curEyeH = THREE.MathUtils.lerp(this.curEyeH, wantEyeH, 1 - Math.exp(-13 * dt));
 
     const hSpeed = Math.hypot(this.vel.x, this.vel.z);
     if (this.grounded && hSpeed > 0.6) {
@@ -3807,10 +3944,6 @@ export class RepublicCommandoMission {
         this.game.audio.rcFootstep(this.zoneIndex === 2);
       }
     }
-
-    // ADS Zoom (RMB / L2)
-    this.aiming = (inp.mouseDown(2) || inp.pad.lt > 0.35) && this.reloadT <= 0 && this.meleeT <= 0;
-    this.adsBlend = THREE.MathUtils.lerp(this.adsBlend, this.aiming ? 1 : 0, 1 - Math.exp(-14 * dt));
 
     // Reload (R / Square)
     const st = this.ammoState[this.attachment];
@@ -3850,13 +3983,15 @@ export class RepublicCommandoMission {
       this.vel.z += Math.cos(this.yaw) * 7.2;
     }
 
-    // Firing DC-17m (LMB / R2)
+    // Firing DC-17m (LMB / R2) -- includes rapid Blindfire over rim when tucked in low cover!
     if (this.fireCd > 0) this.fireCd -= dt;
     const wantFire =
       this.attachment === 'blaster'
         ? inp.mouseDown(0) || inp.pad.rt > 0.35
         : inp.mousePressed(0) || inp.rtPressed(0.4);
-    if (wantFire && this.fireCd <= 0 && this.reloadT <= 0 && this.meleeT <= 0) {
+    const isBlindfiring = !!this.coverBox && !this.aiming && (inp.mouseDown(0) || inp.pad.rt > 0.35) && this.reloadT <= 0 && this.meleeT <= 0;
+    this.blindfireBlend = THREE.MathUtils.lerp(this.blindfireBlend, isBlindfiring ? 1 : 0, 1 - Math.exp(-14 * dt));
+    if (wantFire && this.fireCd <= 0 && this.reloadT <= 0 && this.meleeT <= 0 && this.coverVaultT <= 0) {
       if (st.mag > 0) {
         this.fireCurrentWeapon();
       } else if (spec.infinite || st.reserve > 0) {
@@ -3871,7 +4006,41 @@ export class RepublicCommandoMission {
 
     // Context Interact (Hold F / Triangle): Bacta-Revive squadmate, Breach Blast Door, or Ammo Resupply
     this.updateInteractions(dt);
+    if (!this.interactPrompt && this.coverBox) {
+      this.interactPrompt = inp.usingGamepad
+        ? 'IN COVER -- L2 PEEK / R2 BLINDFIRE / A VAULT'
+        : 'IN COVER -- RMB PEEK / LMB BLINDFIRE / SPACE VAULT';
+    }
     this.syncCameraPose();
+  }
+
+  private findBestCoverSnap(): { box: CoverBox; normal: THREE.Vector3; tangent: THREE.Vector3 } | null {
+    let bestBox: CoverBox | null = null;
+    let bestDist = 1.9;
+    const bestNormal = new THREE.Vector3(0, 0, 1);
+    const bestTangent = new THREE.Vector3(1, 0, 0);
+
+    for (let i = 0; i < this.coverBoxes.length; i++) {
+      const b = this.coverBoxes[i];
+      if (b.topY > 1.68 || b.topY < 0.65) continue;
+      const cx = THREE.MathUtils.clamp(this.pos.x, b.minX, b.maxX);
+      const cz = THREE.MathUtils.clamp(this.pos.z, b.minZ, b.maxZ);
+      const dx = this.pos.x - cx;
+      const dz = this.pos.z - cz;
+      const d = Math.hypot(dx, dz);
+      if (d < bestDist) {
+        bestDist = d;
+        bestBox = b;
+        if (Math.abs(dx) >= Math.abs(dz)) {
+          bestNormal.set(dx >= 0 ? 1 : -1, 0, 0);
+          bestTangent.set(0, 0, 1);
+        } else {
+          bestNormal.set(0, 0, dz >= 0 ? 1 : -1);
+          bestTangent.set(1, 0, 0);
+        }
+      }
+    }
+    return bestBox ? { box: bestBox, normal: bestNormal, tangent: bestTangent } : null;
   }
 
   private startReload(): void {
@@ -3893,14 +4062,20 @@ export class RepublicCommandoMission {
 
     const cam = this.game.camera;
     const aimDir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion).normalize();
-    const spread = spec.spread * (this.aiming ? 0.25 : 1 + this.spreadBonus * 0.8);
+    const isBlindfire = !!this.coverBox && !this.aiming;
+    const spread = spec.spread * (this.aiming ? 0.25 : (1 + this.spreadBonus * 0.8) * (isBlindfire ? 1.48 : 1.0));
     aimDir.x += (Math.random() - 0.5) * spread;
     aimDir.y += (Math.random() - 0.5) * spread;
     aimDir.z += (Math.random() - 0.5) * spread;
     aimDir.normalize();
 
     const muzzlePos = cam.position.clone().addScaledVector(aimDir, 0.72);
-    muzzlePos.y -= 0.08;
+    if (isBlindfire && this.coverBox) {
+      // Blindfire lifts weapon cleanly over the waist-high cover rim for suppressing fire!
+      muzzlePos.y = Math.max(cam.position.y + 0.34, this.coverBox.topY + 0.16);
+    } else {
+      muzzlePos.y -= 0.08;
+    }
 
     if (this.attachment === 'blaster') {
       this.game.audio.rcBlaster();
@@ -4247,6 +4422,7 @@ export class RepublicCommandoMission {
       if (d > 1.7) {
         _v1.normalize();
         savior.pos.addScaledVector(_v1, 7.6 * dt);
+        this.clampToCavern(savior.pos, 0.55);
         savior.yaw = Math.atan2(_v1.x, _v1.z);
         savior.walkPhase += dt * 11;
         savior.mesh.position.set(savior.pos.x, savior.rig ? 0 : Math.abs(Math.sin(savior.walkPhase)) * 0.08, savior.pos.z);
@@ -4721,12 +4897,21 @@ export class RepublicCommandoMission {
           }
         }
       } else {
-        // Enemy bolt/rocket vs Player & Squad
+        // Enemy bolt/rocket vs Player & Squad (tucked behind low cover reduces incoming hit probability & profile!)
         if (!this.playerDbno) {
-          _v3.copy(this.pos).setY(this.pos.y + 1.15);
-          if (distPointSeg3(_v3, _v2, pr.pos).d < 0.72) {
-            hit = true;
-            this.damagePlayer(pr.damage, _v2, 'carbon');
+          const torsoY = this.pos.y + Math.max(0.55, this.curEyeH - 0.42);
+          _v3.copy(this.pos).setY(torsoY);
+          const hitRad = this.coverBox && !this.aiming ? 0.48 : this.crouched ? 0.58 : 0.72;
+          if (distPointSeg3(_v3, _v2, pr.pos).d < hitRad) {
+            const tuckedBehindCover = !!this.coverBox && !this.aiming;
+            if (tuckedBehindCover && Math.random() < 0.65) {
+              // Deflected off cover rim with sparks while Boss stays tucked down!
+              hit = true;
+              this.game.fx.burst(pr.pos, 0xffaa58, 6, 4.5, { life: 0.22 });
+            } else {
+              hit = true;
+              this.damagePlayer(pr.damage, _v2, 'carbon');
+            }
           }
         }
         if (!hit) {
@@ -4869,6 +5054,8 @@ export class RepublicCommandoMission {
     if (this.hp <= 0) {
       this.downs++;
       this.playerDbno = true;
+      this.coverBox = null;
+      this.crouched = false;
       this.reviveHoldFrac = 0;
       const savior = this.squad.find((s) => !s.down);
       if (savior && this.selfReviveLeft > 0) {
@@ -4901,12 +5088,14 @@ export class RepublicCommandoMission {
   // ------------------------------------------------------------------ Camera, Lights & Viewmodel Sync
   private syncCameraPose(): void {
     const cam = this.game.camera;
-    const eyeH = this.playerDbno ? 0.48 : 1.66;
+    const eyeH = this.playerDbno ? 0.48 : this.curEyeH;
     const bobY = !this.playerDbno && this.grounded ? Math.sin(this.bobPhase * 2) * 0.032 * (1 - this.adsBlend * 0.7) : 0;
     const shX = this.shakeT > 0 ? (Math.random() - 0.5) * this.shakeMag * 0.25 : 0;
     const shY = this.shakeT > 0 ? (Math.random() - 0.5) * this.shakeMag * 0.25 : 0;
+    const peekX = this.coverTangent.x * this.coverEdgePeek * 0.34;
+    const peekZ = this.coverTangent.z * this.coverEdgePeek * 0.34;
 
-    cam.position.set(this.pos.x + shX, this.pos.y + eyeH + bobY + shY, this.pos.z);
+    cam.position.set(this.pos.x + peekX + shX, this.pos.y + eyeH + bobY + shY, this.pos.z + peekZ);
 
     const euler = new THREE.Euler(
       THREE.MathUtils.clamp(this.pitch + this.recoilPitch, -1.35, 1.35),
@@ -4944,14 +5133,14 @@ export class RepublicCommandoMission {
     const reloadDip = this.reloadT > 0 ? Math.sin((this.reloadT / Math.max(0.1, this.reloadDur)) * Math.PI) * 0.16 : 0;
 
     this.vmGunRoot.position.set(
-      THREE.MathUtils.lerp(hipX, adsX, this.adsBlend) + bobX,
-      THREE.MathUtils.lerp(hipY, adsY, this.adsBlend) - bobY - reloadDip,
-      THREE.MathUtils.lerp(hipZ, adsZ, this.adsBlend) + this.recoilKick,
+      THREE.MathUtils.lerp(hipX, adsX, this.adsBlend) + bobX - this.blindfireBlend * 0.04,
+      THREE.MathUtils.lerp(hipY, adsY, this.adsBlend) - bobY - reloadDip + this.blindfireBlend * 0.16,
+      THREE.MathUtils.lerp(hipZ, adsZ, this.adsBlend) + this.recoilKick - this.blindfireBlend * 0.06,
     );
     this.vmGunRoot.rotation.set(
-      this.recoilKick * 2.2 - reloadDip * 2.4,
+      this.recoilKick * 2.2 - reloadDip * 2.4 + this.blindfireBlend * 0.08,
       0,
-      reloadDip * 1.4,
+      reloadDip * 1.4 - this.blindfireBlend * 0.38,
     );
 
     // Update glowing cyan receiver ammo strip + crisp digital numeric counter display

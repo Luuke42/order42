@@ -2318,6 +2318,9 @@ export class EscapeOrderCampaign {
         this.setPhase('act1_landing_bay');
         this.game.hud.toast('Landing Bay Open! Board your Purple Eta-2 (F / Y)!', '#c48eff');
       },
+      onDismiss: () => {
+        this.captainDialogueDone = false;
+      },
     };
     openDialogue(tree, this.game.audio);
   }
@@ -2386,6 +2389,10 @@ export class EscapeOrderCampaign {
         this.saveCheckpoint(4, true);
         this.setPhase('act2_icemoon_takeoff');
         this.game.hud.toast('PURIFIED WHITE SABER UNLOCKED! Board Eta-2 & fly to the Orbital Ring!', '#eef8ff');
+      },
+      onDismiss: () => {
+        this.purifyDialogDone = false;
+        this.shadowSilhouette.visible = false;
       },
     };
     openDialogue(tree, this.game.audio);

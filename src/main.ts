@@ -589,7 +589,7 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
     title: 'Act IV: Tython Monolith Summit',
     series: 'Escape the Order / Act IV Climax',
     subtitle: 'Tython Summit / Grand Admiral Thrawn / 3-Phase Shadow Master Duel',
-    description: 'Ascend Tython northern summit in full Samurai-Jedi armor with your Purified White Lightsaber Staff. Confront Grand Admiral Thrawn at the obsidian altar, uncover the true Shadow Master behind the Empire, and duel across 3 For-Honor phases to decide the fate of the Whills.',
+    description: 'Ascend Tython far-side summit in full Samurai-Jedi armor with your Purified White Lightsaber Staff. Confront Grand Admiral Thrawn at the obsidian altar, uncover the true Shadow Master behind the Empire, and duel across 3 For-Honor phases to decide the fate of the Whills.',
     accent: '#ff5670',
     focus: 'monolith',
     actionLabel: 'Ascend Monolith',

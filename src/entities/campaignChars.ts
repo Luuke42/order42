@@ -4,6 +4,12 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { assetUrl } from '../core/assetUrl';
 import { clamp, lerp } from '../core/math';
+import {
+  offsetDirOnSphere,
+  quatFromUpForward,
+  surfaceBasis,
+  type SphericalBody,
+} from '../missions/tythonSphere';
 import { protectCustomShaderObject } from './fotgModels';
 import {
   AutoRigController,
@@ -1760,6 +1766,7 @@ export class TythonFishSchools {
     private heightAt: (x: number, z: number) => number,
     isMobile: boolean,
     rng: () => number,
+    private sphereBody?: SphericalBody,
   ) {
     const coastalMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
@@ -1779,20 +1786,40 @@ export class TythonFishSchools {
 
     // 1. Coastal bay schools (organic looping ribbons strictly over shallow turquoise water)
     const bayLimit = isMobile ? Math.min(4, bays.length) : bays.length;
+    const _bDir = new THREE.Vector3();
+    const _wpDir = new THREE.Vector3();
     for (let bi = 0; bi < bayLimit; bi++) {
       const b = bays[bi];
       const wps: THREE.Vector3[] = [];
       const steps = 28;
-      for (let s = 0; s < steps; s++) {
-        const a = (s / steps) * Math.PI * 2;
-        let wx = b.center.x + Math.cos(a) * b.radiusX + Math.sin(a * 2) * b.radiusX * 0.18;
-        let wz = b.center.z + Math.sin(a) * b.radiusZ;
-        // Nudge toward bay center if too shallow so fish never clip dry beach sand
-        for (let k = 0; k < 5 && this.heightAt(wx, wz) > -1.35; k++) {
-          wx = lerp(wx, b.center.x, 0.28);
-          wz = lerp(wz, b.center.z, 0.28);
+      if (this.sphereBody) {
+        const sb = this.sphereBody;
+        _bDir.copy(b.center).sub(sb.center).normalize();
+        const waterR = sb.oceanRadius > 0 ? sb.oceanRadius : sb.radius;
+        for (let s = 0; s < steps; s++) {
+          const a = (s / steps) * Math.PI * 2;
+          let ox = Math.cos(a) * b.radiusX + Math.sin(a * 2) * b.radiusX * 0.18;
+          let oz = Math.sin(a) * b.radiusZ;
+          offsetDirOnSphere(sb, _bDir, ox, oz, _wpDir);
+          for (let k = 0; k < 5 && sb.surfaceRadiusAt(_wpDir) > waterR - 1.35; k++) {
+            ox *= 0.72;
+            oz *= 0.72;
+            offsetDirOnSphere(sb, _bDir, ox, oz, _wpDir);
+          }
+          wps.push(_wpDir.clone().multiplyScalar(waterR - 1.2).add(sb.center));
         }
-        wps.push(new THREE.Vector3(wx, 0, wz));
+      } else {
+        for (let s = 0; s < steps; s++) {
+          const a = (s / steps) * Math.PI * 2;
+          let wx = b.center.x + Math.cos(a) * b.radiusX + Math.sin(a * 2) * b.radiusX * 0.18;
+          let wz = b.center.z + Math.sin(a) * b.radiusZ;
+          // Nudge toward bay center if too shallow so fish never clip dry beach sand
+          for (let k = 0; k < 5 && this.heightAt(wx, wz) > -1.35; k++) {
+            wx = lerp(wx, b.center.x, 0.28);
+            wz = lerp(wz, b.center.z, 0.28);
+          }
+          wps.push(new THREE.Vector3(wx, 0, wz));
+        }
       }
 
       const schoolIdx = this.schools.length;
@@ -1991,8 +2018,80 @@ export class TythonFishSchools {
 
   private readonly _pos = new THREE.Vector3();
   private readonly _tan = new THREE.Vector3();
+  private readonly _sphUp = new THREE.Vector3(0, 1, 0);
+  private readonly _sphLat = new THREE.Vector3(1, 0, 0);
+  private readonly _sphFwd = new THREE.Vector3(0, 0, 1);
+  private readonly _sphWorldUp = new THREE.Vector3(0, 1, 0);
+
+  private samplePolyline3D(
+    wps: THREE.Vector3[],
+    tNorm: number,
+    outPos: THREE.Vector3,
+    outTan: THREE.Vector3,
+  ): void {
+    const n = wps.length;
+    const u = ((tNorm % 1) + 1) % 1;
+    const f = u * n;
+    const i0 = Math.floor(f) % n;
+    const i1 = (i0 + 1) % n;
+    const frac = f - Math.floor(f);
+    const p0 = wps[i0];
+    const p1 = wps[i1];
+    outPos.lerpVectors(p0, p1, frac);
+    outTan.subVectors(p1, p0);
+    if (outTan.lengthSq() > 1e-6) outTan.normalize();
+  }
 
   update(dt: number, elapsed: number): void {
+    if (this.sphereBody) {
+      const sb = this.sphereBody;
+      const waterR = sb.oceanRadius > 0 ? sb.oceanRadius : sb.radius;
+      for (let si = 0; si < this.schools.length; si++) {
+        const sc = this.schools[si];
+        sc.pathT = (((sc.pathT + sc.speed * sc.dir * dt) % 1) + 1) % 1;
+        const depthWave = 0.5 + 0.5 * Math.sin(elapsed * sc.depthFreq + sc.depthPhase);
+        const schoolDepth = lerp(sc.minDepth, sc.maxDepth, depthWave);
+        for (let k = 0; k < sc.fishIndices.length; k++) {
+          const fa = this.fish[sc.fishIndices[k]];
+          const tFish = sc.pathT + fa.offsetAlong * sc.dir;
+          this.samplePolyline3D(sc.waypoints, tFish, this._pos, this._tan);
+          this._sphFwd.copy(this._tan).multiplyScalar(sc.dir);
+          this._sphUp.subVectors(this._pos, sb.center).normalize();
+          this._sphFwd.addScaledVector(this._sphUp, -this._sphFwd.dot(this._sphUp));
+          if (this._sphFwd.lengthSq() > 1e-6) this._sphFwd.normalize();
+          this._sphLat.crossVectors(this._sphFwd, this._sphUp).normalize();
+
+          const drift = Math.sin(elapsed * 0.85 + fa.swimPhase) * 0.75;
+          this._pos.addScaledVector(this._sphLat, fa.offsetLat + drift);
+          this._sphUp.subVectors(this._pos, sb.center).normalize();
+          const bedR = sb.surfaceRadiusAt(this._sphUp);
+          const desiredR = waterR - schoolDepth + fa.offsetDepth + Math.sin(elapsed * 1.3 + fa.swimPhase) * 0.08;
+          const finR = clamp(desiredR, bedR + 0.25, waterR - 0.22);
+          fa.root.position.copy(this._sphUp).multiplyScalar(finR).add(sb.center);
+          quatFromUpForward(this._sphUp, this._sphFwd, fa.root.quaternion);
+
+          const tailBeat = Math.sin(elapsed * fa.swimFreq + fa.swimPhase);
+          fa.body.rotation.y = tailBeat * 0.11;
+          fa.tailPivot.rotation.y = Math.sin(elapsed * fa.swimFreq + fa.swimPhase - 0.95) * 0.44;
+        }
+      }
+      for (let i = 0; i < this.splashes.length; i++) {
+        const sp = this.splashes[i];
+        if (!sp.active) continue;
+        sp.age += dt;
+        if (sp.age >= sp.dur) {
+          sp.active = false;
+          sp.ring.visible = false;
+        } else {
+          const u = sp.age / sp.dur;
+          sp.ring.scale.setScalar(0.32 + u * 2.8);
+          sp.mat.opacity = (1 - u) * 0.82;
+          sp.ring.quaternion.setFromUnitVectors(this._sphWorldUp, this._sphUp);
+        }
+      }
+      return;
+    }
+
     // Advance schools & schedule occasional breaching leaps
     for (let si = 0; si < this.schools.length; si++) {
       const sc = this.schools[si];
@@ -2315,10 +2414,17 @@ export class TythonStagHerd {
   readonly group = new THREE.Group();
   private stags: StagAgent[] = [];
 
+  private readonly _sUp = new THREE.Vector3(0, 1, 0);
+  private readonly _sEast = new THREE.Vector3(1, 0, 0);
+  private readonly _sNorth = new THREE.Vector3(0, 0, -1);
+  private readonly _sFwd = new THREE.Vector3(0, 0, 1);
+  private readonly _sTmp = new THREE.Vector3();
+
   constructor(
     spawns: THREE.Vector3[],
     private heightAt: (x: number, z: number) => number,
     rng: () => number,
+    private sphereBody?: SphericalBody,
   ) {
     const geos = buildStagSharedGeos();
     const coatMats = [
@@ -2370,8 +2476,26 @@ export class TythonStagHerd {
       const sc = 0.88 + rng() * 0.28;
       g.scale.setScalar(sc);
       const sp = spawns[i].clone();
-      sp.y = this.heightAt(sp.x, sp.z);
-      g.position.copy(sp);
+      const yaw0 = rng() * Math.PI * 2;
+      if (this.sphereBody) {
+        const sb = this.sphereBody;
+        this._sUp.subVectors(sp, sb.center).normalize();
+        const sr = Math.max(sb.oceanRadius + 1.6, sb.surfaceRadiusAt(this._sUp));
+        sp.copy(this._sUp).multiplyScalar(sr).add(sb.center);
+        g.position.copy(sp);
+        surfaceBasis(this._sUp, this._sEast, this._sNorth);
+        this._sFwd
+          .set(
+            -this._sNorth.x * Math.cos(yaw0) + this._sEast.x * Math.sin(yaw0),
+            -this._sNorth.y * Math.cos(yaw0) + this._sEast.y * Math.sin(yaw0),
+            -this._sNorth.z * Math.cos(yaw0) + this._sEast.z * Math.sin(yaw0),
+          )
+          .normalize();
+        quatFromUpForward(this._sUp, this._sFwd, g.quaternion);
+      } else {
+        sp.y = this.heightAt(sp.x, sp.z);
+        g.position.copy(sp);
+      }
       this.group.add(g);
 
       this.stags.push({
@@ -2384,7 +2508,7 @@ export class TythonStagHerd {
         neckPivot,
         pos: sp.clone(),
         home: sp.clone(),
-        yaw: rng() * Math.PI * 2,
+        yaw: yaw0,
         speed: 0,
         state: 'graze',
         timer: 2 + rng() * 4,
@@ -2397,49 +2521,109 @@ export class TythonStagHerd {
     const smoothK = clamp(dt * 5.5, 0, 1);
     for (let i = 0; i < this.stags.length; i++) {
       const s = this.stags[i];
-      const dx = s.pos.x - threatPos.x;
-      const dz = s.pos.z - threatPos.z;
-      const dSq = dx * dx + dz * dz;
-      const fleeR = threatRadius;
-
-      if (dSq < fleeR * fleeR && Math.abs(threatPos.y - s.pos.y) < 55) {
-        s.state = 'flee';
-        s.timer = 2.6;
-        s.yaw = Math.atan2(dx, dz);
-      }
-
-      s.timer -= dt;
-      if (s.timer <= 0) {
-        if (s.state === 'flee' || s.state === 'wander') {
-          s.state = 'graze';
-          s.timer = 3.0 + (i % 4) * 1.2;
-        } else {
-          s.state = 'wander';
-          s.timer = 3.5 + (i % 3) * 1.1;
-          const hx = s.home.x - s.pos.x;
-          const hz = s.home.z - s.pos.z;
-          s.yaw = Math.hypot(hx, hz) > 48 ? Math.atan2(hx, hz) : s.yaw + Math.sin(elapsed + i) * 1.2;
+      if (this.sphereBody) {
+        const sb = this.sphereBody;
+        this._sUp.subVectors(s.pos, sb.center).normalize();
+        surfaceBasis(this._sUp, this._sEast, this._sNorth);
+        const dSq3 = s.pos.distanceToSquared(threatPos);
+        const fleeR = threatRadius;
+        if (dSq3 < fleeR * fleeR) {
+          s.state = 'flee';
+          s.timer = 2.6;
+          this._sTmp.subVectors(s.pos, threatPos);
+          this._sTmp.addScaledVector(this._sUp, -this._sTmp.dot(this._sUp));
+          if (this._sTmp.lengthSq() > 1e-4) {
+            this._sTmp.normalize();
+            s.yaw = Math.atan2(this._sTmp.dot(this._sEast), -this._sTmp.dot(this._sNorth));
+          }
         }
-      }
-
-      const targetSpd = s.state === 'flee' ? 9.5 : s.state === 'wander' ? 2.6 : 0;
-      s.speed = lerp(s.speed, targetSpd, clamp(dt * 4, 0, 1));
-
-      if (s.speed > 0.1) {
-        const nx = s.pos.x + Math.sin(s.yaw) * s.speed * dt;
-        const nz = s.pos.z + Math.cos(s.yaw) * s.speed * dt;
-        const nh = this.heightAt(nx, nz);
-        if (nh > 1.8) {
-          s.pos.x = nx;
-          s.pos.z = nz;
-          s.pos.y = nh;
-        } else {
-          s.yaw += Math.PI * 0.75;
+        s.timer -= dt;
+        if (s.timer <= 0) {
+          if (s.state === 'flee' || s.state === 'wander') {
+            s.state = 'graze';
+            s.timer = 3.0 + (i % 4) * 1.2;
+          } else {
+            s.state = 'wander';
+            s.timer = 3.5 + (i % 3) * 1.1;
+            this._sTmp.subVectors(s.home, s.pos);
+            this._sTmp.addScaledVector(this._sUp, -this._sTmp.dot(this._sUp));
+            if (this._sTmp.length() > 48) {
+              this._sTmp.normalize();
+              s.yaw = Math.atan2(this._sTmp.dot(this._sEast), -this._sTmp.dot(this._sNorth));
+            } else {
+              s.yaw += Math.sin(elapsed + i) * 1.2;
+            }
+          }
         }
-      }
 
-      s.group.position.copy(s.pos);
-      s.group.rotation.y = s.yaw;
+        const targetSpd = s.state === 'flee' ? 9.5 : s.state === 'wander' ? 2.6 : 0;
+        s.speed = lerp(s.speed, targetSpd, clamp(dt * 4, 0, 1));
+        const cy = Math.cos(s.yaw), sy = Math.sin(s.yaw);
+        this._sFwd
+          .set(
+            -this._sNorth.x * cy + this._sEast.x * sy,
+            -this._sNorth.y * cy + this._sEast.y * sy,
+            -this._sNorth.z * cy + this._sEast.z * sy,
+          )
+          .normalize();
+        if (s.speed > 0.1) {
+          this._sTmp.copy(s.pos).addScaledVector(this._sFwd, s.speed * dt);
+          const nDir = this._sTmp.sub(sb.center).normalize();
+          const nSurfR = sb.surfaceRadiusAt(nDir);
+          if (nSurfR > sb.oceanRadius + 1.8) {
+            this._sUp.copy(nDir);
+            s.pos.copy(this._sUp).multiplyScalar(nSurfR).add(sb.center);
+          } else {
+            s.yaw += Math.PI * 0.75;
+          }
+        }
+        s.group.position.copy(s.pos);
+        quatFromUpForward(this._sUp, this._sFwd, s.group.quaternion);
+      } else {
+        const dx = s.pos.x - threatPos.x;
+        const dz = s.pos.z - threatPos.z;
+        const dSq = dx * dx + dz * dz;
+        const fleeR = threatRadius;
+
+        if (dSq < fleeR * fleeR && Math.abs(threatPos.y - s.pos.y) < 55) {
+          s.state = 'flee';
+          s.timer = 2.6;
+          s.yaw = Math.atan2(dx, dz);
+        }
+
+        s.timer -= dt;
+        if (s.timer <= 0) {
+          if (s.state === 'flee' || s.state === 'wander') {
+            s.state = 'graze';
+            s.timer = 3.0 + (i % 4) * 1.2;
+          } else {
+            s.state = 'wander';
+            s.timer = 3.5 + (i % 3) * 1.1;
+            const hx = s.home.x - s.pos.x;
+            const hz = s.home.z - s.pos.z;
+            s.yaw = Math.hypot(hx, hz) > 48 ? Math.atan2(hx, hz) : s.yaw + Math.sin(elapsed + i) * 1.2;
+          }
+        }
+
+        const targetSpd = s.state === 'flee' ? 9.5 : s.state === 'wander' ? 2.6 : 0;
+        s.speed = lerp(s.speed, targetSpd, clamp(dt * 4, 0, 1));
+
+        if (s.speed > 0.1) {
+          const nx = s.pos.x + Math.sin(s.yaw) * s.speed * dt;
+          const nz = s.pos.z + Math.cos(s.yaw) * s.speed * dt;
+          const nh = this.heightAt(nx, nz);
+          if (nh > 1.8) {
+            s.pos.x = nx;
+            s.pos.z = nz;
+            s.pos.y = nh;
+          } else {
+            s.yaw += Math.PI * 0.75;
+          }
+        }
+
+        s.group.position.copy(s.pos);
+        s.group.rotation.y = s.yaw;
+      }
 
       const isMoving = s.speed > 0.2;
       const isFlee = s.state === 'flee';

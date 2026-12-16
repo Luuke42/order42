@@ -955,8 +955,8 @@ export class MaceWinduSkin {
     rotateBoneWorldDir(this.upLegR, this.legR, av.leg.R[0], av.leg.R[1]);
     rotateBoneWorldDir(this.legR, this.footR, av.leg.R[1], av.leg.R[2]);
 
-    const footLY = av.leg.L[2].getWorldPosition(_vA).y - av.root.position.y;
-    const footRY = av.leg.R[2].getWorldPosition(_vB).y - av.root.position.y;
+    const footLY = av.root.worldToLocal(av.leg.L[2].getWorldPosition(_vA)).y;
+    const footRY = av.root.worldToLocal(av.leg.R[2].getWorldPosition(_vB)).y;
     if (this.footL && footLY < 0.38) {
       _qTarget.copy(_qBody).multiply(this.footLRestBodyQuat);
       setBoneWorldQuat(this.footL, _qTarget);

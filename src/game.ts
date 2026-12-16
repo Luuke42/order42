@@ -23,7 +23,7 @@ import { HoverCraft, Podracer, PodracerId, SpeederBike } from './vehicles/hover'
 import { Duelist, EnemyManager } from './ai/enemies';
 import { Order66Mission } from './missions/order66';
 import { EscapeOrderCampaign } from './missions/campaign';
-import { resolveDominantSphericalBody, type SphericalBody } from './missions/tythonSphere';
+import { resolveDominantSphericalBody, type DominantSphericalResult, type SphericalBody } from './missions/tythonSphere';
 import { NonnahMission } from './missions/nonnah';
 import { SullustMission } from './missions/sullust';
 import { CorelliaMission } from './missions/corellia';
@@ -92,6 +92,19 @@ export interface UiNavInput {
 const FIXED = 1 / 120;
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _v = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
+const _boltDomRes: DominantSphericalResult = {
+  body: null as unknown as SphericalBody,
+  up: new THREE.Vector3(0, 1, 0),
+  dist: 0,
+  surfaceR: 0,
+  walkableR: 0,
+  alt: 0,
+  walkableAlt: 0,
+  gravityStrength: 0,
+};
+const _deflectUp = new THREE.Vector3(0, 1, 0);
+const _deflectChest = new THREE.Vector3();
+const _deflectTargetUp = new THREE.Vector3(0, 1, 0);
 
 export class Game {
   renderer: THREE.WebGLRenderer;
@@ -326,7 +339,11 @@ export class Game {
     this.cam2.sphericalBodiesProvider = () => this.activeSphericalBodies;
     this.vr = new VRManager(this);
     this.fx = new FX(this.scene);
-    this.bolts = new Bolts(this.scene, (x, z) => this.phys.floorAt(x, z));
+    this.bolts = new Bolts(
+      this.scene,
+      (x, z) => this.phys.floorAt(x, z),
+      (pos) => this.isPointBelowGround(pos),
+    );
     this.scorch = new ScorchMarks(this.scene);
     this.hyperspace = new HyperspaceTunnelFX(this);
     this.debris = new HullDebrisField(this);
@@ -976,6 +993,9 @@ export class Game {
       [this.nonnah?.group, !!this.nonnah?.active],
       [this.corellia?.group, !!this.corellia?.active],
       [this.kile2?.group, !!this.kile2?.active],
+      [this.podrace?.group, !!this.podrace?.active],
+      [this.coruscantCity?.group, !!this.coruscantCity?.active],
+      [this.order66?.group, !!this.order66?.active],
       [this.space?.group, !!this.space?.inSpace],
     ];
     const savedWorldVis: { grp: THREE.Object3D; vis: boolean }[] = [];
@@ -1969,6 +1989,14 @@ export class Game {
     }
   }
 
+  private isPointBelowGround(pos: THREE.Vector3): boolean {
+    if (this.isInSphericalMode()) {
+      const dom = resolveDominantSphericalBody(pos, this.activeSphericalBodies, _boltDomRes);
+      return dom ? dom.dist < Math.max(dom.surfaceR, dom.walkableR, dom.body.oceanRadius) : false;
+    }
+    return pos.y < this.phys.floorAt(pos.x, pos.z, pos.y + 4);
+  }
+
   // ------------------------------------------------------------------ combat resolution
   private boltCollide = (b: Bolt, from: THREE.Vector3, to: THREE.Vector3): boolean => {
     const p = this.player;
@@ -1984,7 +2012,8 @@ export class Game {
           const moon360 = p.stance === 3 && p.blockHeld;
           if (p.mode === 'foot' && p.isBlocking(from) && (waterAuto || moon360 || p.blockHeld || Math.random() < 0.78)) {
             const perfect = p.isPerfectParry() || p.isTimedParry();
-            this.deflect(b, p.pos.clone().setY(p.pos.y + 1.25), p.blockHeld || waterAuto, waterAuto);
+            const pUp = p.upVec(_deflectUp);
+            this.deflect(b, _deflectChest.copy(p.pos).addScaledVector(pUp, 1.25), p.blockHeld || waterAuto, waterAuto);
             p.onBlocked(perfect);
             this.campaign?.onPlayerDeflectedBolt(perfect);
             return false;
@@ -2047,7 +2076,8 @@ export class Game {
       e.capsule(_a, _b);
       if (segSegDist(from, to, _a, _b) < e.radius + 0.16) {
         if (e instanceof Duelist && e.canDeflect(from)) {
-          const back = p.pos.clone().setY(p.pos.y + 1.2);
+          const pUp = p.upVec(_deflectUp);
+          const back = _deflectChest.copy(p.pos).addScaledVector(pUp, 1.2);
           b.vel.copy(back.sub(to).normalize().multiplyScalar(b.vel.length()));
           b.team = 'enemy';
           this.fx.burst(to, 0xfff2b0, 14, 5, { life: 0.25 });
@@ -2134,8 +2164,7 @@ export class Game {
           return { hit: true, length: (d0 + d1) * 0.5 };
         }
       }
-      const fl = this.phys.floorAt(this._probeB.x, this._probeB.z, this._probeB.y + 4);
-      if (this._probeB.y <= fl || this.phys.insideOBB(this._probeB, 0.5)) {
+      if (this.isPointBelowGround(this._probeB) || this.phys.insideOBB(this._probeB, 0.5)) {
         if (hitOut) hitOut.copy(this._probeB);
         return { hit: true, length: d1 };
       }
@@ -2172,7 +2201,10 @@ export class Game {
       let best: THREE.Vector3 | null = null, bestA = 0.72;
       for (const e of this.enemies.ground) {
         if (!e.alive) continue;
-        _v.copy(e.pos).setY(e.pos.y + (e.kind === 'atst' ? 6.4 : 1.15)).sub(chest);
+        const eUp = this.isInSphericalMode()
+          ? (resolveDominantSphericalBody(e.pos, this.activeSphericalBodies, _boltDomRes)?.up ?? _deflectTargetUp.set(0, 1, 0))
+          : _deflectTargetUp.set(0, 1, 0);
+        _v.copy(e.pos).addScaledVector(eUp, e.kind === 'atst' ? 6.4 : 1.15).sub(chest);
         const a = incomingBack.angleTo(_v.clone().normalize());
         if (a < bestA && _v.length() < 75) { bestA = a; best = _v.clone(); }
       }
@@ -2182,7 +2214,10 @@ export class Game {
       let best: THREE.Vector3 | null = null, bestA = 0.48;
       for (const e of this.enemies.ground) {
         if (!e.alive) continue;
-        _v.copy(e.pos).setY(e.pos.y + (e.kind === 'atst' ? 6.4 : 1.15)).sub(chest);
+        const eUp = this.isInSphericalMode()
+          ? (resolveDominantSphericalBody(e.pos, this.activeSphericalBodies, _boltDomRes)?.up ?? _deflectTargetUp.set(0, 1, 0))
+          : _deflectTargetUp.set(0, 1, 0);
+        _v.copy(e.pos).addScaledVector(eUp, e.kind === 'atst' ? 6.4 : 1.15).sub(chest);
         const a = cf.angleTo(_v.clone().normalize());
         if (a < bestA && _v.length() < 65) { bestA = a; best = _v.clone(); }
       }
@@ -2389,7 +2424,8 @@ export class Game {
       if (inp.pressed('F9')) this.spawnNear('arc170');
 
       const canHideUiKeyJ = inp.pressed('KeyJ');
-      if (!inp.isMobile && (canHideUiKeyJ || inp.pressed('F10') || inp.padPressed(PAD.L3))) {
+      const allowPadHideUi = !this.republicCommando?.active && inp.padPressed(PAD.L3);
+      if (!inp.isMobile && (canHideUiKeyJ || inp.pressed('F10') || allowPadHideUi)) {
         this.hud.toggleUiHidden();
       }
       const usingResolveHealH = this.player.mode === 'foot' && !this.player.dead && this.player.saberOn && this.player.canResolveHeal();
@@ -2401,7 +2437,13 @@ export class Game {
         this.audio.setMuted(!this.audio.muted);
         this.hud.toast(this.audio.muted ? 'Audio muted (N)' : 'Audio unmuted (N)');
       }
-      if (!inp.isMobile && !this.republicCommando?.active && inp.pressed('KeyV')) {
+      const vrKeyOnFoot =
+        this.player.mode !== 'foot' ||
+        inp.down('ShiftLeft') ||
+        inp.down('ShiftRight') ||
+        inp.down('AltLeft') ||
+        inp.down('AltRight');
+      if (!inp.isMobile && !this.republicCommando?.active && inp.pressed('KeyV') && vrKeyOnFoot) {
         if (this.isSplitscreenActive()) {
           this.hud.toast('Exit 2P Splitscreen first to activate VR Mode', '#ffb060');
         } else {
@@ -3201,7 +3243,14 @@ export class Game {
       }
       case 'ship':
         av.setVisible(false);
-        if (this.nonnah?.isCutsceneActive() || this.corellia?.isCutsceneActive() || this.kile2?.isCutsceneActive() || this.campaign?.isCutsceneActive()) break;
+        if (
+          this.nonnah?.isCutsceneActive() ||
+          this.corellia?.isCutsceneActive() ||
+          this.kile2?.isCutsceneActive() ||
+          this.campaign?.isCutsceneActive() ||
+          this.sullust?.isLaunchingFromHangar ||
+          this.jediStarfighter?.isLaunchingFromHangar
+        ) break;
         if (this.vr?.isActive()) {
           this.ship.updateCameraFor(dt || 1 / 60, this.cam, 'cockpit', true);
         } else {

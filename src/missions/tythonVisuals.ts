@@ -297,11 +297,19 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
           vec3 stoneT = tyTriAntiTile(uTexStone, P, bw, 0.125, 0.026, nearMix);
           vec3 snowT = tyTri(uTexSnow, P, bw, 0.044);
 
-          // 3D organic macro landscape breakup (zero pole seams)
+          // 3D organic macro landscape breakup (zero pole seams) + Subtle Continent Visual Identity via radial direction
           float macroA = tyNoise3D(P * 0.014 + vec3(4.2, -1.5, -2.7));
           float macroB = tyNoise3D(P * 0.052 - vec3(7.1, 2.3, 3.4));
           float detailN = tyNoise3D(P * 0.34 + vec3(1.4, -2.1, 5.8)) * 0.62 + tyNoise3D(P * 1.4 - vec3(3.2, 1.7, 2.1)) * 0.38;
           vec3 biome = diffuseColor.rgb;
+          float eastSithW = smoothstep(0.18, 0.72, rDir.x) * smoothstep(8.0, 52.0, h);
+          float westStormW = smoothstep(0.18, 0.72, -rDir.x);
+          float southJungleW = smoothstep(0.05, 0.58, -rDir.y);
+          vec3 continentTint = vec3(1.0);
+          continentTint = mix(continentTint, vec3(0.76, 0.74, 0.82), eastSithW * 0.55);
+          continentTint = mix(continentTint, vec3(1.10, 0.94, 0.78), westStormW * 0.42);
+          continentTint = mix(continentTint, vec3(0.76, 1.09, 0.82), southJungleW * 0.48);
+          biome *= continentTint;
 
           // 1. Highland Meadow (deep Scottish/Pacific-NW olive-moss, earthy heather & natural soil PBR reflectance)
           vec3 heatherTint = mix(vec3(0.70, 0.72, 0.56), vec3(0.82, 0.74, 0.54), smoothstep(0.32, 0.78, macroA));
@@ -423,7 +431,7 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => 'tython-terrain-sphere-triplanar-v4';
+  mat.customProgramCacheKey = () => 'tython-terrain-sphere-triplanar-v5';
   mat.needsUpdate = true;
   protectCustomShaderMaterial(mat);
 }
@@ -1729,8 +1737,10 @@ function buildConiferTree(rnd: () => number): { bark: THREE.BufferGeometry; leav
 function applyCanopySway(mat: THREE.MeshStandardMaterial, shared: TythonSharedUniforms, strength: number, key: string): void {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = shared.uTime;
+    shader.uniforms.uCam = shared.uCam;
+    shader.uniforms.uSpaceBlend = shared.uSpaceBlend;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nuniform float uTime;`)
+      .replace('#include <common>', `#include <common>\nuniform float uTime;\nuniform vec3 uCam;\nuniform float uSpaceBlend;`)
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -1739,17 +1749,27 @@ function applyCanopySway(mat: THREE.MeshStandardMaterial, shared: TythonSharedUn
         #else
           vec3 tyO = vec3(0.0);
         #endif
-        float tyH = max(transformed.y - 1.4, 0.0) / 10.0;
-        float tyB = sin(uTime * 1.25 + tyO.x * 0.05 + tyO.z * 0.07) * 0.7 + sin(uTime * 2.9 + tyO.x * 0.11 + transformed.y * 0.6) * 0.3;
-        transformed.x += tyB * ${strength.toFixed(3)} * tyH * tyH * 10.0;
-        transformed.z += tyB * ${(strength * 0.55).toFixed(3)} * tyH * tyH * 10.0;`,
+        vec3 tyTreeWorld = (modelMatrix * vec4(tyO, 1.0)).xyz;
+        float tyTreeDist = length(tyTreeWorld - uCam);
+        float tyTreeFade = (1.0 - smoothstep(580.0, 840.0, tyTreeDist)) * (1.0 - smoothstep(0.55, 0.65, uSpaceBlend));
+        transformed *= tyTreeFade;
+        ${
+          strength > 0
+            ? `if (tyTreeFade > 0.01) {
+          float tyH = max(transformed.y - 1.4, 0.0) / 10.0;
+          float tyB = sin(uTime * 1.25 + tyO.x * 0.05 + tyO.z * 0.07) * 0.7 + sin(uTime * 2.9 + tyO.x * 0.11 + transformed.y * 0.6) * 0.3;
+          transformed.x += tyB * ${strength.toFixed(3)} * tyH * tyH * 10.0 * tyTreeFade;
+          transformed.z += tyB * ${(strength * 0.55).toFixed(3)} * tyH * tyH * 10.0 * tyTreeFade;
+        }`
+            : ''
+        }`,
       );
   };
   mat.customProgramCacheKey = () => key;
   protectCustomShaderMaterial(mat);
 }
 
-/** Instanced botanical multi-card broadleaf & tiered conifer trees (2 draw calls each, alpha-cutout canopy cards, gentle wind sway). */
+/** Instanced botanical multi-card broadleaf & tiered conifer trees (2 draw calls each, alpha-cutout canopy cards, gentle wind sway + orbital/distance culling). */
 export function buildTythonTrees(
   transforms: THREE.Matrix4[],
   heights: number[],
@@ -1763,7 +1783,7 @@ export function buildTythonTrees(
   const coniferTex = makeConiferBoughTexture(rnd);
 
   const barkMat = new THREE.MeshStandardMaterial({ map: barkTex, vertexColors: true, roughness: 0.94, metalness: 0.0 });
-  protectCustomShaderMaterial(barkMat);
+  applyCanopySway(barkMat, shared, 0, 'tython-bark-cull-v3');
   const leafMat = new THREE.MeshStandardMaterial({
     map: broadleafTex,
     alphaTest: 0.46,
@@ -1772,7 +1792,7 @@ export function buildTythonTrees(
     metalness: 0.0,
     side: THREE.DoubleSide,
   });
-  applyCanopySway(leafMat, shared, 0.048, 'tython-canopy-sway-v2');
+  applyCanopySway(leafMat, shared, 0.048, 'tython-canopy-sway-v3');
   const coniferLeafMat = new THREE.MeshStandardMaterial({
     map: coniferTex,
     alphaTest: 0.46,
@@ -1781,7 +1801,7 @@ export function buildTythonTrees(
     metalness: 0.0,
     side: THREE.DoubleSide,
   });
-  applyCanopySway(coniferLeafMat, shared, 0.032, 'tython-conifer-sway-v2');
+  applyCanopySway(coniferLeafMat, shared, 0.032, 'tython-conifer-sway-v3');
 
   const broad = buildBroadleafTree(rnd);
   const conif = buildConiferTree(rnd);

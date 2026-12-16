@@ -23,8 +23,10 @@ export interface DialogueTree {
   id: string;
   location?: string;
   startId: string;
+  mandatory?: boolean;
   nodes: Record<string, DialogueNode>;
-  onComplete?: (state: AlignmentState) => void;
+  onComplete?: (state: AlignmentState, lastChoice?: DialogueChoice) => void;
+  onDismiss?: () => void;
 }
 
 export interface AlignmentState {
@@ -96,6 +98,7 @@ let activeTree: DialogueTree | null = null;
 let activeNodeId: string | null = null;
 let activeAudio: Audio | null = null;
 let selectedIdx = 0;
+let lastChosenChoice: DialogueChoice | null = null;
 let onCloseCb: (() => void) | null = null;
 let boundKeys = false;
 
@@ -183,6 +186,7 @@ function chooseIndex(idx: number) {
 
   const meta = TONE_META[choice.tone];
   const delta = choice.delta !== undefined ? choice.delta : meta.defaultDelta;
+  lastChosenChoice = choice;
   setAlignmentDelta(delta, choice.flag);
   activeAudio?.dialogueChime(choice.tone);
 
@@ -210,7 +214,7 @@ function ensureBoundKeys() {
       if (e.code === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
-        closeDialogue(false);
+        if (!activeTree.mandatory) closeDialogue(false);
       } else if (e.code === 'Digit1') {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -257,23 +261,31 @@ export function openDialogue(tree: DialogueTree, audio?: Audio, onClose?: () => 
   activeNodeId = tree.startId;
   activeAudio = audio ?? null;
   onCloseCb = onClose ?? null;
+  lastChosenChoice = null;
   selectedIdx = 0;
+  if (els.closeBtn) els.closeBtn.style.display = tree.mandatory ? 'none' : '';
   els.overlay.style.display = 'flex';
   audio?.dialogueChime('open');
   renderActiveNode();
 }
 
 export function closeDialogue(completed = false): void {
+  if (!completed && activeTree?.mandatory) return;
   const els = getEls();
   if (els.overlay) els.overlay.style.display = 'none';
+  if (els.closeBtn) els.closeBtn.style.display = '';
   const tree = activeTree;
   const cb = onCloseCb;
+  const chosen = lastChosenChoice;
   activeTree = null;
   activeNodeId = null;
   onCloseCb = null;
+  lastChosenChoice = null;
   if (tree && completed) {
     const st = markDialogueCompleted(tree.id);
-    tree.onComplete?.(st);
+    tree.onComplete?.(st, chosen ?? undefined);
+  } else if (tree && !completed) {
+    tree.onDismiss?.();
   }
   cb?.();
 }
@@ -283,7 +295,7 @@ export function handleDialogueNav(nav: UiNavInput): boolean {
   const node = activeTree.nodes[activeNodeId];
   const count = node?.choices.length ?? 3;
   if (nav.cancel) {
-    closeDialogue(false);
+    if (!activeTree.mandatory) closeDialogue(false);
     return true;
   }
   if (nav.dy !== 0) {

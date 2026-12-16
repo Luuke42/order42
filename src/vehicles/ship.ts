@@ -4098,7 +4098,9 @@ export class Ship {
     }
 
     if (this.state === 'landed' || this.state === 'destroyed') {
-      cam.mouseLook(this.inp as never, this.game.time);
+      if (!this.game.isRespawnPickerOpen()) {
+        cam.mouseLook(this.inp as never, this.game.time);
+      }
       if (this.game.isInSphericalMode()) {
         const dom = resolveDominantSphericalBody(this.pos, this.game.activeSphericalBodies);
         const sUp = dom ? dom.up : UP;

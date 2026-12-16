@@ -332,7 +332,8 @@ export class Avatar {
   plantFoot(side: 'L' | 'R', soleWorld: THREE.Vector3, kneeDirWorld: THREE.Vector3, weight = 1) {
     const thigh = this.leg[side][0].getWorldPosition(new THREE.Vector3());
     const pole = thigh.addScaledVector(kneeDirWorld, 1.0);
-    const ankleTarget = soleWorld.clone().add(new THREE.Vector3(0, 0.085, 0));
+    const rootUp = new THREE.Vector3(0, 1, 0).applyQuaternion(this.root.getWorldQuaternion(new THREE.Quaternion()));
+    const ankleTarget = soleWorld.clone().addScaledVector(rootUp, 0.085);
     this.ik(this.leg[side], ankleTarget, pole, weight);
   }
 

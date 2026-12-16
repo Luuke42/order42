@@ -150,9 +150,7 @@ export function getRecommendedStance(
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
     if (!e.alive) continue;
-    const dx = e.pos.x - playerPos.x;
-    const dz = e.pos.z - playerPos.z;
-    const d2 = dx * dx + dz * dz;
+    const d2 = e.pos.distanceToSquared(playerPos);
     if (d2 <= 18 * 18) {
       if (e.kind === 'droid') rangedCountNear++;
       if (d2 < nearestD2) {

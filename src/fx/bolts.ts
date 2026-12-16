@@ -56,7 +56,11 @@ export class Bolts {
     side: THREE.DoubleSide,
   });
 
-  constructor(private scene: THREE.Scene, private floorAt: (x: number, z: number) => number) {
+  constructor(
+    private scene: THREE.Scene,
+    private floorAt: (x: number, z: number) => number,
+    private hitGround?: (pos: THREE.Vector3) => boolean,
+  ) {
     // Shift cone apex back behind the torpedo orb so it trails smoothly behind the nose
     this.torpedoTailGeo.translate(0, 0, -6.25);
   }
@@ -223,7 +227,8 @@ export class Bolts {
         this.kill(b);
         continue;
       }
-      if (b.pos.y < this.floorAt(b.pos.x, b.pos.z)) {
+      const hitFloor = this.hitGround ? this.hitGround(b.pos) : b.pos.y < this.floorAt(b.pos.x, b.pos.z);
+      if (hitFloor) {
         onGround(b);
         b.onHit = undefined;
         this.kill(b);
