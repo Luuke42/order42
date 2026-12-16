@@ -18,7 +18,9 @@ import {
   ScoutTrooperSkin,
   ThrawnSkin,
   TythonBirdFlock,
+  TythonFishSchools,
   TythonStagHerd,
+  type TythonFishBaySpec,
 } from '../entities/campaignChars';
 import type { MaceWinduSkin } from '../entities/maceWindu';
 import { loadSamuraiJediSource } from '../entities/maceWindu';
@@ -37,6 +39,7 @@ import {
   buildTythonHeightField,
   buildTythonRivers,
   buildTythonSeaStacks,
+  buildTythonShoreDetails,
   buildTythonTrees,
   createTythonFoliage,
   createTythonSharedUniforms,
@@ -1458,6 +1461,7 @@ export class TythonWorld {
   // Wildlife
   private birds: TythonBirdFlock | null = null;
   private stags: TythonStagHerd | null = null;
+  private fish: TythonFishSchools | null = null;
 
   // Rebel Base growing tiers & unlocked playable starfighters
   private baseTierGroups: THREE.Group[] = [];
@@ -2160,6 +2164,9 @@ export class TythonWorld {
 
     // Stratified basalt sea stacks & column clusters along the western storm coast
     for (const o of buildTythonSeaStacks(tythonHeight, isMobile, this.rnd)) this.group.add(o);
+
+    // Instanced shoreline boulders, smooth river stones & swaying riverbank reeds/cattails (zero extra lights)
+    for (const o of buildTythonShoreDetails(TYTHON_RIVERS, tythonHeight, shared, isMobile, this.rnd)) this.group.add(o);
 
     // Organic multi-branch broadleaf & tiered conifer forests across the expanded 7200m world
     const maxTrees = isMobile ? 1050 : 2800;
@@ -3764,14 +3771,29 @@ export class TythonWorld {
 
   private buildWildlife(): void {
     const birdAnchors = [
-      TYTHON_BASE_POS.clone().add(new THREE.Vector3(0, 12, 65)),
-      TYTHON_FIRST_TEMPLE_POS.clone(),
-      TYTHON_WHILLS_TEMPLE_POS.clone(),
-      TYTHON_ATAT_CLIFF_POS.clone(),
-      new THREE.Vector3(240, 22, 160),
+      TYTHON_BASE_POS.clone().add(new THREE.Vector3(0, 10, 125)),       // Mace's Sanctuary southern bay
+      TYTHON_FIRST_TEMPLE_POS.clone(),                                  // First Temple forest canopy
+      TYTHON_WHILLS_TEMPLE_POS.clone(),                                 // Whills highland ridges
+      TYTHON_ATAT_CLIFF_POS.clone().add(new THREE.Vector3(-40, 8, 0)),  // Western storm cliffs & sea stacks
+      new THREE.Vector3(340, 18, 410),                                  // Coastal Port Village harbor
+      new THREE.Vector3(620, 22, 180),                                  // Central highland river valley
+      TYTHON_LIGHTHOUSE_POS.clone().add(new THREE.Vector3(80, 12, -80)), // Lighthouse cove
+      new THREE.Vector3(1180, 20, 1780),                                // Southern Archipelago Harbor
     ];
-    this.birds = new TythonBirdFlock(this.game.input.isMobile ? 12 : 22, birdAnchors, () => this.rnd());
+    this.birds = new TythonBirdFlock(this.game.input.isMobile ? 16 : 28, birdAnchors, () => this.rnd());
     this.group.add(this.birds.group);
+
+    // Swimming & occasionally breaching coastal bay mullet + highland river trout schools
+    const fishBays: TythonFishBaySpec[] = [
+      { center: new THREE.Vector3(-88, 0, 590), radiusX: 48, radiusZ: 34, count: 14 },  // Mace's Sanctuary western cove
+      { center: new THREE.Vector3(115, 0, 545), radiusX: 46, radiusZ: 32, count: 14 },  // Mace's Sanctuary eastern cove
+      { center: new THREE.Vector3(440, 0, 550), radiusX: 54, radiusZ: 38, count: 15 },  // Coastal Port Village bay
+      { center: new THREE.Vector3(845, 0, 515), radiusX: 46, radiusZ: 34, count: 12 },  // Eastern river mouth bay
+      { center: new THREE.Vector3(-315, 0, 1340), radiusX: 52, radiusZ: 36, count: 12 }, // Lighthouse cove
+      { center: new THREE.Vector3(1325, 0, 1845), radiusX: 58, radiusZ: 42, count: 14 }, // Southern Harbor cove
+    ];
+    this.fish = new TythonFishSchools(fishBays, TYTHON_RIVERS, tythonHeight, this.game.input.isMobile, () => this.rnd());
+    this.group.add(this.fish.group);
 
     const stagSpawns = [
       new THREE.Vector3(-120, 0, 260),
@@ -4994,8 +5016,9 @@ export class TythonWorld {
       }
     }
 
-    // 5. Wildlife (Birds & Stags) + AOTC Phase I Clone Guards
+    // 5. Wildlife (Soaring Birds, Swimming/Breaching Fish & Sculpted Stags) + AOTC Phase I Clone Guards
     this.birds?.update(dt, this.elapsed);
+    this.fish?.update(dt, this.elapsed);
     this.stags?.update(dt, this.elapsed, fp, p.mode === 'ship' ? 65 : 22);
     for (let i = 0; i < this.cloneGuards.length; i++) {
       this.cloneGuards[i].skin.syncPose(this.elapsed, 'idle', dt);

@@ -147,7 +147,7 @@ export function addTerrainValleyAO(geo: THREE.BufferGeometry, segs: number): voi
   geo.setAttribute('aAO', new THREE.BufferAttribute(ao, 1));
 }
 
-/** Upgrade the vertex-colored Tython terrain material to a world-space tri-planar photogrammetry PBR blend with subtle planetary horizon curvature. */
+/** Upgrade the vertex-colored Tython terrain material to a multi-scale tri-planar photogrammetry PBR blend with glossy wet shoreline swash, coastal pebbles, and atmospheric aerial perspective. */
 export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, shared?: TythonSharedUniforms): void {
   const uSand = getTerrainPhotoUniform('tatooine_sand');
   const uBasalt = getTerrainPhotoUniform('sullust_basalt');
@@ -159,6 +159,11 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
     shader.uniforms.uTexStone = uStone;
     shader.uniforms.uTexSnow = uSnow;
     shader.uniforms.uCam = shared ? shared.uCam : { value: new THREE.Vector3() };
+    shader.uniforms.uTime = shared ? shared.uTime : { value: 0 };
+    shader.uniforms.uSunDir = shared ? shared.uSunDir : { value: TYTHON_SUN_DIR.clone() };
+    shader.uniforms.uSunCol = shared ? shared.uSunCol : { value: new THREE.Color(1.0, 0.9, 0.72) };
+    shader.uniforms.uSkyCol = shared ? shared.uSkyCol : { value: new THREE.Color(0x6e9bc2) };
+    shader.uniforms.uSpaceBlend = shared ? shared.uSpaceBlend : { value: 0 };
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -167,7 +172,8 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
         attribute float aAO;
         varying vec3 vTyWPos;
         varying vec3 vTyWNrm;
-        varying float vTyAO;`,
+        varying float vTyAO;
+        varying float vTyDist;`,
       )
       .replace(
         '#include <begin_vertex>',
@@ -179,7 +185,8 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
         transformed.y -= tyCurve;
         vTyWPos = tyWorldRaw;
         vTyWNrm = normalize(mat3(modelMatrix) * objectNormal);
-        vTyAO = aAO;`,
+        vTyAO = aAO;
+        vTyDist = length(tyWorldRaw - uCam);`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -189,9 +196,16 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
         uniform sampler2D uTexBasalt;
         uniform sampler2D uTexStone;
         uniform sampler2D uTexSnow;
+        uniform vec3 uCam;
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunCol;
+        uniform vec3 uSkyCol;
+        uniform float uSpaceBlend;
         varying vec3 vTyWPos;
         varying vec3 vTyWNrm;
         varying float vTyAO;
+        varying float vTyDist;
         ${NOISE2_GLSL}
         vec3 tyTri(sampler2D t, vec3 p, vec3 bw, float s) {
           return texture2D(t, p.zy * s).rgb * bw.x + texture2D(t, p.xz * s).rgb * bw.y + texture2D(t, p.xy * s).rgb * bw.z;
@@ -201,7 +215,9 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
         '#include <color_fragment>',
         `#include <color_fragment>
         float tyWet = 0.0;
+        float tySwash = 0.0;
         float tySnowW = 0.0;
+        float tyPebble = 0.0;
         {
           vec3 P = vTyWPos;
           vec3 Nw = normalize(vTyWNrm);
@@ -209,41 +225,88 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
           bw /= (bw.x + bw.y + bw.z + 1e-4);
           float slope = 1.0 - Nw.y;
           float h = P.y;
-          vec3 sandT = tyTri(uTexSand, P, bw, 0.11);
-          vec3 basaltT = tyTri(uTexBasalt, P, bw, 0.045);
-          vec3 stoneT = tyTri(uTexStone, P, bw, 0.075);
+          // Multi-scale tri-planar detail (crisp micro-grain up close, tile-free macro tone afar)
+          float nearMix = 1.0 - smoothstep(45.0, 260.0, vTyDist);
+          vec3 sandMacro = tyTri(uTexSand, P, bw, 0.095);
+          vec3 sandMicro = tyTri(uTexSand, P, bw, 0.36);
+          vec3 sandT = mix(sandMacro, sandMacro * (0.72 + 0.56 * sandMicro), nearMix * 0.72);
+          vec3 basaltMacro = tyTri(uTexBasalt, P, bw, 0.042);
+          vec3 basaltMicro = tyTri(uTexBasalt, P, bw, 0.185);
+          vec3 basaltT = mix(basaltMacro, basaltMacro * (0.68 + 0.64 * basaltMicro), nearMix * 0.76);
+          vec3 stoneMacro = tyTri(uTexStone, P, bw, 0.072);
+          vec3 stoneMicro = tyTri(uTexStone, P, bw, 0.28);
+          vec3 stoneT = mix(stoneMacro, stoneMacro * (0.72 + 0.56 * stoneMicro), nearMix * 0.72);
           vec3 snowT = tyTri(uTexSnow, P, bw, 0.06);
-          float gN = tyNoise2(P.xz * 0.9) * 0.5 + tyNoise2(P.xz * 3.7) * 0.3 + tyNoise2(P.xz * 11.0) * 0.2;
-          float clover = smoothstep(0.62, 0.82, tyNoise2(P.xz * 0.35 + 13.0));
+
+          float gN = tyNoise2(P.xz * 0.85) * 0.45 + tyNoise2(P.xz * 3.4) * 0.33 + tyNoise2(P.xz * 12.5) * 0.22;
+          float microG = tyNoise2(P.xz * 24.0 + 5.2);
+          float clover = smoothstep(0.60, 0.82, tyNoise2(P.xz * 0.34 + 13.0));
+          float meadowTone = tyNoise2(P.xz * 0.07 - 4.1);
           vec3 biome = diffuseColor.rgb;
           float stoneL = dot(stoneT, vec3(0.3333));
-          vec3 grass = biome * (0.74 + 0.5 * gN) * mix(vec3(1.0), vec3(0.82, 1.1, 0.76), clover) * (0.82 + 0.36 * stoneL);
-          tyWet = 1.0 - smoothstep(0.35, 2.4, h);
-          vec3 sand = sandT * vec3(0.95, 0.9, 0.8) * mix(1.0, 0.5, tyWet);
-          float strata = 0.5 + 0.5 * sin(h * 1.15 + tyNoise2(P.xz * 0.04) * 6.0);
-          vec3 cliff = basaltT * vec3(0.66, 0.64, 0.66) * (0.7 + 0.42 * strata);
-          vec3 moss = stoneT * vec3(0.5, 0.64, 0.38);
-          float wSand = 1.0 - smoothstep(2.2, 4.8, h + gN * 1.5);
-          float wCliff = smoothstep(0.27, 0.47, slope + (gN - 0.5) * 0.08);
-          float wMoss = smoothstep(0.14, 0.28, slope) * (1.0 - wCliff) * smoothstep(26.0, 58.0, h);
+          vec3 grass = biome
+            * (0.70 + 0.52 * gN + 0.10 * (microG - 0.5) * nearMix)
+            * mix(vec3(0.96, 1.02, 0.90), vec3(0.80, 1.12, 0.74), clover)
+            * mix(vec3(0.92, 0.96, 0.88), vec3(1.06, 1.02, 0.90), meadowTone)
+            * (0.80 + 0.40 * stoneL);
+
+          // Glossy wet shoreline sand & subtle animated wave-wash band (y = 0..2.2m)
+          float swashWave = sin(uTime * 1.45 + tyNoise2(P.xz * 0.085) * 5.2) * 0.22;
+          tySwash = 1.0 - smoothstep(-0.15, 0.82 + swashWave, h);
+          tyWet = 1.0 - smoothstep(0.10, 2.25 + swashWave * 0.45, h);
+          vec3 sand = sandT * vec3(0.96, 0.90, 0.79) * mix(1.0, 0.42, tyWet) * mix(1.0, 0.78, tySwash);
+
+          // Organic shoreline pebble & gravel scatter feel near beaches and riverbanks
+          float pebField = tyNoise2(P.xz * 4.9 + 1.7) * 0.58 + tyNoise2(P.xz * 14.2 - 3.3) * 0.42;
+          float pebDots = smoothstep(0.55, 0.80, pebField);
+          float pebZone = (1.0 - smoothstep(2.4, 5.2, h)) * smoothstep(-1.4, 0.35, h);
+          tyPebble = pebDots * pebZone;
+          vec3 pebbleCol = mix(vec3(0.46, 0.44, 0.41), vec3(0.64, 0.58, 0.49), tyNoise2(P.xz * 2.1 + 9.4)) * mix(1.0, 0.55, tyWet);
+          sand = mix(sand, pebbleCol * (0.78 + 0.45 * stoneL), tyPebble * 0.55);
+
+          float strata = 0.5 + 0.5 * sin(h * 1.25 + tyNoise2(P.xz * 0.04) * 6.5);
+          float crevice = smoothstep(0.32, 0.74, tyNoise2(P.xz * 0.45 + vec2(h * 0.18, -h * 0.14)));
+          vec3 cliff = basaltT * vec3(0.65, 0.63, 0.66) * (0.64 + 0.44 * strata) * (0.78 + 0.34 * crevice);
+          vec3 moss = stoneT * vec3(0.45, 0.62, 0.35) * (0.82 + 0.36 * gN);
+          float wSand = 1.0 - smoothstep(2.1, 4.9, h + gN * 1.5);
+          float wCliff = smoothstep(0.26, 0.46, slope + (gN - 0.5) * 0.08);
+          float wMoss = smoothstep(0.13, 0.27, slope) * (1.0 - wCliff) * smoothstep(22.0, 54.0, h);
           tySnowW = smoothstep(108.0, 132.0, h + gN * 8.0) * (1.0 - wCliff * 0.6);
+
           vec3 col = grass;
           col = mix(col, moss, wMoss);
           col = mix(col, sand, wSand * (1.0 - wCliff));
           col = mix(col, cliff * mix(vec3(1.0), biome * 2.2, 0.18), wCliff);
           col = mix(col, snowT, tySnowW);
-          tyWet *= wSand * (1.0 - wCliff);
-          diffuseColor.rgb = col * mix(0.48, 1.0, vTyAO);
+          float shoreFactor = wSand * (1.0 - wCliff);
+          tyWet *= shoreFactor;
+          tySwash *= shoreFactor;
+          tyPebble *= shoreFactor;
+          diffuseColor.rgb = col * mix(0.46, 1.0, vTyAO);
         }`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.3, tyWet);
-        roughnessFactor = mix(roughnessFactor, 0.62, tySnowW);`,
+        roughnessFactor = mix(roughnessFactor, 0.72, tyPebble * 0.5);
+        roughnessFactor = mix(roughnessFactor, 0.24, tyWet);
+        roughnessFactor = mix(roughnessFactor, 0.11, tySwash);
+        roughnessFactor = mix(roughnessFactor, 0.58, tySnowW);`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `{
+          // Subtle atmospheric aerial perspective depth across distant Tython mountains & islands
+          float tyAerial = smoothstep(240.0, 2950.0, vTyDist) * 0.48 * (1.0 - uSpaceBlend);
+          vec3 tyViewD = normalize(vTyWPos - uCam);
+          float tySunMie = pow(max(dot(tyViewD, normalize(uSunDir)), 0.0), 5.0) * 0.26;
+          vec3 tyHaze = mix(uSkyCol * 0.96, uSunCol * 1.02, tySunMie);
+          outgoingLight = mix(outgoingLight, tyHaze, tyAerial);
+        }
+        #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => 'tython-terrain-triplanar-v1';
+  mat.customProgramCacheKey = () => 'tython-terrain-triplanar-v2';
   mat.needsUpdate = true;
   protectCustomShaderMaterial(mat);
 }
@@ -344,9 +407,19 @@ export function createTythonWaterMaterial(
         varying float vWakeRipple;
         varying float vWaveCrest;
         float tyRipple(vec2 p) {
-          return tyNoise2(p * 0.45 + vec2(uTime * 0.35, uTime * 0.21)) * 0.55
-            + tyNoise2(p * 1.3 - vec2(uTime * 0.6, -uTime * 0.4)) * 0.3
-            + tyNoise2(p * 3.9 + vec2(-uTime * 1.1, uTime * 0.8)) * 0.15;
+          return tyNoise2(p * 0.45 + vec2(uTime * 0.35, uTime * 0.21)) * 0.48
+            + tyNoise2(p * 1.35 - vec2(uTime * 0.62, -uTime * 0.42)) * 0.28
+            + tyNoise2(p * 3.85 + vec2(-uTime * 1.15, uTime * 0.85)) * 0.15
+            + tyNoise2(p * 9.6 - vec2(uTime * 1.8, uTime * 1.25)) * 0.09;
+        }
+        float tyCaustics(vec2 p, float t) {
+          vec2 a = p * 0.44 + vec2(t * 0.36, -t * 0.28);
+          vec2 b = p * 0.62 + vec2(-t * 0.31, t * 0.39);
+          float nA = abs(tyNoise2(a) - 0.5);
+          float nB = abs(tyNoise2(b + vec2(3.7, 1.9)) - 0.5);
+          float web = 1.0 - smoothstep(0.0, 0.16, min(nA, nB));
+          float web2 = 1.0 - smoothstep(0.0, 0.22, nA + nB);
+          return clamp(web * 0.62 + web2 * 0.82, 0.0, 1.0);
         }`,
       )
       .replace(
@@ -354,24 +427,27 @@ export function createTythonWaterMaterial(
         `#include <color_fragment>
         vec4 tyS = tySample(vWaterWorldPos.xz);
         float tyDepth = max(0.0, -tyS.r);
-        vec3 tyAbsorb = exp(-vec3(0.45, 0.085, 0.07) * tyDepth * 0.6);
-        vec3 tyDeep = mix(vec3(0.01, 0.075, 0.07), vec3(0.025, 0.06, 0.085), uStorm);
-        vec3 tyShallow = vec3(0.14, 0.74, 0.68);
-        diffuseColor.rgb = mix(tyDeep, tyShallow, tyAbsorb.g * 0.85 + tyAbsorb.r * 0.15);
-        diffuseColor.a = mix(0.6, 0.97, smoothstep(0.0, 5.5, tyDepth));`,
+        vec3 tyAbsorb = exp(-vec3(0.42, 0.082, 0.068) * tyDepth * 0.55);
+        vec3 tyDeep = mix(vec3(0.012, 0.075, 0.078), vec3(0.025, 0.058, 0.086), uStorm);
+        vec3 tyMid = vec3(0.05, 0.36, 0.42);
+        vec3 tyShallow = vec3(0.16, 0.78, 0.72);
+        vec3 tyWaterCol = mix(tyDeep, tyMid, smoothstep(0.15, 0.75, tyAbsorb.g));
+        diffuseColor.rgb = mix(tyWaterCol, tyShallow, clamp(tyAbsorb.r * 0.65 + tyAbsorb.g * 0.35, 0.0, 1.0) * (1.0 - smoothstep(1.2, 7.0, tyDepth)));
+        // Clearer shallow turquoise bays so swimming fish schools & seabed shimmer cleanly underneath
+        diffuseColor.a = mix(0.28, 0.96, smoothstep(0.0, 6.4, tyDepth));`,
       )
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
         {
-          float tyR = tyRipple(vWaterWorldPos.xz) * (0.6 + uStorm * 0.8);
+          float tyR = tyRipple(vWaterWorldPos.xz) * (0.65 + uStorm * 0.8);
           vec3 sigS = dFdx(-vViewPosition);
           vec3 sigT = dFdy(-vViewPosition);
           vec3 r1 = cross(sigT, normal);
           vec3 r2 = cross(normal, sigS);
           float det = dot(sigS, r1);
           vec3 grad = sign(det) * (dFdx(tyR) * r1 + dFdy(tyR) * r2);
-          normal = normalize(abs(det) * normal - 0.32 * grad);
+          normal = normalize(abs(det) * normal - 0.34 * grad);
         }`,
       )
       .replace(
@@ -382,26 +458,35 @@ export function createTythonWaterMaterial(
           vec3 Lw = normalize(uSunDir);
           vec3 Rw = reflect(-Vw, Nw);
           float sunDot = max(dot(Rw, Lw), 0.0);
-          float sparkle = step(0.84, tyNoise2(vWaterWorldPos.xz * 2.4 + vec2(uTime * 1.7, -uTime * 1.3)));
-          float glitter = pow(sunDot, 900.0) * 4.0 + pow(sunDot, 80.0) * 0.32;
+          float sparkle = step(0.84, tyNoise2(vWaterWorldPos.xz * 2.6 + vec2(uTime * 1.75, -uTime * 1.35)));
+          float glitter = pow(sunDot, 900.0) * 4.2 + pow(sunDot, 84.0) * 0.34;
           float fres = 0.02 + 0.98 * pow(1.0 - max(dot(Nw, Vw), 0.0), 5.0);
-          outgoingLight = mix(outgoingLight, uSkyCol * 1.05, fres * 0.62);
+          // Sunlit seabed caustics in shallow turquoise water (0..-5m)
+          float caustMask = (1.0 - smoothstep(0.15, 5.2, tyDepth)) * smoothstep(0.0, 0.35, tyDepth) * (1.0 - uStorm * 0.84) * smoothstep(0.02, 0.24, Lw.y);
+          float caust = tyCaustics(vWaterWorldPos.xz, uTime) * caustMask;
+          outgoingLight += uSunCol * vec3(0.62, 0.96, 0.92) * caust * 0.56;
+          // Preserve crisp underwater visibility when looking down into shallow bays; reflect sky at grazing angles
+          float shallowRefl = mix(0.36, 0.62, smoothstep(0.5, 4.5, tyDepth));
+          outgoingLight = mix(outgoingLight, uSkyCol * 1.05, fres * shallowRefl);
           outgoingLight += uSunCol * glitter * (0.55 + 1.6 * sparkle) * (1.0 - uStorm * 0.85);
-          float shore = 1.0 - smoothstep(0.0, 3.4, tyDepth);
-          float rings = smoothstep(0.55, 1.0, sin(tyDepth * 5.2 - uTime * 2.1 + tyNoise2(vWaterWorldPos.xz * 0.08) * 5.0));
-          float foamN = tyNoise2(vWaterWorldPos.xz * 0.65 + vec2(uTime * 0.3, uTime * 0.17));
-          float foam = shore * (rings * 0.8 + (1.0 - smoothstep(0.0, 0.7, tyDepth)) * 0.95) * smoothstep(0.22, 0.7, foamN + shore * 0.3);
-          foam += smoothstep(0.8, 0.98, vWaveCrest) * 0.26 * smoothstep(0.35, 0.8, foamN);
+          // Finer lacy shoreline surf foam + wind-crest spray
+          float shore = 1.0 - smoothstep(0.0, 3.2, tyDepth);
+          float rings = smoothstep(0.58, 0.98, sin(tyDepth * 6.0 - uTime * 2.15 + tyNoise2(vWaterWorldPos.xz * 0.09) * 5.2));
+          float foamMacro = tyNoise2(vWaterWorldPos.xz * 0.72 + vec2(uTime * 0.28, uTime * 0.16));
+          float foamFine = tyNoise2(vWaterWorldPos.xz * 2.9 - vec2(uTime * 0.45, -uTime * 0.35));
+          float foamLace = smoothstep(0.24, 0.74, foamMacro * 0.62 + foamFine * 0.38 + shore * 0.25);
+          float foam = shore * (rings * 0.74 + (1.0 - smoothstep(0.0, 0.58, tyDepth)) * 0.95) * foamLace;
+          foam += smoothstep(0.80, 0.98, vWaveCrest) * 0.26 * smoothstep(0.35, 0.80, foamMacro);
           foam += smoothstep(0.14, 0.85, vWakeRipple) * 0.78;
           foam = clamp(foam, 0.0, 1.0);
-          vec3 foamCol = vec3(0.92, 0.97, 1.0) * (0.5 + 0.5 * max(dot(Nw, Lw), 0.0));
+          vec3 foamCol = vec3(0.93, 0.98, 1.0) * (0.52 + 0.48 * max(dot(Nw, Lw), 0.0));
           outgoingLight = mix(outgoingLight, foamCol, foam);
-          diffuseColor.a = max(diffuseColor.a, foam);
+          diffuseColor.a = max(diffuseColor.a, clamp(foam + fres * 0.28, 0.0, 0.98));
         }
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => 'tython-ocean-gerstner-v1';
+  mat.customProgramCacheKey = () => 'tython-ocean-gerstner-v2';
   protectCustomShaderMaterial(mat);
   return mat;
 }
@@ -1381,17 +1466,20 @@ export function buildTythonRivers(
         float rapidFoam = smoothstep(0.66, 0.90, n1 * 0.55 + n2 * 0.45) * 0.72;
         float foam = clamp(bankFoam + rapidFoam, 0.0, 1.0);
         vec3 deepC = vec3(0.06, 0.34, 0.42);
-        vec3 shallowC = vec3(0.16, 0.64, 0.66);
-        vec3 col = mix(deepC, shallowC, 0.4 + 0.45 * n1);
+        vec3 shallowC = vec3(0.16, 0.66, 0.68);
+        vec3 col = mix(deepC, shallowC, 0.42 + 0.45 * n1);
+        // Subtle sunlit riverbed caustics so highland river trout gleam beneath the current
+        float rCaust = 1.0 - smoothstep(0.0, 0.20, abs(n1 - 0.5) + abs(n2 - 0.5));
         vec3 V = normalize(cameraPosition - vWPos);
         vec3 N = normalize(vec3((n1 - 0.5) * 0.25, 1.0, (n2 - 0.5) * 0.25));
         vec3 L = normalize(uSunDir);
+        col += uSunCol * vec3(0.55, 0.92, 0.88) * rCaust * 0.36 * smoothstep(0.02, 0.25, L.y);
         float fres = 0.04 + 0.96 * pow(1.0 - max(dot(N, V), 0.0), 4.0);
         float spec = pow(max(dot(reflect(-L, N), V), 0.0), 96.0);
-        col = mix(col, uSkyCol * 0.95, fres * 0.5);
+        col = mix(col, uSkyCol * 0.95, fres * 0.44);
         col += uSunCol * spec * 1.35;
         col = mix(col, vec3(0.92, 0.98, 1.0) * (0.55 + 0.45 * max(L.y, 0.1)), foam);
-        gl_FragColor = vec4(col, edgeAlpha * (0.78 + foam * 0.22));
+        gl_FragColor = vec4(col, edgeAlpha * (0.64 + foam * 0.34));
         #include <colorspace_fragment>
       }
     `,
@@ -1401,4 +1489,277 @@ export function buildTythonRivers(
   mesh.frustumCulled = false;
   mesh.userData.noShadow = true;
   return mesh;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Instanced shoreline boulders, smooth river stones & swaying riverbank reeds/cattails
+// ---------------------------------------------------------------------------------------------
+
+function makeShoreStoneMaterial(shared: TythonSharedUniforms): THREE.MeshStandardMaterial {
+  const uStone = getTerrainPhotoUniform('tatooine_sandstone');
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, metalness: 0.04 });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTexStone = uStone;
+    shader.uniforms.uCam = shared.uCam;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nuniform vec3 uCam;\nvarying vec3 vStW;\nvarying vec3 vStN;`)
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec4 stW4 = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+          vStN = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+        #else
+          vec4 stW4 = modelMatrix * vec4(transformed, 1.0);
+          vStN = normalize(mat3(modelMatrix) * objectNormal);
+        #endif
+        vStW = stW4.xyz;
+        vec2 stHd = stW4.xz - uCam.xz;
+        transformed.y -= max(0.0, dot(stHd, stHd) - 129600.0) * 0.000024;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uTexStone;
+        varying vec3 vStW;
+        varying vec3 vStN;
+        ${NOISE2_GLSL}`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float stWet = 0.0;
+        {
+          vec3 Nw = normalize(vStN);
+          vec3 bw = pow(abs(Nw), vec3(4.0));
+          bw /= (bw.x + bw.y + bw.z + 1e-4);
+          vec3 t = texture2D(uTexStone, vStW.zy * 0.24).rgb * bw.x
+            + texture2D(uTexStone, vStW.xz * 0.24).rgb * bw.y
+            + texture2D(uTexStone, vStW.xy * 0.24).rgb * bw.z;
+          float n = tyNoise2(vStW.xz * 0.9);
+          stWet = 1.0 - smoothstep(0.05, 1.45, vStW.y);
+          float moss = smoothstep(0.62, 0.92, Nw.y) * smoothstep(1.2, 3.2, vStW.y) * smoothstep(0.35, 0.78, n);
+          vec3 baseC = t * mix(vec3(0.56, 0.54, 0.52), vec3(0.72, 0.68, 0.62), n);
+          baseC *= mix(1.0, 0.46, stWet);
+          baseC = mix(baseC, vec3(0.28, 0.42, 0.22), moss * 0.65);
+          diffuseColor.rgb = baseC;
+        }`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.20, stWet);`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'tython-shore-stone-v1';
+  protectCustomShaderMaterial(mat);
+  return mat;
+}
+
+function buildReedClumpGeometry(rnd: () => number): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const col: number[] = [];
+
+  // 8 slender tapering marsh reed blades
+  const blades = 8;
+  for (let b = 0; b < blades; b++) {
+    const ang = (b / blades) * Math.PI * 2 + rnd() * 0.55;
+    const hgt = 1.05 + rnd() * 0.85;
+    const lean = 0.14 + rnd() * 0.28;
+    const dir = new THREE.Vector3(Math.cos(ang), 0, Math.sin(ang));
+    const side = new THREE.Vector3(-dir.z, 0, dir.x);
+    const base = dir.clone().multiplyScalar(0.04 + rnd() * 0.12);
+    const pts = [0, 0.35, 0.7, 1.0].map((t) => base.clone().addScaledVector(dir, lean * t * t).setY(hgt * t));
+    const c0 = new THREE.Color(0.09 + rnd() * 0.03, 0.20 + rnd() * 0.04, 0.06);
+    const c1 = new THREE.Color(0.34 + rnd() * 0.10, 0.48 + rnd() * 0.08, 0.15 + rnd() * 0.04);
+    pushQuadStrip(pos, col, pts, [0.055, 0.042, 0.026, 0.005], side, c0, c1);
+  }
+
+  // 3 tall cattail stalks with velvety brown seed spikes (crossed quads for crisp silhouette)
+  const stalks = 3;
+  for (let k = 0; k < stalks; k++) {
+    const ang = (k / stalks) * Math.PI * 2 + rnd() * 0.9;
+    const ox = Math.cos(ang) * (0.07 + rnd() * 0.09);
+    const oz = Math.sin(ang) * (0.07 + rnd() * 0.09);
+    const hgt = 1.35 + rnd() * 0.55;
+    const sideA = new THREE.Vector3(1, 0, 0);
+    const sideB = new THREE.Vector3(0, 0, 1);
+    const stem0 = new THREE.Color(0.11, 0.24, 0.07);
+    const stem1 = new THREE.Color(0.24, 0.38, 0.12);
+    const headC0 = new THREE.Color(0.26, 0.14, 0.08);
+    const headC1 = new THREE.Color(0.36, 0.20, 0.11);
+    const p0 = new THREE.Vector3(ox, 0, oz);
+    const p1 = new THREE.Vector3(ox * 1.1, hgt * 0.72, oz * 1.1);
+    const p2 = new THREE.Vector3(ox * 1.12, hgt * 0.94, oz * 1.12);
+    const p3 = new THREE.Vector3(ox * 1.14, hgt * 1.04, oz * 1.14);
+    for (const sVec of [sideA, sideB]) {
+      pushQuadStrip(pos, col, [p0, p1], [0.022, 0.016], sVec, stem0, stem1);
+      pushQuadStrip(pos, col, [p1, p2], [0.068, 0.064], sVec, headC0, headC1);
+      pushQuadStrip(pos, col, [p2, p3], [0.014, 0.004], sVec, stem1, stem1);
+    }
+  }
+
+  return finishGeo(pos, col);
+}
+
+/** Instanced shoreline boulders, smooth river stones & swaying riverbank reeds/cattails (2 draw calls, zero extra lights). */
+export function buildTythonShoreDetails(
+  rivers: readonly TythonRiverSpec[],
+  heightAt: (x: number, z: number) => number,
+  shared: TythonSharedUniforms,
+  isMobile: boolean,
+  rnd: () => number,
+): THREE.Object3D[] {
+  const out: THREE.Object3D[] = [];
+  const dummy = new THREE.Object3D();
+
+  // 1. Water-worn river stones & coastal shoreline boulders
+  const stoneGeo = jitterBlob(new THREE.IcosahedronGeometry(1, 1), rnd, 0.26);
+  stoneGeo.scale(1.05, 0.62, 0.95);
+  stoneGeo.deleteAttribute('uv');
+  stoneGeo.computeVertexNormals();
+  const stoneMat = makeShoreStoneMaterial(shared);
+
+  const stoneMatrices: THREE.Matrix4[] = [];
+  const reedMatrices: THREE.Matrix4[] = [];
+  const maxStones = isMobile ? 210 : 480;
+  const maxReeds = isMobile ? 150 : 380;
+
+  // A. Riverbank cobbles, boulders & marsh reeds along the 3 winding highland rivers
+  for (let ri = 0; ri < rivers.length; ri++) {
+    const rv = rivers[ri];
+    if (rv.points.length < 2) continue;
+    const curve = new THREE.CatmullRomCurve3(rv.points.map(([x, z]) => new THREE.Vector3(x, 0, z)));
+    const steps = isMobile ? 22 : 46;
+    const pts = curve.getPoints(steps);
+    for (let i = 1; i < pts.length - 1; i++) {
+      const p = pts[i];
+      const prev = pts[i - 1];
+      const next = pts[i + 1];
+      const tx = next.x - prev.x;
+      const tz = next.z - prev.z;
+      const len = Math.hypot(tx, tz) || 1;
+      const nx = -tz / len;
+      const nz = tx / len;
+      const w = rv.width * (0.7 + 0.55 * (i / (pts.length - 1)));
+
+      for (const side of [-1, 1]) {
+        if (stoneMatrices.length < maxStones && rnd() < 0.72) {
+          const dist = w * (0.72 + rnd() * 0.55);
+          const sx = p.x + nx * side * dist + (rnd() - 0.5) * 3.0;
+          const sz = p.z + nz * side * dist + (rnd() - 0.5) * 3.0;
+          const sy = heightAt(sx, sz);
+          const sc = 0.45 + rnd() * 1.45;
+          dummy.position.set(sx, sy + sc * 0.15, sz);
+          dummy.rotation.set((rnd() - 0.5) * 0.35, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.35);
+          dummy.scale.set(sc * (0.85 + rnd() * 0.5), sc * (0.65 + rnd() * 0.45), sc * (0.85 + rnd() * 0.5));
+          dummy.updateMatrix();
+          stoneMatrices.push(dummy.matrix.clone());
+        }
+        if (reedMatrices.length < maxReeds && rnd() < 0.62) {
+          const dist = w * (0.88 + rnd() * 0.45);
+          const rx = p.x + nx * side * dist + (rnd() - 0.5) * 2.6;
+          const rz = p.z + nz * side * dist + (rnd() - 0.5) * 2.6;
+          const ry = heightAt(rx, rz);
+          if (ry > 0.1) {
+            const sc = 0.85 + rnd() * 0.65;
+            dummy.position.set(rx, ry - 0.08, rz);
+            dummy.rotation.set(0, rnd() * Math.PI * 2, 0);
+            dummy.scale.set(sc, sc * (0.85 + rnd() * 0.38), sc);
+            dummy.updateMatrix();
+            reedMatrices.push(dummy.matrix.clone());
+          }
+        }
+      }
+    }
+  }
+
+  // B. Coastal bay shoreline boulders & sheltered cove reeds (Mace's bay, Coastal Port, Lighthouse, Southern Harbor & central coast)
+  const bayCenters: [number, number, number][] = [
+    [0, 560, 210],      // Mace's Sanctuary southern bay
+    [350, 410, 180],    // Coastal Port Village shore
+    [-520, 1520, 180],  // Lighthouse cove
+    [1080, 1740, 210],  // Southern Archipelago Harbor
+    [0, -40, 960],      // Central continent shoreline ring
+  ];
+
+  for (let attempt = 0; attempt < (maxStones + maxReeds) * 5 && (stoneMatrices.length < maxStones || reedMatrices.length < maxReeds); attempt++) {
+    const bc = bayCenters[attempt % bayCenters.length];
+    const ang = rnd() * Math.PI * 2;
+    const rad = bc[2] * (0.35 + rnd() * 0.72);
+    const x = bc[0] + Math.cos(ang) * rad;
+    const z = bc[1] + Math.sin(ang) * rad;
+    const h = heightAt(x, z);
+
+    if (stoneMatrices.length < maxStones && h > -0.95 && h < 2.55) {
+      const sc = 0.55 + rnd() * 2.15;
+      dummy.position.set(x, h + sc * 0.12, z);
+      dummy.rotation.set((rnd() - 0.5) * 0.28, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.28);
+      dummy.scale.set(sc * (0.8 + rnd() * 0.55), sc * (0.55 + rnd() * 0.45), sc * (0.8 + rnd() * 0.55));
+      dummy.updateMatrix();
+      stoneMatrices.push(dummy.matrix.clone());
+    } else if (reedMatrices.length < maxReeds && h > 0.12 && h < 1.95 && attempt % bayCenters.length < 4) {
+      const sc = 0.85 + rnd() * 0.65;
+      dummy.position.set(x, h - 0.08, z);
+      dummy.rotation.set(0, rnd() * Math.PI * 2, 0);
+      dummy.scale.set(sc, sc * (0.85 + rnd() * 0.35), sc);
+      dummy.updateMatrix();
+      reedMatrices.push(dummy.matrix.clone());
+    }
+  }
+
+  if (stoneMatrices.length > 0) {
+    const stoneMesh = new THREE.InstancedMesh(stoneGeo, stoneMat, stoneMatrices.length);
+    for (let i = 0; i < stoneMatrices.length; i++) stoneMesh.setMatrixAt(i, stoneMatrices[i]);
+    stoneMesh.instanceMatrix.needsUpdate = true;
+    stoneMesh.castShadow = !isMobile;
+    stoneMesh.receiveShadow = true;
+    stoneMesh.computeBoundingSphere();
+    out.push(stoneMesh);
+  }
+
+  if (reedMatrices.length > 0) {
+    const reedGeo = buildReedClumpGeometry(rnd);
+    const reedMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    reedMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = shared.uTime;
+      shader.uniforms.uCam = shared.uCam;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>\nuniform float uTime;\nuniform vec3 uCam;`)
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          #ifdef USE_INSTANCING
+            vec3 rO = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+          #else
+            vec3 rO = vec3(0.0);
+          #endif
+          float rH = max(transformed.y, 0.0);
+          float rGust = sin(uTime * 1.7 + rO.x * 0.11 + rO.z * 0.08) * 0.65 + sin(uTime * 3.5 + rO.x * 0.29) * 0.25 + 0.25;
+          transformed.x += rGust * 0.14 * rH * rH;
+          transformed.z += rGust * 0.08 * rH * rH;
+          vec2 rHd = rO.xz - uCam.xz;
+          transformed.y -= max(0.0, dot(rHd, rHd) - 129600.0) * 0.000024;`,
+        );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <normal_fragment_begin>',
+        `#include <normal_fragment_begin>
+        normal = normalize(vNormal);`,
+      );
+    };
+    reedMat.customProgramCacheKey = () => 'tython-shore-reeds-v1';
+    protectCustomShaderMaterial(reedMat);
+
+    const reedMesh = new THREE.InstancedMesh(reedGeo, reedMat, reedMatrices.length);
+    for (let i = 0; i < reedMatrices.length; i++) reedMesh.setMatrixAt(i, reedMatrices[i]);
+    reedMesh.instanceMatrix.needsUpdate = true;
+    reedMesh.castShadow = false;
+    reedMesh.receiveShadow = false;
+    reedMesh.userData.noShadow = true;
+    reedMesh.computeBoundingSphere();
+    out.push(reedMesh);
+  }
+
+  return out;
 }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { assetUrl } from '../core/assetUrl';
 import { clamp, lerp } from '../core/math';
 import { protectCustomShaderObject } from './fotgModels';
@@ -731,7 +732,9 @@ export class ThrawnSkin {
   private bodyPivot = new THREE.Group();
   private saberPivot = new THREE.Group();
   private holoRings: THREE.Mesh[] = [];
-  private holoMats: THREE.MeshBasicMaterial[] = [];
+  private holoRingMats: THREE.MeshBasicMaterial[] = [];
+  private holoSolidMat: THREE.MeshBasicMaterial | null = null;
+  private holoWireMat: THREE.MeshBasicMaterial | null = null;
   readonly hologram: boolean;
   readonly admiralUniformOnly: boolean;
 
@@ -775,7 +778,7 @@ export class ThrawnSkin {
           side: THREE.DoubleSide,
           depthWrite: false,
         });
-        this.holoMats.push(mat);
+        this.holoRingMats.push(mat);
         const r = new THREE.Mesh(new THREE.RingGeometry(0.55 + i * 0.28, 0.64 + i * 0.28, 28).rotateX(-Math.PI * 0.5), mat);
         r.position.y = 0.04 + i * 0.02;
         this.group.add(r);
@@ -809,17 +812,24 @@ export class ThrawnSkin {
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-      this.holoMats.push(holoSolid, holoWire);
+      this.holoSolidMat = holoSolid;
+      this.holoWireMat = holoWire;
+      const origMeshes: THREE.Mesh[] = [];
       model.traverse((obj) => {
         const m = obj as THREE.Mesh;
-        if (!m.isMesh) return;
+        if (m.isMesh) origMeshes.push(m);
+      });
+      for (let i = 0; i < origMeshes.length; i++) {
+        const m = origMeshes[i];
         m.castShadow = false;
         m.receiveShadow = false;
         m.material = holoSolid;
         const wireClone = new THREE.Mesh(m.geometry, holoWire);
         wireClone.scale.setScalar(1.006);
+        wireClone.castShadow = false;
+        wireClone.receiveShadow = false;
         m.add(wireClone);
-      });
+      }
     }
     protectCustomShaderObject(model);
     this.bodyPivot.add(model);
@@ -832,9 +842,12 @@ export class ThrawnSkin {
       this.bodyPivot.rotation.y = Math.sin(time * 0.55) * 0.14;
       for (let i = 0; i < this.holoRings.length; i++) {
         this.holoRings[i].rotation.z += dt * (i === 0 ? 1.2 : -0.8);
+        if (this.holoRingMats[i]) {
+          this.holoRingMats[i].opacity = (i === 0 ? 0.62 : 0.36) * flicker;
+        }
       }
-      if (this.holoMats[2]) this.holoMats[2].opacity = 0.38 * flicker;
-      if (this.holoMats[3]) this.holoMats[3].opacity = 0.24 * flicker;
+      if (this.holoSolidMat) this.holoSolidMat.opacity = 0.38 * flicker;
+      if (this.holoWireMat) this.holoWireMat.opacity = 0.24 * flicker;
       return;
     }
 
@@ -980,85 +993,950 @@ export class DroidEnemySkin {
   private motion: RigidMotion;
 }
 
-interface BirdAgent {
-  group: THREE.Group;
-  wingL: THREE.Mesh;
-  wingR: THREE.Mesh;
-  center: THREE.Vector3;
-  radius: number;
-  alt: number;
-  angle: number;
-  speed: number;
-  flapPhase: number;
+// -----------------------------------------------------------------------------
+// Tython Realistic Wildlife Helpers (ASCII-safe, shared geometries, zero lights)
+// -----------------------------------------------------------------------------
+
+function prepWildlifePart(
+  geo: THREE.BufferGeometry,
+  colorFn: (x: number, y: number, z: number, out: THREE.Color) => void,
+): THREE.BufferGeometry {
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  if (g.attributes.uv) g.deleteAttribute('uv');
+  g.computeVertexNormals();
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  const cols = new Float32Array(pos.count * 3);
+  const c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    colorFn(pos.getX(i), pos.getY(i), pos.getZ(i), c);
+    cols[i * 3] = c.r;
+    cols[i * 3 + 1] = c.g;
+    cols[i * 3 + 2] = c.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  return g;
 }
 
-/** Flapping seabirds & Tythonian hawk-bats soaring above cliffs, forests, and temple spires. */
+function buildAirfoilSegmentGeo(
+  side: 1 | -1,
+  span: number,
+  rootChord: number,
+  tipChord: number,
+  sweepZ: number,
+  rootThick: number,
+  tipThick: number,
+  curlY: number,
+  dorsalCol: THREE.Color,
+  ventralCol: THREE.Color,
+  tipCol: THREE.Color,
+  tipStartU: number,
+): THREE.BufferGeometry {
+  const stations = 5;
+  const ringPts = 6; // LE, upper-front, upper-back, TE, lower-back, lower-front
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const ring: THREE.Vector3[][] = [];
+  const ringCols: THREE.Color[][] = [];
+
+  for (let s = 0; s <= stations; s++) {
+    const u = s / stations;
+    const x = side * u * span;
+    const chord = lerp(rootChord, tipChord, Math.pow(u, 0.85));
+    const thick = lerp(rootThick, tipThick, u);
+    const zLead = 0.10 - sweepZ * Math.pow(u, 1.15);
+    const yOff = curlY * u * u;
+
+    // 6 airfoil profile vertices around chord from leading edge (zLead) to trailing edge (zLead - chord)
+    const pts = [
+      new THREE.Vector3(x, yOff + thick * 0.08, zLead),
+      new THREE.Vector3(x, yOff + thick * 0.92, zLead - chord * 0.28),
+      new THREE.Vector3(x, yOff + thick * 0.45, zLead - chord * 0.68),
+      new THREE.Vector3(x, yOff - thick * 0.04, zLead - chord),
+      new THREE.Vector3(x, yOff - thick * 0.16, zLead - chord * 0.64),
+      new THREE.Vector3(x, yOff - thick * 0.22, zLead - chord * 0.26),
+    ];
+
+    const tipBlend = tipStartU < 1 ? clamp((u - tipStartU) / (1 - tipStartU), 0, 1) : 0;
+    const topC = dorsalCol.clone().lerp(tipCol, tipBlend);
+    const botC = ventralCol.clone().lerp(tipCol, tipBlend * 0.82);
+    const leC = topC.clone().lerp(botC, 0.35);
+    const cols = [leC, topC, topC, topC.clone().lerp(botC, 0.5), botC, botC];
+
+    ring.push(pts);
+    ringCols.push(cols);
+  }
+
+  const pushTri = (
+    a: THREE.Vector3, ca: THREE.Color,
+    b: THREE.Vector3, cb: THREE.Color,
+    c: THREE.Vector3, cc: THREE.Color,
+  ) => {
+    positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+    colors.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, cc.r, cc.g, cc.b);
+  };
+
+  for (let s = 0; s < stations; s++) {
+    const r0 = ring[s];
+    const r1 = ring[s + 1];
+    const c0 = ringCols[s];
+    const c1 = ringCols[s + 1];
+    for (let k = 0; k < ringPts; k++) {
+      const kn = (k + 1) % ringPts;
+      if (side > 0) {
+        pushTri(r0[k], c0[k], r1[k], c1[k], r1[kn], c1[kn]);
+        pushTri(r0[k], c0[k], r1[kn], c1[kn], r0[kn], c0[kn]);
+      } else {
+        pushTri(r0[k], c0[k], r1[kn], c1[kn], r1[k], c1[k]);
+        pushTri(r0[k], c0[k], r0[kn], c0[kn], r1[kn], c1[kn]);
+      }
+    }
+  }
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+interface BirdSpeciesGeos {
+  body: THREE.BufferGeometry;
+  innerL: THREE.BufferGeometry;
+  innerR: THREE.BufferGeometry;
+  outerL: THREE.BufferGeometry;
+  outerR: THREE.BufferGeometry;
+}
+
+function buildBirdSpeciesGeos(
+  breastColHex: number,
+  backColHex: number,
+  wingTipHex: number,
+  beakHex: number,
+): BirdSpeciesGeos {
+  const breastC = new THREE.Color(breastColHex);
+  const backC = new THREE.Color(backColHex);
+  const tipC = new THREE.Color(wingTipHex);
+  const beakC = new THREE.Color(beakHex);
+  const eyeC = new THREE.Color(0x16181c);
+
+  const parts: THREE.BufferGeometry[] = [];
+
+  // 1. Streamlined avian torso (Lathe rotated so +Y maps to +Z forward)
+  const profile = [
+    new THREE.Vector2(0.004, -0.44),
+    new THREE.Vector2(0.055, -0.34),
+    new THREE.Vector2(0.115, -0.14),
+    new THREE.Vector2(0.155, 0.08),
+    new THREE.Vector2(0.145, 0.24),
+    new THREE.Vector2(0.095, 0.37),
+    new THREE.Vector2(0.055, 0.44),
+  ];
+  const torso = new THREE.LatheGeometry(profile, 9);
+  torso.rotateX(Math.PI * 0.5);
+  torso.scale(0.84, 0.72, 1.0);
+  parts.push(
+    prepWildlifePart(torso, (_x, y, _z, out) => {
+      const topMix = smooth01((y + 0.09) / 0.18);
+      out.copy(breastC).lerp(backC, topMix * 0.92);
+    }),
+  );
+
+  // 2. Sculpted head
+  const head = new THREE.SphereGeometry(0.082, 8, 6);
+  head.scale(0.86, 0.84, 1.24);
+  head.translate(0, 0.068, 0.48);
+  parts.push(
+    prepWildlifePart(head, (_x, y, _z, out) => {
+      const cap = smooth01((y - 0.06) / 0.08);
+      out.copy(breastC).lerp(backC, cap * 0.85);
+    }),
+  );
+
+  // 3. Curved hooked raptor / gull beak (2 segments)
+  const beakBase = new THREE.ConeGeometry(0.036, 0.14, 6);
+  beakBase.rotateX(Math.PI * 0.5 + 0.10);
+  beakBase.translate(0, 0.055, 0.61);
+  parts.push(prepWildlifePart(beakBase, (_x, _y, _z, out) => out.copy(beakC)));
+
+  const beakTip = new THREE.ConeGeometry(0.02, 0.085, 5);
+  beakTip.rotateX(Math.PI * 0.5 + 0.48);
+  beakTip.translate(0, 0.032, 0.68);
+  parts.push(prepWildlifePart(beakTip, (_x, _y, _z, out) => out.copy(beakC).multiplyScalar(0.82)));
+
+  // Small dark eye beads
+  for (const s of [-1, 1]) {
+    const eye = new THREE.SphereGeometry(0.015, 5, 4);
+    eye.translate(s * 0.058, 0.086, 0.525);
+    parts.push(prepWildlifePart(eye, (_x, _y, _z, out) => out.copy(eyeC)));
+  }
+
+  // 4. Feathered tail fan (tapered wide wedge)
+  const tail = new THREE.BoxGeometry(0.28, 0.018, 0.44, 3, 1, 2);
+  const tPos = tail.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < tPos.count; i++) {
+    const x = tPos.getX(i);
+    const z = tPos.getZ(i);
+    const tBack = clamp((-z + 0.22) / 0.44, 0, 1); // 0 at rump, 1 at trailing fan edge
+    tPos.setX(i, x * lerp(0.32, 1.38, tBack));
+    tPos.setY(i, tPos.getY(i) * lerp(1.0, 0.45, tBack) - tBack * 0.02 + Math.abs(x) * 0.06);
+  }
+  tail.translate(0, 0.01, -0.56);
+  parts.push(
+    prepWildlifePart(tail, (_x, _y, z, out) => {
+      const band = smooth01((-z - 0.58) / 0.18);
+      out.copy(backC).lerp(tipC, band * 0.85);
+    }),
+  );
+
+  const body = mergeGeometries(parts)!;
+  const innerL = buildAirfoilSegmentGeo(1, 0.68, 0.36, 0.27, 0.12, 0.046, 0.028, 0.01, backC, breastC, tipC, 0.86);
+  const innerR = buildAirfoilSegmentGeo(-1, 0.68, 0.36, 0.27, 0.12, 0.046, 0.028, 0.01, backC, breastC, tipC, 0.86);
+  const outerL = buildAirfoilSegmentGeo(1, 0.78, 0.27, 0.055, 0.34, 0.026, 0.008, 0.055, backC, breastC, tipC, 0.32);
+  const outerR = buildAirfoilSegmentGeo(-1, 0.78, 0.27, 0.055, 0.34, 0.026, 0.008, 0.055, backC, breastC, tipC, 0.32);
+
+  return { body, innerL, innerR, outerL, outerR };
+}
+
+interface BirdAgent {
+  group: THREE.Group;
+  bodyMesh: THREE.Mesh;
+  innerL: THREE.Group;
+  innerR: THREE.Group;
+  outerL: THREE.Mesh;
+  outerR: THREE.Mesh;
+  center: THREE.Vector3;
+  radiusX: number;
+  radiusZ: number;
+  lobeAmp: number;
+  lobePhase: number;
+  precessSpeed: number;
+  driftPhase: number;
+  alt: number;
+  altAmp: number;
+  altFreq: number;
+  dipFreq: number;
+  dipPhase: number;
+  dipDepth: number;
+  angle0: number;
+  angSpeed: number;
+  flapPhase: number;
+  glideDihedral: number;
+  mode: 'glide' | 'flap';
+  modeTimer: number;
+  flapBlend: number;
+  beatClock: number;
+  beatFreq: number;
+  glideMin: number;
+  glideMax: number;
+  flapMin: number;
+  flapMax: number;
+}
+
+/** Realistic soaring and gliding coastal gulls, ospreys, and highland hawks above Tython bays, cliffs, rivers, and canopies. */
 export class TythonBirdFlock {
   readonly group = new THREE.Group();
   private birds: BirdAgent[] = [];
 
   constructor(count: number, anchors: THREE.Vector3[], rng: () => number) {
-    const bodyGeo = new THREE.ConeGeometry(0.16, 0.95, 5).rotateX(Math.PI * 0.5);
-    const wingGeo = new THREE.BoxGeometry(1.15, 0.04, 0.36);
-    wingGeo.translate(0.55, 0, 0);
-    const wingGeoR = new THREE.BoxGeometry(1.15, 0.04, 0.36);
-    wingGeoR.translate(-0.55, 0, 0);
+    const birdMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.74,
+      metalness: 0.03,
+      side: THREE.DoubleSide,
+    });
 
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xdce4ec, roughness: 0.65, metalness: 0.05 });
-    const wingMat = new THREE.MeshStandardMaterial({ color: 0x4a5566, roughness: 0.72, metalness: 0.05 });
+    // 3 distinct organic avian species: coastal gull, Tythonian osprey, highland hawk
+    const species: BirdSpeciesGeos[] = [
+      buildBirdSpeciesGeos(0xf0f4f8, 0x8ea0b2, 0x222830, 0xe8ae38), // Coastal gull
+      buildBirdSpeciesGeos(0xece7dc, 0x4b3c30, 0x1e1c1a, 0x3b3836), // Tythonian osprey
+      buildBirdSpeciesGeos(0xe5d6bc, 0x7a4e32, 0x2b1d14, 0x5c4a2e), // Highland hawk
+    ];
 
     for (let i = 0; i < count; i++) {
+      const sp = species[i % species.length];
       const g = new THREE.Group();
-      const body = new THREE.Mesh(bodyGeo, bodyMat);
-      const wingL = new THREE.Mesh(wingGeo, wingMat);
-      const wingR = new THREE.Mesh(wingGeoR, wingMat);
-      g.add(body, wingL, wingR);
-      const sc = 0.85 + rng() * 0.55;
+      g.rotation.order = 'YXZ';
+
+      const bodyMesh = new THREE.Mesh(sp.body, birdMat);
+
+      const innerL = new THREE.Group();
+      innerL.position.set(0.09, 0.04, 0.08);
+      const innerMeshL = new THREE.Mesh(sp.innerL, birdMat);
+      const outerL = new THREE.Mesh(sp.outerL, birdMat);
+      outerL.position.set(0.66, 0.01, -0.10);
+      innerL.add(innerMeshL, outerL);
+
+      const innerR = new THREE.Group();
+      innerR.position.set(-0.09, 0.04, 0.08);
+      const innerMeshR = new THREE.Mesh(sp.innerR, birdMat);
+      const outerR = new THREE.Mesh(sp.outerR, birdMat);
+      outerR.position.set(-0.66, 0.01, -0.10);
+      innerR.add(innerMeshR, outerR);
+
+      g.add(bodyMesh, innerL, innerR);
+
+      const sc = 0.88 + rng() * 0.52;
       g.scale.setScalar(sc);
       this.group.add(g);
 
       const anchor = anchors[i % anchors.length];
+      const dirSign = rng() < 0.5 ? 1 : -1;
+      const startGlide = rng() < 0.68;
       this.birds.push({
         group: g,
-        wingL,
-        wingR,
+        bodyMesh,
+        innerL,
+        innerR,
+        outerL,
+        outerR,
         center: anchor.clone(),
-        radius: 42 + rng() * 95,
-        alt: 28 + rng() * 68,
-        angle: rng() * Math.PI * 2,
-        speed: (0.22 + rng() * 0.25) * (i % 2 === 0 ? 1 : -1),
+        radiusX: 46 + rng() * 115,
+        radiusZ: 38 + rng() * 105,
+        lobeAmp: 12 + rng() * 34,
+        lobePhase: rng() * Math.PI * 2,
+        precessSpeed: (0.014 + rng() * 0.022) * -dirSign,
+        driftPhase: rng() * Math.PI * 2,
+        alt: 18 + rng() * 58,
+        altAmp: 4.5 + rng() * 8.5,
+        altFreq: 0.22 + rng() * 0.28,
+        dipFreq: 0.08 + rng() * 0.11,
+        dipPhase: rng() * Math.PI * 2,
+        dipDepth: 7 + rng() * 14,
+        angle0: rng() * Math.PI * 2,
+        angSpeed: (0.14 + rng() * 0.15) * dirSign,
         flapPhase: rng() * Math.PI * 2,
+        glideDihedral: 0.09 + rng() * 0.08,
+        mode: startGlide ? 'glide' : 'flap',
+        modeTimer: startGlide ? 2.5 + rng() * 5.0 : 0.8 + rng() * 1.4,
+        flapBlend: startGlide ? 0 : 1,
+        beatClock: rng(),
+        beatFreq: 2.5 + rng() * 1.1,
+        glideMin: 3.4,
+        glideMax: 7.8,
+        flapMin: 1.15,
+        flapMax: 2.15,
       });
     }
   }
 
+  private samplePath(b: BirdAgent, t: number, out: THREE.Vector3): void {
+    const a = b.angle0 + t * b.angSpeed;
+    const p = b.driftPhase + t * b.precessSpeed;
+    const cosP = Math.cos(p);
+    const sinP = Math.sin(p);
+    const lx = Math.cos(a) * b.radiusX + Math.sin(a * 2 + b.lobePhase) * b.lobeAmp;
+    const lz = Math.sin(a) * b.radiusZ;
+    const x = b.center.x + lx * cosP - lz * sinP;
+    const z = b.center.z + lx * sinP + lz * cosP;
+    const thermal = Math.sin(t * b.altFreq + b.flapPhase) * b.altAmp;
+    const dipWave = Math.sin(t * b.dipFreq + b.dipPhase);
+    const dip = dipWave > 0.72 ? -Math.pow((dipWave - 0.72) / 0.28, 2) * b.dipDepth : 0;
+    const y = Math.max(5.5, b.center.y + b.alt + thermal + dip);
+    out.set(x, y, z);
+  }
+
+  private readonly _p0 = new THREE.Vector3();
+  private readonly _p1 = new THREE.Vector3();
+  private readonly _p2 = new THREE.Vector3();
+
   update(dt: number, elapsed: number): void {
+    const eps = 0.09;
+    const blendStep = clamp(dt * 4.5, 0, 1);
+
     for (let i = 0; i < this.birds.length; i++) {
       const b = this.birds[i];
-      b.angle += b.speed * dt;
-      const x = b.center.x + Math.cos(b.angle) * b.radius;
-      const z = b.center.z + Math.sin(b.angle) * b.radius;
-      const y = b.center.y + b.alt + Math.sin(elapsed * 0.9 + b.flapPhase) * 4.5;
-      b.group.position.set(x, y, z);
+      this.samplePath(b, elapsed, this._p0);
+      this.samplePath(b, elapsed + eps, this._p1);
+      this.samplePath(b, elapsed + eps * 2, this._p2);
 
-      const tx = -Math.sin(b.angle) * Math.sign(b.speed);
-      const tz = Math.cos(b.angle) * Math.sign(b.speed);
-      b.group.rotation.y = Math.atan2(tx, tz);
-      b.group.rotation.z = -Math.sign(b.speed) * 0.24;
+      const vx0 = (this._p1.x - this._p0.x) / eps;
+      const vy0 = (this._p1.y - this._p0.y) / eps;
+      const vz0 = (this._p1.z - this._p0.z) / eps;
+      const vx1 = (this._p2.x - this._p1.x) / eps;
+      const vz1 = (this._p2.z - this._p1.z) / eps;
 
-      const flap = Math.sin(elapsed * 7.8 + b.flapPhase) * 0.52;
-      b.wingL.rotation.z = flap;
-      b.wingR.rotation.z = -flap;
+      const hSpd = Math.hypot(vx0, vz0) || 1;
+      const yaw0 = Math.atan2(vx0, vz0);
+      const yaw1 = Math.atan2(vx1, vz1);
+      let dYaw = yaw1 - yaw0;
+      if (dYaw > Math.PI) dYaw -= Math.PI * 2;
+      if (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      const turnRate = dYaw / eps;
+
+      // Intermittent soaring-and-gliding state machine (3-5 wingbeats interleaved with long thermal glides)
+      b.modeTimer -= dt;
+      if (b.modeTimer <= 0) {
+        const pseudoRnd = Math.abs(Math.sin(elapsed * 3.17 + i * 1.91 + b.flapPhase));
+        if (b.mode === 'glide') {
+          b.mode = 'flap';
+          b.beatClock = 0;
+          b.modeTimer = lerp(b.flapMin, b.flapMax, pseudoRnd);
+        } else {
+          b.mode = 'glide';
+          const climbShorten = vy0 > 1.2 ? 0.55 : 1.0;
+          b.modeTimer = lerp(b.glideMin, b.glideMax, pseudoRnd) * climbShorten;
+        }
+      }
+
+      b.flapBlend = lerp(b.flapBlend, b.mode === 'flap' ? 1 : 0, blendStep);
+      if (b.flapBlend > 0.01) {
+        b.beatClock += dt * b.beatFreq;
+      }
+
+      const glideInner = b.glideDihedral + Math.sin(elapsed * 1.35 + b.flapPhase) * 0.032;
+      const glideOuter = -0.10 + Math.sin(elapsed * 1.85 + b.flapPhase) * 0.028;
+
+      const phase = b.beatClock * Math.PI * 2;
+      const stroke = Math.sin(phase) - 0.22 * Math.sin(phase * 2);
+      const flapInner = 0.08 + stroke * 0.54;
+      const flapOuter = -0.18 + Math.sin(phase - 0.95) * 0.48;
+
+      const innerAng = lerp(glideInner, flapInner, b.flapBlend);
+      const outerAng = lerp(glideOuter, flapOuter, b.flapBlend);
+
+      b.innerL.rotation.z = innerAng;
+      b.innerR.rotation.z = -innerAng;
+      b.outerL.rotation.z = outerAng;
+      b.outerR.rotation.z = -outerAng;
+      b.bodyMesh.position.y = -stroke * 0.045 * b.flapBlend;
+
+      b.group.position.copy(this._p0);
+      b.group.rotation.y = yaw0;
+      b.group.rotation.x = clamp(-Math.atan2(vy0, hSpd), -0.44, 0.36);
+      b.group.rotation.z = clamp(-turnRate * 0.58, -0.54, 0.54);
     }
   }
 }
 
+// -----------------------------------------------------------------------------
+// Realistic Swimming & Breaching Fish Schools (Coastal Bays + Highland Rivers)
+// -----------------------------------------------------------------------------
+
+export interface TythonFishRiverPath {
+  points: readonly [number, number][];
+  width: number;
+}
+
+export interface TythonFishBaySpec {
+  center: THREE.Vector3;
+  radiusX: number;
+  radiusZ: number;
+  count: number;
+}
+
+interface FishAgent {
+  root: THREE.Group;
+  body: THREE.Mesh;
+  tailPivot: THREE.Group;
+  schoolIdx: number;
+  offsetAlong: number;
+  offsetLat: number;
+  offsetDepth: number;
+  swimPhase: number;
+  swimFreq: number;
+  leaping: boolean;
+  leapT: number;
+  leapDur: number;
+  leapHeight: number;
+  leapDist: number;
+  leapStartX: number;
+  leapStartZ: number;
+  leapDirX: number;
+  leapDirZ: number;
+  leapWaterY: number;
+  lastX: number;
+  lastZ: number;
+  lastYaw: number;
+}
+
+interface FishSchool {
+  kind: 'bay' | 'river';
+  waypoints: THREE.Vector3[];
+  pathT: number;
+  speed: number;
+  dir: number;
+  depthPhase: number;
+  depthFreq: number;
+  minDepth: number;
+  maxDepth: number;
+  nextLeapTimer: number;
+  fishIndices: number[];
+}
+
+interface FishSplash {
+  ring: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  active: boolean;
+  age: number;
+  dur: number;
+}
+
+function buildFishSpeciesGeos(
+  dorsalHex: number,
+  flankHex: number,
+  bellyHex: number,
+  finHex: number,
+): { body: THREE.BufferGeometry; tail: THREE.BufferGeometry } {
+  const dorsalC = new THREE.Color(dorsalHex);
+  const flankC = new THREE.Color(flankHex);
+  const bellyC = new THREE.Color(bellyHex);
+  const finC = new THREE.Color(finHex);
+  const eyeC = new THREE.Color(0x101418);
+
+  const bodyParts: THREE.BufferGeometry[] = [];
+
+  // Streamlined fusiform torso (+Z = nose, -Z = caudal peduncle)
+  const profile = [
+    new THREE.Vector2(0.018, -0.22),
+    new THREE.Vector2(0.055, -0.10),
+    new THREE.Vector2(0.095, 0.04),
+    new THREE.Vector2(0.105, 0.16),
+    new THREE.Vector2(0.082, 0.27),
+    new THREE.Vector2(0.036, 0.34),
+    new THREE.Vector2(0.004, 0.37),
+  ];
+  const fuselage = new THREE.LatheGeometry(profile, 10);
+  fuselage.rotateX(Math.PI * 0.5);
+  fuselage.scale(0.46, 1.0, 1.0);
+  bodyParts.push(
+    prepWildlifePart(fuselage, (_x, y, _z, out) => {
+      if (y > 0.01) {
+        out.copy(flankC).lerp(dorsalC, smooth01(y / 0.095));
+      } else {
+        out.copy(flankC).lerp(bellyC, smooth01(-y / 0.095));
+      }
+    }),
+  );
+
+  // Swept dorsal fin
+  const dorsal = new THREE.ConeGeometry(0.075, 0.14, 4);
+  dorsal.scale(0.18, 1.0, 1.55);
+  dorsal.rotateX(-0.42);
+  dorsal.translate(0, 0.115, 0.02);
+  bodyParts.push(prepWildlifePart(dorsal, (_x, _y, _z, out) => out.copy(finC)));
+
+  // Paired pectoral fins
+  for (const s of [-1, 1]) {
+    const pec = new THREE.ConeGeometry(0.052, 0.12, 4);
+    pec.scale(0.22, 1.0, 0.85);
+    pec.rotateZ(s * -1.18);
+    pec.rotateY(s * -0.45);
+    pec.translate(s * 0.064, -0.025, 0.12);
+    bodyParts.push(prepWildlifePart(pec, (_x, _y, _z, out) => out.copy(finC).lerp(bellyC, 0.35)));
+  }
+
+  // Dark eyes near snout
+  for (const s of [-1, 1]) {
+    const eye = new THREE.SphereGeometry(0.014, 5, 4);
+    eye.translate(s * 0.034, 0.026, 0.255);
+    bodyParts.push(prepWildlifePart(eye, (_x, _y, _z, out) => out.copy(eyeC)));
+  }
+
+  // Articulated rear caudal peduncle + forked V-shaped tail fin (pivots at z = 0)
+  const tailParts: THREE.BufferGeometry[] = [];
+  const ped = new THREE.ConeGeometry(0.034, 0.12, 6);
+  ped.rotateX(-Math.PI * 0.5);
+  ped.scale(0.45, 1.1, 1.0);
+  ped.translate(0, 0, -0.05);
+  tailParts.push(prepWildlifePart(ped, (_x, y, _z, out) => out.copy(flankC).lerp(dorsalC, smooth01((y + 0.03) / 0.06))));
+
+  for (const lobe of [-1, 1]) {
+    const fin = new THREE.ConeGeometry(0.048, 0.19, 4);
+    fin.scale(0.16, 1.0, 0.88);
+    fin.rotateX(-Math.PI * 0.5 + lobe * 0.52);
+    fin.translate(0, lobe * 0.048, -0.145);
+    tailParts.push(prepWildlifePart(fin, (_x, _y, _z, out) => out.copy(finC)));
+  }
+
+  return {
+    body: mergeGeometries(bodyParts)!,
+    tail: mergeGeometries(tailParts)!,
+  };
+}
+
+/** Realistic swimming and occasionally breaching coastal bay mullet and highland river trout schools on Tython. */
+export class TythonFishSchools {
+  readonly group = new THREE.Group();
+  private fish: FishAgent[] = [];
+  private schools: FishSchool[] = [];
+  private splashes: FishSplash[] = [];
+  private splashCursor = 0;
+
+  constructor(
+    bays: readonly TythonFishBaySpec[],
+    rivers: readonly TythonFishRiverPath[],
+    private heightAt: (x: number, z: number) => number,
+    isMobile: boolean,
+    rng: () => number,
+  ) {
+    const coastalMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.22,
+      metalness: 0.42,
+      side: THREE.DoubleSide,
+    });
+    const riverMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.28,
+      metalness: 0.26,
+      side: THREE.DoubleSide,
+    });
+
+    const coastalGeo = buildFishSpeciesGeos(0x165e76, 0xb8dde8, 0xeef7fa, 0x7cb8c8);
+    const riverGeo = buildFishSpeciesGeos(0x475a2b, 0xc2a866, 0xf0e4c8, 0x9b8648);
+
+    // 1. Coastal bay schools (organic looping ribbons strictly over shallow turquoise water)
+    const bayLimit = isMobile ? Math.min(4, bays.length) : bays.length;
+    for (let bi = 0; bi < bayLimit; bi++) {
+      const b = bays[bi];
+      const wps: THREE.Vector3[] = [];
+      const steps = 28;
+      for (let s = 0; s < steps; s++) {
+        const a = (s / steps) * Math.PI * 2;
+        let wx = b.center.x + Math.cos(a) * b.radiusX + Math.sin(a * 2) * b.radiusX * 0.18;
+        let wz = b.center.z + Math.sin(a) * b.radiusZ;
+        // Nudge toward bay center if too shallow so fish never clip dry beach sand
+        for (let k = 0; k < 5 && this.heightAt(wx, wz) > -1.35; k++) {
+          wx = lerp(wx, b.center.x, 0.28);
+          wz = lerp(wz, b.center.z, 0.28);
+        }
+        wps.push(new THREE.Vector3(wx, 0, wz));
+      }
+
+      const schoolIdx = this.schools.length;
+      const count = isMobile ? Math.max(6, Math.round(b.count * 0.55)) : b.count;
+      const fishIndices: number[] = [];
+
+      for (let f = 0; f < count; f++) {
+        const root = new THREE.Group();
+        root.rotation.order = 'YXZ';
+        const body = new THREE.Mesh(coastalGeo.body, coastalMat);
+        const tailPivot = new THREE.Group();
+        tailPivot.position.set(0, 0, -0.21);
+        const tailMesh = new THREE.Mesh(coastalGeo.tail, coastalMat);
+        tailPivot.add(tailMesh);
+        root.add(body, tailPivot);
+
+        const sc = 0.85 + rng() * 0.65;
+        root.scale.setScalar(sc);
+        this.group.add(root);
+
+        const idx = this.fish.length;
+        fishIndices.push(idx);
+        this.fish.push({
+          root,
+          body,
+          tailPivot,
+          schoolIdx,
+          offsetAlong: (f / count - 0.5) * 0.12 + (rng() - 0.5) * 0.025,
+          offsetLat: (rng() - 0.5) * 5.2,
+          offsetDepth: (rng() - 0.5) * 0.45,
+          swimPhase: rng() * Math.PI * 2,
+          swimFreq: 6.2 + rng() * 2.4,
+          leaping: false,
+          leapT: 0,
+          leapDur: 0.85,
+          leapHeight: 1.2,
+          leapDist: 2.8,
+          leapStartX: 0,
+          leapStartZ: 0,
+          leapDirX: 0,
+          leapDirZ: 1,
+          leapWaterY: 0,
+          lastX: b.center.x,
+          lastZ: b.center.z,
+          lastYaw: 0,
+        });
+      }
+
+      this.schools.push({
+        kind: 'bay',
+        waypoints: wps,
+        pathT: rng(),
+        speed: 0.011 + rng() * 0.008,
+        dir: rng() < 0.5 ? 1 : -1,
+        depthPhase: rng() * Math.PI * 2,
+        depthFreq: 0.07 + rng() * 0.06,
+        minDepth: 0.36,
+        maxDepth: 2.15,
+        nextLeapTimer: 2.5 + rng() * 5.5,
+        fishIndices,
+      });
+    }
+
+    // 2. Highland river trout schools swimming along TYTHON_RIVERS
+    for (let ri = 0; ri < rivers.length; ri++) {
+      const rv = rivers[ri];
+      if (rv.points.length < 2) continue;
+      const curve = new THREE.CatmullRomCurve3(rv.points.map(([x, z]) => new THREE.Vector3(x, 0, z)));
+      const sampled = curve.getPoints(36);
+      const riverSchools = isMobile ? 1 : 2;
+      for (let rs = 0; rs < riverSchools; rs++) {
+        const schoolIdx = this.schools.length;
+        const count = isMobile ? 6 : 9;
+        const fishIndices: number[] = [];
+
+        for (let f = 0; f < count; f++) {
+          const root = new THREE.Group();
+          root.rotation.order = 'YXZ';
+          const body = new THREE.Mesh(riverGeo.body, riverMat);
+          const tailPivot = new THREE.Group();
+          tailPivot.position.set(0, 0, -0.21);
+          const tailMesh = new THREE.Mesh(riverGeo.tail, riverMat);
+          tailPivot.add(tailMesh);
+          root.add(body, tailPivot);
+
+          const sc = 0.72 + rng() * 0.42;
+          root.scale.setScalar(sc);
+          this.group.add(root);
+
+          const idx = this.fish.length;
+          fishIndices.push(idx);
+          this.fish.push({
+            root,
+            body,
+            tailPivot,
+            schoolIdx,
+            offsetAlong: (f / count - 0.5) * 0.055 + (rng() - 0.5) * 0.012,
+            offsetLat: (rng() - 0.5) * Math.min(rv.width * 0.55, 5.0),
+            offsetDepth: (rng() - 0.5) * 0.16,
+            swimPhase: rng() * Math.PI * 2,
+            swimFreq: 7.4 + rng() * 2.2,
+            leaping: false,
+            leapT: 0,
+            leapDur: 0.75,
+            leapHeight: 0.95,
+            leapDist: 2.2,
+            leapStartX: 0,
+            leapStartZ: 0,
+            leapDirX: 0,
+            leapDirZ: 1,
+            leapWaterY: 0.4,
+            lastX: sampled[0].x,
+            lastZ: sampled[0].z,
+            lastYaw: 0,
+          });
+        }
+
+        this.schools.push({
+          kind: 'river',
+          waypoints: sampled,
+          pathT: 0.22 + rs * 0.42 + rng() * 0.12,
+          speed: 0.010 + rng() * 0.006,
+          dir: rs % 2 === 0 ? 1 : -1,
+          depthPhase: rng() * Math.PI * 2,
+          depthFreq: 0.11 + rng() * 0.08,
+          minDepth: 0.26,
+          maxDepth: 0.56,
+          nextLeapTimer: 4.0 + rng() * 7.0,
+          fishIndices,
+        });
+      }
+    }
+
+    // 3. Pooled expanding white splash rings for breaching silver fish (zero per-frame allocations)
+    const ringGeo = new THREE.RingGeometry(0.45, 0.78, 18);
+    ringGeo.rotateX(-Math.PI * 0.5);
+    const poolSize = isMobile ? 8 : 14;
+    for (let i = 0; i < poolSize; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xeaf8ff,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const ring = new THREE.Mesh(ringGeo, mat);
+      ring.visible = false;
+      ring.renderOrder = 3;
+      this.group.add(ring);
+      this.splashes.push({ ring, mat, active: false, age: 0, dur: 1.05 });
+    }
+  }
+
+  private spawnSplash(x: number, y: number, z: number): void {
+    const sp = this.splashes[this.splashCursor];
+    this.splashCursor = (this.splashCursor + 1) % this.splashes.length;
+    sp.active = true;
+    sp.age = 0;
+    sp.dur = 1.05;
+    sp.ring.position.set(x, y + 0.06, z);
+    sp.ring.scale.setScalar(0.32);
+    sp.mat.opacity = 0.86;
+    sp.ring.visible = true;
+  }
+
+  private samplePolyline(
+    wps: THREE.Vector3[],
+    tNorm: number,
+    closed: boolean,
+    outPos: THREE.Vector3,
+    outTan: THREE.Vector3,
+  ): void {
+    const n = wps.length;
+    if (closed) {
+      const u = ((tNorm % 1) + 1) % 1;
+      const f = u * n;
+      const i0 = Math.floor(f) % n;
+      const i1 = (i0 + 1) % n;
+      const frac = f - Math.floor(f);
+      const p0 = wps[i0];
+      const p1 = wps[i1];
+      outPos.set(lerp(p0.x, p1.x, frac), 0, lerp(p0.z, p1.z, frac));
+      outTan.set(p1.x - p0.x, 0, p1.z - p0.z).normalize();
+    } else {
+      const u = clamp(tNorm, 0.04, 0.96);
+      const f = u * (n - 1);
+      const i0 = Math.min(n - 2, Math.floor(f));
+      const i1 = i0 + 1;
+      const frac = f - i0;
+      const p0 = wps[i0];
+      const p1 = wps[i1];
+      outPos.set(lerp(p0.x, p1.x, frac), 0, lerp(p0.z, p1.z, frac));
+      outTan.set(p1.x - p0.x, 0, p1.z - p0.z).normalize();
+    }
+  }
+
+  private readonly _pos = new THREE.Vector3();
+  private readonly _tan = new THREE.Vector3();
+
+  update(dt: number, elapsed: number): void {
+    // Advance schools & schedule occasional breaching leaps
+    for (let si = 0; si < this.schools.length; si++) {
+      const sc = this.schools[si];
+      sc.pathT += sc.speed * sc.dir * dt;
+      if (sc.kind === 'bay') {
+        sc.pathT = ((sc.pathT % 1) + 1) % 1;
+      } else {
+        if (sc.pathT > 0.92) {
+          sc.pathT = 0.92;
+          sc.dir = -1;
+        } else if (sc.pathT < 0.08) {
+          sc.pathT = 0.08;
+          sc.dir = 1;
+        }
+      }
+
+      const depthWave = 0.5 + 0.5 * Math.sin(elapsed * sc.depthFreq + sc.depthPhase);
+      const schoolDepth = lerp(sc.minDepth, sc.maxDepth, depthWave);
+
+      sc.nextLeapTimer -= dt;
+      if (sc.nextLeapTimer <= 0) {
+        const pseudo = Math.abs(Math.sin(elapsed * 4.31 + si * 2.17));
+        sc.nextLeapTimer = sc.kind === 'bay' ? 3.2 + pseudo * 5.8 : 5.5 + pseudo * 7.5;
+        if (schoolDepth < 1.35 && sc.fishIndices.length > 0) {
+          const pick = sc.fishIndices[Math.floor(pseudo * sc.fishIndices.length) % sc.fishIndices.length];
+          const fa = this.fish[pick];
+          if (!fa.leaping) {
+            fa.leaping = true;
+            fa.leapT = 0;
+            fa.leapDur = 0.72 + pseudo * 0.34;
+            fa.leapHeight = sc.kind === 'bay' ? 0.95 + pseudo * 0.75 : 0.65 + pseudo * 0.45;
+            fa.leapDist = sc.kind === 'bay' ? 2.4 + pseudo * 1.4 : 1.7 + pseudo * 0.9;
+            fa.leapStartX = fa.lastX;
+            fa.leapStartZ = fa.lastZ;
+            fa.leapDirX = Math.sin(fa.lastYaw);
+            fa.leapDirZ = Math.cos(fa.lastYaw);
+            const bed = this.heightAt(fa.lastX, fa.lastZ);
+            fa.leapWaterY = sc.kind === 'bay' ? 0 : Math.max(0.18, bed + 0.85);
+            this.spawnSplash(fa.leapStartX, fa.leapWaterY, fa.leapStartZ);
+          }
+        }
+      }
+
+      const closed = sc.kind === 'bay';
+      for (let k = 0; k < sc.fishIndices.length; k++) {
+        const fa = this.fish[sc.fishIndices[k]];
+
+        if (fa.leaping) {
+          fa.leapT += dt / fa.leapDur;
+          if (fa.leapT >= 1) {
+            fa.leaping = false;
+            const endX = fa.leapStartX + fa.leapDirX * fa.leapDist;
+            const endZ = fa.leapStartZ + fa.leapDirZ * fa.leapDist;
+            this.spawnSplash(endX, fa.leapWaterY, endZ);
+          } else {
+            const u = fa.leapT;
+            const lx = fa.leapStartX + fa.leapDirX * fa.leapDist * u;
+            const lz = fa.leapStartZ + fa.leapDirZ * fa.leapDist * u;
+            const ly = fa.leapWaterY - 0.15 + 4 * fa.leapHeight * u * (1 - u);
+            const dy = 4 * fa.leapHeight * (1 - 2 * u) / fa.leapDur;
+            const dh = fa.leapDist / fa.leapDur;
+            fa.root.position.set(lx, ly, lz);
+            fa.root.rotation.y = Math.atan2(fa.leapDirX, fa.leapDirZ);
+            fa.root.rotation.x = clamp(-Math.atan2(dy, dh), -0.95, 0.95);
+            fa.root.rotation.z = Math.sin(u * Math.PI * 3) * 0.25;
+            fa.body.rotation.y = Math.sin(elapsed * 22 + fa.swimPhase) * 0.14;
+            fa.tailPivot.rotation.y = Math.sin(elapsed * 22 + fa.swimPhase - 1.1) * 0.58;
+            fa.lastX = lx;
+            fa.lastZ = lz;
+            continue;
+          }
+        }
+
+        const tFish = sc.pathT + fa.offsetAlong * sc.dir;
+        this.samplePolyline(sc.waypoints, tFish, closed, this._pos, this._tan);
+        const dirSign = sc.dir;
+        const tx = this._tan.x * dirSign;
+        const tz = this._tan.z * dirSign;
+        const latX = -tz;
+        const latZ = tx;
+
+        const drift = Math.sin(elapsed * 0.85 + fa.swimPhase) * 0.75;
+        const fx = this._pos.x + latX * (fa.offsetLat + drift);
+        const fz = this._pos.z + latZ * (fa.offsetLat + drift);
+        const bedH = this.heightAt(fx, fz);
+        const waterY = sc.kind === 'bay' ? 0 : Math.max(0.18, bedH + 0.85);
+        const desiredY = waterY - schoolDepth + fa.offsetDepth + Math.sin(elapsed * 1.3 + fa.swimPhase) * 0.08;
+        const fy = clamp(desiredY, bedH + 0.22, waterY - 0.18);
+
+        const yaw = Math.atan2(tx, tz);
+        fa.root.position.set(fx, fy, fz);
+        fa.root.rotation.y = yaw;
+        fa.root.rotation.x = Math.sin(elapsed * 1.4 + fa.swimPhase) * 0.05;
+        fa.root.rotation.z = 0;
+
+        // Sinusoidal S-wave swimming motion (head -> body -> delayed tail whip)
+        const sWave = elapsed * fa.swimFreq + fa.swimPhase;
+        fa.body.rotation.y = Math.sin(sWave) * 0.11;
+        fa.tailPivot.rotation.y = Math.sin(sWave - 1.25) * 0.46;
+
+        fa.lastX = fx;
+        fa.lastZ = fz;
+        fa.lastYaw = yaw;
+      }
+    }
+
+    // Update expanding white splash rings
+    for (let i = 0; i < this.splashes.length; i++) {
+      const sp = this.splashes[i];
+      if (!sp.active) continue;
+      sp.age += dt;
+      if (sp.age >= sp.dur) {
+        sp.active = false;
+        sp.ring.visible = false;
+        continue;
+      }
+      const u = sp.age / sp.dur;
+      const easeOut = 1 - (1 - u) * (1 - u);
+      sp.ring.scale.setScalar(0.32 + easeOut * 2.45);
+      sp.mat.opacity = (1 - u) * (1 - u) * 0.82;
+    }
+  }
+}
+
+interface StagLegRig {
+  upper: THREE.Group;
+  lower: THREE.Group;
+}
+
 interface StagAgent {
   group: THREE.Group;
-  legFL: THREE.Mesh;
-  legFR: THREE.Mesh;
-  legBL: THREE.Mesh;
-  legBR: THREE.Mesh;
+  bodyPivot: THREE.Group;
+  legFL: StagLegRig;
+  legFR: StagLegRig;
+  legBL: StagLegRig;
+  legBR: StagLegRig;
   neckPivot: THREE.Group;
   pos: THREE.Vector3;
   home: THREE.Vector3;
@@ -1069,7 +1947,178 @@ interface StagAgent {
   phase: number;
 }
 
-/** Articulated Tythonian Stags grazing peacefully in meadows and bounding away from Mace or low ships. */
+interface StagSharedGeos {
+  body: THREE.BufferGeometry;
+  neckHead: THREE.BufferGeometry;
+  antlers: THREE.BufferGeometry;
+  upperFront: THREE.BufferGeometry;
+  upperBack: THREE.BufferGeometry;
+  lowerLeg: THREE.BufferGeometry;
+}
+
+function buildStagSharedGeos(): StagSharedGeos {
+  const dorsalC = new THREE.Color(0x9a7555);
+  const flankC = new THREE.Color(0xc4a27d);
+  const bellyC = new THREE.Color(0xe8dac2);
+  const noseC = new THREE.Color(0x28221e);
+  const hoofC = new THREE.Color(0x221d1a);
+  const antlerBaseC = new THREE.Color(0xc2b398);
+  const antlerTipC = new THREE.Color(0xece4d4);
+
+  // 1. Sculpted organic torso: rounded barrel chest, slender loin, muscular haunches, short white tail
+  const bodyParts: THREE.BufferGeometry[] = [];
+  const torsoProfile = [
+    new THREE.Vector2(0.01, -0.72),
+    new THREE.Vector2(0.18, -0.64),
+    new THREE.Vector2(0.29, -0.44),
+    new THREE.Vector2(0.25, -0.14),
+    new THREE.Vector2(0.27, 0.14),
+    new THREE.Vector2(0.31, 0.38),
+    new THREE.Vector2(0.22, 0.56),
+    new THREE.Vector2(0.02, 0.64),
+  ];
+  const torso = new THREE.LatheGeometry(torsoProfile, 12);
+  torso.rotateX(Math.PI * 0.5);
+  torso.scale(0.84, 0.96, 1.0);
+  bodyParts.push(
+    prepWildlifePart(torso, (_x, y, z, out) => {
+      if (z < -0.52 && y > -0.10) {
+        out.copy(bellyC); // pale rump patch
+      } else if (y > 0.04) {
+        out.copy(flankC).lerp(dorsalC, smooth01((y - 0.04) / 0.24));
+      } else {
+        out.copy(flankC).lerp(bellyC, smooth01(-y / 0.24));
+      }
+    }),
+  );
+
+  // Sculpted shoulder blades & muscular haunches
+  for (const s of [-1, 1]) {
+    const shoulder = new THREE.SphereGeometry(0.16, 8, 6);
+    shoulder.scale(0.68, 1.18, 0.95);
+    shoulder.translate(s * 0.17, -0.02, 0.36);
+    bodyParts.push(prepWildlifePart(shoulder, (_x, y, _z, out) => out.copy(flankC).lerp(dorsalC, smooth01((y + 0.12) / 0.26))));
+
+    const haunch = new THREE.SphereGeometry(0.18, 8, 6);
+    haunch.scale(0.72, 1.24, 1.05);
+    haunch.translate(s * 0.17, -0.03, -0.42);
+    bodyParts.push(prepWildlifePart(haunch, (_x, y, _z, out) => out.copy(flankC).lerp(dorsalC, smooth01((y + 0.12) / 0.28))));
+  }
+
+  // Short tapered deer tail
+  const tail = new THREE.ConeGeometry(0.065, 0.24, 6);
+  tail.rotateX(-Math.PI * 0.72);
+  tail.translate(0, 0.04, -0.70);
+  bodyParts.push(prepWildlifePart(tail, (_x, y, _z, out) => out.copy(y > 0.05 ? dorsalC : bellyC)));
+
+  // 2. Graceful S-curved neck + sculpted cranium + tapered muzzle + alert cupped ears
+  const nhParts: THREE.BufferGeometry[] = [];
+  const neckLo = new THREE.CylinderGeometry(0.115, 0.175, 0.38, 8);
+  neckLo.rotateX(0.34);
+  neckLo.translate(0, 0.16, 0.07);
+  nhParts.push(prepWildlifePart(neckLo, (_x, _y, z, out) => out.copy(z > 0.08 ? bellyC.clone().lerp(flankC, 0.45) : dorsalC)));
+
+  const neckHi = new THREE.CylinderGeometry(0.088, 0.118, 0.34, 8);
+  neckHi.rotateX(0.12);
+  neckHi.translate(0, 0.44, 0.15);
+  nhParts.push(prepWildlifePart(neckHi, (_x, _y, z, out) => out.copy(z > 0.17 ? flankC : dorsalC)));
+
+  const skull = new THREE.SphereGeometry(0.115, 8, 6);
+  skull.scale(0.86, 0.88, 1.18);
+  skull.translate(0, 0.62, 0.22);
+  nhParts.push(prepWildlifePart(skull, (_x, y, _z, out) => out.copy(flankC).lerp(dorsalC, smooth01((y - 0.56) / 0.12))));
+
+  const muzzle = new THREE.CylinderGeometry(0.044, 0.082, 0.24, 8);
+  muzzle.rotateX(Math.PI * 0.5 + 0.18);
+  muzzle.translate(0, 0.575, 0.37);
+  nhParts.push(
+    prepWildlifePart(muzzle, (_x, _y, z, out) => {
+      out.copy(z > 0.45 ? noseC : flankC);
+    }),
+  );
+
+  for (const s of [-1, 1]) {
+    // Cupped alert leaf-shaped ears
+    const ear = new THREE.SphereGeometry(0.068, 6, 5);
+    ear.scale(0.32, 1.55, 0.62);
+    ear.rotateZ(s * -0.58);
+    ear.rotateX(-0.22);
+    ear.translate(s * 0.115, 0.72, 0.15);
+    nhParts.push(prepWildlifePart(ear, (_x, _y, z, out) => out.copy(z > 0.155 ? bellyC : dorsalC)));
+
+    const eye = new THREE.SphereGeometry(0.018, 5, 4);
+    eye.translate(s * 0.084, 0.635, 0.275);
+    nhParts.push(prepWildlifePart(eye, (_x, _y, _z, out) => out.copy(noseC)));
+  }
+
+  // 3. Branched multi-tine antlers (curved main beam + brow tine + trez tine + forked royal crown)
+  const antParts: THREE.BufferGeometry[] = [];
+  const addTine = (
+    p0: THREE.Vector3,
+    p1: THREE.Vector3,
+    r0: number,
+    r1: number,
+  ) => {
+    const dir = p1.clone().sub(p0);
+    const len = dir.length();
+    const g = new THREE.CylinderGeometry(r1, r0, len, 5);
+    g.translate(0, len * 0.5, 0);
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    g.applyQuaternion(q);
+    g.translate(p0.x, p0.y, p0.z);
+    antParts.push(
+      prepWildlifePart(g, (_x, y, _z, out) => {
+        out.copy(antlerBaseC).lerp(antlerTipC, smooth01((y - 0.72) / 0.56));
+      }),
+    );
+  };
+
+  for (const s of [-1, 1]) {
+    const b0 = new THREE.Vector3(s * 0.055, 0.70, 0.18);
+    const b1 = new THREE.Vector3(s * 0.17, 0.90, 0.11);
+    const b2 = new THREE.Vector3(s * 0.30, 1.12, 0.07);
+    const b3 = new THREE.Vector3(s * 0.35, 1.29, 0.16);
+    addTine(b0, b1, 0.024, 0.02);
+    addTine(b1, b2, 0.02, 0.016);
+    addTine(b2, b3, 0.016, 0.006);
+    // Brow tine forward
+    addTine(b0.clone().lerp(b1, 0.42), new THREE.Vector3(s * 0.15, 0.89, 0.31), 0.015, 0.005);
+    // Trez tine mid-beam
+    addTine(b1.clone().lerp(b2, 0.52), new THREE.Vector3(s * 0.34, 1.13, 0.24), 0.014, 0.005);
+    // Rear royal fork tine
+    addTine(b2.clone().lerp(b3, 0.35), new THREE.Vector3(s * 0.42, 1.26, -0.02), 0.013, 0.005);
+  }
+
+  // 4. Articulated slender upper and lower legs + dark keratin hooves
+  const uFront = new THREE.CylinderGeometry(0.052, 0.076, 0.42, 7);
+  uFront.translate(0, -0.20, 0);
+  const upperFront = prepWildlifePart(uFront, (_x, y, _z, out) => out.copy(flankC).lerp(dorsalC, smooth01((y + 0.35) / 0.35)));
+
+  const uBack = new THREE.CylinderGeometry(0.056, 0.092, 0.44, 7);
+  uBack.rotateX(-0.14);
+  uBack.translate(0, -0.20, -0.02);
+  const upperBack = prepWildlifePart(uBack, (_x, y, _z, out) => out.copy(flankC).lerp(dorsalC, smooth01((y + 0.35) / 0.35)));
+
+  const lowParts: THREE.BufferGeometry[] = [];
+  const cannon = new THREE.CylinderGeometry(0.030, 0.044, 0.40, 7);
+  cannon.translate(0, -0.20, 0);
+  lowParts.push(prepWildlifePart(cannon, (_x, y, _z, out) => out.copy(bellyC).lerp(flankC, smooth01((y + 0.36) / 0.32))));
+
+  const hoof = new THREE.CylinderGeometry(0.036, 0.044, 0.08, 6);
+  hoof.translate(0, -0.43, 0.01);
+  lowParts.push(prepWildlifePart(hoof, (_x, _y, _z, out) => out.copy(hoofC)));
+
+  return {
+    body: mergeGeometries(bodyParts)!,
+    neckHead: mergeGeometries(nhParts)!,
+    antlers: mergeGeometries(antParts)!,
+    upperFront,
+    upperBack,
+    lowerLeg: mergeGeometries(lowParts)!,
+  };
+}
+
+/** Articulated sculpted Tythonian Stags and does grazing peacefully in meadows and bounding away from Mace or low ships. */
 export class TythonStagHerd {
   readonly group = new THREE.Group();
   private stags: StagAgent[] = [];
@@ -1079,44 +2128,53 @@ export class TythonStagHerd {
     private heightAt: (x: number, z: number) => number,
     rng: () => number,
   ) {
-    const coatMat = new THREE.MeshStandardMaterial({ color: 0x7b5c42, roughness: 0.85, metalness: 0.04 });
-    const bellyMat = new THREE.MeshStandardMaterial({ color: 0xb69c7e, roughness: 0.88, metalness: 0.02 });
-    const antlerMat = new THREE.MeshStandardMaterial({ color: 0xd8cdb8, roughness: 0.65, metalness: 0.06 });
+    const geos = buildStagSharedGeos();
+    const coatMats = [
+      new THREE.MeshStandardMaterial({ color: 0xb48a64, vertexColors: true, roughness: 0.84, metalness: 0.03 }), // Warm chestnut
+      new THREE.MeshStandardMaterial({ color: 0xc9a47e, vertexColors: true, roughness: 0.86, metalness: 0.02 }), // Golden woodland fawn
+      new THREE.MeshStandardMaterial({ color: 0x8e6b4e, vertexColors: true, roughness: 0.85, metalness: 0.03 }), // Deep highland stag
+    ];
+    const antlerMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.62,
+      metalness: 0.05,
+    });
 
-    const bodyGeo = new THREE.BoxGeometry(0.56, 0.52, 1.32);
-    const legGeo = new THREE.BoxGeometry(0.11, 0.78, 0.12);
-    legGeo.translate(0, -0.39, 0);
-    const neckGeo = new THREE.BoxGeometry(0.24, 0.55, 0.26);
-    neckGeo.translate(0, 0.25, 0.06);
-    const headGeo = new THREE.BoxGeometry(0.22, 0.20, 0.38);
+    const makeLeg = (upperGeo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number): StagLegRig => {
+      const upper = new THREE.Group();
+      upper.position.set(x, y, z);
+      upper.add(new THREE.Mesh(upperGeo, mat));
+      const lower = new THREE.Group();
+      lower.position.set(0, -0.39, 0);
+      lower.add(new THREE.Mesh(geos.lowerLeg, mat));
+      upper.add(lower);
+      return { upper, lower };
+    };
 
     for (let i = 0; i < spawns.length; i++) {
       const g = new THREE.Group();
-      const body = new THREE.Mesh(bodyGeo, i % 3 === 0 ? bellyMat : coatMat);
-      body.position.y = 0.96;
-      const legFL = new THREE.Mesh(legGeo, coatMat);
-      legFL.position.set(0.18, 0.78, 0.45);
-      const legFR = new THREE.Mesh(legGeo, coatMat);
-      legFR.position.set(-0.18, 0.78, 0.45);
-      const legBL = new THREE.Mesh(legGeo, coatMat);
-      legBL.position.set(0.18, 0.78, -0.45);
-      const legBR = new THREE.Mesh(legGeo, coatMat);
-      legBR.position.set(-0.18, 0.78, -0.45);
+      const bodyPivot = new THREE.Group();
+      const mat = coatMats[i % coatMats.length];
+
+      const body = new THREE.Mesh(geos.body, mat);
+      body.position.y = 0.98;
+
+      const legFL = makeLeg(geos.upperFront, mat, 0.16, 0.84, 0.38);
+      const legFR = makeLeg(geos.upperFront, mat, -0.16, 0.84, 0.38);
+      const legBL = makeLeg(geos.upperBack, mat, 0.16, 0.86, -0.44);
+      const legBR = makeLeg(geos.upperBack, mat, -0.16, 0.86, -0.44);
 
       const neckPivot = new THREE.Group();
-      neckPivot.position.set(0, 1.08, 0.54);
-      const neck = new THREE.Mesh(neckGeo, coatMat);
-      const head = new THREE.Mesh(headGeo, coatMat);
-      head.position.set(0, 0.52, 0.18);
-      const antL = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.03, 0.45, 5), antlerMat);
-      antL.position.set(0.12, 0.74, 0.10);
-      antL.rotation.set(-0.25, 0, -0.42);
-      const antR = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.03, 0.45, 5), antlerMat);
-      antR.position.set(-0.12, 0.74, 0.10);
-      antR.rotation.set(-0.25, 0, 0.42);
-      neckPivot.add(neck, head, antL, antR);
+      neckPivot.position.set(0, 1.06, 0.44);
+      neckPivot.add(new THREE.Mesh(geos.neckHead, mat));
+      // 3 out of 4 herd members are antlered stags; 1 in 4 is a graceful doe
+      if (i % 4 !== 3) {
+        neckPivot.add(new THREE.Mesh(geos.antlers, antlerMat));
+      }
 
-      g.add(body, legFL, legFR, legBL, legBR, neckPivot);
+      bodyPivot.add(body, legFL.upper, legFR.upper, legBL.upper, legBR.upper, neckPivot);
+      g.add(bodyPivot);
+
       const sc = 0.88 + rng() * 0.28;
       g.scale.setScalar(sc);
       const sp = spawns[i].clone();
@@ -1126,6 +2184,7 @@ export class TythonStagHerd {
 
       this.stags.push({
         group: g,
+        bodyPivot,
         legFL,
         legFR,
         legBL,
@@ -1143,6 +2202,7 @@ export class TythonStagHerd {
   }
 
   update(dt: number, elapsed: number, threatPos: THREE.Vector3, threatRadius = 24): void {
+    const smoothK = clamp(dt * 5.5, 0, 1);
     for (let i = 0; i < this.stags.length; i++) {
       const s = this.stags[i];
       const dx = s.pos.x - threatPos.x;
@@ -1166,7 +2226,7 @@ export class TythonStagHerd {
           s.timer = 3.5 + (i % 3) * 1.1;
           const hx = s.home.x - s.pos.x;
           const hz = s.home.z - s.pos.z;
-          s.yaw = Math.hypot(hx, hz) > 48 ? Math.atan2(hx, hz) : s.yaw + (Math.sin(elapsed + i) * 1.2);
+          s.yaw = Math.hypot(hx, hz) > 48 ? Math.atan2(hx, hz) : s.yaw + Math.sin(elapsed + i) * 1.2;
         }
       }
 
@@ -1189,13 +2249,49 @@ export class TythonStagHerd {
       s.group.position.copy(s.pos);
       s.group.rotation.y = s.yaw;
 
-      const stride = s.speed > 0.2 ? Math.sin(elapsed * (s.state === 'flee' ? 14 : 6.5) + s.phase) * (s.state === 'flee' ? 0.65 : 0.35) : 0;
-      s.legFL.rotation.x = stride;
-      s.legBR.rotation.x = stride;
-      s.legFR.rotation.x = -stride;
-      s.legBL.rotation.x = -stride;
-      const targetNeckPitch = s.state === 'graze' ? 0.92 + Math.sin(elapsed * 2 + s.phase) * 0.08 : -0.1;
-      s.neckPivot.rotation.x = lerp(s.neckPivot.rotation.x, targetNeckPitch, clamp(dt * 5, 0, 1));
+      const isMoving = s.speed > 0.2;
+      const isFlee = s.state === 'flee';
+      const gaitFreq = isFlee ? 13.5 : 6.2;
+      const gaitAmp = isFlee ? 0.68 : 0.34;
+      const ph = elapsed * gaitFreq + s.phase;
+
+      if (isMoving) {
+        const frontL = Math.sin(ph) * gaitAmp;
+        const frontR = Math.sin(ph + (isFlee ? 0.45 : Math.PI)) * gaitAmp;
+        const backL = Math.sin(ph + Math.PI) * gaitAmp;
+        const backR = Math.sin(ph + (isFlee ? Math.PI + 0.45 : 0)) * gaitAmp;
+
+        s.legFL.upper.rotation.x = frontL;
+        s.legFR.upper.rotation.x = frontR;
+        s.legBL.upper.rotation.x = backL;
+        s.legBR.upper.rotation.x = backR;
+
+        // Articulated knee/hock flexion during swing phase
+        s.legFL.lower.rotation.x = Math.max(0, -Math.cos(ph)) * (isFlee ? 0.85 : 0.42);
+        s.legFR.lower.rotation.x = Math.max(0, -Math.cos(ph + (isFlee ? 0.45 : Math.PI))) * (isFlee ? 0.85 : 0.42);
+        s.legBL.lower.rotation.x = -Math.max(0, Math.cos(ph + Math.PI)) * (isFlee ? 0.58 : 0.28);
+        s.legBR.lower.rotation.x = -Math.max(0, Math.cos(ph + (isFlee ? Math.PI + 0.45 : 0))) * (isFlee ? 0.58 : 0.28);
+
+        // Graceful bounding vertical hop & slight spine pitch while fleeing
+        s.bodyPivot.position.y = isFlee ? Math.max(0, Math.sin(ph)) * 0.22 : Math.abs(Math.sin(ph)) * 0.03;
+        s.bodyPivot.rotation.x = isFlee ? Math.cos(ph) * 0.09 : 0;
+      } else {
+        s.legFL.upper.rotation.x = lerp(s.legFL.upper.rotation.x, 0, smoothK);
+        s.legFR.upper.rotation.x = lerp(s.legFR.upper.rotation.x, 0, smoothK);
+        s.legBL.upper.rotation.x = lerp(s.legBL.upper.rotation.x, 0, smoothK);
+        s.legBR.upper.rotation.x = lerp(s.legBR.upper.rotation.x, 0, smoothK);
+        s.legFL.lower.rotation.x = lerp(s.legFL.lower.rotation.x, 0, smoothK);
+        s.legFR.lower.rotation.x = lerp(s.legFR.lower.rotation.x, 0, smoothK);
+        s.legBL.lower.rotation.x = lerp(s.legBL.lower.rotation.x, 0, smoothK);
+        s.legBR.lower.rotation.x = lerp(s.legBR.lower.rotation.x, 0, smoothK);
+        s.bodyPivot.position.y = lerp(s.bodyPivot.position.y, 0, smoothK);
+        s.bodyPivot.rotation.x = lerp(s.bodyPivot.rotation.x, 0, smoothK);
+      }
+
+      const targetNeckPitch = s.state === 'graze' ? 0.86 + Math.sin(elapsed * 2.1 + s.phase) * 0.07 : isFlee ? -0.14 : -0.04;
+      const targetNeckYaw = s.state === 'graze' ? Math.sin(elapsed * 0.65 + s.phase) * 0.14 : Math.sin(elapsed * 1.1 + s.phase) * 0.08;
+      s.neckPivot.rotation.x = lerp(s.neckPivot.rotation.x, targetNeckPitch, smoothK);
+      s.neckPivot.rotation.y = lerp(s.neckPivot.rotation.y, targetNeckYaw, smoothK);
     }
   }
 }
