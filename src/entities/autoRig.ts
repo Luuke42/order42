@@ -1,0 +1,1336 @@
+import * as THREE from 'three';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { clamp, lerp } from '../core/math';
+
+// ============================================================================
+// Shared World-Space Skeletal Aiming & Sanitization Utilities (Zero Per-Frame Allocs)
+// ============================================================================
+
+const _vA = new THREE.Vector3();
+const _vB = new THREE.Vector3();
+const _vFrom = new THREE.Vector3();
+const _vTo = new THREE.Vector3();
+const _vDir = new THREE.Vector3();
+const _qRot = new THREE.Quaternion();
+const _qParent = new THREE.Quaternion();
+const _qParentInv = new THREE.Quaternion();
+const _qBody = new THREE.Quaternion();
+const _qBodyInv = new THREE.Quaternion();
+const _qLocalDelta = new THREE.Quaternion();
+const _qWorldDelta = new THREE.Quaternion();
+const _qEul = new THREE.Quaternion();
+const _qId = new THREE.Quaternion();
+const _eul = new THREE.Euler();
+
+/** Sanitize GLTF bone names identically to THREE.PropertyBinding.sanitizeNodeName while stripping dots/colons. */
+export function sanitizeBoneName(name: string): string {
+  return name.replace(/[:.\s]/g, '');
+}
+
+/**
+ * Rotate `bone` so the vector `(boneChild - bone)` aligns with `worldDir` (world space).
+ * Immune to arbitrary Frostbite/Mixamo/Blender local bone axes.
+ */
+export function aimBoneWorldDir(
+  bone: THREE.Bone | null,
+  boneChild: THREE.Object3D | null,
+  worldDir: THREE.Vector3,
+  weight = 1,
+): void {
+  if (!bone || !boneChild || !bone.parent) return;
+  bone.getWorldPosition(_vA);
+  boneChild.getWorldPosition(_vB);
+  _vFrom.subVectors(_vB, _vA);
+  if (_vFrom.lengthSq() < 1e-10 || worldDir.lengthSq() < 1e-10) return;
+
+  _vTo.copy(worldDir).normalize();
+  _qRot.setFromUnitVectors(_vFrom.normalize(), _vTo);
+  if (weight < 1) _qRot.slerp(_qId, 1 - weight);
+
+  bone.parent.getWorldQuaternion(_qParent);
+  _qParentInv.copy(_qParent).invert();
+  _qLocalDelta.copy(_qParentInv).multiply(_qRot).multiply(_qParent);
+  bone.quaternion.premultiply(_qLocalDelta);
+  bone.updateMatrixWorld(true);
+}
+
+/**
+ * Rotate `bone` so `(boneChild - bone)` aligns with `bodyDir` expressed in `bodyRoot`'s local space
+ * (+X left, +Y up, +Z forward).
+ */
+export function aimBoneBodyDir(
+  bone: THREE.Bone | null,
+  boneChild: THREE.Object3D | null,
+  bodyRoot: THREE.Object3D,
+  bodyDir: THREE.Vector3,
+  weight = 1,
+): void {
+  if (!bone || !boneChild || !bone.parent) return;
+  bodyRoot.getWorldQuaternion(_qBody);
+  _vDir.copy(bodyDir).applyQuaternion(_qBody);
+  aimBoneWorldDir(bone, boneChild, _vDir, weight);
+}
+
+/**
+ * Apply an Euler rotation `(rx, ry, rz)` defined in `bodyRoot`'s clean +Y-up / +Z-forward / +X-left space
+ * on top of `bone`'s current orientation (typically reset to rest first).
+ * Works cleanly regardless of the bone's native local rest axes!
+ */
+export function applyBoneBodyEuler(
+  bone: THREE.Bone | null,
+  restLocalQuat: THREE.Quaternion | undefined,
+  bodyRoot: THREE.Object3D,
+  rx: number,
+  ry: number,
+  rz: number,
+): void {
+  if (!bone || !bone.parent || !restLocalQuat) return;
+  bone.quaternion.copy(restLocalQuat);
+  if (Math.abs(rx) + Math.abs(ry) + Math.abs(rz) < 1e-5) {
+    bone.updateMatrixWorld(true);
+    return;
+  }
+  _eul.set(rx, ry, rz, 'YXZ');
+  _qEul.setFromEuler(_eul);
+
+  bodyRoot.getWorldQuaternion(_qBody);
+  _qBodyInv.copy(_qBody).invert();
+  _qWorldDelta.copy(_qBody).multiply(_qEul).multiply(_qBodyInv);
+
+  bone.parent.getWorldQuaternion(_qParent);
+  _qParentInv.copy(_qParent).invert();
+  _qLocalDelta.copy(_qParentInv).multiply(_qWorldDelta).multiply(_qParent);
+  bone.quaternion.premultiply(_qLocalDelta);
+  bone.updateMatrixWorld(true);
+}
+
+/** Smooth cubic step 0..1. */
+function smooth01(x: number): number {
+  const t = clamp(x, 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/** Weighted melee swing curve: anticipation windup (-1) -> fast strike (+1) -> follow-through -> recover. */
+function meleeSwingCurve(t: number, period = 0.88, windFrac = 0.34): number {
+  const u = (((t % period) + period) % period) / period;
+  const wf = clamp(windFrac, 0.08, 0.65);
+  const se = wf + 0.16;
+  const he = se + 0.16;
+  if (u < wf) return -smooth01(u / wf);
+  if (u < se) return -1 + 2 * smooth01((u - wf) / 0.16);
+  if (u < he) return 1 - 0.18 * smooth01((u - se) / 0.16);
+  return 0.82 * (1 - smooth01((u - he) / Math.max(0.01, 1 - he)));
+}
+
+// ============================================================================
+// Anatomical Auto-Skinner for Static A-Pose Humanoid GLBs
+// ============================================================================
+
+export type AutoRigState =
+  | 'idle'
+  | 'walk'
+  | 'sprint'
+  | 'brace_laat'
+  | 'aim_rifle'
+  | 'shoot'
+  | 'revive_kneel'
+  | 'attack'
+  | 'attack_top'
+  | 'attack_left'
+  | 'attack_right'
+  | 'parry'
+  | 'hologram'
+  | 'hit'
+  | 'dead';
+
+export interface AutoRigOptions {
+  /** Include dorsal wingL / wingR bones for winged humanoids (geonosian_zombie.glb). */
+  hasWings?: boolean;
+  /** Optional cache key to reuse the skinned template if called multiple times. */
+  cacheKey?: string;
+}
+
+export interface AutoRiggedTemplate {
+  scene: THREE.Group;
+  height: number;
+  boneCount: number;
+  hasWings: boolean;
+}
+
+const _autoRigCache = new Map<string, AutoRiggedTemplate>();
+
+interface CapsuleSegment {
+  boneIdx: number;
+  a: THREE.Vector3;
+  b: THREE.Vector3;
+}
+
+function distSqPointSegment(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3): number {
+  const abx = b.x - a.x;
+  const aby = b.y - a.y;
+  const abz = b.z - a.z;
+  const apx = p.x - a.x;
+  const apy = p.y - a.y;
+  const apz = p.z - a.z;
+  const abLenSq = abx * abx + aby * aby + abz * abz;
+  let t = abLenSq > 1e-8 ? (apx * abx + apy * aby + apz * abz) / abLenSq : 0;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  const dx = apx - abx * t;
+  const dy = apy - aby * t;
+  const dz = apz - abz * t;
+  return dx * dx + dy * dy + dz * dz;
+}
+
+/**
+ * Convert an ALREADY-NORMALIZED upright (+Y up, +Z forward, soles at Y=0, centered X/Z) static A-pose
+ * humanoid model ONCE at load time into an articulated `THREE.SkinnedMesh` template with 17 humanoid bones
+ * (or 19 with `hasWings: true` for Geonosian zombies).
+ *
+ * CRITICAL anatomical weight gating prevents thigh welding across center, prevents arms pulling ribcage/thighs,
+ * and binds dorsal Geonosian wing spans strictly to flapping wingL/wingR bones.
+ */
+export function buildAutoRiggedTemplate(
+  normalizedStatic: THREE.Object3D,
+  opts: AutoRigOptions = {},
+): AutoRiggedTemplate {
+  if (opts.cacheKey) {
+    const hit = _autoRigCache.get(opts.cacheKey);
+    if (hit) return hit;
+  }
+
+  const hasWings = !!opts.hasWings;
+  normalizedStatic.updateMatrixWorld(true);
+
+  // Collect static meshes WITHOUT mutating hierarchy during .traverse()
+  const sourceMeshes: THREE.Mesh[] = [];
+  normalizedStatic.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.isMesh && !(m as THREE.SkinnedMesh).isSkinnedMesh && m.geometry) {
+      sourceMeshes.push(m);
+    }
+  });
+
+  // Compute upright bounds & anatomical landmarks across all baked vertices
+  const box = new THREE.Box3();
+  const bakedGeos: { geo: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; castShadow: boolean; receiveShadow: boolean; name: string }[] = [];
+  const tmpP = new THREE.Vector3();
+
+  for (let mi = 0; mi < sourceMeshes.length; mi++) {
+    const sm = sourceMeshes[mi];
+    const geo = sm.geometry.clone();
+    geo.applyMatrix4(sm.matrixWorld);
+    const posAttr = geo.getAttribute('position') as THREE.BufferAttribute | undefined;
+    if (!posAttr || posAttr.count === 0) continue;
+    for (let i = 0; i < posAttr.count; i++) {
+      tmpP.fromBufferAttribute(posAttr, i);
+      box.expandByPoint(tmpP);
+    }
+    bakedGeos.push({
+      geo,
+      material: sm.material,
+      castShadow: sm.castShadow,
+      receiveShadow: sm.receiveShadow,
+      name: sm.name || `AutoRigMesh_${mi}`,
+    });
+  }
+
+  const minY = Number.isFinite(box.min.y) ? box.min.y : 0;
+  const maxY = Number.isFinite(box.max.y) ? box.max.y : 1.85;
+  const H = Math.max(0.25, maxY - minY);
+  const cx = Number.isFinite(box.min.x) ? (box.min.x + box.max.x) * 0.5 : 0;
+  const cz = Number.isFinite(box.min.z) ? (box.min.z + box.max.z) * 0.5 : 0;
+
+  // Shift baked geometries cleanly so soles sit at y = 0 and X/Z are centered around 0
+  if (Math.abs(cx) > 1e-4 || Math.abs(minY) > 1e-4 || Math.abs(cz) > 1e-4) {
+    for (let i = 0; i < bakedGeos.length; i++) {
+      bakedGeos[i].geo.translate(-cx, -minY, -cz);
+    }
+  }
+
+  // Measure actual torso half-width valley and arm span from vertex distribution
+  const waistBins = new Int32Array(40); // |x|/H in 0.00..0.40
+  let armMaxX = 0.25;
+  let armTipY = 0.52;
+  let armAvgZ = 0;
+  let armZCount = 0;
+  let shoulderSpanX = 0.18;
+
+  for (let mi = 0; mi < bakedGeos.length; mi++) {
+    const pos = bakedGeos[mi].geo.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const ax = Math.abs(vx) / H;
+      const yn = vy / H;
+      const zn = vz / H;
+
+      if (yn > 0.52 && yn < 0.67) {
+        const bi = Math.min(39, Math.floor(ax * 100));
+        waistBins[bi]++;
+      }
+      if (yn > 0.74 && yn < 0.83) {
+        const cappedAx = hasWings && zn < -0.02 ? Math.min(ax, 0.16) : ax;
+        if (cappedAx > shoulderSpanX && cappedAx < 0.30) shoulderSpanX = cappedAx;
+      }
+      // Arm reach measurement (exclude dorsal wings on Geonosian)
+      const isWing = hasWings && ax > 0.24 && zn < 0.0;
+      if (!isWing && yn > 0.42 && yn < 0.80 && ax > 0.15 && ax < 0.44) {
+        if (ax > armMaxX) {
+          armMaxX = ax;
+          armTipY = yn;
+        }
+        armAvgZ += zn;
+        armZCount++;
+      }
+    }
+  }
+
+  // Locate armpit / torso-arm gap valley in |x|/H in [0.10..0.19]
+  let valleyIdx = 14;
+  let minBin = Infinity;
+  for (let b = 10; b <= 19; b++) {
+    if (waistBins[b] < minBin) {
+      minBin = waistBins[b];
+      valleyIdx = b;
+    }
+  }
+  const torsoHalfW = clamp((valleyIdx + 0.5) / 100, hasWings ? 0.115 : 0.125, 0.175);
+  const shoulderX = clamp(Math.max(torsoHalfW + 0.015, shoulderSpanX * 0.82), 0.12, 0.21) * H;
+  const shoulderY = (hasWings ? 0.72 : 0.78) * H;
+  const handX = clamp(Math.max(armMaxX * 0.92, shoulderX / H + 0.08), 0.18, 0.36) * H;
+  const handY = clamp(armTipY, 0.47, 0.64) * H;
+  const elbowX = (shoulderX + handX) * 0.5;
+  const elbowY = (shoulderY + handY) * 0.52;
+  const armZ = (armZCount > 0 ? clamp(armAvgZ / armZCount, -0.06, 0.10) : 0.0) * H;
+  const hipX = clamp(torsoHalfW * 0.68, 0.075, 0.125) * H;
+
+  // Build hierarchical 17-bone (or 19-bone with wings) humanoid skeleton
+  const makeBone = (name: string, wx: number, wy: number, wz: number, parent: THREE.Bone | null): THREE.Bone => {
+    const b = new THREE.Bone();
+    b.name = name;
+    if (parent) {
+      const pw = new THREE.Vector3();
+      parent.updateMatrixWorld(true);
+      parent.getWorldPosition(pw);
+      b.position.set(wx - pw.x, wy - pw.y, wz - pw.z);
+      parent.add(b);
+    } else {
+      b.position.set(wx, wy, wz);
+    }
+    return b;
+  };
+
+  const hips = makeBone('auto_hips', 0, 0.50 * H, 0, null);
+  const spine = makeBone('auto_spine', 0, 0.61 * H, 0, hips);
+  const chest = makeBone('auto_chest', 0, 0.73 * H, 0, spine);
+  const neck = makeBone('auto_neck', 0, 0.835 * H, 0, chest);
+  const head = makeBone('auto_head', 0, 0.895 * H, 0, neck);
+
+  const armL = makeBone('auto_armL', shoulderX, shoulderY, armZ, chest);
+  const foreArmL = makeBone('auto_foreArmL', elbowX, elbowY, armZ, armL);
+  const handL = makeBone('auto_handL', handX, handY, armZ, foreArmL);
+
+  const armR = makeBone('auto_armR', -shoulderX, shoulderY, armZ, chest);
+  const foreArmR = makeBone('auto_foreArmR', -elbowX, elbowY, armZ, armR);
+  const handR = makeBone('auto_handR', -handX, handY, armZ, foreArmR);
+
+  const thighL = makeBone('auto_thighL', hipX, 0.48 * H, 0, hips);
+  const shinL = makeBone('auto_shinL', hipX, 0.255 * H, 0, thighL);
+  const footL = makeBone('auto_footL', hipX, 0.055 * H, 0, shinL);
+
+  const thighR = makeBone('auto_thighR', -hipX, 0.48 * H, 0, hips);
+  const shinR = makeBone('auto_shinR', -hipX, 0.255 * H, 0, thighR);
+  const footR = makeBone('auto_footR', -hipX, 0.055 * H, 0, shinR);
+
+  const bones: THREE.Bone[] = [
+    hips,     // 0
+    spine,    // 1
+    chest,    // 2
+    neck,     // 3
+    head,     // 4
+    armL,     // 5
+    foreArmL, // 6
+    handL,    // 7
+    armR,     // 8
+    foreArmR, // 9
+    handR,    // 10
+    thighL,   // 11
+    shinL,    // 12
+    footL,    // 13
+    thighR,   // 14
+    shinR,    // 15
+    footR,    // 16
+  ];
+
+  if (hasWings) {
+    const wingL = makeBone('auto_wingL', 0.085 * H, 0.65 * H, -0.055 * H, chest);
+    const wingR = makeBone('auto_wingR', -0.085 * H, 0.65 * H, -0.055 * H, chest);
+    bones.push(wingL, wingR); // 17, 18
+  }
+
+  const root = new THREE.Group();
+  root.name = 'AutoRiggedHumanoidRoot';
+  root.add(hips);
+  root.updateMatrixWorld(true);
+
+  const bPos = bones.map((b) => b.getWorldPosition(new THREE.Vector3()));
+
+  // Build bone capsules for smooth distance-capsule falloff inside each gated anatomical zone
+  const segments: CapsuleSegment[] = [
+    { boneIdx: 0, a: new THREE.Vector3(0, 0.46 * H, 0), b: bPos[1] }, // hips
+    { boneIdx: 1, a: bPos[1], b: bPos[2] }, // spine
+    { boneIdx: 2, a: bPos[2], b: bPos[3] }, // chest
+    { boneIdx: 3, a: bPos[3], b: bPos[4] }, // neck
+    { boneIdx: 4, a: bPos[4], b: new THREE.Vector3(0, 1.0 * H, 0) }, // head
+    { boneIdx: 5, a: bPos[5], b: bPos[6] }, // armL
+    { boneIdx: 6, a: bPos[6], b: bPos[7] }, // foreArmL
+    { boneIdx: 7, a: bPos[7], b: bPos[7].clone().add(new THREE.Vector3(0.05 * H, -0.04 * H, 0)) }, // handL
+    { boneIdx: 8, a: bPos[8], b: bPos[9] }, // armR
+    { boneIdx: 9, a: bPos[9], b: bPos[10] }, // foreArmR
+    { boneIdx: 10, a: bPos[10], b: bPos[10].clone().add(new THREE.Vector3(-0.05 * H, -0.04 * H, 0)) }, // handR
+    { boneIdx: 11, a: bPos[11], b: bPos[12] }, // thighL
+    { boneIdx: 12, a: bPos[12], b: bPos[13] }, // shinL
+    { boneIdx: 13, a: bPos[13], b: new THREE.Vector3(hipX, 0.0, 0.08 * H) }, // footL
+    { boneIdx: 14, a: bPos[14], b: bPos[15] }, // thighR
+    { boneIdx: 15, a: bPos[15], b: bPos[16] }, // shinR
+    { boneIdx: 16, a: bPos[16], b: new THREE.Vector3(-hipX, 0.0, 0.08 * H) }, // footR
+  ];
+  if (hasWings) {
+    segments.push(
+      { boneIdx: 17, a: bPos[17], b: new THREE.Vector3(0.58 * H, 0.50 * H, -0.09 * H) },
+      { boneIdx: 18, a: bPos[18], b: new THREE.Vector3(-0.58 * H, 0.50 * H, -0.09 * H) },
+    );
+  }
+
+  const skeleton = new THREE.Skeleton(bones);
+  const epsSq = (0.042 * H) * (0.042 * H);
+
+  // Anatomical candidate sets (allocated once, reused per vertex)
+  const candLegL = [11, 12, 13];
+  const candLegLHip = [0, 11, 12];
+  const candLegR = [14, 15, 16];
+  const candLegRHip = [0, 14, 15];
+  const candArmL = [5, 6, 7];
+  const candArmLSh = [2, 5, 6];
+  const candArmR = [8, 9, 10];
+  const candArmRSh = [2, 8, 9];
+  const candTorso = [0, 1, 2, 3];
+  const candHead = [3, 4];
+  const candWingL = [17];
+  const candWingLRoot = [2, 17];
+  const candWingR = [18];
+  const candWingRRoot = [2, 18];
+
+  const topIdx = [0, 0, 0, 0];
+  const topW = [0, 0, 0, 0];
+
+  for (let mi = 0; mi < bakedGeos.length; mi++) {
+    const entry = bakedGeos[mi];
+    const geo = entry.geo;
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+    const count = pos.count;
+    const skinIndices = new Uint16Array(count * 4);
+    const skinWeights = new Float32Array(count * 4);
+
+    for (let i = 0; i < count; i++) {
+      tmpP.fromBufferAttribute(pos, i);
+      const xn = tmpP.x / H;
+      const yn = tmpP.y / H;
+      const zn = tmpP.z / H;
+      const ax = Math.abs(xn);
+
+      // STRICT ANATOMICAL WEIGHT GATING before capsule distance falloff
+      let cands: number[];
+      if (hasWings && yn > 0.36 && yn < 0.78 && ((ax > 0.28 && zn < 0.02) || (ax > 0.22 && zn < -0.015) || (ax > 0.14 && zn < -0.04))) {
+        if (xn >= 0) cands = ax < 0.22 ? candWingLRoot : candWingL;
+        else cands = ax < 0.22 ? candWingRRoot : candWingR;
+      } else if (yn < 0.46) {
+        // Guard dangling fingertips above knee outside thigh width from sticking to legs
+        if (yn > 0.39 && ax > torsoHalfW + 0.065) {
+          cands = xn >= 0 ? candArmL : candArmR;
+        } else if (xn >= 0) {
+          cands = yn > 0.435 ? candLegLHip : candLegL;
+        } else {
+          cands = yn > 0.435 ? candLegRHip : candLegR;
+        }
+      } else if (yn >= 0.84) {
+        cands = candHead;
+      } else {
+        // Above crotch: dynamic torso width widens smoothly from waist to shoulder socket
+        const uChest = smooth01((yn - 0.56) / 0.22);
+        const edge = lerp(torsoHalfW, Math.max(torsoHalfW + 0.015, (shoulderX / H) * 0.94), uChest);
+        if (ax > edge) {
+          const nearShoulder = yn > 0.72 && ax < edge + 0.045;
+          if (xn >= 0) cands = nearShoulder ? candArmLSh : candArmL;
+          else cands = nearShoulder ? candArmRSh : candArmR;
+        } else {
+          cands = candTorso;
+        }
+      }
+
+      // Compute soft inverse-distance capsule weights over gated candidates
+      topIdx[0] = topIdx[1] = topIdx[2] = topIdx[3] = cands[0];
+      topW[0] = topW[1] = topW[2] = topW[3] = 0;
+
+      for (let ci = 0; ci < cands.length; ci++) {
+        const bIdx = cands[ci];
+        const seg = segments[bIdx];
+        const dSq = distSqPointSegment(tmpP, seg.a, seg.b);
+        const inv = 1 / (dSq + epsSq);
+        const w = inv * inv;
+        // Insert into top 4
+        for (let slot = 0; slot < 4; slot++) {
+          if (w > topW[slot]) {
+            for (let sh = 3; sh > slot; sh--) {
+              topW[sh] = topW[sh - 1];
+              topIdx[sh] = topIdx[sh - 1];
+            }
+            topW[slot] = w;
+            topIdx[slot] = bIdx;
+            break;
+          }
+        }
+      }
+
+      const sum = topW[0] + topW[1] + topW[2] + topW[3];
+      const invSum = sum > 1e-12 ? 1 / sum : 1;
+      const base4 = i * 4;
+      skinIndices[base4] = topIdx[0];
+      skinIndices[base4 + 1] = topIdx[1];
+      skinIndices[base4 + 2] = topIdx[2];
+      skinIndices[base4 + 3] = topIdx[3];
+      skinWeights[base4] = sum > 1e-12 ? topW[0] * invSum : 1;
+      skinWeights[base4 + 1] = sum > 1e-12 ? topW[1] * invSum : 0;
+      skinWeights[base4 + 2] = sum > 1e-12 ? topW[2] * invSum : 0;
+      skinWeights[base4 + 3] = sum > 1e-12 ? topW[3] * invSum : 0;
+    }
+
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
+    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
+
+    const skinned = new THREE.SkinnedMesh(geo, entry.material);
+    skinned.name = entry.name;
+    skinned.castShadow = entry.castShadow;
+    skinned.receiveShadow = entry.receiveShadow;
+    skinned.frustumCulled = false;
+    skinned.bind(skeleton, new THREE.Matrix4());
+    root.add(skinned);
+  }
+
+  root.updateMatrixWorld(true);
+  const tpl: AutoRiggedTemplate = {
+    scene: root,
+    height: H,
+    boneCount: bones.length,
+    hasWings,
+  };
+  if (opts.cacheKey) {
+    _autoRigCache.set(opts.cacheKey, tpl);
+  }
+  return tpl;
+}
+
+/**
+ * Procedural skeletal animation controller for any AutoRiggedTemplate instance (cloned via SkeletonUtils.clone).
+ * Drives full humanoid locomotion, LAAT overhead-rail bracing, two-handed rifle aim/recoil, kneeling Bacta revive,
+ * melee/saber attacks, Geonosian wing flapping, hit flinch, and death collapse.
+ */
+export class AutoRigController {
+  readonly root: THREE.Object3D;
+  readonly height: number;
+  readonly hasWings: boolean;
+  readonly boundBoneCount: number;
+
+  readonly hips: THREE.Bone | null = null;
+  readonly spine: THREE.Bone | null = null;
+  readonly chest: THREE.Bone | null = null;
+  readonly neck: THREE.Bone | null = null;
+  readonly head: THREE.Bone | null = null;
+  readonly armL: THREE.Bone | null = null;
+  readonly foreArmL: THREE.Bone | null = null;
+  readonly handL: THREE.Bone | null = null;
+  readonly armR: THREE.Bone | null = null;
+  readonly foreArmR: THREE.Bone | null = null;
+  readonly handR: THREE.Bone | null = null;
+  readonly thighL: THREE.Bone | null = null;
+  readonly shinL: THREE.Bone | null = null;
+  readonly footL: THREE.Bone | null = null;
+  readonly thighR: THREE.Bone | null = null;
+  readonly shinR: THREE.Bone | null = null;
+  readonly footR: THREE.Bone | null = null;
+  readonly wingL: THREE.Bone | null = null;
+  readonly wingR: THREE.Bone | null = null;
+
+  private allBones: THREE.Bone[] = [];
+  private restQuats = new Map<THREE.Bone, THREE.Quaternion>();
+  private hipsRestPos = new THREE.Vector3();
+
+  private walkW = 0;
+  private sprintW = 0;
+  private aimW = 0;
+  private kneelW = 0;
+  private braceW = 0;
+  private deadW = 0;
+  private recoil = 0;
+  private hitRecoil = 0;
+  private phase = 0;
+  private stateT = 0;
+  private lastState: AutoRigState = 'idle';
+  private phaseOffset: number;
+
+  constructor(template: AutoRiggedTemplate, phaseOffset = 0) {
+    this.root = SkeletonUtils.clone(template.scene);
+    this.height = template.height;
+    this.hasWings = template.hasWings;
+    this.phaseOffset = phaseOffset;
+
+    const byName = new Map<string, THREE.Bone>();
+    this.root.traverse((o) => {
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh) {
+        o.frustumCulled = false;
+      }
+      if ((o as THREE.Bone).isBone) {
+        byName.set(o.name, o as THREE.Bone);
+      }
+    });
+
+    this.hips = byName.get('auto_hips') ?? null;
+    this.spine = byName.get('auto_spine') ?? null;
+    this.chest = byName.get('auto_chest') ?? null;
+    this.neck = byName.get('auto_neck') ?? null;
+    this.head = byName.get('auto_head') ?? null;
+    this.armL = byName.get('auto_armL') ?? null;
+    this.foreArmL = byName.get('auto_foreArmL') ?? null;
+    this.handL = byName.get('auto_handL') ?? null;
+    this.armR = byName.get('auto_armR') ?? null;
+    this.foreArmR = byName.get('auto_foreArmR') ?? null;
+    this.handR = byName.get('auto_handR') ?? null;
+    this.thighL = byName.get('auto_thighL') ?? null;
+    this.shinL = byName.get('auto_shinL') ?? null;
+    this.footL = byName.get('auto_footL') ?? null;
+    this.thighR = byName.get('auto_thighR') ?? null;
+    this.shinR = byName.get('auto_shinR') ?? null;
+    this.footR = byName.get('auto_footR') ?? null;
+    this.wingL = byName.get('auto_wingL') ?? null;
+    this.wingR = byName.get('auto_wingR') ?? null;
+
+    for (const b of [
+      this.hips,
+      this.spine,
+      this.chest,
+      this.neck,
+      this.head,
+      this.armL,
+      this.foreArmL,
+      this.handL,
+      this.armR,
+      this.foreArmR,
+      this.handR,
+      this.thighL,
+      this.shinL,
+      this.footL,
+      this.thighR,
+      this.shinR,
+      this.footR,
+      this.wingL,
+      this.wingR,
+    ]) {
+      if (b) {
+        this.allBones.push(b);
+        this.restQuats.set(b, b.quaternion.clone());
+      }
+    }
+    this.boundBoneCount = this.allBones.length;
+    if (this.hips) this.hipsRestPos.copy(this.hips.position);
+  }
+
+  /** Trigger a sharp weapon recoil impulse (blaster/rocket shot). */
+  triggerShootRecoil(strength = 1): void {
+    this.recoil = Math.max(this.recoil, strength);
+  }
+
+  /** Trigger a hit-stagger impulse. */
+  triggerHit(): void {
+    this.hitRecoil = 1;
+  }
+
+  getBoneWorldPos(bone: THREE.Bone | null, out: THREE.Vector3): THREE.Vector3 {
+    if (bone) return bone.getWorldPosition(out);
+    return this.root.getWorldPosition(out);
+  }
+
+  getRightHandWorldPos(out: THREE.Vector3): THREE.Vector3 {
+    return this.getBoneWorldPos(this.handR ?? this.foreArmR, out);
+  }
+
+  getLeftHandWorldPos(out: THREE.Vector3): THREE.Vector3 {
+    return this.getBoneWorldPos(this.handL ?? this.foreArmL, out);
+  }
+
+  getHeadWorldPos(out: THREE.Vector3): THREE.Vector3 {
+    return this.getBoneWorldPos(this.head ?? this.neck, out);
+  }
+
+  /**
+   * Align a weapon prop cleanly between right hand (grip) and left hand (foregrip) or forward aim axis.
+   * Prop should be authored with its muzzle pointing +Z (or set `muzzleAxisSign = -1` if -Z).
+   */
+  alignTwoHandedProp(prop: THREE.Object3D, muzzleAxisSign: 1 | -1 = 1, handOffset = 0.08): void {
+    if (!this.handR || !this.handL || !prop.parent) return;
+    this.root.updateMatrixWorld(true);
+    this.handR.getWorldPosition(_vA);
+    this.handL.getWorldPosition(_vB);
+    _vFrom.subVectors(_vB, _vA);
+    if (_vFrom.lengthSq() < 1e-4) return;
+    _vFrom.normalize();
+
+    // Place prop in prop.parent local space at right hand slightly forward toward left hand
+    _vTo.copy(_vA).addScaledVector(_vFrom, handOffset);
+    prop.parent.worldToLocal(_vTo);
+    prop.position.copy(_vTo);
+
+    // Orient prop muzzle along handR -> handL
+    prop.parent.getWorldQuaternion(_qParent);
+    _qParentInv.copy(_qParent).invert();
+    _vDir.copy(_vFrom).applyQuaternion(_qParentInv).normalize();
+    _vB.set(0, 0, muzzleAxisSign);
+    prop.quaternion.setFromUnitVectors(_vB, _vDir);
+  }
+
+  /**
+   * Update skeletal pose for current state.
+   * `opts.headYaw` / `opts.headPitch`: optional additive head scan angles (radians) synced to helmet beams.
+   * `opts.rifleStyle`: `'commando' | 'heavy_wrist' | 'saber' | 'feral'` controls idle/aim arm silhouette.
+   */
+  update(
+    time: number,
+    state: AutoRigState,
+    dt: number,
+    opts: {
+      headYaw?: number;
+      headPitch?: number;
+      rifleStyle?: 'commando' | 'heavy_wrist' | 'saber' | 'feral';
+      moveSpeed01?: number;
+    } = {},
+  ): void {
+    const t = time + this.phaseOffset;
+    const step = clamp(dt * 8, 0, 1);
+
+    if (state !== this.lastState) {
+      if (state === 'hit') this.hitRecoil = 1;
+      if (state === 'shoot') this.recoil = Math.max(this.recoil, 0.85);
+      this.stateT = 0;
+      this.lastState = state;
+    }
+    this.stateT += dt;
+    if (state === 'shoot') {
+      this.recoil = Math.max(this.recoil, 0.35 + 0.45 * Math.max(0, Math.sin(t * 14)));
+    }
+    this.recoil = Math.max(0, this.recoil - dt * 5.2);
+    this.hitRecoil = Math.max(0, this.hitRecoil - dt * 2.8);
+
+    const isMoving = state === 'walk' || state === 'sprint';
+    const wantWalk = isMoving ? clamp(opts.moveSpeed01 ?? 1, 0.25, 1) : 0;
+    const wantSprint = state === 'sprint' ? 1 : 0;
+    const wantAim = state === 'aim_rifle' || state === 'shoot' ? 1 : 0;
+    const wantKneel = state === 'revive_kneel' ? 1 : 0;
+    const wantBrace = state === 'brace_laat' ? 1 : 0;
+    const wantDead = state === 'dead' ? 1 : 0;
+
+    this.walkW = lerp(this.walkW, wantWalk, step);
+    this.sprintW = lerp(this.sprintW, wantSprint, step);
+    this.aimW = lerp(this.aimW, wantAim, clamp(dt * 11, 0, 1));
+    this.kneelW = lerp(this.kneelW, wantKneel, step);
+    this.braceW = lerp(this.braceW, wantBrace, step);
+    this.deadW = lerp(this.deadW, wantDead, clamp(dt * 7, 0, 1));
+
+    const style = opts.rifleStyle ?? (this.hasWings ? 'feral' : 'commando');
+    const gaitFreq = style === 'feral' ? 12.2 : style === 'heavy_wrist' ? 6.2 : lerp(8.4, 11.8, this.sprintW);
+    this.phase += dt * gaitFreq * (0.25 + 0.75 * this.walkW);
+
+    // Reset all bones to rest before applying procedural pose
+    for (let i = 0; i < this.allBones.length; i++) {
+      const b = this.allBones[i];
+      const rq = this.restQuats.get(b);
+      if (rq) b.quaternion.copy(rq);
+    }
+    if (this.hips) this.hips.position.copy(this.hipsRestPos);
+    this.root.updateMatrixWorld(true);
+
+    // Dead / DBNO collapse pose
+    if (this.deadW > 0.02) {
+      const d = this.deadW;
+      if (this.hips) {
+        this.hips.position.y = lerp(this.hipsRestPos.y, 0.14 * this.height, d);
+        this.hips.position.z = -0.18 * this.height * d;
+      }
+      applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips!), this.root, -Math.PI * 0.46 * d, 0, 0.14 * d);
+      applyBoneBodyEuler(this.spine, this.restQuats.get(this.spine!), this.root, 0.18 * d, 0, -0.08 * d);
+      applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.root, 0.25 * d, 0.22 * d, 0);
+      aimBoneBodyDir(this.thighL, this.shinL, this.root, _vDir.set(0.16, -0.82, 0.54), d);
+      aimBoneBodyDir(this.shinL, this.footL, this.root, _vDir.set(0.12, -0.92, -0.35), d);
+      aimBoneBodyDir(this.thighR, this.shinR, this.root, _vDir.set(-0.22, -0.88, 0.40), d);
+      aimBoneBodyDir(this.shinR, this.footR, this.root, _vDir.set(-0.18, -0.95, -0.25), d);
+      aimBoneBodyDir(this.armL, this.foreArmL, this.root, _vDir.set(0.65, -0.68, 0.32), d);
+      aimBoneBodyDir(this.armR, this.foreArmR, this.root, _vDir.set(-0.68, -0.62, 0.36), d);
+      if (this.hasWings) {
+        applyBoneBodyEuler(this.wingL, this.restQuats.get(this.wingL!), this.root, 0, -0.4 * d, -0.3 * d);
+        applyBoneBodyEuler(this.wingR, this.restQuats.get(this.wingR!), this.root, 0, 0.4 * d, 0.3 * d);
+      }
+      return;
+    }
+
+    const w = this.walkW * (1 - this.kneelW) * (1 - this.braceW);
+    const sp = this.sprintW;
+    const rc = this.hitRecoil * this.hitRecoil;
+    const kick = this.recoil;
+    const stride = Math.sin(this.phase) * w;
+    const liftL = Math.max(0, -Math.cos(this.phase)) * w;
+    const liftR = Math.max(0, Math.cos(this.phase)) * w;
+    const breathe = Math.sin(t * 2.5) * 0.028;
+
+    // 1. Hips vertical bounce + crouch for kneeling Bacta revive / LAAT brace
+    if (this.hips) {
+      const bobY = Math.abs(Math.sin(this.phase)) * (0.042 + 0.025 * sp) * this.height * w;
+      const idleBreathY = Math.sin(t * 2.5) * 0.008 * this.height * (1 - w);
+      const kneelDrop = -0.24 * this.height * this.kneelW;
+      const braceDrop = -0.045 * this.height * this.braceW;
+      const feralCrouch = style === 'feral' ? -0.055 * this.height : 0;
+      this.hips.position.y = this.hipsRestPos.y + bobY + idleBreathY + kneelDrop + braceDrop + feralCrouch;
+      this.hips.position.z = -rc * 0.08 * this.height;
+    }
+
+    // 2. Pelvis, Spine, Chest, Neck, Head
+    const forwardLean =
+      (style === 'feral' ? 0.24 : 0.07 + 0.11 * sp) * w +
+      0.24 * this.kneelW +
+      0.08 * this.braceW -
+      rc * 0.28 -
+      kick * 0.05;
+    const hipYaw = stride * (0.12 + 0.06 * sp);
+    const hipRoll = Math.cos(this.phase) * 0.045 * w + Math.sin(t * 5.2) * 0.04 * this.braceW;
+
+    applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips!), this.root, forwardLean * 0.35, hipYaw, hipRoll);
+    applyBoneBodyEuler(this.spine, this.restQuats.get(this.spine!), this.root, forwardLean * 0.45 + breathe * 0.6, -hipYaw * 0.55, -hipRoll * 0.45);
+    applyBoneBodyEuler(
+      this.chest,
+      this.restQuats.get(this.chest!),
+      this.root,
+      forwardLean * 0.3 + breathe - kick * 0.08,
+      -hipYaw * 0.55 + (state === 'hologram' ? Math.sin(t * 0.7) * 0.08 : 0),
+      0,
+    );
+
+    const scanYaw = opts.headYaw ?? (state === 'hologram' ? Math.sin(t * 0.9) * 0.16 : Math.sin(t * 1.15) * 0.11);
+    const scanPitch = opts.headPitch ?? (Math.sin(t * 0.85) * 0.05 + rc * 0.18);
+    applyBoneBodyEuler(this.neck, this.restQuats.get(this.neck!), this.root, scanPitch * 0.35, scanYaw * 0.35, 0);
+    applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.root, scanPitch * 0.65, scanYaw * 0.65, 0);
+
+    // 3. Legs (Kneeling Bacta revive / LAAT wide stance / Athletic walking-sprinting stride)
+    if (this.kneelW > 0.15) {
+      const k = this.kneelW;
+      // Left knee bent forward planted; right knee dropped down on cavern floor
+      aimBoneBodyDir(this.thighL, this.shinL, this.root, _vDir.set(0.08, -0.35, 0.93), k);
+      aimBoneBodyDir(this.shinL, this.footL, this.root, _vDir.set(0.04, -0.96, -0.26), k);
+      aimBoneBodyDir(this.thighR, this.shinR, this.root, _vDir.set(-0.08, -0.88, -0.46), k);
+      aimBoneBodyDir(this.shinR, this.footR, this.root, _vDir.set(-0.04, -0.36, -0.93), k);
+    } else if (this.braceW > 0.15) {
+      const b = this.braceW;
+      const sway = Math.sin(t * 4.8) * 0.06;
+      aimBoneBodyDir(this.thighL, this.shinL, this.root, _vDir.set(0.24 + sway, -0.90, 0.36), b);
+      aimBoneBodyDir(this.shinL, this.footL, this.root, _vDir.set(0.14, -0.97, -0.18), b);
+      aimBoneBodyDir(this.thighR, this.shinR, this.root, _vDir.set(-0.24 + sway, -0.92, -0.28), b);
+      aimBoneBodyDir(this.shinR, this.footR, this.root, _vDir.set(-0.14, -0.97, -0.18), b);
+    } else {
+      const amp = (style === 'heavy_wrist' ? 0.32 : style === 'feral' ? 0.56 : 0.44 + 0.20 * sp) * w;
+      const kneeIdle = style === 'feral' ? 0.24 : 0.07;
+      // Left leg: swing +Z when stride > 0, bend shin -Z on swing recovery
+      const lThighZ = stride * amp + kneeIdle * 0.4;
+      const lShinZ = lThighZ - (liftL * (0.58 + 0.26 * sp) + kneeIdle);
+      aimBoneBodyDir(this.thighL, this.shinL, this.root, _vDir.set(0.05, -Math.sqrt(Math.max(0.25, 1 - lThighZ * lThighZ)), lThighZ), 1);
+      aimBoneBodyDir(this.shinL, this.footL, this.root, _vDir.set(0.03, -0.92, clamp(lShinZ, -0.78, 0.32)), 1);
+
+      // Right leg: opposite phase
+      const rThighZ = -stride * amp + kneeIdle * 0.4;
+      const rShinZ = rThighZ - (liftR * (0.58 + 0.26 * sp) + kneeIdle);
+      aimBoneBodyDir(this.thighR, this.shinR, this.root, _vDir.set(-0.05, -Math.sqrt(Math.max(0.25, 1 - rThighZ * rThighZ)), rThighZ), 1);
+      aimBoneBodyDir(this.shinR, this.footR, this.root, _vDir.set(-0.03, -0.92, clamp(rShinZ, -0.78, 0.32)), 1);
+    }
+
+    // 4. Arms (LAAT overhead grab rail / Kneeling Bacta injector / Rifle two-handed / Saber / Heavy B2 / Feral Geonosian)
+    if (this.braceW > 0.15) {
+      const b = this.braceW;
+      const vib = Math.sin(t * 7.5) * 0.04;
+      // One hand raised gripping overhead LAAT/i grab rail, other hand holding DC-17m braced across chest!
+      aimBoneBodyDir(this.armL, this.foreArmL, this.root, _vDir.set(0.18, 0.72 + vib, 0.66), b);
+      aimBoneBodyDir(this.foreArmL, this.handL, this.root, _vDir.set(-0.06, 0.94, 0.34), b);
+      aimBoneBodyDir(this.armR, this.foreArmR, this.root, _vDir.set(-0.18, -0.68, 0.71), b);
+      aimBoneBodyDir(this.foreArmR, this.handR, this.root, _vDir.set(0.32, 0.16, 0.93), b);
+    } else if (this.kneelW > 0.15) {
+      const k = this.kneelW;
+      const pulse = Math.sin(t * 5.2) * 0.08;
+      // Both arms extended downward administering Bacta revive dispenser
+      aimBoneBodyDir(this.armR, this.foreArmR, this.root, _vDir.set(-0.14, -0.58 + pulse, 0.80), k);
+      aimBoneBodyDir(this.foreArmR, this.handR, this.root, _vDir.set(0.22, -0.44, 0.87), k);
+      aimBoneBodyDir(this.armL, this.foreArmL, this.root, _vDir.set(0.16, -0.64 - pulse, 0.75), k);
+      aimBoneBodyDir(this.foreArmL, this.handL, this.root, _vDir.set(-0.24, -0.35, 0.90), k);
+    } else if (state === 'hologram') {
+      // Grand Admiral Thrawn composed tactical gesture (left hand behind back, right hand subtle command gesture)
+      const g = Math.sin(t * 1.45) * 0.12;
+      aimBoneBodyDir(this.armR, this.foreArmR, this.root, _vDir.set(-0.22, -0.78, 0.58), 1);
+      aimBoneBodyDir(this.foreArmR, this.handR, this.root, _vDir.set(0.18, 0.18 + g, 0.96), 1);
+      aimBoneBodyDir(this.armL, this.foreArmL, this.root, _vDir.set(0.22, -0.88, -0.42), 1);
+      aimBoneBodyDir(this.foreArmL, this.handL, this.root, _vDir.set(-0.62, -0.45, -0.64), 1);
+    } else if (style === 'saber') {
+      const sw = meleeSwingCurve(this.stateT, 0.88, 0.56);
+      if (state === 'attack' || state === 'attack_top') {
+        aimBoneBodyDir(this.armR, this.foreArmR, this.root, _vDir.set(-0.22, 0.45 - sw * 0.72, 0.72), 1);
+        aimBoneBodyDir(this.foreArmR, this.handR, this.root, _vDir.set(0.12, 0.32 - sw * 0.78, 0.78), 1);
+        aimBoneBodyDir(this.armL, this.foreArmL, this.root, _vDir.set(0.32, -0.52, 0.78), 1);
+        aimBoneBodyDir(this.foreArmL, this.handL, this.root, _vDir.set(-0.25, 0.08, 0.96), 1);
+      } else if (state === 'attack_left') {
+        aimBoneBodyDir(this.armR, this.foreArmR, this.root, _vDir.set(-0.35 + sw * 0.78, -0.18, 0.78), 1);
+        aimBoneBodyDir(this.foreArmR, this.handR, this.root, _vDir.set(sw * 0.85, 0.05, 0.65), 1);
+        aimBoneBodyDir(this.armL, this.foreArmL, this.root, _vDir.set(0.45, -0.45, 0.76), 1);
+        aimBoneBodyDir(this.foreArmL, this.handL, this.root, _vDir.set(0.12, 0.14, 0.98), 1);
+      } else if (state === 'attack_right') {
+        aimBoneBodyDir(this.armR, this.foreArmR, this.root, _vDir.set(-0.15 - sw * 0.72, -0.15, 0.78), 1);
+        aimBoneBodyDir(this.foreArmR, this.handR, this.root, _vDir.set(-sw * 0.82, 0.08, 0.68), 1);
+        aimBoneBodyDir(this.armL, this.foreArmL, this.root, _vDir.set(0.38, -0.55, 0.74), 1);
+        aimBoneBodyDir(this.foreArmL, this.handL, this.root, _vDir.set(-0.18, 0.12, 0.97), 1);
+      } else if (state === 'parry') {
+        aimBoneBodyDir(this.armR, this.foreArmR, this.root, _vDir.set(-0.12, 0.18, 0.97), 1);
+        aimBoneBodyDir(this.foreArmR, this.handR, this.root, _vDir.set(0.55, 0.45, 0.70), 1);
+        aimBoneBodyDir(this.armL, this.foreArmL, this.root, _vDir.set(0.18, -0.22, 0.95), 1);
+        aimBoneBodyDir(this.foreArmL, this.handL, this.root, _vDir.set(-0.35, 0.28, 0.89), 1);
+      } else {
+        // Composed Makashi / Inquisitor officer ready guard
+        aimBoneBodyDir(this.armR, this.foreArmR, this.root, _vDir.set(-0.22, -0.68 + stride * 0.16, 0.69), 1);
+        aimBoneBodyDir(this.foreArmR, this.handR, this.root, _vDir.set(0.15, -0.08 + breathe * 1.5, 0.98), 1);
+        aimBoneBodyDir(this.armL, this.foreArmL, this.root, _vDir.set(0.28, -0.78 - stride * 0.25, 0.42), 1);
+        aimBoneBodyDir(this.foreArmL, this.handL, this.root, _vDir.set(-0.12, -0.35, 0.92), 1);
+      }
+    } else if (style === 'heavy_wrist') {
+      // B2 Super Battle Droid: heavy armored right wrist-cannon raised forward with recoil kick!
+      const raise = lerp(0.52, 0.96, this.aimW);
+      const rKickY = kick * 0.24;
+      aimBoneBodyDir(this.armR, this.foreArmR, this.root, _vDir.set(-0.16, -0.82 + raise * 0.68 + rKickY, 0.42 + raise * 0.56), 1);
+      aimBoneBodyDir(this.foreArmR, this.handR, this.root, _vDir.set(0.06, -0.18 + raise * 0.22 + rKickY * 1.3, 0.96), 1);
+      aimBoneBodyDir(this.armL, this.foreArmL, this.root, _vDir.set(0.24, -0.88, 0.28 - stride * 0.25), 1);
+      aimBoneBodyDir(this.foreArmL, this.handL, this.root, _vDir.set(0.08, -0.64, 0.76 - stride * 0.2), 1);
+    } else if (style === 'feral') {
+      // Geonosian Zombie: predatory forward-clawed lunge & swipe!
+      const sw = state === 'attack' ? meleeSwingCurve(this.stateT, 0.68, 0.35) : 0;
+      const slash = state === 'attack' ? sw * 0.72 : Math.sin(t * 4.2) * 0.12;
+      aimBoneBodyDir(this.armR, this.foreArmR, this.root, _vDir.set(-0.24, -0.25 + slash, 0.90), 1);
+      aimBoneBodyDir(this.foreArmR, this.handR, this.root, _vDir.set(0.12, -0.35 - slash * 0.5, 0.92), 1);
+      aimBoneBodyDir(this.armL, this.foreArmL, this.root, _vDir.set(0.24, -0.25 - slash, 0.90), 1);
+      aimBoneBodyDir(this.foreArmL, this.handL, this.root, _vDir.set(-0.12, -0.35 + slash * 0.5, 0.92), 1);
+    } else {
+      // Republic Commando / Clone P1 / Scout Trooper: tactical two-handed blaster rifle ready / aim / shoot recoil!
+      const a = this.aimW;
+      const rKick = kick * 0.16;
+      const sway = Math.sin(this.phase) * 0.06 * w;
+      // Right arm holds rifle grip near right hip/chest; lifts higher into shoulder pocket when aiming/shooting
+      aimBoneBodyDir(
+        this.armR,
+        this.foreArmR,
+        this.root,
+        _vDir.set(-0.18, lerp(-0.74, -0.36, a) + rKick * 0.5, lerp(0.64, 0.91, a) + sway),
+        1,
+      );
+      aimBoneBodyDir(
+        this.foreArmR,
+        this.handR,
+        this.root,
+        _vDir.set(lerp(0.28, 0.22, a), lerp(0.08, 0.24, a) + rKick, 0.94),
+        1,
+      );
+      // Left arm reaches across to support forward barrel shroud
+      aimBoneBodyDir(
+        this.armL,
+        this.foreArmL,
+        this.root,
+        _vDir.set(0.14, lerp(-0.62, -0.26, a) + rKick * 0.4, lerp(0.76, 0.95, a) - sway),
+        1,
+      );
+      aimBoneBodyDir(
+        this.foreArmL,
+        this.handL,
+        this.root,
+        _vDir.set(lerp(-0.46, -0.38, a), lerp(0.14, 0.24, a) + rKick, 0.88),
+        1,
+      );
+    }
+
+    // 5. Geonosian Dorsal Wings: rapid insectoid buzzing flap!
+    if (this.hasWings && this.wingL && this.wingR) {
+      const wingFreq = state === 'attack' || state === 'sprint' ? 32 : state === 'walk' ? 24 : 14;
+      const wingAmp = state === 'attack' || state === 'sprint' ? 0.52 : state === 'walk' ? 0.36 : 0.16;
+      const flap = Math.sin(t * wingFreq) * wingAmp;
+      const pitchBuzz = Math.cos(t * wingFreq) * wingAmp * 0.35;
+      applyBoneBodyEuler(this.wingL, this.restQuats.get(this.wingL), this.root, pitchBuzz, -0.18 + flap, 0.12 + flap * 0.45);
+      applyBoneBodyEuler(this.wingR, this.restQuats.get(this.wingR), this.root, pitchBuzz, 0.18 - flap, -0.12 - flap * 0.45);
+    }
+  }
+}
+
+// ============================================================================
+// Real 53-Bone B1 Battle Droid Rig Controller (`assets/rc/b1_droid.glb`)
+// ============================================================================
+
+export type B1PoseState = 'idle' | 'walk' | 'aim_rifle' | 'shoot' | 'hit' | 'dead';
+
+/**
+ * Animates the real 53-bone `b1_droid.glb` (2 SkinnedMeshes + 40 bone-parented mechanical parts).
+ * - Clones safely via `SkeletonUtils.clone` (NEVER `.clone(true)` on SkinnedMesh!).
+ * - Maps sanitized dot-stripped bone names (`Bone_02` hips, `Bone006_03..Bone010_07` spine/neck/head,
+ *   `Bone011_08..Bone014_011` & `Bone025_016..Bone028_019` arms, `Bone002_024..Bone005_026` & `Bone022_027..Bone024_029` legs).
+ * - Auto-identifies Left/Right chains from rest world X sign after +Z facing normalization!
+ * - Drives walk/aim/shoot/recoil/hit/death via clean world-space bone aiming.
+ */
+export class B1DroidRigController {
+  readonly group = new THREE.Group();
+  private yawPivot = new THREE.Group();
+  readonly model: THREE.Object3D;
+  readonly boundBoneCount: number;
+
+  private hips: THREE.Bone | null = null;
+  private spine1: THREE.Bone | null = null;
+  private spine2: THREE.Bone | null = null;
+  private spine3: THREE.Bone | null = null;
+  private neck: THREE.Bone | null = null;
+  private head: THREE.Bone | null = null;
+  private headEnd: THREE.Object3D | null = null;
+
+  private clavicleL: THREE.Bone | null = null;
+  private armL: THREE.Bone | null = null;
+  private foreArmL: THREE.Bone | null = null;
+  private handL: THREE.Bone | null = null;
+  private handLTip: THREE.Object3D | null = null;
+
+  private clavicleR: THREE.Bone | null = null;
+  private armR: THREE.Bone | null = null;
+  private foreArmR: THREE.Bone | null = null;
+  private handR: THREE.Bone | null = null;
+  private handRTip: THREE.Object3D | null = null;
+
+  private thighL: THREE.Bone | null = null;
+  private shinL: THREE.Bone | null = null;
+  private footL: THREE.Bone | null = null;
+
+  private thighR: THREE.Bone | null = null;
+  private shinR: THREE.Bone | null = null;
+  private footR: THREE.Bone | null = null;
+
+  private controlledBones: THREE.Bone[] = [];
+  private restQuats = new Map<THREE.Bone, THREE.Quaternion>();
+  private hipsRestPos = new THREE.Vector3();
+  private hipsParentScale = 1;
+
+  private walkW = 0;
+  private aimW = 0;
+  private deadW = 0;
+  private recoil = 0;
+  private hitRecoil = 0;
+  private phase = 0;
+  private lastState: B1PoseState = 'idle';
+  private phaseOffset: number;
+
+  /**
+   * @param normalizedSource An already-normalized upright `b1_droid.glb` scene (standing at Y=0..H).
+   *   If raw `b1_droid.glb` still faces +X (shoulders span Z instead of X), this constructor automatically
+   *   applies `-Math.PI / 2` Y rotation inside `this.group` so the droid faces +Z cleanly!
+   */
+  constructor(
+    normalizedSource: THREE.Object3D,
+    phaseOffset = 0,
+    private slumped = false,
+    norm?: { scale?: number; offset?: THREE.Vector3 },
+  ) {
+    this.phaseOffset = phaseOffset;
+    this.model = SkeletonUtils.clone(normalizedSource);
+    if (norm?.scale !== undefined) {
+      this.model.scale.multiplyScalar(norm.scale);
+    }
+    if (norm?.offset) {
+      this.model.position.copy(norm.offset);
+    }
+    this.model.traverse((o) => {
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh) {
+        o.frustumCulled = false;
+      }
+    });
+    this.yawPivot.add(this.model);
+    this.group.add(this.yawPivot);
+
+    // Map sanitized dot-stripped bone names
+    const bySan = new Map<string, THREE.Bone>();
+    this.model.traverse((o) => {
+      if ((o as THREE.Bone).isBone) {
+        const san = sanitizeBoneName(o.name);
+        if (!bySan.has(san)) bySan.set(san, o as THREE.Bone);
+      }
+    });
+
+    const getB = (san: string) => bySan.get(san) ?? null;
+
+    this.hips = getB('Bone_02');
+    this.spine1 = getB('Bone006_03');
+    this.spine2 = getB('Bone007_04');
+    this.spine3 = getB('Bone008_05');
+    this.neck = getB('Bone009_06');
+    this.head = getB('Bone010_07');
+    this.headEnd = getB('Bone010_end_037');
+
+    // Candidate arm & leg chains (dot-stripped names)
+    const armChainA = [getB('Bone011_08'), getB('Bone012_09'), getB('Bone013_010'), getB('Bone014_011'), getB('Bone017_012')];
+    const armChainB = [getB('Bone025_016'), getB('Bone026_017'), getB('Bone027_018'), getB('Bone028_019'), getB('Bone031_020')];
+    const legChainA = [getB('Bone002_024'), getB('Bone003_025'), getB('Bone005_026')];
+    const legChainB = [getB('Bone022_027'), getB('Bone023_028'), getB('Bone024_029')];
+
+    // Auto-calibrate facing (+Z): check if shoulder span is along Z instead of X (raw Sketchfab B1 faces +X!)
+    this.group.updateMatrixWorld(true);
+    if (armChainA[1] && armChainB[1]) {
+      armChainA[1].getWorldPosition(_vA);
+      armChainB[1].getWorldPosition(_vB);
+      const dx = Math.abs(_vA.x - _vB.x);
+      const dz = Math.abs(_vA.z - _vB.z);
+      if (dz > dx * 1.5) {
+        // Check snout direction (head -> headEnd) to pick exact -PI/2 vs +PI/2
+        let yawFix = -Math.PI * 0.5;
+        if (this.head && this.headEnd) {
+          this.head.getWorldPosition(_vA);
+          this.headEnd.getWorldPosition(_vB);
+          if (_vB.x - _vA.x < 0) yawFix = Math.PI * 0.5;
+        }
+        this.yawPivot.rotation.y += yawFix;
+        this.group.updateMatrixWorld(true);
+      }
+    }
+
+    // Auto-identify Left (+X) vs Right (-X) chains from rest world X sign!
+    const xOf = (b: THREE.Object3D | null): number => {
+      if (!b) return 0;
+      b.getWorldPosition(_vA);
+      return _vA.x;
+    };
+
+    const aIsLeftArm = xOf(armChainA[1]) >= xOf(armChainB[1]);
+    const leftArm = aIsLeftArm ? armChainA : armChainB;
+    const rightArm = aIsLeftArm ? armChainB : armChainA;
+
+    this.clavicleL = leftArm[0];
+    this.armL = leftArm[1];
+    this.foreArmL = leftArm[2];
+    this.handL = leftArm[3];
+    this.handLTip = leftArm[4];
+
+    this.clavicleR = rightArm[0];
+    this.armR = rightArm[1];
+    this.foreArmR = rightArm[2];
+    this.handR = rightArm[3];
+    this.handRTip = rightArm[4];
+
+    const aIsLeftLeg = xOf(legChainA[0]) >= xOf(legChainB[0]);
+    const leftLeg = aIsLeftLeg ? legChainA : legChainB;
+    const rightLeg = aIsLeftLeg ? legChainB : legChainA;
+
+    this.thighL = leftLeg[0];
+    this.shinL = leftLeg[1];
+    this.footL = leftLeg[2];
+
+    this.thighR = rightLeg[0];
+    this.shinR = rightLeg[1];
+    this.footR = rightLeg[2];
+
+    for (const b of [
+      this.hips,
+      this.spine1,
+      this.spine2,
+      this.spine3,
+      this.neck,
+      this.head,
+      this.clavicleL,
+      this.armL,
+      this.foreArmL,
+      this.handL,
+      this.clavicleR,
+      this.armR,
+      this.foreArmR,
+      this.handR,
+      this.thighL,
+      this.shinL,
+      this.footL,
+      this.thighR,
+      this.shinR,
+      this.footR,
+    ]) {
+      if (b) {
+        this.controlledBones.push(b);
+        this.restQuats.set(b, b.quaternion.clone());
+      }
+    }
+    this.boundBoneCount = this.controlledBones.length;
+
+    if (this.hips) {
+      this.hipsRestPos.copy(this.hips.position);
+      if (this.hips.parent) {
+        this.hips.parent.getWorldScale(_vB);
+        this.hipsParentScale = Math.max(1e-5, Math.abs(_vB.y));
+      }
+    }
+
+    if (this.slumped) {
+      this.applySlumpedPropPose();
+    }
+  }
+
+  /** Fold limbs naturally for salvaged / powered-down B1 Battle Droid props (First Temple salvage). */
+  private applySlumpedPropPose(): void {
+    this.group.updateMatrixWorld(true);
+    applyBoneBodyEuler(this.spine2, this.restQuats.get(this.spine2!), this.group, 0.35, 0.15, 0.12);
+    applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.group, 0.48, -0.25, 0.22);
+    aimBoneBodyDir(this.armL, this.foreArmL, this.group, _vDir.set(0.32, -0.90, 0.28), 1);
+    aimBoneBodyDir(this.armR, this.foreArmR, this.group, _vDir.set(-0.35, -0.88, 0.30), 1);
+  }
+
+  triggerShootRecoil(strength = 1): void {
+    this.recoil = Math.max(this.recoil, strength);
+  }
+
+  triggerHit(): void {
+    this.hitRecoil = 1;
+  }
+
+  getRightHandWorldPos(out: THREE.Vector3): THREE.Vector3 {
+    if (this.handR) return this.handR.getWorldPosition(out);
+    return this.group.getWorldPosition(out);
+  }
+
+  getLeftHandWorldPos(out: THREE.Vector3): THREE.Vector3 {
+    if (this.handL) return this.handL.getWorldPosition(out);
+    return this.group.getWorldPosition(out);
+  }
+
+  /** Align an E-5 blaster prop cleanly between B1's animated right and left hands. */
+  alignBlasterProp(prop: THREE.Object3D): void {
+    if (!this.handR || !this.handL || !prop.parent) return;
+    this.group.updateMatrixWorld(true);
+    this.handR.getWorldPosition(_vA);
+    this.handL.getWorldPosition(_vB);
+    _vFrom.subVectors(_vB, _vA);
+    if (_vFrom.lengthSq() < 1e-4) return;
+    _vFrom.normalize();
+
+    _vTo.copy(_vA).addScaledVector(_vFrom, 0.14);
+    prop.parent.worldToLocal(_vTo);
+    prop.position.copy(_vTo);
+
+    prop.parent.getWorldQuaternion(_qParent);
+    _qParentInv.copy(_qParent).invert();
+    _vDir.copy(_vFrom).applyQuaternion(_qParentInv).normalize();
+    _vB.set(0, 0, 1);
+    prop.quaternion.setFromUnitVectors(_vB, _vDir);
+  }
+
+  update(time: number, state: B1PoseState, dt: number): void {
+    if (this.slumped) return;
+    const t = time + this.phaseOffset;
+    const step = clamp(dt * 8, 0, 1);
+
+    if (state !== this.lastState) {
+      if (state === 'hit') this.hitRecoil = 1;
+      if (state === 'shoot') this.recoil = Math.max(this.recoil, 0.9);
+      this.lastState = state;
+    }
+    if (state === 'shoot') {
+      this.recoil = Math.max(this.recoil, 0.35 + 0.45 * Math.max(0, Math.sin(t * 11)));
+    }
+    this.recoil = Math.max(0, this.recoil - dt * 5.5);
+    this.hitRecoil = Math.max(0, this.hitRecoil - dt * 2.8);
+
+    this.walkW = lerp(this.walkW, state === 'walk' ? 1 : 0, step);
+    this.aimW = lerp(this.aimW, state === 'aim_rifle' || state === 'shoot' ? 1 : 0.45, step);
+    this.deadW = lerp(this.deadW, state === 'dead' ? 1 : 0, clamp(dt * 7, 0, 1));
+    this.phase += dt * 9.4 * (0.28 + 0.72 * this.walkW);
+
+    // Reset all controlled bones to rest
+    for (let i = 0; i < this.controlledBones.length; i++) {
+      const b = this.controlledBones[i];
+      const rq = this.restQuats.get(b);
+      if (rq) b.quaternion.copy(rq);
+    }
+    if (this.hips) this.hips.position.copy(this.hipsRestPos);
+    this.group.updateMatrixWorld(true);
+
+    // Death collapse (B1 folds backward and crumples!)
+    if (this.deadW > 0.02) {
+      const d = this.deadW;
+      if (this.hips) {
+        this.hips.position.y = this.hipsRestPos.y - (0.68 * d) / this.hipsParentScale;
+      }
+      applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips!), this.group, -Math.PI * 0.46 * d, 0, 0.16 * d);
+      applyBoneBodyEuler(this.spine2, this.restQuats.get(this.spine2!), this.group, 0.25 * d, 0, -0.12 * d);
+      applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.group, 0.42 * d, 0.32 * d, 0);
+      aimBoneBodyDir(this.thighL, this.shinL, this.group, _vDir.set(0.18, -0.82, 0.54), d);
+      aimBoneBodyDir(this.shinL, this.footL, this.group, _vDir.set(0.14, -0.92, -0.35), d);
+      aimBoneBodyDir(this.thighR, this.shinR, this.group, _vDir.set(-0.20, -0.88, 0.42), d);
+      aimBoneBodyDir(this.shinR, this.footR, this.group, _vDir.set(-0.16, -0.95, -0.25), d);
+      aimBoneBodyDir(this.armL, this.foreArmL, this.group, _vDir.set(0.68, -0.62, 0.36), d);
+      aimBoneBodyDir(this.armR, this.foreArmR, this.group, _vDir.set(-0.68, -0.58, 0.42), d);
+      return;
+    }
+
+    const w = this.walkW;
+    const rc = this.hitRecoil * this.hitRecoil;
+    const kick = this.recoil;
+    const stride = Math.sin(this.phase) * w;
+    const liftL = Math.max(0, -Math.cos(this.phase)) * w;
+    const liftR = Math.max(0, Math.cos(this.phase)) * w;
+
+    // Clanky mechanical hip bob
+    if (this.hips) {
+      const bob = Math.abs(Math.sin(this.phase)) * 0.055 * w;
+      this.hips.position.y = this.hipsRestPos.y + bob / this.hipsParentScale;
+    }
+
+    // Mechanical B1 torso march, hit flinch & twitchy droid head scan
+    applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips!), this.group, 0.05 * w - rc * 0.22, stride * 0.14, Math.cos(this.phase) * 0.045 * w);
+    applyBoneBodyEuler(this.spine1, this.restQuats.get(this.spine1!), this.group, 0.04 * w - rc * 0.18, -stride * 0.08, 0);
+    applyBoneBodyEuler(this.spine2, this.restQuats.get(this.spine2!), this.group, -kick * 0.08 - rc * 0.16, -stride * 0.08, 0);
+    applyBoneBodyEuler(this.spine3, this.restQuats.get(this.spine3!), this.group, Math.sin(t * 2.2) * 0.025, 0, 0);
+    const headTwitch = Math.sin(t * 1.65) * 0.20 + Math.sin(t * 4.9) * 0.04;
+    applyBoneBodyEuler(this.neck, this.restQuats.get(this.neck!), this.group, 0.05 + rc * 0.2, headTwitch * 0.4, 0);
+    applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.group, Math.sin(t * 2.1) * 0.06 - kick * 0.06, headTwitch * 0.6, Math.sin(t * 1.1) * 0.08);
+
+    // Gangly mechanical B1 leg march with crisp knee bend
+    const lThighZ = stride * 0.46 + 0.05;
+    const lShinZ = lThighZ - (liftL * 0.65 + 0.08);
+    aimBoneBodyDir(this.thighL, this.shinL, this.group, _vDir.set(0.03, -Math.sqrt(Math.max(0.25, 1 - lThighZ * lThighZ)), lThighZ), 1);
+    aimBoneBodyDir(this.shinL, this.footL, this.group, _vDir.set(0.02, -0.92, clamp(lShinZ, -0.78, 0.3)), 1);
+
+    const rThighZ = -stride * 0.46 + 0.05;
+    const rShinZ = rThighZ - (liftR * 0.65 + 0.08);
+    aimBoneBodyDir(this.thighR, this.shinR, this.group, _vDir.set(-0.03, -Math.sqrt(Math.max(0.25, 1 - rThighZ * rThighZ)), rThighZ), 1);
+    aimBoneBodyDir(this.shinR, this.footR, this.group, _vDir.set(-0.02, -0.92, clamp(rShinZ, -0.78, 0.3)), 1);
+
+    // Two-handed E-5 blaster rifle stance + sharp shot recoil
+    const a = this.aimW;
+    const rKick = kick * 0.22;
+    const sway = Math.sin(this.phase) * 0.06 * w;
+    aimBoneBodyDir(this.armR, this.foreArmR, this.group, _vDir.set(-0.16, lerp(-0.75, -0.35, a) + rKick * 0.45, lerp(0.64, 0.92, a) + sway), 1);
+    aimBoneBodyDir(this.foreArmR, this.handR, this.group, _vDir.set(0.24, lerp(0.06, 0.24, a) + rKick, 0.94), 1);
+    if (this.handR && this.handRTip) {
+      aimBoneBodyDir(this.handR, this.handRTip, this.group, _vDir.set(0.18, 0.08 + rKick, 0.98), 0.75);
+    }
+
+    aimBoneBodyDir(this.armL, this.foreArmL, this.group, _vDir.set(0.14, lerp(-0.62, -0.25, a) + rKick * 0.4, lerp(0.76, 0.95, a) - sway), 1);
+    aimBoneBodyDir(this.foreArmL, this.handL, this.group, _vDir.set(-0.42, lerp(0.12, 0.22, a) + rKick, 0.88), 1);
+    if (this.handL && this.handLTip) {
+      aimBoneBodyDir(this.handL, this.handLTip, this.group, _vDir.set(-0.28, 0.08 + rKick, 0.95), 0.75);
+    }
+  }
+}

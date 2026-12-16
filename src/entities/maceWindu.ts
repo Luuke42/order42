@@ -4,6 +4,7 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { Avatar } from './avatar';
 import { assetUrl } from '../core/assetUrl';
 import { protectCustomShaderObject } from './fotgModels';
+import { aimBoneBodyDir, applyBoneBodyEuler } from './autoRig';
 
 interface MaceWinduSource {
   scene: THREE.Object3D;
@@ -18,7 +19,7 @@ let samuraiSourceCache: THREE.Object3D | null = null;
 let samuraiSourcePending: Promise<THREE.Object3D | null> | null = null;
 
 function cleanBoneName(name: string): string {
-  return name.replace(/^mixamorig:/i, '').split('_')[0];
+  return name.replace(/^mixamorig[:_]?/i, '').replace(/_\d+$/, '').split('_')[0];
 }
 
 function downscaleTexIfMobile(tex: THREE.Texture | null | undefined, maxDim: number): void {
@@ -280,6 +281,7 @@ function setBoneWorldQuat(bone: THREE.Bone | null, worldQuat: THREE.Quaternion):
 export class MaceWinduSkin {
   readonly group = new THREE.Group();
   readonly model: THREE.Object3D;
+  readonly boundBoneCount: number;
 
   private hips: THREE.Bone | null = null;
   private spine: THREE.Bone | null = null;
@@ -398,6 +400,7 @@ export class MaceWinduSkin {
         this.restLocalQuats.set(b, b.quaternion.clone());
       }
     }
+    this.boundBoneCount = this.controlledBones.length;
 
     this.group.position.set(0, 0, 0);
     this.group.quaternion.identity();
@@ -884,11 +887,12 @@ export class MaceWinduSkin {
     this.group.updateMatrixWorld(true);
     this.group.getWorldQuaternion(_qBody);
 
-    // 1. Hips orientation + vertical stride bounce
+    // 1. Hips orientation + vertical stride bounce (calibrated against 0.94m Avatar standing hip height)
     if (this.hips) {
       av.hips.getWorldPosition(_vA);
       const localHipsY = _vB.copy(_vA).applyMatrix4(_mBasis.copy(av.body.matrixWorld).invert()).y;
-      const dyBody = Math.max(-0.55, Math.min(0.28, localHipsY - this.hipsRestBodyY));
+      const avStandingHipY = 0.94;
+      const dyBody = Math.max(-0.55, Math.min(0.28, (localHipsY - avStandingHipY) * (this.hipsRestBodyY / avStandingHipY)));
       this.hips.position.y = this.hipsRestLocalPos.y + dyBody / this.hipsParentWorldScale;
 
       av.spine[0].getWorldPosition(_vB);
@@ -968,5 +972,76 @@ export class MaceWinduSkin {
 
     // Re-apply missing / prosthetic right forearm organic collapse cleanly after retargeting
     this.applyArmVisualState();
+  }
+
+  /**
+   * Standalone procedural idle & Vaapad Form VII combat pose for 3D Showcase & Menu Preview
+   * (no Avatar instance required). Keeps all 18 Mixamo joints aligned without twisted axes.
+   */
+  syncShowcasePose(time: number, actionActive: boolean): void {
+    for (const b of this.controlledBones) {
+      const rq = this.restLocalQuats.get(b);
+      if (rq) b.quaternion.copy(rq);
+    }
+    if (this.hips) {
+      this.hips.position.copy(this.hipsRestLocalPos);
+    }
+    if (this.foreArmR) this.foreArmR.scale.setScalar(1);
+    if (this.handR) this.handR.scale.setScalar(1);
+    this.group.updateMatrixWorld(true);
+
+    const breathe = Math.sin(time * 2.1) * 0.025;
+    const sway = Math.sin(time * 1.15) * 0.04;
+
+    if (actionActive) {
+      const fl = Math.sin(time * 2.6);
+      const fl2 = Math.cos(time * 1.9);
+      if (this.hips) {
+        this.hips.position.y = this.hipsRestLocalPos.y - (0.045 / this.hipsParentWorldScale);
+      }
+      applyBoneBodyEuler(this.hips, this.restLocalQuats.get(this.hips!), this.group, 0.05, -0.22 + fl2 * 0.08, 0);
+      applyBoneBodyEuler(this.spine, this.restLocalQuats.get(this.spine!), this.group, 0.04 + breathe, 0.08, 0);
+      applyBoneBodyEuler(this.spine1, this.restLocalQuats.get(this.spine1!), this.group, 0.04 + breathe, 0.10, 0);
+      applyBoneBodyEuler(this.spine2, this.restLocalQuats.get(this.spine2!), this.group, 0.02, 0.14 + fl * 0.08, 0);
+      applyBoneBodyEuler(this.neck, this.restLocalQuats.get(this.neck!), this.group, -0.02, -0.06, 0);
+      applyBoneBodyEuler(this.head, this.restLocalQuats.get(this.head!), this.group, -0.03 + breathe, -0.10 + Math.sin(time * 1.3) * 0.06, 0);
+
+      // Athletic Vaapad Form VII wide duelist stance
+      aimBoneBodyDir(this.upLegL, this.legL, this.group, _vFrom.set(0.18, -0.92, 0.34), 1);
+      aimBoneBodyDir(this.legL, this.footL, this.group, _vFrom.set(0.12, -0.98, -0.14), 1);
+      aimBoneBodyDir(this.upLegR, this.legR, this.group, _vFrom.set(-0.22, -0.90, -0.36), 1);
+      aimBoneBodyDir(this.legR, this.footR, this.group, _vFrom.set(-0.14, -0.97, -0.18), 1);
+
+      // Right arm holds purple saber forward in poised Vaapad guard; left arm balanced for Force push
+      aimBoneBodyDir(this.armR, this.foreArmR, this.group, _vFrom.set(-0.24, -0.42 + fl * 0.14, 0.87), 1);
+      aimBoneBodyDir(this.foreArmR, this.handR, this.group, _vFrom.set(0.28 + fl2 * 0.10, 0.24 + fl * 0.16, 0.92), 1);
+      aimBoneBodyDir(this.armL, this.foreArmL, this.group, _vFrom.set(0.32, -0.45 - fl * 0.08, 0.82), 1);
+      aimBoneBodyDir(this.foreArmL, this.handL, this.group, _vFrom.set(-0.18, 0.22 + fl2 * 0.08, 0.95), 1);
+    } else {
+      // Serene Jedi Council Master standing idle with subtle breathing & head scan
+      applyBoneBodyEuler(this.hips, this.restLocalQuats.get(this.hips!), this.group, 0, sway * 0.5, 0);
+      applyBoneBodyEuler(this.spine, this.restLocalQuats.get(this.spine!), this.group, breathe * 0.6, 0, 0);
+      applyBoneBodyEuler(this.spine1, this.restLocalQuats.get(this.spine1!), this.group, breathe * 0.8, -sway * 0.3, 0);
+      applyBoneBodyEuler(this.spine2, this.restLocalQuats.get(this.spine2!), this.group, breathe, -sway * 0.3, 0);
+      applyBoneBodyEuler(this.head, this.restLocalQuats.get(this.head!), this.group, Math.sin(time * 1.4) * 0.03, Math.sin(time * 0.75) * 0.14, 0);
+
+      aimBoneBodyDir(this.upLegL, this.legL, this.group, _vFrom.set(0.08, -0.99, 0.06), 1);
+      aimBoneBodyDir(this.legL, this.footL, this.group, _vFrom.set(0.04, -0.995, -0.06), 1);
+      aimBoneBodyDir(this.upLegR, this.legR, this.group, _vFrom.set(-0.08, -0.99, -0.04), 1);
+      aimBoneBodyDir(this.legR, this.footR, this.group, _vFrom.set(-0.04, -0.995, -0.06), 1);
+
+      // Relaxed poised Jedi hands at sides / hip saber ready
+      aimBoneBodyDir(this.armR, this.foreArmR, this.group, _vFrom.set(-0.18, -0.92, 0.34), 1);
+      aimBoneBodyDir(this.foreArmR, this.handR, this.group, _vFrom.set(0.08, -0.58 + breathe, 0.81), 1);
+      aimBoneBodyDir(this.armL, this.foreArmL, this.group, _vFrom.set(0.22, -0.95, 0.22), 1);
+      aimBoneBodyDir(this.foreArmL, this.handL, this.group, _vFrom.set(-0.04, -0.82, 0.56), 1);
+    }
+
+    if (this.prostheticDroidArm && this.foreArmR && this.droidForeArmProxy) {
+      this.droidForeArmProxy.position.copy(this.foreArmR.position);
+      this.droidForeArmProxy.quaternion.copy(this.foreArmR.quaternion);
+    }
+    this.applyArmVisualState();
+    this.group.updateMatrixWorld(true);
   }
 }

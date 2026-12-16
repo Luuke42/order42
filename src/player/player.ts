@@ -2380,6 +2380,18 @@ export class Player {
       for (const b of this.forceLightningBolts) b.bolt.visible = false;
       this.forceLightningLight.intensity = 0;
     }
+    av.syncMaceWinduSkin();
+    if (av.maceWinduSkin && !this.saberThrow && swingPose && !this.saberLocked) {
+      // Lock Mace Windu's purple saber hilt precisely onto his animated Mixamo hand (or prosthetic claw / left hand)
+      if (av.maceWinduMissingArm) {
+        av.maceWinduSkin.getLeftHandWorldPosition(_a);
+      } else {
+        av.maceWinduSkin.getRightHandWorldPosition(_a);
+      }
+      av.root.updateMatrixWorld(true);
+      av.root.worldToLocal(_a);
+      sab.pose(_a, this.smoothDir);
+    }
     sab.vaapadIntensity = this.isVaapad && armed ? clamp(this.vaapadResonance / 100, 0, 1) : 0;
     sab.unblockableGlow = this.swing?.unblockable ? 1 : 0;
     if (this.saberLocked) {
@@ -2389,7 +2401,6 @@ export class Player {
     } else {
       sab.update(dt, (armed || !!this.saberThrow) && !this.isRolling, (!!this.swing && this.bladeActive) || !!this.saberThrow);
     }
-    av.syncMaceWinduSkin();
   }
 
   private updateStrikeAndGripFX(dt: number) {

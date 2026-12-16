@@ -6,6 +6,14 @@ import { PAD } from '../core/input';
 import { assetUrl } from '../core/assetUrl';
 import { distPointSeg3 } from '../core/math';
 import { cloneFotgModel, protectCustomShaderMaterial } from '../entities/fotgModels';
+import {
+  AutoRigController,
+  type AutoRiggedTemplate,
+  type AutoRigState,
+  B1DroidRigController,
+  type B1PoseState,
+  buildAutoRiggedTemplate,
+} from '../entities/autoRig';
 
 export type RcAttachmentId = 'blaster' | 'sniper' | 'anti_armor';
 export type RcSquadOrder = 'form_up' | 'search_destroy';
@@ -77,6 +85,7 @@ export interface RcHudState {
 interface RcModelEntry {
   scene: THREE.Object3D;
   hasSkinned: boolean;
+  autoRig?: AutoRiggedTemplate;
 }
 
 type RcAssetKey =
@@ -171,9 +180,9 @@ function normalizeDc17mModel(raw: THREE.Object3D): RcModelEntry {
     for (const m of mats) {
       const sm = m as THREE.MeshStandardMaterial;
       if (sm && sm.isMeshStandardMaterial) {
-        sm.metalness = Math.max(0.76, sm.metalness || 0.78);
-        sm.roughness = Math.min(0.38, Math.max(0.18, sm.roughness || 0.28));
-        sm.envMapIntensity = Math.max(1.55, sm.envMapIntensity || 1.55);
+        sm.metalness = Math.min(0.68, Math.max(0.45, sm.metalness || 0.62));
+        sm.roughness = Math.max(0.36, Math.min(0.62, sm.roughness || 0.44));
+        sm.envMapIntensity = Math.min(0.62, sm.envMapIntensity || 0.58);
         sm.needsUpdate = true;
       }
     }
@@ -562,6 +571,9 @@ interface EnemyUnit {
   kind: 'b1' | 'b2' | 'geonosian';
   zone: number;
   mesh: THREE.Group;
+  b1Rig: B1DroidRigController | null;
+  autoRig: AutoRigController | null;
+  blasterProp: THREE.Object3D | null;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   yaw: number;
@@ -575,6 +587,7 @@ interface EnemyUnit {
   strafeDir: number;
   hitFlashT: number;
   lungeCd: number;
+  attackAnimT: number;
   deathT: number;
   screechCd: number;
   walkPhase: number;
@@ -590,6 +603,8 @@ interface SquadMate {
   accent: string;
   accentHex: number;
   mesh: THREE.Group;
+  rig: AutoRigController | null;
+  rifleProp: THREE.Object3D | null;
   beaconMesh: THREE.Mesh;
   beamPivot: THREE.Group;
   beamMesh: THREE.Mesh;
@@ -606,6 +621,7 @@ interface SquadMate {
   down: boolean;
   revivingBoss: boolean;
   fireCd: number;
+  fireAnimT: number;
   walkPhase: number;
   formationOffset: THREE.Vector3;
   engagingT: number;
@@ -761,7 +777,7 @@ export class RepublicCommandoMission {
   private resinCocoons: THREE.Mesh[] = [];
 
   // Persistent lights (mounted ONCE in scene, NEVER toggled .visible, only modulate .intensity!)
-  private flashlight = new THREE.SpotLight(0xe4f4ff, 0, 56, Math.PI * 0.21, 0.58, 1.25);
+  private flashlight = new THREE.SpotLight(0xe4f4ff, 0, 56, Math.PI * 0.21, 0.68, 1.45);
   private flashlightTarget = new THREE.Object3D();
   private squadBeamLight = new THREE.SpotLight(0xdaf0ff, 0, 44, Math.PI * 0.20, 0.62, 1.3);
   private squadBeamTarget = new THREE.Object3D();
@@ -851,8 +867,13 @@ export class RepublicCommandoMission {
   private introBeamImpactPos = new THREE.Vector3(0, 1.2, -16);
   private introGroup = new THREE.Group();
   private introPlayerLaat: THREE.Group | null = null;
+  private introOpenBayShip: THREE.Group | null = null;
   private introBayRig: THREE.Group | null = null;
-  private introSquadBracers: THREE.Object3D[] = [];
+  private introTurretAnchorR = new THREE.Object3D();
+  private introTurretAnchorL = new THREE.Object3D();
+  private introTurretBeam: THREE.Group | null = null;
+  private introTurretBurstT = 0;
+  private introSquadBracers: { holder: THREE.Group; rig: AutoRigController | null; rifle: THREE.Object3D | null }[] = [];
   private introWingmen: IntroWingman[] = [];
   private introFlakBursts: IntroFlakBurst[] = [];
   private introBolts: IntroLaserBolt[] = [];
@@ -981,6 +1002,20 @@ export class RepublicCommandoMission {
                     sm.needsUpdate = true;
                   }
                 }
+              });
+            }
+            // Build cached articulated SkinnedMesh template ONCE at load time for static humanoid GLBs!
+            if (
+              sp.key === 'delta_boss' ||
+              sp.key === 'delta_sev' ||
+              sp.key === 'delta_fixxer' ||
+              sp.key === 'delta_scorch' ||
+              sp.key === 'b2_droid' ||
+              sp.key === 'geonosian_zombie'
+            ) {
+              entry.autoRig = buildAutoRiggedTemplate(entry.scene, {
+                cacheKey: `rc_${sp.key}`,
+                hasWings: sp.key === 'geonosian_zombie',
               });
             }
             rcAssetCache[sp.key] = entry;
@@ -1196,7 +1231,10 @@ export class RepublicCommandoMission {
     this.laatMesh = null;
     this.introGroup = new THREE.Group();
     this.introPlayerLaat = null;
+    this.introOpenBayShip = null;
     this.introBayRig = null;
+    this.introTurretBeam = null;
+    this.introTurretBurstT = 0;
     this.introSquadBracers = [];
     this.introWingmen = [];
     this.introFlakBursts = [];
@@ -1223,10 +1261,10 @@ export class RepublicCommandoMission {
 
   // ------------------------------------------------------------------ 3D DC-17m Viewmodel (real dc17m.glb + modular attachments + volumetric flashlight cone)
   private buildViewmodel(): void {
-    const gunMetal = new THREE.MeshStandardMaterial({ color: 0x262c34, roughness: 0.36, metalness: 0.84 });
-    const darkSteel = new THREE.MeshStandardMaterial({ color: 0x151920, roughness: 0.48, metalness: 0.72 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x707e90, roughness: 0.28, metalness: 0.88 });
-    const gripMat = new THREE.MeshStandardMaterial({ color: 0x121418, roughness: 0.85, metalness: 0.15 });
+    const gunMetal = new THREE.MeshStandardMaterial({ color: 0x262c34, roughness: 0.44, metalness: 0.68, envMapIntensity: 0.58 });
+    const darkSteel = new THREE.MeshStandardMaterial({ color: 0x151920, roughness: 0.54, metalness: 0.58, envMapIntensity: 0.52 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x707e90, roughness: 0.38, metalness: 0.68, envMapIntensity: 0.62 });
+    const gripMat = new THREE.MeshStandardMaterial({ color: 0x121418, roughness: 0.85, metalness: 0.15, envMapIntensity: 0.45 });
     const cyanGlow = new THREE.MeshBasicMaterial({ color: 0x56eeff });
     const amberGlow = new THREE.MeshBasicMaterial({ color: 0xffa638 });
 
@@ -1344,9 +1382,9 @@ export class RepublicCommandoMission {
     this.vmMuzzleFlash.visible = false;
     this.vmGunRoot.add(this.vmMuzzleFlash);
 
-    // Upgraded Volumetric Helmet Flashlight Dust Beam (smooth Fresnel edge falloff + dust-mote shimmer, zero extra lights!)
+    // Upgraded Volumetric Helmet Flashlight Dust Beam (origin shifted forward z = -0.58 so ADS sights stay crystal clear!)
     this.vmFlashlightCone = createVolumetricBeamMesh(18.5, 0.055, 2.75, -1, 0xd8f0ff, 0.16, 1.35);
-    this.vmFlashlightCone.position.set(0.14, 0.06, -0.18);
+    this.vmFlashlightCone.position.set(0.12, 0.04, -0.58);
 
     // Left Katarn armor gauntlet + glowing cyan Wrist Vibroblade for brutal melee lunge
     const armorWhite = new THREE.MeshStandardMaterial({ color: 0xc2ccd6, roughness: 0.36, metalness: 0.58 });
@@ -1376,6 +1414,21 @@ export class RepublicCommandoMission {
     if (!gun) return;
     this.vmGlbBase.clear();
     this.vmGlbBase.add(gun);
+    // Cap all vmGunRoot standard materials to prevent ADS bloom/glare whiteout
+    this.vmGunRoot.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh) return;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mat of mats) {
+        const sm = mat as THREE.MeshStandardMaterial;
+        if (sm && sm.isMeshStandardMaterial) {
+          sm.envMapIntensity = Math.min(0.65, sm.envMapIntensity || 0.60);
+          sm.roughness = Math.max(0.36, sm.roughness || 0.42);
+          sm.metalness = Math.min(0.70, sm.metalness || 0.60);
+          sm.needsUpdate = true;
+        }
+      }
+    });
     this.vmGlbBase.updateMatrixWorld(true);
     const b = new THREE.Box3().setFromObject(this.vmGlbBase);
     const muzzleZ = Number.isFinite(b.min.z) ? b.min.z : -0.39;
@@ -2041,36 +2094,37 @@ export class RepublicCommandoMission {
   ): void {
     const canyonMat = createGeonosisRockMaterial(0x964c26, 0x4c2110, 0.72, 0.12);
 
-    // Persistent Geonosis desert canyon outside the Stalgasin Catacomb Mouth (visible behind you!)
-    const canyonFloor = new THREE.Mesh(new THREE.BoxGeometry(108, 2.0, 198), canyonMat);
-    canyonFloor.position.set(0, -1.6, 114);
+    // Persistent Geonosis desert canyon outside the Stalgasin Catacomb Mouth (extended for 13s low canyon run!)
+    const canyonFloor = new THREE.Mesh(new THREE.BoxGeometry(148, 2.0, 290), canyonMat);
+    canyonFloor.position.set(8, -1.6, 158);
     this.worldGroup.add(canyonFloor);
 
-    const mesaL = new THREE.Mesh(new THREE.BoxGeometry(18, 52, 200), canyonMat);
-    mesaL.position.set(-40, 22, 114);
+    const mesaL = new THREE.Mesh(new THREE.BoxGeometry(20, 56, 292), canyonMat);
+    mesaL.position.set(-44, 24, 158);
     const mesaR = mesaL.clone();
-    mesaR.position.x = 40;
+    mesaR.position.x = 68;
     this.worldGroup.add(mesaL, mesaR);
 
     // Canyon mesa crags & towering desert stone arches for dramatic low-altitude flight parallax
     const spireGeo = new THREE.DodecahedronGeometry(4.8, 0);
-    const spireInst = new THREE.InstancedMesh(spireGeo, canyonMat, 28);
+    const spireInst = new THREE.InstancedMesh(spireGeo, canyonMat, 36);
     const dummy = new THREE.Object3D();
-    for (let i = 0; i < 28; i++) {
+    for (let i = 0; i < 36; i++) {
       const side = i % 2 === 0 ? -1 : 1;
-      const sz = 24 + Math.floor(i / 2) * 12.5;
-      dummy.position.set(side * (24.5 + (i % 3) * 3.8), 4.5 + (i % 4) * 3.2, sz);
+      const sz = 24 + Math.floor(i / 2) * 14.5;
+      const wallOff = side < 0 ? -27 - (i % 3) * 3.5 : 46 + (i % 3) * 4.2;
+      dummy.position.set(wallOff, 4.5 + (i % 4) * 3.4, sz);
       dummy.rotation.set(i * 0.5, i * 0.9, i * 0.3);
-      dummy.scale.set(1.1 + (i % 3) * 0.35, 1.8 + (i % 4) * 0.55, 1.3 + (i % 2) * 0.45);
+      dummy.scale.set(1.15 + (i % 3) * 0.38, 1.9 + (i % 4) * 0.6, 1.3 + (i % 2) * 0.45);
       dummy.updateMatrix();
       spireInst.setMatrixAt(i, dummy.matrix);
     }
     spireInst.instanceMatrix.needsUpdate = true;
     this.worldGroup.add(spireInst);
 
-    for (const archZ of [52, 102, 152]) {
-      const arch = new THREE.Mesh(new THREE.TorusGeometry(28, 3.6, 7, 16, Math.PI), rockMat);
-      arch.position.set(0, 6.5, archZ);
+    for (const archZ of [54, 114, 178, 236]) {
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(36, 4.0, 7, 16, Math.PI), rockMat);
+      arch.position.set(10, 8.5, archZ);
       this.worldGroup.add(arch);
     }
 
@@ -2079,30 +2133,82 @@ export class RepublicCommandoMission {
     this.introGroup.visible = this.phase === 'intro';
     this.worldGroup.add(this.introGroup);
 
+    // Canyon-floor battle silhouettes below the open bay (AT-TE walkers vs CIS Spider Droids, zero extra lights!)
+    const hullGrey = new THREE.MeshStandardMaterial({ color: 0x5c5854, roughness: 0.78, metalness: 0.25 });
+    const cisDark = new THREE.MeshStandardMaterial({ color: 0x3a2c24, roughness: 0.68, metalness: 0.42 });
+    const repMaroon = new THREE.MeshStandardMaterial({ color: 0x7c2220, roughness: 0.62, metalness: 0.22 });
+    for (const [ax, az, ry] of [
+      [18, 212, 0.35],
+      [26, 146, 0.22],
+      [16, 86, 0.45],
+    ]) {
+      const atte = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.8, 9.2), hullGrey);
+      body.position.y = 3.2;
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.7, 5.2), repMaroon);
+      stripe.position.y = 3.6;
+      const cannon = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 4.2, 6).rotateX(Math.PI * 0.5), steelMat);
+      cannon.position.set(0, 5.0, -1.8);
+      atte.add(body, stripe, cannon);
+      for (let lx = -1; lx <= 1; lx += 2) {
+        for (const lz of [-3.0, 0, 3.0]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.75, 2.8, 0.9), hullGrey);
+          leg.position.set(lx * 2.5, 1.4, lz);
+          atte.add(leg);
+        }
+      }
+      atte.position.set(ax, -0.5, az);
+      atte.rotation.y = ry;
+      this.introGroup.add(atte);
+    }
+    for (const [sx, sz] of [
+      [42, 198],
+      [48, 168],
+      [38, 128],
+      [44, 98],
+      [34, 62],
+    ]) {
+      const spider = new THREE.Group();
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(1.75, 8, 6), cisDark);
+      dome.position.y = 4.6;
+      const dish = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.16, 2.4, 6).rotateX(Math.PI * 0.5), steelMat);
+      dish.position.set(0, 4.9, -1.6);
+      spider.add(dome, dish);
+      for (let k = 0; k < 4; k++) {
+        const ang = (k / 4) * Math.PI * 2 + 0.4;
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.12, 5.4, 5), cisDark);
+        leg.position.set(Math.cos(ang) * 2.0, 2.3, Math.sin(ang) * 2.0);
+        leg.rotation.set(Math.sin(ang) * 0.42, 0, -Math.cos(ang) * 0.42);
+        spider.add(leg);
+      }
+      spider.position.set(sx, -0.5, sz);
+      this.introGroup.add(spider);
+    }
+
     // Swirling Geonosis sandstorm dust sheets in the canyon
     const sandTex = createSoftRadialSpriteTex('rgba(218, 126, 62, 0.42)', 'rgba(138, 66, 30, 0.16)');
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 14; i++) {
       const sm = new THREE.MeshBasicMaterial({
         map: sandTex,
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.36,
         depthWrite: false,
         side: THREE.DoubleSide,
       });
-      const sheet = new THREE.Mesh(new THREE.PlaneGeometry(54, 24), sm);
-      sheet.position.set(((i % 3) - 1) * 11, 7.5 + (i % 2) * 3.2, 24 + i * 17.5);
+      const sheet = new THREE.Mesh(new THREE.PlaneGeometry(66, 26), sm);
+      sheet.position.set(((i % 3) - 1) * 14 + 10, 7.5 + (i % 2) * 3.4, 24 + i * 18.5);
       this.introGroup.add(sheet);
       this.introDustSheets.push(sheet);
     }
 
     // Swirling sandstorm grit particle cloud sweeping past the open LAAT/i bay
-    const sCount = 220;
+    const sCount = 240;
     const sPos = new Float32Array(sCount * 3);
     const sBase = new Float32Array(sCount * 3);
     for (let i = 0; i < sCount; i++) {
-      const ox = (Math.random() - 0.5) * 34;
-      const oy = (Math.random() - 0.35) * 14;
-      const oz = (Math.random() - 0.5) * 44;
+      const ox = (Math.random() - 0.5) * 44 + 8;
+      const oy = (Math.random() - 0.35) * 16;
+      const oz = (Math.random() - 0.5) * 52;
       sBase[i * 3] = ox;
       sBase[i * 3 + 1] = oy;
       sBase[i * 3 + 2] = oz;
@@ -2117,7 +2223,7 @@ export class RepublicCommandoMission {
       color: 0xe69854,
       size: 0.58,
       transparent: true,
-      opacity: 0.62,
+      opacity: 0.58,
       depthWrite: false,
     });
     this.introSandPoints = new THREE.Points(sGeo, sMat);
@@ -2126,74 +2232,156 @@ export class RepublicCommandoMission {
     this.introSandBase = sBase;
     this.introGroup.add(this.introSandPoints);
 
-    // ---- Player's LAAT/i Gunship + First-Person Open Troop Bay Interior Rig ----
+    // ---- 1. Exterior `laat.glb` (HIDDEN during Phase A so closed hull NEVER blocks camera; shown in Phase B & C!) ----
     this.introPlayerLaat = this.cloneFlyingLaat(steelMat);
-    this.introPlayerLaat.position.set(0, 11.5, 168);
+    this.introPlayerLaat.position.set(0, 12.5, 255);
+    this.introPlayerLaat.visible = false;
     this.introGroup.add(this.introPlayerLaat);
 
-    // First-person open troop bay framing (grab rails, overhead ceiling frame, red combat strip, bracing Delta Squad)
+    // ---- 2. True Open-Door LAAT/i Troop Bay + Exterior Wing/Engine/Bubble-Turret Rig (Phase A 0..13s) ----
+    this.introOpenBayShip = new THREE.Group();
+    this.introOpenBayShip.position.set(0, 14.5, 255);
+    this.introGroup.add(this.introOpenBayShip);
+
     this.introBayRig = new THREE.Group();
-    this.introBayRig.position.set(0, 0.35, -0.35);
-    const baySteel = new THREE.MeshStandardMaterial({ color: 0x222830, roughness: 0.52, metalness: 0.78 });
-    const railMat = new THREE.MeshStandardMaterial({ color: 0x627080, roughness: 0.32, metalness: 0.88 });
-    const bayRedStrip = new THREE.MeshBasicMaterial({ color: 0xff4422 });
+    const baySteel = new THREE.MeshStandardMaterial({ color: 0x252b34, roughness: 0.52, metalness: 0.74 });
+    const bayWhite = new THREE.MeshStandardMaterial({ color: 0xd4d0c6, roughness: 0.48, metalness: 0.24 });
+    const bayCrimson = new THREE.MeshStandardMaterial({ color: 0x86221e, roughness: 0.50, metalness: 0.28 });
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x728090, roughness: 0.34, metalness: 0.84 });
+    const bayRedStrip = new THREE.MeshBasicMaterial({ color: 0xff4624 });
+    const bubbleGlass = new THREE.MeshStandardMaterial({
+      color: 0x3a6478,
+      roughness: 0.18,
+      metalness: 0.55,
+      transparent: true,
+      opacity: 0.55,
+    });
 
-    // Overhead troop bay canopy brow + rear bulkhead framing peripheral first-person view
-    const bayRoof = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.14, 3.8), baySteel);
-    bayRoof.position.set(0, 2.38, -0.9);
-    const bayFloor = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.12, 3.9), baySteel);
-    bayFloor.position.set(0, 0.0, -0.9);
-    const roofGlow = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.04, 0.08), bayRedStrip);
-    roofGlow.position.set(0, 2.28, -2.55);
-    this.introBayRig.add(bayRoof, bayFloor, roofGlow);
+    // Armored troop bay floor deck, overhead canopy ceiling, forward cockpit partition & rear engine bulkhead
+    const bayFloor = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.18, 6.2), baySteel);
+    bayFloor.position.set(0, -0.09, -0.3);
+    const bayRoof = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.22, 6.0), baySteel);
+    bayRoof.position.set(0, 2.52, -0.3);
+    const roofCap = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.28, 6.2), bayWhite);
+    roofCap.position.set(0, 2.74, -0.3);
+    const fwdBulkhead = new THREE.Mesh(new THREE.BoxGeometry(3.1, 2.5, 0.32), baySteel);
+    fwdBulkhead.position.set(0, 1.25, -3.18);
+    const aftBulkhead = new THREE.Mesh(new THREE.BoxGeometry(3.1, 2.5, 0.32), baySteel);
+    aftBulkhead.position.set(0, 1.25, 2.55);
+    const roofGlowA = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.04, 0.09), bayRedStrip);
+    roofGlowA.position.set(0, 2.38, -2.2);
+    const roofGlowB = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.04, 0.09), bayRedStrip);
+    roofGlowB.position.set(0, 2.38, 1.6);
+    this.introBayRig.add(bayFloor, bayRoof, roofCap, fwdBulkhead, aftBulkhead, roofGlowA, roofGlowB);
 
-    // Vertical & overhead troop-bay grab rails flanking camera peripheral view
-    const railGeo = new THREE.CylinderGeometry(0.028, 0.028, 2.32, 8);
+    // Wide-open port (-X) & starboard (+X) side doorways (slid-back door panels parked cleanly aft at z=+1.9..+2.9!)
+    for (const side of [-1, 1] as const) {
+      // Slid-back armored side door panel parked aft of the wide opening
+      const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.25, 1.15), bayWhite);
+      doorPanel.position.set(side * 1.56, 1.18, 2.15);
+      const doorTrim = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.42, 1.12), bayCrimson);
+      doorTrim.position.set(side * 1.57, 1.48, 2.15);
+      // Forward angled nose cheek pillar well ahead of camera sightline
+      const fwdCheek = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.35, 0.72), bayWhite);
+      fwdCheek.position.set(side * 1.54, 1.18, -2.95);
+      const fwdAccent = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.38, 0.70), bayCrimson);
+      fwdAccent.position.set(side * 1.55, 1.55, -2.95);
+      // Overhead door slide track rail
+      const track = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 5.4), railMat);
+      track.position.set(side * 1.54, 2.38, -0.3);
+      // Swept exterior LAAT/i gunship wing clearly visible overhead through the open doorway!
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.24, 3.2), bayWhite);
+      wing.position.set(side * 4.4, 2.15, -0.4);
+      wing.rotation.z = -side * 0.24;
+      const wingStripe = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.26, 0.75), bayCrimson);
+      wingStripe.position.set(side * 4.4, 2.16, -0.4);
+      wingStripe.rotation.z = -side * 0.24;
+      // Wingtip spherical composite-beam bubble turret!
+      const bubble = new THREE.Mesh(new THREE.SphereGeometry(0.62, 12, 10), bubbleGlass);
+      bubble.position.set(side * 6.9, 1.22, -0.8);
+      const turretRing = new THREE.Mesh(new THREE.TorusGeometry(0.60, 0.08, 6, 14), baySteel);
+      turretRing.position.copy(bubble.position);
+      turretRing.rotation.y = Math.PI * 0.5;
+      // Dorsal twin rocket launcher pod above roof
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 3.4, 10).rotateX(Math.PI * 0.5), baySteel);
+      pod.position.set(side * 1.15, 3.18, -0.4);
+      this.introBayRig.add(doorPanel, doorTrim, fwdCheek, fwdAccent, track, wing, wingStripe, bubble, turretRing, pod);
+    }
+
+    this.introTurretAnchorR.position.set(7.2, 1.15, -1.1);
+    this.introTurretAnchorL.position.set(-7.2, 1.15, -1.1);
+    this.introBayRig.add(this.introTurretAnchorR, this.introTurretAnchorL);
+
+    // Overhead horizontal grab rails + forward/aft doorway stanchion poles (leaving central doorway WIDE OPEN!)
+    const railGeo = new THREE.CylinderGeometry(0.032, 0.032, 2.46, 8);
     for (const [rx, rz] of [
-      [-1.12, -1.15],
-      [1.12, -1.15],
-      [-1.16, -2.45],
-      [1.16, -2.45],
+      [-1.36, -2.55],
+      [1.36, -2.55],
+      [-1.36, 1.52],
+      [1.36, 1.52],
     ]) {
       const rail = new THREE.Mesh(railGeo, railMat);
-      rail.position.set(rx, 1.18, rz);
+      rail.position.set(rx, 1.24, rz);
       this.introBayRig.add(rail);
     }
-    const topBarGeo = new THREE.CylinderGeometry(0.024, 0.024, 2.8, 8).rotateX(Math.PI * 0.5);
-    for (const bx of [-0.62, 0.62]) {
+    const topBarGeo = new THREE.CylinderGeometry(0.026, 0.026, 4.6, 8).rotateX(Math.PI * 0.5);
+    for (const bx of [-0.68, 0.68]) {
       const topBar = new THREE.Mesh(topBarGeo, railMat);
-      topBar.position.set(bx, 2.12, -1.2);
+      topBar.position.set(bx, 2.18, -0.45);
       this.introBayRig.add(topBar);
     }
 
-    // Bracing Delta Squad armor silhouettes inside the open LAAT/i troop bay (Sev, Fixer, Scorch)
+    // Animated bracing Delta Squad inside the open troop bay (Sev, Fixer, Scorch gripping overhead rails!)
     const braceSpecs: { asset: RcAssetKey; x: number; z: number; ry: number }[] = [
-      { asset: 'delta_sev', x: -0.92, z: -1.65, ry: 0.72 },
-      { asset: 'delta_fixxer', x: 0.94, z: -1.58, ry: -0.78 },
-      { asset: 'delta_scorch', x: -0.78, z: -2.65, ry: 0.35 },
+      { asset: 'delta_sev', x: -0.78, z: -1.65, ry: 0.85 },
+      { asset: 'delta_fixxer', x: 0.86, z: -1.95, ry: 0.42 },
+      { asset: 'delta_scorch', x: 0.72, z: 1.28, ry: 2.05 },
     ];
     const braceVisorMat = new THREE.MeshBasicMaterial({ color: 0x58eeff });
-    for (const bs of braceSpecs) {
+    for (let bi = 0; bi < braceSpecs.length; bi++) {
+      const bs = braceSpecs[bi];
       const holder = new THREE.Group();
-      const mdl = cloneEntry(rcAssetCache[bs.asset]);
-      if (mdl) {
-        holder.add(mdl);
+      const entry = rcAssetCache[bs.asset];
+      let rig: AutoRigController | null = null;
+      let rifle: THREE.Object3D | null = null;
+      if (entry?.autoRig) {
+        rig = new AutoRigController(entry.autoRig, bi * 1.6);
+        holder.add(rig.root);
+        const vis = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 0.05), braceVisorMat);
+        if (rig.head) {
+          vis.position.set(0, 0.02, 0.17);
+          rig.head.add(vis);
+        } else {
+          vis.position.set(0, 1.66, 0.17);
+          holder.add(vis);
+        }
       } else {
-        const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.55, 0.38), railMat);
-        body.position.y = 0.9;
-        holder.add(body);
+        const mdl = cloneEntry(entry);
+        if (mdl) {
+          holder.add(mdl);
+        } else {
+          const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.55, 0.38), railMat);
+          body.position.y = 0.9;
+          holder.add(body);
+        }
+        const vis = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 0.05), braceVisorMat);
+        vis.position.set(0, 1.66, 0.17);
+        holder.add(vis);
       }
-      const vis = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 0.05), braceVisorMat);
-      vis.position.set(0, 1.66, 0.17);
-      holder.add(vis);
-      holder.position.set(bs.x, 0.06, bs.z);
+      const dcClone = cloneEntry(rcAssetCache.dc17m);
+      if (dcClone) {
+        dcClone.scale.setScalar(1.02);
+        holder.add(dcClone);
+        rifle = dcClone;
+      }
+      holder.position.set(bs.x, 0.04, bs.z);
       holder.rotation.y = bs.ry;
       this.introBayRig.add(holder);
-      this.introSquadBracers.push(holder);
+      this.introSquadBracers.push({ holder, rig, rifle });
     }
-    this.introPlayerLaat.add(this.introBayRig);
+    this.introOpenBayShip.add(this.introBayRig);
 
-    // Twin Green Composite Beam Turrets for Phase C covering fire (world-space positioned dynamically)
+    // Twin Green Composite Beam Turrets for Phase C covering fire + Phase A bubble-turret return fire
     const makeCompositeBeam = (): THREE.Group => {
       const bg = new THREE.Group();
       const coreMat = new THREE.MeshBasicMaterial({
@@ -2220,45 +2408,46 @@ export class RepublicCommandoMission {
     };
     this.introBeamL = makeCompositeBeam();
     this.introBeamR = makeCompositeBeam();
-    this.introGroup.add(this.introBeamL, this.introBeamR);
+    this.introTurretBeam = makeCompositeBeam();
+    this.introGroup.add(this.introBeamL, this.introBeamR, this.introTurretBeam);
 
-    // ---- 2 Wingman LAAT/i Gunships (doomed by AA flak in the sandstorm!) ----
+    // ---- 2 Formation Wingman LAAT/i Gunships framed right outside the open starboard side doorway! ----
     const fireTex = createSoftRadialSpriteTex('rgba(255, 210, 88, 0.92)', 'rgba(255, 76, 18, 0.45)');
     const wingSpecs: { side: -1 | 1; offset: THREE.Vector3; hitTime: number; crashTime: number; crashPos: THREE.Vector3 }[] = [
       {
-        side: -1,
-        offset: new THREE.Vector3(-17.5, 3.6, -15.0),
-        hitTime: 2.05,
-        crashTime: 3.85,
-        crashPos: new THREE.Vector3(-19.5, -0.4, 72.0),
+        side: 1,
+        offset: new THREE.Vector3(21.5, 2.2, -16.0),
+        hitTime: 4.2,
+        crashTime: 7.2,
+        crashPos: new THREE.Vector3(28.0, -0.4, 118.0),
       },
       {
         side: 1,
-        offset: new THREE.Vector3(18.0, 2.8, -9.5),
-        hitTime: 4.05,
-        crashTime: 5.75,
-        crashPos: new THREE.Vector3(15.5, -0.4, 31.0),
+        offset: new THREE.Vector3(34.0, 5.4, -30.0),
+        hitTime: 8.4,
+        crashTime: 11.4,
+        crashPos: new THREE.Vector3(16.5, -0.4, 31.0),
       },
     ];
     for (const ws of wingSpecs) {
       const wg = this.cloneFlyingLaat(steelMat);
       const fireRibbon = new THREE.Mesh(
-        new THREE.ConeGeometry(1.4, 8.5, 8, 1, true).rotateX(Math.PI * 0.5),
+        new THREE.ConeGeometry(1.5, 9.2, 8, 1, true).rotateX(Math.PI * 0.5),
         new THREE.MeshBasicMaterial({
           color: 0xff6e18,
           transparent: true,
-          opacity: 0.82,
+          opacity: 0.84,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           side: THREE.DoubleSide,
         }),
       );
-      fireRibbon.position.set(ws.side * 1.4, 2.2, 5.2);
+      fireRibbon.position.set(ws.side * 1.4, 2.2, 5.4);
       fireRibbon.visible = false;
       wg.add(fireRibbon);
 
       const shockRing = new THREE.Mesh(
-        new THREE.RingGeometry(0.8, 2.8, 24),
+        new THREE.RingGeometry(0.8, 3.0, 24),
         new THREE.MeshBasicMaterial({
           map: fireTex,
           color: 0xffa43c,
@@ -2273,7 +2462,7 @@ export class RepublicCommandoMission {
       shockRing.visible = false;
       this.introGroup.add(shockRing);
 
-      wg.position.set(ws.offset.x, 11.5 + ws.offset.y, 168 + ws.offset.z);
+      wg.position.set(ws.offset.x, 14.5 + ws.offset.y, 255 + ws.offset.z);
       this.introGroup.add(wg);
       this.introWingmen.push({
         group: wg,
@@ -2294,9 +2483,9 @@ export class RepublicCommandoMission {
     }
 
     // ---- AA Flak Starburst & Expanding Dust Ring Pool (Zero Extra Lights!) ----
-    const flakCoreGeo = new THREE.IcosahedronGeometry(1.45, 0);
-    const flakRingGeo = new THREE.RingGeometry(1.2, 2.4, 16);
-    for (let i = 0; i < 8; i++) {
+    const flakCoreGeo = new THREE.IcosahedronGeometry(1.55, 0);
+    const flakRingGeo = new THREE.RingGeometry(1.2, 2.6, 16);
+    for (let i = 0; i < 10; i++) {
       const fg = new THREE.Group();
       const core = new THREE.Mesh(
         flakCoreGeo,
@@ -2324,13 +2513,13 @@ export class RepublicCommandoMission {
       this.introFlakBursts.push({ group: fg, core, ring, active: false, age: 0, maxAge: 0.85 });
     }
 
-    // ---- Canyon AA Red / Republic Green Laser Bolt Pool ----
-    const canyonBoltGeo = new THREE.CylinderGeometry(0.11, 0.11, 5.4, 6).rotateX(Math.PI * 0.5);
-    for (let i = 0; i < 16; i++) {
-      const isGreen = i % 3 === 0;
+    // ---- Canyon Skirmish & AA Laser Bolt Pool (Republic Blue/Green vs CIS Red) ----
+    const canyonBoltGeo = new THREE.CylinderGeometry(0.11, 0.11, 5.8, 6).rotateX(Math.PI * 0.5);
+    for (let i = 0; i < 24; i++) {
+      const boltCol = i % 3 === 0 ? 0x48ff6a : i % 3 === 1 ? 0xff3c28 : 0x52dcff;
       const bm = new THREE.Mesh(
         canyonBoltGeo,
-        new THREE.MeshBasicMaterial({ color: isGreen ? 0x48ff6a : 0xff3c28 }),
+        new THREE.MeshBasicMaterial({ color: boltCol }),
       );
       bm.visible = false;
       this.introGroup.add(bm);
@@ -2475,36 +2664,42 @@ export class RepublicCommandoMission {
 
     specs.forEach((sp, spIdx) => {
       const grp = new THREE.Group();
-      const mdl = cloneEntry(rcAssetCache[sp.asset]);
-      if (mdl) {
-        grp.add(mdl);
+      const entry = rcAssetCache[sp.asset];
+      let rig: AutoRigController | null = null;
+      if (entry?.autoRig) {
+        rig = new AutoRigController(entry.autoRig, spIdx * 1.9);
+        grp.add(rig.root);
       } else {
-        const torso = new THREE.Mesh(
-          new THREE.BoxGeometry(0.62, 1.55, 0.38),
-          new THREE.MeshStandardMaterial({ color: 0xbac4ce, roughness: 0.45, metalness: 0.45 }),
-        );
-        torso.position.y = 0.92;
-        grp.add(torso);
+        const mdl = cloneEntry(entry);
+        if (mdl) {
+          grp.add(mdl);
+        } else {
+          const torso = new THREE.Mesh(
+            new THREE.BoxGeometry(0.62, 1.55, 0.38),
+            new THREE.MeshStandardMaterial({ color: 0xbac4ce, roughness: 0.45, metalness: 0.45 }),
+          );
+          torso.position.y = 0.92;
+          grp.add(torso);
+        }
       }
 
-      // Subtle Katarn cyan T-visor accent + real DC-17m rifle held at ready
+      // Katarn cyan T-visor + real DC-17m rifle prop tracked to animated hands
       const visor = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 0.05), visorGlowMat);
-      visor.position.set(0, 1.66, 0.17);
+      let rifleProp: THREE.Object3D;
       const dcClone = cloneEntry(rcAssetCache.dc17m);
       if (dcClone) {
-        dcClone.rotation.y = Math.PI;
         dcClone.scale.setScalar(1.05);
         dcClone.position.set(0.24, 1.18, 0.34);
-        grp.add(visor, dcClone);
+        rifleProp = dcClone;
       } else {
         const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.11, 0.62), gunMat);
         rifle.position.set(0.24, 1.18, 0.34);
-        grp.add(visor, rifle);
+        rifleProp = rifle;
       }
+      grp.add(rifleProp);
 
-      // Crossing Volumetric Helmet Flashlight mounted on commando helmet side (Sev, Fixer, Scorch)
+      // Crossing Volumetric Helmet Flashlight mounted directly onto animated head bone when auto-rigged!
       const beamPivot = new THREE.Group();
-      beamPivot.position.set(0.14, 1.66, 0.13);
       const lampLens = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 6), lampLensMat);
       const lampSprite = new THREE.Sprite(
         new THREE.SpriteMaterial({
@@ -2521,7 +2716,16 @@ export class RepublicCommandoMission {
       const beamMesh = createVolumetricBeamMesh(17.5, 0.042, 2.55, 1, 0xdcf2ff, 0.27, 0);
       beamMesh.position.set(0, 0, 0.03);
       beamPivot.add(lampLens, lampSprite, beamMesh);
-      grp.add(beamPivot);
+
+      if (rig?.head) {
+        visor.position.set(0, 0.02, 0.17);
+        beamPivot.position.set(0.14, 0.02, 0.13);
+        rig.head.add(visor, beamPivot);
+      } else {
+        visor.position.set(0, 1.66, 0.17);
+        beamPivot.position.set(0.14, 1.66, 0.13);
+        grp.add(visor, beamPivot);
+      }
 
       // DBNO pulsing revive beacon (hidden unless downed)
       const beacon = new THREE.Mesh(
@@ -2544,6 +2748,8 @@ export class RepublicCommandoMission {
         accent: sp.accent,
         accentHex: sp.accentHex,
         mesh: grp,
+        rig,
+        rifleProp,
         beaconMesh: beacon,
         beamPivot,
         beamMesh,
@@ -2560,6 +2766,7 @@ export class RepublicCommandoMission {
         down: false,
         revivingBoss: false,
         fireCd: 0.4 + Math.random() * 0.5,
+        fireAnimT: 0,
         walkPhase: Math.random() * Math.PI * 2,
         formationOffset: sp.offset.clone(),
         engagingT: 0,
@@ -2575,33 +2782,46 @@ export class RepublicCommandoMission {
   ): void {
     const grp = new THREE.Group();
     const assetKey: RcAssetKey = kind === 'b1' ? 'b1_droid' : kind === 'b2' ? 'b2_droid' : 'geonosian_zombie';
-    const mdl = cloneEntry(rcAssetCache[assetKey]);
-    if (mdl) {
-      grp.add(mdl);
+    const entry = rcAssetCache[assetKey];
+    let b1Rig: B1DroidRigController | null = null;
+    let autoRig: AutoRigController | null = null;
+    let blasterProp: THREE.Object3D | null = null;
+
+    if (kind === 'b1' && entry) {
+      b1Rig = new B1DroidRigController(entry.scene, Math.random() * 6.28);
+      grp.add(b1Rig.group);
+    } else if (entry?.autoRig) {
+      autoRig = new AutoRigController(entry.autoRig, Math.random() * 6.28);
+      grp.add(autoRig.root);
     } else {
-      const col = kind === 'b1' ? 0xc2ab84 : kind === 'b2' ? 0x3b4858 : 0x56643a;
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(kind === 'b2' ? 0.85 : 0.52, kind === 'b2' ? 1.9 : 1.75, 0.45),
-        new THREE.MeshStandardMaterial({ color: col, roughness: 0.55, metalness: 0.45 }),
-      );
-      body.position.y = kind === 'b2' ? 0.95 : 0.88;
-      grp.add(body);
+      const mdl = cloneEntry(entry);
+      if (mdl) {
+        grp.add(mdl);
+      } else {
+        const col = kind === 'b1' ? 0xc2ab84 : kind === 'b2' ? 0x3b4858 : 0x56643a;
+        const body = new THREE.Mesh(
+          new THREE.BoxGeometry(kind === 'b2' ? 0.85 : 0.52, kind === 'b2' ? 1.9 : 1.75, 0.45),
+          new THREE.MeshStandardMaterial({ color: col, roughness: 0.55, metalness: 0.45 }),
+        );
+        body.position.y = kind === 'b2' ? 0.95 : 0.88;
+        grp.add(body);
+      }
     }
 
-    // Attach normalized E-5 B1 blaster (`b1_blaster.glb`) into B1 Battle Droid grip
+    // Attach normalized E-5 B1 blaster (`b1_blaster.glb`) tracked to animated B1 hands
     if (kind === 'b1') {
       const blaster = cloneEntry(rcAssetCache.b1_blaster);
       if (blaster) {
         blaster.position.set(0.24, 1.05, 0.34);
         grp.add(blaster);
+        blasterProp = blaster;
       }
     } else if (kind === 'b2') {
-      // Glowing red chest photoreceptor sensor + soft additive glow halo on B2 Super Battle Droid
+      // Glowing red chest photoreceptor sensor + soft additive glow halo mounted on animated chest bone
       const sensor = new THREE.Mesh(
         new THREE.SphereGeometry(0.068, 8, 6),
         new THREE.MeshBasicMaterial({ color: 0xff3628 }),
       );
-      sensor.position.set(-0.15, 1.46, 0.34);
       const halo = new THREE.Mesh(
         new THREE.SphereGeometry(0.125, 8, 6),
         new THREE.MeshBasicMaterial({
@@ -2612,16 +2832,29 @@ export class RepublicCommandoMission {
           depthWrite: false,
         }),
       );
-      halo.position.copy(sensor.position);
-      grp.add(sensor, halo);
+      if (autoRig?.chest) {
+        sensor.position.set(-0.15, 0.02, 0.34);
+        halo.position.copy(sensor.position);
+        autoRig.chest.add(sensor, halo);
+      } else {
+        sensor.position.set(-0.15, 1.46, 0.34);
+        halo.position.copy(sensor.position);
+        grp.add(sensor, halo);
+      }
     } else {
-      // Eerie glowing green eyes on Geonosian Zombie so they gleam in the dark hive!
+      // Eerie glowing green eyes mounted on animated Geonosian head bone so they gleam in the dark hive!
       const eyeMat = new THREE.MeshBasicMaterial({ color: 0x7cff52 });
       const eL = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 4), eyeMat);
-      eL.position.set(-0.09, 1.56, 0.22);
       const eR = eL.clone();
-      eR.position.x = 0.09;
-      grp.add(eL, eR);
+      if (autoRig?.head) {
+        eL.position.set(-0.09, -0.02, 0.22);
+        eR.position.set(0.09, -0.02, 0.22);
+        autoRig.head.add(eL, eR);
+      } else {
+        eL.position.set(-0.09, 1.56, 0.22);
+        eR.position.set(0.09, 1.56, 0.22);
+        grp.add(eL, eR);
+      }
     }
 
     grp.position.copy(pos);
@@ -2633,6 +2866,9 @@ export class RepublicCommandoMission {
       kind,
       zone,
       mesh: grp,
+      b1Rig,
+      autoRig,
+      blasterProp,
       pos: pos.clone(),
       vel: new THREE.Vector3(),
       yaw: 0,
@@ -2646,6 +2882,7 @@ export class RepublicCommandoMission {
       strafeDir: Math.random() < 0.5 ? -1 : 1,
       hitFlashT: 0,
       lungeCd: 0.4 + Math.random() * 0.8,
+      attackAnimT: 0,
       deathT: 0,
       screechCd: 1.5 + Math.random() * 3.0,
       walkPhase: Math.random() * Math.PI * 2,
@@ -2905,48 +3142,50 @@ export class RepublicCommandoMission {
     this.introT += dt;
     const t = this.introT;
     const inp = this.game.input;
+    // Skip ONLY via Space / Enter / Gamepad A after t > 1.5s (never accidental LMB click!)
     const wantSkip =
-      t > 0.5 &&
-      (inp.pressed('Space') || inp.pressed('Enter') || inp.padPressed(PAD.A) || inp.mousePressed(0));
-    if (wantSkip || t >= 11.4) {
+      t > 1.5 &&
+      (inp.pressed('Space') || inp.pressed('Enter') || inp.padPressed(PAD.A));
+    if (wantSkip || t >= 19.6) {
       this.finishIntro();
       return;
     }
 
     if (this.introFlakFlashT > 0) this.introFlakFlashT = Math.max(0, this.introFlakFlashT - dt);
 
-    // Subtle player head-look inside the LAAT/i troop bay during approach
-    this.introLookYaw = THREE.MathUtils.clamp(this.introLookYaw - inp.mouseDX * 0.0012, -0.34, 0.34);
-    this.introLookPitch = THREE.MathUtils.clamp(this.introLookPitch - inp.mouseDY * 0.0010, -0.22, 0.22);
-    this.introLookYaw = THREE.MathUtils.lerp(this.introLookYaw, 0, 1 - Math.exp(-1.8 * dt));
-    this.introLookPitch = THREE.MathUtils.lerp(this.introLookPitch, 0, 1 - Math.exp(-1.8 * dt));
+    // Gentle player head-look looking OUT through the wide-open LAAT/i side doorway
+    this.introLookYaw = THREE.MathUtils.clamp(this.introLookYaw - inp.mouseDX * 0.0012, -0.42, 0.42);
+    this.introLookPitch = THREE.MathUtils.clamp(this.introLookPitch - inp.mouseDY * 0.0010, -0.26, 0.26);
+    this.introLookYaw = THREE.MathUtils.lerp(this.introLookYaw, 0, 1 - Math.exp(-1.5 * dt));
+    this.introLookPitch = THREE.MathUtils.lerp(this.introLookPitch, 0, 1 - Math.exp(-1.5 * dt));
 
     // Audio: keep music silent; drive howling sandstorm wind & LAAT/i twin-repulsor engines
-    const windInt = t < 6.4 ? 0.94 : THREE.MathUtils.lerp(0.94, 0.20, THREE.MathUtils.clamp((t - 6.4) / 3.8, 0, 1));
-    this.game.audio.sandstormWind(windInt, t > 7.1);
-    const engOn = t < 10.6;
-    const engSpd = t < 6.4 ? 148 : t < 8.2 ? 68 : 138;
-    this.game.audio.shipEngine(engOn, engSpd, t > 9.9, 'laat');
+    const windInt = t < 13.0 ? 0.94 : THREE.MathUtils.lerp(0.94, 0.20, THREE.MathUtils.clamp((t - 13.0) / 4.2, 0, 1));
+    this.game.audio.sandstormWind(windInt, t > 14.0);
+    const engOn = t < 18.8;
+    const engSpd = t < 13.0 ? 150 : t < 16.0 ? 70 : 142;
+    this.game.audio.shipEngine(engOn, engSpd, t > 18.2, 'laat');
 
     // Animate swirling Geonosis sandstorm dust sheets & grit particles
     const cam = this.game.camera;
     const tNow = this.game.time;
+    const activeShip = t < 13.0 ? this.introOpenBayShip : this.introPlayerLaat;
     for (let i = 0; i < this.introDustSheets.length; i++) {
       const sh = this.introDustSheets[i];
-      sh.position.x = ((i % 3) - 1) * 10 + Math.sin(tNow * 0.9 + i * 1.4) * 5.2;
+      sh.position.x = ((i % 3) - 1) * 14 + 10 + Math.sin(tNow * 0.9 + i * 1.4) * 5.2;
       sh.rotation.z = Math.sin(tNow * 0.55 + i) * 0.14;
     }
     if (this.introSandPoints && this.introSandPos && this.introSandBase) {
       const n = this.introSandBase.length / 3;
-      const anchorZ = this.introPlayerLaat ? this.introPlayerLaat.position.z : 24;
+      const anchorZ = activeShip ? activeShip.position.z : 24;
       for (let i = 0; i < n; i++) {
         const bx = this.introSandBase[i * 3];
         const by = this.introSandBase[i * 3 + 1];
         const bz = this.introSandBase[i * 3 + 2];
-        const windDrift = ((tNow * 24 + i * 3.1) % 34) - 17;
+        const windDrift = ((tNow * 24 + i * 3.1) % 42) - 21;
         this.introSandPos[i * 3] = bx + windDrift * 0.65;
         this.introSandPos[i * 3 + 1] = Math.max(0.2, by + Math.sin(tNow * 1.7 + i) * 1.1);
-        this.introSandPos[i * 3 + 2] = anchorZ + ((bz + tNow * 18) % 44) - 22;
+        this.introSandPos[i * 3 + 2] = anchorZ + ((bz + tNow * 18) % 52) - 26;
       }
       (this.introSandPoints.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
     }
@@ -2961,14 +3200,14 @@ export class RepublicCommandoMission {
         continue;
       }
       const u = fl.age / fl.maxAge;
-      fl.core.scale.setScalar(Math.max(0.01, (1 - u) * 2.4));
+      fl.core.scale.setScalar(Math.max(0.01, (1 - u) * 2.5));
       (fl.core.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - u * 1.35) * 0.96);
-      fl.ring.scale.setScalar(0.6 + u * 5.8);
+      fl.ring.scale.setScalar(0.6 + u * 6.0);
       (fl.ring.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - u) * 0.68);
       fl.ring.lookAt(cam.position);
     }
 
-    // Update streaking green/red canyon laser bolts
+    // Update streaking green/blue/red canyon skirmish & AA laser bolts
     for (const b of this.introBolts) {
       if (!b.active) continue;
       b.life -= dt;
@@ -2981,122 +3220,177 @@ export class RepublicCommandoMission {
       b.mesh.position.copy(b.pos);
     }
 
-    // ---- Phase A (0.0 -> 6.4s): Low-altitude Sandstorm Canyon Run in Open LAAT/i Bay ----
-    if (t < 6.4 && this.introPlayerLaat) {
-      const u = t / 6.4;
-      const easeIn = 1 - Math.pow(1 - u, 1.55);
-      const flareU = THREE.MathUtils.clamp((t - 5.1) / 1.3, 0, 1);
+    // ---- Phase A (0.0 -> 13.0s): Low Canyon Battle Run in True Open-Door LAAT/i Troop Bay ----
+    if (t < 13.0 && this.introOpenBayShip) {
+      this.introOpenBayShip.visible = true;
+      if (this.introPlayerLaat) this.introPlayerLaat.visible = false;
 
-      const shipX = Math.sin(t * 0.95) * 3.8 * (1 - flareU);
-      const shipY = THREE.MathUtils.lerp(12.2, 2.2, easeIn) + Math.sin(t * 2.4) * 0.45 * (1 - flareU);
-      const shipZ = THREE.MathUtils.lerp(168, 17.5, easeIn);
-      this.introPlayerLaat.position.set(shipX, shipY, shipZ);
+      const u = t / 13.0;
+      const easeIn = 1 - Math.pow(1 - u, 1.45);
+      const flareU = THREE.MathUtils.clamp((t - 11.2) / 1.8, 0, 1);
 
-      // Banking through mesa turns & nosing up during hot flare onto Stalgasin Mouth
-      const roll = Math.cos(t * 0.95) * 0.14 * (1 - flareU) + Math.sin(t * 14) * 0.014;
-      const pitch = -0.05 * (1 - flareU) + flareU * 0.19;
-      this.introPlayerLaat.rotation.set(pitch, 0, roll);
-      this.introPlayerLaat.updateMatrixWorld(true);
+      const shipX = Math.sin(t * 0.58) * 3.8 * (1 - flareU);
+      const shipY = THREE.MathUtils.lerp(14.8, 2.4, easeIn) + Math.sin(t * 1.9) * 0.52 * (1 - flareU);
+      const shipZ = THREE.MathUtils.lerp(255, 18.0, easeIn);
+      this.introOpenBayShip.position.set(shipX, shipY, shipZ);
 
-      // Subtle Delta Squad bracing sway inside open bay
+      const roll = Math.cos(t * 0.58) * 0.13 * (1 - flareU) + Math.sin(t * 12.5) * 0.014;
+      const pitch = -0.04 * (1 - flareU) + flareU * 0.21;
+      this.introOpenBayShip.rotation.set(pitch, 0, roll);
+      this.introOpenBayShip.updateMatrixWorld(true);
+
+      // Animate Delta Squad (Sev, Fixer, Scorch) gripping overhead grab rails & leaning with gunship bank!
       for (let i = 0; i < this.introSquadBracers.length; i++) {
-        this.introSquadBracers[i].rotation.z = Math.sin(t * 6.5 + i * 1.7) * 0.045 - roll * 0.5;
+        const br = this.introSquadBracers[i];
+        if (br.rig) {
+          br.rig.update(tNow, 'brace_laat', dt, {
+            headYaw: Math.sin(t * 0.9 + i * 1.7) * 0.24,
+            headPitch: 0.08 + Math.sin(t * 1.3 + i) * 0.06,
+            rifleStyle: 'commando',
+          });
+          if (br.rifle) {
+            br.rig.alignTwoHandedProp(br.rifle, -1, 0.09);
+          }
+        }
+        br.holder.rotation.z = Math.sin(t * 5.8 + i * 1.7) * 0.035 - roll * 0.45;
       }
 
-      // First-person camera anchored inside the open LAAT/i troop bay looking forward through the storm
-      const vibX = (Math.random() - 0.5) * 0.055 + (this.shakeT > 0 ? (Math.random() - 0.5) * this.shakeMag * 0.35 : 0);
-      const vibY = (Math.random() - 0.5) * 0.055 + (this.shakeT > 0 ? (Math.random() - 0.5) * this.shakeMag * 0.35 : 0);
-      const localEye = _v1.set(vibX, 1.72 + vibY, -0.38);
-      this.introPlayerLaat.localToWorld(localEye);
+      // Camera positioned inside open troop bay LOOKING OUT through the wide-open starboard doorway (~52 deg!)
+      // smoothly panning toward the looming Stalgasin Catacomb Mouth during the 11.4..13.0s hot flare!
+      const vibX = (Math.random() - 0.5) * 0.045 + (this.shakeT > 0 ? (Math.random() - 0.5) * this.shakeMag * 0.32 : 0);
+      const vibY = (Math.random() - 0.5) * 0.045 + (this.shakeT > 0 ? (Math.random() - 0.5) * this.shakeMag * 0.32 : 0);
+      const localEye = _v1.set(-0.52 + vibX, 1.66 + vibY, 0.22);
+      this.introOpenBayShip.localToWorld(localEye);
       cam.position.copy(localEye);
 
-      const lookLocal = _v2.set(Math.sin(this.introLookYaw) * 28, 1.35 + Math.sin(this.introLookPitch) * 14, -46);
-      this.introPlayerLaat.localToWorld(lookLocal);
+      const baseYaw = THREE.MathUtils.lerp(0.92, 0.04, flareU * flareU) + this.introLookYaw; // ~53 deg out starboard doorway -> 0 deg on flare
+      const basePitch = THREE.MathUtils.lerp(-0.11, -0.04, flareU) + this.introLookPitch;
+      const lookDist = 52;
+      const lookLocal = _v2.set(
+        Math.sin(baseYaw) * lookDist,
+        1.55 + Math.sin(basePitch) * lookDist,
+        -Math.cos(baseYaw) * lookDist,
+      );
+      this.introOpenBayShip.localToWorld(lookLocal);
       cam.lookAt(lookLocal);
       this.visorBootFrac = 0.72 + Math.sin(t * 24) * 0.02;
 
-      // Spawn AA flak bursts & streaking red/green laser bolts through the storm
+      // Own starboard bubble-turret fires bursts of piercing green composite beams down onto canyon CIS positions!
+      this.introTurretBurstT = (t % 2.9);
+      const firingTurret = t > 1.2 && t < 11.6 && this.introTurretBurstT < 1.35;
+      if (this.introTurretBeam) {
+        if (firingTurret) {
+          const turStart = _v1.set(0, 0, 0);
+          this.introTurretAnchorR.getWorldPosition(turStart);
+          const sweep = Math.sin(t * 2.2) * 14;
+          const turEnd = _v2.set(shipX + 34 + sweep * 0.5, 0.8, Math.max(24, shipZ - 26 + sweep));
+          this.alignCompositeBeam(this.introTurretBeam, turStart, turEnd);
+          this.introBeamImpactPos.copy(turEnd);
+          this.introBeamActive = true;
+          this.introBeamFireAcc += dt;
+          if (this.introBeamFireAcc >= 0.09) {
+            this.introBeamFireAcc = 0;
+            this.game.fx.burst(turEnd, 0x48ff70, 5, 6.2, { life: 0.28, gravity: 3.5 });
+          }
+        } else {
+          this.introTurretBeam.visible = false;
+          this.introBeamActive = false;
+        }
+      }
+
+      // Spawn AA flak bursts & intense canyon-floor skirmish tracers visible right outside the open doorway!
       this.introFlakCd -= dt;
-      if (this.introFlakCd <= 0 && t < 5.7) {
-        this.introFlakCd = 0.44 + Math.random() * 0.32;
+      if (this.introFlakCd <= 0 && t < 12.1) {
+        this.introFlakCd = 0.52 + Math.random() * 0.36;
         const fPos = new THREE.Vector3(
-          shipX + (Math.random() < 0.5 ? -1 : 1) * (8 + Math.random() * 14),
-          shipY + (Math.random() - 0.3) * 8,
-          Math.max(22, shipZ - (18 + Math.random() * 34)),
+          shipX + 10 + Math.random() * 32,
+          shipY + (Math.random() - 0.35) * 10,
+          Math.max(22, shipZ - (12 + Math.random() * 44)),
         );
         this.spawnIntroFlak(fPos, true);
-        if (fPos.distanceTo(cam.position) < 28) {
+        if (fPos.distanceTo(cam.position) < 30) {
           this.addShake(0.28, 0.26);
         }
       }
 
       this.introBoltCd -= dt;
-      if (this.introBoltCd <= 0 && t < 5.9) {
-        this.introBoltCd = 0.14 + Math.random() * 0.12;
-        const fromGround = Math.random() < 0.68;
-        if (fromGround) {
+      if (this.introBoltCd <= 0 && t < 12.3) {
+        this.introBoltCd = 0.09 + Math.random() * 0.08;
+        const rollShot = Math.random();
+        if (rollShot < 0.45) {
+          // Ground CIS AA firing up past the open troop bay & wingmen
           const orig = new THREE.Vector3(
-            (Math.random() - 0.5) * 44,
-            0.5 + Math.random() * 3,
-            Math.max(18, shipZ - (24 + Math.random() * 32)),
+            18 + Math.random() * 36,
+            0.6 + Math.random() * 3.5,
+            Math.max(20, shipZ - (12 + Math.random() * 46)),
           );
           const dst = new THREE.Vector3(
-            shipX + (Math.random() - 0.5) * 18,
+            shipX + 4 + Math.random() * 28,
             shipY + (Math.random() - 0.2) * 12,
-            shipZ + 12,
+            shipZ + 8,
           );
           this.spawnIntroBolt(orig, dst);
+        } else if (rollShot < 0.80) {
+          // Canyon-floor battle exchange between Republic AT-TEs/Clones and CIS Spiders below!
+          const fromRep = Math.random() < 0.5;
+          const zMid = Math.max(24, shipZ - (14 + Math.random() * 42));
+          const orig = new THREE.Vector3(fromRep ? 16 + Math.random() * 10 : 38 + Math.random() * 12, 2.2 + Math.random() * 2, zMid + (Math.random() - 0.5) * 16);
+          const dst = new THREE.Vector3(fromRep ? 40 + Math.random() * 10 : 16 + Math.random() * 10, 1.8 + Math.random() * 2.5, zMid + (Math.random() - 0.5) * 16);
+          this.spawnIntroBolt(orig, dst);
         } else {
-          const orig = new THREE.Vector3(shipX + (Math.random() < 0.5 ? -5 : 5), shipY + 1.2, shipZ - 4);
-          const dst = new THREE.Vector3((Math.random() - 0.5) * 24, 1.5, Math.max(14, shipZ - 55));
+          // Formation wingmen returning green laser fire down into the canyon
+          const orig = new THREE.Vector3(shipX + 18 + Math.random() * 14, shipY + 1.5, shipZ - 14);
+          const dst = new THREE.Vector3(34 + Math.random() * 14, 1.0, Math.max(18, shipZ - 58));
           this.spawnIntroBolt(orig, dst);
         }
       }
     }
 
-    // ---- Animate 2 Wingman LAAT/i Gunships (AA hits -> fire/smoke spirals -> desert crashes) ----
-    if (this.introPlayerLaat) {
-      const pPos = this.introPlayerLaat.position;
+    // ---- Animate 2 Formation Wingman LAAT/i Gunships (t=4.2->7.2s & t=8.4->11.4s AA hits -> fiery crashes!) ----
+    if (activeShip) {
+      const pPos = activeShip.position;
       for (let wi = 0; wi < this.introWingmen.length; wi++) {
         const w = this.introWingmen[wi];
         if (w.state === 'flying') {
           w.pos.set(
-            pPos.x + w.baseOffset.x + Math.sin(t * 1.4 + wi * 2) * 1.6,
-            pPos.y + w.baseOffset.y + Math.cos(t * 1.8 + wi) * 0.85,
+            pPos.x + w.baseOffset.x + Math.sin(t * 1.15 + wi * 2.1) * 2.2,
+            pPos.y + w.baseOffset.y + Math.cos(t * 1.45 + wi) * 1.05,
             pPos.z + w.baseOffset.z,
           );
-          w.rot.set(-0.04, 0, Math.sin(t * 1.4 + wi) * 0.12);
+          w.rot.set(-0.04, 0, Math.sin(t * 1.15 + wi) * 0.13);
           w.group.position.copy(w.pos);
           w.group.rotation.copy(w.rot);
 
           if (t >= w.hitTime) {
             w.state = 'spiraling';
             w.fireRibbon.visible = true;
-            const dur = Math.max(0.5, w.crashTime - w.hitTime);
+            const dur = Math.max(0.8, w.crashTime - w.hitTime);
+            // Aim fiery desert crash cleanly ahead-right in canyon view
+            w.crashPos.set(w.pos.x + (wi === 0 ? 12 : -6), -0.4, Math.max(28, w.pos.z - 52));
             w.vel.copy(w.crashPos).sub(w.pos).divideScalar(dur);
-            w.spinVel.set(0.42, w.side * 0.65, w.side * 2.45);
-            this.spawnIntroFlak(w.pos.clone().add(new THREE.Vector3(w.side * 2.2, 1.4, 0)), true);
+            w.spinVel.set(0.36, 0.58, 2.15);
+            this.spawnIntroFlak(w.pos.clone().add(new THREE.Vector3(-1.8, 1.4, 0)), true);
             this.game.audio.wingShear(w.pos);
-            this.addShake(0.45, 0.35);
+            this.addShake(0.48, 0.38);
             if (wi === 0) {
               this.setComms(
                 'RC-1207 SEV',
-                'Gunship Two took a direct AA hit! Port wing sheared -- they are going down!',
+                'Gunship Two just took a direct AA hit off starboard! Port wing sheared -- watch them go down!',
                 '#ff5248',
-                3.4,
+                4.0,
               );
             } else {
               this.setComms(
                 'RC-1262 SCORCH',
-                'Gunship Three is burning! Pilot, flare hard on the cave mouth before we join them!',
+                'Gunship Three is burning! Pilot, flare hard on Stalgasin Mouth before that flak shreds us too!',
                 '#ffbe48',
-                3.4,
+                4.2,
               );
             }
           }
         } else if (w.state === 'spiraling') {
           w.pos.addScaledVector(w.vel, dt);
-          w.pos.x += Math.sin(t * 7.5 + wi) * 2.2 * dt;
+          w.pos.x += Math.sin(t * 6.8 + wi) * 2.4 * dt;
           w.rot.x += w.spinVel.x * dt;
           w.rot.y += w.spinVel.y * dt;
           w.rot.z += w.spinVel.z * dt;
@@ -3111,8 +3405,8 @@ export class RepublicCommandoMission {
           w.smokeAcc += dt;
           if (w.smokeAcc >= 0.045) {
             w.smokeAcc = 0;
-            this.game.fx.smoke(w.pos, null, 1, { color: 0x181310, life: 1.5, startSize: 1.8, endSize: 5.6, opacity: 0.64 });
-            this.game.fx.burst(w.pos, 0xff6e18, 3, 6.2, { life: 0.45, gravity: 1.5 });
+            this.game.fx.smoke(w.pos, null, 1, { color: 0x181310, life: 1.8, startSize: 2.0, endSize: 6.4, opacity: 0.66 });
+            this.game.fx.burst(w.pos, 0xff6e18, 3, 6.4, { life: 0.48, gravity: 1.5 });
           }
 
           if (t >= w.crashTime || w.pos.y <= 0.2) {
@@ -3121,54 +3415,57 @@ export class RepublicCommandoMission {
             w.shockRing.position.set(w.crashPos.x, 0.4, w.crashPos.z);
             w.shockRing.scale.setScalar(1.0);
             w.shockRing.visible = true;
-            this.game.fx.explosion(w.crashPos.clone().setY(1.8), 2.8);
+            this.game.fx.explosion(w.crashPos.clone().setY(2.2), 3.4);
             this.game.audio.rcCrashImpact(w.crashPos);
-            this.addShake(0.72, 0.62);
+            this.addShake(0.75, 0.65);
             if (wi === 1 && this.laatMesh) {
               this.laatMesh.visible = true;
             }
           }
         } else if (w.shockRing.visible) {
           const sinceCrash = t - w.crashTime;
-          const su = THREE.MathUtils.clamp(sinceCrash / 1.35, 0, 1);
-          w.shockRing.scale.setScalar(1.0 + su * 14.0);
-          (w.shockRing.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - su) * 0.82);
+          const su = THREE.MathUtils.clamp(sinceCrash / 1.55, 0, 1);
+          w.shockRing.scale.setScalar(1.0 + su * 16.0);
+          (w.shockRing.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - su) * 0.84);
           if (su >= 1) w.shockRing.visible = false;
         }
       }
     }
 
-    // ---- Phase B (6.4 -> 8.2s): Hot Touchdown & Disembark at Stalgasin Catacomb Mouth ----
-    if (t >= 6.4 && t < 8.2) {
-      const u = (t - 6.4) / 1.8;
+    // ---- Phase B (13.0 -> 16.0s): Hot Flare, Swap to Exterior laat.glb & Jump Out onto LZ ----
+    if (t >= 13.0 && t < 16.0) {
+      const u = (t - 13.0) / 3.0;
       const smoothU = u * u * (3 - 2 * u);
 
       if (!this.introTouchdownPlayed) {
         this.introTouchdownPlayed = true;
-        if (this.introBayRig) this.introBayRig.visible = false;
+        if (this.introOpenBayShip) this.introOpenBayShip.visible = false;
+        if (this.introTurretBeam) this.introTurretBeam.visible = false;
+        this.introBeamActive = false;
+        if (this.introPlayerLaat) this.introPlayerLaat.visible = true;
         this.game.audio.rcShieldSfx('recharge');
-        this.addShake(0.36, 0.35);
-        this.game.fx.smoke(new THREE.Vector3(0, 0.8, 15.5), null, 6, {
+        this.addShake(0.38, 0.36);
+        this.game.fx.smoke(new THREE.Vector3(0, 0.8, 15.5), null, 8, {
           color: 0x8a4822,
-          life: 1.4,
-          startSize: 2.5,
-          endSize: 7.5,
-          opacity: 0.45,
+          life: 1.6,
+          startSize: 2.6,
+          endSize: 8.2,
+          opacity: 0.48,
         });
         this.setComms(
           'RC-1140 FIXER',
-          'Touchdown at Stalgasin Mouth! Disembark -- helmet beams hot, watch the dark!',
+          'Hot touchdown at Stalgasin Mouth! Jump out -- helmet lamps online, push into the dark!',
           '#58e884',
-          3.4,
+          3.8,
         );
       }
 
       if (this.introPlayerLaat) {
-        this.introPlayerLaat.position.set(0, 1.8 + Math.sin(t * 5) * 0.14, 16.5);
-        this.introPlayerLaat.rotation.set(0.08, 0, Math.sin(t * 4) * 0.03);
+        this.introPlayerLaat.position.set(0, 1.85 + Math.sin(t * 4.5) * 0.14, 16.8);
+        this.introPlayerLaat.rotation.set(0.08, 0, Math.sin(t * 3.8) * 0.03);
       }
 
-      // Delta Squad sprints off the ramp into Zone 1 threshold with crossing volumetric helmet flashlights!
+      // Delta Squad sprints off the LZ into Zone 1 threshold with animated legs & crossing volumetric beams!
       if (!this.introSquadDisembarked) {
         this.introSquadDisembarked = true;
         for (const s of this.squad) {
@@ -3182,48 +3479,71 @@ export class RepublicCommandoMission {
         s.pos.x = THREE.MathUtils.lerp(i === 0 ? -1.4 : i === 1 ? 1.4 : 0.2, targetX, smoothU);
         s.pos.z = THREE.MathUtils.lerp(11.5, targetZ, smoothU);
         s.yaw = Math.PI;
-        s.mesh.position.set(s.pos.x, Math.abs(Math.sin(u * 14 + i)) * 0.08, s.pos.z);
+        s.mesh.position.set(s.pos.x, 0, s.pos.z);
         s.mesh.rotation.set(0, s.yaw, 0);
+        if (s.rig) {
+          s.rig.update(tNow, u < 0.92 ? 'sprint' : 'aim_rifle', dt, {
+            headYaw: s.beamYaw,
+            headPitch: s.beamPitch,
+            rifleStyle: 'commando',
+          });
+          if (s.rifleProp) s.rig.alignTwoHandedProp(s.rifleProp, -1, 0.10);
+        }
       }
 
-      // Player disembarks smoothly into the dark catacomb mouth
-      this.visorBootFrac = THREE.MathUtils.clamp((t - 6.5) / 1.1, 0.05, 1);
+      // Player jumps down off the LAAT/i deck onto LZ and rushes into the dark catacomb mouth
+      this.visorBootFrac = THREE.MathUtils.clamp((t - 13.1) / 1.4, 0.05, 1);
+      const jumpArc = u < 0.25 ? Math.sin((u / 0.25) * Math.PI) * 0.35 : 0;
       cam.position.set(
         THREE.MathUtils.lerp(0.2, this.pos.x, smoothU),
-        THREE.MathUtils.lerp(1.95, 1.66, smoothU) + Math.abs(Math.sin(u * 10)) * 0.04,
-        THREE.MathUtils.lerp(11.5, this.pos.z, smoothU),
+        THREE.MathUtils.lerp(2.05, 1.66, smoothU) + jumpArc + Math.abs(Math.sin(u * 14)) * 0.04,
+        THREE.MathUtils.lerp(12.2, this.pos.z, smoothU),
       );
       cam.lookAt(0, 1.45, -24);
     }
 
-    // ---- Phase C (8.2 -> 11.4s): LAAT/i Liftoff, Green Composite Beam Covering Fire & Bank Away ----
-    if (t >= 8.2) {
-      const pT = t - 8.2;
+    // ---- Phase C (16.0 -> 19.6s): Exterior laat.glb Twin Green Composite Beam Covering Fire & Liftoff ----
+    if (t >= 16.0) {
+      const pT = t - 16.0;
       if (!this.introLiftoffPlayed) {
         this.introLiftoffPlayed = true;
+        if (this.introOpenBayShip) this.introOpenBayShip.visible = false;
+        if (this.introPlayerLaat) this.introPlayerLaat.visible = true;
         this.game.audio.rcLaatCompositeBeam(new THREE.Vector3(0, 4, 8));
         this.setComms(
           'RC-1262 SCORCH',
-          'Gunship lifting off -- green composite beams sweeping the threshold! Look at those Clankers melt!',
+          'Gunship lifting off -- twin green composite beams sweeping the cave mouth! Watch those Clankers melt!',
           '#ffbe48',
-          3.4,
+          3.8,
         );
       }
 
-      // Player stands at Zone 1 mouth watching LAAT/i beams rake past into the dark cave!
+      // Keep Delta Squad in animated ready aim watching the beams clear the threshold
+      for (const s of this.squad) {
+        if (s.rig) {
+          s.rig.update(tNow, 'aim_rifle', dt, {
+            headYaw: s.beamYaw,
+            headPitch: s.beamPitch,
+            rifleStyle: 'commando',
+          });
+          if (s.rifleProp) s.rig.alignTwoHandedProp(s.rifleProp, -1, 0.10);
+        }
+      }
+
+      // Player stands at Zone 1 mouth watching exterior LAAT/i beams rake past into the dark cave!
       this.visorBootFrac = 1;
       const sh = this.shakeT > 0 ? (Math.random() - 0.5) * this.shakeMag * 0.22 : 0;
       cam.position.set(this.pos.x + sh, 1.66 + sh, this.pos.z);
       cam.lookAt(Math.sin(pT * 1.1) * 1.2, 1.55, -22);
 
-      // Animate LAAT/i hover-climb (8.2 -> 10.1s) then hard bank away into sandstorm (10.1 -> 11.4s)
+      // Animate exterior laat.glb hover-climb (16.0 -> 18.2s) then hard bank away into sandstorm (18.2 -> 19.6s)
       if (this.introPlayerLaat) {
-        if (t < 10.1) {
-          const cu = (t - 8.2) / 1.9;
+        if (t < 18.2) {
+          const cu = (t - 16.0) / 2.2;
           this.introPlayerLaat.position.set(
             Math.sin(cu * Math.PI) * 1.8,
-            THREE.MathUtils.lerp(1.9, 8.6, cu),
-            THREE.MathUtils.lerp(16.5, 22.5, cu),
+            THREE.MathUtils.lerp(1.9, 8.8, cu),
+            THREE.MathUtils.lerp(16.8, 23.0, cu),
           );
           this.introPlayerLaat.rotation.set(-0.14, 0, Math.sin(cu * 3) * 0.08);
           this.introPlayerLaat.updateMatrixWorld(true);
@@ -3251,7 +3571,7 @@ export class RepublicCommandoMission {
           const threshEnemies = this.enemies.filter((e) => e.isIntroThreshold && e.alive);
           for (let ei = 0; ei < threshEnemies.length; ei++) {
             const te = threshEnemies[ei];
-            const killAt = 8.55 + ei * 0.52;
+            const killAt = 16.45 + ei * 0.58;
             if (t >= killAt || te.pos.distanceTo(this.introBeamImpactPos) < 3.6) {
               te.alive = false;
               te.hp = 0;
@@ -3270,12 +3590,12 @@ export class RepublicCommandoMission {
             if (this.introBeamR) this.introBeamR.visible = false;
             this.game.audio.rcLaatFlyby(this.introPlayerLaat.position);
           }
-          const bu = (t - 10.1) / 1.3;
+          const bu = (t - 18.2) / 1.4;
           const easeB = bu * bu;
           this.introPlayerLaat.position.set(
             THREE.MathUtils.lerp(0.8, -68, easeB),
-            THREE.MathUtils.lerp(8.6, 36, easeB),
-            THREE.MathUtils.lerp(22.5, 86, easeB),
+            THREE.MathUtils.lerp(8.8, 38, easeB),
+            THREE.MathUtils.lerp(23.0, 88, easeB),
           );
           this.introPlayerLaat.rotation.set(0.28, -bu * 1.15, 0.68);
         }
@@ -3296,8 +3616,10 @@ export class RepublicCommandoMission {
 
     // Cleanly hide all intro aircraft, flak, laser bolts, and composite beams (zero dangling meshes!)
     this.introGroup.visible = false;
+    if (this.introOpenBayShip) this.introOpenBayShip.visible = false;
     if (this.introBeamL) this.introBeamL.visible = false;
     if (this.introBeamR) this.introBeamR.visible = false;
+    if (this.introTurretBeam) this.introTurretBeam.visible = false;
     for (const fl of this.introFlakBursts) {
       fl.active = false;
       fl.group.visible = false;
@@ -3856,6 +4178,10 @@ export class RepublicCommandoMission {
     this.squad[2]?.mesh.position.set(-1.6, 0, -233);
     for (const s of this.squad) {
       s.mesh.rotation.y = Math.PI;
+      if (s.rig) {
+        s.rig.update(this.game.time, 'aim_rifle', dt, { headYaw: 0, headPitch: -0.34, rifleStyle: 'commando' });
+        if (s.rifleProp) s.rig.alignTwoHandedProp(s.rifleProp, -1, 0.10);
+      }
     }
     this.updateSquadBeams(dt, null);
 
@@ -3896,6 +4222,7 @@ export class RepublicCommandoMission {
   // ------------------------------------------------------------------ Delta Squad AI
   private updateSquad(dt: number): void {
     // Handle clutch Bacta-Revive when Boss is DBNO
+    const tNow = this.game.time;
     if (this.playerDbno) {
       const savior = this.squad.find((s) => !s.down);
       if (!savior || this.selfReviveLeft <= 0) {
@@ -3915,10 +4242,18 @@ export class RepublicCommandoMission {
         savior.pos.addScaledVector(_v1, 7.6 * dt);
         savior.yaw = Math.atan2(_v1.x, _v1.z);
         savior.walkPhase += dt * 11;
-        savior.mesh.position.set(savior.pos.x, Math.abs(Math.sin(savior.walkPhase)) * 0.08, savior.pos.z);
+        savior.mesh.position.set(savior.pos.x, savior.rig ? 0 : Math.abs(Math.sin(savior.walkPhase)) * 0.08, savior.pos.z);
         savior.mesh.rotation.y = savior.yaw;
+        if (savior.rig) {
+          savior.rig.update(tNow, 'sprint', dt, { headYaw: 0, headPitch: 0.1, rifleStyle: 'commando' });
+          if (savior.rifleProp) savior.rig.alignTwoHandedProp(savior.rifleProp, -1, 0.10);
+        }
       } else {
-        savior.mesh.position.y = -0.35;
+        savior.mesh.position.set(savior.pos.x, savior.rig ? 0 : -0.35, savior.pos.z);
+        if (savior.rig) {
+          savior.rig.update(tNow, 'revive_kneel', dt, { headYaw: 0, headPitch: 0.35, rifleStyle: 'commando' });
+          if (savior.rifleProp) savior.rig.alignTwoHandedProp(savior.rifleProp, -1, 0.10);
+        }
         this.reviveHoldFrac += dt / 1.85;
         if (this.reviveHoldFrac >= 1) {
           this.reviveHoldFrac = 0;
@@ -3940,15 +4275,24 @@ export class RepublicCommandoMission {
     const squadTargets: (EnemyUnit | null)[] = [];
     for (let i = 0; i < this.squad.length; i++) {
       const s = this.squad[i];
+      if (s.fireAnimT > 0) s.fireAnimT = Math.max(0, s.fireAnimT - dt);
       if (s.down) {
         squadTargets.push(null);
         s.beaconMesh.visible = true;
         s.beaconMesh.rotation.y += dt * 3.2;
-        s.beaconMesh.position.y = 1.45 + Math.sin(this.game.time * 6) * 0.14;
-        s.mesh.position.set(s.pos.x, -0.42, s.pos.z);
-        s.mesh.rotation.x = 0.25;
+        s.beaconMesh.position.y = 1.45 + Math.sin(tNow * 6) * 0.14;
+        if (s.rig) {
+          s.mesh.position.set(s.pos.x, 0, s.pos.z);
+          s.mesh.rotation.set(0, s.yaw, 0);
+          s.rig.update(tNow, 'dead', dt, { rifleStyle: 'commando' });
+          if (s.rifleProp) s.rifleProp.visible = false;
+        } else {
+          s.mesh.position.set(s.pos.x, -0.42, s.pos.z);
+          s.mesh.rotation.x = 0.25;
+        }
         continue;
       }
+      if (s.rifleProp) s.rifleProp.visible = true;
 
       if (s.engagingT > 0) s.engagingT -= dt;
 
@@ -3981,13 +4325,15 @@ export class RepublicCommandoMission {
       _v1.copy(desired).sub(s.pos);
       _v1.y = 0;
       const moveD = _v1.length();
-      if (moveD > 0.7) {
+      const isSprinting = moveD > 7.5;
+      const isWalking = moveD > 0.7;
+      if (isWalking) {
         _v1.normalize();
-        const spd = moveD > 8 ? 7.8 : 5.4;
+        const spd = isSprinting ? 7.8 : 5.4;
         s.pos.addScaledVector(_v1, Math.min(moveD, spd * dt));
         this.clampToCavern(s.pos, 0.55);
         s.walkPhase += dt * 9.5;
-        s.mesh.position.set(s.pos.x, Math.abs(Math.sin(s.walkPhase)) * 0.07, s.pos.z);
+        s.mesh.position.set(s.pos.x, s.rig ? 0 : Math.abs(Math.sin(s.walkPhase)) * 0.07, s.pos.z);
       } else {
         s.mesh.position.set(s.pos.x, 0, s.pos.z);
       }
@@ -4000,6 +4346,8 @@ export class RepublicCommandoMission {
         s.fireCd -= dt;
         if (s.fireCd <= 0 && bestDist < 34) {
           s.fireCd = 0.42 + Math.random() * 0.45;
+          s.fireAnimT = 0.22;
+          s.rig?.triggerShootRecoil(0.9);
           const orig = s.pos.clone().setY(1.32);
           const dir = target.pos.clone().setY(1.15).sub(orig).normalize();
           dir.x += (Math.random() - 0.5) * 0.06;
@@ -4009,12 +4357,30 @@ export class RepublicCommandoMission {
           this.fireProjectile(orig, dir, 72, true, 16, { color: 'cyan' });
           this.game.audio.rcBlaster(orig);
         }
-      } else if (moveD > 0.7) {
+      } else if (isWalking) {
         s.yaw = Math.atan2(_v1.x, _v1.z);
       } else {
         s.yaw = Math.PI;
       }
       s.mesh.rotation.set(0, s.yaw, 0);
+
+      // Drive articulated Delta Squad skeleton + synced DC-17m rifle hands!
+      if (s.rig) {
+        let rigState: AutoRigState = 'idle';
+        if (s.fireAnimT > 0) rigState = 'shoot';
+        else if (isSprinting) rigState = 'sprint';
+        else if (isWalking) rigState = 'walk';
+        else if (target) rigState = 'aim_rifle';
+        s.rig.update(tNow, rigState, dt, {
+          headYaw: s.beamYaw,
+          headPitch: s.beamPitch,
+          rifleStyle: 'commando',
+          moveSpeed01: isSprinting ? 1 : isWalking ? 0.75 : 0,
+        });
+        if (s.rifleProp) {
+          s.rig.alignTwoHandedProp(s.rifleProp, -1, 0.10);
+        }
+      }
 
       // Slow passive health recovery when out of danger
       if (!target && s.hp < s.maxHp) {
@@ -4089,7 +4455,12 @@ export class RepublicCommandoMission {
 
       s.beamYaw = THREE.MathUtils.lerp(s.beamYaw, goalYawOff, smooth);
       s.beamPitch = THREE.MathUtils.lerp(s.beamPitch, goalPitch, smooth);
-      s.beamPivot.rotation.set(s.beamPitch, s.beamYaw, 0, 'YXZ');
+      // When mounted onto animated head bone, head already rotates by beamYaw/beamPitch; zero local double-rotation!
+      if (s.rig?.head && s.beamPivot.parent === s.rig.head) {
+        s.beamPivot.rotation.set(0, 0, 0);
+      } else {
+        s.beamPivot.rotation.set(s.beamPitch, s.beamYaw, 0, 'YXZ');
+      }
 
       beamMat.uniforms.uOpacity.value = (inDarkCave ? 0.30 : 0.18) * Math.min(1.15, beamPow);
       (s.beamLampSprite.material as THREE.SpriteMaterial).opacity = s.down ? 0.35 : 0.92;
@@ -4106,18 +4477,29 @@ export class RepublicCommandoMission {
 
   // ------------------------------------------------------------------ Enemy AI (B1, B2, Geonosian Zombie)
   private updateEnemies(dt: number): void {
+    const tNow = this.game.time;
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (!e.alive) {
         e.deathT += dt;
-        e.mesh.rotation.x = THREE.MathUtils.lerp(e.mesh.rotation.x, -Math.PI * 0.48, 1 - Math.exp(-8 * dt));
-        e.mesh.position.y = Math.max(-0.2, e.mesh.position.y - dt * 0.9);
+        if (e.b1Rig) {
+          e.b1Rig.update(tNow, 'dead', dt);
+          if (e.blasterProp) e.blasterProp.visible = false;
+        } else if (e.autoRig) {
+          e.autoRig.update(tNow, 'dead', dt, { rifleStyle: e.kind === 'b2' ? 'heavy_wrist' : 'feral' });
+        } else {
+          e.mesh.rotation.x = THREE.MathUtils.lerp(e.mesh.rotation.x, -Math.PI * 0.48, 1 - Math.exp(-8 * dt));
+          e.mesh.position.y = Math.max(-0.2, e.mesh.position.y - dt * 0.9);
+        }
         if (e.deathT > 7.5) {
           this.worldGroup.remove(e.mesh);
           this.enemies.splice(i, 1);
         }
         continue;
       }
+
+      if (e.hitFlashT > 0) e.hitFlashT = Math.max(0, e.hitFlashT - dt);
+      if (e.attackAnimT > 0) e.attackAnimT = Math.max(0, e.attackAnimT - dt);
 
       // Only wake up enemies when player is in range (same side of blast door)
       if (!this.blastDoorOpen && (e.pos.z < -188) !== (this.pos.z < -188)) continue;
@@ -4152,14 +4534,15 @@ export class RepublicCommandoMission {
       }
 
       if (e.kind === 'geonosian') {
-        // Ferocious melee crawler/lunger!
+        // Ferocious winged melee crawler/lunger!
         e.screechCd -= dt;
         if (e.screechCd <= 0 && dist < 24) {
           e.screechCd = 3.5 + Math.random() * 4;
           this.game.audio.rcGeonosianScreech(e.pos);
         }
         const spd = dist < 10 ? 7.4 : 5.6;
-        if (dist > 1.75) {
+        const moving = dist > 1.75;
+        if (moving) {
           const sx = -_v1.z * e.strafeDir * 0.25;
           const sz = _v1.x * e.strafeDir * 0.25;
           e.pos.x += (_v1.x + sx) * spd * dt;
@@ -4170,6 +4553,7 @@ export class RepublicCommandoMission {
         e.lungeCd -= dt;
         if (dist < 2.25 && e.lungeCd <= 0) {
           e.lungeCd = 1.15;
+          e.attackAnimT = 0.55;
           this.game.audio.rcGeonosianScreech(e.pos);
           if (targetMate) {
             this.damageSquadMate(targetMate, 18);
@@ -4177,8 +4561,15 @@ export class RepublicCommandoMission {
             this.damagePlayer(18, e.pos, 'ichor');
           }
         }
-        e.mesh.position.set(e.pos.x, Math.abs(Math.sin(e.walkPhase)) * 0.14, e.pos.z);
-        e.mesh.rotation.set(0.18, e.yaw, Math.sin(e.walkPhase) * 0.08);
+        if (e.autoRig) {
+          e.mesh.position.set(e.pos.x, 0, e.pos.z);
+          e.mesh.rotation.set(0, e.yaw, 0);
+          const gState: AutoRigState = e.attackAnimT > 0 ? 'attack' : e.hitFlashT > 0 ? 'hit' : moving ? (dist < 10 ? 'sprint' : 'walk') : 'idle';
+          e.autoRig.update(tNow, gState, dt, { rifleStyle: 'feral' });
+        } else {
+          e.mesh.position.set(e.pos.x, Math.abs(Math.sin(e.walkPhase)) * 0.14, e.pos.z);
+          e.mesh.rotation.set(0.18, e.yaw, Math.sin(e.walkPhase) * 0.08);
+        }
       } else {
         // B1 Battle Droid / B2 Super Battle Droid ranged tactics
         const idealDist = e.kind === 'b2' ? 11 : 16;
@@ -4194,13 +4585,25 @@ export class RepublicCommandoMission {
         }
         moveX += -_v1.z * e.strafeDir * 0.55;
         moveZ += _v1.x * e.strafeDir * 0.55;
+        const moveMag = Math.hypot(moveX, moveZ);
         e.pos.x += moveX * spd * dt;
         e.pos.z += moveZ * spd * dt;
         this.clampToCavern(e.pos, e.radius);
         e.walkPhase += dt * (e.kind === 'b2' ? 5.2 : 7.8);
         if (e.fireAnimT > 0) e.fireAnimT = Math.max(0, e.fireAnimT - dt);
-        if (e.kind === 'b2') {
-          // Heavy B2 Juggernaut armored stomp, lateral shoulder sway, and wrist-blaster / wrist-rocket recoil!
+
+        if (e.b1Rig) {
+          e.mesh.position.set(e.pos.x, 0, e.pos.z);
+          e.mesh.rotation.set(0, e.yaw, 0);
+          const b1St: B1PoseState = e.hitFlashT > 0 ? 'hit' : e.fireAnimT > 0 ? 'shoot' : moveMag > 0.15 ? 'walk' : 'aim_rifle';
+          e.b1Rig.update(tNow, b1St, dt);
+          if (e.blasterProp) e.b1Rig.alignBlasterProp(e.blasterProp);
+        } else if (e.autoRig) {
+          e.mesh.position.set(e.pos.x, 0, e.pos.z);
+          e.mesh.rotation.set(0, e.yaw, 0);
+          const b2St: AutoRigState = e.hitFlashT > 0 ? 'hit' : e.fireAnimT > 0 ? 'shoot' : moveMag > 0.15 ? 'walk' : 'aim_rifle';
+          e.autoRig.update(tNow, b2St, dt, { rifleStyle: 'heavy_wrist' });
+        } else if (e.kind === 'b2') {
           const stomp = Math.abs(Math.sin(e.walkPhase)) * 0.075;
           const swayZ = Math.sin(e.walkPhase) * 0.055;
           const recoilKick = e.fireAnimT > 0 ? Math.sin((e.fireAnimT / 0.28) * Math.PI) * (e.lastShotRocket ? -0.18 : -0.09) : 0;
@@ -4227,6 +4630,7 @@ export class RepublicCommandoMission {
             e.fireCd = shootRocket ? 2.4 : 1.05 + Math.random() * 0.5;
             e.fireAnimT = 0.28;
             e.lastShotRocket = shootRocket;
+            e.autoRig?.triggerShootRecoil(shootRocket ? 1.35 : 0.85);
             this.game.audio.rcB2Cannon(orig, shootRocket);
             this.game.fx.burst(orig, shootRocket ? 0xff9838 : 0xff3c28, 6, 3.2, { life: 0.16 });
             this.fireProjectile(orig, dir, shootRocket ? 26 : 54, false, shootRocket ? 28 : 13, {
@@ -4236,6 +4640,8 @@ export class RepublicCommandoMission {
             });
           } else {
             e.fireCd = 1.25 + Math.random() * 0.9;
+            e.fireAnimT = 0.22;
+            e.b1Rig?.triggerShootRecoil(0.9);
             this.game.audio.rcBlaster(orig);
             this.fireProjectile(orig, dir, 48, false, 8, { color: 'red' });
           }
@@ -4382,7 +4788,9 @@ export class RepublicCommandoMission {
 
   private damageEnemy(e: EnemyUnit, amount: number, hitPos: THREE.Vector3, crit: boolean, melee: boolean): void {
     e.hp -= amount;
-    e.hitFlashT = 0.12;
+    e.hitFlashT = 0.20;
+    e.b1Rig?.triggerHit();
+    e.autoRig?.triggerHit();
     this.hitMarkerT = 0.16;
     this.hitMarkerCrit = crit;
 
@@ -4548,12 +4956,13 @@ export class RepublicCommandoMission {
     stripMat.color.setHex(frac < 0.25 ? 0xff4636 : this.attachment === 'anti_armor' ? 0xffb038 : 0x56eeff);
     this.updateAmmoCounterDisplay();
 
-    // Volumetric helmet flashlight dust beam cone synced cleanly to flashlight toggle
+    // Volumetric helmet flashlight dust beam cone synced cleanly to flashlight toggle (attenuated 80% during ADS!)
     this.vmFlashlightCone.visible = this.flashlightOn && this.phase === 'combat' && !this.playerDbno;
     if (this.vmFlashlightCone.visible) {
       const cMat = this.vmFlashlightCone.material as THREE.ShaderMaterial;
       cMat.uniforms.uTime.value = this.game.time;
-      cMat.uniforms.uOpacity.value = (this.zoneIndex <= 1 ? 0.165 : 0.105) + Math.sin(this.game.time * 4.5) * 0.008;
+      const baseOp = (this.zoneIndex <= 1 ? 0.165 : 0.105) + Math.sin(this.game.time * 4.5) * 0.008;
+      cMat.uniforms.uOpacity.value = baseOp * (1 - this.adsBlend * 0.80);
     }
 
     // Muzzle flash star
@@ -4588,7 +4997,7 @@ export class RepublicCommandoMission {
    */
   private updateCaveAtmosphere(dt: number): void {
     const camZ = this.game.camera.position.z;
-    const isSandstormApproach = this.phase === 'intro' && this.introT < 6.4;
+    const isSandstormApproach = this.phase === 'intro' && this.introT < 13.0;
     const blendRate = 1 - Math.exp(-3.5 * dt);
 
     let targetBgHex = 0x020102;
@@ -4609,7 +5018,7 @@ export class RepublicCommandoMission {
       targetHemiGround = 0x4a2010;
     } else if (this.phase === 'intro') {
       // Rapid dramatic transition from sandstorm mouth into pitch-black Stalgasin catacombs!
-      const u = THREE.MathUtils.clamp((this.introT - 6.4) / 1.8, 0, 1);
+      const u = THREE.MathUtils.clamp((this.introT - 13.0) / 2.6, 0, 1);
       const colBg = new THREE.Color(0x5a2a12).lerp(new THREE.Color(0x020102), u);
       const colFog = new THREE.Color(0x783919).lerp(new THREE.Color(0x030203), u);
       targetBgHex = colBg.getHex();
@@ -4679,13 +5088,14 @@ export class RepublicCommandoMission {
     this.updateCaveAtmosphere(dt);
 
     // 1. Player Helmet Tactical Flashlight (permanent SpotLight, NEVER toggle .visible, modulate .intensity only!)
+    // Offset +0.72m forward of cam.position so SpotLight originates ahead of DC-17m barrel and NEVER glares ADS sights!
     const flashActive =
       (this.phase === 'combat' && this.flashlightOn && !this.playerDbno) ||
-      (this.phase === 'intro' && this.introT >= 6.4);
-    this.flashlight.intensity = flashActive ? (this.zoneIndex <= 1 ? 72 : 52) : 0;
-    this.flashlight.position.copy(cam.position);
+      (this.phase === 'intro' && this.introT >= 13.0);
+    this.flashlight.intensity = flashActive ? (this.zoneIndex <= 1 ? 36 : 26) : 0;
     _fwd.set(0, 0, -1).applyQuaternion(cam.quaternion);
-    this.flashlightTarget.position.copy(cam.position).addScaledVector(_fwd, 18);
+    this.flashlight.position.copy(cam.position).addScaledVector(_fwd, 0.72);
+    this.flashlightTarget.position.copy(cam.position).addScaledVector(_fwd, 18.72);
     this.flashlightTarget.updateMatrixWorld();
 
     // Sync Player Helmet Beam into shared 4-beam cave rock shader uniforms (slot 0)
@@ -4873,7 +5283,7 @@ export class RepublicCommandoMission {
       commsAccent: this.commsAccent,
       interactPrompt: this.interactPrompt,
       interactFrac: this.interactFrac,
-      introSkipHint: this.phase === 'intro' && this.introT > 0.5,
+      introSkipHint: this.phase === 'intro' && this.introT > 1.5,
       cliffhangerAlpha: this.cliffhangerAlpha,
       cliffhangerTitle: 'REPUBLIC COMMANDO // GEONOSIS HIVE',
       cliffhangerSub: 'THE HIVE QUEEN AWAKENS - TO BE CONTINUED',

@@ -4,6 +4,7 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { Avatar } from './avatar';
 import { assetUrl } from '../core/assetUrl';
 import { protectCustomShaderObject } from './fotgModels';
+import { applyBoneBodyEuler } from './autoRig';
 
 export type CloneGuardVariant = 'clone_p2' | 'clone_p1';
 
@@ -496,6 +497,69 @@ export class CloneTrooperSkin {
       }
     });
   }
+
+  /**
+   * Subtle live idle breathing, rifle-ready micro-sway, and helmet head scanning for hangar deck sentries
+   * and 3D Showcase guards.
+   */
+  updateHangarGuardIdle(time: number, actionActive = false, carbine?: THREE.Object3D | null): void {
+    for (const b of this.controlledBones) {
+      const rq = this.restLocalQuats.get(b);
+      if (rq) b.quaternion.copy(rq);
+    }
+    this.group.updateMatrixWorld(true);
+
+    const breathe = Math.sin(time * 2.2) * 0.025;
+    const scanYaw = actionActive ? Math.sin(time * 1.9) * 0.28 : Math.sin(time * 0.85) * 0.16;
+    const scanPitch = actionActive ? -0.04 + Math.sin(time * 2.5) * 0.05 : Math.sin(time * 1.2) * 0.04;
+
+    applyBoneBodyEuler(this.spine, this.restLocalQuats.get(this.spine!), this.group, breathe * 0.5, 0, 0);
+    applyBoneBodyEuler(this.spine1, this.restLocalQuats.get(this.spine1!), this.group, breathe * 0.7, scanYaw * 0.12, 0);
+    applyBoneBodyEuler(this.spine2, this.restLocalQuats.get(this.spine2!), this.group, breathe + (actionActive ? 0.06 : 0), scanYaw * 0.18, 0);
+    applyBoneBodyEuler(this.neck, this.restLocalQuats.get(this.neck!), this.group, scanPitch * 0.35, scanYaw * 0.35, 0);
+    applyBoneBodyEuler(this.head, this.restLocalQuats.get(this.head!), this.group, scanPitch * 0.65, scanYaw * 0.65, 0);
+
+    const raise = actionActive ? 1 : 0;
+    const sway = Math.sin(time * 2.2) * 0.03;
+    const dir = _vFrom;
+    this.group.getWorldQuaternion(_qBody);
+
+    const aimBody = (b: THREE.Bone | null, ch: THREE.Object3D | null, x: number, y: number, z: number) => {
+      dir.set(x, y, z).applyQuaternion(_qBody);
+      aimBoneWorldDir(b, ch, dir);
+    };
+
+    if (raise > 0.5) {
+      // Combat alert shouldered DC-15S stance
+      aimBody(this.armR, this.foreArmR, -0.16, -0.44 + sway, 0.88);
+      aimBody(this.foreArmR, this.handR, 0.22, 0.22 + sway, 0.95);
+      aimBody(this.armL, this.foreArmL, 0.10, -0.34 - sway, 0.93);
+      aimBody(this.foreArmL, this.handL, -0.34, 0.22, 0.91);
+    } else {
+      // Standing Republic hangar guard patrol stance with subtle breathing sway
+      aimBody(this.armR, this.foreArmR, -0.14, -0.92 + sway, 0.36);
+      aimBody(this.foreArmR, this.handR, 0.32, 0.22 + sway, 0.92);
+      aimBody(this.armL, this.foreArmL, 0.06, -0.72 - sway, 0.69);
+      aimBody(this.foreArmL, this.handL, -0.34, 0.12 + sway, 0.93);
+    }
+
+    if (carbine && this.handR && this.handL && carbine.parent) {
+      this.group.updateMatrixWorld(true);
+      this.handR.getWorldPosition(_vA);
+      this.handL.getWorldPosition(_vB);
+      _vFrom.subVectors(_vB, _vA);
+      if (_vFrom.lengthSq() > 1e-4) {
+        _vFrom.normalize();
+        _vTo.copy(_vA).addScaledVector(_vFrom, 0.14);
+        _vTo.y += 0.02;
+        carbine.parent.worldToLocal(_vTo);
+        carbine.position.copy(_vTo);
+        carbine.parent.getWorldQuaternion(_qParent);
+        _vFrom.applyQuaternion(_qParent.invert()).normalize();
+        carbine.quaternion.setFromUnitVectors(_vUp.set(0, 0, 1), _vFrom);
+      }
+    }
+  }
 }
 
 /** Build a lightweight static DC-15S blaster carbine for Republic hangar sentry Clone Troopers. */
@@ -535,5 +599,18 @@ export async function buildStaticHangarCloneGuard(
   carbine.position.y += 0.02;
   carbine.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), aimDir);
   skin.group.add(carbine);
+
+  // Expose subtle idle breathing & head-scan update hook for hangar sentries and Showcase
+  skin.group.userData.cloneSkin = skin;
+  skin.group.userData.carbine = carbine;
+  skin.group.userData.updateIdle = (time: number, actionActive = false) => {
+    skin.updateHangarGuardIdle(time, actionActive, carbine);
+  };
   return skin.group;
+}
+
+/** Drive subtle breathing & head-scan animation on any guard built by `buildStaticHangarCloneGuard`. */
+export function updateHangarCloneGuard(guard: THREE.Object3D | null | undefined, time: number, actionActive = false): void {
+  const fn = guard?.userData?.updateIdle as ((t: number, act?: boolean) => void) | undefined;
+  if (fn) fn(time, actionActive);
 }

@@ -15,12 +15,19 @@ import {
   preloadFotgModels,
 } from '../entities/fotgModels';
 import { buildRogueLiteFighterMesh, type FoilPivot } from '../entities/shipMeshes';
-import { buildStaticHangarCloneGuard } from '../entities/cloneTrooper';
+import { buildStaticHangarCloneGuard, updateHangarCloneGuard } from '../entities/cloneTrooper';
 import { loadMaceWinduSource, MaceWinduSkin } from '../entities/maceWindu';
 import {
+  AutoRigController,
+  buildAutoRiggedTemplate,
+  type AutoRiggedTemplate,
+} from '../entities/autoRig';
+import {
+  CloneP1AotcSkin,
+  DroidEnemySkin,
   InquisitorSkin,
-  loadRcDroidSource,
-  loadScoutTrooperSource,
+  ScoutTrooperSkin,
+  ThrawnSkin,
 } from '../entities/campaignChars';
 import { buildBlasterRifle, buildStormtrooperHelmet } from '../entities/characterGear';
 import { Saber } from '../entities/humanoid';
@@ -31,7 +38,7 @@ import type { ShipVariant } from '../vehicles/ship';
 import type { AssaultEra, AssaultFaction, AssaultMapId } from '../modes/starshipAssault';
 
 // ============================================================================
-// Showcase Catalog (5 Categories, 75 Entries - STRICTLY ZERO SPOILERS)
+// Showcase Catalog (5 Categories, 82 Entries - STRICTLY ZERO SPOILERS)
 // ============================================================================
 
 export type ShowcaseCategoryId = 'starfighters' | 'walkers' | 'speeders' | 'troopers' | 'capitals';
@@ -62,10 +69,14 @@ export interface ShowcaseItem {
     | 'speeder_bike'
     | 'podracer'
     | 'mace_windu'
+    | 'delta_commando'
     | 'clone_guard'
+    | 'clone_p1_aotc'
     | 'stormtrooper'
     | 'scout_trooper'
+    | 'thrawn'
     | 'rc_droid'
+    | 'geonosian'
     | 'chiss_inquisitor'
     | 'dc17m';
   shipVariant?: ShipVariant;
@@ -74,6 +85,7 @@ export interface ShowcaseItem {
   speederId?: AirspeederId;
   podracerId?: PodracerId;
   cloneVariant?: 'clone_p1' | 'clone_p2';
+  commandoId?: 'boss' | 'sev' | 'fixer' | 'scorch';
   droidKind?: 'b1' | 'b2';
   features: readonly ShowcaseFeatureId[];
   actionLabel?: string;
@@ -127,7 +139,7 @@ export const SHOWCASE_CATEGORIES: readonly ShowcaseCategoryMeta[] = [
   {
     id: 'troopers',
     name: 'Troopers & Heroes',
-    subtitle: 'Mace Windu, Clones, Stormtroopers, Droids & Gear',
+    subtitle: 'Mace Windu, Delta Squad, Clones, Thrawn & Droids',
     accent: '#c288ff',
     heroItemId: 'char_mace_windu',
   },
@@ -447,7 +459,7 @@ export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
     actionLabel: 'Energy Binder Surge',
   },
 
-  // 4. Troopers & Heroes (9 - Spoiler-Free Roster)
+  // 4. Troopers & Heroes (16 - Spoiler-Free Roster)
   {
     id: 'char_mace_windu',
     category: 'troopers',
@@ -460,6 +472,54 @@ export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
     actionLabel: 'Ignite Lightsaber',
   },
   {
+    id: 'char_delta_boss',
+    category: 'troopers',
+    name: 'RC-1138 "Boss"',
+    faction: 'Galactic Republic / Delta Squad',
+    role: 'Delta Squad Leader -- Katarn Mk.I Commando',
+    credit: '3D Model: Delta Squad Katarn Commando Armor (Republic Commando Assets, CC BY 4.0)',
+    kind: 'delta_commando',
+    commandoId: 'boss',
+    features: ['action'],
+    actionLabel: 'Fire DC-17m',
+  },
+  {
+    id: 'char_delta_sev',
+    category: 'troopers',
+    name: 'RC-1207 "Sev"',
+    faction: 'Galactic Republic / Delta Squad',
+    role: 'Recon & Marksman Specialist',
+    credit: '3D Model: Delta Squad Katarn Commando Armor (Republic Commando Assets, CC BY 4.0)',
+    kind: 'delta_commando',
+    commandoId: 'sev',
+    features: ['action'],
+    actionLabel: 'Fire DC-17m',
+  },
+  {
+    id: 'char_delta_fixer',
+    category: 'troopers',
+    name: 'RC-1140 "Fixer"',
+    faction: 'Galactic Republic / Delta Squad',
+    role: 'Slicer & Tactical Comms Specialist',
+    credit: '3D Model: Delta Squad Katarn Commando Armor (Republic Commando Assets, CC BY 4.0)',
+    kind: 'delta_commando',
+    commandoId: 'fixer',
+    features: ['action'],
+    actionLabel: 'Fire DC-17m',
+  },
+  {
+    id: 'char_delta_scorch',
+    category: 'troopers',
+    name: 'RC-1262 "Scorch"',
+    faction: 'Galactic Republic / Delta Squad',
+    role: 'Demolitions & Anti-Armor Specialist',
+    credit: '3D Model: Delta Squad Katarn Commando Armor (Republic Commando Assets, CC BY 4.0)',
+    kind: 'delta_commando',
+    commandoId: 'scorch',
+    features: ['action'],
+    actionLabel: 'Fire DC-17m',
+  },
+  {
     id: 'char_clone_p1',
     category: 'troopers',
     name: 'Clone Trooper (Phase I)',
@@ -468,6 +528,17 @@ export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
     credit: '3D Model: "Clone Trooper Phase1 (Coruscant Guard)" by Admiral Tributon (sketchfab.com/doctor10, CC BY 4.0)',
     kind: 'clone_guard',
     cloneVariant: 'clone_p1',
+    features: ['action'],
+    actionLabel: 'Combat Stance',
+  },
+  {
+    id: 'char_clone_p1_aotc',
+    category: 'troopers',
+    name: 'Clone Trooper (Geonosis Phase I)',
+    faction: 'Galactic Republic',
+    role: 'Grand Army of the Republic Infantry (DC-15A)',
+    credit: '3D Model: "Phase I Clone Trooper (AOTC)" (Sketchfab, CC BY 4.0)',
+    kind: 'clone_p1_aotc',
     features: ['action'],
     actionLabel: 'Combat Stance',
   },
@@ -506,6 +577,17 @@ export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
     actionLabel: 'Recon Stance',
   },
   {
+    id: 'char_thrawn',
+    category: 'troopers',
+    name: 'Grand Admiral Thrawn',
+    faction: 'Galactic Empire',
+    role: 'Seventh Fleet Supreme Tactician',
+    credit: '3D Model: "Grand Admiral Thrawn" Imperial Officer Uniform (Sketchfab, CC BY 4.0)',
+    kind: 'thrawn',
+    features: ['action'],
+    actionLabel: 'Tactical Briefing',
+  },
+  {
     id: 'char_b1_droid',
     category: 'troopers',
     name: 'B1 Battle Droid',
@@ -528,6 +610,17 @@ export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
     droidKind: 'b2',
     features: ['action'],
     actionLabel: 'Wrist-Cannon Stance',
+  },
+  {
+    id: 'char_geonosian',
+    category: 'troopers',
+    name: 'Geonosian Hive Warrior',
+    faction: 'Geonosis / Separatist Alliance',
+    role: 'Winged Catacomb Hive Drone',
+    credit: '3D Model: Geonosian Warrior (Republic Commando Assets, CC BY 4.0)',
+    kind: 'geonosian',
+    features: ['action'],
+    actionLabel: 'Hive Lunge',
   },
   {
     id: 'char_chiss_inquisitor',
@@ -753,6 +846,64 @@ async function loadDc17mGlb(): Promise<THREE.Group | null> {
   }
   const res = await dc17mPending;
   return res ? res.clone(true) : null;
+}
+
+const showcaseAutoRigCache = new Map<string, AutoRiggedTemplate>();
+const showcaseAutoRigPending = new Map<string, Promise<AutoRiggedTemplate | null>>();
+
+/** Load a static humanoid RC GLB once, normalize upright (+Y up, +Z forward, feet at y=0), and cache its AutoRiggedTemplate. */
+async function loadShowcaseAutoRigTemplate(
+  cacheKey: string,
+  relPath: string,
+  targetHeight: number,
+  hasWings: boolean,
+  isMobile: boolean,
+): Promise<AutoRiggedTemplate | null> {
+  const cached = showcaseAutoRigCache.get(cacheKey);
+  if (cached) return cached;
+  let pending = showcaseAutoRigPending.get(cacheKey);
+  if (!pending) {
+    const loader = new GLTFLoader();
+    pending = loader
+      .loadAsync(assetUrl(relPath))
+      .then((gltf) => {
+        const raw = gltf.scene;
+        raw.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.castShadow = !isMobile;
+          m.receiveShadow = !isMobile;
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of mats) {
+            const sm = mat as THREE.MeshStandardMaterial;
+            if (sm && sm.isMeshStandardMaterial) {
+              sm.envMapIntensity = Math.min(sm.envMapIntensity ?? 1.0, 1.15);
+              sm.needsUpdate = true;
+            }
+          }
+        });
+        raw.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(raw);
+        const size = box.getSize(new THREE.Vector3());
+        const center = box.getCenter(new THREE.Vector3());
+        const scale = targetHeight / Math.max(0.001, size.y);
+        const wrap = new THREE.Group();
+        raw.scale.multiplyScalar(scale);
+        raw.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+        wrap.add(raw);
+        wrap.updateMatrixWorld(true);
+
+        const tpl = buildAutoRiggedTemplate(wrap, {
+          cacheKey,
+          hasWings,
+        });
+        showcaseAutoRigCache.set(cacheKey, tpl);
+        return tpl;
+      })
+      .catch(() => null);
+    showcaseAutoRigPending.set(cacheKey, pending);
+  }
+  return pending;
 }
 
 /** Build a detailed standalone 3D Podracer craft matching PODRACER_ROSTER specs. */
@@ -1664,58 +1815,147 @@ export async function buildShowcaseModel(
     saber.group.position.set(-0.34, 1.06, 0.28);
     saber.group.rotation.set(0.32, 0, -0.22);
     saber.on = false;
+    let skin: MaceWinduSkin | null = null;
     if (src) {
-      const skin = new MaceWinduSkin(src, isMobile);
+      skin = new MaceWinduSkin(src, isMobile);
       skin.setMissingRightArm(false);
+      skin.syncShowcasePose(0, false);
       root.add(skin.group);
     }
     root.add(saber.group);
+    const handWorld = new THREE.Vector3();
     animate = (dt, t, st) => {
+      if (skin) {
+        skin.syncShowcasePose(t, st.actionActive);
+        root.updateMatrixWorld(true);
+        skin.getRightHandWorldPosition(handWorld);
+        root.worldToLocal(handWorld);
+        saber.group.position.copy(handWorld);
+      }
       saber.on = st.actionActive;
-      saber.vaapadIntensity = st.actionActive ? 0.45 : 0;
+      saber.vaapadIntensity = st.actionActive ? 0.55 : 0;
       saber.update(dt, true, false);
       saber.group.rotation.set(
-        st.actionActive ? 0.58 + Math.sin(t * 2.8) * 0.12 : 0.25,
-        st.actionActive ? Math.sin(t * 2.0) * 0.18 : 0,
-        st.actionActive ? -0.36 : -0.18,
+        st.actionActive ? 0.62 + Math.sin(t * 3.2) * 0.16 : 0.28 + Math.sin(t * 1.4) * 0.04,
+        st.actionActive ? -0.18 + Math.sin(t * 2.2) * 0.24 : 0.06,
+        st.actionActive ? -0.44 + Math.cos(t * 2.6) * 0.12 : -0.22,
       );
     };
+  } else if (item.kind === 'delta_commando' && item.commandoId) {
+    const pathMap: Record<'boss' | 'sev' | 'fixer' | 'scorch', string> = {
+      boss: 'assets/rc/delta_boss.glb',
+      sev: 'assets/rc/delta_sev.glb',
+      fixer: 'assets/rc/delta_fixxer.glb',
+      scorch: 'assets/rc/delta_scorch.glb',
+    };
+    const [tpl, gun] = await Promise.all([
+      loadShowcaseAutoRigTemplate(`showcase_delta_${item.commandoId}`, pathMap[item.commandoId], 1.88, false, isMobile),
+      loadDc17mGlb(),
+    ]);
+    if (tpl) {
+      const rig = new AutoRigController(tpl);
+      root.add(rig.root);
+      let rifle: THREE.Group | null = null;
+      if (gun) {
+        // Normalize raw dc17m.glb (~0.82m, barrel pointing +Z) to crisp rifle scale
+        const box = new THREE.Box3().setFromObject(gun);
+        const sz = box.getSize(new THREE.Vector3());
+        const sc = 0.78 / Math.max(0.01, sz.z, sz.x, sz.y);
+        gun.scale.multiplyScalar(sc);
+        rifle = new THREE.Group();
+        rifle.add(gun);
+        root.add(rifle);
+      }
+      rig.update(0, 'aim_rifle', 0.016, { rifleStyle: 'commando' });
+      if (rifle) rig.alignTwoHandedProp(rifle, 1, 0.08);
+      let nextBurstT = 0.35;
+      animate = (dt, t, st) => {
+        if (st.actionActive && t >= nextBurstT) {
+          rig.triggerShootRecoil(0.95);
+          nextBurstT = t + 0.24;
+        } else if (!st.actionActive) {
+          nextBurstT = t + 0.15;
+        }
+        rig.update(t, st.actionActive ? 'shoot' : 'aim_rifle', dt, {
+          rifleStyle: 'commando',
+          headYaw: st.actionActive ? Math.sin(t * 1.9) * 0.14 : Math.sin(t * 0.85) * 0.22,
+          headPitch: st.actionActive ? -0.04 : Math.sin(t * 0.6) * 0.06,
+        });
+        if (rifle) rig.alignTwoHandedProp(rifle, 1, 0.08);
+      };
+    }
   } else if (item.kind === 'clone_guard' && item.cloneVariant) {
     const guard = await buildStaticHangarCloneGuard(item.cloneVariant, isMobile);
     if (guard) {
       root.add(guard);
       animate = (_dt, t, st) => {
-        guard.rotation.y = st.actionActive ? Math.sin(t * 2.4) * 0.32 : 0;
+        updateHangarCloneGuard(guard, t, st.actionActive);
       };
     }
+  } else if (item.kind === 'clone_p1_aotc') {
+    const p1 = new CloneP1AotcSkin(isMobile);
+    await p1.ready;
+    p1.syncPose(0, 'idle', 0.016);
+    root.add(p1.group);
+    animate = (dt, t, st) => {
+      p1.syncPose(t, st.actionActive ? 'shoot' : 'walk', dt);
+    };
   } else if (item.kind === 'stormtrooper') {
     const stModel = buildStormtrooperDisplayModel();
     root.add(stModel.root);
     animate = (_dt, t, st) => {
-      stModel.armR.rotation.x = st.actionActive ? -1.18 + Math.sin(t * 5) * 0.06 : -0.58;
-      stModel.armL.rotation.x = st.actionActive ? -0.95 : -0.42;
+      stModel.armR.rotation.x = st.actionActive ? -1.18 + Math.sin(t * 6.5) * 0.08 : -0.58 + Math.sin(t * 1.6) * 0.04;
+      stModel.armL.rotation.x = st.actionActive ? -0.95 + Math.sin(t * 6.5) * 0.04 : -0.42 + Math.sin(t * 1.6) * 0.03;
+      stModel.root.position.y = Math.sin(t * 2.2) * 0.012;
     };
   } else if (item.kind === 'scout_trooper') {
-    const src = await loadScoutTrooperSource(isMobile);
-    if (src) {
-      const grp = src.scene.clone(true);
-      root.add(grp);
-      animate = (_dt, t, st) => {
-        grp.rotation.y = st.actionActive ? Math.sin(t * 2.6) * 0.38 : 0;
-      };
-    }
+    const scout = new ScoutTrooperSkin(isMobile);
+    await scout.ready;
+    scout.syncPose(0, 'idle', 0.016);
+    root.add(scout.group);
+    animate = (dt, t, st) => {
+      scout.syncPose(t, st.actionActive ? 'shoot' : 'idle', dt);
+    };
+  } else if (item.kind === 'thrawn') {
+    const thrawn = new ThrawnSkin(false, isMobile, true);
+    await thrawn.ready;
+    thrawn.syncPose(0, 'idle', 0.016);
+    root.add(thrawn.group);
+    animate = (dt, t, st) => {
+      thrawn.syncPose(t, st.actionActive ? 'walk' : 'idle', dt);
+    };
   } else if (item.kind === 'rc_droid' && item.droidKind) {
-    const src = await loadRcDroidSource(item.droidKind, isMobile);
-    if (src) {
-      const grp = src.scene.clone(true);
-      root.add(grp);
-      animate = (_dt, t, st) => {
-        grp.position.y = st.actionActive ? Math.abs(Math.sin(t * 4.5)) * 0.08 : 0;
-        grp.rotation.y = st.actionActive ? Math.sin(t * 2.2) * 0.28 : 0;
+    const droid = new DroidEnemySkin(item.droidKind, false, isMobile);
+    await droid.ready;
+    droid.syncPose(0, 'idle', 0.016);
+    root.add(droid.group);
+    animate = (dt, t, st) => {
+      droid.syncPose(t, st.actionActive ? 'shoot' : 'walk', dt);
+    };
+  } else if (item.kind === 'geonosian') {
+    const tpl = await loadShowcaseAutoRigTemplate(
+      'showcase_geonosian_zombie',
+      'assets/rc/geonosian_zombie.glb',
+      1.95,
+      true,
+      isMobile,
+    );
+    if (tpl) {
+      const rig = new AutoRigController(tpl);
+      rig.update(0, 'idle', 0.016, { rifleStyle: 'feral' });
+      root.add(rig.root);
+      animate = (dt, t, st) => {
+        rig.update(t, st.actionActive ? 'attack' : 'idle', dt, {
+          rifleStyle: 'feral',
+          headYaw: Math.sin(t * 2.4) * 0.22,
+          headPitch: st.actionActive ? -0.14 : Math.sin(t * 1.4) * 0.08,
+        });
       };
     }
   } else if (item.kind === 'chiss_inquisitor') {
     const inq = new InquisitorSkin(isMobile);
+    await inq.readyPromise;
+    inq.syncPose(0, 'idle', 0.016);
     root.add(inq.group);
     animate = (dt, t, st) => {
       inq.syncPose(t, st.actionActive ? 'attack_top' : 'idle', dt);
@@ -2333,15 +2573,15 @@ export class MenuPreview3D {
           return;
         }
         if (spec.id === 'republic_commando') {
-          const [gun, b2] = await Promise.all([loadDc17mGlb(), loadRcDroidSource('b2', mob)]);
+          const b2Skin = new DroidEnemySkin('b2', false, mob);
+          const [gun] = await Promise.all([loadDc17mGlb(), b2Skin.ready]);
           if (tok !== this.loadToken) return;
           const grp = new THREE.Group();
-          if (b2) {
-            const wB2 = normalizeModelToSize(b2.scene.clone(true), 2.5);
-            wB2.position.set(0.95, 0, -0.3);
-            wB2.rotation.y = -0.35;
-            grp.add(wB2);
-          }
+          b2Skin.syncPose(0, 'shoot', 0.016);
+          const wB2 = normalizeModelToSize(b2Skin.group, 2.5);
+          wB2.position.set(0.95, 0, -0.3);
+          wB2.rotation.y = -0.35;
+          grp.add(wB2);
           if (gun) {
             const wGun = normalizeModelToSize(gun, 2.1);
             wGun.position.set(-0.85, 0.12, 0.45);
@@ -2349,6 +2589,9 @@ export class MenuPreview3D {
             grp.add(wGun);
           }
           this.mountNormalized(grp, true, 2.3);
+          this.activeAnimate = (dt, t) => {
+            b2Skin.syncPose(t, 'shoot', dt);
+          };
           return;
         }
         if (spec.id === 'order66_campaign') {
@@ -2370,6 +2613,11 @@ export class MenuPreview3D {
             grp.add(w);
           }
           this.mountNormalized(grp, true, 2.35);
+          if (guard) {
+            this.activeAnimate = (_dt, t) => {
+              updateHangarCloneGuard(guard, t, false);
+            };
+          }
           return;
         }
         // Campaign / Tython / Tython Free Roam / Act IV Monolith:
@@ -2417,15 +2665,26 @@ export class MenuPreview3D {
         saber.update(0.5, true, false);
         grp.add(saber.group);
 
+        let maceSkin: MaceWinduSkin | null = null;
         if (maceSrc) {
-          const skin = new MaceWinduSkin(maceSrc, mob);
-          skin.setMissingRightArm(false);
-          skin.group.position.set(0, 0, 0.58);
-          grp.add(skin.group);
+          maceSkin = new MaceWinduSkin(maceSrc, mob);
+          maceSkin.setMissingRightArm(false);
+          maceSkin.group.position.set(0, 0, 0.58);
+          maceSkin.syncShowcasePose(0, true);
+          grp.add(maceSkin.group);
         }
         this.mountNormalized(grp, true, 2.35);
+        const handWorld = new THREE.Vector3();
         this.activeAnimate = (dt, t) => {
+          if (maceSkin) {
+            maceSkin.syncShowcasePose(t, true);
+            grp.updateMatrixWorld(true);
+            maceSkin.getRightHandWorldPosition(handWorld);
+            grp.worldToLocal(handWorld);
+            saber.group.position.copy(handWorld);
+          }
           saber.update(dt, true, false);
+          saber.group.rotation.set(0.56 + Math.sin(t * 2.4) * 0.12, -0.16 + Math.sin(t * 1.8) * 0.14, -0.38);
           runeGlow.scale.x = 0.88 + Math.sin(t * 3.4) * 0.14;
         };
         return;
