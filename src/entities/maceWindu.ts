@@ -104,6 +104,23 @@ export async function loadMaceWinduSource(isMobile = false): Promise<MaceWinduSo
           else if (base === 'LeftToeBase' && !toeBone) toeBone = o;
         });
 
+        // v0.22.8: mace_windu.glb is pre-normalized at the asset level (nodes[3] rewritten):
+        // +Y up, facing +Z, hips at X=Z=0, soles at Y=0, exact 1.88m height. Trust it as-is so
+        // the skeleton, bind matrices and hipsRestLocalPos all live in clean meter space.
+        if (hipsBone) {
+          (hipsBone as THREE.Object3D).getWorldPosition(tmpV);
+          const toeY = toeBone ? (toeBone as THREE.Object3D).getWorldPosition(new THREE.Vector3()).y : 0.5;
+          const isNormalized =
+            Math.abs(tmpV.x) < 0.06 && Math.abs(tmpV.z) < 0.06 && tmpV.y > 0.85 && tmpV.y < 1.15 &&
+            maxBoneY < 1.9 && toeY > -0.03 && toeY < 0.12;
+          if (isNormalized) {
+            const srcN: MaceWinduSource = { scene, scale: 1, yawFix: 0, offset: new THREE.Vector3() };
+            sourceCache = srcN;
+            return srcN;
+          }
+        }
+
+        // Legacy fallback calibration (un-normalized Sketchfab export)
         let rawH = maxBoneY - minBoneY;
         let cx = 0;
         let cz = 0;

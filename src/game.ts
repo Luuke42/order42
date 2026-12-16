@@ -2701,8 +2701,11 @@ export class Game {
       this.handleInteract();
       switch (p.mode) {
         case 'foot': {
-          const allowCamLook = !(p.lockTarget && p.lockTarget.alive && p.saberOn);
-          this.cam.mouseLook(inp, this.time, allowCamLook, dt, allowCamLook);
+          // For-Honor mouse guard: while the blade is lit and the player is locked-on or holding RMB,
+          // mouse deltas drive the guard vector instead of spinning the free camera.
+          const allowCamLook = !p.isMouseGuardActive();
+          const allowPadLook = !(p.lockTarget && p.lockTarget.alive && p.saberOn);
+          this.cam.mouseLook(inp, this.time, allowCamLook, dt, allowPadLook);
           p.footPre(dt);
           break;
         }
@@ -2848,7 +2851,7 @@ export class Game {
         p.footFrame(dt);
         const t = p.pos.clone(); t.y += 1.5;
         const orbitDist = (p.saberOn ? 3.5 : 4.2) - p.blockZoom * 0.85;
-        this.cam.orbit(t, orbitDist, dt || 1 / 60, p.saberOn ? 0.28 + p.blockZoom * 0.16 : 0, p.lockTarget?.alive ? p.lockTarget.pos : null);
+        this.cam.orbit(t, orbitDist, dt || 1 / 60, p.saberOn ? 0.28 + p.blockZoom * 0.16 : 0, p.getCameraTrackTarget()?.pos ?? null);
         break;
       }
       case 'skate': av.setVisible(true); this.skate.frame(dt || 1 / 60); break;

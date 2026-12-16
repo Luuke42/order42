@@ -34,6 +34,7 @@ import {
 } from '../entities/fotgModels';
 import { HullDebrisField } from '../fx/spaceFx';
 import { FighterStreak } from '../fx/fighterStreak';
+import { createMoon, crescentLightDir } from '../fx/celestialBodies';
 import { getTerrainPhotoUniform } from '../world/terrainTextures';
 
 // ============================================================================
@@ -8089,6 +8090,7 @@ export class StarshipAssaultMode {
 
     // 0. Photorealistic Hoth Sub-Zero Polar Sky Dome + 22-deg Ice-Crystal Solar Parhelion Halo + Snow-Clad Alpine Horizon
     const hothSunDir = new THREE.Vector3(360, 420, 290).normalize();
+    const isMobileHoth = this.game.input.isMobile;
     const hothSkyDome = new THREE.Mesh(
       new THREE.SphereGeometry(6800, 48, 28),
       new THREE.ShaderMaterial({
@@ -8157,6 +8159,33 @@ export class StarshipAssaultMode {
     hothSkyDome.renderOrder = -12;
     this.hothSkyDome = hothSkyDome;
     g.add(hothSkyDome);
+
+    // 0b. Hoth's 3 canonical moons hanging in the pale icy daytime sky above the peaks (zero dynamic lights):
+    // one large cratered crescent ice moon + two smaller rocky / icy sister moons at distinct azimuths.
+    {
+      const hothSkyTint = new THREE.Color(0.36, 0.56, 0.8);
+      const bigDir = new THREE.Vector3(-0.62, 0.3, -0.72).normalize();
+      const bigMoon = createMoon({
+        kind: 'ice_crescent',
+        radius: 520,
+        lightDir: crescentLightDir(bigDir, hothSunDir, 0.24),
+        skyTint: hothSkyTint,
+        skyBlend: 0.72,
+        segments: isMobileHoth ? 40 : 64,
+        seed: 1.7,
+      });
+      bigMoon.mesh.position.copy(bigDir).multiplyScalar(5600);
+      const rockDir = new THREE.Vector3(0.38, 0.44, -0.81).normalize();
+      const rockMoon = createMoon({ kind: 'rock', radius: 150, lightDir: hothSunDir, skyTint: hothSkyTint, skyBlend: 0.82, segments: 36, seed: 4.2 });
+      rockMoon.mesh.position.copy(rockDir).multiplyScalar(5600);
+      const icyDir = new THREE.Vector3(-0.88, 0.52, 0.22).normalize();
+      const icyMoon = createMoon({ kind: 'icy', radius: 108, lightDir: hothSunDir, skyTint: hothSkyTint, skyBlend: 0.85, segments: 32, seed: 8.9 });
+      icyMoon.mesh.position.copy(icyDir).multiplyScalar(5600);
+      for (const mn of [bigMoon, rockMoon, icyMoon]) {
+        mn.mesh.renderOrder = -11;
+        hothSkyDome.add(mn.mesh);
+      }
+    }
 
     // 1. Sculpted Battlefront Outpost Beta Polar Snow Terrain (2400x2400 inner valley + seamless 9000x9000 3D Outer Glacier Mountain Ring!)
     const isMob = this.game.input.isMobile;
@@ -8690,7 +8719,7 @@ export class StarshipAssaultMode {
     // Enable crisp real-time directional snow shadows on AT-AT walkers, Echo Base hangar, Ion Cannon & generators
     const castHoth = !this.game.input.isMobile;
     g.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh && obj !== terrainMesh && obj !== outerTerrainMesh && obj !== hothSkyDome) {
+      if ((obj as THREE.Mesh).isMesh && obj !== terrainMesh && obj !== outerTerrainMesh && obj !== hothSkyDome && !obj.userData.noShadow) {
         const m = obj as THREE.Mesh;
         const mat = Array.isArray(m.material) ? m.material[0] : m.material;
         if (mat && !(mat as THREE.MeshBasicMaterial).isMeshBasicMaterial) {

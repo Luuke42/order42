@@ -35,6 +35,75 @@ function cleanMixamoName(name: string): string {
   return name.replace(/^mixamorig:/i, '').split('_')[0];
 }
 
+function smooth01(x: number): number {
+  const t = clamp(x, 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Weighted saber swing curve for procedural duels (looping, period seconds):
+ * windup (0 -> -1 cocked back), explosive strike (-1 -> +1), follow-through hold, recover to 0.
+ * Replaces raw sin() flailing so every attack reads as anticipation -> impact -> recovery.
+ */
+export function swingCurve(t: number, period = 0.8, windFrac = 0.3): number {
+  const u = (((t % period) + period) % period) / period;
+  const wf = clamp(windFrac, 0.05, 0.66);
+  const se = wf + 0.14;
+  const he = se + 0.16;
+  if (u < wf) return -smooth01(u / wf);
+  if (u < se) return -1 + 2 * smooth01((u - wf) / 0.14);
+  if (u < he) return 1 - 0.18 * smooth01((u - se) / 0.16);
+  return 0.82 * (1 - smooth01((u - he) / Math.max(0.01, 1 - he)));
+}
+
+/**
+ * Smoothed rigid-body locomotion layer for unrigged character GLBs (troopers, droids):
+ * blended walk weight (no snapping), phase-continuous stride with hip bob + roll + counter-yaw,
+ * forward lean into the stride, breathing idle, shot kick and decaying hit-recoil stagger.
+ */
+export class RigidMotion {
+  private walkW = 0;
+  private phase = 0;
+  private recoil = 0;
+  private kick = 0;
+  private lastState: CharPoseState = 'idle';
+  constructor(
+    private stride = 8.6,
+    private bob = 0.075,
+    private sway = 0.05,
+    private lean = 0.07,
+  ) {}
+
+  update(pivot: THREE.Object3D, time: number, state: CharPoseState, dt: number): void {
+    const k = clamp(dt * 7, 0, 1);
+    if (state === 'dead') {
+      pivot.rotation.x = lerp(pivot.rotation.x, -Math.PI * 0.47, k);
+      pivot.rotation.z = lerp(pivot.rotation.z, 0.12, k);
+      pivot.position.y = lerp(pivot.position.y, 0.14, k);
+      this.lastState = state;
+      return;
+    }
+    if (state === 'hit' && this.lastState !== 'hit') this.recoil = 1;
+    if (state === 'shoot' && this.lastState !== 'shoot') this.kick = 1;
+    if (state === 'shoot') this.kick = Math.max(this.kick, 0.35 + 0.35 * Math.max(0, Math.sin(time * 9)));
+    this.lastState = state;
+    this.recoil = Math.max(0, this.recoil - dt * 2.6);
+    this.kick = Math.max(0, this.kick - dt * 6);
+
+    this.walkW = lerp(this.walkW, state === 'walk' ? 1 : 0, clamp(dt * 6, 0, 1));
+    this.phase += dt * this.stride * (0.35 + 0.65 * this.walkW);
+    const w = this.walkW;
+    const breathe = Math.sin(time * 2.4) * 0.008;
+    const rc = this.recoil * this.recoil;
+
+    pivot.position.y = Math.abs(Math.sin(this.phase)) * this.bob * w + breathe * (1 - w) - rc * 0.03;
+    pivot.position.z = -rc * 0.12;
+    pivot.rotation.z = Math.sin(this.phase) * this.sway * w + rc * 0.1 * Math.sin(time * 17);
+    pivot.rotation.y = Math.sin(this.phase) * 0.045 * w;
+    pivot.rotation.x = this.lean * w - rc * 0.3 - this.kick * 0.045 + Math.sin(time * 2.4 + 0.6) * 0.006;
+  }
+}
+
 const _loader = new GLTFLoader();
 const _sourceCache = new Map<string, NormalizedGlbSource>();
 const _sourcePending = new Map<string, Promise<NormalizedGlbSource | null>>();
@@ -252,6 +321,23 @@ export async function loadDarthJarJarSource(isMobile = false): Promise<DarthJarJ
           else if (base === 'LeftToeBase' && !toeBone) toeBone = o;
         });
 
+        // v0.22.8: darth_jar_jar.glb is pre-normalized at the asset level (nodes[3] rewritten):
+        // +Y up, facing +Z, hips at X=Z=0, soles at Y=0, exact 2.04m height. Use it untouched.
+        if (hipsBone) {
+          (hipsBone as THREE.Object3D).getWorldPosition(tmpV);
+          const toeY = toeBone ? (toeBone as THREE.Object3D).getWorldPosition(new THREE.Vector3()).y : 0.5;
+          const isNormalized =
+            Math.abs(tmpV.x) < 0.06 && Math.abs(tmpV.z) < 0.06 && tmpV.y > 0.9 && tmpV.y < 1.25 &&
+            toeY > -0.03 && toeY < 0.12;
+          if (isNormalized) {
+            protectCustomShaderObject(scene);
+            const srcN: DarthJarJarSource = { scene, scale: 1, yawFix: 0, offset: new THREE.Vector3() };
+            _darthJarJarCache = srcN;
+            return srcN;
+          }
+        }
+
+        // Legacy fallback calibration (un-normalized Sketchfab export)
         let rawH = maxBoneY - minBoneY;
         let cx = 0;
         let cz = 0;
@@ -535,6 +621,16 @@ export class InquisitorSkin {
   }
 
   syncPose(time: number, state: CharPoseState, dt = 0.016): void {
+    if (state !== this.lastState) {
+      if (state === 'hit') this.recoil = 1;
+      this.stateT = 0;
+      this.lastState = state;
+    }
+    this.stateT += dt;
+    this.recoil = Math.max(0, this.recoil - dt * 2.6);
+    this.walkW = lerp(this.walkW, state === 'walk' ? 1 : 0, clamp(dt * 6, 0, 1));
+    this.phase += dt * 8.6 * (0.3 + 0.7 * this.walkW);
+
     const spinRate =
       state === 'attack_top' || state === 'attack_left' || state === 'attack_right'
         ? 16
@@ -543,7 +639,8 @@ export class InquisitorSkin {
           : state === 'dead'
             ? 0
             : 3.2;
-    this.saberSpinner.rotation.z += dt * spinRate;
+    this.spinVel = lerp(this.spinVel, spinRate, clamp(dt * 6, 0, 1));
+    this.saberSpinner.rotation.z += dt * this.spinVel;
     this.saberGroup.visible = state !== 'dead';
 
     if (state === 'dead') {
@@ -552,60 +649,76 @@ export class InquisitorSkin {
       return;
     }
 
-    this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, 0, clamp(dt * 8, 0, 1));
-    this.bodyPivot.position.y = lerp(this.bodyPivot.position.y, 0, clamp(dt * 8, 0, 1));
+    const w = this.walkW;
+    const rc = this.recoil * this.recoil;
+    const stride = Math.sin(this.phase) * w;
+    this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, 0.05 * w - rc * 0.28, clamp(dt * 8, 0, 1));
+    this.bodyPivot.rotation.z = lerp(this.bodyPivot.rotation.z, stride * 0.04 + rc * 0.08 * Math.sin(time * 16), clamp(dt * 8, 0, 1));
+    this.bodyPivot.position.y = lerp(
+      this.bodyPivot.position.y,
+      Math.abs(Math.sin(this.phase)) * 0.075 * w + Math.sin(time * 2.5) * 0.012 * (1 - w) - rc * 0.03,
+      clamp(dt * 10, 0, 1),
+    );
+    this.bodyPivot.position.z = lerp(this.bodyPivot.position.z, -rc * 0.14, clamp(dt * 10, 0, 1));
 
     if (!this.ready || !this.model) {
-      // Animate fallback cleanly
-      this.bodyPivot.position.y = state === 'walk' ? Math.abs(Math.sin(time * 8)) * 0.08 : Math.sin(time * 2.5) * 0.02;
-      this.saberGroup.rotation.x = state.startsWith('attack') ? Math.sin(time * 14) * 1.1 : 0.35;
+      this.saberGroup.rotation.x = state.startsWith('attack') ? 0.35 + swingCurve(this.stateT, 0.9, 0.62) * 1.1 : 0.35;
       return;
     }
 
     const breathe = Math.sin(time * 2.6) * 0.03;
-    const walkCyc = state === 'walk' ? Math.sin(time * 8.5) : 0;
+    const counter = Math.cos(this.phase) * w;
 
-    this.applyBoneEuler(this.spineA, breathe * 0.5, 0, 0);
-    this.applyBoneEuler(this.spineB, breathe, state === 'walk' ? walkCyc * 0.08 : 0, 0);
+    // Pelvis counter-rotation, spine lean & breathing; thighs swing with the stride
+    this.applyBoneEuler(this.hipBone, 0, stride * 0.14, -counter * 0.04);
+    this.applyBoneEuler(this.spineA, breathe * 0.5 + 0.04 * w, -stride * 0.08, 0);
+    this.applyBoneEuler(this.spineB, breathe, -stride * 0.1, 0);
     this.applyBoneEuler(this.spineC, 0, 0, 0);
-    this.applyBoneEuler(this.lThigh, walkCyc * 0.42, 0, 0);
-    this.applyBoneEuler(this.rThigh, -walkCyc * 0.42, 0, 0);
+    this.applyBoneEuler(this.headBone, Math.sin(time * 1.9) * 0.03, stride * 0.06, 0);
+    this.applyBoneEuler(this.lThigh, stride * 0.48, 0, 0);
+    this.applyBoneEuler(this.rThigh, -stride * 0.48, 0, 0);
 
+    const sw = swingCurve(this.stateT, 0.9, 0.62);
     if (state === 'attack_top') {
-      const sw = Math.sin(time * 12);
-      this.applyBoneEuler(this.spineB, 0.18 + sw * 0.16, 0, 0);
-      this.applyBoneEuler(this.rShoulder, -1.35 + sw * 0.85, 0.15, -0.25);
-      this.applyBoneEuler(this.rElbow, -0.45, 0, 0);
+      this.applyBoneEuler(this.spineB, 0.12 + sw * 0.22, 0, 0);
+      this.applyBoneEuler(this.rShoulder, -1.35 + sw * 0.95, 0.15, -0.25);
+      this.applyBoneEuler(this.rElbow, -0.45 + Math.min(0, sw) * 0.3, 0, 0);
       this.applyBoneEuler(this.lShoulder, -0.55, -0.2, 0.3);
     } else if (state === 'attack_left') {
-      const sw = Math.sin(time * 12);
-      this.applyBoneEuler(this.spineB, 0.1, 0.45 * sw, 0);
-      this.applyBoneEuler(this.rShoulder, -0.65, 0.85 * sw, -0.45);
+      this.applyBoneEuler(this.spineB, 0.1, 0.5 * sw, 0);
+      this.applyBoneEuler(this.rShoulder, -0.65, 0.9 * sw, -0.45);
       this.applyBoneEuler(this.rElbow, -0.5, 0, 0);
       this.applyBoneEuler(this.lShoulder, -0.35, -0.4, 0.25);
     } else if (state === 'attack_right') {
-      const sw = Math.sin(time * 12);
-      this.applyBoneEuler(this.spineB, 0.1, -0.45 * sw, 0);
-      this.applyBoneEuler(this.rShoulder, -0.75, -0.85 * sw, 0.35);
+      this.applyBoneEuler(this.spineB, 0.1, -0.5 * sw, 0);
+      this.applyBoneEuler(this.rShoulder, -0.75, -0.9 * sw, 0.35);
       this.applyBoneEuler(this.rElbow, -0.4, 0, 0);
       this.applyBoneEuler(this.lShoulder, -0.4, 0.35, 0.2);
     } else if (state === 'parry') {
-      this.applyBoneEuler(this.spineB, -0.06, 0.28, 0);
-      this.applyBoneEuler(this.rShoulder, -0.95, 0.45, -0.3);
+      const snap = smooth01(this.stateT / 0.11);
+      this.applyBoneEuler(this.spineB, -0.06 * snap, 0.28 * snap, 0);
+      this.applyBoneEuler(this.rShoulder, lerp(-0.48, -0.95, snap), 0.45, -0.3);
       this.applyBoneEuler(this.rElbow, -0.75, 0, 0);
       this.applyBoneEuler(this.lShoulder, -0.65, -0.35, 0.25);
     } else if (state === 'hit') {
-      this.applyBoneEuler(this.spineB, -0.32, 0.22, -0.14);
+      this.applyBoneEuler(this.spineB, -0.32 * (0.4 + 0.6 * rc), 0.22, -0.14);
+      this.applyBoneEuler(this.headBone, 0.18 * rc, -0.15, 0.08);
       this.applyBoneEuler(this.rShoulder, -0.3, -0.5, 0.5);
       this.applyBoneEuler(this.lShoulder, -0.2, 0.5, -0.5);
     } else {
-      // Combat ready idle / stalk
-      this.applyBoneEuler(this.rShoulder, -0.48 + walkCyc * 0.18, 0.24, -0.18);
+      // Inquisitor ready guard: saber ring held forward, off-hand swings counter to the stride
+      this.applyBoneEuler(this.rShoulder, -0.48 + stride * 0.14, 0.24, -0.18);
       this.applyBoneEuler(this.rElbow, -0.52, 0, 0);
-      this.applyBoneEuler(this.lShoulder, -0.25 - walkCyc * 0.24, -0.15, 0.22);
-      this.applyBoneEuler(this.lElbow, -0.32, 0, 0);
+      this.applyBoneEuler(this.lShoulder, -0.25 - stride * 0.3, -0.15, 0.22);
+      this.applyBoneEuler(this.lElbow, -0.32 - Math.max(0, stride) * 0.2, 0, 0);
     }
   }
+  private stateT = 0;
+  private lastState: CharPoseState = 'idle';
+  private recoil = 0;
+  private walkW = 0;
+  private phase = 0;
+  private spinVel = 3.2;
 }
 
 /**
@@ -727,28 +840,41 @@ export class ThrawnSkin {
 
     if (state === 'dead') {
       this.saberPivot.visible = false;
-      this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, -Math.PI * 0.47, clamp(dt * 7, 0, 1));
-      this.bodyPivot.position.y = lerp(this.bodyPivot.position.y, 0.16, clamp(dt * 7, 0, 1));
+      this.motion.update(this.bodyPivot, time, state, dt);
       return;
     }
 
     this.saberPivot.visible = !this.admiralUniformOnly;
-    this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, state === 'hit' ? -0.22 : 0, clamp(dt * 8, 0, 1));
-    this.bodyPivot.position.y = state === 'walk' ? Math.abs(Math.sin(time * 8.2)) * 0.09 : Math.sin(time * 2.2) * 0.015;
-    this.bodyPivot.rotation.z = state === 'walk' ? Math.sin(time * 4.1) * 0.05 : 0;
+    if (state !== this.lastState) {
+      this.stateT = 0;
+      this.lastState = state;
+    }
+    this.stateT += dt;
+    this.motion.update(this.bodyPivot, time, state, dt);
 
+    // Weighted saber choreography: anticipation windup -> explosive strike -> follow-through
+    const sw = swingCurve(this.stateT, 0.9, 0.62);
+    const k = clamp(dt * 14, 0, 1);
+    const r = this.saberPivot.rotation;
     if (state === 'attack_top') {
-      this.saberPivot.rotation.set(0.15 + Math.sin(time * 13) * 1.15, 0, 0);
+      r.set(lerp(r.x, 0.25 + sw * 1.2, k), lerp(r.y, 0, k), lerp(r.z, -0.1, k));
+      this.bodyPivot.rotation.x += sw * 0.06;
     } else if (state === 'attack_left') {
-      this.saberPivot.rotation.set(0.8, Math.sin(time * 13) * 1.05, 0.72);
+      r.set(lerp(r.x, 0.8, k), lerp(r.y, sw * 1.15, k), lerp(r.z, 0.72, k));
+      this.bodyPivot.rotation.y += sw * 0.12;
     } else if (state === 'attack_right') {
-      this.saberPivot.rotation.set(0.8, -Math.sin(time * 13) * 1.05, -0.72);
+      r.set(lerp(r.x, 0.8, k), lerp(r.y, -sw * 1.15, k), lerp(r.z, -0.72, k));
+      this.bodyPivot.rotation.y -= sw * 0.12;
     } else if (state === 'parry') {
-      this.saberPivot.rotation.set(0.45, 0.45, 0.55);
+      const snap = smooth01(this.stateT / 0.1);
+      r.set(lerp(0.62, 0.45, snap), lerp(0.12, 0.45, snap), lerp(-0.22, 0.55, snap));
     } else {
-      this.saberPivot.rotation.set(0.62 + Math.sin(time * 2.6) * 0.06, 0.12, -0.22);
+      r.set(lerp(r.x, 0.62 + Math.sin(time * 2.6) * 0.06, k), lerp(r.y, 0.12, k), lerp(r.z, -0.22, k));
     }
   }
+  private motion = new RigidMotion(8.2, 0.08, 0.05, 0.06);
+  private stateT = 0;
+  private lastState: CharPoseState = 'idle';
 }
 
 /**
@@ -793,16 +919,9 @@ export class ScoutTrooperSkin {
   }
 
   syncPose(time: number, state: CharPoseState, dt = 0.016): void {
-    if (state === 'dead') {
-      this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, -Math.PI * 0.47, clamp(dt * 7, 0, 1));
-      this.bodyPivot.position.y = lerp(this.bodyPivot.position.y, 0.14, clamp(dt * 7, 0, 1));
-      return;
-    }
-    this.bodyPivot.position.y = state === 'walk' ? Math.abs(Math.sin(time * 9)) * 0.09 : 0;
-    this.bodyPivot.rotation.z = state === 'walk' ? Math.sin(time * 4.5) * 0.06 : 0;
-    const targetPitch = state === 'shoot' ? -0.06 : state === 'hit' ? -0.25 : 0;
-    this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, targetPitch, clamp(dt * 12, 0, 1));
+    this.motion.update(this.bodyPivot, time, state, dt);
   }
+  private motion = new RigidMotion(9.0, 0.085, 0.06, 0.07);
 }
 
 /**
@@ -814,7 +933,9 @@ export class DroidEnemySkin {
   private muzzleAnchor = new THREE.Object3D();
   private fallback: THREE.Group;
 
-  constructor(readonly kind: 'b1' | 'b2', slumped = false, isMobile = false) {
+  constructor(readonly kind: 'b1' | 'b2', private slumped = false, isMobile = false) {
+    // B1: gangly quick clatter; B2: heavy deliberate super-battle-droid tread
+    this.motion = kind === 'b1' ? new RigidMotion(9.6, 0.06, 0.045, 0.03) : new RigidMotion(6.6, 0.05, 0.03, 0.03);
     this.group.add(this.bodyPivot);
     this.muzzleAnchor.position.set(-0.18, 1.36, 0.65);
     this.bodyPivot.add(this.muzzleAnchor);
@@ -853,16 +974,10 @@ export class DroidEnemySkin {
   }
 
   syncPose(time: number, state: CharPoseState, dt = 0.016): void {
-    if (state === 'dead') {
-      this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, -Math.PI * 0.48, clamp(dt * 7, 0, 1));
-      this.bodyPivot.position.y = lerp(this.bodyPivot.position.y, 0.14, clamp(dt * 7, 0, 1));
-      return;
-    }
-    this.bodyPivot.position.y = state === 'walk' ? Math.abs(Math.sin(time * 7.8)) * 0.07 : 0;
-    this.bodyPivot.rotation.z = state === 'walk' ? Math.sin(time * 3.9) * 0.05 : 0;
-    const targetPitch = state === 'shoot' ? -0.05 : state === 'hit' ? -0.22 : 0;
-    this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, targetPitch, clamp(dt * 12, 0, 1));
+    if (this.slumped) return;
+    this.motion.update(this.bodyPivot, time, state, dt);
   }
+  private motion: RigidMotion;
 }
 
 interface BirdAgent {
@@ -1087,6 +1202,17 @@ export class TythonStagHerd {
 
 const _eul = new THREE.Euler();
 const _qTmp = new THREE.Quaternion();
+const _djjQ = new THREE.Quaternion();
+const _djjQ2 = new THREE.Quaternion();
+const _djjQ3 = new THREE.Quaternion();
+const _djjM = new THREE.Matrix4();
+const _djjE = new THREE.Euler();
+const _djjId = new THREE.Quaternion();
+/** Shoulder-line pivot of the long Sith cloak (normalized rest body space). */
+const DJJ_CAPE_PIVOT = new THREE.Vector3(-0.02, 1.62, 0.02);
+/** Hood hinge behind the neck (normalized rest body space) & thrown-back pose. */
+const DJJ_HOOD_REST = new THREE.Vector3(-0.035, 1.74, -0.06);
+const DJJ_HOOD_BACK = new THREE.Vector3(-0.035, 1.6, -0.2);
 
 /**
  * Darth Jar Jar - The Shadow Master (Act IV Final Boss):
@@ -1124,11 +1250,23 @@ export class DarthJarJarSkin {
   private restQuats = new Map<THREE.Bone, THREE.Quaternion>();
 
   // Sith robes, hood, double-bladed crimson saber & left-hand lightning emitter
+  // capeGroup = rigid shoulder mantle + collar (spine2-mounted); capeHang = long flowing cloak
+  // pivoting at the shoulder line (spine2-mounted, partially gravity-stabilized each frame).
   private capeGroup = new THREE.Group();
+  private capeHang = new THREE.Group();
   private hoodPivot = new THREE.Group();
+  private capeMount: THREE.Group | null = null;
+  private spine2RestRelQ = new THREE.Quaternion();
   private saberGroup = new THREE.Group();
   private saberBlades = new THREE.Group();
   private leftHandAnchor = new THREE.Object3D();
+  private eyeHolder = new THREE.Group();
+  private hitRecoil = 0;
+  private lastState: CharPoseState = 'idle';
+  private stateT = 0;
+  private walkW = 0;
+  private stridePhase = 0;
+  private capeBillow = 0;
 
   private hoodRevealTarget = 0; // 0 = hooded cowl, 1 = thrown back revealing Gungan face & ears
   private hoodReveal = 0;
@@ -1175,49 +1313,58 @@ export class DarthJarJarSkin {
       side: THREE.DoubleSide,
     });
 
-    // Flowing obsidian Sith robe mantle & flared cloak panels
+    // Rest-pose body-space landmarks measured from the normalized 2.04m GLB (hips at 0,1.06,0):
+    // torso x -0.23..0.18 / z -0.08..0.16 / y 1.16..1.65, neck (-0.02,1.63,0.04),
+    // shoulders y 1.60, head mesh y 1.60..2.04 / z -0.07..0.27 (snout), ears hang to y 1.26.
     const outerCape = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.28, 0.72, 1.54, 14, 1, true, Math.PI * 0.28, Math.PI * 1.44),
+      new THREE.CylinderGeometry(0.235, 0.62, 1.56, 16, 1, true, Math.PI * 0.28, Math.PI * 1.44),
       robeMat,
     );
-    outerCape.position.set(0, 0.94, -0.06);
-
+    outerCape.scale.set(1, 1, 0.82);
     const innerLin = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.27, 0.69, 1.50, 12, 1, true, Math.PI * 0.32, Math.PI * 1.36),
+      new THREE.CylinderGeometry(0.225, 0.6, 1.52, 14, 1, true, Math.PI * 0.31, Math.PI * 1.38),
       crimsonTrim,
     );
-    innerLin.position.set(0, 0.94, -0.055);
+    innerLin.scale.set(1, 1, 0.8);
+    // Long cloak hangs from a shoulder-line pivot so sway never tears it off the shoulders
+    this.capeHang.position.copy(DJJ_CAPE_PIVOT);
+    outerCape.position.set(0, 0.86 - DJJ_CAPE_PIVOT.y, -0.035);
+    innerLin.position.set(0, 0.86 - DJJ_CAPE_PIVOT.y - 0.01, -0.03);
+    this.capeHang.add(outerCape, innerLin);
 
     const shoulderMantle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.22, 0.46, 0.34, 12, 1, true),
+      new THREE.CylinderGeometry(0.165, 0.42, 0.36, 16, 1, true),
       robeMat,
     );
-    shoulderMantle.position.set(0, 1.56, -0.02);
+    shoulderMantle.scale.set(1, 1, 0.74);
+    shoulderMantle.position.set(-0.02, 1.53, 0.03);
 
     const collar = new THREE.Mesh(
-      new THREE.TorusGeometry(0.24, 0.052, 6, 18).rotateX(Math.PI * 0.5),
+      new THREE.TorusGeometry(0.152, 0.042, 6, 20).rotateX(Math.PI * 0.5),
       crimsonTrim,
     );
-    collar.position.set(0, 1.68, -0.01);
+    collar.scale.set(1, 1, 0.86);
+    collar.position.set(-0.02, 1.665, 0.03);
 
-    this.capeGroup.add(outerCape, innerLin, shoulderMantle, collar);
+    this.capeGroup.add(shoulderMantle, collar, this.capeHang);
     this.bodyPivot.add(this.capeGroup);
 
     // Dark Sith cowl/hood hinged behind the neck so revealHood(true) throws it cleanly back!
-    this.hoodPivot.position.set(0, 1.72, -0.08);
+    // Face opening (+Z) left open so the glowing Sith eyes read from the front.
+    this.hoodPivot.position.copy(DJJ_HOOD_REST);
     const cowlDome = new THREE.Mesh(
-      new THREE.SphereGeometry(0.28, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.62),
+      new THREE.SphereGeometry(0.28, 16, 10, Math.PI * 0.5 + 0.95, Math.PI * 2 - 1.9, 0, Math.PI * 0.64),
       robeMat,
     );
-    cowlDome.position.set(0, 0.16, 0.09);
-    cowlDome.scale.set(0.95, 1.12, 1.25);
+    cowlDome.position.set(0, 0.12, 0.11);
+    cowlDome.scale.set(0.9, 0.97, 1.08);
 
     const cowlBrim = new THREE.Mesh(
-      new THREE.TorusGeometry(0.26, 0.036, 6, 18, Math.PI * 1.25),
+      new THREE.TorusGeometry(0.2, 0.03, 6, 18, Math.PI * 1.1),
       crimsonTrim,
     );
-    cowlBrim.position.set(0, 0.12, 0.24);
-    cowlBrim.rotation.z = -Math.PI * 0.125;
+    cowlBrim.position.set(0, 0.1, 0.33);
+    cowlBrim.rotation.z = -Math.PI * 0.05;
 
     this.hoodPivot.add(cowlDome, cowlBrim);
     this.bodyPivot.add(this.hoodPivot);
@@ -1309,17 +1456,22 @@ export class DarthJarJarSkin {
     }
 
     cloned.updateMatrixWorld(true);
+    this.bodyPivot.updateMatrixWorld(true);
 
-    // Mount glowing sulfur-yellow Sith eyes on mixamorig:Head_29 aligned to Gungan eyestalks (zero dynamic lights!)
-    if (this.head) {
-      const ws = new THREE.Vector3(1, 1, 1);
-      this.head.getWorldScale(ws);
-      const invS = 1 / Math.max(1e-4, Math.abs(ws.y));
+    // Rest-pose bone mounting: every accessory is authored in normalized body space (feet at 0,
+    // facing +Z) and re-expressed in its bone's local frame, so it sits flush at rest and then
+    // rides the skeleton exactly through idle / walk / leap / duel poses.
+    const spineMountBone = this.spine2 ?? this.spine1 ?? this.spine;
+    if (spineMountBone) {
+      this.capeMount = this.mountAtRest(spineMountBone, this.capeGroup);
+      this.spine2RestRelQ.copy(this.boneRelQuat(spineMountBone, new THREE.Quaternion()));
+    }
+    const hoodBone = this.head ?? this.neck;
+    if (hoodBone) this.mountAtRest(hoodBone, this.hoodPivot);
 
-      const eyeHolder = new THREE.Group();
-      eyeHolder.name = 'DarthJarJarSithEyes';
-      eyeHolder.scale.setScalar(invS);
-
+    // Glowing sulfur-yellow Sith eyes on the Gungan eyestalk tips (head mesh landmarks), zero dynamic lights
+    {
+      this.eyeHolder.name = 'DarthJarJarSithEyes';
       const coreMat = new THREE.MeshBasicMaterial({ color: 0xffe624 });
       const rimMat = new THREE.MeshBasicMaterial({
         color: 0xff5410,
@@ -1328,38 +1480,60 @@ export class DarthJarJarSkin {
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-      const eyeCoreGeo = new THREE.SphereGeometry(0.022, 10, 8);
-      const eyeRimGeo = new THREE.SphereGeometry(0.032, 10, 8);
-
-      for (const sx of [-0.048, 0.048]) {
+      const eyeCoreGeo = new THREE.SphereGeometry(0.02, 10, 8);
+      const eyeRimGeo = new THREE.SphereGeometry(0.031, 10, 8);
+      for (const ex of [-0.1, 0.009]) {
         const core = new THREE.Mesh(eyeCoreGeo, coreMat);
-        core.position.set(sx, 0.165, 0.088);
+        core.position.set(ex, 1.99, 0.104);
         const rim = new THREE.Mesh(eyeRimGeo, rimMat);
-        rim.position.set(sx, 0.165, 0.088);
-        eyeHolder.add(core, rim);
+        rim.position.copy(core.position);
+        this.eyeHolder.add(core, rim);
       }
-      this.head.add(eyeHolder);
+      if (this.head) this.mountAtRest(this.head, this.eyeHolder);
+      else this.bodyPivot.add(this.eyeHolder);
     }
 
-    // Mount blazing double-bladed crimson Sith lightsaber into mixamorig:RightHand_34
+    // Double-bladed crimson staff gripped across the right palm (rest palm ~(-0.28,0.91,0.07)),
+    // staff axis pointing forward (+Z) so attack swings sweep the blades through the guard lanes
     if (this.rHand) {
-      const ws = new THREE.Vector3(1, 1, 1);
-      this.rHand.getWorldScale(ws);
-      const invS = 1 / Math.max(1e-4, Math.abs(ws.y));
       this.bodyPivot.remove(this.saberGroup);
-      this.saberGroup.scale.setScalar(invS);
-      this.saberGroup.position.set(0, 0.05 * invS, 0.03 * invS);
-      this.saberGroup.rotation.set(Math.PI * 0.48, 0, Math.PI * 0.08);
-      this.rHand.add(this.saberGroup);
+      this.saberGroup.scale.setScalar(1);
+      this.saberGroup.position.set(-0.282, 0.915, 0.07);
+      this.saberGroup.rotation.set(Math.PI * 0.5, 0, 0);
+      this.mountAtRest(this.rHand, this.saberGroup);
     }
 
     if (this.lHand) {
       this.bodyPivot.remove(this.leftHandAnchor);
-      this.leftHandAnchor.position.set(0, 0, 0);
-      this.lHand.add(this.leftHandAnchor);
+      this.leftHandAnchor.position.set(0.3, 0.915, 0.075);
+      this.mountAtRest(this.lHand, this.leftHandAnchor);
     }
 
     this.ready = true;
+  }
+
+  /** Bone world rotation expressed relative to bodyPivot. */
+  private boneRelQuat(bone: THREE.Object3D, out: THREE.Quaternion): THREE.Quaternion {
+    bone.getWorldQuaternion(out);
+    this.bodyPivot.getWorldQuaternion(_djjQ);
+    return out.premultiply(_djjQ.invert());
+  }
+
+  /**
+   * Parent `obj` (authored in rest body space) under `bone` through a mount group holding the
+   * inverse of the bone's rest transform relative to bodyPivot. The mount's local space is then
+   * identical to rest body space, so existing body-space offsets/animations stay valid.
+   */
+  private mountAtRest(bone: THREE.Object3D, obj: THREE.Object3D): THREE.Group {
+    const mount = new THREE.Group();
+    mount.name = `DJJMount_${bone.name}`;
+    _djjM.copy(this.bodyPivot.matrixWorld).invert().multiply(bone.matrixWorld).invert();
+    _djjM.decompose(mount.position, mount.quaternion, mount.scale);
+    if (obj.parent) obj.parent.remove(obj);
+    mount.add(obj);
+    bone.add(mount);
+    mount.updateMatrixWorld(true);
+    return mount;
   }
 
   /** Smoothly slides/throws back the Sith cowl hood on the Act IV reveal cutscene while keeping floppy ears & face visible. */
@@ -1389,11 +1563,21 @@ export class DarthJarJarSkin {
   }
 
   syncPose(time: number, state: CharPoseState, dt = 0.016): void {
-    // Smooth hood throw-back interpolation
+    if (state !== this.lastState) {
+      if (state === 'hit') this.hitRecoil = 1;
+      this.stateT = 0;
+      this.lastState = state;
+    }
+    this.stateT += dt;
+    this.hitRecoil = Math.max(0, this.hitRecoil - dt * 2.4);
+    this.walkW = lerp(this.walkW, state === 'walk' ? 1 : 0, clamp(dt * 6, 0, 1));
+    this.stridePhase += dt * 9.5 * (0.3 + 0.7 * this.walkW);
+
+    // Smooth hood throw-back on its neck hinge (mount space == rest body space)
     this.hoodReveal = lerp(this.hoodReveal, this.hoodRevealTarget, clamp(dt * 4.2, 0, 1));
     this.hoodPivot.rotation.x = -this.hoodReveal * 1.48;
-    this.hoodPivot.position.set(0, lerp(1.72, 1.56, this.hoodReveal), lerp(-0.08, -0.24, this.hoodReveal));
-    this.hoodPivot.scale.setScalar(lerp(1.0, 0.78, this.hoodReveal));
+    this.hoodPivot.position.lerpVectors(DJJ_HOOD_REST, DJJ_HOOD_BACK, this.hoodReveal);
+    this.hoodPivot.scale.setScalar(lerp(1.0, 0.8, this.hoodReveal));
 
     // Smooth double-blade crimson ignition extension
     const wantExt = this.saberIgnited && state !== 'dead' && !this.kneeling ? 1 : 0;
@@ -1401,13 +1585,10 @@ export class DarthJarJarSkin {
     this.saberBlades.visible = this.bladeExt > 0.02;
     this.saberBlades.scale.set(1, Math.max(0.01, this.bladeExt), 1);
 
-    // Subtle swirling cloak hem sway
-    this.capeGroup.rotation.z = Math.sin(time * 3.4) * (state === 'walk' || state === 'leap' ? 0.09 : 0.03);
-    this.capeGroup.rotation.x = state === 'leap' ? 0.28 : state === 'walk' ? 0.14 : 0.04;
-
     if (state === 'dead') {
       this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, -Math.PI * 0.46, clamp(dt * 6, 0, 1));
       this.bodyPivot.position.y = lerp(this.bodyPivot.position.y, 0.18, clamp(dt * 6, 0, 1));
+      this.updateCape(time, state, dt);
       return;
     }
 
@@ -1426,80 +1607,95 @@ export class DarthJarJarSkin {
         this.applyBoneEuler(this.rUpLeg, -0.45, 0, 0);
         this.applyBoneEuler(this.rLeg, 1.35, 0, 0);
       }
+      this.updateCape(time, state, dt);
       return;
     }
 
-    // Agile drunken-master Sith body sway
+    const w = this.walkW;
+    const ph = this.stridePhase;
+    const rc = this.hitRecoil * this.hitRecoil;
+
+    // Agile drunken-master Sith body sway + weighted gangly Gungan stride bob
     const drunkSway = Math.sin(time * 3.1) * 0.075 + Math.cos(time * 5.7) * 0.035;
-    this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, state === 'leap' ? 0.35 : 0, clamp(dt * 8, 0, 1));
+    this.bodyPivot.rotation.x = lerp(
+      this.bodyPivot.rotation.x,
+      state === 'leap' ? 0.35 : 0.05 * w - rc * 0.32,
+      clamp(dt * 8, 0, 1),
+    );
     this.bodyPivot.rotation.z = lerp(
       this.bodyPivot.rotation.z,
-      state === 'walk' ? drunkSway * 1.4 : state === 'idle' ? drunkSway * 0.7 : 0,
+      drunkSway * (0.7 + 0.7 * w) + Math.sin(ph) * 0.05 * w + rc * 0.12 * Math.sin(time * 15),
       clamp(dt * 8, 0, 1),
     );
     this.bodyPivot.position.y = lerp(
       this.bodyPivot.position.y,
-      state === 'walk' ? Math.abs(Math.sin(time * 9.5)) * 0.11 : Math.sin(time * 2.8) * 0.025,
+      Math.abs(Math.sin(ph)) * 0.1 * w + Math.sin(time * 2.8) * 0.022 * (1 - w) - rc * 0.05,
       clamp(dt * 10, 0, 1),
     );
+    this.bodyPivot.position.z = lerp(this.bodyPivot.position.z, -rc * 0.18, clamp(dt * 10, 0, 1));
 
     if (!this.ready || !this.model) {
-      this.saberGroup.rotation.x = state.startsWith('attack') ? Math.sin(time * 15) * 1.3 : 0.45;
+      this.saberGroup.rotation.x = state.startsWith('attack') ? 0.45 + swingCurve(this.stateT, 0.86, 0.62) * 1.2 : 0.45;
+      this.updateCape(time, state, dt);
       return;
     }
 
     const breathe = Math.sin(time * 2.8) * 0.04;
-    const walkCyc = state === 'walk' ? Math.sin(time * 9.5) : 0;
+    const stride = Math.sin(ph) * w;
+    const counter = Math.cos(ph) * w;
 
-    this.applyBoneEuler(this.spine, breathe * 0.6, drunkSway * 0.8, drunkSway * 0.5);
-    this.applyBoneEuler(this.spine1, breathe, state === 'walk' ? walkCyc * 0.12 : 0, 0);
-    this.applyBoneEuler(this.spine2, 0.06, -drunkSway * 0.5, 0);
-    this.applyBoneEuler(this.neck, 0, 0, 0);
+    // Pelvis counter-rotation against shoulders, spine lean into stride
+    this.applyBoneEuler(this.hips, 0, stride * 0.16, -counter * 0.05);
+    this.applyBoneEuler(this.spine, breathe * 0.6 + 0.04 * w, drunkSway * 0.8 - stride * 0.1, drunkSway * 0.5);
+    this.applyBoneEuler(this.spine1, breathe, -stride * 0.12, 0);
+    this.applyBoneEuler(this.spine2, 0.06, -drunkSway * 0.5 - stride * 0.06, 0);
+    this.applyBoneEuler(this.neck, -0.03 * w, stride * 0.08, 0);
     this.applyBoneEuler(this.head, -0.05 + Math.sin(time * 2.2) * 0.05, Math.sin(time * 1.7) * 0.14, drunkSway * 0.6);
 
-    // Legs
+    // Legs: hip swing + knee bend on the passing/recovery half of each stride
     if (state === 'leap') {
       this.applyBoneEuler(this.lUpLeg, -0.85, 0, 0.18);
       this.applyBoneEuler(this.lLeg, 1.15, 0, 0);
       this.applyBoneEuler(this.rUpLeg, -0.55, 0, -0.18);
       this.applyBoneEuler(this.rLeg, 0.95, 0, 0);
     } else {
-      this.applyBoneEuler(this.lUpLeg, walkCyc * 0.52, 0, 0);
-      this.applyBoneEuler(this.lLeg, Math.max(0, -walkCyc) * 0.55, 0, 0);
-      this.applyBoneEuler(this.rUpLeg, -walkCyc * 0.52, 0, 0);
-      this.applyBoneEuler(this.rLeg, Math.max(0, walkCyc) * 0.55, 0, 0);
+      const kneeIdle = 0.06 + 0.04 * Math.sin(time * 2.8);
+      this.applyBoneEuler(this.lUpLeg, -stride * 0.55 - kneeIdle * 0.5, 0, 0);
+      this.applyBoneEuler(this.lLeg, Math.max(0, -Math.sin(ph + 0.9)) * 0.85 * w + kneeIdle, 0, 0);
+      this.applyBoneEuler(this.rUpLeg, stride * 0.55 - kneeIdle * 0.5, 0, 0);
+      this.applyBoneEuler(this.rLeg, Math.max(0, Math.sin(ph + 0.9)) * 0.85 * w + kneeIdle, 0, 0);
     }
 
-    // Arms & Double-Bladed Sith Staff choreography
+    // Arms & Double-Bladed Sith Staff choreography (windup -> strike -> follow-through)
+    const sw = swingCurve(this.stateT, 0.86, 0.62);
     if (state === 'attack_top') {
-      const sw = Math.sin(time * 14);
-      this.applyBoneEuler(this.spine2, 0.24 + sw * 0.2, 0.15, 0);
-      this.applyBoneEuler(this.rArm, -1.55 + sw * 0.95, 0.22, -0.35);
-      this.applyBoneEuler(this.rForeArm, -0.42, 0, 0);
+      this.applyBoneEuler(this.spine2, 0.12 + sw * 0.26, 0.15, 0);
+      this.applyBoneEuler(this.rArm, -1.5 + sw * 1.0, 0.22, -0.35);
+      this.applyBoneEuler(this.rForeArm, -0.42 + Math.min(0, sw) * 0.4, 0, 0);
       this.applyBoneEuler(this.rHand, sw * 0.75, 0, 0);
       this.applyBoneEuler(this.lArm, -0.75, -0.3, 0.45);
       this.applyBoneEuler(this.lForeArm, -0.55, 0, 0);
     } else if (state === 'attack_left') {
-      const sw = Math.sin(time * 14);
-      this.applyBoneEuler(this.spine2, 0.12, 0.58 * sw, 0.12);
-      this.applyBoneEuler(this.rArm, -0.68, 0.98 * sw, -0.55);
+      this.applyBoneEuler(this.spine2, 0.12, 0.6 * sw, 0.12);
+      this.applyBoneEuler(this.rArm, -0.68, 1.0 * sw, -0.55);
       this.applyBoneEuler(this.rForeArm, -0.48, 0.35 * sw, 0);
       this.applyBoneEuler(this.rHand, 0, sw * 0.95, 0);
       this.applyBoneEuler(this.lArm, -0.45, -0.55, 0.38);
       this.applyBoneEuler(this.lForeArm, -0.42, 0, 0);
     } else if (state === 'attack_right') {
-      const sw = Math.sin(time * 14);
-      this.applyBoneEuler(this.spine2, 0.12, -0.58 * sw, -0.12);
-      this.applyBoneEuler(this.rArm, -0.78, -0.98 * sw, 0.45);
+      this.applyBoneEuler(this.spine2, 0.12, -0.6 * sw, -0.12);
+      this.applyBoneEuler(this.rArm, -0.78, -1.0 * sw, 0.45);
       this.applyBoneEuler(this.rForeArm, -0.38, -0.35 * sw, 0);
       this.applyBoneEuler(this.rHand, 0, -sw * 0.95, 0);
       this.applyBoneEuler(this.lArm, -0.42, 0.48, 0.28);
       this.applyBoneEuler(this.lForeArm, -0.45, 0, 0);
     } else if (state === 'lightning' || state === 'shoot') {
-      const trem = Math.sin(time * 26) * 0.08;
-      this.applyBoneEuler(this.spine2, -0.14, 0.25, 0);
-      this.applyBoneEuler(this.lArm, -1.25 + trem, -0.15, 0.15);
+      const castIn = smooth01(this.stateT / 0.35);
+      const trem = Math.sin(time * 26) * 0.08 * castIn;
+      this.applyBoneEuler(this.spine2, -0.14 * castIn, 0.25 * castIn, 0);
+      this.applyBoneEuler(this.lArm, lerp(-0.4, -1.25, castIn) + trem, -0.15, 0.15);
       this.applyBoneEuler(this.lForeArm, -0.18, 0, 0);
+      this.applyBoneEuler(this.lHand, -0.5 * castIn, 0, 0);
       this.applyBoneEuler(this.rArm, -0.55, 0.35, -0.45);
       this.applyBoneEuler(this.rForeArm, -0.65, 0, 0);
     } else if (state === 'leap') {
@@ -1509,23 +1705,50 @@ export class DarthJarJarSkin {
       this.applyBoneEuler(this.lArm, -1.15, -0.35, 0.55);
       this.applyBoneEuler(this.lForeArm, -0.4, 0, 0);
     } else if (state === 'parry') {
-      this.applyBoneEuler(this.spine2, -0.08, 0.36, 0);
-      this.applyBoneEuler(this.rArm, -1.02, 0.52, -0.35);
+      const snap = smooth01(this.stateT / 0.12);
+      this.applyBoneEuler(this.spine2, -0.08 * snap, 0.36 * snap, 0);
+      this.applyBoneEuler(this.rArm, lerp(-0.52, -1.02, snap), 0.52, -0.35);
       this.applyBoneEuler(this.rForeArm, -0.72, 0, 0);
       this.applyBoneEuler(this.lArm, -0.72, -0.38, 0.32);
       this.applyBoneEuler(this.lForeArm, -0.52, 0, 0);
     } else if (state === 'hit') {
-      this.applyBoneEuler(this.spine2, -0.36, 0.28, -0.18);
+      this.applyBoneEuler(this.spine2, -0.36 * (0.4 + 0.6 * rc), 0.28, -0.18);
+      this.applyBoneEuler(this.head, 0.2 * rc, -0.2, 0.1);
       this.applyBoneEuler(this.rArm, -0.25, -0.55, 0.58);
       this.applyBoneEuler(this.lArm, -0.22, 0.55, -0.52);
     } else {
-      // Drunken-master Sith combat stance
-      this.applyBoneEuler(this.rArm, -0.52 + drunkSway * 1.1, 0.32 + Math.sin(time * 2.1) * 0.16, -0.28);
+      // Drunken-master Sith guard with arm swing counter to the stride
+      this.applyBoneEuler(this.rArm, -0.52 + drunkSway * 1.1 + stride * 0.2, 0.32 + Math.sin(time * 2.1) * 0.16, -0.28);
       this.applyBoneEuler(this.rForeArm, -0.58, 0, 0);
       this.applyBoneEuler(this.rHand, Math.sin(time * 3.8) * 0.24, 0, 0);
-      this.applyBoneEuler(this.lArm, -0.34 - walkCyc * 0.28, -0.24, 0.36 + drunkSway);
-      this.applyBoneEuler(this.lForeArm, -0.48, 0, 0);
+      this.applyBoneEuler(this.lArm, -0.34 - stride * 0.34, -0.24, 0.36 + drunkSway);
+      this.applyBoneEuler(this.lForeArm, -0.48 - Math.max(0, stride) * 0.2, 0, 0);
     }
+    this.updateCape(time, state, dt);
+  }
+
+  /**
+   * Cloak hangs from the spine2-mounted shoulder pivot: partially cancels torso bend so the hem
+   * keeps hanging with gravity, then layers stride flutter / leap billow. The top edge never
+   * leaves the shoulders because the pivot itself rides the bone.
+   */
+  private updateCape(time: number, state: CharPoseState, dt: number): void {
+    const billowX = state === 'leap' ? 0.34 : state === 'dead' ? 0 : 0.03 + 0.16 * this.walkW;
+    this.capeBillow = lerp(this.capeBillow, billowX, clamp(dt * 5, 0, 1));
+    const flutter = Math.sin(time * 3.4 + this.stridePhase * 0.5) * (0.03 + 0.06 * this.walkW);
+    _djjE.set(this.capeBillow, 0, flutter);
+    _djjQ3.setFromEuler(_djjE);
+    const bone = this.spine2 ?? this.spine1 ?? this.spine;
+    if (!this.capeMount || !bone) {
+      this.capeHang.quaternion.copy(_djjQ3);
+      return;
+    }
+    bone.updateWorldMatrix(true, false);
+    // delta = current spine rotation relative to its rest (body space)
+    this.boneRelQuat(bone, _djjQ).multiply(_djjQ2.copy(this.spine2RestRelQ).invert());
+    // desired body-space = slerp(I, delta, follow) * sway ; local = delta^-1 * desired
+    _djjQ2.copy(_djjId).slerp(_djjQ, 0.35).multiply(_djjQ3);
+    this.capeHang.quaternion.copy(_djjQ.invert()).multiply(_djjQ2);
   }
 }
 
@@ -1593,17 +1816,17 @@ export class CloneP1AotcSkin {
   syncPose(time: number, state: CharPoseState, dt = 0.016): void {
     const t = time + this.phaseOffset;
     if (state === 'dead') {
-      this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, -Math.PI * 0.47, clamp(dt * 7, 0, 1));
-      this.bodyPivot.position.y = lerp(this.bodyPivot.position.y, 0.14, clamp(dt * 7, 0, 1));
+      this.motion.update(this.bodyPivot, t, state, dt);
       return;
     }
-    const breathe = Math.sin(t * 2.1) * 0.014;
-    this.bodyPivot.position.y = state === 'walk' ? Math.abs(Math.sin(t * 8.4)) * 0.08 : breathe;
-    this.bodyPivot.rotation.z = state === 'walk' ? Math.sin(t * 4.2) * 0.05 : Math.sin(t * 0.85) * 0.018;
-    const targetPitch = state === 'shoot' ? -0.05 : state === 'hit' ? -0.22 : 0;
-    this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, targetPitch, clamp(dt * 10, 0, 1));
-    // Subtle rifle ready sway / alert salute
-    this.rifleGroup.rotation.x = state === 'shoot' ? -0.04 : 0.12 + Math.sin(t * 1.9) * 0.03;
-    this.rifleGroup.rotation.y = 0.26 + Math.sin(t * 0.7) * 0.08;
+    // Blended patrol stride / breathing idle / shot kick / hit stagger (no snapping)
+    this.motion.update(this.bodyPivot, t, state, dt);
+    this.bodyPivot.rotation.z += Math.sin(t * 0.85) * 0.012;
+    // Rifle: ready sway, shouldered aim when shooting, recoil kick
+    const aimK = clamp(dt * 12, 0, 1);
+    const wantX = state === 'shoot' ? -0.04 - Math.max(0, Math.sin(t * 9)) * 0.08 : 0.12 + Math.sin(t * 1.9) * 0.03;
+    this.rifleGroup.rotation.x = lerp(this.rifleGroup.rotation.x, wantX, aimK);
+    this.rifleGroup.rotation.y = lerp(this.rifleGroup.rotation.y, state === 'shoot' ? 0.06 : 0.26 + Math.sin(t * 0.7) * 0.08, aimK);
   }
+  private motion = new RigidMotion(8.4, 0.075, 0.05, 0.06);
 }

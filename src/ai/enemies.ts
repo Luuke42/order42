@@ -1872,7 +1872,7 @@ export class EnemyManager {
     }
   }
 
-  setOrder66Mode(active: boolean, spawns: THREE.Vector3[] = []) {
+  setOrder66Mode(active: boolean, spawns: THREE.Vector3[] = [], forcedVariant?: TrooperVariant) {
     for (const e of this.sandboxGround) e.setEnabled(!active);
     for (const f of this.fighters) f.group.visible = !active && f.alive;
     for (const t of this.missionTroopers) t.dispose();
@@ -1882,7 +1882,7 @@ export class EnemyManager {
       for (let i = 0; i < spawns.length; i++) {
         const sp = spawns[i];
         const p2 = sp.clone().add(new THREE.Vector3(4, 0, -4));
-        const cloneVariant: TrooperVariant = i % 3 === 2 ? 'clone_p1' : 'clone_p2';
+        const cloneVariant: TrooperVariant = forcedVariant ?? (i % 3 === 2 ? 'clone_p1' : 'clone_p2');
         const trooper = new Droid(this.game, [sp.clone(), p2], true, cloneVariant);
         this.missionTroopers.push(trooper);
       }

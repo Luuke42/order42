@@ -3,7 +3,20 @@ import type { Game } from '../game';
 import { Avatar } from '../entities/avatar';
 import { PAD } from '../core/input';
 import { clamp, damp, dampAngle, segSegDist } from '../core/math';
-import { bladePose, type GuardDir, poseAvatarToSaber, STANCES, Swing, swingFromGuard, swingFromInput } from '../combat/saber';
+import {
+  bladePose,
+  GUARD_DEADZONE,
+  GUARD_MOUSE_SENS,
+  GUARD_REST_R,
+  GUARD_WEDGE_CENTER,
+  type GuardDir,
+  guardDirFromAngle,
+  poseAvatarToSaber,
+  STANCES,
+  Swing,
+  swingFromGuard,
+  swingFromInput,
+} from '../combat/saber';
 import { loadSaberConfig, type SaberConfig } from '../core/saberConfig';
 import { GlowingBolt } from '../fx/lightning';
 import { WATER_LEVEL } from '../world/terrain';
@@ -58,8 +71,16 @@ export class Player {
   lockTarget: GroundEnemy | null = null;
   private arkhamTarget: GroundEnemy | null = null;
   private arkhamDashT = 0;
-  private guardNudgeX = 0;
-  private guardNudgeY = 0;
+  /** For-Honor 2D mouse guard vector inside the unit circle (x = right, y = up). */
+  guardVecX = 0;
+  guardVecY = 0.35;
+  /** True while mouse input is routed into the guard vector (camera auto-tracks the duelist). */
+  mouseGuardActive = false;
+  /** Seconds since the last guard-direction change (HUD flash feedback). */
+  guardShiftT = 9;
+  private softLockTarget: GroundEnemy | null = null;
+  private rmbPrevDown = false;
+  private guardIdleT = 0;
   private lmbCharging = false;
   private lmbHoldT = 0;
   private lmbFiredHeavy = false;
@@ -286,16 +307,96 @@ export class Player {
   }
 
   /** Change active 3-direction guard sector ('top' | 'left' | 'right'). */
-  setGuardDir(dir: GuardDir) {
+  setGuardDir(dir: GuardDir, fromVector = false) {
     if (this.guardDir === dir) return;
     this.guardDir = dir;
-    this.guardNudgeX = 0;
-    this.guardNudgeY = 0;
+    this.guardShiftT = 0;
+    if (!fromVector) {
+      // Keyboard / wheel / touch shortcut: snap the mouse vector inside the chosen wedge so the
+      // next wrist flick starts from a clean, centered position (no drift, no oscillation)
+      const c = GUARD_WEDGE_CENTER[dir];
+      this.guardVecX = c[0] * GUARD_REST_R;
+      this.guardVecY = c[1] * GUARD_REST_R;
+    }
+    if (this.saberOn) this.game.audio.guardShift(dir);
+  }
+
+  /**
+   * For-Honor mouse guard mode: blade ignited AND (hard lock-on via Tab/R3 OR holding RMB block).
+   * While active, mouse deltas drive the guard vector and the camera auto-tracks the duelist.
+   */
+  isMouseGuardActive(): boolean {
+    if (this.mode !== 'foot' || this.dead || this.saberLocked || !this.saberOn) return false;
+    if (this.saberThrow || this.gripTarget || this.forceLightningActive) return false;
+    if (this.lockTarget && this.lockTarget.alive) return true;
+    return this.game.input.mouseDown(2);
+  }
+
+  /** Opponent the orbit camera should auto-frame (hard lock, else RMB soft lock while guarding). */
+  getCameraTrackTarget(): GroundEnemy | null {
+    if (this.lockTarget && this.lockTarget.alive) return this.lockTarget;
+    if (this.softLockTarget && this.softLockTarget.alive && this.isMouseGuardActive()) return this.softLockTarget;
+    return null;
+  }
+
+  /** Nearest visible live duelist inside melee range, biased toward the camera view direction. */
+  private findSoftLockDuelist(): GroundEnemy | null {
+    const camYaw = this.game.cam.yaw;
+    const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
+    let best: GroundEnemy | null = null;
+    let bestScore = 1e9;
+    for (const e of this.game.enemies.ground) {
+      if (!e.alive || e.kind !== 'duelist') continue;
+      const dx = e.pos.x - this.pos.x, dz = e.pos.z - this.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 8.5 || Math.abs(e.pos.y - this.pos.y) > 3.5) continue;
+      const dot = d > 0.3 ? (dx * fx + dz * fz) / d : 1;
+      if (dot < -0.2 && d > 2.5) continue; // behind the camera: not visible
+      const score = d - dot * 2.5;
+      if (score < bestScore) { bestScore = score; best = e; }
+    }
+    return best;
+  }
+
+  /**
+   * Integrate mouse deltas into the 2D guard vector (unit circle, deadzone 0.24) and resolve the
+   * 3-wedge guard with angular hysteresis. Overshoot is clamped to the rim, so a flick in the
+   * opposite direction immediately travels back across without bouncing.
+   */
+  private updateGuardVector(mdx: number, mdy: number, dt: number) {
+    const moved = mdx !== 0 || mdy !== 0;
+    if (moved) {
+      this.guardIdleT = 0;
+      this.guardVecX += mdx * GUARD_MOUSE_SENS;
+      this.guardVecY -= mdy * GUARD_MOUSE_SENS;
+      const r = Math.hypot(this.guardVecX, this.guardVecY);
+      if (r > 1) {
+        this.guardVecX /= r;
+        this.guardVecY /= r;
+      }
+    } else {
+      this.guardIdleT += dt;
+    }
+    const r = Math.hypot(this.guardVecX, this.guardVecY);
+    if (r >= GUARD_DEADZONE) {
+      const ang = Math.atan2(this.guardVecY, this.guardVecX);
+      const want = guardDirFromAngle(ang, this.guardDir);
+      if (want !== this.guardDir) this.setGuardDir(want, true);
+    }
+    // Once the wrist settles, glide the vector back to the active wedge's rest point so slow
+    // sensor drift never creeps across a wedge boundary
+    if (!moved && this.guardIdleT > 0.12) {
+      const c = GUARD_WEDGE_CENTER[this.guardDir];
+      const k = 1 - Math.exp(-6 * dt);
+      this.guardVecX += (c[0] * GUARD_REST_R - this.guardVecX) * k;
+      this.guardVecY += (c[1] * GUARD_REST_R - this.guardVecY) * k;
+    }
   }
 
   /** Returns the active lock-on target or nearest live Duelist within melee dueling range. */
   getActiveDuelTarget(): GroundEnemy | null {
     if (this.lockTarget && this.lockTarget.alive) return this.lockTarget;
+    if (this.softLockTarget && this.softLockTarget.alive) return this.softLockTarget;
     let best: GroundEnemy | null = null;
     let bestD = 14.5;
     for (const e of this.game.enemies.ground) {
@@ -490,8 +591,9 @@ export class Player {
       this.blockHeld = false;
     }
 
-    // Ignite / holster blade: KeyT, Digit1, or D-pad Right
-    if (!this.saberLocked && (inp.pressed('KeyT') || inp.pressed('Digit1') || inp.padPressed(PAD.RIGHT))) {
+    // Ignite / holster blade: KeyT, Digit1, or D-pad Right (Digit1 becomes LEFT guard while dueling)
+    const duelContext = sab.on && !!this.getActiveDuelTarget();
+    if (!this.saberLocked && (inp.pressed('KeyT') || (inp.pressed('Digit1') && !duelContext) || inp.padPressed(PAD.RIGHT))) {
       this.avatar.setSaberOn(!sab.on, this.game.audio, this.pos);
       this.game.input.rumble(70, 0.25, 0.2);
       this.game.hud.toast(sab.on ? `Blade ignited (${STANCES[this.stance].name})` : 'Blade holstered', sab.on ? STANCES[this.stance].color : '#ffffff');
@@ -506,7 +608,7 @@ export class Player {
         sab.staffMode = false;
         this.game.audio.saberOn(this.pos);
         this.game.hud.toast('Vaapad (Form VII) stance', STANCES[4].color);
-      } else if (inp.wheel !== 0) {
+      } else if (inp.wheel !== 0 && !this.isMouseGuardActive()) {
         this.cycleStance(inp.wheel > 0 ? 1 : -1);
       } else if (inp.padPressed(PAD.UP)) {
         this.cycleStance(1);
@@ -532,33 +634,42 @@ export class Player {
       }
     }
 
-    // ---- For Honor 3-Direction Guard Stance Switching ('top' | 'left' | 'right') ----
+    // ---- For Honor 2D Mouse Guard Vector ('top' | 'left' | 'right') ----
+    this.guardShiftT += dt;
+    const rmbDown = inp.mouseDown(2);
+    if (rmbDown && !this.rmbPrevDown && sab.on && !(this.lockTarget && this.lockTarget.alive)) {
+      // Pressing RMB in melee soft-locks the nearest visible duelist (camera frames them)
+      this.softLockTarget = this.findSoftLockDuelist();
+    }
+    if (!rmbDown) this.softLockTarget = null;
+    this.rmbPrevDown = rmbDown;
+    if (this.softLockTarget && (!this.softLockTarget.alive || this.softLockTarget.pos.distanceTo(this.pos) > 16)) {
+      this.softLockTarget = null;
+    }
     const duelTarget = this.getActiveDuelTarget();
     const isLocked = !!(this.lockTarget && this.lockTarget.alive);
+    const mouseGuard = this.isMouseGuardActive();
+    this.mouseGuardActive = mouseGuard;
     if (sab.on) {
-      if (inp.pressed('KeyI') || ((isLocked || duelTarget) && inp.pressed('ArrowUp'))) {
+      const dueling = isLocked || !!duelTarget || mouseGuard;
+      // Instant shortcuts: 1 = Left, 2 = Top, 3 = Right (+ I/J/L anytime, Arrows while dueling)
+      if (inp.pressed('KeyI') || (dueling && (inp.pressed('ArrowUp') || inp.pressed('Digit2')))) {
         this.setGuardDir('top');
-      } else if (inp.pressed('KeyJ') || ((isLocked || duelTarget) && inp.pressed('ArrowLeft'))) {
+      } else if (inp.pressed('KeyJ') || (dueling && (inp.pressed('ArrowLeft') || inp.pressed('Digit1')))) {
         this.setGuardDir('left');
-      } else if (inp.pressed('KeyL') || ((isLocked || duelTarget) && inp.pressed('ArrowRight'))) {
+      } else if (inp.pressed('KeyL') || (dueling && (inp.pressed('ArrowRight') || inp.pressed('Digit3')))) {
         this.setGuardDir('right');
+      } else if (mouseGuard && inp.wheel !== 0) {
+        // Wheel while guarding: step the guard clockwise (up) / counter-clockwise (down)
+        const order: GuardDir[] = ['left', 'top', 'right'];
+        const idx = order.indexOf(this.guardDir);
+        this.setGuardDir(order[(idx + (inp.wheel > 0 ? 1 : 2)) % 3]);
       }
-      // Directional mouse nudges while locked-on
-      if (isLocked && (inp.mouseDX !== 0 || inp.mouseDY !== 0)) {
-        this.guardNudgeX = this.guardNudgeX * 0.65 + inp.mouseDX;
-        this.guardNudgeY = this.guardNudgeY * 0.65 + inp.mouseDY;
-        if (Math.hypot(this.guardNudgeX, this.guardNudgeY) >= 16) {
-          if (this.guardNudgeY < -Math.abs(this.guardNudgeX) * 0.65) {
-            this.setGuardDir('top');
-          } else if (this.guardNudgeX < 0) {
-            this.setGuardDir('left');
-          } else {
-            this.setGuardDir('right');
-          }
-        }
+      // Mouse deltas -> guard vector (camera mouse-look is suspended & auto-tracks the duelist)
+      if (mouseGuard) {
+        this.updateGuardVector(inp.mouseDX, inp.mouseDY, dt);
       } else {
-        this.guardNudgeX *= 0.8;
-        this.guardNudgeY *= 0.8;
+        this.updateGuardVector(0, 0, dt);
       }
       // Gamepad Right Stick flicks while locked-on
       if (isLocked && inp.pad.connected) {
@@ -1764,8 +1875,9 @@ export class Player {
       const runningWithSaber = this.saberOn && (this.sprintHeld || this.flashActive) && !this.swing && !this.blockHeld && ml > 0.1;
       if (this.doubleJumpT > 0) {
         this.yaw = dampAngle(this.yaw, this.doubleJumpYaw, 26, h);
-      } else if (this.lockTarget && this.lockTarget.alive && !this.flashActive) {
-        const toT = _d.copy(this.lockTarget.pos).sub(this.pos);
+      } else if (this.getCameraTrackTarget() && !this.flashActive) {
+        // Hard lock-on or RMB soft-lock: square up to the duelist so guard wedges map to their blade
+        const toT = _d.copy(this.getCameraTrackTarget()!.pos).sub(this.pos);
         this.yaw = dampAngle(this.yaw, Math.atan2(toT.x, toT.z), 18, h);
       } else if (runningWithSaber) {
         this.yaw = dampAngle(this.yaw, Math.atan2(wx, wz), 14, h);

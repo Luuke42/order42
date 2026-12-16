@@ -2263,8 +2263,9 @@ export class HUD {
     const game = this.game;
     const p = game.player;
     const duelTarget = p.mode === 'foot' && !p.dead && p.saberOn ? p.getActiveDuelTarget() : null;
+    const mouseGuardOnly = !duelTarget && p.mode === 'foot' && !p.dead && p.mouseGuardActive;
     const show = !!(
-      duelTarget &&
+      (duelTarget || mouseGuardOnly) &&
       game.started &&
       !game.paused &&
       !this.uiHidden &&
@@ -2275,7 +2276,7 @@ export class HUD {
       !game.coruscantCity?.active &&
       !game.republicCommando?.active
     );
-    if (!show || !duelTarget) {
+    if (!show) {
       if (gw.style.display !== 'none') gw.style.display = 'none';
       return;
     }
@@ -2287,7 +2288,7 @@ export class HUD {
     // Project onto locked/dueling target chest, with clean fallback on mobile or offscreen
     let sx = innerWidth * 0.5;
     let sy = innerHeight * 0.42;
-    if (!touchVis) {
+    if (!touchVis && duelTarget) {
       _hudTmp.copy(duelTarget.pos);
       _hudTmp.y += 1.25;
       _hudTmp.project(game.camera);
@@ -2305,12 +2306,22 @@ export class HUD {
     }
     gw.style.left = `${Math.round(sx)}px`;
     gw.style.top = `${Math.round(sy)}px`;
+    gw.classList.toggle('mouseGuard', p.mouseGuardActive);
+
+    // Live 2D mouse guard vector dot (unit circle mapped onto the widget)
+    const vecDot = document.getElementById('gwVec');
+    if (vecDot) {
+      vecDot.setAttribute('cx', (60 + p.guardVecX * 40).toFixed(1));
+      vecDot.setAttribute('cy', (64 - p.guardVecY * 40).toFixed(1));
+      vecDot.style.opacity = p.mouseGuardActive ? '1' : '0.25';
+    }
 
     // Mirror enemy's active guard into player-facing screen perspective
-    const rawEnemyGuard = duelTarget.guardDir;
+    const rawEnemyGuard = duelTarget?.guardDir;
     const enemyGuardForPlayer: GuardDir | undefined =
       rawEnemyGuard === 'left' ? 'right' : rawEnemyGuard === 'right' ? 'left' : rawEnemyGuard;
-    const tel = duelTarget.attackTelegraph ?? null;
+    const tel = duelTarget?.attackTelegraph ?? null;
+    const shiftFlash = p.guardShiftT < 0.16;
 
     const dirs: readonly [GuardDir, string][] = [
       ['top', 'gwTop'],
@@ -2321,6 +2332,7 @@ export class HUD {
       const el = document.getElementById(id);
       if (!el) continue;
       el.classList.toggle('playerActive', p.guardDir === dir);
+      el.classList.toggle('guardShiftFlash', shiftFlash && p.guardDir === dir);
       el.classList.toggle('enemyGuard', enemyGuardForPlayer === dir && !tel);
       const isTel = !!tel && tel.dir === dir;
       el.classList.toggle('enemyTelegraph', isTel && !tel.parryWindow && !tel.unblockable);

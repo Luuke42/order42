@@ -30,6 +30,19 @@ import { Ship, type LockableTarget, type ShipVariant } from '../vehicles/ship';
 import { Podracer } from '../vehicles/hover';
 import type { ForceProp } from '../world/builders';
 import type { OBB } from '../world/physics';
+import {
+  addTerrainValleyAO,
+  buildTythonHeightField,
+  buildTythonSeaStacks,
+  buildTythonTrees,
+  createTythonFoliage,
+  createTythonSharedUniforms,
+  createTythonSky,
+  createTythonWaterMaterial,
+  upgradeTythonTerrainMaterial,
+  type TythonSharedUniforms,
+  type TythonSkyHandle,
+} from './tythonVisuals';
 
 export const TYTHON_WATER_Y = 0;
 
@@ -187,6 +200,9 @@ const _v3 = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 const _m1 = new THREE.Matrix4();
 const _q1 = new THREE.Quaternion();
+const _skyZen = new THREE.Color();
+const _skyHor = new THREE.Color();
+const _skyWhite = new THREE.Color(0xeaf4ff);
 
 type TythonUnitRole = 'eleventh_sister' | 'twelfth_brother' | 'scout' | 'b1' | 'b2';
 
@@ -1219,6 +1235,8 @@ export class TythonWorld {
   progress: TythonProgressState = defaultTythonProgress();
 
   // Animated wind-wake ocean shader uniforms (6 active ship wake slots)
+  private visShared: TythonSharedUniforms | null = null;
+  private sky: TythonSkyHandle | null = null;
   private waterUniforms = {
     uTime: { value: 0 },
     uWindWake: {
@@ -1607,6 +1625,7 @@ export class TythonWorld {
         hemi.groundColor.setHex(0x282634);
         hemi.intensity = 1.05;
       }
+      this.syncSkyVisuals(new THREE.Color(skyHex), new THREE.Color(fogHex), endKind === 'dark' ? 0.6 : 0.1, endKind === 'dark' ? 1 : 0, 0, new THREE.Color(sunHex));
       return;
     }
 
@@ -1638,6 +1657,36 @@ export class TythonWorld {
       hemi.groundColor.setHex(monoBlend > 0.5 ? 0x241020 : 0x2d3a28);
       hemi.intensity = lerp(lerp(0.95, 0.58, stormAmt), 0.72, monoBlend);
     }
+    this.syncSkyVisuals(
+      skyCol,
+      fogCol,
+      stormAmt,
+      monoBlend,
+      flash,
+      new THREE.Color(monoBlend > 0.4 ? 0xff98aa : 0xcce8ff),
+      sun ? sun.color : undefined,
+    );
+  }
+
+  /** Drive the scattering sky dome, moons & ocean reflection tint from the live atmosphere blend. */
+  private syncSkyVisuals(
+    skyCol: THREE.Color,
+    fogCol: THREE.Color,
+    storm: number,
+    mono: number,
+    flash: number,
+    flashCol: THREE.Color,
+    sunCol?: THREE.Color,
+  ): void {
+    const zenith = _skyZen.copy(skyCol).multiplyScalar(0.72);
+    const horizon = _skyHor.copy(fogCol).lerp(_skyWhite, 0.28 * (1 - storm));
+    this.sky?.setAtmosphere(zenith, horizon, storm, mono, flash, flashCol);
+    const sh = this.visShared;
+    if (sh) {
+      sh.uSkyCol.value.copy(horizon);
+      sh.uStorm.value = storm;
+      if (sunCol) sh.uSunCol.value.copy(sunCol);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1645,6 +1694,9 @@ export class TythonWorld {
   // ---------------------------------------------------------------------------
   private buildWorld(maceEta2: Ship | null): void {
     const isMob = this.game.input.isMobile;
+    // Key-art atmospheric scattering sky dome + canonical Force moons Ashla & Bogan (zero lights)
+    this.sky = createTythonSky(isMob);
+    this.group.add(this.sky.group);
     this.buildTerrainAndForests(isMob);
     this.buildAnimatedWater(isMob);
     this.buildMaceHomeAndRebelBase(maceEta2);
@@ -1710,26 +1762,53 @@ export class TythonWorld {
     }
     geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
     geo.computeVertexNormals();
+    addTerrainValleyAO(geo, segs);
+
+    // Shared height / foliage-mask / slope field baked on the exact terrain vertex grid (GPU foliage,
+    // ocean depth absorption & shoreline foam all sample it - zero per-frame CPU cost)
+    const clearings: [number, number, number][] = [
+      [TYTHON_BASE_POS.x, TYTHON_BASE_POS.z, 64],
+      [TYTHON_FIRST_TEMPLE_POS.x, TYTHON_FIRST_TEMPLE_POS.z, 26],
+      [TYTHON_SITH_TEMPLE_POS.x, TYTHON_SITH_TEMPLE_POS.z, 52],
+      [TYTHON_WHILLS_TEMPLE_POS.x, TYTHON_WHILLS_TEMPLE_POS.z, 30],
+      [TYTHON_MONOLITH_POS.x, TYTHON_MONOLITH_POS.z, 64],
+      [TYTHON_ATAT_CLIFF_POS.x, TYTHON_ATAT_CLIFF_POS.z, 44],
+      [TYTHON_PODRACE_START.x, TYTHON_PODRACE_START.z, 30],
+      ...TYTHON_TOWN_SPECS.map((t): [number, number, number] => [t.pos.x, t.pos.z, 58]),
+    ];
+    const field = buildTythonHeightField(segs, tythonHeight, (x, z) => {
+      let m = 1;
+      for (const c of clearings) {
+        const d = Math.hypot(x - c[0], z - c[1]);
+        if (d < c[2]) m = Math.min(m, smoothstep(c[2] * 0.72, c[2], d));
+      }
+      return m;
+    });
+    const shared = createTythonSharedUniforms(field);
+    shared.uTime = this.waterUniforms.uTime;
+    this.visShared = shared;
 
     const terrainMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.88,
-      metalness: 0.04,
+      roughness: 0.9,
+      metalness: 0.02,
     });
+    // Photogrammetry tri-planar PBR: wet sand, basalt strata, mossy rock, grass & clover, valley AO
+    upgradeTythonTerrainMaterial(terrainMat);
     const terrainMesh = new THREE.Mesh(geo, terrainMat);
     terrainMesh.receiveShadow = true;
     this.group.add(terrainMesh);
 
-    // Instanced pine / cypress forests across Tython highlands (skipping POIs, water, and Monolith)
+    // Wind-animated GPU-wrapped grass tufts, coastal ferns & wildflowers (distance faded)
+    const foliage = createTythonFoliage(shared, isMobile, this.rnd);
+    this.group.add(foliage.grass, foliage.ferns, foliage.flowers);
+
+    // Stratified basalt sea stacks & column clusters along the western storm coast
+    for (const o of buildTythonSeaStacks(tythonHeight, isMobile, this.rnd)) this.group.add(o);
+
+    // Organic multi-branch broadleaf & tiered conifer forests (skipping POIs, water, and Monolith)
     const maxTrees = isMobile ? 650 : 1750;
-    const trunkGeo = new THREE.CylinderGeometry(0.28, 0.55, 5.2, 6);
-    trunkGeo.translate(0, 2.6, 0);
-    const foliageGeo = new THREE.ConeGeometry(3.2, 11.5, 7);
-    foliageGeo.translate(0, 9.2, 0);
-
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3828, roughness: 0.92, metalness: 0.02 });
-    const foliageMat = new THREE.MeshStandardMaterial({ color: 0x24462c, roughness: 0.82, metalness: 0.04 });
-
+    const treeHeights: number[] = [];
     const treeTransforms: THREE.Matrix4[] = [];
     const dummy = new THREE.Object3D();
     const excludePts: [number, number, number][] = [
@@ -1773,20 +1852,13 @@ export class TythonWorld {
       dummy.scale.set(sc, sc * (0.85 + this.rnd() * 0.4), sc);
       dummy.updateMatrix();
       treeTransforms.push(dummy.matrix.clone());
+      treeHeights.push(ty);
     }
 
     if (treeTransforms.length > 0) {
-      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeTransforms.length);
-      const canopies = new THREE.InstancedMesh(foliageGeo, foliageMat, treeTransforms.length);
-      for (let i = 0; i < treeTransforms.length; i++) {
-        trunks.setMatrixAt(i, treeTransforms[i]);
-        canopies.setMatrixAt(i, treeTransforms[i]);
+      for (const o of buildTythonTrees(treeTransforms, treeHeights, shared, isMobile, this.rnd)) {
+        this.group.add(o);
       }
-      trunks.instanceMatrix.needsUpdate = true;
-      canopies.instanceMatrix.needsUpdate = true;
-      canopies.castShadow = !isMobile;
-      canopies.receiveShadow = true;
-      this.group.add(trunks, canopies);
     }
   }
 
@@ -1794,6 +1866,17 @@ export class TythonWorld {
     const segs = isMobile ? 104 : 168;
     const geo = new THREE.PlaneGeometry(5400, 5400, segs, segs);
     geo.rotateX(-Math.PI * 0.5);
+
+    // Turquoise-to-emerald Gerstner ocean with depth absorption, glitter path & shoreline foam rings
+    const shared = this.visShared;
+    if (shared) {
+      const ocean = new THREE.Mesh(geo, createTythonWaterMaterial(shared, this.waterUniforms));
+      ocean.position.y = TYTHON_WATER_Y;
+      ocean.receiveShadow = true;
+      ocean.frustumCulled = false;
+      this.group.add(ocean);
+      return;
+    }
 
     const waterMat = new THREE.MeshStandardMaterial({
       color: 0x124d6c,
@@ -3702,6 +3785,8 @@ export class TythonWorld {
     if (!this.active) return;
     this.elapsed += dt;
     this.waterUniforms.uTime.value = this.elapsed;
+    if (this.visShared) this.visShared.uCam.value.copy(this.game.camera.position);
+    this.sky?.update(this.elapsed);
 
     const p = this.game.player;
     const inp = this.game.input;
@@ -4072,6 +4157,12 @@ export class TythonWorld {
     this.act4PhaseT += dt;
     const cam = this.game.camera;
 
+    // Game.visuals() skips footFrame while a campaign cutscene owns the camera; keep Mace's
+    // 3rd-person skin visible, posed & breathing on every cutscene frame (mirrors Act I intro).
+    if (this.isCutsceneActive() && this.game.player.mode === 'foot') {
+      this.game.player.footFrame(dt);
+    }
+
     // 3. Phase 4A: Thrawn Fakeout Cutscene -> 3-Choice Dialogue
     if (this.act4Stage === 'monolith_thrawn_fakeout') {
       const u = smoothstep(0, 2.2, this.act4PhaseT);
@@ -4363,7 +4454,8 @@ export class TythonWorld {
       t.vel.copy(t.fwd).multiplyScalar(dogfighting ? 86 : 68);
       t.pos.addScaledVector(t.vel, dt);
       t.group.position.copy(t.pos);
-      _m1.lookAt(t.pos, _v3.copy(t.pos).add(t.fwd), _up);
+      // eye = pos + fwd, target = pos -> local +Z (FotG TIE nose) points along fwd (nose-first flight)
+      _m1.lookAt(_v3.copy(t.pos).add(t.fwd), t.pos, _up);
       _q1.setFromRotationMatrix(_m1);
       t.group.quaternion.copy(_q1);
 

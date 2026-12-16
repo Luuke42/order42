@@ -2171,6 +2171,16 @@ export class Audio {
     this.noise(this.crackleBuf, 4200, 1600, 2.6, 0.38, 0.22, at, 'bandpass', 0.001, 0, this.crunchCurve);
   }
 
+  /** Subtle metallic hilt/guard-shift tick when the For-Honor guard direction changes (pitched per wedge). */
+  guardShift(dir: 'top' | 'left' | 'right') {
+    if (!this.ctx || !this.gate('guardShift', 0.045)) return;
+    const k = dir === 'top' ? 1.12 : dir === 'left' ? 0.94 : 1.0;
+    this.tone('triangle', 2350 * k, 1880 * k, 0.05, 0.05, undefined, 0.001);
+    this.tone('sine', 3720 * k, 3380 * k, 0.03, 0.04, undefined, 0.001);
+    this.tone('sine', 620 * k, 410 * k, 0.035, 0.06, undefined, 0.002);
+    this.noise(this.whiteBuf, 5200, 4100, 3.2, 0.05, 0.03, undefined, 'bandpass', 0.001);
+  }
+
   /** Punchy pommel/shoulder Guard Break Shove impact. */
   guardBreakShove(at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('guardBreakShove', 0.05)) return;

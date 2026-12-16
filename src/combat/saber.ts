@@ -9,6 +9,54 @@ import type { Avatar } from '../entities/avatar';
  * - Body pose metadata (dip/crouch, lateral lean, forward commitment, spin yaw) driven into Avatar.
  */
 export type GuardDir = 'top' | 'left' | 'right';
+
+// ---------------------------------------------------------------------------------------------
+// For-Honor 2D mouse guard vector (x = right, y = up), 3 wedges of 120 deg each:
+//   top: 30..150 deg, left: 150..270 deg, right: -90..30 deg
+// ---------------------------------------------------------------------------------------------
+
+/** Unit-circle radius below which the guard vector never changes the stance. */
+export const GUARD_DEADZONE = 0.24;
+/** Radius the vector glides back to inside the active wedge once the wrist settles. */
+export const GUARD_REST_R = 0.35;
+/** Mouse pixels -> guard vector units: a ~45 px wrist flick fully commits a direction. */
+export const GUARD_MOUSE_SENS = 1 / 45;
+/** Extra angle (rad) needed past a wedge boundary before switching (prevents edge flicker). */
+export const GUARD_HYSTERESIS = 0.1;
+
+export const GUARD_WEDGE_CENTER: Record<GuardDir, [number, number]> = {
+  top: [0, 1],
+  left: [-Math.cos(Math.PI / 6), -Math.sin(Math.PI / 6)],
+  right: [Math.cos(Math.PI / 6), -Math.sin(Math.PI / 6)],
+};
+
+const GUARD_CENTER_ANG: Record<GuardDir, number> = {
+  top: Math.PI / 2,
+  left: (Math.PI * 7) / 6,
+  right: -Math.PI / 6,
+};
+
+function angDist(a: number, b: number): number {
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return Math.abs(d);
+}
+
+/** Resolve the guard wedge for a vector angle, keeping `current` unless clearly past its edge. */
+export function guardDirFromAngle(ang: number, current: GuardDir): GuardDir {
+  let best: GuardDir = current;
+  let bestD = angDist(ang, GUARD_CENTER_ANG[current]) - GUARD_HYSTERESIS;
+  for (const d of ['top', 'left', 'right'] as GuardDir[]) {
+    if (d === current) continue;
+    const dd = angDist(ang, GUARD_CENTER_ANG[d]);
+    if (dd < bestD) {
+      bestD = dd;
+      best = d;
+    }
+  }
+  return best;
+}
 export type AttackWeight = 'light' | 'heavy' | 'shove';
 
 export interface Stance {

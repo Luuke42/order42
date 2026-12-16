@@ -2662,6 +2662,23 @@
         fill: rgba(46, 206, 255, 0.42);
         stroke: #6ef0ff;
         stroke-width: 3;
+        transition: none;
+      }
+      .gwSector.guardShiftFlash {
+        fill: rgba(170, 246, 255, 0.78);
+        stroke: #ffffff;
+        stroke-width: 3.6;
+        filter: drop-shadow(0 0 6px rgba(110, 240, 255, 0.95));
+      }
+      #guardWidget.mouseGuard .gwCore {
+        stroke: rgba(150, 236, 255, 0.85);
+      }
+      .gwVecDot {
+        fill: #e8fbff;
+        stroke: rgba(46, 206, 255, 0.9);
+        stroke-width: 1.5;
+        pointer-events: none;
+        transition: opacity 0.12s ease;
       }
       .gwSector.enemyGuard {
         stroke: #ffb248;
@@ -3055,7 +3072,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape the Order</h1>
-          <div class="menuMeta" id="versionBadge">v0.22.7</div>
+          <div class="menuMeta" id="versionBadge">v0.22.8</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -3741,6 +3758,7 @@
         <path id="gwLeft" class="gwSector" data-guard="left" d="M12,56 L44,62 L54,84 L28,108 L8,82 Z"/>
         <path id="gwRight" class="gwSector" data-guard="right" d="M108,56 L112,82 L92,108 L66,84 L76,62 Z"/>
         <polygon class="gwCore" points="60,44 74,76 46,76"/>
+        <circle id="gwVec" class="gwVecDot" cx="60" cy="50" r="4"/>
       </svg>
       <div class="gwTag" id="gwTag">GUARD: TOP</div>
     </div>
@@ -3931,7 +3949,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.22.7';
+          s.src = './dist/assets/game.js?v=0.22.8';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

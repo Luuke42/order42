@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { Avatar } from './avatar';
+import { assetUrl } from '../core/assetUrl';
 import { protectCustomShaderObject } from './fotgModels';
 
 export type CloneGuardVariant = 'clone_p2' | 'clone_p1';
@@ -14,8 +15,8 @@ interface CloneSource {
 }
 
 const CLONE_FILES: Record<CloneGuardVariant, string> = {
-  clone_p2: './assets/fotg/clone_p2_guard.glb',
-  clone_p1: './assets/fotg/clone_p1_guard.glb',
+  clone_p2: 'assets/fotg/clone_p2_guard.glb',
+  clone_p1: 'assets/fotg/clone_p1_guard.glb',
 };
 
 const sourceCache: Partial<Record<CloneGuardVariant, CloneSource>> = {};
@@ -56,7 +57,9 @@ export async function loadCloneTrooperSource(
   if (!pending) {
     const loader = new GLTFLoader();
     pending = loader
-      .loadAsync(CLONE_FILES[variant])
+      // Resolve through assetUrl() at load time so window.__ASSET_BASE__ (GitHub Pages ./public/)
+      // is always honored (fixes the hardcoded './assets/...' 404).
+      .loadAsync(assetUrl(CLONE_FILES[variant]))
       .then((gltf) => {
         const scene = gltf.scene;
         scene.traverse((obj) => {

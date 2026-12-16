@@ -7,7 +7,10 @@ import { loadSaberConfig, saveSaberConfig } from '../core/saberConfig';
 import { cloneFotgModel, buildFotgFighterMesh } from '../entities/fotgModels';
 import { buildRogueLiteFighterMesh } from '../entities/shipMeshes';
 import { loadMaceWinduSource, MaceWinduSkin } from '../entities/maceWindu';
+import { buildStaticHangarCloneGuard, loadCloneTrooperSource } from '../entities/cloneTrooper';
+import { createTythonPlanet, type TythonPlanetHandle } from '../fx/celestialBodies';
 import { GlowingBolt } from '../fx/lightning';
+import { StarClusterMaelstrom } from '../fx/starClusterMaelstrom';
 import { openDialogue, isDialogueOpen, type DialogueTree } from '../ui/dialogue';
 import type { ForceProp } from '../world/builders';
 import type { OBB } from '../world/physics';
@@ -177,6 +180,8 @@ const ICE_SHRINE_POS = new THREE.Vector3(0, SPACE_Y + ICE_MOON_RADIUS - 1.2, -34
 const RING_POS = new THREE.Vector3(0, SPACE_Y + 415, -3520);
 const CLUSTER_START = new THREE.Vector3(0, SPACE_Y, -5860);
 const TYTHON_POS = new THREE.Vector3(0, SPACE_Y + 45, -8360);
+/** Star-cluster key light direction (toward the sun) for the procedural Tython planet & moons. */
+const CLUSTER_SUN_DIR = new THREE.Vector3(0.55, 0.32, 0.77).normalize();
 
 const CLUSTER_WAYPOINTS: readonly THREE.Vector3[] = [
   new THREE.Vector3(0, SPACE_Y + 18, -6160),
@@ -267,6 +272,8 @@ export class EscapeOrderCampaign {
   private bridgeBeamPts = new Float32Array(11 * 3);
   private conduitBolts: { bolt: GlowingBolt; pts: Float32Array; a: THREE.Vector3; b: THREE.Vector3 }[] = [];
   private captainGroup = new THREE.Group();
+  private captainFallback = new THREE.Group();
+  private captainSkinPromise: Promise<void> | null = null;
   private captainDialogueDone = false;
   private bayDoorLeft!: THREE.Mesh;
   private bayDoorRight!: THREE.Mesh;
@@ -316,6 +323,9 @@ export class EscapeOrderCampaign {
   private clusterWisps: { bolt: GlowingBolt; pts: Float32Array; a: THREE.Vector3; b: THREE.Vector3; timer: number }[] = [];
   private tythonGroup = new THREE.Group();
   private tythonRing!: THREE.Mesh;
+  // v0.22.8 Rebels-style swirling maelstrom funnel wrapped around the Star Cluster corridor
+  private maelstrom: StarClusterMaelstrom | null = null;
+  private tythonPlanet: TythonPlanetHandle | null = null;
 
   private rnd = mulberry32(420808);
   private act1TrooperSpawns: THREE.Vector3[] = [
@@ -448,10 +458,33 @@ export class EscapeOrderCampaign {
     if (this.maceEta2) {
       await this.maceEta2.preloadCockpit();
     }
+    // Act I Coruscant Guard: warm the Phase II clone GLB cache so every Order 66 trooper and
+    // Captain CT-4119 spawn as the real rigged CloneTrooperSkin on frame 1 (no procedural boxes).
+    await Promise.all([
+      loadCloneTrooperSource('clone_p2', this.game.input.isMobile),
+      this.ensureCaptainSkin(),
+    ]);
     await Promise.all([
       this.game.enemies.ensureTrooperSkinsReady(),
       this.tythonWorld.preloadAssets(),
     ]);
+  }
+
+  /** Swap Captain CT-4119's placeholder for the real posed Phase II Coruscant Guard clone skin (once). */
+  private ensureCaptainSkin(): Promise<void> {
+    if (!this.captainSkinPromise) {
+      this.captainSkinPromise = buildStaticHangarCloneGuard('clone_p2', this.game.input.isMobile)
+        .then((skinGroup) => {
+          if (!skinGroup) return;
+          skinGroup.name = 'CaptainCT4119CloneSkin';
+          this.captainGroup.add(skinGroup);
+          this.captainFallback.visible = false;
+        })
+        .catch(() => {
+          // keep the silhouette fallback if the GLB is unavailable
+        });
+    }
+    return this.captainSkinPromise;
   }
 
   /** True during Act III Planet Tython open-world free flight (allows landing any ship anywhere on Tython). */
@@ -1106,7 +1139,7 @@ export class EscapeOrderCampaign {
         this.maceEta2.placeLanded(ACT1_SHIP_PAD.x, ACT1_SHIP_PAD.z, Math.PI, ACT1_FLOOR_Y + 8);
       }
       if (cp === 0) {
-        this.game.enemies.setOrder66Mode(true, this.act1TrooperSpawns);
+        this.game.enemies.setOrder66Mode(true, this.act1TrooperSpawns, 'clone_p2');
         p.place(ACT1_START.x, ACT1_START.z, Math.PI, ACT1_FLOOR_Y + 4);
         p.respawnPoint.copy(ACT1_START);
         this.setPhase(playOpeningCutscene ? 'act1_intro_cutscene' : 'act1_push_tutorial');
@@ -1431,27 +1464,36 @@ export class EscapeOrderCampaign {
     }
 
     // 7. Conflicted Clone Patrol Captain CT-4119 + Flickering Holoprojector Console
+    // Real rigged Phase II Coruscant Guard skin (clone_p2_guard.glb) swaps in via ensureCaptainSkin();
+    // this lightweight silhouette only covers the first frames if the GLB is still streaming.
     this.captainGroup.position.copy(ACT1_CAPTAIN_POS);
+    this.captainGroup.rotation.y = 0;
     const armorWhite = new THREE.MeshStandardMaterial({ color: 0xe6eaf0, roughness: 0.36, metalness: 0.25 });
-    const armorRed = new THREE.MeshStandardMaterial({ color: 0xa42228, roughness: 0.42, metalness: 0.22 });
     const visorMat = new THREE.MeshStandardMaterial({ color: 0x0e1218, roughness: 0.18, metalness: 0.85 });
     const torso = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.68, 0.32), armorWhite);
     torso.position.y = 1.26;
-    const pauldron = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.14, 0.36), armorRed);
-    pauldron.position.y = 1.56;
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), armorWhite);
     head.position.y = 1.76;
     const visor = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.14), visorMat);
     visor.position.set(0, 1.76, 0.11);
     const legs = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.9, 0.24), armorWhite);
     legs.position.y = 0.45;
+    this.captainFallback.add(torso, head, visor, legs);
+    // Crimson captain's command pauldron (left shoulder) kept on top of the real armor skin
+    const pauldron = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.13, 0.15, 0.2, 10, 1, true, -Math.PI * 0.2, Math.PI * 1.4),
+      new THREE.MeshStandardMaterial({ color: 0xa42228, roughness: 0.5, metalness: 0.2, side: THREE.DoubleSide }),
+    );
+    pauldron.rotation.z = Math.PI * 0.5;
+    pauldron.position.set(0.24, 1.47, 0);
     const holoRing = new THREE.Mesh(
       new THREE.TorusGeometry(1.1, 0.05, 8, 24).rotateX(Math.PI * 0.5),
       neonCyan,
     );
     holoRing.position.y = 0.08;
-    this.captainGroup.add(torso, pauldron, head, visor, legs, holoRing);
+    this.captainGroup.add(this.captainFallback, pauldron, holoRing);
     g.add(this.captainGroup);
+    void this.ensureCaptainSkin();
 
     // Sliding Landing Bay Blast Doors at z = -66
     const doorMat = new THREE.MeshStandardMaterial({ color: 0x2b3340, roughness: 0.45, metalness: 0.78 });
@@ -1908,12 +1950,26 @@ export class EscapeOrderCampaign {
   private buildAct2StarCluster(): void {
     const g = this.clusterGroup;
 
-    // 1. Swirling volumetric Nebula sprite clouds (gold, violet, magenta, deep teal)
+    // 0. Rebels-style swirling cosmic maelstrom funnel wrapped around the whole corridor
+    this.maelstrom = new StarClusterMaelstrom({
+      zStart: CLUSTER_START.z + 360,
+      zEnd: TYTHON_POS.z - 640,
+      axisX: 0,
+      axisY: SPACE_Y + 20,
+      rMouth: 640,
+      rMid: 560,
+      rThroat: 300,
+      isMobile: this.game.input.isMobile,
+      starCount: 26,
+    });
+    g.add(this.maelstrom.group);
+
+    // 1. Swirling volumetric dust sprite clouds (umber, bronze-sepia, smoky brown-violet, creamy gold)
     const palettes: [string, string, string][] = [
-      ['rgba(255,214,112,0.58)', 'rgba(235,148,54,0.28)', 'rgba(0,0,0,0)'], // Gold
-      ['rgba(176,102,255,0.54)', 'rgba(104,44,210,0.26)', 'rgba(0,0,0,0)'], // Violet
-      ['rgba(255,96,184,0.52)', 'rgba(180,32,126,0.24)', 'rgba(0,0,0,0)'], // Magenta
-      ['rgba(68,236,216,0.48)', 'rgba(22,128,142,0.24)', 'rgba(0,0,0,0)'], // Deep Teal
+      ['rgba(232,200,150,0.42)', 'rgba(170,118,64,0.22)', 'rgba(0,0,0,0)'], // Creamy gold
+      ['rgba(110,75,48,0.55)', 'rgba(60,40,26,0.3)', 'rgba(0,0,0,0)'], // Bronze-sepia
+      ['rgba(96,64,82,0.5)', 'rgba(52,34,44,0.26)', 'rgba(0,0,0,0)'], // Smoky brown-violet
+      ['rgba(240,160,56,0.36)', 'rgba(150,84,30,0.2)', 'rgba(0,0,0,0)'], // Amber
     ];
     const cloudTexs = palettes.map(([a, b, c]) => makeSoftGlowTex(a, b, c));
 
@@ -1954,8 +2010,8 @@ export class EscapeOrderCampaign {
     // 2. Drifting Crystalline Asteroids flanking the serpentine corridor
     const rockMat = new THREE.MeshStandardMaterial({ color: 0x383244, roughness: 0.72, metalness: 0.28 });
     const crystalMat = new THREE.MeshStandardMaterial({
-      color: 0xc07cff,
-      emissive: 0x5c2498,
+      color: 0xe8b070,
+      emissive: 0x6a3a12,
       emissiveIntensity: 0.75,
       roughness: 0.18,
       metalness: 0.4,
@@ -1992,7 +2048,7 @@ export class EscapeOrderCampaign {
     }
 
     // 3. Glowing Plasma Lightning Wisps crackling across the nebula
-    const wispCols = [0xffcf62, 0xc862ff, 0xff58b8, 0x48f0e4];
+    const wispCols = [0xffcf62, 0xe8c896, 0xf0a038, 0xfff0d0];
     for (let i = 0; i < 8; i++) {
       const wp = CLUSTER_WAYPOINTS[i % CLUSTER_WAYPOINTS.length];
       const bolt = new GlowingBolt(12, wispCols[i % wispCols.length], 0.65, 3.2, 0xffffff);
@@ -2010,7 +2066,7 @@ export class EscapeOrderCampaign {
       const wg = new THREE.Group();
       wg.position.copy(wpPos);
       const mat = new THREE.MeshBasicMaterial({
-        color: i % 2 === 0 ? 0xffd668 : 0xc070ff,
+        color: i % 2 === 0 ? 0xffd668 : 0xf0a038,
         transparent: true,
         opacity: 0.85,
         blending: THREE.AdditiveBlending,
@@ -2026,51 +2082,23 @@ export class EscapeOrderCampaign {
     }
 
     // 5. Unknown Regions Whills World of Tython gleaming on the far rim!
+    // Photoreal multi-layer GLSL planet: biomes + Beer-Lambert oceans with sun glint, animated cloud
+    // shell with projected shadows, Rayleigh Fresnel rim, orbital haze + orbiting Ashla & Bogan.
     this.tythonGroup.position.copy(TYTHON_POS);
-    const tythonPlanet = new THREE.Mesh(
-      new THREE.SphereGeometry(220, 40, 28),
-      new THREE.MeshStandardMaterial({
-        color: 0x2a7ec4,
-        emissive: 0x1e5c82,
-        emissiveIntensity: 0.48,
-        roughness: 0.42,
-        metalness: 0.14,
-      }),
-    );
-    const tythonAtmo = new THREE.Mesh(
-      new THREE.SphereGeometry(236, 32, 24),
-      new THREE.MeshBasicMaterial({
-        color: 0x72e6ff,
-        transparent: true,
-        opacity: 0.22,
-        side: THREE.BackSide,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
+    this.tythonPlanet = createTythonPlanet(220, CLUSTER_SUN_DIR, this.game.input.isMobile);
+    // Faint high-orbit dust / cloud haze band (replaces the old opaque golden ring)
     this.tythonRing = new THREE.Mesh(
-      new THREE.RingGeometry(275, 345, 64).rotateX(Math.PI * 0.38),
+      new THREE.RingGeometry(262, 300, 96).rotateX(Math.PI * 0.42),
       new THREE.MeshBasicMaterial({
-        color: 0xffd978,
+        color: 0x9fd8ff,
         transparent: true,
-        opacity: 0.34,
+        opacity: 0.08,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
     );
-    // Twin Moons of Tython (Ashla & Bogan)
-    const ashla = new THREE.Mesh(
-      new THREE.SphereGeometry(32, 20, 16),
-      new THREE.MeshStandardMaterial({ color: 0xfff0cc, emissive: 0xffe4a0, emissiveIntensity: 0.45, roughness: 0.4 }),
-    );
-    ashla.position.set(-340, 115, 80);
-    const bogan = new THREE.Mesh(
-      new THREE.SphereGeometry(28, 20, 16),
-      new THREE.MeshStandardMaterial({ color: 0x42244e, emissive: 0x5c1836, emissiveIntensity: 0.35, roughness: 0.65 }),
-    );
-    bogan.position.set(355, -85, 60);
-    this.tythonGroup.add(tythonPlanet, tythonAtmo, this.tythonRing, ashla, bogan);
+    this.tythonGroup.add(this.tythonPlanet.group, this.tythonRing);
     g.add(this.tythonGroup);
   }
 
@@ -2496,16 +2524,16 @@ export class EscapeOrderCampaign {
         hemi.intensity = 1.05;
       }
     } else if (this.clusterGroup.visible) {
-      if (!sc.background || !(sc.background as THREE.Color).isColor) sc.background = new THREE.Color(0x11061e);
-      else (sc.background as THREE.Color).setHex(0x11061e);
-      sc.fog = new THREE.FogExp2(0x160826, 0.00028);
+      if (!sc.background || !(sc.background as THREE.Color).isColor) sc.background = new THREE.Color(0x0d0907);
+      else (sc.background as THREE.Color).setHex(0x0d0907);
+      sc.fog = new THREE.FogExp2(0x18110c, 0.00022);
       if (sun) {
         sun.color.setHex(0xffe0a4);
         sun.intensity = 2.4;
       }
       if (hemi) {
-        hemi.color.setHex(0xb27eff);
-        hemi.groundColor.setHex(0x281438);
+        hemi.color.setHex(0xe8c896);
+        hemi.groundColor.setHex(0x2a1c12);
         hemi.intensity = 0.95;
       }
     } else {
@@ -2936,7 +2964,9 @@ export class EscapeOrderCampaign {
       t.vel.copy(t.fwd).multiplyScalar(78);
       t.pos.addScaledVector(t.vel, dt);
       t.group.position.copy(t.pos).sub(ISD_POS);
-      _m1.lookAt(t.pos, _v3.copy(t.pos).add(t.fwd), _up);
+      // Matrix4.lookAt(eye, target) aims local +Z from target toward eye; FotG TIE Interceptors are
+      // modeled nose-forward along +Z, so eye = pos + fwd and target = pos flies them nose-first.
+      _m1.lookAt(_v3.copy(t.pos).add(t.fwd), t.pos, _up);
       _q1.setFromRotationMatrix(_m1);
       t.group.quaternion.copy(_q1);
 
@@ -3098,10 +3128,14 @@ export class EscapeOrderCampaign {
     // Smooth polar shrine landing transition when pressing F/Y within 72m or grazing pad
     if ((dist < 72 && landPressed) || dist < 18) {
       s.placeLanded(ICE_PAD_POS.x, ICE_PAD_POS.z, Math.PI, ICE_PAD_POS.y + 10);
+      const p = this.game.player;
+      // v0.22.8: route through forceFoot() so the avatar root/body transforms left over from the
+      // cockpit pose are reset and Mace's 3rd-person skin is upright & visible on the first foot frame.
+      this.game.forceFoot();
       s.occupied = false;
       this.game.activeShip = null;
-      const p = this.game.player;
       p.mode = 'foot';
+      p.avatar.setVisible(true);
       p.setSaberLocked(!this.purifiedWhite);
       if (this.maceSkin) p.avatar.setMaceWinduSkin(this.maceSkin, true);
       p.place(ICE_PAD_POS.x, ICE_PAD_POS.z - 8, Math.PI, ICE_PAD_POS.y + 12);
@@ -3275,12 +3309,14 @@ export class EscapeOrderCampaign {
       wp.mat.opacity = active ? 0.85 + Math.sin(this.elapsed * 6) * 0.15 : 0.3;
     }
     this.tythonRing.rotation.z += dt * 0.08;
+    this.tythonPlanet?.update(this.elapsed);
+    this.maelstrom?.update(this.elapsed);
 
     const fp = this.game.focusPos();
     this.fxLightA.color.setHex(0xffd072);
     this.fxLightA.position.set(fp.x + 20, fp.y + 18, fp.z - 40);
     this.fxLightA.intensity = 2.8;
-    this.fxLightB.color.setHex(0xb85cff);
+    this.fxLightB.color.setHex(0xc8803c);
     this.fxLightB.position.set(fp.x - 25, fp.y - 12, fp.z - 60);
     this.fxLightB.intensity = 2.4;
   }
