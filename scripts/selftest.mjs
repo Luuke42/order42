@@ -173,6 +173,7 @@ const tsFiles = walkFiles(path.join(ROOT, 'src'), '.ts');
     path.join(ROOT, 'vite.config.ts'),
     path.join(ROOT, 'AGENTS.md'),
     path.join(ROOT, 'scripts/selftest.mjs'),
+    path.join(ROOT, 'docs/combat_design_notes.md'),
   ];
   const asciiErrors = [];
   for (const f of asciiTargets) {
@@ -213,13 +214,24 @@ const tsFiles = walkFiles(path.join(ROOT, 'src'), '.ts');
     }
   }
 
+  const designNotesPath = path.join(ROOT, 'docs/combat_design_notes.md');
+  if (fs.existsSync(designNotesPath)) {
+    const notesLines = fs.readFileSync(designNotesPath, 'utf8').split(/\r?\n/);
+    for (let i = 0; i < notesLines.length; i++) {
+      if (spoilerPattern.test(notesLines[i])) {
+        spoilerErrors.push(`docs/combat_design_notes.md:${i + 1}: spoiler term found in combat design notes`);
+      }
+    }
+  }
+
   const distBundle = path.join(ROOT, 'dist/assets/game.js');
   let checkedDist = false;
   if (fs.existsSync(distBundle)) {
     checkedDist = true;
     const bundleTxt = fs.readFileSync(distBundle, 'utf8');
-    // Match the embedded __GIT_CHANGELOG__ JSON array literal (objects containing hash/date/version/title/items/isLatest)
-    const clMatches = bundleTxt.match(/\[\{"hash":"[0-9a-f]{4,12}","date":".*?"isLatest":(?:true|false)\}\]/g) || [];
+    // Match BOTH unminified ("hash":...) AND esbuild-minified (hash:...,isLatest:!0|!1|true|false) __GIT_CHANGELOG__ chunks
+    const clMatches =
+      bundleTxt.match(/\[\{(?:"hash"|hash):"[0-9a-f]{4,12}",(?:"date"|date):".*?(?:"isLatest"|isLatest):(?:!0|!1|true|false)\}\]/g) || [];
     for (const chunk of clMatches) {
       if (spoilerPattern.test(chunk)) {
         spoilerErrors.push('dist/assets/game.js: spoiler term found in embedded __GIT_CHANGELOG__');

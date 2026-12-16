@@ -7,7 +7,8 @@ export type TrooperVariant = 'stormtrooper' | CloneGuardVariant;
 import { buildBlasterRifle, buildStormtrooperHelmet } from '../entities/characterGear';
 import { buildFotgFighterMesh, cloneFotgModel } from '../entities/fotgModels';
 import { buildRogueLiteFighterMesh, buildTieInterceptorMesh } from '../entities/shipMeshes';
-import { bladePose, type GuardDir, poseAvatarToSaber, STANCES, Swing, swingFromGuard } from '../combat/saber';
+import { bladePose, poseAvatarToSaber, STANCES, Swing, swingForStance } from '../combat/saber';
+import { makeGlintSprite, syncEnemyGlintSprites } from '../combat/glintFx';
 import { clamp, dampAngle, mulberry32, segSegDist } from '../core/math';
 import { TEMPLE } from '../world/layout';
 import type { ForceProp } from '../world/builders';
@@ -21,10 +22,19 @@ const _g = { h: 0, normal: new THREE.Vector3(), structure: false };
 const rnd = mulberry32(2024);
 
 export interface EnemyAttackTelegraph {
-  dir: GuardDir;
+  glint: 'blue' | 'red';
   progress: number;
+  timeToImpact: number;
   parryWindow: boolean;
+  perfectWindow: boolean;
   unblockable: boolean;
+}
+
+export interface TryBlockResult {
+  blocked: boolean;
+  staggered: boolean;
+  counterMatch: boolean;
+  recommendedStance: number;
 }
 
 export interface GroundEnemy {
@@ -34,11 +44,18 @@ export interface GroundEnemy {
   vel: THREE.Vector3;
   radius: number;
   yaw: number;
-  guardDir?: GuardDir;
+  /** Ghost of Tsushima counter stance (0=Stone, 1=Water, 2=Wind, 3=Moon). */
+  counterStance?: number;
+  /** True for spinning double-blade / polearm enemies (countered by Wind auto-parry). */
+  isDoubleBlade?: boolean;
+  /** True while White Posture / Stagger bar is shattered (2.8s staggered state). */
+  staggered?: boolean;
+  posturePct?: number;
   attackTelegraph?: EnemyAttackTelegraph | null;
   capsule(a: THREE.Vector3, b: THREE.Vector3): void;
-  tryBlock(from: THREE.Vector3, blockBreak: number, attackDir?: GuardDir, unblockable?: boolean): boolean;
-  guardShove?(from: THREE.Vector3): void;
+  tryBlock(from: THREE.Vector3, staggerDmg: number, stanceId: number, isHeavy: boolean, unblockable?: boolean): TryBlockResult;
+  applyStaggerDamage?(amount: number, from: THREE.Vector3, matchedCounter: boolean): boolean;
+  onPerfectDodged?(): void;
   damage(n: number, from?: THREE.Vector3): void;
   knockback(v: THREE.Vector3): void;
   stagger?(dur?: number): void;
@@ -52,14 +69,14 @@ export interface GroundEnemy {
   isAttacking(): boolean;
 }
 
-/** Tiny floating health bar sprite above engaged enemies (optional Fallen Order posture bar underneath). */
+/** Floating enemy health bar with Ghost of Tsushima White Posture / Stagger Bar right ABOVE HP. */
 function makeHealthBar(color = '#ff4848', withPosture = false) {
   const c = document.createElement('canvas');
-  c.width = 64; c.height = withPosture ? 15 : 10;
+  c.width = 68; c.height = withPosture ? 16 : 10;
   const ctx = c.getContext('2d')!;
   const tex = new THREE.CanvasTexture(c);
-  const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: true, transparent: true, opacity: 0.88 }));
-  spr.scale.set(0.70, withPosture ? 0.13 : 0.085, 1);
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: true, transparent: true, opacity: 0.90 }));
+  spr.scale.set(0.76, withPosture ? 0.16 : 0.09, 1);
   spr.visible = false;
   let lastKey = '';
   const draw = (pct: number, posturePct = 1, broken = false) => {
@@ -69,15 +86,21 @@ function makeHealthBar(color = '#ff4848', withPosture = false) {
     if (key === lastKey) return;
     lastKey = key;
     ctx.clearRect(0, 0, c.width, c.height);
-    ctx.fillStyle = 'rgba(0,0,0,0.68)';
-    ctx.fillRect(0, 0, 64, 9);
-    ctx.fillStyle = color;
-    ctx.fillRect(2, 2, Math.round(60 * (q / 50)), 5);
     if (withPosture) {
-      ctx.fillStyle = 'rgba(0,0,0,0.68)';
-      ctx.fillRect(0, 10, 64, 5);
-      ctx.fillStyle = broken ? '#ff9830' : '#f4f8ff';
-      ctx.fillRect(2, 11, Math.round(60 * (pq / 50)), 3);
+      // White Posture / Stagger Bar directly ABOVE the crimson HP bar
+      ctx.fillStyle = 'rgba(0,0,0,0.74)';
+      ctx.fillRect(0, 0, 68, 6);
+      ctx.fillStyle = broken ? '#ffae38' : '#f4f8ff';
+      ctx.fillRect(2, 1, Math.round(64 * (pq / 50)), 4);
+      ctx.fillStyle = 'rgba(0,0,0,0.74)';
+      ctx.fillRect(0, 7, 68, 9);
+      ctx.fillStyle = color;
+      ctx.fillRect(2, 9, Math.round(64 * (q / 50)), 5);
+    } else {
+      ctx.fillStyle = 'rgba(0,0,0,0.70)';
+      ctx.fillRect(0, 0, 68, 10);
+      ctx.fillStyle = color;
+      ctx.fillRect(2, 2, Math.round(64 * (q / 50)), 6);
     }
     tex.needsUpdate = true;
   };
@@ -491,6 +514,12 @@ export class Droid implements GroundEnemy {
   alive = true;
   enabled = true;
   radius = 0.42;
+  counterStance = 1; // Water (isolated blaster); upgraded to Moon when clustered >= 2 shooters
+  guard = 60;
+  maxGuard = 60;
+  guardBrokenT = 0;
+  get staggered(): boolean { return this.guardBrokenT > 0; }
+  get posturePct(): number { return clamp(this.guard / this.maxGuard, 0, 1); }
   crouching = false;
   coverProp: ForceProp | null = null;
   private wp = 0;
@@ -509,7 +538,7 @@ export class Droid implements GroundEnemy {
   private ragdoll: RagdollState | null = null;
   private lodToggle = 0;
   private grabRig = new ForceGrabRig();
-  private bar = makeHealthBar('#ff5248');
+  private bar = makeHealthBar('#ff5248', true);
   private cloneSkin: CloneTrooperSkin | null = null;
   private cloneSkinPromise: Promise<void> | null = null;
   private avatarSkinnedMeshes: THREE.Object3D[] = [];
@@ -584,7 +613,31 @@ export class Droid implements GroundEnemy {
     a.copy(this.pos).y += 0.20;
     b.copy(this.pos).y += this.crouching ? 1.18 : 1.72;
   }
-  tryBlock() { return false; }
+  tryBlock(from: THREE.Vector3, staggerDmg: number, stanceId: number, isHeavy: boolean): TryBlockResult {
+    const rec = stanceId === 3 ? 3 : 1; // Both Water (single) and Moon (swarm) effectively counter troopers
+    const counterMatch = stanceId === 1 || stanceId === 3;
+    let staggered = false;
+    if (isHeavy && this.alive) {
+      staggered = this.applyStaggerDamage(staggerDmg * (counterMatch ? 2.6 : 0.45), from, counterMatch);
+    }
+    return { blocked: false, staggered, counterMatch, recommendedStance: rec };
+  }
+  applyStaggerDamage(amount: number, _from: THREE.Vector3, matchedCounter: boolean): boolean {
+    if (!this.alive) return false;
+    this.guard = Math.max(0, this.guard - amount);
+    this.bar.draw(this.hp / this.maxHp, this.guard / this.maxGuard, this.guard <= 0);
+    if (this.guard <= 0 && this.guardBrokenT <= 0) {
+      this.guardBrokenT = 2.8;
+      this.stun = Math.max(this.stun, 2.8);
+      this.crouching = false;
+      this.avatar.oneShot('Hit_Chest', { timeScale: 0.72 });
+      const mid = this.pos.clone().setY(this.pos.y + 1.15);
+      this.game.fx.burst(mid, matchedCounter ? 0xfff0b0 : 0xdceeff, 26, 7.2, { life: 0.4 });
+      this.game.audio.staggerCrack(mid);
+      return true;
+    }
+    return false;
+  }
   isAttacking() { return false; }
 
   /**
@@ -643,8 +696,14 @@ export class Droid implements GroundEnemy {
 
   damage(n: number, from?: THREE.Vector3) {
     if (!this.alive) return;
-    this.hp -= n;
-    this.bar.draw(this.hp / this.maxHp);
+    const wasStaggered = this.guardBrokenT > 0;
+    const effDmg = wasStaggered ? Math.round(n * 2.2) : n;
+    this.hp -= effDmg;
+    // Dramatic finisher kill when staggered enemy drops below 45% HP!
+    if (wasStaggered && this.hp > 0 && this.hp / this.maxHp < 0.45) {
+      this.hp = 0;
+    }
+    this.bar.draw(this.hp / this.maxHp, this.guard / this.maxGuard, this.guardBrokenT > 0);
     if (this.hp > 0 && n >= 14) {
       this.vel.x *= 0.12; this.vel.z *= 0.12;
       this.stun = Math.max(this.stun, 0.38);
@@ -677,6 +736,7 @@ export class Droid implements GroundEnemy {
       this.ragdoll = initRagdoll(this.pos, from);
       this.game.fx.burst(this.pos.clone().setY(this.pos.y + 1.1), 0xff7040, 32, 5.5, { life: 0.65 });
       this.game.audio.hit();
+      this.game.player.onEnemyDefeated(this.pos);
       this.game.research.log('enemy_defeated', { kind: 'stormtrooper' });
     }
   }
@@ -749,7 +809,7 @@ export class Droid implements GroundEnemy {
       if (this.noRespawn) return;
       this.respawnT -= dt;
       if (this.respawnT <= 0 && player.pos.distanceTo(this.patrol[0]) > 80) {
-        this.alive = true; this.hp = this.maxHp; this.pos.copy(this.patrol[0]);
+        this.alive = true; this.hp = this.maxHp; this.guard = this.maxGuard; this.guardBrokenT = 0; this.pos.copy(this.patrol[0]);
         av.body.position.set(0, 0, 0); av.body.rotation.set(0, 0, 0);
         av.setVisible(true); av.clearShot(0); av.play('Idle_Loop', 0);
         this.helmet.visible = !this.cloneSkin; this.rifle.visible = true;
@@ -782,7 +842,14 @@ export class Droid implements GroundEnemy {
     }
 
     const engaged = (player.mode === 'foot' || player.mode === 'skate' || player.mode === 'hover') && !player.dead && dist < 52;
-    this.bar.spr.visible = engaged && this.hp < this.maxHp;
+    this.bar.spr.visible = engaged && (this.hp < this.maxHp || this.guard < this.maxGuard);
+    if (this.guardBrokenT > 0) {
+      this.guardBrokenT = Math.max(0, this.guardBrokenT - dt);
+      if (this.guardBrokenT <= 0) this.guard = this.maxGuard;
+    } else if (this.guard < this.maxGuard && this.stun <= 0) {
+      this.guard = Math.min(this.maxGuard, this.guard + 12 * dt);
+    }
+    this.bar.draw(this.hp / this.maxHp, this.guard / this.maxGuard, this.guardBrokenT > 0);
 
     this.stun -= dt;
     this.hitReactT = Math.max(0, this.hitReactT - dt);
@@ -964,12 +1031,12 @@ export class Duelist implements GroundEnemy {
   alive = true;
   enabled = true;
   radius = 0.38;
-  stance = 1;
-  guardDir: GuardDir = 'top';
+  counterStance = 0; // Stone Stance (Form II Makashi) counters single-blade Sith Duelists
+  isDoubleBlade = false;
+  stance = 0;
   attackTelegraph: EnemyAttackTelegraph | null = null;
   swing: Swing | null = null;
-  private attackCD = 1.3;
-  private guardSwitchT = 1.4;
+  private attackCD = 1.25;
   private comboStep = 0;
   private recoil = 0;
   private blockT = 0;
@@ -979,6 +1046,7 @@ export class Duelist implements GroundEnemy {
   private aggro = false;
   private strafeDir = 1;
   private hitPlayer = false;
+  private glintSoundPlayed = false;
   private stanceT = 4;
   private home: THREE.Vector3;
   private ragdoll: RagdollState | null = null;
@@ -989,15 +1057,24 @@ export class Duelist implements GroundEnemy {
   guard = 100;
   maxGuard = 100;
   guardBrokenT = 0;
+  get staggered(): boolean { return this.guardBrokenT > 0; }
+  get posturePct(): number { return clamp(this.guard / this.maxGuard, 0, 1); }
   private lastGuardHitT = -99;
   private bar = makeHealthBar('#ff4858', true);
+  private blueGlintSpr: THREE.Sprite;
+  private redGlintSpr: THREE.Sprite;
 
   constructor(private game: Game, at: THREE.Vector3) {
     this.home = at.clone();
     this.pos.copy(at);
     this.avatar = new Avatar({ main: 0x26222a, joints: 0x992630, blade: 0xff3038, bladeLight: true });
-    this.bar.spr.position.y = 2.08;
+    this.bar.spr.position.y = 2.12;
     this.avatar.root.add(this.bar.spr);
+    this.blueGlintSpr = makeGlintSprite('blue');
+    this.blueGlintSpr.position.set(0, 1.44, 0.28);
+    this.redGlintSpr = makeGlintSprite('red');
+    this.redGlintSpr.position.set(0, 1.44, 0.28);
+    this.avatar.root.add(this.blueGlintSpr, this.redGlintSpr);
     game.scene.add(this.avatar.root);
     game.scene.add(this.avatar.saber.trail);
     this.avatar.saber.on = false;
@@ -1006,7 +1083,11 @@ export class Duelist implements GroundEnemy {
   setEnabled(v: boolean) {
     this.enabled = v;
     this.avatar.setVisible(v && (this.alive || this.dyingT > 0));
-    if (!v) this.avatar.saber.on = false;
+    if (!v) {
+      this.avatar.saber.on = false;
+      this.blueGlintSpr.visible = false;
+      this.redGlintSpr.visible = false;
+    }
   }
 
   capsule(a: THREE.Vector3, b: THREE.Vector3) { a.copy(this.pos).y += 0.25; b.copy(this.pos).y += 1.65; }
@@ -1040,75 +1121,86 @@ export class Duelist implements GroundEnemy {
     this.grabRig.release(throwVel, isThrow);
   }
 
-  tryBlock(from: THREE.Vector3, blockBreak: number, attackDir?: GuardDir, unblockable = false): boolean {
+  tryBlock(from: THREE.Vector3, staggerDmg: number, stanceId: number, isHeavy: boolean, unblockable = false): TryBlockResult {
     this.aggro = true;
-    if (unblockable) return false;
-    if (this.swing || this.stun > 0 || this.recoil > 0 || this.guardBrokenT > 0 || !this.avatar.saber.on) return false;
+    const counterMatch = stanceId === this.counterStance;
+    if (unblockable) {
+      if (isHeavy) this.applyStaggerDamage(staggerDmg * 1.4, from, true);
+      return { blocked: false, staggered: this.guardBrokenT > 0, counterMatch: true, recommendedStance: this.counterStance };
+    }
+    if (this.swing || this.stun > 0 || this.recoil > 0 || this.guardBrokenT > 0 || !this.avatar.saber.on) {
+      return { blocked: false, staggered: this.guardBrokenT > 0, counterMatch, recommendedStance: this.counterStance };
+    }
     _d.copy(from).sub(this.pos).setY(0).normalize();
     const facing = _d.dot(new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)));
-    if (facing < 0.25) return false;
-    // Mirror player's attack side into the duelist's guard space (attacker left hits defender right)
-    const neededGuard: GuardDir | undefined =
-      attackDir === 'left' ? 'right' : attackDir === 'right' ? 'left' : attackDir;
-    const matchedGuard = !neededGuard || this.guardDir === neededGuard;
-    const baseChance = matchedGuard ? 0.86 : 0.34;
-    const chance = clamp(baseChance * (1 - blockBreak * 0.58) + (matchedGuard ? 0.10 : 0.04), 0.12, 0.90);
-    if (Math.random() < chance) {
-      if (neededGuard) this.guardDir = neededGuard;
-      // Posture / Guard Stamina drain on every blocked blow
-      const drain = Math.round((matchedGuard ? 20 : 32) + blockBreak * 46);
-      this.guard = Math.max(0, this.guard - drain);
-      this.lastGuardHitT = this.game.time;
-      this.bar.draw(this.hp / this.maxHp, this.guard / this.maxGuard, this.guard <= 0);
-      if (this.guard <= 0) {
-        this.triggerGuardBreak();
-        return false; // Breaking blow cuts straight through
+    if (facing < 0.20) {
+      return { blocked: false, staggered: false, counterMatch, recommendedStance: this.counterStance };
+    }
+
+    // Ghost of Tsushima Stagger System: Heavy attacks in matching counter stance (Stone) deal 2.6x Posture dmg!
+    const effStagger = isHeavy
+      ? staggerDmg * (counterMatch ? 2.6 : 0.45)
+      : staggerDmg * (counterMatch ? 0.55 : 0.25);
+
+    const blockChance = isHeavy ? (counterMatch ? 0.85 : 0.92) : 0.62;
+    if (Math.random() < blockChance) {
+      const broke = this.applyStaggerDamage(effStagger, from, counterMatch);
+      if (broke) {
+        return { blocked: false, staggered: true, counterMatch, recommendedStance: this.counterStance };
       }
-      this.blockT = 0.38;
-      this.attackCD = Math.min(this.attackCD, 0.36);
+      this.blockT = 0.36;
+      this.attackCD = Math.min(this.attackCD, 0.42);
+      return { blocked: true, staggered: false, counterMatch, recommendedStance: this.counterStance };
+    }
+    return { blocked: false, staggered: false, counterMatch, recommendedStance: this.counterStance };
+  }
+
+  applyStaggerDamage(amount: number, _from: THREE.Vector3, matchedCounter: boolean): boolean {
+    if (!this.alive) return false;
+    this.lastGuardHitT = this.game.time;
+    this.guard = Math.max(0, this.guard - amount);
+    this.bar.draw(this.hp / this.maxHp, this.guard / this.maxGuard, this.guard <= 0);
+    if (this.guard <= 0 && this.guardBrokenT <= 0) {
+      this.triggerGuardBreak(matchedCounter);
       return true;
     }
     return false;
   }
 
-  /** Guard Break Shove impact: shatters active defense and guarantees a staggered riposte opening. */
-  guardShove(from: THREE.Vector3): void {
-    if (!this.alive) return;
-    this.aggro = true;
+  onPerfectDodged(): void {
+    this.hitPlayer = true;
     this.swing = null;
     this.attackTelegraph = null;
-    this.blockT = 0;
-    this.lastGuardHitT = this.game.time;
-    this.guard = Math.max(0, this.guard - 60);
-    const push = _d.copy(this.pos).sub(from).setY(0);
-    if (push.lengthSq() > 1e-4) push.normalize();
-    else push.set(0, 0, -1);
-    this.vel.x = push.x * 5.2;
-    this.vel.z = push.z * 5.2;
-    this.triggerGuardBreak();
+    this.blueGlintSpr.visible = false;
+    this.redGlintSpr.visible = false;
+    this.recoil = Math.max(this.recoil, 0.85);
   }
 
-  private triggerGuardBreak() {
+  private triggerGuardBreak(matchedCounter = true) {
     this.guard = 0;
-    this.guardBrokenT = 2.6;
-    this.recoil = 1.65;
+    this.guardBrokenT = 2.8;
+    this.recoil = 2.8;
     this.swing = null;
-    this.hitReactT = 0.45;
+    this.attackTelegraph = null;
+    this.blueGlintSpr.visible = false;
+    this.redGlintSpr.visible = false;
+    this.hitReactT = 0.48;
     this.hitReactPitch = -0.35;
-    this.avatar.oneShot('Hit_Chest', { timeScale: 0.72 });
+    this.avatar.oneShot('Hit_Chest', { timeScale: 0.68 });
     const mid = this.pos.clone().setY(this.pos.y + 1.25);
-    this.game.fx.burst(mid, 0xffe470, 48, 9, { life: 0.5 });
-    this.game.fx.flash(mid, 0xfff0a0, 1.35, 0.2);
-    this.game.hud.flare('#ffe878', 0.66, 0.5, 0.48, 0.34);
-    this.game.audio.clash();
+    this.game.fx.burst(mid, matchedCounter ? 0xfff0b0 : 0xdceeff, 52, 9.5, { life: 0.52 });
+    this.game.fx.flash(mid, 0xffffff, 1.38, 0.22);
+    this.game.hud.flare('#ffe888', 0.68, 0.5, 0.48, 0.34);
+    this.game.audio.staggerCrack(mid);
     this.game.hitStop(0.062);
     this.game.cam.shake(0.45);
     this.game.input.rumble(180, 0.75, 0.9);
-    this.game.hud.toast('GUARD BROKEN - STRIKE!', '#ffd84f');
+    this.game.player.addResolve(0.5);
+    this.game.hud.flashCombatBanner('STAGGERED!', '#ffe478');
   }
 
   canDeflect(from: THREE.Vector3) {
-    if (!this.alive || this.swing || this.stun > 0 || this.recoil > 0 || !this.avatar.saber.on) return false;
+    if (!this.alive || this.swing || this.stun > 0 || this.recoil > 0 || this.guardBrokenT > 0 || !this.avatar.saber.on) return false;
     _d.copy(from).sub(this.pos).setY(0).normalize();
     return _d.dot(new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw))) > 0.2 && Math.random() < 0.72;
   }
@@ -1116,14 +1208,16 @@ export class Duelist implements GroundEnemy {
   damage(n: number, from?: THREE.Vector3) {
     if (!this.alive) return;
     this.aggro = true;
-    // Fallen Order critical punish when enemy Posture is Guard-Broken!
+    // Ghost of Tsushima Staggered Punish: 2.2x damage + dramatic finisher kill if HP drops below 45%!
     const wasBroken = this.guardBrokenT > 0;
-    const dmg = wasBroken ? Math.round(n * 1.65) : n;
+    const dmg = wasBroken ? Math.round(n * 2.2) : n;
     this.hp -= dmg;
-    if (wasBroken) {
-      this.guardBrokenT = 0;
-      this.guard = Math.round(this.maxGuard * 0.55);
-      this.game.hud.flare('#ff9050', 0.55, 0.5, 0.48, 0.26);
+    if (wasBroken && this.hp > 0 && this.hp / this.maxHp < 0.45) {
+      this.hp = 0;
+    }
+    if (wasBroken && this.hp > 0) {
+      this.guardBrokenT = Math.min(this.guardBrokenT, 0.9);
+      this.game.hud.flare('#ffd468', 0.55, 0.5, 0.48, 0.26);
     }
     this.bar.draw(this.hp / this.maxHp, this.guard / this.maxGuard, this.guardBrokenT > 0);
     if (n >= 22) {
@@ -1147,6 +1241,9 @@ export class Duelist implements GroundEnemy {
     if (this.hp <= 0) {
       this.alive = false; this.grabRig.reset(); this.dyingT = 3.6; this.respawnT = 45;
       this.swing = null;
+      this.attackTelegraph = null;
+      this.blueGlintSpr.visible = false;
+      this.redGlintSpr.visible = false;
       this.vel.set(0, 0, 0);
       this.avatar.saber.on = false;
       this.bar.spr.visible = false;
@@ -1154,6 +1251,7 @@ export class Duelist implements GroundEnemy {
       this.avatar.play('Idle_Loop', 0.03);
       this.ragdoll = initRagdoll(this.pos, from);
       this.game.fx.burst(this.pos.clone().setY(this.pos.y + 1), 0xff6040, 55, 6.5, { life: 0.8 });
+      this.game.player.onEnemyDefeated(this.pos);
       this.game.research.log('enemy_defeated', { kind: 'duelist' });
     }
   }
@@ -1219,28 +1317,17 @@ export class Duelist implements GroundEnemy {
     }
     this.bar.draw(this.hp / this.maxHp, this.guard / this.maxGuard, this.guardBrokenT > 0);
 
-    this.stun -= dt; this.recoil -= dt; this.blockT -= dt; this.attackCD -= dt; this.stanceT -= dt; this.guardSwitchT -= dt;
+    this.stun -= dt; this.recoil -= dt; this.blockT -= dt; this.attackCD -= dt; this.stanceT -= dt;
     this.hitReactT = Math.max(0, this.hitReactT - dt);
     if (this.aggro && this.stanceT <= 0 && !this.swing) {
-      this.stance = Math.floor(rnd() * 3);
+      this.stance = Math.floor(rnd() * 4);
       this.stanceT = 4 + rnd() * 4;
-    }
-    if (this.aggro && this.guardSwitchT <= 0 && !this.swing && this.recoil <= 0) {
-      const dirs: GuardDir[] = ['top', 'left', 'right'];
-      // Occasionally mirror player's guard to defend, or shift to an open attack sector
-      if (rnd() < 0.55 && player.guardDir) {
-        const pDir = player.guardDir;
-        this.guardDir = pDir === 'left' ? 'right' : pDir === 'right' ? 'left' : 'top';
-      } else {
-        this.guardDir = dirs[Math.floor(rnd() * dirs.length)];
-      }
-      this.guardSwitchT = 0.85 + rnd() * 1.1;
     }
 
     let tx = 0, tz = 0, sp = 0;
     if (this.stun > 0) {
       this.vel.y -= 14 * dt;
-    } else if (this.aggro && this.recoil <= 0) {
+    } else if (this.aggro && this.recoil <= 0 && this.guardBrokenT <= 0) {
       this.yaw = dampAngle(this.yaw, Math.atan2(toP.x, toP.z), 9, dt);
       const nx = toP.x / (dist || 1), nz = toP.z / (dist || 1);
       if (dist > 2.5) { tx = nx; tz = nz; sp = dist > 6.5 ? 5.2 : 3.2; }
@@ -1249,22 +1336,20 @@ export class Duelist implements GroundEnemy {
         tx = nz * this.strafeDir; tz = -nx * this.strafeDir; sp = 1.9;
         if (Math.random() < dt * 0.45) this.strafeDir *= -1;
       }
-      if (!this.swing && this.attackCD <= 0 && dist < 3.15) {
-        const st = STANCES[this.stance];
-        const dirs: GuardDir[] = ['top', 'left', 'right'];
-        const atkDir = rnd() < 0.45 ? this.guardDir : dirs[Math.floor(rnd() * dirs.length)];
-        this.guardDir = atkDir;
-        const isHeavy = this.comboStep === 2 || rnd() < 0.34;
-        const unblockable = isHeavy && this.comboStep === 2;
-        const r = swingFromGuard(atkDir, isHeavy ? 'heavy' : 'light', this.comboStep);
+      if (!this.swing && this.attackCD <= 0 && dist < 3.25) {
+        const st = STANCES[this.stance % 4];
+        const isHeavy = this.comboStep === 2 || rnd() < 0.32;
+        const unblockable = isHeavy && (this.comboStep === 2 || rnd() < 0.42);
+        const r = swingForStance(this.stance, isHeavy ? 'heavy' : 'light', this.comboStep);
         this.swing = {
           u: r.u,
           t: 0,
-          dur: st.dur * (isHeavy ? 1.62 : 1.28),
-          dmg: Math.round(st.dmg * (isHeavy ? 0.68 : 0.46)),
+          dur: Math.max(0.58, st.dur * (unblockable ? 2.15 : isHeavy ? 1.85 : 1.65)),
+          dmg: Math.round(st.dmg * (unblockable ? 0.78 : isHeavy ? 0.62 : 0.46)),
+          staggerDmg: 16,
+          stanceId: this.stance,
           kind: isHeavy ? 'heavy' : 'normal',
           arc: r.arc,
-          guardDir: atkDir,
           weight: isHeavy ? 'heavy' : 'light',
           unblockable,
           hit: new Set(),
@@ -1278,7 +1363,8 @@ export class Duelist implements GroundEnemy {
         };
         this.comboStep = (this.comboStep + 1) % 3;
         this.hitPlayer = false;
-        this.attackCD = isHeavy ? (1.15 + rnd() * 0.95) : (0.78 + rnd() * 0.85);
+        this.glintSoundPlayed = false;
+        this.attackCD = isHeavy ? (1.15 + rnd() * 0.90) : (0.78 + rnd() * 0.80);
       }
     } else if (!this.aggro) {
       const dx = this.home.x - this.pos.x, dz = this.home.z - this.pos.z, dl = Math.hypot(dx, dz);
@@ -1287,13 +1373,13 @@ export class Duelist implements GroundEnemy {
 
     if (this.stun <= 0) {
       if (this.swing) sp *= 0.42;
-      if (this.recoil > 0) sp = 0;
+      if (this.recoil > 0 || this.guardBrokenT > 0) sp = 0;
       this.vel.x += (tx * sp - this.vel.x) * Math.min(1, 8 * dt);
       this.vel.z += (tz * sp - this.vel.z) * Math.min(1, 8 * dt);
       this.vel.y = 0;
     }
 
-    if (this.swing && !this.swing.lungeDone && this.swing.t >= this.swing.dur * 0.24) {
+    if (this.swing && !this.swing.lungeDone && this.swing.t >= this.swing.dur * 0.30) {
       this.swing.lungeDone = true;
       this.vel.x += Math.sin(this.yaw) * 3.8;
       this.vel.z += Math.cos(this.yaw) * 3.8;
@@ -1310,65 +1396,73 @@ export class Duelist implements GroundEnemy {
     if (this.swing) {
       this.swing.t += dt;
       const p = clamp(this.swing.t / this.swing.dur, 0, 1);
-      const atkDir = this.swing.guardDir ?? this.guardDir;
-      // Convert enemy's strike side into player's facing guard sector (enemy left swings from player's right!)
-      const incomingSectorForPlayer: GuardDir =
-        atkDir === 'left' ? 'right' : atkDir === 'right' ? 'left' : 'top';
       const isHeavy = this.swing.weight === 'heavy' || this.swing.kind === 'heavy';
-      const windupEnd = isHeavy ? 0.52 : 0.42;
-      const parryStart = isHeavy ? 0.22 : 0.14;
-      if (p < windupEnd && !this.hitPlayer) {
+      const impactFrac = isHeavy ? 0.52 : 0.44;
+      const impactTime = this.swing.dur * impactFrac;
+      const timeToImpact = Math.max(0, impactTime - this.swing.t);
+      const glint: 'blue' | 'red' = this.swing.unblockable ? 'red' : 'blue';
+
+      if (p < impactFrac && !this.hitPlayer) {
+        if (!this.glintSoundPlayed && p >= 0.06) {
+          this.glintSoundPlayed = true;
+          if (glint === 'red') game.audio.unblockableGlint(this.pos);
+          else game.audio.parryGlint(this.pos);
+        }
         this.attackTelegraph = {
-          dir: incomingSectorForPlayer,
-          progress: p / windupEnd,
-          parryWindow: p >= parryStart,
-          unblockable: !!this.swing.unblockable,
+          glint,
+          progress: clamp(p / impactFrac, 0, 1),
+          timeToImpact,
+          parryWindow: glint === 'blue' && timeToImpact <= 0.32,
+          perfectWindow: glint === 'red' ? timeToImpact <= 0.22 : timeToImpact <= 0.15,
+          unblockable: glint === 'red',
         };
+        syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, glint, this.attackTelegraph.progress, game.time);
+      } else {
+        syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, game.time);
       }
-      if (!this.swing.whooshed && this.swing.t >= this.swing.dur * (isHeavy ? 0.30 : 0.20)) {
+
+      if (!this.swing.whooshed && this.swing.t >= this.swing.dur * (isHeavy ? 0.34 : 0.24)) {
         this.swing.whooshed = true;
         game.audio.swing(isHeavy ? 1.32 : 0.96);
       }
-      const pr = bladePose(this.swing, this.stance, 0, _h, _a, game.time, 0, this.guardDir);
+      const pr = bladePose(this.swing, this.stance, 0, _h, _a, game.time, 0, false);
       active = pr.active; twistYaw = pr.twistYaw; twistPitch = pr.twistPitch;
       if (active && !this.hitPlayer) {
         const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
         _pa.set(this.pos.x + _h.x * c + _h.z * s, this.pos.y + _h.y, this.pos.z - _h.x * s + _h.z * c);
         _pb.set(_pa.x + (_a.x * c + _a.z * s) * 1.1, _pa.y + _a.y * 1.1, _pa.z + (-_a.x * s + _a.z * c) * 1.1);
         player.capsule(_a, _b);
-        if (segSegDist(_pa, _pb, _a, _b) < 0.46) {
+        if (segSegDist(_pa, _pb, _a, _b) < 0.50) {
           this.hitPlayer = true;
           const mid = _pa.clone().lerp(_pb, 0.6);
-          const outcome = player.resolveIncomingStrike(this.pos, this.swing.dmg, incomingSectorForPlayer, !!this.swing.unblockable);
-          if (outcome === 'parry') {
-            game.fx.burst(mid, 0x90ffff, 68, 9.5, { life: 0.46 });
-            game.fx.flash(mid, 0xffffff, 1.45, 0.18);
-            game.hud.flare('#7ef4ff', 0.72, 0.5, 0.48, 0.34);
-            game.audio.parryChime(mid);
-            game.audio.clash(mid);
+          const outcome = player.resolveIncomingStrike(this.pos, this.swing.dmg, glint, this);
+          if (outcome === 'perfect_parry') {
             this.swing = null;
             this.attackTelegraph = null;
-            this.lastGuardHitT = game.time;
-            // Timed Parry shatters enemy posture & opens guaranteed riposte stagger!
-            this.guard = Math.max(0, this.guard - 72);
-            if (this.guard <= 0) this.triggerGuardBreak();
-            else this.stagger(1.35);
+            syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, game.time);
+            this.applyStaggerDamage(999, player.pos, true);
+          } else if (outcome === 'parry') {
+            this.swing = null;
+            this.attackTelegraph = null;
+            syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, game.time);
+            if (!this.applyStaggerDamage(48, player.pos, true)) {
+              this.stagger(1.35);
+            }
+          } else if (outcome === 'perfect_dodge') {
+            this.swing = null;
+            this.attackTelegraph = null;
+            syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, game.time);
+            this.stagger(0.85);
           } else if (outcome === 'block') {
-            game.fx.burst(mid, 0xfff2b0, 36, 8.0, { life: 0.40 });
-            game.fx.flash(mid, 0xffffff, 0.75, 0.14);
-            game.hud.flare('#fff0a8', 0.44, 0.5, 0.48, 0.26);
+            game.fx.burst(mid, 0xfff2b0, 32, 7.5, { life: 0.36 });
+            game.fx.flash(mid, 0xffffff, 0.72, 0.14);
             game.audio.clash(mid);
             this.swing = null;
             this.attackTelegraph = null;
-            this.lastGuardHitT = game.time;
-            this.guard = Math.max(0, this.guard - 18);
-            this.stagger(0.45);
-          } else if (outcome === 'chip') {
-            game.fx.burst(mid, 0xffa850, 26, 6.2, { life: 0.38 });
-            game.fx.flash(mid, 0xff8040, 0.6, 0.12);
-            game.audio.clash(mid);
-            game.audio.hit(mid);
-          } else {
+            syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, game.time);
+            this.applyStaggerDamage(14, player.pos, false);
+            this.stagger(0.38);
+          } else if (outcome === 'hit') {
             game.fx.burst(mid, 0xff8060, 20, 5.5, { life: 0.4 });
             game.audio.hit(mid);
           }
@@ -1377,22 +1471,30 @@ export class Duelist implements GroundEnemy {
       if (this.swing && this.swing.t >= this.swing.dur) {
         this.swing = null;
         this.attackTelegraph = null;
+        syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, game.time);
       }
+    } else {
+      syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, game.time);
     }
 
     const dHr = this.hitReactT > 0 ? Math.sin((this.hitReactT / 0.36) * Math.PI) : 0;
+    const stagSlump = this.guardBrokenT > 0 ? clamp(this.guardBrokenT / 0.35, 0, 1) : 0;
     av.root.position.copy(this.pos);
     av.root.rotation.set(0, this.yaw, 0);
-    av.body.position.set(0, -0.07 * dHr, 0);
-    av.body.rotation.set(this.hitReactPitch * dHr, 0, this.hitReactYaw * 0.22 * dHr);
+    av.body.position.set(0, -0.07 * dHr - 0.24 * stagSlump, 0);
+    av.body.rotation.set(this.hitReactPitch * dHr + 0.30 * stagSlump, 0, this.hitReactYaw * 0.22 * dHr + Math.sin(game.time * 7) * 0.06 * stagSlump);
     av.locomotion(Math.hypot(this.vel.x, this.vel.z), true, false, 0, av.saber.on);
     av.update(dt);
     const armed = av.saber.on || av.saber.extended > 0;
     av.saber.unblockableGlow = this.swing?.unblockable ? 1 : 0;
     if (armed) {
-      const pr = bladePose(this.swing, this.stance, this.blockT > 0 ? 1 : 0, _h, _a, game.time, 0, this.guardDir);
+      const pr = bladePose(this.swing, this.stance, this.blockT > 0 ? 1 : 0, _h, _a, game.time, 0, false);
+      if (stagSlump > 0.1) {
+        _h.y -= 0.18 * stagSlump;
+        _a.set(-0.55, -0.62, 0.56).normalize();
+      }
       av.saber.pose(_h, _a);
-      poseAvatarToSaber(av, true, (this.swing ? twistYaw : pr.twistYaw) + this.hitReactYaw * dHr, (this.swing ? twistPitch : pr.twistPitch) + this.hitReactPitch * dHr);
+      poseAvatarToSaber(av, true, (this.swing ? twistYaw : pr.twistYaw) + this.hitReactYaw * dHr, (this.swing ? twistPitch : pr.twistPitch) + this.hitReactPitch * dHr + 0.18 * stagSlump, pr);
     }
     av.saber.update(dt, armed, active);
   }
@@ -1410,6 +1512,7 @@ export class AtStWalkerEnemy implements GroundEnemy {
   alive = true;
   enabled = true;
   radius = 2.15;
+  counterStance = 3; // Moon Stance counters heavy armored walkers
   beginForceGrab?: () => void;
   isProtectedByCover?: (attackerPos: THREE.Vector3) => ForceProp | null;
   private wp = 0;
@@ -1475,7 +1578,9 @@ export class AtStWalkerEnemy implements GroundEnemy {
     b.copy(this.pos).y += 8.6;
   }
 
-  tryBlock() { return false; }
+  tryBlock(_from: THREE.Vector3, _staggerDmg: number, stanceId: number): TryBlockResult {
+    return { blocked: false, staggered: false, counterMatch: stanceId === 3, recommendedStance: 3 };
+  }
   isAttacking() { return false; }
   knockback() { /* Heavy 9-meter armored walker ignores infantry knockback */ }
   stagger() { /* Resists stagger */ }

@@ -5,18 +5,12 @@ import { PAD } from '../core/input';
 import { clamp, damp, dampAngle, segSegDist } from '../core/math';
 import {
   bladePose,
-  GUARD_DEADZONE,
-  GUARD_MOUSE_SENS,
-  GUARD_REST_R,
-  GUARD_WEDGE_CENTER,
-  type GuardDir,
-  guardDirFromAngle,
   poseAvatarToSaber,
   STANCES,
   Swing,
-  swingFromGuard,
-  swingFromInput,
+  swingForStance,
 } from '../combat/saber';
+import { getRecommendedStance, makeGlintSprite } from '../combat/glintFx';
 import { loadSaberConfig, type SaberConfig } from '../core/saberConfig';
 import { GlowingBolt } from '../fx/lightning';
 import { WATER_LEVEL } from '../world/terrain';
@@ -60,32 +54,42 @@ export class Player {
   deadT = 0;
   respawnPoint = new THREE.Vector3();
 
-  // combat
+  // Ghost of Tsushima 4-Stance Counter Lightsaber Combat
   saberLocked = false; // True in Act I of Escape the Order (Force-only tutorial without lightsaber)
   onForcePush?: (origin: THREE.Vector3, dir: THREE.Vector3) => void;
-  stance = 4; // Defaults to Mace Windu's Form VII Vaapad (can cycle 1-5 anytime)
-  guardDir: GuardDir = 'top';
-  vaapadResonance = 0; // 0..100 Form VII resonance gauge (>85 = Abyss Edge)
+  stance = 0; // 0=Stone (1-Blade), 1=Water (1 Blaster), 2=Wind (2-Blade), 3=Moon (Swarm / Vaapad)
+  vaapadResonance = 0; // 0..100 Form VII Moon-Vaapad resonance gauge (>85 = Abyss Edge)
+  resolve = 2.0; // 0..4 Golden Resolve Orbs (Heavenly Strike / Force Breath Heal)
+  readonly maxResolve = 4.0;
+  stanceWheelOpen = false;
+  recommendedStance = 0;
+  recommendedTarget: GroundEnemy | null = null;
+  recommendedReason = '';
+  wrongStancePulseT = 0;
+  perfectRiposteWindow = 0; // 1.1s window after Perfect Parry for lightning counter-slash
+  perfectDodgeCounterWindow = 0; // 1.0s window after Perfect Dodge for blazing sidestep slash
+  private riposteTarget: GroundEnemy | null = null;
+  private zanshinT = 0;
+  private blockRealStart = -99;
+  private evadeRealStart = -99;
+  private heavenlyStrikeCD = 0;
+  private resolveHealCD = 0;
+  private glintFlashSpr: THREE.Sprite;
+  private glintFlashT = 0;
+  private glintFlashDur = 0.28;
+  private dodgeRingMesh: THREE.Mesh;
+  private dodgeRingT = 0;
+  private blueGlintPrewarm: THREE.Sprite;
+  private redGlintPrewarm: THREE.Sprite;
   forcePower = 2; // 0: Flash, 1: Push, 2: Grab, 3: Saber Throw, 4: Lightning
   swing: Swing | null = null;
   lockTarget: GroundEnemy | null = null;
   private arkhamTarget: GroundEnemy | null = null;
   private arkhamDashT = 0;
-  /** For-Honor 2D mouse guard vector inside the unit circle (x = right, y = up). */
-  guardVecX = 0;
-  guardVecY = 0.35;
-  /** True while mouse input is routed into the guard vector (camera auto-tracks the duelist). */
-  mouseGuardActive = false;
-  /** Seconds since the last guard-direction change (HUD flash feedback). */
-  guardShiftT = 9;
-  private softLockTarget: GroundEnemy | null = null;
-  private rmbPrevDown = false;
-  private guardIdleT = 0;
   private lmbCharging = false;
   private lmbHoldT = 0;
   private lmbFiredHeavy = false;
   private queuedHeavy = false;
-  private shoveCD = 0;
   private saberConfig: SaberConfig = loadSaberConfig();
 
   // Boomerang Lightsaber Throw state (works with single blade AND Dual-Blade Staff!)
@@ -238,9 +242,29 @@ export class Player {
     game.scene.add(this.gripRing);
     this.gripBeam = new GlowingBolt(10, 0x58d8ff, 0.036, 0.20, 0xd8f8ff);
     game.scene.add(this.gripBeam.group);
+
+    // Prewarmed additive Ghost of Tsushima Perfect Parry / Dodge / Resolve FX (ZERO dynamic lights!)
+    this.glintFlashSpr = makeGlintSprite('gold');
+    game.scene.add(this.glintFlashSpr);
+    this.blueGlintPrewarm = makeGlintSprite('blue');
+    this.redGlintPrewarm = makeGlintSprite('red');
+    game.scene.add(this.blueGlintPrewarm, this.redGlintPrewarm);
+    this.dodgeRingMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.65, 1.0, 32).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({
+        color: 0x6ef4ff,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.dodgeRingMesh.visible = false;
+    game.scene.add(this.dodgeRingMesh);
   }
 
-  /** Return saber & Force ability FX objects so Game.prepareAndVerifyMission can pre-compile all shaders behind the loader. */
+  /** Return saber, Glint & Force ability FX objects so Game.prepareAndVerifyMission compiles all shaders behind the loader. */
   getPrewarmObjects(): THREE.Object3D[] {
     const out: THREE.Object3D[] = [
       this.avatar.saber.group,
@@ -249,6 +273,10 @@ export class Player {
       this.flashShockRing,
       this.gripRing,
       this.gripBeam.group,
+      this.glintFlashSpr,
+      this.blueGlintPrewarm,
+      this.redGlintPrewarm,
+      this.dodgeRingMesh,
     ];
     if (this.flashBolts[0]) out.push(this.flashBolts[0].bolt.group);
     if (this.forceLightningBolts[0]) out.push(this.forceLightningBolts[0].bolt.group);
@@ -313,199 +341,327 @@ export class Player {
   /** Apply a Fallen-Order Lightsaber Workbench configuration live onto the player's saber. */
   applySaberConfig(cfg: SaberConfig) {
     this.saberConfig = { ...cfg };
+    // Dual-Blade Staff is an independent weapon toggle that works seamlessly across all 4 stances!
     this.avatar.saber.applySaberConfig(cfg);
-    if (cfg.bladeConfig === 'staff' && !STANCES[this.stance]?.isStaff) {
-      this.stance = 3;
-    } else if (cfg.bladeConfig === 'single' && STANCES[this.stance]?.isStaff) {
-      this.stance = 4;
-    }
   }
 
-  /** Change active 3-direction guard sector ('top' | 'left' | 'right'). */
-  setGuardDir(dir: GuardDir, fromVector = false) {
-    if (this.guardDir === dir) return;
-    this.guardDir = dir;
-    this.guardShiftT = 0;
-    if (!fromVector) {
-      // Keyboard / wheel / touch shortcut: snap the mouse vector inside the chosen wedge so the
-      // next wrist flick starts from a clean, centered position (no drift, no oscillation)
-      const c = GUARD_WEDGE_CENTER[dir];
-      this.guardVecX = c[0] * GUARD_REST_R;
-      this.guardVecY = c[1] * GUARD_REST_R;
-    }
-    if (this.saberOn) this.game.audio.guardShift(dir);
-  }
-
-  /**
-   * For-Honor mouse guard mode: blade ignited AND (hard lock-on via Tab/R3 OR holding RMB block
-   * with a melee duelist nearby within 14 m). While active, mouse deltas drive the guard vector
-   * and the camera auto-tracks the duelist. Holding RMB peacefully with no duelists nearby keeps
-   * free mouse camera look smooth.
-   */
-  isMouseGuardActive(): boolean {
-    if (this.mode !== 'foot' || this.dead || this.saberLocked || !this.saberOn) return false;
-    if (this.saberThrow || this.gripTarget || this.forceLightningActive) return false;
-    if (this.lockTarget && this.lockTarget.alive) return true;
-    if (!this.game.input.mouseDown(2)) return false;
-    if (this.softLockTarget && this.softLockTarget.alive) return true;
-    for (const e of this.game.enemies.ground) {
-      if (!e.alive || e.kind !== 'duelist') continue;
-      if (e.pos.distanceToSquared(this.pos) <= 14 * 14) return true;
-    }
-    return false;
-  }
-
-  /** Opponent the orbit camera should auto-frame (hard lock, else RMB soft lock while guarding). */
+  /** Opponent the orbit camera should frame when hard locked-on (mouse always remains free). */
   getCameraTrackTarget(): GroundEnemy | null {
     if (this.lockTarget && this.lockTarget.alive) return this.lockTarget;
-    if (this.softLockTarget && this.softLockTarget.alive && this.isMouseGuardActive()) return this.softLockTarget;
     return null;
   }
 
-  /** Nearest visible live duelist inside melee range, biased toward the camera view direction. */
-  private findSoftLockDuelist(): GroundEnemy | null {
-    const camYaw = this.game.cam.yaw;
-    const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
-    let best: GroundEnemy | null = null;
-    let bestScore = 1e9;
+  /** Earn Golden Resolve Orbs (0..4) with subtle chime on crossing an integer orb threshold. */
+  addResolve(amount: number) {
+    if (amount <= 0) return;
+    const prevOrbs = Math.floor(this.resolve + 1e-4);
+    this.resolve = clamp(this.resolve + amount, 0, this.maxResolve);
+    const nextOrbs = Math.floor(this.resolve + 1e-4);
+    if (nextOrbs > prevOrbs) {
+      this.game.audio.resolveGain();
+    }
+  }
+
+  canResolveHeal(): boolean {
+    return this.resolve >= 1.0 && this.health < 99.5 && this.resolveHealCD <= 0;
+  }
+
+  /** Spirit / Force Breath Heal (H / D-Pad Down, costs 1 Resolve): +45 HP + emerald-cyan Force pulse. */
+  triggerResolveHeal(): boolean {
+    if (!this.canResolveHeal() || this.dead) return false;
+    this.resolve = Math.max(0, this.resolve - 1.0);
+    this.resolveHealCD = 0.75;
+    this.health = Math.min(100, this.health + 45);
+    this.force = Math.min(100, this.force + 20);
+    const mid = this.pos.clone().setY(this.pos.y + 1.1);
+    this.game.fx.burst(mid, 0x58ffb8, 38, 7.5, { life: 0.48, gravity: -3 });
+    this.game.fx.burst(mid, 0x70f0ff, 22, 5.5, { life: 0.42, gravity: -2 });
+    this.triggerDodgeRing(0x58ffb8);
+    this.game.hud.flare('#66ffb8', 0.56, 0.5, 0.48, 0.34);
+    this.game.audio.resolveHeal();
+    this.game.input.rumble(120, 0.35, 0.45);
+    this.game.hud.flashCombatBanner('FORCE BREATH +45 HP', '#66f0a8');
+    return true;
+  }
+
+  /** Heavenly Strike (R / G / LB+RB, costs 1 Resolve): unstoppable golden-violet lightning iaido dash-slash! */
+  triggerHeavenlyStrike(): boolean {
+    if (this.dead || this.saberLocked || this.resolve < 1.0 || this.heavenlyStrikeCD > 0) return false;
+    const sab = this.avatar.saber;
+    if (!sab.on) this.avatar.setSaberOn(true, this.game.audio, this.pos);
+    this.resolve = Math.max(0, this.resolve - 1.0);
+    this.heavenlyStrikeCD = 0.9;
+    this.perfectRiposteWindow = 0;
+    this.perfectDodgeCounterWindow = 0;
+
+    const mv = this.game.input.move();
+    const target = this.findArkhamTarget(mv.x, mv.y);
+    if (target) {
+      const toE = _d.copy(target.pos).sub(this.pos);
+      if (toE.lengthSq() > 0.04) this.yaw = Math.atan2(toE.x, toE.z);
+      this.arkhamTarget = target;
+      this.arkhamDashT = clamp((toE.length() - 1.1) / 28, 0.08, 0.22);
+    }
+    const f = this.forward;
+    this.vel.x = f.x * 24;
+    this.vel.z = f.z * 24;
+
+    this.swing = {
+      u: new THREE.Vector3(0.92, -0.36, 0).normalize(),
+      t: 0,
+      dur: 0.46,
+      dmg: 112,
+      staggerDmg: 95,
+      stanceId: this.stance,
+      kind: 'heavenly_strike',
+      arc: 'iaido_dash',
+      weight: 'heavy',
+      unblockable: true,
+      hit: new Set(),
+      chain: 2,
+      name: 'heavenly strike',
+      lungeDone: true,
+      whooshed: true,
+      spinFinisher: true,
+      bodyDip: 0.28,
+      bodyLeanX: -0.18,
+      bodyLeanZ: 0.40,
+      lungeStride: 1.0,
+    };
+
+    const mid = this.pos.clone().setY(this.pos.y + 1.15);
+    this.triggerGlintFlash(mid, 0.34);
+    this.triggerDodgeRing(0xffe068);
+    this.game.fx.burst(mid, 0xffe468, 46, 11, { life: 0.44, gravity: 0 });
+    this.game.fx.burst(mid, 0xc870ff, 34, 9.5, { life: 0.40, gravity: 0 });
+    this.game.fx.flash(mid, 0xfff4c0, 1.5, 0.20);
+    this.game.hud.flare('#ffe478', 0.78, 0.5, 0.48, 0.38);
+    this.game.audio.heavenlyStrike(mid);
+    this.game.triggerSlowMo(0.24, 0.26);
+    this.game.cam.shake(0.55);
+    this.game.input.rumble(210, 0.85, 0.95);
+    this.game.hud.flashCombatBanner('HEAVENLY STRIKE!', '#ffe478');
+    return true;
+  }
+
+  /** Called whenever a ground enemy falls: grant +0.35 Resolve & trigger Zanshin blade-flick if group cleared! */
+  onEnemyDefeated(_at: THREE.Vector3) {
+    this.addResolve(0.35);
+    let otherNear = false;
     for (const e of this.game.enemies.ground) {
-      if (!e.alive || e.kind !== 'duelist') continue;
-      const dx = e.pos.x - this.pos.x, dz = e.pos.z - this.pos.z;
-      const d = Math.hypot(dx, dz);
-      if (d > 8.5 || Math.abs(e.pos.y - this.pos.y) > 3.5) continue;
-      const dot = d > 0.3 ? (dx * fx + dz * fz) / d : 1;
-      if (dot < -0.2 && d > 2.5) continue; // behind the camera: not visible
-      const score = d - dot * 2.5;
-      if (score < bestScore) { bestScore = score; best = e; }
-    }
-    return best;
-  }
-
-  /**
-   * Integrate mouse deltas into the 2D guard vector (unit circle, deadzone 0.24) and resolve the
-   * 3-wedge guard with angular hysteresis. Overshoot is clamped to the rim, so a flick in the
-   * opposite direction immediately travels back across without bouncing.
-   */
-  private updateGuardVector(mdx: number, mdy: number, dt: number) {
-    const moved = mdx !== 0 || mdy !== 0;
-    if (moved) {
-      this.guardIdleT = 0;
-      this.guardVecX += mdx * GUARD_MOUSE_SENS;
-      this.guardVecY -= mdy * GUARD_MOUSE_SENS;
-      const r = Math.hypot(this.guardVecX, this.guardVecY);
-      if (r > 1) {
-        this.guardVecX /= r;
-        this.guardVecY /= r;
+      if (!e.alive) continue;
+      if (e.pos.distanceToSquared(this.pos) < 11 * 11) {
+        otherNear = true;
+        break;
       }
-    } else {
-      this.guardIdleT += dt;
     }
-    const r = Math.hypot(this.guardVecX, this.guardVecY);
-    if (r >= GUARD_DEADZONE) {
-      const ang = Math.atan2(this.guardVecY, this.guardVecX);
-      const want = guardDirFromAngle(ang, this.guardDir);
-      if (want !== this.guardDir) this.setGuardDir(want, true);
-    }
-    // Once the wrist settles, glide the vector back to the active wedge's rest point so slow
-    // sensor drift never creeps across a wedge boundary
-    if (!moved && this.guardIdleT > 0.12) {
-      const c = GUARD_WEDGE_CENTER[this.guardDir];
-      const k = 1 - Math.exp(-6 * dt);
-      this.guardVecX += (c[0] * GUARD_REST_R - this.guardVecX) * k;
-      this.guardVecY += (c[1] * GUARD_REST_R - this.guardVecY) * k;
+    if (!otherNear && this.saberOn) {
+      this.zanshinT = 0.88;
+      this.game.triggerSlowMo(0.22, 0.36);
     }
   }
 
-  /** Returns the active lock-on target or nearest live Duelist within melee dueling range. */
+  private triggerGlintFlash(at: THREE.Vector3, dur = 0.30) {
+    this.glintFlashSpr.position.copy(at);
+    this.glintFlashSpr.visible = true;
+    this.glintFlashT = dur;
+    this.glintFlashDur = dur;
+  }
+
+  private triggerDodgeRing(hexColor: number) {
+    this.dodgeRingMesh.position.set(this.pos.x, this.pos.y + 0.14, this.pos.z);
+    (this.dodgeRingMesh.material as THREE.MeshBasicMaterial).color.setHex(hexColor);
+    this.dodgeRingMesh.scale.setScalar(0.55);
+    this.dodgeRingMesh.visible = true;
+    this.dodgeRingT = 0.34;
+  }
+
+  /** Returns the active lock-on target or nearest live Duelist / attacking enemy within melee range. */
   getActiveDuelTarget(): GroundEnemy | null {
     if (this.lockTarget && this.lockTarget.alive) return this.lockTarget;
-    if (this.softLockTarget && this.softLockTarget.alive) return this.softLockTarget;
     let best: GroundEnemy | null = null;
-    let bestD = 14.5;
+    let bestD = 16.0;
     for (const e of this.game.enemies.ground) {
-      if (!e.alive || e.kind !== 'duelist') continue;
+      if (!e.alive) continue;
+      if (e.attackTelegraph) {
+        const d = e.pos.distanceTo(this.pos);
+        if (d < 12.0) return e;
+      }
+      if (e.kind !== 'duelist') continue;
       const d = e.pos.distanceTo(this.pos);
       if (d < bestD) { bestD = d; best = e; }
     }
     return best;
   }
 
-  /** True if the player blocks an incoming melee/ranged attack from `from`. */
+  /** True if the player blocks an incoming melee/ranged attack from `from`. Moon Stance covers 360 deg! */
   isBlocking(from: THREE.Vector3): boolean {
     if (this.mode !== 'foot' || this.dead || this.isRolling || !this.saberOn || this.avatar.saber.extended < 0.85) return false;
     if (this.swing && this.swing.kind !== 'normal' && this.swing.kind !== 'heavy') return false;
-    if (this.swing && this.swing.t / this.swing.dur < 0.78) return false;
+    if (this.swing && this.swing.t / this.swing.dur < 0.72) return false;
+    // Moon Stance (Form VII Vaapad-Djem So): 360-deg simultaneous multi-bolt deflection arc!
+    if (this.stance === 3 && this.blockHeld) return true;
     _d.copy(from).sub(this.pos); _d.y = 0;
     if (_d.lengthSq() < 1e-6) return true;
     _d.normalize();
     const c = _d.dot(this.forward);
-    return c > (this.blockHeld ? -0.4 : 0.2);
+    return c > (this.blockHeld ? -0.45 : 0.20);
   }
 
-  /** Perfect parry window: manual block tapped within 0.24 s of impact. */
+  /** Ghost of Tsushima Perfect Parry window: manual block tapped within 0.15s before impact. */
   isPerfectParry(): boolean {
-    return this.blockHeld && (this.game.time - this.blockStartTime) < 0.24;
+    return this.blockHeld && (performance.now() * 0.001 - this.blockRealStart) <= 0.15;
+  }
+
+  /** Ghost of Tsushima Standard Parry window: manual block tapped within 0.32s before impact. */
+  isTimedParry(): boolean {
+    return this.blockHeld && (performance.now() * 0.001 - this.blockRealStart) <= 0.32;
+  }
+
+  private triggerPerfectDodge(attacker?: GroundEnemy | null) {
+    this.evadeT = Math.max(this.evadeT, 0.24);
+    this.perfectDodgeCounterWindow = 1.0;
+    this.riposteTarget = attacker ?? null;
+    this.addResolve(1.0);
+    this.force = Math.min(100, this.force + 22);
+    const mid = this.pos.clone().setY(this.pos.y + 1.15);
+    this.triggerGlintFlash(mid, 0.30);
+    this.triggerDodgeRing(0x6ef4ff);
+    this.game.fx.burst(mid, 0x68f0ff, 36, 8.2, { life: 0.40, gravity: 0 });
+    this.game.fx.burst(mid, 0xffe478, 20, 6.2, { life: 0.34, gravity: 0 });
+    this.game.hud.flare('#68f4ff', 0.68, 0.5, 0.48, 0.32);
+    this.game.audio.perfectDodgeWhoosh(mid);
+    this.game.triggerSlowMo(0.32, 0.20);
+    this.game.cam.shake(0.30);
+    this.game.input.rumble(145, 0.60, 0.72);
+    this.game.hud.flashCombatBanner('PERFECT DODGE!', '#68f0ff');
+    // Agile sidestep flank around the attacker
+    if (attacker && attacker.alive) {
+      const toA = _d.copy(attacker.pos).sub(this.pos).setY(0);
+      if (toA.lengthSq() > 0.01) {
+        toA.normalize();
+        this.yaw = Math.atan2(toA.x, toA.z);
+        this.evadeDir.set(-toA.z, 0, toA.x).normalize();
+      }
+      attacker.onPerfectDodged?.();
+    }
   }
 
   /**
-   * Resolve a For Honor 3-direction melee strike from an enemy Duelist:
-   * - Matching sector within 0.24 s -> 'parry' (even against unblockables!)
-   * - Matching sector while holding block -> 'block' (clean clash)
-   * - Wrong guard sector while holding block -> 'chip' (leaks chip & posture damage)
-   * - Unblocked or unblockable (not parried) -> 'hit'
+   * Resolve an incoming Ghost of Tsushima Blue Glint (parryable) or Red Glint (unblockable) melee strike.
    */
   resolveIncomingStrike(
     from: THREE.Vector3,
     dmg: number,
-    incomingDir: GuardDir,
-    unblockable = false,
-  ): 'parry' | 'block' | 'chip' | 'hit' {
-    if (this.dead || this.isRolling) return 'hit';
+    glint: 'blue' | 'red' = 'blue',
+    attacker?: GroundEnemy,
+  ): 'perfect_parry' | 'parry' | 'perfect_dodge' | 'dodge' | 'block' | 'hit' {
+    if (this.dead) return 'hit';
+    const nowReal = performance.now() * 0.001;
+    const evadeAge = nowReal - this.evadeRealStart;
+
+    // 1. Perfect Dodge (works on BOTH Red Glint unblockables and Blue Glint strikes within 0.22s!)
+    if (this.evadeT > 0 && evadeAge <= 0.22) {
+      this.triggerPerfectDodge(attacker);
+      return 'perfect_dodge';
+    }
+    if (this.isRolling) {
+      return 'dodge';
+    }
+
+    // 2. Red Glint: Unblockable -- cannot be blocked or parried!
+    if (glint === 'red') {
+      this.takeDamage(dmg);
+      return 'hit';
+    }
+
+    // 3. Wind Stance Heavy Wind-up Auto-Parry vs spinning double-blade / polearm strikes!
+    if (
+      this.stance === 2 &&
+      this.swing?.windAutoParry &&
+      this.swing.t <= this.swing.dur * 0.44 &&
+      attacker?.isDoubleBlade
+    ) {
+      const mid = this.pos.clone().setY(this.pos.y + 1.25).addScaledVector(this.forward, 0.8);
+      this.addResolve(0.5);
+      this.force = Math.min(100, this.force + 18);
+      this.game.fx.burst(mid, 0x66f0a8, 42, 8.8, { life: 0.42 });
+      this.game.fx.flash(mid, 0xffffff, 1.2, 0.16);
+      this.game.audio.parryChime(mid);
+      this.game.audio.clash(mid);
+      this.game.hitStop(0.055);
+      this.game.cam.shake(0.36);
+      this.game.hud.flashCombatBanner('WIND AUTO-PARRY!', '#66f0a8');
+      return 'parry';
+    }
+
+    // 4. Blue Glint Block / Parry / Perfect Parry
     const canBlock = this.isBlocking(from);
     if (!canBlock) {
       this.takeDamage(dmg);
       return 'hit';
     }
-    const matchingDir = this.guardDir === incomingDir;
-    const timedParry = this.isPerfectParry() && matchingDir;
-    if (timedParry) {
-      this.onBlocked(true);
+    const mid = this.pos.clone().setY(this.pos.y + 1.25).addScaledVector(this.forward, 0.75);
+    if (this.isPerfectParry()) {
+      this.autoBlock = 1;
+      this.addResolve(1.0);
+      this.force = Math.min(100, this.force + 25);
+      if (this.isVaapad) this.vaapadResonance = Math.min(100, this.vaapadResonance + 30);
+      this.perfectRiposteWindow = 1.1;
+      this.riposteTarget = attacker ?? null;
+      this.triggerGlintFlash(mid, 0.34);
+      this.game.fx.burst(mid, 0xfff0a0, 74, 10.5, { life: 0.50 });
+      this.game.fx.burst(mid, 0x80f8ff, 34, 8.5, { life: 0.42 });
+      this.game.fx.flash(mid, 0xffffff, 1.65, 0.22);
+      this.game.hud.flare('#ffe888', 0.82, 0.5, 0.48, 0.38);
+      this.game.audio.perfectParryChime(mid);
+      this.game.audio.clash(mid);
+      this.game.triggerSlowMo(0.28, 0.22);
+      this.game.cam.shake(0.54);
+      this.game.input.rumble(185, 0.82, 0.92);
+      this.game.hud.flashCombatBanner('PERFECT PARRY!', '#ffe478');
+      return 'perfect_parry';
+    }
+    if (this.isTimedParry()) {
+      this.autoBlock = 1;
+      this.addResolve(0.4);
+      this.force = Math.min(100, this.force + 18);
+      if (this.isVaapad) this.vaapadResonance = Math.min(100, this.vaapadResonance + 18);
+      this.game.fx.burst(mid, 0x90ffff, 52, 9.0, { life: 0.44 });
+      this.game.fx.flash(mid, 0xffffff, 1.25, 0.16);
+      this.game.hud.flare('#7ef4ff', 0.62, 0.5, 0.48, 0.30);
+      this.game.audio.parryChime(mid);
+      this.game.audio.clash(mid);
+      this.game.hitStop(0.056);
+      this.game.cam.shake(0.38);
+      this.game.input.rumble(135, 0.65, 0.72);
+      this.game.hud.flashCombatBanner('PARRY!', '#58e0ff');
       return 'parry';
     }
-    if (unblockable) {
-      this.takeDamage(dmg);
-      return 'hit';
-    }
-    if (matchingDir) {
-      this.force = Math.max(0, this.force - 8);
-      this.onBlocked(false);
-      return 'block';
-    }
-    // Wrong guard direction still leaks chip & Force posture damage
-    this.autoBlock = 0.75;
-    this.force = Math.max(0, this.force - 18);
-    this.takeDamage(Math.max(4, Math.round(dmg * 0.42)));
-    return 'chip';
+    this.force = Math.max(0, this.force - 8);
+    this.onBlocked(false);
+    return 'block';
   }
 
   onBlocked(perfect = false) {
     this.autoBlock = 1;
     if (perfect) {
-      this.force = Math.min(100, this.force + 22);
+      this.addResolve(0.4);
+      this.force = Math.min(100, this.force + 20);
       if (this.isVaapad) {
-        this.vaapadResonance = Math.min(100, this.vaapadResonance + 26);
+        this.vaapadResonance = Math.min(100, this.vaapadResonance + 22);
       }
-      this.game.hitStop(0.068);
-      this.game.cam.shake(0.48);
-      this.game.input.rumble(155, 0.75, 0.85);
-      this.game.hud.toast('TIMED PARRY!', '#7fffff');
+      this.game.hitStop(0.055);
+      this.game.cam.shake(0.42);
+      this.game.input.rumble(140, 0.68, 0.78);
+      this.game.hud.flashCombatBanner('DEFLECT PARRY!', '#58e0ff');
     } else {
       if (this.isVaapad) {
-        this.vaapadResonance = Math.min(100, this.vaapadResonance + 8);
+        this.vaapadResonance = Math.min(100, this.vaapadResonance + 10);
       }
-      this.game.hitStop(0.03);
-      this.game.cam.shake(0.22);
-      this.game.input.rumble(80, 0.4, 0.4);
+      this.game.hitStop(0.028);
+      this.game.cam.shake(0.20);
+      this.game.input.rumble(75, 0.36, 0.38);
     }
   }
 
@@ -545,17 +701,36 @@ export class Player {
     if (best) this.game.hud.toast('Locked onto target', '#ffd84f');
   }
 
+  setStance(id: number) {
+    if (this.saberLocked) return;
+    const next = ((id % STANCES.length) + STANCES.length) % STANCES.length;
+    const sab = this.avatar.saber;
+    if (!sab.on) {
+      this.avatar.setSaberOn(true, this.game.audio, this.pos);
+    }
+    this.stance = next;
+    this.chain = 0;
+    this.wrongStancePulseT = 0;
+    this.game.audio.stanceSwitch(next);
+    this.game.input.rumble(55, 0.22, 0.18);
+    const st = STANCES[next];
+    this.game.hud.toast(`${st.name} (${st.form})`, st.color);
+  }
+
   cycleStance(dir = 1) {
+    this.setStance(this.stance + dir);
+  }
+
+  toggleStaffMode() {
     if (this.saberLocked) return;
     const sab = this.avatar.saber;
     if (!sab.on) {
       this.avatar.setSaberOn(true, this.game.audio, this.pos);
     }
-    this.stance = (this.stance + dir + STANCES.length) % STANCES.length;
-    sab.staffMode = !!STANCES[this.stance].isStaff;
+    sab.staffMode = !sab.staffMode;
     this.game.audio.saberOn(this.pos);
-    this.game.input.rumble(65, 0.25, 0.2);
-    this.game.hud.toast(sab.staffMode ? 'Dual-Blade Lightsaber Staff!' : `${STANCES[this.stance].name} stance`, STANCES[this.stance].color);
+    this.game.input.rumble(65, 0.25, 0.22);
+    this.game.hud.toast(sab.staffMode ? 'Dual-Blade Staff Active!' : 'Single Blade Active', STANCES[this.stance].color);
   }
 
   cycleForcePower(dir = 1) {
@@ -612,41 +787,68 @@ export class Player {
       this.swing = null;
       this.saberThrow = null;
       this.blockHeld = false;
+      this.stanceWheelOpen = false;
     }
 
-    // Ignite / holster blade: KeyT, Digit1, or D-pad Right (Digit1 becomes LEFT guard while dueling)
-    const duelContext = sab.on && !!this.getActiveDuelTarget();
-    if (!this.saberLocked && (inp.pressed('KeyT') || (inp.pressed('Digit1') && !duelContext) || inp.padPressed(PAD.RIGHT))) {
+    // Live Ghost of Tsushima counter-stance recommendation
+    const rec = getRecommendedStance(this.pos, this.game.enemies.ground, this.lockTarget);
+    this.recommendedStance = rec.stance;
+    this.recommendedTarget = rec.target;
+    this.recommendedReason = rec.reason;
+
+    const mv = inp.move();
+    const nearVehicle = this.game.hasNearbyInteractable();
+    const selectedPower = FORCE_POWERS[this.forcePower].id;
+
+    // Ignite / holster blade: KeyT or D-pad Right
+    if (!this.saberLocked && (inp.pressed('KeyT') || inp.padPressed(PAD.RIGHT))) {
       this.avatar.setSaberOn(!sab.on, this.game.audio, this.pos);
       this.game.input.rumble(70, 0.25, 0.2);
       this.game.hud.toast(sab.on ? `Blade ignited (${STANCES[this.stance].name})` : 'Blade holstered', sab.on ? STANCES[this.stance].color : '#ffffff');
       this.game.research.log('blade_toggle', { on: sab.on });
     }
 
-    // Direct stance hotkeys: Digit5 = Vaapad (Form VII); Mouse Wheel / D-pad Up cycles all 5 stances
+    // Dual-Blade Staff independent weapon toggle: KeyU or D-pad Left (works across ALL 4 stances!)
+    if (!this.saberLocked && (inp.pressed('KeyU') || inp.padPressed(PAD.LEFT))) {
+      this.toggleStaffMode();
+    }
+
+    // Ghost of Tsushima Slow-Mo Stance Wheel: Hold Alt (PC) OR Hold RT/R2 with blade lit (when not holding Grip/Lightning/Flash)
+    const kbStanceWheel = !this.saberLocked && sab.on && (inp.down('AltLeft') || inp.down('AltRight'));
+    const padCanWheel =
+      !this.saberLocked &&
+      sab.on &&
+      inp.pad.rt > 0.55 &&
+      !this.gripTarget &&
+      !this.forceLightningActive &&
+      !this.flashActive &&
+      selectedPower !== 'grab' &&
+      selectedPower !== 'lightning' &&
+      selectedPower !== 'speed';
+    this.stanceWheelOpen = kbStanceWheel || padCanWheel;
+
+    // Direct 4-Stance Hotkeys: 1=Stone, 2=Water, 3=Wind, 4=Moon | Mouse Wheel / D-pad Up cycle | RT + A/B/X/Y
+    let wheelPickedPad = false;
     if (!this.saberLocked) {
-      if (inp.pressed('Digit5')) {
-        if (!sab.on) this.avatar.setSaberOn(true, this.game.audio, this.pos);
-        this.stance = 4;
-        sab.staffMode = false;
-        this.game.audio.saberOn(this.pos);
-        this.game.hud.toast('Vaapad (Form VII) stance', STANCES[4].color);
-      } else if (inp.wheel !== 0 && !this.isMouseGuardActive()) {
+      if (inp.pressed('Digit1')) this.setStance(0);
+      else if (inp.pressed('Digit2')) this.setStance(1);
+      else if (inp.pressed('Digit3')) this.setStance(2);
+      else if (inp.pressed('Digit4')) this.setStance(3);
+      else if (sab.on && inp.wheel !== 0) {
         this.cycleStance(inp.wheel > 0 ? 1 : -1);
       } else if (inp.padPressed(PAD.UP)) {
         this.cycleStance(1);
       }
-      // Quick toggle Dual-Blade Staff on KeyU or D-pad Left
-      if (inp.pressed('KeyU') || inp.padPressed(PAD.LEFT)) {
-        if (!sab.on) this.avatar.setSaberOn(true, this.game.audio, this.pos);
-        if (STANCES[this.stance].isStaff) { this.stance = 4; sab.staffMode = false; }
-        else { this.stance = 3; sab.staffMode = true; }
-        this.game.audio.saberOn(this.pos);
-        this.game.hud.toast(sab.staffMode ? 'Dual-Blade Lightsaber Staff!' : 'Single Blade (Vaapad)', STANCES[this.stance].color);
+      if (padCanWheel) {
+        // Tsushima Diamond layout: A=Stone (bottom), B=Water (right), X=Wind (left), Y=Moon (top)
+        if (inp.padPressed(PAD.A)) { this.setStance(0); wheelPickedPad = true; }
+        else if (inp.padPressed(PAD.B)) { this.setStance(1); wheelPickedPad = true; }
+        else if (inp.padPressed(PAD.X)) { this.setStance(2); wheelPickedPad = true; }
+        else if (inp.padPressed(PAD.Y)) { this.setStance(3); wheelPickedPad = true; }
       }
     }
 
-    // Lock-on: Tab OR Right-Stick Click (R3) when enemies are nearby (falls back to stance cycle if no enemies)
+    // Lock-on: Tab OR Right-Stick Click (R3)
     if (inp.pressed('Tab')) {
       this.toggleLockOn();
     } else if (inp.padPressed(PAD.R3)) {
@@ -657,95 +859,43 @@ export class Player {
       }
     }
 
-    // ---- For Honor 2D Mouse Guard Vector ('top' | 'left' | 'right') ----
-    this.guardShiftT += dt;
-    const rmbDown = inp.mouseDown(2);
-    if (rmbDown && !this.rmbPrevDown && sab.on && !(this.lockTarget && this.lockTarget.alive)) {
-      // Pressing RMB in melee soft-locks the nearest visible duelist (camera frames them)
-      this.softLockTarget = this.findSoftLockDuelist();
-    }
-    if (!rmbDown) this.softLockTarget = null;
-    this.rmbPrevDown = rmbDown;
-    if (this.softLockTarget && (!this.softLockTarget.alive || this.softLockTarget.pos.distanceTo(this.pos) > 16)) {
-      this.softLockTarget = null;
-    }
-    const duelTarget = this.getActiveDuelTarget();
-    const isLocked = !!(this.lockTarget && this.lockTarget.alive);
-    const mouseGuard = this.isMouseGuardActive();
-    this.mouseGuardActive = mouseGuard;
-    if (sab.on) {
-      const dueling = isLocked || !!duelTarget || mouseGuard;
-      // Instant shortcuts: 1 = Left, 2 = Top, 3 = Right (+ I/J/L anytime, Arrows while dueling)
-      if (inp.pressed('KeyI') || (dueling && (inp.pressed('ArrowUp') || inp.pressed('Digit2')))) {
-        this.setGuardDir('top');
-      } else if (inp.pressed('KeyJ') || (dueling && (inp.pressed('ArrowLeft') || inp.pressed('Digit1')))) {
-        this.setGuardDir('left');
-      } else if (inp.pressed('KeyL') || (dueling && (inp.pressed('ArrowRight') || inp.pressed('Digit3')))) {
-        this.setGuardDir('right');
-      } else if (mouseGuard && inp.wheel !== 0) {
-        // Wheel while guarding: step the guard clockwise (up) / counter-clockwise (down)
-        const order: GuardDir[] = ['left', 'top', 'right'];
-        const idx = order.indexOf(this.guardDir);
-        this.setGuardDir(order[(idx + (inp.wheel > 0 ? 1 : 2)) % 3]);
-      }
-      // Mouse deltas -> guard vector (camera mouse-look is suspended & auto-tracks the duelist)
-      if (mouseGuard) {
-        this.updateGuardVector(inp.mouseDX, inp.mouseDY, dt);
-      } else {
-        this.updateGuardVector(0, 0, dt);
-      }
-      // Gamepad Right Stick flicks while locked-on
-      if (isLocked && inp.pad.connected) {
-        const rm = Math.hypot(inp.pad.rx, inp.pad.ry);
-        if (rm > 0.56) {
-          if (inp.pad.ry < -0.45 && Math.abs(inp.pad.ry) >= Math.abs(inp.pad.rx) * 0.65) {
-            this.setGuardDir('top');
-          } else if (inp.pad.rx < 0) {
-            this.setGuardDir('left');
-          } else {
-            this.setGuardDir('right');
-          }
-        }
-      }
-    }
-
-    // Choose Force Power: Q & E (Keyboard) / L1 (LB) & R1 (RB when not locked-on dueling)
-    if (inp.pressed('KeyQ') || inp.padPressed(PAD.LB)) {
-      this.cycleForcePower(-1);
-    } else if (inp.pressed('KeyE') || (inp.padPressed(PAD.RB) && !(isLocked && sab.on))) {
-      this.cycleForcePower(1);
-    }
-
-    // Activate selected Force Power: F (when not right next to a vehicle/bench/holocron) / V / DualShock R2 (RT)
-    const mv = inp.move();
-    const standing = Math.hypot(mv.x, mv.y) < 0.35;
-    const nearVehicle = this.game.hasNearbyInteractable();
-    const forceKeyPressed = (!nearVehicle && inp.pressed('KeyF')) || inp.pressed('KeyV') || inp.rtPressed(0.45);
-    const forceKeyHeld = (!nearVehicle && inp.down('KeyF')) || inp.down('KeyV') || inp.pad.rt > 0.45;
-    const selectedPower = FORCE_POWERS[this.forcePower].id;
-
-    // Guard Break Shove: Middle Click OR KeyG OR Gamepad Circle (when locked on & standing)
-    const canGuardShove = sab.on && this.grounded && !this.swimming && !this.isRolling && !this.gripTarget && !this.saberThrow && this.shoveCD <= 0;
-    const shoveEnemyNear = !!(duelTarget && duelTarget.pos.distanceTo(this.pos) < 5.0);
-    const padShove = isLocked && standing && inp.padPressed(PAD.B);
-    const midClickShove = (isLocked || shoveEnemyNear) && inp.mousePressed(1);
-    const keyGShove = (isLocked || shoveEnemyNear) && inp.pressed('KeyG');
-
-    if (canGuardShove && (padShove || midClickShove || keyGShove)) {
-      this.startSwing('shove');
-    } else if (inp.pressed('KeyG')) {
-      // Legacy Force Push when not in melee shove range
+    // Resolve Techniques:
+    // 1. Heavenly Strike: KeyR / KeyG (when saber lit & >= 1 Resolve) OR LB + RB together on Gamepad
+    const padHeavenly = sab.on && inp.padDown(PAD.LB) && inp.padPressed(PAD.RB) || (sab.on && inp.padDown(PAD.RB) && inp.padPressed(PAD.LB));
+    const kbHeavenly = sab.on && (inp.pressed('KeyR') || (inp.pressed('KeyG') && this.resolve >= 1.0 && !this.isRolling));
+    if ((padHeavenly || kbHeavenly) && this.resolve >= 1.0 && !this.isRolling && !this.gripTarget && !this.saberThrow) {
+      this.triggerHeavenlyStrike();
+    } else if (inp.pressed('KeyG') && !this.isRolling) {
+      // Fallback Force Push when out of Resolve or saber holstered
       this.forcePush();
     }
+
+    // 2. Force Breath Heal: KeyH (when saber lit & injured) OR D-Pad Down on Gamepad (costs 1 Resolve, +45 HP)
+    if (sab.on && (inp.pressed('KeyH') || inp.padPressed(PAD.DOWN)) && this.canResolveHeal()) {
+      this.triggerResolveHeal();
+    }
+
+    // Choose Force Power: Q & E (Keyboard) / LB & RB (Gamepad when not pressing LB+RB combo)
+    if (!padHeavenly) {
+      if (inp.pressed('KeyQ') || (inp.padPressed(PAD.LB) && !inp.padDown(PAD.RB))) {
+        this.cycleForcePower(-1);
+      } else if (inp.pressed('KeyE') || (inp.padPressed(PAD.RB) && !inp.padDown(PAD.LB))) {
+        this.cycleForcePower(1);
+      }
+    }
+
+    // Activate selected Force Power: F (when not next to interactable) / V / DualShock R2 (RT when not picking stance)
+    const forceKeyPressed = (!nearVehicle && inp.pressed('KeyF')) || inp.pressed('KeyV') || (!padCanWheel && inp.rtPressed(0.45));
+    const forceKeyHeld = (!nearVehicle && inp.down('KeyF')) || inp.down('KeyV') || (!padCanWheel && inp.pad.rt > 0.45);
 
     // 1. Force Push (instant blast on press when selected)
     if (selectedPower === 'push' && forceKeyPressed && !this.isRolling) {
       this.forcePush();
     }
 
-    // 2. Force Grab (Telekinesis drag-and-drop: hold F / V / R2 when Force Grab is selected, or MMB when not shoving)
-    const wantGrip = !this.isRolling && !this.dead && !this.saberThrow && !(this.swing?.kind === 'shove') && (
-      (inp.mouseDown(1) && !isLocked && !shoveEnemyNear) || (selectedPower === 'grab' && forceKeyHeld)
+    // 2. Force Grab (Telekinesis drag-and-drop: hold F / V / R2 when Force Grab is selected, or MMB)
+    const wantGrip = !this.isRolling && !this.dead && !this.saberThrow && (
+      inp.mouseDown(1) || (selectedPower === 'grab' && forceKeyHeld)
     );
     if (wantGrip && !this.gripHeld) {
       this.tryStartForceGrip();
@@ -790,8 +940,8 @@ export class Player {
       this.game.input.rumble(110, 0.4, 0.55);
     }
 
-    // Fallen Order Evade: single tap C / Circle (when not performing locked-on standing Guard Break Shove)
-    const evadeBtn = inp.pressed('KeyC') || inp.pressed('AltLeft') || (inp.padPressed(PAD.B) && !padShove);
+    // Ghost of Tsushima Evade / Perfect Dodge / Roll: single tap C / Circle (double-tap rolls!)
+    const evadeBtn = inp.pressed('KeyC') || (!padCanWheel && !wheelPickedPad && inp.padPressed(PAD.B));
     if (evadeBtn && this.grounded && !this.swimming && !this.isRolling) {
       const doubleTap = (this.game.time - this.lastEvadeTapT) < 0.44;
       this.lastEvadeTapT = this.game.time;
@@ -802,14 +952,15 @@ export class Player {
       }
     }
 
-    if (inp.pressed('Space') || inp.padPressed(PAD.A)) this.jumpQueued = true;
+    if (inp.pressed('Space') || (!padCanWheel && !wheelPickedPad && inp.padPressed(PAD.A))) this.jumpQueued = true;
 
-    // Right Mouse / DualShock L2 (LT): Directional Saber Block & Timed Parry
+    // Right Mouse / DualShock L2 (LT): Ghost of Tsushima Block, Blue-Glint Parry & Perfect Parry
     const prevBlock = this.blockHeld;
     this.blockHeld = sab.on && !this.saberThrow && !this.gripTarget && !this.forceLightningActive && (inp.mouseDown(2) || inp.pad.lt > 0.45);
     if (this.blockHeld && !prevBlock) {
       this.blockStartTime = this.game.time;
-      if (this.swing && this.swing.t < this.swing.dur * 0.28) {
+      this.blockRealStart = performance.now() * 0.001;
+      if (this.swing && this.swing.t < this.swing.dur * 0.34) {
         this.swing = null;
         this.queued = false;
       }
@@ -827,15 +978,16 @@ export class Player {
       this.game.input.rumble(110, 0.35, 0.45);
     }
 
-    // ---- Grounded Light Attack & Heavy Attack Controls ----
-    // Heavy Attack: Shift + LMB, OR hold LMB >= 0.24s, OR Gamepad Triangle (when not near interactable) / R1 while locked
+    // ---- Ghost of Tsushima Light Attack & Heavy Stagger Attack Controls ----
+    // Light Attack: LMB tap / Gamepad Square (X)
+    // Heavy Attack: Shift + LMB, OR hold LMB >= 0.22s, OR Gamepad Triangle (Y when not near interactable & not in Stance Wheel)
     const shiftHeld = inp.down('ShiftLeft') || inp.down('ShiftRight');
-    const padHeavyPressed = (!nearVehicle && sab.on && inp.padPressed(PAD.Y)) || (isLocked && sab.on && inp.padPressed(PAD.RB));
-    const padLightPressed = inp.padPressed(PAD.X);
+    const padHeavyPressed = !padCanWheel && !wheelPickedPad && !nearVehicle && sab.on && inp.padPressed(PAD.Y);
+    const padLightPressed = !padCanWheel && !wheelPickedPad && inp.padPressed(PAD.X);
     let fireLight = padLightPressed;
     let fireHeavy = padHeavyPressed;
 
-    if (inp.mousePressed(0)) {
+    if (!kbStanceWheel && inp.mousePressed(0)) {
       if (shiftHeld) {
         fireHeavy = true;
         this.lmbCharging = false;
@@ -849,7 +1001,7 @@ export class Player {
     }
     if (this.lmbCharging && inp.mouseDown(0)) {
       this.lmbHoldT += dt;
-      if (this.lmbHoldT >= 0.24 && !this.lmbFiredHeavy) {
+      if (this.lmbHoldT >= 0.22 && !this.lmbFiredHeavy) {
         fireHeavy = true;
         this.lmbFiredHeavy = true;
         this.lmbCharging = false;
@@ -864,8 +1016,8 @@ export class Player {
       this.lmbFiredHeavy = false;
     }
 
-    this.attackHeld = inp.padDown(PAD.X);
-    const freshBlockTap = this.blockHeld && (this.game.time - this.blockStartTime) < 0.16;
+    this.attackHeld = !padCanWheel && inp.padDown(PAD.X);
+    const freshBlockTap = this.blockHeld && (performance.now() * 0.001 - this.blockRealStart) < 0.14;
     const spinCombo = freshBlockTap || (inp.mousePressed(2) && (fireLight || fireHeavy));
 
     if ((fireLight || fireHeavy) && !this.isRolling) {
@@ -887,7 +1039,13 @@ export class Player {
           this.avatar.setSaberOn(true, this.game.audio, this.pos);
         }
         const recentForce = (this.game.time - this.lastForceCastT) < 0.95;
-        if (!this.grounded && !this.swimming && !this.swing) {
+        if (this.perfectRiposteWindow > 0 && !this.swing) {
+          this.perfectRiposteWindow = 0;
+          this.startSwing('riposte');
+        } else if (this.perfectDodgeCounterWindow > 0 && !this.swing) {
+          this.perfectDodgeCounterWindow = 0;
+          this.startSwing('dodge_counter');
+        } else if (!this.grounded && !this.swimming && !this.swing) {
           this.startSwing('dfa');
         } else if (this.forceLightningActive || (recentForce && this.lastForceKind === 'lightning')) {
           this.forceLightningActive = false;
@@ -922,8 +1080,19 @@ export class Player {
     if (l > 0.01) { wx /= l; wz /= l; } else { wx = -Math.sin(this.yaw); wz = -Math.cos(this.yaw); }
     this.evadeDir.set(wx, 0, wz);
     this.evadeT = 0.25;
+    this.evadeRealStart = performance.now() * 0.001;
     this.swing = null;
     this.recoverT = 0;
+
+    // Proactive Perfect Dodge check: if an attacking enemy is within 0.22s of impact (Red or Blue Glint), trigger Perfect Dodge!
+    for (const e of this.game.enemies.ground) {
+      if (!e.alive || !e.attackTelegraph) continue;
+      if (e.attackTelegraph.timeToImpact <= 0.22 && e.pos.distanceTo(this.pos) <= 4.8) {
+        this.triggerPerfectDodge(e);
+        return;
+      }
+    }
+
     this.game.fx.burst(this.pos.clone().setY(this.pos.y + 0.9), 0x70e8ff, 10, 4.5, { life: 0.22, gravity: 0 });
     this.game.audio.swing(0.75);
     this.game.input.rumble(45, 0.2, 0.18);
@@ -971,19 +1140,22 @@ export class Player {
     this.game.hud.toast('COMBO: FORCE PULL STRIKE', '#7ef4ff');
   }
 
-  private startSwing(kind: 'normal' | 'heavy' | 'shove' | 'spin' | 'dfa' | 'dash_strike', electricCombo = false) {
+  private startSwing(kind: 'normal' | 'heavy' | 'spin' | 'dfa' | 'dash_strike' | 'riposte' | 'dodge_counter', electricCombo = false) {
     const st = STANCES[this.stance];
     const mv = this.game.input.move();
     if ((kind === 'normal' || kind === 'heavy') && !this.grounded && !this.swimming) kind = 'dfa';
 
-    const target = this.findArkhamTarget(mv.x, mv.y);
+    const preferredTarget = (kind === 'riposte' || kind === 'dodge_counter') && this.riposteTarget?.alive
+      ? this.riposteTarget
+      : this.findArkhamTarget(mv.x, mv.y);
+    const target = preferredTarget;
     if (target) {
       const dist = target.pos.distanceTo(this.pos);
       const toE = _d.copy(target.pos).sub(this.pos);
       if (toE.lengthSq() > 0.09) this.yaw = Math.atan2(toE.x, toE.z);
       if (dist > 1.75 && dist <= 9.8) {
         this.arkhamTarget = target;
-        this.arkhamDashT = clamp((dist - 1.5) / 22, 0.08, 0.26);
+        this.arkhamDashT = clamp((dist - 1.45) / 24, 0.08, 0.24);
         this.game.fx.burst(this.pos.clone().setY(this.pos.y + 0.9), st.hex, 12, 5.5, { life: 0.22, gravity: 0 });
       } else {
         this.arkhamTarget = null;
@@ -994,39 +1166,57 @@ export class Player {
       this.arkhamDashT = 0;
     }
 
-    // Vaapad Form VII Resonance scaling: amplifies speed and damage; Abyss Edge (>85%) pushes ferocity to peak
+    // Moon/Vaapad Form VII Resonance scaling
     const vaapadFrac = this.isVaapad ? clamp(this.vaapadResonance / 100, 0, 1) : 0;
-    const speedMul = this.isVaapad ? (1 / (1 + vaapadFrac * 0.22 + (this.inAbyssEdge ? 0.12 : 0))) : 1.0;
-    const dmgMul = this.isVaapad ? (1 + vaapadFrac * 0.30 + (this.inAbyssEdge ? 0.14 : 0)) : 1.0;
+    const speedMul = this.isVaapad ? (1 / (1 + vaapadFrac * 0.20 + (this.inAbyssEdge ? 0.12 : 0))) : 1.0;
+    const dmgMul = this.isVaapad ? (1 + vaapadFrac * 0.28 + (this.inAbyssEdge ? 0.14 : 0)) : 1.0;
 
-    if (kind === 'shove') {
-      this.shoveCD = 0.72;
+    if (kind === 'riposte' || kind === 'dodge_counter') {
+      const isRiposte = kind === 'riposte';
       const f = this.forward;
-      this.vel.x += f.x * 7.2;
-      this.vel.z += f.z * 7.2;
+      this.vel.x = f.x * 16.5;
+      this.vel.z = f.z * 16.5;
       this.swing = {
-        u: new THREE.Vector3(0, 0, 1),
+        u: new THREE.Vector3(isRiposte ? 0.84 : -0.88, isRiposte ? -0.54 : 0.42, 0).normalize(),
         t: 0,
         dur: 0.36,
-        dmg: 12,
-        kind: 'shove',
-        weight: 'shove',
-        guardDir: this.guardDir,
+        dmg: Math.round((isRiposte ? 96 : 82) * dmgMul),
+        staggerDmg: 85,
+        stanceId: this.stance,
+        kind,
+        arc: isRiposte ? 'slash' : 'reverse',
+        weight: 'heavy',
         unblockable: true,
         hit: new Set(),
-        chain: 0,
-        name: 'guard break shove',
+        chain: 2,
+        name: isRiposte ? 'perfect parry riposte' : 'perfect dodge counter',
         lungeDone: true,
         whooshed: false,
-        bodyDip: 0.16,
-        bodyLeanZ: 0.30,
+        spinFinisher: true,
+        bodyDip: 0.24,
+        bodyLeanX: isRiposte ? 0.14 : -0.18,
+        bodyLeanZ: 0.36,
+        lungeStride: 1.0,
       };
-      this.game.audio.swing(0.76);
-      this.game.input.rumble(80, 0.35, 0.45);
-      this.game.hud.toast('GUARD BREAK SHOVE', '#ffd84f');
+      this.game.audio.swing(isRiposte ? 1.42 : 1.28);
+      this.game.hud.flashCombatBanner(isRiposte ? 'RIPOSTE SLASH!' : 'DODGE COUNTER!', isRiposte ? '#ffe478' : '#68f0ff');
     } else if (kind === 'spin') {
       if (!electricCombo) { this.force = Math.max(0, this.force - 22); this.spinCD = 2.2; }
-      this.swing = { u: new THREE.Vector3(), t: 0, dur: 0.54 * speedMul, dmg: Math.round((electricCombo ? 62 : 46) * dmgMul), kind, hit: new Set(), chain: 0, name: electricCombo ? 'lightning cyclone' : 'spin attack', lungeDone: false, whooshed: false };
+      this.swing = {
+        u: new THREE.Vector3(),
+        t: 0,
+        dur: 0.54 * speedMul,
+        dmg: Math.round((electricCombo ? 62 : 46) * dmgMul),
+        staggerDmg: 38,
+        stanceId: this.stance,
+        kind,
+        aoeRadius: 3.6,
+        hit: new Set(),
+        chain: 0,
+        name: electricCombo ? 'lightning cyclone' : 'spin attack',
+        lungeDone: false,
+        whooshed: false,
+      };
       if (electricCombo) {
         this.game.fx.burst(this.pos.clone().setY(this.pos.y + 1.1), 0x70d8ff, 36, 9, { life: 0.36, gravity: 0 });
         this.game.hud.flare('#70e0ff', 0.58, 0.5, 0.48, 0.30);
@@ -1035,7 +1225,21 @@ export class Player {
       }
     } else if (kind === 'dfa') {
       this.doubleJumpT = 0;
-      this.swing = { u: new THREE.Vector3(0, -1, 0), t: 0, dur: 0.65, dmg: Math.round(76 * dmgMul), kind, hit: new Set(), chain: 0, name: 'air plunge slam', lungeDone: false, whooshed: false };
+      this.swing = {
+        u: new THREE.Vector3(0, -1, 0),
+        t: 0,
+        dur: 0.65,
+        dmg: Math.round(76 * dmgMul),
+        staggerDmg: 68,
+        stanceId: this.stance,
+        kind,
+        unblockable: true,
+        hit: new Set(),
+        chain: 0,
+        name: 'air plunge slam',
+        lungeDone: false,
+        whooshed: false,
+      };
       this.vel.y = Math.min(this.vel.y, -11.5);
       this.vel.x += Math.sin(this.yaw) * 4.5;
       this.vel.z += Math.cos(this.yaw) * 4.5;
@@ -1045,30 +1249,47 @@ export class Player {
       const f = this.forward;
       this.vel.x = f.x * 18.5;
       this.vel.z = f.z * 18.5;
-      this.swing = { u: new THREE.Vector3(0.76, -0.65, 0).normalize(), t: 0, dur: 0.44 * speedMul, dmg: Math.round(st.dmg * 1.48 * dmgMul), kind, hit: new Set(), chain: 2, name: 'force dash strike', lungeDone: true, whooshed: false, spinFinisher: true };
+      this.swing = {
+        u: new THREE.Vector3(0.76, -0.65, 0).normalize(),
+        t: 0,
+        dur: 0.44 * speedMul,
+        dmg: Math.round(st.dmg * 1.48 * dmgMul),
+        staggerDmg: 52,
+        stanceId: this.stance,
+        kind,
+        hit: new Set(),
+        chain: 2,
+        name: 'force dash strike',
+        lungeDone: true,
+        whooshed: false,
+        spinFinisher: true,
+        lungeStride: 0.9,
+      };
       this.game.fx.burst(this.pos.clone().setY(this.pos.y + 1.0), 0x70e8ff, 26, 8, { life: 0.32, gravity: 0 });
       this.game.audio.swing(1.28);
       this.game.hud.toast('COMBO: FORCE DASH STRIKE', '#70e8ff');
     } else {
       const isHeavy = kind === 'heavy';
-      const stepIdx = this.chain % 3;
-      const useGuardSwing = !!(this.lockTarget?.alive || this.getActiveDuelTarget()) || isHeavy;
-      const res = useGuardSwing
-        ? swingFromGuard(this.guardDir, isHeavy ? 'heavy' : 'light', stepIdx)
-        : swingFromInput(mv.x, mv.y, stepIdx);
-      const unblockable = isHeavy && stepIdx === 2;
-      const durScale = isHeavy ? 1.48 : (res.spinFinisher ? (st.isStaff ? 1.15 : 1.12) : 1.0);
-      const dmgScale = isHeavy ? (unblockable ? 1.75 : 1.45) : (res.spinFinisher ? 1.25 : 1.0);
+      const maxChain = isHeavy ? st.heavyChain : st.chain;
+      const stepIdx = this.chain % maxChain;
+      const res = swingForStance(this.stance, isHeavy ? 'heavy' : 'light', stepIdx);
+      const durScale = isHeavy
+        ? (this.stance === 1 ? 0.92 : this.stance === 0 ? 1.05 : 1.32)
+        : (res.spinFinisher ? 1.12 : 1.0);
+      const dmgScale = isHeavy ? (res.spinFinisher ? 1.55 : 1.28) : (res.spinFinisher ? 1.22 : 1.0);
       this.swing = {
         u: res.u,
         t: 0,
         dur: st.dur * durScale * speedMul,
         dmg: Math.round(st.dmg * dmgScale * dmgMul),
+        staggerDmg: isHeavy ? st.heavyStaggerDmg : st.staggerDmg,
+        stanceId: this.stance,
         kind,
         arc: res.arc,
-        guardDir: this.guardDir,
         weight: isHeavy ? 'heavy' : 'light',
-        unblockable,
+        unblockable: false,
+        windAutoParry: isHeavy && this.stance === 2,
+        aoeRadius: res.aoeRadius,
         hit: new Set(),
         chain: stepIdx,
         name: res.name,
@@ -1081,19 +1302,17 @@ export class Player {
         bodyLeanX: res.bodyLeanX,
         bodyLeanZ: res.bodyLeanZ,
         bodySpinDir: res.bodySpinDir,
+        kickSide: res.kickSide,
+        lungeStride: res.lungeStride,
       };
-      this.chain = (stepIdx + 1) % 3;
+      this.chain = (stepIdx + 1) % maxChain;
       if (this.isVaapad) {
-        this.vaapadResonance = Math.min(100, this.vaapadResonance + (isHeavy ? 11 : 7));
-      }
-      if (unblockable) {
-        this.game.fx.burst(this.pos.clone().setY(this.pos.y + 1.3), 0xff7a24, 20, 6.2, { life: 0.30, gravity: 0 });
-        this.game.hud.toast('UNBLOCKABLE HEAVY FINISHER!', '#ff8438');
+        this.vaapadResonance = Math.min(100, this.vaapadResonance + (isHeavy ? 12 : 7));
       }
     }
     this.queued = false;
     this.queuedHeavy = false;
-    this.game.research.log('blade_attack', { kind, stance: st.name, dir: this.swing.name, guard: this.guardDir });
+    this.game.research.log('blade_attack', { kind, stance: st.name, dir: this.swing.name });
   }
 
   private triggerFlashLightningAttack() {
@@ -1790,7 +2009,13 @@ export class Player {
       if (this.deadT <= 0) this.respawn();
       return;
     }
-    this.spinCD -= h; this.pushCD -= h; this.recoverT -= h; this.rollCD -= h; this.flashAttackCD -= h; this.shoveCD -= h;
+    this.spinCD -= h; this.pushCD -= h; this.recoverT -= h; this.rollCD -= h; this.flashAttackCD -= h;
+    this.heavenlyStrikeCD = Math.max(0, this.heavenlyStrikeCD - h);
+    this.resolveHealCD = Math.max(0, this.resolveHealCD - h);
+    this.perfectRiposteWindow = Math.max(0, this.perfectRiposteWindow - h);
+    this.perfectDodgeCounterWindow = Math.max(0, this.perfectDodgeCounterWindow - h);
+    this.wrongStancePulseT = Math.max(0, this.wrongStancePulseT - h);
+    this.zanshinT = Math.max(0, this.zanshinT - h);
     this.doubleJumpT = Math.max(0, this.doubleJumpT - h);
     this.coverHintCD = Math.max(0, this.coverHintCD - h);
     this.scorchAudioCD = Math.max(0, this.scorchAudioCD - h);
@@ -1994,21 +2219,20 @@ export class Player {
     }
     this.clampWorld();
 
-    // Swing progression + grounded For Honor / Jedi Academy combo chain window
+    // Swing progression + Ghost of Tsushima 4-stance combo chain window
     if (this.swing) {
       this.swing.t += h;
       const isHeavy = this.swing.kind === 'heavy' || this.swing.weight === 'heavy';
-      if (!this.swing.whooshed && this.swing.t >= this.swing.dur * (isHeavy ? 0.30 : 0.18)) {
+      if (!this.swing.whooshed && this.swing.t >= this.swing.dur * (isHeavy ? 0.28 : 0.18)) {
         this.swing.whooshed = true;
-        const basePitch = isHeavy ? 1.48 : this.stance === 2 ? 1.42 : this.stance === 0 ? 0.90 : 1.12;
-        if (this.swing.kind !== 'shove') {
-          game.audio.swing(basePitch + this.swing.chain * 0.06);
-        }
+        const basePitch = isHeavy ? 1.38 : this.stance === 3 ? 1.32 : this.stance === 1 ? 0.94 : 1.12;
+        game.audio.swing(basePitch + this.swing.chain * 0.06);
       }
       const st = STANCES[this.stance];
+      const maxChain = isHeavy ? st.heavyChain : st.chain;
       const chainableKind = this.swing.kind === 'normal' || this.swing.kind === 'heavy';
-      const wantsChain = chainableKind && (this.queued || this.attackHeld) && this.swing.chain < st.chain - 1;
-      const chainReady = wantsChain && this.swing.t >= this.swing.dur * 0.78;
+      const wantsChain = chainableKind && (this.queued || this.attackHeld) && this.swing.chain < maxChain - 1;
+      const chainReady = wantsChain && this.swing.t >= this.swing.dur * 0.76;
       const done = this.swing.kind === 'dfa' ? this.grounded && this.swing.t > 0.25 : this.swing.t >= this.swing.dur;
       if (chainReady) {
         const nextKind = this.queuedHeavy ? 'heavy' : 'normal';
@@ -2057,7 +2281,7 @@ export class Player {
 
   private updateBladeHits() {
     const sab = this.avatar.saber;
-    const pose = bladePose(this.swing, this.stance, Math.max(this.blockHeld ? 1 : 0, this.autoBlock), _h, _d, this.game.time, 0, this.guardDir);
+    const pose = bladePose(this.swing, this.stance, Math.max(this.blockHeld ? 1 : 0, this.autoBlock), _h, _d, this.game.time, 0, sab.staffMode, this.zanshinT > 0 ? this.zanshinT / 0.88 : 0);
     this.bladeActive = pose.active;
     this.lastTwistYaw = pose.twistYaw;
     this.lastTwistPitch = pose.twistPitch;
@@ -2129,75 +2353,68 @@ export class Player {
 
     if (!this.swing || !this.bladeActive) return;
 
-    // Guard Break Shove close-range pommel/shoulder shatter check
-    if (this.swing.kind === 'shove') {
-      const shovePoint = this.pos.clone().setY(this.pos.y + 1.15).addScaledVector(this.forward, 1.35);
-      for (const e of this.game.enemies.ground) {
-        if (!e.alive || this.swing.hit.has(e)) continue;
-        const d = e.pos.distanceTo(shovePoint);
-        if (d < e.radius + 1.35) {
-          this.swing.hit.add(e);
-          const mid = e.pos.clone().setY(e.pos.y + 1.15);
-          if ('guardShove' in e && e.guardShove) {
-            e.guardShove(this.pos);
-          } else {
-            e.stagger?.(1.35);
-            const push = _d.copy(e.pos).sub(this.pos).setY(0).normalize().multiplyScalar(7.5).setY(2.2);
-            e.knockback(push);
-          }
-          e.damage(10, this.pos);
-          this.game.fx.burst(mid, 0xffe470, 34, 7.5, { life: 0.42 });
-          this.game.fx.flash(mid, 0xfff0a0, 1.1, 0.16);
-          this.game.audio.guardBreakShove(mid);
-          this.game.hitStop(0.055);
-          this.game.cam.shake(0.36);
-          this.game.input.rumble(140, 0.65, 0.8);
-          if (this.isVaapad) this.vaapadResonance = Math.min(100, this.vaapadResonance + 14);
-        }
-      }
-      return;
-    }
+    const isHeavy = this.swing.kind === 'heavy' || this.swing.weight === 'heavy';
+    const isKick = this.swing.arc === 'kick_cleave';
+    const aoeR = this.swing.aoeRadius ?? 0;
 
     for (const e of this.game.enemies.ground) {
       if (!e.alive || this.swing.hit.has(e)) continue;
-      if (e.pos.distanceToSquared(this.pos) > 22) continue;
+      if (e.pos.distanceToSquared(this.pos) > 25) continue;
       e.capsule(_a, _b);
       const dFront = segSegDist(this.bladeA, this.bladeB, _a, _b);
       const dRear = rearTip ? segSegDist(this.bladeA, rearTip, _a, _b) : 99;
-      if (Math.min(dFront, dRear) < e.radius + 0.12) {
+      const distCenter = e.pos.distanceTo(this.pos);
+      const hitByBlade = Math.min(dFront, dRear) < e.radius + 0.16;
+      const hitByKick = isKick && distCenter < e.radius + 1.85 && _d.copy(e.pos).sub(this.pos).setY(0).normalize().dot(this.forward) > 0.25;
+      const hitByAoe = aoeR > 0 && distCenter < e.radius + aoeR;
+
+      if (hitByBlade || hitByKick || hitByAoe) {
         this.swing.hit.add(e);
         const mid = _a.clone().lerp(_b, 0.55);
-        const isHeavy = this.swing.kind === 'heavy' || this.swing.weight === 'heavy';
-        let effBreak = this.swing.kind === 'dash_strike' ? 0.95 : this.swing.kind === 'dfa' ? 1.0 : STANCES[this.stance].blockBreak;
-        if (isHeavy) effBreak = Math.min(1.0, effBreak + 0.34);
-        if (this.inAbyssEdge) effBreak = Math.max(effBreak, 0.98);
-        if (e.tryBlock(this.pos, effBreak, this.swing.guardDir, !!this.swing.unblockable)) {
-          this.game.fx.burst(mid, 0xfff2b0, 40, 8, { life: 0.4 });
-          this.game.fx.flash(mid, 0xffffff, 0.9, 0.14);
-          this.game.hud.flare('#fff2a8', 0.58, 0.5, 0.48, 0.28);
-          this.game.audio.clash(mid);
+        const unblockable = !!this.swing.unblockable || this.inAbyssEdge;
+        const blk = e.tryBlock(this.pos, this.swing.staggerDmg, this.stance, isHeavy, unblockable);
+
+        if (isHeavy && !blk.counterMatch) {
+          this.wrongStancePulseT = 1.8;
+          this.recommendedStance = blk.recommendedStance;
+        }
+
+        if (blk.blocked) {
+          this.game.fx.burst(mid, blk.counterMatch ? 0xfff2b0 : 0xffc888, blk.counterMatch ? 44 : 28, 8.2, { life: 0.40 });
+          this.game.fx.flash(mid, 0xffffff, 0.92, 0.14);
+          this.game.hud.flare(blk.counterMatch ? '#fff0a8' : '#ffb870', 0.52, 0.5, 0.48, 0.26);
+          if (blk.counterMatch && isHeavy) {
+            this.game.audio.staggerCrack(mid);
+          } else {
+            this.game.audio.clash(mid);
+          }
           this.game.hitStop(0.042);
           this.game.cam.shake(0.32);
           this.game.input.rumble(110, 0.6, 0.65);
-          // Slight mutual recoil on clash
           const back = _d.copy(this.pos).sub(e.pos).setY(0).normalize();
-          this.vel.addScaledVector(back, 3.2);
-          if (this.swing.kind === 'normal' && this.stance < 2) {
-            this.swing = null; this.recoverT = 0.2; this.chain = 0;
-          }
-          return;
+          this.vel.addScaledVector(back, 2.6);
+          continue;
         }
+
+        // Direct strike or stagger break!
         e.damage(this.swing.dmg, this.pos);
+        if (isKick) {
+          const push = _d.copy(e.pos).sub(this.pos).setY(0);
+          if (push.lengthSq() > 0.01) push.normalize();
+          else push.copy(this.forward);
+          e.knockback(push.multiplyScalar(11.5).setY(3.4));
+        }
         this.lastSaberHitT = this.game.time;
         if (this.isVaapad) {
           this.vaapadResonance = Math.min(100, this.vaapadResonance + (isHeavy ? 18 : 14));
         }
-        this.game.fx.burst(mid, this.swing.unblockable ? 0xff7830 : 0xffa060, isHeavy ? 38 : 26, isHeavy ? 7.5 : 6, { life: 0.44 });
-        this.game.fx.flash(mid, this.swing.unblockable ? 0xff8030 : STANCES[this.stance].hex, isHeavy ? 0.95 : 0.65, 0.14);
+        const isSpecial = this.swing.kind === 'heavenly_strike' || this.swing.kind === 'riposte' || this.swing.kind === 'dodge_counter';
+        this.game.fx.burst(mid, isSpecial ? 0xffe878 : 0xffa060, isSpecial || isHeavy ? 42 : 26, isSpecial ? 9.0 : isHeavy ? 7.5 : 6, { life: 0.44 });
+        this.game.fx.flash(mid, isSpecial ? 0xffffff : STANCES[this.stance].hex, isSpecial || isHeavy ? 1.05 : 0.65, 0.14);
         this.game.audio.hit(mid);
-        this.game.hitStop(isHeavy || this.stance === 2 ? 0.056 : 0.034);
-        this.game.cam.shake(isHeavy || this.stance === 2 ? 0.44 : 0.2);
-        this.game.input.rumble(isHeavy || this.stance === 2 ? 155 : 85, 0.52, isHeavy || this.stance === 2 ? 0.88 : 0.45);
+        this.game.hitStop(isSpecial ? 0.064 : isHeavy ? 0.052 : 0.032);
+        this.game.cam.shake(isSpecial ? 0.52 : isHeavy ? 0.40 : 0.20);
+        this.game.input.rumble(isSpecial || isHeavy ? 155 : 85, 0.52, isSpecial || isHeavy ? 0.88 : 0.45);
       }
     }
 
@@ -2288,9 +2505,9 @@ export class Player {
     const wantSprintPose = (armed && !this.swing && !this.blockHeld && !this.saberThrow && (this.sprintHeld || this.flashIntensity > 0.15) && horiz > 5.0 && this.grounded) ? 1 : 0;
     this.sprintPoseBlend = dt > 0 ? damp(this.sprintPoseBlend, wantSprintPose, 11, dt) : wantSprintPose;
 
-    // Layer athletic Flash forward lean / cornering bank OR directional saber choreography body dip/lean/spin
+    // Layer athletic Flash forward lean / cornering bank OR Ghost of Tsushima full-body choreography
     const swingPose = (armed && !this.isRolling && !this.saberThrow && this.doubleJumpT <= 0)
-      ? bladePose(this.swing, this.stance, this.blockBlend, _h, _d, this.game.time, this.sprintPoseBlend, this.guardDir)
+      ? bladePose(this.swing, this.stance, this.blockBlend, _h, _d, this.game.time, this.sprintPoseBlend, sab.staffMode, this.zanshinT > 0 ? this.zanshinT / 0.88 : 0)
       : null;
 
     if (this.flashIntensity > 0.05 && horiz > 6) {
@@ -2329,7 +2546,7 @@ export class Player {
         this.smoothDir.copy(_d);
         this.hasSmoothSaber = true;
       } else {
-        const rate = STANCES[this.stance]?.isStaff ? 17 : (this.swing ? 26 : 16);
+        const rate = sab.staffMode ? 17 : (this.swing ? 26 : 16);
         const k = 1 - Math.exp(-rate * dt);
         this.smoothHilt.lerp(_h, k);
         this.smoothDir.lerp(_d, k).normalize();
@@ -2340,8 +2557,11 @@ export class Player {
         sab.pose(sab.hiltLocal, this.smoothDir);
       }
       const sprintingOneHand = this.sprintPoseBlend > 0.35 && !this.swing && !this.blockHeld;
-      const twoHanded = !castingLeft && !sprintingOneHand && (STANCES[this.stance].twoHanded || !!this.swing || this.blockBlend > 0.25);
-      poseAvatarToSaber(av, twoHanded, swingPose.twistYaw, swingPose.twistPitch);
+      const baseTwoHand = swingPose.twoHandOverride != null
+        ? swingPose.twoHandOverride
+        : (sab.staffMode || STANCES[this.stance].twoHanded || !!this.swing || this.blockBlend > 0.25);
+      const twoHanded = !castingLeft && !sprintingOneHand && baseTwoHand;
+      poseAvatarToSaber(av, twoHanded, swingPose.twistYaw, swingPose.twistPitch, swingPose);
     } else {
       this.hasSmoothSaber = false;
     }
@@ -2422,6 +2642,29 @@ export class Player {
     if (!this.gripTarget) {
       this.gripBeam.visible = false;
       this.gripRing.visible = false;
+    }
+    // Ghost of Tsushima Perfect Parry / Dodge / Heavenly Strike golden glint burst
+    if (this.glintFlashT > 0) {
+      this.glintFlashT = Math.max(0, this.glintFlashT - dt);
+      const u = 1 - this.glintFlashT / Math.max(0.01, this.glintFlashDur);
+      const sc = 0.65 + Math.sin(u * Math.PI) * 2.4;
+      this.glintFlashSpr.scale.set(sc, sc, 1);
+      const mat = this.glintFlashSpr.material as THREE.SpriteMaterial;
+      mat.opacity = Math.max(0, (1 - u) * 0.95);
+      mat.rotation = u * 1.4;
+      this.glintFlashSpr.visible = this.glintFlashT > 0.01;
+    } else if (this.glintFlashSpr.visible) {
+      this.glintFlashSpr.visible = false;
+    }
+    if (this.dodgeRingT > 0) {
+      this.dodgeRingT = Math.max(0, this.dodgeRingT - dt);
+      const life = this.dodgeRingT / 0.34;
+      const sc = 0.55 + (1 - life) * 3.8;
+      this.dodgeRingMesh.scale.setScalar(sc);
+      (this.dodgeRingMesh.material as THREE.MeshBasicMaterial).opacity = life * 0.85;
+      this.dodgeRingMesh.visible = life > 0.02;
+    } else if (this.dodgeRingMesh.visible) {
+      this.dodgeRingMesh.visible = false;
     }
     if (this.flashStrikeT > 0) {
       this.flashStrikeT = Math.max(0, this.flashStrikeT - dt);

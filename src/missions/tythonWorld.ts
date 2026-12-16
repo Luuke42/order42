@@ -25,8 +25,8 @@ import {
 } from '../entities/campaignChars';
 import type { MaceWinduSkin } from '../entities/maceWindu';
 import { loadSamuraiJediSource } from '../entities/maceWindu';
-import type { EnemyAttackTelegraph, GroundEnemy } from '../ai/enemies';
-import type { GuardDir } from '../combat/saber';
+import type { EnemyAttackTelegraph, GroundEnemy, TryBlockResult } from '../ai/enemies';
+import { makeGlintSprite, syncEnemyGlintSprites } from '../combat/glintFx';
 import type { Bolt } from '../fx/bolts';
 import { GlowingBolt } from '../fx/lightning';
 import { openDialogue, isDialogueOpen, type DialogueTree } from '../ui/dialogue';
@@ -488,21 +488,28 @@ interface TythonAgent extends GroundEnemy {
 
 /**
  * GroundEnemy-compatible combatant for Tython (Chiss Inquisitors, Scout Troopers, B1 & B2 Battle Droids).
- * Integrates natively with Player's For-Honor Guard Widget, Lock-on, Parry/Deflect, Force Push, Force Grab, and Saber combos!
+ * Integrates natively with Ghost of Tsushima 4-Stance Counter Combat, Blue/Red Glint Parry & Dodge,
+ * White Posture / Stagger Bars, Force Push, Force Grab, and Lightsaber combos!
  */
 class TythonGroundUnit implements TythonAgent {
   readonly kind: 'droid' | 'duelist';
+  readonly counterStance: number;
+  readonly isDoubleBlade: boolean;
   alive = true;
   pos = new THREE.Vector3();
   vel = new THREE.Vector3();
   radius = 0.55;
   yaw = 0;
-  guardDir: GuardDir = 'top';
   attackTelegraph: EnemyAttackTelegraph | null = null;
   crouching = false;
 
   hp: number;
   maxHp: number;
+  guard: number;
+  maxGuard: number;
+  guardBrokenT = 0;
+  get staggered(): boolean { return this.guardBrokenT > 0; }
+  get posturePct(): number { return clamp(this.guard / Math.max(1, this.maxGuard), 0, 1); }
   readonly group = new THREE.Group();
   readonly home = new THREE.Vector3();
   enabled = true;
@@ -510,18 +517,23 @@ class TythonGroundUnit implements TythonAgent {
   private skin: InquisitorSkin | ThrawnSkin | ScoutTrooperSkin | DroidEnemySkin;
   private staggerT = 0;
   private hitFlashT = 0;
+  private lastGuardHitT = -99;
   private fireCD = 1.4;
   private attackState: 'idle' | 'windup' | 'strike' | 'recover' = 'idle';
   private attackT = 0;
-  private attackDir: GuardDir = 'top';
+  private attackPoseKind: 'top' | 'left' | 'right' = 'top';
+  private attackUnblockable = false;
+  private glintSoundPlayed = false;
   private strikeApplied = false;
   private grabbed = false;
   private hpBarSpr: THREE.Sprite;
   private hpBarCtx: CanvasRenderingContext2D;
   private hpBarTex: THREE.CanvasTexture;
-  private lastHpPct = -1;
+  private lastBarKey = '';
+  private blueGlintSpr: THREE.Sprite;
+  private redGlintSpr: THREE.Sprite;
   onDefeated?: () => void;
-  onPlayerParriedStrike?: (perfect: boolean) => void;
+  onPlayerParriedStrike?: (perfect: boolean, dodged?: boolean) => void;
   tutorialHoldBack = false;
 
   constructor(
@@ -532,6 +544,15 @@ class TythonGroundUnit implements TythonAgent {
     isMobile: boolean,
   ) {
     this.kind = role === 'eleventh_sister' || role === 'twelfth_brother' ? 'duelist' : 'droid';
+    this.isDoubleBlade = role === 'eleventh_sister';
+    this.counterStance =
+      role === 'eleventh_sister'
+        ? 2 // Wind counters double-blade Inquisitors
+        : role === 'twelfth_brother'
+          ? 0 // Stone counters single-blade Inquisitors
+          : role === 'scout'
+            ? 1 // Water counters single precision blasters
+            : 3; // Moon counters B1/B2 Battle Droid swarms
     this.maxHp =
       role === 'eleventh_sister'
         ? 240
@@ -543,6 +564,15 @@ class TythonGroundUnit implements TythonAgent {
               ? 60
               : 45;
     this.hp = this.maxHp;
+    this.maxGuard =
+      role === 'eleventh_sister'
+        ? 115
+        : role === 'twelfth_brother'
+          ? 100
+          : role === 'b2'
+            ? 70
+            : 50;
+    this.guard = this.maxGuard;
     this.pos.copy(spawnPos);
     this.pos.y = tythonWalkableHeight(spawnPos.x, spawnPos.z);
     this.home.copy(this.pos);
@@ -559,54 +589,77 @@ class TythonGroundUnit implements TythonAgent {
     }
     this.group.add(this.skin.group);
 
-    // Compact overhead health bar
+    // Overhead White Posture / Stagger Bar directly ABOVE crimson HP bar
     const c = document.createElement('canvas');
-    c.width = 64;
-    c.height = 10;
+    c.width = 68;
+    c.height = 16;
     this.hpBarCtx = c.getContext('2d')!;
     this.hpBarTex = new THREE.CanvasTexture(c);
     this.hpBarSpr = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: this.hpBarTex, depthTest: true, transparent: true, opacity: 0.9 }),
+      new THREE.SpriteMaterial({ map: this.hpBarTex, depthTest: true, transparent: true, opacity: 0.92 }),
     );
-    this.hpBarSpr.scale.set(this.kind === 'duelist' ? 1.15 : 0.72, 0.12, 1);
-    this.hpBarSpr.position.y = this.kind === 'duelist' ? 2.25 : 2.1;
+    this.hpBarSpr.scale.set(this.kind === 'duelist' ? 1.2 : 0.78, this.kind === 'duelist' ? 0.20 : 0.14, 1);
+    this.hpBarSpr.position.y = this.kind === 'duelist' ? 2.32 : 2.15;
     this.hpBarSpr.visible = false;
     this.group.add(this.hpBarSpr);
+
+    this.blueGlintSpr = makeGlintSprite('blue');
+    this.blueGlintSpr.position.set(0, 1.48, 0.35);
+    this.redGlintSpr = makeGlintSprite('red');
+    this.redGlintSpr.position.set(0, 1.48, 0.35);
+    this.group.add(this.blueGlintSpr, this.redGlintSpr);
   }
 
   private updateHpBar(): void {
     const pct = Math.round(clamp(this.hp / this.maxHp, 0, 1) * 50);
-    if (pct === this.lastHpPct) return;
-    this.lastHpPct = pct;
+    const pq = Math.round(clamp(this.guard / this.maxGuard, 0, 1) * 50);
+    const brk = this.guardBrokenT > 0 ? 1 : 0;
+    const key = `${pct}:${pq}:${brk}`;
+    if (key === this.lastBarKey) return;
+    this.lastBarKey = key;
     const ctx = this.hpBarCtx;
-    ctx.clearRect(0, 0, 64, 10);
-    ctx.fillStyle = 'rgba(0,0,0,0.72)';
-    ctx.fillRect(0, 0, 64, 10);
+    ctx.clearRect(0, 0, 68, 16);
+    // Top: White Posture / Stagger Bar
+    ctx.fillStyle = 'rgba(0,0,0,0.74)';
+    ctx.fillRect(0, 0, 68, 6);
+    ctx.fillStyle = brk ? '#ffae38' : '#f4f8ff';
+    ctx.fillRect(2, 1, Math.round(64 * (pq / 50)), 4);
+    // Bottom: Crimson HP Bar
+    ctx.fillStyle = 'rgba(0,0,0,0.74)';
+    ctx.fillRect(0, 7, 68, 9);
     ctx.fillStyle = this.kind === 'duelist' ? '#ff3a54' : '#ff6848';
-    ctx.fillRect(2, 2, Math.round(60 * (pct / 50)), 6);
+    ctx.fillRect(2, 9, Math.round(64 * (pct / 50)), 5);
     this.hpBarTex.needsUpdate = true;
   }
 
   reset(): void {
     this.alive = true;
     this.hp = this.maxHp;
+    this.guard = this.maxGuard;
+    this.guardBrokenT = 0;
     this.pos.copy(this.home);
     this.vel.set(0, 0, 0);
     this.staggerT = 0;
     this.hitFlashT = 0;
     this.attackState = 'idle';
     this.attackTelegraph = null;
+    this.blueGlintSpr.visible = false;
+    this.redGlintSpr.visible = false;
     this.grabbed = false;
     this.group.visible = this.enabled;
     this.group.position.copy(this.pos);
     this.hpBarSpr.visible = false;
-    this.lastHpPct = -1;
+    this.lastBarKey = '';
   }
 
   setEnabled(on: boolean): void {
     this.enabled = on;
     this.group.visible = on;
-    if (!on) this.attackTelegraph = null;
+    if (!on) {
+      this.attackTelegraph = null;
+      this.blueGlintSpr.visible = false;
+      this.redGlintSpr.visible = false;
+    }
   }
 
   capsule(a: THREE.Vector3, b: THREE.Vector3): void {
@@ -614,29 +667,93 @@ class TythonGroundUnit implements TythonAgent {
     b.copy(this.pos).y += 1.75;
   }
 
-  tryBlock(from: THREE.Vector3, blockBreak: number, attackDir?: GuardDir, unblockable?: boolean): boolean {
-    if (!this.alive || this.kind !== 'duelist' || this.staggerT > 0 || this.grabbed || unblockable) return false;
+  tryBlock(from: THREE.Vector3, staggerDmg: number, stanceId: number, isHeavy: boolean, unblockable = false): TryBlockResult {
+    const counterMatch =
+      stanceId === this.counterStance ||
+      (this.role === 'scout' && stanceId === 3);
+    if (!this.alive || this.grabbed) {
+      return { blocked: false, staggered: false, counterMatch, recommendedStance: this.counterStance };
+    }
+    if (this.kind !== 'duelist') {
+      const staggered = isHeavy
+        ? this.applyStaggerDamage(staggerDmg * (counterMatch ? 2.6 : 0.45), from, counterMatch)
+        : false;
+      return { blocked: false, staggered, counterMatch, recommendedStance: this.counterStance };
+    }
+    if (unblockable) {
+      if (isHeavy) this.applyStaggerDamage(staggerDmg * 1.4, from, true);
+      return { blocked: false, staggered: this.guardBrokenT > 0, counterMatch: true, recommendedStance: this.counterStance };
+    }
+    if (this.staggerT > 0 || this.guardBrokenT > 0) {
+      return { blocked: false, staggered: this.guardBrokenT > 0, counterMatch, recommendedStance: this.counterStance };
+    }
     _v1.copy(from).sub(this.pos).setY(0).normalize();
     const fwdX = Math.sin(this.yaw);
     const fwdZ = Math.cos(this.yaw);
-    if (_v1.x * fwdX + _v1.z * fwdZ < 0.1) return false;
-    const matched = !attackDir || attackDir === this.guardDir;
-    if (matched && Math.random() > blockBreak * 0.65) {
+    if (_v1.x * fwdX + _v1.z * fwdZ < 0.1) {
+      return { blocked: false, staggered: false, counterMatch, recommendedStance: this.counterStance };
+    }
+
+    const effStagger = isHeavy
+      ? staggerDmg * (counterMatch ? 2.6 : 0.45)
+      : staggerDmg * (counterMatch ? 0.55 : 0.22);
+    const blockChance = isHeavy ? (counterMatch ? 0.84 : 0.94) : 0.68;
+    if (Math.random() < blockChance) {
+      const broke = this.applyStaggerDamage(effStagger, from, counterMatch);
+      if (broke) {
+        return { blocked: false, staggered: true, counterMatch, recommendedStance: this.counterStance };
+      }
       this.game.audio.clash(this.pos);
-      this.game.fx.burst(this.pos.clone().add(new THREE.Vector3(0, 1.3, 0)), 0xffa8b8, 16, 6, { life: 0.26 });
+      this.game.fx.burst(this.pos.clone().add(new THREE.Vector3(0, 1.3, 0)), counterMatch ? 0xfff0b0 : 0xffa8b8, 16, 6, { life: 0.26 });
+      return { blocked: true, staggered: false, counterMatch, recommendedStance: this.counterStance };
+    }
+    return { blocked: false, staggered: false, counterMatch, recommendedStance: this.counterStance };
+  }
+
+  applyStaggerDamage(amount: number, _from: THREE.Vector3, matchedCounter: boolean): boolean {
+    if (!this.alive) return false;
+    this.lastGuardHitT = this.game.time;
+    this.guard = Math.max(0, this.guard - amount);
+    this.hpBarSpr.visible = true;
+    this.updateHpBar();
+    if (this.guard <= 0 && this.guardBrokenT <= 0) {
+      this.guard = 0;
+      this.guardBrokenT = 2.8;
+      this.staggerT = Math.max(this.staggerT, 2.8);
+      this.attackState = 'idle';
+      this.attackTelegraph = null;
+      this.blueGlintSpr.visible = false;
+      this.redGlintSpr.visible = false;
+      const mid = this.pos.clone().add(new THREE.Vector3(0, 1.3, 0));
+      this.game.fx.burst(mid, matchedCounter ? 0xfff0b0 : 0xd8f0ff, 44, 8.8, { life: 0.48 });
+      this.game.fx.flash(mid, 0xffffff, 1.25, 0.20);
+      this.game.audio.staggerCrack(mid);
+      this.game.hitStop(0.055);
+      this.game.cam.shake(0.38);
+      this.game.player.addResolve(0.5);
+      this.game.hud.flashCombatBanner('STAGGERED!', '#ffe478');
       return true;
     }
     return false;
   }
 
-  guardShove(_from: THREE.Vector3): void {
-    this.stagger(1.15);
+  onPerfectDodged(): void {
+    this.strikeApplied = true;
+    this.attackState = 'recover';
+    this.attackT = 0;
+    this.attackTelegraph = null;
+    this.blueGlintSpr.visible = false;
+    this.redGlintSpr.visible = false;
+    this.staggerT = Math.max(this.staggerT, 0.85);
+    this.onPlayerParriedStrike?.(true, true);
   }
 
   stagger(dur = 0.85): void {
     this.staggerT = Math.max(this.staggerT, dur);
     this.attackState = 'idle';
     this.attackTelegraph = null;
+    this.blueGlintSpr.visible = false;
+    this.redGlintSpr.visible = false;
   }
 
   knockback(v: THREE.Vector3): void {
@@ -647,6 +764,8 @@ class TythonGroundUnit implements TythonAgent {
     this.grabbed = true;
     this.staggerT = 1.2;
     this.attackTelegraph = null;
+    this.blueGlintSpr.visible = false;
+    this.redGlintSpr.visible = false;
   }
 
   updateForceGrab(pos: THREE.Vector3, _vel: THREE.Vector3): void {
@@ -664,9 +783,15 @@ class TythonGroundUnit implements TythonAgent {
 
   damage(n: number, from?: THREE.Vector3): void {
     if (!this.alive || !this.enabled) return;
-    // During First Temple parry tutorial, cap Inquisitor HP above 35% until player learns to block/parry!
-    const effDmg = this.tutorialHoldBack ? Math.min(n, Math.max(0, this.hp - this.maxHp * 0.35)) : n;
+    const wasStaggered = this.guardBrokenT > 0;
+    const mult = wasStaggered ? 2.2 : 1.0;
+    const rawDmg = n * mult;
+    // During First Temple tutorial, cap Inquisitor HP above 35% until player learns stance & glint combat!
+    const effDmg = this.tutorialHoldBack ? Math.min(rawDmg, Math.max(0, this.hp - this.maxHp * 0.35)) : rawDmg;
     this.hp -= effDmg;
+    if (wasStaggered && !this.tutorialHoldBack && this.hp > 0 && this.hp / this.maxHp < 0.45) {
+      this.hp = 0;
+    }
     this.hitFlashT = 0.26;
     this.hpBarSpr.visible = true;
     this.updateHpBar();
@@ -681,8 +806,11 @@ class TythonGroundUnit implements TythonAgent {
       this.hp = 0;
       this.alive = false;
       this.attackTelegraph = null;
+      this.blueGlintSpr.visible = false;
+      this.redGlintSpr.visible = false;
       this.hpBarSpr.visible = false;
       this.game.fx.burst(this.pos.clone().add(new THREE.Vector3(0, 1.1, 0)), this.kind === 'duelist' ? 0xff4862 : 0xffaa48, 28, 7.5, { life: 0.45 });
+      this.game.player.onEnemyDefeated(this.pos);
       this.onDefeated?.();
     }
   }
@@ -696,11 +824,15 @@ class TythonGroundUnit implements TythonAgent {
     const t = this.game.time;
 
     if (!this.alive) {
+      this.blueGlintSpr.visible = false;
+      this.redGlintSpr.visible = false;
       this.skin.syncPose(t, 'dead', dt);
       return;
     }
 
     if (this.grabbed) {
+      this.blueGlintSpr.visible = false;
+      this.redGlintSpr.visible = false;
       this.skin.syncPose(t, 'hit', dt);
       return;
     }
@@ -720,6 +852,20 @@ class TythonGroundUnit implements TythonAgent {
 
     if (this.staggerT > 0) this.staggerT = Math.max(0, this.staggerT - dt);
     if (this.hitFlashT > 0) this.hitFlashT = Math.max(0, this.hitFlashT - dt);
+    if (this.guardBrokenT > 0) {
+      this.guardBrokenT = Math.max(0, this.guardBrokenT - dt);
+      if (this.guardBrokenT <= 0) this.guard = Math.round(this.maxGuard * 0.75);
+      this.updateHpBar();
+    } else if (t - this.lastGuardHitT > 2.8 && this.guard < this.maxGuard) {
+      this.guard = Math.min(this.maxGuard, this.guard + 18 * dt);
+      this.updateHpBar();
+    }
+    if (this.guardBrokenT > 0) {
+      this.guardBrokenT = Math.max(0, this.guardBrokenT - dt);
+      if (this.guardBrokenT <= 0) this.guard = Math.round(this.maxGuard * 0.72);
+    } else if (t - this.lastGuardHitT > 2.6 && this.guard < this.maxGuard) {
+      this.guard = Math.min(this.maxGuard, this.guard + 16 * dt);
+    }
 
     const p = this.game.player;
     const toPlayer = _v1.copy(p.pos).sub(this.pos);
@@ -728,10 +874,10 @@ class TythonGroundUnit implements TythonAgent {
 
     let pose: CharPoseState = 'idle';
 
-    if (this.hitFlashT > 0) {
+    if (this.hitFlashT > 0 || this.staggerT > 0 || this.guardBrokenT > 0) {
       pose = 'hit';
-    } else if (this.staggerT > 0) {
-      pose = 'hit';
+      this.attackTelegraph = null;
+      syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
     } else if (playerTargetable && flatDist < this.aggroRange) {
       const targetYaw = Math.atan2(toPlayer.x, toPlayer.z);
       this.yaw = dampAngle(this.yaw, targetYaw, 8, dt);
@@ -739,9 +885,10 @@ class TythonGroundUnit implements TythonAgent {
       this.updateHpBar();
 
       if (this.kind === 'duelist') {
-        // For-Honor 3-direction saber duelist AI
+        // Ghost of Tsushima Blue/Red Glint Inquisitor AI
         if (this.attackState === 'idle') {
-          if (flatDist > 3.0) {
+          syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
+          if (flatDist > 3.1) {
             const spd = this.role === 'eleventh_sister' ? 5.6 : 4.8;
             this.pos.x += (toPlayer.x / flatDist) * spd * dt;
             this.pos.z += (toPlayer.z / flatDist) * spd * dt;
@@ -750,45 +897,65 @@ class TythonGroundUnit implements TythonAgent {
           } else {
             this.fireCD -= dt;
             if (this.fireCD <= 0) {
-              const dirs: GuardDir[] = ['top', 'left', 'right'];
-              this.attackDir = dirs[Math.floor(Math.random() * 3)];
-              this.guardDir = this.attackDir;
+              const poses: ('top' | 'left' | 'right')[] = ['top', 'left', 'right'];
+              this.attackPoseKind = poses[Math.floor(Math.random() * 3)];
+              this.attackUnblockable = Math.random() < (this.role === 'eleventh_sister' ? 0.34 : 0.26);
+              this.glintSoundPlayed = false;
               this.attackState = 'windup';
               this.attackT = 0;
               this.strikeApplied = false;
             }
           }
         } else if (this.attackState === 'windup') {
-          const windDur = this.tutorialHoldBack ? 0.78 : 0.56;
+          const windDur = this.tutorialHoldBack
+            ? (this.attackUnblockable ? 0.88 : 0.78)
+            : (this.attackUnblockable ? 0.72 : 0.58);
           this.attackT += dt;
           const prog = clamp(this.attackT / windDur, 0, 1);
+          const timeToImpact = Math.max(0, windDur - this.attackT);
+          const glint: 'blue' | 'red' = this.attackUnblockable ? 'red' : 'blue';
+          if (!this.glintSoundPlayed && prog > 0.08) {
+            this.glintSoundPlayed = true;
+            if (glint === 'red') this.game.audio.unblockableGlint(this.pos);
+            else this.game.audio.parryGlint(this.pos);
+          }
           this.attackTelegraph = {
-            dir: this.attackDir,
+            glint,
             progress: prog,
-            parryWindow: prog > 0.52,
-            unblockable: false,
+            timeToImpact,
+            parryWindow: glint === 'blue' && timeToImpact <= 0.32,
+            perfectWindow: glint === 'red' ? timeToImpact <= 0.22 : timeToImpact <= 0.15,
+            unblockable: glint === 'red',
           };
-          pose = this.attackDir === 'top' ? 'attack_top' : this.attackDir === 'left' ? 'attack_left' : 'attack_right';
+          syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, glint, prog, t);
+          pose = this.attackPoseKind === 'top' ? 'attack_top' : this.attackPoseKind === 'left' ? 'attack_left' : 'attack_right';
           if (this.attackT >= windDur) {
             this.attackState = 'strike';
             this.attackT = 0;
           }
         } else if (this.attackState === 'strike') {
           this.attackT += dt;
-          pose = this.attackDir === 'top' ? 'attack_top' : this.attackDir === 'left' ? 'attack_left' : 'attack_right';
+          syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
+          pose = this.attackPoseKind === 'top' ? 'attack_top' : this.attackPoseKind === 'left' ? 'attack_left' : 'attack_right';
           if (!this.strikeApplied && this.attackT >= 0.06) {
             this.strikeApplied = true;
             this.attackTelegraph = null;
-            if (flatDist < 3.6 && p.mode === 'foot') {
-              const dmg = this.tutorialHoldBack ? 8 : 16;
-              const res = p.resolveIncomingStrike(this.pos, dmg, this.attackDir, false);
-              if (res === 'parry') {
-                this.stagger(1.35);
-                this.game.audio.clash(this.pos);
-                this.onPlayerParriedStrike?.(true);
+            if (flatDist < 3.7 && p.mode === 'foot') {
+              const dmg = this.tutorialHoldBack ? 8 : this.attackUnblockable ? 22 : 16;
+              const glint: 'blue' | 'red' = this.attackUnblockable ? 'red' : 'blue';
+              const res = p.resolveIncomingStrike(this.pos, dmg, glint, this);
+              if (res === 'perfect_parry') {
+                this.applyStaggerDamage(999, p.pos, true);
+                this.onPlayerParriedStrike?.(true, false);
+              } else if (res === 'parry') {
+                if (!this.applyStaggerDamage(52, p.pos, true)) this.stagger(1.35);
+                this.onPlayerParriedStrike?.(true, false);
+              } else if (res === 'perfect_dodge') {
+                this.stagger(0.95);
+                this.onPlayerParriedStrike?.(true, true);
               } else if (res === 'block') {
                 this.game.audio.clash(this.pos);
-                this.onPlayerParriedStrike?.(false);
+                this.onPlayerParriedStrike?.(false, false);
               }
             }
           }
@@ -798,6 +965,7 @@ class TythonGroundUnit implements TythonAgent {
           }
         } else {
           this.attackT += dt;
+          syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
           pose = 'parry';
           if (this.attackT >= 0.45) {
             this.attackState = 'idle';
@@ -838,6 +1006,7 @@ class TythonGroundUnit implements TythonAgent {
       }
     } else {
       this.attackTelegraph = null;
+      syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
       this.hpBarSpr.visible = false;
     }
 
@@ -849,7 +1018,7 @@ class TythonGroundUnit implements TythonAgent {
 
 /**
  * Darth Jar Jar - Shadow Master Final Boss (Act IV Monolith Duel).
- * Implements `TythonAgent` / `GroundEnemy` natively for For-Honor 3-direction combat,
+ * Implements `TythonAgent` / `GroundEnemy` natively for Ghost of Tsushima 4-stance combat,
  * timed Parry, Guard Break, Vaapad Form VII, Force Powers, and 3 distinct boss phases:
  * - Phase 1 (100% -> 65% HP): Drunken-Master Sith Acrobatic Duel (feint switches + Force Leap slams)
  * - Phase 2 (65% -> 30% HP): Crimson Force Barrier + sweeping Sith Force Lightning + Obsidian Shard shatter mechanic
@@ -857,18 +1026,24 @@ class TythonGroundUnit implements TythonAgent {
  */
 class DarthJarJarBossUnit implements TythonAgent {
   readonly kind = 'duelist' as const;
+  readonly counterStance = 2; // Wind Stance counters double-blade Shadow Master
+  readonly isDoubleBlade = true;
   alive = false;
   enabled = false;
   pos = new THREE.Vector3();
   vel = new THREE.Vector3();
   radius = 0.68;
   yaw = 0;
-  guardDir: GuardDir = 'top';
   attackTelegraph: EnemyAttackTelegraph | null = null;
   crouching = false;
 
   hp = 520;
   readonly maxHp = 520;
+  guard = 140;
+  readonly maxGuard = 140;
+  guardBrokenT = 0;
+  get staggered(): boolean { return this.guardBrokenT > 0; }
+  get posturePct(): number { return clamp(this.guard / this.maxGuard, 0, 1); }
   bossPhase: 1 | 2 | 3 = 1;
   barrierActive = false;
   barrierHp = 100;
@@ -883,14 +1058,15 @@ class DarthJarJarBossUnit implements TythonAgent {
 
   private staggerT = 0;
   private hitFlashT = 0;
+  private lastGuardHitT = -99;
   private actionCD = 1.1;
   private strafeDir = 1;
   private strafeTimer = 1.6;
   private attackState: 'idle' | 'windup' | 'strike' | 'recover' | 'leap_up' | 'leap_slam' = 'idle';
   private attackT = 0;
-  private attackDir: GuardDir = 'top';
+  private attackPoseKind: 'top' | 'left' | 'right' = 'top';
   private attackUnblockable = false;
-  private feintSwitched = false;
+  private glintSoundPlayed = false;
   private comboRemaining = 0;
   private strikeApplied = false;
   private leapCD = 6.2;
@@ -905,6 +1081,8 @@ class DarthJarJarBossUnit implements TythonAgent {
   private hpBarCtx: CanvasRenderingContext2D;
   private hpBarTex: THREE.CanvasTexture;
   private lastHpKey = '';
+  private blueGlintSpr: THREE.Sprite;
+  private redGlintSpr: THREE.Sprite;
 
   onPhaseChanged?: (phase: 1 | 2 | 3, barrierOn: boolean) => void;
   onBarrierShattered?: () => void;
@@ -962,36 +1140,50 @@ class DarthJarJarBossUnit implements TythonAgent {
     this.leapShockRing.visible = false;
     this.group.add(this.leapShockRing);
 
-    // Overhead Boss Health + Barrier Bar
+    // Overhead Boss White Posture + Health + Barrier Bar
     const c = document.createElement('canvas');
     c.width = 96;
-    c.height = 14;
+    c.height = 20;
     this.hpBarCtx = c.getContext('2d')!;
     this.hpBarTex = new THREE.CanvasTexture(c);
     this.hpBarSpr = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: this.hpBarTex, depthTest: true, transparent: true, opacity: 0.94 }),
     );
-    this.hpBarSpr.scale.set(1.65, 0.22, 1);
-    this.hpBarSpr.position.y = 2.65;
+    this.hpBarSpr.scale.set(1.72, 0.30, 1);
+    this.hpBarSpr.position.y = 2.70;
     this.hpBarSpr.visible = false;
     this.group.add(this.hpBarSpr);
+
+    this.blueGlintSpr = makeGlintSprite('blue');
+    this.blueGlintSpr.position.set(0, 1.62, 0.42);
+    this.redGlintSpr = makeGlintSprite('red');
+    this.redGlintSpr.position.set(0, 1.62, 0.42);
+    this.group.add(this.blueGlintSpr, this.redGlintSpr);
   }
 
   private updateHpBar(): void {
     const pct = Math.round(clamp(this.hp / this.maxHp, 0, 1) * 80);
+    const pq = Math.round(clamp(this.guard / this.maxGuard, 0, 1) * 80);
+    const brk = this.guardBrokenT > 0 ? 1 : 0;
     const bp = this.barrierActive ? Math.round(clamp(this.barrierHp / 100, 0, 1) * 80) : 0;
-    const key = `${pct}:${bp}`;
+    const key = `${pct}:${pq}:${brk}:${bp}`;
     if (key === this.lastHpKey) return;
     this.lastHpKey = key;
     const ctx = this.hpBarCtx;
-    ctx.clearRect(0, 0, 96, 14);
+    ctx.clearRect(0, 0, 96, 20);
+    // White Posture Bar above HP
     ctx.fillStyle = 'rgba(0,0,0,0.78)';
-    ctx.fillRect(0, 0, 96, 14);
+    ctx.fillRect(0, 0, 96, 6);
+    ctx.fillStyle = brk ? '#ffae38' : '#f4f8ff';
+    ctx.fillRect(2, 1, Math.round(92 * (pq / 80)), 4);
+    // Crimson HP Bar
+    ctx.fillStyle = 'rgba(0,0,0,0.78)';
+    ctx.fillRect(0, 7, 96, 9);
     ctx.fillStyle = '#e62238';
-    ctx.fillRect(2, 2, Math.round(92 * (pct / 80)), 7);
+    ctx.fillRect(2, 9, Math.round(92 * (pct / 80)), 5);
     if (this.barrierActive) {
       ctx.fillStyle = '#ff88a2';
-      ctx.fillRect(2, 10, Math.round(92 * (bp / 80)), 3);
+      ctx.fillRect(2, 16, Math.round(92 * (bp / 80)), 3);
     }
     this.hpBarTex.needsUpdate = true;
   }
@@ -1009,6 +1201,10 @@ class DarthJarJarBossUnit implements TythonAgent {
     this.hitFlashT = 0;
     this.attackState = 'idle';
     this.attackTelegraph = null;
+    this.guard = this.maxGuard;
+    this.guardBrokenT = 0;
+    this.blueGlintSpr.visible = false;
+    this.redGlintSpr.visible = false;
     this.barrierMesh.visible = false;
     this.barrierRing.visible = false;
     this.leapShockRing.visible = false;
@@ -1039,6 +1235,10 @@ class DarthJarJarBossUnit implements TythonAgent {
     this.leapCD = 5.5;
     this.attackState = 'idle';
     this.attackTelegraph = null;
+    this.guard = this.maxGuard;
+    this.guardBrokenT = 0;
+    this.blueGlintSpr.visible = false;
+    this.redGlintSpr.visible = false;
     this.skin.setKneeling(false);
     this.skin.revealHood(true);
     this.skin.setSaberIgnited(true);
@@ -1051,6 +1251,8 @@ class DarthJarJarBossUnit implements TythonAgent {
     this.alive = false;
     this.enabled = false;
     this.attackTelegraph = null;
+    this.blueGlintSpr.visible = false;
+    this.redGlintSpr.visible = false;
     this.barrierActive = false;
     this.barrierMesh.visible = false;
     this.barrierRing.visible = false;
@@ -1063,8 +1265,11 @@ class DarthJarJarBossUnit implements TythonAgent {
     b.copy(this.pos).y += 2.0;
   }
 
-  tryBlock(from: THREE.Vector3, blockBreak: number, attackDir?: GuardDir, unblockable?: boolean): boolean {
-    if (!this.alive || !this.enabled) return false;
+  tryBlock(from: THREE.Vector3, staggerDmg: number, stanceId: number, isHeavy: boolean, unblockable = false): TryBlockResult {
+    const counterMatch = stanceId === this.counterStance;
+    if (!this.alive || !this.enabled) {
+      return { blocked: false, staggered: false, counterMatch, recommendedStance: this.counterStance };
+    }
     if (this.barrierActive) {
       this.game.audio.clash(this.pos);
       this.game.fx.burst(this.pos.clone().add(new THREE.Vector3(0, 1.35, 0)), 0xff2842, 22, 9, { life: 0.34 });
@@ -1072,32 +1277,78 @@ class DarthJarJarBossUnit implements TythonAgent {
         this.barrierToastCD = 2.6;
         this.game.hud.toast('CRIMSON BARRIER! Force PUSH / GRAB the Obsidian Shards or deflect Sith Bolts!', '#ff7a8a');
       }
-      return true;
+      return { blocked: true, staggered: false, counterMatch, recommendedStance: this.counterStance };
     }
-    if (this.staggerT > 0 || unblockable) return false;
+    if (this.staggerT > 0 || this.guardBrokenT > 0 || unblockable) {
+      if (unblockable && isHeavy) this.applyStaggerDamage(staggerDmg * 1.4, from, true);
+      return { blocked: false, staggered: this.guardBrokenT > 0, counterMatch, recommendedStance: this.counterStance };
+    }
     _v1.copy(from).sub(this.pos).setY(0).normalize();
     const fwdX = Math.sin(this.yaw);
     const fwdZ = Math.cos(this.yaw);
-    if (_v1.x * fwdX + _v1.z * fwdZ < 0.05) return false;
-    const matched = !attackDir || attackDir === this.guardDir;
-    const blockChance = this.bossPhase === 3 ? 0.55 : 0.65;
-    if (matched && Math.random() < blockChance - blockBreak * 0.4) {
+    if (_v1.x * fwdX + _v1.z * fwdZ < 0.05) {
+      return { blocked: false, staggered: false, counterMatch, recommendedStance: this.counterStance };
+    }
+    const effStagger = isHeavy
+      ? staggerDmg * (counterMatch ? 2.6 : 0.45)
+      : staggerDmg * (counterMatch ? 0.55 : 0.22);
+    const blockChance = isHeavy ? (counterMatch ? 0.80 : 0.90) : (this.bossPhase === 3 ? 0.58 : 0.68);
+    if (Math.random() < blockChance) {
+      const broke = this.applyStaggerDamage(effStagger, from, counterMatch);
+      if (broke) {
+        return { blocked: false, staggered: true, counterMatch, recommendedStance: this.counterStance };
+      }
       this.game.audio.clash(this.pos);
-      this.game.fx.burst(this.pos.clone().add(new THREE.Vector3(0, 1.4, 0)), 0xff6278, 18, 7, { life: 0.28 });
+      this.game.fx.burst(this.pos.clone().add(new THREE.Vector3(0, 1.4, 0)), counterMatch ? 0xfff0b0 : 0xff6278, 18, 7, { life: 0.28 });
+      return { blocked: true, staggered: false, counterMatch, recommendedStance: this.counterStance };
+    }
+    return { blocked: false, staggered: false, counterMatch, recommendedStance: this.counterStance };
+  }
+
+  applyStaggerDamage(amount: number, _from: THREE.Vector3, matchedCounter: boolean): boolean {
+    if (!this.alive || this.barrierActive) return false;
+    this.lastGuardHitT = this.game.time;
+    this.guard = Math.max(0, this.guard - amount);
+    this.updateHpBar();
+    if (this.guard <= 0 && this.guardBrokenT <= 0) {
+      this.guard = 0;
+      this.guardBrokenT = 2.8;
+      this.staggerT = Math.max(this.staggerT, 2.8);
+      this.attackState = 'idle';
+      this.attackTelegraph = null;
+      this.blueGlintSpr.visible = false;
+      this.redGlintSpr.visible = false;
+      this.comboRemaining = 0;
+      const mid = this.pos.clone().add(new THREE.Vector3(0, 1.45, 0));
+      this.game.fx.burst(mid, matchedCounter ? 0xfff0b0 : 0xdceeff, 52, 10, { life: 0.52 });
+      this.game.fx.flash(mid, 0xffffff, 1.4, 0.22);
+      this.game.audio.staggerCrack(mid);
+      this.game.hitStop(0.062);
+      this.game.cam.shake(0.45);
+      this.game.player.addResolve(0.5);
+      this.game.hud.flashCombatBanner('STAGGERED!', '#ffe478');
       return true;
     }
     return false;
   }
 
-  guardShove(_from: THREE.Vector3): void {
-    if (this.barrierActive) return;
-    this.stagger(1.05);
+  onPerfectDodged(): void {
+    this.strikeApplied = true;
+    this.attackState = 'recover';
+    this.attackT = 0;
+    this.attackTelegraph = null;
+    this.blueGlintSpr.visible = false;
+    this.redGlintSpr.visible = false;
+    this.comboRemaining = 0;
+    this.staggerT = Math.max(this.staggerT, 0.9);
   }
 
   stagger(dur = 0.95): void {
     this.staggerT = Math.max(this.staggerT, dur);
     this.attackState = 'idle';
     this.attackTelegraph = null;
+    this.blueGlintSpr.visible = false;
+    this.redGlintSpr.visible = false;
     this.comboRemaining = 0;
   }
 
@@ -1144,7 +1395,7 @@ class DarthJarJarBossUnit implements TythonAgent {
       }
       return;
     }
-    const mult = this.staggerT > 0.2 ? 1.35 : 1.0;
+    const mult = this.guardBrokenT > 0 ? 2.2 : this.staggerT > 0.2 ? 1.4 : 1.0;
     this.hp = Math.max(0, this.hp - n * mult);
     this.hitFlashT = 0.22;
     this.hpBarSpr.visible = true;
@@ -1259,6 +1510,14 @@ class DarthJarJarBossUnit implements TythonAgent {
 
     if (this.staggerT > 0) this.staggerT = Math.max(0, this.staggerT - dt);
     if (this.hitFlashT > 0) this.hitFlashT = Math.max(0, this.hitFlashT - dt);
+    if (this.guardBrokenT > 0) {
+      this.guardBrokenT = Math.max(0, this.guardBrokenT - dt);
+      if (this.guardBrokenT <= 0) this.guard = Math.round(this.maxGuard * 0.75);
+      this.updateHpBar();
+    } else if (t - this.lastGuardHitT > 2.8 && this.guard < this.maxGuard) {
+      this.guard = Math.min(this.maxGuard, this.guard + 18 * dt);
+      this.updateHpBar();
+    }
 
     const p = this.game.player;
     const toPlayer = _v1.copy(p.pos).sub(this.pos);
@@ -1297,28 +1556,42 @@ class DarthJarJarBossUnit implements TythonAgent {
         });
         this.game.audio.forceLightningArc();
       }
-    } else if (this.hitFlashT > 0 || this.staggerT > 0) {
+    } else if (this.hitFlashT > 0 || this.staggerT > 0 || this.guardBrokenT > 0) {
       pose = 'hit';
+      this.attackTelegraph = null;
+      syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
     } else if (!p.dead && p.mode === 'foot') {
       if (this.attackState === 'leap_up') {
         const leapDur = 0.78;
         this.attackT += dt;
         const u = clamp(this.attackT / leapDur, 0, 1);
+        const timeToImpact = Math.max(0, leapDur - this.attackT);
         this.pos.x = lerp(this.leapStart.x, this.leapTarget.x, u);
         this.pos.z = lerp(this.leapStart.z, this.leapTarget.z, u);
         this.pos.y = floorY + Math.sin(u * Math.PI) * 6.8;
+        this.attackTelegraph = {
+          glint: 'red',
+          progress: u,
+          timeToImpact,
+          parryWindow: false,
+          perfectWindow: timeToImpact <= 0.24,
+          unblockable: true,
+        };
+        syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, 'red', u, t);
         pose = 'leap';
         if (u >= 1) {
           this.attackState = 'leap_slam';
           this.attackT = 0;
+          this.attackTelegraph = null;
+          syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
           this.pos.y = floorY;
           this.leapShockT = 1.0;
           this.leapShockRing.visible = true;
           this.game.fx.burst(this.pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 0xff2440, 48, 12, { life: 0.5 });
           this.game.audio.spaceExplosion(0.65, this.pos);
           this.game.cam.shake(0.45);
-          if (flatDist < 4.8 && !p.isRolling) {
-            p.resolveIncomingStrike(this.pos, 18, 'top', false);
+          if (flatDist < 4.8) {
+            p.resolveIncomingStrike(this.pos, 20, 'red', this);
           }
         }
       } else if (this.attackState === 'leap_slam') {
@@ -1329,6 +1602,7 @@ class DarthJarJarBossUnit implements TythonAgent {
           this.actionCD = 0.75;
         }
       } else if (this.attackState === 'idle') {
+        syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
         this.leapCD -= dt;
         this.strafeTimer -= dt;
         if (this.strafeTimer <= 0) {
@@ -1342,24 +1616,21 @@ class DarthJarJarBossUnit implements TythonAgent {
           this.attackState = 'leap_up';
           this.attackT = 0;
           this.leapStart.copy(this.pos);
-          // Land 2.4m in front of Mace
           const nx = toPlayer.x / Math.max(0.1, flatDist);
           const nz = toPlayer.z / Math.max(0.1, flatDist);
           this.leapTarget.set(p.pos.x - nx * 2.2, floorY, p.pos.z - nz * 2.2);
-          this.game.audio.swing(0.75);
+          this.game.audio.unblockableGlint(this.pos);
           pose = 'leap';
         } else if (flatDist > 3.2) {
           const spd = this.bossPhase === 3 ? 7.2 : 6.2;
           const nx = toPlayer.x / flatDist;
           const nz = toPlayer.z / flatDist;
-          // Drunken-master weaving approach
           const sx = -nz * this.strafeDir * 0.42;
           const sz = nx * this.strafeDir * 0.42;
           this.pos.x += (nx + sx) * spd * dt;
           this.pos.z += (nz + sz) * spd * dt;
           pose = 'walk';
         } else {
-          // Close drunken-master strafe while waiting for next combo window
           const nx = toPlayer.x / Math.max(0.1, flatDist);
           const nz = toPlayer.z / Math.max(0.1, flatDist);
           this.pos.x += -nz * this.strafeDir * 2.4 * dt;
@@ -1367,56 +1638,63 @@ class DarthJarJarBossUnit implements TythonAgent {
           pose = 'walk';
           this.actionCD -= dt;
           if (this.actionCD <= 0) {
-            const dirs: GuardDir[] = ['top', 'left', 'right'];
-            this.attackDir = dirs[Math.floor(Math.random() * 3)];
-            this.guardDir = this.attackDir;
+            const poses: ('top' | 'left' | 'right')[] = ['top', 'left', 'right'];
+            this.attackPoseKind = poses[Math.floor(Math.random() * 3)];
             this.comboRemaining = this.bossPhase === 3 ? 2 : 1;
-            this.attackUnblockable = this.bossPhase === 3 && Math.random() < 0.48;
-            this.feintSwitched = false;
+            this.attackUnblockable = this.bossPhase === 3 ? Math.random() < 0.48 : Math.random() < 0.25;
+            this.glintSoundPlayed = false;
             this.attackState = 'windup';
             this.attackT = 0;
             this.strikeApplied = false;
           }
         }
       } else if (this.attackState === 'windup') {
-        const windDur = this.attackUnblockable ? 0.72 : this.bossPhase === 3 ? 0.48 : 0.54;
+        const windDur = this.attackUnblockable ? 0.74 : this.bossPhase === 3 ? 0.52 : 0.58;
         this.attackT += dt;
         const prog = clamp(this.attackT / windDur, 0, 1);
+        const timeToImpact = Math.max(0, windDur - this.attackT);
+        const glint: 'blue' | 'red' = this.attackUnblockable ? 'red' : 'blue';
 
-        // Drunken-master deceptive guard switch mid-windup (only on non-unblockable strikes, 30% chance)
-        if (!this.feintSwitched && !this.attackUnblockable && prog > 0.28 && prog < 0.42) {
-          this.feintSwitched = true;
-          if (Math.random() < 0.34) {
-            const alt: GuardDir[] = (['top', 'left', 'right'] as GuardDir[]).filter((d) => d !== this.attackDir);
-            this.attackDir = alt[Math.floor(Math.random() * alt.length)];
-            this.guardDir = this.attackDir;
-          }
+        if (!this.glintSoundPlayed && prog > 0.08) {
+          this.glintSoundPlayed = true;
+          if (glint === 'red') this.game.audio.unblockableGlint(this.pos);
+          else this.game.audio.parryGlint(this.pos);
         }
 
         this.attackTelegraph = {
-          dir: this.attackDir,
+          glint,
           progress: prog,
-          parryWindow: prog > 0.52,
-          unblockable: this.attackUnblockable,
+          timeToImpact,
+          parryWindow: glint === 'blue' && timeToImpact <= 0.32,
+          perfectWindow: glint === 'red' ? timeToImpact <= 0.22 : timeToImpact <= 0.15,
+          unblockable: glint === 'red',
         };
-        pose = this.attackDir === 'top' ? 'attack_top' : this.attackDir === 'left' ? 'attack_left' : 'attack_right';
+        syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, glint, prog, t);
+        pose = this.attackPoseKind === 'top' ? 'attack_top' : this.attackPoseKind === 'left' ? 'attack_left' : 'attack_right';
         if (this.attackT >= windDur) {
           this.attackState = 'strike';
           this.attackT = 0;
         }
       } else if (this.attackState === 'strike') {
         this.attackT += dt;
-        pose = this.attackDir === 'top' ? 'attack_top' : this.attackDir === 'left' ? 'attack_left' : 'attack_right';
+        syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
+        pose = this.attackPoseKind === 'top' ? 'attack_top' : this.attackPoseKind === 'left' ? 'attack_left' : 'attack_right';
         if (!this.strikeApplied && this.attackT >= 0.05) {
           this.strikeApplied = true;
           this.attackTelegraph = null;
           this.game.audio.swing(this.attackUnblockable ? 0.72 : 1.05);
-          if (flatDist < 4.0) {
+          if (flatDist < 4.1) {
             const dmg = this.attackUnblockable ? 24 : this.bossPhase === 3 ? 17 : 14;
-            const res = p.resolveIncomingStrike(this.pos, dmg, this.attackDir, this.attackUnblockable);
-            if (res === 'parry') {
-              this.stagger(1.55);
-              this.game.audio.clash(this.pos);
+            const glint: 'blue' | 'red' = this.attackUnblockable ? 'red' : 'blue';
+            const res = p.resolveIncomingStrike(this.pos, dmg, glint, this);
+            if (res === 'perfect_parry') {
+              this.applyStaggerDamage(999, p.pos, true);
+              this.comboRemaining = 0;
+            } else if (res === 'parry') {
+              if (!this.applyStaggerDamage(55, p.pos, true)) this.stagger(1.55);
+              this.comboRemaining = 0;
+            } else if (res === 'perfect_dodge') {
+              this.stagger(1.0);
               this.comboRemaining = 0;
             } else if (res === 'block') {
               this.game.audio.clash(this.pos);
@@ -1426,11 +1704,10 @@ class DarthJarJarBossUnit implements TythonAgent {
         if (this.attackT >= 0.28) {
           if (this.comboRemaining > 0 && flatDist < 4.6) {
             this.comboRemaining--;
-            const dirs: GuardDir[] = ['top', 'left', 'right'];
-            this.attackDir = dirs[Math.floor(Math.random() * 3)];
-            this.guardDir = this.attackDir;
+            const poses: ('top' | 'left' | 'right')[] = ['top', 'left', 'right'];
+            this.attackPoseKind = poses[Math.floor(Math.random() * 3)];
             this.attackUnblockable = this.bossPhase === 3 && this.comboRemaining === 0 && Math.random() < 0.6;
-            this.feintSwitched = true;
+            this.glintSoundPlayed = false;
             this.attackState = 'windup';
             this.attackT = 0;
             this.strikeApplied = false;
@@ -1441,6 +1718,7 @@ class DarthJarJarBossUnit implements TythonAgent {
         }
       } else {
         this.attackT += dt;
+        syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
         pose = 'parry';
         if (this.attackT >= 0.42) {
           this.attackState = 'idle';
@@ -1570,7 +1848,7 @@ export class TythonWorld {
   private baseShips: { tier: number; variant: ShipVariant; ship: Ship; padPos: THREE.Vector3; yaw: number }[] = [];
   private workbenchHolocrystal!: THREE.Mesh;
 
-  // First Temple: Slumped B1 Droid + Chiss Inquisitors Ambush + For-Honor Parry/Deflect Tutorial
+  // First Temple: Slumped B1 Droid + Chiss Inquisitors Ambush + Ghost of Tsushima Stance/Glint Tutorial
   private b1SalvageProp: DroidEnemySkin | null = null;
   private b1SalvageBeacon!: THREE.Mesh;
   private firstTempleStage: 'salvage' | 'tutorial' | 'duel' | 'done' = 'salvage';
@@ -1893,7 +2171,7 @@ export class TythonWorld {
     // Sync First Temple, Sith Temple, Whills Temple, Towns, AT-AT & Act IV Monolith states
     this.syncWorldFromProgress();
 
-    // Register all Tython ground units into game.enemies.ground for native For-Honor / Saber / Force combat!
+    // Register all Tython ground units into game.enemies.ground for native Stance / Glint / Force combat!
     this.game.enemies.setCustomGroundEnemies(this.allUnits);
 
     // Show Tython Rebel Base ships (only unlocked tiers visible) & Tython Podracer
@@ -2771,7 +3049,7 @@ export class TythonWorld {
       isMobile,
     );
     sister.setEnabled(false);
-    sister.onPlayerParriedStrike = (perfect) => this.recordTutorialParry(perfect);
+    sister.onPlayerParriedStrike = (perfect, dodged) => this.recordTutorialParry(perfect, !!dodged);
     this.group.add(sister.group);
     this.eleventhSister = sister;
     this.allUnits.push(sister);
@@ -2784,7 +3062,7 @@ export class TythonWorld {
       isMobile,
     );
     brother.setEnabled(false);
-    brother.onPlayerParriedStrike = (perfect) => this.recordTutorialParry(perfect);
+    brother.onPlayerParriedStrike = (perfect, dodged) => this.recordTutorialParry(perfect, !!dodged);
     this.group.add(brother.group);
     this.twelfthBrother = brother;
     this.allUnits.push(brother);
@@ -3155,7 +3433,7 @@ export class TythonWorld {
     this.monolithThrawn.group.visible = false;
     this.group.add(this.monolithThrawn.group);
 
-    // 9. Darth Jar Jar Boss Unit (Mixamo rigged, hooded until reveal, registered into allUnits for For-Honor combat!)
+    // 9. Shadow Master Boss Unit (Mixamo rigged, hooded until reveal, registered into allUnits for 4-Stance combat!)
     const boss = new DarthJarJarBossUnit(
       this.game,
       TYTHON_MONOLITH_POS.clone().add(new THREE.Vector3(0, 0.7, -14)),
@@ -4270,11 +4548,11 @@ export class TythonWorld {
     }
   }
 
-  private recordTutorialParry(perfect: boolean): void {
+  private recordTutorialParry(perfect: boolean, dodged = false): void {
     if (this.firstTempleStage !== 'tutorial') return;
     this.tutorialParries++;
     this.game.hud.toast(
-      `${perfect ? 'Timed Parry' : 'Guard Block'} (${Math.min(2, this.tutorialParries)}/2)!`,
+      `${dodged ? 'Red Glint Dodge' : perfect ? 'Blue Glint Parry' : 'Saber Block'} (${Math.min(2, this.tutorialParries)}/2)!`,
       '#90f8ff',
     );
     this.checkTutorialGraduation();
@@ -4288,7 +4566,7 @@ export class TythonWorld {
       if (this.twelfthBrother) this.twelfthBrother.tutorialHoldBack = false;
       for (const sc of this.firstTempleScouts) sc.tutorialHoldBack = false;
       this.game.audio.dialogueChime('light');
-      this.game.hud.toast('PARRY & DEFLECT MASTERED! Defeat the Chiss Inquisitors!', '#ffe078');
+      this.game.hud.toast('STANCE & GLINT COMBAT MASTERED! Defeat the Chiss Inquisitors!', '#ffe078');
     }
   }
 
@@ -4554,7 +4832,7 @@ export class TythonWorld {
       const pDetail =
         this.darthJarJar.bossPhase === 3
           ? 'Dodge or timed-parry his unblockable heavy strikes and finish the Shadow Master with Vaapad Form VII!'
-          : 'Read his deceptive For-Honor guard switches, parry his double-bladed crimson staff, and dodge his Force Leap slams!';
+          : 'Switch to Wind Stance [3] to shatter his double-blade Posture, Blue-Glint Parry his strikes, and Red-Glint Dodge his Force Leap slams!';
       return {
         stageTag: pTag,
         title: 'Defeat Darth Jar Jar - Shadow of the Whills',
@@ -4623,10 +4901,10 @@ export class TythonWorld {
 
     if (this.firstTempleStage === 'tutorial') {
       return {
-        stageTag: 'ACT III // FOR-HONOR COMBAT TUTORIAL',
-        title: 'Master Block, Parry & Blaster Deflection',
-        detail: `Hold RMB/L2 in matching Top/Left/Right guard: Deflect Blasters (${Math.min(2, this.tutorialDeflects)}/2) & Block/Parry Inquisitors (${Math.min(2, this.tutorialParries)}/2).`,
-        progressLabel: 'TUTORIAL MASTERY',
+        stageTag: 'ACT III // STANCE & GLINT TUTORIAL',
+        title: 'Master 4-Stance Counters, Blue/Red Glint & Blaster Deflect',
+        detail: `Water/Moon [2/4] Deflect Scouts (${Math.min(2, this.tutorialDeflects)}/2) | Stone [1] vs Twelfth Brother & Wind [3] vs Eleventh Sister: Tap RMB/L2 on Blue Glint or C/Circle on Red Glint (${Math.min(2, this.tutorialParries)}/2).`,
+        progressLabel: 'STANCE MASTERY',
         progressPct: Math.round(((Math.min(2, this.tutorialDeflects) + Math.min(2, this.tutorialParries)) / 4) * 100),
         waypoint: TYTHON_FIRST_TEMPLE_POS.clone().add(new THREE.Vector3(0, 3, 0)),
         waypointLabel: 'INQUISITORS',
@@ -4638,7 +4916,7 @@ export class TythonWorld {
       return {
         stageTag: 'ACT III // CHISS INQUISITORS AMBUSH',
         title: 'Defeat Eleventh Sister & Twelfth Brother',
-        detail: 'Wield your purified White Lightsaber Staff and Vaapad Form VII to drive back the Imperial Inquisitors!',
+        detail: 'Switch between Stone [1] (1-Blade), Wind [3] (2-Blade), and Water/Moon [2/4] (Blasters) to shatter their White Posture bars!',
         waypoint: TYTHON_FIRST_TEMPLE_POS.clone().add(new THREE.Vector3(0, 3, 0)),
         waypointLabel: 'FIRST TEMPLE',
         completed: false,
@@ -4777,7 +5055,7 @@ export class TythonWorld {
           choices: [
             {
               tone: 'passive',
-              label: 'Raise your White Lightsaber Staff (Begin Block, Parry & Blaster-Deflect Tutorial)',
+              label: 'Raise your White Lightsaber Staff (Begin 4-Stance & Glint Combat Tutorial)',
               delta: 0,
               nextId: null,
             },

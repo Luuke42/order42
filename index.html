@@ -2767,102 +2767,280 @@
         .rcCommsBox { bottom: 68px; padding: 5px 10px; }
       }
 
-      /* For Honor Art-of-Battle 3-Sector Triangular Guard Widget */
-      #guardWidget {
+      /* Ghost of Tsushima 4-Stance Counter Diamond, Golden Resolve Orbs & Glint Reticle */
+      #stanceDiamond {
         position: fixed;
-        left: 50%;
-        top: 50%;
-        width: 112px;
-        height: 112px;
-        margin-left: -56px;
-        margin-top: -56px;
+        right: 22px;
+        bottom: 24px;
+        width: 196px;
         display: none;
-        z-index: 7;
-        pointer-events: none;
-        filter: drop-shadow(0 0 10px rgba(0, 0, 0, 0.72));
-      }
-      #guardWidget.touchable { pointer-events: auto; }
-      #guardWidget svg { width: 100%; height: 100%; overflow: visible; }
-      .gwSector {
-        fill: rgba(10, 18, 30, 0.56);
-        stroke: rgba(152, 206, 240, 0.36);
-        stroke-width: 2;
-        cursor: pointer;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        z-index: 8;
         pointer-events: auto;
-        transition: fill 0.08s ease, stroke 0.08s ease, filter 0.08s ease;
+        user-select: none;
+        transition: transform 0.14s ease;
       }
-      .gwSector.playerActive {
-        fill: rgba(46, 206, 255, 0.42);
-        stroke: #6ef0ff;
-        stroke-width: 3;
-        transition: none;
+      #stanceDiamond.wheelOpen {
+        transform: scale(1.10);
       }
-      .gwSector.guardShiftFlash {
-        fill: rgba(170, 246, 255, 0.78);
-        stroke: #ffffff;
-        stroke-width: 3.6;
-        filter: drop-shadow(0 0 6px rgba(110, 240, 255, 0.95));
-      }
-      #guardWidget.mouseGuard .gwCore {
-        stroke: rgba(150, 236, 255, 0.85);
-      }
-      .gwVecDot {
-        fill: #e8fbff;
-        stroke: rgba(46, 206, 255, 0.9);
-        stroke-width: 1.5;
-        pointer-events: none;
-        transition: opacity 0.12s ease;
-      }
-      .gwSector.enemyGuard {
-        stroke: #ffb248;
-      }
-      .gwSector.enemyTelegraph {
-        fill: rgba(255, 118, 44, 0.52);
-        stroke: #ff9838;
-        stroke-width: 3.4;
-      }
-      .gwSector.parryFlash {
-        fill: rgba(255, 255, 255, 0.88);
-        stroke: #ffffff;
-        stroke-width: 4.2;
-        animation: gwParryPulse 0.18s ease-in-out infinite alternate;
-      }
-      .gwSector.unblockableFlash {
-        fill: rgba(255, 98, 22, 0.82);
-        stroke: #ffbe48;
-        stroke-width: 4.2;
-        animation: gwParryPulse 0.16s ease-in-out infinite alternate;
-      }
-      .gwCore {
-        fill: rgba(6, 12, 22, 0.78);
-        stroke: rgba(120, 214, 255, 0.42);
-        stroke-width: 1.5;
+      .sdWheelTitle {
+        font-size: 9px;
+        font-weight: 800;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: #ffe89e;
+        background: rgba(8, 12, 20, 0.84);
+        border: 1px solid rgba(255, 224, 120, 0.55);
+        padding: 2px 8px;
+        opacity: 0;
+        transform: translateY(4px);
+        transition: opacity 0.14s ease, transform 0.14s ease;
         pointer-events: none;
       }
-      .gwTag {
-        position: absolute;
-        left: 50%;
-        bottom: -16px;
-        transform: translateX(-50%);
+      #stanceDiamond.wheelOpen .sdWheelTitle {
+        opacity: 1;
+        transform: translateY(0);
+      }
+      .sdRecomTag {
         font-size: 9px;
         font-weight: 800;
         letter-spacing: 0.14em;
         text-transform: uppercase;
-        color: #9beeff;
-        background: rgba(5, 12, 24, 0.78);
-        border: 1px solid rgba(110, 220, 255, 0.34);
-        padding: 1px 6px;
-        white-space: nowrap;
+        color: #fff4c4;
+        background: rgba(20, 14, 6, 0.86);
+        border: 1px solid rgba(255, 212, 92, 0.72);
+        padding: 2px 8px;
+        display: none;
+        animation: sdPulse 0.55s ease-in-out infinite alternate;
         pointer-events: none;
       }
-      .gwTag.parry {
-        color: #ffffff;
-        background: rgba(255, 126, 36, 0.88);
-        border-color: #ffffff;
+      .sdCross {
+        position: relative;
+        width: 158px;
+        height: 158px;
       }
-      @keyframes gwParryPulse {
-        from { opacity: 0.72; }
-        to { opacity: 1; }
+      .sdTile {
+        position: absolute;
+        width: 56px;
+        height: 56px;
+        background: rgba(8, 14, 24, 0.80);
+        border: 1.5px solid rgba(176, 208, 238, 0.34);
+        transform: rotate(45deg);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.58);
+        transition: background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease, transform 0.12s ease;
+      }
+      .sdTile:hover {
+        border-color: rgba(255, 255, 255, 0.78);
+      }
+      .sdTileInner {
+        transform: rotate(-45deg);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        line-height: 1.05;
+        pointer-events: none;
+      }
+      .sdKey {
+        font-size: 8px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        opacity: 0.72;
+        color: #d8ecff;
+      }
+      .sdName {
+        font-size: 10px;
+        font-weight: 900;
+        letter-spacing: 0.08em;
+        color: #f0f6ff;
+        margin-top: 1px;
+      }
+      .sdCounter {
+        font-size: 7px;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        opacity: 0.78;
+        color: #c2d8ee;
+        margin-top: 1px;
+      }
+      /* Top = Moon [4], Right = Water [2], Bottom = Stone [1], Left = Wind [3] */
+      .sdTile[data-stance="3"] { left: 51px; top: 4px; --sc: #c870ff; }
+      .sdTile[data-stance="1"] { left: 98px; top: 51px; --sc: #56d8ff; }
+      .sdTile[data-stance="0"] { left: 51px; top: 98px; --sc: #e8c468; }
+      .sdTile[data-stance="2"] { left: 4px; top: 51px; --sc: #66f0a8; }
+      .sdTile.active {
+        background: rgba(16, 24, 38, 0.94);
+        border-color: var(--sc);
+        border-width: 2.5px;
+        box-shadow: 0 0 18px var(--sc), inset 0 0 10px rgba(255, 255, 255, 0.16);
+      }
+      .sdTile.active .sdName { color: var(--sc); }
+      .sdTile.recommended {
+        border-color: #ffe278;
+        border-width: 2.4px;
+        animation: sdPulse 0.48s ease-in-out infinite alternate;
+      }
+      .sdCenter {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        background: rgba(5, 10, 18, 0.90);
+        border: 1px solid rgba(190, 224, 255, 0.32);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        pointer-events: none;
+      }
+      .sdStaffPill {
+        font-size: 7px;
+        font-weight: 800;
+        letter-spacing: 0.1em;
+        color: #e8c4ff;
+        display: none;
+      }
+      .sdStaffPill.on { display: block; }
+      .sdFormDot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: #e8c468;
+        box-shadow: 0 0 10px #e8c468;
+      }
+      .sdResolveRow {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 4px 10px;
+        background: rgba(7, 12, 20, 0.78);
+        border: 1px solid rgba(255, 212, 92, 0.34);
+        border-radius: 16px;
+      }
+      .resOrb {
+        position: relative;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: rgba(24, 20, 12, 0.88);
+        border: 1.5px solid rgba(255, 212, 104, 0.42);
+        overflow: hidden;
+        box-shadow: inset 0 0 6px rgba(0, 0, 0, 0.85);
+      }
+      .resOrbFill {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 0%;
+        background: radial-gradient(circle at 50% 35%, #fff8c8 0%, #ffd24d 58%, #d68a14 100%);
+        transition: height 0.14s ease;
+      }
+      .resOrb.full {
+        border-color: #fff0a8;
+        box-shadow: 0 0 10px rgba(255, 214, 84, 0.86);
+      }
+      .sdResolveHints {
+        display: flex;
+        gap: 6px;
+        font-size: 8px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      .sdActBtn {
+        color: #ffe8a0;
+        background: rgba(12, 18, 30, 0.82);
+        border: 1px solid rgba(255, 212, 96, 0.38);
+        padding: 2px 6px;
+        cursor: pointer;
+        font: inherit;
+      }
+      .sdActBtn.disabled { opacity: 0.40; }
+      #glintHud {
+        position: fixed;
+        left: 50%;
+        top: 44%;
+        width: 88px;
+        height: 88px;
+        margin-left: -44px;
+        margin-top: -44px;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        z-index: 9;
+        pointer-events: none;
+      }
+      .glintDiamond {
+        width: 46px;
+        height: 46px;
+        transform: rotate(45deg);
+        border: 3px solid #58e0ff;
+        box-shadow: 0 0 20px #58e0ff, inset 0 0 12px rgba(88, 224, 255, 0.45);
+        animation: sdPulse 0.16s ease-in-out infinite alternate;
+      }
+      #glintHud.red .glintDiamond {
+        border-color: #ff3842;
+        box-shadow: 0 0 24px #ff3842, inset 0 0 14px rgba(255, 56, 66, 0.55);
+      }
+      .glintLabel {
+        margin-top: 8px;
+        font-size: 10px;
+        font-weight: 900;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: #ffffff;
+        background: rgba(8, 36, 56, 0.88);
+        border: 1px solid #58e0ff;
+        padding: 1px 7px;
+        white-space: nowrap;
+      }
+      #glintHud.red .glintLabel {
+        background: rgba(68, 8, 14, 0.90);
+        border-color: #ff4852;
+      }
+      #combatBanner {
+        position: fixed;
+        left: 50%;
+        top: 23%;
+        transform: translateX(-50%);
+        font-size: 16px;
+        font-weight: 900;
+        letter-spacing: 0.20em;
+        text-transform: uppercase;
+        color: #ffe478;
+        text-shadow: 0 2px 14px rgba(0, 0, 0, 0.92), 0 0 18px rgba(255, 224, 120, 0.65);
+        opacity: 0;
+        z-index: 9;
+        pointer-events: none;
+        transition: opacity 0.16s ease;
+      }
+      @keyframes sdPulse {
+        from { opacity: 0.68; filter: brightness(0.95); }
+        to { opacity: 1; filter: brightness(1.32); }
+      }
+      @media (max-width: 900px) {
+        #stanceDiamond {
+          right: 12px;
+          bottom: 168px;
+          transform: scale(0.84);
+          transform-origin: bottom right;
+        }
+        #stanceDiamond.wheelOpen {
+          transform: scale(0.92);
+        }
       }
 
       /* 3-Choice Story Dialogue & Force Alignment Overlay */
@@ -3412,7 +3590,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape the Order</h1>
-          <div class="menuMeta" id="versionBadge" title="Open Patch Notes &amp; Test Checklist">v0.23.8</div>
+          <div class="menuMeta" id="versionBadge" title="Open Patch Notes &amp; Test Checklist">v0.23.9</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -3785,7 +3963,7 @@
         <div id="changelogView" class="subView">
           <div class="subHeading">Patch Notes &amp; Tests</div>
           <div class="clTopRow">
-            <div class="clBuildMeta" id="changelogBuildVer">Build v0.23.8</div>
+            <div class="clBuildMeta" id="changelogBuildVer">Build v0.23.9</div>
             <div class="clCounter" id="changelogTestCounter">0 / 0 tested</div>
           </div>
           <div class="clTabs" id="changelogTabs">
@@ -4113,17 +4291,46 @@
     <!-- Classic Star Wars Soft-Edged Screen Wipe Overlay -->
     <div id="swScreenWipe"></div>
 
-    <!-- For Honor Art-of-Battle 3-Direction Triangular Guard Widget -->
-    <div id="guardWidget" aria-label="Lightsaber Guard Stance">
-      <svg viewBox="0 0 120 120">
-        <path id="gwTop" class="gwSector" data-guard="top" d="M60,8 L104,48 L74,56 L60,34 L46,56 L16,48 Z"/>
-        <path id="gwLeft" class="gwSector" data-guard="left" d="M12,56 L44,62 L54,84 L28,108 L8,82 Z"/>
-        <path id="gwRight" class="gwSector" data-guard="right" d="M108,56 L112,82 L92,108 L66,84 L76,62 Z"/>
-        <polygon class="gwCore" points="60,44 74,76 46,76"/>
-        <circle id="gwVec" class="gwVecDot" cx="60" cy="50" r="4"/>
-      </svg>
-      <div class="gwTag" id="gwTag">GUARD: TOP</div>
+    <!-- Ghost of Tsushima 4-Stance Counter Diamond & Golden Resolve Orbs -->
+    <div id="stanceDiamond" aria-label="Lightsaber Stance Counter Selector">
+      <div class="sdWheelTitle" id="sdWheelTitle">SELECT STANCE</div>
+      <div class="sdRecomTag" id="sdRecomTag">STONE RECOM.</div>
+      <div class="sdCross">
+        <button type="button" class="sdTile" id="sdTile3" data-stance="3" title="Moon Stance [4] - Counter vs Blaster Swarms &amp; Droids">
+          <span class="sdTileInner"><span class="sdKey" id="sdKey3">[4]</span><span class="sdName">MOON</span><span class="sdCounter">SWARM</span></span>
+        </button>
+        <button type="button" class="sdTile" id="sdTile1" data-stance="1" title="Water Stance [2] - Counter vs Single Blasters &amp; Shields">
+          <span class="sdTileInner"><span class="sdKey" id="sdKey1">[2]</span><span class="sdName">WATER</span><span class="sdCounter">1 BLAST</span></span>
+        </button>
+        <button type="button" class="sdTile" id="sdTile0" data-stance="0" title="Stone Stance [1] - Counter vs Single-Blade Duelists">
+          <span class="sdTileInner"><span class="sdKey" id="sdKey0">[1]</span><span class="sdName">STONE</span><span class="sdCounter">1-BLADE</span></span>
+        </button>
+        <button type="button" class="sdTile" id="sdTile2" data-stance="2" title="Wind Stance [3] - Counter vs Double-Blade &amp; Brutes">
+          <span class="sdTileInner"><span class="sdKey" id="sdKey2">[3]</span><span class="sdName">WIND</span><span class="sdCounter">2-BLADE</span></span>
+        </button>
+        <div class="sdCenter">
+          <div class="sdFormDot" id="sdFormDot"></div>
+          <div class="sdStaffPill" id="sdStaffPill">STAFF</div>
+        </div>
+      </div>
+      <div class="sdResolveRow" id="resolveOrbs" aria-label="Resolve Orbs">
+        <div class="resOrb" id="resOrb0"><div class="resOrbFill" id="resFill0"></div></div>
+        <div class="resOrb" id="resOrb1"><div class="resOrbFill" id="resFill1"></div></div>
+        <div class="resOrb" id="resOrb2"><div class="resOrbFill" id="resFill2"></div></div>
+        <div class="resOrb" id="resOrb3"><div class="resOrbFill" id="resFill3"></div></div>
+      </div>
+      <div class="sdResolveHints">
+        <button type="button" class="sdActBtn" id="sdHeavenlyBtn">R: HEAVENLY STRIKE</button>
+        <button type="button" class="sdActBtn" id="sdHealBtn">H: HEAL</button>
+      </div>
     </div>
+
+    <!-- Projected Blue/Red Glint Parry & Dodge Reticle + Combat Flash Banner -->
+    <div id="glintHud" aria-hidden="true">
+      <div class="glintDiamond"></div>
+      <div class="glintLabel" id="glintLabel">PARRY</div>
+    </div>
+    <div id="combatBanner" aria-hidden="true"></div>
 
     <!-- 3-Choice Light / Dark / Passive Story Dialogue Overlay -->
     <div id="dialogueOverlay" role="dialog" aria-modal="true">
@@ -4311,7 +4518,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.23.8';
+          s.src = './dist/assets/game.js?v=0.23.9';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

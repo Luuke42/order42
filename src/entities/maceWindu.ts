@@ -949,17 +949,19 @@ export class MaceWinduSkin {
       rotateBoneWorldDir(this.foreArmR, this.handR, av.arm.R[1], av.arm.R[2]);
     }
 
-    // 5. Legs + planted boots
+    // 5. Legs + planted boots (preserve dynamic kick angle when a foot is lifted high during Typhoon Kick!)
     rotateBoneWorldDir(this.upLegL, this.legL, av.leg.L[0], av.leg.L[1]);
     rotateBoneWorldDir(this.legL, this.footL, av.leg.L[1], av.leg.L[2]);
     rotateBoneWorldDir(this.upLegR, this.legR, av.leg.R[0], av.leg.R[1]);
     rotateBoneWorldDir(this.legR, this.footR, av.leg.R[1], av.leg.R[2]);
 
-    if (this.footL) {
+    const footLY = av.leg.L[2].getWorldPosition(_vA).y - av.root.position.y;
+    const footRY = av.leg.R[2].getWorldPosition(_vB).y - av.root.position.y;
+    if (this.footL && footLY < 0.38) {
       _qTarget.copy(_qBody).multiply(this.footLRestBodyQuat);
       setBoneWorldQuat(this.footL, _qTarget);
     }
-    if (this.footR) {
+    if (this.footR && footRY < 0.38) {
       _qTarget.copy(_qBody).multiply(this.footRRestBodyQuat);
       setBoneWorldQuat(this.footR, _qTarget);
     }

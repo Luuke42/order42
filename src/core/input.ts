@@ -247,7 +247,8 @@ export class Input implements InputLike {
       const fnKey = /^F([1-9]|10)$/.test(e.code);
       const blockedCombo = (e.ctrlKey || e.metaKey) && ['KeyW', 'KeyR', 'KeyP', 'KeyF', 'KeyS', 'KeyG'].includes(e.code);
       const altNav = e.altKey && (e.code === 'ArrowLeft' || e.code === 'ArrowRight');
-      if (fnKey || blockedCombo || altNav || ['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+      const altStanceWheel = (e.code === 'AltLeft' || e.code === 'AltRight') && this.canvas.classList.contains('activeScene');
+      if (fnKey || blockedCombo || altNav || altStanceWheel || ['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         e.preventDefault();
       }
       if (!e.repeat) this.pressedKeys.add(e.code);
@@ -269,7 +270,7 @@ export class Input implements InputLike {
       if (!this.canvas.classList.contains('activeScene')) return false;
       if (t === this.canvas) return true;
       if (t instanceof Element) {
-        return !t.closest('.overlay, #loadingScreen, #bfLoader, #workbenchOverlay, #showcase3dOverlay, #showcase3dDragLayer, #dialogueOverlay, #guardWidget, button, a, input, select, #bigmap');
+        return !t.closest('.overlay, #loadingScreen, #bfLoader, #workbenchOverlay, #showcase3dOverlay, #showcase3dDragLayer, #dialogueOverlay, #stanceDiamond, button, a, input, select, #bigmap');
       }
       return false;
     };

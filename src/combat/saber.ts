@@ -2,102 +2,162 @@ import * as THREE from 'three';
 import type { Avatar } from '../entities/avatar';
 
 /**
- * Grounded For Honor / AC Origins 3-Direction Melee + Jedi Academy + Vaapad Form VII combat:
- * - Five stances: Fast / Medium / Strong / Dual-Blade Staff / Vaapad (Form VII).
- * - 3-Direction Guard Stance ('top' | 'left' | 'right') with visible overhead, left, and right guard poses.
- * - Weighty grounded windup/follow-through curves for Light, Heavy (with 3rd-chain Unblockable), and Guard Break Shove.
- * - Body pose metadata (dip/crouch, lateral lean, forward commitment, spin yaw) driven into Avatar.
+ * Ghost of Tsushima x Jedi Lightsaber 4-Stance Counter Combat System:
+ * - 0: Stone Stance (Form II Makashi)     -- Counter vs. Single-Blade Duelists & Inquisitors
+ * - 1: Water Stance (Form III Soresu)     -- Counter vs. Single Precision Blasters & Shielded Troopers
+ * - 2: Wind Stance  (Form IV-V Ataru-Shien) -- Counter vs. Double-Blade Inquisitors & Heavy Melee Brutes
+ * - 3: Moon Stance  (Form VII Vaapad-Djem So) -- Counter vs. Blaster Swarms, Battle Droids & Heavy Armor
+ *
+ * Dual-Blade Staff (`staffMode`) is an independent weapon toggle that works seamlessly across all 4 stances.
+ * Full-body animation channels (dip, lateral lean, forward lunge, spin yaw, Typhoon Kick leg extension,
+ * wide swordsmanship lunge stride, and Zanshin blade-flick follow-through) drive Avatar & MaceWinduSkin.
  */
-export type GuardDir = 'top' | 'left' | 'right';
-
-// ---------------------------------------------------------------------------------------------
-// For-Honor 2D mouse guard vector (x = right, y = up), 3 wedges of 120 deg each:
-//   top: 30..150 deg, left: 150..270 deg, right: -90..30 deg
-// ---------------------------------------------------------------------------------------------
-
-/** Unit-circle radius below which the guard vector never changes the stance. */
-export const GUARD_DEADZONE = 0.24;
-/** Radius the vector glides back to inside the active wedge once the wrist settles. */
-export const GUARD_REST_R = 0.35;
-/** Mouse pixels -> guard vector units: a ~45 px wrist flick fully commits a direction. */
-export const GUARD_MOUSE_SENS = 1 / 45;
-/** Extra angle (rad) needed past a wedge boundary before switching (prevents edge flicker). */
-export const GUARD_HYSTERESIS = 0.1;
-
-export const GUARD_WEDGE_CENTER: Record<GuardDir, [number, number]> = {
-  top: [0, 1],
-  left: [-Math.cos(Math.PI / 6), -Math.sin(Math.PI / 6)],
-  right: [Math.cos(Math.PI / 6), -Math.sin(Math.PI / 6)],
-};
-
-const GUARD_CENTER_ANG: Record<GuardDir, number> = {
-  top: Math.PI / 2,
-  left: (Math.PI * 7) / 6,
-  right: -Math.PI / 6,
-};
-
-function angDist(a: number, b: number): number {
-  let d = a - b;
-  while (d > Math.PI) d -= Math.PI * 2;
-  while (d < -Math.PI) d += Math.PI * 2;
-  return Math.abs(d);
-}
-
-/** Resolve the guard wedge for a vector angle, keeping `current` unless clearly past its edge. */
-export function guardDirFromAngle(ang: number, current: GuardDir): GuardDir {
-  let best: GuardDir = current;
-  let bestD = angDist(ang, GUARD_CENTER_ANG[current]) - GUARD_HYSTERESIS;
-  for (const d of ['top', 'left', 'right'] as GuardDir[]) {
-    if (d === current) continue;
-    const dd = angDist(ang, GUARD_CENTER_ANG[d]);
-    if (dd < bestD) {
-      bestD = dd;
-      best = d;
-    }
-  }
-  return best;
-}
-export type AttackWeight = 'light' | 'heavy' | 'shove';
+export type StanceId = 0 | 1 | 2 | 3;
+export type AttackWeight = 'light' | 'heavy';
 
 export interface Stance {
+  id: StanceId;
   name: string;
+  short: string;
+  form: string;
+  counterLabel: string;
+  counterDesc: string;
   color: string;
   hex: number;
   dur: number;
   dmg: number;
   chain: number;
+  heavyChain: number;
   recover: number;
   moveMul: number;
-  blockBreak: number;
+  staggerDmg: number;
+  heavyStaggerDmg: number;
   lunge: number;
   twoHanded: boolean;
-  isStaff?: boolean;
   isVaapad?: boolean;
 }
 
 export const STANCES: Stance[] = [
-  { name: 'Fast', color: '#4fd8ff', hex: 0x4fd8ff, dur: 0.32, dmg: 26, chain: 3, recover: 0.13, moveMul: 0.90, blockBreak: 0.24, lunge: 4.2, twoHanded: false },
-  { name: 'Medium', color: '#ffd84f', hex: 0xffd84f, dur: 0.44, dmg: 34, chain: 3, recover: 0.16, moveMul: 0.76, blockBreak: 0.48, lunge: 5.2, twoHanded: true },
-  { name: 'Strong', color: '#ff5a4f', hex: 0xff5a4f, dur: 0.58, dmg: 50, chain: 3, recover: 0.24, moveMul: 0.56, blockBreak: 0.88, lunge: 6.4, twoHanded: true },
-  // Deliberately rhythmic, fluid martial-arts staff cadence (no abrupt snaps)
-  { name: 'Dual-Blade Staff', color: '#a86cff', hex: 0xa86cff, dur: 0.52, dmg: 36, chain: 3, recover: 0.16, moveMul: 0.86, blockBreak: 0.56, lunge: 5.0, twoHanded: true, isStaff: true },
-  // Form VII Vaapad: aggressive two-handed ferocity fueled by Resonance Gauge (Mace Windu style)
-  { name: 'Vaapad (Form VII)', color: '#d048ff', hex: 0xd048ff, dur: 0.37, dmg: 42, chain: 3, recover: 0.14, moveMul: 0.88, blockBreak: 0.72, lunge: 6.0, twoHanded: true, isVaapad: true },
+  {
+    id: 0,
+    name: 'Stone Stance',
+    short: 'STONE',
+    form: 'Form II Makashi',
+    counterLabel: '1-BLADE',
+    counterDesc: 'Single-Blade Duelists',
+    color: '#e8c468',
+    hex: 0xe8c468,
+    dur: 0.34,
+    dmg: 32,
+    chain: 3,
+    heavyChain: 3,
+    recover: 0.13,
+    moveMul: 0.88,
+    staggerDmg: 26,
+    heavyStaggerDmg: 42,
+    lunge: 5.4,
+    twoHanded: true,
+  },
+  {
+    id: 1,
+    name: 'Water Stance',
+    short: 'WATER',
+    form: 'Form III Soresu',
+    counterLabel: '1 BLASTER',
+    counterDesc: 'Single Blasters & Shields',
+    color: '#56d8ff',
+    hex: 0x56d8ff,
+    dur: 0.30,
+    dmg: 28,
+    chain: 4,
+    heavyChain: 4,
+    recover: 0.12,
+    moveMul: 0.92,
+    staggerDmg: 24,
+    heavyStaggerDmg: 36,
+    lunge: 5.0,
+    twoHanded: false,
+  },
+  {
+    id: 2,
+    name: 'Wind Stance',
+    short: 'WIND',
+    form: 'Form IV-V Ataru-Shien',
+    counterLabel: '2-BLADE',
+    counterDesc: 'Double-Blade & Brutes',
+    color: '#66f0a8',
+    hex: 0x66f0a8,
+    dur: 0.42,
+    dmg: 38,
+    chain: 3,
+    heavyChain: 3,
+    recover: 0.15,
+    moveMul: 0.85,
+    staggerDmg: 32,
+    heavyStaggerDmg: 48,
+    lunge: 5.8,
+    twoHanded: true,
+  },
+  {
+    id: 3,
+    name: 'Moon Stance',
+    short: 'MOON',
+    form: 'Form VII Vaapad-Djem So',
+    counterLabel: 'SWARM',
+    counterDesc: 'Blaster Swarms & Droids',
+    color: '#c870ff',
+    hex: 0xc870ff,
+    dur: 0.45,
+    dmg: 44,
+    chain: 3,
+    heavyChain: 3,
+    recover: 0.15,
+    moveMul: 0.84,
+    staggerDmg: 34,
+    heavyStaggerDmg: 50,
+    lunge: 6.1,
+    twoHanded: true,
+    isVaapad: true,
+  },
 ];
 
-export type SwingKind = 'normal' | 'heavy' | 'shove' | 'spin' | 'dfa' | 'dash_strike';
-export type SwingArc = 'slash' | 'overhead' | 'thrust' | 'lowsweep' | 'uppercut' | 'whirlwind' | 'reverse';
+export type SwingKind =
+  | 'normal'
+  | 'heavy'
+  | 'spin'
+  | 'dfa'
+  | 'dash_strike'
+  | 'riposte'
+  | 'dodge_counter'
+  | 'heavenly_strike';
+
+export type SwingArc =
+  | 'slash'
+  | 'overhead'
+  | 'thrust'
+  | 'lowsweep'
+  | 'uppercut'
+  | 'whirlwind'
+  | 'reverse'
+  | 'kick_cleave'
+  | 'iaido_dash'
+  | 'flurry';
 
 export interface Swing {
   u: THREE.Vector3; // local plane direction the blade sweeps towards
   t: number;
   dur: number;
   dmg: number;
+  staggerDmg: number;
+  stanceId: number;
   kind: SwingKind;
   arc?: SwingArc;
-  guardDir?: GuardDir;
   weight?: AttackWeight;
   unblockable?: boolean;
+  /** True on Wind Stance heavy wind-up (auto-parries double-blade strikes!). */
+  windAutoParry?: boolean;
+  /** True on Moon Stance heavy whirlwind / AoE sweeps that cleave nearby groups. */
+  aoeRadius?: number;
   hit: Set<object>;
   chain: number;
   name: string;
@@ -106,13 +166,15 @@ export interface Swing {
   /** Directional footwork step impulse in character local space (+stepX = left, +stepZ = forward). */
   stepX?: number;
   stepZ?: number;
-  /** True on the 3rd hit of the directional combo sequence (cyclone / leaping finisher). */
+  /** True on combo finisher hit. */
   spinFinisher?: boolean;
-  /** Body choreography accents applied smoothly over the swing. */
+  /** Full-body choreography accents applied smoothly over the swing. */
   bodyDip?: number;
   bodyLeanX?: number;
   bodyLeanZ?: number;
   bodySpinDir?: number;
+  kickSide?: 'L' | 'R' | null;
+  lungeStride?: number;
 }
 
 export interface DirectionalSwingResult {
@@ -126,326 +188,510 @@ export interface DirectionalSwingResult {
   bodyLeanX: number;
   bodyLeanZ: number;
   bodySpinDir: number;
+  kickSide?: 'L' | 'R' | null;
+  lungeStride?: number;
+  aoeRadius?: number;
 }
 
 /**
- * For Honor / AC Origins 3-Direction strike table driven by active GuardDir ('top' | 'left' | 'right')
- * and AttackWeight ('light' | 'heavy'). Character local +X is LEFT, +Z is FORWARD.
+ * Ghost of Tsushima 4-Stance Light & Heavy Choreography Table.
+ * Character local +X = LEFT, +Z = FORWARD.
  */
-export function swingFromGuard(
-  guard: GuardDir,
-  weight: 'light' | 'heavy',
+export function swingForStance(
+  stanceId: number,
+  weight: AttackWeight,
   chain: number,
 ): DirectionalSwingResult {
-  const step = ((chain % 3) + 3) % 3;
-  const spinFinisher = step === 2;
+  const s = ((stanceId % 4) + 4) % 4;
   const isHeavy = weight === 'heavy';
 
-  if (guard === 'top') {
+  // ---- 0: STONE STANCE (Form II Makashi) ----
+  if (s === 0) {
+    const step = ((chain % 3) + 3) % 3;
     if (isHeavy) {
+      // Makashi Triple-Piercing Thrusts (rapid 3-stab stagger-breaking lunge)
+      if (step === 0) {
+        return {
+          u: new THREE.Vector3(0.14, -0.06, 0).normalize(),
+          name: 'makashi piercing thrust I',
+          arc: 'thrust',
+          stepX: -0.10,
+          stepZ: 1.15,
+          spinFinisher: false,
+          bodyDip: 0.18,
+          bodyLeanX: -0.08,
+          bodyLeanZ: 0.30,
+          bodySpinDir: 0,
+          lungeStride: 0.92,
+        };
+      }
+      if (step === 1) {
+        return {
+          u: new THREE.Vector3(-0.18, 0.08, 0).normalize(),
+          name: 'makashi piercing thrust II',
+          arc: 'thrust',
+          stepX: 0.12,
+          stepZ: 1.22,
+          spinFinisher: false,
+          bodyDip: 0.22,
+          bodyLeanX: 0.10,
+          bodyLeanZ: 0.34,
+          bodySpinDir: 0,
+          lungeStride: 1.0,
+        };
+      }
       return {
-        u: new THREE.Vector3(step === 1 ? -0.14 : 0.12, -0.99, 0).normalize(),
-        name: spinFinisher ? 'unblockable sky-splitter' : 'heavy overhead cleave',
+        u: new THREE.Vector3(0.08, -0.14, 0).normalize(),
+        name: 'makashi shatterpoint impale',
+        arc: 'thrust',
+        stepX: 0,
+        stepZ: 1.45,
+        spinFinisher: true,
+        bodyDip: 0.26,
+        bodyLeanX: 0,
+        bodyLeanZ: 0.38,
+        bodySpinDir: 0,
+        lungeStride: 1.0,
+      };
+    }
+    // Stone Light 3-hit: Iaido horizontal draw-cut -> reverse flick -> rising lunge slash
+    if (step === 0) {
+      return {
+        u: new THREE.Vector3(0.84, -0.54, 0).normalize(),
+        name: 'stone iaido draw-cut',
+        arc: 'slash',
+        stepX: -0.18,
+        stepZ: 0.82,
+        spinFinisher: false,
+        bodyDip: 0.14,
+        bodyLeanX: 0.10,
+        bodyLeanZ: 0.20,
+        bodySpinDir: 0,
+        lungeStride: 0.55,
+      };
+    }
+    if (step === 1) {
+      return {
+        u: new THREE.Vector3(-0.92, -0.38, 0).normalize(),
+        name: 'stone reverse flick',
+        arc: 'reverse',
+        stepX: 0.22,
+        stepZ: 0.86,
+        spinFinisher: false,
+        bodyDip: 0.16,
+        bodyLeanX: -0.12,
+        bodyLeanZ: 0.22,
+        bodySpinDir: 0,
+        lungeStride: 0.62,
+      };
+    }
+    return {
+      u: new THREE.Vector3(0.28, -0.96, 0).normalize(),
+      name: 'stone duelist lunge cut',
+      arc: 'overhead',
+      stepX: 0,
+      stepZ: 1.10,
+      spinFinisher: true,
+      bodyDip: 0.20,
+      bodyLeanX: 0.06,
+      bodyLeanZ: 0.28,
+      bodySpinDir: 0,
+      lungeStride: 0.85,
+    };
+  }
+
+  // ---- 1: WATER STANCE (Form III Soresu) ----
+  if (s === 1) {
+    const step = ((chain % 4) + 4) % 4;
+    if (isHeavy) {
+      // Flowing Surging Flurry (4 continuous figure-8 sweeping wave strikes)
+      const dirs: [number, number, string, SwingArc][] = [
+        [0.88, -0.46, 'surging wave I', 'flurry'],
+        [-0.90, 0.44, 'surging wave II', 'flurry'],
+        [0.94, 0.34, 'surging wave III', 'flurry'],
+        [-0.78, -0.62, 'surging crest finisher', 'slash'],
+      ];
+      const [ux, uy, name, arc] = dirs[step];
+      return {
+        u: new THREE.Vector3(ux, uy, 0).normalize(),
+        name,
+        arc,
+        stepX: step % 2 === 0 ? -0.26 : 0.26,
+        stepZ: step === 3 ? 1.15 : 0.84,
+        spinFinisher: step === 3,
+        bodyDip: 0.14 + (step % 2) * 0.06,
+        bodyLeanX: step % 2 === 0 ? 0.14 : -0.14,
+        bodyLeanZ: 0.24,
+        bodySpinDir: 0,
+        lungeStride: 0.55 + step * 0.1,
+      };
+    }
+    // Water Light 4-hit: fluid figure-8 cuts
+    const lDirs: [number, number, string, SwingArc][] = [
+      [0.92, -0.38, 'water current I', 'slash'],
+      [-0.82, 0.56, 'water rising tide', 'uppercut'],
+      [0.86, 0.50, 'water cross ripple', 'reverse'],
+      [-0.96, -0.26, 'water sweeping wake', 'lowsweep'],
+    ];
+    const [ux, uy, name, arc] = lDirs[step];
+    return {
+      u: new THREE.Vector3(ux, uy, 0).normalize(),
+      name,
+      arc,
+      stepX: step % 2 === 0 ? -0.22 : 0.22,
+      stepZ: 0.78,
+      spinFinisher: step === 3,
+      bodyDip: step === 3 ? 0.24 : 0.12,
+      bodyLeanX: step % 2 === 0 ? 0.12 : -0.12,
+      bodyLeanZ: 0.18,
+      bodySpinDir: 0,
+      lungeStride: 0.48,
+    };
+  }
+
+  // ---- 2: WIND STANCE (Form IV-V Ataru-Shien) ----
+  if (s === 2) {
+    const step = ((chain % 3) + 3) % 3;
+    if (isHeavy) {
+      // Typhoon Kick -> Sweeping Diagonal Crescent -> Plunging Overhead Stagger Breaker
+      if (step === 0) {
+        return {
+          u: new THREE.Vector3(0.95, 0.28, 0).normalize(),
+          name: 'typhoon kick',
+          arc: 'kick_cleave',
+          stepX: -0.14,
+          stepZ: 1.24,
+          spinFinisher: false,
+          bodyDip: 0.08,
+          bodyLeanX: 0.24,
+          bodyLeanZ: -0.10,
+          bodySpinDir: 0,
+          kickSide: 'R',
+          lungeStride: 0.35,
+        };
+      }
+      if (step === 1) {
+        return {
+          u: new THREE.Vector3(-0.86, 0.50, 0).normalize(),
+          name: 'gale crescent sweep',
+          arc: 'uppercut',
+          stepX: 0.32,
+          stepZ: 1.05,
+          spinFinisher: false,
+          bodyDip: 0.22,
+          bodyLeanX: -0.18,
+          bodyLeanZ: 0.26,
+          bodySpinDir: 0,
+          lungeStride: 0.78,
+        };
+      }
+      return {
+        u: new THREE.Vector3(0.14, -0.99, 0).normalize(),
+        name: 'tempest overhead breaker',
         arc: 'overhead',
         stepX: 0,
-        stepZ: spinFinisher ? 1.18 : 0.96,
-        spinFinisher,
-        bodyDip: spinFinisher ? 0.18 : 0.14,
+        stepZ: 1.32,
+        spinFinisher: true,
+        bodyDip: 0.16,
         bodyLeanX: 0,
-        bodyLeanZ: 0.28,
+        bodyLeanZ: 0.34,
+        bodySpinDir: 1,
+        lungeStride: 0.95,
+      };
+    }
+    // Wind Light 3-hit: agile Ataru slashes
+    if (step === 0) {
+      return {
+        u: new THREE.Vector3(0.94, 0.32, 0).normalize(),
+        name: 'wind rising gale',
+        arc: 'uppercut',
+        stepX: -0.28,
+        stepZ: 0.88,
+        spinFinisher: false,
+        bodyDip: 0.18,
+        bodyLeanX: 0.16,
+        bodyLeanZ: 0.20,
         bodySpinDir: 0,
       };
     }
     if (step === 1) {
       return {
-        u: new THREE.Vector3(-0.12, -0.22, 0).normalize(),
-        name: 'high piercing thrust',
-        arc: 'thrust',
-        stepX: 0.08,
-        stepZ: 0.92,
+        u: new THREE.Vector3(-0.98, -0.18, 0).normalize(),
+        name: 'wind low gust sweep',
+        arc: 'lowsweep',
+        stepX: 0.32,
+        stepZ: 0.82,
         spinFinisher: false,
-        bodyDip: 0.16,
-        bodyLeanX: 0,
-        bodyLeanZ: 0.26,
+        bodyDip: 0.28,
+        bodyLeanX: -0.18,
+        bodyLeanZ: 0.16,
         bodySpinDir: 0,
       };
     }
     return {
-      u: new THREE.Vector3(step === 0 ? 0.16 : -0.16, -0.98, 0).normalize(),
-      name: spinFinisher ? 'top helm-finisher' : 'top light strike',
+      u: new THREE.Vector3(0.92, -0.38, 0).normalize(),
+      name: 'wind spinning cleave',
+      arc: 'whirlwind',
+      stepX: 0,
+      stepZ: 1.05,
+      spinFinisher: true,
+      bodyDip: 0.18,
+      bodyLeanX: 0.12,
+      bodyLeanZ: 0.24,
+      bodySpinDir: 1,
+    };
+  }
+
+  // ---- 3: MOON STANCE (Form VII Vaapad-Djem So) ----
+  const step = ((chain % 3) + 3) % 3;
+  if (isHeavy) {
+    // Vaapad Spinning Whirlwind Tornado (360-deg sweeping AoE tornado cleaves!)
+    if (step === 0) {
+      return {
+        u: new THREE.Vector3(0.96, -0.26, 0).normalize(),
+        name: 'vaapad cyclone I',
+        arc: 'whirlwind',
+        stepX: 0,
+        stepZ: 0.96,
+        spinFinisher: false,
+        bodyDip: 0.20,
+        bodyLeanX: 0.14,
+        bodyLeanZ: 0.22,
+        bodySpinDir: 1,
+        aoeRadius: 3.4,
+      };
+    }
+    if (step === 1) {
+      return {
+        u: new THREE.Vector3(-0.96, 0.24, 0).normalize(),
+        name: 'vaapad reverse tornado',
+        arc: 'whirlwind',
+        stepX: 0,
+        stepZ: 1.04,
+        spinFinisher: false,
+        bodyDip: 0.22,
+        bodyLeanX: -0.16,
+        bodyLeanZ: 0.24,
+        bodySpinDir: -1,
+        kickSide: 'L',
+        aoeRadius: 3.6,
+      };
+    }
+    return {
+      u: new THREE.Vector3(0.16, -0.98, 0).normalize(),
+      name: 'vaapad moon-breaker slam',
       arc: 'overhead',
       stepX: 0,
-      stepZ: 0.82,
-      spinFinisher,
-      bodyDip: 0.12,
+      stepZ: 1.28,
+      spinFinisher: true,
+      bodyDip: 0.24,
       bodyLeanX: 0,
-      bodyLeanZ: 0.22,
-      bodySpinDir: 0,
+      bodyLeanZ: 0.36,
+      bodySpinDir: 1,
+      lungeStride: 0.96,
+      aoeRadius: 3.9,
     };
   }
-
-  if (guard === 'left') {
-    if (isHeavy) {
-      return {
-        u: new THREE.Vector3(-0.92, spinFinisher ? -0.38 : -0.22, 0).normalize(),
-        name: spinFinisher ? 'unblockable left reaper' : 'heavy left cleave',
-        arc: step === 1 ? 'reverse' : 'slash',
-        stepX: 0.42,
-        stepZ: 0.94,
-        spinFinisher,
-        bodyDip: 0.18,
-        bodyLeanX: 0.16,
-        bodyLeanZ: 0.24,
-        bodySpinDir: 0,
-      };
-    }
+  // Moon Light 3-hit: ferocious shoulder-driven Vaapad arcs
+  if (step === 0) {
     return {
-      u: new THREE.Vector3(-0.95, step === 1 ? 0.30 : -0.24, 0).normalize(),
-      name: step === 1 ? 'left rising cut' : 'left light slash',
-      arc: step === 1 ? 'uppercut' : 'slash',
-      stepX: 0.36,
-      stepZ: 0.72,
-      spinFinisher,
-      bodyDip: 0.14,
-      bodyLeanX: 0.14,
-      bodyLeanZ: 0.18,
-      bodySpinDir: 0,
-    };
-  }
-
-  // guard === 'right'
-  if (isHeavy) {
-    return {
-      u: new THREE.Vector3(0.92, spinFinisher ? -0.38 : -0.22, 0).normalize(),
-      name: spinFinisher ? 'unblockable right reaper' : 'heavy right cleave',
-      arc: step === 1 ? 'slash' : 'reverse',
-      stepX: -0.42,
+      u: new THREE.Vector3(0.76, -0.65, 0).normalize(),
+      name: 'moon heavy cross-cut',
+      arc: 'slash',
+      stepX: -0.20,
       stepZ: 0.94,
-      spinFinisher,
-      bodyDip: 0.18,
-      bodyLeanX: -0.16,
+      spinFinisher: false,
+      bodyDip: 0.16,
+      bodyLeanX: 0.14,
       bodyLeanZ: 0.24,
       bodySpinDir: 0,
+      lungeStride: 0.65,
+    };
+  }
+  if (step === 1) {
+    return {
+      u: new THREE.Vector3(-0.88, -0.46, 0).normalize(),
+      name: 'moon vaapad rend',
+      arc: 'reverse',
+      stepX: 0.22,
+      stepZ: 0.98,
+      spinFinisher: false,
+      bodyDip: 0.20,
+      bodyLeanX: -0.16,
+      bodyLeanZ: 0.26,
+      bodySpinDir: 0,
+      lungeStride: 0.72,
     };
   }
   return {
-    u: new THREE.Vector3(0.95, step === 1 ? 0.30 : -0.24, 0).normalize(),
-    name: step === 1 ? 'right rising cut' : 'right light slash',
-    arc: step === 1 ? 'uppercut' : 'reverse',
-    stepX: -0.36,
-    stepZ: 0.72,
-    spinFinisher,
-    bodyDip: 0.14,
-    bodyLeanX: -0.14,
-    bodyLeanZ: 0.18,
+    u: new THREE.Vector3(0.12, -0.99, 0).normalize(),
+    name: 'moon crimson overhead',
+    arc: 'overhead',
+    stepX: 0,
+    stepZ: 1.18,
+    spinFinisher: true,
+    bodyDip: 0.18,
+    bodyLeanX: 0,
+    bodyLeanZ: 0.32,
     bodySpinDir: 0,
+    lungeStride: 0.88,
   };
 }
 
 /**
- * Jedi Academy / Ronin 8-way directional 3-hit combo table.
- * mx: +1 = right, my: +1 = forward. (Character local +X is LEFT, +Z is FORWARD.)
- * Each direction + combo step selects a visibly distinct slash arc, stance crouch/lean, and footwork vector.
+ * Jedi Academy / Ronin 8-way directional 3-hit combo helper (retained for AI duelists & aerial fallback).
  */
 export function swingFromInput(mx: number, my: number, chain: number): DirectionalSwingResult {
-  const sx = Math.abs(mx) > 0.25 ? Math.sign(mx) : 0; // +1 right, -1 left
-  const sy = Math.abs(my) > 0.25 ? Math.sign(my) : 0; // +1 front, -1 back
+  const sx = Math.abs(mx) > 0.25 ? Math.sign(mx) : 0;
+  const sy = Math.abs(my) > 0.25 ? Math.sign(my) : 0;
   const step = ((chain % 3) + 3) % 3;
   const spinFinisher = step === 2;
 
-  let stepX = -sx * 0.85;
-  let stepZ = sy * 0.90;
-  let ux = 0, uy = -1, name = 'overhead cleave';
-  let arc: SwingArc = 'slash';
-  let bodyDip = 0.08;
-  let bodyLeanX = 0;
-  let bodyLeanZ = 0.14;
-  let bodySpinDir = 0;
-
-  if (sx === 0 && sy === 0) {
-    // Neutral 3-hit Ronin Katana Form: Diagonal Kesagiri -> Reverse Return Cut -> 360-deg Rising Cyclone
-    stepZ = step === 2 ? 1.0 : 0.58;
-    stepX = step === 0 ? -0.18 : step === 1 ? 0.18 : 0;
-    if (step === 0) {
-      ux = 0.74; uy = -0.67; name = 'kesagiri opener'; arc = 'slash';
-      bodyDip = 0.10; bodyLeanX = 0.10; bodyLeanZ = 0.16;
-    } else if (step === 1) {
-      ux = -0.86; uy = -0.50; name = 'reverse draw-cut'; arc = 'reverse';
-      bodyDip = 0.14; bodyLeanX = -0.14; bodyLeanZ = 0.18;
-    } else {
-      ux = 0.96; uy = 0.22; name = 'ronin cyclone finisher'; arc = 'whirlwind';
-      bodyDip = 0.18; bodyLeanZ = 0.20; bodySpinDir = 1;
-    }
-  } else if (sx === 0 && sy > 0) {
-    // Front 3-hit: High Overhead Cleave -> Lunging Iaido Thrust -> Leaping Helm-Splitter
-    stepZ = step === 2 ? 1.28 : 1.02;
-    stepX = step === 1 ? 0.14 : 0;
-    if (step === 0) {
-      ux = 0.08; uy = -0.99; name = 'overhead helm-cleave'; arc = 'overhead';
-      bodyDip = -0.05; bodyLeanZ = 0.26;
-    } else if (step === 1) {
-      ux = -0.16; uy = -0.18; name = 'iaido piercing thrust'; arc = 'thrust';
-      bodyDip = 0.22; bodyLeanZ = 0.34;
-    } else {
-      ux = 0.14; uy = -0.99; name = 'leaping sky-splitter'; arc = 'overhead';
-      bodyDip = -0.12; bodyLeanZ = 0.30; bodySpinDir = 1;
-    }
-  } else if (sx === 0 && sy < 0) {
-    // Back 3-hit: Retreating Rising Uppercut -> Crouching Low Back-Sweep -> Evading Reverse Twirl
-    stepZ = step === 2 ? -0.52 : -0.86;
-    stepX = step === 1 ? -0.26 : 0;
-    if (step === 0) {
-      ux = -0.22; uy = 0.97; name = 'retreating rising uppercut'; arc = 'uppercut';
-      bodyDip = 0.22; bodyLeanZ = -0.16;
-    } else if (step === 1) {
-      ux = 0.96; uy = 0.22; name = 'crouching low back-sweep'; arc = 'lowsweep';
-      bodyDip = 0.34; bodyLeanZ = -0.12;
-    } else {
-      ux = -0.94; uy = 0.34; name = 'backstep counter-whirl'; arc = 'whirlwind';
-      bodyDip = 0.16; bodyLeanZ = -0.14; bodySpinDir = -1;
-    }
-  } else if (sy === 0 && sx < 0) {
-    // Left 3-hit: Wide Low Left Sweep -> Rising Left Uppercut -> Left Whirlwind Cyclone
-    stepX = 0.98; stepZ = 0.24;
-    if (step === 0) {
-      ux = 0.98; uy = -0.14; name = 'low left crescent sweep'; arc = 'lowsweep';
-      bodyDip = 0.28; bodyLeanX = 0.22; bodyLeanZ = 0.10;
-    } else if (step === 1) {
-      ux = -0.78; uy = 0.62; name = 'left rising fang-cut'; arc = 'uppercut';
-      bodyDip = 0.14; bodyLeanX = 0.18; bodyLeanZ = 0.14;
-    } else {
-      ux = 0.96; uy = 0.24; name = 'left tempest cyclone'; arc = 'whirlwind';
-      bodyDip = 0.20; bodyLeanX = 0.16; bodySpinDir = 1;
-    }
-  } else if (sy === 0 && sx > 0) {
-    // Right 3-hit: Wide Low Right Sweep -> Reverse Cross-Slash -> Right Whirlwind Cyclone
-    stepX = -0.98; stepZ = 0.24;
-    if (step === 0) {
-      ux = -0.98; uy = -0.14; name = 'low right crescent sweep'; arc = 'lowsweep';
-      bodyDip = 0.28; bodyLeanX = -0.22; bodyLeanZ = 0.10;
-    } else if (step === 1) {
-      ux = 0.80; uy = 0.60; name = 'right rising fang-cut'; arc = 'uppercut';
-      bodyDip = 0.14; bodyLeanX = -0.18; bodyLeanZ = 0.14;
-    } else {
-      ux = -0.96; uy = 0.24; name = 'right tempest cyclone'; arc = 'whirlwind';
-      bodyDip = 0.20; bodyLeanX = -0.16; bodySpinDir = -1;
-    }
-  } else {
-    // Diagonal mix (Front-Left, Front-Right, Back-Left, Back-Right): distinct angled samurai stances
-    const len = Math.hypot(stepX, stepZ) || 1;
-    stepX /= len; stepZ /= len;
-    const side = -sx; // +1 left, -1 right
-    if (step === 0) {
-      ux = side * 0.72; uy = -sy * 0.69;
-      arc = sy > 0 ? 'slash' : 'reverse';
-      name = `${sy > 0 ? 'advancing' : 'fading'} ${sx < 0 ? 'left' : 'right'} cleave`;
-      bodyDip = sy > 0 ? 0.16 : 0.22; bodyLeanX = side * 0.20; bodyLeanZ = sy * 0.22;
-    } else if (step === 1) {
-      ux = -side * 0.76; uy = sy > 0 ? 0.64 : -0.64;
-      arc = sy > 0 ? 'thrust' : 'lowsweep';
-      name = `${sy > 0 ? 'angled lunge thrust' : 'evasive low sweep'}`;
-      bodyDip = 0.26; bodyLeanX = -side * 0.16; bodyLeanZ = sy * 0.24;
-    } else {
-      ux = side * 0.95; uy = sy > 0 ? -0.30 : 0.30;
-      arc = 'whirlwind';
-      name = `${sx < 0 ? 'left' : 'right'} vortex finisher`;
-      bodyDip = 0.18; bodyLeanX = side * 0.14; bodyLeanZ = sy * 0.18; bodySpinDir = side;
-    }
+  if (sx === 0 && sy > 0) {
+    return {
+      u: new THREE.Vector3(step === 1 ? -0.16 : 0.12, step === 1 ? -0.18 : -0.99, 0).normalize(),
+      name: step === 1 ? 'iaido thrust' : 'overhead helm-cleave',
+      arc: step === 1 ? 'thrust' : 'overhead',
+      stepX: 0,
+      stepZ: 1.05,
+      spinFinisher,
+      bodyDip: 0.16,
+      bodyLeanX: 0,
+      bodyLeanZ: 0.26,
+      bodySpinDir: spinFinisher ? 1 : 0,
+    };
   }
-
-  return { u: new THREE.Vector3(ux, uy, 0).normalize(), name, arc, stepX, stepZ, spinFinisher, bodyDip, bodyLeanX, bodyLeanZ, bodySpinDir };
+  if (sx !== 0) {
+    const side = -sx;
+    return {
+      u: new THREE.Vector3(side * 0.92, step === 1 ? 0.38 : -0.34, 0).normalize(),
+      name: step === 1 ? 'rising fang-cut' : 'crescent cleave',
+      arc: step === 1 ? 'uppercut' : step === 2 ? 'whirlwind' : 'slash',
+      stepX: side * 0.52,
+      stepZ: 0.65,
+      spinFinisher,
+      bodyDip: 0.18,
+      bodyLeanX: side * 0.16,
+      bodyLeanZ: 0.18,
+      bodySpinDir: spinFinisher ? side : 0,
+    };
+  }
+  return swingForStance(0, 'light', step);
 }
 
 const F = new THREE.Vector3(0, 0.12, 1).normalize();
 const CHEST = new THREE.Vector3(0, 1.24, 0.08);
 const _off = new THREE.Vector3();
 const _vAxis = new THREE.Vector3();
+const _footTmp = new THREE.Vector3();
+const _kneeTmp = new THREE.Vector3();
 
-// Stance base guards (Fast, Medium, Strong, Staff, Vaapad Form VII)
-const IDLE: { hilt: THREE.Vector3; dir: THREE.Vector3 }[] = [
-  { hilt: new THREE.Vector3(-0.24, 1.04, 0.38), dir: new THREE.Vector3(-0.18, 0.56, 0.80).normalize() },
-  { hilt: new THREE.Vector3(-0.08, 1.08, 0.42), dir: new THREE.Vector3(0.24, 0.80, 0.55).normalize() },
-  { hilt: new THREE.Vector3(-0.14, 1.48, 0.24), dir: new THREE.Vector3(0.22, 0.86, -0.44).normalize() },
-  { hilt: new THREE.Vector3(-0.04, 1.18, 0.44), dir: new THREE.Vector3(0.96, 0.14, 0.24).normalize() },
-  // Vaapad Form VII: forward-coiled aggressive two-handed mid-high readiness
-  { hilt: new THREE.Vector3(-0.12, 1.18, 0.46), dir: new THREE.Vector3(0.18, 0.72, 0.67).normalize() },
+// Distinct Ghost of Tsushima 4-Stance Idle Poses (character local +X = LEFT, -X = RIGHT, +Z = FORWARD)
+interface StanceIdlePose {
+  hilt: THREE.Vector3;
+  dir: THREE.Vector3;
+  twistYaw: number;
+  twistPitch: number;
+  bodyDip: number;
+  bodyLeanX: number;
+  bodyLeanZ: number;
+  twoHanded: boolean;
+}
+
+const STANCE_IDLE: StanceIdlePose[] = [
+  // 0: STONE (Chudan two-handed guard: hilt at solar plexus, tip angled cleanly toward enemy eyes)
+  {
+    hilt: new THREE.Vector3(-0.06, 1.08, 0.44),
+    dir: new THREE.Vector3(0.08, 0.46, 0.88).normalize(),
+    twistYaw: 0.18,
+    twistPitch: 0.05,
+    bodyDip: 0.06,
+    bodyLeanX: 0.02,
+    bodyLeanZ: 0.06,
+    twoHanded: true,
+  },
+  // 1: WATER (High flowing right-ear Soresu guard: blade swept backward beside right shoulder, open left hand)
+  {
+    hilt: new THREE.Vector3(-0.28, 1.48, 0.22),
+    dir: new THREE.Vector3(-0.28, 0.58, -0.76).normalize(),
+    twistYaw: -0.24,
+    twistPitch: 0.02,
+    bodyDip: 0.04,
+    bodyLeanX: -0.05,
+    bodyLeanZ: 0.02,
+    twoHanded: false,
+  },
+  // 2: WIND (Long low two-handed Ataru/polearm-counter stance: hilt forward-left at waist, blade swept across back-right)
+  {
+    hilt: new THREE.Vector3(0.20, 0.96, 0.42),
+    dir: new THREE.Vector3(-0.56, 0.66, -0.50).normalize(),
+    twistYaw: 0.28,
+    twistPitch: 0.08,
+    bodyDip: 0.14,
+    bodyLeanX: 0.07,
+    bodyLeanZ: 0.08,
+    twoHanded: true,
+  },
+  // 3: MOON (Heavy shoulder-poised Form VII Vaapad stance: hilt over right shoulder, blade angled across upper back)
+  {
+    hilt: new THREE.Vector3(-0.30, 1.44, 0.16),
+    dir: new THREE.Vector3(0.60, 0.56, -0.57).normalize(),
+    twistYaw: -0.30,
+    twistPitch: 0.10,
+    bodyDip: 0.10,
+    bodyLeanX: -0.06,
+    bodyLeanZ: 0.14,
+    twoHanded: true,
+  },
 ];
 
-// For Honor 3-Direction Active Guard Poses (character local +X = LEFT, -X = RIGHT)
-const GUARD_IDLE: Record<GuardDir, { hilt: THREE.Vector3; dir: THREE.Vector3; twistYaw: number; leanX: number }> = {
-  top: {
-    hilt: new THREE.Vector3(-0.06, 1.48, 0.34),
-    dir: new THREE.Vector3(0.10, 0.82, 0.56).normalize(),
-    twistYaw: 0.02,
-    leanX: 0,
-  },
-  left: {
-    hilt: new THREE.Vector3(0.28, 1.12, 0.42),
-    dir: new THREE.Vector3(0.46, 0.68, 0.56).normalize(),
-    twistYaw: 0.24,
-    leanX: 0.06,
-  },
-  right: {
-    hilt: new THREE.Vector3(-0.28, 1.12, 0.42),
-    dir: new THREE.Vector3(-0.46, 0.68, 0.56).normalize(),
-    twistYaw: -0.24,
-    leanX: -0.06,
-  },
-};
+// Dual-Blade Staff subtle idle blend per stance (preserves clear stance silhouette while preventing rear-blade clipping)
+const STAFF_IDLE: StanceIdlePose[] = [
+  { hilt: new THREE.Vector3(-0.04, 1.14, 0.46), dir: new THREE.Vector3(0.90, 0.22, 0.38).normalize(), twistYaw: 0.16, twistPitch: 0.05, bodyDip: 0.06, bodyLeanX: 0.02, bodyLeanZ: 0.06, twoHanded: true },
+  { hilt: new THREE.Vector3(-0.14, 1.32, 0.38), dir: new THREE.Vector3(0.68, 0.68, 0.26).normalize(), twistYaw: -0.18, twistPitch: 0.03, bodyDip: 0.04, bodyLeanX: -0.04, bodyLeanZ: 0.04, twoHanded: true },
+  { hilt: new THREE.Vector3(0.14, 1.00, 0.46), dir: new THREE.Vector3(0.84, -0.34, 0.42).normalize(), twistYaw: 0.26, twistPitch: 0.09, bodyDip: 0.14, bodyLeanX: 0.06, bodyLeanZ: 0.08, twoHanded: true },
+  { hilt: new THREE.Vector3(-0.12, 1.28, 0.42), dir: new THREE.Vector3(0.95, 0.12, -0.28).normalize(), twistYaw: -0.24, twistPitch: 0.10, bodyDip: 0.10, bodyLeanX: -0.05, bodyLeanZ: 0.13, twoHanded: true },
+];
 
-const GUARD_BLOCK: Record<GuardDir, { hilt: THREE.Vector3; dir: THREE.Vector3; twistYaw: number }> = {
-  top: {
-    hilt: new THREE.Vector3(-0.24, 1.48, 0.46),
-    dir: new THREE.Vector3(0.94, 0.14, 0.30).normalize(),
-    twistYaw: 0.08,
-  },
-  left: {
-    hilt: new THREE.Vector3(0.28, 1.14, 0.50),
-    dir: new THREE.Vector3(-0.18, 0.92, 0.34).normalize(),
-    twistYaw: 0.30,
-  },
-  right: {
-    hilt: new THREE.Vector3(-0.28, 1.14, 0.50),
-    dir: new THREE.Vector3(0.18, 0.92, 0.34).normalize(),
-    twistYaw: -0.30,
-  },
-};
+const BLOCK_SINGLE = { hilt: new THREE.Vector3(-0.16, 1.34, 0.48), dir: new THREE.Vector3(0.76, 0.56, 0.32).normalize() };
+const BLOCK_WATER = { hilt: new THREE.Vector3(-0.06, 1.24, 0.50), dir: new THREE.Vector3(0.32, 0.88, 0.35).normalize() };
+const BLOCK_MOON = { hilt: new THREE.Vector3(-0.18, 1.28, 0.48), dir: new THREE.Vector3(0.92, 0.24, 0.30).normalize() };
+const BLOCK_STAFF = { hilt: new THREE.Vector3(-0.10, 1.24, 0.48), dir: new THREE.Vector3(0.94, 0.22, 0.24).normalize() };
 
-const BLOCK_STAFF = { hilt: new THREE.Vector3(-0.12, 1.24, 0.46), dir: new THREE.Vector3(0.94, 0.22, 0.24).normalize() };
-// Iconic Fallen Order / Ronin sprint poses: lightsaber dragged sleekly behind the runner
+// Iconic Ronin sprint poses: lightsaber dragged sleekly behind the runner
 const SPRINT_SINGLE = { hilt: new THREE.Vector3(-0.34, 0.90, -0.14), dir: new THREE.Vector3(-0.42, 0.16, -0.89).normalize() };
 const SPRINT_STAFF = { hilt: new THREE.Vector3(-0.36, 1.12, -0.06), dir: new THREE.Vector3(-0.28, 0.10, -0.95).normalize() };
 
-/** Grounded katana curve: coiled windup (0..0.24), decisive grounded strike (0.24..0.72), planted zanshin settle (0.72..1). */
+/** Crisp katana curve: coiled windup (0..0.22), explosive strike (0.22..0.70), planted Zanshin settle (0.70..1). */
 function swingCurve(p: number): number {
-  if (p < 0.24) {
-    const t = p / 0.24;
-    return -0.20 * Math.sin(t * Math.PI);
+  if (p < 0.22) {
+    const t = p / 0.22;
+    return -0.22 * Math.sin(t * Math.PI);
   }
-  if (p < 0.72) {
-    const t = (p - 0.24) / 0.48;
-    return t * t * (3 - 2 * t) * 1.05;
+  if (p < 0.70) {
+    const t = (p - 0.22) / 0.48;
+    return t * t * (3 - 2 * t) * 1.06;
   }
-  const t = (p - 0.72) / 0.28;
-  return 1.05 - 0.05 * (t * t * (3 - 2 * t));
+  const t = (p - 0.70) / 0.30;
+  return 1.06 - 0.06 * (t * t * (3 - 2 * t));
 }
 
-/** Weighty For Honor / AC Origins Heavy Attack curve: deep telegraphed windup (0..0.34), explosive strike (0.34..0.74), heavy follow-through. */
+/** Weighty Heavy Stagger-Breaker curve: deep telegraphed windup (0..0.32), blistering arc (0.32..0.74), Zanshin settle. */
 function heavySwingCurve(p: number): number {
-  if (p < 0.34) {
-    const t = p / 0.34;
-    return -0.30 * Math.sin(t * Math.PI * 0.85);
+  if (p < 0.32) {
+    const t = p / 0.32;
+    return -0.32 * Math.sin(t * Math.PI * 0.86);
   }
   if (p < 0.74) {
-    const t = (p - 0.34) / 0.40;
+    const t = (p - 0.32) / 0.42;
     const s = t * t * (3 - 2 * t);
-    return -0.14 * (1 - s) + 1.08 * s;
+    return -0.15 * (1 - s) + 1.08 * s;
   }
   const t = (p - 0.74) / 0.26;
   return 1.08 - 0.08 * (t * t * (3 - 2 * t));
 }
 
-/** Smooth, rhythmic quintic S-curve for Dual-Blade Staff (zero abrupt jumps at start or end). */
+/** Smooth, rhythmic quintic S-curve for Dual-Blade Staff & Whirlwinds. */
 function staffCurve(p: number): number {
   const s = Math.max(0, Math.min(1, p));
   return s * s * s * (s * (s * 6 - 15) + 10);
@@ -459,6 +705,10 @@ export interface PoseResult {
   bodyLeanX: number;
   bodyLeanZ: number;
   bodySpinYaw: number;
+  kickSide?: 'L' | 'R' | null;
+  kickAmt?: number;
+  lungeStride?: number;
+  twoHandOverride?: boolean | null;
 }
 
 export function bladePose(
@@ -469,28 +719,57 @@ export function bladePose(
   dir: THREE.Vector3,
   breathT = 0,
   sprintBlend = 0,
-  guardDir?: GuardDir,
+  staffMode = false,
+  zanshinAmt = 0,
 ): PoseResult {
+  const sIdx = ((stance % 4) + 4) % 4;
+
   if (swing) {
     const p = Math.min(1, swing.t / swing.dur);
-    const bell = Math.sin(p * Math.PI); // 0 -> 1 -> 0 smooth body accent envelope
-    const dip = (swing.bodyDip ?? 0.10) * bell;
+    const bell = Math.sin(p * Math.PI);
+    const dip = (swing.bodyDip ?? 0.12) * bell;
     const leanX = (swing.bodyLeanX ?? 0) * bell;
-    const leanZ = (swing.bodyLeanZ ?? 0.14) * bell;
+    const leanZ = (swing.bodyLeanZ ?? 0.16) * bell;
+    const lungeStride = (swing.lungeStride ?? 0) * bell;
 
-    if (swing.kind === 'shove') {
-      // Guard Break Shove: step in with pommel/shoulder strike across enemy guard
-      const thrust = p < 0.24 ? -(p / 0.24) * 0.12 : p < 0.62 ? Math.sin(((p - 0.24) / 0.38) * Math.PI * 0.5) : 1 - (p - 0.62) / 0.38;
-      hilt.set(-0.08 + thrust * 0.18, 1.24, 0.26 + thrust * 0.44);
-      dir.set(0.86, 0.22, 0.46).normalize();
+    // ---- Ghost of Tsushima Heavenly Strike (Lightning Iaido Dash-Slash!) ----
+    if (swing.kind === 'heavenly_strike' || swing.arc === 'iaido_dash') {
+      const c = p < 0.18 ? -(p / 0.18) * 0.26 : p < 0.56 ? Math.pow((p - 0.18) / 0.38, 0.75) * 1.12 : 1.12 - ((p - 0.56) / 0.44) * 0.12;
+      const s = -2.25 + c * 4.35;
+      _vAxis.set(0.92, -0.36, 0.14).normalize();
+      dir.set(0.06, 0.04, 0.99).normalize().multiplyScalar(Math.cos(s)).addScaledVector(_vAxis, Math.sin(s)).normalize();
+      hilt.set(-0.10 + c * 0.16, 0.98 + 0.14 * Math.sin(p * Math.PI), 0.36 + 0.40 * bell).addScaledVector(dir, 0.42);
       return {
-        active: p > 0.22 && p < 0.64,
-        twistYaw: 0.32 - thrust * 0.68,
-        twistPitch: 0.18 * thrust,
-        bodyDip: 0.16 * bell,
-        bodyLeanX: -0.10 * bell,
-        bodyLeanZ: 0.34 * thrust,
+        active: p > 0.16 && p < 0.72,
+        twistYaw: 0.75 - c * 1.65,
+        twistPitch: 0.30 * bell,
+        bodyDip: 0.30 * bell,
+        bodyLeanX: -0.18 * bell,
+        bodyLeanZ: 0.42 * bell,
         bodySpinYaw: 0,
+        lungeStride: Math.min(1, bell * 1.25),
+        twoHandOverride: p < 0.62,
+      };
+    }
+
+    // ---- Perfect Parry Riposte & Perfect Dodge Sidestep Counter ----
+    if (swing.kind === 'riposte' || swing.kind === 'dodge_counter') {
+      const isDodge = swing.kind === 'dodge_counter';
+      const c = swingCurve(p);
+      const s = (isDodge ? -2.0 : -1.85) + c * 3.95;
+      _vAxis.set(isDodge ? -0.88 : 0.82, isDodge ? 0.42 : -0.56, 0.12).normalize();
+      dir.copy(F).multiplyScalar(Math.cos(s)).addScaledVector(_vAxis, Math.sin(s)).normalize();
+      hilt.copy(CHEST).addScaledVector(dir, 0.48).add(_off.set(isDodge ? 0.10 : -0.06, -0.06, 0.32));
+      return {
+        active: p > 0.14 && p < 0.78,
+        twistYaw: (isDodge ? -0.68 : 0.68) + (isDodge ? 1.45 : -1.45) * c,
+        twistPitch: 0.24 * bell,
+        bodyDip: 0.24 * bell,
+        bodyLeanX: (isDodge ? -0.18 : 0.14) * bell,
+        bodyLeanZ: 0.36 * bell,
+        bodySpinYaw: 0,
+        lungeStride: 0.95 * bell,
+        twoHandOverride: true,
       };
     }
 
@@ -499,17 +778,33 @@ export function bladePose(
       const a = -Math.PI * 0.55 + sp * Math.PI * 2.15;
       dir.set(Math.sin(a), -0.02, Math.cos(a)).normalize();
       hilt.set(0, 1.16, 0.08).addScaledVector(dir, 0.48);
-      return { active: p > 0.10 && p < 0.92, twistYaw: Math.sin(sp * Math.PI * 2) * 0.60, twistPitch: 0.15, bodyDip: 0.16 * bell, bodyLeanX: 0, bodyLeanZ: 0.16 * bell, bodySpinYaw: sp * Math.PI * 2 };
+      return {
+        active: p > 0.10 && p < 0.92,
+        twistYaw: Math.sin(sp * Math.PI * 2) * 0.60,
+        twistPitch: 0.15,
+        bodyDip: 0.16 * bell,
+        bodyLeanX: 0,
+        bodyLeanZ: 0.16 * bell,
+        bodySpinYaw: sp * Math.PI * 2,
+      };
     }
+
     if (swing.kind === 'dfa') {
-      // Fallen Order Air Plunging Attack: raise blade high overhead while diving, then slam straight down
       const s = -2.05 + Math.min(1, p * 1.65) * 3.45;
       dir.copy(F).multiplyScalar(Math.cos(s)).addScaledVector(swing.u, Math.sin(s)).normalize();
       hilt.copy(CHEST).addScaledVector(dir, 0.48).add(_off.set(0, 0.08, 0.22));
-      return { active: p > 0.18, twistYaw: 0, twistPitch: -0.25 + p * 0.85, bodyDip: -0.14 * bell, bodyLeanX: 0, bodyLeanZ: 0.34 * bell, bodySpinYaw: 0 };
+      return {
+        active: p > 0.18,
+        twistYaw: 0,
+        twistPitch: -0.25 + p * 0.85,
+        bodyDip: -0.14 * bell,
+        bodyLeanX: 0,
+        bodyLeanZ: 0.34 * bell,
+        bodySpinYaw: 0,
+      };
     }
+
     if (swing.kind === 'dash_strike') {
-      // Fallen Order Force Dash Strike: coiled low draw -> explosive lunging thrust-cleave -> crisp follow-through
       const c = swingCurve(p);
       const s = -1.65 + c * 3.35;
       _vAxis.set(0.76, -0.58, 0.28).normalize();
@@ -523,24 +818,46 @@ export function bladePose(
         bodyLeanX: -0.12 * bell,
         bodyLeanZ: 0.36 * bell,
         bodySpinYaw: 0,
+        lungeStride: 0.90 * bell,
       };
     }
 
     const isHeavy = swing.kind === 'heavy' || swing.weight === 'heavy';
-    const actStart = isHeavy ? 0.34 : 0.20;
+    const actStart = isHeavy ? 0.30 : 0.18;
     const actEnd = isHeavy ? 0.78 : 0.80;
+    const arc = swing.arc ?? 'slash';
 
-    // ---- Dual-Blade Staff: smooth, horizontal-biased martial-arts figure-8 & sweeping polearm choreography ----
-    if (STANCES[stance]?.isStaff) {
+    // ---- Wind Stance Typhoon Kick (dramatic high side-kick leg extension + wide counter-sweep!) ----
+    if (arc === 'kick_cleave') {
+      const kickBell = p < 0.22 ? p / 0.22 : p < 0.68 ? 1.0 : Math.max(0, 1 - (p - 0.68) / 0.32);
+      const c = heavySwingCurve(p);
+      // Keep hilt pulled cleanly back-left as right leg snaps forward in an acrobatic samurai kick
+      hilt.set(0.24 - c * 0.18, 1.18 + 0.08 * kickBell, 0.22 + 0.14 * kickBell);
+      dir.set(-0.48 - 0.35 * c, 0.56, -0.58 + 0.45 * c).normalize();
+      return {
+        active: p > 0.24 && p < 0.72,
+        twistYaw: 0.42 - kickBell * 0.78,
+        twistPitch: -0.16 * kickBell,
+        bodyDip: 0.06 * kickBell,
+        bodyLeanX: 0.26 * kickBell,
+        bodyLeanZ: -0.14 * kickBell,
+        bodySpinYaw: 0,
+        kickSide: swing.kickSide ?? 'R',
+        kickAmt: kickBell,
+        twoHandOverride: true,
+      };
+    }
+
+    // ---- Dual-Blade Staff overlay (works across ALL 4 Ghost of Tsushima stances!) ----
+    if (staffMode) {
       const c = isHeavy ? heavySwingCurve(p) : staffCurve(p);
       const rotDir = swing.chain % 2 === 0 ? 1 : -1;
-      const arc = swing.arc ?? 'slash';
-      const sweep = arc === 'whirlwind' ? Math.PI * 1.62 : arc === 'overhead' ? Math.PI * 1.25 : Math.PI * 1.32;
+      const sweep = arc === 'whirlwind' ? Math.PI * 1.72 : arc === 'flurry' ? Math.PI * 1.48 : arc === 'overhead' ? Math.PI * 1.25 : Math.PI * 1.35;
       const startA = arc === 'overhead' ? -Math.PI * 0.62 : -Math.PI * 0.58;
       const a = rotDir * (startA + c * sweep);
 
-      const yBias = arc === 'overhead' ? swing.u.y * 0.72 : arc === 'lowsweep' ? -0.34 : swing.u.y * 0.32;
-      const fig8 = Math.sin(c * Math.PI * 2) * 0.14;
+      const yBias = arc === 'overhead' ? swing.u.y * 0.72 : arc === 'lowsweep' ? -0.34 : swing.u.y * 0.34;
+      const fig8 = Math.sin(c * Math.PI * 2) * 0.16;
       _vAxis.set(swing.u.x || 0.92, yBias + fig8, 0.18 * Math.sin(c * Math.PI)).normalize();
       dir.copy(F).multiplyScalar(Math.cos(a)).addScaledVector(_vAxis, Math.sin(a)).normalize();
       if (arc !== 'lowsweep' && arc !== 'overhead') {
@@ -549,37 +866,63 @@ export function bladePose(
       }
 
       const yHilt = arc === 'lowsweep' ? 0.96 : arc === 'overhead' ? 1.32 : 1.18;
-      const zReach = arc === 'thrust' ? 0.48 + 0.34 * bell : 0.46 + 0.10 * bell;
+      const zReach = arc === 'thrust' ? 0.50 + 0.38 * bell : 0.46 + 0.12 * bell;
       hilt.set(-0.04 + Math.sin(a) * 0.18, yHilt + Math.sin(c * Math.PI) * (arc === 'overhead' ? 0.14 : -0.03), zReach);
 
       const spinYaw = (arc === 'whirlwind' && swing.bodySpinDir) ? swing.bodySpinDir * staffCurve(p) * Math.PI * 2 : 0;
       return {
         active: p > actStart && p < Math.max(actEnd, 0.86),
-        twistYaw: -rotDir * (c - 0.5) * 0.95,
+        twistYaw: -rotDir * (c - 0.5) * 1.02,
         twistPitch: 0.12 + (arc === 'lowsweep' ? 0.16 : 0) * bell,
         bodyDip: dip,
         bodyLeanX: leanX,
         bodyLeanZ: leanZ,
         bodySpinYaw: spinYaw,
+        kickSide: swing.kickSide ?? null,
+        kickAmt: swing.kickSide ? bell * 0.85 : 0,
+        lungeStride,
+        twoHandOverride: true,
       };
     }
 
-    // ---- Single-Blade Grounded AC Origins / For Honor / Jedi Academy Arcs ----
+    // ---- Single-Blade Ghost of Tsushima Stance Arcs ----
     const c = isHeavy ? heavySwingCurve(p) : swingCurve(p);
-    const arc = swing.arc ?? 'slash';
 
     if (arc === 'thrust') {
-      const thrustBell = p < 0.24 ? -(p / 0.24) * 0.20 : p < 0.68 ? Math.sin(((p - 0.24) / 0.44) * Math.PI * 0.5) : 1 - (p - 0.68) / 0.32;
-      dir.set(swing.u.x * 0.16, 0.04 + swing.u.y * 0.10, 0.98).normalize();
-      hilt.set(-0.18 + thrustBell * 0.14, 1.06 - thrustBell * 0.06, 0.26 + thrustBell * 0.54);
+      // Stone Stance Makashi Piercing Thrust: coiled waist pullback -> blinding straight lunge stab!
+      const thrustBell = p < 0.22 ? -(p / 0.22) * 0.26 : p < 0.66 ? Math.sin(((p - 0.22) / 0.44) * Math.PI * 0.5) : 1 - (p - 0.66) / 0.34;
+      dir.set(swing.u.x * 0.14, 0.04 + swing.u.y * 0.10, 0.99).normalize();
+      hilt.set(-0.14 + thrustBell * 0.12, 1.08 - thrustBell * 0.06, 0.24 + thrustBell * 0.62);
       return {
-        active: p > actStart && p < 0.74,
-        twistYaw: 0.45 - thrustBell * 0.88,
-        twistPitch: 0.18 * thrustBell,
+        active: p > 0.22 && p < 0.74,
+        twistYaw: 0.54 - thrustBell * 1.02,
+        twistPitch: 0.22 * thrustBell,
         bodyDip: dip,
         bodyLeanX: leanX,
-        bodyLeanZ: leanZ + 0.12 * thrustBell,
+        bodyLeanZ: leanZ + 0.16 * thrustBell,
         bodySpinYaw: 0,
+        lungeStride: Math.max(lungeStride, Math.max(0, thrustBell)),
+        twoHandOverride: true,
+      };
+    }
+
+    if (arc === 'flurry') {
+      // Water Stance Flowing Surging Flurry: rapid continuous figure-8 waves with crisp shoulder drive
+      const s = -1.72 + c * 3.52;
+      const fig8Y = Math.sin(p * Math.PI * 2) * 0.22;
+      _vAxis.set(swing.u.x, swing.u.y + fig8Y, 0.12).normalize();
+      dir.copy(F).multiplyScalar(Math.cos(s)).addScaledVector(_vAxis, Math.sin(s)).normalize();
+      hilt.copy(CHEST).addScaledVector(dir, 0.46).add(_off.set(-0.04, 0.02, 0.28));
+      return {
+        active: p > 0.16 && p < 0.84,
+        twistYaw: -swing.u.x * (c - 0.48) * 1.28,
+        twistPitch: 0.14 * bell,
+        bodyDip: dip,
+        bodyLeanX: leanX,
+        bodyLeanZ: leanZ,
+        bodySpinYaw: 0,
+        lungeStride,
+        twoHandOverride: false,
       };
     }
 
@@ -597,60 +940,68 @@ export function bladePose(
         bodyLeanX: leanX,
         bodyLeanZ: leanZ,
         bodySpinYaw: 0,
+        lungeStride,
       };
     }
 
     if (arc === 'overhead') {
-      const s = (isHeavy ? -2.28 : -2.12) + c * (isHeavy ? 4.0 : 3.8);
+      const s = (isHeavy ? -2.28 : -2.12) + c * (isHeavy ? 4.05 : 3.8);
       dir.copy(F).multiplyScalar(Math.cos(s)).addScaledVector(swing.u, Math.sin(s)).normalize();
-      hilt.set(0, 1.40 - c * 0.36, 0.14).addScaledVector(dir, 0.46);
+      hilt.set(0, 1.42 - c * 0.38, 0.14).addScaledVector(dir, 0.46);
       if (hilt.y < 0.62) hilt.y = 0.62;
       const spinYaw = swing.spinFinisher && swing.bodySpinDir ? swing.bodySpinDir * staffCurve(p) * Math.PI * 2 : 0;
       return {
         active: p > actStart && p < actEnd,
         twistYaw: -swing.u.x * (c - 0.5) * 0.55,
-        twistPitch: -0.24 + c * 0.68,
+        twistPitch: -0.26 + c * 0.72,
         bodyDip: dip,
         bodyLeanX: leanX,
         bodyLeanZ: leanZ,
         bodySpinYaw: spinYaw,
+        lungeStride,
+        twoHandOverride: true,
       };
     }
 
     if (arc === 'uppercut') {
       const s = -1.85 + c * 3.65;
       dir.copy(F).multiplyScalar(Math.cos(s)).addScaledVector(swing.u, Math.sin(s)).normalize();
-      hilt.set(-0.04, 0.92 + c * 0.42, 0.16).addScaledVector(dir, 0.46);
+      hilt.set(-0.04, 0.92 + c * 0.44, 0.16).addScaledVector(dir, 0.46);
       return {
         active: p > actStart && p < actEnd,
-        twistYaw: -swing.u.x * (c - 0.46) * 1.05,
-        twistPitch: 0.24 - c * 0.46,
+        twistYaw: -swing.u.x * (c - 0.46) * 1.08,
+        twistPitch: 0.24 - c * 0.48,
         bodyDip: dip,
         bodyLeanX: leanX,
         bodyLeanZ: leanZ,
         bodySpinYaw: 0,
+        lungeStride,
       };
     }
 
     if (arc === 'whirlwind') {
       const sp = staffCurve(p);
       const sDir = swing.bodySpinDir || (swing.u.x >= 0 ? 1 : -1);
-      const s = -1.95 + c * 4.25;
+      const s = -1.95 + c * 4.30;
       dir.copy(F).multiplyScalar(Math.cos(s)).addScaledVector(swing.u, Math.sin(s)).normalize();
-      hilt.copy(CHEST).addScaledVector(dir, 0.48).add(_off.set(-0.02, -0.04, 0.24));
+      hilt.copy(CHEST).addScaledVector(dir, 0.48).add(_off.set(-0.02, -0.04, 0.26));
       if (hilt.y < 0.62) hilt.y = 0.62;
       return {
         active: p > actStart && p < 0.86,
-        twistYaw: -swing.u.x * (c - 0.48) * 1.15,
+        twistYaw: -swing.u.x * (c - 0.48) * 1.18,
         twistPitch: 0.16 * bell,
         bodyDip: dip,
         bodyLeanX: leanX,
         bodyLeanZ: leanZ,
         bodySpinYaw: sDir * sp * Math.PI * 2,
+        kickSide: swing.kickSide ?? null,
+        kickAmt: swing.kickSide ? bell * 0.85 : 0,
+        lungeStride,
+        twoHandOverride: true,
       };
     }
 
-    // Default 'slash' / 'reverse' wide grounded cleave
+    // Default 'slash' / 'reverse' wide grounded katana cleave
     const span = isHeavy ? 4.05 : (arc === 'reverse' ? 3.85 : 3.65);
     const s = (isHeavy ? -2.06 : -1.90) + c * span;
     dir.copy(F).multiplyScalar(Math.cos(s)).addScaledVector(swing.u, Math.sin(s)).normalize();
@@ -658,47 +1009,111 @@ export function bladePose(
     if (hilt.y < 0.62) hilt.y = 0.62;
     const twistYaw = -swing.u.x * (c - 0.48) * (isHeavy ? 1.28 : 1.12);
     const twistPitch = -swing.u.y * (c - 0.45) * 0.36 + 0.12;
-    return { active: p > actStart && p < actEnd, twistYaw, twistPitch, bodyDip: dip, bodyLeanX: leanX, bodyLeanZ: leanZ, bodySpinYaw: 0 };
+    return {
+      active: p > actStart && p < actEnd,
+      twistYaw,
+      twistPitch,
+      bodyDip: dip,
+      bodyLeanX: leanX,
+      bodyLeanZ: leanZ,
+      bodySpinYaw: 0,
+      lungeStride,
+    };
   }
 
-  const isStaff = !!STANCES[stance]?.isStaff;
-  const gIdle = guardDir && !isStaff ? GUARD_IDLE[guardDir] : null;
-  const idle = gIdle ?? (IDLE[stance] ?? IDLE[1]);
-  const gBlk = guardDir && !isStaff ? GUARD_BLOCK[guardDir] : GUARD_BLOCK.top;
-  const blk = isStaff ? BLOCK_STAFF : gBlk;
-  const spr = isStaff ? SPRINT_STAFF : SPRINT_SINGLE;
+  // ---- Idle / Stance Guard / Block / Sprint / Zanshin Blade-Flick ----
+  const idle = staffMode ? (STAFF_IDLE[sIdx] ?? STAFF_IDLE[0]) : (STANCE_IDLE[sIdx] ?? STANCE_IDLE[0]);
+  const blk = staffMode
+    ? BLOCK_STAFF
+    : sIdx === 1
+      ? BLOCK_WATER
+      : sIdx === 3
+        ? BLOCK_MOON
+        : BLOCK_SINGLE;
+  const spr = staffMode ? SPRINT_STAFF : SPRINT_SINGLE;
   const sp = Math.max(0, Math.min(1, sprintBlend)) * (1 - blocking);
-  const b = Math.sin(breathT * (2.2 + sp * 4.5)) * (0.018 + sp * 0.022) * (1 - blocking * 0.8);
+  const b = Math.sin(breathT * (2.1 + sp * 4.5)) * (0.018 + sp * 0.022) * (1 - blocking * 0.8);
 
   hilt.copy(idle.hilt).lerp(spr.hilt, sp).lerp(blk.hilt, blocking);
   hilt.y += b;
   dir.copy(idle.dir).lerp(spr.dir, sp).lerp(blk.dir, blocking).normalize();
 
-  const guardTwist = (gIdle ? gIdle.twistYaw * (1 - blocking) : 0) + (gBlk && !isStaff ? gBlk.twistYaw * blocking : blocking * 0.10);
-  const guardLeanX = gIdle ? gIdle.leanX * (1 - sp) : 0;
+  // Lingering Ghost of Tsushima Zanshin blade-flick flourish after finishing a group!
+  if (zanshinAmt > 0.01 && blocking < 0.15 && sp < 0.2) {
+    const z = Math.min(1, zanshinAmt);
+    const flick = Math.sin(z * Math.PI);
+    hilt.x += -0.18 * flick;
+    hilt.y += -0.12 * flick;
+    hilt.z += 0.08 * flick;
+    dir.set(-0.78, -0.52 + 0.24 * Math.sin(z * Math.PI * 2), 0.34).normalize().lerp(dir, 1 - flick).normalize();
+  }
 
+  const idleWeight = (1 - sp) * (1 - blocking);
   return {
     active: false,
-    twistYaw: guardTwist - sp * 0.20,
-    twistPitch: 0.05 + blocking * 0.07 + sp * 0.14,
-    bodyDip: blocking * 0.08 + sp * 0.04 + (guardDir ? 0.05 * (1 - sp) : 0),
-    bodyLeanX: guardLeanX - sp * 0.05,
-    bodyLeanZ: blocking * 0.05 + sp * 0.16,
+    twistYaw: idle.twistYaw * idleWeight + blocking * 0.18 - sp * 0.20 + zanshinAmt * -0.22,
+    twistPitch: idle.twistPitch * idleWeight + blocking * 0.09 + sp * 0.14,
+    bodyDip: idle.bodyDip * idleWeight + blocking * 0.10 + sp * 0.04,
+    bodyLeanX: idle.bodyLeanX * idleWeight - sp * 0.05,
+    bodyLeanZ: idle.bodyLeanZ * idleWeight + blocking * 0.06 + sp * 0.16,
     bodySpinYaw: 0,
+    twoHandOverride: blocking > 0.25 ? true : sp > 0.35 ? false : zanshinAmt > 0.1 ? false : idle.twoHanded,
   };
 }
 
-/** Pose the Avatar's torso & hands to hold the energy blade naturally. */
-export function poseAvatarToSaber(avatar: Avatar, twoHanded: boolean, twistYaw: number, twistPitch: number) {
+/**
+ * Pose the Avatar's torso, arms, and full-body combat legs (Typhoon Kick & wide Makashi/Iaido Lunge).
+ * Syncs cleanly into MaceWinduSkin via `syncFromAvatar()`.
+ */
+export function poseAvatarToSaber(
+  avatar: Avatar,
+  twoHanded: boolean,
+  twistYaw: number,
+  twistPitch: number,
+  poseExtra?: PoseResult | null,
+) {
   avatar.twist(twistYaw, twistPitch, 0);
   const hilt = avatar.saber.hiltLocal;
+
   if (avatar.maceWinduMissingArm) {
     avatar.reach('L', hilt, 1);
-    return;
+  } else {
+    avatar.reach('R', hilt, 1);
+    if (twoHanded) {
+      const lowerGrip = _off.copy(hilt).addScaledVector(avatar.saber.dirLocal, -0.16);
+      avatar.reach('L', lowerGrip, 0.95);
+    } else {
+      // Relaxed open samurai balance hand (e.g., Water Stance / Zanshin / sprint)
+      const openLeft = _off.set(0.32, 1.06, 0.28);
+      avatar.reach('L', openLeft, 0.72);
+    }
   }
-  avatar.reach('R', hilt, 1);
-  if (twoHanded) {
-    const lowerGrip = _off.copy(hilt).addScaledVector(avatar.saber.dirLocal, -0.16);
-    avatar.reach('L', lowerGrip, 0.95);
+
+  // Full-body Wind Typhoon Kick / Moon Spin-Kick leg extension!
+  const kickAmt = poseExtra?.kickAmt ?? 0;
+  const kickSide = poseExtra?.kickSide;
+  if (kickSide && kickAmt > 0.04) {
+    const sx = kickSide === 'L' ? 0.14 : -0.14;
+    _footTmp.set(sx, 1.04 * kickAmt + 0.12 * (1 - kickAmt), 0.92 * kickAmt);
+    avatar.root.localToWorld(_footTmp);
+    _kneeTmp.set(sx * 1.4, 0.75, 0.65).applyQuaternion(avatar.root.quaternion).normalize();
+    avatar.plantFoot(kickSide, _footTmp, _kneeTmp, Math.min(1, kickAmt * 0.95));
+
+    // Plant supporting leg firmly under hips
+    const sup: 'L' | 'R' = kickSide === 'L' ? 'R' : 'L';
+    _footTmp.set(sup === 'L' ? 0.18 : -0.18, 0.02, -0.08);
+    avatar.root.localToWorld(_footTmp);
+    _kneeTmp.set(0, 0.15, 1).applyQuaternion(avatar.root.quaternion).normalize();
+    avatar.plantFoot(sup, _footTmp, _kneeTmp, Math.min(0.85, kickAmt * 0.85));
+  } else if ((poseExtra?.lungeStride ?? 0) > 0.08) {
+    // Wide planted swordsmanship lunge stride (Makashi Thrust, Riposte, Heavenly Strike)
+    const ls = Math.min(1, poseExtra!.lungeStride!);
+    _kneeTmp.set(0, 0.2, 1).applyQuaternion(avatar.root.quaternion).normalize();
+    _footTmp.set(0.20, 0.02, 0.46 * ls);
+    avatar.root.localToWorld(_footTmp);
+    avatar.plantFoot('L', _footTmp, _kneeTmp, ls * 0.72);
+    _footTmp.set(-0.22, 0.02, -0.44 * ls);
+    avatar.root.localToWorld(_footTmp);
+    avatar.plantFoot('R', _footTmp, _kneeTmp, ls * 0.72);
   }
 }

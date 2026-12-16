@@ -2474,36 +2474,98 @@ export class Audio {
     this.tone('triangle', 2640, 790, 0.19, 0.24, at, 0.0015);
   }
 
-  /** Shimmering resonant harmonic Timed Parry chime + shattering plasma spark ring (For Honor / Fallen Order). */
+  /** Shimmering metallic Parry chime when deflecting a Blue Glint strike. */
   parryChime(at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('parryChime', 0.04)) return;
-    // Deep kinetic shock + shimmering harmonic beskar/kyber bell chord (root + fifth + octave shimmer)
-    this.noise(this.whiteBuf, 5800, 2400, 1.4, 0.42, 0.016, at, 'highpass', 0.0005, 0, this.crunchCurve);
-    this.tone('sine', 132, 42, 0.46, 0.25, at, 0.001);
-    this.tone('triangle', 1175, 1152, 0.26, 0.48, at, 0.001);
-    this.tone('sine', 1762, 1735, 0.24, 0.54, at, 0.0015);
-    this.tone('sine', 2350, 2320, 0.18, 0.50, at, 0.002);
-    this.tone('sine', 3525, 3460, 0.11, 0.42, at, 0.003, 0.012);
-    this.noise(this.crackleBuf, 4400, 1650, 2.8, 0.40, 0.24, at, 'bandpass', 0.001, 0, this.crunchCurve);
+    this.noise(this.whiteBuf, 5400, 2200, 1.4, 0.36, 0.015, at, 'highpass', 0.0005, 0, this.crunchCurve);
+    this.tone('sine', 124, 48, 0.38, 0.22, at, 0.001);
+    this.tone('triangle', 1046, 1020, 0.22, 0.36, at, 0.001);
+    this.tone('sine', 1568, 1540, 0.19, 0.40, at, 0.0015);
+    this.noise(this.crackleBuf, 4200, 1600, 2.6, 0.34, 0.20, at, 'bandpass', 0.001, 0, this.crunchCurve);
   }
 
-  /** Subtle metallic hilt/guard-shift tick when the For-Honor guard direction changes (pitched per wedge). */
-  guardShift(dir: 'top' | 'left' | 'right') {
-    if (!this.ctx || !this.gate('guardShift', 0.045)) return;
-    const k = dir === 'top' ? 1.12 : dir === 'left' ? 0.94 : 1.0;
-    this.tone('triangle', 2350 * k, 1880 * k, 0.05, 0.05, undefined, 0.001);
-    this.tone('sine', 3720 * k, 3380 * k, 0.03, 0.04, undefined, 0.001);
-    this.tone('sine', 620 * k, 410 * k, 0.035, 0.06, undefined, 0.002);
-    this.noise(this.whiteBuf, 5200, 4100, 3.2, 0.05, 0.03, undefined, 'bandpass', 0.001);
+  /** Iconic Ghost of Tsushima Perfect Parry: slow-mo sub-drop + golden harmonic kyber bell chord! */
+  perfectParryChime(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('perfectParryChime', 0.05)) return;
+    this.noise(this.whiteBuf, 6200, 2600, 1.5, 0.46, 0.020, at, 'highpass', 0.0005, 0, this.crunchCurve);
+    this.tone('sine', 148, 34, 0.54, 0.42, at, 0.001);
+    this.tone('triangle', 1175, 1160, 0.28, 0.65, at, 0.001);
+    this.tone('sine', 1762, 1748, 0.26, 0.72, at, 0.0015);
+    this.tone('sine', 2350, 2330, 0.20, 0.68, at, 0.002);
+    this.tone('sine', 3525, 3480, 0.13, 0.56, at, 0.003, 0.015);
+    this.noise(this.crackleBuf, 4800, 1800, 3.0, 0.42, 0.28, at, 'bandpass', 0.001, 0, this.crunchCurve);
   }
 
-  /** Punchy pommel/shoulder Guard Break Shove impact. */
-  guardBreakShove(at?: THREE.Vector3) {
-    if (!this.ctx || !this.gate('guardBreakShove', 0.05)) return;
-    this.tone('sine', 135, 38, 0.48, 0.20, at, 0.002);
-    this.tone('triangle', 240, 72, 0.26, 0.14, at, 0.002, 0, this.warmCurve);
-    this.noise(this.brownBuf, 520, 140, 1.2, 0.36, 0.16, at, 'lowpass', 0.002);
-    this.noise(this.whiteBuf, 1800, 620, 1.8, 0.22, 0.06, at, 'bandpass', 0.001);
+  /** Crisp high-pitched samurai katana Blue Glint telegraph ping (parryable strike). */
+  parryGlint(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('parryGlint', 0.06)) return;
+    this.tone('sine', 2480, 3620, 0.14, 0.14, at, 0.001);
+    this.tone('triangle', 3720, 4480, 0.10, 0.18, at, 0.002, 0.008);
+    this.noise(this.whiteBuf, 6400, 4200, 3.8, 0.12, 0.06, at, 'bandpass', 0.001);
+  }
+
+  /** Low ominous crimson Red Glint warning cue (unblockable strike -- DODGE!). */
+  unblockableGlint(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('unblockableGlint', 0.06)) return;
+    this.tone('sawtooth', 220, 138, 0.28, 0.30, at, 0.002, 0, this.warmCurve);
+    this.tone('sine', 110, 62, 0.34, 0.34, at, 0.002);
+    this.tone('triangle', 1180, 760, 0.16, 0.22, at, 0.002, 0.010);
+    this.noise(this.brownBuf, 840, 280, 1.8, 0.24, 0.18, at, 'bandpass', 0.002);
+  }
+
+  /** Crisp slow-mo wind-whip + cyan Force pulse for Perfect Dodge. */
+  perfectDodgeWhoosh(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('perfectDodgeWhoosh', 0.06)) return;
+    this.tone('sine', 165, 52, 0.42, 0.32, at, 0.002);
+    this.tone('sine', 880, 1320, 0.16, 0.30, at, 0.003);
+    this.tone('triangle', 1760, 1520, 0.11, 0.36, at, 0.005, 0.02);
+    this.noise(this.whiteBuf, 3400, 780, 2.2, 0.32, 0.22, at, 'bandpass', 0.002);
+  }
+
+  /** Distinct samurai/kyber stance switch chime pitched per stance (0=Stone, 1=Water, 2=Wind, 3=Moon). */
+  stanceSwitch(stanceId: number) {
+    if (!this.ctx || !this.gate('stanceSwitch', 0.045)) return;
+    const pitches = [0.88, 1.12, 1.28, 0.76];
+    const k = pitches[((stanceId % 4) + 4) % 4];
+    this.tone('triangle', 980 * k, 1240 * k, 0.10, 0.14, undefined, 0.001);
+    this.tone('sine', 1960 * k, 1840 * k, 0.08, 0.16, undefined, 0.002);
+    this.tone('sine', 340 * k, 240 * k, 0.08, 0.12, undefined, 0.002);
+    this.noise(this.whiteBuf, 4800 * k, 3200 * k, 3.0, 0.08, 0.05, undefined, 'bandpass', 0.001);
+  }
+
+  /** Sharp resonant Posture / Stagger Break crack! */
+  staggerCrack(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('staggerCrack', 0.05)) return;
+    this.tone('sine', 155, 36, 0.52, 0.28, at, 0.001);
+    this.tone('triangle', 680, 210, 0.28, 0.22, at, 0.001, 0, this.crunchCurve);
+    this.tone('sine', 1480, 1180, 0.16, 0.32, at, 0.002);
+    this.noise(this.crackleBuf, 3600, 920, 2.2, 0.44, 0.24, at, 'bandpass', 0.001, 0, this.crunchCurve);
+  }
+
+  /** Subtle golden Resolve orb shimmer when earning a full orb. */
+  resolveGain() {
+    if (!this.ctx || !this.gate('resolveGain', 0.08)) return;
+    this.tone('sine', 784, 1175, 0.11, 0.24, undefined, 0.002);
+    this.tone('triangle', 1568, 1568, 0.08, 0.34, undefined, 0.004, 0.025);
+  }
+
+  /** Unstoppable lightning iaido Heavenly Strike dash-slash! */
+  heavenlyStrike(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('heavenlyStrike', 0.08)) return;
+    this.tone('sine', 190, 32, 0.62, 0.44, at, 0.001);
+    this.tone('sawtooth', 1640, 320, 0.30, 0.34, at, 0.001, 0, this.plasmaCurve);
+    this.tone('sine', 2350, 3136, 0.18, 0.36, at, 0.002, 0.015);
+    this.noise(this.crackleBuf, 5400, 1400, 2.8, 0.52, 0.38, at, 'bandpass', 0.001, 0, this.crunchCurve);
+    this.noise(this.whiteBuf, 7200, 2400, 1.6, 0.34, 0.12, at, 'highpass', 0.001);
+  }
+
+  /** Serene Ghost of Tsushima Resolve Force Breath Heal inhale & chime. */
+  resolveHeal() {
+    if (!this.ctx || !this.gate('resolveHeal', 0.08)) return;
+    this.tone('sine', 392, 587, 0.16, 0.42, undefined, 0.01);
+    this.tone('triangle', 587, 880, 0.14, 0.48, undefined, 0.015, 0.05);
+    this.tone('sine', 1175, 1318, 0.10, 0.46, undefined, 0.02, 0.10);
+    this.noise(this.whiteBuf, 1400, 2800, 1.8, 0.12, 0.28, undefined, 'bandpass', 0.02);
   }
 
   /** Story dialogue harmonic chime for Light / Dark / Passive choices. */

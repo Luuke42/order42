@@ -3,7 +3,7 @@ import type { Game } from '../game';
 import { PAD } from '../core/input';
 import { NAMED_AREAS, WALKER_SPAWNS } from '../world/layout';
 import { Surface, Terrain, WORLD_HALF } from '../world/terrain';
-import { type GuardDir, STANCES } from '../combat/saber';
+import { STANCES } from '../combat/saber';
 import { FORCE_POWERS } from '../player/player';
 import { TouchControls } from './touchControls';
 import { LensFX } from './lensFx';
@@ -303,21 +303,33 @@ export class HUD {
       }
     });
 
-    // Touch / pointer guard sector tap on For Honor 3-Direction Guard Widget
-    const gw = document.getElementById('guardWidget');
-    if (gw) {
-      const pickGuard = (e: Event) => {
-        const el = (e.target as Element | null)?.closest('[data-guard]') as HTMLElement | null;
-        if (!el) return;
-        const dir = el.dataset.guard as GuardDir | undefined;
-        if (dir === 'top' || dir === 'left' || dir === 'right') {
+    // Click / touch listeners for Ghost of Tsushima 4-Stance Diamond & Resolve action buttons
+    const sd = document.getElementById('stanceDiamond');
+    if (sd) {
+      const pickStance = (e: Event) => {
+        const tile = (e.target as Element | null)?.closest('[data-stance]') as HTMLElement | null;
+        if (tile) {
+          const idx = Number(tile.dataset.stance);
+          if (Number.isFinite(idx) && idx >= 0 && idx < STANCES.length) {
+            e.preventDefault();
+            e.stopPropagation();
+            game.player.setStance(idx);
+          }
+          return;
+        }
+        const btn = (e.target as Element | null)?.closest('button') as HTMLButtonElement | null;
+        if (btn?.id === 'sdHeavenlyBtn') {
           e.preventDefault();
           e.stopPropagation();
-          game.player.setGuardDir(dir);
+          game.player.triggerHeavenlyStrike();
+        } else if (btn?.id === 'sdHealBtn') {
+          e.preventDefault();
+          e.stopPropagation();
+          game.player.triggerResolveHeal();
         }
       };
-      gw.addEventListener('pointerdown', pickGuard);
-      gw.addEventListener('touchstart', pickGuard, { passive: false });
+      sd.addEventListener('pointerdown', pickStance);
+      sd.addEventListener('touchstart', pickStance, { passive: false });
     }
   }
 
@@ -359,6 +371,17 @@ export class HUD {
   }
 
   private notices: { text: string; color: string; until: number; dur: number; p2: boolean }[] = [];
+  private combatBannerT = 0;
+
+  /** Punchy Ghost of Tsushima combat callout flash (PERFECT PARRY!, PERFECT DODGE!, STAGGERED!, HEAVENLY STRIKE!). */
+  flashCombatBanner(text: string, color = '#ffe478') {
+    const el = document.getElementById('combatBanner');
+    if (!el) return;
+    el.textContent = text;
+    el.style.color = color;
+    el.style.opacity = '1';
+    this.combatBannerT = 1.15;
+  }
 
   /** Short combat banner drawn on the starfighter HUD canvas (tow cable, buzz droids, missile evasion). */
   notice(text: string, color = '#9be4ff', dur = 2.2, p2 = false) {
@@ -446,8 +469,10 @@ export class HUD {
     }
     this.el['hud'].style.display = this.game.started && !inHangarPhase ? 'block' : 'none';
     if (!this.game.started || inHangarPhase) {
-      const gwEl = document.getElementById('guardWidget');
-      if (gwEl) gwEl.style.display = 'none';
+      const sdEl = document.getElementById('stanceDiamond');
+      if (sdEl) sdEl.style.display = 'none';
+      const ghEl = document.getElementById('glintHud');
+      if (ghEl) ghEl.style.display = 'none';
       return;
     }
     if (this.game.input.isMobile && this.uiHidden) {
@@ -550,8 +575,9 @@ export class HUD {
           this.set('stance', '<span style="color:#b46cff">FORCE ONLY (NO SABER)</span>', true);
         } else if (p.saberOn) {
           const st = STANCES[p.stance];
+          const staffTag = p.avatar.saber.staffMode ? ' + STAFF' : '';
           const lk = p.gripTarget ? ' / GRIP' : p.lockTarget ? ' / LOCK' : '';
-          this.set('stance', `<span style="color:${st.color}">[ ${st.name} ]</span> <span style="opacity:.6">(${inp.usingGamepad ? 'D-Up' : 'Wheel / 5'})</span>${lk}`, true);
+          this.set('stance', `<span style="color:${st.color}">[ ${st.name}${staffTag} ]</span> <span style="opacity:.6">(${inp.usingGamepad ? 'RT+Btns' : '1-4 / Alt'})</span>${lk}`, true);
         } else {
           this.set('stance', p.flashIntensity > 0.2 ? '<span style="color:#ffe44d">SPEED FORCE</span>' : '<span style="opacity:.65">BLADE HOLSTERED (T / Right)</span>', true);
         }
@@ -584,7 +610,8 @@ export class HUD {
         this.show('vaapadWrap', false);
       }
     }
-    this.updateGuardWidget();
+    this.updateStanceDiamond();
+    this.updateGlintOverlay(dt);
 
     // Capital ship 20-second Reactor Meltdown flashing red alert banner (visible while in orbit/hangar)
     const bsAny = game.space?.getBattleStatus() as { activeMeltdown?: { shipName: string; timeLeft: number; inside: boolean } | null } | undefined;
@@ -2371,15 +2398,16 @@ export class HUD {
     g.fillStyle = 'rgba(255,255,255,.8)'; g.font = '10px sans-serif'; g.fillText('N', W / 2 - 3, 11);
   }
 
-  private updateGuardWidget() {
-    const gw = document.getElementById('guardWidget');
-    if (!gw) return;
+  private updateStanceDiamond() {
+    const sd = document.getElementById('stanceDiamond');
+    if (!sd) return;
     const game = this.game;
     const p = game.player;
-    const duelTarget = p.mode === 'foot' && !p.dead && p.saberOn ? p.getActiveDuelTarget() : null;
-    const mouseGuardOnly = !duelTarget && p.mode === 'foot' && !p.dead && p.mouseGuardActive;
     const show = !!(
-      (duelTarget || mouseGuardOnly) &&
+      p.mode === 'foot' &&
+      !p.dead &&
+      !p.saberLocked &&
+      (p.saberOn || p.stanceWheelOpen) &&
       game.started &&
       !game.paused &&
       !this.uiHidden &&
@@ -2391,80 +2419,143 @@ export class HUD {
       !game.republicCommando?.active
     );
     if (!show) {
-      if (gw.style.display !== 'none') gw.style.display = 'none';
+      if (sd.style.display !== 'none') sd.style.display = 'none';
+      return;
+    }
+    if (sd.style.display !== 'flex') sd.style.display = 'flex';
+    sd.classList.toggle('wheelOpen', p.stanceWheelOpen);
+
+    const gp = game.input.usingGamepad;
+    const keyLabels = gp ? ['A', 'B', 'X', 'Y'] : ['[1]', '[2]', '[3]', '[4]'];
+    const showRecom =
+      (!!p.recommendedTarget && p.recommendedStance !== p.stance) ||
+      (p.wrongStancePulseT > 0 && p.recommendedStance !== p.stance);
+
+    for (let i = 0; i < 4; i++) {
+      const tile = document.getElementById(`sdTile${i}`);
+      if (tile) {
+        tile.classList.toggle('active', p.stance === i);
+        tile.classList.toggle('recommended', showRecom && p.recommendedStance === i);
+      }
+      const keyEl = document.getElementById(`sdKey${i}`);
+      if (keyEl && keyEl.textContent !== keyLabels[i]) {
+        keyEl.textContent = keyLabels[i];
+      }
+    }
+
+    const recomTag = document.getElementById('sdRecomTag');
+    if (recomTag) {
+      if (showRecom) {
+        recomTag.style.display = 'block';
+        recomTag.textContent = `${STANCES[p.recommendedStance].short} RECOM.`;
+      } else {
+        recomTag.style.display = 'none';
+      }
+    }
+
+    const dot = document.getElementById('sdFormDot');
+    if (dot) {
+      const col = STANCES[p.stance].color;
+      dot.style.background = col;
+      dot.style.boxShadow = `0 0 10px ${col}`;
+    }
+    const staffPill = document.getElementById('sdStaffPill');
+    if (staffPill) {
+      staffPill.classList.toggle('on', p.avatar.saber.staffMode);
+    }
+
+    // 4 Golden Resolve Orbs (0..4)
+    for (let i = 0; i < 4; i++) {
+      const fillPct = Math.round(Math.max(0, Math.min(1, p.resolve - i)) * 100);
+      const orb = document.getElementById(`resOrb${i}`);
+      const fill = document.getElementById(`resFill${i}`);
+      if (orb) orb.classList.toggle('full', fillPct >= 100);
+      if (fill) fill.style.height = `${fillPct}%`;
+    }
+
+    const hBtn = document.getElementById('sdHeavenlyBtn');
+    if (hBtn) {
+      hBtn.textContent = gp ? 'LB+RB: HEAVENLY' : 'R: HEAVENLY STRIKE';
+      hBtn.classList.toggle('disabled', p.resolve < 1);
+    }
+    const healBtn = document.getElementById('sdHealBtn');
+    if (healBtn) {
+      healBtn.textContent = gp ? 'D-DN: HEAL' : 'H: HEAL';
+      healBtn.classList.toggle('disabled', !p.canResolveHeal());
+    }
+  }
+
+  private updateGlintOverlay(dt: number) {
+    if (this.combatBannerT > 0) {
+      this.combatBannerT = Math.max(0, this.combatBannerT - Math.max(dt, 1 / 60));
+      if (this.combatBannerT <= 0) {
+        const b = document.getElementById('combatBanner');
+        if (b) b.style.opacity = '0';
+      }
+    }
+
+    const gh = document.getElementById('glintHud');
+    if (!gh) return;
+    const game = this.game;
+    const p = game.player;
+    if (
+      p.mode !== 'foot' ||
+      p.dead ||
+      !p.saberOn ||
+      !game.started ||
+      game.paused ||
+      this.uiHidden ||
+      game.workbench?.active ||
+      game.showcaseActive
+    ) {
+      if (gh.style.display !== 'none') gh.style.display = 'none';
       return;
     }
 
-    if (gw.style.display !== 'block') gw.style.display = 'block';
-    const touchVis = this.touchControls.shouldShow();
-    gw.classList.toggle('touchable', touchVis || !game.input.locked);
+    // Find nearest enemy currently flashing a Blue or Red Glint telegraph
+    let bestEnemy = null;
+    let bestD = 12.5;
+    for (const e of game.enemies.ground) {
+      if (!e.alive || !e.attackTelegraph) continue;
+      const d = e.pos.distanceTo(p.pos);
+      if (d < bestD) {
+        bestD = d;
+        bestEnemy = e;
+      }
+    }
 
-    // Project onto locked/dueling target chest, with clean fallback on mobile or offscreen
+    if (!bestEnemy || !bestEnemy.attackTelegraph) {
+      if (gh.style.display !== 'none') gh.style.display = 'none';
+      return;
+    }
+
+    const tel = bestEnemy.attackTelegraph;
+    if (gh.style.display !== 'flex') gh.style.display = 'flex';
+    gh.classList.toggle('red', tel.glint === 'red');
+
+    // Project onto enemy chest/hilt with crisp screen clamping
     let sx = innerWidth * 0.5;
     let sy = innerHeight * 0.42;
-    if (!touchVis && duelTarget) {
-      _hudTmp.copy(duelTarget.pos);
-      _hudTmp.y += 1.25;
-      _hudTmp.project(game.camera);
-      if (_hudTmp.z > -1 && _hudTmp.z < 1) {
-        const px = (_hudTmp.x * 0.5 + 0.5) * innerWidth;
-        const py = (-_hudTmp.y * 0.5 + 0.5) * innerHeight;
-        if (px > 72 && px < innerWidth - 72 && py > 72 && py < innerHeight - 96) {
-          sx = px;
-          sy = py;
-        }
+    _hudTmp.copy(bestEnemy.pos);
+    _hudTmp.y += 1.48;
+    _hudTmp.project(game.camera);
+    if (_hudTmp.z > -1 && _hudTmp.z < 1) {
+      const px = (_hudTmp.x * 0.5 + 0.5) * innerWidth;
+      const py = (-_hudTmp.y * 0.5 + 0.5) * innerHeight;
+      if (px > 64 && px < innerWidth - 64 && py > 64 && py < innerHeight - 88) {
+        sx = px;
+        sy = py;
       }
-    } else {
-      sx = innerWidth * 0.5;
-      sy = innerHeight * 0.34;
     }
-    gw.style.left = `${Math.round(sx)}px`;
-    gw.style.top = `${Math.round(sy)}px`;
-    gw.classList.toggle('mouseGuard', p.mouseGuardActive);
+    gh.style.left = `${Math.round(sx)}px`;
+    gh.style.top = `${Math.round(sy)}px`;
 
-    // Live 2D mouse guard vector dot (unit circle mapped onto the widget)
-    const vecDot = document.getElementById('gwVec');
-    if (vecDot) {
-      vecDot.setAttribute('cx', (60 + p.guardVecX * 40).toFixed(1));
-      vecDot.setAttribute('cy', (64 - p.guardVecY * 40).toFixed(1));
-      vecDot.style.opacity = p.mouseGuardActive ? '1' : '0.25';
-    }
-
-    // Mirror enemy's active guard into player-facing screen perspective
-    const rawEnemyGuard = duelTarget?.guardDir;
-    const enemyGuardForPlayer: GuardDir | undefined =
-      rawEnemyGuard === 'left' ? 'right' : rawEnemyGuard === 'right' ? 'left' : rawEnemyGuard;
-    const tel = duelTarget?.attackTelegraph ?? null;
-    const shiftFlash = p.guardShiftT < 0.16;
-
-    const dirs: readonly [GuardDir, string][] = [
-      ['top', 'gwTop'],
-      ['left', 'gwLeft'],
-      ['right', 'gwRight'],
-    ];
-    for (const [dir, id] of dirs) {
-      const el = document.getElementById(id);
-      if (!el) continue;
-      el.classList.toggle('playerActive', p.guardDir === dir);
-      el.classList.toggle('guardShiftFlash', shiftFlash && p.guardDir === dir);
-      el.classList.toggle('enemyGuard', enemyGuardForPlayer === dir && !tel);
-      const isTel = !!tel && tel.dir === dir;
-      el.classList.toggle('enemyTelegraph', isTel && !tel.parryWindow && !tel.unblockable);
-      el.classList.toggle('parryFlash', isTel && tel.parryWindow && !tel.unblockable);
-      el.classList.toggle('unblockableFlash', isTel && tel.unblockable);
-    }
-
-    const tag = document.getElementById('gwTag');
-    if (tag) {
-      if (tel?.unblockable) {
-        tag.textContent = tel.parryWindow ? 'PARRY UNBLOCKABLE!' : 'UNBLOCKABLE';
-        tag.className = 'gwTag parry';
-      } else if (tel?.parryWindow) {
-        tag.textContent = `PARRY ${tel.dir.toUpperCase()}!`;
-        tag.className = 'gwTag parry';
+    const lbl = document.getElementById('glintLabel');
+    if (lbl) {
+      if (tel.glint === 'red') {
+        lbl.textContent = tel.perfectWindow ? 'DODGE NOW!' : 'DODGE';
       } else {
-        tag.textContent = `GUARD: ${p.guardDir.toUpperCase()}`;
-        tag.className = 'gwTag';
+        lbl.textContent = tel.perfectWindow ? 'PERFECT PARRY!' : 'PARRY';
       }
     }
   }
@@ -2493,7 +2584,7 @@ export class HUD {
 
 const HELP_HTML = `<h3 style="margin:0 0 8px;letter-spacing:.06em;text-transform:uppercase">Escape Order 42 - Controls (Keyboard+Mouse, DualShock/Xbox &amp; Mobile Touch)</h3>
 <table>
-<tr><td>Lightsaber &amp; 3-Direction Combat</td><td><b>KB/Mouse:</b> <b>Tab</b> Lock-On | <b>Mouse Nudge / I-J-L / Arrows</b> Switch Guard (Top / Left / Right) | <b>LMB tap</b> Light Attack | <b>Shift + LMB or Hold LMB</b> Heavy Attack (3rd chained Heavy is Unblockable Orange!) | <b>RMB</b> Directional Block &amp; Timed Parry (matching sector within 0.24s) | <b>Middle Click / G</b> Guard Break Shove | <b>Wheel / 5</b> Stances (Fast / Medium / Strong / Staff / <b>Vaapad Form VII</b>) | <b>C</b> Evade / Roll | <b>F</b> Workbench &amp; Holocron<br><b>DualShock/Pad:</b> <b>R3</b> Lock-On | <b>RS Flick</b> Guard Direction | <b>Square</b> Light | <b>Triangle / R1</b> Heavy | <b>L2</b> Block / Timed Parry | <b>Circle (standing)</b> Guard Break Shove | <b>D-Pad Up</b> Stance</td></tr>
+<tr><td>Lightsaber 4-Stance &amp; Glint Combat</td><td><b>KB/Mouse:</b> <b>1 / 2 / 3 / 4</b> or <b>Wheel</b> or hold <b>Alt</b> (Slow-Mo Diamond) to switch Counter Stances: <b>Stone</b> (vs 1-Blade), <b>Water</b> (vs 1 Blaster/Shield), <b>Wind</b> (vs 2-Blade/Brutes + Heavy Auto-Parry), <b>Moon</b> (vs Swarms/Droids + 360 Deflect &amp; Vaapad) | <b>T</b> Ignite/Holster | <b>U</b> Dual-Blade Staff toggle (works in all 4 stances!) | <b>LMB tap</b> Light Attack | <b>Shift + LMB or Hold LMB</b> Heavy Stagger Breaker (2.6x Posture dmg in counter stance!) | <b>RMB</b> Block &amp; <b>Blue Glint Parry / Perfect Parry</b> (slow-mo riposte!) | <b>C</b> Evade &amp; <b>Red Glint Perfect Dodge</b> (slow-mo counter!) | <b>R / G</b> Heavenly Strike (1 Resolve) | <b>H</b> Force Breath Heal (1 Resolve, +45 HP) | <b>Tab</b> Lock-On | <b>F</b> Workbench &amp; Holocron<br><b>DualShock/Pad:</b> Hold <b>R2/RT + A/B/X/Y</b> Slow-Mo Stance Wheel (or <b>D-Pad Up</b> cycle) | <b>D-Pad Left</b> Staff | <b>D-Pad Right</b> Ignite | <b>Square</b> Light | <b>Triangle</b> Heavy Stagger | <b>L2</b> Block / Blue Glint Parry | <b>Circle</b> Evade / Red Glint Perfect Dodge | <b>LB + RB</b> Heavenly Strike | <b>D-Pad Down</b> Force Breath Heal | <b>R3</b> Lock-On</td></tr>
 <tr><td>Force Powers &amp; Flash Speed</td><td><b>KB/Mouse:</b> <b>Q / E = Select Force Power</b> (<b>Flash Speed, Force Push, Force Grab, Saber Throw, Force Lightning</b>) | <b>F (or V) = Activate Force Power</b> (hold for Flash Speed / Force Grab drag-and-drop / Lightning; tap for Push / Boomerang Saber Throw) | <b>Ctrl + LMB = Flash Lightning Dash (1-hit KO)</b><br><b>DualShock/Pad:</b> <b>L1 / R1 (LB / RB) = Select Force Power</b> | <b>R2 (RT) = Activate Force Power</b></td></tr>
 <tr><td>Space Hangars &amp; Capital Ships</td><td>Fly straight UP into Meridian Orbit (or launch from Debug menu): <b>2 Imperial Star Destroyers + 2 Alliance Cruisers + Escort Frigates.</b> Fly into any illuminated <b>Hangar Bay</b> and press <b>F / Triangle (Y)</b> to land, board parked faction fighters (TIE Interceptor/Bomber or X-Wing/A-Wing/ARC-170), slash through the <b>Blast Door</b>, destroy the <b>Reactor Core</b>, and <b>evacuate within 20 seconds</b> before self-destruct detonation.</td></tr>
 <tr><td>Order 66 Campaign</td><td>5-act story mission with <b>auto-saving checkpoints</b>: Burning Jedi Temple, Rainy Cyberpunk City (Speeder Bike), Bioluminescent Alien Jungle (ARC-170), Orbital Space Battle, Abandoned Ice Moon Temple and Holocron.</td></tr>

@@ -212,6 +212,8 @@ export class Game {
   onJediRespawnReady?: () => void;
   private islandObjects: THREE.Object3D[] = [];
   private hitStopT = 0;
+  private slowMoT = 0;
+  private slowMoScale = 1.0;
   private navHoldX = 0;
   private navHoldY = 0;
   private navTimerX = 0;
@@ -403,6 +405,19 @@ export class Game {
   }
 
   hitStop(dur: number) { this.hitStopT = Math.max(this.hitStopT, dur); }
+
+  /** Trigger Ghost of Tsushima combat time dilation (Perfect Parry, Perfect Dodge, Heavenly Strike, Zanshin). */
+  triggerSlowMo(dur: number, scale = 0.24) {
+    if (dur <= 0) return;
+    if (this.slowMoT <= 0 || scale < this.slowMoScale) {
+      this.slowMoScale = Math.max(0.14, Math.min(0.85, scale));
+    }
+    this.slowMoT = Math.max(this.slowMoT, dur);
+  }
+
+  isSlowMoActive(): boolean {
+    return this.slowMoT > 0 || (this.player?.mode === 'foot' && this.player.stanceWheelOpen);
+  }
 
   private detectWebGLGpuAdapter() {
     try {
@@ -660,6 +675,8 @@ export class Game {
 
   private updateAdaptivePerf(rawDt: number) {
     if (!this.isRunning || rawDt <= 0.002) return;
+    // Pause DRS low-FPS counters during slow-mo or hitStop (AGENTS Rule 2)
+    if (this.isSlowMoActive() || this.hitStopT > 0) return;
     // Post-load / post-unpause grace window: skip ALL DRS & auto-tier switches while pipeline settles
     if (this.perfGraceT > 0) {
       this.perfGraceT = Math.max(0, this.perfGraceT - Math.min(rawDt, 0.1));
@@ -777,8 +794,10 @@ export class Game {
       this.workbench?.close();
       const rcHud = document.getElementById('rcVisorHud');
       if (rcHud) rcHud.style.display = 'none';
-      const gw = document.getElementById('guardWidget');
-      if (gw) gw.style.display = 'none';
+      const sd = document.getElementById('stanceDiamond');
+      if (sd) sd.style.display = 'none';
+      const gh = document.getElementById('glintHud');
+      if (gh) gh.style.display = 'none';
       this.input.exitLock();
       this.audio.engine(false, 0, 0);
       this.audio.hum(0, 0);
@@ -1659,8 +1678,10 @@ export class Game {
     if (hudEl) hudEl.classList.toggle('showcase-hidden', hidden);
     const touchEl = document.getElementById('touchUI');
     if (touchEl) touchEl.classList.toggle('showcase-hidden', hidden);
-    const gw = document.getElementById('guardWidget');
-    if (hidden && gw) gw.style.display = 'none';
+    const sd = document.getElementById('stanceDiamond');
+    if (hidden && sd) sd.style.display = 'none';
+    const gh = document.getElementById('glintHud');
+    if (hidden && gh) gh.style.display = 'none';
     const rcHud = document.getElementById('rcVisorHud');
     if (hidden && rcHud) rcHud.style.display = 'none';
   }
@@ -1690,8 +1711,10 @@ export class Game {
 
   public openHolocronDialogue(): void {
     this.input.exitLock();
-    const gw = document.getElementById('guardWidget');
-    if (gw) gw.style.display = 'none';
+    const sd = document.getElementById('stanceDiamond');
+    if (sd) sd.style.display = 'none';
+    const gh = document.getElementById('glintHud');
+    if (gh) gh.style.display = 'none';
     openDialogue(MERIDIAN_HOLOCRON_DIALOGUE, this.audio);
   }
 
@@ -1910,9 +1933,11 @@ export class Game {
         const cpos = p.mode === 'skate' ? this.skate.pos : p.pos;
         _a.copy(cpos).y += 0.25; _b.copy(cpos).y += 1.65;
         if (segSegDist(from, to, _a, _b) < 0.5) {
-          if (p.mode === 'foot' && p.isBlocking(from) && (p.blockHeld || Math.random() < 0.78)) {
-            const perfect = p.isPerfectParry();
-            this.deflect(b, p.pos.clone().setY(p.pos.y + 1.25), p.blockHeld);
+          const waterAuto = p.stance === 1 && p.blockHeld;
+          const moon360 = p.stance === 3 && p.blockHeld;
+          if (p.mode === 'foot' && p.isBlocking(from) && (waterAuto || moon360 || p.blockHeld || Math.random() < 0.78)) {
+            const perfect = p.isPerfectParry() || p.isTimedParry();
+            this.deflect(b, p.pos.clone().setY(p.pos.y + 1.25), p.blockHeld || waterAuto, waterAuto);
             p.onBlocked(perfect);
             this.campaign?.onPlayerDeflectedBolt(perfect);
             return false;
@@ -2091,12 +2116,23 @@ export class Game {
     return out;
   }
 
-  private deflect(b: Bolt, chest: THREE.Vector3, aimed: boolean) {
-    const speed = b.vel.length() * 1.22;
+  private deflect(b: Bolt, chest: THREE.Vector3, aimed: boolean, precisionWater = false) {
+    const speed = b.vel.length() * (precisionWater ? 1.38 : 1.22);
     let dir: THREE.Vector3;
-    if (aimed) {
+    if (precisionWater) {
+      // Water Stance (Form III Soresu): razor-tight return-to-sender along incoming muzzle vector!
+      const incomingBack = b.vel.clone().negate().normalize();
+      let best: THREE.Vector3 | null = null, bestA = 0.72;
+      for (const e of this.enemies.ground) {
+        if (!e.alive) continue;
+        _v.copy(e.pos).setY(e.pos.y + (e.kind === 'atst' ? 6.4 : 1.15)).sub(chest);
+        const a = incomingBack.angleTo(_v.clone().normalize());
+        if (a < bestA && _v.length() < 75) { bestA = a; best = _v.clone(); }
+      }
+      dir = (best ?? incomingBack).normalize();
+    } else if (aimed) {
       const cf = this.cam.forward(new THREE.Vector3());
-      let best: THREE.Vector3 | null = null, bestA = 0.42;
+      let best: THREE.Vector3 | null = null, bestA = 0.48;
       for (const e of this.enemies.ground) {
         if (!e.alive) continue;
         _v.copy(e.pos).setY(e.pos.y + (e.kind === 'atst' ? 6.4 : 1.15)).sub(chest);
@@ -2109,12 +2145,12 @@ export class Game {
     }
     b.vel.copy(dir).multiplyScalar(speed);
     b.pos.copy(chest).addScaledVector(dir, 0.95);
-    b.team = 'player'; b.deflected = true; b.damage = 32;
-    this.fx.burst(b.pos, 0xfff2b0, 18, 6, { life: 0.28 });
+    b.team = 'player'; b.deflected = true; b.damage = precisionWater ? 44 : 32;
+    this.fx.burst(b.pos, precisionWater ? 0x88f4ff : 0xfff2b0, 18, 6, { life: 0.28 });
     this.fx.flash(b.pos, 0x80f0ff, 0.55, 0.1);
     this.hud.flare('#90f2ff', 0.42, 0.5, 0.5, 0.22);
     this.audio.deflect();
-    this.research.log('bolt_deflected', { aimed });
+    this.research.log('bolt_deflected', { aimed, precisionWater });
   }
 
   syncSkyboxesToCamera(cam: THREE.Camera): void {
@@ -2305,11 +2341,12 @@ export class Game {
       if (inp.pressed('F8')) this.spawnNear('tie_bomber');
       if (inp.pressed('F9')) this.spawnNear('arc170');
 
-      const canHideUiKeyJ = inp.pressed('KeyJ') && !(this.player.mode === 'foot' && this.player.saberOn);
+      const canHideUiKeyJ = inp.pressed('KeyJ');
       if (!inp.isMobile && (canHideUiKeyJ || inp.pressed('F10') || inp.padPressed(PAD.L3))) {
         this.hud.toggleUiHidden();
       }
-      if (inp.pressed('KeyH')) this.hud.toggleHelp();
+      const usingResolveHealH = this.player.mode === 'foot' && !this.player.dead && this.player.saberOn && this.player.canResolveHeal();
+      if (inp.pressed('KeyH') && !usingResolveHealH) this.hud.toggleHelp();
       if (!this.order66?.active && !this.campaign?.active && !this.assault?.active && !this.nonnah?.active && !this.sullust?.active && !this.corellia?.active && !this.kile2?.active && !this.jediStarfighter?.active && !this.republicCommando?.active && !this.podrace?.active && (inp.pressed('KeyM') || inp.padPressed(PAD.BACK))) {
         this.hud.toggleMap();
       }
@@ -2402,16 +2439,28 @@ export class Game {
     // Keep live background 3D hangar & battle running during Hangar Ship Select & Respawn Picker
     const blockGameplayUpdate = (wasUiOverlay && !inRespawnPicker && !inHangarSelect) || wasHelpOpen || wasMapOpen;
     const running = this.isRunning && !blockGameplayUpdate;
+    let simDt = dt;
     if (running) {
+      if (this.slowMoT > 0) {
+        this.slowMoT = Math.max(0, this.slowMoT - dt);
+      }
+      let timeScale = 1.0;
+      if (this.player.mode === 'foot' && this.player.stanceWheelOpen) {
+        timeScale = 0.22;
+      } else if (this.slowMoT > 0) {
+        const ramp = this.slowMoT < 0.08 ? this.slowMoT / 0.08 : 1.0;
+        timeScale = 1.0 - (1.0 - this.slowMoScale) * ramp;
+      }
+      simDt = dt * timeScale;
       if (this.hitStopT > 0) {
         this.hitStopT = Math.max(0, this.hitStopT - dt);
         this.fx.update(dt * 0.25);
       } else {
-        this.time += dt;
-        this.update(dt);
+        this.time += simDt;
+        this.update(simDt, dt);
       }
     }
-    this.visuals(running && this.hitStopT <= 0 ? dt : 0);
+    this.visuals(running && this.hitStopT <= 0 ? simDt : 0);
     this.cinematic.updateCameraAndSun(this.world?.sun);
     // During the enclosed 1s lightspeed tunnel, completely mask external planetary clouds/sky/maps
     // so Bespin clouds or capital ships never bleed inside the hyperspace vortex before the exit flash!
@@ -2881,7 +2930,7 @@ export class Game {
     this.audio.stormRain(0);
   }
 
-  private update(dt: number) {
+  private update(dt: number, realDt = dt) {
     const p = this.player, inp = this.input;
     const inHangarLock = !!(
       this.coruscantCity?.active ||
@@ -2899,12 +2948,9 @@ export class Game {
       this.handleInteract();
       switch (p.mode) {
         case 'foot': {
-          // For-Honor mouse guard: while the blade is lit and the player is locked-on or holding RMB,
-          // mouse deltas drive the guard vector instead of spinning the free camera.
-          const allowCamLook = !p.isMouseGuardActive();
-          const allowPadLook = !(p.lockTarget && p.lockTarget.alive && p.saberOn);
-          this.cam.mouseLook(inp, this.time, allowCamLook, dt, allowPadLook);
-          p.footPre(dt);
+          // Ghost of Tsushima camera: mouse ALWAYS smoothly orbits freely during lightsaber combat!
+          this.cam.mouseLook(inp, this.time, true, realDt, true);
+          p.footPre(realDt);
           break;
         }
         case 'skate': this.skate.pre(dt); break;
