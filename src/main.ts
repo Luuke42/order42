@@ -24,9 +24,12 @@ import type { ShipVariant } from './vehicles/ship';
 import { BattlefrontDestId, BattlefrontLoader, getGalaxyImageUrl, planetImageUrl } from './ui/battlefrontLoader';
 import { GalaxyFocusId, GalaxyHighlighter } from './ui/galaxyHighlight';
 import {
+  type CanonEmblemId,
+  getCanonEmblemSvg,
   getShowcaseItemsByCategory,
   MenuPreview3D,
   type MenuPreviewSpec,
+  resolveStagePaintingPath,
   SHOWCASE_CATEGORIES,
   type ShowcaseCategoryId,
   type ShowcaseItem,
@@ -136,6 +139,8 @@ const saFactionCards = document.getElementById('saFactionCards')!;
 const saShipCards = document.getElementById('saShipCards')!;
 const saPlanetStage = document.getElementById('saPlanetStage')!;
 const menuPreview3dCanvas = document.getElementById('menuPreview3d') as HTMLCanvasElement;
+const saStageArt = document.getElementById('saStageArt') as HTMLImageElement | null;
+const saStageEmblem = document.getElementById('saStageEmblem') as HTMLElement | null;
 const saPlanetTitle = document.getElementById('saPlanetTitle')!;
 const saPlanetSub = document.getElementById('saPlanetSub')!;
 const saBackBtn = document.getElementById('saBackBtn') as HTMLButtonElement;
@@ -1161,13 +1166,93 @@ const updateAssaultPreview = () => {
     }
   }
 
-  // Hide small circular planet badge when the large right-side live 3D preview stage is open
+const renderStageEmblemShowcase = (preview: Extract<MenuPreviewSpec, { kind: 'era' | 'faction' }>) => {
+  if (!saStageEmblem) return;
+  const meta: Record<CanonEmblemId, { label: string; color: string; glow: string; ring: string; shadow: string; text: string }> = {
+    republic: {
+      label: 'Galactic Republic',
+      color: '#78e2ff',
+      glow: 'rgba(84, 210, 255, 0.26)',
+      ring: 'rgba(116, 224, 255, 0.36)',
+      shadow: 'rgba(82, 212, 255, 0.72)',
+      text: '#bceeff',
+    },
+    cis: {
+      label: 'Separatist Alliance',
+      color: '#ff7a58',
+      glow: 'rgba(255, 108, 72, 0.26)',
+      ring: 'rgba(255, 126, 92, 0.36)',
+      shadow: 'rgba(255, 102, 66, 0.72)',
+      text: '#ffd2c4',
+    },
+    rebel: {
+      label: 'Rebel Alliance',
+      color: '#ffa448',
+      glow: 'rgba(255, 154, 62, 0.28)',
+      ring: 'rgba(255, 174, 86, 0.38)',
+      shadow: 'rgba(255, 152, 54, 0.74)',
+      text: '#ffe0b8',
+    },
+    empire: {
+      label: 'Galactic Empire',
+      color: '#e8f0fa',
+      glow: 'rgba(216, 232, 255, 0.22)',
+      ring: 'rgba(218, 234, 255, 0.34)',
+      shadow: 'rgba(182, 212, 255, 0.68)',
+      text: '#eef5ff',
+    },
+  };
+  const slotHtml = (id: CanonEmblemId) => {
+    const m = meta[id];
+    return `
+      <div class="emblemHeroSlot" style="--emb-glow:${m.glow};--emb-ring:${m.ring};--emb-shadow:${m.shadow};--emb-text:${m.text}">
+        <div class="emblemHeroRing">${getCanonEmblemSvg(id, m.color)}</div>
+        <div class="emblemHeroLabel">${m.label}</div>
+      </div>
+    `;
+  };
+  if (preview.kind === 'era') {
+    saStageEmblem.classList.remove('singleCrest');
+    const [left, right]: [CanonEmblemId, CanonEmblemId] =
+      preview.era === 'clone_wars' ? ['republic', 'cis'] : ['rebel', 'empire'];
+    saStageEmblem.innerHTML = `${slotHtml(left)}<div class="emblemVsSep">VS</div>${slotHtml(right)}`;
+  } else {
+    saStageEmblem.classList.add('singleCrest');
+    const id: CanonEmblemId =
+      preview.era === 'clone_wars'
+        ? (preview.faction === 'alliance' ? 'republic' : 'cis')
+        : (preview.faction === 'alliance' ? 'rebel' : 'empire');
+    saStageEmblem.innerHTML = slotHtml(id);
+  }
+};
+
+  // Hide small circular planet badge when the large right-side preview stage is open
   galaxyFx.setFocus(focus, false);
   if (preview) {
     saPlanetTitle.textContent = title;
     saPlanetSub.textContent = sub;
     saPlanetStage.style.display = 'block';
-    menuPreview3d.show(preview);
+    const paintPath = resolveStagePaintingPath(preview);
+    if (preview.kind === 'era' || preview.kind === 'faction') {
+      menuPreview3dCanvas.style.display = 'none';
+      if (saStageArt) saStageArt.style.display = 'none';
+      if (saStageEmblem) {
+        renderStageEmblemShowcase(preview);
+        saStageEmblem.style.display = 'flex';
+      }
+      menuPreview3d.syncVisible();
+    } else if (paintPath && saStageArt) {
+      menuPreview3dCanvas.style.display = 'none';
+      if (saStageEmblem) saStageEmblem.style.display = 'none';
+      saStageArt.style.display = 'block';
+      setImgWithFallback(saStageArt, assetUrl(paintPath));
+      menuPreview3d.syncVisible();
+    } else {
+      if (saStageArt) saStageArt.style.display = 'none';
+      if (saStageEmblem) saStageEmblem.style.display = 'none';
+      menuPreview3dCanvas.style.display = 'block';
+      menuPreview3d.show(preview);
+    }
   } else {
     saPlanetStage.style.display = 'none';
     menuPreview3d.syncVisible();
@@ -1568,9 +1653,16 @@ const renderAssaultEras = () => {
   saEraCards.innerHTML = ASSAULT_ERAS.map((e) => {
     const accent = e.id === 'clone_wars' ? '#68dcff' : '#ffb85c';
     const planetCount = getEraAssaultMaps(e.id).length;
+    const crests =
+      e.id === 'clone_wars'
+        ? `<span class="saCardCrest" title="Galactic Republic">${getCanonEmblemSvg('republic', '#78e2ff')}</span><span class="saCardCrest" title="Separatist Alliance">${getCanonEmblemSvg('cis', '#ff7a58')}</span>`
+        : `<span class="saCardCrest" title="Rebel Alliance">${getCanonEmblemSvg('rebel', '#ffa448')}</span><span class="saCardCrest" title="Galactic Empire">${getCanonEmblemSvg('empire', '#e8f0fa')}</span>`;
     return `
     <button class="saCard ${e.id === selectedEra ? 'active' : ''}" data-era="${e.id}" style="--card-accent:${accent}">
-      <span class="saCardBadge">${planetCount} Canon Theaters</span>
+      <div class="saCardHead">
+        <span class="saCardBadge">${planetCount} Canon Theaters</span>
+        <span class="saCardCrests">${crests}</span>
+      </div>
       <div class="saCardTitle">${e.name}</div>
       <div class="saCardSub">${e.subtitle}</div>
     </button>
@@ -1629,14 +1721,28 @@ const renderAssaultFactions = () => {
   const empList = getMapAssaultShips(selectedEra, 'empire');
   const allShips = allList.map((s) => s.name).join(' / ');
   const empShips = empList.map((s) => s.name).join(' / ');
+  const allCrest =
+    selectedEra === 'clone_wars'
+      ? getCanonEmblemSvg('republic', '#78e2ff')
+      : getCanonEmblemSvg('rebel', '#ffa448');
+  const empCrest =
+    selectedEra === 'clone_wars'
+      ? getCanonEmblemSvg('cis', '#ff7a58')
+      : getCanonEmblemSvg('empire', '#e8f0fa');
   saFactionCards.innerHTML = `
     <button class="saCard ${selectedFaction === 'alliance' ? 'active' : ''}" data-faction="alliance" style="--card-accent:#68e0ff">
-      <span class="saCardBadge">${allList.length} Canon Craft</span>
+      <div class="saCardHead">
+        <span class="saCardBadge">${allList.length} Canon Craft</span>
+        <span class="saCardCrests"><span class="saCardCrest">${allCrest}</span></span>
+      </div>
       <div class="saCardTitle">${eraMeta.allianceName}</div>
       <div class="saCardSub">${allShips}</div>
     </button>
     <button class="saCard ${selectedFaction === 'empire' ? 'active' : ''}" data-faction="empire" style="--card-accent:#ff685e">
-      <span class="saCardBadge">${empList.length} Canon Craft</span>
+      <div class="saCardHead">
+        <span class="saCardBadge">${empList.length} Canon Craft</span>
+        <span class="saCardCrests"><span class="saCardCrest">${empCrest}</span></span>
+      </div>
       <div class="saCardTitle">${eraMeta.empireName}</div>
       <div class="saCardSub">${empShips}</div>
     </button>

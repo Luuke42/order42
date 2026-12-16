@@ -2055,7 +2055,7 @@ export class Ship {
 
     if (!overcharged && !heatSink && !jediFocus) {
       this.heat += this.spec.heatPerShot;
-      if (this.heat >= 1) { this.overheated = true; this.heat = 1; this.game.hud.toast('Lasers overheated!', '#ff8040'); }
+      if (this.heat >= 1) { this.overheated = true; this.heat = 1; this.game.audio.overheatVent(); this.game.hud.toast('Lasers overheated!', '#ff8040'); }
     }
     const extA = this.game.audio as unknown as { awingLaser?: () => void; yt1300Laser?: () => void };
     if (this.variant === 'yt1300' && extA.yt1300Laser) {

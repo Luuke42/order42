@@ -28,6 +28,12 @@ export class SaberWorkbench {
   private cam: THREE.PerspectiveCamera | null = null;
   private stageGroup: THREE.Group | null = null;
   private holoRings: THREE.Mesh[] = [];
+  private bladeBounceLight: THREE.PointLight | null = null;
+  private bounceIntensity = 0;
+  private dustPoints: THREE.Points | null = null;
+  private dustBasePos: Float32Array | null = null;
+  private dustPos: Float32Array | null = null;
+  private dustMat: THREE.PointsMaterial | null = null;
   private saber: Saber | null = null;
   private cfg: SaberConfig = loadSaberConfig();
   private yaw = 0.55;
@@ -178,6 +184,35 @@ export class SaberWorkbench {
     this.saber.update(dt, true, false);
     this.audio.hum(this.saber.extended, this.bladeLit ? 3.2 : 0);
 
+    // Smoothly ramp permanent bladeBounceLight (0 extinguished -> 3.2 lit) to bathe the hilt & brushed-steel table in Kyber color!
+    const crystal = getCrystalSpec(this.cfg.crystalColor);
+    const targetBounce = this.bladeLit ? 3.2 * Math.max(0.15, this.saber.extended) : 0;
+    this.bounceIntensity += (targetBounce - this.bounceIntensity) * (1 - Math.exp(-9 * dt));
+    if (this.bladeBounceLight) {
+      this.bladeBounceLight.color.setHex(crystal.hex);
+      const shimmer = this.bladeLit ? 0.94 + 0.06 * Math.sin(now * 150.8) : 1.0;
+      this.bladeBounceLight.intensity = this.bounceIntensity * shimmer;
+      this.bladeBounceLight.position.set(isStaff ? 0 : -0.18, -0.02, 0.22);
+    }
+
+    // Drift subtle warm workshop dust motes gently through the glowing Kyber blade light
+    if (this.dustPoints && this.dustBasePos && this.dustPos && this.dustMat) {
+      const count = this.dustBasePos.length / 3;
+      for (let i = 0; i < count; i++) {
+        const bx = this.dustBasePos[i * 3];
+        const by = this.dustBasePos[i * 3 + 1];
+        const bz = this.dustBasePos[i * 3 + 2];
+        this.dustPos[i * 3] = bx + Math.sin(now * 0.42 + i * 1.17) * 0.08;
+        this.dustPos[i * 3 + 1] = by + Math.cos(now * 0.35 + i * 0.83) * 0.06 + ((now * 0.018 + i * 0.13) % 0.45) - 0.22;
+        this.dustPos[i * 3 + 2] = bz + Math.sin(now * 0.38 + i * 1.53) * 0.08;
+      }
+      (this.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      const warmDust = new THREE.Color(0xffdfa8);
+      const kyberTint = new THREE.Color(crystal.hex);
+      this.dustMat.color.copy(warmDust).lerp(kyberTint, Math.min(0.62, this.bounceIntensity / 3.2 * 0.62));
+      this.dustMat.opacity = 0.34 + (this.bounceIntensity / 3.2) * 0.32;
+    }
+
     for (let i = 0; i < this.holoRings.length; i++) {
       this.holoRings[i].rotation.z += (i % 2 === 0 ? 0.45 : -0.32) * dt;
     }
@@ -228,11 +263,91 @@ export class SaberWorkbench {
     const hemi = new THREE.HemisphereLight(0xf6dfc2, 0x1b1e2c, 0.95);
     sc.add(hemi);
 
+    // ONE permanent Kyber bladeBounceLight mounted once (NEVER dynamically added/removed or toggled .visible!)
+    this.bladeBounceLight = new THREE.PointLight(getCrystalSpec(this.cfg.crystalColor).hex, 0, 5.2, 1.5);
+    this.bladeBounceLight.position.set(-0.18, -0.02, 0.22);
+    sc.add(this.bladeBounceLight);
+
+    // Procedural brushed steel / weathered dark-alloy micro-grain texture for the workbench table surface
+    const makeTableTextures = () => {
+      const N = 256;
+      const cDiff = document.createElement('canvas');
+      cDiff.width = N;
+      cDiff.height = N;
+      const dCtx = cDiff.getContext('2d')!;
+      dCtx.fillStyle = '#242730';
+      dCtx.fillRect(0, 0, N, N);
+
+      const cRough = document.createElement('canvas');
+      cRough.width = N;
+      cRough.height = N;
+      const rCtx = cRough.getContext('2d')!;
+      rCtx.fillStyle = '#7c7c7c';
+      rCtx.fillRect(0, 0, N, N);
+
+      let s = 90871;
+      const rnd = () => {
+        s = (s * 1664525 + 1013904223) >>> 0;
+        return s / 4294967296;
+      };
+      // Brushed alloy grain lines + circular workbench lathe rings
+      for (let y = 0; y < N; y++) {
+        const d = Math.round(32 + (rnd() - 0.5) * 16);
+        dCtx.fillStyle = `rgb(${d},${d + 2},${d + 7})`;
+        dCtx.fillRect(0, y, N, 1);
+        const r = Math.round(92 + (rnd() - 0.5) * 44);
+        rCtx.fillStyle = `rgb(${r},${r},${r})`;
+        rCtx.fillRect(0, y, N, 1);
+      }
+      // Subtle weathered workshop scuffs & seam grooves
+      dCtx.strokeStyle = 'rgba(10, 12, 16, 0.45)';
+      dCtx.lineWidth = 1.5;
+      for (let i = 0; i < 6; i++) {
+        dCtx.beginPath();
+        dCtx.arc(N * 0.5, N * 0.5, 22 + i * 19, 0, Math.PI * 2);
+        dCtx.stroke();
+      }
+      for (let i = 0; i < 48; i++) {
+        const x0 = rnd() * N;
+        const y0 = rnd() * N;
+        const a = rnd() * Math.PI * 2;
+        const l = 12 + rnd() * 36;
+        dCtx.strokeStyle = rnd() < 0.5 ? 'rgba(90,98,112,0.22)' : 'rgba(12,14,18,0.28)';
+        dCtx.beginPath();
+        dCtx.moveTo(x0, y0);
+        dCtx.lineTo(x0 + Math.cos(a) * l, y0 + Math.sin(a) * l);
+        dCtx.stroke();
+        rCtx.strokeStyle = 'rgba(215,215,215,0.35)';
+        rCtx.beginPath();
+        rCtx.moveTo(x0, y0);
+        rCtx.lineTo(x0 + Math.cos(a) * l, y0 + Math.sin(a) * l);
+        rCtx.stroke();
+      }
+      const map = new THREE.CanvasTexture(cDiff);
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.wrapS = map.wrapT = THREE.RepeatWrapping;
+      map.repeat.set(2, 2);
+      const rough = new THREE.CanvasTexture(cRough);
+      rough.wrapS = rough.wrapT = THREE.RepeatWrapping;
+      rough.repeat.set(2, 2);
+      return { map, rough };
+    };
+    const tblTex = makeTableTextures();
+
     // Workshop workbench plinth & rotating holoprojector rings
     const stage = new THREE.Group();
-    const benchMat = new THREE.MeshStandardMaterial({ color: 0x222028, metalness: 0.55, roughness: 0.58 });
-    const brassMat = new THREE.MeshStandardMaterial({ color: 0xc29246, metalness: 0.85, roughness: 0.30 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x14161c, metalness: 0.65, roughness: 0.45 });
+    const benchMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: tblTex.map,
+      roughnessMap: tblTex.rough,
+      bumpMap: tblTex.rough,
+      bumpScale: 0.004,
+      metalness: 0.78,
+      roughness: 0.36,
+      envMapIntensity: 1.35,
+    });
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xd09e4c, metalness: 0.92, roughness: 0.24, envMapIntensity: 1.5 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x161922, metalness: 0.74, roughness: 0.38, envMapIntensity: 1.25 });
 
     const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.08, 0.12, 32), benchMat);
     tableTop.position.y = -0.34;
@@ -276,6 +391,56 @@ export class SaberWorkbench {
     const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.24, 0.42, 24, 1, true), coneMat);
     cone.position.y = -0.04;
     stage.add(cone);
+
+    // Subtle warm workshop dust motes drifting through the glowing Kyber blade light
+    const dustCount = 96;
+    const dustBase = new Float32Array(dustCount * 3);
+    const dustPos = new Float32Array(dustCount * 3);
+    let ds = 42773;
+    const drnd = () => {
+      ds = (ds * 1664525 + 1013904223) >>> 0;
+      return ds / 4294967296;
+    };
+    for (let i = 0; i < dustCount; i++) {
+      const ang = drnd() * Math.PI * 2;
+      const rad = 0.14 + drnd() * 1.18;
+      const px = Math.cos(ang) * rad;
+      const py = -0.20 + drnd() * 0.92;
+      const pz = Math.sin(ang) * rad;
+      dustBase[i * 3] = px;
+      dustBase[i * 3 + 1] = py;
+      dustBase[i * 3 + 2] = pz;
+      dustPos[i * 3] = px;
+      dustPos[i * 3 + 1] = py;
+      dustPos[i * 3 + 2] = pz;
+    }
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+    const cMote = document.createElement('canvas');
+    cMote.width = 32;
+    cMote.height = 32;
+    const mCtx = cMote.getContext('2d')!;
+    const mg = mCtx.createRadialGradient(16, 16, 0, 16, 16, 16);
+    mg.addColorStop(0.0, 'rgba(255,255,255,1.0)');
+    mg.addColorStop(0.45, 'rgba(255,244,218,0.52)');
+    mg.addColorStop(1.0, 'rgba(0,0,0,0.0)');
+    mCtx.fillStyle = mg;
+    mCtx.fillRect(0, 0, 32, 32);
+    const moteTex = new THREE.CanvasTexture(cMote);
+    moteTex.colorSpace = THREE.SRGBColorSpace;
+    this.dustMat = new THREE.PointsMaterial({
+      map: moteTex,
+      color: 0xffdfa8,
+      size: 0.022,
+      transparent: true,
+      opacity: 0.36,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.dustPoints = new THREE.Points(dustGeo, this.dustMat);
+    this.dustBasePos = dustBase;
+    this.dustPos = dustPos;
+    stage.add(this.dustPoints);
 
     sc.add(stage);
     this.stageGroup = stage;

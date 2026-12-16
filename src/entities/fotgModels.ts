@@ -24,6 +24,8 @@ export type FotgModelKey =
   | 'z95'
   | 'n1'
   | 'delta7'
+  | 'delta7_yellow'
+  | 'delta7_blue'
   | 'eta2_anakin'
   | 'eta2_obiwan'
   | 'eta2_ahsoka'
@@ -95,6 +97,8 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   z95: 'z-95.glb',
   n1: 'n-1.glb',
   delta7: 'delta7.glb',
+  delta7_yellow: 'delta7.glb',
+  delta7_blue: 'delta7.glb',
   eta2_anakin: 'eta2_anakin.glb',
   eta2_obiwan: 'eta2_obiwan.glb',
   // Ahsoka and Mace fly Anakin's Eta-2 airframe repainted at load time; Jango's Slave I shares Boba's hull geometry
@@ -1048,6 +1052,9 @@ function downscaleMobileTexture(tex: THREE.Texture | null | undefined, maxDim: n
 /** Slave I paint scheme: Boba = weathered green / maroon / yellow, Jango = silver / royal blue. */
 export type FiresprayLivery = 'boba' | 'jango';
 
+/** Episode II Delta-7 Aethersprite color variant: Red (Obi-Wan/canon), Yellow (golden-yellow & warm off-white), Blue (cobalt-blue & crisp white). */
+export type Delta7Color = 'red' | 'yellow' | 'blue';
+
 type Rgb = readonly [number, number, number];
 
 /** Rewrite the pixels of a GLB base-colour texture once at load time (image orientation and UV flags are preserved). */
@@ -1369,9 +1376,66 @@ function paintMaceEta2(map: THREE.Texture, isWingMap: boolean): void {
   });
 }
 
+/**
+ * Repaint Delta-7 Aethersprite hull (`Delta7_hull`, `Delta7_other`) & R4 astromech dome (`Astromech_VW`)
+ * at load time into Episode II Golden-Yellow (`delta7_yellow`) or Deep Cobalt-Blue (`delta7_blue`).
+ */
+function paintDelta7Color(map: THREE.Texture, color: 'yellow' | 'blue', isDome: boolean): void {
+  const accentCol: Rgb = color === 'yellow' ? [0.92, 0.72, 0.14] : [0.14, 0.36, 0.84];
+  const deepAccent: Rgb = color === 'yellow' ? [0.78, 0.56, 0.09] : [0.10, 0.25, 0.64];
+  const hullWhite: Rgb = color === 'yellow' ? [0.94, 0.90, 0.82] : [0.90, 0.93, 0.98];
+  const domeSec: Rgb = color === 'yellow' ? [0.16, 0.40, 0.84] : [0.78, 0.83, 0.90];
+
+  repaintTexture(map, (px) => {
+    for (let j = 0; j < px.length; j += 4) {
+      const r = px[j] / 255, g = px[j + 1] / 255, b = px[j + 2] / 255;
+      const mx = Math.max(r, g, b);
+      const sat = (mx - Math.min(r, g, b)) / Math.max(mx, 1e-3);
+      const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+      if (lum <= 0.10) continue;
+
+      let c: Rgb | null = null;
+      let k = 1.0;
+
+      if (isDome) {
+        if (sat > 0.22 && r > b * 1.2) {
+          c = lum > 0.34 ? accentCol : domeSec;
+          k = Math.min(1.22, Math.max(0.42, lum / 0.38));
+        } else if (sat < 0.20 && lum > 0.50) {
+          c = color === 'yellow' ? hullWhite : domeSec;
+          k = Math.min(1.12, Math.max(0.58, lum / 0.72));
+        }
+      } else {
+        if (sat > 0.22 && r > g * 1.24 && r > b * 1.24) {
+          c = lum > 0.26 ? accentCol : deepAccent;
+          k = Math.min(1.25, Math.max(0.45, mx / 0.68));
+        } else if (sat < 0.20 && lum > 0.48) {
+          c = hullWhite;
+          k = Math.min(1.14, Math.max(0.55, lum / 0.74));
+        }
+      }
+
+      if (c) {
+        px[j] = Math.min(255, c[0] * k * 255);
+        px[j + 1] = Math.min(255, c[1] * k * 255);
+        px[j + 2] = Math.min(255, c[2] * k * 255);
+      }
+    }
+  });
+}
+
 /** Apply the canon paint scheme to a freshly loaded GLB (in place, so metal shader hooks and material tiers keep working). */
 function paintCustomLivery(key: FotgModelKey, root: THREE.Object3D): void {
-  if (key !== 'firespray' && key !== 'firespray_jango' && key !== 'eta2_ahsoka' && key !== 'eta2_mace') return;
+  if (
+    key !== 'firespray' &&
+    key !== 'firespray_jango' &&
+    key !== 'eta2_ahsoka' &&
+    key !== 'eta2_mace' &&
+    key !== 'delta7_yellow' &&
+    key !== 'delta7_blue'
+  ) {
+    return;
+  }
   const seen = new Set<THREE.Material>();
   try {
     root.traverse((obj) => {
@@ -1379,7 +1443,12 @@ function paintCustomLivery(key: FotgModelKey, root: THREE.Object3D): void {
       if (!m.isMesh || Array.isArray(m.material) || seen.has(m.material)) return;
       const sm = m.material as THREE.MeshStandardMaterial;
       seen.add(sm);
-      if (key === 'eta2_ahsoka') {
+      if (key === 'delta7_yellow' || key === 'delta7_blue') {
+        const dCol: 'yellow' | 'blue' = key === 'delta7_yellow' ? 'yellow' : 'blue';
+        if (sm.map && (sm.name === 'Delta7_hull' || sm.name === 'Delta7_other' || sm.name === 'Astromech_VW')) {
+          paintDelta7Color(sm.map, dCol, sm.name === 'Astromech_VW');
+        }
+      } else if (key === 'eta2_ahsoka') {
         if (sm.name === 'R2_Dome') sm.color.setRGB(0.60, 0.58, 0.54);
         else if (sm.map && (sm.name === 'Eta2_Body' || sm.name === 'Eta2_Wings')) {
           paintAhsokaEta2(root, sm.map, sm.name === 'Eta2_Wings');
@@ -1396,6 +1465,33 @@ function paintCustomLivery(key: FotgModelKey, root: THREE.Object3D): void {
   } catch (e) {
     console.warn(`Livery repaint skipped (${key}):`, e);
   }
+}
+
+/** Swap an already-built Delta-7 mesh between Red, Yellow, and Blue paint schemes without geometry rebuild. */
+export function applyDelta7Color(root: THREE.Object3D, color: Delta7Color): void {
+  const key: FotgModelKey = color === 'yellow' ? 'delta7_yellow' : color === 'blue' ? 'delta7_blue' : 'delta7';
+  const src = cache[key];
+  if (!src) return;
+  const matByName = new Map<string, THREE.MeshStandardMaterial>();
+  src.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh || Array.isArray(m.material)) return;
+    const std = (_phongToStdMap.get(m.material as THREE.MeshPhongMaterial) ?? m.material) as THREE.MeshStandardMaterial;
+    if (std.name === 'Delta7_hull' || std.name === 'Delta7_other' || std.name === 'Astromech_VW') {
+      matByName.set(std.name, std);
+    }
+  });
+  if (matByName.size === 0) return;
+  root.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh || Array.isArray(m.material)) return;
+    const std = _phongToStdMap.get(m.material as THREE.MeshPhongMaterial);
+    const cur = (std ?? m.material) as THREE.MeshStandardMaterial;
+    const target = matByName.get(cur.name);
+    if (!target || cur === target) return;
+    _origMeshMaterials.set(m, target);
+    m.material = std ? getOrCreateMobilePhong(target) : target;
+  });
 }
 
 /** Canonical standard-tier hull material for one Firespray livery, or null while assets are still loading. */
@@ -2325,6 +2421,8 @@ export async function loadFotgModel(
                   key === 'xj6' ||
                   key === 'koro2' ||
                   key === 'delta7' ||
+                  key === 'delta7_yellow' ||
+                  key === 'delta7_blue' ||
                   key === 'eta2_anakin' ||
                   key === 'eta2_obiwan' ||
                   key === 'eta2_ahsoka' ||
@@ -2488,7 +2586,7 @@ export async function preloadFotgForMap(
   isMobileDevice = false,
 ): Promise<void> {
   const MAP_PRELOAD: Record<string, readonly FotgModelKey[]> = {
-    geonosis: ['aat', 'homing_spider', 'dwarf_spider', 'hailfire', 'core_ship', 'vulture_walker'],
+    geonosis: ['delta7_yellow', 'delta7_blue', 'aat', 'homing_spider', 'dwarf_spider', 'hailfire', 'core_ship', 'vulture_walker'],
     coruscant: ['munificent', 'venator_republic'],
     kamino: ['munificent', 'venator_republic'],
     lucrehulk_dock: ['munificent', 'venator_republic'],
@@ -4722,10 +4820,13 @@ export function buildFotgFighterMesh(
   variant: ShipVariant,
   mobileAiLite = false,
   livery?: FiresprayLivery,
+  delta7Color?: Delta7Color,
 ): BuiltShipMesh | null {
   if (!(variant in MODEL_FILES)) return null;
   const model =
     (variant === 'firespray' && livery === 'jango' ? cloneFotgModel('firespray_jango') : null) ??
+    (variant === 'delta7' && delta7Color === 'yellow' ? cloneFotgModel('delta7_yellow') : null) ??
+    (variant === 'delta7' && delta7Color === 'blue' ? cloneFotgModel('delta7_blue') : null) ??
     cloneFotgModel(variant as FotgModelKey);
   if (!model) return null;
 

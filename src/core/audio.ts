@@ -265,6 +265,9 @@ export class Audio {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
   private bus!: GainNode;
+  private envReverb: ConvolverNode | null = null;
+  private envReverbSend: GainNode | null = null;
+  private envReverbAmount = 0;
 
   // Noise & crackle buffers
   private whiteBuf!: AudioBuffer;
@@ -448,6 +451,24 @@ export class Audio {
     this.bus.connect(warmShaper);
     warmShaper.connect(dcBlock);
     dcBlock.connect(comp);
+
+    // ---- Optional Subterranean Cave / Environment Reverb Return Bus ----
+    this.envReverb = c.createConvolver();
+    this.envReverb.buffer = this.buildCaveImpulse(c, 1.65);
+    const revHp = c.createBiquadFilter();
+    revHp.type = 'highpass';
+    revHp.frequency.value = 140;
+    const revLp = c.createBiquadFilter();
+    revLp.type = 'lowpass';
+    revLp.frequency.value = 3400;
+    this.envReverbSend = c.createGain();
+    this.envReverbSend.gain.value = this.envReverbAmount * 0.52;
+    this.bus.connect(revHp);
+    revHp.connect(this.envReverb);
+    this.envReverb.connect(revLp);
+    revLp.connect(this.envReverbSend);
+    this.envReverbSend.connect(comp);
+
     comp.connect(this.master);
     this.master.connect(c.destination);
 
@@ -562,16 +583,16 @@ export class Audio {
     this.engineGain.connect(this.bus);
     this.engineOsc1.start(); this.engineOsc2.start(); this.engineOsc3.start(); this.engineSub.start(); engNoise.start();
 
-    // ---- Movie-Authentic Lightsaber Hum (95.5 Hz sawtooth + 98.8 Hz triangle phasing pair -> warm saturation + 440 Hz harmonic shimmer) ----
-    this.humDrive = c.createGain(); this.humDrive.gain.value = 0.88;
+    // ---- Movie-Authentic Lightsaber Hum (92 Hz sawtooth + 95 Hz triangle beating twin-motor pair -> warm saturation + harmonic buzz) ----
+    this.humDrive = c.createGain(); this.humDrive.gain.value = 0.94;
     const humShaper = c.createWaveShaper(); humShaper.curve = this.warmCurve; humShaper.oversample = '2x';
 
-    this.humOsc = c.createOscillator(); this.humOsc.type = 'sawtooth'; this.humOsc.frequency.value = 95.5;
-    this.humOsc2 = c.createOscillator(); this.humOsc2.type = 'triangle'; this.humOsc2.frequency.value = 98.8;
-    this.humOsc3 = c.createOscillator(); this.humOsc3.type = 'sine'; this.humOsc3.frequency.value = 440;
-    const hg1 = c.createGain(); hg1.gain.value = 0.56;
-    const hg2 = c.createGain(); hg2.gain.value = 0.62;
-    this.humShimmerGain = c.createGain(); this.humShimmerGain.gain.value = 0.08;
+    this.humOsc = c.createOscillator(); this.humOsc.type = 'sawtooth'; this.humOsc.frequency.value = 92.0;
+    this.humOsc2 = c.createOscillator(); this.humOsc2.type = 'triangle'; this.humOsc2.frequency.value = 95.0;
+    this.humOsc3 = c.createOscillator(); this.humOsc3.type = 'sawtooth'; this.humOsc3.frequency.value = 276.0;
+    const hg1 = c.createGain(); hg1.gain.value = 0.62;
+    const hg2 = c.createGain(); hg2.gain.value = 0.66;
+    this.humShimmerGain = c.createGain(); this.humShimmerGain.gain.value = 0.11;
     this.humOsc.connect(hg1); hg1.connect(this.humDrive);
     this.humOsc2.connect(hg2); hg2.connect(this.humDrive);
     this.humOsc3.connect(this.humShimmerGain); this.humShimmerGain.connect(this.humDrive);
@@ -864,6 +885,42 @@ export class Audio {
       this.musicEls.set(id, el);
     }
     return el;
+  }
+
+  /** Set atmospheric subterranean cave / environment reverb wet send (0 = dry space/outdoors, 0.35..0.65 = Geonosis caves). */
+  setEnvironmentReverb(amount: number): void {
+    const clamped = Math.max(0, Math.min(1, amount));
+    this.envReverbAmount = clamped;
+    if (this.ctx && this.envReverbSend) {
+      this.envReverbSend.gain.setTargetAtTime(clamped * 0.52, this.ctx.currentTime, 0.06);
+    }
+  }
+
+  /** Procedural stereo subterranean limestone cave impulse response (early slapback echoes + damped rocky decay). */
+  private buildCaveImpulse(c: AudioContext, durSec: number): AudioBuffer {
+    const sr = c.sampleRate;
+    const len = Math.floor(sr * durSec);
+    const buf = c.createBuffer(2, len, sr);
+    const caveTaps = [0.019, 0.038, 0.067, 0.104, 0.149, 0.212, 0.288];
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      let lp = 0;
+      for (let i = 0; i < len; i++) {
+        const u = i / len;
+        const env = Math.pow(1 - u, 2.75);
+        const w = Math.random() * 2 - 1;
+        // Limestone walls absorb highs rapidly on each bounce
+        const alpha = 0.32 - u * 0.24;
+        lp += (w - lp) * Math.max(0.035, alpha);
+        data[i] = lp * env * 0.56;
+      }
+      for (let k = 0; k < caveTaps.length; k++) {
+        const tapSec = caveTaps[k] + (ch === 1 ? 0.007 + k * 0.002 : 0);
+        const idx = Math.min(len - 1, Math.floor(tapSec * sr));
+        data[idx] += (0.34 / (k + 1.15)) * (k % 2 === 0 ? 1 : -1);
+      }
+    }
+    return buf;
   }
 
   private buildCathedralImpulse(c: AudioContext, durSec: number): AudioBuffer {
@@ -1877,6 +1934,7 @@ export class Audio {
     startOffset = 0,
     shaperCurve?: Float32Array<ArrayBuffer>,
     refDist = 30,
+    stereoPan = 0,
   ): { end: number; out: GainNode } {
     const c = this.ctx!;
     const t0 = c.currentTime + startOffset;
@@ -1894,7 +1952,14 @@ export class Audio {
     } else {
       node.connect(g);
     }
-    g.connect(this.bus);
+    if (stereoPan !== 0 && typeof c.createStereoPanner === 'function') {
+      const panner = c.createStereoPanner();
+      panner.pan.value = Math.max(-0.85, Math.min(0.85, stereoPan));
+      g.connect(panner);
+      panner.connect(this.bus);
+    } else {
+      g.connect(this.bus);
+    }
     return { end: t0 + attack + decay + 0.03, out: g };
   }
 
@@ -1967,59 +2032,60 @@ export class Audio {
   // 1. MOVIE-AUTHENTIC STAR WARS LIGHTSABER SOUNDSCAPE
   // =========================================================================
 
-  /** Cinema-authentic lightsaber ignition: punchy low magnetic thump + sharp plasma snap-hiss blooming into active hum. */
+  /** Cinema-authentic lightsaber ignition: violent white-hot crackle-pop + deep magnetic thump blooming into 92/95 Hz twin-motor hum. */
   saberOn(at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('saberOn', 0.035)) return;
     const c = this.ctx;
     const t = c.currentTime;
 
-    // 1) Punchy low magnetic containment thump (118 -> 44 Hz)
-    this.tone('sine', 118, 44, 0.36, 0.14, at, 0.002);
-    this.tone('triangle', 165, 58, 0.22, 0.11, at, 0.002, 0, this.warmCurve);
+    // 1) Sub-ms white-hot ignition pop + deep magnetic containment thump (112 -> 38 Hz)
+    this.noise(this.whiteBuf, 5200, 2200, 1.2, 0.56, 0.018, at, 'highpass', 0.0005, 0, this.crunchCurve);
+    this.tone('sine', 112, 38, 0.44, 0.16, at, 0.0015);
+    this.tone('triangle', 158, 52, 0.28, 0.13, at, 0.0015, 0, this.warmCurve);
 
-    // 2) Sharp plasma snap-hiss transient (bandpass noise burst sweeping upward then settling)
-    this.noise(this.crackleBuf, 3200, 1450, 1.5, 0.42, 0.042, at, 'highpass', 0.001, 0, this.crunchCurve);
+    // 2) Violent crackling plasma snap-hiss transient sweeping upward then settling
+    this.noise(this.crackleBuf, 3600, 1400, 1.7, 0.54, 0.068, at, 'highpass', 0.001, 0, this.crunchCurve);
     const hiss = c.createBufferSource();
     hiss.buffer = this.whiteBuf;
     hiss.loop = true;
     const bp = c.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.Q.value = 3.6;
-    bp.frequency.setValueAtTime(640, t);
-    bp.frequency.exponentialRampToValueAtTime(3850, t + 0.068);
-    bp.frequency.exponentialRampToValueAtTime(1260, t + 0.38);
+    bp.Q.value = 3.8;
+    bp.frequency.setValueAtTime(620, t);
+    bp.frequency.exponentialRampToValueAtTime(4200, t + 0.062);
+    bp.frequency.exponentialRampToValueAtTime(1180, t + 0.40);
     hiss.connect(bp);
-    const { end: hEnd, out: hOut } = this.env(bp, 0.38, 0.003, 0.38, at, 0, this.warmCurve);
+    const { end: hEnd, out: hOut } = this.env(bp, 0.44, 0.002, 0.40, at, 0, this.warmCurve);
     this.bindCleanup(hiss, hOut);
     hiss.start(t, Math.random());
     hiss.stop(hEnd);
 
     // Crisp airy plasma bloom sheen
-    this.noise(this.whiteBuf, 3600, 1900, 1.1, 0.18, 0.28, at, 'highpass', 0.004);
+    this.noise(this.whiteBuf, 3900, 1850, 1.1, 0.22, 0.30, at, 'highpass', 0.004);
 
-    // 3) Dual detuned oscillator core blooming cleanly into 95.5 Hz / 98.8 Hz + 440 Hz harmonic shimmer
+    // 3) Dual detuned twin-motor oscillator core blooming cleanly into 92 Hz / 95 Hz + harmonic buzz
     for (const [fStart, fPeak, fSettle, oscType] of [
-      [54, 152, 95.5, 'sawtooth'],
-      [57, 158, 98.8, 'triangle'],
+      [50, 148, 92.0, 'sawtooth'],
+      [53, 154, 95.0, 'triangle'],
     ] as const) {
       const osc = c.createOscillator();
       osc.type = oscType;
       osc.frequency.setValueAtTime(fStart, t);
-      osc.frequency.exponentialRampToValueAtTime(fPeak, t + 0.12);
-      osc.frequency.exponentialRampToValueAtTime(fSettle, t + 0.42);
+      osc.frequency.exponentialRampToValueAtTime(fPeak, t + 0.11);
+      osc.frequency.exponentialRampToValueAtTime(fSettle, t + 0.44);
       const lp = c.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.Q.value = 2.6;
-      lp.frequency.setValueAtTime(180, t);
-      lp.frequency.exponentialRampToValueAtTime(860, t + 0.12);
-      lp.frequency.exponentialRampToValueAtTime(280, t + 0.42);
+      lp.Q.value = 2.8;
+      lp.frequency.setValueAtTime(190, t);
+      lp.frequency.exponentialRampToValueAtTime(920, t + 0.11);
+      lp.frequency.exponentialRampToValueAtTime(295, t + 0.44);
       osc.connect(lp);
-      const { end, out } = this.env(lp, 0.24, 0.01, 0.42, at, 0, this.warmCurve);
+      const { end, out } = this.env(lp, 0.28, 0.008, 0.44, at, 0, this.warmCurve);
       this.bindCleanup(osc, out);
       osc.start(t);
       osc.stop(end);
     }
-    this.tone('sine', 260, 440, 0.085, 0.32, at, 0.018);
+    this.tone('sine', 240, 384, 0.095, 0.34, at, 0.015);
   }
 
   /** Cinema-authentic lightsaber retraction: pitch-dropping magnetic power-down whine (~220 -> 42 Hz) + capacitor snap. */
@@ -2043,31 +2109,31 @@ export class Audio {
     else this.saberOff(at);
   }
 
-  /** Continuous movie-authentic hum: 95.5 Hz sawtooth + 98.8 Hz triangle phasing pair + 440 Hz harmonic shimmer. */
+  /** Continuous movie-authentic twin-motor plasma hum: 92 Hz sawtooth + 95 Hz triangle beating pair + harmonic buzz modulated smoothly by swing velocity Doppler. */
   hum(ext: number, tipSpeed = 0) {
     if (!this.ctx || !this.humGain) return;
     const t = this.ctx.currentTime;
     const lvl = Math.max(0, Math.min(1.2, ext));
-    const spd = Math.max(0, Math.min(1, tipSpeed / 19));
-    const doppler = 1 + spd * 0.24;
-    const beatSpread = 3.3 + spd * 3.4;
+    const spd = Math.max(0, Math.min(1, tipSpeed / 18));
+    const doppler = 1 + spd * 0.27;
+    const beatSpread = 3.0 + spd * 3.8;
 
-    this.humOsc.frequency.setTargetAtTime(95.5 * doppler, t, 0.036);
-    this.humOsc2.frequency.setTargetAtTime((95.5 + beatSpread) * doppler, t, 0.036);
-    this.humOsc3.frequency.setTargetAtTime(440 * (1 + spd * 0.16), t, 0.042);
+    this.humOsc.frequency.setTargetAtTime(92.0 * doppler, t, 0.032);
+    this.humOsc2.frequency.setTargetAtTime((92.0 + beatSpread) * doppler, t, 0.032);
+    this.humOsc3.frequency.setTargetAtTime(276.0 * (1 + spd * 0.22), t, 0.038);
     if (this.humShimmerGain) {
-      this.humShimmerGain.gain.setTargetAtTime(0.065 + spd * 0.095, t, 0.045);
+      this.humShimmerGain.gain.setTargetAtTime(0.095 + spd * 0.13, t, 0.04);
     }
 
     // Warm saturation drive + dynamic Doppler resonant bandpass
-    this.humDrive.gain.setTargetAtTime(0.86 + spd * 0.68, t, 0.04);
-    this.humBodyFilter.frequency.setTargetAtTime(220 + spd * 165, t, 0.045);
-    this.humFilter.frequency.setTargetAtTime(175 + spd * 390, t, 0.04);
-    this.humFilter.Q.setTargetAtTime(3.0 + spd * 2.1, t, 0.05);
-    this.humFizzFilter.frequency.setTargetAtTime(1040 + spd * 1280, t, 0.05);
-    this.humFizzGain.gain.setTargetAtTime(0.012 + spd * 0.052, t, 0.05);
+    this.humDrive.gain.setTargetAtTime(0.94 + spd * 0.76, t, 0.038);
+    this.humBodyFilter.frequency.setTargetAtTime(215 + spd * 185, t, 0.042);
+    this.humFilter.frequency.setTargetAtTime(168 + spd * 430, t, 0.036);
+    this.humFilter.Q.setTargetAtTime(3.2 + spd * 2.4, t, 0.048);
+    this.humFizzFilter.frequency.setTargetAtTime(1080 + spd * 1420, t, 0.045);
+    this.humFizzGain.gain.setTargetAtTime(0.016 + spd * 0.065, t, 0.045);
 
-    this.humGain.gain.setTargetAtTime(lvl * (0.064 + spd * 0.064), t, 0.048);
+    this.humGain.gain.setTargetAtTime(lvl * (0.072 + spd * 0.074), t, 0.044);
   }
 
   /**
@@ -2144,31 +2210,32 @@ export class Audio {
     }
   }
 
-  /** Blistering saber-on-saber plasma discharge crackle & high-voltage sizzle decay! */
+  /** Blistering saber-on-saber metallic crackling spark-burst clash! */
   clash(at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('clash', 0.025)) return;
-    // 1) Sub-bass plasma shock punch
-    this.tone('sine', 102, 36, 0.46, 0.22, at, 0.002);
-    this.tone('triangle', 142, 46, 0.28, 0.19, at, 0.002, 0, this.plasmaCurve);
-    // 2) Blistering white-hot initial plasma discharge crack
-    this.noise(this.whiteBuf, 2600, 1500, 1.2, 0.46, 0.044, at, 'highpass', 0.001, 0, this.crunchCurve);
-    // 3) High-voltage sizzle & spitting arc decay (dual-band crackle)
-    this.noise(this.crackleBuf, 3600, 1180, 3.2, 0.48, 0.34, at, 'bandpass', 0.002, 0, this.crunchCurve);
-    this.noise(this.crackleBuf, 5200, 2100, 2.4, 0.26, 0.28, at, 'highpass', 0.004, 0.012, this.plasmaCurve);
-    // 4) Superconducting metallic lock ring (inharmonic resonant pair)
-    this.tone('sawtooth', 1680, 480, 0.20, 0.24, at, 0.002, 0, this.plasmaCurve);
-    this.tone('triangle', 2480, 740, 0.16, 0.22, at, 0.002);
+    // 1) Sub-ms plasma arc transient + deep 98 -> 34 Hz chest shock punch
+    this.noise(this.whiteBuf, 5400, 2100, 1.3, 0.54, 0.016, at, 'highpass', 0.0005, 0, this.crunchCurve);
+    this.tone('sine', 98, 34, 0.50, 0.24, at, 0.0015);
+    this.tone('triangle', 148, 44, 0.30, 0.20, at, 0.0015, 0, this.plasmaCurve);
+    // 2) Blistering white-hot spark-burst & spitting high-voltage sizzle decay
+    this.noise(this.crackleBuf, 3900, 1240, 3.4, 0.54, 0.38, at, 'bandpass', 0.0015, 0, this.crunchCurve);
+    this.noise(this.crackleBuf, 5600, 2200, 2.5, 0.30, 0.30, at, 'highpass', 0.003, 0.010, this.plasmaCurve);
+    // 3) Superconducting metallic lock ring (inharmonic resonant pair)
+    this.tone('sawtooth', 1760, 520, 0.24, 0.26, at, 0.0015, 0, this.plasmaCurve);
+    this.tone('triangle', 2640, 790, 0.19, 0.24, at, 0.0015);
   }
 
-  /** Heavy metallic Timed Parry chime + shattering plasma spark ring (For Honor / Fallen Order). */
+  /** Shimmering resonant harmonic Timed Parry chime + shattering plasma spark ring (For Honor / Fallen Order). */
   parryChime(at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('parryChime', 0.04)) return;
-    // Deep kinetic impact + bright ringing beskar/plasma bell harmonics
-    this.tone('sine', 140, 44, 0.42, 0.24, at, 0.001);
-    this.tone('triangle', 1240, 1180, 0.24, 0.42, at, 0.001);
-    this.tone('sine', 1865, 1810, 0.22, 0.46, at, 0.002);
-    this.tone('sine', 2790, 2720, 0.14, 0.36, at, 0.002);
-    this.noise(this.crackleBuf, 4200, 1600, 2.6, 0.38, 0.22, at, 'bandpass', 0.001, 0, this.crunchCurve);
+    // Deep kinetic shock + shimmering harmonic beskar/kyber bell chord (root + fifth + octave shimmer)
+    this.noise(this.whiteBuf, 5800, 2400, 1.4, 0.42, 0.016, at, 'highpass', 0.0005, 0, this.crunchCurve);
+    this.tone('sine', 132, 42, 0.46, 0.25, at, 0.001);
+    this.tone('triangle', 1175, 1152, 0.26, 0.48, at, 0.001);
+    this.tone('sine', 1762, 1735, 0.24, 0.54, at, 0.0015);
+    this.tone('sine', 2350, 2320, 0.18, 0.50, at, 0.002);
+    this.tone('sine', 3525, 3460, 0.11, 0.42, at, 0.003, 0.012);
+    this.noise(this.crackleBuf, 4400, 1650, 2.8, 0.40, 0.24, at, 'bandpass', 0.001, 0, this.crunchCurve);
   }
 
   /** Subtle metallic hilt/guard-shift tick when the For-Honor guard direction changes (pitched per wedge). */
@@ -2282,7 +2349,9 @@ export class Audio {
     fireChirp(1900, 140, 0.11, 0.25, 0);
     fireChirp(1560, 124, 0.095, 0.095, 0.017);
 
-    // Crisp high-pass plasma muzzle snap
+    // Sub-ms transient click/snap + tight 92 -> 52 Hz chest kick + high-pass plasma muzzle snap
+    this.noise(this.whiteBuf, 5200, 2200, 1.4, 0.28, 0.008, pos, 'highpass', 0.0005, 0, this.crunchCurve);
+    this.tone('sine', 96, 54, 0.22, 0.055, pos, 0.0008);
     this.noise(this.whiteBuf, 2400, 1500, 1.2, 0.22, 0.024, pos, 'highpass', 0.001, 0, this.plasmaCurve);
   }
 
@@ -2333,12 +2402,13 @@ export class Audio {
       const { end: endA, out: outA } = this.env(
         bpA,
         0.3 * gainScale,
-        0.0015,
+        0.001,
         dur,
         at,
         delay,
         this.plasmaCurve,
         refDist,
+        (Math.random() - 0.5) * 0.34,
       );
       this.bindCleanup(saw, outA);
       saw.start(t0);
@@ -2387,25 +2457,35 @@ export class Audio {
       fmMod.stop(endB);
     };
 
-    // Dual micro-staggered (18 ms) linked wingtip cannon bolts
+    // Resonant quadruple-chirp linked wingtip cannon punch (micro-staggered across stereo field)
     fireLinkedBolt(0, 1.0, pitch);
-    fireLinkedBolt(0.018, 0.72, pitch * 0.968);
+    fireLinkedBolt(0.014, 0.72, pitch * 0.972);
+    fireLinkedBolt(0.028, 0.44, pitch * 1.028);
 
-    // Layer C: Punchy 140 -> 48 Hz chest-thump body transient (0.08s) + crisp filtered white-noise trigger snap
-    this.tone('sine', 140 * pitch, 48, 0.28, 0.08, at, 0.001, 0, undefined, refDist);
-    this.tone('triangle', 176 * pitch, 56, 0.16, 0.075, at, 0.001, 0, this.warmCurve, refDist);
+    // Layer C: Sub-ms transient snap + tight 102 -> 64 Hz chest-kick punch + crisp filtered trigger crack
+    this.noise(this.whiteBuf, 5400, 2200, 1.3, 0.30, 0.007, at, 'highpass', 0.0005, 0, this.crunchCurve, refDist);
+    this.tone('sine', 105 * pitch, 64, 0.32, 0.075, at, 0.0008, 0, undefined, refDist);
+    this.tone('triangle', 148 * pitch, 58, 0.18, 0.070, at, 0.001, 0, this.warmCurve, refDist);
     this.noise(this.whiteBuf, 3400, 1450, 1.4, 0.22, 0.024, at, 'bandpass', 0.001, 0, this.plasmaCurve, refDist);
-    this.noise(this.whiteBuf, 3100, 1300, 1.4, 0.14, 0.02, at, 'bandpass', 0.001, 0.018, this.plasmaCurve, refDist);
+    this.noise(this.whiteBuf, 3100, 1300, 1.4, 0.14, 0.02, at, 'bandpass', 0.001, 0.016, this.plasmaCurve, refDist);
   }
 
-  /** Rebel A-Wing rapid twin laser cannon (falls back to `xwingLaser` if sample not decoded). */
+  /** Rebel A-Wing / Jedi Interceptor rapid high-velocity twin laser chirp. */
   awingLaser(at?: THREE.Vector3) {
     if (!this.ctx) return;
     if (this.sfxBufs.has('awing_laser')) {
       if (!this.gate('awingLaser', 0.04)) return;
       if (this.playSample('awing_laser', 0.44, 1.0, at, 60)) return;
     }
-    this.xwingLaser(at);
+    if (!this.gate('awingLaser', 0.038)) return;
+    const refDist = 48;
+    const p = 0.95 + Math.random() * 0.12;
+    // Sub-ms transient click + razor-fast twin spring-wire pitch sweep + tight 98 Hz chest kick
+    this.noise(this.whiteBuf, 5800, 2600, 1.4, 0.28, 0.006, at, 'highpass', 0.0005, 0, this.crunchCurve, refDist);
+    this.tone('sawtooth', 3200 * p, 310 * p, 0.28, 0.115, at, 0.001, 0, this.plasmaCurve, refDist);
+    this.tone('triangle', 2980 * p, 290 * p, 0.22, 0.110, at, 0.001, 0.012, this.plasmaCurve, refDist);
+    this.tone('sine', 102 * p, 66, 0.28, 0.068, at, 0.0008, 0, undefined, refDist);
+    this.noise(this.whiteBuf, 3800, 1600, 1.8, 0.20, 0.022, at, 'bandpass', 0.001, 0, this.plasmaCurve, refDist);
   }
 
   /**
@@ -2475,7 +2555,17 @@ export class Audio {
     bodyBp.connect(bodyMix);
     bodyMix.connect(merge);
 
-    const { end, out } = this.env(merge, 0.27, 0.0012, dur, at, 0, this.crunchCurve, refDist);
+    const { end, out } = this.env(
+      merge,
+      0.29,
+      0.001,
+      dur,
+      at,
+      0,
+      this.crunchCurve,
+      refDist,
+      (Math.random() - 0.5) * 0.36,
+    );
     this.bindCleanup(o1, out);
     o1.start(t);
     o2.start(t);
@@ -2484,7 +2574,9 @@ export class Audio {
     o2.stop(end);
     fm.stop(end);
 
-    // Razor-sharp high-pass hiss crack at t = 0
+    // Sub-ms transient snap + tight 94 -> 62 Hz punch + razor-sharp high-pass hiss crack
+    this.noise(this.whiteBuf, 5600, 2400, 1.2, 0.34, 0.007, at, 'highpass', 0.0005, 0, this.crunchCurve, refDist);
+    this.tone('sine', 96 * p, 62, 0.24, 0.062, at, 0.0008, 0, undefined, refDist);
     this.noise(this.whiteBuf, 3400, 1750, 1.2, 0.3, 0.032, at, 'highpass', 0.001, 0, this.crunchCurve, refDist);
     this.noise(this.crackleBuf, 2200, 980, 2.2, 0.14, 0.06, at, 'bandpass', 0.001, 0, this.crunchCurve, refDist);
   }
@@ -2549,26 +2641,49 @@ export class Audio {
       if (this.playSample('yt1300_laser', 0.56, 1.0, at, 85)) return;
     }
     this.heavyLaser(at);
+    // Secondary quad-barrel resonant echo snap (22 ms)
+    this.tone('sawtooth', 980, 140, 0.20, 0.14, at, 0.001, 0.022, this.plasmaCurve, 70);
   }
 
-  /** Capital-ship / defense-tower turbolaser battery fire (falls back to `heavyLaser`). */
+  /** Capital-ship / defense-tower turbolaser battery fire: massive deep seismic plasma thump! */
   turbolaser(at?: THREE.Vector3) {
     if (!this.ctx) return;
     if (this.sfxBufs.has('turbolaser')) {
       if (!this.gate('turbolaser', 0.12)) return;
-      if (this.playSample('turbolaser', 0.42, 0.96, at, 180)) return;
+      if (this.playSample('turbolaser', 0.44, 0.96, at, 180)) {
+        this.tone('sine', 88, 30, 0.24, 0.34, at, 0.002, 0, undefined, 160);
+        return;
+      }
     }
-    this.heavyLaser(at);
+    if (!this.gate('turbolaser', 0.10)) return;
+    const refDist = 175;
+    const p = 0.93 + Math.random() * 0.12;
+    this.noise(this.whiteBuf, 4400, 1400, 1.3, 0.38, 0.014, at, 'highpass', 0.0006, 0, this.crunchCurve, refDist);
+    this.tone('sine', 102 * p, 28, 0.56, 0.42, at, 0.002, 0, this.warmCurve, refDist);
+    this.tone('sawtooth', 420 * p, 64 * p, 0.36, 0.34, at, 0.002, 0, this.crunchCurve, refDist);
+    this.tone('triangle', 680 * p, 110 * p, 0.22, 0.24, at, 0.002, 0.012, this.plasmaCurve, refDist);
+    this.noise(this.brownBuf, 480, 82, 1.2, 0.52, 0.38, at, 'lowpass', 0.003, 0, this.plasmaCurve, refDist);
+    this.noise(this.crackleBuf, 1900, 460, 2.0, 0.28, 0.20, at, 'bandpass', 0.002, 0.015, this.crunchCurve, refDist);
   }
 
-  /** Imperial AT-AT heavy chin-mounted blaster cannon (falls back to `heavyLaser`). */
+  /** Imperial AT-AT heavy chin-mounted blaster cannon: deep double-barrel seismic plasma slam! */
   atatLaser(at?: THREE.Vector3) {
     if (!this.ctx) return;
     if (this.sfxBufs.has('atat_laser')) {
       if (!this.gate('atatLaser', 0.14)) return;
-      if (this.playSample('atat_laser', 0.52, 1.0, at, 160)) return;
+      if (this.playSample('atat_laser', 0.54, 1.0, at, 160)) {
+        this.tone('sine', 84, 28, 0.26, 0.32, at, 0.002, 0, undefined, 150);
+        return;
+      }
     }
-    this.heavyLaser(at);
+    if (!this.gate('atatLaser', 0.12)) return;
+    const refDist = 160;
+    const p = 0.94 + Math.random() * 0.1;
+    this.noise(this.whiteBuf, 3800, 1200, 1.4, 0.40, 0.015, at, 'highpass', 0.0006, 0, this.crunchCurve, refDist);
+    this.tone('sine', 96 * p, 26, 0.58, 0.40, at, 0.002, 0, this.warmCurve, refDist);
+    this.tone('sawtooth', 360 * p, 56 * p, 0.38, 0.32, at, 0.002, 0, this.crunchCurve, refDist);
+    this.noise(this.brownBuf, 440, 74, 1.15, 0.54, 0.36, at, 'lowpass', 0.003, 0, this.plasmaCurve, refDist);
+    this.noise(this.crackleBuf, 1650, 420, 2.2, 0.28, 0.18, at, 'bandpass', 0.002, 0.012, this.crunchCurve, refDist);
   }
 
   /**
@@ -3023,22 +3138,50 @@ export class Audio {
     );
   }
 
-  /** Starfighter S-foil lock-to-attack-position hydraulic servo cue. */
+  /** Starfighter S-foil lock-to-attack-position chunky hydraulic servo clunk + pneumatic lock. */
   sfoilToggle() {
     if (!this.ctx || !this.gate('sfoilToggle', 0.35)) return;
-    this.playSample('sfoils', 0.46, 1.0);
+    if (this.playSample('sfoils', 0.46, 1.0)) return;
+    // Chunky hydraulic actuator whine + heavy mechanical wing-lock clunk
+    this.tone('sawtooth', 165, 295, 0.18, 0.24, undefined, 0.015, 0, this.warmCurve);
+    this.tone('triangle', 330, 520, 0.12, 0.22, undefined, 0.02, 0.02);
+    this.noise(this.pinkBuf, 1450, 620, 2.0, 0.18, 0.22, undefined, 'bandpass', 0.01);
+    this.tone('sine', 124, 42, 0.36, 0.09, undefined, 0.002, 0.21, this.warmCurve);
+    this.noise(this.whiteBuf, 2800, 1100, 2.2, 0.24, 0.045, undefined, 'bandpass', 0.001, 0.21, this.crunchCurve);
   }
 
-  /** Starfighter afterburner boost ignition burst. */
+  /** Starfighter afterburner boost ignition burst + roaring sub-bass thrust kick. */
   afterburnerStart() {
     if (!this.ctx || !this.gate('afterburnerStart', 0.8)) return;
-    this.playSample('afterburner', 0.42, 1.0);
+    if (this.playSample('afterburner', 0.44, 1.0)) {
+      this.tone('sine', 96, 36, 0.24, 0.28, undefined, 0.004);
+      return;
+    }
+    this.tone('sine', 108, 34, 0.42, 0.36, undefined, 0.004, 0, this.warmCurve);
+    this.tone('sawtooth', 140, 420, 0.20, 0.34, undefined, 0.015, 0, this.plasmaCurve);
+    this.noise(this.brownBuf, 420, 1280, 1.1, 0.44, 0.48, undefined, 'bandpass', 0.01, 0, this.warmCurve);
+    this.noise(this.whiteBuf, 3200, 980, 1.4, 0.24, 0.14, undefined, 'highpass', 0.002, 0, this.plasmaCurve);
   }
 
-  /** Deflector shield impact crackle. */
+  /** Deflector shield impact snappy electric ripple + energy absorption thump. */
   shieldHit() {
     if (!this.ctx || !this.gate('shieldHit', 0.08)) return;
-    this.playSample('shield_hit', 0.46, 1.0);
+    if (this.playSample('shield_hit', 0.46, 1.0)) return;
+    // Snappy electric shield ripple (rising-falling resonant shimmer + spark burst + absorption thump)
+    this.tone('sine', 112, 46, 0.30, 0.12, undefined, 0.0015);
+    this.tone('sawtooth', 620, 1520, 0.18, 0.065, undefined, 0.001, 0, this.plasmaCurve);
+    this.tone('triangle', 1520, 420, 0.20, 0.16, undefined, 0.002, 0.045, this.plasmaCurve);
+    this.noise(this.crackleBuf, 3800, 1250, 2.8, 0.32, 0.15, undefined, 'bandpass', 0.001, 0, this.crunchCurve);
+  }
+
+  /** Pressurized blaster overheat coolant/steam vent hiss + thermal lock pop. */
+  overheatVent() {
+    if (!this.ctx || !this.gate('overheatVent', 0.55)) return;
+    // Valve release pop + high-pressure sweeping steam/coolant vent hiss
+    this.tone('triangle', 540, 145, 0.22, 0.065, undefined, 0.001, 0, this.crunchCurve);
+    this.noise(this.whiteBuf, 4600, 1180, 1.35, 0.34, 0.62, undefined, 'bandpass', 0.006, 0.012, this.warmCurve);
+    this.noise(this.pinkBuf, 2800, 620, 1.6, 0.26, 0.70, undefined, 'bandpass', 0.012, 0.02);
+    this.tone('sine', 185, 62, 0.18, 0.24, undefined, 0.005, 0.015);
   }
 
   /** Starfighter targeting computer lock-on (visual-only on HUD; audio intentionally muted). */
@@ -3162,12 +3305,14 @@ export class Audio {
     this.noise(this.brownBuf, 420, 240, 1.4, 0.24, 2.3, undefined, 'lowpass', 0.04, 0, this.warmCurve);
   }
 
-  /** Jedi Starfighter Force Lightning storm crackle. */
+  /** Jedi / Sith Force Lightning storm crackle + deep dark-side electrostatic arcs. */
   forceLightningArc() {
-    if (!this.ctx || !this.gate('forceArc', 0.25)) return;
-    this.noise(this.pinkBuf, 2800, 920, 1.8, 0.24, 0.36, undefined, 'bandpass', 0.004, 0, this.plasmaCurve);
-    this.tone('sawtooth', 880, 210, 0.17, 0.28, undefined, 0.004, 0, this.plasmaCurve);
-    this.tone('square', 1460, 420, 0.09, 0.18, undefined, 0.003, 0.06);
+    if (!this.ctx || !this.gate('forceArc', 0.22)) return;
+    this.noise(this.crackleBuf, 4200, 1150, 2.2, 0.34, 0.38, undefined, 'bandpass', 0.002, 0, this.crunchCurve);
+    this.noise(this.pinkBuf, 2600, 820, 1.7, 0.24, 0.36, undefined, 'bandpass', 0.004, 0, this.plasmaCurve);
+    this.tone('sawtooth', 940, 195, 0.22, 0.30, undefined, 0.003, 0, this.crunchCurve);
+    this.tone('square', 1580, 410, 0.11, 0.20, undefined, 0.002, 0.05);
+    this.tone('sine', 92, 42, 0.24, 0.24, undefined, 0.004);
   }
 
   /** CIS Discord Buzz-Droid swarm hull-sawing chatter. */
@@ -3655,6 +3800,15 @@ export class Audio {
     wind.start(t, Math.random()); wind.stop(end);
 
     this.noise(this.pinkBuf, 520, 140, 0.9, 0.28, 0.34, undefined, 'lowpass', 0.01);
+    this.noise(this.crackleBuf, 2600, 920, 2.4, 0.18, 0.16, undefined, 'bandpass', 0.003, 0.01, this.plasmaCurve);
+  }
+
+  /** Reverse telekinetic vacuum whoosh + low harmonic tug for Force Pull. */
+  forcePull() {
+    if (!this.ctx || !this.gate('forcePull', 0.06)) return;
+    this.tone('sine', 42, 128, 0.44, 0.34, undefined, 0.025, 0, this.warmCurve);
+    this.noise(this.brownBuf, 140, 680, 2.6, 0.42, 0.36, undefined, 'bandpass', 0.03, 0, this.plasmaCurve);
+    this.noise(this.crackleBuf, 1100, 2800, 2.4, 0.16, 0.18, undefined, 'bandpass', 0.02, 0.06);
   }
 
   /** Ominous low-frequency throbbing telekinetic drone (48 Hz + pulsing resonant filter). */
@@ -4127,42 +4281,70 @@ export class Audio {
   // 5. REPUBLIC COMMANDO: GEONOSIS HIVE FPS SFX
   // =========================================================================
 
-  /** Punchy DC-17m rapid blaster rifle bark with tight metallic chamber snap. */
+  /** Punchy DC-17m tactical sci-fi carbine bark with metallic bolt snap + tight chest kick. */
   rcBlaster(at?: THREE.Vector3) {
-    if (!this.ctx || !this.gate(at ? 'rc_blaster_ai' : 'rc_blaster', at ? 0.045 : 0.05)) return;
+    if (!this.ctx || !this.gate(at ? 'rc_blaster_ai' : 'rc_blaster', at ? 0.045 : 0.045)) return;
     const gainScale = at ? 0.65 : 1.0;
-    this.tone('sawtooth', 840, 165, 0.24 * gainScale, 0.085, at, 0.001, 0, this.plasmaCurve, 42);
-    this.tone('triangle', 220, 62, 0.26 * gainScale, 0.075, at, 0.001, 0, this.warmCurve, 42);
-    this.noise(this.whiteBuf, 2650, 920, 1.9, 0.22 * gainScale, 0.055, at, 'bandpass', 0.001, 0, this.crunchCurve, 42);
+    const p = 0.95 + Math.random() * 0.10;
+    // Sub-ms mechanical bolt click + crisp metallic snap + punchy carbine bark + tight 98 Hz kick
+    this.noise(this.whiteBuf, 5400, 2400, 1.6, 0.28 * gainScale, 0.008, at, 'highpass', 0.0005, 0, this.crunchCurve, 42);
+    this.tone('sawtooth', 920 * p, 155 * p, 0.28 * gainScale, 0.088, at, 0.001, 0, this.plasmaCurve, 42);
+    this.tone('triangle', 240 * p, 64, 0.30 * gainScale, 0.075, at, 0.001, 0, this.warmCurve, 42);
+    this.tone('sine', 102 * p, 56, 0.26 * gainScale, 0.060, at, 0.0008, 0, undefined, 42);
+    this.noise(this.whiteBuf, 2850, 960, 2.1, 0.24 * gainScale, 0.052, at, 'bandpass', 0.001, 0, this.crunchCurve, 42);
   }
 
-  /** High-energy DC-17m precision sniper attachment piercing crack + resonant whine. */
+  /** High-energy DC-17m precision sniper attachment resonant rail-charge crack + deep sub punch. */
   rcSniper() {
     if (!this.ctx || !this.gate('rc_sniper', 0.18)) return;
-    this.tone('sawtooth', 1920, 210, 0.32, 0.22, undefined, 0.001, 0, this.crunchCurve);
-    this.tone('sine', 135, 38, 0.38, 0.18, undefined, 0.002);
-    this.tone('triangle', 3100, 1120, 0.16, 0.24, undefined, 0.002, 0.015, this.plasmaCurve);
-    this.noise(this.crackleBuf, 3400, 740, 2.2, 0.36, 0.18, undefined, 'bandpass', 0.001, 0, this.crunchCurve);
+    // Ultra-sharp rail-discharge whip crack + high harmonic ring + chest sub-bass boom
+    this.noise(this.whiteBuf, 6200, 2200, 1.4, 0.44, 0.012, undefined, 'highpass', 0.0005, 0, this.crunchCurve);
+    this.tone('sawtooth', 2280, 185, 0.36, 0.24, undefined, 0.001, 0, this.crunchCurve);
+    this.tone('sine', 128, 34, 0.46, 0.22, undefined, 0.0015);
+    this.tone('triangle', 3450, 980, 0.20, 0.26, undefined, 0.0015, 0.012, this.plasmaCurve);
+    this.noise(this.crackleBuf, 3800, 720, 2.4, 0.40, 0.20, undefined, 'bandpass', 0.001, 0, this.crunchCurve);
   }
 
-  /** Heavy DC-17m anti-armor concussion grenade launcher hollow thump + propellant hiss. */
+  /** Heavy DC-17m anti-armor concussion launcher hollow grenade tube pop + booming sub-bass punch. */
   rcAntiArmor() {
     if (!this.ctx || !this.gate('rc_aa', 0.25)) return;
-    this.tone('sine', 155, 36, 0.48, 0.26, undefined, 0.002, 0, this.warmCurve);
-    this.tone('triangle', 340, 88, 0.28, 0.16, undefined, 0.002, 0, this.plasmaCurve);
-    this.noise(this.brownBuf, 540, 140, 1.1, 0.42, 0.24, undefined, 'lowpass', 0.003, 0, this.plasmaCurve);
-    this.noise(this.pinkBuf, 1800, 620, 1.6, 0.22, 0.14, undefined, 'bandpass', 0.002, 0.018);
+    // Resonant hollow launcher tube "THOOMP" + pressurized gas burst + deep recoil kick
+    this.tone('sine', 178, 34, 0.56, 0.28, undefined, 0.0015, 0, this.warmCurve);
+    this.tone('triangle', 390, 92, 0.34, 0.17, undefined, 0.0015, 0, this.plasmaCurve);
+    this.tone('sine', 620, 240, 0.18, 0.09, undefined, 0.001, 0.006);
+    this.noise(this.brownBuf, 580, 130, 1.3, 0.46, 0.26, undefined, 'lowpass', 0.002, 0, this.plasmaCurve);
+    this.noise(this.pinkBuf, 2100, 580, 1.8, 0.26, 0.16, undefined, 'bandpass', 0.002, 0.014);
   }
 
-  /** Katarn wrist vibroblade high-frequency electric slash + visceral impact crunch. */
+  /** Katarn wrist vibroblade crisp mechanical servo-blade snikt + ultrasonic slash + visceral crunch. */
   rcVibroblade(hit = false) {
     if (!this.ctx || !this.gate('rc_vibro', 0.16)) return;
-    this.tone('sawtooth', 1480, 460, 0.22, 0.15, undefined, 0.002, 0, this.crunchCurve);
-    this.tone('triangle', 2650, 980, 0.14, 0.12, undefined, 0.001, 0.01);
-    this.noise(this.crackleBuf, 2900, 1150, 2.4, 0.26, 0.14, undefined, 'bandpass', 0.002, 0, this.plasmaCurve);
+    // Crisp metallic "SNIKT" servo extension + high-frequency ultrasonic blade hum
+    this.tone('triangle', 2950, 4200, 0.18, 0.036, undefined, 0.0008, 0);
+    this.noise(this.whiteBuf, 5200, 3200, 2.8, 0.24, 0.028, undefined, 'bandpass', 0.0008, 0, this.crunchCurve);
+    this.tone('sawtooth', 1540, 480, 0.24, 0.16, undefined, 0.002, 0.012, this.crunchCurve);
+    this.tone('triangle', 2780, 1020, 0.16, 0.13, undefined, 0.001, 0.016);
+    this.noise(this.crackleBuf, 3100, 1180, 2.5, 0.28, 0.15, undefined, 'bandpass', 0.002, 0.01, this.plasmaCurve);
     if (hit) {
-      this.tone('sine', 138, 42, 0.44, 0.16, undefined, 0.001, 0.025, this.warmCurve);
-      this.noise(this.brownBuf, 860, 210, 1.3, 0.42, 0.14, undefined, 'lowpass', 0.002, 0.02, this.crunchCurve);
+      this.tone('sine', 132, 38, 0.50, 0.18, undefined, 0.001, 0.025, this.warmCurve);
+      this.noise(this.brownBuf, 920, 190, 1.3, 0.46, 0.16, undefined, 'lowpass', 0.002, 0.02, this.crunchCurve);
+    }
+  }
+
+  /** Grounded Katarn armored boot footsteps (crunchy Geonosis cavern gravel vs hollow Foundry Bridge steel deck). */
+  rcFootstep(metal = false) {
+    if (!this.ctx || !this.gate('rc_step', 0.18)) return;
+    const p = 0.92 + Math.random() * 0.16;
+    if (metal) {
+      // Heavy Katarn armor boot clank on Separatist Foundry Bridge steel catwalk
+      this.tone('sine', 122 * p, 48 * p, 0.20, 0.085, undefined, 0.0015, 0, this.warmCurve);
+      this.tone('triangle', 460 * p, 240 * p, 0.10, 0.075, undefined, 0.001, 0.004);
+      this.noise(this.whiteBuf, 2400 * p, 920 * p, 3.4, 0.12, 0.055, undefined, 'bandpass', 0.001);
+    } else {
+      // Grounded Geonosis cavern gravel/limestone crunch
+      this.tone('sine', 96 * p, 42 * p, 0.17, 0.070, undefined, 0.002);
+      this.noise(this.brownBuf, 520 * p, 180 * p, 1.1, 0.18, 0.085, undefined, 'lowpass', 0.003);
+      this.noise(this.pinkBuf, 1950 * p, 840 * p, 1.8, 0.12, 0.072, undefined, 'bandpass', 0.004, 0.012);
     }
   }
 

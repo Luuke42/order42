@@ -1774,6 +1774,206 @@ export async function buildShowcaseModel(
 }
 
 // ============================================================================
+// Original-Style Canon Era & Faction Precision Vector SVG Emblems
+// ============================================================================
+
+export type CanonEmblemId = 'republic' | 'cis' | 'rebel' | 'empire';
+
+function buildRepublicSvg(color: string): string {
+  // Galactic Republic: 8-spoke circular Bendu/Republic cog wheel with outer segmented ring & inner hub
+  const cx = 50;
+  const cy = 50;
+  const parts: string[] = [];
+  const segHalfRad = (Math.PI / 8) * 0.78;
+  const spokeHalfRad = (Math.PI / 8) * 0.28;
+  const pt = (r: number, a: number) => `${(cx + Math.cos(a) * r).toFixed(2)},${(cy + Math.sin(a) * r).toFixed(2)}`;
+
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 - Math.PI * 0.5;
+    // Outer segmented ring arc (r=39.5..46.5)
+    const a0 = a - segHalfRad;
+    const a1 = a + segHalfRad;
+    parts.push(
+      `<path d="M ${pt(46.5, a0)} A 46.5 46.5 0 0 1 ${pt(46.5, a1)} L ${pt(39.2, a1)} A 39.2 39.2 0 0 0 ${pt(39.2, a0)} Z" fill="${color}"/>`,
+    );
+    // Tapered radial spoke connecting outer ring to inner hub
+    const s0 = a - spokeHalfRad * 0.85;
+    const s1 = a + spokeHalfRad * 0.85;
+    const h0 = a - spokeHalfRad * 1.15;
+    const h1 = a + spokeHalfRad * 1.15;
+    parts.push(
+      `<polygon points="${pt(39.6, s0)} ${pt(39.6, s1)} ${pt(17.5, h1)} ${pt(17.5, h0)}" fill="${color}"/>`,
+    );
+    // Inner cog tooth between spokes
+    const m = a + Math.PI / 8;
+    parts.push(
+      `<polygon points="${pt(23.5, m)} ${pt(17.2, m - 0.14)} ${pt(17.2, m + 0.14)}" fill="${color}"/>`,
+    );
+  }
+  // Inner hub ring with hollow circular center
+  parts.push(
+    `<path fill-rule="evenodd" d="M 50 31.5 A 18.5 18.5 0 1 1 49.99 31.5 Z M 50 38.2 A 11.8 11.8 0 1 0 50.01 38.2 Z" fill="${color}"/>`,
+  );
+  parts.push(`<circle cx="50" cy="50" r="6.2" fill="${color}"/>`);
+  return `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${parts.join('')}</svg>`;
+}
+
+function buildCisSvg(color: string): string {
+  // Separatist Alliance (CIS): Iconic hexagonal 6-arm CIS Separatist wheel emblem
+  const cx = 50;
+  const cy = 50;
+  const parts: string[] = [];
+  const pt = (r: number, a: number) => `${(cx + Math.cos(a) * r).toFixed(2)},${(cy + Math.sin(a) * r).toFixed(2)}`;
+
+  // 6 outer hexagonal bar segments separated by crisp vertex gaps + 6 radial inward arms
+  for (let i = 0; i < 6; i++) {
+    const a0 = (i / 6) * Math.PI * 2 - Math.PI * 0.5;
+    const a1 = ((i + 1) / 6) * Math.PI * 2 - Math.PI * 0.5;
+    const mid = (a0 + a1) * 0.5;
+    // Outer hexagon side bar inset slightly from vertices for iconic CIS split-hex silhouette
+    const g = 0.085;
+    const pA = pt(45.5, a0 + g);
+    const pB = pt(45.5, a1 - g);
+    const pC = pt(36.2, a1 - g * 1.15);
+    const pD = pt(36.2, a0 + g * 1.15);
+    parts.push(`<polygon points="${pA} ${pB} ${pC} ${pD}" fill="${color}"/>`);
+
+    // 6 bold radial CIS arms extending from mid-edge inward to central hexagon ring
+    const armHalfOuter = 0.14;
+    const armHalfInner = 0.19;
+    parts.push(
+      `<polygon points="${pt(37.2, mid - armHalfOuter)} ${pt(37.2, mid + armHalfOuter)} ${pt(17.2, mid + armHalfInner)} ${pt(17.2, mid - armHalfInner)}" fill="${color}"/>`,
+    );
+  }
+  // Inner hexagonal hub ring with hollow hexagonal center
+  const outerHex: string[] = [];
+  const innerHex: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 - Math.PI * 0.5;
+    outerHex.push(pt(18.8, a));
+    innerHex.push(pt(9.8, a));
+  }
+  parts.push(
+    `<path fill-rule="evenodd" d="M ${outerHex.join(' L ')} Z M ${innerHex.join(' L ')} Z" fill="${color}"/>`,
+  );
+  return `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${parts.join('')}</svg>`;
+}
+
+function buildRebelSvg(color: string): string {
+  // Rebel Alliance: Classic sweeping symmetrical Phoenix Starbird crest
+  return `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <path fill="${color}" d="
+      M 50 9.5
+      L 56.2 26.8
+      C 58.6 22.8 61.6 19.6 64.6 17.8
+      C 63.2 25.0 60.4 33.4 55.6 42.2
+      C 61.5 39.2 66.8 33.4 69.8 26.2
+      C 71.2 22.8 71.8 19.4 71.4 16.4
+      C 82.8 25.2 90.0 38.6 90.0 53.6
+      C 90.0 74.8 72.6 90.5 50.0 90.5
+      C 27.4 90.5 10.0 74.8 10.0 53.6
+      C 10.0 38.6 17.2 25.2 28.6 16.4
+      C 28.2 19.4 28.8 22.8 30.2 26.2
+      C 33.2 33.4 38.5 39.2 44.4 42.2
+      C 39.6 33.4 36.8 25.0 35.4 17.8
+      C 38.4 19.6 41.4 22.8 43.8 26.8
+      Z
+      M 50 77.2
+      C 64.6 77.2 76.2 66.2 76.2 52.4
+      C 76.2 44.2 72.4 36.8 66.4 32.0
+      C 63.4 44.2 57.6 54.0 50.0 61.2
+      C 42.4 54.0 36.6 44.2 33.6 32.0
+      C 27.6 36.8 23.8 44.2 23.8 52.4
+      C 23.8 66.2 35.4 77.2 50.0 77.2
+      Z
+    " fill-rule="evenodd"/>
+  </svg>`;
+}
+
+function buildEmpireSvg(color: string): string {
+  // Galactic Empire: Classic 6-spoke hexagonal Imperial gear/cog emblem
+  const cx = 50;
+  const cy = 50;
+  const parts: string[] = [];
+  const pt = (r: number, a: number) => `${(cx + Math.cos(a) * r).toFixed(2)},${(cy + Math.sin(a) * r).toFixed(2)}`;
+
+  // Solid outer ring (r=38.8..46.5)
+  parts.push(
+    `<path fill-rule="evenodd" d="M 50 3.5 A 46.5 46.5 0 1 1 49.99 3.5 Z M 50 11.2 A 38.8 38.8 0 1 0 50.01 11.2 Z" fill="${color}"/>`,
+  );
+  // 6 broad trapezoidal Imperial spokes + 6 notched inward gear blocks between spokes
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 - Math.PI * 0.5;
+    // Tapered radial spoke (wider near outer ring, narrowing cleanly into inner hub)
+    parts.push(
+      `<polygon points="${pt(39.4, a - 0.145)} ${pt(39.4, a + 0.145)} ${pt(15.6, a + 0.085)} ${pt(15.6, a - 0.085)}" fill="${color}"/>`,
+    );
+    // Iconic inward cog block midway between adjacent spokes
+    const m = a + Math.PI / 6;
+    parts.push(
+      `<polygon points="${pt(39.4, m - 0.18)} ${pt(39.4, m + 0.18)} ${pt(29.8, m + 0.13)} ${pt(29.8, m - 0.13)}" fill="${color}"/>`,
+    );
+  }
+  // Central hollow circular hub ring with crisp hexagonal collar
+  parts.push(
+    `<path fill-rule="evenodd" d="M 50 33.8 A 16.2 16.2 0 1 1 49.99 33.8 Z M 50 40.6 A 9.4 9.4 0 1 0 50.01 40.6 Z" fill="${color}"/>`,
+  );
+  return `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${parts.join('')}</svg>`;
+}
+
+export function getCanonEmblemSvg(id: CanonEmblemId, color?: string): string {
+  const c =
+    color ??
+    (id === 'republic'
+      ? '#74dcff'
+      : id === 'cis'
+        ? '#ff7a58'
+        : id === 'rebel'
+          ? '#ff9d42'
+          : '#e4edf8');
+  if (id === 'republic') return buildRepublicSvg(c);
+  if (id === 'cis') return buildCisSvg(c);
+  if (id === 'rebel') return buildRebelSvg(c);
+  return buildEmpireSvg(c);
+}
+
+/** Resolve crisp AI planet / mission painting path for #saPlanetStage (returns null when Live 3D Preview should run!). */
+export function resolveStagePaintingPath(spec: MenuPreviewSpec): string | null {
+  if (spec.kind === 'planet') {
+    const mapPaths: Record<string, string> = {
+      coruscant: 'assets/maps/coruscant.jpg',
+      hoth: 'assets/maps/hoth.jpg',
+      scarif: 'assets/maps/scarif.jpg',
+      kamino: 'assets/maps/kamino.jpg',
+      death_star: 'assets/maps/death_star.jpg',
+      cloud_city: 'assets/maps/cloud_city.jpg',
+      geonosis: 'assets/maps/geonosis.jpg',
+      lucrehulk_dock: 'assets/cards/map_lucrehulk_dock.jpg',
+      tatooine: 'assets/maps/tatooine.jpg',
+      malastare: 'assets/maps/malastare.jpg',
+      tython: 'assets/cards/campaign_tython.jpg',
+    };
+    return mapPaths[spec.mapId] ?? null;
+  }
+  if (spec.kind === 'mission') {
+    // Keep Act IV Monolith live 3D (Mace Windu before the Obsidian Monolith - ZERO Darth Jar Jar spoiler!)
+    if (spec.id === 'escape_order_monolith') return null;
+    const missionPaths: Record<string, string> = {
+      nonnah: 'assets/maps/scarif.jpg',
+      sullust: 'assets/maps/sullust.jpg',
+      geonosis_jedi: 'assets/maps/geonosis.jpg',
+      republic_commando: 'assets/cards/mission_republic_commando.jpg',
+      escape_order_campaign: 'assets/cards/campaign_escape_order.jpg',
+      escape_order_tython: 'assets/cards/campaign_tython.jpg',
+      tython_free_roam: 'assets/cards/campaign_tython.jpg',
+      order66_campaign: 'assets/maps/coruscant.jpg',
+    };
+    return missionPaths[spec.id] ?? null;
+  }
+  return null;
+}
+
+// ============================================================================
 // Unified Live 3D Menu Preview Panel (mounted inside #saPlanetStage)
 // ============================================================================
 
@@ -1895,6 +2095,7 @@ export class MenuPreview3D {
     if (document.hidden) return false;
     if (this.menuOverlayEl.style.display === 'none') return false;
     if (this.stageEl.style.display === 'none') return false;
+    if (this.canvas.style.display === 'none') return false;
     const rect = this.stageEl.getBoundingClientRect();
     return rect.width > 16 && rect.height > 16;
   }

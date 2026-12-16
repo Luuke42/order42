@@ -17,6 +17,337 @@ const _vaapadCol = new THREE.Color(0xd846ff);
 let maceGlbTemplate: THREE.Group | null = null;
 let maceGlbPromise: Promise<THREE.Group | null> | null = null;
 
+// ============================================================================
+// Procedural PBR Machined Hilt Textures & 4-Layer Volumetric Plasma Blade Cache
+// ============================================================================
+
+interface HiltPbrTextures {
+  brushedBump: THREE.CanvasTexture;
+  brushedRough: THREE.CanvasTexture;
+  knurlBump: THREE.CanvasTexture;
+}
+
+let _hiltTextures: HiltPbrTextures | null = null;
+
+function getHiltPbrTextures(): HiltPbrTextures {
+  if (_hiltTextures) return _hiltTextures;
+
+  // 1) Anisotropic lathe-brushed metal bump + micro-scratched roughness map
+  const cBump = document.createElement('canvas');
+  cBump.width = 256;
+  cBump.height = 256;
+  const bCtx = cBump.getContext('2d')!;
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, 256, 256);
+  let seed = 13371;
+  const rnd = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  // Fine horizontal lathe-turned brushed grooves
+  for (let y = 0; y < 256; y++) {
+    const v = Math.round(112 + (rnd() - 0.5) * 44);
+    bCtx.fillStyle = `rgb(${v},${v},${v})`;
+    bCtx.fillRect(0, y, 256, 1);
+  }
+  // Subtle micro-scratches from combat weathering
+  bCtx.lineWidth = 1;
+  for (let i = 0; i < 42; i++) {
+    const x0 = rnd() * 256;
+    const y0 = rnd() * 256;
+    const ang = (rnd() - 0.5) * 1.1;
+    const len = 10 + rnd() * 34;
+    const shade = rnd() < 0.5 ? 72 : 178;
+    bCtx.strokeStyle = `rgba(${shade},${shade},${shade},0.35)`;
+    bCtx.beginPath();
+    bCtx.moveTo(x0, y0);
+    bCtx.lineTo(x0 + Math.cos(ang) * len, y0 + Math.sin(ang) * len);
+    bCtx.stroke();
+  }
+  const brushedBump = new THREE.CanvasTexture(cBump);
+  brushedBump.wrapS = THREE.RepeatWrapping;
+  brushedBump.wrapT = THREE.RepeatWrapping;
+  brushedBump.repeat.set(2, 2);
+
+  const cRough = document.createElement('canvas');
+  cRough.width = 256;
+  cRough.height = 256;
+  const rCtx = cRough.getContext('2d')!;
+  rCtx.fillStyle = '#d4d4d4';
+  rCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y++) {
+    const v = Math.round(188 + (rnd() - 0.5) * 56);
+    rCtx.fillStyle = `rgb(${v},${v},${v})`;
+    rCtx.fillRect(0, y, 256, 1);
+  }
+  for (let i = 0; i < 36; i++) {
+    const x0 = rnd() * 256;
+    const y0 = rnd() * 256;
+    const len = 12 + rnd() * 30;
+    const ang = (rnd() - 0.5) * 1.3;
+    rCtx.strokeStyle = 'rgba(248,248,248,0.45)';
+    rCtx.beginPath();
+    rCtx.moveTo(x0, y0);
+    rCtx.lineTo(x0 + Math.cos(ang) * len, y0 + Math.sin(ang) * len);
+    rCtx.stroke();
+  }
+  const brushedRough = new THREE.CanvasTexture(cRough);
+  brushedRough.wrapS = THREE.RepeatWrapping;
+  brushedRough.wrapT = THREE.RepeatWrapping;
+  brushedRough.repeat.set(2, 2);
+
+  // 2) Diamond-knurled matte rubber grip bump map
+  const cKnurl = document.createElement('canvas');
+  cKnurl.width = 128;
+  cKnurl.height = 128;
+  const kCtx = cKnurl.getContext('2d')!;
+  kCtx.fillStyle = '#505050';
+  kCtx.fillRect(0, 0, 128, 128);
+  kCtx.strokeStyle = '#d8d8d8';
+  kCtx.lineWidth = 2.2;
+  for (let d = -128; d < 256; d += 10) {
+    kCtx.beginPath();
+    kCtx.moveTo(d, 0);
+    kCtx.lineTo(d + 128, 128);
+    kCtx.stroke();
+    kCtx.beginPath();
+    kCtx.moveTo(d + 128, 0);
+    kCtx.lineTo(d, 128);
+    kCtx.stroke();
+  }
+  const knurlBump = new THREE.CanvasTexture(cKnurl);
+  knurlBump.wrapS = THREE.RepeatWrapping;
+  knurlBump.wrapT = THREE.RepeatWrapping;
+  knurlBump.repeat.set(4, 3);
+
+  _hiltTextures = { brushedBump, brushedRough, knurlBump };
+  return _hiltTextures;
+}
+
+interface BladeGeoSet {
+  core: THREE.BufferGeometry;
+  inner: THREE.BufferGeometry;
+  outer: THREE.BufferGeometry;
+  throat: THREE.BufferGeometry;
+}
+
+let _bladeGeoSet: BladeGeoSet | null = null;
+
+function buildTaperedOvoidBladeGeo(baseR: number, tipR: number, segs: number): THREE.BufferGeometry {
+  // Episode III / Jedi: Fallen Order subtly tapered shaft ending in a pointed-ovoid tip (y = 0..1)
+  const pts = [
+    new THREE.Vector2(baseR * 0.82, 0.0),
+    new THREE.Vector2(baseR, 0.045),
+    new THREE.Vector2(baseR * 0.96, 0.35),
+    new THREE.Vector2(THREE.MathUtils.lerp(baseR, tipR, 0.65), 0.72),
+    new THREE.Vector2(tipR, 0.86),
+    new THREE.Vector2(tipR * 0.80, 0.925),
+    new THREE.Vector2(tipR * 0.48, 0.968),
+    new THREE.Vector2(tipR * 0.18, 0.992),
+    new THREE.Vector2(0.0004, 1.0),
+  ];
+  const g = new THREE.LatheGeometry(pts, segs);
+  g.computeVertexNormals();
+  return g;
+}
+
+function getBladeGeoSet(): BladeGeoSet {
+  if (_bladeGeoSet) return _bladeGeoSet;
+  const throatPts = [
+    new THREE.Vector2(0.012, -0.005),
+    new THREE.Vector2(0.056, 0.012),
+    new THREE.Vector2(0.044, 0.036),
+    new THREE.Vector2(0.028, 0.075),
+    new THREE.Vector2(0.014, 0.118),
+    new THREE.Vector2(0.001, 0.135),
+  ];
+  const throat = new THREE.LatheGeometry(throatPts, 16);
+  throat.computeVertexNormals();
+  _bladeGeoSet = {
+    core: buildTaperedOvoidBladeGeo(0.0155, 0.0115, 16),
+    inner: buildTaperedOvoidBladeGeo(0.038, 0.029, 18),
+    outer: buildTaperedOvoidBladeGeo(0.092, 0.070, 18),
+    throat,
+  };
+  return _bladeGeoSet;
+}
+
+interface VolumetricBladeUniforms {
+  uTime: { value: number };
+  uColor: { value: THREE.Color };
+  uCoreColor: { value: THREE.Color };
+  uUnstable: { value: number };
+  uIntensity: { value: number };
+}
+
+function createVolumetricBladeMaterials(colorHex: number): {
+  uniforms: VolumetricBladeUniforms;
+  coreMat: THREE.ShaderMaterial;
+  innerMat: THREE.ShaderMaterial;
+  outerMat: THREE.ShaderMaterial;
+  throatMat: THREE.ShaderMaterial;
+} {
+  const uniforms: VolumetricBladeUniforms = {
+    uTime: { value: 0 },
+    uColor: { value: new THREE.Color(colorHex) },
+    uCoreColor: { value: new THREE.Color(0xffffff) },
+    uUnstable: { value: 0 },
+    uIntensity: { value: 1 },
+  };
+
+  const sharedVert = `
+    varying vec3 vNormalV;
+    varying vec3 vViewDir;
+    varying vec3 vObjPos;
+    void main() {
+      vObjPos = position;
+      vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+      vNormalV = normalize(normalMatrix * normal);
+      vViewDir = normalize(-mvPos.xyz);
+      gl_Position = projectionMatrix * mvPos;
+    }
+  `;
+
+  // Layer 1: Blazing Tapered White-Hot Fresnel Core with 24 Hz micro-flicker shimmer
+  const coreMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: uniforms.uTime,
+      uColor: uniforms.uColor,
+      uCoreColor: uniforms.uCoreColor,
+      uUnstable: uniforms.uUnstable,
+    },
+    vertexShader: sharedVert,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform vec3 uCoreColor;
+      uniform float uUnstable;
+      varying vec3 vNormalV;
+      varying vec3 vViewDir;
+      varying vec3 vObjPos;
+      void main() {
+        float ndotv = abs(dot(normalize(vNormalV), normalize(vViewDir)));
+        float fresnelCore = pow(ndotv, 1.45);
+        // Authentic 24 Hz film-frame plasma micro-flicker + subtle unstable crackle
+        float f24 = 0.955 + 0.045 * sin(uTime * 150.796 + vObjPos.y * 12.0);
+        float crack = sin(vObjPos.y * 42.0 - uTime * 36.0) * sin(vObjPos.y * 71.0 + uTime * 27.0);
+        float shimmer = f24 + crack * 0.14 * uUnstable;
+        vec3 col = mix(uColor * 1.35, uCoreColor * 1.45, smoothstep(0.14, 0.72, fresnelCore));
+        col *= shimmer;
+        float alpha = smoothstep(0.04, 0.42, ndotv);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: true,
+    side: THREE.FrontSide,
+  });
+
+  // Layer 2: Inner Saturated Chromatic Plasma Sheath with animated longitudinal 3D flow turbulence
+  const innerMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: uniforms.uTime,
+      uColor: uniforms.uColor,
+      uCoreColor: uniforms.uCoreColor,
+      uUnstable: uniforms.uUnstable,
+    },
+    vertexShader: sharedVert,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform vec3 uCoreColor;
+      uniform float uUnstable;
+      varying vec3 vNormalV;
+      varying vec3 vViewDir;
+      varying vec3 vObjPos;
+      void main() {
+        float ndotv = abs(dot(normalize(vNormalV), normalize(vViewDir)));
+        float ang = atan(vObjPos.z, vObjPos.x);
+        // Longitudinal plasma stream rising rapidly from emitter to tip
+        float flow1 = 0.5 + 0.5 * sin(vObjPos.y * 18.0 - uTime * 16.0 + ang * 2.0);
+        float flow2 = 0.5 + 0.5 * sin(vObjPos.y * 34.0 - uTime * 26.0 - ang * 3.0);
+        float turb = flow1 * 0.62 + flow2 * 0.38;
+        // Electric crackle bursts when Vaapad / unstable mode is active
+        float crackle = pow(max(0.0, sin(vObjPos.y * 54.0 - uTime * 42.0 + ang * 5.0)), 6.0) * uUnstable;
+        float f24 = 0.94 + 0.06 * sin(uTime * 150.796 + vObjPos.y * 8.0);
+        float sheath = pow(ndotv, 1.45) * (0.76 + 0.32 * turb + crackle * 0.85) * f24;
+        float tipFade = smoothstep(1.0, 0.90, vObjPos.y) * smoothstep(0.0, 0.04, vObjPos.y);
+        vec3 col = mix(uColor, uCoreColor, clamp(pow(ndotv, 2.4) * 0.42 + crackle * 0.55, 0.0, 1.0));
+        gl_FragColor = vec4(col * 1.15, clamp(sheath * tipFade * 0.78, 0.0, 1.0));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.FrontSide,
+  });
+
+  // Layer 3: Soft Exponential Outer Bloom Aura (pow(ndotv, 2.2) Gaussian halo, ZERO hard cylinder edges!)
+  const outerMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: uniforms.uTime,
+      uColor: uniforms.uColor,
+      uUnstable: uniforms.uUnstable,
+    },
+    vertexShader: sharedVert,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform float uUnstable;
+      varying vec3 vNormalV;
+      varying vec3 vViewDir;
+      varying vec3 vObjPos;
+      void main() {
+        float ndotv = abs(dot(normalize(vNormalV), normalize(vViewDir)));
+        float gauss = pow(ndotv, 2.2) * exp(-1.65 * (1.0 - ndotv));
+        float axial = smoothstep(0.0, 0.07, vObjPos.y) * smoothstep(1.0, 0.86, vObjPos.y);
+        float pulse = 0.94 + 0.06 * sin(uTime * 150.796) + 0.08 * uUnstable * sin(uTime * 68.0 + vObjPos.y * 22.0);
+        float alpha = clamp(gauss * axial * pulse * (0.44 + 0.14 * uUnstable), 0.0, 0.85);
+        gl_FragColor = vec4(uColor * 1.1, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.FrontSide,
+  });
+
+  // Layer 4: Incandescent Emitter Throat Flare crown right at the emitter mouth
+  const throatMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: uniforms.uTime,
+      uColor: uniforms.uColor,
+      uCoreColor: uniforms.uCoreColor,
+      uIntensity: uniforms.uIntensity,
+    },
+    vertexShader: sharedVert,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform vec3 uCoreColor;
+      uniform float uIntensity;
+      varying vec3 vNormalV;
+      varying vec3 vViewDir;
+      varying vec3 vObjPos;
+      void main() {
+        float ndotv = abs(dot(normalize(vNormalV), normalize(vViewDir)));
+        float h = clamp(vObjPos.y / 0.135, 0.0, 1.0);
+        float throatEnv = exp(-h * 4.2) * smoothstep(0.0, 0.08, h + 0.04);
+        float flare = pow(ndotv, 1.35) * throatEnv;
+        float flick = 0.90 + 0.10 * sin(uTime * 150.796 + vObjPos.x * 40.0);
+        vec3 col = mix(uColor * 1.25, uCoreColor * 1.65, exp(-h * 3.0) * pow(ndotv, 1.2));
+        gl_FragColor = vec4(col * flick, clamp(flare * 0.92 * uIntensity, 0.0, 1.0));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.FrontSide,
+  });
+
+  return { uniforms, coreMat, innerMat, outerMat, throatMat };
+}
+
 /** Preload and cache Mace Windu's pre-aligned GLB hilt (`assets/fotg/mace_saber.glb`). */
 export function loadMaceSaberModel(): Promise<THREE.Group | null> {
   if (maceGlbTemplate) return Promise.resolve(maceGlbTemplate);
@@ -36,7 +367,12 @@ export function loadMaceSaberModel(): Promise<THREE.Group | null> {
           for (const mat of mats) {
             const sm = mat as THREE.MeshStandardMaterial;
             if (sm && sm.isMeshStandardMaterial) {
-              sm.envMapIntensity = 1.35;
+              // Boost Mace Windu canon GLB specular polish (crisp gold electrum & chrome contrast!)
+              sm.envMapIntensity = 1.65;
+              if (sm.metalness > 0.45) {
+                sm.metalness = Math.min(0.97, Math.max(0.90, sm.metalness));
+                sm.roughness = Math.min(0.24, Math.max(0.14, sm.roughness));
+              }
               sm.needsUpdate = true;
             }
           }
@@ -119,15 +455,20 @@ export class Saber {
   private lastTipWorld = new THREE.Vector3();
   private hasLastTip = false;
   private light: THREE.PointLight | null = null;
+  private bladeUniforms: VolumetricBladeUniforms;
   private coreMesh: THREE.Mesh;
   private innerGlow: THREE.Mesh;
   private outerGlow: THREE.Mesh;
+  private throatFlare: THREE.Mesh;
   private coreMesh2: THREE.Mesh;
   private innerGlow2: THREE.Mesh;
   private outerGlow2: THREE.Mesh;
+  private throatFlare2: THREE.Mesh;
+  private kyberVentMats: THREE.MeshStandardMaterial[] = [];
   private vaapadArcs: { line: THREE.Line; pos: Float32Array; phase: number }[] = [];
   private vaapadArcMat: THREE.LineBasicMaterial;
   private flickerT = 0;
+  private shaderTime = 0;
   private activeConfig: SaberConfig | null = null;
   private configToken = 0;
 
@@ -142,10 +483,38 @@ export class Saber {
 
   constructor(color: number, withLight = false) {
     this.baseColorHex = color;
-    this.staffSteelMat = new THREE.MeshStandardMaterial({ color: 0xb4bec8, metalness: 0.92, roughness: 0.25 });
-    this.staffAccentMat = new THREE.MeshStandardMaterial({ color: 0xd4a44a, metalness: 0.85, roughness: 0.28 });
-    const darkIron = new THREE.MeshStandardMaterial({ color: 0x22262e, metalness: 0.78, roughness: 0.36 });
-    const gripMat = new THREE.MeshStandardMaterial({ color: 0x1a1e26, metalness: 0.35, roughness: 0.8 });
+    const pbrTex = getHiltPbrTextures();
+    this.staffSteelMat = new THREE.MeshStandardMaterial({
+      color: 0xc2ccd8,
+      metalness: 0.94,
+      roughness: 0.22,
+      bumpMap: pbrTex.brushedBump,
+      bumpScale: 0.0024,
+      roughnessMap: pbrTex.brushedRough,
+      envMapIntensity: 1.55,
+    });
+    this.staffAccentMat = new THREE.MeshStandardMaterial({
+      color: 0xd8aa4c,
+      metalness: 0.92,
+      roughness: 0.24,
+      bumpMap: pbrTex.brushedBump,
+      bumpScale: 0.0020,
+      envMapIntensity: 1.5,
+    });
+    const darkIron = new THREE.MeshStandardMaterial({
+      color: 0x1e222b,
+      metalness: 0.82,
+      roughness: 0.34,
+      bumpMap: pbrTex.brushedBump,
+      bumpScale: 0.0022,
+    });
+    const gripMat = new THREE.MeshStandardMaterial({
+      color: 0x161920,
+      metalness: 0.14,
+      roughness: 0.86,
+      bumpMap: pbrTex.knurlBump,
+      bumpScale: 0.0048,
+    });
 
     this.group.add(this.hiltRoot);
     this.group.add(this.maceHolder);
@@ -154,21 +523,21 @@ export class Saber {
     // Default procedural hilt (replaced on applySaberConfig)
     this.rebuildProceduralHilt({ ...DEFAULT_SABER_CONFIG, hiltStyle: 'katana_ronin' });
 
-    // Multi-layer plasma blade (longer, sleek katana-saber reach)
+    // Cinema-grade 4-Layer Custom GLSL Volumetric Plasma Blade Assembly (shared identically on single & dual staff!)
+    const bladeGeos = getBladeGeoSet();
+    const bladeMats = createVolumetricBladeMaterials(color);
+    this.bladeUniforms = bladeMats.uniforms;
+
     this.blade = new THREE.Group();
-    this.coreMesh = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.013, 0.96, 6, 10).translate(0, 0.5, 0),
-      new THREE.MeshBasicMaterial({ color: 0xffffff }),
-    );
-    this.innerGlow = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.034, 0.97, 6, 10).translate(0, 0.5, 0),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.68, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-    this.outerGlow = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.074, 0.98, 6, 10).translate(0, 0.5, 0),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-    this.blade.add(this.coreMesh, this.innerGlow, this.outerGlow);
+    this.coreMesh = new THREE.Mesh(bladeGeos.core, bladeMats.coreMat);
+    this.innerGlow = new THREE.Mesh(bladeGeos.inner, bladeMats.innerMat);
+    this.outerGlow = new THREE.Mesh(bladeGeos.outer, bladeMats.outerMat);
+    this.throatFlare = new THREE.Mesh(bladeGeos.throat, bladeMats.throatMat);
+    this.coreMesh.renderOrder = 1;
+    this.innerGlow.renderOrder = 2;
+    this.outerGlow.renderOrder = 3;
+    this.throatFlare.renderOrder = 4;
+    this.blade.add(this.coreMesh, this.innerGlow, this.outerGlow, this.throatFlare);
 
     // Pre-mounted Vaapad Form VII electrical plasma arc wisps (2 jagged ribbons around the blade)
     this.vaapadArcMat = new THREE.LineBasicMaterial({
@@ -192,36 +561,37 @@ export class Saber {
     this.blade.position.y = 0.070;
     this.group.add(this.blade);
 
-    // Dual-blade Lightsaber Staff extension hilt + opposite plasma blade (-Y)
+    // Dual-blade Lightsaber Staff extension hilt + opposite 4-layer volumetric plasma blade (-Y)
     this.staffHilt = new THREE.Group();
-    const extBody = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.023, 0.28, 12), this.staffSteelMat);
+    const extBody = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.023, 0.28, 16), this.staffSteelMat);
     extBody.position.y = -0.34;
-    const extGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.13, 12), gripMat);
+    const extGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.13, 16), gripMat);
     extGrip.position.y = -0.32;
-    const extRing = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.027, 0.016, 12), this.staffAccentMat);
+    const extRing = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.027, 0.016, 16), this.staffAccentMat);
     extRing.position.y = -0.435;
-    const extTsuba = new THREE.Mesh(new THREE.CylinderGeometry(0.050, 0.052, 0.010, 12), darkIron);
+    const extTsuba = new THREE.Mesh(new THREE.CylinderGeometry(0.050, 0.052, 0.010, 16), darkIron);
     extTsuba.position.y = -0.452;
-    const extEmitter = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.030, 0.044, 12), this.staffSteelMat);
+    const extEmitter = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.030, 0.044, 16), this.staffSteelMat);
     extEmitter.position.y = -0.472;
-    this.staffHilt.add(extBody, extGrip, extRing, extTsuba, extEmitter);
+    const extScorch = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0252, 0.0258, 0.010, 16),
+      new THREE.MeshStandardMaterial({ color: 0x1a1520, metalness: 0.88, roughness: 0.36 }),
+    );
+    extScorch.position.y = -0.490;
+    this.staffHilt.add(extBody, extGrip, extRing, extTsuba, extEmitter, extScorch);
     this.staffHilt.visible = false;
     this.group.add(this.staffHilt);
 
     this.blade2 = new THREE.Group();
-    this.coreMesh2 = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.013, 0.96, 6, 10).translate(0, 0.5, 0),
-      new THREE.MeshBasicMaterial({ color: 0xffffff }),
-    );
-    this.innerGlow2 = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.034, 0.97, 6, 10).translate(0, 0.5, 0),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.68, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-    this.outerGlow2 = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.074, 0.98, 6, 10).translate(0, 0.5, 0),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-    this.blade2.add(this.coreMesh2, this.innerGlow2, this.outerGlow2);
+    this.coreMesh2 = new THREE.Mesh(bladeGeos.core, bladeMats.coreMat);
+    this.innerGlow2 = new THREE.Mesh(bladeGeos.inner, bladeMats.innerMat);
+    this.outerGlow2 = new THREE.Mesh(bladeGeos.outer, bladeMats.outerMat);
+    this.throatFlare2 = new THREE.Mesh(bladeGeos.throat, bladeMats.throatMat);
+    this.coreMesh2.renderOrder = 1;
+    this.innerGlow2.renderOrder = 2;
+    this.outerGlow2.renderOrder = 3;
+    this.throatFlare2.renderOrder = 4;
+    this.blade2.add(this.coreMesh2, this.innerGlow2, this.outerGlow2, this.throatFlare2);
     this.blade2.position.y = -0.492;
     this.blade2.rotation.x = Math.PI;
     this.blade2.visible = false;
@@ -290,13 +660,14 @@ export class Saber {
     const crystal = getCrystalSpec(cfg.crystalColor);
     const finish = getMaterialFinishSpec(cfg.materialFinish);
     this.setColor(crystal.hex);
-    (this.coreMesh.material as THREE.MeshBasicMaterial).color.setHex(crystal.coreHex);
-    (this.coreMesh2.material as THREE.MeshBasicMaterial).color.setHex(crystal.coreHex);
+    this.bladeUniforms.uCoreColor.value.setHex(crystal.coreHex);
     this.staffMode = cfg.bladeConfig === 'staff';
 
+    const polishedMetal = cfg.materialFinish === 'obsidian' ? 0.80 : Math.max(0.92, Math.min(0.96, finish.metalness));
+    const polishedRough = cfg.materialFinish === 'obsidian' ? 0.38 : Math.max(0.16, Math.min(0.32, finish.roughness));
     this.staffSteelMat.color.setHex(finish.primaryHex);
-    this.staffSteelMat.metalness = finish.metalness;
-    this.staffSteelMat.roughness = finish.roughness;
+    this.staffSteelMat.metalness = polishedMetal;
+    this.staffSteelMat.roughness = polishedRough;
     this.staffAccentMat.color.setHex(finish.accentHex);
 
     // Clear previous Mace GLB clone if any
@@ -339,28 +710,61 @@ export class Saber {
     while (this.hiltRoot.children.length > 0) {
       this.hiltRoot.remove(this.hiltRoot.children[0]);
     }
+    this.kyberVentMats = [];
 
+    const pbrTex = getHiltPbrTextures();
     const fin = getMaterialFinishSpec(cfg.materialFinish);
+    const isMatte = cfg.materialFinish === 'obsidian';
     const primary = new THREE.MeshStandardMaterial({
       color: fin.primaryHex,
-      metalness: fin.metalness,
-      roughness: fin.roughness,
+      metalness: isMatte ? 0.80 : Math.max(0.92, Math.min(0.96, fin.metalness)),
+      roughness: isMatte ? 0.36 : Math.max(0.16, Math.min(0.32, fin.roughness)),
+      bumpMap: pbrTex.brushedBump,
+      bumpScale: 0.0024,
+      roughnessMap: pbrTex.brushedRough,
+      envMapIntensity: 1.55,
     });
     const accent = new THREE.MeshStandardMaterial({
       color: fin.accentHex,
-      metalness: 0.88,
-      roughness: 0.26,
+      metalness: 0.94,
+      roughness: 0.22,
+      bumpMap: pbrTex.brushedBump,
+      bumpScale: 0.0020,
+      roughnessMap: pbrTex.brushedRough,
+      envMapIntensity: 1.55,
     });
     const darkMetal = new THREE.MeshStandardMaterial({
       color: 0x1b1f28,
-      metalness: 0.72,
-      roughness: 0.42,
+      metalness: 0.84,
+      roughness: 0.34,
+      bumpMap: pbrTex.brushedBump,
+      bumpScale: 0.0022,
+      envMapIntensity: 1.35,
+    });
+    const scorchMat = new THREE.MeshStandardMaterial({
+      color: 0x1c1722,
+      metalness: 0.88,
+      roughness: 0.36,
+      bumpMap: pbrTex.brushedBump,
+      bumpScale: 0.0026,
+      envMapIntensity: 1.25,
     });
     const gripMat = new THREE.MeshStandardMaterial({
-      color: cfg.sleeve === 'leather_wrap' ? 0x3b2618 : 0x181c24,
-      metalness: cfg.sleeve === 'leather_wrap' ? 0.14 : 0.42,
-      roughness: cfg.sleeve === 'leather_wrap' ? 0.86 : 0.62,
+      color: cfg.sleeve === 'leather_wrap' ? 0x3b2618 : 0x161920,
+      metalness: cfg.sleeve === 'leather_wrap' ? 0.10 : 0.14,
+      roughness: 0.86,
+      bumpMap: pbrTex.knurlBump,
+      bumpScale: cfg.sleeve === 'leather_wrap' ? 0.0024 : 0.0052,
     });
+    const crystalHex = getCrystalSpec(cfg.crystalColor).hex;
+    const kyberVentMat = new THREE.MeshStandardMaterial({
+      color: crystalHex,
+      emissive: crystalHex,
+      emissiveIntensity: 1.45,
+      roughness: 0.2,
+      metalness: 0.1,
+    });
+    this.kyberVentMats.push(kyberVentMat);
 
     // 1) Core body shaft (Pommel at y = -0.23, Emitter tip at y = +0.070)
     const coreRadius = cfg.hiltStyle === 'whills_ancient' ? 0.0235 : cfg.hiltStyle === 'jedi_temple' ? 0.0205 : 0.022;
@@ -430,8 +834,29 @@ export class Saber {
       ring.position.y = 0.022;
       this.hiltRoot.add(em, ring);
     }
+    // Subtle darkened heat-scorch ring around the emitter mouth from plasma ignition heat
+    const scorchRing = new THREE.Mesh(
+      new THREE.CylinderGeometry(
+        cfg.emitter === 'flared' ? 0.0355 : 0.0278,
+        cfg.emitter === 'flared' ? 0.0325 : 0.0268,
+        0.009,
+        16,
+      ),
+      scorchMat,
+    );
+    scorchRing.position.y = 0.068;
+    const innerBore = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.004, 14), kyberVentMat);
+    innerBore.position.y = 0.0715;
+    this.hiltRoot.add(scorchRing, innerBore);
 
-    // 3) Switch section (y = -0.03..+0.02)
+    // 3) Switch section (y = -0.03..+0.02) + glowing internal kyber chamber vent slits!
+    for (let v = 0; v < 3; v++) {
+      const a = (v / 3) * Math.PI * 2 + 0.52;
+      const slit = new THREE.Mesh(new THREE.BoxGeometry(0.0032, 0.024, 0.0045), kyberVentMat);
+      slit.position.set(Math.cos(a) * 0.0242, -0.006, Math.sin(a) * 0.0242);
+      slit.rotation.y = -a;
+      this.hiltRoot.add(slit);
+    }
     if (cfg.switchPart === 'gold_panel') {
       const plate = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.052, 0.012), accent);
       plate.position.set(0, -0.006, 0.023);
@@ -527,10 +952,11 @@ export class Saber {
 
   setColor(color: number) {
     this.baseColorHex = color;
-    (this.innerGlow.material as THREE.MeshBasicMaterial).color.setHex(color);
-    (this.outerGlow.material as THREE.MeshBasicMaterial).color.setHex(color);
-    (this.innerGlow2.material as THREE.MeshBasicMaterial).color.setHex(color);
-    (this.outerGlow2.material as THREE.MeshBasicMaterial).color.setHex(color);
+    this.bladeUniforms.uColor.value.setHex(color);
+    for (const vm of this.kyberVentMats) {
+      vm.color.setHex(color);
+      vm.emissive.setHex(color);
+    }
     ((this.trailMesh.material as THREE.ShaderMaterial).uniforms.color.value as THREE.Color).setHex(color);
     if (this.light) this.light.color.setHex(color);
   }
@@ -561,12 +987,17 @@ export class Saber {
     this.blade.visible = this.ext > 0.01;
     this.blade2.visible = this.ext2 > 0.01;
     this.flickerT += dt * (45 + this.vaapadIntensity * 32);
+    this.shaderTime += dt;
+    const isCrimsonBled = this.activeConfig?.crystalColor === 'crimson';
+    const unstableAmt = Math.min(1, this.vaapadIntensity + this.unblockableGlow * 0.85 + (isCrimsonBled ? 0.35 : 0));
     const instability = 1 + this.vaapadIntensity * 0.9 + this.unblockableGlow * 0.6;
-    const pulse = 1 + (Math.sin(this.flickerT) * 0.04 + Math.sin(this.flickerT * 2.3) * 0.025) * instability;
+    const pulse = 1 + (Math.sin(this.flickerT) * 0.035 + Math.sin(this.flickerT * 2.3) * 0.022) * instability;
     this.blade.scale.set(pulse, this.ext * this.length, pulse);
     this.blade2.scale.set(pulse, this.ext2 * this.length, pulse);
+    this.throatFlare.visible = this.ext > 0.05;
+    this.throatFlare2.visible = this.ext2 > 0.05;
 
-    // Dynamic blade color modulation for Unblockable Heavy orange glow & Vaapad resonance shimmer
+    // Dynamic blade color & shader uniform modulation for Unblockable Heavy orange glow & Vaapad resonance shimmer
     _tmpCol.setHex(this.baseColorHex);
     if (this.vaapadIntensity > 0.04) {
       _tmpCol.lerp(_vaapadCol, this.vaapadIntensity * 0.35);
@@ -574,10 +1005,14 @@ export class Saber {
     if (this.unblockableGlow > 0.02) {
       _tmpCol.lerp(_unblockCol, Math.min(1, this.unblockableGlow * 0.88));
     }
-    (this.innerGlow.material as THREE.MeshBasicMaterial).color.copy(_tmpCol);
-    (this.outerGlow.material as THREE.MeshBasicMaterial).color.copy(_tmpCol);
-    (this.innerGlow2.material as THREE.MeshBasicMaterial).color.copy(_tmpCol);
-    (this.outerGlow2.material as THREE.MeshBasicMaterial).color.copy(_tmpCol);
+    this.bladeUniforms.uTime.value = this.shaderTime;
+    this.bladeUniforms.uColor.value.copy(_tmpCol);
+    this.bladeUniforms.uUnstable.value = unstableAmt;
+    this.bladeUniforms.uIntensity.value = Math.max(this.ext, this.ext2);
+    for (const vm of this.kyberVentMats) {
+      vm.emissive.copy(_tmpCol);
+      vm.emissiveIntensity = 0.65 + this.ext * 1.65 + Math.sin(this.shaderTime * 14) * 0.15;
+    }
     ((this.trailMesh.material as THREE.ShaderMaterial).uniforms.color.value as THREE.Color).copy(_tmpCol);
     if (this.light) {
       this.light.color.copy(_tmpCol);

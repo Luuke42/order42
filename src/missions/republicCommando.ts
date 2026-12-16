@@ -5,6 +5,7 @@ import type { Game } from '../game';
 import { PAD } from '../core/input';
 import { assetUrl } from '../core/assetUrl';
 import { distPointSeg3 } from '../core/math';
+import { protectCustomShaderMaterial } from '../entities/fotgModels';
 
 export type RcAttachmentId = 'blaster' | 'sniper' | 'anti_armor';
 export type RcSquadOrder = 'form_up' | 'search_destroy';
@@ -87,7 +88,8 @@ type RcAssetKey =
   | 'b1_blaster'
   | 'b2_droid'
   | 'geonosian_zombie'
-  | 'rc_laat_crash';
+  | 'rc_laat_crash'
+  | 'dc17m';
 
 const RC_ASSET_PATHS: Record<RcAssetKey, string> = {
   delta_boss: 'assets/rc/delta_boss.glb',
@@ -99,6 +101,7 @@ const RC_ASSET_PATHS: Record<RcAssetKey, string> = {
   b2_droid: 'assets/rc/b2_droid.glb',
   geonosian_zombie: 'assets/rc/geonosian_zombie.glb',
   rc_laat_crash: 'assets/rc/rc_laat_crash.glb',
+  dc17m: 'assets/rc/dc17m.glb',
 };
 
 const rcAssetCache: Partial<Record<RcAssetKey, RcModelEntry>> = {};
@@ -156,6 +159,212 @@ function normalizeLoadedModel(
   return { scene: wrapper, hasSkinned };
 }
 
+function normalizeDc17mModel(raw: THREE.Object3D): RcModelEntry {
+  raw.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const m of mats) {
+      const sm = m as THREE.MeshStandardMaterial;
+      if (sm && sm.isMeshStandardMaterial) {
+        sm.metalness = Math.max(0.76, sm.metalness || 0.78);
+        sm.roughness = Math.min(0.38, Math.max(0.18, sm.roughness || 0.28));
+        sm.envMapIntensity = Math.max(1.55, sm.envMapIntensity || 1.55);
+        sm.needsUpdate = true;
+      }
+    }
+  });
+  // dc17m.glb is ~0.82m long, centered at (0,0,0), +Y up, barrel pointing +Z, buttstock at -Z.
+  // Rotate PI around Y so the muzzle points away from the FPS camera down -Z!
+  raw.rotation.y = Math.PI;
+  raw.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(raw);
+  const size = box.getSize(new THREE.Vector3());
+  const lenZ = Math.max(0.05, size.z);
+  const scale = 0.78 / lenZ;
+  raw.scale.multiplyScalar(scale);
+  raw.updateMatrixWorld(true);
+  const sBox = new THREE.Box3().setFromObject(raw);
+  const sCenter = sBox.getCenter(new THREE.Vector3());
+  if (Number.isFinite(sCenter.x)) {
+    raw.position.sub(sCenter);
+  }
+  const wrapper = new THREE.Group();
+  wrapper.add(raw);
+  wrapper.updateMatrixWorld(true);
+  return { scene: wrapper, hasSkinned: false };
+}
+
+/**
+ * World-space tri-planar procedural Geonosian sedimentary rock & cave shader:
+ * - Stratified terracotta/ochre limestone bands warped by 3D procedural noise
+ * - Deep dark rock crevices/cracks with screen-space derivative bump normals
+ * - Micro-grain mineral roughness + damp resinous sheen catching the helmet flashlight
+ * - Warm molten subsurface rim bounce near Foundry Bridge & Zone 4 Core Conduits (zero extra lights!)
+ */
+function createGeonosisRockMaterial(
+  baseHex: number,
+  darkHex: number,
+  strataScale = 1.0,
+  wetness = 0.45,
+): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    color: baseHex,
+    roughness: 0.88,
+    metalness: 0.08,
+  });
+  const baseCol = new THREE.Color(baseHex);
+  const darkCol = new THREE.Color(darkHex);
+  const key = `eo42-geo-cave-rock-v1-${baseHex.toString(16)}-${strataScale.toFixed(2)}-${wetness.toFixed(2)}`;
+  mat.customProgramCacheKey = () => key;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uGeoBaseCol = { value: baseCol };
+    shader.uniforms.uGeoDarkCol = { value: darkCol };
+    shader.uniforms.uGeoStrataScale = { value: strataScale };
+    shader.uniforms.uGeoWetness = { value: wetness };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vGeoWorldPos;
+        varying vec3 vGeoWorldNorm;`,
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+        vec4 geoWp = modelMatrix * vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          geoWp = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+        #endif
+        vGeoWorldPos = geoWp.xyz;
+        mat3 geoNormMat = mat3(modelMatrix);
+        #ifdef USE_INSTANCING
+          geoNormMat = geoNormMat * mat3(instanceMatrix);
+        #endif
+        vGeoWorldNorm = normalize(geoNormMat * objectNormal);`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform vec3 uGeoBaseCol;
+        uniform vec3 uGeoDarkCol;
+        uniform float uGeoStrataScale;
+        uniform float uGeoWetness;
+        varying vec3 vGeoWorldPos;
+        varying vec3 vGeoWorldNorm;
+
+        float geoHash3(vec3 p) {
+          p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+          p += dot(p, p.yxz + 33.33);
+          return fract((p.x + p.y) * p.z);
+        }
+
+        float geoNoise3(vec3 p) {
+          vec3 i = floor(p);
+          vec3 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(mix(geoHash3(i), geoHash3(i + vec3(1.0, 0.0, 0.0)), f.x),
+                mix(geoHash3(i + vec3(0.0, 1.0, 0.0)), geoHash3(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+            mix(mix(geoHash3(i + vec3(0.0, 0.0, 1.0)), geoHash3(i + vec3(1.0, 0.0, 1.0)), f.x),
+                mix(geoHash3(i + vec3(0.0, 1.0, 1.0)), geoHash3(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
+            f.z
+          );
+        }
+
+        float geoFbm(vec3 p) {
+          float s = 0.0;
+          s += 0.54 * geoNoise3(p);
+          s += 0.30 * geoNoise3(p * 2.13 + vec3(7.1, 3.4, 5.2));
+          s += 0.16 * geoNoise3(p * 4.47 + vec3(2.3, 9.7, 1.8));
+          return s;
+        }`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        vec3 geoP = vGeoWorldPos * (0.28 * uGeoStrataScale);
+        float geoWarp = geoFbm(geoP * 0.85);
+        float geoFine = geoNoise3(vGeoWorldPos * 2.15 + vec3(geoWarp * 2.2));
+        // Sedimentary terracotta/ochre limestone strata
+        float strataCoord = vGeoWorldPos.y * (1.35 * uGeoStrataScale) + geoWarp * 3.1 + sin(vGeoWorldPos.z * 0.14) * 0.9;
+        float strataBand = 0.5 + 0.5 * sin(strataCoord * 3.14159);
+        float strataSharp = smoothstep(0.18, 0.84, strataBand);
+        // Deep dark rock crevices/cracks via ridged tri-planar noise
+        float ridgeA = abs(geoNoise3(geoP * 2.4 + vec3(geoWarp * 1.4)) - 0.5) * 2.0;
+        float ridgeB = abs(geoNoise3(geoP * 5.1 + vec3(4.2, 1.7, 8.9)) - 0.5) * 2.0;
+        float crevice = smoothstep(0.05, 0.28, min(ridgeA, ridgeB * 1.18));
+        // Terracotta / ochre / burnt sienna palette variation
+        vec3 ochreTint = vec3(0.46, 0.23, 0.12);
+        vec3 siennaTint = vec3(0.28, 0.12, 0.08);
+        vec3 rockCol = mix(uGeoDarkCol, uGeoBaseCol, 0.35 + 0.65 * strataSharp);
+        rockCol = mix(rockCol, ochreTint, smoothstep(0.55, 0.92, geoWarp) * 0.42);
+        rockCol = mix(rockCol, siennaTint, smoothstep(0.20, 0.58, geoFine) * 0.28);
+        // Darken deep cracks and add subtle mineral speckle
+        rockCol *= mix(0.28, 1.0, crevice) * (0.86 + 0.28 * geoFine);
+        // Subtle damp resinous mineral veins along lower cavern walls & crevices
+        float dampMask = clamp((1.0 - crevice) * 0.65 + smoothstep(0.62, 0.86, geoWarp) * smoothstep(7.5, 0.4, vGeoWorldPos.y) * 0.55, 0.0, 1.0) * uGeoWetness;
+        diffuseColor.rgb = rockCol * mix(1.0, 0.72, dampMask);
+        float geoBumpH = strataSharp * 0.42 + crevice * 0.38 + geoFine * 0.20;`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        float rockRough = mix(0.94, 0.70, strataSharp * 0.5 + geoFine * 0.5);
+        rockRough = mix(rockRough, 0.26, dampMask * 0.82);
+        roughnessFactor = clamp(rockRough, 0.22, 0.97);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        vec3 geoDpDx = dFdx(vViewPosition);
+        vec3 geoDpDy = dFdy(vViewPosition);
+        float geoDhDx = clamp(dFdx(geoBumpH), -0.14, 0.14);
+        float geoDhDy = clamp(dFdy(geoBumpH), -0.14, 0.14);
+        vec3 geoR1 = cross(geoDpDy, normal);
+        vec3 geoR2 = cross(normal, geoDpDx);
+        float geoDet = dot(geoDpDx, geoR1);
+        vec3 geoGrad = sign(geoDet) * (geoDhDx * geoR1 + geoDhDy * geoR2);
+        normal = normalize(abs(geoDet) * normal - geoGrad * 0.34);`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        // Warm molten subsurface rim glow near Foundry Bridge magma abyss & Zone 4 Core Conduits
+        float foundryZone = smoothstep(-116.0, -138.0, vGeoWorldPos.z);
+        float conduitBoost = smoothstep(-184.0, -206.0, vGeoWorldPos.z);
+        float lowWarmth = smoothstep(14.0, -2.0, vGeoWorldPos.y);
+        float rimNdv = clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);
+        float rimGlow = pow(1.0 - rimNdv, 2.4);
+        float heatAmt = (foundryZone * 0.24 + conduitBoost * 0.22) * (0.35 + 0.65 * lowWarmth);
+        totalEmissiveRadiance += vec3(1.0, 0.32, 0.08) * heatAmt * (0.28 + 0.85 * rimGlow) * (0.65 + 0.35 * crevice);`,
+      );
+  };
+  protectCustomShaderMaterial(mat);
+  mat.needsUpdate = true;
+  return mat;
+}
+
+function createSoftRadialSpriteTex(innerRgba: string, midRgba: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0.0, innerRgba);
+  g.addColorStop(0.42, midRgba);
+  g.addColorStop(1.0, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
 function cloneEntry(entry: RcModelEntry | undefined): THREE.Object3D | null {
   if (!entry) return null;
   const cloned = entry.hasSkinned ? SkeletonUtils.clone(entry.scene) : entry.scene.clone(true);
@@ -196,6 +405,8 @@ interface EnemyUnit {
   deathT: number;
   screechCd: number;
   walkPhase: number;
+  fireAnimT: number;
+  lastShotRocket: boolean;
 }
 
 interface SquadMate {
@@ -309,12 +520,28 @@ export class RepublicCommandoMission {
   worldGroup = new THREE.Group();
   private viewmodelGroup = new THREE.Group();
   private vmGunRoot = new THREE.Group();
+  private vmProceduralBase = new THREE.Group();
+  private vmGlbBase = new THREE.Group();
+  private vmGlbMounted = false;
   private vmBarrelBlaster = new THREE.Group();
+  private vmBarrelBlasterProc = new THREE.Group();
   private vmBarrelSniper = new THREE.Group();
   private vmBarrelAntiArmor = new THREE.Group();
   private vmAmmoStrip!: THREE.Mesh;
-  private vmMuzzleFlash!: THREE.Mesh;
+  private vmAmmoScreen!: THREE.Mesh;
+  private vmAmmoCanvas: HTMLCanvasElement | null = null;
+  private vmAmmoCtx: CanvasRenderingContext2D | null = null;
+  private vmAmmoTex: THREE.CanvasTexture | null = null;
+  private vmAmmoLastKey = '';
+  private vmMuzzleFlash!: THREE.Group;
   private vmBladeGroup = new THREE.Group();
+  private vmFlashlightCone!: THREE.Mesh;
+  private caveDustPoints: THREE.Points | null = null;
+  private caveDustPos: Float32Array | null = null;
+  private caveDustBase: Float32Array | null = null;
+  private mistPlanes: THREE.Mesh[] = [];
+  private heatVentGlows: THREE.Mesh[] = [];
+  private resinCocoons: THREE.Mesh[] = [];
 
   // Persistent lights (mounted ONCE in scene, NEVER toggled .visible, only modulate .intensity!)
   private flashlight = new THREE.SpotLight(0xcbeeff, 0, 56, Math.PI * 0.25, 0.52, 1.3);
@@ -459,7 +686,7 @@ export class RepublicCommandoMission {
     this.buildViewmodel();
   }
 
-  /** Preload all 9 Republic Commando GLB models via assetUrl(...) and normalize bounds once. */
+  /** Preload all 10 Republic Commando GLB models (including dc17m.glb) via assetUrl(...) and normalize bounds once. */
   async ensureAssetsReady(): Promise<void> {
     if (rcLoadPromise) return rcLoadPromise;
     const loader = new GLTFLoader();
@@ -473,18 +700,44 @@ export class RepublicCommandoMission {
       { key: 'b2_droid', height: 2.03 },
       { key: 'geonosian_zombie', height: 1.85 },
       { key: 'rc_laat_crash', height: 5.5 },
+      { key: 'dc17m', height: 0.78 },
     ];
     rcLoadPromise = Promise.all(
       specs.map(async (sp) => {
         if (rcAssetCache[sp.key]) return;
         try {
           const gltf = await loader.loadAsync(assetUrl(RC_ASSET_PATHS[sp.key]));
-          rcAssetCache[sp.key] = normalizeLoadedModel(gltf.scene, sp.height, sp.axis ?? 'y', sp.yaw ?? 0);
+          if (sp.key === 'dc17m') {
+            rcAssetCache.dc17m = normalizeDc17mModel(gltf.scene);
+            this.mountDc17mViewmodel();
+          } else {
+            const entry = normalizeLoadedModel(gltf.scene, sp.height, sp.axis ?? 'y', sp.yaw ?? 0);
+            if (sp.key === 'b2_droid') {
+              // Boost metallic Juggernaut armor sheen on the 15.8k-tri b2_droid.glb!
+              entry.scene.traverse((obj) => {
+                const mesh = obj as THREE.Mesh;
+                if (!mesh.isMesh) return;
+                const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+                for (const m of mats) {
+                  const sm = m as THREE.MeshStandardMaterial;
+                  if (sm && sm.isMeshStandardMaterial) {
+                    sm.metalness = Math.max(0.76, sm.metalness || 0.76);
+                    sm.roughness = Math.min(0.36, Math.max(0.18, sm.roughness || 0.30));
+                    sm.envMapIntensity = Math.max(1.45, sm.envMapIntensity || 1.45);
+                    sm.needsUpdate = true;
+                  }
+                }
+              });
+            }
+            rcAssetCache[sp.key] = entry;
+          }
         } catch (err) {
           console.warn(`RC asset fallback (${sp.key}):`, err);
         }
       }),
-    ).then(() => {});
+    ).then(() => {
+      this.mountDc17mViewmodel();
+    });
     await rcLoadPromise;
   }
 
@@ -593,12 +846,18 @@ export class RepublicCommandoMission {
     this.prevSunIntensity = this.game.world.sun.intensity;
     this.prevHemiIntensity = this.game.world.hemi.intensity;
 
-    this.game.scene.background = new THREE.Color(0x050304);
-    this.game.scene.fog = new THREE.FogExp2(0x0a0505, 0.022);
+    this.game.scene.background = new THREE.Color(0x060303);
+    this.game.scene.fog = new THREE.FogExp2(0x100705, 0.021);
     this.game.world.sun.intensity = 0.14;
-    this.game.world.hemi.intensity = 0.28;
-    this.game.world.hemi.color.setHex(0x4a5c74);
-    this.game.world.hemi.groundColor.setHex(0x28120c);
+    this.game.world.hemi.intensity = 0.30;
+    this.game.world.hemi.color.setHex(0x52647c);
+    this.game.world.hemi.groundColor.setHex(0x34160c);
+
+    // Enable atmospheric subterranean cave echo reverb!
+    this.game.audio.setEnvironmentReverb(0.44);
+
+    // Ensure real dc17m.glb viewmodel mounts as soon as cached/loaded
+    this.mountDc17mViewmodel();
 
     // Rebuild cavern, Delta Squad, enemies, blast door, conduits & Queen cliffhanger
     this.rebuildWorld();
@@ -618,6 +877,9 @@ export class RepublicCommandoMission {
     this.worldGroup.visible = false;
     this.viewmodelGroup.visible = false;
     this.clearEntities();
+
+    // Disable subterranean cave reverb cleanly on exit
+    this.game.audio.setEnvironmentReverb(0);
 
     // Turn off persistent lights via intensity = 0 (never toggle .visible)
     this.flashlight.intensity = 0;
@@ -648,6 +910,12 @@ export class RepublicCommandoMission {
     this.conduits = [];
     this.ammoCrates = [];
     this.eggSacs = [];
+    this.resinCocoons = [];
+    this.mistPlanes = [];
+    this.heatVentGlows = [];
+    this.caveDustPoints = null;
+    this.caveDustPos = null;
+    this.caveDustBase = null;
     this.queenEyes = [];
     this.swarmEyes = [];
     this.laatMesh = null;
@@ -665,16 +933,16 @@ export class RepublicCommandoMission {
     this.shakeT = Math.max(this.shakeT, dur);
   }
 
-  // ------------------------------------------------------------------ 3D DC-17m Viewmodel
+  // ------------------------------------------------------------------ 3D DC-17m Viewmodel (real dc17m.glb + modular attachments + volumetric flashlight cone)
   private buildViewmodel(): void {
-    const gunMetal = new THREE.MeshStandardMaterial({ color: 0x262c34, roughness: 0.42, metalness: 0.78 });
-    const darkSteel = new THREE.MeshStandardMaterial({ color: 0x151920, roughness: 0.55, metalness: 0.65 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x627080, roughness: 0.35, metalness: 0.82 });
+    const gunMetal = new THREE.MeshStandardMaterial({ color: 0x262c34, roughness: 0.36, metalness: 0.84 });
+    const darkSteel = new THREE.MeshStandardMaterial({ color: 0x151920, roughness: 0.48, metalness: 0.72 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x707e90, roughness: 0.28, metalness: 0.88 });
     const gripMat = new THREE.MeshStandardMaterial({ color: 0x121418, roughness: 0.85, metalness: 0.15 });
     const cyanGlow = new THREE.MeshBasicMaterial({ color: 0x56eeff });
     const amberGlow = new THREE.MeshBasicMaterial({ color: 0xffa638 });
 
-    // Main DC-17m compact boxy commando receiver
+    // Procedural fallback receiver (hidden automatically once real dc17m.glb loads!)
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.11, 0.44), gunMetal);
     body.position.set(0, 0, -0.06);
     const upperRail = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.032, 0.40), trimMat);
@@ -684,71 +952,155 @@ export class RepublicCommandoMission {
     lowerGrip.rotation.x = 0.24;
     const stock = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.095, 0.18), darkSteel);
     stock.position.set(0, -0.015, 0.22);
-
-    // Side ammo cartridge & glowing cyan telemetry strip
     const sideMag = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.064, 0.14), darkSteel);
     sideMag.position.set(-0.058, 0.005, -0.02);
-    this.vmAmmoStrip = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.012, 0.14), cyanGlow);
-    this.vmAmmoStrip.position.set(0, 0.088, 0.04);
-
-    // Rear holographic iron sight posts
     const sightL = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.028, 0.014), trimMat);
     sightL.position.set(-0.022, 0.095, 0.10);
     const sightR = sightL.clone();
     sightR.position.x = 0.022;
     const sightDot = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.006, 0.006), cyanGlow);
     sightDot.position.set(0, 0.098, -0.22);
+    this.vmProceduralBase.add(body, upperRail, lowerGrip, stock, sideMag, sightL, sightR, sightDot);
 
-    this.vmGunRoot.add(body, upperRail, lowerGrip, stock, sideMag, this.vmAmmoStrip, sightL, sightR, sightDot);
+    // Real dc17m.glb container (hidden until loaded)
+    this.vmGlbBase.visible = false;
 
-    // Attachment 1: Rapid Blaster Shroud
+    // Glowing cyan receiver ammo telemetry strip + digital numeric readout mounted on top rear receiver
+    this.vmAmmoStrip = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.009, 0.11), cyanGlow);
+    this.vmAmmoStrip.position.set(0, 0.088, 0.04);
+
+    const ammoCanvas = document.createElement('canvas');
+    ammoCanvas.width = 96;
+    ammoCanvas.height = 48;
+    this.vmAmmoCanvas = ammoCanvas;
+    this.vmAmmoCtx = ammoCanvas.getContext('2d');
+    this.vmAmmoTex = new THREE.CanvasTexture(ammoCanvas);
+    this.vmAmmoTex.colorSpace = THREE.SRGBColorSpace;
+    const screenMat = new THREE.MeshBasicMaterial({
+      map: this.vmAmmoTex,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.vmAmmoScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.052, 0.026), screenMat);
+    this.vmAmmoScreen.position.set(0, 0.108, 0.125);
+    this.vmAmmoScreen.rotation.x = -0.22;
+
+    this.vmGunRoot.add(this.vmProceduralBase, this.vmGlbBase, this.vmAmmoStrip, this.vmAmmoScreen);
+
+    // Attachment 1: Rapid Blaster Shroud (procedural shroud hides once real dc17m.glb loads; glowing barrel ring stays!)
     const bShroud = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.072, 0.18), darkSteel);
     bShroud.position.set(0, 0.008, -0.35);
     const bMuzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.11, 8).rotateX(Math.PI / 2), trimMat);
     bMuzzle.position.set(0, 0.014, -0.46);
-    const bCore = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.08, 6).rotateX(Math.PI / 2), cyanGlow);
-    bCore.position.set(0, 0.014, -0.49);
-    this.vmBarrelBlaster.add(bShroud, bMuzzle, bCore);
+    this.vmBarrelBlasterProc.add(bShroud, bMuzzle);
+    const bCore = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.05, 8).rotateX(Math.PI / 2), cyanGlow);
+    bCore.position.set(0, 0.016, -0.41);
+    const bGlowRing = new THREE.Mesh(new THREE.TorusGeometry(0.016, 0.0028, 6, 14), cyanGlow);
+    bGlowRing.position.set(0, 0.016, -0.39);
+    this.vmBarrelBlaster.add(this.vmBarrelBlasterProc, bCore, bGlowRing);
 
-    // Attachment 2: Precision Sniper Barrel & Scope
-    const sRail = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.056, 0.44), darkSteel);
-    sRail.position.set(0, 0.012, -0.46);
-    const sTube = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.017, 0.56, 8).rotateX(Math.PI / 2), trimMat);
-    sTube.position.set(0, 0.024, -0.54);
-    const sScope = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.22, 10).rotateX(Math.PI / 2), darkSteel);
-    sScope.position.set(0, 0.105, -0.14);
-    const sLens = new THREE.Mesh(new THREE.CircleGeometry(0.019, 10), cyanGlow);
-    sLens.position.set(0, 0.105, -0.029);
-    const sFin = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.018, 0.34), cyanGlow);
-    sFin.position.set(0, 0.048, -0.52);
-    this.vmBarrelSniper.add(sRail, sTube, sScope, sLens, sFin);
+    // Attachment 2: Precision Sniper Barrel Extension & Holographic Scope
+    const sRail = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.046, 0.34), darkSteel);
+    sRail.position.set(0, 0.016, -0.50);
+    const sTube = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.016, 0.44, 10).rotateX(Math.PI / 2), trimMat);
+    sTube.position.set(0, 0.024, -0.57);
+    const sScope = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.023, 0.22, 12).rotateX(Math.PI / 2), darkSteel);
+    sScope.position.set(0, 0.118, -0.10);
+    const sMount = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.032, 0.09), trimMat);
+    sMount.position.set(0, 0.094, -0.10);
+    const sLens = new THREE.Mesh(new THREE.CircleGeometry(0.017, 12), cyanGlow);
+    sLens.position.set(0, 0.118, 0.012);
+    const sFin = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.014, 0.32), cyanGlow);
+    sFin.position.set(0, 0.046, -0.54);
+    this.vmBarrelSniper.add(sRail, sTube, sScope, sMount, sLens, sFin);
 
-    // Attachment 3: Heavy Anti-Armor Concussion Launcher
-    const aaDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.056, 0.28, 10).rotateX(Math.PI / 2), darkSteel);
-    aaDrum.position.set(0, -0.01, -0.38);
-    const aaCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.04, 10).rotateX(Math.PI / 2), trimMat);
-    aaCollar.position.set(0, -0.01, -0.49);
-    const aaRing = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.054, 0.018, 10).rotateX(Math.PI / 2), amberGlow);
-    aaRing.position.set(0, -0.01, -0.36);
-    this.vmBarrelAntiArmor.add(aaDrum, aaCollar, aaRing);
+    // Attachment 3: Heavy Anti-Armor Concussion Launcher Tube
+    const aaDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.052, 0.28, 12).rotateX(Math.PI / 2), darkSteel);
+    aaDrum.position.set(0, 0.006, -0.41);
+    const aaCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.038, 12).rotateX(Math.PI / 2), trimMat);
+    aaCollar.position.set(0, 0.006, -0.53);
+    const aaRing = new THREE.Mesh(new THREE.CylinderGeometry(0.050, 0.050, 0.016, 12).rotateX(Math.PI / 2), amberGlow);
+    aaRing.position.set(0, 0.006, -0.39);
+    const aaMuzzleGlow = new THREE.Mesh(new THREE.CircleGeometry(0.036, 12), amberGlow);
+    aaMuzzleGlow.position.set(0, 0.006, -0.551);
+    aaMuzzleGlow.rotation.y = Math.PI;
+    this.vmBarrelAntiArmor.add(aaDrum, aaCollar, aaRing, aaMuzzleGlow);
 
     this.vmGunRoot.add(this.vmBarrelBlaster, this.vmBarrelSniper, this.vmBarrelAntiArmor);
 
-    // Additive muzzle flash star
+    // Layered additive plasma muzzle flash star
     const mfMat = new THREE.MeshBasicMaterial({
       color: 0x8ef6ff,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const mfCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.98,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    this.vmMuzzleFlash = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), mfMat);
-    this.vmMuzzleFlash.position.set(0, 0.016, -0.56);
+    this.vmMuzzleFlash = new THREE.Group();
+    const mfStar = new THREE.Mesh(new THREE.OctahedronGeometry(0.068, 0), mfMat);
+    const mfFinA = new THREE.Mesh(new THREE.PlaneGeometry(0.20, 0.045), mfMat);
+    const mfFinB = new THREE.Mesh(new THREE.PlaneGeometry(0.045, 0.20), mfMat);
+    const mfCore = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), mfCoreMat);
+    this.vmMuzzleFlash.add(mfStar, mfFinA, mfFinB, mfCore);
+    this.vmMuzzleFlash.position.set(0, 0.018, -0.45);
     this.vmMuzzleFlash.visible = false;
     this.vmGunRoot.add(this.vmMuzzleFlash);
 
+    // Volumetric Helmet/Rifle Flashlight Dust Cone (Fresnel edge-faded additive shaft, zero extra lights!)
+    const coneGeo = new THREE.CylinderGeometry(0.08, 2.35, 13.5, 20, 1, true);
+    coneGeo.rotateX(Math.PI * 0.5);
+    coneGeo.translate(0, 0, -6.95);
+    const coneMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(0x9ee0ff) },
+        uOpacity: { value: 0.095 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vNormalV;
+        varying vec3 vViewDir;
+        void main() {
+          vUv = uv;
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vNormalV = normalize(normalMatrix * normal);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        varying vec3 vNormalV;
+        varying vec3 vViewDir;
+        void main() {
+          float axial = smoothstep(0.0, 0.14, vUv.y) * pow(1.0 - vUv.y, 1.85);
+          float edge = pow(abs(dot(normalize(vNormalV), normalize(vViewDir))), 1.75);
+          float a = axial * edge * uOpacity;
+          gl_FragColor = vec4(uColor, a);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    this.vmFlashlightCone = new THREE.Mesh(coneGeo, coneMat);
+    this.vmFlashlightCone.position.set(0.08, -0.06, -0.25);
+    this.vmFlashlightCone.renderOrder = 4;
+
     // Left Katarn armor gauntlet + glowing cyan Wrist Vibroblade for brutal melee lunge
-    const armorWhite = new THREE.MeshStandardMaterial({ color: 0xc2ccd6, roughness: 0.38, metalness: 0.55 });
+    const armorWhite = new THREE.MeshStandardMaterial({ color: 0xc2ccd6, roughness: 0.36, metalness: 0.58 });
     const armorOrange = new THREE.MeshStandardMaterial({ color: 0xd96a22, roughness: 0.42, metalness: 0.35 });
     const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.085, 0.28), armorWhite);
     forearm.position.set(0, 0, 0.06);
@@ -761,33 +1113,127 @@ export class RepublicCommandoMission {
     this.vmBladeGroup.add(forearm, stripe, blade, bladeEdge);
     this.vmBladeGroup.visible = false;
 
-    this.viewmodelGroup.add(this.vmGunRoot, this.vmBladeGroup);
+    this.viewmodelGroup.add(this.vmGunRoot, this.vmBladeGroup, this.vmFlashlightCone);
     this.syncViewmodelAttachment();
+    this.mountDc17mViewmodel();
+  }
+
+  /** Replace the procedural box receiver with the real dc17m.glb once loaded, aligning muzzle & receiver telemetry cleanly. */
+  private mountDc17mViewmodel(): void {
+    if (this.vmGlbMounted) return;
+    const entry = rcAssetCache.dc17m;
+    if (!entry) return;
+    const gun = cloneEntry(entry);
+    if (!gun) return;
+    this.vmGlbBase.clear();
+    this.vmGlbBase.add(gun);
+    this.vmGlbBase.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(this.vmGlbBase);
+    const muzzleZ = Number.isFinite(b.min.z) ? b.min.z : -0.39;
+    const topY = Number.isFinite(b.max.y) ? b.max.y : 0.088;
+
+    // Align glowing cyan digital ammo display right on the top rear receiver of dc17m.glb
+    this.vmAmmoStrip.position.set(0, topY + 0.006, 0.04);
+    this.vmAmmoScreen.position.set(0, topY + 0.026, 0.13);
+
+    // Align sniper extension & anti-armor launcher tube seamlessly onto dc17m.glb barrel
+    this.vmBarrelSniper.position.set(0, 0.004, muzzleZ + 0.37);
+    this.vmBarrelAntiArmor.position.set(0, -0.004, muzzleZ + 0.37);
+    this.vmBarrelBlasterProc.visible = false;
+    this.vmProceduralBase.visible = false;
+    this.vmGlbBase.visible = true;
+    this.vmGlbMounted = true;
+    this.syncViewmodelAttachment();
+  }
+
+  private updateAmmoCounterDisplay(): void {
+    if (!this.vmAmmoCtx || !this.vmAmmoTex || !this.vmAmmoCanvas) return;
+    const st = this.ammoState[this.attachment];
+    const spec = ATTACHMENT_SPECS[this.attachment];
+    const key = `${this.attachment}:${st.mag}:${this.reloadT > 0 ? 1 : 0}`;
+    if (key === this.vmAmmoLastKey) return;
+    this.vmAmmoLastKey = key;
+
+    const ctx = this.vmAmmoCtx;
+    const w = this.vmAmmoCanvas.width;
+    const h = this.vmAmmoCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const frac = st.mag / Math.max(1, spec.mag);
+    const accent = frac < 0.25 ? '#ff4a38' : this.attachment === 'anti_armor' ? '#ffb63c' : '#58f2ff';
+    ctx.fillStyle = 'rgba(4, 18, 28, 0.88)';
+    ctx.fillRect(2, 2, w - 4, h - 4);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(3, 3, w - 6, h - 6);
+
+    ctx.fillStyle = accent;
+    ctx.font = 'bold 24px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const txt = this.reloadT > 0 ? 'RLD' : String(st.mag).padStart(2, '0');
+    ctx.fillText(txt, w * 0.5, h * 0.44);
+
+    // Bottom charge bar
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.fillRect(10, h - 11, w - 20, 5);
+    ctx.fillStyle = accent;
+    ctx.fillRect(10, h - 11, Math.max(2, (w - 20) * frac), 5);
+    this.vmAmmoTex.needsUpdate = true;
   }
 
   private syncViewmodelAttachment(): void {
     this.vmBarrelBlaster.visible = this.attachment === 'blaster';
     this.vmBarrelSniper.visible = this.attachment === 'sniper';
     this.vmBarrelAntiArmor.visible = this.attachment === 'anti_armor';
+    // Keep muzzle flash aligned to the active barrel tip!
+    const tipZ =
+      this.attachment === 'sniper'
+        ? (this.vmGlbMounted ? -0.82 : -0.84)
+        : this.attachment === 'anti_armor'
+          ? (this.vmGlbMounted ? -0.58 : -0.56)
+          : (this.vmGlbMounted ? -0.44 : -0.54);
+    this.vmMuzzleFlash.position.set(0, this.attachment === 'sniper' ? 0.024 : 0.014, tipZ);
+    const mfColor = this.attachment === 'anti_armor' ? 0xffa83c : 0x8ef6ff;
+    this.vmMuzzleFlash.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && m.material instanceof THREE.MeshBasicMaterial && m.material.color.getHex() !== 0xffffff) {
+        m.material.color.setHex(mfColor);
+      }
+    });
   }
 
-  // ------------------------------------------------------------------ Dark Geonosian Cavern Builder
+  // ------------------------------------------------------------------ Atmospheric Geonosis Stalgasin Hive Cavern Builder
   private rebuildWorld(): void {
     this.clearEntities();
-    this.worldBuiltWithModels = Object.keys(rcAssetCache).length >= 9;
+    this.worldBuiltWithModels = Object.keys(rcAssetCache).length >= 10;
 
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x3b241c, roughness: 0.92, metalness: 0.08 });
-    const darkRockMat = new THREE.MeshStandardMaterial({ color: 0x241612, roughness: 0.95, metalness: 0.06 });
-    const floorMat = new THREE.MeshStandardMaterial({ color: 0x2f1d17, roughness: 0.90, metalness: 0.10 });
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0x2a313a, roughness: 0.52, metalness: 0.72 });
-    const hazardMat = new THREE.MeshStandardMaterial({ color: 0x70341a, roughness: 0.65, metalness: 0.4 });
-    const magmaMat = new THREE.MeshBasicMaterial({ color: 0xff3c14 });
+    // World-space tri-planar Geonosian limestone & sedimentary cave rock materials
+    const rockMat = createGeonosisRockMaterial(0x5a3220, 0x26140e, 1.0, 0.52);
+    const darkRockMat = createGeonosisRockMaterial(0x3a2016, 0x180c08, 1.25, 0.38);
+    const floorMat = createGeonosisRockMaterial(0x47281a, 0x1e100b, 0.85, 0.62);
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x2c343e, roughness: 0.44, metalness: 0.78 });
+    const hazardMat = new THREE.MeshStandardMaterial({ color: 0x7c3a1a, roughness: 0.58, metalness: 0.45 });
+    const magmaMat = new THREE.MeshBasicMaterial({ color: 0xff4214 });
+    const honeyMat = createGeonosisRockMaterial(0x6e3a20, 0x2e150b, 1.6, 0.68);
+    const cavityMat = new THREE.MeshStandardMaterial({ color: 0x120806, roughness: 0.96, metalness: 0.04 });
+    const resinMat = new THREE.MeshStandardMaterial({
+      color: 0xff8c28,
+      emissive: 0xff5a12,
+      emissiveIntensity: 1.35,
+      roughness: 0.24,
+      metalness: 0.08,
+      transparent: true,
+      opacity: 0.82,
+    });
     const eggMat = new THREE.MeshStandardMaterial({
-      color: 0x2c6e34,
-      emissive: 0x24c848,
-      emissiveIntensity: 0.85,
-      roughness: 0.45,
-      metalness: 0.1,
+      color: 0xd97824,
+      emissive: 0xff6e18,
+      emissiveIntensity: 1.15,
+      roughness: 0.28,
+      metalness: 0.06,
+      transparent: true,
+      opacity: 0.86,
     });
     const flareMat = new THREE.MeshBasicMaterial({ color: 0xffaa3c });
 
@@ -874,25 +1320,240 @@ export class RepublicCommandoMission {
     abyssMagma.position.set(0, -14, -260);
     this.worldGroup.add(abyssMagma);
 
-    // Organic cavern rock ribs, stalactites, and magma fissures along entire tunnel
-    const ribGeo = new THREE.TorusGeometry(9.6, 1.35, 6, 12, Math.PI);
-    for (let rz = -10; rz >= -120; rz -= 14) {
-      const rib = new THREE.Mesh(ribGeo, darkRockMat);
-      rib.position.set(0, rz < -50 ? 2.2 : 4.8, rz);
-      rib.scale.set(rz < -50 ? 0.95 : 1.25, rz < -50 ? 0.82 : 1.05, 1.0);
-      this.worldGroup.add(rib);
+    // ---- Sculpted Organic Cavern Setpieces (Low Draw-Call InstancedMesh, ZERO Dynamic Lights!) ----
+    const dummy = new THREE.Object3D();
+
+    // 1. Vaulted jagged rock ribs & organic cave arches breaking up tunnel silhouettes
+    const ribGeo = new THREE.TorusGeometry(9.6, 1.45, 7, 16, Math.PI);
+    const ribZs: number[] = [];
+    for (let rz = -6; rz >= -122; rz -= 11) ribZs.push(rz);
+    for (let rz = -196; rz >= -240; rz -= 14) ribZs.push(rz);
+    const ribInst = new THREE.InstancedMesh(ribGeo, darkRockMat, ribZs.length);
+    ribZs.forEach((rz, idx) => {
+      const inCatacomb = rz < -50 && rz > -126;
+      const inConduit = rz < -190;
+      dummy.position.set(Math.sin(idx * 1.9) * 0.45, inConduit ? 6.5 : inCatacomb ? 2.1 : 4.6, rz);
+      dummy.rotation.set((idx % 3 - 1) * 0.05, 0, Math.sin(idx * 2.3) * 0.04);
+      dummy.scale.set(
+        inConduit ? 2.15 : inCatacomb ? 0.96 : 1.24,
+        inConduit ? 1.55 : inCatacomb ? 0.86 : 1.08,
+        0.95 + (idx % 3) * 0.22,
+      );
+      dummy.updateMatrix();
+      ribInst.setMatrixAt(idx, dummy.matrix);
+    });
+    ribInst.instanceMatrix.needsUpdate = true;
+    this.worldGroup.add(ribInst);
+
+    // 2. Jagged rock wall crags & cave buttresses along tunnel edges (organic silhouette breakup)
+    const cragGeo = new THREE.DodecahedronGeometry(2.1, 0);
+    const cragCount = 52;
+    const cragInst = new THREE.InstancedMesh(cragGeo, rockMat, cragCount);
+    for (let i = 0; i < cragCount; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const cz = 8 - i * 4.85;
+      const wallX = cz > -52 ? 10.7 : cz > -124 ? 8.1 : cz > -190 ? 15.2 : 19.6;
+      const cy = 1.6 + ((i * 31) % 10) * 0.85;
+      dummy.position.set(side * (wallX - 0.55), cy, cz);
+      dummy.rotation.set(i * 0.7, i * 1.1, i * 0.4);
+      dummy.scale.set(0.9 + (i % 3) * 0.35, 1.4 + (i % 4) * 0.45, 1.2 + (i % 3) * 0.4);
+      dummy.updateMatrix();
+      cragInst.setMatrixAt(i, dummy.matrix);
     }
-    const stalGeo = new THREE.ConeGeometry(0.65, 3.2, 5);
-    for (let i = 0; i < 36; i++) {
-      const sz = -8 - i * 6.5;
-      const maxX = sz > -52 ? 9.5 : sz > -124 ? 6.8 : sz > -190 ? 11 : 17;
-      const sx = ((i * 73) % 2 === 0 ? 1 : -1) * (2.5 + ((i * 37) % 100) / 100 * (maxX - 3));
-      const sy = sz > -52 ? 12.6 : sz > -124 ? 8.1 : sz > -190 ? 14.5 : 20.5;
-      const st = new THREE.Mesh(stalGeo, rockMat);
-      st.rotation.x = Math.PI;
-      st.position.set(sx, sy, sz);
-      this.worldGroup.add(st);
+    cragInst.instanceMatrix.needsUpdate = true;
+    this.worldGroup.add(cragInst);
+
+    // 3. Instanced Ceiling Stalactites (64) & Floor Stalagmites (42)
+    const stalGeo = new THREE.ConeGeometry(0.68, 3.6, 6);
+    const stalCount = 64;
+    const stalInst = new THREE.InstancedMesh(stalGeo, rockMat, stalCount);
+    for (let i = 0; i < stalCount; i++) {
+      const sz = 4 - i * 3.9;
+      const maxX = sz > -52 ? 9.8 : sz > -124 ? 7.2 : sz > -190 ? 13.5 : 18.0;
+      const sx = ((i * 73) % 2 === 0 ? 1 : -1) * (1.8 + ((i * 37) % 100) / 100 * (maxX - 2.2));
+      const sy = sz > -52 ? 12.8 : sz > -124 ? 8.3 : sz > -190 ? 14.8 : 20.6;
+      const sScale = 0.65 + ((i * 19) % 10) * 0.11;
+      dummy.position.set(sx, sy, sz);
+      dummy.rotation.set(Math.PI + ((i % 5) - 2) * 0.04, i * 0.8, ((i % 3) - 1) * 0.04);
+      dummy.scale.set(sScale * 0.85, sScale * 1.25, sScale * 0.85);
+      dummy.updateMatrix();
+      stalInst.setMatrixAt(i, dummy.matrix);
     }
+    stalInst.instanceMatrix.needsUpdate = true;
+    this.worldGroup.add(stalInst);
+
+    const stagCount = 42;
+    const stagInst = new THREE.InstancedMesh(stalGeo, darkRockMat, stagCount);
+    for (let i = 0; i < stagCount; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const sz = 2 - i * 5.8;
+      // Keep narrow Foundry Bridge walkable deck unobstructed
+      const baseX = sz > -52 ? 9.6 : sz > -124 ? 7.2 : sz > -190 ? 14.4 : 18.2;
+      const sy = sz < -124 && sz > -190 ? -14.0 : 1.1;
+      const sScale = 0.72 + ((i * 29) % 8) * 0.12;
+      dummy.position.set(side * (baseX - (i % 3) * 0.35), sy, sz);
+      dummy.rotation.set(((i % 3) - 1) * 0.06, i * 1.2, side * 0.08);
+      dummy.scale.set(sScale, sScale * 1.15, sScale);
+      dummy.updateMatrix();
+      stagInst.setMatrixAt(i, dummy.matrix);
+    }
+    stagInst.instanceMatrix.needsUpdate = true;
+    this.worldGroup.add(stagInst);
+
+    // 4. Iconic Geonosian Hive Hexagonal Honeycomb Alcoves embedded along cavern walls!
+    const hexRingGeo = new THREE.CylinderGeometry(1.18, 1.26, 1.15, 6, 1, true);
+    hexRingGeo.rotateZ(Math.PI * 0.5);
+    const hexBackGeo = new THREE.CircleGeometry(1.12, 6);
+    hexBackGeo.rotateY(Math.PI * 0.5);
+    const hexSlots: { x: number; y: number; z: number; side: number; hasCocoon: boolean }[] = [];
+    const wallZones: [number, number, number][] = [
+      [-10, -48, 10.65],
+      [-56, -120, 7.85],
+      [-196, -242, 19.65],
+    ];
+    for (const [zStart, zEnd, wallX] of wallZones) {
+      let rowIdx = 0;
+      for (let hz = zStart; hz >= zEnd; hz -= 6.8) {
+        for (const side of [-1, 1]) {
+          // Cluster of 3 interlocking honeycomb cells per wall bay
+          const offsets: [number, number][] = [
+            [0, 2.2],
+            [2.05, 3.35],
+            [-2.05, 3.35],
+          ];
+          for (let c = 0; c < offsets.length; c++) {
+            const [dz, hy] = offsets[c];
+            hexSlots.push({
+              x: side * wallX,
+              y: hy + (rowIdx % 2) * 0.35,
+              z: hz + dz,
+              side,
+              hasCocoon: (rowIdx + c + (side > 0 ? 1 : 0)) % 3 === 0,
+            });
+          }
+        }
+        rowIdx++;
+      }
+    }
+    const hexRingInst = new THREE.InstancedMesh(hexRingGeo, honeyMat, hexSlots.length);
+    const hexBackInst = new THREE.InstancedMesh(hexBackGeo, cavityMat, hexSlots.length);
+    const cocoonGeo = new THREE.SphereGeometry(0.56, 10, 8);
+    hexSlots.forEach((sl, idx) => {
+      dummy.position.set(sl.x - sl.side * 0.25, sl.y, sl.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      hexRingInst.setMatrixAt(idx, dummy.matrix);
+
+      dummy.position.set(sl.x - sl.side * 0.02, sl.y, sl.z);
+      dummy.rotation.set(0, sl.side < 0 ? 0 : Math.PI, 0);
+      dummy.updateMatrix();
+      hexBackInst.setMatrixAt(idx, dummy.matrix);
+
+      if (sl.hasCocoon) {
+        const coc = new THREE.Mesh(cocoonGeo, resinMat);
+        coc.scale.set(0.75, 1.28, 0.85);
+        coc.position.set(sl.x - sl.side * 0.52, sl.y - 0.08, sl.z);
+        this.worldGroup.add(coc);
+        this.resinCocoons.push(coc);
+      }
+    });
+    hexRingInst.instanceMatrix.needsUpdate = true;
+    hexBackInst.instanceMatrix.needsUpdate = true;
+    this.worldGroup.add(hexRingInst, hexBackInst);
+
+    // 5. Glowing Geonosian Foundry Heat-Vents in Zone 4 Core Conduit Chamber!
+    const ventPositions: [number, number][] = [
+      [-15.5, -206],
+      [15.5, -206],
+      [-15.5, -222],
+      [15.5, -222],
+      [-11.0, -238],
+      [11.0, -238],
+    ];
+    const ventGlowMat = new THREE.MeshBasicMaterial({
+      color: 0xff6e1c,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    for (const [vx, vz] of ventPositions) {
+      const vg = new THREE.Group();
+      vg.position.set(vx, 0.03, vz);
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.16, 2.2), steelMat);
+      vg.add(frame);
+      const glow = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 1.7), ventGlowMat.clone());
+      glow.rotation.x = -Math.PI * 0.5;
+      glow.position.y = 0.09;
+      vg.add(glow);
+      this.heatVentGlows.push(glow);
+      // Heavy industrial grate slats across the molten glow
+      for (let s = -1.0; s <= 1.05; s += 0.5) {
+        const slat = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 1.85), hazardMat);
+        slat.position.set(s, 0.12, 0);
+        vg.add(slat);
+      }
+      this.worldGroup.add(vg);
+    }
+
+    // 6. Subterranean Mist Depth Layers (Foundry Abyss & Deep Hive Conduit Chamber)
+    const mistTex = createSoftRadialSpriteTex('rgba(255, 138, 74, 0.34)', 'rgba(92, 42, 26, 0.16)');
+    const mistSpecs: [number, number, number, number, number][] = [
+      [0, -4.5, -144, 28, 22],
+      [0, -5.2, -168, 30, 24],
+      [-8, 1.6, -210, 22, 18],
+      [8, 1.8, -226, 24, 20],
+      [0, 2.4, -244, 34, 24],
+    ];
+    for (const [mx, my, mz, mw, md] of mistSpecs) {
+      const mMat = new THREE.MeshBasicMaterial({
+        map: mistTex,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
+      const mp = new THREE.Mesh(new THREE.PlaneGeometry(mw, md), mMat);
+      mp.rotation.x = -Math.PI * 0.5;
+      mp.position.set(mx, my, mz);
+      this.worldGroup.add(mp);
+      this.mistPlanes.push(mp);
+    }
+
+    // 7. Swirling Subterranean Dust & Bioluminescent Spore Cloud illuminated around the player
+    const dustCount = 180;
+    const dustPos = new Float32Array(dustCount * 3);
+    const dustBase = new Float32Array(dustCount * 3);
+    for (let i = 0; i < dustCount; i++) {
+      const ox = (Math.random() - 0.5) * 18;
+      const oy = 0.3 + Math.random() * 6.5;
+      const oz = (Math.random() - 0.5) * 22;
+      dustBase[i * 3] = ox;
+      dustBase[i * 3 + 1] = oy;
+      dustBase[i * 3 + 2] = oz;
+      dustPos[i * 3] = ox;
+      dustPos[i * 3 + 1] = oy;
+      dustPos[i * 3 + 2] = oz - 8;
+    }
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+    const dustTex = createSoftRadialSpriteTex('rgba(255, 228, 190, 0.92)', 'rgba(150, 210, 255, 0.36)');
+    const dustMat = new THREE.PointsMaterial({
+      map: dustTex,
+      color: 0xdcf0ff,
+      size: 0.14,
+      transparent: true,
+      opacity: 0.58,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.caveDustPoints = new THREE.Points(dustGeo, dustMat);
+    this.caveDustPoints.frustumCulled = false;
+    this.caveDustPos = dustPos;
+    this.caveDustBase = dustBase;
+    this.worldGroup.add(this.caveDustPoints);
 
     // Glowing floor magma fissures for moody underground illumination
     for (let fz = -24; fz >= -236; fz -= 32) {
@@ -1219,12 +1880,20 @@ export class RepublicCommandoMission {
         grp.add(torso);
       }
 
-      // Subtle Katarn cyan T-visor accent + DC-17m rifle held at ready
+      // Subtle Katarn cyan T-visor accent + real DC-17m rifle held at ready
       const visor = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 0.05), visorGlowMat);
       visor.position.set(0, 1.66, 0.17);
-      const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.11, 0.62), gunMat);
-      rifle.position.set(0.24, 1.18, 0.34);
-      grp.add(visor, rifle);
+      const dcClone = cloneEntry(rcAssetCache.dc17m);
+      if (dcClone) {
+        dcClone.rotation.y = Math.PI;
+        dcClone.scale.setScalar(1.05);
+        dcClone.position.set(0.24, 1.18, 0.34);
+        grp.add(visor, dcClone);
+      } else {
+        const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.11, 0.62), gunMat);
+        rifle.position.set(0.24, 1.18, 0.34);
+        grp.add(visor, rifle);
+      }
 
       // DBNO pulsing revive beacon (hidden unless downed)
       const beacon = new THREE.Mesh(
@@ -1285,13 +1954,24 @@ export class RepublicCommandoMission {
         grp.add(blaster);
       }
     } else if (kind === 'b2') {
-      // Glowing red chest photoreceptor sensor dot on B2 Super Battle Droid
+      // Glowing red chest photoreceptor sensor + soft additive glow halo on B2 Super Battle Droid
       const sensor = new THREE.Mesh(
-        new THREE.SphereGeometry(0.065, 6, 4),
+        new THREE.SphereGeometry(0.068, 8, 6),
         new THREE.MeshBasicMaterial({ color: 0xff3628 }),
       );
-      sensor.position.set(-0.16, 1.48, 0.32);
-      grp.add(sensor);
+      sensor.position.set(-0.15, 1.46, 0.34);
+      const halo = new THREE.Mesh(
+        new THREE.SphereGeometry(0.125, 8, 6),
+        new THREE.MeshBasicMaterial({
+          color: 0xff2818,
+          transparent: true,
+          opacity: 0.42,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      halo.position.copy(sensor.position);
+      grp.add(sensor, halo);
     } else {
       // Eerie glowing green eyes on Geonosian Zombie so they gleam in the dark hive!
       const eyeMat = new THREE.MeshBasicMaterial({ color: 0x7cff52 });
@@ -1327,6 +2007,8 @@ export class RepublicCommandoMission {
       deathT: 0,
       screechCd: 1.5 + Math.random() * 3.0,
       walkPhase: Math.random() * Math.PI * 2,
+      fireAnimT: 0,
+      lastShotRocket: false,
     });
   }
 
@@ -1453,11 +2135,45 @@ export class RepublicCommandoMission {
       }
     }
 
-    // Subtle pulsing Geonosian egg sacs & conduits
+    // Subtle pulsing Geonosian egg sacs, amber resin cocoons, heat-vents & drifting mist
     const tNow = this.game.time;
     for (let i = 0; i < this.eggSacs.length; i++) {
-      const s = 1 + Math.sin(tNow * 2.4 + i * 0.7) * 0.06;
+      const s = 1 + Math.sin(tNow * 2.4 + i * 0.7) * 0.07;
       this.eggSacs[i].scale.set(0.85 * s, 1.35 * (2 - s), 0.85 * s);
+    }
+    for (let i = 0; i < this.resinCocoons.length; i++) {
+      const p = 1 + Math.sin(tNow * 2.1 + i * 0.9) * 0.065;
+      this.resinCocoons[i].scale.set(0.75 * p, 1.28 * (2 - p), 0.85 * p);
+    }
+    for (let i = 0; i < this.heatVentGlows.length; i++) {
+      const m = this.heatVentGlows[i].material as THREE.MeshBasicMaterial;
+      m.opacity = 0.62 + 0.32 * Math.sin(tNow * 5.2 + i * 1.3);
+      if (this.zoneIndex === 3 && Math.random() < dt * 2.4) {
+        const vp = this.heatVentGlows[i].parent?.position;
+        if (vp) {
+          _v1.set(vp.x + (Math.random() - 0.5) * 2.0, 0.25, vp.z + (Math.random() - 0.5) * 1.4);
+          this.game.fx.burst(_v1, 0xff8828, 1, 2.6, { life: 0.75, gravity: -3.2 });
+        }
+      }
+    }
+    for (let i = 0; i < this.mistPlanes.length; i++) {
+      this.mistPlanes[i].rotation.z = Math.sin(tNow * 0.18 + i) * 0.28;
+    }
+    if (this.caveDustPoints && this.caveDustPos && this.caveDustBase) {
+      const count = this.caveDustBase.length / 3;
+      const cx = this.pos.x;
+      const cz = this.pos.z - 6;
+      for (let i = 0; i < count; i++) {
+        const bx = this.caveDustBase[i * 3];
+        const by = this.caveDustBase[i * 3 + 1];
+        const bz = this.caveDustBase[i * 3 + 2];
+        this.caveDustPos[i * 3] = cx + bx + Math.sin(tNow * 0.7 + i * 1.3) * 0.45;
+        this.caveDustPos[i * 3 + 1] = by + Math.cos(tNow * 0.55 + i * 0.9) * 0.32;
+        this.caveDustPos[i * 3 + 2] = cz + bz + Math.sin(tNow * 0.6 + i * 1.7) * 0.45;
+      }
+      (this.caveDustPoints.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      const dMat = this.caveDustPoints.material as THREE.PointsMaterial;
+      dMat.opacity = this.flashlightOn ? 0.62 : 0.24;
     }
     for (const c of this.conduits) {
       if (c.alive) {
@@ -1715,6 +2431,7 @@ export class RepublicCommandoMission {
       this.stepDist += hSpeed * dt;
       if (this.stepDist > 2.3) {
         this.stepDist = 0;
+        this.game.audio.rcFootstep(this.zoneIndex === 2);
       }
     }
 
@@ -2336,8 +3053,18 @@ export class RepublicCommandoMission {
         e.pos.z += moveZ * spd * dt;
         this.clampToCavern(e.pos, e.radius);
         e.walkPhase += dt * (e.kind === 'b2' ? 5.2 : 7.8);
-        e.mesh.position.set(e.pos.x, Math.abs(Math.sin(e.walkPhase)) * 0.05, e.pos.z);
-        e.mesh.rotation.set(0, e.yaw, 0);
+        if (e.fireAnimT > 0) e.fireAnimT = Math.max(0, e.fireAnimT - dt);
+        if (e.kind === 'b2') {
+          // Heavy B2 Juggernaut armored stomp, lateral shoulder sway, and wrist-blaster / wrist-rocket recoil!
+          const stomp = Math.abs(Math.sin(e.walkPhase)) * 0.075;
+          const swayZ = Math.sin(e.walkPhase) * 0.055;
+          const recoilKick = e.fireAnimT > 0 ? Math.sin((e.fireAnimT / 0.28) * Math.PI) * (e.lastShotRocket ? -0.18 : -0.09) : 0;
+          e.mesh.position.set(e.pos.x, stomp, e.pos.z);
+          e.mesh.rotation.set(recoilKick, e.yaw + (e.fireAnimT > 0 ? -0.08 : 0), swayZ);
+        } else {
+          e.mesh.position.set(e.pos.x, Math.abs(Math.sin(e.walkPhase)) * 0.05, e.pos.z);
+          e.mesh.rotation.set(0, e.yaw, 0);
+        }
 
         e.fireCd -= dt;
         if (e.fireCd <= 0 && dist < 38) {
@@ -2353,7 +3080,10 @@ export class RepublicCommandoMission {
           if (e.kind === 'b2') {
             const shootRocket = Math.random() < 0.24 && dist > 10;
             e.fireCd = shootRocket ? 2.4 : 1.05 + Math.random() * 0.5;
+            e.fireAnimT = 0.28;
+            e.lastShotRocket = shootRocket;
             this.game.audio.rcB2Cannon(orig, shootRocket);
+            this.game.fx.burst(orig, shootRocket ? 0xff9838 : 0xff3c28, 6, 3.2, { life: 0.16 });
             this.fireProjectile(orig, dir, shootRocket ? 26 : 54, false, shootRocket ? 28 : 13, {
               isRocket: shootRocket,
               splash: shootRocket ? 4.2 : 0,
@@ -2664,13 +3394,21 @@ export class RepublicCommandoMission {
       reloadDip * 1.4,
     );
 
-    // Update glowing cyan ammo strip scale & color
+    // Update glowing cyan receiver ammo strip + crisp digital numeric counter display
     const st = this.ammoState[this.attachment];
     const spec = ATTACHMENT_SPECS[this.attachment];
     const frac = Math.max(0.05, st.mag / Math.max(1, spec.mag));
     this.vmAmmoStrip.scale.z = frac;
     const stripMat = this.vmAmmoStrip.material as THREE.MeshBasicMaterial;
     stripMat.color.setHex(frac < 0.25 ? 0xff4636 : this.attachment === 'anti_armor' ? 0xffb038 : 0x56eeff);
+    this.updateAmmoCounterDisplay();
+
+    // Volumetric flashlight dust beam cone synced cleanly to flashlight toggle
+    this.vmFlashlightCone.visible = this.flashlightOn && this.phase === 'combat' && !this.playerDbno;
+    if (this.vmFlashlightCone.visible) {
+      const cMat = this.vmFlashlightCone.material as THREE.ShaderMaterial;
+      cMat.uniforms.uOpacity.value = 0.088 + Math.sin(this.game.time * 4.5) * 0.008;
+    }
 
     // Muzzle flash star
     this.vmMuzzleFlash.visible = this.muzzleFlashT > 0;

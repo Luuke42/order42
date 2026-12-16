@@ -94,6 +94,116 @@
         aspect-ratio: 16 / 9;
         background: #050a14;
       }
+      #saStageArt {
+        display: none;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        object-fit: cover;
+        object-position: center;
+        background: #050a14;
+      }
+      #saStageEmblem {
+        display: none;
+        position: relative;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        align-items: center;
+        justify-content: center;
+        gap: 34px;
+        padding: 18px 24px;
+        overflow: hidden;
+        background:
+          radial-gradient(circle at 50% 48%, rgba(44, 96, 168, 0.28) 0%, rgba(7, 14, 28, 0.96) 72%),
+          linear-gradient(180deg, rgba(8, 16, 32, 0.98) 0%, rgba(4, 8, 18, 0.99) 100%);
+      }
+      #saStageEmblem::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: repeating-linear-gradient(
+          0deg,
+          rgba(120, 210, 255, 0.035) 0px,
+          rgba(120, 210, 255, 0.035) 1px,
+          transparent 1px,
+          transparent 4px
+        );
+        pointer-events: none;
+      }
+      #saStageEmblem .emblemHeroSlot {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+      }
+      #saStageEmblem .emblemHeroRing {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 154px;
+        height: 154px;
+        border-radius: 50%;
+        background: radial-gradient(circle, var(--emb-glow, rgba(104, 220, 255, 0.24)) 0%, rgba(8, 16, 30, 0.0) 70%);
+        border: 1px solid var(--emb-ring, rgba(120, 216, 255, 0.26));
+        box-shadow: inset 0 0 28px var(--emb-glow, rgba(104, 220, 255, 0.20)), 0 0 36px var(--emb-glow, rgba(104, 220, 255, 0.18));
+      }
+      #saStageEmblem.singleCrest .emblemHeroRing {
+        width: 204px;
+        height: 204px;
+      }
+      #saStageEmblem .emblemHeroRing svg {
+        width: 78%;
+        height: 78%;
+        filter: drop-shadow(0 0 14px var(--emb-shadow, rgba(104, 220, 255, 0.65)));
+      }
+      #saStageEmblem .emblemHeroLabel {
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: .18em;
+        text-transform: uppercase;
+        color: var(--emb-text, #d8f2ff);
+        text-shadow: 0 1px 6px rgba(0, 0, 0, 0.92);
+      }
+      #saStageEmblem .emblemVsSep {
+        position: relative;
+        z-index: 1;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: .22em;
+        color: rgba(188, 220, 252, 0.55);
+      }
+      .saCardHead {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 5px;
+      }
+      .saCardHead .saCardBadge { margin-bottom: 0; }
+      .saCardCrests {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+      .saCardCrest {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        background: rgba(6, 14, 28, 0.72);
+        border: 1px solid rgba(152, 214, 255, 0.26);
+        padding: 3px;
+      }
+      .saCardCrest svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
       .saPlanetMeta {
         padding: 12px 16px 14px;
         border-top: 1px solid rgba(152, 214, 255, 0.16);
@@ -3072,7 +3182,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape the Order</h1>
-          <div class="menuMeta" id="versionBadge">v0.22.9</div>
+          <div class="menuMeta" id="versionBadge">v0.23.0</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -3443,9 +3553,11 @@
         <div id="padStatus"></div>
       </div>
 
-      <!-- Right-side Unified Live 3D Menu Preview Panel over the Spiral Galaxy backdrop -->
+      <!-- Right-side Unified Live 3D / AI Vista / Faction Emblem Preview Panel -->
       <div id="saPlanetStage">
         <canvas id="menuPreview3d" width="560" height="315"></canvas>
+        <img id="saStageArt" alt="" />
+        <div id="saStageEmblem"></div>
         <div class="saPlanetMeta">
           <div class="saPlanetTitle" id="saPlanetTitle">Hoth Rebel Outpost</div>
           <div class="saPlanetSub" id="saPlanetSub">AT-AT assault vs Echo Base &amp; Ion Cannon</div>
@@ -3949,7 +4061,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.22.9';
+          s.src = './dist/assets/game.js?v=0.23.0';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

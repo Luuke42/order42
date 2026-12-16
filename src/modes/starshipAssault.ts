@@ -19,6 +19,7 @@ import {
 import { buildArc170Mesh } from '../entities/arc170Mesh';
 import {
   applyAtActCargoShaderToFotgWalker,
+  applyDelta7Color,
   attachCapitalEngineGlows,
   buildFotgFighterMesh,
   buildVenatorDorsalHangar,
@@ -26,6 +27,7 @@ import {
   loadFotgAnimatedModel,
   loadFotgModel,
   preloadFotgForMap,
+  type Delta7Color,
   type FiresprayLivery,
   type FotgModelKey,
   CANON_SHIP_HIT_RADIUS,
@@ -73,12 +75,20 @@ function cloneFotgSafe(key: string): THREE.Group | null {
   return g;
 }
 
-function buildFotgFighterSafe(variant: string, mobileAiLite = false, livery?: FiresprayLivery): BuiltShipMesh | null {
-  return (buildFotgFighterMesh as (v: string, lite?: boolean, l?: FiresprayLivery) => BuiltShipMesh | null)(
-    variant,
-    mobileAiLite,
-    livery,
-  );
+function buildFotgFighterSafe(
+  variant: string,
+  mobileAiLite = false,
+  livery?: FiresprayLivery,
+  delta7Color?: Delta7Color,
+): BuiltShipMesh | null {
+  return (
+    buildFotgFighterMesh as (
+      v: string,
+      lite?: boolean,
+      l?: FiresprayLivery,
+      d7?: Delta7Color,
+    ) => BuiltShipMesh | null
+  )(variant, mobileAiLite, livery, delta7Color);
 }
 
 let _bakedOrbitalCloudTex: THREE.DataTexture | null = null;
@@ -2706,6 +2716,16 @@ interface AssaultAIFighter extends SpaceTarget {
   lastHitPoint?: THREE.Vector3;
   lastOverkill?: boolean;
   isUniqueHero?: boolean;
+  delta7Color?: Delta7Color;
+  geonosisOrigDelta7?: {
+    color: Delta7Color;
+    name: string;
+    built: BuiltShipMesh;
+    maxHp: number;
+    baseSpeed: number;
+    turnRate: number;
+    radius: number;
+  };
   /** Squadron membership: slot 0 is the appointed leader (the lowest living slot takes over when it dies). */
   squadId: number;
   squadSlot: number;
@@ -5325,6 +5345,7 @@ export class StarshipAssaultMode {
     if (isUniqueHeroShip(resolved)) {
       this.claimedHeroShips.add(resolved);
     }
+    this.syncGeonosisDelta7Uniqueness();
     const sp =
       this.mapId === 'hoth' && resolved === 'snowspeeder' && this.playerFaction === 'alliance'
         ? { x: 0, y: 108, z: -315, yaw: 0 }
@@ -5440,6 +5461,7 @@ export class StarshipAssaultMode {
     if (isUniqueHeroShip(resolved)) {
       this.claimedHeroShips.add(resolved);
     }
+    this.syncGeonosisDelta7Uniqueness();
 
     for (const v of Object.keys(this.ownedP2Ships) as ShipVariant[]) {
       const s = this.ownedP2Ships[v];
@@ -18585,7 +18607,15 @@ export class StarshipAssaultMode {
     }
     this.fighters.length = 0;
 
-    type FighterSpec = { variant: ShipVariant; name: string; role: 'fighter' | 'bomber'; hp: number; spd: number; turn: number };
+    type FighterSpec = {
+      variant: ShipVariant;
+      name: string;
+      role: 'fighter' | 'bomber';
+      hp: number;
+      spd: number;
+      turn: number;
+      delta7Color?: Delta7Color;
+    };
 
     const gcwAllianceSpecs: FighterSpec[] = [
       { variant: asShipVariant('starfighter'), name: 'Red X-Wing', role: 'fighter', hp: 46, spd: 112, turn: 2.75 },
@@ -18783,14 +18813,16 @@ export class StarshipAssaultMode {
         turn: 3.3 + (i % 3) * 0.05,
       }));
     } else if (this.mapId === 'geonosis' && this.era === 'clone_wars') {
-      // Battle of Geonosis (Episode II): STRICTLY LAAT/i Gunships & Jedi Delta-7s vs Geonosian Nantex, Vulture Droids & CIS Shuttles!
+      // Battle of Geonosis (Episode II): Gunship-dominant airspace (~80% LAAT/i Gunships) + strictly at most 3 unique Delta-7s (1x Red, 1x Yellow, 1x Blue)!
       FLIGHT.delta7 = { hp: 74, spd: 122, turn: 3.9 };
       allianceSpecs = [
         ...wing('laat', 'bomber', 'Gunship Lead LAAT/i', 'Gunship Two LAAT/i', 'Gunship Three LAAT/i'),
-        ...wing('delta7', 'fighter', 'Jedi Escort Delta-7', 'Jedi Vanguard Delta-7', 'Jedi Shield Delta-7'),
-        ...wing('laat', 'bomber', 'Ironfist LAAT/i', 'Lancer LAAT/i', 'Hammer LAAT/i', 'Anvil LAAT/i'),
-        ...wing('delta7', 'fighter', 'Jedi Sentinel Delta-7', 'Jedi Guardian Delta-7', 'Jedi Ace Delta-7', 'Jedi Striker Delta-7'),
-        ...wing('laat', 'bomber', 'Crumb Bomber LAAT/i', 'Plo Bro LAAT/i', 'Wolfpack LAAT/i', '212th LAAT/i'),
+        { variant: asShipVariant('delta7'), name: 'Obi-Wan Red Delta-7', role: 'fighter', ...FLIGHT.delta7, delta7Color: 'red' },
+        ...wing('laat', 'bomber', 'Ironfist LAAT/i', 'Lancer LAAT/i', 'Hammer LAAT/i'),
+        { variant: asShipVariant('delta7'), name: 'Jedi Gold Delta-7', role: 'fighter', ...FLIGHT.delta7, delta7Color: 'yellow' },
+        ...wing('laat', 'bomber', 'Anvil LAAT/i', 'Crumb Bomber LAAT/i', 'Plo Bro LAAT/i'),
+        { variant: asShipVariant('delta7'), name: 'Jedi Cobalt Delta-7', role: 'fighter', ...FLIGHT.delta7, delta7Color: 'blue' },
+        ...wing('laat', 'bomber', 'Wolfpack LAAT/i', '212th LAAT/i', '501st LAAT/i'),
       ];
       empireSpecs = [
         ...[0, 1, 2].map((i): FighterSpec => ({ variant: asShipVariant('vulture'), name: `Geonosis Vulture ${i + 1}`, role: 'fighter', hp: 36, spd: 136, turn: 3.35 })),
@@ -18859,7 +18891,7 @@ export class StarshipAssaultMode {
           squad = [];
           this.squads.push(squad);
         }
-        const built = this.buildAssaultFighterMesh(sp.variant, i);
+        const built = this.buildAssaultFighterMesh(sp.variant, i, sp.delta7Color);
 
         const fg = new THREE.Group();
         fg.scale.setScalar(1.0);
@@ -18892,6 +18924,7 @@ export class StarshipAssaultMode {
           role: sp.role,
           slotActive: true,
           name: sp.name,
+          delta7Color: sp.delta7Color,
           group: fg,
           built,
           beacon,
@@ -19060,11 +19093,14 @@ export class StarshipAssaultMode {
     return allowed.includes(v);
   }
 
-  private buildAssaultFighterMesh(variant: ShipVariant, idx: number): BuiltShipMesh {
+  private buildAssaultFighterMesh(variant: ShipVariant, idx: number, delta7Color?: Delta7Color): BuiltShipMesh {
     // Merge static hull/wing submeshes + 16-vane Battlefront stator discs + plasma hubs + plumes on ALL AI fighters:
     // Preserves 100% full-resolution FotG PBR geometry & textures while collapsing ~900 redundant submesh draw calls per frame!
     const isMob = this.game.isMobileGraphics;
-    const fotg = buildFotgFighterSafe(variant as string, true, this.getFiresprayLivery());
+    const fotg = buildFotgFighterSafe(variant as string, true, this.getFiresprayLivery(), delta7Color);
+    if (fotg && variant === 'delta7' && delta7Color) {
+      applyDelta7Color(fotg.model, delta7Color);
+    }
     if (isMob && !fotg) {
       const lite = buildRogueLiteFighterMesh(variant as string, idx % 3 === 1);
       for (const p of lite.plumes) {
@@ -19171,6 +19207,8 @@ export class StarshipAssaultMode {
     for (let h = 0; h < heroSpecs.length; h++) {
       const hs = heroSpecs[h];
       if (this.claimedHeroShips.has(hs.variant) || !this.isHeroCanonForNpc(hs.variant, hs.faction)) continue;
+      // Geonosis manages its exact unique 1x Red / 1x Yellow / 1x Blue Delta-7 roster via syncGeonosisDelta7Uniqueness()
+      if (this.mapId === 'geonosis' && hs.variant === 'delta7') continue;
       if (this.aiHeroClaims[hs.faction] >= heroCap) continue;
       if (this.getTickets(hs.faction) <= 0) continue;
 
@@ -19299,6 +19337,90 @@ export class StarshipAssaultMode {
         f.alive = false;
         f.group.visible = false;
         f.streak.setVisible(false);
+      }
+    }
+    this.syncGeonosisDelta7Uniqueness();
+  }
+
+  /**
+   * Enforce Geonosis airspace uniqueness across BOTH live Republic AI fighters AND player/P2 ships:
+   * Strictly at most ONE Red (`delta7`), ONE Yellow (`delta7_yellow`), and ONE Blue (`delta7_blue`) active simultaneously!
+   * Any conflicting AI Delta-7 slot seamlessly switches to a LAAT/i Gunship while that color is occupied.
+   */
+  private syncGeonosisDelta7Uniqueness(): void {
+    if (this.mapId !== 'geonosis' || this.era !== 'clone_wars' || this.fighters.length === 0) return;
+
+    const occupied = new Set<Delta7Color>();
+    if (this.playerFaction === 'alliance' && this.playerVariant === 'delta7') {
+      occupied.add('red');
+    }
+    if (this.splitscreenMode !== 'off' && this.p2Faction === 'alliance' && this.p2Variant === 'delta7') {
+      occupied.add('red');
+    }
+
+    const swapToLaat = (f: AssaultAIFighter, col: Delta7Color, idx: number) => {
+      if (!f.geonosisOrigDelta7) {
+        f.geonosisOrigDelta7 = {
+          color: col,
+          name: f.name,
+          built: f.built,
+          maxHp: f.maxHp,
+          baseSpeed: f.baseSpeed,
+          turnRate: f.turnRate,
+          radius: f.radius,
+        };
+      }
+      if (f.variant === 'laat') return;
+      const laatBuilt = this.buildAssaultFighterMesh(asShipVariant('laat'), idx);
+      f.group.remove(f.built.model);
+      f.built = laatBuilt;
+      f.group.add(laatBuilt.model);
+      f.variant = asShipVariant('laat');
+      f.role = 'bomber';
+      f.name = 'Gunship Escort LAAT/i';
+      f.delta7Color = undefined;
+      f.maxHp = 88;
+      f.hp = Math.min(f.hp, f.maxHp);
+      f.baseSpeed = Math.round(92 * 0.84);
+      f.speed = Math.min(f.speed, f.baseSpeed);
+      f.turnRate = 2.05;
+      f.radius = CANON_SHIP_HIT_RADIUS.laat ?? 7.8;
+    };
+
+    const restoreDelta7 = (f: AssaultAIFighter) => {
+      const orig = f.geonosisOrigDelta7;
+      if (!orig || f.variant === 'delta7') return;
+      f.group.remove(f.built.model);
+      f.built = orig.built;
+      f.group.add(orig.built.model);
+      f.variant = asShipVariant('delta7');
+      f.role = 'fighter';
+      f.name = orig.name;
+      f.delta7Color = orig.color;
+      f.maxHp = orig.maxHp;
+      f.hp = Math.min(f.hp, orig.maxHp);
+      f.baseSpeed = orig.baseSpeed;
+      f.speed = orig.baseSpeed;
+      f.turnRate = orig.turnRate;
+      f.radius = orig.radius;
+    };
+
+    for (let i = 0; i < this.fighters.length; i++) {
+      const f = this.fighters[i];
+      if (f.faction !== 'alliance') continue;
+      const desiredColor = f.geonosisOrigDelta7?.color ?? (f.variant === 'delta7' ? (f.delta7Color ?? 'red') : undefined);
+      if (!desiredColor) continue;
+      if (!f.slotActive) continue;
+
+      if (occupied.has(desiredColor)) {
+        swapToLaat(f, desiredColor, i);
+      } else {
+        occupied.add(desiredColor);
+        restoreDelta7(f);
+        if (f.variant === 'delta7') {
+          f.delta7Color = desiredColor;
+          applyDelta7Color(f.built.model, desiredColor);
+        }
       }
     }
   }
