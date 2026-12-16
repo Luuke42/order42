@@ -2055,6 +2055,43 @@ export class Audio {
   }
 
   /**
+   * Incoming enemy missile lock-on alert: rhythmic two-tone cockpit warble whose cadence tightens as the warhead closes.
+   * Safe to call every frame; the repeat gap is gated from `urgency` (0 = distant, 1 = about to hit).
+   */
+  missileLockAlert(urgency: number) {
+    const u = Math.max(0, Math.min(1, urgency));
+    if (!this.ctx || !this.gate('missileLockAlert', 0.46 - u * 0.33)) return;
+    const f = 980 + u * 420;
+    const dur = 0.085 - u * 0.03;
+    this.tone('square', f, f * 0.985, 0.055 + u * 0.03, dur, undefined, 0.004, 0);
+    this.tone('triangle', f * 1.5, f * 1.48, 0.06 + u * 0.03, dur * 0.8, undefined, 0.004, dur * 0.55);
+  }
+
+  /** Buzz droids sheared off the hull: metallic crunch and servo squeal. */
+  buzzDroidCrush() {
+    if (!this.ctx || !this.gate('buzzCrush', 0.4)) return;
+    this.noise(this.pinkBuf, 3400, 620, 1.6, 0.28, 0.26, undefined, 'bandpass', 0.003, 0, this.plasmaCurve);
+    this.tone('sawtooth', 1320, 190, 0.16, 0.24, undefined, 0.003, 0.02, this.plasmaCurve);
+    this.tone('sine', 150, 52, 0.26, 0.22, undefined, 0.004, 0.03);
+  }
+
+  /** T-47 harpoon gun launch: pneumatic thump and cable reel whine. */
+  harpoonFire() {
+    if (!this.ctx || !this.gate('harpoonFire', 0.4)) return;
+    this.tone('sine', 190, 58, 0.36, 0.18, undefined, 0.003, 0);
+    this.noise(this.pinkBuf, 2600, 900, 1.4, 0.22, 0.2, undefined, 'bandpass', 0.003, 0);
+    this.tone('triangle', 420, 880, 0.10, 0.55, undefined, 0.03, 0.08);
+  }
+
+  /** Tow cable strain groan as another loop tightens around the walker legs. */
+  towCableStrain(tension: number) {
+    if (!this.ctx || !this.gate('towStrain', 0.5)) return;
+    const k = Math.max(0, Math.min(1, tension));
+    this.tone('sawtooth', 120 + k * 90, 150 + k * 170, 0.08 + k * 0.08, 0.42, undefined, 0.06, 0, this.warmCurve);
+    this.tone('triangle', 720 + k * 260, 640 + k * 300, 0.05 + k * 0.04, 0.2, undefined, 0.01, 0.12);
+  }
+
+  /**
    * Smooth continuous ocean wave-skim wash (Tipoca City / Kamino & Scarif low passes).
    * Modulates a persistent looping surf filter smoothly without discrete raindrop-like puffs.
    */
@@ -2632,6 +2669,21 @@ export class Audio {
     const gravPitchDelta = gClimb >= 0 ? gClimb * 0.115 : gClimb * 0.068;
 
     const v = (variant ?? '').toLowerCase();
+    // Dedicated Republic LAAT/i Gunship deep resonant twin-repulsor drone (distinct from X-Wing/TIE)
+    if (v === 'laat') {
+      if (this.shipLoopGain) {
+        this.shipLoopGain.gain.setTargetAtTime(0, t, 0.09);
+      }
+      const rumbleLvl = on ? 0.14 + normSpd * 0.11 + (boosting ? 0.12 : 0) : 0;
+      this.boostFilter.frequency.setTargetAtTime(boosting ? 340 : 155 + normSpd * 140, t, 0.09);
+      this.boostGain.gain.setTargetAtTime(rumbleLvl, t, 0.09);
+      const repBase = (56 + normSpd * 44 + (boosting ? 28 : 0)) * (1 + gravPitchDelta * 0.75);
+      this.turbineOsc1.frequency.setTargetAtTime(repBase, t, 0.09);
+      this.turbineOsc2.frequency.setTargetAtTime(repBase * 2.012, t, 0.09);
+      this.turbineFilter.frequency.setTargetAtTime(210 + normSpd * 260 + (boosting ? 170 : 0), t, 0.1);
+      this.turbineGain.gain.setTargetAtTime(on ? 0.072 + normSpd * 0.052 + (boosting ? 0.045 : 0) : 0, t, 0.09);
+      return;
+    }
     const engKey = v.startsWith('tie')
       ? 'eng_tie'
       : v.includes('vulture') || v.includes('tridroid') || v.includes('hyena') || v.includes('nantex')
@@ -2753,6 +2805,56 @@ export class Audio {
     }
     lfo.start(t);
     lfo.stop(t + len + 0.04);
+  }
+
+  /** Short cinematic Rogue Squadron-inspired brass fanfare for battle/race end transitions. */
+  battleEndFanfare(outcome: 'victory' | 'defeat' = 'victory') {
+    if (!this.ctx || !this.gate('battle_fanfare', 1.2)) return;
+    const t = this.ctx.currentTime;
+    // Heroic rising Bb-major brass fanfare (victory) vs somber descending D-minor horn cadence (defeat)
+    const chords: Array<[number, number, number[]]> =
+      outcome === 'victory'
+        ? [
+            [0.00, 0.24, [233.08, 349.23, 466.16]],
+            [0.24, 0.22, [293.66, 440.00, 587.33]],
+            [0.46, 0.26, [349.23, 523.25, 698.46]],
+            [0.72, 1.05, [466.16, 587.33, 698.46, 932.33]],
+          ]
+        : [
+            [0.00, 0.42, [146.83, 220.00, 293.66]],
+            [0.44, 0.44, [130.81, 196.00, 261.63]],
+            [0.90, 0.95, [116.54, 174.61, 220.00]],
+          ];
+
+    for (const [delay, dur, freqs] of chords) {
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(outcome === 'victory' ? 1650 : 760, t + delay);
+      lp.frequency.exponentialRampToValueAtTime(outcome === 'victory' ? 2450 : 520, t + delay + dur * 0.45);
+      lp.Q.setValueAtTime(1.2, t + delay);
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0008, t + delay);
+      g.gain.linearRampToValueAtTime(0.11 / Math.sqrt(freqs.length), t + delay + 0.045);
+      g.gain.setValueAtTime(0.095 / Math.sqrt(freqs.length), t + delay + dur * 0.72);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + delay + dur);
+      lp.connect(g).connect(this.bus);
+
+      for (const f of freqs) {
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(f, t + delay);
+        const sub = this.ctx.createOscillator();
+        sub.type = 'triangle';
+        sub.frequency.setValueAtTime(f * 0.5, t + delay);
+        osc.connect(lp);
+        sub.connect(lp);
+        osc.start(t + delay);
+        sub.start(t + delay);
+        osc.stop(t + delay + dur + 0.03);
+        sub.stop(t + delay + dur + 0.03);
+      }
+    }
   }
 
   // ---- Skateboard Soundscape ----

@@ -1035,12 +1035,19 @@
       }
       .arFooter .mcActions { margin-top: 0; }
 
-      @media (max-width: 820px) {
-        .arKpiStrip { grid-template-columns: repeat(2, 1fr); }
-        .arFleetGrid { grid-template-columns: 1fr; }
-        .arHeroContent { padding: 13px 16px 12px; gap: 12px; }
-        .arBody { padding: 12px 16px 14px; }
-        .arFooter { padding: 10px 16px 12px; justify-content: center; }
+      @media (max-width: 900px) {
+        .arDebriefBox { width: 97vw; max-height: 94vh; }
+        .arBody { padding: 10px 12px 12px; -webkit-overflow-scrolling: touch; }
+        .arKpiStrip { grid-template-columns: repeat(2, 1fr); gap: 6px; }
+        .arKpiCard { padding: 7px 8px; }
+        .arKpiVal { font-size: 16px; }
+        .arFleetGrid { grid-template-columns: 1fr; gap: 10px; }
+        .arObjList { grid-template-columns: 1fr; padding: 0 8px 8px; }
+        .arRosterList { grid-template-columns: 1fr; padding: 0 8px 6px; }
+        .arMyShipRow { flex-wrap: wrap; gap: 8px; padding: 8px 10px; }
+        .arHeroContent { padding: 10px 14px 10px; gap: 10px; }
+        .arTitle { font-size: 20px; }
+        .arFooter { padding: 8px 12px 10px; justify-content: center; position: sticky; bottom: 0; }
         .arFooterHint { display: none; }
       }
       .respawnBox {
@@ -1468,11 +1475,159 @@
         border: 1px solid rgba(142, 214, 255, 0.24);
       }
       .mcMedalWrap.active { display: flex; }
+      @keyframes medalSpin3d {
+        0%   { transform: rotateY(0deg) rotateX(6deg); filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.82)) drop-shadow(0 0 22px rgba(255, 212, 86, 0.48)) brightness(1.0); }
+        25%  { transform: rotateY(90deg) rotateX(2deg); filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.82)) drop-shadow(0 0 32px rgba(255, 238, 156, 0.82)) brightness(1.26); }
+        50%  { transform: rotateY(180deg) rotateX(-6deg); filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.82)) drop-shadow(0 0 22px rgba(255, 212, 86, 0.48)) brightness(0.96); }
+        75%  { transform: rotateY(270deg) rotateX(2deg); filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.82)) drop-shadow(0 0 34px rgba(255, 244, 178, 0.88)) brightness(1.30); }
+        100% { transform: rotateY(360deg) rotateX(6deg); filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.82)) drop-shadow(0 0 22px rgba(255, 212, 86, 0.48)) brightness(1.0); }
+      }
       .mcMedalSvgBox {
         position: relative;
-        width: 108px;
-        height: 132px;
-        filter: drop-shadow(0 10px 20px rgba(0, 0, 0, 0.78)) drop-shadow(0 0 18px rgba(255, 204, 72, 0.22));
+        width: 118px;
+        height: 140px;
+        perspective: 720px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .mcMedalSvgBox > svg {
+        width: 112px;
+        height: 136px;
+        transform-style: preserve-3d;
+        animation: medalSpin3d 4.8s linear infinite;
+      }
+
+      /* 3D Ship Showcase Menu & Full-Screen Viewer */
+      .scGrid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        max-height: 58vh;
+        overflow-y: auto;
+        padding-right: 4px;
+        margin-bottom: 10px;
+        -webkit-overflow-scrolling: touch;
+      }
+      .scTile {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        min-height: 82px;
+        padding: 8px 9px;
+        text-align: left;
+        background: rgba(10, 20, 38, 0.86);
+        border: 1px solid rgba(126, 208, 255, 0.24);
+        color: #f0f8ff;
+        cursor: pointer;
+        overflow: hidden;
+        transition: border-color .15s, transform .15s;
+      }
+      .scTile:hover, .scTile.sel {
+        border-color: #7eeeff;
+        transform: translateY(-1px);
+      }
+      .scTile img {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        opacity: 0.56;
+        pointer-events: none;
+        transition: opacity .18s, transform .22s;
+      }
+      .scTile:hover img, .scTile.sel img { opacity: 0.80; transform: scale(1.04); }
+      .scTile::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(180deg, rgba(4, 10, 20, 0.08) 10%, rgba(4, 10, 20, 0.90) 92%);
+        pointer-events: none;
+      }
+      .scTile > span, .scTile > small { position: relative; z-index: 1; }
+      .scTile > span { font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+      .scTile > small { font-size: 9px; color: rgba(188, 224, 252, 0.78); letter-spacing: .05em; }
+
+      #showcase3dOverlay {
+        position: fixed;
+        inset: 0;
+        display: none;
+        flex-direction: column;
+        justify-content: space-between;
+        pointer-events: none;
+        z-index: 26;
+      }
+      .sc3dTop {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 16px 24px;
+        background: linear-gradient(180deg, rgba(3, 7, 16, 0.82), rgba(3, 7, 16, 0));
+      }
+      .sc3dKicker {
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: .16em;
+        text-transform: uppercase;
+        color: #78dcff;
+      }
+      .sc3dHint {
+        font-size: 10.5px;
+        letter-spacing: .07em;
+        color: rgba(206, 232, 255, 0.78);
+      }
+      .sc3dBottom {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 14px;
+        flex-wrap: wrap;
+        padding: 16px 24px 20px;
+        background: linear-gradient(0deg, rgba(3, 7, 16, 0.92) 30%, rgba(3, 7, 16, 0));
+        pointer-events: auto;
+      }
+      .sc3dTitle {
+        font-size: 22px;
+        font-weight: 800;
+        letter-spacing: .10em;
+        text-transform: uppercase;
+        color: #ffffff;
+      }
+      .sc3dMeta {
+        margin-top: 3px;
+        font-size: 11.5px;
+        color: #9edcff;
+        letter-spacing: .05em;
+      }
+      .sc3dCredit {
+        margin-top: 5px;
+        font-size: 10.5px;
+        color: rgba(204, 224, 246, 0.74);
+        max-width: 680px;
+      }
+
+      /* Classic Star Wars Soft-Edged Screen Wipe Overlay */
+      #swScreenWipe {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 42;
+        opacity: 0;
+        background: linear-gradient(108deg, rgba(2, 5, 12, 0) 0%, rgba(2, 5, 12, 0.98) 14%, rgba(2, 5, 12, 1) 86%, rgba(2, 5, 12, 0) 100%);
+        transform: translateX(-125%);
+        transition: none;
+      }
+      #swScreenWipe.wipingIn {
+        opacity: 1;
+        transform: translateX(0%);
+        transition: transform 0.62s cubic-bezier(0.42, 0, 0.28, 1);
+      }
+      #swScreenWipe.wipingOut {
+        opacity: 1;
+        transform: translateX(125%);
+        transition: transform 0.62s cubic-bezier(0.42, 0, 0.28, 1);
       }
       .mcMedalTierLabel {
         margin-top: 6px;
@@ -1839,7 +1994,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape the Order</h1>
-          <div class="menuMeta" id="versionBadge">v0.21.5</div>
+          <div class="menuMeta" id="versionBadge">v0.21.6</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -1872,6 +2027,7 @@
           <div class="navDivider"></div>
 
           <div class="navGroup">
+            <button class="menuBtn" id="btnShowcaseMain" data-act="view:showcase">Showcase <span class="key">3D Hangar</span></button>
             <button class="menuBtn" id="btnVrModeMain" data-act="vrMode">VR Cockpit Mode <span class="key">Off (V)</span></button>
             <button class="menuBtn" data-act="view:options">Options</button>
             <button class="menuBtn" data-act="view:debug">Debug <span class="key">Spawn</span></button>
@@ -2031,7 +2187,7 @@
               <div>"Laat Coruscant Corps" by Just Ryk (sketchfab.com/dryk4085) - CC BY 4.0</div>
               <div>"Clone Trooper Phase2 (Coruscant Guard)" &amp; "Clone Trooper Phase1 (Coruscant Guard)" by Admiral Tributon (sketchfab.com/doctor10) - CC BY 4.0</div>
               <div>"Star Wars: Buildings Coruscant" by Daniel (sketchfab.com/DanielAndersson) - CC BY 4.0</div>
-              <div>"Star Wars: Hunters - XJ-6 Airspeeder" by Zorg_Sinister - CC BY 4.0</div>
+              <div>"Star Wars: Hunters - XJ-6 Airspeeder" &amp; "Star Wars Galaxies - Koro-2 Exodrive Airspeeder" by Zorg_Sinister - CC BY 4.0</div>
               <div>"At-st Gg" by super7 / "Delta-7" &amp; "Eta-2" by DrEgguin &amp; Rowen Halpern - CC BY 4.0</div>
             </div>
           </details>
@@ -2084,7 +2240,7 @@
               <div>"Laat Coruscant Corps" by Just Ryk (sketchfab.com/dryk4085)</div>
               <div>"Clone Trooper Phase1 &amp; Phase2 (Coruscant Guard)" by Admiral Tributon (sketchfab.com/doctor10)</div>
               <div>"Star Wars: Buildings Coruscant" by Daniel (sketchfab.com/DanielAndersson)</div>
-              <div>"Star Wars: Hunters - XJ-6 Airspeeder" by Zorg_Sinister</div>
+              <div>"Star Wars: Hunters - XJ-6 Airspeeder" &amp; "Star Wars Galaxies - Koro-2 Exodrive Airspeeder" by Zorg_Sinister</div>
               <div>"At-st Gg" by super7 / "Delta-7" &amp; "Eta-2" by DrEgguin &amp; Rowen Halpern</div>
             </div>
             <div style="padding:8px 10px;background:rgba(12,26,48,0.52);border:1px solid rgba(110,206,255,0.16)">
@@ -2092,6 +2248,16 @@
               <div>Gustav Holst (The Planets), Antonin Dvorak (Symphony No. 9), Modest Mussorgsky (Night on Bald Mountain), Nikolai Rimsky-Korsakov (Scheherazade), Edvard Grieg (In the Hall of the Mountain King).</div>
             </div>
           </div>
+          <div class="actionRow">
+            <button class="actionBtn" data-back="1">Back</button>
+          </div>
+        </div>
+
+        <!-- Sub-View 5: 3D Starfighter Showcase Grid -->
+        <div id="showcaseView" class="subView">
+          <div class="subHeading">3D Starfighter Showcase</div>
+          <div class="saCrumb">Select any starship to inspect in full-screen 3D</div>
+          <div class="scGrid" id="showcaseGrid"></div>
           <div class="actionRow">
             <button class="actionBtn" data-back="1">Back</button>
           </div>
@@ -2385,6 +2551,25 @@
       </div>
     </div>
 
+    <!-- Full-Screen Interactive 3D Ship Showcase Viewer Chrome -->
+    <div id="showcase3dOverlay">
+      <div class="sc3dTop">
+        <div class="sc3dKicker" id="sc3dKicker">3D Starfighter Showcase</div>
+        <div class="sc3dHint">Drag / Right Stick to Orbit - Wheel / Pinch / Left Stick to Zoom</div>
+      </div>
+      <div class="sc3dBottom">
+        <div>
+          <div class="sc3dTitle" id="sc3dTitle">T-65B X-Wing</div>
+          <div class="sc3dMeta" id="sc3dMeta">Rebel Alliance - Space Superiority Fighter</div>
+          <div class="sc3dCredit" id="sc3dCredit">3D Model: Star Wars: Fate of the Galaxy / OpenGalaxy community assets</div>
+        </div>
+        <button id="sc3dBackBtn" class="actionBtn solid" type="button">Back to Showcase</button>
+      </div>
+    </div>
+
+    <!-- Classic Star Wars Soft-Edged Screen Wipe Overlay -->
+    <div id="swScreenWipe"></div>
+
     <script>
       (function () {
         function showErr(msg) {
@@ -2414,7 +2599,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.21.5';
+          s.src = './dist/assets/game.js?v=0.21.6';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

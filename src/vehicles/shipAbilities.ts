@@ -20,7 +20,8 @@ export type ShipAbilityId =
   | 'dual_torpedo'
   | 'missile_barrage'
   | 'buzz_droid_rocket'
-  | 'force_lightning';
+  | 'force_lightning'
+  | 'tow_cable';
 
 export interface ShipAbilityDef {
   id: ShipAbilityId;
@@ -196,6 +197,16 @@ export const SHIP_ABILITY_DEFS: Record<ShipAbilityId, ShipAbilityDef> = {
     accent: '#8ce6ff',
     usesTargetLock: true,
   },
+  tow_cable: {
+    id: 'tow_cable',
+    defaultTitle: 'Harpoon Tow Cable',
+    touchLabel: 'Tow Cable',
+    mode: 'tap',
+    cooldown: 9.0,
+    duration: 0,
+    accent: '#ffd27a',
+    usesTargetLock: false,
+  },
 };
 
 function slot(id: ShipAbilityId, title?: string, touchLabel?: string, cooldownOverride?: number): ShipAbilitySlotSpec {
@@ -244,7 +255,7 @@ export const SHIP_ABILITY_LOADOUTS: Record<ShipVariant, ShipAbilityLoadout> = {
   },
   snowspeeder: {
     slot1: slot('afterburner', 'Repulsor Boost', 'Boost'),
-    slot2: slot('weapon_overcharge', 'AT-AT Overcharge', 'Barrage'),
+    slot2: slot('tow_cable', 'Harpoon Tow Cable', 'Tow Cable'),
   },
 
   // --- Galactic Empire (GCW) ---
@@ -292,7 +303,7 @@ export const SHIP_ABILITY_LOADOUTS: Record<ShipVariant, ShipAbilityLoadout> = {
   },
   laat: {
     slot1: slot('afterburner', 'Turbine Boost', 'Boost'),
-    slot2: slot('composite_beam', 'Ball-Turret Beam', 'Beam'),
+    slot2: slot('missile_barrage', 'Micro-Missile Swarm', 'Swarm', 7.5),
   },
   vwing: {
     slot1: slot('afterburner', 'Afterburner', 'Boost'),
@@ -317,6 +328,10 @@ export const SHIP_ABILITY_LOADOUTS: Record<ShipVariant, ShipAbilityLoadout> = {
   eta2_obiwan: {
     slot1: slot('afterburner', 'Radiator Boost', 'Boost'),
     slot2: slot('astromech_repair', 'R4-P17 Repair', 'R4 Repair', 12.5),
+  },
+  eta2_ahsoka: {
+    slot1: slot('afterburner', 'Radiator Boost', 'Boost'),
+    slot2: slot('jedi_focus', 'Force Reflexes', 'Reflex'),
   },
 
   // --- Separatist Alliance / CIS (Clone Wars) ---

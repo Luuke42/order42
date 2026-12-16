@@ -777,7 +777,7 @@ export class JediStarfighterMission {
     if (playHyperspace) {
       this.game.hyperspace?.trigger(1.05, 0.75);
     }
-    const isJediCraft = variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan';
+    const isJediCraft = variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka';
     this.game.hud.toast(
       isJediCraft
         ? 'Battle of Geonosis - Press E or RB for Force Lightning Storm!'

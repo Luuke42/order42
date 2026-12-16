@@ -106,6 +106,7 @@ src/
   - "Clone Trooper Phase1 (Coruscant Guard)" (https://sketchfab.com/3d-models/clone-trooper-phase1-coruscant-guard-d1b99496719447179c5015fedaf32389) by Admiral Tributon (https://sketchfab.com/doctor10), licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/)
   - "Star Wars: Buildings Coruscant" (https://sketchfab.com/3d-models/star-wars-buildings-coruscant-cf2f3b9d265e45f7ab36b440c8bf690d) by Daniel (https://sketchfab.com/DanielAndersson), licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/)
   - "Star Wars: Hunters - XJ-6 Airspeeder" (https://sketchfab.com/3d-models/star-wars-hunters-xj-6-airspeeder-e3544a7b83624ef498829404578b17ab) by Zorg_Sinister (https://sketchfab.com/4130ff15fe394c239cc064b5286c43), licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/)
+  - "Star Wars Galaxies - Koro-2 Exodrive Airspeeder" (https://skfb.ly/pwpCv) by Zorg_Sinister, licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/)
 - **GT3 Corvette C5.R (`Vulture V5.R`) Mesh:** Free Art License 1.3 (Speed Dreams / `Luuke42/omegasim`)
 - **Documentation:** CC-BY-4.0 · Procedural geometry & audio: CC0
 

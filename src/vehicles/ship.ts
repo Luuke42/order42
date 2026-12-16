@@ -15,7 +15,9 @@ import {
 } from '../entities/shipMeshes';
 import { buildArc170Mesh } from '../entities/arc170Mesh';
 import {
+  applyFiresprayLivery,
   buildFotgFighterMesh,
+  type FiresprayLivery,
   CANON_SHIP_GLB_SCALE,
   CANON_SHIP_HIT_RADIUS,
   loadFotgCockpit,
@@ -70,6 +72,7 @@ export type ShipVariant =
   | 'delta7'
   | 'eta2_anakin'
   | 'eta2_obiwan'
+  | 'eta2_ahsoka'
   | 'vulture'
   | 'tridroid'
   | 'hyena'
@@ -234,6 +237,13 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     cruiseMin: 22, cruiseSpan: 163, boostSpeed: 292, agility: 1.80, rollSpeed: 4.65,
     maxShields: 124, shieldRegen: 21, maxHull: 114,
     fireCD: 0.074, heatPerShot: 0.034, laserColor: 0x48ff72, laserDmg: 12.5, missileCD: 2.05,
+    camDist: 7.5, camHeight: 2.05,
+  },
+  eta2_ahsoka: {
+    name: "Ahsoka's Eta-2 Interceptor",
+    cruiseMin: 22, cruiseSpan: 168, boostSpeed: 296, agility: 1.90, rollSpeed: 4.95,
+    maxShields: 112, shieldRegen: 20, maxHull: 108,
+    fireCD: 0.070, heatPerShot: 0.034, laserColor: 0x48ff72, laserDmg: 13, missileCD: 2.0,
     camDist: 7.5, camHeight: 2.05,
   },
   vulture: {
@@ -401,6 +411,18 @@ interface ForceLightningArcFx {
   seed: number;
 }
 
+/** Total time a latched Buzz-Droid swarm needs to saw through ~87.5% of the hull. */
+const BUZZ_DROID_SEC = 5.5;
+const BUZZ_DROID_HULL_FRAC = 0.875;
+/** Deflector charge above which Buzz Droids burn up on the shields instead of latching. */
+const BUZZ_DROID_SHIELD_MIN = 8;
+
+interface LatchedBuzzDroid {
+  root: THREE.Group;
+  spark: THREE.Mesh;
+  phase: number;
+}
+
 interface CompositeBeamFx {
   root: THREE.Group;
   mainOuter: THREE.Mesh;
@@ -440,6 +462,34 @@ export class Ship {
   private boostVis = 0;
   private thrustVis = 0.4;
   private throttleInput = 0;
+  /** Firespray paint scheme (Boba green/red/yellow or Jango blue/silver). */
+  livery: FiresprayLivery = 'boba';
+  // T-47 Snowspeeder articulated airbrakes & trailing-edge steering flaps
+  private airbrakeL: THREE.Object3D | null = null;
+  private airbrakeR: THREE.Object3D | null = null;
+  private steerFlapL: THREE.Object3D | null = null;
+  private steerFlapR: THREE.Object3D | null = null;
+  private airbrakeVis = 0;
+  private flapPitchVis = 0;
+  private flapRollVis = 0;
+  // Buzz-Droid Discord swarm currently latched onto this hull
+  private buzzLatchT = 0;
+  private buzzTickAcc = 0;
+  private buzzShedT = 0;
+  private buzzRollAcc = 0;
+  private buzzFoilAtLatch = 0;
+  private buzzDroids: LatchedBuzzDroid[] = [];
+  private buzzAnchors: { p: THREE.Vector3; n: THREE.Vector3 }[] | null = null;
+  /** True while the automated AT-AT tow-cable run is flying this Snowspeeder. */
+  towing = false;
+  /** Signed bank command of the tow-cable autopilot (drives the steering flaps). */
+  towBank = 0;
+  /** Walker the tow-run camera keeps in frame next to the speeder. */
+  readonly towFocus = new THREE.Vector3();
+  private towCamOn = false;
+  private towCamOutT = 0;
+  private readonly towCamOff = new THREE.Vector3();
+  private readonly towCamLook = new THREE.Vector3();
   private contrailAcc = 0;
   private dmgSmokeAcc = 0;
   private dmgSparkAcc = 0;
@@ -548,7 +598,7 @@ export class Ship {
     const fotgBuilt = buildFotgFighterMesh(variant);
     const built =
       fotgBuilt ?? (
-        variant === 'awing' || variant === 'vwing' || variant === 'n1' || variant === 'ewing' || variant === 'cloud_car' || variant === 'snowspeeder' || variant === 'v19' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' ? buildAWingMesh() :
+        variant === 'awing' || variant === 'vwing' || variant === 'n1' || variant === 'ewing' || variant === 'cloud_car' || variant === 'snowspeeder' || variant === 'v19' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' ? buildAWingMesh() :
         variant === 'tie_fighter' || variant === 'tie_interceptor' || variant === 'tie_phantom' || variant === 'vulture' || variant === 'tridroid' ? buildTieInterceptorMesh({ eliteStripe: false }) :
         variant === 'ywing' || variant === 'uwing' || variant === 'bwing' || variant === 'yt1300' || variant === 'firespray' || variant === 'laat' ? buildYWingMesh() :
         variant === 'tie_bomber' || variant === 'lambda' ? buildTieBomberMesh() :
@@ -558,6 +608,12 @@ export class Ship {
 
     this.model = built.model;
     this.gearNode = this.model.getObjectByName('gear') ?? null;
+    if (variant === 'snowspeeder') {
+      this.airbrakeL = this.model.getObjectByName('SnowspeederAirbrakeL') ?? null;
+      this.airbrakeR = this.model.getObjectByName('SnowspeederAirbrakeR') ?? null;
+      this.steerFlapL = this.model.getObjectByName('SnowspeederFlapL') ?? null;
+      this.steerFlapR = this.model.getObjectByName('SnowspeederFlapR') ?? null;
+    }
     // True 1:1 Star Wars canon scale (baked in buildFotgFighterMesh, identical in hangar and in flight)
     this.model.scale.setScalar(1.0);
     this.engines = built.engines;
@@ -583,16 +639,18 @@ export class Ship {
     // - ARC-170: twin rear-facing tail laser gunner
     // - Y-Wing: twin dorsal rotating SW-4 ion cannon turret (electric cyan-blue ion bolts)
     // - Lambda Shuttle: twin rear-facing stern laser cannon turret (Imperial green bolts)
-    if (this.variant === 'arc170' || this.variant === 'ywing' || this.variant === 'lambda' || this.variant === 'cis_shuttle') {
+    // - LAAT/i Gunship: twin wingtip green composite-beam bubble ball-turrets (360-deg auto-tracking)
+    if (this.variant === 'arc170' || this.variant === 'ywing' || this.variant === 'lambda' || this.variant === 'cis_shuttle' || this.variant === 'laat') {
       const isYWing = this.variant === 'ywing';
       const isLambda = this.variant === 'lambda';
       const isCisShuttle = this.variant === 'cis_shuttle';
+      const isLaat = this.variant === 'laat';
       const cs = fotgBuilt ? (CANON_SHIP_GLB_SCALE[this.variant] ?? 1.0) : 1.0;
-      const tailX = (isYWing ? (fotgBuilt ? 0.09 : 0.115) : isCisShuttle ? 0.24 : isLambda ? (fotgBuilt ? 0.19 : 0.16) : (fotgBuilt ? 0.20 : 0.125)) * cs;
-      const tailY = (isYWing ? (fotgBuilt ? 1.11 : 0.83) : isCisShuttle ? -1.45 : isLambda ? (fotgBuilt ? 1.91 : 0.35) : (fotgBuilt ? 0.16 : 0.11)) * cs;
-      const tailZ = (isYWing ? (fotgBuilt ? 3.55 : 1.56) : isCisShuttle ? -8.95 : isLambda ? (fotgBuilt ? -4.47 : -2.30) : (fotgBuilt ? -7.08 : -6.04)) * cs;
-      const turretColor = isYWing ? 0x4ce0ff : this.spec.laserColor;
-      const tailFlashGeo = new THREE.SphereGeometry(isYWing ? 0.24 : 0.28, 8, 6);
+      const tailX = (isLaat ? 9.11 : isYWing ? (fotgBuilt ? 0.09 : 0.115) : isCisShuttle ? 0.24 : isLambda ? (fotgBuilt ? 0.19 : 0.16) : (fotgBuilt ? 0.20 : 0.125)) * cs;
+      const tailY = (isLaat ? -1.38 : isYWing ? (fotgBuilt ? 1.11 : 0.83) : isCisShuttle ? -1.45 : isLambda ? (fotgBuilt ? 1.91 : 0.35) : (fotgBuilt ? 0.16 : 0.11)) * cs;
+      const tailZ = (isLaat ? -2.53 : isYWing ? (fotgBuilt ? 3.55 : 1.56) : isCisShuttle ? -8.95 : isLambda ? (fotgBuilt ? -4.47 : -2.30) : (fotgBuilt ? -7.08 : -6.04)) * cs;
+      const turretColor = isLaat ? 0x48ff70 : isYWing ? 0x4ce0ff : this.spec.laserColor;
+      const tailFlashGeo = new THREE.SphereGeometry(isLaat ? 0.42 : isYWing ? 0.24 : 0.28, 8, 6);
       const tailFlashMat = new THREE.MeshBasicMaterial({
         color: turretColor,
         transparent: true,
@@ -802,6 +860,205 @@ export class Ship {
       this.compositeBeamFx.impactGlow.visible = false;
     }
     if (this.auraRing) this.auraRing.visible = false;
+    this.towing = false;
+    this.towCamOn = false;
+    this.clearBuzzDroids();
+  }
+
+  /** Repaint a Firespray between Boba's (Galactic Civil War) and Jango's (Clone Wars) Slave I. */
+  setLivery(livery: FiresprayLivery): void {
+    if (this.variant !== 'firespray') return;
+    this.livery = livery;
+    applyFiresprayLivery(this.model, livery);
+  }
+
+  /** Controller rumble routed to whichever pilot flies this ship. */
+  rumble(durationMs: number, weak = 0.35, strong = 0.35): void {
+    if (this.occupied) this.inp.rumble(durationMs, weak, strong);
+  }
+
+  /** Remaining Buzz-Droid sabotage time (0 when the hull is clean). */
+  get buzzDroidTimeLeft(): number {
+    return this.buzzLatchT;
+  }
+
+  /**
+   * Resolve a Buzz-Droid Discord Missile impact on this ship.
+   * Charged deflectors burn the droids up; an unshielded hull is sabotaged until the pilot shears them off.
+   */
+  receiveBuzzDroids(): 'repelled' | 'latched' {
+    if (this.shields > BUZZ_DROID_SHIELD_MIN) {
+      this.shields = Math.max(0, this.shields - this.spec.maxShields * 0.22);
+      this.lastHit = this.game.time;
+      this.triggerAuraRing(0x52dcff);
+      this.game.fx.burst(this.pos, 0x6ae4ff, 30, 20, { life: 0.4, gravity: 0 });
+      this.game.fx.burst(this.pos, 0xffc648, 14, 16, { life: 0.36, gravity: 0 });
+      if (this.occupied) {
+        if (!this.isSecondaryPlayer) this.game.hud.flare('#52dcff', 0.34, 0.5, 0.5, 0.34);
+        this.inp.rumble(160, 0.4, 0.5);
+        this.game.audio.shieldHit();
+      }
+      return 'repelled';
+    }
+    this.clearBuzzDroids();
+    this.buzzLatchT = BUZZ_DROID_SEC;
+    this.buzzTickAcc = 0;
+    this.buzzFoilAtLatch = this.sfoilTarget;
+    this.mountBuzzDroids();
+    this.game.fx.burst(this.pos, 0xffc648, 26, 14, { life: 0.42, gravity: 0 });
+    this.game.fx.burst(this.pos, 0x58e8ff, 18, 12, { life: 0.36, gravity: 0 });
+    if (this.occupied) this.inp.rumble(260, 0.6, 0.8);
+    this.game.audio.buzzDroidLatch();
+    return 'latched';
+  }
+
+  /** Sample real hull surface points (once per ship) so droids sit on the plating instead of floating around it. */
+  private getBuzzAnchors(): { p: THREE.Vector3; n: THREE.Vector3 }[] {
+    if (this.buzzAnchors) return this.buzzAnchors;
+    const meshes: THREE.Mesh[] = [];
+    this.group.updateMatrixWorld(true);
+    this.model.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || !m.visible || Array.isArray(m.material)) return;
+      if (m.material.transparent || m.material.blending === THREE.AdditiveBlending) return;
+      meshes.push(m);
+    });
+    const r = CANON_SHIP_HIT_RADIUS[this.variant] ?? 6.2;
+    const spots: [number, number, number, number][] = [
+      [0.10, 0.12, 1, 0.1], [-0.16, -0.20, 1, -0.2], [0.34, -0.14, 1, 0.3], [-0.36, 0.02, 1, -0.3],
+      [0.05, 0.42, 1, 0], [0.22, -0.34, -1, 0.2], [-0.24, 0.10, -1, -0.2],
+    ];
+    const ray = new THREE.Raycaster();
+    const out: { p: THREE.Vector3; n: THREE.Vector3 }[] = [];
+    for (const [fx, fz, side, lean] of spots) {
+      const origin = new THREE.Vector3(fx * r, side * r * 2.4, fz * r);
+      const dir = new THREE.Vector3(-lean * 0.2, -side, 0).normalize();
+      ray.set(this.model.localToWorld(origin.clone()), dir.clone().transformDirection(this.model.matrixWorld));
+      ray.far = r * 4.8;
+      const hit = ray.intersectObjects(meshes, false)[0];
+      if (hit) {
+        const n = hit.face
+          ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld)
+          : dir.clone().negate().transformDirection(this.model.matrixWorld);
+        n.applyQuaternion(_q.copy(this.q).invert());
+        if (n.y * side < 0) n.negate();
+        out.push({ p: this.model.worldToLocal(hit.point.clone()), n });
+      } else {
+        out.push({ p: new THREE.Vector3(fx * r * 0.4, side * r * 0.16, fz * r * 0.8), n: new THREE.Vector3(0, side, 0) });
+      }
+    }
+    this.buzzAnchors = out;
+    return out;
+  }
+
+  private mountBuzzDroids(): void {
+    const anchors = this.getBuzzAnchors();
+    if (this.buzzDroids.length === 0) {
+      const size = clamp((CANON_SHIP_HIT_RADIUS[this.variant] ?? 6.2) * 0.045, 0.17, 0.42);
+      const bodyGeo = new THREE.SphereGeometry(size, 10, 8);
+      const legGeo = new THREE.CylinderGeometry(size * 0.09, size * 0.06, size * 1.5, 5).translate(0, -size * 0.75, 0);
+      const eyeGeo = new THREE.SphereGeometry(size * 0.3, 8, 6);
+      const sparkGeo = new THREE.SphereGeometry(size * 0.6, 6, 5);
+      const bodyMat = new THREE.MeshStandardMaterial({ color: 0x7d8794, roughness: 0.38, metalness: 0.78 });
+      bodyMat.name = 'buzz_droid_body';
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff3a22 });
+      for (let i = 0; i < anchors.length; i++) {
+        const root = new THREE.Group();
+        const body = new THREE.Mesh(bodyGeo, bodyMat);
+        body.position.y = size * 1.05;
+        const eye = new THREE.Mesh(eyeGeo, eyeMat);
+        eye.position.set(0, size * 1.3, size * 0.82);
+        root.add(body, eye);
+        for (let k = 0; k < 4; k++) {
+          const leg = new THREE.Mesh(legGeo, bodyMat);
+          const a = (k / 4) * Math.PI * 2 + 0.4;
+          leg.position.set(Math.cos(a) * size * 0.7, size * 1.0, Math.sin(a) * size * 0.7);
+          leg.rotation.set(-Math.sin(a) * 0.7, 0, Math.cos(a) * 0.7);
+          root.add(leg);
+        }
+        const spark = new THREE.Mesh(
+          sparkGeo,
+          new THREE.MeshBasicMaterial({
+            color: i % 2 === 0 ? 0xffd060 : 0x7cecff,
+            transparent: true,
+            opacity: 0.9,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          }),
+        );
+        spark.position.set(0, size * 0.2, size * 1.0);
+        root.add(spark);
+        this.model.add(root);
+        this.buzzDroids.push({ root, spark, phase: Math.random() * 10 });
+      }
+    }
+    for (let i = 0; i < this.buzzDroids.length; i++) {
+      const d = this.buzzDroids[i];
+      d.root.position.copy(anchors[i].p);
+      d.root.quaternion.setFromUnitVectors(UP, anchors[i].n);
+      d.root.visible = true;
+    }
+  }
+
+  private clearBuzzDroids(): void {
+    this.buzzLatchT = 0;
+    this.buzzShedT = 0;
+    this.buzzRollAcc = 0;
+    for (const d of this.buzzDroids) d.root.visible = false;
+  }
+
+  /** Latched swarm: steady hull sawing until boost, a wing fold, or a sustained barrel roll shears the droids off. */
+  private updateBuzzDroids(h: number, rollRate: number): void {
+    if (this.buzzLatchT <= 0) return;
+    const step = Math.min(h, this.buzzLatchT);
+    this.buzzLatchT -= h;
+    this.lastHit = this.game.time; // sabotage keeps the deflectors from recharging
+
+    this.buzzShedT = this.boosting ? this.buzzShedT + h : 0;
+    if (Math.abs(this.rollSmoothed) > 0.7) this.buzzRollAcc += Math.abs(rollRate) * h;
+    else this.buzzRollAcc = Math.max(0, this.buzzRollAcc - 5 * h);
+    const wingsMoved =
+      this.foilPivots.length > 0 &&
+      Math.abs(this.sfoilTarget - this.buzzFoilAtLatch) > 0.5 &&
+      Math.abs(this.sfoilOpen - this.sfoilTarget) < 0.5;
+    if (this.buzzShedT > 0.22 || wingsMoved || this.buzzRollAcc > Math.PI * 2) {
+      for (const d of this.buzzDroids) {
+        if (!d.root.visible) continue;
+        d.root.getWorldPosition(_v);
+        this.game.fx.burst(_v, 0xffb040, 9, 15, { life: 0.4, gravity: 0 });
+        this.game.fx.burst(_v, 0x9aa6b4, 5, 10, { life: 0.5, gravity: 0 });
+      }
+      this.clearBuzzDroids();
+      this.game.audio.buzzDroidCrush();
+      if (this.occupied) this.inp.rumble(190, 0.5, 0.6);
+      this.game.hud.notice('BUZZ DROIDS DESTROYED', '#6cf0a8', 1.9, this.isSecondaryPlayer);
+      return;
+    }
+
+    this.hull -= (this.spec.maxHull * BUZZ_DROID_HULL_FRAC * step) / BUZZ_DROID_SEC;
+    this.buzzTickAcc += h;
+    if (this.buzzTickAcc >= 0.3) {
+      this.buzzTickAcc -= 0.3;
+      const d = this.buzzDroids[Math.floor(Math.random() * this.buzzDroids.length)];
+      if (d) {
+        d.root.getWorldPosition(_v);
+        this.game.fx.burst(_v, 0xffcc48, 8, 9, { life: 0.26, gravity: 0 });
+        this.game.fx.burst(_v, 0x6ceaff, 5, 7, { life: 0.2, gravity: 0 });
+      }
+      this.game.audio.buzzDroidLatch();
+      if (this.occupied) {
+        this.inp.rumble(70, 0.28, 0.2);
+        if (!this.isSecondaryPlayer) this.game.hud.hurt();
+      }
+    }
+    if (this.hull <= 0) {
+      this.destroy();
+      return;
+    }
+    if (this.hull / this.spec.maxHull < 0.45 && this.damagedEngineIdx < 0 && this.engines.length > 0) {
+      this.damagedEngineIdx = Math.floor(Math.random() * this.engines.length);
+    }
+    if (this.buzzLatchT <= 0) this.clearBuzzDroids();
   }
 
   isAbilityActive(id: ShipAbilityId): boolean {
@@ -1037,6 +1294,8 @@ export class Ship {
     if (this.isAbilityActive('shield_surge')) {
       n *= 0.65;
     }
+    // The automated tow-cable run takes the stick away from the pilot, so walker fire is softened meanwhile
+    if (this.towing) n *= 0.25;
     this.lastHit = this.game.time;
     const hadShields = this.shields > 0;
     if (this.shields > 0) { this.shields -= n; if (this.shields < 0) { this.hull += this.shields; this.shields = 0; } }
@@ -1077,6 +1336,7 @@ export class Ship {
         variant: this.variant,
         pos: this.pos,
         quat: this.q,
+        livery: this.livery,
         vel: this.forward.clone().multiplyScalar(Math.max(65, this.speed)),
         scale: 0.82,
         inSpace,
@@ -1207,6 +1467,20 @@ export class Ship {
       this.sync();
       return;
     }
+    if (this.towing) {
+      // Tow-cable autopilot: the assault mode flies the orbit around the walker; Slot 2 again cuts the cable
+      this.boosting = false;
+      this.zooming = false;
+      this.slot1Queued = false;
+      this.stick.set(0, 0);
+      this.throttleInput = 0;
+      this.roll = 0;
+      const cut = this.slot2Queued;
+      this.slot2Queued = false;
+      if (!game.assault?.active || !game.assault.updateTowCable(this, h, cut)) this.towing = false;
+      this.sync();
+      return;
+    }
 
     // Left Stick Axial Deadzone & Cross-Axis Gate:
     // Separates Throttle (Y) from Roll (X) so diagonal forward/back thumb pushes never trigger unintended rolling!
@@ -1315,6 +1589,8 @@ export class Ship {
     _q.setFromAxisAngle(UP, -bank * 0.70 * h * Math.min(1, this.speed / 55));
     this.q.premultiply(_q).normalize();
     this.roll = bank;
+    this.updateBuzzDroids(h, rollRate);
+    if (this.hull <= 0) return;
 
     // Touch Auto-Aim: gentle roll-preserving nose magnetism toward enemy lead point when firing or aiming on touch
     const fireHeld = inp.mouseDown(0) || inp.down('Space') || inp.pad.rt > 0.35 || inp.padDown(PAD.RT) || inp.padDown(PAD.X);
@@ -1380,7 +1656,7 @@ export class Ship {
     // weapons: RT / X / LMB fires lasers (disabled while boosting / power diverted to engines, or while channeling B-Wing Composite Beam)
     if (!this.boosting && !beamChanneling && fireHeld && this.fireCD <= 0 && !this.overheated) this.fireLaser();
     this.updateLockAndAbilities(h);
-    if (this.variant === 'arc170' || this.variant === 'ywing' || this.variant === 'lambda' || this.variant === 'cis_shuttle') {
+    if (this.variant === 'arc170' || this.variant === 'ywing' || this.variant === 'lambda' || this.variant === 'cis_shuttle' || this.variant === 'laat') {
       this.updateTailTurret(h);
     }
     this.sync();
@@ -1545,7 +1821,7 @@ export class Ship {
       this.game.audio.tieLaser();
     } else if (this.variant === 'ywing' || this.variant === 'uwing' || this.variant === 'bwing' || this.variant === 'yt1300' || this.variant === 'lambda' || this.variant === 'cis_shuttle' || this.variant === 'hyena' || this.variant === 'arc170' || this.variant === 'firespray' || this.variant === 'laat') {
       this.game.audio.heavyLaser();
-    } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'v19' || this.variant === 'n1' || this.variant === 'ewing' || this.variant === 'cloud_car' || this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan') && extA.awingLaser) {
+    } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'v19' || this.variant === 'n1' || this.variant === 'ewing' || this.variant === 'cloud_car' || this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan' || this.variant === 'eta2_ahsoka') && extA.awingLaser) {
       extA.awingLaser();
     } else {
       this.game.audio.xwingLaser();
@@ -1657,17 +1933,22 @@ export class Ship {
       }
     }
 
-    // Staggered 3-missile Concussion Salvo queue
+    // Staggered Concussion Salvo / LAAT 16-rocket Micro-Missile Pod Swarm queue
     if (this.salvoLeft > 0) {
       this.salvoTimer -= h;
       if (this.salvoTimer <= 0) {
         this.salvoLeft--;
-        this.salvoTimer = 0.13;
         this.salvoSide = -this.salvoSide;
-        const tgt = this.salvoTarget && this.salvoTarget.alive
-          ? this.salvoTarget
-          : (this.lock.target && this.lock.target.alive ? this.lock.target : null);
-        this.launchConcussionWarhead(tgt, this.salvoSide * 1.15);
+        if (this.variant === 'laat') {
+          this.salvoTimer = 0.055;
+          this.launchLaatMicroMissile(this.salvoSide, this.salvoLeft);
+        } else {
+          this.salvoTimer = 0.13;
+          const tgt = this.salvoTarget && this.salvoTarget.alive
+            ? this.salvoTarget
+            : (this.lock.target && this.lock.target.alive ? this.lock.target : null);
+          this.launchConcussionWarhead(tgt, this.salvoSide * 1.15);
+        }
       }
     }
 
@@ -1852,9 +2133,17 @@ export class Ship {
         setTimers(def.duration, maxCd);
         this.salvoTarget = locked;
         this.salvoSide = 1;
-        this.launchConcussionWarhead(locked, -1.15);
-        this.salvoLeft = 2;
-        this.salvoTimer = 0.13;
+        if (this.variant === 'laat') {
+          // LAAT/i Micro-Missile Pod Swarm: 16 small post-launch auto-seeking rockets (~40% fighter HP each!)
+          this.launchLaatMicroMissile(-1, 15);
+          this.salvoLeft = 15;
+          this.salvoTimer = 0.055;
+          this.game.hud.toast('Micro-Missile Pod Swarm away!', '#ffaa44');
+        } else {
+          this.launchConcussionWarhead(locked, -1.15);
+          this.salvoLeft = 2;
+          this.salvoTimer = 0.13;
+        }
         break;
       }
       case 'buzz_droid_rocket': {
@@ -1872,6 +2161,18 @@ export class Ship {
         } else {
           this.castUniversalForceLightning();
           extA.forceLightningArc?.();
+        }
+        break;
+      }
+      case 'tow_cable': {
+        if (this.game.assault?.active && this.game.assault.tryStartTowCable(this)) {
+          setTimers(0, maxCd);
+          this.towing = true;
+          this.clearBuzzDroids();
+        } else {
+          // No walker in tow range: fire the harpoon as a straight kinetic shot
+          setTimers(0, 3.0);
+          this.fireHarpoonShot();
         }
         break;
       }
@@ -1913,8 +2214,9 @@ export class Ship {
     _ttShipUp.set(0, 1, 0).applyQuaternion(this.q);
     const isYWingIon = this.variant === 'ywing';
     const isLambdaTail = this.variant === 'lambda';
+    const isLaatBubble = this.variant === 'laat';
 
-    const maxRange = 580;
+    const maxRange = isLaatBubble ? 640 : 580;
     let found = false;
     let bestPriority = -Infinity;
     let bestInstFollow = 0;
@@ -1927,7 +2229,10 @@ export class Ship {
       _ttToE.divideScalar(dist);
       const aftDot = -_ttShipFwd.dot(_ttToE); // +1 = dead astern (6 o'clock), 0 = 90 deg abeam
       const upDot = _ttShipUp.dot(_ttToE); // +1 = dorsal zenith, -1 = ventral nadir
-      if (isYWingIon) {
+      if (isLaatBubble) {
+        // LAAT/i twin wingtip green composite-beam bubble turrets have wide 360-deg coverage around the gunship!
+        if (dist > maxRange) return;
+      } else if (isYWingIon) {
         // Y-Wing dorsal 360-deg SW-4 Ion Cannon covers aft + upper-dorsal hemisphere without shooting through its own hull
         const inAftArc = aftDot >= 0.16 && upDot >= -0.48;
         const inDorsalArc = upDot >= 0.16 && aftDot >= -0.62;
@@ -1953,7 +2258,7 @@ export class Ship {
             : kinFollow;
       }
 
-      const arcScore = isYWingIon ? Math.max(aftDot, upDot * 0.72) : aftDot;
+      const arcScore = isLaatBubble ? 0.65 : isYWingIon ? Math.max(aftDot, upDot * 0.72) : aftDot;
       const priority = instFollow * 2.6 + arcScore * 0.75 + (1 - dist / maxRange) * 0.65;
       if (priority > bestPriority) {
         bestPriority = priority;
@@ -2013,9 +2318,9 @@ export class Ship {
     }
     this.tailBurstLeft--;
     if (this.tailBurstLeft > 0) {
-      this.tailCD = isYWingIon ? 0.135 : 0.125;
+      this.tailCD = isLaatBubble ? 0.11 : isYWingIon ? 0.135 : 0.125;
     } else {
-      const basePause = lerp(1.05, 0.50, effFollow);
+      const basePause = isLaatBubble ? lerp(0.55, 0.26, effFollow) : lerp(1.05, 0.50, effFollow);
       this.tailCD = basePause * (0.88 + Math.random() * 0.24);
     }
 
@@ -2063,7 +2368,9 @@ export class Ship {
       .addScaledVector(_ttOrthoV, Math.sin(errPhi) * tanErr)
       .normalize();
 
-    if (isYWingIon) {
+    if (isLaatBubble) {
+      // Twin wingtip bubble ball-turrets can fire freely across lateral/forward/aft arcs
+    } else if (isYWingIon) {
       // Prevent dorsal SW-4 ion turret shots from clipping downward through the Y-Wing nose or engine nacelles
       const fwdLeak = _ttShotVel.dot(_ttShipFwd);
       const upComp = _ttShotVel.dot(_ttShipUp);
@@ -2088,13 +2395,13 @@ export class Ship {
     }
     _ttShotVel.multiplyScalar(boltSpeed);
 
-    const boltColor = isYWingIon ? 0x4ce0ff : this.spec.laserColor;
+    const boltColor = isLaatBubble ? 0x48ff70 : isYWingIon ? 0x4ce0ff : this.spec.laserColor;
     this.game.bolts.fire(_ttMuzzle, _ttShotVel, this.boltTeam, {
       color: boltColor,
-      damage: isYWingIon ? 8.0 : 7.5,
-      life: 1.45,
-      length: isYWingIon ? 4.8 : 4.6,
-      width: isYWingIon ? 1.65 : 1.45,
+      damage: isLaatBubble ? 9.5 : isYWingIon ? 8.0 : 7.5,
+      life: 1.55,
+      length: isLaatBubble ? 7.8 : isYWingIon ? 4.8 : 4.6,
+      width: isLaatBubble ? 2.1 : isYWingIon ? 1.65 : 1.45,
     });
 
     if (this.tailFlashT.length > this.tailBarrel) {
@@ -2143,6 +2450,83 @@ export class Ship {
     });
     if (this.occupied) this.inp.rumble(150, 0.34, 0.52);
     this.game.audio.protonTorpedo();
+  }
+
+  /**
+   * LAAT/i Dorsal Micro-Missile Pod Swarm:
+   * Launches many small rockets (~40% starfighter HP damage each, so 2-3 hits kill a fighter)
+   * that fan outward from the twin dorsal launcher pods and autonomously seek nearby enemy targets AFTER launch!
+   */
+  private launchLaatMicroMissile(side: number, idx: number) {
+    const podX = side * 1.51 + (Math.random() - 0.5) * 0.45;
+    const podY = 2.86 + (Math.random() - 0.5) * 0.35;
+    const podZ = 1.95;
+    const muzzle = new THREE.Vector3(podX, podY, podZ).applyQuaternion(this.q).add(this.pos);
+    // Fan outward in an energetic Macross / Clone Wars missile-pod arc before seekers lock on!
+    const spreadX = side * (0.14 + Math.random() * 0.24) + (Math.random() - 0.5) * 0.14;
+    const spreadY = 0.08 + Math.random() * 0.22;
+    const launchDir = new THREE.Vector3(spreadX, spreadY, 1.0).normalize().applyQuaternion(this.q);
+    const vel = launchDir.multiplyScalar(this.speed + 175 + Math.random() * 30);
+
+    // Distribute across nearby alive enemy targets dynamically after launch
+    const seedBias = idx;
+    const acquireSeeker = (mPos: THREE.Vector3, mVel: THREE.Vector3): { pos: THREE.Vector3; alive: boolean } | null => {
+      const all = this.game.collectEnemyTargets();
+      const alive = all.filter((c) => c.alive);
+      if (alive.length === 0) return null;
+      const mDir = mVel.clone().normalize();
+      let best: { pos: THREE.Vector3; alive: boolean } | null = null;
+      let bestScore = Infinity;
+      for (let i = 0; i < alive.length; i++) {
+        const c = alive[(i + seedBias) % alive.length];
+        const d = c.pos.distanceTo(mPos);
+        if (d > 1350 || d < 6) continue;
+        const toC = c.pos.clone().sub(mPos).divideScalar(d);
+        const dot = mDir.dot(toC);
+        if (dot < -0.15) continue;
+        // Slight per-missile deterministic jitter so swarm spreads across multiple enemy fighters!
+        const jitter = ((i * 73 + seedBias * 31) % 19) * 14;
+        const score = d * (1.25 - 0.45 * dot) + jitter;
+        if (score < bestScore) {
+          bestScore = score;
+          best = c;
+        }
+      }
+      return best;
+    };
+
+    this.game.bolts.fire(muzzle, vel, this.boltTeam, {
+      kind: 'missile',
+      color: 0xffb248,
+      tailColor: 0xffd278,
+      trailColor: 0xffc864,
+      scale: 0.48,
+      damage: 26,
+      life: 5.8,
+      homing: {
+        target: null,
+        turn: 5.2,
+        acquire: acquireSeeker,
+        acqCD: 0.14 + (idx % 4) * 0.04,
+      },
+    });
+    if (this.occupied && idx % 3 === 0) this.inp.rumble(75, 0.22, 0.34);
+    if (idx % 2 === 0) this.game.audio.protonTorpedo();
+  }
+
+  private fireHarpoonShot() {
+    const muzzle = new THREE.Vector3(0, -0.35, 2.4).applyQuaternion(this.q).add(this.pos);
+    this.game.bolts.fire(muzzle, this.forward.multiplyScalar(this.speed + 260), this.boltTeam, {
+      kind: 'missile',
+      color: 0xffd27a,
+      tailColor: 0xd8c8a0,
+      trailColor: 0xcabf9e,
+      scale: 0.5,
+      damage: 72,
+      life: 2.2,
+    });
+    if (this.occupied) this.inp.rumble(130, 0.4, 0.45);
+    this.game.audio.harpoonFire();
   }
 
   private fireBuzzDroidPod(t: LockableTarget | null) {
@@ -2711,6 +3095,30 @@ export class Ship {
     }
   }
 
+  /** T-47 airbrakes pop open under braking or at crawl speed; trailing flaps follow pitch (elevator) and roll (aileron). */
+  private animateSpeederSurfaces(dt: number) {
+    const flying = this.state === 'flying';
+    const crawl = this.speed < this.spec.cruiseMin + this.spec.cruiseSpan * 0.06;
+    const braking =
+      this.state === 'landing' || (flying && !this.boosting && !this.towing && (this.throttleInput < -0.1 || crawl));
+    const pitchCmd = flying ? clamp(this.stick.y * (this.game.invertFlightY ? -1 : 1), -1, 1) : 0;
+    const rollCmd = flying ? clamp(this.rollSmoothed + this.stick.x * 0.55 + (this.towing ? this.towBank : 0), -1, 1) : 0;
+    if (dt > 0) {
+      this.airbrakeVis = damp(this.airbrakeVis, braking ? 1 : 0, braking ? 8.5 : 5, dt);
+      this.flapPitchVis = damp(this.flapPitchVis, pitchCmd, 13, dt);
+      this.flapRollVis = damp(this.flapRollVis, rollCmd, 13, dt);
+    }
+    // Airflow buffet on the open panels
+    const buffet = this.airbrakeVis * Math.sin(this.game.time * 47) * 0.014 * clamp(this.speed / 60, 0.2, 1.5);
+    this.airbrakeL!.rotation.x = this.airbrakeVis * 1.02 + buffet;
+    this.airbrakeR!.rotation.x = this.airbrakeVis * 1.02 - buffet;
+    // Nose-up stick raises both trailing edges; rolling right drops the port flap and raises the starboard flap
+    const elev = -this.flapPitchVis * 0.40;
+    const ail = this.flapRollVis * 0.46;
+    if (this.steerFlapL) this.steerFlapL.rotation.x = clamp(elev - ail, -0.62, 0.62);
+    if (this.steerFlapR) this.steerFlapR.rotation.x = clamp(elev + ail, -0.62, 0.62);
+  }
+
   frame(dt: number) {
     const active = this.state !== 'landed' && this.state !== 'destroyed';
     this.boostVis = dt > 0 ? damp(this.boostVis, active && this.boosting ? 1 : 0, 10, dt) : (active && this.boosting ? 1 : 0);
@@ -2727,6 +3135,19 @@ export class Ship {
       }
       this.sfoilOpen = dt > 0 ? damp(this.sfoilOpen, want, 5.2, dt) : want;
       this.applyFoils();
+    }
+
+    if (this.airbrakeL && this.airbrakeR) this.animateSpeederSurfaces(dt);
+
+    // Latched Buzz Droids scuttle, saw and throw sparks on the plating
+    if (this.buzzLatchT > 0) {
+      const tNow = this.game.time;
+      for (const d of this.buzzDroids) {
+        d.root.rotateY(Math.sin(tNow * 2.1 + d.phase) * 2.4 * dt);
+        const fl = Math.abs(Math.sin(tNow * 31 + d.phase * 7)) * Math.abs(Math.sin(tNow * 13 + d.phase));
+        d.spark.scale.setScalar(0.35 + fl * 1.5);
+        (d.spark.material as THREE.MeshBasicMaterial).opacity = 0.25 + fl * 0.75;
+      }
     }
 
     // V38 TIE Phantom Stygium Cloak shimmer while cloaked!
@@ -3037,6 +3458,45 @@ export class Ship {
     }
   }
 
+  /** Tow-run camera: sits outboard of the speeder so ship, cable and walker legs share the frame, then eases back to chase view. */
+  private towCamera(dt: number, cam: CameraRig): void {
+    const c = cam.camera;
+    if (!this.towCamOn) {
+      this.towCamOn = true;
+      this.towCamOff.copy(c.position).sub(this.pos);
+      this.towCamLook.copy(this.forward).multiplyScalar(44);
+    }
+    const fwd = this.forward;
+    let rate = 4.2;
+    if (this.towing) {
+      this.towCamOutT = 0.65;
+      _v.set(this.pos.x - this.towFocus.x, 0, this.pos.z - this.towFocus.z);
+      if (_v.lengthSq() < 1e-4) _v.set(0, 0, 1);
+      _v.normalize().multiplyScalar(13).addScaledVector(fwd, -8.5);
+      _v.y += 5.5;
+      _v2.copy(this.towFocus).sub(this.pos).multiplyScalar(0.5);
+    } else {
+      this.towCamOutT -= dt;
+      rate = 9;
+      _v.copy(fwd).multiplyScalar(-this.spec.camDist * 1.12).addScaledVector(this.up, this.spec.camHeight);
+      _v2.copy(fwd).multiplyScalar(44);
+    }
+    const k = 1 - Math.exp(-rate * dt);
+    this.towCamOff.lerp(_v, k);
+    this.towCamLook.lerp(_v2, k);
+    c.position.copy(this.pos).add(this.towCamOff);
+    const floor = this.game.phys.floorAt(c.position.x, c.position.z) + 1;
+    if (c.position.y < floor) c.position.y = floor;
+    c.up.lerp(this.towing ? UP : this.up, 1 - Math.exp(-6 * dt)).normalize();
+    c.lookAt(_v.copy(this.pos).add(this.towCamLook));
+    c.fov = damp(c.fov, 70, 6, dt);
+    c.updateProjectionMatrix();
+    if (!this.towing && this.towCamOutT <= 0) {
+      this.towCamOn = false;
+      cam.resetUp(); // the chase rig re-seeds from the current heading, matching this pose
+    }
+  }
+
   updateCameraFor(
     dt: number,
     cam: CameraRig,
@@ -3049,7 +3509,8 @@ export class Ship {
       !this.freeOrbitActive &&
       this.camLookMode === 'normal' &&
       this.state !== 'landed' &&
-      this.state !== 'destroyed';
+      this.state !== 'destroyed' &&
+      (vrAnchored || !this.towing);
     if (this.cockpitMuzzleFlashT > 0) this.cockpitMuzzleFlashT = Math.max(0, this.cockpitMuzzleFlashT - dt);
     if (this.cockpitMuzzleLight) {
       const flashNorm = clamp(this.cockpitMuzzleFlashT / 0.095, 0, 1);
@@ -3060,6 +3521,7 @@ export class Ship {
     const boostRush = clamp(this.boostVis * 0.62 + Math.max(0, speedNorm - 0.52) * 0.78, 0, 1);
 
     if (useCockpit) {
+      this.towCamOn = false;
       // Ensure authentic Fate of the Galaxy + 360 VR-augmented 3D cockpit GLB is mounted (already preloaded at start!)
       if (!this.cockpitRequested) {
         void this.preloadCockpit();
@@ -3088,7 +3550,7 @@ export class Ship {
         if (
           !this.isSecondaryPlayer &&
           this.state === 'flying' &&
-          (this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan')
+          (this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan' || this.variant === 'eta2_ahsoka')
         ) {
           this.astromechChirpCD -= dt;
           if (this.astromechChirpCD <= 0) {
@@ -3135,6 +3597,8 @@ export class Ship {
       cam.mouseLook(this.inp as never, this.game.time);
       cam.resetUp();
       cam.orbit(this.pos.clone().setY(this.pos.y + 1.5), this.spec.camDist + 1.5, dt);
+    } else if (this.towing || this.towCamOn) {
+      this.towCamera(dt, cam);
     } else if (this.freeOrbitActive) {
       // Free-Orbit Admire Camera: 360-degree spherical view around the flying starship
       const fwd = this.forward;

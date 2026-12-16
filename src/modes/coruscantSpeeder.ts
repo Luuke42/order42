@@ -1014,6 +1014,16 @@ export function buildAirspeederMesh(kind: AirspeederId): {
       addAfterburner(s * 0.62, 0.06, -2.72, 0.26, 0x88f8ff, 0x38d8ff);
     }
   } else if (kind === 'koro2') {
+    const koroGlb = cloneFotgModel('koro2');
+    if (koroGlb) {
+      koroGlb.scale.setScalar(0.92);
+      koroGlb.position.set(0, -0.56, 0);
+      root.add(koroGlb);
+      for (const s of [-1, 1]) {
+        addAfterburner(s * 0.64, 0.08, -4.05, 0.24, 0x98ffb4, 0x3eff78);
+      }
+      return { root, thrusters };
+    }
     const greenMat = new THREE.MeshStandardMaterial({
       color: 0x5ea66a,
       metalness: 0.34,
@@ -1093,9 +1103,8 @@ export function buildAirspeederMesh(kind: AirspeederId): {
       cone.rotation.x = 0.52;
       cone.rotation.z = s * 0.10;
       root.add(cone);
-      addAfterburner(s * 0.74, 1.07, -4.32, 0.24, 0x9cf8ff, 0x38d8ff);
+      addAfterburner(s * 0.88, 1.63, -4.49, 0.28, 0x9cf8ff, 0x38d8ff);
     }
-    addAfterburner(0, 0.38, -4.72, 0.27, 0xb8fcff, 0x48e0ff);
     return { root, thrusters, strobeL, strobeR };
   } else {
     const csfGlb = cloneFotgModel('xj6');

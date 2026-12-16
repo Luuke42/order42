@@ -332,6 +332,16 @@ export class HUD {
     // Top-of-screen activity log intentionally disabled for an unobstructed cockpit/chase view
   }
 
+  private notices: { text: string; color: string; until: number; dur: number; p2: boolean }[] = [];
+
+  /** Short combat banner drawn on the starfighter HUD canvas (tow cable, buzz droids, missile evasion). */
+  notice(text: string, color = '#9be4ff', dur = 2.2, p2 = false) {
+    const now = this.game.time;
+    this.notices = this.notices.filter((n) => n.until > now && n.text !== text);
+    this.notices.push({ text, color, until: now + dur, dur, p2 });
+    if (this.notices.length > 3) this.notices.shift();
+  }
+
   hurt() { this.vignetteT = 0.35; }
   flare(color: string, intensity = 0.55, x = 0.5, y = 0.48, life = 0.34) { this.lensFx.triggerFlare(color, intensity, x, y, life); }
 
@@ -1604,6 +1614,135 @@ export class HUD {
       }
     }
     ctx.restore();
+
+    this.drawCombatAlerts(ctx, w, vy0, vh, ax, ay, arcR, cam, s, isPlayer2, compact);
+  }
+
+  /** Incoming missile / buzz droid warnings, tow-cable progress and short combat notices, stacked above the reticle. */
+  private drawCombatAlerts(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    vy0: number,
+    vh: number,
+    ax: number,
+    ay: number,
+    arcR: number,
+    cam: THREE.Camera,
+    s: Game['ship'],
+    isPlayer2: boolean,
+    compact: boolean,
+  ) {
+    const now = this.game.time;
+    const assault = this.game.assault;
+    const inAssault = !!assault?.active;
+    const fs = compact ? 11 : 16;
+    let y = vy0 + Math.max(compact ? 52 : 84, vh * 0.17);
+
+    const banner = (text: string, color: string, alpha: number, frac: number | null, size = fs) => {
+      ctx.save();
+      let px = size;
+      ctx.font = `800 ${px}px "Segoe UI", system-ui, sans-serif`;
+      let tw = ctx.measureText(text).width;
+      const maxW = w * 0.86;
+      if (tw > maxW) {
+        px = Math.max(8, px * (maxW / tw));
+        ctx.font = `800 ${px}px "Segoe UI", system-ui, sans-serif`;
+        tw = ctx.measureText(text).width;
+      }
+      const bw = tw + px * 2.2;
+      const bh = px * 1.75 + (frac !== null ? px * 0.42 : 0);
+      const x0 = w * 0.5 - bw * 0.5;
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = 'rgba(6, 14, 28, 0.72)';
+      ctx.beginPath();
+      ctx.moveTo(x0 + 8, y);
+      ctx.lineTo(x0 + bw, y);
+      ctx.lineTo(x0 + bw, y + bh - 8);
+      ctx.lineTo(x0 + bw - 8, y + bh);
+      ctx.lineTo(x0, y + bh);
+      ctx.lineTo(x0, y + 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = compact ? 1.1 : 1.6;
+      ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, w * 0.5, y + px * 0.92);
+      if (frac !== null) {
+        const barW = bw - px * 1.4;
+        const by = y + bh - px * 0.5;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.fillRect(x0 + px * 0.7, by, barW, px * 0.22);
+        ctx.fillStyle = color;
+        ctx.fillRect(x0 + px * 0.7, by, barW * THREE.MathUtils.clamp(frac, 0, 1), px * 0.22);
+      }
+      ctx.restore();
+      y += bh + (compact ? 4 : 7);
+    };
+
+    const missile = inAssault ? assault.getIncomingMissile(isPlayer2) : null;
+    if (missile) {
+      const pulse = 0.62 + 0.38 * Math.sin(now * (9 + missile.urgency * 16));
+      const col = missile.kind === 'discord' ? '#58d8ff' : '#ff4a3c';
+      banner('INCOMING MISSILE', col, 0.45 + 0.55 * pulse, null, fs * 1.14);
+
+      // Bearing chevron on the reticle ring pointing at the warhead
+      const camFwd = _hudCamFwd.set(0, 0, -1).applyQuaternion(cam.quaternion);
+      const inFront = camFwd.dot(_hudRel.copy(missile.pos).sub(cam.position)) > 0;
+      const mp = this.project(missile.pos, cam, vy0, vh);
+      let dx = mp.x - ax;
+      let dy = mp.y - ay;
+      if (!inFront) { dx = -dx; dy = -dy; }
+      const ang = Math.atan2(dy, dx);
+      const rr = arcR + (compact ? 14 : 24);
+      ctx.save();
+      ctx.translate(ax + Math.cos(ang) * rr, ay + Math.sin(ang) * rr);
+      ctx.rotate(ang);
+      if (compact) ctx.scale(0.7, 0.7);
+      ctx.globalAlpha = 0.4 + 0.6 * pulse;
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(15, 0);
+      ctx.lineTo(-8, -10);
+      ctx.lineTo(-3, 0);
+      ctx.lineTo(-8, 10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      if (inFront && mp.vis) {
+        const b = (compact ? 8 : 13) + (1 - missile.urgency) * 8;
+        ctx.save();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = compact ? 1.3 : 2;
+        ctx.globalAlpha = 0.5 + 0.5 * pulse;
+        ctx.beginPath();
+        ctx.moveTo(mp.x, mp.y - b); ctx.lineTo(mp.x + b, mp.y); ctx.lineTo(mp.x, mp.y + b); ctx.lineTo(mp.x - b, mp.y);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    if (s.buzzDroidTimeLeft > 0) {
+      const on = Math.sin(now * 15) > -0.35;
+      banner('BUZZ DROIDS ON HULL - BOOST / FOLD WINGS TO CRUSH!', on ? '#ffb02e' : '#ff5a34', on ? 1 : 0.72, s.hull / Math.max(1, s.spec.maxHull));
+    }
+
+    if (inAssault) {
+      const tow = assault.getTowHud(isPlayer2);
+      if (tow) banner(tow.label, '#ffd27a', 1, tow.frac);
+      else if (s.variant === 'snowspeeder' && s.getAbilityStatus(2).ready && assault.isWalkerInTowRange(s)) {
+        banner('AT-AT IN RANGE - TOW CABLE READY', '#ffd27a', 0.7 + 0.3 * Math.sin(now * 6), null, fs * 0.86);
+      }
+    }
+
+    for (const n of this.notices) {
+      const left = n.until - now;
+      if (left <= 0 || left > n.dur + 0.5 || n.p2 !== isPlayer2) continue;
+      banner(n.text, n.color, Math.min(1, left / 0.35), null, fs * 0.92);
+    }
   }
 
   /** Dual-stick Skater XL visualiser (Left Foot + Right Foot). */

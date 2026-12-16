@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Game } from '../game';
 import type { ShipVariant } from '../vehicles/ship';
-import { buildFotgFighterMesh } from '../entities/fotgModels';
+import { buildFotgFighterMesh, type FiresprayLivery } from '../entities/fotgModels';
 import {
   buildAWingMesh,
   buildRogueLiteFighterMesh,
@@ -34,6 +34,8 @@ export interface StarshipCrashSpawnOpts {
   hitObstacle?: (pos: THREE.Vector3, radius: number) => boolean;
   /** Force procedural cel-shaded mesh (e.g. Meridian Isle / SpaceSector procedural fighters). */
   preferProcedural?: boolean;
+  /** Firespray paint scheme so Jango's blue/silver hull does not break apart into Boba's green/red wreck. */
+  livery?: FiresprayLivery;
 }
 
 type BreakupKind =
@@ -189,6 +191,7 @@ function getArchetype(variant: ShipVariant): CrashArchetype {
     case 'delta7':
     case 'eta2_anakin':
     case 'eta2_obiwan':
+    case 'eta2_ahsoka':
     case 'cloud_car':
     case 'snowspeeder':
     case 'nantex':
@@ -244,6 +247,7 @@ function getEngineFireOffset(variant: ShipVariant, side: number): THREE.Vector3 
       return new THREE.Vector3(s * 0.66, -0.22, -3.18);
     case 'eta2_anakin':
     case 'eta2_obiwan':
+    case 'eta2_ahsoka':
       return new THREE.Vector3(s * 0.42, -0.09, -4.05);
     case 'ewing':
       return new THREE.Vector3(s * 2.9, -0.85, -2.75);
@@ -317,6 +321,7 @@ function getPlaneCutSpec(variant: ShipVariant, preferProcedural: boolean): { axi
       return { axis: 'x', threshold: 1.35 };
     case 'eta2_anakin':
     case 'eta2_obiwan':
+    case 'eta2_ahsoka':
       return { axis: 'x', threshold: 1.65 };
     case 'bwing':
       return { axis: 'y', threshold: -3.20 };
@@ -344,12 +349,12 @@ function getPlaneCutSpec(variant: ShipVariant, preferProcedural: boolean): { axi
 }
 
 /** Build a clean visual-only master hull hierarchy (no lights, beacons, or landing gear) once per variant. */
-function getMasterVisualGroup(variant: ShipVariant, preferProcedural: boolean): THREE.Group {
-  const key = `${variant}:${preferProcedural ? 'proc' : 'fotg'}`;
+function getMasterVisualGroup(variant: ShipVariant, preferProcedural: boolean, livery?: FiresprayLivery): THREE.Group {
+  const key = `${variant}:${preferProcedural ? 'proc' : 'fotg'}:${livery ?? 'std'}`;
   const cached = masterVisualCache.get(key);
   if (cached) return cached;
 
-  let built: BuiltShipMesh | null = preferProcedural ? null : buildFotgFighterMesh(variant);
+  let built: BuiltShipMesh | null = preferProcedural ? null : buildFotgFighterMesh(variant, false, livery);
   if (!built) {
     switch (variant) {
       case 'awing':
@@ -660,12 +665,13 @@ function getCrashRigTemplate(
   variant: ShipVariant,
   breakup: BreakupKind,
   preferProcedural: boolean,
+  livery?: FiresprayLivery,
 ): CrashRigTemplate {
-  const cacheKey = `${variant}:${breakup}:${preferProcedural ? 'proc' : 'fotg'}`;
+  const cacheKey = `${variant}:${breakup}:${preferProcedural ? 'proc' : 'fotg'}:${livery ?? 'std'}`;
   const hit = splitTemplateCache.get(cacheKey);
   if (hit) return hit;
 
-  const master = getMasterVisualGroup(variant, preferProcedural);
+  const master = getMasterVisualGroup(variant, preferProcedural, livery);
   const sideHint = breakup === 'left' || breakup === 'sfoil_tl' || breakup === 'sfoil_bl' ? 1 : -1;
   const engineFireLocal = getEngineFireOffset(variant, sideHint);
 
@@ -881,7 +887,7 @@ export class StarshipCrashSystem {
       return { breakup: 'intact', missingSide: hitSide };
     }
 
-    if (variant === 'uwing' || variant === 'ewing' || variant === 'z95' || variant === 'vulture' || variant === 'v19' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan') {
+    if (variant === 'uwing' || variant === 'ewing' || variant === 'z95' || variant === 'vulture' || variant === 'v19' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka') {
       if (r < 0.88 || overkill) {
         return { breakup: hitSide > 0 ? 'left' : 'right', missingSide: hitSide };
       }
@@ -945,7 +951,7 @@ export class StarshipCrashSystem {
       !!opts.overkill,
     );
 
-    const tpl = getCrashRigTemplate(variant, breakup, !!opts.preferProcedural);
+    const tpl = getCrashRigTemplate(variant, breakup, !!opts.preferProcedural, variant === 'firespray' ? opts.livery : undefined);
     const hullInstance = tpl.hullGroup.clone(true);
     hullInstance.scale.setScalar(scale);
     hullInstance.position.copy(opts.pos);
@@ -1295,23 +1301,33 @@ export class StarshipCrashSystem {
     const isBomber = c.variant === 'tie_bomber' || c.variant === 'ywing' || c.variant === 'bwing' || c.variant === 'uwing' || c.variant === 'arc170';
     const blastScale = (isHeavy ? 1.85 : isBomber ? 1.45 : 1.25) * c.scale;
 
-    this.game.fx.explosion(c.pos, blastScale);
+    this.game.fx.explosion(c.pos, blastScale * 1.18);
+    // Fate of the Galaxy multi-stage detonation: blinding white-gold core flash + rolling crimson-orange fireball + ember shower
     this.spawnSoftFlash(
       c.pos,
-      c.variant === 'firespray' ? 0x8ceeff : c.archetype === 'droid' ? 0x98b8ff : 0xffc464,
-      (isHeavy ? 32 : 22) * c.scale,
-      0.36,
+      c.variant === 'firespray' ? 0xb8f8ff : c.archetype === 'droid' ? 0xc2d8ff : 0xfff4d0,
+      (isHeavy ? 38 : 26) * c.scale,
+      0.24,
     );
+    this.spawnSoftFlash(
+      c.pos,
+      c.variant === 'firespray' ? 0x62d8ff : c.archetype === 'droid' ? 0x72a8ff : 0xff6e1c,
+      (isHeavy ? 48 : 32) * c.scale,
+      0.56,
+    );
+    this.game.fx.burst(c.pos, 0xffd27a, isHeavy ? 28 : 18, (isHeavy ? 44 : 30) * c.scale, { life: 0.72, gravity: c.inSpace ? 0 : 12 });
+    this.game.fx.burst(c.pos, 0xff5a18, isHeavy ? 22 : 14, (isHeavy ? 28 : 20) * c.scale, { life: 0.95, gravity: c.inSpace ? 0 : 8 });
 
-    const chunkCount = isHeavy ? 9 : isBomber ? 6 : 5;
-    const chunkScale = (isHeavy ? 1.15 : 0.74) * c.scale;
-    this.game.debris?.burst(c.pos, chunkCount, chunkScale, isHeavy ? 52 : 42);
+    const chunkCount = isHeavy ? 10 : isBomber ? 7 : 6;
+    const chunkScale = (isHeavy ? 1.15 : 0.76) * c.scale;
+    this.game.debris?.burst(c.pos, chunkCount, chunkScale, isHeavy ? 56 : 44);
 
     if (c.variant === 'firespray') {
       // Iconic cyan-white seismic shock-ring on Firespray Gunship detonation!
-      this.spawnShockRing(c.pos, 0x7ce8ff, 46 * c.scale, 0.56);
-    } else if (isHeavy || c.inSpace) {
-      this.spawnShockRing(c.pos, c.archetype === 'tie' ? 0xffa43c : 0xffbe58, (isHeavy ? 34 : 20) * c.scale, 0.42);
+      this.spawnShockRing(c.pos, 0x7ce8ff, 48 * c.scale, 0.58);
+    } else {
+      // Crisp Fate of the Galaxy ionized expansion shockwave ring on every starship kill
+      this.spawnShockRing(c.pos, c.archetype === 'tie' ? 0xffa43c : c.archetype === 'droid' ? 0x78c8ff : 0xffc864, (isHeavy ? 38 : 24) * c.scale, 0.46);
     }
 
     if (hitWater) {

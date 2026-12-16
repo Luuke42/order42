@@ -308,6 +308,10 @@ export const SHIP_ABILITY_ICONS: Record<ShipAbilityId, string> = {
   ),
   // Force-guided Lightning / Ordinance Strike
   force_lightning: UI_ICONS.forceLightning,
+  // T-47 Harpoon barb trailing a looped tow cable
+  tow_cable: svgWrap(
+    `<path d="M20 4l-7 7M20 4h-4.6M20 4v4.6"/><path d="M13 11c-3.4 3.4-8.6 1.8-8.6 5.2 0 3.6 8.8 3.6 8.8.4 0-2.6-5-2.6-5 .3 0 2.2 2.8 3.1 5.8 3.1"/>`,
+  ),
 };
 
 /**
@@ -427,6 +431,18 @@ export function drawCanvasAbilitySymbol(
       ctx.lineTo(cx - r * 0.32, cy + r * 0.25);
       ctx.moveTo(cx + r * 0.8, cy + r * 0.65);
       ctx.lineTo(cx + r * 0.32, cy + r * 0.25);
+      ctx.stroke();
+      break;
+    }
+    case 'tow_cable': {
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.05, cy + r * 0.05);
+      ctx.lineTo(cx + r * 0.85, cy - r * 0.8);
+      ctx.moveTo(cx + r * 0.35, cy - r * 0.8);
+      ctx.lineTo(cx + r * 0.85, cy - r * 0.8);
+      ctx.lineTo(cx + r * 0.85, cy - r * 0.3);
+      ctx.moveTo(cx + r * 0.12, cy + r * 0.42);
+      ctx.ellipse(cx - r * 0.34, cy + r * 0.42, r * 0.46, r * 0.34, 0, 0, Math.PI * 2);
       ctx.stroke();
       break;
     }

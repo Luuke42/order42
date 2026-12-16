@@ -20,6 +20,7 @@ import { buildArc170Mesh } from '../entities/arc170Mesh';
 import {
   applyAtActCargoShaderToFotgWalker,
   buildFotgFighterMesh,
+  type FiresprayLivery,
   CANON_SHIP_HIT_RADIUS,
   cloneFotgModel,
   getCoruscantSkyboxTexture,
@@ -41,7 +42,14 @@ export type AssaultSplitscreenMode = 'off' | 'coop' | 'versus';
 export const HERO_CLAIM_DELAY_SEC = 10;
 
 export function isUniqueHeroShip(v: ShipVariant): boolean {
-  return v === 'yt1300' || v === 'firespray' || v === 'delta7' || v === 'eta2_anakin' || v === 'eta2_obiwan';
+  return (
+    v === 'yt1300' ||
+    v === 'firespray' ||
+    v === 'delta7' ||
+    v === 'eta2_anakin' ||
+    v === 'eta2_obiwan' ||
+    v === 'eta2_ahsoka'
+  );
 }
 
 type ExtendedShipVariant = ShipVariant | 'vwing' | 'vulture' | 'firespray';
@@ -56,8 +64,12 @@ function cloneFotgSafe(key: string): THREE.Group | null {
   return g;
 }
 
-function buildFotgFighterSafe(variant: string, mobileAiLite = false): BuiltShipMesh | null {
-  return (buildFotgFighterMesh as (v: string, lite?: boolean) => BuiltShipMesh | null)(variant, mobileAiLite);
+function buildFotgFighterSafe(variant: string, mobileAiLite = false, livery?: FiresprayLivery): BuiltShipMesh | null {
+  return (buildFotgFighterMesh as (v: string, lite?: boolean, l?: FiresprayLivery) => BuiltShipMesh | null)(
+    variant,
+    mobileAiLite,
+    livery,
+  );
 }
 
 let _bakedOrbitalCloudTex: THREE.DataTexture | null = null;
@@ -327,7 +339,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     mapId: 'hoth',
     name: 'T-47 Snowspeeder',
     role: 'Rogue Squadron Airspeeder',
-    stats: 'AP Dual Cannons | Repulsor Boost | AT-AT Overcharge',
+    stats: 'AP Dual Cannons | Repulsor Boost | AT-AT Tow Cable',
   },
   {
     variant: asShipVariant('awing'),
@@ -446,7 +458,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     variant: asShipVariant('firespray'),
     faction: 'empire',
     era: 'gcw',
-    name: 'Firespray Gunship',
+    name: "Boba Fett's Firespray",
     role: 'Bounty Patrol',
     stats: 'Heavy Blasters | Seismic Charge | Concussion Salvo',
   },
@@ -524,6 +536,14 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     stats: 'Radiator Boost | R4-P17 Repair | Unique Hero',
   },
   {
+    variant: asShipVariant('eta2_ahsoka'),
+    faction: 'alliance',
+    era: 'clone_wars',
+    name: "Ahsoka's Eta-2",
+    role: 'Jedi Hero Interceptor',
+    stats: 'Radiator Boost | Force Reflexes | Unique Hero',
+  },
+  {
     variant: asShipVariant('cloud_car'),
     faction: 'alliance',
     era: 'clone_wars',
@@ -576,7 +596,7 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     variant: asShipVariant('firespray'),
     faction: 'empire',
     era: 'clone_wars',
-    name: 'Firespray Gunship',
+    name: "Jango Fett's Firespray",
     role: 'Heavy Patrol',
     stats: 'Heavy Blasters | Seismic Charge | Concussion Salvo',
   },
@@ -620,6 +640,11 @@ const _q1 = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _m4 = new THREE.Matrix4();
 const _fwdAxis = new THREE.Vector3(0, 0, 1);
+const _wA = new THREE.Vector3();
+const _wB = new THREE.Vector3();
+const _wC = new THREE.Vector3();
+const _wD = new THREE.Vector3();
+const _zero = new THREE.Vector3(0, 0, 0);
 const _upAxis = new THREE.Vector3(0, 1, 0);
 const _cA = new THREE.Color();
 const _cB = new THREE.Color();
@@ -2470,7 +2495,16 @@ interface AssaultCollider {
   lockPosZ?: boolean;
 }
 
-type FighterAIState = 'engage' | 'attack_run' | 'break_off' | 'evade' | 'reposition';
+type FighterAIState = 'engage' | 'attack_run' | 'break_off' | 'evade' | 'reposition' | 'formation';
+
+/** Squadron sizes in roster order: every active-slot count (6 / 10 / 14 / 18 per side) ends on a whole 3-4 ship squadron. */
+const SQUADRON_SIZES = [3, 3, 4, 4, 4];
+/** Wingmen break formation once a hostile comes this close. */
+const FORMATION_BREAK_RANGE = 430;
+/** Wingmen further than this from their leader fight on their own instead of chasing the formation. */
+const FORMATION_MAX_LEASH = 900;
+/** Seconds the arrival wingmen stay on the player's wing after the first hyperspace exit. */
+const ESCORT_HOLD_SEC = 6.5;
 
 interface AssaultAIFighter extends SpaceTarget {
   faction: AssaultFaction;
@@ -2510,6 +2544,14 @@ interface AssaultAIFighter extends SpaceTarget {
   lastHitPoint?: THREE.Vector3;
   lastOverkill?: boolean;
   isUniqueHero?: boolean;
+  /** Squadron membership: slot 0 is the appointed leader (the lowest living slot takes over when it dies). */
+  squadId: number;
+  squadSlot: number;
+  /** Seconds before this wingman may rejoin formation after breaking off to fight. */
+  formCD: number;
+  /** Player wing position (0..2) held during the first hyperspace arrival, or -1. */
+  escortSlot: number;
+  escortT: number;
   baseSpec?: {
     variant: ShipVariant;
     name: string;
@@ -2549,7 +2591,101 @@ interface AtAtHeadSkin {
   lastPitch: number;
 }
 
-interface AtAtWalker {
+type WalkerFallMode = 'explode' | 'kneel' | 'topple';
+const WALKER_FALL_MODES: WalkerFallMode[] = ['explode', 'kneel', 'topple'];
+
+/** Rest-pose leg vertices of a FotG AT-AT mesh, so the knees can buckle and the tow cable can cinch the legs together. */
+interface AtAtLegSkin {
+  indices: Uint32Array;
+  restPos: Float32Array; // 3 floats per leg vertex
+  legZ: Float32Array; // mesh-space Z of the leg each vertex belongs to
+}
+
+/** State shared by the Hoth AT-ATs and Scarif AT-ACTs for destruction animations and tow-cable takedowns. */
+interface WalkerRig {
+  group: THREE.Group;
+  headSkin: AtAtHeadSkin | null;
+  headPivot?: THREE.Group | null;
+  legs?: { hip: THREE.Group; knee: THREE.Group; phase: number }[];
+  headYaw: number;
+  headPitch: number;
+  alive: boolean;
+  fallT: number;
+  fallDir: number;
+  fallMode: WalkerFallMode;
+  fallStage: number;
+  legSkin: AtAtLegSkin | null;
+  /** 0 = free, rising to 1 as the tow cable wraps the legs (slows the stride, adds a wobble). */
+  towK: number;
+  /** Tripped by the tow cable: the fall ends in the finisher explosion. */
+  towed: boolean;
+  objRef: AssaultObjective;
+}
+
+type TowStage = 'harpoon' | 'wrap' | 'cinch' | 'fall' | 'done';
+
+interface TowRun {
+  ship: Ship;
+  w: WalkerRig;
+  /** Live ground position of the walker (shared reference, follows the stride). */
+  base: THREE.Vector3;
+  yaw: number;
+  stage: TowStage;
+  t: number;
+  angle: number;
+  dir: 1 | -1;
+  entryR: number;
+  entryY: number;
+  entryRate: number;
+  /** World angle of the leg corner the harpoon bites into. */
+  anchorAngle: number;
+  /** Angle from the anchor to the speeder (along the orbit direction) at the moment the harpoon bit. */
+  lead: number;
+  /** Radians flown around the walker since the harpoon bit. */
+  wrap: number;
+  /** True once the pilot has the stick back (the cinch and fall still play out). */
+  released: boolean;
+  lapShown: number;
+  flown: number;
+  muzzle: THREE.Vector3;
+  cable: THREE.Mesh;
+  harpoon: THREE.Group;
+}
+
+const TOW_RANGE = 130;
+const TOW_LAPS = 3;
+const TOW_HARPOON_SEC = 0.55;
+const TOW_ORBIT_R = 46;
+const TOW_ORBIT_RATE = 2.3;
+/** Angle between the speeder's bearing and the point where its taut cable leaves the leg loop. */
+const TOW_TANGENT_LAG = 1.15;
+const TOW_CABLE_PTS = 110;
+const TOW_CABLE_SIDES = 5;
+/** Mesh-space leg geometry of atat.glb: hip pivot height, hip-to-ankle length and foot plate height. */
+const ATAT_HIP_Y = -9;
+const ATAT_LEG_LEN = 20;
+
+/** Enemy homing missile chasing a human pilot. 'discord' is the Tri-Fighter buzz-droid warhead with a blue trail. */
+interface HostileMissile {
+  kind: 'homing' | 'discord';
+  target: Ship;
+  pos: THREE.Vector3;
+  dir: THREE.Vector3;
+  speed: number;
+  life: number;
+  locked: boolean;
+  evade: number;
+  turnRate: number;
+  lastFwd: THREE.Vector3;
+  smokeAcc: number;
+  group: THREE.Group;
+}
+
+const MISSILE_INTERVAL_MIN = 95;
+const MISSILE_INTERVAL_SPAN = 35;
+const MISSILE_HIT_DAMAGE = 55;
+
+interface AtAtWalker extends WalkerRig {
   group: THREE.Group;
   headPivot: THREE.Group | null;
   headSkin: AtAtHeadSkin | null;
@@ -2759,9 +2895,7 @@ export class StarshipAssaultMode {
     uCameraPos: { value: THREE.Vector3 };
   } | null = null;
   private scarifBeaconMats: THREE.MeshBasicMaterial[] = [];
-  private scarifAtActs: {
-    group: THREE.Group;
-    headSkin: AtAtHeadSkin | null;
+  private scarifAtActs: (WalkerRig & {
     chinFlashes: THREE.Sprite[];
     wakeRings: THREE.Mesh[];
     chinFlashT: number;
@@ -2770,11 +2904,7 @@ export class StarshipAssaultMode {
     headYaw: number;
     headPitch: number;
     walkPhase: number;
-    alive: boolean;
-    fallT: number;
-    fallDir: number;
-    objRef: AssaultObjective;
-  }[] = [];
+  })[] = [];
   private scarifAtActGroup: THREE.Group | null = null;
   private scarifAtSts: AtStWalker[] = [];
   private scarifAtStGroup: THREE.Group | null = null;
@@ -2892,7 +3022,7 @@ export class StarshipAssaultMode {
   private aiKillCooldown = 0;
   private aiKillOverdue = 0;
   // Preallocated per-frame target-distribution counters for tactical AI (zero GC)
-  private readonly aiFighterTargetCounts = new Int16Array(FIGHTER_POOL_SIZE);
+  private readonly aiFighterTargetCounts = new Int16Array(FIGHTER_POOL_SIZE + 8);
   private readonly aiObjTargetCounts = new Int16Array(32);
 
   // Saved scene state for clean exit() restoration
@@ -2944,6 +3074,25 @@ export class StarshipAssaultMode {
   };
 
   private readonly rnd = mulberry32(501212);
+
+  // Starfighter squadrons: squadId -> indices into `fighters`
+  private squads: number[][] = [];
+  private aiHeroClaims: Record<AssaultFaction, number> = { alliance: 0, empire: 0 };
+
+  // Snowspeeder tow-cable takedowns & walker destruction variety
+  private tows: TowRun[] = [];
+  private lastWalkerFallMode: WalkerFallMode | null = null;
+  private towCableMat: THREE.MeshStandardMaterial | null = null;
+
+  // Incoming enemy homing / buzz-droid discord missiles (index 0 = Player 1, 1 = Player 2)
+  private hostileMissiles: HostileMissile[] = [];
+  private hostileMissileCD = [75, 85];
+  private hostileMissileSearchT = [0, 0];
+  private readonly incomingMissileInfo: { pos: THREE.Vector3; urgency: number; kind: 'homing' | 'discord' } = {
+    pos: new THREE.Vector3(),
+    urgency: 0,
+    kind: 'homing',
+  };
 
   constructor(private game: Game) {
     this.group.name = 'starship-assault-mode';
@@ -3089,6 +3238,12 @@ export class StarshipAssaultMode {
     this.aiKillCooldown = 6.5 + Math.random() * 2.5;
     this.aiKillOverdue = 0;
     this.claimedHeroShips.clear();
+    this.aiHeroClaims.alliance = 0;
+    this.aiHeroClaims.empire = 0;
+    this.clearTows();
+    this.clearHostileMissiles();
+    this.hostileMissileCD[0] = 60 + Math.random() * 30;
+    this.hostileMissileCD[1] = 75 + Math.random() * 30;
 
     // Ensure requested map is lazily built & hide all other map groups
     this.ensureMapBuilt(mapId);
@@ -3215,6 +3370,11 @@ export class StarshipAssaultMode {
     this.playerDeadHandled = false;
     this.targets = [];
 
+    this.clearTows();
+    this.clearHostileMissiles();
+    for (const f of this.fighters) {
+      if (f.escortSlot >= 0) this.releaseEscort(f);
+    }
     this.resetVisualBolts();
     this.game.hyperspace?.cancel();
     this.extAudio.waterSkim?.(0);
@@ -3609,6 +3769,8 @@ export class StarshipAssaultMode {
     // Update AI dogfight squadron & pooled laser bolts
     this.updateFighters(clampedDt);
     this.updateVisualBolts(clampedDt);
+    this.updateHostileMissiles(clampedDt);
+    this.updateTowAftermath(clampedDt);
 
     // Update objective damage smoke / flicker
     this.updateObjectivesFX(clampedDt);
@@ -4565,6 +4727,7 @@ export class StarshipAssaultMode {
     if (this.splitInputs) {
       ship.inputOverride = this.splitInputs.p1;
     }
+    ship.setLivery(this.getFiresprayLivery());
     ship.placeFlying(spawnPos.x, spawnPos.y, spawnPos.z, sp.yaw, 80);
 
     const p = this.game.player;
@@ -4590,7 +4753,10 @@ export class StarshipAssaultMode {
 
     // 1s lightspeed tunnel flight followed by the realspace reversion exit animation (atmospheric airspeeders deploy directly from hangar!)
     if (resolved !== 'snowspeeder' && resolved !== 'cloud_car' && this.splitscreenMode === 'off') {
-      this.game.hyperspace?.trigger(this.elapsed < 0.1 ? 1.12 : 1.02, 0.72);
+      const firstArrival = this.elapsed < 0.1;
+      // The opening jump runs slightly longer so the wingmen beside the player read clearly inside the tunnel
+      this.game.hyperspace?.trigger(firstArrival ? 1.7 : 1.02, 0.72);
+      if (firstArrival && this.game.hyperspace) this.assignArrivalWingmen(ship);
     }
   }
 
@@ -4682,6 +4848,7 @@ export class StarshipAssaultMode {
     p2.inputOverride = this.splitInputs?.p2;
     p2.occupied = true;
     p2.group.visible = true;
+    p2.setLivery(this.getFiresprayLivery());
     p2.placeFlying(spawnPos.x, spawnPos.y, spawnPos.z, sp.yaw, 80);
     this.p2Ship = p2;
 
@@ -4701,6 +4868,7 @@ export class StarshipAssaultMode {
   }
 
   private applyP2ArenaConstraints(ship: Ship, dt: number): void {
+    if (ship.towing) return;
     const px = ship.pos.x;
     const py = ship.pos.y;
     const pz = ship.pos.z;
@@ -5358,7 +5526,7 @@ export class StarshipAssaultMode {
       for (let i = 0; i < this.hothWalkers.length; i++) {
         const w = this.hothWalkers[i];
         w.alive = true;
-        w.fallT = 0;
+        this.resetWalkerRig(w);
         w.chinFlashT = 0;
         for (let cf = 0; cf < w.chinFlashes.length; cf++) {
           w.chinFlashes[cf].visible = false;
@@ -5408,10 +5576,11 @@ export class StarshipAssaultMode {
       for (let i = 0; i < this.scarifAtActs.length; i++) {
         const w = this.scarifAtActs[i];
         w.alive = true;
-        w.fallT = 0;
+        this.resetWalkerRig(w);
         w.chinFlashT = 0;
         w.headYaw = 0;
         w.headPitch = 0.1;
+        w.objRef.pos.set(w.basePos.x, w.basePos.y + 44, w.basePos.z);
         w.group.position.copy(w.basePos);
         w.group.rotation.set(0, w.baseYaw, 0);
         for (let cf = 0; cf < w.chinFlashes.length; cf++) w.chinFlashes[cf].visible = false;
@@ -7531,6 +7700,7 @@ export class StarshipAssaultMode {
     const walker = new THREE.Group();
     const y = hothHeightAt(x, z);
     walker.position.set(x, y, z);
+    walker.rotation.order = 'YXZ'; // pitch & roll act in the walker's own frame, so +X always tips it nose-first
     walker.rotation.y = Math.PI; // Facing North (-Z) toward Echo Base
 
     const objGlow = new THREE.MeshBasicMaterial({ color: 0x52ff78 });
@@ -7804,6 +7974,11 @@ export class StarshipAssaultMode {
       fireCD: 1.2 + idx * 0.85,
       alive: true,
       fallT: 0,
+      fallMode: 'explode',
+      fallStage: 0,
+      legSkin: null,
+      towK: 0,
+      towed: false,
       fallDir: idx % 2 === 0 ? 1 : -1,
       objRef: null as unknown as AssaultObjective,
     };
@@ -7820,8 +7995,7 @@ export class StarshipAssaultMode {
       [neckTargetRing],
       [objGlow],
       () => {
-        walkerData.alive = false;
-        walkerData.fallT = 0.001;
+        this.startWalkerFall(walkerData);
         for (let cf = 0; cf < walkerData.chinFlashes.length; cf++) {
           walkerData.chinFlashes[cf].visible = false;
         }
@@ -7880,6 +8054,962 @@ export class StarshipAssaultMode {
     posAttr.needsUpdate = true;
   }
 
+  // ==========================================================================
+  // Walker Destruction Variety: core explosion, kneeling collapse, forward topple
+  // ==========================================================================
+
+  private getWalkerLegSkin(w: WalkerRig): AtAtLegSkin | null {
+    if (w.legSkin || !w.headSkin) return w.legSkin;
+    const { posAttr } = w.headSkin;
+    const idx: number[] = [];
+    const rest: number[] = [];
+    const legZ: number[] = [];
+    for (let i = 0; i < posAttr.count; i++) {
+      const x = posAttr.getX(i);
+      const y = posAttr.getY(i);
+      const z = posAttr.getZ(i);
+      if (y > ATAT_HIP_Y - 1.6 || Math.abs(x) < 0.5) continue;
+      idx.push(i);
+      rest.push(x, y, z);
+      // The authored stride staggers the legs: port pair at +11.1 / -9.1, starboard pair at +9.1 / -11.1
+      legZ.push(z > 0 ? (x < 0 ? 11.1 : 9.1) : x < 0 ? -9.1 : -11.1);
+    }
+    w.legSkin = {
+      indices: new Uint32Array(idx),
+      restPos: new Float32Array(rest),
+      legZ: new Float32Array(legZ),
+    };
+    return w.legSkin;
+  }
+
+  /**
+   * Pose all four legs: kFront / kRear are the remaining hip-to-ankle height (1 = standing, 0.3 = folded under the hull),
+   * cinch (0..1) drags the feet together as the tow cable pulls tight.
+   */
+  private poseWalkerLegs(w: WalkerRig, kFront: number, kRear: number, cinch: number): void {
+    const aF = Math.acos(clamp(kFront, 0.12, 1));
+    const aR = Math.acos(clamp(kRear, 0.12, 1));
+    const skin = this.getWalkerLegSkin(w);
+    if (skin && w.headSkin) {
+      const { posAttr } = w.headSkin;
+      const { indices, restPos, legZ } = skin;
+      const half = ATAT_LEG_LEN * 0.5;
+      for (let i = 0; i < indices.length; i++) {
+        const x = restPos[i * 3];
+        const y = restPos[i * 3 + 1];
+        const z = restPos[i * 3 + 2];
+        const lz = legZ[i];
+        const front = lz > 0;
+        const a = front ? aF : aR;
+        const bend = front ? 1 : -1; // front knees buckle forward, rear knees backward
+        const t = (ATAT_HIP_Y - y) / ATAT_LEG_LEN;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        // Bone centreline: hip -> knee -> ankle, with the foot plate kept flat below the ankle
+        const u = Math.min(t, 0.5) * ATAT_LEG_LEN;
+        const v = clamp(t - 0.5, 0, 0.5) * ATAT_LEG_LEN;
+        const cy = ATAT_HIP_Y - (u + v) * ca - Math.max(0, t - 1) * ATAT_LEG_LEN;
+        const cz = lz + (u - v) * bend * sa;
+        // Cross-section tilt follows each bone and blends smoothly through the knee and ankle joints
+        const tilt = bend * a * (1 - 2 * smoothstep(0.42, 0.58, t)) * (1 - smoothstep(0.9, 1.04, t));
+        const dz = z - lz;
+        const pull = cinch * clamp(t, 0, 1);
+        posAttr.setXYZ(
+          indices[i],
+          x * (1 - 0.36 * pull),
+          Math.max(cy + dz * Math.sin(tilt), ATAT_HIP_Y - half * 2 - 4),
+          cz + dz * Math.cos(tilt) - lz * 0.42 * pull,
+        );
+      }
+      posAttr.needsUpdate = true;
+      return;
+    }
+    // Procedural fallback walker: articulated hip & knee groups
+    for (const leg of w.legs ?? []) {
+      const front = leg.hip.position.z > 0;
+      const a = front ? aF : aR;
+      const bend = front ? 1 : -1;
+      leg.hip.rotation.x = -bend * a + Math.sign(leg.hip.position.z) * cinch * 0.16;
+      leg.knee.rotation.x = bend * a * 2;
+      leg.hip.rotation.z = -Math.sign(leg.hip.position.x) * cinch * 0.1;
+    }
+  }
+
+  private resetWalkerRig(w: WalkerRig): void {
+    if (w.fallT > 0 || w.towK > 0 || w.towed) {
+      this.poseWalkerLegs(w, 1, 1, 0);
+    }
+    if (w.headPivot) w.headPivot.rotation.set(w.headPitch, 0, 0);
+    w.fallT = 0;
+    w.fallStage = 0;
+    w.towK = 0;
+    w.towed = false;
+  }
+
+  /** Objective destroyed: choose one of the three collapse animations (tow-cable kills always trip forward). */
+  private startWalkerFall(w: WalkerRig): void {
+    if (w.fallT > 0) return; // already falling from the tow-cable trip
+    w.alive = false;
+    w.fallT = 0.001;
+    w.fallStage = 0;
+    if (w.towK > 0) {
+      w.towed = true;
+      w.fallMode = 'topple';
+      return;
+    }
+    const options = WALKER_FALL_MODES.filter((m) => m !== this.lastWalkerFallMode);
+    w.fallMode = options[Math.floor(Math.random() * options.length)];
+    this.lastWalkerFallMode = w.fallMode;
+  }
+
+  private walkerPoint(w: WalkerRig, lx: number, ly: number, lz: number, out: THREE.Vector3): THREE.Vector3 {
+    w.group.updateMatrixWorld(true);
+    return w.group.localToWorld(out.set(lx, ly, lz));
+  }
+
+  private walkerBlast(w: WalkerRig, lx: number, ly: number, lz: number, scale: number): void {
+    const p = this.walkerPoint(w, lx, ly, lz, _wA);
+    const fx = this.game.fx;
+    fx.explosion(p, scale);
+    fx.flash(p, 0xffc060, 9 * scale, 0.4);
+    fx.burst(p, 0xff7a28, Math.round(22 * scale), 20 + 7 * scale, { life: 1.0, gravity: 6, drag: 1.2 });
+    fx.smoke(p, null, 3, { color: 0x1c1e22, life: 2.4, startSize: 4 * scale, endSize: 14 * scale, opacity: 0.6, spread: 4 * scale });
+    this.game.debris?.burst(p, Math.round(3 * scale), 1.5, 34);
+    if (scale > 1.5 && this.extAudio.spaceExplosion) this.extAudio.spaceExplosion(scale * 0.7, p);
+    else this.game.audio.explosion(p);
+  }
+
+  /** Snow plume on Hoth, turquoise reef splash on Scarif, thrown up where the hull meets the ground. */
+  private walkerGroundImpact(w: WalkerRig, base: THREE.Vector3, lx: number, ly: number, lz: number, power: number): void {
+    const p = this.walkerPoint(w, lx, ly, lz, _wA);
+    const reef = this.mapId === 'scarif';
+    p.y = reef ? 1.2 : Math.max(base.y, this.floorAt(p.x, p.z)) + 1;
+    const col = reef ? 0xadfdf6 : 0xf2f8ff;
+    this.game.fx.burst(p, col, Math.round(50 * power), 22 + 10 * power, { life: 1.3, gravity: 13, up: 13, drag: 1.2 });
+    this.game.fx.smoke(p, null, Math.round(5 * power), {
+      color: reef ? 0xd8fbf6 : 0xe9f1f8,
+      life: 2.2,
+      startSize: 6,
+      endSize: 24 * power,
+      opacity: 0.5,
+      spread: 15 * power,
+    });
+    const ship = this.game.activeShip;
+    if (ship && ship.pos.distanceToSquared(p) < 420 * 420) this.game.input?.rumble(260, 0.5 * power, 0.6);
+  }
+
+  /** Advance one collapsing walker. `base` is its ground position, `baseYaw` its heading. */
+  private animateWalkerFall(w: WalkerRig, base: THREE.Vector3, baseYaw: number, dt: number): void {
+    const rate = w.fallMode === 'kneel' ? 0.36 : w.fallMode === 'topple' ? 0.34 : 0.52;
+    w.fallT = Math.min(1, w.fallT + dt * rate);
+    const t = w.fallT;
+    const scale = w.group.children[0]?.scale.y ?? 1.32;
+    const legM = ATAT_LEG_LEN * (w.headSkin ? scale : 1.5);
+    const midZ = -6.4; // walker-local Z halfway between the front and rear feet
+    const stage = (n: number, at: number): boolean => {
+      if (w.fallStage !== n || t < at) return false;
+      w.fallStage++;
+      return true;
+    };
+    const poseHead = (yaw: number, pitch: number): void => {
+      if (w.headSkin) this.applyAtAtHeadPose(w.headSkin, yaw, pitch);
+      else if (w.headPivot) w.headPivot.rotation.set(pitch, yaw, 0);
+    };
+
+    if (w.fallMode === 'explode') {
+      // (a) Catastrophic core explosion: neck and body blow out in sequence, then the gutted hull rolls onto its side
+      if (stage(0, 0)) this.walkerBlast(w, 0, 44, -4, 3.4);
+      if (stage(1, 0.12)) this.walkerBlast(w, 0, 42, 16, 2.4);
+      if (stage(2, 0.26)) this.walkerBlast(w, w.fallDir * -6, 47, -17, 2.7);
+      if (stage(3, 0.42)) this.walkerBlast(w, w.fallDir * 5, 34, 2, 2.0);
+      const snap = smoothstep(0.1, 0.34, t);
+      poseHead(w.headYaw + w.fallDir * snap * 0.5, w.headPitch + snap * 0.85);
+      const jolt = Math.sin(clamp(t / 0.24, 0, 1) * Math.PI) * 2.6;
+      const e = Math.pow(clamp((t - 0.2) / 0.72, 0, 1), 2.1);
+      const kF = 1 - 0.38 * e;
+      const kR = 1 - 0.24 * e;
+      this.poseWalkerLegs(w, kF, kR, 0);
+      w.group.rotation.set(e * 0.12, baseYaw, w.fallDir * e * 1.3);
+      w.group.position.set(base.x, base.y + jolt - e * 8.5, base.z);
+      if (stage(4, 0.92)) {
+        this.walkerGroundImpact(w, base, -w.fallDir * 4, 42, 0, 1.2);
+        this.walkerBlast(w, 0, 42, 6, 1.6);
+      }
+    } else if (w.fallMode === 'kneel') {
+      // (b) Kneeling slump: the front knees give way first, the rear follows, and the hull settles on folded legs
+      if (stage(0, 0)) this.walkerBlast(w, w.fallDir * 5.5, 18, 8, 1.4);
+      if (stage(1, 0.07)) this.walkerBlast(w, w.fallDir * -5.5, 19, 6, 1.2);
+      if (stage(2, 0.34)) this.walkerBlast(w, w.fallDir * -5.5, 19, -18, 1.3);
+      const eF = smoothstep(0.03, 0.62, t);
+      const eR = smoothstep(0.26, 0.86, t);
+      const kF = 1 - 0.74 * eF;
+      const kR = 1 - 0.66 * eR;
+      this.poseWalkerLegs(w, kF, kR, 0);
+      const sinkF = (1 - kF) * legM;
+      const sinkR = (1 - kR) * legM;
+      const pitch = Math.atan2(sinkF - sinkR, 27);
+      const settle = smoothstep(0.8, 1, t);
+      poseHead(w.headYaw * (1 - eR), w.headPitch + eR * 0.42);
+      w.group.rotation.set(pitch, baseYaw, w.fallDir * (Math.sin(t * 21) * 0.02 * (1 - t) + settle * 0.07));
+      // Keep the point midway between the feet over the same spot while the hull pitches
+      const drop = (sinkF + sinkR) * 0.5 + midZ * -Math.sin(pitch);
+      w.group.position.set(base.x, base.y - drop, base.z);
+      if (stage(3, 0.6)) this.walkerGroundImpact(w, base, 0, 24, 10, 0.8);
+      if (stage(4, 0.88)) {
+        this.walkerGroundImpact(w, base, 0, 24, -12, 1.0);
+        this.walkerBlast(w, 0, 46, -8, 1.7);
+      }
+    } else {
+      // (c) Nose-first topple: the front feet stay planted as the pivot and the whole hull pitches over them
+      if (stage(0, 0) && !w.towed) {
+        this.walkerBlast(w, -5, 15, 8, 1.5);
+        this.walkerBlast(w, 5, 15, 6, 1.5);
+      }
+      const impactT = 0.6;
+      const e = t < impactT ? Math.pow(t / impactT, 2.5) : 1;
+      // After the nose hits, the hull drops back onto its crushed front legs and skids to rest
+      const settle = smoothstep(impactT, 1, t);
+      const crash = settle * settle;
+      const theta = 1.12 * e - 0.56 * crash;
+      const pivotZ = 8;
+      poseHead(w.headYaw * (1 - e), w.headPitch - e * 0.2 - settle * 0.25);
+      this.poseWalkerLegs(w, 1 - 0.8 * crash, 1 - 0.5 * crash, w.towK >= 1 ? 1 : w.towK * e);
+      const along = pivotZ * (1 - Math.cos(theta)) + settle * 15;
+      w.group.rotation.set(theta, baseYaw, w.fallDir * (e * 0.08 + crash * 0.07));
+      w.group.position.set(
+        base.x + Math.sin(baseYaw) * along,
+        base.y + pivotZ * Math.sin(theta) - crash * 28,
+        base.z + Math.cos(baseYaw) * along,
+      );
+      if (stage(1, impactT)) {
+        this.walkerGroundImpact(w, base, 0, 40, 24, 1.5);
+        if (w.towed) this.finishTowedWalker(w);
+        else this.walkerBlast(w, 0, 42, 12, 2.6);
+      }
+      if (stage(2, 0.9)) {
+        this.walkerGroundImpact(w, base, 0, 34, 0, 1.0);
+        this.walkerBlast(w, 0, 44, -10, w.towed ? 2.8 : 1.6);
+      }
+    }
+
+    if (t >= 1 && !w.objRef.alive) {
+      // Wreck smoke now rises from where the hull actually came to rest
+      this.walkerPoint(w, 0, 42, 0, w.objRef.pos);
+    }
+  }
+
+  // ==========================================================================
+  // Snowspeeder Harpoon Tow-Cable Takedown (automated 3-lap wrap)
+  // ==========================================================================
+
+  private forEachWalker(cb: (w: WalkerRig, base: THREE.Vector3, yaw: number) => void): void {
+    if (this.mapId === 'hoth') {
+      for (const w of this.hothWalkers) cb(w, w.pos, w.baseYaw);
+    } else if (this.mapId === 'scarif' && this.era === 'gcw') {
+      for (const w of this.scarifAtActs) cb(w, w.basePos, w.baseYaw);
+    }
+  }
+
+  private findTowWalker(ship: Ship): { w: WalkerRig; base: THREE.Vector3; yaw: number } | null {
+    if (!this.active || this.winner || ship.state !== 'flying') return null;
+    const faction = ship.isSecondaryPlayer ? this.p2Faction : this.playerFaction;
+    let best: { w: WalkerRig; base: THREE.Vector3; yaw: number } | null = null;
+    let bestD = TOW_RANGE;
+    this.forEachWalker((w, base, yaw) => {
+      if (!w.alive || !w.objRef.alive || w.towK > 0 || w.objRef.faction === faction) return;
+      if (this.isObjectiveShielded(w.objRef) || Math.abs(ship.pos.y - base.y - 30) > 110) return;
+      const d = Math.hypot(ship.pos.x - base.x, ship.pos.z - base.z);
+      if (d < bestD) {
+        bestD = d;
+        best = { w, base, yaw };
+      }
+    });
+    return best;
+  }
+
+  isWalkerInTowRange(ship: Ship): boolean {
+    return this.findTowWalker(ship) !== null;
+  }
+
+  getTowHud(isPlayer2: boolean): { label: string; frac: number } | null {
+    for (const run of this.tows) {
+      if (run.ship.isSecondaryPlayer !== isPlayer2 || run.released || run.stage === 'done') continue;
+      if (run.stage === 'harpoon') return { label: 'HARPOON AWAY', frac: 0 };
+      if (run.stage === 'wrap') {
+        const lap = Math.min(TOW_LAPS, Math.floor(run.wrap / (Math.PI * 2)) + 1);
+        return { label: `TOW CABLE WRAP: LAP ${lap}/${TOW_LAPS}`, frac: run.wrap / (Math.PI * 2 * TOW_LAPS) };
+      }
+      return { label: 'LEGS BOUND - WALKER GOING DOWN', frac: 1 };
+    }
+    return null;
+  }
+
+  private buildTowCable(): THREE.Mesh {
+    const geo = new THREE.BufferGeometry();
+    const verts = TOW_CABLE_PTS * TOW_CABLE_SIDES;
+    const pos = new THREE.BufferAttribute(new Float32Array(verts * 3), 3).setUsage(THREE.DynamicDrawUsage);
+    const nrm = new THREE.BufferAttribute(new Float32Array(verts * 3), 3).setUsage(THREE.DynamicDrawUsage);
+    const index: number[] = [];
+    for (let i = 0; i < TOW_CABLE_PTS - 1; i++) {
+      for (let s = 0; s < TOW_CABLE_SIDES; s++) {
+        const a = i * TOW_CABLE_SIDES + s;
+        const b = i * TOW_CABLE_SIDES + ((s + 1) % TOW_CABLE_SIDES);
+        index.push(a, b, a + TOW_CABLE_SIDES, b, b + TOW_CABLE_SIDES, a + TOW_CABLE_SIDES);
+      }
+    }
+    geo.setAttribute('position', pos);
+    geo.setAttribute('normal', nrm);
+    geo.setIndex(index);
+    if (!this.towCableMat) {
+      this.towCableMat = new THREE.MeshStandardMaterial({
+        color: 0x4a535e,
+        roughness: 0.36,
+        metalness: 0.7,
+        emissive: 0x14181d,
+        side: THREE.DoubleSide,
+      });
+      this.towCableMat.name = 'tow_cable_steel';
+    }
+    const mesh = new THREE.Mesh(geo, this.towCableMat);
+    mesh.name = 'SnowspeederTowCable';
+    mesh.frustumCulled = false;
+    return mesh;
+  }
+
+  private buildHarpoon(): THREE.Group {
+    const g = new THREE.Group();
+    const steel = new THREE.MeshStandardMaterial({ color: 0x8b949e, roughness: 0.32, metalness: 0.82 });
+    const hot = new THREE.MeshBasicMaterial({ color: 0xffd27a });
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 2.2, 8).rotateX(Math.PI / 2), steel);
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.3, 8).rotateX(Math.PI / 2), steel);
+    head.position.z = 1.7;
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.1, 6, 14), hot);
+    collar.position.z = 0.9;
+    const glow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: getBeaconTexture(),
+        color: 0xffc45a,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    glow.scale.set(5.5, 5.5, 1);
+    g.add(shaft, head, collar, glow);
+    return g;
+  }
+
+  /** Centre of the four feet in world XZ (the hull overhangs the rear, so this sits behind the walker origin). */
+  private towCentre(run: TowRun, out: THREE.Vector3): THREE.Vector3 {
+    return out.set(run.base.x - Math.sin(run.yaw) * 6.4, run.base.y, run.base.z - Math.cos(run.yaw) * 6.4);
+  }
+
+  /** Point on the cable loop hugging the walker's legs at a world angle, `turn` radians after the anchor. */
+  private towLoopPoint(run: TowRun, worldAngle: number, turn: number, cinch: number, out: THREE.Vector3): THREE.Vector3 {
+    const a = worldAngle - run.yaw;
+    const sx = Math.sin(a);
+    const sz = Math.cos(a);
+    const hx = 7.4 * (1 - 0.3 * cinch);
+    const hz = 17.4 * (1 - 0.32 * cinch);
+    const r = Math.pow(Math.pow(Math.abs(sx) / hx, 6) + Math.pow(Math.abs(sz) / hz, 6), -1 / 6);
+    this.towCentre(run, out);
+    out.x += Math.sin(worldAngle) * r;
+    out.z += Math.cos(worldAngle) * r;
+    out.y += 11 + (turn / (Math.PI * 2)) * 1.7 + Math.sin(turn * 1.7) * 0.35;
+    return out;
+  }
+
+  private wrapAngle(a: number): number {
+    return Math.atan2(Math.sin(a), Math.cos(a));
+  }
+
+  tryStartTowCable(ship: Ship): boolean {
+    const hit = this.findTowWalker(ship);
+    if (!hit) return false;
+    const run: TowRun = {
+      ship,
+      w: hit.w,
+      base: hit.base,
+      yaw: hit.yaw,
+      stage: 'harpoon',
+      t: 0,
+      angle: 0,
+      dir: 1,
+      entryR: 0,
+      entryY: ship.pos.y,
+      entryRate: 0,
+      anchorAngle: 0,
+      lead: 0,
+      wrap: 0,
+      released: false,
+      lapShown: 0,
+      flown: 0,
+      muzzle: new THREE.Vector3(),
+      cable: this.buildTowCable(),
+      harpoon: this.buildHarpoon(),
+    };
+    const c = this.towCentre(run, _wA);
+    const dx = ship.pos.x - c.x;
+    const dz = ship.pos.z - c.z;
+    run.entryR = Math.max(14, Math.hypot(dx, dz));
+    // Start the orbit at the speed the pilot arrived with
+    run.entryRate = Math.min(TOW_ORBIT_RATE, (Math.max(60, ship.speed) * 0.8) / run.entryR);
+    run.angle = Math.atan2(dx, dz);
+    const fwd = _wB.set(0, 0, 1).applyQuaternion(ship.q);
+    run.dir = fwd.x * Math.cos(run.angle) - fwd.z * Math.sin(run.angle) >= 0 ? 1 : -1;
+    // Harpoon the nearest of the four legs (corners of the leg box, about 0.4 rad off the walker's long axis)
+    let bestGap = Infinity;
+    for (const corner of [0.4, -0.4, Math.PI - 0.4, Math.PI + 0.4]) {
+      const gap = this.wrapAngle(run.angle - (run.yaw + corner));
+      if (Math.abs(gap) < bestGap) {
+        bestGap = Math.abs(gap);
+        run.anchorAngle = run.yaw + corner;
+      }
+    }
+    run.muzzle.copy(ship.pos);
+    hit.w.towK = 0.02; // reserves this walker for the run
+    this.tows.push(run);
+    this.group.add(run.cable, run.harpoon);
+    this.updateTowVisual(run, 0);
+    this.game.audio.harpoonFire();
+    ship.rumble(170, 0.5, 0.5);
+    this.game.hud?.notice('HARPOON LOCKED - TOW CABLE RUN', '#ffd27a', 1.6, ship.isSecondaryPlayer);
+    return true;
+  }
+
+  /** Tow autopilot, called from the ship's fixed step. Returns false once the pilot has the stick back. */
+  updateTowCable(ship: Ship, h: number, cut: boolean): boolean {
+    const run = this.tows.find((r) => r.ship === ship && !r.released);
+    if (!run) return false;
+    const w = run.w;
+    const wrapping = run.stage === 'harpoon' || run.stage === 'wrap';
+    const lost = wrapping && (!w.alive || !w.objRef.alive);
+    if (cut || lost || this.winner || (run.stage === 'done' && run.t > 0.75)) {
+      this.releaseTowShip(run);
+      if (wrapping) {
+        if (w.alive) {
+          w.towK = 0;
+          this.game.hud?.notice('TOW CABLE CUT', '#ffb060', 1.6, ship.isSecondaryPlayer);
+        }
+        this.disposeTow(run);
+      }
+      return false;
+    }
+
+    run.t += h;
+    run.flown += h;
+    const c = this.towCentre(run, _wA);
+    // Ease from the entry radius onto a tight low ring, then widen and climb clear once the walker starts to trip
+    const k = smoothstep(0, 1.7, run.flown);
+    const away = run.stage === 'fall' ? smoothstep(0, 1.3, run.t) : run.stage === 'done' ? 1 : 0;
+    const r = lerp(lerp(run.entryR, TOW_ORBIT_R, k), 84, away);
+    const rate = Math.min(lerp(run.entryRate, TOW_ORBIT_RATE, smoothstep(0, 1.1, run.flown)), 135 / r) * (1 - away * 0.35);
+    run.angle += run.dir * rate * h;
+
+    if (run.stage === 'harpoon' && run.t >= TOW_HARPOON_SEC) {
+      run.stage = 'wrap';
+      run.lead = this.wrapAngle(run.angle - run.anchorAngle) * run.dir;
+      const p = this.towLoopPoint(run, run.anchorAngle, 0, 0, _wC);
+      this.game.fx.burst(p, 0xffd27a, 20, 14, { life: 0.4, gravity: 8 });
+      this.game.fx.flash(p, 0xffd890, 4.5, 0.2);
+      ship.rumble(120, 0.4, 0.5);
+    } else if (run.stage === 'wrap' || run.stage === 'cinch') {
+      run.wrap += rate * h;
+    }
+
+    const px = c.x + Math.sin(run.angle) * r;
+    const pz = c.z + Math.cos(run.angle) * r;
+    const ground = this.floorAt(px, pz);
+    const ringY = Math.max(run.base.y + 16 + away * 26 + Math.sin(run.angle * 2) * 1.2, ground + 9);
+    const next = _wB.set(px, Math.max(lerp(run.entryY, ringY, k), ground + 7), pz);
+    const dir = _wC.copy(next).sub(ship.pos);
+    const step = dir.length();
+    // Speed-limited so the hand-over from free flight has no jolt
+    const maxStep = lerp(Math.max(90, ship.speed), 175, k) * h;
+    if (step > maxStep && step > 1e-5) next.copy(ship.pos).addScaledVector(dir, maxStep / step);
+    dir.copy(next).sub(ship.pos);
+    const v = dir.length() / Math.max(1e-5, h);
+    ship.pos.copy(next);
+    if (v > 1) {
+      dir.normalize();
+      // Banked up-vector leans toward the walker
+      const bank = 0.92 * k * (1 - away * 0.35);
+      const up = _wD.set(-Math.sin(run.angle), 0, -Math.cos(run.angle)).multiplyScalar(Math.sin(bank));
+      up.y = Math.cos(bank);
+      _m4.lookAt(_zero, dir.negate(), up);
+      ship.q.slerp(_q1.setFromRotationMatrix(_m4), 1 - Math.exp(-8.5 * h)).normalize();
+      ship.speed = lerp(ship.speed, clamp(v, 60, 150), Math.min(1, h * 6));
+    }
+    ship.towBank = -run.dir * 0.7 * k;
+    // Keep the toppling hull in frame as it goes down
+    ship.towFocus.set(c.x, run.base.y + 26, c.z);
+    if (away > 0) {
+      ship.towFocus.x += Math.sin(run.yaw) * 26 * away;
+      ship.towFocus.z += Math.cos(run.yaw) * 26 * away;
+      ship.towFocus.y -= 10 * away;
+    }
+
+    if (run.stage === 'wrap') {
+      const full = Math.PI * 2 * TOW_LAPS;
+      w.objRef.hitByPlayerT = 4;
+      w.towK = clamp(run.wrap / full, 0.02, 1);
+      const lap = Math.floor(run.wrap / (Math.PI * 2));
+      if (lap > run.lapShown && lap < TOW_LAPS) {
+        run.lapShown = lap;
+        this.game.audio.towCableStrain(lap / TOW_LAPS);
+        ship.rumble(90, 0.3, 0.35);
+      }
+      if (run.wrap >= full) {
+        run.stage = 'cinch';
+        run.t = 0;
+        w.towK = 1;
+        this.game.audio.towCableStrain(1);
+        ship.rumble(260, 0.5, 0.6);
+      }
+    }
+    return true;
+  }
+
+  /** Hand the Snowspeeder back on its orbit tangent, nose slightly up and wings level. */
+  private releaseTowShip(run: TowRun): void {
+    const ship = run.ship;
+    run.released = true;
+    ship.towBank = 0;
+    if (ship.state !== 'flying') return;
+    const dir = _wC.set(0, 0, 1).applyQuaternion(ship.q);
+    dir.y = Math.max(dir.y, 0.14);
+    dir.normalize();
+    _m4.lookAt(_zero, dir.negate(), _upAxis);
+    ship.q.slerp(_q1.setFromRotationMatrix(_m4), 0.5).normalize();
+    ship.speed = Math.max(ship.speed, 125);
+  }
+
+  /** Rebuild the taut cable: loops around the legs, then a straight run to the Snowspeeder (or the flying harpoon). */
+  private updateTowVisual(run: TowRun, cinch: number): void {
+    const ship = run.ship;
+    const attached = run.stage !== 'fall'; // the speeder releases the cable as the walker starts to trip
+    const tail = run.muzzle.set(0, 0.35, -2.5).applyQuaternion(ship.q).add(ship.pos);
+
+    // Harpoon head: in flight toward the leg, then bitten into the armor
+    const anchor = this.towLoopPoint(run, run.anchorAngle, 0, cinch, run.harpoon.position);
+    const c = this.towCentre(run, _wA);
+    _wB.set(c.x, anchor.y, c.z);
+    if (run.stage === 'harpoon') {
+      const k = clamp(run.t / TOW_HARPOON_SEC, 0, 1);
+      anchor.lerpVectors(tail, _wC.copy(anchor), k);
+    }
+    run.harpoon.lookAt(_wB);
+    run.harpoon.children[3].scale.setScalar(4.6 + Math.sin(this.elapsed * 13) * 0.9);
+
+    const attr = run.cable.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const nAttr = run.cable.geometry.getAttribute('normal') as THREE.BufferAttribute;
+    // The loop follows the ship but trails it by the tangent angle between the leg box and the orbit
+    const wrapped = run.stage === 'harpoon' ? 0 : Math.max(0, run.wrap + run.lead - TOW_TANGENT_LAG);
+    const straightPts = attached ? 12 : 0;
+    const loopPts = TOW_CABLE_PTS - straightPts;
+    const point = (i: number, out: THREE.Vector3): THREE.Vector3 => {
+      if (run.stage === 'harpoon') {
+        return out.lerpVectors(run.harpoon.position, tail, i / (TOW_CABLE_PTS - 1));
+      }
+      if (i < loopPts) {
+        const turn = (i / (loopPts - 1)) * wrapped;
+        return this.towLoopPoint(run, run.anchorAngle + run.dir * turn, turn, cinch, out);
+      }
+      const u = (i - loopPts + 1) / straightPts;
+      this.towLoopPoint(run, run.anchorAngle + run.dir * wrapped, wrapped, cinch, out).lerp(tail, u);
+      out.y -= Math.sin(u * Math.PI) * 0.7;
+      return out;
+    };
+    const rad = 0.2;
+    for (let i = 0; i < TOW_CABLE_PTS; i++) {
+      point(i, _wA);
+      const ahead = i < TOW_CABLE_PTS - 1;
+      point(ahead ? i + 1 : i - 1, _wB);
+      _wB.sub(_wA);
+      if (!ahead) _wB.negate();
+      if (_wB.lengthSq() < 1e-8) _wB.set(0, 0, 1);
+      _wB.normalize();
+      _wC.crossVectors(_wB, _upAxis);
+      if (_wC.lengthSq() < 1e-6) _wC.set(1, 0, 0);
+      _wC.normalize();
+      _wD.crossVectors(_wC, _wB);
+      for (let s = 0; s < TOW_CABLE_SIDES; s++) {
+        const a = (s / TOW_CABLE_SIDES) * Math.PI * 2;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const nx = _wC.x * ca + _wD.x * sa;
+        const ny = _wC.y * ca + _wD.y * sa;
+        const nz = _wC.z * ca + _wD.z * sa;
+        const vi = i * TOW_CABLE_SIDES + s;
+        attr.setXYZ(vi, _wA.x + nx * rad, _wA.y + ny * rad, _wA.z + nz * rad);
+        nAttr.setXYZ(vi, nx, ny, nz);
+      }
+    }
+    attr.needsUpdate = true;
+    nAttr.needsUpdate = true;
+  }
+
+  /** Per-frame cable visuals, then the cinch and trip once the third lap is complete. */
+  private updateTowAftermath(dt: number): void {
+    for (let i = this.tows.length - 1; i >= 0; i--) {
+      const run = this.tows[i];
+      const w = run.w;
+      if (!run.released && (run.ship.state !== 'flying' || !run.ship.occupied || !run.ship.towing)) {
+        // Shot down or redeployed mid-run: an unfinished wrap goes with the speeder
+        run.released = true;
+        run.ship.towing = false;
+        run.ship.towBank = 0;
+        if (run.stage === 'harpoon' || run.stage === 'wrap') {
+          if (w.alive) w.towK = 0;
+          this.disposeTow(run);
+          continue;
+        }
+      }
+      switch (run.stage) {
+        case 'harpoon':
+        case 'wrap':
+          this.updateTowVisual(run, 0);
+          break;
+        case 'cinch': {
+          if (run.released) run.t += dt;
+          w.objRef.hitByPlayerT = 4;
+          const c = smoothstep(0, 0.7, run.t);
+          if (w.alive) this.poseWalkerLegs(w, 1, 1, c);
+          if (run.t < 0.78 && w.alive) {
+            this.updateTowVisual(run, c);
+            break;
+          }
+          run.stage = 'fall';
+          run.t = 0;
+          this.updateTowVisual(run, 1);
+          if (w.alive) {
+            // The trip starts now; the kill itself lands when the hull hits the ground
+            w.alive = false;
+            w.fallT = 0.001;
+            w.fallStage = 0;
+            w.fallMode = 'topple';
+            w.towed = true;
+          }
+          w.group.updateMatrixWorld(true);
+          w.group.attach(run.cable);
+          w.group.attach(run.harpoon);
+          break;
+        }
+        case 'fall':
+          if (run.released) run.t += dt;
+          w.objRef.hitByPlayerT = Math.max(w.objRef.hitByPlayerT ?? 0, 4);
+          break;
+        case 'done':
+          if (run.released) this.disposeTow(run);
+          break;
+      }
+    }
+  }
+
+  /** The tripped walker's head and hull hit the ground: finisher explosion, kill credit and cable clean-up. */
+  private finishTowedWalker(w: WalkerRig): void {
+    this.walkerPoint(w, 0, 42, 4, w.objRef.pos);
+    const p = w.objRef.pos;
+    if (w.objRef.alive && !this.winner) {
+      w.objRef.hitByPlayerT = Math.max(w.objRef.hitByPlayerT ?? 0, 1);
+      this.destroyObjective(w.objRef);
+      for (const run of this.tows) {
+        if (run.w === w) this.game.hud?.notice('WALKER DOWN!', '#ffd84f', 2.8, run.ship.isSecondaryPlayer);
+      }
+    }
+    this.walkerBlast(w, 0, 41, 20, 4.4);
+    this.walkerBlast(w, 0, 46, 2, 5.2);
+    this.game.fx.flash(p, 0xfff0c0, 62, 0.6);
+    this.game.fx.burst(p, 0xffb040, 120, 58, { life: 1.7, gravity: 12, up: 18, drag: 1.0 });
+    this.game.debris?.burst(p, 16, 2.6, 72);
+    for (const run of this.tows) {
+      if (run.w !== w) continue;
+      run.stage = 'done';
+      run.t = 0;
+      run.cable.visible = false;
+      run.harpoon.visible = false;
+    }
+  }
+
+  private disposeTow(run: TowRun): void {
+    const i = this.tows.indexOf(run);
+    if (i >= 0) this.tows.splice(i, 1);
+    run.cable.removeFromParent();
+    run.cable.geometry.dispose();
+    run.harpoon.removeFromParent();
+    run.harpoon.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) m.geometry.dispose();
+      if (m.material) (m.material as THREE.Material).dispose();
+    });
+  }
+
+  private clearTows(): void {
+    while (this.tows.length > 0) {
+      const run = this.tows[this.tows.length - 1];
+      if (!run.released) {
+        run.ship.towing = false;
+        run.ship.towBank = 0;
+      }
+      this.disposeTow(run);
+    }
+  }
+
+  // ==========================================================================
+  // Incoming Enemy Homing Missiles & Tri-Fighter Buzz-Droid Discord Missiles
+  // ==========================================================================
+
+  getIncomingMissile(isPlayer2: boolean): { pos: THREE.Vector3; urgency: number; kind: 'homing' | 'discord' } | null {
+    let best: HostileMissile | null = null;
+    let bestD = Infinity;
+    for (const m of this.hostileMissiles) {
+      if (!m.locked || m.target.isSecondaryPlayer !== isPlayer2) continue;
+      const d = m.pos.distanceTo(m.target.pos);
+      if (d < bestD) {
+        bestD = d;
+        best = m;
+      }
+    }
+    if (!best) return null;
+    this.incomingMissileInfo.pos.copy(best.pos);
+    this.incomingMissileInfo.urgency = clamp(1 - bestD / 520, 0, 1);
+    this.incomingMissileInfo.kind = best.kind;
+    return this.incomingMissileInfo;
+  }
+
+  private buildHostileMissile(kind: 'homing' | 'discord'): THREE.Group {
+    const g = new THREE.Group();
+    const blue = kind === 'discord';
+    const body = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.2, 0.26, 2.5, 8).rotateX(Math.PI / 2),
+      new THREE.MeshStandardMaterial({ color: blue ? 0x7c8798 : 0xa9afb6, roughness: 0.4, metalness: 0.6 }),
+    );
+    const nose = new THREE.Mesh(
+      new THREE.ConeGeometry(0.2, 0.8, 8).rotateX(Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: blue ? 0x9cf2ff : 0xff5a3a }),
+    );
+    nose.position.z = 1.6;
+    const glow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: getBeaconTexture(),
+        color: blue ? 0x48d4ff : 0xff9a48,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    glow.position.z = -1.5;
+    glow.scale.set(blue ? 7.5 : 6, blue ? 7.5 : 6, 1);
+    g.add(body, nose, glow);
+    return g;
+  }
+
+  private removeHostileMissile(i: number): void {
+    const m = this.hostileMissiles[i];
+    this.hostileMissiles.splice(i, 1);
+    m.group.removeFromParent();
+    for (const o of m.group.children) {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+    }
+  }
+
+  private clearHostileMissiles(): void {
+    while (this.hostileMissiles.length > 0) this.removeHostileMissile(this.hostileMissiles.length - 1);
+    this.hostileMissileSearchT[0] = 0;
+    this.hostileMissileSearchT[1] = 0;
+  }
+
+  /** Pick an enemy starfighter in launch position. Clone Wars Tri-Fighters may answer with a buzz-droid discord missile. */
+  private tryLaunchHostileMissile(ship: Ship, relaxed: boolean): boolean {
+    const faction = ship.isSecondaryPlayer ? this.p2Faction : this.playerFaction;
+    const wantDiscord = this.era === 'clone_wars' && Math.random() < 0.5;
+    let best: AssaultAIFighter | null = null;
+    let bestScore = -Infinity;
+    for (const f of this.fighters) {
+      if (!f.slotActive || !f.alive || f.faction === faction || f.role !== 'fighter' || f.escortSlot >= 0) continue;
+      _wA.copy(ship.pos).sub(f.pos);
+      const d = _wA.length();
+      if (d < 190 || d > 760) continue;
+      _wB.set(0, 0, 1).applyQuaternion(f.quat);
+      const facing = _wB.dot(_wA) / d;
+      if (!relaxed && facing < 0.25) continue;
+      let score = facing * 1.4 - Math.abs(d - 400) / 420 + Math.random() * 0.5;
+      if (wantDiscord && f.variant === 'tridroid') score += 4;
+      if (score > bestScore) {
+        bestScore = score;
+        best = f;
+      }
+    }
+    if (!best) return false;
+
+    const kind: HostileMissile['kind'] = wantDiscord && best.variant === 'tridroid' ? 'discord' : 'homing';
+    const dir = new THREE.Vector3().copy(ship.pos).sub(best.pos).normalize();
+    const fwd = _wB.set(0, 0, 1).applyQuaternion(best.quat);
+    dir.lerp(fwd, 0.45).normalize();
+    const m: HostileMissile = {
+      kind,
+      target: ship,
+      pos: best.pos.clone().addScaledVector(fwd, best.radius + 2),
+      dir,
+      speed: 150,
+      life: 15,
+      locked: true,
+      evade: 0,
+      turnRate: 0,
+      lastFwd: new THREE.Vector3(0, 0, 1).applyQuaternion(ship.q),
+      smokeAcc: 0,
+      group: this.buildHostileMissile(kind),
+    };
+    this.group.add(m.group);
+    this.hostileMissiles.push(m);
+    this.game.fx.flash(m.pos, kind === 'discord' ? 0x58d8ff : 0xffa050, 5, 0.22);
+    this.game.hud?.toast('INCOMING MISSILE', kind === 'discord' ? '#58d8ff' : '#ff4a3c');
+    return true;
+  }
+
+  private explodeHostileMissile(i: number, scale: number): void {
+    const m = this.hostileMissiles[i];
+    const blue = m.kind === 'discord';
+    this.game.fx.flash(m.pos, blue ? 0x58d8ff : 0xffb050, 8 * scale, 0.3);
+    this.game.fx.burst(m.pos, blue ? 0x58d8ff : 0xff8a34, 34, 20 * scale, { life: 0.6, gravity: 0, drag: 1.4 });
+    this.game.fx.burst(m.pos, 0xffd27a, 16, 14 * scale, { life: 0.45, gravity: 0, drag: 1.6 });
+    this.game.audio.explosion(m.pos);
+    this.removeHostileMissile(i);
+  }
+
+  private hitPlayerWithMissile(i: number): void {
+    const m = this.hostileMissiles[i];
+    const ship = m.target;
+    const p2 = ship.isSecondaryPlayer;
+    if (m.kind === 'discord') {
+      const result = ship.receiveBuzzDroids();
+      if (result === 'repelled') {
+        this.game.hud?.notice('Shields repelled Buzz Droids!', '#6ae4ff', 2.4, p2);
+        this.game.hud?.toast('Shields repelled Buzz Droids!', '#6ae4ff');
+      } else {
+        this.game.hud?.toast('BUZZ DROIDS ON HULL - BOOST / FOLD WINGS TO CRUSH!', '#ffb02e');
+      }
+      this.explodeHostileMissile(i, 0.7);
+      return;
+    }
+    this.explodeHostileMissile(i, 1);
+    if (ship.isAbilityActive('shield_surge')) {
+      ship.damage(10);
+      this.game.hud?.notice('DEFLECTOR SURGE ABSORBED MISSILE', '#6ae4ff', 2.0, p2);
+    } else {
+      ship.damage(MISSILE_HIT_DAMAGE);
+    }
+    ship.rumble(320, 0.8, 0.9);
+  }
+
+  private updateHostileMissiles(dt: number): void {
+    const inTunnel = !!this.game.hyperspace?.isInTunnel();
+
+    // Launch timers: one missile roughly every 95-130 s per human pilot
+    for (let p = 0; p < 2; p++) {
+      const ship = p === 0 ? this.game.activeShip : this.splitscreenMode !== 'off' ? this.p2Ship : null;
+      if (!ship || ship.state !== 'flying' || !ship.occupied || this.winner) {
+        // Grace period after a respawn
+        this.hostileMissileCD[p] = Math.max(this.hostileMissileCD[p], 18);
+        continue;
+      }
+      if (inTunnel || ship.towing) continue;
+      this.hostileMissileCD[p] -= dt;
+      if (this.hostileMissileCD[p] > 0) continue;
+      const busy = ship.buzzDroidTimeLeft > 0 || ship.isRadarHidden || this.hostileMissiles.some((m) => m.target === ship);
+      this.hostileMissileSearchT[p] += 1.5;
+      if (!busy && this.tryLaunchHostileMissile(ship, this.hostileMissileSearchT[p] > 9)) {
+        this.hostileMissileCD[p] = MISSILE_INTERVAL_MIN + Math.random() * MISSILE_INTERVAL_SPAN;
+        this.hostileMissileSearchT[p] = 0;
+      } else {
+        this.hostileMissileCD[p] = 1.5;
+      }
+    }
+
+    for (let i = this.hostileMissiles.length - 1; i >= 0; i--) {
+      const m = this.hostileMissiles[i];
+      const ship = m.target;
+      const p2 = ship.isSecondaryPlayer;
+      m.life -= dt;
+      if (m.locked && (ship.state !== 'flying' || !ship.occupied || this.winner || inTunnel)) {
+        m.locked = false;
+        m.life = Math.min(m.life, 1.2);
+      }
+
+      const dist = m.pos.distanceTo(ship.pos);
+      if (m.locked) {
+        // Evasion: boosting or a hard break-turn while the warhead is close shakes the seeker; ECM and cloak blind it
+        _wA.set(0, 0, 1).applyQuaternion(ship.q);
+        const rate = dt > 1e-5 ? _wA.angleTo(m.lastFwd) / dt : 0;
+        m.lastFwd.copy(_wA);
+        m.turnRate = lerp(m.turnRate, rate, Math.min(1, dt * 9));
+        let gain = -0.45;
+        if (dist < 480) {
+          const boostGain = ship.boosting ? 0.9 : 0;
+          const turnGain = m.turnRate > 1.05 ? 1.0 : 0;
+          if (boostGain + turnGain > 0) gain = boostGain + turnGain;
+        }
+        if (ship.isRadarHidden) gain = 4;
+        m.evade = Math.max(0, m.evade + gain * dt);
+        if (m.evade >= 1.15) {
+          m.locked = false;
+          m.life = Math.min(m.life, 1.5);
+          this.game.hud?.notice('MISSILE EVADED', '#6cf0a8', 1.9, p2);
+        } else {
+          this.game.audio.missileLockAlert(clamp(1 - dist / 520, 0, 1));
+          const want = ship.boosting ? Math.min(335, ship.speed + 26) : Math.max(205, ship.speed + 55);
+          m.speed = lerp(m.speed, want, Math.min(1, dt * 2.6));
+          const lead = Math.min(0.5, dist / Math.max(120, m.speed) * 0.5);
+          _wB.copy(ship.pos).addScaledVector(_wA, ship.speed * lead).sub(m.pos).normalize();
+          const ang = m.dir.angleTo(_wB);
+          if (ang > 1e-4) m.dir.lerp(_wB, Math.min(1, (1.95 * dt) / ang)).normalize();
+        }
+      } else {
+        // Seeker lost: corkscrew away and self-destruct
+        _wA.set(Math.sin(this.elapsed * 11), Math.cos(this.elapsed * 9), Math.sin(this.elapsed * 7));
+        m.dir.addScaledVector(_wA, dt * 2.2).normalize();
+      }
+
+      _wC.copy(m.pos);
+      m.pos.addScaledVector(m.dir, m.speed * dt);
+      m.group.position.copy(m.pos);
+      m.group.lookAt(_wA.copy(m.pos).add(m.dir));
+      m.group.rotateZ(this.elapsed * 6);
+
+      m.smokeAcc += dt;
+      const gap = this.game.isMobileGraphics ? 0.045 : 0.022;
+      if (m.smokeAcc >= gap) {
+        m.smokeAcc = 0;
+        _wA.copy(m.pos).addScaledVector(m.dir, -2);
+        if (m.kind === 'discord') {
+          this.game.fx.smoke(_wA, null, 1, { color: 0x3cc8ff, life: 1.15, startSize: 1.3, endSize: 3.8, opacity: 0.85, spread: 0.35 });
+          this.game.fx.burst(_wA, 0x8cf0ff, 2, 4, { life: 0.35, gravity: 0 });
+        } else {
+          this.game.fx.smoke(_wA, null, 1, { color: 0xd4d9de, life: 0.95, startSize: 1.0, endSize: 3.2, opacity: 0.6, spread: 0.35 });
+          this.game.fx.burst(_wA, 0xffa850, 2, 4, { life: 0.25, gravity: 0 });
+        }
+      }
+
+      if (m.locked) {
+        const hitR = (CANON_SHIP_HIT_RADIUS[ship.variant] ?? 6.2) * 0.7 + 2.4;
+        if (distPointSeg3(ship.pos, _wC, m.pos).d < hitR) {
+          this.hitPlayerWithMissile(i);
+          continue;
+        }
+      }
+      const blocked =
+        m.pos.y < this.floorAt(m.pos.x, m.pos.z) + 0.8 || this.sampleColliderPush(m.pos.x, m.pos.y, m.pos.z, 0.6, _avoidPush);
+      if (blocked || m.life <= 0) {
+        if (blocked && m.locked) this.game.hud?.notice('MISSILE EVADED', '#6cf0a8', 1.9, p2);
+        this.explodeHostileMissile(i, 0.8);
+      }
+    }
+  }
+
   private getAtAtMuzzleWorld(w: AtAtWalker, side: number, out: THREE.Vector3): THREE.Vector3 {
     if (w.headSkin) {
       const totalPitch = 0.98 + w.headPitch;
@@ -7924,10 +9054,11 @@ export class StarshipAssaultMode {
     for (let i = 0; i < this.hothWalkers.length; i++) {
       const w = this.hothWalkers[i];
       if (w.alive) {
-        w.pos.z -= 2.6 * dt;
+        const stride = 1 - w.towK * 0.9;
+        w.pos.z -= 2.6 * dt * stride;
         if (w.pos.z < -240) w.pos.z = w.homeZ + 55;
         w.pos.y = hothHeightAt(w.pos.x, w.pos.z);
-        w.walkPhase += dt * 1.25;
+        w.walkPhase += dt * 1.25 * stride;
 
         // Pick live Shield Generator or Planetary Ion Cannon target
         const targetObj = this.pickAtAtTarget(w);
@@ -7961,7 +9092,7 @@ export class StarshipAssaultMode {
           // Heavy mechanical stride rock, pitch & vertical cadence bob for the FotG AT-AT
           w.group.position.y += Math.abs(Math.sin(w.walkPhase * 2)) * 0.65;
           w.group.rotation.x = Math.sin(w.walkPhase * 2) * 0.022;
-          w.group.rotation.z = Math.sin(w.walkPhase) * 0.026;
+          w.group.rotation.z = Math.sin(w.walkPhase) * 0.026 + Math.sin(this.elapsed * 7.5) * 0.034 * w.towK;
           if (w.headSkin) {
             this.applyAtAtHeadPose(w.headSkin, w.headYaw, w.headPitch);
           }
@@ -8035,12 +9166,8 @@ export class StarshipAssaultMode {
           this.extAudio.atatLaser?.(_v1);
         }
       } else if (w.fallT > 0 && w.fallT < 1) {
-        // Dramatic toppling collapse animation
-        w.fallT = Math.min(1, w.fallT + dt * 0.45);
-        const ease = w.fallT * w.fallT;
-        w.group.rotation.z = w.fallDir * ease * 1.18;
-        w.group.rotation.x = ease * 0.22;
-        w.group.position.y = w.pos.y - ease * 25;
+        // Core explosion, kneeling leg collapse or nose-first topple
+        this.animateWalkerFall(w, w.pos, w.baseYaw, dt);
       }
     }
 
@@ -9965,6 +11092,7 @@ export class StarshipAssaultMode {
     const reefFloorY = Math.max(-3.6, Math.min(-1.8, scarifHeightAt(x, z)));
     const walker = new THREE.Group();
     walker.position.set(x, reefFloorY, z);
+    walker.rotation.order = 'YXZ';
     walker.rotation.y = yaw;
 
     // Rescaled taller/leggier Rogue One AT-ACT proportions built directly from authentic Fate of the Galaxy atat.glb!
@@ -10081,6 +11209,11 @@ export class StarshipAssaultMode {
       walkPhase: idx * 2.1,
       alive: true,
       fallT: 0,
+      fallMode: 'explode',
+      fallStage: 0,
+      legSkin: null,
+      towK: 0,
+      towed: false,
       fallDir: idx % 2 === 0 ? 1 : -1,
       objRef: null as unknown as AssaultObjective,
     };
@@ -10097,8 +11230,7 @@ export class StarshipAssaultMode {
       [],
       [],
       () => {
-        wEntry.alive = false;
-        wEntry.fallT = 0.01;
+        this.startWalkerFall(wEntry);
         for (const cf of wEntry.chinFlashes) cf.visible = false;
         for (const r of wEntry.wakeRings) r.visible = false;
         // Massive turquoise reef splash as the 60m AT-ACT collapses into the lagoon!
@@ -10119,6 +11251,7 @@ export class StarshipAssaultMode {
       hy: 32,
       hz: 24,
       yaw,
+      aliveCheck: () => wEntry.alive,
     });
   }
 
@@ -10203,13 +11336,13 @@ export class StarshipAssaultMode {
       for (let i = 0; i < this.scarifAtActs.length; i++) {
         const w = this.scarifAtActs[i];
         if (w.alive) {
-          w.walkPhase += dt * 1.05;
+          w.walkPhase += dt * 1.05 * (1 - w.towK * 0.9);
           const bob = Math.abs(Math.sin(w.walkPhase * 2)) * 0.52;
           w.group.position.set(w.basePos.x, w.basePos.y + bob, w.basePos.z);
           w.group.rotation.set(
             Math.sin(w.walkPhase * 2) * 0.018,
             w.baseYaw,
-            Math.sin(w.walkPhase) * 0.022,
+            Math.sin(w.walkPhase) * 0.022 + Math.sin(this.elapsed * 7.5) * 0.034 * w.towK,
           );
 
           for (let r = 0; r < w.wakeRings.length; r++) {
@@ -10255,11 +11388,7 @@ export class StarshipAssaultMode {
             }
           }
         } else if (w.fallT > 0 && w.fallT < 1) {
-          w.fallT = Math.min(1, w.fallT + dt * 0.44);
-          const ease = w.fallT * w.fallT;
-          w.group.rotation.z = w.fallDir * ease * 1.18;
-          w.group.rotation.x = ease * 0.22;
-          w.group.position.y = w.basePos.y - ease * 26;
+          this.animateWalkerFall(w, w.basePos, w.baseYaw, dt);
         }
       }
       this.updateGroundAtStWalkers(this.scarifAtSts, dt);
@@ -14079,6 +15208,7 @@ export class StarshipAssaultMode {
 
   private updatePlayerFlightFX(dt: number): void {
     const ship = this.game.activeShip;
+    if (ship?.towing) return; // the tow-cable autopilot keeps its own clearance
     if (!ship || ship.state !== 'flying') {
       this.waterSprayIntensity = Math.max(0, this.waterSprayIntensity - dt * 4);
       this.extAudio.waterSkim?.(this.waterSprayIntensity);
@@ -14259,7 +15389,7 @@ export class StarshipAssaultMode {
   private buildFighterPool(): void {
     // Cleanly remove previous era's fighters when switching eras
     for (let i = 0; i < this.fighters.length; i++) {
-      this.fighterGroup.remove(this.fighters[i].group);
+      this.fighters[i].group.removeFromParent();
       this.fighterGroup.remove(this.fighters[i].streak.mesh);
       this.fighters[i].streak.dispose();
     }
@@ -14357,27 +15487,94 @@ export class StarshipAssaultMode {
       { variant: asShipVariant('cis_shuttle'), name: 'Neimoidian Escort Shuttle', role: 'bomber', hp: 84, spd: 96, turn: 2.15 },
     ];
 
-    if (this.mapId === 'cloud_city') {
-      // Deploy active Bespin Wing Guard Twin-Pod Cloud Cars into the Cloud City dogfight roster!
-      gcwAllianceSpecs[3] = { variant: asShipVariant('cloud_car'), name: 'Bespin Wing Guard One', role: 'fighter', hp: 46, spd: 134, turn: 3.35 };
-      gcwAllianceSpecs[8] = { variant: asShipVariant('cloud_car'), name: 'Bespin Wing Guard Two', role: 'fighter', hp: 46, spd: 136, turn: 3.4 };
-      cwRepublicSpecs[3] = { variant: asShipVariant('cloud_car'), name: 'Bespin Security One', role: 'fighter', hp: 46, spd: 134, turn: 3.35 };
-      cwRepublicSpecs[9] = { variant: asShipVariant('cloud_car'), name: 'Bespin Security Two', role: 'fighter', hp: 46, spd: 136, turn: 3.4 };
-    } else if (this.mapId === 'hoth') {
-      // Deploy Rogue Squadron T-47 Snowspeeders low across Echo Valley strafing Imperial AT-AT walkers & TIE patrols!
-      gcwAllianceSpecs[2] = { variant: asShipVariant('snowspeeder'), name: 'Rogue Leader Snowspeeder', role: 'bomber', hp: 58, spd: 124, turn: 3.35 };
-      gcwAllianceSpecs[4] = { variant: asShipVariant('snowspeeder'), name: 'Rogue Two Snowspeeder', role: 'fighter', hp: 52, spd: 128, turn: 3.45 };
-      gcwAllianceSpecs[8] = { variant: asShipVariant('snowspeeder'), name: 'Rogue Three Snowspeeder', role: 'fighter', hp: 52, spd: 126, turn: 3.4 };
-      gcwAllianceSpecs[11] = { variant: asShipVariant('snowspeeder'), name: 'Rogue Four Snowspeeder', role: 'bomber', hp: 58, spd: 122, turn: 3.3 };
-      gcwAllianceSpecs[12] = { variant: asShipVariant('snowspeeder'), name: 'Rogue Five Snowspeeder', role: 'bomber', hp: 58, spd: 124, turn: 3.35 };
+    // Squadron order: consecutive runs of 3, 3, 4, 4, 4 slots fly as one squadron (see SQUADRON_SIZES)
+    const pick = (specs: FighterSpec[], order: number[]): FighterSpec[] => order.map((k) => specs[k]);
+    let allianceSpecs =
+      this.era === 'clone_wars'
+        ? pick(cwRepublicSpecs, [0, 1, 8, 2, 3, 9, 4, 7, 16, 5, 10, 11, 6, 14, 12, 13, 15, 17])
+        : pick(gcwAllianceSpecs, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 19, 11, 14, 13, 15, 12, 17, 16, 18]);
+    const empireSpecs =
+      this.era === 'clone_wars'
+        ? pick(cwSeparatistSpecs, [0, 2, 4, 1, 3, 5, 7, 8, 13, 6, 9, 10, 11, 12, 14, 15, 16, 17])
+        : pick(gcwEmpireSpecs, [0, 1, 2, 3, 4, 5, 7, 14, 8, 6, 9, 10, 11, 12, 15, 13, 16, 17]);
+
+    // Canon-accurate NPC rosters per battle (the player's own ship selection stays unrestricted)
+    const FLIGHT: Partial<Record<ShipVariant, { hp: number; spd: number; turn: number }>> = {
+      starfighter: { hp: 47, spd: 116, turn: 2.8 },
+      awing: { hp: 36, spd: 139, turn: 3.38 },
+      ywing: { hp: 65, spd: 89, turn: 2.2 },
+      uwing: { hp: 66, spd: 96, turn: 2.3 },
+      snowspeeder: { hp: 54, spd: 126, turn: 3.4 },
+      cloud_car: { hp: 46, spd: 135, turn: 3.38 },
+      v19: { hp: 50, spd: 137, turn: 3.28 },
+      arc170: { hp: 60, spd: 115, turn: 2.6 },
+      laat: { hp: 84, spd: 104, turn: 2.25 },
+    };
+    const wing = (variant: ShipVariant, role: 'fighter' | 'bomber', ...names: string[]): FighterSpec[] =>
+      names.map((name) => ({ variant, name, role, ...(FLIGHT[variant] ?? { hp: 46, spd: 118, turn: 2.8 }) }));
+
+    if (this.era === 'gcw' && this.mapId === 'scarif') {
+      // Battle of Scarif: Red and Blue Squadron X-Wings, Gold Squadron Y-Wings, U-Wing troop carriers. No A-Wings.
+      allianceSpecs = [
+        ...wing('starfighter', 'fighter', 'Red Leader X-Wing', 'Red Two X-Wing', 'Red Three X-Wing'),
+        ...wing('starfighter', 'fighter', 'Blue Leader X-Wing', 'Blue Two X-Wing', 'Blue Three X-Wing'),
+        ...wing('ywing', 'bomber', 'Gold Leader Y-Wing', 'Gold Two Y-Wing', 'Gold Three Y-Wing', 'Gold Four Y-Wing'),
+        ...wing('uwing', 'bomber', 'Rogue One U-Wing', 'Blue Nine U-Wing'),
+        ...wing('starfighter', 'fighter', 'Blue Four X-Wing', 'Blue Five X-Wing'),
+        ...wing('starfighter', 'fighter', 'Red Five X-Wing', 'Red Seven X-Wing', 'Red Nine X-Wing', 'Red Twelve X-Wing'),
+      ];
+    } else if (this.era === 'gcw' && this.mapId === 'hoth') {
+      // Echo Base: Rogue Group T-47s low over the snow, X-Wing / Y-Wing / A-Wing cover above
+      allianceSpecs = [
+        ...wing('snowspeeder', 'bomber', 'Rogue Leader Snowspeeder'),
+        ...wing('snowspeeder', 'fighter', 'Rogue Two Snowspeeder', 'Rogue Three Snowspeeder'),
+        ...wing('starfighter', 'fighter', 'Red X-Wing', 'Rogue X-Wing', 'Vanguard X-Wing'),
+        ...wing('snowspeeder', 'bomber', 'Rogue Four Snowspeeder', 'Rogue Five Snowspeeder'),
+        ...wing('snowspeeder', 'fighter', 'Rogue Six Snowspeeder', 'Rogue Seven Snowspeeder'),
+        ...wing('awing', 'fighter', 'Green A-Wing', 'Phoenix A-Wing'),
+        ...wing('ywing', 'bomber', 'Gold Y-Wing', 'Gold Two Y-Wing'),
+        ...wing('starfighter', 'fighter', 'Escort X-Wing One', 'Escort X-Wing Two', 'Escort X-Wing Three', 'Escort X-Wing Four'),
+      ];
+    } else if (this.era === 'gcw' && this.mapId === 'cloud_city') {
+      // Bespin: Wing Guard cloud cars with X-Wing and A-Wing support (the YT-1300 arrives as the hero ship)
+      allianceSpecs = [
+        ...wing('cloud_car', 'fighter', 'Bespin Wing Guard One', 'Bespin Wing Guard Two', 'Bespin Wing Guard Three'),
+        ...wing('starfighter', 'fighter', 'Red X-Wing', 'Blue X-Wing', 'Rogue X-Wing'),
+        ...wing('awing', 'fighter', 'Green A-Wing', 'Phoenix A-Wing', 'Razor A-Wing', 'A-Wing Interceptor'),
+        ...wing('starfighter', 'bomber', 'Strike X-Wing One', 'Strike X-Wing Two', 'Strike X-Wing Three'),
+        ...wing('cloud_car', 'bomber', 'Bespin Patrol Car'),
+        ...wing('starfighter', 'fighter', 'Vanguard X-Wing', 'Phoenix X-Wing'),
+        ...wing('awing', 'fighter', 'Blade A-Wing', 'Sabre A-Wing'),
+      ];
+    } else if (this.era === 'clone_wars' && this.mapId === 'kamino') {
+      // Defence of Tipoca City: V-19 Torrents, ARC-170s and LAAT/i gunships (Delta-7 arrives as the Jedi hero)
+      allianceSpecs = [
+        ...wing('v19', 'fighter', 'Blue Leader V-19', 'Blue Two V-19', 'Blue Three V-19'),
+        ...wing('arc170', 'fighter', 'Squad Seven ARC-170', 'Odd Ball ARC-170', '212th ARC-170'),
+        ...wing('v19', 'fighter', 'Gold Leader V-19', 'Gold Two V-19', 'Gold Three V-19', 'Gold Four V-19'),
+        ...wing('laat', 'bomber', 'Kamino Guard LAAT/i', '501st LAAT/i'),
+        ...wing('arc170', 'bomber', 'Shadow ARC-170', 'Shadow Two ARC-170'),
+        ...wing('v19', 'fighter', 'Torrent Strike V-19', 'Torrent Two V-19', 'Torrent Three V-19', 'Torrent Four V-19'),
+      ];
+    } else if (this.era === 'clone_wars' && this.mapId === 'cloud_city') {
+      const guards = wing('cloud_car', 'fighter', 'Bespin Security One', 'Bespin Security Two', 'Bespin Security Three');
+      allianceSpecs.splice(3, 3, ...guards);
     }
 
-    const allianceSpecs = this.era === 'clone_wars' ? cwRepublicSpecs : gcwAllianceSpecs;
-    const empireSpecs = this.era === 'clone_wars' ? cwSeparatistSpecs : gcwEmpireSpecs;
-
+    this.squads = [];
     const addSquadron = (faction: AssaultFaction, specs: FighterSpec[]) => {
+      let sqOrd = 0;
+      let sqSlot = 0;
+      let squad: number[] = [];
+      this.squads.push(squad);
       for (let i = 0; i < specs.length; i++) {
         const sp = specs[i];
+        if (sqSlot >= (SQUADRON_SIZES[sqOrd] ?? 4)) {
+          sqOrd++;
+          sqSlot = 0;
+          squad = [];
+          this.squads.push(squad);
+        }
         const built = this.buildAssaultFighterMesh(sp.variant, i);
 
         const fg = new THREE.Group();
@@ -14443,6 +15640,11 @@ export class StarshipAssaultMode {
           signedYawAccum: 0,
           evadeCD: 1.5 + this.rnd() * 2.0,
           rollBias: this.rnd() < 0.5 ? -1 : 1,
+          squadId: this.squads.length - 1,
+          squadSlot: sqSlot++,
+          formCD: 0,
+          escortSlot: -1,
+          escortT: 0,
           damage: (n: number) => {
             if (!fighter.alive || this.winner) return;
             fighter.hp -= n;
@@ -14459,6 +15661,7 @@ export class StarshipAssaultMode {
             }
           },
         };
+        squad.push(this.fighters.length);
         this.fighters.push(fighter);
       }
     };
@@ -14467,28 +15670,65 @@ export class StarshipAssaultMode {
     addSquadron('empire', empireSpecs);
   }
 
+  /** This squad's 0-based order within its own faction. */
+  private squadOrder(f: AssaultAIFighter): number {
+    let ord = 0;
+    for (let s = 0; s < f.squadId; s++) {
+      const first = this.squads[s]?.[0];
+      if (first !== undefined && this.fighters[first]?.faction === f.faction) ord++;
+    }
+    return ord;
+  }
+
+  /** Local-space wing position (metres) behind the squadron leader: right wing, left wing, then far-left trail. */
+  private formationOffset(slot: number, spacing: number, out: THREE.Vector3): THREE.Vector3 {
+    switch (slot) {
+      case 1:
+        return out.set(-22 * spacing, 1.5, -17 * spacing);
+      case 2:
+        return out.set(22 * spacing, -1.5, -17 * spacing);
+      case 3:
+        return out.set(44 * spacing, 3, -34 * spacing);
+      default:
+        return out.set(0, 0, 0);
+    }
+  }
+
   private spawnFighterAtStaging(f: AssaultAIFighter, slotIdx: number): void {
     const sp = this.getFactionSpawn(f.faction);
-    const spreadX = ((slotIdx % 6) - 2.5) * 48 + (this.rnd() - 0.5) * 28;
-    const spreadY = (Math.floor(slotIdx / 6) - 0.5) * 32 + (this.rnd() - 0.5) * 18;
-    const spreadZ = (this.rnd() - 0.5) * 65;
+    // Whole squadrons stage together in V-formation: every member shares one anchor derived from the squad order
+    const ord = this.squadOrder(f);
+    const wobble = Math.sin(ord * 7.31 + Math.floor(this.elapsed / 6) * 1.73);
+    const anchorX = ((ord % 3) - 1) * 125 + (ord >= 3 ? 62 : 0) + wobble * 24;
+    const anchorY = (Math.floor(ord / 3) - 0.35) * 38 + wobble * 8;
+    const anchorZ = wobble * 34 - (ord % 2) * 30;
+    const yaw = sp.yaw + wobble * 0.12;
+    this.formationOffset(f.squadSlot, Math.max(1, f.radius / 6.4), _v5).applyAxisAngle(_upAxis, yaw);
+    const spreadX = anchorX;
+    const spreadZ = anchorZ + _v5.z;
 
-    // On Scarif, 100% of fighters spawn in High Orbit (y ~ 2,620 m) while the planetary shield is up; after Shield Gate breach, half dive to the surface archipelago!
-    const scarifOrbitSpawn = this.mapId === 'scarif' && (this.scarifShieldActive || slotIdx % 2 === 1);
-    const scarifBreachSurface = this.mapId === 'scarif' && !this.scarifShieldActive && slotIdx % 2 === 0;
-    const baseY = scarifOrbitSpawn
-      ? 2620 + (this.rnd() - 0.5) * 220
-      : scarifBreachSurface
-        ? 240 + (this.rnd() - 0.5) * 110
-        : sp.y + spreadY;
+    // On Scarif, 100% of squadrons spawn in High Orbit (y ~ 2,620 m) while the planetary shield is up; after Shield Gate breach, half dive to the surface archipelago!
+    const scarifOrbitSpawn = this.mapId === 'scarif' && (this.scarifShieldActive || ord % 2 === 1);
+    const scarifBreachSurface = this.mapId === 'scarif' && !this.scarifShieldActive && ord % 2 === 0;
+    const baseY =
+      _v5.y +
+      (scarifOrbitSpawn
+        ? 2620 + (ord - 2) * 46 + wobble * 22
+        : scarifBreachSurface
+          ? 240 + (ord - 2) * 22
+          : sp.y + anchorY);
     const baseZ = scarifOrbitSpawn
       ? (f.faction === 'alliance' ? 1420 : -1500) + spreadZ
       : scarifBreachSurface
         ? (f.faction === 'alliance' ? 1050 : -1080) + spreadZ
         : sp.z + spreadZ;
-    f.pos.set(sp.x + spreadX * (scarifOrbitSpawn ? 2.4 : 1), Math.max(this.safeMinY(sp.x + spreadX, baseZ), baseY), baseZ);
+    const baseX = sp.x + spreadX * (scarifOrbitSpawn ? 2.4 : 1) + _v5.x;
+    if (f.group.parent !== this.fighterGroup) this.fighterGroup.add(f.group);
+    f.escortSlot = -1;
+    f.escortT = 0;
+    f.pos.set(baseX, Math.max(this.safeMinY(baseX, baseZ), baseY), baseZ);
     this.sanitizePointOutsideColliders(f.pos, 38);
-    f.quat.setFromAxisAngle(_upAxis, sp.yaw + (this.rnd() - 0.5) * 0.35);
+    f.quat.setFromAxisAngle(_upAxis, yaw);
     f.speed = f.baseSpeed;
     f.vel.set(0, 0, 1).applyQuaternion(f.quat).multiplyScalar(f.speed);
     f.hp = f.maxHp;
@@ -14500,8 +15740,9 @@ export class StarshipAssaultMode {
     f.targetObjIdx = -1;
     f.retargetT = 0.25 + this.rnd() * 1.1;
     f.burstLeft = 0;
-    f.aiState = f.role === 'bomber' ? 'attack_run' : 'engage';
-    f.stateT = 4.0 + this.rnd() * 3.0;
+    f.aiState = f.squadSlot > 0 ? 'formation' : f.role === 'bomber' ? 'attack_run' : 'engage';
+    f.stateT = f.squadSlot > 0 ? 24 : 4.0 + this.rnd() * 3.0;
+    f.formCD = 0;
     f.maneuverDir.set(0, 0, 1).applyQuaternion(f.quat).normalize();
     f.signedYawAccum = 0;
     f.evadeCD = 1.5 + this.rnd() * 2.0;
@@ -14520,11 +15761,36 @@ export class StarshipAssaultMode {
     f.group.quaternion.copy(f.quat);
   }
 
+  /** Slave I paint for the current era: Jango's blue/silver in the Clone Wars, Boba's green/red/yellow in the Civil War. */
+  private getFiresprayLivery(): FiresprayLivery {
+    return this.era === 'clone_wars' ? 'jango' : 'boba';
+  }
+
+  /** Whether a unique hero ship may appear as an AI pilot in this battle (players can still fly any of them). */
+  private isHeroCanonForNpc(v: ShipVariant): boolean {
+    const cw = this.era === 'clone_wars';
+    switch (v) {
+      case 'firespray':
+        // Boba over Bespin, Jango over Kamino. Never Hoth, Scarif, Coruscant or the Death Star.
+        return cw ? this.mapId === 'kamino' : this.mapId === 'cloud_city';
+      case 'yt1300':
+        return !cw && this.mapId !== 'hoth' && this.mapId !== 'scarif';
+      case 'delta7':
+        return cw;
+      case 'eta2_anakin':
+      case 'eta2_obiwan':
+      case 'eta2_ahsoka':
+        return cw && this.mapId !== 'kamino';
+      default:
+        return true;
+    }
+  }
+
   private buildAssaultFighterMesh(variant: ShipVariant, idx: number): BuiltShipMesh {
     // Merge static hull/wing submeshes + 16-vane Battlefront stator discs + plasma hubs + plumes on ALL AI fighters:
     // Preserves 100% full-resolution FotG PBR geometry & textures while collapsing ~900 redundant submesh draw calls per frame!
     const isMob = this.game.isMobileGraphics;
-    const fotg = buildFotgFighterSafe(variant as string, true);
+    const fotg = buildFotgFighterSafe(variant as string, true, this.getFiresprayLivery());
     if (isMob && !fotg) {
       const lite = buildRogueLiteFighterMesh(variant as string, idx % 3 === 1);
       for (const p of lite.plumes) {
@@ -14616,19 +15882,22 @@ export class StarshipAssaultMode {
       this.era === 'gcw'
         ? [
             { variant: asShipVariant('yt1300'), faction: 'alliance', role: 'bomber', name: 'YT-1300 Falcon', hp: 136, spd: 91, turn: 2.35, radius: 9.4 },
-            { variant: asShipVariant('firespray'), faction: 'empire', role: 'bomber', name: 'Firespray Gunship', hp: 118, spd: 86, turn: 2.45, radius: 7.8 },
+            { variant: asShipVariant('firespray'), faction: 'empire', role: 'bomber', name: "Boba Fett's Firespray", hp: 118, spd: 86, turn: 2.45, radius: 7.8 },
           ]
         : [
             { variant: asShipVariant('delta7'), faction: 'alliance', role: 'fighter', name: 'Delta-7 Aethersprite', hp: 74, spd: 122, turn: 3.95, radius: 5.8 },
             { variant: asShipVariant('eta2_anakin'), faction: 'alliance', role: 'fighter', name: "Anakin's Eta-2", hp: 76, spd: 128, turn: 4.15, radius: 5.6 },
             { variant: asShipVariant('eta2_obiwan'), faction: 'alliance', role: 'fighter', name: "Obi-Wan's Eta-2", hp: 80, spd: 124, turn: 4.05, radius: 5.6 },
-            { variant: asShipVariant('firespray'), faction: 'empire', role: 'bomber', name: 'Firespray Gunship', hp: 118, spd: 86, turn: 2.45, radius: 7.8 },
+            { variant: asShipVariant('eta2_ahsoka'), faction: 'alliance', role: 'fighter', name: "Ahsoka's Eta-2", hp: 76, spd: 127, turn: 4.15, radius: 5.6 },
+            { variant: asShipVariant('firespray'), faction: 'empire', role: 'bomber', name: "Jango Fett's Firespray", hp: 118, spd: 86, turn: 2.45, radius: 7.8 },
           ];
 
     const camPos = this.game.camera?.position;
+    const heroCap = this.desiredSquadronPerSide() <= 6 ? 2 : 4;
     for (let h = 0; h < heroSpecs.length; h++) {
       const hs = heroSpecs[h];
-      if (this.claimedHeroShips.has(hs.variant)) continue;
+      if (this.claimedHeroShips.has(hs.variant) || !this.isHeroCanonForNpc(hs.variant)) continue;
+      if (this.aiHeroClaims[hs.faction] >= heroCap) continue;
       if (this.getTickets(hs.faction) <= 0) continue;
 
       // Pick a dead/respawning slot on that faction first, or the active slot furthest from the player camera
@@ -14640,7 +15909,7 @@ export class StarshipAssaultMode {
         const f = this.fighters[i];
         if (f.faction !== hs.faction) continue;
         const ord = slotCounter++;
-        if (!f.slotActive || f.isUniqueHero) continue;
+        if (!f.slotActive || f.isUniqueHero || f.escortSlot >= 0) continue;
         const distSq = camPos ? f.pos.distanceToSquared(camPos) : 0;
         const score = (!f.alive ? 1e12 : 0) + distSq;
         if (score > bestScore) {
@@ -14652,6 +15921,7 @@ export class StarshipAssaultMode {
       if (bestIdx < 0) continue;
 
       this.claimedHeroShips.add(hs.variant);
+      this.aiHeroClaims[hs.faction]++;
       const f = this.fighters[bestIdx];
       if (!f.baseSpec) {
         f.baseSpec = {
@@ -14806,6 +16076,7 @@ export class StarshipAssaultMode {
 
     this.game.crashes.spawn({
       variant: f.variant,
+      livery: this.getFiresprayLivery(),
       pos: f.pos,
       quat: f.quat,
       vel: f.vel,
@@ -14875,7 +16146,7 @@ export class StarshipAssaultMode {
   }
 
   private damageFighterFromAI(f: AssaultAIFighter, dmg: number): void {
-    if (!f.alive || this.winner) return;
+    if (!f.alive || this.winner || f.escortSlot >= 0) return;
     const tickets = this.getTickets(f.faction);
     // Never let AI-vs-AI steal the final 2 tickets of a match
     if (tickets <= 2) {
@@ -15118,6 +16389,202 @@ export class StarshipAssaultMode {
     }
   }
 
+  // ==========================================================================
+  // Squadron Formations & First-Arrival Wingmen
+  // ==========================================================================
+
+  /** Lowest living, non-escorting member of this fighter's squadron (may be the fighter itself). */
+  private getSquadLeader(f: AssaultAIFighter): AssaultAIFighter | null {
+    const squad = this.squads[f.squadId];
+    if (!squad) return null;
+    for (let i = 0; i < squad.length; i++) {
+      const m = this.fighters[squad[i]];
+      if (m && m.slotActive && m.alive && m.escortSlot < 0) return m;
+    }
+    return null;
+  }
+
+  private hostileWithin(f: AssaultAIFighter, range: number): boolean {
+    const r2 = range * range;
+    for (let k = 0; k < this.fighters.length; k++) {
+      const o = this.fighters[k];
+      if (o.slotActive && o.alive && o.faction !== f.faction && o.pos.distanceToSquared(f.pos) < r2) return true;
+    }
+    const p1 = this.game.activeShip;
+    if (f.faction !== this.playerFaction && p1 && p1.state === 'flying' && !p1.isRadarHidden && p1.pos.distanceToSquared(f.pos) < r2) {
+      return true;
+    }
+    const p2 = this.p2Ship;
+    return !!(
+      this.splitscreenMode !== 'off' &&
+      p2 &&
+      f.faction !== this.p2Faction &&
+      p2.state === 'flying' &&
+      !p2.isRadarHidden &&
+      p2.pos.distanceToSquared(f.pos) < r2
+    );
+  }
+
+  /** Send an idle wingman back onto its leader's wing. Returns false when it should pick its own fight instead. */
+  private tryFormUp(f: AssaultAIFighter): boolean {
+    if (f.formCD > 0) return false;
+    const lead = this.getSquadLeader(f);
+    if (!lead || lead === f) return false;
+    if (f.pos.distanceToSquared(lead.pos) > FORMATION_MAX_LEASH * FORMATION_MAX_LEASH) return false;
+    if (this.hostileWithin(f, FORMATION_BREAK_RANGE)) return false;
+    f.aiState = 'formation';
+    f.stateT = 24;
+    f.targetFighterIdx = -1;
+    f.targetObjIdx = -1;
+    f.signedYawAccum = 0;
+    return true;
+  }
+
+  /** Release a formation wingman the moment its squadron meets the enemy (or the leader is lost or too far ahead). */
+  private updateFormationState(f: AssaultAIFighter, idx: number, objs: AssaultObjective[]): void {
+    const lead = this.getSquadLeader(f);
+    const leadObj = lead && lead.aiState === 'attack_run' ? objs[lead.targetObjIdx] : undefined;
+    const joinRun = !!(lead && leadObj?.alive && lead.pos.distanceToSquared(leadObj.pos) < 540 * 540);
+    const lost =
+      !lead ||
+      lead === f ||
+      lead.aiState === 'evade' ||
+      f.pos.distanceToSquared(lead.pos) > FORMATION_MAX_LEASH * FORMATION_MAX_LEASH;
+    if (!lost && !joinRun && f.stateT > 0 && !this.hostileWithin(f, FORMATION_BREAK_RANGE)) return;
+
+    f.formCD = 7 + this.rnd() * 6;
+    this.pickFighterAssignment(f, idx, objs);
+    if (joinRun && lead && (f.role === 'bomber' || this.rnd() < 0.6)) {
+      f.targetFighterIdx = -1;
+      f.targetObjIdx = lead.targetObjIdx;
+      f.aiState = 'attack_run';
+      f.stateT = 6.5 + this.rnd() * 2.0;
+      f.retargetT = 4.0;
+    }
+  }
+
+  /** Put 2-3 allied fighters on the player's wing for the opening hyperspace jump. */
+  private assignArrivalWingmen(ship: Ship): void {
+    const want = this.game.isMobileGraphics ? 2 : 3;
+    const usable = (f: AssaultAIFighter): boolean =>
+      f.slotActive &&
+      f.alive &&
+      f.faction === this.playerFaction &&
+      f.variant !== 'snowspeeder' &&
+      f.variant !== 'cloud_car' &&
+      f.radius < 9;
+    let best: number[] | null = null;
+    let bestScore = 0;
+    for (const squad of this.squads) {
+      const members = squad.filter((k) => usable(this.fighters[k]));
+      if (members.length < 2) continue;
+      // Prefer pilots flying the same craft as the player, then a full three-ship element
+      const same = members.filter((k) => this.fighters[k].variant === ship.variant).length;
+      const score = Math.min(want, members.length) + same * 2;
+      if (score > bestScore) {
+        bestScore = score;
+        best = members;
+      }
+    }
+    if (!best) return;
+    for (let n = 0; n < Math.min(want, best.length); n++) {
+      const f = this.fighters[best[n]];
+      f.escortSlot = n;
+      f.escortT = ESCORT_HOLD_SEC + n * 0.5;
+      this.updateEscort(f, 0);
+    }
+  }
+
+  /** Wing positions around the player. Kept level with the cockpit so they stay inside the chase-camera frame. */
+  private escortOffset(f: AssaultAIFighter, ship: Ship, inTunnel: boolean, out: THREE.Vector3): THREE.Vector3 {
+    const r = (CANON_SHIP_HIT_RADIUS[ship.variant] ?? 6.2) + f.radius;
+    const lat = inTunnel ? clamp(r * 0.82, 8.5, 12.5) : Math.max(15, r * 1.25);
+    switch (f.escortSlot) {
+      case 0:
+        return out.set(-lat, 0.8, inTunnel ? 3.5 : 5);
+      case 1:
+        return out.set(lat, 0.8, inTunnel ? 3.5 : 5);
+      default:
+        return inTunnel ? out.set(0, 5.6, 17) : out.set(-lat * 1.75, 3.5, 20);
+    }
+  }
+
+  /** Fly one arrival wingman. Returns false once it has been released to the normal squadron AI. */
+  private updateEscort(f: AssaultAIFighter, dt: number): boolean {
+    const ship = this.game.activeShip;
+    const hs = this.game.hyperspace;
+    const inTunnel = !!hs?.isInTunnel();
+    if (!ship || ship.state !== 'flying' || this.winner) {
+      this.releaseEscort(f);
+      return false;
+    }
+    this.escortOffset(f, ship, inTunnel, _v5);
+
+    if (inTunnel && hs) {
+      // The assault map is masked inside the tunnel, so wingmen ride in the tunnel's own ship-locked group
+      if (f.group.parent !== hs.group) hs.group.add(f.group);
+      const sway = this.elapsed * 2.3 + f.escortSlot * 2.1;
+      _v5.y += Math.sin(sway) * 0.28;
+      _v5.x += Math.cos(sway * 0.7) * 0.22;
+      f.group.position.copy(_v5);
+      f.group.quaternion.setFromAxisAngle(_fwdAxis, Math.sin(sway * 0.8) * 0.06);
+      f.pos.copy(_v5).applyQuaternion(ship.q).add(ship.pos);
+      f.quat.copy(ship.q);
+      f.speed = ship.speed;
+      f.vel.set(0, 0, 1).applyQuaternion(f.quat).multiplyScalar(f.speed);
+      f.streak.setVisible(false);
+      for (const p of f.built.plumes) {
+        p.visible = true;
+        p.scale.set(1, 1, 1.7);
+      }
+      return true;
+    }
+
+    if (f.group.parent !== this.fighterGroup) {
+      this.fighterGroup.add(f.group);
+      f.streak.reset(f.pos.x, f.pos.y, f.pos.z);
+      f.streak.setVisible(!this.game.isMobileGraphics);
+    }
+    f.escortT -= dt;
+    const shipFwd = _v6.set(0, 0, 1).applyQuaternion(ship.q);
+    _v5.applyQuaternion(ship.q).add(ship.pos);
+    _v3.set(0, 0, 1).applyQuaternion(f.quat);
+    const strayed = _v3.dot(shipFwd) < 0.35 || f.pos.distanceToSquared(_v5) > 130 * 130;
+    if (f.escortT <= 0 || strayed || (f.escortT < ESCORT_HOLD_SEC - 2.5 && this.hostileWithin(f, 210))) {
+      this.releaseEscort(f);
+      return false;
+    }
+    // Carry the player's motion, then close the remaining gap smoothly so the V never jitters
+    f.pos.addScaledVector(shipFwd, ship.speed * dt).lerp(_v5, 1 - Math.exp(-4.5 * dt));
+    f.pos.y = Math.max(f.pos.y, this.safeMinY(f.pos.x, f.pos.z) - 14);
+    f.quat.slerp(ship.q, 1 - Math.exp(-4.2 * dt));
+    f.speed = ship.speed;
+    _v3.set(0, 0, 1).applyQuaternion(f.quat);
+    f.vel.copy(_v3).multiplyScalar(f.speed);
+    f.group.position.copy(f.pos);
+    f.group.quaternion.copy(f.quat);
+    for (const p of f.built.plumes) {
+      p.visible = true;
+      p.scale.set(1, 1, 1.35);
+    }
+    if (!this.game.isMobileGraphics) {
+      f.streak.update(dt, f.pos.x - _v3.x * 3.1, f.pos.y - _v3.y * 3.1, f.pos.z - _v3.z * 3.1, this.game.camera.position);
+    }
+    return true;
+  }
+
+  private releaseEscort(f: AssaultAIFighter): void {
+    if (f.group.parent !== this.fighterGroup) this.fighterGroup.add(f.group);
+    f.escortSlot = -1;
+    f.escortT = 0;
+    f.formCD = 5 + this.rnd() * 4;
+    f.speed = clamp(f.speed, 80, 132);
+    f.group.position.copy(f.pos);
+    f.group.quaternion.copy(f.quat);
+    // Peel away from the player before hunting
+    this.enterFighterBreakOff(f, 1.1 + this.rnd() * 0.5, 0.22);
+  }
+
   private updateFighters(dt: number): void {
     if (this.aiKillCooldown > 0) {
       this.aiKillCooldown = Math.max(0, this.aiKillCooldown - dt);
@@ -15149,23 +16616,27 @@ export class StarshipAssaultMode {
       const f = this.fighters[i];
       if (!f.slotActive) continue;
 
-      // Handle dead fighter respawn only while team still has tickets & active count < remaining tickets
+      // Reinforcements keep flying in at full squadron strength right up to the final kill, so the sky never empties out.
+      // (Tickets only count losses; they no longer cap how many fighters are airborne.)
       if (!f.alive) {
         if (!this.winner && this.getTickets(f.faction) > 0) {
           f.respawnT -= dt;
           if (f.respawnT <= 0) {
-            const aliveTeam = this.countAliveFighters(f.faction);
-            if (aliveTeam < this.getTickets(f.faction)) {
-              this.spawnFighterAtStaging(f, i);
-            } else {
-              f.respawnT = 1.5;
+            this.spawnFighterAtStaging(f, i);
+            // Squadron mates lost in the same fight return together as one formation
+            for (const k of this.squads[f.squadId] ?? []) {
+              const mate = this.fighters[k];
+              if (mate !== f && mate.slotActive && !mate.alive && mate.respawnT < 3.2) this.spawnFighterAtStaging(mate, k);
             }
           }
         }
         continue;
       }
 
+      if (f.escortSlot >= 0 && this.updateEscort(f, dt)) continue;
+
       f.hitByPlayerT = Math.max(0, f.hitByPlayerT - dt);
+      f.formCD = Math.max(0, f.formCD - dt);
       f.flybyCD = Math.max(0, f.flybyCD - dt);
       f.evadeCD = Math.max(0, f.evadeCD - dt);
       f.weavePhase += dt * 2.15;
@@ -15178,12 +16649,14 @@ export class StarshipAssaultMode {
       const prevFwdZ = _v3.z;
 
       // Validate active target or transition expired states
-      if (f.aiState === 'break_off' || f.aiState === 'evade') {
-        if (f.stateT <= 0) {
+      if (f.aiState === 'formation') {
+        this.updateFormationState(f, i, objs);
+      } else if (f.aiState === 'break_off' || f.aiState === 'evade') {
+        if (f.stateT <= 0 && !this.tryFormUp(f)) {
           this.pickFighterAssignment(f, i, objs);
         }
       } else if (f.aiState === 'reposition') {
-        if (f.stateT <= 0 || f.pos.distanceToSquared(f.waypoint) < 110 * 110) {
+        if ((f.stateT <= 0 || f.pos.distanceToSquared(f.waypoint) < 110 * 110) && !this.tryFormUp(f)) {
           this.pickFighterAssignment(f, i, objs);
         }
       } else {
@@ -15191,7 +16664,7 @@ export class StarshipAssaultMode {
         const fgtInvalid =
           f.aiState === 'engage' &&
           (f.targetFighterIdx < 0 || !this.fighters[f.targetFighterIdx]?.alive);
-        if (objInvalid || fgtInvalid || (f.retargetT <= 0 && f.stateT <= 0)) {
+        if ((objInvalid || fgtInvalid || (f.retargetT <= 0 && f.stateT <= 0)) && !this.tryFormUp(f)) {
           this.pickFighterAssignment(f, i, objs);
         }
       }
@@ -15201,8 +16674,24 @@ export class StarshipAssaultMode {
       let hasCombatTarget = false;
       let distToTarget = 350;
       let speedMult = 1.0;
+      // Formation flying overrides: absolute speed to hold station and the leader's bank angle (0 / null = not in formation)
+      let formSpeed = 0;
+      let formBank: number | null = null;
 
-      if (f.aiState === 'break_off') {
+      const squadLead = f.aiState === 'formation' ? this.getSquadLeader(f) : null;
+      if (squadLead && squadLead !== f) {
+        const spacing = Math.max(1, (squadLead.radius + f.radius) / 12.8);
+        this.formationOffset(f.squadSlot, spacing, _v1).applyQuaternion(squadLead.quat).add(squadLead.pos);
+        _v5.copy(_v1).sub(f.pos);
+        const gap = _v5.length();
+        formSpeed = clamp(squadLead.speed + _v5.dot(_v3) * 0.85, 54, 170);
+        if (gap < 60) formBank = squadLead.bank;
+        // Steer at a point ahead of the wing slot so station-keeping stays smooth instead of hunting side to side
+        _v2.set(0, 0, 1).applyQuaternion(squadLead.quat).multiplyScalar(70).add(_v5);
+        if (_v2.lengthSq() < 1e-4) _v2.copy(_v3);
+        else _v2.normalize();
+        distToTarget = gap;
+      } else if (f.aiState === 'break_off') {
         // Committed straight high-speed climb / fly-over extension (never turns back early!)
         _v2.copy(f.maneuverDir);
         _v1.copy(f.pos).addScaledVector(f.maneuverDir, 280);
@@ -15321,6 +16810,8 @@ export class StarshipAssaultMode {
         if (k === i || !this.fighters[k].slotActive || !this.fighters[k].alive) continue;
         _v5.copy(f.pos).sub(this.fighters[k].pos);
         const dSq = _v5.lengthSq();
+        // Squadron mates holding station may fly tighter than the general anti-clump radius
+        if (dSq > 12 * 12 && f.aiState === 'formation' && this.fighters[k].squadId === f.squadId) continue;
         if (dSq > 1e-3 && dSq < 34 * 34) {
           const inv = 1 / Math.sqrt(dSq);
           _v2.addScaledVector(_v5, inv * (1 - dSq / (34 * 34)) * 1.35);
@@ -15473,11 +16964,14 @@ export class StarshipAssaultMode {
       // Smooth quaternion turn with authentic fighter banking
       _v4.set(-1, 0, 0).applyQuaternion(f.quat); // right
       const turnDot = _v4.dot(_v2);
-      const wantBank = clamp(turnDot * 1.38, -1.14, 1.14);
+      const wantBank = formBank ?? clamp(turnDot * 1.38, -1.14, 1.14);
       f.bank = lerp(f.bank, wantBank, Math.min(1, dt * 5.2));
 
       // Dynamic dogfight throttle modulation (68..132 m/s energetic pacing)
-      const targetSpd = clamp(f.baseSpeed * speedMult * (1 - Math.abs(turnDot) * 0.11), 68, 132);
+      const targetSpd =
+        formSpeed > 0
+          ? formSpeed
+          : clamp(f.baseSpeed * speedMult * (1 - Math.abs(turnDot) * 0.11), 68, 132);
       f.speed = lerp(f.speed, targetSpd, Math.min(1, dt * 3.6));
 
       _m4.lookAt(_v5.set(0, 0, 0), _v6.copy(_v2).negate(), _upAxis);
@@ -15622,7 +17116,7 @@ export class StarshipAssaultMode {
             : (chasePlayer ? 0.78 + this.rnd() * 0.45 : 0.52 + this.rnd() * 0.46);
 
           const isJediInterceptor =
-            f.variant === 'delta7' || f.variant === 'eta2_anakin' || f.variant === 'eta2_obiwan';
+            f.variant === 'delta7' || f.variant === 'eta2_anakin' || f.variant === 'eta2_obiwan' || f.variant === 'eta2_ahsoka';
           const bCol = isJediInterceptor
             ? 0x44ff72
             : this.era === 'clone_wars'

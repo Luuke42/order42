@@ -62,6 +62,15 @@ const coruscantSetup = document.getElementById('coruscantSetup')!;
 const optionsView = document.getElementById('optionsView')!;
 const debugView = document.getElementById('debugView')!;
 const creditsView = document.getElementById('creditsView')!;
+const showcaseView = document.getElementById('showcaseView')!;
+const showcaseGrid = document.getElementById('showcaseGrid')!;
+const showcase3dOverlay = document.getElementById('showcase3dOverlay')!;
+const sc3dKicker = document.getElementById('sc3dKicker')!;
+const sc3dTitle = document.getElementById('sc3dTitle')!;
+const sc3dMeta = document.getElementById('sc3dMeta')!;
+const sc3dCredit = document.getElementById('sc3dCredit')!;
+const sc3dBackBtn = document.getElementById('sc3dBackBtn') as HTMLButtonElement;
+const swScreenWipe = document.getElementById('swScreenWipe')!;
 
 const squadronCrumb = document.getElementById('squadronCrumb')!;
 const squadronCards = document.getElementById('squadronCards')!;
@@ -410,7 +419,7 @@ const pendingOpts = {
   vrRequested: false,
 };
 
-type MenuView = 'main' | 'assault' | 'squadrons' | 'nonnah' | 'podrace' | 'coruscant' | 'options' | 'debug' | 'credits';
+type MenuView = 'main' | 'assault' | 'squadrons' | 'nonnah' | 'podrace' | 'coruscant' | 'options' | 'debug' | 'credits' | 'showcase';
 type SquadronMissionId = 'nonnah' | 'sullust' | 'geonosis_jedi';
 
 interface SquadronMissionMeta {
@@ -1850,7 +1859,8 @@ const activeContainer = (): HTMLElement =>
   currentView === 'coruscant' ? coruscantSetup :
   currentView === 'options' ? optionsView :
   currentView === 'debug' ? debugView :
-  currentView === 'credits' ? creditsView : menuBody;
+  currentView === 'credits' ? creditsView :
+  currentView === 'showcase' ? showcaseView : menuBody;
 
 const visibleMenuBtns = () => {
   const box = activeContainer();
@@ -1927,6 +1937,7 @@ const setView = (v: MenuView) => {
   optionsView.style.display = v === 'options' ? 'block' : 'none';
   debugView.style.display = v === 'debug' ? 'block' : 'none';
   creditsView.style.display = v === 'credits' ? 'block' : 'none';
+  showcaseView.style.display = v === 'showcase' ? 'block' : 'none';
   menuOverlay.classList.add('galaxyBg');
   syncGamepadChrome();
   if (v === 'assault') {
@@ -1954,7 +1965,8 @@ const setView = (v: MenuView) => {
       prevView === 'squadrons' || prevView === 'nonnah' ? 'view:squadrons' :
       prevView === 'podrace' ? 'view:podrace' :
       prevView === 'options' ? 'view:options' :
-      prevView === 'credits' ? 'view:credits' : 'view:debug';
+      prevView === 'credits' ? 'view:credits' :
+      prevView === 'showcase' ? 'view:showcase' : 'view:debug';
     const found = visibleMenuBtns().findIndex((b) => b.dataset.act === returnAct);
     if (found >= 0) targetIdx = found;
   }
@@ -2952,14 +2964,50 @@ async function ensureGame(): Promise<Game | null> {
       g.onStartRequest = () => {
         runAction(visibleMenuBtns()[menuIdx]?.dataset.act || 'view:assault');
       };
+      let battleEndWipeBusy = false;
+      const runBattleEndTransition = (outcome: 'victory' | 'defeat', onReveal: () => void) => {
+        if (battleEndWipeBusy) {
+          onReveal();
+          return;
+        }
+        battleEndWipeBusy = true;
+        g.audio.battleEndFanfare(outcome);
+        const hudEl = document.getElementById('hud');
+        if (hudEl) {
+          hudEl.style.transition = 'opacity 0.55s ease';
+          hudEl.style.opacity = '0';
+        }
+        window.setTimeout(() => {
+          swScreenWipe.classList.remove('wipingOut');
+          void swScreenWipe.offsetWidth;
+          swScreenWipe.classList.add('wipingIn');
+          window.setTimeout(() => {
+            onReveal();
+            if (hudEl) {
+              hudEl.style.transition = '';
+              hudEl.style.opacity = '';
+            }
+            swScreenWipe.classList.remove('wipingIn');
+            void swScreenWipe.offsetWidth;
+            swScreenWipe.classList.add('wipingOut');
+            window.setTimeout(() => {
+              swScreenWipe.classList.remove('wipingOut');
+              battleEndWipeBusy = false;
+            }, 660);
+          }, 620);
+        }, 580);
+      };
+
       g.onMissionComplete = () => {
         g.input.exitLock();
         clearRogueSquadronMedalCeremony();
         const mcSub = document.getElementById('mcSub');
         const mcTitle = document.getElementById('mcTitle');
         const mcDesc = document.getElementById('mcDesc');
+        let missionWon = true;
         if (g.jediStarfighter?.active) {
           const obj = g.jediStarfighter.getObjective();
+          missionWon = !obj.failed;
           if (mcSub) mcSub.textContent = 'Star Wars: Jedi Starfighter / Geonosis: Hammer and Anvil';
           if (mcTitle) mcTitle.textContent = obj.failed ? 'Mission Failed' : 'Geonosis Secured';
           if (!obj.failed) {
@@ -2997,6 +3045,7 @@ async function ensureGame(): Promise<Game | null> {
           }
         } else if (g.sullust?.active) {
           const obj = g.sullust.getObjective();
+          missionWon = !obj.failed;
           if (mcSub) mcSub.textContent = 'Rogue Squadron / Mission 14: Raid on Sullust';
           if (mcTitle) mcTitle.textContent = obj.failed ? 'Mission Failed' : 'Raid on Sullust Complete';
           if (!obj.failed) {
@@ -3027,6 +3076,7 @@ async function ensureGame(): Promise<Game | null> {
           }
         } else if (g.nonnah?.active) {
           const obj = g.nonnah.getObjective();
+          missionWon = !obj.failed;
           if (mcSub) mcSub.textContent = 'Rogue Squadron / Mission 03: Chorax';
           if (mcTitle) mcTitle.textContent = obj.failed ? 'Mission Failed' : 'The Nonnah Escaped';
           if (!obj.failed) {
@@ -3059,9 +3109,11 @@ async function ensureGame(): Promise<Game | null> {
           if (mcTitle) mcTitle.textContent = 'Holocron Recovered';
           if (mcDesc) mcDesc.textContent = 'You escaped the Burning Jedi Temple, fought through the city, jungle, and orbital fleet battle, and recovered the Holocron on the Ice Moon.';
         }
-        syncGamepadChrome();
-        syncMcFocus(0);
-        missionComplete.style.display = 'flex';
+        runBattleEndTransition(missionWon ? 'victory' : 'defeat', () => {
+          syncGamepadChrome();
+          syncMcFocus(0);
+          missionComplete.style.display = 'flex';
+        });
       };
       g.onPodraceFinish = (pst) => {
         g.input.exitLock();
@@ -3080,9 +3132,11 @@ async function ensureGame(): Promise<Game | null> {
             .join(' | ');
           mcDesc.textContent = `Official ${pst.circuitName} circuit time: ${g.podrace.formatTime(pst.finishTime)}. Standings: ${summary}`;
         }
-        syncGamepadChrome();
-        syncMcFocus(0);
-        missionComplete.style.display = 'flex';
+        runBattleEndTransition(pst.place <= 2 ? 'victory' : 'defeat', () => {
+          syncGamepadChrome();
+          syncMcFocus(0);
+          missionComplete.style.display = 'flex';
+        });
       };
       g.onCoruscantFinish = (info) => {
         g.input.exitLock();
@@ -3093,9 +3147,11 @@ async function ensureGame(): Promise<Game | null> {
         if (mcSub) mcSub.textContent = info.sub;
         if (mcTitle) mcTitle.textContent = info.title;
         if (mcDesc) mcDesc.textContent = info.desc;
-        syncGamepadChrome();
-        syncMcFocus(0);
-        missionComplete.style.display = 'flex';
+        runBattleEndTransition(info.won ? 'victory' : 'defeat', () => {
+          syncGamepadChrome();
+          syncMcFocus(0);
+          missionComplete.style.display = 'flex';
+        });
       };
       g.onAssaultRespawnReady = (st: AssaultStatus) => {
         openRespawnPicker(st);
@@ -3313,10 +3369,13 @@ async function ensureGame(): Promise<Game | null> {
         closeRespawnPicker();
         g.input.exitLock();
         renderAssaultDebriefing(st);
-        syncGamepadChrome();
-        syncArFocus(0);
-        arBody.scrollTop = 0;
-        assaultResult.style.display = 'flex';
+        const won = st.winner === st.playerFaction;
+        runBattleEndTransition(won ? 'victory' : 'defeat', () => {
+          syncGamepadChrome();
+          syncArFocus(0);
+          arBody.scrollTop = 0;
+          assaultResult.style.display = 'flex';
+        });
       };
       g.onPauseChange = (isPaused) => {
         const showMenu = !g.started || isPaused;
@@ -3681,6 +3740,7 @@ const runAction = (act: string) => {
   if (act === 'view:options') { setView('options'); return; }
   if (act === 'view:debug') { setView('debug'); return; }
   if (act === 'view:credits') { setView('credits'); return; }
+  if (act === 'view:showcase') { renderShowcaseGrid(); setView('showcase'); return; }
   if (act === 'level:podrace') {
     launchPodrace();
     return;
@@ -4126,6 +4186,8 @@ const returnToMainMenu = () => {
   hangarOverlay.style.display = 'none';
   closeRespawnPicker();
   if (game) {
+    game.closeShipShowcase();
+    showcase3dOverlay.style.display = 'none';
     game.returnToMeridianIsle(true);
     game.started = false;
     game.setPaused(true);
@@ -4168,3 +4230,156 @@ document.addEventListener('pointerlockchange', () => {
     game.setPaused(true);
   }
 });
+
+// ---- 3D Starfighter Showcase Menu & Full-Screen Interactive Viewer ----
+interface ShowcaseEntry {
+  variant: ShipVariant;
+  livery?: 'boba' | 'jango';
+  name: string;
+  faction: string;
+  role: string;
+  credit: string;
+}
+
+const FOTG_CREDIT = '3D Model: Star Wars: Fate of the Galaxy / OpenGalaxy community assets';
+const SHOWCASE_SHIPS: readonly ShowcaseEntry[] = [
+  { variant: 'starfighter', name: 'T-65B X-Wing', faction: 'Rebel Alliance', role: 'Space Superiority Fighter', credit: FOTG_CREDIT },
+  { variant: 'awing', name: 'RZ-1 A-Wing', faction: 'Rebel Alliance', role: 'High-Speed Interceptor', credit: FOTG_CREDIT },
+  { variant: 'ywing', name: 'BTL-A4 Y-Wing', faction: 'Rebel Alliance', role: 'Heavy Assault Bomber', credit: FOTG_CREDIT },
+  { variant: 'bwing', name: 'A/SF-01 B-Wing', faction: 'Rebel Alliance', role: 'Heavy Assault Starfighter', credit: FOTG_CREDIT },
+  { variant: 'uwing', name: 'UT-60D U-Wing', faction: 'Rebel Alliance', role: 'Tactical Gunship / Transport', credit: FOTG_CREDIT },
+  { variant: 'ewing', name: 'E-Wing Escort', faction: 'New Republic', role: 'Advanced Escort Fighter', credit: FOTG_CREDIT },
+  { variant: 'yt1300', name: 'YT-1300 Corellian Freighter', faction: 'Rebel Alliance', role: 'Modified Light Freighter', credit: FOTG_CREDIT },
+  { variant: 'snowspeeder', name: 'T-47 Airspeeder (Snowspeeder)', faction: 'Rebel Alliance', role: 'Atmospheric Low-Altitude Striker', credit: FOTG_CREDIT },
+  { variant: 'cloud_car', name: 'Storm IV Twin-Pod Cloud Car', faction: 'Bespin Wing Guard', role: 'Atmospheric Patrol Craft', credit: FOTG_CREDIT },
+  { variant: 'tie_fighter', name: 'TIE/ln Starfighter', faction: 'Galactic Empire', role: 'Agile Fleet Interceptor', credit: FOTG_CREDIT },
+  { variant: 'tie_interceptor', name: 'TIE/in Interceptor', faction: 'Galactic Empire', role: 'High-Speed Strike Interceptor', credit: FOTG_CREDIT },
+  { variant: 'tie_bomber', name: 'TIE/sa Bomber', faction: 'Galactic Empire', role: 'Heavy Ordnance Bomber', credit: FOTG_CREDIT },
+  { variant: 'tie_phantom', name: 'V38 TIE Phantom', faction: 'Galactic Empire', role: 'Stygium Stealth Fighter', credit: FOTG_CREDIT },
+  { variant: 'tie_defender', name: 'TIE/d Defender', faction: 'Galactic Empire', role: 'Shielded Elite Tri-Wing Fighter', credit: FOTG_CREDIT },
+  { variant: 'tie_avenger', name: 'TIE/ad Avenger', faction: 'Galactic Empire', role: 'Advanced Prototype Starfighter', credit: FOTG_CREDIT },
+  { variant: 'lambda', name: 'Lambda-Class T-4a Shuttle', faction: 'Galactic Empire', role: 'Armed Imperial Command Shuttle', credit: FOTG_CREDIT },
+  { variant: 'firespray', livery: 'boba', name: 'Firespray-31 (Boba Fett)', faction: 'Bounty Hunter / Empire', role: 'Patrol & Attack Craft (Slave I)', credit: FOTG_CREDIT },
+  { variant: 'firespray', livery: 'jango', name: 'Firespray-31 (Jango Fett)', faction: 'Bounty Hunter / CIS', role: 'Patrol & Attack Craft (Kamino Livery)', credit: FOTG_CREDIT },
+  { variant: 'arc170', name: 'ARC-170 Starfighter', faction: 'Galactic Republic', role: 'Heavy Reconnaissance Fighter', credit: FOTG_CREDIT },
+  { variant: 'v19', name: 'V-19 Torrent', faction: 'Galactic Republic', role: 'Tri-Wing Assault Fighter', credit: FOTG_CREDIT },
+  { variant: 'vwing', name: 'Alpha-3 Nimbus V-Wing', faction: 'Galactic Republic', role: 'High-Speed Escort Interceptor', credit: FOTG_CREDIT },
+  { variant: 'z95', name: 'Z-95 Headhunter', faction: 'Galactic Republic', role: 'Multi-Role Starfighter', credit: FOTG_CREDIT },
+  { variant: 'n1', name: 'Naboo N-1 Starfighter', faction: 'Royal Naboo / Republic', role: 'Chromium Space Patrol Fighter', credit: FOTG_CREDIT },
+  { variant: 'delta7', name: 'Delta-7 Aethersprite', faction: 'Jedi Order', role: 'Jedi Starfighter', credit: '3D Model: "Delta-7" by DrEgguin (Sketchfab, CC BY 4.0) & FotG cockpit' },
+  { variant: 'eta2_anakin', name: 'Eta-2 Actis (Anakin)', faction: 'Jedi Order', role: 'Jedi Interceptor (Yellow)', credit: '3D Model: "Eta-2" by Rowen Halpern (Sketchfab, CC BY 4.0) & FotG cockpit' },
+  { variant: 'eta2_obiwan', name: 'Eta-2 Actis (Obi-Wan)', faction: 'Jedi Order', role: 'Jedi Interceptor (Crimson)', credit: '3D Model: "Eta-2" by Rowen Halpern (Sketchfab, CC BY 4.0) & FotG cockpit' },
+  { variant: 'eta2_ahsoka', name: 'Eta-2 Actis (Ahsoka Tano)', faction: 'Jedi Order', role: 'Clone Wars Jedi Interceptor', credit: '3D Model: "Eta-2" by Rowen Halpern (CC BY 4.0), Ahsoka Clone Wars livery' },
+  { variant: 'laat', name: 'LAAT/i Coruscant Guard Gunship', faction: 'Galactic Republic', role: 'Heavy Assault Gunship', credit: '3D Model: "Laat Coruscant Corps" by Just Ryk (sketchfab.com/dryk4085, CC BY 4.0)' },
+  { variant: 'vulture', name: 'Vulture-Class Droid Fighter', faction: 'Separatist Alliance', role: 'Swarm Droid Starfighter', credit: FOTG_CREDIT },
+  { variant: 'tridroid', name: 'Droid Tri-Fighter', faction: 'Separatist Alliance', role: 'Elite Buzz-Droid Interceptor', credit: FOTG_CREDIT },
+  { variant: 'hyena', name: 'Hyena-Class Droid Bomber', faction: 'Separatist Alliance', role: 'Heavy Separatist Bomber', credit: FOTG_CREDIT },
+  { variant: 'nantex', name: 'Nantex-Class Territorial Fighter', faction: 'Geonosian / CIS', role: 'Pinpoint Gimbal Starfighter', credit: FOTG_CREDIT },
+  { variant: 'cis_shuttle', name: 'Sheathipede / CIS Command Shuttle', faction: 'Separatist Alliance', role: 'Armed Command Transport', credit: FOTG_CREDIT },
+];
+
+let showcaseGridBuilt = false;
+function renderShowcaseGrid() {
+  if (showcaseGridBuilt) return;
+  showcaseGridBuilt = true;
+  showcaseGrid.innerHTML = '';
+  for (const entry of SHOWCASE_SHIPS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'scTile';
+    const img = document.createElement('img');
+    img.alt = entry.name;
+    img.loading = 'lazy';
+    setImgWithFallback(img, shipImageUrl(entry.variant));
+    const nm = document.createElement('span');
+    nm.textContent = entry.name;
+    const sub = document.createElement('small');
+    sub.textContent = `${entry.faction} - ${entry.role}`;
+    btn.append(img, nm, sub);
+    btn.addEventListener('click', () => {
+      void openShowcaseViewer(entry);
+    });
+    showcaseGrid.appendChild(btn);
+  }
+}
+
+async function openShowcaseViewer(entry: ShowcaseEntry) {
+  const g = await ensureGame();
+  if (!g) return;
+  menuOverlay.style.display = 'none';
+  galaxyFx.syncVisible();
+  sc3dKicker.textContent = `3D Starfighter Showcase - ${entry.faction}`;
+  sc3dTitle.textContent = entry.name;
+  sc3dMeta.textContent = `${entry.faction} / ${entry.role}`;
+  sc3dCredit.textContent = entry.credit;
+  g.openShipShowcase(entry.variant, entry.livery);
+  showcase3dOverlay.style.display = 'flex';
+}
+
+function closeShowcaseViewer() {
+  if (!game?.showcaseActive) return;
+  game.closeShipShowcase();
+  showcase3dOverlay.style.display = 'none';
+  menuOverlay.style.display = 'flex';
+  setView('showcase');
+  galaxyFx.syncVisible();
+}
+
+sc3dBackBtn.addEventListener('click', closeShowcaseViewer);
+
+// Smooth mouse drag, wheel zoom, touch drag, and 2-finger pinch zoom for full-screen 3D Showcase
+let scDragging = false;
+let scLastX = 0;
+let scLastY = 0;
+let scPinchDist = 0;
+
+gameCanvas.addEventListener('pointerdown', (e) => {
+  if (!game?.showcaseActive) return;
+  scDragging = true;
+  scLastX = e.clientX;
+  scLastY = e.clientY;
+});
+window.addEventListener('pointermove', (e) => {
+  if (!scDragging || !game?.showcaseActive) return;
+  const dx = e.clientX - scLastX;
+  const dy = e.clientY - scLastY;
+  scLastX = e.clientX;
+  scLastY = e.clientY;
+  game.orbitShipShowcase(-dx * 0.0085, dy * 0.0065);
+});
+window.addEventListener('pointerup', () => { scDragging = false; });
+gameCanvas.addEventListener('wheel', (e) => {
+  if (!game?.showcaseActive) return;
+  e.preventDefault();
+  game.zoomShipShowcase(e.deltaY > 0 ? 1.1 : 0.91);
+}, { passive: false });
+gameCanvas.addEventListener('touchstart', (e) => {
+  if (!game?.showcaseActive) return;
+  if (e.touches.length === 2) {
+    scDragging = false;
+    scPinchDist = Math.hypot(
+      e.touches[0].clientX - e.touches[1].clientX,
+      e.touches[0].clientY - e.touches[1].clientY,
+    );
+  }
+}, { passive: true });
+gameCanvas.addEventListener('touchmove', (e) => {
+  if (!game?.showcaseActive) return;
+  if (e.touches.length === 2 && scPinchDist > 10) {
+    const d = Math.hypot(
+      e.touches[0].clientX - e.touches[1].clientX,
+      e.touches[0].clientY - e.touches[1].clientY,
+    );
+    if (d > 10) {
+      game.zoomShipShowcase(scPinchDist / d);
+      scPinchDist = d;
+    }
+  }
+}, { passive: true });
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && game?.showcaseActive) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    closeShowcaseViewer();
+  }
+}, true);

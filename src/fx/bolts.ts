@@ -12,7 +12,12 @@ export interface Bolt {
   damage: number;
   active: boolean;
   deflected: boolean;
-  homing?: { target: { pos: THREE.Vector3; alive: boolean } | null; turn: number };
+  homing?: {
+    target: { pos: THREE.Vector3; alive: boolean } | null;
+    turn: number;
+    acquire?: (pos: THREE.Vector3, vel: THREE.Vector3) => { pos: THREE.Vector3; alive: boolean } | null;
+    acqCD?: number;
+  };
   kind: 'laser' | 'missile';
   trailAcc: number;
   trailColor: number;
@@ -153,10 +158,19 @@ export class Bolts {
       if (!b.active) continue;
       b.life -= dt;
       if (b.life <= 0) { this.kill(b); continue; }
-      if (b.homing && b.homing.target && b.homing.target.alive) {
-        const speed = b.vel.length();
-        const want = _p0.copy(b.homing.target.pos).sub(b.pos).normalize().multiplyScalar(speed);
-        b.vel.lerp(want, Math.min(1, b.homing.turn * dt)).setLength(speed);
+      if (b.homing) {
+        if ((!b.homing.target || !b.homing.target.alive) && b.homing.acquire) {
+          b.homing.acqCD = (b.homing.acqCD ?? 0) - dt;
+          if (b.homing.acqCD <= 0) {
+            b.homing.acqCD = 0.14;
+            b.homing.target = b.homing.acquire(b.pos, b.vel);
+          }
+        }
+        if (b.homing.target && b.homing.target.alive) {
+          const speed = b.vel.length();
+          const want = _p0.copy(b.homing.target.pos).sub(b.pos).normalize().multiplyScalar(speed);
+          b.vel.lerp(want, Math.min(1, b.homing.turn * dt)).setLength(speed);
+        }
       }
       const from = _p0.copy(b.pos);
       const fromC = from.clone();

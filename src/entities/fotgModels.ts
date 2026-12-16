@@ -25,6 +25,8 @@ export type FotgModelKey =
   | 'delta7'
   | 'eta2_anakin'
   | 'eta2_obiwan'
+  | 'eta2_ahsoka'
+  | 'firespray_jango'
   | 'vulture'
   | 'tridroid'
   | 'hyena'
@@ -38,6 +40,7 @@ export type FotgModelKey =
   | 'v19'
   | 'laat'
   | 'xj6'
+  | 'koro2'
   | 'isd'
   | 'interdictor'
   | 'homeone'
@@ -78,6 +81,9 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   delta7: 'delta7.glb',
   eta2_anakin: 'eta2_anakin.glb',
   eta2_obiwan: 'eta2_obiwan.glb',
+  // Ahsoka flies Anakin's Eta-2 airframe repainted at load time; Jango's Slave I shares Boba's hull geometry
+  eta2_ahsoka: 'eta2_anakin.glb',
+  firespray_jango: 'firespray.glb',
   vulture: 'vulture.glb',
   tridroid: 'tridroid.glb',
   hyena: 'hyena.glb',
@@ -91,6 +97,7 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   v19: 'v19.glb',
   laat: 'laat.glb',
   xj6: 'xj6.glb',
+  koro2: 'koro2.glb',
   isd: 'isd.glb',
   interdictor: 'interdictor.glb',
   homeone: 'homeone.glb',
@@ -165,6 +172,7 @@ const COCKPIT_FILES: Partial<Record<ShipVariant, string>> = {
   delta7: 'delta7.glb',
   eta2_anakin: 'eta2_anakin.glb',
   eta2_obiwan: 'eta2_obiwan.glb',
+  eta2_ahsoka: 'eta2_anakin.glb',
   tie_fighter: 'tie_interceptor.glb',
   tie_interceptor: 'tie_interceptor.glb',
   tie_bomber: 'tie_bomber.glb',
@@ -961,6 +969,246 @@ function downscaleMobileTexture(tex: THREE.Texture | null | undefined, maxDim: n
     tex.anisotropy = 2;
     tex.needsUpdate = true;
   } catch {}
+}
+
+// ============================================================================
+// Canon livery repaint (Boba / Jango Firespray, Ahsoka Eta-2)
+// ============================================================================
+
+/** Slave I paint scheme: Boba = weathered green / maroon / yellow, Jango = silver / royal blue. */
+export type FiresprayLivery = 'boba' | 'jango';
+
+type Rgb = readonly [number, number, number];
+
+/** Rewrite the pixels of a GLB base-colour texture once at load time (image orientation and UV flags are preserved). */
+function repaintTexture(
+  tex: THREE.Texture | null | undefined,
+  paint: (px: Uint8ClampedArray, w: number, h: number) => void,
+): void {
+  const img = tex?.image as { width?: number; height?: number } | null | undefined;
+  if (!tex || !img || !img.width || !img.height) return;
+  const c = document.createElement('canvas');
+  c.width = img.width;
+  c.height = img.height;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+  ctx.drawImage(img as unknown as CanvasImageSource, 0, 0);
+  const data = ctx.getImageData(0, 0, c.width, c.height);
+  paint(data.data, c.width, c.height);
+  ctx.putImageData(data, 0, 0);
+  tex.image = c;
+  tex.needsUpdate = true;
+}
+
+/** Rasterize hull triangles into UV space so paint zones follow the real 3D hull shape (returns zone index per texel). */
+function rasterizeUvZones(
+  root: THREE.Object3D,
+  matName: string,
+  w: number,
+  h: number,
+  zoneOf: (x: number, y: number, z: number) => 0 | 1 | 2 | 3,
+): Uint8Array {
+  const out = new Uint8Array(w * h);
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return out;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, w, h);
+  const paths = [new Path2D(), new Path2D(), new Path2D()];
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const d = new THREE.Vector3();
+  root.updateMatrixWorld(true);
+  root.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh || Array.isArray(m.material) || m.material.name !== matName) return;
+    const pos = m.geometry.attributes.position;
+    const uv = m.geometry.attributes.uv;
+    if (!pos || !uv) return;
+    const idx = m.geometry.index;
+    const n = idx ? idx.count : pos.count;
+    for (let i = 0; i + 2 < n; i += 3) {
+      const i0 = idx ? idx.getX(i) : i;
+      const i1 = idx ? idx.getX(i + 1) : i + 1;
+      const i2 = idx ? idx.getX(i + 2) : i + 2;
+      a.fromBufferAttribute(pos, i0).applyMatrix4(m.matrixWorld);
+      b.fromBufferAttribute(pos, i1).applyMatrix4(m.matrixWorld);
+      d.fromBufferAttribute(pos, i2).applyMatrix4(m.matrixWorld);
+      const zone = zoneOf((a.x + b.x + d.x) / 3, (a.y + b.y + d.y) / 3, (a.z + b.z + d.z) / 3);
+      if (zone === 0) continue;
+      const u0 = uv.getX(i0), u1 = uv.getX(i1), u2 = uv.getX(i2);
+      const v0 = uv.getY(i0), v1 = uv.getY(i1), v2 = uv.getY(i2);
+      const fu = Math.floor((u0 + u1 + u2) / 3);
+      const fv = Math.floor((v0 + v1 + v2) / 3);
+      const p = paths[zone - 1];
+      p.moveTo((u0 - fu) * w, (v0 - fv) * h);
+      p.lineTo((u1 - fu) * w, (v1 - fv) * h);
+      p.lineTo((u2 - fu) * w, (v2 - fv) * h);
+      p.closePath();
+    }
+  });
+  const cols = ['#f00', '#0f0', '#00f'];
+  for (let k = 0; k < 3; k++) {
+    ctx.fillStyle = cols[k];
+    ctx.strokeStyle = cols[k];
+    ctx.lineWidth = 1.5;
+    ctx.fill(paths[k], 'nonzero');
+    ctx.stroke(paths[k]);
+  }
+  const px = ctx.getImageData(0, 0, w, h).data;
+  for (let i = 0; i < out.length; i++) {
+    const r = px[i * 4], g = px[i * 4 + 1], bl = px[i * 4 + 2];
+    if (r > 110 && r >= g && r >= bl) out[i] = 1;
+    else if (g > 110 && g >= bl) out[i] = 2;
+    else if (bl > 110) out[i] = 3;
+  }
+  return out;
+}
+
+const FIRESPRAY_PAINT: Record<
+  FiresprayLivery,
+  { body: Rgb; skirt: Rgb; stripe: Rgb; collar: Rgb; wing: Rgb; accent: Rgb }
+> = {
+  boba: {
+    body: [0.34, 0.415, 0.295],
+    skirt: [0.42, 0.175, 0.135],
+    stripe: [0.62, 0.48, 0.16],
+    collar: [0.40, 0.42, 0.36],
+    wing: [0.80, 0.80, 0.74],
+    accent: [1.0, 0.86, 0.6],
+  },
+  jango: {
+    body: [0.82, 0.85, 0.89],
+    skirt: [0.15, 0.285, 0.56],
+    stripe: [0.17, 0.33, 0.63],
+    collar: [0.58, 0.63, 0.70],
+    wing: [1.04, 1.08, 1.16],
+    accent: [0.36, 0.80, 4.6],
+  },
+};
+
+function paintFirespray(root: THREE.Object3D, map: THREE.Texture, livery: FiresprayLivery): void {
+  const pal = FIRESPRAY_PAINT[livery];
+  repaintTexture(map, (px, w, h) => {
+    // Zones in GLB space (+Z front, -Y tail gun end): 1 = flared base skirt, 2 = tail spine stripe, 3 = crown collar
+    const zones = rasterizeUvZones(root, 'firespray', w, h, (x, y, z) => {
+      if (z < -0.15 && y > -7.5) return 1;
+      if (y < -3.2 && Math.abs(x) < 0.42 && z > 1.2) return 2;
+      if (y > 2.2 && z > 0.4) return 3;
+      return 0;
+    });
+    for (let i = 0, j = 0; i < zones.length; i++, j += 4) {
+      const r = px[j] / 255, g = px[j + 1] / 255, b = px[j + 2] / 255;
+      const mx = Math.max(r, g, b);
+      const sat = (mx - Math.min(r, g, b)) / Math.max(mx, 1e-3);
+      const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+      let c: Rgb | null = null;
+      let k = 1;
+      let tint: Rgb | null = null;
+      if (sat > 0.45 && r > b * 1.6 && mx > 0.35) {
+        tint = pal.accent;
+      } else if (lum >= 0.55) {
+        tint = pal.wing;
+      } else if (b < r + 0.012 && lum > 0.12 && sat < 0.2) {
+        const zone = zones[i];
+        c = zone === 1 ? pal.skirt : zone === 2 ? pal.stripe : zone === 3 ? pal.collar : pal.body;
+        k = Math.min(1.25, Math.max(0.35, lum / 0.43));
+      }
+      if (c) {
+        px[j] = c[0] * k * 255;
+        px[j + 1] = c[1] * k * 255;
+        px[j + 2] = c[2] * k * 255;
+      } else if (tint) {
+        px[j] = Math.min(255, px[j] * tint[0]);
+        px[j + 1] = Math.min(255, px[j + 1] * tint[1]);
+        px[j + 2] = Math.min(255, px[j + 2] * tint[2]);
+      }
+    }
+  });
+}
+
+/** Ahsoka's Eta-2: crimson wings with off-white markings, off-white fuselage and radiator foils with crimson edging. */
+function paintAhsokaEta2(map: THREE.Texture, isWingMap: boolean): void {
+  const crimson: Rgb = [0.53, 0.07, 0.088];
+  const offWhite: Rgb = [0.85, 0.83, 0.78];
+  const base = isWingMap ? crimson : offWhite;
+  const marking = isWingMap ? offWhite : crimson;
+  repaintTexture(map, (px) => {
+    for (let j = 0; j < px.length; j += 4) {
+      const r = px[j] / 255, g = px[j + 1] / 255, b = px[j + 2] / 255;
+      const mx = Math.max(r, g, b);
+      const sat = (mx - Math.min(r, g, b)) / Math.max(mx, 1e-3);
+      const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+      let c: Rgb;
+      let k: number;
+      if (sat > 0.42 && r > b * 1.5 && mx > 0.28 && lum < 0.8) {
+        c = marking;
+        k = Math.min(1.15, Math.max(0.35, mx / 0.82));
+      } else if (sat < 0.24 && lum > 0.24 && lum < 0.62) {
+        c = base;
+        k = Math.min(1.15, Math.max(0.3, lum / 0.44));
+      } else {
+        continue;
+      }
+      px[j] = c[0] * k * 255;
+      px[j + 1] = c[1] * k * 255;
+      px[j + 2] = c[2] * k * 255;
+    }
+  });
+}
+
+/** Apply the canon paint scheme to a freshly loaded GLB (in place, so metal shader hooks and material tiers keep working). */
+function paintCustomLivery(key: FotgModelKey, root: THREE.Object3D): void {
+  if (key !== 'firespray' && key !== 'firespray_jango' && key !== 'eta2_ahsoka') return;
+  const seen = new Set<THREE.Material>();
+  try {
+    root.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || Array.isArray(m.material) || seen.has(m.material)) return;
+      const sm = m.material as THREE.MeshStandardMaterial;
+      seen.add(sm);
+      if (key === 'eta2_ahsoka') {
+        if (sm.name === 'R2_Dome') sm.color.setRGB(0.72, 0.68, 0.60);
+        else if (sm.map && (sm.name === 'Eta2_Body' || sm.name === 'Eta2_Wings')) {
+          paintAhsokaEta2(sm.map, sm.name === 'Eta2_Wings');
+        }
+      } else if (sm.map && sm.name === 'firespray') {
+        paintFirespray(root, sm.map, key === 'firespray_jango' ? 'jango' : 'boba');
+      }
+    });
+  } catch (e) {
+    console.warn(`Livery repaint skipped (${key}):`, e);
+  }
+}
+
+/** Canonical standard-tier hull material for one Firespray livery, or null while assets are still loading. */
+function getFiresprayHullMaterial(livery: FiresprayLivery): THREE.MeshStandardMaterial | null {
+  const src = cache[livery === 'jango' ? 'firespray_jango' : 'firespray'];
+  let found: THREE.MeshStandardMaterial | null = null;
+  src?.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (found || !m.isMesh || Array.isArray(m.material)) return;
+    const std = (_phongToStdMap.get(m.material as THREE.MeshPhongMaterial) ?? m.material) as THREE.MeshStandardMaterial;
+    if (std.name === 'firespray') found = std;
+  });
+  return found;
+}
+
+/** Swap an already built Firespray between Boba's and Jango's paint schemes (no geometry rebuild). */
+export function applyFiresprayLivery(root: THREE.Object3D, livery: FiresprayLivery): void {
+  const target = getFiresprayHullMaterial(livery);
+  if (!target) return;
+  root.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh || Array.isArray(m.material)) return;
+    const std = _phongToStdMap.get(m.material as THREE.MeshPhongMaterial);
+    const cur = (std ?? m.material) as THREE.MeshStandardMaterial;
+    if (cur.name !== 'firespray' || cur === target) return;
+    _origMeshMaterials.set(m, target);
+    m.material = std ? getOrCreateMobilePhong(target) : target;
+  });
 }
 
 export function isFotgLoaded(): boolean {
@@ -1818,9 +2066,11 @@ export async function loadFotgAssets(
                   key === 'v19' ||
                   key === 'laat' ||
                   key === 'xj6' ||
+                  key === 'koro2' ||
                   key === 'delta7' ||
                   key === 'eta2_anakin' ||
                   key === 'eta2_obiwan' ||
+                  key === 'eta2_ahsoka' ||
                   key === 'vwing' ||
                   key === 'vulture' ||
                   key === 'tridroid';
@@ -1883,6 +2133,7 @@ export async function loadFotgAssets(
           }
         }
       });
+      paintCustomLivery(key, root);
       cache[key] = root;
     } catch (e) {
       console.warn(`FotG model fallback (${key}):`, e);
@@ -2346,6 +2597,7 @@ export const CANON_SHIP_GLB_SCALE: Record<ShipVariant, number> = {
   delta7: 0.860, // Delta-7 Aethersprite: 9.30m GLB -> 8.00m canon length (3.90m width)
   eta2_anakin: 0.724, // Eta-2 Actis Interceptor: 7.56m GLB -> 5.47m canon length (4.60m width)
   eta2_obiwan: 0.724, // Eta-2 Actis Interceptor: 7.56m GLB -> 5.47m canon length (4.60m width)
+  eta2_ahsoka: 0.724,
   vulture: 0.967, // CIS Navy Vulture Droid: 7.20m GLB -> 6.96m canon length
   tridroid: 0.794, // Droid Tri-Fighter: 6.80m GLB -> 5.40m canon length (3.30m width)
   hyena: 1.377, // CIS Hyena Droid Bomber: 9.06m GLB -> 12.48m canon length (9.21m width)
@@ -2380,6 +2632,7 @@ export const CANON_SHIP_HIT_RADIUS: Record<ShipVariant, number> = {
   delta7: 5.0,
   eta2_anakin: 4.5,
   eta2_obiwan: 4.5,
+  eta2_ahsoka: 4.5,
   vulture: 5.0,
   tridroid: 4.5,
   hyena: 7.2,
@@ -2973,7 +3226,7 @@ function augmentStarfighterCockpitForVR(root: THREE.Group, variant: ShipVariant)
 
   // Jedi Starfighters (Delta-7 Aethersprite & Eta-2 Actis): reparent visible Astromech dome meshes
   // around their vertical dome center so R2-D2 / R4-P17 can scan left & right live from the cockpit!
-  if (variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan') {
+  if (variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka') {
     const domeMeshes: THREE.Mesh[] = [];
     root.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -3221,14 +3474,86 @@ export async function preloadFotgCockpits(
   await Promise.all(workers);
 }
 
+let _speederFlapMats: {
+  skin: THREE.MeshStandardMaterial;
+  stripe: THREE.MeshStandardMaterial;
+  well: THREE.MeshStandardMaterial;
+} | null = null;
+
+/**
+ * Articulated T-47 control surfaces, hinged flush on the GLB hull (each named node rotates about its local X axis):
+ * - SnowspeederAirbrakeL / R: dorsal aft airbrake panels, hinged at their front edge on the engine shroud
+ * - SnowspeederFlapL / R: trailing-edge steering flaps that follow the sloped outer hull
+ * Positive rotation.x lifts the trailing edge on both. +X is the port (left) side.
+ */
+function attachSnowspeederControlSurfaces(model: THREE.Object3D): void {
+  if (!_speederFlapMats) {
+    const mk = (name: string, color: number, roughness: number, metalness: number) => {
+      const mat = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+      mat.name = name;
+      return mat;
+    };
+    _speederFlapMats = {
+      skin: mk('speeder_flap_skin', 0xb9bab4, 0.52, 0.34),
+      stripe: mk('speeder_flap_stripe', 0x9c2018, 0.58, 0.22),
+      well: mk('speeder_flap_well', 0x24272c, 0.62, 0.55),
+    };
+  }
+  const { skin, stripe, well } = _speederFlapMats;
+  const addBox = (
+    parent: THREE.Object3D,
+    mat: THREE.Material,
+    sx: number, sy: number, sz: number,
+    x: number, y: number, z: number,
+    rx = 0,
+  ) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+    m.position.set(x, y, z);
+    m.rotation.x = rx;
+    m.castShadow = true;
+    m.receiveShadow = true;
+    parent.add(m);
+  };
+  for (const s of [1, -1]) {
+    const suffix = s > 0 ? 'L' : 'R';
+
+    const brake = new THREE.Group();
+    brake.name = `SnowspeederAirbrake${suffix}`;
+    brake.position.set(s * 1.46, 0.735, -1.98);
+    addBox(brake, skin, 1.0, 0.045, 0.92, 0, 0, -0.46);
+    addBox(brake, stripe, 0.8, 0.012, 0.22, 0, 0.026, -0.5);
+    addBox(brake, well, 0.86, 0.02, 0.8, 0, -0.03, -0.46);
+    // Twin hydraulic actuator rams visible from the chase camera once the panel is open
+    addBox(brake, skin, 0.06, 0.06, 0.56, -0.28, -0.07, -0.4, 0.16);
+    addBox(brake, skin, 0.06, 0.06, 0.56, 0.28, -0.07, -0.4, 0.16);
+    model.add(brake);
+
+    const mount = new THREE.Group();
+    mount.position.set(s * 3.0, -0.63, -3.44);
+    mount.rotation.z = -s * 0.49;
+    const flap = new THREE.Group();
+    flap.name = `SnowspeederFlap${suffix}`;
+    addBox(flap, skin, 1.04, 0.05, 0.44, 0, 0, -0.2);
+    addBox(flap, stripe, 1.04, 0.054, 0.06, 0, 0, -0.41);
+    mount.add(flap);
+    model.add(mount);
+  }
+}
+
 /**
  * Wrap a Fate of the Galaxy PBR starfighter GLB into the exact BuiltShipMesh contract,
  * using millimeter-exact POF FUEL thruster nozzle coordinates and proper S-foil wing folding
  * (X-Wing & ARC-170 models start in open attack pose, so openAngle = 0 and closedAngle folds flat!).
  */
-export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false): BuiltShipMesh | null {
+export function buildFotgFighterMesh(
+  variant: ShipVariant,
+  mobileAiLite = false,
+  livery?: FiresprayLivery,
+): BuiltShipMesh | null {
   if (!(variant in MODEL_FILES)) return null;
-  const model = cloneFotgModel(variant as FotgModelKey);
+  const model =
+    (variant === 'firespray' && livery === 'jango' ? cloneFotgModel('firespray_jango') : null) ??
+    cloneFotgModel(variant as FotgModelKey);
   if (!model) return null;
 
   const canonScale = CANON_SHIP_GLB_SCALE[variant] ?? 1.0;
@@ -3258,7 +3583,7 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
     variant === 'tie_avenger';
   const isVulture = variant === 'vulture' || variant === 'tridroid' || variant === 'hyena' || variant === 'nantex';
   const isArc170 = variant === 'arc170';
-  const isJediHero = variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan';
+  const isJediHero = variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka';
   const isSnowspeeder = variant === 'snowspeeder';
   const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'v19' || variant === 'laat' || variant === 'firespray' || variant === 'n1' || variant === 'uwing' || variant === 'yt1300' || variant === 'lambda' || variant === 'cis_shuttle' || variant === 'ewing' || variant === 'cloud_car' || isJediHero;
   // Authentic Battlefront turbine palette:
@@ -3732,7 +4057,7 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
     muzzleOffsets = [new THREE.Vector3(-1.05, -0.05, 1.45), new THREE.Vector3(1.05, -0.05, 1.45)];
     contrailOffsets = [new THREE.Vector3(-2.45, -0.14, -1.9), new THREE.Vector3(2.45, -0.14, -1.9)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
-  } else if (variant === 'eta2_anakin' || variant === 'eta2_obiwan') {
+  } else if (variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka') {
     gearHeight = 1.5;
     // Episode III Eta-2 Actis Jedi Interceptor: 4 articulated S-foil radiator wings + twin Kuat ion engines
     const wingSpecs = [
@@ -3901,6 +4226,7 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
       new THREE.Vector3(3.82, -0.18, -1.85),
     ];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+    if (!mobileAiLite) attachSnowspeederControlSurfaces(model);
   } else if (variant === 'v19') {
     gearHeight = 1.08;
     // Open-Galaxy Clone Wars Republic V-19 Torrent: twin hull shoulder turbines + 3 articulated folding S-foils!
@@ -3969,15 +4295,14 @@ export function buildFotgFighterMesh(variant: ShipVariant, mobileAiLite = false)
   } else if (variant === 'laat') {
     gearHeight = 3.25;
     // Republic LAAT/i Coruscant Guard Gunship (17.0m length x 18.6m wingspan):
-    // Twin dorsal rear rocket/turbine pods + central aft sublight drive, twin forward chin antipersonnel laser turrets & wingtip ball turrets!
-    makePlume(root, -1.28, 1.85, -7.45, 0.34, 3.2);
-    makePlume(root, 1.28, 1.85, -7.45, 0.34, 3.2);
-    makePlume(root, 0.0, 0.65, -8.15, 0.38, 3.4);
+    // Exact twin upper dorsal turbine exhaust rings measured from laat.glb (X=+/-1.51, Y=+2.81, Z=-7.74, r=0.50)
+    makePlume(root, -1.51, 2.81, -7.74, 0.50, 3.6);
+    makePlume(root, 1.51, 2.81, -7.74, 0.50, 3.6);
     muzzleOffsets = [
       new THREE.Vector3(-0.74, -2.12, 8.38),
       new THREE.Vector3(0.74, -2.12, 8.38),
-      new THREE.Vector3(-8.82, -1.58, 0.62),
-      new THREE.Vector3(8.82, -1.58, 0.62),
+      new THREE.Vector3(-9.11, -1.38, -2.53),
+      new THREE.Vector3(9.11, -1.38, -2.53),
     ];
     contrailOffsets = [
       new THREE.Vector3(-9.25, -1.42, -1.25),

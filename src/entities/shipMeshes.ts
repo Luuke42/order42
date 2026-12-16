@@ -2613,6 +2613,7 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     variant === 'delta7' ||
     variant === 'eta2_anakin' ||
     variant === 'eta2_obiwan' ||
+    variant === 'eta2_ahsoka' ||
     variant === 'uwing' ||
     variant === 'yt1300' ||
     variant === 'lambda' ||
@@ -2788,7 +2789,7 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
       model.add(pod);
       addEngine(s * 2.55, -0.1, -0.75, 0.78);
     }
-  } else if (variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan') {
+  } else if (variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka') {
     const primaryMat =
       variant === 'eta2_anakin' ? rc.nabooYellow : rc.rebelRed;
     const wedge = new THREE.Mesh(new THREE.ConeGeometry(1.55, 5.8, 4).rotateX(Math.PI / 2), primaryMat);
@@ -3034,6 +3035,7 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     delta7: 1.38,
     eta2_anakin: 0.95,
     eta2_obiwan: 0.95,
+    eta2_ahsoka: 0.95,
     bwing: 2.60,
     lambda: 3.10,
     cis_shuttle: 3.10,
