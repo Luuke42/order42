@@ -23,7 +23,8 @@ export type GalaxyFocusId =
   | 'scarif'
   | 'kamino'
   | 'death_star'
-  | 'cloud_city';
+  | 'cloud_city'
+  | 'lucrehulk_dock';
 
 interface SectorNode {
   id: string;
@@ -181,9 +182,20 @@ const NODES: Record<string, SectorNode> = {
     color: '#46f0b0',
     planetAsset: 'assets/maps/malastare.jpg',
   },
+  lucrehulk_dock: {
+    id: 'lucrehulk_dock',
+    label: 'ORBITAL RING-DOCK',
+    sub: 'LOW ORBIT / 3 LUCREHULKS',
+    x: 0.67,
+    y: 0.45,
+    r: 0.14,
+    armAngle: 0.34,
+    color: '#78d8ff',
+    planetAsset: 'assets/cards/map_lucrehulk_dock.jpg',
+  },
 };
 
-const ASSAULT_IDS = ['coruscant', 'death_star', 'kamino', 'scarif', 'hoth', 'cloud_city'] as const;
+const ASSAULT_IDS = ['coruscant', 'death_star', 'kamino', 'scarif', 'hoth', 'cloud_city', 'geonosis', 'lucrehulk_dock'] as const;
 
 function hexToRgba(hex: string, alpha: number): string {
   const n = parseInt(hex.replace('#', ''), 16);
@@ -384,6 +396,8 @@ export class GalaxyHighlighter {
         ['coruscant', 'scarif'],
         ['death_star', 'kamino'],
         ['kamino', 'scarif'],
+        ['coruscant', 'lucrehulk_dock'],
+        ['lucrehulk_dock', 'kamino'],
       ];
       ctx.beginPath();
       for (const [a, b] of routes) {

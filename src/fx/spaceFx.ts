@@ -3,6 +3,7 @@ import type { Game } from '../game';
 import { cloneFotgModel, FotgModelKey } from '../entities/fotgModels';
 
 const DEBRIS_KEYS: FotgModelKey[] = ['debris01', 'debris02', 'debris03', 'debris04'];
+const _tmpLightVec = new THREE.Vector3();
 
 /**
  * 3D Star Wars Hyperspace Tunnel Respawn & Battle-Entry FX
@@ -121,7 +122,7 @@ export class HyperspaceTunnelFX {
         }
       `,
       side: THREE.BackSide,
-      transparent: false,
+      transparent: true,
       depthWrite: true,
       depthTest: true,
       fog: false,
@@ -182,10 +183,10 @@ export class HyperspaceTunnelFX {
     this.innerTubeMesh.frustumCulled = false;
     this.group.add(this.innerTubeMesh);
 
-    // 3. Dynamic cyan-white lightspeed bounce light so the player's metallic ship hull gleams blue-white in hyperspace!
-    this.tunnelLight = new THREE.PointLight(0x8ceaff, 3.6, 56, 0);
+    // 3. Dynamic cyan-white lightspeed bounce light mounted at scene root (intensity=0 when inactive) so light count stays constant
+    this.tunnelLight = new THREE.PointLight(0x8ceaff, 0, 56, 0);
     this.tunnelLight.position.set(0, 4.5, 10);
-    this.group.add(this.tunnelLight);
+    this.game.scene.add(this.tunnelLight);
 
     // 4. 360 bright white-cyan 3D hyper-starlines streaming past the hull along -Z inside the vortex
     const count = 360;
@@ -339,6 +340,7 @@ export class HyperspaceTunnelFX {
   cancel() {
     this.active = false;
     this.group.visible = false;
+    this.tunnelLight.intensity = 0;
   }
 
   isActive(): boolean {
@@ -362,11 +364,7 @@ export class HyperspaceTunnelFX {
     const env = Math.min(1, fadeIn) * fadeOut;
 
     const encOpacity = inTunnel ? 1 : Math.max(0, 1 - exitU / 0.28);
-    if (this.enclosureMat.transparent !== !inTunnel) {
-      this.enclosureMat.transparent = !inTunnel;
-      this.enclosureMat.depthWrite = inTunnel;
-      this.enclosureMat.needsUpdate = true;
-    }
+    this.enclosureMat.depthWrite = inTunnel;
     this.enclosureMat.uniforms.uTime.value = this.elapsed;
     this.enclosureMat.uniforms.uOpacity.value = encOpacity;
     this.enclosureMat.uniforms.uExit.value = exitU;
@@ -379,7 +377,9 @@ export class HyperspaceTunnelFX {
     this.innerTubeMesh.rotation.z = -this.elapsed * 2.6;
     this.innerTubeMesh.visible = env > 0.01;
 
-    this.tunnelLight.intensity = env * 3.8;
+    this.group.updateMatrixWorld();
+    this.tunnelLight.position.copy(this.group.localToWorld(_tmpLightVec.set(0, 4.5, 10)));
+    this.tunnelLight.intensity = this.active ? env * 3.8 : 0;
 
     if (this.tunnelModel) {
       const spinRate = inTunnel ? 4.4 : 2.2 + (1 - exitU) * 2.2;
@@ -441,6 +441,7 @@ export class HyperspaceTunnelFX {
     if (!ship || ship.state === 'destroyed') {
       this.active = false;
       this.group.visible = false;
+      this.tunnelLight.intensity = 0;
       return;
     }
 
@@ -475,6 +476,7 @@ export class HyperspaceTunnelFX {
     if (this.elapsed >= this.tunnelDuration + this.exitDuration) {
       this.active = false;
       this.group.visible = false;
+      this.tunnelLight.intensity = 0;
     }
   }
 }

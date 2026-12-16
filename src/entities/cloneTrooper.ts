@@ -205,6 +205,27 @@ function setBoneWorldQuat(bone: THREE.Bone | null, worldQuat: THREE.Quaternion):
   bone.updateMatrixWorld(true);
 }
 
+function aimBoneWorldDir(
+  bone: THREE.Bone | null,
+  boneChild: THREE.Object3D | null,
+  worldDir: THREE.Vector3,
+  weight = 1,
+): void {
+  if (!bone || !boneChild || !bone.parent) return;
+  bone.getWorldPosition(_vA);
+  boneChild.getWorldPosition(_vB);
+  _vFrom.subVectors(_vB, _vA);
+  if (_vFrom.lengthSq() < 1e-10 || worldDir.lengthSq() < 1e-10) return;
+
+  _vTo.copy(worldDir).normalize();
+  _qRot.setFromUnitVectors(_vFrom.normalize(), _vTo);
+  if (weight < 1) _qRot.slerp(_qId, 1 - weight);
+  bone.parent.getWorldQuaternion(_qParent);
+  const localDelta = _qParent.clone().invert().multiply(_qRot).multiply(_qParent);
+  bone.quaternion.premultiply(localDelta);
+  bone.updateMatrixWorld(true);
+}
+
 /**
  * Retargetable 3D Phase I / Phase II Coruscant Guard Clone Trooper rigged skin.
  * Attaches inside `Avatar.body` and aligns its humanoid skeleton in real time to `Avatar`'s
@@ -346,6 +367,13 @@ export class CloneTrooperSkin {
     return this.group.getWorldPosition(out);
   }
 
+  getLeftHandWorldPosition(out: THREE.Vector3): THREE.Vector3 {
+    if (this.handL) {
+      return this.handL.getWorldPosition(out);
+    }
+    return this.group.getWorldPosition(out);
+  }
+
   getRightHandWorldQuaternion(out: THREE.Quaternion): THREE.Quaternion {
     if (this.handR) {
       return this.handR.getWorldQuaternion(out);
@@ -441,21 +469,29 @@ export class CloneTrooperSkin {
     }
   }
 
-  /** Apply a clean standing two-handed Republic guard patrol stance for static hangar deck sentries. */
+  /** Apply a clean standing two-handed Republic guard patrol stance in character world space for hangar deck sentries. */
   poseHangarGuard(): void {
-    if (this.armR && this.foreArmR) {
-      this.armR.rotation.x -= 0.45;
-      this.armR.rotation.z += 0.22;
-      this.foreArmR.rotation.x -= 0.72;
-      this.foreArmR.rotation.y -= 0.35;
+    for (const b of this.controlledBones) {
+      const rq = this.restLocalQuats.get(b);
+      if (rq) b.quaternion.copy(rq);
     }
-    if (this.armL && this.foreArmL) {
-      this.armL.rotation.x -= 0.52;
-      this.armL.rotation.z -= 0.28;
-      this.foreArmL.rotation.x -= 0.78;
-      this.foreArmL.rotation.y += 0.42;
-    }
+    this.group.position.set(0, 0, 0);
+    this.group.quaternion.identity();
+    this.group.scale.set(1, 1, 1);
     this.group.updateMatrixWorld(true);
+
+    const dir = new THREE.Vector3();
+    aimBoneWorldDir(this.armR, this.foreArmR, dir.set(-0.14, -0.92, 0.36));
+    aimBoneWorldDir(this.foreArmR, this.handR, dir.set(0.32, 0.22, 0.92));
+    aimBoneWorldDir(this.armL, this.foreArmL, dir.set(0.06, -0.72, 0.69));
+    aimBoneWorldDir(this.foreArmL, this.handL, dir.set(-0.34, 0.12, 0.93));
+
+    this.group.updateMatrixWorld(true);
+    this.model.traverse((o) => {
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh) {
+        (o as THREE.SkinnedMesh).skeleton?.update();
+      }
+    });
   }
 }
 
@@ -482,10 +518,19 @@ export async function buildStaticHangarCloneGuard(
   skin.poseHangarGuard();
 
   const carbine = buildStaticDc15Carbine();
-  const handPos = new THREE.Vector3();
-  skin.getRightHandWorldPosition(handPos);
-  carbine.position.copy(handPos).add(new THREE.Vector3(0.04, 0.03, 0.10));
-  carbine.rotation.set(0.12, -0.38, 0);
+  const handRPos = new THREE.Vector3();
+  const handLPos = new THREE.Vector3();
+  skin.getRightHandWorldPosition(handRPos);
+  skin.getLeftHandWorldPosition(handLPos);
+  const aimDir = handLPos.clone().sub(handRPos);
+  if (aimDir.lengthSq() < 1e-4) {
+    aimDir.set(0.35, 0.05, 0.93);
+  } else {
+    aimDir.normalize();
+  }
+  carbine.position.copy(handRPos).addScaledVector(aimDir, 0.14);
+  carbine.position.y += 0.02;
+  carbine.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), aimDir);
   skin.group.add(carbine);
   return skin.group;
 }

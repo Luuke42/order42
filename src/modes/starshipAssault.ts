@@ -38,7 +38,7 @@ import { getTerrainPhotoUniform } from '../world/terrainTextures';
 // ============================================================================
 
 export type AssaultEra = 'gcw' | 'clone_wars';
-export type AssaultMapId = 'coruscant' | 'hoth' | 'scarif' | 'kamino' | 'death_star' | 'cloud_city' | 'geonosis';
+export type AssaultMapId = 'coruscant' | 'hoth' | 'scarif' | 'kamino' | 'death_star' | 'cloud_city' | 'geonosis' | 'lucrehulk_dock';
 export type AssaultFaction = 'alliance' | 'empire';
 export type AssaultSplitscreenMode = 'off' | 'coop' | 'versus';
 
@@ -330,6 +330,13 @@ export const ASSAULT_MAPS: AssaultMapMeta[] = [
     subtitle: 'AT-TE Assault & CIS Core Ships (Episode II)',
     environment: 'Desert Sandstorm',
     accent: '#ff9a4a',
+  },
+  {
+    id: 'lucrehulk_dock',
+    name: 'Orbital Ring-Dock: Lucrehulk',
+    subtitle: 'Space Elevator Tiers & 3 Docked Lucrehulks',
+    environment: 'Low Planet Orbit',
+    accent: '#78d8ff',
   },
 ];
 
@@ -2529,7 +2536,7 @@ function mergeStaticGroupByMaterial(root: THREE.Group, exclude?: Set<THREE.Objec
 
 const FIGHTER_POOL_SIZE = 36;
 const PLANETARY_ACTIVE_FIGHTERS = 28;
-const ALL_MAP_IDS: readonly AssaultMapId[] = ['coruscant', 'hoth', 'scarif', 'kamino', 'death_star', 'cloud_city', 'geonosis'];
+const ALL_MAP_IDS: readonly AssaultMapId[] = ['coruscant', 'hoth', 'scarif', 'kamino', 'death_star', 'cloud_city', 'geonosis', 'lucrehulk_dock'];
 
 interface AssaultObjective extends SpaceTarget {
   id: string;
@@ -2621,6 +2628,9 @@ interface AssaultAIFighter extends SpaceTarget {
   /** Player wing position (0..2) held during the first hyperspace arrival, or -1. */
   escortSlot: number;
   escortT: number;
+  escortTargetPos?: THREE.Vector3;
+  escortSmoothedFwd?: THREE.Vector3;
+  escortRoll?: number;
   baseSpec?: {
     variant: ShipVariant;
     name: string;
@@ -2939,6 +2949,7 @@ export class StarshipAssaultMode {
     death_star: [],
     cloud_city: [],
     geonosis: [],
+    lucrehulk_dock: [],
   };
   private mapColliders: Record<AssaultMapId, AssaultCollider[]> = {
     coruscant: [],
@@ -2948,6 +2959,7 @@ export class StarshipAssaultMode {
     death_star: [],
     cloud_city: [],
     geonosis: [],
+    lucrehulk_dock: [],
   };
 
   // Coruscant dynamic refs
@@ -3074,6 +3086,7 @@ export class StarshipAssaultMode {
   private kaminoStrikeCoreSprite: THREE.Sprite | null = null;
   private kaminoStrikeCoreMat: THREE.SpriteMaterial | null = null;
   private kaminoLightningLight: THREE.PointLight | null = null;
+  private coruscantPlanetBounce: THREE.DirectionalLight | null = null;
   private kaminoStrikeTargets: KaminoStrikeTarget[] = [];
   private kaminoLastHitPos = new THREE.Vector3(0, 120, -215);
   private kaminoLastHitKind: 'base' | 'capital' | 'ocean' = 'base';
@@ -3140,6 +3153,16 @@ export class StarshipAssaultMode {
   private geonosisChain: { pos: THREE.Vector3; t: number; scale: number }[] = [];
   private geonosisAtteLoad: Promise<void> | null = null;
 
+  // Orbital Ring-Dock: Lucrehulk dynamic refs
+  private lucrehulkDockSkyboxGroup: THREE.Group | null = null;
+  private lucrehulkDockGcwGroup: THREE.Group | null = null;
+  private lucrehulkDockCwGroup: THREE.Group | null = null;
+  private lucrehulkDockBroadsideCD = 0;
+  private lucrehulkDockTurboAudioCD = 0;
+  private lucrehulkDockBeaconMats: THREE.MeshBasicMaterial[] = [];
+  private lucrehulkDockLucrehulkPos: THREE.Vector3[] = [];
+  private lucrehulkDockOverwatchPos: THREE.Vector3[] = [];
+
   // Shared 36-fighter pool & 2-draw-call instanced visual bolt pool
   private fighters: AssaultAIFighter[] = [];
   private fightersBuilt = false;
@@ -3191,7 +3214,7 @@ export class StarshipAssaultMode {
   private savedShadowFar = 600;
   private savedShadowBias = -0.0005;
   private savedShadowNormalBias = 0.045;
-  private deathStarShadowMode: 'none' | 'death_star' | 'hoth' | 'scarif' | 'coruscant' | 'kamino' | 'cloud_city' | 'geonosis' = 'none';
+  private deathStarShadowMode: 'none' | 'death_star' | 'hoth' | 'scarif' | 'coruscant' | 'kamino' | 'cloud_city' | 'geonosis' | 'lucrehulk_dock' = 'none';
   private kaminoCloudLightningUniform: { value: number } | null = null;
   private savedSceneBeforeRender: THREE.Scene['onBeforeRender'] | null = null;
   private savedIslandHidden: THREE.Object3D[] = [];
@@ -3252,6 +3275,14 @@ export class StarshipAssaultMode {
     this.group.visible = false;
     this.group.add(this.fighterGroup, this.boltGroup);
     this.game.scene.add(this.group);
+
+    // Mount Assault's dynamic lights permanently at scene root with intensity=0 so hiding maps or
+    // masking during hyperspace tunnel never alters NUM_POINT_LIGHTS / NUM_DIR_LIGHTS or triggers WebGL shader recompiles.
+    this.coruscantPlanetBounce = new THREE.DirectionalLight(0x5ea8ff, 0);
+    this.coruscantPlanetBounce.position.set(1920, -4800, -3200);
+    this.coruscantPlanetBounce.target.position.set(0, 180, 0);
+    this.kaminoLightningLight = new THREE.PointLight(0x7ce2ff, 0, 620, 0);
+    this.game.scene.add(this.coruscantPlanetBounce, this.coruscantPlanetBounce.target, this.kaminoLightningLight);
   }
 
   private get extAudio(): ExtendedAudio {
@@ -3433,6 +3464,12 @@ export class StarshipAssaultMode {
     if (this.cloudCityCwGroup) {
       this.cloudCityCwGroup.visible = this.era === 'clone_wars';
     }
+    if (this.lucrehulkDockGcwGroup) {
+      this.lucrehulkDockGcwGroup.visible = this.era === 'gcw';
+    }
+    if (this.lucrehulkDockCwGroup) {
+      this.lucrehulkDockCwGroup.visible = this.era === 'clone_wars';
+    }
 
     // Activate studio PMREM IBL reflection environment tuned for this map
     this.game.cinematic?.setEnvPreset(mapId);
@@ -3517,6 +3554,8 @@ export class StarshipAssaultMode {
     if (!this.active && !this.group.visible) return;
     this.active = false;
     this.group.visible = false;
+    if (this.coruscantPlanetBounce) this.coruscantPlanetBounce.intensity = 0;
+    if (this.kaminoLightningLight) this.kaminoLightningLight.intensity = 0;
     this.waterSprayIntensity = 0;
     this.respawnTimer = 0;
     this.awaitingShipSelect = false;
@@ -3820,6 +3859,8 @@ export class StarshipAssaultMode {
         return -9999;
       case 'geonosis':
         return geonosisHeightAt(x, z);
+      case 'lucrehulk_dock':
+        return -9999;
     }
   }
 
@@ -3884,6 +3925,9 @@ export class StarshipAssaultMode {
         break;
       case 'geonosis':
         this.updateGeonosis(clampedDt);
+        break;
+      case 'lucrehulk_dock':
+        this.updateLucrehulkDock(clampedDt);
         break;
     }
     if (this.venatorLaunchBays.length > 0) this.updateVenatorLaunches(clampedDt);
@@ -4473,6 +4517,7 @@ export class StarshipAssaultMode {
 
   private getArenaMaxY(y: number): number {
     if (this.mapId === 'scarif') return y > 1250 ? 3480 : 620;
+    if (this.mapId === 'lucrehulk_dock') return 1280;
     if (this.mapId === 'coruscant') return 710;
     if (this.mapId === 'death_star') return 490;
     if (this.mapId === 'cloud_city') return 460;
@@ -4954,6 +4999,10 @@ export class StarshipAssaultMode {
         return isAlliance
           ? { x: 0, y: 155, z: 790, yaw: Math.PI }
           : { x: 0, y: 175, z: -840, yaw: 0 };
+      case 'lucrehulk_dock':
+        return isAlliance
+          ? { x: 0, y: 390, z: 1680, yaw: Math.PI }
+          : { x: 0, y: 390, z: -1680, yaw: 0 };
     }
   }
 
@@ -5218,7 +5267,7 @@ export class StarshipAssaultMode {
     const maxRadial =
       this.mapId === 'scarif'
         ? 3400
-        : this.mapId === 'death_star'
+        : this.mapId === 'death_star' || this.mapId === 'lucrehulk_dock'
           ? 2150
           : this.mapId === 'coruscant'
             ? 1850
@@ -5230,9 +5279,10 @@ export class StarshipAssaultMode {
       _m4.lookAt(_v2.set(0, 0, 0), _v1.negate(), _upAxis);
       ship.q.slerp(_q1.setFromRotationMatrix(_m4), 1 - Math.exp(-2.2 * dt));
     }
-    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'death_star' ? 920 : 680;
-    if (this.mapId === 'coruscant') {
-      if (py < -220) ship.pos.y = lerp(py, -215, Math.min(1, dt * 3));
+    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 1320 : this.mapId === 'death_star' ? 920 : 680;
+    if (this.mapId === 'coruscant' || this.mapId === 'lucrehulk_dock') {
+      const minFloorY = this.mapId === 'lucrehulk_dock' ? -260 : -220;
+      if (py < minFloorY) ship.pos.y = lerp(py, minFloorY + 5, Math.min(1, dt * 3));
       else if (py > maxAlt) ship.pos.y = lerp(py, maxAlt - 5, Math.min(1, dt * 3));
     } else if (this.mapId === 'cloud_city') {
       if (py < -26) ship.pos.y = lerp(py, -24, Math.min(1, dt * 5.5));
@@ -5246,6 +5296,7 @@ export class StarshipAssaultMode {
   syncSkyboxesToCamera(cam: THREE.Camera): void {
     const pos = cam.position;
     if (this.coruscantSkyboxGroup) this.coruscantSkyboxGroup.position.copy(pos);
+    if (this.lucrehulkDockSkyboxGroup) this.lucrehulkDockSkyboxGroup.position.copy(pos);
     if (this.deathStarSkyboxGroup) this.deathStarSkyboxGroup.position.copy(pos);
     if (this.cloudCitySkyboxGroup) this.cloudCitySkyboxGroup.position.copy(pos);
     if (this.kaminoSkyDome) this.kaminoSkyDome.position.copy(pos);
@@ -5456,7 +5507,7 @@ export class StarshipAssaultMode {
   // Atmosphere Configuration per Map (called via scene.onBeforeRender too!)
   // ==========================================================================
 
-  private syncAssaultShadowFrustum(mode: 'none' | 'death_star' | 'hoth' | 'scarif' | 'coruscant' | 'kamino' | 'cloud_city' | 'geonosis'): void {
+  private syncAssaultShadowFrustum(mode: 'none' | 'death_star' | 'hoth' | 'scarif' | 'coruscant' | 'kamino' | 'cloud_city' | 'geonosis' | 'lucrehulk_dock'): void {
     const sun = this.game.world?.sun;
     const q = this.game.isQualityGraphics;
     if (!sun || (this.deathStarShadowMode === mode && this.lastShadowQuality === q)) return;
@@ -5465,8 +5516,8 @@ export class StarshipAssaultMode {
       // In PC Quality mode (2048x2048 shadow map), use a tight 165-190 m follow-cam frustum (~16 cm precision at 4x faster rasterization!)
       // so Star Destroyer bridges, Venator trenches, TIE solar panels, and X-Wing S-foils cast razor-sharp Battlefront shadows!
       const ext = q
-        ? (mode === 'death_star' ? 165 : mode === 'coruscant' ? 175 : 190)
-        : (mode === 'hoth' || mode === 'geonosis' ? 420 : mode === 'coruscant' || mode === 'kamino' ? 360 : 460);
+        ? (mode === 'death_star' ? 165 : mode === 'coruscant' || mode === 'lucrehulk_dock' ? 180 : 190)
+        : (mode === 'hoth' || mode === 'geonosis' ? 420 : mode === 'coruscant' || mode === 'kamino' || mode === 'lucrehulk_dock' ? 375 : 460);
       sc.left = -ext;
       sc.right = ext;
       sc.top = ext;
@@ -5753,6 +5804,42 @@ export class StarshipAssaultMode {
         }
         break;
       }
+      case 'lucrehulk_dock': {
+        if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x000104);
+        else scene.background.setHex(0x000104);
+        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0x010308, 5600, 17500);
+        else {
+          scene.fog.color.setHex(0x010308);
+          scene.fog.near = 5600;
+          scene.fog.far = 17500;
+        }
+        if (world?.sun) {
+          // Blazing directional orbital sunlight casting sharp space shadows across Space Elevator rings & Lucrehulk hulls
+          world.sun.color.setHex(0xfffaf0);
+          world.sun.intensity = isQ ? 5.45 : isMob ? 3.05 : 3.85;
+          this.syncAssaultShadowFrustum('lucrehulk_dock');
+          this.positionFollowSun(world.sun, 3600, 2400, -3200, activeCam);
+        }
+        if (world?.hemi) {
+          // Deep vacuum shadow contrast + blue-ochre sunlit planet bounce from beneath
+          world.hemi.color.setHex(isQ ? 0x1e3c68 : 0x5c84bc);
+          world.hemi.groundColor.setHex(isQ ? 0x5288c4 : 0x3b5878);
+          world.hemi.intensity = isQ ? 0.48 : isMob ? 0.80 : 0.62;
+        }
+        break;
+      }
+    }
+    if (this.coruscantPlanetBounce) {
+      this.coruscantPlanetBounce.intensity =
+        this.active &&
+        this.mapId === 'coruscant' &&
+        !this.game.input.isMobile &&
+        !this.game.hyperspace?.isInTunnel()
+          ? 1.05
+          : 0;
+    }
+    if (this.kaminoLightningLight && (this.mapId !== 'kamino' || this.game.hyperspace?.isInTunnel())) {
+      this.kaminoLightningLight.intensity = 0;
     }
     if (
       this.mapId !== 'death_star' &&
@@ -5760,6 +5847,7 @@ export class StarshipAssaultMode {
       this.mapId !== 'scarif' &&
       this.mapId !== 'cloud_city' &&
       this.mapId !== 'geonosis' &&
+      this.mapId !== 'lucrehulk_dock' &&
       !this.game.isQualityGraphics
     ) {
       this.syncAssaultShadowFrustum('none');
@@ -6003,6 +6091,10 @@ export class StarshipAssaultMode {
         }
       }
     }
+    if (mapId === 'lucrehulk_dock') {
+      this.lucrehulkDockBroadsideCD = 0.25;
+      this.lucrehulkDockTurboAudioCD = 0;
+    }
   }
 
   private ensureMapBuilt(mapId: AssaultMapId): void {
@@ -6028,6 +6120,9 @@ export class StarshipAssaultMode {
         break;
       case 'geonosis':
         this.buildGeonosisMap();
+        break;
+      case 'lucrehulk_dock':
+        this.buildLucrehulkDockMap();
         break;
     }
   }
@@ -6427,13 +6522,8 @@ export class StarshipAssaultMode {
 
     g.add(skyboxGroup);
 
-    // Upward Orbital Planetary Bounce Light from Coruscant's sunlit atmosphere & glowing ecumenopolis onto ventral ship hulls!
-    if (!this.game.input.isMobile) {
-      const planetBounce = new THREE.DirectionalLight(0x5ea8ff, 1.05);
-      planetBounce.position.set(1920, -4800, -3200);
-      planetBounce.target.position.set(0, 180, 0);
-      g.add(planetBounce, planetBounce.target);
-    }
+    // Upward Orbital Planetary Bounce Light is persistently mounted at scene root and modulated via intensity
+    // in applyMapAtmosphere() so hyperspace masking never triggers directional shader recompiles.
 
     // 3. Dual-Era Interleaved 3D Capital Ship Armada Melee (overlapping factions across altitudes & flanks!)
     const gcwFleet = new THREE.Group();
@@ -8599,6 +8689,7 @@ export class StarshipAssaultMode {
   }
 
   private resetWalkerRig(w: WalkerRig): void {
+    w.group.rotation.order = 'YXZ';
     if (w.fallT > 0 || w.towK > 0 || w.towed) {
       this.poseWalkerLegs(w, 1, 1, 0);
     }
@@ -8661,13 +8752,57 @@ export class StarshipAssaultMode {
     if (ship && ship.pos.distanceToSquared(p) < 420 * 420) this.game.input?.rumble(260, 0.5 * power, 0.6);
   }
 
+  /** Keep collapsing walker hulls/heads resting squarely on top of the terrain instead of clipping underground. */
+  private clampWalkerFallAboveGround(w: WalkerRig, scale: number): void {
+    w.group.updateMatrixWorld(true);
+    const s = w.headSkin ? scale / 1.32 : 1;
+    const halfW = (w.headSkin ? 12.2 : 8.5) * s;
+    const hullMinY = (w.headSkin ? 15.8 : 29.0) * s;
+    const hullMidY = (w.headSkin ? 35.5 : 44.5) * s;
+    const hullMaxY = (w.headSkin ? 55.9 : 56.0) * s;
+    const headMinY = (w.headSkin ? 38.0 : 34.0) * s;
+    const headZ = (w.headSkin ? 27.5 : 29.0) * s;
+    const embed = this.mapId === 'scarif' ? 0.5 : 0.65;
+    const samples: [number, number, number][] = [
+      [-halfW * 0.65, hullMinY, 15 * s],
+      [halfW * 0.65, hullMinY, 15 * s],
+      [-halfW * 0.65, hullMinY, -15 * s],
+      [halfW * 0.65, hullMinY, -15 * s],
+      [-halfW, hullMidY, 14 * s],
+      [halfW, hullMidY, 14 * s],
+      [-halfW, hullMidY, -14 * s],
+      [halfW, hullMidY, -14 * s],
+      [-halfW * 0.65, hullMaxY, 12 * s],
+      [halfW * 0.65, hullMaxY, 12 * s],
+      [-halfW * 0.65, hullMaxY, -14 * s],
+      [halfW * 0.65, hullMaxY, -14 * s],
+      [-4.0 * s, headMinY, headZ],
+      [4.0 * s, headMinY, headZ],
+      [0, hullMaxY, headZ],
+      [0, hullMidY, 20 * s],
+      [0, hullMidY, -22 * s],
+    ];
+    let maxPen = -Infinity;
+    for (let i = 0; i < samples.length; i++) {
+      const pt = samples[i];
+      w.group.localToWorld(_wA.set(pt[0], pt[1], pt[2]));
+      const pen = (this.floorAt(_wA.x, _wA.z) - embed) - _wA.y;
+      if (pen > maxPen) maxPen = pen;
+    }
+    if (maxPen > 0) {
+      w.group.position.y += maxPen;
+      w.group.updateMatrixWorld(true);
+    }
+  }
+
   /** Advance one collapsing walker. `base` is its ground position, `baseYaw` its heading. */
   private animateWalkerFall(w: WalkerRig, base: THREE.Vector3, baseYaw: number, dt: number): void {
+    w.group.rotation.order = 'YXZ';
     const rate = w.fallMode === 'kneel' ? 0.36 : w.fallMode === 'topple' ? 0.34 : 0.52;
     w.fallT = Math.min(1, w.fallT + dt * rate);
     const t = w.fallT;
     const scale = w.group.children[0]?.scale.y ?? 1.32;
-    const legM = ATAT_LEG_LEN * (w.headSkin ? scale : 1.5);
+    const legM = w.headSkin ? 17.2 * (scale / 1.32) : ATAT_LEG_LEN * 1.5;
     const midZ = -6.4; // walker-local Z halfway between the front and rear feet
     const stage = (n: number, at: number): boolean => {
       if (w.fallStage !== n || t < at) return false;
@@ -8680,7 +8815,7 @@ export class StarshipAssaultMode {
     };
 
     if (w.fallMode === 'explode') {
-      // (a) Catastrophic core explosion: neck and body blow out in sequence, then the gutted hull rolls onto its side
+      // (a) Catastrophic core explosion: neck and body blow out in sequence, then the gutted hull rolls onto its side on top of the snow
       if (stage(0, 0)) this.walkerBlast(w, 0, 44, -4, 3.4);
       if (stage(1, 0.12)) this.walkerBlast(w, 0, 42, 16, 2.4);
       if (stage(2, 0.26)) this.walkerBlast(w, w.fallDir * -6, 47, -17, 2.7);
@@ -8689,17 +8824,18 @@ export class StarshipAssaultMode {
       poseHead(w.headYaw + w.fallDir * snap * 0.5, w.headPitch + snap * 0.85);
       const jolt = Math.sin(clamp(t / 0.24, 0, 1) * Math.PI) * 2.6;
       const e = Math.pow(clamp((t - 0.2) / 0.72, 0, 1), 2.1);
-      const kF = 1 - 0.38 * e;
-      const kR = 1 - 0.24 * e;
+      const kF = 1 - 0.42 * e;
+      const kR = 1 - 0.28 * e;
       this.poseWalkerLegs(w, kF, kR, 0);
-      w.group.rotation.set(e * 0.12, baseYaw, w.fallDir * e * 1.3);
-      w.group.position.set(base.x, base.y + jolt - e * 8.5, base.z);
+      w.group.rotation.set(e * 0.14, baseYaw, w.fallDir * e * 1.42);
+      w.group.position.set(base.x, base.y + jolt - e * 3.0, base.z);
+      this.clampWalkerFallAboveGround(w, scale);
       if (stage(4, 0.92)) {
         this.walkerGroundImpact(w, base, -w.fallDir * 4, 42, 0, 1.2);
         this.walkerBlast(w, 0, 42, 6, 1.6);
       }
     } else if (w.fallMode === 'kneel') {
-      // (b) Kneeling slump: the front knees give way first, the rear follows, and the hull settles on folded legs
+      // (b) Kneeling slump: the front knees give way first, the rear follows, and the hull settles onto its folded legs on top of the snow
       if (stage(0, 0)) this.walkerBlast(w, w.fallDir * 5.5, 18, 8, 1.4);
       if (stage(1, 0.07)) this.walkerBlast(w, w.fallDir * -5.5, 19, 6, 1.2);
       if (stage(2, 0.34)) this.walkerBlast(w, w.fallDir * -5.5, 19, -18, 1.3);
@@ -8717,33 +8853,34 @@ export class StarshipAssaultMode {
       // Keep the point midway between the feet over the same spot while the hull pitches
       const drop = (sinkF + sinkR) * 0.5 + midZ * -Math.sin(pitch);
       w.group.position.set(base.x, base.y - drop, base.z);
+      this.clampWalkerFallAboveGround(w, scale);
       if (stage(3, 0.6)) this.walkerGroundImpact(w, base, 0, 24, 10, 0.8);
       if (stage(4, 0.88)) {
         this.walkerGroundImpact(w, base, 0, 24, -12, 1.0);
         this.walkerBlast(w, 0, 46, -8, 1.7);
       }
     } else {
-      // (c) Nose-first topple: the front feet stay planted as the pivot and the whole hull pitches over them
+      // (c) Nose-first topple: the front feet stay planted as the pivot and the whole hull pitches down onto the snow surface
       if (stage(0, 0) && !w.towed) {
         this.walkerBlast(w, -5, 15, 8, 1.5);
         this.walkerBlast(w, 5, 15, 6, 1.5);
       }
       const impactT = 0.6;
       const e = t < impactT ? Math.pow(t / impactT, 2.5) : 1;
-      // After the nose hits, the hull drops back onto its crushed front legs and skids to rest
       const settle = smoothstep(impactT, 1, t);
       const crash = settle * settle;
-      const theta = 1.12 * e - 0.56 * crash;
+      const theta = 1.32 * e - 0.22 * crash;
       const pivotZ = 8;
       poseHead(w.headYaw * (1 - e), w.headPitch - e * 0.2 - settle * 0.25);
       this.poseWalkerLegs(w, 1 - 0.8 * crash, 1 - 0.5 * crash, w.towK >= 1 ? 1 : w.towK * e);
-      const along = pivotZ * (1 - Math.cos(theta)) + settle * 15;
-      w.group.rotation.set(theta, baseYaw, w.fallDir * (e * 0.08 + crash * 0.07));
+      const along = pivotZ * (1 - Math.cos(theta)) + settle * 12;
+      w.group.rotation.set(theta, baseYaw, w.fallDir * (e * 0.10 + crash * 0.08));
       w.group.position.set(
         base.x + Math.sin(baseYaw) * along,
-        base.y + pivotZ * Math.sin(theta) - crash * 28,
+        base.y + pivotZ * Math.sin(theta) - crash * 6.0,
         base.z + Math.cos(baseYaw) * along,
       );
+      this.clampWalkerFallAboveGround(w, scale);
       if (stage(1, impactT)) {
         this.walkerGroundImpact(w, base, 0, 40, 24, 1.5);
         if (w.towed) this.finishTowedWalker(w);
@@ -12859,15 +12996,13 @@ export class StarshipAssaultMode {
     this.kaminoStrikeCoreSprite.scale.set(20, 20, 1);
     this.kaminoStrikeCoreSprite.visible = false;
 
-    // 620 m non-inverse-square PointLight right at the strike impact so struck capital ship hulls & Tipoca spires gleam dramatically without washing out!
-    this.kaminoLightningLight = new THREE.PointLight(0x7ce2ff, 0, 620, 0);
+    // Strike impact glow & core sprites (kaminoLightningLight is persistently mounted at scene root)
     g.add(
       boltHaloInst,
       boltCoreInst,
       this.kaminoLightningGlow,
       this.kaminoStrikeImpactGlow,
       this.kaminoStrikeCoreSprite,
-      this.kaminoLightningLight,
     );
 
     // 7. Velocity-Aligned Driving 3D Rain Streaks + Crisp Specular Raindrop Glint Beads (blaze like liquid silver on lightning flashes!)
@@ -16576,6 +16711,590 @@ export class StarshipAssaultMode {
   }
 
   // ==========================================================================
+  // MAP 8: ORBITAL RING-DOCK: LUCREHULK (Space Elevator Tiers & 3 Docked Lucrehulks)
+  // ==========================================================================
+
+  private buildLucrehulkDockMap(): void {
+    const g = new THREE.Group();
+    g.name = 'assault-map-lucrehulk-dock';
+    this.mapGroups.lucrehulk_dock = g;
+    this.group.add(g);
+
+    const rnd = mulberry32(20260418);
+    const isMob = this.game.input.isMobile;
+    this.lucrehulkDockBeaconMats = [];
+    this.lucrehulkDockLucrehulkPos = [];
+    this.lucrehulkDockOverwatchPos = [];
+
+    // 1. Camera-Following Deep-Space Skybox + Colossal Sunlit Blue-Ochre Curved Planet Horizon Beneath
+    const skybox = new THREE.Group();
+    skybox.name = 'lucrehulk-dock-skybox';
+    this.lucrehulkDockSkyboxGroup = skybox;
+
+    const sunDir = new THREE.Vector3(3600, 2400, -3200).normalize();
+    const nebulaDome = new THREE.Mesh(
+      new THREE.SphereGeometry(9200, 36, 22),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        uniforms: { uMobileLite: this.coruscantMobileLiteUniform },
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uMobileLite;
+          varying vec3 vDir;
+          ${SA_GLSL_NOISE}
+          void main() {
+            vec3 d = normalize(vDir);
+            float gal = exp(-abs(d.y * 1.7 + d.x * 0.42 + d.z * 0.30) * 3.4);
+            vec3 col = vec3(0.0004, 0.0008, 0.0018);
+            if (uMobileLite > 0.5) {
+              col += vec3(0.005, 0.011, 0.022) * gal * 0.6;
+              gl_FragColor = vec4(col, 1.0);
+              return;
+            }
+            float dust = saFbm2(d.xz / (abs(d.y) + 0.35) * 1.6);
+            col += vec3(0.009, 0.020, 0.044) * gal * smoothstep(0.24, 0.84, dust);
+            col += vec3(0.016, 0.012, 0.006) * gal * smoothstep(0.55, 0.90, dust) * 0.4;
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
+    );
+    nebulaDome.renderOrder = -12;
+    skybox.add(nebulaDome);
+
+    // Colossal sunlit blue-ochre curved planet horizon directly beneath the Space Elevator (top limb near y ~ -2400)
+    const planetRadius = 12200;
+    const planetCenter = new THREE.Vector3(900, -(planetRadius + 2400), -2600);
+    const planetDist = planetCenter.length();
+    const planetAxis = planetCenter.clone().divideScalar(planetDist);
+    const cosLimb = Math.sqrt(Math.max(0, 1 - Math.pow((planetRadius * 1.01) / planetDist, 2)));
+
+    const { points: stars } = createBattlefrontStarfield({
+      count: isMob ? 1800 : 3800,
+      minRadius: 5600,
+      maxRadius: 6400,
+      rnd,
+      occluderAxis: planetAxis,
+      cosOccluderLimb: cosLimb,
+      initialOpacity: 0.98,
+    });
+    stars.renderOrder = -11;
+    skybox.add(stars);
+
+    const planetSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(planetRadius, 96, 72),
+      new THREE.ShaderMaterial({
+        depthWrite: false,
+        fog: false,
+        uniforms: {
+          uOrbitalCloudTex: { value: getBakedOrbitalCloudTex() },
+          uSunDir: { value: sunDir.clone() },
+        },
+        vertexShader: `
+          varying vec3 vNormalL;
+          varying vec3 vFragFromCam;
+          void main() {
+            vNormalL = normalize(normal);
+            vFragFromCam = (modelMatrix * vec4(position, 1.0)).xyz - cameraPosition;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform sampler2D uOrbitalCloudTex;
+          uniform vec3 uSunDir;
+          varying vec3 vNormalL;
+          varying vec3 vFragFromCam;
+          void main() {
+            vec3 N = normalize(vNormalL);
+            vec3 V = normalize(-vFragFromCam);
+            vec3 L = normalize(uSunDir);
+            float ndl = dot(N, L);
+            float dayLit = smoothstep(-0.14, 0.36, ndl);
+            float limb = pow(1.0 - max(dot(N, V), 0.0), 2.55);
+
+            vec2 sp = N.xz / (1.0 + max(N.y, -0.65));
+            vec3 texA = texture2D(uOrbitalCloudTex, sp * 3.8).rgb;
+            vec3 texB = texture2D(uOrbitalCloudTex, sp * 9.5 + vec2(0.31, -0.17)).rgb;
+
+            // Sunlit azure ocean basins + golden-ochre plateau continents + swirling cloud banks
+            float landMask = smoothstep(0.46, 0.56, texA.b * 0.72 + texB.b * 0.28);
+            vec3 deepOcean = vec3(0.04, 0.14, 0.30);
+            vec3 shallowSea = vec3(0.09, 0.30, 0.48);
+            vec3 oceanCol = mix(deepOcean, shallowSea, smoothstep(0.28, 0.52, texA.b));
+            vec3 ochreLow = vec3(0.46, 0.34, 0.20);
+            vec3 ochreHigh = vec3(0.76, 0.60, 0.38);
+            vec3 landCol = mix(ochreLow, ochreHigh, smoothstep(0.44, 0.80, texB.r));
+            vec3 surface = mix(oceanCol, landCol, landMask);
+
+            float cloudCov = smoothstep(0.42, 0.78, texA.r * 0.68 + texB.r * 0.32);
+            float cloudShd = smoothstep(0.44, 0.80, texA.g * 0.70 + texB.g * 0.30);
+            surface *= 1.0 - cloudShd * 0.28;
+            surface = mix(surface, vec3(0.92, 0.95, 0.98), cloudCov * 0.72);
+
+            vec3 lit = surface * (0.045 + clamp(ndl * 1.18 + 0.08, 0.0, 1.0) * 1.12);
+            // Luminous Rayleigh azure atmospheric rim + warm terminator scatter
+            vec3 atmoRim = mix(vec3(0.14, 0.48, 0.96), vec3(0.56, 0.88, 1.0), limb);
+            float twilight = smoothstep(-0.18, 0.08, ndl) * (1.0 - smoothstep(0.06, 0.32, ndl));
+            lit = mix(lit, atmoRim, clamp(limb * 0.88, 0.0, 0.95) * (0.20 + 0.80 * dayLit));
+            lit += vec3(0.95, 0.54, 0.22) * twilight * limb * 0.55;
+            gl_FragColor = vec4(lit, 1.0);
+          }
+        `,
+      }),
+    );
+    planetSphere.position.copy(planetCenter);
+    planetSphere.renderOrder = -10;
+    skybox.add(planetSphere);
+
+    // Outer additive atmospheric horizon halo shell
+    const atmoHalo = new THREE.Mesh(
+      new THREE.SphereGeometry(planetRadius * 1.022, 64, 48),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+        uniforms: { uSunDir: { value: sunDir.clone() } },
+        vertexShader: `
+          varying vec3 vNormalL;
+          varying vec3 vFragFromCam;
+          void main() {
+            vNormalL = normalize(normal);
+            vFragFromCam = (modelMatrix * vec4(position, 1.0)).xyz - cameraPosition;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uSunDir;
+          varying vec3 vNormalL;
+          varying vec3 vFragFromCam;
+          void main() {
+            vec3 N = normalize(-vNormalL);
+            vec3 V = normalize(-vFragFromCam);
+            float rim = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 3.4);
+            float sunSide = smoothstep(-0.25, 0.45, dot(N, normalize(uSunDir)));
+            vec3 col = vec3(0.24, 0.68, 1.0) * rim * (0.28 + 0.95 * sunSide);
+            gl_FragColor = vec4(col, rim * 0.72);
+          }
+        `,
+      }),
+    );
+    atmoHalo.position.copy(planetCenter);
+    atmoHalo.renderOrder = -9;
+    skybox.add(atmoHalo);
+
+    // Blazing orbital sun disc & flare sprite
+    const sunPos = sunDir.clone().multiplyScalar(5800);
+    const sunCore = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: getBeaconTexture(),
+        color: 0xfffdf4,
+        transparent: true,
+        opacity: 0.98,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    sunCore.position.copy(sunPos);
+    sunCore.scale.set(950, 950, 1);
+    sunCore.renderOrder = -8;
+    skybox.add(sunCore);
+    g.add(skybox);
+
+    // 2. Giant Vertical Space-Elevator Spine & 3 Staggered Circular Orbital Ring-Dock Tiers
+    const hullNorm = getImperialHullNormalTexture();
+    const steelLight = pbrMat(0xbec8d4, 0.42, 0.56, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.55, 0.55) });
+    const steelMid = pbrMat(0x748090, 0.48, 0.64, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.5, 0.5) });
+    const steelDark = pbrMat(0x2c3440, 0.44, 0.74);
+    const dockTrimGold = pbrMat(0xb88b48, 0.40, 0.58);
+    const dockCyanMat = new THREE.MeshBasicMaterial({ color: 0x62e8ff });
+    const dockAmberMat = new THREE.MeshBasicMaterial({ color: 0xffb84c });
+    this.lucrehulkDockBeaconMats.push(dockCyanMat, dockAmberMat);
+
+    const elevatorGrp = new THREE.Group();
+    elevatorGrp.name = 'space-elevator-spine';
+
+    // Central pressurized space-elevator core shaft rising 5 km from planet cloud deck (-2400) to high orbit (+2600)
+    const coreShaft = new THREE.Mesh(new THREE.CylinderGeometry(34, 40, 5000, 16), steelMid);
+    coreShaft.position.set(0, 100, 0);
+    coreShaft.castShadow = true;
+    coreShaft.receiveShadow = true;
+    elevatorGrp.add(coreShaft);
+
+    // 4 massive exterior space-elevator vertical truss pylons + illuminated transit rails
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2 + Math.PI / 4;
+      const px = Math.cos(a) * 48;
+      const pz = Math.sin(a) * 48;
+      const col = new THREE.Mesh(new THREE.BoxGeometry(14, 5000, 14), steelLight);
+      col.position.set(px, 100, pz);
+      col.rotation.y = a;
+      col.castShadow = true;
+      col.receiveShadow = true;
+      elevatorGrp.add(col);
+
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(2.6, 4600, 2.6), dockCyanMat);
+      rail.position.set(Math.cos(a) * 56, 100, Math.sin(a) * 56);
+      elevatorGrp.add(rail);
+    }
+
+    // Periodic armored stabilizer collars along the vertical spine
+    for (let cy = -1400; cy <= 1800; cy += 240) {
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(64, 64, 24, 16), steelDark);
+      collar.position.set(0, cy, 0);
+      elevatorGrp.add(collar);
+      const band = new THREE.Mesh(new THREE.TorusGeometry(65.5, 2.2, 6, 24).rotateX(Math.PI / 2), dockAmberMat);
+      band.position.set(0, cy, 0);
+      elevatorGrp.add(band);
+    }
+
+    // Solid central spine cylinder collider
+    this.mapColliders.lucrehulk_dock.push({
+      kind: 'cylinder',
+      pos: new THREE.Vector3(0, 150, 0),
+      radius: 58,
+      halfY: 2200,
+    });
+
+    // 3 Staggered Circular Orbital Ring-Dock Tiers + 3 Horizontally Docked Lucrehulk Battleships!
+    const tierSpecs: {
+      tierName: string;
+      shipName: string;
+      y: number;
+      ringR: number;
+      shipAzimuth: number;
+      relayAzimuth: number;
+    }[] = [
+      { tierName: 'Alpha Lower', shipName: 'Lucrehulk Profiteer', y: 65, ringR: 230, shipAzimuth: 0.35, relayAzimuth: 0.35 + Math.PI },
+      { tierName: 'Beta Central', shipName: 'Lucrehulk Captor', y: 335, ringR: 248, shipAzimuth: 0.35 + (Math.PI * 2) / 3, relayAzimuth: 0.35 + (Math.PI * 2) / 3 + Math.PI },
+      { tierName: 'Gamma Upper', shipName: 'Lucrehulk Vuutun Palaa', y: 605, ringR: 230, shipAzimuth: 0.35 + (Math.PI * 4) / 3, relayAzimuth: 0.35 + (Math.PI * 4) / 3 + Math.PI },
+    ];
+
+    for (let ti = 0; ti < tierSpecs.length; ti++) {
+      const ts = tierSpecs[ti];
+      const tierGrp = new THREE.Group();
+      tierGrp.position.set(0, ts.y, 0);
+
+      // Primary circular Orbital Ring-Dock structural torus + dorsal/ventral deck plates
+      const mainRing = new THREE.Mesh(new THREE.TorusGeometry(ts.ringR, 14.5, 10, 48).rotateX(Math.PI / 2), steelLight);
+      mainRing.scale.set(1, 0.72, 1);
+      mainRing.castShadow = true;
+      mainRing.receiveShadow = true;
+      tierGrp.add(mainRing);
+
+      const innerRing = new THREE.Mesh(new THREE.TorusGeometry(ts.ringR - 22, 5.5, 8, 40).rotateX(Math.PI / 2), steelDark);
+      tierGrp.add(innerRing);
+
+      const glowStripTop = new THREE.Mesh(new THREE.TorusGeometry(ts.ringR + 12, 1.8, 6, 48).rotateX(Math.PI / 2), dockCyanMat);
+      glowStripTop.position.y = 8;
+      const glowStripBot = new THREE.Mesh(new THREE.TorusGeometry(ts.ringR + 12, 1.8, 6, 48).rotateX(Math.PI / 2), dockAmberMat);
+      glowStripBot.position.y = -8;
+      tierGrp.add(glowStripTop, glowStripBot);
+
+      // 6 Radial structural truss spokes connecting central Space Elevator spine to the ring
+      for (let sp = 0; sp < 6; sp++) {
+        const sa = ts.shipAzimuth + (sp * Math.PI) / 3;
+        const spokeLen = ts.ringR - 54;
+        const spoke = new THREE.Mesh(new THREE.BoxGeometry(16, 12, spokeLen), steelMid);
+        const midR = 54 + spokeLen * 0.5;
+        spoke.position.set(Math.sin(sa) * midR, 0, Math.cos(sa) * midR);
+        spoke.rotation.y = sa;
+        spoke.castShadow = true;
+        spoke.receiveShadow = true;
+        tierGrp.add(spoke);
+      }
+
+      // Register segmented ring perimeter colliders (12 capsules around ring leaving wide interior fly-through windows!)
+      for (let c = 0; c < 12; c++) {
+        const ca = (c / 12) * Math.PI * 2;
+        this.mapColliders.lucrehulk_dock.push({
+          kind: 'sphere',
+          pos: new THREE.Vector3(Math.sin(ca) * ts.ringR, ts.y, Math.cos(ca) * ts.ringR),
+          radius: 20,
+        });
+      }
+
+      // Illuminated Clamping Gantry Bridge extending radially from Ring Tier out to the berthed Lucrehulk's forward prongs
+      const ux = Math.sin(ts.shipAzimuth);
+      const uz = Math.cos(ts.shipAzimuth);
+      const gantryGrp = new THREE.Group();
+      gantryGrp.position.set(ux * (ts.ringR + 68), 0, uz * (ts.ringR + 68));
+      gantryGrp.rotation.y = ts.shipAzimuth;
+
+      const gantryDeck = new THREE.Mesh(new THREE.BoxGeometry(82, 16, 138), steelDark);
+      const gantrySpine = new THREE.Mesh(new THREE.BoxGeometry(28, 28, 146), steelLight);
+      const gantryTrimL = new THREE.Mesh(new THREE.BoxGeometry(4, 5, 138), dockAmberMat);
+      gantryTrimL.position.set(-42, 4, 0);
+      const gantryTrimR = new THREE.Mesh(new THREE.BoxGeometry(4, 5, 138), dockAmberMat);
+      gantryTrimR.position.set(42, 4, 0);
+      // Twin illuminated docking clamp jaws gripping the Lucrehulk prong bay
+      for (const side of [-1, 1]) {
+        const jaw = new THREE.Mesh(new THREE.BoxGeometry(22, 34, 54), dockTrimGold);
+        jaw.position.set(side * 46, 0, 56);
+        const clampLight = new THREE.Mesh(new THREE.BoxGeometry(6, 22, 8), dockCyanMat);
+        clampLight.position.set(side * 34, 0, 78);
+        gantryGrp.add(jaw, clampLight);
+      }
+      gantryGrp.add(gantryDeck, gantrySpine, gantryTrimL, gantryTrimR);
+      tierGrp.add(gantryGrp);
+
+      // Solid collider for clamping gantry bridge
+      this.mapColliders.lucrehulk_dock.push({
+        kind: 'box',
+        pos: new THREE.Vector3(ux * (ts.ringR + 68), ts.y, uz * (ts.ringR + 68)),
+        radius: 90,
+        hx: 48,
+        hy: 20,
+        hz: 72,
+        yaw: ts.shipAzimuth,
+      });
+
+      // Destroyable Docking Ring Power Relay (ticketValue: 5) on opposite side of the Ring Tier
+      const rUx = Math.sin(ts.relayAzimuth);
+      const rUz = Math.cos(ts.relayAzimuth);
+      const relayPos = new THREE.Vector3(rUx * (ts.ringR + 8), ts.y + 22, rUz * (ts.ringR + 8));
+      const relayGrp = new THREE.Group();
+      relayGrp.position.copy(relayPos);
+      const relayBase = new THREE.Mesh(new THREE.CylinderGeometry(14, 18, 20, 10), steelDark);
+      relayBase.position.y = -8;
+      const relayGlowMat = new THREE.MeshBasicMaterial({ color: 0xff463c });
+      const relayCore = new THREE.Mesh(new THREE.OctahedronGeometry(13, 1), relayGlowMat);
+      relayCore.position.y = 10;
+      const relayCage = new THREE.Mesh(new THREE.TorusGeometry(16, 1.8, 6, 18), dockTrimGold);
+      relayCage.position.y = 10;
+      const relayRing2 = new THREE.Mesh(new THREE.TorusGeometry(16, 1.8, 6, 18).rotateY(Math.PI / 2), dockTrimGold);
+      relayRing2.position.y = 10;
+      relayGrp.add(relayBase, relayCore, relayCage, relayRing2);
+      g.add(relayGrp);
+
+      this.createObjective(
+        'lucrehulk_dock',
+        `ring-relay-${ti + 1}`,
+        `${ts.tierName} Ring Power Relay`,
+        'empire',
+        relayPos.clone().add(new THREE.Vector3(0, 10, 0)),
+        26,
+        240,
+        relayGrp,
+        [relayCore],
+        [relayGlowMat],
+        undefined,
+        undefined,
+        5,
+      );
+
+      elevatorGrp.add(tierGrp);
+
+      // 3. Horizontally Berthed Lucrehulk-Class Battleship (lucrehulk.glb at ~1.65x scale -> ~660 m long!)
+      const berthR = ts.ringR + 390; // ~620-638 m radial center so forward +Z prong bay (+330 m) clamps onto the gantry!
+      const lx = ux * berthR;
+      const lz = uz * berthR;
+      const shipYaw = Math.atan2(-ux, -uz); // Forward +Z prong bay faces inward into the Orbital Ring-Dock gantry!
+
+      const lGrp = new THREE.Group();
+      lGrp.name = `docked-lucrehulk-${ti + 1}`;
+      lGrp.position.set(lx, ts.y, lz);
+      lGrp.rotation.y = shipYaw;
+      lGrp.scale.setScalar(1.65);
+
+      const fotgLucrehulk = cloneFotgSafe('lucrehulk');
+      if (fotgLucrehulk) {
+        lGrp.add(fotgLucrehulk);
+      } else {
+        // Fallback procedural Lucrehulk ring-hull + central core sphere
+        const ringHull = new THREE.Mesh(new THREE.TorusGeometry(148, 34, 12, 36, Math.PI * 1.72).rotateX(Math.PI / 2), steelLight);
+        ringHull.rotation.y = Math.PI * 0.64;
+        ringHull.scale.set(1, 0.58, 1);
+        const coreSphere = new THREE.Mesh(new THREE.SphereGeometry(56, 20, 14), steelMid);
+        lGrp.add(ringHull, coreSphere);
+      }
+      g.add(lGrp);
+      lGrp.updateMatrixWorld(true);
+
+      this.lucrehulkDockLucrehulkPos.push(new THREE.Vector3(lx, ts.y, lz));
+      this.registerFittedShipColliders('lucrehulk_dock', lGrp, shipYaw, undefined, 10);
+
+      // Destroyable Lucrehulk Central Reactor Core Objective (ticketValue: 10) on the battleship's central core sphere
+      const coreWorldPos = new THREE.Vector3(lx, ts.y + 42, lz);
+      const coreObjGrp = new THREE.Group();
+      coreObjGrp.position.copy(coreWorldPos);
+      const reactorGlowMat = new THREE.MeshBasicMaterial({ color: 0xff463c });
+      const reactorHalo = new THREE.Mesh(new THREE.TorusGeometry(32, 3.2, 8, 28).rotateX(Math.PI / 2), reactorGlowMat);
+      const reactorNode = new THREE.Mesh(new THREE.SphereGeometry(16, 14, 10), reactorGlowMat);
+      reactorNode.position.y = 14;
+      coreObjGrp.add(reactorHalo, reactorNode);
+      g.add(coreObjGrp);
+
+      this.createObjective(
+        'lucrehulk_dock',
+        `lucrehulk-core-${ti + 1}`,
+        `${ts.shipName} Central Reactor Core`,
+        'empire',
+        coreWorldPos.clone().add(new THREE.Vector3(0, 10, 0)),
+        48,
+        420,
+        coreObjGrp,
+        [reactorNode, reactorHalo],
+        [reactorGlowMat],
+        undefined,
+        undefined,
+        10,
+      );
+    }
+
+    g.add(elevatorGrp);
+
+    // 4. Opposing Assault Overwatch Cruisers (Clone Wars Venators with dorsal hangars / GCW Home One Cruisers)
+    const spawnOverwatchFleetShip = (
+      parent: THREE.Group,
+      modelKey: 'venator' | 'homeone' | 'arquitens' | 'nebulonb',
+      label: string,
+      scale: number,
+      x: number,
+      y: number,
+      z: number,
+      yaw: number,
+      eraLock: AssaultEra,
+      withObj: boolean,
+      ticketVal: number,
+    ) => {
+      const cg = new THREE.Group();
+      cg.position.set(x, y, z);
+      cg.rotation.y = yaw;
+      cg.scale.setScalar(scale);
+
+      const mdl = cloneFotgSafe(modelKey);
+      if (mdl) {
+        cg.add(mdl);
+        attachCapitalEngineGlows(mdl, modelKey, { color: 0x5ae2ff, lite: isMob, flareScale: 3.4 });
+        if (modelKey === 'venator') {
+          const hangar = buildVenatorDorsalHangar(isMob);
+          mdl.add(hangar.group);
+          this.venatorLaunchBays.push({
+            mapId: 'lucrehulk_dock',
+            era: 'clone_wars',
+            root: mdl,
+            points: hangar.launchPoints,
+            fieldMat: hangar.fieldMat,
+          });
+        }
+      } else {
+        const fb = new THREE.Mesh(new THREE.ConeGeometry(58, 250, 4).rotateX(Math.PI / 2), steelLight);
+        fb.scale.set(1, 0.25, 1);
+        cg.add(fb);
+      }
+
+      parent.add(cg);
+      cg.updateMatrixWorld(true);
+      this.lucrehulkDockOverwatchPos.push(new THREE.Vector3(x, y, z));
+      this.registerFittedShipColliders('lucrehulk_dock', cg, yaw, eraLock, modelKey === 'venator' ? 12 : 10);
+
+      if (withObj) {
+        const localBridge = modelKey === 'venator'
+          ? new THREE.Vector3(0, 46, -96)
+          : modelKey === 'homeone'
+            ? new THREE.Vector3(0, 32, -26)
+            : new THREE.Vector3(0, 14, -18);
+        const worldBridge = localBridge.applyMatrix4(cg.matrixWorld);
+        const objGrp = new THREE.Group();
+        objGrp.position.copy(worldBridge);
+        const objGlow = new THREE.MeshBasicMaterial({ color: 0x56ecff });
+        const beacon = new THREE.Mesh(new THREE.SphereGeometry(11, 10, 8), objGlow);
+        objGrp.add(beacon);
+        parent.add(objGrp);
+
+        this.createObjective(
+          'lucrehulk_dock',
+          `overwatch-${eraLock}-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+          `${label} Command Bridge`,
+          'alliance',
+          worldBridge,
+          36,
+          ticketVal >= 10 ? 380 : 240,
+          objGrp,
+          [beacon],
+          [objGlow],
+          undefined,
+          eraLock,
+          ticketVal,
+        );
+      }
+    };
+
+    const cwFleet = new THREE.Group();
+    cwFleet.name = 'lucrehulk-dock-fleet-cw';
+    this.lucrehulkDockCwGroup = cwFleet;
+    spawnOverwatchFleetShip(cwFleet, 'venator', 'Venator Vigilance', 1.85, -560, 250, 1180, Math.PI - 0.26, 'clone_wars', true, 10);
+    spawnOverwatchFleetShip(cwFleet, 'venator', 'Venator Steadfast', 1.85, 550, 485, 1210, Math.PI + 0.28, 'clone_wars', true, 10);
+    spawnOverwatchFleetShip(cwFleet, 'arquitens', 'Republic Arquitens Escort', 1.48, 20, 185, 1060, Math.PI, 'clone_wars', true, 5);
+    cwFleet.visible = this.era === 'clone_wars';
+    g.add(cwFleet);
+
+    const gcwFleet = new THREE.Group();
+    gcwFleet.name = 'lucrehulk-dock-fleet-gcw';
+    this.lucrehulkDockGcwGroup = gcwFleet;
+    spawnOverwatchFleetShip(gcwFleet, 'homeone', 'MC80 Home One', 1.85, -560, 250, 1180, Math.PI - 0.26, 'gcw', true, 10);
+    spawnOverwatchFleetShip(gcwFleet, 'homeone', 'MC80 Liberty', 1.85, 550, 485, 1210, Math.PI + 0.28, 'gcw', true, 10);
+    spawnOverwatchFleetShip(gcwFleet, 'nebulonb', 'Nebulon-B Redemption', 1.52, 20, 185, 1060, Math.PI, 'gcw', true, 5);
+    gcwFleet.visible = this.era === 'gcw';
+    g.add(gcwFleet);
+  }
+
+  private updateLucrehulkDock(dt: number): void {
+    if (this.lucrehulkDockSkyboxGroup) {
+      this.lucrehulkDockSkyboxGroup.position.copy(this.game.camera.position);
+    }
+
+    // Capital turbolaser volleys exchanged between the overwatch cruisers and the 3 docked Lucrehulks
+    this.lucrehulkDockBroadsideCD -= dt;
+    this.lucrehulkDockTurboAudioCD = Math.max(0, this.lucrehulkDockTurboAudioCD - dt);
+    if (this.lucrehulkDockBroadsideCD <= 0 && this.lucrehulkDockLucrehulkPos.length > 0 && this.lucrehulkDockOverwatchPos.length > 0) {
+      this.lucrehulkDockBroadsideCD = 0.08 + this.rnd() * 0.09;
+      const salvo = this.rnd() < 0.5 ? 3 : 2;
+      const playerPos = this.game.activeShip?.pos;
+      for (let s = 0; s < salvo; s++) {
+        const empireFiring = this.rnd() < 0.5;
+        const lPos = this.lucrehulkDockLucrehulkPos[Math.floor(this.rnd() * this.lucrehulkDockLucrehulkPos.length)];
+        const oPos = this.lucrehulkDockOverwatchPos[Math.floor(this.rnd() * this.lucrehulkDockOverwatchPos.length)];
+        const src = empireFiring ? lPos : oPos;
+        const dst = empireFiring ? oPos : lPos;
+        _v1.set(
+          src.x + (this.rnd() - 0.5) * 220,
+          src.y + (this.rnd() - 0.5) * 60,
+          src.z + (this.rnd() - 0.5) * 220,
+        );
+        _v2.set(
+          dst.x + (this.rnd() - 0.5) * 180,
+          dst.y + (this.rnd() - 0.5) * 55,
+          dst.z + (this.rnd() - 0.5) * 180,
+        ).sub(_v1);
+        const dist = _v2.length();
+        const spd = 620;
+        _v2.divideScalar(Math.max(1, dist)).multiplyScalar(spd);
+        const col =
+          this.era === 'clone_wars'
+            ? (empireFiring ? 0xff362a : 0x42ccff)
+            : (empireFiring ? 0x32ff68 : 0xff362c);
+        this.spawnVisualBolt(_v1, _v2, empireFiring ? 'empire' : 'alliance', true, 0, col, dist / spd, 34, 4.4);
+        if (this.lucrehulkDockTurboAudioCD <= 0 && playerPos && _v1.distanceToSquared(playerPos) < 620 * 620) {
+          this.lucrehulkDockTurboAudioCD = 0.34 + this.rnd() * 0.25;
+          this.extAudio.turbolaser?.(_v1);
+        }
+      }
+    }
+  }
+
+  // ==========================================================================
   // Player Flight Boundary, Wave-Skim Water FX, Snow Kick & Hull Collision
   // ==========================================================================
 
@@ -16631,7 +17350,7 @@ export class StarshipAssaultMode {
     const maxRadial =
       this.mapId === 'scarif'
         ? 3400
-        : this.mapId === 'death_star'
+        : this.mapId === 'death_star' || this.mapId === 'lucrehulk_dock'
           ? 2150
           : this.mapId === 'coruscant'
             ? 1850
@@ -16646,10 +17365,11 @@ export class StarshipAssaultMode {
         this.game.hud?.toast('Returning to combat zone', '#ffb060');
       }
     }
-    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'death_star' ? 920 : 680;
-    if (this.mapId === 'coruscant') {
-      if (py < -220) {
-        ship.pos.y = lerp(py, -215, Math.min(1, dt * 3));
+    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 1320 : this.mapId === 'death_star' ? 920 : 680;
+    if (this.mapId === 'coruscant' || this.mapId === 'lucrehulk_dock') {
+      const minFloorY = this.mapId === 'lucrehulk_dock' ? -260 : -220;
+      if (py < minFloorY) {
+        ship.pos.y = lerp(py, minFloorY + 5, Math.min(1, dt * 3));
       } else if (py > maxAlt) {
         ship.pos.y = lerp(py, maxAlt - 5, Math.min(1, dt * 3));
       }
@@ -16982,6 +17702,25 @@ export class StarshipAssaultMode {
           ...[3, 4, 5, 6].map((i): FighterSpec => ({ variant: asShipVariant('nantex'), name: `Petranaki Nantex ${i}`, role: 'fighter', hp: 40, spd: 150, turn: 3.7 })),
         ];
       }
+    } else if (this.mapId === 'lucrehulk_dock' && this.era === 'clone_wars') {
+      // Orbital Ring-Dock: Lucrehulk canon Clone Wars orbital squadrons (ARC-170, V-19, V-Wing, Z-95 vs Vulture, Tri-Fighter, Hyena, CIS Shuttle)
+      FLIGHT.vwing = { hp: 38, spd: 142, turn: 3.45 };
+      FLIGHT.z95 = { hp: 48, spd: 128, turn: 3.05 };
+      allianceSpecs = [
+        ...wing('arc170', 'fighter', 'Squad Seven ARC-170', 'Odd Ball ARC-170', '212th ARC-170'),
+        ...wing('v19', 'fighter', 'Blue Leader V-19', 'Blue Two V-19', 'Blue Three V-19'),
+        ...wing('vwing', 'fighter', 'Nimbus V-Wing', 'Vanguard V-Wing', 'Red V-Wing', 'Blade V-Wing'),
+        ...wing('z95', 'fighter', 'Wolfpack Z-95', 'Red Z-95 Headhunter', 'Blue Z-95 Headhunter', 'Gold Z-95 Headhunter'),
+        ...wing('arc170', 'bomber', 'Shadow ARC-170', 'Hammer ARC-170', 'Valkyrie ARC-170', 'Trident ARC-170'),
+      ];
+      empireSpecs = [
+        ...[0, 1, 2].map((i): FighterSpec => ({ variant: asShipVariant('vulture'), name: `Dock Vulture Droid ${i + 1}`, role: 'fighter', hp: 36, spd: 136, turn: 3.35 })),
+        ...[0, 1, 2].map((i): FighterSpec => ({ variant: asShipVariant('tridroid'), name: `Droid Tri-Fighter ${i + 1}`, role: 'fighter', hp: 40, spd: 146, turn: 3.55 })),
+        ...[0, 1, 2, 3].map((i): FighterSpec => ({ variant: asShipVariant('hyena'), name: `CIS Hyena Bomber ${i + 1}`, role: 'bomber', hp: 64, spd: 112, turn: 2.65 })),
+        ...[3, 4, 5, 6].map((i): FighterSpec => ({ variant: asShipVariant('vulture'), name: `Swarm Vulture ${i}`, role: 'fighter', hp: 36, spd: 138, turn: 3.4 })),
+        ...[3, 4].map((i): FighterSpec => ({ variant: asShipVariant('tridroid'), name: `Apex Tri-Fighter ${i}`, role: 'fighter', hp: 42, spd: 148, turn: 3.6 })),
+        ...[0, 1].map((i): FighterSpec => ({ variant: asShipVariant('cis_shuttle'), name: `CIS Sheathipede Shuttle ${i + 1}`, role: 'bomber', hp: 82, spd: 96, turn: 2.15 })),
+      ];
     }
 
     this.squads = [];
@@ -17388,7 +18127,7 @@ export class StarshipAssaultMode {
 
   private desiredSquadronPerSide(): number {
     const basePerSide =
-      this.mapId === 'coruscant' || this.mapId === 'scarif'
+      this.mapId === 'coruscant' || this.mapId === 'scarif' || this.mapId === 'lucrehulk_dock'
         ? FIGHTER_POOL_SIZE / 2
         : PLANETARY_ACTIVE_FIGHTERS / 2;
     if (this.game.isMobileGraphics) return 6; // 6 vs 6 (12 fighters) in Rogue Squadron Mobile mode
@@ -17457,6 +18196,7 @@ export class StarshipAssaultMode {
 
   private safeMinY(x: number, z: number): number {
     if (this.mapId === 'coruscant') return -120;
+    if (this.mapId === 'lucrehulk_dock') return -180;
     if (this.mapId === 'cloud_city') return 26;
     if (this.mapId === 'kamino') return Math.max(40, kaminoWaveHeight(x, z, this.elapsed) + 22);
     if (this.mapId === 'scarif') {
@@ -17485,7 +18225,7 @@ export class StarshipAssaultMode {
     }
 
     const highOrbitScarif = this.mapId === 'scarif' && f.pos.y > 1650;
-    const inSpace = this.mapId === 'coruscant' || this.mapId === 'cloud_city' || highOrbitScarif;
+    const inSpace = this.mapId === 'coruscant' || this.mapId === 'cloud_city' || this.mapId === 'lucrehulk_dock' || highOrbitScarif;
 
     let floorAt: ((x: number, z: number) => number) | undefined;
     let waterAt: ((x: number, z: number) => number | null) | undefined;
@@ -17635,6 +18375,14 @@ export class StarshipAssaultMode {
       const targetZ = f.pos.z < 0 ? 360 + this.rnd() * 520 : -360 - this.rnd() * 520;
       out.set((this.rnd() - 0.5) * 1450, 95 + this.rnd() * 380, targetZ);
       this.sanitizePointOutsideColliders(out, 68);
+      return;
+    }
+    if (this.mapId === 'lucrehulk_dock') {
+      const ang = this.rnd() * Math.PI * 2;
+      const rad = 280 + this.rnd() * 980;
+      const tierY = 45 + this.rnd() * 680;
+      out.set(Math.cos(ang) * rad, tierY, Math.sin(ang) * rad);
+      this.sanitizePointOutsideColliders(out, 78);
       return;
     }
     if (this.mapId === 'scarif') {
@@ -17920,25 +18668,56 @@ export class StarshipAssaultMode {
       const f = this.fighters[best[n]];
       f.escortSlot = n;
       f.escortT = ESCORT_HOLD_SEC + n * 0.5;
+      f.escortRoll = 0;
+      f.escortTargetPos = undefined;
+      f.escortSmoothedFwd = undefined;
       this.updateEscort(f, 0);
     }
   }
 
-  /** Wing positions around the player. Kept level with the cockpit so they stay inside the chase-camera frame. */
-  private escortOffset(f: AssaultAIFighter, ship: Ship, inTunnel: boolean, out: THREE.Vector3): THREE.Vector3 {
-    const r = (CANON_SHIP_HIT_RADIUS[ship.variant] ?? 6.2) + f.radius;
-    const lat = inTunnel ? clamp(r * 0.82, 8.5, 12.5) : Math.max(15, r * 1.25);
-    switch (f.escortSlot) {
-      case 0:
-        return out.set(-lat, 0.8, inTunnel ? 3.5 : 5);
-      case 1:
-        return out.set(lat, 0.8, inTunnel ? 3.5 : 5);
+  private escortWingHalfSpan(v: ShipVariant): number {
+    switch (v) {
+      case 'arc170': return 13.5;
+      case 'yt1300': return 14.5;
+      case 'uwing': return 12.0;
+      case 'laat': return 11.5;
+      case 'lambda': return 11.5;
+      case 'bwing': return 10.5;
+      case 'ywing': return 10.0;
+      case 'starfighter': return 9.5;
+      case 'tie_bomber':
+      case 'tie_defender': return 8.5;
       default:
-        return inTunnel ? out.set(0, 5.6, 17) : out.set(-lat * 1.75, 3.5, 20);
+        return Math.max(6.8, (CANON_SHIP_HIT_RADIUS[v] ?? 6.2) * 1.15);
     }
   }
 
-  /** Fly one arrival wingman. Returns false once it has been released to the normal squadron AI. */
+  /** Wingspan-aware formation positions around the player so wide craft (ARC-170) never touch wingtips. */
+  private escortOffset(f: AssaultAIFighter, ship: Ship, inTunnel: boolean, out: THREE.Vector3): THREE.Vector3 {
+    const minSpan = this.escortWingHalfSpan(ship.variant) + this.escortWingHalfSpan(f.variant);
+    if (inTunnel) {
+      const latT = clamp(minSpan * 0.56, 10.5, 13.2);
+      switch (f.escortSlot) {
+        case 0:
+          return out.set(-latT, 2.6, 13.0);
+        case 1:
+          return out.set(latT, -2.2, 18.0);
+        default:
+          return out.set(-3.5, 6.0, 25.0);
+      }
+    }
+    const lat = Math.max(22, minSpan * 1.38);
+    switch (f.escortSlot) {
+      case 0:
+        return out.set(-lat, 1.8, 5.5);
+      case 1:
+        return out.set(lat, -1.0, 9.5);
+      default:
+        return out.set(-lat * 1.55, 5.0, 19.0);
+    }
+  }
+
+  /** Fly one arrival wingman with independent pilot reaction lag & turn-induced bank. */
   private updateEscort(f: AssaultAIFighter, dt: number): boolean {
     const ship = this.game.activeShip;
     const hs = this.game.hyperspace;
@@ -17952,15 +18731,18 @@ export class StarshipAssaultMode {
     if (inTunnel && hs) {
       // The assault map is masked inside the tunnel, so wingmen ride in the tunnel's own ship-locked group
       if (f.group.parent !== hs.group) hs.group.add(f.group);
-      const sway = this.elapsed * 2.3 + f.escortSlot * 2.1;
-      _v5.y += Math.sin(sway) * 0.28;
-      _v5.x += Math.cos(sway * 0.7) * 0.22;
+      const sway = this.elapsed * (1.75 + f.escortSlot * 0.28) + f.escortSlot * 2.3;
+      _v5.y += Math.sin(sway) * 0.36;
+      _v5.x += Math.cos(sway * 0.72) * 0.28;
       f.group.position.copy(_v5);
-      f.group.quaternion.setFromAxisAngle(_fwdAxis, Math.sin(sway * 0.8) * 0.06);
+      f.group.quaternion.setFromAxisAngle(_fwdAxis, Math.sin(sway * 0.55) * 0.085);
       f.pos.copy(_v5).applyQuaternion(ship.q).add(ship.pos);
       f.quat.copy(ship.q);
       f.speed = ship.speed;
       f.vel.set(0, 0, 1).applyQuaternion(f.quat).multiplyScalar(f.speed);
+      f.escortTargetPos?.copy(f.pos);
+      f.escortSmoothedFwd?.set(0, 0, 1).applyQuaternion(ship.q);
+      f.escortRoll = 0;
       f.streak.setVisible(false);
       for (const p of f.built.plumes) {
         p.visible = true;
@@ -17975,20 +18757,70 @@ export class StarshipAssaultMode {
       f.streak.setVisible(!this.game.isMobileGraphics);
     }
     f.escortT -= dt;
-    const shipFwd = _v6.set(0, 0, 1).applyQuaternion(ship.q);
+    const shipFwd = _v6.set(0, 0, 1).applyQuaternion(ship.q).normalize();
+    // Transform local station into world space and add gentle independent pilot weave
     _v5.applyQuaternion(ship.q).add(ship.pos);
-    _v3.set(0, 0, 1).applyQuaternion(f.quat);
-    const strayed = _v3.dot(shipFwd) < 0.35 || f.pos.distanceToSquared(_v5) > 130 * 130;
+    const driftT = this.elapsed;
+    _v5.x += Math.sin(driftT * (0.75 + f.escortSlot * 0.21) + f.escortSlot * 2.4) * 3.2;
+    _v5.y += Math.cos(driftT * (0.62 + f.escortSlot * 0.17) + f.escortSlot) * 1.8;
+
+    if (!f.escortTargetPos) f.escortTargetPos = f.pos.clone();
+    if (!f.escortSmoothedFwd) f.escortSmoothedFwd = shipFwd.clone();
+
+    _v3.set(0, 0, 1).applyQuaternion(f.quat).normalize();
+    const strayed = _v3.dot(shipFwd) < 0.15 || f.pos.distanceToSquared(_v5) > 195 * 195;
     if (f.escortT <= 0 || strayed || (f.escortT < ESCORT_HOLD_SEC - 2.5 && this.hostileWithin(f, 210))) {
       this.releaseEscort(f);
       return false;
     }
-    // Carry the player's motion, then close the remaining gap smoothly so the V never jitters
-    f.pos.addScaledVector(shipFwd, ship.speed * dt).lerp(_v5, 1 - Math.exp(-4.5 * dt));
-    f.pos.y = Math.max(f.pos.y, this.safeMinY(f.pos.x, f.pos.z) - 14);
-    f.quat.slerp(ship.q, 1 - Math.exp(-4.2 * dt));
-    f.speed = ship.speed;
-    _v3.set(0, 0, 1).applyQuaternion(f.quat);
+
+    if (dt > 0) {
+      // Human-like pilot reaction lag (~0.45-0.65s) instead of 1:1 mirrored ship attitude
+      const reactRate = 1.45 + (f.escortSlot % 3) * 0.22;
+      f.escortTargetPos.lerp(_v5, 1 - Math.exp(-reactRate * dt));
+      f.escortSmoothedFwd.lerp(shipFwd, 1 - Math.exp(-1.25 * dt)).normalize();
+
+      // Lead-pursuit toward delayed formation station
+      _v2.copy(f.escortTargetPos).addScaledVector(f.escortSmoothedFwd, 38).sub(f.pos);
+      if (_v2.lengthSq() > 1e-4) _v2.normalize();
+      else _v2.copy(f.escortSmoothedFwd);
+
+      // Delayed throttle response to catch up or ease back
+      const alongErr = _v4.copy(f.escortTargetPos).sub(f.pos).dot(f.escortSmoothedFwd);
+      const desiredSpd = clamp(ship.speed + clamp(alongErr * 0.85, -24, 34), 62, 168);
+      f.speed = lerp(f.speed, desiredSpd, 1 - Math.exp(-1.9 * dt));
+
+      // Natural turn-induced roll bank + only subtle ~25% delayed echo of player bank
+      const turnBankSign = _wB.crossVectors(_v3, _v2).dot(_upAxis);
+      _wC.set(0, 1, 0).applyQuaternion(ship.q);
+      _wD.crossVectors(_upAxis, shipFwd);
+      const playerRoll = _wD.lengthSq() > 1e-4 ? Math.atan2(_wC.dot(_wD.normalize()), _wC.y) : 0;
+      const targetBank = clamp(-turnBankSign * 2.4 + playerRoll * 0.25, -0.88, 0.88);
+      f.escortRoll = lerp(f.escortRoll ?? 0, targetBank, 1 - Math.exp(-2.0 * dt));
+
+      // Build banked orientation along wingman's own turn curve and slerp lazily
+      _wD.crossVectors(_v2, _upAxis);
+      if (_wD.lengthSq() < 1e-4) _wD.set(1, 0, 0);
+      else _wD.normalize();
+      _wC.crossVectors(_wD, _v2).normalize(); // upright ortho up
+      _wB.copy(_wC).multiplyScalar(Math.cos(f.escortRoll)).addScaledVector(_wD, -Math.sin(f.escortRoll)).normalize();
+      _m4.makeBasis(_wD.crossVectors(_wB, _v2).normalize(), _wB, _v2);
+      _q1.setFromRotationMatrix(_m4);
+      f.quat.slerp(_q1, 1 - Math.exp(-2.1 * dt));
+
+      // Fly along wingman's own nose + soft station-keeping catchup
+      _v3.set(0, 0, 1).applyQuaternion(f.quat).normalize();
+      f.pos.addScaledVector(_v3, f.speed * dt);
+      f.pos.lerp(f.escortTargetPos, 1 - Math.exp(-0.9 * dt));
+      f.pos.y = Math.max(f.pos.y, this.safeMinY(f.pos.x, f.pos.z) - 14);
+    } else {
+      f.pos.copy(_v5);
+      f.quat.copy(ship.q);
+      f.speed = ship.speed;
+      f.escortTargetPos.copy(_v5);
+      _v3.set(0, 0, 1).applyQuaternion(f.quat);
+    }
+
     f.vel.copy(_v3).multiplyScalar(f.speed);
     f.group.position.copy(f.pos);
     f.group.quaternion.copy(f.quat);
@@ -18251,22 +19083,26 @@ export class StarshipAssaultMode {
       const arenaR =
         this.mapId === 'scarif'
           ? 2450
-          : this.mapId === 'coruscant'
-            ? 1880
-            : this.mapId === 'death_star'
-              ? 1840
-              : this.mapId === 'cloud_city'
-                ? 1180
-                : 1050;
+          : this.mapId === 'lucrehulk_dock'
+            ? 2050
+            : this.mapId === 'coruscant'
+              ? 1880
+              : this.mapId === 'death_star'
+                ? 1840
+                : this.mapId === 'cloud_city'
+                  ? 1180
+                  : 1050;
       const radSq = f.pos.x * f.pos.x + f.pos.z * f.pos.z;
       if (radSq > arenaR * arenaR) {
         const pull = clamp((Math.sqrt(radSq) - arenaR) / 180, 0, 1.8);
         const returnY =
           this.mapId === 'scarif' && (this.scarifShieldActive || f.pos.y > 1350)
             ? 2580
-            : this.mapId === 'coruscant'
-              ? 220
-              : 140;
+            : this.mapId === 'lucrehulk_dock'
+              ? 340
+              : this.mapId === 'coruscant'
+                ? 220
+                : 140;
         _v5.set(-f.pos.x, returnY - f.pos.y, -f.pos.z).normalize();
         _v2.addScaledVector(_v5, pull * 2.1);
       }

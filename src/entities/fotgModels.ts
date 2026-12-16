@@ -55,6 +55,7 @@ export type FotgModelKey =
   | 'arquitens'
   | 'nebulonb'
   | 'dreadnaught'
+  | 'lucrehulk'
   | 'shield_gate'
   | 'hyperspace_tunnel'
   | 'debris01'
@@ -113,6 +114,7 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   arquitens: 'arquitens.glb',
   nebulonb: 'nebulon-b.glb',
   dreadnaught: 'dreadnaught.glb',
+  lucrehulk: 'lucrehulk.glb',
   shield_gate: 'shield-gate.glb',
   hyperspace_tunnel: 'hyperspace-tunnel.glb',
   debris01: 'debris01.glb',
@@ -2023,7 +2025,7 @@ export async function loadFotgAssets(
         // Split ARC-170 dorsal aft twin-barrel laser turret into 2-axis aiming mount pointing horizontally aft (-Z)
         splitArc170TailTurret(root);
       }
-      const isCap = key === 'isd' || key === 'interdictor' || key === 'homeone' || key === 'mc40' || key === 'venator' || key === 'dreadnaught' || key === 'nebulonb' || key === 'arquitens' || key === 'gr75' || key === 'shield_gate';
+      const isCap = key === 'isd' || key === 'interdictor' || key === 'homeone' || key === 'mc40' || key === 'venator' || key === 'dreadnaught' || key === 'lucrehulk' || key === 'nebulonb' || key === 'arquitens' || key === 'gr75' || key === 'shield_gate';
       const isWalker = key === 'atat' || key === 'atst';
       const isTunnel = key === 'hyperspace_tunnel';
 
@@ -3005,7 +3007,8 @@ export function populateOpenGalaxyHangarScene(
       hall.position.set(ox, oy, oz + 12.0);
       hall.scale.set(0.98, 1.08, 0.76);
     } else {
-      hall.position.set(ox, oy - 0.05, oz + 8.0);
+      // imperial_hangar.glb internal flight-deck floor plane sits at raw_y = +0.65 (+0.377 m at 0.58 scale)
+      hall.position.set(ox, oy - 0.65 * 0.58, oz + 8.0);
       hall.scale.set(0.92, 0.58, 0.82);
     }
     hangarGroup.add(hall);
@@ -3438,10 +3441,6 @@ function buildCisDroidOpticCockpit(variant: 'tridroid' | 'vulture' | 'hyena'): T
   visorMesh.position.set(0, 0, 0.60);
   visorMesh.frustumCulled = false;
   root.add(visorMesh);
-
-  const opticGlow = new THREE.PointLight(0xff4428, 0.30, 3.8, 0);
-  opticGlow.position.set(0, 0.12, 0.32);
-  root.add(opticGlow);
   return root;
 }
 
@@ -3953,9 +3952,7 @@ function buildLaatGunshipCockpit(): THREE.Group | null {
   );
   holoScreen.position.set(0, -0.24, 0.41);
   holoScreen.rotation.x = -0.32;
-  const dashFill = new THREE.PointLight(0x88f0b0, 0.34, 3.6, 0);
-  dashFill.position.set(0, 0.12, 0.10);
-  root.add(dash, visorLip, holoScreen, dashFill);
+  root.add(dash, visorLip, holoScreen);
 
   augmentStarfighterCockpitForVR(root, 'laat');
   return root;
@@ -4023,12 +4020,6 @@ export async function loadFotgCockpit(variant: ShipVariant): Promise<THREE.Group
             }
           }
         });
-        // Smooth decay=0 interior instrument fill so gauges & struts read clearly without 1/r^2 HDR specular hotspots
-        const dashLight = new THREE.PointLight(0xa8dcff, 0.36, 4.5, 0);
-        dashLight.position.set(0, 0.18, -0.08);
-        const rimLight = new THREE.PointLight(0xdce8ff, 0.24, 4.5, 0);
-        rimLight.position.set(0, 0.25, -0.35);
-        root.add(dashLight, rimLight);
         if (variant === 'awing') {
           attachAWingCockpitCanopy(root);
         }

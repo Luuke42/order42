@@ -16,7 +16,8 @@ export type BattlefrontDestId =
   | 'geonosis'
   | 'tatooine'
   | 'malastare'
-  | 'cloud_city';
+  | 'cloud_city'
+  | 'lucrehulk_dock';
 
 interface DestSpec {
   id: BattlefrontDestId;
@@ -47,6 +48,7 @@ const PLANET_REL_PATHS: Record<BattlefrontDestId, string> = {
   tatooine: 'assets/maps/tatooine.jpg',
   malastare: 'assets/maps/malastare.jpg',
   cloud_city: 'assets/maps/cloud_city.jpg',
+  lucrehulk_dock: 'assets/cards/map_lucrehulk_dock.jpg',
 };
 
 export function getGalaxyImageUrl(): string {
@@ -239,6 +241,19 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     py: 0.05,
     accent: '#46f0b0',
     planetHue: ['#0e2a24', '#1d6e58', '#68f2c2'],
+  },
+  lucrehulk_dock: {
+    id: 'lucrehulk_dock',
+    planet: 'ORBITAL RING-DOCK',
+    region: 'MID RIM / LOW PLANET ORBIT',
+    location: 'SPACE ELEVATOR TIERS / 3 DOCKED LUCREHULKS',
+    coords: 'GRID P-09 / RING STATION 03',
+    gx: 0.67,
+    gy: 0.45,
+    px: 0.04,
+    py: 0.06,
+    accent: '#78d8ff',
+    planetHue: ['#12263c', '#2a5a7e', '#d8a866'],
   },
 };
 
@@ -752,6 +767,33 @@ export class BattlefrontLoader {
       ctx.stroke();
       for (const [tx, ty] of [[-0.46, -0.32], [0.46, -0.32], [-0.46, 0.28], [0.46, 0.28]]) {
         ctx.strokeRect(tx * S - 10, ty * S - 10, 20, 20);
+      }
+    } else if (spec.id === 'lucrehulk_dock') {
+      // Central Space Elevator column + 3 staggered docking rings + 3 radially berthed Lucrehulk ring-battleships
+      ctx.beginPath();
+      ctx.arc(0, 0, S * 0.14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      for (const rr of [S * 0.34, S * 0.54]) {
+        ctx.beginPath();
+        ctx.arc(0, 0, rr, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      for (let i = 0; i < 3; i++) {
+        const a = -Math.PI * 0.5 + (i * Math.PI * 2) / 3;
+        const lx = Math.cos(a) * S * 0.72;
+        const ly = Math.sin(a) * S * 0.72;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * S * 0.14, Math.sin(a) * S * 0.14);
+        ctx.lineTo(Math.cos(a) * S * 0.54, Math.sin(a) * S * 0.54);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(lx, ly, S * 0.18, a + 0.45, a + Math.PI * 2 - 0.45);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(lx, ly, S * 0.06, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
       }
     } else if (spec.id === 'nonnah') {
       // Winding Barkhesh canyon walls + downed CR90 Nonnah + 4-vehicle Rebel convoy route to GR-75 pad

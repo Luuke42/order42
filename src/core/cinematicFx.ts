@@ -17,6 +17,7 @@ export type EnvPreset =
   | 'kamino'
   | 'cloud_city'
   | 'geonosis'
+  | 'lucrehulk_dock'
   | 'sullust';
 
 /**
@@ -1053,6 +1054,25 @@ export class CinematicFX {
         }
       }
       this.drawHotSpot(g, 360 * sx, 176 * sy, 114 * sx, 'rgba(248,208,146,0.50)', 'rgba(198,142,82,0)');
+    } else if (preset === 'lucrehulk_dock') {
+      // Orbital Ring-Dock: Lucrehulk IBL: deep vacuum zenith + blazing white orbital sun + blue-ochre curved planet horizon bounce
+      grad.addColorStop(0.0, '#050a14');
+      grad.addColorStop(0.34, '#0c1a30');
+      grad.addColorStop(0.48, '#1a3c66');
+      grad.addColorStop(0.515, '#52b8ff');
+      grad.addColorStop(0.565, '#9edcff');
+      grad.addColorStop(0.70, '#446888');
+      grad.addColorStop(0.84, '#6e5838');
+      grad.addColorStop(1.0, '#1c1812');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+      this.drawHotSpot(g, 386 * sx, 64 * sy, 62 * sx, 'rgba(255,252,244,1)', 'rgba(156,216,255,0)');
+      this.drawHotSpot(g, 130 * sx, 76 * sy, 84 * sx, 'rgba(148,210,255,0.44)', 'rgba(42,84,142,0)');
+      this.drawHotSpot(g, 256 * sx, 154 * sy, 178 * sx, 'rgba(128,214,255,0.88)', 'rgba(28,88,162,0)');
+      this.drawHotSpot(g, 180 * sx, 192 * sy, 128 * sx, 'rgba(224,174,108,0.62)', 'rgba(136,96,48,0)');
+      if (hiRes) {
+        this.drawHotSpot(g, 386 * sx, 64 * sy, 18 * sx, 'rgba(255,255,255,1)', 'rgba(255,255,255,0)');
+      }
     } else if (preset === 'coruscant') {
       // Revenge of the Sith / Battlefront II orbital Coruscant IBL:
       // Deep starlit zenith + blazing orbital sun + sapphire Rayleigh atmospheric limb + warm golden ecumenopolis ring bounce!

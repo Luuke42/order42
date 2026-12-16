@@ -2575,6 +2575,17 @@ export class Audio {
     this.noise(this.crackleBuf, 2600, 1800, 3.2, 0.08, 0.055, undefined, 'bandpass', 0.002);
   }
 
+  /** Urgent Podracer turbine overheat warning beep / cockpit klaxon escalating before 100% meltdown. */
+  podOverheatWarning(urgency: number) {
+    if (!this.ctx || !this.gate('podOverheat', 0.11)) return;
+    const u = Math.max(0, Math.min(1, urgency));
+    const f1 = 880 + u * 440;
+    const f2 = 660 + u * 310;
+    const gain = 0.11 + u * 0.09;
+    this.tone('sawtooth', f1, f1 * 1.03, gain * 0.65, 0.068, undefined, 0.003);
+    this.tone('square', f2, f2 * 0.96, gain * 0.45, 0.064, undefined, 0.003, 0.065);
+  }
+
   speedForce(intensity: number) {
     if (!this.ctx || !this.flashGain || !this.flashOscGain) return;
     const t = this.ctx.currentTime;

@@ -197,6 +197,12 @@ export class Game {
   private showcaseAutoSpin = true;
   private showcaseAutoResumeT = 0;
 
+  // Persistent scene-level cockpit lights (kept always visible with intensity=0 when inactive so toggling Cockpit view never changes NUM_POINT_LIGHTS or triggers WebGL2 shader recompiles)
+  private cockpitDashLight = new THREE.PointLight(0xa8dcff, 0, 4.5, 0);
+  private cockpitRimLight = new THREE.PointLight(0xdce8ff, 0, 4.5, 0);
+  private cockpitMuzzleLight = new THREE.PointLight(0xffffff, 0, 5.2, 1.5);
+  private _ckLightTmp = new THREE.Vector3();
+
   constructor(canvas: HTMLCanvasElement, prebuiltTerrain?: Terrain, sharedAudio?: Audio) {
     this.audio = sharedAudio ?? new Audio();
     this.input = new Input(canvas);
@@ -230,6 +236,7 @@ export class Game {
     this.terrain = prebuiltTerrain ?? new Terrain();
     this.phys = new Physics(this.terrain);
     this.world = new WorldBuilder(this.scene, this.phys, this.terrain, this.input.isMobile).build();
+    this.scene.add(this.cockpitDashLight, this.cockpitRimLight, this.cockpitMuzzleLight);
     // Snapshot Meridian Isle surface meshes so Map 2 (Order 66) can hide/restore the island cleanly
     this.islandObjects = this.scene.children.filter(
       (c) => c !== this.world.sun && c !== this.world.sun.target && c !== this.world.hemi && c !== this.world.sky,
@@ -551,7 +558,7 @@ export class Game {
     // Tighten far clip plane in Mobile mode on ground/planetary maps for better depth precision & early frustum culling
     const deepSpace = !!(
       this.coruscantCity?.active ||
-      (this.assault?.active && (this.assault.mapId === 'coruscant' || this.assault.mapId === 'death_star' || this.assault.mapId === 'scarif' || this.assault.mapId === 'cloud_city')) ||
+      (this.assault?.active && (this.assault.mapId === 'coruscant' || this.assault.mapId === 'death_star' || this.assault.mapId === 'scarif' || this.assault.mapId === 'cloud_city' || this.assault.mapId === 'lucrehulk_dock')) ||
       (!this.assault?.active && !this.nonnah?.active && !this.podrace?.active && !this.order66?.active && this.space?.group?.visible)
     );
     const wantFar = this.perfTier === 0 && !deepSpace ? 7500 : 38000;
@@ -887,8 +894,8 @@ export class Game {
     this.crashes.clear();
     this.hud.toggleMap(false);
     this.nonnah.enter(variant);
-    this.cinematic.setEnvPreset('default');
-    this.cinematic.setBloom(true, 0.24, 0.36, 1.18);
+    this.cinematic.setEnvPreset('scarif');
+    this.cinematic.setBloom(true, 0.22, 0.38, 1.32);
     this.applyPerfTier();
     this.research.log('nonnah_start', { variant });
   }
@@ -1012,7 +1019,7 @@ export class Game {
     // Battlefront 2015 selective HDR bloom (high threshold so sunlit armor <= 1.0 stays crisp while HDR turbines/lasers > 1.8 bloom!)
     const qBloom = this.isQualityGraphics;
     const bloomStrength =
-      mapId === 'coruscant' ? (qBloom ? 0.24 : 0.44) :
+      mapId === 'coruscant' || mapId === 'lucrehulk_dock' ? (qBloom ? 0.24 : 0.44) :
       mapId === 'kamino' ? (qBloom ? 0.24 : 0.42) :
       mapId === 'death_star' ? (qBloom ? 0.22 : 0.28) :
       mapId === 'hoth' ? (qBloom ? 0.18 : 0.22) :
@@ -2152,6 +2159,11 @@ export class Game {
     if (this.assault?.active) {
       this.activeShip?.prepareViewportVisibility(this.shipCamMode === 'cockpit');
       this.assault.p2Ship?.prepareViewportVisibility(false);
+      if (this.shipCamMode === 'cockpit' && this.activeShip?.cockpitRoot) {
+        this.syncCockpitLights(true, this.activeShip.cockpitRoot, this.activeShip.variant, this.activeShip.spec.laserColor, this.activeShip.getCockpitMuzzleFlashIntensity());
+      } else {
+        this.syncCockpitLights(false);
+      }
     } else if (this.podrace?.active) {
       if (this.activeHover instanceof Podracer) {
         this.activeHover.setFirstPersonMode(this.podCamMode === 'cockpit');
@@ -2168,6 +2180,11 @@ export class Game {
     if (this.assault?.active) {
       this.activeShip?.prepareViewportVisibility(false);
       this.assault.p2Ship?.prepareViewportVisibility(this.p2CamMode === 'cockpit');
+      if (this.p2CamMode === 'cockpit' && this.assault.p2Ship?.cockpitRoot) {
+        this.syncCockpitLights(true, this.assault.p2Ship.cockpitRoot, this.assault.p2Ship.variant, this.assault.p2Ship.spec.laserColor, this.assault.p2Ship.getCockpitMuzzleFlashIntensity());
+      } else {
+        this.syncCockpitLights(false);
+      }
     } else if (this.podrace?.active) {
       if (this.activeHover instanceof Podracer) {
         this.activeHover.setFirstPersonMode(false);
@@ -2209,6 +2226,7 @@ export class Game {
     const p = this.player, inp = this.input;
     const inHangarLock = !!(
       this.coruscantCity?.active ||
+      this.nonnah?.isCutsceneActive() ||
       this.sullust?.inHangar ||
       this.sullust?.isLaunchingFromHangar ||
       this.jediStarfighter?.inHangar ||
@@ -2288,7 +2306,49 @@ export class Game {
     }
   }
 
+  public syncCockpitLights(
+    active: boolean,
+    cockpitRoot?: THREE.Object3D | null,
+    variant?: ShipVariant,
+    laserColor?: number,
+    muzzleIntensity = 0,
+  ): void {
+    if (!active || !cockpitRoot) {
+      this.cockpitDashLight.intensity = 0;
+      this.cockpitRimLight.intensity = 0;
+      this.cockpitMuzzleLight.intensity = 0;
+      return;
+    }
+    cockpitRoot.updateMatrixWorld(true);
+    if (variant === 'tridroid' || variant === 'vulture' || variant === 'hyena') {
+      this.cockpitDashLight.color.setHex(0xff4428);
+      this.cockpitDashLight.distance = 3.8;
+      this.cockpitDashLight.intensity = 0.30;
+      this.cockpitDashLight.position.copy(cockpitRoot.localToWorld(this._ckLightTmp.set(0, 0.12, 0.32)));
+      this.cockpitRimLight.intensity = 0;
+    } else if (variant === 'laat') {
+      this.cockpitDashLight.color.setHex(0x88f0b0);
+      this.cockpitDashLight.distance = 3.6;
+      this.cockpitDashLight.intensity = 0.34;
+      this.cockpitDashLight.position.copy(cockpitRoot.localToWorld(this._ckLightTmp.set(0, 0.12, 0.10)));
+      this.cockpitRimLight.intensity = 0;
+    } else {
+      this.cockpitDashLight.color.setHex(0xa8dcff);
+      this.cockpitDashLight.distance = 4.5;
+      this.cockpitDashLight.intensity = 0.36;
+      this.cockpitDashLight.position.copy(cockpitRoot.localToWorld(this._ckLightTmp.set(0, 0.18, -0.08)));
+      this.cockpitRimLight.color.setHex(0xdce8ff);
+      this.cockpitRimLight.distance = 4.5;
+      this.cockpitRimLight.intensity = 0.24;
+      this.cockpitRimLight.position.copy(cockpitRoot.localToWorld(this._ckLightTmp.set(0, 0.25, -0.35)));
+    }
+    this.cockpitMuzzleLight.color.setHex(laserColor ?? 0xffffff);
+    this.cockpitMuzzleLight.intensity = muzzleIntensity;
+    this.cockpitMuzzleLight.position.copy(cockpitRoot.localToWorld(this._ckLightTmp.set(0, 0.35, 1.65)));
+  }
+
   private visuals(dt: number) {
+    this.syncCockpitLights(false);
     if (this.coruscantCity?.active) {
       this.player.avatar.setVisible(false);
       this.audio.listener.copy(this.camera.position);
@@ -2359,6 +2419,7 @@ export class Game {
       }
       case 'ship':
         av.setVisible(false);
+        if (this.nonnah?.isCutsceneActive()) break;
         if (this.vr?.isActive()) {
           this.ship.updateCameraFor(dt || 1 / 60, this.cam, 'cockpit', true);
         } else {

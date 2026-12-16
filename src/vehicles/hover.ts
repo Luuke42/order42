@@ -42,6 +42,7 @@ export interface HoverCraft {
     bestSplits: number[];
   };
   reset(x: number, z: number, yaw: number): void;
+  launchJump?(impulseVy: number, lift?: number): void;
   pre(): void;
   fixed(h: number): void;
   syncVisual(dt: number): void;
@@ -224,6 +225,13 @@ abstract class HoverBase implements HoverCraft {
     this.tilt = 0;
     this.chassis.visible = true;
     this.syncVisual(0);
+  }
+
+  /** Apply an upward canyon launch ramp impulse cleanly from external track modes. */
+  launchJump(impulseVy: number, lift = 0.45): void {
+    this.vy = Math.max(this.vy, impulseVy);
+    this.airborne = true;
+    this.pos.y += lift;
   }
 
   pre(): void {
@@ -1662,7 +1670,10 @@ export class Podracer extends HoverBase {
   private readonly podGroup = new THREE.Group();
   private readonly sidePodsGroup = new THREE.Group();
   private readonly nacelles: [TurbineNacelle, TurbineNacelle];
-  private readonly cables: [THREE.Group, THREE.Group];
+  private readonly flexCables: [
+    { mesh: THREE.Mesh; pos: Float32Array; pts: THREE.Vector3[]; segs: number; sides: number },
+    { mesh: THREE.Mesh; pos: Float32Array; pts: THREE.Vector3[]; segs: number; sides: number },
+  ];
   private readonly podHitchL = new THREE.Object3D();
   private readonly podHitchR = new THREE.Object3D();
   private readonly paintPrimaryM: THREE.MeshStandardMaterial;
@@ -1691,14 +1702,36 @@ export class Podracer extends HoverBase {
   private readonly elbowPoleL = new THREE.Object3D();
   private readonly elbowPoleR = new THREE.Object3D();
 
-  // Crackling energy binder between front engine noses (z = +5.1)
+  // Crackling purple & electric-cyan energy coupling binder between front engine noses (z = +5.1)
   private readonly binderArcA: THREE.Line;
   private readonly binderArcB: THREE.Line;
+  private readonly binderArcC: THREE.Line;
   private readonly binderArcPosA = new Float32Array((BINDER_SEGS + 1) * 3);
   private readonly binderArcPosB = new Float32Array((BINDER_SEGS + 1) * 3);
+  private readonly binderArcPosC = new Float32Array((BINDER_SEGS + 1) * 3);
   private readonly binderBeam = new THREE.Group();
   private readonly binderCoreMat: THREE.MeshBasicMaterial;
   private readonly binderHaloMat: THREE.MeshBasicMaterial;
+
+  // Wobbly 2nd-order spring-damper physics linking trailing cockpit pod to independent left/right turbine engines
+  private podLagX = 0;
+  private podLagVx = 0;
+  private podLagY = 0;
+  private podLagVy = 0;
+  private podLagZ = 0;
+  private podLagVz = 0;
+  private podLagRoll = 0;
+  private podLagRollV = 0;
+  private podLagYaw = 0;
+  private podLagYawV = 0;
+  private engSpringY: [number, number] = [0, 0];
+  private engSpringVy: [number, number] = [0, 0];
+  private engSpringX: [number, number] = [0, 0];
+  private engSpringVx: [number, number] = [0, 0];
+  private prevVyForBounce = 0;
+  private wasAirbornePrev = false;
+  private overheatBeepCD = 0;
+  private fxBinderSparkAcc = 0;
 
   // Shared turbine plasma & heat materials
   private readonly plasmaOuterMat: THREE.MeshBasicMaterial;
@@ -2185,41 +2218,57 @@ export class Podracer extends HoverBase {
       line.frustumCulled = false;
       return line;
     };
-    this.binderArcA = makeArcLine(this.binderArcPosA, 0xff68fa, 0.96);
-    this.binderArcB = makeArcLine(this.binderArcPosB, 0xb65cff, 0.84);
+    this.binderArcA = makeArcLine(this.binderArcPosA, 0xe858ff, 0.96);
+    this.binderArcB = makeArcLine(this.binderArcPosB, 0x4ef6ff, 0.94);
+    this.binderArcC = makeArcLine(this.binderArcPosC, 0xc8a4ff, 0.86);
 
     this.binderHaloMat = new THREE.MeshBasicMaterial({
       color: 0xd838ff,
       transparent: true,
-      opacity: 0.46,
+      opacity: 0.48,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     this.binderCoreMat = new THREE.MeshBasicMaterial({
-      color: 0xffe0ff,
+      color: 0xd8fcff,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.94,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const beamHalo = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 1, 10), this.binderHaloMat);
-    const beamCore = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 1, 8), this.binderCoreMat);
+    const beamHalo = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 1, 10), this.binderHaloMat);
+    const beamCore = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 1, 8), this.binderCoreMat);
     beamHalo.userData.noShadow = true;
     beamCore.userData.noShadow = true;
     this.binderBeam.add(beamHalo, beamCore);
-    this.chassis.add(this.binderBeam, this.binderArcA, this.binderArcB);
+    this.chassis.add(this.binderBeam, this.binderArcA, this.binderArcB, this.binderArcC);
 
-    // ---- Two Taut Braided Brushed-Steel Control Cables ----
-    const makeCable = () => {
-      const g = new THREE.Group();
-      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 1, 8), brushedSteelM);
-      const secCable = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 6), darkMechM);
-      secCable.position.y = -0.022;
-      g.add(core, secCable);
-      this.chassis.add(g);
-      return g;
+    // ---- Two Flexing Multi-Segment Braided Brushed-Steel Tow Cables ----
+    const makeFlexCable = () => {
+      const segs = 10;
+      const sides = 6;
+      const vCount = (segs + 1) * sides;
+      const pos = new Float32Array(vCount * 3);
+      const indices: number[] = [];
+      for (let i = 0; i < segs; i++) {
+        for (let s = 0; s < sides; s++) {
+          const a = i * sides + s;
+          const b = i * sides + ((s + 1) % sides);
+          const c = (i + 1) * sides + s;
+          const d = (i + 1) * sides + ((s + 1) % sides);
+          indices.push(a, c, b, b, c, d);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setIndex(indices);
+      const mesh = new THREE.Mesh(geo, brushedSteelM);
+      mesh.frustumCulled = false;
+      this.chassis.add(mesh);
+      const pts = Array.from({ length: segs + 1 }, () => new THREE.Vector3());
+      return { mesh, pos, pts, segs, sides };
     };
-    this.cables = [makeCable(), makeCable()];
+    this.flexCables = [makeFlexCable(), makeFlexCable()];
 
     // ---- Realistic Mechanical Multi-Pod Racing Cockpit (centered around z = -2.2, true hollow VR tub!) ----
     this.podGroup.position.set(0, -0.1, -2.2);
@@ -2620,7 +2669,8 @@ export class Podracer extends HoverBase {
     this.paintPrimaryM.color.setHex(sp.primaryHex);
     this.paintSecondaryM.color.setHex(sp.secondaryHex);
     this.binderHaloMat.color.setHex(sp.binderHex);
-    (this.binderArcB.material as THREE.LineBasicMaterial).color.setHex(sp.binderHex);
+    (this.binderArcA.material as THREE.LineBasicMaterial).color.setHex(sp.binderHex);
+    (this.binderArcB.material as THREE.LineBasicMaterial).color.setHex(0x4ef6ff);
 
     this.sidePodsGroup.visible = sp.sidePods;
     for (const nac of this.nacelles) {
@@ -2641,6 +2691,24 @@ export class Podracer extends HoverBase {
     this.fxWarnAcc = 0;
     this.fxFireAcc = 0;
     this.fxRepairAcc = 0;
+    this.fxBinderSparkAcc = 0;
+    this.podLagX = 0;
+    this.podLagVx = 0;
+    this.podLagY = 0;
+    this.podLagVy = 0;
+    this.podLagZ = 0;
+    this.podLagVz = 0;
+    this.podLagRoll = 0;
+    this.podLagRollV = 0;
+    this.podLagYaw = 0;
+    this.podLagYawV = 0;
+    this.engSpringY = [0, 0];
+    this.engSpringVy = [0, 0];
+    this.engSpringX = [0, 0];
+    this.engSpringVx = [0, 0];
+    this.prevVyForBounce = 0;
+    this.wasAirbornePrev = false;
+    this.overheatBeepCD = 0;
     super.reset(x, z, yaw);
   }
 
@@ -2829,6 +2897,63 @@ export class Podracer extends HoverBase {
       this.step(dt, steerIn, carveIn);
     }
 
+    // ---- Wobbly Spring-Damper Physics: Trailing Cockpit Pod <-> Twin Independent Turbine Engines ----
+    const touchdownShock = this.wasAirbornePrev && !this.airborne ? clamp(-this.prevVyForBounce * 0.085, 0, 1.35) : 0;
+    const bumpAccelY = clamp((this.vy - this.prevVyForBounce) / Math.max(0.004, h), -36, 36);
+    this.prevVyForBounce = this.vy;
+    this.wasAirbornePrev = this.airborne;
+
+    const spdK = clamp(this.speed / 35, 0.15, 1.45);
+    // Target lateral swing-out lag as trailing cockpit whips behind the steering engines
+    const wantPodX = clamp((-this.steer * 0.44 + this.yawRate * 0.18) * spdK * (this.carving ? 1.35 : 1.0), -0.62, 0.62);
+    const wantPodY = clamp(-bumpAccelY * 0.011 - (this.airborne ? 0.16 : 0), -0.34, 0.34);
+    const wantPodZ = clamp(-(this.boosting ? 0.32 : this.throttle * 0.14) + this.brake * 0.24, -0.38, 0.28);
+    const wantPodRoll = clamp(this.steer * 0.22 * spdK - this.manualTilt * 0.18, -0.45, 0.45);
+    const wantPodYaw = clamp(this.steer * 0.14 * spdK - this.yawRate * 0.07, -0.26, 0.26);
+
+    if (touchdownShock > 0.05) {
+      this.podLagVy -= touchdownShock * 3.4;
+      this.engSpringVy[0] -= touchdownShock * 4.1;
+      this.engSpringVy[1] -= touchdownShock * 3.3;
+      this.podLagVx += (Math.random() - 0.5) * touchdownShock * 1.4;
+    }
+
+    // Integrate underdamped 2nd-order spring-damper for juicy Star Wars podracer wobble!
+    const stepSpring = (x: number, v: number, target: number, k: number, c: number): [number, number] => {
+      const a = (target - x) * k - v * c;
+      const nv = v + a * h;
+      const nx = x + nv * h;
+      return [nx, nv];
+    };
+    [this.podLagX, this.podLagVx] = stepSpring(this.podLagX, this.podLagVx, wantPodX, 46, 7.2);
+    [this.podLagY, this.podLagVy] = stepSpring(this.podLagY, this.podLagVy, wantPodY, 54, 7.8);
+    [this.podLagZ, this.podLagVz] = stepSpring(this.podLagZ, this.podLagVz, wantPodZ, 42, 7.4);
+    [this.podLagRoll, this.podLagRollV] = stepSpring(this.podLagRoll, this.podLagRollV, wantPodRoll, 38, 6.4);
+    [this.podLagYaw, this.podLagYawV] = stepSpring(this.podLagYaw, this.podLagYawV, wantPodYaw, 44, 7.0);
+    this.podLagX = clamp(this.podLagX, -0.75, 0.75);
+    this.podLagY = clamp(this.podLagY, -0.44, 0.44);
+    this.podLagZ = clamp(this.podLagZ, -0.45, 0.36);
+
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? 1 : -1;
+      const tEngY = clamp(-bumpAccelY * 0.0085 + side * this.steer * 0.14 * spdK + (this.boosting ? 0.04 : 0), -0.34, 0.34);
+      const tEngX = clamp(-this.steer * 0.18 * spdK + side * (this.boosting ? 0.07 : 0), -0.32, 0.32);
+      [this.engSpringY[i], this.engSpringVy[i]] = stepSpring(this.engSpringY[i], this.engSpringVy[i], tEngY, 62 + i * 7, 8.2);
+      [this.engSpringX[i], this.engSpringVx[i]] = stepSpring(this.engSpringX[i], this.engSpringVx[i], tEngX, 55, 7.8);
+      this.engSpringY[i] = clamp(this.engSpringY[i], -0.42, 0.42);
+      this.engSpringX[i] = clamp(this.engSpringX[i], -0.38, 0.38);
+    }
+
+    // ---- Escalating Acoustic Overheat Warning Beep / Klaxon BEFORE 100% meltdown ----
+    this.overheatBeepCD = Math.max(0, this.overheatBeepCD - h);
+    if (this.occupied && !this.repairing && (this.heat >= 0.68 || this.onFire)) {
+      const urgency = clamp((this.heat - 0.68) / 0.30, 0, 1);
+      if (this.overheatBeepCD <= 0) {
+        this.game.audio.podOverheatWarning(urgency);
+        this.overheatBeepCD = lerp(0.50, 0.15, urgency);
+      }
+    }
+
     // Urgent haptic rumble during engine fire or gentle pulsing arc-weld rumble while repairing
     if (this.occupied) {
       if (this.onFire) {
@@ -2943,9 +3068,7 @@ export class Podracer extends HoverBase {
   }
 
   private syncChassisPose(t: number): void {
-    const spd = this.speed;
-    const speedBank = clamp(spd / 26, 0.15, 1);
-    const podBob = Math.sin(t * 2.9) * 0.016;
+    const podBob = Math.sin(t * 3.1) * 0.018;
     // Keep both engines & cockpit skimming ~15 cm above the sand; lift pivot proportionally with roll so lower engine never clips
     const rollLift = Math.max(0, Math.abs(Math.sin(this.roll)) * 1.66 - 0.03);
 
@@ -2955,8 +3078,17 @@ export class Podracer extends HoverBase {
     this.chassis.position.set(0, rollLift, 0);
     this.chassis.rotation.set(this.pitch, 0, this.roll);
 
-    this.podGroup.position.set(-this.steer * 0.12 * speedBank, -0.1 + podBob, -2.2);
-    this.podGroup.rotation.set(0, this.steer * 0.05 * speedBank, 0);
+    // Wobbly spring-damper trailing cockpit pod (lateral whip, bump recoil, boost stretch & compliant banking!)
+    this.podGroup.position.set(
+      this.podLagX,
+      -0.1 + podBob + this.podLagY,
+      -2.2 + this.podLagZ,
+    );
+    this.podGroup.rotation.set(
+      clamp(-this.podLagVy * 0.045, -0.18, 0.18),
+      this.podLagYaw,
+      this.podLagRoll,
+    );
 
     // Dual cockpit throttle levers tilt forward with throttle & differentially with steering
     const baseTilt = lerp(-0.22, 0.38, clamp(this.throttle + (this.boosting ? 0.3 : 0), 0, 1.25));
@@ -3075,21 +3207,22 @@ export class Podracer extends HoverBase {
           flatWeight;
       }
 
-      const fireJitter = this.onFire ? (Math.random() - 0.5) * 0.04 : 0;
+      const fireJitter = this.onFire ? (Math.random() - 0.5) * 0.045 : 0;
       const bobY =
-        Math.sin(t * 4.3 + phase) * 0.026 +
-        Math.sin(t * 17.5 + phase) * (0.006 + this.boostVis * 0.014) +
+        Math.sin(t * 4.3 + phase) * 0.032 +
+        Math.sin(t * 17.5 + phase) * (0.008 + this.boostVis * 0.016) +
         localGroundDelta +
+        this.engSpringY[i] +
         fireJitter;
-      // Outer engine surges forward slightly in turns; both sway slightly into the turn direction
-      const swayX = s * this.nacelleSpan - this.steer * 0.24 * flatWeight;
-      const surgeZ = 3.8 + s * this.steer * 0.22 + this.boostVis * 0.16;
+      // Independent forward turbine lateral & longitudinal spring compliance
+      const swayX = s * this.nacelleSpan - this.steer * 0.18 * flatWeight + this.engSpringX[i];
+      const surgeZ = 3.8 + s * this.steer * 0.26 + this.boostVis * 0.22 + (i === 0 ? 1 : -1) * Math.sin(t * 3.4) * 0.05;
 
       nac.root.position.set(swayX, 0.08 + bobY, surgeZ);
       nac.root.rotation.set(
-        Math.sin(t * 3.6 + phase) * 0.025,
-        -this.steer * 0.12,
-        s * Math.sin(t * 3.1 + phase) * 0.03,
+        Math.sin(t * 3.6 + phase) * 0.03 + clamp(-this.engSpringVy[i] * 0.055, -0.16, 0.16),
+        -this.steer * 0.14 + this.engSpringVx[i] * 0.08,
+        s * Math.sin(t * 3.1 + phase) * 0.04 + clamp(this.engSpringX[i] * 0.28, -0.18, 0.18),
       );
 
       nac.fan.rotation.z = this.fanAngle * s;
@@ -3112,7 +3245,7 @@ export class Podracer extends HoverBase {
     // Update matrices so binder & cable endpoints align with live bobbing/rolled nacelles in chassis space
     this.group.updateMatrixWorld(true);
 
-    // ---- Stretch taut tether cables between live engine hitches and cockpit forward booms ----
+    // ---- Flexing Multi-Segment Steel Tow Cables between Cockpit Pod & Independent Front Turbines ----
     const alignSpan = (meshGroup: THREE.Group, aLocal: THREE.Vector3, bLocal: THREE.Vector3) => {
       _vA.copy(aLocal).add(bLocal).multiplyScalar(0.5);
       _vB.copy(bLocal).sub(aLocal);
@@ -3127,22 +3260,43 @@ export class Podracer extends HoverBase {
     const eHitchR = this.chassis.worldToLocal(this.nacelles[1].cableHitch.getWorldPosition(_eHR));
     const pHitchL = this.chassis.worldToLocal(this.podHitchL.getWorldPosition(_pHL));
     const pHitchR = this.chassis.worldToLocal(this.podHitchR.getWorldPosition(_pHR));
-    alignSpan(this.cables[0], pHitchL, eHitchL);
-    alignSpan(this.cables[1], pHitchR, eHitchR);
+    this.updateFlexCable(this.flexCables[0], pHitchL, eHitchL, t, 1);
+    this.updateFlexCable(this.flexCables[1], pHitchR, eHitchR, t + 1.4, -1);
 
-    // ---- Crackling jagged magenta/violet energy binder + additive core beam (z ≈ +5.1) ----
+    // ---- Crackling Purple & Electric-Cyan Energy Coupling Binder + Additive Core Beam (z ~ +5.1) ----
     const tipL = this.chassis.worldToLocal(this.nacelles[0].binderTip.getWorldPosition(_tipL));
     const tipR = this.chassis.worldToLocal(this.nacelles[1].binderTip.getWorldPosition(_tipR));
     alignSpan(this.binderBeam, tipL, tipR);
-    const beamPulse = 0.78 + Math.sin(t * 58) * 0.22 + (dt > 0 ? Math.random() * 0.3 : 0);
+    const engineWobble = Math.abs(this.engSpringY[0] - this.engSpringY[1]) + Math.abs(this.podLagX) * 0.45;
+    const crackleAmp = 0.14 + this.boostVis * 0.08 + clamp(engineWobble * 0.26, 0, 0.18);
+    const beamPulse = 0.82 + Math.sin(t * 62) * 0.24 + (dt > 0 ? Math.random() * 0.32 : 0) + engineWobble * 0.4;
     this.binderBeam.scale.x = beamPulse;
     this.binderBeam.scale.z = beamPulse;
-    this.binderCoreMat.opacity = clamp(0.75 + beamPulse * 0.2, 0.65, 1);
-    this.binderHaloMat.opacity = clamp(0.38 + beamPulse * 0.22, 0.3, 0.75);
+    this.binderCoreMat.opacity = clamp(0.78 + beamPulse * 0.18, 0.68, 1);
+    this.binderHaloMat.opacity = clamp(0.42 + beamPulse * 0.22, 0.34, 0.82);
 
-    this.updateBinderArc(this.binderArcA, this.binderArcPosA, tipL, tipR, t * 38, 0.14);
-    this.updateBinderArc(this.binderArcB, this.binderArcPosB, tipL, tipR, t * 53 + 1.9, 0.19);
+    this.updateBinderArc(this.binderArcA, this.binderArcPosA, tipL, tipR, t * 42, crackleAmp);
+    this.updateBinderArc(this.binderArcB, this.binderArcPosB, tipL, tipR, t * 59 + 1.9, crackleAmp * 1.25);
+    this.updateBinderArc(this.binderArcC, this.binderArcPosC, tipL, tipR, t * 76 + 3.7, crackleAmp * 0.82);
     this.group.updateMatrixWorld(true);
+
+    // Occasional crackling purple/cyan plasma sparks snapping off the Energy Coupling Binder under load!
+    if (dt > 0 && (this.boosting || engineWobble > 0.12)) {
+      this.fxBinderSparkAcc += dt * (this.boosting ? 22 : 10);
+      while (this.fxBinderSparkAcc >= 1) {
+        this.fxBinderSparkAcc -= 1;
+        this.binderBeam.getWorldPosition(_vA);
+        _vA.x += (Math.random() - 0.5) * 1.4;
+        _vA.y += (Math.random() - 0.5) * 0.35;
+        this.game.fx.burst(_vA, Math.random() < 0.52 ? 0xe658ff : 0x50f6ff, 2, 6.4, {
+          life: 0.18,
+          gravity: 0,
+          drag: 3.5,
+        });
+      }
+    } else {
+      this.fxBinderSparkAcc = 0;
+    }
 
     // ---- Episode I: Racer Particle FX: Boost Plasma, Heat Warning, Engine Fire & Repair Welding ----
     if (dt > 0) {
@@ -3265,6 +3419,60 @@ export class Podracer extends HoverBase {
     this.emitRepulsorSurfaceFX(dt, 2.4);
   }
 
+  private updateFlexCable(
+    cable: { mesh: THREE.Mesh; pos: Float32Array; pts: THREE.Vector3[]; segs: number; sides: number },
+    a: THREE.Vector3,
+    b: THREE.Vector3,
+    t: number,
+    sideSign: number,
+  ): void {
+    const { segs, sides, pts, pos } = cable;
+    // Dynamic catenary slack (tightens taut under boost/throttle, droops & whips under braking/sway)
+    const tension = clamp(this.throttle * 0.65 + this.boostVis * 0.55 - this.brake * 0.45, 0, 1);
+    const sagAmp = lerp(0.24, 0.035, tension);
+    const whipX = this.podLagVx * 0.065 + Math.sin(t * 16 + sideSign) * (0.018 + Math.abs(this.podLagX) * 0.045);
+    const whipY = this.podLagVy * 0.045 + Math.cos(t * 13 - sideSign) * 0.015;
+
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs;
+      const env = Math.sin(u * Math.PI);
+      pts[i].set(
+        lerp(a.x, b.x, u) + whipX * env,
+        lerp(a.y, b.y, u) - sagAmp * env + whipY * env,
+        lerp(a.z, b.z, u),
+      );
+    }
+
+    const rad = 0.028;
+    const tangent = _vA;
+    const sideVec = _vB;
+    const upVec = _eHL;
+    for (let i = 0; i <= segs; i++) {
+      if (i === 0) tangent.subVectors(pts[1], pts[0]);
+      else if (i === segs) tangent.subVectors(pts[segs], pts[segs - 1]);
+      else tangent.subVectors(pts[i + 1], pts[i - 1]);
+      tangent.normalize();
+      sideVec.crossVectors(tangent, UP);
+      if (sideVec.lengthSq() < 1e-4) sideVec.set(1, 0, 0);
+      else sideVec.normalize();
+      upVec.crossVectors(sideVec, tangent).normalize();
+
+      const p = pts[i];
+      for (let s = 0; s < sides; s++) {
+        const ang = (s / sides) * Math.PI * 2;
+        const ca = Math.cos(ang) * rad;
+        const sa = Math.sin(ang) * rad;
+        const idx = (i * sides + s) * 3;
+        pos[idx] = p.x + sideVec.x * ca + upVec.x * sa;
+        pos[idx + 1] = p.y + sideVec.y * ca + upVec.y * sa;
+        pos[idx + 2] = p.z + sideVec.z * ca + upVec.z * sa;
+      }
+    }
+    const attr = cable.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    attr.needsUpdate = true;
+    cable.mesh.geometry.computeVertexNormals();
+  }
+
   private updateBinderArc(
     line: THREE.Line,
     buf: Float32Array,
@@ -3318,12 +3526,14 @@ export class Podracer extends HoverBase {
     // Status pill top-right
     const statusText = this.onFire
       ? (Math.sin(t * 18) > 0 ? 'ENGINE FIRE' : 'HOLD REPAIR')
-      : this.repairing
-        ? 'REPAIRING'
-        : this.boosting
-          ? 'BOOSTING'
-          : 'TURBINE OK';
-    ctx.fillStyle = this.onFire ? '#ff3b1c' : this.repairing ? '#4cf2ff' : this.boosting ? '#62f4ff' : '#4ad688';
+      : this.heat >= 0.68 && !this.repairing
+        ? (Math.sin(t * 14) > 0 ? 'OVERHEAT WARN' : 'COOL ENGINES')
+        : this.repairing
+          ? 'REPAIRING'
+          : this.boosting
+            ? 'BOOSTING'
+            : 'TURBINE OK';
+    ctx.fillStyle = this.onFire ? '#ff3b1c' : this.heat >= 0.68 && !this.repairing ? '#ffaa28' : this.repairing ? '#4cf2ff' : this.boosting ? '#62f4ff' : '#4ad688';
     ctx.font = 'bold 13px Consolas, monospace';
     ctx.textAlign = 'right';
     ctx.fillText(statusText, W - 14, 28);

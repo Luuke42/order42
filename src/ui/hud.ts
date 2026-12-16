@@ -708,7 +708,28 @@ export class HUD {
       this.el['missionObj'].style.top = this.touchControls.shouldShow()
         ? 'max(40px,calc(env(safe-area-inset-top) + 36px))'
         : 'max(10px,env(safe-area-inset-top))';
-      this.set('missionObj', `<div class="mTag">ROGUE SQUADRON</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`, true);
+      let nonnahBarHtml = '';
+      if (obj.showHealthBar) {
+        const pct = THREE.MathUtils.clamp(obj.nonnahHullPct, 0, 100);
+        const crit = pct <= 35;
+        const warn = pct <= 65 && !crit;
+        const pulse = crit && Math.sin(game.time * 14) > 0;
+        const barCol = crit
+          ? (pulse ? 'linear-gradient(90deg,#ff2820,#ff7860)' : 'linear-gradient(90deg,#b81c18,#e83c30)')
+          : warn
+            ? 'linear-gradient(90deg,#e07c18,#ffc448)'
+            : 'linear-gradient(90deg,#28b86e,#6ef5a8)';
+        const lblCol = crit ? '#ff7c6e' : warn ? '#ffd070' : '#9ef5cb';
+        nonnahBarHtml =
+          `<div style="font-size:9px;margin-top:5px;letter-spacing:.12em;color:${lblCol};font-weight:800">NONNAH SHUTTLE INTEGRITY${crit ? ' - CRITICAL' : ''}</div>` +
+          `<div style="height:6px;background:rgba(255,255,255,0.12);border:1px solid rgba(150,220,255,0.22);margin:3px 0 6px;overflow:hidden">` +
+          `<div style="height:100%;width:${pct.toFixed(1)}%;background:${barCol};transition:width .18s ease-out"></div></div>`;
+      }
+      this.set(
+        'missionObj',
+        `<div class="mTag">ROGUE SQUADRON / CHORAX</div><div class="mTitle">${obj.title}</div>${nonnahBarHtml}<div class="mDetail">${obj.detail}</div>`,
+        true,
+      );
       if (!obj.completed && !obj.failed && obj.waypoint) {
         const wpProj = obj.waypoint.clone().project(game.camera);
         if (wpProj.z < 1) {
@@ -717,7 +738,7 @@ export class HUD {
           this.show('waypoint', true);
           this.el['waypoint'].style.left = `${sx}px`;
           this.el['waypoint'].style.top = `${sy}px`;
-          this.set('wpDist', '');
+          this.set('wpDist', obj.extractionActive ? 'HYPERSPACE' : '');
         } else {
           this.show('waypoint', false);
         }
@@ -885,6 +906,14 @@ export class HUD {
       const onFire = !!hv.onFire;
       const repairing = !!hv.repairing;
       const destroyed = !!hv.destroyed;
+      const overheatWarn = !destroyed && !repairing && (hv.heat >= 0.68 || onFire);
+      const overheatCrit = !destroyed && !repairing && (hv.heat >= 0.84 || onFire);
+      const flashOn = Math.sin(this.game.time * (overheatCrit ? 22 : 12)) > 0;
+      const warnBanner = overheatCrit
+        ? `<div style="margin:5px 0 3px;padding:3px 6px;background:${flashOn ? 'rgba(255,36,24,0.38)' : 'rgba(180,20,16,0.18)'};border:1px solid #ff4232;color:${flashOn ? '#fff2e8' : '#ff8a78'};font-size:10.5px;font-weight:800;letter-spacing:.10em;text-align:center">CRITICAL OVERHEAT - RELEASE BOOST!</div>`
+        : overheatWarn
+          ? `<div style="margin:5px 0 3px;padding:3px 6px;background:${flashOn ? 'rgba(255,158,32,0.32)' : 'rgba(180,96,14,0.14)'};border:1px solid #ffaa2c;color:${flashOn ? '#fff4d4' : '#ffc268'};font-size:10px;font-weight:800;letter-spacing:.10em;text-align:center">ENGINE OVERHEAT WARNING</div>`
+          : '';
       const statusHtml = destroyed
         ? `<div style="font-size:12px;color:#ff4c4c;font-weight:700">ENGINES DESTROYED - RESPAWNING...</div>`
         : onFire
@@ -892,9 +921,16 @@ export class HUD {
           : repairing
             ? `<div style="font-size:12px;color:#5ff0ff;font-weight:700">REPAIRING ENGINES...</div>`
             : `<div style="font-size:10.5px;opacity:.8">Hold ${gp ? 'B' : 'C'} to repair</div>`;
+      const heatBarCol = overheatCrit
+        ? (flashOn ? '#ff2418' : '#ff7630')
+        : overheatWarn
+          ? (flashOn ? '#ff9e24' : '#ffd048')
+          : '#ff80f0';
+      const heatBorder = overheatWarn ? `border:1px solid ${overheatCrit ? '#ff3c28' : '#ffaa2c'};box-shadow:0 0 10px ${overheatCrit ? 'rgba(255,48,32,0.55)' : 'rgba(255,168,40,0.45)'}` : '';
       podExtra = `
-        <div style="font-size:11px;margin-top:4px">ENGINE TEMP${hv.heat > 0.78 ? ' <b style="color:#ff4c4c">DANGER</b>' : ''}</div>
-        <div class="bar"><i style="width:${Math.round(hv.heat * 100)}%;background:${hv.heat > 0.8 ? '#ff3828' : hv.heat > 0.62 ? '#ffaa30' : '#ff80f0'}"></i></div>
+        ${warnBanner}
+        <div style="font-size:11px;margin-top:4px">ENGINE TEMP${overheatCrit ? ' <b style="color:#ff4438">CRITICAL</b>' : overheatWarn ? ' <b style="color:#ffbe42">WARNING</b>' : ''}</div>
+        <div class="bar" style="${heatBorder}"><i style="width:${Math.round(hv.heat * 100)}%;background:${heatBarCol}"></i></div>
         <div style="font-size:11px">INTEGRITY</div>
         <div class="bar"><i style="width:${integ}%;background:${integ < 35 ? '#ff4040' : repairing ? '#5ff0ff' : '#5fe07a'}"></i></div>
         ${statusHtml}`;
@@ -920,6 +956,10 @@ export class HUD {
         : p2.repairing
           ? `<div style="font-size:11px;color:#5ff0ff;font-weight:700">REPAIRING ENGINES...</div>`
           : `<div style="font-size:10px;opacity:.82;color:#ffe29a">${p2.name}</div>`;
+    const p2Warn = !p2.destroyed && !p2.repairing && (p2.heatPct >= 68 || p2.onFire);
+    const p2Crit = !p2.destroyed && !p2.repairing && (p2.heatPct >= 84 || p2.onFire);
+    const p2Flash = Math.sin(this.game.time * (p2Crit ? 22 : 12)) > 0;
+    const p2HeatCol = p2Crit ? (p2Flash ? '#ff2418' : '#ff7630') : p2Warn ? (p2Flash ? '#ff9e24' : '#ffd048') : '#ff80f0';
     this.set(
       'vehicleP2',
       `<span class="gear">P2 ${ord}</span>` +
@@ -927,8 +967,8 @@ export class HUD {
       `<div class="bar"><i style="width:${spdPct}%;background:#7ceeff"></i></div>` +
       `<div style="font-size:10.5px;margin-top:4px">BOOST${p2Boosting ? ' / ACTIVE' : ''}</div>` +
       `<div class="bar"><i style="width:${Math.round(p2.boostPct)}%;background:#5ff0ff"></i></div>` +
-      `<div style="font-size:10.5px">ENGINE TEMP${p2.heatPct > 78 ? ' <b style="color:#ff4c4c">DANGER</b>' : ''}</div>` +
-      `<div class="bar"><i style="width:${Math.round(p2.heatPct)}%;background:${p2.heatPct > 80 ? '#ff3828' : p2.heatPct > 62 ? '#ffaa30' : '#ff80f0'}"></i></div>` +
+      `<div style="font-size:10.5px">ENGINE TEMP${p2Crit ? ' <b style="color:#ff4438">CRITICAL</b>' : p2Warn ? ' <b style="color:#ffbe42">WARNING</b>' : ''}</div>` +
+      `<div class="bar"><i style="width:${Math.round(p2.heatPct)}%;background:${p2HeatCol}"></i></div>` +
       `<div style="font-size:10.5px">INTEGRITY</div>` +
       `<div class="bar"><i style="width:${Math.round(p2.hullPct)}%;background:${p2.hullPct < 35 ? '#ff4040' : '#5fe07a'}"></i></div>` +
       statusLine,

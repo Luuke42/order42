@@ -125,6 +125,29 @@ interface HazardPillar {
   isPinch?: boolean;
 }
 
+interface TrackJumpRamp {
+  name: string;
+  startS: number;
+  endS: number;
+  len: number;
+  height: number;
+  launchVy: number;
+  halfWidth: number;
+  latOffset: number;
+  shortcutIdx: number; // -1 = main track, >= 0 = shortcut branch
+}
+
+interface TrackShortcut {
+  name: string;
+  startS: number;
+  endS: number;
+  mainLen: number;
+  branchLen: number;
+  entrySide: -1 | 1;
+  exitSide: -1 | 1;
+  samples: TrackSample[];
+}
+
 interface AIRacer {
   id: string;
   name: string;
@@ -168,6 +191,11 @@ interface AIRacer {
   braking: number;
   finished: boolean;
   finishTime: number;
+  shortcutIdx: number; // -1 = main track, >= 0 = active shortcut branch
+  shortcutS: number;
+  jumpY: number;
+  jumpVy: number;
+  rampCD: number;
 }
 
 const TARGET_CIRCUIT_LENGTH = 9400; // ~2:00 technical Boonta Eve Classic circuit
@@ -918,6 +946,8 @@ interface BuiltCircuitData {
   totalLen: number;
   spatialGrid: Map<number, number[]>;
   hazardPillars: HazardPillar[];
+  jumpRamps: TrackJumpRamp[];
+  shortcuts: TrackShortcut[];
 }
 
 export class TatooinePodraceMode {
@@ -937,6 +967,12 @@ export class TatooinePodraceMode {
   private totalLen = TARGET_CIRCUIT_LENGTH;
   private spatialGrid = new Map<number, number[]>();
   private hazardPillars: HazardPillar[] = [];
+  private jumpRamps: TrackJumpRamp[] = [];
+  private shortcuts: TrackShortcut[] = [];
+  private playerShortcutIdx = -1;
+  private p2ShortcutIdx = -1;
+  private playerRampCD = 0;
+  private p2RampCD = 0;
 
   private playerPod: Podracer | null = null;
   playerPodId: PodracerId = 'anakin';
@@ -1045,6 +1081,8 @@ export class TatooinePodraceMode {
       this.samples = [];
       this.spatialGrid = new Map<number, number[]>();
       this.hazardPillars = [];
+      this.jumpRamps = [];
+      this.shortcuts = [];
       this.buildCircuitAndWorld();
       this.group.add(this.circuitRoot);
       cData = {
@@ -1055,6 +1093,8 @@ export class TatooinePodraceMode {
         totalLen: this.totalLen,
         spatialGrid: this.spatialGrid,
         hazardPillars: this.hazardPillars,
+        jumpRamps: this.jumpRamps,
+        shortcuts: this.shortcuts,
       };
       this.circuitCache[circuitId] = cData;
     }
@@ -1066,6 +1106,8 @@ export class TatooinePodraceMode {
     this.totalLen = cData.totalLen;
     this.spatialGrid = cData.spatialGrid;
     this.hazardPillars = cData.hazardPillars;
+    this.jumpRamps = cData.jumpRamps;
+    this.shortcuts = cData.shortcuts;
     this.built = true;
 
     if (!this.active) {
@@ -1245,6 +1287,10 @@ export class TatooinePodraceMode {
     this.p2WallScrapeCD = 0;
     this.podHitCD = 0;
     this.p1p2HitCD = 0;
+    this.playerShortcutIdx = -1;
+    this.p2ShortcutIdx = -1;
+    this.playerRampCD = 0;
+    this.p2RampCD = 0;
 
     let pod = this.game.hovers.find((h) => h.kind === 'podracer') as Podracer | undefined;
     if (!pod) {
@@ -1322,6 +1368,11 @@ export class TatooinePodraceMode {
       r.chassis.visible = true;
       r.finished = false;
       r.finishTime = 0;
+      r.shortcutIdx = -1;
+      r.shortcutS = 0;
+      r.jumpY = 0;
+      r.jumpVy = 0;
+      r.rampCD = 0;
       this.placeAIAtS(r, 0);
     }
 
@@ -1631,9 +1682,146 @@ export class TatooinePodraceMode {
     }
 
     this.buildSkyAndBinarySuns();
+    this.buildSplitShortcutsData();
     this.buildDesertTerrainTrackAndCaveMesh();
+    this.buildShortcutMeshesAndJumpRamps();
     this.buildGrandArenaSetpiece();
     this.buildSectorLandmarksCaveDetailsAndHazards();
+  }
+
+  private buildSplitShortcutsData(): void {
+    this.shortcuts = [];
+    this.jumpRamps = [];
+    const isMalastare = this.circuitId === 'malastare_100';
+
+    // 2 high-risk narrow technical shortcut branches cutting across inner bends (noticeably shorter than wide main route!)
+    const scSpecs: { name: string; startFrac: number; endFrac: number; halfW: number; wallH: number }[] = isMalastare
+      ? [
+          { name: 'Refinery Viaduct Cut', startFrac: 0.140, endFrac: 0.228, halfW: 8.6, wallH: 22 },
+          { name: 'Basalt Ravine Shortcut', startFrac: 0.785, endFrac: 0.858, halfW: 8.8, wallH: 26 },
+        ]
+      : [
+          { name: 'Homestead Gorge Shortcut', startFrac: 0.145, endFrac: 0.232, halfW: 8.5, wallH: 24 },
+          { name: 'Dune Ravine Shortcut', startFrac: 0.782, endFrac: 0.856, halfW: 8.8, wallH: 22 },
+        ];
+
+    for (const sp of scSpecs) {
+      const startS = sp.startFrac * this.totalLen;
+      const endS = sp.endFrac * this.totalLen;
+      const p0 = this.sampleAtS(startS);
+      const p1 = this.sampleAtS(endS);
+
+      const chord = new THREE.Vector3(p1.x - p0.x, 0, p1.z - p0.z);
+      const chordLen = Math.max(80, chord.length());
+      const chordDir = chord.clone().divideScalar(chordLen);
+      const entryLatDot = chordDir.x * p0.nx + chordDir.z * p0.nz;
+      const exitLatDot = (-chordDir.x) * p1.nx + (-chordDir.z) * p1.nz;
+      const entrySide: -1 | 1 = entryLatDot >= 0 ? 1 : -1;
+      const exitSide: -1 | 1 = exitLatDot >= 0 ? 1 : -1;
+
+      const startPt = new THREE.Vector3(
+        p0.x + p0.nx * entrySide * (p0.halfWidth * 0.45),
+        p0.y,
+        p0.z + p0.nz * entrySide * (p0.halfWidth * 0.45),
+      );
+      const endPt = new THREE.Vector3(
+        p1.x + p1.nx * exitSide * (p1.halfWidth * 0.45),
+        p1.y,
+        p1.z + p1.nz * exitSide * (p1.halfWidth * 0.45),
+      );
+      const midA = startPt.clone().lerp(endPt, 0.30).add(new THREE.Vector3(p0.tx * chordLen * 0.08, 0, p0.tz * chordLen * 0.08));
+      midA.y = lerp(p0.y, p1.y, 0.30) + 1.5;
+      const midB = startPt.clone().lerp(endPt, 0.70).add(new THREE.Vector3(-p1.tx * chordLen * 0.08, 0, -p1.tz * chordLen * 0.08));
+      midB.y = lerp(p0.y, p1.y, 0.70) + 1.5;
+
+      const scCurve = new THREE.CatmullRomCurve3([startPt, midA, midB, endPt], false, 'centripetal', 0.45);
+      scCurve.arcLengthDivisions = 400;
+      const branchLen = scCurve.getLength();
+      const segCount = 72;
+      const scSamples: TrackSample[] = [];
+      for (let i = 0; i <= segCount; i++) {
+        const u = i / segCount;
+        const pt = scCurve.getPointAt(u);
+        const tg = scCurve.getTangentAt(u);
+        const hl = Math.hypot(tg.x, tg.z) || 1;
+        const tx = tg.x / hl;
+        const tz = tg.z / hl;
+        const nx = -tz;
+        const nz = tx;
+        // Narrow down smoothly in the middle for high-risk technical canyon squeeze, wider at junctions!
+        const endBlend = Math.min(smoothstep(0, 0.16, u), 1 - smoothstep(0.84, 1.0, u));
+        const hw = lerp(13.5, sp.halfW, endBlend);
+        const wh = lerp(1.5, sp.wallH, endBlend);
+        scSamples.push({
+          s: u * branchLen,
+          x: pt.x,
+          y: pt.y,
+          z: pt.z,
+          tx,
+          ty: tg.y,
+          tz,
+          nx,
+          nz,
+          halfWidth: hw,
+          curvature: 0,
+          canyonWallH: wh,
+          wallSlopeOut: 6.0,
+          inCave: 0,
+        });
+      }
+      this.shortcuts.push({
+        name: sp.name,
+        startS,
+        endS,
+        mainLen: endS - startS,
+        branchLen,
+        entrySide,
+        exitSide,
+        samples: scSamples,
+      });
+    }
+
+    // 3 Signature Canyon Launch Ramps per circuit + 1 technical jump ramp inside Shortcut 2!
+    const rampSpecs: { name: string; frac: number; len: number; height: number; launchVy: number; hw: number }[] = isMalastare
+      ? [
+          { name: 'Viaduct Booster Launch', frac: 0.105, len: 46, height: 6.4, launchVy: 22.5, hw: 13.5 },
+          { name: 'Methane Causeway Jump', frac: 0.405, len: 50, height: 7.4, launchVy: 24.5, hw: 12.5 },
+          { name: 'Sebulba Flats Ramp', frac: 0.885, len: 48, height: 6.8, launchVy: 23.0, hw: 14.5 },
+        ]
+      : [
+          { name: 'Mushroom Mesa Launch', frac: 0.105, len: 46, height: 6.5, launchVy: 22.5, hw: 13.5 },
+          { name: 'Arch Canyon Cliff Jump', frac: 0.728, len: 54, height: 8.2, launchVy: 25.5, hw: 14.0 },
+          { name: 'Open Flats Dune Launch', frac: 0.885, len: 48, height: 6.8, launchVy: 23.0, hw: 15.0 },
+        ];
+    for (const rp of rampSpecs) {
+      const startS = rp.frac * this.totalLen;
+      this.jumpRamps.push({
+        name: rp.name,
+        startS,
+        endS: startS + rp.len,
+        len: rp.len,
+        height: rp.height,
+        launchVy: rp.launchVy,
+        halfWidth: rp.hw,
+        latOffset: 0,
+        shortcutIdx: -1,
+      });
+    }
+    if (this.shortcuts.length >= 2) {
+      const sc2 = this.shortcuts[1];
+      const rStart = sc2.branchLen * 0.42;
+      this.jumpRamps.push({
+        name: `${sc2.name} Ravine Jump`,
+        startS: rStart,
+        endS: rStart + 38,
+        len: 38,
+        height: 5.6,
+        launchVy: 21.0,
+        halfWidth: 7.4,
+        latOffset: 0,
+        shortcutIdx: 1,
+      });
+    }
   }
 
   private buildSkyAndBinarySuns(): void {
@@ -1815,6 +2003,19 @@ export class TatooinePodraceMode {
             bestIdx = i0;
             bestT = t;
           }
+        }
+      }
+    }
+
+    // Also carve recessed desert trench under Split Track Shortcut branches so terrain never pokes through shortcut roadbeds
+    for (let si = 0; si < this.shortcuts.length; si++) {
+      const sc = this.shortcuts[si];
+      for (let k = 0; k < sc.samples.length; k += 2) {
+        const ss = sc.samples[k];
+        const dSq = (x - ss.x) * (x - ss.x) + (z - ss.z) * (z - ss.z);
+        const clearR = ss.halfWidth + 16;
+        if (dSq < clearR * clearR) {
+          return ss.y - 12.0;
         }
       }
     }
@@ -2070,9 +2271,32 @@ export class TatooinePodraceMode {
 
         const w0 = i * 6;
         const w1 = (i + 1) * 6;
-        for (const c of [0, 1, 3, 4]) {
-          wallIdx.push(w0 + c, w0 + c + 1, w1 + c);
-          wallIdx.push(w0 + c + 1, w1 + c + 1, w1 + c);
+        // Carve clean open canyon mouths on the inner side of the main track wherever a Split Shortcut departs or rejoins!
+        const sHere = smp.s;
+        let openLeft = false;
+        let openRight = false;
+        for (let si = 0; si < this.shortcuts.length; si++) {
+          const sc = this.shortcuts[si];
+          if (Math.abs(sHere - sc.startS) < 38) {
+            if (sc.entrySide < 0) openLeft = true;
+            else openRight = true;
+          }
+          if (Math.abs(sHere - sc.endS) < 38) {
+            if (sc.exitSide < 0) openLeft = true;
+            else openRight = true;
+          }
+        }
+        if (!openLeft) {
+          for (const c of [0, 1]) {
+            wallIdx.push(w0 + c, w0 + c + 1, w1 + c);
+            wallIdx.push(w0 + c + 1, w1 + c + 1, w1 + c);
+          }
+        }
+        if (!openRight) {
+          for (const c of [3, 4]) {
+            wallIdx.push(w0 + c, w0 + c + 1, w1 + c);
+            wallIdx.push(w0 + c + 1, w1 + c + 1, w1 + c);
+          }
         }
       }
     }
@@ -2257,6 +2481,300 @@ export class TatooinePodraceMode {
       portal.add(archRing, browRock);
       this.circuitRoot.add(portal);
     }
+  }
+
+  private buildShortcutMeshesAndJumpRamps(): void {
+    const isMalastare = this.circuitId === 'malastare_100';
+    const sandTex = getSandTrackTexture();
+    const { map: rockTex, bump: rockBump } = getCanyonRockTextures();
+
+    const scRoadMat = isMalastare
+      ? enhanceMalastareGroundMaterial(
+          new THREE.MeshStandardMaterial({ map: sandTex, color: 0x3f5850, roughness: 0.78, metalness: 0.14 }),
+          true,
+        )
+      : enhanceTatooineSandMaterial(
+          new THREE.MeshStandardMaterial({ map: sandTex, color: 0xe6c896, roughness: 0.86, metalness: 0.04 }),
+          true,
+        );
+    const scWallMat = isMalastare
+      ? enhanceMalastareBasaltMaterial(
+          new THREE.MeshStandardMaterial({ color: 0x2a3c36, roughness: 0.88, metalness: 0.08 }),
+          'shortcut',
+        )
+      : enhanceTatooineRockMaterial(
+          new THREE.MeshStandardMaterial({
+            map: rockTex,
+            bumpMap: rockBump,
+            bumpScale: 0.45,
+            color: 0xdab88c,
+            roughness: 0.90,
+          }),
+          'shortcut',
+        );
+
+    const chevronCyan = new THREE.MeshBasicMaterial({ color: 0x56f4ff, side: THREE.DoubleSide });
+    const chevronAmber = new THREE.MeshBasicMaterial({ color: 0xffb844, side: THREE.DoubleSide });
+    const rampSteelMat = new THREE.MeshStandardMaterial({
+      color: isMalastare ? 0x3b4e4c : 0x8e6b48,
+      roughness: 0.56,
+      metalness: 0.45,
+    });
+    const pillarRockGeo = createSculptedSandstoneGeo(new THREE.CylinderGeometry(1.0, 1.35, 1.0, 10, 4), 419, 0.22, 6);
+
+    // 1. Build Sculpted Narrow Technical Shortcut Roadbeds, Flanking Canyon Walls, Entry Beacons & Risk Pillars
+    for (let si = 0; si < this.shortcuts.length; si++) {
+      const sc = this.shortcuts[si];
+      const smps = sc.samples;
+      const m = smps.length - 1;
+      const rPos = new Float32Array((m + 1) * 5 * 3);
+      const rUv = new Float32Array((m + 1) * 5 * 2);
+      const rIdx: number[] = [];
+
+      const wPos = new Float32Array((m + 1) * 6 * 3);
+      const wUv = new Float32Array((m + 1) * 6 * 2);
+      const wIdx: number[] = [];
+
+      for (let i = 0; i <= m; i++) {
+        const s = smps[i];
+        const hw = s.halfWidth;
+        const vCoord = s.s / 22;
+        const rCols: [number, number, number][] = [
+          [-hw - 1.8, 0.42, 0.0],
+          [-hw, 0.05, 0.12],
+          [0, 0.05, 0.5],
+          [hw, 0.05, 0.88],
+          [hw + 1.8, 0.42, 1.0],
+        ];
+        for (let c = 0; c < 5; c++) {
+          const [lat, dy, u] = rCols[c];
+          const vi = i * 5 + c;
+          rPos[vi * 3] = s.x + s.nx * lat;
+          rPos[vi * 3 + 1] = s.y + dy;
+          rPos[vi * 3 + 2] = s.z + s.nz * lat;
+          rUv[vi * 2] = u;
+          rUv[vi * 2 + 1] = vCoord;
+        }
+
+        const wh = s.canyonWallH;
+        const wCols: [number, number, number][] = [
+          [-hw - 18, -12, 0.0],
+          [-hw - 4.2, wh, 0.65],
+          [-hw - 1.6, 0.35, 1.0],
+          [hw + 1.6, 0.35, 1.0],
+          [hw + 4.2, wh, 0.65],
+          [hw + 18, -12, 0.0],
+        ];
+        for (let c = 0; c < 6; c++) {
+          const [lat, dy, u] = wCols[c];
+          const wi = i * 6 + c;
+          wPos[wi * 3] = s.x + s.nx * lat;
+          wPos[wi * 3 + 1] = s.y + dy;
+          wPos[wi * 3 + 2] = s.z + s.nz * lat;
+          wUv[wi * 2] = u * 1.6;
+          wUv[wi * 2 + 1] = vCoord * 0.45;
+        }
+
+        if (i < m) {
+          const r0 = i * 5;
+          const r1 = (i + 1) * 5;
+          for (let c = 0; c < 4; c++) {
+            rIdx.push(r0 + c, r0 + c + 1, r1 + c, r0 + c + 1, r1 + c + 1, r1 + c);
+          }
+          // Skip walls on first & last 4 segments so shortcut mouth blends cleanly into main road!
+          if (i >= 4 && i <= m - 5) {
+            const w0 = i * 6;
+            const w1 = (i + 1) * 6;
+            for (const c of [0, 1, 3, 4]) {
+              wIdx.push(w0 + c, w0 + c + 1, w1 + c, w0 + c + 1, w1 + c + 1, w1 + c);
+            }
+          }
+        }
+      }
+
+      const scRoadGeo = new THREE.BufferGeometry();
+      scRoadGeo.setAttribute('position', new THREE.BufferAttribute(rPos, 3));
+      scRoadGeo.setAttribute('uv', new THREE.BufferAttribute(rUv, 2));
+      scRoadGeo.setIndex(rIdx);
+      scRoadGeo.computeVertexNormals();
+      const scRoadMesh = new THREE.Mesh(scRoadGeo, scRoadMat);
+      scRoadMesh.receiveShadow = true;
+      this.circuitRoot.add(scRoadMesh);
+
+      const scWallGeo = new THREE.BufferGeometry();
+      scWallGeo.setAttribute('position', new THREE.BufferAttribute(wPos, 3));
+      scWallGeo.setAttribute('uv', new THREE.BufferAttribute(wUv, 2));
+      scWallGeo.setIndex(wIdx);
+      scWallGeo.computeVertexNormals();
+      const scWallMesh = new THREE.Mesh(scWallGeo, scWallMat);
+      scWallMesh.castShadow = true;
+      scWallMesh.receiveShadow = true;
+      this.circuitRoot.add(scWallMesh);
+
+      // Glowing Holographic Shortcut Entry Gate Pylons & Overhead Arch (clearly signposts the split branch!)
+      const ent = smps[4];
+      const gateGrp = new THREE.Group();
+      gateGrp.position.set(ent.x, ent.y, ent.z);
+      gateGrp.rotation.y = Math.atan2(ent.tx, ent.tz);
+      for (const side of [-1, 1]) {
+        const pylon = new THREE.Mesh(new THREE.BoxGeometry(1.8, 16, 2.2), rampSteelMat);
+        pylon.position.set(side * (ent.halfWidth + 1.2), 8, 0);
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.6, 13, 0.8), chevronCyan);
+        strip.position.set(side * (ent.halfWidth + 0.3), 8, 1.0);
+        gateGrp.add(pylon, strip);
+      }
+      const header = new THREE.Mesh(new THREE.BoxGeometry(ent.halfWidth * 2 + 4.4, 2.2, 2.6), rampSteelMat);
+      header.position.set(0, 16.2, 0);
+      const holoStrip = new THREE.Mesh(new THREE.BoxGeometry(ent.halfWidth * 1.8, 0.75, 0.6), chevronAmber);
+      holoStrip.position.set(0, 14.8, 1.2);
+      gateGrp.add(header, holoStrip);
+      this.circuitRoot.add(gateGrp);
+
+      // High-Risk Technical Canyon Rock Pillar inside the shortcut (rewards precise line / Q-E tilt!)
+      const midIdx = Math.floor(m * (si === 0 ? 0.50 : 0.68));
+      const midS = smps[midIdx];
+      const pilLat = si === 0 ? 2.4 : -2.6;
+      const px = midS.x + midS.nx * pilLat;
+      const pz = midS.z + midS.nz * pilLat;
+      const pilH = 22;
+      const pilMesh = new THREE.Mesh(pillarRockGeo, scWallMat);
+      pilMesh.scale.set(2.1, pilH, 2.1);
+      pilMesh.position.set(px, midS.y + pilH * 0.45, pz);
+      pilMesh.castShadow = true;
+      pilMesh.receiveShadow = true;
+      this.circuitRoot.add(pilMesh);
+      this.hazardPillars.push({
+        x: px,
+        y: midS.y,
+        z: pz,
+        radius: 2.35,
+        height: pilH,
+        label: `${sc.name} rock pillar`,
+        isPinch: true,
+      });
+    }
+
+    // 2. Build Sculpted 3D Canyon Launch Ramps with Glowing Directional Chevron Bars
+    for (let ri = 0; ri < this.jumpRamps.length; ri++) {
+      const rp = this.jumpRamps[ri];
+      const segs = 12;
+      const rPos = new Float32Array((segs + 1) * 2 * 3);
+      const rIdx: number[] = [];
+      for (let i = 0; i <= segs; i++) {
+        const u = i / segs;
+        const sVal = rp.startS + u * rp.len;
+        const smp = rp.shortcutIdx >= 0 ? this.sampleShortcutAtS(rp.shortcutIdx, sVal) : this.sampleAtS(sVal);
+        const hLift = Math.pow(u, 1.35) * rp.height;
+        const hw = rp.halfWidth;
+        const vi = i * 2;
+        rPos[vi * 3] = smp.x + smp.nx * (rp.latOffset - hw);
+        rPos[vi * 3 + 1] = smp.y + hLift + 0.14;
+        rPos[vi * 3 + 2] = smp.z + smp.nz * (rp.latOffset - hw);
+        rPos[(vi + 1) * 3] = smp.x + smp.nx * (rp.latOffset + hw);
+        rPos[(vi + 1) * 3 + 1] = smp.y + hLift + 0.14;
+        rPos[(vi + 1) * 3 + 2] = smp.z + smp.nz * (rp.latOffset + hw);
+        if (i < segs) {
+          const a = i * 2;
+          const b = a + 1;
+          const c = a + 2;
+          const d = a + 3;
+          rIdx.push(a, b, c, b, d, c);
+        }
+      }
+      const rampGeo = new THREE.BufferGeometry();
+      rampGeo.setAttribute('position', new THREE.BufferAttribute(rPos, 3));
+      rampGeo.setIndex(rIdx);
+      rampGeo.computeVertexNormals();
+      const rampMesh = new THREE.Mesh(rampGeo, rampSteelMat);
+      rampMesh.receiveShadow = true;
+      rampMesh.castShadow = true;
+      this.circuitRoot.add(rampMesh);
+
+      // Side glowing chevron guide rails + launch lip beacon bar
+      for (let k = 1; k <= 4; k++) {
+        const u = k / 4.2;
+        const sVal = rp.startS + u * rp.len;
+        const smp = rp.shortcutIdx >= 0 ? this.sampleShortcutAtS(rp.shortcutIdx, sVal) : this.sampleAtS(sVal);
+        const hLift = Math.pow(u, 1.35) * rp.height;
+        const bar = new THREE.Mesh(
+          new THREE.BoxGeometry(rp.halfWidth * 1.85, 0.25, 1.25),
+          k === 4 ? chevronAmber : chevronCyan,
+        );
+        bar.position.set(smp.x + smp.nx * rp.latOffset, smp.y + hLift + 0.34, smp.z + smp.nz * rp.latOffset);
+        bar.rotation.y = Math.atan2(smp.tx, smp.tz);
+        this.circuitRoot.add(bar);
+      }
+    }
+  }
+
+  private sampleShortcutAtS(scIdx: number, s: number): TrackSample {
+    const sc = this.shortcuts[scIdx];
+    const smps = sc.samples;
+    const m = smps.length - 1;
+    const u = clamp(s / Math.max(1, sc.branchLen), 0, 1);
+    const f = u * m;
+    const i0 = Math.min(m - 1, Math.floor(f));
+    const i1 = i0 + 1;
+    const t = f - i0;
+    const a = smps[i0];
+    const b = smps[i1];
+    return {
+      s: u * sc.branchLen,
+      x: lerp(a.x, b.x, t),
+      y: lerp(a.y, b.y, t),
+      z: lerp(a.z, b.z, t),
+      tx: lerp(a.tx, b.tx, t),
+      ty: lerp(a.ty, b.ty, t),
+      tz: lerp(a.tz, b.tz, t),
+      nx: lerp(a.nx, b.nx, t),
+      nz: lerp(a.nz, b.nz, t),
+      halfWidth: lerp(a.halfWidth, b.halfWidth, t),
+      curvature: lerp(a.curvature, b.curvature, t),
+      canyonWallH: lerp(a.canyonWallH, b.canyonWallH, t),
+      wallSlopeOut: lerp(a.wallSlopeOut, b.wallSlopeOut, t),
+      inCave: 0,
+    };
+  }
+
+  private findClosestShortcutHit(
+    x: number,
+    z: number,
+    activeScIdx: number,
+  ): { scIdx: number; sampleIdx: number; s: number; lat: number; distSq: number; smp: TrackSample } | null {
+    let best: { scIdx: number; sampleIdx: number; s: number; lat: number; distSq: number; smp: TrackSample } | null = null;
+    for (let si = 0; si < this.shortcuts.length; si++) {
+      const sc = this.shortcuts[si];
+      const smps = sc.samples;
+      for (let i = 0; i < smps.length; i++) {
+        const s = smps[i];
+        const dx = x - s.x;
+        const dz = z - s.z;
+        const dSq = dx * dx + dz * dz;
+        const acceptR = activeScIdx === si ? s.halfWidth + 14 : s.halfWidth + 4.5;
+        if (dSq < acceptR * acceptR && (!best || dSq < best.distSq)) {
+          // Avoid capturing cars still squarely on the main track right at the entry/exit tip unless already committed!
+          const atJunctionTip = i <= 2 || i >= smps.length - 3;
+          if (atJunctionTip && activeScIdx !== si) continue;
+          const lat = dx * s.nx + dz * s.nz;
+          const stepL = sc.branchLen / (smps.length - 1);
+          const along = clamp(dx * s.tx + dz * s.tz, -stepL, stepL);
+          best = { scIdx: si, sampleIdx: i, s: clamp(s.s + along, 0, sc.branchLen), lat, distSq: dSq, smp: s };
+        }
+      }
+    }
+    return best;
+  }
+
+  private evalRampHeight(sVal: number, lat: number, shortcutIdx: number): { lift: number; ramp: TrackJumpRamp | null; u: number } {
+    for (let i = 0; i < this.jumpRamps.length; i++) {
+      const rp = this.jumpRamps[i];
+      if (rp.shortcutIdx !== shortcutIdx) continue;
+      if (sVal >= rp.startS && sVal <= rp.endS + 2.5 && Math.abs(lat - rp.latOffset) <= rp.halfWidth + 1.5) {
+        const u = clamp((sVal - rp.startS) / rp.len, 0, 1);
+        return { lift: Math.pow(u, 1.35) * rp.height, ramp: rp, u };
+      }
+    }
+    return { lift: 0, ramp: null, u: 0 };
   }
 
   private buildGrandArenaSetpiece(): void {
@@ -3448,8 +3966,8 @@ export class TatooinePodraceMode {
         line.frustumCulled = false;
         return { line, arr };
       };
-      const arcA = makeBinderArc(0xff84fc, 0.96);
-      const arcB = makeBinderArc(sp.binderHex, 0.82);
+      const arcA = makeBinderArc(0xe858ff, 0.96);
+      const arcB = makeBinderArc(0x4ef6ff, 0.92);
       chassis.add(binderBeam, arcA.line, arcB.line);
 
       this.racerGroup.add(group);
@@ -3496,6 +4014,11 @@ export class TatooinePodraceMode {
         braking: 0,
         finished: false,
         finishTime: 0,
+        shortcutIdx: -1,
+        shortcutS: 0,
+        jumpY: 0,
+        jumpVy: 0,
+        rampCD: 0,
       });
     }
   }
@@ -3569,6 +4092,18 @@ export class TatooinePodraceMode {
 
   floorAt(x: number, z: number): number {
     if (!this.samples.length) return 18;
+    // Check if Podracer is currently inside a Split Track Shortcut corridor
+    const scHit = this.findClosestShortcutHit(x, z, this.playerShortcutIdx);
+    if (scHit && scHit.distSq < (scHit.smp.halfWidth + 5.5) * (scHit.smp.halfWidth + 5.5)) {
+      const smp = this.sampleShortcutAtS(scHit.scIdx, scHit.s);
+      const rampEval = this.evalRampHeight(scHit.s, scHit.lat, scHit.scIdx);
+      const lat = Math.abs(scHit.lat);
+      if (lat <= smp.halfWidth) return smp.y + rampEval.lift;
+      const over = lat - smp.halfWidth;
+      if (over <= 2.2) return smp.y + rampEval.lift + (over / 2.2) * 0.45;
+      return smp.y + 0.45 + Math.min(24, (over - 2.2) * 1.6);
+    }
+
     const idx = this.closestSampleIndex(x, z);
     const cur = this.samples[idx];
     const next = this.samples[(idx + 1) % this.samples.length];
@@ -3585,12 +4120,14 @@ export class TatooinePodraceMode {
       baseH = lerp(cur.y, prev.y, clamp(-along / stepLen, 0, 1));
     }
 
+    const sHere = (cur.s + along + this.totalLen) % this.totalLen;
     const signedLat = dx * cur.nx + dz * cur.nz;
+    const rampEval = this.evalRampHeight(sHere, signedLat, -1);
     const lat = Math.abs(signedLat);
-    if (lat <= cur.halfWidth) return baseH;
+    if (lat <= cur.halfWidth) return baseH + rampEval.lift;
     const over = lat - cur.halfWidth;
     if (over <= 2.4) {
-      return baseH + (over / 2.4) * 0.55;
+      return baseH + rampEval.lift + (over / 2.4) * 0.55;
     }
     return baseH + 0.55 + Math.min(26, (over - 2.4) * 1.6);
   }
@@ -3606,6 +4143,8 @@ export class TatooinePodraceMode {
     this.p2WallScrapeCD = Math.max(0, this.p2WallScrapeCD - clampedDt);
     this.podHitCD = Math.max(0, this.podHitCD - clampedDt);
     this.p1p2HitCD = Math.max(0, this.p1p2HitCD - clampedDt);
+    this.playerRampCD = Math.max(0, this.playerRampCD - clampedDt);
+    this.p2RampCD = Math.max(0, this.p2RampCD - clampedDt);
 
     this.skyGroup.position.set(this.game.camera.position.x, 0, this.game.camera.position.z);
 
@@ -3702,30 +4241,49 @@ export class TatooinePodraceMode {
 
   private updatePlayerTrackContainment(pod: Podracer, dt: number, isP2 = false): void {
     const idx = this.closestSampleIndex(pod.pos.x, pod.pos.z);
-    const smp = this.samples[idx];
+    const mainSmp = this.samples[idx];
     const n = this.samples.length;
+
+    const prevScIdx = isP2 ? this.p2ShortcutIdx : this.playerShortcutIdx;
+    const scHit = this.findClosestShortcutHit(pod.pos.x, pod.pos.z, prevScIdx);
+    const mainDx = pod.pos.x - mainSmp.x;
+    const mainDz = pod.pos.z - mainSmp.z;
+    const mainDistSq = mainDx * mainDx + mainDz * mainDz;
+
+    // Enter or remain on a Split Track Shortcut branch when inside its narrow technical corridor
+    let activeScIdx = -1;
+    if (scHit && (scHit.distSq < mainDistSq || (prevScIdx === scHit.scIdx && scHit.sampleIdx > 1 && scHit.sampleIdx < this.shortcuts[scHit.scIdx].samples.length - 2))) {
+      activeScIdx = scHit.scIdx;
+    }
+    if (activeScIdx >= 0 && prevScIdx !== activeScIdx && !isP2) {
+      const sc = this.shortcuts[activeScIdx];
+      const savedM = Math.max(40, Math.round(sc.mainLen - sc.branchLen));
+      this.game.hud?.toast(`SHORTCUT: ${sc.name.toUpperCase()} (-${savedM}m!)`, '#58f4ff');
+    }
+    if (isP2) this.p2ShortcutIdx = activeScIdx;
+    else this.playerShortcutIdx = activeScIdx;
 
     const lastIdx = isP2 ? this.p2LastSampleIdx : this.playerLastSampleIdx;
     let unwrappedS = isP2 ? this.p2UnwrappedS : this.playerUnwrappedS;
     let maxCp = isP2 ? this.p2MaxCheckpoint : this.playerMaxCheckpoint;
 
-    let dIdx = idx - lastIdx;
-    if (dIdx > n / 2) dIdx -= n;
-    else if (dIdx < -n / 2) dIdx += n;
+    let activeSmp: TrackSample = mainSmp;
+    let activeSVal = mainSmp.s;
+    let activeLat = mainDx * mainSmp.nx + mainDz * mainSmp.nz;
 
-    if (Math.abs(dIdx) < n / 4) {
-      const stepLen = this.totalLen / n;
-      const dx = pod.pos.x - smp.x;
-      const dz = pod.pos.z - smp.z;
-      const subAlong = clamp(dx * smp.tx + dz * smp.tz, -stepLen, stepLen);
-      unwrappedS += dIdx * stepLen;
-      const lapTurn = Math.round((unwrappedS - smp.s) / this.totalLen);
-      unwrappedS = lapTurn * this.totalLen + smp.s + subAlong;
+    if (activeScIdx >= 0 && scHit) {
+      const sc = this.shortcuts[activeScIdx];
+      activeSmp = this.sampleShortcutAtS(activeScIdx, scHit.s);
+      activeSVal = scHit.s;
+      activeLat = scHit.lat;
 
+      // Map shortcut progress smoothly onto main-track unwrapped S so standings & checkpoints stay monotonic!
+      const scFrac = clamp(scHit.s / Math.max(1, sc.branchLen), 0, 1);
+      const mappedS = lerp(sc.startS, sc.endS, scFrac);
+      const lapTurn = Math.round((unwrappedS - mappedS) / this.totalLen);
+      unwrappedS = Math.max(unwrappedS, lapTurn * this.totalLen + mappedS);
       const cp = Math.floor(clamp(unwrappedS / this.totalLen, 0, 0.999) * 20);
-      if (cp === maxCp + 1) {
-        maxCp = cp;
-      }
+      if (cp > maxCp && cp <= maxCp + 5) maxCp = cp;
       if (isP2) {
         this.p2LastSampleIdx = idx;
         this.p2UnwrappedS = unwrappedS;
@@ -3735,10 +4293,54 @@ export class TatooinePodraceMode {
         this.playerUnwrappedS = unwrappedS;
         this.playerMaxCheckpoint = maxCp;
       }
+    } else {
+      let dIdx = idx - lastIdx;
+      if (dIdx > n / 2) dIdx -= n;
+      else if (dIdx < -n / 2) dIdx += n;
+
+      if (Math.abs(dIdx) < n / 4) {
+        const stepLen = this.totalLen / n;
+        const subAlong = clamp(mainDx * mainSmp.tx + mainDz * mainSmp.tz, -stepLen, stepLen);
+        activeSVal = (mainSmp.s + subAlong + this.totalLen) % this.totalLen;
+        unwrappedS += dIdx * stepLen;
+        const lapTurn = Math.round((unwrappedS - mainSmp.s) / this.totalLen);
+        unwrappedS = lapTurn * this.totalLen + mainSmp.s + subAlong;
+
+        const cp = Math.floor(clamp(unwrappedS / this.totalLen, 0, 0.999) * 20);
+        if (cp > maxCp && cp <= maxCp + 5) {
+          maxCp = cp;
+        }
+        if (isP2) {
+          this.p2LastSampleIdx = idx;
+          this.p2UnwrappedS = unwrappedS;
+          this.p2MaxCheckpoint = maxCp;
+        } else {
+          this.playerLastSampleIdx = idx;
+          this.playerUnwrappedS = unwrappedS;
+          this.playerMaxCheckpoint = maxCp;
+        }
+      }
+    }
+
+    // Canyon Launch Ramp airborne jump trigger!
+    const rampEval = this.evalRampHeight(activeSVal, activeLat, activeScIdx);
+    const rampReady = isP2 ? this.p2RampCD <= 0 : this.playerRampCD <= 0;
+    if (rampEval.ramp && rampEval.u >= 0.76 && pod.speed > 30 && rampReady) {
+      if (isP2) this.p2RampCD = 1.6;
+      else this.playerRampCD = 1.6;
+      const spdMult = clamp(pod.speed / 72, 0.65, 1.32);
+      const launchVy = rampEval.ramp.launchVy * spdMult;
+      pod.launchJump?.(launchVy, 0.45);
+      this.game.fx.burst(pod.pos.clone().setY(pod.pos.y - 0.5), 0xe8c488, 22, 12, { life: 0.55, gravity: 4, up: 4 });
+      if (!isP2) {
+        this.game.cam.shake(0.18);
+        this.game.hud?.toast(`AIRBORNE - ${rampEval.ramp.name.toUpperCase()}!`, '#78f2ff');
+      }
+      (pod.inputOverride ?? this.game.input).rumble(140, 0.35, 0.65);
     }
 
     const alreadyFin = isP2 ? this.p2Finished : this.playerFinished;
-    if (!alreadyFin && maxCp >= 17 && unwrappedS >= this.totalLen) {
+    if (!alreadyFin && maxCp >= 16 && unwrappedS >= this.totalLen) {
       if (isP2) {
         this.p2Finished = true;
         this.p2FinishTime = this.elapsed;
@@ -3758,17 +4360,26 @@ export class TatooinePodraceMode {
       (pod.inputOverride ?? this.game.input).rumble(380, 0.55, 0.85);
     }
 
-    // Track/canyon/cave wall containment - forgetting to brake into tight hairpins punishes speed & hull integrity!
-    const dx = pod.pos.x - smp.x;
-    const dz = pod.pos.z - smp.z;
-    const lat = dx * smp.nx + dz * smp.nz;
+    // Track/canyon/cave/shortcut wall containment (opens seamlessly at Split Shortcut entry/exit mouths!)
+    const smp = activeSmp;
+    const lat = activeLat;
     const podRoll = (pod.tilt ?? 0) * 1.35;
     const tiltNarrow = 1.75 * Math.abs(Math.cos(podRoll)) + 0.85;
     const maxLat = Math.max(4.5, smp.halfWidth + 1.0 - tiltNarrow);
     const scrapeReady = isP2 ? this.p2WallScrapeCD <= 0 : this.wallScrapeCD <= 0;
 
-    if (Math.abs(lat) > maxLat) {
-      const sign = lat >= 0 ? 1 : -1;
+    let openSide = 0;
+    if (activeScIdx < 0) {
+      for (let si = 0; si < this.shortcuts.length; si++) {
+        const sc = this.shortcuts[si];
+        if (Math.abs(mainSmp.s - sc.startS) < 42) openSide = sc.entrySide;
+        else if (Math.abs(mainSmp.s - sc.endS) < 42) openSide = sc.exitSide;
+      }
+    }
+
+    const wallSign = lat >= 0 ? 1 : -1;
+    if (Math.abs(lat) > maxLat && (openSide === 0 || wallSign !== openSide)) {
+      const sign = wallSign;
       const pen = Math.abs(lat) - maxLat;
       pod.pos.x -= smp.nx * sign * pen;
       pod.pos.z -= smp.nz * sign * pen;
@@ -3859,6 +4470,7 @@ export class TatooinePodraceMode {
 
   private updateAIRacer(r: AIRacer, dt: number): void {
     r.hitCD = Math.max(0, r.hitCD - dt);
+    r.rampCD = Math.max(0, r.rampCD - dt);
 
     if (r.destroyed) {
       r.respawnT -= dt;
@@ -3874,18 +4486,29 @@ export class TatooinePodraceMode {
       r.speed = 38;
       r.laneOffset = 0;
       r.lateralVel = 0;
+      r.shortcutIdx = -1;
+      r.shortcutS = 0;
+      r.jumpY = 0;
+      r.jumpVy = 0;
       r.chassis.visible = true;
       this.game.fx.burst(r.pos.clone().setY(r.pos.y + 0.7), 0x56f0ff, 22, 6, { life: 0.36 });
     }
 
-    const smp = this.sampleAtS(r.s);
-    const ahead1 = this.sampleAtS(r.s + 38);
-    const ahead2 = this.sampleAtS(r.s + 82);
+    const prevMainS = r.s;
+    const onShortcut = r.shortcutIdx >= 0 && r.shortcutIdx < this.shortcuts.length;
+    const smp = onShortcut ? this.sampleShortcutAtS(r.shortcutIdx, r.shortcutS) : this.sampleAtS(r.s);
+    const ahead1 = onShortcut
+      ? this.sampleShortcutAtS(r.shortcutIdx, r.shortcutS + 32)
+      : this.sampleAtS(r.s + 38);
+    const ahead2 = onShortcut
+      ? this.sampleShortcutAtS(r.shortcutIdx, r.shortcutS + 68)
+      : this.sampleAtS(r.s + 82);
     const peakCurv = Math.max(Math.abs(smp.curvature), Math.abs(ahead1.curvature), Math.abs(ahead2.curvature));
 
     // Physics-based corner braking: tight R=36..52m switchbacks force AI racers to brake & flare airbrakes too!
     const cornerMaxSpd = Math.sqrt(r.cornerGripG / Math.max(0.0018, peakCurv));
     let targetSpd = Math.min(r.basePace, cornerMaxSpd);
+    if (onShortcut) targetSpd *= 0.96; // High-risk narrow slot canyon slightly tightens pace, while still saving real distance!
 
     r.boostCD -= dt;
     if (r.boostCD <= 0 && peakCurv < 0.0065) {
@@ -3915,22 +4538,66 @@ export class TatooinePodraceMode {
     const isBraking = targetSpd < r.speed - 4;
     r.braking = damp(r.braking, isBraking ? 1 : 0, 10, dt);
     r.speed = damp(r.speed, targetSpd, isBraking ? 5.2 : 3.2, dt);
-    r.s += r.speed * dt;
+
+    if (onShortcut) {
+      const sc = this.shortcuts[r.shortcutIdx];
+      r.shortcutS += r.speed * dt;
+      const scFrac = clamp(r.shortcutS / Math.max(1, sc.branchLen), 0, 1);
+      r.s = lerp(sc.startS, sc.endS, scFrac);
+      if (r.shortcutS >= sc.branchLen) {
+        r.s = sc.endS + (r.shortcutS - sc.branchLen);
+        r.shortcutIdx = -1;
+        r.shortcutS = 0;
+      }
+    } else {
+      r.s += r.speed * dt;
+      // AI racers evaluate entering a Split Track Shortcut when crossing its entry mouth!
+      for (let si = 0; si < this.shortcuts.length; si++) {
+        const sc = this.shortcuts[si];
+        if (prevMainS < sc.startS && r.s >= sc.startS) {
+          const takeChance = r.id === 'sebulba' || r.id === 'anakin' ? 0.50 : 0.28;
+          if (this.rnd() < takeChance) {
+            r.shortcutIdx = si;
+            r.shortcutS = Math.max(0, r.s - sc.startS);
+            r.laneOffset = 0;
+            r.targetLane = 0;
+          }
+        }
+      }
+    }
+
+    // AI Jump Ramp airborne arc physics
+    const aiRamp = this.evalRampHeight(r.shortcutIdx >= 0 ? r.shortcutS : r.s % this.totalLen, r.laneOffset, r.shortcutIdx);
+    if (aiRamp.ramp && aiRamp.u >= 0.78 && r.rampCD <= 0 && r.speed > 34) {
+      r.rampCD = 1.8;
+      r.jumpVy = aiRamp.ramp.launchVy * 0.85;
+    }
+    if (r.jumpY > 0 || r.jumpVy > 0) {
+      r.jumpVy -= 26 * dt;
+      r.jumpY += r.jumpVy * dt;
+      if (r.jumpY <= 0) {
+        r.jumpY = 0;
+        r.jumpVy = 0;
+      }
+    }
 
     if (!r.finished && r.s >= this.totalLen) {
       r.finished = true;
       r.finishTime = this.elapsed;
     }
 
-    // Dynamic racing line: thread Beggar's Canyon pinch gates & weave around Cave stalagmites!
+    // Dynamic racing line: thread Beggar's Canyon pinch gates, shortcut pillars & Cave stalagmites!
     const frac = (((r.s % this.totalLen) + this.totalLen) % this.totalLen) / this.totalLen;
     const inPinchZone =
+      r.shortcutIdx >= 0 ||
       Math.abs(frac - 0.375) < 0.014 ||
       Math.abs(frac - 0.435) < 0.014 ||
       Math.abs(frac - 0.488) < 0.014;
 
     r.laneTimer -= dt;
-    if (inPinchZone) {
+    if (r.shortcutIdx >= 0) {
+      r.targetLane = r.shortcutIdx === 0 ? -3.0 : 3.0;
+    } else if (inPinchZone) {
       r.targetLane = 0;
     } else if (smp.inCave > 0.5) {
       // Avoid mid-cave stalagmites by favoring clear opposite side
@@ -3983,10 +4650,12 @@ export class TatooinePodraceMode {
   }
 
   private placeAIAtS(r: AIRacer, dt: number): void {
-    const smp = this.sampleAtS(r.s);
+    const onSc = r.shortcutIdx >= 0 && r.shortcutIdx < this.shortcuts.length;
+    const smp = onSc ? this.sampleShortcutAtS(r.shortcutIdx, r.shortcutS) : this.sampleAtS(r.s);
+    const rampLift = this.evalRampHeight(onSc ? r.shortcutS : r.s % this.totalLen, r.laneOffset, r.shortcutIdx).lift;
     const wx = smp.x + smp.nx * r.laneOffset;
     const wz = smp.z + smp.nz * r.laneOffset;
-    const wy = smp.y + 0.62 + Math.sin(this.game.time * 4.2 + r.s * 0.05) * 0.018;
+    const wy = smp.y + rampLift + r.jumpY + 0.62 + Math.sin(this.game.time * 4.2 + r.s * 0.05) * 0.018;
     r.pos.set(wx, wy, wz);
     r.yaw = Math.atan2(smp.tx, smp.tz);
 
@@ -3996,7 +4665,8 @@ export class TatooinePodraceMode {
 
     const rollLift = Math.max(0, Math.abs(Math.sin(r.roll)) * 1.55 - 0.03);
     r.chassis.position.set(0, rollLift, 0);
-    r.chassis.rotation.set(r.pitch, 0, r.roll);
+    const jumpPitch = r.jumpY > 0.05 ? clamp(-r.jumpVy * 0.022, -0.34, 0.28) : 0;
+    r.chassis.rotation.set(r.pitch + jumpPitch, 0, r.roll);
 
     r.fanAngle += (12 + r.speed * 0.36) * dt;
     r.fanL.rotation.z = r.fanAngle;

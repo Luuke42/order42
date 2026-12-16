@@ -507,7 +507,6 @@ export class Ship {
   private cockpitLoadPromise: Promise<THREE.Group | null> | null = null;
   private cockpitSwayX = 0;
   private cockpitSwayY = 0;
-  private cockpitMuzzleLight: THREE.PointLight | null = null;
   private cockpitMuzzleFlashT = 0;
   private astromechChirpCD = 12 + Math.random() * 14;
   private camLookMode: 'normal' | 'rear' | 'top' = 'normal';
@@ -733,12 +732,6 @@ export class Ship {
         if (!grp) return null;
         if (!this.cockpitRoot) {
           this.cockpitRoot = grp;
-          // Dynamic cockpit muzzle bounce light (flashes green in TIEs, red in X-Wings, blue in Clone fighters when firing)
-          const muzzleLight = new THREE.PointLight(this.spec.laserColor, 0, 5.2, 1.5);
-          muzzleLight.position.set(0, 0.35, 1.65);
-          muzzleLight.name = 'CockpitMuzzleFlashLight';
-          grp.add(muzzleLight);
-          this.cockpitMuzzleLight = muzzleLight;
           const vrActive = !this.isSecondaryPlayer && !!this.game.vr?.isActive();
           const curCamMode = this.isSecondaryPlayer ? this.game.p2CamMode : this.game.shipCamMode;
           this.cockpitRoot.visible =
@@ -3527,6 +3520,11 @@ export class Ship {
     }
   }
 
+  public getCockpitMuzzleFlashIntensity(): number {
+    const flashNorm = clamp(this.cockpitMuzzleFlashT / 0.095, 0, 1);
+    return flashNorm * flashNorm * 7.5;
+  }
+
   updateCameraFor(
     dt: number,
     cam: CameraRig,
@@ -3542,10 +3540,6 @@ export class Ship {
       this.state !== 'destroyed' &&
       (vrAnchored || !this.towing);
     if (this.cockpitMuzzleFlashT > 0) this.cockpitMuzzleFlashT = Math.max(0, this.cockpitMuzzleFlashT - dt);
-    if (this.cockpitMuzzleLight) {
-      const flashNorm = clamp(this.cockpitMuzzleFlashT / 0.095, 0, 1);
-      this.cockpitMuzzleLight.intensity = useCockpit ? flashNorm * flashNorm * 7.5 : 0;
-    }
     const boostSpan = Math.max(1, this.spec.boostSpeed - this.spec.cruiseMin);
     const speedNorm = clamp((this.speed - this.spec.cruiseMin) / boostSpan, 0, 1.2);
     const boostRush = clamp(this.boostVis * 0.62 + Math.max(0, speedNorm - 0.52) * 0.78, 0, 1);
@@ -3603,6 +3597,9 @@ export class Ship {
           this.cockpitRoot.position.copy(cam.camera.position);
           _q.setFromEuler(_e.set(this.cockpitSwayY, this.cockpitSwayX, -this.stick.x * 0.03, 'XYZ'));
           this.cockpitRoot.quaternion.copy(this.q).multiply(_q);
+        }
+        if (!this.isSecondaryPlayer) {
+          this.game.syncCockpitLights(true, this.cockpitRoot, this.variant, this.spec.laserColor, this.getCockpitMuzzleFlashIntensity());
         }
       } else {
         const isDroidFighter = this.variant === 'vulture' || this.variant === 'tridroid' || this.variant === 'hyena';
