@@ -159,6 +159,7 @@ const SFOIL_VARIANTS = new Set<ShipVariant>([
   'uwing',
   'lambda',
   'v19',
+  'vwing',
   'eta2_anakin',
   'eta2_obiwan',
   'eta2_ahsoka',

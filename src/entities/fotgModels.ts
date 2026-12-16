@@ -1687,6 +1687,192 @@ function splitConnectedWingSubmeshes(
 }
 
 /**
+ * Split Alpha-3 Nimbus V-Wing (`v-wing.glb`) vertical radiator wings from `prim[0]` into 4 named
+ * sub-meshes (`WingUpperLeft`, `WingUpperRight`, `WingLowerLeft`, `WingLowerRight`) pivoted around
+ * the circular rotary hubs at `(+-1.68, +0.15, -1.75)` in root space while keeping hull & side
+ * laser cannon barrels intact.
+ */
+function splitVWingLandingWings(root: THREE.Group): void {
+  let hullMesh: THREE.Mesh | null = null;
+  root.traverse((obj) => {
+    if (!hullMesh && (obj as THREE.Mesh).isMesh) {
+      hullMesh = obj as THREE.Mesh;
+    }
+  });
+  if (!hullMesh) return;
+  const hm = hullMesh as THREE.Mesh;
+  const srcGeo = hm.geometry;
+  const posAttr = srcGeo.attributes.position;
+  if (!posAttr || posAttr.count < 3) return;
+
+  root.updateMatrixWorld(true);
+  const toRoot = new THREE.Matrix4().copy(root.matrixWorld).invert().multiply(hm.matrixWorld);
+  const fromRoot = new THREE.Matrix4().copy(toRoot).invert();
+
+  const vCount = posAttr.count;
+  const idxAttr = srcGeo.index;
+  const triVertCount = idxAttr ? idxAttr.count : vCount;
+
+  const parent = new Int32Array(vCount);
+  for (let i = 0; i < vCount; i++) parent[i] = i;
+  const find = (x: number): number => {
+    let cur = x;
+    while (parent[cur] !== cur) {
+      parent[cur] = parent[parent[cur]];
+      cur = parent[cur];
+    }
+    return cur;
+  };
+  const union = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[ra] = rb;
+  };
+
+  const posWelder = new Map<string, number>();
+  for (let i = 0; i < vCount; i++) {
+    const k = `${Math.round(posAttr.getX(i) * 500)},${Math.round(posAttr.getY(i) * 500)},${Math.round(posAttr.getZ(i) * 500)}`;
+    const prev = posWelder.get(k);
+    if (prev !== undefined) union(i, prev);
+    else posWelder.set(k, i);
+  }
+
+  for (let t = 0; t + 2 < triVertCount; t += 3) {
+    const i0 = idxAttr ? idxAttr.getX(t) : t;
+    const i1 = idxAttr ? idxAttr.getX(t + 1) : t + 1;
+    const i2 = idxAttr ? idxAttr.getX(t + 2) : t + 2;
+    union(i0, i1);
+    union(i1, i2);
+  }
+
+  const tmp = new THREE.Vector3();
+  const compBounds = new Map<
+    number,
+    { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }
+  >();
+  for (let i = 0; i < vCount; i++) {
+    const r = find(i);
+    tmp.set(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i)).applyMatrix4(toRoot);
+    let b = compBounds.get(r);
+    if (!b) {
+      b = { minX: tmp.x, maxX: tmp.x, minY: tmp.y, maxY: tmp.y, minZ: tmp.z, maxZ: tmp.z };
+      compBounds.set(r, b);
+    } else {
+      if (tmp.x < b.minX) b.minX = tmp.x;
+      if (tmp.x > b.maxX) b.maxX = tmp.x;
+      if (tmp.y < b.minY) b.minY = tmp.y;
+      if (tmp.y > b.maxY) b.maxY = tmp.y;
+      if (tmp.z < b.minZ) b.minZ = tmp.z;
+      if (tmp.z > b.maxZ) b.maxZ = tmp.z;
+    }
+  }
+
+  type VWingPart = 'hull' | 'upperLeft' | 'upperRight' | 'lowerLeft' | 'lowerRight';
+  const compRole = new Map<number, VWingPart>();
+  for (const [r, b] of compBounds.entries()) {
+    const minAbsX = b.minX <= 0 && b.maxX >= 0 ? 0 : Math.min(Math.abs(b.minX), Math.abs(b.maxX));
+    if (minAbsX >= 1.48 && b.maxZ <= -0.90) {
+      const isLeft = (b.minX + b.maxX) * 0.5 > 0;
+      const isUpper = b.maxY > 0.55;
+      compRole.set(
+        r,
+        isUpper ? (isLeft ? 'upperLeft' : 'upperRight') : (isLeft ? 'lowerLeft' : 'lowerRight'),
+      );
+    } else {
+      compRole.set(r, 'hull');
+    }
+  }
+
+  const buckets: Record<VWingPart, number[]> = {
+    hull: [],
+    upperLeft: [],
+    upperRight: [],
+    lowerLeft: [],
+    lowerRight: [],
+  };
+  for (let t = 0; t + 2 < triVertCount; t += 3) {
+    const i0 = idxAttr ? idxAttr.getX(t) : t;
+    const i1 = idxAttr ? idxAttr.getX(t + 1) : t + 1;
+    const i2 = idxAttr ? idxAttr.getX(t + 2) : t + 2;
+    const role = compRole.get(find(i0)) ?? 'hull';
+    buckets[role].push(i0, i1, i2);
+  }
+
+  if (
+    buckets.upperLeft.length === 0 ||
+    buckets.upperRight.length === 0 ||
+    buckets.lowerLeft.length === 0 ||
+    buckets.lowerRight.length === 0
+  ) {
+    return;
+  }
+
+  const buildSubGeo = (tris: number[], pivotOffset: THREE.Vector3): THREE.BufferGeometry => {
+    const remap = new Int32Array(vCount).fill(-1);
+    const usedOld: number[] = [];
+    const newIdxArr: number[] = new Array(tris.length);
+    for (let i = 0; i < tris.length; i++) {
+      const oldVi = tris[i];
+      let nvi = remap[oldVi];
+      if (nvi < 0) {
+        nvi = usedOld.length;
+        remap[oldVi] = nvi;
+        usedOld.push(oldVi);
+      }
+      newIdxArr[i] = nvi;
+    }
+
+    const out = new THREE.BufferGeometry();
+    const outCount = usedOld.length;
+    for (const [name, attr] of Object.entries(srcGeo.attributes)) {
+      const itemSize = attr.itemSize;
+      const arr = new Float32Array(outCount * itemSize);
+      const isPos = name === 'position';
+      for (let i = 0; i < outCount; i++) {
+        const ovi = usedOld[i];
+        const base = i * itemSize;
+        arr[base] = attr.getX(ovi) - (isPos ? pivotOffset.x : 0);
+        if (itemSize >= 2) arr[base + 1] = attr.getY(ovi) - (isPos ? pivotOffset.y : 0);
+        if (itemSize >= 3) arr[base + 2] = attr.getZ(ovi) - (isPos ? pivotOffset.z : 0);
+        if (itemSize >= 4) arr[base + 3] = attr.getW(ovi);
+      }
+      out.setAttribute(name, new THREE.BufferAttribute(arr, itemSize));
+    }
+
+    const indexBuf = outCount > 65535 ? new Uint32Array(newIdxArr) : new Uint16Array(newIdxArr);
+    out.setIndex(new THREE.BufferAttribute(indexBuf, 1));
+    out.computeBoundingBox();
+    out.computeBoundingSphere();
+    return out;
+  };
+
+  const leftPivotLocal = new THREE.Vector3(1.68, 0.15, -1.75).applyMatrix4(fromRoot);
+  const rightPivotLocal = new THREE.Vector3(-1.68, 0.15, -1.75).applyMatrix4(fromRoot);
+
+  const parentObj = hm.parent ?? root;
+  hm.geometry = buildSubGeo(buckets.hull, new THREE.Vector3(0, 0, 0));
+
+  const makeWingMesh = (name: string, tris: number[], pivotLocal: THREE.Vector3): THREE.Mesh => {
+    const m = new THREE.Mesh(buildSubGeo(tris, pivotLocal), hm.material);
+    m.name = name;
+    m.position.copy(hm.position).add(pivotLocal);
+    m.quaternion.copy(hm.quaternion);
+    m.scale.copy(hm.scale);
+    m.castShadow = hm.castShadow;
+    m.receiveShadow = hm.receiveShadow;
+    return m;
+  };
+
+  parentObj.add(
+    makeWingMesh('WingUpperLeft', buckets.upperLeft, leftPivotLocal),
+    makeWingMesh('WingUpperRight', buckets.upperRight, rightPivotLocal),
+    makeWingMesh('WingLowerLeft', buckets.lowerLeft, leftPivotLocal),
+    makeWingMesh('WingLowerRight', buckets.lowerRight, rightPivotLocal),
+  );
+  srcGeo.dispose();
+}
+
+/**
  * Reconstruct the missing two-piece teardrop bubble canopy windshield & seated Rebel pilot silhouette
  * on external `a-wing.glb` (whose transparent glass subobject was omitted from the FotG POF->GLB export).
  */
@@ -2321,6 +2507,8 @@ export async function loadFotgModel(
         // Reconstruct RZ-1 A-Wing curved teardrop bubble canopy windshield & Rebel pilot silhouette
         attachAWingExternalCanopy(root);
       } else if (key === 'vwing') {
+        // Split Alpha-3 Nimbus V-Wing vertical radiator wings around circular side rotary hubs
+        splitVWingLandingWings(root);
         // Reconstruct Alpha-3 Nimbus V-Wing external teardrop canopy windshield, frame struts & Clone pilot
         attachVWingExternalCanopy(root);
       } else if (key === 'arc170') {
@@ -5300,7 +5488,30 @@ export function buildFotgFighterMesh(
     makePlume(root, -0.51, 4.08, -3.32, 0.34, 3.4);
     makePlume(root, 0.51, 4.08, -3.32, 0.34, 3.4);
   } else if (variant === 'vwing') {
-    gearHeight = 1.45;
+    gearHeight = 1.48;
+    // Alpha-3 Nimbus V-Wing rotating radiator landing wings: vertical in flight (0),
+    // upper blades sweep forward-up (+1.05 rad) and lower blades sweep forward-down (-1.24 rad) when landed.
+    for (const ws of [
+      { name: 'WingUpperLeft', closedAngle: 1.05, vert: 1 },
+      { name: 'WingUpperRight', closedAngle: 1.05, vert: 1 },
+      { name: 'WingLowerLeft', closedAngle: -1.24, vert: -1 },
+      { name: 'WingLowerRight', closedAngle: -1.24, vert: -1 },
+    ] as const) {
+      const node = model.getObjectByName(ws.name);
+      if (node) {
+        const piv = wrapWingPivot(node);
+        const contrailObj = new THREE.Object3D();
+        contrailObj.position.set(0, ws.vert * 2.8, -0.45);
+        piv.add(contrailObj);
+        foilPivots.push({
+          group: piv,
+          axis: 'x',
+          openAngle: 0,
+          closedAngle: ws.closedAngle,
+          contrailObj,
+        });
+      }
+    }
     // Exact POF FUEL coordinates for v-wing.pof: stacked vertical twin ion turbines (0, 0.83, -3.86) & (0, -0.02, -3.86)
     makePlume(root, 0.0, 0.83, -3.86, 0.25, 2.9);
     makePlume(root, 0.0, -0.02, -3.86, 0.25, 2.9);

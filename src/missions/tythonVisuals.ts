@@ -183,10 +183,6 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
         '#include <begin_vertex>',
         `#include <begin_vertex>
         vec3 tyWorldRaw = (modelMatrix * vec4(transformed, 1.0)).xyz;
-        vec2 tyHorD = tyWorldRaw.xz - uCam.xz;
-        float tyHorD2 = dot(tyHorD, tyHorD);
-        float tyCurve = max(0.0, tyHorD2 - 129600.0) * 0.000024;
-        transformed.y -= tyCurve;
         vTyWPos = tyWorldRaw;
         vTyWNrm = normalize(mat3(modelMatrix) * objectNormal);
         vTyAO = aAO;
@@ -493,8 +489,6 @@ export function createTythonWaterMaterial(
         }
         transformed += tyDisp;
         transformed.y += wakeDisp;
-        vec2 tyWatD = tyWp0.xz - uCam.xz;
-        transformed.y -= max(0.0, dot(tyWatD, tyWatD) - 129600.0) * 0.000024;
         vWaterWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
         vWakeRipple = clamp(wakeGlow, 0.0, 1.5);
         vWaveCrest = clamp(tyDisp.y / max(0.25, 1.4 * tyAmp) * 0.5 + 0.5, 0.0, 1.0);`,
@@ -1606,10 +1600,10 @@ function buildBroadleafTree(rnd: () => number): { bark: THREE.BufferGeometry; le
   const barkParts: THREE.BufferGeometry[] = [];
   const leafParts: THREE.BufferGeometry[] = [];
 
-  // Flared root buttress + crooked gnarled trunk in two segments
+  // Flared root buttress extended deeply to y = -1.1 + crooked gnarled trunk in two segments
   const midTrunk = new THREE.Vector3(0.14, 2.3, -0.08);
   const trunkTop = new THREE.Vector3(0.28, 4.9, 0.12);
-  barkParts.push(branch(new THREE.Vector3(0, -0.35, 0), midTrunk.clone().add(new THREE.Vector3(0, 0.35, 0)), midTrunk.length() + 0.35, 0.48, 0.32));
+  barkParts.push(branch(new THREE.Vector3(0, -1.1, 0), midTrunk.clone().add(new THREE.Vector3(0, 1.1, 0)), midTrunk.length() + 1.1, 0.54, 0.32));
   barkParts.push(branch(midTrunk, trunkTop.clone().sub(midTrunk), trunkTop.distanceTo(midTrunk), 0.32, 0.22));
 
   const crownCenter = new THREE.Vector3(trunkTop.x, trunkTop.y + 1.3, trunkTop.z);
@@ -1672,36 +1666,42 @@ function buildBroadleafTree(rnd: () => number): { bark: THREE.BufferGeometry; le
 function buildConiferTree(rnd: () => number): { bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry } {
   const barkCol = new THREE.Color(0.74, 0.68, 0.62);
   const barkParts: THREE.BufferGeometry[] = [];
-  barkParts.push(branch(new THREE.Vector3(0, -0.35, 0), new THREE.Vector3(0, 1, 0), 12.8, 0.36, 0.07));
+  barkParts.push(branch(new THREE.Vector3(0, -1.1, 0), new THREE.Vector3(0, 1, 0), 13.55, 0.42, 0.07));
 
   const boughPos: number[] = [];
   const boughCol: number[] = [];
   const boughUv: number[] = [];
   const boughNrm: number[] = [];
-  const lo = new THREE.Color(0.50, 0.56, 0.48);
-  const hi = new THREE.Color(0.98, 1.0, 0.92);
+  const baseLo = new THREE.Color(0.38, 0.46, 0.39);
+  const baseHi = new THREE.Color(0.84, 0.90, 0.80);
+  const crownLo = new THREE.Color(0.54, 0.62, 0.52);
+  const crownHi = new THREE.Color(1.0, 1.0, 0.93);
+  const tierLo = new THREE.Color();
+  const tierHi = new THREE.Color();
 
-  // 7 ascending whorls of arched, drooping pine/cedar needle bough cards (zero cones!)
-  const tiers = 7;
+  // 8 ascending whorls of fuller, height-shaded drooping pine/cedar needle bough cards (zero cones!)
+  const tiers = 8;
   for (let i = 0; i < tiers; i++) {
     const t = i / (tiers - 1);
-    const yBase = 2.6 + t * 9.0;
-    const boughs = i < 4 ? 6 : 5;
-    const bLen = (3.6 - t * 2.55) * (0.9 + rnd() * 0.22);
-    const bWid = bLen * 0.78;
+    const yBase = 1.9 + t * 9.8;
+    const boughs = i < 5 ? 7 : 5;
+    const bLen = (3.95 - t * 2.7) * (0.92 + rnd() * 0.22);
+    const bWid = bLen * 0.86;
+    tierLo.copy(baseLo).lerp(crownLo, t);
+    tierHi.copy(baseHi).lerp(crownHi, t);
     for (let b = 0; b < boughs; b++) {
-      const ang = (b / boughs) * Math.PI * 2 + i * 0.62 + (rnd() - 0.5) * 0.35;
+      const ang = (b / boughs) * Math.PI * 2 + i * 0.58 + (rnd() - 0.5) * 0.32;
       const dir = new THREE.Vector3(Math.cos(ang), 0, Math.sin(ang));
       const side = new THREE.Vector3(-dir.z, 0, dir.x);
-      const droop = 0.65 - t * 0.42;
-      const p0 = dir.clone().multiplyScalar(0.12).setY(yBase);
+      const droop = 0.72 - t * 0.44;
+      const p0 = dir.clone().multiplyScalar(0.10).setY(yBase);
       const p1 = dir.clone().multiplyScalar(bLen * 0.52).setY(yBase - droop * 0.35 + t * 0.22);
       const p2 = dir.clone().multiplyScalar(bLen).setY(yBase - droop + t * 0.16);
 
       const startIdx = boughPos.length / 3;
-      pushQuadStrip(boughPos, boughCol, [p0, p1, p2], [bWid * 0.72, bWid, bWid * 0.88], side, lo, hi, boughUv);
+      pushQuadStrip(boughPos, boughCol, [p0, p1, p2], [bWid * 0.76, bWid, bWid * 0.90], side, tierLo, tierHi, boughUv);
       const endIdx = boughPos.length / 3;
-      const nrmVec = dir.clone().multiplyScalar(0.45).setY(0.89).normalize();
+      const nrmVec = dir.clone().multiplyScalar(0.42).setY(0.91).normalize();
       for (let v = startIdx; v < endIdx; v++) {
         boughNrm.push(nrmVec.x, nrmVec.y, nrmVec.z);
       }
@@ -1716,11 +1716,11 @@ function buildConiferTree(rnd: () => number): { bark: THREE.BufferGeometry; leav
     pushQuadStrip(
       boughPos,
       boughCol,
-      [new THREE.Vector3(0, 11.2, 0), new THREE.Vector3(0, 13.6, 0)],
-      [1.35, 0.95],
+      [new THREE.Vector3(0, 11.2, 0), new THREE.Vector3(0, 13.7, 0)],
+      [1.45, 1.0],
       side,
-      lo,
-      hi,
+      crownLo,
+      crownHi,
       boughUv,
     );
     const endIdx = boughPos.length / 3;
@@ -2460,8 +2460,6 @@ export function buildTythonRivers(
       void main() {
         vUv = uv;
         vec3 wp = (modelMatrix * vec4(position, 1.0)).xyz;
-        vec2 hd = wp.xz - uCam.xz;
-        wp.y -= max(0.0, dot(hd, hd) - 129600.0) * 0.000024;
         vWPos = wp;
         gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
       }
@@ -2531,9 +2529,7 @@ function makeShoreStoneMaterial(shared: TythonSharedUniforms): THREE.MeshStandar
           vec4 stW4 = modelMatrix * vec4(transformed, 1.0);
           vStN = normalize(mat3(modelMatrix) * objectNormal);
         #endif
-        vStW = stW4.xyz;
-        vec2 stHd = stW4.xz - uCam.xz;
-        transformed.y -= max(0.0, dot(stHd, stHd) - 129600.0) * 0.000024;`,
+        vStW = stW4.xyz;`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -2756,9 +2752,7 @@ export function buildTythonShoreDetails(
           float rH = max(transformed.y, 0.0);
           float rGust = sin(uTime * 1.7 + rO.x * 0.11 + rO.z * 0.08) * 0.65 + sin(uTime * 3.5 + rO.x * 0.29) * 0.25 + 0.25;
           transformed.x += rGust * 0.14 * rH * rH;
-          transformed.z += rGust * 0.08 * rH * rH;
-          vec2 rHd = rO.xz - uCam.xz;
-          transformed.y -= max(0.0, dot(rHd, rHd) - 129600.0) * 0.000024;`,
+          transformed.z += rGust * 0.08 * rH * rH;`,
         );
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <normal_fragment_begin>',

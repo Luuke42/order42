@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Audio } from '../core/audio';
+import type { UiNavInput } from '../game';
 import {
   BLADE_CONFIGS,
   EMITTER_PARTS,
@@ -51,6 +52,8 @@ export class SaberWorkbench {
   private lastX = 0;
   private lastY = 0;
   private pinchDist = 0;
+  private focusIdx = 0;
+  private gamepadMode = false;
   private onApply?: (cfg: SaberConfig) => void;
   private onClose?: () => void;
 
@@ -85,13 +88,16 @@ export class SaberWorkbench {
     this.targetDist = this.dist;
     this.autoSpin = true;
     this.autoResumeT = 0;
+    this.focusIdx = 0;
     this.active = true;
 
     this.renderer.domElement.classList.add('activeScene');
     const overlay = document.getElementById('workbenchOverlay');
     if (overlay) overlay.style.display = 'flex';
     this.renderPanel();
+    this.syncFocusVisual(false);
     this.syncIgniteButton();
+    this.syncChromeHints();
   }
 
   public close(): void {
@@ -128,6 +134,181 @@ export class SaberWorkbench {
     this.targetDist = Math.max(minD, Math.min(maxD, this.targetDist * mult));
   }
 
+  public resetCamera(): void {
+    this.targetYaw = 0.42;
+    this.targetPitch = 0.22;
+    this.targetDist = this.bladeLit
+      ? (this.cfg.bladeConfig === 'staff' ? 2.85 : 2.15)
+      : (this.cfg.bladeConfig === 'staff' ? 1.05 : 0.78);
+    this.autoSpin = true;
+    this.autoResumeT = 0;
+    this.audio.dialogueChime('passive');
+  }
+
+  public setGamepadMode(usingPad: boolean): void {
+    if (this.gamepadMode === usingPad) return;
+    this.gamepadMode = usingPad;
+    this.syncIgniteButton();
+    this.syncChromeHints();
+  }
+
+  private getPanelButtons(): HTMLButtonElement[] {
+    const body = document.getElementById('wbPanelBody');
+    if (!body) return [];
+    return Array.from(body.querySelectorAll<HTMLButtonElement>('button[data-wb-key]'));
+  }
+
+  private syncFocusVisual(scroll = true): void {
+    const btns = this.getPanelButtons();
+    if (!btns.length) return;
+    this.focusIdx = ((this.focusIdx % btns.length) + btns.length) % btns.length;
+    btns.forEach((b, i) => b.classList.toggle('wbFocus', i === this.focusIdx));
+    if (scroll) {
+      btns[this.focusIdx]?.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  private navigate2D(btns: HTMLButtonElement[], curIdx: number, dx: number, dy: number): number {
+    if (btns.length <= 1) return 0;
+    const idx = Math.max(0, Math.min(btns.length - 1, curIdx));
+    const rects = btns.map((el) => el.getBoundingClientRect());
+    const hasLayout = rects[0].width > 0 && rects[0].height > 0;
+    const rows: number[][] = [];
+    if (hasLayout) {
+      let rowTop = -1e9;
+      for (let i = 0; i < btns.length; i++) {
+        if (rows.length === 0 || Math.abs(rects[i].top - rowTop) > 16) {
+          rows.push([i]);
+          rowTop = rects[i].top;
+        } else {
+          rows[rows.length - 1].push(i);
+        }
+      }
+    } else {
+      for (let i = 0; i < btns.length; i++) rows.push([i]);
+    }
+    let rIdx = 0;
+    let cIdx = 0;
+    for (let r = 0; r < rows.length; r++) {
+      const c = rows[r].indexOf(idx);
+      if (c >= 0) {
+        rIdx = r;
+        cIdx = c;
+        break;
+      }
+    }
+    if (dy !== 0) {
+      if (rows.length === 1) return (idx + dy + btns.length) % btns.length;
+      const nextR = (rIdx + dy + rows.length) % rows.length;
+      const targetRow = rows[nextR];
+      if (hasLayout) {
+        const curCx = rects[idx].left + rects[idx].width * 0.5;
+        let best = targetRow[0];
+        let bestDist = Infinity;
+        for (const cand of targetRow) {
+          const d = Math.abs(rects[cand].left + rects[cand].width * 0.5 - curCx);
+          if (d < bestDist) {
+            bestDist = d;
+            best = cand;
+          }
+        }
+        return best;
+      }
+      return targetRow[Math.min(cIdx, targetRow.length - 1)];
+    }
+    if (dx !== 0) {
+      const row = rows[rIdx];
+      if (row.length > 1) {
+        const nextC = cIdx + dx;
+        if (nextC >= 0 && nextC < row.length) return row[nextC];
+      }
+      return (idx + dx + btns.length) % btns.length;
+    }
+    return idx;
+  }
+
+  private equipButton(btn: HTMLButtonElement): void {
+    const key = btn.dataset.wbKey as keyof SaberConfig;
+    const val = btn.dataset.wbVal as string;
+    if (!key || !val) return;
+    const btns = this.getPanelButtons();
+    const bIdx = btns.indexOf(btn);
+    if (bIdx >= 0) this.focusIdx = bIdx;
+
+    const next: SaberConfig = { ...this.cfg, [key]: val } as SaberConfig;
+    // If user selects a modular part while on Mace Windu GLB, smoothly switch to Katana Ronin modular base
+    if (
+      this.cfg.hiltStyle === 'mace_windu' &&
+      (key === 'emitter' || key === 'switchPart' || key === 'sleeve' || key === 'pommel')
+    ) {
+      next.hiltStyle = 'katana_ronin';
+    }
+    this.audio.init();
+    if (key === 'crystalColor' || key === 'bladeConfig') {
+      this.audio.saberOn();
+      if (!this.bladeLit) {
+        this.bladeLit = true;
+        this.syncIgniteButton();
+      }
+      const wanted = next.bladeConfig === 'staff' ? 2.85 : 2.15;
+      if (this.targetDist < wanted) this.targetDist = wanted;
+    } else {
+      this.audio.dialogueChime('passive');
+    }
+    this.applyConfig(next, true);
+  }
+
+  public handleUiNav(nav: UiNavInput): void {
+    if (!this.active) return;
+    if (nav.cancel || nav.start) {
+      this.close();
+      return;
+    }
+    if (nav.actionX) {
+      this.toggleIgnite();
+      return;
+    }
+    if (nav.actionY) {
+      this.resetCamera();
+      return;
+    }
+
+    const btns = this.getPanelButtons();
+    if (!btns.length) return;
+
+    if (nav.prevTab || nav.nextTab) {
+      const body = document.getElementById('wbPanelBody');
+      const sections = body ? Array.from(body.querySelectorAll<HTMLElement>('.wbSection')) : [];
+      if (sections.length > 0) {
+        const curBtn = btns[Math.max(0, Math.min(btns.length - 1, this.focusIdx))];
+        const curSec = curBtn?.closest<HTMLElement>('.wbSection');
+        const curSecIdx = curSec ? Math.max(0, sections.indexOf(curSec)) : 0;
+        const dir = nav.nextTab ? 1 : -1;
+        const nextSec = sections[(curSecIdx + dir + sections.length) % sections.length];
+        const firstInSec = nextSec?.querySelector<HTMLButtonElement>('button[data-wb-key]');
+        if (firstInSec) {
+          const nextIdx = btns.indexOf(firstInSec);
+          if (nextIdx >= 0) {
+            this.focusIdx = nextIdx;
+            this.syncFocusVisual(true);
+          }
+        }
+      }
+      return;
+    }
+
+    if (nav.dx !== 0 || nav.dy !== 0) {
+      this.focusIdx = this.navigate2D(btns, this.focusIdx, nav.dx, nav.dy);
+      this.syncFocusVisual(true);
+      return;
+    }
+
+    if (nav.confirm) {
+      const curBtn = btns[Math.max(0, Math.min(btns.length - 1, this.focusIdx))];
+      if (curBtn) this.equipButton(curBtn);
+    }
+  }
+
   public toggleIgnite(): void {
     this.audio.init();
     this.bladeLit = !this.bladeLit;
@@ -146,15 +327,16 @@ export class SaberWorkbench {
     this.syncIgniteButton();
   }
 
-  public render(dt: number, pad?: { connected: boolean; rx: number; ry: number; ly: number }): void {
+  public render(dt: number, pad?: { connected: boolean; rx: number; ry: number; lt: number; rt: number }): void {
     if (!this.active || !this.scene || !this.cam || !this.saber || !this.stageGroup) return;
 
     if (pad?.connected) {
       if (Math.abs(pad.rx) > 0.14 || Math.abs(pad.ry) > 0.14) {
         this.orbit(-pad.rx * 2.0 * dt, pad.ry * 1.5 * dt);
       }
-      if (Math.abs(pad.ly) > 0.16) {
-        this.zoom(1 + pad.ly * 1.25 * dt);
+      const trigZoom = pad.rt - pad.lt;
+      if (Math.abs(trigZoom) > 0.08) {
+        this.zoom(1 - trigZoom * 1.25 * dt);
       }
     }
 
@@ -467,8 +649,22 @@ export class SaberWorkbench {
   private syncIgniteButton(): void {
     const btn = document.getElementById('wbIgniteBtn');
     if (btn) {
-      btn.textContent = this.bladeLit ? 'Extinguish Blade (Space)' : 'Ignite Blade (Space)';
+      const keyLbl = this.gamepadMode ? 'X' : 'Space';
+      btn.textContent = this.bladeLit ? `Extinguish Blade (${keyLbl})` : `Ignite Blade (${keyLbl})`;
       btn.classList.toggle('lit', this.bladeLit);
+    }
+  }
+
+  private syncChromeHints(): void {
+    const hint = document.getElementById('wbHint');
+    if (hint) {
+      hint.textContent = this.gamepadMode
+        ? 'D-Pad/L-Stick Navigate | LB/RB Section | A Equip | X Ignite | Y Reset Cam | R-Stick Orbit | LT/RT Zoom | B Apply & Exit'
+        : 'Arrows/WASD Navigate | Q/E Section | Enter Equip | Space/X Ignite | Y Reset Cam | Drag/R-Stick Orbit | Wheel/LT-RT Zoom | Esc Exit';
+    }
+    const closeBtn = document.getElementById('wbCloseBtn');
+    if (closeBtn) {
+      closeBtn.textContent = this.gamepadMode ? 'Apply & Exit [B]' : 'Apply & Exit (Esc)';
     }
   }
 
@@ -524,6 +720,8 @@ export class SaberWorkbench {
       section('Switch', 'switchPart', SWITCH_PARTS, this.cfg.switchPart) +
       section('Grip Sleeve', 'sleeve', SLEEVE_PARTS, this.cfg.sleeve) +
       section('Pommel', 'pommel', POMMEL_PARTS, this.cfg.pommel);
+
+    this.syncFocusVisual(false);
   }
 
   private bindUI(): void {
@@ -535,29 +733,17 @@ export class SaberWorkbench {
       const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[data-wb-key]');
       if (!btn || !this.active) return;
       e.stopPropagation();
-      const key = btn.dataset.wbKey as keyof SaberConfig;
-      const val = btn.dataset.wbVal as string;
-      const next: SaberConfig = { ...this.cfg, [key]: val } as SaberConfig;
-      // If user clicks a modular part while on Mace Windu GLB, smoothly switch to Katana Ronin modular base
-      if (
-        this.cfg.hiltStyle === 'mace_windu' &&
-        (key === 'emitter' || key === 'switchPart' || key === 'sleeve' || key === 'pommel')
-      ) {
-        next.hiltStyle = 'katana_ronin';
+      this.equipButton(btn);
+    });
+    body?.addEventListener('mouseover', (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[data-wb-key]');
+      if (!btn || !this.active) return;
+      const btns = this.getPanelButtons();
+      const idx = btns.indexOf(btn);
+      if (idx >= 0 && idx !== this.focusIdx) {
+        this.focusIdx = idx;
+        this.syncFocusVisual(false);
       }
-      this.audio.init();
-      if (key === 'crystalColor' || key === 'bladeConfig') {
-        this.audio.saberOn();
-        if (!this.bladeLit) {
-          this.bladeLit = true;
-          this.syncIgniteButton();
-        }
-        const wanted = next.bladeConfig === 'staff' ? 2.85 : 2.15;
-        if (this.targetDist < wanted) this.targetDist = wanted;
-      } else {
-        this.audio.dialogueChime('passive');
-      }
-      this.applyConfig(next, true);
     });
 
     document.getElementById('wbIgniteBtn')?.addEventListener('click', (e) => {
@@ -644,11 +830,7 @@ export class SaberWorkbench {
       'keydown',
       (e) => {
         if (!this.active) return;
-        if (e.code === 'Escape') {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          this.close();
-        } else if (e.code === 'Space') {
+        if (e.code === 'Space') {
           e.preventDefault();
           e.stopImmediatePropagation();
           this.toggleIgnite();

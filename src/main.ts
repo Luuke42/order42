@@ -46,6 +46,16 @@ import {
   triggerUpdateInstall,
   UpdateInfo,
 } from './core/updater';
+import {
+  type ChangelogEntry,
+  getCommitProgress,
+  getGitChangelog,
+  getLastSeenCommitHash,
+  isItemTested,
+  markLatestCommitSeen,
+  toggleCommitTested,
+  toggleItemTested,
+} from './core/changelog';
 
 (window as unknown as { __MERIDIAN_BOOTED__?: boolean }).__MERIDIAN_BOOTED__ = true;
 
@@ -77,6 +87,7 @@ const coruscantSetup = document.getElementById('coruscantSetup')!;
 const optionsView = document.getElementById('optionsView')!;
 const debugView = document.getElementById('debugView')!;
 const creditsView = document.getElementById('creditsView')!;
+const creditsStage = document.getElementById('creditsStage')!;
 const creditsRoll = document.getElementById('creditsRoll')!;
 const creditsToggleBtn = document.getElementById('creditsToggleBtn') as HTMLButtonElement;
 const creditsRestartBtn = document.getElementById('creditsRestartBtn') as HTMLButtonElement;
@@ -85,9 +96,17 @@ const showcaseHeading = document.getElementById('showcaseHeading')!;
 const showcaseCrumb = document.getElementById('showcaseCrumb')!;
 const showcaseGrid = document.getElementById('showcaseGrid')!;
 const showcaseBackCatBtn = document.getElementById('showcaseBackCatBtn') as HTMLButtonElement;
+const changelogView = document.getElementById('changelogView')!;
+const changelogBuildVer = document.getElementById('changelogBuildVer')!;
+const changelogTestCounter = document.getElementById('changelogTestCounter')!;
+const changelogTabs = document.getElementById('changelogTabs')!;
+const changelogList = document.getElementById('changelogList')!;
+const changelogHint = document.getElementById('changelogHint')!;
+const changelogNewBadge = document.getElementById('changelogNewBadge');
 const showcase3dOverlay = document.getElementById('showcase3dOverlay')!;
 const showcase3dDragLayer = document.getElementById('showcase3dDragLayer')!;
 const sc3dKicker = document.getElementById('sc3dKicker')!;
+const sc3dHint = document.getElementById('sc3dHint');
 const sc3dTitle = document.getElementById('sc3dTitle')!;
 const sc3dMeta = document.getElementById('sc3dMeta')!;
 const sc3dCredit = document.getElementById('sc3dCredit')!;
@@ -448,7 +467,7 @@ const pendingOpts = {
   vrRequested: false,
 };
 
-type MenuView = 'main' | 'assault' | 'squadrons' | 'nonnah' | 'podrace' | 'coruscant' | 'options' | 'debug' | 'credits' | 'showcase';
+type MenuView = 'main' | 'assault' | 'squadrons' | 'nonnah' | 'podrace' | 'coruscant' | 'options' | 'debug' | 'credits' | 'showcase' | 'changelog';
 type MissionCategory = 'starfighter' | 'on_foot';
 type SquadronMissionId =
   | 'nonnah'
@@ -891,11 +910,24 @@ function drawXWingBriefingHologram(nowMs: number): void {
 }
 
 const briefingBtns: HTMLButtonElement[] = [rbBackBtn, rbVoiceBtn, rbHangarBtn, rbDeployXwingBtn];
+const getVisibleBriefingBtns = (): HTMLButtonElement[] =>
+  briefingBtns.filter((b) => b.style.display !== 'none');
 const syncBriefingFocus = (idx = briefingFocusIdx) => {
-  briefingFocusIdx = ((idx % briefingBtns.length) + briefingBtns.length) % briefingBtns.length;
-  briefingBtns.forEach((b, i) => b.classList.toggle('sel', i === briefingFocusIdx));
+  const vis = getVisibleBriefingBtns();
+  briefingBtns.forEach((b) => b.classList.remove('sel'));
+  if (!vis.length) {
+    briefingFocusIdx = 0;
+    return;
+  }
+  briefingFocusIdx = ((idx % vis.length) + vis.length) % vis.length;
+  vis[briefingFocusIdx]?.classList.add('sel');
 };
-briefingBtns.forEach((b, i) => b.addEventListener('mouseenter', () => syncBriefingFocus(i)));
+briefingBtns.forEach((b) =>
+  b.addEventListener('mouseenter', () => {
+    const idx = getVisibleBriefingBtns().indexOf(b);
+    if (idx >= 0) syncBriefingFocus(idx);
+  }),
+);
 
 function playCurrentBriefingVoice(): void {
   const clip =
@@ -1441,7 +1473,8 @@ const syncAssaultWizardChrome = () => {
   });
 
   const padHints = isControllerActive();
-  const tabHint = padHints ? '  [L1 / R1 STEP]' : '';
+  const splitHint = padHints ? ' | [X] Players | [Y] P2 Ship' : '';
+  const tabHint = padHints ? `  [L1 / R1 STEP${splitHint}]` : '';
   if (assaultStep === 0) saCrumb.textContent = `STEP 1 OF 4 / SELECT ERA${tabHint}`;
   else if (assaultStep === 1) saCrumb.textContent = `${eraMeta.name} / SELECT PLANET${tabHint}`;
   else if (assaultStep === 2) saCrumb.textContent = `${eraMeta.name} / ${mapMeta.name} / SELECT FACTION${tabHint}`;
@@ -1518,7 +1551,8 @@ const syncPodraceChrome = () => {
   const circuitMeta = PODRACE_CIRCUITS.find((c) => c.id === selectedPodraceCircuit) ?? PODRACE_CIRCUITS[0];
   const podMeta = getPodracerSpec(selectedPodracer);
   const padHints = isControllerActive();
-  const tabHint = padHints ? '  [L1 / R1 STEP]' : '';
+  const splitHint = padHints ? ' | [X] Players | [Y] P2 Pod' : '';
+  const tabHint = padHints ? `  [L1 / R1 STEP${splitHint}]` : '';
 
   podraceSteps.querySelectorAll<HTMLButtonElement>('[data-pod-step]').forEach((b) => {
     const st = Number(b.dataset.podStep);
@@ -1588,6 +1622,22 @@ function syncGamepadChrome() {
   if (currentView === 'nonnah') syncNonnahChrome();
   if (currentView === 'podrace') syncPodraceChrome();
   if (currentView === 'coruscant') syncCoruscantChrome();
+  if (currentView === 'changelog') syncChangelogHint();
+  if (currentView === 'credits') {
+    const isPaused = creditsRoll.classList.contains('paused');
+    creditsToggleBtn.textContent = padHints
+      ? (isPaused ? 'Resume [A]' : 'Pause [A]')
+      : (isPaused ? 'Resume' : 'Pause');
+    creditsRestartBtn.textContent = padHints ? 'Restart [X]' : 'Restart';
+  }
+  if (currentView === 'showcase' && showcaseSelectedCategory !== null) {
+    const catMeta = SHOWCASE_CATEGORIES.find((c) => c.id === showcaseSelectedCategory) ?? SHOWCASE_CATEGORIES[0];
+    const items = getShowcaseItemsByCategory(catMeta.id);
+    showcaseCrumb.textContent = padHints
+      ? `STEP 2 OF 2 / ${catMeta.name.toUpperCase()} (${items.length} MODELS)  [L1 / R1 CATEGORY]`
+      : `STEP 2 OF 2 / ${catMeta.name.toUpperCase()} (${items.length} MODELS)`;
+  }
+  if (game?.showcaseActive) syncShowcase3dHint();
   if (hangarOverlayOpen) syncHangarOverlay();
 }
 
@@ -2217,7 +2267,8 @@ const activeContainer = (): HTMLElement =>
   currentView === 'options' ? optionsView :
   currentView === 'debug' ? debugView :
   currentView === 'credits' ? creditsView :
-  currentView === 'showcase' ? showcaseView : menuBody;
+  currentView === 'showcase' ? showcaseView :
+  currentView === 'changelog' ? changelogView : menuBody;
 
 const visibleMenuBtns = () => {
   const box = activeContainer();
@@ -2286,21 +2337,209 @@ const restartCreditsRoll = () => {
   creditsRoll.style.animation = 'none';
   void creditsRoll.offsetWidth;
   creditsRoll.style.animation = '';
-  creditsToggleBtn.textContent = 'Pause';
+  creditsToggleBtn.textContent = isControllerActive() ? 'Pause [A]' : 'Pause';
 };
 
 creditsToggleBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   const isPaused = creditsRoll.classList.toggle('paused');
-  creditsToggleBtn.textContent = isPaused ? 'Resume' : 'Pause';
+  creditsToggleBtn.textContent = isControllerActive()
+    ? (isPaused ? 'Resume [A]' : 'Pause [A]')
+    : (isPaused ? 'Resume' : 'Pause');
 });
 creditsRestartBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   restartCreditsRoll();
 });
 
+// ---- Automatic Git-Commit Patch Notes & Test Checklist Sub-View ----
+type ChangelogFilter = 'latest' | 'all' | 'untested';
+let changelogFilter: ChangelogFilter = 'latest';
+let changelogFocusIdx = 0;
+
+const syncChangelogNewBadge = () => {
+  if (!changelogNewBadge) return;
+  const latest = getGitChangelog()[0];
+  if (!latest) {
+    changelogNewBadge.textContent = 'Log';
+    changelogNewBadge.classList.remove('unread');
+    return;
+  }
+  const seen = getLastSeenCommitHash();
+  const isUnread = seen !== latest.hash;
+  changelogNewBadge.textContent = isUnread ? 'NEW' : (latest.version || latest.hash);
+  changelogNewBadge.classList.toggle('unread', isUnread);
+};
+
+const syncChangelogHint = () => {
+  const padHints = isControllerActive();
+  changelogHint.textContent = padHints
+    ? 'D-Pad/L-Stick Navigate | A Check Item | X Toggle Commit | LB/RB Filter | B Back'
+    : 'Up/Down Navigate | Enter/Click Check Item | X Toggle Commit | Q/E Filter | Esc Back';
+};
+
+const syncChangelogFocus = (idx = changelogFocusIdx, scroll = true) => {
+  const rows = Array.from(changelogList.querySelectorAll<HTMLButtonElement>('.clCheckItem'));
+  if (!rows.length) {
+    changelogFocusIdx = 0;
+    return;
+  }
+  changelogFocusIdx = ((idx % rows.length) + rows.length) % rows.length;
+  rows.forEach((r, i) => r.classList.toggle('sel', i === changelogFocusIdx));
+  if (scroll) {
+    rows[changelogFocusIdx]?.scrollIntoView({ block: 'nearest' });
+  }
+};
+
+const renderChangelogView = () => {
+  const entries = getGitChangelog();
+  changelogBuildVer.textContent = `Build v${getInstalledVersion()}`;
+  const latestEntry = entries[0];
+  if (latestEntry) {
+    const lp = getCommitProgress(latestEntry);
+    changelogTestCounter.textContent = `Latest Push: ${lp.done} / ${lp.total} tested`;
+  } else {
+    changelogTestCounter.textContent = '0 / 0 tested';
+  }
+
+  changelogTabs.querySelectorAll<HTMLButtonElement>('[data-cl-filter]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.clFilter === changelogFilter);
+  });
+  syncChangelogHint();
+
+  const filtered: { entry: ChangelogEntry; itemIndices: number[] }[] = [];
+  const source = changelogFilter === 'latest' ? entries.slice(0, 1) : entries;
+  for (const entry of source) {
+    const itemIndices: number[] = [];
+    for (let i = 0; i < entry.items.length; i++) {
+      if (changelogFilter === 'untested' && isItemTested(entry.hash, i)) continue;
+      itemIndices.push(i);
+    }
+    if (changelogFilter === 'untested' && itemIndices.length === 0) continue;
+    filtered.push({ entry, itemIndices });
+  }
+
+  changelogList.innerHTML = '';
+  if (!filtered.length) {
+    const empty = document.createElement('div');
+    empty.className = 'clEmpty';
+    empty.textContent =
+      changelogFilter === 'untested'
+        ? 'All bundled patch notes items are marked tested!'
+        : 'No git commit changelog entries bundled in this build.';
+    changelogList.appendChild(empty);
+    changelogFocusIdx = 0;
+    return;
+  }
+
+  for (const { entry, itemIndices } of filtered) {
+    const card = document.createElement('div');
+    card.className = `clCard${entry.isLatest ? ' latest' : ''}`;
+    card.dataset.clHash = entry.hash;
+
+    const head = document.createElement('div');
+    head.className = 'clCardHead';
+
+    const meta = document.createElement('div');
+    meta.className = 'clCardMeta';
+    if (entry.isLatest) {
+      const lb = document.createElement('span');
+      lb.className = 'clLatestBadge';
+      lb.textContent = 'LATEST';
+      meta.appendChild(lb);
+    }
+    if (entry.version) {
+      const vb = document.createElement('span');
+      vb.className = 'clVerBadge';
+      vb.textContent = entry.version;
+      meta.appendChild(vb);
+    }
+    const hb = document.createElement('span');
+    hb.className = 'clHash';
+    hb.textContent = entry.hash;
+    const db = document.createElement('span');
+    db.textContent = entry.date;
+    meta.append(hb, db);
+
+    const prog = getCommitProgress(entry);
+    const progEl = document.createElement('div');
+    progEl.className = 'clProg';
+    progEl.textContent = `${prog.done} / ${prog.total} tested`;
+    head.append(meta, progEl);
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'clCardTitle';
+    titleEl.textContent = entry.title;
+
+    const itemsWrap = document.createElement('div');
+    itemsWrap.className = 'clItems';
+    for (const itemIdx of itemIndices) {
+      const tested = isItemTested(entry.hash, itemIdx);
+      const rowBtn = document.createElement('button');
+      rowBtn.type = 'button';
+      rowBtn.className = `clCheckItem${tested ? ' tested' : ''}`;
+      rowBtn.dataset.clHash = entry.hash;
+      rowBtn.dataset.clIdx = String(itemIdx);
+
+      const box = document.createElement('span');
+      box.className = 'clCheckBox';
+      box.textContent = tested ? '[x]' : '[ ]';
+
+      const txt = document.createElement('span');
+      txt.className = 'clCheckText';
+      txt.textContent = entry.items[itemIdx];
+
+      rowBtn.append(box, txt);
+      rowBtn.addEventListener('mouseenter', () => {
+        const rows = Array.from(changelogList.querySelectorAll<HTMLButtonElement>('.clCheckItem'));
+        const rIdx = rows.indexOf(rowBtn);
+        if (rIdx >= 0) syncChangelogFocus(rIdx, false);
+      });
+      rowBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const rows = Array.from(changelogList.querySelectorAll<HTMLButtonElement>('.clCheckItem'));
+        const rIdx = rows.indexOf(rowBtn);
+        if (rIdx >= 0) changelogFocusIdx = rIdx;
+        toggleItemTested(entry.hash, itemIdx);
+        audio.dialogueChime('passive');
+        renderChangelogView();
+      });
+      itemsWrap.appendChild(rowBtn);
+    }
+
+    card.append(head, titleEl, itemsWrap);
+    changelogList.appendChild(card);
+  }
+
+  syncChangelogFocus(changelogFocusIdx, false);
+};
+
+changelogTabs.querySelectorAll<HTMLButtonElement>('[data-cl-filter]').forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const f = btn.dataset.clFilter as ChangelogFilter;
+    if (f === 'latest' || f === 'all' || f === 'untested') {
+      changelogFilter = f;
+      changelogFocusIdx = 0;
+      renderChangelogView();
+    }
+  });
+});
+
+if (versionBadge) {
+  versionBadge.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setView('changelog');
+  });
+}
+syncChangelogNewBadge();
+
 const setView = (v: MenuView) => {
   const prevView = currentView;
+  if (prevView === 'changelog' && v !== 'changelog') {
+    markLatestCommitSeen();
+    syncChangelogNewBadge();
+  }
   currentView = v;
   hoverPreview = null;
   menuBody.style.display = v === 'main' ? 'block' : 'none';
@@ -2313,6 +2552,7 @@ const setView = (v: MenuView) => {
   debugView.style.display = v === 'debug' ? 'block' : 'none';
   creditsView.style.display = v === 'credits' ? 'block' : 'none';
   showcaseView.style.display = v === 'showcase' ? 'block' : 'none';
+  changelogView.style.display = v === 'changelog' ? 'block' : 'none';
   menuOverlay.classList.add('galaxyBg');
   syncGamepadChrome();
   if (v === 'assault') {
@@ -2333,6 +2573,11 @@ const setView = (v: MenuView) => {
     renderShowcaseGrid();
     updateAssaultPreview();
     galaxyFx.setFocus('none', false);
+  } else if (v === 'changelog') {
+    changelogFocusIdx = 0;
+    renderChangelogView();
+    updateAssaultPreview();
+    galaxyFx.setFocus('none', false);
   } else if (v === 'credits') {
     restartCreditsRoll();
     updateAssaultPreview();
@@ -2350,7 +2595,8 @@ const setView = (v: MenuView) => {
       prevView === 'coruscant' ? 'view:coruscant' :
       prevView === 'options' ? 'view:options' :
       prevView === 'credits' ? 'view:credits' :
-      prevView === 'showcase' ? 'view:showcase' : 'view:debug';
+      prevView === 'showcase' ? 'view:showcase' :
+      prevView === 'changelog' ? 'view:changelog' : 'view:debug';
     const found = visibleMenuBtns().findIndex((b) => b.dataset.act === returnAct);
     if (found >= 0) targetIdx = found;
   }
@@ -2930,6 +3176,7 @@ const isModalDialogOpen = (): boolean =>
   loadingScreen.style.display === 'block' ||
   bfLoader.isActive() ||
   !!game?.workbench?.active ||
+  !!game?.showcaseActive ||
   isDialogueOpen();
 
 const navigateAssaultGrid = (dx: number, dy: number) => {
@@ -3038,10 +3285,11 @@ const dispatchUiNav = (nav: UiNavInput) => {
 
   // 0. Rogue Squadron 3D X-Wing Tactical Briefing Room Modal
   if (briefingOpen && briefingOverlay.style.display === 'flex') {
+    const visBrief = getVisibleBriefingBtns();
     if (nav.dx !== 0 || nav.dy !== 0) {
       syncBriefingFocus(briefingFocusIdx + (nav.dx !== 0 ? (nav.dx > 0 ? 1 : -1) : (nav.dy > 0 ? 1 : -1)));
     } else if (nav.confirm || nav.start) {
-      briefingBtns[briefingFocusIdx]?.click();
+      visBrief[briefingFocusIdx]?.click();
     } else if (nav.cancel) {
       rbBackBtn.click();
     }
@@ -3103,6 +3351,10 @@ const dispatchUiNav = (nav: UiNavInput) => {
       returnToMainMenu();
       return;
     }
+    if (nav.actionY && hgBriefBtn && hgBriefBtn.style.display !== 'none') {
+      hgBriefBtn.click();
+      return;
+    }
     if (nav.dx !== 0 || nav.prevTab || nav.nextTab) {
       const dir = nav.dx !== 0 ? (nav.dx > 0 ? 1 : -1) : (nav.nextTab ? 1 : -1);
       getActiveHangarController().mission?.selectHangarDelta(dir);
@@ -3115,6 +3367,48 @@ const dispatchUiNav = (nav: UiNavInput) => {
     }
   }
 
+  // 3c. Full-Screen 3D Showcase Interactive Viewer (handles Gamepad + Keyboard BEFORE menuOverlay guard!)
+  if (game?.showcaseActive && showcase3dOverlay.style.display === 'flex') {
+    if (nav.cancel) {
+      closeShowcaseViewer();
+      return;
+    }
+    if (nav.actionY) {
+      game.resetShipShowcaseCamera();
+      audio.dialogueChime('passive');
+      return;
+    }
+    if (nav.actionX) {
+      const firstFeat = sc3dFeatureBar.querySelector<HTMLButtonElement>('.sc3dFeatBtn');
+      if (firstFeat) firstFeat.click();
+      return;
+    }
+    if (nav.prevTab || nav.nextTab) {
+      const catId = showcaseSelectedCategory ?? activeShowcaseItem?.category ?? SHOWCASE_CATEGORIES[0].id;
+      const items = getShowcaseItemsByCategory(catId);
+      if (items.length > 0) {
+        const curIdx = activeShowcaseItem ? Math.max(0, items.findIndex((it) => it.id === activeShowcaseItem!.id)) : 0;
+        const dir = nav.nextTab ? 1 : -1;
+        const nextItem = items[(curIdx + dir + items.length) % items.length];
+        if (nextItem) void openShowcaseViewer(nextItem);
+      }
+      return;
+    }
+    const btns = getShowcase3dBtns();
+    if (btns.length > 0) {
+      if (nav.dx !== 0 || nav.dy !== 0) {
+        const step = nav.dx !== 0 ? (nav.dx > 0 ? 1 : -1) : (nav.dy > 0 ? 1 : -1);
+        syncShowcase3dFocus(sc3dFocusIdx + step);
+        return;
+      }
+      if (nav.confirm || nav.start) {
+        btns[sc3dFocusIdx]?.click();
+        return;
+      }
+    }
+    return;
+  }
+
   // 4. Main / Pause Menu & Sub-Views (Starship Assault Wizard, Options, Debug)
   if (menuOverlay.style.display === 'none') return;
 
@@ -3123,6 +3417,20 @@ const dispatchUiNav = (nav: UiNavInput) => {
       if (assaultStep > 0) setAssaultStep(assaultStep - 1);
       else setView('main');
       scrollActiveAssaultCardIntoView();
+      return;
+    }
+    if (nav.actionX) {
+      const order: AssaultSplitscreenMode[] = ['off', 'coop', 'versus'];
+      const nextIdx = (order.indexOf(selectedAssaultSplit) + 1) % order.length;
+      selectedAssaultSplit = order[nextIdx];
+      if (selectedAssaultSplit !== 'off') pendingOpts.vrRequested = false;
+      syncAssaultSplitUI();
+      syncMenuLabels();
+      syncAssaultWizardChrome();
+      return;
+    }
+    if (nav.actionY && selectedAssaultSplit !== 'off') {
+      cycleAssaultP2Ship(1);
       return;
     }
     if (nav.prevTab) {
@@ -3212,6 +3520,18 @@ const dispatchUiNav = (nav: UiNavInput) => {
       if (podraceStep > 0) setPodraceStep(podraceStep - 1);
       else setView('main');
       scrollActivePodraceCardIntoView();
+      return;
+    }
+    if (nav.actionX) {
+      selectedPodraceSplit = !selectedPodraceSplit;
+      if (selectedPodraceSplit) pendingOpts.vrRequested = false;
+      syncPodraceSplitUI();
+      syncMenuLabels();
+      syncPodraceChrome();
+      return;
+    }
+    if (nav.actionY && selectedPodraceSplit) {
+      cyclePodraceP2(1);
       return;
     }
     if (nav.prevTab) {
@@ -3326,8 +3646,54 @@ const dispatchUiNav = (nav: UiNavInput) => {
       setView('main');
       return;
     }
+    if (nav.actionX) {
+      creditsRestartBtn.click();
+      return;
+    }
+    if (nav.dy !== 0) {
+      creditsStage.scrollBy({ top: nav.dy * 120, behavior: 'smooth' });
+      return;
+    }
     if (nav.confirm) {
       creditsToggleBtn.click();
+    }
+    return;
+  }
+
+  if (currentView === 'changelog') {
+    if (nav.cancel) {
+      markLatestCommitSeen();
+      syncChangelogNewBadge();
+      setView('main');
+      return;
+    }
+    if (nav.prevTab || nav.nextTab) {
+      const order: ChangelogFilter[] = ['latest', 'all', 'untested'];
+      const dir = nav.nextTab ? 1 : -1;
+      changelogFilter = order[(order.indexOf(changelogFilter) + dir + order.length) % order.length];
+      changelogFocusIdx = 0;
+      renderChangelogView();
+      return;
+    }
+    const rows = Array.from(changelogList.querySelectorAll<HTMLButtonElement>('.clCheckItem'));
+    if (nav.dy !== 0 && rows.length > 0) {
+      syncChangelogFocus(changelogFocusIdx + (nav.dy > 0 ? 1 : -1), true);
+      return;
+    }
+    if (nav.actionX) {
+      const focusedRow = rows[changelogFocusIdx];
+      const targetHash = focusedRow?.dataset.clHash ?? changelogList.querySelector<HTMLElement>('.clCard')?.dataset.clHash;
+      const entry = targetHash ? getGitChangelog().find((e) => e.hash === targetHash) : undefined;
+      if (entry) {
+        toggleCommitTested(entry);
+        audio.dialogueChime('passive');
+        renderChangelogView();
+      }
+      return;
+    }
+    if (nav.confirm && rows.length > 0) {
+      rows[changelogFocusIdx]?.click();
+      return;
     }
     return;
   }
@@ -3341,6 +3707,15 @@ const dispatchUiNav = (nav: UiNavInput) => {
       } else {
         setView('main');
       }
+      return;
+    }
+    if (showcaseSelectedCategory !== null && (nav.prevTab || nav.nextTab)) {
+      const curCatIdx = Math.max(0, SHOWCASE_CATEGORIES.findIndex((c) => c.id === showcaseSelectedCategory));
+      const dir = nav.nextTab ? 1 : -1;
+      showcaseSelectedCategory = SHOWCASE_CATEGORIES[(curCatIdx + dir + SHOWCASE_CATEGORIES.length) % SHOWCASE_CATEGORIES.length].id;
+      hoverPreview = null;
+      renderShowcaseGrid();
+      updateAssaultPreview();
       return;
     }
     const tiles = Array.from(showcaseGrid.querySelectorAll<HTMLButtonElement>('.scTile'));
@@ -3388,14 +3763,16 @@ const dispatchUiNav = (nav: UiNavInput) => {
     return;
   }
 
-  // Primary Main Menu
+  // Primary Main Menu (2D spatial navigation so Up/Down skips cleanly across the 4-button Act I-IV row)
   if ((nav.cancel || nav.start) && game?.started) {
     resume(game);
     return;
   }
-  const stepDir = nav.dy !== 0 ? nav.dy : nav.dx;
-  if (stepDir !== 0) {
-    selectMenu(menuIdx + stepDir);
+  if (nav.dx !== 0 || nav.dy !== 0) {
+    const vis = visibleMenuBtns();
+    if (vis.length) {
+      selectMenu(navigate2DGrid(vis, menuIdx, nav.dx, nav.dy));
+    }
     return;
   }
   if (nav.confirm || nav.start) {
@@ -4468,6 +4845,7 @@ const runAction = (act: string) => {
   if (act === 'view:debug') { setView('debug'); return; }
   if (act === 'view:credits') { setView('credits'); return; }
   if (act === 'view:showcase') { showcaseSelectedCategory = null; setView('showcase'); return; }
+  if (act === 'view:changelog') { setView('changelog'); return; }
   if (act === 'workbench') { void openMainMenuWorkbench(); return; }
   if (act === 'level:podrace') {
     launchPodrace();
@@ -4798,7 +5176,7 @@ window.addEventListener('keydown', (e) => {
     uiUsingGamepad = false;
     syncGamepadChrome();
   }
-  const nav: UiNavInput = { dx: 0, dy: 0, confirm: false, cancel: false, start: false, prevTab: false, nextTab: false };
+  const nav: UiNavInput = { dx: 0, dy: 0, confirm: false, cancel: false, start: false, prevTab: false, nextTab: false, actionX: false, actionY: false };
   if (e.code === 'ArrowDown' || e.code === 'KeyS') nav.dy = 1;
   else if (e.code === 'ArrowUp' || e.code === 'KeyW') nav.dy = -1;
   else if (e.code === 'ArrowRight' || e.code === 'KeyD') nav.dx = 1;
@@ -4807,6 +5185,8 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'Escape') nav.cancel = true;
   else if (e.code === 'KeyQ') nav.prevTab = true;
   else if (e.code === 'KeyE') nav.nextTab = true;
+  else if (e.code === 'KeyX') nav.actionX = true;
+  else if (e.code === 'KeyY') nav.actionY = true;
   else return;
 
   e.preventDefault();
@@ -4821,6 +5201,8 @@ let preTimerX = 0;
 let preTimerY = 0;
 let prePadPrevA = false;
 let prePadPrevB = false;
+let prePadPrevX = false;
+let prePadPrevY = false;
 let prePadPrevStart = false;
 let prePadPrevLB = false;
 let prePadPrevRB = false;
@@ -4843,6 +5225,8 @@ const preMenuTick = (now: number) => {
       const right = !!st.buttons[PAD.RIGHT];
       const btnA = !!st.buttons[PAD.A];
       const btnB = !!st.buttons[PAD.B];
+      const btnX = !!st.buttons[PAD.X];
+      const btnY = !!st.buttons[PAD.Y];
       const btnLB = !!st.buttons[PAD.LB];
       const btnRB = !!st.buttons[PAD.RB];
       const btnStart = !!st.buttons[PAD.START];
@@ -4893,23 +5277,27 @@ const preMenuTick = (now: number) => {
 
       const confirm = btnA && !prePadPrevA;
       const cancel = btnB && !prePadPrevB;
+      const actionX = btnX && !prePadPrevX;
+      const actionY = btnY && !prePadPrevY;
       const start = btnStart && !prePadPrevStart;
       const prevTab = btnLB && !prePadPrevLB;
       const nextTab = btnRB && !prePadPrevRB;
 
       prePadPrevA = btnA;
       prePadPrevB = btnB;
+      prePadPrevX = btnX;
+      prePadPrevY = btnY;
       prePadPrevStart = btnStart;
       prePadPrevLB = btnLB;
       prePadPrevRB = btnRB;
 
-      if (dx !== 0 || dy !== 0 || confirm || cancel || start || prevTab || nextTab) {
+      if (dx !== 0 || dy !== 0 || confirm || cancel || actionX || actionY || start || prevTab || nextTab) {
         if (!uiUsingGamepad) {
           uiUsingGamepad = true;
           syncGamepadChrome();
         }
         audio.unlockMusic();
-        dispatchUiNav({ dx, dy, confirm, cancel, start, prevTab, nextTab });
+        dispatchUiNav({ dx, dy, confirm, cancel, start, prevTab, nextTab, actionX, actionY });
       }
     }
   }
@@ -5060,6 +5448,43 @@ document.addEventListener('pointerlockchange', () => {
 
 // ---- Two-Level 3D Showcase Menu & Full-Screen Interactive Viewer ----
 let activeShowcaseItem: ShowcaseItem | null = null;
+let sc3dFocusIdx = 0;
+
+function getShowcase3dBtns(): HTMLButtonElement[] {
+  const feats = Array.from(sc3dFeatureBar.querySelectorAll<HTMLButtonElement>('.sc3dFeatBtn'));
+  return [...feats, sc3dResetCamBtn, sc3dBackBtn];
+}
+
+function syncShowcase3dFocus(idx = sc3dFocusIdx) {
+  const btns = getShowcase3dBtns();
+  btns.forEach((b) => b.classList.remove('sel'));
+  if (!btns.length) {
+    sc3dFocusIdx = 0;
+    return;
+  }
+  sc3dFocusIdx = ((idx % btns.length) + btns.length) % btns.length;
+  btns[sc3dFocusIdx]?.classList.add('sel');
+}
+
+function syncShowcase3dHint() {
+  const padHints = isControllerActive();
+  if (sc3dHint) {
+    sc3dHint.textContent = padHints
+      ? 'D-Pad/L-Stick Feature | A Trigger | X Action | LB/RB Prev/Next Model | R-Stick Orbit | LT/RT Zoom | Y Reset Cam | B Back'
+      : 'Drag / R-Stick Orbit | Wheel / Pinch / LT-RT Zoom | Q/E Prev/Next Model | X Action | Y Reset Cam | Esc Back';
+  }
+  sc3dResetCamBtn.textContent = padHints ? 'Reset Camera [Y]' : 'Reset Camera';
+  sc3dBackBtn.textContent = padHints ? 'Back to Showcase [B]' : 'Back to Showcase';
+}
+
+sc3dResetCamBtn.addEventListener('mouseenter', () => {
+  const idx = getShowcase3dBtns().indexOf(sc3dResetCamBtn);
+  if (idx >= 0) syncShowcase3dFocus(idx);
+});
+sc3dBackBtn.addEventListener('mouseenter', () => {
+  const idx = getShowcase3dBtns().indexOf(sc3dBackBtn);
+  if (idx >= 0) syncShowcase3dFocus(idx);
+});
 
 function renderShowcaseGrid() {
   showcaseGrid.innerHTML = '';
@@ -5111,13 +5536,16 @@ function renderShowcaseGrid() {
   const items = getShowcaseItemsByCategory(catMeta.id);
   showcaseGrid.classList.remove('catMode');
   showcaseHeading.textContent = `3D Showcase - ${catMeta.name}`;
-  showcaseCrumb.textContent = `STEP 2 OF 2 / ${catMeta.name.toUpperCase()} (${items.length} MODELS)`;
+  showcaseCrumb.textContent = isControllerActive()
+    ? `STEP 2 OF 2 / ${catMeta.name.toUpperCase()} (${items.length} MODELS)  [L1 / R1 CATEGORY]`
+    : `STEP 2 OF 2 / ${catMeta.name.toUpperCase()} (${items.length} MODELS)`;
   showcaseBackCatBtn.style.display = '';
 
   items.forEach((item, idx) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `scTile${idx === 0 ? ' sel' : ''}`;
+    btn.dataset.scItemId = item.id;
     btn.style.setProperty('--sc-accent', catMeta.accent);
     const nm = document.createElement('span');
     nm.textContent = item.name;
@@ -5213,8 +5641,13 @@ function renderShowcaseFeatureBar(item: ShowcaseItem) {
         btn.classList.toggle('active', active);
       });
     }
+    btn.addEventListener('mouseenter', () => {
+      const idx = getShowcase3dBtns().indexOf(btn);
+      if (idx >= 0) syncShowcase3dFocus(idx);
+    });
     sc3dFeatureBar.appendChild(btn);
   }
+  syncShowcase3dFocus(0);
 }
 
 function syncShowcaseViewerChrome(item: ShowcaseItem) {
@@ -5223,6 +5656,7 @@ function syncShowcaseViewerChrome(item: ShowcaseItem) {
   sc3dTitle.textContent = item.name;
   sc3dMeta.textContent = `${item.faction} / ${item.role}`;
   sc3dCredit.textContent = item.credit;
+  syncShowcase3dHint();
 }
 
 async function openMainMenuWorkbench() {
@@ -5239,8 +5673,11 @@ async function openMainMenuWorkbench() {
   g.openSaberWorkbench(() => {
     menuPreview3d.setSuppressed(false);
     if (returnToMenu) {
+      g.input.pad.prev = g.input.pad.buttons.slice();
       menuOverlay.style.display = 'flex';
       setView('main');
+      const wbIdx = visibleMenuBtns().findIndex((b) => b.id === 'btnWorkbenchMain');
+      if (wbIdx >= 0) selectMenu(wbIdx);
       galaxyFx.syncVisible();
       menuPreview3d.syncVisible();
     }
@@ -5258,6 +5695,7 @@ async function openShowcaseViewer(item: ShowcaseItem) {
   galaxyFx.syncVisible();
   menuPreview3d.syncVisible();
   activeShowcaseItem = item;
+  sc3dFocusIdx = 0;
   syncShowcaseViewerChrome(item);
   showcase3dOverlay.style.display = 'flex';
   await g.openShowcaseItem(item);
@@ -5268,12 +5706,26 @@ async function openShowcaseViewer(item: ShowcaseItem) {
 
 function closeShowcaseViewer() {
   if (!game?.showcaseActive) return;
+  const closedItem = activeShowcaseItem;
   activeShowcaseItem = null;
+  game.input.pad.prev = game.input.pad.buttons.slice();
   game.closeShipShowcase();
   showcase3dOverlay.style.display = 'none';
   menuPreview3d.setSuppressed(false);
   menuOverlay.style.display = 'flex';
+  if (closedItem && showcaseSelectedCategory === null) {
+    showcaseSelectedCategory = closedItem.category;
+  }
   setView('showcase');
+  if (closedItem) {
+    const tiles = Array.from(showcaseGrid.querySelectorAll<HTMLButtonElement>('.scTile'));
+    const matchIdx = tiles.findIndex((t) => t.dataset.scItemId === closedItem.id);
+    if (matchIdx >= 0) {
+      tiles.forEach((t, i) => t.classList.toggle('sel', i === matchIdx));
+      tiles[matchIdx]?.scrollIntoView({ block: 'nearest' });
+      tiles[matchIdx]?.dispatchEvent(new MouseEvent('mouseenter'));
+    }
+  }
   galaxyFx.syncVisible();
   menuPreview3d.syncVisible();
 }

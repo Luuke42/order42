@@ -1580,6 +1580,7 @@ export class TythonWorld {
   // Tython Podrace Circuit
   private tythonPodracer: Podracer | null = null;
   private podraceGateMeshes: { pos: THREE.Vector3; ring: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
+  private podracePadMeshes: THREE.Mesh[] = [];
   private podraceActive = false;
   private podraceGateIdx = 0;
   private podraceLap = 0;
@@ -1799,6 +1800,8 @@ export class TythonWorld {
     this.game.enemies.setCustomGroundEnemies(this.allUnits);
 
     // Show Tython Rebel Base ships (only unlocked tiers visible) & Tython Podracer
+    this.podraceActive = false;
+    this.syncPodraceCircuitVisibility();
     for (const s of this.game.ships) s.group.visible = false;
     this.syncRebelBaseTiers();
     for (const hv of this.game.hovers) {
@@ -1857,6 +1860,7 @@ export class TythonWorld {
     this.freeRoamMode = false;
     this.group.visible = false;
     this.podraceActive = false;
+    this.syncPodraceCircuitVisibility();
     this.act4Stage = 'idle';
     this.onCutsceneBannerChange?.(false, '', '', '');
     this.darthJarJar?.hide();
@@ -2238,7 +2242,7 @@ export class TythonWorld {
       if (blocked) continue;
 
       const sc = 0.75 + this.rnd() * 0.95;
-      dummy.position.set(tx, ty - 0.4, tz);
+      dummy.position.set(tx, ty - 0.85, tz);
       dummy.rotation.set((this.rnd() - 0.5) * 0.08, this.rnd() * Math.PI * 2, (this.rnd() - 0.5) * 0.08);
       dummy.scale.set(sc, sc * (0.85 + this.rnd() * 0.4), sc);
       dummy.updateMatrix();
@@ -3765,6 +3769,7 @@ export class TythonWorld {
       const ring = new THREE.Mesh(new THREE.TorusGeometry(11, 0.55, 8, 28, Math.PI), mat);
       ring.position.set(gx, gy + 0.5, gz);
       ring.rotation.y = yaw;
+      ring.visible = false;
       this.group.add(ring);
 
       this.podraceGateMeshes.push({ pos: new THREE.Vector3(gx, gy, gz), ring, mat });
@@ -3776,10 +3781,43 @@ export class TythonWorld {
         );
         pad.position.set(gx, gy + 0.3, gz);
         pad.rotation.y = yaw;
+        pad.visible = false;
         this.group.add(pad);
+        this.podracePadMeshes.push(pad);
         this.boostPads.push(new THREE.Vector3(gx, gy, gz));
       }
     }
+  }
+
+  private syncPodraceCircuitVisibility(): void {
+    for (const gm of this.podraceGateMeshes) {
+      gm.ring.visible = this.podraceActive;
+    }
+    for (const pad of this.podracePadMeshes) {
+      pad.visible = this.podraceActive;
+    }
+  }
+
+  public isNearPodraceStart(): boolean {
+    if (!this.active || this.podraceActive) return false;
+    const p = this.game.player;
+    const hv = this.game.activeHover;
+    if (p.mode !== 'hover' || !hv || (hv !== this.tythonPodracer && hv !== this.basePodracer)) {
+      return false;
+    }
+    return hv.pos.distanceTo(TYTHON_PODRACE_START) < 28;
+  }
+
+  public startPodraceChallenge(): boolean {
+    if (!this.isNearPodraceStart() || this.podraceGateMeshes.length === 0) return false;
+    this.podraceActive = true;
+    this.podraceGateIdx = 1;
+    this.podraceLap = 0;
+    this.podraceTime = 0;
+    this.syncPodraceCircuitVisibility();
+    this.game.audio.dialogueChime('open');
+    this.game.hud.toast('TYTHON PODRACE STARTED! Follow the glowing canyon gates!', '#ffd868');
+    return true;
   }
 
   private buildAtAtBossArena(): void {
@@ -4303,6 +4341,10 @@ export class TythonWorld {
     const p = this.game.player;
     const gp = this.game.input.usingGamepad;
     const btn = gp ? 'Y' : 'F';
+
+    if (this.isNearPodraceStart()) {
+      return `[<b>${btn}</b>] Start Tython Podrace Challenge`;
+    }
 
     if (p.mode === 'foot') {
       // Mace's Cliffside Home Lightsaber Workbench
@@ -5774,30 +5816,29 @@ export class TythonWorld {
   private updatePodraceCircuit(dt: number): void {
     const p = this.game.player;
     const hv = this.game.activeHover;
-    if (p.mode !== 'hover' || !hv || hv !== this.tythonPodracer) {
-      this.podraceActive = false;
+    const inTythonPod = p.mode === 'hover' && !!hv && (hv === this.tythonPodracer || hv === this.basePodracer);
+    if (!inTythonPod) {
+      if (this.podraceActive) {
+        this.podraceActive = false;
+      }
+      this.syncPodraceCircuitVisibility();
       return;
     }
 
-    // Boost pads accelerate horizontal velocity along podracer nose direction
+    if (!this.podraceActive) {
+      this.syncPodraceCircuitVisibility();
+      return;
+    }
+
+    this.syncPodraceCircuitVisibility();
+
+    // Boost pads accelerate horizontal velocity along podracer nose direction ONLY during active race challenge
     for (const bp of this.boostPads) {
       if (hv.pos.distanceTo(bp) < 9.5 && hv.speed < 138) {
         const fw = hv.forward;
         hv.vel.x += fw.x * 58 * dt;
         hv.vel.z += fw.z * 58 * dt;
       }
-    }
-
-    if (!this.podraceActive) {
-      if (hv.pos.distanceTo(this.podraceGateMeshes[0].pos) < 16 && hv.speed > 12) {
-        this.podraceActive = true;
-        this.podraceGateIdx = 1;
-        this.podraceLap = 0;
-        this.podraceTime = 0;
-        this.game.audio.dialogueChime('open');
-        this.game.hud.toast('TYTHON PODRACE STARTED! Follow the glowing canyon gates!', '#ffd868');
-      }
-      return;
     }
 
     this.podraceTime += dt;
@@ -5818,6 +5859,7 @@ export class TythonWorld {
         if (this.podraceLap >= 1) {
           this.podraceActive = false;
           this.progress.podraceDone = true;
+          this.syncPodraceCircuitVisibility();
           this.game.audio.dialogueChime('light');
           this.game.hud.toast(`TYTHON PODRACE CLEARED in ${this.podraceTime.toFixed(1)}s!`, '#ffe478');
         }

@@ -315,6 +315,23 @@
         color: rgba(186, 220, 255, 0.68);
         font-weight: 500;
       }
+      #versionBadge {
+        display: inline-block;
+        cursor: pointer;
+        transition: color 0.14s, text-shadow 0.14s;
+      }
+      #versionBadge:hover {
+        color: #8eeeff;
+        text-shadow: 0 0 10px rgba(102, 228, 255, 0.55);
+      }
+      #changelogNewBadge.unread {
+        color: #06131f;
+        background: #6ee8ff;
+        border-color: #aef4ff;
+        font-weight: 800;
+        padding: 1px 6px;
+        box-shadow: 0 0 10px rgba(110, 232, 255, 0.55);
+      }
 
       #updateBanner {
         display: none; flex-direction: column; gap: 8px;
@@ -1777,10 +1794,16 @@
         cursor: pointer;
         transition: background .12s, border-color .12s, color .12s, box-shadow .12s;
       }
-      .sc3dFeatBtn:hover {
-        background: rgba(34, 108, 172, 0.52);
-        border-color: #82ecff;
+      .sc3dFeatBtn:hover,
+      .sc3dFeatBtn.sel {
+        background: rgba(34, 108, 172, 0.58);
+        border-color: #9af4ff;
         color: #ffffff;
+        box-shadow: 0 0 0 2px rgba(130, 236, 255, 0.45), 0 0 16px rgba(88, 224, 255, 0.45);
+      }
+      #showcase3dOverlay .actionBtn.sel {
+        border-color: #9af4ff;
+        box-shadow: 0 0 0 2px rgba(130, 236, 255, 0.5), 0 0 16px rgba(88, 224, 255, 0.45);
       }
       .sc3dFeatBtn.active {
         background: rgba(54, 184, 245, 0.34);
@@ -3158,6 +3181,213 @@
         background: rgba(255, 255, 255, 0.12);
         color: #ffffff;
       }
+      .wbPill.wbFocus,
+      .wbSwatch.wbFocus {
+        border-color: #8cf2ff;
+        background: rgba(58, 174, 240, 0.28);
+        color: #ffffff;
+        box-shadow: 0 0 0 2px rgba(124, 236, 255, 0.55), 0 0 14px rgba(102, 224, 255, 0.42);
+        outline: none;
+      }
+
+      /* Automatic Git-Commit Patch Notes & QA Test Checklist Sub-View */
+      .clTopRow {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 8px;
+      }
+      .clBuildMeta {
+        font-size: 11px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: #8be6ff;
+        font-weight: 700;
+      }
+      .clCounter {
+        font-size: 11px;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: #9ff8c8;
+        font-weight: 700;
+        padding: 3px 8px;
+        border: 1px solid rgba(110, 240, 176, 0.36);
+        background: rgba(14, 48, 38, 0.58);
+      }
+      .clTabs {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-bottom: 10px;
+      }
+      .clTabBtn {
+        flex: 1 1 auto;
+        padding: 6px 10px;
+        border: 1px solid rgba(118, 206, 255, 0.26);
+        background: rgba(10, 22, 40, 0.72);
+        color: rgba(206, 232, 255, 0.82);
+        font-family: inherit;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        cursor: pointer;
+        transition: border-color 0.12s, background 0.12s, color 0.12s;
+      }
+      .clTabBtn:hover {
+        border-color: rgba(130, 232, 255, 0.65);
+        color: #ffffff;
+      }
+      .clTabBtn.active {
+        border-color: #7eeeff;
+        background: rgba(44, 152, 214, 0.36);
+        color: #ffffff;
+        box-shadow: inset 0 0 0 1px rgba(152, 240, 255, 0.35);
+      }
+      .clList {
+        max-height: min(48vh, 430px);
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding-right: 4px;
+        margin-bottom: 10px;
+      }
+      .clList::-webkit-scrollbar { width: 4px; }
+      .clList::-webkit-scrollbar-thumb { background: rgba(130, 218, 255, 0.34); }
+      .clCard {
+        background: rgba(8, 18, 34, 0.82);
+        border: 1px solid rgba(118, 206, 255, 0.24);
+        border-left: 3px solid rgba(108, 216, 255, 0.58);
+        padding: 9px 11px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .clCard.latest {
+        border-color: rgba(114, 236, 255, 0.48);
+        border-left: 3px solid #6ef0ff;
+        background: rgba(10, 28, 52, 0.88);
+      }
+      .clCardHead {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .clCardMeta {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        font-size: 9.5px;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: rgba(186, 220, 250, 0.78);
+      }
+      .clLatestBadge {
+        padding: 1px 6px;
+        background: #6ee8ff;
+        color: #06131f;
+        font-weight: 800;
+        font-size: 9px;
+        letter-spacing: 0.14em;
+      }
+      .clVerBadge {
+        padding: 1px 6px;
+        background: rgba(190, 128, 255, 0.24);
+        border: 1px solid rgba(204, 150, 255, 0.48);
+        color: #e9d0ff;
+        font-weight: 700;
+      }
+      .clHash {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        color: #7ee2ff;
+      }
+      .clProg {
+        font-size: 9.5px;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: #9ff8c8;
+        font-weight: 700;
+      }
+      .clCardTitle {
+        font-size: 11.5px;
+        font-weight: 700;
+        color: #f0f8ff;
+        line-height: 1.35;
+      }
+      .clItems {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .clCheckItem {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        width: 100%;
+        text-align: left;
+        padding: 6px 8px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        background: rgba(12, 24, 42, 0.74);
+        color: rgba(228, 242, 255, 0.92);
+        font-family: inherit;
+        font-size: 11px;
+        line-height: 1.35;
+        cursor: pointer;
+        transition: border-color 0.12s, background 0.12s, color 0.12s;
+      }
+      .clCheckItem:hover {
+        border-color: rgba(132, 224, 255, 0.56);
+        color: #ffffff;
+      }
+      .clCheckItem.sel {
+        border-color: #8cf2ff;
+        background: rgba(42, 136, 204, 0.36);
+        color: #ffffff;
+        box-shadow: 0 0 0 1px rgba(140, 242, 255, 0.48), 0 0 12px rgba(96, 224, 255, 0.34);
+      }
+      .clCheckItem.tested {
+        border-color: rgba(102, 232, 166, 0.34);
+        background: rgba(16, 46, 38, 0.56);
+        color: rgba(196, 244, 218, 0.82);
+      }
+      .clCheckItem.tested.sel {
+        border-color: #8cffc8;
+        background: rgba(28, 96, 72, 0.62);
+        color: #ffffff;
+      }
+      .clCheckBox {
+        flex: 0 0 auto;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-weight: 800;
+        color: #7ee8ff;
+      }
+      .clCheckItem.tested .clCheckBox {
+        color: #78ffbe;
+      }
+      .clCheckItem.tested .clCheckText {
+        text-decoration: line-through;
+        text-decoration-color: rgba(134, 244, 186, 0.55);
+      }
+      .clEmpty {
+        padding: 18px 12px;
+        text-align: center;
+        font-size: 11.5px;
+        color: rgba(198, 226, 252, 0.78);
+        border: 1px dashed rgba(118, 206, 255, 0.28);
+        background: rgba(8, 18, 34, 0.58);
+      }
+      .clFooterHint {
+        font-size: 10px;
+        letter-spacing: 0.08em;
+        color: rgba(192, 222, 250, 0.76);
+        margin-bottom: 8px;
+      }
       .wbNote {
         font-size: 9.5px;
         line-height: 1.38;
@@ -3182,7 +3412,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape the Order</h1>
-          <div class="menuMeta" id="versionBadge">v0.23.5</div>
+          <div class="menuMeta" id="versionBadge" title="Open Patch Notes &amp; Test Checklist">v0.23.6</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -3229,6 +3459,7 @@
           <div class="navGroup">
             <button class="menuBtn" id="btnWorkbenchMain" data-act="workbench">Lightsaber Bench <span class="key">3D Forge</span></button>
             <button class="menuBtn" id="btnShowcaseMain" data-act="view:showcase">Showcase <span class="key">3D Hangar</span></button>
+            <button class="menuBtn" id="btnChangelogMain" data-act="view:changelog">Patch Notes &amp; Tests <span class="key" id="changelogNewBadge">NEW</span></button>
             <button class="menuBtn" id="btnVrModeMain" data-act="vrMode">VR Cockpit Mode <span class="key">Off (V)</span></button>
             <button class="menuBtn" data-act="view:options">Options</button>
             <button class="menuBtn" data-act="view:debug">Debug <span class="key">Spawn</span></button>
@@ -3550,6 +3781,25 @@
           </div>
         </div>
 
+        <!-- Sub-View 6: Automatic Git-Commit Patch Notes & QA Test Checklist -->
+        <div id="changelogView" class="subView">
+          <div class="subHeading">Patch Notes &amp; Tests</div>
+          <div class="clTopRow">
+            <div class="clBuildMeta" id="changelogBuildVer">Build v0.23.6</div>
+            <div class="clCounter" id="changelogTestCounter">0 / 0 tested</div>
+          </div>
+          <div class="clTabs" id="changelogTabs">
+            <button type="button" class="clTabBtn active" data-cl-filter="latest">Latest Push</button>
+            <button type="button" class="clTabBtn" data-cl-filter="all">All Pushes</button>
+            <button type="button" class="clTabBtn" data-cl-filter="untested">Untested Only</button>
+          </div>
+          <div class="clList" id="changelogList"></div>
+          <div class="clFooterHint" id="changelogHint">Up/Down Navigate | Enter/Click Check Item | X Toggle Commit | Q/E Filter | Esc Back</div>
+          <div class="actionRow">
+            <button class="actionBtn" data-back="1">Main Menu</button>
+          </div>
+        </div>
+
         <div id="padStatus"></div>
       </div>
 
@@ -3843,7 +4093,7 @@
       <div class="sc3dTop">
         <div class="sc3dKicker" id="sc3dKicker">3D Showcase Hangar</div>
         <div class="sc3dTopRight">
-          <div class="sc3dHint">Drag / Right Stick to Orbit - Wheel / Pinch / Left Stick to Zoom</div>
+          <div class="sc3dHint" id="sc3dHint">Drag / Right Stick Orbit | Wheel / Pinch / LT-RT Zoom | Esc Back</div>
           <button id="sc3dResetCamBtn" class="actionBtn" type="button">Reset Camera</button>
         </div>
       </div>
@@ -3903,7 +4153,7 @@
         <div class="wbHeader">
           <div class="wbKicker">Jedi: Fallen Order Craft Bench</div>
           <div class="wbTitle">3D Lightsaber Workbench</div>
-          <div class="wbHint">Drag / Right Stick to Orbit | Wheel / Pinch / Left Stick to Zoom | Space Ignite</div>
+          <div class="wbHint" id="wbHint">Arrows/WASD Navigate | Q/E Section | Enter Equip | Space/X Ignite | Y Reset Cam | Drag/R-Stick Orbit | Wheel/LT-RT Zoom | Esc Exit</div>
         </div>
         <div class="wbBottomCard">
           <div class="wbCrystalTitle" id="wbCrystalTitle">Amethyst // Single Blade</div>
@@ -4061,7 +4311,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.23.5';
+          s.src = './dist/assets/game.js?v=0.23.6';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

@@ -1006,7 +1006,7 @@ export class Ship {
 
   /** Fold attack S-foils closed while inside the 1s hyperspace tunnel so they lock open on exit. */
   onHyperspaceEnter() {
-    if (this.foilPivots.length > 0 && this.variant !== 'lambda' && this.variant !== 'v19') {
+    if (this.foilPivots.length > 0 && this.variant !== 'lambda' && this.variant !== 'v19' && this.variant !== 'vwing') {
       this.sfoilOpen = 0;
       this.lastWantFoil = 0;
       this.applyFoils();
@@ -3382,10 +3382,10 @@ export class Ship {
     this.boostVis = dt > 0 ? damp(this.boostVis, active && this.boosting ? 1 : 0, 10, dt) : (active && this.boosting ? 1 : 0);
 
     // Smooth variable-geometry S-foil & wing folding animation
-    // (Lambda Shuttle and V-19 Torrent only fold wings when landed/parked, never while boosting in flight)
+    // (Lambda Shuttle, V-19 Torrent, and Alpha-3 V-Wing only fold wings when landed/parked, never while boosting in flight)
     const inHyperTunnel = this.occupied && !!this.game.hyperspace?.isInTunnel();
     if (this.foilPivots.length > 0) {
-      const autoFoldOnBoost = this.variant !== 'lambda' && this.variant !== 'v19';
+      const autoFoldOnBoost = this.variant !== 'lambda' && this.variant !== 'v19' && this.variant !== 'vwing';
       const want = (this.state === 'landed' || this.state === 'landing' || (autoFoldOnBoost && (this.boosting || inHyperTunnel))) ? 0 : this.sfoilTarget;
       if (dt > 0 && this.occupied && want !== this.lastWantFoil) {
         this.lastWantFoil = want;

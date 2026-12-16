@@ -577,6 +577,15 @@ export class EscapeOrderCampaign {
     return 0;
   }
 
+  isNearTythonPodraceStart(): boolean {
+    return this.active && this.phase === 'act3_tython' && this.tythonWorld.isNearPodraceStart();
+  }
+
+  startTythonPodraceChallenge(): boolean {
+    if (!this.active || this.phase !== 'act3_tython') return false;
+    return this.tythonWorld.startPodraceChallenge();
+  }
+
   getCustomInteractPrompt(): string {
     if (!this.active || this.isCutsceneActive()) return '';
     if (this.phase === 'act3_tython') return this.tythonWorld.getCustomInteractPrompt();

@@ -84,6 +84,8 @@ export interface UiNavInput {
   start: boolean;
   prevTab: boolean;
   nextTab: boolean;
+  actionX: boolean;
+  actionY: boolean;
 }
 
 const FIXED = 1 / 120;
@@ -1647,7 +1649,10 @@ export class Game {
         return '';
       }
       case 'car': return this.activeCar!.speed < 4 ? `Press <b>${btnEnter}</b> to get out` : '';
-      case 'hover': return (!this.podrace?.active && this.activeHover!.speed < 8) ? `Press <b>${btnEnter}</b> to dismount` : '';
+      case 'hover': {
+        if (this.campaign?.isNearTythonPodraceStart()) return `[<b>${btnEnter}</b>] Start Tython Podrace Challenge`;
+        return (!this.podrace?.active && this.activeHover!.speed < 8) ? `Press <b>${btnEnter}</b> to dismount` : '';
+      }
       case 'ship': {
         if (this.assault?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.jediStarfighter?.active) return '';
         if (this.ship.state === 'landed') return `<b>${btnLift}</b> lift off | <b>${btnEnter}</b> get out`;
@@ -1776,6 +1781,10 @@ export class Game {
       case 'hover': {
         if (this.podrace?.active) break;
         const craft = this.activeHover!;
+        if (f && this.campaign?.isNearTythonPodraceStart()) {
+          this.campaign.startTythonPodraceChallenge();
+          return;
+        }
         if (f && craft.speed < 8) {
           const lx = Math.cos(craft.yaw), lz = -Math.sin(craft.yaw);
           craft.occupied = false;
@@ -2137,6 +2146,8 @@ export class Game {
       start: inp.padPressed(PAD.START),
       prevTab: inp.pressed('KeyQ') || inp.padPressed(PAD.LB),
       nextTab: inp.pressed('KeyE') || inp.padPressed(PAD.RB),
+      actionX: inp.pressed('KeyX') || inp.padPressed(PAD.X),
+      actionY: inp.pressed('KeyY') || inp.padPressed(PAD.Y),
     };
   }
 
@@ -2161,10 +2172,11 @@ export class Game {
     const wasMapOpen = !wasUiOverlay && !wasHelpOpen && this.hud.showBig;
 
     if (this.workbench.active) {
-      if (inp.padPressed(PAD.B) || inp.padPressed(PAD.START)) {
-        this.closeSaberWorkbench();
-      } else if (inp.padPressed(PAD.X) || inp.padPressed(PAD.A)) {
-        this.workbench.toggleIgnite();
+      this.workbench.setGamepadMode(inp.usingGamepad);
+      const nav = this.pollUiNav(dt);
+      if (nav.dx !== 0 || nav.dy !== 0 || nav.confirm || nav.cancel || nav.start || nav.prevTab || nav.nextTab || nav.actionX || nav.actionY) {
+        this.audio.unlockMusic();
+        this.workbench.handleUiNav(nav);
       }
       this.audio.updateMusic(dt);
       this.workbench.render(dt, inp.pad);
@@ -2174,7 +2186,7 @@ export class Game {
 
     if (wasUiOverlay) {
       const nav = this.pollUiNav(dt);
-      if (nav.dx !== 0 || nav.dy !== 0 || nav.confirm || nav.cancel || nav.start || nav.prevTab || nav.nextTab) {
+      if (nav.dx !== 0 || nav.dy !== 0 || nav.confirm || nav.cancel || nav.start || nav.prevTab || nav.nextTab || nav.actionX || nav.actionY) {
         this.audio.unlockMusic();
         if (dlgOpen) {
           handleDialogueNav(nav);
@@ -2639,8 +2651,9 @@ export class Game {
       if (Math.abs(pad.rx) > 0.14 || Math.abs(pad.ry) > 0.14) {
         this.orbitShipShowcase(-pad.rx * 2.1 * dt, pad.ry * 1.6 * dt);
       }
-      if (Math.abs(pad.ly) > 0.16) {
-        this.zoomShipShowcase(1 + pad.ly * 1.2 * dt);
+      const trigZoom = pad.rt - pad.lt;
+      if (Math.abs(trigZoom) > 0.08) {
+        this.zoomShipShowcase(1 - trigZoom * 1.25 * dt);
       }
     }
     if (this.showcaseAutoResumeT > 0) {
