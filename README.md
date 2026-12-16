@@ -117,6 +117,7 @@ src/
   - "Battle Droid B2" by Andres Kuiper (sketchfab.com/kuiperesteve) - CC BY 4.0
   - "Geonosian Zombie" by StrangeUsernames1 (sketchfab.com/StrangeUsernames1) - CC BY 4.0
   - "Star Wars LAAT/i Gunship" by smithson17 (sketchfab.com/smithson17) - CC BY 4.0
+  - "Mace Windu - Lightsaber" (https://skfb.ly/6RYCF) by denniswelling - CC BY 4.0
 - **Classical Music (Public Domain / CC0):**
   - "Bach/Marcello, Adagio BWV 974" performed by Constantin Stephan (2019)
   - "Vivaldi's Summer, RV 315 - III. Presto" performed by The Modena Chamber Orchestra (PDM-owner, via Wikimedia Commons)

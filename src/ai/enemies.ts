@@ -7,7 +7,7 @@ export type TrooperVariant = 'stormtrooper' | CloneGuardVariant;
 import { buildBlasterRifle, buildStormtrooperHelmet } from '../entities/characterGear';
 import { buildFotgFighterMesh, cloneFotgModel } from '../entities/fotgModels';
 import { buildRogueLiteFighterMesh, buildTieInterceptorMesh } from '../entities/shipMeshes';
-import { bladePose, poseAvatarToSaber, STANCES, Swing, swingFromInput } from '../combat/saber';
+import { bladePose, type GuardDir, poseAvatarToSaber, STANCES, Swing, swingFromGuard } from '../combat/saber';
 import { clamp, dampAngle, mulberry32, segSegDist } from '../core/math';
 import { TEMPLE } from '../world/layout';
 import type { ForceProp } from '../world/builders';
@@ -20,6 +20,13 @@ const _basisM = new THREE.Matrix4();
 const _g = { h: 0, normal: new THREE.Vector3(), structure: false };
 const rnd = mulberry32(2024);
 
+export interface EnemyAttackTelegraph {
+  dir: GuardDir;
+  progress: number;
+  parryWindow: boolean;
+  unblockable: boolean;
+}
+
 export interface GroundEnemy {
   kind: 'droid' | 'duelist' | 'atst';
   alive: boolean;
@@ -27,8 +34,11 @@ export interface GroundEnemy {
   vel: THREE.Vector3;
   radius: number;
   yaw: number;
+  guardDir?: GuardDir;
+  attackTelegraph?: EnemyAttackTelegraph | null;
   capsule(a: THREE.Vector3, b: THREE.Vector3): void;
-  tryBlock(from: THREE.Vector3, blockBreak: number): boolean;
+  tryBlock(from: THREE.Vector3, blockBreak: number, attackDir?: GuardDir, unblockable?: boolean): boolean;
+  guardShove?(from: THREE.Vector3): void;
   damage(n: number, from?: THREE.Vector3): void;
   knockback(v: THREE.Vector3): void;
   stagger?(dur?: number): void;
@@ -955,8 +965,12 @@ export class Duelist implements GroundEnemy {
   enabled = true;
   radius = 0.38;
   stance = 1;
+  guardDir: GuardDir = 'top';
+  attackTelegraph: EnemyAttackTelegraph | null = null;
   swing: Swing | null = null;
   private attackCD = 1.3;
+  private guardSwitchT = 1.4;
+  private comboStep = 0;
   private recoil = 0;
   private blockT = 0;
   private stun = 0;
@@ -1026,28 +1040,52 @@ export class Duelist implements GroundEnemy {
     this.grabRig.release(throwVel, isThrow);
   }
 
-  tryBlock(from: THREE.Vector3, blockBreak: number): boolean {
+  tryBlock(from: THREE.Vector3, blockBreak: number, attackDir?: GuardDir, unblockable = false): boolean {
     this.aggro = true;
+    if (unblockable) return false;
     if (this.swing || this.stun > 0 || this.recoil > 0 || this.guardBrokenT > 0 || !this.avatar.saber.on) return false;
     _d.copy(from).sub(this.pos).setY(0).normalize();
     const facing = _d.dot(new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)));
     if (facing < 0.25) return false;
-    const chance = clamp(0.76 * (1 - blockBreak * 0.65) + 0.12, 0.14, 0.88);
+    // Mirror player's attack side into the duelist's guard space (attacker left hits defender right)
+    const neededGuard: GuardDir | undefined =
+      attackDir === 'left' ? 'right' : attackDir === 'right' ? 'left' : attackDir;
+    const matchedGuard = !neededGuard || this.guardDir === neededGuard;
+    const baseChance = matchedGuard ? 0.86 : 0.34;
+    const chance = clamp(baseChance * (1 - blockBreak * 0.58) + (matchedGuard ? 0.10 : 0.04), 0.12, 0.90);
     if (Math.random() < chance) {
-      // Fallen Order Posture / Guard Stamina drain on every blocked blow!
-      const drain = Math.round(24 + blockBreak * 48);
+      if (neededGuard) this.guardDir = neededGuard;
+      // Posture / Guard Stamina drain on every blocked blow
+      const drain = Math.round((matchedGuard ? 20 : 32) + blockBreak * 46);
       this.guard = Math.max(0, this.guard - drain);
       this.lastGuardHitT = this.game.time;
       this.bar.draw(this.hp / this.maxHp, this.guard / this.maxGuard, this.guard <= 0);
       if (this.guard <= 0) {
         this.triggerGuardBreak();
-        return false; // Breaking blow cuts straight through!
+        return false; // Breaking blow cuts straight through
       }
-      this.blockT = 0.36;
-      this.attackCD = Math.min(this.attackCD, 0.34);
+      this.blockT = 0.38;
+      this.attackCD = Math.min(this.attackCD, 0.36);
       return true;
     }
     return false;
+  }
+
+  /** Guard Break Shove impact: shatters active defense and guarantees a staggered riposte opening. */
+  guardShove(from: THREE.Vector3): void {
+    if (!this.alive) return;
+    this.aggro = true;
+    this.swing = null;
+    this.attackTelegraph = null;
+    this.blockT = 0;
+    this.lastGuardHitT = this.game.time;
+    this.guard = Math.max(0, this.guard - 60);
+    const push = _d.copy(this.pos).sub(from).setY(0);
+    if (push.lengthSq() > 1e-4) push.normalize();
+    else push.set(0, 0, -1);
+    this.vel.x = push.x * 5.2;
+    this.vel.z = push.z * 5.2;
+    this.triggerGuardBreak();
   }
 
   private triggerGuardBreak() {
@@ -1167,8 +1205,11 @@ export class Duelist implements GroundEnemy {
     const wasAggro = this.aggro;
     if (canFight && dist < 24) this.aggro = true;
     if (!canFight || dist > 52) this.aggro = false;
-    if (this.aggro && !wasAggro) game.audio.ignite(true);
-    av.saber.on = this.aggro;
+    if (this.aggro !== wasAggro) {
+      av.setSaberOn(this.aggro, game.audio, this.pos);
+    } else {
+      av.saber.on = this.aggro;
+    }
     this.bar.spr.visible = this.aggro;
     if (this.guardBrokenT > 0) {
       this.guardBrokenT = Math.max(0, this.guardBrokenT - dt);
@@ -1178,11 +1219,22 @@ export class Duelist implements GroundEnemy {
     }
     this.bar.draw(this.hp / this.maxHp, this.guard / this.maxGuard, this.guardBrokenT > 0);
 
-    this.stun -= dt; this.recoil -= dt; this.blockT -= dt; this.attackCD -= dt; this.stanceT -= dt;
+    this.stun -= dt; this.recoil -= dt; this.blockT -= dt; this.attackCD -= dt; this.stanceT -= dt; this.guardSwitchT -= dt;
     this.hitReactT = Math.max(0, this.hitReactT - dt);
     if (this.aggro && this.stanceT <= 0 && !this.swing) {
       this.stance = Math.floor(rnd() * 3);
       this.stanceT = 4 + rnd() * 4;
+    }
+    if (this.aggro && this.guardSwitchT <= 0 && !this.swing && this.recoil <= 0) {
+      const dirs: GuardDir[] = ['top', 'left', 'right'];
+      // Occasionally mirror player's guard to defend, or shift to an open attack sector
+      if (rnd() < 0.55 && player.guardDir) {
+        const pDir = player.guardDir;
+        this.guardDir = pDir === 'left' ? 'right' : pDir === 'right' ? 'left' : 'top';
+      } else {
+        this.guardDir = dirs[Math.floor(rnd() * dirs.length)];
+      }
+      this.guardSwitchT = 0.85 + rnd() * 1.1;
     }
 
     let tx = 0, tz = 0, sp = 0;
@@ -1197,12 +1249,36 @@ export class Duelist implements GroundEnemy {
         tx = nz * this.strafeDir; tz = -nx * this.strafeDir; sp = 1.9;
         if (Math.random() < dt * 0.45) this.strafeDir *= -1;
       }
-      if (!this.swing && this.attackCD <= 0 && dist < 3.0) {
+      if (!this.swing && this.attackCD <= 0 && dist < 3.15) {
         const st = STANCES[this.stance];
-        const r = swingFromInput(Math.round(rnd() * 2 - 1), Math.round(rnd() * 2 - 1), Math.floor(rnd() * 4));
-        this.swing = { u: r.u, t: 0, dur: st.dur * 1.15, dmg: Math.round(st.dmg * 0.48), kind: 'normal', hit: new Set(), chain: 0, name: r.name, lungeDone: false, whooshed: false };
+        const dirs: GuardDir[] = ['top', 'left', 'right'];
+        const atkDir = rnd() < 0.45 ? this.guardDir : dirs[Math.floor(rnd() * dirs.length)];
+        this.guardDir = atkDir;
+        const isHeavy = this.comboStep === 2 || rnd() < 0.34;
+        const unblockable = isHeavy && this.comboStep === 2;
+        const r = swingFromGuard(atkDir, isHeavy ? 'heavy' : 'light', this.comboStep);
+        this.swing = {
+          u: r.u,
+          t: 0,
+          dur: st.dur * (isHeavy ? 1.62 : 1.28),
+          dmg: Math.round(st.dmg * (isHeavy ? 0.68 : 0.46)),
+          kind: isHeavy ? 'heavy' : 'normal',
+          arc: r.arc,
+          guardDir: atkDir,
+          weight: isHeavy ? 'heavy' : 'light',
+          unblockable,
+          hit: new Set(),
+          chain: this.comboStep,
+          name: r.name,
+          lungeDone: false,
+          whooshed: false,
+          bodyDip: r.bodyDip,
+          bodyLeanX: r.bodyLeanX,
+          bodyLeanZ: r.bodyLeanZ,
+        };
+        this.comboStep = (this.comboStep + 1) % 3;
         this.hitPlayer = false;
-        this.attackCD = 0.85 + rnd() * 1.15;
+        this.attackCD = isHeavy ? (1.15 + rnd() * 0.95) : (0.78 + rnd() * 0.85);
       }
     } else if (!this.aggro) {
       const dx = this.home.x - this.pos.x, dz = this.home.z - this.pos.z, dl = Math.hypot(dx, dz);
@@ -1217,7 +1293,7 @@ export class Duelist implements GroundEnemy {
       this.vel.y = 0;
     }
 
-    if (this.swing && !this.swing.lungeDone && this.swing.t >= this.swing.dur * 0.18) {
+    if (this.swing && !this.swing.lungeDone && this.swing.t >= this.swing.dur * 0.24) {
       this.swing.lungeDone = true;
       this.vel.x += Math.sin(this.yaw) * 3.8;
       this.vel.z += Math.cos(this.yaw) * 3.8;
@@ -1230,48 +1306,78 @@ export class Duelist implements GroundEnemy {
 
     let active = false;
     let twistYaw = 0, twistPitch = 0;
+    this.attackTelegraph = null;
     if (this.swing) {
       this.swing.t += dt;
-      if (!this.swing.whooshed && this.swing.t >= this.swing.dur * 0.2) {
-        this.swing.whooshed = true;
-        game.audio.swing(0.95);
+      const p = clamp(this.swing.t / this.swing.dur, 0, 1);
+      const atkDir = this.swing.guardDir ?? this.guardDir;
+      // Convert enemy's strike side into player's facing guard sector (enemy left swings from player's right!)
+      const incomingSectorForPlayer: GuardDir =
+        atkDir === 'left' ? 'right' : atkDir === 'right' ? 'left' : 'top';
+      const isHeavy = this.swing.weight === 'heavy' || this.swing.kind === 'heavy';
+      const windupEnd = isHeavy ? 0.52 : 0.42;
+      const parryStart = isHeavy ? 0.22 : 0.14;
+      if (p < windupEnd && !this.hitPlayer) {
+        this.attackTelegraph = {
+          dir: incomingSectorForPlayer,
+          progress: p / windupEnd,
+          parryWindow: p >= parryStart,
+          unblockable: !!this.swing.unblockable,
+        };
       }
-      const pr = bladePose(this.swing, this.stance, 0, _h, _a, game.time);
+      if (!this.swing.whooshed && this.swing.t >= this.swing.dur * (isHeavy ? 0.30 : 0.20)) {
+        this.swing.whooshed = true;
+        game.audio.swing(isHeavy ? 1.32 : 0.96);
+      }
+      const pr = bladePose(this.swing, this.stance, 0, _h, _a, game.time, 0, this.guardDir);
       active = pr.active; twistYaw = pr.twistYaw; twistPitch = pr.twistPitch;
       if (active && !this.hitPlayer) {
         const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
         _pa.set(this.pos.x + _h.x * c + _h.z * s, this.pos.y + _h.y, this.pos.z - _h.x * s + _h.z * c);
         _pb.set(_pa.x + (_a.x * c + _a.z * s) * 1.1, _pa.y + _a.y * 1.1, _pa.z + (-_a.x * s + _a.z * c) * 1.1);
         player.capsule(_a, _b);
-        if (segSegDist(_pa, _pb, _a, _b) < 0.44) {
+        if (segSegDist(_pa, _pb, _a, _b) < 0.46) {
           this.hitPlayer = true;
           const mid = _pa.clone().lerp(_pb, 0.6);
-          if (player.isBlocking(this.pos)) {
-            const perfect = player.isPerfectParry();
-            player.onBlocked(perfect);
-            game.fx.burst(mid, perfect ? 0x90ffff : 0xfff2b0, perfect ? 58 : 34, 8.5, { life: 0.42 });
-            game.fx.flash(mid, 0xffffff, perfect ? 1.3 : 0.7, 0.16);
-            game.hud.flare(perfect ? '#7ef4ff' : '#fff0a8', perfect ? 0.65 : 0.42, 0.5, 0.48, 0.30);
-            game.audio.clash();
+          const outcome = player.resolveIncomingStrike(this.pos, this.swing.dmg, incomingSectorForPlayer, !!this.swing.unblockable);
+          if (outcome === 'parry') {
+            game.fx.burst(mid, 0x90ffff, 68, 9.5, { life: 0.46 });
+            game.fx.flash(mid, 0xffffff, 1.45, 0.18);
+            game.hud.flare('#7ef4ff', 0.72, 0.5, 0.48, 0.34);
+            game.audio.parryChime(mid);
+            game.audio.clash(mid);
             this.swing = null;
+            this.attackTelegraph = null;
             this.lastGuardHitT = game.time;
-            if (perfect) {
-              // Fallen Order Perfect Parry shatters massive Posture!
-              this.guard = Math.max(0, this.guard - 65);
-              if (this.guard <= 0) this.triggerGuardBreak();
-              else this.stagger(1.15);
-            } else {
-              this.guard = Math.max(0, this.guard - 18);
-              this.stagger(0.48);
-            }
+            // Timed Parry shatters enemy posture & opens guaranteed riposte stagger!
+            this.guard = Math.max(0, this.guard - 72);
+            if (this.guard <= 0) this.triggerGuardBreak();
+            else this.stagger(1.35);
+          } else if (outcome === 'block') {
+            game.fx.burst(mid, 0xfff2b0, 36, 8.0, { life: 0.40 });
+            game.fx.flash(mid, 0xffffff, 0.75, 0.14);
+            game.hud.flare('#fff0a8', 0.44, 0.5, 0.48, 0.26);
+            game.audio.clash(mid);
+            this.swing = null;
+            this.attackTelegraph = null;
+            this.lastGuardHitT = game.time;
+            this.guard = Math.max(0, this.guard - 18);
+            this.stagger(0.45);
+          } else if (outcome === 'chip') {
+            game.fx.burst(mid, 0xffa850, 26, 6.2, { life: 0.38 });
+            game.fx.flash(mid, 0xff8040, 0.6, 0.12);
+            game.audio.clash(mid);
+            game.audio.hit(mid);
           } else {
-            player.takeDamage(this.swing.dmg);
-            game.fx.burst(mid, 0xff8060, 18, 5, { life: 0.4 });
-            game.audio.hit();
+            game.fx.burst(mid, 0xff8060, 20, 5.5, { life: 0.4 });
+            game.audio.hit(mid);
           }
         }
       }
-      if (this.swing && this.swing.t >= this.swing.dur) this.swing = null;
+      if (this.swing && this.swing.t >= this.swing.dur) {
+        this.swing = null;
+        this.attackTelegraph = null;
+      }
     }
 
     const dHr = this.hitReactT > 0 ? Math.sin((this.hitReactT / 0.36) * Math.PI) : 0;
@@ -1282,8 +1388,9 @@ export class Duelist implements GroundEnemy {
     av.locomotion(Math.hypot(this.vel.x, this.vel.z), true, false, 0, av.saber.on);
     av.update(dt);
     const armed = av.saber.on || av.saber.extended > 0;
+    av.saber.unblockableGlow = this.swing?.unblockable ? 1 : 0;
     if (armed) {
-      const pr = bladePose(this.swing, this.stance, this.blockT > 0 ? 1 : 0, _h, _a, game.time);
+      const pr = bladePose(this.swing, this.stance, this.blockT > 0 ? 1 : 0, _h, _a, game.time, 0, this.guardDir);
       av.saber.pose(_h, _a);
       poseAvatarToSaber(av, true, (this.swing ? twistYaw : pr.twistYaw) + this.hitReactYaw * dHr, (this.swing ? twistPitch : pr.twistPitch) + this.hitReactPitch * dHr);
     }

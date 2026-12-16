@@ -38,6 +38,8 @@ export interface WorldBuild {
   trackStart: number;
   water: THREE.Mesh;
   forceProps: ForceProp[];
+  workbenchPos: THREE.Vector3;
+  holocronSpots: THREE.Vector3[];
   updateFX: (time: number, dt: number) => void;
 }
 
@@ -858,6 +860,11 @@ export class WorldBuilder {
   private parkedAtstRoot: THREE.Object3D | null = null;
   private parkedAtstBaseYaw = 0;
   private skyportOpenGalaxyGroup: THREE.Group | null = null;
+  private benchHoloGroup: THREE.Group | null = null;
+  private benchHoloBaseY = 0;
+  private holocronMeshes: { grp: THREE.Group; baseY: number; phase: number }[] = [];
+  private workbenchPos = new THREE.Vector3(-12, 4.2, 336);
+  private holocronSpots: THREE.Vector3[] = [];
   private lastExplicitFXWall = -99;
 
   constructor(
@@ -948,6 +955,16 @@ export class WorldBuilder {
       if (this.plazaHoloBeamMat) {
         this.plazaHoloBeamMat.opacity = 0.12 + shimmer * 0.06;
       }
+    }
+    // 1c-2. Mace Sanctuary Workbench holo-saber & Ancient Jedi Holocron animation
+    if (this.benchHoloGroup) {
+      this.benchHoloGroup.position.y = this.benchHoloBaseY + Math.sin(time * 2.2) * 0.05;
+      this.benchHoloGroup.rotation.y = time * 0.9;
+    }
+    for (let i = 0; i < this.holocronMeshes.length; i++) {
+      const hm = this.holocronMeshes[i];
+      hm.grp.position.y = hm.baseY + Math.sin(time * 2.0 + hm.phase) * 0.11;
+      hm.grp.rotation.y = time * 0.85 + hm.phase;
     }
     // 1d. Scanning Star Wars rooftop radar dishes, vaporator LEDs & spaceport approach chevrons
     for (const d of this.radarDishes) {
@@ -1257,6 +1274,7 @@ export class WorldBuilder {
     const trackStart = this.buildCircuit();
     const preArchChildren = new Set<THREE.Object3D>(scene.children);
     this.buildTown();
+    this.buildSanctuaryBenchAndHolocron();
     this.buildGarrisonBase();
     this.buildSkyport();
     this.buildTemple();
@@ -1274,7 +1292,18 @@ export class WorldBuilder {
     };
     this.runFX(0, 0);
 
-    return { shards, sun, hemi, sky, trackStart, water, forceProps, updateFX };
+    return {
+      shards,
+      sun,
+      hemi,
+      sky,
+      trackStart,
+      water,
+      forceProps,
+      workbenchPos: this.workbenchPos.clone(),
+      holocronSpots: this.holocronSpots.map((v) => v.clone()),
+      updateFX,
+    };
   }
 
   /**
@@ -1288,6 +1317,8 @@ export class WorldBuilder {
     const dynamicRoots = new Set<THREE.Object3D>();
     if (this.plazaHoloGroup) dynamicRoots.add(this.plazaHoloGroup);
     if (this.skyportOpenGalaxyGroup) dynamicRoots.add(this.skyportOpenGalaxyGroup);
+    if (this.benchHoloGroup) dynamicRoots.add(this.benchHoloGroup);
+    for (const hm of this.holocronMeshes) dynamicRoots.add(hm.grp);
     if (this.plazaHoloCore) dynamicRoots.add(this.plazaHoloCore);
     for (const r of this.plazaHoloRings) dynamicRoots.add(r);
     for (const d of this.radarDishes) dynamicRoots.add(d.obj);
@@ -1638,6 +1669,99 @@ export class WorldBuilder {
     rim.translate(0, 0.04, 0);
     parts.push(rim);
     return mergeGeos(parts);
+  }
+
+  /**
+   * Builds Mace's Sanctuary 3D Jedi Lightsaber Workbench Table (x = -12, z = 336)
+   * and two interactive Ancient Jedi Holocron meditation pedestals (Meridian Plaza + Jedi Temple).
+   */
+  private buildSanctuaryBenchAndHolocron() {
+    const base = this.terrain.zoneHeight['town'];
+    const bx = -12;
+    const bz = 336;
+    this.workbenchPos.set(bx, base, bz);
+
+    // Open-air sandstone Jedi Sanctuary pavilion canopy & back wall behind the workbench
+    this.box(6.2, 0.24, 4.4, MAT.stone, bx, base, bz, 0);
+    this.box(5.8, 3.2, 0.45, MAT.stoneDark, bx, base + 0.24, bz - 1.95, 0);
+    this.box(0.45, 3.2, 0.45, MAT.stoneDark, bx - 2.65, base + 0.24, bz + 1.85, 0);
+    this.box(0.45, 3.2, 0.45, MAT.stoneDark, bx + 2.65, base + 0.24, bz + 1.85, 0);
+    this.box(6.4, 0.36, 4.6, MAT.swSlate, bx, base + 3.44, bz, 0, { collide: false });
+
+    // Metallic Jedi Lightsaber Workbench Table (Fallen Order inspired craft bench)
+    const tableMat = new THREE.MeshStandardMaterial({ color: 0x262b36, metalness: 0.72, roughness: 0.36 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xd4a448, metalness: 0.88, roughness: 0.26 });
+    const holoVioletMat = new THREE.MeshBasicMaterial({
+      color: 0xb660ff,
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const holoCyanMat = new THREE.MeshBasicMaterial({
+      color: 0x5ce6ff,
+      transparent: true,
+      opacity: 0.74,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    this.box(2.5, 0.92, 1.05, tableMat, bx, base + 0.24, bz - 0.35, 0);
+    this.box(2.62, 0.08, 1.18, brassMat, bx, base + 1.16, bz - 0.35, 0, { collide: false, walk: false });
+
+    // Glowing kyber crystal tray & holoprojector pad on top of workbench
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.06, 16), MAT.swSlateDark);
+    pad.position.set(bx, base + 1.27, bz - 0.35);
+    const padGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.02, 16), holoCyanMat);
+    padGlow.position.set(bx, base + 1.31, bz - 0.35);
+    this.scene.add(pad, padGlow);
+
+    // Floating rotating miniature lightsaber hologram hovering over the workbench
+    this.benchHoloBaseY = base + 1.66;
+    const benchHolo = new THREE.Group();
+    benchHolo.position.set(bx, this.benchHoloBaseY, bz - 0.35);
+    const hHilt = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.42, 10), holoCyanMat);
+    hHilt.rotation.z = Math.PI * 0.42;
+    const hBlade = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.82, 8), holoVioletMat);
+    hBlade.rotation.z = Math.PI * 0.42;
+    hBlade.position.set(-0.56, 0.14, 0);
+    const hRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.012, 6, 28).rotateX(Math.PI / 2), holoCyanMat);
+    hRing.position.y = -0.18;
+    benchHolo.add(hHilt, hBlade, hRing);
+    this.benchHoloGroup = benchHolo;
+    this.scene.add(benchHolo);
+
+    // Interactive Ancient Jedi Holocron Pedestals (Meridian Sanctuary + Ancient Jedi Temple)
+    this.holocronSpots = [];
+    this.holocronMeshes = [];
+    const templeY = this.terrain.heightAt(TEMPLE.x, TEMPLE.z + 24);
+    const spots: [number, number, number][] = [
+      [12, base, 336],
+      [TEMPLE.x, templeY, TEMPLE.z + 24],
+    ];
+    for (let i = 0; i < spots.length; i++) {
+      const [hx, hy, hz] = spots[i];
+      this.holocronSpots.push(new THREE.Vector3(hx, hy, hz));
+      // Ornate stepped stone meditation plinth
+      this.box(2.4, 0.22, 2.4, MAT.stone, hx, hy, hz, 0);
+      this.box(1.15, 0.96, 1.15, MAT.stoneDark, hx, hy + 0.22, hz, Math.PI / 4);
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.045, 8, 24).rotateX(Math.PI / 2), brassMat);
+      collar.position.set(hx, hy + 1.22, hz);
+      this.scene.add(collar);
+
+      // Floating rotating Jedi Holocron octahedron + golden lattice rings
+      const hGrp = new THREE.Group();
+      const baseY = hy + 1.82;
+      hGrp.position.set(hx, baseY, hz);
+      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), holoVioletMat);
+      const inner = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), holoCyanMat);
+      const ringA = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.018, 6, 28), brassMat);
+      const ringB = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.015, 6, 24), holoCyanMat);
+      ringB.rotation.x = Math.PI * 0.45;
+      hGrp.add(crystal, inner, ringA, ringB);
+      this.scene.add(hGrp);
+      this.holocronMeshes.push({ grp: hGrp, baseY, phase: i * 1.9 });
+    }
   }
 
   private buildTown() {

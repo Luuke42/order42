@@ -137,6 +137,20 @@ export class Avatar {
     if (this.gear) this.gear.update(dt);
   }
 
+  /** Toggle the lightsaber blade state and play cinema-authentic `saberOn` / `saberOff` audio if provided. */
+  setSaberOn(
+    on: boolean,
+    audio?: { saberOn: (at?: THREE.Vector3) => void; saberOff: (at?: THREE.Vector3) => void },
+    at?: THREE.Vector3,
+  ) {
+    if (this.saber.on === on) return;
+    this.saber.on = on;
+    if (audio) {
+      if (on) audio.saberOn(at);
+      else audio.saberOff(at);
+    }
+  }
+
   private get proceduralBones(): THREE.Bone[] {
     return [
       ...this.spine,

@@ -21,6 +21,7 @@ import { getPodracerSpec, PODRACER_ROSTER, PodracerId, PodracerSpec } from './ve
 import type { ShipVariant } from './vehicles/ship';
 import { BattlefrontDestId, BattlefrontLoader, getGalaxyImageUrl, planetImageUrl } from './ui/battlefrontLoader';
 import { GalaxyFocusId, GalaxyHighlighter } from './ui/galaxyHighlight';
+import { isDialogueOpen } from './ui/dialogue';
 import {
   checkForUpdates,
   getInstalledVersion,
@@ -2559,7 +2560,9 @@ const isModalDialogOpen = (): boolean =>
   assaultResult.style.display === 'flex' ||
   (assaultShipPickerOpen && assaultShipPicker.style.display === 'flex') ||
   loadingScreen.style.display === 'block' ||
-  bfLoader.isActive();
+  bfLoader.isActive() ||
+  !!game?.workbench?.active ||
+  isDialogueOpen();
 
 const navigateAssaultGrid = (dx: number, dy: number) => {
   hoverPreview = null;
@@ -3894,6 +3897,7 @@ const runAction = (act: string) => {
   if (act === 'view:debug') { setView('debug'); return; }
   if (act === 'view:credits') { setView('credits'); return; }
   if (act === 'view:showcase') { renderShowcaseGrid(); setView('showcase'); return; }
+  if (act === 'workbench') { void openMainMenuWorkbench(); return; }
   if (act === 'level:podrace') {
     launchPodrace();
     return;
@@ -4350,6 +4354,7 @@ const returnToMainMenu = () => {
   closeRespawnPicker();
   if (game) {
     game.closeShipShowcase();
+    game.closeSaberWorkbench();
     showcase3dOverlay.style.display = 'none';
     game.returnToMeridianIsle(true);
     game.started = false;
@@ -4464,6 +4469,21 @@ function renderShowcaseGrid() {
     });
     showcaseGrid.appendChild(btn);
   }
+}
+
+async function openMainMenuWorkbench() {
+  const g = await ensureGame();
+  if (!g) return;
+  const returnToMenu = !g.started || g.paused;
+  menuOverlay.style.display = 'none';
+  galaxyFx.syncVisible();
+  g.openSaberWorkbench(() => {
+    if (returnToMenu) {
+      menuOverlay.style.display = 'flex';
+      setView('main');
+      galaxyFx.syncVisible();
+    }
+  });
 }
 
 async function openShowcaseViewer(entry: ShowcaseEntry) {

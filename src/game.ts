@@ -30,6 +30,8 @@ import { AssaultEra, AssaultFaction, AssaultMapId, AssaultSplitscreenMode, Assau
 import { PodraceCircuitId, PodraceStatus, TatooinePodraceMode } from './modes/tatooinePodrace';
 import { AirspeederId, CoruscantModeKind, CoruscantSpeederMode } from './modes/coruscantSpeeder';
 import { HUD } from './ui/hud';
+import { SaberWorkbench } from './ui/saberWorkbench';
+import { closeDialogue, handleDialogueNav, isDialogueOpen, MERIDIAN_HOLOCRON_DIALOGUE, openDialogue } from './ui/dialogue';
 import { ResearchLog } from './research/events';
 import { applyFotgTextureAnisotropy, buildFotgFighterMesh, FiresprayLivery, loadFotgAnimatedModel, syncSceneMaterialTier } from './entities/fotgModels';
 import { buildRogueLiteFighterMesh } from './entities/shipMeshes';
@@ -100,6 +102,7 @@ export class Game {
   debris!: HullDebrisField;
   crashes!: StarshipCrashSystem;
   hud!: HUD;
+  workbench!: SaberWorkbench;
   player!: Player;
   skate!: Skate;
   cars: Car[] = [];
@@ -257,6 +260,7 @@ export class Game {
     this.debris = new HullDebrisField(this);
     this.crashes = new StarshipCrashSystem(this);
     this.hud = new HUD(this, this.terrain);
+    this.workbench = new SaberWorkbench(this.renderer, this.audio, () => this.scene.environment);
     this.player = new Player(this);
     this.skate = new Skate(this);
     // Meridian Island Base: repulsorlift Speeder Bikes & Podracers only (no modern cars)
@@ -686,8 +690,12 @@ export class Game {
     if (this.paused === p) return;
     this.paused = p;
     if (p) {
+      closeDialogue(false);
+      this.workbench?.close();
       const rcHud = document.getElementById('rcVisorHud');
       if (rcHud) rcHud.style.display = 'none';
+      const gw = document.getElementById('guardWidget');
+      if (gw) gw.style.display = 'none';
       this.input.exitLock();
       this.audio.engine(false, 0, 0);
       this.audio.hum(0, 0);
@@ -1351,10 +1359,74 @@ export class Game {
     return best;
   }
 
-  /** True if player on foot is right beside a boardable vehicle, ship, or hangar faction fighter. */
+  private isMeridianFootSandbox(): boolean {
+    return (
+      !this.order66?.active &&
+      !this.assault?.active &&
+      !this.nonnah?.active &&
+      !this.sullust?.active &&
+      !this.jediStarfighter?.active &&
+      !this.republicCommando?.active &&
+      !this.podrace?.active &&
+      !this.coruscantCity?.active &&
+      !this.space?.inSpace
+    );
+  }
+
+  private isNearWorkbench(): boolean {
+    if (!this.isMeridianFootSandbox() || !this.world?.workbenchPos) return false;
+    return this.world.workbenchPos.distanceTo(this.player.pos) < 4.5;
+  }
+
+  private isNearHolocron(): boolean {
+    if (!this.isMeridianFootSandbox() || !this.world?.holocronSpots) return false;
+    for (let i = 0; i < this.world.holocronSpots.length; i++) {
+      if (this.world.holocronSpots[i].distanceTo(this.player.pos) < 4.5) return true;
+    }
+    return false;
+  }
+
+  public openSaberWorkbench(onClose?: () => void): void {
+    this.input.exitLock();
+    const gw = document.getElementById('guardWidget');
+    if (gw) gw.style.display = 'none';
+    const hudEl = document.getElementById('hud');
+    if (hudEl) hudEl.style.display = 'none';
+    this.workbench.open({
+      onApply: (cfg) => this.player.applySaberConfig(cfg),
+      onClose: () => {
+        if (!this.started) {
+          this.renderer.domElement.classList.remove('activeScene');
+        } else if (hudEl) {
+          hudEl.style.display = 'block';
+        }
+        onClose?.();
+      },
+    });
+  }
+
+  public closeSaberWorkbench(): void {
+    this.workbench.close();
+  }
+
+  public openHolocronDialogue(): void {
+    this.input.exitLock();
+    const gw = document.getElementById('guardWidget');
+    if (gw) gw.style.display = 'none';
+    openDialogue(MERIDIAN_HOLOCRON_DIALOGUE, this.audio);
+  }
+
+  /** True if player on foot is right beside a boardable vehicle, ship, workbench, holocron, or hangar faction fighter. */
   hasNearbyInteractable(): boolean {
     if (this.player.mode !== 'foot') return false;
-    return !!(this.nearestHover(4.5) || this.nearestCar(4.5) || this.nearestShip(10) || this.nearestHangarPad(9.5));
+    return !!(
+      this.isNearWorkbench() ||
+      this.isNearHolocron() ||
+      this.nearestHover(4.5) ||
+      this.nearestCar(4.5) ||
+      this.nearestShip(10) ||
+      this.nearestHangarPad(9.5)
+    );
   }
 
   interactPrompt(): string {
@@ -1365,6 +1437,8 @@ export class Game {
     if (p.dead) return 'You were defeated - respawning...';
     switch (p.mode) {
       case 'foot': {
+        if (this.isNearWorkbench()) return `[<b>${btnEnter}</b>] Lightsaber Workbench`;
+        if (this.isNearHolocron()) return `[<b>${btnEnter}</b>] Inspect Ancient Holocron`;
         const hover = this.nearestHover(4.5);
         if (hover) return `Press <b>${btnEnter}</b> to ride ${hover.name}`;
         if (this.nearestCar(4.5)) return `Press <b>${btnEnter}</b> to drive`;
@@ -1433,6 +1507,14 @@ export class Game {
     switch (p.mode) {
       case 'foot': {
         if (f) {
+          if (this.isNearWorkbench()) {
+            this.openSaberWorkbench();
+            return;
+          }
+          if (this.isNearHolocron()) {
+            this.openHolocronDialogue();
+            return;
+          }
           const hover = this.nearestHover(4.5);
           if (hover) {
             this.activeHover = hover; hover.occupied = true; hover.lap.idx = -1; hover.lap.active = false;
@@ -1841,7 +1923,8 @@ export class Game {
     this.vr?.pollXrControllers(dt);
     inp.beginFrame();
 
-    const modalOpen = !!this.isUiModalOpen?.();
+    const dlgOpen = isDialogueOpen();
+    const modalOpen = !!this.isUiModalOpen?.() || dlgOpen || this.workbench.active;
     const inHangarSelect = !!(this.sullust?.inHangar || this.jediStarfighter?.inHangar);
     const inRespawnPicker = !!(
       (this.assault?.active && this.assault.awaitingShipSelect) ||
@@ -1853,11 +1936,27 @@ export class Game {
     const wasHelpOpen = !wasUiOverlay && this.hud.showHelp;
     const wasMapOpen = !wasUiOverlay && !wasHelpOpen && this.hud.showBig;
 
+    if (this.workbench.active) {
+      if (inp.padPressed(PAD.B) || inp.padPressed(PAD.START)) {
+        this.closeSaberWorkbench();
+      } else if (inp.padPressed(PAD.X) || inp.padPressed(PAD.A)) {
+        this.workbench.toggleIgnite();
+      }
+      this.audio.updateMusic(dt);
+      this.workbench.render(dt, inp.pad);
+      inp.endFrame();
+      return;
+    }
+
     if (wasUiOverlay) {
       const nav = this.pollUiNav(dt);
       if (nav.dx !== 0 || nav.dy !== 0 || nav.confirm || nav.cancel || nav.start || nav.prevTab || nav.nextTab) {
         this.audio.unlockMusic();
-        this.onUiNav?.(nav);
+        if (dlgOpen) {
+          handleDialogueNav(nav);
+        } else {
+          this.onUiNav?.(nav);
+        }
       }
     } else if (wasHelpOpen) {
       this.navHoldX = this.navHoldY = 0;
@@ -1891,7 +1990,8 @@ export class Game {
       if (inp.pressed('F8')) this.spawnNear('tie_bomber');
       if (inp.pressed('F9')) this.spawnNear('arc170');
 
-      if (!inp.isMobile && (inp.pressed('KeyJ') || inp.pressed('F10') || inp.padPressed(PAD.L3))) {
+      const canHideUiKeyJ = inp.pressed('KeyJ') && !(this.player.mode === 'foot' && this.player.saberOn);
+      if (!inp.isMobile && (canHideUiKeyJ || inp.pressed('F10') || inp.padPressed(PAD.L3))) {
         this.hud.toggleUiHidden();
       }
       if (inp.pressed('KeyH')) this.hud.toggleHelp();
@@ -2301,7 +2401,12 @@ export class Game {
     if (!inHangarLock) {
       this.handleInteract();
       switch (p.mode) {
-        case 'foot': this.cam.mouseLook(inp, this.time, true, dt, true); p.footPre(dt); break;
+        case 'foot': {
+          const allowCamLook = !(p.lockTarget && p.lockTarget.alive && p.saberOn);
+          this.cam.mouseLook(inp, this.time, allowCamLook, dt, allowCamLook);
+          p.footPre(dt);
+          break;
+        }
         case 'skate': this.skate.pre(dt); break;
         case 'car': this.cam.mouseLook(inp, this.time, true, dt, true); this.activeCar!.pre(); break;
         case 'hover': this.cam.mouseLook(inp, this.time, true, dt, true); this.activeHover!.pre(); break;

@@ -3,7 +3,7 @@ import type { Game } from '../game';
 import { PAD } from '../core/input';
 import { NAMED_AREAS, WALKER_SPAWNS } from '../world/layout';
 import { Surface, Terrain, WORLD_HALF } from '../world/terrain';
-import { STANCES } from '../combat/saber';
+import { type GuardDir, STANCES } from '../combat/saber';
 import { FORCE_POWERS } from '../player/player';
 import { TouchControls } from './touchControls';
 import { LensFX } from './lensFx';
@@ -16,7 +16,7 @@ const _hudShipRight = new THREE.Vector3();
 const _hudAim = new THREE.Vector3();
 
 /**
- * OW Research HUD — Jedi Academy + Assetto Corsa Competizione (ACC) hybrid aesthetic:
+ * OW Research HUD - Jedi Academy + Assetto Corsa Competizione (ACC) hybrid aesthetic:
  * - Chamfered dark carbon telemetry panels with subtle cyan/crimson accent strips
  * - JKA luminous crimson Health + azure Force bars & colored Stance chevron badge
  * - ACC segmented LED RPM shift bar, framed gear box, and crisp tabular telemetry
@@ -41,6 +41,12 @@ const css = `
 .bar{height:5px;background:rgba(255,255,255,.10);margin:3px 0 6px;overflow:hidden;border:1px solid rgba(255,255,255,.06)}
 .bar>i{display:block;height:100%;transition:width .07s;box-shadow:0 0 8px currentColor}
 #stance{font-size:10.5px !important;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+#vaapadWrap{display:none;margin:4px 0 4px}
+#vaapadLabel{font-size:8.5px;letter-spacing:.11em;text-transform:uppercase;font-weight:800;color:#d682ff;display:flex;justify-content:space-between}
+#vaapadWrap.abyss #vaapadLabel{color:#ff60b8}
+#vaapadWrap .bar{height:4.5px;margin:2px 0 0;border-color:rgba(208,72,255,.32)}
+#vaapadBar{background:linear-gradient(90deg,#8d2eff,#e068ff);color:#d048ff}
+#vaapadWrap.abyss #vaapadBar{background:linear-gradient(90deg,#d048ff,#ff3c68);color:#ff4880}
 #forcePowers{display:flex;gap:4px;margin-top:6px;pointer-events:auto}
 #forcePowers button{flex:1;height:24px;display:flex;align-items:center;justify-content:center;padding:2px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);color:rgba(220,238,255,.56);border-radius:3px;cursor:pointer}
 #forcePowers button svg.uiSym{width:15px;height:15px;pointer-events:none}
@@ -184,6 +190,7 @@ export class HUD {
       <div id="vitals" class="panel">
         <div id="vitalsLabel" style="font-size:11px;opacity:.85">HEALTH</div><div class="bar"><i id="hp" style="background:#5fe07a;width:100%"></i></div>
         <div id="forceLabel" style="font-size:11px;opacity:.85">FORCE</div><div class="bar"><i id="force" style="background:#6fb7ff;width:100%"></i></div>
+        <div id="vaapadWrap"><div id="vaapadLabel"><span id="vaapadTitle">VAAPAD RESONANCE</span><span id="vaapadPct">0%</span></div><div class="bar"><i id="vaapadBar" style="width:0%"></i></div></div>
         <div id="stance" style="font-size:12px"></div>
         <div id="forcePowers"></div>
       </div>
@@ -293,6 +300,23 @@ export class HUD {
         game.player.forcePower = idx;
       }
     });
+
+    // Touch / pointer guard sector tap on For Honor 3-Direction Guard Widget
+    const gw = document.getElementById('guardWidget');
+    if (gw) {
+      const pickGuard = (e: Event) => {
+        const el = (e.target as Element | null)?.closest('[data-guard]') as HTMLElement | null;
+        if (!el) return;
+        const dir = el.dataset.guard as GuardDir | undefined;
+        if (dir === 'top' || dir === 'left' || dir === 'right') {
+          e.preventDefault();
+          e.stopPropagation();
+          game.player.setGuardDir(dir);
+        }
+      };
+      gw.addEventListener('pointerdown', pickGuard);
+      gw.addEventListener('touchstart', pickGuard, { passive: false });
+    }
   }
 
   private renderMap(T: Terrain): HTMLCanvasElement {
@@ -419,7 +443,11 @@ export class HUD {
       rcHudEl.style.display = this.game.started && !this.game.paused && inRc && !this.uiHidden ? 'block' : 'none';
     }
     this.el['hud'].style.display = this.game.started && !inHangarPhase ? 'block' : 'none';
-    if (!this.game.started || inHangarPhase) return;
+    if (!this.game.started || inHangarPhase) {
+      const gwEl = document.getElementById('guardWidget');
+      if (gwEl) gwEl.style.display = 'none';
+      return;
+    }
     if (this.game.input.isMobile && this.uiHidden) {
       this.uiHidden = false;
       this.el['hud'].classList.remove('ui-hidden');
@@ -508,13 +536,23 @@ export class HUD {
         const extra = sk.grind ? ` / ${sk.grind.kind}` : sk.manual !== 'none' ? ` / ${sk.manual === 'manual' ? 'Manual' : 'Nose Manual'}` : '';
         this.set('stance', `${skMode}${extra}`);
         this.show('forcePowers', false);
+        this.show('vaapadWrap', false);
       } else if (mode === 'foot') {
         if (p.saberOn) {
           const st = STANCES[p.stance];
           const lk = p.gripTarget ? ' / GRIP' : p.lockTarget ? ' / LOCK' : '';
-          this.set('stance', `<span style="color:${st.color}">[ ${st.name} ]</span> <span style="opacity:.6">(${inp.usingGamepad ? 'R3' : 'Wheel'})</span>${lk}`, true);
+          this.set('stance', `<span style="color:${st.color}">[ ${st.name} ]</span> <span style="opacity:.6">(${inp.usingGamepad ? 'D-Up' : 'Wheel / 5'})</span>${lk}`, true);
         } else {
           this.set('stance', p.flashIntensity > 0.2 ? '<span style="color:#ffe44d">SPEED FORCE</span>' : '<span style="opacity:.65">BLADE HOLSTERED (T / Right)</span>', true);
+        }
+        const showVaapad = p.saberOn && p.isVaapad;
+        this.show('vaapadWrap', showVaapad);
+        if (showVaapad) {
+          const pct = Math.round(p.vaapadResonance);
+          this.el['vaapadWrap'].classList.toggle('abyss', p.inAbyssEdge);
+          this.set('vaapadTitle', p.inAbyssEdge ? 'ABYSS EDGE (VAAPAD)' : 'VAAPAD RESONANCE');
+          this.set('vaapadPct', `${pct}%`);
+          (this.el['vaapadBar'] as HTMLElement).style.width = `${pct}%`;
         }
         this.el['forcePowers'].style.display = 'flex';
         const fpIcons: Record<string, string> = {
@@ -533,8 +571,10 @@ export class HUD {
       } else {
         this.set('stance', '', true);
         this.show('forcePowers', false);
+        this.show('vaapadWrap', false);
       }
     }
+    this.updateGuardWidget();
 
     // Capital ship 20-second Reactor Meltdown flashing red alert banner (visible while in orbit/hangar)
     const bsAny = game.space?.getBattleStatus() as { activeMeltdown?: { shipName: string; timeLeft: number; inside: boolean } | null } | undefined;
@@ -2138,6 +2178,92 @@ export class HUD {
     g.fillStyle = 'rgba(255,255,255,.8)'; g.font = '10px sans-serif'; g.fillText('N', W / 2 - 3, 11);
   }
 
+  private updateGuardWidget() {
+    const gw = document.getElementById('guardWidget');
+    if (!gw) return;
+    const game = this.game;
+    const p = game.player;
+    const duelTarget = p.mode === 'foot' && !p.dead && p.saberOn ? p.getActiveDuelTarget() : null;
+    const show = !!(
+      duelTarget &&
+      game.started &&
+      !game.paused &&
+      !this.uiHidden &&
+      !game.workbench?.active &&
+      !game.showcaseActive &&
+      !game.assault?.active &&
+      !game.podrace?.active &&
+      !game.coruscantCity?.active &&
+      !game.republicCommando?.active
+    );
+    if (!show || !duelTarget) {
+      if (gw.style.display !== 'none') gw.style.display = 'none';
+      return;
+    }
+
+    if (gw.style.display !== 'block') gw.style.display = 'block';
+    const touchVis = this.touchControls.shouldShow();
+    gw.classList.toggle('touchable', touchVis || !game.input.locked);
+
+    // Project onto locked/dueling target chest, with clean fallback on mobile or offscreen
+    let sx = innerWidth * 0.5;
+    let sy = innerHeight * 0.42;
+    if (!touchVis) {
+      _hudTmp.copy(duelTarget.pos);
+      _hudTmp.y += 1.25;
+      _hudTmp.project(game.camera);
+      if (_hudTmp.z > -1 && _hudTmp.z < 1) {
+        const px = (_hudTmp.x * 0.5 + 0.5) * innerWidth;
+        const py = (-_hudTmp.y * 0.5 + 0.5) * innerHeight;
+        if (px > 72 && px < innerWidth - 72 && py > 72 && py < innerHeight - 96) {
+          sx = px;
+          sy = py;
+        }
+      }
+    } else {
+      sx = innerWidth * 0.5;
+      sy = innerHeight * 0.34;
+    }
+    gw.style.left = `${Math.round(sx)}px`;
+    gw.style.top = `${Math.round(sy)}px`;
+
+    // Mirror enemy's active guard into player-facing screen perspective
+    const rawEnemyGuard = duelTarget.guardDir;
+    const enemyGuardForPlayer: GuardDir | undefined =
+      rawEnemyGuard === 'left' ? 'right' : rawEnemyGuard === 'right' ? 'left' : rawEnemyGuard;
+    const tel = duelTarget.attackTelegraph ?? null;
+
+    const dirs: readonly [GuardDir, string][] = [
+      ['top', 'gwTop'],
+      ['left', 'gwLeft'],
+      ['right', 'gwRight'],
+    ];
+    for (const [dir, id] of dirs) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.classList.toggle('playerActive', p.guardDir === dir);
+      el.classList.toggle('enemyGuard', enemyGuardForPlayer === dir && !tel);
+      const isTel = !!tel && tel.dir === dir;
+      el.classList.toggle('enemyTelegraph', isTel && !tel.parryWindow && !tel.unblockable);
+      el.classList.toggle('parryFlash', isTel && tel.parryWindow && !tel.unblockable);
+      el.classList.toggle('unblockableFlash', isTel && tel.unblockable);
+    }
+
+    const tag = document.getElementById('gwTag');
+    if (tag) {
+      if (tel?.unblockable) {
+        tag.textContent = tel.parryWindow ? 'PARRY UNBLOCKABLE!' : 'UNBLOCKABLE';
+        tag.className = 'gwTag parry';
+      } else if (tel?.parryWindow) {
+        tag.textContent = `PARRY ${tel.dir.toUpperCase()}!`;
+        tag.className = 'gwTag parry';
+      } else {
+        tag.textContent = `GUARD: ${p.guardDir.toUpperCase()}`;
+        tag.className = 'gwTag';
+      }
+    }
+  }
+
   private drawBig() {
     const g = this.big.getContext('2d')!, W = this.big.width;
     g.drawImage(this.mapImg, 0, 0, W, W);
@@ -2162,7 +2288,7 @@ export class HUD {
 
 const HELP_HTML = `<h3 style="margin:0 0 8px;letter-spacing:.06em;text-transform:uppercase">Escape Order 42 - Controls (Keyboard+Mouse, DualShock/Xbox &amp; Mobile Touch)</h3>
 <table>
-<tr><td>Lightsaber &amp; Fallen Order Combat</td><td><b>KB/Mouse:</b> <b>LMB = Attack</b> (3-hit directional combo + magnetic leap) | <b>RMB = Block / Perfect Parry + Zoom</b> (shatters enemy Posture bar for Guard Break criticals) | <b>Mouse Wheel = Stance</b> (Fast / Medium / Strong / <b>Dual-Blade Staff</b>) | <b>C tap = Quick Evade, double-tap = Roll</b> | Space twice = Force Double Jump | Tab lock-on<br><b>Combos:</b> <b>Jump + Attack = Air Plunge Slam</b> | <b>Saber + Push = Saber Repulse</b> | <b>Force + Attack = Dash Strike</b> | <b>Force Grab + Attack = Pull Strike</b> | <b>Lightning + Attack = Storm Cyclone</b><br><b>DualShock/Pad:</b> <b>Square = Attack</b> | <b>L2 = Block / Parry</b> | <b>R3 = Stance</b> | Circle tap Evade / double-tap Roll | Cross twice = Double Jump</td></tr>
+<tr><td>Lightsaber &amp; 3-Direction Combat</td><td><b>KB/Mouse:</b> <b>Tab</b> Lock-On | <b>Mouse Nudge / I-J-L / Arrows</b> Switch Guard (Top / Left / Right) | <b>LMB tap</b> Light Attack | <b>Shift + LMB or Hold LMB</b> Heavy Attack (3rd chained Heavy is Unblockable Orange!) | <b>RMB</b> Directional Block &amp; Timed Parry (matching sector within 0.24s) | <b>Middle Click / G</b> Guard Break Shove | <b>Wheel / 5</b> Stances (Fast / Medium / Strong / Staff / <b>Vaapad Form VII</b>) | <b>C</b> Evade / Roll | <b>F</b> Workbench &amp; Holocron<br><b>DualShock/Pad:</b> <b>R3</b> Lock-On | <b>RS Flick</b> Guard Direction | <b>Square</b> Light | <b>Triangle / R1</b> Heavy | <b>L2</b> Block / Timed Parry | <b>Circle (standing)</b> Guard Break Shove | <b>D-Pad Up</b> Stance</td></tr>
 <tr><td>Force Powers &amp; Flash Speed</td><td><b>KB/Mouse:</b> <b>Q / E = Select Force Power</b> (<b>Flash Speed, Force Push, Force Grab, Saber Throw, Force Lightning</b>) | <b>F (or V) = Activate Force Power</b> (hold for Flash Speed / Force Grab drag-and-drop / Lightning; tap for Push / Boomerang Saber Throw) | <b>Ctrl + LMB = Flash Lightning Dash (1-hit KO)</b><br><b>DualShock/Pad:</b> <b>L1 / R1 (LB / RB) = Select Force Power</b> | <b>R2 (RT) = Activate Force Power</b></td></tr>
 <tr><td>Space Hangars &amp; Capital Ships</td><td>Fly straight UP into Meridian Orbit (or launch from Debug menu): <b>2 Imperial Star Destroyers + 2 Alliance Cruisers + Escort Frigates.</b> Fly into any illuminated <b>Hangar Bay</b> and press <b>F / Triangle (Y)</b> to land, board parked faction fighters (TIE Interceptor/Bomber or X-Wing/A-Wing/ARC-170), slash through the <b>Blast Door</b>, destroy the <b>Reactor Core</b>, and <b>evacuate within 20 seconds</b> before self-destruct detonation.</td></tr>
 <tr><td>Order 66 Campaign</td><td>5-act story mission with <b>auto-saving checkpoints</b>: Burning Jedi Temple, Rainy Cyberpunk City (Speeder Bike), Bioluminescent Alien Jungle (ARC-170), Orbital Space Battle, Abandoned Ice Moon Temple and Holocron.</td></tr>

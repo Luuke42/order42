@@ -267,7 +267,7 @@ export class Input implements InputLike {
       if (!this.canvas.classList.contains('activeScene')) return false;
       if (t === this.canvas) return true;
       if (t instanceof Element) {
-        return !t.closest('.overlay, #loadingScreen, #bfLoader, button, a, input, select, #bigmap');
+        return !t.closest('.overlay, #loadingScreen, #bfLoader, #workbenchOverlay, #dialogueOverlay, #guardWidget, button, a, input, select, #bigmap');
       }
       return false;
     };

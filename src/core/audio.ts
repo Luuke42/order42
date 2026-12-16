@@ -290,10 +290,11 @@ export class Audio {
   private engineFilter!: BiquadFilterNode;
   private engineNoiseGain!: GainNode;
 
-  // Lightsaber plasma hum
+  // Lightsaber plasma hum (movie-authentic 95.5 Hz + 98.8 Hz phasing pair + 440 Hz harmonic shimmer)
   private humOsc!: OscillatorNode;
   private humOsc2!: OscillatorNode;
   private humOsc3!: OscillatorNode;
+  private humShimmerGain!: GainNode;
   private humDrive!: GainNode;
   private humBodyFilter!: BiquadFilterNode;
   private humFilter!: BiquadFilterNode;
@@ -561,26 +562,26 @@ export class Audio {
     this.engineGain.connect(this.bus);
     this.engineOsc1.start(); this.engineOsc2.start(); this.engineOsc3.start(); this.engineSub.start(); engNoise.start();
 
-    // ---- Iconic Lightsaber Hum (56 Hz + 58.2 Hz detuned dual core -> WaveShaper -> dynamic resonant bandpass 140..480 Hz) ----
-    this.humDrive = c.createGain(); this.humDrive.gain.value = 0.85;
-    const humShaper = c.createWaveShaper(); humShaper.curve = this.plasmaCurve; humShaper.oversample = '2x';
+    // ---- Movie-Authentic Lightsaber Hum (95.5 Hz sawtooth + 98.8 Hz triangle phasing pair -> warm saturation + 440 Hz harmonic shimmer) ----
+    this.humDrive = c.createGain(); this.humDrive.gain.value = 0.88;
+    const humShaper = c.createWaveShaper(); humShaper.curve = this.warmCurve; humShaper.oversample = '2x';
 
-    this.humOsc = c.createOscillator(); this.humOsc.type = 'sawtooth'; this.humOsc.frequency.value = 56;
-    this.humOsc2 = c.createOscillator(); this.humOsc2.type = 'triangle'; this.humOsc2.frequency.value = 58.2;
-    this.humOsc3 = c.createOscillator(); this.humOsc3.type = 'sawtooth'; this.humOsc3.frequency.value = 112.4;
-    const hg1 = c.createGain(); hg1.gain.value = 0.52;
-    const hg2 = c.createGain(); hg2.gain.value = 0.56;
-    const hg3 = c.createGain(); hg3.gain.value = 0.18;
+    this.humOsc = c.createOscillator(); this.humOsc.type = 'sawtooth'; this.humOsc.frequency.value = 95.5;
+    this.humOsc2 = c.createOscillator(); this.humOsc2.type = 'triangle'; this.humOsc2.frequency.value = 98.8;
+    this.humOsc3 = c.createOscillator(); this.humOsc3.type = 'sine'; this.humOsc3.frequency.value = 440;
+    const hg1 = c.createGain(); hg1.gain.value = 0.56;
+    const hg2 = c.createGain(); hg2.gain.value = 0.62;
+    this.humShimmerGain = c.createGain(); this.humShimmerGain.gain.value = 0.08;
     this.humOsc.connect(hg1); hg1.connect(this.humDrive);
     this.humOsc2.connect(hg2); hg2.connect(this.humDrive);
-    this.humOsc3.connect(hg3); hg3.connect(this.humDrive);
+    this.humOsc3.connect(this.humShimmerGain); this.humShimmerGain.connect(this.humDrive);
     this.humDrive.connect(humShaper);
 
-    // Parallel low-end magnetic weight + dynamic Doppler resonant bandpass (140..480 Hz)
-    this.humBodyFilter = c.createBiquadFilter(); this.humBodyFilter.type = 'lowpass'; this.humBodyFilter.frequency.value = 195; this.humBodyFilter.Q.value = 1.2;
-    const bodyMix = c.createGain(); bodyMix.gain.value = 0.65;
-    this.humFilter = c.createBiquadFilter(); this.humFilter.type = 'bandpass'; this.humFilter.frequency.value = 140; this.humFilter.Q.value = 3.1;
-    const bandMix = c.createGain(); bandMix.gain.value = 0.92;
+    // Parallel low-end magnetic core + dynamic Doppler resonant bandpass (165..560 Hz)
+    this.humBodyFilter = c.createBiquadFilter(); this.humBodyFilter.type = 'lowpass'; this.humBodyFilter.frequency.value = 235; this.humBodyFilter.Q.value = 1.3;
+    const bodyMix = c.createGain(); bodyMix.gain.value = 0.72;
+    this.humFilter = c.createBiquadFilter(); this.humFilter.type = 'bandpass'; this.humFilter.frequency.value = 180; this.humFilter.Q.value = 3.2;
+    const bandMix = c.createGain(); bandMix.gain.value = 0.94;
 
     this.humGain = c.createGain(); this.humGain.gain.value = 0;
     humShaper.connect(this.humBodyFilter); this.humBodyFilter.connect(bodyMix); bodyMix.connect(this.humGain);
@@ -588,8 +589,8 @@ export class Audio {
 
     // Subtle ionized corona buzz that intensifies with blade tip speed
     const fizzSrc = c.createBufferSource(); fizzSrc.buffer = this.crackleBuf; fizzSrc.loop = true;
-    this.humFizzFilter = c.createBiquadFilter(); this.humFizzFilter.type = 'bandpass'; this.humFizzFilter.frequency.value = 920; this.humFizzFilter.Q.value = 2.2;
-    this.humFizzGain = c.createGain(); this.humFizzGain.gain.value = 0.015;
+    this.humFizzFilter = c.createBiquadFilter(); this.humFizzFilter.type = 'bandpass'; this.humFizzFilter.frequency.value = 1120; this.humFizzFilter.Q.value = 2.4;
+    this.humFizzGain = c.createGain(); this.humFizzGain.gain.value = 0.014;
     fizzSrc.connect(this.humFizzFilter); this.humFizzFilter.connect(this.humFizzGain); this.humFizzGain.connect(this.humGain);
 
     this.humGain.connect(this.bus);
@@ -1963,164 +1964,245 @@ export class Audio {
   }
 
   // =========================================================================
-  // 1. GRITTY, ICONIC LIGHTSABER SOUNDSCAPE
+  // 1. MOVIE-AUTHENTIC STAR WARS LIGHTSABER SOUNDSCAPE
   // =========================================================================
 
-  /** Multi-layered cinematic snap-hiss ignition & magnetic retraction. */
-  ignite(on: boolean) {
-    if (!this.ctx || !this.gate('ignite', 0.03)) return;
+  /** Cinema-authentic lightsaber ignition: punchy low magnetic thump + sharp plasma snap-hiss blooming into active hum. */
+  saberOn(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('saberOn', 0.035)) return;
     const c = this.ctx;
     const t = c.currentTime;
 
-    if (on) {
-      // 1) Sharp emitter plasma crack transient
-      this.noise(this.crackleBuf, 2800, 1400, 1.4, 0.36, 0.038, undefined, 'highpass', 0.001, 0, this.crunchCurve);
-      this.tone('sawtooth', 1480, 165, 0.24, 0.042, undefined, 0.001, 0, this.plasmaCurve);
+    // 1) Punchy low magnetic containment thump (118 -> 44 Hz)
+    this.tone('sine', 118, 44, 0.36, 0.14, at, 0.002);
+    this.tone('triangle', 165, 58, 0.22, 0.11, at, 0.002, 0, this.warmCurve);
 
-      // 2) High-pressure white-noise hiss burst through resonant upward-then-settling sweep filter
-      const hiss = c.createBufferSource(); hiss.buffer = this.whiteBuf; hiss.loop = true;
-      const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 3.2;
-      bp.frequency.setValueAtTime(520, t);
-      bp.frequency.exponentialRampToValueAtTime(3400, t + 0.075);
-      bp.frequency.exponentialRampToValueAtTime(1180, t + 0.34);
-      hiss.connect(bp);
-      const { end: hEnd, out: hOut } = this.env(bp, 0.34, 0.004, 0.34, undefined, 0, this.warmCurve);
-      this.bindCleanup(hiss, hOut);
-      hiss.start(t, Math.random()); hiss.stop(hEnd);
+    // 2) Sharp plasma snap-hiss transient (bandpass noise burst sweeping upward then settling)
+    this.noise(this.crackleBuf, 3200, 1450, 1.5, 0.42, 0.042, at, 'highpass', 0.001, 0, this.crunchCurve);
+    const hiss = c.createBufferSource();
+    hiss.buffer = this.whiteBuf;
+    hiss.loop = true;
+    const bp = c.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 3.6;
+    bp.frequency.setValueAtTime(640, t);
+    bp.frequency.exponentialRampToValueAtTime(3850, t + 0.068);
+    bp.frequency.exponentialRampToValueAtTime(1260, t + 0.38);
+    hiss.connect(bp);
+    const { end: hEnd, out: hOut } = this.env(bp, 0.38, 0.003, 0.38, at, 0, this.warmCurve);
+    this.bindCleanup(hiss, hOut);
+    hiss.start(t, Math.random());
+    hiss.stop(hEnd);
 
-      // Airy high-pressure plasma sizzle sheen
-      this.noise(this.whiteBuf, 3200, 1800, 0.9, 0.16, 0.26, undefined, 'highpass', 0.005);
+    // Crisp airy plasma bloom sheen
+    this.noise(this.whiteBuf, 3600, 1900, 1.1, 0.18, 0.28, at, 'highpass', 0.004);
 
-      // 3) Deep rising detuned dual-sawtooth power core settling into 56/58.2 Hz plasma thrum
-      for (const [fStart, fPeak, fSettle] of [[38, 126, 56], [40.2, 131.5, 58.2]] as const) {
-        const osc = c.createOscillator(); osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(fStart, t);
-        osc.frequency.exponentialRampToValueAtTime(fPeak, t + 0.14);
-        osc.frequency.exponentialRampToValueAtTime(fSettle, t + 0.38);
-        const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 2.4;
-        lp.frequency.setValueAtTime(150, t);
-        lp.frequency.exponentialRampToValueAtTime(720, t + 0.13);
-        lp.frequency.exponentialRampToValueAtTime(250, t + 0.38);
-        osc.connect(lp);
-        const { end, out } = this.env(lp, 0.21, 0.012, 0.37, undefined, 0, this.plasmaCurve);
-        this.bindCleanup(osc, out);
-        osc.start(t); osc.stop(end);
-      }
-      this.tone('sine', 42, 74, 0.24, 0.26, undefined, 0.008);
-    } else {
-      // Magnetic containment switch click
-      this.tone('triangle', 740, 135, 0.15, 0.032, undefined, 0.001);
-      // Reverse vacuum hiss sweep
-      this.noise(this.whiteBuf, 2500, 260, 2.8, 0.26, 0.28, undefined, 'bandpass', 0.005, 0, this.warmCurve);
-      this.noise(this.pinkBuf, 1200, 180, 1.2, 0.2, 0.25, undefined, 'lowpass', 0.006);
-      // Falling detuned dual-sawtooth power core
-      this.tone('sawtooth', 114, 32, 0.19, 0.29, undefined, 0.008, 0, this.plasmaCurve);
-      this.tone('sawtooth', 118.6, 33.4, 0.18, 0.29, undefined, 0.008, 0, this.plasmaCurve);
+    // 3) Dual detuned oscillator core blooming cleanly into 95.5 Hz / 98.8 Hz + 440 Hz harmonic shimmer
+    for (const [fStart, fPeak, fSettle, oscType] of [
+      [54, 152, 95.5, 'sawtooth'],
+      [57, 158, 98.8, 'triangle'],
+    ] as const) {
+      const osc = c.createOscillator();
+      osc.type = oscType;
+      osc.frequency.setValueAtTime(fStart, t);
+      osc.frequency.exponentialRampToValueAtTime(fPeak, t + 0.12);
+      osc.frequency.exponentialRampToValueAtTime(fSettle, t + 0.42);
+      const lp = c.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.Q.value = 2.6;
+      lp.frequency.setValueAtTime(180, t);
+      lp.frequency.exponentialRampToValueAtTime(860, t + 0.12);
+      lp.frequency.exponentialRampToValueAtTime(280, t + 0.42);
+      osc.connect(lp);
+      const { end, out } = this.env(lp, 0.24, 0.01, 0.42, at, 0, this.warmCurve);
+      this.bindCleanup(osc, out);
+      osc.start(t);
+      osc.stop(end);
     }
+    this.tone('sine', 260, 440, 0.085, 0.32, at, 0.018);
   }
 
-  /** Continuous dual-oscillator (56 + 58.2 Hz) soft-saturated Doppler plasma thrum. */
+  /** Cinema-authentic lightsaber retraction: pitch-dropping magnetic power-down whine (~220 -> 42 Hz) + capacitor snap. */
+  saberOff(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('saberOff', 0.035)) return;
+    // 1) Crisp pitch-dropping magnetic power-down whine (~220 Hz -> 42 Hz)
+    this.tone('sawtooth', 222, 42, 0.22, 0.30, at, 0.004, 0, this.warmCurve);
+    this.tone('triangle', 228, 44, 0.20, 0.30, at, 0.004, 0, this.warmCurve);
+    this.tone('sine', 440, 128, 0.09, 0.24, at, 0.004);
+    // 2) Reverse plasma vacuum draw hiss
+    this.noise(this.whiteBuf, 2600, 240, 2.9, 0.24, 0.27, at, 'bandpass', 0.005, 0, this.warmCurve);
+    this.noise(this.pinkBuf, 1100, 160, 1.3, 0.18, 0.25, at, 'lowpass', 0.006);
+    // 3) Soft hilt capacitor snap at the end of collapse
+    this.tone('triangle', 840, 180, 0.14, 0.032, at, 0.001, 0.24);
+    this.noise(this.crackleBuf, 2200, 900, 1.6, 0.14, 0.025, at, 'bandpass', 0.001, 0.24);
+  }
+
+  /** Backward-compatible helper delegating to cinema-authentic `saberOn` / `saberOff`. */
+  ignite(on: boolean, at?: THREE.Vector3) {
+    if (on) this.saberOn(at);
+    else this.saberOff(at);
+  }
+
+  /** Continuous movie-authentic hum: 95.5 Hz sawtooth + 98.8 Hz triangle phasing pair + 440 Hz harmonic shimmer. */
   hum(ext: number, tipSpeed = 0) {
     if (!this.ctx || !this.humGain) return;
     const t = this.ctx.currentTime;
     const lvl = Math.max(0, Math.min(1.2, ext));
-    const spd = Math.max(0, Math.min(1, tipSpeed / 20));
-    const doppler = 1 + spd * 0.26;
-    const detuneSpread = 2.2 + spd * 2.8; // widens grit beat under fast swings
+    const spd = Math.max(0, Math.min(1, tipSpeed / 19));
+    const doppler = 1 + spd * 0.24;
+    const beatSpread = 3.3 + spd * 3.4;
 
-    this.humOsc.frequency.setTargetAtTime(56 * doppler, t, 0.038);
-    this.humOsc2.frequency.setTargetAtTime((56 + detuneSpread) * doppler, t, 0.038);
-    this.humOsc3.frequency.setTargetAtTime(112.4 * doppler, t, 0.04);
+    this.humOsc.frequency.setTargetAtTime(95.5 * doppler, t, 0.036);
+    this.humOsc2.frequency.setTargetAtTime((95.5 + beatSpread) * doppler, t, 0.036);
+    this.humOsc3.frequency.setTargetAtTime(440 * (1 + spd * 0.16), t, 0.042);
+    if (this.humShimmerGain) {
+      this.humShimmerGain.gain.setTargetAtTime(0.065 + spd * 0.095, t, 0.045);
+    }
 
-    // Push harder into soft-saturation WaveShaper + sweep resonant bandpass 140..480 Hz
-    this.humDrive.gain.setTargetAtTime(0.82 + spd * 0.72, t, 0.04);
-    this.humBodyFilter.frequency.setTargetAtTime(185 + spd * 125, t, 0.045);
-    this.humFilter.frequency.setTargetAtTime(140 + spd * 340, t, 0.04);
-    this.humFilter.Q.setTargetAtTime(2.8 + spd * 2.0, t, 0.05);
-    this.humFizzFilter.frequency.setTargetAtTime(860 + spd * 1150, t, 0.05);
-    this.humFizzGain.gain.setTargetAtTime(0.012 + spd * 0.055, t, 0.05);
+    // Warm saturation drive + dynamic Doppler resonant bandpass
+    this.humDrive.gain.setTargetAtTime(0.86 + spd * 0.68, t, 0.04);
+    this.humBodyFilter.frequency.setTargetAtTime(220 + spd * 165, t, 0.045);
+    this.humFilter.frequency.setTargetAtTime(175 + spd * 390, t, 0.04);
+    this.humFilter.Q.setTargetAtTime(3.0 + spd * 2.1, t, 0.05);
+    this.humFizzFilter.frequency.setTargetAtTime(1040 + spd * 1280, t, 0.05);
+    this.humFizzGain.gain.setTargetAtTime(0.012 + spd * 0.052, t, 0.05);
 
-    this.humGain.gain.setTargetAtTime(lvl * (0.068 + spd * 0.062), t, 0.05);
+    this.humGain.gain.setTargetAtTime(lvl * (0.064 + spd * 0.064), t, 0.048);
   }
 
   /**
-   * Rich dual-layer resonant Doppler whoosh (sweeping bandpass plasma core + gritty low-mid air tear).
-   * Heavier, deeper, and fuller for Strong (~1.42) & Staff/Medium (~1.12+) swings, or explicit low pitch (<0.85).
+   * Movie-authentic Doppler lightsaber swing:
+   * Dual-oscillator frequency sweep + phasing air-ionizing modulation envelope reacting to heavy/light swing speed.
    */
   swing(pitch = 1) {
     if (!this.ctx || !this.gate('swing', 0.035)) return;
     const c = this.ctx;
     const t = c.currentTime;
 
-    // Callers pass ~0.90 for Fast, ~1.12..1.24 for Medium/Staff/Throw, ~1.42..1.54 for Strong
     const heavy = pitch < 0.85
       ? Math.min(1, (0.9 - pitch) * 2.2)
       : Math.max(0, Math.min(1, (pitch - 0.94) / 0.52));
 
-    const dur = 0.20 + heavy * 0.12;
-    const peakT = t + dur * 0.34;
+    const dur = 0.21 + heavy * 0.14;
+    const peakT = t + dur * 0.36;
     const endT = t + dur;
-    const baseHz = (86 - heavy * 26) * (pitch < 0.85 ? Math.max(0.65, pitch) : 1);
+    const baseHz = (106 - heavy * 28) * (pitch < 0.85 ? Math.max(0.68, pitch) : 1);
 
-    // Layer 1: Detuned dual-oscillator Doppler plasma core through WaveShaper + rise-peak-fall resonant bandpass
+    // Layer 1: Doppler phasing core (detuned saw + tri + subtle AM phasing LFO for cinema air-slice flutter)
     const o1 = c.createOscillator(); o1.type = 'sawtooth';
     const o2 = c.createOscillator(); o2.type = 'triangle';
-    o1.frequency.setValueAtTime(baseHz * 0.84, t);
-    o1.frequency.exponentialRampToValueAtTime(baseHz * (1.58 - heavy * 0.14), peakT);
-    o1.frequency.exponentialRampToValueAtTime(baseHz * 0.68, endT);
+    o1.frequency.setValueAtTime(baseHz * 0.86, t);
+    o1.frequency.exponentialRampToValueAtTime(baseHz * (1.64 - heavy * 0.12), peakT);
+    o1.frequency.exponentialRampToValueAtTime(baseHz * 0.66, endT);
 
-    o2.frequency.setValueAtTime(baseHz * 0.88 + 2.6, t);
-    o2.frequency.exponentialRampToValueAtTime(baseHz * (1.64 - heavy * 0.14) + 4.2, peakT);
-    o2.frequency.exponentialRampToValueAtTime(baseHz * 0.71 + 2.1, endT);
+    o2.frequency.setValueAtTime(baseHz * 0.90 + 3.4, t);
+    o2.frequency.exponentialRampToValueAtTime(baseHz * (1.70 - heavy * 0.12) + 5.2, peakT);
+    o2.frequency.exponentialRampToValueAtTime(baseHz * 0.70 + 2.8, endT);
 
     const coreFilter = c.createBiquadFilter();
     coreFilter.type = 'bandpass';
-    coreFilter.Q.value = 2.6 + heavy * 0.9;
-    const bpBase = 185 - heavy * 48;
+    coreFilter.Q.value = 2.9 + heavy * 1.1;
+    const bpBase = 215 - heavy * 52;
     coreFilter.frequency.setValueAtTime(bpBase, t);
-    coreFilter.frequency.exponentialRampToValueAtTime(bpBase * 2.85, peakT);
-    coreFilter.frequency.exponentialRampToValueAtTime(Math.max(70, bpBase * 0.78), endT);
+    coreFilter.frequency.exponentialRampToValueAtTime(bpBase * 3.1, peakT);
+    coreFilter.frequency.exponentialRampToValueAtTime(Math.max(85, bpBase * 0.72), endT);
 
-    const g2 = c.createGain(); g2.gain.value = 0.75;
+    // Phasing air-ionizing modulation envelope
+    const phaseLfo = c.createOscillator();
+    phaseLfo.type = 'sine';
+    phaseLfo.frequency.setValueAtTime(16 + heavy * 8, t);
+    const phaseDepth = c.createGain();
+    phaseDepth.gain.value = 95 + heavy * 65;
+    phaseLfo.connect(phaseDepth);
+    phaseDepth.connect(coreFilter.frequency);
+
+    const g2 = c.createGain(); g2.gain.value = 0.8;
     o1.connect(coreFilter);
     o2.connect(g2); g2.connect(coreFilter);
 
-    const { end: cEnd, out: cOut } = this.env(coreFilter, 0.21 + heavy * 0.09, dur * 0.26, dur * 0.74, undefined, 0, this.plasmaCurve);
+    const { end: cEnd, out: cOut } = this.env(coreFilter, 0.23 + heavy * 0.09, dur * 0.24, dur * 0.76, undefined, 0, this.warmCurve);
     this.bindCleanup(o1, cOut);
-    o1.start(t); o2.start(t);
-    o1.stop(cEnd); o2.stop(cEnd);
+    o1.start(t); o2.start(t); phaseLfo.start(t);
+    o1.stop(cEnd); o2.stop(cEnd); phaseLfo.stop(cEnd);
 
-    // Layer 2: Gritty low-mid ionized air tear (sweeping brown + pink noise)
+    // Layer 2: Ionized air-tear noise sweep
     const air = c.createBufferSource(); air.buffer = heavy > 0.35 ? this.brownBuf : this.pinkBuf; air.loop = true;
-    const airBp = c.createBiquadFilter(); airBp.type = 'bandpass'; airBp.Q.value = 1.9 + heavy * 0.6;
-    const airLow = 250 - heavy * 95;
+    const airBp = c.createBiquadFilter(); airBp.type = 'bandpass'; airBp.Q.value = 2.1 + heavy * 0.6;
+    const airLow = 280 - heavy * 95;
     airBp.frequency.setValueAtTime(airLow, t);
-    airBp.frequency.exponentialRampToValueAtTime(airLow * 2.7, peakT);
-    airBp.frequency.exponentialRampToValueAtTime(Math.max(85, airLow * 0.72), endT);
+    airBp.frequency.exponentialRampToValueAtTime(airLow * 2.9, peakT);
+    airBp.frequency.exponentialRampToValueAtTime(Math.max(95, airLow * 0.7), endT);
     air.connect(airBp);
-    const { end: aEnd, out: aOut } = this.env(airBp, 0.22 + heavy * 0.12, dur * 0.24, dur * 0.76, undefined, 0, this.warmCurve);
+    const { end: aEnd, out: aOut } = this.env(airBp, 0.22 + heavy * 0.12, dur * 0.22, dur * 0.78, undefined, 0, this.warmCurve);
     this.bindCleanup(air, aOut);
     air.start(t, Math.random()); air.stop(aEnd);
 
-    // Extra deep chest sub-whoosh weight for Strong & Dual-Blade Staff cleaves
+    // Layer 3: Subtle 440 Hz harmonic blade shimmer & heavy sub-whoosh chest body
+    this.tone('sine', 420 - heavy * 70, 560 - heavy * 80, 0.055, dur * 0.65, undefined, dur * 0.14);
     if (heavy > 0.25) {
-      this.tone('sine', 78 - heavy * 18, 36, 0.14 + heavy * 0.12, dur * 0.92, undefined, dur * 0.2);
+      this.tone('sine', 88 - heavy * 18, 38, 0.16 + heavy * 0.12, dur * 0.92, undefined, dur * 0.18);
     }
   }
 
-  /** Explosive gritty saber-on-saber plasma lock! */
+  /** Blistering saber-on-saber plasma discharge crackle & high-voltage sizzle decay! */
   clash(at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('clash', 0.025)) return;
-    // 1) Sub-bass physical shock punch (90 -> 34 Hz)
-    this.tone('sine', 90, 34, 0.44, 0.22, at, 0.002);
-    this.tone('triangle', 115, 42, 0.26, 0.18, at, 0.002, 0, this.plasmaCurve);
-    // 2) Snappy white-hot transient crackle
-    this.noise(this.whiteBuf, 2100, 1400, 1.1, 0.42, 0.038, at, 'highpass', 0.001, 0, this.crunchCurve);
-    // 3) Harsh distorted electric sizzle noise
-    this.noise(this.crackleBuf, 3100, 1050, 3.1, 0.44, 0.26, at, 'bandpass', 0.003, 0, this.crunchCurve);
-    // 4) High metallic superconducting plasma ring (inharmonic pair)
-    this.tone('sawtooth', 1540, 440, 0.18, 0.21, at, 0.002, 0, this.plasmaCurve);
-    this.tone('triangle', 2240, 660, 0.15, 0.19, at, 0.002);
+    // 1) Sub-bass plasma shock punch
+    this.tone('sine', 102, 36, 0.46, 0.22, at, 0.002);
+    this.tone('triangle', 142, 46, 0.28, 0.19, at, 0.002, 0, this.plasmaCurve);
+    // 2) Blistering white-hot initial plasma discharge crack
+    this.noise(this.whiteBuf, 2600, 1500, 1.2, 0.46, 0.044, at, 'highpass', 0.001, 0, this.crunchCurve);
+    // 3) High-voltage sizzle & spitting arc decay (dual-band crackle)
+    this.noise(this.crackleBuf, 3600, 1180, 3.2, 0.48, 0.34, at, 'bandpass', 0.002, 0, this.crunchCurve);
+    this.noise(this.crackleBuf, 5200, 2100, 2.4, 0.26, 0.28, at, 'highpass', 0.004, 0.012, this.plasmaCurve);
+    // 4) Superconducting metallic lock ring (inharmonic resonant pair)
+    this.tone('sawtooth', 1680, 480, 0.20, 0.24, at, 0.002, 0, this.plasmaCurve);
+    this.tone('triangle', 2480, 740, 0.16, 0.22, at, 0.002);
+  }
+
+  /** Heavy metallic Timed Parry chime + shattering plasma spark ring (For Honor / Fallen Order). */
+  parryChime(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('parryChime', 0.04)) return;
+    // Deep kinetic impact + bright ringing beskar/plasma bell harmonics
+    this.tone('sine', 140, 44, 0.42, 0.24, at, 0.001);
+    this.tone('triangle', 1240, 1180, 0.24, 0.42, at, 0.001);
+    this.tone('sine', 1865, 1810, 0.22, 0.46, at, 0.002);
+    this.tone('sine', 2790, 2720, 0.14, 0.36, at, 0.002);
+    this.noise(this.crackleBuf, 4200, 1600, 2.6, 0.38, 0.22, at, 'bandpass', 0.001, 0, this.crunchCurve);
+  }
+
+  /** Punchy pommel/shoulder Guard Break Shove impact. */
+  guardBreakShove(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('guardBreakShove', 0.05)) return;
+    this.tone('sine', 135, 38, 0.48, 0.20, at, 0.002);
+    this.tone('triangle', 240, 72, 0.26, 0.14, at, 0.002, 0, this.warmCurve);
+    this.noise(this.brownBuf, 520, 140, 1.2, 0.36, 0.16, at, 'lowpass', 0.002);
+    this.noise(this.whiteBuf, 1800, 620, 1.8, 0.22, 0.06, at, 'bandpass', 0.001);
+  }
+
+  /** Story dialogue harmonic chime for Light / Dark / Passive choices. */
+  dialogueChime(kind: 'light' | 'dark' | 'passive' | 'open') {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const target = this.voiceBus ?? this.bus;
+    const notes =
+      kind === 'light' ? [523.25, 659.25, 783.99]
+      : kind === 'dark' ? [220.0, 207.65, 146.83]
+      : kind === 'passive' ? [392.0, 440.0]
+      : [440.0, 587.33];
+    for (let i = 0; i < notes.length; i++) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = kind === 'dark' ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(notes[i], t + i * 0.09);
+      g.gain.setValueAtTime(0.0005, t + i * 0.09);
+      g.gain.linearRampToValueAtTime(kind === 'dark' ? 0.065 : 0.08, t + i * 0.09 + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + i * 0.09 + 0.34);
+      osc.connect(g);
+      g.connect(target);
+      osc.start(t + i * 0.09);
+      osc.stop(t + i * 0.09 + 0.36);
+    }
   }
 
   /** Visceral plasma-on-target impact punch + cauterize sizzle! */
@@ -2556,40 +2638,41 @@ export class Audio {
     this.protonTorpedo(at);
   }
 
-  /** Iconic saber ricochet whine (1600 -> 520 Hz resonant ping + plasma spark sizzle). */
+  /** Iconic movie blaster deflection: blistering plasma discharge + sharp ricochet zing transient. */
   deflect(pos?: THREE.Vector3) {
     if (!this.ctx || !this.gate('deflect', 0.02)) return;
     const c = this.ctx;
     const t = c.currentTime;
 
-    // Ricochet tracer whine: ultra-quick 12ms upward zip into 1600 -> 520 Hz resonant ping
+    // 1) Iconic ricochet zing transient: rapid upward snap into resonant descending laser-whine
     const o1 = c.createOscillator(); o1.type = 'sawtooth';
     const o2 = c.createOscillator(); o2.type = 'triangle';
-    o1.frequency.setValueAtTime(1180, t);
-    o1.frequency.exponentialRampToValueAtTime(1640, t + 0.012);
-    o1.frequency.exponentialRampToValueAtTime(520, t + 0.19);
+    o1.frequency.setValueAtTime(1280, t);
+    o1.frequency.exponentialRampToValueAtTime(2150, t + 0.011);
+    o1.frequency.exponentialRampToValueAtTime(480, t + 0.21);
 
-    o2.frequency.setValueAtTime(1600, t);
-    o2.frequency.exponentialRampToValueAtTime(2180, t + 0.012);
-    o2.frequency.exponentialRampToValueAtTime(690, t + 0.18);
+    o2.frequency.setValueAtTime(1780, t);
+    o2.frequency.exponentialRampToValueAtTime(2860, t + 0.011);
+    o2.frequency.exponentialRampToValueAtTime(640, t + 0.20);
 
     const res = c.createBiquadFilter();
     res.type = 'peaking';
-    res.frequency.value = 1240;
-    res.Q.value = 4.2;
-    res.gain.value = 6;
+    res.frequency.value = 1480;
+    res.Q.value = 4.6;
+    res.gain.value = 7.2;
 
-    const g2 = c.createGain(); g2.gain.value = 0.55;
+    const g2 = c.createGain(); g2.gain.value = 0.6;
     o1.connect(res);
     o2.connect(g2); g2.connect(res);
-    const { end, out } = this.env(res, 0.24, 0.0015, 0.19, pos, 0, this.plasmaCurve);
+    const { end, out } = this.env(res, 0.27, 0.0012, 0.21, pos, 0, this.plasmaCurve);
     this.bindCleanup(o1, out);
     o1.start(t); o2.start(t);
     o1.stop(end); o2.stop(end);
 
-    // Plasma spark sizzle + blade deflection thump
-    this.noise(this.crackleBuf, 2900, 1250, 2.6, 0.3, 0.12, pos, 'bandpass', 0.001, 0, this.crunchCurve);
-    this.tone('sine', 280, 88, 0.2, 0.065, pos, 0.001);
+    // 2) Crisp high-voltage plasma crackle + sizzle decay + magnetic punch
+    this.noise(this.crackleBuf, 3400, 1280, 2.8, 0.36, 0.16, pos, 'bandpass', 0.001, 0, this.crunchCurve);
+    this.noise(this.whiteBuf, 4200, 1800, 1.4, 0.24, 0.032, pos, 'highpass', 0.001, 0, this.crunchCurve);
+    this.tone('sine', 290, 82, 0.22, 0.072, pos, 0.001);
   }
 
   /**
