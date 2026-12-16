@@ -6,6 +6,14 @@ import type { Team } from '../fx/bolts';
 import { clamp, damp, lerp, smoothstep } from '../core/math';
 import { WATER_LEVEL } from '../world/terrain';
 import {
+  TYTHON_SPHERE_CENTER,
+  quatFromUpForward,
+  resolveDominantSphericalBody,
+  surfaceBasis,
+  walkablePos,
+  type SphericalBody,
+} from '../missions/tythonSphere';
+import {
   buildAWingMesh,
   buildTieBomberMesh,
   buildTieInterceptorMesh,
@@ -1033,6 +1041,38 @@ export class Ship {
     this.sync();
   }
 
+  /** Relocate this ship cleanly landed on a 3D spherical body (Tython or Moon Ashla) along unit `dir` & tangent `yaw`. */
+  placeLandedOnSphere(body: SphericalBody, dir: THREE.Vector3, yaw: number) {
+    this.occupied = false;
+    this.state = 'landed'; this.speed = 0; this.throttle = 0.4;
+    this.hull = this.spec.maxHull; this.shields = this.spec.maxShields; this.heat = 0; this.overheated = false; this.sinceLastShotT = 99; this.boost = 100;
+    this.boosting = false; this.boostVis = 0; this.thrustVis = 0; this.throttleInput = 0; this.muzzleFlashT.fill(0);
+    this.resetAbilities();
+    this.engagedTarget = null;
+    this.engagedFireHoldT = 0;
+    this.engagedSwitchCand = null;
+    this.engagedSwitchDwellT = 0;
+    this.tailCD = 0.45; this.tailBurstLeft = 0; this.tailFollowLevel = 0; this.tailFlashT.fill(0);
+    this.damagedEngineIdx = -1; this.dmgSmokeAcc = 0; this.dmgSparkAcc = 0; this.damageFireSprite.visible = false;
+    this.sfoilTarget = 0; this.sfoilOpen = 0;
+    this.rollSmoothed = 0;
+    this.applyFoils();
+    const sUp = _v.copy(dir).normalize();
+    walkablePos(body, sUp, this.gearHeight, this.pos);
+    const east = new THREE.Vector3();
+    const north = new THREE.Vector3();
+    surfaceBasis(sUp, east, north);
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    _v2.set(
+      -north.x * cy + east.x * sy,
+      -north.y * cy + east.y * sy,
+      -north.z * cy + east.z * sy,
+    ).normalize();
+    quatFromUpForward(sUp, _v2, this.q);
+    this.group.visible = true;
+    this.sync();
+  }
+
   /** Place this ship directly in flight (e.g. launching into the Orbital Space Battle). */
   placeFlying(x: number, y: number, z: number, yaw: number, speed = 72) {
     this.state = 'flying';
@@ -1088,7 +1128,13 @@ export class Ship {
 
   get forward() { return _v.set(0, 0, 1).applyQuaternion(this.q).clone(); }
   get up() { return _v.set(0, 1, 0).applyQuaternion(this.q).clone(); }
-  get altitude() { return this.pos.y - this.game.phys.floorAt(this.pos.x, this.pos.z, this.pos.y + 4); }
+  get altitude() {
+    if (this.game.isInSphericalMode()) {
+      const dom = resolveDominantSphericalBody(this.pos, this.game.activeSphericalBodies);
+      return dom ? Math.max(0, dom.alt) : 0;
+    }
+    return this.pos.y - this.game.phys.floorAt(this.pos.x, this.pos.z, this.pos.y + 4);
+  }
 
   private resetAbilities() {
     this.slot1CD = 0;
@@ -1572,6 +1618,18 @@ export class Ship {
       return false;
     }
     if (this.state !== 'flying') return false;
+    if (this.game.isInSphericalMode()) {
+      const dom = resolveDominantSphericalBody(this.pos, this.game.activeSphericalBodies);
+      if (dom && this.speed < 96 && dom.walkableAlt < 68 && (!dom.body.isWaterAt(dom.up) || dom.body.oceanRadius === 0)) {
+        this.state = 'landing';
+        this.stateT = 0;
+        this.boosting = false;
+        this.game.hud.toast(`Landing on ${dom.body.name}...`, '#8ceeff');
+        return true;
+      }
+      this.game.hud.toast('Too fast, over water, or too high to land (slow down, < 65 m above dry ground)', '#ffb060');
+      return false;
+    }
     const hg = this.game.space?.getHangarAt(this.pos);
     const g = this.game.phys.ground(this.pos.x, this.pos.z, this.pos.y + 2, _g);
     const maxSpd = hg ? 96 : 90;
@@ -1725,6 +1783,17 @@ export class Ship {
         this.boosting = false;
         return;
       case 'takeoff': {
+        if (game.isInSphericalMode()) {
+          const dom = resolveDominantSphericalBody(this.pos, game.activeSphericalBodies);
+          const upAxis = dom ? dom.up : UP;
+          this.pos.addScaledVector(upAxis, 12.8 * h);
+          const targetPitch = this.stateT > 1.0 ? -0.18 : 0;
+          this.levelOutToUp(upAxis, h, 3.8, targetPitch);
+          if (this.stateT > 0.9 && this.foilPivots.length > 0) this.sfoilTarget = 1;
+          if (this.stateT > 2.4) { this.state = 'flying'; this.speed = 50; this.throttle = 0.42; }
+          this.sync();
+          return;
+        }
         const hg = game.space?.getHangarAt(this.pos);
         if (hg) {
           // Smooth low-hover hangar bay launch so ships glide cleanly out the hangar mouth instead of hitting the ceiling!
@@ -1749,6 +1818,23 @@ export class Ship {
         this.sfoilTarget = 0;
         this.speed = damp(this.speed, 0, 2, h);
         this.pos.addScaledVector(this.forward, this.speed * h);
+        if (game.isInSphericalMode()) {
+          const dom = resolveDominantSphericalBody(this.pos, game.activeSphericalBodies);
+          if (dom) {
+            this.levelOutToUp(dom.up, h, 3.6);
+            const targetR = dom.walkableR + this.gearHeight;
+            const nextR = Math.max(targetR, dom.dist - Math.max(2.5, (dom.dist - targetR) * 1.35) * h);
+            this.pos.copy(dom.up).multiplyScalar(nextR).add(dom.body.center);
+            if (nextR <= targetR + 0.06 && this.speed < 2.2) {
+              this.state = 'landed'; this.speed = 0;
+              if (this.occupied) inp.rumble(110, 0.22, 0.35);
+              game.hud.toast(`Landed on ${dom.body.name} - press F to exit`);
+              game.research.log('ship_landed', {});
+            }
+          }
+          this.sync();
+          return;
+        }
         this.levelOut(h, 3);
         const g = game.phys.ground(this.pos.x, this.pos.z, this.pos.y + 1, _g);
         const target = g.h + this.gearHeight;
@@ -1889,16 +1975,29 @@ export class Ship {
     let rollRate = this.rollSmoothed * maxRollSpd;
     // auto-bank into turns (~33 deg max instead of steep 63 deg), auto-level otherwise
     const fwd = this.forward, right = _v2.set(-1, 0, 0).applyQuaternion(this.q);
-    const bank = Math.asin(clamp(-right.y, -1, 1));
-    if (Math.abs(rollIn) < 0.05 && Math.abs(fwd.y) < 0.9) {
+    let localUp = UP;
+    let inAtmoBank = true;
+    if (game.isInSphericalMode()) {
+      const dom = resolveDominantSphericalBody(this.pos, game.activeSphericalBodies);
+      if (dom && dom.dist < dom.body.atmosphereTop) {
+        localUp = dom.up;
+      } else {
+        // Deep orbital space between Tython & Moon Ashla: pure 6DoF starfighter freedom!
+        inAtmoBank = false;
+      }
+    }
+    const bank = inAtmoBank ? Math.asin(clamp(-right.dot(localUp), -1, 1)) : 0;
+    if (inAtmoBank && Math.abs(rollIn) < 0.05 && Math.abs(fwd.dot(localUp)) < 0.9) {
       const targetBank = clamp(this.stick.x * 0.58, -0.58, 0.58);
       rollRate += (targetBank - bank) * 2.45;
     }
     _q.setFromEuler(_e.set(pitchRate * h, yawRate * h, rollRate * h, 'XYZ'));
     this.q.multiply(_q).normalize();
-    // coordinated turn: banked flight turns the nose around world up
-    _q.setFromAxisAngle(UP, -bank * 0.70 * h * Math.min(1, this.speed / 55));
-    this.q.premultiply(_q).normalize();
+    // coordinated turn: banked flight turns the nose around local radial up when in atmosphere
+    if (inAtmoBank) {
+      _q.setFromAxisAngle(localUp, -bank * 0.70 * h * Math.min(1, this.speed / 55));
+      this.q.premultiply(_q).normalize();
+    }
     this.roll = bank;
     this.updateBuzzDroids(h, rollRate);
     if (this.hull <= 0) return;
@@ -1929,24 +2028,45 @@ export class Ship {
     }
 
     this.pos.addScaledVector(this.forward, this.speed * h);
-    const isScarif = !!(game.assault?.active && game.assault.mapId === 'scarif');
-    const isTythonFlight = !!game.campaign?.isTythonFreeFlight();
-    const isCampaign = !!game.campaign?.active;
-    const maxShipY = isTythonFlight ? 3800 : isScarif ? 3850 : isCampaign ? 2800 : 2100;
-    if (this.pos.y > maxShipY) this.pos.y = maxShipY;
-    const lim = isTythonFlight ? 3800 : isCampaign ? 14000 : isScarif ? 3800 : 2800;
-    if (Math.abs(this.pos.x) > lim || Math.abs(this.pos.z) > lim) {
-      // soft boundary: turn back towards the island / orbital battle
-      _v.set(-this.pos.x, 0, -this.pos.z).normalize();
-      const look = new THREE.Matrix4().lookAt(new THREE.Vector3(), _v.negate(), UP);
-      this.q.slerp(_q.setFromRotationMatrix(look), 1 - Math.exp(-1.5 * h));
-      if (this.occupied && Math.random() < 0.01) game.hud.toast('Leaving the area - turning back', '#ffb060');
+    if (game.isInSphericalMode()) {
+      // 360-deg seamless planetary & orbital space flight (no flat altitude ceiling or flat box clamps!)
+      const sysDist = this.pos.distanceTo(TYTHON_SPHERE_CENTER);
+      if (sysDist > 11500) {
+        _v.subVectors(TYTHON_SPHERE_CENTER, this.pos).normalize();
+        const look = new THREE.Matrix4().lookAt(new THREE.Vector3(), _v.negate(), UP);
+        this.q.slerp(_q.setFromRotationMatrix(look), 1 - Math.exp(-1.2 * h));
+        if (this.occupied && Math.random() < 0.01) game.hud.toast('Outer Tython system rim - turning back', '#ffb060');
+      }
+      // Radial terrain / ocean crash check against dominant spherical body (Tython or Moon Ashla)
+      const dom = resolveDominantSphericalBody(this.pos, game.activeSphericalBodies);
+      if (dom) {
+        const minSafeR = Math.max(dom.surfaceR, dom.walkableR, dom.body.oceanRadius) + 1.8;
+        if (dom.dist < minSafeR) {
+          this.hull = 0;
+          this.destroy();
+          return;
+        }
+      }
+    } else {
+      const isScarif = !!(game.assault?.active && game.assault.mapId === 'scarif');
+      const isTythonFlight = !!game.campaign?.isTythonFreeFlight();
+      const isCampaign = !!game.campaign?.active;
+      const maxShipY = isTythonFlight ? 3800 : isScarif ? 3850 : isCampaign ? 2800 : 2100;
+      if (this.pos.y > maxShipY) this.pos.y = maxShipY;
+      const lim = isTythonFlight ? 3800 : isCampaign ? 14000 : isScarif ? 3800 : 2800;
+      if (Math.abs(this.pos.x) > lim || Math.abs(this.pos.z) > lim) {
+        // soft boundary: turn back towards the island / orbital battle
+        _v.set(-this.pos.x, 0, -this.pos.z).normalize();
+        const look = new THREE.Matrix4().lookAt(new THREE.Vector3(), _v.negate(), UP);
+        this.q.slerp(_q.setFromRotationMatrix(look), 1 - Math.exp(-1.5 * h));
+        if (this.occupied && Math.random() < 0.01) game.hud.toast('Leaving the area - turning back', '#ffb060');
+      }
+      // crashes (terrain/structures, or grazing a capital ship hull in orbit / assault)
+      const floor = game.phys.floorAt(this.pos.x, this.pos.z, this.pos.y + 4);
+      const isKaminoSkim = !!(game.assault?.active && game.assault.mapId === 'kamino');
+      const crashMargin = isKaminoSkim ? 0.35 : 1.8;
+      if (this.pos.y < floor + crashMargin || game.phys.insideOBB(this.pos, 1.0)) { this.hull = 0; this.destroy(); return; }
     }
-    // crashes (terrain/structures, or grazing a capital ship hull in orbit / assault)
-    const floor = game.phys.floorAt(this.pos.x, this.pos.z, this.pos.y + 4);
-    const isKaminoSkim = !!(game.assault?.active && game.assault.mapId === 'kamino');
-    const crashMargin = isKaminoSkim ? 0.35 : 1.8;
-    if (this.pos.y < floor + crashMargin || game.phys.insideOBB(this.pos, 1.0)) { this.hull = 0; this.destroy(); return; }
     const hullCollR = clamp((CANON_SHIP_HIT_RADIUS[this.variant] ?? 6.2) * 0.48, 2.3, 5.4);
     if (game.assault?.active) {
       if (game.assault.enforcePlanetaryShield(this, h)) {
@@ -1980,6 +2100,26 @@ export class Ship {
     if (f.lengthSq() < 1e-4) f.set(0, 0, 1);
     f.normalize();
     _q.setFromAxisAngle(UP, Math.atan2(f.x, f.z));
+    if (pitchUp !== 0) {
+      const pq = new THREE.Quaternion().setFromEuler(_e.set(pitchUp, 0, 0, 'XYZ'));
+      _q.multiply(pq);
+    }
+    this.q.slerp(_q, 1 - Math.exp(-rate * h));
+  }
+
+  /** Level ship cleanly relative to an arbitrary spherical radial up vector `surfUp`. */
+  private levelOutToUp(surfUp: THREE.Vector3, h: number, rate: number, pitchUp = 0) {
+    const f = this.forward;
+    f.addScaledVector(surfUp, -f.dot(surfUp));
+    if (f.lengthSq() < 1e-4) {
+      const e = new THREE.Vector3();
+      const n = new THREE.Vector3();
+      surfaceBasis(surfUp, e, n);
+      f.copy(n).negate();
+    } else {
+      f.normalize();
+    }
+    quatFromUpForward(surfUp, f, _q);
     if (pitchUp !== 0) {
       const pq = new THREE.Quaternion().setFromEuler(_e.set(pitchUp, 0, 0, 'XYZ'));
       _q.multiply(pq);
@@ -3959,8 +4099,14 @@ export class Ship {
 
     if (this.state === 'landed' || this.state === 'destroyed') {
       cam.mouseLook(this.inp as never, this.game.time);
-      cam.resetUp();
-      cam.orbit(this.pos.clone().setY(this.pos.y + 1.5), this.spec.camDist + 1.5, dt);
+      if (this.game.isInSphericalMode()) {
+        const dom = resolveDominantSphericalBody(this.pos, this.game.activeSphericalBodies);
+        const sUp = dom ? dom.up : UP;
+        cam.orbitSpherical(this.pos.clone().addScaledVector(sUp, 1.5), sUp, this.spec.camDist + 1.5, dt);
+      } else {
+        cam.resetUp();
+        cam.orbit(this.pos.clone().setY(this.pos.y + 1.5), this.spec.camDist + 1.5, dt);
+      }
     } else if (this.towing || this.towCamOn) {
       this.towCamera(dt, cam);
     } else if (this.freeOrbitActive) {

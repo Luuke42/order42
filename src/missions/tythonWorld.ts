@@ -34,121 +34,131 @@ import { Ship, type LockableTarget, type ShipVariant } from '../vehicles/ship';
 import { Podracer, SpeederBike } from '../vehicles/hover';
 import type { ForceProp } from '../world/builders';
 import type { OBB } from '../world/physics';
-import { createTythonPlanet, type TythonPlanetHandle } from '../fx/celestialBodies';
 import {
-  addTerrainValleyAO,
+  ALL_TYTHON_SPHERE_POIS,
+  ASHLA_SPHERE_BODY,
+  POI_ATAT_CLIFF,
+  POI_FIRST_TEMPLE,
+  POI_HOME,
+  POI_LIGHTHOUSE,
+  POI_MONOLITH,
+  POI_PODRACE_START,
+  POI_REBEL_BASE,
+  POI_RELAY_SPIRE,
+  POI_SEEING_STONE,
+  POI_SITH_TEMPLE,
+  POI_SPACEPORTS,
+  POI_STONE_CIRCLE,
+  POI_TOWNS,
+  POI_VENATOR_WRECK,
+  POI_WHILLS_TEMPLE,
+  REBEL_BASE_PAD_OFFSETS,
+  TYTHON_ASHLA_CENTER,
+  TYTHON_ASHLA_RADIUS,
+  TYTHON_ASHLA_SANCTUARY_DIR,
+  TYTHON_MONOLITH_APPROACH_DIR,
+  TYTHON_PODRACE_SPHERE_DIRS,
+  TYTHON_SPHERE_BODY,
+  TYTHON_SPHERE_CENTER,
+  TYTHON_SPHERE_RADIUS,
+  TYTHON_SPHERICAL_BODIES,
+  alignGroupToSphere,
+  greatCircleArcMeters,
+  offsetDirOnSphere,
+  offsetPosOnSphere,
+  planarXZToTythonDir,
+  resolveDominantSphericalBody,
+  surfaceBasis,
+  surfacePos,
+  tythonSphereElev,
+  tythonSphereWalkableElev,
+  walkablePos,
+  type DominantSphericalResult,
+  type SphericalBody,
+} from './tythonSphere';
+import {
+  buildCubeSphereGeometry,
   buildTythonHeightField,
-  buildTythonRivers,
   buildTythonScrubBushes,
-  buildTythonSeaStacks,
-  buildTythonShoreDetails,
+  buildTythonSphericalSeaStacks,
   buildTythonTrees,
   buildTythonWbwBanner,
-  createTythonFoliage,
+  createAshlaSphereMesh,
+  createSphericalTythonFoliage,
+  createTythonAtmosphereShell,
   createTythonSharedUniforms,
   createTythonSky,
-  createTythonWaterMaterial,
+  createTythonSphericalCloudDeck,
+  createTythonSphericalWaterMaterial,
   createTythonWeatheredCanvasMaterial,
   createTythonWeatheredMetalMaterial,
   createTythonWeatheredStoneMaterial,
   createTythonWeatheredTimberMaterial,
   getTythonWbwBannerClothMaterial,
   upgradeTythonTerrainMaterial,
-  type TythonRiverSpec,
   type TythonSharedUniforms,
   type TythonSkyHandle,
+  type TythonSphericalFoliage,
 } from './tythonVisuals';
 
 export const TYTHON_WATER_Y = 0;
-export const TYTHON_WORLD_RADIUS = 3600;
+export const TYTHON_WORLD_RADIUS = TYTHON_SPHERE_RADIUS;
 
-// Key Tython open-world POI coordinates (7200m diameter multi-biome planet + tidally locked orbital moon Ashla)
-export const TYTHON_BASE_POS = new THREE.Vector3(0, 26, 380);
-export const TYTHON_HOME_POS = new THREE.Vector3(-34, 26, 392);
-export const TYTHON_WORKBENCH_POS = new THREE.Vector3(-34, 26, 392);
-export const TYTHON_FIRST_TEMPLE_POS = new THREE.Vector3(-340, 38, 160);
-export const TYTHON_SITH_TEMPLE_POS = new THREE.Vector3(480, 32, -320);
-export const TYTHON_WHILLS_TEMPLE_POS = new THREE.Vector3(-460, 58, -480);
-export const TYTHON_MONOLITH_POS = new THREE.Vector3(0, 148, -820);
-export const TYTHON_MONOLITH_APPROACH_POS = new THREE.Vector3(0, 148, -765);
-export const TYTHON_ATAT_CLIFF_POS = new THREE.Vector3(-660, 22, 160);
-export const TYTHON_PODRACE_START = new THREE.Vector3(120, 18, 330);
+// Key Tython spherical open-world POI world positions (R = 2600m, 5.2 km diameter sphere + landable Moon Ashla R = 360m)
+export const TYTHON_BASE_POS = surfacePos(TYTHON_SPHERE_BODY, POI_REBEL_BASE.dir);
+export const TYTHON_HOME_POS = surfacePos(TYTHON_SPHERE_BODY, POI_HOME.dir);
+export const TYTHON_WORKBENCH_POS = surfacePos(TYTHON_SPHERE_BODY, POI_HOME.dir, 0.5);
+export const TYTHON_FIRST_TEMPLE_POS = surfacePos(TYTHON_SPHERE_BODY, POI_FIRST_TEMPLE.dir);
+export const TYTHON_SITH_TEMPLE_POS = surfacePos(TYTHON_SPHERE_BODY, POI_SITH_TEMPLE.dir);
+export const TYTHON_WHILLS_TEMPLE_POS = surfacePos(TYTHON_SPHERE_BODY, POI_WHILLS_TEMPLE.dir);
+export const TYTHON_MONOLITH_POS = surfacePos(TYTHON_SPHERE_BODY, POI_MONOLITH.dir);
+export const TYTHON_MONOLITH_APPROACH_POS = surfacePos(TYTHON_SPHERE_BODY, TYTHON_MONOLITH_APPROACH_DIR);
+export const TYTHON_ATAT_CLIFF_POS = surfacePos(TYTHON_SPHERE_BODY, POI_ATAT_CLIFF.dir);
+export const TYTHON_PODRACE_START = surfacePos(TYTHON_SPHERE_BODY, POI_PODRACE_START.dir);
 
-// Iconic Mandalorian Seeing Stone Mountain Summit & Tidally Locked Landable Moon (Ashla)
-export const TYTHON_SEEING_STONE_POS = new THREE.Vector3(1680, 156, 360);
-export const TYTHON_ASHLA_MOON_POS = new THREE.Vector3(480, 2650, -620);
-export const TYTHON_ASHLA_MOON_RADIUS = 180;
-export const TYTHON_ASHLA_RUINS_POS = new THREE.Vector3(
-  TYTHON_ASHLA_MOON_POS.x,
-  TYTHON_ASHLA_MOON_POS.y + TYTHON_ASHLA_MOON_RADIUS - 0.8,
-  TYTHON_ASHLA_MOON_POS.z,
-);
+// Iconic Mandalorian Seeing Stone Mountain Summit & Tidally Locked Landable Spherical Moon Ashla
+export const TYTHON_SEEING_STONE_POS = surfacePos(TYTHON_SPHERE_BODY, POI_SEEING_STONE.dir);
+export const TYTHON_ASHLA_MOON_POS = TYTHON_ASHLA_CENTER.clone();
+export const TYTHON_ASHLA_MOON_RADIUS = TYTHON_ASHLA_RADIUS;
+export const TYTHON_ASHLA_RUINS_POS = surfacePos(ASHLA_SPHERE_BODY, TYTHON_ASHLA_SANCTUARY_DIR);
 
-// 5 Liberatable Imperial-Occupied Coastal & Highland Towns
+// 5 Liberatable Imperial-Occupied Towns distributed across all continents (~1.5 km to ~5.1 km from Base)
 export const TYTHON_TOWN_SPECS: readonly {
   id: string;
   name: string;
   pos: THREE.Vector3;
+  dir: THREE.Vector3;
   elev: number;
   hasAtpt?: boolean;
-}[] = [
-  { id: 'coastal_port', name: 'Coastal Port Village', pos: new THREE.Vector3(310, 14, 340), elev: 14 },
-  { id: 'canyon_refinery', name: 'Canyon Refinery Town', pos: new THREE.Vector3(180, 26, -140), elev: 26 },
-  { id: 'northern_mining', name: 'Northern Mining Settlement', pos: new THREE.Vector3(-160, 34, -240), elev: 34, hasAtpt: true },
-  { id: 'southern_harbor', name: 'Southern Archipelago Harbor', pos: new THREE.Vector3(1080, 16, 1740), elev: 16, hasAtpt: true },
-  { id: 'western_outpost', name: 'Western Highland Garrison', pos: new THREE.Vector3(-1780, 44, -220), elev: 44, hasAtpt: true },
-];
+}[] = POI_TOWNS.map((t) => ({
+  id: t.id,
+  name: t.name,
+  pos: surfacePos(TYTHON_SPHERE_BODY, t.dir),
+  dir: t.dir.clone(),
+  elev: t.elev,
+  hasAtpt: t.hasAtpt,
+}));
 
-// 2 Liberatable Imperial Spaceports (landing pads, control towers, parked Sentinel shuttle, Gozanti patrol, AT-PT & TIEs)
+// 3 Liberatable Imperial Spaceports across Eastern Rim, Southern Strait, and Far-Side Meridian
 export const TYTHON_SPACEPORT_SPECS: readonly {
   id: string;
   name: string;
   pos: THREE.Vector3;
+  dir: THREE.Vector3;
   elev: number;
-}[] = [
-  { id: 'east_spaceport', name: 'Eastern Rim Imperial Spaceport', pos: new THREE.Vector3(2240, 28, -920), elev: 28 },
-  { id: 'south_spaceport', name: 'Southern Strait Imperial Spaceport', pos: new THREE.Vector3(-1360, 22, 1980), elev: 22 },
-];
+}[] = POI_SPACEPORTS.map((s) => ({
+  id: s.id,
+  name: s.name,
+  pos: surfacePos(TYTHON_SPHERE_BODY, s.dir),
+  dir: s.dir.clone(),
+  elev: s.elev,
+}));
 
 // Extra Planetary Exploration POIs
-export const TYTHON_VENATOR_WRECK_POS = new THREE.Vector3(-2180, 36, 980);
-export const TYTHON_RELAY_SPIRE_POS = new THREE.Vector3(880, 92, -2140);
-export const TYTHON_LIGHTHOUSE_POS = new THREE.Vector3(-540, 24, 1520);
-export const TYTHON_STONE_CIRCLE_POS = new THREE.Vector3(1260, 42, -520);
-
-// 3 Sparkling Winding Highland Rivers flowing down from mountain lakes into coastal bays
-const TYTHON_RIVERS: readonly TythonRiverSpec[] = [
-  {
-    points: [
-      [220, -640],
-      [360, -360],
-      [520, -90],
-      [640, 170],
-      [810, 460],
-    ],
-    width: 13,
-  },
-  {
-    points: [
-      [-1680, -520],
-      [-1560, -140],
-      [-1440, 230],
-      [-1320, 560],
-      [-1190, 860],
-    ],
-    width: 14,
-  },
-  {
-    points: [
-      [1860, -240],
-      [1740, 30],
-      [1560, 310],
-      [1420, 580],
-      [1260, 880],
-    ],
-    width: 12,
-  },
-];
+export const TYTHON_VENATOR_WRECK_POS = surfacePos(TYTHON_SPHERE_BODY, POI_VENATOR_WRECK.dir);
+export const TYTHON_RELAY_SPIRE_POS = surfacePos(TYTHON_SPHERE_BODY, POI_RELAY_SPIRE.dir);
+export const TYTHON_LIGHTHOUSE_POS = surfacePos(TYTHON_SPHERE_BODY, POI_LIGHTHOUSE.dir);
+export const TYTHON_STONE_CIRCLE_POS = surfacePos(TYTHON_SPHERE_BODY, POI_STONE_CIRCLE.dir);
 
 // Rebel Base starfighter unlock order (canon progression across Clone Wars -> Rebel Alliance)
 const REBEL_BASE_FLEET: readonly {
@@ -158,32 +168,14 @@ const REBEL_BASE_FLEET: readonly {
   padOffset: [number, number];
   yaw: number;
 }[] = [
-  { tier: 0, variant: 'eta2_mace', label: "Mace Windu's Purple Eta-2", padOffset: [0, 0], yaw: Math.PI },
-  { tier: 1, variant: 'arc170', label: 'Clone Wars ARC-170', padOffset: [22, -6], yaw: Math.PI * 0.92 },
-  { tier: 2, variant: 'vwing', label: 'Republic V-Wing', padOffset: [-20, -18], yaw: Math.PI * 1.08 },
-  { tier: 3, variant: 'laat', label: 'Republic LAAT/i Gunship', padOffset: [38, -24], yaw: Math.PI * 0.84 },
-  { tier: 4, variant: 'delta7', label: 'Delta-7 Aethersprite', padOffset: [-36, -34], yaw: Math.PI * 1.15 },
-  { tier: 5, variant: 'starfighter', label: 'Rebel T-65 X-Wing', padOffset: [16, -36], yaw: Math.PI },
-  { tier: 6, variant: 'ywing', label: 'Rebel Y-Wing', padOffset: [-10, -44], yaw: Math.PI },
-  { tier: 7, variant: 'awing', label: 'Rebel A-Wing', padOffset: [34, -46], yaw: Math.PI * 0.9 },
-];
-
-// Procedural 2.2 km Tython Podrace Circuit control points (closed loop across southern coast & eastern canyon)
-const PODRACE_GATES: readonly [number, number][] = [
-  [120, 330],
-  [215, 375],
-  [365, 420],
-  [510, 365],
-  [560, 220],
-  [520, 60],
-  [445, -75],
-  [345, -180],
-  [265, -240],
-  [125, -210],
-  [45, -90],
-  [75, 45],
-  [155, 130],
-  [125, 225],
+  { tier: 0, variant: 'eta2_mace', label: "Mace Windu's Purple Eta-2", padOffset: [REBEL_BASE_PAD_OFFSETS[0][0], REBEL_BASE_PAD_OFFSETS[0][1]], yaw: Math.PI },
+  { tier: 1, variant: 'arc170', label: 'Clone Wars ARC-170', padOffset: [REBEL_BASE_PAD_OFFSETS[1][0], REBEL_BASE_PAD_OFFSETS[1][1]], yaw: Math.PI * 0.92 },
+  { tier: 2, variant: 'vwing', label: 'Republic V-Wing', padOffset: [REBEL_BASE_PAD_OFFSETS[2][0], REBEL_BASE_PAD_OFFSETS[2][1]], yaw: Math.PI * 1.08 },
+  { tier: 3, variant: 'laat', label: 'Republic LAAT/i Gunship', padOffset: [REBEL_BASE_PAD_OFFSETS[3][0], REBEL_BASE_PAD_OFFSETS[3][1]], yaw: Math.PI * 0.84 },
+  { tier: 4, variant: 'delta7', label: 'Delta-7 Aethersprite', padOffset: [REBEL_BASE_PAD_OFFSETS[4][0], REBEL_BASE_PAD_OFFSETS[4][1]], yaw: Math.PI * 1.15 },
+  { tier: 5, variant: 'starfighter', label: 'Rebel T-65 X-Wing', padOffset: [REBEL_BASE_PAD_OFFSETS[5][0], REBEL_BASE_PAD_OFFSETS[5][1]], yaw: Math.PI },
+  { tier: 6, variant: 'ywing', label: 'Rebel Y-Wing', padOffset: [REBEL_BASE_PAD_OFFSETS[6][0], REBEL_BASE_PAD_OFFSETS[6][1]], yaw: Math.PI },
+  { tier: 7, variant: 'awing', label: 'Rebel A-Wing', padOffset: [REBEL_BASE_PAD_OFFSETS[7][0], REBEL_BASE_PAD_OFFSETS[7][1]], yaw: Math.PI * 0.9 },
 ];
 
 export interface TythonProgressState {
@@ -206,7 +198,7 @@ export function defaultTythonProgress(): TythonProgressState {
     sithTempleDone: false,
     whillsTempleDone: false,
     townsLiberated: [false, false, false, false, false],
-    spaceportsLiberated: [false, false],
+    spaceportsLiberated: [false, false, false],
     podraceDone: false,
     atatDefeated: false,
     droidArmEquipped: false,
@@ -216,248 +208,41 @@ export function defaultTythonProgress(): TythonProgressState {
   };
 }
 
-/** Minimum distance from point (x,z) to a polyline river bed for smooth channel carving. */
-function distToRiverSq(x: number, z: number, pts: readonly [number, number][]): number {
-  let best = 1e12;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const ax = pts[i][0], az = pts[i][1];
-    const bx = pts[i + 1][0], bz = pts[i + 1][1];
-    const abx = bx - ax, abz = bz - az;
-    const lenSq = abx * abx + abz * abz;
-    const t = lenSq > 1 ? clamp(((x - ax) * abx + (z - az) * abz) / lenSq, 0, 1) : 0;
-    const dx = x - (ax + abx * t);
-    const dz = z - (az + abz * t);
-    const d2 = dx * dx + dz * dz;
-    if (d2 < best) best = d2;
-  }
-  return best;
-}
+const _hDir = new THREE.Vector3();
 
-/** Deterministic procedural heightmap for the expanded 7200m diameter multi-biome Whills Planet Tython. */
+/** Deterministic spherical height query mapped cleanly onto Tython's northern hemisphere for legacy (x,z) callers. */
 export function tythonHeight(x: number, z: number): number {
-  // 1. Central Sanctuary Continent (preserved identically so all Act III/IV story landmarks stay exact)
-  const ang = Math.atan2(z, x);
-  const coastNoise =
-    Math.sin(ang * 3 + 0.6) * 115 +
-    Math.cos(ang * 5 - 0.8) * 65 +
-    Math.sin(ang * 7 + 1.4) * 34;
-  const dist = Math.hypot(x * 0.95, (z + 60) * 0.92);
-  const continentR = 850 + coastNoise;
-  const centralMask = 1 - smoothstep(continentR - 230, continentR + 90, dist);
-
-  // 2. Expanded Outer Continents, Mountain Ranges & Island Archipelagos out to r = 3,550 m
-  const radial = Math.hypot(x, z);
-  let outerMask = 0;
-  if (radial > 860 && radial < 3620) {
-    const worldEdge = 1 - smoothstep(3150, 3560, radial);
-    // Four vast multi-biome landmasses + connecting island archipelago chains
-    const lobeE = 1 - smoothstep(420, 1280, Math.hypot((x - 1950) * 0.85, (z + 180) * 0.72));
-    const lobeW = 1 - smoothstep(460, 1340, Math.hypot((x + 1960) * 0.84, (z - 220) * 0.74));
-    const lobeS = 1 - smoothstep(380, 1220, Math.hypot((x + 120) * 0.56, (z - 1960) * 0.92));
-    const lobeN = 1 - smoothstep(420, 1260, Math.hypot((x - 280) * 0.64, (z + 2160) * 0.86));
-    const archip = smoothstep(
-      0.18,
-      0.66,
-      Math.sin(x * 0.0024 + 0.5) * Math.cos(z * 0.0026 - 0.4) * 0.55 +
-        Math.sin((x + z) * 0.0038) * 0.35 +
-        0.25,
-    ) * (1 - smoothstep(1050, 1450, Math.abs(radial - 2050)));
-    outerMask = clamp(Math.max(lobeE, lobeW, lobeS, lobeN, archip * 0.85) * worldEdge, 0, 1);
-  }
-  const islandMask = Math.max(centralMask, outerMask);
-
-  // Carve a scenic southern bay in front of Mace's Cliffside Sanctuary (z > 445, |x| < 240)
-  const bayDist = Math.hypot(x * 0.72, (z - 590) * 0.95);
-  const bayCut = (1 - smoothstep(110, 260, bayDist)) * 34;
-
-  // Carve steep western ocean drop right past the AT-AT cliffside arena (x < -715, local to central west coast)
-  const westCliffLocal = 1 - smoothstep(260, 460, Math.hypot(x + 760, z - 160));
-  const westDrop = smoothstep(-705, -785, x) * 32 * westCliffLocal;
-
-  // Multi-octave Tython ridges, canyons & highlands
-  const n1 = Math.sin(x * 0.0052 + 0.4) * Math.cos(z * 0.0048 - 0.3) * 28;
-  const n2 = Math.sin(x * 0.0115 - z * 0.0092) * 12;
-  const n3 = Math.cos(x * 0.024 + z * 0.021) * 4.2;
-  const ridge = Math.abs(Math.sin(x * 0.0044 - z * 0.0038)) * 24;
-  // Extra alpine relief on outer continents
-  const outerAlps = outerMask * Math.abs(Math.sin(x * 0.0028 + z * 0.0031)) * 34;
-
-  // Northern mountain massif rising dramatically toward the Ominous Mountain Monolith (0, -820)
-  const monoDist = Math.hypot(x * 0.85, z + 820);
-  const monolithPeak = (1 - smoothstep(55, 360, monoDist)) * 124;
-
-  // Iconic Mandalorian Seeing Stone Mountain Peak (1680, 360) rising dramatically to 156 m
-  const seeDist = Math.hypot((x - TYTHON_SEEING_STONE_POS.x) * 0.9, (z - TYTHON_SEEING_STONE_POS.z) * 0.9);
-  const seeingPeak = seeDist < 420 ? (1 - smoothstep(26, 390, seeDist)) * 128 : 0;
-
-  // Eastern canyon groove for the Podrace circuit
-  const canyonX = Math.abs(x - 105 - Math.sin(z * 0.009) * 48);
-  const inCanyonZ = z > -240 && z < 260 ? 1 : 0;
-  const canyonCut = inCanyonZ * (1 - smoothstep(26, 95, canyonX)) * 12;
-
-  // Carve 3 winding highland river valleys smoothly down toward coastal bays
-  let riverCut = 0;
-  for (let ri = 0; ri < TYTHON_RIVERS.length; ri++) {
-    const rv = TYTHON_RIVERS[ri];
-    const d2 = distToRiverSq(x, z, rv.points);
-    const rMax = rv.width * 2.6;
-    if (d2 < rMax * rMax) {
-      const d = Math.sqrt(d2);
-      riverCut = Math.max(riverCut, (1 - smoothstep(rv.width * 0.45, rMax, d)) * 7.5);
-    }
-  }
-
-  let h =
-    -18 +
-    islandMask * (34 + n1 + n2 + n3 + ridge + outerAlps + monolithPeak + seeingPeak) -
-    bayCut -
-    westDrop -
-    canyonCut -
-    riverCut;
-
-  // Smooth plateau blending for all POIs so buildings, landing pads, temples & AT-AT rest cleanly
-  const blendPlateau = (px: number, pz: number, innerR: number, outerR: number, targetH: number) => {
-    const d = Math.hypot(x - px, z - pz);
-    if (d < outerR) {
-      const w = 1 - smoothstep(innerR, outerR, d);
-      h = lerp(h, targetH, w);
-    }
-  };
-
-  blendPlateau(TYTHON_BASE_POS.x, TYTHON_BASE_POS.z, 54, 115, TYTHON_BASE_POS.y);
-  blendPlateau(TYTHON_FIRST_TEMPLE_POS.x, TYTHON_FIRST_TEMPLE_POS.z, 38, 86, TYTHON_FIRST_TEMPLE_POS.y);
-  blendPlateau(TYTHON_SITH_TEMPLE_POS.x, TYTHON_SITH_TEMPLE_POS.z, 42, 92, TYTHON_SITH_TEMPLE_POS.y);
-  blendPlateau(TYTHON_WHILLS_TEMPLE_POS.x, TYTHON_WHILLS_TEMPLE_POS.z, 40, 92, TYTHON_WHILLS_TEMPLE_POS.y);
-  blendPlateau(TYTHON_MONOLITH_POS.x, TYTHON_MONOLITH_POS.z, 36, 82, TYTHON_MONOLITH_POS.y);
-  blendPlateau(TYTHON_MONOLITH_APPROACH_POS.x, TYTHON_MONOLITH_APPROACH_POS.z, 16, 46, TYTHON_MONOLITH_APPROACH_POS.y);
-  blendPlateau(TYTHON_ATAT_CLIFF_POS.x, TYTHON_ATAT_CLIFF_POS.z, 54, 108, TYTHON_ATAT_CLIFF_POS.y);
-  blendPlateau(TYTHON_PODRACE_START.x, TYTHON_PODRACE_START.z, 24, 54, TYTHON_PODRACE_START.y);
-
-  // New expanded Tython POIs
-  blendPlateau(TYTHON_SEEING_STONE_POS.x, TYTHON_SEEING_STONE_POS.z, 22, 62, TYTHON_SEEING_STONE_POS.y);
-  blendPlateau(TYTHON_VENATOR_WRECK_POS.x, TYTHON_VENATOR_WRECK_POS.z, 65, 145, TYTHON_VENATOR_WRECK_POS.y);
-  blendPlateau(TYTHON_RELAY_SPIRE_POS.x, TYTHON_RELAY_SPIRE_POS.z, 34, 88, TYTHON_RELAY_SPIRE_POS.y);
-  blendPlateau(TYTHON_LIGHTHOUSE_POS.x, TYTHON_LIGHTHOUSE_POS.z, 24, 64, TYTHON_LIGHTHOUSE_POS.y);
-  blendPlateau(TYTHON_STONE_CIRCLE_POS.x, TYTHON_STONE_CIRCLE_POS.z, 30, 74, TYTHON_STONE_CIRCLE_POS.y);
-
-  for (const t of TYTHON_TOWN_SPECS) {
-    blendPlateau(t.pos.x, t.pos.z, 44, 92, t.elev);
-  }
-  for (const sp of TYTHON_SPACEPORT_SPECS) {
-    blendPlateau(sp.pos.x, sp.pos.z, 62, 128, sp.elev);
-  }
-
-  return h;
+  planarXZToTythonDir(x, z, _hDir);
+  return TYTHON_SPHERE_CENTER.y + _hDir.y * TYTHON_SPHERE_BODY.surfaceRadiusAt(_hDir);
 }
 
-/** True when a world position is on or right above the tidally locked landable abandoned moon Ashla. */
+/** True when a world position is within the gravitational / orbital vicinity of spherical Moon Ashla. */
 export function isPosOnAshlaMoon(pos: THREE.Vector3): boolean {
-  if (pos.y < TYTHON_ASHLA_MOON_POS.y - 40) return false;
-  return Math.hypot(pos.x - TYTHON_ASHLA_MOON_POS.x, pos.z - TYTHON_ASHLA_MOON_POS.z) < TYTHON_ASHLA_MOON_RADIUS + 20;
+  return pos.distanceTo(TYTHON_ASHLA_CENTER) < TYTHON_ASHLA_RADIUS + 200;
 }
 
 /**
- * Walkable surface height across Tython, raising terrain smoothly over every stone dais,
- * ziggurat, house floor, and durasteel landing pad so Mace, NPCs, Speeders, Podracers,
- * and landed Starfighters always rest cleanly on top of stone & pad decks.
+ * Walkable surface height across Tython delegating directly to the true 3D spherical
+ * walkable elevation (`tythonSphereWalkableElev`) covering every stone dais, ziggurat,
+ * house floor, and durasteel landing pad across the entire 5.2 km sphere.
  */
 export function tythonWalkableHeight(x: number, z: number): number {
-  const baseH = tythonHeight(x, z);
-  let h = baseH;
-
-  const raiseDisc = (cx: number, cz: number, topR: number, outerR: number, topY: number) => {
-    const dx = x - cx;
-    const dz = z - cz;
-    const r2 = dx * dx + dz * dz;
-    if (r2 >= outerR * outerR) return;
-    if (r2 <= topR * topR) {
-      if (topY > h) h = topY;
-    } else {
-      const r = Math.sqrt(r2);
-      const w = 1 - smoothstep(topR, outerR, r);
-      const y = lerp(baseH, topY, w);
-      if (y > h) h = y;
-    }
-  };
-
-  const raiseBox = (cx: number, cz: number, hx: number, hz: number, bevel: number, topY: number) => {
-    const dx = Math.abs(x - cx);
-    const dz = Math.abs(z - cz);
-    if (dx >= hx + bevel || dz >= hz + bevel) return;
-    if (dx <= hx && dz <= hz) {
-      if (topY > h) h = topY;
-    } else {
-      const ox = Math.max(0, dx - hx);
-      const oz = Math.max(0, dz - hz);
-      const dist = Math.hypot(ox, oz);
-      if (dist < bevel) {
-        const w = 1 - smoothstep(0, bevel, dist);
-        const y = lerp(baseH, topY, w);
-        if (y > h) h = y;
-      }
-    }
-  };
-
-  // 1. Kaleth First Temple circular stone dais (top r=24.2, bevel to 26.8, top y=39.4)
-  raiseDisc(TYTHON_FIRST_TEMPLE_POS.x, TYTHON_FIRST_TEMPLE_POS.z, 24.2, 26.8, TYTHON_FIRST_TEMPLE_POS.y + 1.4);
-
-  // 2. Ancient Sith Temple square obsidian ziggurat (half=18.0, bevel to 20.0, top y=34.2)
-  raiseBox(TYTHON_SITH_TEMPLE_POS.x, TYTHON_SITH_TEMPLE_POS.z, 18.0, 18.0, 2.0, TYTHON_SITH_TEMPLE_POS.y + 2.2);
-
-  // 3. Whills Sanctuary circular marble dais (top r=26.2, bevel to 28.8, top y=59.2)
-  raiseDisc(TYTHON_WHILLS_TEMPLE_POS.x, TYTHON_WHILLS_TEMPLE_POS.z, 26.2, 28.8, TYTHON_WHILLS_TEMPLE_POS.y + 1.2);
-
-  // 4. Mace's Cliffside Home circular stone floor (top r=8.6, bevel to 10.2, top +0.48)
-  raiseDisc(TYTHON_HOME_POS.x, TYTHON_HOME_POS.z, 8.6, 10.2, TYTHON_BASE_POS.y + 0.48);
-
-  // 5. All 8 Rebel Base landing pads (fast AABB guard around TYTHON_BASE_POS)
-  if (Math.abs(x - TYTHON_BASE_POS.x) < 62 && Math.abs(z - TYTHON_BASE_POS.z) < 68) {
-    for (let i = 0; i < REBEL_BASE_FLEET.length; i++) {
-      const off = REBEL_BASE_FLEET[i].padOffset;
-      const wx = TYTHON_BASE_POS.x + off[0];
-      const wz = TYTHON_BASE_POS.z + off[1];
-      const dx = x - wx;
-      const dz = z - wz;
-      if (dx * dx + dz * dz < 10.4 * 10.4) {
-        const padY = tythonHeight(wx, wz);
-        raiseDisc(wx, wz, 8.6, 10.2, padY + 0.45);
-      }
-    }
-  }
-
-  // 6. Mandalorian Seeing Stone circular dais (top r=12.2, bevel to 14.0, top +0.85)
-  raiseDisc(TYTHON_SEEING_STONE_POS.x, TYTHON_SEEING_STONE_POS.z, 12.2, 14.0, TYTHON_SEEING_STONE_POS.y + 0.85);
-
-  // 7. Mountain Monolith obsidian altar floor & southern entrance causeway (top +0.70)
-  raiseDisc(TYTHON_MONOLITH_POS.x, TYTHON_MONOLITH_POS.z, 34.2, 37.2, TYTHON_MONOLITH_POS.y + 0.7);
-  raiseBox(TYTHON_MONOLITH_POS.x, TYTHON_MONOLITH_POS.z + 44, 5.6, 12.2, 1.8, TYTHON_MONOLITH_POS.y + 0.7);
-
-  // 8. Imperial Spaceport twin elevated durasteel landing pads (top +1.10)
-  for (let i = 0; i < TYTHON_SPACEPORT_SPECS.length; i++) {
-    const sp = TYTHON_SPACEPORT_SPECS[i];
-    if (Math.abs(x - sp.pos.x) < 55 && Math.abs(z - sp.pos.z) < 42) {
-      raiseDisc(sp.pos.x - 24, sp.pos.z, 18.0, 20.2, sp.pos.y + 1.1);
-      raiseDisc(sp.pos.x + 26, sp.pos.z + 8, 15.0, 17.2, sp.pos.y + 1.1);
-    }
-  }
-
-  return h;
+  planarXZToTythonDir(x, z, _hDir);
+  return TYTHON_SPHERE_CENTER.y + _hDir.y * TYTHON_SPHERE_BODY.walkableRadiusAt(_hDir);
 }
 
-/** Unified floor height for Tython surface + tidally locked landable orbital moon Ashla. */
+/** Unified floor height for Tython spherical planet + tidally locked landable spherical moon Ashla. */
 export function tythonFloorAt(x: number, z: number, fromY: number): number {
-  if (fromY > TYTHON_ASHLA_MOON_POS.y - 240) {
-    const dx = x - TYTHON_ASHLA_MOON_POS.x;
-    const dz = z - TYTHON_ASHLA_MOON_POS.z;
+  if (fromY > TYTHON_ASHLA_CENTER.y - TYTHON_ASHLA_RADIUS - 140) {
+    const dx = x - TYTHON_ASHLA_CENTER.x;
+    const dz = z - TYTHON_ASHLA_CENTER.z;
     const r2 = dx * dx + dz * dz;
-    const R = TYTHON_ASHLA_MOON_RADIUS;
+    const R = TYTHON_ASHLA_RADIUS;
     const capMax = R - 4;
     if (r2 < capMax * capMax) {
-      const r = Math.sqrt(r2);
-      const sphereY = TYTHON_ASHLA_MOON_POS.y + Math.sqrt(R * R - r2);
-      // Smoothly flatten polar landing plateau around the ruined Whills obelisk sanctuary
-      const flatW = 1 - smoothstep(14, 38, r);
-      return lerp(sphereY, TYTHON_ASHLA_RUINS_POS.y, flatW);
+      const sy = Math.sqrt(Math.max(1, R * R - r2));
+      _hDir.set(dx, sy, dz).normalize();
+      return TYTHON_ASHLA_CENTER.y + _hDir.y * ASHLA_SPHERE_BODY.walkableRadiusAt(_hDir);
     }
   }
   return tythonWalkableHeight(x, z);
@@ -466,9 +251,38 @@ export function tythonFloorAt(x: number, z: number, fromY: number): number {
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
+const _vUp = new THREE.Vector3(0, 1, 0);
+const _vEast = new THREE.Vector3(1, 0, 0);
+const _vNorth = new THREE.Vector3(0, 0, -1);
+const _vTang = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 const _m1 = new THREE.Matrix4();
 const _q1 = new THREE.Quaternion();
+const _domRes: DominantSphericalResult = {
+  body: TYTHON_SPHERE_BODY,
+  up: new THREE.Vector3(0, 1, 0),
+  dist: TYTHON_SPHERE_RADIUS,
+  surfaceR: TYTHON_SPHERE_RADIUS,
+  walkableR: TYTHON_SPHERE_RADIUS,
+  alt: 0,
+  walkableAlt: 0,
+  gravityStrength: 22,
+};
+
+/** Helper: ground any world pos radially onto Tython's spherical walkable surface. */
+function snapPosToTythonWalkable(pos: THREE.Vector3, extraAlt = 0): THREE.Vector3 {
+  _vUp.subVectors(pos, TYTHON_SPHERE_CENTER).normalize();
+  const r = TYTHON_SPHERE_BODY.walkableRadiusAt(_vUp) + extraAlt;
+  return pos.copy(_vUp).multiplyScalar(r).add(TYTHON_SPHERE_CENTER);
+}
+
+/** Helper: compute tangent-plane yaw in local (east, south) basis matching alignGroupToSphere. */
+function sphereTangentYaw(up: THREE.Vector3, vec: THREE.Vector3): number {
+  surfaceBasis(up, _vEast, _vNorth);
+  const e = vec.dot(_vEast);
+  const s = -vec.dot(_vNorth);
+  return Math.atan2(e, s);
+}
 const _skyZen = new THREE.Color();
 const _skyHor = new THREE.Color();
 const _skyWhite = new THREE.Color(0xeaf4ff);
@@ -574,9 +388,9 @@ class TythonGroundUnit implements TythonAgent {
             : 50;
     this.guard = this.maxGuard;
     this.pos.copy(spawnPos);
-    this.pos.y = tythonWalkableHeight(spawnPos.x, spawnPos.z);
+    snapPosToTythonWalkable(this.pos);
     this.home.copy(this.pos);
-    this.group.position.copy(this.pos);
+    alignGroupToSphere(this.group, TYTHON_SPHERE_CENTER, this.pos, this.yaw);
 
     if (role === 'eleventh_sister') {
       this.skin = new InquisitorSkin(isMobile);
@@ -647,7 +461,7 @@ class TythonGroundUnit implements TythonAgent {
     this.redGlintSpr.visible = false;
     this.grabbed = false;
     this.group.visible = this.enabled;
-    this.group.position.copy(this.pos);
+    alignGroupToSphere(this.group, TYTHON_SPHERE_CENTER, this.pos, this.yaw);
     this.hpBarSpr.visible = false;
     this.lastBarKey = '';
   }
@@ -663,8 +477,9 @@ class TythonGroundUnit implements TythonAgent {
   }
 
   capsule(a: THREE.Vector3, b: THREE.Vector3): void {
-    a.copy(this.pos).y += 0.25;
-    b.copy(this.pos).y += 1.75;
+    _vUp.subVectors(this.pos, TYTHON_SPHERE_CENTER).normalize();
+    a.copy(this.pos).addScaledVector(_vUp, 0.25);
+    b.copy(this.pos).addScaledVector(_vUp, 1.75);
   }
 
   tryBlock(from: THREE.Vector3, staggerDmg: number, stanceId: number, isHeavy: boolean, unblockable = false): TryBlockResult {
@@ -687,10 +502,19 @@ class TythonGroundUnit implements TythonAgent {
     if (this.staggerT > 0 || this.guardBrokenT > 0) {
       return { blocked: false, staggered: this.guardBrokenT > 0, counterMatch, recommendedStance: this.counterStance };
     }
-    _v1.copy(from).sub(this.pos).setY(0).normalize();
-    const fwdX = Math.sin(this.yaw);
-    const fwdZ = Math.cos(this.yaw);
-    if (_v1.x * fwdX + _v1.z * fwdZ < 0.1) {
+    _vUp.subVectors(this.pos, TYTHON_SPHERE_CENTER).normalize();
+    surfaceBasis(_vUp, _vEast, _vNorth);
+    _v1.copy(from).sub(this.pos);
+    _v1.addScaledVector(_vUp, -_v1.dot(_vUp));
+    if (_v1.lengthSq() > 1e-6) _v1.normalize();
+    const cy = Math.cos(this.yaw);
+    const sy = Math.sin(this.yaw);
+    _vTang.set(
+      -_vNorth.x * cy + _vEast.x * sy,
+      -_vNorth.y * cy + _vEast.y * sy,
+      -_vNorth.z * cy + _vEast.z * sy,
+    ).normalize();
+    if (_v1.dot(_vTang) < 0.1) {
       return { blocked: false, staggered: false, counterMatch, recommendedStance: this.counterStance };
     }
 
@@ -837,18 +661,25 @@ class TythonGroundUnit implements TythonAgent {
       return;
     }
 
-    // Physics integration & ground clamp
-    this.vel.y -= 22 * dt;
+    // Spherical radial gravity integration & walkable radius clamp
+    _vUp.subVectors(this.pos, TYTHON_SPHERE_CENTER);
+    const curDist = _vUp.length();
+    if (curDist > 1e-4) _vUp.divideScalar(curDist);
+    else _vUp.set(0, 1, 0);
+    this.vel.addScaledVector(_vUp, -22 * dt);
     this.pos.addScaledVector(this.vel, dt);
-    const groundY = tythonWalkableHeight(this.pos.x, this.pos.z);
-    if (this.pos.y <= groundY) {
-      this.pos.y = groundY;
-      this.vel.y = 0;
+    _vUp.subVectors(this.pos, TYTHON_SPHERE_CENTER);
+    const nextDist = _vUp.length();
+    if (nextDist > 1e-4) _vUp.divideScalar(nextDist);
+    else _vUp.set(0, 1, 0);
+    const walkR = TYTHON_SPHERE_BODY.walkableRadiusAt(_vUp);
+    if (nextDist <= walkR) {
+      this.pos.copy(_vUp).multiplyScalar(walkR).add(TYTHON_SPHERE_CENTER);
+      const vn = this.vel.dot(_vUp);
+      if (vn < 0) this.vel.addScaledVector(_vUp, -vn);
       const damp = Math.exp(-8 * dt);
-      this.vel.x *= damp;
-      this.vel.z *= damp;
+      this.vel.multiplyScalar(damp);
     }
-    this.group.position.copy(this.pos);
 
     if (this.staggerT > 0) this.staggerT = Math.max(0, this.staggerT - dt);
     if (this.hitFlashT > 0) this.hitFlashT = Math.max(0, this.hitFlashT - dt);
@@ -860,16 +691,12 @@ class TythonGroundUnit implements TythonAgent {
       this.guard = Math.min(this.maxGuard, this.guard + 18 * dt);
       this.updateHpBar();
     }
-    if (this.guardBrokenT > 0) {
-      this.guardBrokenT = Math.max(0, this.guardBrokenT - dt);
-      if (this.guardBrokenT <= 0) this.guard = Math.round(this.maxGuard * 0.72);
-    } else if (t - this.lastGuardHitT > 2.6 && this.guard < this.maxGuard) {
-      this.guard = Math.min(this.maxGuard, this.guard + 16 * dt);
-    }
 
     const p = this.game.player;
     const toPlayer = _v1.copy(p.pos).sub(this.pos);
-    const flatDist = Math.hypot(toPlayer.x, toPlayer.z);
+    // Project toPlayer onto local sphere tangent plane
+    _vTang.copy(toPlayer).addScaledVector(_vUp, -toPlayer.dot(_vUp));
+    const flatDist = _vTang.length();
     const playerTargetable = !p.dead && (p.mode === 'foot' || p.mode === 'hover');
 
     let pose: CharPoseState = 'idle';
@@ -879,7 +706,7 @@ class TythonGroundUnit implements TythonAgent {
       this.attackTelegraph = null;
       syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
     } else if (playerTargetable && flatDist < this.aggroRange) {
-      const targetYaw = Math.atan2(toPlayer.x, toPlayer.z);
+      const targetYaw = sphereTangentYaw(_vUp, _vTang);
       this.yaw = dampAngle(this.yaw, targetYaw, 8, dt);
       this.hpBarSpr.visible = flatDist < 36;
       this.updateHpBar();
@@ -890,9 +717,8 @@ class TythonGroundUnit implements TythonAgent {
           syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
           if (flatDist > 3.1) {
             const spd = this.role === 'eleventh_sister' ? 5.6 : 4.8;
-            this.pos.x += (toPlayer.x / flatDist) * spd * dt;
-            this.pos.z += (toPlayer.z / flatDist) * spd * dt;
-            this.pos.y = tythonWalkableHeight(this.pos.x, this.pos.z);
+            this.pos.addScaledVector(_vTang, (spd * dt) / Math.max(0.01, flatDist));
+            snapPosToTythonWalkable(this.pos);
             pose = 'walk';
           } else {
             this.fireCD -= dt;
@@ -976,9 +802,8 @@ class TythonGroundUnit implements TythonAgent {
         // Ranged Scout Trooper / B1 / B2 Battle Droid AI
         if (flatDist > 22) {
           const spd = this.role === 'scout' ? 4.4 : 3.2;
-          this.pos.x += (toPlayer.x / flatDist) * spd * dt;
-          this.pos.z += (toPlayer.z / flatDist) * spd * dt;
-          this.pos.y = tythonWalkableHeight(this.pos.x, this.pos.z);
+          this.pos.addScaledVector(_vTang, (spd * dt) / Math.max(0.01, flatDist));
+          snapPosToTythonWalkable(this.pos);
           pose = 'walk';
         }
         this.fireCD -= dt;
@@ -988,8 +813,8 @@ class TythonGroundUnit implements TythonAgent {
           const muzzle =
             this.skin instanceof ScoutTrooperSkin || this.skin instanceof DroidEnemySkin
               ? this.skin.getMuzzleWorldPos(_v2)
-              : _v2.copy(this.pos).add(new THREE.Vector3(0, 1.35, 0));
-          const aim = _v3.copy(p.pos).add(new THREE.Vector3(0, 1.15, 0)).sub(muzzle).normalize();
+              : _v2.copy(this.pos).addScaledVector(_vUp, 1.35);
+          const aim = _v3.copy(p.pos).addScaledVector(_vUp, 1.15).sub(muzzle).normalize();
           aim.x += (Math.random() - 0.5) * 0.05;
           aim.y += (Math.random() - 0.5) * 0.04;
           aim.z += (Math.random() - 0.5) * 0.05;
@@ -1010,8 +835,7 @@ class TythonGroundUnit implements TythonAgent {
       this.hpBarSpr.visible = false;
     }
 
-    this.group.rotation.y = this.yaw;
-    this.group.position.copy(this.pos);
+    alignGroupToSphere(this.group, TYTHON_SPHERE_CENTER, this.pos, this.yaw);
     this.skin.syncPose(t, pose, dt);
   }
 }
@@ -1212,8 +1036,7 @@ class DarthJarJarBossUnit implements TythonAgent {
     this.pos.copy(pos);
     this.yaw = yaw;
     this.vel.set(0, 0, 0);
-    this.group.position.copy(this.pos);
-    this.group.rotation.y = this.yaw;
+    alignGroupToSphere(this.group, TYTHON_SPHERE_CENTER, this.pos, this.yaw);
     this.group.visible = true;
     this.skin.setKneeling(false);
     this.skin.revealHood(false);
@@ -1261,8 +1084,9 @@ class DarthJarJarBossUnit implements TythonAgent {
   }
 
   capsule(a: THREE.Vector3, b: THREE.Vector3): void {
-    a.copy(this.pos).y += 0.25;
-    b.copy(this.pos).y += 2.0;
+    _vUp.subVectors(this.pos, TYTHON_SPHERE_CENTER).normalize();
+    a.copy(this.pos).addScaledVector(_vUp, 0.25);
+    b.copy(this.pos).addScaledVector(_vUp, 2.0);
   }
 
   tryBlock(from: THREE.Vector3, staggerDmg: number, stanceId: number, isHeavy: boolean, unblockable = false): TryBlockResult {
@@ -1283,10 +1107,19 @@ class DarthJarJarBossUnit implements TythonAgent {
       if (unblockable && isHeavy) this.applyStaggerDamage(staggerDmg * 1.4, from, true);
       return { blocked: false, staggered: this.guardBrokenT > 0, counterMatch, recommendedStance: this.counterStance };
     }
-    _v1.copy(from).sub(this.pos).setY(0).normalize();
-    const fwdX = Math.sin(this.yaw);
-    const fwdZ = Math.cos(this.yaw);
-    if (_v1.x * fwdX + _v1.z * fwdZ < 0.05) {
+    _vUp.subVectors(this.pos, TYTHON_SPHERE_CENTER).normalize();
+    surfaceBasis(_vUp, _vEast, _vNorth);
+    _v1.copy(from).sub(this.pos);
+    _v1.addScaledVector(_vUp, -_v1.dot(_vUp));
+    if (_v1.lengthSq() > 1e-6) _v1.normalize();
+    const cy = Math.cos(this.yaw);
+    const sy = Math.sin(this.yaw);
+    _vTang.set(
+      -_vNorth.x * cy + _vEast.x * sy,
+      -_vNorth.y * cy + _vEast.y * sy,
+      -_vNorth.z * cy + _vEast.z * sy,
+    ).normalize();
+    if (_v1.dot(_vTang) < 0.05) {
       return { blocked: false, staggered: false, counterMatch, recommendedStance: this.counterStance };
     }
     const effStagger = isHeavy
@@ -1487,24 +1320,30 @@ class DarthJarJarBossUnit implements TythonAgent {
       return;
     }
 
-    // Clamp inside r=30m Monolith arena ring
-    const floorY = TYTHON_MONOLITH_POS.y + 0.7;
+    // Clamp inside r=29m spherical tangent Monolith arena ring
+    const monoUp = POI_MONOLITH.dir;
+    surfaceBasis(monoUp, _vEast, _vNorth);
     if (this.attackState !== 'leap_up') {
-      this.vel.y -= 24 * dt;
+      this.vel.addScaledVector(monoUp, -24 * dt);
       this.pos.addScaledVector(this.vel, dt);
-      if (this.pos.y <= floorY) {
-        this.pos.y = floorY;
-        this.vel.y = 0;
-        const damp = Math.exp(-8 * dt);
-        this.vel.x *= damp;
-        this.vel.z *= damp;
+      _vUp.subVectors(this.pos, TYTHON_SPHERE_CENTER);
+      const curD = _vUp.length();
+      if (curD > 1e-4) _vUp.divideScalar(curD);
+      else _vUp.copy(monoUp);
+      const walkR = TYTHON_SPHERE_BODY.walkableRadiusAt(_vUp);
+      if (curD <= walkR) {
+        this.pos.copy(_vUp).multiplyScalar(walkR).add(TYTHON_SPHERE_CENTER);
+        const vn = this.vel.dot(_vUp);
+        if (vn < 0) this.vel.addScaledVector(_vUp, -vn);
+        this.vel.multiplyScalar(Math.exp(-8 * dt));
       }
-      const adx = this.pos.x - TYTHON_MONOLITH_POS.x;
-      const adz = this.pos.z - TYTHON_MONOLITH_POS.z;
-      const aDist = Math.hypot(adx, adz);
+      _vTang.subVectors(this.pos, TYTHON_MONOLITH_POS);
+      _vTang.addScaledVector(monoUp, -_vTang.dot(monoUp));
+      const aDist = _vTang.length();
       if (aDist > 29) {
-        this.pos.x = TYTHON_MONOLITH_POS.x + (adx / aDist) * 29;
-        this.pos.z = TYTHON_MONOLITH_POS.z + (adz / aDist) * 29;
+        _vTang.multiplyScalar(29 / aDist);
+        this.pos.copy(TYTHON_MONOLITH_POS).add(_vTang);
+        snapPosToTythonWalkable(this.pos);
       }
     }
 
@@ -1520,17 +1359,20 @@ class DarthJarJarBossUnit implements TythonAgent {
     }
 
     const p = this.game.player;
+    _vUp.subVectors(this.pos, TYTHON_SPHERE_CENTER).normalize();
     const toPlayer = _v1.copy(p.pos).sub(this.pos);
-    const flatDist = Math.hypot(toPlayer.x, toPlayer.z);
-    const targetYaw = Math.atan2(toPlayer.x, toPlayer.z);
+    _vTang.copy(toPlayer).addScaledVector(_vUp, -toPlayer.dot(_vUp));
+    const flatDist = _vTang.length();
+    const targetYaw = sphereTangentYaw(_vUp, _vTang);
     this.yaw = dampAngle(this.yaw, targetYaw, 9.5, dt);
 
     let pose: CharPoseState = 'idle';
 
     // Phase 2: Retreat to Monolith Altar inside pulsing Crimson Force Barrier & cast Sith Force Lightning!
     if (this.barrierActive) {
-      const altarPos = _v2.set(TYTHON_MONOLITH_POS.x, floorY, TYTHON_MONOLITH_POS.z - 10);
+      const altarPos = offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_MONOLITH.dir, 0, -10, 0, true, _v2);
       this.pos.lerp(altarPos, clamp(dt * 3.5, 0, 1));
+      snapPosToTythonWalkable(this.pos);
       this.barrierMesh.visible = true;
       this.barrierRing.visible = true;
       this.barrierMesh.rotation.y += dt * 1.4;
@@ -1545,7 +1387,7 @@ class DarthJarJarBossUnit implements TythonAgent {
       if (this.lightningCD <= 0 && !p.dead && p.mode === 'foot') {
         this.lightningCD = 1.65;
         const handPos = this.skin.getHandWorldPos(_v2);
-        const aim = _v3.copy(p.pos).add(new THREE.Vector3(0, 1.15, 0)).sub(handPos).normalize();
+        const aim = _v3.copy(p.pos).addScaledVector(_vUp, 1.15).sub(handPos).normalize();
         // Fire deflectable crimson Sith lightning bolts so Mace can slash/deflect them back into the barrier!
         this.game.bolts.fire(handPos, aim.multiplyScalar(32), 'enemy', {
           color: 0xff2244,
@@ -1566,9 +1408,8 @@ class DarthJarJarBossUnit implements TythonAgent {
         this.attackT += dt;
         const u = clamp(this.attackT / leapDur, 0, 1);
         const timeToImpact = Math.max(0, leapDur - this.attackT);
-        this.pos.x = lerp(this.leapStart.x, this.leapTarget.x, u);
-        this.pos.z = lerp(this.leapStart.z, this.leapTarget.z, u);
-        this.pos.y = floorY + Math.sin(u * Math.PI) * 6.8;
+        this.pos.lerpVectors(this.leapStart, this.leapTarget, u);
+        snapPosToTythonWalkable(this.pos, Math.sin(u * Math.PI) * 6.8);
         this.attackTelegraph = {
           glint: 'red',
           progress: u,
@@ -1584,10 +1425,10 @@ class DarthJarJarBossUnit implements TythonAgent {
           this.attackT = 0;
           this.attackTelegraph = null;
           syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
-          this.pos.y = floorY;
+          snapPosToTythonWalkable(this.pos);
           this.leapShockT = 1.0;
           this.leapShockRing.visible = true;
-          this.game.fx.burst(this.pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 0xff2440, 48, 12, { life: 0.5 });
+          this.game.fx.burst(this.pos.clone().addScaledVector(_vUp, 0.5), 0xff2440, 48, 12, { life: 0.5 });
           this.game.audio.spaceExplosion(0.65, this.pos);
           this.game.cam.shake(0.45);
           if (flatDist < 4.8) {
@@ -1610,31 +1451,28 @@ class DarthJarJarBossUnit implements TythonAgent {
           this.strafeDir = -this.strafeDir;
         }
 
+        const dirToP = _v2.copy(_vTang).divideScalar(Math.max(0.1, flatDist));
+        const strafeV = _v3.crossVectors(_vUp, dirToP).normalize();
+
         // Agile Force Leap slam when mid-range in Phase 1 or Phase 3
         if (this.leapCD <= 0 && flatDist > 7.5 && flatDist < 22) {
           this.leapCD = this.bossPhase === 3 ? 6.2 : 8.0;
           this.attackState = 'leap_up';
           this.attackT = 0;
           this.leapStart.copy(this.pos);
-          const nx = toPlayer.x / Math.max(0.1, flatDist);
-          const nz = toPlayer.z / Math.max(0.1, flatDist);
-          this.leapTarget.set(p.pos.x - nx * 2.2, floorY, p.pos.z - nz * 2.2);
+          this.leapTarget.copy(p.pos).addScaledVector(dirToP, -2.2);
+          snapPosToTythonWalkable(this.leapTarget);
           this.game.audio.unblockableGlint(this.pos);
           pose = 'leap';
         } else if (flatDist > 3.2) {
           const spd = this.bossPhase === 3 ? 7.2 : 6.2;
-          const nx = toPlayer.x / flatDist;
-          const nz = toPlayer.z / flatDist;
-          const sx = -nz * this.strafeDir * 0.42;
-          const sz = nx * this.strafeDir * 0.42;
-          this.pos.x += (nx + sx) * spd * dt;
-          this.pos.z += (nz + sz) * spd * dt;
+          this.pos.addScaledVector(dirToP, spd * dt);
+          this.pos.addScaledVector(strafeV, this.strafeDir * 0.42 * spd * dt);
+          snapPosToTythonWalkable(this.pos);
           pose = 'walk';
         } else {
-          const nx = toPlayer.x / Math.max(0.1, flatDist);
-          const nz = toPlayer.z / Math.max(0.1, flatDist);
-          this.pos.x += -nz * this.strafeDir * 2.4 * dt;
-          this.pos.z += nx * this.strafeDir * 2.4 * dt;
+          this.pos.addScaledVector(strafeV, this.strafeDir * 2.4 * dt);
+          snapPosToTythonWalkable(this.pos);
           pose = 'walk';
           this.actionCD -= dt;
           if (this.actionCD <= 0) {
@@ -1727,8 +1565,7 @@ class DarthJarJarBossUnit implements TythonAgent {
       }
     }
 
-    this.group.rotation.y = this.yaw;
-    this.group.position.copy(this.pos);
+    alignGroupToSphere(this.group, TYTHON_SPHERE_CENTER, this.pos, this.yaw);
     this.skin.syncPose(t, pose, dt);
   }
 }
@@ -1845,7 +1682,7 @@ export class TythonWorld {
 
   // Rebel Base growing tiers & unlocked playable starfighters
   private baseTierGroups: THREE.Group[] = [];
-  private baseShips: { tier: number; variant: ShipVariant; ship: Ship; padPos: THREE.Vector3; yaw: number }[] = [];
+  private baseShips: { tier: number; variant: ShipVariant; ship: Ship; padPos: THREE.Vector3; padDir: THREE.Vector3; yaw: number }[] = [];
   private workbenchHolocrystal!: THREE.Mesh;
 
   // First Temple: Slumped B1 Droid + Chiss Inquisitors Ambush + Ghost of Tsushima Stance/Glint Tutorial
@@ -1870,24 +1707,32 @@ export class TythonWorld {
   private whillsBeams: { bolt: GlowingBolt; pts: Float32Array }[] = [];
   private whillsDialogueOpened = false;
 
-  // 5 Liberatable Towns & 2 Liberatable Imperial Spaceports
+  // 5 Liberatable Towns & 3 Liberatable Imperial Spaceports
   private towns: TythonTown[] = [];
   private spaceports: TythonSpaceport[] = [];
 
-  // Camera-centered high-detail inner terrain grid (re-sampled in 12m grid steps when moving on surface)
+  // Camera-centered high-detail curved inner terrain patch (480m x 480m, snaps at >= 30m arc threshold)
   private innerTerrainMesh: THREE.Mesh | null = null;
-  private innerTerrainSegs = 64;
-  private innerTerrainSize = 420;
-  private innerCenterX = 1e9;
-  private innerCenterZ = 1e9;
+  private innerTerrainSegs = 72;
+  private innerTerrainSize = 480;
+  private innerPatchBodyId: 'tython' | 'ashla' | null = null;
+  private innerPatchDir = new THREE.Vector3(0, 1, 0);
+  private innerPatchSnapped = false;
+  private sphericalFoliage: TythonSphericalFoliage | null = null;
+  private foliageClearings: { dir: THREE.Vector3; radiusM: number }[] = [];
 
-  // Dynamic Orbiting Sun + Tidally Locked Physical Ashla Moon + High-Altitude Orbital Tython Globe
+  // Dynamic Orbiting Sun + Unified Spherical Planet Tython + Spherical Cloud Deck + Rayleigh Atmosphere + Spherical Moon Ashla
   private sunPhase = Math.PI * 0.36; // Start in warm mid-morning daylight
   private sunDir = new THREE.Vector3(0.45, 0.72, -0.52).normalize();
-  private orbitalTythonGlobe: TythonPlanetHandle | null = null;
   private ashlaMoonGroup: THREE.Group | null = null;
   private ashlaObeliskCrystal: THREE.Mesh | null = null;
-  private cloudDeckRing: THREE.Mesh | null = null;
+  private cloudDeckSphere: THREE.Mesh | null = null;
+  private atmosphereShell: THREE.Mesh | null = null;
+  private monolithGroup: THREE.Group | null = null;
+  private whillsGroup: THREE.Group | null = null;
+  private firstTempleGroup: THREE.Group | null = null;
+  private sithTempleGroup: THREE.Group | null = null;
+  private seeingStoneGroup: THREE.Group | null = null;
 
   // Iconic Seeing Stone Summit visuals & Force resonance feedback
   private seeingStoneBeam: THREE.Mesh | null = null;
@@ -2106,8 +1951,10 @@ export class TythonWorld {
     this.freeRoamMode = freeRoam;
     this.group.visible = true;
     this.elapsed = 0;
+    // Strictly opt-in spherical gravity & locomotion for Planet Tython + Moon Ashla!
+    this.game.activeSphericalBodies = [...TYTHON_SPHERICAL_BODIES];
 
-    // Apply saved or checkpoint-derived Tython progress (safely pad legacy 3-town arrays to 5 towns)
+    // Apply saved or checkpoint-derived Tython progress (safely pad legacy arrays to 5 towns & 3 spaceports)
     const savedTowns = savedProgress?.townsLiberated ? [...savedProgress.townsLiberated] : [];
     while (savedTowns.length < TYTHON_TOWN_SPECS.length) savedTowns.push(false);
     const savedPorts = savedProgress?.spaceportsLiberated ? [...savedProgress.spaceportsLiberated] : [];
@@ -2117,8 +1964,8 @@ export class TythonWorld {
       : defaultTythonProgress();
     this.discoveredPois.clear();
     this.discoveredPois.add('rebel_base');
-    this.innerCenterX = 1e9;
-    this.innerCenterZ = 1e9;
+    this.innerPatchSnapped = false;
+    this.innerPatchBodyId = null;
 
     if (freeRoam) {
       // Tython Free Roam: Full Samurai-Jedi armor, Battle-Droid arm, purified white staff, ALL Rebel ships unlocked,
@@ -2183,58 +2030,54 @@ export class TythonWorld {
       hv.group.visible = hv === this.tythonPodracer || hv === this.basePodracer || hv === this.baseSpeederBike;
     }
     if (this.tythonPodracer) {
-      this.tythonPodracer.reset(
-        TYTHON_PODRACE_START.x,
-        TYTHON_PODRACE_START.z,
-        Math.atan2(215 - 120, 375 - 330),
-      );
+      const nextGatePos = surfacePos(TYTHON_SPHERE_BODY, TYTHON_PODRACE_SPHERE_DIRS[1]);
+      const startPos = surfacePos(TYTHON_SPHERE_BODY, TYTHON_PODRACE_SPHERE_DIRS[0]);
+      const startYaw = sphereTangentYaw(TYTHON_PODRACE_SPHERE_DIRS[0], _v1.subVectors(nextGatePos, startPos));
+      this.tythonPodracer.resetOnSphere(TYTHON_SPHERE_BODY, TYTHON_PODRACE_SPHERE_DIRS[0], startYaw);
       this.tythonPodracer.group.visible = true;
     }
     if (this.basePodracer) {
-      this.basePodracer.reset(TYTHON_BASE_POS.x - 42, TYTHON_BASE_POS.z + 24, Math.PI * 0.85);
+      const bpDir = offsetDirOnSphere(TYTHON_SPHERE_BODY, POI_REBEL_BASE.dir, -42, 24, new THREE.Vector3());
+      this.basePodracer.resetOnSphere(TYTHON_SPHERE_BODY, bpDir, Math.PI * 0.85);
       this.basePodracer.group.visible = true;
     }
     if (this.baseSpeederBike) {
-      this.baseSpeederBike.reset(TYTHON_BASE_POS.x + 38, TYTHON_BASE_POS.z + 18, Math.PI * 1.12);
+      const sbDir = offsetDirOnSphere(TYTHON_SPHERE_BODY, POI_REBEL_BASE.dir, 38, 18, new THREE.Vector3());
+      this.baseSpeederBike.resetOnSphere(TYTHON_SPHERE_BODY, sbDir, Math.PI * 1.12);
       this.baseSpeederBike.group.visible = true;
     }
 
-    // Position player according to startCp
+    // Position player according to startCp on the 3D spherical planet
     const p = this.game.player;
     this.game.forceFoot();
     if (startCp === 10) {
-      // Act IV: Spawn right at the Monolith Summit Sanctuary Approach overlooking the obsidian ritual arena!
-      const sx = TYTHON_MONOLITH_APPROACH_POS.x;
-      const sz = TYTHON_MONOLITH_APPROACH_POS.z;
-      const sy = tythonWalkableHeight(sx, sz);
-      p.place(sx, sz, Math.PI, sy + 2.5);
-      p.respawnPoint.set(sx, sy, sz);
+      // Act IV: Spawn right at the Far-Side Monolith Summit Sanctuary Approach overlooking the obsidian ritual arena!
+      p.placeOnSphere(TYTHON_SPHERE_BODY, TYTHON_MONOLITH_APPROACH_DIR, Math.PI, 0.2);
+      p.respawnPoint.copy(p.pos);
       p.avatar.setSaberOn(true, this.game.audio, p.pos);
     } else if (startCp === 8 && !this.progress.atatDefeated) {
       // Direct drop to Stormy Western Cliffs AT-AT Boss!
-      const sx = TYTHON_ATAT_CLIFF_POS.x + 42;
-      const sz = TYTHON_ATAT_CLIFF_POS.z + 18;
-      const sy = tythonWalkableHeight(sx, sz);
-      p.place(sx, sz, -Math.PI * 0.55, sy + 4);
-      p.respawnPoint.set(sx, sy, sz);
+      const dropDir = offsetDirOnSphere(TYTHON_SPHERE_BODY, POI_ATAT_CLIFF.dir, 42, 18, new THREE.Vector3());
+      p.placeOnSphere(TYTHON_SPHERE_BODY, dropDir, -Math.PI * 0.55, 0.2);
+      p.respawnPoint.copy(p.pos);
       this.startAtAtBossEncounter();
     } else {
       // Spawn on the unobstructed Sanctuary Southern Courtyard Terrace overlooking the WBW banners,
       // weathered Sanctuary pavilion & fleet pads, granite highlands, and orbital sky vista.
-      const sx = TYTHON_BASE_POS.x;
-      const sz = TYTHON_BASE_POS.z + 34;
-      const sy = tythonFloorAt(sx, sz, TYTHON_BASE_POS.y + 4);
-      const spawnYaw = Math.PI * 0.96;
-      p.place(sx, sz, spawnYaw, sy + 2.5);
-      p.respawnPoint.set(sx, sy, sz);
+      const spawnDir = offsetDirOnSphere(TYTHON_SPHERE_BODY, POI_REBEL_BASE.dir, 0, 34, new THREE.Vector3());
+      p.placeOnSphere(TYTHON_SPHERE_BODY, spawnDir, Math.PI * 0.96, 0.2);
+      p.respawnPoint.copy(p.pos);
       this.game.cam.pitch = 0.14;
     }
+    this.updateInnerTerrain(p.pos);
   }
 
   exit(): void {
     this.active = false;
     this.freeRoamMode = false;
     this.group.visible = false;
+    // Clear opt-in spherical bodies so all non-Tython modes remain 100% flat-Y unchanged!
+    this.game.activeSphericalBodies = [];
     this.podraceActive = false;
     this.syncPodraceCircuitVisibility();
     this.act4Stage = 'idle';
@@ -2263,16 +2106,23 @@ export class TythonWorld {
     const sun = this.game.world?.sun;
     const hemi = this.game.world?.hemi;
     const fp = this.game.focusPos();
-    const camY = this.game.camera.position.y;
-    const spaceBlend = smoothstep(650, 2150, camY);
+    const camPos = this.game.camera.position;
+    const dom = resolveDominantSphericalBody(camPos, TYTHON_SPHERICAL_BODIES, _domRes);
+    const camUp = dom ? dom.up : _up;
+    const onAshla = dom?.body.id === 'ashla';
+    const radialAlt = dom ? Math.max(0, dom.alt) : Math.max(0, camPos.y);
+    // Moon Ashla is vacuum-crisp starry space; Tython transitions seamlessly from azure sky to black orbital space
+    const spaceBlend = onAshla ? 1.0 : smoothstep(260, 880, radialAlt);
 
     // Dynamic orbiting sun day-night cycle (~11 min per full revolution, updating existing single sun light only!)
     const ang = this.sunPhase;
     const sunY = Math.sin(ang) * 0.86;
     const sunHor = Math.sqrt(Math.max(0.02, 1 - sunY * sunY));
     this.sunDir.set(Math.cos(ang) * sunHor * 0.85, sunY, Math.sin(ang * 0.5 + 0.6) * sunHor * 0.52).normalize();
-    const dayAmt = smoothstep(-0.14, 0.24, sunY);
-    const duskAmt = Math.exp(-Math.pow((sunY - 0.03) / 0.16, 2));
+    // True local sun elevation relative to player's position on the 3D sphere!
+    const localSunElev = this.sunDir.dot(camUp);
+    const dayAmt = smoothstep(-0.14, 0.24, localSunElev);
+    const duskAmt = Math.exp(-Math.pow((localSunElev - 0.03) / 0.16, 2));
     const nightAmt = 1 - dayAmt;
 
     // Position the existing mounted sun light along the orbiting sun vector (ZERO lights created/removed!)
@@ -2392,13 +2242,16 @@ export class TythonWorld {
   ): void {
     const zenith = _skyZen.copy(skyCol).multiplyScalar(0.72);
     const horizon = _skyHor.copy(fogCol).lerp(_skyWhite, 0.24 * (1 - storm) * (1 - nightAmt * 0.8));
-    this.sky?.setAtmosphere(zenith, horizon, storm, mono, flash, flashCol, this.sunDir, spaceBlend, nightAmt);
+    const dom = resolveDominantSphericalBody(this.game.camera.position, TYTHON_SPHERICAL_BODIES, _domRes);
+    const camUp = dom ? dom.up : _up;
+    this.sky?.setAtmosphere(zenith, horizon, storm, mono, flash, flashCol, this.sunDir, spaceBlend, nightAmt, camUp);
     const sh = this.visShared;
     if (sh) {
       sh.uSkyCol.value.copy(horizon);
       sh.uStorm.value = storm;
       sh.uSunDir.value.copy(this.sunDir);
       sh.uSpaceBlend.value = spaceBlend;
+      sh.uCamUp.value.copy(camUp);
       if (sunCol) sh.uSunCol.value.copy(sunCol);
     }
   }
@@ -2430,114 +2283,47 @@ export class TythonWorld {
     this.initPoiRegistry();
   }
 
-  private fillTerrainVertexColors(pos: THREE.BufferAttribute, cols: Float32Array): void {
-    // Subtle near-neutral earthy/rocky/sage/heather modulation so photogrammetry PBR textures
-    // (tython_meadow, tython_granite, tython_forest) render with authentic natural hues, never flat green.
-    const cSand = new THREE.Color(0xc4b89e);
-    const cMeadow = new THREE.Color(0xa8a894);
-    const cSage = new THREE.Color(0x969e8a);
-    const cHeather = new THREE.Color(0xb09f88);
-    const cSoil = new THREE.Color(0x8c8472);
-    const cCourtyard = new THREE.Color(0xb2a896);
-    const cCanyon = new THREE.Color(0xbeb29c);
-    const cRock = new THREE.Color(0x82888e);
-    const cVolc = new THREE.Color(0x504952);
-    const cSnow = new THREE.Color(0xdce4ee);
-    const tmpC = new THREE.Color();
+  private sphereVertexColor(dir: THREE.Vector3, elev: number, out: THREE.Color): void {
+    const cSand = _tyTmpCol.setHex(0xc4b89e);
+    const patchA = Math.sin(dir.x * 11.4 + dir.z * 9.8 + dir.y * 7.2) * 0.5 + 0.5;
+    const patchB = Math.cos(dir.y * 16.5 - dir.x * 14.2 + dir.z * 11.1) * 0.5 + 0.5;
 
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-      const h = pos.getY(i);
-
-      const baseD = Math.hypot(x - TYTHON_BASE_POS.x, z - TYTHON_BASE_POS.z);
-      const sithD = Math.hypot(x - TYTHON_SITH_TEMPLE_POS.x, z - TYTHON_SITH_TEMPLE_POS.z);
-      const cliffD = Math.hypot(x - TYTHON_ATAT_CLIFF_POS.x, z - TYTHON_ATAT_CLIFF_POS.z);
-      const seeD = Math.hypot(x - TYTHON_SEEING_STONE_POS.x, z - TYTHON_SEEING_STONE_POS.z);
-      const patchA = Math.sin(x * 0.0041 + z * 0.0033) * 0.5 + 0.5;
-      const patchB = Math.cos(x * 0.0078 - z * 0.0064 + 1.3) * 0.5 + 0.5;
-
-      if (h < 2.8) {
-        tmpC.copy(cSand);
-      } else if (h < 18) {
-        tmpC.copy(cSand).lerp(cMeadow, smoothstep(2.8, 12, h));
-        tmpC.lerp(cSage, patchA * 0.25);
-      } else if (h < 68) {
-        const elevMix = smoothstep(20, 54, h);
-        tmpC.copy(cMeadow).lerp(cSage, elevMix * 0.65);
-        tmpC.lerp(cHeather, smoothstep(0.35, 0.85, patchA) * 0.38);
-        tmpC.lerp(cSoil, smoothstep(0.45, 0.90, patchB) * 0.24);
-        if (Math.hypot(x, z) > 1050) tmpC.lerp(cHeather, smoothstep(0.3, 0.85, patchA) * 0.35);
-      } else if (h < 116) {
-        tmpC.copy(cSoil).lerp(cHeather, smoothstep(66, 98, h));
-      } else {
-        tmpC.copy(cHeather).lerp(cSnow, smoothstep(116, 146, h));
-      }
-
-      if (baseD < 68) {
-        tmpC.lerp(cCourtyard, (1 - smoothstep(22, 68, baseD)) * 0.55);
-      }
-      if (seeD < 260) {
-        tmpC.lerp(cCanyon, (1 - smoothstep(35, 260, seeD)) * 0.72);
-      }
-      if (sithD < 150) {
-        tmpC.lerp(cVolc, (1 - smoothstep(45, 150, sithD)) * 0.82);
-      }
-      if (cliffD < 135) {
-        tmpC.lerp(cRock, (1 - smoothstep(45, 135, cliffD)) * 0.68);
-      }
-
-      cols[i * 3] = tmpC.r;
-      cols[i * 3 + 1] = tmpC.g;
-      cols[i * 3 + 2] = tmpC.b;
+    if (elev < 2.8) {
+      out.copy(cSand);
+    } else if (elev < 18) {
+      out.setHex(0xc4b89e).lerp(_tyFlashCol.setHex(0xa8a894), smoothstep(2.8, 12, elev));
+      out.lerp(_tyFlashCol.setHex(0x969e8a), patchA * 0.25);
+    } else if (elev < 68) {
+      const elevMix = smoothstep(20, 54, elev);
+      out.setHex(0xa8a894).lerp(_tyFlashCol.setHex(0x969e8a), elevMix * 0.65);
+      out.lerp(_tyFlashCol.setHex(0xb09f88), smoothstep(0.35, 0.85, patchA) * 0.38);
+      out.lerp(_tyFlashCol.setHex(0x8c8472), smoothstep(0.45, 0.90, patchB) * 0.24);
+    } else if (elev < 96) {
+      out.setHex(0x8c8472).lerp(_tyFlashCol.setHex(0xb09f88), smoothstep(66, 94, elev));
+    } else {
+      out.setHex(0xb09f88).lerp(_tyFlashCol.setHex(0xdce4ee), smoothstep(96, 134, elev));
     }
+
+    const baseArc = greatCircleArcMeters(TYTHON_SPHERE_BODY, dir, POI_REBEL_BASE.dir);
+    if (baseArc < 76) out.lerp(_tyFlashCol.setHex(0xb2a896), (1 - smoothstep(24, 76, baseArc)) * 0.55);
+    const seeArc = greatCircleArcMeters(TYTHON_SPHERE_BODY, dir, POI_SEEING_STONE.dir);
+    if (seeArc < 280) out.lerp(_tyFlashCol.setHex(0xbeb29c), (1 - smoothstep(40, 280, seeArc)) * 0.72);
+    const sithArc = greatCircleArcMeters(TYTHON_SPHERE_BODY, dir, POI_SITH_TEMPLE.dir);
+    if (sithArc < 210) out.lerp(_tyFlashCol.setHex(0x504952), (1 - smoothstep(55, 210, sithArc)) * 0.82);
+    const monoArc = greatCircleArcMeters(TYTHON_SPHERE_BODY, dir, POI_MONOLITH.dir);
+    if (monoArc < 260) out.lerp(_tyFlashCol.setHex(0x463d4e), (1 - smoothstep(60, 260, monoArc)) * 0.78);
+    const cliffArc = greatCircleArcMeters(TYTHON_SPHERE_BODY, dir, POI_ATAT_CLIFF.dir);
+    if (cliffArc < 160) out.lerp(_tyFlashCol.setHex(0x82888e), (1 - smoothstep(45, 160, cliffArc)) * 0.68);
   }
 
   private buildTerrainAndForests(isMobile: boolean): void {
-    // 1. Wide Outer Continental / Archipelago Horizon Terrain (7200m x 7200m, subtle horizon curvature)
-    const segs = isMobile ? 140 : 210;
-    const size = TYTHON_WORLD_RADIUS * 2;
-    const geo = new THREE.PlaneGeometry(size, size, segs, segs);
-    geo.rotateX(-Math.PI * 0.5);
-
-    const pos = geo.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < pos.count; i++) {
-      pos.setY(i, tythonHeight(pos.getX(i), pos.getZ(i)));
-    }
-    const cols = new Float32Array(pos.count * 3);
-    this.fillTerrainVertexColors(pos, cols);
-    geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-    geo.computeVertexNormals();
-    addTerrainValleyAO(geo, segs);
-
-    // Shared height / foliage-mask / slope field covering the entire 7200m planet
-    const clearings: [number, number, number][] = [
-      [TYTHON_BASE_POS.x, TYTHON_BASE_POS.z, 68],
-      [TYTHON_FIRST_TEMPLE_POS.x, TYTHON_FIRST_TEMPLE_POS.z, 26],
-      [TYTHON_SITH_TEMPLE_POS.x, TYTHON_SITH_TEMPLE_POS.z, 52],
-      [TYTHON_WHILLS_TEMPLE_POS.x, TYTHON_WHILLS_TEMPLE_POS.z, 30],
-      [TYTHON_MONOLITH_POS.x, TYTHON_MONOLITH_POS.z, 64],
-      [TYTHON_ATAT_CLIFF_POS.x, TYTHON_ATAT_CLIFF_POS.z, 44],
-      [TYTHON_PODRACE_START.x, TYTHON_PODRACE_START.z, 30],
-      [TYTHON_SEEING_STONE_POS.x, TYTHON_SEEING_STONE_POS.z, 24],
-      [TYTHON_VENATOR_WRECK_POS.x, TYTHON_VENATOR_WRECK_POS.z, 76],
-      [TYTHON_RELAY_SPIRE_POS.x, TYTHON_RELAY_SPIRE_POS.z, 34],
-      [TYTHON_LIGHTHOUSE_POS.x, TYTHON_LIGHTHOUSE_POS.z, 24],
-      [TYTHON_STONE_CIRCLE_POS.x, TYTHON_STONE_CIRCLE_POS.z, 30],
-      ...TYTHON_TOWN_SPECS.map((t): [number, number, number] => [t.pos.x, t.pos.z, 58]),
-      ...TYTHON_SPACEPORT_SPECS.map((s): [number, number, number] => [s.pos.x, s.pos.z, 72]),
-    ];
-    const fieldSegs = isMobile ? 180 : 280;
-    const field = buildTythonHeightField(fieldSegs, tythonHeight, (x, z) => {
-      let m = 1;
-      for (const c of clearings) {
-        const d = Math.hypot(x - c[0], z - c[1]);
-        if (d < c[2]) m = Math.min(m, smoothstep(c[2] * 0.72, c[2], d));
-      }
-      return m;
-    });
+    // Minimal heightfield for legacy shared uniform compatibility (all actual planet shaders use true 3D radial math)
+    const field = buildTythonHeightField(32, tythonHeight, () => 1);
     const shared = createTythonSharedUniforms(field);
     shared.uTime = this.waterUniforms.uTime;
+    shared.uPlanetCenter.value.copy(TYTHON_SPHERE_CENTER);
+    shared.uPlanetRadius.value = TYTHON_SPHERE_RADIUS;
+    shared.uBaseWorldPos.value.copy(TYTHON_BASE_POS);
     this.visShared = shared;
 
     const terrainMat = new THREE.MeshStandardMaterial({
@@ -2545,97 +2331,140 @@ export class TythonWorld {
       roughness: 0.9,
       metalness: 0.02,
     });
-    // Photogrammetry tri-planar PBR + subtle planetary horizon curvature
+    // True 3D spherical tri-planar photogrammetry PBR + fwidth orbital AA
     upgradeTythonTerrainMaterial(terrainMat, shared);
-    const terrainMesh = new THREE.Mesh(geo, terrainMat);
-    terrainMesh.receiveShadow = true;
-    terrainMesh.frustumCulled = false;
-    this.group.add(terrainMesh);
 
-    // 2. Camera-Centered High-Detail Inner Terrain Grid (420m x 420m, ~5m vertex spacing around the player!)
-    this.innerTerrainSegs = isMobile ? 54 : 80;
-    this.innerTerrainSize = 420;
+    // 1. Unified 6-Face Cube-Sphere Planet Tython (R = 2600m, 80x80 desktop / 52x52 mobile per face)
+    const faceSegs = isMobile ? 52 : 80;
+    const sphereGeo = buildCubeSphereGeometry(TYTHON_SPHERE_RADIUS, faceSegs, tythonSphereElev, {
+      computeValleyAO: true,
+      colorFn: (dir, elev, out) => this.sphereVertexColor(dir, elev, out),
+    });
+    const planetMesh = new THREE.Mesh(sphereGeo, terrainMat);
+    planetMesh.position.copy(TYTHON_SPHERE_CENTER);
+    planetMesh.receiveShadow = true;
+    planetMesh.frustumCulled = false;
+    this.group.add(planetMesh);
+
+    // 2. Camera-Centered Curved High-Detail Surface Patch (480m x 480m, 72x72 desktop / 48x48 mobile)
+    this.innerTerrainSegs = isMobile ? 48 : 72;
+    this.innerTerrainSize = 480;
     const innerGeo = new THREE.PlaneGeometry(this.innerTerrainSize, this.innerTerrainSize, this.innerTerrainSegs, this.innerTerrainSegs);
-    innerGeo.rotateX(-Math.PI * 0.5);
     const innerCount = innerGeo.attributes.position.count;
     innerGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(innerCount * 3), 3));
     const innerAo = new Float32Array(innerCount);
     innerAo.fill(0.92);
     innerGeo.setAttribute('aAO', new THREE.BufferAttribute(innerAo, 1));
-    this.innerTerrainMesh = new THREE.Mesh(innerGeo, terrainMat);
+    const innerMat = terrainMat.clone();
+    innerMat.polygonOffset = true;
+    innerMat.polygonOffsetFactor = -1;
+    innerMat.polygonOffsetUnits = -1;
+    upgradeTythonTerrainMaterial(innerMat, shared);
+    this.innerTerrainMesh = new THREE.Mesh(innerGeo, innerMat);
     this.innerTerrainMesh.receiveShadow = true;
     this.innerTerrainMesh.frustumCulled = false;
     this.group.add(this.innerTerrainMesh);
 
-    // 3. Sparkling Winding Highland Rivers with animated current foam
-    const riverMesh = buildTythonRivers(TYTHON_RIVERS, tythonHeight, shared);
-    if (riverMesh) this.group.add(riverMesh);
+    // 3. Spherical Cloud Deck (R = 2860m) + Rayleigh/Mie Atmospheric Scattering Shell (R = 3220m)
+    this.cloudDeckSphere = createTythonSphericalCloudDeck(shared, isMobile);
+    this.atmosphereShell = createTythonAtmosphereShell(shared, isMobile);
+    this.group.add(this.cloudDeckSphere, this.atmosphereShell);
 
-    // Wind-animated GPU-wrapped grass tufts, coastal ferns & wildflowers (distance faded)
-    const foliage = createTythonFoliage(shared, isMobile, this.rnd);
-    this.group.add(foliage.grass, foliage.ferns, foliage.flowers);
+    // Register spherical clearing circles for foliage & forests
+    this.foliageClearings = ALL_TYTHON_SPHERE_POIS.map((p) => ({
+      dir: p.dir,
+      radiusM: Math.max(36, p.innerArcM + 16),
+    }));
+    this.foliageClearings.push({ dir: TYTHON_MONOLITH_APPROACH_DIR, radiusM: 34 });
 
-    // Stratified basalt sea stacks & column clusters along the western storm coast
-    for (const o of buildTythonSeaStacks(tythonHeight, isMobile, this.rnd)) this.group.add(o);
+    // 4. Radially aligned spherical patch grass tufts, coastal ferns & wildflowers (updates on >= 30m snap)
+    this.sphericalFoliage = createSphericalTythonFoliage(shared, isMobile, this.rnd);
+    this.group.add(this.sphericalFoliage.group);
 
-    // Instanced shoreline boulders, smooth river stones & swaying riverbank reeds/cattails (zero extra lights)
-    for (const o of buildTythonShoreDetails(TYTHON_RIVERS, tythonHeight, shared, isMobile, this.rnd)) this.group.add(o);
+    // 5. Radially aligned basalt sea stacks along coastal bays across continents
+    const seaStackCoasts = [
+      POI_REBEL_BASE.dir,
+      POI_ATAT_CLIFF.dir,
+      POI_LIGHTHOUSE.dir,
+      POI_TOWNS[0].dir,
+      POI_TOWNS[3].dir,
+    ];
+    for (const o of buildTythonSphericalSeaStacks(seaStackCoasts, isMobile, this.rnd)) {
+      this.group.add(o);
+    }
 
-    // Organic multi-branch broadleaf & tiered conifer forests across the expanded 7200m world
-    const maxTrees = isMobile ? 1050 : 2800;
+    // 6. Organic multi-branch broadleaf & tiered conifer forests radially aligned across all 5 continents
+    const maxTrees = isMobile ? 920 : 2400;
     const treeHeights: number[] = [];
     const treeTransforms: THREE.Matrix4[] = [];
     const dummy = new THREE.Object3D();
-    const excludePts: [number, number, number][] = [
-      [TYTHON_BASE_POS.x, TYTHON_BASE_POS.z, 92],
-      [TYTHON_FIRST_TEMPLE_POS.x, TYTHON_FIRST_TEMPLE_POS.z, 62],
-      [TYTHON_SITH_TEMPLE_POS.x, TYTHON_SITH_TEMPLE_POS.z, 76],
-      [TYTHON_WHILLS_TEMPLE_POS.x, TYTHON_WHILLS_TEMPLE_POS.z, 64],
-      [TYTHON_MONOLITH_POS.x, TYTHON_MONOLITH_POS.z, 95],
-      [TYTHON_ATAT_CLIFF_POS.x, TYTHON_ATAT_CLIFF_POS.z, 96],
-      [TYTHON_PODRACE_START.x, TYTHON_PODRACE_START.z, 46],
-      [TYTHON_SEEING_STONE_POS.x, TYTHON_SEEING_STONE_POS.z, 68],
-      [TYTHON_VENATOR_WRECK_POS.x, TYTHON_VENATOR_WRECK_POS.z, 92],
-      [TYTHON_RELAY_SPIRE_POS.x, TYTHON_RELAY_SPIRE_POS.z, 48],
-      [TYTHON_LIGHTHOUSE_POS.x, TYTHON_LIGHTHOUSE_POS.z, 36],
-      [TYTHON_STONE_CIRCLE_POS.x, TYTHON_STONE_CIRCLE_POS.z, 46],
-      ...TYTHON_TOWN_SPECS.map((t): [number, number, number] => [t.pos.x, t.pos.z, 70]),
-      ...TYTHON_SPACEPORT_SPECS.map((s): [number, number, number] => [s.pos.x, s.pos.z, 86]),
-    ];
+    const tDir = new THREE.Vector3();
+    const tPos = new THREE.Vector3();
 
-    for (let attempt = 0; attempt < maxTrees * 4 && treeTransforms.length < maxTrees; attempt++) {
-      // Half on central sanctuary continent, half across outer continents & island archipelagos
-      const span = attempt % 2 === 0 ? 1800 : 6500;
-      const tx = (this.rnd() - 0.5) * span;
-      const tz = (this.rnd() - 0.5) * span;
-      const ty = tythonHeight(tx, tz);
-      if (ty < 7.5 || ty > 82) continue;
+    // Bias ~45% of trees around major northern & temperate POIs so landing zones feel lush, ~55% globally across sphere
+    const biomeSeeds = [
+      POI_REBEL_BASE.dir,
+      POI_FIRST_TEMPLE.dir,
+      POI_WHILLS_TEMPLE.dir,
+      POI_PODRACE_START.dir,
+      POI_TOWNS[0].dir,
+      POI_TOWNS[1].dir,
+      POI_TOWNS[2].dir,
+      POI_TOWNS[3].dir,
+      POI_TOWNS[4].dir,
+      POI_STONE_CIRCLE.dir,
+    ];
+    const sE = new THREE.Vector3();
+    const sN = new THREE.Vector3();
+
+    for (let attempt = 0; attempt < maxTrees * 6 && treeTransforms.length < maxTrees; attempt++) {
+      if (attempt % 2 === 0) {
+        // Biased cluster around continent biomes
+        const seed = biomeSeeds[attempt % biomeSeeds.length];
+        surfaceBasis(seed, sE, sN);
+        const ang = this.rnd() * Math.PI * 2;
+        const radM = 85 + this.rnd() * 680;
+        tDir
+          .copy(seed)
+          .addScaledVector(sE, (Math.cos(ang) * radM) / TYTHON_SPHERE_RADIUS)
+          .addScaledVector(sN, (Math.sin(ang) * radM) / TYTHON_SPHERE_RADIUS)
+          .normalize();
+      } else {
+        // Uniform random point on entire 3D sphere
+        const u = this.rnd() * 2 - 1;
+        const theta = this.rnd() * Math.PI * 2;
+        const rHor = Math.sqrt(Math.max(0, 1 - u * u));
+        tDir.set(rHor * Math.cos(theta), u, rHor * Math.sin(theta));
+      }
+
+      const elev = tythonSphereElev(tDir);
+      if (elev < 6.8 || elev > 80) continue;
 
       let blocked = false;
-      for (let k = 0; k < excludePts.length; k++) {
-        const ep = excludePts[k];
-        if (Math.hypot(tx - ep[0], tz - ep[1]) < ep[2]) {
+      for (let k = 0; k < this.foliageClearings.length; k++) {
+        const cl = this.foliageClearings[k];
+        if (greatCircleArcMeters(TYTHON_SPHERE_BODY, tDir, cl.dir) < cl.radiusM + 14) {
           blocked = true;
           break;
         }
       }
       if (blocked) continue;
-      // Keep podrace corridor clear
-      for (let g = 0; g < PODRACE_GATES.length; g++) {
-        if (Math.hypot(tx - PODRACE_GATES[g][0], tz - PODRACE_GATES[g][1]) < 32) {
+      // Keep spherical Podrace corridor clear
+      for (let g = 0; g < TYTHON_PODRACE_SPHERE_DIRS.length; g++) {
+        if (greatCircleArcMeters(TYTHON_SPHERE_BODY, tDir, TYTHON_PODRACE_SPHERE_DIRS[g]) < 36) {
           blocked = true;
           break;
         }
       }
       if (blocked) continue;
 
-      const sc = 0.75 + this.rnd() * 0.95;
-      dummy.position.set(tx, ty - 0.85, tz);
-      dummy.rotation.set((this.rnd() - 0.5) * 0.08, this.rnd() * Math.PI * 2, (this.rnd() - 0.5) * 0.08);
+      tPos.copy(tDir).multiplyScalar(TYTHON_SPHERE_RADIUS + elev - 0.85).add(TYTHON_SPHERE_CENTER);
+      alignGroupToSphere(dummy, TYTHON_SPHERE_CENTER, tPos, this.rnd() * Math.PI * 2);
+      const sc = 0.78 + this.rnd() * 0.92;
       dummy.scale.set(sc, sc * (0.85 + this.rnd() * 0.4), sc);
       dummy.updateMatrix();
       treeTransforms.push(dummy.matrix.clone());
-      treeHeights.push(ty);
+      treeHeights.push(elev);
     }
 
     if (treeTransforms.length > 0) {
@@ -2646,104 +2475,25 @@ export class TythonWorld {
   }
 
   private buildAnimatedWater(isMobile: boolean): void {
-    const segs = isMobile ? 104 : 168;
-    const geo = new THREE.PlaneGeometry(10200, 10200, segs, segs);
-    geo.rotateX(-Math.PI * 0.5);
-
-    // Turquoise-to-emerald Gerstner ocean with depth absorption, glitter path & shoreline foam rings
+    // True 3D Spherical Ocean Cube-Sphere (R = 2600.0m) with radial Gerstner swells, Beer-Lambert depth & shore foam!
+    const segs = isMobile ? 36 : 56;
+    const oceanGeo = buildCubeSphereGeometry(TYTHON_SPHERE_RADIUS, segs, () => 0, {
+      groundElevFn: tythonSphereElev,
+    });
     const shared = this.visShared;
     if (shared) {
-      const ocean = new THREE.Mesh(geo, createTythonWaterMaterial(shared, this.waterUniforms));
-      ocean.position.y = TYTHON_WATER_Y;
+      const ocean = new THREE.Mesh(oceanGeo, createTythonSphericalWaterMaterial(shared, this.waterUniforms));
+      ocean.position.copy(TYTHON_SPHERE_CENTER);
       ocean.receiveShadow = true;
       ocean.frustumCulled = false;
       this.group.add(ocean);
-      return;
     }
-
-    const waterMat = new THREE.MeshStandardMaterial({
-      color: 0x124d6c,
-      roughness: 0.16,
-      metalness: 0.24,
-      transparent: true,
-      opacity: 0.92,
-    });
-
-    const uniforms = this.waterUniforms;
-    waterMat.onBeforeCompile = (shader) => {
-      shader.uniforms.uTime = uniforms.uTime;
-      shader.uniforms.uWindWake = uniforms.uWindWake;
-
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-          uniform float uTime;
-          uniform vec4 uWindWake[6];
-          varying vec3 vWaterWorldPos;
-          varying float vWakeRipple;
-          varying float vWaveCrest;`,
-        )
-        .replace(
-          '#include <begin_vertex>',
-          `#include <begin_vertex>
-          vec3 wPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
-          float sw1 = sin(wPos.x * 0.036 + uTime * 1.65) * 0.58;
-          float sw2 = cos(wPos.z * 0.042 - uTime * 1.35 + wPos.x * 0.015) * 0.46;
-          float sw3 = sin((wPos.x - wPos.z) * 0.085 + uTime * 2.4) * 0.22;
-          float wakeDisp = 0.0;
-          float wakeGlow = 0.0;
-          for (int wi = 0; wi < 6; wi++) {
-            float ws = uWindWake[wi].w;
-            if (ws > 0.01) {
-              float wd = length(wPos.xz - uWindWake[wi].xz);
-              float env = exp(-wd * 0.028) * ws;
-              float ring = sin(wd * 0.46 - uTime * 11.5);
-              wakeDisp += ring * env * 1.15;
-              wakeGlow += (0.5 + 0.5 * ring) * env;
-            }
-          }
-          float totalWave = sw1 + sw2 + sw3 + wakeDisp;
-          transformed.y += totalWave;
-          vWaterWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
-          vWakeRipple = clamp(wakeGlow, 0.0, 1.5);
-          vWaveCrest = clamp((sw1 + sw2 + sw3) * 0.45 + 0.5, 0.0, 1.0);`,
-        );
-
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-          uniform float uTime;
-          uniform vec4 uWindWake[6];
-          varying vec3 vWaterWorldPos;
-          varying float vWakeRipple;
-          varying float vWaveCrest;`,
-        )
-        .replace(
-          '#include <dithering_fragment>',
-          `vec3 viewDirW = normalize(cameraPosition - vWaterWorldPos);
-          float fresnel = pow(1.0 - max(dot(viewDirW, vec3(0.0, 1.0, 0.0)), 0.0), 3.2);
-          vec3 skyTint = vec3(0.46, 0.72, 0.92);
-          float shimmer = 0.5 + 0.5 * sin(vWaterWorldPos.x * 0.22 + vWaterWorldPos.z * 0.19 - uTime * 2.8);
-          float crestFoam = smoothstep(0.76, 0.96, vWaveCrest) * 0.24 * shimmer;
-          float wakeFoam = smoothstep(0.14, 0.85, vWakeRipple) * 0.78;
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, skyTint, fresnel * 0.52);
-          gl_FragColor.rgb += vec3(0.84, 0.96, 1.0) * (crestFoam + wakeFoam);
-          #include <dithering_fragment>`,
-        );
-    };
-    protectCustomShaderMaterial(waterMat);
-
-    const ocean = new THREE.Mesh(geo, waterMat);
-    ocean.position.y = TYTHON_WATER_Y;
-    ocean.receiveShadow = true;
-    this.group.add(ocean);
   }
 
   private buildMaceHomeAndRebelBase(maceEta2: Ship | null): void {
     const baseG = new THREE.Group();
-    baseG.position.copy(TYTHON_BASE_POS);
+    alignGroupToSphere(baseG, TYTHON_SPHERE_CENTER, TYTHON_BASE_POS, 0);
+    baseG.updateMatrixWorld(true);
     this.group.add(baseG);
 
     const stoneMat = createTythonWeatheredStoneMaterial(0x9a968b, 0.24, 0.56);
@@ -2757,9 +2507,10 @@ export class TythonWorld {
     const cyanGlow = new THREE.MeshBasicMaterial({ color: 0x5ce8ff });
     const goldGlow = new THREE.MeshBasicMaterial({ color: 0xd9b86c });
 
-    // 1. Mace's Cliffside Jedi Home (-34, 0, +12 relative to TYTHON_BASE_POS -> TYTHON_HOME_POS)
+    // 1. Mace's Cliffside Jedi Home at POI_HOME (lat +89.4, lon -35 -> ~160m scenic walk/speeder hop from Rebel Base!)
     const homeG = new THREE.Group();
-    homeG.position.set(TYTHON_HOME_POS.x - TYTHON_BASE_POS.x, 0, TYTHON_HOME_POS.z - TYTHON_BASE_POS.z);
+    alignGroupToSphere(homeG, TYTHON_SPHERE_CENTER, TYTHON_HOME_POS, 0.35);
+    this.group.add(homeG);
 
     // Circular weathered stone foundation + open sanctuary pavilion roof + timber pillars so player walks straight in!
     const homeFloor = new THREE.Mesh(new THREE.CylinderGeometry(8.2, 8.9, 0.55, 18), stoneMat);
@@ -2804,7 +2555,6 @@ export class TythonWorld {
     );
     this.workbenchHolocrystal.position.set(0, 2.25, 0);
     homeG.add(benchBase, benchTop, holoRing, this.workbenchHolocrystal);
-    baseG.add(homeG);
 
     // 1b. Always-visible Dignified World-Between-Worlds Sanctuary Courtyard & Avenue Banners
     if (this.visShared) {
@@ -2815,20 +2565,26 @@ export class TythonWorld {
         // Northern Sanctuary Avenue pair flanking the path toward the fleet & Beacon Arch
         { x: -10.5, z: -16.0, yaw: 0.12, w: 2.2, h: 3.3, poleH: 7.6 },
         { x: 10.5, z: -16.0, yaw: -0.12, w: 2.2, h: 3.3, poleH: 7.6 },
-        // Mace's Home threshold standard
-        { x: -25.5, z: 16.5, yaw: 0.72, w: 1.9, h: 2.85, poleH: 6.8 },
       ];
       for (const b of sanctuaryBanners) {
-        const wy = tythonHeight(TYTHON_BASE_POS.x + b.x, TYTHON_BASE_POS.z + b.z) - TYTHON_BASE_POS.y;
         const banner = buildTythonWbwBanner(this.visShared, {
           width: b.w,
           height: b.h,
           poleHeight: b.poleH,
           yaw: b.yaw,
         });
-        banner.position.set(b.x, wy, b.z);
+        banner.position.set(b.x, 0, b.z);
         baseG.add(banner);
       }
+      // Mace's Home threshold standard
+      const homeStd = buildTythonWbwBanner(this.visShared, {
+        width: 1.9,
+        height: 2.85,
+        poleHeight: 6.8,
+        yaw: 0.5,
+      });
+      homeStd.position.set(9.5, 0, 5.5);
+      homeG.add(homeStd);
     }
 
     // 2. Growing Rebel Base Tiers (0..7) with landing pads, bunkers, radar dish, turrets & playable starfighters!
@@ -2837,19 +2593,18 @@ export class TythonWorld {
       const spec = REBEL_BASE_FLEET[tier];
       const px = spec.padOffset[0];
       const pz = spec.padOffset[1];
-      const worldX = TYTHON_BASE_POS.x + px;
-      const worldZ = TYTHON_BASE_POS.z + pz;
-      const worldY = tythonHeight(worldX, worldZ);
+      const padDir = offsetDirOnSphere(TYTHON_SPHERE_BODY, POI_REBEL_BASE.dir, px, pz, new THREE.Vector3());
+      const padWorldPos = surfacePos(TYTHON_SPHERE_BODY, padDir);
 
-      // Landing pad deck + subtle recessed perimeter ring
+      // Landing pad deck + subtle recessed perimeter ring (aligned cleanly to local base plateau)
       const pad = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 9.4, 0.45, 18), padMat);
-      pad.position.set(px, worldY - TYTHON_BASE_POS.y + 0.22, pz);
+      pad.position.set(px, 0.22, pz);
       pad.receiveShadow = true;
       const padGlow = new THREE.Mesh(
         new THREE.RingGeometry(7.2, 7.8, 28).rotateX(-Math.PI * 0.5),
         tier === 0 ? cyanGlow : goldGlow,
       );
-      padGlow.position.set(px, worldY - TYTHON_BASE_POS.y + 0.48, pz);
+      padGlow.position.set(px, 0.48, pz);
       tg.add(pad, padGlow);
 
       // Progressive Rebel Outpost structures unlocked at each tier!
@@ -2894,9 +2649,8 @@ export class TythonWorld {
         ];
         for (let gi = 0; gi < guardOffsets.length; gi++) {
           const [gx, gz, gyaw] = guardOffsets[gi];
-          const gy = tythonHeight(TYTHON_BASE_POS.x + gx, TYTHON_BASE_POS.z + gz) - TYTHON_BASE_POS.y;
           const clone = new CloneP1AotcSkin(isMob, gi * 1.4);
-          clone.group.position.set(gx, gy, gz);
+          clone.group.position.set(gx, 0, gz);
           clone.group.rotation.y = gyaw;
           tg.add(clone.group);
           this.cloneGuards.push({ skin: clone, baseYaw: gyaw });
@@ -2940,14 +2694,13 @@ export class TythonWorld {
         // Tier 6: Grand World-Between-Worlds Sanctuary Banner Standards
         if (this.visShared) {
           for (const bx of [-14, 14]) {
-            const wy = tythonHeight(TYTHON_BASE_POS.x + bx, TYTHON_BASE_POS.z + 22) - TYTHON_BASE_POS.y;
             const std = buildTythonWbwBanner(this.visShared, {
               width: 2.35,
               height: 3.5,
               poleHeight: 8.4,
               yaw: bx < 0 ? 0.24 : -0.24,
             });
-            std.position.set(bx, wy, 22);
+            std.position.set(bx, 0, 22);
             tg.add(std);
           }
         }
@@ -2968,7 +2721,7 @@ export class TythonWorld {
       if (tier === 0 && maceEta2) {
         ship = maceEta2;
       } else {
-        ship = new Ship(this.game, worldX, worldZ, spec.yaw, spec.variant);
+        ship = new Ship(this.game, padWorldPos.x, padWorldPos.z, spec.yaw, spec.variant);
         ship.group.visible = false;
         this.game.ships.push(ship);
       }
@@ -2976,7 +2729,8 @@ export class TythonWorld {
         tier,
         variant: spec.variant,
         ship,
-        padPos: new THREE.Vector3(worldX, worldY, worldZ),
+        padPos: padWorldPos.clone(),
+        padDir,
         yaw: spec.yaw,
       });
     }
@@ -2984,7 +2738,9 @@ export class TythonWorld {
 
   private buildFirstTemple(isMobile: boolean): void {
     const g = new THREE.Group();
-    g.position.copy(TYTHON_FIRST_TEMPLE_POS);
+    alignGroupToSphere(g, TYTHON_SPHERE_CENTER, TYTHON_FIRST_TEMPLE_POS, 0);
+    g.updateMatrixWorld(true);
+    this.firstTempleGroup = g;
     this.group.add(g);
 
     const mossyStone = createTythonWeatheredStoneMaterial(0x888f7e, 0.22, 0.72);
@@ -3044,7 +2800,7 @@ export class TythonWorld {
     const sister = new TythonGroundUnit(
       this.game,
       'eleventh_sister',
-      TYTHON_FIRST_TEMPLE_POS.clone().add(new THREE.Vector3(-8, 0, -10)),
+      offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_FIRST_TEMPLE.dir, -8, -10, 0, true),
       'Eleventh Sister',
       isMobile,
     );
@@ -3057,7 +2813,7 @@ export class TythonWorld {
     const brother = new TythonGroundUnit(
       this.game,
       'twelfth_brother',
-      TYTHON_FIRST_TEMPLE_POS.clone().add(new THREE.Vector3(8, 0, -10)),
+      offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_FIRST_TEMPLE.dir, 8, -10, 0, true),
       'Twelfth Brother',
       isMobile,
     );
@@ -3071,7 +2827,7 @@ export class TythonWorld {
       const sc = new TythonGroundUnit(
         this.game,
         'scout',
-        TYTHON_FIRST_TEMPLE_POS.clone().add(new THREE.Vector3(ox, 0, oz)),
+        offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_FIRST_TEMPLE.dir, ox, oz, 0, true),
         'Inquisitorius Scout',
         isMobile,
       );
@@ -3084,7 +2840,9 @@ export class TythonWorld {
 
   private buildSithTemple(isMobile: boolean): void {
     const g = new THREE.Group();
-    g.position.copy(TYTHON_SITH_TEMPLE_POS);
+    alignGroupToSphere(g, TYTHON_SPHERE_CENTER, TYTHON_SITH_TEMPLE_POS, 0);
+    g.updateMatrixWorld(true);
+    this.sithTempleGroup = g;
     this.group.add(g);
 
     const obsMat = new THREE.MeshStandardMaterial({ color: 0x18151d, roughness: 0.34, metalness: 0.58 });
@@ -3110,8 +2868,8 @@ export class TythonWorld {
       this.sithConduits.push({
         bolt,
         pts: new Float32Array(11 * 3),
-        a: TYTHON_SITH_TEMPLE_POS.clone().add(new THREE.Vector3(sx, 18.5, sz)),
-        b: TYTHON_SITH_TEMPLE_POS.clone().add(new THREE.Vector3(0, 6.2, 0)),
+        a: g.localToWorld(new THREE.Vector3(sx, 18.5, sz)),
+        b: g.localToWorld(new THREE.Vector3(0, 6.2, 0)),
       });
     }
 
@@ -3137,7 +2895,7 @@ export class TythonWorld {
       const u = new TythonGroundUnit(
         this.game,
         role,
-        TYTHON_SITH_TEMPLE_POS.clone().add(new THREE.Vector3(ox, 0, oz)),
+        offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_SITH_TEMPLE.dir, ox, oz, 0, true),
         'Sith Temple Guard',
         isMobile,
       );
@@ -3149,7 +2907,9 @@ export class TythonWorld {
 
   private buildWhillsTemple(): void {
     const g = new THREE.Group();
-    g.position.copy(TYTHON_WHILLS_TEMPLE_POS);
+    alignGroupToSphere(g, TYTHON_SPHERE_CENTER, TYTHON_WHILLS_TEMPLE_POS, 0);
+    g.updateMatrixWorld(true);
+    this.whillsGroup = g;
     this.group.add(g);
 
     const marble = new THREE.MeshStandardMaterial({ color: 0x9ea8b2, roughness: 0.65, metalness: 0.14 });
@@ -3189,7 +2949,7 @@ export class TythonWorld {
       pg.add(base, crystal);
       g.add(pg);
 
-      const worldPos = TYTHON_WHILLS_TEMPLE_POS.clone().add(new THREE.Vector3(px, 1.2, pz));
+      const worldPos = g.localToWorld(new THREE.Vector3(px, 1.2, pz));
       this.whillsPillars.push({ group: pg, crystal, crystalMat: cMat, pos: worldPos, aligned: false });
 
       const bolt = new GlowingBolt(10, 0xffe078, 0.10, 0.42, 0xffffff);
@@ -3212,10 +2972,12 @@ export class TythonWorld {
   }
 
   private buildMountainMonolith(isMobile: boolean): void {
-    // Dramatic high-altitude Act IV Boss Arena crowning Tython's northern summit (r=34m carved obsidian altar ring!)
+    // Dramatic high-altitude Act IV Boss Arena crowning Tython's far-side southern monolith summit (r=34m carved obsidian altar ring!)
     // Uses ZERO added scene lights - modulates permanent scene-root fxLightA / fxLightB only!
     const g = new THREE.Group();
-    g.position.copy(TYTHON_MONOLITH_POS);
+    alignGroupToSphere(g, TYTHON_SPHERE_CENTER, TYTHON_MONOLITH_POS, 0);
+    g.updateMatrixWorld(true);
+    this.monolithGroup = g;
     const obs = new THREE.MeshStandardMaterial({ color: 0x101118, roughness: 0.32, metalness: 0.62 });
     const darkStone = new THREE.MeshStandardMaterial({ color: 0x1c1a24, roughness: 0.62, metalness: 0.34 });
     this.monolithRuneMat = new THREE.MeshBasicMaterial({ color: 0xd8284e });
@@ -3348,8 +3110,8 @@ export class TythonWorld {
       this.monolithConduits.push({
         bolt,
         pts: new Float32Array(13 * 3),
-        a: TYTHON_MONOLITH_POS.clone().add(new THREE.Vector3(sx, 24.5, sz)),
-        b: TYTHON_MONOLITH_POS.clone().add(new THREE.Vector3(0, 88, monolithZ)),
+        a: g.localToWorld(new THREE.Vector3(sx, 24.5, sz)),
+        b: g.localToWorld(new THREE.Vector3(0, 88, monolithZ)),
       });
     }
 
@@ -3390,7 +3152,7 @@ export class TythonWorld {
       shardMesh.scale.set(0.85, 1.55, 0.85);
       const cage = new THREE.Mesh(new THREE.OctahedronGeometry(1.25, 0), shardRimMat);
       shardMesh.add(cage);
-      const home = TYTHON_MONOLITH_POS.clone().add(new THREE.Vector3(ox, oy, oz));
+      const home = g.localToWorld(new THREE.Vector3(ox, oy, oz));
       shardMesh.position.copy(home);
       shardMesh.visible = false;
       this.group.add(shardMesh);
@@ -3413,30 +3175,29 @@ export class TythonWorld {
 
     // 7. 2 AOTC Phase I Clone Perimeter Guards stationed at the Monolith Summit Approach
     const approachGuards: [number, number, number][] = [
-      [-10.5, -756, Math.PI * 0.92],
-      [10.5, -756, Math.PI * 1.08],
+      [-10.5, 48, Math.PI * 0.92],
+      [10.5, 48, Math.PI * 1.08],
     ];
     for (let gi = 0; gi < approachGuards.length; gi++) {
       const [ax, az, ayaw] = approachGuards[gi];
-      const ay = tythonHeight(ax, az);
       const cg = new CloneP1AotcSkin(isMobile, 2.5 + gi * 1.9);
-      cg.group.position.set(ax, ay, az);
+      cg.group.position.set(ax, 0.7, az);
       cg.group.rotation.y = ayaw;
-      this.group.add(cg.group);
+      g.add(cg.group);
       this.cloneGuards.push({ skin: cg, baseYaw: ayaw });
     }
 
     // 8. Grand Admiral Thrawn in person (white Grand Admiral uniform) awaiting before the Monolith!
     this.monolithThrawn = new ThrawnSkin(false, isMobile, true);
-    this.monolithThrawnPos.copy(TYTHON_MONOLITH_POS).add(new THREE.Vector3(0, 0.7, -8));
-    this.monolithThrawn.group.position.copy(this.monolithThrawnPos);
+    this.monolithThrawnPos.copy(g.localToWorld(new THREE.Vector3(0, 0.7, -8)));
+    alignGroupToSphere(this.monolithThrawn.group, TYTHON_SPHERE_CENTER, this.monolithThrawnPos, 0);
     this.monolithThrawn.group.visible = false;
     this.group.add(this.monolithThrawn.group);
 
     // 9. Shadow Master Boss Unit (Mixamo rigged, hooded until reveal, registered into allUnits for 4-Stance combat!)
     const boss = new DarthJarJarBossUnit(
       this.game,
-      TYTHON_MONOLITH_POS.clone().add(new THREE.Vector3(0, 0.7, -14)),
+      g.localToWorld(new THREE.Vector3(0, 0.7, -14)),
       isMobile,
     );
     boss.onPhaseChanged = (_phase, barrierOn) => {
@@ -3466,7 +3227,9 @@ export class TythonWorld {
 
   private buildSeeingStoneSummit(): void {
     const g = new THREE.Group();
-    g.position.copy(TYTHON_SEEING_STONE_POS);
+    alignGroupToSphere(g, TYTHON_SPHERE_CENTER, TYTHON_SEEING_STONE_POS, 0);
+    g.updateMatrixWorld(true);
+    this.seeingStoneGroup = g;
 
     const sandstoneMat = createTythonWeatheredStoneMaterial(0xb6aa94, 0.22, 0.32);
     const darkGraniteMat = createTythonWeatheredStoneMaterial(0x80786a, 0.26, 0.42);
@@ -3500,7 +3263,7 @@ export class TythonWorld {
       const w = 1.65 + (i % 2) * 0.45;
       const slab = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.85), i % 2 === 0 ? sandstoneMat : darkGraniteMat);
       slab.position.set(Math.cos(a) * r, h * 0.45, Math.sin(a) * r);
-      slab.lookAt(TYTHON_SEEING_STONE_POS.x, TYTHON_SEEING_STONE_POS.y + h * 0.45, TYTHON_SEEING_STONE_POS.z);
+      slab.lookAt(0, h * 0.45, 0);
       // Tilt inward cleanly like the Mandalorian Tython Seeing Stone crown
       slab.rotateX(0.24 + (i % 3) * 0.05);
       slab.castShadow = !this.game.input.isMobile;
@@ -3512,14 +3275,13 @@ export class TythonWorld {
     if (this.visShared) {
       for (const bz of [-5.2, 5.2]) {
         const bx = -16.5;
-        const by = tythonHeight(TYTHON_SEEING_STONE_POS.x + bx, TYTHON_SEEING_STONE_POS.z + bz) - TYTHON_SEEING_STONE_POS.y;
         const bnr = buildTythonWbwBanner(this.visShared, {
           width: 2.0,
           height: 3.0,
           poleHeight: 6.8,
           yaw: -Math.PI * 0.5,
         });
-        bnr.position.set(bx, by, bz);
+        bnr.position.set(bx, 0, bz);
         g.add(bnr);
       }
     }
@@ -3529,10 +3291,11 @@ export class TythonWorld {
     const scrubDummy = new THREE.Object3D();
     for (let i = 0; i < 34; i++) {
       const a = this.rnd() * Math.PI * 2;
-      const r = 15 + this.rnd() * 34;
+      const r = 15 + this.rnd() * 30;
       const bx = Math.cos(a) * r;
       const bz = Math.sin(a) * r;
-      const by = tythonHeight(TYTHON_SEEING_STONE_POS.x + bx, TYTHON_SEEING_STONE_POS.z + bz) - TYTHON_SEEING_STONE_POS.y;
+      const bDir = offsetDirOnSphere(TYTHON_SPHERE_BODY, POI_SEEING_STONE.dir, bx, bz, new THREE.Vector3());
+      const by = tythonSphereElev(bDir) - POI_SEEING_STONE.elev;
       const rad = 1.1 + this.rnd() * 2.4;
       const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(rad, 0), i % 3 === 0 ? darkGraniteMat : sandstoneMat);
       boulder.scale.set(1.25, 0.68, 1.0);
@@ -3543,7 +3306,8 @@ export class TythonWorld {
       if (i % 2 === 0) {
         const sbx = bx + (this.rnd() - 0.5) * 3.5;
         const sbz = bz + (this.rnd() - 0.5) * 3.5;
-        const sby = tythonHeight(TYTHON_SEEING_STONE_POS.x + sbx, TYTHON_SEEING_STONE_POS.z + sbz) - TYTHON_SEEING_STONE_POS.y;
+        const sbDir = offsetDirOnSphere(TYTHON_SPHERE_BODY, POI_SEEING_STONE.dir, sbx, sbz, new THREE.Vector3());
+        const sby = tythonSphereElev(sbDir) - POI_SEEING_STONE.elev;
         const sc = 0.85 + this.rnd() * 0.75;
         scrubDummy.position.set(sbx, sby - 0.08, sbz);
         scrubDummy.rotation.set(0, this.rnd() * Math.PI * 2, 0);
@@ -3617,7 +3381,8 @@ export class TythonWorld {
     for (let idx = 0; idx < TYTHON_TOWN_SPECS.length; idx++) {
       const spec = TYTHON_TOWN_SPECS[idx];
       const tg = new THREE.Group();
-      tg.position.copy(spec.pos);
+      alignGroupToSphere(tg, TYTHON_SPHERE_CENTER, spec.pos, 0);
+      tg.updateMatrixWorld(true);
       this.group.add(tg);
 
       // Town buildings tailored per outpost
@@ -3683,7 +3448,7 @@ export class TythonWorld {
       for (let u = 0; u < roles.length; u++) {
         const ua = (u / roles.length) * Math.PI * 2;
         const ur = 10 + (u % 2) * 6;
-        const upos = spec.pos.clone().add(new THREE.Vector3(Math.cos(ua) * ur, 0, Math.sin(ua) * ur));
+        const upos = offsetPosOnSphere(TYTHON_SPHERE_BODY, spec.dir, Math.cos(ua) * ur, Math.sin(ua) * ur, 0, true);
         const unit = new TythonGroundUnit(this.game, roles[u], upos, `${spec.name} Garrison`, isMobile);
         unit.onDefeated = () => this.checkTownLiberation(idx);
         this.group.add(unit.group);
@@ -3717,7 +3482,8 @@ export class TythonWorld {
     for (let idx = 0; idx < TYTHON_SPACEPORT_SPECS.length; idx++) {
       const spec = TYTHON_SPACEPORT_SPECS[idx];
       const sg = new THREE.Group();
-      sg.position.copy(spec.pos);
+      alignGroupToSphere(sg, TYTHON_SPHERE_CENTER, spec.pos, 0);
+      sg.updateMatrixWorld(true);
       this.group.add(sg);
 
       // Twin elevated durasteel landing pads + markings
@@ -3779,7 +3545,7 @@ export class TythonWorld {
         sg.add(builtTie.model);
       }
 
-      // Orbiting Imperial Gozanti-class cruiser patrolling overhead above the spaceport!
+      // Orbiting Imperial Gozanti-class cruiser patrolling overhead in the spaceport's local spherical sky!
       let gozanti: THREE.Object3D | null = null;
       const gz = cloneFotgModel('gozanti');
       if (gz) {
@@ -3787,8 +3553,8 @@ export class TythonWorld {
         const sz = box.getSize(new THREE.Vector3());
         const sc = 36 / Math.max(1, sz.z);
         gz.scale.setScalar(sc);
-        gz.position.set(spec.pos.x + 120, spec.pos.y + 118, spec.pos.z);
-        this.group.add(gz);
+        gz.position.set(120, 118, 0);
+        sg.add(gz);
         gozanti = gz;
       }
 
@@ -3820,7 +3586,7 @@ export class TythonWorld {
       for (let u = 0; u < roles.length; u++) {
         const ua = (u / roles.length) * Math.PI * 2;
         const ur = 14 + (u % 2) * 9;
-        const upos = spec.pos.clone().add(new THREE.Vector3(Math.cos(ua) * ur, 0, Math.sin(ua) * ur));
+        const upos = offsetPosOnSphere(TYTHON_SPHERE_BODY, spec.dir, Math.cos(ua) * ur, Math.sin(ua) * ur, 0, true);
         const unit = new TythonGroundUnit(this.game, roles[u], upos, `${spec.name} Garrison`, isMobile);
         unit.onDefeated = () => this.checkSpaceportLiberation(idx);
         this.group.add(unit.group);
@@ -3849,7 +3615,7 @@ export class TythonWorld {
 
     // 1. Crashed Republic Venator Wreckage half-buried in a western canyon
     const wreckG = new THREE.Group();
-    wreckG.position.copy(TYTHON_VENATOR_WRECK_POS);
+    alignGroupToSphere(wreckG, TYTHON_SPHERE_CENTER, TYTHON_VENATOR_WRECK_POS, 0);
     const ven = cloneFotgModel('venator_republic') ?? cloneFotgModel('venator');
     if (ven) {
       const box = new THREE.Box3().setFromObject(ven);
@@ -3867,9 +3633,9 @@ export class TythonWorld {
     }
     this.group.add(wreckG);
 
-    // 2. Imperial Communications Relay Spire on northern highland ridge
+    // 2. Imperial Communications Relay Spire on highland ridge
     const relayG = new THREE.Group();
-    relayG.position.copy(TYTHON_RELAY_SPIRE_POS);
+    alignGroupToSphere(relayG, TYTHON_SPHERE_CENTER, TYTHON_RELAY_SPIRE_POS, 0);
     const relayBase = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 11.5, 6, 8), darkMetal);
     relayBase.position.y = 3;
     const relayMast = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 3.6, 78, 8), darkMetal);
@@ -3885,9 +3651,9 @@ export class TythonWorld {
     relayG.add(relayBase, relayMast, dishPivot);
     this.group.add(relayG);
 
-    // 3. Coastal Lighthouse on a rocky southern promontory
+    // 3. Coastal Lighthouse on a rocky promontory
     const lhG = new THREE.Group();
-    lhG.position.copy(TYTHON_LIGHTHOUSE_POS);
+    alignGroupToSphere(lhG, TYTHON_SPHERE_CENTER, TYTHON_LIGHTHOUSE_POS, 0);
     const lhTower = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 5.2, 34, 12), stoneMat);
     lhTower.position.y = 17;
     const lhLantern = new THREE.Mesh(
@@ -3919,7 +3685,7 @@ export class TythonWorld {
 
     // 4. Ancient Standing Stone Circle in eastern meadow plateau
     const scG = new THREE.Group();
-    scG.position.copy(TYTHON_STONE_CIRCLE_POS);
+    alignGroupToSphere(scG, TYTHON_SPHERE_CENTER, TYTHON_STONE_CIRCLE_POS, 0);
     const altar = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 5.0, 1.2, 12), stoneMat);
     altar.position.y = 0.6;
     const altarGlow = new THREE.Mesh(
@@ -3950,81 +3716,23 @@ export class TythonWorld {
   }
 
   private buildOrbitalMoonAndGlobe(isMobile: boolean): void {
-    // 1. Physical, flyable & landable Tidally Locked Abandoned Moon (Ashla) at (480, 2650, -620), R = 180 m
+    // Physical, flyable & 360-deg landable Spherical Moon Ashla (R = 360m, 6-face cube-sphere) at TYTHON_ASHLA_CENTER
     const moonG = new THREE.Group();
-    moonG.position.copy(TYTHON_ASHLA_MOON_POS);
+    moonG.position.copy(TYTHON_ASHLA_CENTER);
 
-    const R = TYTHON_ASHLA_MOON_RADIUS;
-    const moonGeo = new THREE.SphereGeometry(R, isMobile ? 40 : 64, isMobile ? 28 : 44);
-    const mPos = moonGeo.attributes.position as THREE.BufferAttribute;
-    const mCols = new Float32Array(mPos.count * 3);
-    const cHigh = new THREE.Color(0xb8c2cc);
-    const cRego = new THREE.Color(0x7c8694);
-    const cCrater = new THREE.Color(0x525b68);
-    const tmpC = new THREE.Color();
-
-    // Deterministic lunar craters + flattened polar landing plateau on the crest
-    const craters: [number, number, number, number][] = [
-      [0.45, 0.62, 0.62, 0.34],
-      [-0.58, 0.55, -0.52, 0.30],
-      [0.72, -0.25, -0.60, 0.38],
-      [-0.32, 0.78, 0.52, 0.24],
-      [0.25, -0.68, 0.64, 0.36],
-      [-0.78, -0.22, 0.55, 0.28],
-    ];
-    for (let i = 0; i < mPos.count; i++) {
-      const vx = mPos.getX(i);
-      const vy = mPos.getY(i);
-      const vz = mPos.getZ(i);
-      const nx = vx / R, ny = vy / R, nz = vz / R;
-      let disp = Math.sin(nx * 9.0 + nz * 7.0) * 1.2 + Math.cos(ny * 11.0 - nx * 8.0) * 0.8;
-      let craterShade = 0;
-      for (const [cx, cy, cz, cr] of craters) {
-        const d = Math.hypot(nx - cx, ny - cy, nz - cz) / cr;
-        if (d < 1.35) {
-          const bowl = 1 - smoothstep(0, 0.9, d);
-          const rim = smoothstep(0.75, 0.98, d) * (1 - smoothstep(0.98, 1.35, d));
-          disp += -bowl * 6.5 + rim * 2.8;
-          craterShade = Math.max(craterShade, bowl * 0.75);
-        }
-      }
-      // Smoothly flatten north polar landing plateau around the Whills Obelisk Sanctuary
-      const horizR = Math.hypot(vx, vz);
-      const poleFlat = ny > 0.7 ? 1 - smoothstep(14, 42, horizR) : 0;
-      const radOut = R + disp * (1 - poleFlat);
-      let fx = nx * radOut;
-      let fy = ny * radOut;
-      let fz = nz * radOut;
-      if (poleFlat > 0.001) {
-        fy = lerp(fy, R - 0.8, poleFlat);
-      }
-      mPos.setXYZ(i, fx, fy, fz);
-
-      tmpC.copy(cRego).lerp(cHigh, smoothstep(-0.3, 0.8, ny) * 0.55 + (1 - craterShade) * 0.25);
-      tmpC.lerp(cCrater, craterShade);
-      mCols[i * 3] = tmpC.r;
-      mCols[i * 3 + 1] = tmpC.g;
-      mCols[i * 3 + 2] = tmpC.b;
+    const shared = this.visShared;
+    if (shared) {
+      const moonMesh = createAshlaSphereMesh(shared, isMobile);
+      moonG.add(moonMesh);
     }
-    moonGeo.setAttribute('color', new THREE.BufferAttribute(mCols, 3));
-    moonGeo.computeVertexNormals();
-    const moonMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.94,
-      metalness: 0.04,
-      fog: false,
-    });
-    const moonMesh = new THREE.Mesh(moonGeo, moonMat);
-    moonMesh.receiveShadow = true;
-    moonMesh.frustumCulled = false;
-    moonG.add(moonMesh);
 
-    // Ruined Ancient Whills Obelisk Sanctuary on Ashla's polar crest facing Tython
+    // Ruined Ancient Whills Obelisk Sanctuary aligned cleanly on Ashla's crest facing Tython (`TYTHON_ASHLA_SANCTUARY_DIR`)
     const ruinG = new THREE.Group();
-    ruinG.position.set(0, R - 0.8, 0);
+    const localCrest = TYTHON_ASHLA_SANCTUARY_DIR.clone().multiplyScalar(ASHLA_SPHERE_BODY.surfaceRadiusAt(TYTHON_ASHLA_SANCTUARY_DIR));
+    alignGroupToSphere(ruinG, new THREE.Vector3(0, 0, 0), localCrest, 0);
     const ruinStone = new THREE.MeshStandardMaterial({ color: 0x9aa6b4, roughness: 0.82, metalness: 0.14, fog: false });
-    const ruinPad = new THREE.Mesh(new THREE.CylinderGeometry(20, 23, 0.8, 28), ruinStone);
-    ruinPad.position.y = 0.2;
+    const ruinPad = new THREE.Mesh(new THREE.CylinderGeometry(20.5, 23.0, 0.9, 28), ruinStone);
+    ruinPad.position.y = 0.25;
     const obelisk = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 3.2, 26, 4), ruinStone);
     obelisk.position.set(0, 13.5, -10);
     const crystal = new THREE.Mesh(
@@ -4044,7 +3752,7 @@ export class TythonWorld {
         fog: false,
       }),
     );
-    ruinHalo.position.y = 0.68;
+    ruinHalo.position.y = 0.72;
     ruinG.add(ruinPad, obelisk, crystal, ruinHalo);
 
     // Fractured lunar colonnade pillars around the landing dais
@@ -4059,42 +3767,18 @@ export class TythonWorld {
     moonG.add(ruinG);
     this.ashlaMoonGroup = moonG;
     this.group.add(moonG);
-
-    // 2. High-altitude wispy cloud stratum band (y = 760 m) that passes below as you ascend to orbit
-    const cloudGeo = new THREE.RingGeometry(400, 4400, 48, 2).rotateX(-Math.PI * 0.5);
-    const cloudMat = new THREE.MeshBasicMaterial({
-      color: 0xe6f0fa,
-      transparent: true,
-      opacity: 0.0,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      fog: false,
-    });
-    this.cloudDeckRing = new THREE.Mesh(cloudGeo, cloudMat);
-    this.cloudDeckRing.position.y = 760;
-    this.cloudDeckRing.frustumCulled = false;
-    this.cloudDeckRing.userData.noShadow = true;
-    this.group.add(this.cloudDeckRing);
-
-    // 3. Massive Mandalorian Orbital Tython Globe hanging below in space (fades in cleanly above y = 1,400 m!)
-    this.orbitalTythonGlobe = createTythonPlanet(1650, this.sunDir, isMobile);
-    this.orbitalTythonGlobe.group.position.set(0, -1820, 0);
-    // Physical Ashla moon & sky Bogan already exist in the world, so hide duplicate sub-moons on the orbital globe
-    this.orbitalTythonGlobe.ashla.mesh.visible = false;
-    this.orbitalTythonGlobe.bogan.mesh.visible = false;
-    this.orbitalTythonGlobe.setOpacity(0);
-    this.orbitalTythonGlobe.group.visible = false;
-    this.group.add(this.orbitalTythonGlobe.group);
   }
 
   private initPoiRegistry(): void {
     this.poiMarkers = [
+      { id: 'mace_home', name: "Mace's Cliffside Sanctuary", shortLabel: 'SANCTUARY HOME', pos: TYTHON_HOME_POS.clone(), radius: 48, kind: 'base' },
       { id: 'rebel_base', name: 'Mace Sanctuary & Rebel Base', shortLabel: 'REBEL BASE', pos: TYTHON_BASE_POS.clone(), radius: 95, kind: 'base' },
       { id: 'first_temple', name: 'Kaleth First Jedi Temple', shortLabel: 'JEDI TEMPLE', pos: TYTHON_FIRST_TEMPLE_POS.clone(), radius: 75, kind: 'temple' },
       { id: 'sith_temple', name: 'Ancient Sith Temple', shortLabel: 'SITH TEMPLE', pos: TYTHON_SITH_TEMPLE_POS.clone(), radius: 75, kind: 'temple' },
       { id: 'whills_temple', name: 'Whills Sanctuary Temple', shortLabel: 'WHILLS TEMPLE', pos: TYTHON_WHILLS_TEMPLE_POS.clone(), radius: 75, kind: 'temple' },
-      { id: 'monolith', name: 'Northern Monolith Summit', shortLabel: 'MONOLITH', pos: TYTHON_MONOLITH_POS.clone(), radius: 95, kind: 'temple' },
+      { id: 'monolith', name: 'Far-Side Monolith Summit', shortLabel: 'MONOLITH', pos: TYTHON_MONOLITH_POS.clone(), radius: 95, kind: 'temple' },
       { id: 'seeing_stone', name: 'Tython Seeing Stone Summit', shortLabel: 'SEEING STONE', pos: TYTHON_SEEING_STONE_POS.clone(), radius: 85, kind: 'temple' },
+      { id: 'podrace_start', name: 'Podrace Canyon Start', shortLabel: 'PODRACE CANYON', pos: TYTHON_PODRACE_START.clone(), radius: 75, kind: 'landmark' },
       { id: 'venator_wreck', name: 'Crashed Republic Venator', shortLabel: 'VENATOR WRECK', pos: TYTHON_VENATOR_WRECK_POS.clone(), radius: 120, kind: 'landmark' },
       { id: 'relay_spire', name: 'Imperial Relay Spire', shortLabel: 'RELAY SPIRE', pos: TYTHON_RELAY_SPIRE_POS.clone(), radius: 85, kind: 'landmark' },
       { id: 'lighthouse', name: 'Tython Coastal Lighthouse', shortLabel: 'LIGHTHOUSE', pos: TYTHON_LIGHTHOUSE_POS.clone(), radius: 70, kind: 'landmark' },
@@ -4111,7 +3795,12 @@ export class TythonWorld {
       ...TYTHON_SPACEPORT_SPECS.map((s): TythonPoiMarker => ({
         id: s.id,
         name: s.name,
-        shortLabel: s.id === 'east_spaceport' ? 'EAST SPACEPORT' : 'SOUTH SPACEPORT',
+        shortLabel:
+          s.id === 'east_spaceport'
+            ? 'EAST SPACEPORT'
+            : s.id === 'south_spaceport'
+              ? 'SOUTH SPACEPORT'
+              : 'FAR SPACEPORT',
         pos: s.pos.clone(),
         radius: 110,
         kind: 'spaceport',
@@ -4146,22 +3835,25 @@ export class TythonWorld {
   }
 
   private buildPodraceCircuit(): void {
-    // Park a dedicated playable Anakin Podracer at Tython's Podrace Start Gantry
+    // Park a dedicated playable Anakin Podracer at Tython's Podrace Canyon Start (lat +50, lon +10)
     this.tythonPodracer = new Podracer(
       this.game,
       TYTHON_PODRACE_START.x,
       TYTHON_PODRACE_START.z,
-      Math.atan2(215 - 120, 375 - 330),
+      0,
     );
     this.tythonPodracer.group.visible = false;
     this.game.hovers.push(this.tythonPodracer);
 
-    // 14 Glowing Podrace Checkpoint Arches + 4 Emerald Boost Pads
-    for (let i = 0; i < PODRACE_GATES.length; i++) {
-      const [gx, gz] = PODRACE_GATES[i];
-      const [nx, nz] = PODRACE_GATES[(i + 1) % PODRACE_GATES.length];
-      const gy = Math.max(TYTHON_WATER_Y + 2, tythonHeight(gx, gz));
-      const yaw = Math.atan2(nx - gx, nz - gz);
+    // 14 Glowing Spherical Podrace Checkpoint Arches + Emerald Boost Pads (3.8 km closed canyon circuit)
+    // STRICTLY HIDDEN (visible = false) until player explicitly starts the Podrace Challenge via [F] / [Y]!
+    for (let i = 0; i < TYTHON_PODRACE_SPHERE_DIRS.length; i++) {
+      const gDir = TYTHON_PODRACE_SPHERE_DIRS[i];
+      const nDir = TYTHON_PODRACE_SPHERE_DIRS[(i + 1) % TYTHON_PODRACE_SPHERE_DIRS.length];
+      const surfR = Math.max(TYTHON_SPHERE_RADIUS + 2.0, TYTHON_SPHERE_BODY.surfaceRadiusAt(gDir));
+      const gPos = gDir.clone().multiplyScalar(surfR).add(TYTHON_SPHERE_CENTER);
+      const nPos = surfacePos(TYTHON_SPHERE_BODY, nDir);
+      const yaw = sphereTangentYaw(gDir, _v1.subVectors(nPos, gPos));
 
       const mat = new THREE.MeshBasicMaterial({
         color: i === 0 ? 0xffd250 : 0x58e4ff,
@@ -4170,24 +3862,22 @@ export class TythonWorld {
         blending: THREE.AdditiveBlending,
       });
       const ring = new THREE.Mesh(new THREE.TorusGeometry(11, 0.55, 8, 28, Math.PI), mat);
-      ring.position.set(gx, gy + 0.5, gz);
-      ring.rotation.y = yaw;
+      alignGroupToSphere(ring, TYTHON_SPHERE_CENTER, gDir.clone().multiplyScalar(surfR + 0.5).add(TYTHON_SPHERE_CENTER), yaw);
       ring.visible = false;
       this.group.add(ring);
 
-      this.podraceGateMeshes.push({ pos: new THREE.Vector3(gx, gy, gz), ring, mat });
+      this.podraceGateMeshes.push({ pos: gPos, ring, mat });
 
       if (i % 3 === 1) {
         const pad = new THREE.Mesh(
           new THREE.BoxGeometry(8.5, 0.25, 14),
           new THREE.MeshBasicMaterial({ color: 0x42ff94, transparent: true, opacity: 0.72 }),
         );
-        pad.position.set(gx, gy + 0.3, gz);
-        pad.rotation.y = yaw;
+        alignGroupToSphere(pad, TYTHON_SPHERE_CENTER, gDir.clone().multiplyScalar(surfR + 0.3).add(TYTHON_SPHERE_CENTER), yaw);
         pad.visible = false;
         this.group.add(pad);
         this.podracePadMeshes.push(pad);
-        this.boostPads.push(new THREE.Vector3(gx, gy, gz));
+        this.boostPads.push(gPos.clone());
       }
     }
   }
@@ -4235,12 +3925,10 @@ export class TythonWorld {
       [44, 4, 3.4],
     ];
     for (const [ox, oz, rad] of boulderOffsets) {
-      const bx = TYTHON_ATAT_CLIFF_POS.x + ox;
-      const bz = TYTHON_ATAT_CLIFF_POS.z + oz;
-      const by = tythonHeight(bx, bz);
+      const bPos = offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_ATAT_CLIFF.dir, ox, oz, rad * 0.45, false);
       const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(rad, 1), rockMat);
       rock.scale.set(1.2, 0.85, 1.0);
-      rock.position.set(bx, by + rad * 0.45, bz);
+      alignGroupToSphere(rock, TYTHON_SPHERE_CENTER, bPos, ox * 0.13);
       rock.castShadow = !this.game.input.isMobile;
       rock.receiveShadow = true;
       this.group.add(rock);
@@ -4325,43 +4013,31 @@ export class TythonWorld {
 
   private buildWildlife(): void {
     const birdAnchors = [
-      TYTHON_BASE_POS.clone().add(new THREE.Vector3(0, 10, 125)),       // Mace's Sanctuary southern bay
-      TYTHON_FIRST_TEMPLE_POS.clone(),                                  // First Temple forest canopy
-      TYTHON_WHILLS_TEMPLE_POS.clone(),                                 // Whills highland ridges
-      TYTHON_ATAT_CLIFF_POS.clone().add(new THREE.Vector3(-40, 8, 0)),  // Western storm cliffs & sea stacks
-      new THREE.Vector3(340, 18, 410),                                  // Coastal Port Village harbor
-      new THREE.Vector3(620, 22, 180),                                  // Central highland river valley
-      TYTHON_LIGHTHOUSE_POS.clone().add(new THREE.Vector3(80, 12, -80)), // Lighthouse cove
-      new THREE.Vector3(1180, 20, 1780),                                // Southern Archipelago Harbor
+      offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_REBEL_BASE.dir, 0, 95, 18),
+      offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_HOME.dir, -25, 35, 16),
+      offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_FIRST_TEMPLE.dir, 0, 0, 22),
+      offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_LIGHTHOUSE.dir, 40, -40, 20),
     ];
-    this.birds = new TythonBirdFlock(this.game.input.isMobile ? 16 : 28, birdAnchors, () => this.rnd());
+    this.birds = new TythonBirdFlock(this.game.input.isMobile ? 14 : 24, birdAnchors, () => this.rnd());
     this.group.add(this.birds.group);
 
-    // Swimming & occasionally breaching coastal bay mullet + highland river trout schools
+    // Coastal bay fish schools near Mace's Sanctuary & Rebel Base northern bays
+    const bayA = offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_REBEL_BASE.dir, 140, 150, 0);
+    const bayB = offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_LIGHTHOUSE.dir, -85, 95, 0);
     const fishBays: TythonFishBaySpec[] = [
-      { center: new THREE.Vector3(-88, 0, 590), radiusX: 48, radiusZ: 34, count: 14 },  // Mace's Sanctuary western cove
-      { center: new THREE.Vector3(115, 0, 545), radiusX: 46, radiusZ: 32, count: 14 },  // Mace's Sanctuary eastern cove
-      { center: new THREE.Vector3(440, 0, 550), radiusX: 54, radiusZ: 38, count: 15 },  // Coastal Port Village bay
-      { center: new THREE.Vector3(845, 0, 515), radiusX: 46, radiusZ: 34, count: 12 },  // Eastern river mouth bay
-      { center: new THREE.Vector3(-315, 0, 1340), radiusX: 52, radiusZ: 36, count: 12 }, // Lighthouse cove
-      { center: new THREE.Vector3(1325, 0, 1845), radiusX: 58, radiusZ: 42, count: 14 }, // Southern Harbor cove
+      { center: new THREE.Vector3(bayA.x, 0, bayA.z), radiusX: 46, radiusZ: 34, count: 14 },
+      { center: new THREE.Vector3(bayB.x, 0, bayB.z), radiusX: 48, radiusZ: 34, count: 14 },
     ];
-    this.fish = new TythonFishSchools(fishBays, TYTHON_RIVERS, tythonHeight, this.game.input.isMobile, () => this.rnd());
+    this.fish = new TythonFishSchools(fishBays, [], tythonHeight, this.game.input.isMobile, () => this.rnd());
     this.group.add(this.fish.group);
 
-    const stagSpawns = [
-      new THREE.Vector3(-120, 0, 260),
-      new THREE.Vector3(-145, 0, 235),
-      new THREE.Vector3(-210, 0, 80),
-      new THREE.Vector3(-185, 0, 45),
-      new THREE.Vector3(95, 0, 180),
-      new THREE.Vector3(120, 0, 155),
-      new THREE.Vector3(-80, 0, -60),
-      new THREE.Vector3(-55, 0, -90),
-      new THREE.Vector3(-260, 0, -140),
-      new THREE.Vector3(-290, 0, -170),
-      new THREE.Vector3(220, 0, 60),
-      new THREE.Vector3(250, 0, 25),
+    const stagSpawns: THREE.Vector3[] = [
+      offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_REBEL_BASE.dir, -95, -55, 0),
+      offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_REBEL_BASE.dir, -120, -80, 0),
+      offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_HOME.dir, -50, -45, 0),
+      offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_HOME.dir, -72, -30, 0),
+      offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_REBEL_BASE.dir, 92, -64, 0),
+      offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_REBEL_BASE.dir, 118, -42, 0),
     ];
     this.stags = new TythonStagHerd(stagSpawns, tythonHeight, () => this.rnd());
     this.group.add(this.stags.group);
@@ -4500,12 +4176,11 @@ export class TythonWorld {
       this.monolithEndingBeam.visible = false;
       this.monolithEndingHalo.visible = false;
       this.monolithRuneMat.color.setHex(0xd8284e);
-      if (this.monolithThrawn) {
-        this.monolithThrawnPos.copy(TYTHON_MONOLITH_POS).add(new THREE.Vector3(0, 0.7, -8));
+      if (this.monolithThrawn && this.monolithGroup) {
+        this.monolithThrawnPos.copy(this.monolithGroup.localToWorld(new THREE.Vector3(0, 0.7, -8)));
         this.monolithThrawnVel.set(0, 0, 0);
         this.monolithThrawnState = 'idle';
-        this.monolithThrawn.group.position.copy(this.monolithThrawnPos);
-        this.monolithThrawn.group.rotation.set(0, 0, 0);
+        alignGroupToSphere(this.monolithThrawn.group, TYTHON_SPHERE_CENTER, this.monolithThrawnPos, 0);
         this.monolithThrawn.group.visible = true;
       }
     }
@@ -4522,7 +4197,7 @@ export class TythonWorld {
       if (unlocked && !bs.ship.occupied && bs.ship.state !== 'flying') {
         bs.ship.hull = bs.ship.spec.maxHull;
         bs.ship.shields = bs.ship.spec.maxShields;
-        bs.ship.placeLanded(bs.padPos.x, bs.padPos.z, bs.yaw, bs.padPos.y + 8);
+        bs.ship.placeLandedOnSphere(TYTHON_SPHERE_BODY, bs.padDir, bs.yaw);
       }
     }
   }
@@ -4899,6 +4574,14 @@ export class TythonWorld {
       };
     }
 
+    const fmtArc = (targetPos: THREE.Vector3): string => {
+      const fp = this.game.focusPos();
+      const dA = _v1.subVectors(fp, TYTHON_SPHERE_CENTER).normalize();
+      const dB = _v2.subVectors(targetPos, TYTHON_SPHERE_CENTER).normalize();
+      const m = greatCircleArcMeters(TYTHON_SPHERE_BODY, dA, dB);
+      return m >= 1000 ? `${(m / 1000).toFixed(1)} KM` : `${Math.round(m)} M`;
+    };
+
     if (this.firstTempleStage === 'tutorial') {
       return {
         stageTag: 'ACT III // STANCE & GLINT TUTORIAL',
@@ -4906,7 +4589,7 @@ export class TythonWorld {
         detail: `Water/Moon [2/4] Deflect Scouts (${Math.min(2, this.tutorialDeflects)}/2) | Stone [1] vs Twelfth Brother & Wind [3] vs Eleventh Sister: Tap RMB/L2 on Blue Glint or C/Circle on Red Glint (${Math.min(2, this.tutorialParries)}/2).`,
         progressLabel: 'STANCE MASTERY',
         progressPct: Math.round(((Math.min(2, this.tutorialDeflects) + Math.min(2, this.tutorialParries)) / 4) * 100),
-        waypoint: TYTHON_FIRST_TEMPLE_POS.clone().add(new THREE.Vector3(0, 3, 0)),
+        waypoint: TYTHON_FIRST_TEMPLE_POS.clone().addScaledVector(POI_FIRST_TEMPLE.dir, 3),
         waypointLabel: 'INQUISITORS',
         completed: false,
       };
@@ -4917,7 +4600,7 @@ export class TythonWorld {
         stageTag: 'ACT III // CHISS INQUISITORS AMBUSH',
         title: 'Defeat Eleventh Sister & Twelfth Brother',
         detail: 'Switch between Stone [1] (1-Blade), Wind [3] (2-Blade), and Water/Moon [2/4] (Blasters) to shatter their White Posture bars!',
-        waypoint: TYTHON_FIRST_TEMPLE_POS.clone().add(new THREE.Vector3(0, 3, 0)),
+        waypoint: TYTHON_FIRST_TEMPLE_POS.clone().addScaledVector(POI_FIRST_TEMPLE.dir, 3),
         waypointLabel: 'FIRST TEMPLE',
         completed: false,
       };
@@ -4925,13 +4608,14 @@ export class TythonWorld {
 
     if (this.podraceActive) {
       const nextG = this.podraceGateMeshes[this.podraceGateIdx];
+      const gDir = nextG ? _v1.subVectors(nextG.pos, TYTHON_SPHERE_CENTER).normalize() : POI_PODRACE_START.dir;
       return {
         stageTag: 'TYTHON PODRACE CIRCUIT',
         title: `Lap ${this.podraceLap + 1}/1 - Gate ${this.podraceGateIdx + 1}/${this.podraceGateMeshes.length} (${this.podraceTime.toFixed(1)}s)`,
         detail: 'Race through Tython canyon and coastline checkpoint arches! Hit emerald pads for boost!',
         progressLabel: 'COURSE PROGRESS',
         progressPct: Math.round((this.podraceGateIdx / this.podraceGateMeshes.length) * 100),
-        waypoint: nextG ? nextG.pos.clone().add(new THREE.Vector3(0, 6, 0)) : null,
+        waypoint: nextG ? nextG.pos.clone().addScaledVector(gDir, 6) : null,
         waypointLabel: `GATE ${this.podraceGateIdx + 1}`,
         completed: false,
       };
@@ -4942,7 +4626,7 @@ export class TythonWorld {
       return {
         stageTag: 'TYTHON FREE ROAM // REBEL BASE TIER 7/7',
         title: 'Explore Planet Tython & Orbital Moon Ashla',
-        detail: `Towns: ${townsDone}/${this.towns.length} | Spaceports: ${portsDone}/${this.spaceports.length} | Seeing Stone, Temples, Podracer & seamless flight to Ashla active.`,
+        detail: `Towns: ${townsDone}/${this.towns.length} | Spaceports: ${portsDone}/${this.spaceports.length} | Seeing Stone, Temples, Podracer & seamless 360-deg flight to Ashla active.`,
         waypoint: null,
         completed: false,
       };
@@ -4952,20 +4636,20 @@ export class TythonWorld {
       return {
         stageTag: `ACT III // TYTHON (BASE TIER ${tier}/7)`,
         title: 'Visit the First Temple of Tython',
-        detail: 'Walk or fly from Mace Cliffside Sanctuary west to the First Temple to forge your Battle-Droid arm & Samurai-Jedi armor.',
-        waypoint: TYTHON_FIRST_TEMPLE_POS.clone().add(new THREE.Vector3(0, 8, 0)),
-        waypointLabel: 'FIRST TEMPLE',
+        detail: 'Walk, ride or fly from Mace Cliffside Sanctuary to the First Temple to forge your Battle-Droid arm & Samurai-Jedi armor.',
+        waypoint: TYTHON_FIRST_TEMPLE_POS.clone().addScaledVector(POI_FIRST_TEMPLE.dir, 10),
+        waypointLabel: `FIRST TEMPLE ${fmtArc(TYTHON_FIRST_TEMPLE_POS)}`,
         completed: false,
       };
     }
 
     if (!this.progress.sithTempleDone) {
       return {
-        stageTag: `ACT III // TYTHON (BASE TIER ${tier}/7 | TOWNS ${townsDone}/3)`,
+        stageTag: `ACT III // TYTHON (BASE TIER ${tier}/7 | TOWNS ${townsDone}/${this.towns.length})`,
         title: 'Investigate the Ancient Sith Temple',
-        detail: 'Explore the volcanic eastern ruins to intercept an Imperial holographic transmission. Liberate occupied towns to grow your Rebel Base!',
-        waypoint: TYTHON_SITH_TEMPLE_POS.clone().add(new THREE.Vector3(0, 10, 0)),
-        waypointLabel: 'SITH TEMPLE',
+        detail: 'Fly across the eastern highlands to intercept an Imperial holographic transmission. Liberate occupied towns to grow your Rebel Base!',
+        waypoint: TYTHON_SITH_TEMPLE_POS.clone().addScaledVector(POI_SITH_TEMPLE.dir, 12),
+        waypointLabel: `SITH TEMPLE ${fmtArc(TYTHON_SITH_TEMPLE_POS)}`,
         completed: false,
       };
     }
@@ -4973,13 +4657,13 @@ export class TythonWorld {
     if (!this.progress.whillsTempleDone) {
       const aligned = this.whillsPillars.filter((p) => p.aligned).length;
       return {
-        stageTag: `ACT III // TYTHON (BASE TIER ${tier}/7 | TOWNS ${townsDone}/3)`,
+        stageTag: `ACT III // TYTHON (BASE TIER ${tier}/7 | TOWNS ${townsDone}/${this.towns.length})`,
         title: `Unlock the Whills Sanctuary (${aligned}/3 Pillars)`,
-        detail: 'Travel to the misty northwestern Whills Sanctuary and Force Push all 3 Resonance Pillars into alignment.',
+        detail: 'Travel to the misty highland Whills Sanctuary and Force Push all 3 Resonance Pillars into alignment.',
         progressLabel: 'RESONANCE PILLARS',
         progressPct: Math.round((aligned / 3) * 100),
-        waypoint: TYTHON_WHILLS_TEMPLE_POS.clone().add(new THREE.Vector3(0, 10, 0)),
-        waypointLabel: 'WHILLS TEMPLE',
+        waypoint: TYTHON_WHILLS_TEMPLE_POS.clone().addScaledVector(POI_WHILLS_TEMPLE.dir, 12),
+        waypointLabel: `WHILLS TEMPLE ${fmtArc(TYTHON_WHILLS_TEMPLE_POS)}`,
         completed: false,
       };
     }
@@ -4989,8 +4673,8 @@ export class TythonWorld {
         stageTag: `ACT III FINALE // TYTHON (BASE TIER ${tier}/7)`,
         title: 'Confront the Imperial AT-AT on the Western Cliffs',
         detail: 'An Imperial AT-AT Walker is assaulting the stormy western coastal cliffs! Dismount on the ridge and bring it down with the Force!',
-        waypoint: TYTHON_ATAT_CLIFF_POS.clone().add(new THREE.Vector3(0, 14, 0)),
-        waypointLabel: 'AT-AT BOSS',
+        waypoint: TYTHON_ATAT_CLIFF_POS.clone().addScaledVector(POI_ATAT_CLIFF.dir, 16),
+        waypointLabel: `AT-AT BOSS ${fmtArc(TYTHON_ATAT_CLIFF_POS)}`,
         completed: false,
       };
     }
@@ -4998,10 +4682,10 @@ export class TythonWorld {
     if (!this.progress.act4Completed) {
       return {
         stageTag: `ACT III COMPLETE // ASCEND TO ACT IV (BASE TIER ${tier}/7)`,
-        title: 'Ascend to the Tython Mountain Monolith',
-        detail: `Towns Liberated: ${townsDone}/3 | Fly or climb north to the towering Obsidian Monolith summit to confront the Shadow Master!`,
-        waypoint: TYTHON_MONOLITH_POS.clone().add(new THREE.Vector3(0, 28, 0)),
-        waypointLabel: 'ACT IV MONOLITH',
+        title: 'Ascend to the Tython Far-Side Monolith',
+        detail: `Towns Liberated: ${townsDone}/${this.towns.length} | Fly across the globe to the Far-Side Obsidian Monolith summit to confront the Shadow Master!`,
+        waypoint: TYTHON_MONOLITH_POS.clone().addScaledVector(POI_MONOLITH.dir, 28),
+        waypointLabel: `ACT IV MONOLITH ${fmtArc(TYTHON_MONOLITH_POS)}`,
         completed: false,
       };
     }
@@ -5279,11 +4963,9 @@ export class TythonWorld {
     this.atatStrugglePct = 0;
     this.atatToppleT = 0;
     this.atatFireCD = 1.6;
-    const ax = TYTHON_ATAT_CLIFF_POS.x - 10;
-    const az = TYTHON_ATAT_CLIFF_POS.z;
-    this.atatPos.set(ax, tythonHeight(ax, az), az);
-    this.atatGroup.position.copy(this.atatPos);
-    this.atatGroup.rotation.set(0, this.atatYaw, 0);
+    const atDir = offsetDirOnSphere(TYTHON_SPHERE_BODY, POI_ATAT_CLIFF.dir, -10, 0, new THREE.Vector3());
+    surfacePos(TYTHON_SPHERE_BODY, atDir, 0, this.atatPos);
+    alignGroupToSphere(this.atatGroup, TYTHON_SPHERE_CENTER, this.atatPos, this.atatYaw);
     this.atatPivot.rotation.set(0, 0, 0);
     this.atatPivot.position.set(0, 0, 0);
     this.atatWalkPhase = 0;
@@ -5301,13 +4983,17 @@ export class TythonWorld {
     if (!sp || sp.liberated) return;
     if (sp.units.every((u) => !u.alive)) {
       sp.liberated = true;
-      if (!this.progress.spaceportsLiberated) this.progress.spaceportsLiberated = [false, false];
+      if (!this.progress.spaceportsLiberated) this.progress.spaceportsLiberated = [false, false, false];
+      while (this.progress.spaceportsLiberated.length < TYTHON_SPACEPORT_SPECS.length) {
+        this.progress.spaceportsLiberated.push(false);
+      }
       this.progress.spaceportsLiberated[portIdx] = true;
       sp.impBanner.visible = false;
       sp.rebBanner.visible = true;
       (sp.beaconBeam.material as THREE.MeshBasicMaterial).color.setHex(0x4ae6ff);
-      this.game.fx.burst(sp.pos.clone().add(new THREE.Vector3(0, 14, 0)), 0x62e8ff, 72, 20, { life: 0.95 });
-      this.game.fx.burst(sp.pos.clone().add(new THREE.Vector3(0, 14, 0)), 0xffd868, 48, 16, { life: 0.85 });
+      _vUp.subVectors(sp.pos, TYTHON_SPHERE_CENTER).normalize();
+      this.game.fx.burst(sp.pos.clone().addScaledVector(_vUp, 14), 0x62e8ff, 72, 20, { life: 0.95 });
+      this.game.fx.burst(sp.pos.clone().addScaledVector(_vUp, 14), 0xffd868, 48, 16, { life: 0.85 });
       this.game.audio.dialogueChime('light');
       this.game.hud.toast(`${sp.name} LIBERATED FOR THE REBELLION!`, '#70f2ff');
     }
@@ -5334,15 +5020,24 @@ export class TythonWorld {
     return out;
   }
 
-  /** Live compass & nearest POI readout for Tython exploration HUD. */
+  /** Live compass & nearest POI readout using true great-circle surface arc distance on Tython & 3D distance to Ashla. */
   getCompassStatus(): { zoneLabel: string; nearestPoi: string; nearestDist: number; altitude: number; inOrbit: boolean; onMoon: boolean } {
     const fp = this.game.focusPos();
-    const onMoon = isPosOnAshlaMoon(fp);
-    const inOrbit = fp.y > 950;
+    const dom = resolveDominantSphericalBody(fp, TYTHON_SPHERICAL_BODIES, _domRes);
+    const onMoon = dom?.body.id === 'ashla';
+    const radialAlt = dom ? Math.max(0, dom.alt) : Math.max(0, fp.y);
+    const inOrbit = !onMoon && radialAlt > 460;
+    const fpDirTy = _v1.subVectors(fp, TYTHON_SPHERE_CENTER).normalize();
     let bestName = 'REBEL BASE';
     let bestDist = Infinity;
     for (const pm of this.poiMarkers) {
-      const d = fp.distanceTo(pm.pos);
+      let d: number;
+      if (!onMoon && !inOrbit && pm.kind !== 'moon') {
+        _v2.subVectors(pm.pos, TYTHON_SPHERE_CENTER).normalize();
+        d = greatCircleArcMeters(TYTHON_SPHERE_BODY, fpDirTy, _v2);
+      } else {
+        d = fp.distanceTo(pm.pos);
+      }
       if (d < bestDist) {
         bestDist = d;
         bestName = pm.shortLabel;
@@ -5357,7 +5052,7 @@ export class TythonWorld {
       zoneLabel,
       nearestPoi: bestName,
       nearestDist: Math.round(bestDist),
-      altitude: Math.max(0, Math.round(fp.y)),
+      altitude: Math.round(radialAlt),
       inOrbit,
       onMoon,
     };
@@ -5366,61 +5061,112 @@ export class TythonWorld {
   private updateInnerTerrain(fp: THREE.Vector3): void {
     const mesh = this.innerTerrainMesh;
     if (!mesh) return;
-    if (fp.y > 320) {
+    const dom = resolveDominantSphericalBody(fp, TYTHON_SPHERICAL_BODIES, _domRes);
+    if (!dom || dom.alt > 260) {
       mesh.visible = false;
+      this.sphericalFoliage?.updatePatch(TYTHON_SPHERE_BODY, this.innerPatchDir, this.foliageClearings, 999);
       return;
     }
+
+    const body = dom.body;
+    // Only use high-detail curved surface patch on Tython (Ashla R=360m cube-sphere is already dense!)
+    if (body.id !== 'tython') {
+      mesh.visible = false;
+      this.sphericalFoliage?.updatePatch(body, dom.up, this.foliageClearings, dom.alt);
+      return;
+    }
+
     mesh.visible = true;
-    const snap = 28;
-    const cx = Math.round(fp.x / snap) * snap;
-    const cz = Math.round(fp.z / snap) * snap;
-    if (cx === this.innerCenterX && cz === this.innerCenterZ) return;
-    this.innerCenterX = cx;
-    this.innerCenterZ = cz;
+    const snapArcM = 32; // >= 30m coarse arc snap step (Rule 2!)
+    const movedArc = this.innerPatchSnapped && this.innerPatchBodyId === body.id
+      ? greatCircleArcMeters(body, dom.up, this.innerPatchDir)
+      : 1e9;
+    if (movedArc < snapArcM) return;
+
+    this.innerPatchBodyId = body.id;
+    this.innerPatchDir.copy(dom.up);
+    this.innerPatchSnapped = true;
+
+    // Update spherical patch foliage on the exact same coarse >= 30m snap!
+    this.sphericalFoliage?.updatePatch(body, this.innerPatchDir, this.foliageClearings, dom.alt);
 
     const geo = mesh.geometry;
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const nrm = geo.attributes.normal as THREE.BufferAttribute;
     const cols = geo.attributes.color as THREE.BufferAttribute;
+    const posArr = pos.array as Float32Array;
+    const nrmArr = nrm.array as Float32Array;
+    const colArr = cols.array as Float32Array;
     const half = this.innerTerrainSize * 0.5;
     const segs = this.innerTerrainSegs;
     const step = this.innerTerrainSize / segs;
     const n = segs + 1;
-    const inv2Step = 0.5 / step;
+    const invR = 1 / body.radius;
+
+    surfaceBasis(this.innerPatchDir, _vEast, _vNorth);
+    const vDir = _v1;
+    const tmpC = _tyTmpCol;
+
+    // 1. Place every curved patch vertex at center + dir * (surfaceRadiusAt(dir) + 0.06 - skirt)
+    const elevGrid = new Float32Array(n * n);
     for (let j = 0; j < n; j++) {
-      const wz = cz - half + j * step;
+      const sOff = -half + j * step;
       for (let i = 0; i < n; i++) {
-        const wx = cx - half + i * step;
+        const eOff = -half + i * step;
         const idx = j * n + i;
+        vDir
+          .copy(this.innerPatchDir)
+          .addScaledVector(_vEast, eOff * invR)
+          .addScaledVector(_vNorth, -sOff * invR)
+          .normalize();
+        const elev = tythonSphereElev(vDir);
+        elevGrid[idx] = elev;
         const edge = Math.max(Math.abs(i / segs - 0.5), Math.abs(j / segs - 0.5)) * 2;
-        const skirt = smoothstep(0.84, 1.0, edge) * 0.42;
-        pos.setXYZ(idx, wx, tythonHeight(wx, wz) + 0.04 - skirt, wz);
+        const skirt = smoothstep(0.80, 1.0, edge) * 0.85;
+        const r = body.radius + elev + 0.06 - skirt;
+        const o = idx * 3;
+        posArr[o] = body.center.x + vDir.x * r;
+        posArr[o + 1] = body.center.y + vDir.y * r;
+        posArr[o + 2] = body.center.z + vDir.z * r;
+
+        this.sphereVertexColor(vDir, elev, tmpC);
+        colArr[o] = tmpC.r;
+        colArr[o + 1] = tmpC.g;
+        colArr[o + 2] = tmpC.b;
       }
     }
-    // Compute smooth analytic finite-difference normals directly from the height grid (zero computeVertexNormals() spike!)
-    const posArr = pos.array as Float32Array;
-    const nrmArr = nrm.array as Float32Array;
+
+    // 2. Inline finite-difference radial normals directly from elevGrid (zero computeVertexNormals() spike!)
+    const inv2Step = 0.5 / step;
     for (let j = 0; j < n; j++) {
       const jPrev = j > 0 ? j - 1 : j;
       const jNext = j < segs ? j + 1 : j;
-      const dzScale = j > 0 && j < segs ? inv2Step : 1 / step;
+      const dsScale = j > 0 && j < segs ? inv2Step : 1 / step;
+      const sOff = -half + j * step;
       for (let i = 0; i < n; i++) {
         const iPrev = i > 0 ? i - 1 : i;
         const iNext = i < segs ? i + 1 : i;
-        const dxScale = i > 0 && i < segs ? inv2Step : 1 / step;
-        const dhdx = (posArr[(j * n + iNext) * 3 + 1] - posArr[(j * n + iPrev) * 3 + 1]) * dxScale;
-        const dhdz = (posArr[(jNext * n + i) * 3 + 1] - posArr[(jPrev * n + i) * 3 + 1]) * dzScale;
-        const nx = -dhdx;
-        const ny = 1.0;
-        const nz = -dhdz;
-        const invLen = 1 / Math.hypot(nx, ny, nz);
+        const deScale = i > 0 && i < segs ? inv2Step : 1 / step;
+        const eOff = -half + i * step;
+
+        vDir
+          .copy(this.innerPatchDir)
+          .addScaledVector(_vEast, eOff * invR)
+          .addScaledVector(_vNorth, -sOff * invR)
+          .normalize();
+        const dhE = (elevGrid[j * n + iNext] - elevGrid[j * n + iPrev]) * deScale;
+        const dhS = (elevGrid[jNext * n + i] - elevGrid[jPrev * n + i]) * dsScale;
+        // South = -_vNorth, so radial normal = vDir - _vEast * dhE + _vNorth * dhS
+        const nx = vDir.x - _vEast.x * dhE + _vNorth.x * dhS;
+        const ny = vDir.y - _vEast.y * dhE + _vNorth.y * dhS;
+        const nz = vDir.z - _vEast.z * dhE + _vNorth.z * dhS;
+        const invL = 1 / Math.max(1e-6, Math.hypot(nx, ny, nz));
         const o = (j * n + i) * 3;
-        nrmArr[o] = nx * invLen;
-        nrmArr[o + 1] = ny * invLen;
-        nrmArr[o + 2] = nz * invLen;
+        nrmArr[o] = nx * invL;
+        nrmArr[o + 1] = ny * invL;
+        nrmArr[o + 2] = nz * invL;
       }
     }
-    this.fillTerrainVertexColors(pos, cols.array as Float32Array);
     pos.needsUpdate = true;
     nrm.needsUpdate = true;
     cols.needsUpdate = true;
@@ -5429,27 +5175,6 @@ export class TythonWorld {
   private updateOrbitalAscentAndCycle(dt: number): void {
     // Advance orbiting sun day-night cycle (~11 real minutes per revolution)
     this.sunPhase = (this.sunPhase + (dt / DAY_CYCLE_SEC) * Math.PI * 2) % (Math.PI * 2);
-
-    const camY = this.game.camera.position.y;
-    // Animate high-altitude cloud stratum band passing below during planet-to-space ascent
-    if (this.cloudDeckRing) {
-      const cloudVis = smoothstep(320, 680, camY) * (1 - smoothstep(1250, 1950, camY));
-      this.cloudDeckRing.visible = cloudVis > 0.01;
-      (this.cloudDeckRing.material as THREE.MeshBasicMaterial).opacity = cloudVis * 0.34;
-      this.cloudDeckRing.position.x = this.game.camera.position.x;
-      this.cloudDeckRing.position.z = this.game.camera.position.z;
-    }
-
-    // Fade in the Mandalorian Orbital Tython Globe cleanly beneath the player at high altitude (y > 1400 m)
-    if (this.orbitalTythonGlobe) {
-      const globeAlpha = smoothstep(1380, 1950, camY);
-      this.orbitalTythonGlobe.group.visible = globeAlpha > 0.01;
-      if (this.orbitalTythonGlobe.group.visible) {
-        this.orbitalTythonGlobe.setSunDir(this.sunDir);
-        this.orbitalTythonGlobe.setOpacity(globeAlpha);
-        this.orbitalTythonGlobe.update(this.elapsed);
-      }
-    }
 
     // Gently pulse Ashla's ruined Whills Obelisk crystal
     if (this.ashlaObeliskCrystal) {
@@ -5475,7 +5200,7 @@ export class TythonWorld {
 
     // Standing on the Seeing Stone dais triggers Force resonance heal, Vaapad charge & Whills chime!
     this.seeingStoneChimeCD = Math.max(0, this.seeingStoneChimeCD - dt);
-    const onDais = p.mode === 'foot' && !p.dead && p.pos.distanceTo(TYTHON_SEEING_STONE_POS) < 11.5;
+    const onDais = p.mode === 'foot' && !p.dead && p.pos.distanceTo(TYTHON_SEEING_STONE_POS) < 12.5;
     if (onDais) {
       p.health = Math.min(100, p.health + dt * 12);
       p.force = Math.min(100, p.force + dt * 28);
@@ -5485,26 +5210,25 @@ export class TythonWorld {
         this.game.audio.dialogueChime('light');
         this.game.hud.toast('TYTHON SEEING STONE - Force Resonance & Vaapad Restored', '#8ceeff');
       }
-      if (Math.random() < dt * 4) {
-        this.game.fx.burst(
-          TYTHON_SEEING_STONE_POS.clone().add(new THREE.Vector3((Math.random() - 0.5) * 7, 1.5, (Math.random() - 0.5) * 7)),
-          0x8ceeff,
-          2,
-          4,
-          { life: 0.9, gravity: -3.5 },
+      if (Math.random() < dt * 4 && this.seeingStoneGroup) {
+        const sparkPos = this.seeingStoneGroup.localToWorld(
+          new THREE.Vector3((Math.random() - 0.5) * 7, 1.5, (Math.random() - 0.5) * 7),
         );
+        this.game.fx.burst(sparkPos, 0x8ceeff, 2, 4, { life: 0.9, gravity: 0 });
       }
     }
     this.seeingStoneOnDais = onDais;
 
-    // 2. Orbiting Gozanti cruisers above Imperial Spaceports + Relay Dish & Lighthouse rotation
+    // 2. Orbiting Gozanti cruisers in each Imperial Spaceport's local spherical sky + Relay Dish & Lighthouse rotation
     for (const sp of this.spaceports) {
       if (sp.gozanti) {
         sp.gozantiAngle += dt * 0.14;
         const r = 130;
-        const gx = sp.pos.x + Math.cos(sp.gozantiAngle) * r;
-        const gz = sp.pos.z + Math.sin(sp.gozantiAngle) * r;
-        sp.gozanti.position.set(gx, sp.pos.y + 118 + Math.sin(sp.gozantiAngle * 2) * 4, gz);
+        sp.gozanti.position.set(
+          Math.cos(sp.gozantiAngle) * r,
+          118 + Math.sin(sp.gozantiAngle * 2) * 4,
+          Math.sin(sp.gozantiAngle) * r,
+        );
         sp.gozanti.rotation.y = -sp.gozantiAngle;
       }
     }
@@ -5555,8 +5279,10 @@ export class TythonWorld {
     // 2. First Temple Salvage & Chiss Inquisitors Ambush
     if (this.firstTempleStage === 'salvage') {
       this.b1SalvageBeacon.rotation.y += dt * 0.8;
-      const b1World = TYTHON_FIRST_TEMPLE_POS.clone().add(new THREE.Vector3(0, 1.4, 6.2));
-      if (p.mode === 'foot' && !isDialogueOpen() && p.pos.distanceTo(b1World) < 6.2 && interactPressed) {
+      const b1World = this.firstTempleGroup
+        ? this.firstTempleGroup.localToWorld(new THREE.Vector3(0, 1.4, 6.2))
+        : TYTHON_FIRST_TEMPLE_POS.clone();
+      if (p.mode === 'foot' && !isDialogueOpen() && p.pos.distanceTo(b1World) < 6.4 && interactPressed) {
         this.triggerFirstTempleTransformation();
       }
     } else if (this.firstTempleStage === 'duel') {
@@ -5595,13 +5321,16 @@ export class TythonWorld {
         Math.sin(o.angle) * o.rad,
       );
     }
-    const whillsCenter = TYTHON_WHILLS_TEMPLE_POS.clone().add(new THREE.Vector3(0, 4.2, 0));
+    const whillsCenter = this.whillsGroup
+      ? this.whillsGroup.localToWorld(new THREE.Vector3(0, 4.2, 0))
+      : TYTHON_WHILLS_TEMPLE_POS.clone();
+    const whillsUp = POI_WHILLS_TEMPLE.dir;
     for (let i = 0; i < this.whillsPillars.length; i++) {
       const pl = this.whillsPillars[i];
       pl.crystal.rotation.y += dt * (pl.aligned ? 2.8 : 0.7);
       if (pl.aligned) {
         this.whillsBeams[i].bolt.setArc(
-          pl.pos.clone().add(new THREE.Vector3(0, 4.9, 0)),
+          pl.pos.clone().addScaledVector(whillsUp, 4.9),
           whillsCenter,
           this.whillsBeams[i].pts,
           0.28,
@@ -5669,7 +5398,8 @@ export class TythonWorld {
     // If arriving by starfighter, cleanly park ship on summit approach ledge & transition to foot!
     if (p.mode === 'ship' && this.game.activeShip) {
       const sh = this.game.activeShip;
-      sh.placeLanded(TYTHON_MONOLITH_APPROACH_POS.x + 14, TYTHON_MONOLITH_APPROACH_POS.z + 8, Math.PI, TYTHON_MONOLITH_APPROACH_POS.y + 8);
+      const parkDir = offsetDirOnSphere(TYTHON_SPHERE_BODY, TYTHON_MONOLITH_APPROACH_DIR, 14, 8, new THREE.Vector3());
+      sh.placeLandedOnSphere(TYTHON_SPHERE_BODY, parkDir, Math.PI);
       sh.occupied = false;
       this.game.activeShip = null;
       p.mode = 'foot';
@@ -5680,10 +5410,9 @@ export class TythonWorld {
     // Autosave Checkpoint 10 (ACT IV: Tython Summit - The Shadow Master)
     this.onMilestoneSaved?.(10, 'ACT IV: Tython Summit - The Shadow Master!');
 
-    const maceArenaZ = TYTHON_MONOLITH_POS.z + 14;
-    const maceY = TYTHON_MONOLITH_POS.y + 0.7;
-    p.place(0, maceArenaZ, Math.PI, maceY + 1.2);
-    p.respawnPoint.set(0, TYTHON_MONOLITH_APPROACH_POS.y, TYTHON_MONOLITH_APPROACH_POS.z);
+    const maceArenaDir = offsetDirOnSphere(TYTHON_SPHERE_BODY, POI_MONOLITH.dir, 0, 14, new THREE.Vector3());
+    p.placeOnSphere(TYTHON_SPHERE_BODY, maceArenaDir, Math.PI, 0.1);
+    p.respawnPoint.copy(TYTHON_MONOLITH_APPROACH_POS);
     p.health = 100;
     p.force = 100;
     p.avatar.setVisible(true);
@@ -5691,20 +5420,21 @@ export class TythonWorld {
     this.game.cam.resetUp();
 
     // Place Grand Admiral Thrawn in person facing Mace before the Monolith
-    if (this.monolithThrawn) {
-      this.monolithThrawnPos.set(0, TYTHON_MONOLITH_POS.y + 0.7, TYTHON_MONOLITH_POS.z - 6);
+    if (this.monolithThrawn && this.monolithGroup) {
+      this.monolithThrawnPos.copy(this.monolithGroup.localToWorld(new THREE.Vector3(0, 0.7, -6)));
       this.monolithThrawnVel.set(0, 0, 0);
       this.monolithThrawnState = 'idle';
-      this.monolithThrawn.group.position.copy(this.monolithThrawnPos);
-      this.monolithThrawn.group.rotation.set(0, 0, 0);
+      alignGroupToSphere(this.monolithThrawn.group, TYTHON_SPHERE_CENTER, this.monolithThrawnPos, 0);
       this.monolithThrawn.group.visible = true;
     }
 
     // Stage hooded Darth Jar Jar atop the Monolith steps ready for the reveal
-    this.darthJarJar?.resetForCutscene(
-      new THREE.Vector3(0, TYTHON_MONOLITH_POS.y + 4.1, TYTHON_MONOLITH_POS.z - 20),
-      0,
-    );
+    if (this.monolithGroup) {
+      this.darthJarJar?.resetForCutscene(
+        this.monolithGroup.localToWorld(new THREE.Vector3(0, 4.1, -20)),
+        0,
+      );
+    }
     if (this.darthJarJar) this.darthJarJar.group.visible = false;
 
     this.act4Stage = 'monolith_thrawn_fakeout';
@@ -5821,7 +5551,9 @@ export class TythonWorld {
         this.applyMonolithEndingVisuals(ending);
 
         const burstHex = ending === 'dark' ? 0xd82868 : ending === 'passive' ? 0xeef8ff : 0x72f4ff;
-        const burstPos = TYTHON_MONOLITH_POS.clone().add(new THREE.Vector3(0, 14, -20));
+        const burstPos = this.monolithGroup
+          ? this.monolithGroup.localToWorld(new THREE.Vector3(0, 14, -20))
+          : TYTHON_MONOLITH_POS.clone();
         this.game.fx.burst(burstPos, burstHex, 110, 26, { life: 1.4, gravity: 0 });
         this.game.hud.flare(ending === 'dark' ? '#ff5888' : ending === 'passive' ? '#eef8ff' : '#80f4ff', 0.95, 0.5, 0.5, 0.65);
         this.game.audio.dialogueChime(ending);
@@ -5880,17 +5612,20 @@ export class TythonWorld {
     }
     this.monolithLightningFlash = Math.max(0, this.monolithLightningFlash - dt * 2.5);
 
-    // Keep Thrawn animated if visible
+    // Keep Thrawn animated if visible (spherical gravity along Monolith radial up)
+    const monoUp = POI_MONOLITH.dir;
+    const monoG = this.monolithGroup;
     if (this.monolithThrawn?.group.visible) {
       if (this.monolithThrawnVel.lengthSq() > 0.01) {
-        this.monolithThrawnVel.y -= 24 * dt;
+        this.monolithThrawnVel.addScaledVector(monoUp, -24 * dt);
         this.monolithThrawnPos.addScaledVector(this.monolithThrawnVel, dt);
-        const fy = TYTHON_MONOLITH_POS.y + 0.7;
-        if (this.monolithThrawnPos.y < fy) {
-          this.monolithThrawnPos.y = fy;
+        const curR = this.monolithThrawnPos.distanceTo(TYTHON_SPHERE_CENTER);
+        const walkR = TYTHON_SPHERE_BODY.walkableRadiusAt(_vUp.subVectors(this.monolithThrawnPos, TYTHON_SPHERE_CENTER).normalize());
+        if (curR < walkR) {
+          this.monolithThrawnPos.copy(_vUp).multiplyScalar(walkR).add(TYTHON_SPHERE_CENTER);
           this.monolithThrawnVel.set(0, 0, 0);
         }
-        this.monolithThrawn.group.position.copy(this.monolithThrawnPos);
+        alignGroupToSphere(this.monolithThrawn.group, TYTHON_SPHERE_CENTER, this.monolithThrawnPos, 0);
       }
       this.monolithThrawn.syncPose(this.elapsed, this.monolithThrawnState, dt);
     }
@@ -5915,14 +5650,11 @@ export class TythonWorld {
     }
 
     // 3. Phase 4A: Thrawn Fakeout Cutscene -> 3-Choice Dialogue
-    if (this.act4Stage === 'monolith_thrawn_fakeout') {
+    if (this.act4Stage === 'monolith_thrawn_fakeout' && monoG) {
       const u = smoothstep(0, 2.2, this.act4PhaseT);
-      cam.position.set(
-        lerp(14, 7.5, u),
-        TYTHON_MONOLITH_POS.y + lerp(6.8, 3.8, u),
-        TYTHON_MONOLITH_POS.z + lerp(22, 10, u),
-      );
-      cam.lookAt(0, TYTHON_MONOLITH_POS.y + 2.6, TYTHON_MONOLITH_POS.z - 8);
+      cam.up.copy(monoUp);
+      cam.position.copy(monoG.localToWorld(_v1.set(lerp(14, 7.5, u), lerp(6.8, 3.8, u), lerp(22, 10, u))));
+      cam.lookAt(monoG.localToWorld(_v2.set(0, 2.6, -8)));
       if (!this.act4ThrawnDialogueOpened && this.act4PhaseT >= 2.0) {
         this.openAct4ThrawnFakeoutDialogue();
       }
@@ -5930,15 +5662,20 @@ export class TythonWorld {
     }
 
     // 4. Phase 4B: Darth Jar Jar Reveal Cutscene (Lightning blasts Thrawn -> Hood Throw -> Double Saber Ignite -> Organ Score!)
-    if (this.act4Stage === 'monolith_jarjar_reveal') {
+    if (this.act4Stage === 'monolith_jarjar_reveal' && monoG) {
       const dur = 6.8;
       // 0.35s: Crimson Sith Lightning erupts from the Monolith crown, blasting Thrawn off his feet!
       if (!this.act4ThrawnBlasted && this.act4PhaseT >= 0.35) {
         this.act4ThrawnBlasted = true;
         this.monolithLightningFlash = 1.0;
         this.monolithThrawnState = 'dead';
-        this.monolithThrawnVel.set(9.5, 6.2, 7.5);
-        this.game.fx.burst(this.monolithThrawnPos.clone().add(new THREE.Vector3(0, 1.3, 0)), 0xff1e38, 65, 14, { life: 0.72 });
+        surfaceBasis(monoUp, _vEast, _vNorth);
+        this.monolithThrawnVel
+          .set(0, 0, 0)
+          .addScaledVector(_vEast, 9.5)
+          .addScaledVector(monoUp, 6.2)
+          .addScaledVector(_vNorth, -7.5);
+        this.game.fx.burst(this.monolithThrawnPos.clone().addScaledVector(monoUp, 1.3), 0xff1e38, 65, 14, { life: 0.72 });
         this.game.audio.forceLightningArc();
         this.game.audio.spaceExplosion(0.85, this.monolithThrawnPos);
         this.game.cam.shake(0.68);
@@ -5954,8 +5691,8 @@ export class TythonWorld {
       if (this.act4PhaseT >= 0.35 && this.act4PhaseT < 1.7) {
         this.monolithRevealBolt.visible = true;
         this.monolithRevealBolt.setArc(
-          TYTHON_MONOLITH_POS.clone().add(new THREE.Vector3(0, 62, -22)),
-          this.monolithThrawnPos.clone().add(new THREE.Vector3(0, 1.1, 0)),
+          monoG.localToWorld(_v1.set(0, 62, -22)),
+          this.monolithThrawnPos.clone().addScaledVector(monoUp, 1.1),
           this.monolithRevealPts,
           2.2,
           1.5,
@@ -5969,11 +5706,8 @@ export class TythonWorld {
       if (this.darthJarJar && this.act4PhaseT >= 1.4) {
         this.darthJarJar.group.visible = true;
         const stepU = smoothstep(1.4, 3.6, this.act4PhaseT);
-        const jy = lerp(TYTHON_MONOLITH_POS.y + 4.1, TYTHON_MONOLITH_POS.y + 0.7, stepU);
-        const jz = lerp(TYTHON_MONOLITH_POS.z - 20, TYTHON_MONOLITH_POS.z - 8, stepU);
-        this.darthJarJar.pos.set(0, jy, jz);
-        this.darthJarJar.group.position.copy(this.darthJarJar.pos);
-        this.darthJarJar.group.rotation.y = 0;
+        this.darthJarJar.pos.copy(monoG.localToWorld(_v1.set(0, lerp(4.1, 0.7, stepU), lerp(-20, -8, stepU))));
+        alignGroupToSphere(this.darthJarJar.group, TYTHON_SPHERE_CENTER, this.darthJarJar.pos, 0);
         this.darthJarJar.skin.syncPose(this.elapsed, stepU < 0.98 ? 'walk' : 'idle', dt);
 
         // 3.5s: Throws back his hood, reveals glowing sulfur-yellow Sith eyes & ignites double-bladed crimson lightsaber!
@@ -5982,7 +5716,7 @@ export class TythonWorld {
           this.darthJarJar.skin.revealHood(true);
           this.darthJarJar.skin.setSaberIgnited(true);
           this.game.audio.saberOn(this.darthJarJar.pos);
-          this.game.fx.burst(this.darthJarJar.pos.clone().add(new THREE.Vector3(0, 1.5, 0)), 0xff2238, 48, 12, { life: 0.6 });
+          this.game.fx.burst(this.darthJarJar.pos.clone().addScaledVector(monoUp, 1.5), 0xff2238, 48, 12, { life: 0.6 });
           this.game.cam.shake(0.38);
           this.onCutsceneBannerChange?.(
             true,
@@ -5993,24 +5727,17 @@ export class TythonWorld {
         }
       }
 
-      // Dramatic sweeping reveal camera: wide blast -> heroic close-up on Darth Jar Jar!
+      // Dramatic sweeping reveal camera aligned to Monolith radial up!
       const camU = smoothstep(1.4, 5.2, this.act4PhaseT);
-      cam.position.set(
-        lerp(-11, 3.8, camU),
-        TYTHON_MONOLITH_POS.y + lerp(6.2, 2.5, camU),
-        TYTHON_MONOLITH_POS.z + lerp(10, -1.6, camU),
-      );
-      cam.lookAt(
-        0,
-        TYTHON_MONOLITH_POS.y + lerp(3.4, 1.95, camU),
-        TYTHON_MONOLITH_POS.z + lerp(-12, -8, camU),
-      );
+      cam.up.copy(monoUp);
+      cam.position.copy(monoG.localToWorld(_v1.set(lerp(-11, 3.8, camU), lerp(6.2, 2.5, camU), lerp(10, -1.6, camU))));
+      cam.lookAt(monoG.localToWorld(_v2.set(0, lerp(3.4, 1.95, camU), lerp(-12, -8, camU))));
 
       if (this.act4PhaseT >= dur || (this.act4PhaseT > 1.2 && skipPressed)) {
         this.monolithRevealBolt.visible = false;
         this.onCutsceneBannerChange?.(false, '', '', '');
         if (this.darthJarJar) {
-          this.darthJarJar.pos.set(0, TYTHON_MONOLITH_POS.y + 0.7, TYTHON_MONOLITH_POS.z - 8);
+          this.darthJarJar.pos.copy(monoG.localToWorld(_v1.set(0, 0.7, -8)));
           this.darthJarJar.beginDuel();
         }
         this.act4Stage = 'monolith_jarjar_duel';
@@ -6021,15 +5748,16 @@ export class TythonWorld {
     }
 
     // 5. Phase 4C: 3-Phase Boss Duel vs Darth Jar Jar (Obsidian Shards + Sweeping Sith Force Lightning!)
-    if (this.act4Stage === 'monolith_jarjar_duel' && this.darthJarJar) {
-      // Keep player inside the r=33.5m high-altitude obsidian arena so they don't accidentally walk off the cliff during duel
+    if (this.act4Stage === 'monolith_jarjar_duel' && this.darthJarJar && monoG) {
+      // Keep player inside the r=33m spherical obsidian arena tangent ring during duel
       if (p.mode === 'foot') {
-        const pdx = p.pos.x - TYTHON_MONOLITH_POS.x;
-        const pdz = p.pos.z - TYTHON_MONOLITH_POS.z;
-        const pDist = Math.hypot(pdx, pdz);
+        _vTang.subVectors(p.pos, TYTHON_MONOLITH_POS);
+        _vTang.addScaledVector(monoUp, -_vTang.dot(monoUp));
+        const pDist = _vTang.length();
         if (pDist > 33) {
-          p.pos.x = TYTHON_MONOLITH_POS.x + (pdx / pDist) * 33;
-          p.pos.z = TYTHON_MONOLITH_POS.z + (pdz / pDist) * 33;
+          _vTang.multiplyScalar(33 / pDist);
+          p.pos.copy(TYTHON_MONOLITH_POS).add(_vTang);
+          snapPosToTythonWalkable(p.pos);
         }
       }
 
@@ -6041,15 +5769,11 @@ export class TythonWorld {
         if (barrierOn) {
           const handPos = this.darthJarJar.skin.getHandWorldPos(_v1);
           const sweepAng = Math.sin(this.elapsed * 1.6 + i * Math.PI) * 1.15;
-          const targetP = _v2.set(
-            TYTHON_MONOLITH_POS.x + Math.sin(sweepAng) * 20,
-            TYTHON_MONOLITH_POS.y + 1.1,
-            TYTHON_MONOLITH_POS.z + 10 + Math.cos(sweepAng) * 12,
-          );
+          const targetP = monoG.localToWorld(_v2.set(Math.sin(sweepAng) * 20, 1.1, 10 + Math.cos(sweepAng) * 12));
           sl.bolt.setArc(handPos, targetP, sl.pts, 1.4, 1.0, 1.1);
           // Sweep damage if player stands directly inside the crackling crimson lightning beam (block/roll avoids!)
           if (p.mode === 'foot' && !p.dead && !p.isRolling && !p.blockHeld) {
-            if (distPointSeg3(p.pos.clone().add(new THREE.Vector3(0, 1.0, 0)), handPos, targetP).d < 1.35) {
+            if (distPointSeg3(p.pos.clone().addScaledVector(monoUp, 1.0), handPos, targetP).d < 1.35) {
               if (Math.random() < dt * 4) {
                 p.takeDamage(5);
               }
@@ -6058,7 +5782,7 @@ export class TythonWorld {
         }
       }
 
-      // Update suspended Crimson Obsidian Force Shards (bobbing gently until grabbed or Force-pushed into barrier!)
+      // Update suspended Crimson Obsidian Force Shards (bobbing gently along monoUp until grabbed or Force-pushed!)
       for (let i = 0; i < this.monolithShards.length; i++) {
         const sh = this.monolithShards[i];
         if (!sh.active) {
@@ -6078,12 +5802,12 @@ export class TythonWorld {
         }
         sh.prop.mesh.rotation.y += dt * 1.9;
         if (!sh.prop.held && !sh.prop.thrown) {
-          sh.prop.pos.set(sh.home.x, sh.home.y + Math.sin(this.elapsed * 2.5 + i * 2.1) * 0.55, sh.home.z);
+          sh.prop.pos.copy(sh.home).addScaledVector(monoUp, Math.sin(this.elapsed * 2.5 + i * 2.1) * 0.55);
           sh.prop.vel.set(0, 0, 0);
           sh.prop.mesh.position.copy(sh.prop.pos);
         } else if (sh.prop.thrown) {
           // Check impact with Darth Jar Jar's Phase 2 Crimson Force Barrier!
-          const bossC = _v1.copy(this.darthJarJar.pos).add(new THREE.Vector3(0, 1.4, 0));
+          const bossC = _v1.copy(this.darthJarJar.pos).addScaledVector(monoUp, 1.4);
           if (sh.prop.pos.distanceTo(bossC) < 4.4) {
             this.darthJarJar.hitBarrier(52, sh.prop.pos.clone());
             sh.active = false;
@@ -6103,18 +5827,17 @@ export class TythonWorld {
       return;
     }
 
-    // 6. Phase 4D: Epilogue Cinematic Pan -> Grand Campaign Medal Ceremony & Tython Free-Roam Unlock!
-    if (this.act4Stage === 'monolith_epilogue') {
+    // 6. Phase 4D: Epilogue Cinematic Pan aligned cleanly to Monolith radial up!
+    if (this.act4Stage === 'monolith_epilogue' && monoG) {
       const dur = 5.4;
       const u = smoothstep(0, dur, this.act4PhaseT);
       const orbitAng = lerp(-0.45, 0.85, u);
       const rad = lerp(9.5, 24, u);
-      cam.position.set(
-        p.pos.x + Math.sin(orbitAng) * rad,
-        p.pos.y + lerp(2.8, 12.5, u),
-        p.pos.z + Math.cos(orbitAng) * rad,
+      cam.up.copy(monoUp);
+      cam.position.copy(
+        monoG.localToWorld(_v1.set(Math.sin(orbitAng) * rad, lerp(3.4, 13.5, u), 14 + Math.cos(orbitAng) * rad)),
       );
-      cam.lookAt(TYTHON_MONOLITH_POS.x, TYTHON_MONOLITH_POS.y + lerp(4, 24, u), TYTHON_MONOLITH_POS.z - 14);
+      cam.lookAt(monoG.localToWorld(_v2.set(0, lerp(4, 24, u), -14)));
 
       if (!this.act4EpilogueCompleteFired && (this.act4PhaseT >= dur || (this.act4PhaseT > 1.2 && skipPressed))) {
         this.act4EpilogueCompleteFired = true;
@@ -6135,25 +5858,29 @@ export class TythonWorld {
     let wakeIdx = 0;
     for (let i = 0; i < 6; i++) wakes[i].set(0, 0, 0, 0);
 
-    // Slot 0: Mace's Starfighter low-altitude wind downwash over water!
-    if (playerInAirShip && shipPos && shipPos.y > TYTHON_WATER_Y + 0.5 && shipPos.y < TYTHON_WATER_Y + 48) {
-      const terrainH = tythonHeight(shipPos.x, shipPos.z);
-      if (terrainH < TYTHON_WATER_Y + 2.5) {
-        const strength = 1 - smoothstep(4, 48, shipPos.y - TYTHON_WATER_Y);
-        wakes[wakeIdx++].set(shipPos.x, TYTHON_WATER_Y, shipPos.z, strength * 1.15);
+    // Slot 0: Mace's Starfighter low-altitude wind downwash over spherical Tython oceans!
+    if (playerInAirShip && shipPos) {
+      _vUp.subVectors(shipPos, TYTHON_SPHERE_CENTER);
+      const shipR = _vUp.length();
+      if (shipR > 1) _vUp.divideScalar(shipR);
+      const oceanAlt = shipR - TYTHON_SPHERE_RADIUS;
+      if (oceanAlt > 0.5 && oceanAlt < 48 && tythonSphereElev(_vUp) < 2.5) {
+        const strength = 1 - smoothstep(4, 48, oceanAlt);
+        const surfW = _v1.copy(_vUp).multiplyScalar(TYTHON_SPHERE_RADIUS).add(TYTHON_SPHERE_CENTER);
+        wakes[wakeIdx++].set(surfW.x, surfW.y, surfW.z, strength * 1.15);
         if (Math.random() < 0.45 * strength) {
           this.game.fx.burst(
-            new THREE.Vector3(shipPos.x + (Math.random() - 0.5) * 6, TYTHON_WATER_Y + 0.5, shipPos.z + (Math.random() - 0.5) * 6),
+            surfW.clone().addScaledVector(_vUp, 0.5),
             0xd8f6ff,
             3,
             8,
-            { life: 0.45, gravity: 8 },
+            { life: 0.45, gravity: 0 },
           );
         }
       }
     }
 
-    // Update 2 squadrons of 4 TIE Fighters (scenic patrol over bays/canyons; STRICTLY ground-safe when on foot/podracer!)
+    // Update 2 squadrons of 4 TIE Fighters orbiting around Tython's northern & eastern continents!
     this.squadAngles[0] += dt * 0.14;
     this.squadAngles[1] -= dt * 0.12;
     const fp = this.game.focusPos();
@@ -6171,28 +5898,24 @@ export class TythonWorld {
       }
 
       const ang = this.squadAngles[t.squad];
+      const anchorDir = t.squad === 0 ? POI_REBEL_BASE.dir : POI_FIRST_TEMPLE.dir;
       const orbitR = t.squad === 0 ? 520 : 680;
-      const cx = t.squad === 0 ? 60 : -80;
-      const cz = t.squad === 0 ? 320 : -120;
-
-      // V-formation offset per slot (0 = lead, 1..3 = wingmen)
-      const leadX = cx + Math.cos(ang) * orbitR;
-      const leadZ = cz + Math.sin(ang) * orbitR;
-      const tangX = -Math.sin(ang) * (t.squad === 0 ? 1 : -1);
-      const tangZ = Math.cos(ang) * (t.squad === 0 ? 1 : -1);
-      const sideX = -tangZ;
-      const sideZ = tangX;
-
       const sideOff = t.slot === 0 ? 0 : t.slot === 1 ? -16 : t.slot === 2 ? 16 : -30;
       const backOff = t.slot * 14;
-      const formX = leadX + sideX * sideOff - tangX * backOff;
-      const formZ = leadZ + sideZ * sideOff - tangZ * backOff;
-      const groundH = Math.max(TYTHON_WATER_Y, tythonHeight(formX, formZ));
-      // Sweep dramatically low (24..38m) over bays so water wakes & spray erupt below!
-      const overBay = tythonHeight(formX, formZ) < TYTHON_WATER_Y + 1;
-      const formY = overBay ? 24 + (t.slot % 2) * 5 : groundH + 54 + (t.slot % 3) * 14;
+      const dirSign = t.squad === 0 ? 1 : -1;
+      const tangE = -Math.sin(ang) * dirSign;
+      const tangS = Math.cos(ang) * dirSign;
+      const sideE = -tangS;
+      const sideS = tangE;
+      const formE = Math.cos(ang) * orbitR + sideE * sideOff - tangE * backOff;
+      const formS = Math.sin(ang) * orbitR + sideS * sideOff - tangS * backOff;
 
-      const goal = _v1.set(formX, formY, formZ);
+      const formDir = offsetDirOnSphere(TYTHON_SPHERE_BODY, anchorDir, formE, formS, _vUp);
+      const groundElev = tythonSphereElev(formDir);
+      const overBay = groundElev < 1.0;
+      const formAlt = overBay ? 24 + (t.slot % 2) * 5 : Math.max(0, groundElev) + 56 + (t.slot % 3) * 14;
+      const goal = _v1.copy(formDir).multiplyScalar(TYTHON_SPHERE_RADIUS + formAlt).add(TYTHON_SPHERE_CENTER);
+
       let dogfighting = false;
       if (playerInAirShip && shipPos && t.pos.distanceTo(shipPos) < 420) {
         dogfighting = true;
@@ -6205,8 +5928,8 @@ export class TythonWorld {
       t.vel.copy(t.fwd).multiplyScalar(dogfighting ? 86 : 68);
       t.pos.addScaledVector(t.vel, dt);
       t.group.position.copy(t.pos);
-      // eye = pos + fwd, target = pos -> local +Z (FotG TIE nose) points along fwd (nose-first flight)
-      _m1.lookAt(_v3.copy(t.pos).add(t.fwd), t.pos, _up);
+      const tieUp = _vUp.subVectors(t.pos, TYTHON_SPHERE_CENTER).normalize();
+      _m1.lookAt(_v3.copy(t.pos).add(t.fwd), t.pos, tieUp);
       _q1.setFromRotationMatrix(_m1);
       t.group.quaternion.copy(_q1);
 
@@ -6217,14 +5940,17 @@ export class TythonWorld {
         this.game.audio.tieFlyby();
       }
 
-      // Feed low-flying TIEs over open bays into water wind-wake uniform!
-      if (wakeIdx < 6 && t.pos.y < TYTHON_WATER_Y + 46 && tythonHeight(t.pos.x, t.pos.z) < TYTHON_WATER_Y + 2) {
-        const wStr = 1 - smoothstep(6, 46, t.pos.y - TYTHON_WATER_Y);
-        wakes[wakeIdx++].set(t.pos.x, TYTHON_WATER_Y, t.pos.z, wStr * 0.95);
+      // Feed low-flying TIEs over open bays into radial water wind-wake uniform!
+      const tieR = t.pos.distanceTo(TYTHON_SPHERE_CENTER);
+      const tieOceanAlt = tieR - TYTHON_SPHERE_RADIUS;
+      if (wakeIdx < 6 && tieOceanAlt < 46 && tythonSphereElev(tieUp) < 2) {
+        const wStr = 1 - smoothstep(6, 46, tieOceanAlt);
+        const surfW = _v2.copy(tieUp).multiplyScalar(TYTHON_SPHERE_RADIUS).add(TYTHON_SPHERE_CENTER);
+        wakes[wakeIdx++].set(surfW.x, surfW.y, surfW.z, wStr * 0.95);
         t.sprayAcc += dt;
         if (t.sprayAcc > 0.14) {
           t.sprayAcc = 0;
-          this.game.fx.burst(new THREE.Vector3(t.pos.x, TYTHON_WATER_Y + 0.4, t.pos.z), 0xdaf6ff, 2, 7, { life: 0.4, gravity: 7 });
+          this.game.fx.burst(surfW.clone().addScaledVector(tieUp, 0.4), 0xdaf6ff, 2, 7, { life: 0.4, gravity: 0 });
         }
       }
 
@@ -6268,12 +5994,11 @@ export class TythonWorld {
 
     this.syncPodraceCircuitVisibility();
 
-    // Boost pads accelerate horizontal velocity along podracer nose direction ONLY during active race challenge
+    // Boost pads accelerate tangent velocity along podracer nose direction ONLY during active race challenge
     for (const bp of this.boostPads) {
-      if (hv.pos.distanceTo(bp) < 9.5 && hv.speed < 138) {
+      if (hv.pos.distanceTo(bp) < 11.5 && hv.speed < 138) {
         const fw = hv.forward;
-        hv.vel.x += fw.x * 58 * dt;
-        hv.vel.z += fw.z * 58 * dt;
+        hv.vel.addScaledVector(fw, 58 * dt);
       }
     }
 
@@ -6355,19 +6080,22 @@ export class TythonWorld {
       this.atatKneeBeaconL.rotation.z += dt * 2.4;
       this.atatKneeBeaconR.rotation.z -= dt * 2.4;
 
-      // Articulated 4-leg stride & live head tracking while turning toward Mace
+      // Articulated 4-leg stride & live head tracking while turning toward Mace on spherical cliffs
+      const atUp = _vUp.subVectors(this.atatPos, TYTHON_SPHERE_CENTER).normalize();
       const toP = _v1.copy(fp).sub(this.atatPos);
-      const wantYaw = Math.atan2(toP.x, toP.z);
+      _vTang.copy(toP).addScaledVector(atUp, -toP.dot(atUp));
+      const wantYaw = sphereTangentYaw(atUp, _vTang);
       const prevYaw = this.atatYaw;
       this.atatYaw = dampAngle(this.atatYaw, wantYaw, 0.65, dt);
-      this.atatGroup.rotation.set(0, this.atatYaw, 0);
+      alignGroupToSphere(this.atatGroup, TYTHON_SPHERE_CENTER, this.atatPos, this.atatYaw);
       if (this.atatRig) {
         this.atatWalkPhase += dt * (0.9 + Math.min(1.2, Math.abs(this.atatYaw - prevYaw) * 14));
-        const hDist = Math.max(8, Math.hypot(toP.x, toP.z));
+        const hDist = Math.max(8, _vTang.length());
         let relHeadYaw = wantYaw - this.atatYaw;
         while (relHeadYaw > Math.PI) relHeadYaw -= Math.PI * 2;
         while (relHeadYaw < -Math.PI) relHeadYaw += Math.PI * 2;
-        const headPitch = clamp(-Math.atan2(fp.y + 1.2 - (this.atatPos.y + 14.5), hDist), -0.15, 0.42);
+        const relH = toP.dot(atUp) + 1.2 - 14.5;
+        const headPitch = clamp(-Math.atan2(relH, hDist), -0.15, 0.42);
         this.atatPivot.position.y = 0;
         this.atatPivot.rotation.set(0, 0, 0);
         this.atatRig.update({
@@ -6398,11 +6126,13 @@ export class TythonWorld {
       this.atatFireCD -= dt;
       if (this.atatFireCD <= 0 && !p.dead && fp.distanceTo(this.atatPos) < 190) {
         this.atatFireCD = 2.25;
-        const headPos = this.atatPos.clone().add(new THREE.Vector3(Math.sin(this.atatYaw) * 10, 14.5, Math.cos(this.atatYaw) * 10));
-        const aimDir = _v1.copy(fp).add(new THREE.Vector3(0, 1.0, 0)).sub(headPos).normalize();
+        this.atatGroup.updateMatrixWorld(true);
+        const headPos = this.atatGroup.localToWorld(new THREE.Vector3(0, 14.5, 10));
+        const atUpFire = _vUp.subVectors(this.atatPos, TYTHON_SPHERE_CENTER).normalize();
+        const aimDir = _v1.copy(fp).addScaledVector(atUpFire, 1.0).sub(headPos).normalize();
         // Dual chin lasers (slightly spread so Mace can dodge behind boulders or deflect!)
         for (const side of [-1, 1]) {
-          const muzzle = headPos.clone().add(new THREE.Vector3(Math.cos(this.atatYaw) * side * 1.6, -1.2, -Math.sin(this.atatYaw) * side * 1.6));
+          const muzzle = this.atatGroup.localToWorld(new THREE.Vector3(side * 1.6, 13.3, 10));
           const vel = aimDir.clone();
           vel.x += (Math.random() - 0.5) * 0.06;
           vel.z += (Math.random() - 0.5) * 0.06;
@@ -6510,13 +6240,16 @@ export class TythonWorld {
       const u = clamp(this.atatToppleT / dur, 0, 1);
       const easeIn = u * u;
 
-      // Knee-crumple & side collapse sliding slightly toward the rocky surf while strictly resting ON TOP of Tython cliffs!
-      this.atatPos.x -= dt * 3.8 * (1 - u * 0.4);
-      const groundFloor = Math.max(tythonHeight(this.atatPos.x, this.atatPos.z), TYTHON_WATER_Y - 1.5);
+      // Knee-crumple & side collapse sliding slightly along spherical cliff while strictly resting ON TOP of Tython!
+      const atUpT = _vUp.subVectors(this.atatPos, TYTHON_SPHERE_CENTER).normalize();
+      surfaceBasis(atUpT, _vEast, _vNorth);
+      this.atatPos.addScaledVector(_vEast, -dt * 3.8 * (1 - u * 0.4));
+      atUpT.subVectors(this.atatPos, TYTHON_SPHERE_CENTER).normalize();
+      const surfR = Math.max(TYTHON_SPHERE_RADIUS - 1.5, TYTHON_SPHERE_BODY.surfaceRadiusAt(atUpT));
       if (this.atatRig) {
         this.atatPivot.rotation.set(0, 0, 0);
         this.atatPivot.position.set(0, 0, 0);
-        this.atatPos.y = groundFloor;
+        this.atatPos.copy(atUpT).multiplyScalar(surfR).add(TYTHON_SPHERE_CENTER);
         this.atatRig.update({
           walkPhase: this.atatWalkPhase,
           strideAmp: 0,
@@ -6528,10 +6261,9 @@ export class TythonWorld {
         });
       } else {
         this.atatPivot.rotation.z = lerp(0.42, 1.48, easeIn);
-        // Hull rests cleanly on top of rocks/surf (hull half-width ~4.4m -> never sinks endlessly!)
-        this.atatPos.y = Math.max(groundFloor + 4.4 * easeIn, lerp(this.atatPos.y, groundFloor + 4.4, clamp(dt * 4, 0, 1)));
+        this.atatPos.copy(atUpT).multiplyScalar(surfR + 4.4 * easeIn).add(TYTHON_SPHERE_CENTER);
       }
-      this.atatGroup.position.copy(this.atatPos);
+      alignGroupToSphere(this.atatGroup, TYTHON_SPHERE_CENTER, this.atatPos, this.atatYaw);
 
       this.atatExplTimer -= dt;
       if (this.atatExplTimer <= 0) {

@@ -5,6 +5,14 @@ import { clamp, damp, lerp } from '../core/math';
 import { addInkOutline, toonMat } from '../core/toon';
 import type { Avatar } from '../entities/avatar';
 import { Surface, WATER_LEVEL } from '../world/terrain';
+import {
+  parallelTransportBasis,
+  quatFromUpForward,
+  resolveDominantSphericalBody,
+  surfaceBasis,
+  walkablePos,
+  type SphericalBody,
+} from '../missions/tythonSphere';
 import { TRACK_WIDTH } from '../world/layout';
 import { fmt } from './car';
 
@@ -27,6 +35,7 @@ export interface HoverCraft {
   occupied: boolean;
   inputOverride?: InputLike;
   readonly forward: THREE.Vector3;
+  readonly up: THREE.Vector3;
   lap: {
     active: boolean;
     start: number;
@@ -42,6 +51,7 @@ export interface HoverCraft {
     bestSplits: number[];
   };
   reset(x: number, z: number, yaw: number): void;
+  resetOnSphere(body: SphericalBody, dir: THREE.Vector3, yaw: number): void;
   launchJump?(impulseVy: number, lift?: number): void;
   pre(): void;
   fixed(h: number): void;
@@ -145,6 +155,10 @@ abstract class HoverBase implements HoverCraft {
   protected rumbleCD = 0;
   protected fxAcc = 0;
   protected phaseSeed = Math.random() * Math.PI * 2;
+  protected sphUp = new THREE.Vector3(0, 1, 0);
+  protected sphFwd = new THREE.Vector3(0, 0, 1);
+  protected sphRight = new THREE.Vector3(-1, 0, 0);
+  protected sphInit = false;
 
   boost = 100;
   heat = 0;
@@ -185,10 +199,23 @@ abstract class HoverBase implements HoverCraft {
   }
 
   get forward(): THREE.Vector3 {
+    if (this.game.isInSphericalMode() && this.sphInit) return this.sphFwd.clone();
     return new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
   }
 
+  get up(): THREE.Vector3 {
+    if (this.game.isInSphericalMode() && this.sphInit) return this.sphUp.clone();
+    return new THREE.Vector3(0, 1, 0);
+  }
+
   get speed(): number {
+    if (this.game.isInSphericalMode() && this.sphInit) {
+      const vn = this.vel.dot(this.sphUp);
+      const tx = this.vel.x - this.sphUp.x * vn;
+      const ty = this.vel.y - this.sphUp.y * vn;
+      const tz = this.vel.z - this.sphUp.z * vn;
+      return Math.hypot(tx, ty, tz);
+    }
     return Math.hypot(this.vel.x, this.vel.z);
   }
 
@@ -200,6 +227,50 @@ abstract class HoverBase implements HoverCraft {
   reset(x: number, z: number, yaw: number): void {
     const surfH = this.surfaceHeightAt(x, z, 500);
     this.pos.set(x, surfH + this.cfg.hoverHeight, z);
+    this.vel.set(0, 0, 0);
+    this.vy = 0;
+    this.yaw = yaw;
+    this.yawRate = 0;
+    this.steer = 0;
+    this.throttle = 0;
+    this.brake = 0;
+    this.carving = false;
+    this.ax = 0;
+    this.pitch = 0;
+    this.roll = 0;
+    this.airborne = false;
+    this.boosting = false;
+    this.overheated = false;
+    this.overheatT = 0;
+    this.boostVis = 0;
+    this.boost = 100;
+    this.heat = 0;
+    this.integrity = 100;
+    this.repairing = false;
+    this.onFire = false;
+    this.destroyed = false;
+    this.tilt = 0;
+    this.chassis.visible = true;
+    this.sphInit = false;
+    this.sphUp.set(0, 1, 0);
+    this.sphFwd.set(Math.sin(yaw), 0, Math.cos(yaw));
+    this.sphRight.set(-Math.cos(yaw), 0, Math.sin(yaw));
+    this.syncVisual(0);
+  }
+
+  /** Reset this hovercraft cleanly onto a 3D spherical body (Tython or Moon Ashla) along unit `dir` & tangent `yaw`. */
+  resetOnSphere(body: SphericalBody, dir: THREE.Vector3, yaw: number): void {
+    this.sphUp.copy(dir).normalize();
+    walkablePos(body, this.sphUp, this.cfg.hoverHeight, this.pos);
+    const e = new THREE.Vector3();
+    const n = new THREE.Vector3();
+    surfaceBasis(this.sphUp, e, n);
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    this.sphFwd
+      .set(-n.x * cy + e.x * sy, -n.y * cy + e.y * sy, -n.z * cy + e.z * sy)
+      .normalize();
+    this.sphRight.crossVectors(this.sphFwd, this.sphUp).normalize();
+    this.sphInit = true;
     this.vel.set(0, 0, 0);
     this.vy = 0;
     this.yaw = yaw;
@@ -362,6 +433,10 @@ abstract class HoverBase implements HoverCraft {
   }
 
   protected step(dt: number, steerIn: number, carve: boolean): void {
+    if (this.game.isInSphericalMode()) {
+      this.stepSpherical(dt, steerIn, carve);
+      return;
+    }
     const cfg = this.cfg;
     const phys = this.game.phys;
     const inp = this.inp;
@@ -786,6 +861,153 @@ abstract class HoverBase implements HoverCraft {
   }
 
   abstract syncVisual(dt: number): void;
+  /** Opt-in 3D spherical repulsorlift hover physics (transports heading, velocity & suspension around curved planets/moons). */
+  protected stepSpherical(dt: number, steerIn: number, carve: boolean): void {
+    const cfg = this.cfg;
+    const dom = resolveDominantSphericalBody(this.pos, this.game.activeSphericalBodies);
+    if (!dom) return;
+
+    if (!this.sphInit) {
+      this.sphUp.copy(dom.up);
+      const e = new THREE.Vector3(), n = new THREE.Vector3();
+      surfaceBasis(this.sphUp, e, n);
+      this.sphFwd.copy(n).negate();
+      this.sphRight.crossVectors(this.sphFwd, this.sphUp).normalize();
+      this.sphInit = true;
+    } else {
+      parallelTransportBasis(this.sphUp, dom.up, this.sphFwd, this.sphRight);
+      this.sphUp.copy(dom.up);
+    }
+
+    // Local left axis = sphUp x sphFwd (matches flat lx = cos(yaw), lz = -sin(yaw))
+    const leftAxis = _vB.crossVectors(this.sphUp, this.sphFwd).normalize();
+
+    // Decompose tangent velocity into longitudinal & lateral components
+    const vnOld = this.vel.dot(this.sphUp);
+    _vA.copy(this.vel).addScaledVector(this.sphUp, -vnOld);
+    let vLong = _vA.dot(this.sphFwd);
+    let vLat = _vA.dot(leftAxis);
+    const v = Math.hypot(vLong, vLat);
+
+    // Steering & repulsor carving around radial sphUp
+    const steerRate =
+      Math.abs(steerIn) < Math.abs(this.steer) || steerIn * this.steer < 0
+        ? cfg.steerResponse * 1.35
+        : cfg.steerResponse;
+    this.steer = damp(this.steer, steerIn, steerRate, dt);
+
+    const lowSpeedAuthority = 0.44 + 0.56 * clamp(v / 11, 0, 1);
+    const highSpeedTaper = 1 / (1 + v / cfg.turnTaperSpeed);
+    const carveMult = this.getTurnMultiplier(carve);
+    const revSign = vLong < -2.2 ? -1 : 1;
+    const targetYawRate =
+      -this.steer * cfg.baseTurnRate * lowSpeedAuthority * highSpeedTaper * carveMult * revSign;
+    this.yawRate = damp(this.yawRate, this.airborne ? targetYawRate * 0.55 : targetYawRate, 13, dt);
+
+    const dYaw = this.yawRate * dt;
+    if (Math.abs(dYaw) > 1e-6) {
+      this.sphFwd.applyAxisAngle(this.sphUp, dYaw).normalize();
+      this.sphRight.crossVectors(this.sphFwd, this.sphUp).normalize();
+      leftAxis.crossVectors(this.sphUp, this.sphFwd).normalize();
+      const vectorFactor = this.airborne ? 0.12 : carve ? 0.18 : 0.62;
+      _vA.applyAxisAngle(this.sphUp, dYaw * vectorFactor);
+    }
+    vLong = _vA.dot(this.sphFwd);
+    vLat = _vA.dot(leftAxis);
+
+    const overWater = dom.body.oceanRadius > 0 && dom.body.isWaterAt(dom.up);
+    const topMult = overWater ? 0.97 : 1.0;
+
+    let accelLong = 0;
+    if (this.boosting) {
+      const dragK = cfg.boostAccel / (cfg.boostTopSpeed * topMult);
+      accelLong += cfg.boostAccel - dragK * Math.max(0, vLong);
+    } else if (this.throttle > 0.01) {
+      const dragK = cfg.normalAccel / (cfg.normalTopSpeed * topMult);
+      accelLong += this.throttle * cfg.normalAccel - dragK * Math.max(0, vLong);
+    } else {
+      accelLong -= cfg.coastDrag * vLong;
+    }
+
+    if (this.brake > 0.01) {
+      if (vLong > 1.1) {
+        accelLong -= this.brake * cfg.brakeDecel;
+      } else if (this.occupied && this.throttle < 0.1) {
+        const revDrag = cfg.reverseAccel / cfg.reverseTopSpeed;
+        accelLong -= this.brake * cfg.reverseAccel + revDrag * Math.min(0, vLong);
+      } else {
+        accelLong -= vLong * 5.5;
+      }
+    }
+    if (carve && vLong > 6) accelLong -= 0.16 * vLong;
+
+    // Subtle spherical slope gravity along forward heading
+    const dAhead = _vC.copy(dom.up).addScaledVector(this.sphFwd, 2.2 / dom.body.radius).normalize();
+    const dBehind = _vD.copy(dom.up).addScaledVector(this.sphFwd, -2.2 / dom.body.radius).normalize();
+    const rAhead = Math.max(dom.body.walkableRadiusAt(dAhead), dom.body.oceanRadius);
+    const rBehind = Math.max(dom.body.walkableRadiusAt(dBehind), dom.body.oceanRadius);
+    const slope = clamp((rAhead - rBehind) / 4.4, -0.55, 0.55);
+    const bodyG = dom.gravityStrength > 0.1 ? dom.gravityStrength : dom.body.gravity;
+    if (!this.airborne) accelLong -= bodyG * slope * 0.40;
+
+    vLong += accelLong * dt;
+    const latDamp = this.airborne ? 0.55 : this.getLatGrip(carve);
+    vLat *= Math.exp(-latDamp * dt);
+
+    if (!this.occupied && Math.hypot(vLong, vLat) < 0.22) {
+      vLong = 0;
+      vLat = 0;
+      this.yawRate = 0;
+    }
+
+    this.ax = damp(this.ax, accelLong, 10, dt);
+    this.vel
+      .copy(this.sphFwd)
+      .multiplyScalar(vLong)
+      .addScaledVector(leftAxis, vLat);
+    this.pos.addScaledVector(this.vel, dt);
+
+    // Re-evaluate radial hover height over curved sphere surface & ocean
+    const newUp = _vC.subVectors(this.pos, dom.body.center);
+    const curR = newUp.length();
+    if (curR > 1e-4) newUp.divideScalar(curR);
+    else newUp.copy(this.sphUp);
+
+    const surfR = Math.max(dom.body.walkableRadiusAt(newUp), dom.body.oceanRadius);
+    const targetR = surfR + cfg.hoverHeight;
+    const clearance = curR - surfR;
+    const isPod = this.kind === 'podracer';
+    const attachWindow = isPod ? 2.6 : 1.75;
+
+    if (clearance <= cfg.hoverHeight + attachWindow) {
+      this.airborne = false;
+      const err = targetR - curR;
+      const kSpring = isPod ? 132 : 74;
+      const kDamp = isPod ? 18.0 : 12.0;
+      const maxDownPull = isPod ? -bodyG * 4.4 : -bodyG * 1.4;
+      const slopeVr = clamp(slope * vLong, -40, 40);
+      const repAcc = Math.max(maxDownPull, err * kSpring + (slopeVr - this.vy) * kDamp);
+      this.vy += repAcc * dt;
+    } else {
+      this.airborne = true;
+      this.vy -= bodyG * (isPod ? 1.8 : 1.3) * dt;
+    }
+
+    let nextR = curR + this.vy * dt;
+    const minClearR = surfR + cfg.hoverHeight * 0.34;
+    if (nextR < minClearR) {
+      nextR = minClearR;
+      this.vy = Math.max(0, -this.vy * 0.24);
+      this.airborne = false;
+    }
+    this.pos.copy(newUp).multiplyScalar(nextR).add(dom.body.center);
+
+    // Keep local yaw synced for HUD & audio
+    const e = new THREE.Vector3(), n = new THREE.Vector3();
+    surfaceBasis(newUp, e, n);
+    this.yaw = Math.atan2(this.sphFwd.dot(e), -this.sphFwd.dot(n));
+  }
+
   abstract poseRider(avatar: Avatar, dt: number): void;
 }
 
@@ -1113,8 +1335,14 @@ export class SpeederBike extends HoverBase {
     const t = this.game.time + this.phaseSeed;
     const idleBob = Math.sin(t * 3.4) * 0.038;
 
-    this.group.position.set(this.pos.x, this.pos.y + idleBob, this.pos.z);
-    this.group.rotation.set(0, this.yaw, 0);
+    const isSph = this.game.isInSphericalMode() && this.sphInit;
+    if (isSph) {
+      this.group.position.copy(this.pos).addScaledVector(this.sphUp, idleBob);
+      quatFromUpForward(this.sphUp, this.sphFwd, this.group.quaternion);
+    } else {
+      this.group.position.set(this.pos.x, this.pos.y + idleBob, this.pos.z);
+      this.group.rotation.set(0, this.yaw, 0);
+    }
 
     const fx = Math.sin(this.yaw);
     const fz = Math.cos(this.yaw);
@@ -1123,9 +1351,20 @@ export class SpeederBike extends HoverBase {
     // Terrain pitch alignment + acceleration squat / airbrake nose-dive
     let terrainPitch = 0;
     if (!this.airborne) {
-      const hF = this.surfaceHeightAt(this.pos.x + fx * 1.4, this.pos.z + fz * 1.4, this.pos.y + 2);
-      const hB = this.surfaceHeightAt(this.pos.x - fx * 1.4, this.pos.z - fz * 1.4, this.pos.y + 2);
-      terrainPitch = -Math.atan2(hF - hB, 2.8) * 0.72;
+      if (isSph) {
+        const dom = resolveDominantSphericalBody(this.pos, this.game.activeSphericalBodies);
+        if (dom) {
+          const dF = _vA.copy(dom.up).addScaledVector(this.sphFwd, 1.4 / dom.body.radius).normalize();
+          const dB = _vB.copy(dom.up).addScaledVector(this.sphFwd, -1.4 / dom.body.radius).normalize();
+          const rF = Math.max(dom.body.walkableRadiusAt(dF), dom.body.oceanRadius);
+          const rB = Math.max(dom.body.walkableRadiusAt(dB), dom.body.oceanRadius);
+          terrainPitch = -Math.atan2(rF - rB, 2.8) * 0.72;
+        }
+      } else {
+        const hF = this.surfaceHeightAt(this.pos.x + fx * 1.4, this.pos.z + fz * 1.4, this.pos.y + 2);
+        const hB = this.surfaceHeightAt(this.pos.x - fx * 1.4, this.pos.z - fz * 1.4, this.pos.y + 2);
+        terrainPitch = -Math.atan2(hF - hB, 2.8) * 0.72;
+      }
     }
     const accelPitch = clamp(-this.ax * this.cfg.pitchAccelScale, -0.14, 0.16);
     const boostPitch = this.boosting ? -0.05 : 0;
@@ -2712,6 +2951,24 @@ export class Podracer extends HoverBase {
     super.reset(x, z, yaw);
   }
 
+  override resetOnSphere(body: SphericalBody, dir: THREE.Vector3, yaw: number): void {
+    this.mouseSteer = 0;
+    this.mouseTilt = 0;
+    this.manualTilt = 0;
+    this.respawnT = 0;
+    this.podLagX = 0; this.podLagVx = 0;
+    this.podLagY = 0; this.podLagVy = 0;
+    this.podLagZ = 0; this.podLagVz = 0;
+    this.podLagRoll = 0; this.podLagRollV = 0;
+    this.podLagYaw = 0; this.podLagYawV = 0;
+    this.engSpringY = [0, 0]; this.engSpringVy = [0, 0];
+    this.engSpringX = [0, 0]; this.engSpringVx = [0, 0];
+    this.prevVyForBounce = 0;
+    this.wasAirbornePrev = false;
+    this.overheatBeepCD = 0;
+    super.resetOnSphere(body, dir, yaw);
+  }
+
   protected override resetToTrack(): void {
     const wasDestroyed = this.destroyed;
     super.resetToTrack();
@@ -2866,9 +3123,20 @@ export class Podracer extends HoverBase {
     const fz = Math.cos(this.yaw);
     let terrainPitch = 0;
     if (!this.airborne) {
-      const hF = this.surfaceHeightAt(this.pos.x + fx * 2.5, this.pos.z + fz * 2.5, this.pos.y + 3);
-      const hB = this.surfaceHeightAt(this.pos.x - fx * 2.5, this.pos.z - fz * 2.5, this.pos.y + 3);
-      terrainPitch = -Math.atan2(hF - hB, 5.0) * 0.7;
+      if (this.game.isInSphericalMode() && this.sphInit) {
+        const dom = resolveDominantSphericalBody(this.pos, this.game.activeSphericalBodies);
+        if (dom) {
+          const dF = _vA.copy(dom.up).addScaledVector(this.sphFwd, 2.5 / dom.body.radius).normalize();
+          const dB = _vB.copy(dom.up).addScaledVector(this.sphFwd, -2.5 / dom.body.radius).normalize();
+          const rF = Math.max(dom.body.walkableRadiusAt(dF), dom.body.oceanRadius);
+          const rB = Math.max(dom.body.walkableRadiusAt(dB), dom.body.oceanRadius);
+          terrainPitch = -Math.atan2(rF - rB, 5.0) * 0.7;
+        }
+      } else {
+        const hF = this.surfaceHeightAt(this.pos.x + fx * 2.5, this.pos.z + fz * 2.5, this.pos.y + 3);
+        const hB = this.surfaceHeightAt(this.pos.x - fx * 2.5, this.pos.z - fz * 2.5, this.pos.y + 3);
+        terrainPitch = -Math.atan2(hF - hB, 5.0) * 0.7;
+      }
     }
     const accelPitch = clamp(-this.ax * this.cfg.pitchAccelScale, -0.1, 0.12);
     const boostPitch = this.boosting ? -0.035 : 0;
@@ -3073,7 +3341,11 @@ export class Podracer extends HoverBase {
     const rollLift = Math.max(0, Math.abs(Math.sin(this.roll)) * 1.66 - 0.03);
 
     this.group.position.set(this.pos.x, this.pos.y, this.pos.z);
-    this.group.rotation.set(0, this.yaw, 0);
+    if (this.game.isInSphericalMode() && this.sphInit) {
+      quatFromUpForward(this.sphUp, this.sphFwd, this.group.quaternion);
+    } else {
+      this.group.rotation.set(0, this.yaw, 0);
+    }
 
     this.chassis.position.set(0, rollLift, 0);
     this.chassis.rotation.set(this.pitch, 0, this.roll);
@@ -3196,7 +3468,7 @@ export class Podracer extends HoverBase {
 
       // Sample terrain beneath each front nacelle when relatively flat; fade out as engines stack vertically
       let localGroundDelta = 0;
-      if (!this.airborne && flatWeight > 0.1) {
+      if (!this.airborne && flatWeight > 0.1 && !this.game.isInSphericalMode()) {
         const wx = this.pos.x + fx * 3.8 + lx * (s * this.nacelleSpan);
         const wz = this.pos.z + fz * 3.8 + lz * (s * this.nacelleSpan);
         const engSurf = this.surfaceHeightAt(wx, wz, this.pos.y + 3.5);

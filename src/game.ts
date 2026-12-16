@@ -23,6 +23,7 @@ import { HoverCraft, Podracer, PodracerId, SpeederBike } from './vehicles/hover'
 import { Duelist, EnemyManager } from './ai/enemies';
 import { Order66Mission } from './missions/order66';
 import { EscapeOrderCampaign } from './missions/campaign';
+import { resolveDominantSphericalBody, type SphericalBody } from './missions/tythonSphere';
 import { NonnahMission } from './missions/nonnah';
 import { SullustMission } from './missions/sullust';
 import { CorelliaMission } from './missions/corellia';
@@ -137,6 +138,8 @@ export class Game {
   assault!: StarshipAssaultMode;
   podrace!: TatooinePodraceMode;
   coruscantCity!: CoruscantSpeederMode;
+  activeSphericalBodies: SphericalBody[] = [];
+  isInSphericalMode(): boolean { return this.activeSphericalBodies.length > 0; }
   invertFlightY = true;
   shipCamMode: ShipCamMode = 'standard';
   podCamMode: ShipCamMode = 'standard';
@@ -318,7 +321,9 @@ export class Game {
     this.scene.updateMatrixWorld(true);
     this.sunOffset.copy(this.world.sun.position).normalize().multiplyScalar(250);
     this.cam = new CameraRig(this.camera, this.phys);
+    this.cam.sphericalBodiesProvider = () => this.activeSphericalBodies;
     this.cam2 = new CameraRig(this.camera2, this.phys);
+    this.cam2.sphericalBodiesProvider = () => this.activeSphericalBodies;
     this.vr = new VRManager(this);
     this.fx = new FX(this.scene);
     this.bolts = new Bolts(this.scene, (x, z) => this.phys.floorAt(x, z));
@@ -1791,18 +1796,37 @@ export class Game {
     if (p.mode === 'skate') this.skate.exit();
     if (p.mode === 'car' && this.activeCar) { this.activeCar.occupied = false; p.pos.copy(this.activeCar.pos); this.activeCar = null; }
     if (p.mode === 'hover' && this.activeHover) {
-      this.activeHover.occupied = false;
-      p.place(this.activeHover.pos.x + 2.5, this.activeHover.pos.z, this.activeHover.yaw);
+      const hv = this.activeHover;
+      hv.occupied = false;
       this.activeHover = null;
+      if (this.isInSphericalMode()) {
+        const dom = resolveDominantSphericalBody(hv.pos, this.activeSphericalBodies);
+        if (dom) {
+          const side = _v.crossVectors(hv.up, hv.forward).normalize();
+          const outDir = _a.copy(hv.pos).addScaledVector(side, 2.8).sub(dom.body.center).normalize();
+          p.placeOnSphere(dom.body, outDir, hv.yaw);
+        }
+      } else {
+        p.place(hv.pos.x + 2.5, hv.pos.z, hv.yaw);
+      }
     }
     if (p.mode === 'ship' && this.activeShip) {
       this.hyperspace?.cancel();
       const s = this.activeShip;
       s.occupied = false;
       this.activeShip = null;
-      p.place(s.pos.x + 8, s.pos.z + 6, p.yaw);
+      if (this.isInSphericalMode()) {
+        const dom = resolveDominantSphericalBody(s.pos, this.activeSphericalBodies);
+        if (dom) {
+          const side = _v.crossVectors(dom.up, s.forward).normalize();
+          const outDir = _a.copy(s.pos).addScaledVector(side, 6.5).sub(dom.body.center).normalize();
+          p.placeOnSphere(dom.body, outDir, p.yaw);
+        }
+      } else {
+        p.place(s.pos.x + 8, s.pos.z + 6, p.yaw);
+      }
     }
-    p.avatar.root.quaternion.identity();
+    if (!this.isInSphericalMode()) p.avatar.root.quaternion.identity();
     p.avatar.body.position.set(0, 0, 0);
     p.avatar.body.rotation.set(0, 0, 0);
     this.setMode('foot');
@@ -1895,13 +1919,22 @@ export class Game {
           return;
         }
         if (f && craft.speed < 8) {
-          const lx = Math.cos(craft.yaw), lz = -Math.sin(craft.yaw);
           craft.occupied = false;
           this.activeHover = null;
-          p.avatar.root.quaternion.identity();
           p.avatar.body.position.set(0, 0, 0);
           p.avatar.body.rotation.set(0, 0, 0);
-          p.place(craft.pos.x + lx * 2.8, craft.pos.z + lz * 2.8, craft.yaw);
+          if (this.isInSphericalMode()) {
+            const dom = resolveDominantSphericalBody(craft.pos, this.activeSphericalBodies);
+            if (dom) {
+              const side = _v.crossVectors(craft.up, craft.forward).normalize();
+              const outDir = _a.copy(craft.pos).addScaledVector(side, 3.0).sub(dom.body.center).normalize();
+              p.placeOnSphere(dom.body, outDir, craft.yaw);
+            }
+          } else {
+            const lx = Math.cos(craft.yaw), lz = -Math.sin(craft.yaw);
+            p.avatar.root.quaternion.identity();
+            p.place(craft.pos.x + lx * 2.8, craft.pos.z + lz * 2.8, craft.yaw);
+          }
           this.setMode('foot');
         }
         break;
@@ -1912,10 +1945,21 @@ export class Game {
         const s = this.activeShip;
         if (s.state === 'landed') {
           const fw = s.forward;
-          const lx = fw.z, lz = -fw.x;
           s.occupied = false;
           this.activeShip = null;
-          p.place(s.pos.x + lx * 6, s.pos.z + lz * 6, Math.atan2(fw.x, fw.z), s.pos.y + 6);
+          if (this.isInSphericalMode()) {
+            const dom = resolveDominantSphericalBody(s.pos, this.activeSphericalBodies);
+            if (dom) {
+              const side = _v.crossVectors(dom.up, fw);
+              if (side.lengthSq() < 1e-4) side.set(1, 0, 0);
+              else side.normalize();
+              const outDir = _a.copy(s.pos).addScaledVector(side, 6.5).sub(dom.body.center).normalize();
+              p.placeOnSphere(dom.body, outDir, p.yaw);
+            }
+          } else {
+            const lx = fw.z, lz = -fw.x;
+            p.place(s.pos.x + lx * 6, s.pos.z + lz * 6, Math.atan2(fw.x, fw.z), s.pos.y + 6);
+          }
           this.setMode('foot');
         } else if (!this.campaign?.active || this.campaign.isTythonFreeFlight()) {
           s.tryLand();
@@ -1930,8 +1974,11 @@ export class Game {
     const p = this.player;
     if (b.team === 'enemy') {
       if ((p.mode === 'foot' || p.mode === 'skate') && !p.dead && !p.isRolling) {
-        const cpos = p.mode === 'skate' ? this.skate.pos : p.pos;
-        _a.copy(cpos).y += 0.25; _b.copy(cpos).y += 1.65;
+        if (p.mode === 'skate') {
+          _a.copy(this.skate.pos).y += 0.25; _b.copy(this.skate.pos).y += 1.65;
+        } else {
+          p.capsule(_a, _b);
+        }
         if (segSegDist(from, to, _a, _b) < 0.5) {
           const waterAuto = p.stance === 1 && p.blockHeld;
           const moon360 = p.stance === 3 && p.blockHeld;
@@ -3098,9 +3145,14 @@ export class Game {
           break;
         }
         p.footFrame(dt);
-        const t = p.pos.clone(); t.y += 1.5;
         const orbitDist = (p.saberOn ? 3.5 : 4.2) - p.blockZoom * 0.85;
-        this.cam.orbit(t, orbitDist, dt || 1 / 60, p.saberOn ? 0.28 + p.blockZoom * 0.16 : 0, p.getCameraTrackTarget()?.pos ?? null);
+        if (this.isInSphericalMode()) {
+          const t = p.pos.clone().addScaledVector(p.surfUp, 1.5);
+          this.cam.orbitSpherical(t, p.surfUp, orbitDist, dt || 1 / 60, p.saberOn ? 0.28 + p.blockZoom * 0.16 : 0, p.getCameraTrackTarget()?.pos ?? null);
+        } else {
+          const t = p.pos.clone(); t.y += 1.5;
+          this.cam.orbit(t, orbitDist, dt || 1 / 60, p.saberOn ? 0.28 + p.blockZoom * 0.16 : 0, p.getCameraTrackTarget()?.pos ?? null);
+        }
         break;
       }
       case 'skate': av.setVisible(true); this.skate.frame(dt || 1 / 60); break;
@@ -3135,7 +3187,7 @@ export class Game {
             );
             this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, wantFov, 1 - Math.exp(-4 * (dt || 1 / 60)));
             this.camera.updateProjectionMatrix();
-            this.cam.chase(hv.pos, hv.forward, UP, closeCam ? 6.8 : 9.5, closeCam ? 2.0 : 2.6, 18, dt || 1 / 60, closeCam ? 12 : 8.5);
+            this.cam.chase(hv.pos, hv.forward, this.isInSphericalMode() ? hv.up : UP, closeCam ? 6.8 : 9.5, closeCam ? 2.0 : 2.6, 18, dt || 1 / 60, closeCam ? 12 : 8.5);
           }
         } else {
           hv.poseRider(av, dt || 1 / 60);
@@ -3143,7 +3195,7 @@ export class Game {
           const wantFov = THREE.MathUtils.clamp(72 + hv.speed * 0.22 + (hv.boosting ? 9 : 0), 72, 92);
           this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, wantFov, 1 - Math.exp(-4 * (dt || 1 / 60)));
           this.camera.updateProjectionMatrix();
-          this.cam.chase(hv.pos, hv.forward, UP, 5.4, 1.9, 11, dt || 1 / 60, 8.5);
+          this.cam.chase(hv.pos, hv.forward, this.isInSphericalMode() ? hv.up : UP, 5.4, 1.9, 11, dt || 1 / 60, 8.5);
         }
         break;
       }

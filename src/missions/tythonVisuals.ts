@@ -3,6 +3,18 @@ import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferG
 import { getTerrainPhotoUniform, getWbwBannerTexture } from '../world/terrainTextures';
 import { protectCustomShaderMaterial } from '../entities/fotgModels';
 import { CELESTIAL_GLSL_NOISE, createGlowSprite, createMoon, crescentLightDir, type MoonHandle } from '../fx/celestialBodies';
+import {
+  ASHLA_SPHERE_BODY,
+  TYTHON_ASHLA_CENTER,
+  TYTHON_ASHLA_RADIUS,
+  TYTHON_SPHERE_BODY,
+  TYTHON_SPHERE_CENTER,
+  TYTHON_SPHERE_RADIUS,
+  alignGroupToSphere,
+  ashlaSphereElev,
+  surfaceBasis,
+  type SphericalBody,
+} from './tythonSphere';
 
 /**
  * Tython "Black Flag key-art" visual layer (zero dynamic lights, instancing + shared shaders):
@@ -29,7 +41,7 @@ export interface TythonHeightField {
   n: number;
 }
 
-/** Shared uniforms for every Tython custom shader (time, camera, height field, sun, sky). */
+/** Shared uniforms for every Tython custom shader (time, camera, height field, sun, sky, sphere). */
 export interface TythonSharedUniforms {
   uTime: { value: number };
   uCam: { value: THREE.Vector3 };
@@ -40,6 +52,10 @@ export interface TythonSharedUniforms {
   uSkyCol: { value: THREE.Color };
   uStorm: { value: number };
   uSpaceBlend: { value: number };
+  uPlanetCenter: { value: THREE.Vector3 };
+  uPlanetRadius: { value: number };
+  uBaseWorldPos: { value: THREE.Vector3 };
+  uCamUp: { value: THREE.Vector3 };
 }
 
 const HEIGHT_GLSL = /* glsl */ `
@@ -124,6 +140,10 @@ export function createTythonSharedUniforms(field: TythonHeightField): TythonShar
     uSkyCol: { value: new THREE.Color(0x6e9bc2) },
     uStorm: { value: 0 },
     uSpaceBlend: { value: 0 },
+    uPlanetCenter: { value: TYTHON_SPHERE_CENTER.clone() },
+    uPlanetRadius: { value: TYTHON_SPHERE_RADIUS },
+    uBaseWorldPos: { value: new THREE.Vector3(0, 26, 170) },
+    uCamUp: { value: new THREE.Vector3(0, 1, 0) },
   };
 }
 
@@ -147,7 +167,7 @@ export function addTerrainValleyAO(geo: THREE.BufferGeometry, segs: number): voi
   geo.setAttribute('aAO', new THREE.BufferAttribute(ao, 1));
 }
 
-/** Upgrade the vertex-colored Tython terrain material to a photorealistic dual-scale anti-tiled photogrammetry PBR blend (meadow, tri-planar granite cliffs, forest floor, Sanctuary courtyard stonework, rocky coastal pebbles, and micro-relief normal perturbation). */
+/** Upgrade the vertex-colored Tython terrain material to a true 3D spherical tri-planar photogrammetry PBR blend (meadow, granite cliffs, forest floor, Sanctuary courtyard stonework, rocky coastal pebbles, alpine snow, and fwidth-damped orbital AA). */
 export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, shared?: TythonSharedUniforms): void {
   const uMeadow = getTerrainPhotoUniform('tython_meadow');
   const uGranite = getTerrainPhotoUniform('tython_granite');
@@ -168,6 +188,9 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
     shader.uniforms.uSunCol = shared ? shared.uSunCol : { value: new THREE.Color(1.0, 0.9, 0.72) };
     shader.uniforms.uSkyCol = shared ? shared.uSkyCol : { value: new THREE.Color(0x6e9bc2) };
     shader.uniforms.uSpaceBlend = shared ? shared.uSpaceBlend : { value: 0 };
+    shader.uniforms.uPlanetCenter = shared ? shared.uPlanetCenter : { value: TYTHON_SPHERE_CENTER.clone() };
+    shader.uniforms.uPlanetRadius = shared ? shared.uPlanetRadius : { value: TYTHON_SPHERE_RADIUS };
+    shader.uniforms.uBaseWorldPos = shared ? shared.uBaseWorldPos : { value: new THREE.Vector3(0, 26, 170) };
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -204,42 +227,34 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
         uniform vec3 uSunCol;
         uniform vec3 uSkyCol;
         uniform float uSpaceBlend;
+        uniform vec3 uPlanetCenter;
+        uniform float uPlanetRadius;
+        uniform vec3 uBaseWorldPos;
         varying vec3 vTyWPos;
         varying vec3 vTyWNrm;
         varying float vTyAO;
         varying float vTyDist;
         ${NOISE2_GLSL}
         const mat2 TY_ROT_A = mat2(0.7986, -0.6018, 0.6018, 0.7986);
-        const mat2 TY_ROT_B = mat2(-0.5446, 0.8387, -0.8387, -0.5446);
         vec3 tyTri(sampler2D t, vec3 p, vec3 bw, float s) {
           return texture2D(t, p.zy * s).rgb * bw.x + texture2D(t, p.xz * s).rgb * bw.y + texture2D(t, p.xy * s).rgb * bw.z;
         }
-        // Dual-scale rotated/offset anti-tiling 2D ground sampler (zero visible grid repetition near or aerial)
-        vec3 tyAntiTile2D(sampler2D t, vec2 p, float sNear, float sFar, float nearMix) {
-          vec2 pA = p * sNear;
-          vec2 pB = (TY_ROT_A * p) * (sNear * 0.71) + vec2(3.71, 7.13);
-          float wNear = smoothstep(0.24, 0.76, tyNoise2(p * (sNear * 0.44) + vec2(2.3, -4.1)));
-          vec3 cNear = mix(texture2D(t, pA).rgb, texture2D(t, pB).rgb, wNear);
-          vec2 pF1 = p * sFar;
-          vec2 pF2 = (TY_ROT_B * p) * (sFar * 0.63) + vec2(-5.4, 2.9);
-          float wFar = smoothstep(0.22, 0.78, tyNoise2(p * (sFar * 0.40) - vec2(6.1, 1.7)));
-          vec3 cFar = mix(texture2D(t, pF1).rgb, texture2D(t, pF2).rgb, wFar);
-          float farL = dot(cFar, vec3(0.299, 0.587, 0.114));
-          vec3 blendedNear = cNear * (0.74 + 0.52 * farL);
-          return mix(cFar, blendedNear, 0.34 + 0.60 * nearMix);
+        float tyNoise3D(vec3 p) {
+          return tyNoise2(p.xz + vec2(p.y * 0.73, -p.y * 0.41)) * 0.52
+            + tyNoise2(p.xy + vec2(-p.z * 0.59, p.z * 0.81)) * 0.48;
         }
-        // Dual-scale rotated/offset tri-planar cliff sampler for granite/slate rock faces
+        // Dual-scale rotated/offset 3D tri-planar sampler (zero stretching on equator, poles, or vertical cliffs!)
         vec3 tyTriAntiTile(sampler2D t, vec3 p, vec3 bw, float sNear, float sFar, float nearMix) {
           vec3 cNear = tyTri(t, p, bw, sNear);
           vec3 pRot = vec3(TY_ROT_A * p.xz, p.y + 4.3);
           vec3 cRot = texture2D(t, pRot.zy * (sNear * 0.68) + vec2(1.9, 3.1)).rgb * bw.x
             + texture2D(t, pRot.xy * (sNear * 0.68) + vec2(4.7, 2.3)).rgb * bw.y
             + texture2D(t, pRot.xz * (sNear * 0.68) + vec2(2.8, 6.1)).rgb * bw.z;
-          float wN = smoothstep(0.26, 0.74, tyNoise2(p.xz * (sNear * 0.48) + p.y * 0.09));
-          vec3 nearMixC = mix(cNear, cRot, wN * 0.65);
+          float wN = smoothstep(0.26, 0.74, tyNoise3D(p * (sNear * 0.42)));
+          vec3 nearMixC = mix(cNear, cRot, wN * 0.60);
           vec3 cFar = tyTri(t, p + vec3(11.3, 4.7, -7.9), bw, sFar);
           float farL = dot(cFar, vec3(0.299, 0.587, 0.114));
-          return mix(cFar, nearMixC * (0.74 + 0.52 * farL), 0.36 + 0.58 * nearMix);
+          return mix(cFar, nearMixC * (0.74 + 0.52 * farL), 0.34 + 0.60 * nearMix);
         }`,
       )
       .replace(
@@ -257,86 +272,85 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
         {
           vec3 P = vTyWPos;
           vec3 Nw = normalize(vTyWNrm);
+          vec3 relC = P - uPlanetCenter;
+          float rLen = length(relC);
+          vec3 rDir = relC / max(1.0, rLen);
+          float h = rLen - uPlanetRadius;
+          float radialUpDot = clamp(dot(Nw, rDir), 0.0, 1.0);
+          float slope = 1.0 - radialUpDot;
+
+          // 3D tri-planar blend weights from world normal (zero polar/equatorial stretch)
           vec3 bw = pow(abs(Nw), vec3(4.0));
           bw /= (bw.x + bw.y + bw.z + 1e-4);
-          float slope = 1.0 - Nw.y;
-          float h = P.y;
-          float nearMix = 1.0 - smoothstep(38.0, 240.0, vTyDist);
-          tyBumpNear = 1.0 - smoothstep(18.0, 145.0, vTyDist);
 
-          // Sample genuine photogrammetry ground albedos with dual-scale rotated anti-tiling
-          vec3 meadowT = tyAntiTile2D(uTexMeadow, P.xz, 0.145, 0.031, nearMix);
-          vec3 forestT = tyAntiTile2D(uTexForest, P.xz, 0.155, 0.034, nearMix);
-          vec3 graniteT = tyTriAntiTile(uTexGranite, P, bw, 0.095, 0.022, nearMix);
-          vec3 sandT = tyAntiTile2D(uTexSand, P.xz, 0.175, 0.038, nearMix);
-          vec3 stoneT = tyAntiTile2D(uTexStone, P.xz, 0.135, 0.029, nearMix);
-          vec3 snowT = tyTri(uTexSnow, P, bw, 0.048);
+          // fwidth orbital AA damping: eliminates micro-sparkle when viewing the planet from orbit!
+          float fw = length(fwidth(P));
+          float aaFade = 1.0 - smoothstep(0.22, 1.85, fw);
+          float nearMix = (1.0 - smoothstep(42.0, 260.0, vTyDist)) * aaFade;
+          tyBumpNear = (1.0 - smoothstep(18.0, 145.0, vTyDist)) * aaFade;
 
-          // Organic macro landscape breakup (heather patches, damp soil hollows, sunlit dry grass)
-          float macroA = tyNoise2(P.xz * 0.019 + vec2(4.2, -2.7));
-          float macroB = tyNoise2(P.xz * 0.068 - vec2(7.1, 3.4));
-          float detailN = tyNoise2(P.xz * 0.42 + vec2(1.4, 5.8)) * 0.6 + tyNoise2(P.xz * 1.85 - vec2(3.2, 2.1)) * 0.4;
+          // Sample genuine photogrammetry ground albedos in 3D tri-planar space across the entire globe
+          vec3 meadowT = tyTriAntiTile(uTexMeadow, P, bw, 0.135, 0.026, nearMix);
+          vec3 forestT = tyTriAntiTile(uTexForest, P, bw, 0.145, 0.028, nearMix);
+          vec3 graniteT = tyTriAntiTile(uTexGranite, P, bw, 0.095, 0.020, nearMix);
+          vec3 sandT = tyTriAntiTile(uTexSand, P, bw, 0.165, 0.032, nearMix);
+          vec3 stoneT = tyTriAntiTile(uTexStone, P, bw, 0.125, 0.026, nearMix);
+          vec3 snowT = tyTri(uTexSnow, P, bw, 0.044);
+
+          // 3D organic macro landscape breakup (zero pole seams)
+          float macroA = tyNoise3D(P * 0.014 + vec3(4.2, -1.5, -2.7));
+          float macroB = tyNoise3D(P * 0.052 - vec3(7.1, 2.3, 3.4));
+          float detailN = tyNoise3D(P * 0.34 + vec3(1.4, -2.1, 5.8)) * 0.62 + tyNoise3D(P * 1.4 - vec3(3.2, 1.7, 2.1)) * 0.38;
           vec3 biome = diffuseColor.rgb;
 
           // 1. Highland Meadow (deep Scottish/Pacific-NW olive-moss, earthy heather & natural soil PBR reflectance)
           vec3 heatherTint = mix(vec3(0.70, 0.72, 0.56), vec3(0.82, 0.74, 0.54), smoothstep(0.32, 0.78, macroA));
           vec3 soilPatch = mix(vec3(0.74, 0.76, 0.64), vec3(0.86, 0.80, 0.66), macroB);
-          vec3 meadowCol = meadowT * (biome * 0.86) * heatherTint * soilPatch;
+          vec3 meadowCol = meadowT * (biome * 0.88) * heatherTint * soilPatch;
 
           // 2. Highland Forest Floor (damp umber soil, pine needles, humus, rich moss in wooded valleys & groves)
-          float groveField = tyNoise2(P.xz * 0.024 + vec2(-9.2, 5.6)) * 0.62 + tyNoise2(P.xz * 0.078 + vec2(3.1, -6.4)) * 0.38;
+          float groveField = tyNoise3D(P * 0.019 + vec3(-9.2, 3.4, 5.6)) * 0.62 + tyNoise3D(P * 0.064 + vec3(3.1, -2.2, -6.4)) * 0.38;
           float valleyShade = clamp((1.0 - vTyAO) * 2.2, 0.0, 1.0);
-          float forestElev = smoothstep(8.5, 22.0, h) * (1.0 - smoothstep(56.0, 84.0, h));
-          vec2 baseRel = P.xz - vec2(0.0, 380.0);
-          float baseDist = length(baseRel);
+          float forestElev = smoothstep(8.0, 21.0, h) * (1.0 - smoothstep(58.0, 86.0, h));
+          float baseDist = length(P - uBaseWorldPos);
           float baseClear = smoothstep(46.0, 86.0, baseDist);
           float wForest = clamp((smoothstep(0.42, 0.72, groveField) * 0.82 + valleyShade * 0.55) * forestElev * baseClear, 0.0, 0.92);
           vec3 forestCol = forestT * mix(vec3(0.68, 0.64, 0.54), biome * 0.82, 0.42);
 
           // 3. Granite Cliffs, Stratified Escarpments & Neutral Slate Highland Outcrops
-          float strata = 0.5 + 0.5 * sin(h * 1.05 + tyNoise2(P.xz * 0.036) * 5.8);
-          float crevice = smoothstep(0.28, 0.76, tyNoise2(P.xz * 0.38 + vec2(h * 0.16, -h * 0.12)));
+          float strata = 0.5 + 0.5 * sin(h * 1.05 + tyNoise3D(P * 0.032) * 5.8);
+          float crevice = smoothstep(0.28, 0.76, tyNoise3D(P * 0.32));
           vec3 graniteTint = mix(vec3(0.66, 0.66, 0.64), biome * 0.86, 0.24);
           vec3 cliffCol = graniteT * graniteTint * (0.72 + 0.28 * strata) * (0.80 + 0.24 * crevice);
-          float rockMoss = smoothstep(0.66, 0.90, Nw.y) * smoothstep(6.0, 34.0, h) * smoothstep(0.36, 0.74, macroB);
+          float rockMoss = smoothstep(0.66, 0.90, radialUpDot) * smoothstep(6.0, 34.0, h) * smoothstep(0.36, 0.74, macroB);
           cliffCol = mix(cliffCol, meadowT * vec3(0.56, 0.62, 0.46), rockMoss * 0.48);
 
           float wCliff = smoothstep(0.17, 0.39, slope + (detailN - 0.5) * 0.11);
-          float outcropN = tyNoise2(P.xz * 0.052 + vec2(6.3, -1.8)) * 0.62 + tyNoise2(P.xz * 0.165 - vec2(2.4, 8.1)) * 0.38;
+          float outcropN = tyNoise3D(P * 0.044 + vec3(6.3, -1.8, 2.2)) * 0.62 + tyNoise3D(P * 0.14 - vec3(2.4, 4.1, 8.1)) * 0.38;
           float wOutcrop = smoothstep(0.64, 0.84, outcropN) * smoothstep(14.0, 34.0, h) * (1.0 - wCliff) * baseClear * 0.68;
 
-          // 4. Sanctuary Courtyard Stone, Highland Gravel & Worn Earth Paths around TYTHON_BASE_POS (0, 380)
-          float courtNoise = tyNoise2(P.xz * 0.11 + vec2(1.7, 3.9)) * 0.6 + tyNoise2(P.xz * 0.34 - vec2(4.2, 1.1)) * 0.4;
-          float courtCore = 1.0 - smoothstep(26.0, 56.0, baseDist + (courtNoise - 0.5) * 14.0);
-          // Worn ceremonial path along the north-south Sanctuary axis (x ~ 0, z in [320..424]) & west to Mace's Home (-34, 392)
-          float axisPath = (1.0 - smoothstep(5.5, 13.5, abs(baseRel.x) + (courtNoise - 0.5) * 3.5))
-            * smoothstep(-62.0, -48.0, baseRel.y) * (1.0 - smoothstep(34.0, 48.0, baseRel.y));
-          vec2 toHome = baseRel - vec2(-34.0, 12.0);
-          float homeLine = abs(baseRel.x * 0.33 + (baseRel.y - 12.0) * 0.94);
-          float homePath = (1.0 - smoothstep(3.8, 9.2, homeLine + (courtNoise - 0.5) * 2.8))
-            * smoothstep(-40.0, -28.0, baseRel.x) * (1.0 - smoothstep(4.0, 12.0, baseRel.x));
-          float homePad = 1.0 - smoothstep(9.5, 16.5, length(toHome));
-          float pathMask = clamp(max(max(courtCore * 0.68, axisPath * 0.90), max(homePath * 0.84, homePad * 0.88)), 0.0, 1.0);
-          // Let natural meadow grass tufts peek through stone joints & courtyard fringes
-          float flagstoneTuft = smoothstep(0.62, 0.85, tyNoise2(P.xz * 0.55 + vec2(8.1, -3.5)));
-          tyPlazaW = pathMask * (1.0 - flagstoneTuft * 0.34) * (1.0 - wCliff);
+          // 4. Sanctuary Courtyard Stone & Highland Gravel around Rebel Base
+          float courtNoise = tyNoise3D(P * 0.095) * 0.6 + tyNoise3D(P * 0.28) * 0.4;
+          float courtCore = 1.0 - smoothstep(26.0, 58.0, baseDist + (courtNoise - 0.5) * 14.0);
+          float flagstoneTuft = smoothstep(0.62, 0.85, tyNoise3D(P * 0.48));
+          tyPlazaW = courtCore * 0.76 * (1.0 - flagstoneTuft * 0.34) * (1.0 - wCliff);
           vec3 gravelCol = mix(stoneT * vec3(0.68, 0.64, 0.58), graniteT * vec3(0.70, 0.69, 0.65), smoothstep(0.32, 0.72, detailN));
-          gravelCol *= 0.84 + 0.18 * tyNoise2(P.xz * 0.72);
+          gravelCol *= 0.84 + 0.18 * tyNoise3D(P * 0.62);
 
-          // 5. Rocky Shoreline, Wet Swash Sand & Coastal Pebble Transition near TYTHON_WATER_Y (y = 0)
-          float swashWave = sin(uTime * 1.45 + tyNoise2(P.xz * 0.085) * 5.2) * 0.22;
+          // 5. Rocky Shoreline, Wet Swash Sand & Coastal Pebble Transition near sea level (h ~ 0..3m)
+          float swashWave = sin(uTime * 1.45 + tyNoise3D(P * 0.075) * 5.2) * 0.22;
           tySwash = 1.0 - smoothstep(-0.15, 0.82 + swashWave, h);
-          tyWet = 1.0 - smoothstep(0.10, 2.25 + swashWave * 0.45, h);
+          tyWet = 1.0 - smoothstep(0.10, 2.35 + swashWave * 0.45, h);
           vec3 sandCol = sandT * vec3(0.78, 0.73, 0.64) * mix(1.0, 0.44, tyWet) * mix(1.0, 0.80, tySwash);
-          float pebField = tyNoise2(P.xz * 3.8 + 1.7) * 0.56 + tyNoise2(P.xz * 11.4 - 3.3) * 0.44;
-          float pebZone = (1.0 - smoothstep(2.6, 6.2, h + (macroB - 0.5) * 1.6)) * smoothstep(-1.4, 0.35, h);
+          float pebField = tyNoise3D(P * 3.1 + vec3(1.7)) * 0.56 + tyNoise3D(P * 9.2 - vec3(3.3)) * 0.44;
+          float pebZone = (1.0 - smoothstep(2.4, 5.8, h + (macroB - 0.5) * 1.6)) * smoothstep(-1.4, 0.35, h);
           tyPebble = smoothstep(0.36, 0.76, pebField) * pebZone;
           vec3 pebbleCol = graniteT * mix(vec3(0.56, 0.55, 0.52), vec3(0.72, 0.68, 0.61), detailN) * mix(1.0, 0.50, tyWet);
           sandCol = mix(sandCol, pebbleCol, tyPebble * 0.72);
-          float wSand = 1.0 - smoothstep(2.2, 5.6, h + detailN * 1.6);
+          float wSand = 1.0 - smoothstep(2.0, 5.4, h + detailN * 1.5);
 
-          // 6. High-altitude Alpine Snow (Monolith & Seeing Stone flanks)
-          tySnowW = smoothstep(106.0, 134.0, h + detailN * 9.0) * (1.0 - wCliff * 0.68);
+          // 6. High-altitude Alpine Snow (elev > 88m on Seeing Stone, Monolith & high mountain peaks)
+          tySnowW = smoothstep(86.0, 118.0, h + detailN * 9.0) * (1.0 - wCliff * 0.66);
 
           // Composite all layers naturally
           vec3 col = mix(meadowCol, forestCol, wForest);
@@ -366,7 +380,7 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
           tyMicroH = mix(tyMicroH, 0.5, tySnowW * 0.75);
           tyBumpWeight = clamp(0.38 + tyRockW * 0.45 + tyPlazaW * 0.22 + wForest * 0.18 - tySwash * 0.35, 0.08, 1.0);
 
-          diffuseColor.rgb = col * mix(0.52, 1.0, vTyAO);
+          diffuseColor.rgb = col * mix(0.54, 1.0, vTyAO);
         }`,
       )
       .replace(
@@ -400,16 +414,16 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
         '#include <opaque_fragment>',
         `{
           // Subtle atmospheric aerial perspective depth across distant Tython mountains & islands
-          float tyAerial = smoothstep(240.0, 2950.0, vTyDist) * 0.48 * (1.0 - uSpaceBlend);
+          float tyAerial = smoothstep(260.0, 3200.0, vTyDist) * 0.44 * (1.0 - uSpaceBlend);
           vec3 tyViewD = normalize(vTyWPos - uCam);
-          float tySunMie = pow(max(dot(tyViewD, normalize(uSunDir)), 0.0), 5.0) * 0.26;
+          float tySunMie = pow(max(dot(tyViewD, normalize(uSunDir)), 0.0), 5.0) * 0.24;
           vec3 tyHaze = mix(uSkyCol * 0.96, uSunCol * 1.02, tySunMie);
           outgoingLight = mix(outgoingLight, tyHaze, tyAerial);
         }
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => 'tython-terrain-triplanar-v3';
+  mat.customProgramCacheKey = () => 'tython-terrain-sphere-triplanar-v4';
   mat.needsUpdate = true;
   protectCustomShaderMaterial(mat);
 }
@@ -610,6 +624,7 @@ export interface TythonSkyHandle {
     sunDir?: THREE.Vector3,
     spaceBlend?: number,
     nightAmt?: number,
+    camUp?: THREE.Vector3,
   ): void;
   update(time: number): void;
 }
@@ -639,9 +654,10 @@ export function createTythonSky(isMobile: boolean): TythonSkyHandle {
     uFlashCol: { value: new THREE.Color(0xcce8ff) },
     uSpaceBlend: { value: 0 },
     uNight: { value: 0 },
+    uCamUp: { value: new THREE.Vector3(0, 1, 0) },
   };
   const dome = new THREE.Mesh(
-    new THREE.SphereGeometry(7600, isMobile ? 32 : 48, isMobile ? 20 : 28),
+    new THREE.SphereGeometry(12500, isMobile ? 32 : 48, isMobile ? 20 : 28),
     new THREE.ShaderMaterial({
       uniforms,
       side: THREE.BackSide,
@@ -665,54 +681,31 @@ export function createTythonSky(isMobile: boolean): TythonSkyHandle {
         uniform vec3 uFlashCol;
         uniform float uSpaceBlend;
         uniform float uNight;
+        uniform vec3 uCamUp;
         varying vec3 vDir;
         ${CELESTIAL_GLSL_NOISE}
         void main() {
           vec3 d = normalize(vDir);
-          float y = d.y;
+          vec3 U = normalize(uCamUp);
+          float y = dot(d, U);
           vec3 L = normalize(uSunDir);
           float mu = dot(d, L);
+          float sunElev = dot(L, U);
           float hor = pow(1.0 - clamp(y, 0.0, 1.0), 4.0);
           vec3 col = mix(uZenith, uHorizon, hor);
           if (y < 0.0) col = mix(uHorizon, uHorizon * 0.72, clamp(-y * 4.0, 0.0, 1.0));
           // Rayleigh phase shaping + warm Mie forward scattering around the orbiting sun
-          float sunUp = smoothstep(-0.18, 0.14, L.y);
-          float dusk = exp(-pow((L.y - 0.04) / 0.16, 2.0));
+          float sunUp = smoothstep(-0.18, 0.14, sunElev);
+          float dusk = exp(-pow((sunElev - 0.04) / 0.16, 2.0));
           col *= 0.84 + 0.16 * (0.75 * (1.0 + mu * mu));
           vec3 sunCol = mix(vec3(1.0, 0.88, 0.68), vec3(1.0, 0.42, 0.18), dusk * 0.82);
           float mie = pow(max(mu, 0.0), 6.0) * 0.34 + pow(max(mu, 0.0), 48.0) * 0.6;
           col += sunCol * mie * (1.0 - uStorm * 0.75) * (0.55 + 0.45 * hor) * sunUp * (1.0 - uSpaceBlend * 0.7);
-          // Brooding storm banks: western AT-AT cliffs (-X) & northern Monolith peak (-Z)
-          vec2 hz = normalize(d.xz + vec2(1e-5));
-          float westM = smoothstep(0.35, 0.92, dot(hz, vec2(-1.0, 0.0)));
-          float northM = smoothstep(0.6, 0.97, dot(hz, vec2(0.0, -1.0)));
-          float storm = clamp(max(westM * 0.72, northM * 0.85) * 0.75 + uStorm + uMono * 0.9, 0.0, 1.0) * (1.0 - uSpaceBlend);
-          float cloudA = 0.0;
-          vec3 cloudCol = vec3(0.0);
-          if (y > 0.0 && uSpaceBlend < 0.95) {
-            vec2 uv = d.xz / (y + 0.09) * 0.9;
-            vec2 drift = vec2(uTime * 0.006, uTime * 0.0025);
-            vec3 q = vec3(uv + drift, uTime * 0.004);
-            float base = cFbm3(q * 1.1);
-            float detail = cFbm3(q * 3.7 + base * 1.3);
-            float cov = mix(0.57, 0.35, storm);
-            float dens = smoothstep(cov, cov + 0.22, base * 0.72 + detail * 0.38);
-            vec2 sunUv = normalize(L.xz + vec2(1e-5));
-            float towardSun = cFbm3(vec3(uv + drift + sunUv * 0.07, uTime * 0.004) * 1.1);
-            float shade = smoothstep(-0.02, 0.22, base - towardSun + 0.06);
-            vec3 dayLit = mix(vec3(1.0, 0.97, 0.93), vec3(1.0, 0.56, 0.30), dusk * 0.85);
-            vec3 litC = mix(dayLit, vec3(0.24, 0.30, 0.42), uNight);
-            vec3 darkC = mix(mix(vec3(0.5, 0.57, 0.68), vec3(0.08, 0.11, 0.17), uNight), vec3(0.13, 0.15, 0.2), storm);
-            cloudCol = mix(darkC, litC * (1.0 - storm * 0.62), shade);
-            cloudCol += sunCol * pow(max(mu, 0.0), 12.0) * (1.0 - dens) * 1.3 * sunUp;
-            cloudA = dens * smoothstep(0.0, 0.12, y) * mix(1.0, 0.72, hor) * (1.0 - uSpaceBlend);
-          }
-          col = mix(col, cloudCol, cloudA);
-          col = mix(col, col * vec3(0.42, 0.46, 0.56), storm * 0.62 * (1.0 - cloudA * 0.3));
+          float storm = clamp(uStorm + uMono * 0.9, 0.0, 1.0) * (1.0 - uSpaceBlend);
           // Seamless ascent to deep cobalt -> outer space black + crisp procedural starfield
           vec3 spaceBg = vec3(0.004, 0.007, 0.016);
-          col = mix(col, spaceBg, smoothstep(0.08, 0.92, uSpaceBlend));
-          float starVis = clamp(max(uSpaceBlend * 1.15, uNight * smoothstep(0.04, 0.35, y) * (1.0 - cloudA * 0.88) * (1.0 - storm)), 0.0, 1.0);
+          col = mix(col, spaceBg, smoothstep(0.06, 0.88, uSpaceBlend));
+          float starVis = clamp(max(uSpaceBlend * 1.15, uNight * smoothstep(0.04, 0.35, y) * (1.0 - storm)), 0.0, 1.0);
           if (starVis > 0.01) {
             vec3 sCell = floor(d * 240.0);
             vec3 sRnd = cHash33(sCell);
@@ -721,18 +714,18 @@ export function createTythonSky(isMobile: boolean): TythonSkyHandle {
             float starSharp = smoothstep(0.0026, 0.0005, length(d - sCtr));
             float tw = 0.78 + 0.22 * sin(uTime * 2.2 + sRnd.y * 40.0);
             vec3 sTint = mix(vec3(0.76, 0.88, 1.0), vec3(1.0, 0.90, 0.74), sRnd.z);
-            col += sTint * starOn * starSharp * tw * starVis * 1.6;
+            col += sTint * starOn * starSharp * tw * starVis * 1.65;
           }
-          // Sun disc (crisp in space, filtered through clouds in atmosphere)
-          col += mix(sunCol, vec3(1.0, 0.98, 0.92), uSpaceBlend) * pow(max(mu, 0.0), 1400.0) * 6.0 * (1.0 - cloudA) * (1.0 - uStorm * (1.0 - uSpaceBlend)) * max(sunUp, uSpaceBlend);
-          // Warm golden sun shafts radiating through cloud gaps
+          // Sun disc (always crisp in space, atmospheric in day sky)
+          col += mix(sunCol, vec3(1.0, 0.98, 0.92), uSpaceBlend) * pow(max(mu, 0.0), 1400.0) * 6.0 * (1.0 - uStorm * (1.0 - uSpaceBlend)) * max(sunUp, uSpaceBlend);
+          // Warm golden sun shafts
           vec3 upv = abs(L.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
           vec3 t1 = normalize(cross(upv, L));
           vec3 t2 = cross(L, t1);
           float ang = atan(dot(d, t2), dot(d, t1));
           float shafts = 0.5 + 0.5 * sin(ang * 21.0 + cNoise3(vec3(ang * 3.0, uTime * 0.05, 0.0)) * 6.0);
           shafts = shafts * shafts * shafts;
-          col += sunCol * shafts * pow(max(mu, 0.0), 3.0) * 0.22 * (1.0 - uStorm) * (0.35 + 0.65 * cloudA) * sunUp * (1.0 - uSpaceBlend);
+          col += sunCol * shafts * pow(max(mu, 0.0), 3.0) * 0.18 * (1.0 - uStorm) * sunUp * (1.0 - uSpaceBlend);
           col = mix(col, uFlashCol, uFlash * (0.15 + 0.45 * storm));
           gl_FragColor = vec4(col, 1.0);
           #include <colorspace_fragment>
@@ -745,25 +738,28 @@ export function createTythonSky(isMobile: boolean): TythonSkyHandle {
   followCamera(dome);
   group.add(dome);
 
-  // Tidally locked Ashla direction matches physical orbital Ashla moon at (480, 2650, -620); Bogan opposite in western sky
-  const ashlaDir = new THREE.Vector3(480, 2650, -620).normalize();
+  // Physical 3D spherical Moon Ashla lives directly in world space at TYTHON_ASHLA_CENTER;
+  // keep sky-dome Ashla hidden and show dark-side crescent moon Bogan in the outer sky.
+  const ashlaDir = TYTHON_ASHLA_CENTER.clone().sub(TYTHON_SPHERE_CENTER).normalize();
   const boganDir = new THREE.Vector3(-0.62, 0.44, 0.65).normalize();
   const skyTint = new THREE.Color(0x6e9bc2);
-  const ashla = createMoon({ kind: 'ashla', radius: 340, lightDir: TYTHON_SUN_DIR, skyTint, skyBlend: 0.48, segments: isMobile ? 40 : 64, seed: 2.3 });
+  const ashla = createMoon({ kind: 'ashla', radius: 340, lightDir: TYTHON_SUN_DIR, skyTint, skyBlend: 0.48, segments: isMobile ? 24 : 32, seed: 2.3 });
   const bogan = createMoon({
     kind: 'bogan',
-    radius: 230,
+    radius: 360,
     lightDir: crescentLightDir(boganDir, TYTHON_SUN_DIR, 0.25),
     skyTint,
     skyBlend: 0.36,
     segments: isMobile ? 36 : 56,
     seed: 5.7,
   });
-  ashla.mesh.position.copy(ashlaDir).multiplyScalar(6200);
-  bogan.mesh.position.copy(boganDir).multiplyScalar(6200);
-  const ashlaGlow = createGlowSprite(0xa8ecff, 1800, 0.28);
+  ashla.mesh.position.copy(ashlaDir).multiplyScalar(9800);
+  bogan.mesh.position.copy(boganDir).multiplyScalar(9800);
+  ashla.mesh.visible = false;
+  const ashlaGlow = createGlowSprite(0xa8ecff, 1800, 0.0);
   ashlaGlow.position.copy(ashla.mesh.position);
-  const boganGlow = createGlowSprite(0xff6a28, 860, 0.16);
+  ashlaGlow.visible = false;
+  const boganGlow = createGlowSprite(0xff6a28, 1280, 0.18);
   boganGlow.position.copy(bogan.mesh.position);
   for (const o of [ashla.mesh, bogan.mesh, ashlaGlow, boganGlow]) {
     o.renderOrder = -19;
@@ -775,7 +771,7 @@ export function createTythonSky(isMobile: boolean): TythonSkyHandle {
     group,
     ashla,
     bogan,
-    setAtmosphere(zenith, horizon, storm, mono, flash, flashCol, sunDir, spaceBlend = 0, nightAmt = 0) {
+    setAtmosphere(zenith, horizon, storm, mono, flash, flashCol, sunDir, spaceBlend = 0, nightAmt = 0, camUp) {
       uniforms.uZenith.value.copy(zenith);
       uniforms.uHorizon.value.copy(horizon);
       uniforms.uStorm.value = storm;
@@ -784,25 +780,19 @@ export function createTythonSky(isMobile: boolean): TythonSkyHandle {
       uniforms.uFlashCol.value.copy(flashCol);
       uniforms.uSpaceBlend.value = spaceBlend;
       uniforms.uNight.value = nightAmt;
+      if (camUp) uniforms.uCamUp.value.copy(camUp).normalize();
       if (sunDir) {
         uniforms.uSunDir.value.copy(sunDir).normalize();
         ashla.uniforms.uLightDir.value.copy(uniforms.uSunDir.value);
         bogan.uniforms.uLightDir.value.copy(uniforms.uSunDir.value);
       }
-      ashla.uniforms.uSkyTint.value.copy(horizon);
       bogan.uniforms.uSkyTint.value.copy(horizon);
-      ashla.uniforms.uSkyBlend.value = THREE.MathUtils.lerp(0.48 * (1 - nightAmt * 0.85), 0.0, spaceBlend);
       bogan.uniforms.uSkyBlend.value = THREE.MathUtils.lerp(0.36 * (1 - nightAmt * 0.85), 0.0, spaceBlend);
-      // Fade sky-dome Ashla billboard out as physical landable Ashla moon becomes close & visible in space!
-      const skyAshlaVis = 1 - THREE.MathUtils.smoothstep(spaceBlend, 0.12, 0.45);
-      ashla.uniforms.uVisibility.value = skyAshlaVis;
-      ashlaGlow.material.opacity = 0.28 * skyAshlaVis;
-      ashla.mesh.visible = skyAshlaVis > 0.01;
-      ashlaGlow.visible = skyAshlaVis > 0.01;
+      ashla.mesh.visible = false;
+      ashlaGlow.visible = false;
     },
     update(time) {
       uniforms.uTime.value = time;
-      ashla.uniforms.uTime.value = time;
       bogan.uniforms.uTime.value = time;
     },
   };
@@ -2775,3 +2765,838 @@ export function buildTythonShoreDetails(
 
   return out;
 }
+
+
+// ---------------------------------------------------------------------------------------------
+// Wave P6: Unified 3D Spherical Planet Tython (R=2600m) & Landable Spherical Moon Ashla (R=360m)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Spherified-cube 6-face BufferGeometry builder (uniform quad area, zero polar pinch, zero face seams!).
+ * Computes seamless finite-difference sphere normals & optional valley AO (`aAO`) + seabed elevation (`aGroundElev`).
+ */
+export function buildCubeSphereGeometry(
+  radius: number,
+  segsPerFace: number,
+  displaceFn: (dir: THREE.Vector3) => number,
+  opts?: {
+    colorFn?: (dir: THREE.Vector3, elev: number, out: THREE.Color) => void;
+    computeValleyAO?: boolean;
+    groundElevFn?: (dir: THREE.Vector3) => number;
+  },
+): THREE.BufferGeometry {
+  const n = segsPerFace + 1;
+  const vertsPerFace = n * n;
+  const totalVerts = 6 * vertsPerFace;
+  const quadsPerFace = segsPerFace * segsPerFace;
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+  const colors = opts?.colorFn ? new Float32Array(totalVerts * 3) : null;
+  const ao = opts?.computeValleyAO ? new Float32Array(totalVerts) : null;
+  const groundElev = opts?.groundElevFn ? new Float32Array(totalVerts) : null;
+  const indices = new Uint32Array(6 * quadsPerFace * 6);
+
+  // 6 cube faces defined by (normal, uAxis, vAxis) with outward CCW winding
+  const faces: readonly [number, number, number, number, number, number, number, number, number][] = [
+    [1, 0, 0, 0, 0, -1, 0, 1, 0],   // +X
+    [-1, 0, 0, 0, 0, 1, 0, 1, 0],   // -X
+    [0, 1, 0, 1, 0, 0, 0, 0, 1],    // +Y
+    [0, -1, 0, 1, 0, 0, 0, 0, -1],  // -Y
+    [0, 0, 1, 1, 0, 0, 0, 1, 0],    // +Z
+    [0, 0, -1, -1, 0, 0, 0, 1, 0],  // -Z
+  ];
+
+  const dir = new THREE.Vector3();
+  const east = new THREE.Vector3();
+  const north = new THREE.Vector3();
+  const dTmp = new THREE.Vector3();
+  const col = new THREE.Color();
+  const epsAng = Math.max(0.00055, (Math.PI * 0.5) / (segsPerFace * 2.2));
+  const epsArc = epsAng * radius;
+
+  let idxPtr = 0;
+  for (let f = 0; f < 6; f++) {
+    const [fnx, fny, fnz, ux, uy, uz, vx, vy, vz] = faces[f];
+    const baseVert = f * vertsPerFace;
+
+    for (let j = 0; j < n; j++) {
+      const vFrac = j / segsPerFace;
+      const cv = vFrac * 2 - 1;
+      for (let i = 0; i < n; i++) {
+        const uFrac = i / segsPerFace;
+        const cu = uFrac * 2 - 1;
+        // Cube point
+        const cx = fnx + ux * cu + vx * cv;
+        const cy = fny + uy * cu + vy * cv;
+        const cz = fnz + uz * cu + vz * cv;
+        // Spherified cube projection for uniform triangle size across all 6 faces
+        const x2 = cx * cx;
+        const y2 = cy * cy;
+        const z2 = cz * cz;
+        const sx = cx * Math.sqrt(Math.max(0, 1 - y2 * 0.5 - z2 * 0.5 + (y2 * z2) / 3));
+        const sy = cy * Math.sqrt(Math.max(0, 1 - z2 * 0.5 - x2 * 0.5 + (z2 * x2) / 3));
+        const sz = cz * Math.sqrt(Math.max(0, 1 - x2 * 0.5 - y2 * 0.5 + (x2 * y2) / 3));
+        dir.set(sx, sy, sz).normalize();
+
+        const elev = displaceFn(dir);
+        const r = radius + elev;
+        const vi = baseVert + j * n + i;
+        positions[vi * 3] = dir.x * r;
+        positions[vi * 3 + 1] = dir.y * r;
+        positions[vi * 3 + 2] = dir.z * r;
+        uvs[vi * 2] = uFrac;
+        uvs[vi * 2 + 1] = vFrac;
+
+        // Analytic tangent finite-difference normal on sphere (100% seamless across all 6 cube face boundaries!)
+        surfaceBasis(dir, east, north);
+        const hE = displaceFn(dTmp.copy(dir).addScaledVector(east, epsAng).normalize());
+        const hW = displaceFn(dTmp.copy(dir).addScaledVector(east, -epsAng).normalize());
+        const hN = displaceFn(dTmp.copy(dir).addScaledVector(north, epsAng).normalize());
+        const hS = displaceFn(dTmp.copy(dir).addScaledVector(north, -epsAng).normalize());
+        const dhE = (hE - hW) / (2 * epsArc);
+        const dhN = (hN - hS) / (2 * epsArc);
+        let nx = dir.x - east.x * dhE - north.x * dhN;
+        let ny = dir.y - east.y * dhE - north.y * dhN;
+        let nz = dir.z - east.z * dhE - north.z * dhN;
+        const invL = 1 / Math.max(1e-6, Math.hypot(nx, ny, nz));
+        normals[vi * 3] = nx * invL;
+        normals[vi * 3 + 1] = ny * invL;
+        normals[vi * 3 + 2] = nz * invL;
+
+        if (colors && opts?.colorFn) {
+          opts.colorFn(dir, elev, col);
+          colors[vi * 3] = col.r;
+          colors[vi * 3 + 1] = col.g;
+          colors[vi * 3 + 2] = col.b;
+        }
+        if (ao) {
+          const avgNbr = (hE + hW + hN + hS) * 0.25;
+          const concave = Math.max(0, avgNbr - elev);
+          ao[vi] = THREE.MathUtils.clamp(1 - concave * 0.045, 0.42, 1.0);
+        }
+        if (groundElev && opts?.groundElevFn) {
+          groundElev[vi] = opts.groundElevFn(dir);
+        }
+      }
+    }
+
+    for (let j = 0; j < segsPerFace; j++) {
+      for (let i = 0; i < segsPerFace; i++) {
+        const a = baseVert + j * n + i;
+        const b = a + 1;
+        const c = a + n;
+        const d = c + 1;
+        // Outward CCW winding: uAxis x vAxis points along face normal -> (a, b, d) and (a, d, c)
+        indices[idxPtr++] = a;
+        indices[idxPtr++] = b;
+        indices[idxPtr++] = d;
+        indices[idxPtr++] = a;
+        indices[idxPtr++] = d;
+        indices[idxPtr++] = c;
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  if (colors) geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  if (ao) geo.setAttribute('aAO', new THREE.BufferAttribute(ao, 1));
+  if (groundElev) geo.setAttribute('aGroundElev', new THREE.BufferAttribute(groundElev, 1));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * True 3D Spherical Ocean Material for Planet Tython (R = 2600m):
+ * - Radial Gerstner swells displaced strictly along radial unit normal `rDir` (zero pole or face seams!)
+ * - Beer-Lambert depth absorption from `aGroundElev` across all 6 faces and hemispheres
+ * - Sky Fresnel, sun glitter path, shallow caustics, crisp animated shoreline foam rings & 3D wind wakes
+ */
+export function createTythonSphericalWaterMaterial(
+  shared: TythonSharedUniforms,
+  wakeUniforms: { uWindWake: { value: THREE.Vector4[] } },
+): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0x1a6a78,
+    roughness: 0.12,
+    metalness: 0.05,
+    transparent: true,
+    opacity: 0.95,
+  });
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, shared);
+    shader.uniforms.uWindWake = wakeUniforms.uWindWake;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uTime;
+        uniform vec3 uCam;
+        uniform vec4 uWindWake[6];
+        uniform float uStorm;
+        uniform vec3 uPlanetCenter;
+        attribute float aGroundElev;
+        varying vec3 vWaterWorldPos;
+        varying vec3 vWaterRadialDir;
+        varying float vGroundElev;
+        varying float vWakeRipple;
+        varying float vWaveCrest;`,
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        `vec3 tyWp0 = (modelMatrix * vec4(position, 1.0)).xyz;
+        vec3 tyRDir = normalize(tyWp0 - uPlanetCenter);
+        float tyDepth0 = max(0.0, -aGroundElev);
+        float tyAmp = mix(0.22, 1.0, smoothstep(0.5, 9.0, tyDepth0)) * (1.0 + uStorm * 0.85);
+        // 3D seamless world-space Gerstner-like swell phases along spherical shell
+        float p1 = dot(tyWp0, vec3(0.036, 0.019, 0.014)) - uTime * 1.65;
+        float p2 = dot(tyWp0, vec3(-0.022, 0.034, 0.041)) - uTime * 1.28;
+        float p3 = dot(tyWp0, vec3(0.048, -0.026, -0.052)) - uTime * 2.05;
+        float wDisp = (sin(p1) * 0.56 + sin(p2) * 0.42 + sin(p3) * 0.24) * tyAmp;
+        // Analytical normal tilt along tangent wave gradients
+        vec3 wGrad = (vec3(0.036, 0.019, 0.014) * cos(p1) * 0.56
+          + vec3(-0.022, 0.034, 0.041) * cos(p2) * 0.42
+          + vec3(0.048, -0.026, -0.052) * cos(p3) * 0.24) * tyAmp;
+        vec3 wTang = wGrad - tyRDir * dot(wGrad, tyRDir);
+        vec3 objectNormal = normalize(tyRDir - wTang * 1.8);
+        #ifdef USE_TANGENT
+          vec3 objectTangent = vec3(tangent.xyz);
+        #endif`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `vec3 transformed = vec3(position);
+        float wakeDisp = 0.0;
+        float wakeGlow = 0.0;
+        for (int wi = 0; wi < 6; wi++) {
+          float ws = uWindWake[wi].w;
+          if (ws > 0.01) {
+            float wd = length(tyWp0 - uWindWake[wi].xyz);
+            float env = exp(-wd * 0.028) * ws;
+            float ring = sin(wd * 0.46 - uTime * 11.5);
+            wakeDisp += ring * env * 1.15;
+            wakeGlow += (0.5 + 0.5 * ring) * env;
+          }
+        }
+        transformed += tyRDir * (wDisp + wakeDisp);
+        vWaterWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vWaterRadialDir = tyRDir;
+        vGroundElev = aGroundElev;
+        vWakeRipple = clamp(wakeGlow, 0.0, 1.5);
+        vWaveCrest = clamp(wDisp / max(0.25, 1.2 * tyAmp) * 0.5 + 0.5, 0.0, 1.0);`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunCol;
+        uniform vec3 uSkyCol;
+        uniform float uStorm;
+        uniform float uSpaceBlend;
+        ${NOISE2_GLSL}
+        varying vec3 vWaterWorldPos;
+        varying vec3 vWaterRadialDir;
+        varying float vGroundElev;
+        varying float vWakeRipple;
+        varying float vWaveCrest;
+        float tyNoise3W(vec3 p) {
+          return tyNoise2(p.xz + vec2(p.y * 0.71, -p.y * 0.43)) * 0.52
+            + tyNoise2(p.xy + vec2(-p.z * 0.61, p.z * 0.79)) * 0.48;
+        }
+        float tyRipple3(vec3 p) {
+          return tyNoise3W(p * 0.36 + vec3(uTime * 0.32, uTime * 0.14, uTime * 0.21)) * 0.52
+            + tyNoise3W(p * 1.15 - vec3(uTime * 0.56, -uTime * 0.28, -uTime * 0.38)) * 0.32
+            + tyNoise3W(p * 3.1 + vec3(-uTime * 0.95, uTime * 0.55, uTime * 0.72)) * 0.16;
+        }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float tyDepth = max(0.0, -vGroundElev);
+        vec3 tyAbsorb = exp(-vec3(0.42, 0.082, 0.068) * tyDepth * 0.55);
+        vec3 tyDeep = mix(vec3(0.012, 0.072, 0.095), vec3(0.022, 0.056, 0.088), uStorm);
+        vec3 tyMid = vec3(0.05, 0.34, 0.44);
+        vec3 tyShallow = vec3(0.16, 0.76, 0.72);
+        vec3 tyWaterCol = mix(tyDeep, tyMid, smoothstep(0.14, 0.74, tyAbsorb.g));
+        diffuseColor.rgb = mix(tyWaterCol, tyShallow, clamp(tyAbsorb.r * 0.65 + tyAbsorb.g * 0.35, 0.0, 1.0) * (1.0 - smoothstep(1.2, 7.5, tyDepth)));
+        diffuseColor.a = mix(0.28, 0.96, smoothstep(0.0, 6.2, tyDepth));`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          float camD = length(cameraPosition - vWaterWorldPos);
+          float fw = length(fwidth(vWaterWorldPos));
+          float ripFade = (1.0 - smoothstep(160.0, 1400.0, camD)) * (1.0 - smoothstep(0.25, 2.2, fw));
+          if (ripFade > 0.01) {
+            float tyR = tyRipple3(vWaterWorldPos) * (0.65 + uStorm * 0.8);
+            vec3 sigS = dFdx(-vViewPosition);
+            vec3 sigT = dFdy(-vViewPosition);
+            vec3 r1 = cross(sigT, normal);
+            vec3 r2 = cross(normal, sigS);
+            float det = dot(sigS, r1);
+            if (abs(det) > 1e-8) {
+              vec3 grad = sign(det) * (dFdx(tyR) * r1 + dFdy(tyR) * r2);
+              normal = normalize(abs(det) * normal - 0.32 * ripFade * grad);
+            }
+          }
+        }`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `{
+          vec3 Vw = normalize(cameraPosition - vWaterWorldPos);
+          vec3 Nw = normalize(inverseTransformDirection(normal, viewMatrix));
+          vec3 Lw = normalize(uSunDir);
+          vec3 Rw = reflect(-Vw, Nw);
+          float sunDot = max(dot(Rw, Lw), 0.0);
+          float daySide = smoothstep(-0.12, 0.25, dot(normalize(vWaterRadialDir), Lw));
+          float glitter = (pow(sunDot, 420.0) * 3.2 + pow(sunDot, 64.0) * 0.28) * daySide;
+          float fres = 0.02 + 0.98 * pow(1.0 - max(dot(Nw, Vw), 0.0), 5.0);
+          float shallowRefl = mix(0.34, 0.62, smoothstep(0.5, 4.5, tyDepth));
+          vec3 reflSky = mix(uSkyCol * 1.05, vec3(0.18, 0.36, 0.58), uSpaceBlend);
+          outgoingLight = mix(outgoingLight, reflSky, fres * shallowRefl * (0.25 + 0.75 * daySide));
+          outgoingLight += uSunCol * glitter * (1.0 - uStorm * 0.82);
+          // Crisp animated shoreline surf foam rings around every continent & island on the globe
+          float shore = 1.0 - smoothstep(0.0, 3.8, tyDepth);
+          float foamN = tyNoise3W(vWaterWorldPos * 0.45 + vec3(uTime * 0.22));
+          float rings = smoothstep(0.54, 0.96, sin(tyDepth * 5.2 - uTime * 2.1 + foamN * 5.0));
+          float foam = shore * (rings * 0.72 + (1.0 - smoothstep(0.0, 0.75, tyDepth)) * 0.92) * smoothstep(0.22, 0.78, foamN + shore * 0.28);
+          foam += smoothstep(0.82, 0.98, vWaveCrest) * 0.22 * smoothstep(0.35, 0.80, foamN);
+          foam += smoothstep(0.14, 0.85, vWakeRipple) * 0.78;
+          foam = clamp(foam, 0.0, 1.0);
+          vec3 foamCol = vec3(0.92, 0.98, 1.0) * (0.35 + 0.65 * daySide);
+          outgoingLight = mix(outgoingLight, foamCol, foam);
+          diffuseColor.a = max(diffuseColor.a, clamp(foam + fres * 0.26, 0.0, 0.98));
+        }
+        #include <opaque_fragment>`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'tython-spherical-ocean-v1';
+  protectCustomShaderMaterial(mat);
+  return mat;
+}
+
+/**
+ * Global Spherical Cloud Deck (`R = 2860m`) around Planet Tython.
+ * Visible as drifting high-altitude clouds from the ground AND dramatic planetary cloud bands from orbit & Moon Ashla!
+ */
+export function createTythonSphericalCloudDeck(shared: TythonSharedUniforms, isMobile: boolean): THREE.Mesh {
+  const cloudRadius = TYTHON_SPHERE_RADIUS + 260; // 2860m
+  const geo = new THREE.SphereGeometry(cloudRadius, isMobile ? 40 : 64, isMobile ? 28 : 44);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: shared.uTime,
+      uSunDir: shared.uSunDir,
+      uSunCol: shared.uSunCol,
+      uSkyCol: shared.uSkyCol,
+      uStorm: shared.uStorm,
+      uCam: shared.uCam,
+      uPlanetCenter: shared.uPlanetCenter,
+      uCloudRadius: { value: cloudRadius },
+    },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false,
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+      varying vec3 vWPos;
+      void main() {
+        vDir = normalize(position);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunCol;
+      uniform vec3 uSkyCol;
+      uniform float uStorm;
+      uniform vec3 uCam;
+      uniform vec3 uPlanetCenter;
+      uniform float uCloudRadius;
+      varying vec3 vDir;
+      varying vec3 vWPos;
+      ${CELESTIAL_GLSL_NOISE}
+      void main() {
+        vec3 d = normalize(vDir);
+        float drift = uTime * 0.0045;
+        float ca = cos(drift), sa = sin(drift);
+        vec3 rd = vec3(d.x * ca - d.z * sa, d.y, d.x * sa + d.z * ca);
+        // Planetary swirling cumulus & subtropical weather bands
+        float warp = cFbm3(rd * 2.4 + vec3(0.0, uTime * 0.002, 0.0));
+        float n1 = cFbm3(rd * 4.2 + warp * 1.15);
+        float n2 = cFbm3(rd * 10.5 - warp * 0.85);
+        float cov = mix(0.54, 0.36, uStorm);
+        float dens = smoothstep(cov, cov + 0.24, n1 * 0.68 + n2 * 0.32);
+        if (dens < 0.01) discard;
+
+        // Smooth fade when flying right inside the cloud stratum so there is no hard clipping edge
+        float camDistToLayer = abs(length(uCam - uPlanetCenter) - uCloudRadius);
+        float layerFade = smoothstep(12.0, 88.0, camDistToLayer);
+        float viewDistFade = smoothstep(95.0, 420.0, length(vWPos - uCam));
+
+        vec3 L = normalize(uSunDir);
+        float ndl = dot(d, L);
+        float dayLit = smoothstep(-0.18, 0.35, ndl);
+        float duskBand = exp(-pow((ndl - 0.02) / 0.18, 2.0));
+        vec3 litC = mix(vec3(0.96, 0.97, 1.0), vec3(1.0, 0.62, 0.36), duskBand * 0.78);
+        vec3 shadowC = mix(vec3(0.28, 0.38, 0.52), vec3(0.04, 0.06, 0.12), smoothstep(0.15, -0.35, ndl));
+        vec3 col = mix(shadowC, litC * (1.0 - uStorm * 0.42), dayLit);
+        float alpha = dens * 0.68 * mix(0.32, 1.0, layerFade) * mix(0.25, 1.0, viewDistFade);
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.82));
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.copy(TYTHON_SPHERE_CENTER);
+  mesh.renderOrder = 2;
+  mesh.frustumCulled = false;
+  mesh.userData.noShadow = true;
+  return mesh;
+}
+
+/**
+ * Rayleigh / Mie Atmospheric Scattering Shell (`R = 3220m`) centered on Planet Tython.
+ * Renders an unmistakable luminous azure-gold planetary limb & sunrise terminator from orbit & Moon Ashla!
+ */
+export function createTythonAtmosphereShell(shared: TythonSharedUniforms, isMobile: boolean): THREE.Mesh {
+  const atmoRadius = TYTHON_SPHERE_BODY.atmosphereTop; // 3220m
+  const geo = new THREE.SphereGeometry(atmoRadius, isMobile ? 40 : 64, isMobile ? 28 : 44);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: shared.uSunDir,
+      uSunCol: shared.uSunCol,
+      uSkyCol: shared.uSkyCol,
+      uCam: shared.uCam,
+      uPlanetCenter: shared.uPlanetCenter,
+      uPlanetRadius: shared.uPlanetRadius,
+      uAtmoRadius: { value: atmoRadius },
+    },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.BackSide,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+    vertexShader: /* glsl */ `
+      varying vec3 vWPos;
+      varying vec3 vNorm;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWPos = wp.xyz;
+        vNorm = normalize(position);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uSunDir;
+      uniform vec3 uSunCol;
+      uniform vec3 uSkyCol;
+      uniform vec3 uCam;
+      uniform vec3 uPlanetCenter;
+      uniform float uPlanetRadius;
+      uniform float uAtmoRadius;
+      varying vec3 vWPos;
+      varying vec3 vNorm;
+      void main() {
+        vec3 ro = uCam - uPlanetCenter;
+        vec3 rd = normalize(vWPos - uCam);
+        float camR = length(ro);
+        // Ray-sphere intersection with outer atmosphere shell
+        float b = dot(ro, rd);
+        float cAtmo = dot(ro, ro) - uAtmoRadius * uAtmoRadius;
+        float disc = b * b - cAtmo;
+        if (disc <= 0.0) discard;
+        float sqrtD = sqrt(disc);
+        float tNear = max(0.0, -b - sqrtD);
+        float tFar = -b + sqrtD;
+        if (tFar <= 0.0) discard;
+
+        // Closest radial distance along ray to planet center (drives optical thickness / Fresnel limb glow)
+        float tMid = clamp(-b, tNear, tFar);
+        vec3 closestP = ro + rd * tMid;
+        float minR = length(closestP);
+        float hFrac = clamp((minR - uPlanetRadius) / max(1.0, uAtmoRadius - uPlanetRadius), 0.0, 1.0);
+        float optical = exp(-hFrac * 4.2) * clamp((tFar - tNear) / (uAtmoRadius * 0.95), 0.0, 1.4);
+
+        vec3 sampleDir = normalize(closestP);
+        vec3 L = normalize(uSunDir);
+        float ndl = dot(sampleDir, L);
+        float daySide = smoothstep(-0.26, 0.36, ndl);
+        float terminator = exp(-pow((ndl + 0.02) / 0.22, 2.0));
+        float mu = max(dot(rd, L), 0.0);
+        float mie = pow(mu, 8.0) * 0.45;
+
+        // Stronger dramatic limb halo when viewed from high altitude / orbit / Moon Ashla
+        float orbitalBoost = smoothstep(uPlanetRadius + 160.0, uAtmoRadius + 400.0, camR);
+        vec3 rayleighCol = mix(vec3(0.24, 0.56, 0.98), vec3(0.45, 0.78, 1.0), 1.0 - hFrac);
+        vec3 sunsetCol = vec3(1.0, 0.48, 0.22);
+        vec3 col = mix(rayleighCol, sunsetCol, terminator * 0.62) * daySide + uSunCol * mie * daySide;
+        float alpha = clamp(optical * (0.14 + 0.78 * orbitalBoost) * (0.18 + 0.82 * daySide), 0.0, 0.95);
+        if (alpha < 0.004) discard;
+        gl_FragColor = vec4(col * alpha, alpha);
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.copy(TYTHON_SPHERE_CENTER);
+  mesh.renderOrder = 3;
+  mesh.frustumCulled = false;
+  mesh.userData.noShadow = true;
+  return mesh;
+}
+
+/**
+ * Physical 3D Spherical Moon Ashla (`R = 360m` 6-face cube-sphere) displaced by `ashlaSphereElev(dir)`.
+ * Features dusty silver-slate cratered regolith shading + crisp micro-grain normal relief (`fog: false`).
+ */
+export function createAshlaSphereMesh(shared: TythonSharedUniforms, isMobile: boolean): THREE.Mesh {
+  const cHigh = new THREE.Color(0xc4cdd8);
+  const cRego = new THREE.Color(0x808b9a);
+  const cCrater = new THREE.Color(0x4f5866);
+  const geo = buildCubeSphereGeometry(
+    TYTHON_ASHLA_RADIUS,
+    isMobile ? 24 : 36,
+    ashlaSphereElev,
+    {
+      computeValleyAO: true,
+      colorFn: (dir, elev, out) => {
+        const craterShade = THREE.MathUtils.clamp(-elev / 8.5, 0, 1);
+        const ridgeLift = THREE.MathUtils.clamp(elev / 4.5, 0, 1);
+        out.copy(cRego).lerp(cHigh, 0.35 + ridgeLift * 0.45 + (dir.y * 0.15 + 0.15));
+        out.lerp(cCrater, craterShade * 0.78);
+      },
+    },
+  );
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.93,
+    metalness: 0.04,
+    fog: false,
+  });
+  const uGranite = getTerrainPhotoUniform('tython_granite');
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTexGranite = uGranite;
+    shader.uniforms.uCam = shared.uCam;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform vec3 uCam;
+        attribute float aAO;
+        varying vec3 vAshWPos;
+        varying vec3 vAshWNrm;
+        varying float vAshAO;
+        varying float vAshDist;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec3 ashW = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vAshWPos = ashW;
+        vAshWNrm = normalize(mat3(modelMatrix) * objectNormal);
+        vAshAO = aAO;
+        vAshDist = length(ashW - uCam);`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uTexGranite;
+        varying vec3 vAshWPos;
+        varying vec3 vAshWNrm;
+        varying float vAshAO;
+        varying float vAshDist;`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        {
+          vec3 bw = pow(abs(normalize(vAshWNrm)), vec3(4.0));
+          bw /= (bw.x + bw.y + bw.z + 1e-4);
+          vec3 regNear = texture2D(uTexGranite, vAshWPos.zy * 0.085).rgb * bw.x
+            + texture2D(uTexGranite, vAshWPos.xz * 0.085).rgb * bw.y
+            + texture2D(uTexGranite, vAshWPos.xy * 0.085).rgb * bw.z;
+          vec3 regFar = texture2D(uTexGranite, vAshWPos.zy * 0.018).rgb * bw.x
+            + texture2D(uTexGranite, vAshWPos.xz * 0.018).rgb * bw.y
+            + texture2D(uTexGranite, vAshWPos.xy * 0.018).rgb * bw.z;
+          float nearM = 1.0 - smoothstep(60.0, 420.0, vAshDist);
+          float lNear = dot(regNear, vec3(0.299, 0.587, 0.114));
+          float lFar = dot(regFar, vec3(0.299, 0.587, 0.114));
+          float dust = mix(lFar, lNear * (0.76 + 0.48 * lFar), nearM);
+          diffuseColor.rgb *= (0.72 + 0.52 * dust) * mix(0.62, 1.0, vAshAO);
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'tython-ashla-moon-sphere-v1';
+  protectCustomShaderMaterial(mat);
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+/**
+ * Radially aligned Spherical Patch Foliage (grass tufts, coastal ferns, highland wildflowers).
+ * Snaps onto the active Tython sphere patch only when player moves >= 30m arc distance,
+ * keeping every blade grounded and upright on North Pole, Equator, and South Pole with zero floating!
+ */
+export interface TythonSphericalFoliage {
+  group: THREE.Group;
+  updatePatch(
+    body: SphericalBody,
+    centerDir: THREE.Vector3,
+    clearings: readonly { dir: THREE.Vector3; radiusM: number }[],
+    alt: number,
+  ): void;
+}
+
+export function createSphericalTythonFoliage(
+  shared: TythonSharedUniforms,
+  isMobile: boolean,
+  rnd: () => number,
+): TythonSphericalFoliage {
+  const group = new THREE.Group();
+  group.name = 'TythonSphericalFoliage';
+
+  const makeLayer = (
+    geo: THREE.BufferGeometry,
+    map: THREE.Texture,
+    count: number,
+    sway: number,
+    colors: THREE.Color[],
+    key: string,
+  ): THREE.InstancedMesh => {
+    const mat = new THREE.MeshLambertMaterial({
+      map,
+      alphaTest: 0.46,
+      vertexColors: true,
+      side: THREE.DoubleSide,
+    });
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = shared.uTime;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>\nuniform float uTime;`)
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          #ifdef USE_INSTANCING
+            vec3 fO = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+          #else
+            vec3 fO = vec3(0.0);
+          #endif
+          float fH = max(transformed.y, 0.0);
+          float fGust = sin(uTime * 1.7 + fO.x * 0.13 + fO.z * 0.09 + fO.y * 0.07) * 0.65 + 0.25;
+          transformed.x += fGust * ${sway.toFixed(3)} * fH * fH;
+          transformed.z += fGust * ${(sway * 0.55).toFixed(3)} * fH * fH;`,
+        );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <normal_fragment_begin>',
+        `#include <normal_fragment_begin>
+        normal = normalize(vNormal);`,
+      );
+    };
+    mat.customProgramCacheKey = () => key;
+    protectCustomShaderMaterial(mat);
+    const mesh = new THREE.InstancedMesh(geo, mat, count);
+    const c = new THREE.Color();
+    for (let i = 0; i < count; i++) {
+      c.copy(colors[Math.floor(rnd() * colors.length)]);
+      mesh.setColorAt(i, c);
+    }
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.count = 0;
+    mesh.frustumCulled = false;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.userData.noShadow = true;
+    group.add(mesh);
+    return mesh;
+  };
+
+  const grassCols = [
+    new THREE.Color(0.92, 0.95, 0.84),
+    new THREE.Color(0.84, 0.88, 0.76),
+    new THREE.Color(0.98, 0.90, 0.74),
+    new THREE.Color(0.78, 0.84, 0.72),
+  ];
+  const fernCols = [
+    new THREE.Color(0.88, 0.94, 0.82),
+    new THREE.Color(0.76, 0.84, 0.70),
+    new THREE.Color(0.94, 0.88, 0.72),
+  ];
+  const flowerCols = [
+    new THREE.Color(0.95, 0.92, 0.84),
+    new THREE.Color(0.92, 0.84, 0.56),
+    new THREE.Color(0.76, 0.64, 0.82),
+    new THREE.Color(0.84, 0.68, 0.62),
+  ];
+
+  const grassMax = isMobile ? 650 : 1850;
+  const fernMax = isMobile ? 160 : 480;
+  const flowerMax = isMobile ? 160 : 480;
+
+  const grassMesh = makeLayer(buildGrassTuftGeometry(rnd), makeGrassCardTexture(rnd), grassMax, 0.34, grassCols, 'tython-sph-grass-v1');
+  const fernMesh = makeLayer(buildFernGeometry(rnd), makeFernFrondTexture(rnd), fernMax, 0.18, fernCols, 'tython-sph-fern-v1');
+  const flowerMesh = makeLayer(buildFlowerGeometry(), makeWildflowerTexture(rnd), flowerMax, 0.40, flowerCols, 'tython-sph-flower-v1');
+
+  // Pre-generate deterministic tangent disc offsets once so zero allocations happen during patch updates!
+  const mkOffsets = (count: number, maxR: number, minS: number, maxS: number) => {
+    const arr = new Float32Array(count * 4); // east, south, yaw, scale
+    for (let i = 0; i < count; i++) {
+      const a = rnd() * Math.PI * 2;
+      const r = Math.sqrt(rnd()) * maxR;
+      arr[i * 4] = Math.cos(a) * r;
+      arr[i * 4 + 1] = Math.sin(a) * r;
+      arr[i * 4 + 2] = rnd() * Math.PI * 2;
+      arr[i * 4 + 3] = minS + rnd() * (maxS - minS);
+    }
+    return arr;
+  };
+  const grassOff = mkOffsets(grassMax, isMobile ? 46 : 64, 0.82, 1.42);
+  const fernOff = mkOffsets(fernMax, isMobile ? 54 : 74, 0.84, 1.55);
+  const flowerOff = mkOffsets(flowerMax, isMobile ? 42 : 56, 0.82, 1.32);
+
+  const _east = new THREE.Vector3();
+  const _north = new THREE.Vector3();
+  const _d = new THREE.Vector3();
+  const _p = new THREE.Vector3();
+  const _dummy = new THREE.Object3D();
+
+  const populateLayer = (
+    mesh: THREE.InstancedMesh,
+    offs: Float32Array,
+    maxCount: number,
+    body: SphericalBody,
+    centerDir: THREE.Vector3,
+    clearings: readonly { dir: THREE.Vector3; radiusM: number }[],
+    minElev: number,
+    maxElev: number,
+  ) => {
+    surfaceBasis(centerDir, _east, _north);
+    const invR = 1 / body.radius;
+    let outIdx = 0;
+    for (let i = 0; i < maxCount; i++) {
+      const ex = offs[i * 4];
+      const sz = offs[i * 4 + 1];
+      _d.copy(centerDir)
+        .addScaledVector(_east, ex * invR)
+        .addScaledVector(_north, -sz * invR)
+        .normalize();
+      const surfR = body.surfaceRadiusAt(_d);
+      const elev = surfR - body.radius;
+      if (elev < minElev || elev > maxElev) continue;
+
+      let blocked = false;
+      for (let c = 0; c < clearings.length; c++) {
+        const cl = clearings[c];
+        const dot = _d.dot(cl.dir);
+        const arcApprox = Math.sqrt(Math.max(0, 2 - 2 * dot)) * body.radius;
+        if (arcApprox < cl.radiusM) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+
+      _p.copy(_d).multiplyScalar(surfR - 0.08).add(body.center);
+      alignGroupToSphere(_dummy, body.center, _p, offs[i * 4 + 2]);
+      const sc = offs[i * 4 + 3];
+      _dummy.scale.set(sc, sc, sc);
+      _dummy.updateMatrix();
+      mesh.setMatrixAt(outIdx++, _dummy.matrix);
+    }
+    mesh.count = outIdx;
+    mesh.instanceMatrix.needsUpdate = true;
+  };
+
+  return {
+    group,
+    updatePatch(body, centerDir, clearings, alt) {
+      if (body.id !== 'tython' || alt > 110) {
+        group.visible = false;
+        return;
+      }
+      group.visible = true;
+      populateLayer(grassMesh, grassOff, grassMax, body, centerDir, clearings, 3.4, 86);
+      populateLayer(fernMesh, fernOff, fernMax, body, centerDir, clearings, 3.0, 70);
+      populateLayer(flowerMesh, flowerOff, flowerMax, body, centerDir, clearings, 4.2, 68);
+    },
+  };
+}
+
+/**
+ * Radially oriented stratified basalt sea stacks distributed around coastal bays across the Tython sphere.
+ */
+export function buildTythonSphericalSeaStacks(
+  coastDirs: readonly THREE.Vector3[],
+  isMobile: boolean,
+  rnd: () => number,
+): THREE.Object3D[] {
+  const mat = makeBasaltRockMaterial();
+  const stackGeo = buildStratifiedStack(rnd);
+  const colGeo = buildColumnCluster(rnd);
+  const sMats: THREE.Matrix4[] = [];
+  const cMats: THREE.Matrix4[] = [];
+  const dummy = new THREE.Object3D();
+  const east = new THREE.Vector3();
+  const north = new THREE.Vector3();
+  const d = new THREE.Vector3();
+  const p = new THREE.Vector3();
+
+  const perCoast = isMobile ? 4 : 7;
+  for (let ci = 0; ci < coastDirs.length; ci++) {
+    const anchor = coastDirs[ci];
+    surfaceBasis(anchor, east, north);
+    let placed = 0;
+    for (let attempt = 0; attempt < perCoast * 10 && placed < perCoast; attempt++) {
+      const ang = rnd() * Math.PI * 2;
+      const dist = 120 + rnd() * 340;
+      d.copy(anchor)
+        .addScaledVector(east, (Math.cos(ang) * dist) / TYTHON_SPHERE_RADIUS)
+        .addScaledVector(north, (Math.sin(ang) * dist) / TYTHON_SPHERE_RADIUS)
+        .normalize();
+      const surfR = TYTHON_SPHERE_BODY.surfaceRadiusAt(d);
+      const elev = surfR - TYTHON_SPHERE_RADIUS;
+      if (elev < -16 || elev > 1.8) continue;
+      placed++;
+      p.copy(d).multiplyScalar(TYTHON_SPHERE_RADIUS - 2.0).add(TYTHON_SPHERE_CENTER);
+      alignGroupToSphere(dummy, TYTHON_SPHERE_CENTER, p, rnd() * Math.PI * 2);
+      const big = attempt % 2 === 0;
+      const sx = big ? 0.8 + rnd() * 1.1 : 0.7 + rnd() * 0.9;
+      const sy = big ? 0.7 + rnd() * 1.2 : 0.7 + rnd() * 1.0;
+      dummy.scale.set(sx, sy, sx * (0.8 + rnd() * 0.4));
+      dummy.updateMatrix();
+      if (big) sMats.push(dummy.matrix.clone());
+      else cMats.push(dummy.matrix.clone());
+    }
+  }
+
+  const out: THREE.Object3D[] = [];
+  for (const [geo, list] of [[stackGeo, sMats], [colGeo, cMats]] as const) {
+    if (!list.length) continue;
+    const im = new THREE.InstancedMesh(geo, mat, list.length);
+    for (let i = 0; i < list.length; i++) im.setMatrixAt(i, list[i]);
+    im.instanceMatrix.needsUpdate = true;
+    im.castShadow = !isMobile;
+    im.receiveShadow = true;
+    im.frustumCulled = false;
+    out.push(im);
+  }
+  return out;
+}
+
+// Keep ASHLA_SPHERE_BODY referenced cleanly if needed by callers
+export { ASHLA_SPHERE_BODY };

@@ -8,6 +8,7 @@ import { FORCE_POWERS } from '../player/player';
 import { TouchControls } from './touchControls';
 import { LensFX } from './lensFx';
 import { drawCanvasAbilitySymbol, UI_ICONS } from './uiIcons';
+import { resolveDominantSphericalBody, surfaceBasis } from '../missions/tythonSphere';
 
 const _hudTmp = new THREE.Vector3();
 const _hudCamFwd = new THREE.Vector3();
@@ -975,11 +976,29 @@ export class HUD {
       const tyComp = camp.getTythonCompassStatus();
       if (tyComp) {
         const camFwd = _hudCamFwd.set(0, 0, -1).applyQuaternion(game.camera.quaternion);
-        const deg = (Math.round(((Math.atan2(camFwd.x, -camFwd.z) * 180) / Math.PI + 360) % 360) + 360) % 360;
+        let deg: number;
+        if (game.isInSphericalMode()) {
+          const dom = resolveDominantSphericalBody(game.camera.position, game.activeSphericalBodies);
+          if (dom) {
+            const east = _hudShipRight;
+            const north = _hudAim;
+            surfaceBasis(dom.up, east, north);
+            const tang = _hudRel.copy(camFwd).addScaledVector(dom.up, -camFwd.dot(dom.up));
+            deg = (Math.round(((Math.atan2(tang.dot(east), tang.dot(north)) * 180) / Math.PI + 360) % 360) + 360) % 360;
+          } else {
+            deg = (Math.round(((Math.atan2(camFwd.x, -camFwd.z) * 180) / Math.PI + 360) % 360) + 360) % 360;
+          }
+        } else {
+          deg = (Math.round(((Math.atan2(camFwd.x, -camFwd.z) * 180) / Math.PI + 360) % 360) + 360) % 360;
+        }
         const card = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8];
+        const distTxt =
+          tyComp.nearestDist >= 1000
+            ? `${(tyComp.nearestDist / 1000).toFixed(1)} KM`
+            : `${tyComp.nearestDist}M`;
         this.set(
           'zoneName',
-          `${tyComp.zoneLabel} | HDG ${String(deg).padStart(3, '0')} ${card} | ${tyComp.nearestPoi} ${tyComp.nearestDist}M | ALT ${tyComp.altitude}M`,
+          `${tyComp.zoneLabel} | HDG ${String(deg).padStart(3, '0')} ${card} | ${tyComp.nearestPoi} ${distTxt} | ALT ${tyComp.altitude}M`,
         );
       } else {
         this.set(
@@ -1003,14 +1022,42 @@ export class HUD {
         true,
       );
       if (!obj.completed && !camp.isCutsceneActive() && obj.waypoint) {
-        const wpProj = obj.waypoint.clone().project(game.camera);
+        let occludedBySphere = false;
+        let projTarget = obj.waypoint;
+        if (game.isInSphericalMode()) {
+          const dom = resolveDominantSphericalBody(game.camera.position, game.activeSphericalBodies);
+          if (dom && dom.body.id === 'tython') {
+            const camDir = _hudRel.subVectors(game.camera.position, dom.body.center).normalize();
+            const wpDir = _hudAim.subVectors(obj.waypoint, dom.body.center).normalize();
+            const horizonCos = Math.min(0.999, (dom.body.radius * 0.992) / Math.max(dom.body.radius, dom.dist));
+            const wpCos = camDir.dot(wpDir);
+            if (wpCos < horizonCos - 0.12) {
+              occludedBySphere = true;
+              // Project great-circle tangent direction toward the far-side waypoint cleanly along the upper screen rim!
+              const tangDir = _hudShipRight.copy(wpDir).addScaledVector(camDir, -wpCos);
+              if (tangDir.lengthSq() > 1e-6) tangDir.normalize();
+              projTarget = _hudTmp.copy(game.camera.position).addScaledVector(tangDir, 220).addScaledVector(camDir, 45);
+            }
+          }
+        }
+        const wpProj = projTarget.clone().project(game.camera);
         if (wpProj.z < 1) {
-          const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 34, innerWidth - 34);
-          const sy = THREE.MathUtils.clamp((-wpProj.y * 0.5 + 0.5) * innerHeight, 44, innerHeight - 54);
+          const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 44, innerWidth - 44);
+          const sy = occludedBySphere
+            ? 54
+            : THREE.MathUtils.clamp((-wpProj.y * 0.5 + 0.5) * innerHeight, 44, innerHeight - 54);
           this.show('waypoint', true);
           this.el['waypoint'].style.left = `${sx}px`;
           this.el['waypoint'].style.top = `${sy}px`;
-          this.set('wpDist', obj.waypointLabel ?? '');
+          const baseLbl = obj.waypointLabel ?? '';
+          this.set('wpDist', occludedBySphere ? `${baseLbl} | BEYOND HORIZON` : baseLbl);
+        } else if (occludedBySphere) {
+          const sx = THREE.MathUtils.clamp((-wpProj.x * 0.5 + 0.5) * innerWidth, 48, innerWidth - 48);
+          this.show('waypoint', true);
+          this.el['waypoint'].style.left = `${sx}px`;
+          this.el['waypoint'].style.top = '54px';
+          const baseLbl = obj.waypointLabel ?? '';
+          this.set('wpDist', `${baseLbl} | BEYOND HORIZON`);
         } else {
           this.show('waypoint', false);
         }

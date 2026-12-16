@@ -2,8 +2,19 @@ import * as THREE from 'three';
 import { clamp, damp, dampAngle } from '../core/math';
 import { Input } from '../core/input';
 import { Physics } from '../world/physics';
+import {
+  parallelTransportBasis,
+  resolveDominantSphericalBody,
+  surfaceBasis,
+  type SphericalBody,
+} from '../missions/tythonSphere';
 
 const _v = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _v3 = new THREE.Vector3();
+const _sFwd = new THREE.Vector3();
+const _sRight = new THREE.Vector3();
+const _sSouth = new THREE.Vector3();
 
 /** Third-person camera: orbit (foot/combat), low Skate-3 follow, and smooth vehicle chase, with trauma shake. */
 export class CameraRig {
@@ -24,8 +35,108 @@ export class CameraRig {
   lastMouseTime = 0;
   sensitivity = 0.0022;
   padSensitivity = 2.6; // rad/s at full deflection
+  /** Optional provider for active 3D spherical bodies (set by Game, empty outside Tython). */
+  sphericalBodiesProvider?: () => readonly SphericalBody[];
+  private sphInit = false;
+  private sphUp = new THREE.Vector3(0, 1, 0);
+  private sphSouth = new THREE.Vector3(0, 0, 1);
+  private sphEast = new THREE.Vector3(1, 0, 0);
 
   constructor(public camera: THREE.PerspectiveCamera, private phys: Physics) {}
+
+  /** Initialize or reset the parallel-transported local tangent basis for spherical orbit camera. */
+  resetSphericalBasis(surfUp: THREE.Vector3): void {
+    this.sphUp.copy(surfUp).normalize();
+    surfaceBasis(this.sphUp, this.sphEast, _v);
+    this.sphSouth.copy(_v).negate();
+    this.sphInit = true;
+  }
+
+  /** Retrieve current camera horizontal forward & screen-right tangent unit vectors in spherical mode. */
+  getSphericalBasis(outFwd: THREE.Vector3, outRight: THREE.Vector3): void {
+    const cy = Math.cos(this.yaw);
+    const sy = Math.sin(this.yaw);
+    outFwd
+      .set(
+        this.sphSouth.x * cy + this.sphEast.x * sy,
+        this.sphSouth.y * cy + this.sphEast.y * sy,
+        this.sphSouth.z * cy + this.sphEast.z * sy,
+      )
+      .normalize();
+    outRight.crossVectors(outFwd, this.sphUp).normalize();
+  }
+
+  /**
+   * Gimbal-lock-free spherical third-person orbit camera using parallel-transported local basis.
+   * Orbits cleanly across North Pole, Equator, South Pole, and Moon Ashla with radial terrain clamping.
+   */
+  orbitSpherical(
+    target: THREE.Vector3,
+    surfUp: THREE.Vector3,
+    dist: number,
+    dt: number,
+    shoulder = 0,
+    lockTarget?: THREE.Vector3 | null,
+  ): void {
+    if (!this.sphInit) {
+      this.resetSphericalBasis(surfUp);
+    } else {
+      // Parallel-transport (sphSouth, sphEast) smoothly from previous radial up to new surfUp
+      parallelTransportBasis(this.sphUp, surfUp, this.sphSouth, _v2);
+      this.sphUp.copy(surfUp).normalize();
+      // Right-handed local east = sphUp x sphSouth (matches Three.js +X at North Pole)
+      this.sphEast.crossVectors(this.sphUp, this.sphSouth).normalize();
+      this.sphSouth.crossVectors(this.sphEast, this.sphUp).normalize();
+    }
+
+    if (lockTarget) {
+      _v.copy(lockTarget).sub(target);
+      _v.addScaledVector(this.sphUp, -_v.dot(this.sphUp));
+      if (_v.lengthSq() > 1e-4) {
+        const wantYaw = Math.atan2(_v.dot(this.sphEast), _v.dot(this.sphSouth));
+        this.yaw = dampAngle(this.yaw, wantYaw, 8, dt);
+      }
+      this.pitch = damp(this.pitch, 0.22, 6, dt);
+    }
+
+    this.curDist = damp(this.curDist, dist, 6, dt);
+    this.getSphericalBasis(_sFwd, _sRight);
+    const cp = Math.cos(this.pitch);
+    const sp = Math.sin(this.pitch);
+
+    this.lookTarget.lerp(target, 1 - Math.exp(-22 * dt));
+    if (this.lookTarget.distanceToSquared(target) > 100) this.lookTarget.copy(target);
+
+    const cam = this.camera.position;
+    cam
+      .copy(this.lookTarget)
+      .addScaledVector(_sFwd, -cp * this.curDist)
+      .addScaledVector(this.sphUp, sp * this.curDist)
+      .addScaledVector(_sRight, shoulder);
+
+    // Radial terrain clearance clamp against dominant spherical body
+    const bodies = this.sphericalBodiesProvider?.();
+    if (bodies && bodies.length > 0) {
+      const dom = resolveDominantSphericalBody(cam, bodies);
+      if (dom) {
+        const minR = Math.max(dom.surfaceR, dom.walkableR) + 0.45;
+        if (dom.dist < minR) {
+          cam.copy(dom.up).multiplyScalar(minR).add(dom.body.center);
+        }
+      }
+    }
+
+    this.camera.up.copy(this.sphUp);
+    this.applyShake(dt);
+
+    if (lockTarget) {
+      _v3.copy(this.lookTarget).lerp(lockTarget, 0.32).addScaledVector(this.sphUp, 0.25);
+    } else {
+      _v3.copy(this.lookTarget).addScaledVector(_sRight, shoulder);
+    }
+    this.camera.lookAt(_v3);
+    this.chaseInit = false;
+  }
 
   shake(amount: number) {
     this.shakeMag = Math.min(1.0, Math.max(this.shakeMag, amount));
@@ -161,15 +272,25 @@ export class CameraRig {
       .copy(pos)
       .addScaledVector(this.chaseFwd, -this.chaseBack)
       .addScaledVector(this.chaseUp, this.chaseHeight);
-    const floor = this.phys.floorAt(cam.x, cam.z) + 0.5;
-    if (cam.y < floor) cam.y = floor;
+    const sphBodies = this.sphericalBodiesProvider?.();
+    if (sphBodies && sphBodies.length > 0) {
+      const dom = resolveDominantSphericalBody(cam, sphBodies);
+      if (dom) {
+        const minR = Math.max(dom.surfaceR, dom.walkableR) + 0.65;
+        if (dom.dist < minR) {
+          cam.copy(dom.up).multiplyScalar(minR).add(dom.body.center);
+        }
+      }
+    } else {
+      const floor = this.phys.floorAt(cam.x, cam.z) + 0.5;
+      if (cam.y < floor) cam.y = floor;
+    }
     this.camera.up.copy(this.chaseUp);
     this.applyShake(dt);
-    this.camera.lookAt(
-      pos.x + fwd.x * look,
-      pos.y + fwd.y * look + this.chaseHeight * 0.25,
-      pos.z + fwd.z * look,
-    );
+    _v.copy(pos)
+      .addScaledVector(fwd, look)
+      .addScaledVector(this.chaseUp, this.chaseHeight * 0.25);
+    this.camera.lookAt(_v);
     this.yaw = Math.atan2(this.chaseFwd.x, this.chaseFwd.z);
   }
 
@@ -184,7 +305,7 @@ export class CameraRig {
     this.chaseInit = false;
   }
 
-  resetUp() { this.camera.up.set(0, 1, 0); this.chaseInit = false; }
+  resetUp() { this.camera.up.set(0, 1, 0); this.chaseInit = false; this.sphInit = false; }
 
   forward(out = new THREE.Vector3()) { return this.camera.getWorldDirection(out); }
 }

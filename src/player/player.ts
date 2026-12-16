@@ -16,6 +16,14 @@ import { GlowingBolt } from '../fx/lightning';
 import { WATER_LEVEL } from '../world/terrain';
 import type { ForceProp } from '../world/builders';
 import type { GroundEnemy } from '../ai/enemies';
+import {
+  parallelTransportBasis,
+  quatFromUpForward,
+  resolveDominantSphericalBody,
+  surfaceBasis,
+  walkablePos,
+  type SphericalBody,
+} from '../missions/tythonSphere';
 
 export type Mode = 'foot' | 'skate' | 'car' | 'ship' | 'hover';
 
@@ -37,6 +45,10 @@ export const FORCE_POWERS: ForcePowerDef[] = [
 const _g = { h: 0, normal: new THREE.Vector3(), structure: false };
 const _h = new THREE.Vector3(), _d = new THREE.Vector3();
 const _a = new THREE.Vector3(), _b = new THREE.Vector3();
+const _pCamF = new THREE.Vector3(), _pCamR = new THREE.Vector3();
+const _pWish = new THREE.Vector3(), _pTang = new THREE.Vector3();
+const _pEast = new THREE.Vector3(), _pNorth = new THREE.Vector3();
+const _pQuat = new THREE.Quaternion();
 
 /** Humanoid player avatar + on-foot movement + Jedi Academy-style energy-blade combat. */
 export class Player {
@@ -45,6 +57,11 @@ export class Player {
   pos = new THREE.Vector3();
   vel = new THREE.Vector3();
   yaw = Math.PI;
+  /** Live spherical surface tangent basis (equals (0,1,0)/(sin,0,cos) in flat modes; parallel-transported on spherical planets). */
+  surfUp = new THREE.Vector3(0, 1, 0);
+  surfFwd = new THREE.Vector3(0, 0, -1);
+  surfRight = new THREE.Vector3(1, 0, 0);
+  private sphInit = false;
   grounded = true;
   swimming = false;
   health = 100;
@@ -306,7 +323,10 @@ export class Player {
   /** Backward-compatible alias for any callers referencing `.humanoid`. */
   get humanoid() { return this.avatar; }
   get saberOn() { return this.avatar.saber.on; }
-  get forward() { return new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)); }
+  get forward() {
+    if (this.game.isInSphericalMode() && this.sphInit) return this.surfFwd.clone();
+    return new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+  }
   get isRolling() { return this.rollT > 0 || this.evadeT > 0; }
 
   place(x: number, z: number, yaw: number, fromY = 500) {
@@ -315,14 +335,50 @@ export class Player {
     this.pos.set(x, minY, z);
     this.vel.set(0, 0, 0);
     this.yaw = yaw;
+    this.surfUp.set(0, 1, 0);
+    this.surfFwd.set(Math.sin(yaw), 0, Math.cos(yaw));
+    this.surfRight.set(-Math.cos(yaw), 0, Math.sin(yaw));
+    this.sphInit = false;
     this.game.cam.yaw = yaw;
     this.avatar.jeans?.reset();
     this.avatar.gear?.reset();
   }
 
+  /** Place player cleanly on a 3D spherical body (Tython or Moon Ashla) along unit direction `dir`. */
+  placeOnSphere(body: SphericalBody, dir: THREE.Vector3, yaw: number, extraAlt = 0): void {
+    this.surfUp.copy(dir).normalize();
+    walkablePos(body, this.surfUp, extraAlt, this.pos);
+    this.vel.set(0, 0, 0);
+    this.yaw = yaw;
+    surfaceBasis(this.surfUp, _pEast, _pNorth);
+    const cy = Math.cos(yaw);
+    const sy = Math.sin(yaw);
+    this.surfFwd
+      .set(
+        -_pNorth.x * cy + _pEast.x * sy,
+        -_pNorth.y * cy + _pEast.y * sy,
+        -_pNorth.z * cy + _pEast.z * sy,
+      )
+      .normalize();
+    this.surfRight.crossVectors(this.surfFwd, this.surfUp).normalize();
+    this.sphInit = true;
+    this.grounded = extraAlt <= 0.25;
+    this.game.cam.resetSphericalBasis(this.surfUp);
+    this.game.cam.yaw = yaw;
+    this.avatar.root.position.copy(this.pos);
+    quatFromUpForward(this.surfUp, this.surfFwd, this.avatar.root.quaternion);
+    this.avatar.jeans?.reset();
+    this.avatar.gear?.reset();
+  }
+
   capsule(a: THREE.Vector3, b: THREE.Vector3) {
-    a.copy(this.pos).y += 0.25;
-    b.copy(this.pos).y += 1.65;
+    if (this.game.isInSphericalMode()) {
+      a.copy(this.pos).addScaledVector(this.surfUp, 0.25);
+      b.copy(this.pos).addScaledVector(this.surfUp, 1.65);
+    } else {
+      a.copy(this.pos).y += 0.25;
+      b.copy(this.pos).y += 1.65;
+    }
   }
 
   /** Toggle weaponless Force-only mode (hides lightsaber and locks saber attacks/ignitions). */
@@ -1075,10 +1131,18 @@ export class Player {
     const camYaw = this.game.cam.yaw;
     const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
     const rx = -Math.cos(camYaw), rz = Math.sin(camYaw);
-    let wx = fx * my + rx * mx, wz = fz * my + rz * mx;
-    const l = Math.hypot(wx, wz);
-    if (l > 0.01) { wx /= l; wz /= l; } else { wx = -Math.sin(this.yaw); wz = -Math.cos(this.yaw); }
-    this.evadeDir.set(wx, 0, wz);
+    if (this.game.isInSphericalMode()) {
+      this.game.cam.getSphericalBasis(_pCamF, _pCamR);
+      _pWish.set(0, 0, 0).addScaledVector(_pCamF, my).addScaledVector(_pCamR, mx);
+      if (_pWish.lengthSq() > 0.0004) _pWish.normalize();
+      else _pWish.copy(this.surfFwd).negate();
+      this.evadeDir.copy(_pWish);
+    } else {
+      let wx = fx * my + rx * mx, wz = fz * my + rz * mx;
+      const l = Math.hypot(wx, wz);
+      if (l > 0.01) { wx /= l; wz /= l; } else { wx = -Math.sin(this.yaw); wz = -Math.cos(this.yaw); }
+      this.evadeDir.set(wx, 0, wz);
+    }
     this.evadeT = 0.25;
     this.evadeRealStart = performance.now() * 0.001;
     this.swing = null;
@@ -1102,11 +1166,21 @@ export class Player {
     const camYaw = this.game.cam.yaw;
     const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
     const rx = -Math.cos(camYaw), rz = Math.sin(camYaw);
-    let wx = fx * my + rx * mx, wz = fz * my + rz * mx;
-    const l = Math.hypot(wx, wz);
-    if (l > 0.01) { wx /= l; wz /= l; } else { wx = Math.sin(this.yaw); wz = Math.cos(this.yaw); }
-    this.rollDir.set(wx, 0, wz);
-    this.yaw = Math.atan2(wx, wz);
+    if (this.game.isInSphericalMode()) {
+      this.game.cam.getSphericalBasis(_pCamF, _pCamR);
+      _pWish.set(0, 0, 0).addScaledVector(_pCamF, my).addScaledVector(_pCamR, mx);
+      if (_pWish.lengthSq() > 0.0004) _pWish.normalize();
+      else _pWish.copy(this.surfFwd);
+      this.rollDir.copy(_pWish);
+      this.surfFwd.copy(_pWish);
+      this.surfRight.crossVectors(this.surfFwd, this.surfUp).normalize();
+    } else {
+      let wx = fx * my + rx * mx, wz = fz * my + rz * mx;
+      const l = Math.hypot(wx, wz);
+      if (l > 0.01) { wx /= l; wz /= l; } else { wx = Math.sin(this.yaw); wz = Math.cos(this.yaw); }
+      this.rollDir.set(wx, 0, wz);
+      this.yaw = Math.atan2(wx, wz);
+    }
     this.rollT = 0.44;
     this.rollCD = 0.72;
     this.swing = null;
@@ -2041,6 +2115,11 @@ export class Player {
     this.updateForceLightning(h);
     this.updateSaberThrow(h);
 
+    if (game.isInSphericalMode()) {
+      this.footFixedSpherical(h);
+      return;
+    }
+
     if (this.evadeT > 0) {
       this.evadeT -= h;
       const spd = 12.6 * (0.45 + 0.55 * (this.evadeT / 0.25));
@@ -2258,6 +2337,268 @@ export class Player {
     this.updateBladeHits();
   }
 
+  /**
+   * Opt-in 3D spherical on-foot locomotion & combat (active only on Planet Tython & Moon Ashla).
+   * Parallel-transports (surfUp, surfFwd, surfRight), integrates radial gravity & jumps along +surfUp,
+   * and clamps feet strictly onto `dominant.walkableRadiusAt(dirUp)` across any hemisphere or moon.
+   */
+  private footFixedSpherical(h: number): void {
+    const game = this.game;
+    const inp = game.input;
+    const dom = resolveDominantSphericalBody(this.pos, game.activeSphericalBodies);
+    if (!dom) return;
+
+    if (!this.sphInit) {
+      this.surfUp.copy(dom.up);
+      surfaceBasis(this.surfUp, _pEast, _pNorth);
+      this.surfFwd.copy(_pNorth).negate();
+      this.surfRight.crossVectors(this.surfFwd, this.surfUp).normalize();
+      this.sphInit = true;
+    } else {
+      parallelTransportBasis(this.surfUp, dom.up, this.surfFwd, this.surfRight);
+      this.surfUp.copy(dom.up);
+    }
+
+    // Decompose current velocity into radial speed vRad & tangent velocity _pTang
+    let vRad = this.vel.dot(this.surfUp);
+    _pTang.copy(this.vel).addScaledVector(this.surfUp, -vRad);
+
+    if (this.evadeT > 0) {
+      this.evadeT -= h;
+      const spd = 12.6 * (0.45 + 0.55 * (this.evadeT / 0.25));
+      this.evadeDir.addScaledVector(this.surfUp, -this.evadeDir.dot(this.surfUp));
+      if (this.evadeDir.lengthSq() > 1e-6) this.evadeDir.normalize();
+      _pTang.copy(this.evadeDir).multiplyScalar(spd);
+    } else if (this.rollT > 0) {
+      this.rollT -= h;
+      const spd = 9.2 * (0.55 + 0.45 * (this.rollT / 0.44));
+      this.rollDir.addScaledVector(this.surfUp, -this.rollDir.dot(this.surfUp));
+      if (this.rollDir.lengthSq() > 1e-6) this.rollDir.normalize();
+      _pTang.copy(this.rollDir).multiplyScalar(spd);
+    } else if (this.arkhamDashT > 0 && this.arkhamTarget && this.arkhamTarget.alive) {
+      this.arkhamDashT -= h;
+      _d.copy(this.arkhamTarget.pos).sub(this.pos);
+      _d.addScaledVector(this.surfUp, -_d.dot(this.surfUp));
+      const dist = _d.length();
+      if (dist <= 1.65) {
+        this.arkhamDashT = 0;
+        _pTang.multiplyScalar(0.25);
+      } else {
+        _d.divideScalar(dist);
+        this.surfFwd.copy(_d);
+        this.surfRight.crossVectors(this.surfFwd, this.surfUp).normalize();
+        const glideSpd = clamp(dist * 11, 14, 24);
+        _pTang.copy(_d).multiplyScalar(glideSpd);
+      }
+    } else {
+      this.arkhamDashT = 0;
+      const mv = inp.move();
+      game.cam.getSphericalBasis(_pCamF, _pCamR);
+      _pWish.set(0, 0, 0).addScaledVector(_pCamF, mv.y).addScaledVector(_pCamR, mv.x);
+      const ml = _pWish.length();
+      if (ml > 1) _pWish.divideScalar(ml);
+
+      const sprint = inp.down('ShiftLeft') || inp.down('ShiftRight');
+      this.sprintHeld = sprint;
+      if (this.flashActive) this.flashCharge = Math.min(1, this.flashCharge + h * 3.1);
+      else this.flashCharge = Math.max(0, this.flashCharge - h * 4.5);
+
+      let speed = sprint ? 8.6 : 5.3;
+      if (this.saberOn) speed = sprint ? 7.8 : 5.5;
+      if (this.flashCharge > 0.01 && !this.swing && !this.blockHeld) {
+        const flashTop = 18 + 30 * (this.flashCharge * this.flashCharge * (3 - 2 * this.flashCharge));
+        speed = Math.max(speed, flashTop);
+      }
+      if (this.swing) speed *= this.swing.kind === 'spin' ? 0.60 : STANCES[this.stance].moveMul;
+      if (this.blockHeld || this.forceLightningActive) speed *= 0.58;
+      if (this.swimming && !this.flashWaterRun) speed = 2.8;
+
+      const targetVx = _pWish.x * speed;
+      const targetVy = _pWish.y * speed;
+      const targetVz = _pWish.z * speed;
+      const acc = this.flashCharge > 0.15 ? 115 : this.saberOn && this.grounded ? 68 : (this.grounded || this.swimming ? 46 : 9);
+      const dvx = targetVx - _pTang.x;
+      const dvy = targetVy - _pTang.y;
+      const dvz = targetVz - _pTang.z;
+      const dl = Math.hypot(dvx, dvy, dvz);
+      const maxD = acc * h;
+      if (dl > maxD && dl > 1e-6) {
+        _pTang.x += (dvx / dl) * maxD;
+        _pTang.y += (dvy / dl) * maxD;
+        _pTang.z += (dvz / dl) * maxD;
+      } else {
+        _pTang.set(targetVx, targetVy, targetVz);
+      }
+
+      // Directional Jedi Academy step impulse during swing windup -> strike along tangent plane
+      if (this.swing && !this.swing.lungeDone && this.swing.t >= this.swing.dur * 0.15) {
+        this.swing.lungeDone = true;
+        const aimTarget = this.arkhamTarget?.alive ? this.arkhamTarget : (this.lockTarget?.alive ? this.lockTarget : null);
+        if (aimTarget) {
+          _d.copy(aimTarget.pos).sub(this.pos);
+          _d.addScaledVector(this.surfUp, -_d.dot(this.surfUp));
+          if (_d.lengthSq() > 0.04) {
+            this.surfFwd.copy(_d.normalize());
+            this.surfRight.crossVectors(this.surfFwd, this.surfUp).normalize();
+          }
+        }
+        const lunge = (this.swing.kind === 'spin' ? 4.5 : STANCES[this.stance].lunge) * (this.swing.spinFinisher ? 1.18 : 1.0);
+        const distToTarget = aimTarget ? aimTarget.pos.distanceTo(this.pos) : 99;
+        const scale = distToTarget < 1.8 ? 0.25 : 1.0;
+        const sX = this.swing.stepX ?? 0;
+        const sZ = this.swing.stepZ ?? 1;
+        _pTang.addScaledVector(this.surfFwd, sZ * lunge * scale);
+        _pTang.addScaledVector(this.surfRight, -sX * lunge * scale);
+      }
+
+      // Smooth tangent facing update
+      const runningWithSaber = this.saberOn && (this.sprintHeld || this.flashActive) && !this.swing && !this.blockHeld && ml > 0.1;
+      let wantFwd: THREE.Vector3 | null = null;
+      let turnRate = 12;
+      if (this.getCameraTrackTarget() && !this.flashActive) {
+        _d.copy(this.getCameraTrackTarget()!.pos).sub(this.pos);
+        _d.addScaledVector(this.surfUp, -_d.dot(this.surfUp));
+        if (_d.lengthSq() > 1e-4) { wantFwd = _d.normalize(); turnRate = 18; }
+      } else if (runningWithSaber) {
+        wantFwd = _d.copy(_pWish).normalize();
+        turnRate = 14;
+      } else if (this.saberOn && !this.flashActive) {
+        wantFwd = _pCamF;
+        turnRate = 18;
+      } else if (ml > 0.1) {
+        wantFwd = _d.copy(_pWish).normalize();
+        turnRate = this.flashActive ? 16 : 12;
+      }
+      if (wantFwd) {
+        const k = 1 - Math.exp(-turnRate * h);
+        this.surfFwd.lerp(wantFwd, k);
+        this.surfFwd.addScaledVector(this.surfUp, -this.surfFwd.dot(this.surfUp));
+        if (this.surfFwd.lengthSq() > 1e-6) this.surfFwd.normalize();
+        this.surfRight.crossVectors(this.surfFwd, this.surfUp).normalize();
+      }
+      this.flashBank = damp(this.flashBank, 0, 10, h);
+    }
+
+    // Jump & Jedi Force Double Jump strictly along +surfUp
+    if (this.grounded || this.flashWaterRun) this.airJumps = 1;
+    if (this.jumpQueued) {
+      if ((this.grounded || this.flashWaterRun) && !this.swimming && !this.isRolling) {
+        vRad = this.flashCharge > 0.35 ? 11.4 : (this.saberOn ? 7.6 : 6.8);
+        this.grounded = false;
+        this.flashWaterRun = false;
+      } else if (!this.grounded && !this.flashWaterRun && this.airJumps > 0 && !this.swimming && !this.isRolling) {
+        this.airJumps = 0;
+        vRad = this.flashCharge > 0.35 ? 11.8 : 9.4;
+        const mv = inp.move();
+        if (Math.hypot(mv.x, mv.y) > 0.15) {
+          game.cam.getSphericalBasis(_pCamF, _pCamR);
+          _pWish.set(0, 0, 0).addScaledVector(_pCamF, mv.y).addScaledVector(_pCamR, mv.x).normalize();
+          _pTang.multiplyScalar(0.4).addScaledVector(_pWish, 7.8);
+          this.surfFwd.copy(_pWish);
+          this.surfRight.crossVectors(this.surfFwd, this.surfUp).normalize();
+        }
+        this.doubleJumpT = 0.44;
+        const feet = this.pos.clone().addScaledVector(this.surfUp, 0.15);
+        this.avatar.oneShot('Roll', { timeScale: 2.35 });
+        this.game.fx.burst(feet, 0x70e8ff, 22, 6.2, { life: 0.34, gravity: 0, drag: 3.2 });
+        this.game.fx.flash(feet, 0x78e8ff, 0.9, 0.16);
+        this.game.audio.swing(0.78);
+        this.game.input.rumble(55, 0.22, 0.32);
+      }
+      this.jumpQueued = false;
+    }
+
+    // Apply radial body gravity (22 on Tython, 10.5 on Moon Ashla -> heroic low-g leaps!)
+    const grav = dom.gravityStrength > 0.1 ? dom.gravityStrength : dom.body.gravity;
+    vRad -= grav * h;
+
+    this.vel.copy(_pTang).addScaledVector(this.surfUp, vRad);
+    this.pos.addScaledVector(this.vel, h);
+
+    // Re-evaluate dominant body radial height & walkable surface deck
+    const newUp = _a.subVectors(this.pos, dom.body.center);
+    const newDist = newUp.length();
+    if (newDist > 1e-4) newUp.divideScalar(newDist);
+    else newUp.copy(this.surfUp);
+
+    const walkR = dom.body.walkableRadiusAt(newUp);
+    const surfR = dom.body.surfaceRadiusAt(newUp);
+    const snap = this.grounded ? (this.flashCharge > 0.25 ? 0.72 : 0.42) : 0;
+
+    if (newDist <= walkR + snap && vRad <= 0.01) {
+      if (!this.grounded && this.swing?.kind === 'dfa') this.dfaImpact();
+      this.pos.copy(newUp).multiplyScalar(walkR).add(dom.body.center);
+      vRad = 0;
+      this.vel.copy(_pTang);
+      this.grounded = true;
+    } else {
+      this.grounded = false;
+    }
+
+    // Spherical ocean swimming & Flash water-running on bodies with oceanRadius > 0
+    const horizSpd = _pTang.length();
+    this.swimming = false;
+    this.flashWaterRun = false;
+    const oceanR = dom.body.oceanRadius;
+    if (oceanR > 0 && surfR < oceanR - 0.1) {
+      const curR = this.pos.distanceTo(dom.body.center);
+      if (this.flashCharge > 0.2 && horizSpd > 13 && curR <= oceanR + 0.35 && vRad <= 0.1) {
+        this.pos.copy(newUp).multiplyScalar(oceanR + 0.04).add(dom.body.center);
+        this.vel.copy(_pTang);
+        this.grounded = true;
+        this.flashWaterRun = true;
+      } else if (surfR < oceanR - 1.4 && curR < oceanR - 1.4) {
+        this.pos.copy(newUp).multiplyScalar(oceanR - 1.4).add(dom.body.center);
+        if (vRad < 0) vRad = 0;
+        this.vel.copy(_pTang).addScaledVector(newUp, vRad);
+        this.swimming = true;
+        this.grounded = false;
+      }
+    }
+
+    // Keep local yaw synchronized in (east, south) tangent coordinates
+    surfaceBasis(this.surfUp, _pEast, _pNorth);
+    this.yaw = Math.atan2(this.surfFwd.dot(_pEast), -this.surfFwd.dot(_pNorth));
+
+    // Swing progression + Ghost of Tsushima 4-stance combo chain window
+    if (this.swing) {
+      this.swing.t += h;
+      const isHeavy = this.swing.kind === 'heavy' || this.swing.weight === 'heavy';
+      if (!this.swing.whooshed && this.swing.t >= this.swing.dur * (isHeavy ? 0.28 : 0.18)) {
+        this.swing.whooshed = true;
+        const basePitch = isHeavy ? 1.38 : this.stance === 3 ? 1.32 : this.stance === 1 ? 0.94 : 1.12;
+        game.audio.swing(basePitch + this.swing.chain * 0.06);
+      }
+      const st = STANCES[this.stance];
+      const maxChain = isHeavy ? st.heavyChain : st.chain;
+      const chainableKind = this.swing.kind === 'normal' || this.swing.kind === 'heavy';
+      const wantsChain = chainableKind && (this.queued || this.attackHeld) && this.swing.chain < maxChain - 1;
+      const chainReady = wantsChain && this.swing.t >= this.swing.dur * 0.76;
+      const done = this.swing.kind === 'dfa' ? this.grounded && this.swing.t > 0.25 : this.swing.t >= this.swing.dur;
+      if (chainReady) {
+        const nextKind = this.queuedHeavy ? 'heavy' : 'normal';
+        this.swing = null;
+        this.startSwing(nextKind);
+      } else if (done) {
+        const kind = this.swing.kind;
+        const nextKind = this.queuedHeavy ? 'heavy' : 'normal';
+        this.swing = null;
+        if ((kind === 'normal' || kind === 'heavy') && (this.queued || this.attackHeld)) {
+          if (wantsChain) this.startSwing(nextKind);
+          else { this.chain = 0; this.recoverT = st.recover; this.queued = false; this.queuedHeavy = false; }
+        } else {
+          this.recoverT = st.recover;
+          this.queued = false;
+          this.queuedHeavy = false;
+        }
+      }
+    } else if (this.recoverT < -0.55) {
+      this.chain = 0;
+    }
+
+    this.updateBladeHits();
+  }
+
   private dfaImpact() {
     const p = this.pos.clone();
     this.game.fx.burst(p.clone().setY(p.y + 0.25), 0xffe0a0, 85, 11, { life: 0.65 });
@@ -2286,13 +2627,23 @@ export class Player {
     this.lastTwistYaw = pose.twistYaw;
     this.lastTwistPitch = pose.twistPitch;
 
-    const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
-    this.bladeA.set(this.pos.x + _h.x * c + _h.z * s, this.pos.y + _h.y, this.pos.z - _h.x * s + _h.z * c);
-    const dx = _d.x * c + _d.z * s, dz = -_d.x * s + _d.z * c;
-    this.bladeB.set(this.bladeA.x + dx * sab.length, this.bladeA.y + _d.y * sab.length, this.bladeA.z + dz * sab.length);
-    const rearTip = sab.staffMode
-      ? new THREE.Vector3(this.bladeA.x - dx * (sab.length + 0.42), this.bladeA.y - _d.y * (sab.length + 0.42), this.bladeA.z - dz * (sab.length + 0.42))
-      : null;
+    if (this.game.isInSphericalMode() && this.sphInit) {
+      quatFromUpForward(this.surfUp, this.surfFwd, _pQuat);
+      this.bladeA.copy(_h).applyQuaternion(_pQuat).add(this.pos);
+      const worldDir = _a.copy(_d).applyQuaternion(_pQuat);
+      this.bladeB.copy(this.bladeA).addScaledVector(worldDir, sab.length);
+      var rearTip = sab.staffMode
+        ? this.bladeA.clone().addScaledVector(worldDir, -(sab.length + 0.42))
+        : null;
+    } else {
+      const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
+      this.bladeA.set(this.pos.x + _h.x * c + _h.z * s, this.pos.y + _h.y, this.pos.z - _h.x * s + _h.z * c);
+      const dx = _d.x * c + _d.z * s, dz = -_d.x * s + _d.z * c;
+      this.bladeB.set(this.bladeA.x + dx * sab.length, this.bladeA.y + _d.y * sab.length, this.bladeA.z + dz * sab.length);
+      var rearTip = sab.staffMode
+        ? new THREE.Vector3(this.bladeA.x - dx * (sab.length + 0.42), this.bladeA.y - _d.y * (sab.length + 0.42), this.bladeA.z - dz * (sab.length + 0.42))
+        : null;
+    }
 
     if (!sab.on) return;
 
@@ -2465,9 +2816,14 @@ export class Player {
   // ------------------------------------------------------------------ render-rate visuals
   footFrame(dt: number) {
     const av = this.avatar, sab = av.saber;
+    const isSph = this.game.isInSphericalMode() && this.sphInit;
     av.setVisible(true);
     av.root.position.copy(this.pos);
-    av.root.rotation.set(0, this.yaw, 0);
+    if (isSph) {
+      quatFromUpForward(this.surfUp, this.surfFwd, av.root.quaternion);
+    } else {
+      av.root.rotation.set(0, this.yaw, 0);
+    }
 
     if (this.dead) {
       this.clearFlashVisuals();
@@ -2478,7 +2834,23 @@ export class Player {
       return;
     }
 
-    const horiz = Math.hypot(this.vel.x, this.vel.z);
+    let horiz: number;
+    let vertVel: number;
+    let localFwd: number;
+    let localRight: number;
+    if (isSph) {
+      vertVel = this.vel.dot(this.surfUp);
+      _pTang.copy(this.vel).addScaledVector(this.surfUp, -vertVel);
+      horiz = _pTang.length();
+      localFwd = horiz > 0.15 ? _pTang.dot(this.surfFwd) / horiz : 0;
+      localRight = horiz > 0.15 ? _pTang.dot(this.surfRight) / horiz : 0;
+    } else {
+      horiz = Math.hypot(this.vel.x, this.vel.z);
+      vertVel = this.vel.y;
+      const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
+      localFwd = horiz > 0.15 ? (this.vel.x * sinY + this.vel.z * cosY) / horiz : 0;
+      localRight = horiz > 0.15 ? (-this.vel.x * cosY + this.vel.z * sinY) / horiz : 0;
+    }
     this.autoBlock = Math.max(0, this.autoBlock - dt * 3.5);
     const wantBlock = this.blockHeld ? 1 : this.autoBlock;
     this.blockBlend = dt > 0 ? damp(this.blockBlend, wantBlock, 18, dt) : wantBlock;
@@ -2491,14 +2863,9 @@ export class Player {
     const targetFlash = this.flashActive ? Math.max(0.28, this.flashCharge * (0.42 + 0.58 * speedRatio)) : 0;
     this.flashIntensity = dt > 0 ? damp(this.flashIntensity, targetFlash, 10, dt) : targetFlash;
 
-    // Compute movement relative to character facing for crisp combat strafing & backpedaling
-    const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
-    const localFwd = horiz > 0.15 ? (this.vel.x * sinY + this.vel.z * cosY) / horiz : 0;
-    const localRight = horiz > 0.15 ? (-this.vel.x * cosY + this.vel.z * sinY) / horiz : 0;
-
     if (!this.isRolling) {
       // Cap locomotion speed arg at 21 so Flash runs at a fierce ~3.1x cadence without jittering
-      av.locomotion(Math.min(horiz, 21), this.grounded, this.swimming, this.vel.y, armed && !this.flashActive, this.blockHeld, localFwd, localRight);
+      av.locomotion(Math.min(horiz, 21), this.grounded, this.swimming, vertVel, armed && !this.flashActive, this.blockHeld, localFwd, localRight);
     }
 
     // Smooth sprint saber-drag blend (holds saber swept behind character while sprinting!)
