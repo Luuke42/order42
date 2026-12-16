@@ -13,6 +13,8 @@ export type CharPoseState =
   | 'attack_right'
   | 'parry'
   | 'shoot'
+  | 'lightning'
+  | 'leap'
   | 'hit'
   | 'dead';
 
@@ -22,9 +24,22 @@ interface NormalizedGlbSource {
   offset: THREE.Vector3;
 }
 
+export interface DarthJarJarSource {
+  scene: THREE.Object3D;
+  scale: number;
+  yawFix: number;
+  offset: THREE.Vector3;
+}
+
+function cleanMixamoName(name: string): string {
+  return name.replace(/^mixamorig:/i, '').split('_')[0];
+}
+
 const _loader = new GLTFLoader();
 const _sourceCache = new Map<string, NormalizedGlbSource>();
 const _sourcePending = new Map<string, Promise<NormalizedGlbSource | null>>();
+let _darthJarJarCache: DarthJarJarSource | null = null;
+let _darthJarJarPending: Promise<DarthJarJarSource | null> | null = null;
 
 function downscaleTexIfMobile(tex: THREE.Texture | null | undefined, maxDim: number): void {
   if (!tex || !tex.image) return;
@@ -172,6 +187,129 @@ export function loadRcDroidSource(kind: 'b1' | 'b2', isMobile = false): Promise<
   );
 }
 
+export function loadCloneP1AotcSource(isMobile = false): Promise<NormalizedGlbSource | null> {
+  return loadNormalizedGlb('assets/campaign/clone_p1_aotc.glb', 1.83, isMobile, false);
+}
+
+/**
+ * Load & bone-calibrate `assets/campaign/darth_jar_jar.glb` (Mixamo 25-joint rig).
+ * Matches `loadMaceWinduSource` calibration so Jar Jar stands cleanly centered at (0,0,0) facing +Z at ~2.04m Gungan stature.
+ */
+export async function loadDarthJarJarSource(isMobile = false): Promise<DarthJarJarSource | null> {
+  if (_darthJarJarCache) return _darthJarJarCache;
+  if (!_darthJarJarPending) {
+    _darthJarJarPending = _loader
+      .loadAsync(assetUrl('assets/campaign/darth_jar_jar.glb'))
+      .then((gltf) => {
+        const scene = gltf.scene;
+        scene.traverse((obj) => {
+          const m = obj as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.castShadow = !isMobile;
+          m.receiveShadow = true;
+          if ((m as THREE.SkinnedMesh).isSkinnedMesh) {
+            m.frustumCulled = false;
+          }
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of mats) {
+            if (mat && (mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+              const std = mat as THREE.MeshStandardMaterial;
+              if (isMobile) {
+                downscaleTexIfMobile(std.map, 512);
+                downscaleTexIfMobile(std.normalMap, 256);
+                downscaleTexIfMobile(std.roughnessMap, 256);
+                downscaleTexIfMobile(std.metalnessMap, 256);
+              } else {
+                for (const t of [std.map, std.normalMap, std.roughnessMap, std.metalnessMap]) {
+                  if (t) {
+                    t.anisotropy = 8;
+                    t.needsUpdate = true;
+                  }
+                }
+              }
+              std.envMapIntensity = 1.15;
+              std.needsUpdate = true;
+            }
+          }
+        });
+
+        scene.updateMatrixWorld(true);
+        let minBoneY = Infinity;
+        let maxBoneY = -Infinity;
+        let hipsBone: THREE.Object3D | null = null;
+        let footBone: THREE.Object3D | null = null;
+        let toeBone: THREE.Object3D | null = null;
+        const tmpV = new THREE.Vector3();
+
+        scene.traverse((o) => {
+          if (!(o as THREE.Bone).isBone) return;
+          o.getWorldPosition(tmpV);
+          if (tmpV.y < minBoneY) minBoneY = tmpV.y;
+          if (tmpV.y > maxBoneY) maxBoneY = tmpV.y;
+          const base = cleanMixamoName(o.name);
+          if (base === 'Hips' && !hipsBone) hipsBone = o;
+          else if (base === 'LeftFoot' && !footBone) footBone = o;
+          else if (base === 'LeftToeBase' && !toeBone) toeBone = o;
+        });
+
+        let rawH = maxBoneY - minBoneY;
+        let cx = 0;
+        let cz = 0;
+        let groundY = minBoneY;
+        if (!Number.isFinite(rawH) || rawH < 0.05) {
+          const box = new THREE.Box3().setFromObject(scene, true);
+          rawH = Math.max(0.1, box.max.y - box.min.y);
+          cx = (box.min.x + box.max.x) * 0.5;
+          cz = (box.min.z + box.max.z) * 0.5;
+          groundY = box.min.y;
+        } else {
+          if (hipsBone) {
+            (hipsBone as THREE.Object3D).getWorldPosition(tmpV);
+            cx = tmpV.x;
+            cz = tmpV.z;
+          }
+          // Account for ~3% sole below toes and ~6% eyestalk/crown height above Head joint
+          groundY = minBoneY - rawH * 0.03;
+          rawH = rawH * 1.09;
+        }
+
+        // Tall Gungan stature (~2.04m)
+        const scale = 2.04 / rawH;
+
+        // Self-calibrate facing (+Z) from LeftFoot -> LeftToeBase world vector
+        let yawFix = 0;
+        if (footBone && toeBone) {
+          const fp = new THREE.Vector3();
+          const tp = new THREE.Vector3();
+          (footBone as THREE.Object3D).getWorldPosition(fp);
+          (toeBone as THREE.Object3D).getWorldPosition(tp);
+          const dx = tp.x - fp.x;
+          const dz = tp.z - fp.z;
+          if (Math.hypot(dx, dz) > 0.001) {
+            const footYaw = Math.atan2(dx, dz);
+            yawFix = -footYaw;
+          }
+        }
+
+        const cosY = Math.cos(yawFix);
+        const sinY = Math.sin(yawFix);
+        const rx = (cx * cosY + cz * sinY) * scale;
+        const rz = (-cx * sinY + cz * cosY) * scale;
+        const offset = new THREE.Vector3(-rx, -groundY * scale, -rz);
+
+        protectCustomShaderObject(scene);
+        const src: DarthJarJarSource = { scene, scale, yawFix, offset };
+        _darthJarJarCache = src;
+        return src;
+      })
+      .catch((e) => {
+        console.warn('Darth Jar Jar GLB load fallback:', e);
+        return null;
+      });
+  }
+  return _darthJarJarPending;
+}
+
 export async function preloadAct3CharSources(isMobile = false): Promise<void> {
   await Promise.all([
     loadInquisitorBodySource(isMobile),
@@ -180,6 +318,14 @@ export async function preloadAct3CharSources(isMobile = false): Promise<void> {
     loadScoutTrooperSource(isMobile),
     loadRcDroidSource('b1', isMobile),
     loadRcDroidSource('b2', isMobile),
+  ]);
+}
+
+export async function preloadAct4CharSources(isMobile = false): Promise<void> {
+  await Promise.all([
+    loadDarthJarJarSource(isMobile),
+    loadCloneP1AotcSource(isMobile),
+    loadThrawnSource(isMobile),
   ]);
 }
 
@@ -474,12 +620,14 @@ export class ThrawnSkin {
   private holoRings: THREE.Mesh[] = [];
   private holoMats: THREE.MeshBasicMaterial[] = [];
   readonly hologram: boolean;
+  readonly admiralUniformOnly: boolean;
 
-  constructor(hologram: boolean, isMobile = false) {
+  constructor(hologram: boolean, isMobile = false, admiralUniformOnly = false) {
     this.hologram = hologram;
+    this.admiralUniformOnly = admiralUniformOnly;
     this.group.add(this.bodyPivot);
 
-    if (!hologram) {
+    if (!hologram && !admiralUniformOnly) {
       // Dark Inquisitor mantle collar + single crimson lightsaber for Twelfth Brother ambush
       const cloakMat = new THREE.MeshStandardMaterial({
         color: 0x161820,
@@ -503,7 +651,7 @@ export class ThrawnSkin {
       this.saberPivot.position.set(-0.38, 1.12, 0.34);
       this.saberPivot.rotation.set(0.65, 0, -0.22);
       this.bodyPivot.add(this.saberPivot);
-    } else {
+    } else if (hologram) {
       // Holographic projector emitter rings beneath feet
       for (let i = 0; i < 2; i++) {
         const mat = new THREE.MeshBasicMaterial({
@@ -584,7 +732,7 @@ export class ThrawnSkin {
       return;
     }
 
-    this.saberPivot.visible = true;
+    this.saberPivot.visible = !this.admiralUniformOnly;
     this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, state === 'hit' ? -0.22 : 0, clamp(dt * 8, 0, 1));
     this.bodyPivot.position.y = state === 'walk' ? Math.abs(Math.sin(time * 8.2)) * 0.09 : Math.sin(time * 2.2) * 0.015;
     this.bodyPivot.rotation.z = state === 'walk' ? Math.sin(time * 4.1) * 0.05 : 0;
@@ -939,3 +1087,523 @@ export class TythonStagHerd {
 
 const _eul = new THREE.Euler();
 const _qTmp = new THREE.Quaternion();
+
+/**
+ * Darth Jar Jar - The Shadow Master (Act IV Final Boss):
+ * - Mixamo-rigged `assets/campaign/darth_jar_jar.glb` calibrated to ~2.04m Gungan height facing +Z
+ * - Flowing obsidian Sith robe mantle & articulated Sith cowl/hood (`revealHood(true/false)`)
+ * - Glowing sulfur-yellow Sith eyes mounted to `mixamorig:Head_29`
+ * - Blazing double-bladed crimson Sith lightsaber mounted to `mixamorig:RightHand_34`
+ * - Agile drunken-master Sith procedural bone animations for For-Honor 3-direction boss duels
+ */
+export class DarthJarJarSkin {
+  readonly group = new THREE.Group();
+  private bodyPivot = new THREE.Group();
+  private model: THREE.Object3D | null = null;
+  private fallbackMesh = new THREE.Group();
+
+  // Mixamo bones
+  private hips: THREE.Bone | null = null;
+  private spine: THREE.Bone | null = null;
+  private spine1: THREE.Bone | null = null;
+  private spine2: THREE.Bone | null = null;
+  private neck: THREE.Bone | null = null;
+  private head: THREE.Bone | null = null;
+  private lShoulder: THREE.Bone | null = null;
+  private lArm: THREE.Bone | null = null;
+  private lForeArm: THREE.Bone | null = null;
+  private lHand: THREE.Bone | null = null;
+  private rShoulder: THREE.Bone | null = null;
+  private rArm: THREE.Bone | null = null;
+  private rForeArm: THREE.Bone | null = null;
+  private rHand: THREE.Bone | null = null;
+  private lUpLeg: THREE.Bone | null = null;
+  private lLeg: THREE.Bone | null = null;
+  private rUpLeg: THREE.Bone | null = null;
+  private rLeg: THREE.Bone | null = null;
+  private restQuats = new Map<THREE.Bone, THREE.Quaternion>();
+
+  // Sith robes, hood, double-bladed crimson saber & left-hand lightning emitter
+  private capeGroup = new THREE.Group();
+  private hoodPivot = new THREE.Group();
+  private saberGroup = new THREE.Group();
+  private saberBlades = new THREE.Group();
+  private leftHandAnchor = new THREE.Object3D();
+
+  private hoodRevealTarget = 0; // 0 = hooded cowl, 1 = thrown back revealing Gungan face & ears
+  private hoodReveal = 0;
+  private saberIgnited = false;
+  private bladeExt = 0;
+  private kneeling = false;
+  private ready = false;
+
+  constructor(isMobile = false) {
+    this.group.add(this.bodyPivot);
+
+    // Lightweight immediate obsidian silhouette fallback while GLB loads
+    const obsMat = new THREE.MeshStandardMaterial({ color: 0x101016, roughness: 0.72, metalness: 0.22 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x5c0e18, roughness: 0.55, metalness: 0.35 });
+    const fbTorso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.36, 1.32, 10), obsMat);
+    fbTorso.position.y = 0.96;
+    const fbHead = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), trimMat);
+    fbHead.position.y = 1.82;
+    this.fallbackMesh.add(fbTorso, fbHead);
+    this.bodyPivot.add(this.fallbackMesh);
+
+    this.leftHandAnchor.position.set(0.38, 1.32, 0.36);
+    this.bodyPivot.add(this.leftHandAnchor);
+
+    this.buildSithRobesAndHood();
+    this.buildDoubleCrimsonSaber();
+    this.saberGroup.position.set(-0.42, 1.18, 0.38);
+    this.bodyPivot.add(this.saberGroup);
+
+    void this.initAsync(isMobile);
+  }
+
+  private buildSithRobesAndHood(): void {
+    const robeMat = new THREE.MeshStandardMaterial({
+      color: 0x0d0c12,
+      roughness: 0.82,
+      metalness: 0.14,
+      side: THREE.DoubleSide,
+    });
+    const crimsonTrim = new THREE.MeshStandardMaterial({
+      color: 0x6e0e1c,
+      roughness: 0.52,
+      metalness: 0.32,
+      side: THREE.DoubleSide,
+    });
+
+    // Flowing obsidian Sith robe mantle & flared cloak panels
+    const outerCape = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.72, 1.54, 14, 1, true, Math.PI * 0.28, Math.PI * 1.44),
+      robeMat,
+    );
+    outerCape.position.set(0, 0.94, -0.06);
+
+    const innerLin = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.27, 0.69, 1.50, 12, 1, true, Math.PI * 0.32, Math.PI * 1.36),
+      crimsonTrim,
+    );
+    innerLin.position.set(0, 0.94, -0.055);
+
+    const shoulderMantle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.46, 0.34, 12, 1, true),
+      robeMat,
+    );
+    shoulderMantle.position.set(0, 1.56, -0.02);
+
+    const collar = new THREE.Mesh(
+      new THREE.TorusGeometry(0.24, 0.052, 6, 18).rotateX(Math.PI * 0.5),
+      crimsonTrim,
+    );
+    collar.position.set(0, 1.68, -0.01);
+
+    this.capeGroup.add(outerCape, innerLin, shoulderMantle, collar);
+    this.bodyPivot.add(this.capeGroup);
+
+    // Dark Sith cowl/hood hinged behind the neck so revealHood(true) throws it cleanly back!
+    this.hoodPivot.position.set(0, 1.72, -0.08);
+    const cowlDome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.28, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.62),
+      robeMat,
+    );
+    cowlDome.position.set(0, 0.16, 0.09);
+    cowlDome.scale.set(0.95, 1.12, 1.25);
+
+    const cowlBrim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.26, 0.036, 6, 18, Math.PI * 1.25),
+      crimsonTrim,
+    );
+    cowlBrim.position.set(0, 0.12, 0.24);
+    cowlBrim.rotation.z = -Math.PI * 0.125;
+
+    this.hoodPivot.add(cowlDome, cowlBrim);
+    this.bodyPivot.add(this.hoodPivot);
+  }
+
+  private buildDoubleCrimsonSaber(): void {
+    const hiltMat = new THREE.MeshStandardMaterial({ color: 0x1a1c22, roughness: 0.28, metalness: 0.88 });
+    const accentMat = new THREE.MeshStandardMaterial({ color: 0x8a1622, roughness: 0.34, metalness: 0.72 });
+
+    const staff = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.023, 0.56, 10), hiltMat);
+    const ringTop = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.008, 6, 12).rotateX(Math.PI * 0.5), accentMat);
+    ringTop.position.y = 0.24;
+    const ringBot = ringTop.clone();
+    ringBot.position.y = -0.24;
+    const gripBand = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.027, 0.12, 10), accentMat);
+    this.saberGroup.add(staff, ringTop, ringBot, gripBand);
+
+    const bladeTop = buildCrimsonBlade(1.08);
+    bladeTop.position.y = 0.22;
+    const bladeBot = buildCrimsonBlade(1.08);
+    bladeBot.rotation.z = Math.PI;
+    bladeBot.position.y = -0.22;
+    this.saberBlades.add(bladeTop, bladeBot);
+    this.saberBlades.scale.set(1, 0.001, 1);
+    this.saberBlades.visible = false;
+    this.saberGroup.add(this.saberBlades);
+  }
+
+  private async initAsync(isMobile: boolean): Promise<void> {
+    const src = await loadDarthJarJarSource(isMobile);
+    if (!src) return;
+
+    const cloned = SkeletonUtils.clone(src.scene);
+    cloned.scale.setScalar(src.scale);
+    cloned.rotation.y = src.yawFix;
+    cloned.position.copy(src.offset);
+    protectCustomShaderObject(cloned);
+    this.model = cloned;
+    this.bodyPivot.add(cloned);
+    this.fallbackMesh.visible = false;
+
+    const byBase = new Map<string, THREE.Bone>();
+    cloned.traverse((o) => {
+      if (!(o as THREE.Bone).isBone) return;
+      const base = cleanMixamoName(o.name);
+      if (!byBase.has(base)) byBase.set(base, o as THREE.Bone);
+    });
+
+    this.hips = byBase.get('Hips') ?? null;
+    this.spine = byBase.get('Spine') ?? null;
+    this.spine1 = byBase.get('Spine1') ?? null;
+    this.spine2 = byBase.get('Spine2') ?? null;
+    this.neck = byBase.get('Neck') ?? null;
+    this.head = byBase.get('Head') ?? null;
+    this.lShoulder = byBase.get('LeftShoulder') ?? null;
+    this.lArm = byBase.get('LeftArm') ?? null;
+    this.lForeArm = byBase.get('LeftForeArm') ?? null;
+    this.lHand = byBase.get('LeftHand') ?? null;
+    this.rShoulder = byBase.get('RightShoulder') ?? null;
+    this.rArm = byBase.get('RightArm') ?? null;
+    this.rForeArm = byBase.get('RightForeArm') ?? null;
+    this.rHand = byBase.get('RightHand') ?? null;
+    this.lUpLeg = byBase.get('LeftUpLeg') ?? null;
+    this.lLeg = byBase.get('LeftLeg') ?? null;
+    this.rUpLeg = byBase.get('RightUpLeg') ?? null;
+    this.rLeg = byBase.get('RightLeg') ?? null;
+
+    for (const b of [
+      this.hips,
+      this.spine,
+      this.spine1,
+      this.spine2,
+      this.neck,
+      this.head,
+      this.lShoulder,
+      this.lArm,
+      this.lForeArm,
+      this.lHand,
+      this.rShoulder,
+      this.rArm,
+      this.rForeArm,
+      this.rHand,
+      this.lUpLeg,
+      this.lLeg,
+      this.rUpLeg,
+      this.rLeg,
+    ]) {
+      if (b) this.restQuats.set(b, b.quaternion.clone());
+    }
+
+    cloned.updateMatrixWorld(true);
+
+    // Mount glowing sulfur-yellow Sith eyes on mixamorig:Head_29 aligned to Gungan eyestalks (zero dynamic lights!)
+    if (this.head) {
+      const ws = new THREE.Vector3(1, 1, 1);
+      this.head.getWorldScale(ws);
+      const invS = 1 / Math.max(1e-4, Math.abs(ws.y));
+
+      const eyeHolder = new THREE.Group();
+      eyeHolder.name = 'DarthJarJarSithEyes';
+      eyeHolder.scale.setScalar(invS);
+
+      const coreMat = new THREE.MeshBasicMaterial({ color: 0xffe624 });
+      const rimMat = new THREE.MeshBasicMaterial({
+        color: 0xff5410,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const eyeCoreGeo = new THREE.SphereGeometry(0.022, 10, 8);
+      const eyeRimGeo = new THREE.SphereGeometry(0.032, 10, 8);
+
+      for (const sx of [-0.048, 0.048]) {
+        const core = new THREE.Mesh(eyeCoreGeo, coreMat);
+        core.position.set(sx, 0.165, 0.088);
+        const rim = new THREE.Mesh(eyeRimGeo, rimMat);
+        rim.position.set(sx, 0.165, 0.088);
+        eyeHolder.add(core, rim);
+      }
+      this.head.add(eyeHolder);
+    }
+
+    // Mount blazing double-bladed crimson Sith lightsaber into mixamorig:RightHand_34
+    if (this.rHand) {
+      const ws = new THREE.Vector3(1, 1, 1);
+      this.rHand.getWorldScale(ws);
+      const invS = 1 / Math.max(1e-4, Math.abs(ws.y));
+      this.bodyPivot.remove(this.saberGroup);
+      this.saberGroup.scale.setScalar(invS);
+      this.saberGroup.position.set(0, 0.05 * invS, 0.03 * invS);
+      this.saberGroup.rotation.set(Math.PI * 0.48, 0, Math.PI * 0.08);
+      this.rHand.add(this.saberGroup);
+    }
+
+    if (this.lHand) {
+      this.bodyPivot.remove(this.leftHandAnchor);
+      this.leftHandAnchor.position.set(0, 0, 0);
+      this.lHand.add(this.leftHandAnchor);
+    }
+
+    this.ready = true;
+  }
+
+  /** Smoothly slides/throws back the Sith cowl hood on the Act IV reveal cutscene while keeping floppy ears & face visible. */
+  revealHood(revealed: boolean): void {
+    this.hoodRevealTarget = revealed ? 1 : 0;
+  }
+
+  setSaberIgnited(on: boolean): void {
+    this.saberIgnited = on;
+  }
+
+  setKneeling(on: boolean): void {
+    this.kneeling = on;
+  }
+
+  getHandWorldPos(out: THREE.Vector3): THREE.Vector3 {
+    return this.leftHandAnchor.getWorldPosition(out);
+  }
+
+  private applyBoneEuler(bone: THREE.Bone | null, rx: number, ry: number, rz: number): void {
+    if (!bone) return;
+    const rest = this.restQuats.get(bone);
+    if (!rest) return;
+    _eul.set(rx, ry, rz);
+    _qTmp.setFromEuler(_eul);
+    bone.quaternion.copy(rest).multiply(_qTmp);
+  }
+
+  syncPose(time: number, state: CharPoseState, dt = 0.016): void {
+    // Smooth hood throw-back interpolation
+    this.hoodReveal = lerp(this.hoodReveal, this.hoodRevealTarget, clamp(dt * 4.2, 0, 1));
+    this.hoodPivot.rotation.x = -this.hoodReveal * 1.48;
+    this.hoodPivot.position.set(0, lerp(1.72, 1.56, this.hoodReveal), lerp(-0.08, -0.24, this.hoodReveal));
+    this.hoodPivot.scale.setScalar(lerp(1.0, 0.78, this.hoodReveal));
+
+    // Smooth double-blade crimson ignition extension
+    const wantExt = this.saberIgnited && state !== 'dead' && !this.kneeling ? 1 : 0;
+    this.bladeExt = lerp(this.bladeExt, wantExt, clamp(dt * 11, 0, 1));
+    this.saberBlades.visible = this.bladeExt > 0.02;
+    this.saberBlades.scale.set(1, Math.max(0.01, this.bladeExt), 1);
+
+    // Subtle swirling cloak hem sway
+    this.capeGroup.rotation.z = Math.sin(time * 3.4) * (state === 'walk' || state === 'leap' ? 0.09 : 0.03);
+    this.capeGroup.rotation.x = state === 'leap' ? 0.28 : state === 'walk' ? 0.14 : 0.04;
+
+    if (state === 'dead') {
+      this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, -Math.PI * 0.46, clamp(dt * 6, 0, 1));
+      this.bodyPivot.position.y = lerp(this.bodyPivot.position.y, 0.18, clamp(dt * 6, 0, 1));
+      return;
+    }
+
+    if (this.kneeling) {
+      this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, 0.24, clamp(dt * 6, 0, 1));
+      this.bodyPivot.position.y = lerp(this.bodyPivot.position.y, -0.44, clamp(dt * 6, 0, 1));
+      this.bodyPivot.rotation.z = lerp(this.bodyPivot.rotation.z, 0, clamp(dt * 6, 0, 1));
+      if (this.ready) {
+        this.applyBoneEuler(this.spine, 0.22, 0, 0);
+        this.applyBoneEuler(this.spine2, 0.28, 0, 0);
+        this.applyBoneEuler(this.head, 0.35, Math.sin(time * 1.4) * 0.12, 0);
+        this.applyBoneEuler(this.rArm, 0.35, 0, -0.35);
+        this.applyBoneEuler(this.lArm, 0.35, 0, 0.35);
+        this.applyBoneEuler(this.lUpLeg, -1.1, 0, 0);
+        this.applyBoneEuler(this.lLeg, 1.55, 0, 0);
+        this.applyBoneEuler(this.rUpLeg, -0.45, 0, 0);
+        this.applyBoneEuler(this.rLeg, 1.35, 0, 0);
+      }
+      return;
+    }
+
+    // Agile drunken-master Sith body sway
+    const drunkSway = Math.sin(time * 3.1) * 0.075 + Math.cos(time * 5.7) * 0.035;
+    this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, state === 'leap' ? 0.35 : 0, clamp(dt * 8, 0, 1));
+    this.bodyPivot.rotation.z = lerp(
+      this.bodyPivot.rotation.z,
+      state === 'walk' ? drunkSway * 1.4 : state === 'idle' ? drunkSway * 0.7 : 0,
+      clamp(dt * 8, 0, 1),
+    );
+    this.bodyPivot.position.y = lerp(
+      this.bodyPivot.position.y,
+      state === 'walk' ? Math.abs(Math.sin(time * 9.5)) * 0.11 : Math.sin(time * 2.8) * 0.025,
+      clamp(dt * 10, 0, 1),
+    );
+
+    if (!this.ready || !this.model) {
+      this.saberGroup.rotation.x = state.startsWith('attack') ? Math.sin(time * 15) * 1.3 : 0.45;
+      return;
+    }
+
+    const breathe = Math.sin(time * 2.8) * 0.04;
+    const walkCyc = state === 'walk' ? Math.sin(time * 9.5) : 0;
+
+    this.applyBoneEuler(this.spine, breathe * 0.6, drunkSway * 0.8, drunkSway * 0.5);
+    this.applyBoneEuler(this.spine1, breathe, state === 'walk' ? walkCyc * 0.12 : 0, 0);
+    this.applyBoneEuler(this.spine2, 0.06, -drunkSway * 0.5, 0);
+    this.applyBoneEuler(this.neck, 0, 0, 0);
+    this.applyBoneEuler(this.head, -0.05 + Math.sin(time * 2.2) * 0.05, Math.sin(time * 1.7) * 0.14, drunkSway * 0.6);
+
+    // Legs
+    if (state === 'leap') {
+      this.applyBoneEuler(this.lUpLeg, -0.85, 0, 0.18);
+      this.applyBoneEuler(this.lLeg, 1.15, 0, 0);
+      this.applyBoneEuler(this.rUpLeg, -0.55, 0, -0.18);
+      this.applyBoneEuler(this.rLeg, 0.95, 0, 0);
+    } else {
+      this.applyBoneEuler(this.lUpLeg, walkCyc * 0.52, 0, 0);
+      this.applyBoneEuler(this.lLeg, Math.max(0, -walkCyc) * 0.55, 0, 0);
+      this.applyBoneEuler(this.rUpLeg, -walkCyc * 0.52, 0, 0);
+      this.applyBoneEuler(this.rLeg, Math.max(0, walkCyc) * 0.55, 0, 0);
+    }
+
+    // Arms & Double-Bladed Sith Staff choreography
+    if (state === 'attack_top') {
+      const sw = Math.sin(time * 14);
+      this.applyBoneEuler(this.spine2, 0.24 + sw * 0.2, 0.15, 0);
+      this.applyBoneEuler(this.rArm, -1.55 + sw * 0.95, 0.22, -0.35);
+      this.applyBoneEuler(this.rForeArm, -0.42, 0, 0);
+      this.applyBoneEuler(this.rHand, sw * 0.75, 0, 0);
+      this.applyBoneEuler(this.lArm, -0.75, -0.3, 0.45);
+      this.applyBoneEuler(this.lForeArm, -0.55, 0, 0);
+    } else if (state === 'attack_left') {
+      const sw = Math.sin(time * 14);
+      this.applyBoneEuler(this.spine2, 0.12, 0.58 * sw, 0.12);
+      this.applyBoneEuler(this.rArm, -0.68, 0.98 * sw, -0.55);
+      this.applyBoneEuler(this.rForeArm, -0.48, 0.35 * sw, 0);
+      this.applyBoneEuler(this.rHand, 0, sw * 0.95, 0);
+      this.applyBoneEuler(this.lArm, -0.45, -0.55, 0.38);
+      this.applyBoneEuler(this.lForeArm, -0.42, 0, 0);
+    } else if (state === 'attack_right') {
+      const sw = Math.sin(time * 14);
+      this.applyBoneEuler(this.spine2, 0.12, -0.58 * sw, -0.12);
+      this.applyBoneEuler(this.rArm, -0.78, -0.98 * sw, 0.45);
+      this.applyBoneEuler(this.rForeArm, -0.38, -0.35 * sw, 0);
+      this.applyBoneEuler(this.rHand, 0, -sw * 0.95, 0);
+      this.applyBoneEuler(this.lArm, -0.42, 0.48, 0.28);
+      this.applyBoneEuler(this.lForeArm, -0.45, 0, 0);
+    } else if (state === 'lightning' || state === 'shoot') {
+      const trem = Math.sin(time * 26) * 0.08;
+      this.applyBoneEuler(this.spine2, -0.14, 0.25, 0);
+      this.applyBoneEuler(this.lArm, -1.25 + trem, -0.15, 0.15);
+      this.applyBoneEuler(this.lForeArm, -0.18, 0, 0);
+      this.applyBoneEuler(this.rArm, -0.55, 0.35, -0.45);
+      this.applyBoneEuler(this.rForeArm, -0.65, 0, 0);
+    } else if (state === 'leap') {
+      this.applyBoneEuler(this.spine2, 0.32, 0, 0);
+      this.applyBoneEuler(this.rArm, -1.75, 0.2, -0.3);
+      this.applyBoneEuler(this.rForeArm, -0.35, 0, 0);
+      this.applyBoneEuler(this.lArm, -1.15, -0.35, 0.55);
+      this.applyBoneEuler(this.lForeArm, -0.4, 0, 0);
+    } else if (state === 'parry') {
+      this.applyBoneEuler(this.spine2, -0.08, 0.36, 0);
+      this.applyBoneEuler(this.rArm, -1.02, 0.52, -0.35);
+      this.applyBoneEuler(this.rForeArm, -0.72, 0, 0);
+      this.applyBoneEuler(this.lArm, -0.72, -0.38, 0.32);
+      this.applyBoneEuler(this.lForeArm, -0.52, 0, 0);
+    } else if (state === 'hit') {
+      this.applyBoneEuler(this.spine2, -0.36, 0.28, -0.18);
+      this.applyBoneEuler(this.rArm, -0.25, -0.55, 0.58);
+      this.applyBoneEuler(this.lArm, -0.22, 0.55, -0.52);
+    } else {
+      // Drunken-master Sith combat stance
+      this.applyBoneEuler(this.rArm, -0.52 + drunkSway * 1.1, 0.32 + Math.sin(time * 2.1) * 0.16, -0.28);
+      this.applyBoneEuler(this.rForeArm, -0.58, 0, 0);
+      this.applyBoneEuler(this.rHand, Math.sin(time * 3.8) * 0.24, 0, 0);
+      this.applyBoneEuler(this.lArm, -0.34 - walkCyc * 0.28, -0.24, 0.36 + drunkSway);
+      this.applyBoneEuler(this.lForeArm, -0.48, 0, 0);
+    }
+  }
+}
+
+/**
+ * Episode II: Attack of the Clones Phase I Clone Trooper (`assets/campaign/clone_p1_aotc.glb`)
+ * Normalized upright to 1.83m with subtle breathing/patrol/salute sway & procedural DC-15A rifle prop.
+ */
+export class CloneP1AotcSkin {
+  readonly group = new THREE.Group();
+  private bodyPivot = new THREE.Group();
+  private rifleGroup = new THREE.Group();
+  private muzzleAnchor = new THREE.Object3D();
+  private fallback = new THREE.Group();
+  private phaseOffset: number;
+
+  constructor(isMobile = false, phaseOffset = 0) {
+    this.phaseOffset = phaseOffset;
+    this.group.add(this.bodyPivot);
+
+    // Lightweight immediate Phase I armor silhouette fallback while GLB loads
+    const white = new THREE.MeshStandardMaterial({ color: 0xeaf0f6, roughness: 0.32, metalness: 0.24 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x1a1e24, roughness: 0.65, metalness: 0.22 });
+    const visor = new THREE.MeshStandardMaterial({ color: 0x0b0e14, roughness: 0.16, metalness: 0.88 });
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.64, 0.26), white);
+    torso.position.y = 1.24;
+    const helm = new THREE.Mesh(new THREE.SphereGeometry(0.145, 10, 8), white);
+    helm.position.y = 1.70;
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.08, 0.22), white);
+    fin.position.set(0, 1.82, -0.02);
+    const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.05, 0.08), visor);
+    vBar.position.set(0, 1.69, 0.11);
+    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.88, 0.22), dark);
+    legs.position.y = 0.44;
+    this.fallback.add(torso, helm, fin, vBar, legs);
+    this.bodyPivot.add(this.fallback);
+
+    // Procedural DC-15A Clone Blaster Rifle held at ready across chest
+    const gunmetal = new THREE.MeshStandardMaterial({ color: 0x1e222a, roughness: 0.38, metalness: 0.82 });
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.09, 0.46), gunmetal);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.72, 8).rotateX(Math.PI * 0.5), gunmetal);
+    barrel.position.set(0, 0.015, 0.48);
+    const shroud = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.055, 0.34), gunmetal);
+    shroud.position.set(0, 0.01, 0.36);
+    this.muzzleAnchor.position.set(0, 0.015, 0.86);
+    this.rifleGroup.add(stock, barrel, shroud, this.muzzleAnchor);
+    this.rifleGroup.position.set(-0.22, 1.18, 0.28);
+    this.rifleGroup.rotation.set(0.12, 0.26, -0.08);
+    this.bodyPivot.add(this.rifleGroup);
+
+    void loadCloneP1AotcSource(isMobile).then((src) => {
+      if (!src) return;
+      const m = src.scene.clone(true);
+      m.scale.setScalar(src.scale);
+      m.position.copy(src.offset);
+      protectCustomShaderObject(m);
+      this.bodyPivot.add(m);
+      this.fallback.visible = false;
+    });
+  }
+
+  getMuzzleWorldPos(out: THREE.Vector3): THREE.Vector3 {
+    return this.muzzleAnchor.getWorldPosition(out);
+  }
+
+  syncPose(time: number, state: CharPoseState, dt = 0.016): void {
+    const t = time + this.phaseOffset;
+    if (state === 'dead') {
+      this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, -Math.PI * 0.47, clamp(dt * 7, 0, 1));
+      this.bodyPivot.position.y = lerp(this.bodyPivot.position.y, 0.14, clamp(dt * 7, 0, 1));
+      return;
+    }
+    const breathe = Math.sin(t * 2.1) * 0.014;
+    this.bodyPivot.position.y = state === 'walk' ? Math.abs(Math.sin(t * 8.4)) * 0.08 : breathe;
+    this.bodyPivot.rotation.z = state === 'walk' ? Math.sin(t * 4.2) * 0.05 : Math.sin(t * 0.85) * 0.018;
+    const targetPitch = state === 'shoot' ? -0.05 : state === 'hit' ? -0.22 : 0;
+    this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, targetPitch, clamp(dt * 10, 0, 1));
+    // Subtle rifle ready sway / alert salute
+    this.rifleGroup.rotation.x = state === 'shoot' ? -0.04 : 0.12 + Math.sin(t * 1.9) * 0.03;
+    this.rifleGroup.rotation.y = 0.26 + Math.sin(t * 0.7) * 0.08;
+  }
+}

@@ -14,6 +14,7 @@ export type GalaxyFocusId =
   | 'order66'
   | 'escape_campaign'
   | 'tython'
+  | 'monolith'
   | 'meridian'
   | 'nonnah'
   | 'sullust'
@@ -56,13 +57,24 @@ const NODES: Record<string, SectorNode> = {
   tython: {
     id: 'tython',
     label: 'TYTHON',
-    sub: 'WORLD OF THE WHILLS / ACT III',
+    sub: 'WORLD OF THE WHILLS / ACTS III - IV',
     x: 0.44,
     y: 0.42,
     r: 0.15,
     armAngle: -0.22,
     color: '#80ecff',
     planetAsset: 'assets/cards/campaign_tython.jpg',
+  },
+  monolith: {
+    id: 'monolith',
+    label: 'TYTHON MONOLITH',
+    sub: 'ACT IV FINALE / SHADOW MASTER',
+    x: 0.44,
+    y: 0.38,
+    r: 0.16,
+    armAngle: -0.18,
+    color: '#ff4868',
+    planetAsset: 'assets/cards/campaign_monolith.jpg',
   },
   death_star: {
     id: 'death_star',

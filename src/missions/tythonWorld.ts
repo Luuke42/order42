@@ -8,9 +8,12 @@ import { buildFotgFighterMesh, cloneFotgModel, protectCustomShaderMaterial } fro
 import { buildRogueLiteFighterMesh } from '../entities/shipMeshes';
 import {
   CharPoseState,
+  CloneP1AotcSkin,
+  DarthJarJarSkin,
   DroidEnemySkin,
   InquisitorSkin,
   preloadAct3CharSources,
+  preloadAct4CharSources,
   ScoutTrooperSkin,
   ThrawnSkin,
   TythonBirdFlock,
@@ -25,6 +28,7 @@ import { GlowingBolt } from '../fx/lightning';
 import { openDialogue, isDialogueOpen, type DialogueTree } from '../ui/dialogue';
 import { Ship, type LockableTarget, type ShipVariant } from '../vehicles/ship';
 import { Podracer } from '../vehicles/hover';
+import type { ForceProp } from '../world/builders';
 import type { OBB } from '../world/physics';
 
 export const TYTHON_WATER_Y = 0;
@@ -37,6 +41,7 @@ export const TYTHON_FIRST_TEMPLE_POS = new THREE.Vector3(-340, 38, 160);
 export const TYTHON_SITH_TEMPLE_POS = new THREE.Vector3(480, 32, -320);
 export const TYTHON_WHILLS_TEMPLE_POS = new THREE.Vector3(-460, 58, -480);
 export const TYTHON_MONOLITH_POS = new THREE.Vector3(0, 148, -820);
+export const TYTHON_MONOLITH_APPROACH_POS = new THREE.Vector3(0, 148, -765);
 export const TYTHON_ATAT_CLIFF_POS = new THREE.Vector3(-660, 22, 160);
 export const TYTHON_PODRACE_START = new THREE.Vector3(120, 18, 330);
 
@@ -96,6 +101,8 @@ export interface TythonProgressState {
   atatDefeated: boolean;
   droidArmEquipped: boolean;
   samuraiOutfitEquipped: boolean;
+  act4Completed?: boolean;
+  act4Ending?: 'light' | 'dark' | 'passive' | null;
 }
 
 export function defaultTythonProgress(): TythonProgressState {
@@ -108,6 +115,8 @@ export function defaultTythonProgress(): TythonProgressState {
     atatDefeated: false,
     droidArmEquipped: false,
     samuraiOutfitEquipped: false,
+    act4Completed: false,
+    act4Ending: null,
   };
 }
 
@@ -160,7 +169,8 @@ export function tythonHeight(x: number, z: number): number {
   blendPlateau(TYTHON_FIRST_TEMPLE_POS.x, TYTHON_FIRST_TEMPLE_POS.z, 38, 86, TYTHON_FIRST_TEMPLE_POS.y);
   blendPlateau(TYTHON_SITH_TEMPLE_POS.x, TYTHON_SITH_TEMPLE_POS.z, 42, 92, TYTHON_SITH_TEMPLE_POS.y);
   blendPlateau(TYTHON_WHILLS_TEMPLE_POS.x, TYTHON_WHILLS_TEMPLE_POS.z, 40, 92, TYTHON_WHILLS_TEMPLE_POS.y);
-  blendPlateau(TYTHON_MONOLITH_POS.x, TYTHON_MONOLITH_POS.z, 26, 68, TYTHON_MONOLITH_POS.y);
+  blendPlateau(TYTHON_MONOLITH_POS.x, TYTHON_MONOLITH_POS.z, 36, 82, TYTHON_MONOLITH_POS.y);
+  blendPlateau(TYTHON_MONOLITH_APPROACH_POS.x, TYTHON_MONOLITH_APPROACH_POS.z, 16, 46, TYTHON_MONOLITH_APPROACH_POS.y);
   blendPlateau(TYTHON_ATAT_CLIFF_POS.x, TYTHON_ATAT_CLIFF_POS.z, 54, 108, TYTHON_ATAT_CLIFF_POS.y);
   blendPlateau(TYTHON_PODRACE_START.x, TYTHON_PODRACE_START.z, 24, 54, TYTHON_PODRACE_START.y);
 
@@ -180,11 +190,16 @@ const _q1 = new THREE.Quaternion();
 
 type TythonUnitRole = 'eleventh_sister' | 'twelfth_brother' | 'scout' | 'b1' | 'b2';
 
+interface TythonAgent extends GroundEnemy {
+  enabled: boolean;
+  readonly group: THREE.Group;
+}
+
 /**
  * GroundEnemy-compatible combatant for Tython (Chiss Inquisitors, Scout Troopers, B1 & B2 Battle Droids).
  * Integrates natively with Player's For-Honor Guard Widget, Lock-on, Parry/Deflect, Force Push, Force Grab, and Saber combos!
  */
-class TythonGroundUnit implements GroundEnemy {
+class TythonGroundUnit implements TythonAgent {
   readonly kind: 'droid' | 'duelist';
   alive = true;
   pos = new THREE.Vector3();
@@ -541,6 +556,614 @@ class TythonGroundUnit implements GroundEnemy {
   }
 }
 
+/**
+ * Darth Jar Jar - Shadow Master Final Boss (Act IV Monolith Duel).
+ * Implements `TythonAgent` / `GroundEnemy` natively for For-Honor 3-direction combat,
+ * timed Parry, Guard Break, Vaapad Form VII, Force Powers, and 3 distinct boss phases:
+ * - Phase 1 (100% -> 65% HP): Drunken-Master Sith Acrobatic Duel (feint switches + Force Leap slams)
+ * - Phase 2 (65% -> 30% HP): Crimson Force Barrier + sweeping Sith Force Lightning + Obsidian Shard shatter mechanic
+ * - Phase 3 (30% -> 0% HP): Shatterpoint Climax (unblockable heavy strikes + rapid triple combos)
+ */
+class DarthJarJarBossUnit implements TythonAgent {
+  readonly kind = 'duelist' as const;
+  alive = false;
+  enabled = false;
+  pos = new THREE.Vector3();
+  vel = new THREE.Vector3();
+  radius = 0.68;
+  yaw = 0;
+  guardDir: GuardDir = 'top';
+  attackTelegraph: EnemyAttackTelegraph | null = null;
+  crouching = false;
+
+  hp = 520;
+  readonly maxHp = 520;
+  bossPhase: 1 | 2 | 3 = 1;
+  barrierActive = false;
+  barrierHp = 100;
+  readonly group = new THREE.Group();
+  readonly home = new THREE.Vector3();
+  readonly skin: DarthJarJarSkin;
+
+  private barrierMesh: THREE.Mesh;
+  private barrierRing: THREE.Mesh;
+  private leapShockRing: THREE.Mesh;
+  private leapShockT = 0;
+
+  private staggerT = 0;
+  private hitFlashT = 0;
+  private actionCD = 1.1;
+  private strafeDir = 1;
+  private strafeTimer = 1.6;
+  private attackState: 'idle' | 'windup' | 'strike' | 'recover' | 'leap_up' | 'leap_slam' = 'idle';
+  private attackT = 0;
+  private attackDir: GuardDir = 'top';
+  private attackUnblockable = false;
+  private feintSwitched = false;
+  private comboRemaining = 0;
+  private strikeApplied = false;
+  private leapCD = 6.2;
+  private leapTarget = new THREE.Vector3();
+  private leapStart = new THREE.Vector3();
+  private lightningCD = 1.8;
+  private lightningSweepT = 0;
+  private phase2Triggered = false;
+  private phase3Triggered = false;
+  private barrierToastCD = 0;
+  private hpBarSpr: THREE.Sprite;
+  private hpBarCtx: CanvasRenderingContext2D;
+  private hpBarTex: THREE.CanvasTexture;
+  private lastHpKey = '';
+
+  onPhaseChanged?: (phase: 1 | 2 | 3, barrierOn: boolean) => void;
+  onBarrierShattered?: () => void;
+  onDefeated?: () => void;
+
+  constructor(private game: Game, homePos: THREE.Vector3, isMobile: boolean) {
+    this.home.copy(homePos);
+    this.pos.copy(homePos);
+    this.group.position.copy(this.pos);
+    this.group.visible = false;
+
+    this.skin = new DarthJarJarSkin(isMobile);
+    this.group.add(this.skin.group);
+
+    // Pulsing Crimson Sith Force Barrier dome (Phase 2) - ZERO dynamic lights!
+    this.barrierMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(2.35, 22, 16),
+      new THREE.MeshBasicMaterial({
+        color: 0xff1c34,
+        transparent: true,
+        opacity: 0.28,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.barrierMesh.position.y = 1.35;
+    this.barrierMesh.visible = false;
+    this.barrierRing = new THREE.Mesh(
+      new THREE.TorusGeometry(2.45, 0.08, 8, 32).rotateX(Math.PI * 0.5),
+      new THREE.MeshBasicMaterial({
+        color: 0xff647a,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.barrierRing.position.y = 1.15;
+    this.barrierRing.visible = false;
+    this.group.add(this.barrierMesh, this.barrierRing);
+
+    // Crimson Force Leap impact shockwave ring
+    this.leapShockRing = new THREE.Mesh(
+      new THREE.TorusGeometry(2.0, 0.14, 8, 28).rotateX(Math.PI * 0.5),
+      new THREE.MeshBasicMaterial({
+        color: 0xff2842,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.leapShockRing.position.y = 0.25;
+    this.leapShockRing.visible = false;
+    this.group.add(this.leapShockRing);
+
+    // Overhead Boss Health + Barrier Bar
+    const c = document.createElement('canvas');
+    c.width = 96;
+    c.height = 14;
+    this.hpBarCtx = c.getContext('2d')!;
+    this.hpBarTex = new THREE.CanvasTexture(c);
+    this.hpBarSpr = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: this.hpBarTex, depthTest: true, transparent: true, opacity: 0.94 }),
+    );
+    this.hpBarSpr.scale.set(1.65, 0.22, 1);
+    this.hpBarSpr.position.y = 2.65;
+    this.hpBarSpr.visible = false;
+    this.group.add(this.hpBarSpr);
+  }
+
+  private updateHpBar(): void {
+    const pct = Math.round(clamp(this.hp / this.maxHp, 0, 1) * 80);
+    const bp = this.barrierActive ? Math.round(clamp(this.barrierHp / 100, 0, 1) * 80) : 0;
+    const key = `${pct}:${bp}`;
+    if (key === this.lastHpKey) return;
+    this.lastHpKey = key;
+    const ctx = this.hpBarCtx;
+    ctx.clearRect(0, 0, 96, 14);
+    ctx.fillStyle = 'rgba(0,0,0,0.78)';
+    ctx.fillRect(0, 0, 96, 14);
+    ctx.fillStyle = '#e62238';
+    ctx.fillRect(2, 2, Math.round(92 * (pct / 80)), 7);
+    if (this.barrierActive) {
+      ctx.fillStyle = '#ff88a2';
+      ctx.fillRect(2, 10, Math.round(92 * (bp / 80)), 3);
+    }
+    this.hpBarTex.needsUpdate = true;
+  }
+
+  resetForCutscene(pos: THREE.Vector3, yaw: number): void {
+    this.alive = false;
+    this.enabled = false;
+    this.hp = this.maxHp;
+    this.bossPhase = 1;
+    this.barrierActive = false;
+    this.barrierHp = 100;
+    this.phase2Triggered = false;
+    this.phase3Triggered = false;
+    this.staggerT = 0;
+    this.hitFlashT = 0;
+    this.attackState = 'idle';
+    this.attackTelegraph = null;
+    this.barrierMesh.visible = false;
+    this.barrierRing.visible = false;
+    this.leapShockRing.visible = false;
+    this.hpBarSpr.visible = false;
+    this.pos.copy(pos);
+    this.yaw = yaw;
+    this.vel.set(0, 0, 0);
+    this.group.position.copy(this.pos);
+    this.group.rotation.y = this.yaw;
+    this.group.visible = true;
+    this.skin.setKneeling(false);
+    this.skin.revealHood(false);
+    this.skin.setSaberIgnited(false);
+    this.lastHpKey = '';
+  }
+
+  beginDuel(): void {
+    this.alive = true;
+    this.enabled = true;
+    this.hp = this.maxHp;
+    this.bossPhase = 1;
+    this.barrierActive = false;
+    this.barrierHp = 100;
+    this.phase2Triggered = false;
+    this.phase3Triggered = false;
+    this.staggerT = 0;
+    this.actionCD = 0.85;
+    this.leapCD = 5.5;
+    this.attackState = 'idle';
+    this.attackTelegraph = null;
+    this.skin.setKneeling(false);
+    this.skin.revealHood(true);
+    this.skin.setSaberIgnited(true);
+    this.group.visible = true;
+    this.hpBarSpr.visible = true;
+    this.updateHpBar();
+  }
+
+  hide(): void {
+    this.alive = false;
+    this.enabled = false;
+    this.attackTelegraph = null;
+    this.barrierActive = false;
+    this.barrierMesh.visible = false;
+    this.barrierRing.visible = false;
+    this.hpBarSpr.visible = false;
+    this.group.visible = false;
+  }
+
+  capsule(a: THREE.Vector3, b: THREE.Vector3): void {
+    a.copy(this.pos).y += 0.25;
+    b.copy(this.pos).y += 2.0;
+  }
+
+  tryBlock(from: THREE.Vector3, blockBreak: number, attackDir?: GuardDir, unblockable?: boolean): boolean {
+    if (!this.alive || !this.enabled) return false;
+    if (this.barrierActive) {
+      this.game.audio.clash(this.pos);
+      this.game.fx.burst(this.pos.clone().add(new THREE.Vector3(0, 1.35, 0)), 0xff2842, 22, 9, { life: 0.34 });
+      if (this.barrierToastCD <= 0) {
+        this.barrierToastCD = 2.6;
+        this.game.hud.toast('CRIMSON BARRIER! Force PUSH / GRAB the Obsidian Shards or deflect Sith Bolts!', '#ff7a8a');
+      }
+      return true;
+    }
+    if (this.staggerT > 0 || unblockable) return false;
+    _v1.copy(from).sub(this.pos).setY(0).normalize();
+    const fwdX = Math.sin(this.yaw);
+    const fwdZ = Math.cos(this.yaw);
+    if (_v1.x * fwdX + _v1.z * fwdZ < 0.05) return false;
+    const matched = !attackDir || attackDir === this.guardDir;
+    const blockChance = this.bossPhase === 3 ? 0.55 : 0.65;
+    if (matched && Math.random() < blockChance - blockBreak * 0.4) {
+      this.game.audio.clash(this.pos);
+      this.game.fx.burst(this.pos.clone().add(new THREE.Vector3(0, 1.4, 0)), 0xff6278, 18, 7, { life: 0.28 });
+      return true;
+    }
+    return false;
+  }
+
+  guardShove(_from: THREE.Vector3): void {
+    if (this.barrierActive) return;
+    this.stagger(1.05);
+  }
+
+  stagger(dur = 0.95): void {
+    this.staggerT = Math.max(this.staggerT, dur);
+    this.attackState = 'idle';
+    this.attackTelegraph = null;
+    this.comboRemaining = 0;
+  }
+
+  knockback(v: THREE.Vector3): void {
+    if (this.barrierActive) return;
+    this.vel.addScaledVector(v, 0.35);
+  }
+
+  /** Called when a Force-hurled Obsidian Shard or deflected Sith bolt strikes Darth Jar Jar's Phase 2 Barrier! */
+  hitBarrier(dmgPct: number, impactPos: THREE.Vector3): void {
+    if (!this.alive || !this.barrierActive) return;
+    this.barrierHp = Math.max(0, this.barrierHp - dmgPct);
+    this.game.fx.burst(impactPos, 0xff546a, 42, 13, { life: 0.52 });
+    this.game.fx.burst(impactPos, 0x90f0ff, 24, 10, { life: 0.42 });
+    this.game.audio.spaceExplosion(0.75, impactPos);
+    this.game.cam.shake(0.42);
+    this.updateHpBar();
+
+    if (this.barrierHp <= 0) {
+      this.barrierActive = false;
+      this.barrierMesh.visible = false;
+      this.barrierRing.visible = false;
+      this.stagger(3.4);
+      this.hp = Math.max(this.maxHp * 0.26, this.hp - 72);
+      this.updateHpBar();
+      this.game.fx.burst(this.pos.clone().add(new THREE.Vector3(0, 1.4, 0)), 0xff2842, 75, 16, { life: 0.8 });
+      this.game.hud.flare('#ff687c', 0.85, 0.5, 0.5, 0.42);
+      this.game.cam.shake(0.68);
+      this.game.audio.spaceExplosion(1.25, this.pos);
+      this.game.hud.toast('SITH BARRIER SHATTERED! DARTH JAR JAR IS STAGGERED - STRIKE NOW!', '#ffe078');
+      this.onBarrierShattered?.();
+      this.checkPhaseTransitions();
+    } else {
+      this.game.hud.toast(`Sith Barrier Integrity: ${Math.round(this.barrierHp)}%`, '#ff8090');
+    }
+  }
+
+  damage(n: number, from?: THREE.Vector3): void {
+    if (!this.alive || !this.enabled) return;
+    if (this.barrierActive) {
+      if (this.barrierToastCD <= 0) {
+        this.barrierToastCD = 2.6;
+        this.game.hud.toast('Barrier repels strikes! Hurl the 3 Obsidian Shards with Force PUSH / GRAB!', '#ff7a8a');
+      }
+      return;
+    }
+    const mult = this.staggerT > 0.2 ? 1.35 : 1.0;
+    this.hp = Math.max(0, this.hp - n * mult);
+    this.hitFlashT = 0.22;
+    this.hpBarSpr.visible = true;
+    this.updateHpBar();
+    if (from) {
+      _v1.copy(this.pos).sub(from).setY(0);
+      if (_v1.lengthSq() > 0.01) {
+        _v1.normalize();
+        this.vel.addScaledVector(_v1, 1.8);
+      }
+    }
+    if (this.hp <= 0) {
+      this.hp = 0;
+      this.alive = false;
+      this.enabled = false;
+      this.barrierActive = false;
+      this.barrierMesh.visible = false;
+      this.barrierRing.visible = false;
+      this.attackTelegraph = null;
+      this.hpBarSpr.visible = false;
+      this.skin.setSaberIgnited(false);
+      this.skin.setKneeling(true);
+      this.game.fx.burst(this.pos.clone().add(new THREE.Vector3(0, 1.3, 0)), 0xff4058, 55, 12, { life: 0.72 });
+      this.game.audio.saberOff(this.pos);
+      this.onDefeated?.();
+      return;
+    }
+    this.checkPhaseTransitions();
+  }
+
+  private checkPhaseTransitions(): void {
+    const pct = this.hp / this.maxHp;
+    if (!this.phase2Triggered && pct <= 0.65) {
+      this.phase2Triggered = true;
+      this.bossPhase = 2;
+      this.barrierActive = true;
+      this.barrierHp = 100;
+      this.barrierMesh.visible = true;
+      this.barrierRing.visible = true;
+      this.attackState = 'idle';
+      this.attackTelegraph = null;
+      this.staggerT = 0;
+      this.lightningCD = 1.4;
+      this.lightningSweepT = 0;
+      this.game.fx.burst(this.pos.clone().add(new THREE.Vector3(0, 1.4, 0)), 0xff1e34, 65, 15, { life: 0.75 });
+      this.game.audio.forceLightningArc();
+      this.game.cam.shake(0.5);
+      this.game.hud.toast('PHASE 2: OBSIDIAN BARRIER! Force PUSH / GRAB the 3 Shards or slash Sith Bolts!', '#ff687c');
+      this.onPhaseChanged?.(2, true);
+    } else if (!this.phase3Triggered && pct <= 0.30) {
+      this.phase3Triggered = true;
+      this.bossPhase = 3;
+      this.barrierActive = false;
+      this.barrierMesh.visible = false;
+      this.barrierRing.visible = false;
+      this.attackState = 'idle';
+      this.attackTelegraph = null;
+      this.staggerT = 0;
+      this.actionCD = 0.6;
+      this.game.fx.burst(this.pos.clone().add(new THREE.Vector3(0, 1.4, 0)), 0xff3818, 70, 16, { life: 0.75 });
+      this.game.hud.flare('#ff5428', 0.75, 0.5, 0.5, 0.42);
+      this.game.cam.shake(0.58);
+      this.game.hud.toast('PHASE 3: SHATTERPOINT CLIMAX! Dodge or Timed-Parry Unblockable Strikes!', '#ff9a42');
+      this.onPhaseChanged?.(3, false);
+    }
+  }
+
+  isAttacking(): boolean {
+    return this.attackState === 'windup' || this.attackState === 'strike' || this.attackState === 'leap_slam';
+  }
+
+  update(dt: number): void {
+    const t = this.game.time;
+    if (this.barrierToastCD > 0) this.barrierToastCD = Math.max(0, this.barrierToastCD - dt);
+
+    // Leap shockwave fade
+    if (this.leapShockT > 0) {
+      this.leapShockT = Math.max(0, this.leapShockT - dt * 2.1);
+      this.leapShockRing.visible = this.leapShockT > 0.01;
+      const u = 1 - this.leapShockT;
+      this.leapShockRing.scale.setScalar(1 + u * 3.6);
+      (this.leapShockRing.material as THREE.MeshBasicMaterial).opacity = this.leapShockT * 0.85;
+    }
+
+    if (!this.enabled || !this.alive) {
+      if (this.group.visible) {
+        this.skin.syncPose(t, 'idle', dt);
+      }
+      return;
+    }
+
+    // Clamp inside r=30m Monolith arena ring
+    const floorY = TYTHON_MONOLITH_POS.y + 0.7;
+    if (this.attackState !== 'leap_up') {
+      this.vel.y -= 24 * dt;
+      this.pos.addScaledVector(this.vel, dt);
+      if (this.pos.y <= floorY) {
+        this.pos.y = floorY;
+        this.vel.y = 0;
+        const damp = Math.exp(-8 * dt);
+        this.vel.x *= damp;
+        this.vel.z *= damp;
+      }
+      const adx = this.pos.x - TYTHON_MONOLITH_POS.x;
+      const adz = this.pos.z - TYTHON_MONOLITH_POS.z;
+      const aDist = Math.hypot(adx, adz);
+      if (aDist > 29) {
+        this.pos.x = TYTHON_MONOLITH_POS.x + (adx / aDist) * 29;
+        this.pos.z = TYTHON_MONOLITH_POS.z + (adz / aDist) * 29;
+      }
+    }
+
+    if (this.staggerT > 0) this.staggerT = Math.max(0, this.staggerT - dt);
+    if (this.hitFlashT > 0) this.hitFlashT = Math.max(0, this.hitFlashT - dt);
+
+    const p = this.game.player;
+    const toPlayer = _v1.copy(p.pos).sub(this.pos);
+    const flatDist = Math.hypot(toPlayer.x, toPlayer.z);
+    const targetYaw = Math.atan2(toPlayer.x, toPlayer.z);
+    this.yaw = dampAngle(this.yaw, targetYaw, 9.5, dt);
+
+    let pose: CharPoseState = 'idle';
+
+    // Phase 2: Retreat to Monolith Altar inside pulsing Crimson Force Barrier & cast Sith Force Lightning!
+    if (this.barrierActive) {
+      const altarPos = _v2.set(TYTHON_MONOLITH_POS.x, floorY, TYTHON_MONOLITH_POS.z - 10);
+      this.pos.lerp(altarPos, clamp(dt * 3.5, 0, 1));
+      this.barrierMesh.visible = true;
+      this.barrierRing.visible = true;
+      this.barrierMesh.rotation.y += dt * 1.4;
+      this.barrierRing.rotation.z -= dt * 2.2;
+      const pulse = 0.96 + Math.sin(t * 7.5) * 0.04;
+      this.barrierMesh.scale.setScalar(pulse);
+      (this.barrierMesh.material as THREE.MeshBasicMaterial).opacity = 0.22 + Math.sin(t * 6) * 0.07;
+
+      pose = 'lightning';
+      this.lightningSweepT += dt;
+      this.lightningCD -= dt;
+      if (this.lightningCD <= 0 && !p.dead && p.mode === 'foot') {
+        this.lightningCD = 1.65;
+        const handPos = this.skin.getHandWorldPos(_v2);
+        const aim = _v3.copy(p.pos).add(new THREE.Vector3(0, 1.15, 0)).sub(handPos).normalize();
+        // Fire deflectable crimson Sith lightning bolts so Mace can slash/deflect them back into the barrier!
+        this.game.bolts.fire(handPos, aim.multiplyScalar(32), 'enemy', {
+          color: 0xff2244,
+          damage: 11,
+          length: 3.1,
+          width: 0.34,
+          life: 2.8,
+        });
+        this.game.audio.forceLightningArc();
+      }
+    } else if (this.hitFlashT > 0 || this.staggerT > 0) {
+      pose = 'hit';
+    } else if (!p.dead && p.mode === 'foot') {
+      if (this.attackState === 'leap_up') {
+        const leapDur = 0.78;
+        this.attackT += dt;
+        const u = clamp(this.attackT / leapDur, 0, 1);
+        this.pos.x = lerp(this.leapStart.x, this.leapTarget.x, u);
+        this.pos.z = lerp(this.leapStart.z, this.leapTarget.z, u);
+        this.pos.y = floorY + Math.sin(u * Math.PI) * 6.8;
+        pose = 'leap';
+        if (u >= 1) {
+          this.attackState = 'leap_slam';
+          this.attackT = 0;
+          this.pos.y = floorY;
+          this.leapShockT = 1.0;
+          this.leapShockRing.visible = true;
+          this.game.fx.burst(this.pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 0xff2440, 48, 12, { life: 0.5 });
+          this.game.audio.spaceExplosion(0.65, this.pos);
+          this.game.cam.shake(0.45);
+          if (flatDist < 4.8 && !p.isRolling) {
+            p.resolveIncomingStrike(this.pos, 18, 'top', false);
+          }
+        }
+      } else if (this.attackState === 'leap_slam') {
+        this.attackT += dt;
+        pose = 'attack_top';
+        if (this.attackT >= 0.42) {
+          this.attackState = 'idle';
+          this.actionCD = 0.75;
+        }
+      } else if (this.attackState === 'idle') {
+        this.leapCD -= dt;
+        this.strafeTimer -= dt;
+        if (this.strafeTimer <= 0) {
+          this.strafeTimer = 1.2 + Math.random() * 1.1;
+          this.strafeDir = -this.strafeDir;
+        }
+
+        // Agile Force Leap slam when mid-range in Phase 1 or Phase 3
+        if (this.leapCD <= 0 && flatDist > 7.5 && flatDist < 22) {
+          this.leapCD = this.bossPhase === 3 ? 6.2 : 8.0;
+          this.attackState = 'leap_up';
+          this.attackT = 0;
+          this.leapStart.copy(this.pos);
+          // Land 2.4m in front of Mace
+          const nx = toPlayer.x / Math.max(0.1, flatDist);
+          const nz = toPlayer.z / Math.max(0.1, flatDist);
+          this.leapTarget.set(p.pos.x - nx * 2.2, floorY, p.pos.z - nz * 2.2);
+          this.game.audio.swing(0.75);
+          pose = 'leap';
+        } else if (flatDist > 3.2) {
+          const spd = this.bossPhase === 3 ? 7.2 : 6.2;
+          const nx = toPlayer.x / flatDist;
+          const nz = toPlayer.z / flatDist;
+          // Drunken-master weaving approach
+          const sx = -nz * this.strafeDir * 0.42;
+          const sz = nx * this.strafeDir * 0.42;
+          this.pos.x += (nx + sx) * spd * dt;
+          this.pos.z += (nz + sz) * spd * dt;
+          pose = 'walk';
+        } else {
+          // Close drunken-master strafe while waiting for next combo window
+          const nx = toPlayer.x / Math.max(0.1, flatDist);
+          const nz = toPlayer.z / Math.max(0.1, flatDist);
+          this.pos.x += -nz * this.strafeDir * 2.4 * dt;
+          this.pos.z += nx * this.strafeDir * 2.4 * dt;
+          pose = 'walk';
+          this.actionCD -= dt;
+          if (this.actionCD <= 0) {
+            const dirs: GuardDir[] = ['top', 'left', 'right'];
+            this.attackDir = dirs[Math.floor(Math.random() * 3)];
+            this.guardDir = this.attackDir;
+            this.comboRemaining = this.bossPhase === 3 ? 2 : 1;
+            this.attackUnblockable = this.bossPhase === 3 && Math.random() < 0.48;
+            this.feintSwitched = false;
+            this.attackState = 'windup';
+            this.attackT = 0;
+            this.strikeApplied = false;
+          }
+        }
+      } else if (this.attackState === 'windup') {
+        const windDur = this.attackUnblockable ? 0.72 : this.bossPhase === 3 ? 0.48 : 0.54;
+        this.attackT += dt;
+        const prog = clamp(this.attackT / windDur, 0, 1);
+
+        // Drunken-master deceptive guard switch mid-windup (only on non-unblockable strikes, 30% chance)
+        if (!this.feintSwitched && !this.attackUnblockable && prog > 0.28 && prog < 0.42) {
+          this.feintSwitched = true;
+          if (Math.random() < 0.34) {
+            const alt: GuardDir[] = (['top', 'left', 'right'] as GuardDir[]).filter((d) => d !== this.attackDir);
+            this.attackDir = alt[Math.floor(Math.random() * alt.length)];
+            this.guardDir = this.attackDir;
+          }
+        }
+
+        this.attackTelegraph = {
+          dir: this.attackDir,
+          progress: prog,
+          parryWindow: prog > 0.52,
+          unblockable: this.attackUnblockable,
+        };
+        pose = this.attackDir === 'top' ? 'attack_top' : this.attackDir === 'left' ? 'attack_left' : 'attack_right';
+        if (this.attackT >= windDur) {
+          this.attackState = 'strike';
+          this.attackT = 0;
+        }
+      } else if (this.attackState === 'strike') {
+        this.attackT += dt;
+        pose = this.attackDir === 'top' ? 'attack_top' : this.attackDir === 'left' ? 'attack_left' : 'attack_right';
+        if (!this.strikeApplied && this.attackT >= 0.05) {
+          this.strikeApplied = true;
+          this.attackTelegraph = null;
+          this.game.audio.swing(this.attackUnblockable ? 0.72 : 1.05);
+          if (flatDist < 4.0) {
+            const dmg = this.attackUnblockable ? 24 : this.bossPhase === 3 ? 17 : 14;
+            const res = p.resolveIncomingStrike(this.pos, dmg, this.attackDir, this.attackUnblockable);
+            if (res === 'parry') {
+              this.stagger(1.55);
+              this.game.audio.clash(this.pos);
+              this.comboRemaining = 0;
+            } else if (res === 'block') {
+              this.game.audio.clash(this.pos);
+            }
+          }
+        }
+        if (this.attackT >= 0.28) {
+          if (this.comboRemaining > 0 && flatDist < 4.6) {
+            this.comboRemaining--;
+            const dirs: GuardDir[] = ['top', 'left', 'right'];
+            this.attackDir = dirs[Math.floor(Math.random() * 3)];
+            this.guardDir = this.attackDir;
+            this.attackUnblockable = this.bossPhase === 3 && this.comboRemaining === 0 && Math.random() < 0.6;
+            this.feintSwitched = true;
+            this.attackState = 'windup';
+            this.attackT = 0;
+            this.strikeApplied = false;
+          } else {
+            this.attackState = 'recover';
+            this.attackT = 0;
+          }
+        }
+      } else {
+        this.attackT += dt;
+        pose = 'parry';
+        if (this.attackT >= 0.42) {
+          this.attackState = 'idle';
+          this.actionCD = this.bossPhase === 3 ? 0.55 : 0.85;
+        }
+      }
+    }
+
+    this.group.rotation.y = this.yaw;
+    this.group.position.copy(this.pos);
+    this.skin.syncPose(t, pose, dt);
+  }
+}
+
 interface TythonTown {
   id: string;
   name: string;
@@ -644,7 +1267,43 @@ export class TythonWorld {
   private towns: TythonTown[] = [];
 
   // All ground combat units registered into game.enemies.ground
-  private allUnits: TythonGroundUnit[] = [];
+  private allUnits: TythonAgent[] = [];
+
+  // AOTC Phase I Clone Honor Guards (Tython Rebel Base tier >= 2 & Monolith summit approach)
+  private cloneGuards: { skin: CloneP1AotcSkin; baseYaw: number }[] = [];
+
+  // Act IV: Mountain Monolith Arena, Thrawn Fakeout & Darth Jar Jar Boss Finale
+  private act4Stage:
+    | 'idle'
+    | 'monolith_thrawn_fakeout'
+    | 'monolith_jarjar_reveal'
+    | 'monolith_jarjar_duel'
+    | 'monolith_final_choice'
+    | 'monolith_epilogue'
+    | 'done' = 'idle';
+  private act4PhaseT = 0;
+  private act4RevealMusicTriggered = false;
+  private act4ThrawnBlasted = false;
+  private act4ThrawnDialogueOpened = false;
+  private act4FinalDialogueOpened = false;
+  private act4EpilogueCompleteFired = false;
+  private monolithThrawn: ThrawnSkin | null = null;
+  private monolithThrawnPos = new THREE.Vector3();
+  private monolithThrawnVel = new THREE.Vector3();
+  private monolithThrawnState: CharPoseState = 'idle';
+  private darthJarJar: DarthJarJarBossUnit | null = null;
+  private monolithFloatPillars: { mesh: THREE.Object3D; baseY: number; phase: number; speed: number }[] = [];
+  private monolithConduits: { bolt: GlowingBolt; pts: Float32Array; a: THREE.Vector3; b: THREE.Vector3 }[] = [];
+  private monolithRevealBolt!: GlowingBolt;
+  private monolithRevealPts = new Float32Array(13 * 3);
+  private monolithSithLightning: { bolt: GlowingBolt; pts: Float32Array }[] = [];
+  private monolithShards: { prop: ForceProp; home: THREE.Vector3; active: boolean; respawnT: number }[] = [];
+  private monolithForceProps: ForceProp[] = [];
+  private monolithRuneMat!: THREE.MeshBasicMaterial;
+  private monolithHalo!: THREE.Mesh;
+  private monolithEndingBeam!: THREE.Mesh;
+  private monolithEndingHalo!: THREE.Mesh;
+  private monolithLightningFlash = 0;
 
   // Ground-safe 4-ship TIE patrols (2 squadrons x 4 TIEs = 8)
   private tieUnits: TythonTiePatrolUnit[] = [];
@@ -682,6 +1341,8 @@ export class TythonWorld {
   // Callbacks to EscapeOrderCampaign
   onMilestoneSaved?: (cp: number, toastMsg: string) => void;
   onAtAtDefeated?: () => void;
+  onAct4Complete?: (ending: 'light' | 'dark' | 'passive') => void;
+  onCutsceneBannerChange?: (open: boolean, speaker: string, line: string, hint: string) => void;
 
   private rnd = mulberry32(909042);
 
@@ -697,8 +1358,26 @@ export class TythonWorld {
   async preloadAssets(): Promise<void> {
     await Promise.all([
       preloadAct3CharSources(this.game.input.isMobile),
+      preloadAct4CharSources(this.game.input.isMobile),
       loadSamuraiJediSource(this.game.input.isMobile),
     ]);
+  }
+
+  getForceProps(): ForceProp[] {
+    return this.monolithForceProps;
+  }
+
+  isCutsceneActive(): boolean {
+    return (
+      this.active &&
+      (this.act4Stage === 'monolith_thrawn_fakeout' ||
+        this.act4Stage === 'monolith_jarjar_reveal' ||
+        this.act4Stage === 'monolith_epilogue')
+    );
+  }
+
+  isAct4Active(): boolean {
+    return this.active && this.act4Stage !== 'idle' && this.act4Stage !== 'done';
   }
 
   getRebelBaseTier(): number {
@@ -722,6 +1401,17 @@ export class TythonWorld {
   }
 
   getDesiredMusic(): MusicTrack {
+    if (this.act4Stage === 'monolith_epilogue') return 'victory';
+    if (
+      this.act4Stage === 'monolith_jarjar_duel' ||
+      this.act4Stage === 'monolith_final_choice' ||
+      (this.act4Stage === 'monolith_jarjar_reveal' && this.act4RevealMusicTriggered)
+    ) {
+      return 'darth_jar_jar';
+    }
+    if (this.act4Stage === 'monolith_thrawn_fakeout' || this.act4Stage === 'monolith_jarjar_reveal') {
+      return 'dark_scene';
+    }
     if (this.atatState === 'phase1_combat' || this.atatState === 'phase2_grab' || this.atatState === 'toppling') {
       return 'assault_storm';
     }
@@ -730,6 +1420,7 @@ export class TythonWorld {
     }
     if (this.podraceActive) return 'podrace';
     const fp = this.game.focusPos();
+    if (fp.distanceTo(TYTHON_MONOLITH_POS) < 130 && !this.progress.act4Completed) return 'dark_scene';
     if (fp.distanceTo(TYTHON_SITH_TEMPLE_POS) < 110) return 'dark_scene';
     if (fp.distanceTo(TYTHON_WHILLS_TEMPLE_POS) < 120) return 'whills_temple';
     if (fp.distanceTo(TYTHON_BASE_POS) < 120) return 'rebel_base';
@@ -738,6 +1429,8 @@ export class TythonWorld {
 
   getDesiredRainLevel(): number {
     if (!this.active) return 0;
+    if (this.act4Stage === 'monolith_epilogue') return 0;
+    if (this.isAct4Active()) return 0.42;
     if (this.atatState === 'phase1_combat' || this.atatState === 'phase2_grab' || this.atatState === 'toppling') {
       return 0.85;
     }
@@ -746,7 +1439,7 @@ export class TythonWorld {
     return 0;
   }
 
-  /** Activate Tython planet at a specific Act III checkpoint (5=Arrival, 6=Post-First-Temple, 7=AT-AT Ready, 8=AT-AT Boss, 9=Free-Roam Complete). */
+  /** Activate Tython planet at a specific Act III/IV checkpoint (5..9 Act III, 10 Act IV Monolith Finale, 11 Complete Free-Roam). */
   enter(
     maceEta2: Ship | null,
     maceSkin: MaceWinduSkin | null,
@@ -776,8 +1469,14 @@ export class TythonWorld {
     if (startCp >= 9) {
       this.progress.atatDefeated = true;
     }
+    if (startCp === 10) {
+      this.progress.act4Completed = false;
+    }
+    if (startCp >= 11) {
+      this.progress.act4Completed = true;
+    }
 
-    // Apply Mace Windu Act III outfit & arm state
+    // Apply Mace Windu Act III/IV outfit & arm state
     if (maceSkin) {
       if (this.progress.droidArmEquipped) {
         maceSkin.setProstheticDroidArm(true);
@@ -797,7 +1496,7 @@ export class TythonWorld {
     this.game.player.applySaberConfig(cfg);
     this.game.player.setSaberLocked(false);
 
-    // Sync First Temple, Sith Temple, Whills Temple, Towns & AT-AT states
+    // Sync First Temple, Sith Temple, Whills Temple, Towns, AT-AT & Act IV Monolith states
     this.syncWorldFromProgress();
 
     // Register all Tython ground units into game.enemies.ground for native For-Honor / Saber / Force combat!
@@ -821,7 +1520,15 @@ export class TythonWorld {
     // Position player according to startCp
     const p = this.game.player;
     this.game.forceFoot();
-    if (startCp === 8 && !this.progress.atatDefeated) {
+    if (startCp === 10) {
+      // Act IV: Spawn right at the Monolith Summit Sanctuary Approach overlooking the obsidian ritual arena!
+      const sx = TYTHON_MONOLITH_APPROACH_POS.x;
+      const sz = TYTHON_MONOLITH_APPROACH_POS.z;
+      const sy = tythonHeight(sx, sz);
+      p.place(sx, sz, Math.PI, sy + 2.5);
+      p.respawnPoint.set(sx, sy, sz);
+      p.avatar.setSaberOn(true, this.game.audio, p.pos);
+    } else if (startCp === 8 && !this.progress.atatDefeated) {
       // Direct drop to Stormy Western Cliffs AT-AT Boss!
       const sx = TYTHON_ATAT_CLIFF_POS.x + 42;
       const sz = TYTHON_ATAT_CLIFF_POS.z + 18;
@@ -841,6 +1548,9 @@ export class TythonWorld {
     this.active = false;
     this.group.visible = false;
     this.podraceActive = false;
+    this.act4Stage = 'idle';
+    this.onCutsceneBannerChange?.(false, '', '', '');
+    this.darthJarJar?.hide();
     for (const bs of this.baseShips) {
       if (bs.ship.occupied) this.game.forceFoot();
       bs.ship.group.visible = false;
@@ -855,28 +1565,64 @@ export class TythonWorld {
     const sc = this.game.scene;
     const sun = this.game.world?.sun;
     const hemi = this.game.world?.hemi;
+    const fp = this.game.focusPos();
+    const monoDist = fp.distanceTo(TYTHON_MONOLITH_POS);
+    const monoBlend =
+      this.act4Stage === 'monolith_epilogue'
+        ? 1
+        : this.isAct4Active()
+          ? 1
+          : !this.progress.act4Completed && monoDist < 180
+            ? 1 - smoothstep(55, 180, monoDist)
+            : 0;
+
+    if (this.act4Stage === 'monolith_epilogue') {
+      const endKind = this.progress.act4Ending ?? 'light';
+      const skyHex = endKind === 'dark' ? 0x260c28 : endKind === 'passive' ? 0x4e667c : 0x3b7ab8;
+      const fogHex = endKind === 'dark' ? 0x321034 : endKind === 'passive' ? 0x6c8296 : 0x5696cc;
+      const sunHex = endKind === 'dark' ? 0xff7088 : endKind === 'passive' ? 0xe8f4ff : 0xffeeb8;
+      if (!sc.background || !(sc.background as THREE.Color).isColor) sc.background = new THREE.Color(skyHex);
+      else (sc.background as THREE.Color).setHex(skyHex);
+      sc.fog = new THREE.FogExp2(fogHex, 0.00055);
+      if (sun) {
+        sun.color.setHex(sunHex);
+        sun.intensity = 2.4;
+      }
+      if (hemi) {
+        hemi.color.setHex(endKind === 'dark' ? 0xb85288 : 0x9cd8ff);
+        hemi.groundColor.setHex(0x282634);
+        hemi.intensity = 1.05;
+      }
+      return;
+    }
+
     const stormAmt = this.getDesiredRainLevel();
 
-    // Blend between sunlit ancient Whills Tython sky and brooding stormy Western Cliffs sky
+    // Blend between sunlit ancient Whills Tython sky, stormy Western Cliffs, and dark crimson/violet Monolith summit!
     const skyCol = new THREE.Color(0x5d94c8).lerp(new THREE.Color(0x1b2434), stormAmt);
-    if (this.atatLightningFlash > 0.02) {
-      skyCol.lerp(new THREE.Color(0xcce8ff), this.atatLightningFlash * 0.55);
+    const fogCol = new THREE.Color(0x6e9bc2).lerp(new THREE.Color(0x1f2836), stormAmt);
+    if (monoBlend > 0.01) {
+      skyCol.lerp(new THREE.Color(0x18091e), monoBlend * 0.92);
+      fogCol.lerp(new THREE.Color(0x280d28), monoBlend * 0.92);
+    }
+    const flash = Math.max(this.atatLightningFlash, this.monolithLightningFlash);
+    if (flash > 0.02) {
+      skyCol.lerp(new THREE.Color(monoBlend > 0.4 ? 0xff98aa : 0xcce8ff), flash * 0.55);
     }
     if (!sc.background || !(sc.background as THREE.Color).isColor) sc.background = skyCol.clone();
     else (sc.background as THREE.Color).copy(skyCol);
 
-    const fogCol = new THREE.Color(0x6e9bc2).lerp(new THREE.Color(0x1f2836), stormAmt);
-    const fogDens = lerp(0.00048, 0.00185, stormAmt);
+    const fogDens = lerp(lerp(0.00048, 0.00185, stormAmt), 0.00145, monoBlend);
     sc.fog = new THREE.FogExp2(fogCol.getHex(), fogDens);
 
     if (sun) {
-      sun.color.setHex(stormAmt > 0.45 ? 0x9ab4d4 : 0xfff0d4);
-      sun.intensity = lerp(2.35, 1.05, stormAmt) + this.atatLightningFlash * 1.8;
+      sun.color.setHex(monoBlend > 0.5 ? 0xd488a8 : stormAmt > 0.45 ? 0x9ab4d4 : 0xfff0d4);
+      sun.intensity = lerp(lerp(2.35, 1.05, stormAmt), 1.15, monoBlend) + flash * 1.8;
     }
     if (hemi) {
-      hemi.color.setHex(stormAmt > 0.45 ? 0x5c7292 : 0x8cc8ff);
-      hemi.groundColor.setHex(0x2d3a28);
-      hemi.intensity = lerp(0.95, 0.58, stormAmt);
+      hemi.color.setHex(monoBlend > 0.5 ? 0x924c88 : stormAmt > 0.45 ? 0x5c7292 : 0x8cc8ff);
+      hemi.groundColor.setHex(monoBlend > 0.5 ? 0x241020 : 0x2d3a28);
+      hemi.intensity = lerp(lerp(0.95, 0.58, stormAmt), 0.72, monoBlend);
     }
   }
 
@@ -891,7 +1637,7 @@ export class TythonWorld {
     this.buildFirstTemple(isMob);
     this.buildSithTemple(isMob);
     this.buildWhillsTemple();
-    this.buildMountainMonolith();
+    this.buildMountainMonolith(isMob);
     this.buildImperialTowns(isMob);
     this.buildTiePatrols();
     this.buildPodraceCircuit();
@@ -1199,12 +1945,29 @@ export class TythonWorld {
         dish.rotation.x = Math.PI * 0.65;
         tg.add(tower, dish);
       } else if (tier === 2) {
-        // Tier 2: Rebel Supply Bunker & Fuel Tanks
+        // Tier 2: Rebel Supply Bunker, Fuel Tanks & Republic-Remnant AOTC Phase I Clone Honor Guards!
         const bunker = new THREE.Mesh(new THREE.BoxGeometry(10, 4.2, 7), stoneMat);
         bunker.position.set(-18, 2.1, 14);
         const stripe = new THREE.Mesh(new THREE.BoxGeometry(10.2, 0.5, 7.2), rebelOrange);
         stripe.position.set(-18, 3.6, 14);
         tg.add(bunker, stripe);
+
+        const isMob = this.game.input.isMobile;
+        const guardOffsets: [number, number, number][] = [
+          [-11, 16, 0.3],
+          [-25, 11, -0.5],
+          [11, 14, -0.35],
+          [-8, -14, Math.PI * 0.85],
+        ];
+        for (let gi = 0; gi < guardOffsets.length; gi++) {
+          const [gx, gz, gyaw] = guardOffsets[gi];
+          const gy = tythonHeight(TYTHON_BASE_POS.x + gx, TYTHON_BASE_POS.z + gz) - TYTHON_BASE_POS.y;
+          const clone = new CloneP1AotcSkin(isMob, gi * 1.4);
+          clone.group.position.set(gx, gy, gz);
+          clone.group.rotation.y = gyaw;
+          tg.add(clone.group);
+          this.cloneGuards.push({ skin: clone, baseYaw: gyaw });
+        }
       } else if (tier === 3) {
         // Tier 3: Command Shelter & Medbay Canopy
         const cmd = new THREE.Mesh(new THREE.BoxGeometry(12, 4.8, 8.5), padMat);
@@ -1487,26 +2250,256 @@ export class TythonWorld {
     }
   }
 
-  private buildMountainMonolith(): void {
-    // Ominous towering obsidian-stone Force Monolith crowning Tython's northern summit (Act IV finale landmark)
+  private buildMountainMonolith(isMobile: boolean): void {
+    // Dramatic high-altitude Act IV Boss Arena crowning Tython's northern summit (r=34m carved obsidian altar ring!)
+    // Uses ZERO added scene lights - modulates permanent scene-root fxLightA / fxLightB only!
     const g = new THREE.Group();
     g.position.copy(TYTHON_MONOLITH_POS);
     const obs = new THREE.MeshStandardMaterial({ color: 0x101118, roughness: 0.32, metalness: 0.62 });
-    const crimsonRune = new THREE.MeshBasicMaterial({ color: 0xc83258 });
+    const darkStone = new THREE.MeshStandardMaterial({ color: 0x1c1a24, roughness: 0.62, metalness: 0.34 });
+    this.monolithRuneMat = new THREE.MeshBasicMaterial({ color: 0xd8284e });
+    const violetGlow = new THREE.MeshBasicMaterial({
+      color: 0x9c48ff,
+      transparent: true,
+      opacity: 0.5,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
 
+    // 1. Carved r=34m obsidian altar ring floor + etched ritual sigil bands
+    const arenaFloor = new THREE.Mesh(new THREE.CylinderGeometry(34, 37.5, 1.4, 36), darkStone);
+    arenaFloor.position.y = 0;
+    arenaFloor.receiveShadow = true;
+    const outerSigil = new THREE.Mesh(
+      new THREE.RingGeometry(31.2, 33.2, 48).rotateX(-Math.PI * 0.5),
+      this.monolithRuneMat,
+    );
+    outerSigil.position.y = 0.74;
+    const innerSigil = new THREE.Mesh(
+      new THREE.RingGeometry(11.6, 12.6, 36).rotateX(-Math.PI * 0.5),
+      violetGlow,
+    );
+    innerSigil.position.y = 0.74;
+    g.add(arenaFloor, outerSigil, innerSigil);
+
+    // Southern entrance causeway linking Monolith Approach (0, 148, -765) to the altar ring
+    const causeway = new THREE.Mesh(new THREE.BoxGeometry(11, 1.4, 24), darkStone);
+    causeway.position.set(0, 0, 44);
+    causeway.receiveShadow = true;
+    g.add(causeway);
+
+    // Stepped obsidian throne stairs on north edge leading up to the towering Monolith slab
+    for (let st = 0; st < 4; st++) {
+      const step = new THREE.Mesh(new THREE.BoxGeometry(18 - st * 2, 0.9, 4.2), obs);
+      step.position.set(0, 0.7 + st * 0.85, -14 - st * 2.4);
+      g.add(step);
+    }
+
+    // 2. Towering 96m Obsidian Monolith Slab & Crown perched on the northern rim of the altar
+    const monolithZ = -24;
     const slab = new THREE.Mesh(new THREE.BoxGeometry(22, 96, 12), obs);
-    slab.position.y = 44;
+    slab.position.set(0, 44, monolithZ);
     const crown = new THREE.Mesh(new THREE.ConeGeometry(14, 24, 4), obs);
     crown.rotation.y = Math.PI * 0.25;
-    crown.position.y = 104;
-    const rune = new THREE.Mesh(new THREE.BoxGeometry(1.4, 72, 12.6), crimsonRune);
-    rune.position.y = 46;
-    const halo = new THREE.Mesh(
+    crown.position.set(0, 104, monolithZ);
+    const rune = new THREE.Mesh(new THREE.BoxGeometry(1.4, 72, 12.6), this.monolithRuneMat);
+    rune.position.set(0, 46, monolithZ);
+    this.monolithHalo = new THREE.Mesh(
       new THREE.TorusGeometry(24, 0.85, 8, 36).rotateX(Math.PI * 0.5),
-      new THREE.MeshBasicMaterial({ color: 0x9c48ff, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending }),
+      new THREE.MeshBasicMaterial({
+        color: 0x9c48ff,
+        transparent: true,
+        opacity: 0.48,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
     );
-    halo.position.y = 82;
-    g.add(slab, crown, rune, halo);
+    this.monolithHalo.position.set(0, 82, monolithZ);
+    g.add(slab, crown, rune, this.monolithHalo);
+
+    // Ending sky beam & aurora halo (hidden until Final 3-Choice Whills Ending!)
+    this.monolithEndingBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.2, 6.8, 280, 18, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0x72f4ff,
+        transparent: true,
+        opacity: 0.42,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.monolithEndingBeam.position.set(0, 140, monolithZ);
+    this.monolithEndingBeam.visible = false;
+    this.monolithEndingHalo = new THREE.Mesh(
+      new THREE.TorusGeometry(32, 1.4, 10, 44).rotateX(Math.PI * 0.5),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe488,
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.monolithEndingHalo.position.set(0, 16, 0);
+    this.monolithEndingHalo.visible = false;
+    g.add(this.monolithEndingBeam, this.monolithEndingHalo);
+
+    // 3. 8 Floating Fractured Whills Obsidian Pillars orbiting the r=34m arena perimeter
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + Math.PI * 0.125;
+      const rad = 35.5 + (i % 2) * 3.0;
+      const pGroup = new THREE.Group();
+      const baseH = 9 + (i % 3) * 4.5;
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.65, baseH, 6), obs);
+      const cap = new THREE.Mesh(new THREE.OctahedronGeometry(1.4, 0), this.monolithRuneMat);
+      cap.position.y = baseH * 0.5 + 1.5;
+      pGroup.add(col, cap);
+      const floatY = 6.5 + (i % 3) * 2.2;
+      pGroup.position.set(Math.cos(ang) * rad, floatY, Math.sin(ang) * rad);
+      pGroup.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.08;
+      g.add(pGroup);
+      this.monolithFloatPillars.push({
+        mesh: pGroup,
+        baseY: floatY,
+        phase: i * 0.85,
+        speed: 1.1 + (i % 3) * 0.25,
+      });
+    }
+
+    // 4. 3 Outer Lightning Spires feeding 3 crackling GlowingBolt conduits into the Monolith crown!
+    const spireCoords: [number, number][] = [
+      [-32, -8],
+      [32, -8],
+      [0, 32],
+    ];
+    for (const [sx, sz] of spireCoords) {
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(2.4, 24, 5), obs);
+      spire.position.set(sx, 12, sz);
+      const tip = new THREE.Mesh(new THREE.OctahedronGeometry(1.1, 0), this.monolithRuneMat);
+      tip.position.set(sx, 24.5, sz);
+      g.add(spire, tip);
+
+      const bolt = new GlowingBolt(12, 0xff2c58, 0.12, 0.52, 0xffe4ec);
+      bolt.visible = true;
+      this.group.add(bolt.group);
+      this.monolithConduits.push({
+        bolt,
+        pts: new Float32Array(13 * 3),
+        a: TYTHON_MONOLITH_POS.clone().add(new THREE.Vector3(sx, 24.5, sz)),
+        b: TYTHON_MONOLITH_POS.clone().add(new THREE.Vector3(0, 88, monolithZ)),
+      });
+    }
+
+    // 5. Reveal Sith Lightning Bolt (blasts Thrawn from the Monolith crown!) & 2 Phase-2 Sweeping Sith Lightning Bolts
+    this.monolithRevealBolt = new GlowingBolt(12, 0xff1c30, 0.22, 0.88, 0xffffff);
+    this.monolithRevealBolt.visible = false;
+    this.group.add(this.monolithRevealBolt.group);
+
+    for (let i = 0; i < 2; i++) {
+      const bolt = new GlowingBolt(12, 0xff1e38, 0.14, 0.58, 0xffd0da);
+      bolt.visible = false;
+      this.group.add(bolt.group);
+      this.monolithSithLightning.push({ bolt, pts: new Float32Array(13 * 3) });
+    }
+
+    // 6. 3 Crimson-Lit Obsidian Force Shards suspended around the altar ring (Force PUSH / GRAB to shatter Phase 2 Barrier!)
+    const shardMat = new THREE.MeshStandardMaterial({
+      color: 0x16101c,
+      emissive: 0xcc1830,
+      emissiveIntensity: 0.95,
+      roughness: 0.26,
+      metalness: 0.52,
+    });
+    const shardRimMat = new THREE.MeshBasicMaterial({
+      color: 0xff4662,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.55,
+    });
+    const shardOffsets: [number, number, number][] = [
+      [-13.5, 2.8, 4.5],
+      [13.5, 2.8, 4.5],
+      [0, 2.8, 12.5],
+    ];
+    for (let i = 0; i < shardOffsets.length; i++) {
+      const [ox, oy, oz] = shardOffsets[i];
+      const shardMesh = new THREE.Mesh(new THREE.OctahedronGeometry(1.05, 0), shardMat);
+      shardMesh.scale.set(0.85, 1.55, 0.85);
+      const cage = new THREE.Mesh(new THREE.OctahedronGeometry(1.25, 0), shardRimMat);
+      shardMesh.add(cage);
+      const home = TYTHON_MONOLITH_POS.clone().add(new THREE.Vector3(ox, oy, oz));
+      shardMesh.position.copy(home);
+      shardMesh.visible = false;
+      this.group.add(shardMesh);
+
+      const fp: ForceProp = {
+        mesh: shardMesh,
+        pos: home.clone(),
+        vel: new THREE.Vector3(),
+        angVel: new THREE.Vector3(),
+        home: home.clone(),
+        radius: 1.1,
+        mass: 1.0,
+        held: false,
+        thrown: false,
+        name: 'Obsidian Force Shard',
+      };
+      this.monolithShards.push({ prop: fp, home, active: false, respawnT: 0 });
+      this.monolithForceProps.push(fp);
+    }
+
+    // 7. 2 AOTC Phase I Clone Perimeter Guards stationed at the Monolith Summit Approach
+    const approachGuards: [number, number, number][] = [
+      [-10.5, -756, Math.PI * 0.92],
+      [10.5, -756, Math.PI * 1.08],
+    ];
+    for (let gi = 0; gi < approachGuards.length; gi++) {
+      const [ax, az, ayaw] = approachGuards[gi];
+      const ay = tythonHeight(ax, az);
+      const cg = new CloneP1AotcSkin(isMobile, 2.5 + gi * 1.9);
+      cg.group.position.set(ax, ay, az);
+      cg.group.rotation.y = ayaw;
+      this.group.add(cg.group);
+      this.cloneGuards.push({ skin: cg, baseYaw: ayaw });
+    }
+
+    // 8. Grand Admiral Thrawn in person (white Grand Admiral uniform) awaiting before the Monolith!
+    this.monolithThrawn = new ThrawnSkin(false, isMobile, true);
+    this.monolithThrawnPos.copy(TYTHON_MONOLITH_POS).add(new THREE.Vector3(0, 0.7, -8));
+    this.monolithThrawn.group.position.copy(this.monolithThrawnPos);
+    this.monolithThrawn.group.visible = false;
+    this.group.add(this.monolithThrawn.group);
+
+    // 9. Darth Jar Jar Boss Unit (Mixamo rigged, hooded until reveal, registered into allUnits for For-Honor combat!)
+    const boss = new DarthJarJarBossUnit(
+      this.game,
+      TYTHON_MONOLITH_POS.clone().add(new THREE.Vector3(0, 0.7, -14)),
+      isMobile,
+    );
+    boss.onPhaseChanged = (_phase, barrierOn) => {
+      if (barrierOn) {
+        this.activateMonolithShards(true);
+      } else {
+        this.activateMonolithShards(false);
+      }
+    };
+    boss.onBarrierShattered = () => {
+      this.activateMonolithShards(false);
+    };
+    boss.onDefeated = () => {
+      this.activateMonolithShards(false);
+      this.act4Stage = 'monolith_final_choice';
+      this.act4PhaseT = 0;
+      if (!this.act4FinalDialogueOpened) {
+        this.openAct4FinalWhillsDialogue();
+      }
+    };
+    this.group.add(boss.group);
+    this.darthJarJar = boss;
+    this.allUnits.push(boss);
+
     this.group.add(g);
   }
 
@@ -1878,6 +2871,37 @@ export class TythonWorld {
       this.atatState = 'dormant';
       this.atatGroup.visible = false;
     }
+
+    // Act IV Mountain Monolith Finale state
+    this.act4PhaseT = 0;
+    this.act4RevealMusicTriggered = false;
+    this.act4ThrawnBlasted = false;
+    this.act4ThrawnDialogueOpened = false;
+    this.act4FinalDialogueOpened = false;
+    this.act4EpilogueCompleteFired = false;
+    this.monolithRevealBolt.visible = false;
+    for (const sl of this.monolithSithLightning) sl.bolt.visible = false;
+    this.activateMonolithShards(false);
+    this.darthJarJar?.hide();
+
+    if (this.progress.act4Completed) {
+      this.act4Stage = 'done';
+      if (this.monolithThrawn) this.monolithThrawn.group.visible = false;
+      this.applyMonolithEndingVisuals(this.progress.act4Ending ?? 'light');
+    } else {
+      this.act4Stage = 'idle';
+      this.monolithEndingBeam.visible = false;
+      this.monolithEndingHalo.visible = false;
+      this.monolithRuneMat.color.setHex(0xd8284e);
+      if (this.monolithThrawn) {
+        this.monolithThrawnPos.copy(TYTHON_MONOLITH_POS).add(new THREE.Vector3(0, 0.7, -8));
+        this.monolithThrawnVel.set(0, 0, 0);
+        this.monolithThrawnState = 'idle';
+        this.monolithThrawn.group.position.copy(this.monolithThrawnPos);
+        this.monolithThrawn.group.rotation.set(0, 0, 0);
+        this.monolithThrawn.group.visible = true;
+      }
+    }
   }
 
   private syncRebelBaseTiers(): void {
@@ -1973,6 +2997,22 @@ export class TythonWorld {
         this.damageAtAtKnees(38, this.atatPos.clone().add(new THREE.Vector3(0, 5.5, 0)));
       }
     }
+
+    // 3. Act IV Phase 2: Force Push hurls suspended Obsidian Force Shards directly into Darth Jar Jar's Barrier!
+    if (this.act4Stage === 'monolith_jarjar_duel' && this.darthJarJar?.barrierActive) {
+      for (const sh of this.monolithShards) {
+        if (!sh.active || sh.prop.held) continue;
+        _v1.copy(sh.prop.pos).sub(origin);
+        const dist = _v1.length();
+        if (dist < 24 && _v1.normalize().dot(dir) > 0.32) {
+          const toBoss = _v2.copy(this.darthJarJar.pos).add(new THREE.Vector3(0, 1.5, 0)).sub(sh.prop.pos).normalize();
+          sh.prop.vel.copy(toBoss).multiplyScalar(32);
+          sh.prop.thrown = true;
+          this.game.fx.burst(sh.prop.pos, 0x80f0ff, 22, 9, { life: 0.38 });
+          this.game.hud.toast('Obsidian Shard hurled toward Darth Jar Jar!', '#80f4ff');
+        }
+      }
+    }
   }
 
   getEnemyTargets(): { pos: THREE.Vector3; alive: boolean }[] {
@@ -2055,6 +3095,20 @@ export class TythonWorld {
       }
     }
 
+    // 3. Act IV Darth Jar Jar Boss: deflected crimson Sith bolts crack his Phase 2 Barrier!
+    if (this.act4Stage === 'monolith_jarjar_duel' && this.darthJarJar?.alive && b.team === 'player') {
+      const bCenter = _v1.copy(this.darthJarJar.pos).add(new THREE.Vector3(0, 1.35, 0));
+      const hitR = this.darthJarJar.barrierActive ? 2.85 : 1.45;
+      if (distPointSeg3(bCenter, from, to).d < hitR) {
+        if (this.darthJarJar.barrierActive) {
+          this.darthJarJar.hitBarrier(b.deflected ? 36 : 24, to);
+        } else {
+          this.darthJarJar.damage(b.deflected ? 28 : b.damage, from);
+        }
+        return true;
+      }
+    }
+
     return false;
   }
 
@@ -2126,6 +3180,77 @@ export class TythonWorld {
   } {
     const tier = this.getRebelBaseTier();
     const townsDone = this.towns.filter((t) => t.liberated).length;
+
+    // Act IV Monolith Summit Finale objectives
+    if (this.act4Stage === 'monolith_thrawn_fakeout') {
+      return {
+        stageTag: 'ACT IV // TYTHON SUMMIT MONOLITH',
+        title: 'Confront Grand Admiral Thrawn',
+        detail: 'Before the obsidian Monolith stands Grand Admiral Thrawn, claiming command of the Empire and the Whills nexus.',
+        waypoint: null,
+        completed: false,
+      };
+    }
+    if (this.act4Stage === 'monolith_jarjar_reveal') {
+      return {
+        stageTag: 'ACT IV // THE SHADOW MASTER',
+        title: 'Darth Jar Jar Revealed',
+        detail: 'Crimson Sith lightning blasts Thrawn aside as the true Master of the Emperor descends the Monolith steps!',
+        waypoint: null,
+        completed: false,
+      };
+    }
+    if (this.act4Stage === 'monolith_jarjar_duel' && this.darthJarJar) {
+      const hpPct = Math.round(clamp((this.darthJarJar.hp / this.darthJarJar.maxHp) * 100, 0, 100));
+      if (this.darthJarJar.barrierActive) {
+        return {
+          stageTag: 'ACT IV BOSS // PHASE 2 - OBSIDIAN BARRIER',
+          title: `Shatter Darth Jar Jar's Force Barrier (${Math.round(this.darthJarJar.barrierHp)}%)`,
+          detail: 'Use Force PUSH (Q/E -> F) or Force GRAB on the 3 crimson Obsidian Shards - or deflect his Sith Lightning bolts - to shatter the barrier!',
+          progressLabel: 'DARTH JAR JAR',
+          progressPct: hpPct,
+          waypoint: this.darthJarJar.pos.clone().add(new THREE.Vector3(0, 2.8, 0)),
+          waypointLabel: 'DARTH JAR JAR',
+          completed: false,
+        };
+      }
+      const pTag =
+        this.darthJarJar.bossPhase === 3
+          ? 'ACT IV BOSS // PHASE 3 - SHATTERPOINT CLIMAX'
+          : 'ACT IV BOSS // PHASE 1 - DRUNKEN-MASTER SITH';
+      const pDetail =
+        this.darthJarJar.bossPhase === 3
+          ? 'Dodge or timed-parry his unblockable heavy strikes and finish the Shadow Master with Vaapad Form VII!'
+          : 'Read his deceptive For-Honor guard switches, parry his double-bladed crimson staff, and dodge his Force Leap slams!';
+      return {
+        stageTag: pTag,
+        title: 'Defeat Darth Jar Jar - Shadow of the Whills',
+        detail: pDetail,
+        progressLabel: 'DARTH JAR JAR',
+        progressPct: hpPct,
+        waypoint: this.darthJarJar.pos.clone().add(new THREE.Vector3(0, 2.8, 0)),
+        waypointLabel: 'DARTH JAR JAR',
+        completed: false,
+      };
+    }
+    if (this.act4Stage === 'monolith_final_choice') {
+      return {
+        stageTag: 'ACT IV // FATE OF THE WHILLS',
+        title: 'Decide the Fate of the Tython Monolith',
+        detail: 'Darth Jar Jar kneels defeated at the altar. Choose the destiny of the Force across the Unknown Regions.',
+        waypoint: null,
+        completed: false,
+      };
+    }
+    if (this.act4Stage === 'monolith_epilogue') {
+      return {
+        stageTag: 'CAMPAIGN COMPLETE // MASTER OF THE WHILLS',
+        title: 'Balance Restored on Planet Tython',
+        detail: 'The Monolith sky clears above Tython as the Jedi legacy endures across the galaxy.',
+        waypoint: null,
+        completed: true,
+      };
+    }
 
     if (this.atatState === 'phase1_combat') {
       return {
@@ -2248,13 +3373,23 @@ export class TythonWorld {
       };
     }
 
+    if (!this.progress.act4Completed) {
+      return {
+        stageTag: `ACT III COMPLETE // ASCEND TO ACT IV (BASE TIER ${tier}/7)`,
+        title: 'Ascend to the Tython Mountain Monolith',
+        detail: `Towns Liberated: ${townsDone}/3 | Fly or climb north to the towering Obsidian Monolith summit to confront the Shadow Master!`,
+        waypoint: TYTHON_MONOLITH_POS.clone().add(new THREE.Vector3(0, 28, 0)),
+        waypointLabel: 'ACT IV MONOLITH',
+        completed: false,
+      };
+    }
+
     return {
-      stageTag: `ACT III COMPLETE // TYTHON FREE-ROAM (BASE TIER ${tier}/7)`,
-      title: 'Tython Liberated - Ready for Act IV Monolith',
-      detail: `Towns Liberated: ${townsDone}/3 | Podrace: ${this.progress.podraceDone ? 'Cleared' : 'Ready'} | Fly all unlocked Rebel ships or gaze toward the Northern Monolith.`,
-      waypoint: TYTHON_MONOLITH_POS.clone().add(new THREE.Vector3(0, 60, 0)),
-      waypointLabel: 'ACT IV MONOLITH',
-      completed: false,
+      stageTag: `CAMPAIGN COMPLETE // TYTHON FREE-ROAM (BASE TIER ${tier}/7)`,
+      title: 'Master of the Whills - Tython Free-Roam',
+      detail: `Acts I - IV Cleared | Towns: ${townsDone}/3 | Podrace: ${this.progress.podraceDone ? 'Cleared' : 'Ready'} | Fly all unlocked Rebel ships & explore Tython freely!`,
+      waypoint: null,
+      completed: true,
     };
   }
 
@@ -2617,9 +3752,12 @@ export class TythonWorld {
       }
     }
 
-    // 5. Wildlife (Birds & Stags)
+    // 5. Wildlife (Birds & Stags) + AOTC Phase I Clone Guards
     this.birds?.update(dt, this.elapsed);
     this.stags?.update(dt, this.elapsed, fp, p.mode === 'ship' ? 65 : 22);
+    for (let i = 0; i < this.cloneGuards.length; i++) {
+      this.cloneGuards[i].skin.syncPose(this.elapsed, 'idle', dt);
+    }
 
     // 6. Ground-Safe 4-Ship TIE Patrols + Water Wind Wake Ripples!
     this.updateTiePatrolsAndWaterWakes(dt);
@@ -2630,8 +3768,495 @@ export class TythonWorld {
     // 8. Stormy Western Cliffs AT-AT Boss Encounter
     this.updateAtAtBoss(dt);
 
-    // 9. Modulate permanent scene-root fxLightA / fxLightB (NEVER add/remove lights!)
+    // 9. Act IV Mountain Monolith Arena, Thrawn Fakeout & Darth Jar Jar Boss Finale
+    this.updateAct4Monolith(dt);
+
+    // 10. Modulate permanent scene-root fxLightA / fxLightB (NEVER add/remove lights!)
     this.updateDynamicLights(dt, fp);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Act IV: Mountain Monolith Arena, Thrawn Fakeout & Darth Jar Jar Boss Finale
+  // ---------------------------------------------------------------------------
+  private activateMonolithShards(on: boolean): void {
+    for (const sh of this.monolithShards) {
+      sh.active = on;
+      sh.respawnT = 0;
+      sh.prop.held = false;
+      sh.prop.thrown = false;
+      sh.prop.pos.copy(sh.home);
+      sh.prop.vel.set(0, 0, 0);
+      sh.prop.angVel.set(0, 0, 0);
+      sh.prop.mesh.position.copy(sh.home);
+      sh.prop.mesh.visible = on;
+    }
+  }
+
+  private applyMonolithEndingVisuals(ending: 'light' | 'dark' | 'passive'): void {
+    const beamCol = ending === 'dark' ? 0xc82458 : ending === 'passive' ? 0xdff2ff : 0x62f4ff;
+    const haloCol = ending === 'dark' ? 0x9c28ff : ending === 'passive' ? 0xeef8ff : 0xffe078;
+    this.monolithRuneMat.color.setHex(beamCol);
+    (this.monolithEndingBeam.material as THREE.MeshBasicMaterial).color.setHex(beamCol);
+    (this.monolithEndingHalo.material as THREE.MeshBasicMaterial).color.setHex(haloCol);
+    (this.monolithHalo.material as THREE.MeshBasicMaterial).color.setHex(haloCol);
+    this.monolithEndingBeam.visible = true;
+    this.monolithEndingHalo.visible = true;
+  }
+
+  private beginAct4MonolithSequence(): void {
+    if (this.act4Stage !== 'idle' || this.progress.act4Completed) return;
+    const p = this.game.player;
+    // If arriving by starfighter, cleanly park ship on summit approach ledge & transition to foot!
+    if (p.mode === 'ship' && this.game.activeShip) {
+      const sh = this.game.activeShip;
+      sh.placeLanded(TYTHON_MONOLITH_APPROACH_POS.x + 14, TYTHON_MONOLITH_APPROACH_POS.z + 8, Math.PI, TYTHON_MONOLITH_APPROACH_POS.y + 8);
+      sh.occupied = false;
+      this.game.activeShip = null;
+      p.mode = 'foot';
+    } else if (p.mode !== 'foot') {
+      this.game.forceFoot();
+    }
+
+    // Autosave Checkpoint 10 (ACT IV: Tython Summit - The Shadow Master)
+    this.onMilestoneSaved?.(10, 'ACT IV: Tython Summit - The Shadow Master!');
+
+    const maceArenaZ = TYTHON_MONOLITH_POS.z + 14;
+    const maceY = TYTHON_MONOLITH_POS.y + 0.7;
+    p.place(0, maceArenaZ, Math.PI, maceY + 1.2);
+    p.respawnPoint.set(0, TYTHON_MONOLITH_APPROACH_POS.y, TYTHON_MONOLITH_APPROACH_POS.z);
+    p.health = 100;
+    p.force = 100;
+    p.avatar.setVisible(true);
+    p.avatar.setSaberOn(true, this.game.audio, p.pos);
+    this.game.cam.resetUp();
+
+    // Place Grand Admiral Thrawn in person facing Mace before the Monolith
+    if (this.monolithThrawn) {
+      this.monolithThrawnPos.set(0, TYTHON_MONOLITH_POS.y + 0.7, TYTHON_MONOLITH_POS.z - 6);
+      this.monolithThrawnVel.set(0, 0, 0);
+      this.monolithThrawnState = 'idle';
+      this.monolithThrawn.group.position.copy(this.monolithThrawnPos);
+      this.monolithThrawn.group.rotation.set(0, 0, 0);
+      this.monolithThrawn.group.visible = true;
+    }
+
+    // Stage hooded Darth Jar Jar atop the Monolith steps ready for the reveal
+    this.darthJarJar?.resetForCutscene(
+      new THREE.Vector3(0, TYTHON_MONOLITH_POS.y + 4.1, TYTHON_MONOLITH_POS.z - 20),
+      0,
+    );
+    if (this.darthJarJar) this.darthJarJar.group.visible = false;
+
+    this.act4Stage = 'monolith_thrawn_fakeout';
+    this.act4PhaseT = 0;
+    this.act4ThrawnDialogueOpened = false;
+    this.act4ThrawnBlasted = false;
+    this.act4RevealMusicTriggered = false;
+    this.onCutsceneBannerChange?.(
+      true,
+      'TYTHON SUMMIT // THE OBSIDIAN MONOLITH',
+      'Grand Admiral Thrawn awaits before the ancient Whills nexus...',
+      '',
+    );
+  }
+
+  private openAct4ThrawnFakeoutDialogue(): void {
+    this.act4ThrawnDialogueOpened = true;
+    this.onCutsceneBannerChange?.(false, '', '', '');
+    this.game.input.exitLock();
+
+    const tree: DialogueTree = {
+      id: 'act4_monolith_thrawn_fakeout',
+      location: 'TYTHON SUMMIT // OBSIDIAN MONOLITH ALTAR',
+      startId: 'confront',
+      nodes: {
+        confront: {
+          id: 'confront',
+          speaker: 'GRAND ADMIRAL THRAWN',
+          title: 'The Architect of the Empire',
+          text: 'Thrawn stands calmly beneath crackling crimson spires, his white uniform illuminated by the storm. "At last, Master Windu. Every blockade, every Inquisitor, every step from Coruscant led you to this summit. I am the true architect behind the Imperial throne - and once I claim the Whills nexus within this Monolith, the Light Side will be extinguished forever."',
+          choices: [
+            {
+              tone: 'light',
+              label: 'The Force cannot be conquered by strategy, Thrawn. Stand down before this nexus consumes you.',
+              delta: 14,
+              flag: 'act4_thrawn_light',
+              nextId: null,
+            },
+            {
+              tone: 'dark',
+              label: 'Then stop talking and face Vaapad yourself, Admiral. Your grand design ends tonight.',
+              delta: -14,
+              flag: 'act4_thrawn_dark',
+              nextId: null,
+            },
+            {
+              tone: 'passive',
+              label: 'Sense the tremors behind the Monolith crown... someone far darker is standing directly behind him.',
+              delta: 0,
+              flag: 'act4_thrawn_passive',
+              nextId: null,
+            },
+          ],
+        },
+      },
+      onComplete: () => {
+        this.act4Stage = 'monolith_jarjar_reveal';
+        this.act4PhaseT = 0;
+        this.act4ThrawnBlasted = false;
+        this.act4RevealMusicTriggered = false;
+      },
+    };
+    openDialogue(tree, this.game.audio);
+  }
+
+  private openAct4FinalWhillsDialogue(): void {
+    this.act4FinalDialogueOpened = true;
+    this.onCutsceneBannerChange?.(false, '', '', '');
+    this.game.input.exitLock();
+
+    const tree: DialogueTree = {
+      id: 'act4_monolith_whills_ending',
+      location: 'TYTHON SUMMIT // FATE OF THE WHILLS',
+      startId: 'verdict',
+      nodes: {
+        verdict: {
+          id: 'verdict',
+          speaker: 'DARTH JAR JAR (DEFEATED)',
+          title: 'The Shadow Master Kneels',
+          text: 'His double-bladed crimson staff clatters across the fractured obsidian stone. Yellow Sith eyes flicker in disbelief as Darth Jar Jar drops to one knee before the humming Monolith. "Impossible... meesa orchestrated the Senate, the Clone Wars, the Emperor himself... What will yousa do with the Whills nexus, Master Jedi?"',
+          choices: [
+            {
+              tone: 'light',
+              label: 'Purify the Monolith core and restore the balance of the Whills across the Unknown Regions.',
+              delta: 25,
+              flag: 'act4_ending_light',
+              nextId: null,
+            },
+            {
+              tone: 'dark',
+              label: 'Claim the Shadow Master obsidian nexus with Vaapad and bend the dark void to your will.',
+              delta: -25,
+              flag: 'act4_ending_dark',
+              nextId: null,
+            },
+            {
+              tone: 'passive',
+              label: 'Seal the Monolith forever and vanish into Tython ancient sanctuary as a silent guardian.',
+              delta: 0,
+              flag: 'act4_ending_passive',
+              nextId: null,
+            },
+          ],
+        },
+      },
+      onComplete: (st) => {
+        const ending: 'light' | 'dark' | 'passive' = st.flags.act4_ending_dark
+          ? 'dark'
+          : st.flags.act4_ending_passive
+            ? 'passive'
+            : 'light';
+        this.progress.act4Completed = true;
+        this.progress.act4Ending = ending;
+        this.applyMonolithEndingVisuals(ending);
+
+        const burstHex = ending === 'dark' ? 0xd82868 : ending === 'passive' ? 0xeef8ff : 0x72f4ff;
+        const burstPos = TYTHON_MONOLITH_POS.clone().add(new THREE.Vector3(0, 14, -20));
+        this.game.fx.burst(burstPos, burstHex, 110, 26, { life: 1.4, gravity: 0 });
+        this.game.hud.flare(ending === 'dark' ? '#ff5888' : ending === 'passive' ? '#eef8ff' : '#80f4ff', 0.95, 0.5, 0.5, 0.65);
+        this.game.audio.dialogueChime(ending);
+        this.game.cam.shake(0.55);
+
+        // Hide defeated antagonists cleanly as the Monolith transforms
+        if (this.monolithThrawn) this.monolithThrawn.group.visible = false;
+        this.darthJarJar?.hide();
+
+        this.act4Stage = 'monolith_epilogue';
+        this.act4PhaseT = 0;
+        this.act4EpilogueCompleteFired = false;
+
+        const epLine =
+          ending === 'dark'
+            ? 'Crimson-violet thunder crowns the obsidian nexus as Mace claims the Shadow Master power with Vaapad.'
+            : ending === 'passive'
+              ? 'A serene silver-white aurora seals the Monolith forever. Tython returns to quiet guardianship.'
+              : 'A radiant golden-cyan beam pierces the storm, restoring the balance of the Whills across the Unknown Regions.';
+        this.onCutsceneBannerChange?.(
+          true,
+          'CAMPAIGN COMPLETE // MASTER OF THE WHILLS',
+          epLine,
+          'PRESS SPACE / A TO CONTINUE',
+        );
+      },
+    };
+    openDialogue(tree, this.game.audio);
+  }
+
+  private updateAct4Monolith(dt: number): void {
+    const fp = this.game.focusPos();
+    const p = this.game.player;
+    const inp = this.game.input;
+    const skipPressed = inp.pressed('Space') || inp.pressed('Enter') || inp.padPressed(PAD.A);
+
+    // 1. Animate floating Whills pillars, halo, ending beam & 3 crackling lightning conduits when within sight
+    const distMono = fp.distanceTo(TYTHON_MONOLITH_POS);
+    if (distMono < 420 || this.isAct4Active()) {
+      this.monolithHalo.rotation.z += dt * (this.isAct4Active() ? 1.1 : 0.35);
+      for (let i = 0; i < this.monolithFloatPillars.length; i++) {
+        const pl = this.monolithFloatPillars[i];
+        pl.mesh.position.y = pl.baseY + Math.sin(this.elapsed * pl.speed + pl.phase) * 1.45;
+        pl.mesh.rotation.y += dt * 0.22;
+      }
+      if (this.monolithEndingBeam.visible) {
+        this.monolithEndingBeam.rotation.y += dt * 0.5;
+        this.monolithEndingHalo.rotation.z -= dt * 0.8;
+        this.monolithEndingHalo.position.y = 14 + Math.sin(this.elapsed * 1.8) * 3.5;
+      }
+      for (let i = 0; i < this.monolithConduits.length; i++) {
+        const c = this.monolithConduits[i];
+        c.bolt.visible = true;
+        c.bolt.setArc(c.a, c.b, c.pts, 1.8, 1.4, 1.0);
+      }
+    }
+    this.monolithLightningFlash = Math.max(0, this.monolithLightningFlash - dt * 2.5);
+
+    // Keep Thrawn animated if visible
+    if (this.monolithThrawn?.group.visible) {
+      if (this.monolithThrawnVel.lengthSq() > 0.01) {
+        this.monolithThrawnVel.y -= 24 * dt;
+        this.monolithThrawnPos.addScaledVector(this.monolithThrawnVel, dt);
+        const fy = TYTHON_MONOLITH_POS.y + 0.7;
+        if (this.monolithThrawnPos.y < fy) {
+          this.monolithThrawnPos.y = fy;
+          this.monolithThrawnVel.set(0, 0, 0);
+        }
+        this.monolithThrawn.group.position.copy(this.monolithThrawnPos);
+      }
+      this.monolithThrawn.syncPose(this.elapsed, this.monolithThrawnState, dt);
+    }
+
+    // 2. Auto-trigger Act IV when approaching Tython Mountain Monolith (< 44m) after AT-AT defeated!
+    if (this.act4Stage === 'idle' && !this.progress.act4Completed && this.progress.atatDefeated) {
+      if (fp.distanceTo(TYTHON_MONOLITH_POS) < 44 && !isDialogueOpen()) {
+        this.beginAct4MonolithSequence();
+        return;
+      }
+    }
+
+    if (this.act4Stage === 'idle' || this.act4Stage === 'done') return;
+
+    this.act4PhaseT += dt;
+    const cam = this.game.camera;
+
+    // 3. Phase 4A: Thrawn Fakeout Cutscene -> 3-Choice Dialogue
+    if (this.act4Stage === 'monolith_thrawn_fakeout') {
+      const u = smoothstep(0, 2.2, this.act4PhaseT);
+      cam.position.set(
+        lerp(14, 7.5, u),
+        TYTHON_MONOLITH_POS.y + lerp(6.8, 3.8, u),
+        TYTHON_MONOLITH_POS.z + lerp(22, 10, u),
+      );
+      cam.lookAt(0, TYTHON_MONOLITH_POS.y + 2.6, TYTHON_MONOLITH_POS.z - 8);
+      if (!this.act4ThrawnDialogueOpened && this.act4PhaseT >= 2.0) {
+        this.openAct4ThrawnFakeoutDialogue();
+      }
+      return;
+    }
+
+    // 4. Phase 4B: Darth Jar Jar Reveal Cutscene (Lightning blasts Thrawn -> Hood Throw -> Double Saber Ignite -> Organ Score!)
+    if (this.act4Stage === 'monolith_jarjar_reveal') {
+      const dur = 6.8;
+      // 0.35s: Crimson Sith Lightning erupts from the Monolith crown, blasting Thrawn off his feet!
+      if (!this.act4ThrawnBlasted && this.act4PhaseT >= 0.35) {
+        this.act4ThrawnBlasted = true;
+        this.monolithLightningFlash = 1.0;
+        this.monolithThrawnState = 'dead';
+        this.monolithThrawnVel.set(9.5, 6.2, 7.5);
+        this.game.fx.burst(this.monolithThrawnPos.clone().add(new THREE.Vector3(0, 1.3, 0)), 0xff1e38, 65, 14, { life: 0.72 });
+        this.game.audio.forceLightningArc();
+        this.game.audio.spaceExplosion(0.85, this.monolithThrawnPos);
+        this.game.cam.shake(0.68);
+        this.game.hud.flare('#ff3448', 0.85, 0.5, 0.5, 0.42);
+        this.onCutsceneBannerChange?.(
+          true,
+          '??? // SHADOW OF THE MONOLITH',
+          'Grand Admiral... yousa played yousa part well!',
+          'PRESS SPACE / A TO SKIP',
+        );
+      }
+
+      if (this.act4PhaseT >= 0.35 && this.act4PhaseT < 1.7) {
+        this.monolithRevealBolt.visible = true;
+        this.monolithRevealBolt.setArc(
+          TYTHON_MONOLITH_POS.clone().add(new THREE.Vector3(0, 62, -22)),
+          this.monolithThrawnPos.clone().add(new THREE.Vector3(0, 1.1, 0)),
+          this.monolithRevealPts,
+          2.2,
+          1.5,
+          1.2,
+        );
+      } else {
+        this.monolithRevealBolt.visible = false;
+      }
+
+      // 1.4s: Dark-cloaked figure descends from the Monolith steps
+      if (this.darthJarJar && this.act4PhaseT >= 1.4) {
+        this.darthJarJar.group.visible = true;
+        const stepU = smoothstep(1.4, 3.6, this.act4PhaseT);
+        const jy = lerp(TYTHON_MONOLITH_POS.y + 4.1, TYTHON_MONOLITH_POS.y + 0.7, stepU);
+        const jz = lerp(TYTHON_MONOLITH_POS.z - 20, TYTHON_MONOLITH_POS.z - 8, stepU);
+        this.darthJarJar.pos.set(0, jy, jz);
+        this.darthJarJar.group.position.copy(this.darthJarJar.pos);
+        this.darthJarJar.group.rotation.y = 0;
+        this.darthJarJar.skin.syncPose(this.elapsed, stepU < 0.98 ? 'walk' : 'idle', dt);
+
+        // 3.5s: Throws back his hood, reveals glowing sulfur-yellow Sith eyes & ignites double-bladed crimson lightsaber!
+        if (!this.act4RevealMusicTriggered && this.act4PhaseT >= 3.5) {
+          this.act4RevealMusicTriggered = true;
+          this.darthJarJar.skin.revealHood(true);
+          this.darthJarJar.skin.setSaberIgnited(true);
+          this.game.audio.saberOn(this.darthJarJar.pos);
+          this.game.fx.burst(this.darthJarJar.pos.clone().add(new THREE.Vector3(0, 1.5, 0)), 0xff2238, 48, 12, { life: 0.6 });
+          this.game.cam.shake(0.38);
+          this.onCutsceneBannerChange?.(
+            true,
+            'DARTH JAR JAR // MASTER OF THE EMPEROR',
+            'The true Master of the Emperor! Now yousa face the Shadow of the Whills!',
+            'PRESS SPACE / A TO FIGHT',
+          );
+        }
+      }
+
+      // Dramatic sweeping reveal camera: wide blast -> heroic close-up on Darth Jar Jar!
+      const camU = smoothstep(1.4, 5.2, this.act4PhaseT);
+      cam.position.set(
+        lerp(-11, 3.8, camU),
+        TYTHON_MONOLITH_POS.y + lerp(6.2, 2.5, camU),
+        TYTHON_MONOLITH_POS.z + lerp(10, -1.6, camU),
+      );
+      cam.lookAt(
+        0,
+        TYTHON_MONOLITH_POS.y + lerp(3.4, 1.95, camU),
+        TYTHON_MONOLITH_POS.z + lerp(-12, -8, camU),
+      );
+
+      if (this.act4PhaseT >= dur || (this.act4PhaseT > 1.2 && skipPressed)) {
+        this.monolithRevealBolt.visible = false;
+        this.onCutsceneBannerChange?.(false, '', '', '');
+        if (this.darthJarJar) {
+          this.darthJarJar.pos.set(0, TYTHON_MONOLITH_POS.y + 0.7, TYTHON_MONOLITH_POS.z - 8);
+          this.darthJarJar.beginDuel();
+        }
+        this.act4Stage = 'monolith_jarjar_duel';
+        this.act4PhaseT = 0;
+        this.game.hud.toast('ACT IV FINAL DUEL: DARTH JAR JAR - SHADOW OF THE WHILLS!', '#ff4862');
+      }
+      return;
+    }
+
+    // 5. Phase 4C: 3-Phase Boss Duel vs Darth Jar Jar (Obsidian Shards + Sweeping Sith Force Lightning!)
+    if (this.act4Stage === 'monolith_jarjar_duel' && this.darthJarJar) {
+      // Keep player inside the r=33.5m high-altitude obsidian arena so they don't accidentally walk off the cliff during duel
+      if (p.mode === 'foot') {
+        const pdx = p.pos.x - TYTHON_MONOLITH_POS.x;
+        const pdz = p.pos.z - TYTHON_MONOLITH_POS.z;
+        const pDist = Math.hypot(pdx, pdz);
+        if (pDist > 33) {
+          p.pos.x = TYTHON_MONOLITH_POS.x + (pdx / pDist) * 33;
+          p.pos.z = TYTHON_MONOLITH_POS.z + (pdz / pDist) * 33;
+        }
+      }
+
+      // Sweeping Red Sith Force Lightning arcs during Phase 2 Barrier!
+      const barrierOn = this.darthJarJar.alive && this.darthJarJar.barrierActive;
+      for (let i = 0; i < this.monolithSithLightning.length; i++) {
+        const sl = this.monolithSithLightning[i];
+        sl.bolt.visible = barrierOn;
+        if (barrierOn) {
+          const handPos = this.darthJarJar.skin.getHandWorldPos(_v1);
+          const sweepAng = Math.sin(this.elapsed * 1.6 + i * Math.PI) * 1.15;
+          const targetP = _v2.set(
+            TYTHON_MONOLITH_POS.x + Math.sin(sweepAng) * 20,
+            TYTHON_MONOLITH_POS.y + 1.1,
+            TYTHON_MONOLITH_POS.z + 10 + Math.cos(sweepAng) * 12,
+          );
+          sl.bolt.setArc(handPos, targetP, sl.pts, 1.4, 1.0, 1.1);
+          // Sweep damage if player stands directly inside the crackling crimson lightning beam (block/roll avoids!)
+          if (p.mode === 'foot' && !p.dead && !p.isRolling && !p.blockHeld) {
+            if (distPointSeg3(p.pos.clone().add(new THREE.Vector3(0, 1.0, 0)), handPos, targetP).d < 1.35) {
+              if (Math.random() < dt * 4) {
+                p.takeDamage(5);
+              }
+            }
+          }
+        }
+      }
+
+      // Update suspended Crimson Obsidian Force Shards (bobbing gently until grabbed or Force-pushed into barrier!)
+      for (let i = 0; i < this.monolithShards.length; i++) {
+        const sh = this.monolithShards[i];
+        if (!sh.active) {
+          if (barrierOn && sh.respawnT > 0) {
+            sh.respawnT -= dt;
+            if (sh.respawnT <= 0) {
+              sh.active = true;
+              sh.prop.pos.copy(sh.home);
+              sh.prop.vel.set(0, 0, 0);
+              sh.prop.held = false;
+              sh.prop.thrown = false;
+              sh.prop.mesh.position.copy(sh.home);
+              sh.prop.mesh.visible = true;
+            }
+          }
+          continue;
+        }
+        sh.prop.mesh.rotation.y += dt * 1.9;
+        if (!sh.prop.held && !sh.prop.thrown) {
+          sh.prop.pos.set(sh.home.x, sh.home.y + Math.sin(this.elapsed * 2.5 + i * 2.1) * 0.55, sh.home.z);
+          sh.prop.vel.set(0, 0, 0);
+          sh.prop.mesh.position.copy(sh.prop.pos);
+        } else if (sh.prop.thrown) {
+          // Check impact with Darth Jar Jar's Phase 2 Crimson Force Barrier!
+          const bossC = _v1.copy(this.darthJarJar.pos).add(new THREE.Vector3(0, 1.4, 0));
+          if (sh.prop.pos.distanceTo(bossC) < 4.4) {
+            this.darthJarJar.hitBarrier(52, sh.prop.pos.clone());
+            sh.active = false;
+            sh.respawnT = 4.5;
+            sh.prop.thrown = false;
+            sh.prop.vel.set(0, 0, 0);
+            sh.prop.mesh.visible = false;
+          } else if (sh.prop.pos.distanceTo(TYTHON_MONOLITH_POS) > 52) {
+            // Reset missed shard cleanly back to its hover pedestal
+            sh.prop.thrown = false;
+            sh.prop.vel.set(0, 0, 0);
+            sh.prop.pos.copy(sh.home);
+            sh.prop.mesh.position.copy(sh.home);
+          }
+        }
+      }
+      return;
+    }
+
+    // 6. Phase 4D: Epilogue Cinematic Pan -> Grand Campaign Medal Ceremony & Tython Free-Roam Unlock!
+    if (this.act4Stage === 'monolith_epilogue') {
+      const dur = 5.4;
+      const u = smoothstep(0, dur, this.act4PhaseT);
+      const orbitAng = lerp(-0.45, 0.85, u);
+      const rad = lerp(9.5, 24, u);
+      cam.position.set(
+        p.pos.x + Math.sin(orbitAng) * rad,
+        p.pos.y + lerp(2.8, 12.5, u),
+        p.pos.z + Math.cos(orbitAng) * rad,
+      );
+      cam.lookAt(TYTHON_MONOLITH_POS.x, TYTHON_MONOLITH_POS.y + lerp(4, 24, u), TYTHON_MONOLITH_POS.z - 14);
+
+      if (!this.act4EpilogueCompleteFired && (this.act4PhaseT >= dur || (this.act4PhaseT > 1.2 && skipPressed))) {
+        this.act4EpilogueCompleteFired = true;
+        this.act4Stage = 'done';
+        this.onCutsceneBannerChange?.(false, '', '', '');
+        this.onAct4Complete?.(this.progress.act4Ending ?? 'light');
+      }
+    }
   }
 
   private updateTiePatrolsAndWaterWakes(dt: number): void {
@@ -3004,6 +4629,29 @@ export class TythonWorld {
   }
 
   private updateDynamicLights(_dt: number, fp: THREE.Vector3): void {
+    if (this.act4Stage === 'monolith_epilogue') {
+      const endKind = this.progress.act4Ending ?? 'light';
+      this.fxLightA.color.setHex(endKind === 'dark' ? 0xd82868 : endKind === 'passive' ? 0xeef8ff : 0x72f4ff);
+      this.fxLightA.position.copy(TYTHON_MONOLITH_POS).add(new THREE.Vector3(0, 14, -12));
+      this.fxLightA.intensity = 5.0;
+      this.fxLightB.color.setHex(endKind === 'dark' ? 0x9c32ff : 0xffe488);
+      this.fxLightB.position.copy(this.game.player.pos).add(new THREE.Vector3(0, 4, 4));
+      this.fxLightB.intensity = 2.8;
+      return;
+    }
+    if (this.isAct4Active() || fp.distanceTo(TYTHON_MONOLITH_POS) < 95) {
+      this.fxLightA.color.setHex(0xff203c);
+      this.fxLightA.position.copy(
+        this.darthJarJar?.group.visible
+          ? this.darthJarJar.pos.clone().add(new THREE.Vector3(0, 2.4, 0))
+          : TYTHON_MONOLITH_POS.clone().add(new THREE.Vector3(0, 12, -12)),
+      );
+      this.fxLightA.intensity = 3.6 + this.monolithLightningFlash * 4.5;
+      this.fxLightB.color.setHex(0x9c48ff);
+      this.fxLightB.position.copy(TYTHON_MONOLITH_POS).add(new THREE.Vector3(0, 18, 0));
+      this.fxLightB.intensity = 2.8;
+      return;
+    }
     if (this.atatState === 'phase2_grab') {
       this.fxLightA.color.setHex(0x88f2ff);
       this.fxLightA.position.copy(this.game.player.pos).add(new THREE.Vector3(0, 2.5, 0));

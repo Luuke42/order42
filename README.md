@@ -124,6 +124,8 @@ src/
   - "Woman Walking" (Chiss head) (https://sketchfab.com/3d-models/woman-walking-7fdd3ab66966442db81cc8a7f4f741aa) by Arion Digital - CC BY 4.0
   - "Inquisitor body" (https://sketchfab.com/3d-models/inquisitor-body-61c0f1a9e01b483a920d9bab1217b7bd) by Cyber_Monkey - CC BY 4.0
   - "Scout Trooper Starwars" (https://sketchfab.com/3d-models/scout-trooper-starwars-d4e82e4467324f04a80c0652fc6d901b) by twitte_king - CC BY 4.0
+  - "Jar Jar Binks" (https://sketchfab.com/3d-models/jar-jar-binks-85aef3e496d44e9b95c7386035c0ef10) by Mind Mulch for The Masses - CC BY 4.0
+  - "Clone trooper (Phase I) || Episode II: AOTC" (https://sketchfab.com/3d-models/clone-trooper-phase-i-episode-ii-aotc-c64ea97f5e854920b092d1d29763c935) by Aurek - CC BY 4.0
 - **Classical Music (Public Domain / CC0):**
   - "Bach/Marcello, Adagio BWV 974" performed by Constantin Stephan (2019)
   - "Vivaldi's Summer, RV 315 - III. Presto" performed by The Modena Chamber Orchestra (PDM-owner, via Wikimedia Commons)

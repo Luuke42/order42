@@ -16,13 +16,22 @@ import { Ship, type LockableTarget } from '../vehicles/ship';
 import { TythonWorld, tythonHeight, type TythonProgressState } from './tythonWorld';
 
 export interface CampaignCheckpoint {
-  cp: number; // 0..9 (0..1 Act I, 2..4 Act II, 5..9 Act III Tython)
-  act: number; // 1..3
+  cp: number; // 0..11 (0..1 Act I, 2..4 Act II, 5..9 Act III Tython, 10..11 Act IV Monolith Finale)
+  act: number; // 1..4
   stageTag: string;
   label: string;
   elapsed: number;
   purifiedWhite: boolean;
   tython?: TythonProgressState;
+}
+
+export interface CampaignCompletionSummary {
+  elapsed: number;
+  rebelBaseTier: number;
+  shipsUnlocked: number;
+  townsLiberated: number;
+  ending: 'light' | 'dark' | 'passive';
+  podraceDone: boolean;
 }
 
 export interface CampaignObjective {
@@ -56,7 +65,9 @@ const CHECKPOINT_DEFS: readonly CheckpointDef[] = [
   { cp: 6, act: 3, stageTag: 'ACT III-B', label: 'Act III-B: Tython - Rebel Base & Temples' },
   { cp: 7, act: 3, stageTag: 'ACT III-C', label: 'Act III-C: Tython - Whills Sanctuary & Western Storm' },
   { cp: 8, act: 3, stageTag: 'ACT III-D', label: 'Act III-D: Tython Cliffs - Imperial AT-AT Boss' },
-  { cp: 9, act: 3, stageTag: 'ACT III COMPLETE', label: 'Act III Complete - Tython Liberated (Act IV Ready)' },
+  { cp: 9, act: 3, stageTag: 'ACT III COMPLETE', label: 'Act III Complete - Ascend to the Tython Monolith' },
+  { cp: 10, act: 4, stageTag: 'ACT IV', label: 'ACT IV: Tython Summit - The Shadow Master' },
+  { cp: 11, act: 4, stageTag: 'COMPLETE', label: 'CAMPAIGN COMPLETE: Master of the Whills' },
 ];
 
 type CampaignPhase =
@@ -323,7 +334,7 @@ export class EscapeOrderCampaign {
     this.fxLightB = new THREE.PointLight(0xff3844, 0, 95, 1.4);
     this.game.scene.add(this.fxLightA, this.fxLightB);
 
-    // Act III Explorable Planet Tython (reuses fxLightA & fxLightB -> zero added scene lights!)
+    // Act III & IV Explorable Planet Tython + Monolith Finale (reuses fxLightA & fxLightB -> zero added scene lights!)
     this.tythonWorld = new TythonWorld(this.game, this.fxLightA, this.fxLightB);
     this.tythonWorld.onMilestoneSaved = (cp, toastMsg) => {
       this.saveCheckpoint(cp, false);
@@ -331,6 +342,27 @@ export class EscapeOrderCampaign {
     };
     this.tythonWorld.onAtAtDefeated = () => {
       this.saveCheckpoint(9, true);
+    };
+    this.tythonWorld.onCutsceneBannerChange = (open, speaker, line, hint) => {
+      this.onCutsceneBannerChange?.(open, speaker, line, hint);
+    };
+    this.tythonWorld.onAct4Complete = (_ending) => {
+      this.completed = true;
+      this.saveCheckpoint(11, false);
+      this.onComplete?.();
+    };
+  }
+
+  getCompletionSummary(): CampaignCompletionSummary {
+    const tier = this.tythonWorld.getRebelBaseTier();
+    const towns = this.tythonWorld.progress.townsLiberated.filter(Boolean).length;
+    return {
+      elapsed: this.elapsed,
+      rebelBaseTier: tier,
+      shipsUnlocked: Math.min(8, tier + 1),
+      townsLiberated: towns,
+      ending: this.tythonWorld.progress.act4Ending ?? 'light',
+      podraceDone: this.tythonWorld.progress.podraceDone,
     };
   }
 
@@ -348,7 +380,7 @@ export class EscapeOrderCampaign {
       const def = CHECKPOINT_DEFS[cp];
       return {
         cp,
-        act: typeof p.act === 'number' && Number.isFinite(p.act) ? clamp(Math.floor(p.act), 1, 3) : def.act,
+        act: typeof p.act === 'number' && Number.isFinite(p.act) ? clamp(Math.floor(p.act), 1, 4) : def.act,
         stageTag: typeof p.stageTag === 'string' && p.stageTag.length > 0 ? p.stageTag : def.stageTag,
         label: typeof p.label === 'string' && p.label.length > 0 ? p.label : def.label,
         elapsed: typeof p.elapsed === 'number' && Number.isFinite(p.elapsed) && p.elapsed >= 0 ? p.elapsed : 0,
@@ -436,14 +468,15 @@ export class EscapeOrderCampaign {
   // Public Queries for Game / HUD / Ship
   // ---------------------------------------------------------------------------
   isCutsceneActive(): boolean {
+    if (!this.active) return false;
+    if (this.phase === 'act3_tython' && this.tythonWorld.isCutsceneActive()) return true;
     return (
-      this.active &&
-      (this.phase === 'act1_intro_cutscene' ||
-        this.phase === 'act2_isd_cutscene' ||
-        this.phase === 'act2_isd_destruction' ||
-        this.phase === 'act2_ring_lockin' ||
-        this.phase === 'act2_red_hyperspace' ||
-        this.phase === 'act2_finale_cutscene')
+      this.phase === 'act1_intro_cutscene' ||
+      this.phase === 'act2_isd_cutscene' ||
+      this.phase === 'act2_isd_destruction' ||
+      this.phase === 'act2_ring_lockin' ||
+      this.phase === 'act2_red_hyperspace' ||
+      this.phase === 'act2_finale_cutscene'
     );
   }
 
@@ -731,7 +764,7 @@ export class EscapeOrderCampaign {
       case 'act3_tython': {
         const tobj = this.tythonWorld.getObjective();
         return {
-          act: 3,
+          act: this.tythonWorld.isAct4Active() || this.currentCp >= 10 ? 4 : 3,
           stageTag: tobj.stageTag,
           title: tobj.title,
           detail: tobj.detail,
@@ -945,19 +978,25 @@ export class EscapeOrderCampaign {
     this.tythonWorld.exit();
 
     if (cp >= 5) {
-      // Act III: Explorable Whills Planet Tython!
+      // Act III & IV: Explorable Whills Planet Tython + Monolith Finale!
       this.game.phys.extraObbs = this.tythonWorld.obbs;
       this.game.phys.extraWalkables = [];
       this.setPhase('act3_tython');
       this.tythonWorld.enter(this.maceEta2, this.maceSkin, this.pendingTythonProgress, cp);
+      if (this.game.world) {
+        this.game.world.forceProps = this.tythonWorld.getForceProps();
+      }
       this.pendingTythonProgress = null;
       this.saveCheckpoint(cp, false);
       return;
     }
 
-    // Restore Act I/II OBBs & Mace Act I-II stump appearance
+    // Restore Act I/II OBBs, ForceProps & Mace Act I-II stump appearance
     this.game.phys.extraObbs = this.act1Obbs;
     this.game.phys.extraWalkables = this.act1Walkables;
+    if (this.game.world) {
+      this.game.world.forceProps = this.campaignForceProps;
+    }
     if (this.maceSkin) {
       this.maceSkin.setProstheticDroidArm(false);
       this.maceSkin.setSamuraiJediOutfit(false);

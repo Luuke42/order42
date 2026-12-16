@@ -11,6 +11,7 @@ export type BattlefrontDestId =
   | 'order66'
   | 'escape_campaign'
   | 'tython'
+  | 'monolith'
   | 'icemoon'
   | 'meridian'
   | 'nonnah'
@@ -45,6 +46,7 @@ const PLANET_REL_PATHS: Record<BattlefrontDestId, string> = {
   order66: 'assets/maps/coruscant.jpg',
   escape_campaign: 'assets/cards/campaign_escape_order.jpg',
   tython: 'assets/cards/campaign_tython.jpg',
+  monolith: 'assets/cards/campaign_monolith.jpg',
   icemoon: 'assets/maps/hoth.jpg',
   meridian: 'assets/maps/scarif.jpg',
   nonnah: 'assets/maps/scarif.jpg',
@@ -147,8 +149,8 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
   escape_campaign: {
     id: 'escape_campaign',
     planet: 'CORUSCANT DEPTHS',
-    region: 'STORY CAMPAIGN / ACTS I - III',
-    location: 'LEVEL 1313 -> ORBIT -> ICE MOON -> TYTHON',
+    region: 'STORY CAMPAIGN / ACTS I - IV',
+    location: 'LEVEL 1313 -> ORBIT -> ICE MOON -> TYTHON -> MONOLITH',
     coords: 'GRID L-09 -> UNKNOWN REGIONS',
     gx: 0.52,
     gy: 0.48,
@@ -169,6 +171,19 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     py: 0.0,
     accent: '#78e8ff',
     planetHue: ['#163248', '#2a6b88', '#8ee6ff'],
+  },
+  monolith: {
+    id: 'monolith',
+    planet: 'TYTHON MONOLITH',
+    region: 'ACT IV FINALE // THE SHADOW MASTER',
+    location: 'NORTHERN OBSIDIAN SUMMIT / WHILLS NEXUS',
+    coords: 'GRID L-10 / 84.10 N 00.00 E',
+    gx: 0.44,
+    gy: 0.38,
+    px: 0.0,
+    py: -0.06,
+    accent: '#ff4464',
+    planetHue: ['#1e0c22', '#521432', '#ff4464'],
   },
   icemoon: {
     id: 'icemoon',

@@ -22,7 +22,7 @@ import { getPodracerSpec, PODRACER_ROSTER, PodracerId, PodracerSpec } from './ve
 import type { ShipVariant } from './vehicles/ship';
 import { BattlefrontDestId, BattlefrontLoader, getGalaxyImageUrl, planetImageUrl } from './ui/battlefrontLoader';
 import { GalaxyFocusId, GalaxyHighlighter } from './ui/galaxyHighlight';
-import { isDialogueOpen } from './ui/dialogue';
+import { alignmentLabel, getAlignmentState, isDialogueOpen } from './ui/dialogue';
 import {
   checkForUpdates,
   getInstalledVersion,
@@ -172,6 +172,8 @@ const btnO66Continue = document.getElementById('btnO66Continue') as HTMLButtonEl
 const o66CpLabel = document.getElementById('o66CpLabel')!;
 const btnCampaignContinue = document.getElementById('btnCampaignContinue') as HTMLButtonElement | null;
 const campaignCpLabel = document.getElementById('campaignCpLabel');
+const campaignProgBadge = document.getElementById('campaignProgBadge');
+const campaignAlignBadge = document.getElementById('campaignAlignBadge');
 const missionComplete = document.getElementById('missionComplete')!;
 const mcReplayBtn = document.getElementById('mcReplayBtn') as HTMLButtonElement;
 const mcReturnBtn = document.getElementById('mcReturnBtn') as HTMLButtonElement;
@@ -432,6 +434,7 @@ type SquadronMissionId =
   | 'geonosis_jedi'
   | 'escape_order_campaign'
   | 'escape_order_tython'
+  | 'escape_order_monolith'
   | 'order66_campaign'
   | 'republic_commando';
 
@@ -484,10 +487,10 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
   {
     id: 'escape_order_campaign',
     category: 'on_foot',
-    title: 'Escape the Order (Acts I - III)',
+    title: 'Escape the Order (Acts I - IV)',
     series: 'Story Campaign / Playable Mace Windu',
-    subtitle: 'Coruscant Depths -> Star Destroyer -> Ice Moon -> Planet Tython',
-    description: 'Play as Mace Windu across Acts I - III: survive Coruscant Level 1313 using only the Force, shatter an Imperial Star Destroyer in your Purple Eta-2, purify a Sith crystal on the spherical Ice Moon, and explore ancient Tython with your Battle-Droid arm, Samurai-Jedi armor, growing Rebel Base, and AT-AT boss.',
+    subtitle: 'Coruscant -> Star Destroyer -> Ice Moon -> Tython -> Monolith Finale',
+    description: 'Play as Mace Windu across all 4 Acts: survive Coruscant Level 1313 using only the Force, shatter an Imperial Star Destroyer in your Purple Eta-2, purify a Sith crystal on the Ice Moon, liberate Tython with your Battle-Droid arm and Rebel Base, and ascend the Mountain Monolith for the Darth Jar Jar finale.',
     planetAsset: 'assets/cards/campaign_escape_order.jpg',
     focus: 'escape_campaign',
     actionLabel: 'Start Campaign',
@@ -502,6 +505,17 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
     planetAsset: 'assets/cards/campaign_tython.jpg',
     focus: 'tython',
     actionLabel: 'Deploy to Tython',
+  },
+  {
+    id: 'escape_order_monolith',
+    category: 'on_foot',
+    title: 'Act IV: Monolith Finale (Darth Jar Jar)',
+    series: 'Escape the Order / Act IV Climax',
+    subtitle: 'Tython Summit / Thrawn Fakeout / 3-Phase Sith Boss Duel',
+    description: 'Ascend Tython northern summit in full Samurai-Jedi armor with your Purified White Lightsaber Staff. Confront Grand Admiral Thrawn at the obsidian altar, witness the shocking Shadow Master reveal, and duel Darth Jar Jar across 3 For-Honor phases to decide the fate of the Whills.',
+    planetAsset: 'assets/cards/campaign_monolith.jpg',
+    focus: 'monolith',
+    actionLabel: 'Ascend Monolith',
   },
   {
     id: 'order66_campaign',
@@ -1042,10 +1056,17 @@ const updateAssaultPreview = () => {
   } else if (currentView === 'squadrons') {
     syncPodStatBars(null);
     const m = SQUADRON_MISSIONS.find((x) => x.id === selectedSquadronMission) ?? SQUADRON_MISSIONS[0];
-    img = hoverPreview?.img ?? assetUrl(m.planetAsset);
+    const campSaved = m.id === 'escape_order_campaign' ? EscapeOrderCampaign.getSavedCheckpoint() : null;
+    const defaultAsset =
+      m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 9
+        ? 'assets/cards/campaign_monolith.jpg'
+        : m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 5
+          ? 'assets/cards/campaign_tython.jpg'
+          : m.planetAsset;
+    img = hoverPreview?.img ?? assetUrl(defaultAsset);
     title = hoverPreview?.title ?? m.title;
     sub = hoverPreview?.sub ?? `${m.series} - ${m.description}`;
-    focus = hoverPreview?.focus ?? m.focus;
+    focus = hoverPreview?.focus ?? (m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 9 ? 'monolith' : m.focus);
   } else {
     syncPodStatBars(null);
     if (currentView === 'nonnah') {
@@ -1352,7 +1373,10 @@ function syncGamepadChrome() {
   const padHints = isControllerActive();
   allBackBtns.forEach((b) => { b.textContent = padHints ? 'Back [B]' : 'Back'; });
   rspDeployBtn.textContent = padHints ? 'Deploy [A]' : 'Deploy';
-  mcReplayBtn.textContent = padHints ? 'Retry [A]' : 'Retry';
+  const isCampFreeRoam = !!(game?.campaign?.active && game.campaign.completed);
+  mcReplayBtn.textContent = isCampFreeRoam
+    ? (padHints ? 'Tython Free-Roam [A]' : 'Tython Free-Roam')
+    : (padHints ? 'Retry [A]' : 'Retry');
   mcReturnBtn.textContent = padHints ? 'Main Menu [B]' : 'Main Menu';
   arReplayBtn.textContent = padHints ? 'Retry [A]' : 'Retry';
   arMenuBtn.textContent = padHints ? 'Main Menu [B]' : 'Main Menu';
@@ -1659,9 +1683,11 @@ const renderSquadronMissions = () => {
   const campSaved = EscapeOrderCampaign.getSavedCheckpoint();
   squadronCards.innerHTML = list.map((m) => {
     const assetPath =
-      m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 5
-        ? 'assets/cards/campaign_tython.jpg'
-        : m.planetAsset;
+      m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 9
+        ? 'assets/cards/campaign_monolith.jpg'
+        : m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 5
+          ? 'assets/cards/campaign_tython.jpg'
+          : m.planetAsset;
     const img = assetUrl(assetPath);
     const med = earned[m.id];
     let medBadge = med ? `<span class="sqMedalPill ${med.toLowerCase()}">${med} Medal</span>` : '';
@@ -1682,12 +1708,19 @@ const renderSquadronMissions = () => {
   squadronCards.querySelectorAll<HTMLImageElement>('.saCardImg').forEach(bindImgFallback);
   squadronCards.querySelectorAll<HTMLButtonElement>('[data-sq-mission]').forEach((b) => {
     const m = list.find((x) => x.id === b.dataset.sqMission)!;
+    const hovAsset =
+      m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 9
+        ? 'assets/cards/campaign_monolith.jpg'
+        : m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 5
+          ? 'assets/cards/campaign_tython.jpg'
+          : m.planetAsset;
+    const hovFocus = m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 9 ? 'monolith' : m.focus;
     b.addEventListener('mouseenter', () => {
       hoverPreview = {
-        img: assetUrl(m.planetAsset),
+        img: assetUrl(hovAsset),
         title: m.title,
         sub: `${m.series} - ${m.description}`,
-        focus: m.focus,
+        focus: hovFocus,
       };
       updateAssaultPreview();
     });
@@ -1959,8 +1992,9 @@ const focusForMenuAct = (act?: string): GalaxyFocusId => {
   if (act === 'level:jedi') return 'geonosis';
   if (act === 'view:nonnah' || act === 'level:nonnah') return 'nonnah';
   if (act === 'level:o66_new' || act === 'level:o66_continue') return 'order66';
-  if (act === 'level:campaign_new' || act === 'level:campaign_continue') return 'escape_campaign';
+  if (act === 'level:campaign_new' || act === 'level:campaign_continue' || act === 'level:campaign_act1' || act === 'level:campaign_act2') return 'escape_campaign';
   if (act === 'level:campaign_tython') return 'tython';
+  if (act === 'level:campaign_act4') return 'monolith';
   if (act === 'level:meridian') return 'meridian';
   return 'none';
 };
@@ -2314,6 +2348,21 @@ const syncMenuLabels = () => {
       campaignCpLabel.textContent = campSaved.stageTag;
     } else {
       btnCampaignContinue.style.display = 'none';
+    }
+  }
+  if (campaignProgBadge && campaignAlignBadge) {
+    const alignSt = getAlignmentState();
+    const alignTxt = alignmentLabel(alignSt.score);
+    campaignAlignBadge.textContent = alignTxt;
+    campaignAlignBadge.style.color = alignSt.score >= 15 ? '#66e4ff' : alignSt.score <= -15 ? '#ff5c66' : '#f2d282';
+    if (campSaved && campSaved.cp >= 11) {
+      campaignProgBadge.textContent = 'Campaign: Acts I - IV Complete';
+    } else if (campSaved && campSaved.cp >= 9) {
+      campaignProgBadge.textContent = `Progress: ${campSaved.stageTag} (Monolith Ready)`;
+    } else if (campSaved && campSaved.cp > 0) {
+      campaignProgBadge.textContent = `Progress: ${campSaved.stageTag} (Act ${campSaved.act}/4)`;
+    } else {
+      campaignProgBadge.textContent = 'Progress: 4-Act Story Campaign';
     }
   }
 
@@ -3296,24 +3345,34 @@ async function ensureGame(): Promise<Game | null> {
           }
         } else if (g.campaign?.active) {
           recordSquadronMedal('escape_order_campaign', 'GOLD');
+          recordSquadronMedal('escape_order_monolith', 'GOLD');
           renderSquadronMissions();
           syncMenuLabels();
+          const sum = g.campaign.getCompletionSummary();
+          const alignRank = alignmentLabel(getAlignmentState().score);
+          const endingNote =
+            sum.ending === 'dark'
+              ? 'Vaapad Nexus Claimed - Dark Dominion'
+              : sum.ending === 'passive'
+                ? 'Monolith Sealed - Silent Guardian of Tython'
+                : 'Whills Nexus Purified - Balance Restored';
           showRogueSquadronMedalCeremony(
             'escape_order_campaign',
             'GOLD',
             [
-              { label: 'Campaign Time', value: formatClockMmSs(g.campaign.elapsed) },
-              { label: 'Kyber Crystal', value: 'PURIFIED WHITE STAFF' },
-              { label: 'AT-AT Walker', value: 'FORCE TOPPLED' },
-              { label: 'Next Theater', value: 'MONOLITH (ACT IV)' },
+              { label: 'Campaign', value: 'ACTS I - IV CLEARED' },
+              { label: 'Alignment', value: alignRank },
+              { label: 'Rebel Base', value: `TIER ${sum.rebelBaseTier}/7 (${sum.shipsUnlocked}/8 SHIPS)` },
+              { label: 'Towns Liberated', value: `${sum.townsLiberated}/3` },
+              { label: 'Total Time', value: formatClockMmSs(sum.elapsed) },
             ],
-            'Act III Complete - Tython Liberated & Ready for the Mountain Monolith Finale!',
+            `${endingNote} | Tython Open-World Free-Roam Unlocked!`,
           );
-          if (mcSub) mcSub.textContent = 'Escape the Order / Acts I - III Complete';
-          if (mcTitle) mcTitle.textContent = 'Tython - World of the Whills';
+          if (mcSub) mcSub.textContent = 'Escape the Order / Acts I - IV Complete';
+          if (mcTitle) mcTitle.textContent = 'Master of the Whills';
           if (mcDesc) {
             mcDesc.textContent =
-              'Mace Windu survived Coruscant Level 1313, shattered an Imperial Star Destroyer, purified his kyber crystal, forged his Battle-Droid arm and Samurai-Jedi armor on Tython, defeated the Chiss Inquisitors, grew a Rebel Base, and ripped an Imperial AT-AT off the stormy western cliffs.';
+              'From Coruscant Level 1313 to the Imperial Star Destroyer, the Spherical Ice Moon, Planet Tython, and the Obsidian Mountain Monolith, Mace Windu unmasked Grand Admiral Thrawn fakeout, defeated Darth Jar Jar - the true Shadow Master - and decided the destiny of the Whills. Full Tython Free-Roam is now unlocked.';
           }
         } else {
           recordSquadronMedal('order66_campaign', 'GOLD');
@@ -3810,6 +3869,8 @@ function confirmSquadronMission() {
     }
   } else if (selectedSquadronMission === 'escape_order_tython') {
     runAction('level:campaign_tython');
+  } else if (selectedSquadronMission === 'escape_order_monolith') {
+    runAction('level:campaign_act4');
   } else if (selectedSquadronMission === 'order66_campaign') {
     const saved = Order66Mission.getSavedCheckpoint();
     if (saved && saved.cp > 0) {
@@ -4016,12 +4077,31 @@ const runAction = (act: string) => {
   }
   if (act === 'level:campaign_continue') {
     const saved = EscapeOrderCampaign.getSavedCheckpoint();
-    const dest: BattlefrontDestId = saved && saved.cp >= 5 ? 'tython' : 'escape_campaign';
+    const dest: BattlefrontDestId =
+      saved && saved.cp >= 9 ? 'monolith' : saved && saved.cp >= 5 ? 'tython' : 'escape_campaign';
     void launchWithBattlefrontZoom(
       dest,
       (g) => g.startCampaign(true),
       'Escape the Order',
-      saved ? `Continuing Story Campaign / ${saved.stageTag}` : 'Story Campaign / Acts I - III',
+      saved ? `Continuing Story Campaign / ${saved.stageTag}` : 'Story Campaign / Acts I - IV',
+    );
+    return;
+  }
+  if (act === 'level:campaign_act1' || act === 'level:campaign_new') {
+    void launchWithBattlefrontZoom(
+      'escape_campaign',
+      (g) => g.startCampaign(false, 0),
+      'Escape the Order',
+      'Story Campaign / Act I: Coruscant Depths',
+    );
+    return;
+  }
+  if (act === 'level:campaign_act2') {
+    void launchWithBattlefrontZoom(
+      'escape_campaign',
+      (g) => g.startCampaign(false, 2),
+      'Escape the Order',
+      'Story Campaign / Act II: Star Destroyer, Ice Moon & Star Cluster',
     );
     return;
   }
@@ -4034,12 +4114,12 @@ const runAction = (act: string) => {
     );
     return;
   }
-  if (act === 'level:campaign_new') {
+  if (act === 'level:campaign_act4') {
     void launchWithBattlefrontZoom(
-      'escape_campaign',
-      (g) => g.startCampaign(false, 0),
+      'monolith',
+      (g) => g.startCampaign(false, 10),
       'Escape the Order',
-      'Story Campaign / Act I: Coruscant Depths',
+      'Story Campaign / Act IV: Tython Summit - The Shadow Master',
     );
     return;
   }
@@ -4458,6 +4538,12 @@ mcReplayBtn.addEventListener('click', () => {
       `Rogue Squadron / Chorax / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
     );
   } else if (game?.campaign?.active) {
+    if (game.campaign.completed) {
+      // Unlock seamless Tython Free-Roam right from the Grand Campaign Medal Ceremony!
+      resume(game);
+      game.hud?.toast('Tython Free-Roam Unlocked - Explore all temples, towns & Rebel starfighters!', '#90f4ff');
+      return;
+    }
     void launchWithBattlefrontZoom(
       'escape_campaign',
       (g) => g.startCampaign(false),
