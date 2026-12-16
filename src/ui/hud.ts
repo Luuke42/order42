@@ -1037,7 +1037,7 @@ export class HUD {
       const gp = this.game.input.usingGamepad;
       ltTag.textContent = gp
         ? `VISOR LIGHT: ${st.flashlightOn ? 'ON' : 'OFF'} | [R3] VIBROBLADE`
-        : `[L] VISOR LIGHT: ${st.flashlightOn ? 'ON' : 'OFF'} | [V] VIBROBLADE`;
+        : `[F/L] VISOR LIGHT: ${st.flashlightOn ? 'ON' : 'OFF'} | [V] VIBROBLADE`;
     }
 
     // Weapon & DC-17m Attachment Telemetry

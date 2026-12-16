@@ -5,7 +5,7 @@ import type { Game } from '../game';
 import { PAD } from '../core/input';
 import { assetUrl } from '../core/assetUrl';
 import { distPointSeg3 } from '../core/math';
-import { protectCustomShaderMaterial } from '../entities/fotgModels';
+import { cloneFotgModel, protectCustomShaderMaterial } from '../entities/fotgModels';
 
 export type RcAttachmentId = 'blaster' | 'sniper' | 'anti_armor';
 export type RcSquadOrder = 'form_up' | 'search_destroy';
@@ -89,6 +89,7 @@ type RcAssetKey =
   | 'b2_droid'
   | 'geonosian_zombie'
   | 'rc_laat_crash'
+  | 'laat_fly'
   | 'dc17m';
 
 const RC_ASSET_PATHS: Record<RcAssetKey, string> = {
@@ -101,6 +102,7 @@ const RC_ASSET_PATHS: Record<RcAssetKey, string> = {
   b2_droid: 'assets/rc/b2_droid.glb',
   geonosian_zombie: 'assets/rc/geonosian_zombie.glb',
   rc_laat_crash: 'assets/rc/rc_laat_crash.glb',
+  laat_fly: 'assets/fotg/laat.glb',
   dc17m: 'assets/rc/dc17m.glb',
 };
 
@@ -198,10 +200,35 @@ function normalizeDc17mModel(raw: THREE.Object3D): RcModelEntry {
 }
 
 /**
+ * Shared shader uniforms for all 4 crossing helmet flashlights (Player + Sev + Fixer + Scorch).
+ * Updated once per frame so every cave wall, floor, stalactite, and honeycomb alcove receives crisp
+ * multi-beam spotlight illumination with ZERO extra WebGL lights and ZERO shader recompiles!
+ */
+const RC_CAVE_BEAM_UNIFORMS = {
+  uBeamPos: {
+    value: [
+      new THREE.Vector3(0, 1.6, 0),
+      new THREE.Vector3(-2.5, 1.6, -6),
+      new THREE.Vector3(2.5, 1.6, -6),
+      new THREE.Vector3(0.4, 1.6, -8),
+    ],
+  },
+  uBeamDir: {
+    value: [
+      new THREE.Vector3(0, 0, -1),
+      new THREE.Vector3(0, 0, -1),
+      new THREE.Vector3(0, 0, -1),
+      new THREE.Vector3(0, 0, -1),
+    ],
+  },
+  uBeamPow: { value: [0, 0, 0, 0] },
+};
+
+/**
  * World-space tri-planar procedural Geonosian sedimentary rock & cave shader:
  * - Stratified terracotta/ochre limestone bands warped by 3D procedural noise
  * - Deep dark rock crevices/cracks with screen-space derivative bump normals
- * - Micro-grain mineral roughness + damp resinous sheen catching the helmet flashlight
+ * - Micro-grain mineral roughness + damp resinous sheen catching all 4 crossing helmet beams
  * - Warm molten subsurface rim bounce near Foundry Bridge & Zone 4 Core Conduits (zero extra lights!)
  */
 function createGeonosisRockMaterial(
@@ -217,13 +244,16 @@ function createGeonosisRockMaterial(
   });
   const baseCol = new THREE.Color(baseHex);
   const darkCol = new THREE.Color(darkHex);
-  const key = `eo42-geo-cave-rock-v1-${baseHex.toString(16)}-${strataScale.toFixed(2)}-${wetness.toFixed(2)}`;
+  const key = `eo42-geo-cave-rock-v2-${baseHex.toString(16)}-${strataScale.toFixed(2)}-${wetness.toFixed(2)}`;
   mat.customProgramCacheKey = () => key;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uGeoBaseCol = { value: baseCol };
     shader.uniforms.uGeoDarkCol = { value: darkCol };
     shader.uniforms.uGeoStrataScale = { value: strataScale };
     shader.uniforms.uGeoWetness = { value: wetness };
+    shader.uniforms.uBeamPos = RC_CAVE_BEAM_UNIFORMS.uBeamPos;
+    shader.uniforms.uBeamDir = RC_CAVE_BEAM_UNIFORMS.uBeamDir;
+    shader.uniforms.uBeamPow = RC_CAVE_BEAM_UNIFORMS.uBeamPow;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -255,6 +285,9 @@ function createGeonosisRockMaterial(
         uniform vec3 uGeoDarkCol;
         uniform float uGeoStrataScale;
         uniform float uGeoWetness;
+        uniform vec3 uBeamPos[4];
+        uniform vec3 uBeamDir[4];
+        uniform float uBeamPow[4];
         varying vec3 vGeoWorldPos;
         varying vec3 vGeoWorldNorm;
 
@@ -335,6 +368,27 @@ function createGeonosisRockMaterial(
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
+        // Crossing volumetric helmet flashlight pools (Player + Fixer + Sev + Scorch) with zero extra WebGL lights
+        vec3 geoWn = normalize(vGeoWorldNorm);
+        vec3 beamAccum = vec3(0.0);
+        for (int bi = 0; bi < 4; bi++) {
+          float bp = uBeamPow[bi];
+          if (bp > 0.01) {
+            vec3 toFrag = vGeoWorldPos - uBeamPos[bi];
+            float dist = length(toFrag);
+            vec3 rayDir = toFrag / max(dist, 0.001);
+            float cosAng = dot(rayDir, normalize(uBeamDir[bi]));
+            float coneOuter = smoothstep(0.845, 0.955, cosAng);
+            float coneCore = smoothstep(0.945, 0.992, cosAng);
+            float atten = 1.0 / (1.0 + 0.0095 * dist * dist);
+            float wrapN = clamp(dot(geoWn, -rayDir) * 0.82 + 0.18, 0.0, 1.0);
+            float microRelief = 0.72 + 0.56 * geoBumpH;
+            vec3 beamHue = bi == 0 ? vec3(0.95, 0.98, 1.04) : vec3(0.84, 0.94, 1.06);
+            float pool = (coneOuter * 0.85 + coneCore * 0.75) * atten * wrapN * bp;
+            beamAccum += beamHue * pool * (diffuseColor.rgb * 2.45 * microRelief + vec3(0.06, 0.08, 0.10) * dampMask);
+          }
+        }
+        totalEmissiveRadiance += beamAccum;
         // Warm molten subsurface rim glow near Foundry Bridge magma abyss & Zone 4 Core Conduits
         float foundryZone = smoothstep(-116.0, -138.0, vGeoWorldPos.z);
         float conduitBoost = smoothstep(-184.0, -206.0, vGeoWorldPos.z);
@@ -348,6 +402,125 @@ function createGeonosisRockMaterial(
   protectCustomShaderMaterial(mat);
   mat.needsUpdate = true;
   return mat;
+}
+
+/**
+ * Smooth additive volumetric helmet flashlight beam shader:
+ * - Soft Fresnel edge falloff + bright concentrated inner core (zero hard cone edges or flat quads)
+ * - Longitudinal distance decay from hot helmet lamp emitter
+ * - Drifting 3D world-space dust-mote shimmer suspended in the beam cone
+ */
+function createVolumetricBeamMesh(
+  length: number,
+  nearR: number,
+  farR: number,
+  dirSign: 1 | -1,
+  colorHex: number,
+  opacity: number,
+  nearFadeDist = 0,
+): THREE.Mesh {
+  const geo = new THREE.CylinderGeometry(
+    dirSign < 0 ? farR : nearR,
+    dirSign < 0 ? nearR : farR,
+    length,
+    28,
+    12,
+    true,
+  );
+  geo.rotateX(Math.PI * 0.5);
+  geo.translate(0, 0, dirSign * length * 0.5);
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(colorHex) },
+      uOpacity: { value: opacity },
+      uTime: { value: 0 },
+      uDirSign: { value: dirSign },
+      uNearFade: { value: nearFadeDist },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vNormalV;
+      varying vec3 vViewDir;
+      varying vec3 vWorldPos;
+      varying float vCamDist;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vec4 mvPos = viewMatrix * wp;
+        vCamDist = length(mvPos.xyz);
+        vNormalV = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uTime;
+      uniform float uDirSign;
+      uniform float uNearFade;
+      varying vec2 vUv;
+      varying vec3 vNormalV;
+      varying vec3 vViewDir;
+      varying vec3 vWorldPos;
+      varying float vCamDist;
+
+      float beamHash(vec3 p) {
+        p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+        p += dot(p, p.yxz + 33.33);
+        return fract((p.x + p.y) * p.z);
+      }
+
+      float beamNoise(vec3 p) {
+        vec3 i = floor(p);
+        vec3 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(beamHash(i), beamHash(i + vec3(1.0, 0.0, 0.0)), f.x),
+              mix(beamHash(i + vec3(0.0, 1.0, 0.0)), beamHash(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+          mix(mix(beamHash(i + vec3(0.0, 0.0, 1.0)), beamHash(i + vec3(1.0, 0.0, 1.0)), f.x),
+              mix(beamHash(i + vec3(0.0, 1.0, 1.0)), beamHash(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
+          f.z
+        );
+      }
+
+      void main() {
+        // Axial 0 at helmet emitter -> 1 at far cone end
+        float axial = uDirSign < 0.0 ? vUv.y : (1.0 - vUv.y);
+        float originHot = smoothstep(0.0, 0.055, axial) * (1.0 + 0.95 * exp(-axial * 6.5));
+        float distDecay = pow(max(0.0, 1.0 - axial), 1.65);
+
+        // Smooth Fresnel edge falloff + bright concentrated white inner beam core
+        float ndv = abs(dot(normalize(vNormalV), normalize(vViewDir)));
+        float softHalo = pow(ndv, 2.25) * 0.65;
+        float hotCore = pow(ndv, 5.2) * 0.72;
+        float radial = softHalo + hotCore;
+
+        // Subtle internal drifting volumetric haze & floating dust-mote shimmer
+        vec3 driftP = vWorldPos * 0.55 + vec3(uTime * 0.14, -uTime * 0.18, uTime * 0.11);
+        float haze = 0.78 + 0.34 * beamNoise(driftP);
+        vec3 moteP = vWorldPos * 2.85 + vec3(uTime * 0.22, -uTime * 0.34, -uTime * 0.16);
+        float mote = smoothstep(0.76, 0.94, beamNoise(moteP));
+
+        // Optional near-camera fade so player beam never obscures center sights
+        float camFade = uNearFade > 0.01 ? smoothstep(0.35, uNearFade, vCamDist) : 1.0;
+
+        float alpha = originHot * distDecay * radial * haze * camFade * uOpacity;
+        vec3 col = mix(uColor, vec3(1.0, 0.99, 0.96), clamp(hotCore * 0.65 + exp(-axial * 5.0) * 0.45, 0.0, 1.0));
+        col += vec3(0.95, 0.98, 1.0) * mote * 0.55 * distDecay;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.85));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.renderOrder = 6;
+  return mesh;
 }
 
 function createSoftRadialSpriteTex(innerRgba: string, midRgba: string): THREE.CanvasTexture {
@@ -407,6 +580,7 @@ interface EnemyUnit {
   walkPhase: number;
   fireAnimT: number;
   lastShotRocket: boolean;
+  isIntroThreshold?: boolean;
 }
 
 interface SquadMate {
@@ -417,6 +591,14 @@ interface SquadMate {
   accentHex: number;
   mesh: THREE.Group;
   beaconMesh: THREE.Mesh;
+  beamPivot: THREE.Group;
+  beamMesh: THREE.Mesh;
+  beamLampSprite: THREE.Sprite;
+  beamYaw: number;
+  beamPitch: number;
+  beamSeed: number;
+  beamWorldOrigin: THREE.Vector3;
+  beamWorldDir: THREE.Vector3;
   pos: THREE.Vector3;
   yaw: number;
   hp: number;
@@ -427,6 +609,40 @@ interface SquadMate {
   walkPhase: number;
   formationOffset: THREE.Vector3;
   engagingT: number;
+}
+
+interface IntroWingman {
+  group: THREE.Group;
+  fireRibbon: THREE.Mesh;
+  shockRing: THREE.Mesh;
+  side: -1 | 1;
+  state: 'flying' | 'spiraling' | 'crashed';
+  hitTime: number;
+  crashTime: number;
+  baseOffset: THREE.Vector3;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  rot: THREE.Euler;
+  spinVel: THREE.Vector3;
+  crashPos: THREE.Vector3;
+  smokeAcc: number;
+}
+
+interface IntroFlakBurst {
+  group: THREE.Group;
+  core: THREE.Mesh;
+  ring: THREE.Mesh;
+  active: boolean;
+  age: number;
+  maxAge: number;
+}
+
+interface IntroLaserBolt {
+  mesh: THREE.Mesh;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  life: number;
+  active: boolean;
 }
 
 interface CoreConduit {
@@ -463,6 +679,7 @@ const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
 const _right = new THREE.Vector3();
+const _q1 = new THREE.Quaternion();
 
 const ZONE_NAMES = [
   'ZONE 01 // CRASH RIM',
@@ -544,11 +761,13 @@ export class RepublicCommandoMission {
   private resinCocoons: THREE.Mesh[] = [];
 
   // Persistent lights (mounted ONCE in scene, NEVER toggled .visible, only modulate .intensity!)
-  private flashlight = new THREE.SpotLight(0xcbeeff, 0, 56, Math.PI * 0.25, 0.52, 1.3);
+  private flashlight = new THREE.SpotLight(0xe4f4ff, 0, 56, Math.PI * 0.21, 0.58, 1.25);
   private flashlightTarget = new THREE.Object3D();
+  private squadBeamLight = new THREE.SpotLight(0xdaf0ff, 0, 44, Math.PI * 0.20, 0.62, 1.3);
+  private squadBeamTarget = new THREE.Object3D();
   private muzzleLight = new THREE.PointLight(0x60e4ff, 0, 14, 1.5);
-  private envLight1 = new THREE.PointLight(0xff6b28, 0, 38, 1.35);
-  private envLight2 = new THREE.PointLight(0x52ff78, 0, 32, 1.45);
+  private envLight1 = new THREE.PointLight(0xff6b28, 0, 48, 1.35);
+  private envLight2 = new THREE.PointLight(0x52ff78, 0, 42, 1.4);
 
   // Saved scene state to restore cleanly on exit
   private prevFog: THREE.Fog | THREE.FogExp2 | null = null;
@@ -617,8 +836,32 @@ export class RepublicCommandoMission {
   // Level & entities
   private zoneIndex = 0;
   private introT = 0;
-  private introCrashPlayed = false;
-  private introSquadSwept = false;
+  private introTouchdownPlayed = false;
+  private introLiftoffPlayed = false;
+  private introBankAwayPlayed = false;
+  private introSquadDisembarked = false;
+  private introBeamFireAcc = 0;
+  private introFlakCd = 0;
+  private introBoltCd = 0;
+  private introLookYaw = 0;
+  private introLookPitch = 0;
+  private introFlakFlashT = 0;
+  private introFlakFlashPos = new THREE.Vector3();
+  private introBeamActive = false;
+  private introBeamImpactPos = new THREE.Vector3(0, 1.2, -16);
+  private introGroup = new THREE.Group();
+  private introPlayerLaat: THREE.Group | null = null;
+  private introBayRig: THREE.Group | null = null;
+  private introSquadBracers: THREE.Object3D[] = [];
+  private introWingmen: IntroWingman[] = [];
+  private introFlakBursts: IntroFlakBurst[] = [];
+  private introBolts: IntroLaserBolt[] = [];
+  private introBeamL: THREE.Group | null = null;
+  private introBeamR: THREE.Group | null = null;
+  private introSandPoints: THREE.Points | null = null;
+  private introSandPos: Float32Array | null = null;
+  private introSandBase: Float32Array | null = null;
+  private introDustSheets: THREE.Mesh[] = [];
   private finaleT = 0;
   private finaleRoared = false;
   private cliffhangerAlpha = 0;
@@ -681,12 +924,22 @@ export class RepublicCommandoMission {
     // Mount fixed lights permanently on scene (intensity 0 when inactive -> zero shader recompiles!)
     this.flashlight.castShadow = false;
     this.flashlight.target = this.flashlightTarget;
-    this.game.scene.add(this.flashlight, this.flashlightTarget, this.muzzleLight, this.envLight1, this.envLight2);
+    this.squadBeamLight.castShadow = false;
+    this.squadBeamLight.target = this.squadBeamTarget;
+    this.game.scene.add(
+      this.flashlight,
+      this.flashlightTarget,
+      this.squadBeamLight,
+      this.squadBeamTarget,
+      this.muzzleLight,
+      this.envLight1,
+      this.envLight2,
+    );
 
     this.buildViewmodel();
   }
 
-  /** Preload all 10 Republic Commando GLB models (including dc17m.glb) via assetUrl(...) and normalize bounds once. */
+  /** Preload all 11 Republic Commando GLB models (including laat.glb & dc17m.glb) via assetUrl(...) and normalize bounds once. */
   async ensureAssetsReady(): Promise<void> {
     if (rcLoadPromise) return rcLoadPromise;
     const loader = new GLTFLoader();
@@ -700,6 +953,7 @@ export class RepublicCommandoMission {
       { key: 'b2_droid', height: 2.03 },
       { key: 'geonosian_zombie', height: 1.85 },
       { key: 'rc_laat_crash', height: 5.5 },
+      { key: 'laat_fly', height: 5.8 },
       { key: 'dc17m', height: 0.78 },
     ];
     rcLoadPromise = Promise.all(
@@ -780,8 +1034,17 @@ export class RepublicCommandoMission {
     this.failed = false;
     this.phase = 'intro';
     this.introT = 0;
-    this.introCrashPlayed = false;
-    this.introSquadSwept = false;
+    this.introTouchdownPlayed = false;
+    this.introLiftoffPlayed = false;
+    this.introBankAwayPlayed = false;
+    this.introSquadDisembarked = false;
+    this.introBeamFireAcc = 0;
+    this.introFlakCd = 0.25;
+    this.introBoltCd = 0.12;
+    this.introLookYaw = 0;
+    this.introLookPitch = 0;
+    this.introFlakFlashT = 0;
+    this.introBeamActive = false;
     this.finaleT = 0;
     this.finaleRoared = false;
     this.cliffhangerAlpha = 0;
@@ -840,35 +1103,42 @@ export class RepublicCommandoMission {
     this.pitch = 0;
     this.grounded = true;
 
-    // Save and configure enclosed dark subterranean cave lighting & fog
+    // Save and configure initial Geonosis Sandstorm Drop-In atmosphere (transitions to pitch-black cave at mouth)
     this.prevFog = this.game.scene.fog;
     this.prevBg = this.game.scene.background;
     this.prevSunIntensity = this.game.world.sun.intensity;
     this.prevHemiIntensity = this.game.world.hemi.intensity;
 
-    this.game.scene.background = new THREE.Color(0x060303);
-    this.game.scene.fog = new THREE.FogExp2(0x100705, 0.021);
-    this.game.world.sun.intensity = 0.14;
-    this.game.world.hemi.intensity = 0.30;
-    this.game.world.hemi.color.setHex(0x52647c);
-    this.game.world.hemi.groundColor.setHex(0x34160c);
+    this.game.scene.background = new THREE.Color(0x5a2a12);
+    this.game.scene.fog = new THREE.FogExp2(0x783919, 0.021);
+    this.game.world.sun.intensity = 0.72;
+    this.game.world.hemi.intensity = 0.56;
+    this.game.world.hemi.color.setHex(0xd48b58);
+    this.game.world.hemi.groundColor.setHex(0x4a2010);
 
-    // Enable atmospheric subterranean cave echo reverb!
-    this.game.audio.setEnvironmentReverb(0.44);
+    // Silence background music during LAAT/i drop-in & eerie initial catacomb horror entry
+    this.game.audio.setMusicOverride('silent');
+    // Enable atmospheric subterranean cave echo reverb cleanly (ramps up inside cave)
+    this.game.audio.setEnvironmentReverb(0.18);
 
     // Ensure real dc17m.glb viewmodel mounts as soon as cached/loaded
     this.mountDc17mViewmodel();
 
-    // Rebuild cavern, Delta Squad, enemies, blast door, conduits & Queen cliffhanger
+    // Rebuild cavern, canyon intro, Delta Squad, enemies, blast door, conduits & Queen cliffhanger
     this.rebuildWorld();
     this.worldGroup.visible = true;
-    this.viewmodelGroup.visible = false; // Shown once intro visor boots!
+    this.viewmodelGroup.visible = false; // Shown once Delta disembarks at catacomb mouth
 
-    this.game.camera.fov = 72;
+    this.game.camera.fov = 74;
     this.game.camera.near = 0.04;
     this.game.camera.updateProjectionMatrix();
 
-    this.setComms('ADVISOR CC-01/425', 'Delta Lead, anti-air flak shredded your port turbine! Brace for impact in the chasm mouth!', '#82e4ff', 4.4);
+    this.setComms(
+      'ADVISOR CC-01/425',
+      'Delta Lead, Geonosian AA grid is lighting up the sandstorm canyon! Hold on -- hot drop at Stalgasin Mouth!',
+      '#82e4ff',
+      4.2,
+    );
   }
 
   exit(): void {
@@ -878,14 +1148,19 @@ export class RepublicCommandoMission {
     this.viewmodelGroup.visible = false;
     this.clearEntities();
 
-    // Disable subterranean cave reverb cleanly on exit
+    // Restore music, stop sandstorm/LAAT loops, and disable cave reverb cleanly on exit
+    this.game.audio.setMusicOverride(null);
+    this.game.audio.sandstormWind(0);
+    this.game.audio.shipEngine(false, 0, false);
     this.game.audio.setEnvironmentReverb(0);
 
     // Turn off persistent lights via intensity = 0 (never toggle .visible)
     this.flashlight.intensity = 0;
+    this.squadBeamLight.intensity = 0;
     this.muzzleLight.intensity = 0;
     this.envLight1.intensity = 0;
     this.envLight2.intensity = 0;
+    for (let i = 0; i < 4; i++) RC_CAVE_BEAM_UNIFORMS.uBeamPow.value[i] = 0;
 
     // Restore scene atmosphere & camera defaults
     this.game.scene.fog = this.prevFog;
@@ -919,6 +1194,19 @@ export class RepublicCommandoMission {
     this.queenEyes = [];
     this.swarmEyes = [];
     this.laatMesh = null;
+    this.introGroup = new THREE.Group();
+    this.introPlayerLaat = null;
+    this.introBayRig = null;
+    this.introSquadBracers = [];
+    this.introWingmen = [];
+    this.introFlakBursts = [];
+    this.introBolts = [];
+    this.introBeamL = null;
+    this.introBeamR = null;
+    this.introSandPoints = null;
+    this.introSandPos = null;
+    this.introSandBase = null;
+    this.introDustSheets = [];
   }
 
   private setComms(speaker: string, text: string, accent = '#6be6ff', dur = 4.2): void {
@@ -1056,48 +1344,9 @@ export class RepublicCommandoMission {
     this.vmMuzzleFlash.visible = false;
     this.vmGunRoot.add(this.vmMuzzleFlash);
 
-    // Volumetric Helmet/Rifle Flashlight Dust Cone (Fresnel edge-faded additive shaft, zero extra lights!)
-    const coneGeo = new THREE.CylinderGeometry(0.08, 2.35, 13.5, 20, 1, true);
-    coneGeo.rotateX(Math.PI * 0.5);
-    coneGeo.translate(0, 0, -6.95);
-    const coneMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uColor: { value: new THREE.Color(0x9ee0ff) },
-        uOpacity: { value: 0.095 },
-      },
-      vertexShader: `
-        varying vec2 vUv;
-        varying vec3 vNormalV;
-        varying vec3 vViewDir;
-        void main() {
-          vUv = uv;
-          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-          vNormalV = normalize(normalMatrix * normal);
-          vViewDir = normalize(-mvPos.xyz);
-          gl_Position = projectionMatrix * mvPos;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uColor;
-        uniform float uOpacity;
-        varying vec2 vUv;
-        varying vec3 vNormalV;
-        varying vec3 vViewDir;
-        void main() {
-          float axial = smoothstep(0.0, 0.14, vUv.y) * pow(1.0 - vUv.y, 1.85);
-          float edge = pow(abs(dot(normalize(vNormalV), normalize(vViewDir))), 1.75);
-          float a = axial * edge * uOpacity;
-          gl_FragColor = vec4(uColor, a);
-        }
-      `,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    });
-    this.vmFlashlightCone = new THREE.Mesh(coneGeo, coneMat);
-    this.vmFlashlightCone.position.set(0.08, -0.06, -0.25);
-    this.vmFlashlightCone.renderOrder = 4;
+    // Upgraded Volumetric Helmet Flashlight Dust Beam (smooth Fresnel edge falloff + dust-mote shimmer, zero extra lights!)
+    this.vmFlashlightCone = createVolumetricBeamMesh(18.5, 0.055, 2.75, -1, 0xd8f0ff, 0.16, 1.35);
+    this.vmFlashlightCone.position.set(0.14, 0.06, -0.18);
 
     // Left Katarn armor gauntlet + glowing cyan Wrist Vibroblade for brutal melee lunge
     const armorWhite = new THREE.MeshStandardMaterial({ color: 0xc2ccd6, roughness: 0.36, metalness: 0.58 });
@@ -1206,7 +1455,7 @@ export class RepublicCommandoMission {
   // ------------------------------------------------------------------ Atmospheric Geonosis Stalgasin Hive Cavern Builder
   private rebuildWorld(): void {
     this.clearEntities();
-    this.worldBuiltWithModels = Object.keys(rcAssetCache).length >= 10;
+    this.worldBuiltWithModels = Object.keys(rcAssetCache).length >= 11;
 
     // World-space tri-planar Geonosian limestone & sedimentary cave rock materials
     const rockMat = createGeonosisRockMaterial(0x5a3220, 0x26140e, 1.0, 0.52);
@@ -1216,26 +1465,26 @@ export class RepublicCommandoMission {
     const hazardMat = new THREE.MeshStandardMaterial({ color: 0x7c3a1a, roughness: 0.58, metalness: 0.45 });
     const magmaMat = new THREE.MeshBasicMaterial({ color: 0xff4214 });
     const honeyMat = createGeonosisRockMaterial(0x6e3a20, 0x2e150b, 1.6, 0.68);
-    const cavityMat = new THREE.MeshStandardMaterial({ color: 0x120806, roughness: 0.96, metalness: 0.04 });
+    const cavityMat = new THREE.MeshStandardMaterial({ color: 0x0b0504, roughness: 0.96, metalness: 0.04 });
     const resinMat = new THREE.MeshStandardMaterial({
-      color: 0xff8c28,
-      emissive: 0xff5a12,
-      emissiveIntensity: 1.35,
-      roughness: 0.24,
+      color: 0x9c4c14,
+      emissive: 0x6a2808,
+      emissiveIntensity: 0.36,
+      roughness: 0.28,
       metalness: 0.08,
+      transparent: true,
+      opacity: 0.78,
+    });
+    const eggMat = new THREE.MeshStandardMaterial({
+      color: 0x8c4a16,
+      emissive: 0x682c0a,
+      emissiveIntensity: 0.34,
+      roughness: 0.30,
+      metalness: 0.06,
       transparent: true,
       opacity: 0.82,
     });
-    const eggMat = new THREE.MeshStandardMaterial({
-      color: 0xd97824,
-      emissive: 0xff6e18,
-      emissiveIntensity: 1.15,
-      roughness: 0.28,
-      metalness: 0.06,
-      transparent: true,
-      opacity: 0.86,
-    });
-    const flareMat = new THREE.MeshBasicMaterial({ color: 0xffaa3c });
+    const flareMat = new THREE.MeshBasicMaterial({ color: 0xc97428 });
 
     const addBox = (
       x: number,
@@ -1262,13 +1511,16 @@ export class RepublicCommandoMission {
       return m;
     };
 
-    // ---- Enclosed Cavern Floor & Ceiling Segments (Zero Horizon Bleed!) ----
-    // Zone 1: Crash Rim (z = +16 to -52, width 24)
+    // ---- Enclosed Cavern Floor & Ceiling Segments + Stalgasin Catacomb Mouth Portal ----
+    // Zone 1: Crash Rim / Stalgasin Mouth (z = +16 to -52, width 24)
     addBox(0, -0.5, -18, 28, 1, 70, floorMat);
     addBox(0, 14.5, -18, 30, 1.5, 72, darkRockMat);
     addBox(-12.5, 7, -18, 3, 16, 72, rockMat);
     addBox(12.5, 7, -18, 3, 16, 72, rockMat);
-    addBox(0, 7, 17, 28, 16, 3, darkRockMat); // Rear sealed cavern wall behind crash
+    // Open jagged Stalgasin Catacomb Mouth portal framing the Geonosis sandstorm canyon at z = +16
+    addBox(-11.2, 7.5, 16.2, 6.2, 17, 4.2, darkRockMat);
+    addBox(11.2, 7.5, 16.2, 6.2, 17, 4.2, darkRockMat);
+    addBox(0, 13.8, 16.2, 26, 7.2, 4.8, darkRockMat);
 
     // Zone 2: Breeding Catacombs (z = -52 to -124, width 18)
     addBox(0, -0.5, -88, 22, 1, 74, floorMat);
@@ -1555,8 +1807,8 @@ export class RepublicCommandoMission {
     this.caveDustBase = dustBase;
     this.worldGroup.add(this.caveDustPoints);
 
-    // Glowing floor magma fissures for moody underground illumination
-    for (let fz = -24; fz >= -236; fz -= 32) {
+    // Glowing floor magma fissures restricted to deep Foundry & Conduit zones (Zones 1-2 stay pitch-black horror dark!)
+    for (let fz = -132; fz >= -236; fz -= 32) {
       const fiss = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.08, 0.42), magmaMat);
       fiss.position.set(((fz * 13) % 7) - 3, 0.02, fz);
       fiss.rotation.y = ((fz % 5) - 2) * 0.25;
@@ -1591,13 +1843,10 @@ export class RepublicCommandoMission {
       addBox(cx, ch * 0.5, cz, cw, ch, cd, isSteel ? steelMat : rockMat, true);
     }
 
-    // Glowing amber tactical flares along the path for clear visual navigation in the dark
+    // Subtle navigation flares in Foundry & Conduit Chamber (keep Zones 1-2 oppressive horror-dark)
     for (const [fx, fz] of [
-      [-6.5, -12],
-      [6.5, -38],
-      [-5.5, -56],
-      [5.5, -88],
-      [-5.5, -118],
+      [-5.5, -52],
+      [-5.5, -122],
       [-4.2, -142],
       [4.2, -168],
       [-4.2, -184],
@@ -1621,7 +1870,8 @@ export class RepublicCommandoMission {
       this.eggSacs.push(egg);
     }
 
-    // ---- Crashed Burning LAAT/i Gunship (`rc_laat_crash.glb`) ----
+    // ---- Downed Wingman LAAT/i Wreckage outside the Catacomb Mouth (`rc_laat_crash.glb`) ----
+    this.laatCrashPos.set(13.5, -0.6, 29.0);
     const laatClone = cloneEntry(rcAssetCache.rc_laat_crash);
     if (laatClone) {
       this.laatMesh = laatClone;
@@ -1634,7 +1884,11 @@ export class RepublicCommandoMission {
     }
     this.laatMesh.position.copy(this.laatCrashPos);
     this.laatMesh.rotation.set(0.18, -0.52, -0.28);
+    this.laatMesh.visible = this.phase !== 'intro';
     this.worldGroup.add(this.laatMesh);
+
+    // ---- Geonosis Sandstorm Canyon & First-Person LAAT/i Drop-In Intro Setpiece ----
+    this.buildIntroCanyonAndShips(rockMat, darkRockMat, steelMat);
 
     // ---- Breachable Separatist Blast Door (Zone 3 -> Zone 4 at z = -188) ----
     this.blastDoorGroup = new THREE.Group();
@@ -1725,18 +1979,369 @@ export class RepublicCommandoMission {
     // ---- Spawn Delta Squad (Sev, Fixer, Scorch) ----
     this.spawnDeltaSquad();
 
-    // ---- Spawn Zone 1 B1 Scout Squad & Zone 2 Initial Geonosian Ambushers ----
-    this.spawnEnemy('b1', 0, new THREE.Vector3(-5.5, 0, -24));
-    this.spawnEnemy('b1', 0, new THREE.Vector3(4.5, 0, -28));
-    this.spawnEnemy('b1', 0, new THREE.Vector3(0.5, 0, -35));
+    // ---- Spawn Threshold Droids cleared by LAAT/i Composite Beams during Intro ----
+    if (this.phase === 'intro') {
+      this.spawnEnemy('b1', 0, new THREE.Vector3(-3.4, 0, -14.5), true);
+      this.spawnEnemy('b1', 0, new THREE.Vector3(3.6, 0, -17.5), true);
+      this.spawnEnemy('b2', 0, new THREE.Vector3(0.4, 0, -21.0), true);
+    }
+
+    // ---- Spawn Zone 1 B1 Scout Squad & Zone 2 Initial Geonosian + Lurking B2 Ambushers ----
+    this.spawnEnemy('b1', 0, new THREE.Vector3(-5.5, 0, -28));
+    this.spawnEnemy('b1', 0, new THREE.Vector3(4.5, 0, -32));
+    this.spawnEnemy('b1', 0, new THREE.Vector3(0.5, 0, -37));
     this.spawnEnemy('b1', 0, new THREE.Vector3(-4.0, 0, -44));
     this.spawnEnemy('b1', 0, new THREE.Vector3(4.8, 0, -46));
 
-    // Zone 2 first Geonosian Zombie wave lurking in the dark catacombs
+    // Zone 2 first Geonosian Zombie wave + dark lurking B2 ambush inside pitch-black catacombs
     this.spawnEnemy('geonosian', 1, new THREE.Vector3(-5.5, 0, -66));
     this.spawnEnemy('geonosian', 1, new THREE.Vector3(5.2, 0, -72));
     this.spawnEnemy('geonosian', 1, new THREE.Vector3(-4.2, 0, -84));
     this.spawnEnemy('geonosian', 1, new THREE.Vector3(4.8, 0, -90));
+    this.spawnEnemy('b2', 1, new THREE.Vector3(0.0, 0, -108));
+  }
+
+  private cloneFlyingLaat(steelMat: THREE.Material): THREE.Group {
+    const root = new THREE.Group();
+    const cached = cloneEntry(rcAssetCache.laat_fly);
+    if (cached) {
+      // laat.glb faces +Z; rotate PI around Y so local -Z faces forward toward the cave mouth!
+      cached.rotation.y = Math.PI;
+      root.add(cached);
+      return root;
+    }
+    const fotg = cloneFotgModel('laat');
+    if (fotg) {
+      fotg.rotation.y = Math.PI;
+      root.add(fotg);
+      return root;
+    }
+    // Lightweight geometric LAAT/i silhouette fallback if GLB is still streaming
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.4, 14.0), steelMat);
+    hull.position.y = 2.0;
+    const wingL = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.35, 3.6), steelMat);
+    wingL.position.set(-5.2, 3.1, -0.5);
+    wingL.rotation.z = -0.22;
+    const wingR = wingL.clone();
+    wingR.position.x = 5.2;
+    wingR.rotation.z = 0.22;
+    root.add(hull, wingL, wingR);
+    return root;
+  }
+
+  /**
+   * Build the Geonosis Sandstorm Canyon (z = +16..+205), Player's LAAT/i + First-Person Open Troop Bay,
+   * 2 Wingman LAAT/i gunships, AA flak starburst/ring pool, canyon laser bolts, and composite beam turrets.
+   * ZERO dynamic lights added!
+   */
+  private buildIntroCanyonAndShips(
+    rockMat: THREE.Material,
+    darkRockMat: THREE.Material,
+    steelMat: THREE.Material,
+  ): void {
+    const canyonMat = createGeonosisRockMaterial(0x964c26, 0x4c2110, 0.72, 0.12);
+
+    // Persistent Geonosis desert canyon outside the Stalgasin Catacomb Mouth (visible behind you!)
+    const canyonFloor = new THREE.Mesh(new THREE.BoxGeometry(108, 2.0, 198), canyonMat);
+    canyonFloor.position.set(0, -1.6, 114);
+    this.worldGroup.add(canyonFloor);
+
+    const mesaL = new THREE.Mesh(new THREE.BoxGeometry(18, 52, 200), canyonMat);
+    mesaL.position.set(-40, 22, 114);
+    const mesaR = mesaL.clone();
+    mesaR.position.x = 40;
+    this.worldGroup.add(mesaL, mesaR);
+
+    // Canyon mesa crags & towering desert stone arches for dramatic low-altitude flight parallax
+    const spireGeo = new THREE.DodecahedronGeometry(4.8, 0);
+    const spireInst = new THREE.InstancedMesh(spireGeo, canyonMat, 28);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < 28; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const sz = 24 + Math.floor(i / 2) * 12.5;
+      dummy.position.set(side * (24.5 + (i % 3) * 3.8), 4.5 + (i % 4) * 3.2, sz);
+      dummy.rotation.set(i * 0.5, i * 0.9, i * 0.3);
+      dummy.scale.set(1.1 + (i % 3) * 0.35, 1.8 + (i % 4) * 0.55, 1.3 + (i % 2) * 0.45);
+      dummy.updateMatrix();
+      spireInst.setMatrixAt(i, dummy.matrix);
+    }
+    spireInst.instanceMatrix.needsUpdate = true;
+    this.worldGroup.add(spireInst);
+
+    for (const archZ of [52, 102, 152]) {
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(28, 3.6, 7, 16, Math.PI), rockMat);
+      arch.position.set(0, 6.5, archZ);
+      this.worldGroup.add(arch);
+    }
+
+    // Dedicated intro aircraft & FX container (cleanly hidden on finishIntro / skip)
+    this.introGroup = new THREE.Group();
+    this.introGroup.visible = this.phase === 'intro';
+    this.worldGroup.add(this.introGroup);
+
+    // Swirling Geonosis sandstorm dust sheets in the canyon
+    const sandTex = createSoftRadialSpriteTex('rgba(218, 126, 62, 0.42)', 'rgba(138, 66, 30, 0.16)');
+    for (let i = 0; i < 10; i++) {
+      const sm = new THREE.MeshBasicMaterial({
+        map: sandTex,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const sheet = new THREE.Mesh(new THREE.PlaneGeometry(54, 24), sm);
+      sheet.position.set(((i % 3) - 1) * 11, 7.5 + (i % 2) * 3.2, 24 + i * 17.5);
+      this.introGroup.add(sheet);
+      this.introDustSheets.push(sheet);
+    }
+
+    // Swirling sandstorm grit particle cloud sweeping past the open LAAT/i bay
+    const sCount = 220;
+    const sPos = new Float32Array(sCount * 3);
+    const sBase = new Float32Array(sCount * 3);
+    for (let i = 0; i < sCount; i++) {
+      const ox = (Math.random() - 0.5) * 34;
+      const oy = (Math.random() - 0.35) * 14;
+      const oz = (Math.random() - 0.5) * 44;
+      sBase[i * 3] = ox;
+      sBase[i * 3 + 1] = oy;
+      sBase[i * 3 + 2] = oz;
+      sPos[i * 3] = ox;
+      sPos[i * 3 + 1] = oy;
+      sPos[i * 3 + 2] = oz;
+    }
+    const sGeo = new THREE.BufferGeometry();
+    sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
+    const sMat = new THREE.PointsMaterial({
+      map: sandTex,
+      color: 0xe69854,
+      size: 0.58,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+    });
+    this.introSandPoints = new THREE.Points(sGeo, sMat);
+    this.introSandPoints.frustumCulled = false;
+    this.introSandPos = sPos;
+    this.introSandBase = sBase;
+    this.introGroup.add(this.introSandPoints);
+
+    // ---- Player's LAAT/i Gunship + First-Person Open Troop Bay Interior Rig ----
+    this.introPlayerLaat = this.cloneFlyingLaat(steelMat);
+    this.introPlayerLaat.position.set(0, 11.5, 168);
+    this.introGroup.add(this.introPlayerLaat);
+
+    // First-person open troop bay framing (grab rails, overhead ceiling frame, red combat strip, bracing Delta Squad)
+    this.introBayRig = new THREE.Group();
+    this.introBayRig.position.set(0, 0.35, -0.35);
+    const baySteel = new THREE.MeshStandardMaterial({ color: 0x222830, roughness: 0.52, metalness: 0.78 });
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x627080, roughness: 0.32, metalness: 0.88 });
+    const bayRedStrip = new THREE.MeshBasicMaterial({ color: 0xff4422 });
+
+    // Overhead troop bay canopy brow + rear bulkhead framing peripheral first-person view
+    const bayRoof = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.14, 3.8), baySteel);
+    bayRoof.position.set(0, 2.38, -0.9);
+    const bayFloor = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.12, 3.9), baySteel);
+    bayFloor.position.set(0, 0.0, -0.9);
+    const roofGlow = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.04, 0.08), bayRedStrip);
+    roofGlow.position.set(0, 2.28, -2.55);
+    this.introBayRig.add(bayRoof, bayFloor, roofGlow);
+
+    // Vertical & overhead troop-bay grab rails flanking camera peripheral view
+    const railGeo = new THREE.CylinderGeometry(0.028, 0.028, 2.32, 8);
+    for (const [rx, rz] of [
+      [-1.12, -1.15],
+      [1.12, -1.15],
+      [-1.16, -2.45],
+      [1.16, -2.45],
+    ]) {
+      const rail = new THREE.Mesh(railGeo, railMat);
+      rail.position.set(rx, 1.18, rz);
+      this.introBayRig.add(rail);
+    }
+    const topBarGeo = new THREE.CylinderGeometry(0.024, 0.024, 2.8, 8).rotateX(Math.PI * 0.5);
+    for (const bx of [-0.62, 0.62]) {
+      const topBar = new THREE.Mesh(topBarGeo, railMat);
+      topBar.position.set(bx, 2.12, -1.2);
+      this.introBayRig.add(topBar);
+    }
+
+    // Bracing Delta Squad armor silhouettes inside the open LAAT/i troop bay (Sev, Fixer, Scorch)
+    const braceSpecs: { asset: RcAssetKey; x: number; z: number; ry: number }[] = [
+      { asset: 'delta_sev', x: -0.92, z: -1.65, ry: 0.72 },
+      { asset: 'delta_fixxer', x: 0.94, z: -1.58, ry: -0.78 },
+      { asset: 'delta_scorch', x: -0.78, z: -2.65, ry: 0.35 },
+    ];
+    const braceVisorMat = new THREE.MeshBasicMaterial({ color: 0x58eeff });
+    for (const bs of braceSpecs) {
+      const holder = new THREE.Group();
+      const mdl = cloneEntry(rcAssetCache[bs.asset]);
+      if (mdl) {
+        holder.add(mdl);
+      } else {
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.55, 0.38), railMat);
+        body.position.y = 0.9;
+        holder.add(body);
+      }
+      const vis = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 0.05), braceVisorMat);
+      vis.position.set(0, 1.66, 0.17);
+      holder.add(vis);
+      holder.position.set(bs.x, 0.06, bs.z);
+      holder.rotation.y = bs.ry;
+      this.introBayRig.add(holder);
+      this.introSquadBracers.push(holder);
+    }
+    this.introPlayerLaat.add(this.introBayRig);
+
+    // Twin Green Composite Beam Turrets for Phase C covering fire (world-space positioned dynamically)
+    const makeCompositeBeam = (): THREE.Group => {
+      const bg = new THREE.Group();
+      const coreMat = new THREE.MeshBasicMaterial({
+        color: 0xeaffea,
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const haloMat = new THREE.MeshBasicMaterial({
+        color: 0x2cff58,
+        transparent: true,
+        opacity: 0.58,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 1.0, 8).rotateX(Math.PI * 0.5), coreMat);
+      core.position.z = 0.5;
+      const halo = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.48, 1.0, 10).rotateX(Math.PI * 0.5), haloMat);
+      halo.position.z = 0.5;
+      bg.add(halo, core);
+      bg.visible = false;
+      return bg;
+    };
+    this.introBeamL = makeCompositeBeam();
+    this.introBeamR = makeCompositeBeam();
+    this.introGroup.add(this.introBeamL, this.introBeamR);
+
+    // ---- 2 Wingman LAAT/i Gunships (doomed by AA flak in the sandstorm!) ----
+    const fireTex = createSoftRadialSpriteTex('rgba(255, 210, 88, 0.92)', 'rgba(255, 76, 18, 0.45)');
+    const wingSpecs: { side: -1 | 1; offset: THREE.Vector3; hitTime: number; crashTime: number; crashPos: THREE.Vector3 }[] = [
+      {
+        side: -1,
+        offset: new THREE.Vector3(-17.5, 3.6, -15.0),
+        hitTime: 2.05,
+        crashTime: 3.85,
+        crashPos: new THREE.Vector3(-19.5, -0.4, 72.0),
+      },
+      {
+        side: 1,
+        offset: new THREE.Vector3(18.0, 2.8, -9.5),
+        hitTime: 4.05,
+        crashTime: 5.75,
+        crashPos: new THREE.Vector3(15.5, -0.4, 31.0),
+      },
+    ];
+    for (const ws of wingSpecs) {
+      const wg = this.cloneFlyingLaat(steelMat);
+      const fireRibbon = new THREE.Mesh(
+        new THREE.ConeGeometry(1.4, 8.5, 8, 1, true).rotateX(Math.PI * 0.5),
+        new THREE.MeshBasicMaterial({
+          color: 0xff6e18,
+          transparent: true,
+          opacity: 0.82,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        }),
+      );
+      fireRibbon.position.set(ws.side * 1.4, 2.2, 5.2);
+      fireRibbon.visible = false;
+      wg.add(fireRibbon);
+
+      const shockRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.8, 2.8, 24),
+        new THREE.MeshBasicMaterial({
+          map: fireTex,
+          color: 0xffa43c,
+          transparent: true,
+          opacity: 0.85,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        }),
+      );
+      shockRing.rotation.x = -Math.PI * 0.5;
+      shockRing.visible = false;
+      this.introGroup.add(shockRing);
+
+      wg.position.set(ws.offset.x, 11.5 + ws.offset.y, 168 + ws.offset.z);
+      this.introGroup.add(wg);
+      this.introWingmen.push({
+        group: wg,
+        fireRibbon,
+        shockRing,
+        side: ws.side,
+        state: 'flying',
+        hitTime: ws.hitTime,
+        crashTime: ws.crashTime,
+        baseOffset: ws.offset.clone(),
+        pos: wg.position.clone(),
+        vel: new THREE.Vector3(),
+        rot: new THREE.Euler(),
+        spinVel: new THREE.Vector3(),
+        crashPos: ws.crashPos.clone(),
+        smokeAcc: 0,
+      });
+    }
+
+    // ---- AA Flak Starburst & Expanding Dust Ring Pool (Zero Extra Lights!) ----
+    const flakCoreGeo = new THREE.IcosahedronGeometry(1.45, 0);
+    const flakRingGeo = new THREE.RingGeometry(1.2, 2.4, 16);
+    for (let i = 0; i < 8; i++) {
+      const fg = new THREE.Group();
+      const core = new THREE.Mesh(
+        flakCoreGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0xffb848,
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      const ring = new THREE.Mesh(
+        flakRingGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0x3a241a,
+          transparent: true,
+          opacity: 0.72,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        }),
+      );
+      fg.add(core, ring);
+      fg.visible = false;
+      this.introGroup.add(fg);
+      this.introFlakBursts.push({ group: fg, core, ring, active: false, age: 0, maxAge: 0.85 });
+    }
+
+    // ---- Canyon AA Red / Republic Green Laser Bolt Pool ----
+    const canyonBoltGeo = new THREE.CylinderGeometry(0.11, 0.11, 5.4, 6).rotateX(Math.PI * 0.5);
+    for (let i = 0; i < 16; i++) {
+      const isGreen = i % 3 === 0;
+      const bm = new THREE.Mesh(
+        canyonBoltGeo,
+        new THREE.MeshBasicMaterial({ color: isGreen ? 0x48ff6a : 0xff3c28 }),
+      );
+      bm.visible = false;
+      this.introGroup.add(bm);
+      this.introBolts.push({
+        mesh: bm,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        life: 0,
+        active: false,
+      });
+    }
   }
 
   private buildHiveQueenSetpiece(): void {
@@ -1865,8 +2470,10 @@ export class RepublicCommandoMission {
 
     const visorGlowMat = new THREE.MeshBasicMaterial({ color: 0x52eeff });
     const gunMat = new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.45, metalness: 0.78 });
+    const lampLensMat = new THREE.MeshBasicMaterial({ color: 0xf4fbff });
+    const lampHaloTex = createSoftRadialSpriteTex('rgba(255, 255, 255, 0.96)', 'rgba(168, 224, 255, 0.42)');
 
-    for (const sp of specs) {
+    specs.forEach((sp, spIdx) => {
       const grp = new THREE.Group();
       const mdl = cloneEntry(rcAssetCache[sp.asset]);
       if (mdl) {
@@ -1895,6 +2502,27 @@ export class RepublicCommandoMission {
         grp.add(visor, rifle);
       }
 
+      // Crossing Volumetric Helmet Flashlight mounted on commando helmet side (Sev, Fixer, Scorch)
+      const beamPivot = new THREE.Group();
+      beamPivot.position.set(0.14, 1.66, 0.13);
+      const lampLens = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 6), lampLensMat);
+      const lampSprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: lampHaloTex,
+          color: 0xe6f6ff,
+          transparent: true,
+          opacity: 0.88,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      lampSprite.scale.set(0.36, 0.36, 1);
+      lampSprite.position.set(0, 0, 0.04);
+      const beamMesh = createVolumetricBeamMesh(17.5, 0.042, 2.55, 1, 0xdcf2ff, 0.27, 0);
+      beamMesh.position.set(0, 0, 0.03);
+      beamPivot.add(lampLens, lampSprite, beamMesh);
+      grp.add(beamPivot);
+
       // DBNO pulsing revive beacon (hidden unless downed)
       const beacon = new THREE.Mesh(
         new THREE.OctahedronGeometry(0.28, 0),
@@ -1906,6 +2534,7 @@ export class RepublicCommandoMission {
 
       grp.position.copy(sp.startPos);
       grp.rotation.y = Math.PI;
+      grp.visible = this.phase !== 'intro';
       this.worldGroup.add(grp);
 
       this.squad.push({
@@ -1916,6 +2545,14 @@ export class RepublicCommandoMission {
         accentHex: sp.accentHex,
         mesh: grp,
         beaconMesh: beacon,
+        beamPivot,
+        beamMesh,
+        beamLampSprite: lampSprite,
+        beamYaw: 0,
+        beamPitch: 0,
+        beamSeed: spIdx * 2.15 + 0.7,
+        beamWorldOrigin: sp.startPos.clone().setY(1.66),
+        beamWorldDir: new THREE.Vector3(0, 0, -1),
         pos: sp.startPos.clone(),
         yaw: Math.PI,
         hp: 100,
@@ -1927,10 +2564,15 @@ export class RepublicCommandoMission {
         formationOffset: sp.offset.clone(),
         engagingT: 0,
       });
-    }
+    });
   }
 
-  private spawnEnemy(kind: 'b1' | 'b2' | 'geonosian', zone: number, pos: THREE.Vector3): void {
+  private spawnEnemy(
+    kind: 'b1' | 'b2' | 'geonosian',
+    zone: number,
+    pos: THREE.Vector3,
+    isIntroThreshold = false,
+  ): void {
     const grp = new THREE.Group();
     const assetKey: RcAssetKey = kind === 'b1' ? 'b1_droid' : kind === 'b2' ? 'b2_droid' : 'geonosian_zombie';
     const mdl = cloneEntry(rcAssetCache[assetKey]);
@@ -2009,6 +2651,7 @@ export class RepublicCommandoMission {
       walkPhase: Math.random() * Math.PI * 2,
       fireAnimT: 0,
       lastShotRocket: false,
+      isIntroThreshold,
     });
   }
 
@@ -2056,7 +2699,7 @@ export class RepublicCommandoMission {
     if (!this.blastDoorOpen && p.z < -186.6 + radius && p.z > -191.5) {
       p.z = -186.6 + radius;
     }
-    p.z = THREE.MathUtils.clamp(p.z, -244 + radius, 14.5 - radius);
+    p.z = THREE.MathUtils.clamp(p.z, -244 + radius, 12.2 - radius);
 
     // Zone-specific lateral half-width
     let halfW = 10.2;
@@ -2126,8 +2769,8 @@ export class RepublicCommandoMission {
       }
     }
 
-    // Burning LAAT/i crash site continuous fire & smoke FX
-    if (this.laatMesh && Math.random() < dt * 12) {
+    // Burning downed wingman LAAT/i crash site continuous fire & smoke FX outside cave mouth
+    if (this.laatMesh && this.laatMesh.visible && Math.random() < dt * 10) {
       _v1.copy(this.laatCrashPos).add(new THREE.Vector3((Math.random() - 0.5) * 4, 1.4 + Math.random() * 1.2, (Math.random() - 0.5) * 3));
       this.game.fx.burst(_v1, Math.random() < 0.65 ? 0xff7628 : 0xffd058, 2, 3.2, { life: 0.45, gravity: -2.2 });
       if (Math.random() < 0.35) {
@@ -2212,106 +2855,507 @@ export class RepublicCommandoMission {
     this.updateViewmodel(dt);
   }
 
-  // ------------------------------------------------------------------ Cinematic LAAT/i Crash Intro
+  // ------------------------------------------------------------------ Cinematic First-Person LAAT/i Sandstorm Drop-In Intro
+  private spawnIntroFlak(pos: THREE.Vector3, playAudio = true): void {
+    const slot = this.introFlakBursts.find((f) => !f.active) ?? this.introFlakBursts[0];
+    if (!slot) return;
+    slot.active = true;
+    slot.age = 0;
+    slot.maxAge = 0.72 + Math.random() * 0.32;
+    slot.group.position.copy(pos);
+    slot.group.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+    slot.group.visible = true;
+    slot.core.scale.setScalar(0.5);
+    slot.ring.scale.setScalar(0.4);
+    this.introFlakFlashPos.copy(pos);
+    this.introFlakFlashT = 0.24;
+    if (playAudio) {
+      this.game.audio.rcFlakBurst(pos);
+    }
+    this.game.fx.burst(pos, 0xffaa3c, 10, 9.5, { life: 0.42, gravity: 2.5 });
+    this.game.fx.smoke(pos, null, 2, { color: 0x241610, life: 1.25, startSize: 2.2, endSize: 6.2, opacity: 0.56 });
+  }
+
+  private spawnIntroBolt(origin: THREE.Vector3, target: THREE.Vector3): void {
+    const slot = this.introBolts.find((b) => !b.active);
+    if (!slot) return;
+    const dir = _v1.copy(target).sub(origin).normalize();
+    slot.active = true;
+    slot.life = 1.2;
+    slot.pos.copy(origin);
+    slot.vel.copy(dir).multiplyScalar(118);
+    slot.mesh.position.copy(origin);
+    slot.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+    slot.mesh.visible = true;
+  }
+
+  private alignCompositeBeam(beam: THREE.Group, start: THREE.Vector3, end: THREE.Vector3): void {
+    const dist = start.distanceTo(end);
+    if (dist < 0.2) {
+      beam.visible = false;
+      return;
+    }
+    beam.visible = true;
+    beam.position.copy(start);
+    beam.lookAt(end);
+    beam.scale.set(1, 1, dist);
+  }
+
   private updateIntro(dt: number): void {
     this.introT += dt;
+    const t = this.introT;
     const inp = this.game.input;
     const wantSkip =
-      this.introT > 0.5 &&
+      t > 0.5 &&
       (inp.pressed('Space') || inp.pressed('Enter') || inp.padPressed(PAD.A) || inp.mousePressed(0));
-    if (wantSkip || this.introT >= 6.2) {
+    if (wantSkip || t >= 11.4) {
       this.finishIntro();
       return;
     }
 
+    if (this.introFlakFlashT > 0) this.introFlakFlashT = Math.max(0, this.introFlakFlashT - dt);
+
+    // Subtle player head-look inside the LAAT/i troop bay during approach
+    this.introLookYaw = THREE.MathUtils.clamp(this.introLookYaw - inp.mouseDX * 0.0012, -0.34, 0.34);
+    this.introLookPitch = THREE.MathUtils.clamp(this.introLookPitch - inp.mouseDY * 0.0010, -0.22, 0.22);
+    this.introLookYaw = THREE.MathUtils.lerp(this.introLookYaw, 0, 1 - Math.exp(-1.8 * dt));
+    this.introLookPitch = THREE.MathUtils.lerp(this.introLookPitch, 0, 1 - Math.exp(-1.8 * dt));
+
+    // Audio: keep music silent; drive howling sandstorm wind & LAAT/i twin-repulsor engines
+    const windInt = t < 6.4 ? 0.94 : THREE.MathUtils.lerp(0.94, 0.20, THREE.MathUtils.clamp((t - 6.4) / 3.8, 0, 1));
+    this.game.audio.sandstormWind(windInt, t > 7.1);
+    const engOn = t < 10.6;
+    const engSpd = t < 6.4 ? 148 : t < 8.2 ? 68 : 138;
+    this.game.audio.shipEngine(engOn, engSpd, t > 9.9, 'laat');
+
+    // Animate swirling Geonosis sandstorm dust sheets & grit particles
     const cam = this.game.camera;
-    if (this.introT < 2.55) {
-      // Violent plunging descent inside/beside the burning LAAT/i into the chasm mouth!
-      const u = this.introT / 2.55;
-      const ease = u * u;
-      if (this.laatMesh) {
-        this.laatMesh.position.set(
-          this.laatCrashPos.x + (1 - ease) * 3.5,
-          this.laatCrashPos.y + (1 - ease) * 7.8,
-          this.laatCrashPos.z + (1 - ease) * 6.5,
-        );
-        this.laatMesh.rotation.set(0.18 + (1 - u) * 0.25, -0.52, -0.28 + Math.sin(this.introT * 12) * 0.14);
+    const tNow = this.game.time;
+    for (let i = 0; i < this.introDustSheets.length; i++) {
+      const sh = this.introDustSheets[i];
+      sh.position.x = ((i % 3) - 1) * 10 + Math.sin(tNow * 0.9 + i * 1.4) * 5.2;
+      sh.rotation.z = Math.sin(tNow * 0.55 + i) * 0.14;
+    }
+    if (this.introSandPoints && this.introSandPos && this.introSandBase) {
+      const n = this.introSandBase.length / 3;
+      const anchorZ = this.introPlayerLaat ? this.introPlayerLaat.position.z : 24;
+      for (let i = 0; i < n; i++) {
+        const bx = this.introSandBase[i * 3];
+        const by = this.introSandBase[i * 3 + 1];
+        const bz = this.introSandBase[i * 3 + 2];
+        const windDrift = ((tNow * 24 + i * 3.1) % 34) - 17;
+        this.introSandPos[i * 3] = bx + windDrift * 0.65;
+        this.introSandPos[i * 3 + 1] = Math.max(0.2, by + Math.sin(tNow * 1.7 + i) * 1.1);
+        this.introSandPos[i * 3 + 2] = anchorZ + ((bz + tNow * 18) % 44) - 22;
       }
-      const sh = 0.28 + u * 0.45;
-      cam.position.set(
-        -0.8 + (1 - ease) * 2.2 + (Math.random() - 0.5) * sh,
-        1.9 + (1 - ease) * 6.4 + (Math.random() - 0.5) * sh,
-        2.2 + (1 - ease) * 7.5,
-      );
-      cam.lookAt(0, 1.4, -26);
-      this.visorBootFrac = 0;
-      if (Math.random() < dt * 28) {
-        this.game.fx.burst(
-          new THREE.Vector3((Math.random() - 0.5) * 6, 2 + Math.random() * 3, -2),
-          0xff9438,
-          6,
-          10,
-          { life: 0.45, gravity: 5 },
-        );
+      (this.introSandPoints.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    }
+
+    // Update active AA flak starbursts & expanding dust rings
+    for (const fl of this.introFlakBursts) {
+      if (!fl.active) continue;
+      fl.age += dt;
+      if (fl.age >= fl.maxAge) {
+        fl.active = false;
+        fl.group.visible = false;
+        continue;
       }
-    } else {
-      if (!this.introCrashPlayed) {
-        this.introCrashPlayed = true;
-        this.game.audio.rcCrashImpact();
-        this.addShake(0.85, 0.85);
-        this.game.fx.explosion(this.laatCrashPos.clone().add(new THREE.Vector3(-2, 1.5, -2)), 1.5);
-        if (this.laatMesh) {
-          this.laatMesh.position.copy(this.laatCrashPos);
-          this.laatMesh.rotation.set(0.18, -0.52, -0.28);
+      const u = fl.age / fl.maxAge;
+      fl.core.scale.setScalar(Math.max(0.01, (1 - u) * 2.4));
+      (fl.core.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - u * 1.35) * 0.96);
+      fl.ring.scale.setScalar(0.6 + u * 5.8);
+      (fl.ring.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - u) * 0.68);
+      fl.ring.lookAt(cam.position);
+    }
+
+    // Update streaking green/red canyon laser bolts
+    for (const b of this.introBolts) {
+      if (!b.active) continue;
+      b.life -= dt;
+      if (b.life <= 0) {
+        b.active = false;
+        b.mesh.visible = false;
+        continue;
+      }
+      b.pos.addScaledVector(b.vel, dt);
+      b.mesh.position.copy(b.pos);
+    }
+
+    // ---- Phase A (0.0 -> 6.4s): Low-altitude Sandstorm Canyon Run in Open LAAT/i Bay ----
+    if (t < 6.4 && this.introPlayerLaat) {
+      const u = t / 6.4;
+      const easeIn = 1 - Math.pow(1 - u, 1.55);
+      const flareU = THREE.MathUtils.clamp((t - 5.1) / 1.3, 0, 1);
+
+      const shipX = Math.sin(t * 0.95) * 3.8 * (1 - flareU);
+      const shipY = THREE.MathUtils.lerp(12.2, 2.2, easeIn) + Math.sin(t * 2.4) * 0.45 * (1 - flareU);
+      const shipZ = THREE.MathUtils.lerp(168, 17.5, easeIn);
+      this.introPlayerLaat.position.set(shipX, shipY, shipZ);
+
+      // Banking through mesa turns & nosing up during hot flare onto Stalgasin Mouth
+      const roll = Math.cos(t * 0.95) * 0.14 * (1 - flareU) + Math.sin(t * 14) * 0.014;
+      const pitch = -0.05 * (1 - flareU) + flareU * 0.19;
+      this.introPlayerLaat.rotation.set(pitch, 0, roll);
+      this.introPlayerLaat.updateMatrixWorld(true);
+
+      // Subtle Delta Squad bracing sway inside open bay
+      for (let i = 0; i < this.introSquadBracers.length; i++) {
+        this.introSquadBracers[i].rotation.z = Math.sin(t * 6.5 + i * 1.7) * 0.045 - roll * 0.5;
+      }
+
+      // First-person camera anchored inside the open LAAT/i troop bay looking forward through the storm
+      const vibX = (Math.random() - 0.5) * 0.055 + (this.shakeT > 0 ? (Math.random() - 0.5) * this.shakeMag * 0.35 : 0);
+      const vibY = (Math.random() - 0.5) * 0.055 + (this.shakeT > 0 ? (Math.random() - 0.5) * this.shakeMag * 0.35 : 0);
+      const localEye = _v1.set(vibX, 1.72 + vibY, -0.38);
+      this.introPlayerLaat.localToWorld(localEye);
+      cam.position.copy(localEye);
+
+      const lookLocal = _v2.set(Math.sin(this.introLookYaw) * 28, 1.35 + Math.sin(this.introLookPitch) * 14, -46);
+      this.introPlayerLaat.localToWorld(lookLocal);
+      cam.lookAt(lookLocal);
+      this.visorBootFrac = 0.72 + Math.sin(t * 24) * 0.02;
+
+      // Spawn AA flak bursts & streaking red/green laser bolts through the storm
+      this.introFlakCd -= dt;
+      if (this.introFlakCd <= 0 && t < 5.7) {
+        this.introFlakCd = 0.44 + Math.random() * 0.32;
+        const fPos = new THREE.Vector3(
+          shipX + (Math.random() < 0.5 ? -1 : 1) * (8 + Math.random() * 14),
+          shipY + (Math.random() - 0.3) * 8,
+          Math.max(22, shipZ - (18 + Math.random() * 34)),
+        );
+        this.spawnIntroFlak(fPos, true);
+        if (fPos.distanceTo(cam.position) < 28) {
+          this.addShake(0.28, 0.26);
         }
-        this.setComms('RC-1262 SCORCH', 'Another happy landing! Boss, visor rebooting - we have Clankers ahead!', '#ffbe48', 4.4);
       }
 
-      // Visor reboot calibration & Delta Squad sweeping out ahead of Boss
-      const postT = this.introT - 2.55;
-      this.visorBootFrac = THREE.MathUtils.clamp((postT - 0.35) / 1.9, 0.02, 1);
+      this.introBoltCd -= dt;
+      if (this.introBoltCd <= 0 && t < 5.9) {
+        this.introBoltCd = 0.14 + Math.random() * 0.12;
+        const fromGround = Math.random() < 0.68;
+        if (fromGround) {
+          const orig = new THREE.Vector3(
+            (Math.random() - 0.5) * 44,
+            0.5 + Math.random() * 3,
+            Math.max(18, shipZ - (24 + Math.random() * 32)),
+          );
+          const dst = new THREE.Vector3(
+            shipX + (Math.random() - 0.5) * 18,
+            shipY + (Math.random() - 0.2) * 12,
+            shipZ + 12,
+          );
+          this.spawnIntroBolt(orig, dst);
+        } else {
+          const orig = new THREE.Vector3(shipX + (Math.random() < 0.5 ? -5 : 5), shipY + 1.2, shipZ - 4);
+          const dst = new THREE.Vector3((Math.random() - 0.5) * 24, 1.5, Math.max(14, shipZ - 55));
+          this.spawnIntroBolt(orig, dst);
+        }
+      }
+    }
 
-      if (!this.introSquadSwept && postT > 0.7) {
-        this.introSquadSwept = true;
+    // ---- Animate 2 Wingman LAAT/i Gunships (AA hits -> fire/smoke spirals -> desert crashes) ----
+    if (this.introPlayerLaat) {
+      const pPos = this.introPlayerLaat.position;
+      for (let wi = 0; wi < this.introWingmen.length; wi++) {
+        const w = this.introWingmen[wi];
+        if (w.state === 'flying') {
+          w.pos.set(
+            pPos.x + w.baseOffset.x + Math.sin(t * 1.4 + wi * 2) * 1.6,
+            pPos.y + w.baseOffset.y + Math.cos(t * 1.8 + wi) * 0.85,
+            pPos.z + w.baseOffset.z,
+          );
+          w.rot.set(-0.04, 0, Math.sin(t * 1.4 + wi) * 0.12);
+          w.group.position.copy(w.pos);
+          w.group.rotation.copy(w.rot);
+
+          if (t >= w.hitTime) {
+            w.state = 'spiraling';
+            w.fireRibbon.visible = true;
+            const dur = Math.max(0.5, w.crashTime - w.hitTime);
+            w.vel.copy(w.crashPos).sub(w.pos).divideScalar(dur);
+            w.spinVel.set(0.42, w.side * 0.65, w.side * 2.45);
+            this.spawnIntroFlak(w.pos.clone().add(new THREE.Vector3(w.side * 2.2, 1.4, 0)), true);
+            this.game.audio.wingShear(w.pos);
+            this.addShake(0.45, 0.35);
+            if (wi === 0) {
+              this.setComms(
+                'RC-1207 SEV',
+                'Gunship Two took a direct AA hit! Port wing sheared -- they are going down!',
+                '#ff5248',
+                3.4,
+              );
+            } else {
+              this.setComms(
+                'RC-1262 SCORCH',
+                'Gunship Three is burning! Pilot, flare hard on the cave mouth before we join them!',
+                '#ffbe48',
+                3.4,
+              );
+            }
+          }
+        } else if (w.state === 'spiraling') {
+          w.pos.addScaledVector(w.vel, dt);
+          w.pos.x += Math.sin(t * 7.5 + wi) * 2.2 * dt;
+          w.rot.x += w.spinVel.x * dt;
+          w.rot.y += w.spinVel.y * dt;
+          w.rot.z += w.spinVel.z * dt;
+          w.group.position.copy(w.pos);
+          w.group.rotation.copy(w.rot);
+          w.fireRibbon.scale.set(
+            0.9 + Math.sin(t * 28) * 0.18,
+            0.9 + Math.cos(t * 24) * 0.18,
+            1.0 + Math.sin(t * 19) * 0.25,
+          );
+
+          w.smokeAcc += dt;
+          if (w.smokeAcc >= 0.045) {
+            w.smokeAcc = 0;
+            this.game.fx.smoke(w.pos, null, 1, { color: 0x181310, life: 1.5, startSize: 1.8, endSize: 5.6, opacity: 0.64 });
+            this.game.fx.burst(w.pos, 0xff6e18, 3, 6.2, { life: 0.45, gravity: 1.5 });
+          }
+
+          if (t >= w.crashTime || w.pos.y <= 0.2) {
+            w.state = 'crashed';
+            w.group.visible = false;
+            w.shockRing.position.set(w.crashPos.x, 0.4, w.crashPos.z);
+            w.shockRing.scale.setScalar(1.0);
+            w.shockRing.visible = true;
+            this.game.fx.explosion(w.crashPos.clone().setY(1.8), 2.8);
+            this.game.audio.rcCrashImpact(w.crashPos);
+            this.addShake(0.72, 0.62);
+            if (wi === 1 && this.laatMesh) {
+              this.laatMesh.visible = true;
+            }
+          }
+        } else if (w.shockRing.visible) {
+          const sinceCrash = t - w.crashTime;
+          const su = THREE.MathUtils.clamp(sinceCrash / 1.35, 0, 1);
+          w.shockRing.scale.setScalar(1.0 + su * 14.0);
+          (w.shockRing.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - su) * 0.82);
+          if (su >= 1) w.shockRing.visible = false;
+        }
+      }
+    }
+
+    // ---- Phase B (6.4 -> 8.2s): Hot Touchdown & Disembark at Stalgasin Catacomb Mouth ----
+    if (t >= 6.4 && t < 8.2) {
+      const u = (t - 6.4) / 1.8;
+      const smoothU = u * u * (3 - 2 * u);
+
+      if (!this.introTouchdownPlayed) {
+        this.introTouchdownPlayed = true;
+        if (this.introBayRig) this.introBayRig.visible = false;
         this.game.audio.rcShieldSfx('recharge');
+        this.addShake(0.36, 0.35);
+        this.game.fx.smoke(new THREE.Vector3(0, 0.8, 15.5), null, 6, {
+          color: 0x8a4822,
+          life: 1.4,
+          startSize: 2.5,
+          endSize: 7.5,
+          opacity: 0.45,
+        });
+        this.setComms(
+          'RC-1140 FIXER',
+          'Touchdown at Stalgasin Mouth! Disembark -- helmet beams hot, watch the dark!',
+          '#58e884',
+          3.4,
+        );
       }
 
-      const sweepU = THREE.MathUtils.clamp((postT - 0.55) / 2.6, 0, 1);
+      if (this.introPlayerLaat) {
+        this.introPlayerLaat.position.set(0, 1.8 + Math.sin(t * 5) * 0.14, 16.5);
+        this.introPlayerLaat.rotation.set(0.08, 0, Math.sin(t * 4) * 0.03);
+      }
+
+      // Delta Squad sprints off the ramp into Zone 1 threshold with crossing volumetric helmet flashlights!
+      if (!this.introSquadDisembarked) {
+        this.introSquadDisembarked = true;
+        for (const s of this.squad) {
+          s.mesh.visible = true;
+        }
+      }
       for (let i = 0; i < this.squad.length; i++) {
         const s = this.squad[i];
-        const targetZ = -9.5 - i * 2.1;
-        s.pos.z = THREE.MathUtils.lerp(-2.5, targetZ, sweepU);
-        s.pos.x = (i === 0 ? -3.0 : i === 1 ? 3.2 : 0.4);
-        s.mesh.position.set(s.pos.x, Math.abs(Math.sin(sweepU * 14 + i)) * 0.08, s.pos.z);
-        s.mesh.rotation.y = Math.PI;
+        const targetX = i === 0 ? -3.2 : i === 1 ? 3.2 : 0.5;
+        const targetZ = i === 0 ? -8.5 : i === 1 ? -9.5 : -11.0;
+        s.pos.x = THREE.MathUtils.lerp(i === 0 ? -1.4 : i === 1 ? 1.4 : 0.2, targetX, smoothU);
+        s.pos.z = THREE.MathUtils.lerp(11.5, targetZ, smoothU);
+        s.yaw = Math.PI;
+        s.mesh.position.set(s.pos.x, Math.abs(Math.sin(u * 14 + i)) * 0.08, s.pos.z);
+        s.mesh.rotation.set(0, s.yaw, 0);
       }
 
-      const settleU = THREE.MathUtils.clamp(postT / 3.4, 0, 1);
-      const sx = this.shakeT > 0 ? (Math.random() - 0.5) * this.shakeMag * 0.4 : 0;
-      const sy = this.shakeT > 0 ? (Math.random() - 0.5) * this.shakeMag * 0.4 : 0;
+      // Player disembarks smoothly into the dark catacomb mouth
+      this.visorBootFrac = THREE.MathUtils.clamp((t - 6.5) / 1.1, 0.05, 1);
       cam.position.set(
-        THREE.MathUtils.lerp(-0.4, this.pos.x, settleU) + sx,
-        THREE.MathUtils.lerp(0.65, 1.66, settleU) + sy,
-        THREE.MathUtils.lerp(0.4, this.pos.z, settleU),
+        THREE.MathUtils.lerp(0.2, this.pos.x, smoothU),
+        THREE.MathUtils.lerp(1.95, 1.66, smoothU) + Math.abs(Math.sin(u * 10)) * 0.04,
+        THREE.MathUtils.lerp(11.5, this.pos.z, smoothU),
       );
       cam.lookAt(0, 1.45, -24);
+    }
+
+    // ---- Phase C (8.2 -> 11.4s): LAAT/i Liftoff, Green Composite Beam Covering Fire & Bank Away ----
+    if (t >= 8.2) {
+      const pT = t - 8.2;
+      if (!this.introLiftoffPlayed) {
+        this.introLiftoffPlayed = true;
+        this.game.audio.rcLaatCompositeBeam(new THREE.Vector3(0, 4, 8));
+        this.setComms(
+          'RC-1262 SCORCH',
+          'Gunship lifting off -- green composite beams sweeping the threshold! Look at those Clankers melt!',
+          '#ffbe48',
+          3.4,
+        );
+      }
+
+      // Player stands at Zone 1 mouth watching LAAT/i beams rake past into the dark cave!
+      this.visorBootFrac = 1;
+      const sh = this.shakeT > 0 ? (Math.random() - 0.5) * this.shakeMag * 0.22 : 0;
+      cam.position.set(this.pos.x + sh, 1.66 + sh, this.pos.z);
+      cam.lookAt(Math.sin(pT * 1.1) * 1.2, 1.55, -22);
+
+      // Animate LAAT/i hover-climb (8.2 -> 10.1s) then hard bank away into sandstorm (10.1 -> 11.4s)
+      if (this.introPlayerLaat) {
+        if (t < 10.1) {
+          const cu = (t - 8.2) / 1.9;
+          this.introPlayerLaat.position.set(
+            Math.sin(cu * Math.PI) * 1.8,
+            THREE.MathUtils.lerp(1.9, 8.6, cu),
+            THREE.MathUtils.lerp(16.5, 22.5, cu),
+          );
+          this.introPlayerLaat.rotation.set(-0.14, 0, Math.sin(cu * 3) * 0.08);
+          this.introPlayerLaat.updateMatrixWorld(true);
+
+          // Twin Green Composite Beams raking across threshold B1/B2 droids!
+          const rakeX = THREE.MathUtils.lerp(-4.8, 5.2, cu) + Math.sin(cu * 14) * 0.6;
+          const rakeZ = THREE.MathUtils.lerp(-14.0, -22.5, cu);
+          this.introBeamImpactPos.set(rakeX, 1.15, rakeZ);
+          this.introBeamActive = true;
+
+          const turL = _v1.set(-3.2, 1.6, -4.5);
+          const turR = _v2.set(3.2, 1.6, -4.5);
+          this.introPlayerLaat.localToWorld(turL);
+          this.introPlayerLaat.localToWorld(turR);
+          if (this.introBeamL) this.alignCompositeBeam(this.introBeamL, turL, this.introBeamImpactPos);
+          if (this.introBeamR) this.alignCompositeBeam(this.introBeamR, turR, this.introBeamImpactPos);
+
+          this.introBeamFireAcc += dt;
+          if (this.introBeamFireAcc >= 0.05) {
+            this.introBeamFireAcc = 0;
+            this.game.fx.burst(this.introBeamImpactPos, 0x48ff70, 5, 6.5, { life: 0.25, gravity: 4 });
+          }
+
+          // Wipe out the 3 threshold droids sequentially as the green composite beams rake across them!
+          const threshEnemies = this.enemies.filter((e) => e.isIntroThreshold && e.alive);
+          for (let ei = 0; ei < threshEnemies.length; ei++) {
+            const te = threshEnemies[ei];
+            const killAt = 8.55 + ei * 0.52;
+            if (t >= killAt || te.pos.distanceTo(this.introBeamImpactPos) < 3.6) {
+              te.alive = false;
+              te.hp = 0;
+              te.mesh.visible = false;
+              this.game.fx.burst(te.pos.clone().setY(1.1), 0x48ff70, 26, 8.5, { life: 0.45 });
+              this.game.fx.explosion(te.pos.clone().setY(1.2), te.kind === 'b2' ? 1.45 : 0.85);
+              this.game.audio.spaceExplosion(te.kind === 'b2' ? 1.2 : 0.7, te.pos);
+              this.addShake(te.kind === 'b2' ? 0.42 : 0.22, 0.25);
+            }
+          }
+        } else {
+          if (!this.introBankAwayPlayed) {
+            this.introBankAwayPlayed = true;
+            this.introBeamActive = false;
+            if (this.introBeamL) this.introBeamL.visible = false;
+            if (this.introBeamR) this.introBeamR.visible = false;
+            this.game.audio.rcLaatFlyby(this.introPlayerLaat.position);
+          }
+          const bu = (t - 10.1) / 1.3;
+          const easeB = bu * bu;
+          this.introPlayerLaat.position.set(
+            THREE.MathUtils.lerp(0.8, -68, easeB),
+            THREE.MathUtils.lerp(8.6, 36, easeB),
+            THREE.MathUtils.lerp(22.5, 86, easeB),
+          );
+          this.introPlayerLaat.rotation.set(0.28, -bu * 1.15, 0.68);
+        }
+      }
+    }
+
+    // Keep Delta Squad crossing volumetric beams animating during disembark & covering fire
+    if (this.introSquadDisembarked) {
+      this.updateSquadBeams(dt, null);
     }
   }
 
   private finishIntro(): void {
     this.phase = 'combat';
     this.visorBootFrac = 1;
+    this.introBeamActive = false;
+    this.introFlakFlashT = 0;
+
+    // Cleanly hide all intro aircraft, flak, laser bolts, and composite beams (zero dangling meshes!)
+    this.introGroup.visible = false;
+    if (this.introBeamL) this.introBeamL.visible = false;
+    if (this.introBeamR) this.introBeamR.visible = false;
+    for (const fl of this.introFlakBursts) {
+      fl.active = false;
+      fl.group.visible = false;
+    }
+    for (const b of this.introBolts) {
+      b.active = false;
+      b.mesh.visible = false;
+    }
+    for (const w of this.introWingmen) {
+      w.shockRing.visible = false;
+    }
+
+    // Stop LAAT engine loop cleanly & settle into eerie muffled cave-mouth sandstorm whisper
+    this.game.audio.shipEngine(false, 0, false);
+    this.game.audio.sandstormWind(0.16, true);
+    this.game.audio.setEnvironmentReverb(0.48);
+
+    // Ensure downed wingman wreckage outside mouth is visible
     if (this.laatMesh) {
+      this.laatMesh.visible = true;
       this.laatMesh.position.copy(this.laatCrashPos);
       this.laatMesh.rotation.set(0.18, -0.52, -0.28);
     }
-    this.squad[0]?.pos.set(-3.0, 0, -9.5);
-    this.squad[1]?.pos.set(3.2, 0, -10.5);
-    this.squad[2]?.pos.set(0.4, 0, -12.0);
-    for (const s of this.squad) s.mesh.position.copy(s.pos);
+
+    // Cleanly remove any surviving intro threshold droids without inflating player kill count
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      if (this.enemies[i].isIntroThreshold) {
+        this.worldGroup.remove(this.enemies[i].mesh);
+        this.enemies.splice(i, 1);
+      }
+    }
+
+    // Place player & Delta Squad cleanly at Zone 1 catacomb mouth with crossing helmet beams ON
+    this.pos.set(0, 0, -2.5);
+    this.vel.set(0, 0, 0);
+    this.yaw = Math.PI;
+    this.pitch = 0;
+    this.flashlightOn = true;
+
+    this.squad[0]?.pos.set(-3.2, 0, -8.5);
+    this.squad[1]?.pos.set(3.2, 0, -9.5);
+    this.squad[2]?.pos.set(0.5, 0, -11.0);
+    for (const s of this.squad) {
+      s.mesh.visible = true;
+      s.mesh.position.copy(s.pos);
+      s.yaw = Math.PI;
+      s.mesh.rotation.set(0, s.yaw, 0);
+    }
     this.viewmodelGroup.visible = true;
-    this.setComms('RC-1207 SEV', 'Contact! B1 scout squad in the crash rim. Light them up, Boss!', '#ff5248', 4.4);
+    this.setComms(
+      'RC-1207 SEV',
+      'Threshold clear. Switching to helmet lamps -- scouts deeper in the dark. Press [F] to toggle light.',
+      '#ff5248',
+      4.6,
+    );
     this.syncCameraPose();
+    this.updateCaveAtmosphere(1.0);
+    this.updateSquadBeams(0.016, null);
   }
 
   // ------------------------------------------------------------------ Player FPS Movement & Weapons
@@ -2357,7 +3401,7 @@ export class RepublicCommandoMission {
       return;
     }
 
-    // Flashlight toggle (L or T)
+    // Flashlight toggle (L or T anytime; F also toggles when not near a context interact target)
     if (inp.pressed('KeyL') || inp.pressed('KeyT')) {
       this.flashlightOn = !this.flashlightOn;
       this.game.audio.rcReload();
@@ -2657,6 +3701,12 @@ export class RepublicCommandoMission {
         return;
       }
     }
+
+    // No context interactable nearby -> [F] cleanly toggles Katarn helmet flashlight!
+    if (inp.pressed('KeyF')) {
+      this.flashlightOn = !this.flashlightOn;
+      this.game.audio.rcReload();
+    }
   }
 
   private detonateBlastDoor(): void {
@@ -2708,14 +3758,21 @@ export class RepublicCommandoMission {
       this.ammoState.anti_armor.reserve = Math.min(ATTACHMENT_SPECS.anti_armor.maxReserve, this.ammoState.anti_armor.reserve + 2);
 
       if (newZone === 1) {
-        this.setComms('RC-1140 FIXER', 'Entering Geonosian breeding catacombs. Bio-scanners lighting up - watch the shadows!', '#58e884', 4.6);
+        this.setComms('RC-1140 FIXER', 'Entering Geonosian breeding catacombs. Pitch black ahead -- keep crossing beams on the ceiling!', '#58e884', 4.6);
       } else if (newZone === 2) {
+        // Heavy Separatist Foundry Bridge battle escalates -> lift initial horror silence so combat music swells in!
+        this.game.audio.setMusicOverride(null);
         this.setComms('RC-1207 SEV', 'Foundry bridge ahead! B2 Super Battle Droids on the catwalk - switch to Anti-Armor or Sniper!', '#ff5248', 4.8);
       } else if (newZone === 3) {
+        this.game.audio.setMusicOverride(null);
         this.setComms('ADVISOR CC-01/425', 'Delta Squad, destroy all three Separatist Core Conduits to collapse hive power!', '#82e4ff', 5.0);
       }
     }
     this.zoneIndex = newZone;
+
+    // Fade faint cave-mouth sandstorm echo to dead silence deep inside the hive catacombs
+    const mouthWind = THREE.MathUtils.clamp((this.pos.z + 36) / 48, 0, 1) * 0.16;
+    this.game.audio.sandstormWind(mouthWind, true);
 
     // Zone 2 second Geonosian ambush wave
     if (!this.zone2Wave2Spawned && this.pos.z < -82) {
@@ -2766,6 +3823,8 @@ export class RepublicCommandoMission {
     this.cliffhangerAlpha = 0;
     this.viewmodelGroup.visible = false;
     this.queenGroup.visible = true;
+    this.game.audio.setMusicOverride(null);
+    this.game.audio.sandstormWind(0);
     this.addShake(0.75, 2.8);
     this.game.audio.rcCrashImpact();
     // Clear remaining minor enemies cleanly so the final reveal has pure dread
@@ -2798,6 +3857,7 @@ export class RepublicCommandoMission {
     for (const s of this.squad) {
       s.mesh.rotation.y = Math.PI;
     }
+    this.updateSquadBeams(dt, null);
 
     // Towering Hive Queen rises ominously out of the crimson abyss!
     const riseU = THREE.MathUtils.clamp((this.finaleT - 0.8) / 3.4, 0, 1);
@@ -2873,12 +3933,15 @@ export class RepublicCommandoMission {
           this.setComms(`RC-${savior.code} ${savior.callsign}`, 'Get up, Boss! Bacta boost online - stay sharp!', savior.accent, 3.6);
         }
       }
+      this.updateSquadBeams(dt, null);
       return;
     }
 
+    const squadTargets: (EnemyUnit | null)[] = [];
     for (let i = 0; i < this.squad.length; i++) {
       const s = this.squad[i];
       if (s.down) {
+        squadTargets.push(null);
         s.beaconMesh.visible = true;
         s.beaconMesh.rotation.y += dt * 3.2;
         s.beaconMesh.position.y = 1.45 + Math.sin(this.game.time * 6) * 0.14;
@@ -2901,6 +3964,7 @@ export class RepublicCommandoMission {
           target = e;
         }
       }
+      squadTargets.push(target);
 
       // Compute desired tactical position
       const leadDist = this.squadOrder === 'search_destroy' ? 4.8 : 1.4;
@@ -2956,6 +4020,87 @@ export class RepublicCommandoMission {
       if (!target && s.hp < s.maxHp) {
         s.hp = Math.min(s.maxHp, s.hp + 4 * dt);
       }
+    }
+
+    this.updateSquadBeams(dt, squadTargets);
+  }
+
+  /**
+   * Animate crossing volumetric helmet flashlights for Fixer, Sev, and Scorch.
+   * When engaging threats, beams lock smoothly onto enemies; when advancing through the pitch-black
+   * catacombs, each commando pans naturally across cave walls, ceiling ribs, and egg clutches.
+   */
+  private updateSquadBeams(dt: number, targets: (EnemyUnit | null)[] | null): void {
+    const t = this.game.time;
+    const smooth = 1 - Math.exp(-5.2 * dt);
+    const inDarkCave = this.zoneIndex <= 1;
+
+    for (let i = 0; i < this.squad.length; i++) {
+      const s = this.squad[i];
+      const beamMat = s.beamMesh.material as THREE.ShaderMaterial;
+      beamMat.uniforms.uTime.value = t;
+
+      const visible = s.mesh.visible && this.phase !== 'done';
+      s.beamPivot.visible = visible;
+      if (!visible) {
+        RC_CAVE_BEAM_UNIFORMS.uBeamPow.value[i + 1] = 0;
+        continue;
+      }
+
+      const tgt = targets ? targets[i] ?? null : null;
+      let goalYawOff = 0;
+      let goalPitch = 0;
+      let beamPow = inDarkCave ? 1.15 : 0.72;
+
+      if (s.down) {
+        goalYawOff = Math.sin(t * 1.4 + s.beamSeed) * 0.15;
+        goalPitch = 0.58;
+        const flicker = Math.sin(t * 27 + s.beamSeed) > -0.35 ? 1 : 0.2;
+        beamPow = 0.34 * flicker;
+      } else if (tgt && tgt.alive) {
+        // Lock volumetric helmet beam directly onto target Geonosian / B2 / B1!
+        const dx = tgt.pos.x - s.pos.x;
+        const dz = tgt.pos.z - s.pos.z;
+        const horiz = Math.max(0.5, Math.hypot(dx, dz));
+        const dy = (tgt.pos.y + tgt.height * 0.65) - (s.pos.y + 1.66);
+        const worldAng = Math.atan2(dx, dz);
+        let relYaw = worldAng - s.yaw;
+        while (relYaw > Math.PI) relYaw -= Math.PI * 2;
+        while (relYaw < -Math.PI) relYaw += Math.PI * 2;
+        goalYawOff = THREE.MathUtils.clamp(relYaw, -0.65, 0.65);
+        goalPitch = THREE.MathUtils.clamp(-Math.atan2(dy, horiz), -0.52, 0.42);
+        beamPow = inDarkCave ? 1.35 : 0.88;
+      } else {
+        // Dramatic crossing patrol sweeps across dark cave walls, ceiling ribs, and egg clutches!
+        if (i === 0) {
+          // Sev (left flank): sweeps across right wall, mid-corridor & upper shadows
+          goalYawOff = -0.22 + Math.sin(t * 0.76 + s.beamSeed) * 0.46;
+          goalPitch = -0.10 + Math.sin(t * 0.52 + 0.8) * 0.24;
+        } else if (i === 1) {
+          // Fixer (right flank): sweeps high across ceiling ribs, stalactites & left alcoves
+          goalYawOff = 0.24 + Math.sin(t * 0.68 + s.beamSeed) * 0.48;
+          goalPitch = -0.24 + Math.cos(t * 0.48 + 1.9) * 0.22;
+        } else {
+          // Scorch (point): sweeps across floor egg clutches, dark corners & forward crevices
+          goalYawOff = Math.cos(t * 0.84 + s.beamSeed) * 0.54;
+          goalPitch = 0.04 + Math.sin(t * 0.62 + 3.1) * 0.20;
+        }
+      }
+
+      s.beamYaw = THREE.MathUtils.lerp(s.beamYaw, goalYawOff, smooth);
+      s.beamPitch = THREE.MathUtils.lerp(s.beamPitch, goalPitch, smooth);
+      s.beamPivot.rotation.set(s.beamPitch, s.beamYaw, 0, 'YXZ');
+
+      beamMat.uniforms.uOpacity.value = (inDarkCave ? 0.30 : 0.18) * Math.min(1.15, beamPow);
+      (s.beamLampSprite.material as THREE.SpriteMaterial).opacity = s.down ? 0.35 : 0.92;
+
+      s.mesh.updateMatrixWorld(true);
+      s.beamPivot.getWorldPosition(s.beamWorldOrigin);
+      s.beamWorldDir.set(0, 0, 1).applyQuaternion(s.beamPivot.getWorldQuaternion(_q1)).normalize();
+
+      RC_CAVE_BEAM_UNIFORMS.uBeamPos.value[i + 1].copy(s.beamWorldOrigin);
+      RC_CAVE_BEAM_UNIFORMS.uBeamDir.value[i + 1].copy(s.beamWorldDir);
+      RC_CAVE_BEAM_UNIFORMS.uBeamPow.value[i + 1] = beamPow;
     }
   }
 
@@ -3403,11 +4548,12 @@ export class RepublicCommandoMission {
     stripMat.color.setHex(frac < 0.25 ? 0xff4636 : this.attachment === 'anti_armor' ? 0xffb038 : 0x56eeff);
     this.updateAmmoCounterDisplay();
 
-    // Volumetric flashlight dust beam cone synced cleanly to flashlight toggle
+    // Volumetric helmet flashlight dust beam cone synced cleanly to flashlight toggle
     this.vmFlashlightCone.visible = this.flashlightOn && this.phase === 'combat' && !this.playerDbno;
     if (this.vmFlashlightCone.visible) {
       const cMat = this.vmFlashlightCone.material as THREE.ShaderMaterial;
-      cMat.uniforms.uOpacity.value = 0.088 + Math.sin(this.game.time * 4.5) * 0.008;
+      cMat.uniforms.uTime.value = this.game.time;
+      cMat.uniforms.uOpacity.value = (this.zoneIndex <= 1 ? 0.165 : 0.105) + Math.sin(this.game.time * 4.5) * 0.008;
     }
 
     // Muzzle flash star
@@ -3434,25 +4580,165 @@ export class RepublicCommandoMission {
     }
   }
 
-  private updateAmbientLights(_dt: number): void {
+  /**
+   * Steep depth-based horror catacomb darkness attenuation:
+   * - Outside / Intro Sandstorm Canyon: thick orange-ochre Geonosis dust storm
+   * - Zone 1 interior & Zone 2 Breeding Catacombs: genuinely pitch-black horror dark (sun ~0.01, hemi ~0.02)
+   * - Zone 3 Foundry Bridge & Zone 4 Conduit Chamber: dark moody crimson industrial cavern
+   */
+  private updateCaveAtmosphere(dt: number): void {
+    const camZ = this.game.camera.position.z;
+    const isSandstormApproach = this.phase === 'intro' && this.introT < 6.4;
+    const blendRate = 1 - Math.exp(-3.5 * dt);
+
+    let targetBgHex = 0x020102;
+    let targetFogHex = 0x030203;
+    let targetFogDens = 0.036;
+    let targetSun = 0.014;
+    let targetHemi = 0.030;
+    let targetHemiSky = 0x263244;
+    let targetHemiGround = 0x120806;
+
+    if (isSandstormApproach) {
+      targetBgHex = 0x5a2a12;
+      targetFogHex = 0x783919;
+      targetFogDens = 0.021;
+      targetSun = 0.72;
+      targetHemi = 0.56;
+      targetHemiSky = 0xd48b58;
+      targetHemiGround = 0x4a2010;
+    } else if (this.phase === 'intro') {
+      // Rapid dramatic transition from sandstorm mouth into pitch-black Stalgasin catacombs!
+      const u = THREE.MathUtils.clamp((this.introT - 6.4) / 1.8, 0, 1);
+      const colBg = new THREE.Color(0x5a2a12).lerp(new THREE.Color(0x020102), u);
+      const colFog = new THREE.Color(0x783919).lerp(new THREE.Color(0x030203), u);
+      targetBgHex = colBg.getHex();
+      targetFogHex = colFog.getHex();
+      targetFogDens = THREE.MathUtils.lerp(0.021, 0.036, u);
+      targetSun = THREE.MathUtils.lerp(0.72, 0.015, u);
+      targetHemi = THREE.MathUtils.lerp(0.56, 0.032, u);
+    } else if (this.zoneIndex === 0) {
+      // Steep depth darkening as Boss moves past the cave mouth (z = +8 -> z = -20)
+      const depth = THREE.MathUtils.clamp((10 - camZ) / 26, 0, 1);
+      targetBgHex = 0x020102;
+      targetFogHex = 0x030203;
+      targetFogDens = THREE.MathUtils.lerp(0.026, 0.038, depth);
+      targetSun = THREE.MathUtils.lerp(0.08, 0.012, depth);
+      targetHemi = THREE.MathUtils.lerp(0.09, 0.026, depth);
+    } else if (this.zoneIndex === 1) {
+      // Zone 2 Breeding Catacombs: maximum pitch-black horror darkness!
+      targetBgHex = 0x010102;
+      targetFogHex = 0x020203;
+      targetFogDens = 0.044;
+      targetSun = 0.008;
+      targetHemi = 0.018;
+      targetHemiSky = 0x1a2634;
+      targetHemiGround = 0x0b0504;
+    } else if (this.zoneIndex === 2) {
+      // Zone 3 Foundry Bridge over glowing crimson magma abyss
+      targetBgHex = 0x090302;
+      targetFogHex = 0x120604;
+      targetFogDens = 0.023;
+      targetSun = 0.04;
+      targetHemi = 0.095;
+      targetHemiSky = 0x423034;
+      targetHemiGround = 0x3a1408;
+    } else {
+      // Zone 4 Deep Hive Conduit Chamber & Queen Finale
+      targetBgHex = 0x070202;
+      targetFogHex = 0x100504;
+      targetFogDens = 0.022;
+      targetSun = 0.035;
+      targetHemi = 0.085;
+      targetHemiSky = 0x3b2c36;
+      targetHemiGround = 0x341208;
+    }
+
+    if (this.game.scene.background instanceof THREE.Color) {
+      this.game.scene.background.lerp(new THREE.Color(targetBgHex), blendRate);
+    } else {
+      this.game.scene.background = new THREE.Color(targetBgHex);
+    }
+    if (this.game.scene.fog instanceof THREE.FogExp2) {
+      this.game.scene.fog.color.lerp(new THREE.Color(targetFogHex), blendRate);
+      this.game.scene.fog.density = THREE.MathUtils.lerp(this.game.scene.fog.density, targetFogDens, blendRate);
+    } else {
+      this.game.scene.fog = new THREE.FogExp2(targetFogHex, targetFogDens);
+    }
+    this.game.world.sun.intensity = THREE.MathUtils.lerp(this.game.world.sun.intensity, targetSun, blendRate);
+    this.game.world.hemi.intensity = THREE.MathUtils.lerp(this.game.world.hemi.intensity, targetHemi, blendRate);
+    this.game.world.hemi.color.lerp(new THREE.Color(targetHemiSky), blendRate);
+    this.game.world.hemi.groundColor.lerp(new THREE.Color(targetHemiGround), blendRate);
+  }
+
+  private updateAmbientLights(dt: number): void {
     const cam = this.game.camera;
     const t = this.game.time;
 
-    // 1. Helmet Tactical Flashlight (SpotLight always visible; modulate intensity only!)
-    const flashActive = this.phase === 'combat' && this.flashlightOn && !this.playerDbno;
-    this.flashlight.intensity = flashActive ? 42 : this.phase === 'intro' ? 14 : 0;
+    // Smoothly attenuate ambient/sun/fog for pitch-black horror catacombs
+    this.updateCaveAtmosphere(dt);
+
+    // 1. Player Helmet Tactical Flashlight (permanent SpotLight, NEVER toggle .visible, modulate .intensity only!)
+    const flashActive =
+      (this.phase === 'combat' && this.flashlightOn && !this.playerDbno) ||
+      (this.phase === 'intro' && this.introT >= 6.4);
+    this.flashlight.intensity = flashActive ? (this.zoneIndex <= 1 ? 72 : 52) : 0;
     this.flashlight.position.copy(cam.position);
     _fwd.set(0, 0, -1).applyQuaternion(cam.quaternion);
-    this.flashlightTarget.position.copy(cam.position).addScaledVector(_fwd, 16);
+    this.flashlightTarget.position.copy(cam.position).addScaledVector(_fwd, 18);
     this.flashlightTarget.updateMatrixWorld();
 
-    // 2. Dynamic Muzzle Flash Light
-    this.muzzleLight.intensity = this.muzzleFlashT > 0 ? 18 : 0;
+    // Sync Player Helmet Beam into shared 4-beam cave rock shader uniforms (slot 0)
+    RC_CAVE_BEAM_UNIFORMS.uBeamPos.value[0].copy(cam.position);
+    RC_CAVE_BEAM_UNIFORMS.uBeamDir.value[0].copy(_fwd);
+    RC_CAVE_BEAM_UNIFORMS.uBeamPow.value[0] = flashActive ? (this.zoneIndex <= 1 ? 1.45 : 0.95) : 0;
+
+    // 2. Permanent Squad Crossing Beam SpotLight (illuminates dynamic 3D GLB enemies & walls from squad helmet lamp!)
+    let bestMate: SquadMate | null = null;
+    if (this.phase === 'combat' || (this.phase === 'intro' && this.introSquadDisembarked)) {
+      let bestScore = -999;
+      for (const s of this.squad) {
+        if (!s.mesh.visible || s.down) continue;
+        const dPlayer = s.pos.distanceTo(cam.position);
+        const score = (s.engagingT > 0 ? 40 : 0) - dPlayer;
+        if (score > bestScore) {
+          bestScore = score;
+          bestMate = s;
+        }
+      }
+    }
+    if (bestMate) {
+      this.squadBeamLight.intensity = this.zoneIndex <= 1 ? 52 : 30;
+      this.squadBeamLight.position.copy(bestMate.beamWorldOrigin);
+      this.squadBeamTarget.position.copy(bestMate.beamWorldOrigin).addScaledVector(bestMate.beamWorldDir, 16);
+      this.squadBeamTarget.updateMatrixWorld();
+    } else {
+      this.squadBeamLight.intensity = 0;
+    }
+
+    // 3. Dynamic Muzzle Flash Light (intensity modulated only!)
+    this.muzzleLight.intensity = this.muzzleFlashT > 0 ? 22 : 0;
     this.muzzleLight.position.copy(cam.position).addScaledVector(_fwd, 1.1);
     this.muzzleLight.color.setHex(this.attachment === 'anti_armor' ? 0xff9838 : 0x56eeff);
 
-    // 3. Zone-Contextual Atmospheric Point Lights (always visible, intensity modulated cleanly)
-    if (this.phase === 'finale') {
+    // 4. Zone-Contextual Atmospheric Point Lights (always mounted, strictly modulate .intensity/.position/.color)
+    if (this.phase === 'intro') {
+      // Modulate envLight1 on AA flak bursts & envLight2 on LAAT/i green composite beam sweep (ZERO new lights!)
+      if (this.introFlakFlashT > 0) {
+        this.envLight1.color.setHex(0xff9838);
+        this.envLight1.position.copy(this.introFlakFlashPos);
+        this.envLight1.intensity = (this.introFlakFlashT / 0.24) * 95;
+      } else {
+        this.envLight1.intensity = 0;
+      }
+      if (this.introBeamActive) {
+        this.envLight2.color.setHex(0x42ff6c);
+        this.envLight2.position.copy(this.introBeamImpactPos).add(new THREE.Vector3(0, 1.5, 0));
+        this.envLight2.intensity = 78 + Math.sin(t * 42) * 14;
+      } else {
+        this.envLight2.intensity = 0;
+      }
+    } else if (this.phase === 'finale') {
       const pulse = 0.55 + 0.45 * Math.sin(t * 7.5);
       this.envLight1.color.setHex(0xff2814);
       this.envLight1.position.set(0, 12, -248);
@@ -3461,21 +4747,17 @@ export class RepublicCommandoMission {
       this.envLight2.position.set(0, 4, -252);
       this.envLight2.intensity = 52;
     } else if (this.zoneIndex === 0) {
-      // Burning LAAT/i crash firelight
+      // Keep Zone 1 interior oppressive horror-dark; only faint distant fire flicker outside the cave mouth
       this.envLight1.color.setHex(0xff6b24);
       this.envLight1.position.set(this.laatCrashPos.x - 1.5, 3.2, this.laatCrashPos.z - 2.0);
-      this.envLight1.intensity = 34 + Math.sin(t * 17) * 6 + Math.cos(t * 23) * 4;
-      this.envLight2.color.setHex(0xff9a38);
-      this.envLight2.position.set(0, 4.5, -48);
-      this.envLight2.intensity = 24;
+      this.envLight1.intensity = 14 + Math.sin(t * 17) * 3;
+      this.envLight2.intensity = 0;
     } else if (this.zoneIndex === 1) {
-      // Eerie emerald Geonosian breeding catacomb glow
-      this.envLight1.color.setHex(0x38ff68);
-      this.envLight1.position.set(0, 3.5, Math.min(-56, Math.max(-118, this.pos.z - 8)));
-      this.envLight1.intensity = 22 + Math.sin(t * 3.5) * 4;
-      this.envLight2.color.setHex(0xff6228);
-      this.envLight2.position.set(0, 3.2, -120);
-      this.envLight2.intensity = 20;
+      // Zone 2 Breeding Catacombs: pitch-black horror darkness (only tiny eerie bioluminescent hint)
+      this.envLight1.color.setHex(0x489a32);
+      this.envLight1.position.set(0, 2.2, Math.min(-56, Math.max(-118, this.pos.z - 12)));
+      this.envLight1.intensity = 3.2 + Math.sin(t * 3.1) * 0.8;
+      this.envLight2.intensity = 0;
     } else if (this.zoneIndex === 2) {
       // Crimson magma abyss under the Foundry Bridge
       this.envLight1.color.setHex(0xff3814);
@@ -3506,8 +4788,8 @@ export class RepublicCommandoMission {
     let objectivePos: THREE.Vector3 | null = new THREE.Vector3(0, 2.2, -52);
 
     if (this.phase === 'intro') {
-      objectiveTitle = 'LAAT/I EMERGENCY INSERTION';
-      objectiveDetail = 'Brace for impact inside Stalgasin Hive chasm.';
+      objectiveTitle = 'LAAT/I SANDSTORM INSERTION';
+      objectiveDetail = 'Low-altitude drop to Stalgasin Catacomb Mouth. [SPACE/ENTER] Skip';
       objectivePos = null;
     } else if (this.phase === 'finale') {
       objectiveTitle = 'SEISMIC ANOMALY DETECTED';

@@ -1,15 +1,35 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function scanAvailableFotgSfx(): string[] {
+  try {
+    const dir = path.resolve(__dirname, 'public/assets/fotg/sfx');
+    if (!fs.existsSync(dir)) return [];
+    return fs
+      .readdirSync(dir)
+      .filter((f) => /\.(mp3|ogg|wav)$/i.test(f))
+      .sort();
+  } catch {
+    return [];
+  }
+}
 
 // Relative base so the built game works on GitHub Pages, Android WebViewAssetLoader, and Tauri v2.
 export default defineConfig(({ mode }) => {
-  const buildVer = process.env.VITE_APP_VERSION || process.env.npm_package_version || '0.22.5';
+  const buildVer = process.env.VITE_APP_VERSION || process.env.npm_package_version || '0.23.1';
   const buildTag = buildVer.startsWith('v') ? buildVer : `v${buildVer}`;
   const isPcBuild = mode === 'pc' || process.env.VITE_PLATFORM === 'pc';
+  const availableFotgSfx = scanAvailableFotgSfx();
   return {
     base: './',
     define: {
       __APP_BUILD_VERSION__: JSON.stringify(buildVer),
       __EO42_PC_BUILD__: JSON.stringify(isPcBuild),
+      __AVAILABLE_FOTG_SFX__: JSON.stringify(availableFotgSfx),
     },
     plugins: [
       {

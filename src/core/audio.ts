@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 
-const FOTG_SFX_KEYS = [
+declare const __AVAILABLE_FOTG_SFX__: readonly string[] | undefined;
+
+export const FOTG_SFX_KEYS = [
   'xwing_laser',
   'awing_laser',
   'heavy_laser',
@@ -36,6 +38,78 @@ const FOTG_SFX_KEYS = [
   'thunder_strike',
 ] as const;
 
+/**
+ * Optional drop-in FotG / OpenGalaxy SFX slots (.mp3 / .ogg / .wav).
+ * Dropping any of these filenames into public/assets/fotg/sfx/ makes the build
+ * automatically discover and prefer the real sample ahead of any mapped or synth fallback.
+ */
+export const OPTIONAL_FOTG_SFX = [
+  'eng_laat',
+  'laat_beam',
+  'laat_flyby',
+  'dc17m_blaster',
+  'dc17m_sniper',
+  'dc17m_anti_armor',
+  'dc17m_reload',
+  'vibroblade_slash',
+  'b2_wrist_blaster',
+  'b2_wrist_rocket',
+  'geonosian_screech',
+  'hive_queen_roar',
+  'rc_footstep_stone',
+  'rc_footstep_metal',
+  'sandstorm_wind',
+  'aa_flak_burst',
+  'saber_hum',
+  'saber_ignite',
+  'saber_retract',
+  'saber_swing',
+  'saber_clash',
+  'saber_deflect',
+  'force_push',
+  'force_lightning',
+  'atat_step',
+  'pod_engine',
+  'astromech_chirp',
+  'thermal_detonator',
+] as const;
+
+export type OptionalFotgSfxKey = (typeof OPTIONAL_FOTG_SFX)[number];
+
+const EXT_PRIORITY: Record<string, number> = { ogg: 3, wav: 2, mp3: 1 };
+
+function buildAvailableSfxMap(): Record<string, string> {
+  const map: Record<string, string> = {};
+  const discovered =
+    typeof __AVAILABLE_FOTG_SFX__ !== 'undefined' && Array.isArray(__AVAILABLE_FOTG_SFX__)
+      ? __AVAILABLE_FOTG_SFX__
+      : FOTG_SFX_KEYS.map((k) => `${k}.mp3`);
+  for (const file of discovered) {
+    const match = /^(.+)\.(mp3|ogg|wav)$/i.exec(file);
+    if (!match) continue;
+    const stem = match[1].toLowerCase();
+    const ext = match[2].toLowerCase();
+    const prev = map[stem];
+    if (!prev) {
+      map[stem] = file;
+    } else {
+      const prevExt = prev.split('.').pop()?.toLowerCase() ?? 'mp3';
+      if ((EXT_PRIORITY[ext] ?? 0) > (EXT_PRIORITY[prevExt] ?? 0)) {
+        map[stem] = file;
+      }
+    }
+  }
+  return map;
+}
+
+const AVAILABLE_FOTG_SFX_MAP: Record<string, string> = buildAvailableSfxMap();
+
+export const AVAILABLE_FOTG_SFX: readonly string[] = Object.keys(AVAILABLE_FOTG_SFX_MAP).sort();
+
+export const MISSING_SFX_ASSETS: readonly OptionalFotgSfxKey[] = OPTIONAL_FOTG_SFX.filter(
+  (k) => !(k in AVAILABLE_FOTG_SFX_MAP),
+);
+
 export type MusicTrack =
   | 'menu'
   | 'hangar'
@@ -63,6 +137,7 @@ export type MusicTrack =
   | 'dark_scene'
   | 'star_cluster'
   | 'darth_jar_jar'
+  | 'silent'
   | 'none';
 
 export type MusicCue = 'hyperspace_exit_cue';
@@ -102,7 +177,7 @@ const CLASSICAL_LIBRARY: Record<ClassicalFileId, { file: string; vol: number }> 
   rachmaninoff_paganini: { file: 'rachmaninoff_paganini.mp3', vol: 0.41 }, // Sergei Rachmaninoff - Rhapsody on a Theme of Paganini Op. 43 (PD)
 };
 
-const MUSIC_PLAYLISTS: Record<Exclude<MusicTrack, 'none'>, readonly ClassicalFileId[]> = {
+const MUSIC_PLAYLISTS: Record<Exclude<MusicTrack, 'none' | 'silent'>, readonly ClassicalFileId[]> = {
   menu: ['mars', 'beethoven_7_allegretto', 'jupiter'],
   hangar: ['jupiter', 'mercury', 'bach_adagio'],
   victory: ['jupiter', 'dvorak_newworld4'],
@@ -342,6 +417,14 @@ export class Audio {
   private lastThunderOffset = 0;
   private lastThunderVol = 0;
 
+  // Continuous sandstorm desert wind loop (Geonosis LAAT/i drop-in & catacomb mouth)
+  private windLoopSrc: AudioBufferSourceNode | null = null;
+  private windLoopFilter: BiquadFilterNode | null = null;
+  private windLoopGain: GainNode | null = null;
+  private windLoopKey: string | null = null;
+  private windFallbackFilter: BiquadFilterNode | null = null;
+  private windFallbackGain: GainNode | null = null;
+
   // Fate of the Galaxy Star Wars SFX sample buffers + looping starfighter engine layer
   private rawSfx = new Map<string, ArrayBuffer>();
   private sfxBufs = new Map<string, AudioBuffer>();
@@ -365,7 +448,8 @@ export class Audio {
   private musicBaseUrl = './assets/music/';
   private voiceBaseUrl = './assets/voices/';
   private musicEls = new Map<ClassicalFileId, HTMLAudioElement>();
-  private playlistCursor = new Map<Exclude<MusicTrack, 'none'>, number>();
+  private playlistCursor = new Map<Exclude<MusicTrack, 'none' | 'silent'>, number>();
+  private lastRequestedMusic: MusicTrack = 'none';
   private desiredMusic: MusicTrack = 'none';
   private musicOverride: MusicTrack | null = null;
   private activeMusicTrack: MusicTrack = 'none';
@@ -707,7 +791,7 @@ export class Audio {
     this.surfFilter.connect(this.surfGain); this.surfGain.connect(this.bus);
     surfBrown.start(); surfPink.start();
 
-    // ---- Lightweight fallback rain noise bed (used only until rain_heavy.mp3 finishes decoding) ----
+    // ---- Lightweight fallback rain & sandstorm wind beds (used only until real samples decode) ----
     const rainFbSrc = c.createBufferSource(); rainFbSrc.buffer = this.pinkBuf; rainFbSrc.loop = true;
     this.rainFallbackFilter = c.createBiquadFilter(); this.rainFallbackFilter.type = 'bandpass';
     this.rainFallbackFilter.frequency.value = 1550; this.rainFallbackFilter.Q.value = 0.55;
@@ -717,21 +801,31 @@ export class Audio {
     this.rainFallbackGain.connect(this.bus);
     rainFbSrc.start();
 
+    const windFbSrc = c.createBufferSource(); windFbSrc.buffer = this.brownBuf; windFbSrc.loop = true;
+    this.windFallbackFilter = c.createBiquadFilter(); this.windFallbackFilter.type = 'bandpass';
+    this.windFallbackFilter.frequency.value = 460; this.windFallbackFilter.Q.value = 1.25;
+    this.windFallbackGain = c.createGain(); this.windFallbackGain.gain.value = 0;
+    windFbSrc.connect(this.windFallbackFilter);
+    this.windFallbackFilter.connect(this.windFallbackGain);
+    this.windFallbackGain.connect(this.bus);
+    windFbSrc.start();
+
     // Decode any pre-fetched Fate of the Galaxy SFX buffers now that WebAudio is unlocked
     void this.decodeAllSamples();
   }
 
-  /** Pre-fetch all Star Wars & storm SFX MP3s in parallel (deduplicated) and decode once WebAudio unlocks. */
+  /** Pre-fetch all discovered FotG / OpenGalaxy SFX files (.mp3/.ogg/.wav) in parallel with zero 404s. */
   async loadFotgSfx(baseUrl: string): Promise<void> {
     let p = this.loadSfxPromise;
     if (!p) {
       const base = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+      const entries = Object.entries(AVAILABLE_FOTG_SFX_MAP);
       p = (async () => {
         await Promise.all(
-          FOTG_SFX_KEYS.map(async (k) => {
+          entries.map(async ([k, filename]) => {
             if (this.sfxBufs.has(k) || this.rawSfx.has(k)) return;
             try {
-              const ab = await fetch(`${base}${k}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : null));
+              const ab = await fetch(`${base}${filename}`).then((r) => (r.ok ? r.arrayBuffer() : null));
               if (ab && ab.byteLength > 0) this.rawSfx.set(k, ab);
             } catch {
               // Offline or missing sample - callers fall back seamlessly to procedural synths
@@ -837,6 +931,104 @@ export class Audio {
     return true;
   }
 
+  /**
+   * Sample-first resolver: checks an ordered list of preferred sample keys (optional drop-ins first,
+   * then real bundled FotG MP3 samples), applying optional pitch, filter, offset, and duration shaping.
+   * Returns true if a real sample was played (or culled by distance), false if caller should run synth fallback.
+   */
+  private playSampleFirst(
+    keys: readonly string[],
+    vol: number,
+    pitch = 1,
+    at?: THREE.Vector3,
+    refDist = 55,
+    opts?: {
+      filterType?: BiquadFilterType;
+      filterFreq?: number;
+      filterQ?: number;
+      offset?: number;
+      duration?: number;
+      fadeOut?: number;
+      pitchJitter?: number;
+    },
+  ): boolean {
+    if (!this.ctx) return false;
+    let buf: AudioBuffer | undefined;
+    for (let i = 0; i < keys.length; i++) {
+      const candidate = this.sfxBufs.get(keys[i]);
+      if (candidate) {
+        buf = candidate;
+        break;
+      }
+    }
+    if (!buf) return false;
+
+    let effVol = vol;
+    if (at) {
+      const dist = at.distanceTo(this.listener);
+      effVol = vol * Math.min(1, refDist / Math.max(refDist, dist));
+    }
+    if (effVol < 0.015) return true;
+
+    const c = this.ctx;
+    const t = c.currentTime;
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    const jitter = opts?.pitchJitter ?? 0.04;
+    const rate = Math.max(0.25, pitch * (1 - jitter + Math.random() * jitter * 2));
+    src.playbackRate.value = rate;
+
+    const g = c.createGain();
+    const cleanupNodes: AudioNode[] = [src, g];
+
+    let head: AudioNode = src;
+    if (opts?.filterType && opts.filterFreq) {
+      const flt = c.createBiquadFilter();
+      flt.type = opts.filterType;
+      flt.frequency.value = opts.filterFreq;
+      if (opts.filterQ !== undefined) flt.Q.value = opts.filterQ;
+      head.connect(flt);
+      head = flt;
+      cleanupNodes.push(flt);
+    }
+
+    const offset = Math.max(0, Math.min(Math.max(0, buf.duration - 0.04), opts?.offset ?? 0));
+    const dur = opts?.duration;
+    if (dur && dur > 0.02) {
+      const fade = Math.min(dur * 0.65, opts?.fadeOut ?? 0.08);
+      g.gain.setValueAtTime(0.0005, t);
+      g.gain.linearRampToValueAtTime(effVol, t + 0.005);
+      g.gain.setValueAtTime(effVol, t + Math.max(0.006, dur - fade));
+      g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+    } else {
+      g.gain.value = effVol;
+    }
+
+    head.connect(g);
+    g.connect(this.bus);
+    src.onended = () => {
+      for (const n of cleanupNodes) {
+        try {
+          n.disconnect();
+        } catch {}
+      }
+    };
+    if (dur && dur > 0.02) {
+      src.start(t, offset, dur / rate + 0.04);
+      try {
+        src.stop(t + dur + 0.02);
+      } catch {}
+    } else {
+      src.start(t, offset);
+    }
+    return true;
+  }
+
+  /** Return list of optional drop-in FotG/OpenGalaxy SFX stems not currently present in public/assets/fotg/sfx/. */
+  getMissingSfxAssets(): readonly OptionalFotgSfxKey[] {
+    return MISSING_SFX_ASSETS;
+  }
+
   setMuted(m: boolean) {
     this.muted = m;
     if (this.master && this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.48, this.ctx.currentTime, 0.035);
@@ -863,10 +1055,40 @@ export class Audio {
 
   setMusicOverride(track: MusicTrack | null) {
     this.musicOverride = track;
+    if (track === 'silent' || track === 'none') {
+      this.desiredMusic = track;
+      this.activeMusicTrack = track;
+      this.activeClassicalId = null;
+      for (const [, el] of this.musicEls) {
+        el.volume = 0;
+        if (!el.paused) {
+          try {
+            el.pause();
+          } catch {}
+        }
+      }
+      this.organMix = 0;
+      this.starClusterMix = 0;
+      if (this.ctx) {
+        const now = this.ctx.currentTime;
+        if (this.organBus) this.organBus.gain.setTargetAtTime(0, now, 0.03);
+        if (this.starClusterBus) this.starClusterBus.gain.setTargetAtTime(0, now, 0.03);
+      }
+      return;
+    }
+    if (track !== null) {
+      this.setMusic(track);
+    } else {
+      this.setMusic(this.lastRequestedMusic);
+    }
   }
 
   getMusicOverride(): MusicTrack | null {
     return this.musicOverride;
+  }
+
+  private isSilentTrack(track: MusicTrack): track is 'none' | 'silent' {
+    return track === 'none' || track === 'silent';
   }
 
   private getMusicEl(id: ClassicalFileId): HTMLAudioElement {
@@ -878,7 +1100,7 @@ export class Audio {
       el.volume = 0;
       el.muted = this.muted || this.musicMuted;
       el.addEventListener('ended', () => {
-        if (id === this.activeClassicalId && this.desiredMusic !== 'none') {
+        if (id === this.activeClassicalId && !this.isSilentTrack(this.desiredMusic)) {
           this.advancePlaylistTrack(this.desiredMusic);
         }
       });
@@ -948,7 +1170,7 @@ export class Audio {
     return buf;
   }
 
-  private advancePlaylistTrack(mood: Exclude<MusicTrack, 'none'>) {
+  private advancePlaylistTrack(mood: Exclude<MusicTrack, 'none' | 'silent'>) {
     const list = MUSIC_PLAYLISTS[mood];
     if (list.length === 0) {
       this.activeClassicalId = null;
@@ -1001,7 +1223,7 @@ export class Audio {
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
-    if (!this.activeClassicalId || this.desiredMusic === 'none' || this.muted || this.musicMuted) return;
+    if (!this.activeClassicalId || this.isSilentTrack(this.desiredMusic) || this.muted || this.musicMuted) return;
     const el = this.getMusicEl(this.activeClassicalId);
     if (this.musicNeedsUnlock || el.paused) {
       this.musicNeedsUnlock = false;
@@ -1011,9 +1233,14 @@ export class Audio {
 
   /** Switch classical CC0/Public-Domain orchestral mood with automatic multi-track rotation and smooth crossfade. */
   setMusic(track: MusicTrack) {
+    if (!this.musicOverride) {
+      this.lastRequestedMusic = track;
+    } else if (track !== this.musicOverride) {
+      this.lastRequestedMusic = track;
+    }
     const effTrack = this.musicOverride ?? track;
     if (effTrack === this.desiredMusic) {
-      if (effTrack !== 'none' && this.activeClassicalId && !this.muted && !this.musicMuted && !this.musicNeedsUnlock) {
+      if (!this.isSilentTrack(effTrack) && this.activeClassicalId && !this.muted && !this.musicMuted && !this.musicNeedsUnlock) {
         const el = this.getMusicEl(this.activeClassicalId);
         if (el.paused) this.tryPlayMusic(el);
       }
@@ -1021,7 +1248,7 @@ export class Audio {
     }
     this.desiredMusic = effTrack;
     this.activeMusicTrack = effTrack;
-    if (effTrack === 'none') {
+    if (this.isSilentTrack(effTrack)) {
       this.activeClassicalId = null;
       return;
     }
@@ -1836,7 +2063,7 @@ export class Audio {
 
     // 1) Crossfade classical MP3 tracks
     for (const [id, el] of this.musicEls) {
-      const isTarget = id === this.activeClassicalId && this.desiredMusic !== 'none' && !silent;
+      const isTarget = id === this.activeClassicalId && !this.isSilentTrack(this.desiredMusic) && !silent;
       const baseVol = CLASSICAL_LIBRARY[id].vol;
       const targetVol = isTarget ? baseVol * duck : 0;
       if (isTarget) {
@@ -2032,9 +2259,10 @@ export class Audio {
   // 1. MOVIE-AUTHENTIC STAR WARS LIGHTSABER SOUNDSCAPE
   // =========================================================================
 
-  /** Cinema-authentic lightsaber ignition: violent white-hot crackle-pop + deep magnetic thump blooming into 92/95 Hz twin-motor hum. */
+  /** Cinema-authentic lightsaber ignition: sample-first (saber_ignite) with procedural snap-hiss fallback. */
   saberOn(at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('saberOn', 0.035)) return;
+    if (this.playSampleFirst(['saber_ignite'], 0.62, 1.0, at, 45)) return;
     const c = this.ctx;
     const t = c.currentTime;
 
@@ -2088,9 +2316,10 @@ export class Audio {
     this.tone('sine', 240, 384, 0.095, 0.34, at, 0.015);
   }
 
-  /** Cinema-authentic lightsaber retraction: pitch-dropping magnetic power-down whine (~220 -> 42 Hz) + capacitor snap. */
+  /** Cinema-authentic lightsaber retraction: sample-first (saber_retract) with procedural power-down fallback. */
   saberOff(at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('saberOff', 0.035)) return;
+    if (this.playSampleFirst(['saber_retract'], 0.56, 1.0, at, 45)) return;
     // 1) Crisp pitch-dropping magnetic power-down whine (~220 Hz -> 42 Hz)
     this.tone('sawtooth', 222, 42, 0.22, 0.30, at, 0.004, 0, this.warmCurve);
     this.tone('triangle', 228, 44, 0.20, 0.30, at, 0.004, 0, this.warmCurve);
@@ -2142,6 +2371,7 @@ export class Audio {
    */
   swing(pitch = 1) {
     if (!this.ctx || !this.gate('swing', 0.035)) return;
+    if (this.playSampleFirst(['saber_swing'], 0.52, pitch)) return;
     const c = this.ctx;
     const t = c.currentTime;
 
@@ -2213,6 +2443,7 @@ export class Audio {
   /** Blistering saber-on-saber metallic crackling spark-burst clash! */
   clash(at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('clash', 0.025)) return;
+    if (this.playSampleFirst(['saber_clash'], 0.64, 1.0, at, 42)) return;
     // 1) Sub-ms plasma arc transient + deep 98 -> 34 Hz chest shock punch
     this.noise(this.whiteBuf, 5400, 2100, 1.3, 0.54, 0.016, at, 'highpass', 0.0005, 0, this.crunchCurve);
     this.tone('sine', 98, 34, 0.50, 0.24, at, 0.0015);
@@ -2763,9 +2994,21 @@ export class Audio {
     this.protonTorpedo(at);
   }
 
-  /** Iconic movie blaster deflection: blistering plasma discharge + sharp ricochet zing transient. */
+  /** Iconic movie blaster deflection: sample-first (saber_deflect -> shield_hit + ricochet zing) with procedural fallback. */
   deflect(pos?: THREE.Vector3) {
     if (!this.ctx || !this.gate('deflect', 0.02)) return;
+    if (this.playSampleFirst(['saber_deflect'], 0.56, 1.0, pos, 40)) return;
+    if (
+      this.playSampleFirst(['shield_hit'], 0.38, 1.56, pos, 40, {
+        filterType: 'highpass',
+        filterFreq: 880,
+        duration: 0.2,
+        fadeOut: 0.08,
+      })
+    ) {
+      this.tone('sawtooth', 1620, 520, 0.14, 0.16, pos, 0.001, 0, this.plasmaCurve);
+      return;
+    }
     const c = this.ctx;
     const t = c.currentTime;
 
@@ -3038,6 +3281,16 @@ export class Audio {
   /** Crisp structural pylon snap + plasma arc burst when a starfighter wing or engine nacelle shears off. */
   wingShear(at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('wingShear', 0.1)) return;
+    if (
+      this.playSampleFirst(['exp_fighter2', 'exp_fighter1'], 0.42, 1.44, at, 200, {
+        filterType: 'highpass',
+        filterFreq: 380,
+        duration: 0.34,
+        fadeOut: 0.12,
+      })
+    ) {
+      return;
+    }
     this.tone('triangle', 720, 96, 0.25, 0.15, at, 0.002, 0, this.crunchCurve, 220);
     this.tone('sawtooth', 310, 62, 0.20, 0.18, at, 0.002, 0.008, this.warmCurve, 220);
     this.noise(this.crackleBuf, 2600, 640, 3.0, 0.23, 0.24, at, 'bandpass', 0.002, 0, this.plasmaCurve, 220);
@@ -3177,6 +3430,16 @@ export class Audio {
   /** Pressurized blaster overheat coolant/steam vent hiss + thermal lock pop. */
   overheatVent() {
     if (!this.ctx || !this.gate('overheatVent', 0.55)) return;
+    if (
+      this.playSampleFirst(['afterburner'], 0.36, 1.48, undefined, 55, {
+        filterType: 'highpass',
+        filterFreq: 1650,
+        duration: 0.54,
+        fadeOut: 0.24,
+      })
+    ) {
+      return;
+    }
     // Valve release pop + high-pressure sweeping steam/coolant vent hiss
     this.tone('triangle', 540, 145, 0.22, 0.065, undefined, 0.001, 0, this.crunchCurve);
     this.noise(this.whiteBuf, 4600, 1180, 1.35, 0.34, 0.62, undefined, 'bandpass', 0.006, 0.012, this.warmCurve);
@@ -3225,6 +3488,8 @@ export class Audio {
   /** R2-D2 / R4-P17 astromech droid expressive whistle/warble (repair & Jedi Starfighter cockpit). */
   astromechChirp(mood: 'curious' | 'happy' | 'alert' = 'happy') {
     if (!this.ctx || !this.gate('astroChirp', 0.5)) return;
+    const moodPitch = mood === 'alert' ? 1.16 : mood === 'curious' ? 1.06 : 0.98;
+    if (this.playSampleFirst(['astromech_chirp'], 0.48, moodPitch)) return;
     const t = this.ctx.currentTime;
     const patterns: Record<typeof mood, Array<[number, number, number, number]>> = {
       curious: [
@@ -3271,6 +3536,16 @@ export class Audio {
   /** Deflector shield surge harmonic capacitor charge sweep. */
   shieldSurge() {
     if (!this.ctx || !this.gate('shieldSurge', 0.4)) return;
+    if (
+      this.playSampleFirst(['shield_hit'], 0.34, 1.42, undefined, 55, {
+        filterType: 'lowpass',
+        filterFreq: 2400,
+        duration: 0.32,
+        fadeOut: 0.14,
+      })
+    ) {
+      return;
+    }
     this.tone('sine', 220, 680, 0.22, 0.38, undefined, 0.015, 0);
     this.tone('triangle', 440, 1180, 0.15, 0.34, undefined, 0.02, 0.04);
   }
@@ -3278,6 +3553,17 @@ export class Audio {
   /** Electronic Countermeasures / Stygium Cloak phase-jammer pulse. */
   ecmPulse() {
     if (!this.ctx || !this.gate('ecmPulse', 0.4)) return;
+    if (
+      this.playSampleFirst(['shield_hit'], 0.32, 0.72, undefined, 55, {
+        filterType: 'bandpass',
+        filterFreq: 780,
+        filterQ: 1.5,
+        duration: 0.34,
+        fadeOut: 0.14,
+      })
+    ) {
+      return;
+    }
     this.tone('sawtooth', 520, 118, 0.18, 0.36, undefined, 0.008, 0, this.warmCurve);
     this.tone('sine', 940, 260, 0.14, 0.30, undefined, 0.01, 0.03);
     this.noise(this.pinkBuf, 1800, 320, 2.2, 0.14, 0.28, undefined, 'bandpass', 0.01, 0);
@@ -3286,6 +3572,16 @@ export class Audio {
   /** Cryogenic plasma heat-sink vent hiss + ready lock chime. */
   heatSinkVent() {
     if (!this.ctx || !this.gate('heatSink', 0.4)) return;
+    if (
+      this.playSampleFirst(['afterburner'], 0.28, 1.54, undefined, 55, {
+        filterType: 'highpass',
+        filterFreq: 1950,
+        duration: 0.34,
+        fadeOut: 0.15,
+      })
+    ) {
+      return;
+    }
     this.noise(this.pinkBuf, 3200, 780, 1.1, 0.22, 0.34, undefined, 'bandpass', 0.008, 0);
     this.tone('triangle', 740, 1120, 0.14, 0.16, undefined, 0.008, 0.16);
   }
@@ -3293,13 +3589,24 @@ export class Audio {
   /** Laser Barrage / Special Modifications capacitor overcharge whine. */
   weaponOvercharge() {
     if (!this.ctx || !this.gate('wepOvercharge', 0.4)) return;
+    if (this.playSampleFirst(['sfoils'], 0.36, 1.38, undefined, 55, { duration: 0.32, fadeOut: 0.12 })) return;
     this.tone('sawtooth', 180, 620, 0.20, 0.28, undefined, 0.01, 0, this.plasmaCurve);
     this.tone('triangle', 360, 980, 0.15, 0.24, undefined, 0.01, 0.03);
   }
 
-  /** B-Wing 4-emitter converging Composite Superlaser Beam ignition & sustained plasma roar. */
+  /** B-Wing / LAAT 4-emitter converging Composite Beam ignition & sustained plasma roar. */
   compositeBeamFire() {
     if (!this.ctx || !this.gate('compBeam', 0.5)) return;
+    if (this.playSampleFirst(['laat_beam'], 0.64, 1.0)) return;
+    const p1 = this.playSampleFirst(['turbolaser'], 0.48, 1.16);
+    const p2 = this.playSampleFirst(['afterburner'], 0.38, 0.96, undefined, 80, {
+      filterType: 'bandpass',
+      filterFreq: 860,
+      filterQ: 1.3,
+      duration: 1.65,
+      fadeOut: 0.45,
+    });
+    if (p1 || p2) return;
     this.tone('sawtooth', 110, 168, 0.26, 2.4, undefined, 0.05, 0, this.plasmaCurve);
     this.tone('triangle', 330, 520, 0.18, 0.45, undefined, 0.015, 0);
     this.noise(this.brownBuf, 420, 240, 1.4, 0.24, 2.3, undefined, 'lowpass', 0.04, 0, this.warmCurve);
@@ -3308,6 +3615,19 @@ export class Audio {
   /** Jedi / Sith Force Lightning storm crackle + deep dark-side electrostatic arcs. */
   forceLightningArc() {
     if (!this.ctx || !this.gate('forceArc', 0.22)) return;
+    if (this.playSampleFirst(['force_lightning'], 0.58, 1.0)) return;
+    if (
+      this.playSampleFirst(['shield_hit'], 0.34, 1.64, undefined, 55, {
+        filterType: 'bandpass',
+        filterFreq: 2250,
+        filterQ: 1.4,
+        duration: 0.32,
+        fadeOut: 0.14,
+      })
+    ) {
+      this.noise(this.crackleBuf, 4000, 1200, 2.0, 0.18, 0.28, undefined, 'bandpass', 0.002, 0, this.crunchCurve);
+      return;
+    }
     this.noise(this.crackleBuf, 4200, 1150, 2.2, 0.34, 0.38, undefined, 'bandpass', 0.002, 0, this.crunchCurve);
     this.noise(this.pinkBuf, 2600, 820, 1.7, 0.24, 0.36, undefined, 'bandpass', 0.004, 0, this.plasmaCurve);
     this.tone('sawtooth', 940, 195, 0.22, 0.30, undefined, 0.003, 0, this.crunchCurve);
@@ -3329,6 +3649,15 @@ export class Audio {
   missileLockAlert(urgency: number) {
     const u = Math.max(0, Math.min(1, urgency));
     if (!this.ctx || !this.gate('missileLockAlert', 0.46 - u * 0.33)) return;
+    if (
+      this.playSampleFirst(['target_lock'], 0.22 + u * 0.12, 0.96 + u * 0.28, undefined, 55, {
+        duration: 0.11,
+        fadeOut: 0.04,
+        pitchJitter: 0.01,
+      })
+    ) {
+      return;
+    }
     const f = 980 + u * 420;
     const dur = 0.085 - u * 0.03;
     this.tone('square', f, f * 0.985, 0.055 + u * 0.03, dur, undefined, 0.004, 0);
@@ -3444,6 +3773,123 @@ export class Audio {
       this.rainLoopSrc = null;
       this.rainLoopFilter = null;
       this.rainLoopGain = null;
+
+      oldGn.gain.setTargetAtTime(0, t, 0.08);
+      try {
+        oldSrc.stop(t + 0.34);
+      } catch {}
+      oldSrc.onended = () => {
+        try {
+          oldSrc.disconnect();
+          oldFlt.disconnect();
+          oldGn.disconnect();
+        } catch {}
+      };
+    }
+  }
+
+  /**
+   * Continuous Geonosis desert sandstorm wind loop (sample-first: sandstorm_wind -> filtered rain_heavy.mp3 -> synth fallback).
+   * Cleanly fades to 0 and disconnects when intensity <= 0.004.
+   */
+  sandstormWind(intensity: number, muffled = false) {
+    const lvl = Math.max(0, Math.min(1, intensity));
+    if (!this.ctx) return;
+    const c = this.ctx;
+    const t = c.currentTime;
+    const prefKey = this.sfxBufs.has('sandstorm_wind')
+      ? 'sandstorm_wind'
+      : this.sfxBufs.has('rain_heavy')
+        ? 'rain_heavy'
+        : null;
+    const buf = prefKey ? this.sfxBufs.get(prefKey) : undefined;
+
+    if (lvl > 0.004) {
+      if (buf && prefKey) {
+        if (!this.windLoopSrc || this.windLoopKey !== prefKey) {
+          if (this.windLoopSrc && this.windLoopGain && this.windLoopFilter) {
+            const oldSrc = this.windLoopSrc;
+            const oldFlt = this.windLoopFilter;
+            const oldGn = this.windLoopGain;
+            oldGn.gain.setTargetAtTime(0, t, 0.06);
+            try {
+              oldSrc.stop(t + 0.28);
+            } catch {}
+            oldSrc.onended = () => {
+              try {
+                oldSrc.disconnect();
+                oldFlt.disconnect();
+                oldGn.disconnect();
+              } catch {}
+            };
+          }
+          const src = c.createBufferSource();
+          src.buffer = buf;
+          src.loop = true;
+          const isRainMapped = prefKey === 'rain_heavy';
+          if (isRainMapped && buf.duration > 3.0) {
+            src.loopStart = 0.9;
+            src.loopEnd = Math.max(2.2, Math.min(40.8, buf.duration - 0.4));
+          }
+          src.playbackRate.value = isRainMapped ? 0.62 : 1.0;
+
+          const flt = c.createBiquadFilter();
+          flt.type = isRainMapped ? 'bandpass' : 'lowpass';
+          flt.frequency.setValueAtTime(
+            isRainMapped ? (muffled ? 340 : 620) : muffled ? 920 : 4800,
+            t,
+          );
+          flt.Q.value = isRainMapped ? 1.15 : 0.65;
+
+          const gn = c.createGain();
+          gn.gain.setValueAtTime(0.0001, t);
+
+          src.connect(flt);
+          flt.connect(gn);
+          gn.connect(this.bus);
+
+          const startOff = isRainMapped ? 1.2 + Math.random() * 8.0 : 0;
+          src.start(t, Math.min(Math.max(0, buf.duration - 0.5), startOff));
+
+          this.windLoopSrc = src;
+          this.windLoopFilter = flt;
+          this.windLoopGain = gn;
+          this.windLoopKey = prefKey;
+        }
+        const isRainMapped = this.windLoopKey === 'rain_heavy';
+        if (this.windLoopFilter) {
+          const targetFreq = isRainMapped ? (muffled ? 340 : 640) : muffled ? 920 : 4800;
+          this.windLoopFilter.frequency.setTargetAtTime(targetFreq, t, 0.16);
+        }
+        if (this.windLoopGain) {
+          const gainScale = isRainMapped ? 0.56 : 0.48;
+          this.windLoopGain.gain.setTargetAtTime(lvl * gainScale, t, 0.14);
+        }
+        if (this.windFallbackGain) {
+          this.windFallbackGain.gain.setTargetAtTime(0, t, 0.08);
+        }
+      } else {
+        if (this.windFallbackFilter) {
+          this.windFallbackFilter.frequency.setTargetAtTime(muffled ? 280 : 540, t, 0.14);
+        }
+        if (this.windFallbackGain) {
+          this.windFallbackGain.gain.setTargetAtTime(lvl * 0.16, t, 0.14);
+        }
+      }
+      return;
+    }
+
+    if (this.windFallbackGain) {
+      this.windFallbackGain.gain.setTargetAtTime(0, t, 0.08);
+    }
+    if (this.windLoopSrc && this.windLoopGain && this.windLoopFilter) {
+      const oldSrc = this.windLoopSrc;
+      const oldFlt = this.windLoopFilter;
+      const oldGn = this.windLoopGain;
+      this.windLoopSrc = null;
+      this.windLoopFilter = null;
+      this.windLoopGain = null;
+      this.windLoopKey = null;
 
       oldGn.gain.setTargetAtTime(0, t, 0.08);
       try {
@@ -3736,6 +4182,17 @@ export class Audio {
   /** Sky-splitting Force Lightning bolt + jagged arc cascade + rolling thunderclap rumble! */
   lightningStrike() {
     if (!this.ctx || !this.gate('strike', 0.04)) return;
+    if (this.playSampleFirst(['force_lightning'], 0.72, 1.0)) return;
+    if (
+      this.playSampleFirst(['thunder_strike'], 0.74, 1.12, undefined, 120, {
+        offset: 0.468,
+        duration: 1.45,
+        fadeOut: 0.45,
+      })
+    ) {
+      this.noise(this.crackleBuf, 3600, 1100, 2.2, 0.26, 0.28, undefined, 'bandpass', 0.002, 0, this.crunchCurve);
+      return;
+    }
     const c = this.ctx;
     const t = c.currentTime;
 
@@ -3778,9 +4235,20 @@ export class Audio {
   // 3. FORCE POWERS, VEHICLES & SKATEBOARD UPGRADES
   // =========================================================================
 
-  /** Deep resonant telekinetic shockwave whoosh-thump (130 -> 38 Hz + sweeping hollow wind surge). */
+  /** Deep resonant telekinetic shockwave whoosh-thump (sample-first: force_push -> exp_shockwave -> synth fallback). */
   forcePush() {
     if (!this.ctx || !this.gate('forcePush', 0.04)) return;
+    if (this.playSampleFirst(['force_push'], 0.62, 1.0)) return;
+    if (
+      this.playSampleFirst(['exp_shockwave'], 0.48, 1.32, undefined, 55, {
+        filterType: 'lowpass',
+        filterFreq: 960,
+        duration: 0.52,
+        fadeOut: 0.22,
+      })
+    ) {
+      return;
+    }
     const c = this.ctx;
     const t = c.currentTime;
 
@@ -3856,6 +4324,15 @@ export class Audio {
   podOverheatWarning(urgency: number) {
     if (!this.ctx || !this.gate('podOverheat', 0.11)) return;
     const u = Math.max(0, Math.min(1, urgency));
+    if (
+      this.playSampleFirst(['target_lock'], 0.24 + u * 0.14, 1.05 + u * 0.32, undefined, 55, {
+        duration: 0.12,
+        fadeOut: 0.04,
+        pitchJitter: 0.01,
+      })
+    ) {
+      return;
+    }
     const f1 = 880 + u * 440;
     const f2 = 660 + u * 310;
     const gain = 0.11 + u * 0.09;
@@ -3957,8 +4434,33 @@ export class Audio {
     const gravPitchDelta = gClimb >= 0 ? gClimb * 0.115 : gClimb * 0.068;
 
     const v = (variant ?? '').toLowerCase();
-    // Dedicated Republic LAAT/i Gunship deep resonant twin-repulsor drone (distinct from X-Wing/TIE)
+    // Dedicated Republic LAAT/i Gunship twin-repulsor engine: sample-first (eng_laat -> eng_lambda pitched low)
     if (v === 'laat') {
+      const laatKey = this.sfxBufs.has('eng_laat')
+        ? 'eng_laat'
+        : this.sfxBufs.has('eng_lambda')
+          ? 'eng_lambda'
+          : null;
+      const laatBuf = laatKey ? this.sfxBufs.get(laatKey) : undefined;
+      if (on && laatBuf && laatKey) {
+        if (!this.shipLoopSrc || this.shipLoopKey !== laatKey) {
+          this.startShipLoop(laatKey, laatBuf);
+        }
+        if (this.shipLoopSrc && this.shipLoopGain) {
+          const baseRate = laatKey === 'eng_laat' ? 0.94 : 0.68;
+          const rate = Math.max(0.45, baseRate + normSpd * 0.24 + (boosting ? 0.16 : 0) + gravPitchDelta * 0.6);
+          this.shipLoopSrc.playbackRate.setTargetAtTime(rate, t, 0.09);
+          this.shipLoopGain.gain.setTargetAtTime(0.28 + normSpd * 0.18 + (boosting ? 0.10 : 0), t, 0.1);
+        }
+        // Subtle heavy sub-repulsor thrum under real sample
+        this.boostFilter.frequency.setTargetAtTime(boosting ? 260 : 140 + normSpd * 90, t, 0.09);
+        this.boostGain.gain.setTargetAtTime(0.055 + normSpd * 0.045 + (boosting ? 0.05 : 0), t, 0.09);
+        this.turbineGain.gain.setTargetAtTime(0.012 + normSpd * 0.014, t, 0.09);
+        const repBase = (58 + normSpd * 34) * (1 + gravPitchDelta * 0.6);
+        this.turbineOsc1.frequency.setTargetAtTime(repBase, t, 0.09);
+        this.turbineOsc2.frequency.setTargetAtTime(repBase * 2.01, t, 0.09);
+        return;
+      }
       if (this.shipLoopGain) {
         this.shipLoopGain.gain.setTargetAtTime(0, t, 0.09);
       }
@@ -4160,7 +4662,7 @@ export class Audio {
     this.noise(this.pinkBuf, 1180, 620, 1.6, 0.32, 0.048, undefined, 'bandpass', 0.001);
   }
 
-  /** Alias for `pop()` — crisp woody maple tail snap. */
+  /** Alias for `pop()` -- crisp woody maple tail snap. */
   skatePop() {
     this.pop();
   }
@@ -4184,7 +4686,7 @@ export class Audio {
     this.tone('triangle', 620, 210, 0.12, 0.038, undefined, 0.001, 0.014);
   }
 
-  /** Alias for `land()` — realistic 4-wheel slap on concrete. */
+  /** Alias for `land()` -- realistic 4-wheel slap on concrete. */
   skateLand() {
     this.land();
   }
@@ -4268,6 +4770,16 @@ export class Audio {
   /** Gritty metallic/concrete thud + ricochet spark when a bolt or Force wave slams into cover. */
   coverBlock(at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('cover', 0.025)) return;
+    if (
+      this.playSampleFirst(['shield_hit'], 0.30, 0.68, at, 36, {
+        filterType: 'lowpass',
+        filterFreq: 1150,
+        duration: 0.18,
+        fadeOut: 0.08,
+      })
+    ) {
+      return;
+    }
     // Heavy concrete/armor barrier thud
     this.tone('sine', 148, 44, 0.36, 0.14, at, 0.002);
     // Gritty stone/metal spall crunch
@@ -4278,15 +4790,26 @@ export class Audio {
   }
 
   // =========================================================================
-  // 5. REPUBLIC COMMANDO: GEONOSIS HIVE FPS SFX
+  // 5. REPUBLIC COMMANDO: GEONOSIS HIVE FPS SFX (SAMPLE-FIRST)
   // =========================================================================
 
-  /** Punchy DC-17m tactical sci-fi carbine bark with metallic bolt snap + tight chest kick. */
+  /** Punchy DC-17m tactical carbine: sample-first (dc17m_blaster -> blaster1/blaster2 shaped) with synth fallback. */
   rcBlaster(at?: THREE.Vector3) {
-    if (!this.ctx || !this.gate(at ? 'rc_blaster_ai' : 'rc_blaster', at ? 0.045 : 0.045)) return;
+    if (!this.ctx || !this.gate(at ? 'rc_blaster_ai' : 'rc_blaster', 0.045)) return;
+    const alt = Math.random() < 0.5 ? 'blaster1' : 'blaster2';
+    const alt2 = alt === 'blaster1' ? 'blaster2' : 'blaster1';
+    if (
+      this.playSampleFirst(['dc17m_blaster', alt, alt2], at ? 0.34 : 0.44, at ? 0.96 : 1.15, at, 44, {
+        filterType: 'highpass',
+        filterFreq: at ? 160 : 260,
+        duration: 0.22,
+        fadeOut: 0.08,
+      })
+    ) {
+      return;
+    }
     const gainScale = at ? 0.65 : 1.0;
     const p = 0.95 + Math.random() * 0.10;
-    // Sub-ms mechanical bolt click + crisp metallic snap + punchy carbine bark + tight 98 Hz kick
     this.noise(this.whiteBuf, 5400, 2400, 1.6, 0.28 * gainScale, 0.008, at, 'highpass', 0.0005, 0, this.crunchCurve, 42);
     this.tone('sawtooth', 920 * p, 155 * p, 0.28 * gainScale, 0.088, at, 0.001, 0, this.plasmaCurve, 42);
     this.tone('triangle', 240 * p, 64, 0.30 * gainScale, 0.075, at, 0.001, 0, this.warmCurve, 42);
@@ -4294,10 +4817,21 @@ export class Audio {
     this.noise(this.whiteBuf, 2850, 960, 2.1, 0.24 * gainScale, 0.052, at, 'bandpass', 0.001, 0, this.crunchCurve, 42);
   }
 
-  /** High-energy DC-17m precision sniper attachment resonant rail-charge crack + deep sub punch. */
+  /** High-energy DC-17m precision sniper: sample-first (dc17m_sniper -> heavy_laser pitched high) with synth fallback. */
   rcSniper() {
     if (!this.ctx || !this.gate('rc_sniper', 0.18)) return;
-    // Ultra-sharp rail-discharge whip crack + high harmonic ring + chest sub-bass boom
+    if (this.playSampleFirst(['dc17m_sniper'], 0.64, 1.0)) return;
+    if (
+      this.playSampleFirst(['heavy_laser', 'yt1300_laser'], 0.56, 1.38, undefined, 60, {
+        filterType: 'highpass',
+        filterFreq: 300,
+        duration: 0.36,
+        fadeOut: 0.12,
+      })
+    ) {
+      this.tone('sine', 124, 34, 0.28, 0.18, undefined, 0.0015);
+      return;
+    }
     this.noise(this.whiteBuf, 6200, 2200, 1.4, 0.44, 0.012, undefined, 'highpass', 0.0005, 0, this.crunchCurve);
     this.tone('sawtooth', 2280, 185, 0.36, 0.24, undefined, 0.001, 0, this.crunchCurve);
     this.tone('sine', 128, 34, 0.46, 0.22, undefined, 0.0015);
@@ -4305,10 +4839,18 @@ export class Audio {
     this.noise(this.crackleBuf, 3800, 720, 2.4, 0.40, 0.20, undefined, 'bandpass', 0.001, 0, this.crunchCurve);
   }
 
-  /** Heavy DC-17m anti-armor concussion launcher hollow grenade tube pop + booming sub-bass punch. */
+  /** Heavy DC-17m anti-armor launcher: sample-first (dc17m_anti_armor -> seismic_drop + torpedo) with synth fallback. */
   rcAntiArmor() {
     if (!this.ctx || !this.gate('rc_aa', 0.25)) return;
-    // Resonant hollow launcher tube "THOOMP" + pressurized gas burst + deep recoil kick
+    if (this.playSampleFirst(['dc17m_anti_armor'], 0.68, 1.0)) return;
+    const p1 = this.playSampleFirst(['seismic_drop'], 0.54, 0.88);
+    const p2 = this.playSampleFirst(['torpedo'], 0.44, 0.78, undefined, 60, {
+      filterType: 'lowpass',
+      filterFreq: 1450,
+      duration: 0.44,
+      fadeOut: 0.18,
+    });
+    if (p1 || p2) return;
     this.tone('sine', 178, 34, 0.56, 0.28, undefined, 0.0015, 0, this.warmCurve);
     this.tone('triangle', 390, 92, 0.34, 0.17, undefined, 0.0015, 0, this.plasmaCurve);
     this.tone('sine', 620, 240, 0.18, 0.09, undefined, 0.001, 0.006);
@@ -4316,10 +4858,30 @@ export class Audio {
     this.noise(this.pinkBuf, 2100, 580, 1.8, 0.26, 0.16, undefined, 'bandpass', 0.002, 0.014);
   }
 
-  /** Katarn wrist vibroblade crisp mechanical servo-blade snikt + ultrasonic slash + visceral crunch. */
+  /** Katarn wrist vibroblade: sample-first (vibroblade_slash -> sfoils/shield_hit shaped) with synth fallback. */
   rcVibroblade(hit = false) {
     if (!this.ctx || !this.gate('rc_vibro', 0.16)) return;
-    // Crisp metallic "SNIKT" servo extension + high-frequency ultrasonic blade hum
+    if (this.playSampleFirst(['vibroblade_slash'], 0.58, hit ? 0.96 : 1.08)) {
+      if (hit) this.playSampleFirst(['shield_hit'], 0.46, 0.64, undefined, 40, { filterType: 'lowpass', filterFreq: 920, duration: 0.22, fadeOut: 0.09 });
+      return;
+    }
+    const p1 = this.playSampleFirst(['sfoils'], 0.36, 1.78, undefined, 40, {
+      filterType: 'highpass',
+      filterFreq: 1200,
+      duration: 0.18,
+      fadeOut: 0.07,
+    });
+    if (p1) {
+      if (hit) {
+        this.playSampleFirst(['shield_hit'], 0.48, 0.62, undefined, 40, {
+          filterType: 'lowpass',
+          filterFreq: 950,
+          duration: 0.22,
+          fadeOut: 0.09,
+        });
+      }
+      return;
+    }
     this.tone('triangle', 2950, 4200, 0.18, 0.036, undefined, 0.0008, 0);
     this.noise(this.whiteBuf, 5200, 3200, 2.8, 0.24, 0.028, undefined, 'bandpass', 0.0008, 0, this.crunchCurve);
     this.tone('sawtooth', 1540, 480, 0.24, 0.16, undefined, 0.002, 0.012, this.crunchCurve);
@@ -4331,87 +4893,212 @@ export class Audio {
     }
   }
 
-  /** Grounded Katarn armored boot footsteps (crunchy Geonosis cavern gravel vs hollow Foundry Bridge steel deck). */
+  /** Grounded Katarn armored boot footsteps: sample-first (rc_footstep_metal / rc_footstep_stone) with gravel/steel fallback. */
   rcFootstep(metal = false) {
     if (!this.ctx || !this.gate('rc_step', 0.18)) return;
+    if (this.playSampleFirst([metal ? 'rc_footstep_metal' : 'rc_footstep_stone'], 0.40, 0.94 + Math.random() * 0.12)) {
+      return;
+    }
     const p = 0.92 + Math.random() * 0.16;
     if (metal) {
-      // Heavy Katarn armor boot clank on Separatist Foundry Bridge steel catwalk
       this.tone('sine', 122 * p, 48 * p, 0.20, 0.085, undefined, 0.0015, 0, this.warmCurve);
       this.tone('triangle', 460 * p, 240 * p, 0.10, 0.075, undefined, 0.001, 0.004);
       this.noise(this.whiteBuf, 2400 * p, 920 * p, 3.4, 0.12, 0.055, undefined, 'bandpass', 0.001);
     } else {
-      // Grounded Geonosis cavern gravel/limestone crunch
       this.tone('sine', 96 * p, 42 * p, 0.17, 0.070, undefined, 0.002);
       this.noise(this.brownBuf, 520 * p, 180 * p, 1.1, 0.18, 0.085, undefined, 'lowpass', 0.003);
       this.noise(this.pinkBuf, 1950 * p, 840 * p, 1.8, 0.12, 0.072, undefined, 'bandpass', 0.004, 0.012);
     }
   }
 
-  /** Mechanical DC-17m magazine eject + fresh cell snap-in. */
+  /** Mechanical DC-17m magazine eject / switch click: sample-first (dc17m_reload -> sfoils short mechanical click). */
   rcReload() {
     if (!this.ctx || !this.gate('rc_reload', 0.2)) return;
+    if (this.playSampleFirst(['dc17m_reload'], 0.48, 1.0)) return;
+    if (
+      this.playSampleFirst(['sfoils'], 0.30, 1.48, undefined, 40, {
+        filterType: 'bandpass',
+        filterFreq: 1850,
+        filterQ: 1.1,
+        duration: 0.24,
+        fadeOut: 0.09,
+      })
+    ) {
+      return;
+    }
     this.tone('triangle', 760, 320, 0.18, 0.055, undefined, 0.001);
     this.noise(this.whiteBuf, 2200, 1200, 2.4, 0.16, 0.04, undefined, 'bandpass', 0.001);
     this.tone('triangle', 480, 920, 0.22, 0.075, undefined, 0.002, 0.22, this.warmCurve);
     this.noise(this.pinkBuf, 1900, 960, 2.2, 0.20, 0.055, undefined, 'bandpass', 0.001, 0.22);
   }
 
-  /** Heavy B2 Super Battle Droid twin wrist blaster / wrist rocket discharge. */
+  /** Heavy B2 Super Battle Droid twin wrist blaster / wrist rocket: sample-first. */
   rcB2Cannon(at?: THREE.Vector3, rocket = false) {
     if (!this.ctx || !this.gate(rocket ? 'rc_b2_r' : 'rc_b2_c', 0.09)) return;
     if (rocket) {
+      if (this.playSampleFirst(['b2_wrist_rocket', 'torpedo'], 0.54, 1.15, at, 54)) return;
       this.tone('sawtooth', 260, 72, 0.38, 0.28, at, 0.003, 0, this.crunchCurve, 48);
       this.noise(this.brownBuf, 980, 240, 1.1, 0.36, 0.32, at, 'bandpass', 0.004, 0, this.plasmaCurve, 48);
     } else {
+      if (this.playSampleFirst(['b2_wrist_blaster', 'atat_laser', 'heavy_laser'], 0.44, 1.14, at, 48)) return;
       this.tone('sawtooth', 520, 118, 0.32, 0.14, at, 0.002, 0, this.plasmaCurve, 45);
       this.tone('sine', 165, 52, 0.30, 0.12, at, 0.002, 0, this.warmCurve, 45);
       this.noise(this.pinkBuf, 1650, 520, 1.5, 0.24, 0.10, at, 'bandpass', 0.001, 0, this.crunchCurve, 45);
     }
   }
 
-  /** Eerie insectoid Geonosian zombie screech and chittering lunge hiss. */
+  /** Eerie insectoid Geonosian zombie screech: sample-first (geonosian_screech -> pitched vulture_flyby) with fallback. */
   rcGeonosianScreech(at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('rc_geo_screech', 0.22)) return;
+    if (this.playSampleFirst(['geonosian_screech'], 0.54, 1.0, at, 42)) return;
+    if (
+      this.playSampleFirst(['vulture_flyby'], 0.32, 1.72, at, 40, {
+        filterType: 'bandpass',
+        filterFreq: 1680,
+        filterQ: 2.2,
+        duration: 0.36,
+        fadeOut: 0.14,
+      })
+    ) {
+      return;
+    }
     this.tone('sawtooth', 1620, 740, 0.22, 0.26, at, 0.01, 0, this.crunchCurve, 36);
     this.tone('triangle', 2480, 1340, 0.15, 0.19, at, 0.008, 0.04, this.plasmaCurve, 36);
     this.noise(this.crackleBuf, 3200, 1450, 3.2, 0.20, 0.24, at, 'bandpass', 0.006, 0, this.crunchCurve, 36);
   }
 
-  /** Katarn helmet shield hit, recharge hum, critical low-shield chirp, or electric visor wiper sweep. */
+  /** Katarn helmet shield hit, recharge hum, critical low-shield chirp, or electric visor wiper sweep (sample-first). */
   rcShieldSfx(kind: 'hit' | 'recharge' | 'low' | 'visor_wipe') {
     if (!this.ctx) return;
     if (kind === 'hit') {
       if (!this.gate('rc_sh_hit', 0.09)) return;
+      if (this.playSampleFirst(['shield_hit'], 0.42, 1.06)) return;
       this.tone('sawtooth', 420, 150, 0.24, 0.14, undefined, 0.002, 0, this.plasmaCurve);
       this.noise(this.crackleBuf, 2200, 820, 2.4, 0.22, 0.12, undefined, 'bandpass', 0.001, 0, this.crunchCurve);
     } else if (kind === 'recharge') {
       if (!this.gate('rc_sh_rec', 0.45)) return;
+      if (
+        this.playSampleFirst(['sfoils'], 0.24, 1.32, undefined, 40, {
+          filterType: 'lowpass',
+          filterFreq: 2100,
+          duration: 0.30,
+          fadeOut: 0.14,
+        })
+      ) {
+        return;
+      }
       this.tone('sine', 280, 740, 0.14, 0.42, undefined, 0.04);
       this.tone('triangle', 560, 1120, 0.08, 0.36, undefined, 0.06, 0.05);
     } else if (kind === 'low') {
       if (!this.gate('rc_sh_low', 0.75)) return;
+      if (
+        this.playSampleFirst(['target_lock'], 0.26, 1.18, undefined, 40, {
+          duration: 0.20,
+          fadeOut: 0.06,
+          pitchJitter: 0.01,
+        })
+      ) {
+        return;
+      }
       this.tone('square', 960, 880, 0.11, 0.09, undefined, 0.002);
       this.tone('square', 960, 880, 0.11, 0.09, undefined, 0.002, 0.14);
     } else if (kind === 'visor_wipe') {
       if (!this.gate('rc_wipe', 0.35)) return;
+      if (
+        this.playSampleFirst(['sfoils'], 0.22, 1.65, undefined, 40, {
+          filterType: 'highpass',
+          filterFreq: 1500,
+          duration: 0.26,
+          fadeOut: 0.12,
+        })
+      ) {
+        return;
+      }
       this.tone('sine', 620, 1780, 0.12, 0.28, undefined, 0.01);
       this.noise(this.crackleBuf, 2800, 4200, 3.0, 0.10, 0.24, undefined, 'bandpass', 0.01);
     }
   }
 
-  /** Heavy LAAT/i crash impact boom + twisting durasteel screech. */
-  rcCrashImpact() {
-    if (!this.ctx || !this.gate('rc_crash', 0.6)) return;
-    this.tone('sine', 120, 26, 0.65, 0.95, undefined, 0.003, 0, this.warmCurve);
-    this.noise(this.brownBuf, 420, 80, 0.9, 0.62, 1.15, undefined, 'lowpass', 0.005, 0, this.plasmaCurve);
-    this.tone('sawtooth', 620, 145, 0.22, 0.52, undefined, 0.01, 0.06, this.crunchCurve);
-    this.noise(this.crackleBuf, 2400, 680, 1.8, 0.34, 0.58, undefined, 'bandpass', 0.006, 0.08, this.crunchCurve);
+  /** Heavy LAAT/i crash or breach detonation: sample-first (thermal_detonator / exp_capital + exp_shockwave). */
+  rcCrashImpact(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('rc_crash', 0.35)) return;
+    const p1 = this.playSampleFirst(['thermal_detonator', 'exp_capital', 'exp_fighter1'], 0.68, 0.96, at, 160);
+    const p2 = this.playSampleFirst(['exp_shockwave'], 0.52, 0.94, at, 160);
+    if (p1 || p2) {
+      this.tone('sine', 96, 26, 0.28, 0.55, at, 0.004, 0, undefined, 160);
+      return;
+    }
+    this.tone('sine', 120, 26, 0.65, 0.95, at, 0.003, 0, this.warmCurve);
+    this.noise(this.brownBuf, 420, 80, 0.9, 0.62, 1.15, at, 'lowpass', 0.005, 0, this.plasmaCurve);
+    this.tone('sawtooth', 620, 145, 0.22, 0.52, at, 0.01, 0.06, this.crunchCurve);
+    this.noise(this.crackleBuf, 2400, 680, 1.8, 0.34, 0.58, at, 'bandpass', 0.006, 0.08, this.crunchCurve);
   }
 
-  /** Abyssal Geonosian Hive Queen subterranean roar for the cliffhanger finale. */
+  /** Geonosian anti-aircraft flak burst in the sandstorm: sample-first (aa_flak_burst -> exp_fighter1/2 + thunder crack). */
+  rcFlakBurst(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('rc_flak', 0.18)) return;
+    const alt = Math.random() < 0.5 ? 'exp_fighter1' : 'exp_fighter2';
+    const alt2 = alt === 'exp_fighter1' ? 'exp_fighter2' : 'exp_fighter1';
+    const p1 = this.playSampleFirst(['aa_flak_burst', alt, alt2], 0.54, 0.94 + Math.random() * 0.22, at, 165);
+    const p2 = this.playSampleFirst(['thunder_strike'], 0.32, 1.24, at, 165, {
+      offset: 0.468,
+      duration: 0.45,
+      fadeOut: 0.22,
+    });
+    if (p1 || p2) return;
+    this.tone('sine', 138, 32, 0.48, 0.36, at, 0.002, 0, this.warmCurve, 150);
+    this.noise(this.brownBuf, 780, 120, 1.1, 0.48, 0.42, at, 'lowpass', 0.003, 0, this.crunchCurve, 150);
+  }
+
+  /** Republic LAAT/i green composite beam turrets raking the cave mouth: sample-first (laat_beam -> turbolaser + afterburner). */
+  rcLaatCompositeBeam(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('rc_laat_beam', 0.38)) return;
+    if (this.playSampleFirst(['laat_beam'], 0.68, 1.0, at, 140)) return;
+    const p1 = this.playSampleFirst(['turbolaser'], 0.50, 1.26, at, 140);
+    const p2 = this.playSampleFirst(['afterburner'], 0.44, 1.18, at, 140, {
+      filterType: 'bandpass',
+      filterFreq: 960,
+      filterQ: 1.5,
+      duration: 1.18,
+      fadeOut: 0.34,
+    });
+    if (p1 || p2) return;
+    this.tone('sawtooth', 165, 220, 0.30, 1.15, at, 0.03, 0, this.plasmaCurve, 140);
+    this.noise(this.brownBuf, 640, 280, 1.4, 0.34, 1.1, at, 'bandpass', 0.03, 0, this.warmCurve, 140);
+  }
+
+  /** LAAT/i gunship low-altitude pass / bank-away roar: sample-first (laat_flyby -> tie_flyby pitched low). */
+  rcLaatFlyby(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('rc_laat_flyby', 0.8)) return;
+    if (
+      this.playSampleFirst(['laat_flyby', 'tie_flyby'], 0.50, 0.72, at, 140, {
+        filterType: 'lowpass',
+        filterFreq: 1450,
+      })
+    ) {
+      return;
+    }
+    this.tone('sawtooth', 140, 68, 0.26, 0.9, at, 0.08, 0, this.warmCurve, 140);
+    this.noise(this.brownBuf, 520, 160, 1.1, 0.32, 0.95, at, 'lowpass', 0.08, 0, this.warmCurve, 140);
+  }
+
+  /** Abyssal Geonosian Hive Queen subterranean roar: sample-first (hive_queen_roar -> pitched exp_shockwave + thunder). */
   rcQueenRoar() {
     if (!this.ctx || !this.gate('rc_queen', 1.2)) return;
+    if (this.playSampleFirst(['hive_queen_roar'], 0.84, 1.0)) return;
+    const p1 = this.playSampleFirst(['exp_shockwave'], 0.62, 0.48, undefined, 160, {
+      filterType: 'lowpass',
+      filterFreq: 680,
+    });
+    const p2 = this.playSampleFirst(['thunder_strike'], 0.56, 0.54, undefined, 160, {
+      offset: 0.46,
+      duration: 1.9,
+      fadeOut: 0.6,
+    });
+    if (p1 || p2) {
+      this.tone('sawtooth', 110, 34, 0.32, 1.55, undefined, 0.06, 0, this.crunchCurve);
+      return;
+    }
     this.tone('sawtooth', 112, 34, 0.58, 1.65, undefined, 0.05, 0, this.crunchCurve);
     this.tone('sawtooth', 320, 138, 0.34, 1.35, undefined, 0.08, 0.06, this.plasmaCurve);
     this.tone('triangle', 1580, 620, 0.24, 0.95, undefined, 0.04, 0.14, this.crunchCurve);
