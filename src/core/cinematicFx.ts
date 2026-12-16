@@ -16,6 +16,7 @@ export type EnvPreset =
   | 'scarif'
   | 'kamino'
   | 'cloud_city'
+  | 'geonosis'
   | 'sullust';
 
 /**
@@ -1013,6 +1014,24 @@ export class CinematicFX {
         this.drawHotSpot(g, 392 * sx, 62 * sy, 20 * sx, 'rgba(255,255,255,1)', 'rgba(255,255,255,0)');
       }
       this.drawHotSpot(g, 184 * sx, 184 * sy, 108 * sx, 'rgba(232,238,248,0.62)', 'rgba(130,136,146,0)');
+    } else if (preset === 'geonosis') {
+      // Episode II Geonosis IBL: dusty amber-orange sky, burnt-sienna sandstorm horizon, red-ochre desert bounce
+      grad.addColorStop(0.0, '#7a3a1c');
+      grad.addColorStop(0.28, '#c46a32');
+      grad.addColorStop(0.46, '#f2b070');
+      grad.addColorStop(0.51, '#ffd09a');
+      grad.addColorStop(0.58, '#d07a40');
+      grad.addColorStop(0.78, '#9a4a26');
+      grad.addColorStop(1.0, '#5a2814');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = 'rgba(190,96,44,0.46)';
+      g.fillRect(0, Math.round(122 * sy), w, Math.round(18 * sy));
+      this.drawHotSpot(g, 330 * sx, 64 * sy, 72 * sx, 'rgba(255,236,198,1)', 'rgba(255,170,92,0)');
+      if (hiRes) {
+        this.drawHotSpot(g, 330 * sx, 64 * sy, 20 * sx, 'rgba(255,250,232,1)', 'rgba(255,220,170,0)');
+      }
+      this.drawHotSpot(g, 300 * sx, 178 * sy, 132 * sx, 'rgba(236,140,76,0.54)', 'rgba(150,70,34,0)');
     } else if (preset === 'tatooine') {
       grad.addColorStop(0.0, '#18448c');
       grad.addColorStop(0.28, '#4e88c4');

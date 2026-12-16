@@ -16,8 +16,10 @@ import {
 import { buildArc170Mesh } from '../entities/arc170Mesh';
 import {
   applyFiresprayLivery,
+  attachVultureWalkerStance,
   buildFotgFighterMesh,
   type FiresprayLivery,
+  type VultureStanceRig,
   CANON_SHIP_GLB_SCALE,
   CANON_SHIP_HIT_RADIUS,
   loadFotgCockpit,
@@ -465,6 +467,9 @@ export class Ship {
   /** Firespray paint scheme (Boba green/red/yellow or Jango blue/silver). */
   livery: FiresprayLivery = 'boba';
   // T-47 Snowspeeder articulated airbrakes & trailing-edge steering flaps
+  /** Vulture Droid walking-mode stance rig (wing pods pivot down into legs while landed / parked). */
+  private vultureStance: VultureStanceRig | null = null;
+  private vultureStanceK = 1;
   private airbrakeL: THREE.Object3D | null = null;
   private airbrakeR: THREE.Object3D | null = null;
   private steerFlapL: THREE.Object3D | null = null;
@@ -507,6 +512,8 @@ export class Ship {
   private astromechChirpCD = 12 + Math.random() * 14;
   private camLookMode: 'normal' | 'rear' | 'top' = 'normal';
   private freeOrbitActive = false;
+  /** Short post-spawn window (s) during which camera / view / S-foil toggles are ignored so menu inputs never leak into flight. */
+  spawnInputGraceT = 0.3;
   private freeOrbitYaw = 0.62;
   private freeOrbitPitch = 0.24;
   private freeOrbitDistMult = 1.15;
@@ -630,6 +637,10 @@ export class Ship {
     this.foilPivots = built.foilPivots ?? [];
     this.muzzleFlashT = new Array(this.muzzleFlashes.length).fill(0);
     this.gearHeight = built.gearHeight;
+    if (variant === 'vulture' && fotgBuilt && this.model.children[0]) {
+      this.vultureStance = attachVultureWalkerStance(this.model, this.model.children[0], this.gearHeight);
+      this.vultureStance?.setStance(1);
+    }
     this.baseGlowHex = built.baseGlowHex;
     this.boostGlowHex = built.boostGlowHex;
     this.plumeOuterHex = built.plumeOuterHex;
@@ -759,6 +770,7 @@ export class Ship {
     this.damagedEngineIdx = -1; this.dmgSmokeAcc = 0; this.dmgSparkAcc = 0; this.damageFireSprite.visible = false;
     this.sfoilTarget = 0; this.sfoilOpen = 0;
     this.rollSmoothed = 0;
+    this.spawnInputGraceT = 0.3;
     this.applyFoils();
     if (this.engineSoundOn) { this.game.audio.shipEngine(false, 0, false); this.engineSoundOn = false; }
     if (this.cockpitRoot) this.cockpitRoot.visible = false;
@@ -816,6 +828,7 @@ export class Ship {
     this.applyFoils();
     this.stick.set(0, 0);
     this.rollSmoothed = 0;
+    this.spawnInputGraceT = 0.3;
     this.pos.set(x, y, z);
     this.q.setFromAxisAngle(UP, yaw);
     this.group.visible = true;
@@ -1143,6 +1156,8 @@ export class Ship {
   // ---------------------------------------------------------------- input (per frame)
   pre(dt: number) {
     const inp = this.inp;
+    if (this.spawnInputGraceT > 0) this.spawnInputGraceT = Math.max(0, this.spawnInputGraceT - dt);
+    const spawnGrace = this.spawnInputGraceT > 0;
     // Switched sticks (Battlefront/Squadrons layout): Right Stick steers Pitch & Yaw; Left Stick controls Throttle & Roll!
     const touchAim = inp.virtualStick.rightActive && !inp.pad.connected;
     const padSteering =
@@ -1210,14 +1225,14 @@ export class Ship {
     }
 
     // Toggle X-Wing / ARC-170 S-foils open/closed in flight (X on keyboard or D-pad Left on gamepad)
-    if (this.state === 'flying' && this.foilPivots.length > 0 && (inp.pressed('KeyX') || inp.padPressed(PAD.LEFT))) {
+    if (!spawnGrace && this.state === 'flying' && this.foilPivots.length > 0 && (inp.pressed('KeyX') || inp.padPressed(PAD.LEFT))) {
       this.sfoilTarget = this.sfoilTarget > 0.5 ? 0 : 1;
       inp.rumble(85, 0.25, 0.2);
       this.game.hud.toast(this.sfoilTarget > 0.5 ? 'S-foils locked in attack position' : 'S-foils closed - high-speed cruise', '#ffd84f');
     }
 
     // Cycle Starship Camera: Standard -> Close -> Cockpit (C on keyboard or D-pad Right on gamepad)
-    if (inp.pressed('KeyC') || inp.padPressed(PAD.RIGHT)) {
+    if (!spawnGrace && (inp.pressed('KeyC') || inp.padPressed(PAD.RIGHT))) {
       if (this.freeOrbitActive || this.camLookMode !== 'normal') {
         this.freeOrbitActive = false;
         this.camLookMode = 'normal';
@@ -1233,13 +1248,13 @@ export class Ship {
     }
 
     // D-Pad Down (or B): Rear View / D-Pad Up (or N): Top-Down View
-    if (this.state === 'flying' && (inp.padPressed(PAD.DOWN) || inp.pressed('KeyB'))) {
+    if (!spawnGrace && this.state === 'flying' && (inp.padPressed(PAD.DOWN) || inp.pressed('KeyB'))) {
       this.freeOrbitActive = false;
       this.camLookMode = this.camLookMode === 'rear' ? 'normal' : 'rear';
       inp.rumble(45, 0.12, 0.10);
       this.game.hud.toast(this.camLookMode === 'rear' ? 'Rear view' : 'Forward view', '#88dcff');
     }
-    if (this.state === 'flying' && (inp.padPressed(PAD.UP) || inp.pressed('KeyN'))) {
+    if (!spawnGrace && this.state === 'flying' && (inp.padPressed(PAD.UP) || inp.pressed('KeyN'))) {
       this.freeOrbitActive = false;
       this.camLookMode = this.camLookMode === 'top' ? 'normal' : 'top';
       inp.rumble(45, 0.12, 0.10);
@@ -1247,7 +1262,7 @@ export class Ship {
     }
 
     // R3 (or O): Toggle Free-Orbit Admire Camera (Right Stick / Mouse orbits 360 deg around the ship)
-    if (this.state === 'flying' && (inp.padPressed(PAD.R3) || inp.pressed('KeyO'))) {
+    if (!spawnGrace && this.state === 'flying' && (inp.padPressed(PAD.R3) || inp.pressed('KeyO'))) {
       this.freeOrbitActive = !this.freeOrbitActive;
       if (this.freeOrbitActive) {
         this.camLookMode = 'normal';
@@ -3138,6 +3153,21 @@ export class Ship {
     }
 
     if (this.airbrakeL && this.airbrakeR) this.animateSpeederSurfaces(dt);
+
+    // Vulture Droid: stand up on the four wing-legs once landed, fold back into flight wings on takeoff
+    if (this.vultureStance) {
+      const wantStand = this.state === 'landed' || (this.state === 'landing' && this.stateT > 0.6) ? 1 : 0;
+      // Constant-rate blend (eased inside setStance): ~0.85 s to unfold onto the legs, ~0.65 s to fold for lift-off
+      if (dt > 0) {
+        const stanceStep = dt / (wantStand ? 0.85 : 0.65);
+        this.vultureStanceK = wantStand
+          ? Math.min(1, this.vultureStanceK + stanceStep)
+          : Math.max(0, this.vultureStanceK - stanceStep);
+      } else {
+        this.vultureStanceK = wantStand;
+      }
+      this.vultureStance.setStance(this.vultureStanceK);
+    }
 
     // Latched Buzz Droids scuttle, saw and throw sparks on the plating
     if (this.buzzLatchT > 0) {

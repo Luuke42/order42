@@ -19,7 +19,11 @@ import {
 import { buildArc170Mesh } from '../entities/arc170Mesh';
 import {
   applyAtActCargoShaderToFotgWalker,
+  attachCapitalEngineGlows,
   buildFotgFighterMesh,
+  buildVenatorDorsalHangar,
+  cloneFotgAnimatedModel,
+  loadFotgAnimatedModel,
   type FiresprayLivery,
   CANON_SHIP_HIT_RADIUS,
   cloneFotgModel,
@@ -34,7 +38,7 @@ import { getTerrainPhotoUniform } from '../world/terrainTextures';
 // ============================================================================
 
 export type AssaultEra = 'gcw' | 'clone_wars';
-export type AssaultMapId = 'coruscant' | 'hoth' | 'scarif' | 'kamino' | 'death_star' | 'cloud_city';
+export type AssaultMapId = 'coruscant' | 'hoth' | 'scarif' | 'kamino' | 'death_star' | 'cloud_city' | 'geonosis';
 export type AssaultFaction = 'alliance' | 'empire';
 export type AssaultSplitscreenMode = 'off' | 'coop' | 'versus';
 
@@ -319,6 +323,13 @@ export const ASSAULT_MAPS: AssaultMapMeta[] = [
     subtitle: 'Tibanna Gas Platforms & Golden Clouds',
     environment: 'Gas Giant Sky',
     accent: '#ffb85c',
+  },
+  {
+    id: 'geonosis',
+    name: 'Battle of Geonosis',
+    subtitle: 'AT-TE Assault & CIS Core Ships (Episode II)',
+    environment: 'Desert Sandstorm',
+    accent: '#ff9a4a',
   },
 ];
 
@@ -633,6 +644,8 @@ const _v7 = new THREE.Vector3();
 const _push = new THREE.Vector3();
 const _avoidAccum = new THREE.Vector3();
 const _avoidPush = new THREE.Vector3();
+/** Distances (m) sampled ahead along a spawn heading to guarantee clear sky in front of the player. */
+const SPAWN_CLEAR_AHEAD_D = [0, 75, 150, 230, 320, 410] as const;
 const _avoidNorm = new THREE.Vector3();
 const _avoidTan = new THREE.Vector3();
 const _avoidEscape = new THREE.Vector3();
@@ -889,6 +902,62 @@ export function deathStarFloorAt(x: number, z: number): number {
   const inMain = Math.abs(x) < DS_TRENCH_HALF_W - 2;
   const inCross = Math.abs(z + 190) < 40;
   return curve + (inMain || inCross ? DS_TRENCH_DEPTH : 0);
+}
+
+// Battle of Geonosis landmark mesas inside the battlefield: [cx, cz, radius, height]
+const GEONOSIS_MESAS: readonly [number, number, number, number][] = [
+  [-340, 70, 74, 66],
+  [410, -120, 90, 94],
+  [-70, 660, 58, 48],
+];
+// Flattened CIS core ship landing pads: [x, z, padRadius]
+const GEONOSIS_CORE_PADS: readonly [number, number, number][] = [
+  [-250, -560, 165],
+  [290, -650, 150],
+];
+/** Uniform AT-TE scale applied to the raw atte.glb (19.2 x 8.7 m raw -> ~33 m long movie-scale walker). */
+const ATTE_SCALE = 1.7;
+/** Mass-driver cannon muzzle in raw atte.glb space (the barrel tip sits at +Z, the walker's forward axis). */
+const ATTE_MUZZLE_RAW = new THREE.Vector3(0, 7.05, 11.1);
+
+/** Red-ochre Geonosis desert: rolling dunes, terraced mesa country on the flanks and flattened core ship pads. */
+export function geonosisHeightAt(x: number, z: number): number {
+  const n1 = fbm(x * 0.0016 + 3.1, z * 0.0016 - 7.4, 4);
+  const n2 = fbm(x * 0.0058 - 1.3, z * 0.0058 + 2.2, 3);
+  const dunes = Math.sin((x * 0.8 + z * 0.6) * 0.011 + n1 * 5.0) * 0.5 + 0.5;
+  let h = 3 + n1 * 14 + n2 * 3.5 + dunes * dunes * 6;
+
+  // Stepped Geonosian mesa country flanking the battlefield and closing the northern / southern horizons
+  const flank = smoothstep(440, 700, Math.abs(x));
+  const north = smoothstep(-1060, -1300, z);
+  const south = smoothstep(1120, 1380, z);
+  const mask = Math.max(flank, north, south);
+  if (mask > 0.001) {
+    const m = fbm(x * 0.0029 + 9.2, z * 0.0029 - 4.6, 3);
+    const raw = smoothstep(0.42, 0.52, m) * (58 + n1 * 120) + smoothstep(0.6, 0.66, m) * 40;
+    const step = 22;
+    const t = raw / step;
+    const fl = Math.floor(t);
+    h += (fl + smoothstep(0.78, 1.0, t - fl)) * step * mask;
+  }
+
+  // Two-tier terraced landmark mesas to weave around at low altitude
+  for (let i = 0; i < GEONOSIS_MESAS.length; i++) {
+    const [cx, cz, r, mh] = GEONOSIS_MESAS[i];
+    const d = Math.hypot(x - cx, z - cz);
+    if (d > r * 1.15) continue;
+    const lower = 1 - smoothstep(r * 0.94, r * 1.1, d);
+    const upper = 1 - smoothstep(r * 0.5, r * 0.6, d);
+    h = Math.max(h, lower * mh * 0.66 + upper * mh * 0.34 + n2 * 3 * lower);
+  }
+
+  // Flatten the dusty landing pads under the Lucrehulk core ships
+  for (let i = 0; i < GEONOSIS_CORE_PADS.length; i++) {
+    const [px, pz, pr] = GEONOSIS_CORE_PADS[i];
+    const k = 1 - smoothstep(pr * 0.6, pr, Math.hypot(x - px, z - pz));
+    if (k > 0) h = lerp(h, 5 + n2 * 2, k * 0.92);
+  }
+  return h;
 }
 
 // ============================================================================
@@ -2460,7 +2529,7 @@ function mergeStaticGroupByMaterial(root: THREE.Group, exclude?: Set<THREE.Objec
 
 const FIGHTER_POOL_SIZE = 36;
 const PLANETARY_ACTIVE_FIGHTERS = 28;
-const ALL_MAP_IDS: readonly AssaultMapId[] = ['coruscant', 'hoth', 'scarif', 'kamino', 'death_star', 'cloud_city'];
+const ALL_MAP_IDS: readonly AssaultMapId[] = ['coruscant', 'hoth', 'scarif', 'kamino', 'death_star', 'cloud_city', 'geonosis'];
 
 interface AssaultObjective extends SpaceTarget {
   id: string;
@@ -2777,6 +2846,55 @@ interface BespinCloudCar {
 // Starship Assault Game Mode
 // ============================================================================
 
+/** Animated Republic AT-TE walker marching across the Geonosis desert (Episode II). */
+interface GeonosisAtte {
+  name: string;
+  group: THREE.Group;
+  bodyPivot: THREE.Group;
+  model: THREE.Object3D | null;
+  mixer: THREE.AnimationMixer | null;
+  action: THREE.AnimationAction | null;
+  fallback: THREE.Group | null;
+  fallbackLegs: THREE.Object3D[];
+  pos: THREE.Vector3;
+  homeX: number;
+  homeZ: number;
+  haltZ: number;
+  speed: number;
+  walkPhase: number;
+  alive: boolean;
+  deathT: number;
+  fireCD: number;
+  flash: THREE.Sprite;
+  flashMat: THREE.SpriteMaterial;
+  flashT: number;
+  colliderPos: THREE.Vector3;
+  objRef: AssaultObjective;
+  mixerAcc: number;
+  smokeAcc: number;
+}
+
+/** Spherical CIS Lucrehulk core ship landed on (or lifting off from) the Geonosis desert floor. */
+interface GeonosisCoreShip {
+  name: string;
+  group: THREE.Group;
+  hull: THREE.Group;
+  R: number;
+  baseX: number;
+  baseZ: number;
+  groundY: number;
+  restY: number;
+  lifting: boolean;
+  liftPhase: number;
+  colliderPos: THREE.Vector3;
+  reactor: AssaultObjective;
+  turrets: { obj: AssaultObjective; mesh: THREE.Group; fireCD: number }[];
+  repulsorMat: THREE.MeshBasicMaterial | null;
+  wreckT: number;
+  smokeAcc: number;
+  dustAcc: number;
+}
+
 export class StarshipAssaultMode {
   readonly group = new THREE.Group();
   active = false;
@@ -2820,6 +2938,7 @@ export class StarshipAssaultMode {
     kamino: [],
     death_star: [],
     cloud_city: [],
+    geonosis: [],
   };
   private mapColliders: Record<AssaultMapId, AssaultCollider[]> = {
     coruscant: [],
@@ -2828,6 +2947,7 @@ export class StarshipAssaultMode {
     kamino: [],
     death_star: [],
     cloud_city: [],
+    geonosis: [],
   };
 
   // Coruscant dynamic refs
@@ -2836,6 +2956,19 @@ export class StarshipAssaultMode {
   private coruscantSkyboxGroup: THREE.Group | null = null;
   private coruscantGcwGroup: THREE.Group | null = null;
   private coruscantCwGroup: THREE.Group | null = null;
+  /** Venator open dorsal hangar bays that launch live Republic fighters (model-local launch points). */
+  private venatorLaunchBays: {
+    mapId: AssaultMapId;
+    era: AssaultEra;
+    root: THREE.Object3D;
+    points: THREE.Vector3[];
+    fieldMat: THREE.MeshBasicMaterial;
+  }[] = [];
+  private venatorLaunchCD = 4;
+  private venatorLaunchCursor = 0;
+  /** Live Coruscant broadside anchor points per era (Republic/Rebel line vs Separatist/Imperial line). */
+  private coruscantCwLine: { alliance: [number, number, number][]; empire: [number, number, number][] } = { alliance: [], empire: [] };
+  private coruscantMegaBattle = false;
 
   // Hoth dynamic refs
   private hothSkyDome: THREE.Mesh | null = null;
@@ -2987,6 +3120,26 @@ export class StarshipAssaultMode {
   private kaminoWaveTick = 0;
   private lastShadowQuality = false;
 
+  // Geonosis dynamic refs (Episode II red-ochre desert, AT-TE assault & Lucrehulk core ships)
+  private geonosisSkyDome: THREE.Mesh | null = null;
+  private geonosisAttes: GeonosisAtte[] = [];
+  private geonosisCoreShips: GeonosisCoreShip[] = [];
+  private geonosisDustSheets: THREE.Mesh[] = [];
+  private geonosisDustTime = { value: 0 };
+  private geonosisDustCam = { value: new THREE.Vector3() };
+  private geonosisDustLowAlt = { value: 0 };
+  private geonosisSandLines: THREE.LineSegments | null = null;
+  private geonosisSandGeo: THREE.BufferGeometry | null = null;
+  private geonosisSandOffsets: Float32Array | null = null;
+  private geonosisSandMat: THREE.LineBasicMaterial | null = null;
+  private geonosisPuffs: THREE.Points | null = null;
+  private geonosisPuffGeo: THREE.BufferGeometry | null = null;
+  private geonosisPuffData: Float32Array | null = null; // 5 floats per puff: x, z, lift, phase, groundY
+  private geonosisPuffMat: THREE.PointsMaterial | null = null;
+  private geonosisLowAlt = 0;
+  private geonosisChain: { pos: THREE.Vector3; t: number; scale: number }[] = [];
+  private geonosisAtteLoad: Promise<void> | null = null;
+
   // Shared 36-fighter pool & 2-draw-call instanced visual bolt pool
   private fighters: AssaultAIFighter[] = [];
   private fightersBuilt = false;
@@ -3022,8 +3175,8 @@ export class StarshipAssaultMode {
   private aiKillCooldown = 0;
   private aiKillOverdue = 0;
   // Preallocated per-frame target-distribution counters for tactical AI (zero GC)
-  private readonly aiFighterTargetCounts = new Int16Array(FIGHTER_POOL_SIZE + 8);
-  private readonly aiObjTargetCounts = new Int16Array(32);
+  private readonly aiFighterTargetCounts = new Int16Array(128);
+  private readonly aiObjTargetCounts = new Int16Array(128);
 
   // Saved scene state for clean exit() restoration
   private savedBg: THREE.Color | THREE.Texture | null = null;
@@ -3038,7 +3191,7 @@ export class StarshipAssaultMode {
   private savedShadowFar = 600;
   private savedShadowBias = -0.0005;
   private savedShadowNormalBias = 0.045;
-  private deathStarShadowMode: 'none' | 'death_star' | 'hoth' | 'scarif' | 'coruscant' | 'kamino' | 'cloud_city' = 'none';
+  private deathStarShadowMode: 'none' | 'death_star' | 'hoth' | 'scarif' | 'coruscant' | 'kamino' | 'cloud_city' | 'geonosis' = 'none';
   private kaminoCloudLightningUniform: { value: number } | null = null;
   private savedSceneBeforeRender: THREE.Scene['onBeforeRender'] | null = null;
   private savedIslandHidden: THREE.Object3D[] = [];
@@ -3665,6 +3818,8 @@ export class StarshipAssaultMode {
         return deathStarFloorAt(x, z);
       case 'cloud_city':
         return -9999;
+      case 'geonosis':
+        return geonosisHeightAt(x, z);
     }
   }
 
@@ -3727,7 +3882,11 @@ export class StarshipAssaultMode {
       case 'cloud_city':
         this.updateCloudCity(clampedDt);
         break;
+      case 'geonosis':
+        this.updateGeonosis(clampedDt);
+        break;
     }
+    if (this.venatorLaunchBays.length > 0) this.updateVenatorLaunches(clampedDt);
 
     // Update player soft boundary & altitude guidance + water-skim / snow-dust FX
     this.updatePlayerFlightFX(clampedDt);
@@ -4281,6 +4440,37 @@ export class StarshipAssaultMode {
     if (pt.y < minSafe) pt.y = minSafe;
   }
 
+  /**
+   * Guarantee >= 400m of unobstructed sky directly ahead of a fresh spawn (Hoth icebergs, Scarif
+   * palms / bunkers, Geonosis mesas & spires): lifts the spawn above the tallest terrain sampled
+   * along the heading, then climbs over any collider found on the flight line.
+   */
+  private ensureClearSpawnAhead(pos: THREE.Vector3, yaw: number): void {
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    let maxAheadGroundY = -Infinity;
+    for (let i = 0; i < SPAWN_CLEAR_AHEAD_D.length; i++) {
+      const d = SPAWN_CLEAR_AHEAD_D[i];
+      maxAheadGroundY = Math.max(maxAheadGroundY, this.safeMinY(pos.x + fx * d, pos.z + fz * d));
+    }
+    pos.y = Math.max(pos.y, maxAheadGroundY + 62);
+    for (let iter = 0; iter < 10; iter++) {
+      let blocked = false;
+      for (let i = 0; i < SPAWN_CLEAR_AHEAD_D.length; i++) {
+        const d = SPAWN_CLEAR_AHEAD_D[i];
+        if (this.sampleColliderPush(pos.x + fx * d, pos.y, pos.z + fz * d, 36, _avoidPush)) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked) break;
+      pos.y += 32;
+    }
+    this.sanitizePointOutsideColliders(pos, 42);
+    const ceiling = this.getArenaMaxY(pos.y) - 40;
+    if (pos.y > ceiling) pos.y = Math.max(ceiling, maxAheadGroundY + 40);
+  }
+
   private getArenaMaxY(y: number): number {
     if (this.mapId === 'scarif') return y > 1250 ? 3480 : 620;
     if (this.mapId === 'coruscant') return 710;
@@ -4603,6 +4793,131 @@ export class StarshipAssaultMode {
     }
   }
 
+  /**
+   * Strut-accurate colliders for open lattice superstructures (Scarif Shield Gate): rasterizes every solid
+   * triangle of `root` into a world-space XZ cell grid (yaw 0), records the vertical extent per cell, then
+   * greedily merges occupied cells into boxes. Empty scaffold bays and apertures stay fully navigable.
+   */
+  private registerLatticeColliders(mapId: AssaultMapId, root: THREE.Object3D, cell: number, pad = 3, era?: AssaultEra): number {
+    root.updateMatrixWorld(true);
+    const occ = new Map<number, { y0: number; y1: number }>();
+    const OFF = 4096;
+    const key = (ix: number, iz: number) => (ix + OFF) * 8192 + (iz + OFF);
+    const a = new THREE.Vector3();
+    const b = new THREE.Vector3();
+    const c = new THREE.Vector3();
+    const mark = (x: number, y: number, z: number) => {
+      const k = key(Math.floor(x / cell), Math.floor(z / cell));
+      const e = occ.get(k);
+      if (e) {
+        if (y < e.y0) e.y0 = y;
+        if (y > e.y1) e.y1 = y;
+      } else {
+        occ.set(k, { y0: y, y1: y });
+      }
+    };
+    const step = cell * 0.45;
+    root.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || (obj as THREE.Sprite).isSprite) return;
+      const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+      if (mat && (mat as THREE.MeshBasicMaterial).isMeshBasicMaterial) return;
+      const pos = m.geometry?.attributes?.position as THREE.BufferAttribute | undefined;
+      if (!pos) return;
+      const index = m.geometry.index;
+      const triCount = index ? index.count / 3 : pos.count / 3;
+      const mw = m.matrixWorld;
+      for (let t = 0; t < triCount; t++) {
+        const i0 = index ? index.getX(t * 3) : t * 3;
+        const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+        a.fromBufferAttribute(pos, i0).applyMatrix4(mw);
+        b.fromBufferAttribute(pos, i1).applyMatrix4(mw);
+        c.fromBufferAttribute(pos, i2).applyMatrix4(mw);
+        const maxEdge = Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a));
+        const n = Math.min(40, Math.max(1, Math.ceil(maxEdge / step)));
+        for (let i = 0; i <= n; i++) {
+          for (let j = 0; j <= n - i; j++) {
+            const u = i / n;
+            const v = j / n;
+            const w = 1 - u - v;
+            mark(a.x * w + b.x * u + c.x * v, a.y * w + b.y * u + c.y * v, a.z * w + b.z * u + c.z * v);
+          }
+        }
+      }
+    });
+    if (occ.size === 0) return 0;
+
+    // Greedy merge: X runs per Z row, then stack identical runs along Z
+    const rows = new Map<number, number[]>();
+    for (const k of occ.keys()) {
+      const ix = Math.floor(k / 8192) - OFF;
+      const iz = (k % 8192) - OFF;
+      let r = rows.get(iz);
+      if (!r) rows.set(iz, (r = []));
+      r.push(ix);
+    }
+    type Run = { x0: number; x1: number; z0: number; z1: number; y0: number; y1: number };
+    const open = new Map<string, Run>();
+    const done: Run[] = [];
+    const zs = [...rows.keys()].sort((p, q) => p - q);
+    let prevZ = Number.NaN;
+    for (const iz of zs) {
+      const xs = rows.get(iz)!.sort((p, q) => p - q);
+      const runsThisRow: Run[] = [];
+      let s = 0;
+      while (s < xs.length) {
+        let e = s;
+        while (e + 1 < xs.length && xs[e + 1] === xs[e] + 1) e++;
+        let y0 = Infinity;
+        let y1 = -Infinity;
+        for (let q = s; q <= e; q++) {
+          const cc = occ.get(key(xs[q], iz))!;
+          if (cc.y0 < y0) y0 = cc.y0;
+          if (cc.y1 > y1) y1 = cc.y1;
+        }
+        runsThisRow.push({ x0: xs[s], x1: xs[e], z0: iz, z1: iz, y0, y1 });
+        s = e + 1;
+      }
+      const nextOpen = new Map<string, Run>();
+      for (const r of runsThisRow) {
+        const id = `${r.x0}:${r.x1}`;
+        const prev = iz === prevZ + 1 ? open.get(id) : undefined;
+        if (prev && Math.abs(prev.y0 - r.y0) < cell * 0.6 && Math.abs(prev.y1 - r.y1) < cell * 0.6) {
+          prev.z1 = iz;
+          prev.y0 = Math.min(prev.y0, r.y0);
+          prev.y1 = Math.max(prev.y1, r.y1);
+          nextOpen.set(id, prev);
+          open.delete(id);
+        } else {
+          nextOpen.set(id, r);
+        }
+      }
+      for (const r of open.values()) done.push(r);
+      open.clear();
+      for (const [id, r] of nextOpen) open.set(id, r);
+      prevZ = iz;
+    }
+    for (const r of open.values()) done.push(r);
+
+    for (const r of done) {
+      const hx = ((r.x1 - r.x0 + 1) * cell) * 0.5 + pad * 0.5;
+      const hz = ((r.z1 - r.z0 + 1) * cell) * 0.5 + pad * 0.5;
+      const hy = Math.max(2.5, (r.y1 - r.y0) * 0.5 + pad);
+      this.mapColliders[mapId].push({
+        pos: new THREE.Vector3((r.x0 + r.x1 + 1) * 0.5 * cell, (r.y0 + r.y1) * 0.5, (r.z0 + r.z1 + 1) * 0.5 * cell),
+        radius: Math.hypot(hx, hy, hz),
+        kind: 'box',
+        hx,
+        hy,
+        hz,
+        yaw: 0,
+        era,
+      });
+    }
+    return done.length;
+  }
+
   // ==========================================================================
   // Player Deployment & Respawning
   // ==========================================================================
@@ -4635,6 +4950,10 @@ export class StarshipAssaultMode {
         return isAlliance
           ? { x: 40, y: 175, z: 860, yaw: Math.PI }
           : { x: -40, y: 185, z: -860, yaw: 0 };
+      case 'geonosis':
+        return isAlliance
+          ? { x: 0, y: 155, z: 790, yaw: Math.PI }
+          : { x: 0, y: 175, z: -840, yaw: 0 };
     }
   }
 
@@ -4712,6 +5031,7 @@ export class StarshipAssaultMode {
     );
     spawnPos.y = Math.max(spawnPos.y, this.safeMinY(spawnPos.x, spawnPos.z) + 46);
     this.sanitizePointOutsideColliders(spawnPos, 42);
+    this.ensureClearSpawnAhead(spawnPos, sp.yaw);
     const ship = this.getShipForVariant(resolved);
 
     // Hide all other player ships so only the chosen craft flies
@@ -4841,6 +5161,7 @@ export class StarshipAssaultMode {
     );
     spawnPos.y = Math.max(spawnPos.y, this.safeMinY(spawnPos.x, spawnPos.z) + 46);
     this.sanitizePointOutsideColliders(spawnPos, 42);
+    this.ensureClearSpawnAhead(spawnPos, sp.yaw);
 
     const p2 = this.getP2ShipForVariant(resolved);
     p2.isSecondaryPlayer = true;
@@ -4901,7 +5222,7 @@ export class StarshipAssaultMode {
           ? 2150
           : this.mapId === 'coruscant'
             ? 1850
-            : this.mapId === 'cloud_city'
+            : this.mapId === 'cloud_city' || this.mapId === 'geonosis'
               ? 1350
               : 1020;
     if (radial > maxRadial) {
@@ -4929,6 +5250,8 @@ export class StarshipAssaultMode {
     if (this.cloudCitySkyboxGroup) this.cloudCitySkyboxGroup.position.copy(pos);
     if (this.kaminoSkyDome) this.kaminoSkyDome.position.copy(pos);
     if (this.hothSkyDome) this.hothSkyDome.position.set(pos.x, 0, pos.z);
+    if (this.geonosisSkyDome) this.geonosisSkyDome.position.set(pos.x, 0, pos.z);
+    this.geonosisDustCam.value.copy(pos);
     if (this.scarifSkyDome) this.scarifSkyDome.position.copy(pos);
     if (this.scarifSpaceStars) this.scarifSpaceStars.position.copy(pos);
     if (this.scarifOceanUniforms) this.scarifOceanUniforms.uCameraPos.value.copy(pos);
@@ -5064,18 +5387,19 @@ export class StarshipAssaultMode {
       this.scarifPlanetaryShieldMesh.visible = false;
     }
     if (this.scarifShieldGateGroup) {
-      this.scarifShieldGateGroup.rotation.set(0.09, 0.05, 0.14);
+      // Gentle list only: the strut-accurate lattice colliders stay valid on the crippled 2.5 km superstructure
+      this.scarifShieldGateGroup.rotation.set(0.018, 0.03, 0.024);
     }
 
-    // Colossal chain-reaction orbital detonations & FotG hull debris across the 1 km Shield Gate superstructure
+    // Colossal chain-reaction orbital detonations & FotG hull debris across the 2.5 km Shield Gate superstructure
     const blastPts: [number, number, number, number][] = [
-      [0, SCARIF_SHIELD_Y + 16, -240, 5.6],
-      [-310, SCARIF_SHIELD_Y + 38, -450, 4.4],
-      [315, SCARIF_SHIELD_Y + 38, -450, 4.4],
-      [-315, SCARIF_SHIELD_Y + 32, -30, 4.4],
-      [310, SCARIF_SHIELD_Y + 32, -30, 4.4],
-      [0, SCARIF_SHIELD_Y + 24, -485, 4.8],
-      [0, SCARIF_SHIELD_Y + 24, 5, 4.8],
+      [0, SCARIF_SHIELD_Y + 40, -240, 7.2],
+      [-775, SCARIF_SHIELD_Y + 95, -765, 6.0],
+      [790, SCARIF_SHIELD_Y + 95, -765, 6.0],
+      [-790, SCARIF_SHIELD_Y + 80, 285, 6.0],
+      [775, SCARIF_SHIELD_Y + 80, 285, 6.0],
+      [0, SCARIF_SHIELD_Y + 60, -850, 6.4],
+      [0, SCARIF_SHIELD_Y + 60, 370, 6.4],
     ];
     for (const [bx, by, bz, sc] of blastPts) {
       _v5.set(bx, by, bz);
@@ -5132,7 +5456,7 @@ export class StarshipAssaultMode {
   // Atmosphere Configuration per Map (called via scene.onBeforeRender too!)
   // ==========================================================================
 
-  private syncAssaultShadowFrustum(mode: 'none' | 'death_star' | 'hoth' | 'scarif' | 'coruscant' | 'kamino' | 'cloud_city'): void {
+  private syncAssaultShadowFrustum(mode: 'none' | 'death_star' | 'hoth' | 'scarif' | 'coruscant' | 'kamino' | 'cloud_city' | 'geonosis'): void {
     const sun = this.game.world?.sun;
     const q = this.game.isQualityGraphics;
     if (!sun || (this.deathStarShadowMode === mode && this.lastShadowQuality === q)) return;
@@ -5142,7 +5466,7 @@ export class StarshipAssaultMode {
       // so Star Destroyer bridges, Venator trenches, TIE solar panels, and X-Wing S-foils cast razor-sharp Battlefront shadows!
       const ext = q
         ? (mode === 'death_star' ? 165 : mode === 'coruscant' ? 175 : 190)
-        : (mode === 'hoth' ? 420 : mode === 'coruscant' || mode === 'kamino' ? 360 : 460);
+        : (mode === 'hoth' || mode === 'geonosis' ? 420 : mode === 'coruscant' || mode === 'kamino' ? 360 : 460);
       sc.left = -ext;
       sc.right = ext;
       sc.top = ext;
@@ -5403,12 +5727,39 @@ export class StarshipAssaultMode {
         }
         break;
       }
+      case 'geonosis': {
+        const lowK = clamp(this.geonosisLowAlt, 0, 1);
+        _cA.setHex(0xc96b38).lerp(_cB.setHex(0xd47a42), lowK * 0.65);
+        if (!(scene.background instanceof THREE.Color)) scene.background = _cA.clone();
+        else scene.background.copy(_cA);
+        const geoNear = lerp(isQ ? 780 : 540, isQ ? 140 : 110, lowK);
+        const geoFar = lerp(isQ ? 2650 : 2100, isQ ? 820 : 680, lowK);
+        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(_cA.getHex(), geoNear, geoFar);
+        else {
+          scene.fog.color.copy(_cA);
+          scene.fog.near = geoNear;
+          scene.fog.far = geoFar;
+        }
+        if (world?.sun) {
+          world.sun.color.setHex(0xffd29a);
+          world.sun.intensity = isQ ? 4.35 : 3.45;
+          this.syncAssaultShadowFrustum('geonosis');
+          this.positionFollowSun(world.sun, 420, 390, -260, activeCam);
+        }
+        if (world?.hemi) {
+          world.hemi.color.setHex(0xffb478);
+          world.hemi.groundColor.setHex(0x7a3418);
+          world.hemi.intensity = isQ ? 0.85 : 1.15;
+        }
+        break;
+      }
     }
     if (
       this.mapId !== 'death_star' &&
       this.mapId !== 'hoth' &&
       this.mapId !== 'scarif' &&
       this.mapId !== 'cloud_city' &&
+      this.mapId !== 'geonosis' &&
       !this.game.isQualityGraphics
     ) {
       this.syncAssaultShadowFrustum('none');
@@ -5612,6 +5963,46 @@ export class StarshipAssaultMode {
         pf.repulsorGlowMat.color.setHex(pf.baseGlowHex);
       }
     }
+
+    if (mapId === 'geonosis') {
+      this.geonosisChain.length = 0;
+      this.geonosisLowAlt = 0;
+      this.geonosisDustLowAlt.value = 0;
+      for (let i = 0; i < this.geonosisAttes.length; i++) {
+        const w = this.geonosisAttes[i];
+        w.alive = true;
+        w.deathT = 0;
+        w.smokeAcc = 0;
+        w.flashT = 0;
+        w.fireCD = 1.1 + i * 0.55;
+        w.flash.visible = false;
+        w.pos.set(w.homeX, geonosisHeightAt(w.homeX, w.homeZ), w.homeZ);
+        w.group.position.copy(w.pos);
+        w.bodyPivot.position.set(0, 0, 0);
+        w.bodyPivot.rotation.set(0, 0, 0);
+        w.colliderPos.set(w.pos.x, w.pos.y + 8, w.pos.z);
+        w.objRef.pos.set(w.pos.x, w.pos.y + 10, w.pos.z);
+        if (w.action) {
+          w.action.reset().play();
+        }
+      }
+      for (let i = 0; i < this.geonosisCoreShips.length; i++) {
+        const cs = this.geonosisCoreShips[i];
+        cs.wreckT = 0;
+        cs.smokeAcc = 0;
+        cs.dustAcc = 0;
+        cs.liftPhase = i * 1.4;
+        cs.group.position.set(cs.baseX, cs.restY, cs.baseZ);
+        cs.hull.rotation.set(0, 0, 0);
+        cs.colliderPos.set(cs.baseX, cs.restY, cs.baseZ);
+        cs.reactor.pos.set(cs.baseX, cs.restY - cs.R * 0.42, cs.baseZ);
+        if (cs.repulsorMat) cs.repulsorMat.color.setHex(0x66ccff);
+        for (let t = 0; t < cs.turrets.length; t++) {
+          cs.turrets[t].fireCD = 0.8 + t * 0.65;
+          cs.turrets[t].obj.pos.set(cs.baseX, cs.restY + cs.R * 0.72, cs.baseZ);
+        }
+      }
+    }
   }
 
   private ensureMapBuilt(mapId: AssaultMapId): void {
@@ -5634,6 +6025,9 @@ export class StarshipAssaultMode {
         break;
       case 'cloud_city':
         this.buildCloudCityMap();
+        break;
+      case 'geonosis':
+        this.buildGeonosisMap();
         break;
     }
   }
@@ -6075,20 +6469,64 @@ export class StarshipAssaultMode {
     cwFleet.name = 'coruscant-fleet-clone-wars';
     this.coruscantCwGroup = cwFleet;
 
-    // Clone Wars Interleaved 3D Melee (Revenge of the Sith style!): 3 ~718 m Venators + 3 ~625 m CIS Cruisers + 6 escorts
-    this.buildCoruscantVenator(cwFleet, 'Venator Resolute', -210, 265, 160, Math.PI - 0.14);
-    this.buildCoruscantVenator(cwFleet, 'Venator Negotiator', -685, 250, -490, Math.PI - 0.36);
-    this.buildCoruscantVenator(cwFleet, 'Venator Steadfast', 690, 90, -430, Math.PI + 0.34);
-    this.buildCoruscantSupportShip(cwFleet, 'arquitens', 'alliance', 'clone_wars', -450, 185, -140, Math.PI - 0.30);
-    this.buildCoruscantSupportShip(cwFleet, 'arquitens', 'alliance', 'clone_wars', 440, 215, -90, Math.PI + 0.26);
-    this.buildCoruscantSupportShip(cwFleet, 'arquitens', 'alliance', 'clone_wars', 20, 40, 520, Math.PI - 0.10);
-
-    this.buildCoruscantDreadnaught(cwFleet, 'CIS Invisible Hand', 215, 135, -120, 0.16);
-    this.buildCoruscantDreadnaught(cwFleet, 'CIS Providence Spear', -670, 115, 240, 0.42);
-    this.buildCoruscantDreadnaught(cwFleet, 'CIS Ironclad', 660, 275, 340, -0.38);
-    this.buildCoruscantSupportShip(cwFleet, 'cis_frigate', 'empire', 'clone_wars', -420, 45, 55, 0.32);
-    this.buildCoruscantSupportShip(cwFleet, 'cis_frigate', 'empire', 'clone_wars', 460, 55, 135, -0.28);
-    this.buildCoruscantSupportShip(cwFleet, 'cis_frigate', 'empire', 'clone_wars', -30, 340, -560, 0.12);
+    // Episode III Battle of Coruscant mega-fleet: 10 capital ships per side on desktop (5 per side on mobile),
+    // stacked in multi-elevation broadside battle lines trading turbolaser volleys across the planetary horizon.
+    // Republic line (+Z) sails toward +X, the Separatist line (-Z) toward -X, so both present full broadsides.
+    const megaLite = this.game.isMobileGraphics;
+    this.coruscantMegaBattle = !megaLite;
+    const repYaw = Math.PI / 2;
+    const cisYaw = -Math.PI / 2;
+    const venSpecs: [string, number, number, number, number][] = [
+      ['Venator Resolute', -560, 120, 430, repYaw + 0.06],
+      ['Venator Negotiator', 430, 95, 530, repYaw - 0.05],
+      ['Venator Steadfast', -470, 365, 655, repYaw + 0.04],
+      ['Venator Guarlara', 505, 335, 715, repYaw - 0.07],
+      ['Venator Integrity', -380, 600, 485, repYaw + 0.05],
+      ['Venator Courageous', 565, 585, 390, repYaw - 0.04],
+    ];
+    const arqRepSpecs: [number, number, number, number][] = [
+      [-60, 225, 300, repYaw + 0.12],
+      [130, 455, 330, repYaw - 0.1],
+      [-150, 35, 625, repYaw + 0.08],
+      [190, 640, 610, repYaw - 0.12],
+    ];
+    const dreadSpecs: [string, number, number, number, number][] = [
+      ['CIS Invisible Hand', 560, 140, -430, cisYaw + 0.06],
+      ['CIS Providence Spear', -430, 105, -545, cisYaw - 0.05],
+      ['CIS Ironclad', 470, 380, -660, cisYaw + 0.05],
+      ['CIS Lucid Voice', -505, 345, -715, cisYaw - 0.06],
+      ['CIS Colicoid Swarm', 385, 605, -485, cisYaw + 0.04],
+      ['CIS Malevolence Echo', -565, 590, -385, cisYaw - 0.05],
+    ];
+    const cisFrigSpecs: [number, number, number, number][] = [
+      [60, 240, -300, cisYaw + 0.12],
+      [-130, 470, -330, cisYaw - 0.1],
+      [150, 40, -625, cisYaw + 0.08],
+      [-190, 635, -610, cisYaw - 0.12],
+    ];
+    const capCount = megaLite ? 3 : venSpecs.length;
+    const escCount = megaLite ? 2 : arqRepSpecs.length;
+    this.coruscantCwLine = { alliance: [], empire: [] };
+    for (let i = 0; i < capCount; i++) {
+      const [n, x, y, z, yaw] = venSpecs[i];
+      this.buildCoruscantVenator(cwFleet, n, x, y, z, yaw);
+      this.coruscantCwLine.alliance.push([x, y, z]);
+    }
+    for (let i = 0; i < escCount; i++) {
+      const [x, y, z, yaw] = arqRepSpecs[i];
+      this.buildCoruscantSupportShip(cwFleet, 'arquitens', 'alliance', 'clone_wars', x, y, z, yaw);
+      this.coruscantCwLine.alliance.push([x, y, z]);
+    }
+    for (let i = 0; i < capCount; i++) {
+      const [n, x, y, z, yaw] = dreadSpecs[i];
+      this.buildCoruscantDreadnaught(cwFleet, n, x, y, z, yaw);
+      this.coruscantCwLine.empire.push([x, y, z]);
+    }
+    for (let i = 0; i < escCount; i++) {
+      const [x, y, z, yaw] = cisFrigSpecs[i];
+      this.buildCoruscantSupportShip(cwFleet, 'cis_frigate', 'empire', 'clone_wars', x, y, z, yaw);
+      this.coruscantCwLine.empire.push([x, y, z]);
+    }
 
     cwFleet.visible = this.era === 'clone_wars';
     g.add(cwFleet);
@@ -6136,29 +6574,9 @@ export class StarshipAssaultMode {
       fotgIsd.position.set(0, 22.7, 0);
       sd.add(fotgIsd);
 
-      // Blazing additive cyan-white rear engine flare sprites behind the 3 main & 4 auxiliary engines
-      const fotgEngineSpecs: [number, number, number, number][] = [
-        [-36, -1.5, -183, 56],
-        [0, -1.5, -184, 64],
-        [36, -1.5, -183, 56],
-        [-19, 8.5, -182, 28],
-        [19, 8.5, -182, 28],
-        [-19, -11.0, -182, 28],
-        [19, -11.0, -182, 28],
-      ];
+      // Cyan-white engine glows seated exactly inside the 3 main + 4 auxiliary bells (measured from isd.glb)
       const mobFleetLite = this.game.input.isMobile;
-      for (const [ex, ey, ez, flareSz] of fotgEngineSpecs) {
-        const halo = new THREE.Sprite(engineFlareMat);
-        halo.position.set(ex, ey, ez);
-        halo.scale.set(flareSz, flareSz, 1);
-        sd.add(halo);
-        if (!mobFleetLite) {
-          const core = new THREE.Sprite(engineCoreSpriteMat);
-          core.position.set(ex, ey, ez - 0.8);
-          core.scale.set(flareSz * 0.44, flareSz * 0.44, 1);
-          sd.add(core);
-        }
-      }
+      attachCapitalEngineGlows(fotgIsd, 'isd', { color: 0x62ecff, lite: mobFleetLite, flareScale: 3.4 });
 
       // Keep movie-accurate FotG ISD bridge domes & command deck completely free of solid debug primitives (HUD draws crisp 2D reticles!)
       domeLocalPos.set(0, 70.5, -113);
@@ -6439,31 +6857,8 @@ export class StarshipAssaultMode {
       // Real high-poly PBR Fate of the Galaxy Mon Calamari Home One (~300 m, prow +Z, stern -150)
       mc.add(fotgHomeOne);
 
-      // Blazing additive sky-blue engine flare sprites clustered at the stern
-      const fotgEngOffsets: [number, number, number, number][] = [
-        [0, 2.5, -152, 42],
-        [-16, 1.5, -151, 32],
-        [16, 1.5, -151, 32],
-        [-28, -2.0, -148, 24],
-        [28, -2.0, -148, 24],
-        [-9, -7.5, -150, 25],
-        [9, -7.5, -150, 25],
-        [-20, 8.0, -149, 20],
-        [20, 8.0, -149, 20],
-      ];
-      const mobFleetLite = this.game.input.isMobile;
-      for (const [ex, ey, ez, flareSz] of fotgEngOffsets) {
-        const flare = new THREE.Sprite(mcFlareMat);
-        flare.position.set(ex, ey, ez);
-        flare.scale.set(flareSz, flareSz, 1);
-        mc.add(flare);
-        if (!mobFleetLite) {
-          const core = new THREE.Sprite(mcCoreSpriteMat);
-          core.position.set(ex, ey, ez - 0.6);
-          core.scale.set(flareSz * 0.42, flareSz * 0.42, 1);
-          mc.add(core);
-        }
-      }
+      // Sky-blue engine glows seated on the 4 measured MC80 stern bells
+      attachCapitalEngineGlows(fotgHomeOne, 'homeone', { color: 0x6ce8ff, lite: this.game.input.isMobile, flareScale: 4.2 });
 
       shieldLocalPos.set(0, 14, 52);
       bridgeLocalPos.set(0, 18, -24);
@@ -6666,17 +7061,12 @@ export class StarshipAssaultMode {
     const fotgVenator = cloneFotgSafe('venator');
     if (fotgVenator) {
       ven.add(fotgVenator);
-      for (const [ex, ey, ez, sz] of [
-        [-28, 2, -162, 42],
-        [-12, 3, -164, 46],
-        [12, 3, -164, 46],
-        [28, 2, -162, 42],
-      ] as const) {
-        const sp = new THREE.Sprite(engFlareMat);
-        sp.position.set(ex, ey, ez);
-        sp.scale.set(sz, sz, 1);
-        ven.add(sp);
-      }
+      // Cyan engine glows seated inside the twin main bells + centreline booster (measured from venator.glb)
+      attachCapitalEngineGlows(fotgVenator, 'venator', { color: 0x5ae2ff, lite: this.game.isMobileGraphics, flareScale: 3.8 });
+      // Illuminated open dorsal hangar bay along the red spine trench: launches live Republic fighters
+      const hangar = buildVenatorDorsalHangar(this.game.isMobileGraphics);
+      fotgVenator.add(hangar.group);
+      this.venatorLaunchBays.push({ mapId: 'coruscant', era: 'clone_wars', root: fotgVenator, points: hangar.launchPoints, fieldMat: hangar.fieldMat });
     } else {
       // Procedural PBR Republic Venator Star Destroyer fallback with crimson stripe & twin command towers
       const hullNorm = getImperialHullNormalTexture();
@@ -6758,6 +7148,7 @@ export class StarshipAssaultMode {
       fotgVenator ? [] : [bridgeGlow],
       undefined,
       'clone_wars',
+      3,
     );
 
     const bayWorld = bayLocal.clone().applyMatrix4(ven.matrixWorld);
@@ -6774,6 +7165,7 @@ export class StarshipAssaultMode {
       fotgVenator ? [] : [bayGlow],
       undefined,
       'clone_wars',
+      3,
     );
   }
 
@@ -6808,16 +7200,8 @@ export class StarshipAssaultMode {
     const fotgDread = cloneFotgSafe('dreadnaught');
     if (fotgDread) {
       dr.add(fotgDread);
-      for (const [ex, ey, ez, sz] of [
-        [-22, 0, -152, 40],
-        [0, 4, -154, 48],
-        [22, 0, -152, 40],
-      ] as const) {
-        const sp = new THREE.Sprite(engFlareMat);
-        sp.position.set(ex, ey, ez);
-        sp.scale.set(sz, sz, 1);
-        dr.add(sp);
-      }
+      // Separatist orange engine glows seated in the 5 recessed aft bells (measured from dreadnaught.glb)
+      attachCapitalEngineGlows(fotgDread, 'dreadnaught', { color: 0xff9848, lite: this.game.isMobileGraphics, flareScale: 3.8 });
     } else {
       // Procedural PBR Separatist Providence / Dreadnaught Heavy Cruiser fallback
       const hullNorm = getImperialHullNormalTexture();
@@ -6861,7 +7245,7 @@ export class StarshipAssaultMode {
       dr.add(spireRing, coreRing);
     }
 
-    const S = 2.55; // True massive ~625 m Separatist Providence / Dreadnaught Heavy Cruiser scale
+    const S = 2.8; // ~686 m Separatist heavy cruiser: canon-consistent with the ~718 m Venator (1088 m vs 1137 m)
     dr.scale.setScalar(S);
     parent.add(dr);
     dr.updateMatrixWorld(true);
@@ -6882,6 +7266,7 @@ export class StarshipAssaultMode {
       fotgDread ? [] : [spireGlow],
       undefined,
       'clone_wars',
+      3,
     );
 
     const coreWorld = coreLocal.clone().applyMatrix4(dr.matrixWorld);
@@ -6898,6 +7283,7 @@ export class StarshipAssaultMode {
       fotgDread ? [] : [coreGlow],
       undefined,
       'clone_wars',
+      3,
     );
   }
 
@@ -6934,11 +7320,12 @@ export class StarshipAssaultMode {
         fotg.scale.setScalar(1.18);
       }
       grp.add(fotg);
-      const sp = new THREE.Sprite(flareMat);
-      sp.position.set(0, 0, kind === 'interdictor' ? -185 : kind === 'mc40' ? -155 : kind === 'gr75' ? -48 : -68);
-      const spW = kind === 'interdictor' || kind === 'mc40' ? 68 : 34;
-      sp.scale.set(spW, spW * 0.65, 1);
-      grp.add(sp);
+      // Engine glows seated on the measured nozzle bells of each escort model
+      attachCapitalEngineGlows(fotg, modelKey as 'dreadnaught' | 'arquitens' | 'nebulonb' | 'interdictor' | 'mc40' | 'gr75', {
+        color: flareColor,
+        lite: this.game.isMobileGraphics,
+        flareScale: 4.0,
+      });
     } else {
       const hullNorm = getImperialHullNormalTexture();
       const lightMat = pbrMat(kind === 'cis_frigate' ? 0x5c697a : 0xd2dce6, 0.44, 0.48, {
@@ -6995,7 +7382,7 @@ export class StarshipAssaultMode {
     this.coruscantTurboAudioCD = Math.max(0, this.coruscantTurboAudioCD - dt);
     if (this.coruscantBroadsideCD <= 0) {
       this.coruscantBroadsideCD = 0.05 + this.rnd() * 0.055;
-      const salvoCount = this.rnd() < 0.6 ? 3 : 2;
+      const salvoCount = this.coruscantMegaBattle && this.era === 'clone_wars' ? (this.rnd() < 0.6 ? 5 : 4) : this.rnd() < 0.6 ? 3 : 2;
       const playerPos = this.game.activeShip?.pos;
 
       // Interleaved close-quarters opposing warship duel pairs (matches live 3D fleet positions!)
@@ -7019,7 +7406,14 @@ export class StarshipAssaultMode {
             ];
 
       for (let s = 0; s < salvoCount; s++) {
-        const pair = duelPairs[Math.floor(this.rnd() * duelPairs.length)];
+        const line = this.coruscantCwLine;
+        const useLine = this.era === 'clone_wars' && line.alliance.length > 0 && line.empire.length > 0;
+        const pair: [[number, number, number], [number, number, number]] = useLine
+          ? [
+              line.alliance[Math.floor(this.rnd() * line.alliance.length)],
+              line.empire[Math.floor(this.rnd() * line.empire.length)],
+            ]
+          : duelPairs[Math.floor(this.rnd() * duelPairs.length)];
         const empireFiring = this.rnd() < 0.5;
         const src = empireFiring ? pair[1] : pair[0];
         const dst = empireFiring ? pair[0] : pair[1];
@@ -7056,7 +7450,9 @@ export class StarshipAssaultMode {
     if (this.rnd() < dt * 7.5) {
       const smokeSpots: [number, number, number][] =
         this.era === 'clone_wars'
-          ? [[-185, 295, 195], [195, 165, -80], [670, 125, -395]]
+          ? (this.coruscantCwLine.alliance.length > 0
+              ? [...this.coruscantCwLine.alliance.slice(0, 3), ...this.coruscantCwLine.empire.slice(0, 3)]
+              : [[-185, 295, 195], [195, 165, -80], [670, 125, -395]])
           : [[210, 285, -95], [-210, 155, 185], [-735, 135, 260]];
       const spot = smokeSpots[Math.floor(this.rnd() * smokeSpots.length)];
       _v5.set(spot[0] + (this.rnd() - 0.5) * 35, spot[1] + (this.rnd() - 0.5) * 14, spot[2] + (this.rnd() - 0.5) * 45);
@@ -7065,6 +7461,72 @@ export class StarshipAssaultMode {
         this.game.fx.flash(_v5, 0xff7428, 16, 0.26);
         this.game.fx.burst(_v5, 0xff8a30, 8, 18, { life: 0.55, gravity: 0, drag: 1.4 });
       }
+    }
+  }
+
+  // ==========================================================================
+  // Venator Open Dorsal Hangar Launches (live Republic fighters emerging from the spine bay)
+  // ==========================================================================
+
+  private isVenatorLaunchVariant(v: ShipVariant): boolean {
+    return v === 'v19' || v === 'arc170' || v === 'laat';
+  }
+
+  /** Re-seat a freshly staged Republic fighter inside a live Venator's open dorsal hangar with launch velocity. */
+  private tryLaunchFromVenatorBay(f: AssaultAIFighter): boolean {
+    if (this.era !== 'clone_wars' || f.faction !== 'alliance' || !this.isVenatorLaunchVariant(f.variant)) return false;
+    const n = this.venatorLaunchBays.length;
+    if (n === 0) return false;
+    for (let k = 0; k < n; k++) {
+      const bay = this.venatorLaunchBays[(this.venatorLaunchCursor + k) % n];
+      if (bay.mapId !== this.mapId || bay.era !== this.era) continue;
+      this.venatorLaunchCursor = (this.venatorLaunchCursor + k + 1) % n;
+      bay.root.updateMatrixWorld(true);
+      const lp = bay.points[Math.floor(this.rnd() * bay.points.length)];
+      _v1.copy(lp).applyMatrix4(bay.root.matrixWorld);
+      // Ship heading = Venator bow (+Z of the model), pitched up out of the bay
+      _v2.set(0, 0, 1).transformDirection(bay.root.matrixWorld);
+      _v2.y = 0;
+      if (_v2.lengthSq() < 1e-6) _v2.set(0, 0, 1);
+      _v2.normalize();
+      _v3.copy(_v2).multiplyScalar(0.82).add(_v4.set(0, 0.57, 0)).normalize();
+      f.pos.copy(_v1);
+      _m4.lookAt(_zero, _v3.clone().negate(), _upAxis);
+      f.quat.setFromRotationMatrix(_m4);
+      f.speed = f.baseSpeed * 1.15;
+      f.vel.copy(_v3).multiplyScalar(f.speed);
+      f.maneuverDir.copy(_v3);
+      f.aiState = 'break_off';
+      f.stateT = 2.2;
+      f.formCD = 3.5;
+      f.group.position.copy(f.pos);
+      f.group.quaternion.copy(f.quat);
+      f.streak.reset(f.pos.x, f.pos.y, f.pos.z);
+      // Thruster flare + mag-con field flash as the fighter punches through the forcefield
+      this.game.fx.flash(f.pos, 0x7eeaff, 14, 0.32);
+      this.game.fx.burst(f.pos, 0x9cf2ff, 16, 18, { life: 0.42, gravity: 0, drag: 1.6 });
+      bay.fieldMat.opacity = 1.0;
+      return true;
+    }
+    return false;
+  }
+
+  /** Periodically scramble a waiting Republic fighter straight out of a Venator hangar (Coruscant / Kamino / Bespin). */
+  private updateVenatorLaunches(dt: number): void {
+    for (const bay of this.venatorLaunchBays) {
+      if (bay.fieldMat.opacity > 0.62) bay.fieldMat.opacity = Math.max(0.62, bay.fieldMat.opacity - dt * 1.4);
+      if (bay.mapId === this.mapId && bay.fieldMat.map) bay.fieldMat.map.offset.y = (this.elapsed * 0.35) % 1;
+    }
+    if (this.era !== 'clone_wars' || this.winner || this.getTickets('alliance') <= 0) return;
+    this.venatorLaunchCD -= dt;
+    if (this.venatorLaunchCD > 0) return;
+    this.venatorLaunchCD = (this.coruscantMegaBattle && this.mapId === 'coruscant' ? 3.2 : 6.5) + this.rnd() * 3.5;
+    for (let i = 0; i < this.fighters.length; i++) {
+      const f = this.fighters[i];
+      if (!f.slotActive || f.alive || f.faction !== 'alliance' || !this.isVenatorLaunchVariant(f.variant)) continue;
+      this.spawnFighterAtStaging(f, i);
+      this.tryLaunchFromVenatorBay(f);
+      return;
     }
   }
 
@@ -7590,9 +8052,9 @@ export class StarshipAssaultMode {
 
     // 5. 3 Towering 56 m Imperial AT-AT Walkers positioned proudly in Central Echo Valley!
     const walkerCoords: [string, number, number][] = [
-      ['AT-AT Blizzard 1', -125, -45],
-      ['AT-AT Blizzard 2', 0, -80],
-      ['AT-AT Blizzard 3', 135, -20],
+      ['AT-AT Blizzard 1', -172, -45],
+      ['AT-AT Blizzard 2', 0, -92],
+      ['AT-AT Blizzard 3', 182, -20],
     ];
     for (let i = 0; i < walkerCoords.length; i++) {
       const [wName, wx, wz] = walkerCoords[i];
@@ -7607,10 +8069,10 @@ export class StarshipAssaultMode {
     this.hothAtStGroup = hothAtStGrp;
     g.add(hothAtStGrp);
     const hothAtStCoords: [string, number, number, number][] = [
-      ['AT-ST Scout 1', -172, -15, Math.PI],
-      ['AT-ST Scout 2', -58, -58, Math.PI],
-      ['AT-ST Scout 3', 62, -48, Math.PI],
-      ['AT-ST Scout 4', 182, 5, Math.PI],
+      ['AT-ST Scout 1', -238, -15, Math.PI],
+      ['AT-ST Scout 2', -84, -62, Math.PI],
+      ['AT-ST Scout 3', 88, -50, Math.PI],
+      ['AT-ST Scout 4', 248, 5, Math.PI],
     ];
     for (let i = 0; i < hothAtStCoords.length; i++) {
       const [sName, sx, sz, syaw] = hothAtStCoords[i];
@@ -7620,12 +8082,13 @@ export class StarshipAssaultMode {
     // 5b. Rebel GR-75 Medium Transport evacuating Echo Base + patrolling Imperial Viper Probe Droids
     const gr75Hoth = cloneFotgSafe('gr75');
     if (gr75Hoth) {
-      gr75Hoth.position.set(-165, hothHeightAt(-165, -390) + 54, -390);
+      gr75Hoth.position.set(-215, hothHeightAt(-215, -400) + 62, -400);
       gr75Hoth.rotation.set(-0.22, 0.25, 0);
       gr75Hoth.scale.setScalar(1.1);
       g.add(gr75Hoth);
+      attachCapitalEngineGlows(gr75Hoth, 'gr75', { color: 0x6ce8ff, lite: isMob });
     }
-    for (const [px, pz] of [[-260, 120], [270, 95], [-190, 260], [220, 240]] as const) {
+    for (const [px, pz] of [[-340, 150], [350, 120], [-250, 320], [290, 300]] as const) {
       const pr = cloneFotgSafe('probe');
       if (pr) {
         pr.position.set(px, hothHeightAt(px, pz) + 14, pz);
@@ -10375,28 +10838,11 @@ export class StarshipAssaultMode {
       if (fotgCr90) {
         // Real high-poly PBR Fate of the Galaxy CR90 Blockade Runner (~78 m, bow +Z, stern -39)
         cg.add(fotgCr90);
-        // Clustered blazing sky-blue rear ion engine flare sprites across the 11-thruster bank
-        if (this.game.input.isMobile) {
-          for (const nx of [-5.8, 0.0, 5.8]) {
-            const sp = new THREE.Sprite(crEngFlareMat);
-            sp.position.set(nx, 0.0, -40.2);
-            sp.scale.set(11.5, 9.5, 1);
-            cg.add(sp);
-          }
-        } else {
-          for (const [nx, ny] of crNozzleOffsets) {
-            const sp = new THREE.Sprite(crEngFlareMat);
-            sp.position.set(nx * 0.92, ny * 0.88, -40.2);
-            sp.scale.set(6.8, 6.8, 1);
-            const coreSp = new THREE.Sprite(crEngCoreSpriteMat);
-            coreSp.position.set(nx * 0.92, ny * 0.88, -40.5);
-            coreSp.scale.set(3.2, 3.2, 1);
-            cg.add(sp, coreSp);
-          }
-        }
+        // Sky-blue ion glows seated in all 11 measured thruster bells of cr90.glb
+        attachCapitalEngineGlows(fotgCr90, 'cr90', { color: 0x6ad8ff, lite: this.game.input.isMobile, flareScale: 4.6 });
         const broadFlare = new THREE.Sprite(crEngFlareMat);
-        broadFlare.position.set(0, 0, -42.5);
-        broadFlare.scale.set(28, 16, 1);
+        broadFlare.position.set(0, -0.4, -41.5);
+        broadFlare.scale.set(26, 15, 1);
         cg.add(broadFlare);
       } else {
         coreMeshes.push(cHalo);
@@ -10463,7 +10909,7 @@ export class StarshipAssaultMode {
 
     // Rebel Orbital Flagship: Colossal MC80 Home One "Profundity" commanding Scarif High Orbit!
     const profGroup = new THREE.Group();
-    profGroup.position.set(0, 2680, 980);
+    profGroup.position.set(0, 2700, 1100);
     profGroup.rotation.y = Math.PI;
     profGroup.scale.setScalar(2.35);
     const profGlow = new THREE.MeshBasicMaterial({ color: 0x56ecff });
@@ -10472,6 +10918,7 @@ export class StarshipAssaultMode {
     const profModel = cloneFotgSafe('homeone');
     if (profModel) {
       profGroup.add(profModel);
+      attachCapitalEngineGlows(profModel, 'homeone', { color: 0x6ce8ff, lite: this.game.isMobileGraphics, flareScale: 4.2 });
     } else {
       const hullFb = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), rebLight);
       hullFb.scale.set(46, 22, 130);
@@ -10484,7 +10931,7 @@ export class StarshipAssaultMode {
       'scarif-profundity',
       'MC80 Flagship Profundity (Orbit)',
       'alliance',
-      new THREE.Vector3(0, 2725, 980),
+      new THREE.Vector3(0, 2745, 1100),
       64,
       380,
       profGroup,
@@ -10499,16 +10946,19 @@ export class StarshipAssaultMode {
     const nebOrb = cloneFotgSafe('nebulonb');
     if (nebOrb) {
       const nebGrp = new THREE.Group();
-      nebGrp.position.set(-460, 2790, 910);
+      nebGrp.position.set(-640, 2800, 1000);
       nebGrp.rotation.y = Math.PI + 0.14;
       nebGrp.scale.setScalar(1.5);
       nebGrp.add(nebOrb);
+      attachCapitalEngineGlows(nebOrb, 'nebulonb', { color: 0x6ce8ff, lite: this.game.isMobileGraphics });
       g.add(nebGrp);
       this.registerFittedShipColliders('scarif', nebGrp, Math.PI + 0.14, undefined, 8);
     }
 
-    // 7. Colossal Imperial Orbital Shield Gate (~1 km span at 1.35x super-scale, y = 2,150 m in geostationary orbit over Citadel!)
-    const gateScale = 1.35;
+    // 7. Colossal Imperial Orbital Shield Gate (Rogue One movie scale: ~2.5 km span, y = 2,150 m in geostationary
+    // orbit over the Citadel). Wide open scaffold struts and the central aperture are genuinely navigable:
+    // colliders are generated from the gate's real lattice geometry, not from solid slabs.
+    const gateScale = 3.375;
     const gateZ = -240;
     const gateGroup = new THREE.Group();
     gateGroup.position.set(0, SCARIF_SHIELD_Y, gateZ);
@@ -10577,7 +11027,7 @@ export class StarshipAssaultMode {
         glabel,
         'empire',
         worldGenPos,
-        46,
+        46 * 2.2,
         125,
         genGrp,
         [reactorDrum, finA, finB, mast, projectorSphere, targetHalo],
@@ -10592,13 +11042,9 @@ export class StarshipAssaultMode {
     g.add(gateGroup);
     gateGroup.updateMatrixWorld(true);
 
-    // Register 4 outer structural frame box colliders scaled by 1.35x while leaving the central 280x280 m breach aperture clear
-    this.mapColliders.scarif.push(
-      { pos: new THREE.Vector3(0, SCARIF_SHIELD_Y + 8, gateZ - 206 * gateScale), radius: 375 * gateScale, kind: 'box', hx: 356 * gateScale, hy: 34 * gateScale, hz: 92 * gateScale, yaw: 0 },
-      { pos: new THREE.Vector3(0, SCARIF_SHIELD_Y + 8, gateZ + 206 * gateScale), radius: 375 * gateScale, kind: 'box', hx: 356 * gateScale, hy: 34 * gateScale, hz: 92 * gateScale, yaw: 0 },
-      { pos: new THREE.Vector3(-238 * gateScale, SCARIF_SHIELD_Y + 8, gateZ), radius: 185 * gateScale, kind: 'box', hx: 126 * gateScale, hy: 34 * gateScale, hz: 112 * gateScale, yaw: 0 },
-      { pos: new THREE.Vector3(238 * gateScale, SCARIF_SHIELD_Y + 8, gateZ), radius: 185 * gateScale, kind: 'box', hx: 126 * gateScale, hy: 34 * gateScale, hz: 112 * gateScale, yaw: 0 },
-    );
+    // Strut-accurate lattice colliders sampled from the gate's actual triangles: open scaffold bays and the
+    // central aperture stay clear so an X-Wing can weave through the outer struts and the ring itself.
+    this.registerLatticeColliders('scarif', gateGroup, this.game.isMobileGraphics ? 52 : 40, 4);
 
     // Planet-spanning deflector shield shader plane (36 km x 36 km): flat across the playable arena and curving gently along the outer planetary limb!
     const shieldUniforms = {
@@ -10677,8 +11123,8 @@ export class StarshipAssaultMode {
 
     // 2 Colossal Imperial Star Destroyers guarding Scarif High Orbit above the Shield Gate!
     const scarifIsdSpecs: [string, string, number, number, number, number][] = [
-      ['scarif-isd-west', 'ISD Persecutor (Orbit)', -720, 2640, -920, 0.16],
-      ['scarif-isd-east', 'ISD Intimidator (Orbit)', 740, 2690, -860, -0.18],
+      ['scarif-isd-west', 'ISD Persecutor (Orbit)', -900, 2650, -1060, 0.16],
+      ['scarif-isd-east', 'ISD Intimidator (Orbit)', 920, 2700, -1000, -0.18],
     ];
     for (const [id, label, ix, iy, iz, iyaw] of scarifIsdSpecs) {
       const ig = new THREE.Group();
@@ -10691,6 +11137,7 @@ export class StarshipAssaultMode {
       const isdModel = cloneFotgSafe('isd');
       if (isdModel) {
         ig.add(isdModel);
+        attachCapitalEngineGlows(isdModel, 'isd', { color: 0x62ecff, lite: this.game.isMobileGraphics, flareScale: 3.4 });
       } else {
         const wFb = new THREE.Mesh(new THREE.ConeGeometry(88, 300, 4).rotateX(Math.PI / 2), citMid);
         wFb.scale.set(1.0, 0.28, 1.0);
@@ -10719,33 +11166,36 @@ export class StarshipAssaultMode {
     const interOrb = cloneFotgSafe('interdictor');
     if (interOrb) {
       const ig = new THREE.Group();
-      ig.position.set(0, 2860, -1280);
+      ig.position.set(-420, 2860, -1300);
       ig.scale.setScalar(1.3);
       ig.add(interOrb);
+      attachCapitalEngineGlows(interOrb, 'interdictor', { color: 0x62ecff, lite: this.game.isMobileGraphics });
       g.add(ig);
       this.registerFittedShipColliders('scarif', ig, 0, undefined, 10);
     }
     const mc40Orb = cloneFotgSafe('mc40');
     if (mc40Orb) {
       const mg = new THREE.Group();
-      mg.position.set(540, 2740, 880);
+      mg.position.set(720, 2750, 960);
       mg.rotation.y = Math.PI - 0.16;
       mg.scale.setScalar(1.25);
       mg.add(mc40Orb);
+      attachCapitalEngineGlows(mc40Orb, 'mc40', { color: 0x6ce8ff, lite: this.game.isMobileGraphics });
       g.add(mg);
       this.registerFittedShipColliders('scarif', mg, Math.PI - 0.16, undefined, 8);
     }
     const gr75Orb = cloneFotgSafe('gr75');
     if (gr75Orb) {
       const tg = new THREE.Group();
-      tg.position.set(-510, 2580, 790);
+      tg.position.set(-760, 2590, 700);
       tg.rotation.y = Math.PI + 0.12;
       tg.scale.setScalar(1.25);
       tg.add(gr75Orb);
+      attachCapitalEngineGlows(gr75Orb, 'gr75', { color: 0x6ce8ff, lite: this.game.isMobileGraphics });
       g.add(tg);
       this.registerFittedShipColliders('scarif', tg, Math.PI + 0.12, undefined, 6);
     }
-    HullDebrisField.buildAmbientWreckage(g, new THREE.Vector3(0, 2610, -110), 820, 140, 680, 22, 1.4, 3.6, rnd);
+    HullDebrisField.buildAmbientWreckage(g, new THREE.Vector3(0, 2610, -110), 1050, 160, 860, 22, 1.4, 3.6, rnd);
   }
 
   private buildGroundAtStWalker(
@@ -11301,7 +11751,7 @@ export class StarshipAssaultMode {
       if (this.scarifGateWreckSmokeAcc >= 0.24) {
         this.scarifGateWreckSmokeAcc = 0;
         const ang = this.rnd() * Math.PI * 2;
-        _v1.set(Math.cos(ang) * 290, SCARIF_SHIELD_Y + 24, -240 + Math.sin(ang) * 250);
+        _v1.set(Math.cos(ang) * 725, SCARIF_SHIELD_Y + 60, -240 + Math.sin(ang) * 625);
         this.game.fx.burst(_v1, 0x262a32, 4, 10, { life: 1.6, gravity: 0, drag: 0.9 });
         this.game.fx.burst(_v1, 0xff7824, 3, 13, { life: 0.72, gravity: 0, drag: 1.3 });
       }
@@ -12304,6 +12754,15 @@ export class StarshipAssaultMode {
         { pos: topBridgePos, kind: 'capital', era: eraLock, label: `${modelKey} bridge` },
         { pos: fwdHullPos, kind: 'capital', era: eraLock, label: `${modelKey} bow` },
       );
+      if (mdl) {
+        const glowCol = modelKey === 'dreadnaught' ? 0xff9848 : modelKey === 'venator' ? 0x5ae2ff : 0x62ecff;
+        attachCapitalEngineGlows(mdl, modelKey as 'isd' | 'homeone' | 'venator' | 'dreadnaught', { color: glowCol, lite: this.game.isMobileGraphics });
+        if (modelKey === 'venator') {
+          const hangar = buildVenatorDorsalHangar(this.game.isMobileGraphics);
+          mdl.add(hangar.group);
+          this.venatorLaunchBays.push({ mapId: 'kamino', era: 'clone_wars', root: mdl, points: hangar.launchPoints, fieldMat: hangar.fieldMat });
+        }
+      }
     };
 
     // Clone Wars: Republic Venators hovering over Tipoca City + CIS Dreadnaughts in the storm mist!
@@ -13696,10 +14155,12 @@ export class StarshipAssaultMode {
       const fotgNeb = cloneFotgSafe('nebulonb') ?? cloneFotgSafe('cr90');
       if (fotgNeb) {
         cg.add(fotgNeb);
-        const sp = new THREE.Sprite(cruiserFlareMat);
-        sp.position.set(0, 0, -48);
-        sp.scale.set(36, 24, 1);
-        cg.add(sp, cRing);
+        attachCapitalEngineGlows(fotgNeb, (fotgNeb.userData.fotgKey as 'nebulonb' | 'cr90') ?? 'nebulonb', {
+          color: 0x6ce8ff,
+          lite: this.game.isMobileGraphics,
+        });
+        cg.add(cRing);
+        void cruiserFlareMat;
       } else {
         const bow = new THREE.Mesh(new THREE.BoxGeometry(20, 22, 42), armorLight);
         bow.position.set(0, 3, 34);
@@ -13738,6 +14199,7 @@ export class StarshipAssaultMode {
     const flankIsd = cloneFotgSafe('isd');
     if (flankIsd) {
       flankIsdGroup.add(flankIsd);
+      attachCapitalEngineGlows(flankIsd, 'isd', { color: 0x62ecff, lite: this.game.isMobileGraphics });
     } else {
       const wedgeFallback = new THREE.Mesh(new THREE.ConeGeometry(88, 310, 4).rotateX(Math.PI / 2), armorLight);
       wedgeFallback.scale.set(1.0, 0.28, 1.0);
@@ -13753,6 +14215,7 @@ export class StarshipAssaultMode {
     const flankHomeOne = cloneFotgSafe('homeone');
     if (flankHomeOne) {
       flankHomeOneGroup.add(flankHomeOne);
+      attachCapitalEngineGlows(flankHomeOne, 'homeone', { color: 0x6ce8ff, lite: this.game.isMobileGraphics });
     } else {
       const mcFallback = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), armorLight);
       mcFallback.scale.set(48, 24, 140);
@@ -14641,16 +15104,16 @@ export class StarshipAssaultMode {
 
     const platformSpecs: PlatformSpec[] = [
       // Northern Line: 3 Destructible Empire / Separatist Tibanna Gas Platforms
-      { id: 'bespin-emp-alpha', name: 'Tibanna Refinery Alpha', owner: 'empire', x: -225, y: 136, z: -255, yaw: 0.42, scale: 1.0 },
-      { id: 'bespin-emp-beta', name: 'Central Gas Spire Beta', owner: 'empire', x: 35, y: 168, z: -410, yaw: -0.28, scale: 1.08 },
-      { id: 'bespin-emp-gamma', name: 'East Tibanna Rig Gamma', owner: 'empire', x: 250, y: 122, z: -225, yaw: 1.15, scale: 0.98 },
+      { id: 'bespin-emp-alpha', name: 'Tibanna Refinery Alpha', owner: 'empire', x: -265, y: 136, z: -300, yaw: 0.42, scale: 1.0 },
+      { id: 'bespin-emp-beta', name: 'Central Gas Spire Beta', owner: 'empire', x: 40, y: 168, z: -485, yaw: -0.28, scale: 1.08 },
+      { id: 'bespin-emp-gamma', name: 'East Tibanna Rig Gamma', owner: 'empire', x: 295, y: 122, z: -265, yaw: 1.15, scale: 0.98 },
       // Southern Line: 3 Destructible Alliance / Republic Tibanna Gas Platforms
-      { id: 'bespin-all-delta', name: 'South-West Gas Rig Delta', owner: 'alliance', x: -235, y: 126, z: 225, yaw: 2.15, scale: 0.98 },
-      { id: 'bespin-all-epsilon', name: 'South Refinery Hub Epsilon', owner: 'alliance', x: -18, y: 160, z: 385, yaw: -1.85, scale: 1.06 },
-      { id: 'bespin-all-zeta', name: 'South-East Tibanna Zeta', owner: 'alliance', x: 235, y: 140, z: 245, yaw: 2.75, scale: 1.0 },
+      { id: 'bespin-all-delta', name: 'South-West Gas Rig Delta', owner: 'alliance', x: -277, y: 126, z: 265, yaw: 2.15, scale: 0.98 },
+      { id: 'bespin-all-epsilon', name: 'South Refinery Hub Epsilon', owner: 'alliance', x: -21, y: 160, z: 455, yaw: -1.85, scale: 1.06 },
+      { id: 'bespin-all-zeta', name: 'South-East Tibanna Zeta', owner: 'alliance', x: 277, y: 140, z: 289, yaw: 2.75, scale: 1.0 },
       // 2 Outer Flanking Scenic Tibanna Harvester Rigs framing the cloud canyons
-      { name: 'Outer West Harvester', x: -455, y: 108, z: -20, yaw: 0.85, scale: 0.94 },
-      { name: 'Outer East Harvester', x: 465, y: 112, z: 30, yaw: -0.95, scale: 0.94 },
+      { name: 'Outer West Harvester', x: -540, y: 108, z: -24, yaw: 0.85, scale: 0.94 },
+      { name: 'Outer East Harvester', x: 550, y: 112, z: 35, yaw: -0.95, scale: 0.94 },
     ];
 
     const addCloudVeil = (vx: number, vy: number, vz: number, sw: number, sh: number, op: number, tint = 0xffca82) => {
@@ -14957,10 +15420,10 @@ export class StarshipAssaultMode {
     };
 
     const carRoutes: [number, number, number, number, number, number, number][] = [
-      [-410, -120, 148, 220, 340, 0.14, 0.2],
-      [420, 95, 156, 210, 360, -0.13, 1.9],
-      [-180, -520, 196, 320, 165, 0.12, 3.5],
-      [195, 515, 184, 310, 175, -0.12, 5.0],
+      [-490, -145, 148, 265, 400, 0.14, 0.2],
+      [505, 115, 156, 250, 430, -0.13, 1.9],
+      [-215, -625, 196, 380, 200, 0.12, 3.5],
+      [235, 620, 184, 370, 210, -0.12, 5.0],
     ];
     for (const [cx, cz, by, rx, rz, om, ph] of carRoutes) {
       const carGrp = buildTwinPodCloudCar();
@@ -14988,6 +15451,13 @@ export class StarshipAssaultMode {
       const mdl = cloneFotgSafe(modelKey);
       if (mdl) {
         cg.add(mdl);
+        const glowCol = modelKey === 'dreadnaught' ? 0xff9848 : modelKey === 'venator' ? 0x5ae2ff : modelKey === 'isd' ? 0x62ecff : 0x6ce8ff;
+        attachCapitalEngineGlows(mdl, modelKey as 'isd' | 'homeone' | 'venator' | 'dreadnaught', { color: glowCol, lite: this.game.isMobileGraphics });
+        if (modelKey === 'venator') {
+          const hangar = buildVenatorDorsalHangar(this.game.isMobileGraphics);
+          mdl.add(hangar.group);
+          this.venatorLaunchBays.push({ mapId: 'cloud_city', era: 'clone_wars', root: mdl, points: hangar.launchPoints, fieldMat: hangar.fieldMat });
+        }
       } else {
         const fb = new THREE.Mesh(new THREE.ConeGeometry(55, 240, 4).rotateX(Math.PI / 2), bespinIvoryMat);
         fb.scale.set(1, 0.26, 1);
@@ -15001,16 +15471,16 @@ export class StarshipAssaultMode {
     const gcwFleet = new THREE.Group();
     gcwFleet.name = 'cloud-city-fleet-gcw';
     this.cloudCityGcwGroup = gcwFleet;
-    spawnOverwatchCapital(gcwFleet, 'isd', 1.85, 780, 335, -560, -0.45, 'gcw');
-    spawnOverwatchCapital(gcwFleet, 'homeone', 1.72, -760, 305, 540, Math.PI - 0.42, 'gcw');
+    spawnOverwatchCapital(gcwFleet, 'isd', 1.85, 960, 340, -700, -0.45, 'gcw');
+    spawnOverwatchCapital(gcwFleet, 'homeone', 1.72, -940, 310, 680, Math.PI - 0.42, 'gcw');
     gcwFleet.visible = this.era === 'gcw';
     g.add(gcwFleet);
 
     const cwFleet = new THREE.Group();
     cwFleet.name = 'cloud-city-fleet-cw';
     this.cloudCityCwGroup = cwFleet;
-    spawnOverwatchCapital(cwFleet, 'dreadnaught', 1.80, 780, 332, -560, -0.45, 'clone_wars');
-    spawnOverwatchCapital(cwFleet, 'venator', 1.65, -760, 305, 540, Math.PI - 0.42, 'clone_wars');
+    spawnOverwatchCapital(cwFleet, 'dreadnaught', 2.2, 960, 336, -700, -0.45, 'clone_wars');
+    spawnOverwatchCapital(cwFleet, 'venator', 1.65, -940, 310, 680, Math.PI - 0.42, 'clone_wars');
     cwFleet.visible = this.era === 'clone_wars';
     g.add(cwFleet);
   }
@@ -15202,6 +15672,909 @@ export class StarshipAssaultMode {
     }
   }
 
+  private buildGeonosisMap(): void {
+    const g = new THREE.Group();
+    g.name = 'assault-map-geonosis';
+    this.mapGroups.geonosis = g;
+    this.group.add(g);
+
+    this.geonosisAttes = [];
+    this.geonosisCoreShips = [];
+    this.geonosisDustSheets = [];
+    this.geonosisChain = [];
+    this.geonosisLowAlt = 0;
+    this.geonosisDustTime.value = 0;
+    this.geonosisDustLowAlt.value = 0;
+
+    const isMob = this.game.input.isMobile;
+    const rnd = mulberry32(200205);
+    const geoSunDir = new THREE.Vector3(420, 390, -260).normalize();
+
+    // 1. Episode II Copper-Amber Geonosis Sky Dome with distant flat-top mesas & orbital dust glow
+    const skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(6800, 48, 28),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        uniforms: { uSunDir: { value: geoSunDir }, uLowAlt: this.geonosisDustLowAlt },
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uSunDir;
+          uniform float uLowAlt;
+          varying vec3 vDir;
+          ${SA_GLSL_NOISE}
+          void main() {
+            vec3 d = normalize(vDir);
+            float y = d.y;
+            vec3 zenith = vec3(0.46, 0.22, 0.13);
+            vec3 midSky = vec3(0.76, 0.41, 0.21);
+            vec3 horiz  = mix(vec3(0.84, 0.47, 0.24), vec3(0.88, 0.53, 0.29), uLowAlt * 0.55);
+
+            vec3 col = y < 0.0
+              ? mix(horiz, vec3(0.56, 0.27, 0.14), clamp(-y * 3.5, 0.0, 1.0))
+              : mix(mix(zenith, midSky, smoothstep(0.05, 0.68, 1.0 - y)), horiz, pow(1.0 - clamp(y, 0.0, 1.0), 2.8));
+
+            if (y > 0.01) {
+              vec2 uv = d.xz / (y + 0.20);
+              float haze = saFbm2(uv * 0.72 + vec2(3.1, -1.9));
+              col = mix(col, vec3(0.92, 0.64, 0.38), smoothstep(0.42, 0.85, haze) * smoothstep(0.01, 0.25, y) * 0.32);
+            }
+
+            // Distant 360-degree stepped Geonosis plateau silhouettes along the desert rim
+            vec2 hCircle = normalize(d.xz + vec2(1e-5));
+            float mesaN = saFbm2(hCircle * 3.8 + vec2(2.4, -3.1));
+            float plateau = step(0.46, mesaN) * 0.052 + step(0.64, mesaN) * 0.036;
+            float mtnH = 0.022 + plateau + saNoise2(hCircle * 14.0) * 0.014;
+            if (y > -0.05 && y < mtnH) {
+              float sunSide = clamp(dot(normalize(vec3(d.x, 0.2, d.z)), uSunDir) * 0.5 + 0.5, 0.0, 1.0);
+              vec3 rimCol = mix(vec3(0.46, 0.21, 0.12), vec3(0.78, 0.41, 0.21), sunSide * 0.7);
+              col = mix(rimCol, horiz, 0.35 + uLowAlt * 0.35);
+            }
+
+            float mu = max(dot(d, uSunDir), 0.0);
+            col += vec3(1.0, 0.84, 0.56) * (pow(mu, 14.0) * 0.26 + pow(mu, 140.0) * 1.15);
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
+    );
+    skyDome.renderOrder = -12;
+    this.geonosisSkyDome = skyDome;
+    g.add(skyDome);
+
+    // 2. Sculpted Red-Ochre Geonosis Desert Terrain (2600x2600 inner + seamless 8600 m horizon skirt)
+    const segs = isMob ? 88 : 196;
+    const terrainGeo = new THREE.PlaneGeometry(2600, 2600, segs, segs);
+    terrainGeo.rotateX(-Math.PI / 2);
+    const tPos = terrainGeo.attributes.position as THREE.BufferAttribute;
+    const tCol = new Float32Array(tPos.count * 3);
+    const cSand = new THREE.Color(0xc96c38);
+    const cMesa = new THREE.Color(0xb4572c);
+    const cFloor = new THREE.Color(0x9a4824);
+
+    for (let i = 0; i < tPos.count; i++) {
+      const vx = tPos.getX(i);
+      const vz = tPos.getZ(i);
+      const h = geonosisHeightAt(vx, vz);
+      tPos.setY(i, h);
+      const slope = Math.hypot(geonosisHeightAt(vx + 8, vz) - h, geonosisHeightAt(vx, vz + 8) - h) / 8;
+      if (slope > 0.35 || h > 42) {
+        _cA.copy(cMesa);
+      } else if (h < 10) {
+        _cA.copy(cFloor).lerp(cSand, 0.45);
+      } else {
+        _cA.copy(cSand);
+      }
+      tCol[i * 3] = _cA.r;
+      tCol[i * 3 + 1] = _cA.g;
+      tCol[i * 3 + 2] = _cA.b;
+    }
+    terrainGeo.setAttribute('color', new THREE.BufferAttribute(tCol, 3));
+    terrainGeo.computeVertexNormals();
+
+    const terrainMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.88,
+      metalness: 0.03,
+      envMapIntensity: 0.65,
+    });
+    terrainMat.customProgramCacheKey = () => 'geonosis-desert-terrain-v1';
+    terrainMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uPhotoSand = getTerrainPhotoUniform('tatooine_sand');
+      shader.uniforms.uPhotoRock = getTerrainPhotoUniform('tatooine_sandstone');
+      injectSaWorldVaryings(shader);
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform sampler2D uPhotoSand;
+          uniform sampler2D uPhotoRock;
+          varying vec3 vSaWorldPos;
+          varying vec3 vSaWorldNorm;
+          ${SA_GLSL_NOISE}`,
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+          {
+            vec3 wp = vSaWorldPos;
+            float slope = clamp(1.0 - vSaWorldNorm.y, 0.0, 1.0);
+            mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+            vec3 sA = texture2D(uPhotoSand, wp.xz * 0.048).rgb;
+            vec3 sB = texture2D(uPhotoSand, (rot * wp.xz) * 0.014 + vec2(0.31, 0.57)).rgb;
+            float sandLum = dot(sA * 0.62 + sB * 0.38, vec3(0.3333));
+            float duneRip = sin(dot(wp.xz, vec2(0.82, 0.57)) * 0.45 + saNoise2(wp.xz * 0.05) * 4.0) * 0.5 + 0.5;
+            vec3 sandTint = mix(vec3(0.72, 0.33, 0.16), vec3(0.89, 0.49, 0.25), clamp(sandLum * 0.85 + duneRip * 0.24, 0.0, 1.0));
+
+            vec3 aw = abs(vSaWorldNorm);
+            vec2 rockUv = (aw.x > aw.z) ? wp.zy : wp.xy;
+            vec3 rTex = texture2D(uPhotoRock, rockUv * 0.036).rgb;
+            float strata = sin(wp.y * 0.62 + saFbm2(wp.xz * 0.025) * 4.2) * 0.5 + 0.5;
+            vec3 rockTint = mix(vec3(0.54, 0.22, 0.11), vec3(0.78, 0.38, 0.19), clamp(dot(rTex, vec3(0.3333)) * 0.7 + strata * 0.35, 0.0, 1.0));
+
+            float rockMask = smoothstep(0.26, 0.60, slope + (strata - 0.5) * 0.14);
+            diffuseColor.rgb = mix(sandTint, rockTint, rockMask);
+          }`,
+        );
+    };
+    const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
+    terrainMesh.receiveShadow = true;
+    g.add(terrainMesh);
+
+    const outerGeo = new THREE.RingGeometry(1290, 4400, isMob ? 36 : 72, 6);
+    outerGeo.rotateX(-Math.PI / 2);
+    const oPos = outerGeo.attributes.position as THREE.BufferAttribute;
+    const oCol = new Float32Array(oPos.count * 3);
+    for (let i = 0; i < oPos.count; i++) {
+      const vx = oPos.getX(i);
+      const vz = oPos.getZ(i);
+      const r = Math.hypot(vx, vz);
+      const baseH = geonosisHeightAt(clamp(vx, -1290, 1290), clamp(vz, -1290, 1290));
+      const rise = smoothstep(1320, 2600, r) * (65 + fbm(vx * 0.0014, vz * 0.0014, 3) * 145);
+      oPos.setY(i, baseH + rise * 0.72);
+      oCol[i * 3] = 0.70;
+      oCol[i * 3 + 1] = 0.34;
+      oCol[i * 3 + 2] = 0.18;
+    }
+    outerGeo.setAttribute('color', new THREE.BufferAttribute(oCol, 3));
+    outerGeo.computeVertexNormals();
+    const outerTerrainMesh = new THREE.Mesh(outerGeo, terrainMat);
+    g.add(outerTerrainMesh);
+
+    // Register landmark mesa colliders so starfighters & LAATs weave cleanly around canyons
+    for (let i = 0; i < GEONOSIS_MESAS.length; i++) {
+      const [cx, cz, mr, mh] = GEONOSIS_MESAS[i];
+      const baseY = geonosisHeightAt(cx, cz);
+      this.mapColliders.geonosis.push({
+        pos: new THREE.Vector3(cx, mh * 0.48, cz),
+        radius: mr * 0.74,
+        halfY: Math.max(24, mh * 0.56),
+        kind: 'cylinder',
+      });
+      // Build Geonosian Hive Spire topping each landmark mesa & flanking ridge
+      const spireMat = pbrMat(0xa5522a, 0.9, 0.05);
+      const spire = new THREE.Group();
+      spire.position.set(cx, baseY - 2, cz);
+      const colMesh = new THREE.Mesh(new THREE.CylinderGeometry(mr * 0.09, mr * 0.24, 62 + i * 14, 9), spireMat);
+      colMesh.position.y = (62 + i * 14) * 0.5;
+      spire.add(colMesh);
+      const coneTip = new THREE.Mesh(new THREE.ConeGeometry(mr * 0.11, 34, 9), spireMat);
+      coneTip.position.y = 62 + i * 14 + 16;
+      spire.add(coneTip);
+      g.add(spire);
+      this.mapColliders.geonosis.push({
+        pos: new THREE.Vector3(cx, baseY + 42, cz),
+        radius: mr * 0.15,
+        halfY: 46,
+        kind: 'cylinder',
+      });
+    }
+
+    // 3. 2 Colossal Spherical CIS Lucrehulk Core Ships (with destroyable Reactor Cores & Defense Turrets)
+    const coreArmorMat = pbrMat(0x8a929e, 0.44, 0.62, { normalMap: getImperialHullNormalTexture(), normalScale: new THREE.Vector2(0.45, 0.45) });
+    const coreDarkMat = pbrMat(0x3a404c, 0.5, 0.68);
+    const coreNames = ['CIS Core Ship Alpha', 'CIS Core Ship Beta'];
+    for (let i = 0; i < GEONOSIS_CORE_PADS.length; i++) {
+      const [bx, bz] = GEONOSIS_CORE_PADS[i];
+      const groundY = geonosisHeightAt(bx, bz);
+      const R = i === 0 ? 66 : 62;
+      const restY = groundY + R * 0.88 + (i === 1 ? 16 : 0);
+      const cg = new THREE.Group();
+      cg.position.set(bx, restY, bz);
+
+      const hull = new THREE.Group();
+      cg.add(hull);
+
+      const sphere = new THREE.Mesh(new THREE.SphereGeometry(R, isMob ? 18 : 28, isMob ? 14 : 22), coreArmorMat);
+      hull.add(sphere);
+
+      const eqRing = new THREE.Mesh(new THREE.CylinderGeometry(R * 1.14, R * 1.14, R * 0.18, 24), coreDarkMat);
+      hull.add(eqRing);
+
+      const eqCollar = new THREE.Mesh(new THREE.TorusGeometry(R * 1.12, R * 0.055, 8, 28).rotateX(Math.PI / 2), coreArmorMat);
+      hull.add(eqCollar);
+
+      const bridgeTower = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.16, R * 0.24, R * 0.42, 12), coreDarkMat);
+      bridgeTower.position.y = R * 0.96;
+      hull.add(bridgeTower);
+
+      // Ventral repulsor pad + glowing CIS Reactor Core objective target
+      const repulsorMat = new THREE.MeshBasicMaterial({ color: 0x66ccff });
+      const repulsorDisc = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.44, R * 0.36, 4.5, 16), repulsorMat);
+      repulsorDisc.position.y = -R * 0.96;
+      hull.add(repulsorDisc);
+
+      const reactorMat = new THREE.MeshBasicMaterial({ color: 0xff6236 });
+      const reactorMesh = new THREE.Mesh(new THREE.SphereGeometry(R * 0.28, 14, 12), reactorMat);
+      reactorMesh.position.y = -R * 0.56;
+      hull.add(reactorMesh);
+
+      const colliderPos = new THREE.Vector3(bx, restY, bz);
+      const reactorPos = new THREE.Vector3(bx, restY - R * 0.42, bz);
+
+      const turrets: { obj: AssaultObjective; mesh: THREE.Group; fireCD: number }[] = [];
+      const coreShipData: GeonosisCoreShip = {
+        name: coreNames[i],
+        group: cg,
+        hull,
+        R,
+        baseX: bx,
+        baseZ: bz,
+        groundY,
+        restY,
+        lifting: i === 1,
+        liftPhase: i * 1.4,
+        colliderPos,
+        reactor: null as unknown as AssaultObjective,
+        turrets,
+        repulsorMat,
+        wreckT: 0,
+        smokeAcc: 0,
+        dustAcc: 0,
+      };
+
+      const reactorObj = this.createObjective(
+        'geonosis',
+        `geo-core-${i}`,
+        coreNames[i],
+        'empire',
+        reactorPos,
+        28,
+        340,
+        cg,
+        [reactorMesh],
+        [reactorMat],
+        () => {
+          coreShipData.wreckT = 0.001;
+          if (coreShipData.repulsorMat) coreShipData.repulsorMat.color.setHex(0x281814);
+          for (let ti = 0; ti < coreShipData.turrets.length; ti++) {
+            const tObj = coreShipData.turrets[ti].obj;
+            if (tObj.alive) tObj.damage(tObj.hp + 10);
+          }
+          for (let c = 0; c < 6; c++) {
+            const a = (c / 6) * Math.PI * 2;
+            this.geonosisChain.push({
+              pos: new THREE.Vector3(
+                coreShipData.group.position.x + Math.cos(a) * R * 0.65,
+                coreShipData.group.position.y + (rnd() - 0.5) * R * 0.5,
+                coreShipData.group.position.z + Math.sin(a) * R * 0.65,
+              ),
+              t: 0.15 + c * 0.28,
+              scale: 3.4,
+            });
+          }
+        },
+        undefined,
+        10,
+      );
+      coreShipData.reactor = reactorObj;
+
+      // 2 Point-Defense Flak Turrets crowning each Core Ship
+      const turretOffsets: [number, number][] = [
+        [-R * 0.42, R * 0.24],
+        [R * 0.42, -R * 0.24],
+      ];
+      for (let t = 0; t < turretOffsets.length; t++) {
+        const [tx, tz] = turretOffsets[t];
+        const ty = Math.sqrt(Math.max(0, R * R - tx * tx - tz * tz)) + 3.5;
+        const tGrp = new THREE.Group();
+        tGrp.position.set(tx, ty, tz);
+        const tBase = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 5.4, 5.2, 8), coreDarkMat);
+        const tGlowMat = new THREE.MeshBasicMaterial({ color: 0xff463c });
+        const tCore = new THREE.Mesh(new THREE.SphereGeometry(3.2, 10, 8), tGlowMat);
+        tCore.position.y = 3.2;
+        const tBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.85, 11, 6).rotateX(Math.PI / 2), coreDarkMat);
+        tBarrel.position.set(0, 3.6, 5.5);
+        tGrp.add(tBase, tCore, tBarrel);
+        hull.add(tGrp);
+
+        const tPos = new THREE.Vector3(bx + tx, restY + ty, bz + tz);
+        const tObj = this.createObjective(
+          'geonosis',
+          `geo-turret-${i}-${t}`,
+          `${coreNames[i]} Flak Battery ${t + 1}`,
+          'empire',
+          tPos,
+          14,
+          110,
+          tGrp,
+          [tCore],
+          [tGlowMat],
+          undefined,
+          undefined,
+          4,
+        );
+        turrets.push({ obj: tObj, mesh: tGrp, fireCD: 0.8 + t * 0.65 + i * 0.3 });
+      }
+
+      this.mapColliders.geonosis.push({
+        pos: colliderPos,
+        radius: R * 0.92,
+        kind: 'sphere',
+        aliveCheck: () => coreShipData.reactor.alive || coreShipData.wreckT < 1.0,
+      });
+
+      g.add(cg);
+      this.geonosisCoreShips.push(coreShipData);
+    }
+
+    // 4. 5 Animated Republic AT-TE Walkers marching North across the red desert dunes
+    const atteXCoords = [-210, -105, 0, 105, 210];
+    const atteArmorLight = pbrMat(0xc8cbd0, 0.46, 0.34);
+    const atteArmorRed = pbrMat(0x8f2424, 0.52, 0.28);
+    const atteJoint = pbrMat(0x2c323b, 0.42, 0.65);
+
+    const attachAtteModel = (w: GeonosisAtte, anim: { root: THREE.Object3D; clips: THREE.AnimationClip[] }) => {
+      if (w.model) return;
+      anim.root.scale.setScalar(ATTE_SCALE);
+      anim.root.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) {
+          o.castShadow = !isMob;
+          o.receiveShadow = true;
+        }
+      });
+      w.bodyPivot.add(anim.root);
+      w.model = anim.root;
+      if (anim.clips.length > 0) {
+        const mixer = new THREE.AnimationMixer(anim.root);
+        const clip = anim.clips.find((c) => c.name === 'Action') ?? anim.clips[0];
+        const action = mixer.clipAction(clip);
+        action.play();
+        action.time = w.walkPhase % Math.max(0.5, clip.duration);
+        action.timeScale = 0.85;
+        w.mixer = mixer;
+        w.action = action;
+      }
+      if (w.fallback) w.fallback.visible = false;
+    };
+
+    for (let i = 0; i < atteXCoords.length; i++) {
+      const ax = atteXCoords[i];
+      const az = 440 - (i % 2) * 55;
+      const ay = geonosisHeightAt(ax, az);
+      const wg = new THREE.Group();
+      wg.position.set(ax, ay, az);
+      wg.rotation.y = Math.PI; // Facing -Z (North toward CIS Core Ships)
+
+      const bodyPivot = new THREE.Group();
+      wg.add(bodyPivot);
+
+      const fallback = new THREE.Group();
+      const fbLegs: THREE.Object3D[] = [];
+      const fbHull = new THREE.Mesh(new THREE.BoxGeometry(11, 5.2, 22), atteArmorLight);
+      fbHull.position.y = 8.4;
+      const fbStripe = new THREE.Mesh(new THREE.BoxGeometry(11.3, 1.4, 16), atteArmorRed);
+      fbStripe.position.y = 8.8;
+      const fbTurret = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.2, 4.4), atteJoint);
+      fbTurret.position.set(0, 11.8, -1.5);
+      const fbBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.55, 11, 8).rotateX(Math.PI / 2), atteJoint);
+      fbBarrel.position.set(0, 12.1, 6.5);
+      fallback.add(fbHull, fbStripe, fbTurret, fbBarrel);
+
+      for (const lz of [-7, 0, 7]) {
+        for (const side of [-1, 1]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(1.7, 7.2, 2.2), atteJoint);
+          leg.position.set(side * (lz === 0 ? 7.4 : 6.2), 3.6, lz);
+          fallback.add(leg);
+          fbLegs.push(leg);
+        }
+      }
+      bodyPivot.add(fallback);
+
+      const flashMat = new THREE.SpriteMaterial({
+        map: getBeaconTexture(),
+        color: 0x56ecff,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const flash = new THREE.Sprite(flashMat);
+      flash.position.set(ATTE_MUZZLE_RAW.x * ATTE_SCALE, ATTE_MUZZLE_RAW.y * ATTE_SCALE, ATTE_MUZZLE_RAW.z * ATTE_SCALE);
+      flash.scale.set(7.5, 7.5, 1);
+      flash.visible = false;
+      bodyPivot.add(flash);
+
+      const targetDotMat = new THREE.MeshBasicMaterial({ color: 0x56ecff });
+      const targetDot = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.55, 6, 14), targetDotMat);
+      targetDot.position.y = 14.5;
+      targetDot.rotation.x = Math.PI / 2;
+      wg.add(targetDot);
+
+      const colliderPos = new THREE.Vector3(ax, ay + 8, az);
+      const objPos = new THREE.Vector3(ax, ay + 10, az);
+
+      const atte: GeonosisAtte = {
+        name: `AT-TE ${i + 1}`,
+        group: wg,
+        bodyPivot,
+        model: null,
+        mixer: null,
+        action: null,
+        fallback,
+        fallbackLegs: fbLegs,
+        pos: new THREE.Vector3(ax, ay, az),
+        homeX: ax,
+        homeZ: az,
+        haltZ: -175 + (i % 3) * 35,
+        speed: 4.8 + (i % 2) * 0.7,
+        walkPhase: i * 1.15,
+        alive: true,
+        deathT: 0,
+        fireCD: 1.1 + i * 0.55,
+        flash,
+        flashMat,
+        flashT: 0,
+        colliderPos,
+        objRef: null as unknown as AssaultObjective,
+        mixerAcc: 0,
+        smokeAcc: 0,
+      };
+
+      const cloned = cloneFotgAnimatedModel('atte');
+      if (cloned) {
+        attachAtteModel(atte, cloned);
+      }
+
+      const atteObj = this.createObjective(
+        'geonosis',
+        `geo-atte-${i}`,
+        `Republic ${atte.name}`,
+        'alliance',
+        objPos,
+        20,
+        220,
+        wg,
+        [targetDot],
+        [targetDotMat],
+        () => {
+          atte.alive = false;
+          atte.deathT = 0.001;
+          atte.flash.visible = false;
+          this.game.fx.explosion(atte.objRef.pos, 2.5);
+          this.game.fx.burst(atte.objRef.pos, 0xff8a32, 34, 24, { life: 0.9, gravity: 8 });
+        },
+        undefined,
+        6,
+      );
+      atte.objRef = atteObj;
+
+      this.mapColliders.geonosis.push({
+        pos: colliderPos,
+        radius: 22,
+        kind: 'box',
+        hx: 11,
+        hy: 9,
+        hz: 17,
+        yaw: Math.PI,
+        aliveCheck: () => atte.alive,
+      });
+
+      g.add(wg);
+      this.geonosisAttes.push(atte);
+    }
+
+    if (this.geonosisAttes.some((w) => !w.model)) {
+      this.geonosisAtteLoad ??= loadFotgAnimatedModel('atte', this.game.isMobileGraphics)
+        .then((loaded) => {
+          if (!loaded) return;
+          for (let i = 0; i < this.geonosisAttes.length; i++) {
+            const c = cloneFotgAnimatedModel('atte');
+            if (c) attachAtteModel(this.geonosisAttes[i], c);
+          }
+        })
+        .catch(() => {});
+    }
+
+    // 5. Volumetric Ground Sandstorm Dust Sheets, Wind-Streak Sand Lines & Low-Alt Swirl Puffs
+    const dustMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uTime: this.geonosisDustTime,
+        uCam: this.geonosisDustCam,
+        uLowAlt: this.geonosisDustLowAlt,
+      },
+      vertexShader: `
+        varying vec3 vW;
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vW = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uCam;
+        uniform float uLowAlt;
+        varying vec3 vW;
+        varying vec2 vUv;
+        ${SA_GLSL_NOISE}
+        void main() {
+          vec2 p = vW.xz * 0.0022 + vec2(uTime * 0.065, -uTime * 0.025);
+          float f1 = saFbm2(p);
+          float f2 = saNoise2(vW.xz * 0.009 - vec2(uTime * 0.14, 0.0));
+          float density = smoothstep(0.32, 0.82, f1 * 0.68 + f2 * 0.32);
+          float edgeFade = smoothstep(0.0, 0.22, vUv.x) * smoothstep(1.0, 0.78, vUv.x) * smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.78, vUv.y);
+          float camFade = 1.0 - smoothstep(220.0, 1200.0, length(vW.xz - uCam.xz));
+          float alpha = density * edgeFade * camFade * (0.14 + uLowAlt * 0.22);
+          if (alpha < 0.01) discard;
+          gl_FragColor = vec4(vec3(0.84, 0.47, 0.24), alpha);
+        }
+      `,
+    });
+
+    for (let s = 0; s < (isMob ? 2 : 4); s++) {
+      const sheet = new THREE.Mesh(new THREE.PlaneGeometry(1800, 1800, 1, 1), dustMat);
+      sheet.rotation.x = -Math.PI / 2;
+      sheet.position.set((s % 2 === 0 ? -1 : 1) * 120, 16 + s * 13, (s < 2 ? -180 : 180));
+      sheet.renderOrder = 3;
+      g.add(sheet);
+      this.geonosisDustSheets.push(sheet);
+    }
+
+    const sandCount = isMob ? 120 : 260;
+    const sandOff = new Float32Array(sandCount * 3);
+    for (let i = 0; i < sandCount; i++) {
+      sandOff[i * 3] = (rnd() - 0.5) * 110;
+      sandOff[i * 3 + 1] = (rnd() - 0.5) * 52;
+      sandOff[i * 3 + 2] = (rnd() - 0.5) * 110;
+    }
+    const sandGeo = new THREE.BufferGeometry();
+    sandGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(sandCount * 6), 3));
+    const sandMat = new THREE.LineBasicMaterial({
+      color: 0xe6985e,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+    });
+    const sandLines = new THREE.LineSegments(sandGeo, sandMat);
+    sandLines.frustumCulled = false;
+    g.add(sandLines);
+    this.geonosisSandLines = sandLines;
+    this.geonosisSandGeo = sandGeo;
+    this.geonosisSandOffsets = sandOff;
+    this.geonosisSandMat = sandMat;
+
+    const puffCount = isMob ? 64 : 140;
+    const puffData = new Float32Array(puffCount * 5);
+    const puffPos = new Float32Array(puffCount * 3);
+    for (let i = 0; i < puffCount; i++) {
+      const px = (rnd() - 0.5) * 860;
+      const pz = (rnd() - 0.5) * 960;
+      const gy = geonosisHeightAt(px, pz);
+      const lift = 6 + rnd() * 24;
+      puffData[i * 5] = px;
+      puffData[i * 5 + 1] = pz;
+      puffData[i * 5 + 2] = lift;
+      puffData[i * 5 + 3] = rnd() * Math.PI * 2;
+      puffData[i * 5 + 4] = gy;
+      puffPos[i * 3] = px;
+      puffPos[i * 3 + 1] = gy + lift;
+      puffPos[i * 3 + 2] = pz;
+    }
+    const puffGeo = new THREE.BufferGeometry();
+    puffGeo.setAttribute('position', new THREE.BufferAttribute(puffPos, 3));
+    const puffMat = new THREE.PointsMaterial({
+      map: this.getBespinCloudSpriteTexture(),
+      color: 0xd97d42,
+      size: 46,
+      transparent: true,
+      opacity: 0.24,
+      depthWrite: false,
+    });
+    const puffs = new THREE.Points(puffGeo, puffMat);
+    puffs.frustumCulled = false;
+    g.add(puffs);
+    this.geonosisPuffs = puffs;
+    this.geonosisPuffGeo = puffGeo;
+    this.geonosisPuffData = puffData;
+    this.geonosisPuffMat = puffMat;
+
+    // 6. Shadow tuning across Geonosis structures
+    const castGeo = !isMob;
+    g.traverse((obj) => {
+      if (
+        (obj as THREE.Mesh).isMesh &&
+        obj !== terrainMesh &&
+        obj !== outerTerrainMesh &&
+        obj !== skyDome &&
+        !this.geonosisDustSheets.includes(obj as THREE.Mesh)
+      ) {
+        const m = obj as THREE.Mesh;
+        const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+        if (mat && !(mat as THREE.MeshBasicMaterial).isMeshBasicMaterial) {
+          m.castShadow = castGeo;
+          m.receiveShadow = true;
+        }
+      }
+    });
+  }
+
+  private updateGeonosis(dt: number): void {
+    const camPos = this.game.camera.position;
+    this.geonosisDustTime.value += dt;
+    this.geonosisDustCam.value.copy(camPos);
+
+    // Thicken sandstorm fog & wind opacity dynamically near the desert floor
+    const camAlt = Math.max(0, camPos.y - geonosisHeightAt(camPos.x, camPos.z));
+    const targetLow = 1 - smoothstep(18, 125, camAlt);
+    this.geonosisLowAlt = lerp(this.geonosisLowAlt, targetLow, Math.min(1, dt * 4.5));
+    this.geonosisDustLowAlt.value = this.geonosisLowAlt;
+
+    if (this.game.scene.fog instanceof THREE.Fog) {
+      const isQ = this.game.isQualityGraphics;
+      this.game.scene.fog.near = lerp(isQ ? 780 : 540, isQ ? 140 : 110, this.geonosisLowAlt);
+      this.game.scene.fog.far = lerp(isQ ? 2650 : 2100, isQ ? 820 : 680, this.geonosisLowAlt);
+    }
+    if (this.geonosisSandMat) {
+      this.geonosisSandMat.opacity = 0.12 + this.geonosisLowAlt * 0.28;
+    }
+    if (this.geonosisPuffMat) {
+      this.geonosisPuffMat.opacity = 0.15 + this.geonosisLowAlt * 0.22;
+    }
+
+    // 1. Blowing Geonosis sand streaks around player cockpit
+    if (this.geonosisSandLines && this.geonosisSandGeo && this.geonosisSandOffsets) {
+      const ship = this.game.activeShip;
+      if (ship && ship.state === 'flying') {
+        _v1.copy(ship.forward).multiplyScalar(ship.speed);
+      } else {
+        _v1.set(0, 0, 0);
+      }
+      const gustX = 24 + Math.sin(this.elapsed * 0.9) * 8;
+      _v2.set(gustX - _v1.x, -1.8 - _v1.y, 12 - _v1.z);
+      const relSpd = _v2.length();
+      const streakLen = lerp(0.18, 1.55, clamp((relSpd - 14) / 210, 0, 1));
+      const invRel = relSpd > 1e-3 ? streakLen / relSpd : 0;
+      const sx = _v2.x * invRel;
+      const sy = _v2.y * invRel;
+      const sz = _v2.z * invRel;
+
+      const off = this.geonosisSandOffsets;
+      const posAttr = this.geonosisSandGeo.attributes.position as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      const totalCount = off.length / 3;
+      const count = this.game.isMobileGraphics ? Math.min(totalCount, 120) : totalCount;
+      this.geonosisSandGeo.setDrawRange(0, count * 2);
+
+      for (let i = 0; i < count; i++) {
+        let rx = off[i * 3] + _v2.x * dt;
+        let ry = off[i * 3 + 1] + _v2.y * dt;
+        let rz = off[i * 3 + 2] + _v2.z * dt;
+        if (rx > 55) rx -= 110; else if (rx < -55) rx += 110;
+        if (ry > 26) ry -= 52; else if (ry < -26) ry += 52;
+        if (rz > 55) rz -= 110; else if (rz < -55) rz += 110;
+        off[i * 3] = rx;
+        off[i * 3 + 1] = ry;
+        off[i * 3 + 2] = rz;
+        const wx = camPos.x + rx;
+        const wy = camPos.y + ry;
+        const wz = camPos.z + rz;
+        const b = i * 6;
+        arr[b] = wx;
+        arr[b + 1] = wy;
+        arr[b + 2] = wz;
+        arr[b + 3] = wx - sx;
+        arr[b + 4] = wy - sy;
+        arr[b + 5] = wz - sz;
+      }
+      posAttr.needsUpdate = true;
+    }
+
+    // 2. Drifting desert dust puffs
+    if (this.geonosisPuffs && this.geonosisPuffGeo && this.geonosisPuffData) {
+      const pAttr = this.geonosisPuffGeo.attributes.position as THREE.BufferAttribute;
+      const pArr = pAttr.array as Float32Array;
+      const count = this.geonosisPuffData.length / 5;
+      for (let i = 0; i < count; i++) {
+        let px = this.geonosisPuffData[i * 5] + 18 * dt;
+        let pz = this.geonosisPuffData[i * 5 + 1] + 7 * dt;
+        if (px > 430) px -= 860;
+        if (pz > 480) pz -= 960;
+        this.geonosisPuffData[i * 5] = px;
+        this.geonosisPuffData[i * 5 + 1] = pz;
+        const lift = this.geonosisPuffData[i * 5 + 2];
+        const phase = this.geonosisPuffData[i * 5 + 3];
+        const gy = this.geonosisPuffData[i * 5 + 4];
+        pArr[i * 3] = px;
+        pArr[i * 3 + 1] = gy + lift + Math.sin(this.elapsed * 0.9 + phase) * 3.5;
+        pArr[i * 3 + 2] = pz;
+      }
+      pAttr.needsUpdate = true;
+    }
+
+    // 3. Delayed chain explosions for crumbling Core Ships
+    for (let i = this.geonosisChain.length - 1; i >= 0; i--) {
+      const ch = this.geonosisChain[i];
+      ch.t -= dt;
+      if (ch.t <= 0) {
+        this.game.fx.explosion(ch.pos, ch.scale);
+        this.game.fx.flash(ch.pos, 0xffaa38, 22, 0.45);
+        this.game.fx.burst(ch.pos, 0xff7422, 48, 30, { life: 1.1, gravity: 4, drag: 1.3 });
+        this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(2.0, ch.pos) : this.game.audio.explosion(ch.pos);
+        this.geonosisChain.splice(i, 1);
+      }
+    }
+
+    // 4. Animate 5 Republic AT-TE Walkers marching North & firing cyan mass-driver cannons at Core Ships
+    for (let i = 0; i < this.geonosisAttes.length; i++) {
+      const w = this.geonosisAttes[i];
+      if (w.alive) {
+        const marching = w.pos.z > w.haltZ;
+        if (marching) {
+          w.pos.z -= w.speed * dt;
+          w.walkPhase += dt * 2.4;
+        }
+        w.pos.y = geonosisHeightAt(w.pos.x, w.pos.z);
+        w.group.position.copy(w.pos);
+        w.colliderPos.set(w.pos.x, w.pos.y + 8, w.pos.z);
+        w.objRef.pos.set(w.pos.x, w.pos.y + 10, w.pos.z);
+
+        if (w.mixer) {
+          if (marching) {
+            if (this.game.isMobileGraphics) {
+              w.mixerAcc += dt;
+              if (w.mixerAcc >= 1 / 30) {
+                w.mixer.update(w.mixerAcc);
+                w.mixerAcc = 0;
+              }
+            } else {
+              w.mixer.update(dt);
+            }
+          }
+        } else if (w.fallback && marching) {
+          w.bodyPivot.position.y = Math.abs(Math.sin(w.walkPhase * 2)) * 0.45;
+          for (let l = 0; l < w.fallbackLegs.length; l++) {
+            w.fallbackLegs[l].rotation.x = Math.sin(w.walkPhase + (l % 2) * Math.PI) * 0.25;
+          }
+        }
+
+        if (w.flashT > 0) {
+          w.flashT = Math.max(0, w.flashT - dt);
+          w.flash.visible = w.flashT > 0;
+          const fs = 6.5 + (w.flashT / 0.16) * 6.0;
+          w.flash.scale.set(fs, fs, 1);
+        }
+
+        w.fireCD -= dt;
+        if (w.fireCD <= 0) {
+          w.fireCD = 2.1 + this.rnd() * 1.4;
+          const targetCore = this.geonosisCoreShips.find((cs) => cs.reactor.alive) ?? this.geonosisCoreShips[0];
+          if (targetCore) {
+            w.group.updateMatrixWorld(true);
+            _v1.copy(ATTE_MUZZLE_RAW).multiplyScalar(ATTE_SCALE);
+            w.bodyPivot.localToWorld(_v1);
+            _v3.copy(targetCore.group.position).add(
+              _v4.set((this.rnd() - 0.5) * 28, (this.rnd() - 0.5) * 22, (this.rnd() - 0.5) * 28),
+            );
+            _v2.copy(_v3).sub(_v1);
+            const dist = _v2.length();
+            const spd = 410;
+            _v2.divideScalar(Math.max(1, dist)).multiplyScalar(spd);
+            this.spawnVisualBolt(_v1, _v2, 'alliance', true, 0, 0x46e0ff, dist / spd, 26, 3.4);
+            w.flashT = 0.16;
+            this.game.fx.flash(_v1, 0x46e0ff, 6.5, 0.16);
+            this.game.fx.burst(_v3, 0x56ecff, 12, 16, { life: 0.42, gravity: 4, drag: 1.7 });
+            if (targetCore.reactor.alive && targetCore.reactor.hp > targetCore.reactor.maxHp * 0.25) {
+              targetCore.reactor.hp = Math.max(targetCore.reactor.maxHp * 0.25, targetCore.reactor.hp - 4);
+            }
+          }
+        }
+      } else if (w.deathT > 0 && w.deathT < 1) {
+        w.deathT = Math.min(1, w.deathT + dt * 0.72);
+        w.bodyPivot.rotation.z = w.deathT * 0.36 * (i % 2 === 0 ? 1 : -1);
+        w.bodyPivot.rotation.x = w.deathT * 0.22;
+        w.bodyPivot.position.y = -w.deathT * 3.8;
+        w.smokeAcc += dt;
+        if (w.smokeAcc >= 0.12) {
+          w.smokeAcc = 0;
+          _v5.copy(w.pos).add(_v6.set(0, 7, 0));
+          this.game.fx.smoke(_v5, null, 2, { color: 0x1e1916, life: 2.2, startSize: 4.5, endSize: 16, opacity: 0.72, spread: 5 });
+        }
+      }
+    }
+
+    // 5. Update 2 Spherical CIS Core Ships (lift-off thruster dust, flak turrets & crash down)
+    for (let i = 0; i < this.geonosisCoreShips.length; i++) {
+      const cs = this.geonosisCoreShips[i];
+      if (cs.reactor.alive) {
+        if (cs.lifting) {
+          cs.liftPhase += dt * 0.55;
+          const hoverY = cs.restY + 12 + Math.sin(cs.liftPhase) * 4.5;
+          cs.group.position.set(cs.baseX, hoverY, cs.baseZ);
+          cs.colliderPos.set(cs.baseX, hoverY, cs.baseZ);
+          cs.reactor.pos.set(cs.baseX, hoverY - cs.R * 0.42, cs.baseZ);
+
+          cs.dustAcc += dt;
+          if (cs.dustAcc >= 0.11) {
+            cs.dustAcc = 0;
+            const a = this.rnd() * Math.PI * 2;
+            _v5.set(cs.baseX + Math.cos(a) * 28, cs.groundY + 2.5, cs.baseZ + Math.sin(a) * 28);
+            this.game.fx.burst(_v5, 0xd87a42, 4, 18, { life: 0.9, gravity: 2, up: 4, drag: 1.4 });
+          }
+        }
+
+        // Point-defense turrets target nearby Republic ships
+        for (let t = 0; t < cs.turrets.length; t++) {
+          const tur = cs.turrets[t];
+          if (!tur.obj.alive) continue;
+          tur.mesh.getWorldPosition(tur.obj.pos);
+          tur.fireCD -= dt;
+          if (tur.fireCD <= 0) {
+            tur.fireCD = 0.85 + this.rnd() * 0.75;
+            const targetFighter = this.fighters.find((f) => f.alive && f.slotActive && f.faction === 'alliance');
+            const targetPos = targetFighter ? targetFighter.pos : _v4.set(0, 140, 0);
+            _v1.copy(tur.obj.pos);
+            _v2.copy(targetPos).sub(_v1);
+            const dist = _v2.length();
+            if (dist < 1400) {
+              const spd = 440;
+              _v2.divideScalar(Math.max(1, dist)).multiplyScalar(spd);
+              this.spawnVisualBolt(_v1, _v2, 'empire', true, 5, 0xff3c30, Math.min(2.6, dist / spd), 22, 3.0);
+            }
+          }
+        }
+      } else {
+        if (cs.wreckT < 1) {
+          cs.wreckT = Math.min(1, cs.wreckT + dt * 0.24);
+          const curY = lerp(cs.restY, cs.groundY + cs.R * 0.38, cs.wreckT);
+          cs.group.position.set(cs.baseX, curY, cs.baseZ);
+          cs.hull.rotation.x = cs.wreckT * 0.28;
+          cs.hull.rotation.z = cs.wreckT * -0.24;
+          cs.colliderPos.set(cs.baseX, curY, cs.baseZ);
+        }
+        cs.smokeAcc += dt;
+        if (cs.smokeAcc >= 0.095) {
+          cs.smokeAcc = 0;
+          _v5.set(
+            cs.baseX + (this.rnd() - 0.5) * cs.R * 0.9,
+            cs.group.position.y + (this.rnd() - 0.3) * cs.R * 0.4,
+            cs.baseZ + (this.rnd() - 0.5) * cs.R * 0.9,
+          );
+          this.game.fx.smoke(_v5, _v6.set(8, 18, 4), 2, {
+            color: 0x161210,
+            life: 2.9,
+            startSize: 8.5,
+            endSize: 32,
+            opacity: 0.85,
+            spread: 8,
+          });
+        }
+      }
+    }
+  }
+
   // ==========================================================================
   // Player Flight Boundary, Wave-Skim Water FX, Snow Kick & Hull Collision
   // ==========================================================================
@@ -15262,7 +16635,7 @@ export class StarshipAssaultMode {
           ? 2150
           : this.mapId === 'coruscant'
             ? 1850
-            : this.mapId === 'cloud_city'
+            : this.mapId === 'cloud_city' || this.mapId === 'geonosis'
               ? 1350
               : 1020;
     if (radial > maxRadial) {
@@ -15366,17 +16739,19 @@ export class StarshipAssaultMode {
     this.waterSprayIntensity = lerp(this.waterSprayIntensity, targetSpray, Math.min(1, dt * 8));
     this.extAudio.waterSkim?.(this.waterSprayIntensity);
 
-    // 4. Hoth low-altitude icy snow dust kicks
-    if (this.mapId === 'hoth') {
-      const groundY = hothHeightAt(px, pz);
+    // 4. Hoth low-altitude icy snow dust kicks & Geonosis red-ochre sand kicks
+    if (this.mapId === 'hoth' || this.mapId === 'geonosis') {
+      const groundY = this.mapId === 'geonosis' ? geonosisHeightAt(px, pz) : hothHeightAt(px, pz);
       const alt = py - groundY;
-      if (alt < 18 && alt > 0) {
-        const kick = clamp(1 - alt / 18, 0, 1);
+      const maxKickAlt = this.mapId === 'geonosis' ? 26 : 18;
+      if (alt < maxKickAlt && alt > 0) {
+        const kick = clamp(1 - alt / maxKickAlt, 0, 1);
         this.snowDustAcc += dt * (10 + kick * 24);
+        const dustCol = this.mapId === 'geonosis' ? 0xd87a40 : 0xf2f8ff;
         while (this.snowDustAcc >= 1) {
           this.snowDustAcc -= 1;
           _v3.set(px + (this.rnd() - 0.5) * 6, groundY + 0.6, pz + (this.rnd() - 0.5) * 6);
-          this.game.fx.burst(_v3, 0xf2f8ff, 4, 9 + kick * 10, { life: 0.52, gravity: 7, up: 5, drag: 1.9 });
+          this.game.fx.burst(_v3, dustCol, 4, 9 + kick * 10, { life: 0.52, gravity: 7, up: 5, drag: 1.9 });
         }
       }
     }
@@ -15493,7 +16868,7 @@ export class StarshipAssaultMode {
       this.era === 'clone_wars'
         ? pick(cwRepublicSpecs, [0, 1, 8, 2, 3, 9, 4, 7, 16, 5, 10, 11, 6, 14, 12, 13, 15, 17])
         : pick(gcwAllianceSpecs, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 19, 11, 14, 13, 15, 12, 17, 16, 18]);
-    const empireSpecs =
+    let empireSpecs =
       this.era === 'clone_wars'
         ? pick(cwSeparatistSpecs, [0, 2, 4, 1, 3, 5, 7, 8, 13, 6, 9, 10, 11, 12, 14, 15, 16, 17])
         : pick(gcwEmpireSpecs, [0, 1, 2, 3, 4, 5, 7, 14, 8, 6, 9, 10, 11, 12, 15, 13, 16, 17]);
@@ -15559,6 +16934,54 @@ export class StarshipAssaultMode {
     } else if (this.era === 'clone_wars' && this.mapId === 'cloud_city') {
       const guards = wing('cloud_car', 'fighter', 'Bespin Security One', 'Bespin Security Two', 'Bespin Security Three');
       allianceSpecs.splice(3, 3, ...guards);
+    } else if (this.era === 'clone_wars' && this.mapId === 'coruscant' && !this.game.isMobileGraphics) {
+      // Episode III Battle of Coruscant mega-battle: ~20 ARC-170s + ~20 V-19 Torrents vs ~30 Vulture Droids
+      const callsigns = ['Squad Seven', 'Odd Ball', 'Blue', 'Gold', 'Red', 'Shadow', 'Warden', 'Hawk', 'Spectre', 'Lancer'];
+      const ord = ['Lead', 'Two', 'Three', 'Four'];
+      const named = (kind: string, sq: number, n: number) => `${callsigns[sq % callsigns.length]} ${ord[n] ?? n + 1} ${kind}`;
+      allianceSpecs = [];
+      // Squadron runs of 3,3,4,4,4,4... alternate ARC-170 and V-19 squadrons
+      const sizes = [3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 2];
+      let arcLeft = 20;
+      let v19Left = 20;
+      for (let sq = 0; sq < sizes.length && arcLeft + v19Left > 0; sq++) {
+        const useArc = (sq % 2 === 0 && arcLeft > 0) || v19Left === 0;
+        const cnt = Math.min(sizes[sq], useArc ? arcLeft : v19Left);
+        for (let n = 0; n < cnt; n++) {
+          allianceSpecs.push(
+            ...wing(useArc ? 'arc170' : 'v19', useArc && n === 0 && sq % 4 === 2 ? 'bomber' : 'fighter', named(useArc ? 'ARC-170' : 'V-19', sq, n)),
+          );
+        }
+        if (useArc) arcLeft -= cnt;
+        else v19Left -= cnt;
+      }
+      empireSpecs = Array.from({ length: 30 }, (_, i): FighterSpec => ({
+        variant: asShipVariant('vulture'),
+        name: `Vulture Droid ${String(i + 1).padStart(2, '0')}`,
+        role: 'fighter',
+        hp: 36,
+        spd: 134 + (i % 5) * 2,
+        turn: 3.3 + (i % 3) * 0.05,
+      }));
+    } else if (this.mapId === 'geonosis' && this.era === 'clone_wars') {
+      // Battle of Geonosis (Episode II): LAAT/i gunships, Jedi Delta-7s and V-19 Torrents. No Eta-2 Interceptors.
+      FLIGHT.delta7 = { hp: 74, spd: 122, turn: 3.9 };
+      allianceSpecs = [
+        ...wing('laat', 'bomber', 'Gunship Lead LAAT/i', 'Gunship Two LAAT/i', 'Gunship Three LAAT/i'),
+        ...wing('v19', 'fighter', 'Blue Leader V-19', 'Blue Two V-19', 'Blue Three V-19'),
+        ...wing('delta7', 'fighter', 'Jedi Escort Delta-7', 'Jedi Vanguard Delta-7', 'Jedi Shield Delta-7', 'Jedi Sentinel Delta-7'),
+        ...wing('laat', 'bomber', 'Ironfist LAAT/i', 'Lancer LAAT/i', 'Hammer LAAT/i', 'Anvil LAAT/i'),
+        ...wing('v19', 'fighter', 'Gold Leader V-19', 'Gold Two V-19', 'Gold Three V-19', 'Gold Four V-19'),
+      ];
+      if (this.era === 'clone_wars') {
+        empireSpecs = [
+          ...[0, 1, 2].map((i): FighterSpec => ({ variant: asShipVariant('vulture'), name: `Geonosis Vulture ${i + 1}`, role: 'fighter', hp: 36, spd: 136, turn: 3.35 })),
+          ...[0, 1, 2].map((i): FighterSpec => ({ variant: asShipVariant('nantex'), name: `Geonosian Nantex ${i + 1}`, role: 'fighter', hp: 38, spd: 148, turn: 3.65 })),
+          ...[0, 1, 2, 3].map((i): FighterSpec => ({ variant: asShipVariant('hyena'), name: `Hyena Bomber ${i + 1}`, role: 'bomber', hp: 62, spd: 112, turn: 2.65 })),
+          ...[3, 4, 5, 6].map((i): FighterSpec => ({ variant: asShipVariant('vulture'), name: `Geonosis Vulture ${i + 1}`, role: 'fighter', hp: 36, spd: 138, turn: 3.4 })),
+          ...[3, 4, 5, 6].map((i): FighterSpec => ({ variant: asShipVariant('nantex'), name: `Petranaki Nantex ${i}`, role: 'fighter', hp: 40, spd: 150, turn: 3.7 })),
+        ];
+      }
     }
 
     this.squads = [];
@@ -15759,6 +17182,9 @@ export class StarshipAssaultMode {
 
     f.group.position.copy(f.pos);
     f.group.quaternion.copy(f.quat);
+
+    // Republic reinforcements frequently scramble straight out of a live Venator's open dorsal hangar
+    if (this.elapsed > 3 && f.escortSlot < 0 && this.rnd() < 0.55) this.tryLaunchFromVenatorBay(f);
   }
 
   /** Slave I paint for the current era: Jango's blue/silver in the Clone Wars, Boba's green/red/yellow in the Civil War. */
@@ -15780,7 +17206,7 @@ export class StarshipAssaultMode {
       case 'eta2_anakin':
       case 'eta2_obiwan':
       case 'eta2_ahsoka':
-        return cw && this.mapId !== 'kamino';
+        return cw && this.mapId !== 'kamino' && this.mapId !== 'geonosis';
       default:
         return true;
     }
@@ -16037,6 +17463,7 @@ export class StarshipAssaultMode {
       return this.scarifShieldActive ? SCARIF_SHIELD_Y + 36 : Math.max(24, scarifHeightAt(x, z) + 28);
     }
     if (this.mapId === 'death_star') return deathStarFloorAt(x, z) + 26;
+    if (this.mapId === 'geonosis') return geonosisHeightAt(x, z) + 32;
     return hothHeightAt(x, z) + 34;
   }
 
@@ -16072,6 +17499,8 @@ export class StarshipAssaultMode {
       floorAt = (x, z) => deathStarFloorAt(x, z);
     } else if (this.mapId === 'hoth') {
       floorAt = (x, z) => hothHeightAt(x, z);
+    } else if (this.mapId === 'geonosis') {
+      floorAt = (x, z) => geonosisHeightAt(x, z);
     }
 
     this.game.crashes.spawn({

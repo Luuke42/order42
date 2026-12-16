@@ -30,7 +30,7 @@ import { PodraceCircuitId, PodraceStatus, TatooinePodraceMode } from './modes/ta
 import { AirspeederId, CoruscantModeKind, CoruscantSpeederMode } from './modes/coruscantSpeeder';
 import { HUD } from './ui/hud';
 import { ResearchLog } from './research/events';
-import { applyFotgTextureAnisotropy, buildFotgFighterMesh, FiresprayLivery, syncSceneMaterialTier } from './entities/fotgModels';
+import { applyFotgTextureAnisotropy, buildFotgFighterMesh, FiresprayLivery, loadFotgAnimatedModel, syncSceneMaterialTier } from './entities/fotgModels';
 import { buildRogueLiteFighterMesh } from './entities/shipMeshes';
 import { applyTerrainTextureAnisotropy } from './world/terrainTextures';
 
@@ -721,6 +721,9 @@ export class Game {
     if (this.coruscantCity?.active) {
       preloadTasks.push(this.coruscantCity.ensureAssetsReady());
     }
+    if (this.assault?.active && this.assault.mapId === 'geonosis') {
+      preloadTasks.push(loadFotgAnimatedModel('atte', this.isMobileGraphics));
+    }
     if (
       this.order66?.active ||
       (!this.assault?.active &&
@@ -780,17 +783,35 @@ export class Game {
       }
     }
 
+    // Force every active mission world group (maps, capital ships, terrain, skies) visible while compiling,
+    // so the hyperspace tunnel mask on the first live frames can never defer shader compilation until
+    // the exit flash (which caused a brief freeze right after spawning).
+    const worldGroupCandidates: [THREE.Object3D | null | undefined, boolean][] = [
+      [this.assault?.group, !!this.assault?.active],
+      [this.sullust?.worldGroup, !!this.sullust?.active],
+      [this.jediStarfighter?.worldGroup, !!this.jediStarfighter?.active],
+      [this.nonnah?.group, !!this.nonnah?.active],
+      [this.space?.group, !!this.space?.inSpace],
+    ];
+    const savedWorldVis: { grp: THREE.Object3D; vis: boolean }[] = [];
+    for (const [grp, ownerActive] of worldGroupCandidates) {
+      if (!grp || (!ownerActive && !grp.visible)) continue;
+      savedWorldVis.push({ grp, vis: grp.visible });
+      grp.visible = true;
+      warmTex(grp);
+    }
+
     this.scene.updateMatrixWorld(true);
     this.renderer.compile(this.scene, this.camera);
-    if (savedCockpitStates.length > 0) {
-      // Flush cockpit vertex buffers, shaders & PBR maps directly into GPU memory behind the loading screen
-      this.cinematic.render();
-      for (const st of savedCockpitStates) {
-        st.root.visible = st.vis;
-        st.root.position.copy(st.pos);
-        st.root.quaternion.copy(st.quat);
-      }
+    // One unmasked warm-up frame behind the opaque loader: uploads geometry buffers & textures for the
+    // whole map + capital fleet (and cockpit interiors) before hyperspace masking can hide them.
+    this.cinematic.render();
+    for (const st of savedCockpitStates) {
+      st.root.visible = st.vis;
+      st.root.position.copy(st.pos);
+      st.root.quaternion.copy(st.quat);
     }
+    for (const sv of savedWorldVis) sv.grp.visible = sv.vis;
 
     onStep?.(95, 'Verifying live simulation & frame render...');
     await yieldFrame();
@@ -798,7 +819,16 @@ export class Game {
     for (let i = 0; i < 2; i++) {
       this.update(warmDt);
       this.visuals(warmDt);
+      // Keep warm-up frames unmasked even if the hyperspace tunnel already started during update()
+      const rehidden: THREE.Object3D[] = [];
+      for (const sv of savedWorldVis) {
+        if (sv.vis && !sv.grp.visible) {
+          sv.grp.visible = true;
+          rehidden.push(sv.grp);
+        }
+      }
       this.cinematic.render();
+      for (const grp of rehidden) grp.visible = false;
     }
     const fp = this.focusPos();
     if (!Number.isFinite(fp.x) || !Number.isFinite(fp.y) || !Number.isFinite(fp.z)) {

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { ShipVariant } from '../vehicles/ship';
 import type { BuiltShipMesh, FoilPivot } from './shipMeshes';
 import { buildStaticHangarCloneGuard } from './cloneTrooper';
@@ -59,7 +60,8 @@ export type FotgModelKey =
   | 'debris01'
   | 'debris02'
   | 'debris03'
-  | 'debris04';
+  | 'debris04'
+  | 'vulture_walker';
 
 const MODEL_FILES: Record<FotgModelKey, string> = {
   starfighter: 'x-wing.glb',
@@ -117,6 +119,8 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   debris02: 'debris02.glb',
   debris03: 'debris03.glb',
   debris04: 'debris04.glb',
+  // "Vulture Droid" by A308 Digital (CC BY 4.0): articulated walking-mode droid used for the landed / parked stance
+  vulture_walker: 'vulture_walker.glb',
 };
 
 const cache: Partial<Record<FotgModelKey, THREE.Group>> = {};
@@ -2073,6 +2077,7 @@ export async function loadFotgAssets(
                   key === 'eta2_ahsoka' ||
                   key === 'vwing' ||
                   key === 'vulture' ||
+                  key === 'vulture_walker' ||
                   key === 'tridroid';
                 const isAnodizedCraft =
                   key === 'tie_fighter' ||
@@ -2362,6 +2367,612 @@ export async function loadFotgHangarAsset(key: FotgHangarAssetKey): Promise<THRE
   }
   const src = await pending;
   return src ? src.clone(true) : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lazily loaded skinned / animated FotG models (AT-TE walkers). Kept out of the eager startup
+// queue because the rigged GLB is large; cloned per instance with SkeletonUtils so every walker
+// owns an independent skeleton for its own AnimationMixer.
+// ---------------------------------------------------------------------------------------------
+const ANIMATED_MODEL_FILES = {
+  // "AT-TE Walker (Animated)" by R3negadeAidan (CC BY 4.0) - clip 'Action' is the walk cycle
+  atte: 'atte.glb',
+} as const;
+export type FotgAnimatedModelKey = keyof typeof ANIMATED_MODEL_FILES;
+
+export interface FotgAnimatedModel {
+  root: THREE.Object3D;
+  clips: THREE.AnimationClip[];
+}
+
+const animatedCache: Partial<Record<FotgAnimatedModelKey, FotgAnimatedModel>> = {};
+const animatedPending: Partial<Record<FotgAnimatedModelKey, Promise<FotgAnimatedModel | null>>> = {};
+
+/** Load (once) and cache an animated FotG GLB including its animation clips. */
+export function loadFotgAnimatedModel(key: FotgAnimatedModelKey, isMobileDevice = false): Promise<FotgAnimatedModel | null> {
+  const existing = animatedCache[key];
+  if (existing) return Promise.resolve(existing);
+  let pending = animatedPending[key];
+  if (!pending) {
+    const loader = new GLTFLoader();
+    pending = loader
+      .loadAsync(`${fotgBaseUrl}${ANIMATED_MODEL_FILES[key]}`)
+      .then((gltf) => {
+        const root = gltf.scene;
+        root.traverse((obj) => {
+          const m = obj as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.castShadow = true;
+          m.receiveShadow = true;
+          // Skinned meshes animate far outside their bind-pose bounds; never let them pop out of view
+          m.frustumCulled = false;
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of mats) {
+            const sm = mat as THREE.MeshStandardMaterial;
+            if (!sm || !sm.isMeshStandardMaterial) continue;
+            if (isMobileDevice) {
+              downscaleMobileTexture(sm.map, 512);
+              downscaleMobileTexture(sm.normalMap, 256);
+              downscaleMobileTexture(sm.roughnessMap, 256);
+              downscaleMobileTexture(sm.metalnessMap, 256);
+              downscaleMobileTexture(sm.emissiveMap, 256);
+            }
+            sm.envMapIntensity = 1.12;
+            if (sm.emissiveMap) {
+              sm.emissive.setHex(0xffffff);
+              sm.emissiveIntensity = 1.6;
+            }
+            sm.needsUpdate = true;
+          }
+        });
+        const tpl: FotgAnimatedModel = { root, clips: gltf.animations ?? [] };
+        animatedCache[key] = tpl;
+        return tpl;
+      })
+      .catch((e) => {
+        console.warn(`FotG animated model load failed (${key}):`, e);
+        return null;
+      });
+    animatedPending[key] = pending;
+  }
+  return pending;
+}
+
+/** Synchronously clone a loaded animated model with an independent skeleton (null if not loaded yet). */
+export function cloneFotgAnimatedModel(key: FotgAnimatedModelKey): FotgAnimatedModel | null {
+  const tpl = animatedCache[key];
+  if (!tpl) return null;
+  return { root: skeletonClone(tpl.root), clips: tpl.clips };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Capital ship engine nozzles (measured from the GLB vertex data, model space, bow = +Z).
+// x/y = nozzle centre, z = aft edge of the bell exit rim, r = inner bell radius at the exit.
+// Every capital engine glow (disc, hot core, plume and flare) is placed from this table so glows
+// sit dead-on the bells. Values re-measured with a rasterised rear z-buffer of each GLB (raw model
+// frame, no normalisation: every placement scales the cloned model, so the table scales with it).
+// The glow disc sits `inset` metres forward of z (default 0.18 r, i.e. just inside the bell mouth
+// and always aft of the visible recessed nozzle face); negative inset = just aft of a flush face.
+// ---------------------------------------------------------------------------------------------
+export interface CapitalEngineNozzle {
+  x: number;
+  y: number;
+  z: number;
+  r: number;
+  inset?: number;
+}
+
+const nz = (x: number, y: number, z: number, r: number, inset?: number): CapitalEngineNozzle => ({ x, y, z, r, inset });
+const mirrorNz = (x: number, y: number, z: number, r: number, inset?: number): CapitalEngineNozzle[] => [
+  nz(-x, y, z, r, inset),
+  nz(x, y, z, r, inset),
+];
+
+export const FOTG_CAPITAL_ENGINES: Partial<Record<FotgModelKey, readonly CapitalEngineNozzle[]>> = {
+  // ISD (360 m raw): 3 main bells (rim aft edge -169.1, inner r 9.9, deep conical throat) +
+  // 4 auxiliary bells stacked 6.8 m above / below the main row (rim -166.3, inner r ~5.0)
+  isd: [
+    nz(0, -22.66, -168.8, 9.5),
+    ...mirrorNz(47.89, -22.66, -168.8, 9.5),
+    ...mirrorNz(24.63, -15.6, -166.2, 4.8),
+    ...mirrorNz(24.63, -29.72, -166.2, 4.8),
+  ],
+  // Venator (350 m raw): twin main bells (rim -173.0, r 7.0, throat face ~16 m deep) + small
+  // centreline booster on the aft keel face (-174.6)
+  venator: [...mirrorNz(18.29, -27.46, -172.9, 6.5), nz(0, -21.2, -174.6, 1.9)],
+  // Dreadnaught / CIS heavy cruiser (245 m raw): 5 straight tubes, flange/mouth at -118.7, the
+  // nozzle face is recessed 13.5 m deep at -105.2, so the glow fills the tube mouth instead
+  dreadnaught: [
+    ...mirrorNz(18.73, 3.35, -118.6, 5.0),
+    nz(0, -15.77, -118.6, 3.15),
+    ...mirrorNz(10.81, -11.97, -118.6, 3.15),
+  ],
+  // MC80 Home One (300 m raw, model centreline at x = +1.1): 4 stern pods on the domed stern.
+  // Upper pods: rim -139.9, face -136.25 (r 1.9); lower pods: rim -145.1, face -143.25 (r 1.6)
+  homeone: [
+    nz(11.08, -5.53, -145.0, 2.2),
+    nz(-8.87, -5.53, -145.0, 2.2),
+    nz(9.56, 4.95, -139.6, 2.4),
+    nz(-7.35, 4.95, -139.6, 2.4),
+  ],
+  // MC40a (260 m raw): centre bell (rim -118.8), twin main bells (rim -117.2, conical throat to
+  // the face at -105.7) + 2 outboard pod nozzles under the aft overhang (rim -107.7)
+  mc40: [
+    nz(0.26, 1.2, -118.7, 3.4),
+    ...mirrorNz(8.5, -3.75, -117.1, 4.2),
+    ...mirrorNz(20.14, -2.8, -107.5, 2.9),
+  ],
+  // Interdictor (310 m raw): big centre bell (rim -155.0, r 10.1, face -148.2) + 4 outboard bells
+  // (rims -150.8 / -150.3, r 5.6, visible faces at -146.3 / -145.8)
+  interdictor: [
+    nz(0, -11.81, -154.9, 9.6),
+    ...mirrorNz(24.92, -11.78, -150.7, 5.3),
+    ...mirrorNz(46.6, -11.78, -150.2, 5.3),
+  ],
+  // Arquitens (135 m raw): 3 bells, rim aft edge -67.5 (r 4.6), shallow face at -64.6 (r 3.7)
+  arquitens: [nz(0, -2.91, -67.3, 4.3), ...mirrorNz(19.82, -2.91, -67.3, 4.3)],
+  // Nebulon-B (175 m raw): 4 upper engine-block bells (rim -86.1, face -82.7) + 2 lower bells
+  // (rim -84.1, face -80.7) + centre nozzle (rim -81.0, face -77.9)
+  nebulonb: [
+    ...mirrorNz(6.73, -0.67, -84.0, 2.6),
+    nz(0, -4.79, -81.0, 2.4),
+    ...mirrorNz(8.0, 9.62, -86.0, 2.6),
+    ...mirrorNz(14.9, 9.62, -86.0, 2.6),
+  ],
+  // CR90 (78 m raw): canonical 11-thruster bank. Flat slightly domed thruster faces flush at the
+  // stern (-39.0, face r ~1.9), so the glow disc sits 0.1 m aft of the face
+  cr90: [
+    nz(0, -0.6, -39, 1.9, -0.1),
+    ...mirrorNz(6.13, -0.6, -39, 1.9, -0.1),
+    ...mirrorNz(3.04, 4.46, -39, 1.9, -0.1),
+    ...mirrorNz(9.24, 4.46, -39, 1.9, -0.1),
+    ...mirrorNz(3.04, -5.67, -39, 1.9, -0.1),
+    ...mirrorNz(9.24, -5.67, -39, 1.9, -0.1),
+  ],
+  gr75: [nz(0, -4.4, -37.9, 1.2), ...mirrorNz(3.78, -3.67, -36.9, 1.15)],
+};
+
+export interface CapitalEngineGlowOptions {
+  color: number;
+  /** Plume length in nozzle radii (0 disables the plume). */
+  plumeLen?: number;
+  /** Additive flare sprites per nozzle (skipped automatically in lite mode for clusters > 4). */
+  flares?: boolean;
+  /** Mobile / distant lite mode: single merged disc mesh, no plumes, at most 3 flares. */
+  lite?: boolean;
+  flareScale?: number;
+}
+
+const _capGlowMatCache = new Map<string, THREE.Material>();
+function capGlowMat(kind: 'disc' | 'core' | 'plume', color: number): THREE.Material {
+  const key = `${kind}:${color}`;
+  let m = _capGlowMatCache.get(key);
+  if (m) return m;
+  if (kind === 'disc') {
+    m = new THREE.MeshBasicMaterial({
+      map: getTurbineCoreTex(),
+      color: new THREE.Color(color).multiplyScalar(1.6),
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+  } else if (kind === 'core') {
+    m = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.72).multiplyScalar(1.8),
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+  } else {
+    m = new THREE.MeshBasicMaterial({
+      color,
+      alphaMap: getPlumeFadeTex(),
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+  }
+  _skipTierMaterials.add(m);
+  _capGlowMatCache.set(key, m);
+  return m;
+}
+
+const _capFlareMatCache = new Map<number, THREE.SpriteMaterial>();
+function capFlareMat(color: number): THREE.SpriteMaterial {
+  let m = _capFlareMatCache.get(color);
+  if (!m) {
+    m = new THREE.SpriteMaterial({
+      map: getEngineFlareTex(),
+      color,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    _capFlareMatCache.set(color, m);
+  }
+  return m;
+}
+
+/**
+ * Attach physically aligned engine glows to a capital ship. `target` must share the model's local
+ * frame (either the cloned FotG model itself or a parent group holding the model at identity).
+ * Discs, hot cores and plumes of all nozzles are merged into 3 draw calls per ship.
+ */
+export function attachCapitalEngineGlows(target: THREE.Object3D, key: FotgModelKey, opts: CapitalEngineGlowOptions): THREE.Group | null {
+  const nozzles = FOTG_CAPITAL_ENGINES[key];
+  if (!nozzles || nozzles.length === 0) return null;
+  const grp = new THREE.Group();
+  grp.name = `capital-engines-${key}`;
+  const discGeos: THREE.BufferGeometry[] = [];
+  const coreGeos: THREE.BufferGeometry[] = [];
+  const plumeGeos: THREE.BufferGeometry[] = [];
+  const plumeLen = opts.lite ? 0 : opts.plumeLen ?? 3.4;
+  for (const n of nozzles) {
+    // Disc recessed just inside the bell exit so the rim frames it; faces aft (-Z)
+    const inset = n.inset ?? n.r * 0.18;
+    discGeos.push(new THREE.CircleGeometry(n.r * 0.97, 24).rotateY(Math.PI).translate(n.x, n.y, n.z + inset));
+    coreGeos.push(new THREE.CircleGeometry(n.r * 0.42, 16).rotateY(Math.PI).translate(n.x, n.y, n.z + inset - 0.05));
+    if (plumeLen > 0) {
+      const len = n.r * plumeLen;
+      plumeGeos.push(
+        new THREE.ConeGeometry(n.r * 0.9, len, 14, 1, true)
+          .rotateX(-Math.PI / 2)
+          .translate(n.x, n.y, n.z + inset - len * 0.5),
+      );
+    }
+  }
+  const addMerged = (geos: THREE.BufferGeometry[], mat: THREE.Material, order: number) => {
+    if (geos.length === 0) return;
+    const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+    if (geos.length > 1) for (const g of geos) g.dispose();
+    if (!merged) return;
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.renderOrder = order;
+    _skipTierObjects.add(mesh);
+    grp.add(mesh);
+  };
+  addMerged(discGeos, capGlowMat('disc', opts.color), 2);
+  addMerged(coreGeos, capGlowMat('core', opts.color), 3);
+  addMerged(plumeGeos, capGlowMat('plume', opts.color), 4);
+
+  if (opts.flares !== false) {
+    const fm = capFlareMat(opts.color);
+    const fs = opts.flareScale ?? 3.6;
+    let list: readonly CapitalEngineNozzle[] = nozzles;
+    if (opts.lite && nozzles.length > 3) {
+      // Lite: keep the 3 largest bells only
+      list = [...nozzles].sort((a, b) => b.r - a.r).slice(0, 3);
+    }
+    for (const n of list) {
+      const sp = new THREE.Sprite(fm);
+      sp.position.set(n.x, n.y, n.z - n.r * 0.35);
+      sp.scale.set(n.r * fs, n.r * fs, 1);
+      sp.renderOrder = 5;
+      grp.add(sp);
+    }
+  }
+  target.add(grp);
+  return grp;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Venator open dorsal hangar bay: cyan mag-con forcefield + amber runway lights recessed along
+// the red centreline trench. Profile measured from venator.glb (top of the spine at x = 0).
+// ---------------------------------------------------------------------------------------------
+const VENATOR_SPINE_PROFILE: readonly [number, number][] = [
+  [118, -10.4],
+  [96, -9.5],
+  [76, -8.6],
+  [52, -6.6],
+  [28, -5.7],
+  [10, -6.9],
+];
+
+export interface VenatorDorsalHangar {
+  group: THREE.Group;
+  /** Model-space launch points just above the forcefield, ordered bow to stern. */
+  launchPoints: THREE.Vector3[];
+  fieldMat: THREE.MeshBasicMaterial;
+}
+
+let _hangarFieldTex: THREE.CanvasTexture | null = null;
+function getHangarFieldTex(): THREE.CanvasTexture {
+  if (_hangarFieldTex) return _hangarFieldTex;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  const lg = ctx.createLinearGradient(0, 0, 64, 0);
+  lg.addColorStop(0, 'rgba(255,255,255,0.95)');
+  lg.addColorStop(0.12, 'rgba(255,255,255,0.35)');
+  lg.addColorStop(0.5, 'rgba(255,255,255,0.18)');
+  lg.addColorStop(0.88, 'rgba(255,255,255,0.35)');
+  lg.addColorStop(1, 'rgba(255,255,255,0.95)');
+  ctx.fillStyle = lg;
+  ctx.fillRect(0, 0, 64, 256);
+  ctx.fillStyle = 'rgba(255,255,255,0.28)';
+  for (let y = 0; y < 256; y += 16) ctx.fillRect(0, y, 64, 2);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapT = THREE.RepeatWrapping;
+  _hangarFieldTex = t;
+  return t;
+}
+
+/** Build the illuminated open dorsal hangar on a Venator (model local space; add to the model or a parent at identity). */
+export function buildVenatorDorsalHangar(lite = false): VenatorDorsalHangar {
+  const group = new THREE.Group();
+  group.name = 'venator-dorsal-hangar';
+  const halfW = 4.6;
+  const prof = VENATOR_SPINE_PROFILE;
+
+  // Recessed dark bay floor + glowing forcefield ribbon following the sloped spine
+  const fieldPos: number[] = [];
+  const fieldUv: number[] = [];
+  const floorPos: number[] = [];
+  const idx: number[] = [];
+  for (let i = 0; i < prof.length; i++) {
+    const [z, y] = prof[i];
+    const v = (prof[0][0] - z) / 18;
+    fieldPos.push(-halfW, y + 0.45, z, halfW, y + 0.45, z);
+    fieldUv.push(0, v, 1, v);
+    floorPos.push(-halfW, y + 0.18, z, halfW, y + 0.18, z);
+    if (i > 0) {
+      const a = (i - 1) * 2;
+      idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    }
+  }
+  const floorGeo = new THREE.BufferGeometry();
+  floorGeo.setAttribute('position', new THREE.Float32BufferAttribute(floorPos, 3));
+  floorGeo.setIndex(idx);
+  const floorMat = new THREE.MeshBasicMaterial({ color: 0x0a1016, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  _skipTierMaterials.add(floorMat);
+  const floor = new THREE.Mesh(floorGeo, floorMat);
+  floor.castShadow = false;
+  floor.receiveShadow = false;
+  _skipTierObjects.add(floor);
+
+  const fieldGeo = new THREE.BufferGeometry();
+  fieldGeo.setAttribute('position', new THREE.Float32BufferAttribute(fieldPos, 3));
+  fieldGeo.setAttribute('uv', new THREE.Float32BufferAttribute(fieldUv, 2));
+  fieldGeo.setIndex(idx.slice());
+  const fieldMat = new THREE.MeshBasicMaterial({
+    map: getHangarFieldTex(),
+    color: 0x5ee8ff,
+    transparent: true,
+    opacity: 0.62,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  _skipTierMaterials.add(fieldMat);
+  const field = new THREE.Mesh(fieldGeo, fieldMat);
+  field.castShadow = false;
+  field.receiveShadow = false;
+  field.renderOrder = 3;
+  _skipTierObjects.add(field);
+  group.add(floor, field);
+
+  // Warm amber runway strip lights recessed along both bay edges (one instanced draw call)
+  const lightsPerSide = lite ? 9 : 18;
+  const lampGeo = new THREE.BoxGeometry(0.9, 0.35, 1.6);
+  const lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffb347).multiplyScalar(1.7) });
+  _skipTierMaterials.add(lampMat);
+  const lamps = new THREE.InstancedMesh(lampGeo, lampMat, lightsPerSide * 2 + lightsPerSide);
+  const m4 = new THREE.Matrix4();
+  const spineY = (z: number): number => {
+    for (let i = 1; i < prof.length; i++) {
+      const [z0, y0] = prof[i - 1];
+      const [z1, y1] = prof[i];
+      if (z <= z0 && z >= z1) return y0 + ((z - z0) / (z1 - z0)) * (y1 - y0);
+    }
+    return prof[prof.length - 1][1];
+  };
+  let li = 0;
+  const zA = prof[0][0] - 3;
+  const zB = prof[prof.length - 1][0] + 3;
+  for (let i = 0; i < lightsPerSide; i++) {
+    const z = zA + ((zB - zA) * i) / (lightsPerSide - 1);
+    const y = spineY(z) + 0.55;
+    for (const sx of [-1, 1]) {
+      m4.makeTranslation(sx * (halfW + 0.55), y, z);
+      lamps.setMatrixAt(li++, m4);
+    }
+    // Centreline runway guide lamps
+    m4.makeTranslation(0, y - 0.05, z);
+    m4.scale(new THREE.Vector3(0.6, 0.6, 0.8));
+    lamps.setMatrixAt(li++, m4);
+  }
+  lamps.count = li;
+  lamps.castShadow = false;
+  lamps.receiveShadow = false;
+  _skipTierObjects.add(lamps);
+  group.add(lamps);
+
+  // Soft cyan glow sprites over the bay mouth so it reads from long range
+  if (!lite) {
+    const glowMat = capFlareMat(0x56e4ff);
+    for (const z of [100, 62, 24]) {
+      const sp = new THREE.Sprite(glowMat);
+      sp.position.set(0, spineY(z) + 2.2, z);
+      sp.scale.set(24, 9, 1);
+      group.add(sp);
+    }
+  }
+
+  const launchPoints = [96, 70, 44, 20].map((z) => new THREE.Vector3(0, spineY(z) + 7, z));
+  return { group, launchPoints, fieldMat };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Vulture Droid landed stance: the articulated vulture_walker.glb (A308 Digital, CC BY 4.0) swaps
+// in for the flight model on the ground and pivots its four wing pods down into walking legs.
+// ---------------------------------------------------------------------------------------------
+export interface VultureStanceRig {
+  /** 0 = flight wings (flight model shown), 1 = fully standing on its four wing-legs. */
+  setStance(k: number): void;
+  readonly root: THREE.Group;
+}
+
+/**
+ * Attach the walking-mode Vulture to a built Vulture fighter root. `flightCraft` is the flight
+ * model group that gets hidden while the droid stands; `gearHeight` is the ship's landed ride height.
+ */
+export function attachVultureWalkerStance(builtRoot: THREE.Object3D, flightCraft: THREE.Object3D, gearHeight: number): VultureStanceRig | null {
+  const src = cache.vulture_walker;
+  if (!src) return null;
+  const walker = src.clone(true);
+  const canon = CANON_SHIP_GLB_SCALE.vulture ?? 1;
+
+  // Authored walker space (the Sketchfab / Collada root matrices cancel out, so it equals the GLB scene space):
+  //   +X = UP (wing-pod blade tips at -X are the four feet, the blaster cannons crown the legs at +X),
+  //   +Y = FRONT (head side, the head hangs down between the legs), Z = lateral (pods at +-3.2).
+  // The flight model (vulture.glb) is the same droid pitched 90 deg: blades run fore-aft, cannons forward (+Z).
+  walker.position.set(0, 0, 0);
+  walker.updateMatrixWorld(true);
+  const native = new THREE.Box3().setFromObject(walker);
+  if (native.isEmpty()) return null;
+  const coreNode = walker.getObjectByName('c_grp');
+  const core = coreNode ? new THREE.Box3().setFromObject(coreNode) : native;
+  const spanX = native.max.x - native.min.x;
+  // Blade length (12.18 GLB units) == flight hull length (7.20 m GLB); the wing spacing agrees as well (~0.59)
+  const s = (spanX > 1 ? 7.2 / spanX : 0.59) * canon;
+  // Body hinge = centre of the core (strut + head) group; everything pitches / splays around it
+  const pivotX = core.isEmpty() ? (native.min.x + native.max.x) * 0.5 : (core.min.x + core.max.x) * 0.5;
+
+  // Classify the four wing pods (front = head side +Y, rear = -Y) while the walker is still standalone
+  const tmp = new THREE.Box3();
+  const pods: { node: THREE.Object3D; front: number }[] = [];
+  walker.traverse((o) => {
+    if (/^combatpod/i.test(o.name)) pods.push({ node: o, front: 0 });
+  });
+  for (const p of pods) {
+    tmp.setFromObject(p.node);
+    p.front = tmp.isEmpty() ? 0 : tmp.min.y + tmp.max.y >= 0 ? 1 : -1;
+  }
+
+  // builtRoot > holder (stance pitch + ride offset) > orient (walker basis + scale) > walker (hinge at origin)
+  walker.position.set(-pivotX, 0, 0);
+  const orient = new THREE.Group();
+  orient.quaternion.setFromRotationMatrix(
+    new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0)),
+  ); // walker +X -> ship +Y (up), +Y -> ship +Z (head faces forward), +Z -> ship +X
+  orient.scale.setScalar(s);
+  orient.add(walker);
+  const holder = new THREE.Group();
+  holder.name = 'VultureWalkerStance';
+  holder.add(orient);
+  holder.visible = false;
+  builtRoot.add(holder);
+  holder.updateMatrixWorld(true);
+
+  // Re-parent each wing pod onto its own leg pivot at the body hinge so the legs can splay / close up
+  const legs: { pivot: THREE.Group; front: number }[] = [];
+  for (const p of pods) {
+    if (p.front === 0) continue;
+    const pivot = new THREE.Group();
+    pivot.position.set(pivotX, 0, 0);
+    walker.add(pivot);
+    pivot.updateMatrixWorld(true);
+    pivot.attach(p.node);
+    legs.push({ pivot, front: p.front });
+  }
+  if (legs.length === 0) {
+    holder.removeFromParent();
+    return null;
+  }
+
+  const SPLAY = 0.14; // rad: front legs kick their feet forward, rear legs back (iconic X stance)
+  const GAP_CLOSE = 0.42; // walker units: front / rear pod halves slide together into the flight wing
+  const PI_2 = Math.PI * 0.5;
+  const pose = (e: number) => {
+    for (const l of legs) {
+      l.pivot.rotation.z = -l.front * SPLAY * e;
+      l.pivot.position.y = -l.front * GAP_CLOSE * (1 - e);
+    }
+  };
+
+  // One-time exact vertex sweep: bounds of the posed walker in holder-parent space for a given blend
+  const v = new THREE.Vector3();
+  const inv = new THREE.Matrix4();
+  const mm = new THREE.Matrix4();
+  const measure = (e: number, out: THREE.Box3) => {
+    pose(e);
+    holder.position.set(0, 0, 0);
+    holder.rotation.set((1 - e) * PI_2, 0, 0);
+    holder.updateMatrixWorld(true);
+    inv.copy(builtRoot.matrixWorld).invert();
+    out.makeEmpty();
+    holder.traverse((c) => {
+      const mesh = c as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.geometry) return;
+      const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+      if (!pos) return;
+      mm.multiplyMatrices(inv, mesh.matrixWorld);
+      for (let i = 0; i < pos.count; i++) out.expandByPoint(v.fromBufferAttribute(pos, i).applyMatrix4(mm));
+    });
+  };
+  // Lowest point along the unfold path (so the swinging legs never dip through the deck) + end poses
+  const SAMPLES = 12;
+  const lowest = new Float32Array(SAMPLES + 1);
+  const box = new THREE.Box3();
+  const flightPos = new THREE.Vector3();
+  const standPos = new THREE.Vector3();
+  for (let i = 0; i <= SAMPLES; i++) {
+    const e = i / SAMPLES;
+    measure(e, box);
+    if (box.isEmpty()) {
+      holder.removeFromParent();
+      return null;
+    }
+    lowest[i] = box.min.y;
+    // Flight trim: blades centred on the flight hull (vulture.glb is centred on its origin)
+    if (i === 0) flightPos.set(-(box.min.x + box.max.x) * 0.5, -(box.min.y + box.max.y) * 0.5, -(box.min.z + box.max.z) * 0.5);
+    // Standing: feet exactly on the ground plane at -gearHeight, footprint centred under the ship origin
+    if (i === SAMPLES) standPos.set(-(box.min.x + box.max.x) * 0.5, -gearHeight - box.min.y, -(box.min.z + box.max.z) * 0.5);
+  }
+  pose(0);
+  holder.position.copy(flightPos);
+  holder.rotation.set(PI_2, 0, 0);
+
+  let last = -1;
+  return {
+    root: holder,
+    setStance(k: number) {
+      const kk = Math.max(0, Math.min(1, k));
+      if (Math.abs(kk - last) < 1e-4) return;
+      last = kk;
+      // The flight-trim walker closely matches the flight hull, so the visibility swap happens right at the
+      // start of the unfold (no pop); the craft group also carries the engine glows / plumes / muzzle flashes,
+      // so they are hidden for as long as the droid is (partly) standing.
+      const standing = kk > 0.04;
+      holder.visible = standing;
+      flightCraft.visible = !standing;
+      if (!standing) return;
+      const e = kk * kk * (3 - 2 * kk);
+      pose(e);
+      holder.rotation.set((1 - e) * PI_2, 0, 0);
+      const f = e * SAMPLES;
+      const i0 = Math.min(SAMPLES - 1, Math.floor(f));
+      const low = lowest[i0] + (lowest[i0 + 1] - lowest[i0]) * (f - i0);
+      const y = flightPos.y + (standPos.y - flightPos.y) * e;
+      holder.position.set(
+        flightPos.x + (standPos.x - flightPos.x) * e,
+        Math.max(y, -gearHeight - low),
+        flightPos.z + (standPos.z - flightPos.z) * e,
+      );
+    },
+  };
 }
 
 /** Preload all Open-Galaxy hangar halls, deck equipment props, and maintenance droids before entering a 3D hangar. */

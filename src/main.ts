@@ -2419,6 +2419,15 @@ const openJediRespawnPicker = () => {
 const closeRespawnPicker = () => {
   assaultShipPickerOpen = false;
   assaultShipPicker.style.display = 'none';
+  // Swallow any menu navigation edges (D-pad Left/Right, C, X) so they never leak into
+  // cycleShipCamMode() / S-foil toggles on the freshly spawned starfighter.
+  if (game) {
+    game.input.endFrame();
+    const pad = game.input.pad;
+    pad.prev = pad.buttons.slice();
+    pad.prevLt = pad.lt;
+    pad.prevRt = pad.rt;
+  }
 };
 
 const confirmRespawnDeploy = () => {
