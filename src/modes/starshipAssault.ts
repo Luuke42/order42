@@ -34,6 +34,21 @@ import {
   cloneFotgModel,
   getCoruscantSkyboxTexture,
 } from '../entities/fotgModels';
+import {
+  createAatRig,
+  createAtAtRig,
+  createAtStRig,
+  createAtTeRig,
+  createHailfireRig,
+  createSpiderDroidRig,
+  type AatRigController,
+  type AtAtCollapseStyle,
+  type AtAtRigController,
+  type AtStRigController,
+  type AtTeRigController,
+  type HailfireRigController,
+  type SpiderDroidRigController,
+} from '../entities/vehicleRig';
 import { HullDebrisField } from '../fx/spaceFx';
 import { FighterStreak } from '../fx/fighterStreak';
 import { createMoon, crescentLightDir } from '../fx/celestialBodies';
@@ -2239,7 +2254,7 @@ function enhanceDeathStarHullMaterial(
  * lush multi-tone jungle canopy relief, and exposed coastal limestone on steep embankments.
  */
 function enhanceScarifTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
-  mat.customProgramCacheKey = () => 'scarif-atoll-terrain-v4-rogueone';
+  mat.customProgramCacheKey = () => 'scarif-atoll-terrain-v5-orbital-aa';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uPhotoSand = getTerrainPhotoUniform('tatooine_sand');
     injectSaWorldVaryings(shader);
@@ -2259,9 +2274,13 @@ function enhanceScarifTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.Me
           vec3 wp = vSaWorldPos;
           float h = wp.y;
           float slope = clamp(1.0 - vSaWorldNorm.y, 0.0, 1.0);
+          float viewDist = length(vViewPosition);
+          // Smooth orbital distance attenuation removes high-frequency sub-pixel shimmer from space
+          float fineFade   = 1.0 - smoothstep(140.0, 680.0, viewDist);
+          float canopyFade = 1.0 - smoothstep(320.0, 1450.0, viewDist);
           float nMacro = saFbm2(wp.xz * 0.026);
-          float nMid   = saFbm2(wp.xz * 0.14 + vec2(4.2, -1.7));
-          float nFine  = saNoise2(wp.xz * 1.65);
+          float nMid   = mix(0.5, saFbm2(wp.xz * 0.14 + vec2(4.2, -1.7)), canopyFade);
+          float nFine  = mix(0.5, saNoise2(wp.xz * 1.65), fineFade);
 
           // Anti-tiled photogrammetry coral beach sand bleached to Rogue One pale ivory-shell white
           mat2 sRot = mat2(0.80, -0.60, 0.60, 0.80);
@@ -2270,7 +2289,7 @@ function enhanceScarifTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.Me
             texture2D(uPhotoSand, (sRot * wp.xz) * 0.017 + vec2(0.31, 0.57)).rgb,
             0.38
           );
-          float sandGrain = mix(0.88, 1.08, smoothstep(0.20, 0.85, dot(sandTex, vec3(0.3333))));
+          float sandGrain = mix(1.0, mix(0.88, 1.08, smoothstep(0.20, 0.85, dot(sandTex, vec3(0.3333)))), canopyFade);
 
           vec3 colReefSand     = vec3(0.22, 0.52, 0.48) * sandGrain;
           vec3 colWetSand      = vec3(0.50, 0.48, 0.41) * sandGrain;
@@ -2284,8 +2303,8 @@ function enhanceScarifTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.Me
           c = mix(c, colDrySand * (0.96 + 0.06 * nMid), smoothstep(0.22, 1.18, h));
           float vegEdge = 1.65 + nMacro * 0.85 + (nMid - 0.5) * 0.45;
           float vegMask = smoothstep(vegEdge, vegEdge + 1.05, h);
-          float canopyCell = saFbm2(wp.xz * 0.46);
-          float palmFrond  = saNoise2(wp.xz * 1.45 + vec2(canopyCell * 1.8));
+          float canopyCell = mix(0.52, saFbm2(wp.xz * 0.46), canopyFade);
+          float palmFrond  = mix(0.50, saNoise2(wp.xz * 1.45 + vec2(canopyCell * 1.8)), fineFade);
           vec3 vegCol = mix(colCoastalScrub, mix(colJungleDeep, colJunglePalm, smoothstep(0.26, 0.76, nMid * 0.6 + palmFrond * 0.4)), smoothstep(2.2, 5.4, h));
           vegCol *= (0.72 + 0.48 * canopyCell) * (0.88 + 0.22 * nFine);
           c = mix(c, vegCol, vegMask);
@@ -2303,30 +2322,41 @@ function enhanceScarifTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.Me
         `#include <roughnessmap_fragment>
         {
           float h = vSaWorldPos.y;
+          float viewDist = length(vViewPosition);
+          float sparkFade = 1.0 - smoothstep(65.0, 280.0, viewDist);
           float wetBand = (1.0 - smoothstep(0.15, 1.35, h)) * smoothstep(-0.4, 0.05, h);
           float spark = saNoise2(vSaWorldPos.xz * 8.0);
-          roughnessFactor = mix(0.84 - smoothstep(0.85, 0.99, spark) * 0.22, 0.16, wetBand);
+          float orbitalRough = smoothstep(550.0, 1800.0, viewDist);
+          float baseRough = 0.84 - smoothstep(0.85, 0.99, spark) * 0.22 * sparkFade;
+          roughnessFactor = mix(mix(baseRough, 0.16, wetBand), 0.92, orbitalRough * 0.85);
         }`,
       )
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
         {
-          vec3 wp = vSaWorldPos;
-          float veg = smoothstep(3.8, 6.0, wp.y);
-          float sandRip = sin(dot(wp.xz, vec2(0.75, 0.66)) * 2.6 + saNoise2(wp.xz * 0.15) * 3.5) * 0.025;
-          float canopyBump = (saFbm2(wp.xz * 0.38) - 0.5) * 0.26;
-          float hRel = mix(sandRip, canopyBump, veg);
-          vec3 surfPos = -vViewPosition;
-          vec3 vSigmaX = dFdx(surfPos);
-          vec3 vSigmaY = dFdy(surfPos);
-          vec3 R1 = cross(vSigmaY, normal);
-          vec3 R2 = cross(normal, vSigmaX);
-          float fDet = dot(vSigmaX, R1);
-          float dHx = clamp(dFdx(hRel), -0.26, 0.26);
-          float dHy = clamp(dFdy(hRel), -0.26, 0.26);
-          vec3 vGrad = sign(fDet) * (dHx * R1 + dHy * R2);
-          normal = normalize(abs(fDet) * normal - vGrad);
+          float viewDist = length(vViewPosition);
+          float bumpFade = 1.0 - smoothstep(180.0, 1050.0, viewDist);
+          if (bumpFade > 0.005) {
+            vec3 wp = vSaWorldPos;
+            float veg = smoothstep(3.8, 6.0, wp.y);
+            float ripFade = 1.0 - smoothstep(90.0, 420.0, viewDist);
+            float sandRip = sin(dot(wp.xz, vec2(0.75, 0.66)) * 2.6 + saNoise2(wp.xz * 0.15) * 3.5) * 0.025 * ripFade;
+            float canopyBump = (saFbm2(wp.xz * 0.38) - 0.5) * 0.26 * bumpFade;
+            float hRel = mix(sandRip, canopyBump, veg);
+            vec3 surfPos = -vViewPosition;
+            vec3 vSigmaX = dFdx(surfPos);
+            vec3 vSigmaY = dFdy(surfPos);
+            vec3 R1 = cross(vSigmaY, normal);
+            vec3 R2 = cross(normal, vSigmaX);
+            float fDet = dot(vSigmaX, R1);
+            if (abs(fDet) > 1e-10) {
+              float dHx = clamp(dFdx(hRel), -0.22, 0.22) * bumpFade;
+              float dHy = clamp(dFdy(hRel), -0.22, 0.22) * bumpFade;
+              vec3 vGrad = sign(fDet) * (dHx * R1 + dHy * R2);
+              normal = normalize(abs(fDet) * normal - vGrad);
+            }
+          }
         }`,
       );
   };
@@ -2789,6 +2819,7 @@ interface AtAtLegSkin {
 /** State shared by the Hoth AT-ATs and Scarif AT-ACTs for destruction animations and tow-cable takedowns. */
 interface WalkerRig {
   group: THREE.Group;
+  gpuRig?: AtAtRigController | null;
   headSkin: AtAtHeadSkin | null;
   headPivot?: THREE.Group | null;
   legs?: { hip: THREE.Group; knee: THREE.Group; phase: number }[];
@@ -2896,6 +2927,7 @@ interface AtAtWalker extends WalkerRig {
 interface AtStWalker {
   mapId: 'hoth' | 'scarif';
   group: THREE.Group;
+  rig?: AtStRigController | null;
   headNode: THREE.Object3D | null;
   legL: THREE.Object3D | null;
   legR: THREE.Object3D | null;
@@ -2967,6 +2999,9 @@ interface GeonosisAtte {
   name: string;
   group: THREE.Group;
   bodyPivot: THREE.Group;
+  rig: AtTeRigController | null;
+  turretYaw: number;
+  turretPitch: number;
   model: THREE.Object3D | null;
   mixer: THREE.AnimationMixer | null;
   action: THREE.AnimationAction | null;
@@ -3017,6 +3052,11 @@ interface GeonosisCisUnit {
   name: string;
   group: THREE.Group;
   bodyPivot: THREE.Group;
+  aatRig?: AatRigController | null;
+  spiderRig?: SpiderDroidRigController | null;
+  hailfireRig?: HailfireRigController | null;
+  aimYaw: number;
+  aimPitch: number;
   legs: THREE.Object3D[];
   pos: THREE.Vector3;
   homeX: number;
@@ -6324,9 +6364,13 @@ export class StarshipAssaultMode {
         w.bodyPivot.rotation.set(0, 0, 0);
         w.colliderPos.set(w.pos.x, w.pos.y + 8, w.pos.z);
         w.objRef.pos.set(w.pos.x, w.pos.y + 10, w.pos.z);
-        if (w.action) {
+        if (w.rig) {
+          w.rig.reset();
+        } else if (w.action) {
           w.action.reset().play();
         }
+        w.turretYaw = 0;
+        w.turretPitch = 0;
       }
       for (let i = 0; i < this.geonosisCoreShips.length; i++) {
         const cs = this.geonosisCoreShips[i];
@@ -6358,6 +6402,11 @@ export class StarshipAssaultMode {
         u.bodyPivot.rotation.set(0, 0, 0);
         u.colliderPos.set(u.pos.x, u.pos.y + 5.5, u.pos.z);
         u.objRef.pos.set(u.pos.x, u.pos.y + 6.5, u.pos.z);
+        u.aimYaw = 0;
+        u.aimPitch = 0;
+        u.aatRig?.reset();
+        u.spiderRig?.reset();
+        u.hailfireRig?.reset();
       }
       for (let i = 0; i < this.geonosisInfantry.length; i++) {
         const s = this.geonosisInfantry[i];
@@ -8778,68 +8827,19 @@ export class StarshipAssaultMode {
 
     let headPivot: THREE.Group | null = null;
     let headSkin: AtAtHeadSkin | null = null;
+    let gpuRig: AtAtRigController | null = null;
     const legs: AtAtWalker['legs'] = [];
     let isFotg = false;
     let muzzleZOffset = 46;
 
-    const fotgAtAt = cloneFotgModel('atat');
-    if (fotgAtAt) {
-      // Real high-poly PBR Fate of the Galaxy AT-AT Walker scaled ~1.32x (~56 m tall)
+    const atatRig = createAtAtRig();
+    if (atatRig) {
+      // Real high-poly PBR Fate of the Galaxy AT-AT Walker with 14-bone GPU skinning (~56 m tall)
       isFotg = true;
+      gpuRig = atatRig;
       muzzleZOffset = 29;
-      fotgAtAt.scale.setScalar(1.32);
-
-      // Build smooth accordion-neck head articulation on the FotG mesh so the head pitches DOWN
-      // from its default sky-staring rest pose and tracks Echo Base's Shield Generators & Ion Cannon!
-      fotgAtAt.traverse((obj) => {
-        if (headSkin || !(obj as THREE.Mesh).isMesh) return;
-        const m = obj as THREE.Mesh;
-        m.geometry = m.geometry.clone();
-        const posAttr = m.geometry.getAttribute('position') as THREE.BufferAttribute;
-        if (!posAttr) return;
-        const idxList: number[] = [];
-        const restList: number[] = [];
-        const wList: number[] = [];
-        for (let vi = 0; vi < posAttr.count; vi++) {
-          const vx = posAttr.getX(vi);
-          const vy = posAttr.getY(vi);
-          const vz = posAttr.getZ(vi);
-          // Neck bellows spans z = 14.9..17.0, armored head z > 17.0 (all strictly above y > -5.5; legs sit below)
-          if (vz > 14.9 && vy > -5.5) {
-            const w = smoothstep(14.9, 17.0, vz);
-            if (w > 1e-4) {
-              idxList.push(vi);
-              restList.push(vx, vy, vz);
-              wList.push(w);
-            }
-          }
-        }
-        if (idxList.length > 0) {
-          headSkin = {
-            mesh: m,
-            posAttr,
-            indices: new Uint32Array(idxList),
-            restPos: new Float32Array(restList),
-            weights: new Float32Array(wList),
-            pivotY: -0.8,
-            pivotZ: 15.6,
-            lastYaw: 99,
-            lastPitch: 99,
-          };
-        }
-      });
-
-      // Apply immediate forward/downward attack pitch before computing ground bounding box
-      if (headSkin) {
-        this.applyAtAtHeadPose(headSkin, 0, 0.08);
-        (headSkin as AtAtHeadSkin).mesh.geometry.computeVertexNormals();
-      }
-
-      fotgAtAt.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(fotgAtAt);
-      // Lift cleanly so feet rest squarely on hothHeightAt(x, z)
-      fotgAtAt.position.y = -box.min.y;
-      walker.add(fotgAtAt);
+      atatRig.root.scale.setScalar(1.32);
+      walker.add(atatRig.root);
 
       neckTargetRing.position.set(0, 41.5, 13.5);
       walker.add(neckTargetRing);
@@ -9017,6 +9017,7 @@ export class StarshipAssaultMode {
     const walkerPos = new THREE.Vector3(x, y, z);
     const walkerData: AtAtWalker = {
       group: walker,
+      gpuRig,
       headPivot,
       headSkin,
       legs,
@@ -9197,7 +9198,9 @@ export class StarshipAssaultMode {
 
   private resetWalkerRig(w: WalkerRig): void {
     w.group.rotation.order = 'YXZ';
-    if (w.fallT > 0 || w.towK > 0 || w.towed) {
+    if (w.gpuRig) {
+      w.gpuRig.reset();
+    } else if (w.fallT > 0 || w.towK > 0 || w.towed) {
       this.poseWalkerLegs(w, 1, 1, 0);
     }
     if (w.headPivot) w.headPivot.rotation.set(w.headPitch, 0, 0);
@@ -9320,6 +9323,61 @@ export class StarshipAssaultMode {
       if (w.headSkin) this.applyAtAtHeadPose(w.headSkin, yaw, pitch);
       else if (w.headPivot) w.headPivot.rotation.set(pitch, yaw, 0);
     };
+
+    if (w.gpuRig) {
+      const style: AtAtCollapseStyle =
+        w.fallMode === 'kneel' ? 'kneel' : w.fallMode === 'topple' ? 'topple' : 'side';
+      const jolt = style === 'side' ? Math.sin(clamp(t / 0.24, 0, 1) * Math.PI) * 2.2 : 0;
+      w.group.rotation.set(0, baseYaw, 0);
+      w.group.position.set(base.x, base.y + jolt, base.z);
+      w.gpuRig.update({
+        walkPhase: 0,
+        strideAmp: 0,
+        headYaw: w.headYaw,
+        headPitch: w.headPitch,
+        collapse: t,
+        collapseStyle: style,
+        collapseDir: w.fallDir,
+        towCinch: w.towed ? 1 : w.towK,
+      });
+      if (w.fallMode === 'explode') {
+        if (stage(0, 0)) this.walkerBlast(w, 0, 44, -4, 3.4);
+        if (stage(1, 0.12)) this.walkerBlast(w, 0, 42, 16, 2.4);
+        if (stage(2, 0.26)) this.walkerBlast(w, w.fallDir * -6, 47, -17, 2.7);
+        if (stage(3, 0.42)) this.walkerBlast(w, w.fallDir * 5, 34, 2, 2.0);
+        if (stage(4, 0.92)) {
+          this.walkerGroundImpact(w, base, w.fallDir * 8, 18, 0, 1.2);
+          this.walkerBlast(w, w.fallDir * 6, 18, 6, 1.6);
+        }
+      } else if (w.fallMode === 'kneel') {
+        if (stage(0, 0)) this.walkerBlast(w, w.fallDir * 5.5, 18, 8, 1.4);
+        if (stage(1, 0.07)) this.walkerBlast(w, w.fallDir * -5.5, 19, 6, 1.2);
+        if (stage(2, 0.34)) this.walkerBlast(w, w.fallDir * -5.5, 19, -18, 1.3);
+        if (stage(3, 0.6)) this.walkerGroundImpact(w, base, 0, 16, 10, 0.8);
+        if (stage(4, 0.88)) {
+          this.walkerGroundImpact(w, base, 0, 16, -12, 1.0);
+          this.walkerBlast(w, 0, 24, -8, 1.7);
+        }
+      } else {
+        if (stage(0, 0) && !w.towed) {
+          this.walkerBlast(w, -5, 15, 8, 1.5);
+          this.walkerBlast(w, 5, 15, 6, 1.5);
+        }
+        if (stage(1, 0.6)) {
+          this.walkerGroundImpact(w, base, 0, 16, 20, 1.5);
+          if (w.towed) this.finishTowedWalker(w);
+          else this.walkerBlast(w, 0, 22, 12, 2.6);
+        }
+        if (stage(2, 0.9)) {
+          this.walkerGroundImpact(w, base, 0, 16, 0, 1.0);
+          this.walkerBlast(w, 0, 24, -10, w.towed ? 2.8 : 1.6);
+        }
+      }
+      if (t >= 1 && !w.objRef.alive) {
+        this.walkerPoint(w, 0, 18, 0, w.objRef.pos);
+      }
+      return;
+    }
 
     if (w.fallMode === 'explode') {
       // (a) Catastrophic core explosion: neck and body blow out in sequence, then the gutted hull rolls onto its side on top of the snow
@@ -10133,6 +10191,9 @@ export class StarshipAssaultMode {
   }
 
   private getAtAtMuzzleWorld(w: AtAtWalker, side: number, out: THREE.Vector3): THREE.Vector3 {
+    if (w.gpuRig) {
+      return w.gpuRig.getMuzzleWorld(side < 0 ? -1 : side > 0 ? 1 : 0, out);
+    }
     if (w.headSkin) {
       const totalPitch = 0.98 + w.headPitch;
       const rx = side * 1.9;
@@ -10209,8 +10270,16 @@ export class StarshipAssaultMode {
         w.headPitch = lerp(w.headPitch, wantHeadPitch, Math.min(1, dt * 2.8));
 
         w.group.position.copy(w.pos);
-        w.group.rotation.y = w.baseYaw;
-        if (w.isFotg) {
+        w.group.rotation.set(0, w.baseYaw, 0);
+        if (w.gpuRig) {
+          w.gpuRig.update({
+            walkPhase: w.walkPhase,
+            strideAmp: stride,
+            headYaw: w.headYaw,
+            headPitch: w.headPitch,
+            towCinch: w.towK,
+          });
+        } else if (w.isFotg) {
           // Heavy mechanical stride rock, pitch & vertical cadence bob for the FotG AT-AT
           w.group.position.y += Math.abs(Math.sin(w.walkPhase * 2)) * 0.65;
           w.group.rotation.x = Math.sin(w.walkPhase * 2) * 0.022;
@@ -10241,7 +10310,7 @@ export class StarshipAssaultMode {
           for (let cf = 0; cf < w.chinFlashes.length; cf++) {
             w.chinFlashes[cf].visible = flashOn;
             w.chinFlashes[cf].scale.set(flashScale, flashScale, 1);
-            if (flashOn && w.headSkin) {
+            if (flashOn && (w.gpuRig || w.headSkin)) {
               const side = cf === 0 ? -1 : 1;
               this.getAtAtMuzzleWorld(w, side, _v5);
               w.group.worldToLocal(_v5);
@@ -10623,7 +10692,10 @@ export class StarshipAssaultMode {
           float curveAmt = smoothstep(520.0, 2000.0, uCameraPos.y);
           float curveExcess = max(0.0, horizR - 2650.0);
           float planetDrop = -(curveExcess * curveExcess) / 30000.0 * curveAmt;
-          wp.y += swell * (1.0 - smoothstep(1800.0, 4200.0, horizR)) + planetDrop;
+          float swellFade = (1.0 - smoothstep(1800.0, 4200.0, horizR)) * (1.0 - smoothstep(520.0, 1650.0, uCameraPos.y));
+          // Slight orbital downward shoreline offset eliminates Z-fighting against atollGeo from space
+          float shoreZBias = -0.18 * curveAmt;
+          wp.y += swell * swellFade + planetDrop + shoreZBias;
           vWorldPos = wp.xyz;
           vDist = length(wp.xyz - uCameraPos);
           gl_Position = projectionMatrix * viewMatrix * wp;
@@ -10664,12 +10736,15 @@ export class StarshipAssaultMode {
           return v;
         }
         vec3 oceanNormal(vec2 xz, float t) {
-          float distFade = 1.0 - smoothstep(450.0, 3200.0, vDist);
+          // Fade wave normal strictly to 0 at orbital altitude & far distance (eliminates stuck 18% orbital sparkle!)
+          float altFade = 1.0 - smoothstep(520.0, 1850.0, uCameraPos.y);
+          float distFade = (1.0 - smoothstep(360.0, 2200.0, vDist)) * altFade;
+          if (distFade <= 0.002) return vec3(0.0, 1.0, 0.0);
           float e = 1.4;
           float h0 = fbmWater(xz * 0.044, t);
           float hx = fbmWater((xz + vec2(e, 0.0)) * 0.044, t);
           float hz = fbmWater((xz + vec2(0.0, e)) * 0.044, t);
-          float s = 0.34 * (0.18 + 0.82 * distFade);
+          float s = 0.34 * distFade;
           return normalize(vec3((h0 - hx) * s, 1.0, (h0 - hz) * s));
         }
 
@@ -10703,9 +10778,10 @@ export class StarshipAssaultMode {
             if (nd < minNormDist) minNormDist = nd;
           }
 
-          float noiseBreak = fbmWater(xz * 0.055, uTime * 0.65);
+          float waveDetailFade = (1.0 - smoothstep(420.0, 1850.0, vDist)) * (1.0 - smoothstep(650.0, 1900.0, uCameraPos.y));
+          float noiseBreak = mix(0.5, fbmWater(xz * 0.055, uTime * 0.65), waveDetailFade);
           float ring = sin(minNormDist * 11.5 - uTime * 2.1 + noiseBreak * 3.0) * 0.5 + 0.5;
-          float shoreWave = (1.0 - smoothstep(0.84, 1.26, minNormDist)) * smoothstep(0.48, 0.92, ring);
+          float shoreWave = (1.0 - smoothstep(0.84, 1.26, minNormDist)) * smoothstep(0.48, 0.92, ring) * (0.25 + 0.75 * waveDetailFade);
 
           // Vast Rogue One shallow celadon-turquoise coral sandflats crisscrossed by deep slate-teal tidal channels!
           float nearRibbon = 1.0 - smoothstep(0.78, 2.75, minNormDist);
@@ -10740,8 +10816,9 @@ export class StarshipAssaultMode {
           waterCol = mix(waterCol, colAqua, shallow * 0.95);
           waterCol = mix(waterCol, colSandbar, paleSandbar * 0.68);
 
-          float coralPatch = vnoise(xz * 0.045) * vnoise(xz * 0.14 + vec2(3.1, -1.7));
-          waterCol = mix(waterCol, vec3(0.024, 0.115, 0.128), shallow * smoothstep(0.18, 0.50, coralPatch) * 0.48);
+          float coralFade = (1.0 - smoothstep(480.0, 2100.0, vDist)) * (1.0 - smoothstep(650.0, 1950.0, uCameraPos.y));
+          float coralPatch = vnoise(xz * 0.045) * mix(0.5, vnoise(xz * 0.14 + vec2(3.1, -1.7)), coralFade);
+          waterCol = mix(waterCol, vec3(0.024, 0.115, 0.128), shallow * smoothstep(0.18, 0.50, coralPatch) * 0.48 * (0.3 + 0.7 * coralFade));
 
           vec2 cWarp = vec2(vnoise(xz * 0.09 + vec2(uTime * 0.35, -uTime * 0.28)), vnoise(xz * 0.09 + vec2(-uTime * 0.31, uTime * 0.34))) * 2.2;
           float cRidge1 = 1.0 - abs(vnoise(xz * 0.26 + cWarp + vec2(uTime * 0.42, 0.0)) * 2.0 - 1.0);
@@ -10773,8 +10850,11 @@ export class StarshipAssaultMode {
 
           vec3 H = normalize(L + V);
           float ndh = max(dot(N, H), 0.0);
-          float sparkle = pow(ndh, 320.0) * 1.25;
-          float sheen = pow(ndh, 32.0) * 0.14;
+          // Widen specular lobe by fwidth(N) and orbital altitude so sun glint never sparkles/aliases from space
+          float specAA = clamp(length(fwidth(N)) * 20.0 + smoothstep(480.0, 1850.0, uCameraPos.y) * 0.92, 0.0, 1.0);
+          float sparkPow = mix(220.0, 24.0, specAA);
+          float sparkle = pow(ndh, sparkPow) * mix(1.10, 0.0, specAA);
+          float sheen = pow(ndh, mix(32.0, 14.0, specAA)) * mix(0.14, 0.10, specAA);
           col += vec3(0.98, 0.93, 0.82) * (sparkle + sheen) * (1.0 - foamMask * 0.65) * (1.0 - outerIsl);
 
           float orbitFade = smoothstep(720.0, 2050.0, uCameraPos.y);
@@ -10808,6 +10888,9 @@ export class StarshipAssaultMode {
         }
       `,
       transparent: true,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 2,
       fog: false,
     });
     const oceanSegs = this.game.input.isMobile ? 96 : 144;
@@ -11883,12 +11966,13 @@ export class StarshipAssaultMode {
     let legL: THREE.Object3D | null = null;
     let legR: THREE.Object3D | null = null;
 
-    const fotgAtSt = cloneFotgSafe('atst');
-    if (fotgAtSt) {
+    const atstRig = createAtStRig();
+    const fotgAtSt = atstRig ? atstRig.root : null;
+    if (atstRig && fotgAtSt) {
       fotgAtSt.scale.setScalar(scale);
-      headNode = fotgAtSt.getObjectByName('Head') ?? null;
-      legL = fotgAtSt.getObjectByName('LegLeft') ?? null;
-      legR = fotgAtSt.getObjectByName('LegRight') ?? null;
+      headNode = atstRig.headNode;
+      legL = atstRig.legLeftNode;
+      legR = atstRig.legRightNode;
       walker.add(fotgAtSt);
     } else {
       const armor = pbrMat(0x9aa4b0, 0.44, 0.45);
@@ -11965,6 +12049,7 @@ export class StarshipAssaultMode {
     const wData: AtStWalker = {
       mapId,
       group: walker,
+      rig: atstRig,
       headNode,
       legL,
       legR,
@@ -12032,9 +12117,13 @@ export class StarshipAssaultMode {
     w.pos.set(w.homeX, gy, w.homeZ);
     w.group.position.copy(w.pos);
     w.group.rotation.set(0, w.baseYaw, 0);
-    if (w.headNode) w.headNode.rotation.set(0, 0, 0);
-    if (w.legL) w.legL.rotation.set(0, 0, 0);
-    if (w.legR) w.legR.rotation.set(0, 0, 0);
+    if (w.rig) {
+      w.rig.reset();
+    } else {
+      if (w.headNode) w.headNode.rotation.set(0, 0, 0);
+      if (w.legL) w.legL.rotation.set(0, 0, 0);
+      if (w.legR) w.legR.rotation.set(0, 0, 0);
+    }
     for (let cf = 0; cf < w.chinFlashes.length; cf++) w.chinFlashes[cf].visible = false;
     w.objRef.pos.set(w.pos.x, w.pos.y + 10.8, w.pos.z);
   }
@@ -12076,12 +12165,17 @@ export class StarshipAssaultMode {
           curYaw = w.baseYaw + dirSign;
         }
 
-        // Agile bipedal chicken-walker stride (alternating hip swing + vertical cadence bounce + lateral hip sway)
-        const s = Math.sin(w.walkPhase);
-        if (w.legL) w.legL.rotation.x = s * 0.34;
-        if (w.legR) w.legR.rotation.x = -s * 0.34;
-        w.group.position.set(w.pos.x, w.pos.y + Math.abs(s) * 0.42, w.pos.z);
-        w.group.rotation.set(Math.sin(w.walkPhase * 2) * 0.025, curYaw, Math.cos(w.walkPhase) * 0.036);
+        // Agile bipedal chicken-walker stride (oscillating thigh/ankle swing + pelvis bob/sway + head tracking)
+        if (w.rig) {
+          w.group.position.copy(w.pos);
+          w.group.rotation.set(0, curYaw, 0);
+        } else {
+          const s = Math.sin(w.walkPhase);
+          if (w.legL) w.legL.rotation.x = s * 0.34;
+          if (w.legR) w.legR.rotation.x = -s * 0.34;
+          w.group.position.set(w.pos.x, w.pos.y + Math.abs(s) * 0.42, w.pos.z);
+          w.group.rotation.set(Math.sin(w.walkPhase * 2) * 0.025, curYaw, Math.cos(w.walkPhase) * 0.036);
+        }
         w.objRef.pos.set(w.pos.x, w.pos.y + 10.8, w.pos.z);
 
         // Pick best target: prioritize low-flying Rebel starfighters within 360 m, otherwise Echo Base ground objectives
@@ -12143,7 +12237,15 @@ export class StarshipAssaultMode {
 
         w.headYaw = lerp(w.headYaw, wantYaw, Math.min(1, dt * 4.5));
         w.headPitch = lerp(w.headPitch, wantPitch, Math.min(1, dt * 4.5));
-        if (w.headNode) {
+        if (w.rig) {
+          w.rig.update({
+            walkPhase: w.walkPhase,
+            strideAmp: 1,
+            headYaw: w.headYaw,
+            headPitch: w.headPitch,
+            collapse: 0,
+          });
+        } else if (w.headNode) {
           w.headNode.rotation.y = w.headYaw;
           w.headNode.rotation.x = w.headPitch;
         }
@@ -12188,10 +12290,22 @@ export class StarshipAssaultMode {
         }
       } else if (w.fallT > 0 && w.fallT < 1) {
         w.fallT = Math.min(1, w.fallT + dt * 0.72);
-        const ease = w.fallT * w.fallT;
-        w.group.rotation.z = w.fallDir * ease * 1.24;
-        w.group.rotation.x = ease * 0.25;
-        w.group.position.y = w.pos.y - ease * 4.4;
+        if (w.rig) {
+          w.group.position.copy(w.pos);
+          w.rig.update({
+            walkPhase: w.walkPhase,
+            strideAmp: 0,
+            headYaw: w.headYaw,
+            headPitch: w.headPitch,
+            collapse: w.fallT,
+            collapseDir: w.fallDir,
+          });
+        } else {
+          const ease = w.fallT * w.fallT;
+          w.group.rotation.z = w.fallDir * ease * 1.24;
+          w.group.rotation.x = ease * 0.25;
+          w.group.position.y = w.pos.y - ease * 4.4;
+        }
       }
     }
   }
@@ -12210,62 +12324,15 @@ export class StarshipAssaultMode {
     walker.rotation.order = 'YXZ';
     walker.rotation.y = yaw;
 
-    // Rescaled taller/leggier Rogue One AT-ACT proportions built directly from authentic Fate of the Galaxy atat.glb!
+    // Rescaled taller/leggier Rogue One AT-ACT proportions with 14-bone GPU skinning!
     const sx = 1.26;
     const sy = 1.48;
     const sz = 1.38;
-    let headSkin: AtAtHeadSkin | null = null;
-    const fotgAtAt = cloneFotgModel('atat');
-    if (fotgAtAt) {
-      fotgAtAt.scale.set(sx, sy, sz);
-      applyAtActCargoShaderToFotgWalker(fotgAtAt);
-
-      fotgAtAt.traverse((obj) => {
-        if (headSkin || !(obj as THREE.Mesh).isMesh) return;
-        const m = obj as THREE.Mesh;
-        m.geometry = m.geometry.clone();
-        const posAttr = m.geometry.getAttribute('position') as THREE.BufferAttribute;
-        if (!posAttr) return;
-        const idxList: number[] = [];
-        const restList: number[] = [];
-        const wList: number[] = [];
-        for (let vi = 0; vi < posAttr.count; vi++) {
-          const vx = posAttr.getX(vi);
-          const vy = posAttr.getY(vi);
-          const vz = posAttr.getZ(vi);
-          if (vz > 14.9 && vy > -5.5) {
-            const w = smoothstep(14.9, 17.0, vz);
-            if (w > 1e-4) {
-              idxList.push(vi);
-              restList.push(vx, vy, vz);
-              wList.push(w);
-            }
-          }
-        }
-        if (idxList.length > 0) {
-          headSkin = {
-            mesh: m,
-            posAttr,
-            indices: new Uint32Array(idxList),
-            restPos: new Float32Array(restList),
-            weights: new Float32Array(wList),
-            pivotY: -0.8,
-            pivotZ: 15.6,
-            lastYaw: 99,
-            lastPitch: 99,
-          };
-        }
-      });
-
-      if (headSkin) {
-        this.applyAtAtHeadPose(headSkin, 0, 0.10);
-        (headSkin as AtAtHeadSkin).mesh.geometry.computeVertexNormals();
-      }
-
-      fotgAtAt.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(fotgAtAt);
-      fotgAtAt.position.y = -box.min.y;
-      walker.add(fotgAtAt);
+    const headSkin: AtAtHeadSkin | null = null;
+    const gpuRig = createAtAtRig({ isAtAct: true });
+    if (gpuRig) {
+      gpuRig.root.scale.set(sx, sy, sz);
+      walker.add(gpuRig.root);
     }
 
     // 4 turquoise reef water-wake foam rings aligned to atat.glb's exact 4 foot/leg waterline positions!
@@ -12313,6 +12380,7 @@ export class StarshipAssaultMode {
 
     const wEntry: (typeof this.scarifAtActs)[number] = {
       group: walker,
+      gpuRig,
       headSkin,
       chinFlashes,
       wakeRings,
@@ -12375,6 +12443,9 @@ export class StarshipAssaultMode {
     side: number,
     out: THREE.Vector3,
   ): THREE.Vector3 {
+    if (w.gpuRig) {
+      return w.gpuRig.getMuzzleWorld(side < 0 ? -1 : side > 0 ? 1 : 0, out);
+    }
     if (w.headSkin) {
       const totalPitch = 0.98 + w.headPitch;
       const rx = side * 1.9;
@@ -12452,13 +12523,17 @@ export class StarshipAssaultMode {
         const w = this.scarifAtActs[i];
         if (w.alive) {
           w.walkPhase += dt * 1.05 * (1 - w.towK * 0.9);
-          const bob = Math.abs(Math.sin(w.walkPhase * 2)) * 0.52;
+          const bob = w.gpuRig ? 0 : Math.abs(Math.sin(w.walkPhase * 2)) * 0.52;
           w.group.position.set(w.basePos.x, w.basePos.y + bob, w.basePos.z);
-          w.group.rotation.set(
-            Math.sin(w.walkPhase * 2) * 0.018,
-            w.baseYaw,
-            Math.sin(w.walkPhase) * 0.022 + Math.sin(this.elapsed * 7.5) * 0.034 * w.towK,
-          );
+          if (w.gpuRig) {
+            w.group.rotation.set(0, w.baseYaw, 0);
+          } else {
+            w.group.rotation.set(
+              Math.sin(w.walkPhase * 2) * 0.018,
+              w.baseYaw,
+              Math.sin(w.walkPhase) * 0.022 + Math.sin(this.elapsed * 7.5) * 0.034 * w.towK,
+            );
+          }
 
           for (let r = 0; r < w.wakeRings.length; r++) {
             const pulse = 1.0 + Math.sin(w.walkPhase * 2.4 + r * 1.57) * 0.14;
@@ -12483,7 +12558,15 @@ export class StarshipAssaultMode {
           }
           w.headYaw = lerp(w.headYaw, wantYaw, Math.min(1, dt * 2.6));
           w.headPitch = lerp(w.headPitch, wantPitch, Math.min(1, dt * 2.6));
-          if (w.headSkin) {
+          if (w.gpuRig) {
+            w.gpuRig.update({
+              walkPhase: w.walkPhase,
+              strideAmp: 0.72 * (1 - w.towK * 0.85),
+              headYaw: w.headYaw,
+              headPitch: w.headPitch,
+              towCinch: w.towK,
+            });
+          } else if (w.headSkin) {
             this.applyAtAtHeadPose(w.headSkin, w.headYaw, w.headPitch);
           }
 
@@ -12495,7 +12578,7 @@ export class StarshipAssaultMode {
             for (let cf = 0; cf < w.chinFlashes.length; cf++) {
               w.chinFlashes[cf].visible = flashOn;
               w.chinFlashes[cf].scale.set(flashScale, flashScale, 1);
-              if (flashOn && w.headSkin) {
+              if (flashOn && (w.gpuRig || w.headSkin)) {
                 this.getScarifAtActMuzzleWorld(w, cf === 0 ? -1 : 1, _v5);
                 w.group.worldToLocal(_v5);
                 w.chinFlashes[cf].position.copy(_v5);
@@ -16732,26 +16815,24 @@ export class StarshipAssaultMode {
     const atteArmorRed = pbrMat(0x8f2424, 0.52, 0.28);
     const atteJoint = pbrMat(0x2c323b, 0.42, 0.65);
 
-    const attachAtteModel = (w: GeonosisAtte, anim: { root: THREE.Object3D; clips: THREE.AnimationClip[] }) => {
+    const attachAtteRig = (w: GeonosisAtte) => {
       if (w.model) return;
-      anim.root.scale.setScalar(ATTE_SCALE);
-      anim.root.traverse((o) => {
+      const rig = createAtTeRig();
+      if (!rig) return;
+      rig.root.scale.setScalar(ATTE_SCALE);
+      rig.root.traverse((o) => {
         if ((o as THREE.Mesh).isMesh) {
           o.castShadow = !isMob;
           o.receiveShadow = true;
         }
       });
-      w.bodyPivot.add(anim.root);
-      w.model = anim.root;
-      if (anim.clips.length > 0) {
-        const mixer = new THREE.AnimationMixer(anim.root);
-        const clip = anim.clips.find((c) => c.name === 'Action') ?? anim.clips[0];
-        const action = mixer.clipAction(clip);
-        action.play();
-        action.time = w.walkPhase % Math.max(0.5, clip.duration);
-        action.timeScale = 0.85;
-        w.mixer = mixer;
-        w.action = action;
+      w.bodyPivot.add(rig.root);
+      w.rig = rig;
+      w.model = rig.root;
+      w.mixer = rig.mixer;
+      w.action = rig.action;
+      if (rig.action) {
+        rig.action.time = w.walkPhase % Math.max(0.5, rig.action.getClip().duration);
       }
       if (w.fallback) w.fallback.visible = false;
     };
@@ -16816,6 +16897,9 @@ export class StarshipAssaultMode {
         name: `AT-TE ${i + 1}`,
         group: wg,
         bodyPivot,
+        rig: null,
+        turretYaw: 0,
+        turretPitch: 0,
         model: null,
         mixer: null,
         action: null,
@@ -16839,10 +16923,7 @@ export class StarshipAssaultMode {
         smokeAcc: 0,
       };
 
-      const cloned = cloneFotgAnimatedModel('atte');
-      if (cloned) {
-        attachAtteModel(atte, cloned);
-      }
+      attachAtteRig(atte);
 
       const atteObj = this.createObjective(
         'geonosis',
@@ -16887,8 +16968,7 @@ export class StarshipAssaultMode {
         .then((loaded) => {
           if (!loaded) return;
           for (let i = 0; i < this.geonosisAttes.length; i++) {
-            const c = cloneFotgAnimatedModel('atte');
-            if (c) attachAtteModel(this.geonosisAttes[i], c);
+            attachAtteRig(this.geonosisAttes[i]);
           }
         })
         .catch(() => {});
@@ -16949,7 +17029,6 @@ export class StarshipAssaultMode {
         const mainBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.46, 9.8, 8).rotateX(Math.PI / 2), cisGunmetal);
         mainBarrel.position.set(0, 6.5, 3.8);
         fallback.add(lowerSpade, upperDeck, turret, mainBarrel);
-        this.attachLazyFotgModel(bodyPivot, 'aat', { scale: 1.55, offsetY: 0.9, fallback });
         muzzleLocal = new THREE.Vector3(0, 6.6, 8.2);
         unitName = `CIS AAT Tank ${i + 1}`;
         unitHp = 145;
@@ -16959,7 +17038,6 @@ export class StarshipAssaultMode {
         const eye = new THREE.Mesh(new THREE.SphereGeometry(0.95, 8, 8), cisOpticMat);
         eye.position.set(0, 9.5, 3.9);
         fallback.add(dome, eye);
-        this.attachLazyFotgModel(bodyPivot, 'homing_spider', { scale: 1.78, offsetY: 0.0, fallback });
         muzzleLocal = new THREE.Vector3(0, 12.2, 5.2);
         unitName = `OG-9 Homing Spider Droid ${i + 1}`;
         unitHp = 130;
@@ -16969,7 +17047,6 @@ export class StarshipAssaultMode {
         const eye = new THREE.Mesh(new THREE.SphereGeometry(0.55, 6, 6), cisOpticMat);
         eye.position.set(0, 3.2, 1.9);
         fallback.add(dome, eye);
-        this.attachLazyFotgModel(bodyPivot, 'dwarf_spider', { scale: 2.35, offsetY: 0.0, fallback });
         muzzleLocal = new THREE.Vector3(0, 3.6, 3.2);
         unitName = `DSD1 Dwarf Spider Droid ${i + 1}`;
         unitHp = 85;
@@ -16982,7 +17059,6 @@ export class StarshipAssaultMode {
           fallback.add(wheel);
         }
         fallback.add(hull);
-        this.attachLazyFotgModel(bodyPivot, 'hailfire', { scale: 1.55, offsetY: 0.0, fallback });
         muzzleLocal = new THREE.Vector3(0, 9.6, 3.5);
         unitName = `IG-227 Hailfire Droid ${i + 1}`;
         unitHp = 120;
@@ -17026,6 +17102,11 @@ export class StarshipAssaultMode {
         name: unitName,
         group: ug,
         bodyPivot,
+        aatRig: null,
+        spiderRig: null,
+        hailfireRig: null,
+        aimYaw: 0,
+        aimPitch: 0,
         legs,
         pos: new THREE.Vector3(cfg.x, gy, cfg.z),
         homeX: cfg.x,
@@ -17043,6 +17124,44 @@ export class StarshipAssaultMode {
         objRef: null as unknown as AssaultObjective,
         smokeAcc: 0,
       };
+
+      const mountCisArticulated = () => {
+        if (cfg.kind === 'aat') {
+          const rig = createAatRig();
+          if (rig) {
+            rig.root.scale.setScalar(1.55);
+            rig.root.position.y = 0.9;
+            bodyPivot.add(rig.root);
+            cisUnit.aatRig = rig;
+            fallback.visible = false;
+            return true;
+          }
+        } else if (cfg.kind === 'homing_spider' || cfg.kind === 'dwarf_spider') {
+          const rig = createSpiderDroidRig(cfg.kind);
+          if (rig) {
+            rig.root.scale.setScalar(cfg.kind === 'homing_spider' ? 1.78 : 2.35);
+            bodyPivot.add(rig.root);
+            cisUnit.spiderRig = rig;
+            fallback.visible = false;
+            return true;
+          }
+        } else if (cfg.kind === 'hailfire') {
+          const rig = createHailfireRig();
+          if (rig) {
+            rig.root.scale.setScalar(1.55);
+            bodyPivot.add(rig.root);
+            cisUnit.hailfireRig = rig;
+            fallback.visible = false;
+            return true;
+          }
+        }
+        return false;
+      };
+      if (cfg.kind !== 'vulture_walker' && !mountCisArticulated()) {
+        void loadFotgModel(cfg.kind, this.game.isMobileGraphics)
+          .then(() => { mountCisArticulated(); })
+          .catch(() => {});
+      }
 
       const cisObj = this.createObjective(
         'geonosis',
@@ -17477,7 +17596,46 @@ export class StarshipAssaultMode {
         w.colliderPos.set(w.pos.x, w.pos.y + 8, w.pos.z);
         w.objRef.pos.set(w.pos.x, w.pos.y + 10, w.pos.z);
 
-        if (w.mixer) {
+        // Track nearest CIS target or Core Ship for AT-TE dorsal mass-driver cannon aim
+        let wantTurYaw = Math.sin(this.elapsed * 0.4 + i) * 0.28;
+        let wantTurPitch = 0.06;
+        const aimCis = this.geonosisCisUnits.find((c) => c.alive);
+        const aimCore = this.geonosisCoreShips.find((cs) => cs.reactor.alive);
+        if (aimCis || aimCore) {
+          const tx = aimCis ? aimCis.pos.x : aimCore!.baseX;
+          const ty = aimCis ? aimCis.pos.y + 6 : aimCore!.restY + 25;
+          const tz = aimCis ? aimCis.pos.z : aimCore!.baseZ;
+          const dx = tx - w.pos.x;
+          const dz = tz - w.pos.z;
+          // AT-TE faces -Z (rotation.y = Math.PI)
+          let relY = Math.atan2(dx, dz) - Math.PI;
+          while (relY > Math.PI) relY -= Math.PI * 2;
+          while (relY < -Math.PI) relY += Math.PI * 2;
+          wantTurYaw = clamp(relY, -1.15, 1.15);
+          wantTurPitch = clamp(-Math.atan2(ty - (w.pos.y + 11), Math.max(15, Math.hypot(dx, dz))), -0.22, 0.35);
+        }
+        w.turretYaw = lerp(w.turretYaw, wantTurYaw, Math.min(1, dt * 3.2));
+        w.turretPitch = lerp(w.turretPitch, wantTurPitch, Math.min(1, dt * 3.2));
+
+        if (w.rig) {
+          let stepDt = dt;
+          if (this.game.isMobileGraphics) {
+            w.mixerAcc += dt;
+            if (w.mixerAcc >= 1 / 30) {
+              stepDt = w.mixerAcc;
+              w.mixerAcc = 0;
+            } else {
+              stepDt = 0;
+            }
+          }
+          w.rig.update({
+            dt: stepDt,
+            speed: marching ? w.speed : 0,
+            turretYaw: w.turretYaw,
+            turretPitch: w.turretPitch,
+            collapse: 0,
+          });
+        } else if (w.mixer) {
           if (marching) {
             if (this.game.isMobileGraphics) {
               w.mixerAcc += dt;
@@ -17540,9 +17698,20 @@ export class StarshipAssaultMode {
         }
       } else if (w.deathT > 0 && w.deathT < 1) {
         w.deathT = Math.min(1, w.deathT + dt * 0.72);
-        w.bodyPivot.rotation.z = w.deathT * 0.36 * (i % 2 === 0 ? 1 : -1);
-        w.bodyPivot.rotation.x = w.deathT * 0.22;
-        w.bodyPivot.position.y = -w.deathT * 3.8;
+        if (w.rig) {
+          w.rig.update({
+            dt,
+            speed: 0,
+            turretYaw: w.turretYaw,
+            turretPitch: w.turretPitch,
+            collapse: w.deathT,
+            collapseDir: i % 2 === 0 ? 1 : -1,
+          });
+        } else {
+          w.bodyPivot.rotation.z = w.deathT * 0.36 * (i % 2 === 0 ? 1 : -1);
+          w.bodyPivot.rotation.x = w.deathT * 0.22;
+          w.bodyPivot.position.y = -w.deathT * 3.8;
+        }
         w.smokeAcc += dt;
         if (w.smokeAcc >= 0.12) {
           w.smokeAcc = 0;
@@ -17566,8 +17735,50 @@ export class StarshipAssaultMode {
         u.group.position.copy(u.pos);
         u.colliderPos.set(u.pos.x, u.pos.y + 5.5, u.pos.z);
         u.objRef.pos.set(u.pos.x, u.pos.y + 6.5, u.pos.z);
+        u.aimYaw = 0;
+        u.aimPitch = 0;
+        u.aatRig?.reset();
+        u.spiderRig?.reset();
+        u.hailfireRig?.reset();
 
-        if (u.kind === 'aat') {
+        // Smoothly aim articulated CIS turret / dish / missile rack toward Republic AT-TE line
+        let wantAimYaw = Math.sin(u.phase * 0.32 + i) * 0.42;
+        let wantAimPitch = -0.06;
+        if (liveAttes.length > 0) {
+          const tgt = liveAttes[i % liveAttes.length];
+          const dx = tgt.pos.x - u.pos.x;
+          const dy = tgt.pos.y + 8 - (u.pos.y + 7);
+          const dz = tgt.pos.z - u.pos.z;
+          wantAimYaw = clamp(Math.atan2(dx, Math.max(10, dz)), -1.1, 1.1);
+          wantAimPitch = clamp(-Math.atan2(dy, Math.max(12, Math.hypot(dx, dz))), -0.32, 0.22);
+        }
+        u.aimYaw = lerp(u.aimYaw, wantAimYaw, Math.min(1, dt * 3.5));
+        u.aimPitch = lerp(u.aimPitch, wantAimPitch, Math.min(1, dt * 3.5));
+
+        if (u.aatRig) {
+          u.aatRig.update({
+            hoverPhase: u.phase,
+            turretYaw: u.aimYaw,
+            barrelPitch: u.aimPitch,
+            collapse: 0,
+          });
+        } else if (u.hailfireRig) {
+          u.hailfireRig.update({
+            dt,
+            speed: advancing ? u.speed : 0,
+            rackPitch: u.aimPitch - 0.14,
+            phase: u.phase,
+            collapse: 0,
+          });
+        } else if (u.spiderRig) {
+          u.spiderRig.update({
+            walkPhase: u.phase,
+            strideAmp: advancing ? 1.0 : 0.14,
+            turretYaw: u.aimYaw,
+            turretPitch: u.aimPitch,
+            collapse: 0,
+          });
+        } else if (u.kind === 'aat') {
           u.bodyPivot.position.y = 0.55 + Math.sin(u.phase) * 0.42;
           u.bodyPivot.rotation.z = Math.sin(u.phase * 0.7) * 0.04;
         } else if (u.kind === 'hailfire' && advancing) {
@@ -17636,9 +17847,18 @@ export class StarshipAssaultMode {
         }
       } else if (u.deathT > 0 && u.deathT < 1) {
         u.deathT = Math.min(1, u.deathT + dt * 0.78);
-        u.bodyPivot.rotation.z = u.deathT * 0.44 * (i % 2 === 0 ? 1 : -1);
-        u.bodyPivot.rotation.x = u.deathT * 0.25;
-        u.bodyPivot.position.y = -u.deathT * 2.6;
+        const colDir = i % 2 === 0 ? 1 : -1;
+        if (u.aatRig) {
+          u.aatRig.update({ hoverPhase: u.phase, turretYaw: u.aimYaw, barrelPitch: u.aimPitch, collapse: u.deathT, collapseDir: colDir });
+        } else if (u.hailfireRig) {
+          u.hailfireRig.update({ dt, speed: 0, rackPitch: u.aimPitch, phase: u.phase, collapse: u.deathT, collapseDir: colDir });
+        } else if (u.spiderRig) {
+          u.spiderRig.update({ walkPhase: u.phase, strideAmp: 0, turretYaw: u.aimYaw, turretPitch: u.aimPitch, collapse: u.deathT, collapseDir: colDir });
+        } else {
+          u.bodyPivot.rotation.z = u.deathT * 0.44 * colDir;
+          u.bodyPivot.rotation.x = u.deathT * 0.25;
+          u.bodyPivot.position.y = -u.deathT * 2.6;
+        }
         u.smokeAcc += dt;
         if (u.smokeAcc >= 0.14) {
           u.smokeAcc = 0;

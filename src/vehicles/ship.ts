@@ -1060,7 +1060,9 @@ export class Ship {
     this.applyFoils();
     this.stick.set(0, 0);
     this.rollSmoothed = 0;
-    this.spawnInputGraceT = 0.3;
+    this.freeOrbitActive = false;
+    this.camLookMode = 'normal';
+    this.spawnInputGraceT = 0.65;
     this.pos.set(x, y, z);
     this.q.setFromAxisAngle(UP, yaw);
     this.group.visible = true;
@@ -1515,7 +1517,13 @@ export class Ship {
     }
 
     // Cycle Starship Camera: Standard -> Close -> Cockpit (C on keyboard or D-pad Right on gamepad)
-    if (!spawnGrace && (inp.pressed('KeyC') || inp.padPressed(PAD.RIGHT))) {
+    // Strictly guarded to active flight with no respawn picker open so death/respawn NEVER flips camera view!
+    if (
+      !spawnGrace &&
+      this.state === 'flying' &&
+      !this.game.isRespawnPickerOpen() &&
+      (inp.pressed('KeyC') || inp.padPressed(PAD.RIGHT))
+    ) {
       if (this.freeOrbitActive || this.camLookMode !== 'normal') {
         this.freeOrbitActive = false;
         this.camLookMode = 'normal';
@@ -3409,7 +3417,7 @@ export class Ship {
     }
   }
 
-  private applyFoils() {
+  applyFoils() {
     for (const fp of this.foilPivots) {
       const ax = fp.axis ?? 'z';
       fp.group.rotation[ax] = lerp(fp.closedAngle, fp.openAngle, this.sfoilOpen);

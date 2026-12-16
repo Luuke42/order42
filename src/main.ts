@@ -930,14 +930,16 @@ briefingBtns.forEach((b) =>
 );
 
 function playCurrentBriefingVoice(): void {
+  if (briefingMission === 'corellia') {
+    audio.stopAckbarVoice();
+    return;
+  }
   const clip =
     briefingMission === 'sullust'
       ? 'ackbar_sullust_brief'
-      : briefingMission === 'corellia'
-        ? 'ackbar_corellia_brief'
-        : briefingMission === 'kile2'
-          ? 'ackbar_kile2_brief'
-          : 'ackbar_nonnah_brief';
+      : briefingMission === 'kile2'
+        ? 'ackbar_kile2_brief'
+        : 'ackbar_nonnah_brief';
   audio.playAckbarVoice(clip);
 }
 
@@ -967,11 +969,11 @@ function openSquadronBriefing(mission: 'sullust' | 'nonnah' | 'corellia' | 'kile
   } else if (mission === 'corellia') {
     rbHoloLabel.textContent = 'Tactical Hologram // T-65B X-Wing';
     rbTheaterTag.textContent = 'Coronet City Coastal Bay';
-    rbSpeaker.textContent = 'Admiral Ackbar // Rebel Alliance Command';
+    rbSpeaker.textContent = 'Rebel Alliance Intelligence // Rogue Squadron';
     rbSeries.textContent = 'Rogue Squadron 3D / Mission 04';
     rbTitle.textContent = 'Defection at Corellia';
     rbTranscript.textContent =
-      'Rogue Squadron, Admiral Ackbar speaking. Imperial General Crix Madine is defecting from Coronet Spaceport with vital Imperial intelligence. Rendezvous with his Lambda shuttle over Coronet Bay, eliminate harbor turbolasers, AT-PT patrols, and TIE Interceptor/Bomber wings, and destroy the 3 harbor jamming pylons so Madine punches cleanly to hyperspace!';
+      'Rogue Squadron tactical briefing: Imperial General Crix Madine is defecting from Coronet Spaceport with vital Imperial intelligence. Rendezvous with his Lambda shuttle over Coronet Bay, eliminate harbor turbolasers, AT-PT patrols, and TIE Interceptor/Bomber wings, and destroy the 3 harbor jamming pylons so Madine punches cleanly to hyperspace!';
     rbObjList.innerHTML = [
       '01 Escort Madine Lambda Shuttle',
       '02 Clear Harbor Turbolasers & AT-PTs',
@@ -989,16 +991,16 @@ function openSquadronBriefing(mission: 'sullust' | 'nonnah' | 'corellia' | 'kile
     rbSeries.textContent = 'Rogue Squadron 3D / Mission 08';
     rbTitle.textContent = 'Assault on Kile II';
     rbTranscript.textContent =
-      'Rogue Squadron, Admiral Ackbar here. Imperial Intelligence operates a hidden spaceport atop the ochre canyons of Kile II. Fly low through the sandstone gorge to destroy 4 Imperial Sensor Arrays, storm the Spaceport mesa to eliminate fuel silos and anchored Sentinel transports, and demolish the Command Center!';
+      'Rogue Squadron, Admiral Ackbar here. Imperial Intelligence operates a heavily fortified spaceport beyond the 4,400-meter ochre canyons of Kile II. Fly low through the sandstone gorge to destroy 6 Imperial Sensor Arrays, storm the Spaceport mesa to eliminate 6 fuel silos, 3 Sentinel transports, and 2 shield relays, then smash the Imperial Command Center and its Gozanti cruiser escorts!';
     rbObjList.innerHTML = [
-      '01 Destroy 4 Canyon Sensor Arrays',
-      '02 Smash 4 Silos & 2 Sentinels',
-      '03 Demolish Spaceport Command',
-      '04 Squadron Sky Rendezvous Jump',
+      '01 Destroy 6 Canyon Sensor Arrays',
+      '02 Smash 6 Silos, 3 Sentinels & 2 Relays',
+      '03 Demolish 540 HP Command & Gozantis',
+      '04 High-Altitude Skyward Extraction',
     ]
       .map((s) => `<div class="rbObjItem">${s}</div>`)
       .join('');
-    rbMedalHint.textContent = 'Gold Medal Target: Under 3:40 | 18+ Imperial Kills | 0 Craft Losses';
+    rbMedalHint.textContent = 'Gold Medal Target: Under 4:50 | 24+ Imperial Kills | 0 Craft Losses';
     rbHangarBtn.textContent = 'Choose Rebel Starfighter';
   } else {
     rbHoloLabel.textContent = 'Tactical Hologram // T-65B X-Wing';
@@ -1020,11 +1022,13 @@ function openSquadronBriefing(mission: 'sullust' | 'nonnah' | 'corellia' | 'kile
     rbHangarBtn.textContent = 'Choose Rebel Starfighter';
   }
 
+  rbVoiceBtn.style.display = mission === 'corellia' ? 'none' : '';
   audio.setMusicOverride('hangar');
   audio.setMusic('hangar');
   playCurrentBriefingVoice();
 
-  syncBriefingFocus(3);
+  const visBtns = getVisibleBriefingBtns();
+  syncBriefingFocus(Math.max(0, visBtns.length - 1));
   briefingOverlay.style.display = 'flex';
   cancelAnimationFrame(briefingHoloRaf);
   briefingHoloRaf = requestAnimationFrame(drawXWingBriefingHologram);
@@ -3117,6 +3121,7 @@ const closeRespawnPicker = () => {
 
 const confirmRespawnDeploy = () => {
   if (!game || !assaultShipPickerOpen) return;
+  const savedCamMode = game.shipCamMode;
   if (game.assault.active && game.assault.awaitingShipSelect) {
     closeRespawnPicker();
     selectedShip = respawnShipChoice;
@@ -3141,6 +3146,12 @@ const confirmRespawnDeploy = () => {
     game.jediStarfighter.deployRespawnShip(respawnShipChoice);
   } else {
     return;
+  }
+  // Lock shipCamMode strictly across respawn and enforce post-spawn input grace window
+  game.shipCamMode = savedCamMode;
+  pendingOpts.shipCamMode = savedCamMode;
+  if (game.activeShip) {
+    game.activeShip.spawnInputGraceT = Math.max(game.activeShip.spawnInputGraceT, 0.65);
   }
   if (!game.input.usingGamepad && !game.input.pad.connected && !game.input.isMobile) {
     game.input.requestLock();

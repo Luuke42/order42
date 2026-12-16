@@ -14,6 +14,15 @@ import {
   loadFotgModel,
   preloadFotgModels,
 } from '../entities/fotgModels';
+import {
+  createAatRig,
+  createAtAtRig,
+  createAtPtRig,
+  createAtStRig,
+  createAtTeRig,
+  createHailfireRig,
+  createSpiderDroidRig,
+} from '../entities/vehicleRig';
 import { buildRogueLiteFighterMesh, type FoilPivot } from '../entities/shipMeshes';
 import { buildStaticHangarCloneGuard, updateHangarCloneGuard } from '../entities/cloneTrooper';
 import { loadMaceWinduSource, MaceWinduSkin } from '../entities/maceWindu';
@@ -1761,21 +1770,35 @@ export async function buildShowcaseModel(
     }
   } else if (item.kind === 'atte') {
     await loadFotgAnimatedModel('atte', isMobile);
-    const anim = cloneFotgAnimatedModel('atte');
-    if (anim) {
-      root.add(anim.root);
-      if (anim.clips.length > 0) {
-        mixer = new THREE.AnimationMixer(anim.root);
-        const act = mixer.clipAction(anim.clips[0]);
-        act.play();
-      }
+    const rig = createAtTeRig();
+    if (rig) {
+      root.add(rig.root);
+      mixer = rig.mixer;
       animate = (dt, t, st) => {
-        if (mixer && st.actionActive) {
-          mixer.update(dt * 1.15);
-        } else if (st.actionActive) {
-          anim.root.position.y = Math.abs(Math.sin(t * 3.8)) * 0.14;
-        }
+        rig.update({
+          dt,
+          speed: st.actionActive ? 5.2 : 0,
+          turretYaw: st.actionActive ? Math.sin(t * 0.9) * 0.55 : 0,
+          turretPitch: st.actionActive ? 0.08 + Math.sin(t * 1.4) * 0.12 : 0,
+        });
       };
+    } else {
+      const anim = cloneFotgAnimatedModel('atte');
+      if (anim) {
+        root.add(anim.root);
+        if (anim.clips.length > 0) {
+          mixer = new THREE.AnimationMixer(anim.root);
+          const act = mixer.clipAction(anim.clips[0]);
+          act.play();
+        }
+        animate = (dt, t, st) => {
+          if (mixer && st.actionActive) {
+            mixer.update(dt * 1.15);
+          } else if (st.actionActive) {
+            anim.root.position.y = Math.abs(Math.sin(t * 3.8)) * 0.14;
+          }
+        };
+      }
     }
   } else if (item.kind === 'speeder_glb' && item.speederId) {
     if (item.fotgKey) await loadFotgModel(item.fotgKey, isMobile, base);
@@ -1971,32 +1994,106 @@ export async function buildShowcaseModel(
     }
   } else if (item.kind === 'fotg_model' && item.fotgKey) {
     await loadFotgModel(item.fotgKey, isMobile, base);
-    const m = cloneFotgModel(item.fotgKey);
-    if (m) {
-      if (item.category === 'capitals') {
-        capitalGlowGroup = attachCapitalEngineGlows(m, item.fotgKey, {
-          color: item.faction.includes('Separatist') ? 0xff9248 : 0x5cd8ff,
-          plumeLen: 2.2,
-          flares: !isMobile,
-        });
-        if (capitalGlowGroup) capitalGlowGroup.visible = false;
-      }
-      root.add(m);
-      if (item.category === 'walkers') {
+    if (item.fotgKey === 'atat') {
+      const rig = createAtAtRig();
+      if (rig) {
+        root.add(rig.root);
         animate = (_dt, t, st) => {
-          if (!st.actionActive) {
-            m.position.y = 0;
-            m.rotation.z = 0;
-            return;
-          }
-          if (item.fotgKey === 'aat') {
-            m.position.y = Math.sin(t * 3.4) * 0.16;
-            m.rotation.y = Math.sin(t * 1.4) * 0.24;
-          } else {
+          rig.update({
+            walkPhase: st.actionActive ? t * 1.45 : 0,
+            strideAmp: st.actionActive ? 1.0 : 0.0,
+            headYaw: st.actionActive ? Math.sin(t * 0.85) * 0.48 : 0,
+            headPitch: st.actionActive ? 0.08 + Math.sin(t * 1.3) * 0.12 : 0.06,
+          });
+        };
+      }
+    } else if (item.fotgKey === 'atst') {
+      const rig = createAtStRig();
+      if (rig) {
+        root.add(rig.root);
+        animate = (_dt, t, st) => {
+          rig.update({
+            walkPhase: st.actionActive ? t * 3.2 : 0,
+            strideAmp: st.actionActive ? 1.0 : 0.0,
+            headYaw: st.actionActive ? Math.sin(t * 1.1) * 0.65 : 0,
+            headPitch: st.actionActive ? Math.sin(t * 1.6) * 0.16 : 0,
+          });
+        };
+      }
+    } else if (item.fotgKey === 'atpt') {
+      const rig = createAtPtRig();
+      if (rig) {
+        root.add(rig.root);
+        animate = (_dt, t, st) => {
+          rig.update({
+            walkPhase: st.actionActive ? t * 4.2 : 0,
+            strideAmp: st.actionActive ? 1.0 : 0.0,
+            chinYaw: st.actionActive ? Math.sin(t * 1.3) * 0.55 : 0,
+            chinPitch: st.actionActive ? Math.sin(t * 1.9) * 0.18 : 0,
+          });
+        };
+      }
+    } else if (item.fotgKey === 'hailfire') {
+      const rig = createHailfireRig();
+      if (rig) {
+        root.add(rig.root);
+        animate = (dt, t, st) => {
+          rig.update({
+            dt,
+            speed: st.actionActive ? 8.5 : 0,
+            rackPitch: st.actionActive ? -0.14 + Math.sin(t * 1.4) * 0.22 : 0,
+            phase: t * 3.2,
+          });
+        };
+      }
+    } else if (item.fotgKey === 'homing_spider' || item.fotgKey === 'dwarf_spider') {
+      const rig = createSpiderDroidRig(item.fotgKey);
+      if (rig) {
+        root.add(rig.root);
+        animate = (_dt, t, st) => {
+          rig.update({
+            walkPhase: st.actionActive ? t * (item.fotgKey === 'dwarf_spider' ? 4.4 : 2.8) : 0,
+            strideAmp: st.actionActive ? 1.0 : 0.0,
+            turretYaw: st.actionActive ? Math.sin(t * 1.05) * 0.72 : 0,
+            turretPitch: st.actionActive ? Math.sin(t * 1.5) * 0.18 : 0,
+          });
+        };
+      }
+    } else if (item.fotgKey === 'aat') {
+      const rig = createAatRig();
+      if (rig) {
+        root.add(rig.root);
+        animate = (_dt, t, st) => {
+          rig.update({
+            hoverPhase: t * (st.actionActive ? 2.6 : 1.4),
+            turretYaw: st.actionActive ? Math.sin(t * 0.9) * 0.85 : 0,
+            barrelPitch: st.actionActive ? -0.06 + Math.sin(t * 1.5) * 0.14 : 0,
+          });
+        };
+      }
+    } else {
+      const m = cloneFotgModel(item.fotgKey);
+      if (m) {
+        if (item.category === 'capitals') {
+          capitalGlowGroup = attachCapitalEngineGlows(m, item.fotgKey, {
+            color: item.faction.includes('Separatist') ? 0xff9248 : 0x5cd8ff,
+            plumeLen: 2.2,
+            flares: !isMobile,
+          });
+          if (capitalGlowGroup) capitalGlowGroup.visible = false;
+        }
+        root.add(m);
+        if (item.category === 'walkers') {
+          animate = (_dt, t, st) => {
+            if (!st.actionActive) {
+              m.position.y = 0;
+              m.rotation.z = 0;
+              return;
+            }
             m.position.y = Math.abs(Math.sin(t * 4.6)) * 0.12;
             m.rotation.z = Math.sin(t * 4.6) * 0.04;
-          }
-        };
+          };
+        }
       }
     }
   }
@@ -2703,7 +2800,7 @@ export class MenuPreview3D {
           sfoilsOpen: true,
           airbrakesOpen: false,
           enginesLit: true,
-          actionActive: item.kind === 'mace_windu' || item.kind === 'podracer' || item.kind === 'atte',
+          actionActive: item.kind === 'mace_windu' || item.kind === 'podracer' || item.kind === 'atte' || item.category === 'walkers',
           sfoilBlend: 1,
           airbrakeBlend: 0,
         };

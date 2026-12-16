@@ -144,6 +144,18 @@ export class Game {
   get cockpitView(): boolean { return this.shipCamMode === 'cockpit'; }
   set cockpitView(v: boolean) { this.shipCamMode = v ? 'cockpit' : 'standard'; }
   setCockpitView(v: boolean) { this.cockpitView = v; }
+  /** True whenever any space/atmospheric mode's ship respawn picker is currently open. */
+  isRespawnPickerOpen(): boolean {
+    return !!(
+      (this.assault?.active && this.assault.awaitingShipSelect) ||
+      (this.nonnah?.active && this.nonnah.awaitingShipSelect) ||
+      (this.sullust?.active && this.sullust.awaitingShipSelect) ||
+      (this.corellia?.active && this.corellia.awaitingShipSelect) ||
+      (this.kile2?.active && this.kile2.awaitingShipSelect) ||
+      (this.jediStarfighter?.active && this.jediStarfighter.awaitingShipSelect)
+    );
+  }
+
   cycleShipCamMode(): ShipCamMode {
     this.shipCamMode = this.shipCamMode === 'standard' ? 'close' : this.shipCamMode === 'close' ? 'cockpit' : 'standard';
     return this.shipCamMode;
@@ -2233,14 +2245,7 @@ export class Game {
     const dlgOpen = isDialogueOpen();
     const modalOpen = !!this.isUiModalOpen?.() || dlgOpen || this.workbench.active;
     const inHangarSelect = !!(this.sullust?.inHangar || this.jediStarfighter?.inHangar);
-    const inRespawnPicker = !!(
-      (this.assault?.active && this.assault.awaitingShipSelect) ||
-      (this.nonnah?.active && this.nonnah.awaitingShipSelect) ||
-      (this.sullust?.active && this.sullust.awaitingShipSelect) ||
-      (this.corellia?.active && this.corellia.awaitingShipSelect) ||
-      (this.kile2?.active && this.kile2.awaitingShipSelect) ||
-      (this.jediStarfighter?.active && this.jediStarfighter.awaitingShipSelect)
-    );
+    const inRespawnPicker = this.isRespawnPickerOpen();
     const wasUiOverlay = !this.started || this.paused || modalOpen || inRespawnPicker || inHangarSelect;
     const wasHelpOpen = !wasUiOverlay && this.hud.showHelp;
     const wasMapOpen = !wasUiOverlay && !wasHelpOpen && this.hud.showBig;
@@ -2851,7 +2856,7 @@ export class Game {
   }
 
   private updateStormRainAudio() {
-    const inRespawnPicker = !!(this.assault?.active && this.assault.awaitingShipSelect);
+    const inRespawnPicker = this.isRespawnPickerOpen();
     const modalBlocking = !!this.isUiModalOpen?.() && !inRespawnPicker;
     if (!this.started || this.paused || modalBlocking) {
       this.audio.stormRain(0);

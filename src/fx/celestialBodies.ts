@@ -56,15 +56,16 @@ export const CELESTIAL_GLSL_NOISE = /* glsl */ `
     }
     return s;
   }
-  // Bump-mapping on unparametrized surfaces (Mikkelsen), works in any consistent space
+  // Footprint-clamped Mikkelsen bump-mapping (zero sub-pixel aliasing / shimmer at orbital distances)
   vec3 cPerturbNormal(vec3 surfPos, vec3 surfNorm, float height, float scale) {
     vec3 sigS = dFdx(surfPos);
     vec3 sigT = dFdy(surfPos);
     vec3 r1 = cross(sigT, surfNorm);
     vec3 r2 = cross(surfNorm, sigS);
     float det = dot(sigS, r1);
-    float dBs = dFdx(height);
-    float dBt = dFdy(height);
+    if (abs(det) < 1e-12 || scale <= 1e-5) return surfNorm;
+    float dBs = clamp(dFdx(height), -0.18, 0.18);
+    float dBt = clamp(dFdy(height), -0.18, 0.18);
     vec3 grad = sign(det) * (dBs * r1 + dBt * r2);
     return normalize(abs(det) * surfNorm - scale * grad);
   }
@@ -354,57 +355,63 @@ export function createTythonPlanet(radius: number, sunDir: THREE.Vector3, isMobi
         vec3 V = normalize(cameraPosition - vWP);
         vec3 L = normalize(uSunDir);
 
+        // Screen-space footprint anti-aliasing so Tython stays velvety smooth from orbit (zero shimmer)
+        float pxFoot = length(fwidth(p));
+        float hiFreqFade = 1.0 - smoothstep(0.0020, 0.0110, pxFoot);
+        float midFreqFade = 1.0 - smoothstep(0.0045, 0.0180, pxFoot);
+
         // Grounded Mandalorian Tython continents (~65-70% landmass) + winding coastal fjords & inland seas
         vec3 warp = vec3(cFbm3(p * 1.7 + 4.2), cFbm3(p * 1.7 - 2.9), cFbm3(p * 1.7 + 9.1)) - 0.5;
-        float cont = cFbm3(p * 1.95 + warp * 0.95) * 0.76 + cFbm3(p * 7.2 + warp * 1.1) * 0.24;
-        // Winding inland seas, rivers & fjords carved through continents
+        float contLo = cFbm3(p * 1.95 + warp * 0.95);
+        float contHi = mix(0.5, cFbm3(p * 7.2 + warp * 1.1), hiFreqFade);
+        float cont = contLo * 0.76 + contHi * 0.24;
+        // Winding inland seas, rivers & fjords carved through continents (footprint-widened anti-aliased edge)
         float riverField = abs(cFbm3(p * 3.8 + warp * 1.65) - 0.50);
-        float fjordCut = (1.0 - smoothstep(0.008, 0.042, riverField)) * 0.085;
+        float fjordAA = max(0.034, pxFoot * 3.2);
+        float fjordCut = (1.0 - smoothstep(0.008, 0.008 + fjordAA, riverField)) * 0.085 * (0.35 + 0.65 * midFreqFade);
         float sea = 0.445;
         float elev = cont - sea - fjordCut;
         float lat = abs(p.y);
-        float ridge = cRidged3(p * 6.4 + warp * 2.1);
+        float ridge = mix(0.45, cRidged3(p * 6.4 + warp * 2.1), hiFreqFade);
         float canyonN = cFbm3(p * 4.2 - warp * 1.4);
         float moist = cFbm3(p * 3.2 + 11.7);
 
-        vec3 albedo;
-        float isOcean = 1.0 - smoothstep(-0.005, 0.006, elev);
-        float spec = 0.0;
-        if (elev < 0.0) {
-          // Dark teal inland seas, rivers & coastal fjords (#265359 coastal -> #1c3e44 deep teal)
-          float depth = clamp(-elev / 0.14, 0.0, 1.0);
-          vec3 fjordShallow = vec3(0.026, 0.098, 0.112); // #265359 linear
-          vec3 inlandTeal = vec3(0.015, 0.056, 0.068);   // #1c3e44 linear
-          vec3 abyssTeal = vec3(0.008, 0.028, 0.040);
-          albedo = mix(fjordShallow, inlandTeal, smoothstep(0.0, 0.35, depth));
-          albedo = mix(albedo, abyssTeal, smoothstep(0.35, 1.0, depth));
-          spec = 0.85;
-        } else {
-          float e = clamp(elev / 0.24, 0.0, 1.0);
-          // Grounded muted olive-sage & deep forest continents (#4a5c3a, #35482e)
-          vec3 oliveSage = vec3(0.082, 0.126, 0.052);    // #4a5c3a linear
-          vec3 deepForest = vec3(0.042, 0.075, 0.032);   // #35482e linear
-          // Weathered ochre-brown rocky mountain ridges & canyon basins (#7a6854, #8e765c)
-          vec3 ochreRock = vec3(0.205, 0.146, 0.094);    // #7a6854 linear
-          vec3 canyonBasin = vec3(0.278, 0.188, 0.114);  // #8e765c linear
-          vec3 coastalSilt = vec3(0.145, 0.125, 0.085);
-          vec3 highSlate = vec3(0.165, 0.148, 0.130);
-          vec3 frostCap = vec3(0.64, 0.70, 0.74);
+        // Smooth C1 shoreline transition eliminates sharp coast derivative kink
+        float coastAA = max(0.006, pxFoot * 1.6);
+        float isOcean = 1.0 - smoothstep(-coastAA, coastAA, elev);
+        float depth = clamp(-elev / 0.14, 0.0, 1.0);
+        vec3 fjordShallow = vec3(0.026, 0.098, 0.112); // #265359 linear
+        vec3 inlandTeal = vec3(0.015, 0.056, 0.068);   // #1c3e44 linear
+        vec3 abyssTeal = vec3(0.008, 0.028, 0.040);
+        vec3 oceanCol = mix(fjordShallow, inlandTeal, smoothstep(0.0, 0.35, depth));
+        oceanCol = mix(oceanCol, abyssTeal, smoothstep(0.35, 1.0, depth));
 
-          albedo = mix(oliveSage, deepForest, smoothstep(0.40, 0.64, moist));
-          // Intertwined weathered ochre-brown canyon basins & rocky mountain spines
-          float aridMask = smoothstep(0.48, 0.28, moist) * smoothstep(0.05, 0.36, e) + smoothstep(0.56, 0.76, canyonN) * 0.55;
-          albedo = mix(albedo, canyonBasin, clamp(aridMask * 0.72, 0.0, 0.85));
-          albedo = mix(albedo, ochreRock, smoothstep(0.38, 0.72, ridge * (0.55 + e * 1.1)));
-          albedo = mix(coastalSilt, albedo, smoothstep(0.0, 0.065, e));
-          albedo = mix(albedo, highSlate, smoothstep(0.68, 0.90, ridge * e * 1.45));
-          albedo = mix(albedo, frostCap, smoothstep(0.86, 0.97, lat) * 0.72);
-        }
+        float e = clamp(elev / 0.24, 0.0, 1.0);
+        vec3 oliveSage = vec3(0.082, 0.126, 0.052);    // #4a5c3a linear
+        vec3 deepForest = vec3(0.042, 0.075, 0.032);   // #35482e linear
+        vec3 ochreRock = vec3(0.205, 0.146, 0.094);    // #7a6854 linear
+        vec3 canyonBasin = vec3(0.278, 0.188, 0.114);  // #8e765c linear
+        vec3 coastalSilt = vec3(0.145, 0.125, 0.085);
+        vec3 highSlate = vec3(0.165, 0.148, 0.130);
+        vec3 frostCap = vec3(0.64, 0.70, 0.74);
+
+        vec3 landCol = mix(oliveSage, deepForest, smoothstep(0.40, 0.64, moist));
+        float aridMask = smoothstep(0.48, 0.28, moist) * smoothstep(0.05, 0.36, e) + smoothstep(0.56, 0.76, canyonN) * 0.55;
+        landCol = mix(landCol, canyonBasin, clamp(aridMask * 0.72, 0.0, 0.85));
+        landCol = mix(landCol, ochreRock, smoothstep(0.38, 0.72, ridge * (0.55 + e * 1.1)));
+        landCol = mix(coastalSilt, landCol, smoothstep(0.0, 0.065, e));
+        landCol = mix(landCol, highSlate, smoothstep(0.68, 0.90, ridge * e * 1.45));
+        landCol = mix(landCol, frostCap, smoothstep(0.86, 0.97, lat) * 0.72);
+
+        vec3 albedo = mix(landCol, oceanCol, isOcean);
+        float spec = 0.85 * isOcean;
         albedo = mix(albedo, vec3(0.52, 0.62, 0.68), smoothstep(0.90, 0.98, lat) * isOcean * 0.6);
 
-        // Terrain relief normal (land only)
-        float hgt = max(elev, 0.0) * 1.25 + ridge * max(elev, 0.0) * 0.72;
-        vec3 Nb = cPerturbNormal(vWP, N, hgt, 10.5);
+        // Smooth C1 land elevation + fwidth-filtered normal perturbation (zero coastline kink or orbital shimmer!)
+        float softLandElev = smoothstep(-0.008, 0.030, elev) * max(elev, 0.0);
+        float hgt = softLandElev * (1.25 + ridge * 0.65);
+        float bumpScale = 3.6 * hiFreqFade * smoothstep(0.08, 0.32, max(dot(N, V), 0.0));
+        vec3 Nb = cPerturbNormal(vWP, N, hgt, bumpScale);
 
         float ndlRaw = dot(N, L);
         float ndl = dot(Nb, L);
@@ -422,11 +429,12 @@ export function createTythonPlanet(radius: number, sunDir: THREE.Vector3, isMobi
         col += albedo * vec3(0.24, 0.18, 0.14) * twilight * 0.35;
         col += albedo * vec3(0.012, 0.018, 0.028) * (0.28 + 0.72 * terminator);
 
-        // Subtle teal-sun specular sheen on inland seas & fjords
+        // Subtle anti-aliased teal-sun specular sheen on inland seas & fjords
         vec3 H = normalize(L + V);
         float fres = 0.02 + 0.98 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
-        float glint = pow(max(dot(N, H), 0.0), 180.0) * 1.15 + pow(max(dot(N, H), 0.0), 26.0) * 0.10;
-        col += vec3(0.92, 0.96, 0.94) * glint * spec * isOcean * terminator * (1.0 - shadow);
+        float glintPow = mix(140.0, 42.0, clamp(pxFoot * 75.0, 0.0, 1.0));
+        float glint = pow(max(dot(N, H), 0.0), glintPow) * mix(1.05, 0.45, clamp(pxFoot * 75.0, 0.0, 1.0)) + pow(max(dot(N, H), 0.0), 24.0) * 0.10;
+        col += vec3(0.92, 0.96, 0.94) * glint * spec * terminator * (1.0 - shadow);
         col += vec3(0.30, 0.62, 0.88) * fres * isOcean * terminator * 0.28;
 
         // Crisp pale ice-blue Rayleigh atmospheric in-scatter (#8ad0ff) on the sunlit limb
@@ -457,12 +465,16 @@ export function createTythonPlanet(radius: number, sunDir: THREE.Vector3, isMobi
         vec3 p = vObj;
         float c = cos(uCloudRot), s = sin(uCloudRot);
         vec3 q = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
+        float cFoot = length(fwidth(q));
+        float wispFade = 1.0 - smoothstep(0.0022, 0.0105, cFoot);
+        float fineFade = 1.0 - smoothstep(0.0012, 0.0062, cFoot);
         vec3 w = vec3(cFbm3(q * 2.5 + 3.1), cFbm3(q * 2.5 - 1.7), cFbm3(q * 2.5 + 8.4));
         float f = cFbm3(q * 3.4 + w * 1.45);
-        float wisp = cFbm3(q * 8.2 - w * 1.9);
+        float wisp = mix(0.50, cFbm3(q * 8.2 - w * 1.9), wispFade);
         float band = 0.62 + 0.38 * cos(q.y * 7.5 + w.x * 2.4);
-        float dens = smoothstep(0.565, 0.76, (f * 0.72 + wisp * 0.28) * (0.85 + 0.24 * band));
-        float fine = cFbm3(q * 15.0 + w * 2.6);
+        float aaSoft = clamp(cFoot * 4.5, 0.0, 0.06);
+        float dens = smoothstep(0.565 - aaSoft, 0.76 + aaSoft, (f * 0.72 + wisp * 0.28) * (0.85 + 0.24 * band));
+        float fine = mix(0.52, cFbm3(q * 15.0 + w * 2.6), fineFade);
         dens *= 0.58 + 0.58 * fine;
         vec3 N = normalize(vWN);
         vec3 V = normalize(cameraPosition - vWP);
@@ -480,7 +492,8 @@ export function createTythonPlanet(radius: number, sunDir: THREE.Vector3, isMobi
     transparent: true,
     depthWrite: false,
   });
-  const clouds = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.012, seg, Math.round(seg * 0.66)), cloudMat);
+  // Widened concentric atmosphere shell separation (1.018 clouds / 1.052 Rayleigh rim) eliminates depth-buffer shimmer from orbit
+  const clouds = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.018, seg, Math.round(seg * 0.66)), cloudMat);
 
   const atmoMat = new THREE.ShaderMaterial({
     uniforms: shared,
@@ -505,7 +518,7 @@ export function createTythonPlanet(radius: number, sunDir: THREE.Vector3, isMobi
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const atmo = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.038, seg, Math.round(seg * 0.66)), atmoMat);
+  const atmo = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.052, seg, Math.round(seg * 0.66)), atmoMat);
 
   const hazeMat = new THREE.ShaderMaterial({
     uniforms: shared,

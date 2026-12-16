@@ -13,6 +13,7 @@ import {
   loadFotgModel,
   preloadFotgForMap,
 } from '../entities/fotgModels';
+import { createAtPtRig, type AtPtRigController } from '../entities/vehicleRig';
 import { getTerrainPhotoUniform } from '../world/terrainTextures';
 
 export interface Kile2Objective {
@@ -35,6 +36,8 @@ type Kile2EnemyKind =
   | 'sensor_array'
   | 'fuel_silo'
   | 'sentinel_transport'
+  | 'shield_relay'
+  | 'gozanti_cruiser'
   | 'command_center'
   | 'turbolaser'
   | 'atpt'
@@ -60,6 +63,7 @@ interface Kile2Enemy {
   fireCD: number;
   phase: number;
   spinPart?: THREE.Object3D | null;
+  atptRig?: AtPtRigController | null;
   fallT?: number;
   target: SpaceTarget;
 }
@@ -82,9 +86,10 @@ interface Kile2Bolt {
   fromAlly: boolean;
 }
 
-const START_Z = 2250;
-const PLATEAU_Z = -860;
-const COMMAND_Z = -1140;
+// ~4,420m twisting ochre-red canyon from southern entrance (3400) to Spaceport mesa (-1020)
+const START_Z = 3400;
+const PLATEAU_Z = -1020;
+const COMMAND_Z = -1340;
 
 const KILE2_GLSL_NOISE = `
   float k2Hash2(vec2 p) {
@@ -320,8 +325,10 @@ export class Kile2Mission {
 
   private commandCenterWreck: THREE.Group | null = null;
   private commandCenterEnemy: Kile2Enemy | null = null;
+  private commandShieldDome: THREE.Mesh | null = null;
+  private commandShieldToastCD = 0;
 
-  private rendezvousPos = new THREE.Vector3(0, 420, COMMAND_Z - 320);
+  private rendezvousPos = new THREE.Vector3(0, 460, COMMAND_Z - 340);
   private rendezvousGroup = new THREE.Group();
   private rendezvousRingA: THREE.Mesh | null = null;
   private rendezvousRingB: THREE.Mesh | null = null;
@@ -491,6 +498,8 @@ export class Kile2Mission {
     playerShip.occupied = true;
     playerShip.placeFlying(startX, startY, START_Z, Math.PI, 98);
     playerShip.sfoilTarget = 0;
+    playerShip.sfoilOpen = 0;
+    playerShip.applyFoils();
 
     const p = this.game.player;
     p.dead = false;
@@ -514,7 +523,7 @@ export class Kile2Mission {
     this.applyAtmosphere();
     this.radio(
       'intro',
-      'ACKBAR: Stay low inside the Kile II sandstone canyons! Knock out all 4 Imperial Sensor Arrays before assaulting the Spaceport plateau!',
+      'ACKBAR: Stay low inside the 4,400m Kile II sandstone canyons! Knock out all 6 Imperial Sensor Arrays before storming the Spaceport mesa!',
       '#ffb85c',
     );
     this.game.audio.setMusic('assault_atmo');
@@ -591,11 +600,9 @@ export class Kile2Mission {
         }
         world.sun.shadow.bias = -0.00024;
         world.sun.shadow.normalBias = 0.11;
-        const tx = Math.round(cam.position.x / 2) * 2;
-        const ty = Math.round(cam.position.y / 2) * 2;
-        const tz = Math.round(cam.position.z / 2) * 2;
-        world.sun.target.position.set(tx, ty, tz);
-        world.sun.position.set(tx + 360, ty + 420, tz - 340);
+        // Smooth un-snapped directional sun follow eliminates 2m shadow-camera twitch jitter
+        world.sun.target.position.set(cam.position.x, cam.position.y, cam.position.z);
+        world.sun.position.set(cam.position.x + 360, cam.position.y + 420, cam.position.z - 340);
         world.sun.target.updateMatrixWorld();
         world.sun.updateMatrixWorld();
       }
@@ -663,12 +670,12 @@ export class Kile2Mission {
     this.skyDomeMesh = skyDome;
     this.group.add(skyDome);
 
-    // 2. Ochre-Red Sandstone Canyon & Elevated Imperial Spaceport Mesa Terrain
-    const segX = mob ? 124 : 188;
-    const segZ = mob ? 160 : 236;
-    const terrainGeo = new THREE.PlaneGeometry(4400, 5600, segX, segZ);
+    // 2. Ochre-Red Sandstone Canyon (~4,400m) & Elevated Imperial Spaceport Mesa Terrain
+    const segX = mob ? 128 : 192;
+    const segZ = mob ? 190 : 272;
+    const terrainGeo = new THREE.PlaneGeometry(4800, 7400, segX, segZ);
     terrainGeo.rotateX(-Math.PI / 2);
-    terrainGeo.translate(0, 0, 260);
+    terrainGeo.translate(0, 0, 720);
     const pos = terrainGeo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < pos.count; i++) {
       pos.setY(i, kile2HeightAt(pos.getX(i), pos.getZ(i)));
@@ -725,8 +732,8 @@ export class Kile2Mission {
     const cyanGlow = new THREE.MeshBasicMaterial({ color: 0x72e6ff });
     this.beaconGlowMat = new THREE.MeshBasicMaterial({ color: 0xff3b28 });
 
-    // Three Imperial armored canyon sensor bridges spanning the twisting sandstone gorge
-    for (const bz of [1460, 680, -80]) {
+    // Five Imperial armored canyon sensor bridges spanning the 4,400m twisting sandstone gorge
+    for (const bz of [2780, 2120, 1460, 820, 180]) {
       const cx = kile2CenterX(bz);
       const by = kile2HeightAt(cx, bz) + 42;
       const span = new THREE.Mesh(new THREE.BoxGeometry(270, 5.5, 18), impSteel);
@@ -745,10 +752,11 @@ export class Kile2Mission {
 
     // Kile II Imperial Spaceport Landing Pads & Perimeter Bastion Towers on the Mesa Plateau
     const padPositions: [number, number][] = [
-      [-155, PLATEAU_Z - 65],
-      [155, PLATEAU_Z - 65],
-      [-135, PLATEAU_Z + 115],
-      [135, PLATEAU_Z + 115],
+      [-165, PLATEAU_Z - 75],
+      [165, PLATEAU_Z - 75],
+      [0, PLATEAU_Z + 12],
+      [-145, PLATEAU_Z + 125],
+      [145, PLATEAU_Z + 125],
     ];
     for (const [px, pz] of padPositions) {
       const py = kile2HeightAt(px, pz);
@@ -759,9 +767,39 @@ export class Kile2Mission {
       this.group.add(deck, rim);
     }
 
+    // Translucent cyan Command Center deflector shield dome (blocks all early hits until Stage 2!)
+    const cmdY = kile2HeightAt(0, COMMAND_Z);
+    const shieldMat = new THREE.MeshBasicMaterial({
+      color: 0x5ae8ff,
+      transparent: true,
+      opacity: 0.24,
+      wireframe: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const shieldDome = new THREE.Mesh(
+      new THREE.SphereGeometry(72, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      shieldMat,
+    );
+    const shieldWire = new THREE.Mesh(
+      new THREE.SphereGeometry(72.5, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      new THREE.MeshBasicMaterial({
+        color: 0x9ef4ff,
+        transparent: true,
+        opacity: 0.34,
+        wireframe: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    shieldDome.add(shieldWire);
+    shieldDome.position.set(0, cmdY - 2, COMMAND_Z);
+    this.commandShieldDome = shieldDome;
+    this.group.add(shieldDome);
+
     // Command Center Wreckage (hidden until Stage 2 Command Center collapses)
     this.commandCenterWreck = new THREE.Group();
-    const cmdY = kile2HeightAt(0, COMMAND_Z);
     const wreckBase = new THREE.Mesh(new THREE.CylinderGeometry(34, 42, 16, 10), impDark);
     wreckBase.position.set(0, cmdY + 8, COMMAND_Z);
     wreckBase.rotation.z = 0.12;
@@ -830,31 +868,53 @@ export class Kile2Mission {
       });
     }
 
-    // 7. Imperial Order of Battle (Strictly Canonical Galactic Civil War Units)
-    // Stage 0 (Canyon Penetration): 4 Imperial Sensor / Radar Arrays + Canyon Turbolasers + Patrolling TIE Fighters
+    // 7. Imperial Order of Battle (Strictly Canonical 4-Stage Galactic Civil War Raid)
+    // Stage 0 (~4,400m Canyon Penetration): 6 Sensor Arrays + Canyon Rim Turbolasers + 2 Patrol TIE Waves
     const sensorCoords: [number, number][] = [
-      [kile2CenterX(1460) - 96, 1460],
-      [kile2CenterX(1060) + 104, 1060],
-      [kile2CenterX(680) - 98, 680],
-      [kile2CenterX(-80) + 98, -80],
+      [kile2CenterX(2780) - 96, 2780],
+      [kile2CenterX(2120) + 102, 2120],
+      [kile2CenterX(1460) - 98, 1460],
+      [kile2CenterX(820) + 104, 820],
+      [kile2CenterX(180) - 96, 180],
+      [kile2CenterX(-340) + 98, -340],
     ];
     for (let i = 0; i < sensorCoords.length; i++) {
       const [sx, sz] = sensorCoords[i];
       const sy = kile2HeightAt(sx, sz);
       this.spawnEnemy('sensor_array', `Canyon Sensor Array ${i + 1}`, sx, sy, sz, 0, true, 68, 13.5);
     }
-    for (let i = 0; i < (mob ? 3 : 5); i++) {
-      const tz = 1650 - i * 380;
-      const tx = kile2CenterX(tz) + (i % 2 === 0 ? -75 : 75);
-      this.spawnEnemy('tie_fighter', `Canyon Patrol TIE ${i + 1}`, tx, kile2HeightAt(tx, tz) + 78, tz, 0, false, 32, 9.5);
+    // Canyon rim turbolaser batteries flanking the twisting gorge
+    const rimTurretCoords: [number, number][] = [
+      [kile2CenterX(2420) + 128, 2420],
+      [kile2CenterX(1780) - 128, 1780],
+      [kile2CenterX(1120) + 132, 1120],
+      [kile2CenterX(440) - 130, 440],
+    ];
+    for (let i = 0; i < rimTurretCoords.length; i++) {
+      const [rx, rz] = rimTurretCoords[i];
+      this.spawnEnemy('turbolaser', `Canyon Rim Turbolaser ${i + 1}`, rx, kile2HeightAt(rx, rz), rz, 0, false, 48, 10.0);
+    }
+    // Patrol TIE Fighter Wave 1 (Southern Canyon Entry)
+    for (let i = 0; i < (mob ? 3 : 4); i++) {
+      const tz = 2900 - i * 420;
+      const tx = kile2CenterX(tz) + (i % 2 === 0 ? -72 : 72);
+      this.spawnEnemy('tie_fighter', `Canyon Patrol TIE ${i + 1}`, tx, kile2HeightAt(tx, tz) + 84, tz, 0, false, 32, 9.5);
+    }
+    // Patrol TIE Fighter Wave 2 (Northern Gorge Interception, wave 10)
+    for (let i = 0; i < (mob ? 3 : 4); i++) {
+      const tz = 1120 - i * 380;
+      const tx = kile2CenterX(tz) + (i % 2 === 0 ? 78 : -78);
+      this.spawnEnemy('tie_fighter', `Gorge Intercept TIE ${i + 1}`, tx, kile2HeightAt(tx, tz) + 88, tz, 10, false, 34, 9.5);
     }
 
-    // Stage 1 (Spaceport Mesa Assault): 4 Imperial Fuel Silos + 2 Anchored Sentinel Shuttles + Heavy Turbolasers + AT-PTs + Scrambling TIE Interceptors & Bombers
+    // Stage 1 (Spaceport Mesa Assault): 6 Fuel Silos + 3 Sentinel Transports + 2 Shield Relays + Articulated AT-PTs + TIE Escorts
     const siloCoords: [number, number][] = [
-      [-135, PLATEAU_Z + 115],
-      [135, PLATEAU_Z + 115],
-      [-215, PLATEAU_Z - 145],
-      [215, PLATEAU_Z - 145],
+      [-145, PLATEAU_Z + 125],
+      [145, PLATEAU_Z + 125],
+      [-235, PLATEAU_Z + 20],
+      [235, PLATEAU_Z + 20],
+      [-225, PLATEAU_Z - 165],
+      [225, PLATEAU_Z - 165],
     ];
     for (let i = 0; i < siloCoords.length; i++) {
       const [fx, fz] = siloCoords[i];
@@ -862,28 +922,38 @@ export class Kile2Mission {
       this.spawnEnemy('fuel_silo', `Imperial Fuel Silo ${i + 1}`, fx, fy, fz, 1, true, 92, 16.0);
     }
     const sentinelCoords: [number, number][] = [
-      [-155, PLATEAU_Z - 65],
-      [155, PLATEAU_Z - 65],
+      [-165, PLATEAU_Z - 75],
+      [165, PLATEAU_Z - 75],
+      [0, PLATEAU_Z + 12],
     ];
     for (let i = 0; i < sentinelCoords.length; i++) {
       const [sx, sz] = sentinelCoords[i];
       const sy = kile2HeightAt(sx, sz) + 6.5;
-      this.spawnEnemy('sentinel_transport', `Imperial Sentinel Transport ${i + 1}`, sx, sy, sz, 1, true, 108, 17.5);
+      this.spawnEnemy('sentinel_transport', `Imperial Sentinel Transport ${i + 1}`, sx, sy, sz, 1, true, 112, 17.5);
+    }
+    const relayCoords: [number, number][] = [
+      [-108, COMMAND_Z + 108],
+      [108, COMMAND_Z + 108],
+    ];
+    for (let i = 0; i < relayCoords.length; i++) {
+      const [rx, rz] = relayCoords[i];
+      this.spawnEnemy('shield_relay', `Command Shield Relay ${i + 1}`, rx, kile2HeightAt(rx, rz), rz, 1, true, 120, 15.5);
     }
     const spaceportTurrets: [number, number][] = [
-      [-78, PLATEAU_Z + 160],
-      [78, PLATEAU_Z + 160],
-      [-92, COMMAND_Z + 75],
-      [92, COMMAND_Z + 75],
+      [-82, PLATEAU_Z + 170],
+      [82, PLATEAU_Z + 170],
+      [-98, COMMAND_Z + 62],
+      [98, COMMAND_Z + 62],
     ];
     for (let i = 0; i < spaceportTurrets.length; i++) {
       const [tx, tz] = spaceportTurrets[i];
       this.spawnEnemy('turbolaser', `Spaceport Heavy Turbolaser ${i + 1}`, tx, kile2HeightAt(tx, tz), tz, 1, false, 56, 10.5);
     }
     const atptCoords: [number, number][] = [
-      [-55, PLATEAU_Z + 45],
-      [55, PLATEAU_Z + 45],
-      [0, PLATEAU_Z - 95],
+      [-62, PLATEAU_Z + 65],
+      [62, PLATEAU_Z + 65],
+      [-48, PLATEAU_Z - 115],
+      [48, PLATEAU_Z - 115],
     ];
     for (let i = 0; i < atptCoords.length; i++) {
       const [ax, az] = atptCoords[i];
@@ -916,7 +986,7 @@ export class Kile2Mission {
       );
     }
 
-    // Stage 2 (Finale Objective): Imperial Spaceport Command Center + Final Interceptor Defense Flight
+    // Stage 2 (Finale Objective): Shield collapses -> Fortified 540 HP Command Center + 2 Gozanti Light Cruisers + TIE Interceptors
     const cmdGroundY = kile2HeightAt(0, COMMAND_Z);
     this.commandCenterEnemy = this.spawnEnemy(
       'command_center',
@@ -926,15 +996,23 @@ export class Kile2Mission {
       COMMAND_Z,
       2,
       true,
-      260,
-      32.0,
+      540,
+      34.0,
     );
-    for (let i = 0; i < (mob ? 2 : 4); i++) {
+    const gozantiCoords: [number, number, number][] = [
+      [-230, cmdGroundY + 148, COMMAND_Z - 60],
+      [230, cmdGroundY + 162, COMMAND_Z + 40],
+    ];
+    for (let i = 0; i < gozantiCoords.length; i++) {
+      const [gx, gy, gz] = gozantiCoords[i];
+      this.spawnEnemy('gozanti_cruiser', `Imperial Gozanti Cruiser ${i + 1}`, gx, gy, gz, 2, false, 240, 26.0);
+    }
+    for (let i = 0; i < (mob ? 3 : 5); i++) {
       this.spawnEnemy(
         'tie_interceptor',
         `Command Guard Interceptor ${i + 1}`,
-        -190 + i * 125,
-        225 + (i % 2) * 20,
+        -220 + i * 110,
+        235 + (i % 2) * 24,
         COMMAND_Z - 220,
         2,
         false,
@@ -968,6 +1046,7 @@ export class Kile2Mission {
     const g = new THREE.Group();
     g.position.set(x, y, z);
     let spinPart: THREE.Object3D | null = null;
+    let atptRig: AtPtRigController | null = null;
 
     const steel = new THREE.MeshStandardMaterial({ color: 0x4e5662, roughness: 0.38, metalness: 0.72 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x20252d, roughness: 0.46, metalness: 0.74 });
@@ -1013,6 +1092,37 @@ export class Kile2Mission {
           .then((m) => { if (m) mountSent(m); })
           .catch(() => {});
       }
+    } else if (kind === 'shield_relay') {
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(11, 14, 10, 8), dark);
+      base.position.y = 5;
+      const pylon = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 6.2, 26, 8), steel);
+      pylon.position.y = 22;
+      const core = new THREE.Mesh(new THREE.SphereGeometry(6.8, 12, 10), new THREE.MeshBasicMaterial({ color: 0x62f0ff }));
+      core.position.y = 37;
+      const ringA = new THREE.Mesh(new THREE.TorusGeometry(10.5, 1.1, 6, 18), new THREE.MeshBasicMaterial({ color: 0x8ef4ff }));
+      ringA.position.y = 37;
+      g.add(base, pylon, core, ringA);
+      spinPart = ringA;
+    } else if (kind === 'gozanti_cruiser') {
+      const fb = new THREE.Mesh(new THREE.BoxGeometry(24, 11, 56), steel);
+      g.add(fb);
+      const mountGozanti = (mdl: THREE.Group) => {
+        mdl.scale.setScalar(1.0);
+        g.add(mdl);
+        attachCapitalEngineGlows(mdl, 'gozanti', {
+          color: 0x6ce4ff,
+          lite: this.game.isMobileGraphics,
+          flareScale: 2.4,
+        });
+        fb.visible = false;
+      };
+      const cached = cloneFotgModel('gozanti');
+      if (cached) mountGozanti(cached);
+      else {
+        void loadFotgModel('gozanti', this.game.isMobileGraphics)
+          .then((m) => { if (m) mountGozanti(m); })
+          .catch(() => {});
+      }
     } else if (kind === 'command_center') {
       const podium = new THREE.Mesh(new THREE.BoxGeometry(86, 18, 68), dark);
       podium.position.y = 9;
@@ -1053,16 +1163,19 @@ export class Kile2Mission {
       legR.position.x = 1.3;
       fb.add(pod, legL, legR);
       g.add(fb);
-      const mountAtpt = (mdl: THREE.Group) => {
-        mdl.scale.setScalar(1.85);
-        g.add(mdl);
+      const mountAtpt = (lateAttach: boolean) => {
+        const rig = createAtPtRig();
+        if (!rig) return false;
+        rig.root.scale.setScalar(1.85);
+        g.add(rig.root);
+        atptRig = rig;
+        if (lateAttach) e.atptRig = rig;
         fb.visible = false;
+        return true;
       };
-      const cached = cloneFotgModel('atpt');
-      if (cached) mountAtpt(cached);
-      else {
+      if (!mountAtpt(false)) {
         void loadFotgModel('atpt', this.game.isMobileGraphics)
-          .then((m) => { if (m) mountAtpt(m); })
+          .then(() => { mountAtpt(true); })
           .catch(() => {});
       }
     } else {
@@ -1100,6 +1213,7 @@ export class Kile2Mission {
       fireCD: 0.9 + this.rnd() * 1.4,
       phase: this.rnd() * Math.PI * 2,
       spinPart,
+      atptRig,
       target: null as unknown as SpaceTarget,
     };
     e.target = {
@@ -1118,6 +1232,8 @@ export class Kile2Mission {
 
   private resetEntities(): void {
     if (this.commandCenterWreck) this.commandCenterWreck.visible = false;
+    if (this.commandShieldDome) this.commandShieldDome.visible = true;
+    this.commandShieldToastCD = 0;
     this.rendezvousGroup.visible = false;
     for (const e of this.enemies) {
       e.alive = true;
@@ -1125,6 +1241,7 @@ export class Kile2Mission {
         e.kind === 'sensor_array' ||
         e.kind === 'fuel_silo' ||
         e.kind === 'sentinel_transport' ||
+        e.kind === 'shield_relay' ||
         e.kind === 'command_center' ||
         e.kind === 'turbolaser' ||
         e.kind === 'atpt';
@@ -1135,6 +1252,7 @@ export class Kile2Mission {
       e.vel.set(0, 0, 0);
       e.group.position.copy(e.pos);
       e.group.rotation.set(0, 0, 0);
+      e.atptRig?.reset();
       e.group.visible = e.active;
       e.target.alive = e.alive && e.active;
       e.target.pos.copy(e.pos);
@@ -1192,6 +1310,12 @@ export class Kile2Mission {
       const p = 0.5 + 0.5 * Math.sin(this.elapsed * 4.0);
       this.beaconGlowMat.color.setRGB(1.0 * p, 0.24 * p, 0.14 * p);
     }
+    if (this.commandShieldDome && this.commandShieldDome.visible) {
+      this.commandShieldDome.rotation.y += dt * 0.18;
+      const mat = this.commandShieldDome.material as THREE.MeshBasicMaterial;
+      mat.opacity = 0.20 + 0.06 * Math.sin(this.elapsed * 3.1);
+    }
+    if (this.commandShieldToastCD > 0) this.commandShieldToastCD = Math.max(0, this.commandShieldToastCD - dt);
 
     if (this.awaitingShipSelect) return;
 
@@ -1267,9 +1391,21 @@ export class Kile2Mission {
   private evaluateStages(ship: Ship): void {
     const sensorsLeft = this.enemies.filter((e) => e.alive && e.kind === 'sensor_array').length;
     const plateauTargetsLeft = this.enemies.filter(
-      (e) => e.alive && (e.kind === 'fuel_silo' || e.kind === 'sentinel_transport'),
+      (e) =>
+        e.alive &&
+        (e.kind === 'fuel_silo' || e.kind === 'sentinel_transport' || e.kind === 'shield_relay'),
     ).length;
     const cmdAlive = this.commandCenterEnemy?.alive ?? false;
+
+    // Trigger 2nd canyon Patrol TIE Fighter wave halfway down the 4,400m sandstone gorge
+    if (this.stage === 0 && (sensorsLeft <= 3 || ship.pos.z < 1500) && !this.wavesTriggered.has(10)) {
+      this.activateWave(10);
+      this.radio(
+        'canyon_wave2',
+        'WEDGE: Second TIE patrol flight scrambling through the northern gorge! Watch those canyon rim turbolasers!',
+        '#ffaa48',
+      );
+    }
 
     if (this.stage === 0 && (sensorsLeft === 0 || ship.pos.z < PLATEAU_Z + 220)) {
       if (sensorsLeft === 0) {
@@ -1277,7 +1413,7 @@ export class Kile2Mission {
         this.activateWave(1);
         this.radio(
           'stage1',
-          'WEDGE: All 4 Canyon Sensor Arrays down! Climb onto the Kile II Spaceport plateau - smash the 4 Fuel Silos and anchored Sentinel transports!',
+          'WEDGE: All 6 Canyon Sensor Arrays down! Storm the Kile II Spaceport mesa - destroy 6 Fuel Silos, 3 Sentinel Transports & 2 Shield Relays!',
           '#ffaa48',
         );
       } else {
@@ -1288,21 +1424,29 @@ export class Kile2Mission {
     if (this.stage === 1 && plateauTargetsLeft === 0) {
       this.stage = 2;
       this.activateWave(2);
+      if (this.commandShieldDome && this.commandShieldDome.visible) {
+        this.commandShieldDome.visible = false;
+        const cp = this.commandCenterEnemy?.target.pos ?? _v1.set(0, kile2HeightAt(0, COMMAND_Z) + 42, COMMAND_Z);
+        this.game.fx.flash(cp, 0x72f0ff, 34, 0.55);
+        this.game.fx.burst(cp, 0x62e8ff, 58, 42, { life: 0.85, gravity: 0 });
+        this.game.audio.spaceExplosion(1.4, cp);
+      }
       this.radio(
         'stage2',
-        'ACKBAR: Fuel silos and transports neutralized! Concentrate all firepower on the Imperial Spaceport Command Center!',
+        'ACKBAR: Command Center deflector shield collapsed! Two Imperial Gozanti cruisers inbound - demolish the fortified Command Center!',
         '#ff6a42',
       );
     }
 
-    if (this.stage <= 2 && !cmdAlive) {
+    // Strictly require Stage 2 so early fire can NEVER skip stages
+    if (this.stage === 2 && !cmdAlive) {
       if (this.commandCenterWreck) this.commandCenterWreck.visible = true;
       this.stage = 3;
       this.extractionActive = true;
       this.rendezvousGroup.visible = true;
       this.radio(
         'stage3',
-        'WEDGE: Imperial Command Center destroyed! Form up in the upper canyon sky Rendezvous Zone for synchronized hyperspace extraction!',
+        'WEDGE: Imperial Command Center demolished! Climb to the high-altitude Rendezvous Zone for synchronized hyperspace extraction!',
         '#62f4ff',
       );
     }
@@ -1314,9 +1458,9 @@ export class Kile2Mission {
     this.phase = 'combat';
     this.completed = true;
     this.medal =
-      this.elapsed <= 220 && this.kills >= 18 && this.deaths === 0
+      this.elapsed <= 290 && this.kills >= 24 && this.deaths === 0
         ? 'GOLD'
-        : this.elapsed <= 320 && this.kills >= 12
+        : this.elapsed <= 390 && this.kills >= 16
           ? 'SILVER'
           : 'BRONZE';
     this.radio(
@@ -1330,17 +1474,20 @@ export class Kile2Mission {
   private updateIntroCutscene(dt: number, ship: Ship): void {
     this.introT += dt;
     const t = this.introT;
+    const dur = 4.6;
     const cam = this.game.camera;
     const inp = this.game.input;
 
-    const uAll = smoothstep(0, 4.4, t);
-    const zNow = lerp(START_Z, START_Z - 260, uAll);
+    const uAll = smoothstep(0, dur, t);
+    const zNow = lerp(START_Z, START_Z - 280, uAll);
     const xNow = kile2CenterX(zNow);
-    const yNow = kile2HeightAt(xNow, zNow) + 62;
+    const yNow = kile2HeightAt(xNow, zNow) + 64;
 
     ship.pos.set(xNow, yNow, zNow);
     ship.q.setFromAxisAngle(_up, Math.PI);
-    ship.sfoilTarget = t > 1.0 ? 1 : 0;
+    ship.sfoilTarget = t > 1.1 ? 1 : 0;
+    ship.sfoilOpen = clamp(ship.sfoilOpen + (ship.sfoilTarget - ship.sfoilOpen) * Math.min(1, dt * 3.8), 0, 1);
+    ship.applyFoils();
     ship.speed = 104;
     ship.throttle = 0.80;
     ship.sync();
@@ -1352,38 +1499,41 @@ export class Kile2Mission {
       wm.group.rotation.set(0, Math.PI, 0);
     }
 
-    if (t < 2.2) {
-      const u = t / 2.2;
-      cam.fov = 56;
+    // Seamless single continuous 4.6s orbital canyon fly-in sweeping directly into chase camera
+    const uCam = smoothstep(0, dur, t);
+    const arcAng = lerp(-2.35, 0.0, uCam);
+    const arcDist = lerp(29, 18, uCam);
+    const camOffX = Math.sin(arcAng) * arcDist;
+    const camOffZ = Math.cos(arcAng) * arcDist;
+    const camOffY = lerp(5.0, 5.5, uCam) + Math.sin(uCam * Math.PI) * 3.6;
+    const wantFov = lerp(56, 72, uCam);
+    if (Math.abs(cam.fov - wantFov) > 0.01) {
+      cam.fov = wantFov;
       cam.updateProjectionMatrix();
-      cam.position.set(xNow + lerp(-22, -9, u), yNow + lerp(4, 7.5, u), zNow + lerp(-24, 18, u));
-      cam.lookAt(xNow, yNow, zNow - 16);
-    } else {
-      const u = clamp((t - 2.2) / 2.2, 0, 1);
-      cam.fov = lerp(52, 72, u);
-      cam.updateProjectionMatrix();
-      cam.position.set(lerp(xNow - 34, xNow, u), lerp(yNow + 32, yNow + 5.5, u), lerp(zNow - 85, zNow + 18, u));
-      cam.lookAt(lerp(kile2CenterX(zNow - 560), xNow, u), lerp(yNow + 14, yNow - 1.5, u), lerp(zNow - 560, zNow - 70, u));
     }
+    cam.position.set(xNow + camOffX, yNow + camOffY, zNow + camOffZ);
+    cam.lookAt(xNow, lerp(yNow + 0.5, yNow - 1.5, uCam), zNow - lerp(12, 68, uCam));
 
     const skip =
       t > 0.4 &&
       (inp.pressed('Space') ||
         inp.pressed('Enter') ||
         inp.pressed('Escape') ||
-        inp.mousePressed(0) ||
         inp.padPressed(PAD.A) ||
         inp.padPressed(PAD.START));
 
-    if (t >= 4.4 || skip) {
+    if (t >= dur || skip) {
       this.phase = 'combat';
       ship.sfoilTarget = 1;
-      ship.placeFlying(xNow, yNow + 10, zNow, Math.PI, 102);
+      ship.sfoilOpen = 1;
+      ship.applyFoils();
+      ship.placeFlying(xNow, yNow + 8, zNow, Math.PI, 102);
+      this.game.cam.resetUp();
       cam.fov = 72;
       cam.updateProjectionMatrix();
       cam.position.set(ship.pos.x, ship.pos.y + 5.5, ship.pos.z + 18);
       cam.lookAt(ship.pos.x, ship.pos.y - 1.5, ship.pos.z - 60);
-      this.game.hud.toast('Assault on Kile II - Destroy 4 Canyon Sensor Arrays', '#ffb85c');
+      this.game.hud.toast('Assault on Kile II - Destroy 6 Canyon Sensor Arrays', '#ffb85c');
     }
   }
 
@@ -1400,6 +1550,8 @@ export class Kile2Mission {
     ship.pos.set(sx, sy, sz);
     ship.q.setFromEuler(new THREE.Euler(-0.22, Math.PI, 0, 'YXZ'));
     ship.sfoilTarget = t > 0.85 ? 0 : 1;
+    ship.sfoilOpen = clamp(ship.sfoilOpen + (ship.sfoilTarget - ship.sfoilOpen) * Math.min(1, dt * 4.2), 0, 1);
+    ship.applyFoils();
     ship.boosting = t > 1.35;
     ship.speed = t > 1.95 ? 430 : 132;
     ship.throttle = 1.0;
@@ -1475,27 +1627,85 @@ export class Kile2Mission {
   private updateEnemies(dt: number, playerPos: THREE.Vector3): void {
     for (const e of this.enemies) {
       if (!e.alive) {
-        if (e.fallT !== undefined && e.fallT < 1.2) {
+        if (e.fallT !== undefined && e.fallT < 1.35) {
           e.fallT += dt;
-          e.group.rotation.z = Math.min(1.4, e.fallT * 1.25);
-          e.group.position.y -= dt * 2.0;
-          if (e.fallT >= 1.2) e.group.visible = false;
+          if (e.atptRig) {
+            const p = clamp(e.fallT / 1.1, 0, 1);
+            e.group.position.copy(e.pos);
+            e.atptRig.update({ walkPhase: e.phase * 4.0, strideAmp: 0, chinYaw: 0, chinPitch: 0, collapse: p, collapseDir: 1 });
+          } else {
+            e.group.rotation.z = Math.min(1.4, e.fallT * 1.25);
+            e.group.position.y -= dt * 2.0;
+            if (e.fallT >= 1.2) e.group.visible = false;
+          }
         }
         continue;
       }
       if (!e.active) continue;
       e.phase += dt;
 
-      if (e.kind === 'sensor_array' || e.kind === 'fuel_silo' || e.kind === 'sentinel_transport' || e.kind === 'command_center') {
-        if (e.spinPart) e.spinPart.rotation.y += dt * (e.kind === 'sensor_array' ? 1.4 : 1.1);
-        const yOff = e.kind === 'command_center' ? 36 : e.kind === 'sensor_array' ? 24 : 14;
+      if (
+        e.kind === 'sensor_array' ||
+        e.kind === 'fuel_silo' ||
+        e.kind === 'sentinel_transport' ||
+        e.kind === 'shield_relay' ||
+        e.kind === 'command_center'
+      ) {
+        if (e.spinPart) {
+          if (e.kind === 'shield_relay') {
+            e.spinPart.rotation.y += dt * 1.8;
+            e.spinPart.rotation.x += dt * 1.1;
+          } else {
+            e.spinPart.rotation.y += dt * (e.kind === 'sensor_array' ? 1.4 : 1.1);
+          }
+        }
+        const yOff = e.kind === 'command_center' ? 36 : e.kind === 'shield_relay' ? 28 : e.kind === 'sensor_array' ? 24 : 14;
         e.target.pos.set(e.pos.x, e.pos.y + yOff, e.pos.z);
         continue;
       }
 
+      if (e.kind === 'gozanti_cruiser') {
+        // Orbit high over Kile II Command Center providing heavy Imperial fire support
+        const orbAng = e.phase * 0.24;
+        const orbR = 260;
+        const goalX = Math.cos(orbAng) * orbR;
+        const goalZ = COMMAND_Z + Math.sin(orbAng) * orbR;
+        const goalY = e.spawnPos.y + Math.sin(e.phase * 0.5) * 14;
+        _v1.set(goalX, goalY, goalZ).sub(e.pos);
+        if (_v1.lengthSq() > 1) _v1.normalize().multiplyScalar(32);
+        e.vel.lerp(_v1, Math.min(1, dt * 1.4));
+        e.pos.addScaledVector(e.vel, dt);
+        e.group.position.copy(e.pos);
+        if (e.vel.lengthSq() > 2) {
+          e.group.lookAt(_v2.copy(e.pos).add(e.vel));
+        }
+        e.target.pos.copy(e.pos);
+        e.target.vel.copy(e.vel);
+        e.fireCD -= dt;
+        if (e.fireCD <= 0 && e.pos.distanceTo(playerPos) < 760) {
+          e.fireCD = 1.65 + this.rnd() * 0.7;
+          this.spawnMissionBolt(e.pos, playerPos, 300, 16, false);
+        }
+        continue;
+      }
+
       if (e.kind === 'turbolaser' || e.kind === 'atpt') {
-        if (e.spinPart) {
-          e.spinPart.rotation.y = Math.atan2(playerPos.x - e.pos.x, playerPos.z - e.pos.z);
+        const dx = playerPos.x - e.pos.x;
+        const dz = playerPos.z - e.pos.z;
+        const aimYaw = Math.atan2(dx, dz);
+        if (e.atptRig) {
+          e.group.rotation.set(0, aimYaw, 0);
+          e.group.position.copy(e.pos);
+          const horiz = Math.max(8, Math.hypot(dx, dz));
+          const pitch = clamp(-Math.atan2(playerPos.y - (e.pos.y + 5.5), horiz), -0.45, 0.35);
+          e.atptRig.update({
+            walkPhase: e.phase * 3.4,
+            strideAmp: 0.45,
+            chinYaw: Math.sin(e.phase * 0.9) * 0.16,
+            chinPitch: pitch,
+          });
+        } else if (e.spinPart) {
+          e.spinPart.rotation.y = aimYaw;
         } else {
           e.group.lookAt(playerPos.x, e.pos.y, playerPos.z);
         }
@@ -1575,6 +1785,18 @@ export class Kile2Mission {
 
   private damageEnemy(e: Kile2Enemy, dmg: number, hitPos: THREE.Vector3, byPlayer: boolean): void {
     if (!e.alive) return;
+    // Imperial Command Center deflector shield blocks all damage until Stage 2 (prevents early stage-skipping!)
+    if (e.kind === 'command_center' && this.stage < 2) {
+      this.game.fx.burst(hitPos, 0x72f0ff, 12, 14, { life: 0.32, gravity: 0 });
+      if (byPlayer && this.commandShieldToastCD <= 0) {
+        this.commandShieldToastCD = 3.2;
+        this.game.hud.toast(
+          'COMMAND CENTER SHIELDED -- Destroy Canyon Sensors, Fuel Silos, Sentinels & Shield Relays first!',
+          '#6ee8ff',
+        );
+      }
+      return;
+    }
     e.hp -= dmg;
     this.game.fx.burst(hitPos, 0xffaa44, 8, 9, { life: 0.3, gravity: 0 });
     if (e.hp <= 0) {
@@ -1587,7 +1809,14 @@ export class Kile2Mission {
       } else {
         e.group.visible = false;
       }
-      const scale = e.kind === 'command_center' ? 4.2 : e.kind === 'fuel_silo' || e.kind === 'sentinel_transport' ? 2.6 : 1.5;
+      const scale =
+        e.kind === 'command_center'
+          ? 4.4
+          : e.kind === 'gozanti_cruiser'
+            ? 3.4
+            : e.kind === 'fuel_silo' || e.kind === 'sentinel_transport' || e.kind === 'shield_relay'
+              ? 2.6
+              : 1.5;
       this.game.fx.explosion(e.target.pos, scale);
       this.game.debris?.burst(e.target.pos, e.kind === 'command_center' ? 16 : 7, 1.4, 42);
       this.game.audio.spaceExplosion(scale * 0.8, e.target.pos);
@@ -1616,6 +1845,7 @@ export class Kile2Mission {
     const maxSq = maxRange * maxRange;
     for (const e of this.enemies) {
       if (!e.alive || !e.active) continue;
+      if (e.kind === 'command_center' && this.stage < 2) continue;
       const dSq = e.target.pos.distanceToSquared(origin);
       if (dSq > maxSq || dSq < 4) continue;
       const d = Math.sqrt(dSq);
@@ -1701,8 +1931,8 @@ export class Kile2Mission {
       return {
         stage: 0,
         totalStages: 4,
-        title: `Destroy Canyon Sensor Arrays (${4 - sensors.length}/4)`,
-        detail: `Thread the Kile II sandstone canyon | Kills: ${this.kills}`,
+        title: `Destroy Canyon Sensor Arrays (${6 - sensors.length}/6)`,
+        detail: `Thread the 4,400m Kile II red-mesa canyon | Kills: ${this.kills}`,
         waypoint: sensors[0]?.target.pos ?? null,
         completed: false,
         failed: false,
@@ -1716,13 +1946,15 @@ export class Kile2Mission {
     }
     if (this.stage === 1) {
       const targets = this.enemies.filter(
-        (e) => e.alive && (e.kind === 'fuel_silo' || e.kind === 'sentinel_transport'),
+        (e) =>
+          e.alive &&
+          (e.kind === 'fuel_silo' || e.kind === 'sentinel_transport' || e.kind === 'shield_relay'),
       );
       return {
         stage: 1,
         totalStages: 4,
-        title: `Destroy Spaceport Silos & Transports (${6 - targets.length}/6)`,
-        detail: `Eliminate 4 Fuel Silos, 2 Sentinel Shuttles & defenders | Kills: ${this.kills}`,
+        title: `Neutralize Spaceport Mesa (${11 - targets.length}/11)`,
+        detail: `Destroy 6 Fuel Silos, 3 Sentinels & 2 Shield Relays | Kills: ${this.kills}`,
         waypoint: targets[0]?.target.pos ?? null,
         completed: false,
         failed: false,
@@ -1735,11 +1967,12 @@ export class Kile2Mission {
       };
     }
     if (this.stage === 2) {
+      const gozLeft = this.enemies.filter((e) => e.alive && e.kind === 'gozanti_cruiser').length;
       return {
         stage: 2,
         totalStages: 4,
-        title: 'Destroy Imperial Spaceport Command Center',
-        detail: `Strike the fortified Command Center on the northern mesa | Kills: ${this.kills}`,
+        title: 'Destroy Fortified Command Center',
+        detail: `Shields Down! Command Center + ${gozLeft} Gozanti Cruisers | Kills: ${this.kills}`,
         waypoint: this.commandCenterEnemy?.target.pos ?? null,
         completed: false,
         failed: false,

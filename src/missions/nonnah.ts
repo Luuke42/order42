@@ -14,6 +14,14 @@ import {
   loadFotgModel,
   preloadFotgForMap,
 } from '../entities/fotgModels';
+import {
+  createAtAtRig,
+  createAtPtRig,
+  createAtStRig,
+  type AtAtRigController,
+  type AtPtRigController,
+  type AtStRigController,
+} from '../entities/vehicleRig';
 import { HullDebrisField } from '../fx/spaceFx';
 import { getTerrainPhotoUniform } from '../world/terrainTextures';
 
@@ -70,6 +78,9 @@ interface ChoraxEnemy {
   phase: number;
   wave: number;
   headRig?: AtAtHeadRig | null;
+  atatRig?: AtAtRigController | null;
+  atstRig?: AtStRigController | null;
+  atptRig?: AtPtRigController | null;
   atstHead?: THREE.Object3D | null;
   atstLegL?: THREE.Object3D | null;
   atstLegR?: THREE.Object3D | null;
@@ -1848,6 +1859,9 @@ export class NonnahMission {
     const g = new THREE.Group();
     g.position.set(x, y, z);
     let headRig: AtAtHeadRig | null = null;
+    let atatRig: AtAtRigController | null = null;
+    let atstRig: AtStRigController | null = null;
+    let atptRig: AtPtRigController | null = null;
     let atstHead: THREE.Object3D | null = null;
     let atstLegL: THREE.Object3D | null = null;
     let atstLegR: THREE.Object3D | null = null;
@@ -1871,37 +1885,45 @@ export class NonnahMission {
         g.add(built.model);
       }
     } else if (kind === 'atat') {
-      headRig = this.buildAtAtMesh(g);
+      atatRig = createAtAtRig();
+      if (atatRig) {
+        atatRig.root.scale.setScalar(0.86);
+        g.add(atatRig.root);
+      } else {
+        headRig = this.buildAtAtMesh(g);
+      }
       waterWake = this.buildAtAtWaterWake(g);
     } else if (kind === 'atst') {
-      const fotgAtSt = cloneFotgModel('atst');
-      if (fotgAtSt) {
-        fotgAtSt.scale.setScalar(1.85);
-        atstHead = fotgAtSt.getObjectByName('Head') ?? null;
-        atstLegL = fotgAtSt.getObjectByName('LegLeft') ?? null;
-        atstLegR = fotgAtSt.getObjectByName('LegRight') ?? null;
-        g.add(fotgAtSt);
+      atstRig = createAtStRig();
+      if (atstRig) {
+        atstRig.root.scale.setScalar(1.85);
+        atstHead = atstRig.headNode;
+        atstLegL = atstRig.legLeftNode;
+        atstLegR = atstRig.legRightNode;
+        g.add(atstRig.root);
       }
       waterWake = this.buildAtStWaterWake(g);
     } else if (kind === 'atpt') {
-      // Iconic Rogue Squadron Imperial AT-PT Assault Walker (atpt.glb, canonical height 3.5m -> scaled 2.65x for aerial readability)
+      // Iconic Rogue Squadron Imperial AT-PT Assault Walker (atpt.glb GPU rig scaled 2.65x for aerial readability)
       const fbAtPt = new THREE.Mesh(
         new THREE.BoxGeometry(3.4, 7.2, 4.4),
         new THREE.MeshStandardMaterial({ color: 0x76828e, roughness: 0.55, metalness: 0.45 }),
       );
       fbAtPt.position.y = 4.5;
       g.add(fbAtPt);
-      const mountAtPt = (mdl: THREE.Group) => {
-        mdl.scale.setScalar(2.65);
-        g.add(mdl);
+      const mountAtPt = (lateAttach: boolean) => {
+        const rig = createAtPtRig();
+        if (!rig) return false;
+        rig.root.scale.setScalar(2.65);
+        g.add(rig.root);
+        atptRig = rig;
+        if (lateAttach) enemyRef.atptRig = rig;
         fbAtPt.visible = false;
+        return true;
       };
-      const cachedAtPt = cloneFotgModel('atpt');
-      if (cachedAtPt) {
-        mountAtPt(cachedAtPt);
-      } else {
+      if (!mountAtPt(false)) {
         void loadFotgModel('atpt', this.game.isMobileGraphics)
-          .then((m) => { if (m) mountAtPt(m); })
+          .then(() => { mountAtPt(true); })
           .catch(() => {});
       }
       waterWake = this.buildAtStWaterWake(g);
@@ -1944,6 +1966,9 @@ export class NonnahMission {
       phase: this.rnd() * 6.28,
       wave,
       headRig,
+      atatRig,
+      atstRig,
+      atptRig,
       atstHead,
       atstLegL,
       atstLegR,
@@ -2016,6 +2041,9 @@ export class NonnahMission {
       e.vel.set(0, 0, 0);
       e.group.position.copy(e.pos);
       e.group.rotation.set(0, 0, 0);
+      e.atatRig?.reset();
+      e.atstRig?.reset();
+      e.atptRig?.reset();
       if (e.atstHead) e.atstHead.rotation.set(0, 0, 0);
       if (e.atstLegL) e.atstLegL.rotation.set(0, 0, 0);
       if (e.atstLegR) e.atstLegR.rotation.set(0, 0, 0);
@@ -2702,15 +2730,26 @@ export class NonnahMission {
 
     for (const e of this.enemies) {
       if (!e.alive) {
-        // Animate toppling AT-AT / AT-ST / AT-PT collapse into the Chorax lagoon!
+        // Animate articulated AT-AT knee-crumple / AT-ST / AT-PT collapse on top of the Chorax lagoon floor!
         if (e.kind === 'atat' || e.kind === 'atst' || e.kind === 'atpt') {
           if (e.waterWake) e.waterWake.root.visible = false;
-          if (e.fallT !== undefined && e.fallT > 0 && e.fallT < 1.5) {
+          if (e.fallT !== undefined && e.fallT > 0 && e.fallT < 2.2) {
             e.fallT += dt;
-            const p = clamp(e.fallT / (e.kind === 'atat' ? 1.2 : 0.95), 0, 1);
-            e.group.rotation.z = p * p * 1.38;
-            e.group.position.y = e.pos.y - p * p * (e.kind === 'atat' ? 5.5 : 4.2);
-            if (e.fallT >= 1.45) e.group.visible = false;
+            const p = clamp(e.fallT / (e.kind === 'atat' ? 1.55 : 1.05), 0, 1);
+            if (e.atatRig) {
+              e.group.position.copy(e.pos);
+              e.atatRig.update({ walkPhase: e.phase * 1.4, strideAmp: 0, headYaw: 0, headPitch: 0.14, collapse: p, collapseStyle: 'kneel', collapseDir: 1 });
+            } else if (e.atstRig) {
+              e.group.position.copy(e.pos);
+              e.atstRig.update({ walkPhase: e.phase * 3.4, strideAmp: 0, headYaw: 0, headPitch: 0, collapse: p, collapseDir: 1 });
+            } else if (e.atptRig) {
+              e.group.position.copy(e.pos);
+              e.atptRig.update({ walkPhase: e.phase * 4.4, strideAmp: 0, chinYaw: 0, chinPitch: 0, collapse: p, collapseDir: 1 });
+            } else {
+              e.group.rotation.z = p * p * 1.38;
+              e.group.position.y = e.pos.y - p * p * (e.kind === 'atat' ? 5.5 : 4.2);
+              if (e.fallT >= 1.45) e.group.visible = false;
+            }
           }
         }
         continue;
@@ -2747,22 +2786,30 @@ export class NonnahMission {
         e.group.rotation.y = yaw;
 
         const stopD = e.stopDist ?? 180;
-        if (horizDist > stopD && this.nonnahState === 'crashed') {
+        const atatWalking = horizDist > stopD && this.nonnahState === 'crashed';
+        if (atatWalking) {
           const walkSpd = 6.2;
           e.pos.x += (dx / horizDist) * walkSpd * dt;
           e.pos.z += (dz / horizDist) * walkSpd * dt;
-          e.pos.y = choraxHeightAt(e.pos.x, e.pos.z);
-          // Subtle heavy walking cadence sway while feet remain planted deep on the submerged lagoon bed
-          e.group.position.set(e.pos.x, e.pos.y + Math.abs(Math.sin(e.phase * 2.6)) * 0.35, e.pos.z);
-        } else {
-          e.pos.y = choraxHeightAt(e.pos.x, e.pos.z);
-          e.group.position.copy(e.pos);
         }
+        e.pos.y = choraxHeightAt(e.pos.x, e.pos.z);
+        e.group.position.set(
+          e.pos.x,
+          e.pos.y + (!e.atatRig && atatWalking ? Math.abs(Math.sin(e.phase * 2.6)) * 0.35 : 0),
+          e.pos.z,
+        );
         this.syncAtAtWaterWake(e);
 
         const muzzleY = e.pos.y + 26;
-        if (e.headRig) {
-          const pitchDown = clamp(Math.atan2(muzzleY - this.nonnahPos.y, horizDist), -0.22, 0.42);
+        const pitchDown = clamp(Math.atan2(muzzleY - this.nonnahPos.y, horizDist), -0.22, 0.42);
+        if (e.atatRig) {
+          e.atatRig.update({
+            walkPhase: e.phase * 1.45,
+            strideAmp: atatWalking ? 1.0 : 0.08,
+            headYaw: Math.sin(e.phase * 0.8) * 0.08,
+            headPitch: pitchDown,
+          });
+        } else if (e.headRig) {
           this.applyAtAtHeadPose(e.headRig, Math.sin(e.phase * 0.8) * 0.08, pitchDown);
         }
 
@@ -2795,18 +2842,23 @@ export class NonnahMission {
 
         const stopD = e.stopDist ?? (isAtPt ? 80 : 94);
         const floorSub = isAtPt ? WATER_Y - 2.6 : WATER_Y - 5.2;
-        if (horizDist > stopD && this.nonnahState === 'crashed') {
+        const walking = horizDist > stopD && this.nonnahState === 'crashed';
+        if (walking) {
           const walkSpd = isAtPt ? 10.6 : 8.4;
           e.pos.x += (dx / horizDist) * walkSpd * dt;
           e.pos.z += (dz / horizDist) * walkSpd * dt;
-          e.pos.y = Math.max(floorSub, choraxHeightAt(e.pos.x, e.pos.z));
+        }
+        e.pos.y = Math.max(floorSub, choraxHeightAt(e.pos.x, e.pos.z));
+        if (e.atstRig || e.atptRig) {
+          e.group.position.copy(e.pos);
+          e.group.rotation.set(0, yaw, 0);
+        } else if (walking) {
           const s = Math.sin(e.phase * (isAtPt ? 4.4 : 3.4));
           if (e.atstLegL) e.atstLegL.rotation.x = s * 0.35;
           if (e.atstLegR) e.atstLegR.rotation.x = -s * 0.35;
           e.group.position.set(e.pos.x, e.pos.y + Math.abs(s) * (isAtPt ? 0.32 : 0.38), e.pos.z);
           e.group.rotation.set(0, yaw, Math.cos(e.phase * (isAtPt ? 4.4 : 3.4)) * (isAtPt ? 0.048 : 0.032));
         } else {
-          e.pos.y = Math.max(floorSub, choraxHeightAt(e.pos.x, e.pos.z));
           e.group.position.copy(e.pos);
           e.group.rotation.set(0, yaw, 0);
           if (e.atstLegL) e.atstLegL.rotation.x = lerp(e.atstLegL.rotation.x, 0, Math.min(1, dt * 5));
@@ -2824,9 +2876,25 @@ export class NonnahMission {
         let relYaw = Math.atan2(adx, adz) - yaw;
         while (relYaw > Math.PI) relYaw -= Math.PI * 2;
         while (relYaw < -Math.PI) relYaw += Math.PI * 2;
-        if (e.atstHead) {
-          e.atstHead.rotation.y = clamp(relYaw, -1.15, 1.15);
-          e.atstHead.rotation.x = clamp(-Math.atan2(aimTarget.y - muzzleY, aHoriz), -0.52, 0.38);
+        const aimYawLocal = clamp(relYaw, -1.15, 1.15);
+        const aimPitchLocal = clamp(-Math.atan2(aimTarget.y - muzzleY, aHoriz), -0.52, 0.38);
+        if (e.atstRig) {
+          e.atstRig.update({
+            walkPhase: e.phase * 3.4,
+            strideAmp: walking ? 1.0 : 0.0,
+            headYaw: aimYawLocal,
+            headPitch: aimPitchLocal,
+          });
+        } else if (e.atptRig) {
+          e.atptRig.update({
+            walkPhase: e.phase * 4.4,
+            strideAmp: walking ? 1.0 : 0.0,
+            chinYaw: aimYawLocal,
+            chinPitch: aimPitchLocal,
+          });
+        } else if (e.atstHead) {
+          e.atstHead.rotation.y = aimYawLocal;
+          e.atstHead.rotation.x = aimPitchLocal;
         }
 
         e.target.pos.set(e.pos.x, e.pos.y + (isAtPt ? 7.0 : 10.8), e.pos.z);

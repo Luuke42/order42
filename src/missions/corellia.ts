@@ -14,6 +14,7 @@ import {
   loadFotgModel,
   preloadFotgForMap,
 } from '../entities/fotgModels';
+import { createAtPtRig, type AtPtRigController } from '../entities/vehicleRig';
 import { getTerrainPhotoUniform } from '../world/terrainTextures';
 
 export interface CorelliaObjective {
@@ -58,6 +59,7 @@ interface CorelliaEnemy {
   fireCD: number;
   phase: number;
   spinPart?: THREE.Object3D | null;
+  atptRig?: AtPtRigController | null;
   beamMesh?: THREE.Mesh | null;
   fallT?: number;
   target: SpaceTarget;
@@ -307,10 +309,11 @@ export class CorelliaMission {
   private shuttlePos = new THREE.Vector3(-195, 22, SPACEPORT_Z);
   private shuttleVel = new THREE.Vector3();
   private shuttleQuat = new THREE.Quaternion();
-  private shuttleHp = 1350;
-  private readonly shuttleMaxHp = 1350;
+  private shuttleHp = 4200;
+  private readonly shuttleMaxHp = 4200;
   private shuttleState: 'launching' | 'escort' | 'holding' | 'jumped' | 'destroyed' = 'launching';
   private shuttleHitToastCD = 0;
+  private bridgeTraffic: { mesh: THREE.Mesh; dir: number; speed: number; x: number }[] = [];
 
   // Harbor Jamming Shield Wall blocking Madine until the 3 Jammer Pylons fall
   private blockadeWall: THREE.Mesh | null = null;
@@ -495,6 +498,8 @@ export class CorelliaMission {
     playerShip.occupied = true;
     playerShip.placeFlying(startX, startY, START_Z, Math.PI, 92);
     playerShip.sfoilTarget = 0;
+    playerShip.sfoilOpen = 0;
+    playerShip.applyFoils();
 
     const p = this.game.player;
     p.dead = false;
@@ -518,7 +523,7 @@ export class CorelliaMission {
     this.applyAtmosphere();
     this.radio(
       'intro',
-      'ACKBAR: Rogue Squadron, General Crix Madine is defecting from Coronet Spaceport! Intercept his Lambda shuttle and escort him past the harbor blockade!',
+      'WEDGE: Rogue Squadron, General Crix Madine is defecting from Coronet Spaceport! Lock S-foils and escort his Lambda shuttle past the harbor blockade!',
       '#ffd864',
     );
     this.game.audio.setMusic('assault_bespin');
@@ -595,11 +600,9 @@ export class CorelliaMission {
         }
         world.sun.shadow.bias = -0.00024;
         world.sun.shadow.normalBias = 0.11;
-        const tx = Math.round(cam.position.x / 2) * 2;
-        const ty = Math.round(cam.position.y / 2) * 2;
-        const tz = Math.round(cam.position.z / 2) * 2;
-        world.sun.target.position.set(tx, ty, tz);
-        world.sun.position.set(tx - 460, ty + 240, tz - 520);
+        // Smooth un-snapped directional sun follow eliminates 2m shadow-camera twitch jitter
+        world.sun.target.position.set(cam.position.x, cam.position.y, cam.position.z);
+        world.sun.position.set(cam.position.x - 460, cam.position.y + 240, cam.position.z - 520);
         world.sun.target.updateMatrixWorld();
         world.sun.updateMatrixWorld();
       }
@@ -827,26 +830,188 @@ export class CorelliaMission {
     spaceportGrp.add(padDeck, padRing, terminalDome, ctrlTower, ctrlDeck, ctrlGlass);
     this.group.add(spaceportGrp);
 
-    // Iconic Coronet Coastal Arch Suspension Bridge spanning Coronet Bay at z = BRIDGE_Z
+    // Battlefront II (2017) Coronet Bay Grand Suspension Bridge spanning Coronet Bay at z = BRIDGE_Z
     const bridgeGrp = new THREE.Group();
     bridgeGrp.position.set(0, 0, BRIDGE_Z);
-    const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(680, 6.5, 28), darkSteel);
-    bridgeDeck.position.y = 54;
-    const bridgeLights = new THREE.Mesh(new THREE.BoxGeometry(665, 1.4, 29.2), goldWinMat);
-    bridgeLights.position.y = 55.2;
-    const bridgeArch = new THREE.Mesh(new THREE.TorusGeometry(195, 5.2, 8, 36, Math.PI), towerWarm);
-    bridgeArch.position.y = 54;
-    bridgeArch.scale.set(1.45, 0.78, 1.0);
-    bridgeGrp.add(bridgeDeck, bridgeLights, bridgeArch);
-    for (const px of [-240, -110, 110, 240]) {
-      const pier = new THREE.Mesh(new THREE.BoxGeometry(18, 66, 30), towerMat);
-      pier.position.set(px, 24, 0);
-      const pylon = new THREE.Mesh(new THREE.BoxGeometry(10, 82, 10), darkSteel);
-      pylon.position.set(px, 92, 0);
-      const bOrb = new THREE.Mesh(new THREE.SphereGeometry(2.2, 8, 8), this.beaconGlowMat);
-      bOrb.position.set(px, 135, 0);
-      bridgeGrp.add(pier, pylon, bOrb);
+    const deckY = 55;
+    const spanHalf = 340;
+    const towerX = 165;
+    const towerTopY = 152;
+    const cableHalfZ = 14.2;
+
+    const concreteMat = new THREE.MeshStandardMaterial({ color: 0x5c636c, roughness: 0.88, metalness: 0.14 });
+    const cableMat = new THREE.MeshStandardMaterial({ color: 0x262c36, roughness: 0.42, metalness: 0.78 });
+    const trussMat = new THREE.MeshStandardMaterial({ color: 0x353c48, roughness: 0.52, metalness: 0.68 });
+    const lampWarmMat = new THREE.MeshBasicMaterial({ color: 0xffd284 });
+    const trafficWarmMat = new THREE.MeshBasicMaterial({ color: 0xffe096 });
+    const trafficCyanMat = new THREE.MeshBasicMaterial({ color: 0x8ae8ff });
+
+    // Main roadway deck + raised durasteel side parapets + median divider
+    const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(spanHalf * 2 + 24, 4.2, 28), darkSteel);
+    bridgeDeck.position.y = deckY;
+    bridgeDeck.receiveShadow = true;
+    const roadTop = new THREE.Mesh(new THREE.BoxGeometry(spanHalf * 2 + 20, 0.5, 22), concreteMat);
+    roadTop.position.y = deckY + 2.25;
+    const medianBar = new THREE.Mesh(new THREE.BoxGeometry(spanHalf * 2, 1.3, 1.6), towerWarm);
+    medianBar.position.y = deckY + 2.9;
+    bridgeGrp.add(bridgeDeck, roadTop, medianBar);
+
+    for (const sz of [-1, 1]) {
+      const parapet = new THREE.Mesh(new THREE.BoxGeometry(spanHalf * 2 + 18, 2.2, 1.8), towerWarm);
+      parapet.position.set(0, deckY + 3.1, sz * 13.4);
+      const curbGlow = new THREE.Mesh(new THREE.BoxGeometry(spanHalf * 2, 0.75, 0.45), goldWinMat);
+      curbGlow.position.set(0, deckY + 2.0, sz * 14.35);
+      // Lower chord girder beneath deck
+      const lowerChord = new THREE.Mesh(new THREE.BoxGeometry(spanHalf * 2, 1.6, 1.8), trussMat);
+      lowerChord.position.set(0, deckY - 9.2, sz * 12.2);
+      bridgeGrp.add(parapet, curbGlow, lowerChord);
     }
+
+    // Under-deck steel cross-truss ribs & diagonal sway bracing
+    const trussCount = 24;
+    for (let ti = 0; ti <= trussCount; ti++) {
+      const x = lerp(-spanHalf + 18, spanHalf - 18, ti / trussCount);
+      const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 25.4), trussMat);
+      crossBeam.position.set(x, deckY - 8.6, 0);
+      bridgeGrp.add(crossBeam);
+      for (const sz of [-1, 1]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(1.3, 8.2, 1.3), trussMat);
+        post.position.set(x, deckY - 5.1, sz * 12.2);
+        bridgeGrp.add(post);
+      }
+      if (ti < trussCount) {
+        const nextX = lerp(-spanHalf + 18, spanHalf - 18, (ti + 1) / trussCount);
+        const midX = (x + nextX) * 0.5;
+        const dx = nextX - x;
+        const diagLen = Math.hypot(dx, 7.6);
+        const diagAng = Math.atan2(7.6, dx) * (ti % 2 === 0 ? 1 : -1);
+        for (const sz of [-1, 1]) {
+          const diag = new THREE.Mesh(new THREE.BoxGeometry(diagLen, 0.95, 0.95), trussMat);
+          diag.position.set(midX, deckY - 5.1, sz * 12.2);
+          diag.rotation.z = diagAng;
+          bridgeGrp.add(diag);
+        }
+      }
+    }
+
+    // Submerged caisson piers + twin sculpted H-frame durasteel suspension towers
+    for (const tx of [-towerX, towerX]) {
+      // Submerged concrete caisson footing + waterline fender collar
+      const caissonBase = new THREE.Mesh(new THREE.BoxGeometry(36, 26, 46), concreteMat);
+      caissonBase.position.set(tx, -6, 0);
+      const fenderCollar = new THREE.Mesh(new THREE.BoxGeometry(30, 8, 40), darkSteel);
+      fenderCollar.position.set(tx, 8.5, 0);
+      const pierCap = new THREE.Mesh(new THREE.BoxGeometry(24, 14, 35), towerMat);
+      pierCap.position.set(tx, 19, 0);
+      bridgeGrp.add(caissonBase, fenderCollar, pierCap);
+
+      // Twin tapered H-frame durasteel columns
+      for (const sz of [-1, 1]) {
+        const lowerLeg = new THREE.Mesh(new THREE.BoxGeometry(9.6, 62, 7.2), towerWarm);
+        lowerLeg.position.set(tx, 52, sz * cableHalfZ);
+        const upperLeg = new THREE.Mesh(new THREE.BoxGeometry(7.2, 74, 5.6), towerMat);
+        upperLeg.position.set(tx, 118, sz * cableHalfZ);
+        const saddle = new THREE.Mesh(new THREE.BoxGeometry(9.4, 5.2, 7.0), darkSteel);
+        saddle.position.set(tx, towerTopY + 1.5, sz * cableHalfZ);
+        const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 1.4, 18, 6), darkSteel);
+        spire.position.set(tx, towerTopY + 12, sz * cableHalfZ);
+        const bOrb = new THREE.Mesh(new THREE.SphereGeometry(2.1, 8, 8), this.beaconGlowMat);
+        bOrb.position.set(tx, towerTopY + 21.5, sz * cableHalfZ);
+        bridgeGrp.add(lowerLeg, upperLeg, saddle, spire, bOrb);
+      }
+      // 3 sculpted H-frame cross-beams + crown portal truss
+      for (const cy of [42, 92, 134, towerTopY - 2]) {
+        const beam = new THREE.Mesh(new THREE.BoxGeometry(7.0, cy > 130 ? 7.2 : 5.4, cableHalfZ * 2 + 2), towerWarm);
+        beam.position.set(tx, cy, 0);
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(7.4, 1.1, cableHalfZ * 2 - 2), goldWinMat);
+        trim.position.set(tx, cy, 0);
+        bridgeGrp.add(beam, trim);
+      }
+    }
+
+    // Shore anchorage piers at x = +/- spanHalf
+    for (const ax of [-spanHalf, spanHalf]) {
+      const anchorPier = new THREE.Mesh(new THREE.BoxGeometry(34, 72, 38), concreteMat);
+      anchorPier.position.set(ax, 24, 0);
+      const anchorCap = new THREE.Mesh(new THREE.BoxGeometry(36, 6, 40), towerWarm);
+      anchorCap.position.set(ax, 61, 0);
+      bridgeGrp.add(anchorPier, anchorCap);
+    }
+
+    // Exact catenary elevation helper for main suspension cables & 48 vertical hanger cables
+    const cableYAt = (x: number): number => {
+      const ax = Math.abs(x);
+      if (ax <= towerX) {
+        const u = x / towerX; // -1..+1
+        return 64.5 + (towerTopY - 64.5) * (u * u);
+      }
+      const u = clamp((ax - towerX) / (spanHalf - towerX), 0, 1);
+      // Graceful back-span catenary descending from tower saddle to shore anchorage
+      return lerp(towerTopY, deckY + 4.5, Math.pow(u, 0.88));
+    };
+
+    // Twin sweeping catenary main cables (fore & aft) built from smooth multi-segment TubeGeometry
+    const cablePts: THREE.Vector3[] = [];
+    for (const sz of [-1, 1]) {
+      cablePts.length = 0;
+      const segs = 40;
+      for (let i = 0; i <= segs; i++) {
+        const x = lerp(-spanHalf, spanHalf, i / segs);
+        cablePts.push(new THREE.Vector3(x, cableYAt(x), sz * cableHalfZ));
+      }
+      const curve = new THREE.CatmullRomCurve3(cablePts);
+      const mainCable = new THREE.Mesh(new THREE.TubeGeometry(curve, 52, 1.55, 7, false), cableMat);
+      bridgeGrp.add(mainCable);
+    }
+
+    // 48 vertical suspender hanger cables (24 per side) connecting main catenary cables to deck
+    const hangersPerSide = 24;
+    for (let hi = 0; hi < hangersPerSide; hi++) {
+      const x = lerp(-spanHalf + 20, spanHalf - 20, hi / (hangersPerSide - 1));
+      if (Math.abs(Math.abs(x) - towerX) < 10) continue;
+      const topY = cableYAt(x);
+      const botY = deckY + 2.0;
+      const hLen = Math.max(2.0, topY - botY);
+      for (const sz of [-1, 1]) {
+        const hanger = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, hLen, 5), cableMat);
+        hanger.position.set(x, botY + hLen * 0.5, sz * cableHalfZ);
+        bridgeGrp.add(hanger);
+      }
+    }
+
+    // Warm bridge deck lamps along both parapets
+    const lampCount = mob ? 14 : 22;
+    for (let li = 0; li < lampCount; li++) {
+      const x = lerp(-spanHalf + 26, spanHalf - 26, li / (lampCount - 1));
+      for (const sz of [-1, 1]) {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 8.2, 5), darkSteel);
+        pole.position.set(x, deckY + 7.2, sz * 12.6);
+        const head = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.65, 2.2), lampWarmMat);
+        head.position.set(x, deckY + 11.1, sz * 11.8);
+        bridgeGrp.add(pole, head);
+      }
+    }
+
+    // Gliding sky-traffic streaks along both bridge lanes (animated in update())
+    this.bridgeTraffic.length = 0;
+    const trafficCount = mob ? 10 : 18;
+    const streakGeo = new THREE.BoxGeometry(11.5, 0.75, 1.35);
+    for (let ti = 0; ti < trafficCount; ti++) {
+      const dir = ti % 2 === 0 ? 1 : -1;
+      const laneZ = dir > 0 ? 5.2 + (ti % 3) * 1.9 : -(5.2 + (ti % 3) * 1.9);
+      const yOff = deckY + 4.4 + (ti % 3) * 1.6;
+      const startX = lerp(-spanHalf + 20, spanHalf - 20, (ti + 0.5) / trafficCount);
+      const streak = new THREE.Mesh(streakGeo, dir > 0 ? trafficWarmMat : trafficCyanMat);
+      streak.position.set(startX, yOff, laneZ);
+      bridgeGrp.add(streak);
+      this.bridgeTraffic.push({
+        mesh: streak,
+        dir,
+        speed: 44 + (ti % 4) * 13,
+        x: startX,
+      });
+    }
+
     this.group.add(bridgeGrp);
 
     // 5. Looming Atmospheric Imperial-I Star Destroyer Silhouette over Coronet Bay (isd.glb)
@@ -1110,6 +1275,7 @@ export class CorelliaMission {
     const g = new THREE.Group();
     g.position.set(x, y, z);
     let spinPart: THREE.Object3D | null = null;
+    let atptRig: AtPtRigController | null = null;
     let beamMesh: THREE.Mesh | null = null;
 
     if (kind === 'turbolaser') {
@@ -1168,16 +1334,19 @@ export class CorelliaMission {
       legR.position.x = 1.3;
       fb.add(pod, legL, legR);
       g.add(fb);
-      const mountAtpt = (mdl: THREE.Group) => {
-        mdl.scale.setScalar(1.85);
-        g.add(mdl);
+      const mountAtpt = (lateAttach: boolean) => {
+        const rig = createAtPtRig();
+        if (!rig) return false;
+        rig.root.scale.setScalar(1.85);
+        g.add(rig.root);
+        atptRig = rig;
+        if (lateAttach) e.atptRig = rig;
         fb.visible = false;
+        return true;
       };
-      const cached = cloneFotgModel('atpt');
-      if (cached) mountAtpt(cached);
-      else {
+      if (!mountAtpt(false)) {
         void loadFotgModel('atpt', this.game.isMobileGraphics)
-          .then((m) => { if (m) mountAtpt(m); })
+          .then(() => { mountAtpt(true); })
           .catch(() => {});
       }
     } else {
@@ -1214,6 +1383,7 @@ export class CorelliaMission {
       fireCD: 0.9 + this.rnd() * 1.4,
       phase: this.rnd() * Math.PI * 2,
       spinPart,
+      atptRig,
       beamMesh,
       target: null as unknown as SpaceTarget,
     };
@@ -1255,6 +1425,7 @@ export class CorelliaMission {
       e.vel.set(0, 0, 0);
       e.group.position.copy(e.pos);
       e.group.rotation.set(0, 0, 0);
+      e.atptRig?.reset();
       e.group.visible = e.active;
       if (e.beamMesh) e.beamMesh.visible = true;
       e.target.alive = e.alive && e.active;
@@ -1329,6 +1500,13 @@ export class CorelliaMission {
     }
     if (this.isdGroup) {
       this.isdGroup.position.y = 640 + Math.sin(this.elapsed * 0.22) * 8;
+    }
+    for (let ti = 0; ti < this.bridgeTraffic.length; ti++) {
+      const tr = this.bridgeTraffic[ti];
+      tr.x += tr.dir * tr.speed * dt;
+      if (tr.x > 330) tr.x = -330;
+      else if (tr.x < -330) tr.x = 330;
+      tr.mesh.position.x = tr.x;
     }
 
     if (this.awaitingShipSelect) return;
@@ -1417,6 +1595,10 @@ export class CorelliaMission {
   }
 
   private updateShuttleAndStages(dt: number, ship: Ship): void {
+    // Passive deflector shield regeneration (+16 HP/s) for General Madine's Lambda shuttle
+    if (this.shuttleState !== 'jumped' && this.shuttleState !== 'destroyed' && this.shuttleHp > 0 && this.shuttleHp < this.shuttleMaxHp) {
+      this.shuttleHp = Math.min(this.shuttleMaxHp, this.shuttleHp + 16 * dt);
+    }
     const jammersAlive = this.enemies.filter((e) => e.alive && e.kind === 'jammer').length;
     if (this.blockadeWall) {
       this.blockadeWall.visible = jammersAlive > 0;
@@ -1585,17 +1767,20 @@ export class CorelliaMission {
   private updateIntroCutscene(dt: number, ship: Ship): void {
     this.introT += dt;
     const t = this.introT;
+    const dur = 4.6;
     const cam = this.game.camera;
     const inp = this.game.input;
 
-    const uAll = smoothstep(0, 4.4, t);
-    const zNow = lerp(START_Z, START_Z - 260, uAll);
+    const uAll = smoothstep(0, dur, t);
+    const zNow = lerp(START_Z, START_Z - 265, uAll);
     const xNow = lerp(25, -18, uAll);
     const yNow = lerp(112, 92, uAll);
 
     ship.pos.set(xNow, yNow, zNow);
     ship.q.setFromAxisAngle(_up, Math.PI);
-    ship.sfoilTarget = t > 1.1 ? 1 : 0;
+    ship.sfoilTarget = t > 1.15 ? 1 : 0;
+    ship.sfoilOpen = clamp(ship.sfoilOpen + (ship.sfoilTarget - ship.sfoilOpen) * Math.min(1, dt * 3.8), 0, 1);
+    ship.applyFoils();
     ship.speed = 104;
     ship.throttle = 0.78;
     ship.sync();
@@ -1607,33 +1792,36 @@ export class CorelliaMission {
       wm.group.rotation.set(0, Math.PI, 0);
     }
 
-    if (t < 2.2) {
-      const u = t / 2.2;
-      cam.fov = 56;
+    // One seamless continuous 4.6s orbital fly-in arc sweeping from front-port hero profile into exact behind-ship chase camera
+    const uCam = smoothstep(0, dur, t);
+    const arcAng = lerp(-2.35, 0.0, uCam);
+    const arcDist = lerp(30, 18, uCam);
+    const camOffX = Math.sin(arcAng) * arcDist;
+    const camOffZ = Math.cos(arcAng) * arcDist;
+    const camOffY = lerp(5.2, 5.5, uCam) + Math.sin(uCam * Math.PI) * 3.8;
+    const wantFov = lerp(56, 72, uCam);
+    if (Math.abs(cam.fov - wantFov) > 0.01) {
+      cam.fov = wantFov;
       cam.updateProjectionMatrix();
-      cam.position.set(xNow + lerp(-24, -10, u), yNow + lerp(4, 7.5, u), zNow + lerp(-26, 18, u));
-      cam.lookAt(xNow, yNow, zNow - 16);
-    } else {
-      const u = clamp((t - 2.2) / 2.2, 0, 1);
-      cam.fov = lerp(52, 72, u);
-      cam.updateProjectionMatrix();
-      cam.position.set(lerp(-90, xNow, u), lerp(145, yNow + 5.5, u), lerp(SPACEPORT_Z + 280, zNow + 18, u));
-      cam.lookAt(lerp(-195, xNow, u), lerp(48, yNow - 1.5, u), lerp(SPACEPORT_Z, zNow - 70, u));
     }
+    cam.position.set(xNow + camOffX, yNow + camOffY, zNow + camOffZ);
+    cam.lookAt(xNow, lerp(yNow + 0.5, yNow - 1.5, uCam), zNow - lerp(12, 68, uCam));
 
     const skip =
       t > 0.4 &&
       (inp.pressed('Space') ||
         inp.pressed('Enter') ||
         inp.pressed('Escape') ||
-        inp.mousePressed(0) ||
         inp.padPressed(PAD.A) ||
         inp.padPressed(PAD.START));
 
-    if (t >= 4.4 || skip) {
+    if (t >= dur || skip) {
       this.phase = 'combat';
       ship.sfoilTarget = 1;
+      ship.sfoilOpen = 1;
+      ship.applyFoils();
       ship.placeFlying(xNow, yNow, zNow, Math.PI, 102);
+      this.game.cam.resetUp();
       cam.fov = 72;
       cam.updateProjectionMatrix();
       cam.position.set(ship.pos.x, ship.pos.y + 5.5, ship.pos.z + 18);
@@ -1655,6 +1843,8 @@ export class CorelliaMission {
     ship.pos.set(sx, sy, sz);
     ship.q.setFromEuler(new THREE.Euler(-0.22, Math.PI, 0, 'YXZ'));
     ship.sfoilTarget = t > 0.85 ? 0 : 1;
+    ship.sfoilOpen = clamp(ship.sfoilOpen + (ship.sfoilTarget - ship.sfoilOpen) * Math.min(1, dt * 4.2), 0, 1);
+    ship.applyFoils();
     ship.boosting = t > 1.35;
     ship.speed = t > 1.95 ? 430 : 132;
     ship.throttle = 1.0;
@@ -1720,9 +1910,20 @@ export class CorelliaMission {
 
       wm.fireCD -= dt;
       if (wm.fireCD <= 0) {
-        wm.fireCD = 0.72 + this.rnd() * 0.65;
-        const tgt = this.bestTarget(wm.pos, playerFwd, 880, 0.35);
-        if (tgt) this.spawnMissionBolt(wm.pos, tgt.pos, 420, 7, true);
+        wm.fireCD = 0.65 + this.rnd() * 0.55;
+        // Allied Rogue Squadron wingmen actively prioritize TIE Bombers threatening General Madine!
+        let bomberTgt: SpaceTarget | null = null;
+        let bestBomberSq = 1150 * 1150;
+        for (const e of this.enemies) {
+          if (!e.alive || !e.active || e.kind !== 'tie_bomber') continue;
+          const dSq = e.target.pos.distanceToSquared(wm.pos);
+          if (dSq < bestBomberSq) {
+            bestBomberSq = dSq;
+            bomberTgt = e.target;
+          }
+        }
+        const tgt = bomberTgt ?? this.bestTarget(wm.pos, playerFwd, 880, 0.35);
+        if (tgt) this.spawnMissionBolt(wm.pos, tgt.pos, 420, bomberTgt ? 11 : 7, true);
       }
     }
   }
@@ -1730,11 +1931,17 @@ export class CorelliaMission {
   private updateEnemies(dt: number, playerPos: THREE.Vector3): void {
     for (const e of this.enemies) {
       if (!e.alive) {
-        if (e.fallT !== undefined && e.fallT < 1.2) {
+        if (e.fallT !== undefined && e.fallT < 1.35) {
           e.fallT += dt;
-          e.group.rotation.z = Math.min(1.4, e.fallT * 1.25);
-          e.group.position.y -= dt * 2.0;
-          if (e.fallT >= 1.2) e.group.visible = false;
+          if (e.atptRig) {
+            const p = clamp(e.fallT / 1.1, 0, 1);
+            e.group.position.copy(e.pos);
+            e.atptRig.update({ walkPhase: e.phase * 4.0, strideAmp: 0, chinYaw: 0, chinPitch: 0, collapse: p, collapseDir: 1 });
+          } else {
+            e.group.rotation.z = Math.min(1.4, e.fallT * 1.25);
+            e.group.position.y -= dt * 2.0;
+            if (e.fallT >= 1.2) e.group.visible = false;
+          }
         }
         continue;
       }
@@ -1748,14 +1955,24 @@ export class CorelliaMission {
       }
 
       if (e.kind === 'turbolaser' || e.kind === 'atpt') {
-        const focus =
-          this.shuttleState !== 'jumped' && e.pos.distanceTo(this.shuttlePos) < 560
-            ? this.shuttlePos
-            : playerPos;
-        if (e.spinPart) {
-          const dx = focus.x - e.pos.x;
-          const dz = focus.z - e.pos.z;
-          e.spinPart.rotation.y = Math.atan2(dx, dz);
+        const aimingShuttle = this.shuttleState !== 'jumped' && e.pos.distanceTo(this.shuttlePos) < 560;
+        const focus = aimingShuttle ? this.shuttlePos : playerPos;
+        const dx = focus.x - e.pos.x;
+        const dz = focus.z - e.pos.z;
+        const aimYaw = Math.atan2(dx, dz);
+        if (e.atptRig) {
+          e.group.rotation.set(0, aimYaw, 0);
+          e.group.position.copy(e.pos);
+          const horiz = Math.max(8, Math.hypot(dx, dz));
+          const pitch = clamp(-Math.atan2(focus.y - (e.pos.y + 5.5), horiz), -0.45, 0.35);
+          e.atptRig.update({
+            walkPhase: e.phase * 3.2,
+            strideAmp: 0.35,
+            chinYaw: Math.sin(e.phase * 0.9) * 0.16,
+            chinPitch: pitch,
+          });
+        } else if (e.spinPart) {
+          e.spinPart.rotation.y = aimYaw;
         } else {
           e.group.lookAt(focus.x, e.pos.y, focus.z);
         }
@@ -1764,7 +1981,16 @@ export class CorelliaMission {
         if (e.fireCD <= 0 && e.pos.distanceTo(focus) < 620) {
           e.fireCD = e.kind === 'turbolaser' ? 1.55 + this.rnd() * 0.7 : 1.85 + this.rnd() * 0.8;
           _v2.set(e.pos.x, e.pos.y + 9, e.pos.z);
-          this.spawnMissionBolt(_v2, focus, 260, e.kind === 'turbolaser' ? 14 : 10, false);
+          if (aimingShuttle) {
+            _v3.set(
+              focus.x + (this.rnd() * 2 - 1) * 10,
+              focus.y + (this.rnd() * 2 - 1) * 10,
+              focus.z + (this.rnd() * 2 - 1) * 10,
+            );
+            this.spawnMissionBolt(_v2, _v3, 260, e.kind === 'turbolaser' ? 14 : 10, false);
+          } else {
+            this.spawnMissionBolt(_v2, focus, 260, e.kind === 'turbolaser' ? 14 : 10, false);
+          }
         }
         continue;
       }
@@ -1798,7 +2024,16 @@ export class CorelliaMission {
       if (e.fireCD <= 0 && e.pos.distanceTo(prey) < 560) {
         e.fireCD = e.kind === 'tie_bomber' ? 1.45 + this.rnd() * 0.6 : 1.15 + this.rnd() * 0.7;
         const dmg = e.kind === 'tie_bomber' ? 22 : e.kind === 'tie_interceptor' ? 12 : 9;
-        this.spawnMissionBolt(e.pos, prey, 330, dmg, false);
+        if (huntShuttle) {
+          _v3.set(
+            prey.x + (this.rnd() * 2 - 1) * 10,
+            prey.y + (this.rnd() * 2 - 1) * 10,
+            prey.z + (this.rnd() * 2 - 1) * 10,
+          );
+          this.spawnMissionBolt(e.pos, _v3, 330, dmg, false);
+        } else {
+          this.spawnMissionBolt(e.pos, prey, 330, dmg, false);
+        }
       }
     }
   }
@@ -1824,8 +2059,8 @@ export class CorelliaMission {
         }
       } else if (!hit && !b.fromAlly) {
         if (this.shuttleState !== 'jumped' && this.shuttleState !== 'destroyed') {
-          if (distPointSeg3(this.shuttlePos, _v1, b.pos).d < 16) {
-            this.damageShuttle(b.damage);
+          if (distPointSeg3(this.shuttlePos, _v1, b.pos).d < 10.5) {
+            this.damageShuttle(b.damage * 0.55);
             hit = true;
           }
         }

@@ -6,6 +6,7 @@ import type { MusicTrack } from '../core/audio';
 import { loadSaberConfig, saveSaberConfig } from '../core/saberConfig';
 import { assetUrl } from '../core/assetUrl';
 import { buildFotgFighterMesh, cloneFotgModel, loadFotgModel, protectCustomShaderMaterial } from '../entities/fotgModels';
+import { createAtAtRig, type AtAtRigController } from '../entities/vehicleRig';
 import { buildRogueLiteFighterMesh } from '../entities/shipMeshes';
 import {
   CharPoseState,
@@ -1684,6 +1685,8 @@ export class TythonWorld {
   // Stormy Coastal Cliff AT-AT Boss
   private atatGroup = new THREE.Group();
   private atatPivot = new THREE.Group();
+  private atatRig: AtAtRigController | null = null;
+  private atatWalkPhase = 0;
   private atatState: 'dormant' | 'phase1_combat' | 'phase2_grab' | 'toppling' | 'defeated' = 'dormant';
   private atatPos = new THREE.Vector3();
   private atatYaw = Math.PI * 0.48;
@@ -3965,18 +3968,14 @@ export class TythonWorld {
       this.group.add(rock);
     }
 
-    // Massive Imperial AT-AT Walker (`assets/fotg/atat.glb` normalized cleanly to 22.5m tall, feet at Y=0)
+    // Massive Imperial AT-AT Walker (14-bone GPU articulated rig normalized to ~22.5m tall, feet cleanly at Y=0)
     this.atatGroup.add(this.atatPivot);
-    const fotgAtAt = cloneFotgModel('atat');
-    if (fotgAtAt) {
-      const box = new THREE.Box3().setFromObject(fotgAtAt);
-      const sz = box.getSize(new THREE.Vector3());
-      const scale = 22.5 / Math.max(1, sz.y);
-      fotgAtAt.scale.setScalar(scale);
-      const cx = (box.min.x + box.max.x) * 0.5;
-      const cz = (box.min.z + box.max.z) * 0.5;
-      fotgAtAt.position.set(-cx * scale, -box.min.y * scale, -cz * scale);
-      this.atatPivot.add(fotgAtAt);
+    const gpuAtAt = createAtAtRig();
+    if (gpuAtAt) {
+      const scale = 22.5 / 44.08;
+      gpuAtAt.root.scale.setScalar(scale);
+      this.atatRig = gpuAtAt;
+      this.atatPivot.add(gpuAtAt.root);
     } else {
       // Crisp procedural AT-AT fallback
       const hullMat = new THREE.MeshStandardMaterial({ color: 0x8e96a0, roughness: 0.52, metalness: 0.5 });
@@ -4181,11 +4180,20 @@ export class TythonWorld {
       this.atatGroup.visible = true;
       const ax = TYTHON_ATAT_CLIFF_POS.x - 18;
       const az = TYTHON_ATAT_CLIFF_POS.z;
-      const ay = Math.max(tythonHeight(ax, az), TYTHON_WATER_Y - 1.5) + 4.4;
-      this.atatPos.set(ax, ay, az);
-      this.atatGroup.position.copy(this.atatPos);
-      this.atatGroup.rotation.set(0, this.atatYaw, 0);
-      this.atatPivot.rotation.set(0, 0, 1.48);
+      const groundFloor = Math.max(tythonHeight(ax, az), TYTHON_WATER_Y - 1.5);
+      if (this.atatRig) {
+        this.atatPos.set(ax, groundFloor, az);
+        this.atatGroup.position.copy(this.atatPos);
+        this.atatGroup.rotation.set(0, this.atatYaw, 0);
+        this.atatPivot.rotation.set(0, 0, 0);
+        this.atatPivot.position.set(0, 0, 0);
+        this.atatRig.update({ walkPhase: 0, strideAmp: 0, headYaw: 0, headPitch: 0.25, collapse: 1, collapseStyle: 'side', collapseDir: 1 });
+      } else {
+        this.atatPos.set(ax, groundFloor + 4.4, az);
+        this.atatGroup.position.copy(this.atatPos);
+        this.atatGroup.rotation.set(0, this.atatYaw, 0);
+        this.atatPivot.rotation.set(0, 0, 1.48);
+      }
       this.atatKneeBeaconL.visible = false;
       this.atatKneeBeaconR.visible = false;
     } else {
@@ -4999,6 +5007,9 @@ export class TythonWorld {
     this.atatGroup.position.copy(this.atatPos);
     this.atatGroup.rotation.set(0, this.atatYaw, 0);
     this.atatPivot.rotation.set(0, 0, 0);
+    this.atatPivot.position.set(0, 0, 0);
+    this.atatWalkPhase = 0;
+    this.atatRig?.reset();
     this.atatGroup.visible = true;
     this.atatKneeBeaconL.visible = true;
     this.atatKneeBeaconR.visible = true;
@@ -6066,12 +6077,31 @@ export class TythonWorld {
       this.atatKneeBeaconL.rotation.z += dt * 2.4;
       this.atatKneeBeaconR.rotation.z -= dt * 2.4;
 
-      // Slight menacing stride sway while turning toward Mace
+      // Articulated 4-leg stride & live head tracking while turning toward Mace
       const toP = _v1.copy(fp).sub(this.atatPos);
       const wantYaw = Math.atan2(toP.x, toP.z);
+      const prevYaw = this.atatYaw;
       this.atatYaw = dampAngle(this.atatYaw, wantYaw, 0.65, dt);
       this.atatGroup.rotation.set(0, this.atatYaw, 0);
-      this.atatPivot.position.y = Math.abs(Math.sin(this.elapsed * 1.4)) * 0.35;
+      if (this.atatRig) {
+        this.atatWalkPhase += dt * (0.9 + Math.min(1.2, Math.abs(this.atatYaw - prevYaw) * 14));
+        const hDist = Math.max(8, Math.hypot(toP.x, toP.z));
+        let relHeadYaw = wantYaw - this.atatYaw;
+        while (relHeadYaw > Math.PI) relHeadYaw -= Math.PI * 2;
+        while (relHeadYaw < -Math.PI) relHeadYaw += Math.PI * 2;
+        const headPitch = clamp(-Math.atan2(fp.y + 1.2 - (this.atatPos.y + 14.5), hDist), -0.15, 0.42);
+        this.atatPivot.position.y = 0;
+        this.atatPivot.rotation.set(0, 0, 0);
+        this.atatRig.update({
+          walkPhase: this.atatWalkPhase,
+          strideAmp: 0.72,
+          headYaw: clamp(relHeadYaw, -0.58, 0.58),
+          headPitch,
+          collapse: 0,
+        });
+      } else {
+        this.atatPivot.position.y = Math.abs(Math.sin(this.elapsed * 1.4)) * 0.35;
+      }
 
       // Check Mace's lightsaber melee swings hitting the AT-AT front legs/knees!
       this.meleeHitCD = Math.max(0, this.meleeHitCD - dt);
@@ -6147,8 +6177,21 @@ export class TythonWorld {
         this.atatForceRing.scale.setScalar(0.6 + rPulse * 3.8);
         (this.atatForceRing.material as THREE.MeshBasicMaterial).opacity = (1 - rPulse) * 0.78;
 
-        // AT-AT visibly tilts & shudders toward the western cliff edge!
-        this.atatPivot.rotation.z = u * 0.42 + Math.sin(this.elapsed * 24) * 0.025;
+        // AT-AT knees visibly buckle & shudder under Force Grab toward the western cliff edge!
+        if (this.atatRig) {
+          this.atatPivot.rotation.set(0, 0, Math.sin(this.elapsed * 24) * 0.02);
+          this.atatRig.update({
+            walkPhase: this.atatWalkPhase,
+            strideAmp: 0,
+            headYaw: 0,
+            headPitch: 0.28,
+            collapse: u * 0.32,
+            collapseStyle: 'side',
+            collapseDir: 1,
+          });
+        } else {
+          this.atatPivot.rotation.z = u * 0.42 + Math.sin(this.elapsed * 24) * 0.025;
+        }
         this.game.cam.shake(0.16 + u * 0.28);
         this.game.input.rumble(80, 0.3 + u * 0.5, 0.4 + u * 0.5);
         if (Math.random() < 0.35) {
@@ -6168,7 +6211,20 @@ export class TythonWorld {
         }
       } else {
         this.atatStrugglePct = Math.max(0, this.atatStrugglePct - dt * 8);
-        this.atatPivot.rotation.z = lerp(this.atatPivot.rotation.z, (this.atatStrugglePct / 100) * 0.35, clamp(dt * 4, 0, 1));
+        if (this.atatRig) {
+          this.atatPivot.rotation.set(0, 0, 0);
+          this.atatRig.update({
+            walkPhase: this.atatWalkPhase,
+            strideAmp: 0,
+            headYaw: 0,
+            headPitch: 0.24,
+            collapse: (this.atatStrugglePct / 100) * 0.32,
+            collapseStyle: 'side',
+            collapseDir: 1,
+          });
+        } else {
+          this.atatPivot.rotation.z = lerp(this.atatPivot.rotation.z, (this.atatStrugglePct / 100) * 0.35, clamp(dt * 4, 0, 1));
+        }
       }
     } else if (this.atatState === 'toppling') {
       const dur = 3.2;
@@ -6176,12 +6232,27 @@ export class TythonWorld {
       const u = clamp(this.atatToppleT / dur, 0, 1);
       const easeIn = u * u;
 
-      // Tip sideways (around longitudinal Z) and slide slightly toward the rocky surf while strictly clamping Y above terrain/water!
-      this.atatPivot.rotation.z = lerp(0.42, 1.48, easeIn);
+      // Knee-crumple & side collapse sliding slightly toward the rocky surf while strictly resting ON TOP of Tython cliffs!
       this.atatPos.x -= dt * 3.8 * (1 - u * 0.4);
       const groundFloor = Math.max(tythonHeight(this.atatPos.x, this.atatPos.z), TYTHON_WATER_Y - 1.5);
-      // Hull rests cleanly on top of rocks/surf (hull half-width ~4.4m -> never sinks endlessly!)
-      this.atatPos.y = Math.max(groundFloor + 4.4 * easeIn, lerp(this.atatPos.y, groundFloor + 4.4, clamp(dt * 4, 0, 1)));
+      if (this.atatRig) {
+        this.atatPivot.rotation.set(0, 0, 0);
+        this.atatPivot.position.set(0, 0, 0);
+        this.atatPos.y = groundFloor;
+        this.atatRig.update({
+          walkPhase: this.atatWalkPhase,
+          strideAmp: 0,
+          headYaw: 0,
+          headPitch: 0.25,
+          collapse: lerp(0.32, 1.0, easeIn),
+          collapseStyle: 'side',
+          collapseDir: 1,
+        });
+      } else {
+        this.atatPivot.rotation.z = lerp(0.42, 1.48, easeIn);
+        // Hull rests cleanly on top of rocks/surf (hull half-width ~4.4m -> never sinks endlessly!)
+        this.atatPos.y = Math.max(groundFloor + 4.4 * easeIn, lerp(this.atatPos.y, groundFloor + 4.4, clamp(dt * 4, 0, 1)));
+      }
       this.atatGroup.position.copy(this.atatPos);
 
       this.atatExplTimer -= dt;
