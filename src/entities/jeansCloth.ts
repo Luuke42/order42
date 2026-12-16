@@ -672,7 +672,7 @@ export class DenimJeans {
 
   /**
    * Computes orthonormal world-space pelvis basis directly from live bone world positions
-   * (`hips`, `spine[0]`, `thigh.L`, `thigh.R`) — 100% immune to bone local-axis roll quirks.
+   * (`hips`, `spine[0]`, `thigh.L`, `thigh.R`) -- 100% immune to bone local-axis roll quirks.
    */
   private computePelvisPose(): number {
     this.avatar.hips.getWorldPosition(this._hipsPos);

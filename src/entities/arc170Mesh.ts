@@ -1260,7 +1260,7 @@ export function buildArc170Mesh(): BuiltShipMesh {
     gearGroup.add(door);
   }
 
-  // --- Twin Main Aft Gear beneath engine nacelles (x = ±1.76, z = -1.65, bottom y = -1.55) ---
+  // --- Twin Main Aft Gear beneath engine nacelles (x = +/-1.76, z = -1.65, bottom y = -1.55) ---
   for (const s of [-1, 1]) {
     const mUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.125, 0.56, 10), slate);
     mUpper.position.set(s * 1.72, -0.84, -1.65);

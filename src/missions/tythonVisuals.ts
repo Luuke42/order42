@@ -278,12 +278,12 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
           float detailN = tyNoise2(P.xz * 0.42 + vec2(1.4, 5.8)) * 0.6 + tyNoise2(P.xz * 1.85 - vec2(3.2, 2.1)) * 0.4;
           vec3 biome = diffuseColor.rgb;
 
-          // 1. Highland Meadow (real grass/moss/soil/stone photo modulated gently by earthy/heather biome tone)
-          vec3 heatherTint = mix(vec3(0.95, 0.94, 0.88), vec3(1.10, 0.99, 0.84), smoothstep(0.32, 0.78, macroA));
-          vec3 soilPatch = mix(vec3(0.88, 0.92, 0.86), vec3(1.04, 0.96, 0.86), macroB);
-          vec3 meadowCol = meadowT * (biome * 1.18) * heatherTint * soilPatch;
+          // 1. Highland Meadow (deep Scottish/Pacific-NW olive-moss, earthy heather & natural soil PBR reflectance)
+          vec3 heatherTint = mix(vec3(0.70, 0.72, 0.56), vec3(0.82, 0.74, 0.54), smoothstep(0.32, 0.78, macroA));
+          vec3 soilPatch = mix(vec3(0.74, 0.76, 0.64), vec3(0.86, 0.80, 0.66), macroB);
+          vec3 meadowCol = meadowT * (biome * 0.86) * heatherTint * soilPatch;
 
-          // 2. Highland Forest Floor (leaf litter, pine needles, humus, moss in wooded valleys & groves)
+          // 2. Highland Forest Floor (damp umber soil, pine needles, humus, rich moss in wooded valleys & groves)
           float groveField = tyNoise2(P.xz * 0.024 + vec2(-9.2, 5.6)) * 0.62 + tyNoise2(P.xz * 0.078 + vec2(3.1, -6.4)) * 0.38;
           float valleyShade = clamp((1.0 - vTyAO) * 2.2, 0.0, 1.0);
           float forestElev = smoothstep(8.5, 22.0, h) * (1.0 - smoothstep(56.0, 84.0, h));
@@ -291,15 +291,15 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
           float baseDist = length(baseRel);
           float baseClear = smoothstep(46.0, 86.0, baseDist);
           float wForest = clamp((smoothstep(0.42, 0.72, groveField) * 0.82 + valleyShade * 0.55) * forestElev * baseClear, 0.0, 0.92);
-          vec3 forestCol = forestT * mix(vec3(0.92, 0.90, 0.84), biome * 1.16, 0.45);
+          vec3 forestCol = forestT * mix(vec3(0.68, 0.64, 0.54), biome * 0.82, 0.42);
 
-          // 3. Granite Cliffs, Stratified Escarpments & Exposed Highland Outcrops
+          // 3. Granite Cliffs, Stratified Escarpments & Neutral Slate Highland Outcrops
           float strata = 0.5 + 0.5 * sin(h * 1.05 + tyNoise2(P.xz * 0.036) * 5.8);
           float crevice = smoothstep(0.28, 0.76, tyNoise2(P.xz * 0.38 + vec2(h * 0.16, -h * 0.12)));
-          vec3 graniteTint = mix(vec3(0.86, 0.85, 0.82), biome * 1.25, 0.28);
-          vec3 cliffCol = graniteT * graniteTint * (0.76 + 0.32 * strata) * (0.82 + 0.28 * crevice);
+          vec3 graniteTint = mix(vec3(0.66, 0.66, 0.64), biome * 0.86, 0.24);
+          vec3 cliffCol = graniteT * graniteTint * (0.72 + 0.28 * strata) * (0.80 + 0.24 * crevice);
           float rockMoss = smoothstep(0.66, 0.90, Nw.y) * smoothstep(6.0, 34.0, h) * smoothstep(0.36, 0.74, macroB);
-          cliffCol = mix(cliffCol, meadowT * vec3(0.82, 0.88, 0.74), rockMoss * 0.48);
+          cliffCol = mix(cliffCol, meadowT * vec3(0.56, 0.62, 0.46), rockMoss * 0.48);
 
           float wCliff = smoothstep(0.17, 0.39, slope + (detailN - 0.5) * 0.11);
           float outcropN = tyNoise2(P.xz * 0.052 + vec2(6.3, -1.8)) * 0.62 + tyNoise2(P.xz * 0.165 - vec2(2.4, 8.1)) * 0.38;
@@ -320,18 +320,18 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
           // Let natural meadow grass tufts peek through stone joints & courtyard fringes
           float flagstoneTuft = smoothstep(0.62, 0.85, tyNoise2(P.xz * 0.55 + vec2(8.1, -3.5)));
           tyPlazaW = pathMask * (1.0 - flagstoneTuft * 0.34) * (1.0 - wCliff);
-          vec3 gravelCol = mix(stoneT * vec3(0.84, 0.80, 0.72), graniteT * vec3(0.88, 0.86, 0.81), smoothstep(0.32, 0.72, detailN));
-          gravelCol *= 0.88 + 0.22 * tyNoise2(P.xz * 0.72);
+          vec3 gravelCol = mix(stoneT * vec3(0.68, 0.64, 0.58), graniteT * vec3(0.70, 0.69, 0.65), smoothstep(0.32, 0.72, detailN));
+          gravelCol *= 0.84 + 0.18 * tyNoise2(P.xz * 0.72);
 
           // 5. Rocky Shoreline, Wet Swash Sand & Coastal Pebble Transition near TYTHON_WATER_Y (y = 0)
           float swashWave = sin(uTime * 1.45 + tyNoise2(P.xz * 0.085) * 5.2) * 0.22;
           tySwash = 1.0 - smoothstep(-0.15, 0.82 + swashWave, h);
           tyWet = 1.0 - smoothstep(0.10, 2.25 + swashWave * 0.45, h);
-          vec3 sandCol = sandT * vec3(0.92, 0.87, 0.78) * mix(1.0, 0.44, tyWet) * mix(1.0, 0.80, tySwash);
+          vec3 sandCol = sandT * vec3(0.78, 0.73, 0.64) * mix(1.0, 0.44, tyWet) * mix(1.0, 0.80, tySwash);
           float pebField = tyNoise2(P.xz * 3.8 + 1.7) * 0.56 + tyNoise2(P.xz * 11.4 - 3.3) * 0.44;
           float pebZone = (1.0 - smoothstep(2.6, 6.2, h + (macroB - 0.5) * 1.6)) * smoothstep(-1.4, 0.35, h);
           tyPebble = smoothstep(0.36, 0.76, pebField) * pebZone;
-          vec3 pebbleCol = graniteT * mix(vec3(0.68, 0.66, 0.62), vec3(0.86, 0.81, 0.73), detailN) * mix(1.0, 0.50, tyWet);
+          vec3 pebbleCol = graniteT * mix(vec3(0.56, 0.55, 0.52), vec3(0.72, 0.68, 0.61), detailN) * mix(1.0, 0.50, tyWet);
           sandCol = mix(sandCol, pebbleCol, tyPebble * 0.72);
           float wSand = 1.0 - smoothstep(2.2, 5.6, h + detailN * 1.6);
 
@@ -344,7 +344,7 @@ export function upgradeTythonTerrainMaterial(mat: THREE.MeshStandardMaterial, sh
           col = mix(col, gravelCol, tyPlazaW);
           col = mix(col, sandCol, wSand * (1.0 - wCliff));
           col = mix(col, cliffCol, wCliff);
-          col = mix(col, snowT * vec3(0.96, 0.98, 1.0), tySnowW);
+          col = mix(col, snowT * vec3(0.86, 0.89, 0.92), tySnowW);
 
           float shoreFactor = wSand * (1.0 - wCliff);
           tyWet *= shoreFactor;

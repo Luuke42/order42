@@ -14,7 +14,7 @@ const CONCAVE_DEPTH = 0.0082;
 
 const Z_STRAIGHT = 0.235;
 const Z_KICK_START = 0.235;
-const Z_KICK_END = 0.285; // Transition centered at ±0.26 m
+const Z_KICK_END = 0.285; // Transition centered at +/-0.26 m
 const NOSE_KICK_RAD = THREE.MathUtils.degToRad(18.4);
 const TAIL_KICK_RAD = THREE.MathUtils.degToRad(17.6);
 
@@ -430,7 +430,7 @@ function createGriptapeTextures(): { map: THREE.Texture; bump: THREE.Texture } {
   ctx.putImageData(colImg, 0, 0);
   bctx.putImageData(bumpImg, 0, 0);
 
-  // Sleek angled nose cutout stripe near z ≈ +0.28 m (canvas y ≈ 155, ahead of front bolts)
+  // Sleek angled nose cutout stripe near z ~ +0.28 m (canvas y ~ 155, ahead of front bolts)
   // Lets the rider immediately distinguish nose (+Z) from tail (-Z)
   const yLeft = 172;
   const yRight = 140;
@@ -755,7 +755,7 @@ function createDeckGraphicTexture(): THREE.Texture {
   drawChevron(1420, 18, '#ffb938');
   drawChevron(1450, 14, '#e63e58');
 
-  // 6. Tail Graphic Emblem (y ≈ 1785, cleanly visible behind the rear truck at y ≈ 1580)
+  // 6. Tail Graphic Emblem (y ~ 1785, cleanly visible behind the rear truck at y ~ 1580)
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -781,7 +781,7 @@ function createDeckGraphicTexture(): THREE.Texture {
 
   ctx.fillStyle = '#19e6d6';
   ctx.font = '700 18px "Trebuchet MS", Arial, sans-serif';
-  ctx.fillText('ISLE  •  PRO  8.25', w * 0.5, 1805);
+  ctx.fillText('ISLE  -  PRO  8.25', w * 0.5, 1805);
   ctx.restore();
 
   // 7. Crisp Framing Pinstripe Contour around the Popsicle Deck Perimeter
@@ -1203,7 +1203,7 @@ export class SkateboardMesh {
     topWasher.position.y = 0.0164;
     kingpinGroup.add(topWasher);
 
-    // Boardside barrel bushing (amber) & roadside cone bushing (cyan) — alternated on rear for flair
+    // Boardside barrel bushing (amber) & roadside cone bushing (cyan) -- alternated on rear for flair
     const boardsideMat = dir === 1 ? mats.amberBushingMat : mats.cyanBushingMat;
     const roadsideMat = dir === 1 ? mats.cyanBushingMat : mats.amberBushingMat;
 
@@ -1270,7 +1270,7 @@ export class SkateboardMesh {
     hangerPivot.add(centerBridge);
 
     for (const sx of [-1, 1]) {
-      // Tapered left/right cast-aluminum hanger wings out to inner wheel faces (x = ±0.068)
+      // Tapered left/right cast-aluminum hanger wings out to inner wheel faces (x = +/-0.068)
       const wingLen = 0.048;
       const wingGeo = new THREE.CylinderGeometry(0.0074, 0.0112, wingLen, 14);
       wingGeo.rotateZ(-sx * Math.PI * 0.5);
@@ -1301,7 +1301,7 @@ export class SkateboardMesh {
     axle.position.set(0, axleLocalY, 0);
     hangerPivot.add(axle);
 
-    // Outer 6-sided hex axle locknuts (x = ±0.1032)
+    // Outer 6-sided hex axle locknuts (x = +/-0.1032)
     const axleNutGeo = new THREE.CylinderGeometry(0.006, 0.006, 0.0044, 6).rotateZ(Math.PI * 0.5);
     for (const sx of [-1, 1]) {
       const axleNut = new THREE.Mesh(axleNutGeo, mats.chromeNutMat);

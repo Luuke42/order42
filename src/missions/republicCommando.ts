@@ -786,10 +786,11 @@ export class RepublicCommandoMission {
   private envLight2 = new THREE.PointLight(0x52ff78, 0, 42, 1.4);
 
   // Saved scene state to restore cleanly on exit
-  private prevFog: THREE.Fog | THREE.FogExp2 | null = null;
+  private prevFogState: { color: number; density: number } = { color: 0xbcd3e6, density: 0.00045 };
   private prevBg: THREE.Color | THREE.Texture | THREE.CubeTexture | null = null;
   private prevSunIntensity = 2.4;
   private prevHemiIntensity = 0.7;
+  private readonly _atmoTmpCol = new THREE.Color();
 
   // Player FPS state
   pos = new THREE.Vector3(0, 0, -4);
@@ -944,8 +945,10 @@ export class RepublicCommandoMission {
 
     // Mount fixed lights permanently on scene (intensity 0 when inactive -> zero shader recompiles!)
     this.flashlight.castShadow = false;
+    this.flashlightTarget.userData.isLightTarget = true;
     this.flashlight.target = this.flashlightTarget;
     this.squadBeamLight.castShadow = false;
+    this.squadBeamTarget.userData.isLightTarget = true;
     this.squadBeamLight.target = this.squadBeamTarget;
     this.game.scene.add(
       this.flashlight,
@@ -1139,13 +1142,17 @@ export class RepublicCommandoMission {
     this.grounded = true;
 
     // Save and configure initial Geonosis Sandstorm Drop-In atmosphere (transitions to pitch-black cave at mouth)
-    this.prevFog = this.game.scene.fog;
+    this.prevFogState = this.game.getSceneFogState();
     this.prevBg = this.game.scene.background;
     this.prevSunIntensity = this.game.world.sun.intensity;
     this.prevHemiIntensity = this.game.world.hemi.intensity;
 
-    this.game.scene.background = new THREE.Color(0x5a2a12);
-    this.game.scene.fog = new THREE.FogExp2(0x783919, 0.021);
+    if (this.game.scene.background instanceof THREE.Color) {
+      this.game.scene.background.setHex(0x5a2a12);
+    } else {
+      this.game.scene.background = new THREE.Color(0x5a2a12);
+    }
+    this.game.setSceneFog(0x783919, 0.021);
     this.game.world.sun.intensity = 0.72;
     this.game.world.hemi.intensity = 0.56;
     this.game.world.hemi.color.setHex(0xd48b58);
@@ -1198,7 +1205,7 @@ export class RepublicCommandoMission {
     for (let i = 0; i < 4; i++) RC_CAVE_BEAM_UNIFORMS.uBeamPow.value[i] = 0;
 
     // Restore scene atmosphere & camera defaults
-    this.game.scene.fog = this.prevFog;
+    this.game.setSceneFog(this.prevFogState.color, this.prevFogState.density);
     this.game.scene.background = this.prevBg;
     this.game.world.sun.intensity = this.prevSunIntensity;
     this.game.world.hemi.intensity = this.prevHemiIntensity;
@@ -5064,20 +5071,24 @@ export class RepublicCommandoMission {
     }
 
     if (this.game.scene.background instanceof THREE.Color) {
-      this.game.scene.background.lerp(new THREE.Color(targetBgHex), blendRate);
+      this._atmoTmpCol.setHex(targetBgHex);
+      this.game.scene.background.lerp(this._atmoTmpCol, blendRate);
     } else {
       this.game.scene.background = new THREE.Color(targetBgHex);
     }
     if (this.game.scene.fog instanceof THREE.FogExp2) {
-      this.game.scene.fog.color.lerp(new THREE.Color(targetFogHex), blendRate);
-      this.game.scene.fog.density = THREE.MathUtils.lerp(this.game.scene.fog.density, targetFogDens, blendRate);
+      this._atmoTmpCol.setHex(targetFogHex);
+      this.game.scene.fog.color.lerp(this._atmoTmpCol, blendRate);
+      this.game.scene.fog.density = Math.max(0.000001, THREE.MathUtils.lerp(this.game.scene.fog.density, targetFogDens, blendRate));
     } else {
-      this.game.scene.fog = new THREE.FogExp2(targetFogHex, targetFogDens);
+      this.game.setSceneFog(targetFogHex, targetFogDens);
     }
     this.game.world.sun.intensity = THREE.MathUtils.lerp(this.game.world.sun.intensity, targetSun, blendRate);
     this.game.world.hemi.intensity = THREE.MathUtils.lerp(this.game.world.hemi.intensity, targetHemi, blendRate);
-    this.game.world.hemi.color.lerp(new THREE.Color(targetHemiSky), blendRate);
-    this.game.world.hemi.groundColor.lerp(new THREE.Color(targetHemiGround), blendRate);
+    this._atmoTmpCol.setHex(targetHemiSky);
+    this.game.world.hemi.color.lerp(this._atmoTmpCol, blendRate);
+    this._atmoTmpCol.setHex(targetHemiGround);
+    this.game.world.hemi.groundColor.lerp(this._atmoTmpCol, blendRate);
   }
 
   private updateAmbientLights(dt: number): void {

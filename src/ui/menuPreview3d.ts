@@ -2197,7 +2197,7 @@ export function resolveStagePaintingPath(spec: MenuPreviewSpec): string | null {
     return mapPaths[spec.mapId] ?? null;
   }
   if (spec.kind === 'mission') {
-    // Keep Act IV Monolith live 3D (Mace Windu before the Obsidian Monolith - ZERO Darth Jar Jar spoiler!)
+    // Keep Act IV Monolith live 3D (Mace Windu before the Obsidian Monolith -- zero Act IV finale boss spoilers!)
     if (spec.id === 'escape_order_monolith') return null;
     const missionPaths: Record<string, string> = {
       nonnah: 'assets/maps/scarif.jpg',

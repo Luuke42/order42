@@ -18,7 +18,7 @@ import { StarshipCrashSystem } from './fx/starshipCrash';
 import { Player } from './player/player';
 import { Skate } from './player/skate';
 import { Car } from './vehicles/car';
-import { Ship, ShipVariant } from './vehicles/ship';
+import { prewarmShipFx, Ship, ShipVariant } from './vehicles/ship';
 import { HoverCraft, Podracer, PodracerId, SpeederBike } from './vehicles/hover';
 import { Duelist, EnemyManager } from './ai/enemies';
 import { Order66Mission } from './missions/order66';
@@ -44,7 +44,7 @@ import {
 } from './ui/menuPreview3d';
 import { closeDialogue, handleDialogueNav, isDialogueOpen, MERIDIAN_HOLOCRON_DIALOGUE, openDialogue } from './ui/dialogue';
 import { ResearchLog } from './research/events';
-import { applyFotgTextureAnisotropy, FiresprayLivery, loadFotgAnimatedModel, syncSceneMaterialTier } from './entities/fotgModels';
+import { applyFotgTextureAnisotropy, FiresprayLivery, preloadFotgForMap, syncSceneMaterialTier } from './entities/fotgModels';
 import { applyTerrainTextureAnisotropy } from './world/terrainTextures';
 
 declare const __EO42_PC_BUILD__: boolean | undefined;
@@ -180,6 +180,7 @@ export class Game {
   private pcDrsScale = 1.0;
   private pcDrsLowSec = 0;
   private pcDrsHighSec = 0;
+  private perfGraceT = 0;
   time = 0;
   started = false;
   paused = false;
@@ -236,11 +237,27 @@ export class Game {
     airbrakeBlend: 0,
   };
 
-  // Persistent scene-level cockpit lights (kept always visible with intensity=0 when inactive so toggling Cockpit view never changes NUM_POINT_LIGHTS or triggers WebGL2 shader recompiles)
+  // Persistent scene-level cockpit & player saber lights (kept always visible with intensity=0 when inactive so toggling Cockpit view or saber NEVER changes NUM_POINT_LIGHTS or triggers WebGL2 shader recompiles)
   private cockpitDashLight = new THREE.PointLight(0xa8dcff, 0, 4.5, 0);
   private cockpitRimLight = new THREE.PointLight(0xdce8ff, 0, 4.5, 0);
   private cockpitMuzzleLight = new THREE.PointLight(0xffffff, 0, 5.2, 1.5);
+  private playerSaberLight = new THREE.PointLight(0xa84cff, 0, 8.8, 1.75);
   private _ckLightTmp = new THREE.Vector3();
+  private _saberLightPos = new THREE.Vector3();
+
+  /** Mutate the single permanent THREE.FogExp2 in-place (zero fog-type WebGL2 shader recompiles). */
+  public setSceneFog(color: THREE.Color | number, density: number): void {
+    const fog = this.scene.fog as THREE.FogExp2 | null;
+    if (!fog) return;
+    if (typeof color === 'number') fog.color.setHex(color);
+    else fog.color.copy(color);
+    fog.density = Math.max(0.000001, density);
+  }
+
+  public getSceneFogState(): { color: number; density: number } {
+    const fog = this.scene.fog as THREE.FogExp2 | null;
+    return fog ? { color: fog.color.getHex(), density: fog.density } : { color: 0xbcd3e6, density: 0.00045 };
+  }
 
   constructor(canvas: HTMLCanvasElement, prebuiltTerrain?: Terrain, sharedAudio?: Audio) {
     this.audio = sharedAudio ?? new Audio();
@@ -272,13 +289,17 @@ export class Game {
       this.cinematic.resize(innerWidth, innerHeight);
     });
 
+    // Initialize single permanent THREE.FogExp2 ONCE at boot (never replace or null out -> zero fog shader recompiles!)
+    this.scene.fog = new THREE.FogExp2(0xbcd3e6, 0.00045);
+
     this.terrain = prebuiltTerrain ?? new Terrain();
     this.phys = new Physics(this.terrain);
     this.world = new WorldBuilder(this.scene, this.phys, this.terrain, this.input.isMobile).build();
-    this.scene.add(this.cockpitDashLight, this.cockpitRimLight, this.cockpitMuzzleLight);
-    // Snapshot Meridian Isle surface meshes so Map 2 (Order 66) can hide/restore the island cleanly
+    this.world.sun.target.userData.isLightTarget = true;
+    this.scene.add(this.cockpitDashLight, this.cockpitRimLight, this.cockpitMuzzleLight, this.playerSaberLight);
+    // Snapshot Meridian Isle surface meshes ONLY (ALWAYS exempt all Lights & light targets so NUM_*_LIGHTS never changes!)
     this.islandObjects = this.scene.children.filter(
-      (c) => c !== this.world.sun && c !== this.world.sun.target && c !== this.world.hemi && c !== this.world.sky,
+      (c) => !(c as THREE.Light).isLight && !c.userData?.isLightTarget && c !== this.world.sun.target && c !== this.world.sky,
     );
     this.scene.updateMatrixWorld(true);
     this.sunOffset.copy(this.world.sun.position).normalize().multiplyScalar(250);
@@ -626,8 +647,21 @@ export class Game {
   }
 
   private updateAdaptivePerf(rawDt: number) {
-    if (!this.isRunning || rawDt <= 0.002 || rawDt > 0.25) return;
-    const instFps = 1 / rawDt;
+    if (!this.isRunning || rawDt <= 0.002) return;
+    // Post-load / post-unpause grace window: skip ALL DRS & auto-tier switches while pipeline settles
+    if (this.perfGraceT > 0) {
+      this.perfGraceT = Math.max(0, this.perfGraceT - Math.min(rawDt, 0.1));
+      this.mobileDrsLowSec = 0;
+      this.mobileDrsHighSec = 0;
+      this.pcDrsLowSec = 0;
+      this.pcDrsHighSec = 0;
+      this.lowFpsSec = 0;
+      this.highFpsSec = 0;
+      return;
+    }
+    // Ignore isolated single-frame spikes (> 120ms, e.g. alt-tab / OS hitch) so they cannot trigger DRS stutter loops
+    if (rawDt > 0.12) return;
+    const instFps = Math.min(240, 1 / rawDt);
     this.fps = this.fps * 0.92 + instFps * 0.08;
 
     // Smooth Dynamic Resolution Scaling (DRS) in Mobile mode (0.92..1.32 CSS DPR -> crisp ~500p HD on Galaxy A16, never blurry 267p)
@@ -636,7 +670,7 @@ export class Game {
       if (this.fps < 45 && this.mobileDrsRatio > 0.92) {
         this.mobileDrsLowSec += rawDt;
         this.mobileDrsHighSec = 0;
-        if (this.mobileDrsLowSec >= 1.2) {
+        if (this.mobileDrsLowSec >= 2.2) {
           this.mobileDrsLowSec = 0;
           this.mobileDrsRatio = Math.max(0.92, +(this.mobileDrsRatio - 0.06).toFixed(2));
           this.cinematic.setDynamicPixelRatio(this.mobileDrsRatio);
@@ -644,7 +678,7 @@ export class Game {
       } else if (this.fps > 56 && this.mobileDrsRatio < maxMobPr) {
         this.mobileDrsHighSec += rawDt;
         this.mobileDrsLowSec = 0;
-        if (this.mobileDrsHighSec >= 2.8) {
+        if (this.mobileDrsHighSec >= 4.5) {
           this.mobileDrsHighSec = 0;
           this.mobileDrsRatio = Math.min(maxMobPr, +(this.mobileDrsRatio + 0.05).toFixed(2));
           this.cinematic.setDynamicPixelRatio(this.mobileDrsRatio);
@@ -655,16 +689,16 @@ export class Game {
       }
     }
 
-    // Smooth PC Dynamic Resolution Guardrail (0.68..1.00) in PC High mode keeps frame rate locked near 60 FPS under intense combat
+    // Smooth PC Dynamic Resolution Guardrail (0.68..1.00) with generous hysteresis so render targets never churn
     if (!this.input.isMobile && (this.graphicsMode === 'pc' || this.perfTier === 3)) {
       const dpr = window.devicePixelRatio || 1;
       const cssPixels = Math.max(320 * 200, innerWidth * innerHeight);
       const prBudgetPc = Math.sqrt(1_520_000 / cssPixels);
       const basePcPr = Math.min(Math.max(dpr, 0.92), 1.00, Math.max(0.72, prBudgetPc));
-      if (this.fps < 52 && this.pcDrsScale > 0.68) {
+      if (this.fps < 50 && this.pcDrsScale > 0.68) {
         this.pcDrsLowSec += rawDt;
         this.pcDrsHighSec = 0;
-        if (this.pcDrsLowSec >= 0.8) {
+        if (this.pcDrsLowSec >= 2.5) {
           this.pcDrsLowSec = 0;
           this.pcDrsScale = Math.max(0.68, +(this.pcDrsScale - 0.06).toFixed(2));
           this.cinematic.setDynamicPixelRatio(basePcPr * this.pcDrsScale);
@@ -672,7 +706,7 @@ export class Game {
       } else if (this.fps > 57 && this.pcDrsScale < 1.0) {
         this.pcDrsHighSec += rawDt;
         this.pcDrsLowSec = 0;
-        if (this.pcDrsHighSec >= 2.5) {
+        if (this.pcDrsHighSec >= 6.0) {
           this.pcDrsHighSec = 0;
           this.pcDrsScale = Math.min(1.0, +(this.pcDrsScale + 0.05).toFixed(2));
           this.cinematic.setDynamicPixelRatio(basePcPr * this.pcDrsScale);
@@ -741,6 +775,10 @@ export class Game {
       this.audio.speedForce(0);
       this.audio.skateRoll(0, false);
       this.audio.powerslide(0);
+    } else {
+      this.perfGraceT = 3.5;
+      this.fps = 60;
+      this.last = performance.now();
     }
     this.onPauseChange?.(p);
   }
@@ -763,8 +801,13 @@ export class Game {
     await yieldFrame();
     setupFn();
 
-    // 1. Await all mission-relevant async GLBs (starfighter cockpits, 3D Coruscant skyscrapers, Clone Troopers)
-    onStep?.(79, 'Preloading 3D cockpits & mission character assets...');
+    // 1. Pre-warm WebAudio context, waveshapers & noise/reverb impulse buffers behind loader (zero first-keypress stall)
+    try {
+      this.audio.init();
+    } catch {}
+
+    // 2. Await all mission-relevant async GLBs (starfighter cockpits, map fleets/walkers, Coruscant buildings, Clone Troopers)
+    onStep?.(79, 'Preloading 3D cockpits & mission assets...');
     await yieldFrame();
     const activeShips: Ship[] = [];
     const addShipUnique = (s: Ship | null | undefined) => {
@@ -787,8 +830,28 @@ export class Game {
     if (this.campaign?.active) {
       preloadTasks.push(this.campaign.ensureAssetsReady());
     }
-    if (this.assault?.active && this.assault.mapId === 'geonosis') {
-      preloadTasks.push(loadFotgAnimatedModel('atte', this.isMobileGraphics));
+    if (this.assault?.active) {
+      preloadTasks.push(
+        preloadFotgForMap(this.assault.mapId, this.isMobileGraphics).then(() => this.assault.ensurePendingModelsAttached()),
+      );
+    }
+    if (this.corellia?.active) {
+      preloadTasks.push(preloadFotgForMap('corellia', this.isMobileGraphics));
+    }
+    if (this.kile2?.active) {
+      preloadTasks.push(preloadFotgForMap('kile2', this.isMobileGraphics));
+    }
+    if (this.nonnah?.active) {
+      preloadTasks.push(preloadFotgForMap('nonnah', this.isMobileGraphics));
+    }
+    if (this.sullust?.active) {
+      preloadTasks.push(preloadFotgForMap('sullust', this.isMobileGraphics));
+    }
+    if (this.jediStarfighter?.active) {
+      preloadTasks.push(preloadFotgForMap('geonosis', this.isMobileGraphics));
+    }
+    if (this.podrace?.active) {
+      preloadTasks.push(preloadFotgForMap('tatooine_podrace', this.isMobileGraphics));
     }
     if (
       this.order66?.active ||
@@ -807,6 +870,18 @@ export class Game {
     }
     if (preloadTasks.length > 0) {
       await Promise.all(preloadTasks);
+    }
+
+    // 3. Pre-warm shared weapon/ability/saber/Force textures & materials so first keypress never compiles shaders
+    const prewarmVisSaved: { obj: THREE.Object3D; vis: boolean }[] = [];
+    const prewarmObjs = [
+      ...prewarmShipFx(this.renderer, this.scene),
+      ...this.bolts.getPrewarmMeshes(),
+      ...this.player.getPrewarmObjects(),
+    ];
+    for (const obj of prewarmObjs) {
+      prewarmVisSaved.push({ obj, vis: obj.visible });
+      obj.visible = true;
     }
 
     this.scene.updateMatrixWorld(true);
@@ -886,6 +961,7 @@ export class Game {
       st.root.quaternion.copy(st.quat);
     }
     for (const sv of savedWorldVis) sv.grp.visible = sv.vis;
+    for (const pw of prewarmVisSaved) pw.obj.visible = pw.vis;
 
     onStep?.(95, 'Verifying live simulation & frame render...');
     await yieldFrame();
@@ -914,6 +990,8 @@ export class Game {
     this.audio.grind(false);
     (this.audio.shipEngine as (on: boolean, spd: number, boost: boolean) => void)(false, 0, false);
     this.audio.speedForce(0);
+    this.perfGraceT = 3.5;
+    this.fps = 60;
     this.last = performance.now();
 
     onStep?.(100, 'Mission ready');
@@ -937,8 +1015,7 @@ export class Game {
     this.debris.clear();
     this.crashes.clear();
     this.hud.toggleMap(false);
-    for (const o of this.islandObjects) o.visible = false;
-    this.world.sky.visible = false;
+    this.setIslandVisible(false);
     for (const c of this.cars) c.group.visible = false;
     for (const hv of this.hovers) hv.group.visible = false;
     this.campaign.enter(useCheckpoint, forcedCp);
@@ -965,8 +1042,7 @@ export class Game {
     this.debris.clear();
     this.crashes.clear();
     this.hud.toggleMap(false);
-    for (const o of this.islandObjects) o.visible = false;
-    this.world.sky.visible = false;
+    this.setIslandVisible(false);
     for (const c of this.cars) c.group.visible = false;
     for (const hv of this.hovers) hv.group.visible = false;
     this.campaign.startTythonFreeRoam();
@@ -993,8 +1069,7 @@ export class Game {
     this.crashes.clear();
     this.hud.toggleMap(false);
     // Hide Meridian Isle surface geometry, cars, podracer, and non-ARC-170 starfighters
-    for (const o of this.islandObjects) o.visible = false;
-    this.world.sky.visible = false;
+    this.setIslandVisible(false);
     for (const c of this.cars) c.group.visible = false;
     for (const hv of this.hovers) hv.group.visible = hv.kind === 'speeder';
     for (const s of this.ships) s.group.visible = s.variant === 'arc170';
@@ -1004,8 +1079,13 @@ export class Game {
   }
 
   setIslandVisible(vis: boolean) {
-    for (const o of this.islandObjects) o.visible = vis;
+    for (const o of this.islandObjects) {
+      if ((o as THREE.Light).isLight || o.userData?.isLightTarget) continue;
+      o.visible = vis;
+    }
     this.world.sky.visible = vis;
+    this.world.setIslandLightsActive(vis);
+    if (!vis) this.space?.zeroHangarLights();
   }
 
   startNonnah(variant: ShipVariant = 'starfighter') {
@@ -1139,8 +1219,7 @@ export class Game {
     this.debris.clear();
     this.crashes.clear();
     this.hud.toggleMap(false);
-    for (const o of this.islandObjects) o.visible = false;
-    this.world.sky.visible = false;
+    this.setIslandVisible(false);
     for (const c of this.cars) c.group.visible = false;
     for (const hv of this.hovers) hv.group.visible = false;
     for (const s of this.ships) s.group.visible = false;
@@ -1174,8 +1253,7 @@ export class Game {
     this.debris.clear();
     this.crashes.clear();
     this.hud.toggleMap(false);
-    for (const o of this.islandObjects) o.visible = false;
-    this.world.sky.visible = false;
+    this.setIslandVisible(false);
     this.podrace.enter(podId, circuitId, splitscreen, p2PodId);
     this.cinematic.setEnvPreset(circuitId === 'malastare_100' ? 'default' : 'tatooine');
     this.cinematic.setBloom(true, 0.24, 0.35, 1.18);
@@ -1199,8 +1277,7 @@ export class Game {
     this.debris.clear();
     this.crashes.clear();
     this.hud.toggleMap(false);
-    for (const o of this.islandObjects) o.visible = false;
-    this.world.sky.visible = false;
+    this.setIslandVisible(false);
     for (const c of this.cars) c.group.visible = false;
     for (const hv of this.hovers) hv.group.visible = false;
     for (const s of this.ships) s.group.visible = false;
@@ -1236,8 +1313,7 @@ export class Game {
     this.scorch.clear();
     this.crashes.clear();
     this.hud.toggleMap(false);
-    for (const o of this.islandObjects) o.visible = false;
-    this.world.sky.visible = false;
+    this.setIslandVisible(false);
     for (const c of this.cars) c.group.visible = false;
     for (const hv of this.hovers) hv.group.visible = false;
     this.assault.enter(mapId, faction, variant, era, splitscreenMode, p2Variant);
@@ -1267,8 +1343,7 @@ export class Game {
     this.cinematic.setEnvPreset('default');
     this.cinematic.setBloom(false);
     if (restoreMeridian) {
-      for (const o of this.islandObjects) o.visible = true;
-      this.world.sky.visible = true;
+      this.setIslandVisible(true);
       for (const c of this.cars) c.group.visible = true;
       for (const hv of this.hovers) hv.group.visible = true;
       const islandShips = new Set<string>(['starfighter', 'awing', 'tie_interceptor', 'ywing', 'tie_bomber', 'arc170']);
@@ -1315,8 +1390,7 @@ export class Game {
       this.cinematic.setEnvPreset('default');
       this.cinematic.setBloom(false);
     }
-    for (const o of this.islandObjects) o.visible = true;
-    this.world.sky.visible = true;
+    this.setIslandVisible(true);
     for (const c of this.cars) c.group.visible = true;
     this.hovers.forEach((hv, idx) => {
       hv.group.visible = true;
@@ -2951,6 +3025,7 @@ export class Game {
   private visuals(dt: number) {
     this.syncCockpitLights(false);
     if (this.coruscantCity?.active || this.republicCommando?.active) {
+      this.playerSaberLight.intensity = 0;
       this.player.avatar.setVisible(false);
       this.audio.listener.copy(this.camera.position);
       this.hud.touchControls.update();
@@ -3030,6 +3105,22 @@ export class Game {
           this.ship.frame(dt || 1 / 60);
         }
         break;
+    }
+
+    // Sync single permanent scene-root player saber PointLight (intensity=0 when off or in vehicle -> zero NUM_POINT_LIGHTS changes)
+    const saberActiveOnFoot =
+      p.mode === 'foot' &&
+      !this.sullust?.inHangar &&
+      !this.jediStarfighter?.inHangar &&
+      av.saber.group.visible &&
+      av.saber.lightIntensity > 0.001;
+    if (saberActiveOnFoot) {
+      av.saber.getLightWorldPos(this._saberLightPos);
+      this.playerSaberLight.position.copy(this._saberLightPos);
+      this.playerSaberLight.color.copy(av.saber.lightColor);
+      this.playerSaberLight.intensity = av.saber.lightIntensity;
+    } else {
+      this.playerSaberLight.intensity = 0;
     }
 
     // Update Player 2 camera rig when 2P Splitscreen is active

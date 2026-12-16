@@ -1188,13 +1188,35 @@ export class B1DroidRigController {
     }
   }
 
-  /** Fold limbs naturally for salvaged / powered-down B1 Battle Droid props (First Temple salvage). */
+  /** Fold limbs naturally for salvaged / powered-down seated B1 Battle Droid props (First Temple salvage). */
   private applySlumpedPropPose(): void {
     this.group.updateMatrixWorld(true);
-    applyBoneBodyEuler(this.spine2, this.restQuats.get(this.spine2!), this.group, 0.35, 0.15, 0.12);
-    applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.group, 0.48, -0.25, 0.22);
-    aimBoneBodyDir(this.armL, this.foreArmL, this.group, _vDir.set(0.32, -0.90, 0.28), 1);
-    aimBoneBodyDir(this.armR, this.foreArmR, this.group, _vDir.set(-0.35, -0.88, 0.30), 1);
+    // Lower pelvis cleanly onto seated height on the stone dais / low plinth (never tilted like a rigid plank)
+    if (this.hips) {
+      this.hips.position.set(
+        this.hipsRestPos.x,
+        this.hipsRestPos.y - 0.62 / this.hipsParentScale,
+        this.hipsRestPos.z,
+      );
+      applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips), this.group, -0.14, 0.08, 0.05);
+    }
+    // Slump torso forward & droop head downward in powered-down sleep posture
+    applyBoneBodyEuler(this.spine1, this.restQuats.get(this.spine1!), this.group, 0.24, 0.05, 0.06);
+    applyBoneBodyEuler(this.spine2, this.restQuats.get(this.spine2!), this.group, 0.34, 0.10, 0.10);
+    applyBoneBodyEuler(this.spine3, this.restQuats.get(this.spine3!), this.group, 0.20, 0.04, 0.05);
+    applyBoneBodyEuler(this.neck, this.restQuats.get(this.neck!), this.group, 0.30, -0.10, 0.12);
+    applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.group, 0.52, -0.22, 0.22);
+    // Seated thighs angled forward & knees bent so shins/feet rest naturally on stone dais
+    aimBoneBodyDir(this.thighL, this.shinL, this.group, _vDir.set(0.26, -0.20, 0.94), 1);
+    aimBoneBodyDir(this.shinL, this.footL, this.group, _vDir.set(0.14, -0.82, 0.56), 1);
+    aimBoneBodyDir(this.thighR, this.shinR, this.group, _vDir.set(-0.24, -0.18, 0.95), 1);
+    aimBoneBodyDir(this.shinR, this.footR, this.group, _vDir.set(-0.12, -0.84, 0.52), 1);
+    // Left forearm resting near knee/stone; right salvageable arm hanging relaxed beside stone
+    aimBoneBodyDir(this.armL, this.foreArmL, this.group, _vDir.set(0.24, -0.78, 0.58), 1);
+    aimBoneBodyDir(this.foreArmL, this.handL, this.group, _vDir.set(-0.22, -0.44, 0.87), 1);
+    aimBoneBodyDir(this.armR, this.foreArmR, this.group, _vDir.set(-0.32, -0.84, 0.44), 1);
+    aimBoneBodyDir(this.foreArmR, this.handR, this.group, _vDir.set(-0.14, -0.68, 0.72), 1);
+    this.group.updateMatrixWorld(true);
   }
 
   triggerShootRecoil(strength = 1): void {

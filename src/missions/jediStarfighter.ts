@@ -440,8 +440,10 @@ export class JediStarfighterMission {
   private hangarBayRings: THREE.Mesh[] = [];
   private hangarBayBeams: THREE.Mesh[] = [];
   private hangarBayModels: THREE.Group[] = [];
-  private hangarSpot: THREE.PointLight | null = null;
-  private hangarFill: THREE.PointLight | null = null;
+  private deckCeilingKey: THREE.PointLight;
+  private deckWarmBack: THREE.PointLight;
+  private hangarSpot: THREE.PointLight;
+  private hangarFill: THREE.PointLight;
   private hangarShieldMat: THREE.ShaderMaterial | null = null;
 
   // Geonosis world & combat entities
@@ -480,6 +482,15 @@ export class JediStarfighterMission {
     this.group.add(this.hangarGroup, this.worldGroup);
     this.worldGroup.add(this.boltGroup, this.lightningGroup);
     this.game.scene.add(this.group);
+
+    // Mount all hangar lights permanently at scene root with intensity = 0 so entering/leaving hangar never recompiles shaders
+    this.deckCeilingKey = new THREE.PointLight(0xe4f0ff, 0, 240, 0);
+    this.deckCeilingKey.position.set(HANGAR_ORIGIN.x, HANGAR_ORIGIN.y + 19, HANGAR_ORIGIN.z + 6);
+    this.deckWarmBack = new THREE.PointLight(0xffcf9e, 0, 220, 0);
+    this.deckWarmBack.position.set(HANGAR_ORIGIN.x, HANGAR_ORIGIN.y + 15, HANGAR_ORIGIN.z + 38);
+    this.hangarSpot = new THREE.PointLight(0xffe4c4, 0, 54, 0);
+    this.hangarFill = new THREE.PointLight(0x78c8ff, 0, 48, 0);
+    this.game.scene.add(this.deckCeilingKey, this.deckWarmBack, this.hangarSpot, this.hangarFill);
   }
 
   get inHangar(): boolean {
@@ -804,6 +815,10 @@ export class JediStarfighterMission {
     this.onHangarStateChange?.(false);
     this.game.audio.stopVoice();
     this.group.visible = false;
+    this.deckCeilingKey.intensity = 0;
+    this.deckWarmBack.intensity = 0;
+    this.hangarSpot.intensity = 0;
+    this.hangarFill.intensity = 0;
     this.clearBolts();
     this.clearLightningArcs();
     this.game.hyperspace?.cancel();
@@ -828,11 +843,11 @@ export class JediStarfighterMission {
       if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x04050a);
       else scene.background.setHex(0x04050a);
       const launchFog = this.phase === 'hangar_launch' ? 0.00008 : 0.00045;
-      if (!(scene.fog instanceof THREE.FogExp2)) scene.fog = new THREE.FogExp2(0x070912, launchFog);
-      else {
-        scene.fog.color.setHex(0x070912);
-        scene.fog.density = launchFog;
-      }
+      this.game.setSceneFog(0x070912, launchFog);
+      this.deckCeilingKey.intensity = 1.25;
+      this.deckWarmBack.intensity = 0.85;
+      this.hangarSpot.intensity = 0.85;
+      this.hangarFill.intensity = 0.45;
       if (this.game.world?.sun) {
         const sun = this.game.world.sun;
         sun.color.setHex(0xfff2e0);
@@ -853,14 +868,14 @@ export class JediStarfighterMission {
     }
 
     // Sun-baked Geonosis Red Desert & Dusty Terracotta Atmosphere
+    this.deckCeilingKey.intensity = 0;
+    this.deckWarmBack.intensity = 0;
+    this.hangarSpot.intensity = 0;
+    this.hangarFill.intensity = 0;
     if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x3a180d);
     else scene.background.setHex(0x3a180d);
     const dens = this.game.isMobileGraphics ? 0.00034 : 0.00026;
-    if (!(scene.fog instanceof THREE.FogExp2)) scene.fog = new THREE.FogExp2(0x7c391e, dens);
-    else {
-      scene.fog.color.setHex(0x7c391e);
-      scene.fog.density = dens;
-    }
+    this.game.setSceneFog(0x7c391e, dens);
     if (this.game.world?.sun) {
       const sun = this.game.world.sun;
       sun.color.setHex(0xffdfba);
@@ -999,11 +1014,8 @@ export class JediStarfighterMission {
       bays: baySpecsForProps,
     });
 
-    const deckCeilingKey = new THREE.PointLight(0xe4f0ff, 1.25, 240, 0);
-    deckCeilingKey.position.set(ox, oy + 19, oz + 6);
-    const deckWarmBack = new THREE.PointLight(0xffcf9e, 0.85, 220, 0);
-    deckWarmBack.position.set(ox, oy + 15, oz + 38);
-    hg.add(deckCeilingKey, deckWarmBack);
+    this.deckCeilingKey.position.set(ox, oy + 19, oz + 6);
+    this.deckWarmBack.position.set(ox, oy + 15, oz + 38);
 
     this.hangarShieldMat = new THREE.ShaderMaterial({
       transparent: true,
@@ -1210,9 +1222,7 @@ export class JediStarfighterMission {
       hg.add(ven);
     }
 
-    this.hangarSpot = new THREE.PointLight(0xffe4c4, 0.85, 54, 0);
-    this.hangarFill = new THREE.PointLight(0x78c8ff, 0.45, 48, 0);
-    hg.add(this.hangarSpot, this.hangarFill);
+    // Hangar spot and fill PointLights are mounted permanently at scene root in constructor
   }
 
   private syncHangarPadHighlights(): void {

@@ -42,12 +42,12 @@ interface CheckpointDef {
 const CHECKPOINT_STORAGE_KEY = 'escape_order42_o66_cp';
 
 const CHECKPOINT_DEFS: readonly CheckpointDef[] = [
-  { cp: 0, act: 1, label: 'Act 1 — Burning Jedi Temple' },
-  { cp: 1, act: 2, label: 'Act 2 — Neon Lower City (Speeder Bike)' },
-  { cp: 2, act: 3, label: 'Act 3 — Bioluminescent Jungle Canyon' },
-  { cp: 3, act: 3, label: 'Act 3 — Republic Landing Pad (ARC-170)' },
-  { cp: 4, act: 4, label: 'Act 4 — Orbital Space Battle' },
-  { cp: 5, act: 5, label: 'Act 5 — Abandoned Ice Moon Plateau' },
+  { cp: 0, act: 1, label: 'Act 1 -- Burning Jedi Temple' },
+  { cp: 1, act: 2, label: 'Act 2 -- Neon Lower City (Speeder Bike)' },
+  { cp: 2, act: 3, label: 'Act 3 -- Bioluminescent Jungle Canyon' },
+  { cp: 3, act: 3, label: 'Act 3 -- Republic Landing Pad (ARC-170)' },
+  { cp: 4, act: 4, label: 'Act 4 -- Orbital Space Battle' },
+  { cp: 5, act: 5, label: 'Act 5 -- Abandoned Ice Moon Plateau' },
 ];
 
 interface FireSite {
@@ -204,7 +204,7 @@ function formatElapsed(sec: number): string {
   return `${m}:${s < 10 ? '0' : ''}${s.toFixed(2)}`;
 }
 
-/** Smooth deterministic S-curve centerline for Act 3 Jungle Canyon (`z ∈ [-820, -140]`). */
+/** Smooth deterministic S-curve centerline for Act 3 Jungle Canyon (`z in [-820, -140]`). */
 function canyonCenterX(z: number): number {
   if (z >= -140 || z <= -820) return 0;
   const u = clamp((-140 - z) / 680, 0, 1);
@@ -231,7 +231,7 @@ export class Order66Mission {
   readonly iceMoonPos = new THREE.Vector3(0, 1180, -1550);
   readonly holocronPos = new THREE.Vector3(0, 1181.6, -1635);
   readonly trooperSpawns: THREE.Vector3[] = [
-    // Act 1 — Burning Jedi Temple Courtyard & Grand Stairs (7 tactical defenders behind temple slabs & column cover)
+    // Act 1 -- Burning Jedi Temple Courtyard & Grand Stairs (7 tactical defenders behind temple slabs & column cover)
     new THREE.Vector3(-5.8, 22, 347.8),
     new THREE.Vector3(6.2, 22, 341.8),
     new THREE.Vector3(-9.4, 22, 323.8),
@@ -239,19 +239,19 @@ export class Order66Mission {
     new THREE.Vector3(-6.4, 22, 299.8),
     new THREE.Vector3(6.8, 22, 295.8),
     new THREE.Vector3(8.2, 12, 225.8),
-    // Act 2 — Cyberpunk Neon City Avenue Street Barricades (5 tactical defenders)
+    // Act 2 -- Cyberpunk Neon City Avenue Street Barricades (5 tactical defenders)
     new THREE.Vector3(-6.8, 12, 201.8),
     new THREE.Vector3(7.4, 12, 189.8),
     new THREE.Vector3(-8.6, 12, 165.8),
     new THREE.Vector3(7.8, 12, 151.8),
     new THREE.Vector3(-9.5, 12, 111.8),
-    // Act 3 — Jungle Republic Landing Pad Perimeter guarding the ARC-170 (5 tactical defenders)
+    // Act 3 -- Jungle Republic Landing Pad Perimeter guarding the ARC-170 (5 tactical defenders)
     new THREE.Vector3(-8.5, 12, -838.2),
     new THREE.Vector3(8.5, 12, -840.2),
     new THREE.Vector3(-13.5, 12, -852.2),
     new THREE.Vector3(-9.8, 12, -865.2),
     new THREE.Vector3(9.8, 12, -866.2),
-    // Act 5 — Abandoned Ice Moon Sanctuary Sentry (1 defender)
+    // Act 5 -- Abandoned Ice Moon Sanctuary Sentry (1 defender)
     new THREE.Vector3(0, 1180, -1594),
   ];
 
@@ -308,6 +308,7 @@ export class Order66Mission {
   // Animated setpiece references
   private readonly fireSites: FireSite[] = [];
   private readonly fireLights: THREE.PointLight[] = [];
+  private padLight!: THREE.PointLight;
   private emberAcc = 0;
   private steamAcc = 0;
   private readonly steamVents: THREE.Vector3[] = [];
@@ -328,7 +329,7 @@ export class Order66Mission {
   private junglePylonLampMat?: THREE.MeshBasicMaterial;
   private junglePylonHaloMat?: THREE.MeshBasicMaterial;
 
-  // Overhead looping atmospheric dogfight fighters & tracer streaks (Acts 1–3)
+  // Overhead looping atmospheric dogfight fighters & tracer streaks (Acts 1--3)
   private readonly skyDogfightGroup = new THREE.Group();
   private readonly skyFighters: SkyFighterLoop[] = [];
   private readonly skyTracers: SkyTracerStreak[] = [];
@@ -351,6 +352,25 @@ export class Order66Mission {
     this.group.name = 'order66-mission';
     this.group.visible = false;
     this.game.scene.add(this.group);
+
+    // Mount all mission PointLights ONCE permanently at scene root (intensity = 0 when inactive, visible = true forever)
+    const firePositions: [number, number, number][] = this.game.input.isMobile
+      ? [[0, 26.5, 345]]
+      : [
+          [-10, 26.5, 362],
+          [10, 26.5, 312],
+        ];
+    for (const [lx, ly, lz] of firePositions) {
+      const pl = new THREE.PointLight(0xff6a28, 0, 68, 1.6);
+      pl.position.set(lx, ly, lz);
+      this.game.scene.add(pl);
+      this.fireLights.push(pl);
+    }
+    this.padLight = new THREE.PointLight(0xffdfa0, 0, 58, 1.5);
+    this.padLight.position.set(this.arc170Pos.x, 25, this.arc170Pos.z);
+    this.sanctuaryLight = new THREE.PointLight(0xffc864, 0, 36, 1.5);
+    this.sanctuaryLight.position.set(this.iceMoonPos.x, this.iceMoonPos.y + 6.5, this.iceMoonPos.z - 75.5);
+    this.game.scene.add(this.padLight, this.sanctuaryLight);
   }
 
   // ---------------------------------------------------------------------------
@@ -459,6 +479,11 @@ export class Order66Mission {
 
     this.group.visible = true;
     this.group.updateMatrixWorld(true);
+    this.padLight.intensity = 3.2;
+    this.sanctuaryLight.intensity = 3.5;
+    for (let i = 0; i < this.fireLights.length; i++) {
+      this.fireLights[i].intensity = 3.4;
+    }
 
     // Wire Physics alternate-map hooks cleanly
     const phys = this.game.phys;
@@ -549,6 +574,11 @@ export class Order66Mission {
     this.active = false;
     this.group.visible = false;
     this.firstUpdatePending = false;
+    this.padLight.intensity = 0;
+    this.sanctuaryLight.intensity = 0;
+    for (let i = 0; i < this.fireLights.length; i++) {
+      this.fireLights[i].intensity = 0;
+    }
     this.game.audio.stormRain(0);
 
     if (this.rainLines) this.rainLines.visible = false;
@@ -650,7 +680,7 @@ export class Order66Mission {
     switch (cp) {
       case 0:
       default: {
-        // Checkpoint 0: Act 1 — Burning Jedi Temple (foot at startPos)
+        // Checkpoint 0: Act 1 -- Burning Jedi Temple (foot at startPos)
         if (p) {
           p.place(this.startPos.x, this.startPos.z, Math.PI, 60);
           p.pos.y = 22.1;
@@ -666,7 +696,7 @@ export class Order66Mission {
       }
 
       case 1: {
-        // Checkpoint 1: Act 2 — Neon Lower City (foot right beside Speeder at (0, 12, 138), Speeder staged at (0, 12, 130))
+        // Checkpoint 1: Act 2 -- Neon Lower City (foot right beside Speeder at (0, 12, 138), Speeder staged at (0, 12, 130))
         if (p) {
           p.place(0, 138, Math.PI, 60);
           p.pos.y = 12.1;
@@ -682,7 +712,7 @@ export class Order66Mission {
       }
 
       case 2: {
-        // Checkpoint 2: Act 3 — Bioluminescent Jungle Canyon (on/beside Speeder at (0, 12, -148) facing north)
+        // Checkpoint 2: Act 3 -- Bioluminescent Jungle Canyon (on/beside Speeder at (0, 12, -148) facing north)
         if (speeder) {
           speeder.reset(0, -148, Math.PI);
           speeder.group.visible = true;
@@ -713,7 +743,7 @@ export class Order66Mission {
       }
 
       case 3: {
-        // Checkpoint 3: Act 3 — Republic Landing Pad (foot beside ARC-170 at (0, 12, -858), ARC-170 staged at (0, 12, -880))
+        // Checkpoint 3: Act 3 -- Republic Landing Pad (foot beside ARC-170 at (0, 12, -858), ARC-170 staged at (0, 12, -880))
         if (p) {
           p.place(0, -858, Math.PI, 60);
           p.pos.y = 12.1;
@@ -755,7 +785,7 @@ export class Order66Mission {
       }
 
       case 5: {
-        // Checkpoint 5: Act 5 — Abandoned Ice Moon Plateau (foot at (0, 1180, -1525) with ARC-170 landed at (-14, 1180, -1530))
+        // Checkpoint 5: Act 5 -- Abandoned Ice Moon Plateau (foot at (0, 1180, -1525) with ARC-170 landed at (-14, 1180, -1530))
         if (arc) {
           arc.placeLanded(-14, -1530, Math.PI, 1250);
           arc.group.visible = true;
@@ -826,7 +856,7 @@ export class Order66Mission {
       }
     }
 
-    // 2. Act 1 — Burning Jedi Temple Plateau: x ∈ [-98, 98], z ∈ [280, 440], ground y = 22
+    // 2. Act 1 -- Burning Jedi Temple Plateau: x in [-98, 98], z in [280, 440], ground y = 22
     if (z >= 280 && z <= 440 && Math.abs(x) <= 98) {
       return 22;
     }
@@ -841,7 +871,7 @@ export class Order66Mission {
       }
     }
 
-    // 4. Act 2 — Cyberpunk Rainy Neon City: x ∈ [-220, 220], z ∈ [-140, 230], ground y = 12
+    // 4. Act 2 -- Cyberpunk Rainy Neon City: x in [-220, 220], z in [-140, 230], ground y = 12
     if (z >= -140 && z < 230 && Math.abs(x) <= 220) {
       if (Math.abs(x) >= 21.5 && Math.abs(x) <= 33) {
         return 12.16; // raised avenue sidewalks
@@ -850,12 +880,12 @@ export class Order66Mission {
     }
 
     // 5a. Republic Landing Pad clearing & wide northern ARC-170 departure corridor:
-    //     completely open and flat y = 12 across x ∈ [-110, +110], z ∈ [-1320, -820] (ZERO raised hills!)
+    //     completely open and flat y = 12 across x in [-110, +110], z in [-1320, -820] (ZERO raised hills!)
     if (Math.abs(x) <= 110 && z >= -1320 && z <= -820) {
       return 12;
     }
 
-    // 5b. Act 3 — Alien Jungle Canyon & Outer Landing Pad Flanks: z ∈ [-970, -140], ground y = 12
+    // 5b. Act 3 -- Alien Jungle Canyon & Outer Landing Pad Flanks: z in [-970, -140], ground y = 12
     if (z >= -970 && z < -140 && Math.abs(x) <= 260) {
       const cx = canyonCenterX(z);
       const off = Math.abs(x - cx);
@@ -906,7 +936,7 @@ export class Order66Mission {
     const distance = wp ? fp.distanceTo(wp) : 0;
     const idx = clamp(this.act - 1, 0, ACT_OBJECTIVES.length - 1);
     const objective = this.completed
-      ? `MISSION COMPLETE — Jedi Holocron Claimed! (${formatElapsed(this.elapsed)})`
+      ? `MISSION COMPLETE -- Jedi Holocron Claimed! (${formatElapsed(this.elapsed)})`
       : ACT_OBJECTIVES[idx][0];
 
     return {
@@ -1186,7 +1216,7 @@ export class Order66Mission {
     }
   }
 
-  /** Spawns 2–3 jagged branching multi-layer plasma lightning bolts arcing down from the storm clouds. */
+  /** Spawns 2--3 jagged branching multi-layer plasma lightning bolts arcing down from the storm clouds. */
   private spawnSkyLightningBolts(camPos: THREE.Vector3): void {
     const rnd = this.weatherRnd;
     this.game.hud.flare('#c4f0ff', 0.44, 0.5 + (rnd() - 0.5) * 0.36, 0.22, 0.28);
@@ -1255,7 +1285,7 @@ export class Order66Mission {
         (cloudSprite.material as THREE.SpriteMaterial).color.copy(_cA);
       }
 
-      // Spawn 1–2 jagged branching forks off each active main trunk
+      // Spawn 1--2 jagged branching forks off each active main trunk
       const branchBaseIdx = LIGHTNING_TRUNKS + t * LIGHTNING_BRANCHES_PER_TRUNK;
       const numBranches = rnd() < 0.82 ? 2 : 1;
       for (let b = 0; b < numBranches; b++) {
@@ -1529,14 +1559,12 @@ export class Order66Mission {
       this.game.scene.background = _cA.clone();
     }
 
-    // Rain fog: pushes out in Act 3 Jungle (near: 65, far: 640, color: #1c2d32) for clear 60 m/s S-curve sightlines
-    const fog = this.game.scene.fog;
-    if (fog instanceof THREE.Fog) {
-      _cB.copy(COL_FLASH_FOG).lerp(COL_JUNGLE_FLASH_FOG, jMix);
-      fog.color.copy(COL_RAIN_FOG).lerp(COL_JUNGLE_FOG, jMix).lerp(_cB, flash * 0.6).lerp(COL_SPACE_BG, sf);
-      fog.near = lerp(lerp(45, 65, jMix), 3800, sf);
-      fog.far = lerp(lerp(520, 640, jMix), 15000, sf);
-    }
+    // Rain fog: pushes out in Act 3 Jungle (color: #1c2d32) for clear 60 m/s S-curve sightlines
+    _cB.copy(COL_FLASH_FOG).lerp(COL_JUNGLE_FLASH_FOG, jMix);
+    _cA.copy(COL_RAIN_FOG).lerp(COL_JUNGLE_FOG, jMix).lerp(_cB, flash * 0.6).lerp(COL_SPACE_BG, sf);
+    const fogFar = lerp(lerp(520, 640, jMix), 15000, sf);
+    const fogDens = lerp(2.4 / Math.max(120, fogFar), 0.000005, smoothstep(0.65, 1.0, sf));
+    this.game.setSceneFog(_cA, fogDens);
 
     // Hemisphere lighting: lifts from brooding storm (~0.98) up to 1.85 in Act 3 Jungle (#4b7a78 sky / #263c38 ground)
     const hemi = this.game.world?.hemi;
@@ -1870,7 +1898,7 @@ export class Order66Mission {
   }
 
   // ---------------------------------------------------------------------------
-  // Act 5 — Jedi Holocron Animation & Collection
+  // Act 5 -- Jedi Holocron Animation & Collection
   // ---------------------------------------------------------------------------
   private updateHolocron(dt: number): void {
     const t = this.game.time;
@@ -1992,7 +2020,7 @@ export class Order66Mission {
   }
 
   // ===========================================================================
-  // Scene Construction (Lazy on first enter() — Mobile-fast Instanced Geometry)
+  // Scene Construction (Lazy on first enter() -- Mobile-fast Instanced Geometry)
   // ===========================================================================
   private addOBB(cx: number, cz: number, hx: number, hz: number, yaw: number, minY: number, maxY: number): void {
     // Hard safety guarantee: ZERO surface OBBs ever enter the wide northern ARC-170 departure corridor
@@ -2156,7 +2184,7 @@ export class Order66Mission {
       return holder;
     };
 
-    // 3 Dogfight Pairs across Act 1 Burning Temple, Act 2 Cyberpunk Skyline Canyon & Act 3 Jungle Pad (y ∈ [68, 116])
+    // 3 Dogfight Pairs across Act 1 Burning Temple, Act 2 Cyberpunk Skyline Canyon & Act 3 Jungle Pad (y in [68, 116])
     const dogfightSpecs: {
       cx: number;
       cz: number;
@@ -2576,7 +2604,7 @@ export class Order66Mission {
   }
 
   // ---------------------------------------------------------------------------
-  // ACT 1 — The Burning Jedi Temple (x ∈ [-90, 90], z ∈ [280, 420], y = 22)
+  // ACT 1 -- The Burning Jedi Temple (x in [-90, 90], z in [280, 420], y = 22)
   // ---------------------------------------------------------------------------
   private buildAct1BurningTemple(rnd: () => number): void {
     const temple = new THREE.Group();
@@ -2788,19 +2816,7 @@ export class Order66Mission {
       });
     }
 
-    // Warm flickering firelight (2 lights on desktop, 1 on mobile for 60 FPS)
-    const lightPositions: [number, number, number][] = this.game.input.isMobile
-      ? [[0, 26.5, 345]]
-      : [
-          [-10, 26.5, 362],
-          [10, 26.5, 312],
-        ];
-    for (const [lx, ly, lz] of lightPositions) {
-      const pl = new THREE.PointLight(0xff6a28, 3.4, 68, 1.6);
-      pl.position.set(lx, ly, lz);
-      temple.add(pl);
-      this.fireLights.push(pl);
-    }
+    // Fire lights are mounted permanently at scene root in constructor (zero NUM_POINT_LIGHTS changes)
 
     // Open Grand Staircase descending north (z = 280 -> 230, y = 22 -> 12, width = 52 m)
     const stepCount = 25;
@@ -2860,14 +2876,14 @@ export class Order66Mission {
       }
     }
 
-    // 8 Tactical Force-Grippable Fallen Temple Slabs & Barricade Plinths (~2.2 m wide × ~1.35 m tall, radius 0.84)
+    // 8 Tactical Force-Grippable Fallen Temple Slabs & Barricade Plinths (~2.2 m wide x ~1.35 m tall, radius 0.84)
     const buildTempleCoverProp = (variant: number): { group: THREE.Group; name: string; radius: number } => {
       const radius = 0.84;
       const y0 = -radius; // local bottom flush with ground when prop center is at floorY + radius
       const g = new THREE.Group();
 
       if (variant % 2 === 0) {
-        // Variant A: Shattered Jedi Temple Barricade Plinth (~2.24 m wide × 1.36 m tall × 0.74 m deep)
+        // Variant A: Shattered Jedi Temple Barricade Plinth (~2.24 m wide x 1.36 m tall x 0.74 m deep)
         const base = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.34, 0.78), darkMarbleM);
         base.position.y = y0 + 0.17;
         addInkOutline(base, 1.035);
@@ -2892,7 +2908,7 @@ export class Order66Mission {
         g.add(base, wall, capL, capR, trim);
         return { group: g, name: 'Temple Barricade Slab', radius };
       } else {
-        // Variant B: Fallen Fluted Temple Column Drum on Rubble Chocks (~2.24 m wide × 1.34 m tall)
+        // Variant B: Fallen Fluted Temple Column Drum on Rubble Chocks (~2.24 m wide x 1.34 m tall)
         const chockL = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.36, 0.84), scorchedMarbleM);
         chockL.position.set(-0.66, y0 + 0.18, 0);
         chockL.rotation.y = 0.14;
@@ -2939,7 +2955,7 @@ export class Order66Mission {
   }
 
   // ---------------------------------------------------------------------------
-  // ACT 2 — Gritty Cyberpunk Rainy Neon City (x ∈ [-160, 160], z ∈ [-140, 230], y = 12)
+  // ACT 2 -- Gritty Cyberpunk Rainy Neon City (x in [-160, 160], z in [-140, 230], y = 12)
   // ---------------------------------------------------------------------------
   private buildAct2CyberpunkCity(rnd: () => number): void {
     const city = new THREE.Group();
@@ -2961,7 +2977,7 @@ export class Order66Mission {
     const neonAmber = 0xffb428;
     const neonPalette = [neonCyan, neonMagenta, neonCrimson, neonAmber];
 
-    // Wet Dark Obsidian Street Avenue (z ∈ [-145, 235], y = 12)
+    // Wet Dark Obsidian Street Avenue (z in [-145, 235], y = 12)
     const road = new THREE.Mesh(new THREE.BoxGeometry(44, 0.5, 384), obsidianRoadM);
     road.position.set(0, 11.75, 45);
     road.receiveShadow = true;
@@ -3019,7 +3035,7 @@ export class Order66Mission {
     shimmerInst.instanceMatrix.needsUpdate = true;
     city.add(shimmerInst);
 
-    // Towering Brutalist Cyberpunk Megastructures (40–85 m tall!) flanking the avenue
+    // Towering Brutalist Cyberpunk Megastructures (40--85 m tall!) flanking the avenue
     interface TowerSpec {
       x: number;
       z: number;
@@ -3247,7 +3263,7 @@ export class Order66Mission {
     this.speederBeaconGroup.add(this.speederRingMesh, speederBeam);
     city.add(this.speederBeaconGroup);
 
-    // 8 Tactical Cyberpunk Glowing Hazard Street Barricades & Blast Shields (~2.2 m wide × ~1.35 m tall, radius 0.82)
+    // 8 Tactical Cyberpunk Glowing Hazard Street Barricades & Blast Shields (~2.2 m wide x ~1.35 m tall, radius 0.82)
     const barricadeArmorM = toonMat(0x263146, { emissive: 0x081a28, emissiveIntensity: 0.45 });
     const barricadeDarkM = toonMat(0x151b28);
     const crimsonBasicM = new THREE.MeshBasicMaterial({ color: neonCrimson });
@@ -3270,7 +3286,7 @@ export class Order66Mission {
       const g = new THREE.Group();
 
       if (variant % 2 === 0) {
-        // Variant A: Glowing Hazard Street Barricade (~2.24 m wide × 1.35 m tall × 0.72 m deep)
+        // Variant A: Glowing Hazard Street Barricade (~2.24 m wide x 1.35 m tall x 0.72 m deep)
         const foot = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.30, 0.76), barricadeDarkM);
         foot.position.y = y0 + 0.15;
         addInkOutline(foot, 1.035);
@@ -3297,7 +3313,7 @@ export class Order66Mission {
         g.add(foot, body, rail, stripeA, stripeB);
         return { group: g, name: 'Neon Hazard Barricade', radius };
       } else {
-        // Variant B: Armored Cyber Blast Shield (~2.20 m wide × 1.36 m tall × 0.70 m deep)
+        // Variant B: Armored Cyber Blast Shield (~2.20 m wide x 1.36 m tall x 0.70 m deep)
         const base = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.88, 0.66), barricadeArmorM);
         base.position.y = y0 + 0.44;
         addInkOutline(base, 1.035);
@@ -3359,7 +3375,7 @@ export class Order66Mission {
   }
 
   // ---------------------------------------------------------------------------
-  // ACT 3 — Atmospheric Bioluminescent Alien Jungle Canyon & Republic Landing Pad (z ∈ [-940, -140], y = 12)
+  // ACT 3 -- Atmospheric Bioluminescent Alien Jungle Canyon & Republic Landing Pad (z in [-940, -140], y = 12)
   // ---------------------------------------------------------------------------
   private buildAct3JungleCanyonAndPad(rnd: () => number): void {
     const jungle = new THREE.Group();
@@ -3392,7 +3408,7 @@ export class Order66Mission {
     const bioSeafoamM = new THREE.MeshBasicMaterial({ color: 0x3effc2 });
     const stemM = toonMat(0x365466, { emissive: 0x164458, emissiveIntensity: 0.55 });
 
-    // Jungle Canyon & Republic Launch Precipice Walkable Floor Deck (x ∈ [-220, 220], z ∈ [-912, -140], flat y = 12)
+    // Jungle Canyon & Republic Launch Precipice Walkable Floor Deck (x in [-220, 220], z in [-912, -140], flat y = 12)
     // Opens straight out at z = -912 over the wide storm-lit chasm for 100% obstacle-free ARC-170 liftoff!
     const canyonFloor = new THREE.Mesh(new THREE.BoxGeometry(440, 0.5, 772), jungleFloorM);
     canyonFloor.position.set(0, 11.75, -526);
@@ -3565,7 +3581,7 @@ export class Order66Mission {
       const tz = lerp(-152, -835, (i + rnd() * 0.8) / treeCount);
       const cx = canyonCenterX(tz);
       const side = i % 2 === 0 ? -1 : 1;
-      // Keep central ±18 m speeder racing corridor completely obstacle-free!
+      // Keep central +/-18 m speeder racing corridor completely obstacle-free!
       const lat = 19 + rnd() * 19;
       const tx = cx + side * lat;
       const th = 22 + rnd() * 24;
@@ -3765,7 +3781,7 @@ export class Order66Mission {
       });
       this.runwayChevronMats.push(chevMat);
 
-      // Twin lateral departure guide light bars at x = ±15.5 m
+      // Twin lateral departure guide light bars at x = +/-15.5 m
       for (const s of [-1, 1]) {
         const bar = new THREE.Mesh(guideBarGeo, lampMat);
         bar.position.set(s * 15.5, 0.12, localZ);
@@ -3827,10 +3843,8 @@ export class Order66Mission {
       this.addOBB(this.arc170Pos.x + tx, this.arc170Pos.z + tz, 0.85, 0.85, 0, 12, 28.5);
     }
 
-    // Warm pad floodlight PointLight
-    const padLight = new THREE.PointLight(0xffdfa0, 3.2, 58, 1.5);
-    padLight.position.set(0, 13, 0);
-    pad.add(padLight);
+    // Pad floodlight PointLight is mounted permanently at scene root in constructor
+    this.padLight.position.set(this.arc170Pos.x, 25, this.arc170Pos.z);
 
     // 8 Interactive Tactical Republic Cargo Crates & Blast Barriers guarding the ARC-170 (missionForceProps, ZERO OBBs!)
     const crateArmorM = toonMat(0x4b5462);
@@ -3842,7 +3856,7 @@ export class Order66Mission {
       const g = new THREE.Group();
 
       if (variant % 2 === 0) {
-        // Variant A: Heavy Republic Armored Blast Barrier (~2.24 m wide × 1.36 m tall × 0.76 m deep)
+        // Variant A: Heavy Republic Armored Blast Barrier (~2.24 m wide x 1.36 m tall x 0.76 m deep)
         const plinth = new THREE.Mesh(new THREE.BoxGeometry(2.28, 0.32, 0.80), padTrimM);
         plinth.position.y = y0 + 0.16;
         addInkOutline(plinth, 1.035);
@@ -3867,7 +3881,7 @@ export class Order66Mission {
         g.add(plinth, shieldWall, crest, goldBand);
         return { group: g, name: 'Republic Blast Barrier', radius };
       } else {
-        // Variant B: Twin Locked Republic Military Cargo Barricade (~2.18 m wide × 1.34 m tall × 0.84 m deep)
+        // Variant B: Twin Locked Republic Military Cargo Barricade (~2.18 m wide x 1.34 m tall x 0.84 m deep)
         const caseBody = new THREE.Mesh(new THREE.BoxGeometry(2.16, 1.24, 0.82), crateArmorM);
         caseBody.position.y = y0 + 0.67;
         addInkOutline(caseBody, 1.035);
@@ -3942,7 +3956,7 @@ export class Order66Mission {
   }
 
   // ---------------------------------------------------------------------------
-  // ACT 4 & ACT 5 — Abandoned Ice Moon, Beacon, Aurora, Sanctuary & Jedi Holocron
+  // ACT 4 & ACT 5 -- Abandoned Ice Moon, Beacon, Aurora, Sanctuary & Jedi Holocron
   // ---------------------------------------------------------------------------
   private buildAct4And5IceMoon(rnd: () => number): void {
     const moon = new THREE.Group();
@@ -3963,7 +3977,7 @@ export class Order66Mission {
       emissiveIntensity: 0.65,
     });
 
-    // 1. Flat Snow Landing Plaza at y = 1180 (local y = 0), radius = 190 m — registered walkable!
+    // 1. Flat Snow Landing Plaza at y = 1180 (local y = 0), radius = 190 m -- registered walkable!
     const plateauDisk = new THREE.Mesh(
       new THREE.CylinderGeometry(ICE_MOON_RADIUS, ICE_MOON_RADIUS - 6, 4.0, 40),
       snowM,
@@ -4158,7 +4172,7 @@ export class Order66Mission {
     sanct.position.set(0, 0, -78); // world z = -1628
     moon.add(sanct);
 
-    // Stepped frosted blue-stone dais (world z ∈ [-1645, -1613], y = 1180.45)
+    // Stepped frosted blue-stone dais (world z in [-1645, -1613], y = 1180.45)
     const dais = new THREE.Mesh(new THREE.BoxGeometry(26, 0.45, 30), sanctuaryStoneM);
     dais.position.set(0, 0.225, -1);
     dais.receiveShadow = true;
@@ -4172,7 +4186,7 @@ export class Order66Mission {
     sanct.add(frontStep);
     this.walkables.push(frontStep);
 
-    // Twin Icy Obelisks flanking the Sanctuary entrance at world (±11, 1180, -1611)
+    // Twin Icy Obelisks flanking the Sanctuary entrance at world (+/-11, 1180, -1611)
     for (const s of [-1, 1]) {
       const obelisk = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 1.45, 14.5, 4), crystalSpireM);
       obelisk.position.set(s * 11, 7.25, 17);
@@ -4187,7 +4201,7 @@ export class Order66Mission {
       this.addOBB(this.iceMoonPos.x + s * 11, -1611, 1.35, 1.35, 0, 1180, 1195);
     }
 
-    // Frosted Blue-Stone Archway Portal at world z = -1618 (local z = +10) — 10 m wide clear doorway!
+    // Frosted Blue-Stone Archway Portal at world z = -1618 (local z = +10) -- 10 m wide clear doorway!
     for (const s of [-1, 1]) {
       const pier = new THREE.Mesh(new THREE.BoxGeometry(3.2, 10.5, 3.2), sanctuaryStoneM);
       pier.position.set(s * 6.8, 5.7, 10);
@@ -4233,9 +4247,7 @@ export class Order66Mission {
       lanternCore.position.set(s * 4.6, 6.4, 11.2);
       sanct.add(lanternFrame, lanternCore);
     }
-    this.sanctuaryLight = new THREE.PointLight(0xffc864, 3.5, 36, 1.5);
-    this.sanctuaryLight.position.set(0, 6.5, 2.5);
-    sanct.add(this.sanctuaryLight);
+    this.sanctuaryLight.position.set(this.iceMoonPos.x, this.iceMoonPos.y + 6.5, this.iceMoonPos.z - 75.5);
 
     // Warm golden additive floor light spill across the frosted threshold
     const goldenSpill = new THREE.Mesh(

@@ -61,6 +61,40 @@ export class Bolts {
     this.torpedoTailGeo.translate(0, 0, -6.25);
   }
 
+  /** Ensure at least one laser & torpedo mesh + shared materials exist on the scene so compile() warms them behind loader. */
+  getPrewarmMeshes(): THREE.Object3D[] {
+    if (this.list.length === 0) {
+      const mesh = new THREE.Mesh(this.outerGeo, this.mat(0x38ff5c, 0.88));
+      const core = new THREE.Mesh(this.coreGeo, this.coreMat);
+      const tail = new THREE.Mesh(this.torpedoTailGeo, this.tailMat);
+      tail.visible = false;
+      mesh.visible = false;
+      mesh.add(core, tail);
+      this.scene.add(mesh);
+      this.list.push({
+        mesh,
+        core,
+        tail,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        team: 'player',
+        life: 0,
+        damage: 0,
+        active: false,
+        deflected: false,
+        kind: 'laser',
+        trailAcc: 0,
+        trailColor: 0x70f0ff,
+      });
+    }
+    // Pre-create common laser/torpedo material palette so first shot never constructs a new material
+    this.mat(0x38ff5c, 0.88);
+    this.mat(0xff2828, 0.88);
+    this.mat(0x48dcff, 0.94);
+    this.mat(0xffaa38, 0.94);
+    return [this.list[0].mesh, this.list[0].tail];
+  }
+
   private mat(color: number, opacity = 0.88) {
     const key = `${color}_${opacity}`;
     return (this.mats[key] ??= new THREE.MeshBasicMaterial({

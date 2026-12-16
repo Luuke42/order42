@@ -555,7 +555,7 @@ function buildTieOctagonalViewport(
 
   g.add(recess, pilotHelmet, pilotShoulders, hudBar, hudReticle, vpGlass, vpOuter, vpInner);
 
-  // 8 radial struts (4 full-diameter bars at 45° increments)
+  // 8 radial struts (4 full-diameter bars at 45 deg increments)
   const spokeGeo = new THREE.BoxGeometry(radius * 1.92, radius * 0.072, 0.036);
   for (let i = 0; i < 4; i++) {
     const spoke = new THREE.Mesh(spokeGeo, frameMat);
@@ -2005,7 +2005,7 @@ export function buildYWingMesh(): BuiltShipMesh {
   pylonPipeB.position.set(0, 0.22, -1.66);
   model.add(crossPylon, frontSpar, rearSpar, pylonPipeA, pylonPipeB);
 
-  // Twin massive outboard cylindrical Koensayr ion nacelles (x = ±2.48)
+  // Twin massive outboard cylindrical Koensayr ion nacelles (x = +/-2.48)
   const engines: THREE.Mesh[] = [];
   const plumes: THREE.Group[] = [];
   const contrailOffsets: THREE.Vector3[] = [];

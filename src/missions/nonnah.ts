@@ -667,26 +667,23 @@ export class NonnahMission {
     if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x6b8088);
     else scene.background.setHex(0x6b8088);
     const fogFar = this.game.isQualityGraphics ? 3100 : 2550;
-    if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0x6b8088, 280, fogFar);
-    else {
-      scene.fog.color.setHex(0x6b8088);
-      scene.fog.near = 280;
-      scene.fog.far = fogFar;
-    }
+    this.game.setSceneFog(0x6b8088, 2.4 / Math.max(120, fogFar));
     if (world?.sun) {
       world.sun.color.setHex(0xdfe8ea);
       world.sun.intensity = this.game.isQualityGraphics ? 3.05 : 2.35;
       if (this.game.isQualityGraphics && cam) {
         const sc = world.sun.shadow.camera;
-        sc.left = -310;
-        sc.right = 310;
-        sc.top = 310;
-        sc.bottom = -310;
-        sc.near = 18;
-        sc.far = 1550;
+        if (sc.left !== -310 || sc.right !== 310 || sc.top !== 310 || sc.bottom !== -310 || sc.near !== 18 || sc.far !== 1550) {
+          sc.left = -310;
+          sc.right = 310;
+          sc.top = 310;
+          sc.bottom = -310;
+          sc.near = 18;
+          sc.far = 1550;
+          sc.updateProjectionMatrix();
+        }
         world.sun.shadow.bias = -0.00024;
         world.sun.shadow.normalBias = 0.11;
-        sc.updateProjectionMatrix();
         const tx = Math.round(cam.position.x / 2) * 2;
         const ty = Math.round(cam.position.y / 2) * 2;
         const tz = Math.round(cam.position.z / 2) * 2;

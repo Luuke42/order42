@@ -2539,7 +2539,7 @@ export class EscapeOrderCampaign {
     if (this.act1Group.visible) {
       if (!sc.background || !(sc.background as THREE.Color).isColor) sc.background = new THREE.Color(0x090b14);
       else (sc.background as THREE.Color).setHex(0x090b14);
-      sc.fog = new THREE.FogExp2(0x0b0f1b, 0.0085);
+      this.game.setSceneFog(0x0b0f1b, 0.0085);
       if (sun) {
         sun.color.setHex(0xffb478);
         sun.intensity = 1.45;
@@ -2552,7 +2552,7 @@ export class EscapeOrderCampaign {
     } else if (this.clusterGroup.visible) {
       if (!sc.background || !(sc.background as THREE.Color).isColor) sc.background = new THREE.Color(0x0d0907);
       else (sc.background as THREE.Color).setHex(0x0d0907);
-      sc.fog = new THREE.FogExp2(0x18110c, 0.00022);
+      this.game.setSceneFog(0x18110c, 0.00022);
       if (sun) {
         sun.color.setHex(0xffe0a4);
         sun.intensity = 2.4;
@@ -2566,7 +2566,7 @@ export class EscapeOrderCampaign {
       // Deep Orbital Space & Spherical Ice Moon
       if (!sc.background || !(sc.background as THREE.Color).isColor) sc.background = new THREE.Color(0x03050c);
       else (sc.background as THREE.Color).setHex(0x03050c);
-      sc.fog = null;
+      this.game.setSceneFog(0x03050c, 0.000005);
       if (sun) {
         sun.color.setHex(0xe8f4ff);
         sun.intensity = 2.55;

@@ -1651,8 +1651,8 @@ export class CoruscantSpeederMode {
   dronesDestroyed = 0;
 
   private savedBg: THREE.Color | THREE.Texture | null = null;
-  private savedFog: THREE.Fog | THREE.FogExp2 | null = null;
-  private cityFog = new THREE.FogExp2(0x050814, 0.00028);
+  private savedFogState: { color: number; density: number } = { color: 0xbcd3e6, density: 0.00045 };
+  private readonly cityFogCol = new THREE.Color(0x050814);
 
   constructor(private game: Game) {
     this.group.visible = false;
@@ -1677,11 +1677,13 @@ export class CoruscantSpeederMode {
     this.group.visible = true;
 
     this.savedBg = this.game.scene.background;
-    this.savedFog = this.game.scene.fog;
-    this.game.scene.background = new THREE.Color(0x03050c);
-    this.cityFog.color.setHex(0x050814);
-    this.cityFog.density = 0.00028;
-    this.game.scene.fog = this.cityFog;
+    this.savedFogState = this.game.getSceneFogState();
+    if (this.game.scene.background instanceof THREE.Color) {
+      this.game.scene.background.setHex(0x03050c);
+    } else {
+      this.game.scene.background = new THREE.Color(0x03050c);
+    }
+    this.game.setSceneFog(0x050814, 0.00028);
 
     if (this.game.world) {
       this.game.world.sun.color.setHex(0x8ea8d4);
@@ -1844,7 +1846,7 @@ export class CoruscantSpeederMode {
     this.clearBolts();
     this.game.audio.shipEngine(false, 0, false);
     if (this.savedBg !== null) this.game.scene.background = this.savedBg;
-    this.game.scene.fog = this.savedFog;
+    this.game.setSceneFog(this.savedFogState.color, this.savedFogState.density);
   }
 
   // ============================================================================
@@ -3734,12 +3736,12 @@ export class CoruscantSpeederMode {
       Math.floor(this.game.camera.position.x / GRID_PITCH),
       Math.floor(this.game.camera.position.z / GRID_PITCH),
     );
-    this.cityFog.density = lerp(0.00026, 0.00042, deepImmersion);
-    this.cityFog.color.setRGB(
+    this.cityFogCol.setRGB(
       lerp(0.020, 0.032 + camPal.r * 0.042, deepImmersion),
       lerp(0.031, 0.025 + camPal.g * 0.034, deepImmersion),
       lerp(0.078, 0.042 + camPal.b * 0.038, deepImmersion),
     );
+    this.game.setSceneFog(this.cityFogCol, lerp(0.00026, 0.00042, deepImmersion));
   }
 
   private updatePlayerSpeeder(h: number) {

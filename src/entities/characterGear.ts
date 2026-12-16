@@ -1703,7 +1703,7 @@ function buildSodePauldron(sideSign: 1 | -1): THREE.Group {
 }
 
 /**
- * Armored Forearm Bracer — Kote (`sideSign`: +1 Left, -1 Right):
+ * Armored Forearm Bracer -- Kote (`sideSign`: +1 Left, -1 Right):
  * - Local `+Z` runs distally from `forearmPos` (`z = 0`) to `handPos` (`z = REF_FOREARM_LEN = 0.265`)
  * - Local `sideSign * +X` faces outward/dorsal forearm; local `+Y` faces thumb/upward
  * - Tapered `#647080` metallic-slate vanguard cuff + `#7e8c9e` dorsal bevel crest + `#1a1f28` straps + Tekko hand guard!

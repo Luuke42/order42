@@ -355,6 +355,94 @@ export function isPosOnAshlaMoon(pos: THREE.Vector3): boolean {
   return Math.hypot(pos.x - TYTHON_ASHLA_MOON_POS.x, pos.z - TYTHON_ASHLA_MOON_POS.z) < TYTHON_ASHLA_MOON_RADIUS + 20;
 }
 
+/**
+ * Walkable surface height across Tython, raising terrain smoothly over every stone dais,
+ * ziggurat, house floor, and durasteel landing pad so Mace, NPCs, Speeders, Podracers,
+ * and landed Starfighters always rest cleanly on top of stone & pad decks.
+ */
+export function tythonWalkableHeight(x: number, z: number): number {
+  const baseH = tythonHeight(x, z);
+  let h = baseH;
+
+  const raiseDisc = (cx: number, cz: number, topR: number, outerR: number, topY: number) => {
+    const dx = x - cx;
+    const dz = z - cz;
+    const r2 = dx * dx + dz * dz;
+    if (r2 >= outerR * outerR) return;
+    if (r2 <= topR * topR) {
+      if (topY > h) h = topY;
+    } else {
+      const r = Math.sqrt(r2);
+      const w = 1 - smoothstep(topR, outerR, r);
+      const y = lerp(baseH, topY, w);
+      if (y > h) h = y;
+    }
+  };
+
+  const raiseBox = (cx: number, cz: number, hx: number, hz: number, bevel: number, topY: number) => {
+    const dx = Math.abs(x - cx);
+    const dz = Math.abs(z - cz);
+    if (dx >= hx + bevel || dz >= hz + bevel) return;
+    if (dx <= hx && dz <= hz) {
+      if (topY > h) h = topY;
+    } else {
+      const ox = Math.max(0, dx - hx);
+      const oz = Math.max(0, dz - hz);
+      const dist = Math.hypot(ox, oz);
+      if (dist < bevel) {
+        const w = 1 - smoothstep(0, bevel, dist);
+        const y = lerp(baseH, topY, w);
+        if (y > h) h = y;
+      }
+    }
+  };
+
+  // 1. Kaleth First Temple circular stone dais (top r=24.2, bevel to 26.8, top y=39.4)
+  raiseDisc(TYTHON_FIRST_TEMPLE_POS.x, TYTHON_FIRST_TEMPLE_POS.z, 24.2, 26.8, TYTHON_FIRST_TEMPLE_POS.y + 1.4);
+
+  // 2. Ancient Sith Temple square obsidian ziggurat (half=18.0, bevel to 20.0, top y=34.2)
+  raiseBox(TYTHON_SITH_TEMPLE_POS.x, TYTHON_SITH_TEMPLE_POS.z, 18.0, 18.0, 2.0, TYTHON_SITH_TEMPLE_POS.y + 2.2);
+
+  // 3. Whills Sanctuary circular marble dais (top r=26.2, bevel to 28.8, top y=59.2)
+  raiseDisc(TYTHON_WHILLS_TEMPLE_POS.x, TYTHON_WHILLS_TEMPLE_POS.z, 26.2, 28.8, TYTHON_WHILLS_TEMPLE_POS.y + 1.2);
+
+  // 4. Mace's Cliffside Home circular stone floor (top r=8.6, bevel to 10.2, top +0.48)
+  raiseDisc(TYTHON_HOME_POS.x, TYTHON_HOME_POS.z, 8.6, 10.2, TYTHON_BASE_POS.y + 0.48);
+
+  // 5. All 8 Rebel Base landing pads (fast AABB guard around TYTHON_BASE_POS)
+  if (Math.abs(x - TYTHON_BASE_POS.x) < 62 && Math.abs(z - TYTHON_BASE_POS.z) < 68) {
+    for (let i = 0; i < REBEL_BASE_FLEET.length; i++) {
+      const off = REBEL_BASE_FLEET[i].padOffset;
+      const wx = TYTHON_BASE_POS.x + off[0];
+      const wz = TYTHON_BASE_POS.z + off[1];
+      const dx = x - wx;
+      const dz = z - wz;
+      if (dx * dx + dz * dz < 10.4 * 10.4) {
+        const padY = tythonHeight(wx, wz);
+        raiseDisc(wx, wz, 8.6, 10.2, padY + 0.45);
+      }
+    }
+  }
+
+  // 6. Mandalorian Seeing Stone circular dais (top r=12.2, bevel to 14.0, top +0.85)
+  raiseDisc(TYTHON_SEEING_STONE_POS.x, TYTHON_SEEING_STONE_POS.z, 12.2, 14.0, TYTHON_SEEING_STONE_POS.y + 0.85);
+
+  // 7. Mountain Monolith obsidian altar floor & southern entrance causeway (top +0.70)
+  raiseDisc(TYTHON_MONOLITH_POS.x, TYTHON_MONOLITH_POS.z, 34.2, 37.2, TYTHON_MONOLITH_POS.y + 0.7);
+  raiseBox(TYTHON_MONOLITH_POS.x, TYTHON_MONOLITH_POS.z + 44, 5.6, 12.2, 1.8, TYTHON_MONOLITH_POS.y + 0.7);
+
+  // 8. Imperial Spaceport twin elevated durasteel landing pads (top +1.10)
+  for (let i = 0; i < TYTHON_SPACEPORT_SPECS.length; i++) {
+    const sp = TYTHON_SPACEPORT_SPECS[i];
+    if (Math.abs(x - sp.pos.x) < 55 && Math.abs(z - sp.pos.z) < 42) {
+      raiseDisc(sp.pos.x - 24, sp.pos.z, 18.0, 20.2, sp.pos.y + 1.1);
+      raiseDisc(sp.pos.x + 26, sp.pos.z + 8, 15.0, 17.2, sp.pos.y + 1.1);
+    }
+  }
+
+  return h;
+}
+
 /** Unified floor height for Tython surface + tidally locked landable orbital moon Ashla. */
 export function tythonFloorAt(x: number, z: number, fromY: number): number {
   if (fromY > TYTHON_ASHLA_MOON_POS.y - 240) {
@@ -371,7 +459,7 @@ export function tythonFloorAt(x: number, z: number, fromY: number): number {
       return lerp(sphereY, TYTHON_ASHLA_RUINS_POS.y, flatW);
     }
   }
-  return tythonHeight(x, z);
+  return tythonWalkableHeight(x, z);
 }
 
 const _v1 = new THREE.Vector3();
@@ -383,6 +471,12 @@ const _q1 = new THREE.Quaternion();
 const _skyZen = new THREE.Color();
 const _skyHor = new THREE.Color();
 const _skyWhite = new THREE.Color(0xeaf4ff);
+const _tySkyCol = new THREE.Color();
+const _tyFogCol = new THREE.Color();
+const _tyBgCol = new THREE.Color();
+const _tySunCol = new THREE.Color();
+const _tyFlashCol = new THREE.Color();
+const _tyTmpCol = new THREE.Color();
 
 type TythonUnitRole = 'eleventh_sister' | 'twelfth_brother' | 'scout' | 'b1' | 'b2';
 
@@ -449,7 +543,7 @@ class TythonGroundUnit implements TythonAgent {
               : 45;
     this.hp = this.maxHp;
     this.pos.copy(spawnPos);
-    this.pos.y = tythonHeight(spawnPos.x, spawnPos.z);
+    this.pos.y = tythonWalkableHeight(spawnPos.x, spawnPos.z);
     this.home.copy(this.pos);
     this.group.position.copy(this.pos);
 
@@ -613,7 +707,7 @@ class TythonGroundUnit implements TythonAgent {
     // Physics integration & ground clamp
     this.vel.y -= 22 * dt;
     this.pos.addScaledVector(this.vel, dt);
-    const groundY = tythonHeight(this.pos.x, this.pos.z);
+    const groundY = tythonWalkableHeight(this.pos.x, this.pos.z);
     if (this.pos.y <= groundY) {
       this.pos.y = groundY;
       this.vel.y = 0;
@@ -650,7 +744,7 @@ class TythonGroundUnit implements TythonAgent {
             const spd = this.role === 'eleventh_sister' ? 5.6 : 4.8;
             this.pos.x += (toPlayer.x / flatDist) * spd * dt;
             this.pos.z += (toPlayer.z / flatDist) * spd * dt;
-            this.pos.y = tythonHeight(this.pos.x, this.pos.z);
+            this.pos.y = tythonWalkableHeight(this.pos.x, this.pos.z);
             pose = 'walk';
           } else {
             this.fireCD -= dt;
@@ -715,7 +809,7 @@ class TythonGroundUnit implements TythonAgent {
           const spd = this.role === 'scout' ? 4.4 : 3.2;
           this.pos.x += (toPlayer.x / flatDist) * spd * dt;
           this.pos.z += (toPlayer.z / flatDist) * spd * dt;
-          this.pos.y = tythonHeight(this.pos.x, this.pos.z);
+          this.pos.y = tythonWalkableHeight(this.pos.x, this.pos.z);
           pose = 'walk';
         }
         this.fireCD -= dt;
@@ -1831,7 +1925,7 @@ export class TythonWorld {
       // Act IV: Spawn right at the Monolith Summit Sanctuary Approach overlooking the obsidian ritual arena!
       const sx = TYTHON_MONOLITH_APPROACH_POS.x;
       const sz = TYTHON_MONOLITH_APPROACH_POS.z;
-      const sy = tythonHeight(sx, sz);
+      const sy = tythonWalkableHeight(sx, sz);
       p.place(sx, sz, Math.PI, sy + 2.5);
       p.respawnPoint.set(sx, sy, sz);
       p.avatar.setSaberOn(true, this.game.audio, p.pos);
@@ -1839,8 +1933,9 @@ export class TythonWorld {
       // Direct drop to Stormy Western Cliffs AT-AT Boss!
       const sx = TYTHON_ATAT_CLIFF_POS.x + 42;
       const sz = TYTHON_ATAT_CLIFF_POS.z + 18;
-      p.place(sx, sz, -Math.PI * 0.55, tythonHeight(sx, sz) + 4);
-      p.respawnPoint.set(sx, tythonHeight(sx, sz), sz);
+      const sy = tythonWalkableHeight(sx, sz);
+      p.place(sx, sz, -Math.PI * 0.55, sy + 4);
+      p.respawnPoint.set(sx, sy, sz);
       this.startAtAtBossEncounter();
     } else {
       // Spawn on the unobstructed Sanctuary Southern Courtyard Terrace overlooking the WBW banners,
@@ -1923,68 +2018,80 @@ export class TythonWorld {
       const sunHex = endKind === 'dark' ? 0xff7088 : endKind === 'passive' ? 0xe8f4ff : 0xffeeb8;
       if (!sc.background || !(sc.background as THREE.Color).isColor) sc.background = new THREE.Color(skyHex);
       else (sc.background as THREE.Color).setHex(skyHex);
-      sc.fog = new THREE.FogExp2(fogHex, 0.00055);
+      this.game.setSceneFog(fogHex, 0.00055);
       if (sun) {
         sun.color.setHex(sunHex);
-        sun.intensity = 2.4;
+        sun.intensity = 1.92;
       }
       if (hemi) {
         hemi.color.setHex(endKind === 'dark' ? 0xb85288 : 0x9cd8ff);
         hemi.groundColor.setHex(0x282634);
-        hemi.intensity = 1.05;
+        hemi.intensity = 0.72;
       }
-      this.syncSkyVisuals(new THREE.Color(skyHex), new THREE.Color(fogHex), endKind === 'dark' ? 0.6 : 0.1, endKind === 'dark' ? 1 : 0, 0, new THREE.Color(sunHex), sun ? sun.color : undefined, 0, 0);
+      _tySkyCol.setHex(skyHex);
+      _tyFogCol.setHex(fogHex);
+      _tySunCol.setHex(sunHex);
+      this.syncSkyVisuals(_tySkyCol, _tyFogCol, endKind === 'dark' ? 0.6 : 0.1, endKind === 'dark' ? 1 : 0, 0, _tySunCol, sun ? sun.color : undefined, 0, 0);
       return;
     }
 
     const stormAmt = this.getDesiredRainLevel() * (1 - spaceBlend);
 
-    // Day-Night Sky & Fog Palette (golden dawn -> bright midday -> crimson sunset -> starry moonlit night -> space)
-    const skyCol = _skyNight.clone().lerp(_skyDay, dayAmt).lerp(_skyDusk, duskAmt * 0.72);
-    const fogCol = _fogNight.clone().lerp(_fogDay, dayAmt).lerp(_fogDusk, duskAmt * 0.78);
-    skyCol.lerp(new THREE.Color(0x1b2434), stormAmt);
-    fogCol.lerp(new THREE.Color(0x1f2836), stormAmt);
+    // Day-Night Sky & Fog Palette (zero per-frame allocations!)
+    _tySkyCol.copy(_skyNight).lerp(_skyDay, dayAmt).lerp(_skyDusk, duskAmt * 0.72);
+    _tyFogCol.copy(_fogNight).lerp(_fogDay, dayAmt).lerp(_fogDusk, duskAmt * 0.78);
+    _tyTmpCol.setHex(0x1b2434);
+    _tySkyCol.lerp(_tyTmpCol, stormAmt);
+    _tyTmpCol.setHex(0x1f2836);
+    _tyFogCol.lerp(_tyTmpCol, stormAmt);
     if (monoBlend > 0.01) {
-      skyCol.lerp(new THREE.Color(0x18091e), monoBlend * 0.92);
-      fogCol.lerp(new THREE.Color(0x280d28), monoBlend * 0.92);
+      _tyTmpCol.setHex(0x18091e);
+      _tySkyCol.lerp(_tyTmpCol, monoBlend * 0.92);
+      _tyTmpCol.setHex(0x280d28);
+      _tyFogCol.lerp(_tyTmpCol, monoBlend * 0.92);
     }
     const flash = Math.max(this.atatLightningFlash, this.monolithLightningFlash) * (1 - spaceBlend);
+    _tyFlashCol.setHex(monoBlend > 0.4 ? 0xff98aa : 0xcce8ff);
     if (flash > 0.02) {
-      skyCol.lerp(new THREE.Color(monoBlend > 0.4 ? 0xff98aa : 0xcce8ff), flash * 0.55);
+      _tySkyCol.lerp(_tyFlashCol, flash * 0.55);
     }
     // Seamless ascent to deep cobalt -> crisp star-filled outer space black
-    const bgCol = skyCol.clone().lerp(_spaceBlack, spaceBlend);
-    if (!sc.background || !(sc.background as THREE.Color).isColor) sc.background = bgCol.clone();
-    else (sc.background as THREE.Color).copy(bgCol);
+    _tyBgCol.copy(_tySkyCol).lerp(_spaceBlack, spaceBlend);
+    if (!sc.background || !(sc.background as THREE.Color).isColor) sc.background = _tyBgCol.clone();
+    else (sc.background as THREE.Color).copy(_tyBgCol);
 
     const surfaceFog = lerp(lerp(0.00024, 0.00175, stormAmt), 0.0014, monoBlend);
     const fogDens = lerp(surfaceFog, 0.000008, spaceBlend);
-    sc.fog = new THREE.FogExp2(fogCol.clone().lerp(_spaceBlack, spaceBlend).getHex(), fogDens);
+    _tyTmpCol.copy(_tyFogCol).lerp(_spaceBlack, spaceBlend);
+    this.game.setSceneFog(_tyTmpCol, fogDens);
 
-    const sunCol = _sunColorNight.clone().lerp(_sunColorDay, dayAmt).lerp(_sunColorDusk, duskAmt * 0.85);
-    if (spaceBlend > 0.25) sunCol.lerp(_sunColorDay, spaceBlend);
+    _tySunCol.copy(_sunColorNight).lerp(_sunColorDay, dayAmt).lerp(_sunColorDusk, duskAmt * 0.85);
+    if (spaceBlend > 0.25) _tySunCol.lerp(_sunColorDay, spaceBlend);
     if (sun) {
       if (monoBlend > 0.5) sun.color.setHex(0xd488a8);
       else if (stormAmt > 0.45) sun.color.setHex(0x9ab4d4);
-      else sun.color.copy(sunCol);
-      const baseInt = lerp(0.45, 2.38, Math.max(dayAmt, spaceBlend * 0.95));
-      sun.intensity = lerp(lerp(baseInt, 1.05, stormAmt), 1.15, monoBlend) + flash * 1.8;
+      else sun.color.copy(_tySunCol);
+      const baseInt = lerp(0.42, 1.88, Math.max(dayAmt, spaceBlend * 0.95));
+      sun.intensity = lerp(lerp(baseInt, 0.98, stormAmt), 1.08, monoBlend) + flash * 1.5;
     }
     if (hemi) {
       if (monoBlend > 0.5) hemi.color.setHex(0x924c88);
       else if (stormAmt > 0.45) hemi.color.setHex(0x5c7292);
-      else hemi.color.setHex(0x3a527a).lerp(new THREE.Color(0x8cc8ff), dayAmt);
-      hemi.groundColor.setHex(monoBlend > 0.5 ? 0x241020 : spaceBlend > 0.5 ? 0x161c28 : 0x2d3a28);
-      hemi.intensity = lerp(lerp(lerp(0.46, 0.95, dayAmt), 0.58, stormAmt), 0.72, monoBlend) * (1 - spaceBlend * 0.45);
+      else {
+        _tyTmpCol.setHex(0x8cc8ff);
+        hemi.color.setHex(0x3a527a).lerp(_tyTmpCol, dayAmt);
+      }
+      hemi.groundColor.setHex(monoBlend > 0.5 ? 0x241020 : spaceBlend > 0.5 ? 0x161c28 : 0x2a3524);
+      hemi.intensity = lerp(lerp(lerp(0.38, 0.68, dayAmt), 0.52, stormAmt), 0.62, monoBlend) * (1 - spaceBlend * 0.45);
     }
     this.syncSkyVisuals(
-      skyCol,
-      fogCol,
+      _tySkyCol,
+      _tyFogCol,
       stormAmt,
       monoBlend,
       flash,
-      new THREE.Color(monoBlend > 0.4 ? 0xff98aa : 0xcce8ff),
-      sun ? sun.color : sunCol,
+      _tyFlashCol,
+      sun ? sun.color : _tySunCol,
       spaceBlend,
       nightAmt,
     );
@@ -2625,16 +2732,31 @@ export class TythonWorld {
     brazierRing.position.y = 2.6;
     g.add(altar, brazierRing);
 
-    // Slumped Defective B1 Battle Droid (Mace salvages its metallic right arm!)
+    // Natural seated Defective B1 Battle Droid propped against a small mossy stone rest block on daisTop (y = 1.4)
+    const restBlock = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.72, 0.58), mossyStone);
+    restBlock.position.set(0.04, 1.76, 5.56);
+    restBlock.rotation.y = 0.24;
+    restBlock.receiveShadow = true;
+    const restCap = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.14, 0.48), darkStone);
+    restCap.position.set(0.04, 2.15, 5.56);
+    restCap.rotation.y = 0.24;
+    g.add(restBlock, restCap);
+
     this.b1SalvageProp = new DroidEnemySkin('b1', true, isMobile);
     this.b1SalvageProp.group.position.set(0, 1.4, 6.2);
     g.add(this.b1SalvageProp.group);
 
     this.b1SalvageBeacon = new THREE.Mesh(
-      new THREE.RingGeometry(1.4, 1.75, 24).rotateX(-Math.PI * 0.5),
-      new THREE.MeshBasicMaterial({ color: 0xffe478, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
+      new THREE.RingGeometry(0.85, 1.02, 28).rotateX(-Math.PI * 0.5),
+      new THREE.MeshBasicMaterial({
+        color: 0x9cdce6,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
     );
-    this.b1SalvageBeacon.position.set(0, 1.5, 6.2);
+    this.b1SalvageBeacon.position.set(0, 1.46, 6.2);
     g.add(this.b1SalvageBeacon);
 
     // Chiss Inquisitors Ambush Squad (hidden until B1 droid arm assembly triggers!)
@@ -4960,7 +5082,7 @@ export class TythonWorld {
       return;
     }
     mesh.visible = true;
-    const snap = 12;
+    const snap = 28;
     const cx = Math.round(fp.x / snap) * snap;
     const cz = Math.round(fp.z / snap) * snap;
     if (cx === this.innerCenterX && cz === this.innerCenterZ) return;
@@ -4969,11 +5091,13 @@ export class TythonWorld {
 
     const geo = mesh.geometry;
     const pos = geo.attributes.position as THREE.BufferAttribute;
+    const nrm = geo.attributes.normal as THREE.BufferAttribute;
     const cols = geo.attributes.color as THREE.BufferAttribute;
     const half = this.innerTerrainSize * 0.5;
     const segs = this.innerTerrainSegs;
     const step = this.innerTerrainSize / segs;
     const n = segs + 1;
+    const inv2Step = 0.5 / step;
     for (let j = 0; j < n; j++) {
       const wz = cz - half + j * step;
       for (let i = 0; i < n; i++) {
@@ -4984,10 +5108,33 @@ export class TythonWorld {
         pos.setXYZ(idx, wx, tythonHeight(wx, wz) + 0.04 - skirt, wz);
       }
     }
+    // Compute smooth analytic finite-difference normals directly from the height grid (zero computeVertexNormals() spike!)
+    const posArr = pos.array as Float32Array;
+    const nrmArr = nrm.array as Float32Array;
+    for (let j = 0; j < n; j++) {
+      const jPrev = j > 0 ? j - 1 : j;
+      const jNext = j < segs ? j + 1 : j;
+      const dzScale = j > 0 && j < segs ? inv2Step : 1 / step;
+      for (let i = 0; i < n; i++) {
+        const iPrev = i > 0 ? i - 1 : i;
+        const iNext = i < segs ? i + 1 : i;
+        const dxScale = i > 0 && i < segs ? inv2Step : 1 / step;
+        const dhdx = (posArr[(j * n + iNext) * 3 + 1] - posArr[(j * n + iPrev) * 3 + 1]) * dxScale;
+        const dhdz = (posArr[(jNext * n + i) * 3 + 1] - posArr[(jPrev * n + i) * 3 + 1]) * dzScale;
+        const nx = -dhdx;
+        const ny = 1.0;
+        const nz = -dhdz;
+        const invLen = 1 / Math.hypot(nx, ny, nz);
+        const o = (j * n + i) * 3;
+        nrmArr[o] = nx * invLen;
+        nrmArr[o + 1] = ny * invLen;
+        nrmArr[o + 2] = nz * invLen;
+      }
+    }
     this.fillTerrainVertexColors(pos, cols.array as Float32Array);
     pos.needsUpdate = true;
+    nrm.needsUpdate = true;
     cols.needsUpdate = true;
-    geo.computeVertexNormals();
   }
 
   private updateOrbitalAscentAndCycle(dt: number): void {
@@ -5118,7 +5265,7 @@ export class TythonWorld {
 
     // 2. First Temple Salvage & Chiss Inquisitors Ambush
     if (this.firstTempleStage === 'salvage') {
-      this.b1SalvageBeacon.rotation.z += dt * 1.2;
+      this.b1SalvageBeacon.rotation.y += dt * 0.8;
       const b1World = TYTHON_FIRST_TEMPLE_POS.clone().add(new THREE.Vector3(0, 1.4, 6.2));
       if (p.mode === 'foot' && !isDialogueOpen() && p.pos.distanceTo(b1World) < 6.2 && interactPressed) {
         this.triggerFirstTempleTransformation();

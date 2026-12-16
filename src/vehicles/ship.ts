@@ -480,6 +480,69 @@ function getBuzzHoneycombTexture(): THREE.CanvasTexture {
   return _buzzHoneycombTex;
 }
 
+let _shipFxWarmGroup: THREE.Group | null = null;
+
+/**
+ * Pre-warm shared starfighter weapon, flare, buzz-droid honeycomb, aura, and seismic charge
+ * textures & materials behind the loading screen so first fire / boost / ability press has zero hitch.
+ */
+export function prewarmShipFx(renderer: THREE.WebGLRenderer, scene?: THREE.Scene): THREE.Object3D[] {
+  const fireTex = getShipFireTex();
+  const buzzTex = getBuzzHoneycombTexture();
+  renderer.initTexture(fireTex);
+  renderer.initTexture(buzzTex);
+  if (!scene) return [];
+  if (!_shipFxWarmGroup) {
+    const g = new THREE.Group();
+    g.name = 'ShipFxPrewarmHidden';
+    g.visible = false;
+    g.position.set(0, -9000, 0);
+    const flareSp = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: fireTex,
+        color: 0x9cf8ff,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    const auraMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.76, 1.0, 24).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({
+        color: 0x3ce0ff,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const buzzMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.1, 0.1, 0.1),
+      new THREE.MeshStandardMaterial({
+        map: buzzTex,
+        color: 0x4a4e54,
+        roughness: 0.65,
+        metalness: 0.55,
+      }),
+    );
+    const arcLine = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 1, 0)]),
+      new THREE.LineBasicMaterial({
+        color: 0xd6f4ff,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    g.add(flareSp, auraMesh, buzzMesh, arcLine);
+    scene.add(g);
+    _shipFxWarmGroup = g;
+  }
+  return [_shipFxWarmGroup];
+}
+
 /**
  * Movie-authentic Episode III Pistoeka Sabotage (Buzz) Droid 3D mesh:
  * - Twin open yellow-ochre (#d8c058) & gunmetal-rimmed hemispherical clamshell halves with dark honeycomb interior

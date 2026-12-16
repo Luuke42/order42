@@ -932,11 +932,7 @@ export class SullustMission {
       if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x03050a);
       else scene.background.setHex(0x03050a);
       const launchFog = this.phase === 'hangar_launch' ? 0.00008 : 0.00045;
-      if (!(scene.fog instanceof THREE.FogExp2)) scene.fog = new THREE.FogExp2(0x050912, launchFog);
-      else {
-        scene.fog.color.setHex(0x050912);
-        scene.fog.density = launchFog;
-      }
+      this.game.setSceneFog(0x050912, launchFog);
       if (this.game.world?.sun) {
         const sun = this.game.world.sun;
         sun.color.setHex(0xfff6ea);
@@ -960,11 +956,7 @@ export class SullustMission {
     if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x160c14);
     else scene.background.setHex(0x160c14);
     const dens = this.game.isMobileGraphics ? 0.00036 : 0.00030;
-    if (!(scene.fog instanceof THREE.FogExp2)) scene.fog = new THREE.FogExp2(0x28130d, dens);
-    else {
-      scene.fog.color.setHex(0x28130d);
-      scene.fog.density = dens;
-    }
+    this.game.setSceneFog(0x28130d, dens);
     if (this.game.world?.sun) {
       const sun = this.game.world.sun;
       sun.color.setHex(0xffd2a4);

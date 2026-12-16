@@ -1,4 +1,4 @@
-﻿import * as THREE from 'three';
+import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Game } from '../game';
 import type { Audio } from '../core/audio';
@@ -3321,6 +3321,20 @@ export class StarshipAssaultMode {
   private geonosisLowAlt = 0;
   private geonosisChain: { pos: THREE.Vector3; t: number; scale: number }[] = [];
   private geonosisAtteLoad: Promise<void> | null = null;
+  private pendingModelAttachments: Promise<unknown>[] = [];
+
+  /** Await all map-specific FotG GLBs and finish attaching any pending lazy models before shader compile. */
+  async ensurePendingModelsAttached(): Promise<void> {
+    if (!this.active) return;
+    await preloadFotgForMap(this.mapId, this.game.isMobileGraphics);
+    if (this.pendingModelAttachments.length > 0) {
+      const list = this.pendingModelAttachments.splice(0, this.pendingModelAttachments.length);
+      await Promise.allSettled(list);
+    }
+    if (this.geonosisAtteLoad) {
+      await this.geonosisAtteLoad.catch(() => {});
+    }
+  }
 
   // Orbital Ring-Dock: Lucrehulk dynamic refs
   private lucrehulkDockSkyboxGroup: THREE.Group | null = null;
@@ -3372,7 +3386,7 @@ export class StarshipAssaultMode {
 
   // Saved scene state for clean exit() restoration
   private savedBg: THREE.Color | THREE.Texture | null = null;
-  private savedFog: THREE.Fog | THREE.FogExp2 | null = null;
+  private savedFogState: { color: number; density: number } = { color: 0xbcd3e6, density: 0.00045 };
   private savedSunColor = new THREE.Color(0xfff1dc);
   private savedSunIntensity = 2.8;
   private savedHemiSky = new THREE.Color(0xd6ecff);
@@ -3450,6 +3464,7 @@ export class StarshipAssaultMode {
     this.coruscantPlanetBounce = new THREE.DirectionalLight(0x5ea8ff, 0);
     this.coruscantPlanetBounce.position.set(1920, -4800, -3200);
     this.coruscantPlanetBounce.target.position.set(0, 180, 0);
+    this.coruscantPlanetBounce.target.userData.isLightTarget = true;
     this.kaminoLightningLight = new THREE.PointLight(0x7ce2ff, 0, 620, 0);
     this.game.scene.add(this.coruscantPlanetBounce, this.coruscantPlanetBounce.target, this.kaminoLightningLight);
   }
@@ -3507,7 +3522,7 @@ export class StarshipAssaultMode {
       this.savedBg = this.game.scene.background instanceof THREE.Color
         ? this.game.scene.background.clone()
         : (this.game.scene.background as THREE.Texture | null);
-      this.savedFog = this.game.scene.fog as THREE.Fog | THREE.FogExp2 | null;
+      this.savedFogState = this.game.getSceneFogState();
       if (this.game.world?.sun) {
         const sun = this.game.world.sun;
         this.savedSunColor.copy(sun.color);
@@ -3525,11 +3540,15 @@ export class StarshipAssaultMode {
         this.savedHemiIntensity = this.game.world.hemi.intensity;
       }
 
-      // Hide Meridian Isle world meshes cleanly (leaving lights, sky, fx, bolts, player, ships, assault group)
+      // Hide Meridian Isle world meshes cleanly (NEVER hide ANY scene Light or light target -- zero shader recompiles!)
+      this.game.world?.setIslandLightsActive?.(false);
+      this.game.space?.zeroHangarLights?.();
       this.savedIslandHidden = [];
       for (const child of this.game.scene.children) {
         if (
           child === this.group ||
+          (child as THREE.Light).isLight ||
+          child.userData?.isLightTarget ||
           child === this.game.world?.sun ||
           child === this.game.world?.sun?.target ||
           child === this.game.world?.hemi ||
@@ -3759,6 +3778,7 @@ export class StarshipAssaultMode {
       obj.visible = true;
     }
     this.savedIslandHidden = [];
+    this.game.world?.setIslandLightsActive?.(true);
 
     // Restore scene render hook & atmosphere
     if (this.savedSceneBeforeRender !== null) {
@@ -3771,9 +3791,7 @@ export class StarshipAssaultMode {
     if (this.savedBg !== null) {
       this.game.scene.background = this.savedBg;
     }
-    if (this.savedFog !== null) {
-      this.game.scene.fog = this.savedFog;
-    }
+    this.game.setSceneFog(this.savedFogState.color, this.savedFogState.density);
     if (this.game.world?.sun) {
       this.syncAssaultShadowFrustum('none');
       this.game.world.sun.color.copy(this.savedSunColor);
@@ -5873,12 +5891,7 @@ export class StarshipAssaultMode {
       case 'coruscant': {
         if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x000103);
         else scene.background.setHex(0x000103);
-        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0x010205, 5200, 15200);
-        else {
-          scene.fog.color.setHex(0x010205);
-          scene.fog.near = 5200;
-          scene.fog.far = 15200;
-        }
+        this.game.setSceneFog(0x010205, 0.000005);
         if (world?.sun) {
           // Battlefront Starfighter Assault vacuum-space key light aligned with Coruscant Prime sun (3580, 2240, -3380)
           world.sun.color.setHex(0xfffaf2);
@@ -5899,11 +5912,7 @@ export class StarshipAssaultMode {
       case 'hoth': {
         if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x9bc4e8);
         else scene.background.setHex(0x9bc4e8);
-        if (!(scene.fog instanceof THREE.FogExp2)) scene.fog = new THREE.FogExp2(0xb8d9f4, 0.000175);
-        else {
-          scene.fog.color.setHex(0xb8d9f4);
-          scene.fog.density = 0.000175;
-        }
+        this.game.setSceneFog(0xb8d9f4, 0.000175);
         if (world?.sun) {
           world.sun.color.setHex(0xfffcf4);
           world.sun.intensity = isQ ? 3.95 : 2.85;
@@ -5937,14 +5946,9 @@ export class StarshipAssaultMode {
 
         _cA.setHex(0xb4c7c5).lerp(_cB.setHex(0x0a1c30), smoothstep(0.0, 0.56, sf));
         _cA.lerp(_cB.setHex(0x010205), smoothstep(0.50, 1.0, sf));
-        const fogNear = lerp(340, 8500, sf);
         const fogFar = lerp(2950, 28000, sf);
-        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(_cA.getHex(), fogNear, fogFar);
-        else {
-          scene.fog.color.copy(_cA);
-          scene.fog.near = fogNear;
-          scene.fog.far = fogFar;
-        }
+        const fogDens = lerp(2.4 / Math.max(120, fogFar), 0.000005, smoothstep(0.65, 1.0, sf));
+        this.game.setSceneFog(_cA, fogDens);
         if (world?.sun) {
           world.sun.color.setHex(0xfff5e2).lerp(_cB.setHex(0xfffaf2), sf);
           world.sun.intensity = isQ ? lerp(3.18, 5.05, sf) : lerp(2.55, 3.25, sf);
@@ -5983,12 +5987,7 @@ export class StarshipAssaultMode {
         else scene.background.copy(_cA);
 
         _cA.setHex(0x09111a).lerp(_cB.setHex(0x1e3d58), flashCurve * 0.56);
-        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(_cA.getHex(), 260, 2100);
-        else {
-          scene.fog.color.copy(_cA);
-          scene.fog.near = 260;
-          scene.fog.far = 2100;
-        }
+        this.game.setSceneFog(_cA, 2.4 / 2100);
         if (world?.sun) {
           world.sun.color.setHex(0x8cb8d4).lerp(_cB.setHex(0xdcf6ff), flashCurve);
           world.sun.intensity = (isQ ? 2.05 : 1.65) + flashCurve * 3.85;
@@ -6010,12 +6009,7 @@ export class StarshipAssaultMode {
       case 'death_star': {
         if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x000001);
         else scene.background.setHex(0x000001);
-        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0x010102, 8500, 18500);
-        else {
-          scene.fog.color.setHex(0x010102);
-          scene.fog.near = 8500;
-          scene.fog.far = 18500;
-        }
+        this.game.setSceneFog(0x010102, 0.000005);
         if (world?.sun) {
           // Razor-sharp Battlefront / 1977 white space sunlight casting hard pitch-black cross-trench & bridge shadows
           world.sun.color.setHex(0xfafcff);
@@ -6033,14 +6027,8 @@ export class StarshipAssaultMode {
       case 'cloud_city': {
         if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0xd88c48);
         else scene.background.setHex(0xd88c48);
-        const ccFogNear = isQ ? 1150 : 820;
         const ccFogFar = isQ ? 4400 : 3550;
-        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0xe29244, ccFogNear, ccFogFar);
-        else {
-          scene.fog.color.setHex(0xe29244);
-          scene.fog.near = ccFogNear;
-          scene.fog.far = ccFogFar;
-        }
+        this.game.setSceneFog(0xe29244, 2.4 / Math.max(120, ccFogFar));
         if (world?.sun) {
           world.sun.color.setHex(0xffe6b0);
           world.sun.intensity = isQ ? 4.05 : 3.25;
@@ -6060,14 +6048,8 @@ export class StarshipAssaultMode {
         _cA.setHex(0xc96b38).lerp(_cB.setHex(0xd47a42), lowK * 0.65);
         if (!(scene.background instanceof THREE.Color)) scene.background = _cA.clone();
         else scene.background.copy(_cA);
-        const geoNear = lerp(isQ ? 780 : 540, isQ ? 140 : 110, lowK);
         const geoFar = lerp(isQ ? 2650 : 2100, isQ ? 820 : 680, lowK);
-        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(_cA.getHex(), geoNear, geoFar);
-        else {
-          scene.fog.color.copy(_cA);
-          scene.fog.near = geoNear;
-          scene.fog.far = geoFar;
-        }
+        this.game.setSceneFog(_cA, 2.4 / Math.max(120, geoFar));
         if (world?.sun) {
           world.sun.color.setHex(0xffd29a);
           world.sun.intensity = isQ ? 4.35 : 3.45;
@@ -6084,12 +6066,7 @@ export class StarshipAssaultMode {
       case 'lucrehulk_dock': {
         if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x000104);
         else scene.background.setHex(0x000104);
-        if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0x010308, 5600, 17500);
-        else {
-          scene.fog.color.setHex(0x010308);
-          scene.fog.near = 5600;
-          scene.fog.far = 17500;
-        }
+        this.game.setSceneFog(0x010308, 0.000005);
         if (world?.sun) {
           // Blazing directional orbital sunlight casting sharp space shadows across Space Elevator rings & Lucrehulk hulls
           world.sun.color.setHex(0xfffaf0);
@@ -6468,12 +6445,13 @@ export class StarshipAssaultMode {
       mount(cached);
       return;
     }
-    void loadFotgModel(key, this.game.isMobileGraphics)
+    const p = loadFotgModel(key, this.game.isMobileGraphics)
       .then((loaded) => {
         if (!loaded) return;
         mount(loaded);
       })
       .catch(() => {});
+    this.pendingModelAttachments.push(p);
   }
 
   private spawnLazyCapitalShip(
@@ -17382,12 +17360,10 @@ export class StarshipAssaultMode {
     this.geonosisLowAlt = lerp(this.geonosisLowAlt, targetLow, Math.min(1, dt * 4.5));
     this.geonosisDustLowAlt.value = this.geonosisLowAlt;
 
-    if (this.game.scene.fog instanceof THREE.Fog) {
-      const isQ = this.game.isQualityGraphics;
-      this.game.scene.fog.near = lerp(isQ ? 780 : 540, isQ ? 65 : 48, this.geonosisLowAlt);
-      this.game.scene.fog.far = lerp(isQ ? 2650 : 2100, isQ ? 580 : 440, this.geonosisLowAlt);
-      this.game.scene.fog.color.lerpColors(this.geonosisHighFogCol, this.geonosisStormFogCol, this.geonosisLowAlt);
-    }
+    const isQ = this.game.isQualityGraphics;
+    const geoFar = lerp(isQ ? 2650 : 2100, isQ ? 580 : 440, this.geonosisLowAlt);
+    _cA.lerpColors(this.geonosisHighFogCol, this.geonosisStormFogCol, this.geonosisLowAlt);
+    this.game.setSceneFog(_cA, 2.4 / Math.max(120, geoFar));
     if (this.geonosisSandMat) {
       this.geonosisSandMat.opacity = 0.14 + this.geonosisLowAlt * 0.48;
     }
@@ -20228,7 +20204,7 @@ export class StarshipAssaultMode {
           speedMult = distToTarget > 340 ? 1.10 : 0.96;
         }
       } else {
-        // 'engage' — 3D energy dogfighting with lead intercept & boom-and-zoom break-offs
+        // 'engage' -- 3D energy dogfighting with lead intercept & boom-and-zoom break-offs
         let tPos: THREE.Vector3 | null = null;
         let tVel: THREE.Vector3 | null = null;
 

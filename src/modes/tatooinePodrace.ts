@@ -1021,7 +1021,7 @@ export class TatooinePodraceMode {
 
   // Saved environment state for clean exit
   private savedBg: THREE.Color | THREE.Texture | null = null;
-  private savedFog: THREE.Fog | THREE.FogExp2 | null = null;
+  private savedFogState: { color: number; density: number } = { color: 0xbcd3e6, density: 0.00045 };
   private savedSunColor = new THREE.Color();
   private savedSunIntensity = 2.6;
   private savedHemiSky = new THREE.Color();
@@ -1138,7 +1138,7 @@ export class TatooinePodraceMode {
         this.game.scene.background instanceof THREE.Color
           ? this.game.scene.background.clone()
           : this.game.scene.background;
-      this.savedFog = this.game.scene.fog;
+      this.savedFogState = this.game.getSceneFogState();
       if (this.game.world?.sun) {
         const sun = this.game.world.sun;
         this.savedSunColor.copy(sun.color);
@@ -1234,7 +1234,7 @@ export class TatooinePodraceMode {
       this.savedSceneBeforeRender = null;
     }
     if (this.savedBg !== null) this.game.scene.background = this.savedBg;
-    if (this.savedFog !== null) this.game.scene.fog = this.savedFog;
+    this.game.setSceneFog(this.savedFogState.color, this.savedFogState.density);
     if (this.game.world?.sun) {
       const sun = this.game.world.sun;
       sun.color.copy(this.savedSunColor);
@@ -1270,14 +1270,8 @@ export class TatooinePodraceMode {
     if (!(scene.background instanceof THREE.Color)) scene.background = _cFog.clone();
     else scene.background.copy(_cFog);
 
-    const fogNear = lerp(isMalastare ? 460 : 560, 55, caveWeight);
     const fogFar = lerp(isMalastare ? 2900 : 3500, 460, caveWeight);
-    if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(_cFog.getHex(), fogNear, fogFar);
-    else {
-      scene.fog.color.copy(_cFog);
-      scene.fog.near = fogNear;
-      scene.fog.far = fogFar;
-    }
+    this.game.setSceneFog(_cFog, 2.4 / Math.max(120, fogFar));
 
     if (world?.sun) {
       world.sun.color.setHex(isMalastare ? 0xd8ffe8 : 0xfff3d8);

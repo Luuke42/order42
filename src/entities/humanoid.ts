@@ -454,7 +454,8 @@ export class Saber {
   tipSpeed = 0;
   private lastTipWorld = new THREE.Vector3();
   private hasLastTip = false;
-  private light: THREE.PointLight | null = null;
+  public lightColor = new THREE.Color(0xa84cff);
+  public lightIntensity = 0;
   private bladeUniforms: VolumetricBladeUniforms;
   private coreMesh: THREE.Mesh;
   private innerGlow: THREE.Mesh;
@@ -481,8 +482,9 @@ export class Saber {
   private history2: { h: THREE.Vector3; t: THREE.Vector3 }[] = [];
   private static TRAIL = 26;
 
-  constructor(color: number, withLight = false) {
+  constructor(color: number, _withLight = false) {
     this.baseColorHex = color;
+    this.lightColor.setHex(color);
     const pbrTex = getHiltPbrTextures();
     this.staffSteelMat = new THREE.MeshStandardMaterial({
       color: 0xc2ccd8,
@@ -596,12 +598,6 @@ export class Saber {
     this.blade2.rotation.x = Math.PI;
     this.blade2.visible = false;
     this.group.add(this.blade2);
-
-    if (withLight) {
-      this.light = new THREE.PointLight(color, 0, 8.8, 1.75);
-      this.light.position.y = 0.70;
-      this.group.add(this.light);
-    }
 
     // World-space trail
     const n = Saber.TRAIL;
@@ -958,7 +954,7 @@ export class Saber {
       vm.emissive.setHex(color);
     }
     ((this.trailMesh.material as THREE.ShaderMaterial).uniforms.color.value as THREE.Color).setHex(color);
-    if (this.light) this.light.color.setHex(color);
+    this.lightColor.setHex(color);
   }
 
   pose(hilt: THREE.Vector3, dir: THREE.Vector3) {
@@ -1014,12 +1010,10 @@ export class Saber {
       vm.emissiveIntensity = 0.65 + this.ext * 1.65 + Math.sin(this.shaderTime * 14) * 0.15;
     }
     ((this.trailMesh.material as THREE.ShaderMaterial).uniforms.color.value as THREE.Color).copy(_tmpCol);
-    if (this.light) {
-      this.light.color.copy(_tmpCol);
-      this.light.intensity = visible
-        ? this.ext * (4.5 + (emitTrail ? 2.5 : 0) + (this.staffMode ? 1.5 : 0) + this.vaapadIntensity * 1.8 + this.unblockableGlow * 2.2)
-        : 0;
-    }
+    this.lightColor.copy(_tmpCol);
+    this.lightIntensity = visible
+      ? this.ext * (4.5 + (emitTrail ? 2.5 : 0) + (this.staffMode ? 1.5 : 0) + this.vaapadIntensity * 1.8 + this.unblockableGlow * 2.2)
+      : 0;
 
     // Animate Vaapad Form VII electrical plasma arc wisps along the blade
     const showArcs = visible && this.ext > 0.45 && this.vaapadIntensity > 0.08;
@@ -1097,6 +1091,12 @@ export class Saber {
     this.group.updateWorldMatrix(true, false);
     hiltOut.set(0, 0.070, 0).applyMatrix4(this.group.matrixWorld);
     tipOut.set(0, 0.070 + this.length * Math.max(this.ext, 0.001), 0).applyMatrix4(this.group.matrixWorld);
+  }
+
+  /** World-space anchor for the permanent scene-root player saber PointLight. */
+  getLightWorldPos(out: THREE.Vector3): THREE.Vector3 {
+    this.group.updateWorldMatrix(true, false);
+    return out.set(0, 0.70, 0).applyMatrix4(this.group.matrixWorld);
   }
 
   /** World-space segment for the second (rear) staff blade when `staffMode` is active. */

@@ -67,7 +67,7 @@ export interface Trick {
   roll: number;          // kickflip / heelflip target rotation (rad)
   shove: number;         // shuv / tre-flip yaw rotation (rad)
   pitch: number;         // nose-pop sinusoidal pitch arc peak (rad)
-  pitchSpin: number;     // full pitch-axis flip rotation (rad): Impossible (±2π), Dolphin (±π)
+  pitchSpin: number;     // full pitch-axis flip rotation (rad): Impossible (+/-2pi), Dolphin (+/-pi)
   rollRate: number;      // continuous real-time roll angular velocity (rad/s)
   t: number;
   dur: number;
@@ -955,7 +955,7 @@ export class Skate {
     this.trick.baseName = 'Hospital Flip';
     this.trick.name = this.formatTrickName(this.trick.prefix, 'Hospital Flip');
     this.trick.continuousFlip = false;
-    this.trick.roll = 0; // returns to 0 after peaking at ±π halfway
+    this.trick.roll = 0; // returns to 0 after peaking at +/-pi halfway
     this.trick.shove = -flipSign * Math.PI;
     this.trick.pitch = this.trick.nollie ? 0.62 : -0.62;
     this.trick.dur = Math.max(0.52, this.trick.t + 0.30);
@@ -1334,7 +1334,7 @@ export class Skate {
     }
     tr.caught = true;
     if (tr.kind === 'dolphin') {
-      // rotX(±π) * rotZ(±π) === rotY(π): normalize to pure 180° shove so subsequent grab tweaks stay un-inverted with zero visual pop
+      // rotX(+/-pi) * rotZ(+/-pi) === rotY(pi): normalize to pure 180 deg shove so subsequent grab tweaks stay un-inverted with zero visual pop
       this.boardRoll = 0;
       this.boardPitch = 0;
       this.boardShove = Math.PI;
@@ -1954,7 +1954,7 @@ export class Skate {
     // ---- Compute exact world positions for Left & Right feet ----
     const rawNoseW = _footFront.copy(this.deck.noseFootLocal).applyMatrix4(this.deck.group.matrixWorld);
     const rawTailW = _footBack.copy(this.deck.tailFootLocal).applyMatrix4(this.deck.group.matrixWorld);
-    // If deck is caught 180°-swapped (e.g. Pop Shove-it / Varial / Hardflip / Dolphin), plant front foot on whichever bolts lead!
+    // If deck is caught 180 deg-swapped (e.g. Pop Shove-it / Varial / Hardflip / Dolphin), plant front foot on whichever bolts lead!
     const deckSwapped = !flipping && this.christBlend < 0.2 &&
       _c.subVectors(rawNoseW, rawTailW).dot(fwd) < 0;
     const noseW = deckSwapped ? rawTailW : rawNoseW;

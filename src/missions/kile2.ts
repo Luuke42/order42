@@ -574,26 +574,23 @@ export class Kile2Mission {
     if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0xc4885a);
     else scene.background.setHex(0xc4885a);
     const fogFar = this.game.isQualityGraphics ? 3300 : 2500;
-    if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0xc48454, 320, fogFar);
-    else {
-      scene.fog.color.setHex(0xc48454);
-      scene.fog.near = 320;
-      scene.fog.far = fogFar;
-    }
+    this.game.setSceneFog(0xc48454, 2.4 / Math.max(120, fogFar));
     if (world?.sun) {
       world.sun.color.setHex(0xffe0b2);
       world.sun.intensity = this.game.isQualityGraphics ? 3.45 : 2.75;
       if (this.game.isQualityGraphics && cam) {
         const sc = world.sun.shadow.camera;
-        sc.left = -330;
-        sc.right = 330;
-        sc.top = 330;
-        sc.bottom = -330;
-        sc.near = 18;
-        sc.far = 1600;
+        if (sc.left !== -330 || sc.right !== 330 || sc.top !== 330 || sc.bottom !== -330 || sc.near !== 18 || sc.far !== 1600) {
+          sc.left = -330;
+          sc.right = 330;
+          sc.top = 330;
+          sc.bottom = -330;
+          sc.near = 18;
+          sc.far = 1600;
+          sc.updateProjectionMatrix();
+        }
         world.sun.shadow.bias = -0.00024;
         world.sun.shadow.normalBias = 0.11;
-        sc.updateProjectionMatrix();
         const tx = Math.round(cam.position.x / 2) * 2;
         const ty = Math.round(cam.position.y / 2) * 2;
         const tz = Math.round(cam.position.z / 2) * 2;

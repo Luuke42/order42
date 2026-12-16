@@ -41,6 +41,7 @@ export interface WorldBuild {
   workbenchPos: THREE.Vector3;
   holocronSpots: THREE.Vector3[];
   updateFX: (time: number, dt: number) => void;
+  setIslandLightsActive: (active: boolean) => void;
 }
 
 // ---------------------------------------------------------------- cached 256x256 procedural textures
@@ -845,6 +846,8 @@ export class WorldBuilder {
   private kyberSatellites: THREE.Group | null = null;
   private kyberRings: THREE.Group[] = [];
   private kyberLight: THREE.PointLight | null = null;
+  private hangarInteriorLight: THREE.PointLight | null = null;
+  private islandLightsActive = true;
   private kyberBeamCoreMat: THREE.MeshBasicMaterial | null = null;
   private kyberBeamAuraMat: THREE.MeshBasicMaterial | null = null;
   private altarCorona: THREE.Mesh | null = null;
@@ -1005,7 +1008,7 @@ export class WorldBuilder {
       }
       if (this.kyberLight) {
         this.kyberLight.position.y = this.kyberBaseY + bob;
-        this.kyberLight.intensity = 5.2 + pulse * 3.4;
+        this.kyberLight.intensity = this.islandLightsActive ? 5.2 + pulse * 3.4 : 0;
       }
       if (this.kyberBeamCoreMat) {
         this.kyberBeamCoreMat.opacity = 0.44 + pulse * 0.22;
@@ -1212,7 +1215,10 @@ export class WorldBuilder {
     scene.add(sky);
     this.skyRef = sky;
     this.buildStarWarsSky(sunDir);
-    scene.fog = new THREE.Fog(0xbcd3e6, 400, 3200);
+    if (scene.fog instanceof THREE.FogExp2) {
+      scene.fog.color.setHex(0xbcd3e6);
+      scene.fog.density = 0.00045;
+    }
     const hemi = new THREE.HemisphereLight(0xd6ecff, 0x7a6a55, 2.05);
     scene.add(hemi);
     const sun = new THREE.DirectionalLight(0xfff0d4, 3.0);
@@ -1292,6 +1298,16 @@ export class WorldBuilder {
     };
     this.runFX(0, 0);
 
+    const setIslandLightsActive = (active: boolean) => {
+      this.islandLightsActive = active;
+      if (this.hangarInteriorLight) {
+        this.hangarInteriorLight.intensity = active ? 2.25 : 0;
+      }
+      if (this.kyberLight && !active) {
+        this.kyberLight.intensity = 0;
+      }
+    };
+
     return {
       shards,
       sun,
@@ -1303,6 +1319,7 @@ export class WorldBuilder {
       workbenchPos: this.workbenchPos.clone(),
       holocronSpots: this.holocronSpots.map((v) => v.clone()),
       updateFX,
+      setIslandLightsActive,
     };
   }
 
@@ -2849,9 +2866,11 @@ export class WorldBuilder {
     this.skyportOpenGalaxyGroup = ogGroup;
     this.scene.add(ogGroup);
 
+    // Mount permanently at scene root (never inside toggleable ogGroup) so NUM_POINT_LIGHTS stays constant
     const hangarInteriorLight = new THREE.PointLight(0xd8eeff, 2.25, 72, 0);
     hangarInteriorLight.position.set(-555, y + 9.5, 223);
-    ogGroup.add(hangarInteriorLight);
+    this.hangarInteriorLight = hangarInteriorLight;
+    this.scene.add(hangarInteriorLight);
 
     // Rebel Hangar GLB has open portal along -Z; rotate by Math.PI + hYaw so open portal faces +Z (+hYaw) onto the flight deck!
     const mountOutpostHall = (hall: THREE.Group) => {

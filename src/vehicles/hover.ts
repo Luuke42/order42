@@ -1131,7 +1131,7 @@ export class SpeederBike extends HoverBase {
     const boostPitch = this.boosting ? -0.05 : 0;
     const targetPitch = clamp(terrainPitch + accelPitch + boostPitch, -0.45, 0.45);
 
-    // Deep motorcycle-style banking into corners (roll up to ±0.65 rad; +roll leans top right -X)
+    // Deep motorcycle-style banking into corners (roll up to +/-0.65 rad; +roll leans top right -X)
     const speedBankFactor = clamp(spd / 20, 0.12, 1);
     const carveBoost = this.carving ? 1.18 : 1.0;
     const targetRoll = clamp(
@@ -2861,7 +2861,7 @@ export class Podracer extends HoverBase {
     this.throttle = damp(this.throttle, thIn, 14, h);
     this.brake = damp(this.brake, brIn, 16, h);
 
-    // Update pitch & dramatic sideways roll (±1.35 rad) before substeps so collision footprint & bite stay synced
+    // Update pitch & dramatic sideways roll (+/-1.35 rad) before substeps so collision footprint & bite stay synced
     const fx = Math.sin(this.yaw);
     const fz = Math.cos(this.yaw);
     let terrainPitch = 0;

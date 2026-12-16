@@ -240,6 +240,21 @@ export class Player {
     game.scene.add(this.gripBeam.group);
   }
 
+  /** Return saber & Force ability FX objects so Game.prepareAndVerifyMission can pre-compile all shaders behind the loader. */
+  getPrewarmObjects(): THREE.Object3D[] {
+    const out: THREE.Object3D[] = [
+      this.avatar.saber.group,
+      this.avatar.saber.blade,
+      this.avatar.saber.trail,
+      this.flashShockRing,
+      this.gripRing,
+      this.gripBeam.group,
+    ];
+    if (this.flashBolts[0]) out.push(this.flashBolts[0].bolt.group);
+    if (this.forceLightningBolts[0]) out.push(this.forceLightningBolts[0].bolt.group);
+    return out;
+  }
+
   /** Hide Speed Force, Force Lightning & Force Grip visuals immediately. */
   clearFlashVisuals() {
     this.flashActive = false;

@@ -1063,6 +1063,9 @@ class CapitalShip {
   reactorCore!: HangarReactorCoreTarget;
 
   private hangarLight!: THREE.PointLight;
+  zeroHangarLight() {
+    if (this.hangarLight) this.hangarLight.intensity = 0;
+  }
   private alarmStripMat!: THREE.MeshBasicMaterial;
   private ceilingGlowMat!: THREE.MeshBasicMaterial;
   private fieldRimMat!: THREE.MeshBasicMaterial;
@@ -1197,6 +1200,9 @@ class CapitalShip {
     this.localToWorld(0, this.hangarFloorLocalY + 8.0, this.hangarMouthZ + 16.0, this.exitPosWorld);
     this.exitDirWorld.set(this.sinYaw, 0, this.cosYaw).normalize();
     this.localToWorld(0, this.hangarFloorLocalY + 9.0, this.hangarRearZ + 28.0, this.hangarCenterWorld);
+    if (this.hangarLight) {
+      this.localToWorld(0, this.hangarFloorLocalY + 13.5, this.hangarRearZ + 20.0, this.hangarLight.position);
+    }
 
     if (this.blastDoor) this.blastDoor.syncWorldPos();
     if (this.reactorCore) this.reactorCore.syncWorldPos();
@@ -1569,7 +1575,7 @@ class CapitalShip {
       }
     }
 
-    // 3. Dorsal Command Spire(s) — Twin Venator-style Carrier Bridges for ac2, Flagship Command Spire for ac1
+    // 3. Dorsal Command Spire(s) -- Twin Venator-style Carrier Bridges for ac2, Flagship Command Spire for ac1
     const bridgeOffsets = this.variantIdx === 1 ? [-11.5, 11.5] : [0];
     for (const bx of bridgeOffsets) {
       const spireNeck = new THREE.Mesh(new THREE.BoxGeometry(8.5, 15, 14), a.allSlate);
@@ -1958,11 +1964,10 @@ class CapitalShip {
       (destroyed) => this.handleReactorCoreHit(destroyed),
     );
 
-    // 10. Mobile-Friendly Hangar Interior PointLight (toggled ON only when camera is near/inside!)
-    this.hangarLight = new THREE.PointLight(isEmpire ? 0x88eeff : 0xffe4b8, 2.4, 92, 1.5);
-    this.hangarLight.position.set(0, floorY + 13.5, rearZ + 20.0);
-    this.hangarLight.visible = false;
-    hangarGroup.add(this.hangarLight);
+    // 10. Permanent scene-root Hangar Interior PointLight (visible=true forever, intensity=0 when far or inactive!)
+    this.hangarLight = new THREE.PointLight(isEmpire ? 0x88eeff : 0xffe4b8, 0, 92, 1.5);
+    this.localToWorld(0, floorY + 13.5, rearZ + 20.0, this.hangarLight.position);
+    this.game.scene.add(this.hangarLight);
   }
 
   // --------------------------------------------------------------------------
@@ -2777,7 +2782,7 @@ class CapitalShip {
     this.coreDetonated = false;
     this.chainIdx = 0;
     this.echoTimer = 0;
-    this.hangarLight.visible = false;
+    this.hangarLight.intensity = 0;
 
     if (this.faction === 'empire' || fromMeltdown) {
       this.sector.kills++;
@@ -2986,11 +2991,13 @@ class CapitalShip {
         this.reactorCore.coreColumnMat.opacity = 0.74 + 0.18 * Math.sin(t * 14 * dmgBoost);
       }
 
-      // Toggle hangar interior PointLight ONLY when camera/player is near or inside (< 165 m)!
+      // Modulate permanent scene-root hangar interior PointLight intensity ONLY (never toggle .visible!)
       const camNearHangar =
         this.sector.group.visible &&
         this.game.camera.position.distanceToSquared(this.hangarCenterWorld) < 165 * 165;
-      this.hangarLight.visible = camNearHangar;
+      if (!camNearHangar) {
+        this.hangarLight.intensity = 0;
+      }
 
       // 20-Second Red Blinking Warning Lights & Meltdown Countdown!
       if (this.meltdownT > 0) {
@@ -3040,7 +3047,7 @@ class CapitalShip {
         this.fieldCurtainMat.opacity = 0.12 + 0.03 * Math.sin(t * 3.5 + this.variantIdx);
         if (camNearHangar) {
           this.hangarLight.color.setHex(this.faction === 'empire' ? 0x88eeff : 0xffe4b8);
-          this.hangarLight.intensity = 2.3;
+          this.hangarLight.intensity = 2.4;
         }
       }
 
@@ -4285,7 +4292,7 @@ class SpaceFighter implements SpaceTarget {
 }
 
 // ============================================================================
-// SpaceSector — Multi-Capital-Ship Space Battle, Landable Hangars & Meltdowns
+// SpaceSector -- Multi-Capital-Ship Space Battle, Landable Hangars & Meltdowns
 // ============================================================================
 interface OrbitalAsteroid {
   mesh: THREE.Mesh;
@@ -4916,7 +4923,7 @@ export class SpaceSector {
     if (!this.group.visible) return false;
     if (pos.y < ORBIT_Y - 280 || pos.y > ORBIT_Y + 360) return false;
 
-    // 1. All 4 Big Capital Ships (sd1, sd2, ac1, ac2) — open hangar entrances & interiors carved out!
+    // 1. All 4 Big Capital Ships (sd1, sd2, ac1, ac2) -- open hangar entrances & interiors carved out!
     for (let i = 0; i < this.capitalShips.length; i++) {
       if (this.capitalShips[i].containsHullPoint(pos, radius, outNormal)) {
         return true;
@@ -4963,6 +4970,12 @@ export class SpaceSector {
     }
   }
 
+  zeroHangarLights() {
+    for (let i = 0; i < this.capitalShips.length; i++) {
+      this.capitalShips[i].zeroHangarLight();
+    }
+  }
+
   updateEnvironment(altitude: number, dt: number, shipSpeed?: number, climbRate?: number) {
     this.resolveWorldSkyAndHemi();
 
@@ -4977,6 +4990,9 @@ export class SpaceSector {
     if (this.inSpace) this.visitedSpace = true;
 
     this.group.visible = altitude > 220;
+    if (!this.group.visible) {
+      this.zeroHangarLights();
+    }
 
     if (this.spaceFactor < 0.55) {
       this.bgColor.copy(COL_SKY_LOW).lerp(COL_SKY_MID, this.spaceFactor / 0.55);
@@ -5008,12 +5024,10 @@ export class SpaceSector {
     this.atmosphereDome.visible = domeOpacity > 0.004;
     this.atmosphereDomeMat.opacity = domeOpacity;
 
-    const fog = this.game.scene.fog;
-    if (fog instanceof THREE.Fog) {
-      fog.color.copy(COL_FOG_LOW).lerp(COL_SKY_SPACE, sf);
-      fog.near = lerp(400, 3800, sf);
-      fog.far = lerp(3200, 15000, sf);
-    }
+    _c1.copy(COL_FOG_LOW).lerp(COL_SKY_SPACE, sf);
+    const fogFar = lerp(3200, 15000, sf);
+    const fogDens = lerp(2.4 / Math.max(120, fogFar), 0.000005, smoothstep(0.65, 1.0, sf));
+    this.game.setSceneFog(_c1, fogDens);
 
     if (this.cachedHemi) {
       this.cachedHemi.intensity = lerp(2.0, 0.85, sf);

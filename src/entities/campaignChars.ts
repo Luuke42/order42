@@ -1129,8 +1129,18 @@ export class DroidEnemySkin {
     this.bodyPivot.add(this.fallback);
 
     if (slumped) {
-      this.bodyPivot.rotation.set(-0.92, 0.35, 0.28);
-      this.bodyPivot.position.set(0, 0.38, 0);
+      if (kind === 'b1') {
+        // Keep B1 upright at dais level so the 53-bone B1DroidRigController seats it naturally on the stone
+        this.bodyPivot.rotation.set(0, 0.28, 0);
+        this.bodyPivot.position.set(0, 0, 0);
+        body.position.set(0, 0.62, 0.04);
+        body.rotation.x = 0.45;
+        legs.position.set(0, 0.22, 0.34);
+        legs.rotation.x = Math.PI * 0.42;
+      } else {
+        this.bodyPivot.rotation.set(-0.92, 0.35, 0.28);
+        this.bodyPivot.position.set(0, 0.38, 0);
+      }
     }
 
     this.ready = loadRcDroidSource(kind, isMobile).then((src) => {

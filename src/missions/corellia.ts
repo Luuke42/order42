@@ -578,26 +578,23 @@ export class CorelliaMission {
     if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x524658);
     else scene.background.setHex(0x524658);
     const fogFar = this.game.isQualityGraphics ? 3600 : 2800;
-    if (!(scene.fog instanceof THREE.Fog)) scene.fog = new THREE.Fog(0x7c5850, 340, fogFar);
-    else {
-      scene.fog.color.setHex(0x7c5850);
-      scene.fog.near = 340;
-      scene.fog.far = fogFar;
-    }
+    this.game.setSceneFog(0x7c5850, 2.4 / Math.max(120, fogFar));
     if (world?.sun) {
       world.sun.color.setHex(0xffb878);
       world.sun.intensity = this.game.isQualityGraphics ? 3.25 : 2.55;
       if (this.game.isQualityGraphics && cam) {
         const sc = world.sun.shadow.camera;
-        sc.left = -340;
-        sc.right = 340;
-        sc.top = 340;
-        sc.bottom = -340;
-        sc.near = 18;
-        sc.far = 1650;
+        if (sc.left !== -340 || sc.right !== 340 || sc.top !== 340 || sc.bottom !== -340 || sc.near !== 18 || sc.far !== 1650) {
+          sc.left = -340;
+          sc.right = 340;
+          sc.top = 340;
+          sc.bottom = -340;
+          sc.near = 18;
+          sc.far = 1650;
+          sc.updateProjectionMatrix();
+        }
         world.sun.shadow.bias = -0.00024;
         world.sun.shadow.normalBias = 0.11;
-        sc.updateProjectionMatrix();
         const tx = Math.round(cam.position.x / 2) * 2;
         const ty = Math.round(cam.position.y / 2) * 2;
         const tz = Math.round(cam.position.z / 2) * 2;

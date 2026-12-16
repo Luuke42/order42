@@ -1,5 +1,5 @@
 /**
- * Research instrumentation hooks — DISABLED.
+ * Research instrumentation hooks -- DISABLED.
  *
  * The game calls `research.log(type, payload)` at meaningful moments (mode switches, zone entries,
  * laps, tricks, fights...). In this prototype NOTHING is recorded, stored or transmitted:
