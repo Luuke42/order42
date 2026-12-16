@@ -622,6 +622,10 @@ export class SullustMission {
     p.pos.copy(ship.pos);
 
     this.game.input.rumble(220, 0.35, 0.55);
+    const curVoice = this.game.audio.getActiveVoiceKey();
+    if (!this.game.audio.isVoiceSpeaking() || curVoice === 'hangar_pa_welcome') {
+      this.game.audio.playVoice('hangar_pa_launch');
+    }
   }
 
   private getShipForVariant(variant: ShipVariant): Ship {
@@ -803,6 +807,9 @@ export class SullustMission {
     this.applyAtmosphere();
 
     this.onHangarStateChange?.(true);
+    if (!this.game.audio.isVoiceSpeaking()) {
+      this.game.audio.playVoice('hangar_pa_welcome');
+    }
   }
 
   private beginCombatOnSullust(variant: ShipVariant, playHyperspace: boolean): void {

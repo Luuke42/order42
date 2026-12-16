@@ -3952,7 +3952,7 @@ const runAction = (act: string) => {
   }
   if (act === 'music') {
     audio.setMusicMuted(!audio.musicMuted);
-    game?.hud.toast(audio.musicMuted ? 'Music off' : 'Music on (Gustav Holst - The Planets)', '#88dcff');
+    game?.hud.toast(audio.musicMuted ? 'Music off' : 'Music on (Classical Dark Soundtrack)', '#88dcff');
     syncMenuLabels();
     return;
   }

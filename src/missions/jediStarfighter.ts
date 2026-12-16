@@ -564,6 +564,10 @@ export class JediStarfighterMission {
     p.pos.copy(ship.pos);
 
     this.game.input.rumble(220, 0.35, 0.55);
+    const curVoice = this.game.audio.getActiveVoiceKey();
+    if (!this.game.audio.isVoiceSpeaking() || curVoice === 'hangar_pa_welcome') {
+      this.game.audio.playVoice('hangar_pa_launch');
+    }
   }
 
   private getShipForVariant(variant: ShipVariant): Ship {
@@ -735,6 +739,9 @@ export class JediStarfighterMission {
     this.applyAtmosphere();
 
     this.onHangarStateChange?.(true);
+    if (!this.game.audio.isVoiceSpeaking()) {
+      this.game.audio.playVoice('hangar_pa_welcome');
+    }
   }
 
   private beginCombatOnGeonosis(variant: ShipVariant, playHyperspace: boolean): void {
@@ -794,6 +801,7 @@ export class JediStarfighterMission {
     this.awaitingShipSelect = false;
     this.respawnTimer = 0;
     this.onHangarStateChange?.(false);
+    this.game.audio.stopVoice();
     this.group.visible = false;
     this.clearBolts();
     this.clearLightningArcs();

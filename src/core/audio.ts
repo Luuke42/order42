@@ -41,6 +41,11 @@ export type MusicTrack =
   | 'hangar'
   | 'victory'
   | 'open_world'
+  | 'open_world_foot_combat'
+  | 'whills_temple'
+  | 'sith_encounter'
+  | 'rebel_base'
+  | 'space_battle'
   | 'assault'
   | 'assault_gcw'
   | 'assault_cw'
@@ -53,7 +58,14 @@ export type MusicTrack =
   | 'speeder_chase'
   | 'coruscant_roam'
   | 'order66'
+  | 'campaign_intro'
+  | 'star_destroyer'
+  | 'dark_scene'
+  | 'star_cluster'
+  | 'darth_jar_jar'
   | 'none';
+
+export type MusicCue = 'hyperspace_exit_cue';
 
 type ClassicalFileId =
   | 'mars'
@@ -65,7 +77,12 @@ type ClassicalFileId =
   | 'dvorak_scherzo'
   | 'bald_mountain'
   | 'scheherazade_festival'
-  | 'mountain_king';
+  | 'mountain_king'
+  | 'bach_adagio'
+  | 'bach_toccata_fugue'
+  | 'beethoven_7_allegretto'
+  | 'vivaldi_summer_storm'
+  | 'rachmaninoff_paganini';
 
 const CLASSICAL_LIBRARY: Record<ClassicalFileId, { file: string; vol: number }> = {
   mars: { file: 'mars.mp3', vol: 0.42 },                                   // Gustav Holst - Mars, the Bringer of War (PD)
@@ -78,33 +95,164 @@ const CLASSICAL_LIBRARY: Record<ClassicalFileId, { file: string; vol: number }> 
   bald_mountain: { file: 'bald_mountain.mp3', vol: 0.41 },                 // Modest Mussorgsky - Night on Bald Mountain (PD/CC0)
   scheherazade_festival: { file: 'scheherazade_festival.mp3', vol: 0.40 }, // Nikolai Rimsky-Korsakov - Scheherazade IV (CC0)
   mountain_king: { file: 'mountain_king.mp3', vol: 0.40 },                 // Edvard Grieg - In the Hall of the Mountain King (PD/CC0)
+  bach_adagio: { file: 'bach_adagio.mp3', vol: 0.39 },                     // Bach/Marcello - Adagio BWV 974 (Constantin Stephan, 2019)
+  bach_toccata_fugue: { file: 'bach_toccata_fugue.mp3', vol: 0.41 },       // J.S. Bach - Toccata & Fugue in D minor BWV 565 (PD)
+  beethoven_7_allegretto: { file: 'beethoven_7_allegretto.mp3', vol: 0.40 }, // Ludwig van Beethoven - Symphony No. 7 II. Allegretto (PD)
+  vivaldi_summer_storm: { file: 'vivaldi_summer_storm.mp3', vol: 0.42 },   // Antonio Vivaldi - Summer RV 315 III. Presto (Modena Chamber Orchestra, PDM)
+  rachmaninoff_paganini: { file: 'rachmaninoff_paganini.mp3', vol: 0.41 }, // Sergei Rachmaninoff - Rhapsody on a Theme of Paganini Op. 43 (PD)
 };
 
 const MUSIC_PLAYLISTS: Record<Exclude<MusicTrack, 'none'>, readonly ClassicalFileId[]> = {
-  menu: ['mars', 'jupiter'],
-  hangar: ['jupiter', 'mercury'],
+  menu: ['mars', 'beethoven_7_allegretto', 'jupiter'],
+  hangar: ['jupiter', 'mercury', 'bach_adagio'],
   victory: ['jupiter', 'dvorak_newworld4'],
   open_world: ['mercury', 'jupiter', 'neptune'],
-  assault: ['dvorak_newworld4', 'mars', 'bald_mountain'],
-  assault_gcw: ['dvorak_newworld4', 'mars', 'bald_mountain'],
-  assault_cw: ['dvorak_scherzo', 'dvorak_newworld4', 'mars'],
-  assault_atmo: ['dvorak_newworld4', 'bald_mountain', 'jupiter'],
-  assault_storm: ['bald_mountain', 'dvorak_scherzo', 'neptune'],
-  assault_bespin: ['jupiter', 'dvorak_newworld4', 'mercury'],
-  squadron_nonnah: ['dvorak_scherzo', 'dvorak_newworld4', 'mars'],
-  squadron_geonosis: ['dvorak_newworld4', 'bald_mountain', 'mars'],
+  open_world_foot_combat: ['mars', 'bald_mountain', 'vivaldi_summer_storm'],
+  whills_temple: ['bach_adagio', 'neptune', 'saturn'],
+  sith_encounter: ['bach_toccata_fugue', 'bald_mountain', 'mars'],
+  rebel_base: ['jupiter', 'mercury', 'bach_adagio'],
+  space_battle: ['rachmaninoff_paganini', 'mars', 'dvorak_newworld4', 'bach_toccata_fugue'],
+  assault: ['rachmaninoff_paganini', 'mars', 'dvorak_newworld4', 'bach_toccata_fugue'],
+  assault_gcw: ['rachmaninoff_paganini', 'mars', 'bach_toccata_fugue', 'dvorak_newworld4'],
+  assault_cw: ['rachmaninoff_paganini', 'dvorak_newworld4', 'mars', 'dvorak_scherzo'],
+  assault_atmo: ['dvorak_newworld4', 'rachmaninoff_paganini', 'bald_mountain', 'mars'],
+  assault_storm: ['vivaldi_summer_storm', 'rachmaninoff_paganini', 'bald_mountain'],
+  assault_bespin: ['rachmaninoff_paganini', 'jupiter', 'dvorak_newworld4', 'mercury'],
+  squadron_nonnah: ['beethoven_7_allegretto', 'saturn', 'dvorak_scherzo', 'mars'],
+  squadron_geonosis: ['rachmaninoff_paganini', 'dvorak_newworld4', 'mars', 'bald_mountain'],
   podrace: ['scheherazade_festival', 'mountain_king', 'mercury'],
   speeder_chase: ['mountain_king', 'scheherazade_festival', 'dvorak_scherzo'],
-  coruscant_roam: ['neptune', 'mercury', 'saturn'],
-  order66: ['saturn', 'bald_mountain', 'neptune'],
+  coruscant_roam: ['neptune', 'bach_adagio', 'saturn'],
+  order66: ['beethoven_7_allegretto', 'saturn', 'bald_mountain', 'bach_toccata_fugue'],
+  campaign_intro: ['bach_adagio', 'beethoven_7_allegretto'],
+  star_destroyer: ['bach_toccata_fugue', 'mars', 'rachmaninoff_paganini'],
+  dark_scene: ['beethoven_7_allegretto', 'saturn', 'bach_adagio'],
+  star_cluster: ['neptune', 'bach_adagio'],
+  darth_jar_jar: [],
 };
 
-export type AckbarVoiceKey =
+export type VoiceClipKey =
   | 'ackbar_sullust_brief'
   | 'ackbar_sullust_intro'
   | 'ackbar_sullust_shield_down'
   | 'ackbar_sullust_outro'
-  | 'ackbar_nonnah_brief';
+  | 'ackbar_nonnah_brief'
+  | 'mon_mothma_brief'
+  | 'hangar_pa_welcome'
+  | 'hangar_pa_launch';
+
+export type AckbarVoiceKey = VoiceClipKey;
+
+interface VoiceClipMeta {
+  channel: 'radio' | 'pa';
+  gender: 'male' | 'female';
+  pitch: number;
+  rate: number;
+  transcript: string;
+}
+
+const VOICE_CLIP_META: Record<VoiceClipKey, VoiceClipMeta> = {
+  ackbar_sullust_brief: {
+    channel: 'radio',
+    gender: 'male',
+    pitch: 0.74,
+    rate: 0.95,
+    transcript:
+      "Rogue Squadron, this is Admiral Ackbar. Moff Seerdon has fortified an Imperial geothermal facility inside Sullust's volcanic caldera. Knock out the four radar outposts, destroy all six shield transmitters, eliminate the magma capacitors, and intercept escaping shuttles. May the Force be with you.",
+  },
+  ackbar_sullust_intro: {
+    channel: 'radio',
+    gender: 'male',
+    pitch: 0.76,
+    rate: 0.98,
+    transcript:
+      'All wings report in! Fly low through the lava canyon, clear the radar stations, and destroy the six shield transmitters to drop that magma laser shield!',
+  },
+  ackbar_sullust_shield_down: {
+    channel: 'radio',
+    gender: 'male',
+    pitch: 0.78,
+    rate: 1.02,
+    transcript:
+      'The magma shield is down! All wings, attack the four geothermal capacitors now!',
+  },
+  ackbar_sullust_outro: {
+    channel: 'radio',
+    gender: 'male',
+    pitch: 0.76,
+    rate: 0.96,
+    transcript:
+      'Magnificent flying, Rogue Squadron! The Sullust magma complex is destroyed and the Imperial shield grid has collapsed. Form up and jump back to the Rebel flagship!',
+  },
+  ackbar_nonnah_brief: {
+    channel: 'radio',
+    gender: 'male',
+    pitch: 0.74,
+    rate: 0.95,
+    transcript:
+      'Rogue Squadron, Admiral Ackbar speaking. Our supply shuttle Nonnah has crashed in the fog-shrouded lagoons of Chorax. Locate the downed shuttle and protect its crew from Imperial walkers and TIE Bombers until they lift off into hyperspace.',
+  },
+  mon_mothma_brief: {
+    channel: 'radio',
+    gender: 'female',
+    pitch: 1.06,
+    rate: 0.94,
+    transcript:
+      'Attention Alliance command. Imperial capital forces are mobilizing across the sector. Prepare your squadron for immediate hyperspace deployment. May the Force be with us.',
+  },
+  hangar_pa_welcome: {
+    channel: 'pa',
+    gender: 'female',
+    pitch: 0.96,
+    rate: 0.96,
+    transcript:
+      'Attention all flight crews. Main hangar bay launch pads are active. Pilots report to your assigned starfighters for pre-flight systems check.',
+  },
+  hangar_pa_launch: {
+    channel: 'pa',
+    gender: 'female',
+    pitch: 0.98,
+    rate: 1.02,
+    transcript:
+      'Clear the magnetic containment field. Squadron launch sequence initiated. All wings cleared for orbital departure.',
+  },
+};
+
+interface OrganBeatStep {
+  pedalHz: number;
+  chordHz: readonly number[];
+  melodyHz: number | null;
+  brassHit: boolean;
+}
+
+// 16-beat dark gothic Cathedral Pipe-Organ + Imperial brass boss leitmotif (D minor / Phrygian gravity)
+const DARTH_JAR_JAR_SCORE: readonly OrganBeatStep[] = [
+  { pedalHz: 36.71, chordHz: [146.83, 174.61, 220.00], melodyHz: 293.66, brassHit: true },  // D1 | Dm | D4
+  { pedalHz: 36.71, chordHz: [146.83, 174.61, 220.00], melodyHz: 293.66, brassHit: false }, // D1 | Dm | D4
+  { pedalHz: 36.71, chordHz: [146.83, 174.61, 220.00], melodyHz: 293.66, brassHit: true },  // D1 | Dm | D4
+  { pedalHz: 58.27, chordHz: [116.54, 174.61, 233.08], melodyHz: 233.08, brassHit: false }, // Bb1 | Bb | Bb3
+  { pedalHz: 55.00, chordHz: [138.59, 174.61, 233.08], melodyHz: 349.23, brassHit: true },  // A1 | Bbm/A | F4
+  { pedalHz: 36.71, chordHz: [146.83, 174.61, 220.00], melodyHz: 293.66, brassHit: false }, // D1 | Dm | D4
+  { pedalHz: 38.89, chordHz: [155.56, 185.00, 233.08], melodyHz: 233.08, brassHit: true },  // Eb1 | Ebm | Bb3
+  { pedalHz: 55.00, chordHz: [138.59, 174.61, 220.00], melodyHz: 349.23, brassHit: false }, // A1 | A7(b9) | F4
+  { pedalHz: 49.00, chordHz: [196.00, 233.08, 293.66], melodyHz: 440.00, brassHit: true },  // G1 | Gm | A4
+  { pedalHz: 49.00, chordHz: [196.00, 233.08, 293.66], melodyHz: 440.00, brassHit: false }, // G1 | Gm | A4
+  { pedalHz: 51.91, chordHz: [196.00, 233.08, 277.18], melodyHz: 440.00, brassHit: true },  // Ab1 | Gdim7 | A4
+  { pedalHz: 58.27, chordHz: [174.61, 233.08, 293.66], melodyHz: 466.16, brassHit: false }, // Bb1 | Bb | Bb4
+  { pedalHz: 55.00, chordHz: [164.81, 220.00, 277.18], melodyHz: 349.23, brassHit: true },  // A1 | A7 | F4
+  { pedalHz: 55.00, chordHz: [138.59, 220.00, 277.18], melodyHz: 277.18, brassHit: false }, // A1 | C#dim/A | C#4
+  { pedalHz: 46.25, chordHz: [138.59, 174.61, 233.08], melodyHz: 233.08, brassHit: true },  // F#1/Gb1 | dark tension | Bb3
+  { pedalHz: 55.00, chordHz: [110.00, 164.81, 220.00, 277.18], melodyHz: 220.00, brassHit: false }, // A1 | A7 resolve -> Dm
+];
+
+// Suspended celestial chords for ethereal Star Cluster synth bed (Kevin Kiner inspired)
+const STAR_CLUSTER_CHORDS: readonly (readonly number[])[] = [
+  [146.83, 220.00, 329.63, 369.99], // Dmaj9
+  [123.47, 185.00, 293.66, 440.00], // Bm11
+  [98.00, 146.83, 220.00, 246.94],  // Gmaj9
+  [110.00, 164.81, 246.94, 277.18], // Aadd9
+];
+const STAR_CLUSTER_CHIMES: readonly number[] = [587.33, 659.25, 739.99, 880.00, 987.77, 1174.66];
 
 /**
  * Gritty, cinematic WebAudio synthesis + Fate of the Galaxy Star Wars SFX engine.
@@ -220,7 +368,29 @@ export class Audio {
   private activeClassicalId: ClassicalFileId | null = null;
   private musicNeedsUnlock = false;
   private activeVoiceEl: HTMLAudioElement | null = null;
+  private activeVoiceSrc: AudioBufferSourceNode | null = null;
+  private activeVoiceKey: VoiceClipKey | null = null;
   private voicePlaying = false;
+  private voicePlaybackToken = 0;
+  private voiceFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+  private voiceBufs = new Map<VoiceClipKey, AudioBuffer>();
+  private missingVoiceClips = new Set<VoiceClipKey>();
+
+  // Procedural WebAudio orchestral music & voice buses (Cathedral Pipe-Organ, Star Cluster synth, Voice FX)
+  private musicSynthMaster: GainNode | null = null;
+  private cathedralReverb: ConvolverNode | null = null;
+  private voiceReverb: ConvolverNode | null = null;
+  private organBus: GainNode | null = null;
+  private starClusterBus: GainNode | null = null;
+  private voiceBus: GainNode | null = null;
+  private organMix = 0;
+  private organBeatAcc = 0;
+  private organStepIdx = 0;
+  private starClusterMix = 0;
+  private starClusterPadAcc = 0;
+  private starClusterChordIdx = 0;
+  private starClusterChimeAcc = 0;
+  private starClusterChimeIdx = 0;
 
   private makeCurve(drive: number, asym = 0): Float32Array<ArrayBuffer> {
     const n = 2048;
@@ -279,6 +449,51 @@ export class Audio {
     dcBlock.connect(comp);
     comp.connect(this.master);
     this.master.connect(c.destination);
+
+    // ---- Clean Orchestral Synth & Voice Channel Buses (bypass gritty SFX waveshaper) ----
+    this.musicSynthMaster = c.createGain();
+    this.musicSynthMaster.gain.value = this.musicMuted ? 0 : 1.0;
+    this.musicSynthMaster.connect(this.master);
+
+    this.cathedralReverb = c.createConvolver();
+    this.cathedralReverb.buffer = this.buildCathedralImpulse(c, 2.8);
+
+    this.organBus = c.createGain();
+    this.organBus.gain.value = 0;
+    const organDry = c.createGain();
+    organDry.gain.value = 0.56;
+    const organWet = c.createGain();
+    organWet.gain.value = 0.54;
+    this.organBus.connect(organDry);
+    organDry.connect(this.musicSynthMaster);
+    this.organBus.connect(this.cathedralReverb);
+    this.cathedralReverb.connect(organWet);
+    organWet.connect(this.musicSynthMaster);
+
+    this.starClusterBus = c.createGain();
+    this.starClusterBus.gain.value = 0;
+    const clusterDry = c.createGain();
+    clusterDry.gain.value = 0.42;
+    const clusterWet = c.createGain();
+    clusterWet.gain.value = 0.68;
+    const clusterReverb = c.createConvolver();
+    clusterReverb.buffer = this.cathedralReverb.buffer;
+    this.starClusterBus.connect(clusterDry);
+    clusterDry.connect(this.musicSynthMaster);
+    this.starClusterBus.connect(clusterReverb);
+    clusterReverb.connect(clusterWet);
+    clusterWet.connect(this.musicSynthMaster);
+
+    this.voiceBus = c.createGain();
+    this.voiceBus.gain.value = 1.0;
+    this.voiceBus.connect(this.master);
+
+    this.voiceReverb = c.createConvolver();
+    this.voiceReverb.buffer = this.cathedralReverb.buffer;
+    const voiceRevWet = c.createGain();
+    voiceRevWet.gain.value = 0.34;
+    this.voiceReverb.connect(voiceRevWet);
+    voiceRevWet.connect(this.voiceBus);
 
     // ---- Pre-bake 2.5s seamless white, pink, brown, and plasma-crackle buffers ----
     const sr = c.sampleRate;
@@ -604,6 +819,13 @@ export class Audio {
     this.muted = m;
     if (this.master && this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.48, this.ctx.currentTime, 0.035);
     if (this.activeVoiceEl) this.activeVoiceEl.muted = m;
+    if (m && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
     this.syncMusicMute();
   }
 
@@ -643,8 +865,37 @@ export class Audio {
     return el;
   }
 
+  private buildCathedralImpulse(c: AudioContext, durSec: number): AudioBuffer {
+    const sr = c.sampleRate;
+    const len = Math.floor(sr * durSec);
+    const buf = c.createBuffer(2, len, sr);
+    const earlyTaps = [0.022, 0.047, 0.083, 0.131, 0.194];
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      let lp = 0;
+      for (let i = 0; i < len; i++) {
+        const u = i / len;
+        const env = Math.pow(1 - u, 2.35);
+        const w = Math.random() * 2 - 1;
+        // Warm stone-hall high-frequency damping as tail decays
+        const alpha = 0.24 - u * 0.16;
+        lp += (w - lp) * Math.max(0.04, alpha);
+        data[i] = lp * env * 0.72;
+      }
+      for (let k = 0; k < earlyTaps.length; k++) {
+        const idx = Math.min(len - 1, Math.floor((earlyTaps[k] + ch * 0.006) * sr));
+        data[idx] += (0.28 / (k + 1)) * (k % 2 === 0 ? 1 : -1);
+      }
+    }
+    return buf;
+  }
+
   private advancePlaylistTrack(mood: Exclude<MusicTrack, 'none'>) {
     const list = MUSIC_PLAYLISTS[mood];
+    if (list.length === 0) {
+      this.activeClassicalId = null;
+      return;
+    }
     const nextIdx = ((this.playlistCursor.get(mood) ?? 0) + 1) % list.length;
     this.playlistCursor.set(mood, nextIdx);
     const nextId = list[nextIdx];
@@ -681,10 +932,17 @@ export class Audio {
         this.tryPlayMusic(el);
       }
     }
+    if (this.musicSynthMaster && this.ctx) {
+      const duck = this.voicePlaying && !this.muted ? 0.35 : 1.0;
+      this.musicSynthMaster.gain.setTargetAtTime(silent ? 0 : duck, this.ctx.currentTime, 0.06);
+    }
   }
 
   /** Called on user gesture (click / key / touch / gamepad) to start music if autoplay was blocked. */
   unlockMusic() {
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
     if (!this.activeClassicalId || this.desiredMusic === 'none' || this.muted || this.musicMuted) return;
     const el = this.getMusicEl(this.activeClassicalId);
     if (this.musicNeedsUnlock || el.paused) {
@@ -709,7 +967,18 @@ export class Audio {
       this.activeClassicalId = null;
       return;
     }
+    if (effTrack === 'darth_jar_jar') {
+      this.organBeatAcc = 0.72;
+      this.organStepIdx = 0;
+    } else if (effTrack === 'star_cluster') {
+      this.starClusterPadAcc = 2.9;
+      this.starClusterChimeAcc = 1.6;
+    }
     const list = MUSIC_PLAYLISTS[effTrack];
+    if (list.length === 0) {
+      this.activeClassicalId = null;
+      return;
+    }
     const idx = (this.playlistCursor.get(effTrack) ?? 0) % list.length;
     const nextId = list[idx];
     this.activeClassicalId = nextId;
@@ -724,36 +993,411 @@ export class Audio {
     return this.activeMusicTrack;
   }
 
-  /** Play gravelly Mon Calamari Admiral Ackbar Rebel Command voice-over with holocomm chime and automatic music ducking. */
-  playAckbarVoice(clip: AckbarVoiceKey, onEnded?: () => void) {
-    this.stopAckbarVoice();
-    this.playHolocommChime();
-    const el = new window.Audio(`${this.voiceBaseUrl}${clip}.mp3`);
+  /** Trigger a one-shot orchestral musical cue (e.g. 'hyperspace_exit_cue'). */
+  playMusicCue(cue: MusicCue) {
+    if (cue === 'hyperspace_exit_cue') {
+      this.playHyperspaceExitSting();
+    }
+  }
+
+  /** Crisp dramatic brass & strings musical sting played alongside hyperspace exit reversion SFX. */
+  playHyperspaceExitSting() {
+    if (this.muted || this.musicMuted || !this.ctx || !this.musicSynthMaster) return;
+    if (!this.gate('hyperspace_exit_sting', 0.85)) return;
+    const c = this.ctx;
+    const t = c.currentTime;
+    const dest = this.musicSynthMaster;
+
+    // 1) Deep orchestral timpani & contrabass impact
+    const timpOsc = c.createOscillator();
+    const timpG = c.createGain();
+    timpOsc.type = 'sine';
+    timpOsc.frequency.setValueAtTime(112, t);
+    timpOsc.frequency.exponentialRampToValueAtTime(48, t + 0.42);
+    timpG.gain.setValueAtTime(0.0005, t);
+    timpG.gain.linearRampToValueAtTime(0.28, t + 0.012);
+    timpG.gain.exponentialRampToValueAtTime(0.0005, t + 0.65);
+    timpOsc.connect(timpG);
+    timpG.connect(dest);
+    timpOsc.onended = () => {
+      try {
+        timpOsc.disconnect();
+        timpG.disconnect();
+      } catch {}
+    };
+    timpOsc.start(t);
+    timpOsc.stop(t + 0.68);
+
+    // 2) Dramatic Star Wars low brass unison-to-fifth punch (D2, D3, A3, D4)
+    const brassFilter = c.createBiquadFilter();
+    brassFilter.type = 'lowpass';
+    brassFilter.Q.value = 1.6;
+    brassFilter.frequency.setValueAtTime(340, t);
+    brassFilter.frequency.exponentialRampToValueAtTime(2150, t + 0.14);
+    brassFilter.frequency.exponentialRampToValueAtTime(760, t + 1.35);
+
+    const brassGain = c.createGain();
+    brassGain.gain.setValueAtTime(0.0005, t);
+    brassGain.gain.linearRampToValueAtTime(0.16, t + 0.045);
+    brassGain.gain.setValueAtTime(0.13, t + 0.42);
+    brassGain.gain.exponentialRampToValueAtTime(0.0005, t + 1.48);
+    brassFilter.connect(brassGain);
+    brassGain.connect(dest);
+    if (this.cathedralReverb) brassGain.connect(this.cathedralReverb);
+
+    const brassFreqs = [73.42, 146.83, 220.0, 293.66];
+    for (let i = 0; i < brassFreqs.length; i++) {
+      const f = brassFreqs[i];
+      const o = c.createOscillator();
+      o.type = i === 0 ? 'triangle' : 'sawtooth';
+      o.frequency.setValueAtTime(f * (i % 2 === 0 ? 0.998 : 1.002), t);
+      o.connect(brassFilter);
+      if (i === 0) {
+        o.onended = () => {
+          try {
+            brassFilter.disconnect();
+            brassGain.disconnect();
+          } catch {}
+        };
+      }
+      o.start(t);
+      o.stop(t + 1.52);
+    }
+
+    // 3) Soaring high octave strings shimmer swell (D5, A5, D6)
+    const strFilter = c.createBiquadFilter();
+    strFilter.type = 'bandpass';
+    strFilter.frequency.setValueAtTime(1450, t + 0.05);
+    strFilter.Q.value = 0.8;
+
+    const strGain = c.createGain();
+    strGain.gain.setValueAtTime(0.0005, t + 0.04);
+    strGain.gain.linearRampToValueAtTime(0.085, t + 0.34);
+    strGain.gain.exponentialRampToValueAtTime(0.0005, t + 1.65);
+    strFilter.connect(strGain);
+    strGain.connect(dest);
+    if (this.cathedralReverb) strGain.connect(this.cathedralReverb);
+
+    for (const [idx, f] of ([587.33, 880.0, 1174.66] as const).entries()) {
+      const o = c.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(f, t + 0.04);
+      o.detune.setValueAtTime(idx === 1 ? 6 : -5, t + 0.04);
+      o.connect(strFilter);
+      if (idx === 0) {
+        o.onended = () => {
+          try {
+            strFilter.disconnect();
+            strGain.disconnect();
+          } catch {}
+        };
+      }
+      o.start(t + 0.04);
+      o.stop(t + 1.68);
+    }
+  }
+
+  /** Play voice-over clip (Google AI Studio MP3 via radio/PA WebAudio routing, or clean speech fallback) with music ducking. */
+  playVoice(clip: VoiceClipKey, onEnded?: () => void) {
+    this.stopVoice();
+    const meta = VOICE_CLIP_META[clip];
+    if (!meta) {
+      onEnded?.();
+      return;
+    }
+    this.init();
+    const token = ++this.voicePlaybackToken;
+    this.activeVoiceKey = clip;
+    this.voicePlaying = true;
+
+    if (meta.channel === 'pa') {
+      this.playHangarPaChime();
+    } else {
+      this.playHolocommChime();
+    }
+
+    const finish = () => {
+      if (this.voicePlaybackToken !== token) return;
+      this.activeVoiceEl = null;
+      this.activeVoiceSrc = null;
+      this.activeVoiceKey = null;
+      this.voicePlaying = false;
+      if (this.voiceFallbackTimer !== null) {
+        clearTimeout(this.voiceFallbackTimer);
+        this.voiceFallbackTimer = null;
+      }
+      onEnded?.();
+    };
+
+    if (this.muted) {
+      finish();
+      return;
+    }
+
+    const cached = this.voiceBufs.get(clip);
+    if (cached && this.ctx && this.voiceBus) {
+      this.playDecodedVoiceBuffer(cached, meta.channel, token, finish);
+      return;
+    }
+
+    if (this.missingVoiceClips.has(clip)) {
+      this.playSpeechFallback(meta, token, finish);
+      return;
+    }
+
+    const url = `${this.voiceBaseUrl}${clip}.mp3`;
+    if (this.ctx && this.voiceBus) {
+      const ctxRef = this.ctx;
+      void fetch(url)
+        .then((res) => {
+          if (!res.ok) throw new Error('missing_voice');
+          return res.arrayBuffer();
+        })
+        .then((ab) => {
+          if (!ab || ab.byteLength === 0) throw new Error('empty_voice');
+          return ctxRef.decodeAudioData(ab.slice(0));
+        })
+        .then((buf) => {
+          this.voiceBufs.set(clip, buf);
+          if (this.voicePlaybackToken !== token || this.muted) return;
+          this.playDecodedVoiceBuffer(buf, meta.channel, token, finish);
+        })
+        .catch(() => {
+          this.missingVoiceClips.add(clip);
+          if (this.voicePlaybackToken !== token || this.muted) return;
+          this.playSpeechFallback(meta, token, finish);
+        });
+      return;
+    }
+
+    // Fallback when WebAudio context is unavailable prior to first gesture
+    const el = new window.Audio(url);
     el.preload = 'auto';
     el.volume = 0.94;
     el.muted = this.muted;
     this.activeVoiceEl = el;
-    this.voicePlaying = true;
-    const finish = () => {
-      if (this.activeVoiceEl === el) {
-        this.activeVoiceEl = null;
-        this.voicePlaying = false;
-      }
-      onEnded?.();
-    };
     el.addEventListener('ended', finish, { once: true });
-    el.addEventListener('error', finish, { once: true });
-    if (!this.muted) {
-      const p = el.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch(() => {
-          // Autoplay blocked before first gesture: retry automatically on next unlock
-        });
-      }
+    el.addEventListener(
+      'error',
+      () => {
+        this.missingVoiceClips.add(clip);
+        if (this.voicePlaybackToken !== token) return;
+        this.activeVoiceEl = null;
+        this.playSpeechFallback(meta, token, finish);
+      },
+      { once: true },
+    );
+    const p = el.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => {
+        // Autoplay blocked before first gesture: retry automatically on next unlock
+      });
     }
   }
 
-  stopAckbarVoice() {
+  /** Backward-compatible alias for `playVoice()`. */
+  playAckbarVoice(clip: AckbarVoiceKey, onEnded?: () => void) {
+    this.playVoice(clip, onEnded);
+  }
+
+  private playDecodedVoiceBuffer(
+    buf: AudioBuffer,
+    channel: 'radio' | 'pa',
+    token: number,
+    onDone: () => void,
+  ) {
+    if (!this.ctx || !this.voiceBus || this.voicePlaybackToken !== token) return;
+    const c = this.ctx;
+    const src = c.createBufferSource();
+    src.buffer = buf;
+
+    const cleanupNodes: AudioNode[] = [src];
+    if (channel === 'radio') {
+      // Pilot / holocomm radio bandpass (320-3400 Hz) + intelligible vocal presence
+      const hp = c.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 320;
+      hp.Q.value = 0.85;
+
+      const lp = c.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 3400;
+      lp.Q.value = 0.85;
+
+      const mid = c.createBiquadFilter();
+      mid.type = 'peaking';
+      mid.frequency.value = 1450;
+      mid.Q.value = 1.2;
+      mid.gain.value = 3.2;
+
+      const outGain = c.createGain();
+      outGain.gain.value = 0.98;
+
+      src.connect(hp);
+      hp.connect(lp);
+      lp.connect(mid);
+      mid.connect(outGain);
+      outGain.connect(this.voiceBus);
+      cleanupNodes.push(hp, lp, mid, outGain);
+    } else {
+      // Wide hangar bay PA system with clean hall slapback delay + stone/steel reverb send
+      const hp = c.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 240;
+      hp.Q.value = 0.7;
+
+      const lp = c.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 4400;
+      lp.Q.value = 0.8;
+
+      const horn = c.createBiquadFilter();
+      horn.type = 'peaking';
+      horn.frequency.value = 1650;
+      horn.Q.value = 1.1;
+      horn.gain.value = 2.6;
+
+      const dryG = c.createGain();
+      dryG.gain.value = 0.68;
+
+      const slapDelay = c.createDelay(0.4);
+      slapDelay.delayTime.value = 0.118;
+      const slapLp = c.createBiquadFilter();
+      slapLp.type = 'lowpass';
+      slapLp.frequency.value = 2200;
+      const slapFb = c.createGain();
+      slapFb.gain.value = 0.24;
+      const slapWet = c.createGain();
+      slapWet.gain.value = 0.34;
+
+      src.connect(hp);
+      hp.connect(lp);
+      lp.connect(horn);
+      horn.connect(dryG);
+      dryG.connect(this.voiceBus);
+
+      horn.connect(slapDelay);
+      slapDelay.connect(slapLp);
+      slapLp.connect(slapFb);
+      slapFb.connect(slapDelay);
+      slapLp.connect(slapWet);
+      slapWet.connect(this.voiceBus);
+      cleanupNodes.push(hp, lp, horn, dryG, slapDelay, slapLp, slapFb, slapWet);
+
+      if (this.voiceReverb) {
+        const revSend = c.createGain();
+        revSend.gain.value = 1.0;
+        horn.connect(revSend);
+        revSend.connect(this.voiceReverb);
+        cleanupNodes.push(revSend);
+      }
+    }
+
+    this.activeVoiceSrc = src;
+    src.onended = () => {
+      for (const n of cleanupNodes) {
+        try {
+          n.disconnect();
+        } catch {}
+      }
+      if (this.activeVoiceSrc === src) this.activeVoiceSrc = null;
+      onDone();
+    };
+    const leadDelay = channel === 'pa' ? 0.24 : 0.11;
+    src.start(c.currentTime + leadDelay);
+  }
+
+  private playSpeechFallback(meta: VoiceClipMeta, token: number, onDone: () => void) {
+    if (this.voicePlaybackToken !== token || this.muted) return;
+    const synth = typeof window !== 'undefined' && 'speechSynthesis' in window ? window.speechSynthesis : null;
+    const words = meta.transcript.trim().split(/\s+/).length;
+    const estMs = Math.max(1800, Math.min(18000, Math.round((words / 2.5) * 1000)));
+
+    if (!synth || typeof SpeechSynthesisUtterance === 'undefined') {
+      // Clean melodic comms cadence fallback (never harsh static bursts)
+      this.playCleanCommsFallbackCadence(meta.channel);
+      this.voiceFallbackTimer = setTimeout(onDone, 850);
+      return;
+    }
+
+    try {
+      synth.cancel();
+      const utter = new SpeechSynthesisUtterance(meta.transcript);
+      utter.lang = 'en-US';
+      utter.pitch = meta.pitch;
+      utter.rate = meta.rate;
+      utter.volume = 0.88;
+
+      const voices = synth.getVoices();
+      if (voices && voices.length > 0) {
+        const enVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('en'));
+        const pool = enVoices.length > 0 ? enVoices : voices;
+        const wantFemale = meta.gender === 'female';
+        const picked =
+          pool.find((v) =>
+            wantFemale
+              ? /zira|samantha|victoria|karen|aria|jenny|female|google us english/i.test(v.name)
+              : /david|mark|alex|daniel|george|guy|male/i.test(v.name),
+          ) ?? pool[0];
+        if (picked) utter.voice = picked;
+      }
+
+      utter.onend = () => onDone();
+      utter.onerror = () => onDone();
+
+      // Safety guard in case embedded browser speech engine never fires onend
+      this.voiceFallbackTimer = setTimeout(onDone, estMs + 2500);
+      const startDelay = meta.channel === 'pa' ? 240 : 110;
+      setTimeout(() => {
+        if (this.voicePlaybackToken !== token || this.muted) return;
+        try {
+          synth.speak(utter);
+        } catch {
+          onDone();
+        }
+      }, startDelay);
+    } catch {
+      this.playCleanCommsFallbackCadence(meta.channel);
+      this.voiceFallbackTimer = setTimeout(onDone, 850);
+    }
+  }
+
+  private playCleanCommsFallbackCadence(channel: 'radio' | 'pa') {
+    if (this.muted || !this.ctx || !this.voiceBus) return;
+    const c = this.ctx;
+    const t = c.currentTime + 0.14;
+    const notes = channel === 'pa' ? [523.25, 659.25, 783.99] : [622.25, 783.99, 698.46];
+    for (let i = 0; i < notes.length; i++) {
+      const osc = c.createOscillator();
+      const g = c.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(notes[i], t + i * 0.14);
+      g.gain.setValueAtTime(0.0005, t + i * 0.14);
+      g.gain.linearRampToValueAtTime(0.075, t + i * 0.14 + 0.018);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + i * 0.14 + 0.18);
+      osc.connect(g);
+      g.connect(this.voiceBus);
+      osc.start(t + i * 0.14);
+      osc.stop(t + i * 0.14 + 0.2);
+    }
+  }
+
+  stopVoice() {
+    this.voicePlaybackToken++;
+    if (this.voiceFallbackTimer !== null) {
+      clearTimeout(this.voiceFallbackTimer);
+      this.voiceFallbackTimer = null;
+    }
+    if (this.activeVoiceSrc) {
+      try {
+        this.activeVoiceSrc.onended = null;
+        this.activeVoiceSrc.stop();
+        this.activeVoiceSrc.disconnect();
+      } catch {
+        // ignore
+      }
+      this.activeVoiceSrc = null;
+    }
     if (this.activeVoiceEl) {
       try {
         this.activeVoiceEl.pause();
@@ -763,16 +1407,39 @@ export class Audio {
       }
       this.activeVoiceEl = null;
     }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    this.activeVoiceKey = null;
     this.voicePlaying = false;
   }
 
+  stopAckbarVoice() {
+    this.stopVoice();
+  }
+
+  isVoiceSpeaking(): boolean {
+    if (!this.voicePlaying) return false;
+    if (this.activeVoiceEl) return !this.activeVoiceEl.paused;
+    return true;
+  }
+
   isAckbarSpeaking(): boolean {
-    return this.voicePlaying && !!this.activeVoiceEl && !this.activeVoiceEl.paused;
+    return this.isVoiceSpeaking();
+  }
+
+  getActiveVoiceKey(): VoiceClipKey | null {
+    return this.voicePlaying ? this.activeVoiceKey : null;
   }
 
   private playHolocommChime() {
     if (this.muted || !this.ctx) return;
     const now = this.ctx.currentTime;
+    const target = this.voiceBus ?? this.bus;
     for (const [freq, off] of [
       [1180, 0.0],
       [1560, 0.055],
@@ -785,22 +1452,331 @@ export class Audio {
       g.gain.linearRampToValueAtTime(0.08, now + off + 0.008);
       g.gain.exponentialRampToValueAtTime(0.0001, now + off + 0.052);
       osc.connect(g);
-      g.connect(this.bus);
+      g.connect(target);
       osc.start(now + off);
       osc.stop(now + off + 0.06);
     }
   }
 
-  /** Smoothly crossfade active and outgoing classical orchestral tracks (and duck during Admiral Ackbar voice comms). */
+  private playHangarPaChime() {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const target = this.voiceBus ?? this.bus;
+    // Warm two-note starship hangar intercom bell (E5 -> C5) with soft harmonic overtone
+    for (const [freq, off] of [
+      [659.25, 0.0],
+      [523.25, 0.14],
+    ] as const) {
+      const osc = this.ctx.createOscillator();
+      const over = this.ctx.createOscillator();
+      const overG = this.ctx.createGain();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + off);
+      over.type = 'triangle';
+      over.frequency.setValueAtTime(freq * 2, now + off);
+      overG.gain.value = 0.22;
+      g.gain.setValueAtTime(0.0001, now + off);
+      g.gain.linearRampToValueAtTime(0.09, now + off + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + off + 0.34);
+      osc.connect(g);
+      over.connect(overG);
+      overG.connect(g);
+      g.connect(target);
+      if (this.voiceReverb) {
+        const revSend = this.ctx.createGain();
+        revSend.gain.value = 0.85;
+        g.connect(revSend);
+        revSend.connect(this.voiceReverb);
+        osc.onended = () => {
+          try {
+            osc.disconnect();
+            over.disconnect();
+            overG.disconnect();
+            g.disconnect();
+            revSend.disconnect();
+          } catch {}
+        };
+      } else {
+        osc.onended = () => {
+          try {
+            osc.disconnect();
+            over.disconnect();
+            overG.disconnect();
+            g.disconnect();
+          } catch {}
+        };
+      }
+      osc.start(now + off);
+      over.start(now + off);
+      osc.stop(now + off + 0.36);
+      over.stop(now + off + 0.36);
+    }
+  }
+
+  /** Trigger one bar/beat step of the procedural Darth Jar Jar gothic Cathedral Pipe-Organ + brass leitmotif. */
+  private triggerDarthJarJarBeat(step: OrganBeatStep, beatDur: number) {
+    if (!this.ctx || !this.organBus) return;
+    const c = this.ctx;
+    const t = c.currentTime;
+    const dest = this.organBus;
+
+    // 1) 32' & 16' Cathedral Pedal Sub-Bass Pipe
+    const pedSub = c.createOscillator();
+    const ped16 = c.createOscillator();
+    const pedLp = c.createBiquadFilter();
+    const pedG = c.createGain();
+    pedSub.type = 'sine';
+    pedSub.frequency.setValueAtTime(step.pedalHz, t);
+    ped16.type = 'sawtooth';
+    ped16.frequency.setValueAtTime(step.pedalHz * 2, t);
+    pedLp.type = 'lowpass';
+    pedLp.frequency.setValueAtTime(240, t);
+    pedLp.Q.value = 1.4;
+    pedG.gain.setValueAtTime(0.0005, t);
+    pedG.gain.linearRampToValueAtTime(0.28, t + 0.045);
+    pedG.gain.setValueAtTime(0.24, t + beatDur * 0.78);
+    pedG.gain.exponentialRampToValueAtTime(0.0005, t + beatDur * 1.18);
+    pedSub.connect(pedG);
+    ped16.connect(pedLp);
+    pedLp.connect(pedG);
+    pedG.connect(dest);
+    pedSub.onended = () => {
+      try {
+        pedSub.disconnect();
+        ped16.disconnect();
+        pedLp.disconnect();
+        pedG.disconnect();
+      } catch {}
+    };
+    pedSub.start(t);
+    ped16.start(t);
+    pedSub.stop(t + beatDur * 1.22);
+    ped16.stop(t + beatDur * 1.22);
+
+    // 2) Great Manual Gothic Cathedral Pipes (8' Principal + 4' Octave + 2-2/3' sharp reed harmonics)
+    const manualFilter = c.createBiquadFilter();
+    manualFilter.type = 'lowpass';
+    manualFilter.frequency.setValueAtTime(2650, t);
+    manualFilter.Q.value = 0.9;
+
+    const reedFormant = c.createBiquadFilter();
+    reedFormant.type = 'peaking';
+    reedFormant.frequency.setValueAtTime(1080, t);
+    reedFormant.Q.value = 2.2;
+    reedFormant.gain.setValueAtTime(4.8, t);
+
+    const manualGain = c.createGain();
+    const chordAmp = 0.14 / Math.sqrt(step.chordHz.length);
+    manualGain.gain.setValueAtTime(0.0005, t);
+    manualGain.gain.linearRampToValueAtTime(chordAmp, t + 0.038);
+    manualGain.gain.setValueAtTime(chordAmp * 0.88, t + beatDur * 0.72);
+    manualGain.gain.exponentialRampToValueAtTime(0.0005, t + beatDur * 1.12);
+
+    manualFilter.connect(reedFormant);
+    reedFormant.connect(manualGain);
+    manualGain.connect(dest);
+
+    for (let i = 0; i < step.chordHz.length; i++) {
+      const f = step.chordHz[i];
+      const o8 = c.createOscillator();
+      const o4 = c.createOscillator();
+      const o4G = c.createGain();
+      o8.type = 'sawtooth';
+      o8.frequency.setValueAtTime(f, t);
+      o8.detune.setValueAtTime(i % 2 === 0 ? -3.5 : 3.5, t);
+      o4.type = 'triangle';
+      o4.frequency.setValueAtTime(f * 2, t);
+      o4G.gain.value = 0.45;
+      o8.connect(manualFilter);
+      o4.connect(o4G);
+      o4G.connect(manualFilter);
+      if (i === 0) {
+        o8.onended = () => {
+          try {
+            manualFilter.disconnect();
+            reedFormant.disconnect();
+            manualGain.disconnect();
+          } catch {}
+        };
+      }
+      o8.start(t);
+      o4.start(t);
+      o8.stop(t + beatDur * 1.16);
+      o4.stop(t + beatDur * 1.16);
+    }
+
+    // 3) Solo Gothic Reed Leitmotif Voice (cutting 8' Trumpet + Twelfth harmonic)
+    if (step.melodyHz) {
+      const mf = step.melodyHz;
+      const m1 = c.createOscillator();
+      const m2 = c.createOscillator();
+      const m2G = c.createGain();
+      const mBp = c.createBiquadFilter();
+      const mGain = c.createGain();
+      m1.type = 'sawtooth';
+      m1.frequency.setValueAtTime(mf, t);
+      m2.type = 'sawtooth';
+      m2.frequency.setValueAtTime(mf * 3.0, t); // sharp pipe organ twelfth harmonic
+      m2G.gain.value = 0.22;
+      mBp.type = 'lowpass';
+      mBp.frequency.setValueAtTime(2900, t);
+      mGain.gain.setValueAtTime(0.0005, t);
+      mGain.gain.linearRampToValueAtTime(0.115, t + 0.03);
+      mGain.gain.setValueAtTime(0.095, t + beatDur * 0.68);
+      mGain.gain.exponentialRampToValueAtTime(0.0005, t + beatDur * 1.05);
+      m1.connect(mBp);
+      m2.connect(m2G);
+      m2G.connect(mBp);
+      mBp.connect(mGain);
+      mGain.connect(dest);
+      m1.onended = () => {
+        try {
+          m1.disconnect();
+          m2.disconnect();
+          m2G.disconnect();
+          mBp.disconnect();
+          mGain.disconnect();
+        } catch {}
+      };
+      m1.start(t);
+      m2.start(t);
+      m1.stop(t + beatDur * 1.08);
+      m2.stop(t + beatDur * 1.08);
+    }
+
+    // 4) Ominous Imperial Low Brass Stabs + Dark Kettle Drum Gravity
+    if (step.brassHit) {
+      const bf = step.pedalHz * 2;
+      const b1 = c.createOscillator();
+      const b2 = c.createOscillator();
+      const bLp = c.createBiquadFilter();
+      const bGain = c.createGain();
+      b1.type = 'sawtooth';
+      b1.frequency.setValueAtTime(bf, t);
+      b2.type = 'sawtooth';
+      b2.frequency.setValueAtTime(bf * 1.5, t);
+      bLp.type = 'lowpass';
+      bLp.Q.value = 2.0;
+      bLp.frequency.setValueAtTime(220, t);
+      bLp.frequency.exponentialRampToValueAtTime(980, t + 0.09);
+      bLp.frequency.exponentialRampToValueAtTime(340, t + beatDur * 0.72);
+      bGain.gain.setValueAtTime(0.0005, t);
+      bGain.gain.linearRampToValueAtTime(0.16, t + 0.032);
+      bGain.gain.exponentialRampToValueAtTime(0.0005, t + beatDur * 0.8);
+      b1.connect(bLp);
+      b2.connect(bLp);
+      bLp.connect(bGain);
+      bGain.connect(dest);
+      b1.onended = () => {
+        try {
+          b1.disconnect();
+          b2.disconnect();
+          bLp.disconnect();
+          bGain.disconnect();
+        } catch {}
+      };
+      b1.start(t);
+      b2.start(t);
+      b1.stop(t + beatDur * 0.84);
+      b2.stop(t + beatDur * 0.84);
+    }
+  }
+
+  /** Trigger lush ethereal celestial pad chord for the Kevin Kiner-inspired Star Cluster layer. */
+  private triggerStarClusterPad(chord: readonly number[]) {
+    if (!this.ctx || !this.starClusterBus) return;
+    const c = this.ctx;
+    const t = c.currentTime;
+    const lp = c.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1150, t);
+    lp.frequency.linearRampToValueAtTime(1750, t + 2.0);
+    lp.frequency.linearRampToValueAtTime(980, t + 4.8);
+
+    const g = c.createGain();
+    const amp = 0.075 / Math.sqrt(chord.length);
+    g.gain.setValueAtTime(0.0005, t);
+    g.gain.linearRampToValueAtTime(amp, t + 1.45);
+    g.gain.setValueAtTime(amp * 0.82, t + 3.2);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + 5.1);
+    lp.connect(g);
+    g.connect(this.starClusterBus);
+
+    for (let i = 0; i < chord.length; i++) {
+      const f = chord[i];
+      const o1 = c.createOscillator();
+      const o2 = c.createOscillator();
+      o1.type = 'sine';
+      o1.frequency.setValueAtTime(f, t);
+      o2.type = 'triangle';
+      o2.frequency.setValueAtTime(f * 1.003, t);
+      o1.connect(lp);
+      o2.connect(lp);
+      if (i === 0) {
+        o1.onended = () => {
+          try {
+            lp.disconnect();
+            g.disconnect();
+          } catch {}
+        };
+      }
+      o1.start(t);
+      o2.start(t);
+      o1.stop(t + 5.2);
+      o2.stop(t + 5.2);
+    }
+  }
+
+  /** Delicate high crystalline celesta / glass-harmonica chime for the Star Cluster layer. */
+  private triggerStarClusterChime(freq: number) {
+    if (!this.ctx || !this.starClusterBus) return;
+    const c = this.ctx;
+    const t = c.currentTime;
+    const o1 = c.createOscillator();
+    const o2 = c.createOscillator();
+    const o2G = c.createGain();
+    const g = c.createGain();
+    o1.type = 'sine';
+    o1.frequency.setValueAtTime(freq, t);
+    o2.type = 'sine';
+    o2.frequency.setValueAtTime(freq * 2.0, t);
+    o2G.gain.value = 0.18;
+    g.gain.setValueAtTime(0.0004, t);
+    g.gain.linearRampToValueAtTime(0.042, t + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.0004, t + 2.4);
+    o1.connect(g);
+    o2.connect(o2G);
+    o2G.connect(g);
+    g.connect(this.starClusterBus);
+    o1.onended = () => {
+      try {
+        o1.disconnect();
+        o2.disconnect();
+        o2G.disconnect();
+        g.disconnect();
+      } catch {}
+    };
+    o1.start(t);
+    o2.start(t);
+    o1.stop(t + 2.45);
+    o2.stop(t + 2.45);
+  }
+
+  /** Smoothly crossfade classical tracks & procedural WebAudio themes (with voice ducking). */
   updateMusic(dt: number) {
     if (this.activeVoiceEl && !this.muted && this.activeVoiceEl.paused && this.voicePlaying) {
       const p = this.activeVoiceEl.play();
       if (p && typeof p.catch === 'function') p.catch(() => {});
     }
-    if (this.musicEls.size === 0 || dt <= 0) return;
-    const step = Math.min(0.1, dt) * 0.85; // ~1.15s smooth orchestral crossfade
+    if (dt <= 0) return;
+
+    const clampedDt = Math.min(0.1, dt);
+    const step = clampedDt * 0.85; // ~1.15s smooth orchestral crossfade
     const silent = this.muted || this.musicMuted;
-    const duck = this.voicePlaying && !this.muted ? 0.38 : 1.0;
+    const duck = this.voicePlaying && !this.muted ? 0.35 : 1.0;
+
+    // 1) Crossfade classical MP3 tracks
     for (const [id, el] of this.musicEls) {
       const isTarget = id === this.activeClassicalId && this.desiredMusic !== 'none' && !silent;
       const baseVol = CLASSICAL_LIBRARY[id].vol;
@@ -819,6 +1795,60 @@ export class Audio {
         }
       } else if (!el.paused) {
         el.pause();
+      }
+    }
+
+    // 2) Crossfade & step procedural WebAudio themes (Darth Jar Jar Pipe-Organ + Star Cluster Celestial Synth)
+    if (this.ctx && this.musicSynthMaster) {
+      const now = this.ctx.currentTime;
+      this.musicSynthMaster.gain.setTargetAtTime(silent ? 0 : duck, now, 0.08);
+
+      const wantOrgan = this.desiredMusic === 'darth_jar_jar' && !silent;
+      const organTarget = wantOrgan ? 1.0 : 0.0;
+      if (this.organMix < organTarget) {
+        this.organMix = Math.min(organTarget, this.organMix + clampedDt * 0.72);
+      } else if (this.organMix > organTarget) {
+        this.organMix = Math.max(organTarget, this.organMix - clampedDt * 0.95);
+      }
+      if (this.organBus) {
+        this.organBus.gain.setTargetAtTime(this.organMix * 0.72, now, 0.06);
+      }
+      if (wantOrgan && this.ctx.state === 'running') {
+        const beatDur = 0.81; // ~74 BPM ominous gothic organ march
+        this.organBeatAcc += clampedDt;
+        if (this.organBeatAcc >= beatDur) {
+          this.organBeatAcc -= beatDur;
+          const beat = DARTH_JAR_JAR_SCORE[this.organStepIdx % DARTH_JAR_JAR_SCORE.length];
+          this.organStepIdx = (this.organStepIdx + 1) % DARTH_JAR_JAR_SCORE.length;
+          this.triggerDarthJarJarBeat(beat, beatDur);
+        }
+      }
+
+      const wantCluster = this.desiredMusic === 'star_cluster' && !silent;
+      const clusterTarget = wantCluster ? 1.0 : 0.0;
+      if (this.starClusterMix < clusterTarget) {
+        this.starClusterMix = Math.min(clusterTarget, this.starClusterMix + clampedDt * 0.55);
+      } else if (this.starClusterMix > clusterTarget) {
+        this.starClusterMix = Math.max(clusterTarget, this.starClusterMix - clampedDt * 0.85);
+      }
+      if (this.starClusterBus) {
+        this.starClusterBus.gain.setTargetAtTime(this.starClusterMix * 0.65, now, 0.08);
+      }
+      if (wantCluster && this.ctx.state === 'running') {
+        this.starClusterPadAcc += clampedDt;
+        if (this.starClusterPadAcc >= 3.2) {
+          this.starClusterPadAcc -= 3.2;
+          const chord = STAR_CLUSTER_CHORDS[this.starClusterChordIdx % STAR_CLUSTER_CHORDS.length];
+          this.starClusterChordIdx = (this.starClusterChordIdx + 1) % STAR_CLUSTER_CHORDS.length;
+          this.triggerStarClusterPad(chord);
+        }
+        this.starClusterChimeAcc += clampedDt;
+        if (this.starClusterChimeAcc >= 2.15) {
+          this.starClusterChimeAcc -= 2.15;
+          const note = STAR_CLUSTER_CHIMES[this.starClusterChimeIdx % STAR_CLUSTER_CHIMES.length];
+          this.starClusterChimeIdx = (this.starClusterChimeIdx + 1) % STAR_CLUSTER_CHIMES.length;
+          this.triggerStarClusterChime(note);
+        }
       }
     }
   }

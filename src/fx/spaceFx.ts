@@ -465,6 +465,7 @@ export class HyperspaceTunnelFX {
     if (!this.exitPlayed && this.elapsed >= this.tunnelDuration) {
       this.exitPlayed = true;
       this.game.audio.hyperspaceExit();
+      this.game.audio.playHyperspaceExitSting();
       this.game.hud.flare('#9eeeff', 0.88, 0.5, 0.5, 0.42);
       this.game.cam.shake(0.32);
       // Surge forward out of lightspeed into combat cruise!

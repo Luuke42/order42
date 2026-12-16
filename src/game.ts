@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Input, PAD } from './core/input';
 import { CameraRig } from './core/camera';
-import { Audio } from './core/audio';
+import { Audio, type MusicTrack } from './core/audio';
 import { CinematicFX } from './core/cinematicFx';
 import { VRManager } from './core/vrManager';
 import { distPointSeg3, segSegDist, smoothstep } from './core/math';
@@ -183,6 +183,8 @@ export class Game {
   private navTimerY = 0;
   private last = performance.now();
   private lastArea = '';
+  private openWorldCombatMood: 'sith_encounter' | 'open_world_foot_combat' | null = null;
+  private openWorldCombatHoldT = 0;
   private sunOffset = new THREE.Vector3();
 
   // Full-screen interactive 3D Ship Showcase stage (reuses existing renderer & loaded FotG GLBs)
@@ -1870,7 +1872,7 @@ export class Game {
       }
     }
 
-    const wantMusic = !this.started || this.paused
+    const wantMusic: MusicTrack = !this.started || this.paused
       ? 'menu'
       : this.sullust?.inHangar || this.jediStarfighter?.inHangar
         ? 'hangar'
@@ -1887,16 +1889,20 @@ export class Game {
                       ? 'assault_bespin'
                       : this.assault.mapId === 'scarif' || this.assault.mapId === 'hoth'
                         ? 'assault_atmo'
-                        : this.assault.era === 'clone_wars'
-                          ? 'assault_cw'
-                          : 'assault_gcw')
+                        : this.assault.mapId === 'death_star'
+                          ? 'assault_gcw'
+                          : this.assault.mapId === 'lucrehulk_dock' || this.assault.mapId === 'coruscant'
+                            ? (this.assault.era === 'clone_wars' ? 'assault_cw' : 'assault_gcw')
+                            : this.assault.era === 'clone_wars'
+                              ? 'assault_cw'
+                              : 'assault_gcw')
                 : this.podrace?.active
                   ? 'podrace'
                   : this.coruscantCity?.active
                     ? (this.coruscantCity.modeKind === 'chase' ? 'speeder_chase' : 'coruscant_roam')
                     : this.order66?.active
                       ? 'order66'
-                      : 'open_world';
+                      : this.resolveOpenWorldMusic(dt);
     this.audio.setMusic(wantMusic);
     this.audio.updateMusic(dt);
     this.updateStormRainAudio();
@@ -2537,6 +2543,80 @@ export class Game {
         this.research.log('shard_collected', { index: this.world.shards.indexOf(s), mode: this.player.mode });
       }
     }
+  }
+
+  private resolveOpenWorldMusic(dt: number): MusicTrack {
+    const fp = this.focusPos();
+    if (this.space?.inSpace) {
+      this.openWorldCombatHoldT = 0;
+      this.openWorldCombatMood = null;
+      const hangar = this.space.getHangarAt(fp);
+      const battle = this.space.getBattleStatus();
+      if (battle.activeMeltdown) return 'star_destroyer';
+      if (hangar) {
+        return hangar.faction === 'alliance' ? 'rebel_base' : 'star_destroyer';
+      }
+      if (!battle.sdDestroyed) {
+        const nearSd1 = fp.distanceTo(this.space.starDestroyerPos) < 320;
+        const nearSd2 = fp.distanceTo(this.space.starDestroyer2Pos) < 320;
+        if (nearSd1 || nearSd2) return 'star_destroyer';
+      }
+      return 'space_battle';
+    }
+
+    if (this.enemies) {
+      let sithEngaged = false;
+      for (let i = 0; i < this.enemies.duelists.length; i++) {
+        const d = this.enemies.duelists[i];
+        if (!d.alive) continue;
+        const dist = d.pos.distanceTo(fp);
+        if (dist < 46 || (dist < 64 && d.isAttacking())) {
+          sithEngaged = true;
+          break;
+        }
+      }
+      if (sithEngaged) {
+        this.openWorldCombatMood = 'sith_encounter';
+        this.openWorldCombatHoldT = 4.5;
+      } else if (this.player?.mode === 'foot' && !this.player.dead) {
+        let footCombat = this.time - this.player.lastHurt < 3.5;
+        if (!footCombat) {
+          for (let i = 0; i < this.enemies.ground.length; i++) {
+            const e = this.enemies.ground[i];
+            if (!e.alive || e.kind === 'duelist') continue;
+            const dist = e.pos.distanceTo(fp);
+            if (dist < 34 || (dist < 54 && e.isAttacking())) {
+              footCombat = true;
+              break;
+            }
+          }
+        }
+        if (footCombat) {
+          this.openWorldCombatMood = 'open_world_foot_combat';
+          this.openWorldCombatHoldT = 3.8;
+        }
+      }
+    }
+
+    if (this.openWorldCombatHoldT > 0) {
+      this.openWorldCombatHoldT = Math.max(0, this.openWorldCombatHoldT - dt);
+      if (this.openWorldCombatMood) return this.openWorldCombatMood;
+    } else {
+      this.openWorldCombatMood = null;
+    }
+
+    // Ancient Jedi / Whills Temple sanctuary mood
+    if (Math.hypot(fp.x - TEMPLE.x, fp.z - TEMPLE.z) < 155) {
+      return 'whills_temple';
+    }
+    // Adelphi Flight Deck / Rebel Hangar & Meridian Outpost base mood
+    if (
+      Math.hypot(fp.x - SPAWNS.ship.x, fp.z - SPAWNS.ship.z) < 165 ||
+      Math.hypot(fp.x + 12, fp.z - 328) < 140
+    ) {
+      return 'rebel_base';
+    }
+    return 'open_world';
   }
 
   private trackAreas() {

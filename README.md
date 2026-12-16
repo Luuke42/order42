@@ -110,6 +110,11 @@ src/
   - "AT-TE Walker (Animated)" by R3negadeAidan, licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/)
   - "Vulture Droid" by A308 Digital, licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/)
   - "Lucrehulk Battleship" (Orbital Ring-Dock Battleship 3D model)
+- **Classical Music (Public Domain / CC0):**
+  - "Bach/Marcello, Adagio BWV 974" performed by Constantin Stephan (2019)
+  - "Vivaldi's Summer, RV 315 - III. Presto" performed by The Modena Chamber Orchestra (PDM-owner, via Wikimedia Commons)
+  - J.S. Bach (`Toccata & Fugue in D minor, BWV 565`), Ludwig van Beethoven (`Symphony No. 7, II. Allegretto`), Sergei Rachmaninoff (`Rhapsody on a Theme of Paganini, Op. 43`) - Public Domain
+  - Gustav Holst (`The Planets`), Antonin Dvorak (`Symphony No. 9`), Modest Mussorgsky (`Night on Bald Mountain`), Nikolai Rimsky-Korsakov (`Scheherazade`), Edvard Grieg (`In the Hall of the Mountain King`) - Public Domain / CC0
 - **GT3 Corvette C5.R (`Vulture V5.R`) Mesh:** Free Art License 1.3 (Speed Dreams / `Luuke42/omegasim`)
 - **Documentation:** CC-BY-4.0 · Procedural geometry & audio: CC0
 
