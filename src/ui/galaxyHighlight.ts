@@ -66,7 +66,7 @@ const NODES: Record<string, SectorNode> = {
     r: 0.15,
     armAngle: -0.22,
     color: '#80ecff',
-    planetAsset: 'assets/cards/campaign_tython.jpg',
+    planetAsset: 'assets/maps/tython.jpg',
   },
   monolith: {
     id: 'monolith',
@@ -77,7 +77,7 @@ const NODES: Record<string, SectorNode> = {
     r: 0.16,
     armAngle: -0.18,
     color: '#ff4868',
-    planetAsset: 'assets/cards/campaign_tython.jpg',
+    planetAsset: 'assets/cards/mission_monolith.jpg',
   },
   death_star: {
     id: 'death_star',
@@ -99,7 +99,7 @@ const NODES: Record<string, SectorNode> = {
     r: 0.15,
     armAngle: 0.52,
     color: '#64f0cf',
-    planetAsset: 'assets/maps/scarif.jpg',
+    planetAsset: 'assets/maps/meridian.jpg',
   },
   nonnah: {
     id: 'nonnah',
@@ -110,7 +110,7 @@ const NODES: Record<string, SectorNode> = {
     r: 0.14,
     armAngle: 0.18,
     color: '#78ece0',
-    planetAsset: 'assets/maps/scarif.jpg',
+    planetAsset: 'assets/maps/nonnah.jpg',
   },
   kamino: {
     id: 'kamino',
@@ -154,7 +154,7 @@ const NODES: Record<string, SectorNode> = {
     r: 0.13,
     armAngle: 0.65,
     color: '#ff9668',
-    planetAsset: 'assets/maps/hoth.jpg',
+    planetAsset: 'assets/maps/icemoon.jpg',
   },
   tatooine: {
     id: 'tatooine',
@@ -198,7 +198,7 @@ const NODES: Record<string, SectorNode> = {
     r: 0.14,
     armAngle: -0.26,
     color: '#ffbe66',
-    planetAsset: 'assets/maps/coruscant.jpg',
+    planetAsset: 'assets/maps/corellia.jpg',
   },
   kile2: {
     id: 'kile2',
@@ -209,7 +209,7 @@ const NODES: Record<string, SectorNode> = {
     r: 0.14,
     armAngle: -0.34,
     color: '#ff9652',
-    planetAsset: 'assets/maps/tatooine.jpg',
+    planetAsset: 'assets/maps/kile2.jpg',
   },
   geonosis: {
     id: 'geonosis',

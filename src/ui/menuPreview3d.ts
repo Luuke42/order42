@@ -2317,24 +2317,23 @@ export function resolveStagePaintingPath(spec: MenuPreviewSpec): string | null {
       endor_executor: 'assets/cards/map_endor_executor.jpg',
       tatooine: 'assets/maps/tatooine.jpg',
       malastare: 'assets/maps/malastare.jpg',
-      tython: 'assets/cards/campaign_tython.jpg',
+      tython: 'assets/maps/tython.jpg',
     };
     return mapPaths[spec.mapId] ?? null;
   }
   if (spec.kind === 'mission') {
-    // Keep Act IV Monolith live 3D (Mace Windu before the Obsidian Monolith -- zero Act IV finale boss spoilers!)
-    if (spec.id === 'escape_order_monolith') return null;
     const missionPaths: Record<string, string> = {
-      nonnah: 'assets/maps/scarif.jpg',
+      nonnah: 'assets/maps/nonnah.jpg',
       sullust: 'assets/maps/sullust.jpg',
-      corellia: 'assets/maps/coruscant.jpg',
-      kile2: 'assets/maps/tatooine.jpg',
-      geonosis_jedi: 'assets/maps/geonosis.jpg',
+      corellia: 'assets/maps/corellia.jpg',
+      kile2: 'assets/maps/kile2.jpg',
+      geonosis_jedi: 'assets/cards/mission_geonosis_jedi.jpg',
       republic_commando: 'assets/cards/mission_republic_commando.jpg',
       escape_order_campaign: 'assets/cards/campaign_escape_order.jpg',
       escape_order_tython: 'assets/cards/campaign_tython.jpg',
-      tython_free_roam: 'assets/cards/campaign_tython.jpg',
-      order66_campaign: 'assets/maps/coruscant.jpg',
+      tython_free_roam: 'assets/maps/tython.jpg',
+      escape_order_monolith: 'assets/cards/mission_monolith.jpg',
+      order66_campaign: 'assets/cards/mission_order66.jpg',
     };
     return missionPaths[spec.id] ?? null;
   }
