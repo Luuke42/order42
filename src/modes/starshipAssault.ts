@@ -4006,7 +4006,7 @@ export class StarshipAssaultMode {
 
     const meta = ASSAULT_MAPS.find((m) => m.id === mapId)!;
     const facName = this.getFactionDisplayName(faction);
-    this.game.hud?.toast(`STARSHIP ASSAULT: ${meta.name} | ${facName}`, meta.accent);
+    this.game.hud?.toast(`STARSHIP BATTLE: ${meta.name} | ${facName}`, meta.accent);
   }
 
   exit(): void {

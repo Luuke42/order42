@@ -2327,13 +2327,13 @@ export function resolveStagePaintingPath(spec: MenuPreviewSpec): string | null {
       sullust: 'assets/maps/sullust.jpg',
       corellia: 'assets/maps/corellia.jpg',
       kile2: 'assets/maps/kile2.jpg',
-      geonosis_jedi: 'assets/cards/mission_geonosis_jedi.jpg',
+      geonosis_jedi: 'assets/maps/geonosis.jpg',
       republic_commando: 'assets/maps/geonosis.jpg',
       escape_order_campaign: 'assets/maps/coruscant.jpg',
       escape_order_tython: 'assets/maps/tython.jpg',
       tython_free_roam: 'assets/maps/tython.jpg',
       escape_order_monolith: 'assets/maps/tython_night.jpg',
-      order66_campaign: 'assets/cards/mission_order66.jpg',
+      order66_campaign: 'assets/maps/icemoon.jpg',
     };
     return missionPaths[spec.id] ?? null;
   }
@@ -2372,6 +2372,11 @@ export class MenuPreview3D {
   private loadToken = 0;
   private activeAnimate: ((dt: number, t: number) => void) | null = null;
   private isMobile: boolean;
+  private spinEnabled = true;
+  private spinVel = 0.42;
+  private mountedContainer: HTMLElement | null = null;
+  private thumbCache = new Map<string, string>();
+  private thumbQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -2457,12 +2462,141 @@ export class MenuPreview3D {
     this.syncVisible();
   }
 
+  public setSpinEnabled(enabled: boolean): void {
+    this.spinEnabled = enabled;
+    if (!enabled) {
+      this.spinVel = 0;
+      this.yaw = 0.62;
+    }
+  }
+
+  public mountCanvasInto(container: HTMLElement | null): void {
+    if (container) {
+      if (this.canvas.parentElement !== container) {
+        container.appendChild(this.canvas);
+      }
+      this.canvas.style.display = 'block';
+      this.canvas.style.width = '100%';
+      this.canvas.style.height = '100%';
+      this.mountedContainer = container;
+    } else {
+      if (this.canvas.parentElement !== this.stageEl) {
+        this.stageEl.insertBefore(this.canvas, this.stageEl.firstChild);
+      }
+      this.mountedContainer = null;
+    }
+    this.syncVisible();
+  }
+
+  public captureShipThumb(variant: ShipVariant, livery?: FiresprayLivery): Promise<string | null> {
+    const key = `${variant}:${livery ?? ''}`;
+    const cached = this.thumbCache.get(key);
+    if (cached) return Promise.resolve(cached);
+
+    const run = async (): Promise<string | null> => {
+      const hit = this.thumbCache.get(key);
+      if (hit) return hit;
+      const base = assetUrl('assets/fotg/');
+      const mob = this.isMobile;
+      const keyToLoad: FotgModelKey =
+        variant === 'firespray' && livery === 'jango' ? 'firespray_jango' : (variant as FotgModelKey);
+      try {
+        await loadFotgModel(keyToLoad, mob, base);
+        if (variant === 'firespray') await loadFotgModel('firespray', mob, base);
+        const r = this.ensureRenderer();
+        if (!r) return null;
+
+        const savedChildren = [...this.holder.children];
+        const savedAnim = this.activeAnimate;
+        const savedRingVis = this.ringMesh.visible;
+        const savedYaw = this.yaw;
+        const savedPitch = this.pitch;
+        const savedDist = this.dist;
+        const savedW = Math.max(120, Math.round(this.canvas.clientWidth || 560));
+        const savedH = Math.max(80, Math.round(this.canvas.clientHeight || 315));
+        const savedAsp = this.cam.aspect;
+
+        while (this.holder.children.length > 0) this.holder.remove(this.holder.children[0]);
+        this.activeAnimate = null;
+
+        const built = buildFotgFighterMesh(variant, false, livery) ?? buildRogueLiteFighterMesh(variant);
+        for (const f of built.muzzleFlashes) f.visible = false;
+        for (const p of built.plumes) p.visible = true;
+        built.model.traverse((c) => {
+          if (c.name === 'gear') c.visible = false;
+        });
+        if (built.foilPivots) {
+          for (const fp of built.foilPivots) {
+            const ax = fp.axis ?? 'z';
+            fp.group.rotation[ax] = fp.openAngle;
+          }
+        }
+        this.mountNormalized(built.model, true, 2.25);
+
+        const tw = 384;
+        const th = 216;
+        const prevPr = r.getPixelRatio();
+        r.setPixelRatio(1);
+        r.setSize(tw, th, false);
+        this.cam.aspect = tw / th;
+        this.cam.updateProjectionMatrix();
+        const cosP = Math.cos(this.pitch);
+        const sinP = Math.sin(this.pitch);
+        this.cam.position.set(
+          Math.sin(this.yaw) * cosP * this.dist,
+          sinP * this.dist,
+          Math.cos(this.yaw) * cosP * this.dist,
+        );
+        this.cam.lookAt(0, 0, 0);
+        r.render(this.scene, this.cam);
+        const dataUrl = this.canvas.toDataURL('image/jpeg', 0.86);
+
+        while (this.holder.children.length > 0) this.holder.remove(this.holder.children[0]);
+        for (const ch of savedChildren) this.holder.add(ch);
+        this.activeAnimate = savedAnim;
+        this.ringMesh.visible = savedRingVis;
+        this.yaw = savedYaw;
+        this.pitch = savedPitch;
+        this.dist = savedDist;
+        r.setPixelRatio(prevPr);
+        r.setSize(savedW, savedH, false);
+        this.cam.aspect = savedAsp;
+        this.cam.updateProjectionMatrix();
+        if (this.running) {
+          const cP = Math.cos(this.pitch);
+          const sP = Math.sin(this.pitch);
+          this.cam.position.set(
+            Math.sin(this.yaw) * cP * this.dist,
+            sP * this.dist,
+            Math.cos(this.yaw) * cP * this.dist,
+          );
+          this.cam.lookAt(0, 0, 0);
+          r.render(this.scene, this.cam);
+        }
+
+        this.thumbCache.set(key, dataUrl);
+        return dataUrl;
+      } catch {
+        return null;
+      }
+    };
+
+    const next = this.thumbQueue.then(run, run);
+    this.thumbQueue = next.then(() => {}, () => {});
+    return next;
+  }
+
   private shouldRender(): boolean {
     if (this.suppressed) return false;
     if (document.hidden) return false;
     if (this.menuOverlayEl.style.display === 'none') return false;
-    if (this.stageEl.style.display === 'none') return false;
     if (this.canvas.style.display === 'none') return false;
+    if (this.mountedContainer) {
+      if (!this.mountedContainer.isConnected) return false;
+      const rect = this.mountedContainer.getBoundingClientRect();
+      return rect.width > 16 && rect.height > 16;
+    }
+    if (this.stageEl.style.display === 'none') return false;
     const rect = this.stageEl.getBoundingClientRect();
     return rect.width > 16 && rect.height > 16;
   }
@@ -2852,7 +2986,9 @@ export class MenuPreview3D {
     const dt = Math.min(0.05, Math.max(0.001, (now - this.prevMs) * 0.001));
     this.prevMs = now;
     this.elapsed += dt;
-    this.yaw += dt * 0.42;
+    const targetSpin = this.spinEnabled ? 0.55 : 0;
+    this.spinVel += (targetSpin - this.spinVel) * Math.min(1, dt * 6);
+    this.yaw += dt * this.spinVel;
 
     if (this.activeAnimate) {
       this.activeAnimate(dt, this.elapsed);

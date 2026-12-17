@@ -2593,6 +2593,44 @@ export class Audio {
     }
   }
 
+  /** Crisp Rogue Squadron tactical console UI audio cues for menus, carousels & ship lock-in. */
+  playUiSound(kind: 'move' | 'carousel' | 'select' | 'lock' | 'back'): void {
+    if (this.muted) return;
+    if (!this.ctx) this.init();
+    if (!this.ctx || !this.gate(`ui_${kind}`, 0.035)) return;
+    if (kind === 'carousel') {
+      // Snappy metallic detent click + crisp rising telemetry glide
+      this.tone('triangle', 1180, 1620, 0.085, 0.038, undefined, 0.001);
+      this.tone('sine', 290, 210, 0.075, 0.032, undefined, 0.001);
+      this.noise(this.whiteBuf, 4400, 2800, 2.8, 0.045, 0.018, undefined, 'bandpass', 0.001);
+      return;
+    }
+    if (kind === 'move') {
+      // Subtle console pip on vertical menu / mission step
+      this.tone('triangle', 860, 1060, 0.055, 0.026, undefined, 0.001);
+      this.noise(this.whiteBuf, 3400, 2600, 2.4, 0.025, 0.012, undefined, 'bandpass', 0.001);
+      return;
+    }
+    if (kind === 'select') {
+      // Iconic Rogue Squadron affirmative double-chirp + warm panel confirmation thud
+      this.tone('triangle', 740, 1110, 0.11, 0.055, undefined, 0.002);
+      this.tone('sine', 1480, 1480, 0.085, 0.08, undefined, 0.002, 0.035);
+      this.tone('sine', 210, 150, 0.09, 0.045, undefined, 0.002);
+      return;
+    }
+    if (kind === 'lock') {
+      // Exhilarating hangar bay starfighter lock-in (twin chirps + servo lock thrum + ion spool)
+      this.tone('triangle', 880, 1320, 0.11, 0.065, undefined, 0.002);
+      this.tone('sine', 1320, 1760, 0.10, 0.11, undefined, 0.003, 0.045);
+      this.tone('sine', 140, 260, 0.12, 0.16, undefined, 0.008, 0.01);
+      this.noise(this.whiteBuf, 1800, 4200, 1.8, 0.045, 0.14, undefined, 'bandpass', 0.008, 0.01);
+      return;
+    }
+    // 'back': crisp descending double-blip + release tap
+    this.tone('triangle', 720, 460, 0.09, 0.052, undefined, 0.002);
+    this.tone('sine', 240, 180, 0.075, 0.04, undefined, 0.002, 0.02);
+  }
+
   /** Visceral plasma-on-target impact punch + cauterize sizzle! */
   hit(at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('hit', 0.022)) return;

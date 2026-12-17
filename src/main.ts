@@ -79,6 +79,7 @@ const menuOverlay = document.getElementById('menuOverlay')!;
 const galaxyMapCanvas = document.getElementById('galaxyMapCanvas') as HTMLCanvasElement;
 const galaxyFx = new GalaxyHighlighter(galaxyMapCanvas, menuOverlay);
 const menuBody = document.getElementById('menuBody')!;
+const campaignSetup = document.getElementById('campaignSetup')!;
 const assaultSetup = document.getElementById('assaultSetup')!;
 const squadronSetup = document.getElementById('squadronSetup')!;
 const nonnahSetup = document.getElementById('nonnahSetup')!;
@@ -154,8 +155,14 @@ const saSteps = document.getElementById('saSteps')!;
 const saCrumb = document.getElementById('saCrumb')!;
 const saEraCards = document.getElementById('saEraCards')!;
 const saMapCards = document.getElementById('saMapCards')!;
+const saMapViewport = document.getElementById('saMapViewport')!;
+const saMapPrev = document.getElementById('saMapPrev') as HTMLButtonElement | null;
+const saMapNext = document.getElementById('saMapNext') as HTMLButtonElement | null;
 const saFactionCards = document.getElementById('saFactionCards')!;
 const saShipCards = document.getElementById('saShipCards')!;
+const saShipViewport = document.getElementById('saShipViewport')!;
+const saShipPrev = document.getElementById('saShipPrev') as HTMLButtonElement | null;
+const saShipNext = document.getElementById('saShipNext') as HTMLButtonElement | null;
 const saPlanetStage = document.getElementById('saPlanetStage')!;
 const menuPreview3dCanvas = document.getElementById('menuPreview3d') as HTMLCanvasElement;
 const saStageArt = document.getElementById('saStageArt') as HTMLImageElement | null;
@@ -208,8 +215,6 @@ const rspDeployBtn = document.getElementById('rspDeployBtn') as HTMLButtonElemen
 
 const btnResume = document.getElementById('btnResume') as HTMLButtonElement;
 const btnAssaultSwitchShip = document.getElementById('btnAssaultSwitchShip') as HTMLButtonElement | null;
-const btnO66Continue = document.getElementById('btnO66Continue') as HTMLButtonElement;
-const o66CpLabel = document.getElementById('o66CpLabel')!;
 const btnCampaignContinue = document.getElementById('btnCampaignContinue') as HTMLButtonElement | null;
 const campaignCpLabel = document.getElementById('campaignCpLabel');
 const campaignProgBadge = document.getElementById('campaignProgBadge');
@@ -467,7 +472,7 @@ const pendingOpts = {
   vrRequested: false,
 };
 
-type MenuView = 'main' | 'assault' | 'squadrons' | 'nonnah' | 'podrace' | 'coruscant' | 'options' | 'debug' | 'credits' | 'showcase' | 'changelog';
+type MenuView = 'main' | 'campaign' | 'assault' | 'squadrons' | 'nonnah' | 'podrace' | 'coruscant' | 'options' | 'debug' | 'credits' | 'showcase' | 'changelog';
 type MissionCategory = 'starfighter' | 'on_foot';
 type SquadronMissionId =
   | 'nonnah'
@@ -475,17 +480,18 @@ type SquadronMissionId =
   | 'kile2'
   | 'sullust'
   | 'geonosis_jedi'
+  | 'order66_campaign'
   | 'escape_order_campaign'
   | 'escape_order_tython'
   | 'tython_free_roam'
   | 'escape_order_monolith'
-  | 'order66_campaign'
   | 'republic_commando';
 
 interface SquadronMissionMeta {
   id: SquadronMissionId;
   category: MissionCategory;
   title: string;
+  shortTitle: string;
   series: string;
   subtitle: string;
   description: string;
@@ -499,122 +505,133 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
     id: 'nonnah',
     category: 'starfighter',
     title: 'The Search for the Nonnah',
+    shortTitle: 'The Search for the Nonnah',
     series: 'Rogue Squadron 3D / Mission 03',
     subtitle: 'Chorax Fog Basin / X-Wing Briefing & Escort',
     description: 'Receive Admiral Ackbar X-Wing tactical briefing, locate the crashed Lambda shuttle Nonnah in the Chorax lake mist, defend it from walkers and TIE Bombers, and escort its liftoff.',
     accent: '#5cead8',
     focus: 'nonnah',
-    actionLabel: 'Mission Briefing',
+    actionLabel: 'Deploy',
   },
   {
     id: 'corellia',
     category: 'starfighter',
     title: 'Defection at Corellia',
+    shortTitle: 'Defection at Corellia',
     series: 'Rogue Squadron 3D / Mission 04',
     subtitle: 'Coronet City Coastal Bay / Madine Escort',
     description: 'Fly above golden-hour Coronet City under a looming Star Destroyer, escort General Crix Madine defector Lambda shuttle past harbor turbolasers and TIE wings, and collapse the jamming blockade.',
     accent: '#ffbe66',
     focus: 'corellia',
-    actionLabel: 'Mission Briefing',
+    actionLabel: 'Deploy',
   },
   {
     id: 'kile2',
     category: 'starfighter',
     title: 'Assault on Kile II',
+    shortTitle: 'Assault on Kile II',
     series: 'Rogue Squadron 3D / Mission 08',
     subtitle: 'Ochre Sandstone Canyons / Imperial Spaceport',
     description: 'Thread twisting red sandstone canyons to knock out 6 Imperial Sensor Arrays, storm the elevated Spaceport plateau, smash 6 Fuel Silos and 3 Sentinel Transports, and demolish the Command Center.',
     accent: '#ff9652',
     focus: 'kile2',
-    actionLabel: 'Mission Briefing',
+    actionLabel: 'Deploy',
   },
   {
     id: 'sullust',
     category: 'starfighter',
     title: 'Raid on Sullust',
+    shortTitle: 'Raid on Sullust',
     series: 'Rogue Squadron 3D / Mission 14',
     subtitle: 'Volcanic Caldera / X-Wing Briefing & 3D Rebel Hangar',
     description: 'Receive Admiral Ackbar tactical briefing, deploy in the T-65B X-Wing or 3D Rebel Hangar fleet, collapse Sullust magma laser shields across 6 transmitters, and destroy 4 magma capacitors.',
     accent: '#ff8a46',
     focus: 'sullust',
-    actionLabel: 'Mission Briefing',
+    actionLabel: 'Deploy',
   },
   {
     id: 'geonosis_jedi',
     category: 'starfighter',
     title: 'Geonosis: Hammer and Anvil',
+    shortTitle: 'Geonosis: Hammer and Anvil',
     series: 'Star Wars: Jedi Starfighter',
     subtitle: 'Adi Gallia & Nym vs Cavik Toth / 3D Republic Hangar',
     description: 'Launch from the 3D Republic Hangar in Adi Gallia Delta-7 or Jedi Interceptors, unleash chaining Force Lightning Storm, destroy Trihexalon depots with Nym, and defeat Cavik Toth.',
     accent: '#ff9a4a',
     focus: 'geonosis',
-    actionLabel: 'Enter Hangar',
-  },
-  {
-    id: 'escape_order_campaign',
-    category: 'on_foot',
-    title: 'Escape the Order (Acts I - IV)',
-    series: 'Story Campaign / Playable Mace Windu',
-    subtitle: 'Coruscant -> Star Destroyer -> Ice Moon -> Tython -> Monolith Finale',
-    description: 'Play as Mace Windu across all 4 Acts: survive Coruscant Level 1313 using only the Force, shatter an Imperial Star Destroyer in your Purple Eta-2, purify a Sith crystal on the Ice Moon, liberate Tython with your Battle-Droid arm and Rebel Base, and ascend the Tython Monolith Summit to face the Shadow Master.',
-    accent: '#c288ff',
-    focus: 'escape_campaign',
-    actionLabel: 'Start Campaign',
-  },
-  {
-    id: 'escape_order_tython',
-    category: 'on_foot',
-    title: 'Act III: Planet Tython (Open World)',
-    series: 'Escape the Order / Direct Chapter Jump',
-    subtitle: 'Whills Temples / Battle-Droid Arm / Chiss Inquisitors / AT-AT Boss',
-    description: 'Jump directly into Act III on explorable Planet Tython: salvage a Battle-Droid right arm and Samurai-Jedi Clone armor, duel Eleventh Sister & Twelfth Brother, liberate 3 Imperial towns to expand your Rebel Base fleet, race the Tython Podrace circuit, and Force-topple an Imperial AT-AT off the stormy western cliffs.',
-    accent: '#78ecff',
-    focus: 'tython',
-    actionLabel: 'Deploy to Tython',
-  },
-  {
-    id: 'tython_free_roam',
-    category: 'on_foot',
-    title: 'Tython Free Roam',
-    series: 'Open World Sandbox / All Gear & Fleet Unlocked',
-    subtitle: 'Mace Cliffside Sanctuary / All Rebel Base Starfighters / Temples & Patrols',
-    description: 'Explore Planet Tython freely with zero forced story locks: full Samurai-Jedi armor, Battle-Droid right arm, purified white lightsaber staff, all Force powers, Lightsaber Workbench, every Rebel Base starfighter unlocked, plus all Whills Temples, Imperial towns, Podrace circuit, and patrols active.',
-    accent: '#68f2c8',
-    focus: 'tython',
-    actionLabel: 'Explore Tython',
-  },
-  {
-    id: 'escape_order_monolith',
-    category: 'on_foot',
-    title: 'Act IV: Tython Monolith Summit',
-    series: 'Escape the Order / Act IV Climax',
-    subtitle: 'Tython Summit / Grand Admiral Thrawn / 3-Phase Shadow Master Duel',
-    description: 'Ascend Tython far-side summit in full Samurai-Jedi armor with your Purified White Lightsaber Staff. Confront Grand Admiral Thrawn at the obsidian altar, uncover the true Shadow Master behind the Empire, and duel across 3 For-Honor phases to decide the fate of the Whills.',
-    accent: '#ff5670',
-    focus: 'monolith',
-    actionLabel: 'Ascend Monolith',
+    actionLabel: 'Deploy',
   },
   {
     id: 'order66_campaign',
     category: 'on_foot',
     title: 'Order 66: Escape to the Ice Moon',
+    shortTitle: 'Order 66',
     series: 'On Foot Story Campaign / 5 Acts',
     subtitle: 'Coruscant Temple -> Cyberpunk City -> Jungle -> Orbit -> Ice Moon',
     description: 'Survive Directive 66 with your lightsaber and 5 Force powers across 5 connected acts with auto-saving checkpoints, speeder bike chase, ARC-170 orbital escape, and the Ice Moon Holocron.',
     accent: '#7cc8ff',
     focus: 'order66',
-    actionLabel: 'Deploy Story',
+    actionLabel: 'Deploy',
   },
   {
     id: 'republic_commando',
     category: 'on_foot',
     title: 'Republic Commando: Geonosis Hive',
+    shortTitle: 'Republic Commando',
     series: 'First-Person Tactical Shooter / Delta Squad',
     subtitle: 'Boss, Sev, Fixer & Scorch / Dark Subterranean Hive',
     description: 'Crash-land in a burning LAAT/i inside Stalgasin Hive. Command Delta Squad through dark catacombs, wield the 3-mode DC-17m rifle & wrist vibroblade, breach the foundry blast door, and destroy 3 Core Conduits.',
     accent: '#5ee8ff',
     focus: 'rc_geonosis',
-    actionLabel: 'Deploy Delta Squad',
+    actionLabel: 'Deploy',
+  },
+  {
+    id: 'tython_free_roam',
+    category: 'on_foot',
+    title: 'Tython Free Roam',
+    shortTitle: 'Tython Free Roam',
+    series: 'Open World Sandbox / All Gear & Fleet Unlocked',
+    subtitle: 'Mace Cliffside Sanctuary / All Rebel Base Starfighters / Temples & Patrols',
+    description: 'Explore Planet Tython freely with zero forced story locks: full Samurai-Jedi armor, Battle-Droid right arm, purified white lightsaber staff, all Force powers, Lightsaber Workbench, every Rebel Base starfighter unlocked, plus all Whills Temples, Imperial towns, Podrace circuit, and patrols active.',
+    accent: '#68f2c8',
+    focus: 'tython',
+    actionLabel: 'Deploy',
+  },
+  {
+    id: 'escape_order_campaign',
+    category: 'on_foot',
+    title: 'Escape the Order (Acts I - IV)',
+    shortTitle: 'Escape the Order',
+    series: 'Story Campaign / Playable Mace Windu',
+    subtitle: 'Coruscant -> Star Destroyer -> Ice Moon -> Tython -> Monolith Finale',
+    description: 'Play as Mace Windu across all 4 Acts: survive Coruscant Level 1313 using only the Force, shatter an Imperial Star Destroyer in your Purple Eta-2, purify a Sith crystal on the Ice Moon, liberate Tython with your Battle-Droid arm and Rebel Base, and ascend the Tython Monolith Summit to face the Shadow Master.',
+    accent: '#c288ff',
+    focus: 'escape_campaign',
+    actionLabel: 'Deploy',
+  },
+  {
+    id: 'escape_order_tython',
+    category: 'on_foot',
+    title: 'Act III: Planet Tython (Open World)',
+    shortTitle: 'Act III: Planet Tython',
+    series: 'Escape the Order / Direct Chapter Jump',
+    subtitle: 'Whills Temples / Battle-Droid Arm / Chiss Inquisitors / AT-AT Boss',
+    description: 'Jump directly into Act III on explorable Planet Tython: salvage a Battle-Droid right arm and Samurai-Jedi Clone armor, duel Eleventh Sister & Twelfth Brother, liberate 3 Imperial towns to expand your Rebel Base fleet, race the Tython Podrace circuit, and Force-topple an Imperial AT-AT off the stormy western cliffs.',
+    accent: '#78ecff',
+    focus: 'tython',
+    actionLabel: 'Deploy',
+  },
+  {
+    id: 'escape_order_monolith',
+    category: 'on_foot',
+    title: 'Act IV: Tython Monolith Summit',
+    shortTitle: 'Act IV: Tython Monolith',
+    series: 'Escape the Order / Act IV Climax',
+    subtitle: 'Tython Summit / Grand Admiral Thrawn / 3-Phase Shadow Master Duel',
+    description: 'Ascend Tython far-side summit in full Samurai-Jedi armor with your Purified White Lightsaber Staff. Confront Grand Admiral Thrawn at the obsidian altar, uncover the true Shadow Master behind the Empire, and duel across 3 For-Honor phases to decide the fate of the Whills.',
+    accent: '#ff5670',
+    focus: 'monolith',
+    actionLabel: 'Deploy',
   },
 ];
 
@@ -624,6 +641,18 @@ const getMissionsInCategory = (cat: MissionCategory = selectedMissionCategory) =
 
 let currentView: MenuView = 'main';
 let assaultStep = 0; // 0: Era -> 1: Planet -> 2: Faction -> 3: Starfighter
+let shipLockedIn = false;
+const SA_PLANET_SHORT_NAMES: Record<AssaultMapId, string> = {
+  coruscant: 'Coruscant',
+  geonosis: 'Geonosis',
+  kamino: 'Kamino',
+  lucrehulk_dock: 'Orbital Ring-Dock',
+  death_star: 'Death Star',
+  hoth: 'Hoth',
+  cloud_city: 'Bespin',
+  scarif: 'Scarif',
+  endor_executor: 'Endor',
+};
 let podraceStep = 0; // 0: Circuit -> 1: Podracer
 let selectedEra: AssaultEra = 'clone_wars';
 let selectedMap: AssaultMapId = 'coruscant';
@@ -1126,6 +1155,7 @@ const syncPodStatBars = (sp: PodracerSpec | null) => {
 const updateAssaultPreview = () => {
   if (
     currentView !== 'assault' &&
+    currentView !== 'campaign' &&
     currentView !== 'squadrons' &&
     currentView !== 'nonnah' &&
     currentView !== 'podrace' &&
@@ -1134,6 +1164,13 @@ const updateAssaultPreview = () => {
   ) {
     saPodStats.style.display = 'none';
     saPlanetStage.style.display = 'none';
+    menuPreview3d.syncVisible();
+    return;
+  }
+  if (currentView === 'assault') {
+    saPodStats.style.display = 'none';
+    saPlanetStage.style.display = 'none';
+    galaxyFx.setFocus(selectedMap, false);
     menuPreview3d.syncVisible();
     return;
   }
@@ -1152,7 +1189,20 @@ const updateAssaultPreview = () => {
             ? 'none'
             : selectedMap;
 
-  if (currentView === 'showcase') {
+  if (currentView === 'campaign') {
+    syncPodStatBars(null);
+    if (hoverPreview) {
+      preview = hoverPreview.preview;
+      title = hoverPreview.title;
+      sub = hoverPreview.sub;
+      focus = hoverPreview.focus ?? 'escape_campaign';
+    } else {
+      preview = { kind: 'planet', mapId: 'coruscant' };
+      title = 'Story Campaign: Escape the Order';
+      sub = '';
+      focus = 'escape_campaign';
+    }
+  } else if (currentView === 'showcase') {
     syncPodStatBars(null);
     if (hoverPreview) {
       preview = hoverPreview.preview;
@@ -1213,8 +1263,8 @@ const updateAssaultPreview = () => {
     const m = SQUADRON_MISSIONS.find((x) => x.id === selectedSquadronMission) ?? SQUADRON_MISSIONS[0];
     const campSaved = m.id === 'escape_order_campaign' ? EscapeOrderCampaign.getSavedCheckpoint() : null;
     preview = hoverPreview?.preview ?? { kind: 'mission', id: m.id };
-    title = hoverPreview?.title ?? m.title;
-    sub = hoverPreview?.sub ?? `${m.series} - ${m.description}`;
+    title = hoverPreview?.title ?? m.shortTitle;
+    sub = '';
     focus = hoverPreview?.focus ?? (m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 9 ? 'monolith' : m.focus);
   } else {
     syncPodStatBars(null);
@@ -1336,6 +1386,7 @@ const renderStageEmblemShowcase = (preview: Extract<MenuPreviewSpec, { kind: 'er
   if (preview) {
     saPlanetTitle.textContent = title;
     saPlanetSub.textContent = sub;
+    saPlanetSub.style.display = sub ? 'block' : 'none';
     saPlanetStage.style.display = 'block';
     const paintPath = resolveStagePaintingPath(preview);
     if (preview.kind === 'era' || preview.kind === 'faction') {
@@ -1460,10 +1511,56 @@ podSplitPills?.querySelectorAll<HTMLButtonElement>('[data-pod-split]').forEach((
 podP2Prev?.addEventListener('click', (e) => { e.stopPropagation(); cyclePodraceP2(-1); });
 podP2Next?.addEventListener('click', (e) => { e.stopPropagation(); cyclePodraceP2(1); });
 
+const positionCarouselTrack = (viewport: HTMLElement | null, track: HTMLElement | null, activeSelector: string) => {
+  if (!viewport || !track) return;
+  const cards = Array.from(track.children) as HTMLElement[];
+  const idx = Math.max(0, cards.findIndex((c) => c.matches(activeSelector)));
+  const card = cards[idx];
+  if (!card) {
+    track.style.transform = '';
+    return;
+  }
+  const vpW = viewport.clientWidth || 780;
+  const cardCenter = card.offsetLeft + card.offsetWidth * 0.5;
+  const tx = vpW * 0.5 - cardCenter;
+  track.style.transform = `translate3d(${Math.round(tx)}px, 0, 0)`;
+};
+
+const syncShipLockView = () => {
+  const lockedNow = currentView === 'assault' && assaultStep === 3 && shipLockedIn;
+  let activeMedia: HTMLElement | null = null;
+  saShipCards.querySelectorAll<HTMLButtonElement>('[data-ship]').forEach((b) => {
+    const isSel = b.dataset.ship === selectedShip;
+    const isLock = isSel && lockedNow;
+    b.classList.toggle('active', isSel);
+    b.classList.toggle('locked', isLock);
+    const media = b.querySelector<HTMLElement>('.sbCarMedia');
+    const img = b.querySelector<HTMLImageElement>('img');
+    const waitEl = b.querySelector<HTMLElement>('.sbCarThumbWait');
+    if (isLock && media) {
+      activeMedia = media;
+      if (img) img.style.visibility = 'hidden';
+      if (waitEl) waitEl.style.visibility = 'hidden';
+    } else {
+      if (img) img.style.visibility = '';
+      if (waitEl) waitEl.style.visibility = '';
+    }
+  });
+  if (lockedNow && activeMedia) {
+    const liv = selectedShip === 'firespray' ? (selectedEra === 'clone_wars' ? 'jango' : 'boba') : undefined;
+    menuPreview3d.mountCanvasInto(activeMedia);
+    menuPreview3d.setSpinEnabled(true);
+    menuPreview3d.show({ kind: 'ship', variant: selectedShip, livery: liv });
+  } else {
+    menuPreview3d.mountCanvasInto(null);
+    menuPreview3d.setSpinEnabled(true);
+  }
+};
+
 const syncAssaultWizardChrome = () => {
   ensureMapMatchesEra();
   const eraMeta = ASSAULT_ERAS.find((e) => e.id === selectedEra) ?? ASSAULT_ERAS[0];
-  const mapMeta = ASSAULT_MAPS.find((m) => m.id === selectedMap) ?? getEraAssaultMaps(selectedEra)[0] ?? ASSAULT_MAPS[0];
+  const mapLabel = SA_PLANET_SHORT_NAMES[selectedMap] ?? (ASSAULT_MAPS.find((m) => m.id === selectedMap)?.name ?? selectedMap);
   const facName = selectedFaction === 'alliance' ? eraMeta.allianceName : eraMeta.empireName;
   const shipMeta = getMapAssaultShips(selectedEra, selectedFaction).find((s) => s.variant === selectedShip);
 
@@ -1479,17 +1576,31 @@ const syncAssaultWizardChrome = () => {
   const padHints = isControllerActive();
   const splitHint = padHints ? ' | [X] Players | [Y] P2 Ship' : '';
   const tabHint = padHints ? `  [L1 / R1 STEP${splitHint}]` : '';
-  if (assaultStep === 0) saCrumb.textContent = `STEP 1 OF 4 / SELECT ERA${tabHint}`;
-  else if (assaultStep === 1) saCrumb.textContent = `${eraMeta.name} / SELECT PLANET${tabHint}`;
-  else if (assaultStep === 2) saCrumb.textContent = `${eraMeta.name} / ${mapMeta.name} / SELECT FACTION${tabHint}`;
-  else saCrumb.textContent = `${eraMeta.name} / ${mapMeta.name} / ${facName}${shipMeta ? ` / ${shipMeta.name}` : ''}${tabHint}`;
+  if (assaultStep === 0) saCrumb.textContent = `SELECT ERA${tabHint}`;
+  else if (assaultStep === 1) saCrumb.textContent = `${eraMeta.name.toUpperCase()} / ${mapLabel.toUpperCase()}${tabHint}`;
+  else if (assaultStep === 2) saCrumb.textContent = `${eraMeta.name.toUpperCase()} / ${mapLabel.toUpperCase()} / ${facName.toUpperCase()}${tabHint}`;
+  else saCrumb.textContent = `${mapLabel.toUpperCase()} / ${facName.toUpperCase()} / ${(shipMeta ? shipMeta.name : selectedShip).toUpperCase()}${shipLockedIn ? ' (LOCKED)' : ''}${tabHint}`;
 
   saBackBtn.textContent = padHints ? 'Back [B]' : 'Back';
-  saLaunchBtn.textContent = assaultStep < 3
-    ? (padHints ? 'Next [A]' : 'Next')
-    : (padHints ? 'Launch [A]' : 'Launch');
+  if (assaultStep < 3) {
+    saLaunchBtn.textContent = padHints ? 'Next [A]' : 'Next';
+  } else if (!shipLockedIn) {
+    saLaunchBtn.textContent = padHints ? 'Lock In Ship [A]' : 'Lock In Ship';
+  } else {
+    saLaunchBtn.textContent = padHints ? 'Launch Battle [A]' : 'Launch Battle';
+  }
   syncAssaultSplitUI();
   updateAssaultPreview();
+  if (assaultStep === 1) {
+    requestAnimationFrame(() => positionCarouselTrack(saMapViewport, saMapCards, '.sbCarCard.active'));
+  }
+  if (assaultStep === 3) {
+    syncShipLockView();
+    requestAnimationFrame(() => positionCarouselTrack(saShipViewport, saShipCards, '.sbCarCard.active'));
+  } else {
+    menuPreview3d.mountCanvasInto(null);
+    menuPreview3d.setSpinEnabled(true);
+  }
 };
 
 const syncSquadronChrome = () => {
@@ -1499,12 +1610,9 @@ const syncSquadronChrome = () => {
   }
   const m = list.find((x) => x.id === selectedSquadronMission) ?? list[0] ?? SQUADRON_MISSIONS[0];
   const padHints = isControllerActive();
-  const tabHint = padHints ? '  [L1 / R1 CATEGORY]' : '  [Q / E OR LEFT / RIGHT CATEGORY]';
   missionCategoryTabs.querySelectorAll<HTMLButtonElement>('[data-mission-cat]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.missionCat === selectedMissionCategory);
   });
-  const catLabel = selectedMissionCategory === 'starfighter' ? 'STARFIGHTER' : 'ON FOOT';
-  squadronCrumb.textContent = `${catLabel} / ${m.title.toUpperCase()}${tabHint}`;
   squadronBackBtn.textContent = padHints ? 'Back [B]' : 'Back';
   let actLbl = m.actionLabel;
   if (m.id === 'order66_campaign') {
@@ -1526,6 +1634,7 @@ const setMissionCategory = (cat: MissionCategory) => {
   if (list.length > 0 && !list.some((x) => x.id === selectedSquadronMission)) {
     selectedSquadronMission = list[0].id;
   }
+  audio.playUiSound('carousel');
   renderSquadronMissions();
   syncSquadronChrome();
   scrollActiveSquadronCardIntoView();
@@ -1773,39 +1882,33 @@ hgLaunchBtn.addEventListener('click', (e) => {
   confirmHangarSortieLaunch();
 });
 
+let saMapRenderedKey = '';
+let saShipRenderedKey = '';
+let saShipBuildToken = 0;
+
 const renderAssaultEras = () => {
   saEraCards.innerHTML = ASSAULT_ERAS.map((e) => {
     const accent = e.id === 'clone_wars' ? '#68dcff' : '#ffb85c';
-    const planetCount = getEraAssaultMaps(e.id).length;
     const crests =
       e.id === 'clone_wars'
-        ? `<span class="saCardCrest" title="Galactic Republic">${getCanonEmblemSvg('republic', '#78e2ff')}</span><span class="saCardCrest" title="Separatist Alliance">${getCanonEmblemSvg('cis', '#ff7a58')}</span>`
-        : `<span class="saCardCrest" title="Rebel Alliance">${getCanonEmblemSvg('rebel', '#ffa448')}</span><span class="saCardCrest" title="Galactic Empire">${getCanonEmblemSvg('empire', '#e8f0fa')}</span>`;
+        ? `<span class="sbSideCrest">${getCanonEmblemSvg('republic', '#78e2ff')}</span><span class="sbSideCrest">${getCanonEmblemSvg('cis', '#ff7a58')}</span>`
+        : `<span class="sbSideCrest">${getCanonEmblemSvg('rebel', '#ffa448')}</span><span class="sbSideCrest">${getCanonEmblemSvg('empire', '#e8f0fa')}</span>`;
     return `
-    <button class="saCard ${e.id === selectedEra ? 'active' : ''}" data-era="${e.id}" style="--card-accent:${accent}">
-      <div class="saCardHead">
-        <span class="saCardBadge">${planetCount} Canon Theaters</span>
-        <span class="saCardCrests">${crests}</span>
-      </div>
-      <div class="saCardTitle">${e.name}</div>
-      <div class="saCardSub">${e.subtitle}</div>
+    <button class="sbSideCard ${e.id === selectedEra ? 'active' : ''}" data-era="${e.id}" style="--card-accent:${accent}">
+      <div class="sbSideCrests">${crests}</div>
+      <div class="sbSideName">${e.name}</div>
     </button>
   `;
   }).join('');
   saEraCards.querySelectorAll<HTMLButtonElement>('[data-era]').forEach((b) => {
     const era = ASSAULT_ERAS.find((x) => x.id === b.dataset.era)!;
-    const firstMap = getEraAssaultMaps(era.id)[0]?.id ?? selectedMap;
-    b.addEventListener('mouseenter', () => {
-      hoverPreview = { preview: { kind: 'era', era: era.id }, title: era.name, sub: era.subtitle, focus: firstMap };
-      updateAssaultPreview();
-    });
-    b.addEventListener('mouseleave', () => { hoverPreview = null; updateAssaultPreview(); });
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       selectedEra = era.id;
       ensureMapMatchesEra();
       const opts = getMapAssaultShips(selectedEra, selectedFaction);
       if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
+      audio.playUiSound('select');
       setAssaultStep(1);
     });
   });
@@ -1814,37 +1917,48 @@ const renderAssaultEras = () => {
 const renderAssaultMaps = () => {
   ensureMapMatchesEra();
   const eraMaps = getEraAssaultMaps(selectedEra);
+  const key = eraMaps.map((m) => m.id).join(',');
+  if (key === saMapRenderedKey && saMapCards.children.length === eraMaps.length) {
+    saMapCards.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.map === selectedMap);
+    });
+    requestAnimationFrame(() => positionCarouselTrack(saMapViewport, saMapCards, '.sbCarCard.active'));
+    return;
+  }
+  saMapRenderedKey = key;
   saMapCards.innerHTML = eraMaps.map((m) => `
-    <button class="saCard ${m.id === selectedMap ? 'active' : ''}" data-map="${m.id}" style="--card-accent:${m.accent}">
-      <span class="saCardBadge">${m.environment}</span>
-      <div class="saCardTitle">${m.name}</div>
-      <div class="saCardSub">${m.subtitle}</div>
+    <button class="sbCarCard ${m.id === selectedMap ? 'active' : ''}" data-map="${m.id}" style="--card-accent:${m.accent}">
+      <div class="sbCarMedia">
+        <img alt="" />
+      </div>
+      <div class="sbCarName">${SA_PLANET_SHORT_NAMES[m.id] ?? m.name}</div>
     </button>
   `).join('');
   saMapCards.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((b) => {
     const map = eraMaps.find((m) => m.id === b.dataset.map)!;
-    b.addEventListener('mouseenter', () => {
-      hoverPreview = { preview: { kind: 'planet', mapId: map.id }, title: map.name, sub: map.subtitle, focus: map.id };
-      updateAssaultPreview();
-    });
-    b.addEventListener('mouseleave', () => { hoverPreview = null; updateAssaultPreview(); });
+    const imgEl = b.querySelector<HTMLImageElement>('img');
+    setImgWithFallback(imgEl, planetImageUrl(map.id));
     b.addEventListener('click', (e) => {
       e.stopPropagation();
-      selectedMap = map.id;
-      const opts = getMapAssaultShips(selectedEra, selectedFaction);
-      if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
-      setAssaultStep(2);
+      if (map.id === selectedMap) {
+        audio.playUiSound('select');
+        setAssaultStep(2);
+      } else {
+        selectedMap = map.id;
+        const opts = getMapAssaultShips(selectedEra, selectedFaction);
+        if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
+        audio.playUiSound('carousel');
+        renderAssaultMaps();
+        syncAssaultWizardChrome();
+      }
     });
   });
+  requestAnimationFrame(() => positionCarouselTrack(saMapViewport, saMapCards, '.sbCarCard.active'));
 };
 
 const renderAssaultFactions = () => {
   ensureMapMatchesEra();
   const eraMeta = ASSAULT_ERAS.find((e) => e.id === selectedEra) ?? ASSAULT_ERAS[0];
-  const allList = getMapAssaultShips(selectedEra, 'alliance');
-  const empList = getMapAssaultShips(selectedEra, 'empire');
-  const allShips = allList.map((s) => s.name).join(' / ');
-  const empShips = empList.map((s) => s.name).join(' / ');
   const allCrest =
     selectedEra === 'clone_wars'
       ? getCanonEmblemSvg('republic', '#78e2ff')
@@ -1854,37 +1968,23 @@ const renderAssaultFactions = () => {
       ? getCanonEmblemSvg('cis', '#ff7a58')
       : getCanonEmblemSvg('empire', '#e8f0fa');
   saFactionCards.innerHTML = `
-    <button class="saCard ${selectedFaction === 'alliance' ? 'active' : ''}" data-faction="alliance" style="--card-accent:#68e0ff">
-      <div class="saCardHead">
-        <span class="saCardBadge">${allList.length} Canon Craft</span>
-        <span class="saCardCrests"><span class="saCardCrest">${allCrest}</span></span>
-      </div>
-      <div class="saCardTitle">${eraMeta.allianceName}</div>
-      <div class="saCardSub">${allShips}</div>
+    <button class="sbSideCard ${selectedFaction === 'alliance' ? 'active' : ''}" data-faction="alliance" style="--card-accent:#68e0ff">
+      <div class="sbSideCrests"><span class="sbSideCrest">${allCrest}</span></div>
+      <div class="sbSideName">${eraMeta.allianceName}</div>
     </button>
-    <button class="saCard ${selectedFaction === 'empire' ? 'active' : ''}" data-faction="empire" style="--card-accent:#ff685e">
-      <div class="saCardHead">
-        <span class="saCardBadge">${empList.length} Canon Craft</span>
-        <span class="saCardCrests"><span class="saCardCrest">${empCrest}</span></span>
-      </div>
-      <div class="saCardTitle">${eraMeta.empireName}</div>
-      <div class="saCardSub">${empShips}</div>
+    <button class="sbSideCard ${selectedFaction === 'empire' ? 'active' : ''}" data-faction="empire" style="--card-accent:#ff685e">
+      <div class="sbSideCrests"><span class="sbSideCrest">${empCrest}</span></div>
+      <div class="sbSideName">${eraMeta.empireName}</div>
     </button>
   `;
   saFactionCards.querySelectorAll<HTMLButtonElement>('[data-faction]').forEach((b) => {
     const fac = b.dataset.faction as AssaultFaction;
-    const title = fac === 'alliance' ? eraMeta.allianceName : eraMeta.empireName;
-    const sub = fac === 'alliance' ? allShips : empShips;
-    b.addEventListener('mouseenter', () => {
-      hoverPreview = { preview: { kind: 'faction', era: selectedEra, faction: fac }, title, sub, focus: selectedMap };
-      updateAssaultPreview();
-    });
-    b.addEventListener('mouseleave', () => { hoverPreview = null; updateAssaultPreview(); });
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       selectedFaction = fac;
       const opts = getMapAssaultShips(selectedEra, selectedFaction);
       if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
+      audio.playUiSound('select');
       setAssaultStep(3);
     });
   });
@@ -1894,47 +1994,130 @@ const renderAssaultShips = () => {
   ensureMapMatchesEra();
   const opts = getMapAssaultShips(selectedEra, selectedFaction);
   if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
+  const key = `${selectedEra}|${selectedFaction}|${selectedMap}|${opts.map((o) => o.variant).join(',')}`;
+  if (key === saShipRenderedKey && saShipCards.children.length === opts.length) {
+    syncShipLockView();
+    requestAnimationFrame(() => positionCarouselTrack(saShipViewport, saShipCards, '.sbCarCard.active'));
+    return;
+  }
+  saShipRenderedKey = key;
+  const buildTok = ++saShipBuildToken;
   const facAccent = selectedFaction === 'alliance' ? '#68e0ff' : '#ff685e';
   saShipCards.innerHTML = opts.map((o) => `
-    <button class="saCard ${o.variant === selectedShip ? 'active' : ''}" data-faction="${selectedFaction}" data-ship="${o.variant}" style="--card-accent:${facAccent}">
-      <span class="saCardBadge">${o.role}</span>
-      <div class="saCardTitle">${o.name}</div>
-      <div class="saCardSub">${o.stats}</div>
+    <button class="sbCarCard ${o.variant === selectedShip ? 'active' : ''}" data-faction="${selectedFaction}" data-ship="${o.variant}" style="--card-accent:${facAccent}">
+      <div class="sbCarMedia">
+        <div class="sbCarThumbWait">Starfighter</div>
+        <img alt="" style="display:none" />
+      </div>
+      <div class="sbCarName">${o.name}</div>
     </button>
   `).join('');
-  saShipCards.querySelectorAll<HTMLButtonElement>('[data-ship]').forEach((b) => {
-    const opt = opts.find((o) => o.variant === b.dataset.ship);
-    b.addEventListener('mouseenter', () => {
-      if (!opt) return;
+
+  const cardEls = Array.from(saShipCards.querySelectorAll<HTMLButtonElement>('[data-ship]'));
+  const orderedIndices = cardEls
+    .map((_, idx) => idx)
+    .sort((a, b) => (cardEls[a].dataset.ship === selectedShip ? -1 : cardEls[b].dataset.ship === selectedShip ? 1 : a - b));
+
+  void (async () => {
+    for (const idx of orderedIndices) {
+      if (buildTok !== saShipBuildToken) return;
+      const b = cardEls[idx];
+      const opt = opts.find((o) => o.variant === b.dataset.ship);
+      if (!opt) continue;
       const liv = opt.variant === 'firespray' ? (selectedEra === 'clone_wars' ? 'jango' : 'boba') : undefined;
-      hoverPreview = {
-        preview: { kind: 'ship', variant: opt.variant, livery: liv },
-        title: opt.name,
-        sub: `${opt.role} / ${opt.stats}`,
-        focus: selectedMap,
-      };
-      updateAssaultPreview();
-    });
-    b.addEventListener('mouseleave', () => { hoverPreview = null; updateAssaultPreview(); });
+      const dataUrl = await menuPreview3d.captureShipThumb(opt.variant, liv);
+      if (buildTok !== saShipBuildToken || !b.isConnected || !dataUrl) continue;
+      const img = b.querySelector<HTMLImageElement>('img');
+      const waitEl = b.querySelector<HTMLElement>('.sbCarThumbWait');
+      if (img) {
+        img.src = dataUrl;
+        img.style.display = 'block';
+      }
+      if (waitEl) waitEl.style.display = 'none';
+    }
+  })();
+
+  cardEls.forEach((b) => {
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       const v = b.dataset.ship as ShipVariant;
-      selectedShip = v;
-      hoverPreview = null;
-      renderAssaultShips();
-      syncAssaultWizardChrome();
-    });
-    b.addEventListener('dblclick', (e) => {
-      e.stopPropagation();
-      selectedShip = b.dataset.ship as ShipVariant;
-      launchAssault();
+      if (v !== selectedShip) {
+        shipLockedIn = false;
+        selectedShip = v;
+        audio.playUiSound('carousel');
+        renderAssaultShips();
+        syncAssaultWizardChrome();
+      } else if (!shipLockedIn) {
+        shipLockedIn = true;
+        audio.playUiSound('lock');
+        syncShipLockView();
+        syncAssaultWizardChrome();
+      } else {
+        audio.playUiSound('select');
+        launchAssault();
+      }
     });
   });
+  syncShipLockView();
+  requestAnimationFrame(() => positionCarouselTrack(saShipViewport, saShipCards, '.sbCarCard.active'));
 };
+
+const cycleAssaultCarousel = (stepKind: 'map' | 'ship', dir: number) => {
+  if (stepKind === 'map') {
+    ensureMapMatchesEra();
+    const eraMaps = getEraAssaultMaps(selectedEra);
+    if (!eraMaps.length) return;
+    const cur = Math.max(0, eraMaps.findIndex((m) => m.id === selectedMap));
+    const next = eraMaps[(cur + dir + eraMaps.length) % eraMaps.length];
+    selectedMap = next.id;
+    const opts = getMapAssaultShips(selectedEra, selectedFaction);
+    if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
+    shipLockedIn = false;
+    audio.playUiSound('carousel');
+    renderAssaultMaps();
+    syncAssaultWizardChrome();
+  } else {
+    ensureMapMatchesEra();
+    const opts = getMapAssaultShips(selectedEra, selectedFaction);
+    if (!opts.length) return;
+    const cur = Math.max(0, opts.findIndex((o) => o.variant === selectedShip));
+    const next = opts[(cur + dir + opts.length) % opts.length];
+    selectedShip = next.variant;
+    shipLockedIn = false;
+    audio.playUiSound('carousel');
+    renderAssaultShips();
+    syncAssaultWizardChrome();
+  }
+};
+
+saMapPrev?.addEventListener('click', (e) => { e.stopPropagation(); cycleAssaultCarousel('map', -1); });
+saMapNext?.addEventListener('click', (e) => { e.stopPropagation(); cycleAssaultCarousel('map', 1); });
+saShipPrev?.addEventListener('click', (e) => { e.stopPropagation(); cycleAssaultCarousel('ship', -1); });
+saShipNext?.addEventListener('click', (e) => { e.stopPropagation(); cycleAssaultCarousel('ship', 1); });
+saMapViewport?.addEventListener('wheel', (e) => {
+  if (Math.abs(e.deltaX) + Math.abs(e.deltaY) < 4) return;
+  e.preventDefault();
+  cycleAssaultCarousel('map', (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) > 0 ? 1 : -1);
+}, { passive: false });
+saShipViewport?.addEventListener('wheel', (e) => {
+  if (Math.abs(e.deltaX) + Math.abs(e.deltaY) < 4) return;
+  e.preventDefault();
+  cycleAssaultCarousel('ship', (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) > 0 ? 1 : -1);
+}, { passive: false });
+window.addEventListener('resize', () => {
+  if (currentView !== 'assault') return;
+  if (assaultStep === 1) positionCarouselTrack(saMapViewport, saMapCards, '.sbCarCard.active');
+  else if (assaultStep === 3) positionCarouselTrack(saShipViewport, saShipCards, '.sbCarCard.active');
+});
 
 const setAssaultStep = (step: number) => {
   assaultStep = Math.max(0, Math.min(3, step));
   hoverPreview = null;
+  if (assaultStep !== 3) {
+    shipLockedIn = false;
+    menuPreview3d.mountCanvasInto(null);
+    menuPreview3d.setSpinEnabled(true);
+  }
   if (assaultStep === 0) renderAssaultEras();
   else if (assaultStep === 1) renderAssaultMaps();
   else if (assaultStep === 2) renderAssaultFactions();
@@ -1945,43 +2128,73 @@ const setAssaultStep = (step: number) => {
 saSteps.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => {
   b.addEventListener('click', (e) => {
     e.stopPropagation();
+    audio.playUiSound('carousel');
     setAssaultStep(Number(b.dataset.step));
   });
 });
 
+// Initialize Story Campaign sub-view Act orbital thumbnails & hover previews cleanly
+campaignSetup.querySelectorAll<HTMLButtonElement>('.campActCard').forEach((card) => {
+  const imgRel = card.dataset.campImg || 'assets/maps/coruscant.jpg';
+  const cardTitle = card.dataset.campTitle || 'Story Campaign';
+  const imgEl = card.querySelector<HTMLImageElement>('img');
+  setImgWithFallback(imgEl, assetUrl(imgRel));
+  const act = card.dataset.act || '';
+  card.addEventListener('mouseenter', () => {
+    const mapId: AssaultMapId | 'tython' =
+      act === 'level:campaign_tython' ? 'tython' : 'coruscant';
+    const missionId = act === 'level:campaign_act4' ? 'escape_order_monolith' : act === 'level:campaign_act2' ? 'order66_campaign' : '';
+    hoverPreview = {
+      preview: missionId ? { kind: 'mission', id: missionId } : { kind: 'planet', mapId },
+      title: cardTitle,
+      sub: '',
+      focus: focusForMenuAct(act),
+    };
+    const idx = visibleMenuBtns().indexOf(card);
+    if (idx >= 0) selectMenu(idx);
+    updateAssaultPreview();
+  });
+  card.addEventListener('mouseleave', () => {
+    hoverPreview = null;
+    updateAssaultPreview();
+  });
+  card.addEventListener('click', (e) => {
+    e.stopPropagation();
+    audio.playUiSound('select');
+    runAction(act);
+  });
+});
+
 const renderSquadronMissions = () => {
-  const earned = loadSavedSquadronMedals();
+  const sfCount = getMissionsInCategory('starfighter').length;
+  const ofCount = getMissionsInCategory('on_foot').length;
+  const sfTab = missionCategoryTabs.querySelector<HTMLButtonElement>('[data-mission-cat="starfighter"]');
+  const ofTab = missionCategoryTabs.querySelector<HTMLButtonElement>('[data-mission-cat="on_foot"]');
+  if (sfTab) sfTab.textContent = `Starfighter (${sfCount})`;
+  if (ofTab) ofTab.textContent = `On Foot (${ofCount})`;
+
   const list = getMissionsInCategory(selectedMissionCategory);
   if (!list.some((x) => x.id === selectedSquadronMission) && list.length > 0) {
     selectedSquadronMission = list[0].id;
   }
-  const o66Saved = Order66Mission.getSavedCheckpoint();
   const campSaved = EscapeOrderCampaign.getSavedCheckpoint();
-  squadronCards.innerHTML = list.map((m) => {
-    const med = earned[m.id];
-    let medBadge = med ? `<span class="sqMedalPill ${med.toLowerCase()}">${med} Medal</span>` : '';
-    if (!medBadge && m.id === 'order66_campaign' && o66Saved && o66Saved.cp > 0) {
-      medBadge = `<span class="sqMedalPill silver">Act ${o66Saved.act} Saved</span>`;
-    } else if (!medBadge && m.id === 'escape_order_campaign' && campSaved && campSaved.cp > 0) {
-      medBadge = `<span class="sqMedalPill silver">${campSaved.stageTag}</span>`;
-    }
-    return `
-    <button class="saCard ${m.id === selectedSquadronMission ? 'active' : ''}" data-sq-mission="${m.id}" style="--card-accent:${m.accent}">
-      ${medBadge}
-      <span class="saCardBadge">${m.series}</span>
-      <div class="saCardTitle">${m.title}</div>
-      <div class="saCardSub">${m.subtitle}</div>
+  squadronCards.innerHTML = list.map((m) => `
+    <button class="saCard saMissionClean hasThumb ${m.id === selectedSquadronMission ? 'active' : ''}" data-sq-mission="${m.id}" style="--card-accent:${m.accent}">
+      <img class="saMissionBg" alt="" />
+      <div class="saCardTitle">${m.shortTitle}</div>
     </button>
-  `;
-  }).join('');
+  `).join('');
   squadronCards.querySelectorAll<HTMLButtonElement>('[data-sq-mission]').forEach((b) => {
     const m = list.find((x) => x.id === b.dataset.sqMission)!;
+    const imgEl = b.querySelector<HTMLImageElement>('img');
+    const paintPath = resolveStagePaintingPath({ kind: 'mission', id: m.id }) ?? 'assets/maps/coruscant.jpg';
+    setImgWithFallback(imgEl, assetUrl(paintPath));
     const hovFocus = m.id === 'escape_order_campaign' && campSaved && campSaved.cp >= 9 ? 'monolith' : m.focus;
     b.addEventListener('mouseenter', () => {
       hoverPreview = {
         preview: { kind: 'mission', id: m.id },
-        title: m.title,
-        sub: `${m.series} - ${m.description}`,
+        title: m.shortTitle,
+        sub: '',
         focus: hovFocus,
       };
       updateAssaultPreview();
@@ -1994,10 +2207,12 @@ const renderSquadronMissions = () => {
       e.stopPropagation();
       const id = b.dataset.sqMission as SquadronMissionId;
       if (selectedSquadronMission === id) {
+        audio.playUiSound('select');
         confirmSquadronMission();
       } else {
         selectedSquadronMission = id;
         hoverPreview = null;
+        audio.playUiSound('move');
         renderSquadronMissions();
         syncSquadronChrome();
       }
@@ -2005,6 +2220,7 @@ const renderSquadronMissions = () => {
     b.addEventListener('dblclick', (e) => {
       e.stopPropagation();
       selectedSquadronMission = b.dataset.sqMission as SquadronMissionId;
+      audio.playUiSound('select');
       confirmSquadronMission();
     });
   });
@@ -2231,6 +2447,7 @@ coruscantSteps.querySelectorAll<HTMLButtonElement>('[data-cor-step]').forEach((b
 });
 
 const focusForMenuAct = (act?: string): GalaxyFocusId => {
+  if (act === 'view:campaign') return 'escape_campaign';
   if (act === 'view:assault') return 'assault';
   if (act === 'view:squadrons') {
     const m = SQUADRON_MISSIONS.find((x) => x.id === selectedSquadronMission);
@@ -2263,6 +2480,7 @@ renderCoruscantModes();
 renderCoruscantSpeeders();
 
 const activeContainer = (): HTMLElement =>
+  currentView === 'campaign' ? campaignSetup :
   currentView === 'assault' ? assaultSetup :
   currentView === 'squadrons' ? squadronSetup :
   currentView === 'nonnah' ? nonnahSetup :
@@ -2276,7 +2494,7 @@ const activeContainer = (): HTMLElement =>
 
 const visibleMenuBtns = () => {
   const box = activeContainer();
-  const base = Array.from(box.querySelectorAll<HTMLButtonElement>('.menuBtn, .actionBtn[data-back="1"]'))
+  const base = Array.from(box.querySelectorAll<HTMLButtonElement>('.menuBtn, .campActCard, .actionBtn[data-back="1"]'))
     .filter((b) => b.style.display !== 'none');
   const updBannerEl = document.getElementById('updateBanner');
   const updBtnEl = document.getElementById('updateInstallBtn') as HTMLButtonElement | null;
@@ -2299,12 +2517,35 @@ const selectMenu = (idx: number) => {
   menuIdx = ((idx % vis.length) + vis.length) % vis.length;
   allMenuBtns.forEach((b) => b.classList.remove('sel'));
   allBackBtns.forEach((b) => b.classList.remove('sel'));
+  campaignSetup.querySelectorAll<HTMLElement>('.campActCard').forEach((b) => b.classList.remove('sel'));
   document.getElementById('updateInstallBtn')?.classList.remove('sel');
   const cur = vis[menuIdx];
   cur?.classList.add('sel');
   cur?.scrollIntoView({ block: 'nearest' });
   if (currentView === 'main') {
     galaxyFx.setFocus(focusForMenuAct(cur?.dataset.act), true);
+  } else if (currentView === 'campaign') {
+    const act = cur?.dataset.act || '';
+    if (cur?.classList.contains('campActCard')) {
+      const mapId: AssaultMapId | 'tython' = act === 'level:campaign_tython' ? 'tython' : 'coruscant';
+      const missionId = act === 'level:campaign_act4' ? 'escape_order_monolith' : act === 'level:campaign_act2' ? 'order66_campaign' : '';
+      hoverPreview = {
+        preview: missionId ? { kind: 'mission', id: missionId } : { kind: 'planet', mapId },
+        title: cur.dataset.campTitle || 'Story Campaign',
+        sub: '',
+        focus: focusForMenuAct(act),
+      };
+    } else if (act === 'level:campaign_continue' || act === 'level:campaign_new') {
+      hoverPreview = {
+        preview: { kind: 'planet', mapId: 'coruscant' },
+        title: act === 'level:campaign_continue' ? 'Continue Story Campaign' : 'New Story Campaign',
+        sub: '',
+        focus: 'escape_campaign',
+      };
+    } else {
+      hoverPreview = null;
+    }
+    updateAssaultPreview();
   }
 };
 
@@ -2544,9 +2785,15 @@ const setView = (v: MenuView) => {
     markLatestCommitSeen();
     syncChangelogNewBadge();
   }
+  if (v !== 'assault') {
+    shipLockedIn = false;
+    menuPreview3d.mountCanvasInto(null);
+    menuPreview3d.setSpinEnabled(true);
+  }
   currentView = v;
   hoverPreview = null;
   menuBody.style.display = v === 'main' ? 'block' : 'none';
+  campaignSetup.style.display = v === 'campaign' ? 'block' : 'none';
   assaultSetup.style.display = v === 'assault' ? 'block' : 'none';
   squadronSetup.style.display = v === 'squadrons' ? 'block' : 'none';
   nonnahSetup.style.display = v === 'nonnah' ? 'block' : 'none';
@@ -2558,10 +2805,15 @@ const setView = (v: MenuView) => {
   showcaseView.style.display = v === 'showcase' ? 'block' : 'none';
   changelogView.style.display = v === 'changelog' ? 'block' : 'none';
   menuOverlay.classList.add('galaxyBg');
+  menuOverlay.classList.toggle('wideCarouselMode', v === 'assault');
   syncGamepadChrome();
   if (v === 'assault') {
     setAssaultStep(0);
     scrollActiveAssaultCardIntoView();
+  } else if (v === 'campaign') {
+    syncMenuLabels();
+    updateAssaultPreview();
+    galaxyFx.setFocus('escape_campaign', false);
   } else if (v === 'squadrons') {
     renderSquadronMissions();
     syncSquadronChrome();
@@ -2593,6 +2845,7 @@ const setView = (v: MenuView) => {
   let targetIdx = 0;
   if (v === 'main' && prevView !== 'main') {
     const returnAct =
+      prevView === 'campaign' ? 'view:campaign' :
       prevView === 'assault' ? 'view:assault' :
       prevView === 'squadrons' || prevView === 'nonnah' ? 'view:squadrons' :
       prevView === 'podrace' ? 'view:podrace' :
@@ -2844,14 +3097,6 @@ const syncMenuLabels = () => {
     } else {
       campaignProgBadge.textContent = 'Progress: 4-Act Story Campaign';
     }
-  }
-
-  const saved = Order66Mission.getSavedCheckpoint();
-  if (saved && saved.cp > 0) {
-    btnO66Continue.style.display = 'flex';
-    o66CpLabel.textContent = `Act ${saved.act}`;
-  } else {
-    btnO66Continue.style.display = 'none';
   }
 
   const gfxMode = game ? game.graphicsMode : pendingOpts.graphicsMode;
@@ -3196,38 +3441,34 @@ const navigateAssaultGrid = (dx: number, dy: number) => {
     const cards = Array.from(saEraCards.querySelectorAll<HTMLButtonElement>('[data-era]'));
     const cur = Math.max(0, cards.findIndex((b) => b.dataset.era === selectedEra));
     const next = navigate2DGrid(cards, cur, dx, dy);
-    selectedEra = (cards[next]?.dataset.era as AssaultEra) ?? selectedEra;
-    ensureMapMatchesEra();
-    const opts = getMapAssaultShips(selectedEra, selectedFaction);
-    if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
-    renderAssaultEras();
+    if (next !== cur) {
+      selectedEra = (cards[next]?.dataset.era as AssaultEra) ?? selectedEra;
+      ensureMapMatchesEra();
+      const opts = getMapAssaultShips(selectedEra, selectedFaction);
+      if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
+      audio.playUiSound('carousel');
+      renderAssaultEras();
+    }
+    syncAssaultWizardChrome();
   } else if (assaultStep === 1) {
-    const cards = Array.from(saMapCards.querySelectorAll<HTMLButtonElement>('[data-map]'));
-    const cur = Math.max(0, cards.findIndex((b) => b.dataset.map === selectedMap));
-    const next = navigate2DGrid(cards, cur, dx, dy);
-    selectedMap = (cards[next]?.dataset.map as AssaultMapId) ?? selectedMap;
-    const opts = getMapAssaultShips(selectedEra, selectedFaction);
-    if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
-    renderAssaultMaps();
+    const step = dx !== 0 ? dx : dy;
+    if (step !== 0) cycleAssaultCarousel('map', step > 0 ? 1 : -1);
   } else if (assaultStep === 2) {
     const cards = Array.from(saFactionCards.querySelectorAll<HTMLButtonElement>('[data-faction]'));
     const cur = Math.max(0, cards.findIndex((b) => b.dataset.faction === selectedFaction));
     const next = navigate2DGrid(cards, cur, dx, dy);
-    selectedFaction = (cards[next]?.dataset.faction as AssaultFaction) ?? selectedFaction;
-    const opts = getMapAssaultShips(selectedEra, selectedFaction);
-    if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
-    renderAssaultFactions();
-  } else {
-    const cards = Array.from(saShipCards.querySelectorAll<HTMLButtonElement>('[data-ship]'));
-    if (cards.length) {
-      const cur = Math.max(0, cards.findIndex((b) => b.dataset.ship === selectedShip));
-      const next = navigate2DGrid(cards, cur, dx, dy);
-      selectedShip = (cards[next]?.dataset.ship as ShipVariant) ?? selectedShip;
-      renderAssaultShips();
+    if (next !== cur) {
+      selectedFaction = (cards[next]?.dataset.faction as AssaultFaction) ?? selectedFaction;
+      const opts = getMapAssaultShips(selectedEra, selectedFaction);
+      if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
+      audio.playUiSound('carousel');
+      renderAssaultFactions();
     }
+    syncAssaultWizardChrome();
+  } else {
+    const step = dx !== 0 ? dx : dy;
+    if (step !== 0) cycleAssaultCarousel('ship', step > 0 ? 1 : -1);
   }
-  syncAssaultWizardChrome();
-  scrollActiveAssaultCardIntoView();
 };
 
 const cycleOptionDir = (act: string, dir: number): boolean => {
@@ -3420,14 +3661,41 @@ const dispatchUiNav = (nav: UiNavInput) => {
     return;
   }
 
-  // 4. Main / Pause Menu & Sub-Views (Starship Assault Wizard, Options, Debug)
+  // 4. Main / Pause Menu & Sub-Views (Starship Battle Wizard, Story Campaign, Options, Debug)
   if (menuOverlay.style.display === 'none') return;
+
+  if (currentView === 'campaign') {
+    if (nav.cancel) {
+      audio.playUiSound('back');
+      setView('main');
+      return;
+    }
+    if (nav.dx !== 0 || nav.dy !== 0) {
+      const vis = visibleMenuBtns();
+      if (vis.length) {
+        audio.playUiSound('move');
+        selectMenu(navigate2DGrid(vis, menuIdx, nav.dx, nav.dy));
+      }
+      return;
+    }
+    if (nav.confirm || nav.start) {
+      audio.playUiSound('select');
+      runAction(visibleMenuBtns()[menuIdx]?.dataset.act || 'back');
+    }
+    return;
+  }
 
   if (currentView === 'assault') {
     if (nav.cancel) {
+      audio.playUiSound('back');
+      if (assaultStep === 3 && shipLockedIn) {
+        shipLockedIn = false;
+        syncShipLockView();
+        syncAssaultWizardChrome();
+        return;
+      }
       if (assaultStep > 0) setAssaultStep(assaultStep - 1);
       else setView('main');
-      scrollActiveAssaultCardIntoView();
       return;
     }
     if (nav.actionX) {
@@ -3435,26 +3703,28 @@ const dispatchUiNav = (nav: UiNavInput) => {
       const nextIdx = (order.indexOf(selectedAssaultSplit) + 1) % order.length;
       selectedAssaultSplit = order[nextIdx];
       if (selectedAssaultSplit !== 'off') pendingOpts.vrRequested = false;
+      audio.playUiSound('move');
       syncAssaultSplitUI();
       syncMenuLabels();
       syncAssaultWizardChrome();
       return;
     }
     if (nav.actionY && selectedAssaultSplit !== 'off') {
+      audio.playUiSound('carousel');
       cycleAssaultP2Ship(1);
       return;
     }
     if (nav.prevTab) {
       if (assaultStep > 0) {
+        audio.playUiSound('back');
         setAssaultStep(assaultStep - 1);
-        scrollActiveAssaultCardIntoView();
       }
       return;
     }
     if (nav.nextTab) {
       if (assaultStep < 3) {
+        audio.playUiSound('select');
         setAssaultStep(assaultStep + 1);
-        scrollActiveAssaultCardIntoView();
       }
       return;
     }
@@ -3464,9 +3734,15 @@ const dispatchUiNav = (nav: UiNavInput) => {
     }
     if (nav.confirm || nav.start) {
       if (assaultStep < 3) {
+        audio.playUiSound('select');
         setAssaultStep(assaultStep + 1);
-        scrollActiveAssaultCardIntoView();
+      } else if (!shipLockedIn) {
+        shipLockedIn = true;
+        audio.playUiSound('lock');
+        syncShipLockView();
+        syncAssaultWizardChrome();
       } else {
+        audio.playUiSound('select');
         launchAssault();
       }
     }
@@ -3475,6 +3751,7 @@ const dispatchUiNav = (nav: UiNavInput) => {
 
   if (currentView === 'squadrons') {
     if (nav.cancel) {
+      audio.playUiSound('back');
       setView('main');
       return;
     }
@@ -3489,6 +3766,7 @@ const dispatchUiNav = (nav: UiNavInput) => {
       if (cards.length) {
         const cur = Math.max(0, cards.findIndex((b) => b.dataset.sqMission === selectedSquadronMission));
         const next = navigate2DGrid(cards, cur, 0, nav.dy);
+        if (next !== cur) audio.playUiSound('move');
         selectedSquadronMission = (cards[next]?.dataset.sqMission as SquadronMissionId) ?? selectedSquadronMission;
         renderSquadronMissions();
         syncSquadronChrome();
@@ -3497,6 +3775,7 @@ const dispatchUiNav = (nav: UiNavInput) => {
       return;
     }
     if (nav.confirm || nav.start) {
+      audio.playUiSound('select');
       confirmSquadronMission();
     }
     return;
@@ -3774,7 +4053,7 @@ const dispatchUiNav = (nav: UiNavInput) => {
     return;
   }
 
-  // Primary Main Menu (2D spatial navigation so Up/Down skips cleanly across the 4-button Act I-IV row)
+  // Primary Main Menu
   if ((nav.cancel || nav.start) && game?.started) {
     resume(game);
     return;
@@ -3782,11 +4061,13 @@ const dispatchUiNav = (nav: UiNavInput) => {
   if (nav.dx !== 0 || nav.dy !== 0) {
     const vis = visibleMenuBtns();
     if (vis.length) {
+      audio.playUiSound('move');
       selectMenu(navigate2DGrid(vis, menuIdx, nav.dx, nav.dy));
     }
     return;
   }
   if (nav.confirm || nav.start) {
+    audio.playUiSound('select');
     runAction(visibleMenuBtns()[menuIdx]?.dataset.act || 'resume');
   }
 };
@@ -4242,7 +4523,7 @@ async function ensureGame(): Promise<Game | null> {
 
         arDebriefBox.classList.toggle('defeat', !won);
         setImgWithFallback(arHeroBg, planetImageUrl(st.mapId));
-        arSub.textContent = `Starship Assault / ${eraMeta.name} / ${st.mapName}`;
+        arSub.textContent = `Starship Battle / ${eraMeta.name} / ${st.mapName}`;
         arTitle.textContent = won ? 'Victory' : 'Defeat';
         arTitle.style.color = won ? '#88e6ff' : '#ff6256';
 
@@ -4552,7 +4833,7 @@ const launchAssault = () => {
       );
     },
     mapMeta.name,
-    `Starship Assault / ${eraMeta.name}${splitTag}`,
+    `Starship Battle / ${eraMeta.name}${splitTag}`,
   );
 };
 
@@ -4756,20 +5037,39 @@ const launchCoruscant = () => {
 
 saBackBtn.addEventListener('click', (e) => {
   e.stopPropagation();
+  audio.playUiSound('back');
+  if (assaultStep === 3 && shipLockedIn) {
+    shipLockedIn = false;
+    syncShipLockView();
+    syncAssaultWizardChrome();
+    return;
+  }
   if (assaultStep > 0) setAssaultStep(assaultStep - 1);
   else setView('main');
 });
 saLaunchBtn.addEventListener('click', (e) => {
   e.stopPropagation();
-  if (assaultStep < 3) setAssaultStep(assaultStep + 1);
-  else launchAssault();
+  if (assaultStep < 3) {
+    audio.playUiSound('select');
+    setAssaultStep(assaultStep + 1);
+  } else if (!shipLockedIn) {
+    shipLockedIn = true;
+    audio.playUiSound('lock');
+    syncShipLockView();
+    syncAssaultWizardChrome();
+  } else {
+    audio.playUiSound('select');
+    launchAssault();
+  }
 });
 squadronBackBtn.addEventListener('click', (e) => {
   e.stopPropagation();
+  audio.playUiSound('back');
   setView('main');
 });
 squadronLaunchBtn.addEventListener('click', (e) => {
   e.stopPropagation();
+  audio.playUiSound('select');
   confirmSquadronMission();
 });
 nonnahBackBtn.addEventListener('click', (e) => {
@@ -4847,6 +5147,7 @@ const runAction = (act: string) => {
     }
     return;
   }
+  if (act === 'view:campaign') { setView('campaign'); return; }
   if (act === 'view:assault') { setView('assault'); return; }
   if (act === 'view:squadrons') { setView('squadrons'); return; }
   if (act === 'view:nonnah') { setView('nonnah'); return; }
@@ -5166,6 +5467,7 @@ allMenuBtns.forEach((btn) => {
   });
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
+    audio.playUiSound('select');
     runAction(btn.dataset.act || 'resume');
   });
 });

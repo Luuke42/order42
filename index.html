@@ -588,6 +588,254 @@
         margin-top: 2px; line-height: 1.25;
         text-shadow: 0 1px 3px rgba(0, 0, 0, 0.90);
       }
+      .saCard.saMissionClean, .campActCard {
+        position: relative;
+        min-height: 76px;
+        padding: 12px 14px;
+        justify-content: flex-end;
+        overflow: hidden;
+      }
+      .saCard.saMissionClean .saMissionBg, .campActCard .saMissionBg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        z-index: 0;
+        filter: brightness(0.76);
+        transition: transform 0.28s ease, filter 0.2s ease;
+      }
+      .saCard.saMissionClean:hover .saMissionBg, .saCard.saMissionClean.active .saMissionBg,
+      .campActCard:hover .saMissionBg, .campActCard.sel .saMissionBg {
+        transform: scale(1.04);
+        filter: brightness(0.95);
+      }
+      .saCard.saMissionClean::before, .campActCard::before {
+        background: linear-gradient(180deg, rgba(4, 9, 18, 0.14) 0%, rgba(4, 9, 18, 0.86) 100%);
+        z-index: 1;
+      }
+      .saCard.saMissionClean .saCardTitle, .campActCard .saCardTitle {
+        position: relative;
+        z-index: 2;
+        font-size: 13.5px;
+        letter-spacing: .12em;
+      }
+      .campActGrid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        margin: 10px 0 8px;
+      }
+      .campActCard { min-height: 82px; }
+
+      /* Wide Carousel Mode for Starship Battle */
+      #menuOverlay.wideCarouselMode {
+        justify-content: center;
+        padding: 0;
+      }
+      #menuOverlay.wideCarouselMode .menuShell {
+        width: min(1140px, 94vw);
+        max-height: 92vh;
+        padding: 8px 14px;
+      }
+      #menuOverlay.wideCarouselMode .menuHeader,
+      #menuOverlay.wideCarouselMode .saSteps,
+      #menuOverlay.wideCarouselMode .saCrumb {
+        max-width: 780px;
+        margin-left: auto;
+        margin-right: auto;
+        text-align: center;
+      }
+      #menuOverlay.wideCarouselMode .splitSetupBar,
+      #menuOverlay.wideCarouselMode .actionRow {
+        max-width: 620px;
+        margin-left: auto;
+        margin-right: auto;
+      }
+      #menuOverlay.wideCarouselMode #saPlanetStage {
+        display: none !important;
+      }
+
+      /* Rogue Squadron Style Horizontal Carousel */
+      .sbCarouselWrap {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin: 8px 0 10px;
+      }
+      .sbCarouselViewport {
+        position: relative;
+        flex: 1;
+        overflow: hidden;
+        padding: 16px 0;
+      }
+      .sbCarouselTrack {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        will-change: transform;
+        transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .sbCarCard {
+        flex: 0 0 clamp(220px, 27vw, 330px);
+        padding: 0;
+        border: 1px solid rgba(132, 212, 255, 0.24);
+        background: rgba(6, 12, 24, 0.90);
+        color: #eef6ff;
+        cursor: pointer;
+        overflow: hidden;
+        transform: scale(0.86);
+        opacity: 0.54;
+        filter: brightness(0.76);
+        transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.26s, filter 0.26s, border-color 0.22s, box-shadow 0.26s;
+      }
+      .sbCarCard:hover {
+        opacity: 0.86;
+        filter: brightness(0.95);
+        border-color: rgba(164, 232, 255, 0.56);
+      }
+      .sbCarCard.active {
+        transform: scale(1.0);
+        opacity: 1;
+        filter: brightness(1);
+        border-color: var(--card-accent, #88e0ff);
+        box-shadow: 0 0 0 2px var(--card-accent, #88e0ff), 0 18px 46px rgba(0, 0, 0, 0.72), 0 0 34px rgba(104, 220, 255, 0.28);
+      }
+      .sbCarCard.locked {
+        border-color: #ffffff;
+        box-shadow: 0 0 0 2px #8ceeff, 0 18px 46px rgba(0, 0, 0, 0.78), 0 0 42px rgba(104, 230, 255, 0.58);
+      }
+      .sbCarMedia {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        background: #050a14;
+        overflow: hidden;
+      }
+      .sbCarMedia img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+      .sbCarMedia canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      .sbCarThumbWait {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 10px;
+        letter-spacing: .16em;
+        text-transform: uppercase;
+        color: rgba(160, 214, 255, 0.55);
+        background: radial-gradient(circle at 50% 45%, rgba(28, 64, 114, 0.35), rgba(5, 10, 20, 0.96) 72%);
+      }
+      .sbCarName {
+        padding: 10px 12px;
+        text-align: center;
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: .14em;
+        text-transform: uppercase;
+        color: #ffffff;
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.88);
+      }
+      .sbCarArrow {
+        flex: 0 0 40px;
+        height: 64px;
+        border: 1px solid rgba(132, 212, 255, 0.30);
+        background: rgba(8, 16, 32, 0.78);
+        color: #bfe8ff;
+        font-family: inherit;
+        font-size: 20px;
+        font-weight: 700;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: background 0.14s, border-color 0.14s, color 0.14s, box-shadow 0.14s;
+      }
+      .sbCarArrow:hover {
+        background: rgba(34, 92, 152, 0.72);
+        border-color: #88e0ff;
+        color: #ffffff;
+        box-shadow: 0 0 18px rgba(104, 220, 255, 0.30);
+      }
+
+      /* Minimalist Side-by-Side Era / Faction Cards */
+      .sbSideBySide {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 20px;
+        max-width: 760px;
+        margin: 12px auto;
+      }
+      .sbSideCard {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        min-height: 184px;
+        padding: 20px 16px;
+        border: 1px solid rgba(132, 212, 255, 0.24);
+        background: radial-gradient(circle at 50% 42%, rgba(20, 44, 82, 0.72) 0%, rgba(6, 12, 24, 0.92) 78%);
+        color: #eef6ff;
+        cursor: pointer;
+        transition: transform 0.2s, border-color 0.2s, box-shadow 0.2s, background 0.2s;
+      }
+      .sbSideCard:hover {
+        transform: translateY(-2px);
+        border-color: rgba(164, 232, 255, 0.62);
+      }
+      .sbSideCard.active {
+        border-color: var(--card-accent, #88e0ff);
+        box-shadow: 0 0 0 2px var(--card-accent, #88e0ff), 0 14px 36px rgba(0, 0, 0, 0.68), 0 0 28px rgba(104, 220, 255, 0.26);
+        color: #ffffff;
+      }
+      .sbSideCard[data-faction="alliance"].active {
+        border-color: #68e0ff;
+        box-shadow: 0 0 0 2px #68e0ff, 0 14px 36px rgba(36, 156, 232, 0.36);
+      }
+      .sbSideCard[data-faction="empire"].active {
+        border-color: #ff584e;
+        box-shadow: 0 0 0 2px #ff584e, 0 14px 36px rgba(224, 48, 42, 0.36);
+      }
+      .sbSideCrests {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+      }
+      .sbSideCrest {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 78px;
+        height: 78px;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(104, 220, 255, 0.16) 0%, transparent 72%);
+        border: 1px solid rgba(132, 212, 255, 0.24);
+      }
+      .sbSideCard[data-faction="empire"] .sbSideCrest {
+        background: radial-gradient(circle, rgba(255, 96, 86, 0.18) 0%, transparent 72%);
+        border-color: rgba(255, 96, 86, 0.32);
+      }
+      .sbSideCrest svg { width: 58px; height: 58px; }
+      .sbSideName {
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: .14em;
+        text-transform: uppercase;
+        text-align: center;
+      }
 
       .actionRow { display: flex; gap: 10px; margin-top: 12px; }
       .actionBtn {
@@ -1362,6 +1610,16 @@
         .saCardTitle { font-size: 10.5px; }
         .saCards.singleCol .saCardTitle { font-size: 12px; }
         .saCardSub { font-size: 8px; }
+        .sbCarouselTrack { gap: 12px; }
+        .sbCarCard { flex: 0 0 clamp(170px, 44vw, 240px); }
+        .sbCarName { padding: 7px 8px; font-size: 10.5px; }
+        .sbCarArrow { flex: 0 0 30px; height: 48px; font-size: 16px; }
+        .sbSideBySide { gap: 10px; }
+        .sbSideCard { min-height: 128px; padding: 12px 10px; gap: 8px; }
+        .sbSideCrest { width: 54px; height: 54px; }
+        .sbSideCrest svg { width: 40px; height: 40px; }
+        .sbSideName { font-size: 11.5px; }
+        .campActCard { min-height: 62px; }
         .actionRow { margin-top: 8px; gap: 6px; }
         .actionBtn { padding: 6px 12px; font-size: 10px; }
         .modalBox { padding: 14px 16px; }
@@ -3633,7 +3891,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape the Order</h1>
-          <div class="menuMeta" id="versionBadge" title="Open Patch Notes &amp; Test Checklist">v0.23.20</div>
+          <div class="menuMeta" id="versionBadge" title="Open Patch Notes &amp; Test Checklist">v0.23.21</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -3654,25 +3912,12 @@
           <div class="navGroup">
             <button class="menuBtn primary sel" id="btnResume" data-act="resume" style="display:none">Resume <span class="key">Esc</span></button>
             <button class="menuBtn" id="btnAssaultSwitchShip" data-act="assaultSwitchShip" style="display:none">Change Starfighter <span class="key">Redeploy</span></button>
-            <button class="menuBtn primary" id="btnCampaignContinue" data-act="level:campaign_continue" style="display:none">Continue Story Campaign <span class="key" id="campaignCpLabel">Act I</span></button>
-            <button class="menuBtn primary" id="btnCampaignNew" data-act="level:campaign_new">Story Campaign: Escape the Order <span class="key">Acts I - IV</span></button>
-            <div class="campStatusBadge" id="campaignStatusBar">
-              <span id="campaignProgBadge">Progress: New Campaign</span>
-              <span class="alignPill" id="campaignAlignBadge">BALANCED / GRAY</span>
-            </div>
-            <div class="campChapterRow" id="campaignChapterRow">
-              <button class="menuBtn campChBtn" id="btnCampaignAct1" data-act="level:campaign_act1">Act I: Coruscant</button>
-              <button class="menuBtn campChBtn" id="btnCampaignAct2" data-act="level:campaign_act2">Act II: Star Cluster</button>
-              <button class="menuBtn campChBtn" id="btnCampaignTython" data-act="level:campaign_tython">Act III: Tython</button>
-              <button class="menuBtn campChBtn finale" id="btnCampaignAct4" data-act="level:campaign_act4">Act IV: Monolith Finale</button>
-            </div>
-            <button class="menuBtn" id="btnAssaultSetup" data-act="view:assault">Starship Assault <span class="key">8 Maps / 2 Eras</span></button>
-            <button class="menuBtn" id="btnSquadronsSetup" data-act="view:squadrons">Missions <span class="key">9 Missions</span></button>
-            <button class="menuBtn" id="btnPodrace" data-act="view:podrace">Podracing <span class="key">2 Circuits</span></button>
-            <button class="menuBtn" id="btnCoruscant" data-act="view:coruscant">Coruscant Speeders <span class="key">Ep. II Chase &amp; City</span></button>
-            <button class="menuBtn" id="btnO66Continue" data-act="level:o66_continue" style="display:none">Continue Order 66 <span class="key" id="o66CpLabel">Act 1</span></button>
-            <button class="menuBtn" id="btnO66New" data-act="level:o66_new">Order 66 <span class="key">Story</span></button>
-            <button class="menuBtn" id="btnMeridian" data-act="level:meridian">Meridian Outpost <span class="key">Island Base</span></button>
+            <button class="menuBtn primary" id="btnCampaignMenu" data-act="view:campaign">Story Campaign</button>
+            <button class="menuBtn" id="btnAssaultSetup" data-act="view:assault">Starship Battle</button>
+            <button class="menuBtn" id="btnSquadronsSetup" data-act="view:squadrons">Missions</button>
+            <button class="menuBtn" id="btnPodrace" data-act="view:podrace">Podracing</button>
+            <button class="menuBtn" id="btnCoruscant" data-act="view:coruscant">Coruscant Speeders</button>
+            <button class="menuBtn" id="btnMeridian" data-act="level:meridian">Meridian Outpost</button>
           </div>
 
           <div class="navDivider"></div>
@@ -3689,7 +3934,41 @@
           </div>
         </div>
 
-        <!-- Sub-View 1: Sequential 4-Step Starship Assault Wizard (Era -> Planet -> Faction -> Starfighter) -->
+        <!-- Sub-View 0: Story Campaign (Continue, New Campaign & Acts I - IV) -->
+        <div id="campaignSetup" class="subView">
+          <div class="subHeading">Story Campaign</div>
+          <div class="campStatusBadge" id="campaignStatusBar">
+            <span id="campaignProgBadge">Progress: 4-Act Story Campaign</span>
+            <span class="alignPill" id="campaignAlignBadge">BALANCED / GRAY</span>
+          </div>
+          <div class="navGroup">
+            <button class="menuBtn primary" id="btnCampaignContinue" data-act="level:campaign_continue" style="display:none">Continue Story Campaign <span class="key" id="campaignCpLabel">Act I</span></button>
+            <button class="menuBtn primary" id="btnCampaignNew" data-act="level:campaign_new">New Story Campaign</button>
+          </div>
+          <div class="campActGrid" id="campaignActCards">
+            <button class="saCard saMissionClean hasThumb campActCard" data-act="level:campaign_act1" data-camp-title="Act I: Coruscant" data-camp-img="assets/maps/coruscant.jpg" style="--card-accent:#68dcff">
+              <img class="saMissionBg" alt="" />
+              <div class="saCardTitle">Act I: Coruscant</div>
+            </button>
+            <button class="saCard saMissionClean hasThumb campActCard" data-act="level:campaign_act2" data-camp-title="Act II: Star Cluster" data-camp-img="assets/maps/icemoon.jpg" style="--card-accent:#9ee6ff">
+              <img class="saMissionBg" alt="" />
+              <div class="saCardTitle">Act II: Star Cluster</div>
+            </button>
+            <button class="saCard saMissionClean hasThumb campActCard" data-act="level:campaign_tython" data-camp-title="Act III: Tython" data-camp-img="assets/maps/tython.jpg" style="--card-accent:#78ecff">
+              <img class="saMissionBg" alt="" />
+              <div class="saCardTitle">Act III: Tython</div>
+            </button>
+            <button class="saCard saMissionClean hasThumb campActCard" data-act="level:campaign_act4" data-camp-title="Act IV: Monolith" data-camp-img="assets/maps/tython_night.jpg" style="--card-accent:#ff5670">
+              <img class="saMissionBg" alt="" />
+              <div class="saCardTitle">Act IV: Monolith</div>
+            </button>
+          </div>
+          <div class="actionRow">
+            <button class="actionBtn" id="campaignBackBtn" data-back="1">Back</button>
+          </div>
+        </div>
+
+        <!-- Sub-View 1: Sequential 4-Step Starship Battle Wizard (Era -> Planet Carousel -> Faction -> Ship Carousel) -->
         <div id="assaultSetup" class="subView">
           <div class="saSteps" id="saSteps">
             <button class="saStepBtn active" data-step="0">01 Era</button>
@@ -3700,16 +3979,28 @@
           <div class="saCrumb" id="saCrumb">Select Era</div>
 
           <div class="saStepPane active" data-pane="0">
-            <div class="saCards singleCol" id="saEraCards"></div>
+            <div class="sbSideBySide" id="saEraCards"></div>
           </div>
           <div class="saStepPane" data-pane="1">
-            <div class="saCards" id="saMapCards"></div>
+            <div class="sbCarouselWrap">
+              <button type="button" class="sbCarArrow" id="saMapPrev" aria-label="Previous Planet">&lt;</button>
+              <div class="sbCarouselViewport" id="saMapViewport">
+                <div class="sbCarouselTrack" id="saMapCards"></div>
+              </div>
+              <button type="button" class="sbCarArrow" id="saMapNext" aria-label="Next Planet">&gt;</button>
+            </div>
           </div>
           <div class="saStepPane" data-pane="2">
-            <div class="saCards singleCol" id="saFactionCards"></div>
+            <div class="sbSideBySide" id="saFactionCards"></div>
           </div>
           <div class="saStepPane" data-pane="3">
-            <div class="saCards" id="saShipCards"></div>
+            <div class="sbCarouselWrap">
+              <button type="button" class="sbCarArrow" id="saShipPrev" aria-label="Previous Ship">&lt;</button>
+              <div class="sbCarouselViewport" id="saShipViewport">
+                <div class="sbCarouselTrack" id="saShipCards"></div>
+              </div>
+              <button type="button" class="sbCarArrow" id="saShipNext" aria-label="Next Ship">&gt;</button>
+            </div>
           </div>
 
           <div class="splitSetupBar" id="saSplitBar">
@@ -3740,10 +4031,10 @@
         <div id="squadronSetup" class="subView">
           <div class="subHeading">Missions</div>
           <div class="missionTabs" id="missionCategoryTabs">
-            <button type="button" class="missionTabBtn active" data-mission-cat="starfighter">Starfighter (3)</button>
+            <button type="button" class="missionTabBtn active" data-mission-cat="starfighter">Starfighter (5)</button>
             <button type="button" class="missionTabBtn" data-mission-cat="on_foot">On Foot (6)</button>
           </div>
-          <div class="saCrumb" id="squadronCrumb">Select Mission</div>
+          <div class="saCrumb" id="squadronCrumb" style="display:none"></div>
           <div class="saCards singleCol" id="squadronCards"></div>
           <div class="actionRow">
             <button class="actionBtn" id="squadronBackBtn">Back</button>
@@ -4006,7 +4297,7 @@
         <div id="changelogView" class="subView">
           <div class="subHeading">Patch Notes &amp; Tests</div>
           <div class="clTopRow">
-            <div class="clBuildMeta" id="changelogBuildVer">Build v0.23.20</div>
+            <div class="clBuildMeta" id="changelogBuildVer">Build v0.23.21</div>
             <div class="clCounter" id="changelogTestCounter">0 / 0 tested</div>
           </div>
           <div class="clTabs" id="changelogTabs">
@@ -4211,7 +4502,7 @@
           <img class="arHeroBg" id="arHeroBg" alt="Theater backdrop" />
           <div class="arHeroContent">
             <div class="arHeroLeft">
-              <div class="modalSub" id="arSub">Starship Assault</div>
+              <div class="modalSub" id="arSub">Starship Battle</div>
               <h2 id="arTitle">Victory</h2>
               <div class="arBadgeRow">
                 <span class="arRankBadge" id="arRankBadge">Combat Pilot</span>
@@ -4559,7 +4850,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.23.20';
+          s.src = './dist/assets/game.js?v=0.23.21';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };
