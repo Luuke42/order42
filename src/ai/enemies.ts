@@ -1019,6 +1019,16 @@ export class Droid implements GroundEnemy {
   }
 }
 
+export interface DuelistOptions {
+  maxHp?: number;
+  maxGuard?: number;
+  noRespawn?: boolean;
+  mainColor?: number;
+  jointColor?: number;
+  bladeColor?: number;
+  scale?: number;
+}
+
 // ======================================================================= rogue duelist (animated CC0 Avatar)
 export class Duelist implements GroundEnemy {
   kind = 'duelist' as const;
@@ -1030,6 +1040,7 @@ export class Duelist implements GroundEnemy {
   maxHp = 160;
   alive = true;
   enabled = true;
+  noRespawn = false;
   radius = 0.38;
   counterStance = 0; // Stone Stance (Form II Makashi) counters single-blade Sith Duelists
   isDoubleBlade = false;
@@ -1064,10 +1075,29 @@ export class Duelist implements GroundEnemy {
   private blueGlintSpr: THREE.Sprite;
   private redGlintSpr: THREE.Sprite;
 
-  constructor(private game: Game, at: THREE.Vector3) {
+  constructor(private game: Game, at: THREE.Vector3, opts?: DuelistOptions) {
     this.home = at.clone();
     this.pos.copy(at);
-    this.avatar = new Avatar({ main: 0x26222a, joints: 0x992630, blade: 0xff3038, bladeLight: true });
+    if (opts?.maxHp && opts.maxHp > 0) {
+      this.maxHp = opts.maxHp;
+      this.hp = opts.maxHp;
+    }
+    if (opts?.maxGuard && opts.maxGuard > 0) {
+      this.maxGuard = opts.maxGuard;
+      this.guard = opts.maxGuard;
+    }
+    if (opts?.noRespawn) {
+      this.noRespawn = true;
+    }
+    this.avatar = new Avatar({
+      main: opts?.mainColor ?? 0x26222a,
+      joints: opts?.jointColor ?? 0x992630,
+      blade: opts?.bladeColor ?? 0xff3038,
+      bladeLight: true,
+    });
+    if (opts?.scale && opts.scale > 0) {
+      this.avatar.root.scale.setScalar(opts.scale);
+    }
     this.bar.spr.position.y = 2.12;
     this.avatar.root.add(this.bar.spr);
     this.blueGlintSpr = makeGlintSprite('blue');
@@ -1078,6 +1108,55 @@ export class Duelist implements GroundEnemy {
     game.scene.add(this.avatar.root);
     game.scene.add(this.avatar.saber.trail);
     this.avatar.saber.on = false;
+    this.avatar.root.position.copy(this.pos);
+    this.bar.draw(1, 1, false);
+  }
+
+  reset(at?: THREE.Vector3, yaw = 0): void {
+    if (at) this.home.copy(at);
+    this.pos.copy(this.home);
+    this.vel.set(0, 0, 0);
+    this.yaw = yaw;
+    this.alive = true;
+    this.enabled = true;
+    this.hp = this.maxHp;
+    this.guard = this.maxGuard;
+    this.guardBrokenT = 0;
+    this.dyingT = 0;
+    this.respawnT = 0;
+    this.aggro = false;
+    this.swing = null;
+    this.attackTelegraph = null;
+    this.ragdoll = null;
+    this.grabRig.reset();
+    this.stun = 0;
+    this.recoil = 0;
+    this.blockT = 0;
+    this.hitReactT = 0;
+    this.avatar.body.position.set(0, 0, 0);
+    this.avatar.body.rotation.set(0, 0, 0);
+    this.avatar.root.position.copy(this.pos);
+    this.avatar.root.rotation.set(0, this.yaw, 0);
+    this.avatar.setVisible(true);
+    this.avatar.saber.on = false;
+    this.avatar.clearShot(0);
+    this.avatar.play('Idle_Loop', 0);
+    this.bar.spr.visible = false;
+    this.blueGlintSpr.visible = false;
+    this.redGlintSpr.visible = false;
+    this.bar.draw(1, 1, false);
+  }
+
+  dispose(): void {
+    this.enabled = false;
+    this.alive = false;
+    this.swing = null;
+    this.attackTelegraph = null;
+    this.blueGlintSpr.visible = false;
+    this.redGlintSpr.visible = false;
+    this.avatar.saber.on = false;
+    this.avatar.root.parent?.remove(this.avatar.root);
+    this.avatar.saber.trail.parent?.remove(this.avatar.saber.trail);
   }
 
   setEnabled(v: boolean) {
@@ -1273,6 +1352,7 @@ export class Duelist implements GroundEnemy {
         }
         return;
       }
+      if (this.noRespawn) return;
       this.respawnT -= dt;
       if (this.respawnT <= 0 && player.pos.distanceTo(this.home) > 80) {
         this.alive = true; this.hp = this.maxHp; this.pos.copy(this.home);
@@ -1977,12 +2057,17 @@ export class EnemyManager {
     }
   }
 
-  setOrder66Mode(active: boolean, spawns: THREE.Vector3[] = [], forcedVariant?: TrooperVariant) {
+  setOrder66Mode(
+    active: boolean,
+    spawns: THREE.Vector3[] = [],
+    forcedVariant?: TrooperVariant,
+    extraEnemies: GroundEnemy[] = [],
+  ) {
     for (const e of this.sandboxGround) e.setEnabled(!active);
     for (const f of this.fighters) f.group.visible = !active && f.alive;
     for (const t of this.missionTroopers) t.dispose();
     this.missionTroopers = [];
-    this.customGround = [];
+    this.customGround = active ? [...extraEnemies] : [];
     if (active) {
       for (let i = 0; i < spawns.length; i++) {
         const sp = spawns[i];
@@ -1991,7 +2076,7 @@ export class EnemyManager {
         const trooper = new Droid(this.game, [sp.clone(), p2], true, cloneVariant);
         this.missionTroopers.push(trooper);
       }
-      this.ground = [...this.missionTroopers];
+      this.ground = [...this.missionTroopers, ...this.customGround];
     } else {
       this.ground = [...this.sandboxGround];
     }

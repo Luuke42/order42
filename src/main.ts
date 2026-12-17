@@ -523,7 +523,7 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
     title: 'Assault on Kile II',
     series: 'Rogue Squadron 3D / Mission 08',
     subtitle: 'Ochre Sandstone Canyons / Imperial Spaceport',
-    description: 'Thread twisting red sandstone canyons to knock out 4 Imperial Sensor Arrays, storm the elevated Spaceport plateau, smash fuel silos and Sentinel transports, and demolish the Command Center.',
+    description: 'Thread twisting red sandstone canyons to knock out 6 Imperial Sensor Arrays, storm the elevated Spaceport plateau, smash 6 Fuel Silos and 3 Sentinel Transports, and demolish the Command Center.',
     accent: '#ff9652',
     focus: 'kile2',
     actionLabel: 'Mission Briefing',
@@ -4062,7 +4062,7 @@ async function ensureGame(): Promise<Game | null> {
           if (mcDesc) {
             mcDesc.textContent = obj.failed
               ? 'Rogue Squadron failed to neutralize the Kile II Imperial Spaceport.'
-              : 'You threaded the ochre canyons of Kile II to knock out all 4 Imperial Sensor Arrays, destroyed the Spaceport fuel silos and Sentinel transports, demolished the Command Center, and jumped safely to hyperspace.';
+              : 'You threaded the ochre canyons of Kile II to knock out all 6 Imperial Sensor Arrays, destroyed the 6 Fuel Silos and 3 Sentinel Transports, demolished the Command Center, and jumped safely to hyperspace.';
           }
         } else if (g.nonnah?.active) {
           const obj = g.nonnah.getObjective();

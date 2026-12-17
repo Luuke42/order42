@@ -7,6 +7,7 @@ import { buildFotgFighterMesh } from '../entities/fotgModels';
 import type { ForceProp } from '../world/builders';
 import type { OBB } from '../world/physics';
 import { Ship } from '../vehicles/ship';
+import { Duelist } from '../ai/enemies';
 
 export interface Order66Status {
   act: number; // 1..5
@@ -251,9 +252,12 @@ export class Order66Mission {
     new THREE.Vector3(-13.5, 12, -852.2),
     new THREE.Vector3(-9.8, 12, -865.2),
     new THREE.Vector3(9.8, 12, -866.2),
-    // Act 5 -- Abandoned Ice Moon Sanctuary Sentry (1 defender)
-    new THREE.Vector3(0, 1180, -1594),
+    // Act 5 -- Abandoned Ice Moon Imperial Purge Squad guarding the snowy Sanctuary approach (3 troopers)
+    new THREE.Vector3(-6.2, 1180, -1590),
+    new THREE.Vector3(6.2, 1180, -1592),
+    new THREE.Vector3(0, 1180, -1600),
   ];
+  readonly purgeCommanderPos = new THREE.Vector3(0, 1180.24, -1612.5);
 
   onComplete?: (elapsed: number) => void;
 
@@ -263,6 +267,10 @@ export class Order66Mission {
   private built = false;
   private firstUpdatePending = false;
   private ownedArc170: Ship | null = null;
+  private purgeCommander: Duelist | null = null;
+  private purgeCommanderDefeated = false;
+  private purgeCommanderIntroShown = false;
+  private holocronGateToastCD = 0;
 
   // Mission-dedicated colliders, walkables & telekinesis ForceProps
   readonly obbs: OBB[] = [];
@@ -521,8 +529,24 @@ export class Order66Mission {
       };
     }
 
-    // Spawn Order 66 ambush troopers cleanly via EnemyManager (idempotent if Game also calls setOrder66Mode)
-    this.game.enemies?.setOrder66Mode(true, this.trooperSpawns);
+    // Spawn Order 66 ambush troopers + Act 5 Ice Moon Purge Commander / Inquisitor Duelist cleanly via EnemyManager
+    if (this.purgeCommander) {
+      this.purgeCommander.dispose();
+      this.purgeCommander = null;
+    }
+    this.purgeCommanderDefeated = false;
+    this.purgeCommanderIntroShown = false;
+    this.holocronGateToastCD = 0;
+    this.purgeCommander = new Duelist(this.game, this.purgeCommanderPos, {
+      maxHp: 240,
+      maxGuard: 130,
+      noRespawn: true,
+      mainColor: 0x171820,
+      jointColor: 0xc01824,
+      bladeColor: 0xff2030,
+      scale: 1.06,
+    });
+    this.game.enemies?.setOrder66Mode(true, this.trooperSpawns, undefined, [this.purgeCommander]);
 
     // Reset Holocron, beacons & active overhead tracer streaks
     this.holocronGroup.visible = true;
@@ -561,6 +585,10 @@ export class Order66Mission {
 
     if (this.game.world?.forceProps === this.missionForceProps) {
       this.resetMissionForceProps();
+    }
+    if (cp >= 5 && this.purgeCommander && !this.purgeCommanderDefeated) {
+      this.purgeCommander.reset(this.purgeCommanderPos, 0);
+      this.holocronGateToastCD = 0;
     }
 
     this.stageAtCheckpoint(cp);
@@ -615,7 +643,14 @@ export class Order66Mission {
       this.savedSceneBeforeRender = null;
     }
 
-    // Restore Meridian Isle patrols & fighters
+    // Dispose Act 5 Purge Commander boss & restore Meridian Isle patrols & fighters
+    if (this.purgeCommander) {
+      this.purgeCommander.dispose();
+      this.purgeCommander = null;
+    }
+    this.purgeCommanderDefeated = false;
+    this.purgeCommanderIntroShown = false;
+    this.holocronGateToastCD = 0;
     this.game.enemies?.setOrder66Mode(false);
 
     // Hide mission-created ARC-170 if we spawned our own fallback instance
@@ -905,6 +940,10 @@ export class Order66Mission {
   // ---------------------------------------------------------------------------
   // Status & HUD Objective Queries
   // ---------------------------------------------------------------------------
+  private isPurgeCommanderAlive(): boolean {
+    return !!(this.purgeCommander && this.purgeCommander.alive && !this.purgeCommanderDefeated);
+  }
+
   private currentWaypoint(): THREE.Vector3 | null {
     if (this.completed) return null;
     const p = this.game.player;
@@ -926,6 +965,9 @@ export class Order66Mission {
         if (p?.mode === 'ship' && this.game.ship?.state === 'flying') {
           return this.iceMoonPos;
         }
+        if (this.isPurgeCommanderAlive() && this.purgeCommander) {
+          return this.purgeCommander.pos;
+        }
         return this.holocronPos;
     }
   }
@@ -935,9 +977,16 @@ export class Order66Mission {
     const fp = this.game.player ? this.game.focusPos() : this.startPos;
     const distance = wp ? fp.distanceTo(wp) : 0;
     const idx = clamp(this.act - 1, 0, ACT_OBJECTIVES.length - 1);
-    const objective = this.completed
-      ? `MISSION COMPLETE -- Jedi Holocron Claimed! (${formatElapsed(this.elapsed)})`
-      : ACT_OBJECTIVES[idx][0];
+    let objective: string;
+    if (this.completed) {
+      objective = `MISSION COMPLETE -- Jedi Holocron Claimed! (${formatElapsed(this.elapsed)})`;
+    } else if (this.act === 5 && this.isPurgeCommanderAlive()) {
+      objective = 'ACT V: Defeat the Imperial Purge Commander at the Sanctuary steps to claim the Holocron';
+    } else if (this.act === 5) {
+      objective = 'ACT V: Purge Commander defeated -- enter the Sanctuary Temple and claim the Holocron';
+    } else {
+      objective = ACT_OBJECTIVES[idx][0];
+    }
 
     return {
       act: this.act,
@@ -953,13 +1002,24 @@ export class Order66Mission {
   getObjective(): Order66Objective {
     const idx = clamp(this.act - 1, 0, ACT_OBJECTIVES.length - 1);
     const wp = this.currentWaypoint();
+    let title = this.completed ? 'Jedi Holocron Recovered!' : ACT_OBJECTIVES[idx][1];
+    let detail = this.completed
+      ? `Escaped Order 66 and claimed the Holocron in ${formatElapsed(this.elapsed)}.`
+      : ACT_OBJECTIVES[idx][2];
+    if (!this.completed && this.act === 5) {
+      if (this.isPurgeCommanderAlive()) {
+        title = 'Defeat the Imperial Purge Commander';
+        detail = 'Duel the Purge Commander at the Sanctuary steps (Parry Blue Glint / Dodge Red Glint) to unlock the Holocron.';
+      } else {
+        title = 'Claim the Jedi Holocron';
+        detail = 'The Purge Commander has fallen! Enter the Sanctuary Temple and claim the Jedi Holocron.';
+      }
+    }
     return {
       stage: idx,
       totalStages: 5,
-      title: this.completed ? 'Jedi Holocron Recovered!' : ACT_OBJECTIVES[idx][1],
-      detail: this.completed
-        ? `Escaped Order 66 and claimed the Holocron in ${formatElapsed(this.elapsed)}.`
-        : ACT_OBJECTIVES[idx][2],
+      title,
+      detail,
       waypoint: wp,
       completed: this.completed,
     };
@@ -1902,6 +1962,23 @@ export class Order66Mission {
   // ---------------------------------------------------------------------------
   private updateHolocron(dt: number): void {
     const t = this.game.time;
+    this.holocronGateToastCD = Math.max(0, this.holocronGateToastCD - dt);
+
+    // Track Act 5 Ice Moon Purge Commander encounter & defeat state
+    if (!this.completed && this.purgeCommander) {
+      if (!this.purgeCommanderDefeated && !this.purgeCommander.alive) {
+        this.purgeCommanderDefeated = true;
+        this.game.hud?.flare('#ffd84f', 0.72, 0.5, 0.45, 0.55);
+        this.game.hud?.toast('PURGE COMMANDER DEFEATED -- CLAIM THE JEDI HOLOCRON!', '#ffd84f');
+        this.game.input.rumble(260, 0.65, 0.85);
+      } else if (!this.purgeCommanderDefeated && !this.purgeCommanderIntroShown) {
+        const p = this.game.player;
+        if (p && p.mode === 'foot' && !p.dead && p.pos.distanceTo(this.purgeCommander.pos) < 38) {
+          this.purgeCommanderIntroShown = true;
+          this.game.hud?.toast('PURGE COMMANDER BLOCKS THE SANCTUARY -- DEFEAT HIM TO CLAIM THE HOLOCRON!', '#ff5658');
+        }
+      }
+    }
 
     if (!this.completed) {
       // Levitate & rotate blue-gold Jedi Holocron inside the Sanctuary Temple
@@ -1920,14 +1997,20 @@ export class Order66Mission {
         this.sanctuaryLight.intensity = 3.4 + Math.sin(t * 3.2) * 0.7;
       }
 
-      // Check on-foot collection within 3.2 m inside the Sanctuary Temple!
+      // Check on-foot collection within 3.2 m inside the Sanctuary Temple (gated until Purge Commander falls!)
       const p = this.game.player;
       if (p && p.mode === 'foot' && !p.dead) {
         // Measure from Jedi's torso/feet to holocronPos
         const dx = p.pos.x - this.holocronPos.x;
         const dy = (p.pos.y + 1.0) - this.holocronPos.y;
         const dz = p.pos.z - this.holocronPos.z;
-        if (Math.hypot(dx, dy, dz) <= 3.2) {
+        const dist = Math.hypot(dx, dy, dz);
+        if (this.isPurgeCommanderAlive()) {
+          if (dist <= 4.6 && this.holocronGateToastCD <= 0) {
+            this.holocronGateToastCD = 3.0;
+            this.game.hud?.toast('DEFEAT THE PURGE COMMANDER TO CLAIM THE HOLOCRON!', '#ff6258');
+          }
+        } else if (dist <= 3.2) {
           this.claimHolocron();
         }
       }
@@ -1950,6 +2033,13 @@ export class Order66Mission {
   }
 
   private claimHolocron(): void {
+    if (this.isPurgeCommanderAlive()) {
+      if (this.holocronGateToastCD <= 0) {
+        this.holocronGateToastCD = 3.0;
+        this.game.hud?.toast('DEFEAT THE PURGE COMMANDER TO CLAIM THE HOLOCRON!', '#ff6258');
+      }
+      return;
+    }
     this.completed = true;
     this.act = 5;
     this.claimAnimT = 1.35;

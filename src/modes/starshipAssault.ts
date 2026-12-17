@@ -3220,6 +3220,26 @@ export class StarshipAssaultMode {
   /** Live Coruscant broadside anchor points per era (Republic/Rebel line vs Separatist/Imperial line). */
   private coruscantCwLine: { alliance: [number, number, number][]; empire: [number, number, number][] } = { alliance: [], empire: [] };
   private coruscantMegaBattle = false;
+  private coruscantHeroFlagships: {
+    name: string;
+    era: AssaultEra;
+    shipGroup: THREE.Group;
+    basePos: THREE.Vector3;
+    baseYaw: number;
+    scale: number;
+    shieldObj: AssaultObjective;
+    bridgeObj: AssaultObjective;
+    bridgeShieldMesh: THREE.Mesh;
+    bridgeShieldMat: THREE.MeshBasicMaterial;
+    shieldFlashT: number;
+    shieldToastMsg: string;
+    dying: boolean;
+    deathT: number;
+    blastAcc: number;
+    smokeAcc: number;
+    rollDir: number;
+  }[] = [];
+  private coruscantShieldToastCD = 0;
 
   // Hoth dynamic refs
   private hothSkyDome: THREE.Mesh | null = null;
@@ -3264,6 +3284,19 @@ export class StarshipAssaultMode {
   private deathStarExhaustBeam: THREE.Mesh | null = null;
   private deathStarExhaustBeamMat: THREE.MeshBasicMaterial | null = null;
   private deathStarExhaustObj: AssaultObjective | null = null;
+  private deathStarExhaustToastCD = 0;
+  private deathStarVaderTriggered = false;
+  private deathStarVaderPursuitT = 0;
+  private deathStarVaderIndices: number[] = [];
+  private deathStarChainActive = false;
+  private deathStarChainT = 0;
+  private deathStarChainBlastAcc = 0;
+  private deathStarChainPlumeAcc = 0;
+  private deathStarChainTicketAcc = 0;
+  private deathStarChainPlumeMesh: THREE.Mesh | null = null;
+  private deathStarChainPlumeMat: THREE.MeshBasicMaterial | null = null;
+  private deathStarChainCoreMesh: THREE.Mesh | null = null;
+  private deathStarChainCoreMat: THREE.MeshBasicMaterial | null = null;
 
   // Scarif dynamic refs (orbital Shield Gate breach -> seamless ground-to-orbit dual theater!)
   private scarifRadarDish: THREE.Object3D | null = null;
@@ -3448,6 +3481,28 @@ export class StarshipAssaultMode {
   private lucrehulkDockBeaconMats: THREE.MeshBasicMaterial[] = [];
   private lucrehulkDockLucrehulkPos: THREE.Vector3[] = [];
   private lucrehulkDockOverwatchPos: THREE.Vector3[] = [];
+  private lucrehulkDockTiers: {
+    tierIdx: number;
+    shipName: string;
+    relayObj: AssaultObjective;
+    coreObj: AssaultObjective;
+    shipGroup: THREE.Group;
+    coreObjGroup: THREE.Group;
+    basePos: THREE.Vector3;
+    baseYaw: number;
+    coreBasePos: THREE.Vector3;
+    shieldMesh: THREE.Mesh;
+    shieldMat: THREE.MeshBasicMaterial;
+    shieldFlashT: number;
+    dying: boolean;
+    deathT: number;
+    blastAcc: number;
+    smokeAcc: number;
+    rollDir: number;
+    outDirX: number;
+    outDirZ: number;
+  }[] = [];
+  private lucrehulkShieldToastCD = 0;
 
   // Battle of Endor: Executor Super Star Destroyer dynamic refs
   private endorSkyboxGroup: THREE.Group | null = null;
@@ -4526,13 +4581,34 @@ export class StarshipAssaultMode {
         if (!obj.alive || (!isGatePart && obj.faction !== enemyFaction)) continue;
         const hitR = obj.radius + (isMissile ? 7.0 : 2.8);
         if (this.isObjectiveShielded(obj)) {
-          if (obj.id === 'endor-executor-bridge' && distPointSeg3(obj.pos, from, to).d <= hitR + 8) {
-            this.onEndorBridgeShieldDeflect(to, isMissile);
+          if (distPointSeg3(obj.pos, from, to).d <= hitR + 8) {
+            this.onObjectiveShieldDeflect(obj, to, isMissile);
             return true;
           }
           continue;
         }
         if (distPointSeg3(obj.pos, from, to).d <= hitR) {
+          if (obj.id === 'ds-exhaust-port') {
+            const isHeavyOrTorp = isMissile || b.damage >= 50;
+            const dmg = isHeavyOrTorp ? b.damage * 10.0 : b.damage * 0.08;
+            obj.hitByPlayerT = 5.0;
+            if (!isP2 && obj.faction === enemyFaction) {
+              this.recordPlayerDamage(Math.min(obj.hp, dmg));
+            }
+            if (isHeavyOrTorp) {
+              this.game.fx.burst(to, 0xffc848, 42, 22, { life: 0.55, gravity: 0 });
+              this.game.fx.flash(to, 0x70f8ff, 14, 0.28);
+            } else {
+              this.game.fx.burst(to, 0x58f4ff, 14, 13, { life: 0.3, gravity: 0 });
+              this.game.fx.flash(to, 0x6ef6ff, 4.5, 0.14);
+              if (!isP2 && this.deathStarExhaustToastCD <= 0) {
+                this.deathStarExhaustToastCD = 2.8;
+                this.game.hud?.toast('RAY-SHIELDED -- FIRE PROTON TORPEDOES! (E / R1)', '#66f0ff');
+              }
+            }
+            obj.damage(dmg);
+            return true;
+          }
           const dmg = isMissile ? b.damage * 1.45 : b.damage;
           obj.hitByPlayerT = 5.0;
           if (!isP2 && obj.faction === enemyFaction) {
@@ -4642,15 +4718,15 @@ export class StarshipAssaultMode {
       const isGatePart = obj.id.startsWith('scarif-gate-gen-');
       if (!obj.alive || (!isGatePart && obj.faction !== enemyFaction)) continue;
       if (this.isObjectiveShielded(obj)) {
-        if (obj.id === 'endor-executor-bridge' && obj.pos.distanceTo(center) - obj.radius <= radius) {
-          this.onEndorBridgeShieldDeflect(obj.pos, true);
+        if (obj.pos.distanceTo(center) - obj.radius <= radius) {
+          this.onObjectiveShieldDeflect(obj, obj.pos, true);
         }
         continue;
       }
       const dist = obj.pos.distanceTo(center) - obj.radius;
       if (dist <= radius) {
         const falloff = clamp(1 - Math.max(0, dist) / (radius * 1.15), 0.35, 1);
-        const dmg = damage * 0.72 * falloff;
+        const dmg = obj.id === 'ds-exhaust-port' ? damage * 10.0 * falloff : damage * 0.72 * falloff;
         obj.hitByPlayerT = 5.0;
         this.recordPlayerDamage(Math.min(obj.hp, dmg));
         this.game.fx.burst(obj.pos, 0x70f4ff, 34, 18, { life: 0.48, gravity: 0 });
@@ -5874,7 +5950,63 @@ export class StarshipAssaultMode {
   private isObjectiveShielded(o: AssaultObjective): boolean {
     if (this.mapId === 'scarif' && this.scarifShieldActive && o.pos.y < SCARIF_SHIELD_Y - 25) return true;
     if (this.mapId === 'endor_executor' && o.id === 'endor-executor-bridge' && this.isEndorBridgeShielded()) return true;
+    if (this.mapId === 'lucrehulk_dock' && o.id.startsWith('lucrehulk-core-')) {
+      for (let i = 0; i < this.lucrehulkDockTiers.length; i++) {
+        const t = this.lucrehulkDockTiers[i];
+        if (t.coreObj === o) return t.relayObj.alive;
+      }
+    }
+    if (this.mapId === 'coruscant') {
+      for (let i = 0; i < this.coruscantHeroFlagships.length; i++) {
+        const fs = this.coruscantHeroFlagships[i];
+        if (fs.bridgeObj === o) return fs.shieldObj.alive;
+      }
+    }
     return false;
+  }
+
+  private onObjectiveShieldDeflect(obj: AssaultObjective, hitPos: THREE.Vector3, isMissile: boolean): void {
+    if (obj.id === 'endor-executor-bridge') {
+      this.onEndorBridgeShieldDeflect(hitPos, isMissile);
+      return;
+    }
+    if (this.mapId === 'lucrehulk_dock' && obj.id.startsWith('lucrehulk-core-')) {
+      for (let i = 0; i < this.lucrehulkDockTiers.length; i++) {
+        const t = this.lucrehulkDockTiers[i];
+        if (t.coreObj === obj) {
+          t.shieldFlashT = 0.42;
+          t.shieldMat.color.setHex(0xd8ffff);
+          t.shieldMat.opacity = 0.88;
+          break;
+        }
+      }
+      this.game.fx.burst(hitPos, 0x58f4ff, isMissile ? 28 : 14, 15, { life: 0.34, gravity: 0 });
+      this.game.fx.flash(hitPos, 0x6ef6ff, isMissile ? 9.0 : 4.5, 0.18);
+      if (this.lucrehulkShieldToastCD <= 0) {
+        this.lucrehulkShieldToastCD = 2.8;
+        this.game.hud?.toast('DESTROY RING POWER RELAY FIRST!', '#66f0ff');
+      }
+      return;
+    }
+    if (this.mapId === 'coruscant') {
+      let msg = 'DESTROY BRIDGE SHIELD DOMES FIRST!';
+      for (let i = 0; i < this.coruscantHeroFlagships.length; i++) {
+        const fs = this.coruscantHeroFlagships[i];
+        if (fs.bridgeObj === obj) {
+          fs.shieldFlashT = 0.42;
+          fs.bridgeShieldMat.color.setHex(0xd8ffff);
+          fs.bridgeShieldMat.opacity = 0.88;
+          msg = fs.shieldToastMsg;
+          break;
+        }
+      }
+      this.game.fx.burst(hitPos, 0x58f4ff, isMissile ? 28 : 14, 15, { life: 0.34, gravity: 0 });
+      this.game.fx.flash(hitPos, 0x6ef6ff, isMissile ? 9.0 : 4.5, 0.18);
+      if (this.coruscantShieldToastCD <= 0) {
+        this.coruscantShieldToastCD = 2.8;
+        this.game.hud?.toast(msg, '#66f0ff');
+      }
+    }
   }
 
   private triggerScarifShieldImpact(wx: number, wz: number, strength = 1.0): void {
@@ -6381,7 +6513,7 @@ export class StarshipAssaultMode {
       onDestroyExtra,
       damage: (n: number) => {
         if (!obj.alive || this.winner) return;
-        if (obj.id === 'endor-executor-bridge' && this.isEndorBridgeShielded()) return;
+        if (this.isObjectiveShielded(obj)) return;
         obj.hp -= n;
         if (obj.hp <= 0) {
           this.destroyObjective(obj);
@@ -6514,11 +6646,46 @@ export class StarshipAssaultMode {
       }
     }
 
+    if (mapId === 'coruscant') {
+      this.coruscantShieldToastCD = 0;
+      for (let i = 0; i < this.coruscantHeroFlagships.length; i++) {
+        const fs = this.coruscantHeroFlagships[i];
+        fs.dying = false;
+        fs.deathT = 0;
+        fs.blastAcc = 0;
+        fs.smokeAcc = 0;
+        fs.shieldFlashT = 0;
+        fs.shipGroup.position.copy(fs.basePos);
+        fs.shipGroup.rotation.set(0, fs.baseYaw, 0);
+        fs.shipGroup.updateMatrixWorld(true);
+        fs.bridgeShieldMesh.visible = true;
+        fs.bridgeShieldMat.color.setHex(0x4ef2ff);
+        fs.bridgeShieldMat.opacity = 0.34;
+      }
+    }
+
     if (mapId === 'death_star') {
       this.deathStarTurretCD = 0.25;
       this.deathStarBroadsideCD = 0.35;
+      this.deathStarExhaustToastCD = 0;
+      this.deathStarVaderTriggered = false;
+      this.deathStarVaderPursuitT = 0;
+      this.deathStarVaderIndices.length = 0;
+      this.deathStarChainActive = false;
+      this.deathStarChainT = 0;
+      this.deathStarChainBlastAcc = 0;
+      this.deathStarChainPlumeAcc = 0;
+      this.deathStarChainTicketAcc = 0;
       if (this.deathStarExhaustBeam) {
         this.deathStarExhaustBeam.visible = true;
+      }
+      if (this.deathStarChainPlumeMesh) {
+        this.deathStarChainPlumeMesh.visible = false;
+        this.deathStarChainPlumeMesh.scale.set(1, 0.05, 1);
+      }
+      if (this.deathStarChainCoreMesh) {
+        this.deathStarChainCoreMesh.visible = false;
+        this.deathStarChainCoreMesh.scale.set(1, 0.05, 1);
       }
     }
 
@@ -6632,6 +6799,22 @@ export class StarshipAssaultMode {
     if (mapId === 'lucrehulk_dock') {
       this.lucrehulkDockBroadsideCD = 0.25;
       this.lucrehulkDockTurboAudioCD = 0;
+      this.lucrehulkShieldToastCD = 0;
+      for (let i = 0; i < this.lucrehulkDockTiers.length; i++) {
+        const t = this.lucrehulkDockTiers[i];
+        t.dying = false;
+        t.deathT = 0;
+        t.blastAcc = 0;
+        t.smokeAcc = 0;
+        t.shieldFlashT = 0;
+        t.shipGroup.position.copy(t.basePos);
+        t.shipGroup.rotation.set(0, t.baseYaw, 0);
+        t.shipGroup.updateMatrixWorld(true);
+        t.coreObjGroup.position.copy(t.coreBasePos);
+        t.shieldMesh.visible = true;
+        t.shieldMat.color.setHex(0x4ef2ff);
+        t.shieldMat.opacity = 0.34;
+      }
     }
     if (mapId === 'endor_executor') {
       this.endorExecutorDying = false;
@@ -6902,6 +7085,7 @@ export class StarshipAssaultMode {
     g.name = 'assault-map-coruscant';
     this.mapGroups.coruscant = g;
     this.group.add(g);
+    this.coruscantHeroFlagships = [];
 
     const rnd = mulberry32(199905);
 
@@ -7403,6 +7587,7 @@ export class StarshipAssaultMode {
   ): void {
     const sd = new THREE.Group();
     sd.position.set(x, y, z);
+    sd.rotation.order = 'YXZ';
     sd.rotation.y = yaw;
 
     const engineFlareMat = new THREE.SpriteMaterial({
@@ -7631,8 +7816,26 @@ export class StarshipAssaultMode {
     this.registerFittedShipColliders('coruscant', sd, yaw, 'gcw', 10);
 
     // Register 2 destructible objectives per Star Destroyer: Shield Domes & Command Bridge
+    const isHeroFlagship = name === 'ISD Devastator';
+    let heroBridgeShieldMesh: THREE.Mesh | null = null;
+    let heroBridgeShieldMat: THREE.MeshBasicMaterial | null = null;
+    if (isHeroFlagship) {
+      heroBridgeShieldMat = new THREE.MeshBasicMaterial({
+        color: 0x4ef2ff,
+        transparent: true,
+        opacity: 0.34,
+        wireframe: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      heroBridgeShieldMesh = new THREE.Mesh(new THREE.SphereGeometry(24, 16, 12), heroBridgeShieldMat);
+      heroBridgeShieldMesh.position.copy(bridgeLocalPos);
+      heroBridgeShieldMesh.scale.set(1.25, 0.72, 0.95);
+      sd.add(heroBridgeShieldMesh);
+    }
+
     const domeWorldPos = domeLocalPos.clone().applyMatrix4(sd.matrixWorld);
-    this.createObjective(
+    const shieldObj = this.createObjective(
       'coruscant',
       `${name}-shields`,
       `${name} Shield Domes`,
@@ -7643,7 +7846,11 @@ export class StarshipAssaultMode {
       sd,
       domeCoreMeshes,
       domeGlowMats,
-      undefined,
+      isHeroFlagship
+        ? () => {
+            this.onCoruscantHeroShieldDestroyed(name);
+          }
+        : undefined,
       'gcw',
     );
 
@@ -7658,7 +7865,7 @@ export class StarshipAssaultMode {
       bridgeMeshes.push(bridgeBeacon);
       bridgeMats.push(bridgeCoreGlow);
     }
-    this.createObjective(
+    const bridgeObj = this.createObjective(
       'coruscant',
       `${name}-bridge`,
       `${name} Command Bridge`,
@@ -7669,9 +7876,35 @@ export class StarshipAssaultMode {
       sd,
       bridgeMeshes,
       bridgeMats,
-      undefined,
+      isHeroFlagship
+        ? () => {
+            this.triggerCoruscantFlagshipPlunge(name);
+          }
+        : undefined,
       'gcw',
+      isHeroFlagship ? 12 : 5,
     );
+    if (isHeroFlagship && heroBridgeShieldMesh && heroBridgeShieldMat) {
+      this.coruscantHeroFlagships.push({
+        name,
+        era: 'gcw',
+        shipGroup: sd,
+        basePos: new THREE.Vector3(x, y, z),
+        baseYaw: yaw,
+        scale: S,
+        shieldObj,
+        bridgeObj,
+        bridgeShieldMesh: heroBridgeShieldMesh,
+        bridgeShieldMat: heroBridgeShieldMat,
+        shieldFlashT: 0,
+        shieldToastMsg: 'DESTROY BRIDGE SHIELD DOMES FIRST!',
+        dying: false,
+        deathT: 0,
+        blastAcc: 0,
+        smokeAcc: 0,
+        rollDir: 1,
+      });
+    }
   }
 
   private buildCoruscantMonCalCruiser(
@@ -7684,6 +7917,7 @@ export class StarshipAssaultMode {
   ): void {
     const mc = new THREE.Group();
     mc.position.set(x, y, z);
+    mc.rotation.order = 'YXZ';
     mc.rotation.y = yaw;
 
     const mcFlareMat = new THREE.SpriteMaterial({
@@ -7858,8 +8092,26 @@ export class StarshipAssaultMode {
     this.registerFittedShipColliders('coruscant', mc, yaw, 'gcw', 8);
 
     // Register 2 Alliance objectives (when player is Empire): Shield Pod & Command Blister
+    const isHeroFlagship = name === 'MC80 Home One';
+    let heroBridgeShieldMesh: THREE.Mesh | null = null;
+    let heroBridgeShieldMat: THREE.MeshBasicMaterial | null = null;
+    if (isHeroFlagship) {
+      heroBridgeShieldMat = new THREE.MeshBasicMaterial({
+        color: 0x4ef2ff,
+        transparent: true,
+        opacity: 0.34,
+        wireframe: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      heroBridgeShieldMesh = new THREE.Mesh(new THREE.SphereGeometry(24, 16, 12), heroBridgeShieldMat);
+      heroBridgeShieldMesh.position.copy(bridgeLocalPos);
+      heroBridgeShieldMesh.scale.set(1.15, 0.72, 1.35);
+      mc.add(heroBridgeShieldMesh);
+    }
+
     const shieldWorld = shieldLocalPos.clone().applyMatrix4(mc.matrixWorld);
-    this.createObjective(
+    const shieldObj = this.createObjective(
       'coruscant',
       `${name}-shield`,
       `${name} Shield Pod`,
@@ -7870,12 +8122,16 @@ export class StarshipAssaultMode {
       mc,
       fotgHomeOne ? [] : [shieldRing],
       fotgHomeOne ? [] : [shieldGlow],
-      undefined,
+      isHeroFlagship
+        ? () => {
+            this.onCoruscantHeroShieldDestroyed(name);
+          }
+        : undefined,
       'gcw',
     );
 
     const bridgeWorld = bridgeLocalPos.clone().applyMatrix4(mc.matrixWorld);
-    this.createObjective(
+    const bridgeObj = this.createObjective(
       'coruscant',
       `${name}-command`,
       `${name} Command Blister`,
@@ -7886,9 +8142,35 @@ export class StarshipAssaultMode {
       mc,
       fotgHomeOne ? [] : [bridgeHalo],
       fotgHomeOne ? [] : [bridgeGlow],
-      undefined,
+      isHeroFlagship
+        ? () => {
+            this.triggerCoruscantFlagshipPlunge(name);
+          }
+        : undefined,
       'gcw',
+      isHeroFlagship ? 12 : 5,
     );
+    if (isHeroFlagship && heroBridgeShieldMesh && heroBridgeShieldMat) {
+      this.coruscantHeroFlagships.push({
+        name,
+        era: 'gcw',
+        shipGroup: mc,
+        basePos: new THREE.Vector3(x, y, z),
+        baseYaw: yaw,
+        scale: S,
+        shieldObj,
+        bridgeObj,
+        bridgeShieldMesh: heroBridgeShieldMesh,
+        bridgeShieldMat: heroBridgeShieldMat,
+        shieldFlashT: 0,
+        shieldToastMsg: 'DESTROY SHIELD POD FIRST!',
+        dying: false,
+        deathT: 0,
+        blastAcc: 0,
+        smokeAcc: 0,
+        rollDir: -1,
+      });
+    }
   }
 
   private buildCoruscantVenator(
@@ -7902,6 +8184,7 @@ export class StarshipAssaultMode {
   ): void {
     const ven = new THREE.Group();
     ven.position.set(x, y, z);
+    ven.rotation.order = 'YXZ';
     ven.rotation.y = yaw;
 
     const engFlareMat = new THREE.SpriteMaterial({
@@ -8020,8 +8303,58 @@ export class StarshipAssaultMode {
 
     this.registerFittedShipColliders('coruscant', ven, yaw, 'clone_wars', 14);
 
+    const isHeroFlagship = name === 'Venator Resolute';
+    let heroBridgeShieldMesh: THREE.Mesh | null = null;
+    let heroBridgeShieldMat: THREE.MeshBasicMaterial | null = null;
+    let shieldNodeObj: AssaultObjective | null = null;
+    if (isHeroFlagship) {
+      heroBridgeShieldMat = new THREE.MeshBasicMaterial({
+        color: 0x4ef2ff,
+        transparent: true,
+        opacity: 0.34,
+        wireframe: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      heroBridgeShieldMesh = new THREE.Mesh(new THREE.SphereGeometry(25, 16, 12), heroBridgeShieldMat);
+      heroBridgeShieldMesh.position.copy(bridgeLocal);
+      heroBridgeShieldMesh.scale.set(1.25, 0.78, 0.98);
+      ven.add(heroBridgeShieldMesh);
+
+      const shieldNodeLocal = new THREE.Vector3(0, 56, -90);
+      const shieldNodeWorld = shieldNodeLocal.clone().applyMatrix4(ven.matrixWorld);
+      const domeCageMat = new THREE.MeshBasicMaterial({
+        color: 0x4ef2ff,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const domeCage = new THREE.Mesh(new THREE.IcosahedronGeometry(11.5, 1), domeCageMat);
+      domeCage.position.copy(shieldNodeLocal);
+      ven.add(domeCage);
+      shieldNodeObj = this.createObjective(
+        'coruscant',
+        `${name}-shields`,
+        `${name} Bridge Shield Domes`,
+        'alliance',
+        shieldNodeWorld,
+        24 * S,
+        300,
+        ven,
+        [domeCage],
+        [domeCageMat],
+        () => {
+          this.onCoruscantHeroShieldDestroyed(name);
+        },
+        'clone_wars',
+        5,
+      );
+    }
+
     const bridgeWorld = bridgeLocal.clone().applyMatrix4(ven.matrixWorld);
-    this.createObjective(
+    const bridgeObj = this.createObjective(
       'coruscant',
       `${name}-bridges`,
       `${name} Twin Bridges`,
@@ -8032,10 +8365,35 @@ export class StarshipAssaultMode {
       ven,
       fotgVenator ? [] : [bridgeRing],
       fotgVenator ? [] : [bridgeGlow],
-      undefined,
+      isHeroFlagship
+        ? () => {
+            this.triggerCoruscantFlagshipPlunge(name);
+          }
+        : undefined,
       'clone_wars',
-      3,
+      isHeroFlagship ? 10 : 3,
     );
+    if (isHeroFlagship && shieldNodeObj && heroBridgeShieldMesh && heroBridgeShieldMat) {
+      this.coruscantHeroFlagships.push({
+        name,
+        era: 'clone_wars',
+        shipGroup: ven,
+        basePos: new THREE.Vector3(x, y, z),
+        baseYaw: yaw,
+        scale: S,
+        shieldObj: shieldNodeObj,
+        bridgeObj,
+        bridgeShieldMesh: heroBridgeShieldMesh,
+        bridgeShieldMat: heroBridgeShieldMat,
+        shieldFlashT: 0,
+        shieldToastMsg: 'DESTROY BRIDGE SHIELD DOMES FIRST!',
+        dying: false,
+        deathT: 0,
+        blastAcc: 0,
+        smokeAcc: 0,
+        rollDir: 1,
+      });
+    }
 
     const bayWorld = bayLocal.clone().applyMatrix4(ven.matrixWorld);
     this.createObjective(
@@ -8065,6 +8423,7 @@ export class StarshipAssaultMode {
   ): void {
     const dr = new THREE.Group();
     dr.position.set(x, y, z);
+    dr.rotation.order = 'YXZ';
     dr.rotation.y = yaw;
 
     const engFlareMat = new THREE.SpriteMaterial({
@@ -8138,8 +8497,26 @@ export class StarshipAssaultMode {
 
     this.registerFittedShipColliders('coruscant', dr, yaw, 'clone_wars', 10);
 
+    const isHeroFlagship = name === 'CIS Invisible Hand';
+    let heroBridgeShieldMesh: THREE.Mesh | null = null;
+    let heroBridgeShieldMat: THREE.MeshBasicMaterial | null = null;
+    if (isHeroFlagship) {
+      heroBridgeShieldMat = new THREE.MeshBasicMaterial({
+        color: 0x4ef2ff,
+        transparent: true,
+        opacity: 0.34,
+        wireframe: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      heroBridgeShieldMesh = new THREE.Mesh(new THREE.SphereGeometry(22, 16, 12), heroBridgeShieldMat);
+      heroBridgeShieldMesh.position.copy(spireLocal);
+      heroBridgeShieldMesh.scale.set(0.95, 1.25, 0.95);
+      dr.add(heroBridgeShieldMesh);
+    }
+
     const spireWorld = spireLocal.clone().applyMatrix4(dr.matrixWorld);
-    this.createObjective(
+    const bridgeObj = this.createObjective(
       'coruscant',
       `${name}-spire`,
       `${name} Command Spire`,
@@ -8150,16 +8527,20 @@ export class StarshipAssaultMode {
       dr,
       fotgDread ? [] : [spireRing],
       fotgDread ? [] : [spireGlow],
-      undefined,
+      isHeroFlagship
+        ? () => {
+            this.triggerCoruscantFlagshipPlunge(name);
+          }
+        : undefined,
       'clone_wars',
-      3,
+      isHeroFlagship ? 10 : 3,
     );
 
     const coreWorld = coreLocal.clone().applyMatrix4(dr.matrixWorld);
-    this.createObjective(
+    const shieldObj = this.createObjective(
       'coruscant',
       `${name}-reactor`,
-      `${name} Dorsal Reactor`,
+      isHeroFlagship ? `${name} Bridge Shield Generator` : `${name} Dorsal Reactor`,
       'empire',
       coreWorld,
       23 * S,
@@ -8167,10 +8548,35 @@ export class StarshipAssaultMode {
       dr,
       fotgDread ? [] : [coreRing],
       fotgDread ? [] : [coreGlow],
-      undefined,
+      isHeroFlagship
+        ? () => {
+            this.onCoruscantHeroShieldDestroyed(name);
+          }
+        : undefined,
       'clone_wars',
-      3,
+      isHeroFlagship ? 5 : 3,
     );
+    if (isHeroFlagship && heroBridgeShieldMesh && heroBridgeShieldMat) {
+      this.coruscantHeroFlagships.push({
+        name,
+        era: 'clone_wars',
+        shipGroup: dr,
+        basePos: new THREE.Vector3(x, y, z),
+        baseYaw: yaw,
+        scale: S,
+        shieldObj,
+        bridgeObj,
+        bridgeShieldMesh: heroBridgeShieldMesh,
+        bridgeShieldMat: heroBridgeShieldMat,
+        shieldFlashT: 0,
+        shieldToastMsg: 'DESTROY BRIDGE SHIELD GENERATOR FIRST!',
+        dying: false,
+        deathT: 0,
+        blastAcc: 0,
+        smokeAcc: 0,
+        rollDir: -1,
+      });
+    }
   }
 
   private buildCoruscantSupportShip(
@@ -8267,10 +8673,98 @@ export class StarshipAssaultMode {
     this.registerFittedShipColliders('coruscant', grp, yaw, era, 8);
   }
 
+  private onCoruscantHeroShieldDestroyed(shipName: string): void {
+    for (let i = 0; i < this.coruscantHeroFlagships.length; i++) {
+      const fs = this.coruscantHeroFlagships[i];
+      if (fs.name !== shipName) continue;
+      fs.bridgeShieldMesh.visible = false;
+      this.game.fx.burst(fs.bridgeObj.pos, 0x58f2ff, 62, 34, { life: 0.95, gravity: 0, drag: 1.3 });
+      this.game.fx.flash(fs.bridgeObj.pos, 0x80f8ff, 30, 0.5);
+      this.game.hud?.flare('#66f4ff', 0.8, 0.5, 0.45, 0.65);
+      this.game.hud?.toast(`${shipName.toUpperCase()} BRIDGE SHIELDS DOWN -- STRIKE COMMAND BRIDGE!`, '#ff5c48');
+      this.rebuildTargets();
+      break;
+    }
+  }
+
+  private triggerCoruscantFlagshipPlunge(shipName: string): void {
+    for (let i = 0; i < this.coruscantHeroFlagships.length; i++) {
+      const fs = this.coruscantHeroFlagships[i];
+      if (fs.name !== shipName || fs.dying) continue;
+      fs.dying = true;
+      fs.deathT = 0;
+      fs.blastAcc = 0;
+      fs.smokeAcc = 0;
+      fs.bridgeShieldMesh.visible = false;
+      this.game.fx.explosion(fs.bridgeObj.pos, 5.8);
+      this.game.fx.flash(fs.bridgeObj.pos, 0xffaa42, 58, 0.9);
+      this.game.debris?.burst(fs.bridgeObj.pos, 20, 3.0, 82);
+      this.game.hud?.flare('#ff9438', 0.9, 0.5, 0.46, 0.9);
+      this.game.hud?.toast(`${shipName.toUpperCase()} BRIDGE SHATTERED -- PLUNGING INTO CORUSCANT!`, '#ffd84f');
+      break;
+    }
+  }
+
   private updateCoruscant(dt: number): void {
     // Keep cosmic skybox + distant Coruscant planet locked cleanly to camera position
     if (this.coruscantSkyboxGroup) {
       this.coruscantSkyboxGroup.position.copy(this.game.camera.position);
+    }
+
+    // Hero flagship bridge shield animations & Revenge of the Sith atmospheric death plunge
+    this.coruscantShieldToastCD = Math.max(0, this.coruscantShieldToastCD - dt);
+    for (let i = 0; i < this.coruscantHeroFlagships.length; i++) {
+      const fs = this.coruscantHeroFlagships[i];
+      if (fs.era !== this.era) continue;
+      if (fs.shieldFlashT > 0) {
+        fs.shieldFlashT = Math.max(0, fs.shieldFlashT - dt);
+      }
+      if (fs.bridgeShieldMesh.visible) {
+        const k = fs.shieldFlashT / 0.42;
+        _cA.setHex(0x4ef2ff).lerp(_cB.setHex(0xffffff), k);
+        fs.bridgeShieldMat.color.copy(_cA);
+        fs.bridgeShieldMat.opacity = 0.28 + Math.sin(this.elapsed * 4.2 + i) * 0.06 + k * 0.52;
+      }
+      if (fs.dying) {
+        fs.deathT += dt;
+        const p = clamp(fs.deathT / 14.0, 0, 1);
+        const ease = p * p * (3 - 2 * p);
+        const fwdX = Math.sin(fs.baseYaw);
+        const fwdZ = Math.cos(fs.baseYaw);
+        fs.shipGroup.rotation.set(ease * 0.34, fs.baseYaw + ease * 0.08 * fs.rollDir, ease * 0.42 * fs.rollDir);
+        fs.shipGroup.position.set(
+          fs.basePos.x + fwdX * ease * 210,
+          fs.basePos.y - ease * 480,
+          fs.basePos.z + fwdZ * ease * 210,
+        );
+        fs.shipGroup.updateMatrixWorld(true);
+
+        fs.blastAcc += dt;
+        if (fs.deathT < 13.5 && fs.blastAcc >= 0.24) {
+          fs.blastAcc = 0;
+          const sweepZ = lerp(-145, 165, clamp(fs.deathT / 11.5, 0, 1)) + (this.rnd() - 0.5) * 45;
+          const sweepX = (this.rnd() - 0.5) * 58;
+          const sweepY = 6 + this.rnd() * 24;
+          _v1.set(sweepX, sweepY, sweepZ).applyMatrix4(fs.shipGroup.matrixWorld);
+          this.game.fx.explosion(_v1, 2.6 + this.rnd() * 2.2);
+          this.game.fx.flash(_v1, 0xffaa44, 30, 0.4);
+          this.game.fx.burst(_v1, 0xff7824, 32, 26, { life: 1.2, gravity: 0, drag: 1.1 });
+          if (this.rnd() < 0.45) {
+            this.game.debris?.burst(_v1, 6, 2.2, 60);
+          }
+          if (this.rnd() < 0.55) {
+            this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(1.5, _v1) : this.game.audio.explosion(_v1);
+          }
+        }
+
+        fs.smokeAcc += dt;
+        if (fs.deathT < 14.0 && fs.smokeAcc >= 0.14) {
+          fs.smokeAcc = 0;
+          _v2.set((this.rnd() - 0.5) * 32, 24 + this.rnd() * 14, -75 + (this.rnd() - 0.5) * 90)
+            .applyMatrix4(fs.shipGroup.matrixWorld);
+          this.game.fx.burst(_v2, 0x262220, 14, 18, { life: 2.3, gravity: 0, up: 12, drag: 0.7 });
+        }
+      }
     }
 
     // High-intensity Revenge of the Sith point-blank interleaved capital ship broadsides across 12 warships!
@@ -9099,7 +9593,6 @@ export class StarshipAssaultMode {
     this.spawnAmbientPatrolCraft(hothGcwFleet, 'hoth', 'gcw', 'gozanti', 1.15, -340, 290, 560, 240, 150, 0.13, 0.4);
     this.spawnAmbientPatrolCraft(hothGcwFleet, 'hoth', 'gcw', 'gozanti', 1.1, 420, 340, 620, 220, 170, -0.11, 2.2);
     this.spawnAmbientPatrolCraft(hothGcwFleet, 'hoth', 'gcw', 'sentinel_shuttle', 1.0, -210, 145, 420, 180, 130, 0.16, 1.1);
-    this.spawnAmbientPatrolCraft(hothGcwFleet, 'hoth', 'gcw', 'sentinel_shuttle', 1.0, 260, 165, 480, 190, 140, -0.15, 3.8);
     hothGcwFleet.visible = this.era === 'gcw';
     g.add(hothGcwFleet);
   }
@@ -14867,6 +15360,37 @@ export class StarshipAssaultMode {
     );
     this.deathStarExhaustBeam.position.y = 70;
 
+    // Pre-allocated blazing cyan-amber reactor chain-explosion plume (hidden until ds-exhaust-port is destroyed; ZERO dynamic lights)
+    this.deathStarChainPlumeMat = new THREE.MeshBasicMaterial({
+      color: 0xffa83c,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const chainPlumeGeo = new THREE.CylinderGeometry(16, 42, 480, 14, 1, true);
+    chainPlumeGeo.translate(0, 240, 0);
+    this.deathStarChainPlumeMesh = new THREE.Mesh(chainPlumeGeo, this.deathStarChainPlumeMat);
+    this.deathStarChainPlumeMesh.position.y = 14;
+    this.deathStarChainPlumeMesh.scale.set(1, 0.05, 1);
+    this.deathStarChainPlumeMesh.visible = false;
+
+    this.deathStarChainCoreMat = new THREE.MeshBasicMaterial({
+      color: 0x6ef6ff,
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const chainCoreGeo = new THREE.CylinderGeometry(7, 19, 460, 12, 1, true);
+    chainCoreGeo.translate(0, 230, 0);
+    this.deathStarChainCoreMesh = new THREE.Mesh(chainCoreGeo, this.deathStarChainCoreMat);
+    this.deathStarChainCoreMesh.position.y = 14;
+    this.deathStarChainCoreMesh.scale.set(1, 0.05, 1);
+    this.deathStarChainCoreMesh.visible = false;
+
     // Light-grey North trench reactor bulkhead rising behind the exhaust port
     const bulkhead = new THREE.Mesh(new THREE.BoxGeometry(trenchW + 24, 92, 38), armorLight);
     bulkhead.position.set(0, 42, -72);
@@ -14875,7 +15399,17 @@ export class StarshipAssaultMode {
     const bulkheadTrim = new THREE.Mesh(new THREE.BoxGeometry(66, 12, 6), armorSlate);
     bulkheadTrim.position.set(0, 48, -51);
 
-    exhaustGroup.add(reactorPlinth, portCollar, portCore, portTargetRing, this.deathStarExhaustBeam, bulkhead, bulkheadTrim);
+    exhaustGroup.add(
+      reactorPlinth,
+      portCollar,
+      portCore,
+      portTargetRing,
+      this.deathStarExhaustBeam,
+      this.deathStarChainPlumeMesh,
+      this.deathStarChainCoreMesh,
+      bulkhead,
+      bulkheadTrim,
+    );
     g.add(exhaustGroup);
 
     this.deathStarExhaustObj = this.createObjective(
@@ -14885,15 +15419,15 @@ export class StarshipAssaultMode {
       'empire',
       new THREE.Vector3(0, DS_TRENCH_DEPTH + 18, exhaustZ),
       28,
-      260,
+      1200,
       exhaustGroup,
       [portCore, portTargetRing],
       [exhaustGlowMat],
       () => {
-        if (this.deathStarExhaustBeam) this.deathStarExhaustBeam.visible = false;
+        this.triggerDeathStarChainReaction();
       },
       undefined,
-      6,
+      35,
     );
 
     // 6. Dense Low-Relief Multi-Tiered 1977 Episode IV Light-Grey ILM Greeble Carpet (matching A New Hope)
@@ -15277,9 +15811,143 @@ export class StarshipAssaultMode {
     this.spawnAmbientPatrolCraft(g, 'death_star', 'gcw', 'sentinel_shuttle', 1.1, -640, 290, -520, 260, 210, -0.14, 2.7);
   }
 
+  private triggerDeathStarVaderPursuit(playerShip: Ship): void {
+    this.deathStarVaderTriggered = true;
+    this.deathStarVaderPursuitT = 32.0;
+    this.deathStarVaderIndices.length = 0;
+
+    this.game.hud?.toast("VADER'S BLACK SQUADRON IN THE TRENCH -- WATCH YOUR SIX!", '#ff4e42');
+    this.game.input?.rumble(260, 0.45, 0.65);
+
+    // Pick 3 active Imperial fighter slots to vector into tight Black Squadron trench pursuit behind the player
+    const picked: number[] = [];
+    for (let i = 0; i < this.fighters.length && picked.length < 3; i++) {
+      const f = this.fighters[i];
+      if (!f.slotActive || f.faction !== 'empire' || f.isUniqueHero || f.escortSlot >= 0) continue;
+      picked.push(i);
+    }
+    if (picked.length < 3) {
+      for (let i = 0; i < this.fighters.length && picked.length < 3; i++) {
+        const f = this.fighters[i];
+        if (!f.slotActive || f.faction !== 'empire' || picked.includes(i)) continue;
+        picked.push(i);
+      }
+    }
+
+    const baseX = clamp(playerShip.pos.x, -DS_TRENCH_HALF_W + 18, DS_TRENCH_HALF_W - 18);
+    const baseY = clamp(playerShip.pos.y + 8, DS_TRENCH_DEPTH + 22, 34);
+    const baseZ = playerShip.pos.z + 185;
+    const offsets: [number, number, number][] = [
+      [0, 0, 0],
+      [-15, 5, 28],
+      [15, 5, 28],
+    ];
+
+    for (let k = 0; k < picked.length; k++) {
+      const idx = picked[k];
+      const f = this.fighters[idx];
+      if (k === 0) {
+        // Promote leader slot into Darth Vader's bent-wing TIE Advanced (restored cleanly via restoreFighterBaseSpec!)
+        if (!f.baseSpec) {
+          f.baseSpec = {
+            variant: f.variant,
+            name: f.name,
+            role: f.role,
+            built: f.built,
+            maxHp: f.maxHp,
+            baseSpeed: f.baseSpeed,
+            turnRate: f.turnRate,
+            radius: f.radius,
+          };
+        }
+        const vaderBuilt = this.buildAssaultFighterMesh(asShipVariant('tie_avenger'), 0);
+        f.group.remove(f.built.model);
+        f.built = vaderBuilt;
+        f.group.add(vaderBuilt.model);
+        f.variant = asShipVariant('tie_avenger');
+        f.name = "Darth Vader's TIE Advanced";
+        f.role = 'fighter';
+        f.maxHp = 115;
+        f.hp = 115;
+        f.baseSpeed = 148;
+        f.speed = 148;
+        f.turnRate = 3.7;
+        f.isUniqueHero = true;
+      } else {
+        f.name = k === 1 ? 'Black Two TIE' : 'Black Three TIE';
+        f.role = 'fighter';
+        f.hp = f.maxHp;
+        f.baseSpeed = Math.max(f.baseSpeed, 136);
+        f.speed = f.baseSpeed;
+      }
+
+      f.alive = true;
+      f.respawnT = 0;
+      f.group.visible = true;
+      const [ox, oy, oz] = offsets[k];
+      f.pos.set(
+        clamp(baseX + ox, -DS_TRENCH_HALF_W + 10, DS_TRENCH_HALF_W - 10),
+        baseY + oy,
+        baseZ + oz,
+      );
+      _v1.copy(playerShip.pos).sub(f.pos).normalize();
+      _v4.copy(_v1).negate();
+      _m4.lookAt(_v2.set(0, 0, 0), _v4, _upAxis);
+      f.quat.setFromRotationMatrix(_m4);
+      f.vel.copy(_v1).multiplyScalar(f.speed);
+      f.group.position.copy(f.pos);
+      f.group.quaternion.copy(f.quat);
+      f.aiState = 'engage';
+      f.stateT = 22.0;
+      f.retargetT = 22.0;
+      f.signedYawAccum = 0;
+      f.chasingPlayer = true;
+      f.fireCD = 0.45 + k * 0.25;
+      this.deathStarVaderIndices.push(idx);
+    }
+    this.rebuildTargets();
+  }
+
+  private triggerDeathStarChainReaction(): void {
+    if (this.deathStarExhaustBeam) this.deathStarExhaustBeam.visible = false;
+    if (this.deathStarChainActive) return;
+    this.deathStarChainActive = true;
+    this.deathStarChainT = 0;
+    this.deathStarChainBlastAcc = 0;
+    this.deathStarChainPlumeAcc = 0;
+    this.deathStarChainTicketAcc = 0;
+    this.deathStarVaderPursuitT = 0;
+
+    if (this.deathStarChainPlumeMesh) {
+      this.deathStarChainPlumeMesh.visible = true;
+      this.deathStarChainPlumeMesh.scale.set(1.0, 0.12, 1.0);
+    }
+    if (this.deathStarChainCoreMesh) {
+      this.deathStarChainCoreMesh.visible = true;
+      this.deathStarChainCoreMesh.scale.set(1.0, 0.14, 1.0);
+    }
+    if (this.deathStarChainPlumeMat) this.deathStarChainPlumeMat.opacity = 0.92;
+    if (this.deathStarChainCoreMat) this.deathStarChainCoreMat.opacity = 0.98;
+
+    const portPos = this.deathStarExhaustObj?.pos ?? _v5.set(0, DS_TRENCH_DEPTH + 18, -1480);
+    this.game.fx.explosion(portPos, 6.4);
+    this.game.fx.flash(portPos, 0x70f8ff, 68, 1.05);
+    this.game.fx.burst(portPos, 0x6ef6ff, 95, 58, { life: 1.8, gravity: 0, up: 42, drag: 0.7 });
+    this.game.fx.burst(portPos, 0xffa638, 110, 62, { life: 2.0, gravity: 0, up: 55, drag: 0.7 });
+    this.game.debris?.burst(portPos, 24, 3.0, 92);
+    this.game.hud?.flare('#66f4ff', 0.95, 0.5, 0.45, 0.95);
+    this.game.hud?.toast('GREAT SHOT! CLEAR THE SURFACE!', '#ffd84f');
+    this.game.input?.rumble(520, 0.85, 0.95);
+  }
+
   private updateDeathStar(dt: number): void {
     if (this.deathStarSkyboxGroup) {
       this.deathStarSkyboxGroup.position.copy(this.game.camera.position);
+    }
+
+    this.deathStarExhaustToastCD = Math.max(0, this.deathStarExhaustToastCD - dt);
+    if (this.deathStarVaderPursuitT > 0) {
+      this.deathStarVaderPursuitT = Math.max(0, this.deathStarVaderPursuitT - dt);
     }
 
     // Pulse Thermal Exhaust Port plasma glow
@@ -15287,7 +15955,90 @@ export class StarshipAssaultMode {
       this.deathStarExhaustBeamMat.opacity = 0.34 + Math.sin(this.elapsed * 5.2) * 0.14;
     }
 
-    const playerPos = this.game.activeShip?.pos;
+    const playerShip = this.game.activeShip;
+    const playerPos = playerShip?.pos;
+
+    // Trigger Vader's Black Squadron trench pursuit when an Alliance player dives deep into the Meridian Trench
+    if (
+      !this.deathStarVaderTriggered &&
+      this.playerFaction === 'alliance' &&
+      this.deathStarExhaustObj?.alive &&
+      playerShip &&
+      playerShip.state === 'flying' &&
+      playerPos &&
+      playerPos.z < -400 &&
+      playerPos.y < 40
+    ) {
+      this.triggerDeathStarVaderPursuit(playerShip);
+    }
+
+    // 10-Second Chain-Explosion Victory Sequence after Thermal Exhaust Port destruction (ZERO dynamic lights!)
+    if (this.deathStarChainActive) {
+      this.deathStarChainT += dt;
+      const p = clamp(this.deathStarChainT / 10.0, 0, 1);
+      const rise = clamp(this.deathStarChainT / 2.2, 0, 1);
+      const fade = this.deathStarChainT > 8.2 ? clamp(1 - (this.deathStarChainT - 8.2) / 1.8, 0, 1) : 1.0;
+
+      if (this.deathStarChainPlumeMesh && this.deathStarChainPlumeMat) {
+        const wPulse = 0.85 + rise * 0.85 + Math.sin(this.elapsed * 18) * 0.12;
+        this.deathStarChainPlumeMesh.scale.set(wPulse, 0.15 + rise * 1.65, wPulse);
+        this.deathStarChainPlumeMat.opacity = 0.86 * fade;
+        this.deathStarChainPlumeMesh.visible = fade > 0.02;
+      }
+      if (this.deathStarChainCoreMesh && this.deathStarChainCoreMat) {
+        const cPulse = 0.9 + rise * 0.55 + Math.cos(this.elapsed * 24) * 0.1;
+        this.deathStarChainCoreMesh.scale.set(cPulse, 0.2 + rise * 1.75, cPulse);
+        this.deathStarChainCoreMat.opacity = 0.95 * fade;
+        this.deathStarChainCoreMesh.visible = fade > 0.02;
+      }
+
+      // Blazing cyan-amber reactor plume rising skyward out of the exhaust shaft
+      this.deathStarChainPlumeAcc += dt;
+      if (this.deathStarChainT < 9.6 && this.deathStarChainPlumeAcc >= 0.14) {
+        this.deathStarChainPlumeAcc = 0;
+        const plumeH = DS_TRENCH_DEPTH + 40 + this.rnd() * 340;
+        _v1.set((this.rnd() - 0.5) * 24, plumeH, -1480 + (this.rnd() - 0.5) * 24);
+        this.game.fx.burst(_v1, this.rnd() < 0.45 ? 0x6ef6ff : 0xffa638, 22, 28, { life: 1.15, gravity: 0, up: 48, drag: 0.7 });
+      }
+
+      // Rolling trench explosions racing southward along the Meridian Trench & flanking surface towers
+      this.deathStarChainBlastAcc += dt;
+      if (this.deathStarChainT < 10.0 && this.deathStarChainBlastAcc >= 0.22) {
+        this.deathStarChainBlastAcc = 0;
+        const rollZ = lerp(-1460, 1280, p) + (this.rnd() - 0.5) * 160;
+        const onRim = this.rnd() < 0.38;
+        const blastX = onRim ? (this.rnd() < 0.5 ? -1 : 1) * (DS_TRENCH_HALF_W + 25 + this.rnd() * 140) : (this.rnd() - 0.5) * (DS_TRENCH_HALF_W * 1.4);
+        const blastY = onRim ? 10 + this.rnd() * 36 : DS_TRENCH_DEPTH + 14 + this.rnd() * 44;
+        _v2.set(blastX, blastY, rollZ);
+        this.game.fx.explosion(_v2, 3.0 + this.rnd() * 2.5);
+        this.game.fx.flash(_v2, this.rnd() < 0.35 ? 0x70f8ff : 0xffaa42, 36, 0.44);
+        this.game.fx.burst(_v2, 0xff8228, 34, 30, { life: 1.2, gravity: 0, up: 18, drag: 1.1 });
+        if (this.rnd() < 0.45) {
+          this.game.debris?.burst(_v2, 6, 2.2, 68);
+        }
+        if (this.rnd() < 0.6) {
+          this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(1.7, _v2) : this.game.audio.explosion(_v2);
+        }
+      }
+
+      // Decisive Rebel victory pressure during the 10-second Death Star chain reaction
+      if (!this.winner) {
+        this.deathStarChainTicketAcc += dt;
+        if (this.deathStarChainTicketAcc >= 0.25) {
+          this.deathStarChainTicketAcc = 0;
+          this.deductTicket('empire', 2);
+          this.checkVictory();
+        }
+        if (this.deathStarChainT >= 10.0 && !this.winner) {
+          this.deductTicket('empire', this.getTickets('empire'));
+          this.checkVictory();
+        }
+      }
+      if (this.deathStarChainT >= 10.0) {
+        this.deathStarChainActive = false;
+      }
+    }
+
     this.deathStarTurboAudioCD = Math.max(0, this.deathStarTurboAudioCD - dt);
 
     // Surface Death Star Turbolaser Towers firing vivid green bolts skyward!
@@ -18728,6 +19479,7 @@ export class StarshipAssaultMode {
     this.lucrehulkDockBeaconMats = [];
     this.lucrehulkDockLucrehulkPos = [];
     this.lucrehulkDockOverwatchPos = [];
+    this.lucrehulkDockTiers = [];
 
     // 1. Camera-Following Deep-Space Skybox + Colossal Sunlit Blue-Ochre Curved Planet Horizon Beneath
     const skybox = new THREE.Group();
@@ -19081,7 +19833,8 @@ export class StarshipAssaultMode {
       relayGrp.add(relayBase, relayCore, relayCage, relayRing2);
       g.add(relayGrp);
 
-      this.createObjective(
+      const tierIndex = ti;
+      const relayObj = this.createObjective(
         'lucrehulk_dock',
         `ring-relay-${ti + 1}`,
         `${ts.tierName} Ring Power Relay`,
@@ -19092,7 +19845,9 @@ export class StarshipAssaultMode {
         relayGrp,
         [relayCore],
         [relayGlowMat],
-        undefined,
+        () => {
+          this.onLucrehulkRelayDestroyed(tierIndex);
+        },
         undefined,
         5,
       );
@@ -19109,6 +19864,7 @@ export class StarshipAssaultMode {
       const lGrp = new THREE.Group();
       lGrp.name = `docked-lucrehulk-${ti + 1}`;
       lGrp.position.set(lx, ts.y, lz);
+      lGrp.rotation.order = 'YXZ';
       lGrp.rotation.y = shipYaw;
       lGrp.scale.setScalar(lucrehulkScale);
 
@@ -19139,10 +19895,22 @@ export class StarshipAssaultMode {
       const reactorHalo = new THREE.Mesh(new THREE.TorusGeometry(105, 9.5, 10, 32).rotateX(Math.PI / 2), reactorGlowMat);
       const reactorNode = new THREE.Mesh(new THREE.SphereGeometry(52, 16, 12), reactorGlowMat);
       reactorNode.position.y = 32;
-      coreObjGrp.add(reactorHalo, reactorNode);
+
+      // Translucent cyan deflector shield sphere protecting the Lucrehulk Central Reactor Core until this tier's Ring Power Relay falls!
+      const coreShieldMat = new THREE.MeshBasicMaterial({
+        color: 0x4ef2ff,
+        transparent: true,
+        opacity: 0.34,
+        wireframe: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const coreShieldMesh = new THREE.Mesh(new THREE.SphereGeometry(132, 18, 12), coreShieldMat);
+      coreShieldMesh.position.y = 26;
+      coreObjGrp.add(reactorHalo, reactorNode, coreShieldMesh);
       g.add(coreObjGrp);
 
-      this.createObjective(
+      const coreObj = this.createObjective(
         'lucrehulk_dock',
         `lucrehulk-core-${ti + 1}`,
         `${ts.shipName} Central Reactor Core`,
@@ -19153,10 +19921,34 @@ export class StarshipAssaultMode {
         coreObjGrp,
         [reactorNode, reactorHalo],
         [reactorGlowMat],
-        undefined,
+        () => {
+          this.triggerLucrehulkCollapse(tierIndex);
+        },
         undefined,
         10,
       );
+
+      this.lucrehulkDockTiers.push({
+        tierIdx: ti,
+        shipName: ts.shipName,
+        relayObj,
+        coreObj,
+        shipGroup: lGrp,
+        coreObjGroup: coreObjGrp,
+        basePos: new THREE.Vector3(lx, ts.y, lz),
+        baseYaw: shipYaw,
+        coreBasePos: coreWorldPos.clone(),
+        shieldMesh: coreShieldMesh,
+        shieldMat: coreShieldMat,
+        shieldFlashT: 0,
+        dying: false,
+        deathT: 0,
+        blastAcc: 0,
+        smokeAcc: 0,
+        rollDir: ti % 2 === 0 ? 1 : -1,
+        outDirX: ux,
+        outDirZ: uz,
+      });
     }
 
     g.add(elevatorGrp);
@@ -19273,9 +20065,95 @@ export class StarshipAssaultMode {
     g.add(gcwFleet);
   }
 
+  private onLucrehulkRelayDestroyed(tierIdx: number): void {
+    const t = this.lucrehulkDockTiers[tierIdx];
+    if (!t) return;
+    t.shieldMesh.visible = false;
+    this.game.fx.burst(t.coreObj.pos, 0x58f2ff, 72, 42, { life: 1.05, gravity: 0, drag: 1.2 });
+    this.game.fx.flash(t.coreObj.pos, 0x80f8ff, 44, 0.58);
+    this.game.hud?.flare('#66f4ff', 0.82, 0.5, 0.45, 0.68);
+    this.game.hud?.toast(`${t.shipName.toUpperCase()} CORE SHIELD COLLAPSED -- STRIKE CENTRAL REACTOR!`, '#ff5c48');
+    this.rebuildTargets();
+  }
+
+  private triggerLucrehulkCollapse(tierIdx: number): void {
+    const t = this.lucrehulkDockTiers[tierIdx];
+    if (!t || t.dying) return;
+    t.dying = true;
+    t.deathT = 0;
+    t.blastAcc = 0;
+    t.smokeAcc = 0;
+    t.shieldMesh.visible = false;
+    this.game.fx.explosion(t.coreObj.pos, 6.4);
+    this.game.fx.flash(t.coreObj.pos, 0xffaa42, 68, 0.95);
+    this.game.debris?.burst(t.coreObj.pos, 22, 3.2, 88);
+    this.game.hud?.flare('#ff9438', 0.92, 0.5, 0.46, 0.92);
+    this.game.hud?.toast(`${t.shipName.toUpperCase()} REACTOR BREACHED -- COLOSSAL BATTLESHIP COLLAPSING!`, '#ffd84f');
+  }
+
   private updateLucrehulkDock(dt: number): void {
     if (this.lucrehulkDockSkyboxGroup) {
       this.lucrehulkDockSkyboxGroup.position.copy(this.game.camera.position);
+    }
+
+    // Update Lucrehulk core deflector shield pulses & 12-second chain-explosion flaming roll + orbital drift
+    this.lucrehulkShieldToastCD = Math.max(0, this.lucrehulkShieldToastCD - dt);
+    for (let i = 0; i < this.lucrehulkDockTiers.length; i++) {
+      const t = this.lucrehulkDockTiers[i];
+      if (t.shieldFlashT > 0) {
+        t.shieldFlashT = Math.max(0, t.shieldFlashT - dt);
+      }
+      if (t.shieldMesh.visible) {
+        const k = t.shieldFlashT / 0.42;
+        _cA.setHex(0x4ef2ff).lerp(_cB.setHex(0xffffff), k);
+        t.shieldMat.color.copy(_cA);
+        t.shieldMat.opacity = 0.28 + Math.sin(this.elapsed * 4.0 + i) * 0.06 + k * 0.52;
+      }
+      if (t.dying) {
+        t.deathT += dt;
+        const p = clamp(t.deathT / 12.0, 0, 1);
+        const ease = p * p * (3 - 2 * p);
+        const dx = t.outDirX * ease * 195;
+        const dy = -ease * 520;
+        const dz = t.outDirZ * ease * 195;
+        t.shipGroup.rotation.set(ease * 0.24, t.baseYaw + ease * 0.08 * t.rollDir, ease * 0.34 * t.rollDir);
+        t.shipGroup.position.set(t.basePos.x + dx, t.basePos.y + dy, t.basePos.z + dz);
+        t.shipGroup.updateMatrixWorld(true);
+        t.coreObjGroup.position.set(t.coreBasePos.x + dx, t.coreBasePos.y + dy, t.coreBasePos.z + dz);
+
+        t.blastAcc += dt;
+        if (t.deathT < 12.0 && t.blastAcc >= 0.26) {
+          t.blastAcc = 0;
+          const onRing = this.rnd() < 0.72;
+          const ang = this.rnd() * Math.PI * 2;
+          const rad = onRing ? 620 + this.rnd() * 420 : this.rnd() * 240;
+          _v1.set(
+            t.shipGroup.position.x + Math.cos(ang) * rad,
+            t.shipGroup.position.y + (onRing ? (this.rnd() - 0.5) * 140 : 120 + this.rnd() * 140),
+            t.shipGroup.position.z + Math.sin(ang) * rad,
+          );
+          this.game.fx.explosion(_v1, 3.2 + this.rnd() * 2.6);
+          this.game.fx.flash(_v1, 0xffaa44, 42, 0.45);
+          this.game.fx.burst(_v1, 0xff7824, 38, 34, { life: 1.35, gravity: 0, drag: 1.0 });
+          if (this.rnd() < 0.45) {
+            this.game.debris?.burst(_v1, 6, 2.6, 70);
+          }
+          if (this.rnd() < 0.55) {
+            this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(1.6, _v1) : this.game.audio.explosion(_v1);
+          }
+        }
+
+        t.smokeAcc += dt;
+        if (t.deathT < 12.0 && t.smokeAcc >= 0.16) {
+          t.smokeAcc = 0;
+          _v2.set(
+            t.coreObjGroup.position.x + (this.rnd() - 0.5) * 140,
+            t.coreObjGroup.position.y + (this.rnd() - 0.5) * 80,
+            t.coreObjGroup.position.z + (this.rnd() - 0.5) * 140,
+          );
+          this.game.fx.burst(_v2, 0x262220, 16, 24, { life: 2.4, gravity: 0, up: 14, drag: 0.7 });
+        }
+      }
     }
 
     // Capital broadsides & active Lucrehulk point-defense quad-turbolaser fire across the colossal 2,400 m battleships
@@ -22365,16 +23243,23 @@ export class StarshipAssaultMode {
         let tPos: THREE.Vector3 | null = null;
         let tVel: THREE.Vector3 | null = null;
 
+        const isVaderTrenchHunter =
+          this.mapId === 'death_star' &&
+          this.deathStarVaderPursuitT > 0 &&
+          this.deathStarExhaustObj?.alive &&
+          this.deathStarVaderIndices.includes(i);
+
         if (
           playerAlive &&
           !playerShip!.isRadarHidden &&
           f.faction !== this.playerFaction &&
-          f.role === 'fighter' &&
-          playerChasers < 3 &&
-          f.pos.distanceToSquared(playerShip!.pos) < 620 * 620
+          (isVaderTrenchHunter ||
+            (f.role === 'fighter' &&
+              playerChasers < 3 &&
+              f.pos.distanceToSquared(playerShip!.pos) < 620 * 620))
         ) {
           chasePlayer = true;
-          playerChasers++;
+          if (!isVaderTrenchHunter) playerChasers++;
           tPos = playerShip!.pos;
           _v5.copy(playerShip!.forward).multiplyScalar(playerShip!.speed);
           tVel = _v5;
@@ -22402,8 +23287,10 @@ export class StarshipAssaultMode {
 
           const aimDot = _v3.dot(_v2);
           // Overshoot or sustained circle-fight deadlock -> High-Yo-Yo climb & boom-and-zoom extension!
-          const overshot = rawDist < 84 || (rawDist < 165 && aimDot < -0.05);
-          if (overshot || Math.abs(f.signedYawAccum) > 3.15 || f.stateT <= 0) {
+          const overshot = isVaderTrenchHunter
+            ? rawDist < 42 || (rawDist < 95 && aimDot < -0.2)
+            : rawDist < 84 || (rawDist < 165 && aimDot < -0.05);
+          if (overshot || (!isVaderTrenchHunter && (Math.abs(f.signedYawAccum) > 3.15 || f.stateT <= 0))) {
             this.enterFighterBreakOff(f, 1.9 + this.rnd() * 1.0, 0.46 + this.rnd() * 0.16);
             _v2.copy(f.maneuverDir);
             hasCombatTarget = false;
@@ -22415,7 +23302,9 @@ export class StarshipAssaultMode {
               _v2.x += Math.cos(f.weavePhase * 0.65) * 0.035;
               _v2.y += Math.sin(f.weavePhase * 0.55) * 0.025;
             }
-            speedMult = rawDist > 290 ? 1.10 : rawDist < 135 ? 0.93 : 1.02;
+            speedMult = isVaderTrenchHunter
+              ? (rawDist > 210 ? 1.18 : rawDist < 85 ? 0.92 : 1.08)
+              : (rawDist > 290 ? 1.10 : rawDist < 135 ? 0.93 : 1.02);
           }
         } else {
           f.aiState = 'reposition';

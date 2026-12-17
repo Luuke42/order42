@@ -290,8 +290,8 @@ const _up = new THREE.Vector3(0, 1, 0);
 /**
  * Star Wars: Rogue Squadron 3D - Mission 08: "Assault on Kile II"
  *
- * Stage 0: Thread through twisting ochre sandstone canyons and destroy 4 Imperial Sensor / Radar Arrays.
- * Stage 1: Assault the Kile II Imperial Spaceport mesa; destroy 4 Fuel Silos, 2 anchored Sentinel Transports,
+ * Stage 0: Thread through twisting ochre sandstone canyons and destroy 6 Imperial Sensor / Radar Arrays.
+ * Stage 1: Assault the Kile II Imperial Spaceport mesa; destroy 6 Fuel Silos, 3 anchored Sentinel Transports,
  *          heavy turbolasers, AT-PT ground patrols, and scrambling TIE Interceptor & TIE Bomber wings.
  * Stage 2: Smash the Imperial Spaceport Command Center.
  * Stage 3: Climb into the upper canyon sky rendezvous trigger zone for synchronized squadron hyperspace jump.
@@ -1954,7 +1954,7 @@ export class Kile2Mission {
         stage: 1,
         totalStages: 4,
         title: `Neutralize Spaceport Mesa (${11 - targets.length}/11)`,
-        detail: `Destroy 6 Fuel Silos, 3 Sentinels & 2 Shield Relays | Kills: ${this.kills}`,
+        detail: `Destroy 6 Fuel Silos, 3 Sentinel Transports & 2 Shield Relays | Kills: ${this.kills}`,
         waypoint: targets[0]?.target.pos ?? null,
         completed: false,
         failed: false,

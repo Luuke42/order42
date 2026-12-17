@@ -6,6 +6,7 @@ import { buildRogueLiteFighterMesh } from '../entities/shipMeshes';
 import type { Ship, ShipVariant } from '../vehicles/ship';
 import type { SpaceRadarContact, SpaceTarget } from '../world/space';
 import { clamp, damp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
+import { PAD } from '../core/input';
 import {
   buildFotgFighterMesh,
   cloneFotgModel,
@@ -414,7 +415,7 @@ export class JediStarfighterMission {
   onHangarStateChange?: (open: boolean) => void;
   onCancelToMenu?: () => void;
 
-  private phase: 'hangar' | 'hangar_launch' | 'combat' = 'hangar';
+  private phase: 'hangar' | 'hangar_launch' | 'intro' | 'combat' | 'outro' = 'hangar';
   private built = false;
   private hangarBuilt = false;
   private stage = 0;
@@ -427,6 +428,13 @@ export class JediStarfighterMission {
   private buzzPodCD = 32;
   private dustAcc = 0;
   private rnd = mulberry32(4202);
+  private introT = 0;
+  private outroT = 0;
+  private outroBlastAcc = 0;
+  private outroFinished = false;
+  private outroTothPos = new THREE.Vector3();
+  private outroShipStart = new THREE.Vector3();
+  private outroShipDir = new THREE.Vector3(0, 0, -1);
 
   // Hangar 3D inspection & launch state
   private hangarIdx = 0;
@@ -498,7 +506,7 @@ export class JediStarfighterMission {
   }
 
   get isLaunchingFromHangar(): boolean {
-    return this.active && this.phase === 'hangar_launch';
+    return this.active && (this.phase === 'hangar_launch' || this.phase === 'intro' || this.phase === 'outro');
   }
 
   getSelectedHangarIndex(): number {
@@ -688,6 +696,10 @@ export class JediStarfighterMission {
     this.elapsed = 0;
     this.combatTime = 0;
     this.respawnTimer = 0;
+    this.introT = 0;
+    this.outroT = 0;
+    this.outroBlastAcc = 0;
+    this.outroFinished = false;
     this.awaitingShipSelect = false;
     this.group.visible = true;
 
@@ -695,7 +707,9 @@ export class JediStarfighterMission {
     this.game.space.group.visible = false;
     this.game.phys.suppressIsland = true;
     this.game.phys.floorOverride = (x, z) =>
-      this.phase === 'combat' ? geonosisHeightAt(x, z) : HANGAR_ORIGIN.y - 2;
+      this.phase === 'combat' || this.phase === 'intro' || this.phase === 'outro'
+        ? geonosisHeightAt(x, z)
+        : HANGAR_ORIGIN.y - 2;
     this.game.phys.extraObbs = [];
     this.game.phys.extraWalkables = [];
 
@@ -708,7 +722,7 @@ export class JediStarfighterMission {
     this.resetMissionEntities();
 
     if (skipHangar) {
-      this.beginCombatOnGeonosis(this.playerVariant, true);
+      this.startGeonosisIntro(this.playerVariant, true);
     } else {
       this.enterHangarPhase();
     }
@@ -717,6 +731,10 @@ export class JediStarfighterMission {
   private enterHangarPhase(): void {
     this.phase = 'hangar';
     this.hangarLaunchT = 0;
+    this.introT = 0;
+    this.outroT = 0;
+    this.outroBlastAcc = 0;
+    this.outroFinished = false;
     this.hangarOrbitYaw = 0;
     this.hangarOrbitPitch = 0;
     this.hangarGroup.visible = true;
@@ -754,6 +772,57 @@ export class JediStarfighterMission {
     if (!this.game.audio.isVoiceSpeaking()) {
       this.game.audio.playVoice('hangar_pa_welcome');
     }
+  }
+
+  private startGeonosisIntro(variant: ShipVariant, playHyperspace: boolean): void {
+    this.phase = 'intro';
+    this.introT = 0;
+    this.outroT = 0;
+    this.outroBlastAcc = 0;
+    this.outroFinished = false;
+    this.hangarGroup.visible = false;
+    this.worldGroup.visible = true;
+    this.onHangarStateChange?.(false);
+
+    const ship = this.getShipForVariant(variant);
+    for (const s of this.game.ships) {
+      s.occupied = false;
+      s.group.visible = s === ship;
+    }
+    const introStartZ = START_Z + 280;
+    const introStartX = geonosisCenterX(introStartZ);
+    const introStartY = Math.max(DUST_FLOOR_Y + 185, geonosisHeightAt(introStartX, introStartZ) + 155);
+
+    this.game.activeShip = ship;
+    ship.occupied = true;
+    ship.placeFlying(introStartX, introStartY, introStartZ, Math.PI, 118);
+    ship.sfoilTarget = 1;
+    ship.boosting = false;
+
+    const p = this.game.player;
+    p.dead = false;
+    p.health = 100;
+    p.mode = 'ship';
+    p.avatar.saber.on = false;
+    p.avatar.setVisible(false);
+    p.pos.copy(ship.pos);
+
+    for (const wm of this.wingmen) {
+      wm.pos.copy(ship.pos).add(wm.offset);
+      wm.group.position.copy(wm.pos);
+      wm.group.visible = true;
+    }
+
+    this.game.cinematic?.setEnvPreset('tatooine');
+    this.applyAtmosphere();
+    this.game.cam.resetUp();
+    if (playHyperspace) {
+      this.game.hyperspace?.trigger(0.95, 0.72);
+    }
+    this.game.hud.toast(
+      'GEONOSIS APPROACH -- PENETRATE THE SEPARATIST BLOCKADE & RED SPIRE CANYON!',
+      '#ff9858',
+    );
   }
 
   private beginCombatOnGeonosis(variant: ShipVariant, playHyperspace: boolean): void {
@@ -810,8 +879,14 @@ export class JediStarfighterMission {
     this.active = false;
     this.completed = false;
     this.failed = false;
+    this.phase = 'hangar';
+    this.introT = 0;
+    this.outroT = 0;
+    this.outroBlastAcc = 0;
+    this.outroFinished = false;
     this.awaitingShipSelect = false;
     this.respawnTimer = 0;
+    this.game.cam.resetUp();
     this.onHangarStateChange?.(false);
     this.game.audio.stopVoice();
     this.group.visible = false;
@@ -839,7 +914,7 @@ export class JediStarfighterMission {
 
   private applyAtmosphere(): void {
     const scene = this.game.scene;
-    if (this.phase !== 'combat') {
+    if (this.phase === 'hangar' || this.phase === 'hangar_launch') {
       if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x04050a);
       else scene.background.setHex(0x04050a);
       const launchFog = this.phase === 'hangar_launch' ? 0.00008 : 0.00045;
@@ -1970,6 +2045,16 @@ export class JediStarfighterMission {
       return;
     }
 
+    if (this.phase === 'intro') {
+      this.updateGeonosisIntro(dt);
+      return;
+    }
+
+    if (this.phase === 'outro') {
+      this.updateVictoryOutro(dt);
+      return;
+    }
+
     const ship = this.game.activeShip;
     if (!this.completed && !this.failed) {
       this.combatTime += dt;
@@ -2141,7 +2226,184 @@ export class JediStarfighterMission {
     if (t >= 2.62 || ship.pos.z < HANGAR_SHIELD_Z - 175) {
       ship.sfoilTarget = 1;
       ship.boosting = false;
-      this.beginCombatOnGeonosis(this.playerVariant, true);
+      this.startGeonosisIntro(this.playerVariant, true);
+    }
+  }
+
+  private updateGeonosisIntro(dt: number): void {
+    this.introT += dt;
+    const ship = this.game.activeShip;
+    if (!ship) {
+      this.beginCombatOnGeonosis(this.playerVariant, false);
+      return;
+    }
+
+    const dur = 4.0;
+    const p = clamp(this.introT / dur, 0, 1);
+    const ease = p * p * (3 - 2 * p);
+
+    const curZ = lerp(START_Z + 280, START_Z, ease);
+    const curX = geonosisCenterX(curZ);
+    const targetY = Math.max(DUST_FLOOR_Y + 92, geonosisHeightAt(curX, curZ) + 78);
+    const startY = Math.max(DUST_FLOOR_Y + 185, geonosisHeightAt(geonosisCenterX(START_Z + 280), START_Z + 280) + 155);
+    const curY = lerp(startY, targetY, ease);
+
+    ship.pos.set(curX, curY, curZ);
+    const bank = Math.sin(p * Math.PI) * 0.18;
+    const divePitch = (1 - ease) * 0.16;
+    ship.q.setFromAxisAngle(_up, Math.PI);
+    _q1.setFromAxisAngle(_v1.set(1, 0, 0), divePitch);
+    ship.q.multiply(_q1);
+    _q1.setFromAxisAngle(_v1.set(0, 0, 1), bank);
+    ship.q.multiply(_q1);
+    ship.speed = lerp(124, 108, ease);
+    ship.sfoilTarget = 1;
+    ship.boosting = false;
+    ship.throttle = 0.85;
+    ship.sync();
+    this.game.player.pos.copy(ship.pos);
+
+    if (this.skyDome) {
+      this.skyDome.position.copy(this.game.camera.position);
+    }
+    this.updateWingmen(dt, ship.pos, ship.forward);
+
+    // Smoothly sweep camera from a high orbital/spire establishing vantage down behind the player's starfighter
+    const cam = this.game.camera;
+    cam.fov = lerp(54, 64, ease);
+    cam.updateProjectionMatrix();
+    const orbitArc = 1 - ease;
+    cam.position.set(
+      curX + Math.sin(orbitArc * 1.45) * 68 * orbitArc,
+      curY + lerp(6.5, 42, orbitArc),
+      curZ + lerp(20, -48, orbitArc * orbitArc),
+    );
+    const lookX = lerp(curX, 0, orbitArc * 0.55);
+    const lookY = lerp(curY - 3, 210, orbitArc * 0.72);
+    const lookZ = lerp(curZ - 60, BASIN_Z - 140, orbitArc * 0.75);
+    cam.up.set(0, 1, 0);
+    cam.lookAt(lookX, lookY, lookZ);
+
+    const inp = this.game.input;
+    const skipPressed =
+      this.introT > 0.65 &&
+      (inp.pressed('Space') ||
+        inp.pressed('Enter') ||
+        inp.pressed('Escape') ||
+        inp.padPressed(PAD.A) ||
+        inp.padPressed(PAD.START));
+    if (this.introT >= dur || skipPressed) {
+      this.beginCombatOnGeonosis(this.playerVariant, false);
+    }
+  }
+
+  private startVictoryOutro(): void {
+    this.phase = 'outro';
+    this.outroT = 0;
+    this.outroBlastAcc = 0;
+    this.outroFinished = false;
+    this.clearBolts();
+
+    const toth = this.enemies.find((e) => e.kind === 'cavik_toth');
+    this.outroTothPos.copy(toth?.pos ?? this.corePos);
+    const ship = this.game.activeShip;
+    if (ship) {
+      this.outroShipStart.copy(ship.pos);
+      this.outroShipDir.copy(ship.forward);
+      if (this.outroShipDir.lengthSq() < 0.01) this.outroShipDir.set(0, 0, -1);
+      else this.outroShipDir.normalize();
+      ship.boosting = false;
+    } else {
+      this.outroShipStart.set(0, 220, BASIN_Z);
+      this.outroShipDir.set(0, 0, -1);
+    }
+
+    this.game.fx.explosion(this.outroTothPos, 5.2);
+    this.game.fx.flash(this.outroTothPos, 0xffaa42, 48, 0.85);
+    this.game.fx.burst(this.outroTothPos, 0xff8028, 72, 42, { life: 1.5, gravity: 0, drag: 1.1 });
+    this.game.debris?.burst(this.outroTothPos, 18, 2.4, 72);
+    this.game.audio.spaceExplosion(2.6, this.outroTothPos);
+    this.game.hud.flare('#ffd84f', 0.9, 0.5, 0.46, 0.85);
+    this.game.hud.toast('CAVIK TOTH DEFEATED -- SEPARATIST FLAGSHIP DETONATING!', '#70ff98');
+    this.game.input.rumble(420, 0.78, 0.94);
+  }
+
+  private updateVictoryOutro(dt: number): void {
+    this.outroT += dt;
+    const dur = 4.5;
+    const p = clamp(this.outroT / dur, 0, 1);
+    const ease = p * p * (3 - 2 * p);
+
+    // Cascading chain-explosions across Cavik Toth's shattered flagship wreckage (ZERO dynamic lights!)
+    this.outroBlastAcc += dt;
+    if (this.outroT < 3.65 && this.outroBlastAcc >= 0.24) {
+      this.outroBlastAcc = 0;
+      _v1.set(
+        this.outroTothPos.x + (this.rnd() - 0.5) * 44,
+        Math.max(DUST_FLOOR_Y + 24, this.outroTothPos.y - ease * 38 + (this.rnd() - 0.5) * 28),
+        this.outroTothPos.z + (this.rnd() - 0.5) * 44,
+      );
+      this.game.fx.explosion(_v1, 2.4 + this.rnd() * 2.0);
+      this.game.fx.flash(_v1, 0xffa842, 28, 0.36);
+      this.game.fx.burst(_v1, 0xff7c26, 28, 24, { life: 1.15, gravity: 0, drag: 1.1 });
+      if (this.rnd() < 0.5) {
+        this.game.debris?.burst(_v1, 5, 1.8, 56);
+      }
+      if (this.rnd() < 0.65) {
+        this.game.audio.spaceExplosion(1.6, _v1);
+      }
+    }
+
+    const ship = this.game.activeShip;
+    if (ship) {
+      // Heroic climbing Jedi Victory Flyby arcing past the burning flagship toward the crimson Geonosis sky
+      const arcAng = ease * 0.95;
+      const flyX = this.outroShipStart.x + Math.sin(arcAng) * 145;
+      const flyY = Math.max(DUST_FLOOR_Y + 110, this.outroShipStart.y + ease * 115);
+      const flyZ = this.outroShipStart.z - ease * 265;
+      _v2.set(flyX - ship.pos.x, flyY - ship.pos.y, flyZ - ship.pos.z);
+      if (_v2.lengthSq() > 0.001) {
+        _v2.normalize();
+        _m4.lookAt(_v1.set(0, 0, 0), _v3.copy(_v2).negate(), _up);
+        ship.q.setFromRotationMatrix(_m4);
+        _q1.setFromAxisAngle(_v3.set(0, 0, 1), -0.44 * Math.sin(p * Math.PI));
+        ship.q.multiply(_q1);
+      }
+      ship.pos.set(flyX, flyY, flyZ);
+      ship.speed = 118;
+      ship.sfoilTarget = 1;
+      ship.throttle = 0.9;
+      ship.sync();
+      this.game.player.pos.copy(ship.pos);
+      this.updateWingmen(dt, ship.pos, ship.forward);
+
+      const cam = this.game.camera;
+      cam.fov = lerp(64, 54, ease);
+      cam.updateProjectionMatrix();
+      cam.position.set(
+        ship.pos.x + lerp(-22, 28, ease),
+        ship.pos.y + lerp(8, -5, ease),
+        ship.pos.z - lerp(26, 34, ease),
+      );
+      cam.up.set(0, 1, 0);
+      cam.lookAt(
+        lerp(this.outroTothPos.x, ship.pos.x, 0.55 + ease * 0.35),
+        lerp(this.outroTothPos.y, ship.pos.y, 0.55 + ease * 0.35),
+        lerp(this.outroTothPos.z, ship.pos.z, 0.55 + ease * 0.35),
+      );
+    }
+
+    if (this.skyDome) {
+      this.skyDome.position.copy(this.game.camera.position);
+    }
+
+    if (this.outroT >= dur && !this.outroFinished) {
+      this.outroFinished = true;
+      this.completed = true;
+      this.phase = 'combat';
+      this.game.cam.resetUp();
+      this.game.hud.toast('Commander Cavik Toth defeated - Geonosis Landing Zone Secured!', '#70ff98');
+      this.onComplete?.();
     }
   }
 
@@ -2367,9 +2629,7 @@ export class JediStarfighterMission {
     } else if (this.stage === 3) {
       const tothAlive = this.enemies.some((e) => e.kind === 'cavik_toth' && e.alive);
       if (!tothAlive) {
-        this.completed = true;
-        this.game.hud.toast('Commander Cavik Toth defeated - Geonosis Landing Zone Secured!', '#70ff98');
-        this.onComplete?.();
+        this.startVictoryOutro();
       }
     }
   }
@@ -2564,7 +2824,7 @@ export class JediStarfighterMission {
   }
 
   getObjective(): JediStarfighterObjective {
-    if (this.phase !== 'combat') {
+    if (this.phase === 'hangar' || this.phase === 'hangar_launch') {
       return {
         inHangar: this.phase === 'hangar',
         launching: this.phase === 'hangar_launch',
@@ -2580,6 +2840,45 @@ export class JediStarfighterMission {
         objectivesDestroyed: 0,
         tothHullPct: 100,
         elapsed: this.elapsed,
+      };
+    }
+
+    if (this.phase === 'intro') {
+      return {
+        inHangar: false,
+        launching: true,
+        stage: 0,
+        totalStages: 4,
+        title: 'Approaching Geonosis Red Spire Canyon',
+        detail: 'Penetrate the Separatist blockade and clear the Canyon Jammers!',
+        waypoint: null,
+        completed: false,
+        failed: false,
+        failReason: '',
+        kills: this.kills,
+        objectivesDestroyed: this.objectivesDestroyed,
+        tothHullPct: 100,
+        elapsed: this.elapsed,
+      };
+    }
+
+    if (this.phase === 'outro') {
+      return {
+        inHangar: false,
+        launching: true,
+        stage: 4,
+        totalStages: 4,
+        title: 'Commander Cavik Toth Defeated!',
+        detail: `Separatist Flagship Detonating -- Jedi Victory Flyby | Kills: ${this.kills}`,
+        waypoint: null,
+        completed: false,
+        failed: false,
+        failReason: '',
+        kills: this.kills,
+        deaths: this.deaths,
+        objectivesDestroyed: this.objectivesDestroyed,
+        tothHullPct: 0,
+        elapsed: this.combatTime > 0 ? this.combatTime : this.elapsed,
       };
     }
 
