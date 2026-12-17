@@ -5,7 +5,7 @@ import type { Avatar } from './avatar';
 import { assetUrl } from '../core/assetUrl';
 import { clamp, smoothstep } from '../core/math';
 import { protectCustomShaderObject } from './fotgModels';
-import { aimBoneBodyDir, applyBoneBodyEuler } from './autoRig';
+import { aimBoneBodyDir, applyBoneBodyEuler, solveArmBodyIK } from './autoRig';
 
 export type CloneGuardVariant = 'clone_p2' | 'clone_p1';
 
@@ -581,11 +581,12 @@ export class CloneTrooperSkin {
     this.group.scale.set(1, 1, 1);
     this.group.updateMatrixWorld(true);
 
-    const dir = new THREE.Vector3();
-    aimBoneWorldDir(this.armR, this.foreArmR, dir.set(-0.14, -0.92, 0.36));
-    aimBoneWorldDir(this.foreArmR, this.handR, dir.set(0.32, 0.22, 0.92));
-    aimBoneWorldDir(this.armL, this.foreArmL, dir.set(0.06, -0.72, 0.69));
-    aimBoneWorldDir(this.foreArmL, this.handL, dir.set(-0.34, 0.12, 0.93));
+    _vA.set(-0.17, 1.22, 0.24);
+    _vB.set(-0.44, 0.96, -0.10);
+    solveArmBodyIK(this.armR, this.foreArmR, this.handR, this.group, _vA, _vB, 1);
+    _vA.set(0.02, 1.19, 0.46);
+    _vB.set(0.40, 0.98, 0.14);
+    solveArmBodyIK(this.armL, this.foreArmL, this.handL, this.group, _vA, _vB, 1);
 
     this.group.updateMatrixWorld(true);
     this.model.traverse((o) => {
@@ -623,12 +624,13 @@ export class CloneTrooperSkin {
       this.hips.position.y = this.hipsRestLocalPos.y - (drop - breathPhase * 0.006) / this.hipsParentWorldScale;
     }
 
+    const blade = actionActive ? 0.22 : 0;
     applyBoneBodyEuler(this.hips, this.restLocalQuats.get(this.hips!), this.group, actionActive ? 0.04 : 0, actionActive ? -0.16 + weightShift * 0.04 : weightShift * 0.03, weightShift * 0.028);
-    applyBoneBodyEuler(this.spine, this.restLocalQuats.get(this.spine!), this.group, breathe * 0.55 + (actionActive ? 0.04 : 0), actionActive ? 0.06 : 0, -weightShift * 0.015);
-    applyBoneBodyEuler(this.spine1, this.restLocalQuats.get(this.spine1!), this.group, breath2 * 0.022 + (actionActive ? 0.04 : 0), scanYaw * 0.14 + (actionActive ? 0.06 : 0), -weightShift * 0.012);
-    applyBoneBodyEuler(this.spine2, this.restLocalQuats.get(this.spine2!), this.group, breathe * 1.1 + (actionActive ? 0.06 : 0), scanYaw * 0.20 + (actionActive ? 0.06 : 0), 0);
-    applyBoneBodyEuler(this.neck, this.restLocalQuats.get(this.neck!), this.group, scanPitch * 0.35, scanYaw * 0.36, 0);
-    applyBoneBodyEuler(this.head, this.restLocalQuats.get(this.head!), this.group, scanPitch * 0.65, scanYaw * 0.64, -weightShift * 0.02);
+    applyBoneBodyEuler(this.spine, this.restLocalQuats.get(this.spine!), this.group, breathe * 0.55 + (actionActive ? 0.04 : 0), (actionActive ? 0.06 : 0) + blade * 0.45, -weightShift * 0.015);
+    applyBoneBodyEuler(this.spine1, this.restLocalQuats.get(this.spine1!), this.group, breath2 * 0.022 + (actionActive ? 0.04 : 0), scanYaw * 0.14 + (actionActive ? 0.06 : 0) + blade * 0.35, -weightShift * 0.012);
+    applyBoneBodyEuler(this.spine2, this.restLocalQuats.get(this.spine2!), this.group, breathe * 1.1 + (actionActive ? 0.06 : 0), scanYaw * 0.20 + (actionActive ? 0.06 : 0) + blade * 0.25, 0);
+    applyBoneBodyEuler(this.neck, this.restLocalQuats.get(this.neck!), this.group, scanPitch * 0.35, scanYaw * 0.36 - blade * 0.45, 0);
+    applyBoneBodyEuler(this.head, this.restLocalQuats.get(this.head!), this.group, scanPitch * 0.65, scanYaw * 0.64 - blade * 0.60, -weightShift * 0.02);
 
     // Subtle clavicle poise & ribcage breath expansion
     applyBoneBodyEuler(this.shoulderR, this.restLocalQuats.get(this.shoulderR!), this.group, 0, actionActive ? 0.15 : 0.06, -(actionActive ? 0.08 : 0.02) - breathPhase * 0.028);
@@ -655,27 +657,24 @@ export class CloneTrooperSkin {
       setBoneWorldQuat(this.footR, _qTarget);
     }
 
-    const raise = actionActive ? 1 : 0;
     const sway = Math.sin(time * 2.15) * 0.028;
-    const dir = _vFrom;
 
-    const aimBody = (b: THREE.Bone | null, ch: THREE.Object3D | null, x: number, y: number, z: number) => {
-      dir.set(x, y, z).applyQuaternion(_qBody);
-      aimBoneWorldDir(b, ch, dir);
-    };
-
-    if (raise > 0.5) {
-      // Combat alert shouldered DC-15S stance with gentle tracking sway
-      aimBody(this.armR, this.foreArmR, -0.16, -0.44 + sway, 0.88);
-      aimBody(this.foreArmR, this.handR, 0.22, 0.22 + sway, 0.95);
-      aimBody(this.armL, this.foreArmL, 0.10, -0.34 - sway, 0.93);
-      aimBody(this.foreArmL, this.handL, -0.34, 0.22, 0.91);
+    if (actionActive) {
+      // Combat alert shouldered DC-15S stance (pistol grip at right chest/shoulder, left hand on forward shroud)
+      _vA.set(-0.16, 1.35 + sway * 0.25, 0.22);
+      _vB.set(-0.44, 1.00, -0.14);
+      solveArmBodyIK(this.armR, this.foreArmR, this.handR, this.group, _vA, _vB, 1);
+      _vA.set(-0.08, 1.36 + sway * 0.15, 0.49);
+      _vB.set(0.38, 1.04, 0.16);
+      solveArmBodyIK(this.armL, this.foreArmL, this.handL, this.group, _vA, _vB, 1);
     } else {
-      // Standing Republic hangar guard patrol stance with subtle breathing sway
-      aimBody(this.armR, this.foreArmR, -0.14, -0.92 + sway, 0.36);
-      aimBody(this.foreArmR, this.handR, 0.32, 0.22 + sway, 0.92);
-      aimBody(this.armL, this.foreArmL, 0.06, -0.72 - sway, 0.69);
-      aimBody(this.foreArmL, this.handL, -0.34, 0.12 + sway, 0.93);
+      // Standing Republic hangar guard chest-ready stance
+      _vA.set(-0.17, 1.22 + sway * 0.20, 0.24);
+      _vB.set(-0.44, 0.96, -0.10);
+      solveArmBodyIK(this.armR, this.foreArmR, this.handR, this.group, _vA, _vB, 1);
+      _vA.set(0.02, 1.19 + sway * 0.20, 0.46);
+      _vB.set(0.40, 0.98, 0.14);
+      solveArmBodyIK(this.armL, this.foreArmL, this.handL, this.group, _vA, _vB, 1);
     }
 
     if (carbine && this.handR && this.handL && carbine.parent) {
@@ -685,8 +684,7 @@ export class CloneTrooperSkin {
       _vFrom.subVectors(_vB, _vA);
       if (_vFrom.lengthSq() > 1e-4) {
         _vFrom.normalize();
-        _vTo.copy(_vA).addScaledVector(_vFrom, 0.14);
-        _vTo.y += 0.02;
+        _vTo.copy(_vA);
         carbine.parent.worldToLocal(_vTo);
         carbine.position.copy(_vTo);
         carbine.parent.getWorldQuaternion(_qParent);
@@ -704,16 +702,25 @@ export class CloneTrooperSkin {
   }
 }
 
-/** Build a lightweight static DC-15S blaster carbine for Republic hangar sentry Clone Troopers. */
+/** Build a lightweight DC-15S blaster carbine (origin centered at pistol grip, muzzle +Z). */
 function buildStaticDc15Carbine(): THREE.Group {
   const g = new THREE.Group();
-  const metal = new THREE.MeshStandardMaterial({ color: 0x1e232c, metalness: 0.72, roughness: 0.34 });
-  const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.095, 0.46), metal);
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.38, 8).rotateX(Math.PI * 0.5), metal);
-  barrel.position.set(0, 0.015, 0.36);
-  const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.22, 8).rotateX(Math.PI * 0.5), metal);
-  scope.position.set(0, 0.072, 0.02);
-  g.add(receiver, barrel, scope);
+  const metal = new THREE.MeshStandardMaterial({ color: 0x222730, metalness: 0.74, roughness: 0.34 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x4e586a, metalness: 0.84, roughness: 0.30 });
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.030, 0.10, 0.042), metal);
+  grip.position.set(0, -0.04, 0);
+  grip.rotation.x = -0.24;
+  const stock = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.075, 0.20), metal);
+  stock.position.set(0, 0.015, -0.10);
+  const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.074, 0.28), metal);
+  receiver.position.set(0, 0.025, 0.14);
+  const shroud = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.052, 0.18), steel);
+  shroud.position.set(0, 0.022, 0.35);
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.020, 0.24, 8).rotateX(Math.PI * 0.5), metal);
+  barrel.position.set(0, 0.024, 0.40);
+  const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.18, 8).rotateX(Math.PI * 0.5), steel);
+  scope.position.set(0, 0.072, 0.12);
+  g.add(grip, stock, receiver, shroud, barrel, scope);
   return g;
 }
 
@@ -733,13 +740,14 @@ export async function buildStaticHangarCloneGuard(
   skin.getLeftHandWorldPosition(handLPos);
   const aimDir = handLPos.clone().sub(handRPos);
   if (aimDir.lengthSq() < 1e-4) {
-    aimDir.set(0.35, 0.05, 0.93);
+    aimDir.set(0.18, 0.02, 0.98);
   } else {
     aimDir.normalize();
   }
-  carbine.position.copy(handRPos).addScaledVector(aimDir, 0.14);
-  carbine.position.y += 0.02;
-  carbine.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), aimDir);
+  carbine.position.copy(handRPos);
+  const side = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), aimDir).normalize();
+  const up = new THREE.Vector3().crossVectors(aimDir, side).normalize();
+  carbine.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(side, up, aimDir));
   skin.group.add(carbine);
 
   // Expose subtle idle breathing & head-scan update hook for hangar sentries and Showcase

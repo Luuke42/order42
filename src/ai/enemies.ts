@@ -1082,10 +1082,22 @@ export class Droid implements GroundEnemy {
         if (this.grabRig.active) {
           this.cloneSkin.getRightHandWorldQuaternion(this.rifle.quaternion);
         } else {
+          this.cloneSkin.getLeftHandWorldPosition(_vReachL);
+          _fwdV.subVectors(_vReachL, _handP);
+          if (_fwdV.lengthSq() > 1e-4) {
+            _fwdV.normalize();
+          } else {
+            _fwdV.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+          }
+          _leftV.crossVectors(_yAxis, _fwdV);
+          if (_leftV.lengthSq() < 1e-6) _leftV.copy(_xAxis);
+          else _leftV.normalize();
+          _upV.crossVectors(_fwdV, _leftV).normalize();
+          _basisM.makeBasis(_leftV, _upV, _fwdV);
+          _qTmp.setFromRotationMatrix(_basisM);
           const rk = this.shootRecoil * this.shootRecoil;
-          _qTmp.setFromAxisAngle(_yAxis, this.yaw);
           if (rk > 0.005) {
-            _qTmp2.setFromAxisAngle(_xAxis, -rk * 0.18);
+            _qTmp2.setFromAxisAngle(_xAxis, -rk * 0.16);
             _qTmp.multiply(_qTmp2);
           }
           this.rifle.quaternion.copy(_qTmp);
@@ -1116,10 +1128,22 @@ export class Droid implements GroundEnemy {
       if (this.grabRig.active) {
         av.arm.R[2].getWorldQuaternion(this.rifle.quaternion);
       } else {
+        av.arm.L[2].getWorldPosition(_vReachL);
+        _fwdV.subVectors(_vReachL, _handP);
+        if (_fwdV.lengthSq() > 1e-4) {
+          _fwdV.normalize();
+        } else {
+          _fwdV.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+        }
+        _leftV.crossVectors(_yAxis, _fwdV);
+        if (_leftV.lengthSq() < 1e-6) _leftV.copy(_xAxis);
+        else _leftV.normalize();
+        _upV.crossVectors(_fwdV, _leftV).normalize();
+        _basisM.makeBasis(_leftV, _upV, _fwdV);
+        _qTmp.setFromRotationMatrix(_basisM);
         const rk = this.shootRecoil * this.shootRecoil;
-        _qTmp.setFromAxisAngle(_yAxis, this.yaw);
         if (rk > 0.005) {
-          _qTmp2.setFromAxisAngle(_xAxis, -rk * 0.18);
+          _qTmp2.setFromAxisAngle(_xAxis, -rk * 0.16);
           _qTmp.multiply(_qTmp2);
         }
         this.rifle.quaternion.copy(_qTmp);
@@ -1347,13 +1371,17 @@ export class Droid implements GroundEnemy {
           av.reach('R', _vReachR.set(-0.46, 1.18, -0.26), 0.72 * hrK);
         }
       } else if (this.stun <= 0) {
-        if (rk > 0.01) {
-          av.twist(-rk * 0.07, -rk * 0.14, 0);
+        if (engaged) {
+          av.twist(0.22 - rk * 0.07, -rk * 0.14, 0);
+          av.look(-0.18, 0);
+          const aimY = 1.31 - 0.36 * this.crouchBlend + rk * 0.05;
+          av.reach('R', _vReachR.set(-0.14, aimY, 0.24 - rk * 0.07), 0.95);
+          av.reach('L', _vReachL.set(-0.08, aimY + rk * 0.02, 0.50 - rk * 0.05), 0.92);
+        } else {
+          const patY = 1.16 - 0.36 * this.crouchBlend;
+          av.reach('R', _vReachR.set(-0.16, patY, 0.24), 0.90);
+          av.reach('L', _vReachL.set(0.03, patY - 0.04, 0.45), 0.88);
         }
-        const aimY = (engaged ? 1.26 : 1.08) - 0.36 * this.crouchBlend + rk * 0.065;
-        const aimZ = (engaged ? 0.34 : 0.24) - rk * 0.08;
-        av.reach('R', _vReachR.set(-0.14, aimY, aimZ), 0.92);
-        av.reach('L', _vReachL.set(0.02, aimY - 0.02 + rk * 0.02, aimZ + 0.22), 0.85);
       }
       this.syncGearTransforms();
     } else {

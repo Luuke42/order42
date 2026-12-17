@@ -3723,17 +3723,38 @@ export class CloneP1AotcSkin {
     this.fallback.add(torso, helm, fin, vBar, legs);
     this.bodyPivot.add(this.fallback);
 
-    // Procedural DC-15A Clone Blaster Rifle held at ready across chest
-    const gunmetal = new THREE.MeshStandardMaterial({ color: 0x1e222a, roughness: 0.38, metalness: 0.82 });
-    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.09, 0.46), gunmetal);
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.72, 8).rotateX(Math.PI * 0.5), gunmetal);
-    barrel.position.set(0, 0.015, 0.48);
-    const shroud = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.055, 0.34), gunmetal);
-    shroud.position.set(0, 0.01, 0.36);
-    this.muzzleAnchor.position.set(0, 0.015, 0.86);
-    this.rifleGroup.add(stock, barrel, shroud, this.muzzleAnchor);
-    this.rifleGroup.position.set(-0.22, 1.18, 0.28);
-    this.rifleGroup.rotation.set(0.12, 0.26, -0.08);
+    // Procedural DC-15A Blaster Rifle with origin (0,0,0) centered at the right-hand pistol grip
+    const gunmetal = new THREE.MeshStandardMaterial({ color: 0x262c36, roughness: 0.38, metalness: 0.78 });
+    const steel = new THREE.MeshStandardMaterial({ color: 0x525d70, roughness: 0.32, metalness: 0.86 });
+    const cellGlow = new THREE.MeshStandardMaterial({
+      color: 0x3898ff,
+      emissive: 0x1a6be0,
+      emissiveIntensity: 0.85,
+      roughness: 0.25,
+    });
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.105, 0.044), gunmetal);
+    grip.position.set(0, -0.045, 0);
+    grip.rotation.x = -0.24;
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.082, 0.24), gunmetal);
+    stock.position.set(0, 0.014, -0.12);
+    const buttPad = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.095, 0.025), steel);
+    buttPad.position.set(0, 0.010, -0.24);
+    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.072, 0.27), gunmetal);
+    receiver.position.set(0, 0.026, 0.11);
+    const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.018, 0.24), steel);
+    topRail.position.set(0, 0.068, 0.10);
+    const powerCell = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.014, 0.10), cellGlow);
+    powerCell.position.set(0, 0.026, 0.12);
+    const handguard = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.058, 0.24), steel);
+    handguard.position.set(0, 0.024, 0.35);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.019, 0.34, 8).rotateX(Math.PI * 0.5), gunmetal);
+    barrel.position.set(0, 0.025, 0.62);
+    const flashHider = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.017, 0.055, 8).rotateX(Math.PI * 0.5), steel);
+    flashHider.position.set(0, 0.025, 0.78);
+    this.muzzleAnchor.position.set(0, 0.025, 0.80);
+    this.rifleGroup.add(grip, stock, buttPad, receiver, topRail, powerCell, handguard, barrel, flashHider, this.muzzleAnchor);
+    this.rifleGroup.position.set(-0.18, 1.24, 0.26);
+    this.rifleGroup.rotation.set(0.04, 0.22, -0.04);
     this.bodyPivot.add(this.rifleGroup);
 
     this.ready = loadCloneP1AotcSource(isMobile).then((src) => {
@@ -3763,7 +3784,7 @@ export class CloneP1AotcSkin {
       });
       this.rifleGroup.visible = state !== 'dead';
       if (this.rifleGroup.visible) {
-        this.autoRig.alignTwoHandedProp(this.rifleGroup, 1, 0.14);
+        this.autoRig.alignTwoHandedProp(this.rifleGroup, 1, 0.0);
       }
       return;
     }

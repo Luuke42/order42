@@ -25,6 +25,17 @@ const _qEul = new THREE.Quaternion();
 const _qId = new THREE.Quaternion();
 const _eul = new THREE.Euler();
 const _mBasis = new THREE.Matrix4();
+const _ikA = new THREE.Vector3();
+const _ikB = new THREE.Vector3();
+const _ikC = new THREE.Vector3();
+const _ikT = new THREE.Vector3();
+const _ikP = new THREE.Vector3();
+const _ikDir = new THREE.Vector3();
+const _ikBend = new THREE.Vector3();
+const _ikElbow = new THREE.Vector3();
+const _ikGoal = new THREE.Vector3();
+const _ikTargetW = new THREE.Vector3();
+const _ikPoleW = new THREE.Vector3();
 
 /** Sanitize GLTF bone names identically to THREE.PropertyBinding.sanitizeNodeName while stripping dots/colons. */
 export function sanitizeBoneName(name: string): string {
@@ -73,6 +84,59 @@ export function aimBoneBodyDir(
   bodyRoot.getWorldQuaternion(_qBody);
   _vDir.copy(bodyDir).applyQuaternion(_qBody);
   aimBoneWorldDir(bone, boneChild, _vDir, weight);
+}
+
+/**
+ * Zero-alloc 2-bone analytic arm IK in `bodyRoot`'s local +X-left / +Y-up / +Z-forward space.
+ * Positions `hand` cleanly on `targetBody` (e.g. pistol grip / barrel shroud) while orienting
+ * the elbow naturally toward `poleBody`.
+ */
+export function solveArmBodyIK(
+  arm: THREE.Bone | null,
+  foreArm: THREE.Bone | null,
+  hand: THREE.Object3D | null,
+  bodyRoot: THREE.Object3D,
+  targetBody: THREE.Vector3,
+  poleBody: THREE.Vector3,
+  weight = 1,
+): void {
+  if (!arm || !foreArm || !hand || !arm.parent || !foreArm.parent) return;
+  bodyRoot.updateMatrixWorld(true);
+  _ikTargetW.copy(targetBody);
+  bodyRoot.localToWorld(_ikTargetW);
+  _ikPoleW.copy(poleBody);
+  bodyRoot.localToWorld(_ikPoleW);
+
+  arm.getWorldPosition(_ikA);
+  foreArm.getWorldPosition(_ikB);
+  hand.getWorldPosition(_ikC);
+  const lab = _ikA.distanceTo(_ikB);
+  const lbc = _ikB.distanceTo(_ikC);
+  if (lab < 1e-4 || lbc < 1e-4) return;
+
+  _ikT.subVectors(_ikTargetW, _ikA);
+  const dist = clamp(_ikT.length(), Math.abs(lab - lbc) + 0.015, (lab + lbc) * 0.992);
+  if (_ikT.lengthSq() < 1e-10) return;
+
+  _ikDir.copy(_ikT).normalize();
+  const cosA = clamp((lab * lab + dist * dist - lbc * lbc) / (2 * lab * dist), -1, 1);
+  const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+
+  _ikBend.subVectors(_ikPoleW, _ikA);
+  _ikBend.addScaledVector(_ikDir, -_ikBend.dot(_ikDir));
+  if (_ikBend.lengthSq() < 1e-8) {
+    _ikP.set(0, -1, 0);
+    _ikBend.copy(_ikP).addScaledVector(_ikDir, -_ikP.dot(_ikDir));
+    if (_ikBend.lengthSq() < 1e-8) _ikBend.set(0, 0, -1);
+  }
+  _ikBend.normalize();
+
+  _ikElbow.copy(_ikA).addScaledVector(_ikDir, cosA * lab).addScaledVector(_ikBend, sinA * lab);
+  aimBoneWorldDir(arm, foreArm, _ikT.subVectors(_ikElbow, _ikA), weight);
+
+  foreArm.getWorldPosition(_ikB);
+  _ikGoal.copy(_ikA).addScaledVector(_ikDir, dist);
+  aimBoneWorldDir(foreArm, hand, _ikT.subVectors(_ikGoal, _ikB), weight);
 }
 
 /**
@@ -258,8 +322,10 @@ export function buildAutoRiggedTemplate(
   const waistBins = new Int32Array(40); // |x|/H in 0.00..0.40
   let armMaxX = 0.25;
   let armTipY = 0.52;
-  let armAvgZ = 0;
-  let armZCount = 0;
+  let shZSum = 0;
+  let shZCnt = 0;
+  let handZSum = 0;
+  let handZCnt = 0;
   let shoulderSpanX = 0.18;
 
   for (let mi = 0; mi < bakedGeos.length; mi++) {
@@ -280,15 +346,21 @@ export function buildAutoRiggedTemplate(
         const cappedAx = hasWings && zn < -0.02 ? Math.min(ax, 0.16) : ax;
         if (cappedAx > shoulderSpanX && cappedAx < 0.30) shoulderSpanX = cappedAx;
       }
-      // Arm reach measurement (exclude dorsal wings on Geonosian)
+      // Arm reach & depth measurement (exclude dorsal wings on Geonosian)
       const isWing = hasWings && ax > 0.24 && zn < 0.0;
-      if (!isWing && yn > 0.42 && yn < 0.80 && ax > 0.15 && ax < 0.44) {
-        if (ax > armMaxX) {
+      if (!isWing) {
+        if (yn > 0.72 && yn < 0.81 && ax > 0.12 && ax < 0.30) {
+          shZSum += zn;
+          shZCnt++;
+        }
+        if (yn > 0.45 && yn < 0.64 && ax > 0.18 && ax < 0.44) {
+          handZSum += zn;
+          handZCnt++;
+        }
+        if (yn > 0.42 && yn < 0.80 && ax > 0.15 && ax < 0.44 && ax > armMaxX) {
           armMaxX = ax;
           armTipY = yn;
         }
-        armAvgZ += zn;
-        armZCount++;
       }
     }
   }
@@ -303,13 +375,15 @@ export function buildAutoRiggedTemplate(
     }
   }
   const torsoHalfW = clamp((valleyIdx + 0.5) / 100, hasWings ? 0.115 : 0.125, 0.175);
-  const shoulderX = clamp(Math.max(torsoHalfW + 0.015, shoulderSpanX * 0.82), 0.12, 0.21) * H;
-  const shoulderY = (hasWings ? 0.72 : 0.78) * H;
+  const shoulderX = clamp(Math.max(torsoHalfW + 0.008, shoulderSpanX * 0.76), 0.115, 0.165) * H;
+  const shoulderY = (hasWings ? 0.72 : 0.765) * H;
   const handX = clamp(Math.max(armMaxX * 0.92, shoulderX / H + 0.08), 0.18, 0.36) * H;
   const handY = clamp(armTipY, 0.47, 0.64) * H;
   const elbowX = (shoulderX + handX) * 0.5;
   const elbowY = (shoulderY + handY) * 0.52;
-  const armZ = (armZCount > 0 ? clamp(armAvgZ / armZCount, -0.06, 0.10) : 0.0) * H;
+  const shoulderZ = (shZCnt > 0 ? clamp(shZSum / shZCnt, -0.06, 0.06) : 0.0) * H;
+  const handZ = (handZCnt > 0 ? clamp(handZSum / handZCnt, -0.04, 0.14) : shoulderZ / H) * H;
+  const elbowZ = lerp(shoulderZ, handZ, 0.45);
   const hipX = clamp(torsoHalfW * 0.68, 0.075, 0.125) * H;
 
   // Build hierarchical 17-bone (or 19-bone with wings) humanoid skeleton
@@ -334,13 +408,13 @@ export function buildAutoRiggedTemplate(
   const neck = makeBone('auto_neck', 0, 0.835 * H, 0, chest);
   const head = makeBone('auto_head', 0, 0.895 * H, 0, neck);
 
-  const armL = makeBone('auto_armL', shoulderX, shoulderY, armZ, chest);
-  const foreArmL = makeBone('auto_foreArmL', elbowX, elbowY, armZ, armL);
-  const handL = makeBone('auto_handL', handX, handY, armZ, foreArmL);
+  const armL = makeBone('auto_armL', shoulderX, shoulderY, shoulderZ, chest);
+  const foreArmL = makeBone('auto_foreArmL', elbowX, elbowY, elbowZ, armL);
+  const handL = makeBone('auto_handL', handX, handY, handZ, foreArmL);
 
-  const armR = makeBone('auto_armR', -shoulderX, shoulderY, armZ, chest);
-  const foreArmR = makeBone('auto_foreArmR', -elbowX, elbowY, armZ, armR);
-  const handR = makeBone('auto_handR', -handX, handY, armZ, foreArmR);
+  const armR = makeBone('auto_armR', -shoulderX, shoulderY, shoulderZ, chest);
+  const foreArmR = makeBone('auto_foreArmR', -elbowX, elbowY, elbowZ, armR);
+  const handR = makeBone('auto_handR', -handX, handY, handZ, foreArmR);
 
   const thighL = makeBone('auto_thighL', hipX, 0.48 * H, 0, hips);
   const shinL = makeBone('auto_shinL', hipX, 0.255 * H, 0, thighL);
@@ -1089,13 +1163,18 @@ export class AutoRigController {
     const hipYaw = stride * (0.12 + 0.06 * sp) + hitYaw * 0.35;
     const hipRoll = cosPh * 0.045 * w + Math.sin(t * 5.2) * 0.04 * this.braceW - this.leanSm * 0.08 + hitRoll * 0.45;
 
+    const rifleBladeYaw =
+      style === 'commando' && this.kneelW <= 0.15 && this.braceW <= 0.15 && state !== 'hologram'
+        ? lerp(0.10, 0.25, this.aimW)
+        : 0;
+
     applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips!), this.root, forwardLean * 0.35, hipYaw, hipRoll);
     applyBoneBodyEuler(
       this.spine,
       this.restQuats.get(this.spine!),
       this.root,
       forwardLean * 0.45 + breathe * 0.6,
-      -stride * (0.12 + 0.06 * sp) * 0.55 + hitYaw * 0.48,
+      -stride * (0.12 + 0.06 * sp) * 0.55 + hitYaw * 0.48 + rifleBladeYaw * 0.42,
       -hipRoll * 0.35 + this.leanSm * 0.12 + hitRoll * 0.45,
     );
     applyBoneBodyEuler(
@@ -1103,15 +1182,15 @@ export class AutoRigController {
       this.restQuats.get(this.chest!),
       this.root,
       forwardLean * 0.3 + breathe - kick * 0.08,
-      -stride * (0.12 + 0.06 * sp) * 0.55 + hitYaw * 0.52 + (state === 'hologram' ? Math.sin(t * 0.7) * 0.08 : 0),
+      -stride * (0.12 + 0.06 * sp) * 0.55 + hitYaw * 0.52 + (state === 'hologram' ? Math.sin(t * 0.7) * 0.08 : 0) + rifleBladeYaw * 0.58,
       this.leanSm * 0.14 + hitRoll * 0.35,
     );
 
     const headHitPitch = hitOver ? 0.34 * rc : hitUpper ? -0.44 * rc : -hitPitch * 0.45;
     const scanYaw = (opts.headYaw ?? (state === 'hologram' ? Math.sin(t * 0.9) * 0.16 : Math.sin(t * 1.15) * 0.11)) + hitYaw * 0.72;
     const scanPitch = (opts.headPitch ?? Math.sin(t * 0.85) * 0.05) + headHitPitch;
-    applyBoneBodyEuler(this.neck, this.restQuats.get(this.neck!), this.root, scanPitch * 0.35, scanYaw * 0.35, -this.leanSm * 0.08 + hitRoll * 0.30);
-    applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.root, scanPitch * 0.65, scanYaw * 0.65, -this.leanSm * 0.10 + hitRoll * 0.38);
+    applyBoneBodyEuler(this.neck, this.restQuats.get(this.neck!), this.root, scanPitch * 0.35, scanYaw * 0.35 - rifleBladeYaw * 0.35, -this.leanSm * 0.08 + hitRoll * 0.30);
+    applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.root, scanPitch * 0.65, scanYaw * 0.65 - rifleBladeYaw * 0.55, -this.leanSm * 0.10 + hitRoll * 0.38);
 
     // 3. Legs (Kneeling Bacta revive / LAAT wide stance / Athletic stride with stance extension, swing knee tuck & ankle pitch)
     if (this.kneelW > 0.15) {
@@ -1227,27 +1306,23 @@ export class AutoRigController {
       aimBoneBodyDir(this.armL, this.foreArmL, this.root, _vDir.set(0.24, -0.25 - slash, 0.90), 1);
       aimBoneBodyDir(this.foreArmL, this.handL, this.root, _vDir.set(-0.12, -0.35 + slash * 0.5, 0.92), 1);
     } else {
-      // Republic Commando / Clone P1 / Scout Trooper: tactical two-handed blaster rifle + sprint low-ready + hand signals!
+      // Republic Commando / Clone P1 / Scout Trooper: tactical 2-bone IK rifle grip at chest/shoulder + forward foregrip!
       const a = this.aimW;
       const rKick = kick * 0.16;
       const lowReadyJog = (1 - a) * w;
       const sway = Math.sin(this.phase) * (0.07 + 0.08 * sp) * lowReadyJog;
       const jogBob = Math.cos(this.phase * 2) * 0.04 * lowReadyJog;
-      // Right arm holds rifle grip near right hip/chest; lifts higher into shoulder pocket when aiming/shooting
-      aimBoneBodyDir(
-        this.armR,
-        this.foreArmR,
-        this.root,
-        _vDir.set(-0.18, lerp(-0.74 - 0.08 * sp, -0.36, a) + rKick * 0.5 + jogBob, lerp(0.64, 0.91, a) + sway),
-        1,
+      const H = this.height;
+      const hipsDy = this.hips ? this.hips.position.y - this.hipsRestPos.y : 0;
+
+      // Right trigger hand positioned near right chest / shoulder pocket
+      _vA.set(
+        lerp(-0.100, -0.095, a) * H,
+        (lerp(0.670, 0.742, a) + jogBob * 0.18 + rKick * 0.05) * H + hipsDy,
+        (lerp(0.135, 0.120, a) + sway * 0.14 - rKick * 0.10) * H,
       );
-      aimBoneBodyDir(
-        this.foreArmR,
-        this.handR,
-        this.root,
-        _vDir.set(lerp(0.28 + 0.10 * sp, 0.22, a), lerp(0.08 - 0.10 * sp, 0.24, a) + rKick, 0.94),
-        1,
-      );
+      _vB.set(-0.24 * H, 0.53 * H + hipsDy, -0.08 * H);
+      solveArmBodyIK(this.armR, this.foreArmR, this.handR, this.root, _vA, _vB, 1);
 
       if (this.signalW > 0.04 && activeGesture !== 'none') {
         // Crisp Republic Commando tactical left-hand signal while right arm holds DC-17m low-ready!
@@ -1268,21 +1343,14 @@ export class AutoRigController {
           aimBoneBodyDir(this.foreArmL, this.handL, this.root, _vDir.set(0.24, -0.34 + press * 1.4, 0.88), swSig);
         }
       } else {
-        // Left arm reaches across to support forward barrel shroud (with athletic low-ready sway when sprinting)
-        aimBoneBodyDir(
-          this.armL,
-          this.foreArmL,
-          this.root,
-          _vDir.set(0.14, lerp(-0.62 - 0.08 * sp, -0.26, a) + rKick * 0.4 - jogBob, lerp(0.76, 0.95, a) - sway),
-          1,
+        // Left support hand grips forward barrel handguard aiming forward (+Z)
+        _vA.set(
+          lerp(0.005, -0.055, a) * H,
+          (lerp(0.655, 0.746, a) - jogBob * 0.18 + rKick * 0.07) * H + hipsDy,
+          (lerp(0.250, 0.265, a) - sway * 0.14 - rKick * 0.06) * H,
         );
-        aimBoneBodyDir(
-          this.foreArmL,
-          this.handL,
-          this.root,
-          _vDir.set(lerp(-0.46 - 0.08 * sp, -0.38, a), lerp(0.14 - 0.10 * sp, 0.24, a) + rKick, 0.88),
-          1,
-        );
+        _vB.set(0.22 * H, 0.55 * H + hipsDy, 0.10 * H);
+        solveArmBodyIK(this.armL, this.foreArmL, this.handL, this.root, _vA, _vB, 1);
       }
     }
 
