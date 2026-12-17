@@ -1,0 +1,11 @@
+Model Information:
+* title:	Star Wars Rebels: Ghost: VCX-100 (8K Textures)
+* source:	https://sketchfab.com/3d-models/star-wars-rebels-ghost-vcx-100-8k-textures-8740b94179ba43a7ac6476973ca0c577
+* author:	CGI Tutorials (https://sketchfab.com/cgitutorials)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Star Wars Rebels: Ghost: VCX-100 (8K Textures)" (https://sketchfab.com/3d-models/star-wars-rebels-ghost-vcx-100-8k-textures-8740b94179ba43a7ac6476973ca0c577) by CGI Tutorials (https://sketchfab.com/cgitutorials) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
