@@ -17,6 +17,10 @@ const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _h = new THREE.Vector3
 const _pa = new THREE.Vector3(), _pb = new THREE.Vector3();
 const _headP = new THREE.Vector3(), _spP = new THREE.Vector3(), _armLP = new THREE.Vector3(), _armRP = new THREE.Vector3();
 const _upV = new THREE.Vector3(), _leftV = new THREE.Vector3(), _fwdV = new THREE.Vector3(), _handP = new THREE.Vector3();
+const _vReachL = new THREE.Vector3(), _vReachR = new THREE.Vector3();
+const _vMuzzle = new THREE.Vector3(), _vTgt = new THREE.Vector3(), _vFace = new THREE.Vector3();
+const _yAxis = new THREE.Vector3(0, 1, 0), _xAxis = new THREE.Vector3(1, 0, 0);
+const _qTmp = new THREE.Quaternion(), _qTmp2 = new THREE.Quaternion();
 const _basisM = new THREE.Matrix4();
 const _g = { h: 0, normal: new THREE.Vector3(), structure: false };
 const rnd = mulberry32(2024);
@@ -186,8 +190,8 @@ function stepRagdoll(
 
   // Floppy ragdoll limb sprawl (arms flung wide, knees relaxed & crooked)
   const flop = Math.min(1, rd.age * 4.5);
-  av.reach('L', new THREE.Vector3(0.62 * flop, 0.88 - 0.2 * flop, 0.28 * rd.dirSign), 0.85 * flop);
-  av.reach('R', new THREE.Vector3(-0.58 * flop, 0.96 - 0.15 * flop, -0.22 * rd.dirSign), 0.85 * flop);
+  av.reach('L', _vReachL.set(0.62 * flop, 0.88 - 0.2 * flop, 0.28 * rd.dirSign), 0.85 * flop);
+  av.reach('R', _vReachR.set(-0.58 * flop, 0.96 - 0.15 * flop, -0.22 * rd.dirSign), 0.85 * flop);
   av.twist(0.26 * rd.dirSign * flop, -0.22 * flop, 0.18 * rd.dirSign * flop);
 }
 
@@ -297,8 +301,8 @@ class ForceGrabRig {
       // Frantic ragdolly flailing arms + kicking dangling legs + panicking spine/head twist!
       const flL = Math.sin(this.t * 11.5);
       const flR = Math.cos(this.t * 10.2 + 0.9);
-      av.reach('L', new THREE.Vector3(0.42 + flL * 0.26, 1.38 + Math.cos(this.t * 9.3) * 0.28, 0.22 + flR * 0.22), 0.92);
-      av.reach('R', new THREE.Vector3(-0.42 + flR * 0.26, 1.34 + Math.sin(this.t * 8.7) * 0.28, 0.20 - flL * 0.22), 0.92);
+      av.reach('L', _vReachL.set(0.42 + flL * 0.26, 1.38 + Math.cos(this.t * 9.3) * 0.28, 0.22 + flR * 0.22), 0.92);
+      av.reach('R', _vReachR.set(-0.42 + flR * 0.26, 1.34 + Math.sin(this.t * 8.7) * 0.28, 0.20 - flL * 0.22), 0.92);
       // Dangling kicking feet in world space
       const kickL = Math.sin(this.t * 13.0);
       const kickR = Math.sin(this.t * 12.2 + Math.PI);
@@ -397,8 +401,8 @@ class ForceGrabRig {
       av.body.rotation.set(this.pitch, 0, this.roll);
       av.update(dt * 0.35);
       // Sprawled flailing limbs during ballistic tumble
-      av.reach('L', new THREE.Vector3(0.60, 1.18 + Math.sin(this.t * 14) * 0.18, 0.20), 0.85);
-      av.reach('R', new THREE.Vector3(-0.60, 1.14 + Math.cos(this.t * 14) * 0.18, -0.18), 0.85);
+      av.reach('L', _vReachL.set(0.60, 1.18 + Math.sin(this.t * 14) * 0.18, 0.20), 0.85);
+      av.reach('R', _vReachR.set(-0.60, 1.14 + Math.cos(this.t * 14) * 0.18, -0.18), 0.85);
       return true;
     }
 
@@ -423,8 +427,8 @@ class ForceGrabRig {
 
       // Subtle dazed groan/twitch while sprawled on the ground
       const groan = Math.sin(this.t * 5.2) * 0.05;
-      av.reach('L', new THREE.Vector3(0.54 + groan, 0.82, 0.26), 0.85);
-      av.reach('R', new THREE.Vector3(-0.52 - groan, 0.86, 0.18), 0.85);
+      av.reach('L', _vReachL.set(0.54 + groan, 0.82, 0.26), 0.85);
+      av.reach('R', _vReachR.set(-0.52 - groan, 0.86, 0.18), 0.85);
       av.look(Math.sin(this.t * 3.8) * 0.25, -0.18);
 
       if (this.t >= 1.05) {
@@ -479,14 +483,14 @@ class ForceGrabRig {
     if (u < 0.55) {
       const pushW = 1 - smooth(0.38, 0.55, u);
       // Plant both palms downward to push off the floor
-      av.reach('L', new THREE.Vector3(0.30, 0.52, 0.42), 0.9 * pushW);
-      av.reach('R', new THREE.Vector3(-0.30, 0.52, 0.42), 0.9 * pushW);
+      av.reach('L', _vReachL.set(0.30, 0.52, 0.42), 0.9 * pushW);
+      av.reach('R', _vReachR.set(-0.30, 0.52, 0.42), 0.9 * pushW);
       av.twist(this.spinSign * 0.20 * pushW, 0.25 * pushW, 0);
     } else {
       const riseW = 1 - smooth(0.75, 1.0, u);
       // Left foot planted forward, right hand pushing off knee as torso straightens
-      av.reach('R', new THREE.Vector3(-0.22, 0.76 + (1 - riseW) * 0.3, 0.34), 0.85 * riseW);
-      av.reach('L', new THREE.Vector3(0.32, 0.95 + (1 - riseW) * 0.15, 0.22), 0.75 * riseW);
+      av.reach('R', _vReachR.set(-0.22, 0.76 + (1 - riseW) * 0.3, 0.34), 0.85 * riseW);
+      av.reach('L', _vReachL.set(0.32, 0.95 + (1 - riseW) * 0.15, 0.22), 0.75 * riseW);
       av.twist(0, 0.18 * riseW, 0);
     }
 
@@ -532,6 +536,7 @@ export class Droid implements GroundEnemy {
   private coverHiding = true;
   private coverSearchCD = rnd() * 0.8;
   private crouchBlend = 0;
+  private shootRecoil = 0;
   private hitReactT = 0;
   private hitReactYaw = 0;
   private hitReactPitch = 0;
@@ -752,7 +757,13 @@ export class Droid implements GroundEnemy {
         if (this.grabRig.active) {
           this.cloneSkin.getRightHandWorldQuaternion(this.rifle.quaternion);
         } else {
-          this.rifle.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw);
+          const rk = this.shootRecoil * this.shootRecoil;
+          _qTmp.setFromAxisAngle(_yAxis, this.yaw);
+          if (rk > 0.005) {
+            _qTmp2.setFromAxisAngle(_xAxis, -rk * 0.18);
+            _qTmp.multiply(_qTmp2);
+          }
+          this.rifle.quaternion.copy(_qTmp);
         }
       }
       return;
@@ -780,7 +791,13 @@ export class Droid implements GroundEnemy {
       if (this.grabRig.active) {
         av.arm.R[2].getWorldQuaternion(this.rifle.quaternion);
       } else {
-        this.rifle.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw);
+        const rk = this.shootRecoil * this.shootRecoil;
+        _qTmp.setFromAxisAngle(_yAxis, this.yaw);
+        if (rk > 0.005) {
+          _qTmp2.setFromAxisAngle(_xAxis, -rk * 0.18);
+          _qTmp.multiply(_qTmp2);
+        }
+        this.rifle.quaternion.copy(_qTmp);
       }
     }
   }
@@ -853,6 +870,7 @@ export class Droid implements GroundEnemy {
 
     this.stun -= dt;
     this.hitReactT = Math.max(0, this.hitReactT - dt);
+    this.shootRecoil = Math.max(0, this.shootRecoil - dt * 5.8);
     this.coverSearchCD -= dt;
     let wantCrouch = false;
 
@@ -964,18 +982,24 @@ export class Droid implements GroundEnemy {
     this.bob += dt;
 
     const hrK = this.hitReactT > 0 ? Math.sin((this.hitReactT / 0.38) * Math.PI) : 0;
+    const rk = this.shootRecoil * this.shootRecoil;
     av.root.position.copy(this.pos);
     av.root.rotation.set(0, this.yaw, 0);
-    av.body.position.set(0, -0.38 * this.crouchBlend - 0.08 * hrK, 0);
-    av.body.rotation.set(0.18 * this.crouchBlend + this.hitReactPitch * hrK, 0, this.hitReactYaw * 0.25 * hrK);
 
     // Distance skeletal LOD: throttle full bone/IK/gear evaluation to 30 Hz for distant unengaged troopers
-    const farLod = dist > (game.isMobileGraphics ? 36 : 58) && hrK < 0.01;
+    const farLod = dist > (game.isMobileGraphics ? 36 : 58) && hrK < 0.01 && rk < 0.01;
     this.lodToggle = (this.lodToggle + 1) & 1;
     if (!farLod || this.lodToggle === 0) {
       const animDt = farLod ? dt * 2 : dt;
       const spd = Math.hypot(this.vel.x, this.vel.z);
-      av.locomotion(spd, this.pos.y <= g.h + 0.15, false, this.vel.y, false);
+      av.locomotion(spd, this.pos.y <= g.h + 0.15, false, this.vel.y, false, false, 1, 0, animDt);
+      // Apply cover-crouch & hit-stagger body offsets AFTER av.locomotion so they are never wiped!
+      av.body.position.set(0, -0.38 * this.crouchBlend - 0.08 * hrK, -0.04 * rk);
+      av.body.rotation.set(
+        0.18 * this.crouchBlend + this.hitReactPitch * hrK - 0.06 * rk,
+        0,
+        this.hitReactYaw * 0.25 * hrK,
+      );
       av.update(animDt);
 
       // Low tactical crouch knee-bend & blaster rifle bracing behind cover
@@ -988,33 +1012,43 @@ export class Droid implements GroundEnemy {
         av.plantFoot('R', _footR, fDir, 0.85 * this.crouchBlend);
       }
 
-      // Two-handed Stormtrooper blaster rifle stance + directional hit-stagger spine twist
+      // Two-handed Stormtrooper / Clone blaster rifle stance + per-shot recoil kick + hit-stagger spine twist
       if (hrK > 0.02) {
         av.twist(this.hitReactYaw * hrK, this.hitReactPitch * hrK, this.hitReactYaw * 0.22 * hrK);
       } else if (this.stun <= 0) {
-        const aimY = (engaged ? 1.26 : 1.08) - 0.36 * this.crouchBlend;
-        const aimZ = engaged ? 0.34 : 0.24;
-        av.reach('R', new THREE.Vector3(-0.14, aimY, aimZ), 0.92);
-        av.reach('L', new THREE.Vector3(0.02, aimY - 0.02, aimZ + 0.22), 0.85);
+        if (rk > 0.01) {
+          av.twist(-rk * 0.07, -rk * 0.14, 0);
+        }
+        const aimY = (engaged ? 1.26 : 1.08) - 0.36 * this.crouchBlend + rk * 0.065;
+        const aimZ = (engaged ? 0.34 : 0.24) - rk * 0.08;
+        av.reach('R', _vReachR.set(-0.14, aimY, aimZ), 0.92);
+        av.reach('L', _vReachL.set(0.02, aimY - 0.02 + rk * 0.02, aimZ + 0.22), 0.85);
       }
       this.syncGearTransforms();
+    } else {
+      av.body.position.set(0, -0.38 * this.crouchBlend - 0.08 * hrK, 0);
+      av.body.rotation.set(0.18 * this.crouchBlend + this.hitReactPitch * hrK, 0, this.hitReactYaw * 0.25 * hrK);
     }
   }
 
   private fire() {
+    this.shootRecoil = 1.0;
     const p = this.game.player;
-    const muzzle = new THREE.Vector3(-0.14, 1.30, 0.85).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw).add(this.pos);
-    const target = p.pos.clone().add(new THREE.Vector3((rnd() - 0.5) * 1.5, 1.15 + (rnd() - 0.5) * 0.55, (rnd() - 0.5) * 1.5));
-    target.addScaledVector(p.vel, (muzzle.distanceTo(target) / 42) * 0.52);
-    const v = target.sub(muzzle).normalize().multiplyScalar(42);
+    _vMuzzle.set(-0.14, 1.30 - 0.36 * this.crouchBlend, 0.85).applyAxisAngle(_yAxis, this.yaw).add(this.pos);
+    _vTgt.copy(p.pos);
+    _vTgt.x += (rnd() - 0.5) * 1.5;
+    _vTgt.y += 1.15 + (rnd() - 0.5) * 0.55;
+    _vTgt.z += (rnd() - 0.5) * 1.5;
+    _vTgt.addScaledVector(p.vel, (_vMuzzle.distanceTo(_vTgt) / 42) * 0.52);
+    _vTgt.sub(_vMuzzle).normalize().multiplyScalar(42);
     const isClone = this.trooperVariant !== 'stormtrooper';
-    this.game.bolts.fire(muzzle, v, 'enemy', {
+    this.game.bolts.fire(_vMuzzle, _vTgt, 'enemy', {
       damage: 8,
       life: 2.5,
       length: 1.65,
       color: isClone ? 0x3898ff : 0xff2e28,
     });
-    this.game.fx.flash(muzzle, isClone ? 0x54b8ff : 0xff4030, 0.5, 0.06);
+    this.game.fx.flash(_vMuzzle, isClone ? 0x54b8ff : 0xff4030, 0.5, 0.06);
     this.game.audio.blaster(this.pos);
   }
 }
@@ -1211,7 +1245,7 @@ export class Duelist implements GroundEnemy {
       return { blocked: false, staggered: this.guardBrokenT > 0, counterMatch, recommendedStance: this.counterStance };
     }
     _d.copy(from).sub(this.pos).setY(0).normalize();
-    const facing = _d.dot(new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)));
+    const facing = _d.dot(_vFace.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)));
     if (facing < 0.20) {
       return { blocked: false, staggered: false, counterMatch, recommendedStance: this.counterStance };
     }
@@ -1281,7 +1315,7 @@ export class Duelist implements GroundEnemy {
   canDeflect(from: THREE.Vector3) {
     if (!this.alive || this.swing || this.stun > 0 || this.recoil > 0 || this.guardBrokenT > 0 || !this.avatar.saber.on) return false;
     _d.copy(from).sub(this.pos).setY(0).normalize();
-    return _d.dot(new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw))) > 0.2 && Math.random() < 0.72;
+    return _d.dot(_vFace.set(Math.sin(this.yaw), 0, Math.cos(this.yaw))) > 0.2 && Math.random() < 0.72;
   }
 
   damage(n: number, from?: THREE.Vector3) {
@@ -1561,9 +1595,10 @@ export class Duelist implements GroundEnemy {
     const stagSlump = this.guardBrokenT > 0 ? clamp(this.guardBrokenT / 0.35, 0, 1) : 0;
     av.root.position.copy(this.pos);
     av.root.rotation.set(0, this.yaw, 0);
+    av.locomotion(Math.hypot(this.vel.x, this.vel.z), true, false, 0, av.saber.on, this.blockT > 0, 1, 0, dt);
+    // Apply duelist stagger slump & hit-react AFTER av.locomotion so they are visibly preserved!
     av.body.position.set(0, -0.07 * dHr - 0.24 * stagSlump, 0);
     av.body.rotation.set(this.hitReactPitch * dHr + 0.30 * stagSlump, 0, this.hitReactYaw * 0.22 * dHr + Math.sin(game.time * 7) * 0.06 * stagSlump);
-    av.locomotion(Math.hypot(this.vel.x, this.vel.z), true, false, 0, av.saber.on);
     av.update(dt);
     const armed = av.saber.on || av.saber.extended > 0;
     av.saber.unblockableGlow = this.swing?.unblockable ? 1 : 0;

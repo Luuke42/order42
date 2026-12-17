@@ -4,7 +4,7 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { Game } from '../game';
 import { PAD } from '../core/input';
 import { assetUrl } from '../core/assetUrl';
-import { distPointSeg3 } from '../core/math';
+import { clamp, damp, dampAngle, distPointSeg3, wrapAngle } from '../core/math';
 import { cloneFotgModel, protectCustomShaderMaterial } from '../entities/fotgModels';
 import {
   AutoRigController,
@@ -625,6 +625,8 @@ interface SquadMate {
   walkPhase: number;
   formationOffset: THREE.Vector3;
   engagingT: number;
+  crouchBlend: number;
+  leanBlend: number;
 }
 
 interface IntroWingman {
@@ -696,6 +698,7 @@ const _v3 = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
+const _camEuler = new THREE.Euler();
 
 const ZONE_NAMES = [
   'ZONE 01 // CRASH RIM',
@@ -791,6 +794,7 @@ export class RepublicCommandoMission {
   private prevSunIntensity = 2.4;
   private prevHemiIntensity = 0.7;
   private readonly _atmoTmpCol = new THREE.Color();
+  private readonly _atmoTmpCol2 = new THREE.Color();
 
   // Player FPS state
   pos = new THREE.Vector3(0, 0, -4);
@@ -842,6 +846,17 @@ export class RepublicCommandoMission {
   private stepDist = 0;
   private shakeT = 0;
   private shakeMag = 0;
+  // DC-17m first-person viewmodel choreography state (sprint tuck, camera-turn inertia, swap & reload)
+  private vmSprinting = false;
+  private vmSprintBlend = 0;
+  private vmSwapT = 0;
+  private readonly vmSwapDur = 0.34;
+  private vmPrevYaw = Math.PI;
+  private vmPrevPitch = 0;
+  private vmSwayYaw = 0;
+  private vmSwayPitch = 0;
+  private vmSwayVelYaw = 0;
+  private vmSwayVelPitch = 0;
 
   // Visor FX & feedback
   private hitMarkerT = 0;
@@ -1132,6 +1147,15 @@ export class RepublicCommandoMission {
     this.meleeT = 0;
     this.meleeCd = 0;
     this.flashlightOn = true;
+    this.vmSprinting = false;
+    this.vmSprintBlend = 0;
+    this.vmSwapT = 0;
+    this.vmPrevYaw = Math.PI;
+    this.vmPrevPitch = 0;
+    this.vmSwayYaw = 0;
+    this.vmSwayPitch = 0;
+    this.vmSwayVelYaw = 0;
+    this.vmSwayVelPitch = 0;
     this.hitMarkerT = 0;
     this.damageDirT = 0;
     this.splatterAlpha = 0;
@@ -2794,6 +2818,8 @@ export class RepublicCommandoMission {
         walkPhase: Math.random() * Math.PI * 2,
         formationOffset: sp.offset.clone(),
         engagingT: 0,
+        crouchBlend: 0,
+        leanBlend: 0,
       });
     });
   }
@@ -3273,7 +3299,7 @@ export class RepublicCommandoMission {
             rifleStyle: 'commando',
           });
           if (br.rifle) {
-            br.rig.alignTwoHandedProp(br.rifle, -1, 0.09);
+            br.rig.alignOneHandedProp(br.rifle, -1, 'brace_chest');
           }
         }
         br.holder.rotation.z = Math.sin(t * 5.8 + i * 1.7) * 0.035 - roll * 0.45;
@@ -3756,10 +3782,16 @@ export class RepublicCommandoMission {
     // Squad commands: [4] / D-Pad Up -> Form Up, [5] / D-Pad Down -> Search & Destroy
     if (inp.pressed('Digit4') || inp.padPressed(PAD.UP)) {
       this.squadOrder = 'form_up';
+      for (const s of this.squad) {
+        if (!s.down) s.rig?.triggerHandSignal('form_up', 1.15);
+      }
       this.setComms('RC-1140 FIXER', 'Copy, Boss. Delta Squad forming tight on your six.', '#58e884', 3.0);
       this.game.audio.rcShieldSfx('recharge');
     } else if (inp.pressed('Digit5') || inp.padPressed(PAD.DOWN)) {
       this.squadOrder = 'search_destroy';
+      for (const s of this.squad) {
+        if (!s.down) s.rig?.triggerHandSignal('search_destroy', 1.05);
+      }
       this.setComms('RC-1207 SEV', 'Search and destroy! Moving up to engage hostiles.', '#ff5248', 3.0);
       this.game.audio.rcShieldSfx('recharge');
     }
@@ -3777,6 +3809,7 @@ export class RepublicCommandoMission {
     if (wantAtt && wantAtt !== this.attachment) {
       this.attachment = wantAtt;
       this.reloadT = 0;
+      this.vmSwapT = this.vmSwapDur;
       this.syncViewmodelAttachment();
       this.game.audio.rcReload();
     }
@@ -3822,6 +3855,7 @@ export class RepublicCommandoMission {
       !this.coverBox &&
       (inp.down('ShiftLeft') || inp.down('ShiftRight') || inp.padDown(PAD.L3)) &&
       mv.y > 0.25;
+    this.vmSprinting = sprinting;
 
     if (this.coverVaultT > 0) {
       this.coverVaultT = Math.max(0, this.coverVaultT - dt);
@@ -3999,6 +4033,7 @@ export class RepublicCommandoMission {
       } else {
         // Out of special attachment ammo -> auto switch back to rapid blaster!
         this.attachment = 'blaster';
+        this.vmSwapT = this.vmSwapDur;
         this.syncViewmodelAttachment();
         this.game.audio.rcReload();
       }
@@ -4154,6 +4189,9 @@ export class RepublicCommandoMission {
           downedMate.beaconMesh.visible = false;
           downedMate.mesh.position.y = 0;
           downedMate.mesh.rotation.x = 0;
+          for (const s of this.squad) {
+            if (!s.down && s !== downedMate) s.rig?.triggerHandSignal('secure', 0.95);
+          }
           this.game.audio.rcShieldSfx('recharge');
           this.game.fx.burst(downedMate.pos.clone().setY(1.1), 0x48f0ff, 22, 4.5, { life: 0.45, gravity: 0 });
           this.setComms(`RC-${downedMate.code} ${downedMate.callsign}`, 'Thanks, Boss. Bacta kicking in - back in the fight!', downedMate.accent, 3.4);
@@ -4176,6 +4214,9 @@ export class RepublicCommandoMission {
           this.breachHoldFrac = 0;
           this.breachChargePlanted = true;
           this.breachChargeT = 2.2;
+          for (const s of this.squad) {
+            if (!s.down) s.rig?.triggerHandSignal('secure', 1.1);
+          }
           this.game.audio.rcReload();
           this.setComms('RC-1262 SCORCH', 'Breach charge armed! Clear the blast zone, Boss - 2 seconds!', '#ffbe48', 3.0);
         }
@@ -4423,7 +4464,7 @@ export class RepublicCommandoMission {
         _v1.normalize();
         savior.pos.addScaledVector(_v1, 7.6 * dt);
         this.clampToCavern(savior.pos, 0.55);
-        savior.yaw = Math.atan2(_v1.x, _v1.z);
+        savior.yaw = dampAngle(savior.yaw, Math.atan2(_v1.x, _v1.z), 10.5, dt);
         savior.walkPhase += dt * 11;
         savior.mesh.position.set(savior.pos.x, savior.rig ? 0 : Math.abs(Math.sin(savior.walkPhase)) * 0.08, savior.pos.z);
         savior.mesh.rotation.y = savior.yaw;
@@ -4432,10 +4473,12 @@ export class RepublicCommandoMission {
           if (savior.rifleProp) savior.rig.alignTwoHandedProp(savior.rifleProp, -1, 0.10);
         }
       } else {
+        savior.yaw = dampAngle(savior.yaw, Math.atan2(_v1.x, _v1.z), 9.0, dt);
+        savior.mesh.rotation.y = savior.yaw;
         savior.mesh.position.set(savior.pos.x, savior.rig ? 0 : -0.35, savior.pos.z);
         if (savior.rig) {
           savior.rig.update(tNow, 'revive_kneel', dt, { headYaw: 0, headPitch: 0.35, rifleStyle: 'commando' });
-          if (savior.rifleProp) savior.rig.alignTwoHandedProp(savior.rifleProp, -1, 0.10);
+          if (savior.rifleProp) savior.rig.alignOneHandedProp(savior.rifleProp, -1, 'sling_low');
         }
         this.reviveHoldFrac += dt / 1.85;
         if (this.reviveHoldFrac >= 1) {
@@ -4521,11 +4564,11 @@ export class RepublicCommandoMission {
         s.mesh.position.set(s.pos.x, 0, s.pos.z);
       }
 
-      // Face target or travel heading
+      // Face target or travel heading with smooth dampAngle turning (zero 1-frame snaps!)
       if (target) {
         s.engagingT = 0.8;
         const ang = Math.atan2(target.pos.x - s.pos.x, target.pos.z - s.pos.z);
-        s.yaw = ang;
+        s.yaw = dampAngle(s.yaw, ang, 11.5, dt);
         s.fireCd -= dt;
         if (s.fireCd <= 0 && bestDist < 34) {
           s.fireCd = 0.42 + Math.random() * 0.45;
@@ -4541,11 +4584,17 @@ export class RepublicCommandoMission {
           this.game.audio.rcBlaster(orig);
         }
       } else if (isWalking) {
-        s.yaw = Math.atan2(_v1.x, _v1.z);
+        s.yaw = dampAngle(s.yaw, Math.atan2(_v1.x, _v1.z), 8.5, dt);
       } else {
-        s.yaw = Math.PI;
+        s.yaw = dampAngle(s.yaw, Math.PI, 5.5, dt);
       }
       s.mesh.rotation.set(0, s.yaw, 0);
+
+      // Tactical combat crouch & flank lean when holding a firing stance against hostiles
+      const wantTacticalCrouch = !isWalking && !isSprinting && !!target ? (i === 2 ? 0.72 : 0.46) : 0;
+      const wantTacticalLean = !isWalking && !isSprinting && !!target ? (i === 0 ? 0.38 : i === 1 ? -0.38 : Math.sin(tNow * 0.9) * 0.22) : 0;
+      s.crouchBlend = damp(s.crouchBlend, wantTacticalCrouch, 6.5, dt);
+      s.leanBlend = damp(s.leanBlend, wantTacticalLean, 6.5, dt);
 
       // Drive articulated Delta Squad skeleton + synced DC-17m rifle hands!
       if (s.rig) {
@@ -4559,9 +4608,15 @@ export class RepublicCommandoMission {
           headPitch: s.beamPitch,
           rifleStyle: 'commando',
           moveSpeed01: isSprinting ? 1 : isWalking ? 0.75 : 0,
+          crouch01: s.crouchBlend,
+          lean: s.leanBlend,
         });
         if (s.rifleProp) {
-          s.rig.alignTwoHandedProp(s.rifleProp, -1, 0.10);
+          if (s.rig.isSignaling()) {
+            s.rig.alignOneHandedProp(s.rifleProp, -1, 'one_hand_ready');
+          } else {
+            s.rig.alignTwoHandedProp(s.rifleProp, -1, 0.10);
+          }
         }
       }
 
@@ -4708,7 +4763,8 @@ export class RepublicCommandoMission {
       _v1.y = 0;
       const dist = _v1.length();
       if (dist > 0.01) _v1.divideScalar(dist);
-      e.yaw = Math.atan2(_v1.x, _v1.z);
+      const turnRate = e.kind === 'geonosian' ? 11.5 : e.kind === 'b2' ? 5.2 : 8.2;
+      e.yaw = dampAngle(e.yaw, Math.atan2(_v1.x, _v1.z), turnRate, dt);
 
       e.aiTimer -= dt;
       if (e.aiTimer <= 0) {
@@ -5097,13 +5153,13 @@ export class RepublicCommandoMission {
 
     cam.position.set(this.pos.x + peekX + shX, this.pos.y + eyeH + bobY + shY, this.pos.z + peekZ);
 
-    const euler = new THREE.Euler(
+    _camEuler.set(
       THREE.MathUtils.clamp(this.pitch + this.recoilPitch, -1.35, 1.35),
       this.yaw + Math.PI, // Three.js camera looks down -Z when rotation.y = 0; yaw = PI faces -Z!
       this.playerDbno ? 0.34 : 0,
       'YXZ',
     );
-    cam.quaternion.setFromEuler(euler);
+    cam.quaternion.setFromEuler(_camEuler);
 
     const targetFov = this.aiming ? (this.attachment === 'sniper' ? 24 : 46) : 72;
     if (Math.abs(cam.fov - targetFov) > 0.05) {
@@ -5115,12 +5171,146 @@ export class RepublicCommandoMission {
   private updateViewmodel(dt: number): void {
     const cam = this.game.camera;
     this.viewmodelGroup.visible = this.phase === 'combat' && !this.playerDbno && !(this.aiming && this.attachment === 'sniper');
-    if (!this.viewmodelGroup.visible) return;
+    if (!this.viewmodelGroup.visible) {
+      this.vmPrevYaw = this.yaw;
+      this.vmPrevPitch = this.pitch;
+      return;
+    }
 
     this.viewmodelGroup.position.copy(cam.position);
     this.viewmodelGroup.quaternion.copy(cam.quaternion);
 
-    // Smooth hip-to-ADS positioning + walk sway + recoil kick + reload dip
+    const tNow = this.game.time;
+    const adsInv = 1 - this.adsBlend;
+    if (this.vmSwapT > 0) this.vmSwapT = Math.max(0, this.vmSwapT - dt);
+
+    // 1. Weighted camera-turn rotational weapon inertia/lag with smooth spring recovery
+    const dYaw = dt > 1e-4 ? clamp(wrapAngle(this.yaw - this.vmPrevYaw) / dt, -6.5, 6.5) : 0;
+    const dPitch = dt > 1e-4 ? clamp((this.pitch - this.vmPrevPitch) / dt, -5.5, 5.5) : 0;
+    this.vmPrevYaw = this.yaw;
+    this.vmPrevPitch = this.pitch;
+
+    const inertiaScale = 1 - this.adsBlend * 0.74;
+    const targetSwayYaw = clamp(-dYaw * 0.022 * inertiaScale, -0.095, 0.095);
+    const targetSwayPitch = clamp(-dPitch * 0.018 * inertiaScale, -0.075, 0.075);
+    const springK = 140;
+    const springD = 18;
+    const stepDt = Math.min(dt, 0.033);
+    this.vmSwayVelYaw += ((targetSwayYaw - this.vmSwayYaw) * springK - this.vmSwayVelYaw * springD) * stepDt;
+    this.vmSwayVelPitch += ((targetSwayPitch - this.vmSwayPitch) * springK - this.vmSwayVelPitch * springD) * stepDt;
+    this.vmSwayYaw = clamp(this.vmSwayYaw + this.vmSwayVelYaw * stepDt, -0.11, 0.11);
+    this.vmSwayPitch = clamp(this.vmSwayPitch + this.vmSwayVelPitch * stepDt, -0.09, 0.09);
+
+    // 2. Smooth sprint low-ready canted tuck blend
+    const wantSprintTuck = this.vmSprinting && this.reloadT <= 0 && this.meleeT <= 0 && this.vmSwapT <= 0 ? 1 : 0;
+    this.vmSprintBlend = damp(this.vmSprintBlend, wantSprintTuck, 10.5, dt);
+    const spB = this.vmSprintBlend;
+
+    // 3. Subtle idle breathing figure-8 sway (reduced 85% in ADS) + walk/sprint bob
+    const hSpeed = Math.hypot(this.vel.x, this.vel.z);
+    const moveBlend = clamp(hSpeed / 4.2, 0, 1);
+    const breathScale = (1 - this.adsBlend * 0.85) * (1 - spB * 0.45);
+    const idleX = Math.sin(tNow * 1.45) * 0.0052 * breathScale;
+    const idleY = Math.sin(tNow * 2.90) * 0.0034 * breathScale;
+    const idleRoll = Math.cos(tNow * 1.45) * 0.014 * breathScale;
+
+    const bobScale = (1 - this.adsBlend * 0.82) * moveBlend;
+    const bobX = Math.cos(this.bobPhase) * (0.012 + 0.010 * spB) * bobScale;
+    const bobY = (0.5 - 0.5 * Math.cos(this.bobPhase * 2)) * (0.013 + 0.010 * spB) * bobScale;
+    const bobRoll = Math.sin(this.bobPhase) * (0.022 + 0.035 * spB) * bobScale;
+
+    // 4. Multi-phase DC-17m reload choreography (cant tilt -> mag drop pulse -> firm mag slap -> bolt settle)
+    let rldX = 0;
+    let rldY = 0;
+    let rldZ = 0;
+    let rldRx = 0;
+    let rldRy = 0;
+    let rldRz = 0;
+    if (this.reloadT > 0) {
+      const p = clamp(1 - this.reloadT / Math.max(0.1, this.reloadDur), 0, 1);
+      const s01 = (a: number, b: number, x: number) => {
+        const u = clamp((x - a) / Math.max(0.001, b - a), 0, 1);
+        return u * u * (3 - 2 * u);
+      };
+      if (p < 0.22) {
+        // Phase 1: Cant rifle inward exposing magazine well
+        const k = s01(0, 0.22, p);
+        rldX = -0.03 * k;
+        rldY = -0.065 * k;
+        rldZ = 0.02 * k;
+        rldRx = -0.26 * k;
+        rldRy = 0.14 * k;
+        rldRz = 0.56 * k;
+      } else if (p < 0.54) {
+        // Phase 2: Mag eject & drop pulse
+        const k = s01(0.22, 0.54, p);
+        const dropPulse = Math.sin(k * Math.PI);
+        rldX = -0.03 - 0.02 * dropPulse;
+        rldY = -0.065 - 0.075 * dropPulse;
+        rldZ = 0.02 + 0.025 * dropPulse;
+        rldRx = -0.26 - 0.22 * dropPulse;
+        rldRy = 0.14;
+        rldRz = 0.56 + 0.14 * dropPulse;
+      } else if (p < 0.80) {
+        // Phase 3: Firm magazine slap upward lock impulse
+        const k = s01(0.54, 0.80, p);
+        const slap = Math.sin(clamp((p - 0.58) / 0.16, 0, 1) * Math.PI);
+        rldX = THREE.MathUtils.lerp(-0.03, -0.015, k);
+        rldY = THREE.MathUtils.lerp(-0.065, -0.025, k) + slap * 0.042;
+        rldZ = THREE.MathUtils.lerp(0.02, 0.01, k) - slap * 0.018;
+        rldRx = THREE.MathUtils.lerp(-0.26, -0.10, k) + slap * 0.16;
+        rldRy = THREE.MathUtils.lerp(0.14, 0.05, k);
+        rldRz = THREE.MathUtils.lerp(0.56, 0.24, k) - slap * 0.08;
+      } else {
+        // Phase 4: Bolt/charge settle & crisp return to ready
+        const k = s01(0.80, 1.0, p);
+        const boltKick = Math.sin(clamp((p - 0.82) / 0.12, 0, 1) * Math.PI);
+        rldX = -0.015 * (1 - k);
+        rldY = -0.025 * (1 - k) - boltKick * 0.008;
+        rldZ = 0.01 * (1 - k) + boltKick * 0.026;
+        rldRx = -0.10 * (1 - k) + boltKick * 0.07;
+        rldRy = 0.05 * (1 - k);
+        rldRz = 0.24 * (1 - k);
+      }
+    }
+
+    // 5. Snappy attachment-swap animation (quick dip + mechanical lock-in click rise)
+    let swapY = 0;
+    let swapZ = 0;
+    let swapRx = 0;
+    let swapRz = 0;
+    if (this.vmSwapT > 0) {
+      const su = clamp(1 - this.vmSwapT / this.vmSwapDur, 0, 1);
+      if (su < 0.45) {
+        const d = Math.sin((su / 0.45) * Math.PI * 0.5);
+        swapY = -0.14 * d;
+        swapZ = 0.04 * d;
+        swapRx = -0.44 * d;
+        swapRz = -0.28 * d;
+      } else {
+        const r = (su - 0.45) / 0.55;
+        const ease = 1 - Math.pow(1 - r, 3);
+        const clickBump = Math.sin(clamp((r - 0.52) / 0.34, 0, 1) * Math.PI) * 0.018;
+        swapY = -0.14 * (1 - ease) + clickBump;
+        swapZ = 0.04 * (1 - ease) - clickBump * 0.7;
+        swapRx = -0.44 * (1 - ease) + clickBump * 3.8;
+        swapRz = -0.28 * (1 - ease);
+      }
+    }
+
+    // 6. Pull DC-17m rifle cleanly right/down out of screen during wrist vibroblade slash
+    let meleeGunX = 0;
+    let meleeGunY = 0;
+    let meleeGunRz = 0;
+    if (this.meleeT > 0) {
+      const mu = clamp(1 - this.meleeT / 0.34, 0, 1);
+      const env = Math.sin(mu * Math.PI);
+      meleeGunX = 0.16 * env;
+      meleeGunY = -0.15 * env;
+      meleeGunRz = -0.38 * env;
+    }
+
+    // Combine base hip/ADS + breathing + bob + sprint tuck + inertia + reload + swap + melee pull-aside
     const hipX = 0.21;
     const hipY = -0.20;
     const hipZ = -0.34;
@@ -5128,19 +5318,15 @@ export class RepublicCommandoMission {
     const adsY = -0.105;
     const adsZ = -0.24;
 
-    const bobX = Math.cos(this.bobPhase) * 0.012 * (1 - this.adsBlend * 0.8);
-    const bobY = Math.abs(Math.sin(this.bobPhase)) * 0.012 * (1 - this.adsBlend * 0.8);
-    const reloadDip = this.reloadT > 0 ? Math.sin((this.reloadT / Math.max(0.1, this.reloadDur)) * Math.PI) * 0.16 : 0;
-
     this.vmGunRoot.position.set(
-      THREE.MathUtils.lerp(hipX, adsX, this.adsBlend) + bobX - this.blindfireBlend * 0.04,
-      THREE.MathUtils.lerp(hipY, adsY, this.adsBlend) - bobY - reloadDip + this.blindfireBlend * 0.16,
-      THREE.MathUtils.lerp(hipZ, adsZ, this.adsBlend) + this.recoilKick - this.blindfireBlend * 0.06,
+      THREE.MathUtils.lerp(hipX, adsX, this.adsBlend) + idleX + bobX + this.vmSwayYaw * 0.28 - spB * 0.065 + rldX + meleeGunX - this.blindfireBlend * 0.04,
+      THREE.MathUtils.lerp(hipY, adsY, this.adsBlend) + idleY - bobY + this.vmSwayPitch * 0.22 - spB * 0.055 + rldY + swapY + meleeGunY + this.blindfireBlend * 0.16,
+      THREE.MathUtils.lerp(hipZ, adsZ, this.adsBlend) + this.recoilKick + spB * 0.025 + rldZ + swapZ - this.blindfireBlend * 0.06,
     );
     this.vmGunRoot.rotation.set(
-      this.recoilKick * 2.2 - reloadDip * 2.4 + this.blindfireBlend * 0.08,
-      0,
-      reloadDip * 1.4 - this.blindfireBlend * 0.38,
+      this.recoilKick * 2.2 + this.vmSwayPitch * 0.9 - spB * 0.22 + rldRx + swapRx + this.blindfireBlend * 0.08,
+      this.vmSwayYaw * 1.1 + spB * 0.44 + rldRy,
+      idleRoll + bobRoll - this.vmSwayYaw * 0.9 * adsInv + spB * 0.34 + rldRz + swapRz + meleeGunRz - this.blindfireBlend * 0.38,
     );
 
     // Update glowing cyan receiver ammo strip + crisp digital numeric counter display
@@ -5156,8 +5342,8 @@ export class RepublicCommandoMission {
     this.vmFlashlightCone.visible = this.flashlightOn && this.phase === 'combat' && !this.playerDbno;
     if (this.vmFlashlightCone.visible) {
       const cMat = this.vmFlashlightCone.material as THREE.ShaderMaterial;
-      cMat.uniforms.uTime.value = this.game.time;
-      const baseOp = (this.zoneIndex <= 1 ? 0.165 : 0.105) + Math.sin(this.game.time * 4.5) * 0.008;
+      cMat.uniforms.uTime.value = tNow;
+      const baseOp = (this.zoneIndex <= 1 ? 0.165 : 0.105) + Math.sin(tNow * 4.5) * 0.008;
       cMat.uniforms.uOpacity.value = baseOp * (1 - this.adsBlend * 0.80);
     }
 
@@ -5169,17 +5355,54 @@ export class RepublicCommandoMission {
       this.vmMuzzleFlash.scale.setScalar(sc);
     }
 
-    // Wrist Vibroblade diagonal slash animation
+    // Punchy Wrist Vibroblade choreography: coiled windup -> blazing diagonal whip-cut -> clean recovery
     if (this.meleeT > 0) {
       this.vmBladeGroup.visible = true;
-      const u = 1 - this.meleeT / 0.34;
-      const slash = Math.sin(u * Math.PI);
-      this.vmBladeGroup.position.set(
-        THREE.MathUtils.lerp(-0.34, 0.22, u),
-        THREE.MathUtils.lerp(-0.24, -0.06, slash),
-        -0.28 - slash * 0.28,
-      );
-      this.vmBladeGroup.rotation.set(0.15, THREE.MathUtils.lerp(0.65, -0.85, u), -0.42);
+      const u = clamp(1 - this.meleeT / 0.34, 0, 1);
+      if (u < 0.24) {
+        // Coiled windup back-left
+        const k = u / 0.24;
+        const e = k * k * (3 - 2 * k);
+        this.vmBladeGroup.position.set(
+          THREE.MathUtils.lerp(-0.32, -0.44, e),
+          THREE.MathUtils.lerp(-0.28, -0.06, e),
+          THREE.MathUtils.lerp(-0.22, -0.18, e),
+        );
+        this.vmBladeGroup.rotation.set(
+          THREE.MathUtils.lerp(0.05, 0.24, e),
+          THREE.MathUtils.lerp(0.55, 0.98, e),
+          THREE.MathUtils.lerp(-0.22, -0.18, e),
+        );
+      } else if (u < 0.60) {
+        // Blazing diagonal whip-cut right across center screen
+        const k = (u - 0.24) / 0.36;
+        const whip = 1 - Math.pow(1 - k, 3);
+        const thrust = Math.sin(k * Math.PI);
+        this.vmBladeGroup.position.set(
+          THREE.MathUtils.lerp(-0.44, 0.30, whip),
+          THREE.MathUtils.lerp(-0.06, -0.24, whip) + thrust * 0.04,
+          -0.22 - thrust * 0.36,
+        );
+        this.vmBladeGroup.rotation.set(
+          0.24 + thrust * 0.14,
+          THREE.MathUtils.lerp(0.98, -1.08, whip),
+          THREE.MathUtils.lerp(-0.18, -0.78, whip),
+        );
+      } else {
+        // Clean retract recovery
+        const k = (u - 0.60) / 0.40;
+        const e = k * k * (3 - 2 * k);
+        this.vmBladeGroup.position.set(
+          THREE.MathUtils.lerp(0.30, 0.18, e),
+          THREE.MathUtils.lerp(-0.24, -0.46, e),
+          THREE.MathUtils.lerp(-0.22, -0.12, e),
+        );
+        this.vmBladeGroup.rotation.set(
+          THREE.MathUtils.lerp(0.24, 0.05, e),
+          THREE.MathUtils.lerp(-1.08, -0.65, e),
+          THREE.MathUtils.lerp(-0.78, -0.42, e),
+        );
+      }
     } else {
       this.vmBladeGroup.visible = false;
     }
@@ -5213,12 +5436,12 @@ export class RepublicCommandoMission {
       targetHemiSky = 0xd48b58;
       targetHemiGround = 0x4a2010;
     } else if (this.phase === 'intro') {
-      // Rapid dramatic transition from sandstorm mouth into pitch-black Stalgasin catacombs!
+      // Rapid dramatic transition from sandstorm mouth into pitch-black Stalgasin catacombs (zero allocations!)
       const u = THREE.MathUtils.clamp((this.introT - 13.0) / 2.6, 0, 1);
-      const colBg = new THREE.Color(0x5a2a12).lerp(new THREE.Color(0x020102), u);
-      const colFog = new THREE.Color(0x783919).lerp(new THREE.Color(0x030203), u);
-      targetBgHex = colBg.getHex();
-      targetFogHex = colFog.getHex();
+      this._atmoTmpCol.setHex(0x5a2a12).lerp(this._atmoTmpCol2.setHex(0x020102), u);
+      targetBgHex = this._atmoTmpCol.getHex();
+      this._atmoTmpCol.setHex(0x783919).lerp(this._atmoTmpCol2.setHex(0x030203), u);
+      targetFogHex = this._atmoTmpCol.getHex();
       targetFogDens = THREE.MathUtils.lerp(0.021, 0.036, u);
       targetSun = THREE.MathUtils.lerp(0.72, 0.015, u);
       targetHemi = THREE.MathUtils.lerp(0.56, 0.032, u);
@@ -5343,7 +5566,8 @@ export class RepublicCommandoMission {
       }
       if (this.introBeamActive) {
         this.envLight2.color.setHex(0x42ff6c);
-        this.envLight2.position.copy(this.introBeamImpactPos).add(new THREE.Vector3(0, 1.5, 0));
+        this.envLight2.position.copy(this.introBeamImpactPos);
+        this.envLight2.position.y += 1.5;
         this.envLight2.intensity = 78 + Math.sin(t * 42) * 14;
       } else {
         this.envLight2.intensity = 0;

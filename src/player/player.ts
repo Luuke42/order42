@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Game } from '../game';
 import { Avatar } from '../entities/avatar';
 import { PAD } from '../core/input';
-import { clamp, damp, dampAngle, segSegDist } from '../core/math';
+import { clamp, damp, dampAngle, segSegDist, wrapAngle } from '../core/math';
 import {
   bladePose,
   poseAvatarToSaber,
@@ -66,6 +66,11 @@ const _pTmp2 = new THREE.Vector3();
 const _pGoal = new THREE.Vector3();
 const _pProbePos = new THREE.Vector3();
 const _pProbeUp = new THREE.Vector3();
+const _pHandTgt = new THREE.Vector3();
+const _pPole = new THREE.Vector3();
+const _pSpinDir = new THREE.Vector3();
+const _pLeftVec = new THREE.Vector3();
+const _pAimTmp = new THREE.Vector3();
 const _worldUp = new THREE.Vector3(0, 1, 0);
 const _pDomRes: DominantSphericalResult = {
   body: null as unknown as SphericalBody,
@@ -239,6 +244,22 @@ export class Player {
   private prevRearW = new THREE.Vector3();
   private coverHintCD = 0;
   private scorchAudioCD = 0;
+  // Smooth full-body pose damping, landing squash absorption, turn banking, head look & Force push depth
+  private smoothBodyY = 0;
+  private smoothBodyRx = 0;
+  private smoothBodyRy = 0;
+  private smoothBodyRz = 0;
+  private wasGroundedAnim = true;
+  private prevAirVertVel = 0;
+  private landCompress = 0;
+  private prevFrameYaw = Math.PI;
+  private prevFrameFwd = new THREE.Vector3(0, 0, -1);
+  private turnBank = 0;
+  private lookYaw = 0;
+  private lookPitch = 0;
+  private forcePushAnimT = 0;
+  private forcePushAnimDur = 0.44;
+  private forcePushCombo = false;
   readonly bladeA = new THREE.Vector3();
   readonly bladeB = new THREE.Vector3();
 
@@ -357,6 +378,14 @@ export class Player {
     this.flashLight.intensity = 0;
     this.forceLightningLight.intensity = 0;
     this.releaseForceGrip(false);
+    this.smoothBodyY = 0;
+    this.smoothBodyRx = 0;
+    this.smoothBodyRy = 0;
+    this.smoothBodyRz = 0;
+    this.landCompress = 0;
+    this.turnBank = 0;
+    this.forcePushAnimT = 0;
+    this.avatar.body.position.set(0, 0, 0);
     this.avatar.body.rotation.set(0, 0, 0);
   }
 
@@ -415,6 +444,16 @@ export class Player {
     this.surfFwd.set(Math.sin(yaw), 0, Math.cos(yaw));
     this.surfRight.set(-Math.cos(yaw), 0, Math.sin(yaw));
     this.sphInit = false;
+    this.prevFrameYaw = yaw;
+    this.prevFrameFwd.copy(this.surfFwd);
+    this.wasGroundedAnim = true;
+    this.prevAirVertVel = 0;
+    this.landCompress = 0;
+    this.turnBank = 0;
+    this.smoothBodyY = 0;
+    this.smoothBodyRx = 0;
+    this.smoothBodyRy = 0;
+    this.smoothBodyRz = 0;
     this.game.cam.yaw = yaw;
     this.avatar.jeans?.reset();
     this.avatar.gear?.reset();
@@ -439,6 +478,16 @@ export class Player {
     this.surfRight.crossVectors(this.surfFwd, this.surfUp).normalize();
     this.sphInit = true;
     this.grounded = extraAlt <= 0.25;
+    this.wasGroundedAnim = this.grounded;
+    this.prevAirVertVel = 0;
+    this.landCompress = 0;
+    this.turnBank = 0;
+    this.prevFrameYaw = yaw;
+    this.prevFrameFwd.copy(this.surfFwd);
+    this.smoothBodyY = 0;
+    this.smoothBodyRx = 0;
+    this.smoothBodyRy = 0;
+    this.smoothBodyRz = 0;
     this.game.cam.resetSphericalBasis(this.surfUp);
     this.game.cam.yaw = yaw;
     this.avatar.root.position.copy(this.pos);
@@ -2152,6 +2201,9 @@ export class Player {
     if (isSaberCombo) this.swing = null;
     this.lastForceCastT = this.game.time;
     this.lastForceKind = 'push';
+    this.forcePushAnimDur = isSaberCombo ? 0.48 : 0.44;
+    this.forcePushAnimT = this.forcePushAnimDur;
+    this.forcePushCombo = isSaberCombo;
     const f = this.forward;
     const up = this.upVec(_pUp);
     const chest = this.pos.clone().addScaledVector(up, 1.25);
@@ -3153,8 +3205,12 @@ export class Player {
   private updateBladeHits() {
     const sab = this.avatar.saber;
     const pose = bladePose(this.swing, this.stance, Math.max(this.blockHeld ? 1 : 0, this.autoBlock), _h, _d, this.game.time, 0, sab.staffMode, this.zanshinT > 0 ? this.zanshinT / 0.88 : 0);
+    if (this.avatar.maceWinduMissingArm) {
+      _h.x = -_h.x;
+      _d.x = -_d.x;
+    }
     this.bladeActive = pose.active;
-    this.lastTwistYaw = pose.twistYaw;
+    this.lastTwistYaw = this.avatar.maceWinduMissingArm ? -pose.twistYaw : pose.twistYaw;
     this.lastTwistPitch = pose.twistPitch;
 
     if (this.game.isInSphericalMode() && this.sphInit) {
@@ -3417,8 +3473,49 @@ export class Player {
 
     if (!this.isRolling) {
       // Cap locomotion speed arg at 21 so Flash runs at a fierce ~3.1x cadence without jittering
-      av.locomotion(Math.min(horiz, 21), this.grounded, this.swimming, vertVel, armed && !this.flashActive, this.blockHeld, localFwd, localRight);
+      av.locomotion(Math.min(horiz, 21), this.grounded, this.swimming, vertVel, armed && !this.flashActive, this.blockHeld, localFwd, localRight, dt);
     }
+
+    // Track landing squash absorption (landCompress) & gentle turn-rate banking (turnBank)
+    if (!this.grounded && !this.swimming) {
+      if (vertVel < this.prevAirVertVel) this.prevAirVertVel = vertVel;
+    } else if (!this.wasGroundedAnim && this.grounded && !this.swimming) {
+      const impactSpd = clamp(-this.prevAirVertVel, 0, 18);
+      if (impactSpd > 2.2) {
+        this.landCompress = Math.max(this.landCompress, clamp((impactSpd - 1.8) / 11.2, 0.14, 1.0));
+      }
+      this.prevAirVertVel = 0;
+    } else if (this.swimming) {
+      this.prevAirVertVel = 0;
+      this.landCompress = 0;
+    }
+    this.wasGroundedAnim = this.grounded;
+    if (dt > 0) {
+      this.landCompress = damp(this.landCompress, 0, 9.5, dt);
+      if (this.landCompress < 0.005) this.landCompress = 0;
+      if (this.forcePushAnimT > 0) this.forcePushAnimT = Math.max(0, this.forcePushAnimT - dt);
+    }
+
+    let yawRate = 0;
+    if (dt > 1e-4) {
+      if (isSph) {
+        _pTmp.crossVectors(this.prevFrameFwd, this.surfFwd);
+        const sinA = clamp(_pTmp.dot(this.surfUp), -1, 1);
+        const cosA = clamp(this.prevFrameFwd.dot(this.surfFwd), -1, 1);
+        yawRate = Math.atan2(sinA, cosA) / dt;
+      } else {
+        yawRate = wrapAngle(this.yaw - this.prevFrameYaw) / dt;
+      }
+    }
+    this.prevFrameYaw = this.yaw;
+    if (isSph) this.prevFrameFwd.copy(this.surfFwd);
+    else this.prevFrameFwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+
+    const wantTurnBank =
+      horiz > 1.8 && this.grounded && !this.isRolling && !this.swing && this.flashIntensity <= 0.05
+        ? clamp(-yawRate * 0.032 * clamp(horiz / 6.2, 0, 1), -0.14, 0.14)
+        : 0;
+    this.turnBank = dt > 0 ? damp(this.turnBank, wantTurnBank, 10, dt) : wantTurnBank;
 
     // Smooth sprint saber-drag blend (holds saber swept behind character while sprinting!)
     const wantSprintPose = (armed && !this.swing && !this.blockHeld && !this.saberThrow && (this.sprintHeld || this.flashIntensity > 0.15) && horiz > 5.0 && this.grounded) ? 1 : 0;
@@ -3429,18 +3526,82 @@ export class Player {
       ? bladePose(this.swing, this.stance, this.blockBlend, _h, _d, this.game.time, this.sprintPoseBlend, sab.staffMode, this.zanshinT > 0 ? this.zanshinT / 0.88 : 0)
       : null;
 
-    if (this.flashIntensity > 0.05 && horiz > 6) {
-      const fwdLean = 0.24 * this.flashIntensity * speedRatio;
-      av.body.position.set(0, 0, 0);
-      av.body.rotation.set(fwdLean, 0, this.flashBank);
-    } else if (swingPose && this.grounded) {
-      const dipY = -(swingPose.bodyDip + this.blockBlend * 0.05);
-      av.body.position.set(0, dipY, 0);
-      av.body.rotation.set(swingPose.bodyLeanZ, swingPose.bodySpinYaw, swingPose.bodyLeanX);
-    } else {
-      av.body.position.set(0, 0, 0);
-      av.body.rotation.set(0, 0, 0);
+    // Force Push anticipation/thrust hip-drive accent
+    let pushBodyY = 0;
+    let pushBodyRx = 0;
+    let pushTwistYaw = 0;
+    let pushTwistPitch = 0;
+    let pushPalmW = 0;
+    let pushPalmZ = 0.25;
+    if (this.forcePushAnimT > 0 && !this.isRolling) {
+      const pu = 1 - this.forcePushAnimT / Math.max(0.01, this.forcePushAnimDur);
+      const comboBoost = this.forcePushCombo ? 1.22 : 1.0;
+      if (pu < 0.22) {
+        const coil = Math.sin((pu / 0.22) * Math.PI * 0.5);
+        pushBodyY = -0.05 * coil;
+        pushBodyRx = -0.07 * coil;
+        pushTwistYaw = 0.30 * coil * comboBoost;
+        pushTwistPitch = -0.08 * coil;
+        pushPalmW = coil * 0.85;
+        pushPalmZ = 0.16;
+      } else if (pu < 0.64) {
+        const th = Math.sin(((pu - 0.22) / 0.42) * Math.PI * 0.5);
+        pushBodyY = -0.11 * th * comboBoost;
+        pushBodyRx = 0.18 * th * comboBoost;
+        pushTwistYaw = (0.30 * (1 - th) - 0.48 * th) * comboBoost;
+        pushTwistPitch = 0.18 * th * comboBoost;
+        pushPalmW = 1.0;
+        pushPalmZ = 0.16 + 0.64 * th;
+      } else {
+        const rec = 1 - (pu - 0.64) / 0.36;
+        const rSmooth = rec * rec * (3 - 2 * rec);
+        pushBodyY = -0.11 * rSmooth;
+        pushBodyRx = 0.18 * rSmooth;
+        pushTwistYaw = -0.48 * rSmooth;
+        pushTwistPitch = 0.18 * rSmooth;
+        pushPalmW = rSmooth;
+        pushPalmZ = 0.80 * rSmooth + 0.24 * (1 - rSmooth);
+      }
     }
+
+    const landY = -0.16 * this.landCompress;
+    const landRx = 0.15 * this.landCompress;
+    let wantBodyY = landY + pushBodyY;
+    let wantBodyRx = landRx + pushBodyRx;
+    let wantBodyRy = 0;
+    let wantBodyRz = this.turnBank;
+
+    if (this.flashIntensity > 0.05 && horiz > 6) {
+      wantBodyRx += 0.24 * this.flashIntensity * speedRatio;
+      wantBodyRz = this.flashBank;
+    } else if (swingPose && this.grounded) {
+      const leanXSigned = av.maceWinduMissingArm ? -swingPose.bodyLeanX : swingPose.bodyLeanX;
+      wantBodyY -= swingPose.bodyDip + this.blockBlend * 0.05;
+      wantBodyRx += swingPose.bodyLeanZ;
+      wantBodyRy = av.maceWinduMissingArm ? -swingPose.bodySpinYaw : swingPose.bodySpinYaw;
+      wantBodyRz = leanXSigned + this.turnBank * (this.swing ? 0.22 : 0.85);
+    } else if (this.grounded && !this.isRolling && horiz > 5.8) {
+      wantBodyRx += 0.075 * clamp((horiz - 5.2) / 3.5, 0, 1);
+    }
+
+    if (dt > 0) {
+      const bodyRate = this.swing || this.forcePushAnimT > 0 ? 22 : 13;
+      this.smoothBodyY = damp(this.smoothBodyY, wantBodyY, bodyRate, dt);
+      this.smoothBodyRx = damp(this.smoothBodyRx, wantBodyRx, bodyRate, dt);
+      this.smoothBodyRz = damp(this.smoothBodyRz, wantBodyRz, bodyRate, dt);
+      if (Math.abs(wantBodyRy) > 0.02) {
+        this.smoothBodyRy = wantBodyRy;
+      } else {
+        this.smoothBodyRy = wrapAngle(dampAngle(this.smoothBodyRy, 0, 16, dt));
+      }
+    } else {
+      this.smoothBodyY = wantBodyY;
+      this.smoothBodyRx = wantBodyRx;
+      this.smoothBodyRy = wantBodyRy;
+      this.smoothBodyRz = wantBodyRz;
+    }
+    av.body.position.set(0, this.smoothBodyY, 0);
+    av.body.rotation.set(this.smoothBodyRx, this.smoothBodyRy, this.smoothBodyRz);
 
     av.update(dt);
 
@@ -3450,22 +3611,35 @@ export class Player {
 
     const castingLeft = !!this.gripTarget || this.forceLightningActive;
     const frameUp = this.upVec(_pUp);
-    const frameFwd = this.forward;
+    const frameFwd = isSph ? this.surfFwd : _pCamF.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    const frameLeft = isSph
+      ? _pLeftVec.copy(this.surfRight).negate()
+      : _pLeftVec.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+
     if (this.saberThrow) {
       // Spin the real lightsaber in the local tangent plane like a glowing buzzsaw in world space!
       const spinRight = isSph ? this.surfRight : _pTmp.set(-Math.cos(this.yaw), 0, Math.sin(this.yaw));
-      const spinDir = new THREE.Vector3()
+      _pSpinDir
+        .set(0, 0, 0)
         .addScaledVector(frameFwd, Math.cos(this.saberThrow.spinAngle))
         .addScaledVector(spinRight, Math.sin(this.saberThrow.spinAngle))
         .addScaledVector(frameUp, 0.08)
         .normalize();
-      sab.poseWorld(this.saberThrow.pos, spinDir);
+      sab.poseWorld(this.saberThrow.pos, _pSpinDir);
       this.hasSmoothSaber = false;
-      // Extend player's right arm forward in a Jedi Force-control / catch stance!
-      const reachTarget = this.pos.clone().addScaledVector(frameUp, 1.34).addScaledVector(frameFwd, 0.72);
-      const pole = this.pos.clone().addScaledVector(frameUp, 1.02).addScaledVector(frameFwd, -0.25);
-      av.reachWorld('R', reachTarget, pole, 0.95);
+      // Extend Jedi Force-control / catch arm forward with hip/shoulder follow-through!
+      const throwSide: 'L' | 'R' = av.maceWinduMissingArm ? 'L' : 'R';
+      av.twist(throwSide === 'L' ? -0.22 : 0.22, 0.08, 0);
+      _pHandTgt.copy(this.pos).addScaledVector(frameUp, 1.34).addScaledVector(frameFwd, 0.72);
+      _pPole.copy(this.pos).addScaledVector(frameUp, 1.02).addScaledVector(frameFwd, -0.25);
+      av.reachWorld(throwSide, _pHandTgt, _pPole, 0.95);
     } else if (swingPose) {
+      // Mirror saber hilt & blade direction across sagittal X plane for single-arm left-handed Mace!
+      if (av.maceWinduMissingArm) {
+        _h.x = -_h.x + (Math.abs(_h.x) < 0.08 ? 0.06 : 0);
+        _d.x = -_d.x;
+        _d.normalize();
+      }
       // Smoothly damp hilt & blade direction so Staff and directional transitions feel silky, never snappy!
       if (!this.hasSmoothSaber || dt <= 0) {
         this.smoothHilt.copy(_h);
@@ -3478,31 +3652,52 @@ export class Player {
         this.smoothDir.lerp(_d, k).normalize();
       }
       sab.pose(this.smoothHilt, this.smoothDir);
-      if (av.maceWinduMissingArm) {
-        sab.hiltLocal.x = Math.abs(sab.hiltLocal.x) + 0.08;
-        sab.pose(sab.hiltLocal, this.smoothDir);
-      }
       const sprintingOneHand = this.sprintPoseBlend > 0.35 && !this.swing && !this.blockHeld;
       const baseTwoHand = swingPose.twoHandOverride != null
         ? swingPose.twoHandOverride
         : (sab.staffMode || STANCES[this.stance].twoHanded || !!this.swing || this.blockBlend > 0.25);
-      const twoHanded = !castingLeft && !sprintingOneHand && baseTwoHand;
-      poseAvatarToSaber(av, twoHanded, swingPose.twistYaw, swingPose.twistPitch, swingPose);
+      const twoHanded = !castingLeft && !sprintingOneHand && pushPalmW < 0.15 && baseTwoHand;
+      poseAvatarToSaber(av, twoHanded, swingPose.twistYaw, swingPose.twistPitch + this.landCompress * 0.12, swingPose);
     } else {
       this.hasSmoothSaber = false;
+      if (this.landCompress > 0.04 && !this.isRolling) {
+        av.twist(0, 0.14 * this.landCompress, 0);
+      }
     }
-    // Iconic raised left palm pose while channeling Force Grip or Force Lightning!
+
+    // Crisp Force Push anticipation -> explosive palm thrust -> follow-through pose
+    if (pushPalmW > 0.02 && !this.isRolling && !castingLeft) {
+      av.twist(pushTwistYaw, pushTwistPitch, 0);
+      if (!av.maceWinduMissingArm || !swingPose) {
+        _pHandTgt.copy(this.pos).addScaledVector(frameUp, 1.32).addScaledVector(frameFwd, pushPalmZ).addScaledVector(frameLeft, 0.18);
+        _pPole.copy(this.pos).addScaledVector(frameUp, 1.00).addScaledVector(frameFwd, -0.32).addScaledVector(frameLeft, 0.42);
+        av.reachWorld('L', _pHandTgt, _pPole, pushPalmW);
+      }
+    }
+
+    // Iconic raised left palm pose with shoulder & hip commitment while channeling Force Grip or Force Lightning!
     if (castingLeft && !this.isRolling) {
-      const leftVec = isSph ? _pTmp.copy(this.surfRight).negate() : _pTmp.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-      const handTarget = this.pos.clone().addScaledVector(frameUp, 1.38).addScaledVector(frameFwd, 0.70).addScaledVector(leftVec, 0.22);
-      const pole = this.pos.clone().addScaledVector(frameUp, 1.05).addScaledVector(frameFwd, -0.3);
-      av.reachWorld('L', handTarget, pole, 1);
+      const boltTremor = this.forceLightningActive ? Math.sin(this.game.time * 24) * 0.035 : 0;
+      const castYaw = this.forceLightningActive ? -0.30 + boltTremor : -0.22;
+      const castPitch = this.forceLightningActive ? 0.12 : 0.07;
+      if (!swingPose) {
+        av.twist(castYaw, castPitch, 0);
+      } else {
+        av.twist(castYaw * 0.55, castPitch * 0.55, 0);
+      }
+      _pHandTgt
+        .copy(this.pos)
+        .addScaledVector(frameUp, 1.38 + boltTremor)
+        .addScaledVector(frameFwd, this.forceLightningActive ? 0.74 : 0.68)
+        .addScaledVector(frameLeft, 0.20 - boltTremor * 0.5);
+      _pPole.copy(this.pos).addScaledVector(frameUp, 1.05).addScaledVector(frameFwd, -0.30).addScaledVector(frameLeft, 0.36);
+      av.reachWorld('L', _pHandTgt, _pPole, 1);
 
       if (this.gripTarget) {
         const tgtPos = this.gripTarget.kind === 'prop'
           ? this.gripTarget.prop.pos
           : _a.copy(this.gripTarget.enemy.pos).addScaledVector(frameUp, 1.0);
-        this.gripBeam.setArc(handTarget, tgtPos, this.gripBeamPts, 0.16, 0.28, 1.0);
+        this.gripBeam.setArc(_pHandTgt, tgtPos, this.gripBeamPts, 0.16, 0.28, 1.0);
         this.gripBeam.visible = true;
         this.gripRing.position.copy(tgtPos);
         this.gripRing.rotation.z += dt * 4.5;
@@ -3525,16 +3720,17 @@ export class Player {
           if (_d.lengthSq() > 1e-6) _d.normalize(); else _d.copy(frameFwd);
           if (dist < 15.5 && _d.dot(frameFwd) > 0.38) targets.push(e.pos.clone().addScaledVector(frameUp, 1.15));
         }
-        this.forceLightningLight.position.copy(handTarget).addScaledVector(frameFwd, 1.2);
+        this.forceLightningLight.position.copy(_pHandTgt).addScaledVector(frameFwd, 1.2);
         this.forceLightningLight.intensity = 3.2 + Math.sin(this.game.time * 55) * 1.1;
         const primaryCount = Math.min(4, this.forceLightningBolts.length);
         for (let i = 0; i < primaryCount; i++) {
           const b = this.forceLightningBolts[i];
-          const aim = targets[i % Math.max(1, targets.length)] ?? handTarget.clone()
+          const aim = targets[i % Math.max(1, targets.length)] ?? _pAimTmp
+            .copy(_pHandTgt)
             .addScaledVector(frameFwd, 8.5 + (i % 2) * 3.5)
-            .addScaledVector(leftVec, (Math.random() - 0.5) * 2.4)
+            .addScaledVector(frameLeft, (Math.random() - 0.5) * 2.4)
             .addScaledVector(frameUp, (Math.random() - 0.5) * 1.4 - 0.35);
-          b.bolt.setArc(handTarget, aim, b.pts, 0.55, 0.25, 1.05);
+          b.bolt.setArc(_pHandTgt, aim, b.pts, 0.55, 0.25, 1.05);
           b.bolt.setOpacity(0.95);
           b.bolt.visible = true;
         }
@@ -3556,6 +3752,55 @@ export class Player {
       for (const b of this.forceLightningBolts) b.bolt.visible = false;
       this.forceLightningLight.intensity = 0;
     }
+
+    // Subtle head/eye tracking toward locked/active duel target or camera gaze delta (cleanly clamped!)
+    if (!this.isRolling && this.doubleJumpT <= 0) {
+      let wantLookYaw = 0;
+      let wantLookPitch = 0;
+      const trackEnemy =
+        (this.lockTarget && this.lockTarget.alive ? this.lockTarget : null) ??
+        (this.arkhamTarget && this.arkhamTarget.alive ? this.arkhamTarget : null);
+      let headTargetPos: THREE.Vector3 | null = trackEnemy ? trackEnemy.pos : null;
+      if (!headTargetPos && this.gripTarget) {
+        headTargetPos = this.gripTarget.kind === 'prop' ? this.gripTarget.prop.pos : this.gripTarget.enemy.pos;
+      }
+      if (!headTargetPos) {
+        let bestD2 = 14 * 14;
+        for (let i = 0; i < this.game.enemies.ground.length; i++) {
+          const e = this.game.enemies.ground[i];
+          if (!e.alive) continue;
+          const d2 = e.pos.distanceToSquared(this.pos);
+          if (d2 < bestD2) {
+            _pTmp.copy(e.pos).sub(this.pos);
+            if (_pTmp.dot(frameFwd) > 0.2) {
+              bestD2 = d2;
+              headTargetPos = e.pos;
+            }
+          }
+        }
+      }
+      if (headTargetPos) {
+        _pTmp.copy(headTargetPos).addScaledVector(frameUp, 1.38).sub(this.pos).addScaledVector(frameUp, -1.58);
+        const fwdComp = _pTmp.dot(frameFwd);
+        const leftComp = _pTmp.dot(frameLeft);
+        const upComp = _pTmp.dot(frameUp);
+        const horizD = Math.max(0.5, Math.hypot(fwdComp, leftComp));
+        if (fwdComp > -0.2) {
+          wantLookYaw = clamp(Math.atan2(leftComp, Math.max(0.15, fwdComp)), -0.58, 0.58);
+          wantLookPitch = clamp(-Math.atan2(upComp, horizD), -0.26, 0.30);
+        }
+      } else if (!isSph) {
+        const camRel = wrapAngle(this.game.cam.yaw - this.yaw);
+        if (Math.abs(camRel) < 1.35) {
+          wantLookYaw = clamp(camRel * 0.42, -0.45, 0.45);
+        }
+        wantLookPitch = clamp((this.game.cam.pitch - 0.16) * 0.32, -0.20, 0.22);
+      }
+      this.lookYaw = dt > 0 ? damp(this.lookYaw, wantLookYaw, 10, dt) : wantLookYaw;
+      this.lookPitch = dt > 0 ? damp(this.lookPitch, wantLookPitch, 10, dt) : wantLookPitch;
+      av.look(this.lookYaw, this.lookPitch);
+    }
+
     av.syncMaceWinduSkin();
     if (av.maceWinduSkin && !this.saberThrow && swingPose && !this.saberLocked) {
       // Lock Mace Windu's purple saber hilt precisely onto his animated Mixamo hand (or prosthetic claw / left hand)

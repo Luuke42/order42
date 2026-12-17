@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { Avatar } from './avatar';
 import { assetUrl } from '../core/assetUrl';
+import { clamp, smoothstep } from '../core/math';
 import { protectCustomShaderObject } from './fotgModels';
 import { aimBoneBodyDir, applyBoneBodyEuler } from './autoRig';
 
@@ -622,9 +623,21 @@ const _vLeft = new THREE.Vector3();
 const _vFwd = new THREE.Vector3();
 const _qRot = new THREE.Quaternion();
 const _qParent = new THREE.Quaternion();
+const _qParentInv = new THREE.Quaternion();
+const _qLocalDelta = new THREE.Quaternion();
 const _qBody = new THREE.Quaternion();
 const _qTarget = new THREE.Quaternion();
 const _qId = new THREE.Quaternion();
+const _qTmp = new THREE.Quaternion();
+const _qTmp2 = new THREE.Quaternion();
+const _qSpine0 = new THREE.Quaternion();
+const _qSpine1 = new THREE.Quaternion();
+const _qSpine2 = new THREE.Quaternion();
+const _qHead = new THREE.Quaternion();
+const _qNeck = new THREE.Quaternion();
+const _qCurFoot = new THREE.Quaternion();
+const _qFlatFoot = new THREE.Quaternion();
+const _eul = new THREE.Euler();
 const _mBasis = new THREE.Matrix4();
 
 function rotateBoneWorldDir(
@@ -646,8 +659,9 @@ function rotateBoneWorldDir(
   _qRot.setFromUnitVectors(_vFrom.normalize(), _vTo.normalize());
   if (weight < 1) _qRot.slerp(_qId, 1 - weight);
   bone.parent.getWorldQuaternion(_qParent);
-  const localDelta = _qParent.clone().invert().multiply(_qRot).multiply(_qParent);
-  bone.quaternion.premultiply(localDelta);
+  _qParentInv.copy(_qParent).invert();
+  _qLocalDelta.copy(_qParentInv).multiply(_qRot).multiply(_qParent);
+  bone.quaternion.premultiply(_qLocalDelta);
   bone.updateMatrixWorld(true);
 }
 
@@ -656,6 +670,63 @@ function setBoneWorldQuat(bone: THREE.Bone | null, worldQuat: THREE.Quaternion):
   bone.parent.getWorldQuaternion(_qParent);
   bone.quaternion.copy(_qParent.invert().multiply(worldQuat));
   bone.updateMatrixWorld(true);
+}
+
+/** Gently articulate LeftShoulder / RightShoulder clavicle (22-28% follow of arm elevation & protraction). */
+function driveClavicleFromArm(
+  clav: THREE.Bone | null,
+  sideSign: 1 | -1,
+  chestBasis: THREE.Quaternion,
+  armFrom: THREE.Object3D,
+  armTo: THREE.Object3D,
+): void {
+  if (!clav || !clav.parent) return;
+  armFrom.getWorldPosition(_vA);
+  armTo.getWorldPosition(_vB);
+  _vFrom.subVectors(_vB, _vA);
+  if (_vFrom.lengthSq() < 1e-8) return;
+  _vFrom.normalize();
+
+  _qTmp.copy(chestBasis).invert();
+  _vFrom.applyQuaternion(_qTmp);
+  const elev = clamp((_vFrom.y + 0.32) / 1.12, 0, 1);
+  const pro = clamp(_vFrom.z, -0.42, 1.0);
+  if (elev < 1e-4 && Math.abs(pro) < 1e-4) return;
+
+  _eul.set(0, -sideSign * pro * 0.22, sideSign * elev * 0.28, 'YXZ');
+  _qRot.setFromEuler(_eul);
+  _qTmp2.copy(chestBasis).multiply(_qRot).multiply(_qTmp);
+
+  clav.parent.getWorldQuaternion(_qParent);
+  _qParentInv.copy(_qParent).invert();
+  _qLocalDelta.copy(_qParentInv).multiply(_qTmp2).multiply(_qParent);
+  clav.quaternion.premultiply(_qLocalDelta);
+  clav.updateMatrixWorld(true);
+}
+
+/** Smooth height-based ankle roll blending with natural heel-strike & toe-off stride pitch. */
+function blendFootAnkle(
+  foot: THREE.Bone | null,
+  restBodyQuat: THREE.Quaternion,
+  footLocal: THREE.Vector3,
+  bodyQuat: THREE.Quaternion,
+): void {
+  if (!foot || !foot.parent) return;
+  const air = smoothstep(0.06, 0.34, footLocal.y);
+  const groundW = 1 - air;
+  if (groundW <= 0.001) return;
+
+  const z = footLocal.z;
+  const heelStrike = z > 0.04 ? -clamp((z - 0.04) * 0.58, 0, 0.22) * (1 - smoothstep(0.05, 0.26, footLocal.y) * 0.35) : 0;
+  const toeOff = z < -0.04 ? clamp((-z - 0.04) * 0.85, 0, 0.36) * clamp(footLocal.y / 0.22, 0.25, 1.0) : 0;
+  const stridePitch = (heelStrike + toeOff) * groundW;
+
+  foot.getWorldQuaternion(_qCurFoot);
+  _eul.set(stridePitch, 0, 0, 'YXZ');
+  _qRot.setFromEuler(_eul);
+  _qFlatFoot.copy(bodyQuat).multiply(_qRot).multiply(restBodyQuat);
+  _qTarget.copy(_qCurFoot).slerp(_qFlatFoot, groundW);
+  setBoneWorldQuat(foot, _qTarget);
 }
 
 /**
@@ -675,10 +746,12 @@ export class MaceWinduSkin {
   private neck: THREE.Bone | null = null;
   private head: THREE.Bone | null = null;
 
+  private shoulderL: THREE.Bone | null = null;
   private armL: THREE.Bone | null = null;
   private foreArmL: THREE.Bone | null = null;
   private handL: THREE.Bone | null = null;
 
+  private shoulderR: THREE.Bone | null = null;
   private armR: THREE.Bone | null = null;
   private foreArmR: THREE.Bone | null = null;
   private handR: THREE.Bone | null = null;
@@ -697,6 +770,10 @@ export class MaceWinduSkin {
   private hipsRestBodyY = 0.96;
   private hipsParentWorldScale = 1.0;
   private hipsRestBodyQuat = new THREE.Quaternion();
+  private spineRestBodyQuat = new THREE.Quaternion();
+  private spine1RestBodyQuat = new THREE.Quaternion();
+  private spine2RestBodyQuat = new THREE.Quaternion();
+  private neckRestBodyQuat = new THREE.Quaternion();
   private headRestBodyQuat = new THREE.Quaternion();
   private footLRestBodyQuat = new THREE.Quaternion();
   private footRRestBodyQuat = new THREE.Quaternion();
@@ -744,10 +821,12 @@ export class MaceWinduSkin {
     this.neck = byBase.get('Neck') ?? null;
     this.head = byBase.get('Head') ?? null;
 
+    this.shoulderL = byBase.get('LeftShoulder') ?? null;
     this.armL = byBase.get('LeftArm') ?? null;
     this.foreArmL = byBase.get('LeftForeArm') ?? null;
     this.handL = byBase.get('LeftHand') ?? null;
 
+    this.shoulderR = byBase.get('RightShoulder') ?? null;
     this.armR = byBase.get('RightArm') ?? null;
     this.foreArmR = byBase.get('RightForeArm') ?? null;
     this.handR = byBase.get('RightHand') ?? null;
@@ -767,9 +846,11 @@ export class MaceWinduSkin {
       this.spine2,
       this.neck,
       this.head,
+      this.shoulderL,
       this.armL,
       this.foreArmL,
       this.handL,
+      this.shoulderR,
       this.armR,
       this.foreArmR,
       this.handR,
@@ -803,9 +884,13 @@ export class MaceWinduSkin {
         this.hipsParentWorldScale = Math.max(1e-5, Math.abs(_vB.y));
       }
     }
+    if (this.spine) this.spine.getWorldQuaternion(this.spineRestBodyQuat);
+    if (this.spine1) this.spine1.getWorldQuaternion(this.spine1RestBodyQuat);
     if (this.spine2) {
+      this.spine2.getWorldQuaternion(this.spine2RestBodyQuat);
       this.spine2RestInv.copy(this.spine2.matrixWorld).invert();
     }
+    if (this.neck) this.neck.getWorldQuaternion(this.neckRestBodyQuat);
     if (this.head) this.head.getWorldQuaternion(this.headRestBodyQuat);
     if (this.footL) this.footL.getWorldQuaternion(this.footLRestBodyQuat);
     if (this.footR) this.footR.getWorldQuaternion(this.footRRestBodyQuat);
@@ -1328,34 +1413,46 @@ export class MaceWinduSkin {
       setBoneWorldQuat(this.hips, _qTarget);
     }
 
-    // 2. Spine Chain
-    rotateBoneWorldDir(this.spine, this.spine1, av.hips, av.spine[0]);
-    rotateBoneWorldDir(this.spine1, this.spine2, av.spine[0], av.spine[1]);
-    rotateBoneWorldDir(this.spine2, this.neck ?? this.head, av.spine[1], av.head);
+    // 2. Spine Chain (full 3-axis calibrated basis transfers both swing AND axial torso twist!)
+    av.spine[0].getWorldQuaternion(_qTmp);
+    _qSpine0.copy(_qTmp).multiply(av.spineRestWorldInv[0]);
+    if (this.spine) {
+      _qTarget.copy(_qSpine0).multiply(this.spineRestBodyQuat);
+      setBoneWorldQuat(this.spine, _qTarget);
+    }
 
-    // 3. Head tracking
+    av.spine[1].getWorldQuaternion(_qTmp);
+    _qSpine1.copy(_qTmp).multiply(av.spineRestWorldInv[1]);
+    if (this.spine1) {
+      _qTarget.copy(_qSpine1).multiply(this.spine1RestBodyQuat);
+      setBoneWorldQuat(this.spine1, _qTarget);
+    }
+
+    av.spine[2].getWorldQuaternion(_qTmp);
+    _qSpine2.copy(_qTmp).multiply(av.spineRestWorldInv[2]);
+    if (this.spine2) {
+      _qTarget.copy(_qSpine2).multiply(this.spine2RestBodyQuat);
+      setBoneWorldQuat(this.spine2, _qTarget);
+    }
+
+    // 3. Neck & Head tracking from av.head's true 3-axis world basis (preserves av.look(yaw, pitch)!)
+    av.head.getWorldQuaternion(_qTmp);
+    _qHead.copy(_qTmp).multiply(av.headRestWorldInv);
+    if (this.neck) {
+      _qNeck.copy(_qSpine2).slerp(_qHead, 0.42);
+      _qTarget.copy(_qNeck).multiply(this.neckRestBodyQuat);
+      setBoneWorldQuat(this.neck, _qTarget);
+    }
     if (this.head) {
-      av.head.getWorldPosition(_vB);
-      av.spine[2].getWorldPosition(_vA);
-      _vUp.subVectors(_vB, _vA);
-      if (_vUp.lengthSq() < 1e-6) _vUp.set(0, 1, 0).applyQuaternion(_qBody);
-      else _vUp.normalize();
-
-      av.arm.L[0].getWorldPosition(_vFrom);
-      av.arm.R[0].getWorldPosition(_vTo);
-      _vLeft.subVectors(_vFrom, _vTo);
-      _vLeft.addScaledVector(_vUp, -_vLeft.dot(_vUp));
-      if (_vLeft.lengthSq() < 1e-6) _vLeft.set(1, 0, 0).applyQuaternion(_qBody);
-      else _vLeft.normalize();
-
-      _vFwd.crossVectors(_vLeft, _vUp).normalize();
-      _vUp.crossVectors(_vFwd, _vLeft).normalize();
-      _mBasis.makeBasis(_vLeft, _vUp, _vFwd);
-      _qTarget.setFromRotationMatrix(_mBasis).multiply(this.headRestBodyQuat);
+      _qTarget.copy(_qHead).multiply(this.headRestBodyQuat);
       setBoneWorldQuat(this.head, _qTarget);
     }
 
-    // 4. Arms (left arm always intact; right upper arm moves naturally even with severed forearm!)
+    // 4. Clavicles (22-28% elevation & protraction follow so overhead slashes & Force Push never pinch deltoids)
+    driveClavicleFromArm(this.shoulderL, 1, _qSpine2, av.arm.L[0], av.arm.L[1]);
+    driveClavicleFromArm(this.shoulderR, -1, _qSpine2, av.arm.R[0], av.arm.R[1]);
+
+    // 5. Arms (left arm always intact; right upper arm moves naturally even with severed forearm!)
     rotateBoneWorldDir(this.armL, this.foreArmL, av.arm.L[0], av.arm.L[1]);
     rotateBoneWorldDir(this.foreArmL, this.handL, av.arm.L[1], av.arm.L[2]);
     rotateBoneWorldDir(this.armR, this.foreArmR, av.arm.R[0], av.arm.R[1]);
@@ -1363,22 +1460,19 @@ export class MaceWinduSkin {
       rotateBoneWorldDir(this.foreArmR, this.handR, av.arm.R[1], av.arm.R[2]);
     }
 
-    // 5. Legs + planted boots (preserve dynamic kick angle when a foot is lifted high during Typhoon Kick!)
+    // 6. Legs + smooth height-blended ankle roll & stride heel-strike / toe-off pitch
     rotateBoneWorldDir(this.upLegL, this.legL, av.leg.L[0], av.leg.L[1]);
     rotateBoneWorldDir(this.legL, this.footL, av.leg.L[1], av.leg.L[2]);
     rotateBoneWorldDir(this.upLegR, this.legR, av.leg.R[0], av.leg.R[1]);
     rotateBoneWorldDir(this.legR, this.footR, av.leg.R[1], av.leg.R[2]);
 
-    const footLY = av.root.worldToLocal(av.leg.L[2].getWorldPosition(_vA)).y;
-    const footRY = av.root.worldToLocal(av.leg.R[2].getWorldPosition(_vB)).y;
-    if (this.footL && footLY < 0.38) {
-      _qTarget.copy(_qBody).multiply(this.footLRestBodyQuat);
-      setBoneWorldQuat(this.footL, _qTarget);
-    }
-    if (this.footR && footRY < 0.38) {
-      _qTarget.copy(_qBody).multiply(this.footRRestBodyQuat);
-      setBoneWorldQuat(this.footR, _qTarget);
-    }
+    av.leg.L[2].getWorldPosition(_vA);
+    av.root.worldToLocal(_vA);
+    blendFootAnkle(this.footL, this.footLRestBodyQuat, _vA, _qBody);
+
+    av.leg.R[2].getWorldPosition(_vB);
+    av.root.worldToLocal(_vB);
+    blendFootAnkle(this.footR, this.footRRestBodyQuat, _vB, _qBody);
 
     // Sync Battle-Droid prosthetic forearm proxy to live retargeted foreArmR before collapsing organic skin
     if (this.prostheticDroidArm && this.foreArmR && this.droidForeArmProxy) {
@@ -1408,52 +1502,102 @@ export class MaceWinduSkin {
     if (this.foreArmR) this.foreArmR.scale.setScalar(1);
     if (this.handR) this.handR.scale.setScalar(1);
     this.group.updateMatrixWorld(true);
+    this.group.getWorldQuaternion(_qBody);
 
-    const breathe = Math.sin(time * 2.1) * 0.025;
-    const sway = Math.sin(time * 1.15) * 0.04;
+    const breathPhase = Math.sin(time * 2.05);
+    const breath2 = Math.sin(time * 2.05 - 0.55);
+    const breathe = breathPhase * 0.026;
+    const weightShift = Math.sin(time * 0.92);
+    const sway = weightShift * 0.045;
 
     if (actionActive) {
-      const fl = Math.sin(time * 2.6);
-      const fl2 = Math.cos(time * 1.9);
+      // Dynamic Vaapad Form VII combat poise: athletic weight shift, ribcage breath & figure-8 blade-flourish wrist arc
+      const fl = Math.sin(time * 2.4);
+      const fl2 = Math.cos(time * 1.85);
+      const flourish = Math.sin(time * 1.2) * 0.5 + 0.5;
+      const fig8X = Math.sin(time * 2.4) * 0.14;
+      const fig8Y = Math.sin(time * 4.8) * 0.09;
       if (this.hips) {
-        this.hips.position.y = this.hipsRestLocalPos.y - (0.045 / this.hipsParentWorldScale);
+        this.hips.position.x = this.hipsRestLocalPos.x + (weightShift * 0.026) / this.hipsParentWorldScale;
+        this.hips.position.y = this.hipsRestLocalPos.y - (0.056 + Math.abs(weightShift) * 0.012 - breathPhase * 0.008) / this.hipsParentWorldScale;
       }
-      applyBoneBodyEuler(this.hips, this.restLocalQuats.get(this.hips!), this.group, 0.05, -0.22 + fl2 * 0.08, 0);
-      applyBoneBodyEuler(this.spine, this.restLocalQuats.get(this.spine!), this.group, 0.04 + breathe, 0.08, 0);
-      applyBoneBodyEuler(this.spine1, this.restLocalQuats.get(this.spine1!), this.group, 0.04 + breathe, 0.10, 0);
-      applyBoneBodyEuler(this.spine2, this.restLocalQuats.get(this.spine2!), this.group, 0.02, 0.14 + fl * 0.08, 0);
-      applyBoneBodyEuler(this.neck, this.restLocalQuats.get(this.neck!), this.group, -0.02, -0.06, 0);
-      applyBoneBodyEuler(this.head, this.restLocalQuats.get(this.head!), this.group, -0.03 + breathe, -0.10 + Math.sin(time * 1.3) * 0.06, 0);
+      applyBoneBodyEuler(this.hips, this.restLocalQuats.get(this.hips!), this.group, 0.06, -0.24 + fl2 * 0.09, weightShift * 0.045);
+      applyBoneBodyEuler(this.spine, this.restLocalQuats.get(this.spine!), this.group, 0.04 + breathe * 0.65, 0.09 + fl * 0.04, -weightShift * 0.03);
+      applyBoneBodyEuler(this.spine1, this.restLocalQuats.get(this.spine1!), this.group, 0.045 + breath2 * 0.028, 0.12 + fl * 0.06, -weightShift * 0.02);
+      applyBoneBodyEuler(this.spine2, this.restLocalQuats.get(this.spine2!), this.group, 0.02 + breathe * 1.15, 0.16 + fl * 0.10, 0);
+      applyBoneBodyEuler(this.neck, this.restLocalQuats.get(this.neck!), this.group, -0.025, -0.07 - fl * 0.03, 0);
+      applyBoneBodyEuler(this.head, this.restLocalQuats.get(this.head!), this.group, -0.03 + breathe * 0.7, -0.11 + Math.sin(time * 1.25) * 0.07, -weightShift * 0.025);
 
-      // Athletic Vaapad Form VII wide duelist stance
-      aimBoneBodyDir(this.upLegL, this.legL, this.group, _vFrom.set(0.18, -0.92, 0.34), 1);
-      aimBoneBodyDir(this.legL, this.footL, this.group, _vFrom.set(0.12, -0.98, -0.14), 1);
-      aimBoneBodyDir(this.upLegR, this.legR, this.group, _vFrom.set(-0.22, -0.90, -0.36), 1);
-      aimBoneBodyDir(this.legR, this.footR, this.group, _vFrom.set(-0.14, -0.97, -0.18), 1);
+      // Clavicle lift & protraction matching Vaapad blade guard & ribcage breathing
+      applyBoneBodyEuler(this.shoulderR, this.restLocalQuats.get(this.shoulderR!), this.group, 0, 0.14 + flourish * 0.06, -0.10 - breathPhase * 0.035);
+      applyBoneBodyEuler(this.shoulderL, this.restLocalQuats.get(this.shoulderL!), this.group, 0, -0.12, 0.08 + breathPhase * 0.035);
 
-      // Right arm holds purple saber forward in poised Vaapad guard; left arm balanced for Force push
-      aimBoneBodyDir(this.armR, this.foreArmR, this.group, _vFrom.set(-0.24, -0.42 + fl * 0.14, 0.87), 1);
-      aimBoneBodyDir(this.foreArmR, this.handR, this.group, _vFrom.set(0.28 + fl2 * 0.10, 0.24 + fl * 0.16, 0.92), 1);
-      aimBoneBodyDir(this.armL, this.foreArmL, this.group, _vFrom.set(0.32, -0.45 - fl * 0.08, 0.82), 1);
-      aimBoneBodyDir(this.foreArmL, this.handL, this.group, _vFrom.set(-0.18, 0.22 + fl2 * 0.08, 0.95), 1);
+      // Athletic Vaapad Form VII wide duelist stance with subtle knee flexion & weight transfer
+      aimBoneBodyDir(this.upLegL, this.legL, this.group, _vFrom.set(0.18 + weightShift * 0.03, -0.90, 0.36), 1);
+      aimBoneBodyDir(this.legL, this.footL, this.group, _vFrom.set(0.12, -0.97, -0.16), 1);
+      aimBoneBodyDir(this.upLegR, this.legR, this.group, _vFrom.set(-0.22 + weightShift * 0.03, -0.89, -0.37), 1);
+      aimBoneBodyDir(this.legR, this.footR, this.group, _vFrom.set(-0.14, -0.96, -0.20), 1);
+
+      // Ground boots cleanly flat onto the showcase pedestal
+      if (this.footL) {
+        _qTarget.copy(_qBody).multiply(this.footLRestBodyQuat);
+        setBoneWorldQuat(this.footL, _qTarget);
+      }
+      if (this.footR) {
+        _qTarget.copy(_qBody).multiply(this.footRRestBodyQuat);
+        setBoneWorldQuat(this.footR, _qTarget);
+      }
+
+      // Vaapad blade-flourish & wrist poise (handles single-arm missing right forearm cleanly too)
+      if (this.missingRightArm && !this.prostheticDroidArm) {
+        aimBoneBodyDir(this.armL, this.foreArmL, this.group, _vFrom.set(0.24 - fig8X * 0.5, -0.40 + fl * 0.14, 0.87), 1);
+        aimBoneBodyDir(this.foreArmL, this.handL, this.group, _vFrom.set(-0.24 - fig8X, 0.24 + fig8Y + fl * 0.14, 0.91), 1);
+        applyBoneBodyEuler(this.handL, this.restLocalQuats.get(this.handL!), this.group, fl * 0.16, -fl2 * 0.18, fig8X * 0.8);
+        aimBoneBodyDir(this.armR, this.foreArmR, this.group, _vFrom.set(-0.28, -0.86, -0.14), 1);
+      } else {
+        aimBoneBodyDir(this.armR, this.foreArmR, this.group, _vFrom.set(-0.24 + fig8X * 0.45, -0.40 + fl * 0.15, 0.87), 1);
+        aimBoneBodyDir(this.foreArmR, this.handR, this.group, _vFrom.set(0.26 + fig8X, 0.24 + fig8Y + fl * 0.16, 0.91), 1);
+        applyBoneBodyEuler(this.handR, this.restLocalQuats.get(this.handR!), this.group, fl * 0.18, fl2 * 0.20, -fig8X * 0.9);
+        aimBoneBodyDir(this.armL, this.foreArmL, this.group, _vFrom.set(0.32, -0.44 - fl * 0.08, 0.82), 1);
+        aimBoneBodyDir(this.foreArmL, this.handL, this.group, _vFrom.set(-0.18, 0.22 + fl2 * 0.09, 0.95), 1);
+        applyBoneBodyEuler(this.handL, this.restLocalQuats.get(this.handL!), this.group, -0.10 + fl2 * 0.08, 0, 0);
+      }
     } else {
-      // Serene Jedi Council Master standing idle with subtle breathing & head scan
-      applyBoneBodyEuler(this.hips, this.restLocalQuats.get(this.hips!), this.group, 0, sway * 0.5, 0);
-      applyBoneBodyEuler(this.spine, this.restLocalQuats.get(this.spine!), this.group, breathe * 0.6, 0, 0);
-      applyBoneBodyEuler(this.spine1, this.restLocalQuats.get(this.spine1!), this.group, breathe * 0.8, -sway * 0.3, 0);
-      applyBoneBodyEuler(this.spine2, this.restLocalQuats.get(this.spine2!), this.group, breathe, -sway * 0.3, 0);
-      applyBoneBodyEuler(this.head, this.restLocalQuats.get(this.head!), this.group, Math.sin(time * 1.4) * 0.03, Math.sin(time * 0.75) * 0.14, 0);
+      // Serene Jedi Council Master standing idle with natural weight shift, ribcage breathing & calm gaze scan
+      if (this.hips) {
+        this.hips.position.x = this.hipsRestLocalPos.x + (weightShift * 0.018) / this.hipsParentWorldScale;
+        this.hips.position.y = this.hipsRestLocalPos.y + (breathPhase * 0.007 - Math.abs(weightShift) * 0.006) / this.hipsParentWorldScale;
+      }
+      applyBoneBodyEuler(this.hips, this.restLocalQuats.get(this.hips!), this.group, 0.01, sway * 0.55, weightShift * 0.032);
+      applyBoneBodyEuler(this.spine, this.restLocalQuats.get(this.spine!), this.group, breathe * 0.6, -sway * 0.15, -weightShift * 0.018);
+      applyBoneBodyEuler(this.spine1, this.restLocalQuats.get(this.spine1!), this.group, breath2 * 0.022, -sway * 0.28, -weightShift * 0.014);
+      applyBoneBodyEuler(this.spine2, this.restLocalQuats.get(this.spine2!), this.group, breathe * 1.15, -sway * 0.25, 0);
+      applyBoneBodyEuler(this.neck, this.restLocalQuats.get(this.neck!), this.group, Math.sin(time * 1.3) * 0.015, Math.sin(time * 0.72) * 0.055, 0);
+      applyBoneBodyEuler(this.head, this.restLocalQuats.get(this.head!), this.group, Math.sin(time * 1.3) * 0.028, Math.sin(time * 0.72) * 0.13, -weightShift * 0.02);
 
-      aimBoneBodyDir(this.upLegL, this.legL, this.group, _vFrom.set(0.08, -0.99, 0.06), 1);
-      aimBoneBodyDir(this.legL, this.footL, this.group, _vFrom.set(0.04, -0.995, -0.06), 1);
-      aimBoneBodyDir(this.upLegR, this.legR, this.group, _vFrom.set(-0.08, -0.99, -0.04), 1);
-      aimBoneBodyDir(this.legR, this.footR, this.group, _vFrom.set(-0.04, -0.995, -0.06), 1);
+      // Subtle breathing clavicle rise
+      applyBoneBodyEuler(this.shoulderL, this.restLocalQuats.get(this.shoulderL!), this.group, 0, 0, breathPhase * 0.032);
+      applyBoneBodyEuler(this.shoulderR, this.restLocalQuats.get(this.shoulderR!), this.group, 0, 0, -breathPhase * 0.032);
 
-      // Relaxed poised Jedi hands at sides / hip saber ready
-      aimBoneBodyDir(this.armR, this.foreArmR, this.group, _vFrom.set(-0.18, -0.92, 0.34), 1);
-      aimBoneBodyDir(this.foreArmR, this.handR, this.group, _vFrom.set(0.08, -0.58 + breathe, 0.81), 1);
-      aimBoneBodyDir(this.armL, this.foreArmL, this.group, _vFrom.set(0.22, -0.95, 0.22), 1);
-      aimBoneBodyDir(this.foreArmL, this.handL, this.group, _vFrom.set(-0.04, -0.82, 0.56), 1);
+      aimBoneBodyDir(this.upLegL, this.legL, this.group, _vFrom.set(0.08 + weightShift * 0.015, -0.985, 0.07), 1);
+      aimBoneBodyDir(this.legL, this.footL, this.group, _vFrom.set(0.04, -0.992, -0.07), 1);
+      aimBoneBodyDir(this.upLegR, this.legR, this.group, _vFrom.set(-0.08 + weightShift * 0.015, -0.985, -0.05), 1);
+      aimBoneBodyDir(this.legR, this.footR, this.group, _vFrom.set(-0.04, -0.992, -0.07), 1);
+
+      if (this.footL) {
+        _qTarget.copy(_qBody).multiply(this.footLRestBodyQuat);
+        setBoneWorldQuat(this.footL, _qTarget);
+      }
+      if (this.footR) {
+        _qTarget.copy(_qBody).multiply(this.footRRestBodyQuat);
+        setBoneWorldQuat(this.footR, _qTarget);
+      }
+
+      // Relaxed poised Jedi hands at sides / hip saber ready with gentle breath micro-motion
+      aimBoneBodyDir(this.armR, this.foreArmR, this.group, _vFrom.set(-0.18, -0.91 + breathe * 0.4, 0.34), 1);
+      aimBoneBodyDir(this.foreArmR, this.handR, this.group, _vFrom.set(0.08, -0.56 + breathe * 1.1, 0.81), 1);
+      aimBoneBodyDir(this.armL, this.foreArmL, this.group, _vFrom.set(0.22, -0.94 + breathe * 0.4, 0.22), 1);
+      aimBoneBodyDir(this.foreArmL, this.handL, this.group, _vFrom.set(-0.04, -0.80 + breathe * 0.8, 0.56), 1);
     }
 
     if (this.prostheticDroidArm && this.foreArmR && this.droidForeArmProxy) {

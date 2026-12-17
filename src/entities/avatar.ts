@@ -43,16 +43,23 @@ export async function loadAvatarAssets(
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _t = new THREE.Vector3();
-const _d = new THREE.Vector3(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _pq = new THREE.Quaternion();
-const _q2 = new THREE.Quaternion();
+const _d = new THREE.Vector3(), _p = new THREE.Vector3();
+const _vA = new THREE.Vector3(), _vB = new THREE.Vector3(), _vC = new THREE.Vector3();
+const _vFrom = new THREE.Vector3(), _vTo = new THREE.Vector3(), _vGoal = new THREE.Vector3();
+const _vTarget = new THREE.Vector3(), _vPole = new THREE.Vector3(), _vUp = new THREE.Vector3(), _vAnkle = new THREE.Vector3();
+const _q = new THREE.Quaternion(), _pq = new THREE.Quaternion(), _pqInv = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion(), _qLocal = new THREE.Quaternion();
+const _qRoot = new THREE.Quaternion(), _qRootInv = new THREE.Quaternion(), _qDq = new THREE.Quaternion(), _qW = new THREE.Quaternion();
+const _eul = new THREE.Euler();
 
 function rotateBoneWorld(bone: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3, weight = 1) {
   if (from.lengthSq() < 1e-10 || to.lengthSq() < 1e-10) return;
   _q.setFromUnitVectors(_a.copy(from).normalize(), _b.copy(to).normalize());
   if (weight < 1) _q.slerp(_q2.identity(), 1 - weight);
   bone.parent!.getWorldQuaternion(_pq);
-  const m = _pq.clone().invert().multiply(_q).multiply(_pq);
-  bone.quaternion.premultiply(m);
+  _pqInv.copy(_pq).invert();
+  _qLocal.copy(_pqInv).multiply(_q).multiply(_pq);
+  bone.quaternion.premultiply(_qLocal);
   bone.updateMatrixWorld(true);
 }
 
@@ -72,12 +79,15 @@ export class Avatar {
   private actions = new Map<string, THREE.AnimationAction>();
   private bones = new Map<string, THREE.Bone>();
   private savedQuats = new Map<THREE.Bone, THREE.Quaternion>();
+  private proceduralBoneList: THREE.Bone[] = [];
   private baseName = '';
   private shot: THREE.AnimationAction | null = null;
   private shotT = 0;
   hips: THREE.Bone; spine: THREE.Bone[]; head: THREE.Bone;
   arm: Record<'L' | 'R', [THREE.Bone, THREE.Bone, THREE.Bone]>;
   leg: Record<'L' | 'R', [THREE.Bone, THREE.Bone, THREE.Bone]>;
+  readonly spineRestWorldInv: [THREE.Quaternion, THREE.Quaternion, THREE.Quaternion];
+  readonly headRestWorldInv: THREE.Quaternion;
 
   constructor(colors: AvatarColors) {
     if (!SRC) throw new Error('Avatar assets not loaded');
@@ -122,6 +132,22 @@ export class Avatar {
       L: [B('DEF-thigh.L'), B('DEF-shin.L'), B('DEF-foot.L')],
       R: [B('DEF-thigh.R'), B('DEF-shin.R'), B('DEF-foot.R')],
     };
+    this.proceduralBoneList = [
+      ...this.spine,
+      this.head,
+      ...this.arm.L, ...this.arm.R,
+      ...this.leg.L, ...this.leg.R,
+    ];
+
+    // Capture calibrated bind-pose world quaternion inverses (at identity root/body, facing +Z, +Y up)
+    // so retargeted skins (MaceWinduSkin, CloneTrooperSkin) transfer full 3-axis spine twist & head look!
+    this.root.updateMatrixWorld(true);
+    this.spineRestWorldInv = [
+      this.spine[0].getWorldQuaternion(new THREE.Quaternion()).invert(),
+      this.spine[1].getWorldQuaternion(new THREE.Quaternion()).invert(),
+      this.spine[2].getWorldQuaternion(new THREE.Quaternion()).invert(),
+    ];
+    this.headRestWorldInv = this.head.getWorldQuaternion(new THREE.Quaternion()).invert();
 
     this.mixer = new THREE.AnimationMixer(this.model);
     for (const [name, clip] of SRC.clips) this.actions.set(name, this.mixer.clipAction(clip));
@@ -196,21 +222,13 @@ export class Avatar {
     }
   }
 
-  private get proceduralBones(): THREE.Bone[] {
-    return [
-      ...this.spine,
-      this.head,
-      ...this.arm.L, ...this.arm.R,
-      ...this.leg.L, ...this.leg.R,
-    ];
-  }
-
   private restoreProceduralBones() {
     for (const [b, q] of this.savedQuats) b.quaternion.copy(q);
   }
 
   private snapshotProceduralBones() {
-    for (const b of this.proceduralBones) {
+    for (let i = 0; i < this.proceduralBoneList.length; i++) {
+      const b = this.proceduralBoneList[i];
       let q = this.savedQuats.get(b);
       if (!q) { q = new THREE.Quaternion(); this.savedQuats.set(b, q); }
       q.copy(b.quaternion);
@@ -249,33 +267,55 @@ export class Avatar {
 
   clearShot(fade = 0.18) { if (this.shot) { this.shot.fadeOut(fade); this.shot = null; } }
 
-  locomotion(speed: number, grounded: boolean, swimming: boolean, vy = 0, armed = false, blocking = false, localFwd = 1, localRight = 0) {
-    this.body.position.set(0, 0, 0);
-    this.body.rotation.set(0, 0, 0);
-    if (swimming) { this.play(speed > 0.5 ? 'Swim_Fwd_Loop' : 'Swim_Idle_Loop', 0.25); return; }
-    if (!grounded) { this.play(vy > 1.5 ? 'Jump_Start' : 'Jump_Loop', 0.14); return; }
-    if (speed < 0.25) {
+  locomotion(
+    speed: number,
+    grounded: boolean,
+    swimming: boolean,
+    vy = 0,
+    armed = false,
+    blocking = false,
+    localFwd = 1,
+    localRight = 0,
+    dt = 0.016,
+  ) {
+    const k = dt > 0 ? 1 - Math.exp(-12 * dt) : 1;
+    let wantLeanX = 0;
+    let wantLeanZ = 0;
+    if (swimming) {
+      this.play(speed > 0.5 ? 'Swim_Fwd_Loop' : 'Swim_Idle_Loop', 0.25);
+    } else if (!grounded) {
+      this.play(vy > 1.5 ? 'Jump_Start' : 'Jump_Loop', 0.14);
+    } else if (speed < 0.25) {
       // Use stable Idle_Loop when blocking so the torso stays planted firmly in guard (no swaying/spinning!)
       const idleClip = !blocking && armed && this.has('Sword_Idle') ? 'Sword_Idle' : 'Idle_Loop';
       this.play(idleClip, 0.16, blocking ? 0.45 : 1);
-      return;
-    }
-    // Directional combat footwork when lightsaber is ignited
-    if (armed && speed < 6.2) {
+    } else if (armed && speed < 6.2) {
+      // Directional combat footwork when lightsaber is ignited
       const back = localFwd < -0.35;
       const clip = speed < 3.1 ? 'Walk_Loop' : 'Jog_Fwd_Loop';
       const rate = Math.max(0.65, speed / (speed < 3.1 ? 1.7 : 4.1));
       // Reverse stride playback smoothly when backpedaling in a duel!
       this.play(clip, 0.14, back ? -rate : rate);
       // Athletic combat strafe lean (tilt slightly into movement direction)
-      const leanX = THREE.MathUtils.clamp(localFwd * 0.08, -0.09, 0.11);
-      const leanZ = THREE.MathUtils.clamp(-localRight * 0.10, -0.12, 0.12);
-      this.body.rotation.set(leanX, 0, leanZ);
-      return;
+      wantLeanX = THREE.MathUtils.clamp(localFwd * 0.08, -0.09, 0.11);
+      wantLeanZ = THREE.MathUtils.clamp(-localRight * 0.10, -0.12, 0.12);
+    } else if (speed < 2.8) {
+      this.play('Walk_Loop', 0.18, Math.max(0.55, speed / 1.55));
+    } else if (speed < 6.4) {
+      this.play('Jog_Fwd_Loop', 0.16, Math.max(0.75, speed / 4.0));
+      wantLeanX = 0.04;
+    } else {
+      this.play('Sprint_Loop', 0.15, Math.max(0.85, speed / 6.8));
+      wantLeanX = 0.085;
     }
-    if (speed < 2.8) this.play('Walk_Loop', 0.18, Math.max(0.55, speed / 1.55));
-    else if (speed < 6.4) this.play('Jog_Fwd_Loop', 0.16, Math.max(0.75, speed / 4.0));
-    else this.play('Sprint_Loop', 0.15, Math.max(0.85, speed / 6.8));
+
+    // Smooth exponential damping prevents 1-frame hard snaps on sprint/stance/stop transitions
+    this.body.position.x += (0 - this.body.position.x) * k;
+    this.body.position.y += (0 - this.body.position.y) * k;
+    this.body.position.z += (0 - this.body.position.z) * k;
+    this.body.rotation.x += (wantLeanX - this.body.rotation.x) * k;
+    this.body.rotation.y += (0 - this.body.rotation.y) * k;
+    this.body.rotation.z += (wantLeanZ - this.body.rotation.z) * k;
   }
 
   update(dt: number) {
@@ -294,11 +334,11 @@ export class Avatar {
 
   ik(chain: [THREE.Bone, THREE.Bone, THREE.Bone], target: THREE.Vector3, pole: THREE.Vector3, weight = 1) {
     const [up, lo, end] = chain;
-    const a = up.getWorldPosition(new THREE.Vector3());
-    const b = lo.getWorldPosition(new THREE.Vector3());
-    const c = end.getWorldPosition(new THREE.Vector3());
-    const lab = a.distanceTo(b), lbc = b.distanceTo(c);
-    _t.copy(target).sub(a);
+    up.getWorldPosition(_vA);
+    lo.getWorldPosition(_vB);
+    end.getWorldPosition(_vC);
+    const lab = _vA.distanceTo(_vB), lbc = _vB.distanceTo(_vC);
+    _t.copy(target).sub(_vA);
     let dist = _t.length();
     if (dist < 1e-4) return;
     dist = Math.min(dist, (lab + lbc) * 0.996);
@@ -306,23 +346,29 @@ export class Avatar {
     const dir = _d.copy(_t).normalize();
     const cosA = THREE.MathUtils.clamp((lab * lab + dist * dist - lbc * lbc) / (2 * lab * dist), -1, 1);
     const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
-    const bend = _p.copy(pole).sub(a);
+    const bend = _p.copy(pole).sub(_vA);
     bend.addScaledVector(dir, -bend.dot(dir));
     if (bend.lengthSq() < 1e-8) bend.set(0, -1, 0).addScaledVector(dir, -dir.y);
     bend.normalize();
-    const desiredB = _c.copy(a).addScaledVector(dir, cosA * lab).addScaledVector(bend, sinA * lab);
-    rotateBoneWorld(up, b.clone().sub(a), desiredB.clone().sub(a), weight);
-    const b2 = lo.getWorldPosition(new THREE.Vector3());
-    const c2 = end.getWorldPosition(new THREE.Vector3());
-    const goal = a.clone().addScaledVector(dir, dist);
-    rotateBoneWorld(lo, c2.clone().sub(b2), goal.sub(b2), weight);
+    _c.copy(_vA).addScaledVector(dir, cosA * lab).addScaledVector(bend, sinA * lab);
+    _vFrom.subVectors(_vB, _vA);
+    _vTo.subVectors(_c, _vA);
+    rotateBoneWorld(up, _vFrom, _vTo, weight);
+    lo.getWorldPosition(_vB);
+    end.getWorldPosition(_vC);
+    _vGoal.copy(_vA).addScaledVector(dir, dist);
+    _vFrom.subVectors(_vC, _vB);
+    _vTo.subVectors(_vGoal, _vB);
+    rotateBoneWorld(lo, _vFrom, _vTo, weight);
   }
 
   reach(side: 'L' | 'R', targetLocal: THREE.Vector3, weight = 1) {
-    const t = this.root.localToWorld(targetLocal.clone());
+    _vTarget.copy(targetLocal);
+    this.root.localToWorld(_vTarget);
     const sx = side === 'L' ? 1 : -1;
-    const pole = this.root.localToWorld(new THREE.Vector3(sx * 0.65, 0.72, -0.55));
-    this.ik(this.arm[side], t, pole, weight);
+    _vPole.set(sx * 0.65, 0.72, -0.55);
+    this.root.localToWorld(_vPole);
+    this.ik(this.arm[side], _vTarget, _vPole, weight);
   }
 
   reachWorld(side: 'L' | 'R', targetWorld: THREE.Vector3, poleWorld: THREE.Vector3, weight = 1) {
@@ -330,31 +376,42 @@ export class Avatar {
   }
 
   plantFoot(side: 'L' | 'R', soleWorld: THREE.Vector3, kneeDirWorld: THREE.Vector3, weight = 1) {
-    const thigh = this.leg[side][0].getWorldPosition(new THREE.Vector3());
-    const pole = thigh.addScaledVector(kneeDirWorld, 1.0);
-    const rootUp = new THREE.Vector3(0, 1, 0).applyQuaternion(this.root.getWorldQuaternion(new THREE.Quaternion()));
-    const ankleTarget = soleWorld.clone().addScaledVector(rootUp, 0.085);
-    this.ik(this.leg[side], ankleTarget, pole, weight);
+    this.leg[side][0].getWorldPosition(_vPole);
+    _vPole.addScaledVector(kneeDirWorld, 1.0);
+    this.root.getWorldQuaternion(_qRoot);
+    _vUp.set(0, 1, 0).applyQuaternion(_qRoot);
+    _vAnkle.copy(soleWorld).addScaledVector(_vUp, 0.085);
+    this.ik(this.leg[side], _vAnkle, _vPole, weight);
   }
 
   twist(yaw: number, pitch = 0, roll = 0) {
     if (Math.abs(yaw) + Math.abs(pitch) + Math.abs(roll) < 1e-4) return;
-    const dq = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch / 3, yaw / 3, roll / 3, 'YXZ'));
-    const rootQ = this.root.getWorldQuaternion(new THREE.Quaternion());
-    const w = rootQ.clone().multiply(dq).multiply(rootQ.clone().invert());
-    for (const s of this.spine) {
+    _eul.set(pitch / 3, yaw / 3, roll / 3, 'YXZ');
+    _qDq.setFromEuler(_eul);
+    this.root.getWorldQuaternion(_qRoot);
+    _qRootInv.copy(_qRoot).invert();
+    _qW.copy(_qRoot).multiply(_qDq).multiply(_qRootInv);
+    for (let i = 0; i < this.spine.length; i++) {
+      const s = this.spine[i];
       s.parent!.getWorldQuaternion(_pq);
-      s.quaternion.premultiply(_pq.clone().invert().multiply(w).multiply(_pq));
+      _pqInv.copy(_pq).invert();
+      _qLocal.copy(_pqInv).multiply(_qW).multiply(_pq);
+      s.quaternion.premultiply(_qLocal);
     }
     this.root.updateMatrixWorld(true);
   }
 
   look(yaw: number, pitch = 0) {
-    const rootQ = this.root.getWorldQuaternion(new THREE.Quaternion());
-    const dq = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
+    if (Math.abs(yaw) + Math.abs(pitch) < 1e-4) return;
+    this.root.getWorldQuaternion(_qRoot);
+    _qRootInv.copy(_qRoot).invert();
+    _eul.set(pitch, yaw, 0, 'YXZ');
+    _qDq.setFromEuler(_eul);
+    _qW.copy(_qRoot).multiply(_qDq).multiply(_qRootInv);
     this.head.parent!.getWorldQuaternion(_pq);
-    const w = rootQ.clone().multiply(dq).multiply(rootQ.clone().invert());
-    this.head.quaternion.premultiply(_pq.clone().invert().multiply(w).multiply(_pq));
+    _pqInv.copy(_pq).invert();
+    _qLocal.copy(_pqInv).multiply(_qW).multiply(_pq);
+    this.head.quaternion.premultiply(_qLocal);
     this.head.updateMatrixWorld(true);
   }
 

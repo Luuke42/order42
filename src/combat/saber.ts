@@ -1072,11 +1072,16 @@ export function poseAvatarToSaber(
   twistPitch: number,
   poseExtra?: PoseResult | null,
 ) {
-  avatar.twist(twistYaw, twistPitch, 0);
+  const leftOnly = avatar.maceWinduMissingArm;
+  // Mirror torso axial twist when Mace wields his purple lightsaber single-handed in his intact left hand!
+  avatar.twist(leftOnly ? -twistYaw : twistYaw, twistPitch, 0);
   const hilt = avatar.saber.hiltLocal;
 
-  if (avatar.maceWinduMissingArm) {
+  if (leftOnly) {
     avatar.reach('L', hilt, 1);
+    // Athletic counterbalance posture on the right shoulder/stump (held clear of chest & blade arc)
+    const stumpBalance = _off.set(-0.28, 1.04, -0.08 + Math.max(0, -twistYaw) * 0.14);
+    avatar.reach('R', stumpBalance, 0.58);
   } else {
     avatar.reach('R', hilt, 1);
     if (twoHanded) {
@@ -1106,13 +1111,15 @@ export function poseAvatarToSaber(
     _kneeTmp.set(0, 0.15, 1).applyQuaternion(avatar.root.quaternion).normalize();
     avatar.plantFoot(sup, _footTmp, _kneeTmp, Math.min(0.85, kickAmt * 0.85));
   } else if ((poseExtra?.lungeStride ?? 0) > 0.08) {
-    // Wide planted swordsmanship lunge stride (Makashi Thrust, Riposte, Heavenly Strike)
+    // Wide planted swordsmanship lunge stride (mirrored cleanly for left-handed Mace!)
     const ls = Math.min(1, poseExtra!.lungeStride!);
+    const leadZ = leftOnly ? -0.44 * ls : 0.46 * ls;
+    const trailZ = leftOnly ? 0.46 * ls : -0.44 * ls;
     _kneeTmp.set(0, 0.2, 1).applyQuaternion(avatar.root.quaternion).normalize();
-    _footTmp.set(0.20, 0.02, 0.46 * ls);
+    _footTmp.set(0.20, 0.02, leadZ);
     avatar.root.localToWorld(_footTmp);
     avatar.plantFoot('L', _footTmp, _kneeTmp, ls * 0.72);
-    _footTmp.set(-0.22, 0.02, -0.44 * ls);
+    _footTmp.set(-0.22, 0.02, trailZ);
     avatar.root.localToWorld(_footTmp);
     avatar.plantFoot('R', _footTmp, _kneeTmp, ls * 0.72);
   }

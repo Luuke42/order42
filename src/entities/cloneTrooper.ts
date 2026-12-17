@@ -3,8 +3,9 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { Avatar } from './avatar';
 import { assetUrl } from '../core/assetUrl';
+import { clamp, smoothstep } from '../core/math';
 import { protectCustomShaderObject } from './fotgModels';
-import { applyBoneBodyEuler } from './autoRig';
+import { aimBoneBodyDir, applyBoneBodyEuler } from './autoRig';
 
 export type CloneGuardVariant = 'clone_p2' | 'clone_p1';
 
@@ -173,9 +174,21 @@ const _vLeft = new THREE.Vector3();
 const _vFwd = new THREE.Vector3();
 const _qRot = new THREE.Quaternion();
 const _qParent = new THREE.Quaternion();
+const _qParentInv = new THREE.Quaternion();
+const _qLocalDelta = new THREE.Quaternion();
 const _qBody = new THREE.Quaternion();
 const _qTarget = new THREE.Quaternion();
 const _qId = new THREE.Quaternion();
+const _qTmp = new THREE.Quaternion();
+const _qTmp2 = new THREE.Quaternion();
+const _qSpine0 = new THREE.Quaternion();
+const _qSpine1 = new THREE.Quaternion();
+const _qSpine2 = new THREE.Quaternion();
+const _qHead = new THREE.Quaternion();
+const _qNeck = new THREE.Quaternion();
+const _qCurFoot = new THREE.Quaternion();
+const _qFlatFoot = new THREE.Quaternion();
+const _eul = new THREE.Euler();
 const _mBasis = new THREE.Matrix4();
 
 function rotateBoneWorldDir(
@@ -197,8 +210,9 @@ function rotateBoneWorldDir(
   _qRot.setFromUnitVectors(_vFrom.normalize(), _vTo.normalize());
   if (weight < 1) _qRot.slerp(_qId, 1 - weight);
   bone.parent.getWorldQuaternion(_qParent);
-  const localDelta = _qParent.clone().invert().multiply(_qRot).multiply(_qParent);
-  bone.quaternion.premultiply(localDelta);
+  _qParentInv.copy(_qParent).invert();
+  _qLocalDelta.copy(_qParentInv).multiply(_qRot).multiply(_qParent);
+  bone.quaternion.premultiply(_qLocalDelta);
   bone.updateMatrixWorld(true);
 }
 
@@ -225,9 +239,67 @@ function aimBoneWorldDir(
   _qRot.setFromUnitVectors(_vFrom.normalize(), _vTo);
   if (weight < 1) _qRot.slerp(_qId, 1 - weight);
   bone.parent.getWorldQuaternion(_qParent);
-  const localDelta = _qParent.clone().invert().multiply(_qRot).multiply(_qParent);
-  bone.quaternion.premultiply(localDelta);
+  _qParentInv.copy(_qParent).invert();
+  _qLocalDelta.copy(_qParentInv).multiply(_qRot).multiply(_qParent);
+  bone.quaternion.premultiply(_qLocalDelta);
   bone.updateMatrixWorld(true);
+}
+
+/** Gently articulate LeftShoulder / RightShoulder clavicle (22-28% follow of arm elevation & protraction). */
+function driveClavicleFromArm(
+  clav: THREE.Bone | null,
+  sideSign: 1 | -1,
+  chestBasis: THREE.Quaternion,
+  armFrom: THREE.Object3D,
+  armTo: THREE.Object3D,
+): void {
+  if (!clav || !clav.parent) return;
+  armFrom.getWorldPosition(_vA);
+  armTo.getWorldPosition(_vB);
+  _vFrom.subVectors(_vB, _vA);
+  if (_vFrom.lengthSq() < 1e-8) return;
+  _vFrom.normalize();
+
+  _qTmp.copy(chestBasis).invert();
+  _vFrom.applyQuaternion(_qTmp);
+  const elev = clamp((_vFrom.y + 0.32) / 1.12, 0, 1);
+  const pro = clamp(_vFrom.z, -0.42, 1.0);
+  if (elev < 1e-4 && Math.abs(pro) < 1e-4) return;
+
+  _eul.set(0, -sideSign * pro * 0.22, sideSign * elev * 0.28, 'YXZ');
+  _qRot.setFromEuler(_eul);
+  _qTmp2.copy(chestBasis).multiply(_qRot).multiply(_qTmp);
+
+  clav.parent.getWorldQuaternion(_qParent);
+  _qParentInv.copy(_qParent).invert();
+  _qLocalDelta.copy(_qParentInv).multiply(_qTmp2).multiply(_qParent);
+  clav.quaternion.premultiply(_qLocalDelta);
+  clav.updateMatrixWorld(true);
+}
+
+/** Smooth height-based ankle roll blending with natural heel-strike & toe-off stride pitch. */
+function blendFootAnkle(
+  foot: THREE.Bone | null,
+  restBodyQuat: THREE.Quaternion,
+  footLocal: THREE.Vector3,
+  bodyQuat: THREE.Quaternion,
+): void {
+  if (!foot || !foot.parent) return;
+  const air = smoothstep(0.06, 0.34, footLocal.y);
+  const groundW = 1 - air;
+  if (groundW <= 0.001) return;
+
+  const z = footLocal.z;
+  const heelStrike = z > 0.04 ? -clamp((z - 0.04) * 0.58, 0, 0.22) * (1 - smoothstep(0.05, 0.26, footLocal.y) * 0.35) : 0;
+  const toeOff = z < -0.04 ? clamp((-z - 0.04) * 0.85, 0, 0.36) * clamp(footLocal.y / 0.22, 0.25, 1.0) : 0;
+  const stridePitch = (heelStrike + toeOff) * groundW;
+
+  foot.getWorldQuaternion(_qCurFoot);
+  _eul.set(stridePitch, 0, 0, 'YXZ');
+  _qRot.setFromEuler(_eul);
+  _qFlatFoot.copy(bodyQuat).multiply(_qRot).multiply(restBodyQuat);
+  _qTarget.copy(_qCurFoot).slerp(_qFlatFoot, groundW);
+  setBoneWorldQuat(foot, _qTarget);
 }
 
 /**
@@ -246,10 +318,12 @@ export class CloneTrooperSkin {
   private neck: THREE.Bone | null = null;
   private head: THREE.Bone | null = null;
 
+  private shoulderL: THREE.Bone | null = null;
   private armL: THREE.Bone | null = null;
   private foreArmL: THREE.Bone | null = null;
   private handL: THREE.Bone | null = null;
 
+  private shoulderR: THREE.Bone | null = null;
   private armR: THREE.Bone | null = null;
   private foreArmR: THREE.Bone | null = null;
   private handR: THREE.Bone | null = null;
@@ -270,6 +344,10 @@ export class CloneTrooperSkin {
   private hipsRestBodyY = 0.96;
   private hipsParentWorldScale = 1.0;
   private hipsRestBodyQuat = new THREE.Quaternion();
+  private spineRestBodyQuat = new THREE.Quaternion();
+  private spine1RestBodyQuat = new THREE.Quaternion();
+  private spine2RestBodyQuat = new THREE.Quaternion();
+  private neckRestBodyQuat = new THREE.Quaternion();
   private headRestBodyQuat = new THREE.Quaternion();
   private footLRestBodyQuat = new THREE.Quaternion();
   private footRRestBodyQuat = new THREE.Quaternion();
@@ -299,10 +377,12 @@ export class CloneTrooperSkin {
     this.neck = byBase.get('Neck') ?? null;
     this.head = byBase.get('Head') ?? null;
 
+    this.shoulderL = byBase.get('LeftShoulder') ?? null;
     this.armL = byBase.get('LeftArm') ?? null;
     this.foreArmL = byBase.get('LeftForeArm') ?? null;
     this.handL = byBase.get('LeftHand') ?? null;
 
+    this.shoulderR = byBase.get('RightShoulder') ?? null;
     this.armR = byBase.get('RightArm') ?? null;
     this.foreArmR = byBase.get('RightForeArm') ?? null;
     this.handR = byBase.get('RightHand') ?? null;
@@ -324,9 +404,11 @@ export class CloneTrooperSkin {
       this.spine2,
       this.neck,
       this.head,
+      this.shoulderL,
       this.armL,
       this.foreArmL,
       this.handL,
+      this.shoulderR,
       this.armR,
       this.foreArmR,
       this.handR,
@@ -359,6 +441,10 @@ export class CloneTrooperSkin {
         this.hipsParentWorldScale = Math.max(1e-5, Math.abs(_vB.y));
       }
     }
+    if (this.spine) this.spine.getWorldQuaternion(this.spineRestBodyQuat);
+    if (this.spine1) this.spine1.getWorldQuaternion(this.spine1RestBodyQuat);
+    if (this.spine2) this.spine2.getWorldQuaternion(this.spine2RestBodyQuat);
+    if (this.neck) this.neck.getWorldQuaternion(this.neckRestBodyQuat);
     if (this.head) this.head.getWorldQuaternion(this.headRestBodyQuat);
     if (this.footL) this.footL.getWorldQuaternion(this.footLRestBodyQuat);
     if (this.footR) this.footR.getWorldQuaternion(this.footRRestBodyQuat);
@@ -424,53 +510,64 @@ export class CloneTrooperSkin {
       setBoneWorldQuat(this.hips, _qTarget);
     }
 
-    // 2. Spine Chain
-    rotateBoneWorldDir(this.spine, this.spine1, av.hips, av.spine[0]);
-    rotateBoneWorldDir(this.spine1, this.spine2, av.spine[0], av.spine[1]);
-    rotateBoneWorldDir(this.spine2, this.neck ?? this.head, av.spine[1], av.head);
+    // 2. Spine Chain (full 3-axis calibrated basis transfers both swing AND axial torso twist!)
+    av.spine[0].getWorldQuaternion(_qTmp);
+    _qSpine0.copy(_qTmp).multiply(av.spineRestWorldInv[0]);
+    if (this.spine) {
+      _qTarget.copy(_qSpine0).multiply(this.spineRestBodyQuat);
+      setBoneWorldQuat(this.spine, _qTarget);
+    }
 
-    // 3. Armored Phase I / II Helmet Head tracking
+    av.spine[1].getWorldQuaternion(_qTmp);
+    _qSpine1.copy(_qTmp).multiply(av.spineRestWorldInv[1]);
+    if (this.spine1) {
+      _qTarget.copy(_qSpine1).multiply(this.spine1RestBodyQuat);
+      setBoneWorldQuat(this.spine1, _qTarget);
+    }
+
+    av.spine[2].getWorldQuaternion(_qTmp);
+    _qSpine2.copy(_qTmp).multiply(av.spineRestWorldInv[2]);
+    if (this.spine2) {
+      _qTarget.copy(_qSpine2).multiply(this.spine2RestBodyQuat);
+      setBoneWorldQuat(this.spine2, _qTarget);
+    }
+
+    // 3. Armored Phase I / II Helmet Neck & Head tracking from av.head's true 3-axis world basis
+    av.head.getWorldQuaternion(_qTmp);
+    _qHead.copy(_qTmp).multiply(av.headRestWorldInv);
+    if (this.neck) {
+      _qNeck.copy(_qSpine2).slerp(_qHead, 0.42);
+      _qTarget.copy(_qNeck).multiply(this.neckRestBodyQuat);
+      setBoneWorldQuat(this.neck, _qTarget);
+    }
     if (this.head) {
-      av.head.getWorldPosition(_vB);
-      av.spine[2].getWorldPosition(_vA);
-      _vUp.subVectors(_vB, _vA);
-      if (_vUp.lengthSq() < 1e-6) _vUp.set(0, 1, 0).applyQuaternion(_qBody);
-      else _vUp.normalize();
-
-      av.arm.L[0].getWorldPosition(_vFrom);
-      av.arm.R[0].getWorldPosition(_vTo);
-      _vLeft.subVectors(_vFrom, _vTo);
-      _vLeft.addScaledVector(_vUp, -_vLeft.dot(_vUp));
-      if (_vLeft.lengthSq() < 1e-6) _vLeft.set(1, 0, 0).applyQuaternion(_qBody);
-      else _vLeft.normalize();
-
-      _vFwd.crossVectors(_vLeft, _vUp).normalize();
-      _vUp.crossVectors(_vFwd, _vLeft).normalize();
-      _mBasis.makeBasis(_vLeft, _vUp, _vFwd);
-      _qTarget.setFromRotationMatrix(_mBasis).multiply(this.headRestBodyQuat);
+      _qTarget.copy(_qHead).multiply(this.headRestBodyQuat);
       setBoneWorldQuat(this.head, _qTarget);
     }
 
-    // 4. Left & Right Arms (handles A-pose -> T-pose / two-handed blaster rifle IK automatically!)
+    // 4. Clavicles (22-28% elevation & protraction follow so shouldered rifles never pinch deltoids)
+    driveClavicleFromArm(this.shoulderL, 1, _qSpine2, av.arm.L[0], av.arm.L[1]);
+    driveClavicleFromArm(this.shoulderR, -1, _qSpine2, av.arm.R[0], av.arm.R[1]);
+
+    // 5. Left & Right Arms (handles A-pose -> T-pose / two-handed blaster rifle IK automatically!)
     rotateBoneWorldDir(this.armL, this.foreArmL, av.arm.L[0], av.arm.L[1]);
     rotateBoneWorldDir(this.foreArmL, this.handL, av.arm.L[1], av.arm.L[2]);
     rotateBoneWorldDir(this.armR, this.foreArmR, av.arm.R[0], av.arm.R[1]);
     rotateBoneWorldDir(this.foreArmR, this.handR, av.arm.R[1], av.arm.R[2]);
 
-    // 5. Left & Right Legs + planted armored boots
+    // 6. Left & Right Legs + smooth height-blended ankle roll & stride heel-strike / toe-off pitch
     rotateBoneWorldDir(this.upLegL, this.legL, av.leg.L[0], av.leg.L[1]);
     rotateBoneWorldDir(this.legL, this.footL, av.leg.L[1], av.leg.L[2]);
     rotateBoneWorldDir(this.upLegR, this.legR, av.leg.R[0], av.leg.R[1]);
     rotateBoneWorldDir(this.legR, this.footR, av.leg.R[1], av.leg.R[2]);
 
-    if (this.footL) {
-      _qTarget.copy(_qBody).multiply(this.footLRestBodyQuat);
-      setBoneWorldQuat(this.footL, _qTarget);
-    }
-    if (this.footR) {
-      _qTarget.copy(_qBody).multiply(this.footRRestBodyQuat);
-      setBoneWorldQuat(this.footR, _qTarget);
-    }
+    av.leg.L[2].getWorldPosition(_vA);
+    av.root.worldToLocal(_vA);
+    blendFootAnkle(this.footL, this.footLRestBodyQuat, _vA, _qBody);
+
+    av.leg.R[2].getWorldPosition(_vB);
+    av.root.worldToLocal(_vB);
+    blendFootAnkle(this.footR, this.footRRestBodyQuat, _vB, _qBody);
   }
 
   /** Apply a clean standing two-handed Republic guard patrol stance in character world space for hangar deck sentries. */
@@ -507,22 +604,60 @@ export class CloneTrooperSkin {
       const rq = this.restLocalQuats.get(b);
       if (rq) b.quaternion.copy(rq);
     }
+    if (this.hips) {
+      this.hips.position.copy(this.hipsRestLocalPos);
+    }
     this.group.updateMatrixWorld(true);
+    this.group.getWorldQuaternion(_qBody);
 
-    const breathe = Math.sin(time * 2.2) * 0.025;
-    const scanYaw = actionActive ? Math.sin(time * 1.9) * 0.28 : Math.sin(time * 0.85) * 0.16;
-    const scanPitch = actionActive ? -0.04 + Math.sin(time * 2.5) * 0.05 : Math.sin(time * 1.2) * 0.04;
+    const breathPhase = Math.sin(time * 2.15);
+    const breath2 = Math.sin(time * 2.15 - 0.55);
+    const breathe = breathPhase * 0.025;
+    const weightShift = Math.sin(time * 0.82);
+    const scanYaw = actionActive ? Math.sin(time * 1.85) * 0.26 : Math.sin(time * 0.82) * 0.17;
+    const scanPitch = actionActive ? -0.04 + Math.sin(time * 2.4) * 0.045 : Math.sin(time * 1.15) * 0.038;
 
-    applyBoneBodyEuler(this.spine, this.restLocalQuats.get(this.spine!), this.group, breathe * 0.5, 0, 0);
-    applyBoneBodyEuler(this.spine1, this.restLocalQuats.get(this.spine1!), this.group, breathe * 0.7, scanYaw * 0.12, 0);
-    applyBoneBodyEuler(this.spine2, this.restLocalQuats.get(this.spine2!), this.group, breathe + (actionActive ? 0.06 : 0), scanYaw * 0.18, 0);
-    applyBoneBodyEuler(this.neck, this.restLocalQuats.get(this.neck!), this.group, scanPitch * 0.35, scanYaw * 0.35, 0);
-    applyBoneBodyEuler(this.head, this.restLocalQuats.get(this.head!), this.group, scanPitch * 0.65, scanYaw * 0.65, 0);
+    if (this.hips) {
+      const drop = actionActive ? 0.045 : 0.008;
+      this.hips.position.x = this.hipsRestLocalPos.x + (weightShift * (actionActive ? 0.020 : 0.015)) / this.hipsParentWorldScale;
+      this.hips.position.y = this.hipsRestLocalPos.y - (drop - breathPhase * 0.006) / this.hipsParentWorldScale;
+    }
+
+    applyBoneBodyEuler(this.hips, this.restLocalQuats.get(this.hips!), this.group, actionActive ? 0.04 : 0, actionActive ? -0.16 + weightShift * 0.04 : weightShift * 0.03, weightShift * 0.028);
+    applyBoneBodyEuler(this.spine, this.restLocalQuats.get(this.spine!), this.group, breathe * 0.55 + (actionActive ? 0.04 : 0), actionActive ? 0.06 : 0, -weightShift * 0.015);
+    applyBoneBodyEuler(this.spine1, this.restLocalQuats.get(this.spine1!), this.group, breath2 * 0.022 + (actionActive ? 0.04 : 0), scanYaw * 0.14 + (actionActive ? 0.06 : 0), -weightShift * 0.012);
+    applyBoneBodyEuler(this.spine2, this.restLocalQuats.get(this.spine2!), this.group, breathe * 1.1 + (actionActive ? 0.06 : 0), scanYaw * 0.20 + (actionActive ? 0.06 : 0), 0);
+    applyBoneBodyEuler(this.neck, this.restLocalQuats.get(this.neck!), this.group, scanPitch * 0.35, scanYaw * 0.36, 0);
+    applyBoneBodyEuler(this.head, this.restLocalQuats.get(this.head!), this.group, scanPitch * 0.65, scanYaw * 0.64, -weightShift * 0.02);
+
+    // Subtle clavicle poise & ribcage breath expansion
+    applyBoneBodyEuler(this.shoulderR, this.restLocalQuats.get(this.shoulderR!), this.group, 0, actionActive ? 0.15 : 0.06, -(actionActive ? 0.08 : 0.02) - breathPhase * 0.028);
+    applyBoneBodyEuler(this.shoulderL, this.restLocalQuats.get(this.shoulderL!), this.group, 0, actionActive ? -0.15 : -0.06, (actionActive ? 0.07 : 0.02) + breathPhase * 0.028);
+
+    // Athletic combat alert stance vs poised Republic sentry footing + flat grounded boots
+    if (actionActive) {
+      aimBoneBodyDir(this.upLegL, this.legL, this.group, _vFrom.set(0.14 + weightShift * 0.02, -0.92, 0.30), 1);
+      aimBoneBodyDir(this.legL, this.footL, this.group, _vFrom.set(0.10, -0.98, -0.14), 1);
+      aimBoneBodyDir(this.upLegR, this.legR, this.group, _vFrom.set(-0.18 + weightShift * 0.02, -0.91, -0.32), 1);
+      aimBoneBodyDir(this.legR, this.footR, this.group, _vFrom.set(-0.12, -0.97, -0.16), 1);
+    } else {
+      aimBoneBodyDir(this.upLegL, this.legL, this.group, _vFrom.set(0.08 + weightShift * 0.015, -0.99, 0.05), 1);
+      aimBoneBodyDir(this.legL, this.footL, this.group, _vFrom.set(0.04, -0.994, -0.05), 1);
+      aimBoneBodyDir(this.upLegR, this.legR, this.group, _vFrom.set(-0.08 + weightShift * 0.015, -0.99, -0.04), 1);
+      aimBoneBodyDir(this.legR, this.footR, this.group, _vFrom.set(-0.04, -0.994, -0.05), 1);
+    }
+    if (this.footL) {
+      _qTarget.copy(_qBody).multiply(this.footLRestBodyQuat);
+      setBoneWorldQuat(this.footL, _qTarget);
+    }
+    if (this.footR) {
+      _qTarget.copy(_qBody).multiply(this.footRRestBodyQuat);
+      setBoneWorldQuat(this.footR, _qTarget);
+    }
 
     const raise = actionActive ? 1 : 0;
-    const sway = Math.sin(time * 2.2) * 0.03;
+    const sway = Math.sin(time * 2.15) * 0.028;
     const dir = _vFrom;
-    this.group.getWorldQuaternion(_qBody);
 
     const aimBody = (b: THREE.Bone | null, ch: THREE.Object3D | null, x: number, y: number, z: number) => {
       dir.set(x, y, z).applyQuaternion(_qBody);
@@ -530,7 +665,7 @@ export class CloneTrooperSkin {
     };
 
     if (raise > 0.5) {
-      // Combat alert shouldered DC-15S stance
+      // Combat alert shouldered DC-15S stance with gentle tracking sway
       aimBody(this.armR, this.foreArmR, -0.16, -0.44 + sway, 0.88);
       aimBody(this.foreArmR, this.handR, 0.22, 0.22 + sway, 0.95);
       aimBody(this.armL, this.foreArmL, 0.10, -0.34 - sway, 0.93);
@@ -555,8 +690,15 @@ export class CloneTrooperSkin {
         carbine.parent.worldToLocal(_vTo);
         carbine.position.copy(_vTo);
         carbine.parent.getWorldQuaternion(_qParent);
-        _vFrom.applyQuaternion(_qParent.invert()).normalize();
-        carbine.quaternion.setFromUnitVectors(_vUp.set(0, 0, 1), _vFrom);
+        _qParentInv.copy(_qParent).invert();
+        _vFwd.copy(_vFrom).applyQuaternion(_qParentInv).normalize();
+        _vUp.set(0, 1, 0).applyQuaternion(_qBody).applyQuaternion(_qParentInv);
+        _vLeft.crossVectors(_vUp, _vFwd);
+        if (_vLeft.lengthSq() < 1e-6) _vLeft.set(1, 0, 0);
+        else _vLeft.normalize();
+        _vUp.crossVectors(_vFwd, _vLeft).normalize();
+        _mBasis.makeBasis(_vLeft, _vUp, _vFwd);
+        carbine.quaternion.setFromRotationMatrix(_mBasis);
       }
     }
   }
