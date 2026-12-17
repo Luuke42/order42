@@ -836,7 +836,7 @@ export class Droid implements GroundEnemy {
   alive = true;
   enabled = true;
   radius = 0.42;
-  counterStance = 1; // Water (isolated blaster); upgraded to Moon when clustered >= 2 shooters
+  counterStance = 1; // Fast Shoto (isolated blaster); upgraded to Double Staff when clustered >= 2 shooters
   guard = 60;
   maxGuard = 60;
   guardBrokenT = 0;
@@ -943,8 +943,8 @@ export class Droid implements GroundEnemy {
     b.copy(this.pos).y += this.crouching ? 1.18 : 1.72;
   }
   tryBlock(from: THREE.Vector3, staggerDmg: number, stanceId: number, isHeavy: boolean): TryBlockResult {
-    const rec = stanceId === 3 ? 3 : 1; // Both Water (single) and Moon (swarm) effectively counter troopers
-    const counterMatch = stanceId === 1 || stanceId === 3;
+    const rec = stanceId === 2 ? 2 : 1; // Both Fast (Shoto) and Double-Staff (Swarm) counter troopers
+    const counterMatch = stanceId === 1 || stanceId === 2;
     let staggered = false;
     if (isHeavy && this.alive) {
       staggered = this.applyStaggerDamage(staggerDmg * (counterMatch ? 2.6 : 0.45), from, counterMatch);
@@ -1980,7 +1980,7 @@ export class AtStWalkerEnemy implements GroundEnemy {
   alive = true;
   enabled = true;
   radius = 2.15;
-  counterStance = 3; // Moon Stance counters heavy armored walkers
+  counterStance = 3; // Heavy Crossguard counters heavy armored walkers
   beginForceGrab?: () => void;
   isProtectedByCover?: (attackerPos: THREE.Vector3) => ForceProp | null;
   private wp = 0;

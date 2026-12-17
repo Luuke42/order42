@@ -3175,7 +3175,7 @@
         color: #c2d8ee;
         margin-top: 1px;
       }
-      /* Top = Moon [4], Right = Water [2], Bottom = Stone [1], Left = Wind [3] */
+      /* Top = Heavy [4], Right = Fast [2], Bottom = Medium [1], Left = Double [3] */
       .sdTile[data-stance="3"] { left: 51px; top: 4px; --sc: #c870ff; }
       .sdTile[data-stance="1"] { left: 98px; top: 51px; --sc: #56d8ff; }
       .sdTile[data-stance="0"] { left: 51px; top: 98px; --sc: #e8c468; }
@@ -3895,7 +3895,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape the Order</h1>
-          <div class="menuMeta" id="versionBadge" title="Open Patch Notes &amp; Test Checklist">v0.23.26</div>
+          <div class="menuMeta" id="versionBadge" title="Open Patch Notes &amp; Test Checklist">v0.23.27</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -4301,7 +4301,7 @@
         <div id="changelogView" class="subView">
           <div class="subHeading">Patch Notes &amp; Tests</div>
           <div class="clTopRow">
-            <div class="clBuildMeta" id="changelogBuildVer">Build v0.23.26</div>
+            <div class="clBuildMeta" id="changelogBuildVer">Build v0.23.27</div>
             <div class="clCounter" id="changelogTestCounter">0 / 0 tested</div>
           </div>
           <div class="clTabs" id="changelogTabs">
@@ -4629,23 +4629,23 @@
     <!-- Ghost of Tsushima 4-Stance Counter Diamond & Golden Resolve Orbs -->
     <div id="stanceDiamond" aria-label="Lightsaber Stance Counter Selector">
       <div class="sdWheelTitle" id="sdWheelTitle">SELECT STANCE</div>
-      <div class="sdRecomTag" id="sdRecomTag">STONE RECOM.</div>
+      <div class="sdRecomTag" id="sdRecomTag">MEDIUM RECOM.</div>
       <div class="sdCross">
-        <button type="button" class="sdTile" id="sdTile3" data-stance="3" title="Moon Stance [4] - Counter vs Blaster Swarms &amp; Droids">
-          <span class="sdTileInner"><span class="sdKey" id="sdKey3">[4]</span><span class="sdName">MOON</span><span class="sdCounter">SWARM</span></span>
+        <button type="button" class="sdTile" id="sdTile3" data-stance="3" title="Heavy Stance [4] - Crossguard Greatsaber vs Heavy Armor, AT-ST &amp; 2-Blade">
+          <span class="sdTileInner"><span class="sdKey" id="sdKey3">[4]</span><span class="sdName">HEAVY</span><span class="sdCounter">BRUTE/2B</span></span>
         </button>
-        <button type="button" class="sdTile" id="sdTile1" data-stance="1" title="Water Stance [2] - Counter vs Single Blasters &amp; Shields">
-          <span class="sdTileInner"><span class="sdKey" id="sdKey1">[2]</span><span class="sdName">WATER</span><span class="sdCounter">1 BLAST</span></span>
+        <button type="button" class="sdTile" id="sdTile1" data-stance="1" title="Fast Stance [2] - Shoto Speed Blade vs Single Blasters &amp; Scouts">
+          <span class="sdTileInner"><span class="sdKey" id="sdKey1">[2]</span><span class="sdName">FAST</span><span class="sdCounter">1 BLAST</span></span>
         </button>
-        <button type="button" class="sdTile" id="sdTile0" data-stance="0" title="Stone Stance [1] - Counter vs Single-Blade Duelists">
-          <span class="sdTileInner"><span class="sdKey" id="sdKey0">[1]</span><span class="sdName">STONE</span><span class="sdCounter">1-BLADE</span></span>
+        <button type="button" class="sdTile" id="sdTile0" data-stance="0" title="Medium Stance [1] - Balanced Single Blade vs Single-Blade Duelists">
+          <span class="sdTileInner"><span class="sdKey" id="sdKey0">[1]</span><span class="sdName">MEDIUM</span><span class="sdCounter">1-BLADE</span></span>
         </button>
-        <button type="button" class="sdTile" id="sdTile2" data-stance="2" title="Wind Stance [3] - Counter vs Double-Blade &amp; Brutes">
-          <span class="sdTileInner"><span class="sdKey" id="sdKey2">[3]</span><span class="sdName">WIND</span><span class="sdCounter">2-BLADE</span></span>
+        <button type="button" class="sdTile" id="sdTile2" data-stance="2" title="Double Stance [3] - Double-Blade Staff vs Blaster Swarms &amp; B1 Droids">
+          <span class="sdTileInner"><span class="sdKey" id="sdKey2">[3]</span><span class="sdName">DOUBLE</span><span class="sdCounter">SWARM</span></span>
         </button>
         <div class="sdCenter">
           <div class="sdFormDot" id="sdFormDot"></div>
-          <div class="sdStaffPill" id="sdStaffPill">STAFF</div>
+          <div class="sdStaffPill" id="sdStaffPill">SINGLE</div>
         </div>
       </div>
       <div class="sdResolveRow" id="resolveOrbs" aria-label="Resolve Orbs">
@@ -4851,7 +4851,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.23.26';
+          s.src = './dist/assets/game.js?v=0.23.27';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

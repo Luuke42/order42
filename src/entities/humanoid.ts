@@ -5,6 +5,7 @@ import {
   DEFAULT_SABER_CONFIG,
   getCrystalSpec,
   getMaterialFinishSpec,
+  type BladeConfigId,
   type SaberConfig,
 } from '../core/saberConfig';
 
@@ -439,16 +440,25 @@ export class Saber {
   private hiltRoot = new THREE.Group();
   private maceHolder = new THREE.Group();
   private staffHilt: THREE.Group;
+  private crossguardHilt: THREE.Group;
+  private shotoCollar: THREE.Group;
+  private crossBladeL: THREE.Group;
+  private crossBladeR: THREE.Group;
   private staffSteelMat: THREE.MeshStandardMaterial;
   private staffAccentMat: THREE.MeshStandardMaterial;
   length = 1.44;
+  private targetLength = 1.44;
+  private bladeWidthMul = 1.0;
+  private targetWidthMul = 1.0;
   on = false;
   staffMode = false;
+  weaponForm: BladeConfigId = 'single';
   vaapadIntensity = 0; // 0..1 Vaapad electrical plasma arc intensity
   unblockableGlow = 0; // 0..1 orange unblockable telegraph intensity
   private baseColorHex: number;
   private ext = 0; // 0..1 ignition
   private ext2 = 0; // 0..1 second staff blade ignition
+  private crossExt = 0; // 0..1 staggered crossguard side quillon ignition
   hiltLocal = new THREE.Vector3();
   dirLocal = new THREE.Vector3(0, 1, 0);
   tipSpeed = 0;
@@ -584,6 +594,59 @@ export class Saber {
     this.staffHilt.visible = false;
     this.group.add(this.staffHilt);
 
+    // Crossguard side quillon vents & extended two-hand greatsaber counterweight grip
+    this.crossguardHilt = new THREE.Group();
+    const cgVentGeo = new THREE.CylinderGeometry(0.016, 0.02, 0.056, 10);
+    cgVentGeo.rotateZ(Math.PI * 0.5);
+    const cgCollarGeo = new THREE.CylinderGeometry(0.019, 0.019, 0.012, 10);
+    cgCollarGeo.rotateZ(Math.PI * 0.5);
+    const cgVentL = new THREE.Mesh(cgVentGeo, this.staffSteelMat);
+    cgVentL.position.set(0.022, -0.016, 0);
+    const cgVentR = new THREE.Mesh(cgVentGeo, this.staffSteelMat);
+    cgVentR.position.set(-0.022, -0.016, 0);
+    const cgCollarL = new THREE.Mesh(cgCollarGeo, this.staffAccentMat);
+    cgCollarL.position.set(0.044, -0.016, 0);
+    const cgCollarR = new THREE.Mesh(cgCollarGeo, this.staffAccentMat);
+    cgCollarR.position.set(-0.044, -0.016, 0);
+    const cgSpine = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.019, 0.042, 12), this.staffAccentMat);
+    cgSpine.position.y = -0.016;
+    const cgExtGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.0175, 0.0195, 0.135, 12), this.staffSteelMat);
+    cgExtGrip.position.y = -0.255;
+    const cgPommel = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.015, 0.036, 10), this.staffAccentMat);
+    cgPommel.position.y = -0.335;
+    this.crossguardHilt.add(cgVentL, cgVentR, cgCollarL, cgCollarR, cgSpine, cgExtGrip, cgPommel);
+    this.crossguardHilt.visible = false;
+    this.group.add(this.crossguardHilt);
+
+    // Sleek speed-shoto tapered emitter shroud
+    this.shotoCollar = new THREE.Group();
+    const shShroud = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.022, 0.036, 12), this.staffAccentMat);
+    shShroud.position.y = -0.012;
+    this.shotoCollar.add(shShroud);
+    this.shotoCollar.visible = false;
+    this.group.add(this.shotoCollar);
+
+    // Twin unstable crossguard plasma quillons (share bladeGeos & bladeMats, zero extra lights)
+    const makeQuillonGroup = (rotZ: number, posX: number): THREE.Group => {
+      const g = new THREE.Group();
+      const c = new THREE.Mesh(bladeGeos.core, bladeMats.coreMat);
+      const ig = new THREE.Mesh(bladeGeos.inner, bladeMats.innerMat);
+      const og = new THREE.Mesh(bladeGeos.outer, bladeMats.outerMat);
+      const tf = new THREE.Mesh(bladeGeos.throat, bladeMats.throatMat);
+      c.renderOrder = 1;
+      ig.renderOrder = 2;
+      og.renderOrder = 3;
+      tf.renderOrder = 4;
+      g.add(c, ig, og, tf);
+      g.position.set(posX, -0.016, 0);
+      g.rotation.z = rotZ;
+      g.visible = false;
+      this.group.add(g);
+      return g;
+    };
+    this.crossBladeL = makeQuillonGroup(-Math.PI * 0.5, 0.044);
+    this.crossBladeR = makeQuillonGroup(Math.PI * 0.5, -0.044);
+
     this.blade2 = new THREE.Group();
     this.coreMesh2 = new THREE.Mesh(bladeGeos.core, bladeMats.coreMat);
     this.innerGlow2 = new THREE.Mesh(bladeGeos.inner, bladeMats.innerMat);
@@ -645,8 +708,30 @@ export class Saber {
   get extended() { return this.ext; }
   get config(): SaberConfig | null { return this.activeConfig; }
 
+  setWeaponForm(form: BladeConfigId, immediate = false): void {
+    this.weaponForm = form;
+    this.staffMode = form === 'staff';
+    if (form === 'shoto') {
+      this.targetLength = 1.10;
+      this.targetWidthMul = 0.78;
+    } else if (form === 'staff') {
+      this.targetLength = 1.28;
+      this.targetWidthMul = 0.96;
+    } else if (form === 'crossguard') {
+      this.targetLength = 1.72;
+      this.targetWidthMul = 1.34;
+    } else {
+      this.targetLength = 1.44;
+      this.targetWidthMul = 1.0;
+    }
+    if (immediate) {
+      this.length = this.targetLength;
+      this.bladeWidthMul = this.targetWidthMul;
+    }
+  }
+
   /**
-   * Apply a Fallen-Order style SaberConfig live: swaps Kyber crystal color, single/staff mode,
+   * Apply a Fallen-Order style SaberConfig live: swaps Kyber crystal color, single/shoto/staff/crossguard mode,
    * and either mounts Mace Windu's GLB (`assets/fotg/mace_saber.glb`) or builds the modular hilt parts.
    */
   applySaberConfig(cfg: SaberConfig): void {
@@ -657,7 +742,7 @@ export class Saber {
     const finish = getMaterialFinishSpec(cfg.materialFinish);
     this.setColor(crystal.hex);
     this.bladeUniforms.uCoreColor.value.setHex(crystal.coreHex);
-    this.staffMode = cfg.bladeConfig === 'staff';
+    this.setWeaponForm(cfg.bladeConfig, true);
 
     const polishedMetal = cfg.materialFinish === 'obsidian' ? 0.80 : Math.max(0.92, Math.min(0.96, finish.metalness));
     const polishedRough = cfg.materialFinish === 'obsidian' ? 0.38 : Math.max(0.16, Math.min(0.32, finish.roughness));
@@ -977,19 +1062,39 @@ export class Saber {
 
   update(dt: number, visible: boolean, emitTrail: boolean) {
     this.group.visible = visible;
-    this.staffHilt.visible = this.staffMode;
+    const isStaff = this.weaponForm === 'staff';
+    const isCrossguard = this.weaponForm === 'crossguard';
+    const isShoto = this.weaponForm === 'shoto';
+    this.staffMode = isStaff;
+    this.staffHilt.visible = isStaff;
+    this.crossguardHilt.visible = isCrossguard;
+    this.shotoCollar.visible = isShoto;
+    const shapeLerp = Math.min(1, 14 * dt);
+    this.length += (this.targetLength - this.length) * shapeLerp;
+    this.bladeWidthMul += (this.targetWidthMul - this.bladeWidthMul) * shapeLerp;
     this.ext = Math.max(0, Math.min(1, this.ext + (this.on ? 7.5 : -6.5) * dt));
-    this.ext2 = Math.max(0, Math.min(1, this.ext2 + (this.on && this.staffMode ? 7.5 : -7.5) * dt));
+    this.ext2 = Math.max(0, Math.min(1, this.ext2 + (this.on && isStaff ? 7.5 : -7.5) * dt));
+    const crossActive = this.on && isCrossguard && this.ext > 0.42;
+    this.crossExt = Math.max(0, Math.min(1, this.crossExt + (crossActive ? 11.0 : -9.0) * dt));
     this.blade.visible = this.ext > 0.01;
     this.blade2.visible = this.ext2 > 0.01;
-    this.flickerT += dt * (45 + this.vaapadIntensity * 32);
+    const showCross = this.crossExt > 0.01;
+    this.crossBladeL.visible = showCross;
+    this.crossBladeR.visible = showCross;
+    this.flickerT += dt * (45 + this.vaapadIntensity * 32 + (isCrossguard ? 14 : 0));
     this.shaderTime += dt;
     const isCrimsonBled = this.activeConfig?.crystalColor === 'crimson';
-    const unstableAmt = Math.min(1, this.vaapadIntensity + this.unblockableGlow * 0.85 + (isCrimsonBled ? 0.35 : 0));
-    const instability = 1 + this.vaapadIntensity * 0.9 + this.unblockableGlow * 0.6;
+    const unstableAmt = Math.min(
+      1,
+      this.vaapadIntensity + this.unblockableGlow * 0.85 + (isCrimsonBled ? 0.35 : 0) + (isCrossguard ? 0.42 : 0),
+    );
+    const instability = 1 + this.vaapadIntensity * 0.9 + this.unblockableGlow * 0.6 + (isCrossguard ? 0.45 : 0);
     const pulse = 1 + (Math.sin(this.flickerT) * 0.035 + Math.sin(this.flickerT * 2.3) * 0.022) * instability;
-    this.blade.scale.set(pulse, this.ext * this.length, pulse);
-    this.blade2.scale.set(pulse, this.ext2 * this.length, pulse);
+    const wScale = pulse * this.bladeWidthMul;
+    this.blade.scale.set(wScale, this.ext * this.length, wScale);
+    this.blade2.scale.set(wScale, this.ext2 * this.length, wScale);
+    this.crossBladeL.scale.set(wScale * 0.54, this.crossExt * 0.22, wScale * 0.54);
+    this.crossBladeR.scale.set(wScale * 0.54, this.crossExt * 0.22, wScale * 0.54);
     this.throatFlare.visible = this.ext > 0.05;
     this.throatFlare2.visible = this.ext2 > 0.05;
 
@@ -1012,7 +1117,12 @@ export class Saber {
     ((this.trailMesh.material as THREE.ShaderMaterial).uniforms.color.value as THREE.Color).copy(_tmpCol);
     this.lightColor.copy(_tmpCol);
     this.lightIntensity = visible
-      ? this.ext * (4.5 + (emitTrail ? 2.5 : 0) + (this.staffMode ? 1.5 : 0) + this.vaapadIntensity * 1.8 + this.unblockableGlow * 2.2)
+      ? this.ext *
+        (4.5 +
+          (emitTrail ? 2.5 : 0) +
+          (this.staffMode ? 1.5 : isCrossguard ? 1.3 : isShoto ? -0.4 : 0) +
+          this.vaapadIntensity * 1.8 +
+          this.unblockableGlow * 2.2)
       : 0;
 
     // Animate Vaapad Form VII electrical plasma arc wisps along the blade

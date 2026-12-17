@@ -9,6 +9,7 @@ import {
   STANCES,
   Swing,
   swingForStance,
+  type AttackWeight,
 } from '../combat/saber';
 import { getRecommendedStance, makeGlintSprite } from '../combat/glintFx';
 import { loadSaberConfig, type SaberConfig } from '../core/saberConfig';
@@ -154,7 +155,8 @@ export class Player {
   // Ghost of Tsushima 4-Stance Counter Lightsaber Combat
   saberLocked = false; // True in Act I of Escape the Order (Force-only tutorial without lightsaber)
   onForcePush?: (origin: THREE.Vector3, dir: THREE.Vector3) => void;
-  stance = 0; // 0=Stone (1-Blade), 1=Water (1 Blaster), 2=Wind (2-Blade), 3=Moon (Swarm / Vaapad)
+  stance = 0; // 0=Medium (Single), 1=Fast (Shoto), 2=Double (Staff), 3=Heavy (Crossguard)
+  private lastNonStaffStance = 0;
   vaapadResonance = 0; // 0..100 Form VII Moon-Vaapad resonance gauge (>85 = Abyss Edge)
   resolve = 2.0; // 0..4 Golden Resolve Orbs (Heavenly Strike / Force Breath Heal)
   readonly maxResolve = 4.0;
@@ -213,9 +215,13 @@ export class Player {
   } | null = null;
   private saberThrowCD = 0;
   private chain = 0;
+  private prevSwingWeight: AttackWeight | null = null;
+  private comboHasLight = false;
+  private comboHasHeavy = false;
   private recoverT = 0;
   private queued = false;
   private attackHeld = false;
+  private heavyHeld = false;
   blockHeld = false;
   blockZoom = 0;
 
@@ -575,10 +581,18 @@ export class Player {
     }
   }
 
-  /** Apply a Fallen-Order Lightsaber Workbench configuration live onto the player's saber. */
+  /** Apply a Fallen-Order Lightsaber Workbench configuration live onto the player's saber & matching stance. */
   applySaberConfig(cfg: SaberConfig) {
     this.saberConfig = { ...cfg };
-    // Dual-Blade Staff is an independent weapon toggle that works seamlessly across all 4 stances!
+    const formToStance: Record<SaberConfig['bladeConfig'], number> = {
+      single: 0,
+      shoto: 1,
+      staff: 2,
+      crossguard: 3,
+    };
+    const mappedStance = formToStance[cfg.bladeConfig] ?? 0;
+    this.stance = mappedStance;
+    if (mappedStance !== 2) this.lastNonStaffStance = mappedStance;
     this.avatar.saber.applySaberConfig(cfg);
   }
 
@@ -733,13 +747,13 @@ export class Player {
     return best;
   }
 
-  /** True if the player blocks an incoming melee/ranged attack from `from`. Moon Stance covers 360 deg! */
+  /** True if the player blocks an incoming melee/ranged attack from `from`. Double-Blade Staff covers 360 deg! */
   isBlocking(from: THREE.Vector3): boolean {
     if (this.mode !== 'foot' || this.dead || this.isRolling || !this.saberOn || this.avatar.saber.extended < 0.85) return false;
     if (this.swing && this.swing.kind !== 'normal' && this.swing.kind !== 'heavy') return false;
     if (this.swing && this.swing.t / this.swing.dur < 0.72) return false;
-    // Moon Stance (Form VII Vaapad-Djem So): 360-deg simultaneous multi-bolt deflection arc!
-    if (this.stance === 3 && this.blockHeld) return true;
+    // Double-Blade Staff (Stance 2): 360-deg simultaneous multi-bolt deflection arc!
+    if (this.stance === 2 && this.blockHeld) return true;
     const up = this.upVec(_pUp);
     _d.copy(from).sub(this.pos);
     _d.addScaledVector(up, -_d.dot(up));
@@ -818,9 +832,9 @@ export class Player {
       return 'hit';
     }
 
-    // 3. Wind Stance Heavy Wind-up Auto-Parry vs spinning double-blade / polearm strikes!
+    // 3. Heavy Crossguard Stance Heavy Wind-up Auto-Parry vs spinning double-blade / polearm strikes!
     if (
-      this.stance === 2 &&
+      this.stance === 3 &&
       this.swing?.windAutoParry &&
       this.swing.t <= this.swing.dur * 0.44 &&
       attacker?.isDoubleBlade
@@ -828,13 +842,13 @@ export class Player {
       const mid = this.pos.clone().setY(this.pos.y + 1.25).addScaledVector(this.forward, 0.8);
       this.addResolve(0.5);
       this.force = Math.min(100, this.force + 18);
-      this.game.fx.burst(mid, 0x66f0a8, 42, 8.8, { life: 0.42 });
+      this.game.fx.burst(mid, 0xc870ff, 42, 8.8, { life: 0.42 });
       this.game.fx.flash(mid, 0xffffff, 1.2, 0.16);
       this.game.audio.parryChime(mid);
       this.game.audio.clash(mid);
       this.game.hitStop(0.055);
       this.game.cam.shake(0.36);
-      this.game.hud.flashCombatBanner('WIND AUTO-PARRY!', '#66f0a8');
+      this.game.hud.flashCombatBanner('CROSSGUARD AUTO-PARRY!', '#c870ff');
       return 'parry';
     }
 
@@ -948,15 +962,25 @@ export class Player {
     if (this.saberLocked) return;
     const next = ((id % STANCES.length) + STANCES.length) % STANCES.length;
     const sab = this.avatar.saber;
+    const prevForm = sab.weaponForm;
     if (!sab.on) {
       this.avatar.setSaberOn(true, this.game.audio, this.pos);
     }
     this.stance = next;
+    if (next !== 2) this.lastNonStaffStance = next;
     this.chain = 0;
+    this.prevSwingWeight = null;
+    this.comboHasLight = false;
+    this.comboHasHeavy = false;
     this.wrongStancePulseT = 0;
-    this.game.audio.stanceSwitch(next);
-    this.game.input.rumble(55, 0.22, 0.18);
     const st = STANCES[next];
+    sab.setWeaponForm(st.weaponForm);
+    this.saberConfig.bladeConfig = st.weaponForm;
+    this.game.audio.stanceSwitch(next);
+    if ((st.weaponForm === 'staff' || st.weaponForm === 'crossguard') && prevForm !== st.weaponForm) {
+      this.game.audio.saberOn(this.pos);
+    }
+    this.game.input.rumble(55, 0.22, 0.18);
     this.game.hud.toast(`${st.name} (${st.form})`, st.color);
   }
 
@@ -966,14 +990,8 @@ export class Player {
 
   toggleStaffMode() {
     if (this.saberLocked) return;
-    const sab = this.avatar.saber;
-    if (!sab.on) {
-      this.avatar.setSaberOn(true, this.game.audio, this.pos);
-    }
-    sab.staffMode = !sab.staffMode;
-    this.game.audio.saberOn(this.pos);
-    this.game.input.rumble(65, 0.25, 0.22);
-    this.game.hud.toast(sab.staffMode ? 'Dual-Blade Staff Active!' : 'Single Blade Active', STANCES[this.stance].color);
+    const target = this.stance === 2 ? this.lastNonStaffStance : 2;
+    this.setStance(target);
   }
 
   cycleForcePower(dir = 1) {
@@ -1301,6 +1319,7 @@ export class Player {
     }
 
     this.attackHeld = !padCanWheel && inp.padDown(PAD.X);
+    this.heavyHeld = !padCanWheel && !nearVehicle && sab.on && inp.padDown(PAD.Y);
     const freshBlockTap = this.blockHeld && (performance.now() * 0.001 - this.blockRealStart) < 0.14;
     const spinCombo = freshBlockTap || (inp.mousePressed(2) && (fireLight || fireHeavy));
 
@@ -1344,15 +1363,21 @@ export class Player {
         } else if (this.swing) {
           this.queued = true;
           this.queuedHeavy = fireHeavy;
-        } else if (this.recoverT <= 0) {
+        } else if (this.recoverT > 0 && this.chain > 0) {
+          this.recoverT = 0;
+          this.startSwing(fireHeavy ? 'heavy' : 'normal');
+        } else if (this.recoverT > 0) {
+          this.queued = true;
+          this.queuedHeavy = fireHeavy;
+        } else {
           this.startSwing(fireHeavy ? 'heavy' : 'normal');
         }
       }
     }
 
-    // Hold gamepad Square to keep light-combo chaining cleanly
-    if (sab.on && !this.saberThrow && !this.swing && !this.isRolling && !this.blockHeld && !this.gripTarget && !this.flashActive && !this.forceLightningActive && this.recoverT <= 0 && this.attackHeld) {
-      this.startSwing('normal');
+    // Hold gamepad Square or Triangle to keep 5-hit combo chaining cleanly
+    if (sab.on && !this.saberThrow && !this.swing && !this.isRolling && !this.blockHeld && !this.gripTarget && !this.flashActive && !this.forceLightningActive && this.recoverT <= 0 && (this.attackHeld || this.heavyHeld)) {
+      this.startSwing(this.heavyHeld && !this.attackHeld ? 'heavy' : 'normal');
     }
   }
 
@@ -1584,25 +1609,47 @@ export class Player {
       this.game.hud.toast('COMBO: FORCE DASH STRIKE', '#70e8ff');
     } else {
       const isHeavy = kind === 'heavy';
-      const maxChain = isHeavy ? st.heavyChain : st.chain;
+      const weight: AttackWeight = isHeavy ? 'heavy' : 'light';
+      const maxChain = Math.max(st.chain, st.heavyChain);
       const stepIdx = this.chain % maxChain;
-      const res = swingForStance(this.stance, isHeavy ? 'heavy' : 'light', stepIdx);
-      const durScale = isHeavy
-        ? (this.stance === 1 ? 0.92 : this.stance === 0 ? 1.05 : 1.32)
-        : (res.spinFinisher ? 1.12 : 1.0);
-      const dmgScale = isHeavy ? (res.spinFinisher ? 1.55 : 1.28) : (res.spinFinisher ? 1.22 : 1.0);
+      if (stepIdx === 0) {
+        this.prevSwingWeight = null;
+        this.comboHasLight = false;
+        this.comboHasHeavy = false;
+      }
+      const isMixup = stepIdx > 0 && this.prevSwingWeight !== null && this.prevSwingWeight !== weight;
+      if (isHeavy) this.comboHasHeavy = true;
+      else this.comboHasLight = true;
+      const isMixedFinisher = stepIdx === maxChain - 1 && this.comboHasLight && this.comboHasHeavy;
+
+      const res = swingForStance(this.stance, weight, stepIdx);
+      const lightStepMul = [1.0, 1.05, 1.12, 1.18, 1.32][stepIdx] ?? 1.0;
+      const heavyStepMul = [1.22, 1.28, 1.36, 1.44, 1.68][stepIdx] ?? 1.28;
+      const durScale =
+        (isHeavy
+          ? (this.stance === 1 ? 0.96 : this.stance === 0 ? 1.08 : this.stance === 2 ? 1.22 : 1.30)
+          : (res.spinFinisher ? 1.12 : 1.0)) *
+        (isMixup ? 0.94 : 1.0);
+      const dmgScale =
+        (isHeavy ? heavyStepMul : lightStepMul) *
+        (isMixup ? 1.12 : 1.0) *
+        (isMixedFinisher ? 1.10 : 1.0);
+      const staggerBase = isHeavy ? st.heavyStaggerDmg : st.staggerDmg;
+      const staggerScaled = Math.round(
+        staggerBase * (isMixup ? 1.18 : 1.0) * (res.spinFinisher ? 1.30 : 1.0),
+      );
       this.swing = {
         u: res.u,
         t: 0,
         dur: st.dur * durScale * speedMul,
         dmg: Math.round(st.dmg * dmgScale * dmgMul),
-        staggerDmg: isHeavy ? st.heavyStaggerDmg : st.staggerDmg,
+        staggerDmg: staggerScaled,
         stanceId: this.stance,
         kind,
         arc: res.arc,
-        weight: isHeavy ? 'heavy' : 'light',
+        weight,
         unblockable: false,
-        windAutoParry: isHeavy && this.stance === 2,
+        windAutoParry: isHeavy && this.stance === 3,
         aoeRadius: res.aoeRadius,
         hit: new Set(),
         chain: stepIdx,
@@ -1612,6 +1659,7 @@ export class Player {
         stepX: res.stepX,
         stepZ: res.stepZ,
         spinFinisher: res.spinFinisher,
+        mixedFinisher: isMixedFinisher,
         bodyDip: res.bodyDip,
         bodyLeanX: res.bodyLeanX,
         bodyLeanZ: res.bodyLeanZ,
@@ -1619,9 +1667,10 @@ export class Player {
         kickSide: res.kickSide,
         lungeStride: res.lungeStride,
       };
+      this.prevSwingWeight = weight;
       this.chain = (stepIdx + 1) % maxChain;
       if (this.isVaapad) {
-        this.vaapadResonance = Math.min(100, this.vaapadResonance + (isHeavy ? 12 : 7));
+        this.vaapadResonance = Math.min(100, this.vaapadResonance + (isHeavy ? 12 : 7) + (isMixup ? 4 : 0));
       }
     }
     this.queued = false;
@@ -2849,43 +2898,69 @@ export class Player {
     }
     this.clampWorld();
 
-    // Swing progression + Ghost of Tsushima 4-stance combo chain window
+    // Swing progression + Ghost of Tsushima mixable 5-hit stance combo chain window
+    this.advanceSwingChain(h);
+
+    this.updateBladeHits();
+  }
+
+  /** Advance active saber swing timing and seamlessly chain mixable Light/Heavy 5-hit stance combos. */
+  private advanceSwingChain(h: number): void {
+    const st = STANCES[this.stance];
     if (this.swing) {
       this.swing.t += h;
       const isHeavy = this.swing.kind === 'heavy' || this.swing.weight === 'heavy';
       if (!this.swing.whooshed && this.swing.t >= this.swing.dur * (isHeavy ? 0.28 : 0.18)) {
         this.swing.whooshed = true;
-        const basePitch = isHeavy ? 1.38 : this.stance === 3 ? 1.32 : this.stance === 1 ? 0.94 : 1.12;
-        game.audio.swing(basePitch + this.swing.chain * 0.06);
+        const basePitch = st.swingPitch * (isHeavy ? 0.88 : 1.0);
+        this.game.audio.swing(basePitch + this.swing.chain * 0.045);
       }
-      const st = STANCES[this.stance];
-      const maxChain = isHeavy ? st.heavyChain : st.chain;
+      const maxChain = Math.max(st.chain, st.heavyChain);
       const chainableKind = this.swing.kind === 'normal' || this.swing.kind === 'heavy';
-      const wantsChain = chainableKind && (this.queued || this.attackHeld) && this.swing.chain < maxChain - 1;
-      const chainReady = wantsChain && this.swing.t >= this.swing.dur * 0.76;
+      const holdNext = this.attackHeld || this.heavyHeld;
+      const wantsChain = chainableKind && (this.queued || holdNext) && this.swing.chain < maxChain - 1;
+      const cancelFrac = isHeavy ? 0.78 : 0.72;
+      const chainReady = wantsChain && this.swing.t >= this.swing.dur * cancelFrac;
+      const nextKind: 'normal' | 'heavy' = this.queued
+        ? (this.queuedHeavy ? 'heavy' : 'normal')
+        : (this.heavyHeld && !this.attackHeld ? 'heavy' : 'normal');
       const done = this.swing.kind === 'dfa' ? this.grounded && this.swing.t > 0.25 : this.swing.t >= this.swing.dur;
       if (chainReady) {
-        const nextKind = this.queuedHeavy ? 'heavy' : 'normal';
         this.swing = null;
         this.startSwing(nextKind);
       } else if (done) {
-        const kind = this.swing.kind;
-        const nextKind = this.queuedHeavy ? 'heavy' : 'normal';
+        const wasFinisher = chainableKind && this.swing.chain >= maxChain - 1;
         this.swing = null;
-        if ((kind === 'normal' || kind === 'heavy') && (this.queued || this.attackHeld)) {
-          if (wantsChain) this.startSwing(nextKind);
-          else { this.chain = 0; this.recoverT = st.recover; this.queued = false; this.queuedHeavy = false; }
+        if (chainableKind && wantsChain) {
+          this.startSwing(nextKind);
         } else {
-          this.recoverT = st.recover;
+          this.recoverT = wasFinisher ? st.recover * 1.15 : st.recover * 0.85;
+          if (wasFinisher) {
+            this.chain = 0;
+            this.prevSwingWeight = null;
+            this.comboHasLight = false;
+            this.comboHasHeavy = false;
+          }
           this.queued = false;
           this.queuedHeavy = false;
         }
       }
-    } else if (this.recoverT < -0.55) {
+    } else if (
+      this.queued &&
+      this.recoverT <= 0 &&
+      !this.isRolling &&
+      !this.blockHeld &&
+      !this.saberThrow &&
+      this.saberOn
+    ) {
+      const nextKind: 'normal' | 'heavy' = this.queuedHeavy ? 'heavy' : 'normal';
+      this.startSwing(nextKind);
+    } else if (this.recoverT < -0.68) {
       this.chain = 0;
+      this.prevSwingWeight = null;
+      this.comboHasLight = false;
+      this.comboHasHeavy = false;
     }
-
-    this.updateBladeHits();
   }
 
   /**
@@ -3212,41 +3287,8 @@ export class Player {
     surfaceBasis(this.surfUp, _pEast, _pNorth);
     this.yaw = Math.atan2(this.surfFwd.dot(_pEast), -this.surfFwd.dot(_pNorth));
 
-    // Swing progression + Ghost of Tsushima 4-stance combo chain window
-    if (this.swing) {
-      this.swing.t += h;
-      const isHeavy = this.swing.kind === 'heavy' || this.swing.weight === 'heavy';
-      if (!this.swing.whooshed && this.swing.t >= this.swing.dur * (isHeavy ? 0.28 : 0.18)) {
-        this.swing.whooshed = true;
-        const basePitch = isHeavy ? 1.38 : this.stance === 3 ? 1.32 : this.stance === 1 ? 0.94 : 1.12;
-        game.audio.swing(basePitch + this.swing.chain * 0.06);
-      }
-      const st = STANCES[this.stance];
-      const maxChain = isHeavy ? st.heavyChain : st.chain;
-      const chainableKind = this.swing.kind === 'normal' || this.swing.kind === 'heavy';
-      const wantsChain = chainableKind && (this.queued || this.attackHeld) && this.swing.chain < maxChain - 1;
-      const chainReady = wantsChain && this.swing.t >= this.swing.dur * 0.76;
-      const done = this.swing.kind === 'dfa' ? this.grounded && this.swing.t > 0.25 : this.swing.t >= this.swing.dur;
-      if (chainReady) {
-        const nextKind = this.queuedHeavy ? 'heavy' : 'normal';
-        this.swing = null;
-        this.startSwing(nextKind);
-      } else if (done) {
-        const kind = this.swing.kind;
-        const nextKind = this.queuedHeavy ? 'heavy' : 'normal';
-        this.swing = null;
-        if ((kind === 'normal' || kind === 'heavy') && (this.queued || this.attackHeld)) {
-          if (wantsChain) this.startSwing(nextKind);
-          else { this.chain = 0; this.recoverT = st.recover; this.queued = false; this.queuedHeavy = false; }
-        } else {
-          this.recoverT = st.recover;
-          this.queued = false;
-          this.queuedHeavy = false;
-        }
-      }
-    } else if (this.recoverT < -0.55) {
-      this.chain = 0;
-    }
+    // Swing progression + Ghost of Tsushima mixable 5-hit stance combo chain window
+    this.advanceSwingChain(h);
 
     this.updateBladeHits();
   }
@@ -3505,6 +3547,9 @@ export class Player {
           e.knockback(push.clone().multiplyScalar(11.5).addScaledVector(up, 3.4));
         }
         this.lastSaberHitT = this.game.time;
+        if (this.swing.mixedFinisher) {
+          this.addResolve(0.20);
+        }
         if (this.isVaapad) {
           this.vaapadResonance = Math.min(100, this.vaapadResonance + (isHeavy ? 18 : 14));
         }
@@ -3773,6 +3818,7 @@ export class Player {
     let preLiftL = 0;
     let preLiftR = 0;
     let totalPelvisDrop = 0;
+    let airJumpLift = 0;
     const domSph = isSph ? resolveDominantSphericalBody(this.pos, this.game.activeSphericalBodies, _pDomRes) : null;
     const centerGroundH = this.pos.dot(frameUp);
 
@@ -3820,6 +3866,12 @@ export class Player {
       }
     } else {
       this.smoothSlopeDrop = dt > 0 ? damp(this.smoothSlopeDrop, 0, 14, dt) : 0;
+      if (!this.grounded && !this.swimming) {
+        av.hips.getWorldPosition(_pFootWL);
+        const animHipsY = av.root.worldToLocal(_pFootLocal.copy(_pFootWL)).y;
+        const airHipsDy = clamp(animHipsY - 0.94, -0.28, 0.34);
+        airJumpLift = clamp(airHipsDy + clamp(vertVel * 0.015, -0.08, 0.14), -0.24, 0.36);
+      }
     }
 
     if (this.saberThrow) {
@@ -3846,8 +3898,16 @@ export class Player {
         _d.x = -_d.x;
         _d.normalize();
       }
-      // Shift target hilt vertically with pelvis crouch/slope drop so arms remain comfortably bent
-      _h.y = Math.max(0.42, _h.y + totalPelvisDrop);
+      // Shift target hilt vertically with pelvis crouch/slope drop or airborne jump height so arms track body motion
+      _h.y = Math.max(0.42, _h.y + totalPelvisDrop + airJumpLift);
+      if (!this.grounded && !this.swimming && !this.swing && !this.blockHeld) {
+        _h.z -= 0.04;
+        _d.y += clamp(vertVel * 0.025, -0.14, 0.22);
+        _d.normalize();
+      }
+      if (!canGroundFeet) {
+        _d.applyQuaternion(av.body.quaternion).normalize();
+      }
       // Smoothly damp hilt & blade direction so Staff and directional transitions feel silky, never snappy!
       if (!this.hasSmoothSaber || dt <= 0) {
         this.smoothHilt.copy(_h);
@@ -4075,16 +4135,35 @@ export class Player {
     }
 
     av.syncMaceWinduSkin(this.footGroundInfo, dt);
-    if (av.maceWinduSkin && !this.saberThrow && swingPose && !this.saberLocked) {
-      // Lock Mace Windu's purple saber hilt precisely onto his animated Mixamo hand (or prosthetic claw / left hand)
-      if (av.maceWinduMissingArm) {
-        av.maceWinduSkin.getLeftHandWorldPosition(_a);
-      } else {
-        av.maceWinduSkin.getRightHandWorldPosition(_a);
+    av.root.updateMatrixWorld(true);
+    if (armed && !this.saberThrow && !this.saberLocked) {
+      if (swingPose) {
+        if (av.maceWinduSkin) {
+          // Lock Mace Windu's purple saber hilt precisely onto his animated Mixamo hand (or prosthetic claw / left hand)
+          if (av.maceWinduMissingArm) {
+            av.maceWinduSkin.getLeftHandWorldPosition(_a);
+          } else {
+            av.maceWinduSkin.getRightHandWorldPosition(_a);
+          }
+          av.root.worldToLocal(_a);
+          sab.pose(_a, this.smoothDir);
+        }
+      } else if (!this.isRolling) {
+        // Force Double-Jump somersault (`doubleJumpT > 0`) or non-rolling airborne clip: keep saber welded to live flipping hand!
+        if (av.maceWinduSkin) {
+          av.maceWinduSkin.getHandGripWorldPose(av.maceWinduMissingArm, _a, _b);
+        } else {
+          av.getHandGripWorldPose('R', _a, _b);
+        }
+        av.root.worldToLocal(_a);
+        av.root.getWorldQuaternion(_pQuat).invert();
+        _b.applyQuaternion(_pQuat).normalize();
+        sab.pose(_a, _b);
+        this.smoothHilt.copy(_a);
+        this.smoothDir.copy(_b);
+        this.hasSmoothSaber = true;
       }
-      av.root.updateMatrixWorld(true);
-      av.root.worldToLocal(_a);
-      sab.pose(_a, this.smoothDir);
+      sab.group.updateMatrixWorld(true);
     }
     sab.vaapadIntensity = this.isVaapad && armed ? clamp(this.vaapadResonance / 100, 0, 1) : 0;
     sab.unblockableGlow = this.swing?.unblockable ? 1 : 0;
@@ -4093,7 +4172,7 @@ export class Player {
       sab.group.visible = false;
       sab.update(dt, false, false);
     } else {
-      sab.update(dt, (armed || !!this.saberThrow) && !this.isRolling, (!!this.swing && this.bladeActive) || !!this.saberThrow);
+      sab.update(dt, (armed || !!this.saberThrow) && !this.isRolling, (!!this.swing && this.bladeActive) || !!this.saberThrow || (this.doubleJumpT > 0 && armed));
     }
   }
 

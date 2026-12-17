@@ -10,7 +10,7 @@ export type SleevePartId = 'heat_tiles' | 'ribbed_grip' | 'leather_wrap' | 'engr
 export type PommelPartId = 'spiked' | 'ring_hook' | 'balanced_cap' | 'beveled';
 export type MaterialFinishId = 'chrome' | 'electrum_gold' | 'beskar' | 'obsidian' | 'weathered_bronze';
 export type KyberCrystalId = 'amethyst' | 'white' | 'blue' | 'green' | 'gold' | 'cyan' | 'magenta' | 'crimson';
-export type BladeConfigId = 'single' | 'staff';
+export type BladeConfigId = 'single' | 'shoto' | 'staff' | 'crossguard';
 
 export interface SaberConfig {
   hiltStyle: HiltStyleId;
@@ -103,8 +103,10 @@ export const POMMEL_PARTS: readonly SaberPartOption<PommelPartId>[] = [
 ];
 
 export const BLADE_CONFIGS: readonly SaberPartOption<BladeConfigId>[] = [
-  { id: 'single', name: 'Single Blade', note: 'Balanced Form I-VII dueling grip' },
-  { id: 'staff', name: 'Dual-Blade Staff', note: 'Twin opposing plasma emitters' },
+  { id: 'single', name: 'Single Blade', note: 'Medium balanced Form II dueling blade' },
+  { id: 'shoto', name: 'Shoto Blade', note: 'Fast compact speed-dueling blade' },
+  { id: 'staff', name: 'Double-Blade Staff', note: 'Twin opposing crowd-control emitters' },
+  { id: 'crossguard', name: 'Crossguard', note: 'Heavy unstable greatsaber with side vents' },
 ];
 
 export const DEFAULT_SABER_CONFIG: SaberConfig = {

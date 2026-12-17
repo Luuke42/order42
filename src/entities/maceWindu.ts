@@ -1969,6 +1969,43 @@ export class MaceWinduSkin {
     return this.group.getWorldPosition(out);
   }
 
+  getHandGripWorldPose(useLeftHand: boolean, outPos: THREE.Vector3, outDir: THREE.Vector3): void {
+    if (useLeftHand) {
+      this.getLeftHandWorldPosition(outPos);
+    } else {
+      this.getRightHandWorldPosition(outPos);
+    }
+    const elbowObj = useLeftHand
+      ? this.foreArmL
+      : (this.prostheticDroidArm && this.droidForeArmProxy ? this.droidForeArmProxy : this.foreArmR);
+    if (elbowObj) elbowObj.getWorldPosition(_vA);
+    else this.group.getWorldPosition(_vA);
+    const hipsObj = this.hips ?? this.group;
+    const chestObj = this.spine2 ?? this.spine ?? this.group;
+    hipsObj.getWorldPosition(_vB);
+    chestObj.getWorldPosition(_vFrom);
+
+    _vTo.subVectors(outPos, _vA);
+    if (_vTo.lengthSq() > 1e-6) _vTo.normalize();
+    else _vTo.set(0, 1, 0);
+
+    _vUp.subVectors(_vFrom, _vB);
+    if (_vUp.lengthSq() > 1e-6) _vUp.normalize();
+    else _vUp.set(0, 1, 0);
+
+    _vB.subVectors(outPos, _vFrom);
+    if (_vB.lengthSq() > 1e-6) _vB.normalize();
+    else _vB.copy(_vTo);
+
+    outDir
+      .set(0, 0, 0)
+      .addScaledVector(_vTo, 0.68)
+      .addScaledVector(_vUp, 0.42)
+      .addScaledVector(_vB, 0.34);
+    if (outDir.lengthSq() > 1e-6) outDir.normalize();
+    else outDir.set(0, 1, 0);
+  }
+
   /** Align Mace Windu's Mixamo skeleton in real time to `av`'s locomotion, Force-cast, and combat IK pose. */
   syncFromAvatar(av: Avatar, footGround?: MaceFootGroundInfo, dt = 1 / 60): void {
     for (const b of this.controlledBones) {

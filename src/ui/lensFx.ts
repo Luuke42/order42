@@ -152,8 +152,9 @@ export class LensFX {
     }
 
     // Skip 2D canvas redraw when static ignited saber / boost glow state is unchanged frame-to-frame
+    const weaponForm = g.player.avatar.saber.weaponForm;
     if (this.rainBlend <= 0.015 && this.flares.length === 0) {
-      const saberKey = saberGlow > 0 ? (g.player.avatar.saber.staffMode ? 2 : 1) : 0;
+      const saberKey = saberGlow > 0 ? weaponForm : 'off';
       const staticKey = `${saberKey}|${boltGlow > 0 ? 1 : 0}|${boostGlow > 0 ? 1 : 0}`;
       if (staticKey === this.lastDrawKey && this.dirty) return;
       this.lastDrawKey = staticKey;
@@ -185,7 +186,14 @@ export class LensFX {
         ctx.fillRect(0, h * 0.485, w, h * 0.03);
       }
       if (saberGlow > 0.01) {
-        const stanceColor = g.player.avatar.saber.staffMode ? '168, 108, 255' : '79, 216, 255';
+        const stanceColor =
+          weaponForm === 'staff'
+            ? '102, 240, 168'
+            : weaponForm === 'crossguard'
+              ? '200, 112, 255'
+              : weaponForm === 'shoto'
+                ? '86, 216, 255'
+                : '232, 196, 104';
         const gS = ctx.createRadialGradient(w * 0.56, h * 0.56, minDim * 0.05, w * 0.56, h * 0.56, minDim * 0.52);
         gS.addColorStop(0, `rgba(${stanceColor}, 0.08)`);
         gS.addColorStop(1, `rgba(${stanceColor}, 0)`);

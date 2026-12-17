@@ -579,9 +579,17 @@ export class HUD {
           this.set('stance', '<span style="color:#b46cff">FORCE ONLY (NO SABER)</span>', true);
         } else if (p.saberOn) {
           const st = STANCES[p.stance];
-          const staffTag = p.avatar.saber.staffMode ? ' + STAFF' : '';
+          const wf = p.avatar.saber.weaponForm;
+          const formTag =
+            wf === 'staff'
+              ? 'DOUBLE STAFF'
+              : wf === 'crossguard'
+                ? 'CROSSGUARD'
+                : wf === 'shoto'
+                  ? 'SHOTO'
+                  : 'SINGLE';
           const lk = p.gripTarget ? ' / GRIP' : p.lockTarget ? ' / LOCK' : '';
-          this.set('stance', `<span style="color:${st.color}">[ ${st.name}${staffTag} ]</span> <span style="opacity:.6">(${inp.usingGamepad ? 'RT+Btns' : '1-4 / Alt'})</span>${lk}`, true);
+          this.set('stance', `<span style="color:${st.color}">[ ${st.name} // ${formTag} ]</span> <span style="opacity:.6">(${inp.usingGamepad ? 'RT+Btns' : '1-4 / Alt'})</span>${lk}`, true);
         } else {
           this.set('stance', p.flashIntensity > 0.2 ? '<span style="color:#ffe44d">SPEED FORCE</span>' : '<span style="opacity:.65">BLADE HOLSTERED (T / Right)</span>', true);
         }
@@ -2532,7 +2540,12 @@ export class HUD {
     }
     const staffPill = this.byIdCached('sdStaffPill');
     if (staffPill) {
-      staffPill.classList.toggle('on', p.avatar.saber.staffMode);
+      const wf = p.avatar.saber.weaponForm;
+      const wfLabel =
+        wf === 'staff' ? 'STAFF' : wf === 'crossguard' ? 'X-GUARD' : wf === 'shoto' ? 'SHOTO' : 'SINGLE';
+      if (staffPill.textContent !== wfLabel) staffPill.textContent = wfLabel;
+      staffPill.style.color = STANCES[p.stance].color;
+      staffPill.classList.toggle('on', wf !== 'single');
     }
 
     // 4 Golden Resolve Orbs (0..4)
@@ -2655,7 +2668,7 @@ export class HUD {
 
 const HELP_HTML = `<h3 style="margin:0 0 8px;letter-spacing:.06em;text-transform:uppercase">Escape Order 42 - Controls (Keyboard+Mouse, DualShock/Xbox &amp; Mobile Touch)</h3>
 <table>
-<tr><td>Lightsaber 4-Stance &amp; Glint Combat</td><td><b>KB/Mouse:</b> <b>1 / 2 / 3 / 4</b> or <b>Wheel</b> or hold <b>Alt</b> (Slow-Mo Diamond) to switch Counter Stances: <b>Stone</b> (vs 1-Blade), <b>Water</b> (vs 1 Blaster/Shield), <b>Wind</b> (vs 2-Blade/Brutes + Heavy Auto-Parry), <b>Moon</b> (vs Swarms/Droids + 360 Deflect &amp; Vaapad) | <b>T</b> Ignite/Holster | <b>U</b> Dual-Blade Staff toggle (works in all 4 stances!) | <b>LMB</b> instant Light Attack | <b>Shift + LMB or Middle Click (MMB)</b> Heavy Stagger Breaker (2.6x Posture dmg in counter stance!) | <b>RMB</b> Block &amp; <b>Blue Glint Parry / Perfect Parry</b> (slow-mo riposte!) | <b>C</b> Evade &amp; <b>Red Glint Perfect Dodge</b> (slow-mo counter!) | <b>R / G</b> Heavenly Strike (1 Resolve) | <b>H</b> Force Breath Heal (1 Resolve, +45 HP) | <b>Tab</b> Lock-On | <b>F</b> Workbench &amp; Holocron<br><b>DualShock/Pad:</b> Hold <b>R2/RT + A/B/X/Y</b> Slow-Mo Stance Wheel (works with all Force Powers; quick RT tap fires Push/Throw; or <b>D-Pad Up</b> cycle) | <b>D-Pad Left</b> Staff | <b>D-Pad Right</b> Ignite | <b>Square</b> Light | <b>Triangle (or RB locked-on)</b> Heavy Stagger | <b>L2</b> Block / Blue Glint Parry | <b>Circle</b> Evade / Red Glint Perfect Dodge | <b>LB + RB</b> Heavenly Strike | <b>D-Pad Down</b> Force Breath Heal | <b>R3</b> Lock-On</td></tr>
+<tr><td>Lightsaber 4-Stance &amp; Glint Combat</td><td><b>KB/Mouse:</b> <b>1 / 2 / 3 / 4</b> or <b>Wheel</b> or hold <b>Alt</b> (Slow-Mo Diamond) to switch Blade Form &amp; Counter Stance: <b>Medium</b> (Single Blade vs 1-Blade Duelists), <b>Fast</b> (Shoto Speed Blade vs 1 Blaster &amp; Scouts), <b>Double</b> (Double-Blade Staff vs Blaster Swarms + 360 Deflect), <b>Heavy</b> (Crossguard Greatsaber vs Heavy Armor/AT-ST/B2/2-Blade + Heavy Auto-Parry &amp; Vaapad) | <b>T</b> Ignite/Holster | <b>U</b> Quick Double-Staff toggle | <b>LMB</b> Light Attack &amp; <b>Shift + LMB or Middle Click (MMB)</b> Heavy Stagger (freely mixable 5-hit combos per stance!) | <b>RMB</b> Block &amp; <b>Blue Glint Parry / Perfect Parry</b> (slow-mo riposte!) | <b>C</b> Evade &amp; <b>Red Glint Perfect Dodge</b> (slow-mo counter!) | <b>R / G</b> Heavenly Strike (1 Resolve) | <b>H</b> Force Breath Heal (1 Resolve, +45 HP) | <b>Tab</b> Lock-On | <b>F</b> Workbench &amp; Holocron<br><b>DualShock/Pad:</b> Hold <b>R2/RT + A/B/X/Y</b> Slow-Mo Stance Wheel (works with all Force Powers; quick RT tap fires Push/Throw; or <b>D-Pad Up</b> cycle) | <b>D-Pad Left</b> Double-Staff | <b>D-Pad Right</b> Ignite | <b>Square</b> Light | <b>Triangle (or RB locked-on)</b> Heavy Stagger | <b>L2</b> Block / Blue Glint Parry | <b>Circle</b> Evade / Red Glint Perfect Dodge | <b>LB + RB</b> Heavenly Strike | <b>D-Pad Down</b> Force Breath Heal | <b>R3</b> Lock-On</td></tr>
 <tr><td>Force Powers &amp; Flash Speed</td><td><b>KB/Mouse:</b> <b>Q / E = Select Force Power</b> (<b>Flash Speed, Force Push, Force Grab, Saber Throw, Force Lightning</b>) | <b>F (or V) = Activate Force Power</b> (hold for Flash Speed / Force Grab drag-and-drop / Lightning; tap for Push / Boomerang Saber Throw) | <b>Ctrl + LMB = Flash Lightning Dash (1-hit KO)</b><br><b>DualShock/Pad:</b> <b>L1 / R1 (LB / RB) = Select Force Power</b> | <b>R2 (RT) = Activate Force Power</b></td></tr>
 <tr><td>Space Hangars &amp; Capital Ships</td><td>Fly straight UP into Meridian Orbit (or launch from Debug menu): <b>2 Imperial Star Destroyers + 2 Alliance Cruisers + Escort Frigates.</b> Fly into any illuminated <b>Hangar Bay</b> and press <b>F / Triangle (Y)</b> to land, board parked faction fighters (TIE Interceptor/Bomber or X-Wing/A-Wing/ARC-170), slash through the <b>Blast Door</b>, destroy the <b>Reactor Core</b>, and <b>evacuate within 20 seconds</b> before self-destruct detonation.</td></tr>
 <tr><td>Order 66 Campaign</td><td>5-act story mission with <b>auto-saving checkpoints</b>: Burning Jedi Temple, Rainy Cyberpunk City (Speeder Bike), Bioluminescent Alien Jungle (ARC-170), Orbital Space Battle, Abandoned Ice Moon Temple and Holocron.</td></tr>

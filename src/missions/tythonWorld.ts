@@ -415,13 +415,13 @@ class TythonGroundUnit implements TythonAgent {
     this.kind = role === 'eleventh_sister' || role === 'twelfth_brother' ? 'duelist' : 'droid';
     this.isDoubleBlade = role === 'eleventh_sister';
     this.counterStance =
-      role === 'eleventh_sister'
-        ? 2 // Wind counters double-blade Inquisitors
+      role === 'eleventh_sister' || role === 'b2'
+        ? 3 // Heavy Crossguard counters double-blade Inquisitors & armored B2s
         : role === 'twelfth_brother'
-          ? 0 // Stone counters single-blade Inquisitors
+          ? 0 // Medium Single counters single-blade Inquisitors
           : role === 'scout'
-            ? 1 // Water counters single precision blasters
-            : 3; // Moon counters B1/B2 Battle Droid swarms
+            ? 1 // Fast Shoto counters agile scouts & single precision blasters
+            : 2; // Double Staff counters B1 Battle Droid swarms
     this.maxHp =
       role === 'eleventh_sister'
         ? 240
@@ -548,7 +548,8 @@ class TythonGroundUnit implements TythonAgent {
   tryBlock(from: THREE.Vector3, staggerDmg: number, stanceId: number, isHeavy: boolean, unblockable = false): TryBlockResult {
     const counterMatch =
       stanceId === this.counterStance ||
-      (this.role === 'scout' && stanceId === 3);
+      (this.role === 'scout' && stanceId === 2) ||
+      (this.role === 'b1' && stanceId === 1);
     if (!this.alive || this.grabbed) {
       return { blocked: false, staggered: false, counterMatch, recommendedStance: this.counterStance };
     }
@@ -1091,7 +1092,7 @@ class TythonGroundUnit implements TythonAgent {
  */
 class DarthJarJarBossUnit implements TythonAgent {
   readonly kind = 'duelist' as const;
-  readonly counterStance = 2; // Wind Stance counters double-blade Shadow Master
+  readonly counterStance = 3; // Heavy Crossguard counters double-blade Shadow Master
   readonly isDoubleBlade = true;
   alive = false;
   enabled = false;
@@ -4960,7 +4961,7 @@ export class TythonWorld {
       const pDetail =
         this.darthJarJar.bossPhase === 3
           ? 'Dodge or timed-parry his unblockable heavy strikes and finish the Shadow Master with Vaapad Form VII!'
-          : 'Switch to Wind Stance [3] to shatter his double-blade Posture, Blue-Glint Parry his strikes, and Red-Glint Dodge his Force Leap slams!';
+          : 'Switch to Heavy Stance [4] (Crossguard) to shatter his double-blade Posture, Blue-Glint Parry his strikes, and Red-Glint Dodge his Force Leap slams!';
       return {
         stageTag: pTag,
         title: 'Defeat Darth Jar Jar - Shadow of the Whills',

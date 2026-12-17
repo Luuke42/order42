@@ -349,6 +349,35 @@ export class Avatar {
 
   boneWorld(b: THREE.Bone, out = new THREE.Vector3()) { return b.getWorldPosition(out); }
 
+  getHandGripWorldPose(side: 'L' | 'R', outPos: THREE.Vector3, outDir: THREE.Vector3): void {
+    const hand = this.arm[side][2];
+    const elbow = this.arm[side][1];
+    hand.getWorldPosition(outPos);
+    elbow.getWorldPosition(_vA);
+    this.hips.getWorldPosition(_vB);
+    this.spine[2].getWorldPosition(_vC);
+
+    _vTo.subVectors(outPos, _vA);
+    if (_vTo.lengthSq() > 1e-6) _vTo.normalize();
+    else _vTo.set(0, 1, 0);
+
+    _vUp.subVectors(_vC, _vB);
+    if (_vUp.lengthSq() > 1e-6) _vUp.normalize();
+    else _vUp.set(0, 1, 0);
+
+    _vB.subVectors(outPos, _vC);
+    if (_vB.lengthSq() > 1e-6) _vB.normalize();
+    else _vB.copy(_vTo);
+
+    outDir
+      .set(0, 0, 0)
+      .addScaledVector(_vTo, 0.68)
+      .addScaledVector(_vUp, 0.42)
+      .addScaledVector(_vB, 0.34);
+    if (outDir.lengthSq() > 1e-6) outDir.normalize();
+    else outDir.set(0, 1, 0);
+  }
+
   ik(chain: [THREE.Bone, THREE.Bone, THREE.Bone], target: THREE.Vector3, pole: THREE.Vector3, weight = 1) {
     const [up, lo, end] = chain;
     up.getWorldPosition(_vA);

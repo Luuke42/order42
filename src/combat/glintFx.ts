@@ -168,18 +168,18 @@ export function getRecommendedStance(
     return { stance: 0, target: null, reason: '' };
   }
 
-  // Explicit double-blade / brute tag -> Wind (2)
-  if (target.isDoubleBlade || target.counterStance === 2) {
-    return { stance: 2, target, reason: 'WIND RECOM.' };
+  // Explicit double-blade boss / AT-ST brute / B2 heavy -> Heavy Crossguard (3)
+  if (target.isDoubleBlade || target.kind === 'atst' || target.counterStance === 3) {
+    return { stance: 3, target, reason: 'HEAVY RECOM.' };
   }
-  // Explicit single-blade saber duelist -> Stone (0)
+  // Explicit single-blade saber duelist -> Medium Single (0)
   if (target.kind === 'duelist' || target.counterStance === 0) {
-    return { stance: 0, target, reason: 'STONE RECOM.' };
+    return { stance: 0, target, reason: 'MEDIUM RECOM.' };
   }
-  // Heavy armor / battle droids / >= 2 clustered ranged shooters within 18m -> Moon (3)
-  if (target.kind === 'atst' || target.counterStance === 3 || (target.kind === 'droid' && rangedCountNear >= 2)) {
-    return { stance: 3, target, reason: 'MOON RECOM.' };
+  // Blaster swarms / clustered ranged shooters within 18m -> Double-Blade Staff (2)
+  if (target.counterStance === 2 || (target.kind === 'droid' && rangedCountNear >= 2)) {
+    return { stance: 2, target, reason: 'DOUBLE RECOM.' };
   }
-  // Isolated blaster trooper / shield -> Water (1)
-  return { stance: 1, target, reason: 'WATER RECOM.' };
+  // Isolated blaster trooper / agile scout / shield -> Fast Shoto (1)
+  return { stance: 1, target, reason: 'FAST RECOM.' };
 }

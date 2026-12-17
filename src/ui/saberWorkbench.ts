@@ -124,7 +124,7 @@ export class SaberWorkbench {
     }
     this.yaw = 0.42;
     this.pitch = 0.22;
-    this.dist = this.cfg.bladeConfig === 'staff' ? 1.05 : 0.78;
+    this.dist = this.formViewDistances().unlit;
     this.targetYaw = this.yaw;
     this.targetPitch = this.pitch;
     this.targetDist = this.dist;
@@ -159,6 +159,13 @@ export class SaberWorkbench {
     cb?.();
   }
 
+  private formViewDistances(form: SaberConfig['bladeConfig'] = this.cfg.bladeConfig): { unlit: number; lit: number } {
+    if (form === 'staff') return { unlit: 1.05, lit: 2.85 };
+    if (form === 'crossguard') return { unlit: 0.90, lit: 2.55 };
+    if (form === 'shoto') return { unlit: 0.72, lit: 1.88 };
+    return { unlit: 0.78, lit: 2.15 };
+  }
+
   public getConfig(): SaberConfig {
     return { ...this.cfg };
   }
@@ -179,9 +186,8 @@ export class SaberWorkbench {
   public resetCamera(): void {
     this.targetYaw = 0.42;
     this.targetPitch = 0.22;
-    this.targetDist = this.bladeLit
-      ? (this.cfg.bladeConfig === 'staff' ? 2.85 : 2.15)
-      : (this.cfg.bladeConfig === 'staff' ? 1.05 : 0.78);
+    const vd = this.formViewDistances();
+    this.targetDist = this.bladeLit ? vd.lit : vd.unlit;
     this.autoSpin = true;
     this.autoResumeT = 0;
     this.audio.dialogueChime('passive');
@@ -298,7 +304,7 @@ export class SaberWorkbench {
         this.bladeLit = true;
         this.syncIgniteButton();
       }
-      const wanted = next.bladeConfig === 'staff' ? 2.85 : 2.15;
+      const wanted = this.formViewDistances(next.bladeConfig).lit;
       if (this.targetDist < wanted) this.targetDist = wanted;
       this.applyConfig(next, true);
       return;
@@ -319,7 +325,7 @@ export class SaberWorkbench {
         this.bladeLit = true;
         this.syncIgniteButton();
       }
-      const wanted = next.bladeConfig === 'staff' ? 2.85 : 2.15;
+      const wanted = this.formViewDistances(next.bladeConfig).lit;
       if (this.targetDist < wanted) this.targetDist = wanted;
     } else {
       this.audio.dialogueChime('passive');
@@ -387,11 +393,11 @@ export class SaberWorkbench {
     if (this.bladeLit) {
       this.audio.saberOn();
       // Pull camera out gracefully so the entire horizontal glowing plasma blade(s) frame cleanly left of the panel
-      const wanted = this.cfg.bladeConfig === 'staff' ? 2.85 : 2.15;
+      const wanted = this.formViewDistances().lit;
       if (this.targetDist < wanted) this.targetDist = wanted;
     } else {
       this.audio.saberOff();
-      if (this.targetDist > 1.35) this.targetDist = this.cfg.bladeConfig === 'staff' ? 1.05 : 0.78;
+      if (this.targetDist > 1.35) this.targetDist = this.formViewDistances().unlit;
     }
     this.syncIgniteButton();
   }
@@ -425,8 +431,12 @@ export class SaberWorkbench {
     // Horizontal orientation hovering cleanly above the holoprojector pedestal so neither single nor dual-blade clips!
     const now = performance.now() * 0.001;
     const isStaff = this.cfg.bladeConfig === 'staff';
+    const xOffset =
+      this.bladeLit && !isStaff
+        ? (this.cfg.bladeConfig === 'crossguard' ? 0.50 : this.cfg.bladeConfig === 'shoto' ? 0.34 : 0.42)
+        : 0;
     this.saber.group.position.set(
-      this.bladeLit && !isStaff ? 0.42 : 0,
+      xOffset,
       0.08 + Math.sin(now * 1.9) * 0.014,
       0,
     );
@@ -743,7 +753,8 @@ export class SaberWorkbench {
     const lore = document.getElementById('wbCrystalLore');
     const crystal = getCrystalSpec(this.cfg.crystalColor);
     if (title) {
-      title.textContent = `${crystal.name} // ${this.cfg.bladeConfig === 'staff' ? 'Dual-Blade Staff' : 'Single Blade'}`;
+      const formLabel = BLADE_CONFIGS.find((b) => b.id === this.cfg.bladeConfig)?.name ?? 'Single Blade';
+      title.textContent = `${crystal.name} // ${formLabel}`;
       title.style.color = crystal.css;
     }
     if (lore) lore.textContent = crystal.lore;
