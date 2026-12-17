@@ -3015,6 +3015,18 @@ export class Game {
         const buffet = st.airbrakeBlend * Math.sin(this.showcaseElapsed * 28) * 0.015;
         this.showcaseBuilt.airbrakeL.rotation.x = st.airbrakeBlend * 1.05 + buffet;
         this.showcaseBuilt.airbrakeR.rotation.x = st.airbrakeBlend * 1.05 - buffet;
+        if (this.showcaseBuilt.ventralBrakeL) {
+          this.showcaseBuilt.ventralBrakeL.rotation.x = -(st.airbrakeBlend * 1.05 + buffet);
+        }
+        if (this.showcaseBuilt.ventralBrakeR) {
+          this.showcaseBuilt.ventralBrakeR.rotation.x = -(st.airbrakeBlend * 1.05 - buffet);
+        }
+        if (this.showcaseBuilt.steerFlapL) {
+          this.showcaseBuilt.steerFlapL.rotation.x = st.airbrakeBlend * 0.78 + buffet * 0.5;
+        }
+        if (this.showcaseBuilt.steerFlapR) {
+          this.showcaseBuilt.steerFlapR.rotation.x = st.airbrakeBlend * 0.78 - buffet * 0.5;
+        }
       }
 
       if (st.enginesLit && this.showcaseBuilt.plumes.length > 0) {

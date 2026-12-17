@@ -25267,7 +25267,8 @@ export class StarshipAssaultMode {
           f.built.plumes[p].visible = false;
         } else {
           f.built.plumes[p].visible = true;
-          f.built.plumes[p].scale.set(isMobPlume ? 1 : aiPlumeRad, isMobPlume ? 1 : aiPlumeRad, aiPlumeLen);
+          const isBar = !!f.built.plumes[p].userData?.isHorizontalBar;
+          f.built.plumes[p].scale.set(isMobPlume || isBar ? 1 : aiPlumeRad, isMobPlume ? 1 : aiPlumeRad, aiPlumeLen);
         }
       }
       // Wounded AI fighters near the player trail visible dark smoke & fire embers!

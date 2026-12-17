@@ -350,6 +350,47 @@ function getPlumeFadeTex(): THREE.CanvasTexture {
   return t;
 }
 
+let _horizontalBarTex: THREE.CanvasTexture | null = null;
+/** Soft rounded-stadium horizontal plasma bar texture for Lambda Shuttle wide sublight bays. */
+function getHorizontalBarTex(): THREE.CanvasTexture {
+  if (_horizontalBarTex) return _horizontalBarTex;
+  const w = 128;
+  const h = 32;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  const img = ctx.createImageData(w, h);
+  const d = img.data;
+  // Stadium SDF in normalized pixel space: inner segment from x = 22..106 at y = 15.5, radius = 12.5
+  const x0 = 22;
+  const x1 = w - 22;
+  const cy = (h - 1) * 0.5;
+  const rad = 12.5;
+  for (let py = 0; py < h; py++) {
+    const dy = py - cy;
+    for (let px = 0; px < w; px++) {
+      const clampedX = Math.max(x0, Math.min(x1, px));
+      const dx = px - clampedX;
+      const dist = Math.hypot(dx, dy) / rad;
+      const falloff = Math.max(0, 1 - dist);
+      const a = Math.pow(falloff, 1.35);
+      const core = Math.pow(falloff, 2.6);
+      const idx = (py * w + px) * 4;
+      const v = Math.round(Math.min(255, (0.72 * a + 0.28 * core) * 255));
+      d[idx] = 255;
+      d[idx + 1] = 255;
+      d[idx + 2] = 255;
+      d[idx + 3] = v;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  _horizontalBarTex = t;
+  return t;
+}
+
 // ============================================================================
 // Frostbite / Battlefront 2015 Tiled Aztec Hull Micro-Detail & Mobile Lambert Tier
 // ============================================================================
@@ -5207,6 +5248,17 @@ function attachSnowspeederControlSurfaces(model: THREE.Object3D): void {
     addBox(brake, skin, 0.06, 0.06, 0.56, 0.28, -0.07, -0.4, 0.16);
     model.add(brake);
 
+    // Matching ventral underside flap (negative rotation.x opens trailing edge downward)
+    const ventral = new THREE.Group();
+    ventral.name = `SnowspeederVentral${suffix}`;
+    ventral.position.set(s * 1.64, -0.665, -2.06);
+    addBox(ventral, skin, 0.98, 0.045, 0.90, 0, 0, -0.45);
+    addBox(ventral, stripe, 0.78, 0.012, 0.22, 0, -0.026, -0.49);
+    addBox(ventral, well, 0.84, 0.02, 0.78, 0, 0.03, -0.45);
+    addBox(ventral, skin, 0.06, 0.06, 0.54, -0.26, 0.07, -0.39, -0.16);
+    addBox(ventral, skin, 0.06, 0.06, 0.54, 0.26, 0.07, -0.39, -0.16);
+    model.add(ventral);
+
     const mount = new THREE.Group();
     mount.position.set(s * 3.0, -0.63, -3.44);
     mount.rotation.z = -s * 0.49;
@@ -5620,6 +5672,101 @@ export function buildFotgFighterMesh(
     plumes.push(pGroup);
   };
 
+  const makeHorizontalBarPlume = (
+    inParent: THREE.Object3D,
+    cx: number,
+    y: number,
+    z: number,
+    width: number,
+    height: number,
+    len = 3.2,
+  ) => {
+    const parent = inParent === root ? craft : inParent;
+    const effLen = Math.max(0.45, len * 0.42);
+
+    const barMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(width * 0.92, height * 0.54, 0.14),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(baseGlowHex).multiplyScalar(1.55) }),
+    );
+    barMesh.castShadow = false;
+    barMesh.receiveShadow = false;
+    barMesh.position.set(cx, y, z + 0.02);
+    barMesh.userData.isHorizontalBar = true;
+    parent.add(barMesh);
+    engines.push(barMesh);
+
+    const pGroup = new THREE.Group();
+    pGroup.position.set(cx, y, z - 0.05);
+    pGroup.userData.isHorizontalBar = true;
+
+    const barTex = getHorizontalBarTex();
+    const faceOuter = new THREE.Mesh(
+      new THREE.PlaneGeometry(width * 1.04, height * 1.08).rotateY(Math.PI),
+      new THREE.MeshBasicMaterial({
+        map: barTex,
+        color: new THREE.Color(baseGlowHex).multiplyScalar(1.85),
+        transparent: true,
+        opacity: 0.98,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    faceOuter.castShadow = false;
+    faceOuter.receiveShadow = false;
+    faceOuter.position.z = 0.01;
+
+    const faceCore = new THREE.Mesh(
+      new THREE.PlaneGeometry(width * 0.88, height * 0.44).rotateY(Math.PI),
+      new THREE.MeshBasicMaterial({
+        map: barTex,
+        color: new THREE.Color(plumeCoreHex).multiplyScalar(2.35),
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    faceCore.castShadow = false;
+    faceCore.receiveShadow = false;
+    faceCore.position.z = -0.01;
+    pGroup.add(faceOuter, faceCore);
+
+    if (mobileAiLite) {
+      const sheet = new THREE.Mesh(
+        new THREE.PlaneGeometry(width * 0.86, effLen).rotateX(-Math.PI / 2),
+        plumeOuterMat,
+      );
+      sheet.castShadow = false;
+      sheet.receiveShadow = false;
+      sheet.position.z = -effLen * 0.5;
+      pGroup.add(sheet);
+    } else {
+      for (const tilt of [-0.20, 0.20]) {
+        const wake = new THREE.Mesh(
+          new THREE.PlaneGeometry(width * 0.92, effLen).rotateX(-Math.PI / 2 + tilt),
+          plumeOuterMat,
+        );
+        wake.castShadow = false;
+        wake.receiveShadow = false;
+        wake.position.set(0, -tilt * height * 0.35, -effLen * 0.48);
+        pGroup.add(wake);
+      }
+      const innerSheet = new THREE.Mesh(
+        new THREE.PlaneGeometry(width * 0.78, effLen * 0.58).rotateX(-Math.PI / 2),
+        plumeCoreMat,
+      );
+      innerSheet.castShadow = false;
+      innerSheet.receiveShadow = false;
+      innerSheet.position.z = -effLen * 0.29;
+      pGroup.add(innerSheet);
+    }
+
+    parent.add(pGroup);
+    plumes.push(pGroup);
+  };
+
   const laserColor = isTie || variant === 'lambda' ? 0x48ff70 : isVulture || variant === 'firespray' ? 0xff4632 : variant === 'vwing' || variant === 'v19' || variant === 'laat' || variant === 'n1' || isJediHero ? 0x44ff72 : variant === 'ywing' ? 0xff6e38 : 0xff463c;
   const flashGeo = new THREE.SphereGeometry(0.34, 8, 6);
   const makeFlash = (inParent: THREE.Object3D, x: number, y: number, z: number) => {
@@ -5828,10 +5975,9 @@ export function buildFotgFighterMesh(
         });
       }
     }
-    // Exact calibrated GLB twin horizontal cyan sublight bars at stern face of lambda.glb (y = -2.14, z = -5.86)
-    for (const fx of [-3.05, -1.90, -0.75, 0.75, 1.90, 3.05]) {
-      makePlume(root, fx, -2.14, -5.86, 0.44, 3.4);
-    }
+    // Exact calibrated GLB wide horizontal cyan sublight bars inside lambda.glb stern thruster bays (y = -2.135, z = -5.92)
+    makeHorizontalBarPlume(root, -1.895, -2.135, -5.92, 3.26, 0.72, 3.2);
+    makeHorizontalBarPlume(root, 1.895, -2.135, -5.92, 3.26, 0.72, 3.2);
     muzzleOffsets = [new THREE.Vector3(-4.2, -1.9, 2.4), new THREE.Vector3(4.2, -1.9, 2.4)];
     contrailOffsets = [new THREE.Vector3(-11.5, -12.5, -3.6), new THREE.Vector3(11.5, -12.5, -3.6)];
   } else if (variant === 'tie_interceptor') {
@@ -6144,9 +6290,7 @@ export function buildFotgFighterMesh(
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'snowspeeder') {
     gearHeight = 1.22;
-    // Open-Galaxy Rebel T-47 Snowspeeder: twin recessed aft repulsor vents calibrated to snowspeeder.glb (+/-0.76, -0.15, -3.86)
-    makePlume(root, -0.76, -0.15, -3.86, 0.22, 2.3);
-    makePlume(root, 0.76, -0.15, -3.86, 0.22, 2.3);
+    // Open-Galaxy Rebel T-47 Snowspeeder: atmospheric airspeeder with zero glowing thruster lights
     muzzleOffsets = [
       new THREE.Vector3(-1.62, 0.07, 4.18),
       new THREE.Vector3(1.62, 0.07, 4.18),
@@ -6156,7 +6300,7 @@ export function buildFotgFighterMesh(
       new THREE.Vector3(3.82, -0.18, -1.85),
     ];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
-    if (!mobileAiLite) attachSnowspeederControlSurfaces(model);
+    attachSnowspeederControlSurfaces(model);
   } else if (variant === 'v19') {
     gearHeight = 1.08;
     // Open-Galaxy Clone Wars Republic V-19 Torrent: calibrated shoulder turbine mouths (+/-1.877, 0.224, -1.94)

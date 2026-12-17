@@ -661,7 +661,6 @@ const getMissionsInCategory = (cat: MissionCategory = selectedMissionCategory) =
 
 let currentView: MenuView = 'main';
 let assaultStep = 0; // 0: Era -> 1: Planet -> 2: Faction -> 3: Starfighter
-let shipLockedIn = false;
 const SA_PLANET_SHORT_NAMES: Record<AssaultMapId, string> = {
   coruscant: 'Coruscant',
   geonosis: 'Geonosis',
@@ -1547,17 +1546,17 @@ const positionCarouselTrack = (viewport: HTMLElement | null, track: HTMLElement 
 };
 
 const syncShipLockView = () => {
-  const lockedNow = currentView === 'assault' && assaultStep === 3 && shipLockedIn;
+  const activeSpinNow = currentView === 'assault' && assaultStep === 3;
   let activeMedia: HTMLElement | null = null;
   saShipCards.querySelectorAll<HTMLButtonElement>('[data-ship]').forEach((b) => {
     const isSel = b.dataset.ship === selectedShip;
-    const isLock = isSel && lockedNow;
+    const isSpin = isSel && activeSpinNow;
     b.classList.toggle('active', isSel);
-    b.classList.toggle('locked', isLock);
+    b.classList.toggle('locked', false);
     const media = b.querySelector<HTMLElement>('.sbCarMedia');
     const img = b.querySelector<HTMLImageElement>('img');
     const waitEl = b.querySelector<HTMLElement>('.sbCarThumbWait');
-    if (isLock && media) {
+    if (isSpin && media) {
       activeMedia = media;
       if (img) img.style.visibility = 'hidden';
       if (waitEl) waitEl.style.visibility = 'hidden';
@@ -1566,7 +1565,7 @@ const syncShipLockView = () => {
       if (waitEl) waitEl.style.visibility = '';
     }
   });
-  if (lockedNow && activeMedia) {
+  if (activeSpinNow && activeMedia) {
     const liv = selectedShip === 'firespray' ? (selectedEra === 'clone_wars' ? 'jango' : 'boba') : undefined;
     menuPreview3d.mountCanvasInto(activeMedia);
     menuPreview3d.setSpinEnabled(true);
@@ -1599,13 +1598,11 @@ const syncAssaultWizardChrome = () => {
   if (assaultStep === 0) saCrumb.textContent = `SELECT ERA${tabHint}`;
   else if (assaultStep === 1) saCrumb.textContent = `${eraMeta.name.toUpperCase()} / ${mapLabel.toUpperCase()}${tabHint}`;
   else if (assaultStep === 2) saCrumb.textContent = `${eraMeta.name.toUpperCase()} / ${mapLabel.toUpperCase()} / ${facName.toUpperCase()}${tabHint}`;
-  else saCrumb.textContent = `${mapLabel.toUpperCase()} / ${facName.toUpperCase()} / ${(shipMeta ? shipMeta.name : selectedShip).toUpperCase()}${shipLockedIn ? ' (LOCKED)' : ''}${tabHint}`;
+  else saCrumb.textContent = `${mapLabel.toUpperCase()} / ${facName.toUpperCase()} / ${(shipMeta ? shipMeta.name : selectedShip).toUpperCase()}${tabHint}`;
 
   saBackBtn.textContent = padHints ? 'Back [B]' : 'Back';
   if (assaultStep < 3) {
     saLaunchBtn.textContent = padHints ? 'Next [A]' : 'Next';
-  } else if (!shipLockedIn) {
-    saLaunchBtn.textContent = padHints ? 'Lock In Ship [A]' : 'Lock In Ship';
   } else {
     saLaunchBtn.textContent = padHints ? 'Launch Battle [A]' : 'Launch Battle';
   }
@@ -2023,6 +2020,7 @@ const renderAssaultShips = () => {
   saShipRenderedKey = key;
   const buildTok = ++saShipBuildToken;
   const facAccent = selectedFaction === 'alliance' ? '#68e0ff' : '#ff685e';
+  menuPreview3d.mountCanvasInto(null);
   saShipCards.innerHTML = opts.map((o) => `
     <button class="sbCarCard ${o.variant === selectedShip ? 'active' : ''}" data-faction="${selectedFaction}" data-ship="${o.variant}" style="--card-accent:${facAccent}">
       <div class="sbCarMedia">
@@ -2034,9 +2032,10 @@ const renderAssaultShips = () => {
   `).join('');
 
   const cardEls = Array.from(saShipCards.querySelectorAll<HTMLButtonElement>('[data-ship]'));
+  // Capture non-selected static cards first; the active card displays the live spinning 3D preview right away.
   const orderedIndices = cardEls
     .map((_, idx) => idx)
-    .sort((a, b) => (cardEls[a].dataset.ship === selectedShip ? -1 : cardEls[b].dataset.ship === selectedShip ? 1 : a - b));
+    .sort((a, b) => (cardEls[a].dataset.ship === selectedShip ? 1 : cardEls[b].dataset.ship === selectedShip ? -1 : a - b));
 
   void (async () => {
     for (const idx of orderedIndices) {
@@ -2062,15 +2061,9 @@ const renderAssaultShips = () => {
       e.stopPropagation();
       const v = b.dataset.ship as ShipVariant;
       if (v !== selectedShip) {
-        shipLockedIn = false;
         selectedShip = v;
         audio.playUiSound('carousel');
         renderAssaultShips();
-        syncAssaultWizardChrome();
-      } else if (!shipLockedIn) {
-        shipLockedIn = true;
-        audio.playUiSound('lock');
-        syncShipLockView();
         syncAssaultWizardChrome();
       } else {
         audio.playUiSound('select');
@@ -2092,7 +2085,6 @@ const cycleAssaultCarousel = (stepKind: 'map' | 'ship', dir: number) => {
     selectedMap = next.id;
     const opts = getMapAssaultShips(selectedEra, selectedFaction);
     if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
-    shipLockedIn = false;
     audio.playUiSound('carousel');
     renderAssaultMaps();
     syncAssaultWizardChrome();
@@ -2103,7 +2095,6 @@ const cycleAssaultCarousel = (stepKind: 'map' | 'ship', dir: number) => {
     const cur = Math.max(0, opts.findIndex((o) => o.variant === selectedShip));
     const next = opts[(cur + dir + opts.length) % opts.length];
     selectedShip = next.variant;
-    shipLockedIn = false;
     audio.playUiSound('carousel');
     renderAssaultShips();
     syncAssaultWizardChrome();
@@ -2134,7 +2125,6 @@ const setAssaultStep = (step: number) => {
   assaultStep = Math.max(0, Math.min(3, step));
   hoverPreview = null;
   if (assaultStep !== 3) {
-    shipLockedIn = false;
     menuPreview3d.mountCanvasInto(null);
     menuPreview3d.setSpinEnabled(true);
   }
@@ -2806,7 +2796,6 @@ const setView = (v: MenuView) => {
     syncChangelogNewBadge();
   }
   if (v !== 'assault') {
-    shipLockedIn = false;
     menuPreview3d.mountCanvasInto(null);
     menuPreview3d.setSpinEnabled(true);
   }
@@ -3709,12 +3698,6 @@ const dispatchUiNav = (nav: UiNavInput) => {
   if (currentView === 'assault') {
     if (nav.cancel) {
       audio.playUiSound('back');
-      if (assaultStep === 3 && shipLockedIn) {
-        shipLockedIn = false;
-        syncShipLockView();
-        syncAssaultWizardChrome();
-        return;
-      }
       if (assaultStep > 0) setAssaultStep(assaultStep - 1);
       else setView('main');
       return;
@@ -3757,11 +3740,6 @@ const dispatchUiNav = (nav: UiNavInput) => {
       if (assaultStep < 3) {
         audio.playUiSound('select');
         setAssaultStep(assaultStep + 1);
-      } else if (!shipLockedIn) {
-        shipLockedIn = true;
-        audio.playUiSound('lock');
-        syncShipLockView();
-        syncAssaultWizardChrome();
       } else {
         audio.playUiSound('select');
         launchAssault();
@@ -5061,12 +5039,6 @@ const launchCoruscant = () => {
 saBackBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   audio.playUiSound('back');
-  if (assaultStep === 3 && shipLockedIn) {
-    shipLockedIn = false;
-    syncShipLockView();
-    syncAssaultWizardChrome();
-    return;
-  }
   if (assaultStep > 0) setAssaultStep(assaultStep - 1);
   else setView('main');
 });
@@ -5075,11 +5047,6 @@ saLaunchBtn.addEventListener('click', (e) => {
   if (assaultStep < 3) {
     audio.playUiSound('select');
     setAssaultStep(assaultStep + 1);
-  } else if (!shipLockedIn) {
-    shipLockedIn = true;
-    audio.playUiSound('lock');
-    syncShipLockView();
-    syncAssaultWizardChrome();
   } else {
     audio.playUiSound('select');
     launchAssault();

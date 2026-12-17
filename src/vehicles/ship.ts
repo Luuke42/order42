@@ -714,11 +714,15 @@ export class Ship {
   private vultureStanceK = 1;
   private airbrakeL: THREE.Object3D | null = null;
   private airbrakeR: THREE.Object3D | null = null;
+  private ventralBrakeL: THREE.Object3D | null = null;
+  private ventralBrakeR: THREE.Object3D | null = null;
   private steerFlapL: THREE.Object3D | null = null;
   private steerFlapR: THREE.Object3D | null = null;
   private airbrakeVis = 0;
   private flapPitchVis = 0;
+  private flapYawVis = 0;
   private flapRollVis = 0;
+  private speedAccel = 0;
   // Buzz-Droid Discord swarm currently latched onto this hull
   private buzzLatchT = 0;
   private buzzTickAcc = 0;
@@ -863,6 +867,8 @@ export class Ship {
     if (variant === 'snowspeeder') {
       this.airbrakeL = this.model.getObjectByName('SnowspeederAirbrakeL') ?? null;
       this.airbrakeR = this.model.getObjectByName('SnowspeederAirbrakeR') ?? null;
+      this.ventralBrakeL = this.model.getObjectByName('SnowspeederVentralL') ?? null;
+      this.ventralBrakeR = this.model.getObjectByName('SnowspeederVentralR') ?? null;
       this.steerFlapL = this.model.getObjectByName('SnowspeederFlapL') ?? null;
       this.steerFlapR = this.model.getObjectByName('SnowspeederFlapR') ?? null;
     }
@@ -998,7 +1004,7 @@ export class Ship {
     const g = this.game.phys.ground(this.home.x, this.home.z, 500, _g);
     this.pos.set(this.home.x, g.h + this.gearHeight, this.home.z);
     this.q.setFromAxisAngle(UP, this.home.yaw);
-    this.state = 'landed'; this.speed = 0; this.throttle = 0.4;
+    this.state = 'landed'; this.speed = 0; this.speedAccel = 0; this.airbrakeVis = 0; this.throttle = 0.4;
     this.hull = this.spec.maxHull; this.shields = this.spec.maxShields; this.heat = 0; this.overheated = false; this.sinceLastShotT = 99; this.boost = 100;
     this.boosting = false; this.boostVis = 0; this.thrustVis = 0; this.throttleInput = 0; this.muzzleFlashT.fill(0);
     this.resetAbilities();
@@ -1023,7 +1029,7 @@ export class Ship {
   placeLanded(x: number, z: number, yaw: number, fromY = 500) {
     const g = this.game.phys.ground(x, z, fromY, _g);
     this.occupied = false;
-    this.state = 'landed'; this.speed = 0; this.throttle = 0.4;
+    this.state = 'landed'; this.speed = 0; this.speedAccel = 0; this.airbrakeVis = 0; this.throttle = 0.4;
     this.hull = this.spec.maxHull; this.shields = this.spec.maxShields; this.heat = 0; this.overheated = false; this.sinceLastShotT = 99; this.boost = 100;
     this.boosting = false; this.boostVis = 0; this.thrustVis = 0; this.throttleInput = 0; this.muzzleFlashT.fill(0);
     this.resetAbilities();
@@ -1045,7 +1051,7 @@ export class Ship {
   /** Relocate this ship cleanly landed on a 3D spherical body (Tython or Moon Ashla) along unit `dir` & tangent `yaw`. */
   placeLandedOnSphere(body: SphericalBody, dir: THREE.Vector3, yaw: number) {
     this.occupied = false;
-    this.state = 'landed'; this.speed = 0; this.throttle = 0.4;
+    this.state = 'landed'; this.speed = 0; this.speedAccel = 0; this.airbrakeVis = 0; this.throttle = 0.4;
     this.hull = this.spec.maxHull; this.shields = this.spec.maxShields; this.heat = 0; this.overheated = false; this.sinceLastShotT = 99; this.boost = 100;
     this.boosting = false; this.boostVis = 0; this.thrustVis = 0; this.throttleInput = 0; this.muzzleFlashT.fill(0);
     this.resetAbilities();
@@ -1079,6 +1085,8 @@ export class Ship {
     this.state = 'flying';
     this.stateT = 5;
     this.speed = speed;
+    this.speedAccel = 0;
+    this.airbrakeVis = 0;
     this.throttle = 0.58;
     this.hull = this.spec.maxHull;
     this.shields = this.spec.maxShields;
@@ -1684,6 +1692,8 @@ export class Ship {
   private destroy() {
     const wasAirborne = this.state === 'flying' || this.state === 'takeoff' || this.state === 'landing';
     this.state = 'destroyed'; this.stateT = 0;
+    this.speedAccel = 0;
+    this.airbrakeVis = 0;
     this.boosting = false;
     this.resetAbilities();
     this.engagedTarget = null;
@@ -1781,6 +1791,7 @@ export class Ship {
         return;
       case 'landed':
         this.speed = 0;
+        this.speedAccel = 0;
         this.boosting = false;
         return;
       case 'takeoff': {
@@ -1817,7 +1828,9 @@ export class Ship {
       case 'landing': {
         this.boosting = false;
         this.sfoilTarget = 0;
+        const prevLandSpd = this.speed;
         this.speed = damp(this.speed, 0, 2, h);
+        this.speedAccel = damp(this.speedAccel, h > 1e-4 ? (this.speed - prevLandSpd) / h : 0, 12, h);
         this.pos.addScaledVector(this.forward, this.speed * h);
         if (game.isInSphericalMode()) {
           const dom = resolveDominantSphericalBody(this.pos, game.activeSphericalBodies);
@@ -1951,7 +1964,9 @@ export class Ship {
       : Math.max(8, this.spec.cruiseMin * (1 - 0.36 * brakeHold) + this.throttle * this.spec.cruiseSpan);
     const target = baseTarget * (brakeHold > 0.1 ? 1.0 : foilSpeedBonus * abilitySpeedBonus);
     const speedResponse = this.boosting ? 2.4 : brakeHold > 0 ? 3.8 : 1.85;
+    const prevFlySpd = this.speed;
     this.speed = damp(this.speed, target, speedResponse, h);
+    this.speedAccel = damp(this.speedAccel, h > 1e-4 ? (this.speed - prevFlySpd) / h : 0, 12, h);
 
     // Roll: A/D or gated Left Stick X (axis-gated so throttle pushes do not cause roll!)
     const kbRoll = this.freeOrbitActive
@@ -3565,28 +3580,47 @@ export class Ship {
     }
   }
 
-  /** T-47 airbrakes pop open under braking or at crawl speed; trailing flaps follow pitch (elevator) and roll (aileron). */
+  /**
+   * T-47 airbrakes (top, underside, outer) open strictly while actively decelerating and close
+   * back flush once speed settles; all six surfaces also deflect cleanly with steering inputs.
+   */
   private animateSpeederSurfaces(dt: number) {
     const flying = this.state === 'flying';
-    const crawl = this.speed < this.spec.cruiseMin + this.spec.cruiseSpan * 0.06;
-    const braking =
-      this.state === 'landing' || (flying && !this.boosting && !this.towing && (this.throttleInput < -0.1 || crawl));
+    const activeMove = (flying || this.state === 'landing') && !this.boosting && !this.towing;
+    const decelTarget = activeMove && this.speed > 4.5
+      ? clamp((-this.speedAccel - 2.0) / 18, 0, 1)
+      : 0;
     const pitchCmd = flying ? clamp(this.stick.y * (this.game.invertFlightY ? -1 : 1), -1, 1) : 0;
+    const yawCmd = flying ? clamp(this.stick.x * 0.9 + this.rollSmoothed * 0.55 + (this.towing ? this.towBank : 0), -1, 1) : 0;
     const rollCmd = flying ? clamp(this.rollSmoothed + this.stick.x * 0.55 + (this.towing ? this.towBank : 0), -1, 1) : 0;
     if (dt > 0) {
-      this.airbrakeVis = damp(this.airbrakeVis, braking ? 1 : 0, braking ? 8.5 : 5, dt);
-      this.flapPitchVis = damp(this.flapPitchVis, pitchCmd, 13, dt);
-      this.flapRollVis = damp(this.flapRollVis, rollCmd, 13, dt);
+      this.airbrakeVis = damp(this.airbrakeVis, decelTarget, decelTarget > this.airbrakeVis ? 11.5 : 7.0, dt);
+      this.flapPitchVis = damp(this.flapPitchVis, pitchCmd, 14, dt);
+      this.flapYawVis = damp(this.flapYawVis, yawCmd, 14, dt);
+      this.flapRollVis = damp(this.flapRollVis, rollCmd, 14, dt);
     }
-    // Airflow buffet on the open panels
-    const buffet = this.airbrakeVis * Math.sin(this.game.time * 47) * 0.014 * clamp(this.speed / 60, 0.2, 1.5);
-    this.airbrakeL!.rotation.x = this.airbrakeVis * 1.02 + buffet;
-    this.airbrakeR!.rotation.x = this.airbrakeVis * 1.02 - buffet;
-    // Nose-up stick raises both trailing edges; rolling right drops the port flap and raises the starboard flap
-    const elev = -this.flapPitchVis * 0.40;
-    const ail = this.flapRollVis * 0.46;
-    if (this.steerFlapL) this.steerFlapL.rotation.x = clamp(elev - ail, -0.62, 0.62);
-    if (this.steerFlapR) this.steerFlapR.rotation.x = clamp(elev + ail, -0.62, 0.62);
+    const brake = this.airbrakeVis;
+    // Split-airbrake yaw differential: turning left (yaw < 0) opens port flaps; turning right (yaw > 0) opens starboard flaps
+    const turnL = clamp(-this.flapYawVis, 0, 1);
+    const turnR = clamp(this.flapYawVis, 0, 1);
+    // Pulling nose up opens dorsal panels; pushing nose down opens underside panels
+    const pitchUp = clamp(-this.flapPitchVis, 0, 1);
+    const pitchDown = clamp(this.flapPitchVis, 0, 1);
+    // Airflow buffet on open panels
+    const buffet = brake * Math.sin(this.game.time * 47) * 0.014 * clamp(this.speed / 60, 0.2, 1.5);
+    this.airbrakeL!.rotation.x = clamp(brake * 1.04 + turnL * 0.56 + pitchUp * 0.36 + buffet, 0, 1.16);
+    this.airbrakeR!.rotation.x = clamp(brake * 1.04 + turnR * 0.56 + pitchUp * 0.36 - buffet, 0, 1.16);
+    if (this.ventralBrakeL) {
+      this.ventralBrakeL.rotation.x = -clamp(brake * 1.04 + turnL * 0.56 + pitchDown * 0.36 + buffet, 0, 1.16);
+    }
+    if (this.ventralBrakeR) {
+      this.ventralBrakeR.rotation.x = -clamp(brake * 1.04 + turnR * 0.56 + pitchDown * 0.36 - buffet, 0, 1.16);
+    }
+    // Outer wing trailing-edge flaps: elevator + aileron steering AND flare open while actively decelerating
+    const elev = -this.flapPitchVis * 0.44;
+    const ail = this.flapRollVis * 0.50;
+    if (this.steerFlapL) this.steerFlapL.rotation.x = clamp(brake * 0.78 + elev - ail, -0.66, 0.98);
+    if (this.steerFlapR) this.steerFlapR.rotation.x = clamp(brake * 0.78 + elev + ail, -0.66, 0.98);
   }
 
   frame(dt: number) {
@@ -3765,6 +3799,8 @@ export class Ship {
       for (let i = 0; i < this.engines.length; i++) {
         const e = this.engines[i];
         const p = this.plumes[i];
+        const isBarE = !!e.userData?.isHorizontalBar;
+        const isBarP = !!p?.userData?.isHorizontalBar;
         const mat = e.material as THREE.MeshBasicMaterial;
 
         if (i === this.damagedEngineIdx && hullFrac < 0.45) {
@@ -3773,7 +3809,8 @@ export class Ship {
             const ember = 0.25 + Math.max(0, Math.sin(gt * 24)) * 0.45;
             _cDmg.setHex(0x1a1414).lerp(_cB.setHex(0xff5218), ember);
             mat.color.copy(_cDmg);
-            e.scale.setScalar(0.86);
+            if (isBarE) e.scale.set(1, 0.86, 0.86);
+            else e.scale.setScalar(0.86);
             if (p) p.visible = false;
             primaryEngineCough = sputterWave1 > 0.55;
           } else {
@@ -3781,17 +3818,21 @@ export class Ship {
             const aliveBurst = sputterWave1 > 0.08;
             if (!aliveBurst) {
               mat.color.setHex(0x282022);
-              e.scale.setScalar(0.78);
+              if (isBarE) e.scale.set(1, 0.78, 0.78);
+              else e.scale.setScalar(0.78);
               if (p) p.visible = false;
               primaryEngineCough = sputterWave1 < -0.52;
             } else {
               const frac = clamp((sputterWave1 - 0.08) * 1.15, 0.15, 0.72);
               _cDmg.setHex(0xff6b24).lerp(_cA, frac * 0.65);
               mat.color.copy(_cDmg);
-              e.scale.setScalar(0.82 + frac * 0.24);
+              const es = 0.82 + frac * 0.24;
+              if (isBarE) e.scale.set(1, es, es);
+              else e.scale.setScalar(es);
               if (p) {
                 p.visible = true;
-                p.scale.set(plumeRad * (0.55 + frac * 0.35), plumeRad * (0.55 + frac * 0.35), plumeLen * (0.18 + frac * 0.52));
+                const pr = plumeRad * (0.55 + frac * 0.35);
+                p.scale.set(isBarP ? 1 : pr, pr, plumeLen * (0.18 + frac * 0.52));
               }
             }
           }
@@ -3800,24 +3841,28 @@ export class Ship {
           const ok = sputterWave2 > -0.18;
           if (!ok) {
             mat.color.setHex(0x2e262c);
-            e.scale.setScalar(0.82);
+            if (isBarE) e.scale.set(1, 0.82, 0.82);
+            else e.scale.setScalar(0.82);
             if (p) p.visible = false;
           } else {
             const frac = clamp(0.42 + sputterWave2 * 0.45, 0.25, 0.9);
             _cDmg.setHex(0xff8438).lerp(_cA, frac);
             mat.color.copy(_cDmg);
-            e.scale.setScalar(nozzleScale * (0.85 + frac * 0.15));
+            const es = nozzleScale * (0.85 + frac * 0.15);
+            if (isBarE) e.scale.set(1, es, es);
+            else e.scale.setScalar(es);
             if (p) {
               p.visible = true;
-              p.scale.set(plumeRad * 0.82, plumeRad * 0.82, plumeLen * frac);
+              p.scale.set(isBarP ? 1 : plumeRad * 0.82, plumeRad * 0.82, plumeLen * frac);
             }
           }
         } else {
           mat.color.copy(_cA);
-          e.scale.setScalar(nozzleScale);
+          if (isBarE) e.scale.set(1, nozzleScale, nozzleScale);
+          else e.scale.setScalar(nozzleScale);
           if (p) {
             p.visible = true;
-            p.scale.set(plumeRad, plumeRad, plumeLen);
+            p.scale.set(isBarP ? 1 : plumeRad, plumeRad, plumeLen);
           }
         }
       }

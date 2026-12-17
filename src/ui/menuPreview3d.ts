@@ -114,6 +114,10 @@ export interface ShowcaseBuiltModel {
   foilPivots: FoilPivot[];
   airbrakeL: THREE.Object3D | null;
   airbrakeR: THREE.Object3D | null;
+  ventralBrakeL?: THREE.Object3D | null;
+  ventralBrakeR?: THREE.Object3D | null;
+  steerFlapL?: THREE.Object3D | null;
+  steerFlapR?: THREE.Object3D | null;
   plumes: THREE.Object3D[];
   astromechDome?: THREE.Object3D | null;
   capitalGlowGroup: THREE.Group | null;
@@ -179,7 +183,7 @@ function shipFeatures(v: ShipVariant): ShowcaseFeatureId[] {
   const f: ShowcaseFeatureId[] = [];
   if (SFOIL_VARIANTS.has(v)) f.push('sfoils');
   if (v === 'snowspeeder') f.push('airbrakes');
-  f.push('engines');
+  if (v !== 'snowspeeder') f.push('engines');
   if (
     v === 'firespray' ||
     v === 'eta2_anakin' ||
@@ -407,7 +411,7 @@ export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
     credit: FOTG_CREDIT,
     kind: 'ship',
     shipVariant: 'snowspeeder',
-    features: ['airbrakes', 'engines'],
+    features: ['airbrakes'],
   },
   {
     id: 'speeder_74z',
@@ -1743,6 +1747,10 @@ export async function buildShowcaseModel(
   const foilPivots: FoilPivot[] = [];
   let airbrakeL: THREE.Object3D | null = null;
   let airbrakeR: THREE.Object3D | null = null;
+  let ventralBrakeL: THREE.Object3D | null = null;
+  let ventralBrakeR: THREE.Object3D | null = null;
+  let steerFlapL: THREE.Object3D | null = null;
+  let steerFlapR: THREE.Object3D | null = null;
   const plumes: THREE.Object3D[] = [];
   let astromechDome: THREE.Object3D | null = null;
   let capitalGlowGroup: THREE.Group | null = null;
@@ -1776,6 +1784,10 @@ export async function buildShowcaseModel(
     if (v === 'snowspeeder') {
       airbrakeL = built.model.getObjectByName('SnowspeederAirbrakeL') ?? null;
       airbrakeR = built.model.getObjectByName('SnowspeederAirbrakeR') ?? null;
+      ventralBrakeL = built.model.getObjectByName('SnowspeederVentralL') ?? null;
+      ventralBrakeR = built.model.getObjectByName('SnowspeederVentralR') ?? null;
+      steerFlapL = built.model.getObjectByName('SnowspeederFlapL') ?? null;
+      steerFlapR = built.model.getObjectByName('SnowspeederFlapR') ?? null;
     }
     if (built.astromechDome) {
       astromechDome = built.astromechDome;
@@ -2130,6 +2142,10 @@ export async function buildShowcaseModel(
     foilPivots,
     airbrakeL,
     airbrakeR,
+    ventralBrakeL,
+    ventralBrakeR,
+    steerFlapL,
+    steerFlapR,
     plumes,
     astromechDome,
     capitalGlowGroup,
@@ -2509,6 +2525,8 @@ export class MenuPreview3D {
         const savedChildren = [...this.holder.children];
         const savedAnim = this.activeAnimate;
         const savedRingVis = this.ringMesh.visible;
+        const savedRingY = this.ringMesh.position.y;
+        const savedRingScale = this.ringMesh.scale.x;
         const savedYaw = this.yaw;
         const savedPitch = this.pitch;
         const savedDist = this.dist;
@@ -2555,6 +2573,8 @@ export class MenuPreview3D {
         for (const ch of savedChildren) this.holder.add(ch);
         this.activeAnimate = savedAnim;
         this.ringMesh.visible = savedRingVis;
+        this.ringMesh.position.y = savedRingY;
+        this.ringMesh.scale.setScalar(savedRingScale);
         this.yaw = savedYaw;
         this.pitch = savedPitch;
         this.dist = savedDist;

@@ -4175,7 +4175,7 @@ class SpaceFighter implements SpaceTarget {
 
     const plumeScale = 0.88 + (this.speed / 130) * 0.42 + Math.sin(this.game.time * 42 + this.index) * 0.06;
     for (let i = 0; i < this.plumes.length; i++) {
-      this.plumes[i].scale.set(0.95, 0.95, plumeScale);
+      this.plumes[i].scale.set(this.plumes[i].userData?.isHorizontalBar ? 1 : 0.95, 0.95, plumeScale);
     }
 
     this.syncTransform(dt);

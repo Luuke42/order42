@@ -2828,8 +2828,27 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
       foil.rotation.z = variant === 'lambda' ? -s * 0.55 : 0;
       model.add(foil);
     }
-    addEngine(-0.38, 0, -2.25, 0.85);
-    addEngine(0.38, 0, -2.25, 0.85);
+    if (variant === 'lambda') {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.22, 0.16), glowMat);
+      bar.position.set(0, 0, -2.25);
+      bar.userData.isHorizontalBar = true;
+      model.add(bar);
+      engines.push(bar);
+
+      const pg = new THREE.Group();
+      pg.position.set(0, 0, -2.35);
+      pg.userData.isHorizontalBar = true;
+      const wake = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.18, 1.65), plumeOuterMat);
+      wake.position.z = -0.82;
+      const coreWake = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.10, 1.10), plumeCoreMat);
+      coreWake.position.z = -0.55;
+      pg.add(wake, coreWake);
+      model.add(pg);
+      plumes.push(pg);
+    } else {
+      addEngine(-0.38, 0, -2.25, 0.85);
+      addEngine(0.38, 0, -2.25, 0.85);
+    }
   } else if (variant === 'yt1300' || variant === 'firespray') {
     const disc = new THREE.Mesh(
       new THREE.CylinderGeometry(2.8, 3.0, 0.95, 8),
@@ -2875,7 +2894,6 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
       const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.10, 4.4, 6).rotateX(Math.PI / 2), rc.impDark);
       barrel.position.set(s * 1.55, 0.02, 1.85);
       model.add(barrel);
-      addEngine(s * 1.12, -0.05, -3.28, 0.82);
     }
     muzzleOffsets = [new THREE.Vector3(-1.55, 0.02, 4.05), new THREE.Vector3(1.55, 0.02, 4.05)];
     contrailOffsets = [new THREE.Vector3(-3.3, -0.1, -1.8), new THREE.Vector3(3.3, -0.1, -1.8)];
