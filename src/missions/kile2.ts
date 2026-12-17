@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import type { Game } from '../game';
 import type { Bolt } from '../fx/bolts';
-import { buildRogueLiteFighterMesh } from '../entities/shipMeshes';
+import type { FoilPivot } from '../entities/shipMeshes';
+import { buildRogueLiteFighterMesh, buildXWingMesh } from '../entities/shipMeshes';
 import type { Ship, ShipVariant } from '../vehicles/ship';
 import type { SpaceRadarContact, SpaceTarget } from '../world/space';
-import { clamp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
+import { clamp, damp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
 import { PAD } from '../core/input';
 import {
   attachCapitalEngineGlows,
@@ -75,6 +76,8 @@ interface Kile2Wingman {
   vel: THREE.Vector3;
   offset: THREE.Vector3;
   fireCD: number;
+  foilPivots: FoilPivot[];
+  sfoilOpen: number;
 }
 
 interface Kile2Bolt {
@@ -518,6 +521,7 @@ export class Kile2Mission {
       wm.vel.set(0, 0, -96);
       wm.group.position.copy(wm.pos);
       wm.group.visible = true;
+      this.syncWingmanFoils(wm, 0, 0);
     }
 
     this.applyAtmosphere();
@@ -527,6 +531,17 @@ export class Kile2Mission {
       '#ffb85c',
     );
     this.game.audio.setMusic('assault_atmo');
+  }
+
+  private syncWingmanFoils(wm: Kile2Wingman, want: number, dt: number): void {
+    if (wm.foilPivots.length === 0) return;
+    wm.sfoilOpen = dt > 0 ? damp(wm.sfoilOpen, want, 5.2, dt) : want;
+    if (Math.abs(wm.sfoilOpen - want) < 0.001) wm.sfoilOpen = want;
+    for (let i = 0; i < wm.foilPivots.length; i++) {
+      const fp = wm.foilPivots[i];
+      const ax = fp.axis ?? 'z';
+      fp.group.rotation[ax] = lerp(fp.closedAngle, fp.openAngle, wm.sfoilOpen);
+    }
   }
 
   exit(): void {
@@ -852,7 +867,10 @@ export class Kile2Mission {
     ];
     for (const [nm, variant, off] of wmSpecs) {
       const wg = new THREE.Group();
-      const built = buildFotgFighterMesh(variant, true) ?? buildRogueLiteFighterMesh(variant);
+      const keepFoils = variant === 'starfighter';
+      const built =
+        buildFotgFighterMesh(variant, true, undefined, undefined, keepFoils) ??
+        (keepFoils ? buildXWingMesh() : buildRogueLiteFighterMesh(variant));
       if (built) {
         built.model.scale.setScalar(1.0);
         wg.add(built.model);
@@ -865,6 +883,8 @@ export class Kile2Mission {
         vel: new THREE.Vector3(),
         offset: off,
         fireCD: 0.65 + rnd() * 0.7,
+        foilPivots: built?.foilPivots ?? [],
+        sfoilOpen: 0,
       });
     }
 
@@ -1497,6 +1517,7 @@ export class Kile2Mission {
       wm.pos.set(xNow + wm.offset.x, yNow + wm.offset.y, zNow + wm.offset.z);
       wm.group.position.copy(wm.pos);
       wm.group.rotation.set(0, Math.PI, 0);
+      this.syncWingmanFoils(wm, ship.sfoilTarget, dt);
     }
 
     // Seamless single continuous 4.6s orbital canyon fly-in sweeping directly into chase camera
@@ -1563,6 +1584,7 @@ export class Kile2Mission {
       wm.group.position.copy(wm.pos);
       wm.group.quaternion.copy(ship.q);
       wm.group.visible = !this.extractJumped;
+      this.syncWingmanFoils(wm, ship.sfoilTarget, dt);
     }
 
     if (!this.extractJumped && t >= 2.05) {
@@ -1591,6 +1613,7 @@ export class Kile2Mission {
     const right = _v1.crossVectors(playerFwd, _up).normalize();
     for (let i = 0; i < this.wingmen.length; i++) {
       const wm = this.wingmen[i];
+      if (wm.sfoilOpen < 1) this.syncWingmanFoils(wm, 1, dt);
       if (this.extractionActive) {
         const holdGoal = _v2.set(
           this.rendezvousPos.x + wm.offset.x * 1.15,

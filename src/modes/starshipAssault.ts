@@ -6,7 +6,7 @@ import type { InputLike } from '../core/input';
 import type { Bolt } from '../fx/bolts';
 import type { Ship, ShipVariant } from '../vehicles/ship';
 import type { SpaceRadarContact, SpaceTarget } from '../world/space';
-import { clamp, distPointSeg3, fbm, gauss, lerp, mulberry32, smoothstep } from '../core/math';
+import { clamp, damp, distPointSeg3, fbm, gauss, lerp, mulberry32, smoothstep } from '../core/math';
 import {
   buildAWingMesh,
   buildRogueLiteFighterMesh,
@@ -97,6 +97,7 @@ function buildFotgFighterSafe(
   mobileAiLite = false,
   livery?: FiresprayLivery,
   delta7Color?: Delta7Color,
+  preserveSfoils = false,
 ): BuiltShipMesh | null {
   return (
     buildFotgFighterMesh as (
@@ -104,8 +105,9 @@ function buildFotgFighterSafe(
       lite?: boolean,
       l?: FiresprayLivery,
       d7?: Delta7Color,
+      keepFoils?: boolean,
     ) => BuiltShipMesh | null
-  )(variant, mobileAiLite, livery, delta7Color);
+  )(variant, mobileAiLite, livery, delta7Color, preserveSfoils);
 }
 
 let _bakedOrbitalCloudTex: THREE.DataTexture | null = null;
@@ -2847,6 +2849,7 @@ interface AssaultAIFighter extends SpaceTarget {
   escortTargetPos?: THREE.Vector3;
   escortSmoothedFwd?: THREE.Vector3;
   escortRoll?: number;
+  sfoilOpen: number;
   baseSpec?: {
     variant: ShipVariant;
     name: string;
@@ -3612,6 +3615,7 @@ export class StarshipAssaultMode {
   private endorDsBeamDur = 0;
 
   // Shared 36-fighter pool & 2-draw-call instanced visual bolt pool
+  private escortSfoilSoundPlayed = false;
   private fighters: AssaultAIFighter[] = [];
   private fightersBuilt = false;
   private fightersEra: AssaultEra | null = null;
@@ -22131,6 +22135,7 @@ export class StarshipAssaultMode {
           formCD: 0,
           escortSlot: -1,
           escortT: 0,
+          sfoilOpen: 1,
           damage: (n: number) => {
             if (!fighter.alive || this.winner) return;
             fighter.hp -= n;
@@ -22245,6 +22250,7 @@ export class StarshipAssaultMode {
 
     f.group.position.copy(f.pos);
     f.group.quaternion.copy(f.quat);
+    this.applyFighterSfoils(f, 1, 0);
 
     // Republic reinforcements frequently scramble straight out of a live Venator's open dorsal hangar
     if (this.elapsed > 3 && f.escortSlot < 0 && this.rnd() < 0.55) this.tryLaunchFromVenatorBay(f);
@@ -22266,7 +22272,17 @@ export class StarshipAssaultMode {
     // Merge static hull/wing submeshes + 16-vane Battlefront stator discs + plasma hubs + plumes on ALL AI fighters:
     // Preserves 100% full-resolution FotG PBR geometry & textures while collapsing ~900 redundant submesh draw calls per frame!
     const isMob = this.game.isMobileGraphics;
-    const fotg = buildFotgFighterSafe(variant as string, true, this.getFiresprayLivery(), delta7Color);
+    const preserveSfoils =
+      variant === 'starfighter' ||
+      variant === 'arc170' ||
+      (!isMob &&
+        (variant === 'bwing' ||
+          variant === 'uwing' ||
+          variant === 'eta2_anakin' ||
+          variant === 'eta2_obiwan' ||
+          variant === 'eta2_ahsoka' ||
+          variant === 'eta2_mace'));
+    const fotg = buildFotgFighterSafe(variant as string, true, this.getFiresprayLivery(), delta7Color, preserveSfoils);
     if (fotg && variant === 'delta7' && delta7Color) {
       applyDelta7Color(fotg.model, delta7Color);
     }
@@ -23053,8 +23069,29 @@ export class StarshipAssaultMode {
     }
   }
 
+  private applyFighterSfoils(f: AssaultAIFighter, want: number, dt: number): void {
+    const pivots = f.built.foilPivots;
+    if (!pivots || pivots.length === 0) return;
+    f.sfoilOpen = dt > 0 ? damp(f.sfoilOpen, want, 5.2, dt) : want;
+    if (Math.abs(f.sfoilOpen - want) < 0.001) f.sfoilOpen = want;
+    for (let i = 0; i < pivots.length; i++) {
+      const fp = pivots[i];
+      const ax = fp.axis ?? 'z';
+      fp.group.rotation[ax] = lerp(fp.closedAngle, fp.openAngle, f.sfoilOpen);
+    }
+  }
+
   /** Put 2-3 allied fighters on the player's wing for the opening hyperspace jump. */
   private assignArrivalWingmen(ship: Ship): void {
+    this.escortSfoilSoundPlayed = false;
+    if (this.game.hyperspace?.shouldHoldSfoilsClosed()) {
+      for (let i = 0; i < this.fighters.length; i++) {
+        const allF = this.fighters[i];
+        if (allF.slotActive && allF.alive && allF.faction === this.playerFaction && allF.built.foilPivots?.length) {
+          this.applyFighterSfoils(allF, 0, 0);
+        }
+      }
+    }
     const want = this.game.isMobileGraphics ? 2 : 3;
     const usable = (f: AssaultAIFighter): boolean =>
       f.slotActive &&
@@ -23084,6 +23121,7 @@ export class StarshipAssaultMode {
       f.escortRoll = 0;
       f.escortTargetPos = undefined;
       f.escortSmoothedFwd = undefined;
+      this.applyFighterSfoils(f, 0, 0);
       this.updateEscort(f, 0);
     }
   }
@@ -23135,6 +23173,7 @@ export class StarshipAssaultMode {
     const ship = this.game.activeShip;
     const hs = this.game.hyperspace;
     const inTunnel = !!hs?.isInTunnel();
+    const holdClosed = !!hs?.shouldHoldSfoilsClosed();
     if (!ship || ship.state !== 'flying' || this.winner) {
       this.releaseEscort(f);
       return false;
@@ -23161,6 +23200,7 @@ export class StarshipAssaultMode {
         p.visible = true;
         p.scale.set(1, 1, 1.7);
       }
+      this.applyFighterSfoils(f, 0, 0);
       return true;
     }
 
@@ -23244,6 +23284,13 @@ export class StarshipAssaultMode {
     if (!this.game.isMobileGraphics) {
       f.streak.update(dt, f.pos.x - _v3.x * 3.1, f.pos.y - _v3.y * 3.1, f.pos.z - _v3.z * 3.1, this.game.camera.position);
     }
+    this.applyFighterSfoils(f, holdClosed ? 0 : 1, dt);
+    if (!holdClosed && !this.escortSfoilSoundPlayed && f.built.foilPivots && f.built.foilPivots.length > 0) {
+      this.escortSfoilSoundPlayed = true;
+      if (!ship.hasSfoils) {
+        (this.game.audio as unknown as { sfoilToggle?: () => void }).sfoilToggle?.();
+      }
+    }
     return true;
   }
 
@@ -23308,6 +23355,12 @@ export class StarshipAssaultMode {
       }
 
       if (f.escortSlot >= 0 && this.updateEscort(f, dt)) continue;
+
+      if (this.elapsed < 6 && f.faction === this.playerFaction && this.game.hyperspace?.shouldHoldSfoilsClosed()) {
+        this.applyFighterSfoils(f, 0, 0);
+      } else if (f.sfoilOpen < 1 && f.built.foilPivots && f.built.foilPivots.length > 0) {
+        this.applyFighterSfoils(f, 1, dt);
+      }
 
       f.hitByPlayerT = Math.max(0, f.hitByPlayerT - dt);
       f.formCD = Math.max(0, f.formCD - dt);

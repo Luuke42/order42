@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import type { Game } from '../game';
 import type { Bolt } from '../fx/bolts';
 import type { FoilPivot } from '../entities/shipMeshes';
-import { buildRogueLiteFighterMesh } from '../entities/shipMeshes';
+import { buildRogueLiteFighterMesh, buildXWingMesh } from '../entities/shipMeshes';
 import type { Ship, ShipVariant } from '../vehicles/ship';
 import type { SpaceRadarContact, SpaceTarget } from '../world/space';
-import { clamp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
+import { clamp, damp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
 import { PAD } from '../core/input';
 import {
   attachCapitalEngineGlows,
@@ -113,6 +113,8 @@ interface Wingman {
   vel: THREE.Vector3;
   offset: THREE.Vector3;
   fireCD: number;
+  foilPivots: FoilPivot[];
+  sfoilOpen: number;
 }
 
 interface MissionBolt {
@@ -619,6 +621,7 @@ export class NonnahMission {
       wm.vel.set(0, 0, -45);
       wm.group.position.copy(wm.pos);
       wm.group.visible = true;
+      this.syncWingmanFoils(wm, 0, 0);
     }
 
     this.applyAtmosphere();
@@ -628,6 +631,17 @@ export class NonnahMission {
       '#ffd84f',
     );
     this.game.audio.setMusic('squadron_nonnah');
+  }
+
+  private syncWingmanFoils(wm: Wingman, want: number, dt: number): void {
+    if (wm.foilPivots.length === 0) return;
+    wm.sfoilOpen = dt > 0 ? damp(wm.sfoilOpen, want, 5.2, dt) : want;
+    if (Math.abs(wm.sfoilOpen - want) < 0.001) wm.sfoilOpen = want;
+    for (let i = 0; i < wm.foilPivots.length; i++) {
+      const fp = wm.foilPivots[i];
+      const ax = fp.axis ?? 'z';
+      fp.group.rotation[ax] = lerp(fp.closedAngle, fp.openAngle, wm.sfoilOpen);
+    }
   }
 
   exit(): void {
@@ -1246,7 +1260,8 @@ export class NonnahMission {
     for (const [nm, off] of wmSpecs) {
       const wg = new THREE.Group();
       const built =
-        buildFotgFighterMesh('starfighter', true) ??
+        buildFotgFighterMesh('starfighter', true, undefined, undefined, true) ??
+        buildXWingMesh() ??
         buildRogueLiteFighterMesh('starfighter');
       if (built) {
         built.model.scale.setScalar(1.0);
@@ -1260,6 +1275,8 @@ export class NonnahMission {
         vel: new THREE.Vector3(),
         offset: off,
         fireCD: 0.7 + rnd() * 0.8,
+        foilPivots: built?.foilPivots ?? [],
+        sfoilOpen: 0,
       });
     }
 
@@ -2272,6 +2289,7 @@ export class NonnahMission {
       wm.pos.set(xNow + wOff.x, lerp(groundY + 16, yNow + wOff.y, smoothstep(0.15, 2.7, t)), zNow + wOff.z);
       wm.group.position.copy(wm.pos);
       wm.group.rotation.set(0, Math.PI, 0);
+      this.syncWingmanFoils(wm, ship.sfoilTarget, dt);
     }
 
     if (t < 2.4) {
@@ -2347,6 +2365,7 @@ export class NonnahMission {
       wm.group.position.copy(wm.pos);
       wm.group.quaternion.copy(ship.q);
       wm.group.visible = !this.extractJumped;
+      this.syncWingmanFoils(wm, ship.sfoilTarget, dt);
     }
 
     if (!this.extractJumped && t >= 2.05) {
@@ -2670,6 +2689,7 @@ export class NonnahMission {
     const right = new THREE.Vector3(-playerFwd.z, 0, playerFwd.x).normalize();
     for (let wi = 0; wi < this.wingmen.length; wi++) {
       const wm = this.wingmen[wi];
+      if (wm.sfoilOpen < 1) this.syncWingmanFoils(wm, 1, dt);
 
       // During Cooperative Skyward Extraction (Stage 3), wingmen ascend and hold formation in the upper-sky Rendezvous Zone!
       if (this.stage === 3 && this.extractionActive) {

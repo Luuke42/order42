@@ -5401,6 +5401,7 @@ export function buildFotgFighterMesh(
   mobileAiLite = false,
   livery?: FiresprayLivery,
   delta7Color?: Delta7Color,
+  preserveSfoils = false,
 ): BuiltShipMesh | null {
   if (!(variant in MODEL_FILES)) return null;
   const model =
@@ -5516,6 +5517,28 @@ export function buildFotgFighterMesh(
     const effLen = Math.max(0.20, len * (isTie ? 0.14 : 0.28));
 
     if (mobileAiLite) {
+      if (preserveSfoils && parent !== craft) {
+        const tDisc = new THREE.Mesh(new THREE.CircleGeometry(effR * 1.15, 14).rotateY(Math.PI), turbineDiscMat);
+        tDisc.castShadow = false;
+        tDisc.receiveShadow = false;
+        tDisc.position.set(x, y, z + 0.01);
+        parent.add(tDisc);
+        engines.push(tDisc);
+
+        const pGroup = new THREE.Group();
+        pGroup.position.set(x, y, z - 0.03);
+        const cone = new THREE.Mesh(
+          new THREE.ConeGeometry(effR * 0.90, effLen, 10, 1, true).rotateX(-Math.PI / 2),
+          plumeOuterMat,
+        );
+        cone.castShadow = false;
+        cone.receiveShadow = false;
+        cone.position.z = -effLen * 0.5;
+        pGroup.add(cone);
+        parent.add(pGroup);
+        plumes.push(pGroup);
+        return;
+      }
       pendingMobileNozzles.push({ parent, x, y, z, effR, effLen });
       return;
     }
@@ -6264,6 +6287,9 @@ export function buildFotgFighterMesh(
     }
 
     // Merge visible static hull/S-foil submeshes inside `model` by material (collapses 5-7 wing submeshes into 1 draw call!)
+    const preservedFoilGroups = preserveSfoils && foilPivots.length > 0
+      ? new Set<THREE.Object3D>(foilPivots.map((fp) => fp.group))
+      : null;
     const invModel = model.matrixWorld.clone().invert();
     const hullBuckets = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; cast: boolean; recv: boolean }>();
     const toRemove: THREE.Mesh[] = [];
@@ -6274,6 +6300,7 @@ export function buildFotgFighterMesh(
       let anc: THREE.Object3D | null = m.parent;
       while (anc && anc !== model) {
         if (!anc.visible) return;
+        if (preservedFoilGroups && preservedFoilGroups.has(anc)) return;
         anc = anc.parent;
       }
       const rel = new THREE.Matrix4().multiplyMatrices(invModel, m.matrixWorld);
@@ -6298,7 +6325,7 @@ export function buildFotgFighterMesh(
     });
     if (hullBuckets.size > 0 && toRemove.length > hullBuckets.size) {
       for (const m of toRemove) m.parent?.remove(m);
-      foilPivots.length = 0;
+      if (!preservedFoilGroups) foilPivots.length = 0;
       for (const [mat, b] of hullBuckets.entries()) {
         const mg = b.geos.length === 1 ? b.geos[0] : mergeGeometries(b.geos, false);
         if (b.geos.length > 1) for (const g of b.geos) g.dispose();

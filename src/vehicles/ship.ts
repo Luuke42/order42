@@ -693,6 +693,7 @@ export class Ship {
   private muzzleOffsets: THREE.Vector3[] = [];
   private contrailOffsets: THREE.Vector3[] = [];
   private foilPivots: FoilPivot[] = [];
+  get hasSfoils(): boolean { return this.foilPivots.length > 0; }
   sfoilOpen = 0; // 0 = closed flat, 1 = locked open in X attack position
   sfoilTarget = 0;
   private lastWantFoil = 0;
@@ -3594,10 +3595,10 @@ export class Ship {
 
     // Smooth variable-geometry S-foil & wing folding animation
     // (Lambda Shuttle, V-19 Torrent, and Alpha-3 V-Wing only fold wings when landed/parked, never while boosting in flight)
-    const inHyperTunnel = this.occupied && !!this.game.hyperspace?.isInTunnel();
+    const holdFoilForHyper = this.occupied && !!this.game.hyperspace?.shouldHoldSfoilsClosed();
     if (this.foilPivots.length > 0) {
       const autoFoldOnBoost = this.variant !== 'lambda' && this.variant !== 'v19' && this.variant !== 'vwing';
-      const want = (this.state === 'landed' || this.state === 'landing' || (autoFoldOnBoost && (this.boosting || inHyperTunnel))) ? 0 : this.sfoilTarget;
+      const want = (this.state === 'landed' || this.state === 'landing' || (autoFoldOnBoost && (this.boosting || holdFoilForHyper))) ? 0 : this.sfoilTarget;
       if (dt > 0 && this.occupied && want !== this.lastWantFoil) {
         this.lastWantFoil = want;
         (this.game.audio as unknown as { sfoilToggle?: () => void }).sfoilToggle?.();

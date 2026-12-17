@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Game } from '../game';
 import type { Bolt } from '../fx/bolts';
 import type { FoilPivot } from '../entities/shipMeshes';
-import { buildRogueLiteFighterMesh } from '../entities/shipMeshes';
+import { buildRogueLiteFighterMesh, buildXWingMesh } from '../entities/shipMeshes';
 import type { Ship, ShipVariant } from '../vehicles/ship';
 import type { SpaceRadarContact, SpaceTarget } from '../world/space';
 import { clamp, damp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
@@ -221,6 +221,8 @@ interface SullustWingman {
   vel: THREE.Vector3;
   offset: THREE.Vector3;
   fireCD: number;
+  foilPivots: FoilPivot[];
+  sfoilOpen: number;
 }
 
 interface SullustBolt {
@@ -853,6 +855,17 @@ export class SullustMission {
     }
   }
 
+  private syncWingmanFoils(wm: SullustWingman, want: number, dt: number): void {
+    if (wm.foilPivots.length === 0) return;
+    wm.sfoilOpen = dt > 0 ? damp(wm.sfoilOpen, want, 5.2, dt) : want;
+    if (Math.abs(wm.sfoilOpen - want) < 0.001) wm.sfoilOpen = want;
+    for (let i = 0; i < wm.foilPivots.length; i++) {
+      const fp = wm.foilPivots[i];
+      const ax = fp.axis ?? 'z';
+      fp.group.rotation[ax] = lerp(fp.closedAngle, fp.openAngle, wm.sfoilOpen);
+    }
+  }
+
   private beginCombatOnSullust(variant: ShipVariant, playHyperspace: boolean): void {
     this.phase = 'intro';
     this.cutsceneT = 0;
@@ -882,9 +895,11 @@ export class SullustMission {
     p.pos.copy(ship.pos);
 
     for (const wm of this.wingmen) {
+      if (wm.group.parent !== this.worldGroup) this.worldGroup.add(wm.group);
       wm.pos.copy(ship.pos).add(wm.offset);
       wm.group.position.copy(wm.pos);
       wm.group.visible = true;
+      this.syncWingmanFoils(wm, playHyperspace ? 0 : 1, 0);
     }
 
     this.game.cinematic?.setEnvPreset('sullust');
@@ -908,6 +923,9 @@ export class SullustMission {
     this.onCutsceneBannerChange?.(false, '', '', '');
     this.game.audio.stopAckbarVoice();
     this.group.visible = false;
+    for (const wm of this.wingmen) {
+      if (wm.group.parent !== this.worldGroup) this.worldGroup.add(wm.group);
+    }
     this.clearBolts();
     this.game.hyperspace?.cancel();
 
@@ -1768,9 +1786,10 @@ export class SullustMission {
       { variant: 'ywing', name: 'Gold Two (Y-Wing)', off: new THREE.Vector3(24, 8, -18) },
     ];
     for (const ws of wingSpecs) {
+      const keepFoils = ws.variant === 'starfighter';
       const built =
-        (this.game.isMobileGraphics ? buildRogueLiteFighterMesh(ws.variant) : buildFotgFighterMesh(ws.variant, true)) ??
-        buildRogueLiteFighterMesh(ws.variant);
+        buildFotgFighterMesh(ws.variant, true, undefined, undefined, keepFoils) ??
+        (keepFoils ? buildXWingMesh() : buildRogueLiteFighterMesh(ws.variant));
       const g = new THREE.Group();
       built.model.scale.setScalar(1.0);
       g.add(built.model);
@@ -1782,6 +1801,8 @@ export class SullustMission {
         vel: new THREE.Vector3(0, 0, -95),
         offset: ws.off,
         fireCD: 0.4,
+        foilPivots: built.foilPivots ?? [],
+        sfoilOpen: 0,
       });
     }
 
@@ -2653,6 +2674,15 @@ export class SullustMission {
 
     // Wait while inside the enclosed 1s lightspeed tunnel so the ship rides smoothly through hyperspace first
     if (this.game.hyperspace?.isInTunnel()) {
+      const hsGroup = this.game.hyperspace.group;
+      for (let i = 0; i < this.wingmen.length; i++) {
+        const wm = this.wingmen[i];
+        if (wm.group.parent !== hsGroup) hsGroup.add(wm.group);
+        if (i === 0) wm.group.position.set(-11.5, 2.2, 13.5);
+        else wm.group.position.set(12.0, -1.8, 17.5);
+        wm.group.rotation.set(0, 0, 0);
+        this.syncWingmanFoils(wm, 0, 0);
+      }
       if (ship) {
         cam.fov = 74;
         cam.updateProjectionMatrix();
@@ -2689,10 +2719,13 @@ export class SullustMission {
       ship.throttle = 0.72;
       ship.sync();
       this.game.player.pos.copy(ship.pos);
+      const holdClosed = !!this.game.hyperspace?.shouldHoldSfoilsClosed();
       for (const wm of this.wingmen) {
+        if (wm.group.parent !== this.worldGroup) this.worldGroup.add(wm.group);
         wm.pos.copy(ship.pos).add(wm.offset);
         wm.group.position.copy(wm.pos);
         wm.group.rotation.set(0, Math.PI, 0);
+        this.syncWingmanFoils(wm, holdClosed ? 0 : 1, dt);
       }
     }
 
@@ -2819,6 +2852,7 @@ export class SullustMission {
         wm.group.position.copy(wm.pos);
         wm.group.quaternion.copy(ship.q);
         wm.group.visible = !this.outroJumped;
+        this.syncWingmanFoils(wm, t > 4.4 ? 0 : 1, dt);
       }
 
       if (!this.outroJumped && t >= 4.95) {
@@ -2864,6 +2898,7 @@ export class SullustMission {
   private updateWingmen(dt: number, playerPos: THREE.Vector3, playerFwd: THREE.Vector3): void {
     const right = _v1.crossVectors(playerFwd, _up).normalize();
     for (const wm of this.wingmen) {
+      if (wm.sfoilOpen < 1) this.syncWingmanFoils(wm, 1, dt);
       const goal = _v2
         .copy(playerPos)
         .addScaledVector(right, wm.offset.x)

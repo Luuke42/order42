@@ -4,6 +4,8 @@ import { cloneFotgModel, FotgModelKey } from '../entities/fotgModels';
 
 const DEBRIS_KEYS: FotgModelKey[] = ['debris01', 'debris02', 'debris03', 'debris04'];
 const _tmpLightVec = new THREE.Vector3();
+/** Seconds after hyperspace tunnel exit before player & wingmen simultaneously unfold S-foils. */
+const HYPERSPACE_SFOIL_UNFOLD_DELAY = 0.9;
 
 /**
  * 3D Star Wars Hyperspace Tunnel Respawn & Battle-Entry FX
@@ -36,6 +38,7 @@ export class HyperspaceTunnelFX {
   private theme: 'blue' | 'red' = 'blue';
   private jumpSoundPlayed = false;
   private exitPlayed = false;
+  private sfoilHoldT = 0;
   private built = false;
 
   constructor(private game: Game) {
@@ -345,6 +348,7 @@ export class HyperspaceTunnelFX {
     this.applyThemeColors(theme);
     this.jumpSoundPlayed = false;
     this.exitPlayed = false;
+    this.sfoilHoldT = HYPERSPACE_SFOIL_UNFOLD_DELAY;
     this.group.visible = true;
 
     const ship = this.game.activeShip;
@@ -365,6 +369,7 @@ export class HyperspaceTunnelFX {
 
   cancel() {
     this.active = false;
+    this.sfoilHoldT = 0;
     this.group.visible = false;
     this.tunnelLight.intensity = 0;
   }
@@ -376,6 +381,11 @@ export class HyperspaceTunnelFX {
   /** True during the ~1s enclosed lightspeed tunnel phase before the realspace reversion flash. */
   isInTunnel(): boolean {
     return this.active && this.elapsed < this.tunnelDuration;
+  }
+
+  /** True inside the hyperspace tunnel and for a brief beat (~0.9s) after exit so player & wingmen unfold S-foils simultaneously. */
+  shouldHoldSfoilsClosed(): boolean {
+    return this.isInTunnel() || this.sfoilHoldT > 0;
   }
 
   private syncVisualState(dt: number) {
@@ -462,10 +472,16 @@ export class HyperspaceTunnelFX {
   }
 
   update(dt: number) {
-    if (!this.active) return;
+    if (!this.active) {
+      if (this.sfoilHoldT > 0 && this.game.isRunning) {
+        this.sfoilHoldT = Math.max(0, this.sfoilHoldT - dt);
+      }
+      return;
+    }
     const ship = this.game.activeShip;
     if (!ship || ship.state === 'destroyed') {
       this.active = false;
+      this.sfoilHoldT = 0;
       this.group.visible = false;
       this.tunnelLight.intensity = 0;
       return;
@@ -487,6 +503,9 @@ export class HyperspaceTunnelFX {
     }
 
     this.elapsed += dt;
+    if (this.elapsed >= this.tunnelDuration) {
+      this.sfoilHoldT = Math.max(0, HYPERSPACE_SFOIL_UNFOLD_DELAY - (this.elapsed - this.tunnelDuration));
+    }
 
     if (!this.exitPlayed && this.elapsed >= this.tunnelDuration) {
       this.exitPlayed = true;
