@@ -1869,7 +1869,7 @@ export async function buildShowcaseModel(
     let skin: MaceWinduSkin | null = null;
     if (src) {
       skin = new MaceWinduSkin(src, isMobile);
-      skin.setMissingRightArm(false);
+      skin.setMissingLeftArm(false);
       skin.syncShowcasePose(0, false);
       root.add(skin.group);
     }
@@ -2927,7 +2927,7 @@ export class MenuPreview3D {
         let maceSkin: MaceWinduSkin | null = null;
         if (maceSrc) {
           maceSkin = new MaceWinduSkin(maceSrc, mob);
-          maceSkin.setMissingRightArm(false);
+          maceSkin.setMissingLeftArm(false);
           maceSkin.group.position.set(0, 0, 0.58);
           maceSkin.syncShowcasePose(0, true);
           grp.add(maceSkin.group);

@@ -2300,7 +2300,7 @@ export class TythonWorld {
         maceSkin.setProstheticDroidArm(true);
         this.game.player.avatar.maceWinduMissingArm = false;
       } else {
-        maceSkin.setMissingRightArm(true);
+        maceSkin.setMissingLeftArm(true);
         this.game.player.avatar.maceWinduMissingArm = true;
       }
       maceSkin.setSamuraiJediOutfit(this.progress.samuraiOutfitEquipped);
@@ -5168,7 +5168,7 @@ export class TythonWorld {
           id: 'salvage',
           speaker: 'MACE WINDU',
           title: 'Forged in Exile',
-          text: 'Kneeling beside a weathered Clone Wars B1 Battle Droid slumped against the mossy altar, Mace channels the Force through the severed durasteel forearm. Servos click alive, bronze pistons lock into his charred right sleeve, and he binds worn Samurai-Jedi robes and Clone General pauldrons over his shoulders.',
+          text: 'Kneeling beside a weathered Clone Wars B1 Battle Droid slumped against the mossy altar, Mace channels the Force through the severed durasteel forearm. Servos click alive, bronze pistons lock into his charred left sleeve, and he binds worn Samurai-Jedi robes and Clone General pauldrons over his shoulders.',
           choices: [
             {
               tone: 'light',
@@ -5202,7 +5202,7 @@ export class TythonWorld {
         },
       },
       onComplete: () => {
-        // Equip Battle-Droid prosthetic right arm + Samurai-Jedi + Clone Armor outfit + White Staff!
+        // Equip Battle-Droid prosthetic left arm + Samurai-Jedi + Clone Armor outfit + White Staff!
         this.progress.droidArmEquipped = true;
         this.progress.samuraiOutfitEquipped = true;
         const mSkin = this.game.player.avatar.maceWinduSkin;

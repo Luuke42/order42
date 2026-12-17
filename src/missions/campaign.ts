@@ -4,7 +4,13 @@ import { clamp, distPointSeg3, lerp, mulberry32, smoothstep } from '../core/math
 import { PAD } from '../core/input';
 import type { MusicTrack } from '../core/audio';
 import { loadSaberConfig, saveSaberConfig } from '../core/saberConfig';
-import { cloneFotgModel, buildFotgFighterMesh } from '../entities/fotgModels';
+import {
+  attachCapitalEngineGlows,
+  buildFotgFighterMesh,
+  buildVenatorDorsalHangar,
+  cloneFotgModel,
+  loadFotgModel,
+} from '../entities/fotgModels';
 import { buildRogueLiteFighterMesh } from '../entities/shipMeshes';
 import { loadMaceWinduSource, MaceWinduSkin } from '../entities/maceWindu';
 import { buildStaticHangarCloneGuard, loadCloneTrooperSource } from '../entities/cloneTrooper';
@@ -60,8 +66,8 @@ const STORAGE_KEY = 'escape_order42_campaign_v1';
 
 const CHECKPOINT_DEFS: readonly CheckpointDef[] = [
   { cp: 0, act: 1, stageTag: 'ACT I-A', label: 'Act I-A: Coruscant Depths (Level 1313)' },
-  { cp: 1, act: 1, stageTag: 'ACT I-B', label: 'Act I-B: Abyss Foundry & Landing Bay' },
-  { cp: 2, act: 2, stageTag: 'ACT II-A', label: 'Act II-A: Orbital Star Destroyer Ambush' },
+  { cp: 1, act: 1, stageTag: 'ACT I-B', label: 'Act I-B: Abyss Conduit Trench & Landing Bay' },
+  { cp: 2, act: 2, stageTag: 'ACT II-A', label: 'Act II-A: Orbital Venator & V-Wing Ambush' },
   { cp: 3, act: 2, stageTag: 'ACT II-B', label: 'Act II-B: Ice Moon Sith Shrine' },
   { cp: 4, act: 2, stageTag: 'ACT II-C', label: 'Act II-C: Hyperspace Ring & Star Cluster' },
   { cp: 5, act: 3, stageTag: 'ACT III-A', label: 'Act III-A: Planet Tython - Cliffside Sanctuary' },
@@ -79,6 +85,8 @@ type CampaignPhase =
   | 'act1_grab_and_gaps'
   | 'act1_landing_bay'
   | 'act1_shaft_ascent'
+  | 'act1_coruscant_flight'
+  | 'act2_hyperspace_cruise'
   | 'act2_isd_cutscene'
   | 'act2_isd_battle'
   | 'act2_isd_destruction'
@@ -103,8 +111,22 @@ interface IsdSubsystem {
   maxHp: number;
   alive: boolean;
   mesh: THREE.Group;
-  ringMesh: THREE.Mesh;
   smokeAcc: number;
+}
+
+interface VenatorChunk {
+  group: THREE.Group;
+  vel: THREE.Vector3;
+  rotVel: THREE.Vector3;
+  fractureOff: THREE.Vector3;
+}
+
+interface CampaignBarricade {
+  z: number;
+  group: THREE.Group;
+  obb: OBB;
+  broken: boolean;
+  pieces: { mesh: THREE.Mesh; vel: THREE.Vector3; rot: THREE.Vector3; home: THREE.Vector3 }[];
 }
 
 interface CampaignTie {
@@ -155,41 +177,82 @@ const _colRed = new THREE.Color(0xff1c24);
 const _colPink = new THREE.Color(0xff9cc4);
 const _colWhite = new THREE.Color(0xeef8ff);
 
-// Act I Coruscant Depths coordinates
+// Expanded Act I Coruscant Depths & Skyline coordinates (~620m trench + 2.8km flight corridor)
 const ACT1_FLOOR_Y = 24;
-const ACT1_START = new THREE.Vector3(0, ACT1_FLOOR_Y, 166);
-const ACT1_BARRICADE_Z = 122;
-const ACT1_BRIDGE_SOUTH_Z = 52;
-const ACT1_BRIDGE_NORTH_Z = 28;
-const ACT1_CAPTAIN_POS = new THREE.Vector3(0, ACT1_FLOOR_Y, -54);
-const ACT1_BAY_DOOR_Z = -66;
-const ACT1_SHIP_PAD = new THREE.Vector3(0, ACT1_FLOOR_Y, -108);
+const ACT1_START = new THREE.Vector3(0, ACT1_FLOOR_Y, 336);
+const ACT1_BARRICADE_Z = 276;
+const ACT1_BARRICADE2_Z = 178;
+const ACT1_BRIDGE_SOUTH_Z = 166;
+const ACT1_BRIDGE_NORTH_Z = 132;
+const ACT1_CAPTAIN_POS = new THREE.Vector3(0, ACT1_FLOOR_Y, -124);
+const ACT1_BAY_DOOR_Z = -144;
+const ACT1_SHIP_PAD = new THREE.Vector3(0, ACT1_FLOOR_Y, -214);
 
-// Act II Space & Star Destroyer coordinates
+const ACT1_FLIGHT_GATES: readonly THREE.Vector3[] = [
+  new THREE.Vector3(0, 290, -560),
+  new THREE.Vector3(145, 340, -1040),
+  new THREE.Vector3(-165, 395, -1540),
+  new THREE.Vector3(130, 445, -2060),
+  new THREE.Vector3(-115, 480, -2580),
+  new THREE.Vector3(0, 510, -3080),
+];
+
+// Act II Space & Republic Venator coordinates (spacious orbital approach)
 const SPACE_Y = 1450;
-const ISD_POS = new THREE.Vector3(0, SPACE_Y + 26, -1520);
-const ISD_PLAYER_START = new THREE.Vector3(0, SPACE_Y, -940);
+const ISD_POS = new THREE.Vector3(0, SPACE_Y + 26, -4200);
+const ISD_PLAYER_START = new THREE.Vector3(0, SPACE_Y, -3420);
 
-// Act II-B Spherical 3D Ice Moon coordinates
-const ICE_MOON_CENTER = new THREE.Vector3(0, SPACE_Y, -3400);
-const ICE_MOON_RADIUS = 155;
-const ICE_PAD_POS = new THREE.Vector3(0, SPACE_Y + ICE_MOON_RADIUS, -3372);
-const ICE_SHRINE_POS = new THREE.Vector3(0, SPACE_Y + ICE_MOON_RADIUS - 1.2, -3420);
+// Act II-B Spherical 3D Ice Moon coordinates (185m radius, 90m pad-to-shrine glacial canyon)
+const ICE_MOON_CENTER = new THREE.Vector3(0, SPACE_Y, -6200);
+const ICE_MOON_RADIUS = 185;
+const ICE_PAD_LOCAL_X = 0;
+const ICE_PAD_LOCAL_Z = 52;
+const ICE_SHRINE_LOCAL_X = 0;
+const ICE_SHRINE_LOCAL_Z = -38;
 
-// Act II-C Orbital Hyperspace Ring & Star Cluster Nebula coordinates
-const RING_POS = new THREE.Vector3(0, SPACE_Y + 415, -3520);
-const CLUSTER_START = new THREE.Vector3(0, SPACE_Y, -5860);
-const TYTHON_POS = new THREE.Vector3(0, SPACE_Y + 45, -8360);
+function iceMoonLocalY(lx: number, lz: number): number {
+  const rSq = lx * lx + lz * lz;
+  const capMax = ICE_MOON_RADIUS - 4;
+  if (rSq >= capMax * capMax) return -400;
+  let y = Math.sqrt(ICE_MOON_RADIUS * ICE_MOON_RADIUS - rSq);
+  const sx = lx - ICE_SHRINE_LOCAL_X;
+  const sz = lz - ICE_SHRINE_LOCAL_Z;
+  const sd = Math.hypot(sx, sz);
+  if (sd < 18) {
+    y -= (1 - smoothstep(5, 18, sd)) * 1.45;
+  }
+  return y;
+}
+
+const ICE_PAD_LOCAL_Y = iceMoonLocalY(ICE_PAD_LOCAL_X, ICE_PAD_LOCAL_Z);
+const ICE_SHRINE_LOCAL_Y = iceMoonLocalY(ICE_SHRINE_LOCAL_X, ICE_SHRINE_LOCAL_Z);
+const ICE_PAD_POS = new THREE.Vector3(
+  ICE_MOON_CENTER.x + ICE_PAD_LOCAL_X,
+  ICE_MOON_CENTER.y + ICE_PAD_LOCAL_Y,
+  ICE_MOON_CENTER.z + ICE_PAD_LOCAL_Z,
+);
+const ICE_SHRINE_POS = new THREE.Vector3(
+  ICE_MOON_CENTER.x + ICE_SHRINE_LOCAL_X,
+  ICE_MOON_CENTER.y + ICE_SHRINE_LOCAL_Y,
+  ICE_MOON_CENTER.z + ICE_SHRINE_LOCAL_Z,
+);
+
+// Act II-C Distant Golden Hyperspace Ring & Expanded Star Cluster Nebula coordinates
+const RING_POS = new THREE.Vector3(0, SPACE_Y + 980, -7380);
+const CLUSTER_START = new THREE.Vector3(0, SPACE_Y, -8900);
+const TYTHON_POS = new THREE.Vector3(0, SPACE_Y + 60, -12900);
 /** Star-cluster key light direction (toward the sun) for the procedural Tython planet & moons. */
 const CLUSTER_SUN_DIR = new THREE.Vector3(0.55, 0.32, 0.77).normalize();
 
 const CLUSTER_WAYPOINTS: readonly THREE.Vector3[] = [
-  new THREE.Vector3(0, SPACE_Y + 18, -6160),
-  new THREE.Vector3(145, SPACE_Y + 52, -6440),
-  new THREE.Vector3(-120, SPACE_Y - 15, -6740),
-  new THREE.Vector3(110, SPACE_Y + 44, -7040),
-  new THREE.Vector3(-85, SPACE_Y + 12, -7330),
-  new THREE.Vector3(0, SPACE_Y + 25, -7620),
+  new THREE.Vector3(0, SPACE_Y + 20, -9280),
+  new THREE.Vector3(175, SPACE_Y + 64, -9680),
+  new THREE.Vector3(-155, SPACE_Y - 22, -10100),
+  new THREE.Vector3(160, SPACE_Y + 55, -10520),
+  new THREE.Vector3(-140, SPACE_Y + 14, -10940),
+  new THREE.Vector3(120, SPACE_Y + 46, -11360),
+  new THREE.Vector3(-95, SPACE_Y + 16, -11780),
+  new THREE.Vector3(0, SPACE_Y + 28, -12180),
 ];
 
 const ACT1_RAIN_COUNT = 420;
@@ -211,13 +274,236 @@ function makeSoftGlowTex(innerRgba: string, midRgba: string, outerRgba: string):
   return tex;
 }
 
+function makeCoruscantDeckTex(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#1f2632';
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.strokeStyle = '#131820';
+  ctx.lineWidth = 3;
+  for (let i = 0; i <= 256; i += 64) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, 256);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, i);
+    ctx.lineTo(256, i);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(130, 165, 205, 0.14)';
+  for (let y = 8; y < 256; y += 64) {
+    for (let x = 8; x < 256; x += 64) {
+      ctx.fillRect(x, y, 48, 3);
+      ctx.fillRect(x, y + 44, 48, 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 18);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeCoruscantFacadeTex(): { map: THREE.CanvasTexture; emissive: THREE.CanvasTexture } {
+  const mc = document.createElement('canvas');
+  const ec = document.createElement('canvas');
+  mc.width = ec.width = 128;
+  mc.height = ec.height = 256;
+  const mctx = mc.getContext('2d')!;
+  const ectx = ec.getContext('2d')!;
+  mctx.fillStyle = '#141926';
+  mctx.fillRect(0, 0, 128, 256);
+  ectx.fillStyle = '#000000';
+  ectx.fillRect(0, 0, 128, 256);
+  const rnd = mulberry32(1313);
+  for (let y = 6; y < 250; y += 10) {
+    mctx.fillStyle = '#1e2536';
+    mctx.fillRect(0, y - 2, 128, 2);
+    for (let x = 8; x < 120; x += 12) {
+      const lit = rnd();
+      if (lit > 0.38) {
+        const warm = lit > 0.72;
+        const col = warm ? '#ffad58' : '#7ae2ff';
+        mctx.fillStyle = col;
+        ectx.fillStyle = col;
+        mctx.fillRect(x, y, 7, 5);
+        ectx.fillRect(x, y, 7, 5);
+      }
+    }
+  }
+  const map = new THREE.CanvasTexture(mc);
+  const emissive = new THREE.CanvasTexture(ec);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  emissive.wrapS = emissive.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(1, 3);
+  emissive.repeat.set(1, 3);
+  map.colorSpace = THREE.SRGBColorSpace;
+  emissive.colorSpace = THREE.SRGBColorSpace;
+  return { map, emissive };
+}
+
+function makeIceMoonTex(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#a8d4ee';
+  ctx.fillRect(0, 0, 256, 256);
+  const rnd = mulberry32(7731);
+  for (let i = 0; i < 65; i++) {
+    ctx.strokeStyle = i % 3 === 0 ? 'rgba(32, 72, 114, 0.45)' : 'rgba(220, 246, 255, 0.38)';
+    ctx.lineWidth = 1 + rnd() * 2.5;
+    ctx.beginPath();
+    let px = rnd() * 256;
+    let py = rnd() * 256;
+    ctx.moveTo(px, py);
+    for (let s = 0; s < 4; s++) {
+      px += (rnd() - 0.5) * 70;
+      py += (rnd() - 0.5) * 70;
+      ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(8, 8);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeObsidianStoneTex(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#151922';
+  ctx.fillRect(0, 0, 256, 256);
+  const rnd = mulberry32(9904);
+  for (let i = 0; i < 90; i++) {
+    ctx.strokeStyle = i % 4 === 0 ? 'rgba(104, 188, 232, 0.28)' : 'rgba(38, 46, 62, 0.55)';
+    ctx.lineWidth = 1 + rnd() * 2.2;
+    ctx.beginPath();
+    const x0 = rnd() * 256;
+    const y0 = rnd() * 256;
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x0 + (rnd() - 0.5) * 64, y0 + (rnd() - 0.5) * 64);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function buildVenatorBreakupChunks(source: THREE.Object3D, hullScale: number): VenatorChunk[] {
+  const specs: { vel: [number, number, number]; rot: [number, number, number]; frac: [number, number, number] }[] = [
+    { vel: [0, 7, 20], rot: [0.14, 0.04, 0.07], frac: [0, 2, 72] },
+    { vel: [-24, -8, 4], rot: [-0.08, -0.06, 0.24], frac: [-28, 0, -10] },
+    { vel: [24, 6, -5], rot: [0.09, 0.05, -0.25], frac: [28, 0, -10] },
+    { vel: [5, 25, -14], rot: [-0.26, 0.16, 0.12], frac: [0, 22, -110] },
+    { vel: [-6, -18, -22], rot: [0.18, -0.14, -0.16], frac: [0, -14, -145] },
+  ];
+  const chunks: VenatorChunk[] = specs.map((sp) => {
+    const grp = new THREE.Group();
+    grp.visible = false;
+    return {
+      group: grp,
+      vel: new THREE.Vector3(sp.vel[0], sp.vel[1], sp.vel[2]),
+      rotVel: new THREE.Vector3(sp.rot[0], sp.rot[1], sp.rot[2]),
+      fractureOff: new THREE.Vector3(sp.frac[0], sp.frac[1], sp.frac[2]),
+    };
+  });
+
+  const vTmp = new THREE.Vector3();
+  source.updateMatrixWorld(true);
+  const invSourceWorld = new THREE.Matrix4().copy(source.matrixWorld).invert();
+  const relMat = new THREE.Matrix4();
+  let slicedMeshes = 0;
+
+  source.traverse((obj) => {
+    const srcMesh = obj as THREE.Mesh;
+    if (!srcMesh.isMesh || !srcMesh.geometry) return;
+    const geo = srcMesh.geometry;
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute | undefined;
+    if (!pos || pos.count < 3) return;
+    const idx = geo.getIndex();
+
+    relMat.multiplyMatrices(invSourceWorld, srcMesh.matrixWorld);
+    const bucketIndices: number[][] = [[], [], [], [], []];
+    const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+    for (let t = 0; t < triCount; t++) {
+      const i0 = idx ? idx.getX(t * 3) : t * 3;
+      const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+      vTmp.set(
+        (pos.getX(i0) + pos.getX(i1) + pos.getX(i2)) / 3,
+        (pos.getY(i0) + pos.getY(i1) + pos.getY(i2)) / 3,
+        (pos.getZ(i0) + pos.getZ(i1) + pos.getZ(i2)) / 3,
+      ).applyMatrix4(relMat);
+      // Map centroid back to canonical 420m Venator space before partitioning bow/wings/bridge/stern
+      const cx = vTmp.x * hullScale;
+      const cy = vTmp.y * hullScale;
+      const cz = vTmp.z * hullScale;
+      const b =
+        cz >= 65 ? 0 :
+        cz > -85 ? (cx <= 0 ? 1 : 2) :
+        cy >= 0 ? 3 : 4;
+      bucketIndices[b].push(i0, i1, i2);
+    }
+
+    for (let b = 0; b < 5; b++) {
+      if (bucketIndices[b].length === 0) continue;
+      const subGeo = new THREE.BufferGeometry();
+      for (const attrName of Object.keys(geo.attributes)) {
+        subGeo.setAttribute(attrName, geo.attributes[attrName]);
+      }
+      subGeo.setIndex(bucketIndices[b]);
+      subGeo.computeBoundingSphere();
+      const m = new THREE.Mesh(subGeo, srcMesh.material);
+      relMat.multiplyMatrices(invSourceWorld, srcMesh.matrixWorld);
+      m.position.setFromMatrixPosition(relMat).multiplyScalar(hullScale);
+      m.quaternion.setFromRotationMatrix(relMat);
+      const localScale = new THREE.Vector3();
+      relMat.decompose(_v1, _q1, localScale);
+      m.scale.copy(localScale).multiplyScalar(hullScale);
+      chunks[b].group.add(m);
+      slicedMeshes++;
+    }
+  });
+
+  if (slicedMeshes === 0) {
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0xb6bec8, roughness: 0.44, metalness: 0.56 });
+    const sizes: [number, number, number, number, number, number][] = [
+      [46, 20, 105, 0, 0, 130],
+      [52, 18, 150, -40, 0, -10],
+      [52, 18, 150, 40, 0, -10],
+      [52, 34, 58, 0, 24, -125],
+      [86, 30, 105, 0, -14, -150],
+    ];
+    for (let b = 0; b < 5; b++) {
+      const [sx, sy, sz, px, py, pz] = sizes[b];
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), steelMat);
+      plate.position.set(px, py, pz);
+      chunks[b].group.add(plate);
+    }
+  }
+  return chunks;
+}
+
 /**
  * Story Campaign Engine: "Escape the Order" - Acts I & II
- * - Playable Mace Windu (mace_windu.glb) with missing right forearm stump wrap
- * - Act I: Coruscant Depths (Level 1313) Force-Only Tutorial + Moral Dialogue + Purple Eta-2 Launch
- * - Act II-A: In-Engine Imperial Star Destroyer Hyperspace Emergence & 5-Subsystem Destruction Cutscene
- * - Act II-B: True Round 3D Spherical Ice Moon + Red-to-White Sith Saber Purification + Shadow Master Tease
- * - Act II-C: Orbital Hyperspace Docking Ring -> Crimson Red Hyperspace Tunnel -> Kevin-Kiner Star Cluster -> Tython Rim
+ * - Playable Mace Windu (mace_windu.glb) with missing left forearm stump wrap
+ * - Act I: Expanded Coruscant Depths (Level 1313) Force Tutorial + Moral Dialogue + Eta-2 Skyline Flight -> Blue Hyperspace
+ * - Act II-A: Republic Venator Hyperspace Emergence, V-Wing Dogfight & 5-Part Physical Hull Breakup
+ * - Act II-B: True Round 3D Spherical Ice Moon + Red-to-White Sith Saber Purification + Solid Crystal Shrine Colliders
+ * - Act II-C: Distant Golden Hyperspace Docking Ring -> Crimson Red Hyperspace Tunnel -> Star Cluster -> Tython Rim
  */
 export class EscapeOrderCampaign {
   readonly worldGroup = new THREE.Group();
@@ -255,17 +541,16 @@ export class EscapeOrderCampaign {
 
   // Physics & ForceProps
   private act1Obbs: OBB[] = [];
-  private barricadeObb!: OBB;
   private bayDoorObb!: OBB;
   private act1Walkables: THREE.Mesh[] = [];
+  private iceObbs: OBB[] = [];
+  private iceWalkables: THREE.Mesh[] = [];
   private campaignForceProps: ForceProp[] = [];
   private savedMeridianForceProps: ForceProp[] | null = null;
   private savedSceneBeforeRender: THREE.Scene['onBeforeRender'] | null = null;
 
-  // Act I interactive setpieces
-  private barricadeGroup = new THREE.Group();
-  private barricadeBroken = false;
-  private barricadePieces: { mesh: THREE.Mesh; vel: THREE.Vector3; rot: THREE.Vector3; home: THREE.Vector3 }[] = [];
+  // Act I interactive setpieces & Coruscant skyline flight
+  private barricades: CampaignBarricade[] = [];
   private bridgeGroup = new THREE.Group();
   private bridgeProgress = 0; // 0 = retracted, 1 = extended
   private bridgeBeam!: GlowingBolt;
@@ -282,9 +567,15 @@ export class EscapeOrderCampaign {
   private act1Rain!: THREE.LineSegments;
   private act1RainOffsets = new Float32Array(ACT1_RAIN_COUNT * 3);
   private padBeaconRing!: THREE.Mesh;
+  private act1FlightGates: { group: THREE.Group; ring: THREE.Mesh; mat: THREE.MeshBasicMaterial; pos: THREE.Vector3 }[] = [];
+  private act1FlightGateIdx = 0;
+  private act1PatrolWings: CampaignTie[] = [];
+  private blueJumpSwapped = false;
 
-  // Act II-A Star Destroyer & TIE Interceptors
+  // Act II-A Republic Venator & V-Wing Interceptors
+  private venatorGlbAttached = false;
   private isdHullMesh!: THREE.Object3D;
+  private venatorChunks: VenatorChunk[] = [];
   private isdSubsystems: IsdSubsystem[] = [];
   private isdFlashRing!: THREE.Mesh;
   private isdShockRing!: THREE.Mesh;
@@ -329,10 +620,20 @@ export class EscapeOrderCampaign {
 
   private rnd = mulberry32(420808);
   private act1TrooperSpawns: THREE.Vector3[] = [
-    new THREE.Vector3(-4.2, ACT1_FLOOR_Y, 108),
-    new THREE.Vector3(4.5, ACT1_FLOOR_Y, 102),
-    new THREE.Vector3(-3.8, ACT1_FLOOR_Y, 86),
-    new THREE.Vector3(4.0, ACT1_FLOOR_Y, 80),
+    new THREE.Vector3(-4.4, ACT1_FLOOR_Y, 260),
+    new THREE.Vector3(4.5, ACT1_FLOOR_Y, 254),
+    new THREE.Vector3(-4.2, ACT1_FLOOR_Y, 234),
+    new THREE.Vector3(4.2, ACT1_FLOOR_Y, 224),
+    new THREE.Vector3(-5.0, ACT1_FLOOR_Y, 200),
+    new THREE.Vector3(4.8, ACT1_FLOOR_Y, 192),
+    new THREE.Vector3(-3.8, ACT1_FLOOR_Y, 122),
+    new THREE.Vector3(4.0, ACT1_FLOOR_Y, 112),
+    new THREE.Vector3(-3.6, ACT1_FLOOR_Y, 82),
+    new THREE.Vector3(3.8, ACT1_FLOOR_Y, 72),
+    new THREE.Vector3(-4.2, ACT1_FLOOR_Y, 40),
+    new THREE.Vector3(4.0, ACT1_FLOOR_Y, 30),
+    new THREE.Vector3(-4.6, ACT1_FLOOR_Y, -24),
+    new THREE.Vector3(4.6, ACT1_FLOOR_Y, -46),
   ];
 
   constructor(private game: Game) {
@@ -460,11 +761,16 @@ export class EscapeOrderCampaign {
     const isTythonOnly = this.freeRoamMode || this.phase === 'act3_tython';
     const readyJobs: Promise<unknown>[] = [];
     if (!isTythonOnly) {
-      // Act I Coruscant Guard: warm the Phase II clone GLB cache only outside standalone Tython play (saves ~65 MB mobile VRAM!)
+      // Act I Coruscant Guard & Act II Republic Venator: warm caches behind loading screen on all devices
       readyJobs.push(
         loadCloneTrooperSource('clone_p2', this.game.input.isMobile),
         this.ensureCaptainSkin(),
         this.game.enemies.ensureTrooperSkinsReady(),
+        loadFotgModel('venator_republic', this.game.input.isMobile).then((venModel) => {
+          if (venModel && this.built && !this.venatorGlbAttached) {
+            this.attachVenatorHull(venModel);
+          }
+        }),
       );
     }
     if (isTythonOnly || !this.game.input.isMobile) {
@@ -529,6 +835,7 @@ export class EscapeOrderCampaign {
     if (this.phase === 'act3_tython' && this.tythonWorld.isCutsceneActive()) return true;
     return (
       this.phase === 'act1_intro_cutscene' ||
+      this.phase === 'act2_hyperspace_cruise' ||
       this.phase === 'act2_isd_cutscene' ||
       this.phase === 'act2_isd_destruction' ||
       this.phase === 'act2_ring_lockin' ||
@@ -545,11 +852,13 @@ export class EscapeOrderCampaign {
       this.phase === 'act1_push_tutorial' ||
       this.phase === 'act1_grab_and_gaps' ||
       this.phase === 'act1_landing_bay' ||
-      this.phase === 'act1_shaft_ascent'
+      this.phase === 'act1_shaft_ascent' ||
+      this.phase === 'act1_coruscant_flight'
     ) {
       return 'campaign_intro';
     }
     if (
+      this.phase === 'act2_hyperspace_cruise' ||
       this.phase === 'act2_isd_cutscene' ||
       this.phase === 'act2_isd_battle' ||
       this.phase === 'act2_isd_destruction'
@@ -600,10 +909,10 @@ export class EscapeOrderCampaign {
     const p = this.game.player;
 
     if (this.phase === 'act1_grab_and_gaps') {
-      if (this.bridgeProgress < 0.94 && p.pos.z < 64 && p.pos.z > 24) {
-        return `Hold <b>${fBtn}</b> (Force Grab) to yank the Catwalk Bridge Span across the abyss`;
+      if (this.bridgeProgress < 0.94 && p.pos.z < 182 && p.pos.z > 128) {
+        return `Hold <b>${fBtn}</b> (Force Grab) to yank the 34m Catwalk Bridge Span across the abyss`;
       }
-      if (!this.captainDialogueDone && p.pos.distanceTo(ACT1_CAPTAIN_POS) < 11.5) {
+      if (!this.captainDialogueDone && p.pos.distanceTo(ACT1_CAPTAIN_POS) < 12.5) {
         return `Press <b>${btn}</b> to confront Clone Captain CT-4119`;
       }
     }
@@ -650,24 +959,37 @@ export class EscapeOrderCampaign {
         };
       case 'act1_push_tutorial': {
         const aliveClones = this.game.enemies.ground.filter((e) => e.alive).length;
-        if (!this.barricadeBroken) {
+        const bar1 = this.barricades[0];
+        const bar2 = this.barricades[1];
+        if (bar1 && !bar1.broken) {
           return {
             act: 1,
             stageTag: 'ACT I-A // FORCE-ONLY TUTORIAL',
-            title: 'Force Push the Debris Barricade',
-            detail: `No lightsaber. Select PUSH (Q/E) and press ${fKey} to shatter the blast-door barricade ahead.`,
-            waypoint: new THREE.Vector3(0, ACT1_FLOOR_Y + 2.0, ACT1_BARRICADE_Z),
-            waypointLabel: 'BARRICADE',
+            title: 'Force Push the Blast Barricade',
+            detail: `No lightsaber. Select PUSH (Q/E) and press ${fKey} to shatter the barricade blocking Level 1313.`,
+            waypoint: new THREE.Vector3(0, ACT1_FLOOR_Y + 2.0, bar1.z),
+            waypointLabel: 'BARRICADE 1',
+            completed: false,
+          };
+        }
+        if (bar2 && !bar2.broken) {
+          return {
+            act: 1,
+            stageTag: 'ACT I-A // FOUNDRY TRENCH',
+            title: 'Break the Inner Security Barricade',
+            detail: `Hurl the Clone Troopers (${aliveClones} remaining) and Force Push (${fKey}) through the lower security barrier.`,
+            waypoint: new THREE.Vector3(0, ACT1_FLOOR_Y + 2.0, bar2.z),
+            waypointLabel: 'BARRICADE 2',
             completed: false,
           };
         }
         return {
           act: 1,
-          stageTag: 'ACT I-A // FORCE-ONLY TUTORIAL',
-          title: 'Hurl the Order 66 Squad into the Abyss',
-          detail: `Use Force Push (${fKey}) or Force Grab (hold F) to clear the Clone Troopers (${aliveClones} remaining) and push north.`,
-          waypoint: new THREE.Vector3(0, ACT1_FLOOR_Y + 2.0, 56),
-          waypointLabel: 'CATWALK',
+          stageTag: 'ACT I-A // FOUNDRY TRENCH',
+          title: 'Advance to the Chasm Catwalk',
+          detail: `Clear the Order 66 squad (${aliveClones} remaining) and advance to the edge of the collapsed bridge span.`,
+          waypoint: new THREE.Vector3(0, ACT1_FLOOR_Y + 2.0, ACT1_BRIDGE_SOUTH_Z + 4),
+          waypointLabel: 'CHASM EDGE',
           completed: false,
         };
       }
@@ -676,8 +998,8 @@ export class EscapeOrderCampaign {
           return {
             act: 1,
             stageTag: 'ACT I-B // FORCE GRAB TUTORIAL',
-            title: 'Yank the Catwalk Bridge Span',
-            detail: 'Select GRAB (Q/E) and hold F or R2 while facing the retracted bridge across the abyss.',
+            title: 'Pull the 34m Catwalk Bridge Span',
+            detail: 'Select GRAB (Q/E) and hold F or R2 while facing the retracted bridge span across the abyss.',
             progressLabel: 'BRIDGE EXTENSION',
             progressPct: Math.round(this.bridgeProgress * 100),
             waypoint: new THREE.Vector3(0, ACT1_FLOOR_Y + 2.4, ACT1_BRIDGE_NORTH_Z),
@@ -689,8 +1011,8 @@ export class EscapeOrderCampaign {
           return {
             act: 1,
             stageTag: 'ACT I-B // CONDUIT GAPS',
-            title: 'Leap the Conduit Gaps & Reach the Bay Doors',
-            detail: 'Use Force Double Jump (Space x2) or Flash Speed (Ctrl) across the electrified gaps to confront Clone Captain CT-4119.',
+            title: 'Cross the 3 Conduit Gaps & Confront Gideon',
+            detail: 'Use Force Double Jump (Space x2) and Flash Speed across the energized conduit chasms toward the Hidden Hangar bulkhead.',
             waypoint: ACT1_CAPTAIN_POS.clone().add(new THREE.Vector3(0, 2.0, 0)),
             waypointLabel: 'CAPTAIN CT-4119',
             completed: false,
@@ -710,7 +1032,7 @@ export class EscapeOrderCampaign {
           act: 1,
           stageTag: 'ACT I-B // SECRET LANDING BAY',
           title: "Board Mace Windu's Purple Eta-2",
-          detail: 'Press F / Y to board the Purple Eta-2, then press Space / A to lift off into the neon shaft.',
+          detail: 'Press F / Y to board the Purple Eta-2, then press Space / A to lift off into the extraction shaft.',
           waypoint: ACT1_SHIP_PAD.clone().add(new THREE.Vector3(0, 3.0, 0)),
           waypointLabel: 'ETA-2',
           completed: false,
@@ -719,18 +1041,41 @@ export class EscapeOrderCampaign {
         return {
           act: 1,
           stageTag: 'ACT I-B // CORUSCANT ESCAPE',
-          title: 'Punch Through the Neon Canyon Shaft',
-          detail: 'Climb upward through the extraction shaft (Space / Shift Boost) to break Coruscant atmosphere!',
-          waypoint: new THREE.Vector3(0, 220, -108),
-          waypointLabel: 'ORBIT EXIT',
+          title: 'Climb Out of the Hangar Shaft',
+          detail: 'Fly upward through the neon extraction shaft (Space / Shift Boost) into the Coruscant skyline!',
+          waypoint: new THREE.Vector3(0, 235, ACT1_SHIP_PAD.z),
+          waypointLabel: 'SKYLINE EXIT',
+          completed: false,
+        };
+      case 'act1_coruscant_flight': {
+        const curGate = ACT1_FLIGHT_GATES[Math.min(this.act1FlightGateIdx, ACT1_FLIGHT_GATES.length - 1)];
+        return {
+          act: 1,
+          stageTag: 'ACT I-C // CORUSCANT FLIGHT TUTORIAL',
+          title: `Navigate Coruscant Skyline (${this.act1FlightGateIdx}/${ACT1_FLIGHT_GATES.length})`,
+          detail: 'Master banking, Shift Boost, LMB Laser Cannons & E Missiles while flying through the Sky Gates toward orbit jump!',
+          progressLabel: 'SKY GATES CLEARED',
+          progressPct: Math.round((this.act1FlightGateIdx / ACT1_FLIGHT_GATES.length) * 100),
+          waypoint: curGate.clone(),
+          waypointLabel: `SKY GATE ${this.act1FlightGateIdx + 1}`,
+          completed: false,
+        };
+      }
+      case 'act2_hyperspace_cruise':
+        return {
+          act: 2,
+          stageTag: 'ACT II-A // HYPERSPACE TRANSIT',
+          title: 'Blue Hyperspace Jump',
+          detail: 'Traveling along the emergency hyperspace vector out of Coruscant system...',
+          waypoint: null,
           completed: false,
         };
       case 'act2_isd_cutscene':
         return {
           act: 2,
           stageTag: act2Stage,
-          title: 'Imperial Star Destroyer Emerging',
-          detail: 'An Imperial I-class Star Destroyer drops out of hyperspace directly across your escape vector!',
+          title: 'Republic Venator Dropping from Hyperspace',
+          detail: 'An Order 66 Republic Venator Star Destroyer and V-Wing squadron intercept your lane!',
           waypoint: null,
           completed: false,
         };
@@ -740,12 +1085,12 @@ export class EscapeOrderCampaign {
         const nextSub = aliveSubs[0] ?? null;
         return {
           act: 2,
-          stageTag: 'ACT II-A // STAR DESTROYER ASSAULT',
-          title: `Destroy Star Destroyer Subsystems (${destroyed}/${this.isdSubsystems.length})`,
+          stageTag: 'ACT II-A // VENATOR BLOCKADE',
+          title: `Cripple Venator Hull Zones (${destroyed}/${this.isdSubsystems.length})`,
           detail: nextSub
-            ? `Next Target: ${nextSub.name}. Fire Purple Laser Cannons (LMB) & Proton Rockets (E / RB) while dodging TIE Interceptors.`
-            : 'All subsystems critical!',
-          progressLabel: 'ISD SUBSYSTEMS DESTROYED',
+            ? `Locking: ${nextSub.name}. Strike with Laser Cannons (LMB) & Proton Rockets (E / RB) while evading V-Wing interceptors.`
+            : 'All hull zones failing!',
+          progressLabel: 'VENATOR HULL ZONES',
           progressPct: Math.round((destroyed / Math.max(1, this.isdSubsystems.length)) * 100),
           waypoint: nextSub ? nextSub.worldPos.clone() : null,
           waypointLabel: nextSub ? nextSub.name.toUpperCase() : '',
@@ -756,8 +1101,8 @@ export class EscapeOrderCampaign {
         return {
           act: 2,
           stageTag: 'ACT II-A // CAPITAL SHIP DESTROYED',
-          title: 'Imperial Star Destroyer Breaking Apart',
-          detail: 'Chain-reaction reactor detonations tear through the warship hull!',
+          title: 'Republic Venator Breaking Apart',
+          detail: 'Chain-reaction hypermatter detonations tear the Venator hull into drifting wreckage!',
           waypoint: null,
           completed: false,
         };
@@ -797,10 +1142,10 @@ export class EscapeOrderCampaign {
         return {
           act: 2,
           stageTag: 'ACT II-C // UNKNOWN REGIONS',
-          title: 'Dock with the Orbital Hyperspace Ring',
-          detail: 'Fly straight into the glowing docking socket of the Orbital Hyperspace Ring suspended above the Ice Moon.',
+          title: 'Dock with the Distant Golden Hyperspace Ring',
+          detail: 'Climb toward the distant gilded Golden Hyperspace Ring gleaming high in orbit above the Ice Moon.',
           waypoint: RING_POS.clone(),
-          waypointLabel: 'HYPERSPACE RING',
+          waypointLabel: 'GOLDEN HYPERSPACE RING',
           completed: false,
         };
       case 'act2_ring_lockin':
@@ -1107,6 +1452,21 @@ export class EscapeOrderCampaign {
     }
   }
 
+  private applyActiveColliders(): void {
+    const phys = this.game.phys;
+    phys.suppressIsland = true;
+    if (this.phase === 'act3_tython') {
+      phys.extraObbs = this.tythonWorld.obbs;
+      phys.extraWalkables = [];
+    } else if (this.iceMoonGroup.visible) {
+      phys.extraObbs = this.iceObbs;
+      phys.extraWalkables = this.iceWalkables;
+    } else {
+      phys.extraObbs = this.act1Obbs;
+      phys.extraWalkables = this.act1Walkables;
+    }
+  }
+
   private stageAtCheckpoint(cp: number, playOpeningCutscene: boolean): void {
     const p = this.game.player;
     this.game.forceFoot();
@@ -1133,9 +1493,8 @@ export class EscapeOrderCampaign {
 
     if (cp >= 5) {
       // Act III & IV: Explorable Whills Planet Tython + Monolith Finale!
-      this.game.phys.extraObbs = this.tythonWorld.obbs;
-      this.game.phys.extraWalkables = [];
       this.setPhase('act3_tython');
+      this.applyActiveColliders();
       this.tythonWorld.enter(this.maceEta2, this.maceSkin, this.pendingTythonProgress, cp);
       if (this.game.world) {
         this.game.world.forceProps = this.tythonWorld.getForceProps();
@@ -1145,22 +1504,21 @@ export class EscapeOrderCampaign {
       return;
     }
 
-    // Restore Act I/II OBBs, ForceProps & Mace Act I-II stump appearance
-    this.game.phys.extraObbs = this.act1Obbs;
-    this.game.phys.extraWalkables = this.act1Walkables;
+    // Restore Mace Act I-II left-arm stump appearance & active ForceProps
     if (this.game.world) {
       this.game.world.forceProps = this.campaignForceProps;
     }
     if (this.maceSkin) {
       this.maceSkin.setProstheticDroidArm(false);
       this.maceSkin.setSamuraiJediOutfit(false);
-      this.maceSkin.setMissingRightArm(true);
+      this.maceSkin.setMissingLeftArm(true);
     }
 
     if (cp <= 1) {
       // Act I: Depths of Coruscant (Level 1313)
       this.act1Group.visible = true;
       this.resetAct1Setpieces(cp === 1);
+      this.applyActiveColliders();
       p.setSaberLocked(true);
       p.forcePower = cp === 0 ? 1 : 2; // PUSH for Act I-A, GRAB for Act I-B
       if (this.maceEta2) {
@@ -1175,22 +1533,23 @@ export class EscapeOrderCampaign {
         p.respawnPoint.copy(ACT1_START);
         this.setPhase(playOpeningCutscene ? 'act1_intro_cutscene' : 'act1_push_tutorial');
       } else {
-        this.game.enemies.setOrder66Mode(true, []);
-        p.place(0, 62, Math.PI, ACT1_FLOOR_Y + 4);
-        p.respawnPoint.set(0, ACT1_FLOOR_Y, 62);
+        this.game.enemies.setOrder66Mode(true, this.act1TrooperSpawns.filter((v) => v.z < 160), 'clone_p2');
+        p.place(0, 174, Math.PI, ACT1_FLOOR_Y + 4);
+        p.respawnPoint.set(0, ACT1_FLOOR_Y, 174);
         this.setPhase('act1_grab_and_gaps');
       }
       return;
     }
 
-    // Act II: Space / Star Destroyer / Ice Moon / Star Cluster
+    // Act II: Space / Republic Venator / Ice Moon / Star Cluster
     this.game.enemies.setOrder66Mode(true, []);
     this.spaceBackdropGroup.visible = true;
 
     if (cp === 2) {
-      // Act II-A: Imperial Star Destroyer Emergence & Battle
+      // Act II-A: Republic Venator Emergence & V-Wing Ambush
       this.isdGroup.visible = true;
       this.resetStarDestroyer();
+      this.applyActiveColliders();
       this.boardEta2Flying(ISD_PLAYER_START, Math.PI, 82);
       this.setPhase('act2_isd_cutscene');
     } else if (cp === 3) {
@@ -1198,19 +1557,21 @@ export class EscapeOrderCampaign {
       this.iceMoonGroup.visible = true;
       this.ringGroup.visible = true;
       this.resetIceShrine(false);
+      this.applyActiveColliders();
       p.setSaberLocked(true);
-      this.boardEta2Flying(new THREE.Vector3(0, SPACE_Y + 260, -2880), Math.PI, 92);
+      this.boardEta2Flying(new THREE.Vector3(0, SPACE_Y + 340, -5150), Math.PI, 95);
       this.setPhase('act2_icemoon_approach');
     } else {
-      // Act II-C: Orbital Hyperspace Ring -> Red Hyperspace -> Star Cluster Nebula
+      // Act II-C: Distant Golden Hyperspace Ring -> Red Hyperspace -> Star Cluster Nebula
       this.iceMoonGroup.visible = true;
       this.ringGroup.visible = true;
       this.resetIceShrine(true);
+      this.applyActiveColliders();
       this.purifiedWhite = true;
       this.purifyDialogDone = true;
       this.purifyProgress = 1;
       p.setSaberLocked(false);
-      this.boardEta2Flying(new THREE.Vector3(0, SPACE_Y + 260, -3260), Math.PI, 95);
+      this.boardEta2Flying(new THREE.Vector3(0, SPACE_Y + 320, -6160), Math.PI, 98);
       this.setPhase('act2_ring_approach');
     }
   }
@@ -1241,44 +1602,52 @@ export class EscapeOrderCampaign {
       return tythonFloorAt(x, z, fromY);
     }
 
-    // Act II-B: True Spherical 3D Ice Moon Polar Cap surface (radial sphere curvature!)
+    // Act II-B: True Spherical 3D Ice Moon Polar Cap surface (radial sphere curvature + solid shrine dais & landing pad)
     if (this.iceMoonGroup.visible && fromY > SPACE_Y - 10) {
       const dx = x - ICE_MOON_CENTER.x;
       const dz = z - ICE_MOON_CENTER.z;
-      const rSq = dx * dx + dz * dz;
-      const capMax = ICE_MOON_RADIUS - 4;
-      if (rSq < capMax * capMax) {
-        const sphereY = ICE_MOON_CENTER.y + Math.sqrt(ICE_MOON_RADIUS * ICE_MOON_RADIUS - rSq);
-        // Sculpt gentle polar crystalline shrine crevasse near ICE_SHRINE_POS
-        const sx = x - ICE_SHRINE_POS.x;
-        const sz = z - ICE_SHRINE_POS.z;
-        const sd = Math.hypot(sx, sz);
-        const basinDip = sd < 16 ? (1 - smoothstep(4, 16, sd)) * 1.45 : 0;
-        return sphereY - basinDip;
+      const surf = iceMoonLocalY(dx, dz);
+      if (surf > -300) {
+        let floorY = ICE_MOON_CENTER.y + surf;
+        // Flat octagonal landing pad plinth near ICE_PAD_POS
+        if (Math.hypot(x - ICE_PAD_POS.x, z - ICE_PAD_POS.z) < 12.2) {
+          floorY = Math.max(floorY, ICE_PAD_POS.y);
+        }
+        // Walkable outer obsidian shrine dais step around Sith crystal altar
+        if (Math.hypot(x - ICE_SHRINE_POS.x, z - ICE_SHRINE_POS.z) < 6.4) {
+          floorY = Math.max(floorY, ICE_SHRINE_POS.y + 0.42);
+        }
+        return floorY;
       }
       return SPACE_Y - 400;
     }
 
-    // Act I: Coruscant Depths suspended catwalks, bridge, conduit platforms, and secret landing bay
+    // Act I: Expanded Coruscant Depths suspended catwalks, 34m bridge, 3 conduit platforms, and secret landing bay
     if (this.act1Group.visible) {
-      // Starting upper walkway & Foundry combat deck (z = 178 down to 52)
-      if (z <= 178 && z >= 52 && Math.abs(x) <= 10.5) return ACT1_FLOOR_Y;
-      // Retractable Catwalk Bridge Span across abyss (z = 52 down to 28)
-      if (z < 52 && z > 28 && Math.abs(x) <= 4.8) {
+      // Starting upper walkway & Foundry trench (z = 352 down to 166)
+      if (z <= 352 && z >= 166 && Math.abs(x) <= 11.0) return ACT1_FLOOR_Y;
+      // Retractable Catwalk Bridge Span across abyss (z = 166 down to 132)
+      if (z < 166 && z > 132 && Math.abs(x) <= 4.8) {
         const bridgeReachZ = lerp(ACT1_BRIDGE_NORTH_Z, ACT1_BRIDGE_SOUTH_Z + 1, this.bridgeProgress);
         if (z <= bridgeReachZ) return ACT1_FLOOR_Y;
         return -120; // Deep industrial abyss!
       }
-      // Mid conduit platform 1 (z = 28 down to 6)
-      if (z <= 28 && z >= 6 && Math.abs(x) <= 9.5) return ACT1_FLOOR_Y;
-      // Conduit Gap 1 (z = 6 down to -4): open abyss!
-      if (z < 6 && z > -4) return -120;
-      // Mid conduit platform 2 (z = -4 down to -14)
-      if (z <= -4 && z >= -14 && Math.abs(x) <= 8.5) return ACT1_FLOOR_Y;
-      // Conduit Gap 2 (z = -14 down to -24): open abyss!
-      if (z < -14 && z > -24) return -120;
-      // Captain CT-4119 platform & Secret Landing Bay (z = -24 down to -142)
-      if (z <= -24 && z >= -142 && Math.abs(x) <= 22) return ACT1_FLOOR_Y;
+      // Mid conduit platform 1 (z = 132 down to 104)
+      if (z <= 132 && z >= 104 && Math.abs(x) <= 10.5) return ACT1_FLOOR_Y;
+      // Conduit Gap 1 (z = 104 down to 90): open abyss!
+      if (z < 104 && z > 90) return -120;
+      // Mid conduit platform 2 (z = 90 down to 66)
+      if (z <= 90 && z >= 66 && Math.abs(x) <= 9.5) return ACT1_FLOOR_Y;
+      // Conduit Gap 2 (z = 66 down to 52): open abyss!
+      if (z < 66 && z > 52) return -120;
+      // Mid conduit platform 3 (z = 52 down to 22)
+      if (z <= 52 && z >= 22 && Math.abs(x) <= 9.5) return ACT1_FLOOR_Y;
+      // Conduit Gap 3 (z = 22 down to 8): open abyss!
+      if (z < 22 && z > 8) return -120;
+      // Captain CT-4119 plaza approach (z = 8 down to -144)
+      if (z <= 8 && z >= -144 && Math.abs(x) <= 12.0) return ACT1_FLOOR_Y;
+      // Large Secret Landing Bay (z = -144 down to -270)
+      if (z < -144 && z >= -270 && Math.abs(x) <= 27.0) return ACT1_FLOOR_Y;
       return -120;
     }
 
@@ -1309,9 +1678,24 @@ export class EscapeOrderCampaign {
 
   private buildAct1CoruscantDepths(): void {
     const g = this.act1Group;
-    const deckMat = new THREE.MeshStandardMaterial({ color: 0x262d38, roughness: 0.42, metalness: 0.68 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x3a4454, roughness: 0.35, metalness: 0.78 });
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x141822, roughness: 0.78, metalness: 0.34 });
+    const deckTex = makeCoruscantDeckTex();
+    const facadeTex = makeCoruscantFacadeTex();
+    const deckMat = new THREE.MeshStandardMaterial({
+      color: 0xb8c6d8,
+      map: deckTex,
+      roughness: 0.36,
+      metalness: 0.72,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x3e4b5e, roughness: 0.34, metalness: 0.78 });
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: 0x8ea0b8,
+      map: facadeTex.map,
+      emissive: 0xffffff,
+      emissiveMap: facadeTex.emissive,
+      emissiveIntensity: 0.75,
+      roughness: 0.62,
+      metalness: 0.38,
+    });
     const neonCyan = new THREE.MeshBasicMaterial({ color: 0x4ae6ff });
     const neonAmber = new THREE.MeshBasicMaterial({ color: 0xff8632 });
     const neonViolet = new THREE.MeshBasicMaterial({ color: 0xb054ff });
@@ -1322,7 +1706,6 @@ export class EscapeOrderCampaign {
       m.receiveShadow = true;
       g.add(m);
       this.act1Walkables.push(m);
-      // Glowing catwalk edge guide strips
       for (const sx of [-1, 1]) {
         const strip = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, d), sx < 0 ? neonCyan : neonAmber);
         strip.position.set(cx + sx * (w * 0.5 - 0.2), y + 0.04, cz);
@@ -1330,123 +1713,235 @@ export class EscapeOrderCampaign {
       }
     };
 
-    // 1. Walkways & platforms
-    addDeck(21, 126, 0, 115); // Start -> Foundry deck (z=178..52)
-    addDeck(19, 22, 0, 17); // Bridge north landing -> Conduit Gap 1 (z=28..6)
-    addDeck(17, 10, 0, -9); // Conduit island (z=-4..-14)
-    addDeck(20, 44, 0, -46); // Captain CT-4119 plaza -> Bay door (z=-24..-68)
-    addDeck(44, 74, 0, -105); // Secret Landing Bay (z=-68..-142)
+    // 1. Expanded Level 1313 walkways & conduit platforms (~620m path)
+    addDeck(22, 186, 0, 259); // Start -> Foundry arena (z=352..166)
+    addDeck(21, 28, 0, 118); // Bridge north landing (z=132..104)
+    addDeck(19, 24, 0, 78); // Conduit island 1 (z=90..66)
+    addDeck(19, 30, 0, 37); // Conduit island 2 (z=52..22)
+    addDeck(24, 152, 0, -68); // Captain CT-4119 plaza approach (z=8..-144)
+    addDeck(54, 126, 0, -207); // Large Secret Landing Bay (z=-144..-270)
 
-    // Guardrails only on start section (leaving foundry arena edges open so Clones can be Force-pushed into the abyss!)
-    for (const sx of [-10.2, 10.2]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.1, 44), trimMat);
-      rail.position.set(sx, ACT1_FLOOR_Y + 0.55, 152);
-      g.add(rail);
+    // Guardrails on start section & Captain plaza (foundry arena edges stay open for Force-Push abyss throws)
+    for (const sx of [-10.6, 10.6]) {
+      const railStart = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.15, 68), trimMat);
+      railStart.position.set(sx, ACT1_FLOOR_Y + 0.58, 316);
+      g.add(railStart);
     }
 
-    // 2. Towering Coruscant Level 1313 megastructure canyon walls & vertical neon signs
-    for (const sx of [-32, 32]) {
-      for (let i = 0; i < 10; i++) {
-        const z = 170 - i * 34;
-        const h = 150 + (i % 3) * 35;
-        const tower = new THREE.Mesh(new THREE.BoxGeometry(16, h, 26), wallMat);
-        tower.position.set(sx, ACT1_FLOOR_Y + h * 0.28 - 40, z);
+    // Overhead industrial steel truss arches framing the long Coruscant Depths trench
+    const archZs = [312, 248, 198, 118, 38, -28, -88];
+    for (const az of archZs) {
+      for (const sx of [-11.5, 11.5]) {
+        const col = new THREE.Mesh(new THREE.BoxGeometry(1.4, 13, 1.8), trimMat);
+        col.position.set(sx, ACT1_FLOOR_Y + 6.5, az);
+        g.add(col);
+      }
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(24.4, 1.3, 1.8), trimMat);
+      beam.position.set(0, ACT1_FLOOR_Y + 12.6, az);
+      g.add(beam);
+      const archGlow = new THREE.Mesh(new THREE.BoxGeometry(18, 0.25, 0.4), neonCyan);
+      archGlow.position.set(0, ACT1_FLOOR_Y + 11.8, az);
+      g.add(archGlow);
+    }
+
+    // Tactical cover bulkheads off-center along foundry & plaza
+    const coverZs = [242, 212, 116, -24, -68];
+    for (let i = 0; i < coverZs.length; i++) {
+      const cx = i % 2 === 0 ? -5.8 : 5.8;
+      const cz = coverZs[i];
+      const cover = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.65, 1.1), trimMat);
+      cover.position.set(cx, ACT1_FLOOR_Y + 0.82, cz);
+      const crest = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.14, 1.16), i % 2 === 0 ? neonAmber : neonCyan);
+      crest.position.y = 0.55;
+      cover.add(crest);
+      g.add(cover);
+      this.act1Obbs.push({
+        cx,
+        cz,
+        hx: 1.75,
+        hz: 0.65,
+        cos: 1,
+        sin: 0,
+        minY: ACT1_FLOOR_Y - 1,
+        maxY: ACT1_FLOOR_Y + 1.8,
+      });
+    }
+
+    // 2. Towering Coruscant Level 1313 megastructures (lit facade windows & vertical neon signs)
+    for (const sx of [-34, 34]) {
+      for (let i = 0; i < 18; i++) {
+        const z = 350 - i * 38;
+        const h = 165 + (i % 4) * 38;
+        const tower = new THREE.Mesh(new THREE.BoxGeometry(18, h, 28), wallMat);
+        tower.position.set(sx, ACT1_FLOOR_Y + h * 0.28 - 42, z);
         g.add(tower);
 
-        // Glowing megastructure window strips & vertical neon signage
         const signMat = i % 3 === 0 ? neonAmber : i % 3 === 1 ? neonCyan : neonViolet;
-        const sign = new THREE.Mesh(new THREE.BoxGeometry(0.5, 14 + (i % 4) * 5, 3.2), signMat);
-        sign.position.set(sx - Math.sign(sx) * 8.3, ACT1_FLOOR_Y + 12 + (i % 3) * 11, z + 3);
+        const sign = new THREE.Mesh(new THREE.BoxGeometry(0.55, 16 + (i % 4) * 5, 3.6), signMat);
+        sign.position.set(sx - Math.sign(sx) * 9.3, ACT1_FLOOR_Y + 14 + (i % 3) * 12, z + 3);
         g.add(sign);
       }
     }
 
-    // Neon Canyon Extraction Shaft rising above the Secret Landing Bay (z = -108)
-    for (let ring = 0; ring < 9; ring++) {
-      const ry = ACT1_FLOOR_Y + 18 + ring * 30;
+    // Distant Coruscant Skyline Towers flanking the 2.8km Act I-C Eta-2 Flight Tutorial corridor
+    for (const sx of [-285, 285]) {
+      for (let i = 0; i < 16; i++) {
+        const z = -420 - i * 185;
+        const h = 520 + (i % 4) * 130;
+        const w = 95 + (i % 3) * 28;
+        const skyTower = new THREE.Mesh(new THREE.BoxGeometry(w, h, 110), wallMat);
+        skyTower.position.set(sx + Math.sign(sx) * ((i % 3) * 45), h * 0.36 - 40, z);
+        g.add(skyTower);
+        const strip = new THREE.Mesh(
+          new THREE.BoxGeometry(2.5, h * 0.6, 12),
+          i % 3 === 0 ? neonAmber : i % 3 === 1 ? neonCyan : neonViolet,
+        );
+        strip.position.set(sx + Math.sign(sx) * ((i % 3) * 45) - Math.sign(sx) * (w * 0.52), h * 0.45, z);
+        g.add(strip);
+      }
+    }
+
+    // 6 Sky Navigation Gates + 4 Patrol V-Wing fighters for Act I-C Coruscant Flight Tutorial
+    for (let i = 0; i < ACT1_FLIGHT_GATES.length; i++) {
+      const gPos = ACT1_FLIGHT_GATES[i];
+      const gateGrp = new THREE.Group();
+      gateGrp.position.copy(gPos);
+      gateGrp.visible = false;
+      const gMat = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? 0x58e4ff : 0xffd268,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+      });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(36, 1.8, 10, 40), gMat);
+      const inner = new THREE.Mesh(
+        new THREE.TorusGeometry(27, 0.55, 8, 36),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending }),
+      );
+      gateGrp.add(ring, inner);
+      g.add(gateGrp);
+      this.act1FlightGates.push({ group: gateGrp, ring, mat: gMat, pos: gPos });
+    }
+
+    for (let i = 0; i < 4; i++) {
+      const built = buildFotgFighterMesh('vwing', true) ?? buildRogueLiteFighterMesh('vwing');
+      const wingG = built.model;
+      wingG.visible = false;
+      g.add(wingG);
+      this.act1PatrolWings.push({
+        group: wingG,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        fwd: new THREE.Vector3(0, 0, 1),
+        hp: 45,
+        maxHp: 45,
+        alive: true,
+        respawnT: 0,
+        fireCD: 2.0 + i * 0.55,
+        orbitAngle: (i / 4) * Math.PI * 2,
+        orbitRadius: 210 + i * 35,
+        orbitHeight: (i % 2 === 0 ? 1 : -1) * 45,
+      });
+    }
+
+    // Neon Canyon Extraction Shaft rising above Secret Landing Bay (z = -214)
+    for (let ring = 0; ring < 10; ring++) {
+      const ry = ACT1_FLOOR_Y + 20 + ring * 30;
       const shaftRing = new THREE.Mesh(
-        new THREE.TorusGeometry(28, 1.1, 8, 28).rotateX(Math.PI * 0.5),
+        new THREE.TorusGeometry(30, 1.2, 8, 28).rotateX(Math.PI * 0.5),
         ring % 2 === 0 ? neonViolet : neonCyan,
       );
       shaftRing.position.set(0, ry, ACT1_SHIP_PAD.z);
       g.add(shaftRing);
     }
-    // Landing pad ring beacon
     this.padBeaconRing = new THREE.Mesh(
-      new THREE.RingGeometry(8.2, 9.6, 40).rotateX(-Math.PI * 0.5),
-      new THREE.MeshBasicMaterial({ color: 0xb464ff, transparent: true, opacity: 0.72, side: THREE.DoubleSide }),
+      new THREE.RingGeometry(8.5, 10.0, 40).rotateX(-Math.PI * 0.5),
+      new THREE.MeshBasicMaterial({ color: 0xb464ff, transparent: true, opacity: 0.75, side: THREE.DoubleSide }),
     );
     this.padBeaconRing.position.set(ACT1_SHIP_PAD.x, ACT1_FLOOR_Y + 0.08, ACT1_SHIP_PAD.z);
     g.add(this.padBeaconRing);
 
-    // 3. Lower abyss speeder traffic arteries (glowing orange & cyan light-streaks racing far below!)
-    for (let i = 0; i < 24; i++) {
-      const laneX = (i % 2 === 0 ? -1 : 1) * (15 + (i % 4) * 5);
+    // 3. Lower abyss speeder traffic arteries stretching down the full canyon
+    for (let i = 0; i < 30; i++) {
+      const laneX = (i % 2 === 0 ? -1 : 1) * (16 + (i % 4) * 5);
       const laneY = ACT1_FLOOR_Y - 14 - (i % 5) * 9;
       const dir = i % 2 === 0 ? -1 : 1;
       const tMat = dir < 0 ? neonAmber : neonCyan;
-      const streak = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.35, 9 + (i % 3) * 4), tMat);
-      streak.position.set(laneX, laneY, -140 + (i / 24) * 320);
+      const streak = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.35, 10 + (i % 3) * 4), tMat);
+      streak.position.set(laneX, laneY, -260 + (i / 30) * 600);
       g.add(streak);
-      this.trafficStreams.push({ mesh: streak, speed: dir * (58 + (i % 5) * 14), minZ: -160, maxZ: 200 });
+      this.trafficStreams.push({ mesh: streak, speed: dir * (62 + (i % 5) * 14), minZ: -290, maxZ: 365 });
     }
 
-    // 4. Blast-Door Debris Barricade at z = 122 (Force Push tutorial target!)
-    this.barricadeGroup.position.set(0, ACT1_FLOOR_Y, ACT1_BARRICADE_Z);
+    // 4. Two Shatterable Blast-Door Debris Barricades (z = 276 & z = 178)
     const slabMat = new THREE.MeshStandardMaterial({ color: 0x3b424e, roughness: 0.48, metalness: 0.72 });
     const slabConfigs: [number, number, number, number, number, number][] = [
-      [-4.2, 1.8, 0, 5.4, 3.6, 1.3],
-      [4.2, 1.8, 0, 5.4, 3.6, 1.3],
-      [0, 1.6, 0.5, 4.6, 3.2, 1.4],
-      [0, 3.6, -0.2, 8.8, 1.5, 1.2],
+      [-4.4, 1.8, 0, 5.6, 3.6, 1.3],
+      [4.4, 1.8, 0, 5.6, 3.6, 1.3],
+      [0, 1.6, 0.5, 4.8, 3.2, 1.4],
+      [0, 3.6, -0.2, 9.4, 1.5, 1.2],
     ];
-    for (const [px, py, pz, sx, sy, sz] of slabConfigs) {
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), slabMat);
-      mesh.position.set(px, py, pz);
-      const glow = new THREE.Mesh(new THREE.BoxGeometry(sx * 0.92, 0.14, sz + 0.12), neonCyan);
-      mesh.add(glow);
-      this.barricadeGroup.add(mesh);
-      this.barricadePieces.push({
-        mesh,
-        vel: new THREE.Vector3(),
-        rot: new THREE.Vector3(),
-        home: new THREE.Vector3(px, py, pz),
-      });
+    for (const bz of [ACT1_BARRICADE_Z, ACT1_BARRICADE2_Z]) {
+      const bGrp = new THREE.Group();
+      bGrp.position.set(0, ACT1_FLOOR_Y, bz);
+      const pieces: { mesh: THREE.Mesh; vel: THREE.Vector3; rot: THREE.Vector3; home: THREE.Vector3 }[] = [];
+      for (const [px, py, pz, sx, sy, sz] of slabConfigs) {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), slabMat);
+        mesh.position.set(px, py, pz);
+        const glow = new THREE.Mesh(
+          new THREE.BoxGeometry(sx * 0.92, 0.14, sz + 0.12),
+          bz === ACT1_BARRICADE_Z ? neonCyan : neonAmber,
+        );
+        mesh.add(glow);
+        bGrp.add(mesh);
+        pieces.push({
+          mesh,
+          vel: new THREE.Vector3(),
+          rot: new THREE.Vector3(),
+          home: new THREE.Vector3(px, py, pz),
+        });
+      }
+      g.add(bGrp);
+      const obb: OBB = {
+        cx: 0,
+        cz: bz,
+        hx: 11.0,
+        hz: 1.5,
+        cos: 1,
+        sin: 0,
+        minY: ACT1_FLOOR_Y - 1,
+        maxY: ACT1_FLOOR_Y + 6,
+      };
+      this.act1Obbs.push(obb);
+      this.barricades.push({ z: bz, group: bGrp, obb, broken: false, pieces });
     }
-    g.add(this.barricadeGroup);
 
-    // Blocking OBBs for barricade & landing bay doors
-    this.barricadeObb = {
-      cx: 0,
-      cz: ACT1_BARRICADE_Z,
-      hx: 10.5,
-      hz: 1.5,
-      cos: 1,
-      sin: 0,
-      minY: ACT1_FLOOR_Y - 1,
-      maxY: ACT1_FLOOR_Y + 6,
-    };
     this.bayDoorObb = {
       cx: 0,
       cz: ACT1_BAY_DOOR_Z,
-      hx: 10.5,
+      hx: 12.0,
       hz: 1.2,
       cos: 1,
       sin: 0,
       minY: ACT1_FLOOR_Y - 1,
       maxY: ACT1_FLOOR_Y + 8,
     };
-    this.act1Obbs.push(this.barricadeObb, this.bayDoorObb);
+    this.act1Obbs.push(this.bayDoorObb);
 
-    // Force-interactive canisters & crates on Act I deck (for Force Push / Grab combos)
-    const crateGeo = new THREE.BoxGeometry(1.1, 1.1, 1.1);
+    // 10 Force-interactive canisters & crates across the expanded Level 1313 trench
+    const crateGeo = new THREE.BoxGeometry(1.15, 1.15, 1.15);
     const crateMat = new THREE.MeshStandardMaterial({ color: 0x4b5868, roughness: 0.45, metalness: 0.65 });
     const propPositions = [
-      new THREE.Vector3(-4.5, ACT1_FLOOR_Y + 0.6, 130),
-      new THREE.Vector3(4.5, ACT1_FLOOR_Y + 0.6, 128),
-      new THREE.Vector3(-5.8, ACT1_FLOOR_Y + 0.6, 98),
-      new THREE.Vector3(5.8, ACT1_FLOOR_Y + 0.6, 92),
-      new THREE.Vector3(0, ACT1_FLOOR_Y + 0.6, 72),
+      new THREE.Vector3(-4.5, ACT1_FLOOR_Y + 0.6, 290),
+      new THREE.Vector3(4.5, ACT1_FLOOR_Y + 0.6, 286),
+      new THREE.Vector3(-6.2, ACT1_FLOOR_Y + 0.6, 248),
+      new THREE.Vector3(6.2, ACT1_FLOOR_Y + 0.6, 232),
+      new THREE.Vector3(0, ACT1_FLOOR_Y + 0.6, 206),
+      new THREE.Vector3(-5.0, ACT1_FLOOR_Y + 0.6, 186),
+      new THREE.Vector3(5.0, ACT1_FLOOR_Y + 0.6, 124),
+      new THREE.Vector3(-4.2, ACT1_FLOOR_Y + 0.6, 78),
+      new THREE.Vector3(4.2, ACT1_FLOOR_Y + 0.6, 36),
+      new THREE.Vector3(0, ACT1_FLOOR_Y + 0.6, -54),
     ];
     for (let i = 0; i < propPositions.length; i++) {
       const m = new THREE.Mesh(crateGeo, crateMat);
@@ -1466,20 +1961,20 @@ export class EscapeOrderCampaign {
       });
     }
 
-    // 5. Retractable Catwalk Bridge Span (z = 28..52, Force Grab / Pull puzzle!)
-    const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.9, 25), trimMat);
+    // 5. 34m Retractable Catwalk Bridge Span (z = 132..166)
+    const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.9, 35), deckMat);
     bridgeDeck.position.set(0, -0.45, 0);
-    const bridgeBeacon = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.25, 0.8), neonCyan);
-    bridgeBeacon.position.set(0, 0.16, 12.1);
+    const bridgeBeacon = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.25, 0.9), neonCyan);
+    bridgeBeacon.position.set(0, 0.16, 17.0);
     this.bridgeGroup.add(bridgeDeck, bridgeBeacon);
-    this.bridgeGroup.position.set(0, ACT1_FLOOR_Y, ACT1_BRIDGE_NORTH_Z - 12);
+    this.bridgeGroup.position.set(0, ACT1_FLOOR_Y, ACT1_BRIDGE_NORTH_Z - 17);
     g.add(this.bridgeGroup);
 
     this.bridgeBeam = new GlowingBolt(10, 0x58e4ff, 0.05, 0.26, 0xffffff);
     g.add(this.bridgeBeam.group);
 
-    // 6. Electrified Conduit Gaps (z = 6..-4 and z = -14..-24)
-    const gapZs = [1, -19];
+    // 6. Three Electrified 14m Conduit Gaps (z = 104..90, 66..52, 22..8)
+    const gapZs = [97, 59, 15];
     for (const gz of gapZs) {
       for (let k = -1; k <= 1; k++) {
         const bolt = new GlowingBolt(10, k === 0 ? 0xff8c38 : 0x4ee8ff, 0.06, 0.30, 0xffffff);
@@ -1488,8 +1983,8 @@ export class EscapeOrderCampaign {
         this.conduitBolts.push({
           bolt,
           pts: new Float32Array(11 * 3),
-          a: new THREE.Vector3(-12, ACT1_FLOOR_Y - 2.4, gz + k * 2.8),
-          b: new THREE.Vector3(12, ACT1_FLOOR_Y - 2.4, gz + k * 2.8),
+          a: new THREE.Vector3(-12, ACT1_FLOOR_Y - 2.4, gz + k * 3.4),
+          b: new THREE.Vector3(12, ACT1_FLOOR_Y - 2.4, gz + k * 3.4),
         });
       }
     }
@@ -1528,10 +2023,10 @@ export class EscapeOrderCampaign {
 
     // Sliding Landing Bay Blast Doors at z = -66
     const doorMat = new THREE.MeshStandardMaterial({ color: 0x2b3340, roughness: 0.45, metalness: 0.78 });
-    this.bayDoorLeft = new THREE.Mesh(new THREE.BoxGeometry(10.2, 7.6, 1.4), doorMat);
-    this.bayDoorLeft.position.set(-5.1, ACT1_FLOOR_Y + 3.8, ACT1_BAY_DOOR_Z);
-    this.bayDoorRight = new THREE.Mesh(new THREE.BoxGeometry(10.2, 7.6, 1.4), doorMat);
-    this.bayDoorRight.position.set(5.1, ACT1_FLOOR_Y + 3.8, ACT1_BAY_DOOR_Z);
+    this.bayDoorLeft = new THREE.Mesh(new THREE.BoxGeometry(11.8, 7.6, 1.4), doorMat);
+    this.bayDoorLeft.position.set(-5.9, ACT1_FLOOR_Y + 3.8, ACT1_BAY_DOOR_Z);
+    this.bayDoorRight = new THREE.Mesh(new THREE.BoxGeometry(11.8, 7.6, 1.4), doorMat);
+    this.bayDoorRight.position.set(5.9, ACT1_FLOOR_Y + 3.8, ACT1_BAY_DOOR_Z);
     g.add(this.bayDoorLeft, this.bayDoorRight);
 
     // 8. Falling Industrial Rain Lines around player
@@ -1592,56 +2087,82 @@ export class EscapeOrderCampaign {
     g.add(coruscantSphere);
   }
 
+  private attachVenatorHull(venatorModel: THREE.Group): void {
+    if (this.isdHullMesh) {
+      this.isdGroup.remove(this.isdHullMesh);
+    }
+    for (const c of this.venatorChunks) {
+      this.isdGroup.remove(c.group);
+    }
+
+    const dorsalHangar = buildVenatorDorsalHangar(this.game.input.isMobile, 'venator_republic');
+    venatorModel.add(dorsalHangar.group);
+    const engGlow = attachCapitalEngineGlows(venatorModel, 'venator_republic', {
+      color: 0x52d4ff,
+      lite: this.game.input.isMobile,
+      plumeLen: 3.6,
+      flares: true,
+    });
+    if (engGlow) venatorModel.add(engGlow);
+
+    const hullScale = 1.12;
+    venatorModel.scale.setScalar(hullScale);
+    venatorModel.rotation.set(0, 0, 0);
+    venatorModel.userData.origScale = venatorModel.scale.clone();
+    venatorModel.userData.origYaw = 0;
+
+    this.isdHullMesh = venatorModel;
+    this.isdGroup.add(venatorModel);
+
+    this.venatorChunks = buildVenatorBreakupChunks(venatorModel, hullScale);
+    for (const ch of this.venatorChunks) {
+      this.isdGroup.add(ch.group);
+    }
+    this.venatorGlbAttached = true;
+  }
+
   private buildAct2StarDestroyer(): void {
     const g = this.isdGroup;
     g.position.copy(ISD_POS);
 
-    // Use authentic FotG ISD model if loaded, else crisp procedural Imperial I-class wedge
-    const fotgIsd = cloneFotgModel('isd');
-    if (fotgIsd) {
-      const box = new THREE.Box3().setFromObject(fotgIsd);
-      const sz = box.getSize(new THREE.Vector3());
-      const maxDim = Math.max(sz.x, sz.y, sz.z, 1);
-      fotgIsd.scale.setScalar(290 / maxDim);
-      // Orient bow facing south (+Z) toward player's Eta-2
-      fotgIsd.rotation.y = Math.PI;
-      this.isdHullMesh = fotgIsd;
+    const cachedVenator = cloneFotgModel('venator_republic');
+    if (cachedVenator) {
+      this.attachVenatorHull(cachedVenator);
     } else {
+      // Crisp fallback Republic Venator double-bridge wedge until ensureAssetsReady attaches GLB
       const hull = new THREE.Group();
-      const steel = new THREE.MeshStandardMaterial({ color: 0xa4aeb8, roughness: 0.46, metalness: 0.52 });
-      const dark = new THREE.MeshStandardMaterial({ color: 0x525c68, roughness: 0.54, metalness: 0.62 });
-      const wedge = new THREE.Mesh(new THREE.ConeGeometry(88, 280, 4).rotateY(Math.PI * 0.25).rotateX(Math.PI * 0.5), steel);
-      wedge.scale.set(1.0, 0.24, 1.0);
-      const neck = new THREE.Mesh(new THREE.BoxGeometry(16, 36, 22), dark);
-      neck.position.set(0, 26, -78);
-      const bridge = new THREE.Mesh(new THREE.BoxGeometry(46, 12, 16), steel);
-      bridge.position.set(0, 44, -78);
-      hull.add(wedge, neck, bridge);
+      const steel = new THREE.MeshStandardMaterial({ color: 0xb0b8c2, roughness: 0.44, metalness: 0.54 });
+      const stripe = new THREE.MeshStandardMaterial({ color: 0x7a1e24, roughness: 0.52, metalness: 0.35 });
+      const wedge = new THREE.Mesh(new THREE.ConeGeometry(92, 420, 4).rotateY(Math.PI * 0.25).rotateX(Math.PI * 0.5), steel);
+      wedge.scale.set(1.0, 0.22, 1.0);
+      const dorsalStripe = new THREE.Mesh(new THREE.BoxGeometry(24, 3, 250), stripe);
+      dorsalStripe.position.set(0, 12, 40);
+      const bridgeL = new THREE.Mesh(new THREE.BoxGeometry(14, 30, 32), steel);
+      bridgeL.position.set(-18, 28, -125);
+      const bridgeR = new THREE.Mesh(new THREE.BoxGeometry(14, 30, 32), steel);
+      bridgeR.position.set(18, 28, -125);
+      hull.add(wedge, dorsalStripe, bridgeL, bridgeR);
+      hull.userData.origScale = hull.scale.clone();
+      hull.userData.origYaw = 0;
       this.isdHullMesh = hull;
+      g.add(hull);
+      this.venatorChunks = buildVenatorBreakupChunks(hull, 1);
+      for (const ch of this.venatorChunks) g.add(ch.group);
     }
-    g.add(this.isdHullMesh);
 
-    // 5 Targetable Star Destroyer Subsystems
-    const subSpecs: { id: string; name: string; off: [number, number, number]; r: number; hp: number; col: number }[] = [
-      { id: 'port_shield', name: 'Port Shield Dome', off: [-19, 54, -76], r: 19, hp: 140, col: 0x48e0ff },
-      { id: 'stbd_shield', name: 'Starboard Shield Dome', off: [19, 54, -76], r: 19, hp: 140, col: 0x48e0ff },
-      { id: 'dorsal_turbo', name: 'Dorsal Turbolaser Battery', off: [0, 18, 22], r: 21, hp: 155, col: 0xffaa38 },
-      { id: 'ventral_reactor', name: 'Ventral Reactor Bulb', off: [0, -24, -18], r: 24, hp: 175, col: 0xff5838 },
-      { id: 'command_bridge', name: 'Command Bridge', off: [0, 45, -68], r: 22, hp: 195, col: 0xff3c58 },
+    // 6 Structural Republic Venator Target Zones (pure invisible scanner/hit anchors -- ZERO glowing spheres or rings!)
+    const subSpecs: { id: string; name: string; off: [number, number, number]; r: number; hp: number }[] = [
+      { id: 'port_bridge', name: 'Port Command Bridge', off: [-20, 32, -135], r: 26, hp: 340 },
+      { id: 'stbd_bridge', name: 'Starboard Command Bridge', off: [20, 32, -135], r: 26, hp: 340 },
+      { id: 'dorsal_hangar', name: 'Dorsal Flight Deck Conduit', off: [0, -14, 98], r: 30, hp: 400 },
+      { id: 'mid_hypermatter', name: 'Midship Hypermatter Core', off: [0, 6, -42], r: 28, hp: 420 },
+      { id: 'port_engines', name: 'Port Ion Engine Array', off: [-28, -32, -212], r: 32, hp: 380 },
+      { id: 'stbd_engines', name: 'Starboard Ion Engine Array', off: [28, -32, -212], r: 32, hp: 380 },
     ];
 
     for (const sp of subSpecs) {
       const subG = new THREE.Group();
       subG.position.set(sp.off[0], sp.off[1], sp.off[2]);
-      const core = new THREE.Mesh(
-        new THREE.SphereGeometry(sp.id === 'ventral_reactor' ? 11.5 : 7.2, 16, 12),
-        new THREE.MeshBasicMaterial({ color: sp.col, transparent: true, opacity: 0.72 }),
-      );
-      const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(sp.r * 0.65, 0.75, 8, 28),
-        new THREE.MeshBasicMaterial({ color: sp.col, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending }),
-      );
-      subG.add(core, ring);
       g.add(subG);
       this.isdSubsystems.push({
         id: sp.id,
@@ -1653,44 +2174,43 @@ export class EscapeOrderCampaign {
         maxHp: sp.hp,
         alive: true,
         mesh: subG,
-        ringMesh: ring,
         smokeAcc: 0,
       });
     }
 
     // Hyperspace emergence flash ring & destruction shockwave ring
     this.isdFlashRing = new THREE.Mesh(
-      new THREE.TorusGeometry(48, 3.2, 12, 40),
+      new THREE.TorusGeometry(62, 3.8, 12, 42),
       new THREE.MeshBasicMaterial({ color: 0x90f0ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
     );
     this.isdFlashRing.visible = false;
     g.add(this.isdFlashRing);
 
     this.isdShockRing = new THREE.Mesh(
-      new THREE.TorusGeometry(30, 4.5, 14, 48).rotateX(Math.PI * 0.42),
+      new THREE.TorusGeometry(36, 5.2, 14, 48).rotateX(Math.PI * 0.42),
       new THREE.MeshBasicMaterial({ color: 0xffa042, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
     );
     this.isdShockRing.visible = false;
     g.add(this.isdShockRing);
 
-    // 6 Imperial TIE Interceptors defending the ISD
-    for (let i = 0; i < 6; i++) {
-      const built = buildFotgFighterMesh('tie_interceptor', true) ?? buildRogueLiteFighterMesh('tie_interceptor');
-      const tieG = built.model;
-      this.isdGroup.add(tieG);
+    // 10 Alpha-3 Nimbus V-Wing Interceptors defending the Republic Venator
+    for (let i = 0; i < 10; i++) {
+      const built = buildFotgFighterMesh('vwing', true) ?? buildRogueLiteFighterMesh('vwing');
+      const vwingG = built.model;
+      this.isdGroup.add(vwingG);
       this.ties.push({
-        group: tieG,
+        group: vwingG,
         pos: new THREE.Vector3(),
         vel: new THREE.Vector3(),
         fwd: new THREE.Vector3(0, 0, 1),
-        hp: 46,
-        maxHp: 46,
+        hp: 62,
+        maxHp: 62,
         alive: true,
         respawnT: 0,
-        fireCD: 1.5 + i * 0.4,
-        orbitAngle: (i / 6) * Math.PI * 2,
-        orbitRadius: 155 + (i % 3) * 45,
-        orbitHeight: -35 + (i % 4) * 32,
+        fireCD: 1.4 + i * 0.32,
+        orbitAngle: (i / 10) * Math.PI * 2,
+        orbitRadius: 185 + (i % 4) * 48,
+        orbitHeight: -42 + (i % 5) * 28,
       });
     }
   }
@@ -1699,19 +2219,19 @@ export class EscapeOrderCampaign {
     const g = this.iceMoonGroup;
     g.position.copy(ICE_MOON_CENTER);
 
-    // 1. True Round 3D Spherical Ice Moon (radius 155m, procedurally displaced icy craters, completely 360-deg flyable!)
+    // 1. True Round 3D Spherical Ice Moon (radius 185m, procedural ice/frost PBR texture & crater relief)
     const geo = new THREE.IcosahedronGeometry(ICE_MOON_RADIUS, 5);
     const posAttr = geo.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(posAttr.count * 3);
     const craterDirs: { dir: THREE.Vector3; rad: number; depth: number }[] = [];
     for (let c = 0; c < 18; c++) {
-      const u = this.rnd() * 1.6 - 0.8; // Keep north polar shrine landing cap smooth!
+      const u = this.rnd() * 1.6 - 0.8;
       const th = this.rnd() * Math.PI * 2;
       const sr = Math.sqrt(Math.max(0, 1 - u * u));
       craterDirs.push({
         dir: new THREE.Vector3(Math.cos(th) * sr, u, Math.sin(th) * sr).normalize(),
         rad: 0.16 + this.rnd() * 0.24,
-        depth: 3.2 + this.rnd() * 5.2,
+        depth: 3.6 + this.rnd() * 5.6,
       });
     }
 
@@ -1719,10 +2239,9 @@ export class EscapeOrderCampaign {
     for (let i = 0; i < posAttr.count; i++) {
       v.fromBufferAttribute(posAttr, i);
       const dir = v.clone().normalize();
-      // Keep north polar landing cap & shrine smooth (dir.y > 0.92)
-      const poleSmooth = smoothstep(0.86, 0.96, dir.y);
+      const poleSmooth = smoothstep(0.82, 0.94, dir.y);
       let disp =
-        (Math.sin(dir.x * 11 + dir.z * 9) * 2.2 + Math.cos(dir.y * 14 - dir.x * 7) * 1.8) * (1 - poleSmooth);
+        (Math.sin(dir.x * 11 + dir.z * 9) * 2.4 + Math.cos(dir.y * 14 - dir.x * 7) * 2.0) * (1 - poleSmooth);
       let craterRim = 0;
       for (let c = 0; c < craterDirs.length; c++) {
         const cr = craterDirs[c];
@@ -1737,42 +2256,46 @@ export class EscapeOrderCampaign {
           craterRim = Math.max(craterRim, rim);
         }
       }
-      // Sculpt subtle obsidian crevasse around polar shrine (local z = -20)
-      const shrineDist = Math.hypot(dir.x * ICE_MOON_RADIUS, dir.z * ICE_MOON_RADIUS + 20);
-      if (dir.y > 0.85 && shrineDist < 15) {
-        disp -= (1 - smoothstep(4, 15, shrineDist)) * 1.45;
+      // Sculpt polar obsidian crevasse basin matching floorAt() near ICE_SHRINE_LOCAL_Z (-38)
+      const lx = dir.x * ICE_MOON_RADIUS;
+      const lz = dir.z * ICE_MOON_RADIUS;
+      const shrineDist = Math.hypot(lx - ICE_SHRINE_LOCAL_X, lz - ICE_SHRINE_LOCAL_Z);
+      if (dir.y > 0.80 && shrineDist < 18) {
+        disp -= (1 - smoothstep(5, 18, shrineDist)) * 1.45;
       }
 
       const rFinal = ICE_MOON_RADIUS + disp;
       posAttr.setXYZ(i, dir.x * rFinal, dir.y * rFinal, dir.z * rFinal);
 
-      // Rich glacial blue fissures -> crisp snow white -> frosty cyan rims
-      const snowMix = clamp(0.58 + disp * 0.06 + craterRim * 0.14 + poleSmooth * 0.22, 0.15, 1.0);
-      colors[i * 3] = lerp(0.32, 0.86, snowMix);
-      colors[i * 3 + 1] = lerp(0.58, 0.94, snowMix);
+      const snowMix = clamp(0.56 + disp * 0.06 + craterRim * 0.14 + poleSmooth * 0.24, 0.15, 1.0);
+      colors[i * 3] = lerp(0.30, 0.86, snowMix);
+      colors[i * 3 + 1] = lerp(0.56, 0.94, snowMix);
       colors[i * 3 + 2] = lerp(0.84, 1.0, snowMix);
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
 
+    const iceTex = makeIceMoonTex();
+    const obsidianTex = makeObsidianStoneTex();
     this.iceMoonMesh = new THREE.Mesh(
       geo,
       new THREE.MeshStandardMaterial({
         vertexColors: true,
-        roughness: 0.44,
-        metalness: 0.14,
+        map: iceTex,
+        roughness: 0.38,
+        metalness: 0.16,
       }),
     );
     this.iceMoonMesh.receiveShadow = true;
     g.add(this.iceMoonMesh);
 
-    // 2. Orbiting Polar Aurora Ribbons (emerald-cyan & violet-teal bands curving over both poles)
+    // 2. Orbiting Polar Aurora Ribbons (emerald-cyan & violet-teal bands)
     const auroraCols = [0x42ffd0, 0x62c4ff, 0x9c68ff];
     for (let a = 0; a < 3; a++) {
       const aGeo = new THREE.CylinderGeometry(
-        ICE_MOON_RADIUS + 22 + a * 9,
-        ICE_MOON_RADIUS + 26 + a * 9,
-        24,
+        ICE_MOON_RADIUS + 26 + a * 10,
+        ICE_MOON_RADIUS + 30 + a * 10,
+        28,
         48,
         1,
         true,
@@ -1786,20 +2309,29 @@ export class EscapeOrderCampaign {
         depthWrite: false,
       });
       const ribbon = new THREE.Mesh(aGeo, aMat);
-      ribbon.position.y = a === 2 ? -18 : 22;
+      ribbon.position.y = a === 2 ? -22 : 26;
       ribbon.rotation.z = (a - 1) * 0.24;
       ribbon.rotation.x = a * 0.18;
       g.add(ribbon);
       this.iceAuroras.push(ribbon);
     }
 
-    // 3. Polar Landing Pad Beacon (at local (0, +155, +28))
+    // 3. Polar Flat Dark-Ice Landing Plinth & Beacon (local (0, ICE_PAD_LOCAL_Y, +52))
     const localPad = ICE_PAD_POS.clone().sub(ICE_MOON_CENTER);
+    const padDeck = new THREE.Mesh(
+      new THREE.CylinderGeometry(11.8, 13.6, 1.4, 8),
+      new THREE.MeshStandardMaterial({ color: 0x3b5874, map: obsidianTex, roughness: 0.38, metalness: 0.35 }),
+    );
+    padDeck.position.copy(localPad).add(new THREE.Vector3(0, -0.68, 0));
+    padDeck.receiveShadow = true;
+    g.add(padDeck);
+    this.iceWalkables.push(padDeck);
+
     this.iceBeaconRing = new THREE.Mesh(
       new THREE.RingGeometry(8.5, 10.2, 36).rotateX(-Math.PI * 0.5),
       new THREE.MeshBasicMaterial({ color: 0x70f0ff, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
     );
-    this.iceBeaconRing.position.copy(localPad).add(new THREE.Vector3(0, 0.25, 0));
+    this.iceBeaconRing.position.copy(localPad).add(new THREE.Vector3(0, 0.12, 0));
     g.add(this.iceBeaconRing);
 
     const beam = new THREE.Mesh(
@@ -1816,40 +2348,103 @@ export class EscapeOrderCampaign {
     beam.position.copy(localPad).add(new THREE.Vector3(0, 60, 0));
     g.add(beam);
 
-    // 4. Polar Crystalline Crevasse Shrine & Embedded Bleeding Crimson Sith Lightsaber
+    // 4. Polar Crystalline Crevasse Shrine, Solid Colliders & Bleeding Crimson Sith Lightsaber
     const localShrine = ICE_SHRINE_POS.clone().sub(ICE_MOON_CENTER);
     const shrineG = new THREE.Group();
     shrineG.position.copy(localShrine);
 
-    const obsidianMat = new THREE.MeshStandardMaterial({ color: 0x10131a, roughness: 0.22, metalness: 0.65 });
+    const obsidianMat = new THREE.MeshStandardMaterial({
+      color: 0x202736,
+      map: obsidianTex,
+      roughness: 0.28,
+      metalness: 0.58,
+    });
     const crystalMat = new THREE.MeshStandardMaterial({
       color: 0x58a8d8,
+      map: iceTex,
       emissive: 0x1a4870,
-      emissiveIntensity: 0.5,
+      emissiveIntensity: 0.45,
       roughness: 0.18,
-      metalness: 0.25,
+      metalness: 0.28,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.86,
     });
 
-    // Obsidian altar pedestal & encircling jagged crystalline spires
-    const altar = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 4.2, 1.8, 8), obsidianMat);
-    altar.position.y = 0.6;
-    shrineG.add(altar);
+    // Stepped walkable outer obsidian dais + solid central altar pedestal (world OBB prevents clipping into Sith crystal!)
+    const dais = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 6.8, 1.0, 8), obsidianMat);
+    dais.position.y = -0.08;
+    dais.receiveShadow = true;
+    shrineG.add(dais);
+    this.iceWalkables.push(dais);
 
-    for (let k = 0; k < 10; k++) {
-      const ang = (k / 10) * Math.PI * 2;
-      const rad = 11.5 + (k % 2) * 2.5;
-      const spireH = 8 + (k % 3) * 4.5;
-      const spire = new THREE.Mesh(new THREE.ConeGeometry(1.8, spireH, 5), k % 2 === 0 ? obsidianMat : crystalMat);
-      spire.position.set(Math.cos(ang) * rad, spireH * 0.42, Math.sin(ang) * rad);
-      spire.rotation.z = -Math.cos(ang) * 0.22;
-      spire.rotation.x = Math.sin(ang) * 0.22;
+    const altar = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.9, 1.8, 8), obsidianMat);
+    altar.position.y = 0.85;
+    shrineG.add(altar);
+    this.iceObbs.push({
+      cx: ICE_SHRINE_POS.x,
+      cz: ICE_SHRINE_POS.z,
+      hx: 2.55,
+      hz: 2.55,
+      cos: 1,
+      sin: 0,
+      minY: ICE_SHRINE_POS.y - 2.0,
+      maxY: ICE_SHRINE_POS.y + 3.2,
+    });
+
+    // 12 Encircling jagged crystalline & obsidian spires grounded cleanly on curved sphere + solid OBB colliders
+    for (let k = 0; k < 12; k++) {
+      const ang = (k / 12) * Math.PI * 2;
+      const rad = 12.6 + (k % 2) * 3.0;
+      const sxLocal = Math.cos(ang) * rad;
+      const szLocal = Math.sin(ang) * rad;
+      const groundWorldY = ICE_MOON_CENTER.y + iceMoonLocalY(localShrine.x + sxLocal, localShrine.z + szLocal);
+      const relY = groundWorldY - ICE_SHRINE_POS.y;
+      const spireH = 8.5 + (k % 3) * 4.5;
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(1.9, spireH, 6), k % 2 === 0 ? obsidianMat : crystalMat);
+      spire.position.set(sxLocal, relY + spireH * 0.40, szLocal);
+      spire.rotation.z = -Math.cos(ang) * 0.18;
+      spire.rotation.x = Math.sin(ang) * 0.18;
       shrineG.add(spire);
+      this.iceObbs.push({
+        cx: ICE_SHRINE_POS.x + sxLocal,
+        cz: ICE_SHRINE_POS.z + szLocal,
+        hx: 1.5,
+        hz: 1.5,
+        cos: Math.cos(ang),
+        sin: Math.sin(ang),
+        minY: groundWorldY - 2.5,
+        maxY: groundWorldY + spireH,
+      });
+    }
+
+    // 6 Flanking Glacial & Obsidian Canyon Rock Walls framing the 90m pad-to-shrine path (with solid OBB colliders!)
+    for (let i = 0; i < 6; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const lz = 30 - Math.floor(i / 2) * 24;
+      const lx = side * (14.5 + (i % 2) * 2.5);
+      const surfY = iceMoonLocalY(lx, lz);
+      const yaw = side * (0.28 + (i % 3) * 0.14);
+      const rockW = 5.4;
+      const rockH = 9.5 + (i % 3) * 3.0;
+      const rockD = 11.0;
+      const ridge = new THREE.Mesh(new THREE.BoxGeometry(rockW, rockH, rockD), i % 3 === 0 ? obsidianMat : crystalMat);
+      ridge.position.set(lx, surfY + rockH * 0.36, lz);
+      ridge.rotation.y = yaw;
+      g.add(ridge);
+      this.iceObbs.push({
+        cx: ICE_MOON_CENTER.x + lx,
+        cz: ICE_MOON_CENTER.z + lz,
+        hx: rockW * 0.52,
+        hz: rockD * 0.52,
+        cos: Math.cos(yaw),
+        sin: Math.sin(yaw),
+        minY: ICE_MOON_CENTER.y + surfY - 2.0,
+        maxY: ICE_MOON_CENTER.y + surfY + rockH,
+      });
     }
 
     // Embedded bleeding crimson Sith lightsaber hovering above the obsidian altar
-    this.shrineSaberGroup.position.set(0, 1.85, 0);
+    this.shrineSaberGroup.position.set(0, 2.15, 0);
     const hilt = new THREE.Mesh(
       new THREE.CylinderGeometry(0.055, 0.068, 0.56, 12),
       new THREE.MeshStandardMaterial({ color: 0x1b1d24, metalness: 0.88, roughness: 0.24 }),
@@ -1931,50 +2526,62 @@ export class EscapeOrderCampaign {
     const g = this.ringGroup;
     g.position.copy(RING_POS);
 
-    const frameMat = new THREE.MeshStandardMaterial({ color: 0xbec6d2, roughness: 0.34, metalness: 0.72 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x2c3442, roughness: 0.46, metalness: 0.78 });
+    // Gilded brushed electrum gold & burnished obsidian-bronze metallic PBR materials
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xdfb152,
+      roughness: 0.22,
+      metalness: 0.90,
+      emissive: 0x2a1b04,
+      emissiveIntensity: 0.28,
+    });
+    const bronzeMat = new THREE.MeshStandardMaterial({
+      color: 0x725426,
+      roughness: 0.30,
+      metalness: 0.86,
+    });
 
-    // Massive Outer Hyperspace Docking Ring (radius 24m)
-    const outerRing = new THREE.Mesh(new THREE.TorusGeometry(24, 2.3, 14, 48), frameMat);
-    const innerTrack = new THREE.Mesh(new THREE.TorusGeometry(19.5, 0.9, 10, 48), darkMat);
+    // Grand Distant Outer Golden Hyperspace Docking Ring (radius 32m)
+    const outerRing = new THREE.Mesh(new THREE.TorusGeometry(32, 2.8, 14, 52), goldMat);
+    const innerTrack = new THREE.Mesh(new THREE.TorusGeometry(25.5, 1.15, 10, 48), bronzeMat);
     this.ringSpinner.add(outerRing, innerTrack);
 
-    // 8 radial hyperdrive engine pods & glowing emitter rings
+    // 8 radial gold-trimmed hyperdrive engine pods & warm golden emitter rings
     for (let i = 0; i < 8; i++) {
       const ang = (i / 8) * Math.PI * 2;
-      const pod = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.6, 8.8, 12).rotateX(Math.PI * 0.5), darkMat);
-      pod.position.set(Math.cos(ang) * 24, Math.sin(ang) * 24, -1.2);
-      this.ringSpinner.add(pod);
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(2.7, 3.3, 11.4, 12).rotateX(Math.PI * 0.5), bronzeMat);
+      pod.position.set(Math.cos(ang) * 32, Math.sin(ang) * 32, -1.6);
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(3.0, 0.42, 8, 18), goldMat);
+      collar.position.set(Math.cos(ang) * 32, Math.sin(ang) * 32, 2.8);
+      this.ringSpinner.add(pod, collar);
 
-      const eMat = new THREE.MeshBasicMaterial({ color: 0x52e0ff });
+      const eMat = new THREE.MeshBasicMaterial({ color: 0xffd262 });
       this.ringEmitterMats.push(eMat);
-      const em = new THREE.Mesh(new THREE.CircleGeometry(1.75, 16), eMat);
-      em.position.set(Math.cos(ang) * 24, Math.sin(ang) * 24, -5.7);
+      const em = new THREE.Mesh(new THREE.CircleGeometry(2.2, 16), eMat);
+      em.position.set(Math.cos(ang) * 32, Math.sin(ang) * 32, -7.4);
       em.rotation.y = Math.PI;
       const emFwd = em.clone();
-      emFwd.position.z = 3.4;
+      emFwd.position.z = 4.2;
       emFwd.rotation.y = 0;
       this.ringSpinner.add(em, emFwd);
 
-      // Structural stabilizer pylons pointing toward central Eta-2 clamp
       if (i % 2 === 0) {
-        const strut = new THREE.Mesh(new THREE.BoxGeometry(1.1, 14.5, 1.4), frameMat);
-        strut.position.set(Math.cos(ang) * 14, Math.sin(ang) * 14, 0);
+        const strut = new THREE.Mesh(new THREE.BoxGeometry(1.4, 19.5, 1.8), goldMat);
+        strut.position.set(Math.cos(ang) * 18.5, Math.sin(ang) * 18.5, 0);
         strut.rotation.z = ang - Math.PI * 0.5;
         this.ringSpinner.add(strut);
       }
     }
     g.add(this.ringSpinner);
 
-    // Central Eta-2 docking clamp collar & glowing target beacon
-    const clampRing = new THREE.Mesh(new THREE.TorusGeometry(6.2, 0.65, 10, 28), darkMat);
+    // Central Eta-2 docking clamp collar & glowing golden orbital target beacon
+    const clampRing = new THREE.Mesh(new THREE.TorusGeometry(7.8, 0.8, 10, 28), bronzeMat);
     this.ringBeaconMat = new THREE.MeshBasicMaterial({
-      color: 0xc25cff,
+      color: 0xffcf60,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.84,
       blending: THREE.AdditiveBlending,
     });
-    const beacon = new THREE.Mesh(new THREE.TorusGeometry(10.5, 0.35, 8, 36), this.ringBeaconMat);
+    const beacon = new THREE.Mesh(new THREE.TorusGeometry(14.5, 0.48, 8, 36), this.ringBeaconMat);
     g.add(clampRing, beacon);
   }
 
@@ -2080,7 +2687,7 @@ export class EscapeOrderCampaign {
 
     // 3. Glowing Plasma Lightning Wisps crackling across the nebula
     const wispCols = [0xffcf62, 0xe8c896, 0xf0a038, 0xfff0d0];
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 10; i++) {
       const wp = CLUSTER_WAYPOINTS[i % CLUSTER_WAYPOINTS.length];
       const bolt = new GlowingBolt(12, wispCols[i % wispCols.length], 0.65, 3.2, 0xffffff);
       bolt.visible = true;
@@ -2148,25 +2755,36 @@ export class EscapeOrderCampaign {
     }
   }
 
-  private resetAct1Setpieces(pastBarricade: boolean): void {
+  private resetAct1Setpieces(pastBarricades: boolean): void {
     this.resetAct1ForceProps();
-    this.barricadeBroken = pastBarricade;
-    this.barricadeGroup.visible = !pastBarricade;
-    for (const bp of this.barricadePieces) {
-      bp.mesh.position.copy(bp.home);
-      bp.mesh.rotation.set(0, 0, 0);
-      bp.vel.set(0, 0, 0);
-      bp.rot.set(0, 0, 0);
+    for (let i = 0; i < this.barricades.length; i++) {
+      const b = this.barricades[i];
+      b.broken = pastBarricades;
+      b.group.visible = !pastBarricades;
+      for (const bp of b.pieces) {
+        bp.mesh.position.copy(bp.home);
+        bp.mesh.rotation.set(0, 0, 0);
+        bp.vel.set(0, 0, 0);
+        bp.rot.set(0, 0, 0);
+      }
+      b.obb.maxY = pastBarricades ? ACT1_FLOOR_Y - 10 : ACT1_FLOOR_Y + 6;
     }
-    this.barricadeObb.maxY = pastBarricade ? ACT1_FLOOR_Y - 10 : ACT1_FLOOR_Y + 6;
     this.bridgeProgress = 0;
-    this.bridgeGroup.position.set(0, ACT1_FLOOR_Y, ACT1_BRIDGE_NORTH_Z - 12);
+    this.bridgeGroup.position.set(0, ACT1_FLOOR_Y, ACT1_BRIDGE_NORTH_Z - 17);
     this.bridgeBeam.visible = false;
     this.captainDialogueDone = false;
     this.bayDoorOpen = 0;
-    this.bayDoorLeft.position.x = -5.1;
-    this.bayDoorRight.position.x = 5.1;
+    this.bayDoorLeft.position.x = -5.9;
+    this.bayDoorRight.position.x = 5.9;
     this.bayDoorObb.maxY = ACT1_FLOOR_Y + 8;
+    this.act1FlightGateIdx = 0;
+    for (const fg of this.act1FlightGates) fg.group.visible = false;
+    for (const pw of this.act1PatrolWings) {
+      pw.alive = true;
+      pw.hp = pw.maxHp;
+      pw.respawnT = 0;
+      pw.group.visible = false;
+    }
   }
 
   private resetStarDestroyer(): void {
@@ -2178,6 +2796,11 @@ export class EscapeOrderCampaign {
     if (!this.isdHullMesh.userData.origScale) {
       this.isdHullMesh.userData.origScale = this.isdHullMesh.scale.clone();
       this.isdHullMesh.userData.origYaw = this.isdHullMesh.rotation.y;
+    }
+    for (const ch of this.venatorChunks) {
+      ch.group.visible = false;
+      ch.group.position.set(0, 0, 0);
+      ch.group.rotation.set(0, 0, 0);
     }
     this.isdFlashRing.visible = false;
     this.isdShockRing.visible = false;
@@ -2241,21 +2864,28 @@ export class EscapeOrderCampaign {
       this.tythonWorld.handlePlayerForcePush(origin, dir);
       return;
     }
-    if (this.phase !== 'act1_push_tutorial' || this.barricadeBroken) return;
-    const dist = Math.abs(origin.z - ACT1_BARRICADE_Z);
-    if (dist < 16 && dir.z < -0.25) {
-      this.barricadeBroken = true;
-      this.barricadeObb.maxY = ACT1_FLOOR_Y - 10;
-      for (const bp of this.barricadePieces) {
-        bp.vel.set((Math.random() - 0.5) * 14, 5 + Math.random() * 8, -22 - Math.random() * 14);
-        bp.rot.set((Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8);
+    if (this.phase !== 'act1_push_tutorial') return;
+    for (let i = 0; i < this.barricades.length; i++) {
+      const bar = this.barricades[i];
+      if (bar.broken) continue;
+      if (Math.abs(origin.z - bar.z) < 16 && dir.z < -0.25) {
+        bar.broken = true;
+        bar.obb.maxY = ACT1_FLOOR_Y - 10;
+        for (const bp of bar.pieces) {
+          bp.vel.set((Math.random() - 0.5) * 14, 5 + Math.random() * 8, -22 - Math.random() * 14);
+          bp.rot.set((Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8);
+        }
+        const burstP = new THREE.Vector3(0, ACT1_FLOOR_Y + 2, bar.z);
+        this.game.fx.burst(burstP, 0x6cecff, 55, 14, { life: 0.6 });
+        this.game.fx.burst(burstP, 0xffaa48, 35, 11, { life: 0.55 });
+        this.game.audio.spaceExplosion(0.55, burstP);
+        this.game.cam.shake(0.52);
+        this.game.hud.toast(
+          i === 0 ? 'BARRICADE SHATTERED! Hurl the Order 66 Clones into the abyss!' : 'INNER BARRIER BREACHED! Advance to the chasm bridge!',
+          '#6cecff',
+        );
+        break;
       }
-      const burstP = new THREE.Vector3(0, ACT1_FLOOR_Y + 2, ACT1_BARRICADE_Z);
-      this.game.fx.burst(burstP, 0x6cecff, 55, 14, { life: 0.6 });
-      this.game.fx.burst(burstP, 0xffaa48, 35, 11, { life: 0.55 });
-      this.game.audio.spaceExplosion(0.55, burstP);
-      this.game.cam.shake(0.52);
-      this.game.hud.toast('BARRICADE SHATTERED! Hurl the Order 66 Clones into the abyss!', '#6cecff');
     }
   }
 
@@ -2301,7 +2931,7 @@ export class EscapeOrderCampaign {
           id: 'resp_light',
           speaker: 'CLONE CAPTAIN CT-4119 ("GIDEON")',
           title: 'A Brother Remembered',
-          text: 'Gideon keys the override code. The blast doors groan open, revealing your purple Eta-2 Jedi Interceptor. "Go, General. Get off Coruscant before the Star Destroyers lock orbit."',
+          text: 'Gideon keys the override code. The blast doors groan open, revealing your purple Eta-2 Jedi Interceptor. "Go, General. Get off Coruscant before the Orbital Venator picket locks down the sector."',
           choices: [{ tone: 'light', label: 'May the Force be with you, Captain. (Enter Hangar)', delta: 2, nextId: null }],
         },
         resp_dark: {
@@ -2385,7 +3015,7 @@ export class EscapeOrderCampaign {
           id: 'coords',
           speaker: 'MACE WINDU',
           title: 'Uncharted Coordinates Locked',
-          text: 'The apparition fades into drifting snow. In your left hand hums a serene, pure white lightsaber - and in your mind glows an uncharted hyperspace route to an ancient Star Cluster. Return to your Eta-2 and dock with the Orbital Hyperspace Ring above.',
+          text: 'The apparition fades into drifting snow. In your right hand hums a serene, pure white lightsaber - and in your mind glows an uncharted hyperspace route to an ancient Star Cluster. Return to your Eta-2 and dock with the distant Golden Hyperspace Ring high above.',
           choices: [
             { tone: 'light', label: 'Return to the Purple Eta-2 (Purified White Crystal Unlocked)', delta: 2, nextId: null },
           ],
@@ -2411,6 +3041,9 @@ export class EscapeOrderCampaign {
   getEnemyTargets(): { pos: THREE.Vector3; alive: boolean }[] {
     if (!this.active) return [];
     if (this.phase === 'act3_tython') return this.tythonWorld.getEnemyTargets();
+    if (this.phase === 'act1_coruscant_flight') {
+      return this.act1PatrolWings.filter((w) => w.alive).map((w) => ({ pos: w.pos, alive: true }));
+    }
     if (this.phase !== 'act2_isd_battle') return [];
     const out: { pos: THREE.Vector3; alive: boolean }[] = [];
     for (const s of this.isdSubsystems) if (s.alive) out.push({ pos: s.worldPos, alive: true });
@@ -2421,23 +3054,26 @@ export class EscapeOrderCampaign {
   bestTarget(pos: THREE.Vector3, fwd: THREE.Vector3, range: number, maxAngle: number): LockableTarget | null {
     if (!this.active) return null;
     if (this.phase === 'act3_tython') return this.tythonWorld.bestTarget(pos, fwd, range, maxAngle);
-    if (this.phase !== 'act2_isd_battle') return null;
+    if (this.phase !== 'act2_isd_battle' && this.phase !== 'act1_coruscant_flight') return null;
     let best: LockableTarget | null = null;
     let bestA = maxAngle;
     const zeroVel = _v4.set(0, 0, 0);
 
-    for (const s of this.isdSubsystems) {
-      if (!s.alive) continue;
-      _v1.copy(s.worldPos).sub(pos);
-      const d = _v1.length();
-      if (d > range || d < 2) continue;
-      const a = fwd.angleTo(_v1.divideScalar(d));
-      if (a < bestA) {
-        bestA = a;
-        best = { pos: s.worldPos, vel: zeroVel, alive: true, isCapitalPart: true };
+    if (this.phase === 'act2_isd_battle') {
+      for (const s of this.isdSubsystems) {
+        if (!s.alive) continue;
+        _v1.copy(s.worldPos).sub(pos);
+        const d = _v1.length();
+        if (d > range || d < 2) continue;
+        const a = fwd.angleTo(_v1.divideScalar(d));
+        if (a < bestA) {
+          bestA = a;
+          best = { pos: s.worldPos, vel: zeroVel, alive: true, isCapitalPart: true };
+        }
       }
     }
-    for (const t of this.ties) {
+    const fighterList = this.phase === 'act1_coruscant_flight' ? this.act1PatrolWings : this.ties;
+    for (const t of fighterList) {
       if (!t.alive) continue;
       _v1.copy(t.pos).sub(pos);
       const d = _v1.length();
@@ -2464,53 +3100,55 @@ export class EscapeOrderCampaign {
   checkBoltHit(b: Bolt, from: THREE.Vector3, to: THREE.Vector3): boolean {
     if (!this.active) return false;
     if (this.phase === 'act3_tython') return this.tythonWorld.checkBoltHit(b, from, to);
-    if (this.phase !== 'act2_isd_battle') return false;
+    if (this.phase !== 'act2_isd_battle' && this.phase !== 'act1_coruscant_flight') return false;
 
-    const shieldsAlive = this.isdSubsystems.some(
-      (s) => (s.id === 'port_shield' || s.id === 'stbd_shield') && s.alive,
-    );
+    if (this.phase === 'act2_isd_battle') {
+      const bridgesAlive = this.isdSubsystems.some(
+        (s) => (s.id === 'port_bridge' || s.id === 'stbd_bridge') && s.alive,
+      );
 
-    // 1. Check 5 Star Destroyer Subsystems
-    for (const s of this.isdSubsystems) {
-      if (!s.alive) continue;
-      const hitR = s.radius + (b.kind === 'missile' ? 8.5 : 3.5);
-      if (distPointSeg3(s.worldPos, from, to).d < hitR) {
-        const mult = s.id === 'command_bridge' && !shieldsAlive ? 1.75 : 1.0;
-        const dmg = b.damage * (b.kind === 'missile' ? 2.4 : 1.15) * mult;
-        s.hp -= dmg;
-        this.game.fx.burst(to, 0xffa848, 16, 12, { life: 0.4, gravity: 0 });
-        if (s.hp <= 0) {
-          s.alive = false;
-          s.mesh.visible = false;
-          this.game.fx.burst(s.worldPos, 0xff8028, 72, 26, { life: 0.9, gravity: 0 });
-          this.game.fx.flash(s.worldPos, 0xfff0b0, 3.6, 0.35);
-          this.game.debris.burst(s.worldPos, 8, 1.8, 45);
-          this.game.audio.spaceExplosion(1.35, s.worldPos);
-          this.game.cam.shake(0.55);
-          this.game.hud.toast(`SUBSYSTEM DESTROYED: ${s.name.toUpperCase()}`, '#ffae58');
-          if (this.isdSubsystems.every((sub) => !sub.alive)) {
-            this.beginIsdDestructionCutscene();
+      // 1. Check 6 Structural Republic Venator Hull Zones
+      for (const s of this.isdSubsystems) {
+        if (!s.alive) continue;
+        const hitR = s.radius + (b.kind === 'missile' ? 9.5 : 4.2);
+        if (distPointSeg3(s.worldPos, from, to).d < hitR) {
+          const mult = s.id === 'mid_hypermatter' && !bridgesAlive ? 1.55 : 1.0;
+          const dmg = b.damage * (b.kind === 'missile' ? 2.4 : 1.15) * mult;
+          s.hp -= dmg;
+          this.game.fx.burst(to, 0xffa848, 16, 12, { life: 0.4, gravity: 0 });
+          if (s.hp <= 0) {
+            s.alive = false;
+            this.game.fx.burst(s.worldPos, 0xff8028, 78, 28, { life: 0.95, gravity: 0 });
+            this.game.fx.flash(s.worldPos, 0xfff0b0, 3.8, 0.38);
+            this.game.debris.burst(s.worldPos, 8, 1.8, 45);
+            this.game.audio.spaceExplosion(1.35, s.worldPos);
+            this.game.cam.shake(0.55);
+            this.game.hud.toast(`VENATOR ZONE DESTROYED: ${s.name.toUpperCase()}`, '#ffae58');
+            if (this.isdSubsystems.every((sub) => !sub.alive)) {
+              this.beginIsdDestructionCutscene();
+            }
           }
+          return true;
         }
-        return true;
       }
     }
 
-    // 2. Check Imperial TIE Interceptors
-    for (const t of this.ties) {
+    // 2. Check V-Wing Interceptors (Act I-C skyline patrols & Act II-A Venator squadron)
+    const squad = this.phase === 'act1_coruscant_flight' ? this.act1PatrolWings : this.ties;
+    for (const t of squad) {
       if (!t.alive) continue;
-      const hitR = b.kind === 'missile' ? 11 : 7.2;
+      const hitR = b.kind === 'missile' ? 11.5 : 7.5;
       if (distPointSeg3(t.pos, from, to).d < hitR) {
         t.hp -= b.damage * (b.kind === 'missile' ? 2.5 : 1.25);
-        this.game.fx.burst(to, 0x70ff90, 12, 8, { life: 0.32, gravity: 0 });
+        this.game.fx.burst(to, 0x70e8ff, 12, 8, { life: 0.32, gravity: 0 });
         if (t.hp <= 0) {
           t.alive = false;
           t.group.visible = false;
-          t.respawnT = 9.5;
+          t.respawnT = 11.5;
           this.game.fx.burst(t.pos, 0xff7c28, 45, 18, { life: 0.72, gravity: 0 });
           this.game.debris.burst(t.pos, 5, 0.9, 36);
           this.game.audio.spaceExplosion(0.85, t.pos);
-          this.game.hud.toast('TIE Interceptor Destroyed!', '#b46cff');
+          this.game.hud.toast('V-Wing Interceptor Destroyed!', '#b46cff');
         }
         return true;
       }
@@ -2528,12 +3166,12 @@ export class EscapeOrderCampaign {
     }
     this.clearActiveBolts();
     if (this.maceEta2) {
-      this.maceEta2.placeFlying(ISD_POS.x + 150, ISD_POS.y + 72, ISD_POS.z + 195, Math.PI * 0.18, 72);
+      this.maceEta2.placeFlying(ISD_POS.x + 185, ISD_POS.y + 84, ISD_POS.z + 245, Math.PI * 0.18, 72);
     }
     this.onCutsceneBannerChange?.(
       true,
-      'CORUSCANT HIGH ORBIT // IMPERIAL STAR DESTROYER',
-      'Primary bridge & reactor breached - chain-reaction explosions tearing bow to stern!',
+      'CORUSCANT APPROACH // REPUBLIC VENATOR CRITICAL',
+      'Command bridges & hypermatter core breached - tearing the hull apart!',
       'PRESS SPACE / A TO SKIP',
     );
   }
@@ -2570,17 +3208,32 @@ export class EscapeOrderCampaign {
     const hemi = this.game.world?.hemi;
 
     if (this.act1Group.visible) {
-      if (!sc.background || !(sc.background as THREE.Color).isColor) sc.background = new THREE.Color(0x090b14);
-      else (sc.background as THREE.Color).setHex(0x090b14);
-      this.game.setSceneFog(0x0b0f1b, 0.0085);
-      if (sun) {
-        sun.color.setHex(0xffb478);
-        sun.intensity = 1.45;
-      }
-      if (hemi) {
-        hemi.color.setHex(0x5282b8);
-        hemi.groundColor.setHex(0x1e1420);
-        hemi.intensity = 1.05;
+      if (this.phase === 'act1_coruscant_flight') {
+        if (!sc.background || !(sc.background as THREE.Color).isColor) sc.background = new THREE.Color(0x111a2e);
+        else (sc.background as THREE.Color).setHex(0x111a2e);
+        this.game.setSceneFog(0x18253c, 0.00085);
+        if (sun) {
+          sun.color.setHex(0xffbe82);
+          sun.intensity = 2.05;
+        }
+        if (hemi) {
+          hemi.color.setHex(0x6ea6dc);
+          hemi.groundColor.setHex(0x281c28);
+          hemi.intensity = 1.1;
+        }
+      } else {
+        if (!sc.background || !(sc.background as THREE.Color).isColor) sc.background = new THREE.Color(0x090b14);
+        else (sc.background as THREE.Color).setHex(0x090b14);
+        this.game.setSceneFog(0x0b0f1b, 0.0085);
+        if (sun) {
+          sun.color.setHex(0xffb478);
+          sun.intensity = 1.45;
+        }
+        if (hemi) {
+          hemi.color.setHex(0x5282b8);
+          hemi.groundColor.setHex(0x1e1420);
+          hemi.intensity = 1.05;
+        }
       }
     } else if (this.clusterGroup.visible) {
       if (!sc.background || !(sc.background as THREE.Color).isColor) sc.background = new THREE.Color(0x0d0907);
@@ -2668,6 +3321,12 @@ export class EscapeOrderCampaign {
       case 'act1_shaft_ascent':
         this.updateAct1ShaftAscent();
         break;
+      case 'act1_coruscant_flight':
+        this.updateAct1CoruscantFlight(dt);
+        break;
+      case 'act2_hyperspace_cruise':
+        this.updateAct2HyperspaceCruise();
+        break;
       case 'act2_isd_cutscene':
         this.updateAct2IsdCutscene(dt, skipPressed);
         break;
@@ -2741,17 +3400,19 @@ export class EscapeOrderCampaign {
     posAttr.needsUpdate = true;
 
     // Barricade flying pieces physics after shatter
-    if (this.barricadeBroken && this.barricadeGroup.visible) {
-      let anyVisible = false;
-      for (const bp of this.barricadePieces) {
-        bp.vel.y -= 22 * dt;
-        bp.mesh.position.addScaledVector(bp.vel, dt);
-        bp.mesh.rotation.x += bp.rot.x * dt;
-        bp.mesh.rotation.y += bp.rot.y * dt;
-        bp.mesh.rotation.z += bp.rot.z * dt;
-        if (bp.mesh.position.y > -65) anyVisible = true;
+    for (const bar of this.barricades) {
+      if (bar.broken && bar.group.visible) {
+        let anyVisible = false;
+        for (const bp of bar.pieces) {
+          bp.vel.y -= 22 * dt;
+          bp.mesh.position.addScaledVector(bp.vel, dt);
+          bp.mesh.rotation.x += bp.rot.x * dt;
+          bp.mesh.rotation.y += bp.rot.y * dt;
+          bp.mesh.rotation.z += bp.rot.z * dt;
+          if (bp.mesh.position.y > -65) anyVisible = true;
+        }
+        if (!anyVisible) bar.group.visible = false;
       }
-      if (!anyVisible) this.barricadeGroup.visible = false;
     }
 
     // Crackling electrified conduit arcs in gaps
@@ -2763,14 +3424,14 @@ export class EscapeOrderCampaign {
     // Sliding landing bay blast doors
     if (this.captainDialogueDone && this.bayDoorOpen < 1) {
       this.bayDoorOpen = Math.min(1, this.bayDoorOpen + dt * 1.1);
-      this.bayDoorLeft.position.x = -5.1 - this.bayDoorOpen * 8.2;
-      this.bayDoorRight.position.x = 5.1 + this.bayDoorOpen * 8.2;
+      this.bayDoorLeft.position.x = -5.9 - this.bayDoorOpen * 9.5;
+      this.bayDoorRight.position.x = 5.9 + this.bayDoorOpen * 9.5;
     }
 
     // Pulse landing pad beacon & ambient neon lights
     this.padBeaconRing.rotation.z += dt * 0.9;
     this.fxLightA.color.setHex(0x60d8ff);
-    this.fxLightA.position.set(fp.x, ACT1_FLOOR_Y + 6, Math.max(-110, Math.min(165, fp.z - 8)));
+    this.fxLightA.position.set(fp.x, ACT1_FLOOR_Y + 6, Math.max(-220, Math.min(340, fp.z - 8)));
     this.fxLightA.intensity = 2.4;
     this.fxLightB.color.setHex(0xb85cff);
     this.fxLightB.position.set(ACT1_SHIP_PAD.x, ACT1_FLOOR_Y + 6, ACT1_SHIP_PAD.z);
@@ -2787,7 +3448,11 @@ export class EscapeOrderCampaign {
     // Safety net if Mace falls off catwalk -> zap & quick-recover onto nearest safe walkway
     const p = this.game.player;
     if (p.mode === 'foot' && !p.dead && p.pos.y < ACT1_FLOOR_Y - 12) {
-      const safeZ = p.pos.z > 38 ? 58 : p.pos.z > -4 ? 10 : p.pos.z > -20 ? -9 : -30;
+      const safeZ =
+        p.pos.z > 148 ? 172 :
+        p.pos.z > 98 ? 118 :
+        p.pos.z > 59 ? 78 :
+        p.pos.z > 15 ? 37 : -45;
       p.place(0, safeZ, Math.PI, ACT1_FLOOR_Y + 4);
       p.takeDamage(14);
       this.game.hud.toast('Pulled back onto the catwalk via the Force!', '#80e4ff');
@@ -2799,7 +3464,7 @@ export class EscapeOrderCampaign {
     this.onCutsceneBannerChange?.(
       true,
       'MACE WINDU // CORUSCANT LEVEL 1313',
-      'The Republic is ash... my right hand severed, my lightsaber gone. Only the Force remains.',
+      'The Republic is ash... my left hand severed, my lightsaber gone. Only the Force remains.',
       'PRESS SPACE / A TO SKIP',
     );
     const u = smoothstep(0, dur, this.phaseT);
@@ -2807,25 +3472,26 @@ export class EscapeOrderCampaign {
     cam.position.set(
       lerp(18, 3.6, u),
       lerp(ACT1_FLOOR_Y + 26, ACT1_FLOOR_Y + 2.4, u),
-      lerp(144, ACT1_START.z + 4.8, u),
+      lerp(306, ACT1_START.z + 5.5, u),
     );
     cam.lookAt(ACT1_START.x, ACT1_FLOOR_Y + 1.35, ACT1_START.z - 2.0);
     this.game.player.footFrame(dt);
 
     if (this.phaseT >= dur || (this.cutsceneSkipArmed && skipPressed)) {
       this.setPhase('act1_push_tutorial');
-      this.game.hud.toast('ACT I-A: Use Force Push (F / LMB) to shatter the barricade!', '#70e8ff');
+      this.game.hud.toast('ACT I-A: Use Force Push (F / LMB) to shatter the barricades!', '#70e8ff');
     }
   }
 
   private updateAct1PushTutorial(_dt: number): void {
     const p = this.game.player;
     const aliveClones = this.game.enemies.ground.filter((e) => e.alive).length;
-    if (this.barricadeBroken && (aliveClones <= 1 || p.pos.z < 64)) {
+    const allBroken = this.barricades.every((b) => b.broken);
+    if (allBroken && (aliveClones <= 6 || p.pos.z < 176)) {
       this.saveCheckpoint(1, true);
       p.forcePower = 2; // Auto-select Force Grab for Bridge Tutorial!
       this.setPhase('act1_grab_and_gaps');
-      this.game.hud.toast('ACT I-B: Hold F / R2 (Force Grab) to pull the Catwalk Bridge!', '#70f0ff');
+      this.game.hud.toast('ACT I-B: Hold F / R2 (Force Grab) to yank the 34m Catwalk Bridge!', '#70f0ff');
     }
   }
 
@@ -2833,16 +3499,16 @@ export class EscapeOrderCampaign {
     const p = this.game.player;
     const inp = this.game.input;
 
-    // Force Grab / Pull retractable Catwalk Bridge Span
-    if (this.bridgeProgress < 1 && p.pos.z < 68 && p.pos.z > 24) {
+    // Force Grab / Pull 34m retractable Catwalk Bridge Span
+    if (this.bridgeProgress < 1 && p.pos.z < 182 && p.pos.z > 128) {
       const pullHeld = inp.down('KeyF') || inp.down('KeyV') || inp.mouseDown(1) || inp.pad.rt > 0.4;
       if (pullHeld) {
-        this.bridgeProgress = Math.min(1, this.bridgeProgress + dt * 0.58);
-        const zCur = lerp(ACT1_BRIDGE_NORTH_Z - 12, (ACT1_BRIDGE_NORTH_Z + ACT1_BRIDGE_SOUTH_Z) * 0.5, this.bridgeProgress);
+        this.bridgeProgress = Math.min(1, this.bridgeProgress + dt * 0.44);
+        const zCur = lerp(ACT1_BRIDGE_NORTH_Z - 17, (ACT1_BRIDGE_NORTH_Z + ACT1_BRIDGE_SOUTH_Z) * 0.5, this.bridgeProgress);
         this.bridgeGroup.position.set(0, ACT1_FLOOR_Y, zCur);
 
         const handPos = p.pos.clone().add(new THREE.Vector3(0, 1.35, -0.5));
-        const anchorPos = new THREE.Vector3(0, ACT1_FLOOR_Y + 0.4, zCur + 12);
+        const anchorPos = new THREE.Vector3(0, ACT1_FLOOR_Y + 0.4, zCur + 17);
         this.bridgeBeam.visible = true;
         this.bridgeBeam.setArc(handPos, anchorPos, this.bridgeBeamPts, 0.25, 0.32, 1.1);
         if (Math.random() < 0.25) {
@@ -2853,7 +3519,7 @@ export class EscapeOrderCampaign {
           this.bridgeBeam.visible = false;
           this.game.audio.clash();
           this.game.cam.shake(0.28);
-          this.game.hud.toast('Bridge Locked! Use Force Jump / Flash across the conduit gaps!', '#6cecff');
+          this.game.hud.toast('Bridge Locked! Leap the 3 Conduit Gaps with Double Jump & Flash Speed!', '#6cecff');
         }
       } else {
         this.bridgeBeam.visible = false;
@@ -2865,7 +3531,7 @@ export class EscapeOrderCampaign {
     // Trigger Moral Dialogue with Clone Captain CT-4119
     if (!this.captainDialogueDone && !isDialogueOpen()) {
       const d = p.pos.distanceTo(ACT1_CAPTAIN_POS);
-      if (d < 6.5 || (d < 11.5 && (inp.pressed('KeyF') || inp.padPressed(PAD.Y)))) {
+      if (d < 7.0 || (d < 12.5 && (inp.pressed('KeyF') || inp.padPressed(PAD.Y)))) {
         this.openCaptainMoralDialogue();
       }
     }
@@ -2875,51 +3541,182 @@ export class EscapeOrderCampaign {
     const p = this.game.player;
     if (p.mode === 'ship' && this.maceEta2 && this.maceEta2.state === 'flying') {
       this.setPhase('act1_shaft_ascent');
-      this.game.hud.toast('Climb up through the neon extraction shaft into Coruscant Orbit!', '#c48eff');
+      this.game.hud.toast('Climb up through the neon extraction shaft into Coruscant Skies!', '#c48eff');
     }
   }
 
   private updateAct1ShaftAscent(): void {
     const s = this.maceEta2;
     if (!s) return;
-    if (s.pos.y > ACT1_FLOOR_Y + 130 || s.pos.distanceTo(ACT1_SHIP_PAD) > 165) {
-      // Transition cleanly into Act II-A: Orbital Star Destroyer Ambush!
+    if (s.pos.y > ACT1_FLOOR_Y + 135 || s.pos.distanceTo(ACT1_SHIP_PAD) > 175) {
+      // Transition seamlessly from extraction shaft straight into Coruscant Skyline Flight Tutorial!
+      this.act1FlightGateIdx = 0;
+      for (const fg of this.act1FlightGates) fg.group.visible = true;
+      for (let i = 0; i < this.act1PatrolWings.length; i++) {
+        const pw = this.act1PatrolWings[i];
+        pw.alive = true;
+        pw.hp = pw.maxHp;
+        pw.respawnT = 0;
+        pw.orbitAngle = (i / this.act1PatrolWings.length) * Math.PI * 2;
+        const base = ACT1_FLIGHT_GATES[1];
+        pw.pos.set(base.x + Math.cos(pw.orbitAngle) * pw.orbitRadius, base.y + pw.orbitHeight, base.z + Math.sin(pw.orbitAngle) * pw.orbitRadius);
+        pw.group.position.copy(pw.pos);
+        pw.group.visible = true;
+      }
+      s.placeFlying(0, 260, -230, Math.PI, 92);
+      this.game.player.pos.copy(s.pos);
+      this.setPhase('act1_coruscant_flight');
+      this.game.hud.toast('CORUSCANT SKYLINE: Fly the 6 Sky Gates (Shift Boost, LMB Lasers, E Missiles)!', '#72e8ff');
+    }
+  }
+
+  private updateFighterSquad(
+    squad: CampaignTie[],
+    center: THREE.Vector3,
+    localOffsetRef: THREE.Vector3,
+    playerPos: THREE.Vector3,
+    boltColor: number,
+    dt: number,
+  ): void {
+    for (let i = 0; i < squad.length; i++) {
+      const t = squad[i];
+      if (!t.alive) {
+        t.respawnT -= dt;
+        if (t.respawnT <= 0) {
+          t.alive = true;
+          t.hp = t.maxHp;
+          t.group.visible = true;
+          t.pos.set(center.x + (i - squad.length * 0.5) * 32, center.y - 18, center.z + 20);
+        }
+        continue;
+      }
+      t.orbitAngle += dt * (0.48 + (i % 3) * 0.12);
+      const goalX = center.x + Math.cos(t.orbitAngle) * t.orbitRadius;
+      const goalY = center.y + t.orbitHeight + Math.sin(t.orbitAngle * 2) * 28;
+      const goalZ = center.z + Math.sin(t.orbitAngle) * t.orbitRadius;
+      _v1.set(goalX, goalY, goalZ);
+      if (t.pos.distanceTo(playerPos) < 380) {
+        _v1.lerp(playerPos, 0.34);
+      }
+      _v2.copy(_v1).sub(t.pos);
+      if (_v2.lengthSq() > 1) _v2.normalize();
+      t.fwd.lerp(_v2, Math.min(1, dt * 2.6)).normalize();
+      t.vel.copy(t.fwd).multiplyScalar(82);
+      t.pos.addScaledVector(t.vel, dt);
+      t.group.position.copy(t.pos).sub(localOffsetRef);
+      _m1.lookAt(_v3.copy(t.pos).add(t.fwd), t.pos, _up);
+      _q1.setFromRotationMatrix(_m1);
+      t.group.quaternion.copy(_q1);
+
+      t.fireCD -= dt;
+      if (t.fireCD <= 0 && t.pos.distanceTo(playerPos) < 380) {
+        t.fireCD = 1.65 + (i % 3) * 0.35;
+        _v3.copy(playerPos).sub(t.pos).normalize();
+        if (_v3.dot(t.fwd) > 0.45) {
+          this.game.bolts.fire(t.pos, _v3.multiplyScalar(430), 'enemy', {
+            color: boltColor,
+            damage: 5,
+            length: 16,
+            width: 1.5,
+            life: 2.2,
+          });
+          this.game.audio.tieLaser(t.pos);
+        }
+      }
+    }
+  }
+
+  private updateAct1CoruscantFlight(dt: number): void {
+    const s = this.maceEta2;
+    if (!s) return;
+    const activeGate = ACT1_FLIGHT_GATES[Math.min(this.act1FlightGateIdx, ACT1_FLIGHT_GATES.length - 1)];
+
+    for (let i = 0; i < this.act1FlightGates.length; i++) {
+      const fg = this.act1FlightGates[i];
+      const active = i === this.act1FlightGateIdx;
+      fg.group.visible = i >= this.act1FlightGateIdx;
+      fg.ring.rotation.z += dt * (active ? 2.4 : 0.7);
+      fg.mat.opacity = active ? 0.88 + Math.sin(this.elapsed * 6) * 0.12 : 0.32;
+    }
+
+    const patrolOrigin = _v4.set(0, 0, 0);
+    this.updateFighterSquad(this.act1PatrolWings, activeGate, patrolOrigin, s.pos, 0x52ff74, dt);
+
+    if (activeGate && s.pos.distanceTo(activeGate) < 68) {
+      this.game.fx.burst(activeGate, 0x6cecff, 46, 22, { life: 0.72, gravity: 0 });
+      this.game.audio.dialogueChime('light');
+      this.act1FlightGateIdx++;
+      if (this.act1FlightGateIdx >= ACT1_FLIGHT_GATES.length) {
+        for (const fg of this.act1FlightGates) fg.group.visible = false;
+        for (const pw of this.act1PatrolWings) {
+          pw.alive = false;
+          pw.group.visible = false;
+        }
+        this.blueJumpSwapped = false;
+        this.setPhase('act2_hyperspace_cruise');
+        this.game.hyperspace.trigger(5.5, 0.85, 'blue');
+        this.game.hud.toast('ENTERING BLUE HYPERSPACE...', '#72e8ff');
+      } else {
+        this.game.hud.toast(
+          `Sky Gate ${this.act1FlightGateIdx}/${ACT1_FLIGHT_GATES.length} Cleared!`,
+          '#72e8ff',
+        );
+      }
+    }
+  }
+
+  private updateAct2HyperspaceCruise(): void {
+    const s = this.maceEta2!;
+    this.game.camera.position.set(s.pos.x, s.pos.y + 3.6, s.pos.z + 11.5);
+    this.game.camera.lookAt(s.pos.x, s.pos.y + 0.5, s.pos.z - 60);
+
+    this.onCutsceneBannerChange?.(
+      true,
+      'CORUSCANT ESCAPE // BLUE HYPERSPACE',
+      'Jumping clear of Coruscant orbital airspace...',
+      '',
+    );
+
+    if (!this.blueJumpSwapped && this.phaseT >= 2.75) {
+      this.blueJumpSwapped = true;
       this.act1Group.visible = false;
       this.spaceBackdropGroup.visible = true;
       this.isdGroup.visible = true;
       this.resetStarDestroyer();
+      this.applyActiveColliders();
       this.saveCheckpoint(2, true);
-      this.boardEta2Flying(ISD_PLAYER_START, Math.PI, 85);
+      s.placeFlying(ISD_PLAYER_START.x, ISD_PLAYER_START.y, ISD_PLAYER_START.z, Math.PI, 85);
+      this.game.player.pos.copy(s.pos);
+    }
+
+    if (!this.game.hyperspace.isActive() && this.phaseT > 5.6) {
       this.setPhase('act2_isd_cutscene');
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Act II-A: Imperial Star Destroyer Hyperspace Emergence, Battle & Destruction
+  // Act II-A: Republic Venator Emergence, V-Wing Battle & 5-Part Breakup
   // ---------------------------------------------------------------------------
   private updateAct2IsdCutscene(dt: number, skipPressed: boolean): void {
     const dur = 5.4;
     this.onCutsceneBannerChange?.(
       true,
-      'CORUSCANT HIGH ORBIT // IMPERIAL INTERDICTOR GROUP',
-      'An Imperial Star Destroyer tears out of hyperspace straight across your escape vector!',
+      'CORUSCANT APPROACH // REPUBLIC VENATOR INTERCEPT',
+      'A Republic Venator Star Destroyer and V-Wing squadron intercept your escape vector!',
       'PRESS SPACE / A TO SKIP',
     );
     const cam = this.game.camera;
     const s = this.maceEta2!;
 
-    // Keep Mace's Eta-2 cruising steadily forward
     s.pos.set(0, SPACE_Y, ISD_PLAYER_START.z - this.phaseT * 18);
     s.sync();
 
     if (this.phaseT < 1.8) {
-      // Heroic front-three-quarter framing of Mace's Purple Eta-2 before the ISD snaps in!
       this.isdHullMesh.visible = false;
       for (const sub of this.isdSubsystems) sub.mesh.visible = false;
       cam.position.set(s.pos.x + 14, s.pos.y + 4.5, s.pos.z - 16);
       cam.lookAt(s.pos);
     } else {
-      // Colossal Imperial Star Destroyer snaps out of hyperspace in blinding cyan flash!
       const emergeU = clamp((this.phaseT - 1.8) / 0.72, 0, 1);
       const easeOut = 1 - Math.pow(1 - emergeU, 3);
       if (!this.isdHullMesh.visible) {
@@ -2931,21 +3728,21 @@ export class EscapeOrderCampaign {
         this.game.hud.flare('#94f0ff', 0.92, 0.5, 0.5, 0.45);
         this.game.cam.shake(0.55);
       }
-      this.isdGroup.position.set(ISD_POS.x, ISD_POS.y, lerp(ISD_POS.z - 900, ISD_POS.z, easeOut));
-      this.isdFlashRing.scale.setScalar(1 + emergeU * 6.5);
+      this.isdGroup.position.set(ISD_POS.x, ISD_POS.y, lerp(ISD_POS.z - 980, ISD_POS.z, easeOut));
+      this.isdFlashRing.scale.setScalar(1 + emergeU * 7.2);
       (this.isdFlashRing.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - emergeU * 1.1);
 
       const camU = smoothstep(1.8, dur, this.phaseT);
       cam.position.set(
-        lerp(s.pos.x - 16, s.pos.x + 12, camU),
-        lerp(s.pos.y + 8, s.pos.y + 16, camU),
-        lerp(s.pos.z + 24, s.pos.z + 32, camU),
+        lerp(s.pos.x - 18, s.pos.x + 14, camU),
+        lerp(s.pos.y + 9, s.pos.y + 18, camU),
+        lerp(s.pos.z + 26, s.pos.z + 36, camU),
       );
-      cam.lookAt(this.isdGroup.position.x, this.isdGroup.position.y + 15, this.isdGroup.position.z);
+      cam.lookAt(this.isdGroup.position.x, this.isdGroup.position.y + 18, this.isdGroup.position.z);
     }
 
     this.fxLightA.color.setHex(0x88e8ff);
-    this.fxLightA.position.copy(this.isdGroup.position).add(new THREE.Vector3(0, 35, 110));
+    this.fxLightA.position.copy(this.isdGroup.position).add(new THREE.Vector3(0, 35, 130));
     this.fxLightA.intensity = this.phaseT >= 1.8 ? 4.5 : 0;
 
     if (this.phaseT >= dur || (this.cutsceneSkipArmed && skipPressed)) {
@@ -2957,7 +3754,7 @@ export class EscapeOrderCampaign {
         sub.worldPos.copy(ISD_POS).add(sub.localOffset);
       }
       this.setPhase('act2_isd_battle');
-      this.game.hud.toast('Destroy all 5 Imperial Star Destroyer Subsystems!', '#ff9852');
+      this.game.hud.toast('Target all 6 Venator Hull Zones via scanner & battle the V-Wing squadron!', '#7ce8ff');
     }
   }
 
@@ -2965,168 +3762,145 @@ export class EscapeOrderCampaign {
     const s = this.maceEta2;
     if (!s) return;
 
-    // Spin subsystem targeting rings & emit damage smoke
+    // Update Venator structural scanner positions & emit authentic hull fire/smoke when damaged or destroyed
     for (const sub of this.isdSubsystems) {
-      if (!sub.alive) continue;
       sub.worldPos.copy(ISD_POS).add(sub.localOffset);
-      sub.ringMesh.rotation.z += dt * 1.8;
-      sub.ringMesh.lookAt(this.game.camera.position);
-      if (sub.hp < sub.maxHp * 0.6) {
+      if (sub.hp < sub.maxHp * 0.72) {
         sub.smokeAcc += dt;
-        if (sub.smokeAcc >= 0.22) {
+        const interval = sub.alive ? 0.22 : 0.34;
+        if (sub.smokeAcc >= interval) {
           sub.smokeAcc = 0;
-          this.game.fx.burst(sub.worldPos, 0xff762a, 2, 7, { life: 0.42, gravity: 0 });
+          this.game.fx.burst(sub.worldPos, sub.alive ? 0xff762a : 0xff4c24, sub.alive ? 3 : 2, 8, {
+            life: 0.48,
+            gravity: 0,
+          });
         }
       }
     }
 
-    // ISD dorsal/ventral green turbolaser volleys
+    // Venator dorsal/broadside Republic cyan turbolaser volleys
     this.isdFireTimer -= dt;
-    if (this.isdFireTimer <= 0 && s.pos.distanceTo(ISD_POS) < 950) {
-      this.isdFireTimer = 0.95;
+    if (this.isdFireTimer <= 0 && s.pos.distanceTo(ISD_POS) < 1100) {
+      this.isdFireTimer = 0.85;
       const aliveSub = this.isdSubsystems.find((sub) => sub.alive);
       const fireFrom = (aliveSub ? aliveSub.worldPos : ISD_POS).clone();
-      fireFrom.x += (Math.random() - 0.5) * 40;
+      fireFrom.x += (Math.random() - 0.5) * 44;
       _v1.copy(s.pos).sub(fireFrom).normalize();
       _v1.x += (Math.random() - 0.5) * 0.08;
       _v1.y += (Math.random() - 0.5) * 0.08;
-      _v1.normalize().multiplyScalar(360);
-      this.game.bolts.fire(fireFrom, _v1, 'enemy', { color: 0x42ff62, damage: 6, length: 24, width: 2.4, life: 3.0 });
+      _v1.normalize().multiplyScalar(375);
+      this.game.bolts.fire(fireFrom, _v1, 'enemy', { color: 0x54d8ff, damage: 6, length: 26, width: 2.4, life: 3.0 });
       this.game.audio.turbolaser(fireFrom);
     }
 
-    // Update patrolling/attacking Imperial TIE Interceptors
-    for (let i = 0; i < this.ties.length; i++) {
-      const t = this.ties[i];
-      if (!t.alive) {
-        t.respawnT -= dt;
-        if (t.respawnT <= 0) {
-          t.alive = true;
-          t.hp = t.maxHp;
-          t.group.visible = true;
-          t.pos.set(ISD_POS.x + (i - 3) * 35, ISD_POS.y - 24, ISD_POS.z + 20);
-        }
-        continue;
-      }
-      t.orbitAngle += dt * (0.48 + (i % 3) * 0.12);
-      const goalX = ISD_POS.x + Math.cos(t.orbitAngle) * t.orbitRadius;
-      const goalY = ISD_POS.y + t.orbitHeight + Math.sin(t.orbitAngle * 2) * 26;
-      const goalZ = ISD_POS.z + Math.sin(t.orbitAngle) * t.orbitRadius;
-      // Gently weave toward player when close
-      _v1.set(goalX, goalY, goalZ);
-      if (t.pos.distanceTo(s.pos) < 340) {
-        _v1.lerp(s.pos, 0.35);
-      }
-      _v2.copy(_v1).sub(t.pos);
-      if (_v2.lengthSq() > 1) _v2.normalize();
-      t.fwd.lerp(_v2, Math.min(1, dt * 2.6)).normalize();
-      t.vel.copy(t.fwd).multiplyScalar(78);
-      t.pos.addScaledVector(t.vel, dt);
-      t.group.position.copy(t.pos).sub(ISD_POS);
-      // Matrix4.lookAt(eye, target) aims local +Z from target toward eye; FotG TIE Interceptors are
-      // modeled nose-forward along +Z, so eye = pos + fwd and target = pos flies them nose-first.
-      _m1.lookAt(_v3.copy(t.pos).add(t.fwd), t.pos, _up);
-      _q1.setFromRotationMatrix(_m1);
-      t.group.quaternion.copy(_q1);
-
-      t.fireCD -= dt;
-      if (t.fireCD <= 0 && t.pos.distanceTo(s.pos) < 360) {
-        t.fireCD = 1.65 + (i % 3) * 0.35;
-        _v3.copy(s.pos).sub(t.pos).normalize();
-        if (_v3.dot(t.fwd) > 0.45) {
-          this.game.bolts.fire(t.pos, _v3.multiplyScalar(420), 'enemy', { color: 0x42ff62, damage: 5, length: 16, width: 1.5, life: 2.2 });
-          this.game.audio.tieLaser(t.pos);
-        }
-      }
-    }
+    this.updateFighterSquad(this.ties, ISD_POS, ISD_POS, s.pos, 0x52ff74, dt);
 
     this.fxLightA.color.setHex(0xb458ff);
     this.fxLightA.position.copy(s.pos);
     this.fxLightA.intensity = 1.6;
-    this.fxLightB.color.setHex(0xff5238);
-    this.fxLightB.position.copy(ISD_POS).add(new THREE.Vector3(0, 40, 20));
+    this.fxLightB.color.setHex(0x62d8ff);
+    this.fxLightB.position.copy(ISD_POS).add(new THREE.Vector3(0, 42, 24));
     this.fxLightB.intensity = 3.0;
   }
 
   private updateAct2IsdDestruction(dt: number, skipPressed: boolean): void {
-    const dur = 6.2;
+    const dur = 8.5;
     const cam = this.game.camera;
     const s = this.maceEta2!;
 
-    // Mace's Purple Eta-2 banks triumphantly away from the dying Star Destroyer
-    s.pos.x += dt * 32;
-    s.pos.y += dt * 10;
-    s.pos.z -= dt * 38;
+    // Mace's Purple Eta-2 banks triumphantly away from the dying Republic Venator
+    s.pos.x += dt * 34;
+    s.pos.y += dt * 11;
+    s.pos.z -= dt * 40;
     s.sync();
 
-    // Dramatic wide chase angle framing both Mace's Eta-2 and the detonating Star Destroyer
     const u = smoothstep(0, dur, this.phaseT);
     cam.position.set(
-      lerp(ISD_POS.x + 210, ISD_POS.x + 310, u),
-      lerp(ISD_POS.y + 92, ISD_POS.y + 135, u),
-      lerp(ISD_POS.z + 250, ISD_POS.z + 340, u),
+      lerp(ISD_POS.x + 250, ISD_POS.x + 390, u),
+      lerp(ISD_POS.y + 105, ISD_POS.y + 165, u),
+      lerp(ISD_POS.z + 290, ISD_POS.z + 420, u),
     );
     cam.lookAt(ISD_POS.x, ISD_POS.y + 12, ISD_POS.z);
 
-    // Stage 1 (0..2.4s): Sequential bow-to-stern internal explosions
-    if (this.phaseT < 2.5) {
+    // Stage 1 (0..2.6s): Sequential bow-to-stern internal chain explosions along 470m spine
+    if (this.phaseT < 2.6) {
       this.isdDestructExplTimer -= dt;
       if (this.isdDestructExplTimer <= 0) {
-        this.isdDestructExplTimer = 0.24;
-        const frac = clamp(this.phaseT / 2.4, 0, 1);
-        const ez = lerp(120, -110, frac);
+        this.isdDestructExplTimer = 0.22;
+        const frac = clamp(this.phaseT / 2.5, 0, 1);
+        const ez = lerp(185, -195, frac);
         const ep = new THREE.Vector3(
-          ISD_POS.x + (Math.random() - 0.5) * 60,
-          ISD_POS.y + (Math.random() - 0.3) * 35,
+          ISD_POS.x + (Math.random() - 0.5) * 70,
+          ISD_POS.y + (Math.random() - 0.3) * 38,
           ISD_POS.z + ez,
         );
-        this.game.fx.burst(ep, 0xff8428, 48, 26, { life: 0.85, gravity: 0 });
-        this.game.fx.flash(ep, 0xfff0b0, 3.2, 0.25);
-        this.game.debris.burst(ep, 6, 2.2, 48);
-        this.game.audio.spaceExplosion(1.1, ep);
-        this.game.cam.shake(0.38);
+        this.game.fx.burst(ep, frac > 0.65 ? 0x70e8ff : 0xff8428, 52, 28, { life: 0.9, gravity: 0 });
+        this.game.fx.flash(ep, 0xfff0b0, 3.6, 0.28);
+        this.game.debris.burst(ep, 6, 2.4, 52);
+        this.game.audio.spaceExplosion(1.15, ep);
+        this.game.cam.shake(0.42);
       }
       this.isdHullMesh.rotation.z += dt * 0.08;
     }
 
-    // Stage 2 (2.5s): Colossal Command Bridge detonation & hull breakup!
-    if (this.phaseT >= 2.5 && this.isdDestructStage === 0) {
+    // Stage 2 (2.6s): Blinding hypermatter core detonation -> swap intact Venator into 5 physical breakaway hull sections!
+    if (this.phaseT >= 2.6 && this.isdDestructStage === 0) {
       this.isdDestructStage = 1;
-      const bridgeP = ISD_POS.clone().add(new THREE.Vector3(0, 42, -68));
-      this.game.fx.burst(bridgeP, 0xffaa38, 120, 48, { life: 1.4, gravity: 0 });
-      this.game.fx.burst(ISD_POS, 0x70e8ff, 80, 42, { life: 1.2, gravity: 0 });
-      this.game.fx.flash(ISD_POS, 0xffffff, 8.0, 0.55);
-      this.game.debris.burst(ISD_POS, 12, 3.6, 68);
-      this.game.audio.spaceExplosion(2.2, ISD_POS);
-      this.game.hud.flare('#ffc878', 0.95, 0.5, 0.5, 0.65);
-      this.game.cam.shake(0.85);
+      const coreP = ISD_POS.clone().add(new THREE.Vector3(0, 18, -42));
+      this.game.fx.burst(coreP, 0xffaa38, 130, 56, { life: 1.55, gravity: 0 });
+      this.game.fx.burst(ISD_POS, 0x70e8ff, 95, 48, { life: 1.35, gravity: 0 });
+      this.game.fx.flash(ISD_POS, 0xffffff, 9.0, 0.62);
+      this.game.debris.burst(ISD_POS, 16, 4.2, 76);
+      this.game.audio.spaceExplosion(2.4, ISD_POS);
+      this.game.hud.flare('#ffc878', 0.95, 0.5, 0.5, 0.7);
+      this.game.cam.shake(0.9);
       this.isdShockRing.visible = true;
       this.isdShockRing.scale.setScalar(1);
+      this.isdHullMesh.visible = false;
+      for (const ch of this.venatorChunks) {
+        ch.group.visible = true;
+        ch.group.position.set(0, 0, 0);
+        ch.group.rotation.set(0, 0, 0);
+      }
     }
 
-    // Stage 3 (2.5..6.2s): Expanding massive shockwave ring & shattering hull fade
+    // Stage 3 (2.6..8.5s): Expanding shockwave + drifting/tumbling Venator hull pieces + fracture seam fire
     if (this.isdDestructStage >= 1) {
-      const su = clamp((this.phaseT - 2.5) / 3.2, 0, 1);
-      this.isdShockRing.scale.setScalar(1 + su * 14);
-      (this.isdShockRing.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - su) * 0.9);
-      this.isdHullMesh.rotation.z += dt * 0.24;
-      this.isdHullMesh.rotation.x += dt * 0.12;
-      this.isdHullMesh.position.y -= dt * 16;
-      if (su > 0.65) this.isdHullMesh.visible = false;
+      const su = clamp((this.phaseT - 2.6) / 3.8, 0, 1);
+      this.isdShockRing.scale.setScalar(1 + su * 16);
+      (this.isdShockRing.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - su) * 0.92);
+
+      this.isdDestructExplTimer -= dt;
+      const emitSeam = this.isdDestructExplTimer <= 0;
+      if (emitSeam) this.isdDestructExplTimer = 0.26;
+
+      for (let i = 0; i < this.venatorChunks.length; i++) {
+        const ch = this.venatorChunks[i];
+        ch.group.position.addScaledVector(ch.vel, dt);
+        ch.group.rotation.x += ch.rotVel.x * dt;
+        ch.group.rotation.y += ch.rotVel.y * dt;
+        ch.group.rotation.z += ch.rotVel.z * dt;
+        if (emitSeam && this.phaseT < dur - 0.8) {
+          _v1.copy(ch.fractureOff).applyEuler(ch.group.rotation).add(ch.group.position).add(ISD_POS);
+          this.game.fx.burst(_v1, i % 2 === 0 ? 0xff7824 : 0x62d8ff, 8, 14, { life: 0.65, gravity: 0 });
+        }
+      }
     }
 
     this.fxLightB.color.setHex(0xff8c30);
     this.fxLightB.position.copy(ISD_POS);
-    this.fxLightB.intensity = this.phaseT >= 2.5 ? Math.max(0, 6.5 * (1 - (this.phaseT - 2.5) / 3.5)) : 3.5;
+    this.fxLightB.intensity = this.phaseT >= 2.6 ? Math.max(0, 7.0 * (1 - (this.phaseT - 2.6) / 4.8)) : 3.5;
 
     if (this.phaseT >= dur || (this.cutsceneSkipArmed && skipPressed)) {
       this.isdGroup.visible = false;
       this.isdShockRing.visible = false;
+      for (const ch of this.venatorChunks) ch.group.visible = false;
       this.iceMoonGroup.visible = true;
       this.ringGroup.visible = true;
       this.resetIceShrine(false);
+      this.applyActiveColliders();
       this.saveCheckpoint(3, true);
-      this.boardEta2Flying(new THREE.Vector3(0, SPACE_Y + 250, -2840), Math.PI, 95);
+      this.boardEta2Flying(new THREE.Vector3(0, SPACE_Y + 340, -5150), Math.PI, 95);
       this.setPhase('act2_icemoon_approach');
       this.game.hud.toast('ACT II-B: Fly to the Spherical Ice Moon and land at the Polar Shrine!', '#8ee8ff');
     }
@@ -3142,7 +3916,7 @@ export class EscapeOrderCampaign {
     this.iceBeaconRing.rotation.z += dt * 1.1;
 
     if (this.shrineSaberGroup.visible) {
-      this.shrineSaberGroup.position.y = 1.85 + Math.sin(this.elapsed * 2.6) * 0.14;
+      this.shrineSaberGroup.position.y = 2.15 + Math.sin(this.elapsed * 2.6) * 0.14;
       this.shrineRingA.rotation.z += dt * 2.2;
       this.shrineRingB.rotation.z -= dt * 1.6;
     }
@@ -3201,7 +3975,8 @@ export class EscapeOrderCampaign {
       p.respawnPoint.set(ICE_PAD_POS.x, ICE_PAD_POS.y, ICE_PAD_POS.z - 8);
       this.game.cam.resetUp();
       this.setPhase('act2_icemoon_shrine');
-      this.game.hud.toast('Enter the Polar Obsidian Crevasse and purify the Sith crystal!', '#ff8496');
+      this.applyActiveColliders();
+      this.game.hud.toast('Traverse the glacial canyon and purify the Sith crystal!', '#ff8496');
     }
   }
 
@@ -3210,13 +3985,13 @@ export class EscapeOrderCampaign {
     const inp = this.game.input;
     if (this.purifyDialogDone || isDialogueOpen()) return;
 
-    // Keep player safely inside polar ice cap radius
+    // Keep player safely inside expanded 185m polar ice cap radius
     const dx = p.pos.x - ICE_MOON_CENTER.x;
     const dz = p.pos.z - ICE_MOON_CENTER.z;
     const r = Math.hypot(dx, dz);
-    if (r > 58) {
-      p.pos.x = ICE_MOON_CENTER.x + (dx / r) * 58;
-      p.pos.z = ICE_MOON_CENTER.z + (dz / r) * 58;
+    if (r > 125) {
+      p.pos.x = ICE_MOON_CENTER.x + (dx / r) * 125;
+      p.pos.z = ICE_MOON_CENTER.z + (dz / r) * 125;
     }
 
     const dist = p.pos.distanceTo(ICE_SHRINE_POS);
@@ -3257,28 +4032,29 @@ export class EscapeOrderCampaign {
     if (p.mode === 'ship' && s.state === 'flying') {
       this.iceSnow.visible = false;
       this.setPhase('act2_ring_approach');
-      this.game.hud.toast('Fly into the Orbital Hyperspace Docking Ring above the Ice Moon!', '#c48eff');
+      this.applyActiveColliders();
+      this.game.hud.toast('Climb toward the distant Golden Hyperspace Ring high above the Ice Moon!', '#ffd670');
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Act II-C: Orbital Hyperspace Ring -> RED Hyperspace -> Star Cluster Nebula
+  // Act II-C: Distant Golden Hyperspace Ring -> RED Hyperspace -> Star Cluster
   // ---------------------------------------------------------------------------
   private updateAct2RingApproach(): void {
     const s = this.maceEta2;
     if (!s) return;
     const pulse = 0.65 + Math.sin(this.elapsed * 5) * 0.35;
     this.ringBeaconMat.opacity = pulse;
-    this.fxLightA.color.setHex(0xc460ff);
+    this.fxLightA.color.setHex(0xffd268);
     this.fxLightA.position.copy(RING_POS);
-    this.fxLightA.intensity = 3.8;
+    this.fxLightA.intensity = 4.2;
     this.fxLightB.intensity = 0;
 
-    if (s.pos.distanceTo(RING_POS) < 28) {
+    if (s.pos.distanceTo(RING_POS) < 42) {
       this.redJumpSwapped = false;
       this.setPhase('act2_ring_lockin');
       this.game.audio.targetLock();
-      this.game.hud.toast('DOCKING RING ENGAGED - LOCKING UNKNOWN REGIONS COORDINATES!', '#ff6274');
+      this.game.hud.toast('GOLDEN HYPERSPACE RING ENGAGED - LOCKING UNKNOWN REGIONS!', '#ff6274');
     }
   }
 
@@ -3287,13 +4063,13 @@ export class EscapeOrderCampaign {
     const s = this.maceEta2!;
     const u = smoothstep(0, dur, this.phaseT);
 
-    // Smoothly snap Purple Eta-2 into the docking ring clamp socket
+    // Smoothly snap Purple Eta-2 into the golden docking ring clamp socket
     s.pos.lerp(RING_POS, Math.min(1, dt * 6));
     s.placeFlying(s.pos.x, s.pos.y, s.pos.z, Math.PI, 45);
     s.sync();
 
-    // Charge ring emitters from cyan -> blazing crimson-scarlet
-    _colA.setHex(0x52e0ff).lerp(_colRed, u);
+    // Charge ring emitters from warm gold -> blazing crimson-scarlet
+    _colA.setHex(0xffd262).lerp(_colRed, u);
     for (const em of this.ringEmitterMats) em.color.copy(_colA);
     this.ringBeaconMat.color.copy(_colA);
     this.ringSpinner.rotation.z += dt * (1.5 + u * 6.5);
@@ -3416,7 +4192,7 @@ export class EscapeOrderCampaign {
     const u = smoothstep(0, dur, this.phaseT);
 
     // Glide Mace's Purple Eta-2 serenely toward radiant Tython
-    s.pos.set(0, SPACE_Y + 25, lerp(-7640, -7820, u));
+    s.pos.set(0, SPACE_Y + 28, lerp(-12180, -12420, u));
     s.placeFlying(s.pos.x, s.pos.y, s.pos.z, Math.PI, 65);
     s.sync();
 

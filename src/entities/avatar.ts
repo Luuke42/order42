@@ -173,17 +173,17 @@ export class Avatar {
   }
 
   /** Attach or detach the rigged Mace Windu character skin (used in Escape the Order Story Campaign). */
-  setMaceWinduSkin(skin: MaceWinduSkin | null, missingRightArm = false) {
+  setMaceWinduSkin(skin: MaceWinduSkin | null, missingLeftArm = false) {
     if (this.maceWinduSkin && this.maceWinduSkin !== skin) {
       this.body.remove(this.maceWinduSkin.group);
     }
     this.maceWinduSkin = skin;
-    this.maceWinduMissingArm = !!skin && missingRightArm;
+    this.maceWinduMissingArm = !!skin && missingLeftArm;
     if (skin) {
       if (skin.group.parent !== this.body) {
         this.body.add(skin.group);
       }
-      skin.setMissingRightArm(this.maceWinduMissingArm);
+      skin.setMissingLeftArm(this.maceWinduMissingArm);
       for (const sm of this.baseSkinnedMeshes) sm.visible = false;
       if (this.jeans) this.jeans.setVisible(false);
       if (this.gear) this.gear.setVisible(false);
@@ -195,11 +195,11 @@ export class Avatar {
     }
   }
 
-  /** Toggle Mace Windu's missing right forearm stump (true during Acts I & II, false for Act III). */
+  /** Toggle Mace Windu's missing left forearm stump (true during Acts I & II, false for Act III). */
   setMaceWinduMissingArm(missing: boolean) {
     this.maceWinduMissingArm = missing;
     if (this.maceWinduSkin) {
-      this.maceWinduSkin.setMissingRightArm(missing);
+      this.maceWinduSkin.setMissingLeftArm(missing);
     }
   }
 

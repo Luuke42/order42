@@ -3327,12 +3327,8 @@ export class Player {
   private updateBladeHits() {
     const sab = this.avatar.saber;
     const pose = bladePose(this.swing, this.stance, Math.max(this.blockHeld ? 1 : 0, this.autoBlock), _h, _d, this.game.time, 0, sab.staffMode, this.zanshinT > 0 ? this.zanshinT / 0.88 : 0);
-    if (this.avatar.maceWinduMissingArm) {
-      _h.x = -_h.x;
-      _d.x = -_d.x;
-    }
     this.bladeActive = pose.active;
-    this.lastTwistYaw = this.avatar.maceWinduMissingArm ? -pose.twistYaw : pose.twistYaw;
+    this.lastTwistYaw = pose.twistYaw;
     this.lastTwistPitch = pose.twistPitch;
 
     const isSphNow = this.game.isInSphericalMode() && this.sphInit;
@@ -3517,7 +3513,7 @@ export class Player {
         } else if (rawTipV.lengthSq() > 0.0004) {
           _pHitSweep.copy(rawTipV).normalize();
         } else if (this.swing.u.lengthSq() > 1e-4) {
-          const ux = this.avatar.maceWinduMissingArm ? -this.swing.u.x : this.swing.u.x;
+          const ux = this.swing.u.x;
           const uy = this.swing.u.y;
           const uz = this.swing.u.z;
           if (isSphNow) {
@@ -3607,7 +3603,7 @@ export class Player {
 
   clampWorld() {
     const campActive = !!(this.game as unknown as { campaign?: { active?: boolean } }).campaign?.active;
-    const lim = campActive ? 8500 : this.game.order66?.active ? 2600 : 1350;
+    const lim = campActive ? 15000 : this.game.order66?.active ? 2600 : 1350;
     this.pos.x = clamp(this.pos.x, -lim, lim);
     this.pos.z = clamp(this.pos.z, -lim, lim);
   }
@@ -3766,10 +3762,10 @@ export class Player {
       wantBodyRx += 0.24 * this.flashIntensity * speedRatio;
       wantBodyRz = this.flashBank;
     } else if (swingPose && this.grounded) {
-      const leanXSigned = av.maceWinduMissingArm ? -swingPose.bodyLeanX : swingPose.bodyLeanX;
+      const leanXSigned = swingPose.bodyLeanX;
       wantBodyY -= swingPose.bodyDip + this.blockBlend * 0.05;
       wantBodyRx += swingPose.bodyLeanZ;
-      wantBodyRy = av.maceWinduMissingArm ? -swingPose.bodySpinYaw : swingPose.bodySpinYaw;
+      wantBodyRy = swingPose.bodySpinYaw;
       wantBodyRz = leanXSigned + this.turnBank * (this.swing ? 0.22 : 0.85);
     } else if (this.grounded && !this.isRolling && horiz > 5.8) {
       wantBodyRx += 0.075 * clamp((horiz - 5.2) / 3.5, 0, 1);
@@ -3885,19 +3881,13 @@ export class Player {
         .normalize();
       sab.poseWorld(this.saberThrow.pos, _pSpinDir);
       this.hasSmoothSaber = false;
-      // Extend Jedi Force-control / catch arm forward with hip/shoulder follow-through!
-      const throwSide: 'L' | 'R' = av.maceWinduMissingArm ? 'L' : 'R';
-      av.twist(throwSide === 'L' ? -0.22 : 0.22, 0.08, 0);
+      // Extend intact right Force-control / catch arm forward with hip/shoulder follow-through!
+      const throwSide: 'L' | 'R' = 'R';
+      av.twist(0.22, 0.08, 0);
       _pHandTgt.copy(this.pos).addScaledVector(frameUp, 1.34 + totalPelvisDrop).addScaledVector(frameFwd, 0.72);
       _pPole.copy(this.pos).addScaledVector(frameUp, 1.02 + totalPelvisDrop).addScaledVector(frameFwd, -0.25);
       av.reachWorld(throwSide, _pHandTgt, _pPole, 0.95);
     } else if (swingPose) {
-      // Mirror saber hilt & blade direction across sagittal X plane for single-arm left-handed Mace!
-      if (av.maceWinduMissingArm) {
-        _h.x = -_h.x + (Math.abs(_h.x) < 0.08 ? 0.06 : 0);
-        _d.x = -_d.x;
-        _d.normalize();
-      }
       // Shift target hilt vertically with pelvis crouch/slope drop or airborne jump height so arms track body motion
       _h.y = Math.max(0.42, _h.y + totalPelvisDrop + airJumpLift);
       if (!this.grounded && !this.swimming && !this.swing && !this.blockHeld) {
@@ -3924,7 +3914,7 @@ export class Player {
       const baseTwoHand = swingPose.twoHandOverride != null
         ? swingPose.twoHandOverride
         : (sab.staffMode || STANCES[this.stance].twoHanded || !!this.swing || this.blockBlend > 0.25);
-      const twoHanded = !castingLeft && !sprintingOneHand && pushPalmW < 0.15 && baseTwoHand;
+      const twoHanded = !castingLeft && !sprintingOneHand && pushPalmW < 0.15 && !av.maceWinduMissingArm && baseTwoHand;
       poseAvatarToSaber(av, twoHanded, swingPose.twistYaw, swingPose.twistPitch + this.landCompress * 0.12, swingPose);
     } else {
       this.hasSmoothSaber = false;
@@ -3933,20 +3923,24 @@ export class Player {
       }
     }
 
-    // Crisp Force Push anticipation -> explosive palm thrust -> follow-through pose
+    // Crisp Force Push anticipation -> explosive palm thrust -> follow-through pose (right hand if left arm severed)
     if (pushPalmW > 0.02 && !this.isRolling && !castingLeft) {
-      av.twist(pushTwistYaw, pushTwistPitch, 0);
+      const pushSide: 'L' | 'R' = av.maceWinduMissingArm ? 'R' : 'L';
+      const pushSign = pushSide === 'L' ? 1 : -1;
+      av.twist(pushSign * pushTwistYaw, pushTwistPitch, 0);
       if (!av.maceWinduMissingArm || !swingPose) {
-        _pHandTgt.copy(this.pos).addScaledVector(frameUp, 1.32 + totalPelvisDrop).addScaledVector(frameFwd, pushPalmZ).addScaledVector(frameLeft, 0.18);
-        _pPole.copy(this.pos).addScaledVector(frameUp, 1.00 + totalPelvisDrop).addScaledVector(frameFwd, -0.32).addScaledVector(frameLeft, 0.42);
-        av.reachWorld('L', _pHandTgt, _pPole, pushPalmW);
+        _pHandTgt.copy(this.pos).addScaledVector(frameUp, 1.32 + totalPelvisDrop).addScaledVector(frameFwd, pushPalmZ).addScaledVector(frameLeft, 0.18 * pushSign);
+        _pPole.copy(this.pos).addScaledVector(frameUp, 1.00 + totalPelvisDrop).addScaledVector(frameFwd, -0.32).addScaledVector(frameLeft, 0.42 * pushSign);
+        av.reachWorld(pushSide, _pHandTgt, _pPole, pushPalmW);
       }
     }
 
-    // Iconic raised left palm pose with shoulder & hip commitment while channeling Force Grip or Force Lightning!
+    // Iconic raised palm pose with shoulder & hip commitment while channeling Force Grip or Force Lightning!
     if (castingLeft && !this.isRolling) {
+      const castSide: 'L' | 'R' = av.maceWinduMissingArm ? 'R' : 'L';
+      const castSign = castSide === 'L' ? 1 : -1;
       const boltTremor = this.forceLightningActive ? Math.sin(this.game.time * 24) * 0.035 : 0;
-      const castYaw = this.forceLightningActive ? -0.30 + boltTremor : -0.22;
+      const castYaw = (this.forceLightningActive ? -0.30 + boltTremor : -0.22) * castSign;
       const castPitch = this.forceLightningActive ? 0.12 : 0.07;
       if (!swingPose) {
         av.twist(castYaw, castPitch, 0);
@@ -3957,9 +3951,9 @@ export class Player {
         .copy(this.pos)
         .addScaledVector(frameUp, 1.38 + totalPelvisDrop + boltTremor)
         .addScaledVector(frameFwd, this.forceLightningActive ? 0.74 : 0.68)
-        .addScaledVector(frameLeft, 0.20 - boltTremor * 0.5);
-      _pPole.copy(this.pos).addScaledVector(frameUp, 1.05 + totalPelvisDrop).addScaledVector(frameFwd, -0.30).addScaledVector(frameLeft, 0.36);
-      av.reachWorld('L', _pHandTgt, _pPole, 1);
+        .addScaledVector(frameLeft, (0.20 - boltTremor * 0.5) * castSign);
+      _pPole.copy(this.pos).addScaledVector(frameUp, 1.05 + totalPelvisDrop).addScaledVector(frameFwd, -0.30).addScaledVector(frameLeft, 0.36 * castSign);
+      av.reachWorld(castSide, _pHandTgt, _pPole, 1);
 
       if (this.gripTarget) {
         const tgtPos = this.gripTarget.kind === 'prop'
@@ -4139,19 +4133,15 @@ export class Player {
     if (armed && !this.saberThrow && !this.saberLocked) {
       if (swingPose) {
         if (av.maceWinduSkin) {
-          // Lock Mace Windu's purple saber hilt precisely onto his animated Mixamo hand (or prosthetic claw / left hand)
-          if (av.maceWinduMissingArm) {
-            av.maceWinduSkin.getLeftHandWorldPosition(_a);
-          } else {
-            av.maceWinduSkin.getRightHandWorldPosition(_a);
-          }
+          // Lock Mace Windu's saber hilt precisely onto his animated Mixamo right hand
+          av.maceWinduSkin.getRightHandWorldPosition(_a);
           av.root.worldToLocal(_a);
           sab.pose(_a, this.smoothDir);
         }
       } else if (!this.isRolling) {
-        // Force Double-Jump somersault (`doubleJumpT > 0`) or non-rolling airborne clip: keep saber welded to live flipping hand!
+        // Force Double-Jump somersault (`doubleJumpT > 0`) or non-rolling airborne clip: keep saber welded to live flipping right hand!
         if (av.maceWinduSkin) {
-          av.maceWinduSkin.getHandGripWorldPose(av.maceWinduMissingArm, _a, _b);
+          av.maceWinduSkin.getHandGripWorldPose(false, _a, _b);
         } else {
           av.getHandGripWorldPose('R', _a, _b);
         }

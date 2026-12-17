@@ -1350,27 +1350,24 @@ export function poseAvatarToSaber(
   twistPitch: number,
   poseExtra?: PoseResult | null,
 ) {
-  const leftOnly = avatar.maceWinduMissingArm;
-  // Mirror torso axial twist when Mace wields his purple lightsaber single-handed in his intact left hand!
-  avatar.twist(leftOnly ? -twistYaw : twistYaw, twistPitch, 0);
+  const leftMissing = avatar.maceWinduMissingArm;
+  // Normal right-handed axial twist (right arm is intact when Mace's left forearm is severed).
+  avatar.twist(twistYaw, twistPitch, 0);
   const hilt = avatar.saber.hiltLocal;
 
-  if (leftOnly) {
-    avatar.reach('L', hilt, 1);
-    // Athletic counterbalance posture on the right shoulder/stump (held clear of chest & blade arc)
-    const stumpBalance = _off.set(-0.28, 1.04, -0.08 + Math.max(0, -twistYaw) * 0.14);
-    avatar.reach('R', stumpBalance, 0.58);
+  avatar.reach('R', hilt, 1);
+  if (leftMissing) {
+    // Athletic counterbalance posture on the severed left shoulder/stump (clear of chest & blade arc)
+    const stumpBalance = _off.set(0.28, 1.04, -0.08 + Math.max(0, twistYaw) * 0.14);
+    avatar.reach('L', stumpBalance, 0.58);
+  } else if (twoHanded) {
+    const gripSpan = avatar.saber.weaponForm === 'crossguard' ? -0.22 : -0.16;
+    const lowerGrip = _off.copy(hilt).addScaledVector(avatar.saber.dirLocal, gripSpan);
+    avatar.reach('L', lowerGrip, 0.95);
   } else {
-    avatar.reach('R', hilt, 1);
-    if (twoHanded) {
-      const gripSpan = avatar.saber.weaponForm === 'crossguard' ? -0.22 : -0.16;
-      const lowerGrip = _off.copy(hilt).addScaledVector(avatar.saber.dirLocal, gripSpan);
-      avatar.reach('L', lowerGrip, 0.95);
-    } else {
-      // Relaxed open samurai balance hand (e.g., Water Stance / Zanshin / sprint)
-      const openLeft = _off.set(0.32, 1.06, 0.28);
-      avatar.reach('L', openLeft, 0.72);
-    }
+    // Relaxed open samurai balance hand (e.g., Water Stance / Zanshin / sprint)
+    const openLeft = _off.set(0.32, 1.06, 0.28);
+    avatar.reach('L', openLeft, 0.72);
   }
 
   // Full-body Wind Typhoon Kick / Moon Spin-Kick leg extension!
@@ -1390,10 +1387,10 @@ export function poseAvatarToSaber(
     _kneeTmp.set(0, 0.15, 1).applyQuaternion(avatar.root.quaternion).normalize();
     avatar.plantFoot(sup, _footTmp, _kneeTmp, Math.min(0.85, kickAmt * 0.85));
   } else if ((poseExtra?.lungeStride ?? 0) > 0.08) {
-    // Wide planted swordsmanship lunge stride (mirrored cleanly for left-handed Mace!)
+    // Wide planted swordsmanship lunge stride
     const ls = Math.min(1, poseExtra!.lungeStride!);
-    const leadZ = leftOnly ? -0.44 * ls : 0.46 * ls;
-    const trailZ = leftOnly ? 0.46 * ls : -0.44 * ls;
+    const leadZ = 0.46 * ls;
+    const trailZ = -0.44 * ls;
     _kneeTmp.set(0, 0.2, 1).applyQuaternion(avatar.root.quaternion).normalize();
     _footTmp.set(0.20, 0.02, leadZ);
     avatar.root.localToWorld(_footTmp);

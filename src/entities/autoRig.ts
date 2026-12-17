@@ -1624,11 +1624,11 @@ export class B1DroidRigController {
     aimBoneBodyDir(this.shinL, this.footL, this.group, _vDir.set(0.14, -0.82, 0.56), 1);
     aimBoneBodyDir(this.thighR, this.shinR, this.group, _vDir.set(-0.24, -0.18, 0.95), 1);
     aimBoneBodyDir(this.shinR, this.footR, this.group, _vDir.set(-0.12, -0.84, 0.52), 1);
-    // Left forearm resting near knee/stone; right salvageable arm hanging relaxed beside stone
-    aimBoneBodyDir(this.armL, this.foreArmL, this.group, _vDir.set(0.24, -0.78, 0.58), 1);
-    aimBoneBodyDir(this.foreArmL, this.handL, this.group, _vDir.set(-0.22, -0.44, 0.87), 1);
-    aimBoneBodyDir(this.armR, this.foreArmR, this.group, _vDir.set(-0.32, -0.84, 0.44), 1);
-    aimBoneBodyDir(this.foreArmR, this.handR, this.group, _vDir.set(-0.14, -0.68, 0.72), 1);
+    // Right forearm resting near knee/stone; left salvageable arm hanging relaxed beside stone
+    aimBoneBodyDir(this.armR, this.foreArmR, this.group, _vDir.set(-0.24, -0.78, 0.58), 1);
+    aimBoneBodyDir(this.foreArmR, this.handR, this.group, _vDir.set(0.22, -0.44, 0.87), 1);
+    aimBoneBodyDir(this.armL, this.foreArmL, this.group, _vDir.set(0.32, -0.84, 0.44), 1);
+    aimBoneBodyDir(this.foreArmL, this.handL, this.group, _vDir.set(0.14, -0.68, 0.72), 1);
     this.group.updateMatrixWorld(true);
   }
 

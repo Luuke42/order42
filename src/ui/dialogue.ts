@@ -1,5 +1,6 @@
 import type { Audio } from '../core/audio';
 import type { UiNavInput } from '../game';
+import { animateAurebeshDecode } from './aurebesh';
 
 export type DialogueTone = 'light' | 'dark' | 'passive';
 
@@ -97,6 +98,14 @@ export function alignmentLabel(score: number): string {
 let activeTree: DialogueTree | null = null;
 let activeNodeId: string | null = null;
 let activeAudio: Audio | null = null;
+let activeDecodeCancels: Array<() => void> = [];
+
+function cancelActiveDecodes(): void {
+  for (let i = 0; i < activeDecodeCancels.length; i++) {
+    activeDecodeCancels[i]();
+  }
+  activeDecodeCancels = [];
+}
 let selectedIdx = 0;
 let lastChosenChoice: DialogueChoice | null = null;
 let onCloseCb: (() => void) | null = null;
@@ -138,10 +147,20 @@ function renderActiveNode() {
     return;
   }
 
-  if (els.location) els.location.textContent = activeTree.location ?? 'FORCE MEDITATION // HOLOCRON';
-  if (els.speaker) els.speaker.textContent = node.speaker;
-  if (els.title) els.title.textContent = node.title ?? '';
-  if (els.text) els.text.textContent = node.text;
+  cancelActiveDecodes();
+
+  // Keep headers and control hints blank/hidden per Jedi Academy minimal dialogue layout.
+  if (els.location) els.location.textContent = '';
+  if (els.speaker) els.speaker.textContent = '';
+  if (els.title) els.title.textContent = '';
+  if (els.text) {
+    activeDecodeCancels.push(
+      animateAurebeshDecode(els.text, node.text, {
+        holdMs: 65,
+        durationMs: 740,
+      }),
+    );
+  }
   syncAlignmentMeter();
 
   if (!els.choices) return;
@@ -149,15 +168,20 @@ function renderActiveNode() {
   selectedIdx = Math.max(0, Math.min(node.choices.length - 1, selectedIdx));
 
   node.choices.forEach((ch, idx) => {
-    const meta = TONE_META[ch.tone];
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `dlgChoice ${ch.tone}${idx === selectedIdx ? ' sel' : ''}`;
     btn.dataset.choiceIdx = String(idx);
-    const keyNum = idx + 1;
-    btn.innerHTML =
-      `<span class="dlgTone" style="color:${meta.color}">[${keyNum}] ${meta.tag}</span>` +
-      `<span class="dlgChoiceText">${ch.label}</span>`;
+    const labelSpan = document.createElement('span');
+    labelSpan.className = 'dlgChoiceText';
+    btn.appendChild(labelSpan);
+    activeDecodeCancels.push(
+      animateAurebeshDecode(labelSpan, ch.label, {
+        holdMs: 55,
+        durationMs: 540,
+        initialDelayMs: 65 + idx * 45,
+      }),
+    );
     btn.addEventListener('mouseenter', () => {
       selectedIdx = idx;
       syncChoiceHighlight();
@@ -271,6 +295,7 @@ export function openDialogue(tree: DialogueTree, audio?: Audio, onClose?: () => 
 
 export function closeDialogue(completed = false): void {
   if (!completed && activeTree?.mandatory) return;
+  cancelActiveDecodes();
   const els = getEls();
   if (els.overlay) els.overlay.style.display = 'none';
   if (els.closeBtn) els.closeBtn.style.display = '';

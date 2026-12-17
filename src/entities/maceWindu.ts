@@ -300,7 +300,7 @@ interface ClothBodyColliders {
   upLegR: THREE.Bone | null;
   legR: THREE.Bone | null;
   footR: THREE.Bone | null;
-  skipRightForearm: boolean;
+  skipLeftForearm: boolean;
 }
 
 /**
@@ -700,7 +700,7 @@ class MaceClothSim {
       col.foreArmL.getWorldPosition(this.vB);
       this.pushCap(this.vA.x, this.vA.y, this.vA.z, this.vB.x, this.vB.y, this.vB.z, 0.125);
     }
-    if (col.foreArmL && col.handL) {
+    if (!col.skipLeftForearm && col.foreArmL && col.handL) {
       col.foreArmL.getWorldPosition(this.vA);
       col.handL.getWorldPosition(this.vB);
       this.pushCap(this.vA.x, this.vA.y, this.vA.z, this.vB.x, this.vB.y, this.vB.z, 0.105);
@@ -710,7 +710,7 @@ class MaceClothSim {
       col.foreArmR.getWorldPosition(this.vB);
       this.pushCap(this.vA.x, this.vA.y, this.vA.z, this.vB.x, this.vB.y, this.vB.z, 0.125);
     }
-    if (!col.skipRightForearm && col.foreArmR && col.handR) {
+    if (col.foreArmR && col.handR) {
       col.foreArmR.getWorldPosition(this.vA);
       col.handR.getWorldPosition(this.vB);
       this.pushCap(this.vA.x, this.vA.y, this.vA.z, this.vB.x, this.vB.y, this.vB.z, 0.105);
@@ -1022,7 +1022,7 @@ function blendFootAnkle(
 /**
  * Playable rigged Mace Windu character skin (`assets/fotg/mace_windu.glb`).
  * Retargets Mixamo humanoid bones cleanly onto `Avatar`'s locomotion, Force powers, and combat IK.
- * Supports `setMissingRightArm(true)` for Acts I & II (collapsed RightForeArm/RightHand + seared dark tunic wrap).
+ * Supports `setMissingLeftArm(true)` for Acts I & II (collapsed LeftForeArm/LeftHand + seared dark tunic wrap).
  */
 export class MaceWinduSkin {
   readonly group = new THREE.Group();
@@ -1090,7 +1090,7 @@ export class MaceWinduSkin {
   };
   private clothColliders: ClothBodyColliders;
 
-  private missingRightArm = false;
+  private missingLeftArm = false;
   private prostheticDroidArm = false;
   private samuraiJediOutfit = false;
   private smoothAntiSinkLift = 0;
@@ -1224,13 +1224,13 @@ export class MaceWinduSkin {
       upLegR: this.upLegR,
       legR: this.legR,
       footR: this.footR,
-      skipRightForearm: false,
+      skipLeftForearm: false,
     };
 
     // Scan exact rest-pose SkinnedMesh vertex envelope ONCE (zero runtime cost per frame)
     this.env = this.measureRestEnvelope();
 
-    this.buildRightStumpWrap();
+    this.buildLeftStumpWrap();
     this.buildProstheticDroidArm();
     this.buildCloneArmorKitbash();
   }
@@ -1240,12 +1240,12 @@ export class MaceWinduSkin {
     this.group.updateMatrixWorld(true);
     const neckP = new THREE.Vector3(0, 1.56, 0.015);
     if (this.neck) this.neck.getWorldPosition(neckP);
-    const faLP = new THREE.Vector3();
-    const haLP = new THREE.Vector3();
-    const hasForeL = !!(this.foreArmL && this.handL);
-    if (hasForeL) {
-      this.foreArmL!.getWorldPosition(faLP);
-      this.handL!.getWorldPosition(haLP);
+    const faRP = new THREE.Vector3();
+    const haRP = new THREE.Vector3();
+    const hasForeR = !!(this.foreArmR && this.handR);
+    if (hasForeR) {
+      this.foreArmR!.getWorldPosition(faRP);
+      this.handR!.getWorldPosition(haRP);
     }
     const legLP = new THREE.Vector3();
     const footLP = new THREE.Vector3();
@@ -1265,7 +1265,7 @@ export class MaceWinduSkin {
     const hasToeL = !!this.toeL;
     if (hasToeL) this.toeL!.getWorldPosition(toeLP);
 
-    const faDir = haLP.clone().sub(faLP);
+    const faDir = haRP.clone().sub(faRP);
     const faLenSq = Math.max(1e-6, faDir.lengthSq());
     const shLDir = footLP.clone().sub(legLP);
     const shLLenSq = Math.max(1e-6, shLDir.lengthSq());
@@ -1297,7 +1297,7 @@ export class MaceWinduSkin {
       const skinIdxAttr = sm.geometry.getAttribute('skinIndex') as THREE.BufferAttribute | undefined;
       const skinWAttr = sm.geometry.getAttribute('skinWeight') as THREE.BufferAttribute | undefined;
       const bones = sm.skeleton?.bones ?? [];
-      const foreLIdx = this.foreArmL ? bones.indexOf(this.foreArmL) : -1;
+      const foreRIdx = this.foreArmR ? bones.indexOf(this.foreArmR) : -1;
       const legLIdx = this.legL ? bones.indexOf(this.legL) : -1;
       const legRIdx = this.legR ? bones.indexOf(this.legR) : -1;
 
@@ -1342,15 +1342,15 @@ export class MaceWinduSkin {
           if (v.z < minWaistBackZ) minWaistBackZ = v.z;
           if (ax > maxWaistHalfX) maxWaistHalfX = ax;
         }
-        // Left forearm outer/front/back envelope (excludes loose inner-drape robe cuff on -X side)
-        if (hasForeL && (domBone === foreLIdx || foreLIdx < 0)) {
-          diff.subVectors(v, faLP);
+        // Right forearm outer/front/back envelope (excludes loose inner-drape robe cuff on +X side)
+        if (hasForeR && (domBone === foreRIdx || foreRIdx < 0)) {
+          diff.subVectors(v, faRP);
           const t = diff.dot(faDir) / faLenSq;
           if (t >= 0.18 && t <= 0.90) {
-            proj.copy(faLP).addScaledVector(faDir, t);
+            proj.copy(faRP).addScaledVector(faDir, t);
             const dx = v.x - proj.x;
             const dz = v.z - proj.z;
-            if (dx >= -0.02) {
+            if (dx <= 0.02) {
               const r = Math.hypot(dx, dz);
               if (r < 0.15 && r > maxForearmR) maxForearmR = r;
             }
@@ -1405,13 +1405,13 @@ export class MaceWinduSkin {
     };
   }
 
-  private buildRightStumpWrap(): void {
-    if (!this.armR || !this.foreArmR) return;
+  private buildLeftStumpWrap(): void {
+    if (!this.armL || !this.foreArmL) return;
     const wrap = new THREE.Group();
-    wrap.name = 'MaceRightArmStumpWrap';
+    wrap.name = 'MaceLeftArmStumpWrap';
 
     const armWorldScale = new THREE.Vector3(1, 1, 1);
-    this.armR.getWorldScale(armWorldScale);
+    this.armL.getWorldScale(armWorldScale);
     const invScale = 1 / Math.max(1e-4, Math.abs(armWorldScale.y));
 
     const clothMat = new THREE.MeshStandardMaterial({
@@ -1443,24 +1443,24 @@ export class MaceWinduSkin {
     wrap.add(sleeve, cap, wrapBand1, wrapBand2);
     wrap.scale.setScalar(invScale);
 
-    // Position wrap at the right elbow joint along armR -> foreArmR
-    const localElbow = this.foreArmR.position.clone();
+    // Position wrap at the left elbow joint along armL -> foreArmL
+    const localElbow = this.foreArmL.position.clone();
     wrap.position.copy(localElbow);
     if (localElbow.lengthSq() > 1e-6) {
       const axis = localElbow.clone().normalize();
       wrap.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis);
     }
     wrap.visible = false;
-    this.armR.add(wrap);
+    this.armL.add(wrap);
     this.stumpWrap = wrap;
   }
 
-  /** Build articulated weathered B1 Battle-Droid prosthetic right forearm, brass pistons & mechanical claw hand. */
+  /** Build articulated weathered B1 Battle-Droid prosthetic left forearm, brass pistons & mechanical claw hand. */
   private buildProstheticDroidArm(): void {
-    if (!this.armR || !this.foreArmR || !this.handR) return;
+    if (!this.armL || !this.foreArmL || !this.handL) return;
 
     const armWorldScale = new THREE.Vector3(1, 1, 1);
-    this.armR.getWorldScale(armWorldScale);
+    this.armL.getWorldScale(armWorldScale);
     const invScale = 1 / Math.max(1e-4, Math.abs(armWorldScale.y));
 
     const steelMat = new THREE.MeshStandardMaterial({
@@ -1485,14 +1485,14 @@ export class MaceWinduSkin {
     });
     const ledMat = new THREE.MeshBasicMaterial({ color: 0x62e8ff });
 
-    // Measure world rest length of forearm (foreArmR -> handR)
+    // Measure world rest length of left forearm (foreArmL -> handL)
     const pElbow = new THREE.Vector3();
     const pWrist = new THREE.Vector3();
-    this.foreArmR.getWorldPosition(pElbow);
-    this.handR.getWorldPosition(pWrist);
+    this.foreArmL.getWorldPosition(pElbow);
+    this.handL.getWorldPosition(pWrist);
     const foreLen = Math.max(0.22, pElbow.distanceTo(pWrist));
 
-    // Upper-arm cuff & rotary elbow servo housing attached to armR
+    // Upper-arm cuff & rotary elbow servo housing attached to armL
     const upperMount = new THREE.Group();
     upperMount.name = 'MaceDroidArmUpper';
     const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.062, 0.095, 12), darkServoMat);
@@ -1501,25 +1501,25 @@ export class MaceWinduSkin {
     const elbowBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.088, 10).rotateZ(Math.PI * 0.5), bronzeMat);
     upperMount.add(cuff, elbowDrum, elbowBolt);
     upperMount.scale.setScalar(invScale);
-    upperMount.position.copy(this.foreArmR.position);
-    if (this.foreArmR.position.lengthSq() > 1e-6) {
-      upperMount.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), this.foreArmR.position.clone().normalize());
+    upperMount.position.copy(this.foreArmL.position);
+    if (this.foreArmL.position.lengthSq() > 1e-6) {
+      upperMount.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), this.foreArmL.position.clone().normalize());
     }
     upperMount.visible = false;
-    this.armR.add(upperMount);
+    this.armL.add(upperMount);
     this.droidArmUpperMount = upperMount;
 
-    // Forearm proxy attached to armR (sibling of foreArmR so collapsing organic foreArmR NEVER shrinks prosthetic!)
+    // Forearm proxy attached to armL (sibling of foreArmL so collapsing organic foreArmL NEVER shrinks prosthetic!)
     const foreProxy = new THREE.Group();
     foreProxy.name = 'MaceDroidForeArmProxy';
-    foreProxy.position.copy(this.foreArmR.position);
-    foreProxy.quaternion.copy(this.foreArmR.quaternion);
+    foreProxy.position.copy(this.foreArmL.position);
+    foreProxy.quaternion.copy(this.foreArmL.quaternion);
 
     const foreVisual = new THREE.Group();
     foreVisual.scale.setScalar(invScale);
 
-    // Align visual along local foreArmR -> handR axis
-    const handLocalDir = this.handR.position.clone();
+    // Align visual along local foreArmL -> handL axis
+    const handLocalDir = this.handL.position.clone();
     if (handLocalDir.lengthSq() > 1e-6) {
       foreVisual.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), handLocalDir.clone().normalize());
     }
@@ -1543,7 +1543,7 @@ export class MaceWinduSkin {
     statusLed.position.set(0, foreLen * 0.56, -0.036);
     foreVisual.add(mainShaft, outerPlate, pistonL, pistonR, cable, midBand, wristCollar, statusLed);
 
-    // Mechanical 3-finger skeletal battle-droid claw hand mounted at wrist
+    // Mechanical 3-finger skeletal battle-droid left claw hand mounted at wrist
     const handProxy = new THREE.Group();
     handProxy.name = 'MaceDroidHandProxy';
     handProxy.position.y = foreLen;
@@ -1554,7 +1554,7 @@ export class MaceWinduSkin {
     knuckleBar.position.y = 0.082;
     handProxy.add(palm, knuckleBar);
 
-    // Three articulated metallic battle-droid fingers + opposable thumb
+    // Three articulated metallic battle-droid fingers + mirrored opposable left thumb
     const fingerOffsets: [number, number][] = [
       [-0.024, 0.072],
       [0.0, 0.082],
@@ -1570,8 +1570,8 @@ export class MaceWinduSkin {
       handProxy.add(prox, dist);
     }
     const thumb = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.009, 0.056, 6), bronzeMat);
-    thumb.position.set(0.042, 0.048, 0.022);
-    thumb.rotation.set(0.45, 0, -0.62);
+    thumb.position.set(-0.042, 0.048, 0.022);
+    thumb.rotation.set(0.45, 0, 0.62);
     handProxy.add(thumb);
 
     const tip = new THREE.Object3D();
@@ -1582,12 +1582,12 @@ export class MaceWinduSkin {
     foreVisual.add(handProxy);
     foreProxy.add(foreVisual);
     foreProxy.visible = false;
-    this.armR.add(foreProxy);
+    this.armL.add(foreProxy);
     this.droidForeArmProxy = foreProxy;
     this.droidHandProxy = handProxy;
   }
 
-  /** Build Clone Wars General white-and-gold armor kitbash plates (pauldrons, left vambrace, open-back shin greaves). */
+  /** Build Clone Wars General white-and-gold armor kitbash plates (pauldrons, right vambrace, open-back shin greaves). */
   private buildCloneArmorKitbash(): void {
     const plastoidWhite = new THREE.MeshStandardMaterial({
       color: 0xe6eaf0,
@@ -1689,10 +1689,10 @@ export class MaceWinduSkin {
       addBoneAttachment(bone, pauldron, new THREE.Vector3(0, 0, 0));
     }
 
-    // 2. Left Clone Forearm Vambrace / Gauntlet sized strictly outside measured maxForearmR + 0.014
-    if (this.foreArmL && this.handL) {
+    // 2. Intact Right Clone Forearm Vambrace / Gauntlet sized strictly outside measured maxForearmR + 0.014
+    if (this.foreArmR && this.handR) {
       const vambrace = new THREE.Group();
-      const len = addAlignedLimbAttachment(this.foreArmL, this.handL, new THREE.Vector3(1, 0, 0), vambrace);
+      const len = addAlignedLimbAttachment(this.foreArmR, this.handR, new THREE.Vector3(-1, 0, 0), vambrace);
       const rVam = this.env.maxForearmR + 0.014;
       // Open-inner sculpted outer/dorsal forearm vambrace plate (zero inner Jedi sleeve Z-fighting!)
       const cuff = new THREE.Mesh(
@@ -1895,17 +1895,17 @@ export class MaceWinduSkin {
     this.group.add(this.clothSim.mesh);
   }
 
-  /** Sever or restore Mace Windu's right forearm at the elbow. */
-  setMissingRightArm(missing: boolean): void {
-    this.missingRightArm = missing;
+  /** Sever or restore Mace Windu's left forearm at the elbow. */
+  setMissingLeftArm(missing: boolean): void {
+    this.missingLeftArm = missing;
     this.applyArmVisualState();
   }
 
-  isMissingRightArm(): boolean {
-    return this.missingRightArm;
+  isMissingLeftArm(): boolean {
+    return this.missingLeftArm;
   }
 
-  /** Equip or remove salvaged B1 battle-droid right forearm prosthetic. */
+  /** Equip or remove salvaged B1 battle-droid left forearm prosthetic. */
   setProstheticDroidArm(active: boolean): void {
     this.prostheticDroidArm = active;
     this.applyArmVisualState();
@@ -1934,16 +1934,16 @@ export class MaceWinduSkin {
   }
 
   private applyArmVisualState(): void {
-    const collapseOrganic = this.missingRightArm || this.prostheticDroidArm;
+    const collapseOrganic = this.missingLeftArm || this.prostheticDroidArm;
     const s = collapseOrganic ? 0.0001 : 1;
-    if (this.foreArmR) {
-      this.foreArmR.scale.setScalar(s);
+    if (this.foreArmL) {
+      this.foreArmL.scale.setScalar(s);
     }
-    if (this.handR) {
-      this.handR.scale.setScalar(s);
+    if (this.handL) {
+      this.handL.scale.setScalar(s);
     }
     if (this.stumpWrap) {
-      this.stumpWrap.visible = this.missingRightArm && !this.prostheticDroidArm;
+      this.stumpWrap.visible = this.missingLeftArm && !this.prostheticDroidArm;
     }
     if (this.droidArmUpperMount) {
       this.droidArmUpperMount.visible = this.prostheticDroidArm;
@@ -1954,17 +1954,17 @@ export class MaceWinduSkin {
   }
 
   getLeftHandWorldPosition(out: THREE.Vector3): THREE.Vector3 {
+    if (this.prostheticDroidArm && this.droidHandTip) {
+      return this.droidHandTip.getWorldPosition(out);
+    }
+    if (this.missingLeftArm && this.foreArmL) {
+      return this.foreArmL.getWorldPosition(out);
+    }
     if (this.handL) return this.handL.getWorldPosition(out);
     return this.group.getWorldPosition(out);
   }
 
   getRightHandWorldPosition(out: THREE.Vector3): THREE.Vector3 {
-    if (this.prostheticDroidArm && this.droidHandTip) {
-      return this.droidHandTip.getWorldPosition(out);
-    }
-    if (this.missingRightArm && this.foreArmR) {
-      return this.foreArmR.getWorldPosition(out);
-    }
     if (this.handR) return this.handR.getWorldPosition(out);
     return this.group.getWorldPosition(out);
   }
@@ -1976,8 +1976,8 @@ export class MaceWinduSkin {
       this.getRightHandWorldPosition(outPos);
     }
     const elbowObj = useLeftHand
-      ? this.foreArmL
-      : (this.prostheticDroidArm && this.droidForeArmProxy ? this.droidForeArmProxy : this.foreArmR);
+      ? (this.prostheticDroidArm && this.droidForeArmProxy ? this.droidForeArmProxy : this.foreArmL)
+      : this.foreArmR;
     if (elbowObj) elbowObj.getWorldPosition(_vA);
     else this.group.getWorldPosition(_vA);
     const hipsObj = this.hips ?? this.group;
@@ -2088,13 +2088,13 @@ export class MaceWinduSkin {
     driveClavicleFromArm(this.shoulderL, 1, _qSpine2, av.arm.L[0], av.arm.L[1]);
     driveClavicleFromArm(this.shoulderR, -1, _qSpine2, av.arm.R[0], av.arm.R[1]);
 
-    // 5. Arms (left arm always intact; right upper arm moves naturally even with severed forearm!)
+    // 5. Arms (right arm always intact; left upper arm moves naturally even with severed forearm!)
     rotateBoneWorldDir(this.armL, this.foreArmL, av.arm.L[0], av.arm.L[1]);
-    rotateBoneWorldDir(this.foreArmL, this.handL, av.arm.L[1], av.arm.L[2]);
-    rotateBoneWorldDir(this.armR, this.foreArmR, av.arm.R[0], av.arm.R[1]);
-    if (!this.missingRightArm) {
-      rotateBoneWorldDir(this.foreArmR, this.handR, av.arm.R[1], av.arm.R[2]);
+    if (!this.missingLeftArm) {
+      rotateBoneWorldDir(this.foreArmL, this.handL, av.arm.L[1], av.arm.L[2]);
     }
+    rotateBoneWorldDir(this.armR, this.foreArmR, av.arm.R[0], av.arm.R[1]);
+    rotateBoneWorldDir(this.foreArmR, this.handR, av.arm.R[1], av.arm.R[2]);
 
     // 6. Legs + slope-aligned ankle roll & stride heel-strike / toe-off pitch
     rotateBoneWorldDir(this.upLegL, this.legL, av.leg.L[0], av.leg.L[1]);
@@ -2165,16 +2165,16 @@ export class MaceWinduSkin {
       this.smoothAntiSinkLift = 0;
     }
 
-    // Sync Battle-Droid prosthetic forearm proxy to live retargeted foreArmR before collapsing organic skin
-    if (this.prostheticDroidArm && this.foreArmR && this.droidForeArmProxy) {
-      this.droidForeArmProxy.position.copy(this.foreArmR.position);
-      this.droidForeArmProxy.quaternion.copy(this.foreArmR.quaternion);
+    // Sync Battle-Droid prosthetic left forearm proxy to live retargeted foreArmL before collapsing organic skin
+    if (this.prostheticDroidArm && this.foreArmL && this.droidForeArmProxy) {
+      this.droidForeArmProxy.position.copy(this.foreArmL.position);
+      this.droidForeArmProxy.quaternion.copy(this.foreArmL.quaternion);
     }
 
-    // Re-apply missing / prosthetic right forearm organic collapse cleanly after retargeting
+    // Re-apply missing / prosthetic left forearm organic collapse cleanly after retargeting
     this.applyArmVisualState();
     if (this.samuraiJediOutfit && this.clothSim) {
-      this.clothColliders.skipRightForearm = this.missingRightArm && !this.prostheticDroidArm;
+      this.clothColliders.skipLeftForearm = this.missingLeftArm && !this.prostheticDroidArm;
       this.clothSim.update(this.clothColliders, dt);
     }
   }
@@ -2240,16 +2240,13 @@ export class MaceWinduSkin {
         setBoneWorldQuat(this.footR, _qTarget);
       }
 
-      // Vaapad blade-flourish & wrist poise (handles single-arm missing right forearm cleanly too)
-      if (this.missingRightArm && !this.prostheticDroidArm) {
-        aimBoneBodyDir(this.armL, this.foreArmL, this.group, _vFrom.set(0.24 - fig8X * 0.5, -0.40 + fl * 0.14, 0.87), 1);
-        aimBoneBodyDir(this.foreArmL, this.handL, this.group, _vFrom.set(-0.24 - fig8X, 0.24 + fig8Y + fl * 0.14, 0.91), 1);
-        applyBoneBodyEuler(this.handL, this.restLocalQuats.get(this.handL!), this.group, fl * 0.16, -fl2 * 0.18, fig8X * 0.8);
-        aimBoneBodyDir(this.armR, this.foreArmR, this.group, _vFrom.set(-0.28, -0.86, -0.14), 1);
+      // Vaapad blade-flourish & wrist poise (right hand always intact; left upper arm counterbalances when missing)
+      aimBoneBodyDir(this.armR, this.foreArmR, this.group, _vFrom.set(-0.24 + fig8X * 0.45, -0.40 + fl * 0.15, 0.87), 1);
+      aimBoneBodyDir(this.foreArmR, this.handR, this.group, _vFrom.set(0.26 + fig8X, 0.24 + fig8Y + fl * 0.16, 0.91), 1);
+      applyBoneBodyEuler(this.handR, this.restLocalQuats.get(this.handR!), this.group, fl * 0.18, fl2 * 0.20, -fig8X * 0.9);
+      if (this.missingLeftArm && !this.prostheticDroidArm) {
+        aimBoneBodyDir(this.armL, this.foreArmL, this.group, _vFrom.set(0.28, -0.86, -0.14), 1);
       } else {
-        aimBoneBodyDir(this.armR, this.foreArmR, this.group, _vFrom.set(-0.24 + fig8X * 0.45, -0.40 + fl * 0.15, 0.87), 1);
-        aimBoneBodyDir(this.foreArmR, this.handR, this.group, _vFrom.set(0.26 + fig8X, 0.24 + fig8Y + fl * 0.16, 0.91), 1);
-        applyBoneBodyEuler(this.handR, this.restLocalQuats.get(this.handR!), this.group, fl * 0.18, fl2 * 0.20, -fig8X * 0.9);
         aimBoneBodyDir(this.armL, this.foreArmL, this.group, _vFrom.set(0.32, -0.44 - fl * 0.08, 0.82), 1);
         aimBoneBodyDir(this.foreArmL, this.handL, this.group, _vFrom.set(-0.18, 0.22 + fl2 * 0.09, 0.95), 1);
         applyBoneBodyEuler(this.handL, this.restLocalQuats.get(this.handL!), this.group, -0.10 + fl2 * 0.08, 0, 0);
@@ -2319,14 +2316,14 @@ export class MaceWinduSkin {
       }
     }
 
-    if (this.prostheticDroidArm && this.foreArmR && this.droidForeArmProxy) {
-      this.droidForeArmProxy.position.copy(this.foreArmR.position);
-      this.droidForeArmProxy.quaternion.copy(this.foreArmR.quaternion);
+    if (this.prostheticDroidArm && this.foreArmL && this.droidForeArmProxy) {
+      this.droidForeArmProxy.position.copy(this.foreArmL.position);
+      this.droidForeArmProxy.quaternion.copy(this.foreArmL.quaternion);
     }
     this.applyArmVisualState();
     this.group.updateMatrixWorld(true);
     if (this.samuraiJediOutfit && this.clothSim) {
-      this.clothColliders.skipRightForearm = this.missingRightArm && !this.prostheticDroidArm;
+      this.clothColliders.skipLeftForearm = this.missingLeftArm && !this.prostheticDroidArm;
       this.clothSim.update(this.clothColliders);
     }
   }
