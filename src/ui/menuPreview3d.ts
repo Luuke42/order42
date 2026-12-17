@@ -241,6 +241,7 @@ const STARFIGHTER_DEFS: readonly {
   { variant: 'eta2_utapau', name: 'Eta-2 Actis (Obi-Wan Utapau)', faction: 'Jedi Order', role: 'Utapau Cobalt-Blue Interceptor', credit: '3D Model: "Eta-2" by Rowen Halpern (CC BY 4.0), Obi-Wan Utapau Blue livery' },
   { variant: 'laat', name: 'LAAT/i Coruscant Guard Gunship', faction: 'Galactic Republic', role: 'Heavy Assault Gunship', credit: '3D Model: "Laat Coruscant Corps" by Just Ryk (sketchfab.com/dryk4085, CC BY 4.0)' },
   { variant: 'vulture', name: 'Vulture-Class Droid Fighter', faction: 'Separatist Alliance', role: 'Swarm Droid Starfighter', credit: FOTG_CREDIT },
+  { variant: 'vulture_tpm', name: 'Vulture Droid (Trade Federation)', faction: 'Trade Federation', role: 'Episode I Naboo Droid Fighter', credit: FOTG_CREDIT },
   { variant: 'tridroid', name: 'Droid Tri-Fighter', faction: 'Separatist Alliance', role: 'Elite Buzz-Droid Interceptor', credit: FOTG_CREDIT },
   { variant: 'hyena', name: 'Hyena-Class Droid Bomber', faction: 'Separatist Alliance', role: 'Heavy Separatist Bomber', credit: FOTG_CREDIT },
   { variant: 'nantex', name: 'Nantex-Class Territorial Fighter', faction: 'Geonosian / CIS', role: 'Pinpoint Gimbal Starfighter', credit: FOTG_CREDIT },
@@ -1438,6 +1439,25 @@ function getPlanetTextures(id: string): { map: THREE.CanvasTexture; emissive?: T
       ctx.ellipse(rnd() * W, rnd() * H, 14 + rnd() * 40, 4 + rnd() * 10, 0, 0, Math.PI * 2);
       ctx.fill();
     }
+  } else if (id === 'naboo') {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#105482');
+    g.addColorStop(0.5, '#1e82b4');
+    g.addColorStop(1, '#0e4a74');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    for (let i = 0; i < 95; i++) {
+      ctx.fillStyle = rnd() > 0.42 ? '#34864a' : '#25663a';
+      ctx.beginPath();
+      ctx.ellipse(rnd() * W, 18 + rnd() * (H - 36), 18 + rnd() * 48, 9 + rnd() * 24, rnd() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (let i = 0; i < 55; i++) {
+      ctx.fillStyle = 'rgba(244,250,255,0.62)';
+      ctx.beginPath();
+      ctx.ellipse(rnd() * W, 14 + rnd() * (H - 28), 16 + rnd() * 38, 4 + rnd() * 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else if (id === 'tython') {
     // Mandalorian Orbital Tython Palette: dark teal inland seas & fjords (#1c3e44, #265359)
     const g = ctx.createLinearGradient(0, 0, 0, H);
@@ -1619,9 +1639,11 @@ export async function buildPlanetDiorama(
                 ? 0xffb866
                 : mapId === 'geonosis'
                   ? 0xe87c42
-                  : mapId === 'tatooine'
-                    ? 0xffcf78
-                    : 0x48e8a8;
+                  : mapId === 'naboo'
+                    ? 0x4ae8c2
+                    : mapId === 'tatooine'
+                      ? 0xffcf78
+                      : 0x48e8a8;
     const atmo = new THREE.Mesh(
       new THREE.SphereGeometry(radius * 1.07, 36, 24),
       new THREE.MeshBasicMaterial({
@@ -2336,6 +2358,7 @@ export function resolveStagePaintingPath(spec: MenuPreviewSpec): string | null {
       death_star: 'assets/maps/death_star.jpg',
       cloud_city: 'assets/maps/cloud_city.jpg',
       geonosis: 'assets/maps/geonosis.jpg',
+      naboo: 'assets/maps/naboo.jpg',
       lucrehulk_dock: 'assets/cards/map_lucrehulk_dock.jpg',
       endor_executor: 'assets/cards/map_endor_executor.jpg',
       tatooine: 'assets/maps/tatooine.jpg',

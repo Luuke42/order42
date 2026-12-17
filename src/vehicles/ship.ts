@@ -28,6 +28,7 @@ import {
   attachVultureWalkerStance,
   buildFotgFighterMesh,
   type FiresprayLivery,
+  tintObjectToTpmBrown,
   type VultureStanceRig,
   CANON_SHIP_GLB_SCALE,
   CANON_SHIP_HIT_RADIUS,
@@ -88,6 +89,7 @@ export type ShipVariant =
   | 'eta2_mustafar'
   | 'eta2_utapau'
   | 'vulture'
+  | 'vulture_tpm'
   | 'tridroid'
   | 'hyena'
   | 'nantex'
@@ -286,6 +288,13 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     cruiseMin: 20, cruiseSpan: 152, boostSpeed: 270, agility: 1.46,
     maxShields: 55, shieldRegen: 20, maxHull: 95,
     fireCD: 0.074, heatPerShot: 0.036, laserColor: 0xff4234, laserDmg: 9, missileCD: 2.5,
+    camDist: 8.4, camHeight: 2.20,
+  },
+  vulture_tpm: {
+    name: 'Trade Federation Vulture Droid',
+    cruiseMin: 20, cruiseSpan: 152, boostSpeed: 270, agility: 1.46,
+    maxShields: 52, shieldRegen: 20, maxHull: 92,
+    fireCD: 0.074, heatPerShot: 0.036, laserColor: 0xff462c, laserDmg: 9, missileCD: 2.5,
     camDist: 8.4, camHeight: 2.20,
   },
   tridroid: {
@@ -871,7 +880,7 @@ export class Ship {
     const built =
       fotgBuilt ?? (
         variant === 'awing' || variant === 'vwing' || variant === 'n1' || variant === 'ewing' || variant === 'cloud_car' || variant === 'snowspeeder' || variant === 'v19' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau' ? buildAWingMesh() :
-        variant === 'tie_fighter' || variant === 'tie_interceptor' || variant === 'tie_phantom' || variant === 'vulture' || variant === 'tridroid' ? buildTieInterceptorMesh({ eliteStripe: false }) :
+        variant === 'tie_fighter' || variant === 'tie_interceptor' || variant === 'tie_phantom' || variant === 'vulture' || variant === 'vulture_tpm' || variant === 'tridroid' ? buildTieInterceptorMesh({ eliteStripe: false }) :
         variant === 'ywing' || variant === 'uwing' || variant === 'bwing' || variant === 'yt1300' || variant === 'firespray' || variant === 'laat' ? buildYWingMesh() :
         variant === 'tie_bomber' || variant === 'lambda' ? buildTieBomberMesh() :
         variant === 'arc170' ? buildArc170Mesh() :
@@ -905,8 +914,12 @@ export class Ship {
     this.astromechDome = built.astromechDome ?? null;
     this.muzzleFlashT = new Array(this.muzzleFlashes.length).fill(0);
     this.gearHeight = built.gearHeight;
-    if (variant === 'vulture' && fotgBuilt && this.model.children[0]) {
+    if ((variant === 'vulture' || variant === 'vulture_tpm') && fotgBuilt && this.model.children[0]) {
       this.vultureStance = attachVultureWalkerStance(this.model, this.model.children[0], this.gearHeight);
+      if (variant === 'vulture_tpm') {
+        const ws = this.model.getObjectByName('VultureWalkerStance');
+        if (ws) tintObjectToTpmBrown(ws);
+      }
       this.vultureStance?.setStance(1);
     }
     this.baseGlowHex = built.baseGlowHex;
@@ -2307,7 +2320,7 @@ export class Ship {
     const extA = this.game.audio as unknown as { awingLaser?: () => void; yt1300Laser?: () => void };
     if (this.variant === 'yt1300' && extA.yt1300Laser) {
       extA.yt1300Laser();
-    } else if (this.variant === 'tie_fighter' || this.variant === 'tie_interceptor' || this.variant === 'tie_bomber' || this.variant === 'tie_phantom' || this.variant === 'tie_defender' || this.variant === 'tie_avenger' || this.variant === 'vulture' || this.variant === 'tridroid' || this.variant === 'nantex') {
+    } else if (this.variant === 'tie_fighter' || this.variant === 'tie_interceptor' || this.variant === 'tie_bomber' || this.variant === 'tie_phantom' || this.variant === 'tie_defender' || this.variant === 'tie_avenger' || this.variant === 'vulture' || this.variant === 'vulture_tpm' || this.variant === 'tridroid' || this.variant === 'nantex') {
       this.game.audio.tieLaser();
     } else if (this.variant === 'ywing' || this.variant === 'uwing' || this.variant === 'bwing' || this.variant === 'yt1300' || this.variant === 'lambda' || this.variant === 'cis_shuttle' || this.variant === 'hyena' || this.variant === 'arc170' || this.variant === 'firespray' || this.variant === 'laat') {
       this.game.audio.heavyLaser();
@@ -4145,7 +4158,7 @@ export class Ship {
           this.game.syncCockpitLights(true, this.cockpitRoot, this.variant, this.spec.laserColor, this.getCockpitMuzzleFlashIntensity());
         }
       } else {
-        const isDroidFighter = this.variant === 'vulture' || this.variant === 'tridroid' || this.variant === 'hyena';
+        const isDroidFighter = this.variant === 'vulture' || this.variant === 'vulture_tpm' || this.variant === 'tridroid' || this.variant === 'hyena';
         this.model.visible = isDroidFighter;
         _v2.copy(this.pos);
         if (isDroidFighter) {

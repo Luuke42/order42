@@ -2605,7 +2605,7 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     variant === 'tie_phantom' ||
     variant === 'tie_defender' ||
     variant === 'tie_avenger';
-  const isVulture = variant === 'vulture' || variant === 'tridroid' || variant === 'hyena' || variant === 'nantex';
+  const isVulture = variant === 'vulture' || variant === 'vulture_tpm' || variant === 'tridroid' || variant === 'hyena' || variant === 'nantex';
   const isBlueIon =
     variant === 'ywing' ||
     variant === 'vwing' ||
@@ -2715,9 +2715,12 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     }
     addEngine(-0.95, 0, -1.85, 0.82);
     addEngine(0.95, 0, -1.85, 0.82);
-  } else if (variant === 'vulture' || variant === 'hyena') {
-    const core = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.65, 3.4), rc.chromeSilver);
-    const dorsalStripe = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.22, 1.8), rc.cisBrown);
+  } else if (variant === 'vulture' || variant === 'vulture_tpm' || variant === 'hyena') {
+    const tpm = variant === 'vulture_tpm';
+    const bodyMat = tpm ? rc.cisBrown : rc.chromeSilver;
+    const stripeMat = tpm ? rc.impDark : rc.cisBrown;
+    const core = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.65, 3.4), bodyMat);
+    const dorsalStripe = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.22, 1.8), stripeMat);
     dorsalStripe.position.set(0, 0.24, -0.1);
     const head = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.4, 5).rotateX(Math.PI / 2), rc.impDark);
     head.position.set(0, 0.18, 1.4);
@@ -2725,9 +2728,9 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     for (const s of [-1, 1]) {
       const pylon = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.22, 0.7), rc.impDark);
       pylon.position.set(s * 0.95, 0, -0.2);
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.85, 4.2), rc.chromeSilver);
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.85, 4.2), bodyMat);
       blade.position.set(s * 1.55, 0, 0.35);
-      const blueBand = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.87, 1.65), rc.cisBrown);
+      const blueBand = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.87, 1.65), stripeMat);
       blueBand.position.set(s * 1.55, 0, 0.35);
       model.add(pylon, blade, blueBand);
     }
@@ -3055,6 +3058,7 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     tie_avenger: 1.68,
     tie_bomber: 1.85,
     vulture: 1.55,
+    vulture_tpm: 1.55,
     hyena: 2.55,
     tridroid: 1.20,
     awing: 1.44,

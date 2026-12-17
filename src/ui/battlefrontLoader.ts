@@ -22,6 +22,7 @@ export type BattlefrontDestId =
   | 'rc_geonosis'
   | 'tatooine'
   | 'malastare'
+  | 'naboo'
   | 'cloud_city'
   | 'lucrehulk_dock'
   | 'endor_executor';
@@ -61,6 +62,7 @@ const PLANET_REL_PATHS: Record<BattlefrontDestId, string> = {
   tatooine: 'assets/maps/tatooine.jpg',
   malastare: 'assets/maps/malastare.jpg',
   cloud_city: 'assets/maps/cloud_city.jpg',
+  naboo: 'assets/maps/naboo.jpg',
   lucrehulk_dock: 'assets/cards/map_lucrehulk_dock.jpg',
   endor_executor: 'assets/cards/map_endor_executor.jpg',
 };
@@ -346,6 +348,19 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     py: 0.06,
     accent: '#78d8ff',
     planetHue: ['#12263c', '#2a5a7e', '#d8a866'],
+  },
+  naboo: {
+    id: 'naboo',
+    planet: 'NABOO',
+    region: 'MID RIM / CHOMMELL SECTOR',
+    location: 'LOW ORBIT / VUUTUN PALAA LUCREHULK',
+    coords: 'GRID O-17 / DROIDS CONTROL SHIP',
+    gx: 0.60,
+    gy: 0.72,
+    px: 0.05,
+    py: -0.04,
+    accent: '#4de8a4',
+    planetHue: ['#0c354c', '#1c7864', '#86f4c4'],
   },
   endor_executor: {
     id: 'endor_executor',
@@ -925,6 +940,32 @@ export class BattlefrontLoader {
       for (const rx of [-S * 0.44, S * 0.44]) {
         ctx.beginPath();
         ctx.ellipse(rx, S * 0.48, S * 0.08, S * 0.18, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (spec.id === 'naboo') {
+      // Colossal Lucrehulk C-ring battleship with open bow jaws, central reactor core sphere & aft escape corridor
+      ctx.beginPath();
+      ctx.arc(0, -S * 0.08, S * 0.62, Math.PI * 0.68, Math.PI * 2.32);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, -S * 0.08, S * 0.34, Math.PI * 0.72, Math.PI * 2.28);
+      ctx.stroke();
+      // Central core sphere & exposed main reactor ring
+      ctx.beginPath();
+      ctx.arc(0, -S * 0.08, S * 0.19, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Open bow hangar & aft escape tunnel sightlines
+      ctx.beginPath();
+      ctx.moveTo(-S * 0.07, S * 0.56);
+      ctx.lineTo(-S * 0.07, -S * 0.76);
+      ctx.moveTo(S * 0.07, S * 0.56);
+      ctx.lineTo(S * 0.07, -S * 0.76);
+      ctx.stroke();
+      // Flanking Royal Naboo escort corvettes at bow approach
+      for (const rx of [-S * 0.38, S * 0.38]) {
+        ctx.beginPath();
+        ctx.ellipse(rx, S * 0.64, S * 0.07, S * 0.14, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
     } else if (spec.id === 'corellia') {

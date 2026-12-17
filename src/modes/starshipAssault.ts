@@ -35,6 +35,7 @@ import {
   hasFotgModel,
   getCoruscantSkyboxTexture,
   protectCustomShaderMaterial,
+  tintObjectToTpmBrown,
 } from '../entities/fotgModels';
 import {
   ATAT_BEAT_STOMP_U,
@@ -64,7 +65,7 @@ import { getTerrainPhotoUniform } from '../world/terrainTextures';
 // ============================================================================
 
 export type AssaultEra = 'gcw' | 'clone_wars';
-export type AssaultMapId = 'coruscant' | 'hoth' | 'scarif' | 'kamino' | 'death_star' | 'cloud_city' | 'geonosis' | 'lucrehulk_dock' | 'endor_executor';
+export type AssaultMapId = 'coruscant' | 'hoth' | 'scarif' | 'kamino' | 'death_star' | 'cloud_city' | 'geonosis' | 'naboo' | 'lucrehulk_dock' | 'endor_executor';
 export type AssaultFaction = 'alliance' | 'empire';
 export type AssaultSplitscreenMode = 'off' | 'coop' | 'versus';
 
@@ -339,6 +340,14 @@ export const ASSAULT_MAPS: AssaultMapMeta[] = [
     accent: '#ff9a4a',
   },
   {
+    id: 'naboo',
+    era: 'clone_wars',
+    name: 'Battle of Naboo: Lucrehulk',
+    subtitle: 'N-1 vs Trade Federation Vultures & Fly-In Hangar',
+    environment: 'Naboo Low Orbit',
+    accent: '#4de8a4',
+  },
+  {
     id: 'kamino',
     era: 'clone_wars',
     name: 'Kamino: Tipoca City',
@@ -401,6 +410,10 @@ export const CANON_MAP_SHIPS: Record<AssaultMapId, Record<AssaultFaction, readon
   geonosis: {
     alliance: ['laat', 'delta7'],
     empire: ['nantex', 'vulture', 'cis_shuttle'],
+  },
+  naboo: {
+    alliance: ['n1'],
+    empire: ['vulture_tpm'],
   },
   coruscant: {
     alliance: ['arc170', 'vwing', 'eta2_anakin', 'eta2_obiwan', 'eta2_ahsoka', 'eta2_mace', 'eta2_mustafar', 'eta2_utapau', 'v19', 'z95'],
@@ -725,6 +738,15 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     name: 'Vulture Droid',
     role: 'Swarm Fighter',
     stats: 'Swarm Agility | Droid Heat Sink | Buzz-Droid Pod',
+  },
+  {
+    variant: asShipVariant('vulture_tpm'),
+    faction: 'empire',
+    era: 'clone_wars',
+    mapId: 'naboo',
+    name: 'Vulture Droid (Trade Fed.)',
+    role: 'Naboo Swarm Droid',
+    stats: 'Episode I Brown Hull | Droid Heat Sink | Twin Lasers',
   },
   {
     variant: asShipVariant('tridroid'),
@@ -2904,7 +2926,7 @@ function mergeStaticGroupByMaterial(root: THREE.Group, exclude?: Set<THREE.Objec
 
 const FIGHTER_POOL_SIZE = 36;
 const PLANETARY_ACTIVE_FIGHTERS = 28;
-const ALL_MAP_IDS: readonly AssaultMapId[] = ['coruscant', 'hoth', 'scarif', 'kamino', 'death_star', 'cloud_city', 'geonosis', 'lucrehulk_dock', 'endor_executor'];
+const ALL_MAP_IDS: readonly AssaultMapId[] = ['coruscant', 'hoth', 'scarif', 'kamino', 'death_star', 'cloud_city', 'geonosis', 'naboo', 'lucrehulk_dock', 'endor_executor'];
 
 interface AssaultObjective extends SpaceTarget {
   id: string;
@@ -3452,6 +3474,7 @@ export class StarshipAssaultMode {
     death_star: [],
     cloud_city: [],
     geonosis: [],
+    naboo: [],
     lucrehulk_dock: [],
     endor_executor: [],
   };
@@ -3463,6 +3486,7 @@ export class StarshipAssaultMode {
     death_star: [],
     cloud_city: [],
     geonosis: [],
+    naboo: [],
     lucrehulk_dock: [],
     endor_executor: [],
   };
@@ -3784,6 +3808,24 @@ export class StarshipAssaultMode {
   }[] = [];
   private lucrehulkShieldToastCD = 0;
 
+  // Battle of Naboo: Trade Federation Lucrehulk + Fly-In Hangar dynamic refs
+  private nabooSkyboxGroup: THREE.Group | null = null;
+  private nabooLucrehulkGroup: THREE.Group | null = null;
+  private nabooLucrehulkBasePos = new THREE.Vector3(0, 120, -450);
+  private nabooReactorObj: AssaultObjective | null = null;
+  private nabooReactorRings: THREE.Mesh[] = [];
+  private nabooContainmentMat: THREE.MeshBasicMaterial | null = null;
+  private nabooKlaxonMats: THREE.MeshBasicMaterial[] = [];
+  private nabooLucrehulkDying = false;
+  private nabooLucrehulkDeathT = 0;
+  private nabooBlastAcc = 0;
+  private nabooSmokeAcc = 0;
+  private nabooBroadsideCD = 0;
+  private nabooTurboAudioCD = 0;
+  private nabooHangarEntered = false;
+  private nabooHangarToastCD = 0;
+  private nabooEscortPos: THREE.Vector3[] = [];
+
   // Battle of Endor: Executor Super Star Destroyer dynamic refs
   private endorSkyboxGroup: THREE.Group | null = null;
   private endorExecutorRoot: THREE.Group | null = null;
@@ -3898,7 +3940,7 @@ export class StarshipAssaultMode {
   private savedShadowFar = 600;
   private savedShadowBias = -0.0005;
   private savedShadowNormalBias = 0.045;
-  private deathStarShadowMode: 'none' | 'death_star' | 'hoth' | 'scarif' | 'coruscant' | 'kamino' | 'cloud_city' | 'geonosis' | 'lucrehulk_dock' | 'endor_executor' = 'none';
+  private deathStarShadowMode: 'none' | 'death_star' | 'hoth' | 'scarif' | 'coruscant' | 'kamino' | 'cloud_city' | 'geonosis' | 'naboo' | 'lucrehulk_dock' | 'endor_executor' = 'none';
   private kaminoCloudLightningUniform: { value: number } | null = null;
   private savedSceneBeforeRender: THREE.Scene['onBeforeRender'] | null = null;
   private savedIslandHidden: THREE.Object3D[] = [];
@@ -3979,6 +4021,9 @@ export class StarshipAssaultMode {
   }
 
   private getFactionDisplayName(faction: AssaultFaction): string {
+    if (this.mapId === 'naboo') {
+      return faction === 'alliance' ? 'Royal Naboo' : 'Trade Federation';
+    }
     const meta = this.getEraMeta();
     return faction === 'alliance' ? meta.allianceName : meta.empireName;
   }
@@ -4460,6 +4505,22 @@ export class StarshipAssaultMode {
             ? `Defend Executor SSD & destroy ${firstAliveName || 'Rebel Fleet'} (${alive}/${total} left)`
             : 'Rebel Fleet shattered - eliminate remaining Rebel starfighters';
       }
+    } else if (this.mapId === 'naboo') {
+      const reactorAlive = !!this.nabooReactorObj?.alive;
+      if (this.playerFaction === 'alliance') {
+        if (reactorAlive) {
+          objectiveLabel = `Fly into Lucrehulk Hangar -- Destroy Hangar Systems & Main Reactor Core (${alive}/${total} left)`;
+        } else if (alive > 0) {
+          objectiveLabel = `Main Reactor Breached! Destroy remaining Lucrehulk systems (${alive}/${total} left)`;
+        } else {
+          objectiveLabel = 'Vuutun Palaa destroyed -- eliminate remaining Trade Federation Vultures';
+        }
+      } else {
+        objectiveLabel =
+          alive > 0
+            ? `Defend Lucrehulk Hangar & destroy ${firstAliveName || 'Royal Naboo Escorts'} (${alive}/${total} left)`
+            : 'Royal Naboo escorts destroyed -- eliminate remaining N-1 Starfighters';
+      }
     } else if (alive > 0) {
       objectiveLabel = `Destroy ${firstAliveName || 'Enemy Objectives'} (${alive}/${total} left)`;
     } else {
@@ -4491,8 +4552,8 @@ export class StarshipAssaultMode {
     return {
       active: this.active,
       era: this.era,
-      allianceName: eraMeta.allianceName,
-      empireName: eraMeta.empireName,
+      allianceName: this.getFactionDisplayName('alliance'),
+      empireName: this.getFactionDisplayName('empire'),
       mapId: this.mapId,
       mapName: meta.name,
       playerFaction: this.playerFaction,
@@ -4577,6 +4638,8 @@ export class StarshipAssaultMode {
         return -9999;
       case 'geonosis':
         return geonosisHeightAt(x, z);
+      case 'naboo':
+        return -9999;
       case 'lucrehulk_dock':
         return -9999;
       case 'endor_executor':
@@ -4645,6 +4708,9 @@ export class StarshipAssaultMode {
         break;
       case 'geonosis':
         this.updateGeonosis(clampedDt);
+        break;
+      case 'naboo':
+        this.updateNaboo(clampedDt);
         break;
       case 'lucrehulk_dock':
         this.updateLucrehulkDock(clampedDt);
@@ -5280,6 +5346,7 @@ export class StarshipAssaultMode {
   private getArenaMaxY(y: number): number {
     if (this.mapId === 'scarif') return y > 1250 ? 3480 : 620;
     if (this.mapId === 'lucrehulk_dock') return 2550;
+    if (this.mapId === 'naboo') return 2400;
     if (this.mapId === 'endor_executor') return 4200;
     if (this.mapId === 'coruscant') return 710;
     if (this.mapId === 'death_star') return 490;
@@ -5865,6 +5932,10 @@ export class StarshipAssaultMode {
         return isAlliance
           ? { x: 0, y: 155, z: 790, yaw: Math.PI }
           : { x: 0, y: 175, z: -840, yaw: 0 };
+      case 'naboo':
+        return isAlliance
+          ? { x: 0, y: 240, z: 2450, yaw: Math.PI }
+          : { x: 0, y: 120, z: 680, yaw: 0 };
       case 'lucrehulk_dock':
         return isAlliance
           ? { x: -320, y: 520, z: 2850, yaw: Math.PI }
@@ -6137,7 +6208,7 @@ export class StarshipAssaultMode {
 
     const radial = Math.hypot(px, pz);
     const maxRadial =
-      this.mapId === 'lucrehulk_dock'
+      this.mapId === 'lucrehulk_dock' || this.mapId === 'naboo'
         ? 3800
         : this.mapId === 'endor_executor'
           ? 9600
@@ -6159,9 +6230,9 @@ export class StarshipAssaultMode {
       _m4.lookAt(_v2.set(0, 0, 0), _v1.negate(), _upAxis);
       ship.q.slerp(_q1.setFromRotationMatrix(_m4), 1 - Math.exp(-2.2 * dt));
     }
-    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'endor_executor' ? 4200 : this.mapId === 'death_star' ? 920 : this.mapId === 'hoth' ? 780 : 680;
-    if (this.mapId === 'coruscant' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor') {
-      const minFloorY = this.mapId === 'lucrehulk_dock' ? -1200 : this.mapId === 'endor_executor' ? -2400 : -220;
+    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'naboo' ? 2400 : this.mapId === 'endor_executor' ? 4200 : this.mapId === 'death_star' ? 920 : this.mapId === 'hoth' ? 780 : 680;
+    if (this.mapId === 'coruscant' || this.mapId === 'lucrehulk_dock' || this.mapId === 'naboo' || this.mapId === 'endor_executor') {
+      const minFloorY = this.mapId === 'lucrehulk_dock' || this.mapId === 'naboo' ? -1200 : this.mapId === 'endor_executor' ? -2400 : -220;
       if (py < minFloorY) ship.pos.y = lerp(py, minFloorY + 5, Math.min(1, dt * 3));
       else if (py > maxAlt) ship.pos.y = lerp(py, maxAlt - 5, Math.min(1, dt * 3));
     } else if (this.mapId === 'cloud_city') {
@@ -6176,6 +6247,7 @@ export class StarshipAssaultMode {
   syncSkyboxesToCamera(cam: THREE.Camera): void {
     const pos = cam.position;
     if (this.coruscantSkyboxGroup) this.coruscantSkyboxGroup.position.copy(pos);
+    if (this.nabooSkyboxGroup) this.nabooSkyboxGroup.position.copy(pos);
     if (this.lucrehulkDockSkyboxGroup) this.lucrehulkDockSkyboxGroup.position.copy(pos);
     if (this.endorSkyboxGroup) this.endorSkyboxGroup.position.copy(pos);
     if (this.endorDsBeamGroup?.visible) this.syncEndorDsBeamTransform(pos);
@@ -6455,7 +6527,7 @@ export class StarshipAssaultMode {
   // Atmosphere Configuration per Map (called via scene.onBeforeRender too!)
   // ==========================================================================
 
-  private syncAssaultShadowFrustum(mode: 'none' | 'death_star' | 'hoth' | 'scarif' | 'coruscant' | 'kamino' | 'cloud_city' | 'geonosis' | 'lucrehulk_dock' | 'endor_executor'): void {
+  private syncAssaultShadowFrustum(mode: 'none' | 'death_star' | 'hoth' | 'scarif' | 'coruscant' | 'kamino' | 'cloud_city' | 'geonosis' | 'naboo' | 'lucrehulk_dock' | 'endor_executor'): void {
     const sun = this.game.world?.sun;
     const q = this.game.isQualityGraphics;
     if (!sun || (this.deathStarShadowMode === mode && this.lastShadowQuality === q)) return;
@@ -6464,8 +6536,8 @@ export class StarshipAssaultMode {
       // In PC Quality mode (2048x2048 shadow map), use a tight 165-190 m follow-cam frustum (~16 cm precision at 4x faster rasterization!)
       // so Star Destroyer bridges, Venator trenches, TIE solar panels, and X-Wing S-foils cast razor-sharp Battlefront shadows!
       const ext = q
-        ? (mode === 'death_star' ? 165 : mode === 'coruscant' || mode === 'lucrehulk_dock' || mode === 'endor_executor' ? 185 : 190)
-        : (mode === 'hoth' || mode === 'geonosis' ? 420 : mode === 'coruscant' || mode === 'kamino' || mode === 'lucrehulk_dock' || mode === 'endor_executor' ? 385 : 460);
+        ? (mode === 'death_star' ? 165 : mode === 'coruscant' || mode === 'lucrehulk_dock' || mode === 'naboo' || mode === 'endor_executor' ? 185 : 190)
+        : (mode === 'hoth' || mode === 'geonosis' ? 420 : mode === 'coruscant' || mode === 'kamino' || mode === 'lucrehulk_dock' || mode === 'naboo' || mode === 'endor_executor' ? 385 : 460);
       sc.left = -ext;
       sc.right = ext;
       sc.top = ext;
@@ -6716,6 +6788,23 @@ export class StarshipAssaultMode {
         }
         break;
       }
+      case 'naboo': {
+        if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x000208);
+        else scene.background.setHex(0x000208);
+        this.game.setSceneFog(0x010408, 0.000005);
+        if (world?.sun) {
+          world.sun.color.setHex(0xfffaf0);
+          world.sun.intensity = isQ ? 5.25 : isMob ? 3.05 : 3.85;
+          this.syncAssaultShadowFrustum('naboo');
+          this.positionFollowSun(world.sun, 3400, 2300, -2900, activeCam);
+        }
+        if (world?.hemi) {
+          world.hemi.color.setHex(isQ ? 0x224c78 : 0x5c8dc4);
+          world.hemi.groundColor.setHex(isQ ? 0x269274 : 0x286854);
+          world.hemi.intensity = isQ ? 0.56 : isMob ? 0.88 : 0.70;
+        }
+        break;
+      }
       case 'lucrehulk_dock': {
         if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x000104);
         else scene.background.setHex(0x000104);
@@ -6773,6 +6862,7 @@ export class StarshipAssaultMode {
       this.mapId !== 'scarif' &&
       this.mapId !== 'cloud_city' &&
       this.mapId !== 'geonosis' &&
+      this.mapId !== 'naboo' &&
       this.mapId !== 'lucrehulk_dock' &&
       this.mapId !== 'endor_executor' &&
       !this.game.isQualityGraphics
@@ -7139,6 +7229,35 @@ export class StarshipAssaultMode {
       this.geonosisInfantryFireCD = 0.25;
       this.geonosisInfantryUpdateAcc = 1;
     }
+    if (mapId === 'naboo') {
+      this.nabooLucrehulkDying = false;
+      this.nabooLucrehulkDeathT = 0;
+      this.nabooBlastAcc = 0;
+      this.nabooSmokeAcc = 0;
+      this.nabooBroadsideCD = 0.25;
+      this.nabooTurboAudioCD = 0;
+      this.nabooHangarEntered = false;
+      this.nabooHangarToastCD = 0;
+      if (this.nabooLucrehulkGroup) {
+        this.nabooLucrehulkGroup.position.copy(this.nabooLucrehulkBasePos);
+        this.nabooLucrehulkGroup.rotation.set(0, 0, 0);
+        this.nabooLucrehulkGroup.updateMatrixWorld(true);
+      }
+      for (let i = 0; i < this.nabooKlaxonMats.length; i++) {
+        this.nabooKlaxonMats[i].color.setHex(i % 2 === 0 ? 0x58f0ff : 0xffb244);
+      }
+      if (this.nabooReactorObj) {
+        this.nabooReactorObj.glowMats[0]?.color.setHex(0x86faff);
+        this.nabooReactorObj.glowMats[1]?.color.setHex(0xd8ffff);
+      }
+      const nabooObjs = this.mapObjectives.naboo;
+      for (let i = 0; i < nabooObjs.length; i++) {
+        const o = nabooObjs[i];
+        if (o.id === 'naboo-hangar-port') o.glowMats[0]?.color.setHex(0xffaa3c);
+        else if (o.id === 'naboo-hangar-stbd') o.glowMats[0]?.color.setHex(0x52ecff);
+        else if (o.id === 'naboo-hangar-conduit') o.glowMats[0]?.color.setHex(0x62f4ff);
+      }
+    }
     if (mapId === 'lucrehulk_dock') {
       this.lucrehulkDockBroadsideCD = 0.25;
       this.lucrehulkDockTurboAudioCD = 0;
@@ -7231,6 +7350,9 @@ export class StarshipAssaultMode {
         break;
       case 'geonosis':
         this.buildGeonosisMap();
+        break;
+      case 'naboo':
+        this.buildNabooMap();
         break;
       case 'lucrehulk_dock':
         this.buildLucrehulkDockMap();
@@ -11086,6 +11208,7 @@ export class StarshipAssaultMode {
       this.era === 'clone_wars' ||
       this.mapId === 'coruscant' ||
       this.mapId === 'kamino' ||
+      this.mapId === 'naboo' ||
       this.mapId === 'lucrehulk_dock' ||
       this.mapId === 'geonosis';
     const wantDiscord = isCloneWarsBuzzMap && Math.random() < (isEta2 ? 0.80 : 0.55);
@@ -11101,7 +11224,7 @@ export class StarshipAssaultMode {
       if (!relaxed && facing < 0.25) continue;
       let score = facing * 1.4 - Math.abs(d - 400) / 420 + Math.random() * 0.5;
       if (wantDiscord && f.variant === 'tridroid') score += 4.5;
-      else if (wantDiscord && f.variant === 'vulture') score += 2.0;
+      else if (wantDiscord && (f.variant === 'vulture' || f.variant === 'vulture_tpm')) score += 2.0;
       if (score > bestScore) {
         bestScore = score;
         best = f;
@@ -11110,7 +11233,7 @@ export class StarshipAssaultMode {
     if (!best) return false;
 
     const kind: HostileMissile['kind'] =
-      wantDiscord && (best.variant === 'tridroid' || (isEta2 && best.variant === 'vulture')) ? 'discord' : 'homing';
+      wantDiscord && (best.variant === 'tridroid' || (isEta2 && (best.variant === 'vulture' || best.variant === 'vulture_tpm'))) ? 'discord' : 'homing';
     const dir = new THREE.Vector3().copy(ship.pos).sub(best.pos).normalize();
     const fwd = _wB.set(0, 0, 1).applyQuaternion(best.quat);
     dir.lerp(fwd, 0.45).normalize();
@@ -21468,6 +21591,923 @@ export class StarshipAssaultMode {
   }
 
   // ==========================================================================
+  // MAP 8b: BATTLE OF NABOO: TRADE FEDERATION LUCREHULK (Episode I)
+  // ==========================================================================
+
+  /**
+   * Non-destructively carves a flyable bow hangar opening, central sphere chamber,
+   * and aft escape corridor through a cloned Lucrehulk mesh hierarchy (handling both
+   * indexed and non-indexed GLB buffer geometries while leaving the cached master untouched).
+   */
+  private carveLucrehulkHangarCorridor(root: THREE.Object3D): void {
+    root.updateMatrixWorld(true);
+    const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+    const toLocal = new THREE.Matrix4();
+    const pA = new THREE.Vector3();
+    const pB = new THREE.Vector3();
+    const pC = new THREE.Vector3();
+
+    root.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || !m.geometry) return;
+      const srcGeo = m.geometry;
+      const pos = srcGeo.getAttribute('position');
+      if (!pos) return;
+
+      toLocal.multiplyMatrices(invRoot, m.matrixWorld);
+      const idx = srcGeo.getIndex();
+      const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+      if (triCount <= 0) return;
+
+      const kept: number[] = [];
+      let cutCount = 0;
+
+      for (let t = 0; t < triCount; t++) {
+        const i0 = idx ? idx.getX(t * 3) : t * 3;
+        const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+        pA.fromBufferAttribute(pos, i0).applyMatrix4(toLocal);
+        pB.fromBufferAttribute(pos, i1).applyMatrix4(toLocal);
+        pC.fromBufferAttribute(pos, i2).applyMatrix4(toLocal);
+        const cx = (pA.x + pB.x + pC.x) / 3;
+        const cy = (pA.y + pB.y + pC.y) / 3;
+        const cz = (pA.z + pB.z + pC.z) / 3;
+
+        const inCorridor =
+          Math.abs(cx) < 25.2 &&
+          Math.abs(cy) < 16.5 &&
+          ((cz > 22 && cz < 72) ||
+            (cz >= -24 && cz <= 22 && Math.abs(cy) < 15.8) ||
+            (cz < -24 && cz > -205));
+        if (inCorridor) {
+          cutCount++;
+        } else {
+          kept.push(i0, i1, i2);
+        }
+      }
+
+      if (cutCount > 0) {
+        const geo = srcGeo.clone();
+        geo.setIndex(kept);
+        m.geometry = geo;
+      }
+    });
+  }
+
+  private buildNabooMap(): void {
+    const g = new THREE.Group();
+    g.name = 'assault-map-naboo';
+    this.mapGroups.naboo = g;
+    this.group.add(g);
+
+    const rnd = mulberry32(19990519);
+    const isMob = this.game.input.isMobile;
+    this.nabooReactorObj = null;
+    this.nabooReactorRings = [];
+    this.nabooContainmentMat = null;
+    this.nabooKlaxonMats = [];
+    this.nabooLucrehulkDying = false;
+    this.nabooLucrehulkDeathT = 0;
+    this.nabooBlastAcc = 0;
+    this.nabooSmokeAcc = 0;
+    this.nabooBroadsideCD = 0.25;
+    this.nabooTurboAudioCD = 0;
+    this.nabooHangarEntered = false;
+    this.nabooHangarToastCD = 0;
+    this.nabooEscortPos = [];
+
+    // 1. Camera-Following Deep-Space Skybox + Sunlit Emerald-Sapphire Planet Naboo Horizon Beneath
+    const skybox = new THREE.Group();
+    skybox.name = 'naboo-skybox';
+    this.nabooSkyboxGroup = skybox;
+
+    const sunDir = new THREE.Vector3(3400, 2300, -2900).normalize();
+    const nebulaDome = new THREE.Mesh(
+      new THREE.SphereGeometry(12800, 36, 22),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        uniforms: { uMobileLite: this.coruscantMobileLiteUniform },
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uMobileLite;
+          varying vec3 vDir;
+          ${SA_GLSL_NOISE}
+          void main() {
+            vec3 d = normalize(vDir);
+            float gal = exp(-abs(d.y * 1.55 + d.x * 0.36 + d.z * 0.28) * 3.2);
+            vec3 col = vec3(0.0004, 0.0009, 0.0020);
+            if (uMobileLite > 0.5) {
+              col += vec3(0.005, 0.012, 0.022) * gal * 0.6;
+              gl_FragColor = vec4(col, 1.0);
+              return;
+            }
+            float dust = saFbm2(d.xz / (abs(d.y) + 0.35) * 1.7);
+            col += vec3(0.008, 0.022, 0.042) * gal * smoothstep(0.24, 0.84, dust);
+            col += vec3(0.012, 0.024, 0.018) * gal * smoothstep(0.55, 0.90, dust) * 0.38;
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
+    );
+    nebulaDome.renderOrder = -12;
+    skybox.add(nebulaDome);
+
+    const planetRadius = 14800;
+    const planetCenter = new THREE.Vector3(900, -(planetRadius + 3500), -3600);
+    const planetDist = planetCenter.length();
+    const planetAxis = planetCenter.clone().divideScalar(planetDist);
+    const cosLimb = Math.sqrt(Math.max(0, 1 - Math.pow((planetRadius * 1.01) / planetDist, 2)));
+
+    const { points: stars } = createBattlefrontStarfield({
+      count: isMob ? 1800 : 3800,
+      minRadius: 7200,
+      maxRadius: 8600,
+      rnd,
+      occluderAxis: planetAxis,
+      cosOccluderLimb: cosLimb,
+      initialOpacity: 0.98,
+    });
+    stars.renderOrder = -11;
+    skybox.add(stars);
+
+    const nabooSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(planetRadius, 96, 72),
+      new THREE.ShaderMaterial({
+        depthWrite: false,
+        fog: false,
+        uniforms: {
+          uOrbitalCloudTex: { value: getBakedOrbitalCloudTex() },
+          uSunDir: { value: sunDir.clone() },
+        },
+        vertexShader: `
+          varying vec3 vNormalL;
+          varying vec3 vFragFromCam;
+          void main() {
+            vNormalL = normalize(normal);
+            vFragFromCam = (modelMatrix * vec4(position, 1.0)).xyz - cameraPosition;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform sampler2D uOrbitalCloudTex;
+          uniform vec3 uSunDir;
+          varying vec3 vNormalL;
+          varying vec3 vFragFromCam;
+          void main() {
+            vec3 N = normalize(vNormalL);
+            vec3 V = normalize(-vFragFromCam);
+            vec3 L = normalize(uSunDir);
+            float ndl = dot(N, L);
+            float dayLit = smoothstep(-0.14, 0.36, ndl);
+            float limb = pow(1.0 - max(dot(N, V), 0.0), 2.55);
+
+            vec2 sp = N.xz / (1.0 + max(N.y, -0.65));
+            vec3 texA = texture2D(uOrbitalCloudTex, sp * 3.5).rgb;
+            vec3 texB = texture2D(uOrbitalCloudTex, sp * 8.8 + vec2(-0.22, 0.31)).rgb;
+
+            // Deep sapphire oceans & lush Naboo emerald-sage continents + swirling white cloud banks
+            float landMask = smoothstep(0.45, 0.56, texA.b * 0.70 + texB.b * 0.30);
+            vec3 deepOcean = vec3(0.03, 0.17, 0.38);
+            vec3 shallowSea = vec3(0.08, 0.42, 0.58);
+            vec3 oceanCol = mix(deepOcean, shallowSea, smoothstep(0.28, 0.52, texA.b));
+            vec3 forestLow = vec3(0.11, 0.34, 0.18);
+            vec3 plainsHigh = vec3(0.26, 0.52, 0.25);
+            vec3 landCol = mix(forestLow, plainsHigh, smoothstep(0.42, 0.78, texB.r));
+            vec3 surface = mix(oceanCol, landCol, landMask);
+
+            float cloudCov = smoothstep(0.43, 0.79, texA.r * 0.66 + texB.r * 0.34);
+            float cloudShd = smoothstep(0.45, 0.80, texA.g * 0.68 + texB.g * 0.32);
+            surface *= 1.0 - cloudShd * 0.24;
+            surface = mix(surface, vec3(0.95, 0.98, 1.0), cloudCov * 0.74);
+
+            vec3 lit = surface * (0.048 + clamp(ndl * 1.18 + 0.08, 0.0, 1.0) * 1.14);
+            vec3 atmoRim = mix(vec3(0.18, 0.56, 0.98), vec3(0.62, 0.92, 1.0), limb);
+            float twilight = smoothstep(-0.18, 0.08, ndl) * (1.0 - smoothstep(0.06, 0.32, ndl));
+            lit = mix(lit, atmoRim, clamp(limb * 0.88, 0.0, 0.95) * (0.22 + 0.78 * dayLit));
+            lit += vec3(0.92, 0.62, 0.28) * twilight * limb * 0.45;
+            gl_FragColor = vec4(lit, 1.0);
+          }
+        `,
+      }),
+    );
+    nabooSphere.position.copy(planetCenter);
+    nabooSphere.renderOrder = -10;
+    skybox.add(nabooSphere);
+
+    const atmoHalo = new THREE.Mesh(
+      new THREE.SphereGeometry(planetRadius * 1.022, 64, 48),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+        uniforms: { uSunDir: { value: sunDir.clone() } },
+        vertexShader: `
+          varying vec3 vNormalL;
+          varying vec3 vFragFromCam;
+          void main() {
+            vNormalL = normalize(normal);
+            vFragFromCam = (modelMatrix * vec4(position, 1.0)).xyz - cameraPosition;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uSunDir;
+          varying vec3 vNormalL;
+          varying vec3 vFragFromCam;
+          void main() {
+            vec3 N = normalize(-vNormalL);
+            vec3 V = normalize(-vFragFromCam);
+            float rim = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 3.4);
+            float sunSide = smoothstep(-0.25, 0.45, dot(N, normalize(uSunDir)));
+            vec3 col = vec3(0.28, 0.74, 1.0) * rim * (0.28 + 0.95 * sunSide);
+            gl_FragColor = vec4(col, rim * 0.74);
+          }
+        `,
+      }),
+    );
+    atmoHalo.position.copy(planetCenter);
+    atmoHalo.renderOrder = -9;
+    skybox.add(atmoHalo);
+
+    const sunCore = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: getBeaconTexture(),
+        color: 0xfffef4,
+        transparent: true,
+        opacity: 0.98,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    sunCore.position.copy(sunDir.clone().multiplyScalar(7800));
+    sunCore.scale.set(1200, 1200, 1);
+    sunCore.renderOrder = -8;
+    skybox.add(sunCore);
+    g.add(skybox);
+
+    // 2. Materials for Vuutun Palaa Interior Hangar, Main Reactor Vault & Aft Escape Tunnel
+    const hullNorm = getImperialHullNormalTexture();
+    const steelLight = pbrMat(0xadb8c6, 0.42, 0.56, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.55, 0.55) });
+    const steelMid = pbrMat(0x636f7f, 0.46, 0.64, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.5, 0.5) });
+    const steelDark = pbrMat(0x2d3542, 0.48, 0.72, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.45, 0.45) });
+    const fedTan = pbrMat(0xa47a4f, 0.46, 0.36);
+    const fedDarkTan = pbrMat(0x614328, 0.52, 0.44);
+    const cyanGlowMat = new THREE.MeshBasicMaterial({ color: 0x58f0ff });
+    const amberGlowMat = new THREE.MeshBasicMaterial({ color: 0xffb244 });
+    const reactorCoreMat = new THREE.MeshBasicMaterial({ color: 0x86faff });
+    const reactorPlasmaMat = new THREE.MeshBasicMaterial({
+      color: 0xd8ffff,
+      transparent: true,
+      opacity: 0.76,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const containmentMat = new THREE.MeshBasicMaterial({
+      color: 0x4ae4ff,
+      transparent: true,
+      opacity: 0.17,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.nabooContainmentMat = containmentMat;
+    this.nabooKlaxonMats.push(cyanGlowMat, amberGlowMat);
+
+    // 3. Playable Colossal Trade Federation Lucrehulk Flagship (Vuutun Palaa, scale 7.5 -> 3,000 m long!)
+    const lhScale = 7.5;
+    const lGrp = new THREE.Group();
+    lGrp.name = 'naboo-lucrehulk-vuutun-palaa';
+    lGrp.position.copy(this.nabooLucrehulkBasePos);
+    lGrp.rotation.order = 'YXZ';
+    lGrp.scale.setScalar(lhScale);
+    this.nabooLucrehulkGroup = lGrp;
+
+    const fotgLucrehulk = cloneFotgSafe('lucrehulk');
+    if (fotgLucrehulk) {
+      this.carveLucrehulkHangarCorridor(fotgLucrehulk);
+      lGrp.add(fotgLucrehulk);
+      attachCapitalEngineGlows(fotgLucrehulk, 'lucrehulk', { color: 0x7ce6ff, lite: isMob, flareScale: 3.4 });
+    } else {
+      const ringHull = new THREE.Mesh(
+        new THREE.TorusGeometry(148, 34, 12, 36, Math.PI * 1.62).rotateX(Math.PI / 2),
+        steelLight,
+      );
+      ringHull.rotation.y = Math.PI * 0.69;
+      ringHull.scale.set(1, 0.58, 1);
+      lGrp.add(ringHull);
+      const upperDome = new THREE.Mesh(
+        new THREE.SphereGeometry(45, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.36),
+        steelMid,
+      );
+      const lowerDome = new THREE.Mesh(
+        new THREE.SphereGeometry(45, 22, 12, 0, Math.PI * 2, Math.PI * 0.64, Math.PI * 0.36),
+        steelMid,
+      );
+      lGrp.add(upperDome, lowerDome);
+    }
+
+    // 3a. Architectural Interior: Fly-In Bow Hangar -> Spherical Main Reactor Vault -> Aft Escape Tunnel
+    const interior = new THREE.Group();
+    interior.name = 'naboo-lucrehulk-interior';
+
+    // Bow Hangar Deck, Ceiling, Bulkheads & Ribs (z = +36 .. +118)
+    const hangarFloor = new THREE.Mesh(new THREE.BoxGeometry(52, 2.0, 84), steelMid);
+    hangarFloor.position.set(0, -16.2, 77);
+    const hangarCeiling = new THREE.Mesh(new THREE.BoxGeometry(52, 2.0, 84), steelDark);
+    hangarCeiling.position.set(0, 16.2, 77);
+    const hangarWallL = new THREE.Mesh(new THREE.BoxGeometry(2.4, 32, 84), steelMid);
+    hangarWallL.position.set(-25.6, 0, 77);
+    const hangarWallR = new THREE.Mesh(new THREE.BoxGeometry(2.4, 32, 84), steelMid);
+    hangarWallR.position.set(25.6, 0, 77);
+    interior.add(hangarFloor, hangarCeiling, hangarWallL, hangarWallR);
+
+    // Hangar Mouth Frame & Shimmering Atmospheric Containment Shield (fly cleanly right through!)
+    const shieldPortal = new THREE.Mesh(new THREE.PlaneGeometry(49, 31), containmentMat);
+    shieldPortal.position.set(0, 0, 118);
+    const lintelTop = new THREE.Mesh(new THREE.BoxGeometry(56, 3.2, 5.2), steelDark);
+    lintelTop.position.set(0, 16.6, 118);
+    const lintelBot = new THREE.Mesh(new THREE.BoxGeometry(56, 3.2, 5.2), steelDark);
+    lintelBot.position.set(0, -16.6, 118);
+    const gateBeaconL = new THREE.Mesh(new THREE.BoxGeometry(1.1, 30, 1.4), cyanGlowMat);
+    gateBeaconL.position.set(-24.2, 0, 118.2);
+    const gateBeaconR = new THREE.Mesh(new THREE.BoxGeometry(1.1, 30, 1.4), cyanGlowMat);
+    gateBeaconR.position.set(24.2, 0, 118.2);
+    const approachStripL = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.4, 78), amberGlowMat);
+    approachStripL.position.set(-8.2, -15.05, 78);
+    const approachStripR = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.4, 78), amberGlowMat);
+    approachStripR.position.set(8.2, -15.05, 78);
+    interior.add(shieldPortal, lintelTop, lintelBot, gateBeaconL, gateBeaconR, approachStripL, approachStripR);
+
+    // 6 Ribbed Hangar Structural Arches + Illuminated Overhead Bays
+    for (let z = 42; z <= 112; z += 14) {
+      const topRib = new THREE.Mesh(new THREE.BoxGeometry(50, 2.2, 2.4), steelLight);
+      topRib.position.set(0, 15.0, z);
+      const ribL = new THREE.Mesh(new THREE.BoxGeometry(2.6, 30, 2.6), steelLight);
+      ribL.position.set(-24.2, 0, z);
+      const ribR = new THREE.Mesh(new THREE.BoxGeometry(2.6, 30, 2.6), steelLight);
+      ribR.position.set(24.2, 0, z);
+      const ceilLight = new THREE.Mesh(new THREE.BoxGeometry(12, 0.45, 3.0), cyanGlowMat);
+      ceilLight.position.set(0, 15.05, z - 5);
+      interior.add(topRib, ribL, ribR, ceilLight);
+    }
+
+    // Trade Federation Garrison Props tucked cleanly along the outer bay lanes (center lane |x| <= 12 clear!)
+    for (const sx of [-19.8, 19.8]) {
+      for (const sz of [58, 102]) {
+        const aat = cloneFotgSafe('aat');
+        if (aat) {
+          tintObjectToTpmBrown(aat);
+          aat.scale.setScalar(1.2);
+          aat.position.set(sx, -14.8, sz);
+          aat.rotation.y = sx < 0 ? Math.PI * 0.45 : -Math.PI * 0.45;
+          interior.add(aat);
+        }
+      }
+      for (const sz of [62, 92]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.2, 10.5), steelDark);
+        rail.position.set(sx * 0.72, 13.6, sz);
+        interior.add(rail);
+        const droidRack = cloneFotgSafe('vulture_walker');
+        if (droidRack) {
+          tintObjectToTpmBrown(droidRack);
+          droidRack.scale.setScalar(0.85);
+          droidRack.position.set(sx * 0.72, 11.4, sz);
+          droidRack.rotation.x = Math.PI;
+          interior.add(droidRack);
+        }
+      }
+    }
+
+    // Central Main Reactor Sphere Chamber Vault (z = -36 .. +36, open front & back portals)
+    const coreFloor = new THREE.Mesh(new THREE.BoxGeometry(54, 2.2, 74), steelDark);
+    coreFloor.position.set(0, -16.4, 0);
+    const coreCeil = new THREE.Mesh(new THREE.BoxGeometry(54, 2.2, 74), steelDark);
+    coreCeil.position.set(0, 16.4, 0);
+    const coreWallL = new THREE.Mesh(new THREE.BoxGeometry(3.0, 34, 74), steelDark);
+    coreWallL.position.set(-26.8, 0, 0);
+    const coreWallR = new THREE.Mesh(new THREE.BoxGeometry(3.0, 34, 74), steelDark);
+    coreWallR.position.set(26.8, 0, 0);
+    interior.add(coreFloor, coreCeil, coreWallL, coreWallR);
+
+    for (const rotZ of [0.35, -0.35]) {
+      const chamberRib = new THREE.Mesh(new THREE.TorusGeometry(29.5, 1.6, 8, 28), steelMid);
+      chamberRib.rotation.set(0, Math.PI / 2 + rotZ, 0);
+      interior.add(chamberRib);
+    }
+
+    // Aft Escape Tunnel Liner (z = -36 .. -202, continuous glowing chute straight out stern engines)
+    const aftFloor = new THREE.Mesh(new THREE.BoxGeometry(50, 2.0, 168), steelDark);
+    aftFloor.position.set(0, -16.4, -119);
+    const aftCeil = new THREE.Mesh(new THREE.BoxGeometry(50, 2.0, 168), steelDark);
+    aftCeil.position.set(0, 16.4, -119);
+    const aftWallL = new THREE.Mesh(new THREE.BoxGeometry(2.4, 33, 168), steelMid);
+    aftWallL.position.set(-25.2, 0, -119);
+    const aftWallR = new THREE.Mesh(new THREE.BoxGeometry(2.4, 33, 168), steelMid);
+    aftWallR.position.set(25.2, 0, -119);
+    const aftStripL = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.4, 164), cyanGlowMat);
+    aftStripL.position.set(-8.2, -15.25, -119);
+    const aftStripR = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.4, 164), cyanGlowMat);
+    aftStripR.position.set(8.2, -15.25, -119);
+    interior.add(aftFloor, aftCeil, aftWallL, aftWallR, aftStripL, aftStripR);
+
+    for (let z = -46; z >= -198; z -= 22) {
+      const archTop = new THREE.Mesh(new THREE.BoxGeometry(49, 2.0, 2.2), steelLight);
+      archTop.position.set(0, 14.9, z);
+      const archL = new THREE.Mesh(new THREE.BoxGeometry(2.4, 30, 2.2), steelLight);
+      archL.position.set(-23.8, 0, z);
+      const archR = new THREE.Mesh(new THREE.BoxGeometry(2.4, 30, 2.2), steelLight);
+      archR.position.set(23.8, 0, z);
+      const guideBar = new THREE.Mesh(new THREE.BoxGeometry(10, 0.45, 1.4), amberGlowMat);
+      guideBar.position.set(0, 14.0, z);
+      interior.add(archTop, archL, archR, guideBar);
+    }
+
+    lGrp.add(interior);
+    g.add(lGrp);
+    lGrp.updateMatrixWorld(true);
+
+    // 3b. Surgical Hollow-Corridor Colliders around Vuutun Palaa (never blocks hangar/core/aft tunnel!)
+    const pushLocalBox = (
+      x0: number,
+      x1: number,
+      y0: number,
+      y1: number,
+      z0: number,
+      z1: number,
+      aliveCheck?: () => boolean,
+    ) => {
+      const cx = (x0 + x1) * 0.5;
+      const cy = (y0 + y1) * 0.5;
+      const cz = (z0 + z1) * 0.5;
+      const wPos = new THREE.Vector3(cx, cy, cz).applyMatrix4(lGrp.matrixWorld);
+      const hx = Math.abs(x1 - x0) * 0.5 * lhScale;
+      const hy = Math.abs(y1 - y0) * 0.5 * lhScale;
+      const hz = Math.abs(z1 - z0) * 0.5 * lhScale;
+      this.mapColliders.naboo.push({
+        pos: wPos,
+        radius: Math.hypot(hx, hy, hz),
+        kind: 'box',
+        hx,
+        hy,
+        hz,
+        yaw: 0,
+        aliveCheck,
+      });
+    };
+
+    // Outer C-ring: 18 oriented ring-arc OBBs spanning +20..+340 deg, skipping stern i=8,9 so Aft Tunnel stays open!
+    const arcCount = 18;
+    const startRad = (20 * Math.PI) / 180;
+    const spanRad = (320 * Math.PI) / 180;
+    const dTheta = spanRad / arcCount;
+    const rIn = 97;
+    for (let i = 0; i < arcCount; i++) {
+      if (i === 8 || i === 9) continue;
+      const thetaMid = startRad + (i + 0.5) * dTheta;
+      const thetaDeg = (thetaMid * 180) / Math.PI;
+      const isStern = thetaDeg >= 155 && thetaDeg <= 205;
+      const rOut = isStern ? 202 : 183;
+      const y0 = isStern ? -34 : -27;
+      const y1 = isStern ? 36 : 23;
+      const rMid = 0.5 * (rIn + rOut);
+      const yMid = 0.5 * (y0 + y1);
+      const lx = Math.sin(thetaMid) * rMid;
+      const lz = Math.cos(thetaMid) * rMid;
+      const wPos = new THREE.Vector3(lx, yMid, lz).applyMatrix4(lGrp.matrixWorld);
+      const trimTip = i === 0 || i === 7 || i === 10 || i === arcCount - 1;
+      const tangHalf = rMid * Math.tan(dTheta * 0.5) * (trimTip ? 1.0 : 1.12);
+      const radHalf = 0.5 * (rOut - rIn);
+      const hx = tangHalf * lhScale;
+      const hy = 0.5 * (y1 - y0) * lhScale;
+      const hz = radHalf * lhScale;
+      this.mapColliders.naboo.push({
+        pos: wPos,
+        radius: Math.hypot(hx, hy, hz),
+        kind: 'box',
+        hx,
+        hy,
+        hz,
+        yaw: thetaMid,
+      });
+    }
+
+    // Hollow Bow Hangar Bay sleeve (z = 36..118)
+    pushLocalBox(-34, -25.2, -18, 18, 36, 118);
+    pushLocalBox(25.2, 34, -18, 18, 36, 118);
+    pushLocalBox(-26, 26, 15.2, 22, 36, 118);
+    pushLocalBox(-26, 26, -22, -15.2, 36, 118);
+    // Hollow Central Core Sphere top/bottom/port/stbd caps (z = -36..36)
+    pushLocalBox(-42, 42, 16.0, 45, -36, 36);
+    pushLocalBox(-42, 42, -45, -16.0, -36, 36);
+    pushLocalBox(-45, -25.5, -30, 30, -36, 36);
+    pushLocalBox(25.5, 45, -30, 30, -36, 36);
+    // Hollow Aft Bridge Arm sleeve (z = -98..-36)
+    pushLocalBox(-34, -24.5, -23, 23, -98, -36);
+    pushLocalBox(24.5, 34, -23, 23, -98, -36);
+    pushLocalBox(-25, 25, 15.5, 23, -98, -36);
+    pushLocalBox(-25, 25, -23, -15.5, -98, -36);
+    // Hollow Stern Engine Escape Tunnel sleeve (z = -202..-98)
+    pushLocalBox(-56, -24.5, -35, 35, -202, -98);
+    pushLocalBox(24.5, 56, -35, 35, -202, -98);
+    pushLocalBox(-42, 42, 15.5, 36, -202, -98);
+    pushLocalBox(-42, 42, -34, -15.5, -202, -98);
+
+    // 3c. Destructible Interior & Exterior Lucrehulk Objectives (all metallic + subtle strip detailing, NO floating green orbs!)
+    const registerLocalObjective = (
+      id: string,
+      name: string,
+      lx: number,
+      ly: number,
+      lz: number,
+      radius: number,
+      maxHp: number,
+      ticketVal: number,
+      buildVisuals: (og: THREE.Group, coreMeshes: THREE.Mesh[], glowMats: THREE.MeshBasicMaterial[]) => void,
+      onDestroyExtra?: () => void,
+    ): AssaultObjective => {
+      const og = new THREE.Group();
+      og.position.set(lx, ly, lz);
+      const coreMeshes: THREE.Mesh[] = [];
+      const glowMats: THREE.MeshBasicMaterial[] = [];
+      buildVisuals(og, coreMeshes, glowMats);
+      lGrp.add(og);
+      og.updateMatrixWorld(true);
+      const worldPos = new THREE.Vector3(lx, ly, lz).applyMatrix4(lGrp.matrixWorld);
+      return this.createObjective(
+        'naboo',
+        id,
+        name,
+        'empire',
+        worldPos,
+        radius,
+        maxHp,
+        og,
+        coreMeshes,
+        glowMats,
+        onDestroyExtra,
+        undefined,
+        ticketVal,
+      );
+    };
+
+    // Main Reactor Core at (0, 0, 0) -- slim central plasma pillar leaving wide fly-around clearance port & starboard!
+    this.nabooReactorObj = registerLocalObjective(
+      'naboo-main-reactor',
+      'Lucrehulk Main Reactor Core',
+      0,
+      0,
+      0,
+      74,
+      680,
+      14,
+      (og, coreMeshes, glowMats) => {
+        const capTop = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 4.4, 3.2, 16), steelLight);
+        capTop.position.y = 13.8;
+        const capBot = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 6.2, 3.2, 16), steelLight);
+        capBot.position.y = -13.8;
+        const spine = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 28, 12), steelDark);
+        og.add(capTop, capBot, spine);
+
+        const plasmaCore = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 25, 16), reactorCoreMat);
+        const plasmaAura = new THREE.Mesh(new THREE.CylinderGeometry(3.3, 3.3, 24, 16), reactorPlasmaMat);
+        const ringA = new THREE.Mesh(new THREE.TorusGeometry(6.8, 0.52, 8, 28), amberGlowMat);
+        ringA.rotation.set(0.45, 0, 0.28);
+        const ringB = new THREE.Mesh(new THREE.TorusGeometry(8.2, 0.46, 8, 28), cyanGlowMat);
+        ringB.rotation.set(-0.52, 0.3, -0.34);
+        og.add(plasmaCore, plasmaAura, ringA, ringB);
+        coreMeshes.push(plasmaCore, plasmaAura, ringA, ringB);
+        this.nabooReactorRings.push(ringA, ringB);
+        glowMats.push(reactorCoreMat, reactorPlasmaMat);
+      },
+      () => {
+        this.triggerNabooLucrehulkDestroy();
+      },
+    );
+    pushLocalBox(-2.2, 2.2, -15.5, 15.5, -2.2, 2.2, () => !!this.nabooReactorObj?.alive);
+
+    // Hangar Port MTT Deployment Bay (-16.5, -11.5, +82)
+    registerLocalObjective(
+      'naboo-hangar-port',
+      'Hangar Port MTT Deployment Bay',
+      -16.5,
+      -11.5,
+      82,
+      46,
+      320,
+      6,
+      (og, coreMeshes, glowMats) => {
+        const dockBase = new THREE.Mesh(new THREE.BoxGeometry(8.5, 1.4, 13.5), steelDark);
+        dockBase.position.y = -3.0;
+        const mttHull = new THREE.Mesh(new THREE.BoxGeometry(4.4, 3.8, 10.6), fedTan);
+        mttHull.position.set(0, -0.5, 0);
+        const mttProw = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.4, 3.2, 10).rotateX(Math.PI / 2), fedDarkTan);
+        mttProw.position.set(0, -0.6, 6.2);
+        const cellMat = new THREE.MeshBasicMaterial({ color: 0xffaa3c });
+        const cellBar = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 9.5), cellMat);
+        cellBar.position.set(2.4, 0.2, 0);
+        og.add(dockBase, mttHull, mttProw, cellBar);
+        coreMeshes.push(mttHull, mttProw, cellBar);
+        glowMats.push(cellMat);
+      },
+    );
+
+    // Hangar Starboard Fuel & Vulture Depot (+16.5, -11.5, +82)
+    registerLocalObjective(
+      'naboo-hangar-stbd',
+      'Hangar Starboard Fuel Depot',
+      16.5,
+      -11.5,
+      82,
+      46,
+      320,
+      6,
+      (og, coreMeshes, glowMats) => {
+        const dockBase = new THREE.Mesh(new THREE.BoxGeometry(8.5, 1.4, 13.5), steelDark);
+        dockBase.position.y = -3.0;
+        const cellMat = new THREE.MeshBasicMaterial({ color: 0x52ecff });
+        og.add(dockBase);
+        for (const sz of [-3.4, 0, 3.4]) {
+          const silo = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 5.2, 12), fedTan);
+          silo.position.set(0, 0, sz);
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.25, 6, 16).rotateX(Math.PI / 2), cellMat);
+          ring.position.set(0, 0.6, sz);
+          og.add(silo, ring);
+          coreMeshes.push(silo, ring);
+        }
+        glowMats.push(cellMat);
+      },
+    );
+
+    // Hangar Reactor Power Conduit (0, -11.8, +46)
+    registerLocalObjective(
+      'naboo-hangar-conduit',
+      'Hangar Reactor Power Conduit',
+      0,
+      -11.8,
+      46,
+      42,
+      340,
+      6,
+      (og, coreMeshes, glowMats) => {
+        const casing = new THREE.Mesh(new THREE.BoxGeometry(9.2, 2.6, 5.4), steelDark);
+        casing.position.y = -2.0;
+        const tubeMat = new THREE.MeshBasicMaterial({ color: 0x62f4ff });
+        const tube = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 8.6, 12).rotateZ(Math.PI / 2), tubeMat);
+        tube.position.y = -0.2;
+        const nodeL = new THREE.Mesh(new THREE.BoxGeometry(2.2, 3.6, 3.8), fedDarkTan);
+        nodeL.position.set(-4.2, -0.6, 0);
+        const nodeR = new THREE.Mesh(new THREE.BoxGeometry(2.2, 3.6, 3.8), fedDarkTan);
+        nodeR.position.set(4.2, -0.6, 0);
+        og.add(casing, tube, nodeL, nodeR);
+        coreMeshes.push(tube, nodeL, nodeR);
+        glowMats.push(tubeMat);
+      },
+      () => {
+        if (this.nabooReactorObj && this.nabooReactorObj.alive) {
+          this.nabooReactorObj.damage(160);
+          this.game.hud?.toast('POWER CONDUIT SEVERED -- REACTOR CORE OVERLOADED!', '#ffaa44');
+        }
+      },
+    );
+
+    // 3 Exterior Lucrehulk Objectives seated directly on the GLB superstructure (no green orbs!)
+    registerLocalObjective('naboo-bridge', 'Vuutun Palaa Command Bridge', 0, 42, 14, 56, 420, 6, () => {});
+    registerLocalObjective('naboo-ring-port', 'Port Ring Deflector Array', -138, 14, 32, 54, 360, 6, () => {});
+    registerLocalObjective('naboo-ring-stbd', 'Starboard Ring Deflector Array', 138, 14, 32, 54, 360, 6, () => {});
+
+    // 4. Two Royal Naboo CR90 Escort Corvettes at Bow Approach (Faction targets for Trade Federation Vultures)
+    const escortSpecs: [string, string, number, number, number][] = [
+      ['naboo-cruiser-1', 'Bravo Command Corvette', -720, 210, 2050],
+      ['naboo-cruiser-2', 'Theed Vanguard Corvette', 740, 175, 2120],
+    ];
+    for (const [cid, cname, cx, cy, cz] of escortSpecs) {
+      const cg = new THREE.Group();
+      cg.name = cid;
+      cg.position.set(cx, cy, cz);
+      cg.rotation.y = Math.PI;
+      cg.scale.setScalar(2.0);
+      const fotgCr90 = cloneFotgSafe('cr90');
+      if (fotgCr90) {
+        cg.add(fotgCr90);
+        attachCapitalEngineGlows(fotgCr90, 'cr90', { color: 0x56deff, lite: isMob, flareScale: 2.8 });
+      } else {
+        const spine = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 6.4, 52, 12).rotateX(Math.PI / 2), steelLight);
+        const nose = new THREE.Mesh(new THREE.CylinderGeometry(5.4, 5.4, 20, 12).rotateZ(Math.PI / 2), fedTan);
+        nose.position.set(0, 0, 28);
+        cg.add(spine, nose);
+      }
+      g.add(cg);
+      cg.updateMatrixWorld(true);
+      this.nabooEscortPos.push(new THREE.Vector3(cx, cy, cz));
+      this.registerFittedShipColliders('naboo', cg, Math.PI, undefined, 8);
+
+      const bridgePos = new THREE.Vector3(cx, cy + 4, cz - 58);
+      const bridgeGrp = new THREE.Group();
+      bridgeGrp.position.copy(bridgePos);
+      g.add(bridgeGrp);
+      this.createObjective('naboo', cid, cname, 'alliance', bridgePos, 54, 440, bridgeGrp, [], [], undefined, undefined, 12);
+    }
+
+    // 5. Two Distant Scenic Trade Federation Blockade Lucrehulks in High Naboo Orbit
+    for (const [bx, by, bz, byaw] of [
+      [-4500, -160, -3400, 0.42],
+      [4700, 280, -3550, -0.38],
+    ] as const) {
+      const bg = new THREE.Group();
+      bg.position.set(bx, by, bz);
+      bg.rotation.y = byaw;
+      bg.scale.setScalar(5.2);
+      const bMdl = cloneFotgSafe('lucrehulk');
+      if (bMdl) {
+        bg.add(bMdl);
+      } else {
+        const bRing = new THREE.Mesh(new THREE.TorusGeometry(148, 32, 10, 28, Math.PI * 1.65).rotateX(Math.PI / 2), steelMid);
+        bRing.rotation.y = Math.PI * 0.67;
+        const bCore = new THREE.Mesh(new THREE.SphereGeometry(44, 16, 12), steelLight);
+        bg.add(bRing, bCore);
+      }
+      g.add(bg);
+    }
+  }
+
+  private triggerNabooLucrehulkDestroy(): void {
+    if (this.nabooLucrehulkDying) return;
+    this.nabooLucrehulkDying = true;
+    this.nabooLucrehulkDeathT = 0;
+    this.nabooBlastAcc = 0;
+    this.nabooSmokeAcc = 0;
+    const cen = this.nabooLucrehulkBasePos;
+    this.game.fx.explosion(cen, 7.2);
+    this.game.fx.flash(cen, 0x86f6ff, 78, 1.0);
+    this.game.debris?.burst(cen, 24, 3.4, 96);
+    this.game.hud?.flare('#ff9438', 0.95, 0.5, 0.45, 0.95);
+    this.game.hud?.toast('MAIN REACTOR CORE BREACHED -- BOOST OUT THE AFT ESCAPE TUNNEL!', '#ffd84f');
+    this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(2.0, cen) : this.game.audio.explosion(cen);
+  }
+
+  private updateNaboo(dt: number): void {
+    if (this.nabooSkyboxGroup) {
+      this.nabooSkyboxGroup.position.copy(this.game.camera.position);
+    }
+
+    // Spin Central Main Reactor Core containment rings & pulse containment shield
+    for (let i = 0; i < this.nabooReactorRings.length; i++) {
+      const r = this.nabooReactorRings[i];
+      if (!r.visible) continue;
+      const dir = i % 2 === 0 ? 1 : -1;
+      r.rotation.y += dt * (2.6 + i * 0.9) * dir;
+      r.rotation.x += dt * 1.1 * dir;
+    }
+    if (this.nabooContainmentMat) {
+      this.nabooContainmentMat.opacity = 0.14 + Math.sin(this.elapsed * 3.8) * 0.04;
+    }
+
+    // Hangar Entry Feedback & Guide Prompt
+    this.nabooHangarToastCD = Math.max(0, this.nabooHangarToastCD - dt);
+    const playerShip = this.game.activeShip;
+    const pPos = playerShip?.pos;
+    if (pPos && playerShip && playerShip.state === 'flying') {
+      const insideHangar =
+        Math.abs(pPos.x) < 182 &&
+        Math.abs(pPos.y - 120) < 115 &&
+        pPos.z < 440 &&
+        pPos.z > -1965;
+      if (insideHangar && !this.nabooHangarEntered) {
+        this.nabooHangarEntered = true;
+        if (this.nabooHangarToastCD <= 0) {
+          this.nabooHangarToastCD = 8.0;
+          this.game.hud?.flare('#66f2ff', 0.45, 0.5, 0.45, 0.42);
+          this.game.hud?.toast(
+            this.nabooReactorObj?.alive
+              ? 'INSIDE LUCREHULK HANGAR -- STRIKE BAYS & MAIN REACTOR CORE!'
+              : 'ESCAPE CORRIDOR OPEN -- FLY OUT THE AFT TUNNEL!',
+            '#72f2ff',
+          );
+        }
+      } else if (!insideHangar && pPos.z > 520) {
+        this.nabooHangarEntered = false;
+      }
+    }
+
+    // Critical Chain-Reaction Meltdown when Vuutun Palaa Main Reactor Core is destroyed
+    if (this.nabooLucrehulkDying && this.nabooLucrehulkGroup) {
+      this.nabooLucrehulkDeathT += dt;
+      // Strobe interior klaxon lights in red-amber emergency rhythm
+      const klaxon = Math.sin(this.nabooLucrehulkDeathT * 11.0) > 0;
+      for (let i = 0; i < this.nabooKlaxonMats.length; i++) {
+        this.nabooKlaxonMats[i].color.setHex(klaxon ? 0xff3622 : 0x6a1408);
+      }
+
+      // Keep corridor level for first 3.5s so pilots inside have time to race out the aft escape tunnel!
+      if (this.nabooLucrehulkDeathT > 3.5) {
+        const p = clamp((this.nabooLucrehulkDeathT - 3.5) / 10.0, 0, 1);
+        const ease = p * p * (3 - 2 * p);
+        this.nabooLucrehulkGroup.rotation.set(ease * 0.14, ease * 0.06, ease * 0.22);
+        this.nabooLucrehulkGroup.position.set(
+          this.nabooLucrehulkBasePos.x,
+          this.nabooLucrehulkBasePos.y - ease * 360,
+          this.nabooLucrehulkBasePos.z,
+        );
+        this.nabooLucrehulkGroup.updateMatrixWorld(true);
+      }
+
+      this.nabooBlastAcc += dt;
+      if (this.nabooLucrehulkDeathT < 13.5 && this.nabooBlastAcc >= 0.22) {
+        this.nabooBlastAcc = 0;
+        const t = this.nabooLucrehulkDeathT;
+        const interiorSweepZ = -450 - Math.min(1450, t * 240);
+        const onRing = t > 2.8 && this.rnd() < 0.65;
+        if (onRing) {
+          const ang = this.rnd() * Math.PI * 2;
+          const rad = 740 + this.rnd() * 620;
+          _v1.set(
+            this.nabooLucrehulkGroup.position.x + Math.cos(ang) * rad,
+            this.nabooLucrehulkGroup.position.y + (this.rnd() - 0.5) * 140,
+            this.nabooLucrehulkGroup.position.z + Math.sin(ang) * rad,
+          );
+        } else {
+          _v1.set(
+            (this.rnd() - 0.5) * 190,
+            this.nabooLucrehulkGroup.position.y + (this.rnd() - 0.5) * 90,
+            interiorSweepZ + (this.rnd() - 0.5) * 180,
+          );
+        }
+        this.game.fx.explosion(_v1, 3.0 + this.rnd() * 2.8);
+        this.game.fx.flash(_v1, 0xff9d3a, 44, 0.45);
+        this.game.fx.burst(_v1, 0xff7020, 34, 32, { life: 1.25, gravity: 0, drag: 1.0 });
+        if (this.rnd() < 0.45) {
+          this.game.debris?.burst(_v1, 6, 2.4, 70);
+        }
+        if (this.rnd() < 0.52) {
+          this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(1.6, _v1) : this.game.audio.explosion(_v1);
+        }
+      }
+
+      this.nabooSmokeAcc += dt;
+      if (this.nabooLucrehulkDeathT < 13.5 && this.nabooSmokeAcc >= 0.16) {
+        this.nabooSmokeAcc = 0;
+        _v2.set(
+          this.nabooLucrehulkGroup.position.x + (this.rnd() - 0.5) * 260,
+          this.nabooLucrehulkGroup.position.y + (this.rnd() - 0.5) * 120,
+          this.nabooLucrehulkGroup.position.z + (this.rnd() - 0.5) * 260,
+        );
+        this.game.fx.burst(_v2, 0x24201e, 14, 24, { life: 2.2, gravity: 0, up: 12, drag: 0.7 });
+      }
+    }
+
+    // Capital & Point-Defense Turbolaser Fire
+    this.nabooBroadsideCD -= dt;
+    this.nabooTurboAudioCD = Math.max(0, this.nabooTurboAudioCD - dt);
+    if (this.nabooBroadsideCD <= 0 && this.nabooEscortPos.length > 0 && !this.nabooLucrehulkDying) {
+      this.nabooBroadsideCD = 0.08 + this.rnd() * 0.08;
+      const salvo = this.rnd() < 0.5 ? 3 : 2;
+      for (let s = 0; s < salvo; s++) {
+        const empireFiring = this.rnd() < 0.58;
+        const cPos = this.nabooEscortPos[Math.floor(this.rnd() * this.nabooEscortPos.length)];
+        const ringA = this.rnd() * Math.PI * 2;
+        const ringRad = 860 + this.rnd() * 440;
+        const lOrigin = _v3.set(
+          Math.cos(ringA) * ringRad,
+          120 + (this.rnd() - 0.5) * 190,
+          -450 + Math.sin(ringA) * ringRad,
+        );
+        if (empireFiring) {
+          _v1.copy(lOrigin);
+          const ally = this.fighters.find((f) => f.alive && f.slotActive && f.faction === 'alliance');
+          if (ally && ally.pos.distanceToSquared(_v1) < 2200 * 2200) {
+            _v2.copy(ally.pos).add(_v4.set((this.rnd() - 0.5) * 105, (this.rnd() - 0.5) * 70, (this.rnd() - 0.5) * 105)).sub(_v1);
+          } else {
+            _v2.set(cPos.x + (this.rnd() - 0.5) * 260, cPos.y + (this.rnd() - 0.5) * 120, cPos.z + (this.rnd() - 0.5) * 260).sub(_v1);
+          }
+        } else {
+          _v1.set(cPos.x + (this.rnd() - 0.5) * 160, cPos.y + (this.rnd() - 0.5) * 45, cPos.z + (this.rnd() - 0.5) * 180);
+          _v2.copy(lOrigin).sub(_v1);
+        }
+        const dist = _v2.length();
+        const spd = 740;
+        _v2.divideScalar(Math.max(1, dist)).multiplyScalar(spd);
+        const col = empireFiring ? 0xff362a : 0x42ccff;
+        this.spawnVisualBolt(_v1, _v2, empireFiring ? 'empire' : 'alliance', true, 0, col, Math.min(4.0, dist / spd), 38, 4.8);
+        if (this.nabooTurboAudioCD <= 0 && pPos && _v1.distanceToSquared(pPos) < 920 * 920) {
+          this.nabooTurboAudioCD = 0.34 + this.rnd() * 0.24;
+          this.extAudio.turbolaser?.(_v1);
+        }
+      }
+    }
+  }
+
+  // ==========================================================================
   // MAP 9: BATTLE OF ENDOR: EXECUTOR SUPER STAR DESTROYER (GCW)
   // ==========================================================================
 
@@ -23157,7 +24197,7 @@ export class StarshipAssaultMode {
     // 2. Soft arena boundary pull-back & altitude guidance
     const radial = Math.hypot(px, pz);
     const maxRadial =
-      this.mapId === 'lucrehulk_dock'
+      this.mapId === 'lucrehulk_dock' || this.mapId === 'naboo'
         ? 3800
         : this.mapId === 'endor_executor'
           ? 9600
@@ -23182,9 +24222,9 @@ export class StarshipAssaultMode {
         this.game.hud?.toast('Returning to combat zone', '#ffb060');
       }
     }
-    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'endor_executor' ? 4200 : this.mapId === 'death_star' ? 920 : this.mapId === 'hoth' ? 780 : 680;
-    if (this.mapId === 'coruscant' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor') {
-      const minFloorY = this.mapId === 'lucrehulk_dock' ? -1200 : this.mapId === 'endor_executor' ? -2400 : -220;
+    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'naboo' ? 2400 : this.mapId === 'endor_executor' ? 4200 : this.mapId === 'death_star' ? 920 : this.mapId === 'hoth' ? 780 : 680;
+    if (this.mapId === 'coruscant' || this.mapId === 'lucrehulk_dock' || this.mapId === 'naboo' || this.mapId === 'endor_executor') {
+      const minFloorY = this.mapId === 'lucrehulk_dock' || this.mapId === 'naboo' ? -1200 : this.mapId === 'endor_executor' ? -2400 : -220;
       if (py < minFloorY) {
         ship.pos.y = lerp(py, minFloorY + 5, Math.min(1, dt * 3));
       } else if (py > maxAlt) {
@@ -23552,6 +24592,42 @@ export class StarshipAssaultMode {
         ...[3, 4, 5].map((i): FighterSpec => ({ variant: asShipVariant('tridroid'), name: `Apex Tri-Fighter ${i}`, role: 'fighter', hp: 42, spd: 148, turn: 3.6 })),
         { variant: asShipVariant('cis_shuttle'), name: 'CIS Sheathipede Shuttle', role: 'bomber', hp: 82, spd: 96, turn: 2.15 },
       ];
+    } else if (this.mapId === 'naboo') {
+      // Battle of Naboo (Episode I): Strictly Royal Naboo N-1 Starfighters vs Trade Federation Brown Vulture Droids!
+      FLIGHT.n1 = { hp: 44, spd: 146, turn: 3.55 };
+      FLIGHT.vulture_tpm = { hp: 36, spd: 138, turn: 3.4 };
+      allianceSpecs = wing(
+        'n1',
+        'fighter',
+        'Bravo Leader N-1',
+        'Ric Olie N-1',
+        'Bravo Two N-1',
+        'Bravo Three N-1',
+        'Bravo Four N-1',
+        'Bravo Five N-1',
+        'Bravo Six N-1',
+        'Bravo Seven N-1',
+        'Bravo Eight N-1',
+        'Bravo Nine N-1',
+        'Bravo Ten N-1',
+        'Bravo Eleven N-1',
+        'Bravo Twelve N-1',
+        'Anakin Bravo N-1',
+        'Bravo Fourteen N-1',
+        'Bravo Fifteen N-1',
+        'Bravo Sixteen N-1',
+        'Bravo Seventeen N-1',
+      );
+      empireSpecs = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17].map(
+        (i): FighterSpec => ({
+          variant: asShipVariant('vulture_tpm'),
+          name: `Trade Fed Vulture ${i + 1}`,
+          role: i % 4 === 3 ? 'bomber' : 'fighter',
+          hp: 36,
+          spd: 138,
+          turn: 3.4,
+        }),
+      );
     } else if (this.mapId === 'endor_executor') {
       // Battle of Endor canon GCW squadrons: Red X-Wings, Green A-Wings, Gold Y-Wings, Blue B-Wings vs Obsidian TIE/ln, 181st Interceptors, Scimitar Bombers + max 1 Lambda shuttle
       FLIGHT.bwing = { hp: 66, spd: 112, turn: 2.72 };
@@ -23809,6 +24885,16 @@ export class StarshipAssaultMode {
     f.streak.setVisible(!this.game.isMobileGraphics);
     f.streak.reset(f.pos.x, f.pos.y, f.pos.z);
 
+    // On Naboo, Trade Federation Vulture reinforcements frequently launch straight out of the Lucrehulk Hangar Bay!
+    if (this.mapId === 'naboo' && f.faction === 'empire' && f.escortSlot < 0 && this.rnd() < (this.elapsed > 3 ? 0.55 : 0.35)) {
+      const bayOffX = ((slotIdx % 3) - 1) * 58 + (this.rnd() - 0.5) * 18;
+      const bayOffY = (slotIdx % 2 === 0 ? -1 : 1) * 26;
+      const startZ = this.elapsed > 3 ? 360 : 510 + (ord % 4) * 55;
+      f.pos.set(bayOffX, 120 + bayOffY, startZ);
+      f.quat.setFromAxisAngle(_upAxis, (this.rnd() - 0.5) * 0.14);
+      f.vel.set(0, 0, 1).applyQuaternion(f.quat).multiplyScalar(f.speed);
+    }
+
     f.group.position.copy(f.pos);
     f.group.quaternion.copy(f.quat);
     this.applyFighterSfoils(f, 1, 0);
@@ -23878,6 +24964,7 @@ export class StarshipAssaultMode {
           break;
         case 'tie_interceptor':
         case 'vulture':
+        case 'vulture_tpm':
           built = buildTieInterceptorMesh({ eliteStripe: idx % 3 === 1 });
           break;
         case 'tridroid':
@@ -24024,7 +25111,7 @@ export class StarshipAssaultMode {
 
   private desiredSquadronPerSide(): number {
     const basePerSide =
-      this.mapId === 'coruscant' || this.mapId === 'scarif' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor'
+      this.mapId === 'coruscant' || this.mapId === 'scarif' || this.mapId === 'naboo' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor'
         ? FIGHTER_POOL_SIZE / 2
         : PLANETARY_ACTIVE_FIGHTERS / 2;
     if (this.game.isMobileGraphics) return this.mapId === 'hoth' ? 5 : 6; // Lighter mobile cap on Hoth + 12-fighter budget elsewhere
@@ -24177,7 +25264,7 @@ export class StarshipAssaultMode {
 
   private safeMinY(x: number, z: number): number {
     if (this.mapId === 'coruscant') return -120;
-    if (this.mapId === 'lucrehulk_dock') return -1120;
+    if (this.mapId === 'lucrehulk_dock' || this.mapId === 'naboo') return -1120;
     if (this.mapId === 'endor_executor') return -1800;
     if (this.mapId === 'cloud_city') return 26;
     if (this.mapId === 'kamino') return Math.max(40, kaminoWaveHeight(x, z, this.elapsed) + 22);
@@ -24207,7 +25294,7 @@ export class StarshipAssaultMode {
     }
 
     const highOrbitScarif = this.mapId === 'scarif' && f.pos.y > 1650;
-    const inSpace = this.mapId === 'coruscant' || this.mapId === 'cloud_city' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor' || highOrbitScarif;
+    const inSpace = this.mapId === 'coruscant' || this.mapId === 'cloud_city' || this.mapId === 'naboo' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor' || highOrbitScarif;
 
     let floorAt: ((x: number, z: number) => number) | undefined;
     let waterAt: ((x: number, z: number) => number | null) | undefined;
@@ -24357,6 +25444,21 @@ export class StarshipAssaultMode {
       const targetZ = f.pos.z < 0 ? 360 + this.rnd() * 520 : -360 - this.rnd() * 520;
       out.set((this.rnd() - 0.5) * 1450, 95 + this.rnd() * 380, targetZ);
       this.sanitizePointOutsideColliders(out, 68);
+      return;
+    }
+    if (this.mapId === 'naboo') {
+      const roll = this.rnd();
+      if (roll < 0.34 && f.faction === 'alliance' && !this.nabooLucrehulkDying) {
+        // Dramatic Naboo N-1 hangar trench approach & bow jaw sweep!
+        out.set((this.rnd() - 0.5) * 260, 120 + (this.rnd() - 0.5) * 95, 580 + this.rnd() * 340);
+      } else if (roll < 0.68) {
+        const ang = this.rnd() * Math.PI * 2;
+        const rad = 1180 + this.rnd() * 1450;
+        out.set(Math.cos(ang) * rad, 120 + (this.rnd() - 0.5) * 620, -450 + Math.sin(ang) * rad);
+      } else {
+        out.set((this.rnd() - 0.5) * 1850, 80 + this.rnd() * 440, 950 + this.rnd() * 1350);
+      }
+      this.sanitizePointOutsideColliders(out, 95);
       return;
     }
     if (this.mapId === 'lucrehulk_dock') {
@@ -25174,7 +26276,7 @@ export class StarshipAssaultMode {
 
       // Arena boundary pull-back (graceful turn back into combat zone)
       const arenaR =
-        this.mapId === 'lucrehulk_dock'
+        this.mapId === 'lucrehulk_dock' || this.mapId === 'naboo'
           ? 3550
           : this.mapId === 'endor_executor'
             ? 6800
@@ -25197,7 +26299,9 @@ export class StarshipAssaultMode {
             ? 2580
             : this.mapId === 'lucrehulk_dock'
               ? 340
-              : this.mapId === 'endor_executor'
+              : this.mapId === 'naboo'
+                ? 220
+                : this.mapId === 'endor_executor'
                 ? 240
                 : this.mapId === 'coruscant'
                   ? 220
@@ -25457,7 +26561,7 @@ export class StarshipAssaultMode {
         f.pos.distanceToSquared(playerShip!.pos) < 40 * 40
       ) {
         const vStr = f.variant as string;
-        if (vStr === 'vulture' || vStr === 'tridroid' || vStr === 'hyena' || vStr === 'nantex') {
+        if (vStr === 'vulture' || vStr === 'vulture_tpm' || vStr === 'tridroid' || vStr === 'hyena' || vStr === 'nantex') {
           f.flybyCD = 5.5;
           this.extAudio.vultureFlyby?.();
         } else if (vStr === 'tie_interceptor' || vStr === 'tie_bomber' || vStr === 'tie_defender' || vStr === 'tie_avenger') {

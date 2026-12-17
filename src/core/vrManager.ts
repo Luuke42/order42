@@ -339,7 +339,7 @@ export class VRManager {
       _eyePos.copy(ship.pos);
       _vehQuat.copy(ship.q);
       // CIS unmanned droids mount their cranial chamber slightly forward on the nose
-      if (ship.variant === 'vulture' || ship.variant === 'tridroid' || ship.variant === 'hyena') {
+      if (ship.variant === 'vulture' || ship.variant === 'vulture_tpm' || ship.variant === 'tridroid' || ship.variant === 'hyena') {
         const fwd = ship.forward;
         const up = ship.up;
         _eyePos

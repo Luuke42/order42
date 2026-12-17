@@ -666,6 +666,7 @@ let assaultStep = 0; // 0: Era -> 1: Planet -> 2: Faction -> 3: Starfighter
 const SA_PLANET_SHORT_NAMES: Record<AssaultMapId, string> = {
   coruscant: 'Coruscant',
   geonosis: 'Geonosis',
+  naboo: 'Naboo',
   kamino: 'Kamino',
   lucrehulk_dock: 'Orbital Ring-Dock',
   death_star: 'Death Star',
@@ -673,6 +674,11 @@ const SA_PLANET_SHORT_NAMES: Record<AssaultMapId, string> = {
   cloud_city: 'Bespin',
   scarif: 'Scarif',
   endor_executor: 'Endor',
+};
+const getAssaultFactionLabel = (era: AssaultEra, mapId: AssaultMapId, fac: AssaultFaction): string => {
+  if (mapId === 'naboo') return fac === 'alliance' ? 'Royal Naboo' : 'Trade Federation';
+  const e = ASSAULT_ERAS.find((x) => x.id === era) ?? ASSAULT_ERAS[0];
+  return fac === 'alliance' ? e.allianceName : e.empireName;
 };
 let podraceStep = 0; // 0: Circuit -> 1: Podracer
 let selectedEra: AssaultEra = 'clone_wars';
@@ -1323,10 +1329,9 @@ const updateAssaultPreview = () => {
       sub = m.subtitle;
       focus = m.id;
     } else if (assaultStep === 2) {
-      const e = ASSAULT_ERAS.find((x) => x.id === selectedEra) ?? ASSAULT_ERAS[0];
       const ships = getMapAssaultShips(selectedEra, selectedFaction).map((s) => s.name).join(' / ');
       preview = { kind: 'faction', era: selectedEra, faction: selectedFaction };
-      title = selectedFaction === 'alliance' ? e.allianceName : e.empireName;
+      title = getAssaultFactionLabel(selectedEra, selectedMap, selectedFaction);
       sub = ships;
       focus = selectedMap;
     } else {
@@ -1467,8 +1472,7 @@ const syncAssaultSplitUI = () => {
     saP2Row.classList.toggle('active', selectedAssaultSplit !== 'off');
   }
   if (saP2Label && selectedAssaultSplit !== 'off') {
-    const eraMeta = ASSAULT_ERAS.find((e) => e.id === selectedEra) ?? ASSAULT_ERAS[0];
-    const p2FacName = p2Fac === 'alliance' ? eraMeta.allianceName : eraMeta.empireName;
+    const p2FacName = getAssaultFactionLabel(selectedEra, selectedMap, p2Fac);
     const p2ShipMeta = p2Opts.find((s) => s.variant === selectedAssaultP2Ship) ?? p2Opts[0];
     const roleTag = selectedAssaultSplit === 'versus' ? `P2 (${p2FacName})` : 'P2 Wingman';
     saP2Label.textContent = `${roleTag}: ${p2ShipMeta ? p2ShipMeta.name : selectedAssaultP2Ship}`;
@@ -1582,7 +1586,7 @@ const syncAssaultWizardChrome = () => {
   ensureMapMatchesEra();
   const eraMeta = ASSAULT_ERAS.find((e) => e.id === selectedEra) ?? ASSAULT_ERAS[0];
   const mapLabel = SA_PLANET_SHORT_NAMES[selectedMap] ?? (ASSAULT_MAPS.find((m) => m.id === selectedMap)?.name ?? selectedMap);
-  const facName = selectedFaction === 'alliance' ? eraMeta.allianceName : eraMeta.empireName;
+  const facName = getAssaultFactionLabel(selectedEra, selectedMap, selectedFaction);
   const shipMeta = getMapAssaultShips(selectedEra, selectedFaction).find((s) => s.variant === selectedShip);
 
   saSteps.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => {
@@ -1977,7 +1981,6 @@ const renderAssaultMaps = () => {
 
 const renderAssaultFactions = () => {
   ensureMapMatchesEra();
-  const eraMeta = ASSAULT_ERAS.find((e) => e.id === selectedEra) ?? ASSAULT_ERAS[0];
   const allCrest =
     selectedEra === 'clone_wars'
       ? getCanonEmblemSvg('republic', '#78e2ff')
@@ -1989,11 +1992,11 @@ const renderAssaultFactions = () => {
   saFactionCards.innerHTML = `
     <button class="sbSideCard ${selectedFaction === 'alliance' ? 'active' : ''}" data-faction="alliance" style="--card-accent:#68e0ff">
       <div class="sbSideCrests"><span class="sbSideCrest">${allCrest}</span></div>
-      <div class="sbSideName">${eraMeta.allianceName}</div>
+      <div class="sbSideName">${getAssaultFactionLabel(selectedEra, selectedMap, 'alliance')}</div>
     </button>
     <button class="sbSideCard ${selectedFaction === 'empire' ? 'active' : ''}" data-faction="empire" style="--card-accent:#ff685e">
       <div class="sbSideCrests"><span class="sbSideCrest">${empCrest}</span></div>
-      <div class="sbSideName">${eraMeta.empireName}</div>
+      <div class="sbSideName">${getAssaultFactionLabel(selectedEra, selectedMap, 'empire')}</div>
     </button>
   `;
   saFactionCards.querySelectorAll<HTMLButtonElement>('[data-faction]').forEach((b) => {

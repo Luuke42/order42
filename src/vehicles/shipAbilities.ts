@@ -351,6 +351,10 @@ export const SHIP_ABILITY_LOADOUTS: Record<ShipVariant, ShipAbilityLoadout> = {
     slot1: slot('heat_sink', 'Droid Heat Sink', 'Heatsink'),
     slot2: slot('buzz_droid_rocket', 'Buzz-Droid Pod', 'Buzz Pod'),
   },
+  vulture_tpm: {
+    slot1: slot('heat_sink', 'Droid Heat Sink', 'Heatsink'),
+    slot2: slot('buzz_droid_rocket', 'Buzz-Droid Pod', 'Buzz Pod'),
+  },
   tridroid: {
     slot1: slot('afterburner', 'Afterburner', 'Boost'),
     slot2: slot('buzz_droid_rocket', 'Buzz-Droid Pod', 'Buzz Pod'),

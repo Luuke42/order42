@@ -3516,7 +3516,7 @@ export class Audio {
     const endT = t + d;
     const p = 0.94 + Math.random() * 0.12;
     const isTie = variant.startsWith('tie_');
-    const isDroid = variant === 'vulture' || variant === 'tridroid' || variant === 'hyena' || variant === 'nantex';
+    const isDroid = variant === 'vulture' || variant === 'vulture_tpm' || variant === 'tridroid' || variant === 'hyena' || variant === 'nantex';
 
     const o1 = c.createOscillator();
     const o2 = c.createOscillator();

@@ -23,6 +23,7 @@ export type EnvPreset =
   | 'kamino'
   | 'cloud_city'
   | 'geonosis'
+  | 'naboo'
   | 'lucrehulk_dock'
   | 'endor_executor'
   | 'sullust';
@@ -1098,6 +1099,25 @@ export class CinematicFX {
       this.drawHotSpot(g, 256 * sx, 162 * sy, 184 * sx, 'rgba(84,228,158,0.78)', 'rgba(22,96,68,0)');
       if (hiRes) {
         this.drawHotSpot(g, 382 * sx, 62 * sy, 18 * sx, 'rgba(255,255,255,1)', 'rgba(255,255,255,0)');
+      }
+    } else if (preset === 'naboo') {
+      // Battle of Naboo Orbit IBL: deep vacuum zenith + bright orbital sun + emerald-sapphire Naboo daylight limb
+      grad.addColorStop(0.0, '#050914');
+      grad.addColorStop(0.32, '#0c182e');
+      grad.addColorStop(0.47, '#184264');
+      grad.addColorStop(0.515, '#46b8e8');
+      grad.addColorStop(0.565, '#96f0dc');
+      grad.addColorStop(0.70, '#2e7256');
+      grad.addColorStop(0.86, '#184836');
+      grad.addColorStop(1.0, '#0c1e18');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+      this.drawHotSpot(g, 386 * sx, 64 * sy, 64 * sx, 'rgba(255,252,240,1)', 'rgba(205,238,255,0)');
+      this.drawHotSpot(g, 134 * sx, 80 * sy, 86 * sx, 'rgba(138,224,255,0.48)', 'rgba(32,96,154,0)');
+      this.drawHotSpot(g, 256 * sx, 160 * sy, 188 * sx, 'rgba(84,218,176,0.82)', 'rgba(20,96,78,0)');
+      this.drawHotSpot(g, 360 * sx, 198 * sy, 118 * sx, 'rgba(220,242,196,0.52)', 'rgba(86,138,94,0)');
+      if (hiRes) {
+        this.drawHotSpot(g, 386 * sx, 64 * sy, 18 * sx, 'rgba(255,255,255,1)', 'rgba(255,255,255,0)');
       }
     } else if (preset === 'coruscant') {
       // Revenge of the Sith / Battlefront II orbital Coruscant IBL:

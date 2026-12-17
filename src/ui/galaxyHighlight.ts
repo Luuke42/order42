@@ -30,6 +30,7 @@ export type GalaxyFocusId =
   | 'kamino'
   | 'death_star'
   | 'cloud_city'
+  | 'naboo'
   | 'lucrehulk_dock'
   | 'endor_executor';
 
@@ -255,6 +256,17 @@ const NODES: Record<string, SectorNode> = {
     color: '#78d8ff',
     planetAsset: 'assets/cards/map_lucrehulk_dock.jpg',
   },
+  naboo: {
+    id: 'naboo',
+    label: 'NABOO',
+    sub: 'TRADE FEDERATION LUCREHULK',
+    x: 0.60,
+    y: 0.72,
+    r: 0.14,
+    armAngle: -0.42,
+    color: '#4de8a4',
+    planetAsset: 'assets/maps/naboo.jpg',
+  },
   endor_executor: {
     id: 'endor_executor',
     label: 'ENDOR',
@@ -268,7 +280,7 @@ const NODES: Record<string, SectorNode> = {
   },
 };
 
-const ASSAULT_IDS = ['coruscant', 'death_star', 'kamino', 'scarif', 'hoth', 'cloud_city', 'geonosis', 'lucrehulk_dock', 'endor_executor'] as const;
+const ASSAULT_IDS = ['coruscant', 'death_star', 'kamino', 'scarif', 'hoth', 'cloud_city', 'geonosis', 'naboo', 'lucrehulk_dock', 'endor_executor'] as const;
 
 function hexToRgba(hex: string, alpha: number): string {
   const n = parseInt(hex.replace('#', ''), 16);
@@ -472,6 +484,8 @@ export class GalaxyHighlighter {
         ['kamino', 'scarif'],
         ['coruscant', 'lucrehulk_dock'],
         ['lucrehulk_dock', 'kamino'],
+        ['naboo', 'tatooine'],
+        ['coruscant', 'naboo'],
         ['cloud_city', 'endor_executor'],
         ['hoth', 'endor_executor'],
       ];

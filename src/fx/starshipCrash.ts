@@ -205,6 +205,7 @@ function getArchetype(variant: ShipVariant): CrashArchetype {
     case 'cis_shuttle':
       return 'asymmetric_heavy';
     case 'vulture':
+    case 'vulture_tpm':
     case 'tridroid':
     case 'hyena':
       return 'droid';
@@ -266,6 +267,7 @@ function getEngineFireOffset(variant: ShipVariant, side: number): THREE.Vector3 
     case 'lambda':
       return new THREE.Vector3(s * 1.85, 0, -3.95);
     case 'vulture':
+    case 'vulture_tpm':
       return new THREE.Vector3(s * 0.42, 0, -3.4);
     case 'tridroid':
       return new THREE.Vector3(0, 0, -3.26);
@@ -341,6 +343,7 @@ function getPlaneCutSpec(variant: ShipVariant, preferProcedural: boolean): { axi
     case 'z95':
       return { axis: 'x', threshold: 2.25 };
     case 'vulture':
+    case 'vulture_tpm':
       return { axis: 'x', threshold: 1.55 };
     case 'tridroid':
       return { axis: 'x', threshold: 1.15 };
@@ -387,6 +390,7 @@ function getMasterVisualGroup(variant: ShipVariant, preferProcedural: boolean, l
       case 'tie_interceptor':
       case 'tie_phantom':
       case 'vulture':
+      case 'vulture_tpm':
         built = buildTieInterceptorMesh();
         break;
       case 'tridroid':
@@ -896,7 +900,7 @@ export class StarshipCrashSystem {
       return { breakup: 'intact', missingSide: hitSide };
     }
 
-    if (variant === 'uwing' || variant === 'ewing' || variant === 'z95' || variant === 'vulture' || variant === 'v19' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau') {
+    if (variant === 'uwing' || variant === 'ewing' || variant === 'z95' || variant === 'vulture' || variant === 'vulture_tpm' || variant === 'v19' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau') {
       if (r < 0.88 || overkill) {
         return { breakup: hitSide > 0 ? 'left' : 'right', missingSide: hitSide };
       }

@@ -34,6 +34,7 @@ export type FotgModelKey =
   | 'eta2_utapau'
   | 'firespray_jango'
   | 'vulture'
+  | 'vulture_tpm'
   | 'tridroid'
   | 'hyena'
   | 'nantex'
@@ -111,6 +112,7 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   eta2_utapau: 'eta2_obiwan.glb',
   firespray_jango: 'firespray.glb',
   vulture: 'vulture.glb',
+  vulture_tpm: 'vulture.glb',
   tridroid: 'tridroid.glb',
   hyena: 'hyena.glb',
   nantex: 'nantex.glb',
@@ -164,6 +166,7 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
 
 /** Battle-specific GLBs excluded from initial boot preload so startup remains fast and RAM usage stays low. */
 const LAZY_FOTG_MODELS: ReadonlySet<FotgModelKey> = new Set<FotgModelKey>([
+  'vulture_tpm',
   'aat',
   'dwarf_spider',
   'homing_spider',
@@ -1930,6 +1933,65 @@ function paintDelta7Color(map: THREE.Texture, color: 'yellow' | 'blue', isDome: 
   });
 }
 
+/**
+ * Repaint CIS Vulture Droid (`d_vulture`) into Episode I Trade Federation Brown / Tan-Bronze livery (`vulture_tpm`),
+ * preserving dark structural struts and glowing crimson photoreceptor optics.
+ */
+function paintVultureTpm(map: THREE.Texture): void {
+  const hullTan: Rgb = [0.68, 0.49, 0.30];
+  const darkUmber: Rgb = [0.46, 0.28, 0.15];
+  const darkBronze: Rgb = [0.17, 0.13, 0.10];
+
+  repaintTexture(map, (px) => {
+    for (let j = 0; j < px.length; j += 4) {
+      const r = px[j] / 255, g = px[j + 1] / 255, b = px[j + 2] / 255;
+      // Preserve crimson photoreceptor optic glow
+      if (r > 0.42 && r - Math.max(g, b) > 0.16) continue;
+      const lum = r * 0.299 + g * 0.587 + b * 0.114;
+      let c: Rgb;
+      let k: number;
+      if (lum < 0.14) {
+        c = darkBronze;
+        k = Math.max(0.25, lum / 0.14);
+      } else if (b - r > 0.075 && b > 0.24) {
+        c = darkUmber;
+        k = Math.min(1.25, Math.max(0.45, lum / 0.36));
+      } else {
+        c = hullTan;
+        k = Math.min(1.32, Math.max(0.36, lum / 0.48));
+      }
+      px[j] = Math.min(255, c[0] * k * 255);
+      px[j + 1] = Math.min(255, c[1] * k * 255);
+      px[j + 2] = Math.min(255, c[2] * k * 255);
+    }
+  });
+}
+
+/** Tint cloned walker/droid props into warm Episode I Trade Federation bronze-tan without mutating shared source materials. */
+export function tintObjectToTpmBrown(root: THREE.Object3D): void {
+  const matCache = new Map<THREE.Material, THREE.Material>();
+  root.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh || !m.material) return;
+    const swapMat = (mat: THREE.Material): THREE.Material => {
+      const hit = matCache.get(mat);
+      if (hit) return hit;
+      const cloned = mat.clone();
+      const sm = cloned as THREE.MeshStandardMaterial;
+      if (sm.color) {
+        sm.color.multiply(new THREE.Color(0xc89664));
+      }
+      matCache.set(mat, cloned);
+      return cloned;
+    };
+    if (Array.isArray(m.material)) {
+      m.material = m.material.map(swapMat);
+    } else {
+      m.material = swapMat(m.material);
+    }
+  });
+}
+
 /** Apply the canon paint scheme to a freshly loaded GLB (in place, so metal shader hooks and material tiers keep working). */
 function paintCustomLivery(key: FotgModelKey, root: THREE.Object3D): void {
   if (
@@ -1941,7 +2003,8 @@ function paintCustomLivery(key: FotgModelKey, root: THREE.Object3D): void {
     key !== 'eta2_mustafar' &&
     key !== 'eta2_utapau' &&
     key !== 'delta7_yellow' &&
-    key !== 'delta7_blue'
+    key !== 'delta7_blue' &&
+    key !== 'vulture_tpm'
   ) {
     return;
   }
@@ -1952,7 +2015,11 @@ function paintCustomLivery(key: FotgModelKey, root: THREE.Object3D): void {
       if (!m.isMesh || Array.isArray(m.material) || seen.has(m.material)) return;
       const sm = m.material as THREE.MeshStandardMaterial;
       seen.add(sm);
-      if (key === 'delta7_yellow' || key === 'delta7_blue') {
+      if (key === 'vulture_tpm') {
+        if (sm.map && (sm.name === 'd_vulture' || !sm.name)) {
+          paintVultureTpm(sm.map);
+        }
+      } else if (key === 'delta7_yellow' || key === 'delta7_blue') {
         const dCol: 'yellow' | 'blue' = key === 'delta7_yellow' ? 'yellow' : 'blue';
         if (sm.map && (sm.name === 'Delta7_hull' || sm.name === 'Delta7_other' || sm.name === 'Astromech_VW')) {
           paintDelta7Color(sm.map, dCol, sm.name === 'Astromech_VW');
@@ -3571,6 +3638,7 @@ export async function loadFotgModel(
                   key === 'eta2_utapau' ||
                   key === 'vwing' ||
                   key === 'vulture' ||
+                  key === 'vulture_tpm' ||
                   key === 'vulture_walker' ||
                   key === 'tridroid';
                 const isAnodizedCraft =
@@ -3791,6 +3859,7 @@ export async function preloadFotgForMap(
 ): Promise<void> {
   const MAP_PRELOAD: Record<string, readonly FotgModelKey[]> = {
     geonosis: ['delta7_yellow', 'delta7_blue', 'aat', 'homing_spider', 'dwarf_spider', 'hailfire', 'core_ship', 'vulture_walker'],
+    naboo: ['lucrehulk', 'vulture_tpm', 'n1', 'cr90', 'vulture_walker', 'aat'],
     coruscant: ['munificent'],
     kamino: ['munificent'],
     lucrehulk_dock: ['lucrehulk', 'munificent'],
@@ -5178,6 +5247,7 @@ export const CANON_SHIP_GLB_SCALE: Record<ShipVariant, number> = {
   eta2_mustafar: 0.724,
   eta2_utapau: 0.724,
   vulture: 0.967, // CIS Navy Vulture Droid: 7.20m GLB -> 6.96m canon length
+  vulture_tpm: 0.967, // Episode I Trade Federation Brown Vulture Droid: 7.20m GLB -> 6.96m canon length
   tridroid: 0.794, // Droid Tri-Fighter: 6.80m GLB -> 5.40m canon length (3.30m width)
   hyena: 1.377, // CIS Hyena Droid Bomber: 9.06m GLB -> 12.48m canon length (9.21m width)
   nantex: 0.931, // Geonosian Nantex: 10.53m GLB -> 9.80m canon length
@@ -5216,6 +5286,7 @@ export const CANON_SHIP_HIT_RADIUS: Record<ShipVariant, number> = {
   eta2_mustafar: 4.5,
   eta2_utapau: 4.5,
   vulture: 5.0,
+  vulture_tpm: 5.0,
   tridroid: 4.5,
   hyena: 7.2,
   nantex: 5.4,
@@ -5937,10 +6008,11 @@ export async function loadFotgCockpit(variant: ShipVariant): Promise<THREE.Group
     }
     return null;
   }
-  if (variant === 'tridroid' || variant === 'vulture' || variant === 'hyena') {
+  if (variant === 'tridroid' || variant === 'vulture' || variant === 'vulture_tpm' || variant === 'hyena') {
     const cachedDroid = cockpitCache[variant];
     if (cachedDroid) return cachedDroid.clone(true);
-    const builtDroid = buildCisDroidOpticCockpit(variant);
+    const cockpitKind = variant === 'vulture_tpm' ? 'vulture' : variant;
+    const builtDroid = buildCisDroidOpticCockpit(cockpitKind);
     if (builtDroid) {
       cockpitCache[variant] = builtDroid;
       return builtDroid.clone(true);
@@ -6023,6 +6095,7 @@ export async function preloadFotgCockpits(
     'laat',
     'tridroid',
     'vulture',
+    'vulture_tpm',
     'hyena',
   ];
   // Deduplicate GLB fetches where variants share a cockpit file, while populating every cockpitCache slot
@@ -6371,7 +6444,7 @@ export function buildFotgFighterMesh(
     variant === 'tie_phantom' ||
     variant === 'tie_defender' ||
     variant === 'tie_avenger';
-  const isVulture = variant === 'vulture' || variant === 'tridroid' || variant === 'hyena' || variant === 'nantex';
+  const isVulture = variant === 'vulture' || variant === 'vulture_tpm' || variant === 'tridroid' || variant === 'hyena' || variant === 'nantex';
   const isArc170 = variant === 'arc170';
   const isJediHero = variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau';
   const isSnowspeeder = variant === 'snowspeeder';
@@ -7068,9 +7141,9 @@ export function buildFotgFighterMesh(
     ];
     contrailOffsets = [new THREE.Vector3(-3.12, 0.0, -1.9), new THREE.Vector3(3.12, 0.0, -1.9)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
-  } else if (variant === 'vulture') {
+  } else if (variant === 'vulture' || variant === 'vulture_tpm') {
     gearHeight = 1.25;
-    // Clone Wars CIS Vulture Droid central aft thruster calibrated to vulture.glb (0.0, 0.04, -3.22)
+    // Clone Wars CIS / Episode I Trade Federation Vulture Droid central aft thruster calibrated to vulture.glb (0.0, 0.04, -3.22)
     makePlume(root, 0.0, 0.04, -3.22, 0.18, 2.4);
     muzzleOffsets = [new THREE.Vector3(-1.8, 0.0, 2.4), new THREE.Vector3(1.8, 0.0, 2.4)];
     contrailOffsets = [new THREE.Vector3(-1.9, 0.0, -2.4), new THREE.Vector3(1.9, 0.0, -2.4)];
@@ -7492,7 +7565,7 @@ export function buildFotgFighterMesh(
     for (const c of contrailOffsets) c.multiplyScalar(canonScale);
   }
   const scaledFallbackGear = gearHeight * canonScale;
-  gearHeight = variant === 'vulture'
+  gearHeight = variant === 'vulture' || variant === 'vulture_tpm'
     ? Math.max(scaledFallbackGear, measuredGearHeight)
     : measuredGearHeight;
 

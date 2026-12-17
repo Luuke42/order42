@@ -1976,8 +1976,8 @@ export class HUD {
         ? 1450
         : assault.mapId === 'endor_executor'
           ? 3800
-          : assault.mapId === 'lucrehulk_dock'
-            ? 2200
+          : assault.mapId === 'lucrehulk_dock' || assault.mapId === 'naboo'
+            ? 2400
             : assault.mapId === 'coruscant'
               ? 1650
               : 1050;

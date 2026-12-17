@@ -760,7 +760,7 @@ export class Game {
       this.isInSphericalMode() ||
       this.coruscantCity?.active ||
       this.campaign?.active ||
-      (this.assault?.active && (this.assault.mapId === 'coruscant' || this.assault.mapId === 'death_star' || this.assault.mapId === 'scarif' || this.assault.mapId === 'cloud_city' || this.assault.mapId === 'lucrehulk_dock' || this.assault.mapId === 'endor_executor')) ||
+      (this.assault?.active && (this.assault.mapId === 'coruscant' || this.assault.mapId === 'death_star' || this.assault.mapId === 'scarif' || this.assault.mapId === 'cloud_city' || this.assault.mapId === 'naboo' || this.assault.mapId === 'lucrehulk_dock' || this.assault.mapId === 'endor_executor')) ||
       (!this.assault?.active && !this.nonnah?.active && !this.corellia?.active && !this.kile2?.active && !this.podrace?.active && !this.order66?.active && this.space?.group?.visible)
     );
     const wantFar = this.perfTier === 0 && !deepSpace ? 7500 : 38000;
@@ -1467,7 +1467,7 @@ export class Game {
     const qBloom = this.isQualityGraphics;
     const bloomStrength =
       mapId === 'coruscant' || mapId === 'lucrehulk_dock' || mapId === 'endor_executor' ? (qBloom ? 0.24 : 0.44) :
-      mapId === 'kamino' ? (qBloom ? 0.24 : 0.42) :
+      mapId === 'kamino' || mapId === 'naboo' ? (qBloom ? 0.24 : 0.40) :
       mapId === 'death_star' ? (qBloom ? 0.22 : 0.28) :
       mapId === 'hoth' ? (qBloom ? 0.18 : 0.22) :
       mapId === 'cloud_city' ? (qBloom ? 0.20 : 0.24) : (qBloom ? 0.22 : 0.26);
@@ -2580,7 +2580,7 @@ export class Game {
                         ? 'assault_atmo'
                         : this.assault.mapId === 'death_star' || this.assault.mapId === 'endor_executor'
                           ? 'assault_gcw'
-                          : this.assault.mapId === 'lucrehulk_dock' || this.assault.mapId === 'coruscant'
+                          : this.assault.mapId === 'lucrehulk_dock' || this.assault.mapId === 'coruscant' || this.assault.mapId === 'naboo'
                             ? (this.assault.era === 'clone_wars' ? 'assault_cw' : 'assault_gcw')
                             : this.assault.era === 'clone_wars'
                               ? 'assault_cw'
@@ -3275,7 +3275,7 @@ export class Game {
       return;
     }
     cockpitRoot.updateMatrixWorld(true);
-    if (variant === 'tridroid' || variant === 'vulture' || variant === 'hyena') {
+    if (variant === 'tridroid' || variant === 'vulture' || variant === 'vulture_tpm' || variant === 'hyena') {
       this.cockpitDashLight.color.setHex(0xff4428);
       this.cockpitDashLight.distance = 3.8;
       this.cockpitDashLight.intensity = 0.30;
