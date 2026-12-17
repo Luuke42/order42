@@ -786,6 +786,7 @@ const _avoidEscape = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _m4 = new THREE.Matrix4();
+const _e1 = new THREE.Euler(0, 0, 0, 'YXZ');
 const _fwdAxis = new THREE.Vector3(0, 0, 1);
 const _wA = new THREE.Vector3();
 const _wB = new THREE.Vector3();
@@ -3114,6 +3115,9 @@ interface GeonosisAtte {
   homeZ: number;
   haltZ: number;
   speed: number;
+  yaw: number;
+  patrolPhase: number;
+  dustAcc: number;
   walkPhase: number;
   alive: boolean;
   deathT: number;
@@ -3175,6 +3179,9 @@ interface GeonosisCisUnit {
   homeZ: number;
   haltZ: number;
   speed: number;
+  yaw: number;
+  patrolPhase: number;
+  dustAcc: number;
   phase: number;
   alive: boolean;
   deathT: number;
@@ -3201,11 +3208,18 @@ interface GeonosisInfantrySlot {
   homeZ: number;
   x: number;
   z: number;
+  vx: number;
+  vz: number;
   speed: number;
   phase: number;
   yaw: number;
   scale: number;
   isB2: boolean;
+  state: 'advance' | 'sprint' | 'fire' | 'flank' | 'down';
+  stateT: number;
+  flankDir: number;
+  fallT: number;
+  fallDir: number;
 }
 
 interface GeonosisCloneSlot {
@@ -3213,10 +3227,35 @@ interface GeonosisCloneSlot {
   homeZ: number;
   x: number;
   z: number;
+  vx: number;
+  vz: number;
   speed: number;
   phase: number;
   yaw: number;
   scale: number;
+  state: 'advance' | 'sprint' | 'fire' | 'flank' | 'down';
+  stateT: number;
+  flankDir: number;
+  fallT: number;
+  fallDir: number;
+}
+
+interface GeonosisSpeederSlot {
+  faction: 'alliance' | 'empire';
+  centerX: number;
+  centerZ: number;
+  rx: number;
+  rz: number;
+  phase: number;
+  omega: number;
+  hoverH: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  roll: number;
+  fireCD: number;
+  dustAcc: number;
 }
 
 interface GeonosisArcRocket {
@@ -3513,14 +3552,26 @@ export class StarshipAssaultMode {
   private geonosisAttes: GeonosisAtte[] = [];
   private geonosisCoreShips: GeonosisCoreShip[] = [];
   private geonosisCisUnits: GeonosisCisUnit[] = [];
-  private geonosisB1BodyInst: THREE.InstancedMesh | null = null;
-  private geonosisB1HeadInst: THREE.InstancedMesh | null = null;
-  private geonosisB2BodyInst: THREE.InstancedMesh | null = null;
-  private geonosisCloneBodyInst: THREE.InstancedMesh | null = null;
+  private geonosisB1TorsoInst: THREE.InstancedMesh | null = null;
+  private geonosisB1RifleInst: THREE.InstancedMesh | null = null;
+  private geonosisB1LegLInst: THREE.InstancedMesh | null = null;
+  private geonosisB1LegRInst: THREE.InstancedMesh | null = null;
+  private geonosisB2TorsoInst: THREE.InstancedMesh | null = null;
+  private geonosisB2DetailInst: THREE.InstancedMesh | null = null;
+  private geonosisB2LegLInst: THREE.InstancedMesh | null = null;
+  private geonosisB2LegRInst: THREE.InstancedMesh | null = null;
+  private geonosisCloneArmorInst: THREE.InstancedMesh | null = null;
   private geonosisCloneTrimInst: THREE.InstancedMesh | null = null;
-  private geonosisCloneHelmetInst: THREE.InstancedMesh | null = null;
+  private geonosisCloneVisorRifleInst: THREE.InstancedMesh | null = null;
+  private geonosisCloneLegLInst: THREE.InstancedMesh | null = null;
+  private geonosisCloneLegRInst: THREE.InstancedMesh | null = null;
+  private geonosisStapBodyInst: THREE.InstancedMesh | null = null;
+  private geonosisStapGlowInst: THREE.InstancedMesh | null = null;
+  private geonosisBarcBodyInst: THREE.InstancedMesh | null = null;
+  private geonosisBarcRiderInst: THREE.InstancedMesh | null = null;
   private geonosisInfantry: GeonosisInfantrySlot[] = [];
   private geonosisClones: GeonosisCloneSlot[] = [];
+  private geonosisSpeeders: GeonosisSpeederSlot[] = [];
   private geonosisRocketInst: THREE.InstancedMesh | null = null;
   private geonosisRockets: GeonosisArcRocket[] = [];
   private geonosisInfantryFireCD = 0;
@@ -6832,7 +6883,11 @@ export class StarshipAssaultMode {
         w.fireCD = 1.1 + i * 0.55;
         w.flash.visible = false;
         w.pos.set(w.homeX, geonosisHeightAt(w.homeX, w.homeZ), w.homeZ);
+        w.yaw = Math.PI;
+        w.patrolPhase = i * 1.35;
+        w.dustAcc = 0;
         w.group.position.copy(w.pos);
+        w.group.rotation.set(0, Math.PI, 0);
         w.bodyPivot.position.set(0, 0, 0);
         w.bodyPivot.rotation.set(0, 0, 0);
         w.colliderPos.set(w.pos.x, w.pos.y + 8, w.pos.z);
@@ -6883,7 +6938,11 @@ export class StarshipAssaultMode {
         u.fireCD = 0.9 + i * 0.35;
         u.flash.visible = false;
         u.pos.set(u.homeX, geonosisHeightAt(u.homeX, u.homeZ), u.homeZ);
+        u.yaw = 0;
+        u.patrolPhase = i * 1.15;
+        u.dustAcc = 0;
         u.group.position.copy(u.pos);
+        u.group.rotation.set(0, 0, 0);
         u.bodyPivot.position.set(0, 0, 0);
         u.bodyPivot.rotation.set(0, 0, 0);
         u.colliderPos.set(u.pos.x, u.pos.y + 5.5, u.pos.z);
@@ -6903,11 +6962,28 @@ export class StarshipAssaultMode {
         const s = this.geonosisInfantry[i];
         s.x = s.homeX;
         s.z = s.homeZ;
+        s.vx = 0;
+        s.vz = s.speed;
+        s.yaw = 0;
+        s.state = 'advance';
+        s.stateT = 0.8 + (i % 5) * 0.45;
+        s.fallT = 0;
       }
       for (let i = 0; i < this.geonosisClones.length; i++) {
         const cl = this.geonosisClones[i];
         cl.x = cl.homeX;
         cl.z = cl.homeZ;
+        cl.vx = 0;
+        cl.vz = -cl.speed;
+        cl.yaw = Math.PI;
+        cl.state = 'advance';
+        cl.stateT = 0.7 + (i % 5) * 0.42;
+        cl.fallT = 0;
+      }
+      for (let i = 0; i < this.geonosisSpeeders.length; i++) {
+        const sp = this.geonosisSpeeders[i];
+        sp.dustAcc = 0;
+        sp.fireCD = 0.45 + (i % 4) * 0.35;
       }
       for (let i = 0; i < this.geonosisRockets.length; i++) {
         this.geonosisRockets[i].active = false;
@@ -17556,14 +17632,26 @@ export class StarshipAssaultMode {
     this.geonosisAttes = [];
     this.geonosisCoreShips = [];
     this.geonosisCisUnits = [];
-    this.geonosisB1BodyInst = null;
-    this.geonosisB1HeadInst = null;
-    this.geonosisB2BodyInst = null;
-    this.geonosisCloneBodyInst = null;
+    this.geonosisB1TorsoInst = null;
+    this.geonosisB1RifleInst = null;
+    this.geonosisB1LegLInst = null;
+    this.geonosisB1LegRInst = null;
+    this.geonosisB2TorsoInst = null;
+    this.geonosisB2DetailInst = null;
+    this.geonosisB2LegLInst = null;
+    this.geonosisB2LegRInst = null;
+    this.geonosisCloneArmorInst = null;
     this.geonosisCloneTrimInst = null;
-    this.geonosisCloneHelmetInst = null;
+    this.geonosisCloneVisorRifleInst = null;
+    this.geonosisCloneLegLInst = null;
+    this.geonosisCloneLegRInst = null;
+    this.geonosisStapBodyInst = null;
+    this.geonosisStapGlowInst = null;
+    this.geonosisBarcBodyInst = null;
+    this.geonosisBarcRiderInst = null;
     this.geonosisInfantry = [];
     this.geonosisClones = [];
+    this.geonosisSpeeders = [];
     this.geonosisRocketInst = null;
     this.geonosisRockets = [];
     this.geonosisInfantryFireCD = 0.25;
@@ -18258,7 +18346,10 @@ export class StarshipAssaultMode {
         homeX: ax,
         homeZ: az,
         haltZ: -195 + (i % 3) * 38,
-        speed: 4.8 + (i % 2) * 0.7,
+        speed: 7.4 + (i % 2) * 1.4,
+        yaw: Math.PI,
+        patrolPhase: i * 1.35,
+        dustAcc: 0,
         walkPhase: i * 1.15,
         alive: true,
         deathT: 0,
@@ -18498,7 +18589,10 @@ export class StarshipAssaultMode {
         homeX: cfg.x,
         homeZ: cfg.z,
         haltZ: cfg.haltZ,
-        speed: cfg.kind === 'hailfire' ? 7.8 : cfg.kind === 'aat' ? 5.8 : cfg.kind === 'dwarf_spider' ? 5.0 : 4.2,
+        speed: cfg.kind === 'hailfire' ? 17.5 : cfg.kind === 'aat' ? 11.5 : cfg.kind === 'dwarf_spider' ? 8.2 : cfg.kind === 'vulture_walker' ? 7.5 : 6.8,
+        yaw: 0,
+        patrolPhase: i * 1.15,
+        dustAcc: 0,
         phase: i * 1.37,
         alive: true,
         deathT: 0,
@@ -18621,133 +18715,392 @@ export class StarshipAssaultMode {
       });
     }
 
-    // 4C. Instanced CIS B1 & B2 Battle Droid Squads + Phase-I Clone Trooper Squads (6 draw calls total, ZERO score/ticket impact!)
-    const b1Count = isMob ? 56 : 126;
-    const b2Count = isMob ? 24 : 48;
-    const cloneCount = isMob ? 40 : 84;
-    const b1BodyGeo = new THREE.BoxGeometry(0.95, 2.6, 0.72);
-    const b1HeadGeo = new THREE.BoxGeometry(0.58, 0.78, 1.05);
-    const b2BodyGeo = new THREE.BoxGeometry(1.65, 3.05, 1.15);
-    const b1Mat = pbrMat(0xd4b180, 0.62, 0.22);
-    const b1HeadMat = pbrMat(0xc09b6a, 0.56, 0.26);
-    const b2Mat = pbrMat(0x4a5768, 0.42, 0.68);
+    // 4C. Sculpted Articulated B1/B2 Battle Droids & Phase-I Clone Troopers (moving legs, ranks, combat states, ZERO blocks, ZERO score impact!)
+    const mergeSculptedParts = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry => {
+      const prepped: THREE.BufferGeometry[] = [];
+      for (const p of parts) {
+        const g0 = p.index ? p.toNonIndexed() : p;
+        if (!g0.attributes.normal) g0.computeVertexNormals();
+        for (const attr of Object.keys(g0.attributes)) {
+          if (attr !== 'position' && attr !== 'normal') g0.deleteAttribute(attr);
+        }
+        prepped.push(g0);
+      }
+      const merged = mergeGeometries(prepped, false) ?? prepped[0];
+      for (const p of parts) if (p !== merged) p.dispose();
+      for (const g0 of prepped) if (g0 !== merged) g0.dispose();
+      return merged;
+    };
 
-    const b1BodyInst = new THREE.InstancedMesh(b1BodyGeo, b1Mat, b1Count);
-    const b1HeadInst = new THREE.InstancedMesh(b1HeadGeo, b1HeadMat, b1Count);
-    const b2BodyInst = new THREE.InstancedMesh(b2BodyGeo, b2Mat, b2Count);
-    b1BodyInst.frustumCulled = false;
-    b1HeadInst.frustumCulled = false;
-    b2BodyInst.frustumCulled = false;
+    const b1Count = isMob ? 64 : 136;
+    const b2Count = isMob ? 28 : 56;
+    const cloneCount = isMob ? 52 : 108;
+
+    // --- B1 Battle Droid Sculpted Silhouettes (hip origin Y=0, foot Y=-1.02, height ~2.30m) ---
+    const b1TorsoGeo = mergeSculptedParts([
+      new THREE.CylinderGeometry(0.16, 0.12, 0.15, 6).translate(0, 0.04, 0), // pelvis
+      new THREE.CylinderGeometry(0.065, 0.07, 0.30, 6).translate(0, 0.22, -0.01), // slender droid spine
+      new THREE.CylinderGeometry(0.24, 0.13, 0.32, 6).scale(1.05, 1, 0.68).translate(0, 0.50, 0.02), // angular ribcage chest
+      new THREE.SphereGeometry(0.085, 6, 5).translate(-0.23, 0.62, 0), // left shoulder joint
+      new THREE.SphereGeometry(0.085, 6, 5).translate(0.23, 0.62, 0), // right shoulder joint
+      new THREE.BoxGeometry(0.24, 0.34, 0.16).translate(0, 0.54, -0.17), // comlink backpack
+      new THREE.CylinderGeometry(0.014, 0.018, 0.44, 5).translate(-0.07, 0.90, -0.21), // comlink antenna L
+      new THREE.CylinderGeometry(0.014, 0.018, 0.32, 5).translate(0.07, 0.84, -0.21), // comlink antenna R
+      new THREE.CylinderGeometry(0.045, 0.055, 0.26, 6).rotateX(0.32).translate(0, 0.78, 0.06), // forward-canting skinny neck
+      new THREE.SphereGeometry(0.11, 7, 5).scale(0.9, 0.88, 1.35).translate(0, 0.98, 0.12), // B1 elongated dome cranium
+      new THREE.CylinderGeometry(0.048, 0.095, 0.32, 6).rotateX(Math.PI * 0.5 + 0.18).translate(0, 0.92, 0.28), // B1 tapered forward snout
+      new THREE.CylinderGeometry(0.045, 0.04, 0.28, 5).rotateX(-0.26).rotateZ(-0.18).translate(-0.25, 0.48, 0.06), // L upper arm
+      new THREE.CylinderGeometry(0.045, 0.04, 0.28, 5).rotateX(-0.32).rotateZ(0.18).translate(0.25, 0.48, 0.08), // R upper arm
+      new THREE.CylinderGeometry(0.038, 0.034, 0.28, 5).rotateX(1.22).rotateY(0.55).translate(-0.14, 0.40, 0.24), // L forearm reaching rifle
+      new THREE.CylinderGeometry(0.038, 0.034, 0.28, 5).rotateX(1.28).rotateY(-0.36).translate(0.15, 0.38, 0.24), // R forearm at grip
+    ]);
+    const b1RifleGeo = mergeSculptedParts([
+      new THREE.BoxGeometry(0.14, 0.035, 0.05).translate(0, 0.96, 0.23), // recessed black droid photoreceptors
+      new THREE.BoxGeometry(0.065, 0.12, 0.36).translate(0.03, 0.42, 0.36), // E-5 blaster receiver
+      new THREE.CylinderGeometry(0.024, 0.028, 0.52, 6).rotateX(Math.PI / 2).translate(0.03, 0.44, 0.62), // E-5 extended barrel
+      new THREE.CylinderGeometry(0.034, 0.026, 0.08, 6).rotateX(Math.PI / 2).translate(0.03, 0.44, 0.89), // flared muzzle tip
+      new THREE.BoxGeometry(0.05, 0.14, 0.06).rotateX(-0.28).translate(0.03, 0.33, 0.28), // pistol grip
+    ]);
+    const b1LegGeo = mergeSculptedParts([
+      new THREE.SphereGeometry(0.065, 5, 4).translate(0, 0, 0), // hip pivot ball
+      new THREE.CylinderGeometry(0.052, 0.042, 0.46, 5).translate(0, -0.25, 0.01), // thin femur
+      new THREE.SphereGeometry(0.052, 5, 4).translate(0, -0.49, 0.02), // knee joint
+      new THREE.CylinderGeometry(0.044, 0.034, 0.46, 5).translate(0, -0.74, -0.01), // thin shin
+      new THREE.BoxGeometry(0.11, 0.075, 0.24).translate(0, -0.985, 0.06), // mechanical flat foot
+    ]);
+
+    // --- B2 Super Battle Droid Sculpted Silhouettes (hip origin Y=0, foot Y=-1.08, height ~2.45m) ---
+    const b2TorsoGeo = mergeSculptedParts([
+      new THREE.CylinderGeometry(0.24, 0.20, 0.20, 7).translate(0, 0.06, 0), // armored pelvis
+      new THREE.CylinderGeometry(0.18, 0.20, 0.20, 7).translate(0, 0.24, 0), // metallic waist
+      new THREE.CylinderGeometry(0.42, 0.22, 0.46, 8).scale(1.12, 1, 0.78).translate(0, 0.56, 0.03), // broad V-chest prow
+      new THREE.SphereGeometry(0.32, 8, 6).scale(1.18, 0.85, 0.96).translate(0, 0.86, -0.02), // hunched B2 armored shoulder-cowl (neckless head-dome!)
+      new THREE.SphereGeometry(0.13, 7, 5).scale(0.86, 0.88, 1.05).translate(0, 0.78, 0.23), // recessed B2 faceplate brow
+      new THREE.SphereGeometry(0.18, 7, 5).translate(-0.42, 0.68, 0), // heavy L pauldron
+      new THREE.SphereGeometry(0.18, 7, 5).translate(0.42, 0.68, 0), // heavy R pauldron
+      new THREE.CapsuleGeometry(0.085, 0.26, 2, 6).rotateX(-0.22).translate(-0.44, 0.46, 0.08), // L upper arm
+      new THREE.CapsuleGeometry(0.08, 0.24, 2, 6).rotateX(1.05).translate(-0.40, 0.30, 0.26), // L armored forearm
+      new THREE.CapsuleGeometry(0.09, 0.26, 2, 6).rotateX(-0.35).translate(0.44, 0.48, 0.10), // R upper arm
+      new THREE.CylinderGeometry(0.11, 0.095, 0.42, 7).rotateX(Math.PI * 0.5 - 0.12).translate(0.42, 0.44, 0.38), // heavy wrist cannon gauntlet
+    ]);
+    const b2DetailGeo = mergeSculptedParts([
+      new THREE.SphereGeometry(0.055, 6, 5).translate(0, 0.63, 0.30), // crimson chest optic sensor
+      new THREE.CylinderGeometry(0.028, 0.028, 0.14, 6).rotateX(Math.PI / 2).translate(0.38, 0.47, 0.61), // twin wrist blaster barrel L
+      new THREE.CylinderGeometry(0.028, 0.028, 0.14, 6).rotateX(Math.PI / 2).translate(0.46, 0.47, 0.61), // twin wrist blaster barrel R
+    ]);
+    const b2LegGeo = mergeSculptedParts([
+      new THREE.SphereGeometry(0.11, 6, 5).translate(0, 0, 0), // hip joint
+      new THREE.CapsuleGeometry(0.115, 0.32, 2, 6).translate(0, -0.26, 0), // thick armored thigh
+      new THREE.SphereGeometry(0.11, 6, 5).translate(0, -0.52, 0.03), // knee plate
+      new THREE.CylinderGeometry(0.115, 0.095, 0.46, 6).translate(0, -0.78, 0), // wide shin armor
+      new THREE.BoxGeometry(0.22, 0.11, 0.34).translate(0, -1.025, 0.06), // heavy armored foot
+    ]);
+
+    // --- Phase-I Clone Trooper Sculpted Silhouettes (hip origin Y=0, foot Y=-1.00, height ~2.30m) ---
+    const cloneArmorGeo = mergeSculptedParts([
+      new THREE.CylinderGeometry(0.20, 0.16, 0.18, 7).scale(1.06, 1, 0.82).translate(0, 0.05, 0), // pelvic armor & utility belt
+      new THREE.CapsuleGeometry(0.16, 0.24, 2, 7).scale(1.12, 1, 0.78).translate(0, 0.28, 0), // contoured abdomen
+      new THREE.CylinderGeometry(0.25, 0.19, 0.30, 8).scale(1.14, 1, 0.82).translate(0, 0.52, 0.02), // armored breastplate
+      new THREE.BoxGeometry(0.24, 0.32, 0.14).translate(0, 0.50, -0.17), // dorsal survival pack
+      new THREE.SphereGeometry(0.125, 7, 5).scale(1.0, 1.05, 1.15).translate(-0.27, 0.58, 0), // rounded pauldron L
+      new THREE.SphereGeometry(0.125, 7, 5).scale(1.0, 1.05, 1.15).translate(0.27, 0.58, 0), // rounded pauldron R
+      new THREE.CapsuleGeometry(0.068, 0.22, 2, 6).rotateX(-0.36).rotateZ(-0.18).translate(-0.29, 0.44, 0.08), // L upper arm
+      new THREE.CapsuleGeometry(0.062, 0.22, 2, 6).rotateX(1.18).rotateY(0.58).translate(-0.16, 0.38, 0.25), // L vambrace on rifle
+      new THREE.CapsuleGeometry(0.068, 0.22, 2, 6).rotateX(-0.42).rotateZ(0.18).translate(0.29, 0.44, 0.09), // R upper arm
+      new THREE.CapsuleGeometry(0.062, 0.22, 2, 6).rotateX(1.22).rotateY(-0.38).translate(0.16, 0.36, 0.25), // R vambrace at stock
+      new THREE.SphereGeometry(0.185, 8, 6).scale(0.95, 1.02, 1.08).translate(0, 0.94, 0.01), // Phase-I dome helmet
+      new THREE.CylinderGeometry(0.17, 0.14, 0.22, 8).scale(0.95, 1, 1.05).translate(0, 0.84, 0.03), // flared cheek/chin faceplate
+      new THREE.BoxGeometry(0.055, 0.11, 0.28).rotateX(-0.18).translate(0, 1.12, -0.02), // iconic Phase-I dorsal fin crest
+    ]);
+    const cloneTrimGeo = mergeSculptedParts([
+      new THREE.SphereGeometry(0.132, 7, 5).scale(1.02, 0.52, 1.18).translate(-0.275, 0.62, 0), // L colored pauldron crown
+      new THREE.SphereGeometry(0.132, 7, 5).scale(1.02, 0.52, 1.18).translate(0.275, 0.62, 0), // R colored pauldron crown
+      new THREE.BoxGeometry(0.062, 0.08, 0.26).rotateX(-0.18).translate(0, 1.16, -0.02), // rank stripe on dorsal fin
+      new THREE.BoxGeometry(0.22, 0.12, 0.05).translate(0, 0.56, 0.175), // colored chest rank flash
+      new THREE.CylinderGeometry(0.072, 0.068, 0.14, 6).rotateX(1.22).rotateY(-0.38).translate(0.17, 0.37, 0.24), // R forearm rank band
+    ]);
+    const cloneVisorRifleGeo = mergeSculptedParts([
+      new THREE.CylinderGeometry(0.082, 0.092, 0.12, 6).translate(0, 0.71, 0), // black body-glove neck seal
+      new THREE.CylinderGeometry(0.175, 0.165, 0.08, 7).scale(1.08, 1, 0.82).translate(0, 0.14, 0), // waist seal/belt shadow
+      new THREE.BoxGeometry(0.24, 0.055, 0.08).translate(0, 0.90, 0.165), // iconic Phase-I black T-visor brow
+      new THREE.BoxGeometry(0.055, 0.14, 0.09).translate(0, 0.82, 0.17), // iconic Phase-I vertical T-visor stem
+      new THREE.BoxGeometry(0.075, 0.12, 0.42).translate(0.02, 0.39, 0.38), // DC-15A Clone rifle body
+      new THREE.CylinderGeometry(0.026, 0.030, 0.58, 6).rotateX(Math.PI / 2).translate(0.02, 0.42, 0.68), // long DC-15A barrel
+      new THREE.BoxGeometry(0.055, 0.12, 0.18).rotateX(-0.18).translate(0.05, 0.35, 0.16), // DC-15A buttstock tucked to shoulder
+    ]);
+    const cloneLegGeo = mergeSculptedParts([
+      new THREE.SphereGeometry(0.075, 5, 4).translate(0, 0, 0), // hip joint
+      new THREE.CapsuleGeometry(0.085, 0.30, 2, 6).translate(0, -0.24, 0), // armored thigh
+      new THREE.BoxGeometry(0.13, 0.10, 0.08).translate(0, -0.49, 0.065), // white knee pad
+      new THREE.CylinderGeometry(0.082, 0.065, 0.42, 6).translate(0, -0.72, 0), // shin greave
+      new THREE.BoxGeometry(0.14, 0.10, 0.28).translate(0, -0.95, 0.05), // clone combat boot
+    ]);
+
+    const b1TorsoMat = pbrMat(0xffffff, 0.56, 0.22);
+    const b1RifleMat = pbrMat(0x252a32, 0.42, 0.72);
+    const b1LegMat = pbrMat(0xcbb086, 0.58, 0.22);
+    const b2TorsoMat = pbrMat(0xffffff, 0.34, 0.76);
+    const b2DetailMat = new THREE.MeshBasicMaterial({ color: 0xff3b28 });
+    const b2LegMat = pbrMat(0x465264, 0.38, 0.74);
+    const cloneArmorMat = pbrMat(0xeef1f5, 0.34, 0.16);
+    const cloneTrimMat = pbrMat(0xffffff, 0.42, 0.20);
+    const cloneVisorRifleMat = pbrMat(0x161a20, 0.30, 0.56);
+    const cloneLegMat = pbrMat(0xe4e8ed, 0.38, 0.18);
+
+    const b1TorsoInst = new THREE.InstancedMesh(b1TorsoGeo, b1TorsoMat, b1Count);
+    const b1RifleInst = new THREE.InstancedMesh(b1RifleGeo, b1RifleMat, b1Count);
+    const b1LegLInst = new THREE.InstancedMesh(b1LegGeo, b1LegMat, b1Count);
+    const b1LegRInst = new THREE.InstancedMesh(b1LegGeo, b1LegMat, b1Count);
+    const b2TorsoInst = new THREE.InstancedMesh(b2TorsoGeo, b2TorsoMat, b2Count);
+    const b2DetailInst = new THREE.InstancedMesh(b2DetailGeo, b2DetailMat, b2Count);
+    const b2LegLInst = new THREE.InstancedMesh(b2LegGeo, b2LegMat, b2Count);
+    const b2LegRInst = new THREE.InstancedMesh(b2LegGeo, b2LegMat, b2Count);
+    const cloneArmorInst = new THREE.InstancedMesh(cloneArmorGeo, cloneArmorMat, cloneCount);
+    const cloneTrimInst = new THREE.InstancedMesh(cloneTrimGeo, cloneTrimMat, cloneCount);
+    const cloneVisorRifleInst = new THREE.InstancedMesh(cloneVisorRifleGeo, cloneVisorRifleMat, cloneCount);
+    const cloneLegLInst = new THREE.InstancedMesh(cloneLegGeo, cloneLegMat, cloneCount);
+    const cloneLegRInst = new THREE.InstancedMesh(cloneLegGeo, cloneLegMat, cloneCount);
+    for (const inst of [
+      b1TorsoInst,
+      b1RifleInst,
+      b1LegLInst,
+      b1LegRInst,
+      b2TorsoInst,
+      b2DetailInst,
+      b2LegLInst,
+      b2LegRInst,
+      cloneArmorInst,
+      cloneTrimInst,
+      cloneVisorRifleInst,
+      cloneLegLInst,
+      cloneLegRInst,
+    ]) {
+      inst.frustumCulled = false;
+    }
 
     const squadCenters: [number, number][] = [
-      [-430, -135],
-      [-280, -95],
-      [-150, -130],
-      [-35, -88],
-      [95, -125],
-      [235, -92],
-      [410, -130],
+      [-455, -165],
+      [-345, -105],
+      [-230, -170],
+      [-125, -75],
+      [-20, -135],
+      [95, -68],
+      [210, -145],
+      [330, -85],
+      [445, -160],
     ];
+    const cB1Tan = new THREE.Color(0xdfb882);
+    const cB1Rust = new THREE.Color(0xc86b44);
+    const cB1OomCmd = new THREE.Color(0xdab24f);
+    const cB1Security = new THREE.Color(0xc98b68);
+    const cB2Blue = new THREE.Color(0x526176);
+    const cB2Dark = new THREE.Color(0x3f4c5e);
     for (let i = 0; i < b1Count; i++) {
       const sq = squadCenters[i % squadCenters.length];
       const rank = Math.floor(i / squadCenters.length);
-      const col = rank % 6;
-      const row = Math.floor(rank / 6);
-      const hx = sq[0] + (col - 2.5) * 4.4 + (rnd() - 0.5) * 1.4;
-      const hz = sq[1] - row * 5.2 + (rnd() - 0.5) * 1.6;
+      const col = rank % 5;
+      const row = Math.floor(rank / 5);
+      const hx = sq[0] + (col - 2.0) * 5.2 + (rnd() - 0.5) * 2.2;
+      const hz = sq[1] - row * 6.5 + (rnd() - 0.5) * 2.4;
+      const spd = 7.4 + rnd() * 2.6;
       this.geonosisInfantry.push({
         homeX: hx,
         homeZ: hz,
         x: hx,
         z: hz,
-        speed: 2.8 + rnd() * 0.9,
+        vx: (rnd() - 0.5) * 2.0,
+        vz: spd,
+        speed: spd,
         phase: rnd() * Math.PI * 2,
-        yaw: (rnd() - 0.5) * 0.25,
-        scale: 1.05 + rnd() * 0.16,
+        yaw: (rnd() - 0.5) * 0.35,
+        scale: 1.32 + rnd() * 0.18,
         isB2: false,
+        state: i % 4 === 0 ? 'sprint' : i % 3 === 0 ? 'fire' : 'advance',
+        stateT: 0.6 + rnd() * 2.2,
+        flankDir: i % 2 === 0 ? 1 : -1,
+        fallT: 0,
+        fallDir: rnd() < 0.5 ? -1 : 1,
       });
+      b1TorsoInst.setColorAt(i, i % 9 === 0 ? cB1OomCmd : i % 4 === 0 ? cB1Rust : i % 3 === 0 ? cB1Security : cB1Tan);
     }
+    if (b1TorsoInst.instanceColor) b1TorsoInst.instanceColor.needsUpdate = true;
+
     for (let i = 0; i < b2Count; i++) {
       const sq = squadCenters[i % squadCenters.length];
       const rank = Math.floor(i / squadCenters.length);
       const col = rank % 4;
       const row = Math.floor(rank / 4);
-      const hx = sq[0] + (col - 1.5) * 5.6 + (rnd() - 0.5) * 1.4;
-      const hz = sq[1] + 14 - row * 5.0 + (rnd() - 0.5) * 1.4;
+      const hx = sq[0] + (col - 1.5) * 6.2 + (rnd() - 0.5) * 2.0;
+      const hz = sq[1] + 22 - row * 6.2 + (rnd() - 0.5) * 2.0;
+      const spd = 6.0 + rnd() * 1.8;
       this.geonosisInfantry.push({
         homeX: hx,
         homeZ: hz,
         x: hx,
         z: hz,
-        speed: 2.3 + rnd() * 0.7,
+        vx: 0,
+        vz: spd,
+        speed: spd,
         phase: rnd() * Math.PI * 2,
-        yaw: (rnd() - 0.5) * 0.22,
-        scale: 1.12 + rnd() * 0.14,
+        yaw: (rnd() - 0.5) * 0.25,
+        scale: 1.38 + rnd() * 0.16,
         isB2: true,
+        state: i % 3 === 0 ? 'fire' : 'advance',
+        stateT: 0.8 + rnd() * 2.2,
+        flankDir: i % 2 === 0 ? 1 : -1,
+        fallT: 0,
+        fallDir: rnd() < 0.5 ? -1 : 1,
       });
+      b2TorsoInst.setColorAt(i, i % 2 === 0 ? cB2Blue : cB2Dark);
     }
-    g.add(b1BodyInst, b1HeadInst, b2BodyInst);
-    this.geonosisB1BodyInst = b1BodyInst;
-    this.geonosisB1HeadInst = b1HeadInst;
-    this.geonosisB2BodyInst = b2BodyInst;
-
-    // Instanced Phase-I Clone Trooper squads (white armor + olive/crimson trim + finned Phase-I helmet, 3 draw calls!)
-    const cloneBodyGeo = new THREE.BoxGeometry(1.08, 2.55, 0.78);
-    const cloneTrimGeo = new THREE.BoxGeometry(1.18, 0.62, 0.84);
-    const cloneHelmetParts: THREE.BufferGeometry[] = [
-      new THREE.BoxGeometry(0.72, 0.76, 0.78), // Phase-I bucket visor dome
-      new THREE.BoxGeometry(0.18, 0.34, 0.72).translate(0, 0.52, -0.04), // Iconic Phase-I dorsal fin crest
-    ];
-    const cloneHelmetGeo = mergeGeometries(cloneHelmetParts, false) ?? cloneHelmetParts[0];
-    for (const p of cloneHelmetParts) if (p !== cloneHelmetGeo) p.dispose();
-    const cloneWhiteMat = pbrMat(0xe8eaec, 0.46, 0.18);
-    const cloneTrimMat = pbrMat(0xffffff, 0.52, 0.22);
-    const cloneHelmetMat = pbrMat(0xf0f2f5, 0.40, 0.20);
-
-    const cloneBodyInst = new THREE.InstancedMesh(cloneBodyGeo, cloneWhiteMat, cloneCount);
-    const cloneTrimInst = new THREE.InstancedMesh(cloneTrimGeo, cloneTrimMat, cloneCount);
-    const cloneHelmetInst = new THREE.InstancedMesh(cloneHelmetGeo, cloneHelmetMat, cloneCount);
-    cloneBodyInst.frustumCulled = false;
-    cloneTrimInst.frustumCulled = false;
-    cloneHelmetInst.frustumCulled = false;
+    if (b2TorsoInst.instanceColor) b2TorsoInst.instanceColor.needsUpdate = true;
 
     const cloneSquadCenters: [number, number][] = [
-      [-435, 345],
-      [-290, 315],
-      [-155, 350],
-      [-25, 305],
-      [110, 345],
-      [255, 315],
-      [415, 340],
+      [-450, 325],
+      [-335, 255],
+      [-220, 330],
+      [-115, 225],
+      [-10, 295],
+      [105, 235],
+      [220, 320],
+      [340, 250],
+      [445, 315],
     ];
-    const cCloneOlive = new THREE.Color(0x5d7244);
-    const cCloneCrimson = new THREE.Color(0x9e2a26);
-    const cCloneGold = new THREE.Color(0xc49538);
+    const cCloneWhite = new THREE.Color(0xe6eaef);
+    const cCloneOlive = new THREE.Color(0x5b7640);
+    const cCloneBlue = new THREE.Color(0x2c62b4);
+    const cCloneCrimson = new THREE.Color(0xa82a24);
+    const cCloneGold = new THREE.Color(0xc89634);
     for (let i = 0; i < cloneCount; i++) {
       const sq = cloneSquadCenters[i % cloneSquadCenters.length];
       const rank = Math.floor(i / cloneSquadCenters.length);
-      const col = rank % 6;
-      const row = Math.floor(rank / 6);
-      const hx = sq[0] + (col - 2.5) * 4.8 + (rnd() - 0.5) * 1.5;
-      const hz = sq[1] + row * 5.4 + (rnd() - 0.5) * 1.6;
+      const col = rank % 5;
+      const row = Math.floor(rank / 5);
+      const hx = sq[0] + (col - 2.0) * 5.4 + (rnd() - 0.5) * 2.2;
+      const hz = sq[1] + row * 6.4 + (rnd() - 0.5) * 2.2;
+      const spd = 8.2 + rnd() * 2.4;
       this.geonosisClones.push({
         homeX: hx,
         homeZ: hz,
         x: hx,
         z: hz,
-        speed: 3.1 + rnd() * 0.8,
+        vx: (rnd() - 0.5) * 2.2,
+        vz: -spd,
+        speed: spd,
         phase: rnd() * Math.PI * 2,
-        yaw: Math.PI + (rnd() - 0.5) * 0.24,
-        scale: 1.06 + rnd() * 0.14,
+        yaw: Math.PI + (rnd() - 0.5) * 0.35,
+        scale: 1.34 + rnd() * 0.16,
+        state: i % 4 === 0 ? 'sprint' : i % 3 === 0 ? 'flank' : 'advance',
+        stateT: 0.6 + rnd() * 2.1,
+        flankDir: i % 2 === 0 ? 1 : -1,
+        fallT: 0,
+        fallDir: rnd() < 0.5 ? -1 : 1,
       });
-      const trimCol = i % 7 === 0 ? cCloneGold : i % 3 === 0 ? cCloneCrimson : cCloneOlive;
+      const trimCol =
+        i % 13 === 0 ? cCloneGold : i % 7 === 0 ? cCloneCrimson : i % 5 === 0 ? cCloneBlue : i % 3 === 0 ? cCloneOlive : cCloneWhite;
       cloneTrimInst.setColorAt(i, trimCol);
     }
     if (cloneTrimInst.instanceColor) cloneTrimInst.instanceColor.needsUpdate = true;
-    g.add(cloneBodyInst, cloneTrimInst, cloneHelmetInst);
-    this.geonosisCloneBodyInst = cloneBodyInst;
+
+    g.add(
+      b1TorsoInst,
+      b1RifleInst,
+      b1LegLInst,
+      b1LegRInst,
+      b2TorsoInst,
+      b2DetailInst,
+      b2LegLInst,
+      b2LegRInst,
+      cloneArmorInst,
+      cloneTrimInst,
+      cloneVisorRifleInst,
+      cloneLegLInst,
+      cloneLegRInst,
+    );
+    this.geonosisB1TorsoInst = b1TorsoInst;
+    this.geonosisB1RifleInst = b1RifleInst;
+    this.geonosisB1LegLInst = b1LegLInst;
+    this.geonosisB1LegRInst = b1LegRInst;
+    this.geonosisB2TorsoInst = b2TorsoInst;
+    this.geonosisB2DetailInst = b2DetailInst;
+    this.geonosisB2LegLInst = b2LegLInst;
+    this.geonosisB2LegRInst = b2LegRInst;
+    this.geonosisCloneArmorInst = cloneArmorInst;
     this.geonosisCloneTrimInst = cloneTrimInst;
-    this.geonosisCloneHelmetInst = cloneHelmetInst;
+    this.geonosisCloneVisorRifleInst = cloneVisorRifleInst;
+    this.geonosisCloneLegLInst = cloneLegLInst;
+    this.geonosisCloneLegRInst = cloneLegRInst;
+
+    // 4D. Scenic High-Speed CIS STAP & Republic BARC Ground Speeder Cavalry (ZERO score / ZERO ticket impact!)
+    const stapHalf = isMob ? 4 : 8;
+    const barcHalf = isMob ? 4 : 8;
+    const stapBodyGeo = mergeSculptedParts([
+      new THREE.CylinderGeometry(0.46, 0.24, 0.42, 8).translate(0, 0.1, 0), // ventral repulsor turbine shroud
+      new THREE.BoxGeometry(0.28, 2.2, 0.34).rotateX(0.28).translate(0, 1.15, 0.25), // swept bronze-tan STAP fuselage
+      new THREE.BoxGeometry(2.1, 0.14, 0.48).translate(0, 1.65, 0.65), // swept twin steering vanes
+      new THREE.CylinderGeometry(0.05, 0.06, 1.25, 5).rotateX(Math.PI / 2).translate(-0.28, 1.2, 0.92), // laser prong L
+      new THREE.CylinderGeometry(0.05, 0.06, 1.25, 5).rotateX(Math.PI / 2).translate(0.28, 1.2, 0.92), // laser prong R
+      new THREE.CylinderGeometry(0.18, 0.12, 0.82, 6).translate(0, 1.25, -0.35), // perched B1 pilot torso
+      new THREE.CylinderGeometry(0.05, 0.09, 0.46, 6).rotateX(Math.PI * 0.5 + 0.25).translate(0, 1.88, -0.10), // pilot B1 head
+    ]);
+    const stapGlowGeo = mergeSculptedParts([
+      new THREE.CylinderGeometry(0.42, 0.42, 0.12, 8).translate(0, -0.12, 0), // hovering repulsor disc glow
+      new THREE.SphereGeometry(0.14, 6, 5).translate(0, 1.68, 0.68), // control console glow
+    ]);
+    const barcBodyGeo = mergeSculptedParts([
+      new THREE.CylinderGeometry(0.32, 0.38, 2.5, 8).rotateX(Math.PI / 2).translate(0, 0.65, -0.1), // main fuselage spine
+      new THREE.BoxGeometry(0.24, 0.24, 1.75).translate(-0.26, 0.68, 1.55), // forward fork vane L
+      new THREE.BoxGeometry(0.24, 0.24, 1.75).translate(0.26, 0.68, 1.55), // forward fork vane R
+      new THREE.BoxGeometry(1.55, 0.12, 0.95).translate(0, 0.58, 0.72), // angled stabilizer fins
+      new THREE.CylinderGeometry(0.18, 0.22, 0.75, 6).rotateX(Math.PI / 2).translate(-0.26, 0.64, -1.25), // thruster pod L
+      new THREE.CylinderGeometry(0.18, 0.22, 0.75, 6).rotateX(Math.PI / 2).translate(0.26, 0.64, -1.25), // thruster pod R
+    ]);
+    const barcRiderGeo = mergeSculptedParts([
+      new THREE.CylinderGeometry(0.22, 0.16, 0.85, 6).rotateX(0.48).translate(0, 1.25, -0.15), // forward-leaning Clone rider torso
+      new THREE.SphereGeometry(0.21, 7, 5).translate(0, 1.78, 0.12), // Phase-I clone helmet
+      new THREE.BoxGeometry(0.06, 0.12, 0.28).rotateX(-0.18).translate(0, 1.97, 0.08), // Phase-I dorsal helmet crest
+      new THREE.CapsuleGeometry(0.075, 0.45, 2, 5).rotateX(0.95).translate(-0.24, 1.32, 0.26), // arm L on handlebars
+      new THREE.CapsuleGeometry(0.075, 0.45, 2, 5).rotateX(0.95).translate(0.24, 1.32, 0.26), // arm R on handlebars
+    ]);
+
+    const stapBodyInst = new THREE.InstancedMesh(stapBodyGeo, pbrMat(0xba8f5e, 0.48, 0.34), stapHalf);
+    const stapGlowInst = new THREE.InstancedMesh(stapGlowGeo, new THREE.MeshBasicMaterial({ color: 0xff8c28 }), stapHalf);
+    const barcBodyInst = new THREE.InstancedMesh(barcBodyGeo, pbrMat(0x9e2c26, 0.38, 0.42), barcHalf);
+    const barcRiderInst = new THREE.InstancedMesh(barcRiderGeo, pbrMat(0xeef1f5, 0.34, 0.18), barcHalf);
+    for (const inst of [stapBodyInst, stapGlowInst, barcBodyInst, barcRiderInst]) {
+      inst.frustumCulled = false;
+    }
+
+    for (let i = 0; i < stapHalf + barcHalf; i++) {
+      const isEmp = i < stapHalf;
+      const laneIdx = isEmp ? i : i - stapHalf;
+      const cx = (laneIdx / Math.max(1, (isEmp ? stapHalf : barcHalf) - 1) - 0.5) * 760;
+      const cz = isEmp ? -85 + (laneIdx % 3) * 55 : 195 - (laneIdx % 3) * 55;
+      const rx = 125 + (laneIdx % 3) * 42;
+      const rz = 95 + (laneIdx % 2) * 38;
+      this.geonosisSpeeders.push({
+        faction: isEmp ? 'empire' : 'alliance',
+        centerX: cx,
+        centerZ: cz,
+        rx,
+        rz,
+        phase: (i / (stapHalf + barcHalf)) * Math.PI * 2,
+        omega: (laneIdx % 2 === 0 ? 1 : -1) * (0.28 + (laneIdx % 3) * 0.055),
+        hoverH: isEmp ? 3.8 + (laneIdx % 2) * 1.1 : 2.9 + (laneIdx % 2) * 0.9,
+        x: cx,
+        y: geonosisHeightAt(cx, cz) + 4,
+        z: cz,
+        yaw: 0,
+        roll: 0,
+        fireCD: 0.35 + (i % 4) * 0.32,
+        dustAcc: rnd() * 0.2,
+      });
+    }
+    g.add(stapBodyInst, stapGlowInst, barcBodyInst, barcRiderInst);
+    this.geonosisStapBodyInst = stapBodyInst;
+    this.geonosisStapGlowInst = stapGlowInst;
+    this.geonosisBarcBodyInst = barcBodyInst;
+    this.geonosisBarcRiderInst = barcRiderInst;
 
     // 5. Intense Episode II Ground Sandstorm Dust Sheets, Swirling Wall Ribbons, Wind Streaks & Puffs
     const dustMat = new THREE.ShaderMaterial({
@@ -19075,19 +19428,61 @@ export class StarshipAssaultMode {
       }
     }
 
-    // 4. Animate 5 Republic AT-TE Walkers marching North & firing cyan mass-driver cannons at Core Ships
+    // 4. Animate 5 Republic AT-TE Walkers marching North & continuously maneuvering across the Geonosis frontline
     for (let i = 0; i < this.geonosisAttes.length; i++) {
       const w = this.geonosisAttes[i];
       if (w.alive) {
-        const marching = w.pos.z > w.haltZ;
-        if (marching) {
-          w.pos.z -= w.speed * dt;
-          w.walkPhase += dt * 2.4;
+        const approaching = w.pos.z > w.haltZ + 8 && w.patrolPhase === i * 1.35;
+        let stepX = 0;
+        let stepZ = 0;
+        let curSpeed = w.speed;
+        if (approaching) {
+          stepX = Math.sin(this.elapsed * 0.26 + i * 1.7) * w.speed * 0.25;
+          stepZ = -w.speed;
+        } else {
+          w.patrolPhase += dt * (0.14 + (i % 2) * 0.03);
+          const tgtX = clamp(w.homeX + Math.sin(w.patrolPhase) * 62, -490, 490);
+          const tgtZ = w.haltZ + 38 + Math.sin(w.patrolPhase * 2.0) * 28;
+          const dx = tgtX - w.pos.x;
+          const dz = tgtZ - w.pos.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 1) {
+            curSpeed = w.speed * 0.78;
+            stepX = (dx / dist) * curSpeed;
+            stepZ = (dz / dist) * curSpeed;
+          } else {
+            curSpeed = 0;
+          }
+        }
+        w.pos.x = clamp(w.pos.x + stepX * dt, -500, 500);
+        w.pos.z += stepZ * dt;
+        w.walkPhase += dt * (curSpeed > 0.5 ? 2.8 : 0.4);
+        if (curSpeed > 0.5) {
+          const wantYaw = Math.atan2(stepX, stepZ) + Math.PI;
+          let dYaw = wantYaw - w.yaw;
+          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          w.yaw += dYaw * Math.min(1, dt * 1.8);
         }
         w.pos.y = geonosisHeightAt(w.pos.x, w.pos.z);
         w.group.position.copy(w.pos);
+        w.group.rotation.y = w.yaw;
         w.colliderPos.set(w.pos.x, w.pos.y + 8, w.pos.z);
         w.objRef.pos.set(w.pos.x, w.pos.y + 10, w.pos.z);
+
+        w.dustAcc += dt;
+        if (curSpeed > 1.5 && w.dustAcc >= (this.game.isMobileGraphics ? 0.9 : 0.45)) {
+          w.dustAcc = 0;
+          _v5.set(w.pos.x + (this.rnd() - 0.5) * 10, w.pos.y + 1.2, w.pos.z + (this.rnd() - 0.5) * 12);
+          this.game.fx.smoke(_v5, _v6.set(0, 4.5, 2), 1, {
+            color: 0xc97b46,
+            life: 1.5,
+            startSize: 3.4,
+            endSize: 11.5,
+            opacity: 0.44,
+            spread: 3.5,
+          });
+        }
 
         // Track nearest CIS target or Core Ship for AT-TE dorsal mass-driver cannon aim
         let wantTurYaw = Math.sin(this.elapsed * 0.4 + i) * 0.28;
@@ -19100,11 +19495,10 @@ export class StarshipAssaultMode {
           const tz = aimCis ? aimCis.pos.z : aimCore!.baseZ;
           const dx = tx - w.pos.x;
           const dz = tz - w.pos.z;
-          // AT-TE faces -Z (rotation.y = Math.PI)
-          let relY = Math.atan2(dx, dz) - Math.PI;
+          let relY = Math.atan2(dx, dz) - w.yaw;
           while (relY > Math.PI) relY -= Math.PI * 2;
           while (relY < -Math.PI) relY += Math.PI * 2;
-          wantTurYaw = clamp(relY, -1.15, 1.15);
+          wantTurYaw = clamp(relY, -1.25, 1.25);
           wantTurPitch = clamp(-Math.atan2(ty - (w.pos.y + 11), Math.max(15, Math.hypot(dx, dz))), -0.22, 0.35);
         }
         w.turretYaw = lerp(w.turretYaw, wantTurYaw, Math.min(1, dt * 3.2));
@@ -19123,13 +19517,13 @@ export class StarshipAssaultMode {
           }
           w.rig.update({
             dt: stepDt,
-            speed: marching ? w.speed : 0,
+            speed: curSpeed,
             turretYaw: w.turretYaw,
             turretPitch: w.turretPitch,
             collapse: 0,
           });
         } else if (w.mixer) {
-          if (marching) {
+          if (curSpeed > 0.5) {
             if (this.game.isMobileGraphics) {
               w.mixerAcc += dt;
               if (w.mixerAcc >= 1 / 30) {
@@ -19140,7 +19534,7 @@ export class StarshipAssaultMode {
               w.mixer.update(dt);
             }
           }
-        } else if (w.fallback && marching) {
+        } else if (w.fallback && curSpeed > 0.5) {
           w.bodyPivot.position.y = Math.abs(Math.sin(w.walkPhase * 2)) * 0.45;
           for (let l = 0; l < w.fallbackLegs.length; l++) {
             w.fallbackLegs[l].rotation.x = Math.sin(w.walkPhase + (l % 2) * Math.PI) * 0.25;
@@ -19242,15 +19636,62 @@ export class StarshipAssaultMode {
     for (let i = 0; i < this.geonosisCisUnits.length; i++) {
       const u = this.geonosisCisUnits[i];
       if (u.alive) {
-        const advancing = u.pos.z < u.haltZ;
-        if (advancing) {
-          u.pos.z += u.speed * dt;
+        const approaching = u.pos.z < u.haltZ - 6 && u.patrolPhase === i * 1.15;
+        let stepX = 0;
+        let stepZ = 0;
+        let curSpeed = u.speed;
+        if (approaching) {
+          stepX = Math.sin(this.elapsed * 0.42 + i * 1.5) * u.speed * 0.3;
+          stepZ = u.speed;
+        } else {
+          const omega = u.kind === 'hailfire' ? 0.34 : u.kind === 'aat' ? 0.22 : 0.16;
+          u.patrolPhase += dt * omega;
+          const rx = u.kind === 'hailfire' ? 92 : u.kind === 'aat' ? 72 : 44;
+          const rz = u.kind === 'hailfire' ? 44 : u.kind === 'aat' ? 32 : 24;
+          const tgtX = clamp(u.homeX + Math.sin(u.patrolPhase) * rx, -505, 505);
+          const tgtZ = u.haltZ - 14 + Math.sin(u.patrolPhase * 2.0) * rz;
+          const dx = tgtX - u.pos.x;
+          const dz = tgtZ - u.pos.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 1) {
+            curSpeed = u.speed * 0.85;
+            stepX = (dx / dist) * curSpeed;
+            stepZ = (dz / dist) * curSpeed;
+          }
         }
-        u.phase += dt * (u.kind === 'aat' ? 2.2 : 3.2);
+        u.pos.x = clamp(u.pos.x + stepX * dt, -515, 515);
+        u.pos.z += stepZ * dt;
+        u.phase += dt * (u.kind === 'aat' ? 2.6 : 3.6);
+        if (curSpeed > 0.5) {
+          const wantYaw = Math.atan2(stepX, stepZ);
+          let dYaw = wantYaw - u.yaw;
+          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          u.yaw += dYaw * Math.min(1, dt * 2.6);
+        }
         u.pos.y = geonosisHeightAt(u.pos.x, u.pos.z);
         u.group.position.copy(u.pos);
+        u.group.rotation.y = u.yaw;
         u.colliderPos.set(u.pos.x, u.pos.y + 5.5, u.pos.z);
         u.objRef.pos.set(u.pos.x, u.pos.y + 6.5, u.pos.z);
+
+        u.dustAcc += dt;
+        if (
+          (u.kind === 'hailfire' || u.kind === 'aat') &&
+          curSpeed > 2 &&
+          u.dustAcc >= (this.game.isMobileGraphics ? 0.55 : 0.26)
+        ) {
+          u.dustAcc = 0;
+          _v5.set(u.pos.x - Math.sin(u.yaw) * 4, u.pos.y + 1.0, u.pos.z - Math.cos(u.yaw) * 4);
+          this.game.fx.smoke(_v5, _v6.set(0, 3.8, -1.5), 1, {
+            color: 0xcc7e46,
+            life: 1.25,
+            startSize: u.kind === 'hailfire' ? 2.6 : 3.4,
+            endSize: u.kind === 'hailfire' ? 9.5 : 11.0,
+            opacity: 0.42,
+            spread: 2.5,
+          });
+        }
 
         // Smoothly aim articulated CIS turret / dish / missile rack toward Republic AT-TE line (or skyward AA when sweeping!)
         let wantAimYaw = Math.sin(u.phase * 0.32 + i) * 0.42;
@@ -19261,14 +19702,20 @@ export class StarshipAssaultMode {
           const dx = _v4.x - u.pos.x;
           const dy = _v4.y - (u.pos.y + u.muzzleLocal.y);
           const dz = _v4.z - u.pos.z;
-          wantAimYaw = clamp(Math.atan2(dx, Math.max(10, dz)), -1.2, 1.2);
+          let relY = Math.atan2(dx, dz) - u.yaw;
+          while (relY > Math.PI) relY -= Math.PI * 2;
+          while (relY < -Math.PI) relY += Math.PI * 2;
+          wantAimYaw = clamp(relY, -1.45, 1.45);
           wantAimPitch = clamp(-Math.atan2(dy, Math.max(12, Math.hypot(dx, dz))), -0.68, 0.25);
         } else if (liveAttes.length > 0) {
           const tgt = liveAttes[i % liveAttes.length];
           const dx = tgt.pos.x - u.pos.x;
           const dy = tgt.pos.y + 8 - (u.pos.y + 7);
           const dz = tgt.pos.z - u.pos.z;
-          wantAimYaw = clamp(Math.atan2(dx, Math.max(10, dz)), -1.1, 1.1);
+          let relY = Math.atan2(dx, dz) - u.yaw;
+          while (relY > Math.PI) relY -= Math.PI * 2;
+          while (relY < -Math.PI) relY += Math.PI * 2;
+          wantAimYaw = clamp(relY, -1.35, 1.35);
           wantAimPitch = clamp(-Math.atan2(dy, Math.max(12, Math.hypot(dx, dz))), -0.32, 0.22);
         }
         u.aimYaw = lerp(u.aimYaw, wantAimYaw, Math.min(1, dt * 3.5));
@@ -19284,7 +19731,7 @@ export class StarshipAssaultMode {
         } else if (u.hailfireRig) {
           u.hailfireRig.update({
             dt,
-            speed: advancing ? u.speed / 1.55 : 0,
+            speed: curSpeed / 1.55,
             rackPitch: u.salvoLeft > 0 ? -0.46 : u.aimPitch - 0.22,
             phase: u.phase,
             collapse: 0,
@@ -19292,7 +19739,7 @@ export class StarshipAssaultMode {
         } else if (u.spiderRig) {
           u.spiderRig.update({
             walkPhase: u.phase,
-            strideAmp: advancing ? 1.0 : 0.14,
+            strideAmp: curSpeed > 0.5 ? 1.0 : 0.14,
             turretYaw: u.aimYaw,
             turretPitch: u.aimPitch,
             collapse: 0,
@@ -19300,10 +19747,10 @@ export class StarshipAssaultMode {
         } else if (u.kind === 'aat') {
           u.bodyPivot.position.y = 0.55 + Math.sin(u.phase) * 0.42;
           u.bodyPivot.rotation.z = Math.sin(u.phase * 0.7) * 0.04;
-        } else if (u.kind === 'hailfire' && advancing) {
+        } else if (u.kind === 'hailfire' && curSpeed > 0.5) {
           u.bodyPivot.position.y = Math.abs(Math.sin(u.phase * 2.1)) * 0.24;
           u.bodyPivot.rotation.z = Math.sin(u.phase * 1.1) * 0.035;
-        } else if (advancing) {
+        } else if (curSpeed > 0.5) {
           u.bodyPivot.position.y = Math.abs(Math.sin(u.phase * 1.5)) * 0.45;
           for (let li = 0; li < u.legs.length; li++) {
             u.legs[li].rotation.x = Math.sin(u.phase + (li % 2) * Math.PI) * 0.24;
@@ -19499,14 +19946,19 @@ export class StarshipAssaultMode {
       if (activeRockets > 0) this.geonosisRocketInst.instanceMatrix.needsUpdate = true;
     }
 
-    // 4C. Update Instanced CIS B1/B2 Battle Droids + Phase-I Clone Troopers & Ambient Ground Firefights (ZERO score / ZERO ticket impact!)
+    // 4C. Articulated Striding CIS B1/B2 Battle Droids + Phase-I Clone Troopers & Dynamic Ground Firefights (ZERO score impact!)
     this.geonosisInfantryUpdateAcc += dt;
-    const infStep = this.game.isMobileGraphics ? 0.10 : 0.04;
+    const infStep = this.game.isMobileGraphics ? 0.055 : 0.025;
     if (
       this.geonosisInfantryUpdateAcc >= infStep &&
-      this.geonosisB1BodyInst &&
-      this.geonosisB1HeadInst &&
-      this.geonosisB2BodyInst
+      this.geonosisB1TorsoInst &&
+      this.geonosisB1RifleInst &&
+      this.geonosisB1LegLInst &&
+      this.geonosisB1LegRInst &&
+      this.geonosisB2TorsoInst &&
+      this.geonosisB2DetailInst &&
+      this.geonosisB2LegLInst &&
+      this.geonosisB2LegRInst
     ) {
       const idt = this.geonosisInfantryUpdateAcc;
       this.geonosisInfantryUpdateAcc = 0;
@@ -19515,90 +19967,401 @@ export class StarshipAssaultMode {
 
       for (let i = 0; i < this.geonosisInfantry.length; i++) {
         const s = this.geonosisInfantry[i];
-        if (s.z < 115) {
-          s.z += s.speed * idt;
-        } else {
-          s.z = s.homeZ - 45;
+        s.stateT -= idt;
+        if (s.stateT <= 0) {
+          if (s.state === 'down') {
+            s.x = clamp(s.homeX + (this.rnd() - 0.5) * 26, -505, 505);
+            s.z = s.homeZ - 55;
+            s.fallT = 0;
+            s.state = 'sprint';
+            s.stateT = 2.2 + this.rnd() * 1.8;
+          } else {
+            const roll = this.rnd();
+            if (roll < 0.03 && Math.abs(s.z) < 190) {
+              s.state = 'down';
+              s.stateT = 3.2 + this.rnd() * 2.2;
+              s.fallT = 0.001;
+              s.fallDir = this.rnd() < 0.5 ? -1 : 1;
+            } else if (roll < 0.34) {
+              s.state = 'sprint';
+              s.stateT = 1.6 + this.rnd() * 1.8;
+            } else if (roll < 0.62) {
+              s.state = 'flank';
+              s.flankDir = this.rnd() < 0.5 ? -1 : 1;
+              s.stateT = 1.4 + this.rnd() * 1.6;
+            } else if (roll < 0.84) {
+              s.state = 'fire';
+              s.stateT = 1.0 + this.rnd() * 1.4;
+            } else {
+              s.state = 'advance';
+              s.stateT = 1.8 + this.rnd() * 2.0;
+            }
+          }
         }
-        s.phase += idt * 5.2;
+
+        const hipY = s.isB2 ? 1.08 : 1.02;
+        const hipHalfW = s.isB2 ? 0.28 : 0.17;
+        let strideAmp = 0.56;
+        let leanX = 0.14;
+        if (s.state === 'down') {
+          s.fallT = Math.min(1, s.fallT + idt * 2.6);
+        } else {
+          let moveVx = 0;
+          let moveVz = s.speed;
+          if (s.state === 'sprint') {
+            moveVz = s.speed * 1.48;
+            moveVx = Math.sin(this.elapsed * 0.9 + i) * s.speed * 0.24;
+            strideAmp = 0.78;
+            leanX = 0.28;
+          } else if (s.state === 'flank') {
+            moveVx = s.flankDir * s.speed * 0.95;
+            moveVz = s.speed * 0.68;
+            strideAmp = 0.64;
+            leanX = 0.18;
+          } else if (s.state === 'fire') {
+            moveVx = s.flankDir * s.speed * 0.16;
+            moveVz = s.speed * 0.12;
+            strideAmp = 0.16;
+            leanX = 0.08;
+          } else {
+            moveVx = Math.sin(this.elapsed * 0.6 + i * 0.7) * s.speed * 0.22;
+            moveVz = s.speed;
+            strideAmp = 0.56;
+            leanX = 0.13;
+          }
+          s.vx = lerp(s.vx, moveVx, Math.min(1, idt * 6));
+          s.vz = lerp(s.vz, moveVz, Math.min(1, idt * 6));
+          s.x = clamp(s.x + s.vx * idt, -510, 510);
+          s.z += s.vz * idt;
+          if (s.z > 210) {
+            s.z = s.homeZ - 55;
+            s.x = clamp(s.homeX + (this.rnd() - 0.5) * 28, -505, 505);
+          }
+          const spd = Math.hypot(s.vx, s.vz);
+          const wantYaw = s.state === 'fire' ? (this.rnd() - 0.5) * 0.14 : Math.atan2(s.vx, Math.max(0.5, s.vz));
+          let dy = wantYaw - s.yaw;
+          while (dy > Math.PI) dy -= Math.PI * 2;
+          while (dy < -Math.PI) dy += Math.PI * 2;
+          s.yaw += dy * Math.min(1, idt * 7);
+          s.phase += idt * (2.6 + spd * 1.15);
+        }
+
         const gy = geonosisHeightAt(s.x, s.z);
-        const bob = Math.abs(Math.sin(s.phase)) * 0.28;
-        _q1.setFromAxisAngle(_upAxis, s.yaw + Math.sin(s.phase * 0.5) * 0.08);
+        const bob = s.fallT > 0 ? 0 : Math.abs(Math.sin(s.phase)) * 0.22 * (strideAmp / 0.65);
+        const worldHipY = lerp(gy + hipY * s.scale + bob, gy + 0.28 * s.scale, s.fallT);
+        const bodyPitch = lerp(leanX, s.fallDir * 1.46, s.fallT);
+        const bodyRoll = s.fallT > 0 ? s.fallDir * 0.22 : Math.cos(s.phase) * 0.04;
+        const sw = s.fallT > 0 ? s.fallT * 0.28 : Math.sin(s.phase) * strideAmp;
+        const legLPitch = s.fallT > 0 ? s.fallDir * 1.38 + sw : -sw;
+        const legRPitch = s.fallT > 0 ? s.fallDir * 1.42 - sw : sw;
+        const cosY = Math.cos(s.yaw);
+        const sinY = Math.sin(s.yaw);
+        const hipDx = cosY * hipHalfW * s.scale;
+        const hipDz = -sinY * hipHalfW * s.scale;
+
         _v4.setScalar(s.scale);
+        _e1.set(bodyPitch, s.yaw, bodyRoll, 'YXZ');
+        _q1.setFromEuler(_e1);
+        _v3.set(s.x, worldHipY, s.z);
+        _m4.compose(_v3, _q1, _v4);
+
         if (!s.isB2) {
-          _v3.set(s.x, gy + 1.3 * s.scale + bob, s.z);
-          _m4.compose(_v3, _q1, _v4);
-          this.geonosisB1BodyInst.setMatrixAt(b1Idx, _m4);
-          _v3.set(s.x, gy + 2.95 * s.scale + bob, s.z + 0.14);
-          _m4.compose(_v3, _q1, _v4);
-          this.geonosisB1HeadInst.setMatrixAt(b1Idx, _m4);
+          this.geonosisB1TorsoInst.setMatrixAt(b1Idx, _m4);
+          this.geonosisB1RifleInst.setMatrixAt(b1Idx, _m4);
+
+          _e1.set(legLPitch, s.yaw, 0, 'YXZ');
+          _q2.setFromEuler(_e1);
+          _v3.set(s.x + hipDx, worldHipY, s.z + hipDz);
+          _m4.compose(_v3, _q2, _v4);
+          this.geonosisB1LegLInst.setMatrixAt(b1Idx, _m4);
+
+          _e1.set(legRPitch, s.yaw, 0, 'YXZ');
+          _q2.setFromEuler(_e1);
+          _v3.set(s.x - hipDx, worldHipY, s.z - hipDz);
+          _m4.compose(_v3, _q2, _v4);
+          this.geonosisB1LegRInst.setMatrixAt(b1Idx, _m4);
           b1Idx++;
         } else {
-          _v3.set(s.x, gy + 1.55 * s.scale + bob * 0.7, s.z);
-          _m4.compose(_v3, _q1, _v4);
-          this.geonosisB2BodyInst.setMatrixAt(b2Idx, _m4);
+          this.geonosisB2TorsoInst.setMatrixAt(b2Idx, _m4);
+          this.geonosisB2DetailInst.setMatrixAt(b2Idx, _m4);
+
+          _e1.set(legLPitch, s.yaw, 0, 'YXZ');
+          _q2.setFromEuler(_e1);
+          _v3.set(s.x + hipDx, worldHipY, s.z + hipDz);
+          _m4.compose(_v3, _q2, _v4);
+          this.geonosisB2LegLInst.setMatrixAt(b2Idx, _m4);
+
+          _e1.set(legRPitch, s.yaw, 0, 'YXZ');
+          _q2.setFromEuler(_e1);
+          _v3.set(s.x - hipDx, worldHipY, s.z - hipDz);
+          _m4.compose(_v3, _q2, _v4);
+          this.geonosisB2LegRInst.setMatrixAt(b2Idx, _m4);
           b2Idx++;
         }
       }
-      this.geonosisB1BodyInst.instanceMatrix.needsUpdate = true;
-      this.geonosisB1HeadInst.instanceMatrix.needsUpdate = true;
-      this.geonosisB2BodyInst.instanceMatrix.needsUpdate = true;
+      this.geonosisB1TorsoInst.instanceMatrix.needsUpdate = true;
+      this.geonosisB1RifleInst.instanceMatrix.needsUpdate = true;
+      this.geonosisB1LegLInst.instanceMatrix.needsUpdate = true;
+      this.geonosisB1LegRInst.instanceMatrix.needsUpdate = true;
+      this.geonosisB2TorsoInst.instanceMatrix.needsUpdate = true;
+      this.geonosisB2DetailInst.instanceMatrix.needsUpdate = true;
+      this.geonosisB2LegLInst.instanceMatrix.needsUpdate = true;
+      this.geonosisB2LegRInst.instanceMatrix.needsUpdate = true;
 
-      if (this.geonosisCloneBodyInst && this.geonosisCloneTrimInst && this.geonosisCloneHelmetInst) {
+      if (
+        this.geonosisCloneArmorInst &&
+        this.geonosisCloneTrimInst &&
+        this.geonosisCloneVisorRifleInst &&
+        this.geonosisCloneLegLInst &&
+        this.geonosisCloneLegRInst
+      ) {
         for (let i = 0; i < this.geonosisClones.length; i++) {
           const cl = this.geonosisClones[i];
-          if (cl.z > -40) {
-            cl.z -= cl.speed * idt;
-          } else {
-            cl.z = cl.homeZ + 35;
+          cl.stateT -= idt;
+          if (cl.stateT <= 0) {
+            if (cl.state === 'down') {
+              cl.x = clamp(cl.homeX + (this.rnd() - 0.5) * 26, -505, 505);
+              cl.z = cl.homeZ + 55;
+              cl.fallT = 0;
+              cl.state = 'sprint';
+              cl.stateT = 2.0 + this.rnd() * 1.8;
+            } else {
+              const roll = this.rnd();
+              if (roll < 0.025 && Math.abs(cl.z) < 190) {
+                cl.state = 'down';
+                cl.stateT = 3.2 + this.rnd() * 2.0;
+                cl.fallT = 0.001;
+                cl.fallDir = this.rnd() < 0.5 ? -1 : 1;
+              } else if (roll < 0.36) {
+                cl.state = 'sprint';
+                cl.stateT = 1.6 + this.rnd() * 1.8;
+              } else if (roll < 0.64) {
+                cl.state = 'flank';
+                cl.flankDir = this.rnd() < 0.5 ? -1 : 1;
+                cl.stateT = 1.3 + this.rnd() * 1.5;
+              } else if (roll < 0.84) {
+                cl.state = 'fire';
+                cl.stateT = 1.0 + this.rnd() * 1.3;
+              } else {
+                cl.state = 'advance';
+                cl.stateT = 1.7 + this.rnd() * 1.9;
+              }
+            }
           }
-          cl.phase += idt * 5.5;
+
+          let strideAmp = 0.58;
+          let leanX = 0.14;
+          if (cl.state === 'down') {
+            cl.fallT = Math.min(1, cl.fallT + idt * 2.6);
+          } else {
+            let moveVx = 0;
+            let moveVz = -cl.speed;
+            if (cl.state === 'sprint') {
+              moveVz = -cl.speed * 1.48;
+              moveVx = Math.sin(this.elapsed * 0.95 + i) * cl.speed * 0.24;
+              strideAmp = 0.80;
+              leanX = 0.27;
+            } else if (cl.state === 'flank') {
+              moveVx = cl.flankDir * cl.speed * 0.98;
+              moveVz = -cl.speed * 0.66;
+              strideAmp = 0.66;
+              leanX = 0.18;
+            } else if (cl.state === 'fire') {
+              moveVx = cl.flankDir * cl.speed * 0.16;
+              moveVz = -cl.speed * 0.12;
+              strideAmp = 0.16;
+              leanX = 0.08;
+            } else {
+              moveVx = Math.sin(this.elapsed * 0.65 + i * 0.8) * cl.speed * 0.24;
+              moveVz = -cl.speed;
+              strideAmp = 0.58;
+              leanX = 0.14;
+            }
+            cl.vx = lerp(cl.vx, moveVx, Math.min(1, idt * 6));
+            cl.vz = lerp(cl.vz, moveVz, Math.min(1, idt * 6));
+            cl.x = clamp(cl.x + cl.vx * idt, -510, 510);
+            cl.z += cl.vz * idt;
+            if (cl.z < -75) {
+              cl.z = cl.homeZ + 55;
+              cl.x = clamp(cl.homeX + (this.rnd() - 0.5) * 28, -505, 505);
+            }
+            const spd = Math.hypot(cl.vx, cl.vz);
+            const wantYaw = cl.state === 'fire' ? Math.PI + (this.rnd() - 0.5) * 0.14 : Math.atan2(cl.vx, cl.vz);
+            let dy = wantYaw - cl.yaw;
+            while (dy > Math.PI) dy -= Math.PI * 2;
+            while (dy < -Math.PI) dy += Math.PI * 2;
+            cl.yaw += dy * Math.min(1, idt * 7);
+            cl.phase += idt * (2.8 + spd * 1.15);
+          }
+
           const gy = geonosisHeightAt(cl.x, cl.z);
-          const bob = Math.abs(Math.sin(cl.phase)) * 0.26;
-          _q1.setFromAxisAngle(_upAxis, cl.yaw + Math.sin(cl.phase * 0.5) * 0.08);
+          const bob = cl.fallT > 0 ? 0 : Math.abs(Math.sin(cl.phase)) * 0.22 * (strideAmp / 0.65);
+          const worldHipY = lerp(gy + 1.0 * cl.scale + bob, gy + 0.26 * cl.scale, cl.fallT);
+          const bodyPitch = lerp(leanX, cl.fallDir * 1.46, cl.fallT);
+          const bodyRoll = cl.fallT > 0 ? cl.fallDir * 0.22 : Math.cos(cl.phase) * 0.04;
+          const sw = cl.fallT > 0 ? cl.fallT * 0.28 : Math.sin(cl.phase) * strideAmp;
+          const legLPitch = cl.fallT > 0 ? cl.fallDir * 1.38 + sw : -sw;
+          const legRPitch = cl.fallT > 0 ? cl.fallDir * 1.42 - sw : sw;
+          const cosY = Math.cos(cl.yaw);
+          const sinY = Math.sin(cl.yaw);
+          const hipDx = cosY * 0.19 * cl.scale;
+          const hipDz = -sinY * 0.19 * cl.scale;
+
           _v4.setScalar(cl.scale);
-          _v3.set(cl.x, gy + 1.28 * cl.scale + bob, cl.z);
+          _e1.set(bodyPitch, cl.yaw, bodyRoll, 'YXZ');
+          _q1.setFromEuler(_e1);
+          _v3.set(cl.x, worldHipY, cl.z);
           _m4.compose(_v3, _q1, _v4);
-          this.geonosisCloneBodyInst.setMatrixAt(i, _m4);
-          _v3.set(cl.x, gy + 1.88 * cl.scale + bob, cl.z);
-          _m4.compose(_v3, _q1, _v4);
+          this.geonosisCloneArmorInst.setMatrixAt(i, _m4);
           this.geonosisCloneTrimInst.setMatrixAt(i, _m4);
-          _v3.set(cl.x, gy + 2.92 * cl.scale + bob, cl.z);
-          _m4.compose(_v3, _q1, _v4);
-          this.geonosisCloneHelmetInst.setMatrixAt(i, _m4);
+          this.geonosisCloneVisorRifleInst.setMatrixAt(i, _m4);
+
+          _e1.set(legLPitch, cl.yaw, 0, 'YXZ');
+          _q2.setFromEuler(_e1);
+          _v3.set(cl.x + hipDx, worldHipY, cl.z + hipDz);
+          _m4.compose(_v3, _q2, _v4);
+          this.geonosisCloneLegLInst.setMatrixAt(i, _m4);
+
+          _e1.set(legRPitch, cl.yaw, 0, 'YXZ');
+          _q2.setFromEuler(_e1);
+          _v3.set(cl.x - hipDx, worldHipY, cl.z - hipDz);
+          _m4.compose(_v3, _q2, _v4);
+          this.geonosisCloneLegRInst.setMatrixAt(i, _m4);
         }
-        this.geonosisCloneBodyInst.instanceMatrix.needsUpdate = true;
+        this.geonosisCloneArmorInst.instanceMatrix.needsUpdate = true;
         this.geonosisCloneTrimInst.instanceMatrix.needsUpdate = true;
-        this.geonosisCloneHelmetInst.instanceMatrix.needsUpdate = true;
+        this.geonosisCloneVisorRifleInst.instanceMatrix.needsUpdate = true;
+        this.geonosisCloneLegLInst.instanceMatrix.needsUpdate = true;
+        this.geonosisCloneLegRInst.instanceMatrix.needsUpdate = true;
       }
+    }
+
+    // 4D. Update High-Speed CIS STAP & Republic BARC Ground Speeder Cavalry (ZERO score / ZERO ticket impact!)
+    if (
+      this.geonosisSpeeders.length > 0 &&
+      this.geonosisStapBodyInst &&
+      this.geonosisStapGlowInst &&
+      this.geonosisBarcBodyInst &&
+      this.geonosisBarcRiderInst
+    ) {
+      let stapIdx = 0;
+      let barcIdx = 0;
+      const spScale = 1.65;
+      _v4.setScalar(spScale);
+      for (let i = 0; i < this.geonosisSpeeders.length; i++) {
+        const sp = this.geonosisSpeeders[i];
+        sp.phase += sp.omega * dt;
+        const nx = clamp(sp.centerX + Math.sin(sp.phase) * sp.rx, -510, 510);
+        const nz = sp.centerZ + Math.sin(sp.phase * 2.0) * sp.rz;
+        const vx = Math.cos(sp.phase) * sp.rx * sp.omega;
+        const vz = 2.0 * Math.cos(sp.phase * 2.0) * sp.rz * sp.omega;
+        const wantYaw = Math.atan2(vx, vz);
+        let dYaw = wantYaw - sp.yaw;
+        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+        sp.yaw = wantYaw;
+        sp.roll = lerp(sp.roll, clamp(-dYaw * 6.5, -0.58, 0.58), Math.min(1, dt * 6));
+        const gy = geonosisHeightAt(nx, nz);
+        sp.x = nx;
+        sp.y = gy + sp.hoverH + Math.sin(this.elapsed * 5.2 + i) * 0.42;
+        sp.z = nz;
+
+        _e1.set(0.11, sp.yaw, sp.roll, 'YXZ');
+        _q1.setFromEuler(_e1);
+        _v3.set(sp.x, sp.y, sp.z);
+        _m4.compose(_v3, _q1, _v4);
+        if (sp.faction === 'empire') {
+          this.geonosisStapBodyInst.setMatrixAt(stapIdx, _m4);
+          this.geonosisStapGlowInst.setMatrixAt(stapIdx, _m4);
+          stapIdx++;
+        } else {
+          this.geonosisBarcBodyInst.setMatrixAt(barcIdx, _m4);
+          this.geonosisBarcRiderInst.setMatrixAt(barcIdx, _m4);
+          barcIdx++;
+        }
+
+        sp.dustAcc += dt;
+        if (sp.dustAcc >= (this.game.isMobileGraphics ? 0.34 : 0.14)) {
+          sp.dustAcc = 0;
+          _v5.set(sp.x - Math.sin(sp.yaw) * 2.8, gy + 0.8, sp.z - Math.cos(sp.yaw) * 2.8);
+          this.game.fx.smoke(_v5, _v6.set(0, 3.2, 0), 1, {
+            color: 0xd0834a,
+            life: 0.95,
+            startSize: 2.0,
+            endSize: 7.2,
+            opacity: 0.44,
+            spread: 1.8,
+          });
+        }
+
+        sp.fireCD -= dt;
+        if (sp.fireCD <= 0) {
+          sp.fireCD = this.game.isMobileGraphics ? 1.15 : 0.55 + this.rnd() * 0.55;
+          _v1.set(sp.x, sp.y + 1.4, sp.z);
+          if (sp.faction === 'empire' && this.geonosisClones.length > 0) {
+            const tgt = this.geonosisClones[Math.floor(this.rnd() * this.geonosisClones.length)];
+            _v2.set(tgt.x - sp.x, geonosisHeightAt(tgt.x, tgt.z) + 2 - _v1.y, tgt.z - sp.z);
+            const d = _v2.length();
+            if (d < 460) {
+              const spd = 340;
+              _v2.divideScalar(Math.max(1, d)).multiplyScalar(spd);
+              this.spawnVisualBolt(_v1, _v2, 'empire', false, 0, 0xff3c28, Math.min(1.4, d / spd), 12, 1.5);
+            }
+          } else if (sp.faction === 'alliance' && this.geonosisInfantry.length > 0) {
+            const tgt = this.geonosisInfantry[Math.floor(this.rnd() * this.geonosisInfantry.length)];
+            _v2.set(tgt.x - sp.x, geonosisHeightAt(tgt.x, tgt.z) + 2 - _v1.y, tgt.z - sp.z);
+            const d = _v2.length();
+            if (d < 460) {
+              const spd = 350;
+              _v2.divideScalar(Math.max(1, d)).multiplyScalar(spd);
+              this.spawnVisualBolt(_v1, _v2, 'alliance', false, 0, 0x42ccff, Math.min(1.4, d / spd), 12, 1.5);
+            }
+          }
+        }
+      }
+      this.geonosisStapBodyInst.instanceMatrix.needsUpdate = true;
+      this.geonosisStapGlowInst.instanceMatrix.needsUpdate = true;
+      this.geonosisBarcBodyInst.instanceMatrix.needsUpdate = true;
+      this.geonosisBarcRiderInst.instanceMatrix.needsUpdate = true;
     }
 
     // Dense alternating ambient blue Clone vs red Droid blaster firefights (damage = 0 visual bolts ONLY: ZERO score / ZERO ticket impact!)
     this.geonosisInfantryFireCD -= dt;
     if (this.geonosisInfantryFireCD <= 0 && this.geonosisInfantry.length > 0 && this.geonosisClones.length > 0) {
-      this.geonosisInfantryFireCD = this.game.isMobileGraphics ? 0.11 : 0.055;
-      const bursts = this.game.isMobileGraphics ? 1 : 2;
+      this.geonosisInfantryFireCD = this.game.isMobileGraphics ? 0.085 : 0.036;
+      const bursts = this.game.isMobileGraphics ? 1 : 3;
       for (let b = 0; b < bursts; b++) {
         const droid = this.geonosisInfantry[Math.floor(this.rnd() * this.geonosisInfantry.length)];
         const clone = this.geonosisClones[Math.floor(this.rnd() * this.geonosisClones.length)];
-        const dy = geonosisHeightAt(droid.x, droid.z) + 2.4;
-        const cy = geonosisHeightAt(clone.x, clone.z) + 2.4;
+        if (droid.state === 'down' || clone.state === 'down') continue;
+        const dy = geonosisHeightAt(droid.x, droid.z) + 2.2;
+        const cy = geonosisHeightAt(clone.x, clone.z) + 2.2;
         if (this.rnd() < 0.5) {
           // CIS Droid red blaster fire toward Phase-I Clone Trooper line (visual-only, dmg = 0)
           _v1.set(droid.x, dy, droid.z);
-          _v2.set(clone.x + (this.rnd() - 0.5) * 28 - droid.x, cy + (this.rnd() - 0.5) * 4 - dy, clone.z + (this.rnd() - 0.5) * 22 - droid.z);
+          _v3.set(clone.x + (this.rnd() - 0.5) * 24, cy + (this.rnd() - 0.5) * 3.5, clone.z + (this.rnd() - 0.5) * 20);
+          _v2.copy(_v3).sub(_v1);
           const d = _v2.length();
-          const spd = 305;
+          const spd = 315;
           _v2.divideScalar(Math.max(1, d)).multiplyScalar(spd);
           this.spawnVisualBolt(_v1, _v2, 'empire', false, 0, 0xff3628, Math.min(1.5, d / spd), 11, 1.45);
+          if (!this.game.isMobileGraphics && this.rnd() < 0.25) {
+            this.game.fx.flash(_v1, 0xff462c, 2.2, 0.08);
+            this.game.fx.burst(_v3, 0xff6e32, 4, 9, { life: 0.28, gravity: 6, drag: 1.5 });
+          }
         } else {
           // Republic Phase-I Clone Trooper blue DC-15 blaster fire into CIS Droid ranks (visual-only, dmg = 0)
           _v1.set(clone.x, cy, clone.z);
-          _v2.set(droid.x + (this.rnd() - 0.5) * 28 - clone.x, dy + (this.rnd() - 0.5) * 4 - cy, droid.z + (this.rnd() - 0.5) * 22 - clone.z);
+          _v3.set(droid.x + (this.rnd() - 0.5) * 24, dy + (this.rnd() - 0.5) * 3.5, droid.z + (this.rnd() - 0.5) * 20);
+          _v2.copy(_v3).sub(_v1);
           const d = _v2.length();
-          const spd = 320;
+          const spd = 330;
           _v2.divideScalar(Math.max(1, d)).multiplyScalar(spd);
           this.spawnVisualBolt(_v1, _v2, 'alliance', false, 0, 0x3ec8ff, Math.min(1.5, d / spd), 11, 1.45);
+          if (!this.game.isMobileGraphics && this.rnd() < 0.25) {
+            this.game.fx.flash(_v1, 0x52dcff, 2.2, 0.08);
+            this.game.fx.burst(_v3, 0x5ed8ff, 4, 9, { life: 0.28, gravity: 6, drag: 1.5 });
+          }
         }
       }
     }

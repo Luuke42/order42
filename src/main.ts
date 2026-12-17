@@ -114,7 +114,6 @@ const sc3dCredit = document.getElementById('sc3dCredit')!;
 const sc3dFeatureBar = document.getElementById('sc3dFeatureBar')!;
 const sc3dResetCamBtn = document.getElementById('sc3dResetCamBtn') as HTMLButtonElement;
 const sc3dBackBtn = document.getElementById('sc3dBackBtn') as HTMLButtonElement;
-const swScreenWipe = document.getElementById('swScreenWipe')!;
 
 const missionCategoryTabs = document.getElementById('missionCategoryTabs')!;
 const squadronCrumb = document.getElementById('squadronCrumb')!;
@@ -220,6 +219,27 @@ const campaignCpLabel = document.getElementById('campaignCpLabel');
 const campaignProgBadge = document.getElementById('campaignProgBadge');
 const campaignAlignBadge = document.getElementById('campaignAlignBadge');
 const missionComplete = document.getElementById('missionComplete')!;
+let battleEndWipeBusy = false;
+let battleEndTimer1 = 0;
+let battleEndTimer2 = 0;
+const cancelBattleEndTransition = () => {
+  if (battleEndTimer1) {
+    window.clearTimeout(battleEndTimer1);
+    battleEndTimer1 = 0;
+  }
+  if (battleEndTimer2) {
+    window.clearTimeout(battleEndTimer2);
+    battleEndTimer2 = 0;
+  }
+  battleEndWipeBusy = false;
+  missionComplete.classList.remove('swWipeReveal');
+  assaultResult.classList.remove('swWipeReveal');
+  const hudEl = document.getElementById('hud');
+  if (hudEl) {
+    hudEl.style.transition = '';
+    hudEl.style.opacity = '';
+  }
+};
 const mcReplayBtn = document.getElementById('mcReplayBtn') as HTMLButtonElement;
 const mcReturnBtn = document.getElementById('mcReturnBtn') as HTMLButtonElement;
 const hangarOverlay = document.getElementById('hangarOverlay')!;
@@ -3193,6 +3213,7 @@ const resume = (g: Game) => {
   menuOverlay.style.display = 'none';
   galaxyFx.syncVisible();
   menuPreview3d.syncVisible();
+  cancelBattleEndTransition();
   missionComplete.style.display = 'none';
   assaultResult.style.display = 'none';
   g.started = true;
@@ -4138,9 +4159,13 @@ async function ensureGame(): Promise<Game | null> {
       g.onStartRequest = () => {
         runAction(visibleMenuBtns()[menuIdx]?.dataset.act || 'view:assault');
       };
-      let battleEndWipeBusy = false;
-      const runBattleEndTransition = (outcome: 'victory' | 'defeat', onReveal: () => void) => {
+      const runBattleEndTransition = (
+        outcome: 'victory' | 'defeat',
+        targetEl: HTMLElement,
+        onReveal: () => void,
+      ) => {
         if (battleEndWipeBusy) {
+          cancelBattleEndTransition();
           onReveal();
           return;
         }
@@ -4148,28 +4173,25 @@ async function ensureGame(): Promise<Game | null> {
         g.audio.battleEndFanfare(outcome);
         const hudEl = document.getElementById('hud');
         if (hudEl) {
-          hudEl.style.transition = 'opacity 0.55s ease';
+          hudEl.style.transition = 'opacity 0.4s ease';
           hudEl.style.opacity = '0';
         }
-        window.setTimeout(() => {
-          swScreenWipe.classList.remove('wipingOut');
-          void swScreenWipe.offsetWidth;
-          swScreenWipe.classList.add('wipingIn');
-          window.setTimeout(() => {
-            onReveal();
+        battleEndTimer1 = window.setTimeout(() => {
+          battleEndTimer1 = 0;
+          targetEl.classList.remove('swWipeReveal');
+          onReveal();
+          void targetEl.offsetWidth;
+          targetEl.classList.add('swWipeReveal');
+          battleEndTimer2 = window.setTimeout(() => {
+            battleEndTimer2 = 0;
+            targetEl.classList.remove('swWipeReveal');
             if (hudEl) {
               hudEl.style.transition = '';
               hudEl.style.opacity = '';
             }
-            swScreenWipe.classList.remove('wipingIn');
-            void swScreenWipe.offsetWidth;
-            swScreenWipe.classList.add('wipingOut');
-            window.setTimeout(() => {
-              swScreenWipe.classList.remove('wipingOut');
-              battleEndWipeBusy = false;
-            }, 660);
-          }, 620);
-        }, 580);
+            battleEndWipeBusy = false;
+          }, 800);
+        }, 420);
       };
 
       g.onMissionComplete = () => {
@@ -4413,7 +4435,7 @@ async function ensureGame(): Promise<Game | null> {
           if (mcTitle) mcTitle.textContent = 'Holocron Recovered';
           if (mcDesc) mcDesc.textContent = 'You escaped the Burning Jedi Temple, fought through the city, jungle, and orbital fleet battle, and recovered the Holocron on the Ice Moon.';
         }
-        runBattleEndTransition(missionWon ? 'victory' : 'defeat', () => {
+        runBattleEndTransition(missionWon ? 'victory' : 'defeat', missionComplete, () => {
           syncGamepadChrome();
           syncMcFocus(0);
           missionComplete.style.display = 'flex';
@@ -4436,7 +4458,7 @@ async function ensureGame(): Promise<Game | null> {
             .join(' | ');
           mcDesc.textContent = `Official ${pst.circuitName} circuit time: ${g.podrace.formatTime(pst.finishTime)}. Standings: ${summary}`;
         }
-        runBattleEndTransition(pst.place <= 2 ? 'victory' : 'defeat', () => {
+        runBattleEndTransition(pst.place <= 2 ? 'victory' : 'defeat', missionComplete, () => {
           syncGamepadChrome();
           syncMcFocus(0);
           missionComplete.style.display = 'flex';
@@ -4451,7 +4473,7 @@ async function ensureGame(): Promise<Game | null> {
         if (mcSub) mcSub.textContent = info.sub;
         if (mcTitle) mcTitle.textContent = info.title;
         if (mcDesc) mcDesc.textContent = info.desc;
-        runBattleEndTransition(info.won ? 'victory' : 'defeat', () => {
+        runBattleEndTransition(info.won ? 'victory' : 'defeat', missionComplete, () => {
           syncGamepadChrome();
           syncMcFocus(0);
           missionComplete.style.display = 'flex';
@@ -4684,7 +4706,7 @@ async function ensureGame(): Promise<Game | null> {
         g.input.exitLock();
         renderAssaultDebriefing(st);
         const won = st.winner === st.playerFaction;
-        runBattleEndTransition(won ? 'victory' : 'defeat', () => {
+        runBattleEndTransition(won ? 'victory' : 'defeat', assaultResult, () => {
           syncGamepadChrome();
           syncArFocus(0);
           arBody.scrollTop = 0;
@@ -4771,6 +4793,7 @@ const launchWithBattlefrontZoom = async (
   menuOverlay.style.display = 'none';
   galaxyFx.syncVisible();
   menuPreview3d.syncVisible();
+  cancelBattleEndTransition();
   missionComplete.style.display = 'none';
   assaultResult.style.display = 'none';
   assaultShipPickerOpen = false;
@@ -5620,6 +5643,7 @@ requestAnimationFrame(preMenuTick);
 
 mcReplayBtn.addEventListener('click', () => {
   clearRogueSquadronMedalCeremony();
+  cancelBattleEndTransition();
   missionComplete.style.display = 'none';
   if (game?.republicCommando?.active) {
     launchRepublicCommando();
@@ -5705,6 +5729,7 @@ const returnToMainMenu = () => {
   const rcHud = document.getElementById('rcVisorHud');
   if (rcHud) rcHud.style.display = 'none';
   cutsceneBanner.style.display = 'none';
+  cancelBattleEndTransition();
   missionComplete.style.display = 'none';
   assaultResult.style.display = 'none';
   hangarOverlayOpen = false;
