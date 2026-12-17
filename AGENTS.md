@@ -59,6 +59,8 @@ Violations are caught automatically by `npm run selftest` (`scripts/selftest.mjs
    - Never leak the hidden Act IV finale boss identity in UI copy, 3D Showcase definitions (`src/ui/menuPreview3d.ts`), patch notes, or `__GIT_CHANGELOG__`.
 5. **Submodule Isolation**:
    - NEVER touch, modify, or stage anything under `bmx-streets-mods/`.
+6. **Zero Local Absolute Paths**:
+   - Committed files (`src/`, `scripts/`, `docs/`, `AGENTS.md`) MUST NOT contain personal/workstation absolute directory paths or machine usernames. Reference repo-relative paths such as `raw_assets/` instead.
 
 ---
 

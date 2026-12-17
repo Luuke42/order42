@@ -249,6 +249,14 @@ export const SHIP_ABILITY_LOADOUTS: Record<ShipVariant, ShipAbilityLoadout> = {
     slot1: slot('afterburner', 'Sublight Boost', 'Boost'),
     slot2: slot('weapon_overcharge', 'Special Mods', 'QuadMod'),
   },
+  ravenclaw: {
+    slot1: slot('afterburner', 'Courier Overdrive', 'Boost'),
+    slot2: slot('shield_surge', 'Deflector Surge', 'Shield+'),
+  },
+  xwing_t70: {
+    slot1: slot('astromech_repair', 'BB-8 Repair', 'Repair'),
+    slot2: slot('weapon_overcharge', 'Black Leader Barrage', 'Barrage'),
+  },
   cloud_car: {
     slot1: slot('ecm_jammer', 'Sensor Jammer', 'Jammer'),
     slot2: slot('weapon_overcharge', 'Twin-Pod Barrage', 'Barrage'),

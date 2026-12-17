@@ -173,7 +173,9 @@ const tsFiles = walkFiles(path.join(ROOT, 'src'), '.ts');
     path.join(ROOT, 'vite.config.ts'),
     path.join(ROOT, 'AGENTS.md'),
     path.join(ROOT, 'scripts/selftest.mjs'),
+    path.join(ROOT, 'scripts/blender_overnight.py'),
     path.join(ROOT, 'docs/combat_design_notes.md'),
+    path.join(ROOT, 'docs/BLENDER_OVERNIGHT_PLAN.md'),
   ];
   const asciiErrors = [];
   for (const f of asciiTargets) {
@@ -214,12 +216,14 @@ const tsFiles = walkFiles(path.join(ROOT, 'src'), '.ts');
     }
   }
 
-  const designNotesPath = path.join(ROOT, 'docs/combat_design_notes.md');
-  if (fs.existsSync(designNotesPath)) {
-    const notesLines = fs.readFileSync(designNotesPath, 'utf8').split(/\r?\n/);
-    for (let i = 0; i < notesLines.length; i++) {
-      if (spoilerPattern.test(notesLines[i])) {
-        spoilerErrors.push(`docs/combat_design_notes.md:${i + 1}: spoiler term found in combat design notes`);
+  for (const docRel of ['docs/combat_design_notes.md', 'docs/BLENDER_OVERNIGHT_PLAN.md', 'scripts/blender_overnight.py']) {
+    const docPath = path.join(ROOT, docRel);
+    if (fs.existsSync(docPath)) {
+      const docLines = fs.readFileSync(docPath, 'utf8').split(/\r?\n/);
+      for (let i = 0; i < docLines.length; i++) {
+        if (spoilerPattern.test(docLines[i])) {
+          spoilerErrors.push(`${docRel}:${i + 1}: spoiler term found`);
+        }
       }
     }
   }
@@ -376,6 +380,39 @@ const tsFiles = walkFiles(path.join(ROOT, 'src'), '.ts');
   } catch (err) {
     fail('Git Hygiene Check', `git diff --cached failed: ${err.message}`);
   }
+}
+
+// ---------------------------------------------------------------------------
+// 8. Zero Local Folder Paths Check (no workstation paths in repo)
+// ---------------------------------------------------------------------------
+{
+  const localPathPattern = new RegExp(
+    '[A-Za-z]:[\\\\/]+Users[\\\\/]|/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/|' +
+      'lroe' + 'sele|' + 'IVV' + '5NET|' + 'order42' + '_assets',
+    'i'
+  );
+  const pathTargets = [
+    ...tsFiles,
+    path.join(ROOT, 'index.html'),
+    path.join(ROOT, 'vite.config.ts'),
+    path.join(ROOT, 'AGENTS.md'),
+    path.join(ROOT, 'scripts/selftest.mjs'),
+    path.join(ROOT, 'scripts/blender_overnight.py'),
+    path.join(ROOT, 'docs/combat_design_notes.md'),
+    path.join(ROOT, 'docs/BLENDER_OVERNIGHT_PLAN.md'),
+  ];
+  const pathErrors = [];
+  for (const f of pathTargets) {
+    if (!fs.existsSync(f)) continue;
+    const lines = fs.readFileSync(f, 'utf8').split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      if (localPathPattern.test(lines[i])) {
+        pathErrors.push(`${rel(f)}:${i + 1}: local filesystem path leaked`);
+      }
+    }
+  }
+  if (pathErrors.length === 0) ok('Zero Local Paths Check', `${pathTargets.length} files clean`);
+  else fail('Zero Local Paths Check', pathErrors);
 }
 
 console.log(`\nSelftest summary: ${passed} passed, ${failed} failed.`);

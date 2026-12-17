@@ -2620,6 +2620,7 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     variant === 'eta2_utapau' ||
     variant === 'uwing' ||
     variant === 'yt1300' ||
+    variant === 'ravenclaw' ||
     variant === 'lambda' ||
     variant === 'cis_shuttle' ||
     variant === 'ewing' ||
@@ -2858,7 +2859,7 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
       addEngine(-0.38, 0, -2.25, 0.85);
       addEngine(0.38, 0, -2.25, 0.85);
     }
-  } else if (variant === 'yt1300' || variant === 'firespray') {
+  } else if (variant === 'yt1300' || variant === 'ravenclaw' || variant === 'firespray') {
     const disc = new THREE.Mesh(
       new THREE.CylinderGeometry(2.8, 3.0, 0.95, 8),
       variant === 'firespray' ? rc.bountyGreen : rc.rebelIvory,
@@ -3077,6 +3078,7 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     lambda: 3.10,
     cis_shuttle: 3.10,
     yt1300: 4.80,
+    ravenclaw: 3.20,
     firespray: 3.10,
     cloud_car: 1.11,
     snowspeeder: 0.73,
@@ -3085,6 +3087,7 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     arc170: 2.28,
     uwing: 2.75,
     starfighter: 1.65,
+    xwing_t70: 1.65,
     z95: 1.58,
     ewing: 1.50,
   };

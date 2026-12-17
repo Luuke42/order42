@@ -216,6 +216,8 @@ const STARFIGHTER_DEFS: readonly {
   { variant: 'uwing', name: 'UT-60D U-Wing', faction: 'Rebel Alliance', role: 'Tactical Gunship / Transport', credit: FOTG_CREDIT },
   { variant: 'ewing', name: 'E-Wing Escort', faction: 'New Republic', role: 'Advanced Escort Fighter', credit: FOTG_CREDIT },
   { variant: 'yt1300', name: 'YT-1300 Corellian Freighter', faction: 'Rebel Alliance', role: 'Modified Light Freighter', credit: FOTG_CREDIT },
+  { variant: 'xwing_t70', name: "Black One (Poe Dameron's T-70)", faction: 'Resistance / Alliance Hero', role: 'Stealth T-70 X-Wing Interceptor', credit: FOTG_CREDIT },
+  { variant: 'ravenclaw', name: "Raven's Claw", faction: 'Jedi / Rebel Hero', role: 'Fast Corellian Courier', credit: '3D Model: Ravenclaw / Star Wars Asset Pack' },
   { variant: 'snowspeeder', name: 'T-47 Airspeeder (Snowspeeder)', faction: 'Rebel Alliance', role: 'Atmospheric Low-Altitude Striker', credit: FOTG_CREDIT },
   { variant: 'cloud_car', name: 'Storm IV Twin-Pod Cloud Car', faction: 'Bespin Wing Guard', role: 'Atmospheric Patrol Craft', credit: FOTG_CREDIT },
   { variant: 'tie_fighter', name: 'TIE/ln Starfighter', faction: 'Galactic Empire', role: 'Agile Fleet Interceptor', credit: FOTG_CREDIT },
