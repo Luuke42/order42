@@ -458,16 +458,22 @@ export class EscapeOrderCampaign {
     if (this.maceEta2) {
       await this.maceEta2.preloadCockpit();
     }
-    // Act I Coruscant Guard: warm the Phase II clone GLB cache so every Order 66 trooper and
-    // Captain CT-4119 spawn as the real rigged CloneTrooperSkin on frame 1 (no procedural boxes).
-    await Promise.all([
-      loadCloneTrooperSource('clone_p2', this.game.input.isMobile),
-      this.ensureCaptainSkin(),
-    ]);
-    await Promise.all([
-      this.game.enemies.ensureTrooperSkinsReady(),
-      this.tythonWorld.preloadAssets(),
-    ]);
+    const isTythonOnly = this.freeRoamMode || this.phase === 'act3_tython';
+    const readyJobs: Promise<unknown>[] = [];
+    if (!isTythonOnly) {
+      // Act I Coruscant Guard: warm the Phase II clone GLB cache only outside standalone Tython play (saves ~65 MB mobile VRAM!)
+      readyJobs.push(
+        loadCloneTrooperSource('clone_p2', this.game.input.isMobile),
+        this.ensureCaptainSkin(),
+        this.game.enemies.ensureTrooperSkinsReady(),
+      );
+    }
+    if (isTythonOnly || !this.game.input.isMobile) {
+      readyJobs.push(this.tythonWorld.preloadAssets());
+    }
+    if (readyJobs.length > 0) {
+      await Promise.all(readyJobs);
+    }
   }
 
   /** Swap Captain CT-4119's placeholder for the real posed Phase II Coruscant Guard clone skin (once). */

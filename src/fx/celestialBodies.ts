@@ -138,6 +138,8 @@ export interface MoonOptions {
   skyBlend?: number;
   segments?: number;
   seed?: number;
+  /** Skip expensive 27-tap crater loop & derivative bump mapping on mobile GPUs. */
+  lite?: boolean;
 }
 
 export interface MoonHandle {
@@ -167,7 +169,76 @@ export function createMoon(opts: MoonOptions): MoonHandle {
   const mat = new THREE.ShaderMaterial({
     uniforms,
     vertexShader: SPHERE_VERT,
-    fragmentShader: /* glsl */ `
+    fragmentShader: opts.lite
+      ? /* glsl */ `
+      uniform vec3 uLightDir;
+      uniform float uTime;
+      uniform vec3 uSkyTint;
+      uniform float uSkyBlend;
+      uniform float uSeed;
+      uniform float uKind;
+      uniform float uVisibility;
+      varying vec3 vObj;
+      varying vec3 vWN;
+      varying vec3 vWP;
+      ${CELESTIAL_GLSL_NOISE}
+
+      void main() {
+        vec3 N = normalize(vWN);
+        vec3 V = normalize(cameraPosition - vWP);
+        vec3 L = normalize(uLightDir);
+        vec3 p = vObj + uSeed * 3.1;
+        int kind = int(uKind + 0.5);
+
+        float maria = cNoise3(p * 1.7) * 0.65 + cNoise3(p * 3.8) * 0.35;
+        float craters = cNoise3(p * 6.5) * 0.6 + cNoise3(p * 14.0) * 0.4;
+        float rays = smoothstep(0.66, 0.94, craters) * 0.35;
+        float ndl = dot(N, L);
+        float term = smoothstep(-0.06, 0.22, ndl);
+        float diff = max(ndl, 0.0) * term;
+        float ls = diff / max(0.25, diff + max(dot(N, V), 0.0)) * 1.5;
+        float lit = clamp(mix(diff, ls, 0.6) * (0.86 + craters * 0.28), 0.0, 1.38);
+
+        vec3 base;
+        vec3 emissive = vec3(0.0);
+        float emissiveA = 0.0;
+        if (kind == 0) {
+          base = mix(vec3(0.86, 0.92, 1.0), vec3(0.52, 0.62, 0.76), smoothstep(0.42, 0.62, maria));
+          base += rays * vec3(0.18, 0.2, 0.22);
+        } else if (kind == 1) {
+          base = mix(vec3(0.58, 0.54, 0.5), vec3(0.34, 0.31, 0.3), smoothstep(0.4, 0.66, maria));
+          base += rays * vec3(0.12);
+        } else if (kind == 2) {
+          base = mix(vec3(0.74, 0.84, 0.94), vec3(0.42, 0.5, 0.62), smoothstep(0.45, 0.65, maria));
+          base += rays * vec3(0.14, 0.16, 0.2);
+        } else if (kind == 3) {
+          base = mix(vec3(0.9, 0.95, 1.0), vec3(0.62, 0.78, 0.86), smoothstep(0.44, 0.64, maria));
+          base += rays * vec3(0.16, 0.2, 0.22);
+          float rim = pow(1.0 - max(dot(N, V), 0.0), 2.4);
+          emissive = vec3(0.42, 0.78, 0.95) * (0.16 + rim * 0.75) + vec3(0.25, 0.32, 0.36) * (1.0 - term) * 0.35;
+          emissiveA = 0.55 + rim * 0.45;
+        } else {
+          base = mix(vec3(0.11, 0.09, 0.1), vec3(0.2, 0.15, 0.14), smoothstep(0.4, 0.7, maria));
+          float fis = 1.0 - abs(cNoise3(p * 5.5 + vec3(0.0, uTime * 0.02, 0.0)) * 2.0 - 1.0);
+          float magma = pow(fis, 12.0) * 1.1;
+          emissive = vec3(1.0, 0.42, 0.08) * magma * 1.6;
+          float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * smoothstep(-0.25, 0.45, ndl);
+          emissive += vec3(1.0, 0.56, 0.22) * rim * 0.9;
+          emissiveA = clamp(magma * 1.5 + rim, 0.0, 1.0);
+        }
+
+        vec3 col = base * lit * 1.18 + base * 0.025 + emissive;
+        float alpha = 1.0;
+        if (uSkyBlend > 0.001) {
+          col = mix(col, col * 0.7 + uSkyTint * 0.45, uSkyBlend * 0.55);
+          float presence = clamp(lit * 1.35 + emissiveA, 0.0, 1.0);
+          alpha = mix(1.0, presence * 0.94 + 0.04, uSkyBlend);
+        }
+        gl_FragColor = vec4(col, alpha * uVisibility);
+        #include <colorspace_fragment>
+      }
+    `
+      : /* glsl */ `
       uniform vec3 uLightDir;
       uniform float uTime;
       uniform vec3 uSkyTint;

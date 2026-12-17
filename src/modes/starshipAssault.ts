@@ -34,6 +34,7 @@ import {
   cloneFotgModel,
   hasFotgModel,
   getCoruscantSkyboxTexture,
+  protectCustomShaderMaterial,
 } from '../entities/fotgModels';
 import {
   createAatRig,
@@ -817,37 +818,37 @@ function pbrMat(
 
 export function hothHeightAt(x: number, z: number): number {
   const absX = Math.abs(x);
-  // Central Echo Valley corridor runs north-south for AT-AT march
-  const valleyFlat = smoothstep(135, 340, absX);
-  const northWall = smoothstep(-360, -560, z);
-  const southRidge = smoothstep(520, 820, z);
+  // Wide central Echo Valley snow plains for 5-AT-AT assault + AT-ST escorts
+  const valleyFlat = smoothstep(360, 760, absX);
+  const northWall = smoothstep(-720, -1080, z);
+  const southRidge = smoothstep(980, 1450, z);
 
-  const n1 = fbm(x * 0.0022 + 11.4, z * 0.0022 - 5.2, 4);
-  const n2 = fbm(x * 0.0065 - 3.7, z * 0.0065 + 8.1, 3);
+  const n1 = fbm(x * 0.0018 + 11.4, z * 0.0018 - 5.2, 4);
+  const n2 = fbm(x * 0.0055 - 3.7, z * 0.0055 + 8.1, 3);
   const ridge = 1 - Math.abs(n2 * 2 - 1);
 
-  let h = 11 + n1 * 14 + n2 * 4;
-  // Jagged 110-190 m alpine flanking mountains
-  h += valleyFlat * (88 + ridge * 96 + n1 * 38);
-  // North Echo Base mountain range
-  h += northWall * (92 + ridge * 78 + n1 * 32);
-  // Gentle distant southern peaks
-  h += southRidge * (54 + ridge * 55);
+  let h = 11 + n1 * 15 + n2 * 4.5;
+  // Jagged 115-210 m alpine flanking mountains
+  h += valleyFlat * (94 + ridge * 102 + n1 * 42);
+  // North Echo Base glacier mountain massif
+  h += northWall * (102 + ridge * 86 + n1 * 36);
+  // Distant southern ridge peaks
+  h += southRidge * (58 + ridge * 60);
 
-  // Carve clean Echo Base Hangar 7 runway apron in front of z = -468 while raising a craggy glacier headwall directly above/behind it!
-  const hangarCut = gauss(x, z, 0, -418, 54);
+  // Carve clean Echo Base Hangar 7 runway apron in front of z = -820 while raising a craggy glacier headwall directly behind it
+  const hangarCut = gauss(x, z, 0, -760, 74);
   h = lerp(h, 16, hangarCut * 0.92);
-  const hangarHeadwall = gauss(x, z, 0, -508, 72);
-  h += hangarHeadwall * (48 + ridge * 32 + n1 * 16);
+  const hangarHeadwall = gauss(x, z, 0, -885, 96);
+  h += hangarHeadwall * (52 + ridge * 36 + n1 * 18);
 
-  // Elevated plateau saddle for the v-150 Planetary Ion Cannon at (-110, -430)
-  const ionPad = gauss(x, z, -110, -430, 58);
-  h = lerp(h, 46, ionPad * 0.88);
+  // Elevated plateau saddle far on West Ridge for v-150 Planetary Ion Cannon (-420, -730)
+  const ionPad = gauss(x, z, -420, -730, 78);
+  h = lerp(h, 62, ionPad * 0.88);
 
-  // Flatten Shield Generator shelves
-  const genA = gauss(x, z, 88, -420, 44);
-  const genB = gauss(x, z, 155, -390, 44);
-  h = lerp(h, 28, Math.max(genA, genB) * 0.85);
+  // Flatten Shield Generator shelves far over on East Ridge (~680-820 m from Ion Cannon!)
+  const genA = gauss(x, z, 260, -740, 62);
+  const genB = gauss(x, z, 390, -685, 62);
+  h = lerp(h, 34, Math.max(genA, genB) * 0.86);
 
   return h;
 }
@@ -2388,8 +2389,65 @@ function enhanceScarifTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.Me
  * - Pale frost-rimed stratified alpine limestone/ice cliffs strictly on steep high-altitude crags (>54 deg)
  * - View-dependent diamond-dust micro-ice-crystal specular sparkles
  */
+/** Lightweight 60 FPS mobile Hoth snow shader (1 texture fetch, 1 noise call, MeshLambertMaterial, zero derivatives). */
+function createMobileHothTerrainMaterial(colorHex = 0xffffff): THREE.MeshLambertMaterial {
+  const mat = new THREE.MeshLambertMaterial({
+    color: colorHex,
+    vertexColors: colorHex === 0xffffff,
+  });
+  mat.customProgramCacheKey = () => 'hoth-glacier-terrain-mob-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uPhotoSnow = getTerrainPhotoUniform('hoth_snow');
+    injectSaWorldVaryings(shader);
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uPhotoSnow;
+        varying vec3 vSaWorldPos;
+        varying vec3 vSaWorldNorm;
+        ${SA_GLSL_NOISE}`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        {
+          vec3 wp = vSaWorldPos;
+          float slope = clamp(1.0 - vSaWorldNorm.y, 0.0, 1.0);
+          float drift = saNoise2(wp.xz * 0.025);
+          float snowTex = texture2D(uPhotoSnow, wp.xz * 0.045).g;
+          float snowMod = mix(0.88, 1.06, snowTex);
+          vec3 snowCol = mix(vec3(0.68, 0.82, 0.96), vec3(0.97, 0.99, 1.03), smoothstep(0.22, 0.78, drift)) * snowMod;
+          float lanes = (
+            exp(-pow((wp.x + 280.0) / 14.0, 2.0)) +
+            exp(-pow((wp.x + 150.0) / 14.0, 2.0)) +
+            exp(-pow((wp.x - 20.0) / 14.0, 2.0)) +
+            exp(-pow((wp.x - 195.0) / 14.0, 2.0)) +
+            exp(-pow((wp.x - 295.0) / 14.0, 2.0))
+          ) * smoothstep(-440.0, -340.0, wp.z) * (1.0 - smoothstep(520.0, 740.0, wp.z));
+          float trackMask = clamp(lanes * 0.55, 0.0, 0.6) * (1.0 - smoothstep(0.08, 0.22, slope));
+          snowCol = mix(snowCol, vec3(0.58, 0.72, 0.88) * snowMod, trackMask);
+          vec3 slateCol = mix(vec3(0.36, 0.45, 0.58), vec3(0.76, 0.84, 0.94), smoothstep(0.25, 0.80, drift));
+          float rockMask = smoothstep(0.38, 0.72, slope) * smoothstep(28.0, 68.0, wp.y);
+          diffuseColor.rgb = mix(snowCol, slateCol, rockMask);
+        }`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        {
+          float slopeE = clamp(1.0 - vSaWorldNorm.y, 0.0, 1.0);
+          float snowCover = 1.0 - smoothstep(0.40, 0.74, slopeE) * 0.65;
+          totalEmissiveRadiance += vec3(0.036, 0.086, 0.165) * snowCover * (0.58 + 0.42 * max(vSaWorldNorm.y, 0.0));
+        }`,
+      );
+  };
+  protectCustomShaderMaterial(mat);
+  return mat;
+}
+
 function enhanceHothTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
-  mat.customProgramCacheKey = () => 'hoth-glacier-terrain-v5-bf2';
+  mat.customProgramCacheKey = () => 'hoth-glacier-terrain-v6-bf2';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uPhotoSnow = getTerrainPhotoUniform('hoth_snow');
     shader.uniforms.uPhotoRock = getTerrainPhotoUniform('tatooine_sandstone');
@@ -2435,10 +2493,15 @@ function enhanceHothTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.Mesh
           float icePatch = smoothstep(0.62, 0.88, driftMacro) * smoothstep(0.14, 0.38, slope);
           snowCol = mix(snowCol, deepIce * snowMod, icePatch * 0.45);
 
-          // Compacted AT-AT walker march trails in central Echo Valley & compacted Echo Base hangar apron
-          float walkerLane = (exp(-pow((wp.x + 125.0) / 11.0, 2.0)) + exp(-pow(wp.x / 11.0, 2.0)) + exp(-pow((wp.x - 135.0) / 11.0, 2.0)))
-                           * smoothstep(-40.0, 30.0, wp.z) * (1.0 - smoothstep(260.0, 460.0, wp.z));
-          float apronWear = exp(-pow(wp.x / 36.0, 2.0)) * smoothstep(-475.0, -445.0, wp.z) * (1.0 - smoothstep(-375.0, -320.0, wp.z));
+          // Compacted 5-lane AT-AT walker march trails across Echo Valley & Echo Base Hangar 7 snow apron
+          float walkerLane = (
+            exp(-pow((wp.x + 280.0) / 14.0, 2.0)) +
+            exp(-pow((wp.x + 150.0) / 14.0, 2.0)) +
+            exp(-pow((wp.x - 20.0) / 14.0, 2.0)) +
+            exp(-pow((wp.x - 195.0) / 14.0, 2.0)) +
+            exp(-pow((wp.x - 295.0) / 14.0, 2.0))
+          ) * smoothstep(-440.0, -340.0, wp.z) * (1.0 - smoothstep(540.0, 760.0, wp.z));
+          float apronWear = exp(-pow(wp.x / 46.0, 2.0)) * smoothstep(-825.0, -780.0, wp.z) * (1.0 - smoothstep(-690.0, -610.0, wp.z));
           float trackMask = clamp(walkerLane * 0.55 + apronWear * 0.45, 0.0, 0.65) * (1.0 - smoothstep(0.08, 0.22, slope));
           snowCol = mix(snowCol, vec3(0.60, 0.74, 0.89) * snowMod, trackMask);
 
@@ -5537,8 +5600,8 @@ export class StarshipAssaultMode {
           : { x: 0, y: 355, z: -1520, yaw: 0 };
       case 'hoth':
         return isAlliance
-          ? { x: 0, y: 248, z: -585, yaw: 0 }
-          : { x: 0, y: 215, z: 770, yaw: Math.PI };
+          ? { x: 0, y: 270, z: -960, yaw: 0 }
+          : { x: 0, y: 245, z: 1080, yaw: Math.PI };
       case 'scarif':
         // All starfighters spawn high in Scarif Orbit (y = 2,640+ m) above the planetary deflector shield!
         return isAlliance
@@ -5842,17 +5905,19 @@ export class StarshipAssaultMode {
               ? 2150
               : this.mapId === 'coruscant'
                 ? 1850
-                : this.mapId === 'geonosis'
-                  ? 1550
-                  : this.mapId === 'cloud_city'
-                    ? 1350
-                    : 1020;
+                : this.mapId === 'hoth'
+                  ? 1750
+                  : this.mapId === 'geonosis'
+                    ? 1550
+                    : this.mapId === 'cloud_city'
+                      ? 1350
+                      : 1020;
     if (radial > maxRadial) {
       _v1.set(-px, 0, -pz).normalize();
       _m4.lookAt(_v2.set(0, 0, 0), _v1.negate(), _upAxis);
       ship.q.slerp(_q1.setFromRotationMatrix(_m4), 1 - Math.exp(-2.2 * dt));
     }
-    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'endor_executor' ? 2200 : this.mapId === 'death_star' ? 920 : 680;
+    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'endor_executor' ? 2200 : this.mapId === 'death_star' ? 920 : this.mapId === 'hoth' ? 780 : 680;
     if (this.mapId === 'coruscant' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor') {
       const minFloorY = this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor' ? -1200 : -220;
       if (py < minFloorY) ship.pos.y = lerp(py, minFloorY + 5, Math.min(1, dt * 3));
@@ -8934,7 +8999,7 @@ export class StarshipAssaultMode {
     const hothSunDir = new THREE.Vector3(360, 420, 290).normalize();
     const isMobileHoth = this.game.input.isMobile;
     const hothSkyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(6800, 48, 28),
+      new THREE.SphereGeometry(8500, isMobileHoth ? 24 : 48, isMobileHoth ? 14 : 28),
       new THREE.ShaderMaterial({
         side: THREE.BackSide,
         depthWrite: false,
@@ -8947,7 +9012,43 @@ export class StarshipAssaultMode {
             gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
           }
         `,
-        fragmentShader: `
+        fragmentShader: isMobileHoth
+          ? `
+          uniform vec3 uSunDir;
+          varying vec3 vDir;
+          ${SA_GLSL_NOISE}
+          void main() {
+            vec3 d = normalize(vDir);
+            float y = d.y;
+            vec3 zenith = vec3(0.022, 0.098, 0.36);
+            vec3 midSky = vec3(0.115, 0.285, 0.58);
+            vec3 horiz  = vec3(0.46, 0.66, 0.86);
+
+            vec3 col = y < 0.0
+              ? mix(horiz, vec3(0.38, 0.56, 0.76), clamp(-y * 3.5, 0.0, 1.0))
+              : mix(mix(zenith, midSky, smoothstep(0.05, 0.72, 1.0 - y)), horiz, pow(1.0 - clamp(y, 0.0, 1.0), 3.6));
+
+            if (y > 0.02) {
+              vec2 uv = d.xz / (y + 0.18);
+              float wisp = saNoise2(uv * 0.85 + vec2(2.1, -1.3)) * 0.65 + saNoise2(uv * 2.1 - vec2(1.4, 2.7)) * 0.35;
+              col = mix(col, vec3(0.90, 0.95, 1.02), smoothstep(0.48, 0.86, wisp) * smoothstep(0.02, 0.24, y) * 0.36);
+            }
+
+            vec2 hCircle = normalize(d.xz + vec2(1e-5));
+            float ridgeN = saNoise2(hCircle * 3.6 + vec2(1.7, -2.3));
+            float mtnH = 0.036 + ridgeN * 0.095;
+            if (y > -0.04 && y < mtnH) {
+              float sunSide = clamp(dot(normalize(vec3(d.x, 0.22, d.z)), uSunDir) * 0.5 + 0.5, 0.0, 1.0);
+              vec3 mtnCol = mix(vec3(0.28, 0.44, 0.66), vec3(0.88, 0.94, 1.02), (y / max(0.01, mtnH)) * (0.4 + 0.6 * sunSide));
+              col = mix(mtnCol, horiz, 0.46);
+            }
+
+            float mu = max(dot(d, uSunDir), 0.0);
+            col += vec3(0.97, 0.99, 1.02) * (pow(mu, 18.0) * 0.22 + pow(mu, 200.0) * 1.45);
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `
+          : `
           uniform vec3 uSunDir;
           varying vec3 vDir;
           ${SA_GLSL_NOISE}
@@ -9013,26 +9114,45 @@ export class StarshipAssaultMode {
         lightDir: crescentLightDir(bigDir, hothSunDir, 0.24),
         skyTint: hothSkyTint,
         skyBlend: 0.72,
-        segments: isMobileHoth ? 40 : 64,
+        segments: isMobileHoth ? 24 : 64,
         seed: 1.7,
+        lite: isMobileHoth,
       });
-      bigMoon.mesh.position.copy(bigDir).multiplyScalar(5600);
+      bigMoon.mesh.position.copy(bigDir).multiplyScalar(7000);
       const rockDir = new THREE.Vector3(0.38, 0.44, -0.81).normalize();
-      const rockMoon = createMoon({ kind: 'rock', radius: 150, lightDir: hothSunDir, skyTint: hothSkyTint, skyBlend: 0.82, segments: 36, seed: 4.2 });
-      rockMoon.mesh.position.copy(rockDir).multiplyScalar(5600);
+      const rockMoon = createMoon({
+        kind: 'rock',
+        radius: 150,
+        lightDir: hothSunDir,
+        skyTint: hothSkyTint,
+        skyBlend: 0.82,
+        segments: isMobileHoth ? 18 : 36,
+        seed: 4.2,
+        lite: isMobileHoth,
+      });
+      rockMoon.mesh.position.copy(rockDir).multiplyScalar(7000);
       const icyDir = new THREE.Vector3(-0.88, 0.52, 0.22).normalize();
-      const icyMoon = createMoon({ kind: 'icy', radius: 108, lightDir: hothSunDir, skyTint: hothSkyTint, skyBlend: 0.85, segments: 32, seed: 8.9 });
-      icyMoon.mesh.position.copy(icyDir).multiplyScalar(5600);
+      const icyMoon = createMoon({
+        kind: 'icy',
+        radius: 108,
+        lightDir: hothSunDir,
+        skyTint: hothSkyTint,
+        skyBlend: 0.85,
+        segments: isMobileHoth ? 16 : 32,
+        seed: 8.9,
+        lite: isMobileHoth,
+      });
+      icyMoon.mesh.position.copy(icyDir).multiplyScalar(7000);
       for (const mn of [bigMoon, rockMoon, icyMoon]) {
         mn.mesh.renderOrder = -11;
         hothSkyDome.add(mn.mesh);
       }
     }
 
-    // 1. Sculpted Battlefront Outpost Beta Polar Snow Terrain (2400x2400 inner valley + seamless 9000x9000 3D Outer Glacier Mountain Ring!)
+    // 1. Sculpted Battlefront Outpost Beta Polar Snow Terrain (4000x4000 inner valley + seamless 10400x10400 3D Outer Glacier Mountain Ring!)
     const isMob = this.game.input.isMobile;
-    const hothSegs = isMob ? 88 : 216;
-    const geo = new THREE.PlaneGeometry(2400, 2400, hothSegs, hothSegs);
+    const hothSegs = isMob ? 64 : 200;
+    const geo = new THREE.PlaneGeometry(4000, 4000, hothSegs, hothSegs);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
@@ -9068,50 +9188,52 @@ export class StarshipAssaultMode {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
 
-    const snowNormal = getHothSnowNormalTexture();
-    const hullNormal = getImperialHullNormalTexture();
-    const terrainMat = enhanceHothTerrainMaterial(
-      new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.68,
-        metalness: 0.02,
-        normalMap: snowNormal,
-        normalScale: new THREE.Vector2(0.32, 0.32),
-        envMapIntensity: 0.78,
-      }),
-    );
+    const snowNormal = isMob ? null : getHothSnowNormalTexture();
+    const hullNormal = isMob ? null : getImperialHullNormalTexture();
+    const terrainMat = isMob
+      ? createMobileHothTerrainMaterial()
+      : enhanceHothTerrainMaterial(
+          new THREE.MeshStandardMaterial({
+            vertexColors: true,
+            roughness: 0.68,
+            metalness: 0.02,
+            normalMap: snowNormal,
+            normalScale: new THREE.Vector2(0.32, 0.32),
+            envMapIntensity: 0.78,
+          }),
+        );
     const terrainMesh = new THREE.Mesh(geo, terrainMat);
     terrainMesh.receiveShadow = true;
     g.add(terrainMesh);
 
-    // 1b. Monumental 3D Outer Hoth Alpine Glacier Mountain Ring (r = 1190..4400 m, 1 merged draw call, 0-seam stitch at r <= 1215 m!)
+    // 1b. Monumental 3D Outer Hoth Alpine Glacier Mountain Ring (r = 1995..5200 m, 1 merged draw call, 0-seam stitch at r <= 2015 m!)
     const outerHothHeightAt = (x: number, z: number): number => {
       const baseH = hothHeightAt(x, z);
       const cheb = Math.max(Math.abs(x), Math.abs(z));
-      if (cheb <= 1215) return baseH;
-      const rise = smoothstep(1215, 2050, cheb) * (1 - smoothstep(3200, 4450, cheb) * 0.55);
+      if (cheb <= 2015) return baseH;
+      const rise = smoothstep(2015, 2950, cheb) * (1 - smoothstep(4000, 5200, cheb) * 0.55);
       const m1 = fbm(x * 0.0011 + 5.3, z * 0.0011 - 3.9, 4);
       const r1 = 1 - Math.abs(fbm(x * 0.0024 - 2.1, z * 0.0024 + 6.4, 3) * 2 - 1);
       const r2 = 1 - Math.abs(fbm(x * 0.0052 + 8.7, z * 0.0052 - 1.5, 2) * 2 - 1);
-      // Leave a dramatic glacial pass along the southern Imperial approach corridor (|x| < 320, z > 1200)
-      const southPass = z > 900 ? 0.32 + 0.68 * smoothstep(220, 780, Math.abs(x)) : 1.0;
+      // Leave a wide glacial pass along the southern Imperial approach corridor (|x| < 520, z > 1400)
+      const southPass = z > 1400 ? 0.32 + 0.68 * smoothstep(380, 920, Math.abs(x)) : 1.0;
       const peakH = (95 + Math.pow(r1, 1.55) * 275 + r2 * 75 + m1 * 115) * southPass;
       return baseH + rise * peakH;
     };
 
     const outerSlabs: THREE.BufferGeometry[] = [];
-    // 4 non-overlapping framing slabs around [-1195..1195] forming a full [-4450..4450] snow-mountain amphitheater
-    const innerEdge = 1195;
-    const outerEdge = 4450;
+    // 4 non-overlapping framing slabs around [-1995..1995] forming a full [-5200..5200] snow-mountain amphitheater
+    const innerEdge = 1995;
+    const outerEdge = 5200;
     const bandW = outerEdge - innerEdge;
     const fullW = outerEdge * 2;
-    const segLong = isMob ? 40 : 88;
-    const segShort = isMob ? 18 : 42;
+    const segLong = isMob ? 26 : 88;
+    const segShort = isMob ? 12 : 42;
     const slabSpecs: [number, number, number, number, number, number][] = [
       [0, -(innerEdge + bandW * 0.5), fullW, bandW, segLong, segShort], // North glacier massif behind Echo Base
       [0, innerEdge + bandW * 0.5, fullW, bandW, segLong, segShort],    // South polar ice range
-      [-(innerEdge + bandW * 0.5), 0, bandW, innerEdge * 2, segShort, isMob ? 24 : 56], // West alpine peaks
-      [innerEdge + bandW * 0.5, 0, bandW, innerEdge * 2, segShort, isMob ? 24 : 56],    // East alpine peaks
+      [-(innerEdge + bandW * 0.5), 0, bandW, innerEdge * 2, segShort, isMob ? 16 : 56], // West alpine peaks
+      [innerEdge + bandW * 0.5, 0, bandW, innerEdge * 2, segShort, isMob ? 16 : 56],    // East alpine peaks
     ];
     for (const [cx, cz, sw, sd, sxSeg, szSeg] of slabSpecs) {
       const sg = new THREE.PlaneGeometry(sw, sd, sxSeg, szSeg);
@@ -9133,32 +9255,37 @@ export class StarshipAssaultMode {
       g.add(outerTerrainMesh);
     }
 
-    // 2. Echo Base excavated into the North Glacier Mountain Ridge (z = -468) -- Battlefront Outpost Beta PBR fortifications
-    const wallMat = pbrMat(0xd6e0ea, 0.52, 0.28, { normalMap: hullNormal, normalScale: new THREE.Vector2(0.42, 0.42) });
-    const snowMat = enhanceHothTerrainMaterial(
-      new THREE.MeshStandardMaterial({
-        color: 0xf4f9ff,
-        roughness: 0.64,
-        metalness: 0.02,
-        normalMap: snowNormal,
-        normalScale: new THREE.Vector2(0.45, 0.45),
-        envMapIntensity: 0.78,
-      }),
-    );
+    // 2. Echo Base excavated into North Glacier Mountain Ridge (z = -820) -- batched into minimal draw calls
+    const wallMat = pbrMat(0xd6e0ea, 0.52, 0.28, hullNormal ? { normalMap: hullNormal, normalScale: new THREE.Vector2(0.42, 0.42) } : {});
+    const snowMat = isMob
+      ? createMobileHothTerrainMaterial(0xf4f9ff)
+      : enhanceHothTerrainMaterial(
+          new THREE.MeshStandardMaterial({
+            color: 0xf4f9ff,
+            roughness: 0.64,
+            metalness: 0.02,
+            normalMap: snowNormal,
+            normalScale: new THREE.Vector2(0.45, 0.45),
+            envMapIntensity: 0.78,
+          }),
+        );
     const darkMetal = pbrMat(0x232b35, 0.44, 0.68);
-    const bunkerMat = pbrMat(0x6b7a8a, 0.56, 0.38, { normalMap: hullNormal, normalScale: new THREE.Vector2(0.48, 0.48) });
-    const ionDomeMat = pbrMat(0xf0f6fc, 0.38, 0.18, { normalMap: hullNormal, normalScale: new THREE.Vector2(0.30, 0.30) });
+    const bunkerMat = pbrMat(0x6b7a8a, 0.56, 0.38, hullNormal ? { normalMap: hullNormal, normalScale: new THREE.Vector2(0.48, 0.48) } : {});
+    const ionDomeMat = pbrMat(0xf0f6fc, 0.38, 0.18, hullNormal ? { normalMap: hullNormal, normalScale: new THREE.Vector2(0.30, 0.30) } : {});
     const glowTungsten = pbrMat(0xffd28a, 0.22, 0.08, { emissive: 0xffa638, emissiveIntensity: 1.85 });
     const glowBeaconRed = pbrMat(0xff5238, 0.22, 0.08, { emissive: 0xff381e, emissiveIntensity: 1.95 });
     const glowStatusIce = pbrMat(0x88e8ff, 0.24, 0.08, { emissive: 0x3ec8f8, emissiveIntensity: 1.25 });
 
+    const staticHothProps = new THREE.Group();
+    staticHothProps.name = 'hoth-static-base';
+
     const hangarGroup = new THREE.Group();
-    const hangarY = hothHeightAt(0, -438);
-    hangarGroup.position.set(0, hangarY, -466);
+    const hangarY = hothHeightAt(0, -790);
+    hangarGroup.position.set(0, hangarY, -820);
 
     // Helper: builds an organically sculpted, wind-drifted Gaussian snowbank geometry whose perimeter sinks smoothly below ground (zero box edges!)
     const makeSnowDriftGeo = (len: number, depth: number, crestH: number, seedOff: number) => {
-      const dg = new THREE.PlaneGeometry(len, depth, 22, 10);
+      const dg = new THREE.PlaneGeometry(len, depth, 18, 8);
       dg.rotateX(-Math.PI / 2);
       const dp = dg.attributes.position as THREE.BufferAttribute;
       for (let vi = 0; vi < dp.count; vi++) {
@@ -9166,7 +9293,6 @@ export class StarshipAssaultMode {
         const lz = dp.getZ(vi);
         const ux = clamp(Math.abs(lx) / (len * 0.5), 0, 1);
         const uz = clamp(lz / (depth * 0.5), -1, 1);
-        // Smooth bell-shaped snowdrift crest shifted toward the inner trench wall, tapering below ground at all 4 borders
         const endTaper = Math.pow(1 - Math.pow(ux, 2.4), 1.35);
         const crossProfile = Math.exp(-Math.pow((uz + 0.22) / 0.58, 2.0));
         const windRipple = (fbm(lx * 0.09 + seedOff, lz * 0.12 - seedOff, 2) - 0.5) * 0.85;
@@ -9177,72 +9303,73 @@ export class StarshipAssaultMode {
       return dg;
     };
 
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(84, 34, 34), wallMat);
-    frame.position.set(0, 17, -3);
-    const upperLintel = new THREE.Mesh(new THREE.BoxGeometry(68, 5.5, 36), bunkerMat);
-    upperLintel.position.set(0, 27.5, -1.5);
-    // Natural wind-blown snowdrift cap resting across the Hangar 7 lintel & flanking revetments
-    const lintelSnowCap = new THREE.Mesh(makeSnowDriftGeo(98, 34, 6.8, 11.4), snowMat);
-    lintelSnowCap.position.set(0, 31.2, -3.0);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(92, 36, 36), wallMat);
+    frame.position.set(0, 18, -3);
+    const upperLintel = new THREE.Mesh(new THREE.BoxGeometry(74, 5.8, 38), bunkerMat);
+    upperLintel.position.set(0, 29.0, -1.5);
+    const lintelSnowCap = new THREE.Mesh(makeSnowDriftGeo(108, 36, 7.2, 11.4), snowMat);
+    lintelSnowCap.position.set(0, 32.8, -3.0);
     hangarGroup.add(lintelSnowCap);
 
-    const doorVoid = new THREE.Mesh(new THREE.BoxGeometry(52, 24, 14), darkMetal);
-    doorVoid.position.set(0, 12, 8.5);
-    // Partially retracted heavy Rebel blast doors & sculpted snowbank revetments on left & right jambs
+    const doorVoid = new THREE.Mesh(new THREE.BoxGeometry(56, 25, 14), darkMetal);
+    doorVoid.position.set(0, 12.5, 8.5);
     for (const s of [-1, 1]) {
-      const blastLeaf = new THREE.Mesh(new THREE.BoxGeometry(8.5, 23.5, 4.2), bunkerMat);
-      blastLeaf.position.set(s * 22.5, 11.8, 12.6);
-      const blastFlank = new THREE.Mesh(new THREE.BoxGeometry(16, 28, 22), bunkerMat);
-      blastFlank.position.set(s * 44, 14, 4);
+      const blastLeaf = new THREE.Mesh(new THREE.BoxGeometry(9.0, 24.5, 4.4), bunkerMat);
+      blastLeaf.position.set(s * 24.5, 12.2, 12.8);
+      const blastFlank = new THREE.Mesh(new THREE.BoxGeometry(17, 29, 23), bunkerMat);
+      blastFlank.position.set(s * 48, 14.5, 4);
       blastFlank.rotation.y = s * -0.24;
-      const snowDriftFlank = new THREE.Mesh(makeSnowDriftGeo(36, 28, 8.5, s * 7.3), snowMat);
-      snowDriftFlank.position.set(s * 48, 0.0, 11);
+      const snowDriftFlank = new THREE.Mesh(makeSnowDriftGeo(38, 30, 8.8, s * 7.3), snowMat);
+      snowDriftFlank.position.set(s * 52, 0.0, 11);
       snowDriftFlank.rotation.y = s * -0.22;
-      const beacon = new THREE.Mesh(new THREE.BoxGeometry(1.4, 3.6, 1.2), glowBeaconRed);
-      beacon.position.set(s * 27.8, 13.0, 14.2);
+      const beacon = new THREE.Mesh(new THREE.BoxGeometry(1.5, 3.8, 1.3), glowBeaconRed);
+      beacon.position.set(s * 29.8, 13.5, 14.4);
       hangarGroup.add(blastLeaf, blastFlank, snowDriftFlank, beacon);
     }
-    // Warm recessed interior tungsten hangar ceiling floodlights
-    for (const lx of [-13, 0, 13]) {
-      const bayFixture = new THREE.Mesh(new THREE.BoxGeometry(7.5, 1.1, 2.2), glowTungsten);
-      bayFixture.position.set(lx, 22.8, 11.8);
+    for (const lx of [-14, 0, 14]) {
+      const bayFixture = new THREE.Mesh(new THREE.BoxGeometry(8.0, 1.1, 2.2), glowTungsten);
+      bayFixture.position.set(lx, 23.8, 11.8);
       hangarGroup.add(bayFixture);
     }
-    // Approach runway marker lights embedded in the snow apron in front of Hangar 7
     for (let rStep = 1; rStep <= 4; rStep++) {
       for (const s of [-1, 1]) {
         const rPost = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.6, 1.6, 6), bunkerMat);
-        rPost.position.set(s * 23, 0.8, 18 + rStep * 16);
+        rPost.position.set(s * 25, 0.8, 18 + rStep * 18);
         const rLamp = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.55, 0.75), glowTungsten);
-        rLamp.position.set(s * 23, 1.75, 18 + rStep * 16);
+        rLamp.position.set(s * 25, 1.75, 18 + rStep * 18);
         hangarGroup.add(rPost, rLamp);
       }
     }
     hangarGroup.add(frame, upperLintel, doorVoid);
-    g.add(hangarGroup);
+    staticHothProps.add(hangarGroup);
     this.mapColliders.hoth.push({
-      pos: new THREE.Vector3(0, hangarY + 19, -468),
-      radius: 46,
+      pos: new THREE.Vector3(0, hangarY + 19, -822),
+      radius: 49,
       kind: 'box',
-      hx: 44,
-      hy: 21,
-      hz: 18,
+      hx: 48,
+      hy: 22,
+      hz: 19,
     });
 
-    // Dual-line Battlefront Outpost Beta zig-zagging snow-carved Rebel defensive trenches (z = -332 main line & z = -268 forward line)
+    // Wide dual-line Outpost Beta snow trenches spanning across the expanded Echo Valley approach
     const trenchSegments: [number, number, number, number][] = [
-      [-156, -330, 58, 0.18],
-      [-102, -321, 52, -0.10],
-      [-48, -318, 56, 0.11],
-      [6, -315, 58, -0.09],
-      [62, -319, 56, 0.12],
-      [116, -323, 52, -0.14],
-      [166, -332, 54, 0.16],
-      // Forward snow-dug infantry & radar trench line
-      [-94, -268, 48, 0.15],
-      [-36, -262, 50, -0.12],
-      [38, -264, 50, 0.12],
-      [96, -270, 46, -0.16],
+      [-340, -592, 62, 0.22],
+      [-264, -578, 60, -0.14],
+      [-186, -572, 62, 0.12],
+      [-110, -565, 62, -0.10],
+      [-34, -560, 64, 0.08],
+      [42, -562, 64, -0.09],
+      [118, -566, 62, 0.11],
+      [194, -573, 62, -0.13],
+      [272, -580, 60, 0.15],
+      [352, -592, 60, -0.20],
+      // Forward infantry & dish turret trench line
+      [-236, -456, 56, 0.16],
+      [-142, -445, 56, -0.11],
+      [-48, -440, 56, 0.10],
+      [48, -440, 56, -0.10],
+      [142, -446, 56, 0.12],
+      [238, -458, 56, -0.16],
     ];
     for (let ti = 0; ti < trenchSegments.length; ti++) {
       const [tx, tz, tLen, tYaw] = trenchSegments[ti];
@@ -9250,20 +9377,17 @@ export class StarshipAssaultMode {
       const tGroup = new THREE.Group();
       tGroup.position.set(tx, ty, tz);
       tGroup.rotation.y = tYaw;
-      // Organically sculpted wind-drifted Gaussian snow parapet mounds (zero rectangular shoebox edges!)
       const frontBerm = new THREE.Mesh(makeSnowDriftGeo(tLen + 10, 15.5, 4.2, ti * 3.7 + 1.2), snowMat);
       frontBerm.position.set(0, 0.0, 5.8);
       const rearBerm = new THREE.Mesh(makeSnowDriftGeo(tLen + 8, 11.5, 2.9, ti * 5.1 - 2.4), snowMat);
       rearBerm.position.set(0, 0.0, -4.8);
       rearBerm.rotation.y = Math.PI;
-      // Dark recessed steel trench floor & revetment firing wall nestled between the snowbanks
       const trenchFloor = new THREE.Mesh(new THREE.BoxGeometry(tLen - 4, 1.0, 4.0), darkMetal);
       trenchFloor.position.set(0, 0.4, 0.2);
       const innerWall = new THREE.Mesh(new THREE.BoxGeometry(tLen - 3, 3.4, 1.5), bunkerMat);
       innerWall.position.set(0, 1.6, 1.6);
       tGroup.add(frontBerm, rearBerm, trenchFloor, innerWall);
 
-      // Periodic Rebel trench equipment: 1.4 FD P-Tower dish turrets, cargo cases & comm antennas
       if (ti % 2 === 0) {
         const dishBase = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 2.0, 3.4, 10), bunkerMat);
         dishBase.position.set(-tLen * 0.24, 2.2, 0.6);
@@ -9279,24 +9403,24 @@ export class StarshipAssaultMode {
         workLamp.position.set(0, 2.9, 0.4);
         tGroup.add(crate, workLamp);
       }
-      g.add(tGroup);
+      staticHothProps.add(tGroup);
     }
 
-    // Iconic DF.9 Snowy Dome Anti-Vehicle Perimeter Turrets in front of Echo Base
-    for (const tx of [-125, -62, 62, 125]) {
-      const tz = Math.abs(tx) > 90 ? -340 : -334;
+    // 6 Iconic DF.9 Snowy Dome Anti-Vehicle Perimeter Turrets guarding the wider Echo Base line
+    for (const tx of [-320, -195, -80, 80, 210, 340]) {
+      const tz = Math.abs(tx) > 220 ? -605 : -586;
       const ty = hothHeightAt(tx, tz);
       const df9 = new THREE.Group();
       df9.position.set(tx, ty, tz);
 
       const snowSkirt = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 11.8, 3.4, 12), snowMat);
       snowSkirt.position.y = 1.4;
-      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(5.8, 8.2, 8.8, 14), bunkerMat);
+      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(5.8, 8.2, 8.8, 12), bunkerMat);
       pedestal.position.y = 4.4;
-      const collar = new THREE.Mesh(new THREE.CylinderGeometry(6.6, 6.2, 2.0, 14), wallMat);
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(6.6, 6.2, 2.0, 12), wallMat);
       collar.position.y = 9.0;
       const turretDome = new THREE.Mesh(
-        new THREE.SphereGeometry(6.4, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
+        new THREE.SphereGeometry(6.4, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
         wallMat,
       );
       turretDome.position.y = 9.6;
@@ -9310,34 +9434,33 @@ export class StarshipAssaultMode {
       viewportLamp.position.set(0, 10.6, 6.3);
 
       df9.add(snowSkirt, pedestal, collar, turretDome, slot, cannon, muzzle, viewportLamp);
-      g.add(df9);
+      staticHothProps.add(df9);
     }
 
-    // 3. Larger Unmistakable White v-150 Planetary Ion Cannon Dome on high ridge (-110, y, -430)
-    const ionY = hothHeightAt(-110, -430);
-    const ionGroup = new THREE.Group();
-    ionGroup.position.set(-110, ionY, -430);
-
+    // 3. Large White v-150 Planetary Ion Cannon on high West Ridge plateau (-420, y, -730)
+    const ionY = hothHeightAt(-420, -730);
+    const ionStaticGroup = new THREE.Group();
+    ionStaticGroup.position.set(-420, ionY, -730);
     const ionPlinth = new THREE.Mesh(new THREE.CylinderGeometry(30, 36, 14, 18), bunkerMat);
     ionPlinth.position.y = 7;
-
     const ionCollar = new THREE.Mesh(new THREE.CylinderGeometry(28.5, 31, 5, 18), wallMat);
     ionCollar.position.y = 15.5;
-
-    const ionSphere = new THREE.Mesh(new THREE.SphereGeometry(28, 24, 18), ionDomeMat);
+    const ionSphere = new THREE.Mesh(new THREE.SphereGeometry(28, 22, 16), ionDomeMat);
     ionSphere.position.y = 32;
-
-    // Dark recessed firing aperture slot & armored muzzle collar
     const apertureRecess = new THREE.Mesh(new THREE.BoxGeometry(11.5, 18, 22), darkMetal);
     apertureRecess.position.set(0, 50, 6.5);
     apertureRecess.rotation.x = 0.28;
     const apertureRim = new THREE.Mesh(new THREE.TorusGeometry(8.5, 1.3, 8, 18), bunkerMat);
     apertureRim.position.set(0, 56, 8.5);
     apertureRim.rotation.x = Math.PI / 2 - 0.28;
-
     const ionBarrelBase = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 7.6, 20, 12), darkMetal);
     ionBarrelBase.position.set(0, 56, 7.5);
     ionBarrelBase.rotation.x = 0.28;
+    ionStaticGroup.add(ionPlinth, ionCollar, ionSphere, apertureRecess, apertureRim, ionBarrelBase);
+    staticHothProps.add(ionStaticGroup);
+
+    const ionGroup = new THREE.Group();
+    ionGroup.position.set(-420, ionY, -730);
     const ionBarrel = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 5.2, 24, 12), bunkerMat);
     ionBarrel.position.set(0, 68, 11.2);
     ionBarrel.rotation.x = 0.28;
@@ -9347,7 +9470,6 @@ export class StarshipAssaultMode {
     ionRing.rotation.x = Math.PI / 2;
     ionRing.position.y = 32;
 
-    // Glowing blue charge halo at the barrel aperture
     this.hothIonChargeMat = new THREE.SpriteMaterial({
       map: getBeaconTexture(),
       color: 0x62f0ff,
@@ -9360,9 +9482,8 @@ export class StarshipAssaultMode {
     this.hothIonChargeHalo.position.set(0, 79, 14.5);
     this.hothIonChargeHalo.scale.set(22, 22, 1);
 
-    ionGroup.add(ionPlinth, ionCollar, ionSphere, apertureRecess, apertureRim, ionBarrelBase, ionBarrel, ionRing, this.hothIonChargeHalo);
+    ionGroup.add(ionBarrel, ionRing, this.hothIonChargeHalo);
 
-    // Colossal dual-core vertical skyward ion beam shot into upper sky
     this.hothIonBeamMat = new THREE.MeshBasicMaterial({
       color: 0x42dcff,
       transparent: true,
@@ -9393,7 +9514,7 @@ export class StarshipAssaultMode {
     g.add(ionGroup);
 
     this.mapColliders.hoth.push({
-      pos: new THREE.Vector3(-110, ionY + 32, -430),
+      pos: new THREE.Vector3(-420, ionY + 32, -730),
       radius: 30,
       kind: 'sphere',
     });
@@ -9403,7 +9524,7 @@ export class StarshipAssaultMode {
       'hoth-ion-cannon',
       'v-150 Planetary Ion Cannon',
       'alliance',
-      new THREE.Vector3(-110, ionY + 34, -430),
+      new THREE.Vector3(-420, ionY + 34, -730),
       30,
       280,
       ionGroup,
@@ -9411,23 +9532,26 @@ export class StarshipAssaultMode {
       [ionGlowMat],
     );
 
-    // 4. 2 Classic Larger & Crisper 4-Disc Finned Echo Base Shield Power Generators (Empire Objectives)
+    // 4. 2 Classic 4-Disc Echo Base Shield Power Generators spaced far on the East Ridge (~680-820 m from Ion Cannon)
     const genSpecs: [string, string, number, number][] = [
-      ['hoth-gen-alpha', 'Shield Generator Alpha', 88, -420],
-      ['hoth-gen-beta', 'Shield Generator Beta', 155, -390],
+      ['hoth-gen-alpha', 'Shield Generator Alpha', 260, -740],
+      ['hoth-gen-beta', 'Shield Generator Beta', 390, -685],
     ];
     for (const [id, label, gx, gz] of genSpecs) {
       const gy = hothHeightAt(gx, gz);
-      const genGroup = new THREE.Group();
-      genGroup.position.set(gx, gy, gz);
-
+      const genStatic = new THREE.Group();
+      genStatic.position.set(gx, gy, gz);
       const base = new THREE.Mesh(new THREE.BoxGeometry(46, 8, 22), bunkerMat);
       base.position.y = 4;
       const snowBerm = new THREE.Mesh(new THREE.BoxGeometry(50, 3.6, 26), snowMat);
       snowBerm.position.y = 1.6;
-      // Central heavy horizontal power axle linking the 4 discs
       const axle = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.2, 40, 10).rotateZ(Math.PI / 2), darkMetal);
       axle.position.y = 16.5;
+      genStatic.add(snowBerm, base, axle);
+      staticHothProps.add(genStatic);
+
+      const genGroup = new THREE.Group();
+      genGroup.position.set(gx, gy, gz);
 
       const gMat = new THREE.MeshBasicMaterial({ color: 0x56ecff });
       const discs: THREE.Mesh[] = [];
@@ -9436,7 +9560,6 @@ export class StarshipAssaultMode {
         const disc = new THREE.Mesh(new THREE.CylinderGeometry(12.6, 12.6, 3.4, 16).rotateZ(Math.PI / 2), wallMat);
         disc.position.set(dx, 16.5, 0);
 
-        // Crisp radial cooling fin ribs on each power disc
         const finV = new THREE.Mesh(new THREE.BoxGeometry(4.2, 26.2, 2.2), bunkerMat);
         const finH = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.2, 26.2), bunkerMat);
         const rim = new THREE.Mesh(new THREE.TorusGeometry(13.0, 0.85, 6, 20).rotateY(Math.PI / 2), gMat);
@@ -9444,7 +9567,6 @@ export class StarshipAssaultMode {
         genGroup.add(disc);
         discs.push(disc);
       }
-      genGroup.add(snowBerm, base, axle);
       g.add(genGroup);
       this.mapColliders.hoth.push({
         pos: new THREE.Vector3(gx, gy + 14, gz),
@@ -9468,18 +9590,24 @@ export class StarshipAssaultMode {
       );
     }
 
-    // 5. 3 Towering 56 m Imperial AT-AT Walkers positioned proudly in Central Echo Valley!
+    // Batch ~190 static Hoth fortification/trench/turret meshes down into ~6 draw calls
+    mergeStaticGroupByMaterial(staticHothProps);
+    g.add(staticHothProps);
+
+    // 5. 5 Towering 56 m Imperial AT-AT Walkers: 3 vanguard walkers + 2 reinforcements advancing from southern/eastern plains
     const walkerCoords: [string, number, number][] = [
-      ['AT-AT Blizzard 1', -172, -45],
-      ['AT-AT Blizzard 2', 0, -92],
-      ['AT-AT Blizzard 3', 182, -20],
+      ['AT-AT Blizzard 1', -280, -140],
+      ['AT-AT Blizzard 2', 20, -210],
+      ['AT-AT Blizzard 3', 295, -110],
+      ['AT-AT Blizzard 4', -150, 380],
+      ['AT-AT Blizzard 5', 195, 460],
     ];
     for (let i = 0; i < walkerCoords.length; i++) {
       const [wName, wx, wz] = walkerCoords[i];
       this.buildAtAtWalker(g, wName, wx, wz, i);
     }
 
-    // 5a. 4 Imperial AT-ST Scout Walkers flanking the Blizzard Force AT-AT spearhead (Galactic Civil War)
+    // 5a. 6 Imperial AT-ST Scout Walkers flanking both vanguard & approaching Blizzard Force AT-ATs
     this.hothAtSts = [];
     const hothAtStGrp = new THREE.Group();
     hothAtStGrp.name = 'hoth-atst-squad';
@@ -9487,10 +9615,12 @@ export class StarshipAssaultMode {
     this.hothAtStGroup = hothAtStGrp;
     g.add(hothAtStGrp);
     const hothAtStCoords: [string, number, number, number][] = [
-      ['AT-ST Scout 1', -238, -15, Math.PI],
-      ['AT-ST Scout 2', -84, -62, Math.PI],
-      ['AT-ST Scout 3', 88, -50, Math.PI],
-      ['AT-ST Scout 4', 248, 5, Math.PI],
+      ['AT-ST Scout 1', -365, -90, Math.PI],
+      ['AT-ST Scout 2', -130, -175, Math.PI],
+      ['AT-ST Scout 3', 160, -155, Math.PI],
+      ['AT-ST Scout 4', 380, -70, Math.PI],
+      ['AT-ST Scout 5', -235, 315, Math.PI],
+      ['AT-ST Scout 6', 275, 395, Math.PI],
     ];
     for (let i = 0; i < hothAtStCoords.length; i++) {
       const [sName, sx, sz, syaw] = hothAtStCoords[i];
@@ -9500,13 +9630,13 @@ export class StarshipAssaultMode {
     // 5b. Rebel GR-75 Medium Transport evacuating Echo Base + patrolling Imperial Viper Probe Droids
     const gr75Hoth = cloneFotgSafe('gr75');
     if (gr75Hoth) {
-      gr75Hoth.position.set(-215, hothHeightAt(-215, -400) + 62, -400);
+      gr75Hoth.position.set(-510, hothHeightAt(-510, -690) + 68, -690);
       gr75Hoth.rotation.set(-0.22, 0.25, 0);
       gr75Hoth.scale.setScalar(1.1);
       g.add(gr75Hoth);
       attachCapitalEngineGlows(gr75Hoth, 'gr75', { color: 0x6ce8ff, lite: isMob });
     }
-    for (const [px, pz] of [[-340, 150], [350, 120], [-250, 320], [290, 300]] as const) {
+    for (const [px, pz] of [[-560, 120], [580, 80], [-480, 560], [520, 540]] as const) {
       const pr = cloneFotgSafe('probe');
       if (pr) {
         pr.position.set(px, hothHeightAt(px, pz) + 14, pz);
@@ -9516,7 +9646,7 @@ export class StarshipAssaultMode {
     }
 
     // 6. Camera-Wrapped Velocity-Aligned Fine 3D Snowflakes (lighter count on mobile for 60 FPS)
-    const snowCount = this.game.input.isMobile ? 320 : 620;
+    const snowCount = this.game.input.isMobile ? 280 : 620;
     const sOff = new Float32Array(snowCount * 3);
     const rnd = mulberry32(198005);
     for (let i = 0; i < snowCount; i++) {
@@ -9548,8 +9678,8 @@ export class StarshipAssaultMode {
         depthWrite: false,
       });
       for (let si = 0; si < 18; si++) {
-        const sx = (rnd() - 0.5) * 620;
-        const sz = -360 + rnd() * 720;
+        const sx = (rnd() - 0.5) * 1040;
+        const sz = -620 + rnd() * 1300;
         const sy = hothHeightAt(sx, sz) + 6 + rnd() * 12;
         const sp = new THREE.Sprite(spindriftMat);
         sp.position.set(sx, sy, sz);
@@ -9583,16 +9713,18 @@ export class StarshipAssaultMode {
     this.spawnExecutorDreadnought(
       hothGcwFleet,
       'hoth',
-      320,
-      920,
-      1780,
+      460,
+      1080,
+      2350,
       Math.PI - 0.14,
       1.85,
       new THREE.Vector3(-0.22, -0.34, -0.92),
     );
-    this.spawnAmbientPatrolCraft(hothGcwFleet, 'hoth', 'gcw', 'gozanti', 1.15, -340, 290, 560, 240, 150, 0.13, 0.4);
-    this.spawnAmbientPatrolCraft(hothGcwFleet, 'hoth', 'gcw', 'gozanti', 1.1, 420, 340, 620, 220, 170, -0.11, 2.2);
-    this.spawnAmbientPatrolCraft(hothGcwFleet, 'hoth', 'gcw', 'sentinel_shuttle', 1.0, -210, 145, 420, 180, 130, 0.16, 1.1);
+    this.spawnAmbientPatrolCraft(hothGcwFleet, 'hoth', 'gcw', 'gozanti', 1.15, -480, 310, 820, 320, 210, 0.13, 0.4);
+    if (!isMob) {
+      this.spawnAmbientPatrolCraft(hothGcwFleet, 'hoth', 'gcw', 'gozanti', 1.1, 560, 350, 960, 280, 220, -0.11, 2.2);
+      this.spawnAmbientPatrolCraft(hothGcwFleet, 'hoth', 'gcw', 'sentinel_shuttle', 1.0, -310, 165, 620, 240, 160, 0.16, 1.1);
+    }
     hothGcwFleet.visible = this.era === 'gcw';
     g.add(hothGcwFleet);
   }
@@ -9801,9 +9933,11 @@ export class StarshipAssaultMode {
     parent.add(walker);
 
     const preferredTargets: string[][] = [
-      ['hoth-ion-cannon', 'hoth-gen-alpha', 'hoth-gen-beta'], // Blizzard 1 (west) -> Ion Cannon first
-      ['hoth-gen-alpha', 'hoth-gen-beta', 'hoth-ion-cannon'], // Blizzard 2 (center) -> Shield Generator Alpha
-      ['hoth-gen-beta', 'hoth-gen-alpha', 'hoth-ion-cannon'], // Blizzard 3 (east) -> Shield Generator Beta
+      ['hoth-ion-cannon', 'hoth-gen-alpha', 'hoth-gen-beta'], // Blizzard 1 (west vanguard) -> Ion Cannon on West Ridge
+      ['hoth-gen-alpha', 'hoth-gen-beta', 'hoth-ion-cannon'], // Blizzard 2 (center vanguard) -> Shield Generator Alpha
+      ['hoth-gen-beta', 'hoth-gen-alpha', 'hoth-ion-cannon'], // Blizzard 3 (east vanguard) -> Shield Generator Beta
+      ['hoth-ion-cannon', 'hoth-gen-alpha', 'hoth-gen-beta'], // Blizzard 4 (southern reinforcement)
+      ['hoth-gen-alpha', 'hoth-gen-beta', 'hoth-ion-cannon'], // Blizzard 5 (eastern reinforcement)
     ];
 
     const walkerPos = new THREE.Vector3(x, y, z);
@@ -9843,7 +9977,7 @@ export class StarshipAssaultMode {
       'empire',
       new THREE.Vector3(x, y + 42, z),
       26,
-      260,
+      210,
       walker,
       [neckTargetRing],
       [objGlow],
@@ -11025,13 +11159,13 @@ export class StarshipAssaultMode {
   }
 
   private updateHoth(dt: number): void {
-    // 1. Animate 3 towering AT-AT Walkers striding North, swiveling heads onto Shield Generators & Ion Cannon, and bombarding them!
+    // 1. Animate 5 towering AT-AT Walkers striding North, swiveling heads onto Shield Generators & Ion Cannon, and bombarding them!
     for (let i = 0; i < this.hothWalkers.length; i++) {
       const w = this.hothWalkers[i];
       if (w.alive) {
         const stride = 1 - w.towK * 0.9;
         w.pos.z -= 2.6 * dt * stride;
-        if (w.pos.z < -240) w.pos.z = w.homeZ + 55;
+        if (w.pos.z < -420) w.pos.z = w.homeZ + 220;
         w.pos.y = hothHeightAt(w.pos.x, w.pos.z);
         w.walkPhase += dt * 1.25 * stride;
 
@@ -11040,7 +11174,7 @@ export class StarshipAssaultMode {
         if (targetObj) {
           _v7.copy(targetObj.pos);
         } else {
-          _v7.set(0, hothHeightAt(0, -455) + 18, -455);
+          _v7.set(0, hothHeightAt(0, -810) + 18, -810);
         }
 
         // Compute horizontal yaw & downward pitch from AT-AT head to its assigned Echo Base target
@@ -11181,7 +11315,7 @@ export class StarshipAssaultMode {
           this.hothIonBeamCore.visible = true;
           this.hothIonBeamCoreMat.opacity = 1.0;
         }
-        _v1.set(-110, hothHeightAt(-110, -430) + 79, -416);
+        _v1.set(-420, hothHeightAt(-420, -730) + 79, -716);
         this.game.fx.flash(_v1, 0x6ef2ff, 22, 0.5);
         this.game.fx.burst(_v1, 0x72f0ff, 30, 22, { life: 0.6, gravity: 0, drag: 1.5 });
       }
@@ -12758,7 +12892,8 @@ export class StarshipAssaultMode {
     let legL: THREE.Object3D | null = null;
     let legR: THREE.Object3D | null = null;
 
-    const atstRig = createAtStRig();
+    // On mobile bypass the 56,946-tri Sketchfab AT-ST GLB for an articulated ~800-tri procedural walker so all 6 AT-STs stay smooth at 60 FPS
+    const atstRig = this.game.input.isMobile ? null : createAtStRig();
     const fotgAtSt = atstRig ? atstRig.root : null;
     if (atstRig && fotgAtSt) {
       fotgAtSt.scale.setScalar(scale);
@@ -12767,25 +12902,58 @@ export class StarshipAssaultMode {
       legR = atstRig.legRightNode;
       walker.add(fotgAtSt);
     } else {
-      const armor = pbrMat(0x9aa4b0, 0.44, 0.45);
-      const dark = pbrMat(0x2e3640, 0.36, 0.72);
-      const pelvis = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.4, 3.8), dark);
-      pelvis.position.set(0, 8.2, 0);
-      const lPiv = new THREE.Group();
-      lPiv.position.set(2.3, 8.2, -0.4);
-      const lMesh = new THREE.Mesh(new THREE.BoxGeometry(1.1, 8.2, 1.5), armor);
-      lMesh.position.y = -4.1;
-      lPiv.add(lMesh);
-      const rPiv = new THREE.Group();
-      rPiv.position.set(-2.3, 8.2, -0.4);
-      const rMesh = new THREE.Mesh(new THREE.BoxGeometry(1.1, 8.2, 1.5), armor);
-      rMesh.position.y = -4.1;
-      rPiv.add(rMesh);
+      const armor = pbrMat(0x9ea8b4, 0.44, 0.44);
+      const midMetal = pbrMat(0x646e7c, 0.48, 0.56);
+      const dark = pbrMat(0x28303a, 0.36, 0.72);
+      const pelvis = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.2, 4.0), dark);
+      pelvis.position.set(0, 8.4, 0);
+      const hipAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 5.4, 8).rotateZ(Math.PI / 2), midMetal);
+      pelvis.add(hipAxle);
+
+      const makeAtStLeg = (side: -1 | 1) => {
+        const legPivot = new THREE.Group();
+        legPivot.position.set(side * 2.4, 8.4, -0.3);
+        const upperThigh = new THREE.Mesh(new THREE.BoxGeometry(0.95, 4.6, 1.35), armor);
+        upperThigh.position.set(0, -1.9, -0.75);
+        upperThigh.rotation.x = 0.38; // forward-canted hip -> rear knee joint
+        const kneeDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 1.2, 8).rotateZ(Math.PI / 2), dark);
+        kneeDrum.position.set(0, -3.9, -1.65);
+        const shin = new THREE.Mesh(new THREE.BoxGeometry(0.85, 4.9, 1.25), armor);
+        shin.position.set(0, -6.1, -0.35);
+        shin.rotation.x = -0.34; // reverse-jointed lower leg kicking back toward ankle
+        const footBase = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.55, 2.9), dark);
+        footBase.position.set(0, -8.25, 0.55);
+        const toeCenter = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.45, 1.2), midMetal);
+        toeCenter.position.set(0, -8.3, 2.15);
+        legPivot.add(upperThigh, kneeDrum, shin, footBase, toeCenter);
+        return legPivot;
+      };
+      const lPiv = makeAtStLeg(1);
+      const rPiv = makeAtStLeg(-1);
+
       const hPiv = new THREE.Group();
-      hPiv.position.set(0, 10.6, 0.6);
-      const hBox = new THREE.Mesh(new THREE.BoxGeometry(4.2, 4.4, 5.2), armor);
-      hBox.position.set(0, 2.0, 0.8);
-      hPiv.add(hBox);
+      hPiv.position.set(0, 10.6, 0.55);
+      const headMain = new THREE.Mesh(new THREE.BoxGeometry(4.4, 4.2, 5.2), armor);
+      headMain.position.set(0, 2.1, 0.6);
+      const slopedBrow = new THREE.Mesh(new THREE.BoxGeometry(4.1, 1.4, 5.6), armor);
+      slopedBrow.position.set(0, 3.6, 0.9);
+      slopedBrow.rotation.x = 0.14;
+      const dorsalHatch = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.6, 2.4), midMetal);
+      dorsalHatch.position.set(0, 4.5, -0.2);
+      const jawBevel = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.6, 3.8), midMetal);
+      jawBevel.position.set(0, 0.45, 1.3);
+      for (const s of [-1, 1]) {
+        const slit = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.55, 0.35), dark);
+        slit.position.set(s * 1.05, 2.45, 3.25);
+        const chinBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 2.8, 6).rotateX(Math.PI / 2), dark);
+        chinBarrel.position.set(s * 0.52, 0.15, 3.9);
+        hPiv.add(slit, chinBarrel);
+      }
+      const cheekCannon = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 3.2, 6).rotateX(Math.PI / 2), midMetal);
+      cheekCannon.position.set(-2.55, 1.75, 2.6);
+      const podRack = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.65, 2.2), dark);
+      podRack.position.set(2.55, 2.1, 0.4);
+      hPiv.add(headMain, slopedBrow, dorsalHatch, jawBevel, cheekCannon, podRack);
       walker.add(pelvis, lPiv, rPiv, hPiv);
       headNode = hPiv;
       legL = lPiv;
@@ -12869,7 +13037,7 @@ export class StarshipAssaultMode {
       'empire',
       new THREE.Vector3(x, groundY + 10.8, z),
       11.5,
-      110,
+      95,
       walker,
       [],
       [],
@@ -12930,9 +13098,10 @@ export class StarshipAssaultMode {
       const w = list[i];
       if (w.alive) {
         if (isMob) {
-          // Each Sketchfab AT-ST is 56,946 tris: cull extra/distant walkers (>540 m, e.g. while dogfighting in high Scarif orbit!)
-          const tooFar = camPos ? camPos.distanceToSquared(w.pos) > 540 * 540 : false;
-          const showMob = i < 2 && !tooFar;
+          // Each high-poly Sketchfab AT-ST (when rigged) is 56,946 tris; light procedural AT-STs stay visible up to 1350 m
+          const maxDistSq = w.rig ? 540 * 540 : 1350 * 1350;
+          const tooFar = camPos ? camPos.distanceToSquared(w.pos) > maxDistSq : false;
+          const showMob = (!w.rig || i < 2) && !tooFar;
           w.group.visible = showMob;
           if (!showMob) continue;
         } else if (!w.group.visible) {
@@ -12943,7 +13112,7 @@ export class StarshipAssaultMode {
 
         if (w.mapId === 'hoth') {
           w.pos.z -= 4.2 * dt;
-          if (w.pos.z < -255) w.pos.z = w.homeZ + 65;
+          if (w.pos.z < -430) w.pos.z = w.homeZ + 180;
           w.pos.y = hothHeightAt(w.pos.x, w.pos.z);
         } else {
           // Patrol back-and-forth along Scarif beachhead / reef sandbar
@@ -21434,11 +21603,13 @@ export class StarshipAssaultMode {
               ? 2150
               : this.mapId === 'coruscant'
                 ? 1850
-                : this.mapId === 'geonosis'
-                  ? 1550
-                  : this.mapId === 'cloud_city'
-                    ? 1350
-                    : 1020;
+                : this.mapId === 'hoth'
+                  ? 1750
+                  : this.mapId === 'geonosis'
+                    ? 1550
+                    : this.mapId === 'cloud_city'
+                      ? 1350
+                      : 1020;
     if (radial > maxRadial) {
       _v1.set(-px, 0, -pz).normalize();
       _m4.lookAt(_v2.set(0, 0, 0), _v1.negate(), _upAxis);
@@ -21447,7 +21618,7 @@ export class StarshipAssaultMode {
         this.game.hud?.toast('Returning to combat zone', '#ffb060');
       }
     }
-    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'endor_executor' ? 2200 : this.mapId === 'death_star' ? 920 : 680;
+    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'endor_executor' ? 2200 : this.mapId === 'death_star' ? 920 : this.mapId === 'hoth' ? 780 : 680;
     if (this.mapId === 'coruscant' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor') {
       const minFloorY = this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor' ? -1200 : -220;
       if (py < minFloorY) {
@@ -22275,7 +22446,7 @@ export class StarshipAssaultMode {
       this.mapId === 'coruscant' || this.mapId === 'scarif' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor'
         ? FIGHTER_POOL_SIZE / 2
         : PLANETARY_ACTIVE_FIGHTERS / 2;
-    if (this.game.isMobileGraphics) return 6; // 6 vs 6 (12 fighters) in Rogue Squadron Mobile mode
+    if (this.game.isMobileGraphics) return this.mapId === 'hoth' ? 5 : 6; // Lighter mobile cap on Hoth + 12-fighter budget elsewhere
     if (this.game.perfTier <= 1) return Math.min(basePerSide, 10); // 10 vs 10 (20 fighters) in Performance mode
     return basePerSide; // 18 vs 18 (36) or 14 vs 14 (28) in Quality / High mode
   }
@@ -22576,9 +22747,9 @@ export class StarshipAssaultMode {
 
   private pickSweepWaypoint(f: AssaultAIFighter, out: THREE.Vector3): void {
     if (this.mapId === 'hoth') {
-      // Sweep cleanly down Echo Valley between Echo Base (z=-320) and Imperial staging (z=+420); Rogue Squadron Snowspeeders skim low past AT-ATs!
-      const targetZ = f.pos.z < 40 ? 220 + this.rnd() * 220 : -260 + this.rnd() * 180;
-      const targetX = (this.rnd() - 0.5) * 340;
+      // Sweep cleanly down expanded Echo Valley between Echo Base (z=-680) and southern AT-AT staging (z=+780)
+      const targetZ = f.pos.z < 120 ? 360 + this.rnd() * 420 : -540 + this.rnd() * 300;
+      const targetX = (this.rnd() - 0.5) * 680;
       const groundY = hothHeightAt(targetX, targetZ);
       const isLowSpeeder = f.variant === 'snowspeeder';
       out.set(
@@ -22677,15 +22848,15 @@ export class StarshipAssaultMode {
       .addScaledVector(_v6, f.rollBias * (0.28 + this.rnd() * 0.22));
     f.maneuverDir.y = clamp(_v5.y * 0.35 + vert, -0.38, 0.62);
 
-    // Map-smart valley escape: on Hoth, pull cleanly out over Echo Valley instead of into cliffs!
+    // Map-smart valley escape: on Hoth, pull cleanly out over expanded Echo Valley instead of into cliffs!
     if (this.mapId === 'hoth') {
-      if (f.pos.z < -260) {
+      if (f.pos.z < -620) {
         f.maneuverDir.z = Math.max(f.maneuverDir.z, 0.45);
         f.maneuverDir.y = Math.max(f.maneuverDir.y, 0.36);
-      } else if (f.pos.z > 460) {
+      } else if (f.pos.z > 880) {
         f.maneuverDir.z = Math.min(f.maneuverDir.z, -0.45);
       }
-      if (Math.abs(f.pos.x) > 210) {
+      if (Math.abs(f.pos.x) > 520) {
         f.maneuverDir.x = lerp(f.maneuverDir.x, -Math.sign(f.pos.x) * 0.65, 0.65);
       }
     } else if (this.mapId === 'death_star' && Math.abs(f.pos.x) < DS_TRENCH_HALF_W + 4 && f.pos.y < 18) {
@@ -22717,8 +22888,8 @@ export class StarshipAssaultMode {
     f.maneuverDir.y = clamp(climb, -0.32, 0.55);
 
     if (this.mapId === 'hoth') {
-      if (f.pos.z < -280) f.maneuverDir.z = Math.max(f.maneuverDir.z, 0.4);
-      if (Math.abs(f.pos.x) > 230) f.maneuverDir.x = -Math.sign(f.pos.x) * 0.65;
+      if (f.pos.z < -620) f.maneuverDir.z = Math.max(f.maneuverDir.z, 0.4);
+      if (Math.abs(f.pos.x) > 520) f.maneuverDir.x = -Math.sign(f.pos.x) * 0.65;
     }
     if (f.maneuverDir.lengthSq() < 1e-4) f.maneuverDir.set(0, 0.35, 1);
     else f.maneuverDir.normalize();
@@ -23366,24 +23537,24 @@ export class StarshipAssaultMode {
         _v2.addScaledVector(_v5, pull * 2.1);
       }
 
-      // Hoth Echo Valley corridor guidance: keep battles sweeping inside the canyon instead of behind peaks
+      // Hoth Echo Valley corridor guidance: keep battles sweeping inside the expanded canyon instead of behind peaks
       if (this.mapId === 'hoth') {
-        const outsideX = Math.abs(f.pos.x) - 315;
+        const outsideX = Math.abs(f.pos.x) - 660;
         if (outsideX > 0) {
-          const w = clamp(outsideX / 120, 0, 1.5);
+          const w = clamp(outsideX / 160, 0, 1.5);
           _v2.x += -Math.sign(f.pos.x) * w * 1.25;
-          if (outsideX > 75 && f.aiState === 'engage') {
+          if (outsideX > 110 && f.aiState === 'engage') {
             f.aiState = 'reposition';
             f.stateT = 2.8;
             this.pickSweepWaypoint(f, f.waypoint);
           }
         }
-        if (f.pos.z < -660) {
-          const w = clamp((-660 - f.pos.z) / 90, 0, 1.6);
+        if (f.pos.z < -1080) {
+          const w = clamp((-1080 - f.pos.z) / 110, 0, 1.6);
           _v2.z += w * 1.55;
           _v2.y += w * 0.55;
-        } else if (f.pos.z > 850) {
-          const w = clamp((f.pos.z - 850) / 110, 0, 1.5);
+        } else if (f.pos.z > 1280) {
+          const w = clamp((f.pos.z - 1280) / 120, 0, 1.5);
           _v2.z -= w * 1.4;
         }
       }

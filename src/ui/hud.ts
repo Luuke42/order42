@@ -1132,6 +1132,11 @@ export class HUD {
     if (this.el['mbMap']) this.el['mbMap'].style.display = 'none';
 
     const byId = (id: string) => document.getElementById(id);
+    const rcRoot = byId('rcVisorHud');
+    if (rcRoot) {
+      rcRoot.classList.toggle('rc-intro', st.phase === 'intro' || st.phase === 'finale');
+      rcRoot.classList.toggle('rc-touch', touchVis);
+    }
 
     // Compass heading + objective distance
     const deg = (Math.round((((-st.yaw + Math.PI) * 180) / Math.PI) % 360) + 360) % 360;

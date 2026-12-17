@@ -2354,7 +2354,7 @@
         position: absolute;
         inset: 0;
         background:
-          radial-gradient(ellipse at 50% 50%, rgba(56, 200, 255, 0.0) 56%, rgba(8, 36, 56, 0.22) 86%, rgba(3, 12, 20, 0.68) 100%);
+          radial-gradient(ellipse at 50% 50%, rgba(56, 200, 255, 0.0) 64%, rgba(8, 36, 56, 0.08) 90%, rgba(3, 12, 20, 0.28) 100%);
       }
       .rcTopDeck {
         position: absolute;
@@ -2654,19 +2654,23 @@
       }
       .rcBootOverlay {
         position: absolute;
-        inset: 0;
+        left: 50%;
+        bottom: max(74px, 10vh);
+        transform: translateX(-50%);
+        width: min(320px, 78vw);
         display: none;
         align-items: center;
         justify-content: center;
         flex-direction: column;
-        gap: 8px;
-        background:
-          repeating-linear-gradient(180deg, rgba(64, 224, 255, 0.08) 0px, rgba(64, 224, 255, 0.08) 1px, transparent 1px, transparent 4px),
-          rgba(2, 10, 18, 0.72);
+        gap: 6px;
+        padding: 8px 14px;
+        background: rgba(4, 16, 28, 0.78);
+        border: 1px solid rgba(102, 224, 255, 0.36);
+        border-radius: 6px;
         color: #82f0ff;
-        font-size: 12px;
+        font-size: 11px;
         font-weight: 800;
-        letter-spacing: .22em;
+        letter-spacing: .18em;
         text-transform: uppercase;
       }
       .rcCommsBox {
@@ -2759,11 +2763,50 @@
         letter-spacing: .22em;
         color: #ff7e56;
       }
+      #rcVisorHud.rc-intro .rcTopDeck,
+      #rcVisorHud.rc-intro .rcSquadPanel,
+      #rcVisorHud.rc-intro .rcVitalsPanel,
+      #rcVisorHud.rc-intro .rcWeaponPanel,
+      #rcVisorHud.rc-intro .rcCrosshair,
+      #rcVisorHud.rc-intro .rcHelmetFrame,
+      #rcVisorHud.rc-intro .rcVisorTint {
+        display: none !important;
+      }
+      #rcVisorHud.rc-touch .rcHelmetFrame,
+      #rcVisorHud.rc-touch .rcObjSub,
+      #rcVisorHud.rc-touch .rcOrderRow,
+      #rcVisorHud.rc-touch .rcLightTag,
+      #rcVisorHud.rc-touch .rcAttRow {
+        display: none !important;
+      }
+      #rcVisorHud.rc-touch .rcTopDeck { width: min(290px, 44vw); }
+      #rcVisorHud.rc-touch .rcVitalsPanel {
+        top: max(10px, env(safe-area-inset-top));
+        left: max(10px, env(safe-area-inset-left));
+        bottom: auto;
+        width: 142px;
+        padding: 5px 8px;
+      }
+      #rcVisorHud.rc-touch .rcWeaponPanel {
+        top: max(10px, env(safe-area-inset-top));
+        right: max(10px, env(safe-area-inset-right));
+        bottom: auto;
+        width: 146px;
+        padding: 5px 8px;
+      }
+      #rcVisorHud.rc-touch .rcSquadPanel {
+        top: 84px;
+        left: max(10px, env(safe-area-inset-left));
+        transform: none;
+        width: 118px;
+      }
       @media (max-width: 900px) {
-        .rcSquadPanel { width: 126px; left: 8px; }
-        .rcVitalsPanel { width: 158px; left: 10px; bottom: 8px; padding: 5px 7px; }
-        .rcWeaponPanel { width: 164px; right: 10px; bottom: 8px; padding: 5px 7px; }
-        .rcAmmoMag { font-size: 20px; }
+        .rcSquadPanel { top: 82px; transform: none; width: 116px; left: max(8px, env(safe-area-inset-left)); }
+        .rcVitalsPanel { top: max(8px, env(safe-area-inset-top)); bottom: auto; width: 138px; left: max(8px, env(safe-area-inset-left)); padding: 4px 7px; }
+        .rcWeaponPanel { top: max(8px, env(safe-area-inset-top)); bottom: auto; width: 142px; right: max(8px, env(safe-area-inset-right)); padding: 4px 7px; }
+        .rcTopDeck { width: min(260px, 40vw); }
+        .rcObjSub, .rcOrderRow, .rcLightTag, .rcAttRow { display: none; }
+        .rcAmmoMag { font-size: 19px; }
         .rcCommsBox { bottom: 68px; padding: 5px 10px; }
       }
 
@@ -3590,7 +3633,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape the Order</h1>
-          <div class="menuMeta" id="versionBadge" title="Open Patch Notes &amp; Test Checklist">v0.23.15</div>
+          <div class="menuMeta" id="versionBadge" title="Open Patch Notes &amp; Test Checklist">v0.23.16</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -3963,7 +4006,7 @@
         <div id="changelogView" class="subView">
           <div class="subHeading">Patch Notes &amp; Tests</div>
           <div class="clTopRow">
-            <div class="clBuildMeta" id="changelogBuildVer">Build v0.23.15</div>
+            <div class="clBuildMeta" id="changelogBuildVer">Build v0.23.16</div>
             <div class="clCounter" id="changelogTestCounter">0 / 0 tested</div>
           </div>
           <div class="clTabs" id="changelogTabs">
@@ -4395,15 +4438,13 @@
             <stop offset="100%" stop-color="#344456" stop-opacity="0.25"/>
           </linearGradient>
         </defs>
-        <!-- Top Helmet Brow Bezel -->
-        <path d="M0,0 L1600,0 L1600,118 L1495,52 L1140,26 L1045,42 L555,42 L460,26 L105,52 L0,118 Z" fill="url(#rcSteelTop)"/>
-        <path d="M0,118 L105,52 L460,26 L555,42 L1045,42 L1140,26 L1495,52 L1600,118" fill="none" stroke="rgba(102,232,255,0.42)" stroke-width="2.2"/>
-        <!-- Bottom Respirator Chin Bezel -->
-        <path d="M0,900 L1600,900 L1600,792 L1490,858 L1120,876 L1040,852 L560,852 L480,876 L110,858 L0,792 Z" fill="url(#rcSteelBot)"/>
-        <path d="M0,792 L110,858 L480,876 L560,852 L1040,852 L1120,876 L1490,858 L1600,792" fill="none" stroke="rgba(102,232,255,0.34)" stroke-width="2"/>
-        <!-- Side Helmet Cheek Guards -->
-        <path d="M0,118 L24,250 L24,650 L0,792 Z" fill="rgba(12,18,26,0.82)"/>
-        <path d="M1600,118 L1576,250 L1576,650 L1600,792 Z" fill="rgba(12,18,26,0.82)"/>
+        <!-- Slimmed Katarn Helmet Brow & Chin Bezels -->
+        <path d="M0,0 L1600,0 L1600,46 L1490,22 L1140,12 L1045,18 L555,18 L460,12 L110,22 L0,46 Z" fill="url(#rcSteelTop)" opacity="0.65"/>
+        <path d="M0,46 L110,22 L460,12 L555,18 L1045,18 L1140,12 L1490,22 L1600,46" fill="none" stroke="rgba(102,232,255,0.28)" stroke-width="1.5"/>
+        <path d="M0,900 L1600,900 L1600,858 L1490,880 L1120,888 L1040,878 L560,878 L480,888 L110,880 L0,858 Z" fill="url(#rcSteelBot)" opacity="0.65"/>
+        <path d="M0,858 L110,880 L480,888 L560,878 L1040,878 L1120,888 L1490,880 L1600,858" fill="none" stroke="rgba(102,232,255,0.24)" stroke-width="1.4"/>
+        <path d="M0,46 L8,250 L8,650 L0,858 Z" fill="rgba(12,18,26,0.52)"/>
+        <path d="M1600,46 L1592,250 L1592,650 L1600,858 Z" fill="rgba(12,18,26,0.52)"/>
       </svg>
 
       <div class="rcSniperScope" id="rcSniperScope">
@@ -4518,7 +4559,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.23.15';
+          s.src = './dist/assets/game.js?v=0.23.16';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

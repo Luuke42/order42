@@ -2469,6 +2469,68 @@ function attachAWingCockpitCanopy(root: THREE.Group): void {
   root.add(fpGlassMesh);
 }
 
+function mergeStaticModelByMaterial(root: THREE.Group): void {
+  root.updateMatrixWorld(true);
+  const invRoot = root.matrixWorld.clone().invert();
+  const relMat = new THREE.Matrix4();
+  const buckets = new Map<
+    THREE.Material,
+    { geos: THREE.BufferGeometry[]; castShadow: boolean; receiveShadow: boolean }
+  >();
+  const toRemove: THREE.Mesh[] = [];
+  root.traverse((obj) => {
+    if (!(obj as THREE.Mesh).isMesh) return;
+    const m = obj as THREE.Mesh;
+    if (Array.isArray(m.material) || !m.material || !m.geometry) return;
+    const srcGeo = m.geometry;
+    if (!srcGeo.getAttribute('position')) return;
+    relMat.multiplyMatrices(invRoot, m.matrixWorld);
+    const g = srcGeo.index ? srcGeo.toNonIndexed() : srcGeo.clone();
+    g.applyMatrix4(relMat);
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    if (!g.getAttribute('uv')) {
+      const cnt = g.getAttribute('position').count;
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(cnt * 2), 2));
+    }
+    for (const k of Object.keys(g.attributes)) {
+      if (k !== 'position' && k !== 'normal' && k !== 'uv') {
+        g.deleteAttribute(k);
+      }
+    }
+    let b = buckets.get(m.material);
+    if (!b) {
+      b = { geos: [], castShadow: false, receiveShadow: false };
+      buckets.set(m.material, b);
+    }
+    b.geos.push(g);
+    if (m.castShadow) b.castShadow = true;
+    if (m.receiveShadow) b.receiveShadow = true;
+    toRemove.push(m);
+  });
+  if (buckets.size === 0) return;
+  for (const m of toRemove) m.parent?.remove(m);
+  for (let i = root.children.length - 1; i >= 0; i--) {
+    const ch = root.children[i];
+    let hasMesh = false;
+    ch.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) hasMesh = true;
+    });
+    if (!hasMesh) root.remove(ch);
+  }
+  for (const [mat, b] of buckets.entries()) {
+    const merged = b.geos.length === 1 ? b.geos[0] : mergeGeometries(b.geos, false);
+    if (b.geos.length > 1) {
+      for (const g of b.geos) g.dispose();
+    }
+    if (!merged) continue;
+    merged.computeBoundingSphere();
+    const mergedMesh = new THREE.Mesh(merged, mat);
+    mergedMesh.castShadow = b.castShadow;
+    mergedMesh.receiveShadow = b.receiveShadow;
+    root.add(mergedMesh);
+  }
+}
+
 /** Load and cache a single FotG PBR GLB model on demand (deduplicated with loadFotgAssets). */
 export async function loadFotgModel(
   key: FotgModelKey,
@@ -2734,6 +2796,9 @@ export async function loadFotgModel(
         }
       });
       paintCustomLivery(key, root);
+      if (key === 'executor' || key === 'gozanti') {
+        mergeStaticModelByMaterial(root);
+      }
       cache[key] = root;
       return root;
     } catch (e) {
@@ -2819,7 +2884,7 @@ export async function preloadFotgForMap(
     kamino: ['munificent', 'venator_republic'],
     lucrehulk_dock: ['lucrehulk', 'munificent', 'venator_republic'],
     endor_executor: ['executor', 'gozanti', 'sentinel_shuttle'],
-    hoth: ['executor', 'gozanti', 'sentinel_shuttle'],
+    hoth: isMobileDevice ? ['executor', 'gozanti'] : ['executor', 'gozanti', 'sentinel_shuttle'],
     bespin: ['executor', 'gozanti', 'sentinel_shuttle'],
     cloud_city: ['executor', 'gozanti', 'sentinel_shuttle'],
     sullust: ['executor', 'gozanti', 'sentinel_shuttle'],

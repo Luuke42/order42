@@ -3297,7 +3297,7 @@ export class RepublicCommandoMission {
       );
       this.introOpenBayShip.localToWorld(lookLocal);
       cam.lookAt(lookLocal);
-      this.visorBootFrac = 0.72 + Math.sin(t * 24) * 0.02;
+      this.visorBootFrac = 0;
 
       // Own starboard bubble-turret fires bursts of piercing green composite beams down onto canyon CIS positions!
       this.introTurretBurstT = (t % 2.9);

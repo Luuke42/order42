@@ -489,6 +489,16 @@ export class TouchControls {
   shouldShow(): boolean {
     const inp = this.game.input;
     if (!this.game.started || this.game.paused || this.game.hud.showBig || this.game.hud.showHelp) return false;
+    if (this.game.republicCommando?.active) {
+      const ph = this.game.republicCommando.getHudState().phase;
+      if (ph === 'intro' || ph === 'finale') return false;
+    }
+    if (this.game.campaign?.active && this.game.campaign.isCutsceneActive()) return false;
+    if (this.game.nonnah?.active && this.game.nonnah.isCutsceneActive()) return false;
+    if (this.game.corellia?.active && this.game.corellia.isCutsceneActive()) return false;
+    if (this.game.kile2?.active && this.game.kile2.isCutsceneActive()) return false;
+    if (this.game.sullust?.active && (this.game.sullust.inHangar || this.game.sullust.isLaunchingFromHangar)) return false;
+    if (this.game.jediStarfighter?.active && (this.game.jediStarfighter.inHangar || this.game.jediStarfighter.isLaunchingFromHangar)) return false;
     if (inp.touchControlsMode === 'off') return false;
     if (inp.touchControlsMode === 'on') return true;
     return inp.isTouch && !inp.pad.connected;
@@ -535,16 +545,12 @@ export class TouchControls {
       this.rightTag.innerHTML = UI_ICONS.stickAim;
       const main: BtnDef[] = [
         { icon: UI_ICONS.block, aria: 'ADS Zoom', cls: 'cyan', mouse: 2 },
-        { icon: UI_ICONS.attack, aria: 'Vibroblade Melee', cls: 'gold', key: 'KeyV', tap: true },
         { icon: UI_ICONS.blaster, aria: 'Fire DC-17m', cls: 'hot', mouse: 0 },
         { icon: UI_ICONS.reset, aria: 'Reload', key: 'KeyR', tap: true },
-        { icon: UI_ICONS.forceNext, aria: 'Switch Attachment', cls: 'cyan', key: 'KeyQ', tap: true },
-        { icon: UI_ICONS.jump, aria: 'Jump', key: 'Space', tap: true },
       ];
       const sub: BtnDef[] = [
-        { icon: UI_ICONS.boost, aria: 'Sprint', cls: 'cyan tBoostBtn', key: 'ShiftLeft' },
-        { icon: UI_ICONS.repair, aria: 'Interact / Breach / Revive', cls: 'gold', key: 'KeyF' },
-        { icon: UI_ICONS.camera, aria: 'Helmet Flashlight', key: 'KeyL', tap: true },
+        { icon: UI_ICONS.repair, aria: 'Order / Breach / Revive', cls: 'gold', key: 'KeyF' },
+        { icon: UI_ICONS.attack, aria: 'Vibroblade Melee', cls: 'cyan', key: 'KeyV', tap: true },
       ];
       this.renderButtons(main, sub);
       return;

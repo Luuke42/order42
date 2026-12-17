@@ -202,7 +202,7 @@ export class Game {
   private clothFrameToggle = 0;
   private appliedShadowRes = 0;
   private appliedAniso = 0;
-  private mobileDrsRatio = 1.18;
+  private mobileDrsRatio = 1.0;
   private mobileDrsLowSec = 0;
   private mobileDrsHighSec = 0;
   private pcDrsScale = 1.0;
@@ -300,7 +300,7 @@ export class Game {
       stencil: false,
     });
     this.detectWebGLGpuAdapter();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.input.isMobile ? 1.18 : 1.25));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.input.isMobile ? 1.0 : 1.25));
     this.renderer.setSize(innerWidth, innerHeight);
     this.renderer.shadowMap.enabled = !this.input.isMobile;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -715,15 +715,15 @@ export class Game {
     const instFps = Math.min(240, 1 / rawDt);
     this.fps = this.fps * 0.92 + instFps * 0.08;
 
-    // Smooth Dynamic Resolution Scaling (DRS) in Mobile mode (0.92..1.32 CSS DPR -> crisp ~500p HD on Galaxy A16, never blurry 267p)
+    // Smooth Dynamic Resolution Scaling (DRS) in Mobile mode (0.72..1.15 CSS DPR so mid/low phones stay locked near 60 FPS)
     if (this.perfTier === 0) {
-      const maxMobPr = Math.min(window.devicePixelRatio || 1.32, 1.32);
-      if (this.fps < 45 && this.mobileDrsRatio > 0.92) {
+      const maxMobPr = Math.min(window.devicePixelRatio || 1.15, 1.15);
+      if (this.fps < 45 && this.mobileDrsRatio > 0.72) {
         this.mobileDrsLowSec += rawDt;
         this.mobileDrsHighSec = 0;
         if (this.mobileDrsLowSec >= 2.2) {
           this.mobileDrsLowSec = 0;
-          this.mobileDrsRatio = Math.max(0.92, +(this.mobileDrsRatio - 0.06).toFixed(2));
+          this.mobileDrsRatio = Math.max(0.72, +(this.mobileDrsRatio - 0.06).toFixed(2));
           this.cinematic.setDynamicPixelRatio(this.mobileDrsRatio);
         }
       } else if (this.fps > 56 && this.mobileDrsRatio < maxMobPr) {
@@ -868,9 +868,12 @@ export class Game {
     };
     addShipUnique(this.activeShip);
     addShipUnique(this.assault?.p2Ship);
-    if (!this.input.isMobile && this.ships) {
+    if (!this.isMobileGraphics && !this.campaign?.active && this.ships) {
       for (const s of this.ships) {
-        if (s.group.visible) addShipUnique(s);
+        if (s.group.visible) {
+          addShipUnique(s);
+          if (activeShips.length >= 2) break;
+        }
       }
     }
     const preloadTasks: Promise<unknown>[] = activeShips.map((s) => s.preloadCockpit());
@@ -944,7 +947,7 @@ export class Game {
     await yieldFrame();
     const warmTex = (root: THREE.Object3D | null | undefined) => {
       if (!root) return;
-      root.traverse((o) => {
+      root.traverseVisible((o) => {
         if (!(o as THREE.Mesh).isMesh) return;
         const mats = Array.isArray((o as THREE.Mesh).material)
           ? ((o as THREE.Mesh).material as THREE.Material[])

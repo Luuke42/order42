@@ -24,7 +24,6 @@ import {
   type TythonFishBaySpec,
 } from '../entities/campaignChars';
 import type { MaceWinduSkin } from '../entities/maceWindu';
-import { loadSamuraiJediSource } from '../entities/maceWindu';
 import type { EnemyAttackTelegraph, GroundEnemy, TryBlockResult } from '../ai/enemies';
 import { makeGlintSprite, syncEnemyGlintSprites } from '../combat/glintFx';
 import type { Bolt } from '../fx/bolts';
@@ -342,9 +341,9 @@ class TythonGroundUnit implements TythonAgent {
   private glintSoundPlayed = false;
   private strikeApplied = false;
   private grabbed = false;
-  private hpBarSpr: THREE.Sprite;
-  private hpBarCtx: CanvasRenderingContext2D;
-  private hpBarTex: THREE.CanvasTexture;
+  private hpBarSpr: THREE.Sprite | null = null;
+  private hpBarCtx: CanvasRenderingContext2D | null = null;
+  private hpBarTex: THREE.CanvasTexture | null = null;
   private lastBarKey = '';
   private blueGlintSpr: THREE.Sprite;
   private redGlintSpr: THREE.Sprite;
@@ -405,7 +404,16 @@ class TythonGroundUnit implements TythonAgent {
     }
     this.group.add(this.skin.group);
 
-    // Overhead White Posture / Stagger Bar directly ABOVE crimson HP bar
+    this.blueGlintSpr = makeGlintSprite('blue');
+    this.blueGlintSpr.position.set(0, 1.48, 0.35);
+    this.redGlintSpr = makeGlintSprite('red');
+    this.redGlintSpr.position.set(0, 1.48, 0.35);
+    this.group.add(this.blueGlintSpr, this.redGlintSpr);
+  }
+
+  private ensureHpBar(): void {
+    if (this.hpBarSpr) return;
+    // Overhead White Posture / Stagger Bar directly ABOVE crimson HP bar (lazy VRAM allocation on first display)
     const c = document.createElement('canvas');
     c.width = 68;
     c.height = 16;
@@ -418,22 +426,17 @@ class TythonGroundUnit implements TythonAgent {
     this.hpBarSpr.position.y = this.kind === 'duelist' ? 2.32 : 2.15;
     this.hpBarSpr.visible = false;
     this.group.add(this.hpBarSpr);
-
-    this.blueGlintSpr = makeGlintSprite('blue');
-    this.blueGlintSpr.position.set(0, 1.48, 0.35);
-    this.redGlintSpr = makeGlintSprite('red');
-    this.redGlintSpr.position.set(0, 1.48, 0.35);
-    this.group.add(this.blueGlintSpr, this.redGlintSpr);
   }
 
   private updateHpBar(): void {
+    this.ensureHpBar();
     const pct = Math.round(clamp(this.hp / this.maxHp, 0, 1) * 50);
     const pq = Math.round(clamp(this.guard / this.maxGuard, 0, 1) * 50);
     const brk = this.guardBrokenT > 0 ? 1 : 0;
     const key = `${pct}:${pq}:${brk}`;
     if (key === this.lastBarKey) return;
     this.lastBarKey = key;
-    const ctx = this.hpBarCtx;
+    const ctx = this.hpBarCtx!;
     ctx.clearRect(0, 0, 68, 16);
     // Top: White Posture / Stagger Bar
     ctx.fillStyle = 'rgba(0,0,0,0.74)';
@@ -445,7 +448,7 @@ class TythonGroundUnit implements TythonAgent {
     ctx.fillRect(0, 7, 68, 9);
     ctx.fillStyle = this.kind === 'duelist' ? '#ff3a54' : '#ff6848';
     ctx.fillRect(2, 9, Math.round(64 * (pct / 50)), 5);
-    this.hpBarTex.needsUpdate = true;
+    this.hpBarTex!.needsUpdate = true;
   }
 
   reset(): void {
@@ -464,7 +467,7 @@ class TythonGroundUnit implements TythonAgent {
     this.grabbed = false;
     this.group.visible = this.enabled;
     alignGroupToSphere(this.group, TYTHON_SPHERE_CENTER, this.pos, this.yaw);
-    this.hpBarSpr.visible = false;
+    if (this.hpBarSpr) this.hpBarSpr.visible = false;
     this.lastBarKey = '';
   }
 
@@ -541,8 +544,8 @@ class TythonGroundUnit implements TythonAgent {
     if (!this.alive) return false;
     this.lastGuardHitT = this.game.time;
     this.guard = Math.max(0, this.guard - amount);
-    this.hpBarSpr.visible = true;
     this.updateHpBar();
+    if (this.hpBarSpr) this.hpBarSpr.visible = true;
     if (this.guard <= 0 && this.guardBrokenT <= 0) {
       this.guard = 0;
       this.guardBrokenT = 2.8;
@@ -621,8 +624,8 @@ class TythonGroundUnit implements TythonAgent {
       this.hp = 0;
     }
     this.hitFlashT = 0.26;
-    this.hpBarSpr.visible = true;
     this.updateHpBar();
+    if (this.hpBarSpr) this.hpBarSpr.visible = true;
     _vUp.subVectors(this.pos, TYTHON_SPHERE_CENTER).normalize();
     if (from) {
       _v1.copy(this.pos).sub(from);
@@ -638,7 +641,7 @@ class TythonGroundUnit implements TythonAgent {
       this.attackTelegraph = null;
       this.blueGlintSpr.visible = false;
       this.redGlintSpr.visible = false;
-      this.hpBarSpr.visible = false;
+      if (this.hpBarSpr) this.hpBarSpr.visible = false;
       this.game.fx.burst(this.pos.clone().addScaledVector(_vUp, 1.1), this.kind === 'duelist' ? 0xff4862 : 0xffaa48, 28, 7.5, { life: 0.45 });
       this.game.player.onEnemyDefeated(this.pos);
       this.onDefeated?.();
@@ -714,8 +717,12 @@ class TythonGroundUnit implements TythonAgent {
     } else if (playerTargetable && flatDist < this.aggroRange) {
       const targetYaw = sphereTangentYaw(_vUp, _vTang);
       this.yaw = dampAngle(this.yaw, targetYaw, 8, dt);
-      this.hpBarSpr.visible = flatDist < 36;
-      this.updateHpBar();
+      if (flatDist < 36) {
+        this.updateHpBar();
+        if (this.hpBarSpr) this.hpBarSpr.visible = true;
+      } else if (this.hpBarSpr) {
+        this.hpBarSpr.visible = false;
+      }
 
       if (this.kind === 'duelist') {
         // Ghost of Tsushima Blue/Red Glint Inquisitor AI
@@ -838,7 +845,7 @@ class TythonGroundUnit implements TythonAgent {
     } else {
       this.attackTelegraph = null;
       syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
-      this.hpBarSpr.visible = false;
+      if (this.hpBarSpr) this.hpBarSpr.visible = false;
     }
 
     alignGroupToSphere(this.group, TYTHON_SPHERE_CENTER, this.pos, this.yaw);
@@ -1866,15 +1873,17 @@ export class TythonWorld {
   async preloadAssets(): Promise<void> {
     const mob = this.game.input.isMobile;
     const base = assetUrl('assets/fotg/');
-    await Promise.all([
+    const tasks: Promise<unknown>[] = [
       preloadAct3CharSources(mob),
       preloadAct4CharSources(mob),
-      loadSamuraiJediSource(mob),
       loadFotgModel('sentinel_shuttle', mob, base).catch(() => {}),
       loadFotgModel('gozanti', mob, base).catch(() => {}),
       loadFotgModel('atpt', mob, base).catch(() => {}),
-      loadFotgModel('venator_republic', mob, base).catch(() => {}),
-    ]);
+    ];
+    if (!mob) {
+      tasks.push(loadFotgModel('venator_republic', false, base).catch(() => {}));
+    }
+    await Promise.all(tasks);
   }
 
   getForceProps(): ForceProp[] {
@@ -2417,10 +2426,10 @@ export class TythonWorld {
       metalness: 0.02,
     });
     // True 3D spherical tri-planar photogrammetry PBR + fwidth orbital AA
-    upgradeTythonTerrainMaterial(terrainMat, shared);
+    upgradeTythonTerrainMaterial(terrainMat, shared, isMobile);
 
-    // 1. Unified 6-Face Cube-Sphere Planet Tython (R = 2600m, 80x80 desktop / 52x52 mobile per face)
-    const faceSegs = isMobile ? 52 : 80;
+    // 1. Unified 6-Face Cube-Sphere Planet Tython (R = 2600m, 72x72 desktop / 38x38 mobile per face)
+    const faceSegs = isMobile ? 38 : 72;
     const sphereGeo = buildCubeSphereGeometry(TYTHON_SPHERE_RADIUS, faceSegs, tythonSphereElev, {
       computeValleyAO: true,
       colorFn: (dir, elev, out) => this.sphereVertexColor(dir, elev, out),
@@ -2431,24 +2440,28 @@ export class TythonWorld {
     planetMesh.frustumCulled = false;
     this.group.add(planetMesh);
 
-    // 2. Camera-Centered Curved High-Detail Surface Patch (480m x 480m, 72x72 desktop / 48x48 mobile)
-    this.innerTerrainSegs = isMobile ? 48 : 72;
-    this.innerTerrainSize = 480;
-    const innerGeo = new THREE.PlaneGeometry(this.innerTerrainSize, this.innerTerrainSize, this.innerTerrainSegs, this.innerTerrainSegs);
-    const innerCount = innerGeo.attributes.position.count;
-    innerGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(innerCount * 3), 3));
-    const innerAo = new Float32Array(innerCount);
-    innerAo.fill(0.92);
-    innerGeo.setAttribute('aAO', new THREE.BufferAttribute(innerAo, 1));
-    const innerMat = terrainMat.clone();
-    innerMat.polygonOffset = true;
-    innerMat.polygonOffsetFactor = -1;
-    innerMat.polygonOffsetUnits = -1;
-    upgradeTythonTerrainMaterial(innerMat, shared);
-    this.innerTerrainMesh = new THREE.Mesh(innerGeo, innerMat);
-    this.innerTerrainMesh.receiveShadow = true;
-    this.innerTerrainMesh.frustumCulled = false;
-    this.group.add(this.innerTerrainMesh);
+    // 2. Camera-Centered Curved High-Detail Surface Patch (desktop only; mobile uses sphere directly to avoid shader + mesh overhead)
+    if (!isMobile) {
+      this.innerTerrainSegs = 72;
+      this.innerTerrainSize = 480;
+      const innerGeo = new THREE.PlaneGeometry(this.innerTerrainSize, this.innerTerrainSize, this.innerTerrainSegs, this.innerTerrainSegs);
+      const innerCount = innerGeo.attributes.position.count;
+      innerGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(innerCount * 3), 3));
+      const innerAo = new Float32Array(innerCount);
+      innerAo.fill(0.92);
+      innerGeo.setAttribute('aAO', new THREE.BufferAttribute(innerAo, 1));
+      const innerMat = terrainMat.clone();
+      innerMat.polygonOffset = true;
+      innerMat.polygonOffsetFactor = -1;
+      innerMat.polygonOffsetUnits = -1;
+      upgradeTythonTerrainMaterial(innerMat, shared, false);
+      this.innerTerrainMesh = new THREE.Mesh(innerGeo, innerMat);
+      this.innerTerrainMesh.receiveShadow = true;
+      this.innerTerrainMesh.frustumCulled = false;
+      this.group.add(this.innerTerrainMesh);
+    } else {
+      this.innerTerrainMesh = null;
+    }
 
     // 3. Spherical Cloud Deck (R = 2860m) + Rayleigh/Mie Atmospheric Scattering Shell (R = 3220m)
     this.cloudDeckSphere = createTythonSphericalCloudDeck(shared, isMobile);
@@ -2479,7 +2492,7 @@ export class TythonWorld {
     }
 
     // 6. Organic multi-branch broadleaf & tiered conifer forests radially aligned across all 5 continents
-    const maxTrees = isMobile ? 920 : 2400;
+    const maxTrees = isMobile ? 380 : 1800;
     const treeHeights: number[] = [];
     const treeTransforms: THREE.Matrix4[] = [];
     const dummy = new THREE.Object3D();
@@ -2561,13 +2574,13 @@ export class TythonWorld {
 
   private buildAnimatedWater(isMobile: boolean): void {
     // True 3D Spherical Ocean Cube-Sphere (R = 2600.0m) with radial Gerstner swells, Beer-Lambert depth & shore foam!
-    const segs = isMobile ? 36 : 56;
+    const segs = isMobile ? 22 : 34;
     const oceanGeo = buildCubeSphereGeometry(TYTHON_SPHERE_RADIUS, segs, () => 0, {
       groundElevFn: tythonSphereElev,
     });
     const shared = this.visShared;
     if (shared) {
-      const ocean = new THREE.Mesh(oceanGeo, createTythonSphericalWaterMaterial(shared, this.waterUniforms));
+      const ocean = new THREE.Mesh(oceanGeo, createTythonSphericalWaterMaterial(shared, this.waterUniforms, isMobile));
       ocean.position.copy(TYTHON_SPHERE_CENTER);
       ocean.receiveShadow = true;
       ocean.frustumCulled = false;
@@ -2726,12 +2739,13 @@ export class TythonWorld {
         tg.add(bunker, roofCap, fascia, visor, crateA, crateB, crateC);
 
         const isMob = this.game.input.isMobile;
-        const guardOffsets: [number, number, number][] = [
+        const allGuardOffsets: [number, number, number][] = [
           [-11, 16, 0.3],
           [-25, 11, -0.5],
           [11, 14, -0.35],
           [-8, -14, Math.PI * 0.85],
         ];
+        const guardOffsets = isMob ? allGuardOffsets.slice(0, 2) : allGuardOffsets;
         for (let gi = 0; gi < guardOffsets.length; gi++) {
           const [gx, gz, gyaw] = guardOffsets[gi];
           const clone = new CloneP1AotcSkin(isMob, gi * 1.4);
@@ -3523,13 +3537,14 @@ export class TythonWorld {
       beaconBeam.position.y = 48;
       tg.add(pole, impBanner, rebBanner, beaconBeam);
 
-      // Garrison squad: mix of Scout Troopers, B1 and B2 Battle Droids
-      const roles: TythonUnitRole[] =
+      // Garrison squad: mix of Scout Troopers, B1 and B2 Battle Droids (trimmed on mobile)
+      const fullRoles: TythonUnitRole[] =
         idx % 3 === 0
           ? ['scout', 'scout', 'b1', 'b1', 'b2']
           : idx % 3 === 1
             ? ['scout', 'b1', 'b2', 'b2', 'scout']
             : ['scout', 'scout', 'b2', 'b2', 'b1'];
+      const roles = isMobile ? fullRoles.slice(0, 3) : fullRoles;
       const units: TythonGroundUnit[] = [];
       for (let u = 0; u < roles.length; u++) {
         const ua = (u / roles.length) * Math.PI * 2;
@@ -3667,7 +3682,8 @@ export class TythonWorld {
       sg.add(pole, impBanner, rebBanner, beaconBeam);
 
       // Spaceport Imperial Garrison (defeat to liberate spaceport!)
-      const roles: TythonUnitRole[] = ['scout', 'scout', 'b2', 'b2', 'scout', 'b1'];
+      const fullRoles: TythonUnitRole[] = ['scout', 'scout', 'b2', 'b2', 'scout', 'b1'];
+      const roles = isMobile ? fullRoles.slice(0, 3) : fullRoles;
       const units: TythonGroundUnit[] = [];
       for (let u = 0; u < roles.length; u++) {
         const ua = (u / roles.length) * Math.PI * 2;
