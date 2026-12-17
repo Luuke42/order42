@@ -45,7 +45,13 @@ import {
 } from './ui/menuPreview3d';
 import { closeDialogue, handleDialogueNav, isDialogueOpen, MERIDIAN_HOLOCRON_DIALOGUE, openDialogue } from './ui/dialogue';
 import { ResearchLog } from './research/events';
-import { applyFotgTextureAnisotropy, FiresprayLivery, preloadFotgForMap, syncSceneMaterialTier } from './entities/fotgModels';
+import {
+  applyFotgTextureAnisotropy,
+  FiresprayLivery,
+  preloadFotgForMap,
+  syncCockpitShaderLighting,
+  syncSceneMaterialTier,
+} from './entities/fotgModels';
 import { applyTerrainTextureAnisotropy } from './world/terrainTextures';
 
 declare const __EO42_PC_BUILD__: boolean | undefined;
@@ -283,6 +289,9 @@ export class Game {
   private playerSaberLight = new THREE.PointLight(0xa84cff, 0, 8.8, 1.75);
   public readonly sharedPointLights: THREE.PointLight[] = [];
   private _ckLightTmp = new THREE.Vector3();
+  private _ckSunDir = new THREE.Vector3(0.45, 0.72, 0.52);
+  private _ckSunCol = new THREE.Color(0xfff1dc);
+  private _ckSkyCol = new THREE.Color(0x7cb8ea);
   private _saberLightPos = new THREE.Vector3();
 
   /** Borrow one of the permanent scene-root pooled PointLights (Rule 1 compliant). */
@@ -2332,7 +2341,7 @@ export class Game {
     } else if (this.podrace?.active) {
       this.podrace.syncSkyToCamera(cam);
     } else if (this.campaign?.active) {
-      this.campaign.syncSkyboxesToCamera(cam);
+      this.campaign.syncCameraUniforms(cam);
     } else if (this.world?.sky?.visible) {
       this.world.sky.position.copy(cam.position);
     }
@@ -2650,6 +2659,7 @@ export class Game {
     this.renderFrameIdx++;
     if (this.renderer.shadowMap.enabled) {
       const highSpeedAerial = !!(
+        this.player.mode === 'ship' ||
         this.assault?.active ||
         this.nonnah?.active ||
         this.sullust?.active ||
@@ -2657,7 +2667,7 @@ export class Game {
         this.kile2?.active ||
         this.jediStarfighter?.active
       );
-      const cadenced = highSpeedAerial || this.perfTier <= 2;
+      const cadenced = !highSpeedAerial && this.perfTier <= 2;
       if (!cadenced || (this.renderFrameIdx & 1) === 0) {
         this.renderer.shadowMap.needsUpdate = true;
       }
@@ -3300,6 +3310,36 @@ export class Game {
     this.cockpitMuzzleLight.color.setHex(laserColor ?? 0xffffff);
     this.cockpitMuzzleLight.intensity = muzzleIntensity;
     this.cockpitMuzzleLight.position.copy(cockpitRoot.localToWorld(this._ckLightTmp.set(0, 0.35, 1.65)));
+
+    const sun = this.world?.sun;
+    if (sun) {
+      this._ckSunDir.copy(sun.position).sub(sun.target.position);
+      if (this._ckSunDir.lengthSq() < 1e-4) {
+        this._ckSunDir.set(0.45, 0.72, 0.52);
+      } else {
+        this._ckSunDir.normalize();
+      }
+      this._ckSunCol.copy(sun.color);
+    } else {
+      this._ckSunDir.set(0.45, 0.72, 0.52).normalize();
+      this._ckSunCol.setHex(0xfff1dc);
+    }
+    const hemi = this.world?.hemi;
+    if (hemi) {
+      this._ckSkyCol.copy(hemi.color);
+    } else {
+      this._ckSkyCol.setHex(0x7cb8ea);
+    }
+    syncCockpitShaderLighting(
+      this._ckSunDir,
+      cockpitRoot,
+      this._ckSunCol,
+      this._ckSkyCol,
+      this.cockpitDashLight.color.getHex(),
+      laserColor ?? 0xffffff,
+      muzzleIntensity,
+      this.time,
+    );
   }
 
   private visuals(dt: number) {

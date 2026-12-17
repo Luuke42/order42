@@ -913,7 +913,7 @@ export class Audio {
               batch.map(async ([k, ab]) => {
                 try {
                   const buf = await decoder.decodeAudioData(ab.slice(0));
-                  this.sfxBufs.set(k, buf);
+                  this.sfxBufs.set(k, k === 'eng_tie' ? this.makeConstantEngineLoop(decoder, buf) : buf);
                 } catch {
                   this.failedSfx.add(k);
                 }
@@ -935,6 +935,111 @@ export class Audio {
     } finally {
       if (this.decodePromise === p) this.decodePromise = null;
     }
+  }
+
+  /**
+   * Level dynamic swells and build a clickless equal-power overlap-add loop from an engine sample
+   * (fixes TIE Fighter wavy amplitude modulation at constant flight speed).
+   */
+  private makeConstantEngineLoop(ctx: BaseAudioContext, buf: AudioBuffer): AudioBuffer {
+    const chCount = buf.numberOfChannels;
+    const len = buf.length;
+    const sr = buf.sampleRate || 44100;
+    if (chCount === 0 || len < Math.floor(sr * 0.25)) return buf;
+
+    const ch0 = buf.getChannelData(0);
+    // 1. Compute coarse RMS in 10ms frames to strip encoder padding & fade-in/out tails
+    const hop = Math.max(64, Math.floor(sr * 0.01));
+    const nFrames = Math.floor(len / hop);
+    if (nFrames < 12) return buf;
+    const frameRms = new Float32Array(nFrames);
+    let maxRms = 0;
+    for (let f = 0; f < nFrames; f++) {
+      let sum = 0;
+      const start = f * hop;
+      for (let k = 0; k < hop; k++) {
+        const s = ch0[start + k];
+        sum += s * s;
+      }
+      const rms = Math.sqrt(sum / hop);
+      frameRms[f] = rms;
+      if (rms > maxRms) maxRms = rms;
+    }
+    if (maxRms < 1e-4) return buf;
+
+    const thresh = maxRms * 0.18;
+    let fStart = 0;
+    let fEnd = nFrames - 1;
+    while (fStart < fEnd && frameRms[fStart] < thresh) fStart++;
+    while (fEnd > fStart && frameRms[fEnd] < thresh) fEnd--;
+    const activeFrames = fEnd - fStart + 1;
+    const marginF = Math.floor(activeFrames * 0.10);
+    const sIdx = (fStart + marginF) * hop;
+    const eIdx = Math.min(len, (fEnd - marginF + 1) * hop);
+    const trimLen = eIdx - sIdx;
+    if (trimLen < 2048) return buf;
+
+    // 2. Compute 45ms sliding RMS envelope & find median RMS for smooth leveling
+    const winHalf = Math.max(64, Math.floor(sr * 0.0225));
+    const winSize = winHalf * 2 + 1;
+    const monoSq = new Float32Array(trimLen);
+    for (let i = 0; i < trimLen; i++) {
+      let e = 0;
+      for (let c = 0; c < chCount; c++) {
+        const s = buf.getChannelData(c)[sIdx + i];
+        e += s * s;
+      }
+      monoSq[i] = e / chCount;
+    }
+    const prefix = new Float64Array(trimLen + 1);
+    for (let i = 0; i < trimLen; i++) prefix[i + 1] = prefix[i] + monoSq[i];
+
+    const localRms = new Float32Array(trimLen);
+    const sampleStride = Math.max(1, Math.floor(trimLen / 512));
+    const rmsSamples: number[] = [];
+    for (let i = 0; i < trimLen; i++) {
+      const a = Math.max(0, i - winHalf);
+      const b = Math.min(trimLen, i + winHalf + 1);
+      const r = Math.sqrt(Math.max(1e-10, (prefix[b] - prefix[a]) / Math.max(1, b - a)));
+      localRms[i] = r;
+      if (i % sampleStride === 0) rmsSamples.push(r);
+    }
+    rmsSamples.sort((a, b) => a - b);
+    const targetRms = rmsSamples[Math.floor(rmsSamples.length * 0.5)] || maxRms * 0.55;
+    if (targetRms < 1e-4 || winSize <= 0) return buf;
+
+    // Smooth per-sample leveling gain toward median loudness
+    const gainEnv = new Float32Array(trimLen);
+    let smGain = 1.0;
+    const alpha = 1 - Math.exp(-1 / Math.max(1, sr * 0.018));
+    for (let i = 0; i < trimLen; i++) {
+      const rawG = Math.max(0.48, Math.min(2.15, targetRms / Math.max(1e-4, localRms[i])));
+      smGain += (rawG - smGain) * alpha;
+      gainEnv[i] = smGain;
+    }
+
+    // 3. Equal-power overlap-add seamless loop (24% tail blended smoothly into head at wrap point)
+    const ovLen = Math.floor(trimLen * 0.24);
+    const loopLen = trimLen - ovLen;
+    if (ovLen < 128 || loopLen < 1024) return buf;
+
+    const out = ctx.createBuffer(chCount, loopLen, sr);
+    for (let c = 0; c < chCount; c++) {
+      const src = buf.getChannelData(c);
+      const dst = out.getChannelData(c);
+      for (let k = 0; k < ovLen; k++) {
+        const phase = (k / Math.max(1, ovLen - 1)) * (Math.PI * 0.5);
+        const wTail = Math.cos(phase);
+        const wHead = Math.sin(phase);
+        const headS = src[sIdx + k] * gainEnv[k];
+        const tailS = src[sIdx + loopLen + k] * gainEnv[loopLen + k];
+        dst[k] = tailS * wTail + headS * wHead;
+      }
+      for (let k = ovLen; k < loopLen; k++) {
+        dst[k] = src[sIdx + k] * gainEnv[k];
+      }
+    }
+    return out;
   }
 
   private playSample(
@@ -4948,10 +5053,15 @@ export class Audio {
         this.shipLoopGain.gain.setTargetAtTime(loopVol, t, 0.1);
       }
       // Subtle harmonic turbine undertone + boost sub-rumble for extra punch under the real sample
-      this.turbineGain.gain.setTargetAtTime(0.008 + normSpd * 0.012 + (boosting ? 0.016 : 0), t, 0.09);
+      const isTie = v.startsWith('tie');
+      this.turbineGain.gain.setTargetAtTime(
+        (isTie ? 0.006 + normSpd * 0.008 : 0.008 + normSpd * 0.012) + (boosting ? 0.016 : 0),
+        t,
+        0.09,
+      );
       const underBase = (98 + normSpd * 135 + (boosting ? 60 : 0)) * (1 + gravPitchDelta * 0.8);
       this.turbineOsc1.frequency.setTargetAtTime(underBase, t, 0.09);
-      this.turbineOsc2.frequency.setTargetAtTime(underBase * 1.515, t, 0.09);
+      this.turbineOsc2.frequency.setTargetAtTime(underBase * (isTie ? 1.5 : 1.515), t, 0.09);
       this.turbineFilter.frequency.setTargetAtTime(310 + normSpd * 480 + (boosting ? 280 : 0), t, 0.1);
       this.boostFilter.frequency.setTargetAtTime(boosting ? 350 : 175, t, 0.1);
       this.boostGain.gain.setTargetAtTime(boosting ? 0.068 : 0.016 + normSpd * 0.018, t, 0.1);

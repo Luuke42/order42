@@ -2983,6 +2983,8 @@ interface AssaultAIFighter extends SpaceTarget {
   beaconMat: THREE.SpriteMaterial;
   streak: FighterStreak;
   quat: THREE.Quaternion;
+  smoothSteerDir: THREE.Vector3;
+  curTurnRate: number;
   speed: number;
   baseSpeed: number;
   turnRate: number;
@@ -3323,6 +3325,8 @@ interface GeonosisCoreShip {
   wreckT: number;
   smokeAcc: number;
   dustAcc: number;
+  pendingCredit: boolean;
+  creditByPlayer: boolean;
 }
 
 /** CIS armored ground unit (AAT Hover Tank, Homing Spider, Dwarf Spider, Hailfire Droid, or Vulture Walker) on Geonosis. */
@@ -3462,6 +3466,8 @@ export class StarshipAssaultMode {
   private winner: AssaultFaction | null = null;
   private elapsed = 0;
   private matchEndFired = false;
+  private postMatchFlyT = 0;
+  public hideHudForMatchEnd = false;
   private claimedHeroShips = new Set<ShipVariant>();
 
   // Map groups (lazily constructed per map)
@@ -3879,7 +3885,7 @@ export class StarshipAssaultMode {
   private endorDsDishChargeUniform: { value: number } | null = null;
   private endorDsFocalOffset = new THREE.Vector3();
   private endorDsBeamState: 'idle' | 'charge' | 'fire' = 'idle';
-  private endorDsBeamT = 28.0;
+  private endorDsBeamT = 14.0;
   private endorDsBeamDur = 0;
   private endorDsCapitalTimer = 120.0;
   private endorDsTargetKind: 'fighter' | 'capital' = 'fighter';
@@ -4158,6 +4164,8 @@ export class StarshipAssaultMode {
     this.winner = null;
     this.elapsed = 0;
     this.matchEndFired = false;
+    this.postMatchFlyT = 0;
+    this.hideHudForMatchEnd = false;
     this.aiKillCooldown = 6.5 + Math.random() * 2.5;
     this.aiKillOverdue = 0;
     this.claimedHeroShips.clear();
@@ -4302,6 +4310,8 @@ export class StarshipAssaultMode {
     this.respawnTimer = 0;
     this.awaitingShipSelect = false;
     this.playerDeadHandled = false;
+    this.postMatchFlyT = 0;
+    this.hideHudForMatchEnd = false;
     this.targets = [];
 
     this.clearTows();
@@ -4659,6 +4669,17 @@ export class StarshipAssaultMode {
       this.elapsed += clampedDt;
       if (activeShip && activeShip.occupied && activeShip.state === 'flying') {
         this.ensurePlayerShipStat(this.playerVariant).flightSec += clampedDt;
+      }
+    } else if (!this.matchEndFired) {
+      if (activeShip && activeShip.occupied && activeShip.state === 'flying') {
+        activeShip.hull = Math.max(activeShip.hull, activeShip.spec.maxHull * 0.25);
+      }
+      if (this.postMatchFlyT > 0) {
+        this.postMatchFlyT = Math.max(0, this.postMatchFlyT - clampedDt);
+        if (this.postMatchFlyT <= 0) {
+          this.matchEndFired = true;
+          this.onMatchEnd?.(this.getStatus());
+        }
       }
     }
 
@@ -5969,6 +5990,7 @@ export class StarshipAssaultMode {
   }
 
   isShipAvailable(variant: ShipVariant): boolean {
+    if (this.mapId === 'geonosis' && variant === 'delta7') return true;
     if (!isUniqueHeroShip(variant)) return true;
     return !this.claimedHeroShips.has(variant);
   }
@@ -6008,7 +6030,7 @@ export class StarshipAssaultMode {
       : this.getDefaultStandardVariant(this.playerFaction);
     this.playerVariant = resolved;
     this.ensurePlayerShipStat(resolved);
-    if (isUniqueHeroShip(resolved)) {
+    if (isUniqueHeroShip(resolved) && !(this.mapId === 'geonosis' && resolved === 'delta7')) {
       this.claimedHeroShips.add(resolved);
     }
     this.syncGeonosisDelta7Uniqueness();
@@ -6120,11 +6142,13 @@ export class StarshipAssaultMode {
 
   private deployP2Ship(variant: ShipVariant): void {
     const resolved =
-      isUniqueHeroShip(variant) && this.claimedHeroShips.has(variant)
+      isUniqueHeroShip(variant) &&
+      !(this.mapId === 'geonosis' && variant === 'delta7') &&
+      this.claimedHeroShips.has(variant)
         ? this.getDefaultStandardVariant(this.p2Faction)
         : variant;
     this.p2Variant = resolved;
-    if (isUniqueHeroShip(resolved)) {
+    if (isUniqueHeroShip(resolved) && !(this.mapId === 'geonosis' && resolved === 'delta7')) {
       this.claimedHeroShips.add(resolved);
     }
     this.syncGeonosisDelta7Uniqueness();
@@ -6299,27 +6323,29 @@ export class StarshipAssaultMode {
 
   private checkVictory(): void {
     if (this.winner) return;
+    // Wait on Geonosis while any breached Core Ship is still plunging toward desert touchdown
+    if (
+      this.mapId === 'geonosis' &&
+      this.geonosisCoreShips.some((cs) => !cs.reactor.alive && cs.wreckT > 0 && !cs.impactTriggered)
+    ) {
+      return;
+    }
     if (this.allianceTickets <= 0) {
       this.winner = 'empire';
     } else if (this.empireTickets <= 0) {
       this.winner = 'alliance';
     }
-    if (this.winner && !this.matchEndFired) {
-      this.matchEndFired = true;
+    if (this.winner && !this.matchEndFired && this.postMatchFlyT <= 0) {
+      this.postMatchFlyT = 5.0;
+      this.hideHudForMatchEnd = true;
       this.awaitingShipSelect = false;
       this.respawnTimer = 0;
       const won = this.winner === this.playerFaction;
-      const victorName = this.getFactionDisplayName(this.winner).toUpperCase();
-      this.game.hud?.toast(
-        won ? `VICTORY: ${victorName} CONTROLS THE SECTOR!` : `DEFEAT: ${victorName} OVERRAN THE SECTOR`,
-        won ? '#5ef59a' : '#ff5656',
-      );
       this.game.input?.rumble(450, won ? 0.45 : 0.75, won ? 0.65 : 0.9);
       if (won) {
         this.game.hud?.flare('#66f0ff', 0.65, 0.5, 0.45, 0.7);
       }
       this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(1.6) : this.game.audio.explosion();
-      this.onMatchEnd?.(this.getStatus());
     }
   }
 
@@ -6544,8 +6570,8 @@ export class StarshipAssaultMode {
       sc.bottom = -ext;
       sc.near = 25;
       sc.far = 2250;
-      sun.shadow.bias = q ? -0.00018 : -0.00048;
-      sun.shadow.normalBias = q ? 0.042 : 0.24;
+      sun.shadow.bias = q ? -0.00035 : -0.00052;
+      sun.shadow.normalBias = q ? 0.085 : 0.22;
       sc.updateProjectionMatrix();
     } else {
       sc.left = -this.savedShadowExtent;
@@ -6562,7 +6588,7 @@ export class StarshipAssaultMode {
     this.lastShadowQuality = q;
   }
 
-  /** Center directional shadow camera ahead of the active camera (snapped to texel grid) and place sun 980 m upstream. */
+  /** Center directional shadow camera ahead of the active camera (light-space texel-snapped) and place sun 980 m upstream. */
   private positionFollowSun(
     sun: THREE.DirectionalLight,
     dirX: number,
@@ -6571,28 +6597,20 @@ export class StarshipAssaultMode {
     renderCam?: THREE.Camera,
   ): void {
     const cam = renderCam ?? this.game.camera;
+    const len = Math.hypot(dirX, dirY, dirZ) || 1;
+    _v3.set(dirX / len, dirY / len, dirZ / len);
     if (cam) {
       cam.getWorldDirection(_v1);
       const lead = this.game.isQualityGraphics ? 62 : 95;
-      let tx = cam.position.x + _v1.x * lead;
-      let ty = cam.position.y + _v1.y * lead;
-      let tz = cam.position.z + _v1.z * lead;
-      const snap = this.game.isQualityGraphics ? 1.0 : 2.5;
-      tx = Math.round(tx / snap) * snap;
-      ty = Math.round(ty / snap) * snap;
-      tz = Math.round(tz / snap) * snap;
-      sun.target.position.set(tx, ty, tz);
+      _v2.set(
+        cam.position.x + _v1.x * lead,
+        cam.position.y + _v1.y * lead,
+        cam.position.z + _v1.z * lead,
+      );
+    } else {
+      _v2.copy(sun.target.position);
     }
-    const len = Math.hypot(dirX, dirY, dirZ) || 1;
-    const dist = 980;
-    const tp = sun.target.position;
-    sun.position.set(
-      tp.x + (dirX / len) * dist,
-      tp.y + (dirY / len) * dist,
-      tp.z + (dirZ / len) * dist,
-    );
-    sun.target.updateMatrixWorld();
-    sun.updateMatrixWorld();
+    this.game.positionFollowSun(_v2, _v3, 980);
   }
 
   private applyMapAtmosphere(renderCam?: THREE.Camera): void {
@@ -6836,10 +6854,10 @@ export class StarshipAssaultMode {
           this.positionFollowSun(world.sun, 3400, 2100, -3000, activeCam);
         }
         if (world?.hemi) {
-          // Cold cosmic space fill above + emerald-teal Forest Moon of Endor bounce light from below
+          // Cold cosmic space fill above + restrained emerald-teal Forest Moon of Endor bounce light from below
           world.hemi.color.setHex(isQ ? 0x1b3458 : 0x5882b0);
-          world.hemi.groundColor.setHex(isQ ? 0x2a8f5c : 0x246246);
-          world.hemi.intensity = isQ ? 0.50 : isMob ? 0.82 : 0.64;
+          world.hemi.groundColor.setHex(isQ ? 0x1f5c48 : 0x1c4a3c);
+          world.hemi.intensity = isQ ? 0.44 : isMob ? 0.78 : 0.60;
         }
         break;
       }
@@ -6931,7 +6949,8 @@ export class StarshipAssaultMode {
     obj.hp = 0;
     const byPlayer = (obj.hitByPlayerT ?? 0) > 0 && obj.faction !== this.playerFaction;
     obj.destroyedByPlayer = byPlayer;
-    if (byPlayer) {
+    const isGeonosisCore = this.mapId === 'geonosis' && obj.id.startsWith('geo-core-');
+    if (byPlayer && !isGeonosisCore) {
       this.playerObjectivesDestroyed++;
       this.ensurePlayerShipStat(this.playerVariant).objectivesDestroyed++;
     }
@@ -6953,6 +6972,15 @@ export class StarshipAssaultMode {
     this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(2.4, p) : this.game.audio.explosion(p);
     this.game.input?.rumble(360, 0.72, 0.92);
     this.game.hud?.flare('#ffae42', 0.65, 0.5, 0.45, 0.45);
+
+    if (isGeonosisCore) {
+      const cs = this.geonosisCoreShips.find((c) => c.reactor === obj);
+      if (cs) {
+        cs.pendingCredit = true;
+        cs.creditByPlayer = byPlayer;
+      }
+      return;
+    }
 
     const pts = obj.ticketValue ?? 5;
     const skipSelfTicketPenalty = obj.id.startsWith('scarif-gate-gen-') && obj.faction === this.playerFaction && (obj.hitByPlayerT ?? 0) > 0;
@@ -7142,6 +7170,8 @@ export class StarshipAssaultMode {
         cs.wreckT = 0;
         cs.smokeAcc = 0;
         cs.dustAcc = 0;
+        cs.pendingCredit = false;
+        cs.creditByPlayer = false;
         cs.lifting = false;
         cs.liftStarted = false;
         cs.liftoffDelay = cs.defaultLiftoffDelay;
@@ -7290,7 +7320,7 @@ export class StarshipAssaultMode {
       this.endorBroadsideCD = 0.22;
       this.endorTurboAudioCD = 0;
       this.endorDsBeamState = 'idle';
-      this.endorDsBeamT = 28.0;
+      this.endorDsBeamT = 14.0;
       this.endorDsBeamDur = 0;
       this.endorDsCapitalTimer = 120.0;
       this.endorDsTargetKind = 'fighter';
@@ -17681,17 +17711,6 @@ export class StarshipAssaultMode {
     this.cloudCityGcwGroup = gcwFleet;
     spawnOverwatchCapital(gcwFleet, 'isd', 1.85, 960, 340, -700, -0.45, 'gcw');
     spawnOverwatchCapital(gcwFleet, 'homeone', 1.72, -940, 310, 680, Math.PI - 0.42, 'gcw');
-    // Darth Vader's Executor-Class Super Star Destroyer looming in Bespin's golden rear sky + Gozanti & Sentinel patrols
-    this.spawnExecutorDreadnought(
-      gcwFleet,
-      'cloud_city',
-      1420,
-      620,
-      -1480,
-      -0.58,
-      1.68,
-      new THREE.Vector3(-0.62, -0.18, 0.76),
-    );
     this.spawnAmbientPatrolCraft(gcwFleet, 'cloud_city', 'gcw', 'gozanti', 1.2, 540, 240, -420, 260, 200, 0.13, 0.5);
     this.spawnAmbientPatrolCraft(gcwFleet, 'cloud_city', 'gcw', 'sentinel_shuttle', 1.05, 420, 175, 210, 220, 180, -0.15, 2.1);
     gcwFleet.visible = this.era === 'gcw';
@@ -18393,6 +18412,8 @@ export class StarshipAssaultMode {
         wreckT: 0,
         smokeAcc: 0,
         dustAcc: 0,
+        pendingCredit: false,
+        creditByPlayer: false,
       };
 
       const reactorObj = this.createObjective(
@@ -20827,6 +20848,19 @@ export class StarshipAssaultMode {
                 });
               }
             }
+
+            if (cs.pendingCredit) {
+              cs.pendingCredit = false;
+              if (cs.creditByPlayer) {
+                this.playerObjectivesDestroyed++;
+                this.ensurePlayerShipStat(this.playerVariant).objectivesDestroyed++;
+              }
+              const pts = cs.reactor.ticketValue ?? 10;
+              this.deductTicket(cs.reactor.faction, pts);
+              const factionLabel = this.getFactionDisplayName(cs.reactor.faction);
+              this.game.hud?.toast(`CORE SHIP CRASHED: ${cs.name.toUpperCase()} (-${pts} ${factionLabel})!`, '#ffd84f');
+              this.checkVictory();
+            }
           }
         }
 
@@ -22527,7 +22561,7 @@ export class StarshipAssaultMode {
     this.endorImperialEscortPos = [];
     this.endorRebelCapitals = [];
     this.endorDsBeamState = 'idle';
-    this.endorDsBeamT = 28.0;
+    this.endorDsBeamT = 14.0;
     this.endorDsBeamDur = 0;
     this.endorDsCapitalTimer = 120.0;
     this.endorDsTargetKind = 'fighter';
@@ -23950,7 +23984,7 @@ export class StarshipAssaultMode {
 
       if (this.endorDsBeamT <= 0) {
         this.endorDsBeamState = 'idle';
-        this.endorDsBeamT = 34.0 + this.rnd() * 14.0;
+        this.endorDsBeamT = 16.8 + this.rnd() * 1.4;
         this.endorDsTargetFighter = null;
         this.endorDsTargetCapitalIdx = -1;
         if (this.endorDsBeamGroup) this.endorDsBeamGroup.visible = false;
@@ -24742,6 +24776,8 @@ export class StarshipAssaultMode {
           pos: new THREE.Vector3(),
           vel: new THREE.Vector3(),
           quat: new THREE.Quaternion(),
+          smoothSteerDir: new THREE.Vector3(0, 0, 1),
+          curTurnRate: 0,
           speed: scaledSpd,
           baseSpeed: scaledSpd,
           turnRate: sp.turn,
@@ -24857,6 +24893,8 @@ export class StarshipAssaultMode {
     f.pos.set(baseX, Math.max(this.safeMinY(baseX, baseZ), baseY), baseZ);
     this.sanitizePointOutsideColliders(f.pos, 38);
     f.quat.setFromAxisAngle(_upAxis, yaw);
+    f.smoothSteerDir.set(0, 0, 1).applyQuaternion(f.quat).normalize();
+    f.curTurnRate = 0;
     f.speed = f.baseSpeed;
     f.vel.set(0, 0, 1).applyQuaternion(f.quat).multiplyScalar(f.speed);
     f.hp = f.maxHp;
@@ -25188,12 +25226,17 @@ export class StarshipAssaultMode {
     if (this.mapId !== 'geonosis' || this.era !== 'clone_wars' || this.fighters.length === 0) return;
 
     const occupied = new Set<Delta7Color>();
+    let playerDelta7Count = 0;
     if (this.playerFaction === 'alliance' && this.playerVariant === 'delta7') {
       occupied.add('red');
+      playerDelta7Count++;
     }
     if (this.splitscreenMode !== 'off' && this.p2Faction === 'alliance' && this.p2Variant === 'delta7') {
       occupied.add('red');
+      playerDelta7Count++;
     }
+    const maxNpcDelta7 = Math.min(2, Math.max(0, 3 - playerDelta7Count));
+    let activeNpcDelta7 = 0;
 
     const swapToLaat = (f: AssaultAIFighter, col: Delta7Color, idx: number) => {
       if (!f.geonosisOrigDelta7) {
@@ -25249,10 +25292,11 @@ export class StarshipAssaultMode {
       if (!desiredColor) continue;
       if (!f.slotActive) continue;
 
-      if (occupied.has(desiredColor)) {
+      if (occupied.has(desiredColor) || activeNpcDelta7 >= maxNpcDelta7) {
         swapToLaat(f, desiredColor, i);
       } else {
         occupied.add(desiredColor);
+        activeNpcDelta7++;
         restoreDelta7(f);
         if (f.variant === 'delta7') {
           f.delta7Color = desiredColor;
@@ -26018,10 +26062,47 @@ export class StarshipAssaultMode {
     f.escortExitT = 0;
     f.formCD = 5 + this.rnd() * 4;
     f.speed = clamp(f.speed, 80, 132);
+    f.smoothSteerDir.set(0, 0, 1).applyQuaternion(f.quat).normalize();
+    f.curTurnRate = 0;
     f.group.position.copy(f.pos);
     f.group.quaternion.copy(f.quat);
     // Peel away from the player before hunting
     this.enterFighterBreakOff(f, 1.1 + this.rnd() * 0.5, 0.22);
+  }
+
+  private getAiMaxTurnRadPerSec(f: AssaultAIFighter): number {
+    const v = f.variant;
+    if (
+      v === 'awing' ||
+      v === 'tie_interceptor' ||
+      v === 'tie_defender' ||
+      v === 'tie_avenger' ||
+      v === 'tie_phantom' ||
+      v === 'vwing' ||
+      v === 'delta7' ||
+      v.startsWith('eta2_') ||
+      v === 'tridroid' ||
+      v === 'nantex' ||
+      v === 'n1'
+    ) {
+      return 1.78;
+    }
+    if (
+      v === 'arc170' ||
+      v === 'ywing' ||
+      v === 'bwing' ||
+      v === 'uwing' ||
+      v === 'tie_bomber' ||
+      v === 'hyena' ||
+      v === 'laat' ||
+      v === 'yt1300' ||
+      v === 'firespray' ||
+      v === 'lambda' ||
+      v === 'cis_shuttle'
+    ) {
+      return 1.06;
+    }
+    return 1.48;
   }
 
   private updateFighters(dt: number): void {
@@ -26429,11 +26510,21 @@ export class StarshipAssaultMode {
         }
       }
 
-      // Smooth quaternion turn with authentic fighter banking
+      // Smooth inertia-limited fighter turn aligned with player flight angular rates
+      if (f.smoothSteerDir.lengthSq() < 0.25) {
+        f.smoothSteerDir.copy(_v3);
+      }
+      if (f.smoothSteerDir.dot(_v2) < -0.94) {
+        _v4.set(-1, 0, 0).applyQuaternion(f.quat);
+        _v2.addScaledVector(_v4, 0.45 * f.rollBias).normalize();
+      }
+      const steerBlend = 1 - Math.exp(-(avoidUrgency > 0.45 ? 6.5 : 3.6) * dt);
+      f.smoothSteerDir.lerp(_v2, steerBlend).normalize();
+
       _v4.set(-1, 0, 0).applyQuaternion(f.quat); // right
-      const turnDot = _v4.dot(_v2);
-      const wantBank = formBank ?? clamp(turnDot * 1.38, -1.14, 1.14);
-      f.bank = lerp(f.bank, wantBank, Math.min(1, dt * 5.2));
+      const turnDot = _v4.dot(f.smoothSteerDir);
+      const wantBank = formBank ?? clamp(turnDot * 1.25, -1.08, 1.08);
+      f.bank = lerp(f.bank, wantBank, Math.min(1, dt * 3.4));
 
       // Dynamic dogfight throttle modulation (68..132 m/s energetic pacing)
       const targetSpd =
@@ -26442,12 +26533,16 @@ export class StarshipAssaultMode {
           : clamp(f.baseSpeed * speedMult * (1 - Math.abs(turnDot) * 0.11), 68, 132);
       f.speed = lerp(f.speed, targetSpd, Math.min(1, dt * 3.6));
 
-      _m4.lookAt(_v5.set(0, 0, 0), _v6.copy(_v2).negate(), _upAxis);
+      _m4.lookAt(_v5.set(0, 0, 0), _v6.copy(f.smoothSteerDir).negate(), _upAxis);
       _q1.setFromRotationMatrix(_m4);
       _q2.setFromAxisAngle(_fwdAxis, f.bank);
       _q1.multiply(_q2);
-      const effTurn = f.turnRate * (f.aiState === 'evade' ? 1.25 : 1.0) * (1 + avoidUrgency * 1.1);
-      f.quat.slerp(_q1, 1 - Math.exp(-effTurn * dt));
+      const maxTurnRad =
+        this.getAiMaxTurnRadPerSec(f) * (f.aiState === 'evade' ? 1.08 : 1.0) * (1 + avoidUrgency * 0.28);
+      const angErr = f.quat.angleTo(_q1);
+      const desiredTurnRad = Math.min(maxTurnRad, angErr * 3.4);
+      f.curTurnRate = lerp(f.curTurnRate, desiredTurnRad, Math.min(1, dt * 5.8));
+      f.quat.rotateTowards(_q1, f.curTurnRate * dt);
 
       // Advance position + hard physical hull push-out safety net (zero capital-ship mesh clipping)
       _v3.set(0, 0, 1).applyQuaternion(f.quat);
@@ -26467,7 +26562,8 @@ export class StarshipAssaultMode {
             _q1.setFromRotationMatrix(_m4);
             _q2.setFromAxisAngle(_fwdAxis, f.bank);
             _q1.multiply(_q2);
-            f.quat.slerp(_q1, 0.6);
+            f.quat.rotateTowards(_q1, maxTurnRad * 1.35 * dt);
+            f.smoothSteerDir.copy(_v3);
             if (f.aiState !== 'break_off') {
               this.enterFighterBreakOff(f, 1.8 + this.rnd() * 0.7, _avoidPush.y >= -0.2 ? 0.48 : -0.25);
             }

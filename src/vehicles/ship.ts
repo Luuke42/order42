@@ -938,9 +938,9 @@ export class Ship {
       const isCisShuttle = this.variant === 'cis_shuttle';
       const isLaat = this.variant === 'laat';
       const cs = fotgBuilt ? (CANON_SHIP_GLB_SCALE[this.variant] ?? 1.0) : 1.0;
-      const tailX = (isLaat ? 9.11 : isYWing ? (fotgBuilt ? 0.09 : 0.115) : isCisShuttle ? 0.24 : isLambda ? (fotgBuilt ? 0.19 : 0.16) : (fotgBuilt ? 0.20 : 0.125)) * cs;
-      const tailY = (isLaat ? -1.38 : isYWing ? (fotgBuilt ? 1.11 : 0.83) : isCisShuttle ? -1.45 : isLambda ? (fotgBuilt ? 1.91 : 0.35) : (fotgBuilt ? 0.16 : 0.11)) * cs;
-      const tailZ = (isLaat ? -2.53 : isYWing ? (fotgBuilt ? 3.55 : 1.56) : isCisShuttle ? -8.95 : isLambda ? (fotgBuilt ? -4.47 : -2.30) : (fotgBuilt ? -7.08 : -6.04)) * cs;
+      const tailX = (isLaat ? 9.11 : isYWing ? (fotgBuilt ? 0.09 : 0.115) : isCisShuttle ? 0.24 : isLambda ? (fotgBuilt ? 0.21 : 0.16) : (fotgBuilt ? 0.20 : 0.125)) * cs;
+      const tailY = (isLaat ? -1.38 : isYWing ? (fotgBuilt ? 1.11 : 0.83) : isCisShuttle ? -1.45 : isLambda ? (fotgBuilt ? 1.74 : 0.35) : (fotgBuilt ? 0.16 : 0.11)) * cs;
+      const tailZ = (isLaat ? -2.53 : isYWing ? (fotgBuilt ? 3.55 : 1.56) : isCisShuttle ? -8.95 : isLambda ? (fotgBuilt ? -8.55 : -2.30) : (fotgBuilt ? -7.08 : -6.04)) * cs;
       const turretColor = isLaat ? 0x48ff70 : isYWing ? 0x4ce0ff : this.spec.laserColor;
       const tailFlashGeo = new THREE.SphereGeometry(isLaat ? 0.42 : isYWing ? 0.24 : 0.28, 8, 6);
       const tailFlashMat = new THREE.MeshBasicMaterial({
@@ -950,10 +950,14 @@ export class Ship {
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-      const arcYawNode = this.variant === 'arc170' ? this.model.getObjectByName('Arc170TailYaw') : null;
-      const arcPitchNode = this.variant === 'arc170' ? this.model.getObjectByName('Arc170TailPitch') : null;
-      const arcMuzL = this.variant === 'arc170' ? this.model.getObjectByName('Arc170TailMuzzleL') : null;
-      const arcMuzR = this.variant === 'arc170' ? this.model.getObjectByName('Arc170TailMuzzleR') : null;
+      const turretYawName = this.variant === 'arc170' ? 'Arc170TailYaw' : this.variant === 'lambda' ? 'LambdaTailYaw' : '';
+      const turretPitchName = this.variant === 'arc170' ? 'Arc170TailPitch' : this.variant === 'lambda' ? 'LambdaTailPitch' : '';
+      const turretMuzLName = this.variant === 'arc170' ? 'Arc170TailMuzzleL' : this.variant === 'lambda' ? 'LambdaTailMuzzleL' : '';
+      const turretMuzRName = this.variant === 'arc170' ? 'Arc170TailMuzzleR' : this.variant === 'lambda' ? 'LambdaTailMuzzleR' : '';
+      const arcYawNode = turretYawName ? this.model.getObjectByName(turretYawName) : null;
+      const arcPitchNode = turretPitchName ? this.model.getObjectByName(turretPitchName) : null;
+      const arcMuzL = turretMuzLName ? this.model.getObjectByName(turretMuzLName) : null;
+      const arcMuzR = turretMuzRName ? this.model.getObjectByName(turretMuzRName) : null;
       if (arcYawNode && arcPitchNode) {
         this.tailTurretYawNode = arcYawNode;
         this.tailTurretPitchNode = arcPitchNode;
@@ -2706,7 +2710,9 @@ export class Ship {
     // Barrels point along local -Z at yaw=0, pitch=0; pitch > 0 elevates upward (+Y)
     const targetYaw = clamp(Math.atan2(-_v.x, Math.max(0.08, -_v.z)), -1.42, 1.42);
     const horiz = Math.hypot(_v.x, _v.z);
-    const targetPitch = clamp(Math.atan2(_v.y, Math.max(0.08, horiz)), -0.22, 1.32);
+    const minPitch = this.variant === 'lambda' ? -0.48 : -0.22;
+    const maxPitch = this.variant === 'lambda' ? 1.15 : 1.32;
+    const targetPitch = clamp(Math.atan2(_v.y, Math.max(0.08, horiz)), minPitch, maxPitch);
     if (instant) {
       this.tailAimYaw = targetYaw;
       this.tailAimPitch = targetPitch;
@@ -2749,6 +2755,8 @@ export class Ship {
         const inAftArc = aftDot >= 0.16 && upDot >= -0.48;
         const inDorsalArc = upDot >= 0.16 && aftDot >= -0.62;
         if (!inAftArc && !inDorsalArc) return;
+      } else if (isLambdaTail) {
+        if (aftDot < 0.15) return;
       } else {
         if (aftDot < 0.20) return;
       }
@@ -4171,8 +4179,9 @@ export class Ship {
 
     if (this.cockpitRoot) this.cockpitRoot.visible = false;
     this.model.visible = true;
-    if (cam.camera.near !== 0.1) {
-      cam.camera.near = 0.1;
+    const wantNear = this.game.isInSphericalMode() ? 0.25 : 0.1;
+    if (cam.camera.near !== wantNear) {
+      cam.camera.near = wantNear;
       cam.camera.updateProjectionMatrix();
     }
 
