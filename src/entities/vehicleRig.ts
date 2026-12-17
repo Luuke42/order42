@@ -937,33 +937,103 @@ export function createAtPtRig(): AtPtRigController | null {
 // 5. Hailfire Droid (hailfire.glb) -- Twin Slanted Spoked Hoop Wheels + Rack
 // ============================================================================
 // hailfire.glb bounds: X[-4.26..4.25], Y[0.02..7.38], Z[-3.77..3.77]
-// Twin giant slanted spoked hoop wheels occupy |x| > 1.25 with plane slant +/- 10.32 deg (0.180 rad).
-// Center missile rack sits at |x| <= 1.25, y > 3.05.
+// Exact GLB connected-component split isolates ONLY the two slanted hoop wheels
+// around their true asymmetric planes while keeping cradles, hubs, axles & torso fixed.
 
 let _hailfireTemplate: THREE.Group | null = null;
 
-function splitGeometryByTriPredicate(
+interface ComponentBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+}
+
+function splitGeometryByComponents(
   geo: THREE.BufferGeometry,
   buckets: number,
-  classify: (cx: number, cy: number, cz: number) => number,
+  classifyComponent: (triStarts: number[], pos: THREE.BufferAttribute, bbox: ComponentBounds) => number,
 ): (THREE.BufferGeometry | null)[] {
   const nonIndexed = geo.index ? geo.toNonIndexed() : geo;
   const pos = nonIndexed.getAttribute('position') as THREE.BufferAttribute;
   const norm = nonIndexed.getAttribute('normal') as THREE.BufferAttribute | undefined;
   const uv = nonIndexed.getAttribute('uv') as THREE.BufferAttribute | undefined;
 
-  const triLists: number[][] = Array.from({ length: buckets }, () => []);
-  const triCount = Math.floor(pos.count / 3);
-  for (let ti = 0; ti < triCount; ti++) {
-    const i0 = ti * 3;
-    const cx = (pos.getX(i0) + pos.getX(i0 + 1) + pos.getX(i0 + 2)) / 3;
-    const cy = (pos.getY(i0) + pos.getY(i0 + 1) + pos.getY(i0 + 2)) / 3;
-    const cz = (pos.getZ(i0) + pos.getZ(i0 + 1) + pos.getZ(i0 + 2)) / 3;
-    const b = clamp(classify(cx, cy, cz), 0, buckets - 1);
-    triLists[b].push(i0);
+  const vertCount = pos.count;
+  const triCount = Math.floor(vertCount / 3);
+  const parent = new Int32Array(vertCount);
+  const posKeyToRep = new Map<string, number>();
+
+  for (let i = 0; i < vertCount; i++) {
+    const key = `${Math.round(pos.getX(i) * 100)},${Math.round(pos.getY(i) * 100)},${Math.round(pos.getZ(i) * 100)}`;
+    const existing = posKeyToRep.get(key);
+    if (existing !== undefined) {
+      parent[i] = existing;
+    } else {
+      posKeyToRep.set(key, i);
+      parent[i] = i;
+    }
   }
 
-  return triLists.map((list) => {
+  const find = (a: number): number => {
+    let r = a;
+    while (parent[r] !== r) {
+      parent[r] = parent[parent[r]];
+      r = parent[r];
+    }
+    return r;
+  };
+  const union = (a: number, b: number): void => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[ra] = rb;
+  };
+
+  for (let t = 0; t < triCount; t++) {
+    const i0 = t * 3;
+    union(i0, i0 + 1);
+    union(i0 + 1, i0 + 2);
+  }
+
+  const comps = new Map<number, { triStarts: number[]; bbox: ComponentBounds }>();
+  for (let t = 0; t < triCount; t++) {
+    const i0 = t * 3;
+    const root = find(i0);
+    let comp = comps.get(root);
+    if (!comp) {
+      comp = {
+        triStarts: [],
+        bbox: { minX: 1e9, maxX: -1e9, minY: 1e9, maxY: -1e9, minZ: 1e9, maxZ: -1e9 },
+      };
+      comps.set(root, comp);
+    }
+    comp.triStarts.push(i0);
+    const bb = comp.bbox;
+    for (let k = 0; k < 3; k++) {
+      const x = pos.getX(i0 + k);
+      const y = pos.getY(i0 + k);
+      const z = pos.getZ(i0 + k);
+      if (x < bb.minX) bb.minX = x;
+      if (x > bb.maxX) bb.maxX = x;
+      if (y < bb.minY) bb.minY = y;
+      if (y > bb.maxY) bb.maxY = y;
+      if (z < bb.minZ) bb.minZ = z;
+      if (z > bb.maxZ) bb.maxZ = z;
+    }
+  }
+
+  const triLists: number[][] = Array.from({ length: buckets }, () => []);
+  for (const comp of comps.values()) {
+    const b = clamp(classifyComponent(comp.triStarts, pos, comp.bbox), 0, buckets - 1);
+    const dst = triLists[b];
+    for (let ti = 0; ti < comp.triStarts.length; ti++) {
+      dst.push(comp.triStarts[ti]);
+    }
+  }
+
+  const out = triLists.map((list) => {
     if (list.length === 0) return null;
     const vc = list.length * 3;
     const outPos = new Float32Array(vc * 3);
@@ -995,6 +1065,42 @@ function splitGeometryByTriPredicate(
     if (outUv) g.setAttribute('uv', new THREE.BufferAttribute(outUv, 2));
     return g;
   });
+
+  if (geo.index) nonIndexed.dispose();
+  return out;
+}
+
+interface HailfireWheelPlane {
+  cx: number;
+  cy: number;
+  cz: number;
+  slant: number;
+  nx: number;
+  ny: number;
+}
+
+function measureWheelComponent(
+  triStarts: number[],
+  pos: THREE.BufferAttribute,
+  w: HailfireWheelPlane,
+): { rMin: number; rMax: number; pMax: number } {
+  let rMin = 1e9;
+  let rMax = 0;
+  let pMax = 0;
+  for (let ti = 0; ti < triStarts.length; ti++) {
+    const base = triStarts[ti];
+    for (let k = 0; k < 3; k++) {
+      const dx = pos.getX(base + k) - w.cx;
+      const dy = pos.getY(base + k) - w.cy;
+      const dz = pos.getZ(base + k) - w.cz;
+      const dp = Math.abs(dx * w.nx + dy * w.ny);
+      const rad = Math.sqrt(Math.max(0, dx * dx + dy * dy + dz * dz - dp * dp));
+      if (rad < rMin) rMin = rad;
+      if (rad > rMax) rMax = rad;
+      if (dp > pMax) pMax = dp;
+    }
+  }
+  return { rMin, rMax, pMax };
 }
 
 function buildHailfireTemplate(): THREE.Group | null {
@@ -1009,33 +1115,40 @@ function buildHailfireTemplate(): THREE.Group | null {
   const tpl = new THREE.Group();
   tpl.name = 'hailfire_rig_root';
 
-  const WHEEL_SLANT = 0.180; // 10.32 deg exact measured wheel slant
-  const WHEEL_CX = 2.60;
-  const WHEEL_CY = 3.68;
+  // Exact GLB-measured asymmetric hoop centers & slant planes
+  const LW: HailfireWheelPlane = {
+    cx: 3.1094,
+    cy: 3.6887,
+    cz: -0.0052,
+    slant: 0.23414,
+    nx: Math.cos(0.23414),
+    ny: -Math.sin(0.23414),
+  };
+  const RW: HailfireWheelPlane = {
+    cx: -3.2509,
+    cy: 3.6987,
+    cz: -0.0095,
+    slant: -0.19406,
+    nx: Math.cos(-0.19406),
+    ny: -Math.sin(-0.19406),
+  };
 
-  // Left wheel tilted pivot -> spin group -> counter-tilted mesh container
+  // Left wheel tilted mount -> direct spin container around local +X plane normal
   const leftWheelMount = new THREE.Group();
   leftWheelMount.name = 'hf_left_mount';
-  leftWheelMount.position.set(WHEEL_CX, WHEEL_CY, 0);
-  leftWheelMount.rotation.z = -WHEEL_SLANT;
+  leftWheelMount.position.set(LW.cx, LW.cy, LW.cz);
+  leftWheelMount.rotation.z = -LW.slant;
   const leftWheelSpin = new THREE.Group();
   leftWheelSpin.name = 'hf_left_spin';
-  const leftWheelFix = new THREE.Group();
-  leftWheelFix.rotation.z = WHEEL_SLANT;
-  leftWheelFix.position.set(0, 0, 0);
-  leftWheelSpin.add(leftWheelFix);
   leftWheelMount.add(leftWheelSpin);
 
-  // Right wheel tilted pivot -> spin group -> counter-tilted mesh container
+  // Right wheel tilted mount -> direct spin container around local +X plane normal
   const rightWheelMount = new THREE.Group();
   rightWheelMount.name = 'hf_right_mount';
-  rightWheelMount.position.set(-WHEEL_CX, WHEEL_CY, 0);
-  rightWheelMount.rotation.z = WHEEL_SLANT;
+  rightWheelMount.position.set(RW.cx, RW.cy, RW.cz);
+  rightWheelMount.rotation.z = -RW.slant;
   const rightWheelSpin = new THREE.Group();
   rightWheelSpin.name = 'hf_right_spin';
-  const rightWheelFix = new THREE.Group();
-  rightWheelFix.rotation.z = -WHEEL_SLANT;
-  rightWheelSpin.add(rightWheelFix);
   rightWheelMount.add(rightWheelSpin);
 
   const chassisGroup = new THREE.Group();
@@ -1043,15 +1156,15 @@ function buildHailfireTemplate(): THREE.Group | null {
 
   const rackPivot = new THREE.Group();
   rackPivot.name = 'hf_rack_pivot';
-  rackPivot.position.set(0, 3.05, 0.65);
+  rackPivot.position.set(0, 3.35, 0.72);
   chassisGroup.add(rackPivot);
 
   tpl.add(leftWheelMount, rightWheelMount, chassisGroup);
 
-  // Pre-build inverse transforms for placing split triangles accurately into their local containers
+  // Pre-build inverse transforms for placing split component triangles cleanly into their local containers
   tpl.updateMatrixWorld(true);
-  const invLeft = new THREE.Matrix4().copy(leftWheelFix.matrixWorld).invert();
-  const invRight = new THREE.Matrix4().copy(rightWheelFix.matrixWorld).invert();
+  const invLeft = new THREE.Matrix4().copy(leftWheelSpin.matrixWorld).invert();
+  const invRight = new THREE.Matrix4().copy(rightWheelSpin.matrixWorld).invert();
   const invRack = new THREE.Matrix4().copy(rackPivot.matrixWorld).invert();
 
   src.traverse((obj) => {
@@ -1061,11 +1174,19 @@ function buildHailfireTemplate(): THREE.Group | null {
     meshToRoot.multiplyMatrices(rootInv, m.matrixWorld);
     baked.applyMatrix4(meshToRoot);
 
-    // Buckets: 0 = leftWheel (x > 1.25), 1 = rightWheel (x < -1.25), 2 = missileRack (|x|<=1.25, y>3.05), 3 = chassis
-    const parts = splitGeometryByTriPredicate(baked, 4, (cx, cy, _cz) => {
-      if (cx > 1.25) return 0;
-      if (cx < -1.25) return 1;
-      if (cy > 3.05) return 2;
+    // Buckets: 0 = left hoop wheel, 1 = right hoop wheel, 2 = upper twin rocket pods, 3 = stationary chassis/cradles/hubs
+    const parts = splitGeometryByComponents(baked, 4, (triStarts, pos, bbox) => {
+      if (bbox.minX > 1.85) {
+        const ml = measureWheelComponent(triStarts, pos, LW);
+        if (ml.rMin >= 2.90 && ml.pMax <= 0.40) return 0;
+      }
+      if (bbox.maxX < -1.85) {
+        const mr = measureWheelComponent(triStarts, pos, RW);
+        if (mr.rMin >= 2.90 && mr.pMax <= 0.40) return 1;
+      }
+      if (bbox.minY >= 2.95 && bbox.minX > -1.95 && bbox.maxX < 1.95 && bbox.maxZ <= 1.85) {
+        return 2;
+      }
       return 3;
     });
     baked.dispose();
@@ -1080,8 +1201,8 @@ function buildHailfireTemplate(): THREE.Group | null {
       parent.add(pm);
     };
 
-    mountPart(parts[0], leftWheelFix, invLeft, 'hf_wheel_l');
-    mountPart(parts[1], rightWheelFix, invRight, 'hf_wheel_r');
+    mountPart(parts[0], leftWheelSpin, invLeft, 'hf_wheel_l');
+    mountPart(parts[1], rightWheelSpin, invRight, 'hf_wheel_r');
     mountPart(parts[2], rackPivot, invRack, 'hf_rack');
     mountPart(parts[3], chassisGroup, null, 'hf_body');
   });
@@ -1099,7 +1220,7 @@ export function createHailfireRig(): HailfireRigController | null {
   const rightWheelSpin = cloned.getObjectByName('hf_right_spin')!;
   const missileRackPivot = cloned.getObjectByName('hf_rack_pivot')!;
   const chassisGroup = cloned.getObjectByName('hf_chassis')!;
-  const WHEEL_RADIUS = 3.68;
+  const WHEEL_RADIUS = 3.69;
 
   let wheelAngle = 0;
 
@@ -1113,15 +1234,16 @@ export function createHailfireRig(): HailfireRigController | null {
       const col = clamp(opts.collapse ?? 0, 0, 1);
       const colDir = opts.collapseDir ?? 1;
       if (col <= 1e-4) {
-        // Spin twin huge slanted spoked hoop wheels proportional to ground speed
+        // Spin ONLY the twin giant slanted spoked hoop wheels proportional to ground speed
         wheelAngle += (opts.speed / WHEEL_RADIUS) * opts.dt;
         leftWheelSpin.rotation.x = wheelAngle;
         rightWheelSpin.rotation.x = wheelAngle;
 
+        // Keep chassis, wheel-drive cradles, hubs & axles upright with subtle suspension micro-vibration only
         const ph = opts.phase ?? wheelAngle * 2.0;
         const moving = Math.min(1, Math.abs(opts.speed) / 4.0);
-        chassisGroup.position.y = Math.abs(Math.sin(ph)) * 0.14 * moving;
-        chassisGroup.rotation.set(Math.sin(ph * 0.7) * 0.03 * moving, 0, Math.sin(ph * 0.5) * 0.025 * moving);
+        chassisGroup.position.y = Math.sin(ph * 2.0) * 0.025 * moving;
+        chassisGroup.rotation.set(Math.sin(ph * 0.7) * 0.012 * moving, 0, Math.sin(ph * 0.5) * 0.008 * moving);
         missileRackPivot.rotation.x = clamp(opts.rackPitch ?? 0, -0.45, 0.35);
         cloned.rotation.set(0, 0, 0);
         cloned.position.y = 0;

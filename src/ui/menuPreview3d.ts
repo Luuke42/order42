@@ -2328,11 +2328,11 @@ export function resolveStagePaintingPath(spec: MenuPreviewSpec): string | null {
       corellia: 'assets/maps/corellia.jpg',
       kile2: 'assets/maps/kile2.jpg',
       geonosis_jedi: 'assets/cards/mission_geonosis_jedi.jpg',
-      republic_commando: 'assets/cards/mission_republic_commando.jpg',
-      escape_order_campaign: 'assets/cards/campaign_escape_order.jpg',
-      escape_order_tython: 'assets/cards/campaign_tython.jpg',
+      republic_commando: 'assets/maps/geonosis.jpg',
+      escape_order_campaign: 'assets/maps/coruscant.jpg',
+      escape_order_tython: 'assets/maps/tython.jpg',
       tython_free_roam: 'assets/maps/tython.jpg',
-      escape_order_monolith: 'assets/cards/mission_monolith.jpg',
+      escape_order_monolith: 'assets/maps/tython_night.jpg',
       order66_campaign: 'assets/cards/mission_order66.jpg',
     };
     return missionPaths[spec.id] ?? null;

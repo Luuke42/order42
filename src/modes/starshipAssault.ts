@@ -19198,7 +19198,7 @@ export class StarshipAssaultMode {
         } else if (u.hailfireRig) {
           u.hailfireRig.update({
             dt,
-            speed: advancing ? u.speed : 0,
+            speed: advancing ? u.speed / 1.55 : 0,
             rackPitch: u.salvoLeft > 0 ? -0.46 : u.aimPitch - 0.22,
             phase: u.phase,
             collapse: 0,

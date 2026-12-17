@@ -201,6 +201,8 @@ function normalizeDc17mModel(raw: THREE.Object3D): RcModelEntry {
   const sCenter = sBox.getCenter(new THREE.Vector3());
   if (Number.isFinite(sCenter.x)) {
     raw.position.sub(sCenter);
+    // Shift left by measured +5.6cm side-magazine asymmetry so barrel & iron sights sit on X = 0
+    raw.position.x -= 0.056;
   }
   const wrapper = new THREE.Group();
   wrapper.add(raw);
@@ -1213,7 +1215,7 @@ export class RepublicCommandoMission {
     this.viewmodelGroup.visible = false; // Shown once Delta disembarks at catacomb mouth
 
     this.game.camera.fov = 74;
-    this.game.camera.near = 0.04;
+    this.game.camera.near = 0.025;
     this.game.camera.updateProjectionMatrix();
 
     this.setComms(
@@ -1460,6 +1462,12 @@ export class RepublicCommandoMission {
     if (!entry) return;
     const gun = cloneEntry(entry);
     if (!gun) return;
+    gun.scale.setScalar(0.72);
+    gun.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(gun);
+    const muzzleZ = Number.isFinite(b.min.z) ? b.min.z : -0.281;
+    const topY = Number.isFinite(b.max.y) ? b.max.y : 0.1195;
+
     this.vmGlbBase.clear();
     this.vmGlbBase.add(gun);
     // Cap all vmGunRoot standard materials to prevent ADS bloom/glare whiteout
@@ -1477,18 +1485,19 @@ export class RepublicCommandoMission {
         }
       }
     });
-    this.vmGlbBase.updateMatrixWorld(true);
-    const b = new THREE.Box3().setFromObject(this.vmGlbBase);
-    const muzzleZ = Number.isFinite(b.min.z) ? b.min.z : -0.39;
-    const topY = Number.isFinite(b.max.y) ? b.max.y : 0.088;
 
-    // Align glowing cyan digital ammo display right on the top rear receiver of dc17m.glb
-    this.vmAmmoStrip.position.set(0, topY + 0.006, 0.04);
-    this.vmAmmoScreen.position.set(0, topY + 0.026, 0.13);
+    // Align glowing cyan digital ammo display cleanly below iron sights & dead-center on barrel
+    this.vmAmmoStrip.scale.setScalar(0.70);
+    this.vmAmmoStrip.position.set(0, topY - 0.020, 0.01);
+    this.vmAmmoScreen.scale.setScalar(0.68);
+    this.vmAmmoScreen.position.set(0, topY - 0.012, 0.075);
 
-    // Align sniper extension & anti-armor launcher tube seamlessly onto dc17m.glb barrel
-    this.vmBarrelSniper.position.set(0, 0.004, muzzleZ + 0.37);
-    this.vmBarrelAntiArmor.position.set(0, -0.004, muzzleZ + 0.37);
+    // Align sniper extension, anti-armor launcher tube & muzzle flash onto 0.72-scale dc17m.glb barrel
+    this.vmBarrelSniper.scale.setScalar(0.72);
+    this.vmBarrelSniper.position.set(0, 0.042, muzzleZ + 0.23);
+    this.vmBarrelAntiArmor.scale.setScalar(0.72);
+    this.vmBarrelAntiArmor.position.set(0, 0.036, muzzleZ + 0.23);
+    this.vmMuzzleFlash.position.set(0, 0.071, muzzleZ - 0.04);
     this.vmBarrelBlasterProc.visible = false;
     this.vmProceduralBase.visible = false;
     this.vmGlbBase.visible = true;
@@ -3963,7 +3972,7 @@ export class RepublicCommandoMission {
     const wantEyeH = this.playerDbno
       ? 0.48
       : this.coverBox
-        ? (this.aiming ? Math.max(1.58, this.coverBox.topY + 0.24) : 1.04)
+        ? (this.aiming ? Math.max(1.62, this.coverBox.topY + 0.30) : 1.04)
         : this.crouched
           ? 1.12
           : 1.66;
@@ -5311,20 +5320,21 @@ export class RepublicCommandoMission {
     }
 
     // Combine base hip/ADS + breathing + bob + sprint tuck + inertia + reload + swap + melee pull-aside
-    const hipX = 0.21;
-    const hipY = -0.20;
-    const hipZ = -0.34;
+    const hipX = 0.20;
+    const hipY = -0.175;
+    const hipZ = -0.42;
     const adsX = 0.0;
-    const adsY = -0.105;
-    const adsZ = -0.24;
+    const adsY = -0.132;
+    const adsZ = -0.39;
+    const vmRecoilZ = Math.min(this.recoilKick * (1 - this.adsBlend * 0.45), 0.055);
 
     this.vmGunRoot.position.set(
       THREE.MathUtils.lerp(hipX, adsX, this.adsBlend) + idleX + bobX + this.vmSwayYaw * 0.28 - spB * 0.065 + rldX + meleeGunX - this.blindfireBlend * 0.04,
       THREE.MathUtils.lerp(hipY, adsY, this.adsBlend) + idleY - bobY + this.vmSwayPitch * 0.22 - spB * 0.055 + rldY + swapY + meleeGunY + this.blindfireBlend * 0.16,
-      THREE.MathUtils.lerp(hipZ, adsZ, this.adsBlend) + this.recoilKick + spB * 0.025 + rldZ + swapZ - this.blindfireBlend * 0.06,
+      THREE.MathUtils.lerp(hipZ, adsZ, this.adsBlend) + vmRecoilZ + spB * 0.025 + rldZ + swapZ - this.blindfireBlend * 0.06,
     );
     this.vmGunRoot.rotation.set(
-      this.recoilKick * 2.2 + this.vmSwayPitch * 0.9 - spB * 0.22 + rldRx + swapRx + this.blindfireBlend * 0.08,
+      Math.min(this.recoilKick, 0.09) * 2.0 + this.vmSwayPitch * 0.9 - spB * 0.22 + rldRx + swapRx + this.blindfireBlend * 0.08,
       this.vmSwayYaw * 1.1 + spB * 0.44 + rldRy,
       idleRoll + bobRoll - this.vmSwayYaw * 0.9 * adsInv + spB * 0.34 + rldRz + swapRz + meleeGunRz - this.blindfireBlend * 0.38,
     );

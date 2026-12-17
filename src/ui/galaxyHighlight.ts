@@ -77,7 +77,7 @@ const NODES: Record<string, SectorNode> = {
     r: 0.16,
     armAngle: -0.18,
     color: '#ff4868',
-    planetAsset: 'assets/cards/mission_monolith.jpg',
+    planetAsset: 'assets/maps/tython_night.jpg',
   },
   death_star: {
     id: 'death_star',
@@ -231,7 +231,7 @@ const NODES: Record<string, SectorNode> = {
     r: 0.14,
     armAngle: -0.48,
     color: '#5ce8ff',
-    planetAsset: 'assets/cards/mission_republic_commando.jpg',
+    planetAsset: 'assets/maps/geonosis.jpg',
   },
   malastare: {
     id: 'malastare',
