@@ -5253,7 +5253,7 @@ export class StarshipAssaultMode {
   private getArenaMaxY(y: number): number {
     if (this.mapId === 'scarif') return y > 1250 ? 3480 : 620;
     if (this.mapId === 'lucrehulk_dock') return 2550;
-    if (this.mapId === 'endor_executor') return 2600;
+    if (this.mapId === 'endor_executor') return 4200;
     if (this.mapId === 'coruscant') return 710;
     if (this.mapId === 'death_star') return 490;
     if (this.mapId === 'cloud_city') return 460;
@@ -5844,8 +5844,8 @@ export class StarshipAssaultMode {
           : { x: 260, y: 420, z: -2750, yaw: 0 };
       case 'endor_executor':
         return isAlliance
-          ? { x: -380, y: 420, z: 3250, yaw: Math.PI }
-          : { x: 420, y: 460, z: -3450, yaw: 0 };
+          ? { x: -380, y: 420, z: 3550, yaw: Math.PI }
+          : { x: 460, y: 520, z: -3950, yaw: 0 };
     }
   }
 
@@ -6113,7 +6113,7 @@ export class StarshipAssaultMode {
       this.mapId === 'lucrehulk_dock'
         ? 3800
         : this.mapId === 'endor_executor'
-          ? 4600
+          ? 9600
           : this.mapId === 'scarif'
             ? 3400
             : this.mapId === 'death_star'
@@ -6132,9 +6132,9 @@ export class StarshipAssaultMode {
       _m4.lookAt(_v2.set(0, 0, 0), _v1.negate(), _upAxis);
       ship.q.slerp(_q1.setFromRotationMatrix(_m4), 1 - Math.exp(-2.2 * dt));
     }
-    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'endor_executor' ? 2600 : this.mapId === 'death_star' ? 920 : this.mapId === 'hoth' ? 780 : 680;
+    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'endor_executor' ? 4200 : this.mapId === 'death_star' ? 920 : this.mapId === 'hoth' ? 780 : 680;
     if (this.mapId === 'coruscant' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor') {
-      const minFloorY = this.mapId === 'lucrehulk_dock' ? -1200 : this.mapId === 'endor_executor' ? -1400 : -220;
+      const minFloorY = this.mapId === 'lucrehulk_dock' ? -1200 : this.mapId === 'endor_executor' ? -2400 : -220;
       if (py < minFloorY) ship.pos.y = lerp(py, minFloorY + 5, Math.min(1, dt * 3));
       else if (py > maxAlt) ship.pos.y = lerp(py, maxAlt - 5, Math.min(1, dt * 3));
     } else if (this.mapId === 'cloud_city') {
@@ -22413,22 +22413,27 @@ export class StarshipAssaultMode {
       }
     };
 
-    // Imperial Escort Star Destroyers flanking the 5.2 km Executor
-    spawnEndorFleetShip('isd', 'ISD Chimaera', 'empire', 1.75, 1380, 180, -350, -0.16, 0x70dcff, true, 8, 440);
-    spawnEndorFleetShip('isd', 'ISD Accuser', 'empire', 1.75, -1420, 140, -480, 0.18, 0x70dcff, true, 8, 440);
+    // Imperial Star Destroyer Fleet Wall flanking & extending past the 5.2 km Executor stern
+    spawnEndorFleetShip('isd', 'ISD Chimaera', 'empire', 1.95, 1860, 210, -420, -0.15, 0x70dcff, true, 7, 440);
+    spawnEndorFleetShip('isd', 'ISD Accuser', 'empire', 1.95, -1940, 160, -580, 0.17, 0x70dcff, true, 7, 440);
+    spawnEndorFleetShip('isd', 'ISD Devastator', 'empire', 2.0, 2980, -140, -2780, -0.22, 0x70dcff, true, 7, 460);
+    spawnEndorFleetShip('isd', 'ISD Avenger', 'empire', 2.0, -2920, 320, -3040, 0.24, 0x70dcff, true, 7, 460);
+    spawnEndorFleetShip('isd', 'ISD Tyrant', 'empire', 2.05, 1420, 410, -5150, -0.09, 0x70dcff, true, 6, 460);
+    spawnEndorFleetShip('isd', 'ISD Stalker', 'empire', 2.05, -1520, -170, -5320, 0.11, 0x70dcff, true, 6, 460);
 
-    // Imperial Gozanti cruisers & Sentinel patrol craft screening the Executor flanks
-    this.spawnAmbientPatrolCraft(g, 'endor_executor', 'gcw', 'gozanti', 1.5, -1080, 290, 320, 280, 480, 0.14, 0.4);
-    this.spawnAmbientPatrolCraft(g, 'endor_executor', 'gcw', 'gozanti', 1.5, 1100, 250, 180, 280, 480, -0.13, 2.2);
-    this.spawnAmbientPatrolCraft(g, 'endor_executor', 'gcw', 'sentinel_shuttle', 1.4, 780, 420, -1120, 360, 320, 0.19, 1.1);
+    // Imperial Gozanti cruisers & Sentinel patrol craft screening the Executor flanks & rear ISD wall
+    this.spawnAmbientPatrolCraft(g, 'endor_executor', 'gcw', 'gozanti', 1.5, -1260, 290, 340, 320, 520, 0.14, 0.4);
+    this.spawnAmbientPatrolCraft(g, 'endor_executor', 'gcw', 'gozanti', 1.5, 1280, 250, 200, 320, 520, -0.13, 2.2);
+    this.spawnAmbientPatrolCraft(g, 'endor_executor', 'gcw', 'sentinel_shuttle', 1.4, 920, 420, -1480, 420, 360, 0.19, 1.1);
+    this.spawnAmbientPatrolCraft(g, 'endor_executor', 'gcw', 'gozanti', 1.5, 0, 260, -4450, 560, 420, 0.12, 3.1);
 
     // Rebel Alliance Battleline facing the Executor across +Z (ahead of bow +1,940 m)
-    spawnEndorFleetShip('homeone', 'MC80 Home One', 'alliance', 1.95, -640, 190, 2680, Math.PI - 0.16, 0x5ae2ff, true, 10, 520, true);
-    spawnEndorFleetShip('homeone', 'MC80 Liberty', 'alliance', 1.82, 920, 240, 2480, Math.PI + 0.24, 0x5ae2ff, true, 8, 460, true);
-    spawnEndorFleetShip('nebulonb', 'Nebulon-B Redemption', 'alliance', 1.68, 210, 80, 2920, Math.PI + 0.08, 0x70e8ff, true, 5, 320, true);
-    spawnEndorFleetShip('mc40', 'MC40 Defiance', 'alliance', 1.62, -1280, 95, 2240, Math.PI - 0.34, 0x60dcff, true, 5, 340, true);
-    spawnEndorFleetShip('gr75', 'GR-75 Rebel Transport 1', 'alliance', 1.75, -920, -45, 3050, Math.PI - 0.12, 0xffaa44, false, 0, 200, false);
-    spawnEndorFleetShip('gr75', 'GR-75 Rebel Transport 2', 'alliance', 1.75, 660, -30, 3120, Math.PI + 0.14, 0xffaa44, false, 0, 200, false);
+    spawnEndorFleetShip('homeone', 'MC80 Home One', 'alliance', 1.95, -740, 195, 2920, Math.PI - 0.16, 0x5ae2ff, true, 10, 520, true);
+    spawnEndorFleetShip('homeone', 'MC80 Liberty', 'alliance', 1.82, 1060, 245, 2680, Math.PI + 0.24, 0x5ae2ff, true, 8, 460, true);
+    spawnEndorFleetShip('nebulonb', 'Nebulon-B Redemption', 'alliance', 1.68, 240, 85, 3240, Math.PI + 0.08, 0x70e8ff, true, 5, 320, true);
+    spawnEndorFleetShip('mc40', 'MC40 Defiance', 'alliance', 1.62, -1480, 105, 2480, Math.PI - 0.34, 0x60dcff, true, 5, 340, true);
+    spawnEndorFleetShip('gr75', 'GR-75 Rebel Transport 1', 'alliance', 1.75, -1040, -45, 3420, Math.PI - 0.12, 0xffaa44, false, 0, 200, false);
+    spawnEndorFleetShip('gr75', 'GR-75 Rebel Transport 2', 'alliance', 1.75, 780, -30, 3480, Math.PI + 0.14, 0xffaa44, false, 0, 200, false);
   }
 
   private flashEndorShieldDome(objId: string): void {
@@ -23015,7 +23020,7 @@ export class StarshipAssaultMode {
         const spd = 760;
         _v2.divideScalar(Math.max(1, dist)).multiplyScalar(spd);
         const col = imperialFiring ? 0x42ff66 : 0xff3b2c;
-        this.spawnVisualBolt(_v1, _v2, imperialFiring ? 'empire' : 'alliance', true, 0, col, Math.min(4.2, dist / spd), 44, 5.2);
+        this.spawnVisualBolt(_v1, _v2, imperialFiring ? 'empire' : 'alliance', true, 0, col, Math.min(11.5, dist / spd), 44, 5.2);
       }
     }
   }
@@ -23077,7 +23082,7 @@ export class StarshipAssaultMode {
       this.mapId === 'lucrehulk_dock'
         ? 3800
         : this.mapId === 'endor_executor'
-          ? 4600
+          ? 9600
           : this.mapId === 'scarif'
             ? 3400
             : this.mapId === 'death_star'
@@ -23099,9 +23104,9 @@ export class StarshipAssaultMode {
         this.game.hud?.toast('Returning to combat zone', '#ffb060');
       }
     }
-    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'endor_executor' ? 2600 : this.mapId === 'death_star' ? 920 : this.mapId === 'hoth' ? 780 : 680;
+    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'endor_executor' ? 4200 : this.mapId === 'death_star' ? 920 : this.mapId === 'hoth' ? 780 : 680;
     if (this.mapId === 'coruscant' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor') {
-      const minFloorY = this.mapId === 'lucrehulk_dock' ? -1200 : this.mapId === 'endor_executor' ? -1400 : -220;
+      const minFloorY = this.mapId === 'lucrehulk_dock' ? -1200 : this.mapId === 'endor_executor' ? -2400 : -220;
       if (py < minFloorY) {
         ship.pos.y = lerp(py, minFloorY + 5, Math.min(1, dt * 3));
       } else if (py > maxAlt) {
@@ -24090,7 +24095,7 @@ export class StarshipAssaultMode {
   private safeMinY(x: number, z: number): number {
     if (this.mapId === 'coruscant') return -120;
     if (this.mapId === 'lucrehulk_dock') return -1120;
-    if (this.mapId === 'endor_executor') return -1080;
+    if (this.mapId === 'endor_executor') return -1800;
     if (this.mapId === 'cloud_city') return 26;
     if (this.mapId === 'kamino') return Math.max(40, kaminoWaveHeight(x, z, this.elapsed) + 22);
     if (this.mapId === 'scarif') {
@@ -24280,15 +24285,19 @@ export class StarshipAssaultMode {
       return;
     }
     if (this.mapId === 'endor_executor') {
-      if (this.rnd() < 0.36) {
-        // Low-altitude strafing sweep along the 2.3 km Executor cityscape superstructure & bridge corridor
-        const targetZ = f.pos.z < -200 ? 780 + this.rnd() * 480 : -920 - this.rnd() * 320;
-        out.set((this.rnd() - 0.5) * 420, 145 + this.rnd() * 165, targetZ);
+      const roll = this.rnd();
+      if (roll < 0.35) {
+        // Low-altitude strafing sweep along the full 5.2 km Executor superstructure (bow to stern engines)
+        const targetZ = f.pos.z < -680 ? 1100 + this.rnd() * 950 : -2400 - this.rnd() * 1150;
+        out.set((this.rnd() - 0.5) * 950, 120 + this.rnd() * 260, targetZ);
+      } else if (roll < 0.70) {
+        // Imperial Star Destroyer flank & rear fleet wall engagement corridor
+        out.set((this.rnd() - 0.5) * 6800, -280 + this.rnd() * 1050, -600 - this.rnd() * 4850);
       } else {
-        const targetZ = f.pos.z < 0 ? 520 + this.rnd() * 1100 : -520 - this.rnd() * 1100;
-        out.set((this.rnd() - 0.5) * 2100, -140 + this.rnd() * 780, targetZ);
+        // Mid-space & Rebel Alliance capital battleline
+        out.set((this.rnd() - 0.5) * 4800, -220 + this.rnd() * 940, 400 + this.rnd() * 3100);
       }
-      this.sanitizePointOutsideColliders(out, 85);
+      this.sanitizePointOutsideColliders(out, 95);
       return;
     }
     if (this.mapId === 'scarif') {
@@ -25038,7 +25047,7 @@ export class StarshipAssaultMode {
         this.mapId === 'lucrehulk_dock'
           ? 3550
           : this.mapId === 'endor_executor'
-            ? 3100
+            ? 6800
             : this.mapId === 'scarif'
               ? 2450
               : this.mapId === 'coruscant'
