@@ -2433,7 +2433,17 @@ export class EnemyManager {
   syncGraphicsTier() {
     const lite = this.game.isMobileGraphics;
     const inOrder66 = !!(this.game.order66?.active || this.game.campaign?.active);
-    const inDedicatedMode = !!(this.game.assault?.active || this.game.nonnah?.active || this.game.sullust?.active || this.game.corellia?.active || this.game.kile2?.active || this.game.podrace?.active);
+    const inDedicatedMode = !!(
+      this.game.assault?.active ||
+      this.game.nonnah?.active ||
+      this.game.sullust?.active ||
+      this.game.corellia?.active ||
+      this.game.kile2?.active ||
+      this.game.jediStarfighter?.active ||
+      this.game.republicCommando?.active ||
+      this.game.podrace?.active ||
+      this.game.coruscantCity?.active
+    );
     if (inDedicatedMode) {
       for (const e of this.sandboxGround) e.setEnabled(false);
       for (const f of this.fighters) {

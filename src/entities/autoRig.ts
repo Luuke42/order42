@@ -318,7 +318,7 @@ export function buildAutoRiggedTemplate(
     }
   }
 
-  // Measure actual torso half-width valley and arm span from vertex distribution
+  // Measure actual torso half-width valley, leg/spine Z centerline, thigh span, and arm span from vertex distribution
   const waistBins = new Int32Array(40); // |x|/H in 0.00..0.40
   let armMaxX = 0.25;
   let armTipY = 0.52;
@@ -326,6 +326,9 @@ export function buildAutoRiggedTemplate(
   let shZCnt = 0;
   let handZSum = 0;
   let handZCnt = 0;
+  let legZSum = 0;
+  let legZCnt = 0;
+  let thighMaxXn = 0.115;
   let shoulderSpanX = 0.18;
 
   for (let mi = 0; mi < bakedGeos.length; mi++) {
@@ -338,6 +341,13 @@ export function buildAutoRiggedTemplate(
       const yn = vy / H;
       const zn = vz / H;
 
+      if (yn > 0.12 && yn < 0.44 && ax < 0.13) {
+        legZSum += zn;
+        legZCnt++;
+      }
+      if (yn > 0.16 && yn < 0.39 && ax < 0.16 && ax > thighMaxXn) {
+        thighMaxXn = ax;
+      }
       if (yn > 0.52 && yn < 0.67) {
         const bi = Math.min(39, Math.floor(ax * 100));
         waistBins[bi]++;
@@ -365,6 +375,10 @@ export function buildAutoRiggedTemplate(
     }
   }
 
+  thighMaxXn = clamp(thighMaxXn, 0.095, 0.155);
+  const bodyZn = legZCnt > 0 ? clamp(legZSum / legZCnt, -0.08, 0.08) : 0;
+  const bodyZ = bodyZn * H;
+
   // Locate armpit / torso-arm gap valley in |x|/H in [0.10..0.19]
   let valleyIdx = 14;
   let minBin = Infinity;
@@ -381,7 +395,7 @@ export function buildAutoRiggedTemplate(
   const handY = clamp(armTipY, 0.47, 0.64) * H;
   const elbowX = (shoulderX + handX) * 0.5;
   const elbowY = (shoulderY + handY) * 0.52;
-  const shoulderZ = (shZCnt > 0 ? clamp(shZSum / shZCnt, -0.06, 0.06) : 0.0) * H;
+  const shoulderZ = shZCnt > 0 ? clamp(shZSum / shZCnt, -0.06, 0.08) * H : bodyZ;
   const handZ = (handZCnt > 0 ? clamp(handZSum / handZCnt, -0.04, 0.14) : shoulderZ / H) * H;
   const elbowZ = lerp(shoulderZ, handZ, 0.45);
   const hipX = clamp(torsoHalfW * 0.68, 0.075, 0.125) * H;
@@ -402,11 +416,11 @@ export function buildAutoRiggedTemplate(
     return b;
   };
 
-  const hips = makeBone('auto_hips', 0, 0.50 * H, 0, null);
-  const spine = makeBone('auto_spine', 0, 0.61 * H, 0, hips);
-  const chest = makeBone('auto_chest', 0, 0.73 * H, 0, spine);
-  const neck = makeBone('auto_neck', 0, 0.835 * H, 0, chest);
-  const head = makeBone('auto_head', 0, 0.895 * H, 0, neck);
+  const hips = makeBone('auto_hips', 0, 0.50 * H, bodyZ, null);
+  const spine = makeBone('auto_spine', 0, 0.61 * H, bodyZ, hips);
+  const chest = makeBone('auto_chest', 0, 0.73 * H, bodyZ, spine);
+  const neck = makeBone('auto_neck', 0, 0.835 * H, bodyZ, chest);
+  const head = makeBone('auto_head', 0, 0.895 * H, bodyZ, neck);
 
   const armL = makeBone('auto_armL', shoulderX, shoulderY, shoulderZ, chest);
   const foreArmL = makeBone('auto_foreArmL', elbowX, elbowY, elbowZ, armL);
@@ -416,13 +430,13 @@ export function buildAutoRiggedTemplate(
   const foreArmR = makeBone('auto_foreArmR', -elbowX, elbowY, elbowZ, armR);
   const handR = makeBone('auto_handR', -handX, handY, handZ, foreArmR);
 
-  const thighL = makeBone('auto_thighL', hipX, 0.48 * H, 0, hips);
-  const shinL = makeBone('auto_shinL', hipX, 0.255 * H, 0, thighL);
-  const footL = makeBone('auto_footL', hipX, 0.055 * H, 0, shinL);
+  const thighL = makeBone('auto_thighL', hipX, 0.48 * H, bodyZ, hips);
+  const shinL = makeBone('auto_shinL', hipX, 0.255 * H, bodyZ, thighL);
+  const footL = makeBone('auto_footL', hipX, 0.055 * H, bodyZ, shinL);
 
-  const thighR = makeBone('auto_thighR', -hipX, 0.48 * H, 0, hips);
-  const shinR = makeBone('auto_shinR', -hipX, 0.255 * H, 0, thighR);
-  const footR = makeBone('auto_footR', -hipX, 0.055 * H, 0, shinR);
+  const thighR = makeBone('auto_thighR', -hipX, 0.48 * H, bodyZ, hips);
+  const shinR = makeBone('auto_shinR', -hipX, 0.255 * H, bodyZ, thighR);
+  const footR = makeBone('auto_footR', -hipX, 0.055 * H, bodyZ, shinR);
 
   const bones: THREE.Bone[] = [
     hips,     // 0
@@ -445,8 +459,8 @@ export function buildAutoRiggedTemplate(
   ];
 
   if (hasWings) {
-    const wingL = makeBone('auto_wingL', 0.085 * H, 0.65 * H, -0.055 * H, chest);
-    const wingR = makeBone('auto_wingR', -0.085 * H, 0.65 * H, -0.055 * H, chest);
+    const wingL = makeBone('auto_wingL', 0.085 * H, 0.65 * H, bodyZ - 0.055 * H, chest);
+    const wingR = makeBone('auto_wingR', -0.085 * H, 0.65 * H, bodyZ - 0.055 * H, chest);
     bones.push(wingL, wingR); // 17, 18
   }
 
@@ -459,11 +473,11 @@ export function buildAutoRiggedTemplate(
 
   // Build bone capsules for smooth distance-capsule falloff inside each gated anatomical zone
   const segments: CapsuleSegment[] = [
-    { boneIdx: 0, a: new THREE.Vector3(0, 0.46 * H, 0), b: bPos[1] }, // hips
+    { boneIdx: 0, a: new THREE.Vector3(0, 0.46 * H, bodyZ), b: bPos[1] }, // hips
     { boneIdx: 1, a: bPos[1], b: bPos[2] }, // spine
     { boneIdx: 2, a: bPos[2], b: bPos[3] }, // chest
     { boneIdx: 3, a: bPos[3], b: bPos[4] }, // neck
-    { boneIdx: 4, a: bPos[4], b: new THREE.Vector3(0, 1.0 * H, 0) }, // head
+    { boneIdx: 4, a: bPos[4], b: new THREE.Vector3(0, 1.0 * H, bodyZ) }, // head
     { boneIdx: 5, a: bPos[5], b: bPos[6] }, // armL
     { boneIdx: 6, a: bPos[6], b: bPos[7] }, // foreArmL
     { boneIdx: 7, a: bPos[7], b: bPos[7].clone().add(new THREE.Vector3(0.05 * H, -0.04 * H, 0)) }, // handL
@@ -472,15 +486,15 @@ export function buildAutoRiggedTemplate(
     { boneIdx: 10, a: bPos[10], b: bPos[10].clone().add(new THREE.Vector3(-0.05 * H, -0.04 * H, 0)) }, // handR
     { boneIdx: 11, a: bPos[11], b: bPos[12] }, // thighL
     { boneIdx: 12, a: bPos[12], b: bPos[13] }, // shinL
-    { boneIdx: 13, a: bPos[13], b: new THREE.Vector3(hipX, 0.0, 0.08 * H) }, // footL
+    { boneIdx: 13, a: bPos[13], b: new THREE.Vector3(hipX, 0.0, bodyZ + 0.08 * H) }, // footL
     { boneIdx: 14, a: bPos[14], b: bPos[15] }, // thighR
     { boneIdx: 15, a: bPos[15], b: bPos[16] }, // shinR
-    { boneIdx: 16, a: bPos[16], b: new THREE.Vector3(-hipX, 0.0, 0.08 * H) }, // footR
+    { boneIdx: 16, a: bPos[16], b: new THREE.Vector3(-hipX, 0.0, bodyZ + 0.08 * H) }, // footR
   ];
   if (hasWings) {
     segments.push(
-      { boneIdx: 17, a: bPos[17], b: new THREE.Vector3(0.58 * H, 0.50 * H, -0.09 * H) },
-      { boneIdx: 18, a: bPos[18], b: new THREE.Vector3(-0.58 * H, 0.50 * H, -0.09 * H) },
+      { boneIdx: 17, a: bPos[17], b: new THREE.Vector3(0.58 * H, 0.50 * H, bodyZ - 0.09 * H) },
+      { boneIdx: 18, a: bPos[18], b: new THREE.Vector3(-0.58 * H, 0.50 * H, bodyZ - 0.09 * H) },
     );
   }
 
@@ -527,8 +541,8 @@ export function buildAutoRiggedTemplate(
         if (xn >= 0) cands = ax < 0.22 ? candWingLRoot : candWingL;
         else cands = ax < 0.22 ? candWingRRoot : candWingR;
       } else if (yn < 0.46) {
-        // Guard dangling fingertips above knee outside thigh width from sticking to legs
-        if (yn > 0.39 && ax > torsoHalfW + 0.065) {
+        // Guard dangling forearms/hands outside thigh width from sticking to legs
+        if (yn > 0.37 && ax > thighMaxXn + 0.026) {
           cands = xn >= 0 ? candArmL : candArmR;
         } else if (xn >= 0) {
           cands = yn > 0.435 ? candLegLHip : candLegL;
@@ -537,6 +551,9 @@ export function buildAutoRiggedTemplate(
         }
       } else if (yn >= 0.84) {
         cands = candHead;
+      } else if (!hasWings && yn > 0.52 && yn < 0.90 && zn < bodyZn - 0.085) {
+        // Keep dorsal Katarn backpack / comms antenna strictly anchored to chest/spine instead of arms
+        cands = candTorso;
       } else {
         // Above crotch: dynamic torso width widens smoothly from waist to shoulder socket
         const uChest = smooth01((yn - 0.56) / 0.22);
@@ -650,6 +667,7 @@ export class AutoRigController {
   private hipsRestPos = new THREE.Vector3();
   private prevHipsPos = new THREE.Vector3();
   private lastOutHipsPos = new THREE.Vector3();
+  private footRestY = 0;
   private hasPoseSnap = false;
   private blendT = 0;
   private blendDur = 0.14;
@@ -752,6 +770,10 @@ export class AutoRigController {
       this.prevHipsPos.copy(this.hips.position);
       this.lastOutHipsPos.copy(this.hips.position);
     }
+    this.root.updateMatrixWorld(true);
+    const fL = this.footL ? this.root.worldToLocal(this.footL.getWorldPosition(_vA)).y : 0.055 * this.height;
+    const fR = this.footR ? this.root.worldToLocal(this.footR.getWorldPosition(_vB)).y : 0.055 * this.height;
+    this.footRestY = Math.min(fL, fR);
   }
 
   /** Trigger a sharp weapon recoil impulse (blaster/rocket shot). */
@@ -1011,8 +1033,8 @@ export class AutoRigController {
     this.leanSm = lerp(this.leanSm, clamp(opts.lean ?? 0, -1, 1), clamp(dt * 8, 0, 1));
 
     const style = opts.rifleStyle ?? (this.hasWings ? 'feral' : 'commando');
-    const gaitFreq = style === 'feral' ? 12.2 : style === 'heavy_wrist' ? 6.2 : lerp(8.4, 11.8, this.sprintW);
-    this.phase += dt * gaitFreq * (0.25 + 0.75 * this.walkW);
+    const gaitFreq = style === 'feral' ? 11.2 : style === 'heavy_wrist' ? 5.8 : lerp(6.8, 10.6, this.sprintW);
+    this.phase += dt * gaitFreq * (0.15 + 0.85 * this.walkW);
 
     // Reset all bones to rest before applying procedural pose
     for (let i = 0; i < this.allBones.length; i++) {
@@ -1135,21 +1157,21 @@ export class AutoRigController {
     const hitYaw = this.hitSweepX * 0.56 * rc;
     const hitRoll = -this.hitSweepX * 0.30 * rc;
 
-    // 1. Hips smooth double-frequency vertical COG (-cos(2*phase)), lateral weight shift & crouch/kneel drop
+    // 1. Hips biomechanically grounded COG (dips gently at full stride extension, rises softly mid-stance)
     if (this.hips) {
-      const smoothBob = (0.5 - 0.5 * Math.cos(this.phase * 2)) * (0.038 + 0.022 * sp) * this.height * w - 0.010 * this.height * w;
-      const idleBreathY = Math.sin(t * 2.5) * 0.008 * this.height * (1 - w);
+      const smoothBob = (0.5 * Math.cos(this.phase * 2) - 0.5) * (0.022 + 0.014 * sp) * this.height * w;
+      const idleBreathY = Math.sin(t * 2.5) * 0.003 * this.height * (1 - w);
       const kneelDrop = -0.24 * this.height * this.kneelW;
       const crouchDrop = -0.14 * this.height * this.crouchW;
       const braceDrop = -0.045 * this.height * this.braceW;
       const feralCrouch = style === 'feral' ? -0.055 * this.height : 0;
       const latShiftX =
-        cosPh * (0.022 + 0.009 * sp) * this.height * w +
-        this.leanSm * 0.055 * this.height +
+        cosPh * (0.014 + 0.006 * sp) * this.height * w +
+        this.leanSm * 0.045 * this.height +
         this.hitSweepX * 0.065 * this.height * rc;
       this.hips.position.x = this.hipsRestPos.x + latShiftX;
       this.hips.position.y = this.hipsRestPos.y + smoothBob + idleBreathY + kneelDrop + crouchDrop + braceDrop + feralCrouch + hitDropY;
-      this.hips.position.z = clamp(this.hitSweepZ * 0.09 - 0.04, -0.11, 0.08) * this.height * rc;
+      this.hips.position.z = this.hipsRestPos.z + clamp(this.hitSweepZ * 0.09 - 0.04, -0.11, 0.08) * this.height * rc;
     }
 
     // 2. Pelvis, Spine, Chest, Neck, Head
@@ -1212,28 +1234,40 @@ export class AutoRigController {
       applyBoneBodyEuler(this.footL, this.restQuats.get(this.footL!), this.root, -0.10 * b, 0, -0.06 * b);
       applyBoneBodyEuler(this.footR, this.restQuats.get(this.footR!), this.root, 0.10 * b, 0, 0.06 * b);
     } else {
-      const amp = (style === 'heavy_wrist' ? 0.32 : style === 'feral' ? 0.56 : 0.44 + 0.22 * sp) * w;
-      const kneeBase = (style === 'feral' ? 0.24 : 0.06) + this.crouchW * 0.36;
+      const amp = (style === 'heavy_wrist' ? 0.30 : style === 'feral' ? 0.52 : 0.36 + 0.18 * sp) * w;
+      const kneeBase = (style === 'feral' ? 0.24 : 0.08) + this.crouchW * 0.34;
       // Stance phase stays straighter supporting weight; swing phase tucks knee crisply
-      const lThighZ = stride * amp + kneeBase * 0.55;
-      const lSwingKnee = liftL * (0.64 + 0.28 * sp);
-      const lStanceKnee = (1 - liftL) * (0.06 + Math.max(0, -stride) * 0.12);
+      const lThighZ = stride * amp + kneeBase * 0.52;
+      const lSwingKnee = liftL * (0.56 + 0.24 * sp);
+      const lStanceKnee = (1 - liftL) * (0.06 + Math.max(0, -stride) * 0.10);
       const lShinZ = lThighZ - (lSwingKnee + lStanceKnee + kneeBase);
-      aimBoneBodyDir(this.thighL, this.shinL, this.root, _vDir.set(0.05 + this.crouchW * 0.06, -Math.sqrt(Math.max(0.25, 1 - lThighZ * lThighZ)), lThighZ), 1);
-      aimBoneBodyDir(this.shinL, this.footL, this.root, _vDir.set(0.03 + this.crouchW * 0.03, -0.92, clamp(lShinZ, -0.82, 0.32)), 1);
+      aimBoneBodyDir(this.thighL, this.shinL, this.root, _vDir.set(0.06 + this.crouchW * 0.06, -Math.sqrt(Math.max(0.25, 1 - lThighZ * lThighZ)), lThighZ), 1);
+      aimBoneBodyDir(this.shinL, this.footL, this.root, _vDir.set(0.03 + this.crouchW * 0.03, -0.92, clamp(lShinZ, -0.80, 0.30)), 1);
 
-      const rThighZ = -stride * amp + kneeBase * 0.55;
-      const rSwingKnee = liftR * (0.64 + 0.28 * sp);
-      const rStanceKnee = (1 - liftR) * (0.06 + Math.max(0, stride) * 0.12);
+      const rThighZ = -stride * amp + kneeBase * 0.52;
+      const rSwingKnee = liftR * (0.56 + 0.24 * sp);
+      const rStanceKnee = (1 - liftR) * (0.06 + Math.max(0, stride) * 0.10);
       const rShinZ = rThighZ - (rSwingKnee + rStanceKnee + kneeBase);
-      aimBoneBodyDir(this.thighR, this.shinR, this.root, _vDir.set(-0.05 - this.crouchW * 0.06, -Math.sqrt(Math.max(0.25, 1 - rThighZ * rThighZ)), rThighZ), 1);
-      aimBoneBodyDir(this.shinR, this.footR, this.root, _vDir.set(-0.03 - this.crouchW * 0.03, -0.92, clamp(rShinZ, -0.82, 0.32)), 1);
+      aimBoneBodyDir(this.thighR, this.shinR, this.root, _vDir.set(-0.06 - this.crouchW * 0.06, -Math.sqrt(Math.max(0.25, 1 - rThighZ * rThighZ)), rThighZ), 1);
+      aimBoneBodyDir(this.shinR, this.footR, this.root, _vDir.set(-0.03 - this.crouchW * 0.03, -0.92, clamp(rShinZ, -0.80, 0.30)), 1);
 
       // Animated ankle/foot heel-strike dorsiflexion & toe-off plantarflexion
-      const footLPitch = -Math.max(0, stride) * 0.24 * (1 - liftL * 0.4) + Math.max(0, -stride) * 0.34 * (0.35 + 0.65 * liftL) - this.crouchW * 0.14;
-      const footRPitch = -Math.max(0, -stride) * 0.24 * (1 - liftR * 0.4) + Math.max(0, stride) * 0.34 * (0.35 + 0.65 * liftR) - this.crouchW * 0.14;
+      const footLPitch = -Math.max(0, stride) * 0.22 * (1 - liftL * 0.4) + Math.max(0, -stride) * 0.30 * (0.35 + 0.65 * liftL) - this.crouchW * 0.12;
+      const footRPitch = -Math.max(0, -stride) * 0.22 * (1 - liftR * 0.4) + Math.max(0, stride) * 0.30 * (0.35 + 0.65 * liftR) - this.crouchW * 0.12;
       applyBoneBodyEuler(this.footL, this.restQuats.get(this.footL!), this.root, footLPitch, 0, 0);
       applyBoneBodyEuler(this.footR, this.restQuats.get(this.footR!), this.root, footRPitch, 0, 0);
+    }
+
+    // Lock lowest foot cleanly onto cavern floor so crouched/striding commandos NEVER float or sink
+    if (this.hips && this.footL && this.footR && this.kneelW < 0.5) {
+      this.root.updateMatrixWorld(true);
+      const yL = this.root.worldToLocal(this.footL.getWorldPosition(_vA)).y;
+      const yR = this.root.worldToLocal(this.footR.getWorldPosition(_vB)).y;
+      const minFootY = Math.min(yL, yR);
+      const groundBlend = 1 - this.kneelW * 2;
+      const corr = clamp(this.footRestY - minFootY, -0.32 * this.height, 0.24 * this.height) * groundBlend;
+      this.hips.position.y += corr;
+      this.root.updateMatrixWorld(true);
     }
 
     // 4. Arms (LAAT overhead grab rail / Kneeling Bacta injector / Commando hand signal / Rifle / Saber / Heavy B2 / Feral Geonosian)
@@ -1306,22 +1340,26 @@ export class AutoRigController {
       aimBoneBodyDir(this.armL, this.foreArmL, this.root, _vDir.set(0.24, -0.25 - slash, 0.90), 1);
       aimBoneBodyDir(this.foreArmL, this.handL, this.root, _vDir.set(-0.12, -0.35 + slash * 0.5, 0.92), 1);
     } else {
-      // Republic Commando / Clone P1 / Scout Trooper: tactical 2-bone IK rifle grip at chest/shoulder + forward foregrip!
+      // Republic Commando / Clone P1 / Scout Trooper: rigid two-handed DC-17m rifle frame with low-ready sprint carry
       const a = this.aimW;
-      const rKick = kick * 0.16;
-      const lowReadyJog = (1 - a) * w;
-      const sway = Math.sin(this.phase) * (0.07 + 0.08 * sp) * lowReadyJog;
-      const jogBob = Math.cos(this.phase * 2) * 0.04 * lowReadyJog;
+      const spCarry = sp * (1 - a);
+      const rKick = kick * 0.14;
       const H = this.height;
       const hipsDy = this.hips ? this.hips.position.y - this.hipsRestPos.y : 0;
+      const baseZ = this.hips ? this.hipsRestPos.z : 0;
+      const carryBob = Math.cos(this.phase * 2) * (0.012 + 0.010 * sp) * w * (1 - a);
+      const carrySway = Math.sin(this.phase) * (0.014 + 0.012 * sp) * w * (1 - a);
 
-      // Right trigger hand positioned near right chest / shoulder pocket
+      // Cohesive right trigger hand & left foregrip moving together as a solid rifle
+      const rReadyX = lerp(-0.105, -0.115, spCarry);
+      const rReadyY = lerp(0.675, 0.625, spCarry);
+      const rReadyZ = lerp(0.145, 0.145, spCarry);
       _vA.set(
-        lerp(-0.100, -0.095, a) * H,
-        (lerp(0.670, 0.742, a) + jogBob * 0.18 + rKick * 0.05) * H + hipsDy,
-        (lerp(0.135, 0.120, a) + sway * 0.14 - rKick * 0.10) * H,
+        (lerp(rReadyX, -0.092, a) + carrySway) * H,
+        (lerp(rReadyY, 0.735, a) + carryBob + rKick * 0.04) * H + hipsDy,
+        baseZ + (lerp(rReadyZ, 0.125, a) - rKick * 0.055) * H,
       );
-      _vB.set(-0.24 * H, 0.53 * H + hipsDy, -0.08 * H);
+      _vB.set(-0.25 * H, 0.48 * H + hipsDy, baseZ - 0.10 * H);
       solveArmBodyIK(this.armR, this.foreArmR, this.handR, this.root, _vA, _vB, 1);
 
       if (this.signalW > 0.04 && activeGesture !== 'none') {
@@ -1344,12 +1382,15 @@ export class AutoRigController {
         }
       } else {
         // Left support hand grips forward barrel handguard aiming forward (+Z)
+        const lReadyX = lerp(-0.015, 0.075, spCarry);
+        const lReadyY = lerp(0.670, 0.605, spCarry);
+        const lReadyZ = lerp(0.270, 0.245, spCarry);
         _vA.set(
-          lerp(0.005, -0.055, a) * H,
-          (lerp(0.655, 0.746, a) - jogBob * 0.18 + rKick * 0.07) * H + hipsDy,
-          (lerp(0.250, 0.265, a) - sway * 0.14 - rKick * 0.06) * H,
+          (lerp(lReadyX, -0.045, a) + carrySway) * H,
+          (lerp(lReadyY, 0.738, a) + carryBob + rKick * 0.04) * H + hipsDy,
+          baseZ + (lerp(lReadyZ, 0.285, a) - rKick * 0.055) * H,
         );
-        _vB.set(0.22 * H, 0.55 * H + hipsDy, 0.10 * H);
+        _vB.set(0.22 * H, 0.48 * H + hipsDy, baseZ + 0.08 * H);
         solveArmBodyIK(this.armL, this.foreArmL, this.handL, this.root, _vA, _vB, 1);
       }
     }

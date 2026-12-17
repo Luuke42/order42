@@ -284,7 +284,7 @@ export function upgradeTythonTerrainMaterial(
           float courtCore = 1.0 - smoothstep(26.0, 58.0, baseDist + (macroB - 0.5) * 14.0);
           tyPlazaW = courtCore * 0.76 * (1.0 - detailN * 0.25) * (1.0 - wCliff);
           float wSand = 1.0 - smoothstep(2.0, 5.4, h + detailN * 1.5);
-          tySnowW = smoothstep(86.0, 118.0, h + detailN * 9.0) * (1.0 - wCliff * 0.66);
+          tySnowW = smoothstep(84.0, 128.0, h + (macroA - 0.5) * 34.0 + (macroB - 0.5) * 16.0 - slope * 28.0) * (1.0 - wCliff * 0.72);
 
           float shoreFactor = wSand * (1.0 - wCliff);
           float wBaseMeadow = max(0.0, 1.0 - wCliff) * (1.0 - shoreFactor) * (1.0 - tyPlazaW) * (1.0 - tySnowW);
@@ -328,7 +328,7 @@ export function upgradeTythonTerrainMaterial(
           float courtCore = 1.0 - smoothstep(26.0, 58.0, baseDist + (macroB - 0.5) * 14.0);
           tyPlazaW = courtCore * 0.76 * (1.0 - smoothstep(0.62, 0.85, fineN) * 0.34) * (1.0 - wCliff);
           float wSand = 1.0 - smoothstep(2.0, 5.4, h + detailN * 1.5);
-          tySnowW = smoothstep(86.0, 118.0, h + detailN * 9.0) * (1.0 - wCliff * 0.66);
+          tySnowW = smoothstep(84.0, 128.0, h + (macroA - 0.5) * 34.0 + (macroB - 0.5) * 16.0 - slope * 28.0) * (1.0 - wCliff * 0.72);
 
           float shoreFactor = wSand * (1.0 - wCliff);
           float wBaseMeadow = max(0.0, 1.0 - wCliff) * (1.0 - shoreFactor) * (1.0 - tyPlazaW) * (1.0 - tySnowW);
@@ -458,7 +458,8 @@ export function upgradeTythonTerrainMaterial(
           tyMicroH = mix(tyMicroH, 0.5, tySnowW * 0.75);
           tyBumpWeight = clamp(0.38 + tyRockW * 0.45 + tyPlazaW * 0.22 + wForest * 0.18 - tySwash * 0.35, 0.08, 1.0);
 
-          diffuseColor.rgb = col * mix(0.54, 1.0, vTyAO);
+          float tyOrbLift = mix(1.0, 1.48, smoothstep(450.0, 1900.0, vTyDist));
+          diffuseColor.rgb = col * mix(0.54, 1.0, vTyAO) * tyOrbLift;
         }`,
       )
       .replace('#include <normal_fragment_maps>', normalBlock)
@@ -486,7 +487,7 @@ export function upgradeTythonTerrainMaterial(
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => (isMobile ? 'tython-terrain-sphere-triplanar-mob-v2' : 'tython-terrain-sphere-triplanar-v7');
+  mat.customProgramCacheKey = () => (isMobile ? 'tython-terrain-sphere-triplanar-mob-v3' : 'tython-terrain-sphere-triplanar-v8');
   mat.needsUpdate = true;
   protectCustomShaderMaterial(mat);
 }
@@ -3115,18 +3116,20 @@ export function createTythonSphericalWaterMaterial(
         `vec3 tyWp0 = (modelMatrix * vec4(position, 1.0)).xyz;
         vec3 tyRDir = normalize(tyWp0 - uPlanetCenter);
         float tyDepth0 = max(0.0, -aGroundElev);
-        float tyAmp = mix(0.22, 1.0, smoothstep(0.5, 9.0, tyDepth0)) * (1.0 + uStorm * 0.85);
-        // 3D seamless world-space Gerstner-like swell phases along spherical shell
-        float p1 = dot(tyWp0, vec3(0.036, 0.019, 0.014)) - uTime * 1.65;
-        float p2 = dot(tyWp0, vec3(-0.022, 0.034, 0.041)) - uTime * 1.28;
-        float p3 = dot(tyWp0, vec3(0.048, -0.026, -0.052)) - uTime * 2.05;
+        float tyCamDist = length(tyWp0 - uCam);
+        float tyOrbWaveFade = 1.0 - smoothstep(260.0, 1350.0, tyCamDist);
+        float tyAmp = mix(0.22, 1.0, smoothstep(0.5, 9.0, tyDepth0)) * (1.0 + uStorm * 0.85) * tyOrbWaveFade;
+        // 3D seamless world-space Gerstner-like swell phases along spherical shell (sub-Nyquist frequencies)
+        float p1 = dot(tyWp0, vec3(0.016, 0.011, 0.008)) - uTime * 1.45;
+        float p2 = dot(tyWp0, vec3(-0.011, 0.017, 0.019)) - uTime * 1.18;
+        float p3 = dot(tyWp0, vec3(0.022, -0.013, -0.024)) - uTime * 1.75;
         float wDisp = (sin(p1) * 0.56 + sin(p2) * 0.42 + sin(p3) * 0.24) * tyAmp;
         // Analytical normal tilt along tangent wave gradients
-        vec3 wGrad = (vec3(0.036, 0.019, 0.014) * cos(p1) * 0.56
-          + vec3(-0.022, 0.034, 0.041) * cos(p2) * 0.42
-          + vec3(0.048, -0.026, -0.052) * cos(p3) * 0.24) * tyAmp;
+        vec3 wGrad = (vec3(0.016, 0.011, 0.008) * cos(p1) * 0.56
+          + vec3(-0.011, 0.017, 0.019) * cos(p2) * 0.42
+          + vec3(0.022, -0.013, -0.024) * cos(p3) * 0.24) * tyAmp;
         vec3 wTang = wGrad - tyRDir * dot(wGrad, tyRDir);
-        vec3 objectNormal = normalize(tyRDir - wTang * 1.8);
+        vec3 objectNormal = normalize(tyRDir - wTang * 1.15);
         #ifdef USE_TANGENT
           vec3 objectTangent = vec3(tangent.xyz);
         #endif`,
@@ -3202,10 +3205,10 @@ export function createTythonSphericalWaterMaterial(
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        if (vGroundElev > 2.5) discard;
+        if (vGroundElev > 0.45) discard;
         float tyDepth = max(0.0, -vGroundElev);
         vec3 tyAbsorb = exp(-vec3(0.42, 0.082, 0.068) * tyDepth * 0.55);
-        vec3 tyDeep = mix(vec3(0.012, 0.072, 0.095), vec3(0.022, 0.056, 0.088), uStorm);
+        vec3 tyDeep = mix(vec3(0.018, 0.095, 0.175), vec3(0.022, 0.056, 0.088), uStorm);
         vec3 tyMid = vec3(0.05, 0.34, 0.44);
         vec3 tyShallow = vec3(0.16, 0.76, 0.72);
         vec3 tyWaterCol = mix(tyDeep, tyMid, smoothstep(0.14, 0.74, tyAbsorb.g));
@@ -3234,6 +3237,8 @@ export function createTythonSphericalWaterMaterial(
           float rings = smoothstep(0.54, 0.96, sin(tyDepth * 5.2 - uTime * 2.1 + foamN * 5.0));
           float foam = shore * (rings * 0.72 + (1.0 - smoothstep(0.0, 0.75, tyDepth)) * 0.92) * smoothstep(0.22, 0.78, foamN + shore * 0.28);
           foam += smoothstep(0.82, 0.98, vWaveCrest) * 0.22 * smoothstep(0.35, 0.80, foamN);
+          float shoreOrbFade = 1.0 - smoothstep(420.0, 1800.0, length(cameraPosition - vWaterWorldPos)) * 0.72;
+          foam *= shoreOrbFade;
           foam += smoothstep(0.14, 0.85, vWakeRipple) * 0.78;
           foam = clamp(foam, 0.0, 1.0);
           vec3 foamCol = vec3(0.92, 0.98, 1.0) * (0.35 + 0.65 * daySide);
@@ -3243,7 +3248,7 @@ export function createTythonSphericalWaterMaterial(
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => (isMobile ? 'tython-spherical-ocean-mob-v1' : 'tython-spherical-ocean-v1');
+  mat.customProgramCacheKey = () => (isMobile ? 'tython-spherical-ocean-mob-v2' : 'tython-spherical-ocean-v2');
   protectCustomShaderMaterial(mat);
   return mat;
 }

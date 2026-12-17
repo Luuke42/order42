@@ -5243,20 +5243,44 @@ export class Audio {
   // 5. REPUBLIC COMMANDO: GEONOSIS HIVE FPS SFX (SAMPLE-FIRST)
   // =========================================================================
 
-  /** Punchy DC-17m tactical carbine: sample-first (dc17m_blaster -> blaster1/blaster2 shaped) with synth fallback. */
+  /** Punchy DC-17m tactical carbine: sample-first (dc17m_blaster -> stormtrooper_blaster -> blaster2/1) with synth fallback. */
   rcBlaster(at?: THREE.Vector3) {
     if (!this.ctx || !this.gate(at ? 'rc_blaster_ai' : 'rc_blaster', 0.045)) return;
-    const alt = Math.random() < 0.5 ? 'blaster1' : 'blaster2';
-    const alt2 = alt === 'blaster1' ? 'blaster2' : 'blaster1';
-    if (
-      this.playSampleFirst(['dc17m_blaster', alt, alt2], at ? 0.34 : 0.44, at ? 0.96 : 1.15, at, 44, {
-        filterType: 'highpass',
-        filterFreq: at ? 160 : 260,
-        duration: 0.22,
-        fadeOut: 0.08,
-      })
-    ) {
-      return;
+    if (at) {
+      const candidates =
+        Math.random() < 0.72
+          ? ['dc17m_blaster', 'stormtrooper_blaster', 'blaster2', 'blaster1']
+          : ['dc17m_blaster', 'blaster2', 'stormtrooper_blaster', 'blaster1'];
+      if (
+        this.playSampleFirst(candidates, 0.30, 0.90 + Math.random() * 0.12, at, 46, {
+          filterType: 'lowpass',
+          filterFreq: 4800,
+          duration: 0.34,
+          fadeOut: 0.10,
+        })
+      ) {
+        return;
+      }
+    } else {
+      if (
+        this.playSampleFirst(
+          ['dc17m_blaster', 'stormtrooper_blaster', 'blaster2', 'blaster1'],
+          0.42,
+          1.02 + (Math.random() - 0.5) * 0.08,
+          undefined,
+          46,
+          {
+            filterType: 'lowpass',
+            filterFreq: 5800,
+            duration: 0.34,
+            fadeOut: 0.10,
+          },
+        )
+      ) {
+        // Tight DC-17m receiver punch underneath the crisp blaster rifle transient
+        this.tone('triangle', 165, 58, 0.16, 0.052, undefined, 0.001, 0, this.warmCurve);
+        return;
+      }
     }
     const gainScale = at ? 0.65 : 1.0;
     const p = 0.95 + Math.random() * 0.10;
@@ -5267,19 +5291,20 @@ export class Audio {
     this.noise(this.whiteBuf, 2850, 960, 2.1, 0.24 * gainScale, 0.052, at, 'bandpass', 0.001, 0, this.crunchCurve, 42);
   }
 
-  /** High-energy DC-17m precision sniper: sample-first (dc17m_sniper -> heavy_laser pitched high) with synth fallback. */
+  /** High-energy DC-17m precision sniper: sample-first (dc17m_sniper -> turbolaser/atat_laser/stormtrooper_blaster) with synth fallback. */
   rcSniper() {
     if (!this.ctx || !this.gate('rc_sniper', 0.18)) return;
     if (this.playSampleFirst(['dc17m_sniper'], 0.64, 1.0)) return;
     if (
-      this.playSampleFirst(['heavy_laser', 'yt1300_laser'], 0.56, 1.38, undefined, 60, {
-        filterType: 'highpass',
-        filterFreq: 300,
-        duration: 0.36,
-        fadeOut: 0.12,
+      this.playSampleFirst(['turbolaser', 'atat_laser', 'stormtrooper_blaster'], 0.50, 0.86 + Math.random() * 0.08, undefined, 60, {
+        filterType: 'lowpass',
+        filterFreq: 4400,
+        duration: 0.44,
+        fadeOut: 0.14,
       })
     ) {
-      this.tone('sine', 124, 34, 0.28, 0.18, undefined, 0.0015);
+      this.tone('sawtooth', 1650, 195, 0.16, 0.14, undefined, 0.001, 0, this.crunchCurve);
+      this.tone('sine', 120, 36, 0.30, 0.18, undefined, 0.0015);
       return;
     }
     this.noise(this.whiteBuf, 6200, 2200, 1.4, 0.44, 0.012, undefined, 'highpass', 0.0005, 0, this.crunchCurve);
@@ -5390,7 +5415,16 @@ export class Audio {
       this.tone('sawtooth', 260, 72, 0.38, 0.28, at, 0.003, 0, this.crunchCurve, 48);
       this.noise(this.brownBuf, 980, 240, 1.1, 0.36, 0.32, at, 'bandpass', 0.004, 0, this.plasmaCurve, 48);
     } else {
-      if (this.playSampleFirst(['b2_wrist_blaster', 'atat_laser', 'heavy_laser'], 0.44, 1.14, at, 48)) return;
+      if (
+        this.playSampleFirst(['b2_wrist_blaster', 'atat_laser', 'turbolaser'], 0.40, 0.98 + Math.random() * 0.08, at, 48, {
+          filterType: 'lowpass',
+          filterFreq: 3600,
+          duration: 0.38,
+          fadeOut: 0.12,
+        })
+      ) {
+        return;
+      }
       this.tone('sawtooth', 520, 118, 0.32, 0.14, at, 0.002, 0, this.plasmaCurve, 45);
       this.tone('sine', 165, 52, 0.30, 0.12, at, 0.002, 0, this.warmCurve, 45);
       this.noise(this.pinkBuf, 1650, 520, 1.5, 0.24, 0.10, at, 'bandpass', 0.001, 0, this.crunchCurve, 45);

@@ -734,17 +734,27 @@ export function tythonSphereElev(dir: THREE.Vector3): number {
   const nFine = Math.cos(nx * 44 + nz * 41 - ny * 37) * 2.4;
   const ridge = Math.abs(Math.sin(nx * 7.5 - nz * 6.8 + ny * 5.2)) * 28;
 
-  // 3. Dramatic peak massifs under Seeing Stone & Far-Side Monolith
+  // 3. Dramatic ridged alpine peak massifs under Seeing Stone & Far-Side Monolith (domain-warped to avoid circular cones)
   let peakBoost = 0;
   const dotSee = clamp(nx * POI_SEEING_STONE.dir.x + ny * POI_SEEING_STONE.dir.y + nz * POI_SEEING_STONE.dir.z, -1, 1);
-  if (dotSee > 0.96) {
+  if (dotSee > 0.945) {
     const seeArc = Math.acos(dotSee) * TYTHON_SPHERE_RADIUS;
-    peakBoost += (1 - smoothstep(42, 410, seeArc)) * 104;
+    const seeWarp =
+      sphereNoise3(nx * 14.0 + 1.3, ny * 14.0 - 0.8, nz * 14.0 + 0.5) * 115 +
+      Math.sin(nx * 26.0 - nz * 22.0 + ny * 19.0) * 46;
+    const seeEff = seeArc <= 52 ? seeArc : Math.max(52, seeArc + seeWarp * smoothstep(52, 130, seeArc));
+    const seeSpur = Math.abs(Math.sin(nx * 19.5 + nz * 17.2 - ny * 14.8)) * 22 * (1 - smoothstep(60, 390, seeArc));
+    peakBoost += (1 - smoothstep(44, 430, seeEff)) * 104 + seeSpur;
   }
   const dotMono = clamp(nx * POI_MONOLITH.dir.x + ny * POI_MONOLITH.dir.y + nz * POI_MONOLITH.dir.z, -1, 1);
-  if (dotMono > 0.95) {
+  if (dotMono > 0.935) {
     const monoArc = Math.acos(dotMono) * TYTHON_SPHERE_RADIUS;
-    peakBoost += (1 - smoothstep(50, 460, monoArc)) * 112;
+    const monoWarp =
+      sphereNoise3(nx * 13.5 - 2.1, ny * 13.5 + 1.7, nz * 13.5 - 0.9) * 128 +
+      Math.cos(nx * 24.0 + nz * 21.0 - ny * 17.0) * 52;
+    const monoEff = monoArc <= 58 ? monoArc : Math.max(58, monoArc + monoWarp * smoothstep(58, 145, monoArc));
+    const monoSpur = Math.abs(Math.cos(nx * 18.0 - nz * 20.5 + ny * 15.2)) * 26 * (1 - smoothstep(66, 440, monoArc));
+    peakBoost += (1 - smoothstep(52, 480, monoEff)) * 112 + monoSpur;
   }
 
   // 4. Scenic bay south of Rebel Base & steep storm cliff drop west of AT-AT arena

@@ -1168,8 +1168,8 @@ export class HUD {
     const compEl = byId('rcCompass');
     if (compEl) {
       compEl.textContent = st.objectivePos
-        ? `HDG ${String(deg).padStart(3, '0')} ${card} | OBJ ${st.objectiveDist}M`
-        : `HDG ${String(deg).padStart(3, '0')} ${card} | DELTA-38`;
+        ? `${card}  ${String(deg).padStart(3, '0')}   ${st.objectiveDist}M`
+        : `${card}  ${String(deg).padStart(3, '0')}`;
     }
 
     const zEl = byId('rcZoneTag');
@@ -1202,25 +1202,18 @@ export class HUD {
     const hpVal = byId('rcHpVal');
     const hpBar = byId('rcHpBar');
     const ltTag = byId('rcLightTag');
-    if (shVal) shVal.textContent = st.shieldRecharging ? `${st.shield}% RECHARGING` : `${st.shield}%`;
+    if (shVal) shVal.textContent = st.shieldRecharging ? `${st.shield} +` : `${st.shield}`;
     if (shBar) {
       shBar.style.width = `${Math.max(0, Math.min(100, (st.shield / Math.max(1, st.maxShield)) * 100))}%`;
-      shBar.style.background = st.shield <= 20
-        ? 'linear-gradient(90deg,#ff3a2c,#ff8460)'
-        : 'linear-gradient(90deg,#1ea4ff,#74f8ff)';
+      shBar.style.background = st.shield <= 20 ? '#ff6a52' : '#7ad8ff';
     }
-    if (hpVal) hpVal.textContent = st.playerDbno ? 'CRITICAL - REVIVE' : `${st.hp}%`;
+    if (hpVal) hpVal.textContent = st.playerDbno ? 'CRITICAL' : `${st.hp}`;
     if (hpBar) {
       hpBar.style.width = `${Math.max(0, Math.min(100, (st.hp / Math.max(1, st.maxHp)) * 100))}%`;
-      hpBar.style.background = st.hp <= 30
-        ? 'linear-gradient(90deg,#c81c24,#ff5248)'
-        : 'linear-gradient(90deg,#22c878,#70ffa8)';
+      hpBar.style.background = st.hp <= 30 ? '#e0483e' : '#5fc486';
     }
     if (ltTag) {
-      const gp = this.game.input.usingGamepad;
-      ltTag.textContent = gp
-        ? `VISOR LIGHT: ${st.flashlightOn ? 'ON' : 'OFF'} | [R3] VIBROBLADE`
-        : `[F/L] VISOR LIGHT: ${st.flashlightOn ? 'ON' : 'OFF'} | [V] VIBROBLADE`;
+      ltTag.textContent = st.flashlightOn ? 'LAMP ON' : 'LAMP OFF';
     }
 
     // Weapon & DC-17m Attachment Telemetry
@@ -1231,10 +1224,10 @@ export class HUD {
     if (wepEl) {
       wepEl.textContent =
         st.attachment === 'blaster'
-          ? 'DC-17m RAPID BLASTER'
+          ? 'DC-17m'
           : st.attachment === 'sniper'
-            ? 'DC-17m SNIPER ATTACHMENT'
-            : 'DC-17m ANTI-ARMOR';
+            ? 'DC-17m SNIPER'
+            : 'DC-17m AA';
     }
     if (magEl) magEl.textContent = st.reloading ? 'RLD' : String(st.ammo).padStart(2, '0');
     if (resEl) resEl.textContent = st.infiniteReserve ? '/ INF' : `/ ${st.reserve}`;
@@ -1243,7 +1236,7 @@ export class HUD {
         ? st.reloadFrac * 100
         : (st.ammo / Math.max(1, st.magSize)) * 100;
       relBar.style.width = `${Math.max(0, Math.min(100, fillPct))}%`;
-      relBar.style.background = st.reloading ? '#ffd058' : st.attachment === 'anti_armor' ? '#ffa238' : '#5ef2ff';
+      relBar.style.background = st.reloading ? '#ffd058' : st.attachment === 'anti_armor' ? '#ffa238' : '#8ee0ff';
     }
     byId('rcAtt1')?.classList.toggle('active', st.attachment === 'blaster');
     byId('rcAtt2')?.classList.toggle('active', st.attachment === 'sniper');
@@ -1255,12 +1248,12 @@ export class HUD {
       const sqHtml = st.squad
         .map(
           (m) => `
-          <div class="rcMateCard ${m.state === 'DOWN' ? 'down' : ''}" style="border-left-color:${m.accent}">
+          <div class="rcMateCard ${m.state === 'DOWN' ? 'down' : ''}">
             <div class="rcMateTop">
-              <span>${m.callsign} ${m.code}</span>
+              <span class="rcMateId"><i class="rcMatePip" style="background:${m.accent}"></i>${m.code} ${m.callsign}</span>
               <span class="rcMateState">${m.state}</span>
             </div>
-            <div class="rcMateBar"><i style="width:${Math.max(0, Math.min(100, m.hp))}%;background:${m.state === 'DOWN' ? '#ff5244' : m.accent}"></i></div>
+            <div class="rcMateBar"><i style="width:${Math.max(0, Math.min(100, m.hp))}%;background:${m.state === 'DOWN' ? '#e05040' : '#88d8ff'}"></i></div>
           </div>`,
         )
         .join('');
@@ -1271,10 +1264,7 @@ export class HUD {
     }
     const ordEl = byId('rcOrderRow');
     if (ordEl) {
-      ordEl.textContent =
-        st.squadOrder === 'form_up'
-          ? '[4] FORM UP (ACTIVE) | [5] S&D'
-          : '[4] FORM UP | [5] S&D (ACTIVE)';
+      ordEl.textContent = st.squadOrder === 'form_up' ? 'FORM UP' : 'SEARCH & DESTROY';
     }
 
     // Dynamic FPS Crosshair & Sniper Scope
@@ -1288,9 +1278,9 @@ export class HUD {
       const bEl = byId('rcChBot');
       const lEl = byId('rcChLeft');
       const rEl = byId('rcChRight');
-      if (tEl) tEl.style.top = `${-gap - 8}px`;
+      if (tEl) tEl.style.top = `${-gap - 7}px`;
       if (bEl) bEl.style.top = `${gap}px`;
-      if (lEl) lEl.style.left = `${-gap - 8}px`;
+      if (lEl) lEl.style.left = `${-gap - 7}px`;
       if (rEl) rEl.style.left = `${gap}px`;
     }
 
