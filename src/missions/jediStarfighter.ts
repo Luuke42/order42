@@ -11,6 +11,7 @@ import {
   buildFotgFighterMesh,
   cloneFotgModel,
   computeParkedShipBounds,
+  loadFotgModel,
   populateOpenGalaxyHangarScene,
 } from '../entities/fotgModels';
 import { getTerrainPhotoUniform } from '../world/terrainTextures';
@@ -309,13 +310,13 @@ export function geonosisHeightAt(x: number, z: number): number {
 
 function computeRedSpireCanyonH(x: number, z: number, dx: number): number {
   const adx = Math.abs(dx);
-  const shelf = smoothstep(48, 86, adx) * 19.5;
-  const cliff = smoothstep(138, 320, adx) * 144.0;
+  const shelf = smoothstep(52, 88, adx) * 20.0;
+  const cliff = smoothstep(132, 310, adx) * 185.0;
   const n1 = fbm(x * 0.0055 + 3.1, z * 0.0055 - 5.8, 4);
   const n2 = Math.abs(fbm(x * 0.017 + 8.3, z * 0.017 - 2.6, 3));
   // Stepped sandstone mesa strata
-  const strata = Math.round(n2 * 4.0) * 5.2 * smoothstep(72, 220, adx);
-  return DUST_FLOOR_Y + shelf + cliff + n1 * 22 * smoothstep(65, 210, adx) + strata;
+  const strata = Math.round(n2 * 5.0) * 5.6 * smoothstep(72, 215, adx);
+  return DUST_FLOOR_Y + shelf + cliff + n1 * 24 * smoothstep(65, 210, adx) + strata;
 }
 
 function enhanceGeonosisSandstoneMaterial(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
@@ -365,18 +366,19 @@ function enhanceGeonosisSandstoneMaterial(mat: THREE.MeshStandardMaterial): THRE
         float gnMid = gnFbm2(vGnWorldPos.xz * 0.026 + vec2(5.7, -2.4));
 
         // Wind-carved horizontal Geonosian sedimentary strata bands modulated by photogrammetry rock plates
-        float strataCoord = vGnWorldPos.y * 0.145 + gnMacro * 2.6 + gnMid * 0.55;
+        float strataCoord = vGnWorldPos.y * 0.175 + gnMacro * 2.8 + gnMid * 0.65;
         float strataBand = sin(strataCoord * 6.28318) * 0.5 + 0.5;
-        float sharpLedge = smoothstep(0.72, 0.94, strataBand);
+        float creviceAO = smoothstep(0.16, 0.44, strataBand);
+        float sharpLedge = smoothstep(0.74, 0.96, strataBand);
 
-        vec3 terracotta = vec3(0.86, 0.40, 0.24);
-        vec3 ochreDust  = vec3(1.02, 0.64, 0.38);
-        vec3 rustCliff  = vec3(0.54, 0.22, 0.14);
+        vec3 terracotta = vec3(0.90, 0.44, 0.23);
+        vec3 ochreDust  = vec3(1.05, 0.68, 0.38);
+        vec3 rustCliff  = vec3(0.42, 0.17, 0.09);
 
-        float flatTop = smoothstep(0.62, 0.92, gnN.y);
+        float flatTop = smoothstep(0.60, 0.90, gnN.y);
         vec3 basePhoto = mix(rockPhoto, dustPhoto, flatTop * 0.68);
-        vec3 tint = mix(rustCliff, terracotta, 0.35 + 0.65 * strataBand);
-        tint = mix(tint, ochreDust, flatTop * (0.55 + 0.35 * gnMacro) + sharpLedge * 0.18);
+        vec3 tint = mix(rustCliff, terracotta, 0.28 + 0.72 * creviceAO);
+        tint = mix(tint, ochreDust, flatTop * (0.58 + 0.36 * gnMacro) + sharpLedge * 0.24);
         diffuseColor.rgb = basePhoto * tint;`,
       )
       .replace(
@@ -456,6 +458,7 @@ export class JediStarfighterMission {
 
   // Geonosis world & combat entities
   private skyDome: THREE.Mesh | null = null;
+  private smokeTimeUniform = { value: 0 };
   private sabaothCruisers: THREE.Group[] = [];
   private readonly corePos = new THREE.Vector3(0, 56, BASIN_Z);
   private enemies: GeonosisEnemy[] = [];
@@ -942,19 +945,19 @@ export class JediStarfighterMission {
       return;
     }
 
-    // Sun-baked Geonosis Red Desert & Dusty Terracotta Atmosphere
+    // Sun-baked Geonosis Red Desert & Golden-Ochre Daylight Atmosphere
     this.deckCeilingKey.intensity = 0;
     this.deckWarmBack.intensity = 0;
     this.hangarSpot.intensity = 0;
     this.hangarFill.intensity = 0;
-    if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x3a180d);
-    else scene.background.setHex(0x3a180d);
-    const dens = this.game.isMobileGraphics ? 0.00034 : 0.00026;
-    this.game.setSceneFog(0x7c391e, dens);
+    if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0xc97b42);
+    else scene.background.setHex(0xc97b42);
+    const dens = this.game.isMobileGraphics ? 0.00042 : 0.00032;
+    this.game.setSceneFog(0xd68a4e, dens);
     if (this.game.world?.sun) {
       const sun = this.game.world.sun;
-      sun.color.setHex(0xffdfba);
-      sun.intensity = this.game.isQualityGraphics ? 3.15 : 2.75;
+      sun.color.setHex(0xffe2ba);
+      sun.intensity = this.game.isQualityGraphics ? 3.25 : 2.85;
       const fp = this.game.activeShip?.pos ?? this.game.camera.position;
       sun.target.position.set(Math.round(fp.x), Math.round(fp.y), Math.round(fp.z));
       sun.position.set(sun.target.position.x + 280, sun.target.position.y + 370, sun.target.position.z - 260);
@@ -962,8 +965,8 @@ export class JediStarfighterMission {
       sun.updateMatrixWorld();
     }
     if (this.game.world?.hemi) {
-      this.game.world.hemi.color.setHex(0xffbe8c);
-      this.game.world.hemi.groundColor.setHex(0x582110);
+      this.game.world.hemi.color.setHex(0xffcc96);
+      this.game.world.hemi.groundColor.setHex(0x7c391c);
       this.game.world.hemi.intensity = this.game.isQualityGraphics ? 1.05 : 1.25;
     }
   }
@@ -1333,7 +1336,7 @@ export class JediStarfighterMission {
   private buildGeonosisWorld(): void {
     const wg = this.worldGroup;
 
-    // 1. Linear HDR Geonosis Sky Dome with Overhead Sunlit Rocky Asteroid Ring
+    // 1. Sunlit Golden-Ochre Geonosis Sky Dome with Overhead Luminous Planetary Rings & Canyon Rim Mesas
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -1347,30 +1350,46 @@ export class JediStarfighterMission {
       `,
       fragmentShader: `
         varying vec3 vDir;
+        ${GEONOSIS_GLSL_NOISE}
         void main() {
           vec3 d = normalize(vDir);
           float h = clamp(d.y, -0.2, 1.0);
-          vec3 horizon = vec3(0.68, 0.30, 0.14);
-          vec3 midSky  = vec3(0.32, 0.12, 0.08);
-          vec3 zenith  = vec3(0.08, 0.04, 0.06);
-          vec3 col = mix(horizon, midSky, smoothstep(0.0, 0.34, max(0.0, h)));
-          col = mix(col, zenith, smoothstep(0.28, 0.88, max(0.0, h)));
+          vec3 horizon = vec3(0.94, 0.64, 0.35);
+          vec3 midSky  = vec3(0.78, 0.47, 0.24);
+          vec3 zenith  = vec3(0.44, 0.23, 0.13);
+          vec3 col = h < 0.0
+            ? mix(horizon, vec3(0.56, 0.27, 0.14), clamp(-h * 3.5, 0.0, 1.0))
+            : mix(horizon, midSky, smoothstep(0.0, 0.38, h));
+          if (h > 0.0) {
+            col = mix(col, zenith, smoothstep(0.32, 0.92, h));
+            vec2 uv = d.xz / (h + 0.22);
+            float haze = gnFbm2(uv * 0.72 + vec2(3.1, -1.9));
+            col = mix(col, vec3(0.96, 0.74, 0.48), smoothstep(0.42, 0.85, haze) * smoothstep(0.01, 0.28, h) * 0.28);
+          }
+
+          // Distant canyon mesa horizon silhouettes
+          vec2 hc = normalize(d.xz + vec2(1e-5));
+          float mesaN = gnFbm2(hc * 3.8 + vec2(2.4, -3.1));
+          float mtnH = 0.022 + step(0.46, mesaN) * 0.056 + step(0.64, mesaN) * 0.038 + gnNoise2(hc * 14.0) * 0.012;
+          if (h > -0.04 && h < mtnH) {
+            col = mix(vec3(0.58, 0.29, 0.16), horizon, 0.34);
+          }
 
           // Blazing Geonosis sun disc & dusty forward-scattering Mie halo
           vec3 sunDir = normalize(vec3(0.52, 0.58, -0.62));
           float sunCos = max(0.0, dot(d, sunDir));
-          col += vec3(1.0, 0.68, 0.38) * pow(sunCos, 7.0) * 0.42;
-          col += vec3(1.5, 1.25, 0.92) * smoothstep(0.9965, 0.9994, sunCos);
+          col += vec3(1.0, 0.78, 0.48) * pow(sunCos, 7.0) * 0.42;
+          col += vec3(1.4, 1.2, 0.90) * smoothstep(0.9965, 0.9994, sunCos);
 
           // Sweeping overhead Geonosis Orbital Asteroid Ring band!
-          vec3 ringNormal = normalize(vec3(-0.34, 0.62, 0.71));
+          vec3 ringNormal = normalize(vec3(-0.30, 0.58, 0.76));
           float planeDist = abs(dot(d, ringNormal));
-          if (d.y > 0.04 && planeDist < 0.13) {
-            float band = 1.0 - smoothstep(0.01, 0.125, planeDist);
-            float riblets = 0.55 + 0.45 * sin(planeDist * 310.0) * cos(planeDist * 140.0);
-            float shadowCut = smoothstep(-0.35, -0.10, d.x);
-            vec3 ringCol = vec3(0.86, 0.58, 0.38) * riblets * (0.35 + 0.65 * shadowCut);
-            col += ringCol * band * smoothstep(0.04, 0.24, d.y) * 0.58;
+          if (d.y > 0.03 && planeDist < 0.145) {
+            float band = 1.0 - smoothstep(0.01, 0.142, planeDist);
+            float riblets = 0.54 + 0.46 * sin(planeDist * 280.0) * cos(planeDist * 130.0);
+            float cassiniGap = smoothstep(0.008, 0.024, abs(planeDist - 0.062));
+            vec3 ringCol = mix(vec3(0.90, 0.66, 0.42), vec3(1.0, 0.88, 0.68), riblets);
+            col = mix(col, ringCol, band * cassiniGap * smoothstep(0.03, 0.22, d.y) * 0.52);
           }
 
           gl_FragColor = vec4(col, 1.0);
@@ -1411,7 +1430,43 @@ export class JediStarfighterMission {
     const trihexGreenMat = new THREE.MeshBasicMaterial({ color: 0x56ff82 });
     const sabaothAmberMat = new THREE.MeshBasicMaterial({ color: 0xff8238 });
 
-    // Towering fluted Geonosian Hive Spires ringing the Foundry Basin & Canyon Rim
+    // Sculpted Sandstone Monolith Cathedral Spires ringing the Foundry Basin & Red Spire Canyon
+    const monolithRnd = mulberry32(20020518);
+    const addSandstoneMonolith = (sx: number, sy: number, sz: number, baseR: number, height: number, yaw: number) => {
+      const tiers: [number, number, number, number, number, number][] = [
+        [0.0, 0.28, baseR * 1.18, baseR * 0.88, 0, 0],
+        [0.24, 0.32, baseR * 0.88, baseR * 0.60, baseR * 0.12, -baseR * 0.08],
+        [0.52, 0.26, baseR * 0.52, baseR * 0.40, -baseR * 0.08, baseR * 0.06],
+        [0.74, 0.16, baseR * 0.62, baseR * 0.48, 0, 0],
+        [0.86, 0.14, baseR * 0.42, baseR * 0.20, baseR * 0.04, 0],
+      ];
+      const cY = Math.cos(yaw);
+      const sY = Math.sin(yaw);
+      for (let ti = 0; ti < tiers.length; ti++) {
+        const [yStart, hFrac, rBot, rTop, ox, oz] = tiers[ti];
+        const segH = height * hFrac;
+        const geo = new THREE.CylinderGeometry(rTop, rBot, segH, 10, 1);
+        const pa = geo.attributes.position as THREE.BufferAttribute;
+        for (let vi = 0; vi < pa.count; vi++) {
+          const px = pa.getX(vi);
+          const py = pa.getY(vi);
+          const pz = pa.getZ(vi);
+          const ang = Math.atan2(pz, px);
+          const flute = 0.84 + 0.18 * Math.sin(ang * 5.0 + ti * 1.6 + sx * 0.04) + 0.08 * monolithRnd();
+          pa.setXYZ(vi, px * flute, py, pz * flute);
+        }
+        geo.computeVertexNormals();
+        const part = new THREE.Mesh(geo, sandMat);
+        part.position.set(
+          sx + ox * cY - oz * sY,
+          sy + (yStart + hFrac * 0.5) * height,
+          sz + ox * sY + oz * cY,
+        );
+        part.rotation.y = yaw + ti * 0.35;
+        staticProps.add(part);
+      }
+    };
+
     for (let i = 0; i < 18; i++) {
       const inCanyon = i < 8;
       let sx: number;
@@ -1419,7 +1474,7 @@ export class JediStarfighterMission {
       if (inCanyon) {
         sz = 1520 - i * 185;
         const side = i % 2 === 0 ? 1 : -1;
-        sx = geonosisCenterX(sz) + side * (165 + (i % 3) * 32);
+        sx = geonosisCenterX(sz) + side * (162 + (i % 3) * 34);
       } else {
         const k = i - 8;
         const ang = (k / 10) * Math.PI * 2 + 0.18;
@@ -1428,14 +1483,33 @@ export class JediStarfighterMission {
         sz = BASIN_Z + Math.sin(ang) * rad;
       }
       const sy = geonosisHeightAt(sx, sz) - 6;
-      const h = 115 + (i % 4) * 32;
-      const spire = new THREE.Mesh(new THREE.ConeGeometry(24 + (i % 3) * 6, h, 9), hiveMat);
-      spire.position.set(sx, sy + h * 0.5, sz);
-      const buttress1 = new THREE.Mesh(new THREE.ConeGeometry(13, h * 0.68, 7), sandMat);
-      buttress1.position.set(sx + 15, sy + h * 0.34, sz + 8);
-      const buttress2 = new THREE.Mesh(new THREE.ConeGeometry(12, h * 0.60, 7), sandMat);
-      buttress2.position.set(sx - 14, sy + h * 0.30, sz - 10);
-      staticProps.add(spire, buttress1, buttress2);
+      const h = 128 + (i % 4) * 36;
+      addSandstoneMonolith(sx, sy, sz, 22 + (i % 3) * 5, h, i * 0.85);
+    }
+
+    // 3 Colossal Red-Sandstone Natural Canyon Arches spanning over Red Spire Canyon
+    const archZList = [1180, 820, 460];
+    for (let ai = 0; ai < archZList.length; ai++) {
+      const az = archZList[ai];
+      const acx = geonosisCenterX(az);
+      const dxDz = (geonosisCenterX(az + 20) - geonosisCenterX(az - 20)) / 40;
+      const canyonYaw = Math.atan2(dxDz, 1);
+      const archGrp = new THREE.Group();
+      archGrp.position.set(acx, DUST_FLOOR_Y - 6, az);
+      archGrp.rotation.y = canyonYaw;
+      const spanHalf = 126;
+      const pierH = 132 + (ai % 2) * 14;
+      for (const side of [-1, 1]) {
+        const pier = new THREE.Mesh(new THREE.CylinderGeometry(20, 34, pierH, 9), sandMat);
+        pier.position.set(side * spanHalf, pierH * 0.5, 0);
+        archGrp.add(pier);
+      }
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(spanHalf * 2.15, 24, 34), sandMat);
+      bridge.position.set(0, pierH + 6, 0);
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(spanHalf * 1.45, 16, 24), sandMat);
+      crown.position.set(0, pierH + 22, 0);
+      archGrp.add(bridge, crown);
+      staticProps.add(archGrp);
     }
 
     // Central Geonosis Droid Foundry Citadel in the Basin Core
@@ -1444,12 +1518,85 @@ export class JediStarfighterMission {
     foundryBase.position.set(0, baseY + 9, BASIN_Z);
     const foundryTower = new THREE.Mesh(new THREE.CylinderGeometry(24, 38, 62, 10), hiveMat);
     foundryTower.position.set(0, baseY + 46, BASIN_Z);
-    const smokestackRing = new THREE.Mesh(new THREE.TorusGeometry(26, 2.4, 8, 18).rotateX(Math.PI / 2), sabaothAmberMat);
-    smokestackRing.position.set(0, baseY + 58, BASIN_Z);
-    staticProps.add(foundryBase, foundryTower, smokestackRing);
+    const smokestackCap = new THREE.Mesh(new THREE.CylinderGeometry(26, 26, 5.5, 12), foundrySteelMat);
+    smokestackCap.position.set(0, baseY + 76, BASIN_Z);
+    staticProps.add(foundryBase, foundryTower, smokestackCap);
 
     this.mergeGroupByMaterial(staticProps);
     wg.add(staticProps);
+
+    // 2 Distant Burning CIS Lucrehulk Core Ships + Billowing Dark Smoke Plumes overlooking the Northern Basin Rim
+    const jsSmokeMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: { uTime: this.smokeTimeUniform },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        varying vec2 vUv;
+        ${GEONOSIS_GLSL_NOISE}
+        void main() {
+          float billow = gnFbm2(vec2(vUv.x * 3.2 + vUv.y * 0.5, vUv.y * 4.0 - uTime * 0.24));
+          float wEnv = 1.0 - abs(vUv.x - 0.5) * 2.0;
+          float widthMask = smoothstep(0.06, 0.74, wEnv + (billow - 0.5) * 0.44);
+          float hFade = smoothstep(0.0, 0.09, vUv.y) * smoothstep(1.0, 0.16, vUv.y);
+          float a = widthMask * hFade * (0.46 + billow * 0.34);
+          if (a < 0.02) discard;
+          float ember = exp(-vUv.y * 7.2) * smoothstep(0.32, 0.86, billow);
+          vec3 col = mix(vec3(0.11, 0.08, 0.07), vec3(0.24, 0.17, 0.14), billow);
+          col += vec3(0.95, 0.42, 0.12) * ember * 0.96;
+          gl_FragColor = vec4(col, a);
+        }
+      `,
+    });
+    const distCoreSpecs: [number, number, number][] = [
+      [-640, BASIN_Z - 320, 62],
+      [610, BASIN_Z - 260, 58],
+    ];
+    for (const [cx, cz, cR] of distCoreSpecs) {
+      const cg = new THREE.Group();
+      const gy = geonosisHeightAt(cx, cz);
+      cg.position.set(cx, gy + cR * 0.72, cz);
+      const fb = new THREE.Mesh(new THREE.SphereGeometry(cR, 18, 12), foundrySteelMat);
+      cg.add(fb);
+      const mountCore = () => {
+        const m = cloneFotgModel('core_ship');
+        if (!m) return false;
+        m.scale.setScalar((cR * 2.15) / 140);
+        m.position.y = -cR * 0.85;
+        cg.add(m);
+        fb.visible = false;
+        return true;
+      };
+      if (!mountCore()) {
+        void loadFotgModel('core_ship', this.game.isMobileGraphics)
+          .then(() => { mountCore(); })
+          .catch(() => {});
+      }
+      wg.add(cg);
+
+      const sGeo = new THREE.PlaneGeometry(cR * 1.45, 290, 1, 1);
+      for (const ry of [0.3, Math.PI * 0.5 + 0.3]) {
+        const sm = new THREE.Mesh(sGeo, jsSmokeMat);
+        sm.position.set(cx, gy + cR * 1.15 + 145, cz);
+        sm.rotation.y = ry;
+        wg.add(sm);
+      }
+    }
+    const foundrySmokeGeo = new THREE.PlaneGeometry(62, 240, 1, 1);
+    for (const ry of [0.2, Math.PI * 0.5 + 0.2]) {
+      const sm = new THREE.Mesh(foundrySmokeGeo, jsSmokeMat);
+      sm.position.set(0, baseY + 82 + 120, BASIN_Z);
+      sm.rotation.y = ry;
+      wg.add(sm);
+    }
 
     // 4. Allied Wingmen: Pirate Captain Nym ("Havoc" Bomber) & Jedi Knight Siri Tachi
     this.wingmen = [];
@@ -2034,6 +2181,7 @@ export class JediStarfighterMission {
   update(dt: number): void {
     if (!this.active) return;
     this.elapsed += dt;
+    this.smokeTimeUniform.value += dt;
 
     if (this.phase === 'hangar') {
       this.updateHangarSelection(dt);
