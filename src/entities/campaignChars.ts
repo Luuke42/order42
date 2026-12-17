@@ -3772,6 +3772,16 @@ export class CloneP1AotcSkin {
     return this.muzzleAnchor.getWorldPosition(out);
   }
 
+  triggerDirectionalHit(localSweepX: number, localSweepY: number, localSweepZ: number, arc = ''): void {
+    this.autoRig?.triggerDirectionalHit(localSweepX, localSweepY, localSweepZ, arc);
+    this.motion.triggerDirectionalHit(localSweepX, localSweepY, localSweepZ, arc);
+  }
+
+  triggerDirectionalDeath(localSweepX: number, localSweepY: number, localSweepZ: number, arc = ''): void {
+    this.autoRig?.triggerDirectionalDeath(localSweepX, localSweepY, localSweepZ, arc);
+    this.motion.triggerDirectionalDeath(localSweepX, localSweepY, localSweepZ, arc);
+  }
+
   syncPose(time: number, state: CharPoseState, dt = 0.016): void {
     const t = time + this.phaseOffset;
     if (this.autoRig) {

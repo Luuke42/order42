@@ -95,6 +95,7 @@ type CampaignPhase =
   | 'act2_icemoon_takeoff'
   | 'act2_ring_approach'
   | 'act2_ring_lockin'
+  | 'act2_blue_ring_hyperspace'
   | 'act2_red_hyperspace'
   | 'act2_star_cluster'
   | 'act2_finale_cutscene'
@@ -606,6 +607,7 @@ export class EscapeOrderCampaign {
   private ringSpinner = new THREE.Group();
   private ringEmitterMats: THREE.MeshBasicMaterial[] = [];
   private ringBeaconMat!: THREE.MeshBasicMaterial;
+  private ringJumpSwapped = false;
   private redJumpSwapped = false;
   private nebulaClouds: NebulaCloud[] = [];
   private clusterAsteroids: ClusterAsteroid[] = [];
@@ -839,6 +841,7 @@ export class EscapeOrderCampaign {
       this.phase === 'act2_isd_cutscene' ||
       this.phase === 'act2_isd_destruction' ||
       this.phase === 'act2_ring_lockin' ||
+      this.phase === 'act2_blue_ring_hyperspace' ||
       this.phase === 'act2_red_hyperspace' ||
       this.phase === 'act2_finale_cutscene'
     );
@@ -1149,12 +1152,21 @@ export class EscapeOrderCampaign {
           completed: false,
         };
       case 'act2_ring_lockin':
+      case 'act2_blue_ring_hyperspace':
+        return {
+          act: 2,
+          stageTag: 'ACT II-C // BLUE HYPERSPACE',
+          title: 'Jumping Toward the Star Cluster',
+          detail: 'Golden Hyperspace Ring locked... accelerating along the blue hyperdrive corridor.',
+          waypoint: null,
+          completed: false,
+        };
       case 'act2_red_hyperspace':
         return {
           act: 2,
           stageTag: 'ACT II-C // CRIMSON HYPERSPACE',
-          title: 'Entering Uncharted Unknown Regions',
-          detail: 'Shadow Master coordinates locked... breaching the crimson hyperspace corridor.',
+          title: 'Breaching Crimson Hyperspace to Tython',
+          detail: 'Star Cluster navigated... plunging through the crimson anomaly toward ancient Tython.',
           waypoint: null,
           completed: false,
         };
@@ -3351,6 +3363,9 @@ export class EscapeOrderCampaign {
       case 'act2_ring_lockin':
         this.updateAct2RingLockin(dt);
         break;
+      case 'act2_blue_ring_hyperspace':
+        this.updateAct2BlueRingHyperspace();
+        break;
       case 'act2_red_hyperspace':
         this.updateAct2RedHyperspace(dt);
         break;
@@ -4051,10 +4066,10 @@ export class EscapeOrderCampaign {
     this.fxLightB.intensity = 0;
 
     if (s.pos.distanceTo(RING_POS) < 42) {
-      this.redJumpSwapped = false;
+      this.ringJumpSwapped = false;
       this.setPhase('act2_ring_lockin');
       this.game.audio.targetLock();
-      this.game.hud.toast('GOLDEN HYPERSPACE RING ENGAGED - LOCKING UNKNOWN REGIONS!', '#ff6274');
+      this.game.hud.toast('GOLDEN HYPERSPACE RING ENGAGED - CALCULATING STAR CLUSTER JUMP!', '#72e8ff');
     }
   }
 
@@ -4068,8 +4083,9 @@ export class EscapeOrderCampaign {
     s.placeFlying(s.pos.x, s.pos.y, s.pos.z, Math.PI, 45);
     s.sync();
 
-    // Charge ring emitters from warm gold -> blazing crimson-scarlet
-    _colA.setHex(0xffd262).lerp(_colRed, u);
+    // Charge ring emitters from warm gold -> blazing cyan-blue hyperdrive
+    _colB.setHex(0x62e4ff);
+    _colA.setHex(0xffd262).lerp(_colB, u);
     for (const em of this.ringEmitterMats) em.color.copy(_colA);
     this.ringBeaconMat.color.copy(_colA);
     this.ringSpinner.rotation.z += dt * (1.5 + u * 6.5);
@@ -4080,14 +4096,36 @@ export class EscapeOrderCampaign {
 
     this.onCutsceneBannerChange?.(
       true,
-      'ORBITAL HYPERSPACE RING // UNKNOWN REGIONS JUMP',
-      'Uncharted coordinates locked. Engaging crimson hyperdrive lane...',
+      'GOLDEN HYPERSPACE RING // STAR CLUSTER JUMP',
+      'Coordinates locked. Engaging blue hyperdrive corridor...',
       '',
     );
 
     if (this.phaseT >= dur) {
-      this.setPhase('act2_red_hyperspace');
-      this.game.hyperspace.trigger(2.6, 0.9, 'red');
+      this.setPhase('act2_blue_ring_hyperspace');
+      this.game.hyperspace.trigger(3.2, 0.85, 'blue');
+    }
+  }
+
+  private updateAct2BlueRingHyperspace(): void {
+    const s = this.maceEta2!;
+    this.game.camera.position.set(s.pos.x, s.pos.y + 3.6, s.pos.z + 11.5);
+    this.game.camera.lookAt(s.pos.x, s.pos.y + 0.5, s.pos.z - 60);
+
+    // Mid-tunnel inside opaque blue plasma: swap Ice Moon + Ring -> Star Cluster Nebula!
+    if (!this.ringJumpSwapped && this.phaseT >= 1.55) {
+      this.ringJumpSwapped = true;
+      this.iceMoonGroup.visible = false;
+      this.ringGroup.visible = false;
+      this.clusterGroup.visible = true;
+      this.clusterWpIdx = 0;
+      s.placeFlying(CLUSTER_START.x, CLUSTER_START.y, CLUSTER_START.z, Math.PI, 105);
+      this.game.player.pos.copy(s.pos);
+    }
+
+    if (!this.game.hyperspace.isActive() && this.phaseT > 3.5) {
+      this.setPhase('act2_star_cluster');
+      this.game.hud.toast('STAR CLUSTER NEBULA - Follow the Golden-Violet Force Beacons!', '#ffd670');
     }
   }
 
@@ -4097,20 +4135,30 @@ export class EscapeOrderCampaign {
     this.game.camera.position.set(s.pos.x, s.pos.y + 3.6, s.pos.z + 11.5);
     this.game.camera.lookAt(s.pos.x, s.pos.y + 0.5, s.pos.z - 60);
 
-    // Mid-tunnel while completely enclosed in opaque crimson plasma: swap Ice Moon -> Star Cluster Nebula!
-    if (!this.redJumpSwapped && this.phaseT >= 1.35) {
+    this.onCutsceneBannerChange?.(
+      true,
+      'UNKNOWN REGIONS // CRIMSON HYPERSPACE',
+      'Breaching the scarlet hyperspace anomaly toward ancient Tython...',
+      '',
+    );
+
+    // Mid-tunnel: clear waypoint rings & position Eta-2 overlooking Tython orbital rim!
+    if (!this.redJumpSwapped && this.phaseT >= 1.65) {
       this.redJumpSwapped = true;
-      this.iceMoonGroup.visible = false;
-      this.ringGroup.visible = false;
-      this.clusterGroup.visible = true;
-      this.clusterWpIdx = 0;
-      s.placeFlying(CLUSTER_START.x, CLUSTER_START.y, CLUSTER_START.z, Math.PI, 105);
+      for (const wp of this.clusterWaypoints) wp.group.visible = false;
+      s.placeFlying(0, SPACE_Y + 28, -12180, Math.PI, 72);
       this.game.player.pos.copy(s.pos);
     }
 
-    if (!this.game.hyperspace.isActive() && this.phaseT > 3.2) {
-      this.setPhase('act2_star_cluster');
-      this.game.hud.toast('STAR CLUSTER NEBULA - Follow the Golden-Violet Force Beacons!', '#ffd670');
+    if (!this.game.hyperspace.isActive() && this.phaseT > 3.8) {
+      this.saveCheckpoint(4, false, true);
+      this.setPhase('act2_finale_cutscene');
+      this.onCutsceneBannerChange?.(
+        true,
+        'UNKNOWN REGIONS // TYTHON - WORLD OF THE WHILLS',
+        'Emerging from crimson hyperspace above ancient Tython. The path to the Shadow Master begins...',
+        'PRESS SPACE / A TO CONTINUE',
+      );
     }
   }
 
@@ -4167,15 +4215,11 @@ export class EscapeOrderCampaign {
       this.game.audio.dialogueChime('light');
       this.clusterWpIdx++;
       if (this.clusterWpIdx >= CLUSTER_WAYPOINTS.length) {
-        // Reached far rim of nebula overlooking Tython!
-        this.saveCheckpoint(4, false, true);
-        this.setPhase('act2_finale_cutscene');
-        this.onCutsceneBannerChange?.(
-          true,
-          'UNKNOWN REGIONS // TYTHON - WORLD OF THE WHILLS',
-          'Beyond the crimson nebula rises ancient Tython. The path to the Shadow Master begins...',
-          'PRESS SPACE / A TO CONTINUE',
-        );
+        // Reached far rim of nebula -> trigger final crimson hyperspace anomaly to Tython!
+        this.redJumpSwapped = false;
+        this.setPhase('act2_red_hyperspace');
+        this.game.hyperspace.trigger(3.4, 0.9, 'red');
+        this.game.hud.toast('STAR CLUSTER CLEARED - ENGAGING CRIMSON HYPERSPACE JUMP TO TYTHON!', '#ff6274');
       } else {
         this.game.hud.toast(
           `Force Beacon ${this.clusterWpIdx}/${CLUSTER_WAYPOINTS.length} Cleared!`,

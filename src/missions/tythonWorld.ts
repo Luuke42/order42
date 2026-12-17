@@ -349,6 +349,7 @@ type TythonUnitRole = 'eleventh_sister' | 'twelfth_brother' | 'scout' | 'b1' | '
 interface TythonAgent extends GroundEnemy {
   enabled: boolean;
   readonly group: THREE.Group;
+  setGcwEra?(gcw: boolean): void;
 }
 
 /**
@@ -358,7 +359,8 @@ interface TythonAgent extends GroundEnemy {
  */
 class TythonGroundUnit implements TythonAgent {
   readonly kind: 'droid' | 'duelist';
-  readonly counterStance: number;
+  counterStance: number;
+  private readonly cloneWarsCounterStance: number;
   readonly isDoubleBlade: boolean;
   alive = true;
   pos = new THREE.Vector3();
@@ -379,7 +381,9 @@ class TythonGroundUnit implements TythonAgent {
   readonly home = new THREE.Vector3();
   enabled = true;
   aggroRange = 46;
-  private skin: InquisitorSkin | ThrawnSkin | ScoutTrooperSkin | DroidEnemySkin;
+  private skin: InquisitorSkin | ThrawnSkin | ScoutTrooperSkin | DroidEnemySkin | CloneP1AotcSkin;
+  private cloneWarsSkin: InquisitorSkin | ThrawnSkin | ScoutTrooperSkin | DroidEnemySkin | CloneP1AotcSkin;
+  private gcwSkin: ScoutTrooperSkin | null = null;
   private staggerT = 0;
   private hitFlashT = 0;
   private lastGuardHitT = -99;
@@ -411,10 +415,11 @@ class TythonGroundUnit implements TythonAgent {
     spawnPos: THREE.Vector3,
     public readonly tag: string,
     isMobile: boolean,
+    eraSwitchable = false,
   ) {
     this.kind = role === 'eleventh_sister' || role === 'twelfth_brother' ? 'duelist' : 'droid';
     this.isDoubleBlade = role === 'eleventh_sister';
-    this.counterStance =
+    this.cloneWarsCounterStance =
       role === 'eleventh_sister' || role === 'b2'
         ? 3 // Heavy Crossguard counters double-blade Inquisitors & armored B2s
         : role === 'twelfth_brother'
@@ -422,6 +427,7 @@ class TythonGroundUnit implements TythonAgent {
           : role === 'scout'
             ? 1 // Fast Shoto counters agile scouts & single precision blasters
             : 2; // Double Staff counters B1 Battle Droid swarms
+    this.counterStance = this.cloneWarsCounterStance;
     this.maxHp =
       role === 'eleventh_sister'
         ? 240
@@ -449,21 +455,39 @@ class TythonGroundUnit implements TythonAgent {
     alignGroupToSphere(this.group, TYTHON_SPHERE_CENTER, this.pos, this.yaw);
 
     if (role === 'eleventh_sister') {
-      this.skin = new InquisitorSkin(isMobile);
+      this.cloneWarsSkin = new InquisitorSkin(isMobile);
     } else if (role === 'twelfth_brother') {
-      this.skin = new ThrawnSkin(false, isMobile);
+      this.cloneWarsSkin = new ThrawnSkin(false, isMobile);
+    } else if (eraSwitchable && (role === 'scout' || role === 'b1' || role === 'b2')) {
+      // Clone Wars garrison visuals (Phase I Clone Troopers + B1/B2 Battle Droids) swap to GCW Scout Troopers later
+      this.cloneWarsSkin =
+        role === 'scout'
+          ? new CloneP1AotcSkin(isMobile, Math.random() * 6)
+          : new DroidEnemySkin(role, false, isMobile);
+      this.gcwSkin = new ScoutTrooperSkin(isMobile);
+      this.gcwSkin.group.visible = false;
+      this.group.add(this.gcwSkin.group);
     } else if (role === 'scout') {
-      this.skin = new ScoutTrooperSkin(isMobile);
+      this.cloneWarsSkin = new ScoutTrooperSkin(isMobile);
     } else {
-      this.skin = new DroidEnemySkin(role, false, isMobile);
+      this.cloneWarsSkin = new DroidEnemySkin(role, false, isMobile);
     }
-    this.group.add(this.skin.group);
+    this.skin = this.cloneWarsSkin;
+    this.group.add(this.cloneWarsSkin.group);
 
     this.blueGlintSpr = makeGlintSprite('blue');
     this.blueGlintSpr.position.set(0, 1.48, 0.35);
     this.redGlintSpr = makeGlintSprite('red');
     this.redGlintSpr.position.set(0, 1.48, 0.35);
     this.group.add(this.blueGlintSpr, this.redGlintSpr);
+  }
+
+  setGcwEra(gcw: boolean): void {
+    if (!this.gcwSkin) return;
+    this.cloneWarsSkin.group.visible = !gcw;
+    this.gcwSkin.group.visible = gcw;
+    this.skin = gcw ? this.gcwSkin : this.cloneWarsSkin;
+    this.counterStance = gcw ? 1 : this.cloneWarsCounterStance;
   }
 
   private ensureHpBar(): void {
@@ -1051,7 +1075,9 @@ class TythonGroundUnit implements TythonAgent {
           this.fireCD = this.role === 'b2' ? 1.55 : 2.1 + Math.random() * 0.7;
           pose = 'shoot';
           const muzzle =
-            this.skin instanceof ScoutTrooperSkin || this.skin instanceof DroidEnemySkin
+            this.skin instanceof ScoutTrooperSkin ||
+            this.skin instanceof DroidEnemySkin ||
+            this.skin instanceof CloneP1AotcSkin
               ? this.skin.getMuzzleWorldPos(_v2)
               : _v2.copy(this.pos).addScaledVector(_vUp, 1.35);
           const aim = _v3.copy(p.pos).addScaledVector(_vUp, 1.15).sub(muzzle).normalize();
@@ -1059,14 +1085,16 @@ class TythonGroundUnit implements TythonAgent {
           aim.y += (Math.random() - 0.5) * 0.04;
           aim.z += (Math.random() - 0.5) * 0.05;
           aim.normalize().multiplyScalar(this.tutorialHoldBack ? 34 : 46);
+          const isCloneShot = this.skin instanceof CloneP1AotcSkin;
           this.game.bolts.fire(muzzle, aim, 'enemy', {
-            color: 0xff3238,
+            color: isCloneShot ? 0x46c8ff : 0xff3238,
             damage: this.tutorialHoldBack ? 6 : this.role === 'b2' ? 11 : 8,
             length: 2.2,
             width: 0.22,
             life: 2.4,
           });
-          this.game.audio.blaster(muzzle);
+          if (isCloneShot) this.game.audio.rcBlaster(muzzle);
+          else this.game.audio.blaster(muzzle);
         }
       }
     } else {
@@ -1865,6 +1893,8 @@ interface TythonTown {
 
 interface TythonTiePatrolUnit {
   group: THREE.Group;
+  vwingMesh: THREE.Object3D;
+  tieMesh: THREE.Object3D;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   fwd: THREE.Vector3;
@@ -1896,6 +1926,8 @@ interface TythonSpaceport {
   impBanner: THREE.Mesh;
   rebBanner: THREE.Mesh;
   beaconBeam: THREE.Mesh;
+  parkedVwingGroup: THREE.Group;
+  parkedTieGroup: THREE.Group;
   gozanti: THREE.Object3D | null;
   gozantiAngle: number;
 }
@@ -2184,6 +2216,32 @@ export class TythonWorld {
     return clamp(tier, 0, 7);
   }
 
+  /** Clone Wars (V-Wings, Clone/Droid garrisons) shifts to Galactic Civil War (TIEs, Scouts, Gozantis) after Sith Temple. */
+  private isGcwEra(): boolean {
+    return (
+      this.freeRoamMode ||
+      this.progress.sithTempleDone ||
+      this.progress.whillsTempleDone ||
+      this.progress.atatDefeated
+    );
+  }
+
+  private syncEraVisuals(): void {
+    const gcw = this.isGcwEra();
+    for (const pat of this.tieUnits) {
+      pat.vwingMesh.visible = !gcw;
+      pat.tieMesh.visible = gcw;
+    }
+    for (const sp of this.spaceports) {
+      sp.parkedVwingGroup.visible = !gcw;
+      sp.parkedTieGroup.visible = gcw;
+      if (sp.gozanti) sp.gozanti.visible = gcw && !sp.liberated;
+    }
+    for (const u of this.allUnits) {
+      u.setGcwEra?.(gcw);
+    }
+  }
+
   isStormBossNear(): boolean {
     if (!this.active) return false;
     if (this.atatState === 'phase1_combat' || this.atatState === 'phase2_grab' || this.atatState === 'toppling') {
@@ -2321,11 +2379,10 @@ export class TythonWorld {
     this.game.enemies.setCustomGroundEnemies(this.allUnits);
     this.game.player.setSphericalObstacles(this.sphericalObstacles);
 
-    // Show Tython Rebel Base ships (only unlocked tiers visible) & Tython Podracer
+    // Show Tython Rebel Base ships (only unlocked tiers visible; on arrival only Purple Eta-2) & Podracer
     this.podraceActive = false;
     this.syncPodraceCircuitVisibility();
     for (const s of this.game.ships) s.group.visible = false;
-    this.syncRebelBaseTiers();
     for (const hv of this.game.hovers) {
       hv.group.visible = hv === this.tythonPodracer || hv === this.basePodracer || hv === this.baseSpeederBike;
     }
@@ -2339,13 +2396,12 @@ export class TythonWorld {
     if (this.basePodracer) {
       const bpDir = offsetDirOnSphere(TYTHON_SPHERE_BODY, POI_REBEL_BASE.dir, -42, 24, new THREE.Vector3());
       this.basePodracer.resetOnSphere(TYTHON_SPHERE_BODY, bpDir, Math.PI * 0.85);
-      this.basePodracer.group.visible = true;
     }
     if (this.baseSpeederBike) {
       const sbDir = offsetDirOnSphere(TYTHON_SPHERE_BODY, POI_REBEL_BASE.dir, 38, 18, new THREE.Vector3());
       this.baseSpeederBike.resetOnSphere(TYTHON_SPHERE_BODY, sbDir, Math.PI * 1.12);
-      this.baseSpeederBike.group.visible = true;
     }
+    this.syncRebelBaseTiers();
 
     // Position player according to startCp on the 3D spherical planet
     const p = this.game.player;
@@ -3212,8 +3268,9 @@ export class TythonWorld {
         this.game,
         'scout',
         offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_FIRST_TEMPLE.dir, ox, oz, 0, true),
-        'Inquisitorius Scout',
+        'Inquisitorius Escort',
         isMobile,
+        true,
       );
       sc.setEnabled(false);
       this.group.add(sc.group);
@@ -3283,6 +3340,7 @@ export class TythonWorld {
         offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_SITH_TEMPLE.dir, ox, oz, 0, true),
         label,
         isMobile,
+        true,
       );
       this.group.add(u.group);
       this.sithGuards.push(u);
@@ -3835,7 +3893,7 @@ export class TythonWorld {
         const ua = (u / roles.length) * Math.PI * 2;
         const ur = 10 + (u % 2) * 6;
         const upos = offsetPosOnSphere(TYTHON_SPHERE_BODY, spec.dir, Math.cos(ua) * ur, Math.sin(ua) * ur, 0, true);
-        const unit = new TythonGroundUnit(this.game, roles[u], upos, `${spec.name} Garrison`, isMobile);
+        const unit = new TythonGroundUnit(this.game, roles[u], upos, `${spec.name} Garrison`, isMobile, true);
         unit.onDefeated = () => this.checkTownLiberation(idx);
         this.group.add(unit.group);
         units.push(unit);
@@ -3924,14 +3982,23 @@ export class TythonWorld {
         atpt.rotation.y = 0.2;
         sg.add(atpt);
       }
+      const parkedVwingGroup = new THREE.Group();
+      const parkedTieGroup = new THREE.Group();
       for (const [tx, tz] of [[22, 4], [30, 12]] as [number, number][]) {
+        const builtVw = buildFotgFighterMesh('vwing', true) ?? buildRogueLiteFighterMesh('vwing');
+        builtVw.model.position.set(tx, 2.6, tz);
+        builtVw.model.rotation.y = -Math.PI * 0.25;
+        parkedVwingGroup.add(builtVw.model);
+
         const builtTie = buildFotgFighterMesh('tie_fighter', true) ?? buildRogueLiteFighterMesh('tie_fighter');
         builtTie.model.position.set(tx, 3.2, tz);
         builtTie.model.rotation.y = -Math.PI * 0.25;
-        sg.add(builtTie.model);
+        parkedTieGroup.add(builtTie.model);
       }
+      parkedTieGroup.visible = false;
+      sg.add(parkedVwingGroup, parkedTieGroup);
 
-      // Orbiting Imperial Gozanti-class cruiser patrolling overhead in the spaceport's local spherical sky!
+      // Orbiting Imperial Gozanti-class cruiser patrolling overhead in the spaceport's local spherical sky (GCW era)
       let gozanti: THREE.Object3D | null = null;
       const gz = cloneFotgModel('gozanti');
       if (gz) {
@@ -3940,6 +4007,7 @@ export class TythonWorld {
         const sc = 36 / Math.max(1, sz.z);
         gz.scale.setScalar(sc);
         gz.position.set(120, 118, 0);
+        gz.visible = false;
         sg.add(gz);
         gozanti = gz;
       }
@@ -3966,7 +4034,7 @@ export class TythonWorld {
       beaconBeam.position.set(0, 68, 12);
       sg.add(pole, impBanner, rebBanner, beaconBeam);
 
-      // Spaceport Imperial Garrison (defeat to liberate spaceport!)
+      // Spaceport Garrison (Clone Wars -> GCW transitionable, defeat to liberate spaceport!)
       const fullRoles: TythonUnitRole[] = ['scout', 'scout', 'b2', 'b2', 'scout', 'b1'];
       const roles = isMobile ? fullRoles.slice(0, 3) : fullRoles;
       const units: TythonGroundUnit[] = [];
@@ -3974,7 +4042,7 @@ export class TythonWorld {
         const ua = (u / roles.length) * Math.PI * 2;
         const ur = 14 + (u % 2) * 9;
         const upos = offsetPosOnSphere(TYTHON_SPHERE_BODY, spec.dir, Math.cos(ua) * ur, Math.sin(ua) * ur, 0, true);
-        const unit = new TythonGroundUnit(this.game, roles[u], upos, `${spec.name} Garrison`, isMobile);
+        const unit = new TythonGroundUnit(this.game, roles[u], upos, `${spec.name} Garrison`, isMobile, true);
         unit.onDefeated = () => this.checkSpaceportLiberation(idx);
         this.group.add(unit.group);
         units.push(unit);
@@ -3990,6 +4058,8 @@ export class TythonWorld {
         impBanner,
         rebBanner,
         beaconBeam,
+        parkedVwingGroup,
+        parkedTieGroup,
         gozanti,
         gozantiAngle: idx * Math.PI,
       });
@@ -4196,14 +4266,21 @@ export class TythonWorld {
   }
 
   private buildTiePatrols(): void {
-    // 2 Squadrons of 4 Imperial TIE Fighters patrolling Tython's skies & bays
+    // 2 Squadrons of 4 air-patrol fighters: V-Wings during Clone Wars arrival -> TIE Fighters in Galactic Civil War!
     for (let sq = 0; sq < 2; sq++) {
       for (let slot = 0; slot < 4; slot++) {
-        const built = buildFotgFighterMesh('tie_fighter', true) ?? buildRogueLiteFighterMesh('tie_fighter');
-        const g = built.model;
+        const g = new THREE.Group();
+        const builtVw = buildFotgFighterMesh('vwing', true) ?? buildRogueLiteFighterMesh('vwing');
+        const builtTie = buildFotgFighterMesh('tie_fighter', true) ?? buildRogueLiteFighterMesh('tie_fighter');
+        const vwingMesh = builtVw.model;
+        const tieMesh = builtTie.model;
+        tieMesh.visible = false;
+        g.add(vwingMesh, tieMesh);
         this.group.add(g);
         this.tieUnits.push({
           group: g,
+          vwingMesh,
+          tieMesh,
           pos: new THREE.Vector3(0, 75, 0),
           vel: new THREE.Vector3(0, 0, 1),
           fwd: new THREE.Vector3(0, 0, 1),
@@ -4633,6 +4710,9 @@ export class TythonWorld {
         this.monolithThrawn.group.visible = true;
       }
     }
+
+    // Apply Clone Wars vs Galactic Civil War enemies & sky patrols
+    this.syncEraVisuals();
   }
 
   private syncRebelBaseTiers(): void {
@@ -4648,6 +4728,13 @@ export class TythonWorld {
         bs.ship.shields = bs.ship.spec.maxShields;
         bs.ship.placeLandedOnSphere(TYTHON_SPHERE_BODY, bs.padDir, bs.yaw);
       }
+    }
+    // Keep only Mace's Purple Eta-2 at Base on initial Tython story arrival; reveal base hovercraft as Rebel Base expands
+    if (this.baseSpeederBike) {
+      this.baseSpeederBike.group.visible = this.freeRoamMode || tier >= 1;
+    }
+    if (this.basePodracer) {
+      this.basePodracer.group.visible = this.freeRoamMode || tier >= 2;
     }
   }
 
@@ -4812,7 +4899,10 @@ export class TythonWorld {
           this.game.fx.burst(t.pos, 0xff8028, 46, 18, { life: 0.72, gravity: 0 });
           this.game.debris.burst(t.pos, 5, 1.0, 36);
           this.game.audio.spaceExplosion(0.9, t.pos);
-          this.game.hud.toast('Imperial TIE Patrol Destroyed!', '#80f0ff');
+          this.game.hud.toast(
+            this.isGcwEra() ? 'Imperial TIE Patrol Destroyed!' : 'Republic V-Wing Patrol Destroyed!',
+            '#80f0ff',
+          );
         }
         return true;
       }
@@ -5341,8 +5431,10 @@ export class TythonWorld {
       },
       onComplete: () => {
         this.progress.sithTempleDone = true;
+        this.syncEraVisuals();
         this.announceRebelBaseUpgrade();
         this.onMilestoneSaved?.(6, 'Sith Temple Investigated - Rebel X-Wing Unlocked at Base!');
+        this.game.hud.toast('GALACTIC CIVIL WAR ERA: Imperial TIE Fighters & Scout Troopers now patrol Tython!', '#ff9a62');
       },
       onDismiss: () => {
         this.sithHoloTriggered = false;
@@ -5467,8 +5559,9 @@ export class TythonWorld {
   getRadarContacts(): { pos: THREE.Vector3; team: 'enemy' | 'ally' | 'capital'; name: string }[] {
     if (!this.active) return [];
     const out: { pos: THREE.Vector3; team: 'enemy' | 'ally' | 'capital'; name: string }[] = [];
+    const patrolName = this.isGcwEra() ? 'TIE Patrol' : 'V-Wing Patrol';
     for (const t of this.tieUnits) {
-      if (t.alive) out.push({ pos: t.pos, team: 'enemy', name: 'TIE Patrol' });
+      if (t.alive) out.push({ pos: t.pos, team: 'enemy', name: patrolName });
     }
     for (const pm of this.poiMarkers) {
       const team: 'enemy' | 'ally' | 'capital' =
@@ -6435,7 +6528,8 @@ export class TythonWorld {
       }
     }
 
-    // Update 2 squadrons of 4 TIE Fighters orbiting around Tython's northern & eastern continents!
+    // Update 2 squadrons of 4 air-patrol fighters (V-Wings -> TIE Fighters) orbiting Tython's continents!
+    const gcw = this.isGcwEra();
     this.squadAngles[0] += dt * 0.14;
     this.squadAngles[1] -= dt * 0.12;
     const fp = this.game.focusPos();
@@ -6488,14 +6582,15 @@ export class TythonWorld {
       _q1.setFromRotationMatrix(_m1);
       t.group.quaternion.copy(_q1);
 
-      // Spatial Doppler TIE roar when flying overhead near the player
+      // Spatial Doppler flyby roar when flying overhead near the player
       t.flybyCD = Math.max(0, t.flybyCD - dt);
       if (t.flybyCD <= 0 && t.pos.distanceTo(fp) < 125) {
         t.flybyCD = 7.5;
-        this.game.audio.tieFlyby();
+        if (gcw) this.game.audio.tieFlyby();
+        else this.game.audio.rcLaatFlyby(t.pos);
       }
 
-      // Feed low-flying TIEs over open bays into radial water wind-wake uniform!
+      // Feed low-flying patrols over open bays into radial water wind-wake uniform!
       const tieR = t.pos.distanceTo(TYTHON_SPHERE_CENTER);
       const tieOceanAlt = tieR - TYTHON_SPHERE_RADIUS;
       if (wakeIdx < 6 && tieOceanAlt < 46 && tythonSphereElev(tieUp) < 2) {
@@ -6509,7 +6604,7 @@ export class TythonWorld {
         }
       }
 
-      // STRICT GROUND-SAFE RULE: TIEs ONLY shoot if player is piloting a flying starfighter!
+      // STRICT GROUND-SAFE RULE: Air patrols ONLY shoot if player is piloting a flying starfighter!
       if (dogfighting && playerInAirShip && shipPos) {
         t.fireCD -= dt;
         if (t.fireCD <= 0 && t.pos.distanceTo(shipPos) < 360) {
@@ -6517,13 +6612,14 @@ export class TythonWorld {
           _v3.copy(shipPos).sub(t.pos).normalize();
           if (_v3.dot(t.fwd) > 0.5) {
             this.game.bolts.fire(t.pos, _v3.multiplyScalar(420), 'enemy', {
-              color: 0x42ff62,
+              color: gcw ? 0x42ff62 : 0x52ff74,
               damage: 5,
               length: 16,
               width: 1.5,
               life: 2.2,
             });
-            this.game.audio.tieLaser(t.pos);
+            if (gcw) this.game.audio.tieLaser(t.pos);
+            else this.game.audio.awingLaser(t.pos);
           }
         }
       }
