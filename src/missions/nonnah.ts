@@ -15,6 +15,7 @@ import {
   preloadFotgForMap,
 } from '../entities/fotgModels';
 import {
+  ATAT_RAW_STRIDE_PER_CYCLE,
   createAtAtRig,
   createAtPtRig,
   createAtStRig,
@@ -76,6 +77,7 @@ interface ChoraxEnemy {
   active: boolean;
   fireCD: number;
   phase: number;
+  walkPhase?: number;
   wave: number;
   headRig?: AtAtHeadRig | null;
   atatRig?: AtAtRigController | null;
@@ -2040,6 +2042,7 @@ export class NonnahMission {
       e.hp = e.maxHp;
       e.alive = true;
       e.fallT = 0;
+      e.walkPhase = 0;
       e.deploying = false;
       e.pos.copy(e.spawnPos);
       if (e.kind === 'atat') {
@@ -2752,7 +2755,7 @@ export class NonnahMission {
             const p = clamp(e.fallT / (e.kind === 'atat' ? 1.55 : 1.05), 0, 1);
             if (e.atatRig) {
               e.group.position.copy(e.pos);
-              e.atatRig.update({ walkPhase: e.phase * 1.4, strideAmp: 0, headYaw: 0, headPitch: 0.14, collapse: p, collapseStyle: 'kneel', collapseDir: 1 });
+              e.atatRig.update({ walkPhase: e.walkPhase ?? e.phase, strideAmp: 0, headYaw: 0, headPitch: 0.14, collapse: p, collapseStyle: 'kneel', collapseDir: 1 });
             } else if (e.atstRig) {
               e.group.position.copy(e.pos);
               e.atstRig.update({ walkPhase: e.phase * 3.4, strideAmp: 0, headYaw: 0, headPitch: 0, collapse: p, collapseDir: 1 });
@@ -2805,6 +2808,8 @@ export class NonnahMission {
           const walkSpd = 6.2;
           e.pos.x += (dx / horizDist) * walkSpd * dt;
           e.pos.z += (dz / horizDist) * walkSpd * dt;
+          const nonnahOmega = (Math.PI * 2 * walkSpd) / (ATAT_RAW_STRIDE_PER_CYCLE * 0.86);
+          e.walkPhase = (e.walkPhase ?? e.phase) + dt * nonnahOmega;
         }
         e.pos.y = choraxHeightAt(e.pos.x, e.pos.z);
         e.group.position.set(
@@ -2818,8 +2823,8 @@ export class NonnahMission {
         const pitchDown = clamp(Math.atan2(muzzleY - this.nonnahPos.y, horizDist), -0.22, 0.42);
         if (e.atatRig) {
           e.atatRig.update({
-            walkPhase: e.phase * 1.45,
-            strideAmp: atatWalking ? 1.0 : 0.08,
+            walkPhase: e.walkPhase ?? e.phase,
+            strideAmp: atatWalking ? 1.0 : 0.0,
             headYaw: Math.sin(e.phase * 0.8) * 0.08,
             headPitch: pitchDown,
           });

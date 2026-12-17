@@ -273,6 +273,24 @@ function convertGroupToSkinnedTemplate(
 // 100% intact, we keep `hull` mesh geometry UN-BAKED in raw mesh space and attach the skeleton
 // directly inside a child node preserving node 0's exact [0, 10.754, -4.793] offset!
 
+export const ATAT_HALF_STRIDE_RAW = 5.0;
+export const ATAT_STANCE_FRAC = 0.82;
+export const ATAT_RAW_STRIDE_PER_CYCLE = (ATAT_HALF_STRIDE_RAW * 2) / ATAT_STANCE_FRAC;
+export const ATAT_BEAT_STOMP_U = 0.22;
+
+/** Returns monotonic stomp counter incrementing by +1 on each of the 4 sequential AT-AT footfalls per cycle. */
+export function getAtAtStompIndex(walkPhase: number): number {
+  return Math.floor((walkPhase / (Math.PI * 2) - ATAT_BEAT_STOMP_U) * 4);
+}
+
+const ATAT_LEG_BEAT_STARTS = [0.25, 0.75, 0.0, 0.5] as const; // RL (0.00) -> FL (0.25) -> RR (0.50) -> FR (0.75)
+const ATAT_LEG_REST_SPECS = [
+  { name: 'fl', hx: 4.12, hz: 9.35, kneeDz: -0.17 },
+  { name: 'fr', hx: -4.12, hz: 9.35, kneeDz: 1.80 },
+  { name: 'rl', hx: 4.12, hz: -9.35, kneeDz: -1.77 },
+  { name: 'rr', hx: -4.12, hz: -9.35, kneeDz: 0.22 },
+] as const;
+
 let _atatTemplate: { root: THREE.Group; minY: number } | null = null;
 
 function buildAtAtTemplate(): { root: THREE.Group; minY: number } | null {
@@ -306,29 +324,22 @@ function buildAtAtTemplate(): { root: THREE.Group; minY: number } | null {
   neckHead.position.set(0, 1.2, 15.6);
   body.add(neckHead);
 
-  const legSpecs: { name: string; hx: number; hz: number }[] = [
-    { name: 'fl', hx: 4.1, hz: 9.1 },   // x > 0, z > 0
-    { name: 'fr', hx: -4.1, hz: 11.1 }, // x < 0, z > 0
-    { name: 'rl', hx: 4.1, hz: -11.1 }, // x > 0, z < 0
-    { name: 'rr', hx: -4.1, hz: -9.1 }, // x < 0, z < 0
-  ];
-
   const bones: THREE.Bone[] = [body, neckHead];
-  for (const ls of legSpecs) {
+  for (const ls of ATAT_LEG_REST_SPECS) {
     const upper = new THREE.Bone();
     upper.name = `atat_${ls.name}_upper`;
-    // Hip at mesh y = -8.2 (relative to body y = -2.0 => -6.2)
-    upper.position.set(ls.hx, -6.2, ls.hz);
+    // Hip drum at mesh y = -9.8 (relative to body y = -2.0 => -7.8)
+    upper.position.set(ls.hx, -7.8, ls.hz);
 
     const lower = new THREE.Bone();
     lower.name = `atat_${ls.name}_lower`;
-    // Knee at mesh y = -19.5 (relative to hip -8.2 => -11.3)
-    lower.position.set(0, -11.3, 0);
+    // True bind knee drum at mesh y = -19.5 (relative to hip -9.8 => -9.7), preserving asymmetric bind Z
+    lower.position.set(0, -9.7, ls.kneeDz);
 
     const foot = new THREE.Bone();
     foot.name = `atat_${ls.name}_foot`;
-    // Ankle at mesh y = -29.2 (relative to knee -19.5 => -9.7)
-    foot.position.set(0, -9.7, 0);
+    // True ankle ball-joint at mesh y = -29.8 (relative to knee -19.5 => -10.3)
+    foot.position.set(0, -10.3, 0);
 
     upper.add(lower);
     lower.add(foot);
@@ -349,17 +360,17 @@ function buildAtAtTemplate(): { root: THREE.Group; minY: number } | null {
     const z = posAttr.getZ(vi);
     const o = vi * 4;
 
-    if (y < -8.0) {
-      // Clean 4-quadrant leg partition below y = -8.0:
+    if (y < -8.2) {
+      // Clean 4-quadrant leg partition below y = -8.2:
       // FL(0): x>=0,z>=0  FR(1): x<0,z>=0  RL(2): x>=0,z<0  RR(3): x<0,z<0
       const quad = (z >= 0 ? 0 : 2) + (x >= 0 ? 0 : 1);
       const bUpper = 2 + quad * 3;
       const bLower = bUpper + 1;
       const bFoot = bUpper + 2;
 
-      const legW = smoothstep(-8.0, -9.8, y);
-      const lowerW = smoothstep(-18.2, -20.8, y);
-      const footW = smoothstep(-27.8, -30.0, y);
+      const legW = smoothstep(-8.2, -10.2, y);
+      const lowerW = smoothstep(-18.3, -20.7, y);
+      const footW = smoothstep(-28.6, -30.6, y);
 
       const wBody = 1 - legW;
       const wUpper = legW * (1 - lowerW);
@@ -418,7 +429,6 @@ function buildAtAtTemplate(): { root: THREE.Group; minY: number } | null {
   return _atatTemplate;
 }
 
-const ATAT_LEG_PHASES = [0, Math.PI, Math.PI * 1.5, Math.PI * 0.5]; // FL, FR, RL, RR diagonal heavy stride
 const ATAT_REST_HEAD_PITCH = 0.98; // Corrects atat.glb's sky-staring rest head pitch to level horizon
 
 export function createAtAtRig(opts?: { isAtAct?: boolean }): AtAtRigController | null {
@@ -440,14 +450,23 @@ export function createAtAtRig(opts?: { isAtAct?: boolean }): AtAtRigController |
 
   const bodyBone = cloned.getObjectByName('atat_body') as THREE.Bone;
   const headBone = cloned.getObjectByName('atat_neckHead') as THREE.Bone;
-  const legNames = ['fl', 'fr', 'rl', 'rr'] as const;
-  const legBones = legNames.map((n) => ({
-    upper: cloned.getObjectByName(`atat_${n}_upper`) as THREE.Bone,
-    lower: cloned.getObjectByName(`atat_${n}_lower`) as THREE.Bone,
-    foot: cloned.getObjectByName(`atat_${n}_foot`) as THREE.Bone,
-    isFront: n === 'fl' || n === 'fr',
-    isLeft: n === 'fl' || n === 'rl',
-  }));
+  const legBones = ATAT_LEG_REST_SPECS.map((ls, i) => {
+    const L1 = Math.hypot(9.7, ls.kneeDz);
+    const L2 = 10.3;
+    return {
+      upper: cloned.getObjectByName(`atat_${ls.name}_upper`) as THREE.Bone,
+      lower: cloned.getObjectByName(`atat_${ls.name}_lower`) as THREE.Bone,
+      foot: cloned.getObjectByName(`atat_${ls.name}_foot`) as THREE.Bone,
+      isFront: i < 2,
+      isLeft: i % 2 === 0,
+      hipXBase: ls.hx,
+      hipZBase: ls.hz,
+      L1,
+      L2,
+      restThighAlpha: Math.atan2(ls.kneeDz, 9.7),
+      beatStart: ATAT_LEG_BEAT_STARTS[i],
+    };
+  });
 
   const restBodyY = bodyBone.position.y;
   const restBodyZ = bodyBone.position.z;
@@ -482,28 +501,95 @@ export function createAtAtRig(opts?: { isAtAct?: boolean }): AtAtRigController |
     );
 
     if (col <= 1e-4) {
-      // 2. Heavy 4-leg alternating stride with foot lift & hull heave
+      // 2. Strict 4-Beat Sequential Lateral Gait (RL -> FL -> RR -> FR) with Exact 2-Bone Leg IK:
+      // Only ONE leg ever lifts at any instant (18% swing + 7% hydraulic dwell = 25% per beat)
+      // while the other 3 circular footpads stay planted on the terrain sweeping backward without slip.
       const ph = p.walkPhase;
-      const heave = Math.abs(Math.sin(ph * 2)) * 0.62 * amp;
-      const roll = Math.sin(ph) * 0.024 * amp + Math.sin(ph * 5.2) * 0.03 * tow;
-      const pitch = Math.sin(ph * 2) * 0.016 * amp;
-      bodyBone.position.set(0, restBodyY + heave, restBodyZ);
-      bodyBone.rotation.set(pitch, 0, roll);
+      const u = ((ph / (Math.PI * 2)) % 1 + 1) % 1;
+      const SWING_START = 0.04;
+      const SWING_END = ATAT_BEAT_STOMP_U; // 0.22
+      const SWING_DUR = SWING_END - SWING_START; // 0.18
+      const STANCE_DUR = ATAT_STANCE_FRAC; // 0.82
+      const halfStride = ATAT_HALF_STRIDE_RAW * amp;
+      const liftMax = 4.2 * amp;
+
+      const slotU = (u * 4) % 1;
+      const activeBeat = Math.floor(u * 4); // 0: RL, 1: FL, 2: RR, 3: FR
+      const activeIsFront = activeBeat === 1 || activeBeat === 3;
+
+      // Lateral tripod weight shift away from the currently lifted leg (left beats shift right = -X)
+      const sideShift = Math.tanh(Math.sin(u * Math.PI * 2) * 2.2);
+      const stompAge = ((slotU - SWING_END * 4) % 1 + 1) % 1;
+      const stompPulse = Math.exp(-stompAge * 14.0) * smoothstep(0.0, 0.045, stompAge);
+
+      // Subtle hydraulic crouch during walking gives clean knee-flex headroom across full stride
+      const bodyDrop = 1.15 * amp;
+      const stompDip = -0.38 * amp * stompPulse;
+      const bodyHeave = Math.sin(slotU * Math.PI) * 0.14 * amp + stompDip;
+      const bodyX = -sideShift * 0.36 * amp;
+      const bodyYOffset = -bodyDrop + bodyHeave;
+      const bodyZ = Math.sin(u * Math.PI * 8) * 0.14 * amp;
+      const bodyPitch =
+        (activeIsFront ? 1 : -1) * 0.015 * amp * stompPulse + Math.sin(u * Math.PI * 4) * 0.008 * amp;
+      const bodyRoll = sideShift * 0.020 * amp + Math.sin(ph * 5.2) * 0.028 * tow;
+
+      bodyBone.position.set(bodyX, restBodyY + bodyYOffset, restBodyZ + bodyZ);
+      bodyBone.rotation.set(bodyPitch, 0, bodyRoll);
 
       for (let i = 0; i < 4; i++) {
         const lb = legBones[i];
-        const lph = ph + ATAT_LEG_PHASES[i];
-        const s = Math.sin(lph);
-        const swingLift = Math.max(0, Math.cos(lph)); // >0 during forward swing
-        const hipPitch = s * 0.24 * amp;
-        const kneeBend = swingLift * 0.34 * amp;
-        const footLevel = -(hipPitch + kneeBend * 0.72);
+        const legU = (u - lb.beatStart + 1) % 1;
+        let zNorm = 0;
+        let footLiftY = 0;
+        let toePitch = 0;
+
+        if (legU >= SWING_START && legU < SWING_END) {
+          // Single-leg active swing: hydraulic knee-cock lift -> heavy forward reach -> level flat stomp
+          const s = (legU - SWING_START) / SWING_DUR;
+          zNorm = -1 + 2 * smoothstep(0.10, 0.88, s);
+          const lift = smoothstep(0.0, 0.26, s) * (1 - Math.pow(smoothstep(0.66, 1.0, s), 1.85));
+          footLiftY = lift * liftMax;
+          toePitch = 0.20 * lift * (1 - s) * amp;
+        } else {
+          // Stance phase (82% duty cycle): 3 feet firmly locked to ground sweeping linearly aft
+          const stRaw = legU >= SWING_END ? legU - SWING_END : legU + 1 - SWING_END;
+          const stU = stRaw / STANCE_DUR;
+          zNorm = 1 - 2 * stU;
+        }
+
+        // Exact hip position in raw mesh space after body translation/pitch/roll
+        const cosP = Math.cos(bodyPitch);
+        const sinP = Math.sin(bodyPitch);
+        const hipWorldY =
+          -2.0 + bodyYOffset + (-7.8 * cosP - lb.hipZBase * sinP) + lb.hipXBase * Math.sin(bodyRoll);
+        const hipWorldZ = bodyZ + (-7.8 * sinP + lb.hipZBase * cosP);
+
+        const targetAnkleZ = lb.hipZBase + zNorm * halfStride;
+        const targetAnkleY = -29.8 + footLiftY;
+
+        const dz = targetAnkleZ - hipWorldZ;
+        const dyDown = Math.max(4.0, hipWorldY - targetAnkleY);
+        const d = clamp(Math.hypot(dz, dyDown), Math.abs(lb.L1 - lb.L2) + 0.6, lb.L1 + lb.L2 - 0.05);
+
+        // 2-Bone Analytical Leg IK (forward-flexing ESB AT-AT knee)
+        const baseAngle = Math.atan2(dz, dyDown);
+        const cosBeta = clamp((lb.L1 * lb.L1 + d * d - lb.L2 * lb.L2) / (2 * lb.L1 * d), -1, 1);
+        const beta = Math.acos(cosBeta);
+        const alpha1 = baseAngle + beta;
+        const kneeZ = lb.L1 * Math.sin(alpha1);
+        const kneeDown = lb.L1 * Math.cos(alpha1);
+        const alpha2 = Math.atan2(dz - kneeZ, dyDown - kneeDown);
+
+        const rx1 = lb.restThighAlpha - alpha1 - bodyPitch;
+        const rx2 = -alpha2 - bodyPitch - rx1;
+        const rxFoot = -(bodyPitch + rx1 + rx2) + toePitch;
+
         const towRoll = (lb.isLeft ? -1 : 1) * tow * 0.14;
         const towInPitch = (lb.isFront ? -1 : 1) * tow * 0.16;
 
-        lb.upper.rotation.set(hipPitch + towInPitch, 0, towRoll);
-        lb.lower.rotation.set(kneeBend, 0, 0);
-        lb.foot.rotation.set(footLevel, 0, -towRoll * 0.6);
+        lb.upper.rotation.set(rx1 + towInPitch, 0, towRoll - bodyRoll * 0.85);
+        lb.lower.rotation.set(rx2, 0, 0);
+        lb.foot.rotation.set(rxFoot - towInPitch * 0.6, 0, -towRoll * 0.6);
       }
     } else {
       // 3. Realistic knee-crumple collapse keeping fallen AT-AT visibly ON TOP of snow/cliffs!
@@ -526,8 +612,8 @@ export function createAtAtRig(opts?: { isAtAct?: boolean }): AtAtRigController |
           const e = lb.isFront ? eF : eR;
           const dir = lb.isFront ? 1 : -1;
           // Front knees buckle forward, rear knees fold backward beneath the hull
-          const hipA = -dir * e * 0.92;
-          const kneeA = dir * e * 1.88;
+          const hipA = -dir * e * 0.92 + lb.restThighAlpha * (1 - e);
+          const kneeA = dir * e * 1.88 - lb.restThighAlpha * (1 - e);
           const footA = -(hipA + kneeA) * 0.82;
           lb.upper.rotation.set(hipA, 0, (lb.isLeft ? 1 : -1) * e * 0.08);
           lb.lower.rotation.set(kneeA, 0, 0);
@@ -547,14 +633,14 @@ export function createAtAtRig(opts?: { isAtAct?: boolean }): AtAtRigController |
           const lb = legBones[i];
           const towIn = (lb.isLeft ? -1 : 1) * (0.14 + eTrip * 0.12);
           if (lb.isFront) {
-            const hipA = -eTrip * 1.08;
-            const kneeA = eTrip * 2.05;
+            const hipA = -eTrip * 1.08 + lb.restThighAlpha * (1 - eTrip);
+            const kneeA = eTrip * 2.05 - lb.restThighAlpha * (1 - eTrip);
             lb.upper.rotation.set(hipA, 0, towIn);
             lb.lower.rotation.set(kneeA, 0, 0);
             lb.foot.rotation.set(-(hipA + kneeA) * 0.85, 0, -towIn * 0.5);
           } else {
-            const hipA = eTrip * 0.72 + eSettle * 0.32;
-            const kneeA = -(eTrip * 1.15 + eSettle * 0.48);
+            const hipA = eTrip * 0.72 + eSettle * 0.32 + lb.restThighAlpha * (1 - eTrip);
+            const kneeA = -(eTrip * 1.15 + eSettle * 0.48) - lb.restThighAlpha * (1 - eTrip);
             lb.upper.rotation.set(hipA, 0, towIn);
             lb.lower.rotation.set(kneeA, 0, 0);
             lb.foot.rotation.set(-(hipA + kneeA) * 0.75, 0, -towIn * 0.5);
@@ -575,8 +661,8 @@ export function createAtAtRig(opts?: { isAtAct?: boolean }): AtAtRigController |
         for (let i = 0; i < 4; i++) {
           const lb = legBones[i];
           const dir = lb.isFront ? 1 : -1;
-          const hipA = -dir * eBuckle * 0.78;
-          const kneeA = dir * eBuckle * 1.48;
+          const hipA = -dir * eBuckle * 0.78 + lb.restThighAlpha * (1 - eBuckle);
+          const kneeA = dir * eBuckle * 1.48 - lb.restThighAlpha * (1 - eBuckle);
           const splayZ = (lb.isLeft ? 1 : -1) * eRoll * 0.22;
           lb.upper.rotation.set(hipA, 0, splayZ);
           lb.lower.rotation.set(kneeA, 0, 0);

@@ -105,7 +105,9 @@ const changelogList = document.getElementById('changelogList')!;
 const changelogHint = document.getElementById('changelogHint')!;
 const changelogNewBadge = document.getElementById('changelogNewBadge');
 const showcase3dOverlay = document.getElementById('showcase3dOverlay')!;
+const showcase3dCanvasHost = document.getElementById('showcase3dCanvasHost')!;
 const showcase3dDragLayer = document.getElementById('showcase3dDragLayer')!;
+const sc3dLoadingBadge = document.getElementById('sc3dLoadingBadge')!;
 const sc3dKicker = document.getElementById('sc3dKicker')!;
 const sc3dHint = document.getElementById('sc3dHint');
 const sc3dTitle = document.getElementById('sc3dTitle')!;
@@ -1767,7 +1769,7 @@ function syncGamepadChrome() {
       ? `STEP 2 OF 2 / ${catMeta.name.toUpperCase()} (${items.length} MODELS)  [L1 / R1 CATEGORY]`
       : `STEP 2 OF 2 / ${catMeta.name.toUpperCase()} (${items.length} MODELS)`;
   }
-  if (game?.showcaseActive) syncShowcase3dHint();
+  if (menuPreview3d.showcaseActive || game?.showcaseActive) syncShowcase3dHint();
   if (hangarOverlayOpen) syncHangarOverlay();
 }
 
@@ -3442,6 +3444,7 @@ const isModalDialogOpen = (): boolean =>
   loadingScreen.style.display === 'block' ||
   bfLoader.isActive() ||
   !!game?.workbench?.active ||
+  menuPreview3d.showcaseActive ||
   !!game?.showcaseActive ||
   isDialogueOpen();
 
@@ -3630,13 +3633,14 @@ const dispatchUiNav = (nav: UiNavInput) => {
   }
 
   // 3c. Full-Screen 3D Showcase Interactive Viewer (handles Gamepad + Keyboard BEFORE menuOverlay guard!)
-  if (game?.showcaseActive && showcase3dOverlay.style.display === 'flex') {
+  if ((menuPreview3d.showcaseActive || game?.showcaseActive) && showcase3dOverlay.style.display === 'flex') {
     if (nav.cancel) {
       closeShowcaseViewer();
       return;
     }
     if (nav.actionY) {
-      game.resetShipShowcaseCamera();
+      if (menuPreview3d.showcaseActive) menuPreview3d.resetShowcaseCamera();
+      else game?.resetShipShowcaseCamera();
       audio.dialogueChime('passive');
       return;
     }
@@ -5474,7 +5478,7 @@ updateInstallBtn?.addEventListener('mouseenter', () => {
 
 // Lightweight menu keyboard + full 2D gamepad navigation & menu music fade BEFORE `Game` is loaded
 window.addEventListener('keydown', (e) => {
-  if (game || loadingPromise || menuOverlay.style.display === 'none') return;
+  if (game || loadingPromise || (menuOverlay.style.display === 'none' && !menuPreview3d.showcaseActive)) return;
   if (uiUsingGamepad) {
     uiUsingGamepad = false;
     syncGamepadChrome();
@@ -5517,7 +5521,7 @@ const preMenuTick = (now: number) => {
   audio.setMusic('menu');
   audio.updateMusic(dt);
 
-  if (!loadingPromise && menuOverlay.style.display !== 'none') {
+  if (!loadingPromise && (menuOverlay.style.display !== 'none' || menuPreview3d.showcaseActive)) {
     const pad = getActiveGamepad();
     if (pad) {
       if (padNote.style.display === 'none') updatePadStatus();
@@ -5705,8 +5709,12 @@ const returnToMainMenu = () => {
   if (game) {
     game.closeShipShowcase();
     game.closeSaberWorkbench();
-    showcase3dOverlay.style.display = 'none';
-    menuPreview3d.setSuppressed(false);
+  }
+  menuPreview3d.closeFullscreenShowcase();
+  sc3dLoadingBadge.style.display = 'none';
+  showcase3dOverlay.style.display = 'none';
+  menuPreview3d.setSuppressed(false);
+  if (game) {
     game.returnToMeridianIsle(true);
     game.started = false;
     game.setPaused(true);
@@ -5883,10 +5891,28 @@ showcaseBackCatBtn.addEventListener('click', (e) => {
   updateAssaultPreview();
 });
 
+function syncShowcaseLoadingBadge(loading: boolean, errMsg?: string) {
+  if (loading) {
+    sc3dLoadingBadge.textContent = 'Loading 3D Model...';
+    sc3dLoadingBadge.style.color = '#dff4ff';
+    sc3dLoadingBadge.style.borderColor = 'rgba(118, 218, 255, 0.45)';
+    sc3dLoadingBadge.style.display = 'block';
+  } else if (errMsg) {
+    sc3dLoadingBadge.textContent = errMsg;
+    sc3dLoadingBadge.style.color = '#ff8c8c';
+    sc3dLoadingBadge.style.borderColor = 'rgba(255, 110, 110, 0.6)';
+    sc3dLoadingBadge.style.display = 'block';
+  } else {
+    sc3dLoadingBadge.style.display = 'none';
+  }
+}
+
 function renderShowcaseFeatureBar(item: ShowcaseItem) {
   sc3dFeatureBar.innerHTML = '';
-  if (!game) return;
-  const st = game.getShowcaseState();
+  const st = menuPreview3d.showcaseActive
+    ? menuPreview3d.getShowcaseState()
+    : game?.getShowcaseState();
+  if (!st) return;
 
   for (const feat of item.features) {
     const btn = document.createElement('button');
@@ -5897,8 +5923,11 @@ function renderShowcaseFeatureBar(item: ShowcaseItem) {
       btn.classList.toggle('active', st.sfoilsOpen);
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (!game) return;
-        const open = game.toggleShowcaseSfoils();
+        const open = menuPreview3d.showcaseActive
+          ? menuPreview3d.toggleShowcaseSfoils()
+          : game?.toggleShowcaseSfoils();
+        if (open === undefined) return;
+        audio.dialogueChime('passive');
         btn.textContent = open ? 'Fold S-Foils' : 'Unfold S-Foils';
         btn.classList.toggle('active', open);
       });
@@ -5907,8 +5936,11 @@ function renderShowcaseFeatureBar(item: ShowcaseItem) {
       btn.classList.toggle('active', st.airbrakesOpen);
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (!game) return;
-        const open = game.toggleShowcaseAirbrakes();
+        const open = menuPreview3d.showcaseActive
+          ? menuPreview3d.toggleShowcaseAirbrakes()
+          : game?.toggleShowcaseAirbrakes();
+        if (open === undefined) return;
+        audio.dialogueChime('passive');
         btn.textContent = open ? 'Close Airbrakes & Flaps' : 'Open Airbrakes & Flaps';
         btn.classList.toggle('active', open);
       });
@@ -5917,8 +5949,11 @@ function renderShowcaseFeatureBar(item: ShowcaseItem) {
       btn.classList.toggle('active', st.enginesLit);
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (!game) return;
-        const lit = game.toggleShowcaseEngines();
+        const lit = menuPreview3d.showcaseActive
+          ? menuPreview3d.toggleShowcaseEngines()
+          : game?.toggleShowcaseEngines();
+        if (lit === undefined) return;
+        audio.dialogueChime('passive');
         btn.textContent = lit ? 'Shut Down Engines' : 'Ignite Engines / Plumes';
         btn.classList.toggle('active', lit);
       });
@@ -5926,9 +5961,13 @@ function renderShowcaseFeatureBar(item: ShowcaseItem) {
       btn.textContent = item.shipVariant === 'firespray' ? 'Switch Livery (Boba / Jango)' : 'Switch Jedi Livery';
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (!game) return;
-        void game.cycleShowcaseLivery().then((nextItem) => {
+        const cyclePromise = menuPreview3d.showcaseActive
+          ? menuPreview3d.cycleShowcaseLivery(showcase3dCanvasHost, syncShowcaseLoadingBadge)
+          : game?.cycleShowcaseLivery();
+        if (!cyclePromise) return;
+        void cyclePromise.then((nextItem) => {
           if (!nextItem) return;
+          audio.dialogueChime('passive');
           activeShowcaseItem = nextItem;
           syncShowcaseViewerChrome(nextItem);
           renderShowcaseFeatureBar(nextItem);
@@ -5940,8 +5979,16 @@ function renderShowcaseFeatureBar(item: ShowcaseItem) {
       btn.classList.toggle('active', st.actionActive);
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (!game) return;
-        const active = game.toggleShowcaseAction();
+        const active = menuPreview3d.showcaseActive
+          ? menuPreview3d.toggleShowcaseAction()
+          : game?.toggleShowcaseAction();
+        if (active === undefined) return;
+        if (activeShowcaseItem?.kind === 'mace_windu') {
+          if (active) audio.saberOn();
+          else audio.saberOff();
+        } else {
+          audio.dialogueChime('passive');
+        }
         btn.textContent = active ? `Stop ${baseLbl}` : baseLbl;
         btn.classList.toggle('active', active);
       });
@@ -5966,10 +6013,18 @@ function syncShowcaseViewerChrome(item: ShowcaseItem) {
 
 async function openMainMenuWorkbench() {
   menuPreview3d.setSuppressed(true);
+  const needBoot = !game;
+  if (needBoot) {
+    showLoadingScreen('Lightsaber Workbench', 'Preparing 3D Forge & Hilt Components');
+  }
   const g = await ensureGame();
   if (!g) {
     menuPreview3d.setSuppressed(false);
     return;
+  }
+  if (needBoot) {
+    setProgress(100, 'Lightsaber Workbench ready');
+    hideLoadingScreen();
   }
   const returnToMenu = !g.started || g.paused;
   menuOverlay.style.display = 'none';
@@ -5990,31 +6045,34 @@ async function openMainMenuWorkbench() {
 }
 
 async function openShowcaseViewer(item: ShowcaseItem) {
-  menuPreview3d.setSuppressed(true);
-  const g = await ensureGame();
-  if (!g) {
-    menuPreview3d.setSuppressed(false);
-    return;
-  }
   menuOverlay.style.display = 'none';
   galaxyFx.syncVisible();
-  menuPreview3d.syncVisible();
   activeShowcaseItem = item;
   sc3dFocusIdx = 0;
+  sc3dFeatureBar.innerHTML = '';
   syncShowcaseViewerChrome(item);
   showcase3dOverlay.style.display = 'flex';
-  await g.openShowcaseItem(item);
-  if (g.showcaseActive && activeShowcaseItem?.id === item.id) {
+  const ok = await menuPreview3d.openFullscreenShowcase(
+    showcase3dCanvasHost,
+    item,
+    false,
+    syncShowcaseLoadingBadge,
+  );
+  if (ok && menuPreview3d.showcaseActive && activeShowcaseItem?.id === item.id) {
     renderShowcaseFeatureBar(item);
   }
 }
 
 function closeShowcaseViewer() {
-  if (!game?.showcaseActive) return;
+  if (!menuPreview3d.showcaseActive && !game?.showcaseActive) return;
   const closedItem = activeShowcaseItem;
   activeShowcaseItem = null;
-  game.input.pad.prev = game.input.pad.buttons.slice();
-  game.closeShipShowcase();
+  if (game) {
+    game.input.pad.prev = game.input.pad.buttons.slice();
+    if (game.showcaseActive) game.closeShipShowcase();
+  }
+  menuPreview3d.closeFullscreenShowcase();
+  sc3dLoadingBadge.style.display = 'none';
   showcase3dOverlay.style.display = 'none';
   menuPreview3d.setSuppressed(false);
   menuOverlay.style.display = 'flex';
@@ -6041,7 +6099,8 @@ sc3dBackBtn.addEventListener('click', (e) => {
 });
 sc3dResetCamBtn.addEventListener('click', (e) => {
   e.stopPropagation();
-  game?.resetShipShowcaseCamera();
+  if (menuPreview3d.showcaseActive) menuPreview3d.resetShowcaseCamera();
+  else game?.resetShipShowcaseCamera();
 });
 
 // Silky-smooth pointer-capture drag-to-orbit, wheel zoom, and 2-finger pinch zoom (zero click-freeze!)
@@ -6051,8 +6110,10 @@ let scLastX = 0;
 let scLastY = 0;
 let scPinchDist = 0;
 
+const isShowcaseViewerOpen = () => menuPreview3d.showcaseActive || !!game?.showcaseActive;
+
 showcase3dDragLayer.addEventListener('pointerdown', (e) => {
-  if (!game?.showcaseActive) return;
+  if (!isShowcaseViewerOpen()) return;
   e.preventDefault();
   e.stopPropagation();
   scDragging = true;
@@ -6065,13 +6126,14 @@ showcase3dDragLayer.addEventListener('pointerdown', (e) => {
   } catch { /* ignore */ }
 });
 showcase3dDragLayer.addEventListener('pointermove', (e) => {
-  if (!scDragging || e.pointerId !== scDragPointerId || !game?.showcaseActive) return;
+  if (!scDragging || e.pointerId !== scDragPointerId || !isShowcaseViewerOpen()) return;
   e.preventDefault();
   const dx = e.clientX - scLastX;
   const dy = e.clientY - scLastY;
   scLastX = e.clientX;
   scLastY = e.clientY;
-  game.orbitShipShowcase(-dx * 0.0085, dy * 0.0065);
+  if (menuPreview3d.showcaseActive) menuPreview3d.orbitShowcase(-dx * 0.0085, dy * 0.0065);
+  else game?.orbitShipShowcase(-dx * 0.0085, dy * 0.0065);
 });
 const endShowcaseDrag = (e: PointerEvent) => {
   if (!scDragging || e.pointerId !== scDragPointerId) return;
@@ -6087,12 +6149,14 @@ const endShowcaseDrag = (e: PointerEvent) => {
 showcase3dDragLayer.addEventListener('pointerup', endShowcaseDrag);
 showcase3dDragLayer.addEventListener('pointercancel', endShowcaseDrag);
 showcase3dDragLayer.addEventListener('wheel', (e) => {
-  if (!game?.showcaseActive) return;
+  if (!isShowcaseViewerOpen()) return;
   e.preventDefault();
-  game.zoomShipShowcase(e.deltaY > 0 ? 1.1 : 0.91);
+  const factor = e.deltaY > 0 ? 1.1 : 0.91;
+  if (menuPreview3d.showcaseActive) menuPreview3d.zoomShowcase(factor);
+  else game?.zoomShipShowcase(factor);
 }, { passive: false });
 showcase3dDragLayer.addEventListener('touchstart', (e) => {
-  if (!game?.showcaseActive) return;
+  if (!isShowcaseViewerOpen()) return;
   if (e.touches.length === 2) {
     scDragging = false;
     showcase3dDragLayer.classList.remove('dragging');
@@ -6103,20 +6167,21 @@ showcase3dDragLayer.addEventListener('touchstart', (e) => {
   }
 }, { passive: true });
 showcase3dDragLayer.addEventListener('touchmove', (e) => {
-  if (!game?.showcaseActive) return;
+  if (!isShowcaseViewerOpen()) return;
   if (e.touches.length === 2 && scPinchDist > 10) {
     const d = Math.hypot(
       e.touches[0].clientX - e.touches[1].clientX,
       e.touches[0].clientY - e.touches[1].clientY,
     );
     if (d > 10) {
-      game.zoomShipShowcase(scPinchDist / d);
+      if (menuPreview3d.showcaseActive) menuPreview3d.zoomShowcase(scPinchDist / d);
+      else game?.zoomShipShowcase(scPinchDist / d);
       scPinchDist = d;
     }
   }
 }, { passive: true });
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'Escape' && game?.showcaseActive) {
+  if (e.code === 'Escape' && isShowcaseViewerOpen()) {
     e.preventDefault();
     e.stopImmediatePropagation();
     closeShowcaseViewer();

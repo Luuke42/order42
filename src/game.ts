@@ -2784,7 +2784,13 @@ export class Game {
     this.renderer.domElement.classList.add('activeScene');
 
     const tok = ++this.showcaseLoadToken;
-    const built = await buildShowcaseModel(item, this.isMobileGraphics);
+    let built: Awaited<ReturnType<typeof buildShowcaseModel>>;
+    try {
+      built = await buildShowcaseModel(item, this.isMobileGraphics);
+    } catch (err) {
+      console.warn('openShowcaseItem fallback:', err);
+      return;
+    }
     if (tok !== this.showcaseLoadToken || !this.showcaseActive) return;
 
     const holder = this.showcaseShipHolder!;

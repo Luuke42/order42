@@ -4039,14 +4039,19 @@ const animatedCache: Partial<Record<FotgAnimatedModelKey, FotgAnimatedModel>> = 
 const animatedPending: Partial<Record<FotgAnimatedModelKey, Promise<FotgAnimatedModel | null>>> = {};
 
 /** Load (once) and cache an animated FotG GLB including its animation clips. */
-export function loadFotgAnimatedModel(key: FotgAnimatedModelKey, isMobileDevice = false): Promise<FotgAnimatedModel | null> {
+export function loadFotgAnimatedModel(
+  key: FotgAnimatedModelKey,
+  isMobileDevice = false,
+  baseUrlOverride?: string,
+): Promise<FotgAnimatedModel | null> {
   const existing = animatedCache[key];
   if (existing) return Promise.resolve(existing);
   let pending = animatedPending[key];
   if (!pending) {
+    const base = baseUrlOverride ?? fotgBaseUrl;
     const loader = new GLTFLoader();
     pending = loader
-      .loadAsync(`${fotgBaseUrl}${ANIMATED_MODEL_FILES[key]}`)
+      .loadAsync(`${base}${ANIMATED_MODEL_FILES[key]}`)
       .then((gltf) => {
         const root = gltf.scene;
         root.traverse((obj) => {
@@ -4077,9 +4082,11 @@ export function loadFotgAnimatedModel(key: FotgAnimatedModelKey, isMobileDevice 
         });
         const tpl: FotgAnimatedModel = { root, clips: gltf.animations ?? [] };
         animatedCache[key] = tpl;
+        delete animatedPending[key];
         return tpl;
       })
       .catch((e) => {
+        delete animatedPending[key];
         console.warn(`FotG animated model load failed (${key}):`, e);
         return null;
       });

@@ -37,12 +37,15 @@ import {
   protectCustomShaderMaterial,
 } from '../entities/fotgModels';
 import {
+  ATAT_BEAT_STOMP_U,
+  ATAT_RAW_STRIDE_PER_CYCLE,
   createAatRig,
   createAtAtRig,
   createAtStRig,
   createAtTeRig,
   createHailfireRig,
   createSpiderDroidRig,
+  getAtAtStompIndex,
   type AatRigController,
   type AtAtCollapseStyle,
   type AtAtRigController,
@@ -11325,12 +11328,14 @@ export class StarshipAssaultMode {
       const w = this.hothWalkers[i];
       if (w.alive) {
         const stride = 1 - w.towK * 0.9;
-        w.pos.z -= 2.6 * dt * stride;
+        const hothSpeed = 2.6;
+        w.pos.z -= hothSpeed * dt * stride;
         if (w.pos.z < -420) w.pos.z = w.homeZ + 220;
         w.pos.y = hothHeightAt(w.pos.x, w.pos.z);
-        const prevStep = Math.floor(w.walkPhase / Math.PI);
-        w.walkPhase += dt * 1.25 * stride;
-        const nextStep = Math.floor(w.walkPhase / Math.PI);
+        const hothWalkOmega = (Math.PI * 2 * hothSpeed) / (ATAT_RAW_STRIDE_PER_CYCLE * 1.32);
+        const prevStep = getAtAtStompIndex(w.walkPhase);
+        w.walkPhase += dt * hothWalkOmega * stride;
+        const nextStep = getAtAtStompIndex(w.walkPhase);
         if (nextStep !== prevStep && this.game.camera && this.game.camera.position.distanceToSquared(w.pos) < 320 * 320) {
           this.extAudio.atatStep?.(w.pos);
         }
@@ -11385,11 +11390,23 @@ export class StarshipAssaultMode {
             w.headPivot.rotation.y = w.headYaw;
             w.headPivot.rotation.x = w.headPitch;
           }
+          const fbBeats = [0.75, 0.25, 0.5, 0.0];
+          const fbU = ((w.walkPhase / (Math.PI * 2)) % 1 + 1) % 1;
           for (let l = 0; l < w.legs.length; l++) {
             const leg = w.legs[l];
-            const s = Math.sin(w.walkPhase + leg.phase);
-            leg.hip.rotation.x = s * 0.28;
-            leg.knee.rotation.x = Math.max(0, -s) * 0.36;
+            const legU = (fbU - fbBeats[l % 4] + 1) % 1;
+            let zNorm: number;
+            let lift = 0;
+            if (legU >= 0.04 && legU < 0.22) {
+              const s = (legU - 0.04) / 0.18;
+              zNorm = -1 + 2 * smoothstep(0.1, 0.88, s);
+              lift = Math.sin(s * Math.PI);
+            } else {
+              const stRaw = legU >= 0.22 ? legU - 0.22 : legU + 0.78;
+              zNorm = 1 - 2 * (stRaw / 0.82);
+            }
+            leg.hip.rotation.x = -zNorm * 0.26 * stride - lift * 0.22 * stride;
+            leg.knee.rotation.x = lift * 0.48 * stride;
           }
         }
 
@@ -13624,7 +13641,7 @@ export class StarshipAssaultMode {
       for (let i = 0; i < this.scarifAtActs.length; i++) {
         const w = this.scarifAtActs[i];
         if (w.alive) {
-          w.walkPhase += dt * 1.05 * (1 - w.towK * 0.9);
+          w.walkPhase += dt * 0.85 * (1 - w.towK * 0.9);
           const bob = w.gpuRig ? 0 : Math.abs(Math.sin(w.walkPhase * 2)) * 0.52;
           w.group.position.set(w.basePos.x, w.basePos.y + bob, w.basePos.z);
           if (w.gpuRig) {
@@ -13637,8 +13654,13 @@ export class StarshipAssaultMode {
             );
           }
 
+          const scarifU = ((w.walkPhase / (Math.PI * 2)) % 1 + 1) % 1;
+          const ringBeats = [0.75, 0.25, 0.5, 0.0];
           for (let r = 0; r < w.wakeRings.length; r++) {
-            const pulse = 1.0 + Math.sin(w.walkPhase * 2.4 + r * 1.57) * 0.14;
+            const legU = (scarifU - ringBeats[r % 4] + 1) % 1;
+            const stompAge = (legU - ATAT_BEAT_STOMP_U + 1) % 1;
+            const splash = Math.exp(-stompAge * 7.5) * 0.28;
+            const pulse = 0.96 + splash;
             w.wakeRings[r].position.y = -w.basePos.y - bob + 0.16;
             w.wakeRings[r].scale.set(pulse, 1, pulse);
           }
@@ -13663,7 +13685,7 @@ export class StarshipAssaultMode {
           if (w.gpuRig) {
             w.gpuRig.update({
               walkPhase: w.walkPhase,
-              strideAmp: 0.72 * (1 - w.towK * 0.85),
+              strideAmp: 0.68 * (1 - w.towK * 0.85),
               headYaw: w.headYaw,
               headPitch: w.headPitch,
               towCinch: w.towK,

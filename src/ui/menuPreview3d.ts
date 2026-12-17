@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { assetUrl } from '../core/assetUrl';
+import { getBestGamepad, readGamepadState } from '../core/input';
 import {
   animateAstromechDome,
   attachCapitalEngineGlows,
@@ -1814,7 +1815,7 @@ export async function buildShowcaseModel(
       root.add(ven);
     }
   } else if (item.kind === 'atte') {
-    await loadFotgAnimatedModel('atte', isMobile);
+    await loadFotgAnimatedModel('atte', isMobile, base);
     const rig = createAtTeRig();
     if (rig) {
       root.add(rig.root);
@@ -2045,7 +2046,7 @@ export async function buildShowcaseModel(
         root.add(rig.root);
         animate = (_dt, t, st) => {
           rig.update({
-            walkPhase: st.actionActive ? t * 1.45 : 0,
+            walkPhase: st.actionActive ? t * 1.15 : 0,
             strideAmp: st.actionActive ? 1.0 : 0.0,
             headYaw: st.actionActive ? Math.sin(t * 0.85) * 0.48 : 0,
             headPitch: st.actionActive ? 0.08 + Math.sin(t * 1.3) * 0.12 : 0.06,
@@ -2378,6 +2379,7 @@ export type MenuPreviewSpec =
 
 export class MenuPreview3D {
   private renderer: THREE.WebGLRenderer | null = null;
+  private envMap: THREE.Texture | null = null;
   private scene: THREE.Scene;
   private cam: THREE.PerspectiveCamera;
   private holder = new THREE.Group();
@@ -2400,6 +2402,29 @@ export class MenuPreview3D {
   private thumbCache = new Map<string, string>();
   private thumbQueue: Promise<void> = Promise.resolve();
 
+  // Interactive Full-Screen 3D Showcase state (runs directly inside MenuPreview3D with zero Game-boot delay!)
+  public showcaseActive = false;
+  public showcaseCurrentItem: ShowcaseItem | null = null;
+  private showcaseLoadToken = 0;
+  private showcaseBuilt: ShowcaseBuiltModel | null = null;
+  private showcaseState: ShowcaseAnimState = {
+    sfoilsOpen: true,
+    airbrakesOpen: false,
+    enginesLit: false,
+    actionActive: false,
+    sfoilBlend: 1,
+    airbrakeBlend: 0,
+  };
+  private showcaseYaw = 0.64;
+  private showcasePitch = 0.24;
+  private showcaseDist = 14;
+  private showcaseTargetYaw = 0.64;
+  private showcaseTargetPitch = 0.24;
+  private showcaseTargetDist = 14;
+  private showcaseBaseDist = 14;
+  private showcaseAutoSpin = true;
+  private showcaseAutoResumeT = 0;
+
   constructor(
     private canvas: HTMLCanvasElement,
     private stageEl: HTMLElement,
@@ -2408,18 +2433,18 @@ export class MenuPreview3D {
   ) {
     this.isMobile = isMobile;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x050a14);
+    this.scene.background = new THREE.Color(0x040812);
 
     // Fixed 3-point studio lighting rig (constant light count = 3, never mutated)
     const key = new THREE.DirectionalLight(0xfff2dc, 2.75);
-    key.position.set(10, 14, 12);
+    key.position.set(16, 22, 18);
     const rim = new THREE.DirectionalLight(0x6ad4ff, 1.55);
-    rim.position.set(-12, 8, -12);
+    rim.position.set(-18, 10, -20);
     const hemi = new THREE.HemisphereLight(0x88bce8, 0x161d2e, 0.92);
     this.scene.add(key, rim, hemi);
 
-    // Subtle deep-space starfield
-    const starCount = 360;
+    // Subtle deep-space starfield shell outside maximum orbit zoom distance
+    const starCount = 480;
     const starPos = new Float32Array(starCount * 3);
     let seed = 42421;
     const rnd = () => {
@@ -2429,7 +2454,7 @@ export class MenuPreview3D {
     for (let i = 0; i < starCount; i++) {
       const u = rnd() * 2 - 1;
       const th = rnd() * Math.PI * 2;
-      const r = 42 + rnd() * 24;
+      const r = 78 + rnd() * 38;
       const sr = Math.sqrt(Math.max(0, 1 - u * u));
       starPos[i * 3] = Math.cos(th) * sr * r;
       starPos[i * 3 + 1] = u * r;
@@ -2437,7 +2462,7 @@ export class MenuPreview3D {
     }
     const sGeo = new THREE.BufferGeometry();
     sGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-    const sMat = new THREE.PointsMaterial({ color: 0xdceeff, size: 0.28, transparent: true, opacity: 0.78 });
+    const sMat = new THREE.PointsMaterial({ color: 0xdceeff, size: 0.48, transparent: true, opacity: 0.78 });
     this.scene.add(new THREE.Points(sGeo, sMat));
 
     // Holographic turntable ring
@@ -2472,6 +2497,35 @@ export class MenuPreview3D {
       r.outputColorSpace = THREE.SRGBColorSpace;
       r.toneMapping = THREE.ACESFilmicToneMapping;
       r.toneMappingExposure = 1.12;
+      if (!this.envMap) {
+        try {
+          const envCanvas = document.createElement('canvas');
+          envCanvas.width = 128;
+          envCanvas.height = 64;
+          const ctx = envCanvas.getContext('2d');
+          if (ctx) {
+            const grad = ctx.createLinearGradient(0, 0, 0, 64);
+            grad.addColorStop(0.0, '#cce6ff');
+            grad.addColorStop(0.32, '#5a94c8');
+            grad.addColorStop(0.52, '#28364e');
+            grad.addColorStop(0.75, '#141d2e');
+            grad.addColorStop(1.0, '#090e18');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, 128, 64);
+            const equirect = new THREE.CanvasTexture(envCanvas);
+            equirect.mapping = THREE.EquirectangularReflectionMapping;
+            equirect.colorSpace = THREE.SRGBColorSpace;
+            const pmrem = new THREE.PMREMGenerator(r);
+            pmrem.compileEquirectangularShader();
+            this.envMap = pmrem.fromEquirectangular(equirect).texture;
+            this.scene.environment = this.envMap;
+            equirect.dispose();
+            pmrem.dispose();
+          }
+        } catch {
+          // Safe fallback if PMREM unavailable on legacy GPU
+        }
+      }
       this.renderer = r;
       return r;
     } catch {
@@ -2613,6 +2667,9 @@ export class MenuPreview3D {
   }
 
   private shouldRender(): boolean {
+    if (this.showcaseActive) {
+      return !document.hidden;
+    }
     if (this.suppressed) return false;
     if (document.hidden) return false;
     if (this.menuOverlayEl.style.display === 'none') return false;
@@ -2625,6 +2682,213 @@ export class MenuPreview3D {
     if (this.stageEl.style.display === 'none') return false;
     const rect = this.stageEl.getBoundingClientRect();
     return rect.width > 16 && rect.height > 16;
+  }
+
+  /**
+   * Open any catalog entry immediately in the Full-Screen Interactive 3D Showcase Viewer
+   * using this already-warm WebGL context (no full engine preload required!).
+   */
+  public async openFullscreenShowcase(
+    hostEl: HTMLElement,
+    item: ShowcaseItem,
+    preserveCamera = false,
+    onLoadingChange?: (loading: boolean, errMsg?: string) => void,
+  ): Promise<boolean> {
+    const tok = ++this.showcaseLoadToken;
+    this.loadToken++;
+    this.showcaseActive = true;
+    this.showcaseCurrentItem = item;
+    this.showcaseBuilt = null;
+    this.clearHolder();
+    this.ringMesh.visible = false;
+    this.cam.fov = 42;
+    this.cam.far = 1200;
+    this.cam.updateProjectionMatrix();
+    this.mountCanvasInto(hostEl);
+    this.ensureRenderer();
+    this.syncVisible();
+    onLoadingChange?.(true);
+
+    let errMsg: string | undefined;
+    try {
+      const timeoutPromise = new Promise<null>((resolve) => {
+        window.setTimeout(() => resolve(null), 20_000);
+      });
+      const built = await Promise.race([buildShowcaseModel(item, this.isMobile), timeoutPromise]);
+      if (tok !== this.showcaseLoadToken || !this.showcaseActive) return false;
+      if (!built || built.root.children.length === 0) {
+        errMsg = '3D model timed out or could not be loaded.';
+        return false;
+      }
+
+      this.clearHolder();
+      this.showcaseBuilt = built;
+      if (!preserveCamera) {
+        this.showcaseState = {
+          sfoilsOpen: true,
+          airbrakesOpen: false,
+          enginesLit: false,
+          actionActive: false,
+          sfoilBlend: 1,
+          airbrakeBlend: 0,
+        };
+      }
+
+      const obj = built.root;
+      this.holder.add(obj);
+      this.holder.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(obj);
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      const maxDim = Math.max(0.5, size.x, size.y, size.z);
+      const targetSpan = item.category === 'capitals' ? 16 : item.category === 'troopers' ? 3.2 : 11;
+      const normScale = targetSpan / maxDim;
+      obj.scale.multiplyScalar(normScale);
+      obj.position.sub(center.multiplyScalar(normScale));
+
+      this.holder.updateMatrixWorld(true);
+      const box2 = new THREE.Box3().setFromObject(obj);
+      const size2 = box2.getSize(new THREE.Vector3());
+      const radius = Math.max(1.2, size2.length() * 0.5);
+
+      this.ringMesh.visible = true;
+      this.ringMesh.scale.setScalar(Math.max(0.32, (radius / 5.4) * (5.725 / 2.415)));
+      this.ringMesh.position.set(0, -size2.y * 0.52 - 0.35, 0);
+
+      this.showcaseBaseDist = Math.max(3.2, radius * 2.25);
+      if (!preserveCamera) {
+        this.showcaseDist = this.showcaseBaseDist;
+        this.showcaseTargetDist = this.showcaseBaseDist;
+        this.showcaseYaw = item.category === 'troopers' ? 0.32 : 0.64;
+        this.showcasePitch = item.category === 'troopers' ? 0.14 : 0.24;
+        this.showcaseTargetYaw = this.showcaseYaw;
+        this.showcaseTargetPitch = this.showcasePitch;
+        this.showcaseAutoSpin = true;
+        this.showcaseAutoResumeT = 0;
+      }
+      return true;
+    } catch (err) {
+      if (tok === this.showcaseLoadToken && this.showcaseActive) {
+        errMsg = (err as Error)?.message ?? 'Failed to load 3D model.';
+      }
+      return false;
+    } finally {
+      if (tok === this.showcaseLoadToken) {
+        onLoadingChange?.(false, errMsg);
+      }
+    }
+  }
+
+  public closeFullscreenShowcase(): void {
+    this.showcaseLoadToken++;
+    this.showcaseActive = false;
+    this.showcaseCurrentItem = null;
+    this.showcaseBuilt = null;
+    this.clearHolder();
+    this.cam.fov = 40;
+    this.cam.far = 140;
+    this.cam.updateProjectionMatrix();
+    this.currentKey = '';
+    this.mountCanvasInto(null);
+    this.syncVisible();
+  }
+
+  public orbitShowcase(dYaw: number, dPitch: number): void {
+    this.showcaseTargetYaw += dYaw;
+    this.showcaseTargetPitch = Math.max(-1.25, Math.min(1.25, this.showcaseTargetPitch + dPitch));
+    this.showcaseAutoSpin = false;
+    this.showcaseAutoResumeT = 3.8;
+  }
+
+  public zoomShowcase(mult: number): void {
+    this.showcaseTargetDist = Math.max(
+      this.showcaseBaseDist * 0.36,
+      Math.min(this.showcaseBaseDist * 2.5, this.showcaseTargetDist * mult),
+    );
+  }
+
+  public resetShowcaseCamera(): void {
+    const isChar = this.showcaseCurrentItem?.category === 'troopers';
+    this.showcaseTargetYaw = isChar ? 0.32 : 0.64;
+    this.showcaseTargetPitch = isChar ? 0.14 : 0.24;
+    this.showcaseTargetDist = this.showcaseBaseDist;
+    this.showcaseAutoSpin = true;
+    this.showcaseAutoResumeT = 0;
+  }
+
+  public getShowcaseState(): ShowcaseAnimState {
+    return { ...this.showcaseState };
+  }
+
+  public toggleShowcaseSfoils(): boolean {
+    this.showcaseState.sfoilsOpen = !this.showcaseState.sfoilsOpen;
+    return this.showcaseState.sfoilsOpen;
+  }
+
+  public toggleShowcaseAirbrakes(): boolean {
+    this.showcaseState.airbrakesOpen = !this.showcaseState.airbrakesOpen;
+    return this.showcaseState.airbrakesOpen;
+  }
+
+  public toggleShowcaseEngines(): boolean {
+    this.showcaseState.enginesLit = !this.showcaseState.enginesLit;
+    if (this.showcaseBuilt) {
+      for (const p of this.showcaseBuilt.plumes) {
+        p.visible = this.showcaseState.enginesLit;
+      }
+      if (this.showcaseBuilt.capitalGlowGroup) {
+        this.showcaseBuilt.capitalGlowGroup.visible = this.showcaseState.enginesLit;
+      }
+    }
+    return this.showcaseState.enginesLit;
+  }
+
+  public toggleShowcaseAction(): boolean {
+    this.showcaseState.actionActive = !this.showcaseState.actionActive;
+    return this.showcaseState.actionActive;
+  }
+
+  public async cycleShowcaseLivery(
+    hostEl: HTMLElement,
+    onLoadingChange?: (loading: boolean, errMsg?: string) => void,
+  ): Promise<ShowcaseItem | null> {
+    const cur = this.showcaseCurrentItem;
+    if (!cur) return null;
+    let nextId: string | null = null;
+    if (cur.shipVariant === 'firespray') {
+      nextId = cur.livery === 'jango' ? 'ship_firespray_boba' : 'ship_firespray_jango';
+    } else if (
+      cur.shipVariant === 'eta2_anakin' ||
+      cur.shipVariant === 'eta2_obiwan' ||
+      cur.shipVariant === 'eta2_ahsoka' ||
+      cur.shipVariant === 'eta2_mace' ||
+      cur.shipVariant === 'eta2_mustafar' ||
+      cur.shipVariant === 'eta2_utapau'
+    ) {
+      const order = [
+        'ship_eta2_anakin',
+        'ship_eta2_obiwan',
+        'ship_eta2_ahsoka',
+        'ship_eta2_mace',
+        'ship_eta2_mustafar',
+        'ship_eta2_utapau',
+      ];
+      const idx = order.indexOf(cur.id);
+      nextId = order[(idx + 1) % order.length];
+    }
+    if (!nextId) return null;
+    const nextItem = findShowcaseItem(nextId);
+    if (!nextItem) return null;
+    const prevSfoils = this.showcaseState.sfoilsOpen;
+    const prevEngines = this.showcaseState.enginesLit;
+    const ok = await this.openFullscreenShowcase(hostEl, nextItem, true, onLoadingChange);
+    if (!ok) return null;
+    this.showcaseState.sfoilsOpen = prevSfoils;
+    this.showcaseState.enginesLit = prevEngines;
+    if (this.showcaseBuilt) {
+      for (const p of this.showcaseBuilt.plumes) p.visible = prevEngines;
+    }
+    return nextItem;
   }
 
   public syncVisible(): void {
@@ -2641,6 +2905,7 @@ export class MenuPreview3D {
   }
 
   public show(spec: MenuPreviewSpec): void {
+    if (this.showcaseActive) return;
     const key = JSON.stringify(spec);
     this.syncVisible();
     if (key === this.currentKey) return;
@@ -2657,6 +2922,7 @@ export class MenuPreview3D {
   }
 
   private mountNormalized(obj: THREE.Object3D, showRing: boolean, targetRadius = 2.25): void {
+    if (this.showcaseActive) return;
     this.clearHolder();
     this.holder.add(obj);
     this.holder.updateMatrixWorld(true);
@@ -2682,13 +2948,14 @@ export class MenuPreview3D {
   }
 
   private async loadSpec(spec: MenuPreviewSpec, tok: number): Promise<void> {
+    if (this.showcaseActive) return;
     const base = assetUrl('assets/fotg/');
     const mob = this.isMobile;
 
     try {
       if (spec.kind === 'planet') {
         const diorama = await buildPlanetDiorama(spec.mapId, mob);
-        if (tok !== this.loadToken) return;
+        if (tok !== this.loadToken || this.showcaseActive) return;
         this.mountNormalized(diorama.root, false, 2.35);
         this.activeAnimate = diorama.animate;
         return;
@@ -3012,6 +3279,102 @@ export class MenuPreview3D {
     const dt = Math.min(0.05, Math.max(0.001, (now - this.prevMs) * 0.001));
     this.prevMs = now;
     this.elapsed += dt;
+
+    if (this.showcaseActive) {
+      const gp = getBestGamepad();
+      if (gp) {
+        const pst = readGamepadState(gp);
+        if (Math.abs(pst.rx) > 0.14 || Math.abs(pst.ry) > 0.14) {
+          this.orbitShowcase(-pst.rx * 2.1 * dt, pst.ry * 1.6 * dt);
+        }
+        const trigZoom = pst.rt - pst.lt;
+        if (Math.abs(trigZoom) > 0.08) {
+          this.zoomShowcase(1 - trigZoom * 1.25 * dt);
+        }
+      }
+      if (this.showcaseAutoResumeT > 0) {
+        this.showcaseAutoResumeT -= dt;
+        if (this.showcaseAutoResumeT <= 0) this.showcaseAutoSpin = true;
+      }
+      if (this.showcaseAutoSpin) {
+        this.showcaseTargetYaw += 0.34 * dt;
+      }
+
+      const dampK = 1 - Math.exp(-11 * dt);
+      this.showcaseYaw += (this.showcaseTargetYaw - this.showcaseYaw) * dampK;
+      this.showcasePitch += (this.showcaseTargetPitch - this.showcasePitch) * dampK;
+      this.showcaseDist += (this.showcaseTargetDist - this.showcaseDist) * dampK;
+
+      if (this.showcaseBuilt) {
+        const st = this.showcaseState;
+        const targetSfoil = st.sfoilsOpen ? 1 : 0;
+        st.sfoilBlend += (targetSfoil - st.sfoilBlend) * (1 - Math.exp(-7 * dt));
+        if (this.showcaseBuilt.foilPivots.length > 0) {
+          for (const fp of this.showcaseBuilt.foilPivots) {
+            const ax = fp.axis ?? 'z';
+            fp.group.rotation[ax] = fp.closedAngle + (fp.openAngle - fp.closedAngle) * st.sfoilBlend;
+          }
+        }
+
+        const targetBrake = st.airbrakesOpen ? 1 : 0;
+        st.airbrakeBlend += (targetBrake - st.airbrakeBlend) * (1 - Math.exp(-8 * dt));
+        if (this.showcaseBuilt.airbrakeL && this.showcaseBuilt.airbrakeR) {
+          const buffet = st.airbrakeBlend * Math.sin(this.elapsed * 28) * 0.015;
+          this.showcaseBuilt.airbrakeL.rotation.x = st.airbrakeBlend * 1.05 + buffet;
+          this.showcaseBuilt.airbrakeR.rotation.x = st.airbrakeBlend * 1.05 - buffet;
+          if (this.showcaseBuilt.ventralBrakeL) {
+            this.showcaseBuilt.ventralBrakeL.rotation.x = -(st.airbrakeBlend * 1.05 + buffet);
+          }
+          if (this.showcaseBuilt.ventralBrakeR) {
+            this.showcaseBuilt.ventralBrakeR.rotation.x = -(st.airbrakeBlend * 1.05 - buffet);
+          }
+          if (this.showcaseBuilt.steerFlapL) {
+            this.showcaseBuilt.steerFlapL.rotation.x = st.airbrakeBlend * 0.78 + buffet * 0.5;
+          }
+          if (this.showcaseBuilt.steerFlapR) {
+            this.showcaseBuilt.steerFlapR.rotation.x = st.airbrakeBlend * 0.78 - buffet * 0.5;
+          }
+        }
+
+        if (st.enginesLit && this.showcaseBuilt.plumes.length > 0) {
+          const flick = 0.92 + Math.sin(this.elapsed * 38) * 0.14;
+          for (const p of this.showcaseBuilt.plumes) {
+            p.scale.set(1, 1, flick);
+          }
+        }
+
+        if (this.showcaseBuilt.animate) {
+          this.showcaseBuilt.animate(dt, this.elapsed, st);
+        }
+      }
+
+      const r = this.ensureRenderer();
+      if (r) {
+        const w = Math.max(120, Math.round(window.innerWidth));
+        const h = Math.max(80, Math.round(window.innerHeight));
+        if (this.canvas.width !== Math.round(w * r.getPixelRatio()) || this.canvas.height !== Math.round(h * r.getPixelRatio())) {
+          r.setSize(w, h, false);
+        }
+        const asp = w / Math.max(1, h);
+        if (Math.abs(this.cam.aspect - asp) > 1e-4) {
+          this.cam.aspect = asp;
+          this.cam.updateProjectionMatrix();
+        }
+        const cosP = Math.cos(this.showcasePitch);
+        const sinP = Math.sin(this.showcasePitch);
+        this.cam.position.set(
+          Math.sin(this.showcaseYaw) * cosP * this.showcaseDist,
+          sinP * this.showcaseDist,
+          Math.cos(this.showcaseYaw) * cosP * this.showcaseDist,
+        );
+        this.cam.lookAt(0, 0, 0);
+        r.render(this.scene, this.cam);
+      }
+
+      this.raf = requestAnimationFrame(this.tick);
+      return;
+    }
+
     const targetSpin = this.spinEnabled ? 0.55 : 0;
     this.spinVel += (targetSpin - this.spinVel) * Math.min(1, dt * 6);
     this.yaw += dt * this.spinVel;
@@ -3049,6 +3412,8 @@ export class MenuPreview3D {
   public dispose(): void {
     this.running = false;
     cancelAnimationFrame(this.raf);
+    this.envMap?.dispose();
+    this.envMap = null;
     this.renderer?.dispose();
     this.renderer = null;
   }

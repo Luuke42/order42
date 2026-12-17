@@ -6818,7 +6818,7 @@ export class TythonWorld {
       this.atatYaw = dampAngle(this.atatYaw, wantYaw, 0.65, dt);
       alignGroupToSphere(this.atatGroup, TYTHON_SPHERE_CENTER, this.atatPos, this.atatYaw);
       if (this.atatRig) {
-        this.atatWalkPhase += dt * (0.9 + Math.min(1.2, Math.abs(this.atatYaw - prevYaw) * 14));
+        this.atatWalkPhase += dt * (0.85 + Math.min(1.0, Math.abs(this.atatYaw - prevYaw) * 10));
         const hDist = Math.max(8, _vTang.length());
         let relHeadYaw = wantYaw - this.atatYaw;
         while (relHeadYaw > Math.PI) relHeadYaw -= Math.PI * 2;
@@ -6829,7 +6829,7 @@ export class TythonWorld {
         this.atatPivot.rotation.set(0, 0, 0);
         this.atatRig.update({
           walkPhase: this.atatWalkPhase,
-          strideAmp: 0.72,
+          strideAmp: 0.75,
           headYaw: clamp(relHeadYaw, -0.58, 0.58),
           headPitch,
           collapse: 0,
