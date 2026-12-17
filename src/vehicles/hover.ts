@@ -1300,11 +1300,11 @@ export class SpeederBike extends HoverBase {
     this.chassis.add(riser, holoScreen, this.handlePivot);
 
     // Rider IK anchors in chassis space
-    this.seatAnchor.position.set(0, 0.25, -0.44);
+    this.seatAnchor.position.set(0, 0.33, -0.46);
     this.pegL.position.set(0.25, -0.22, -0.3);
     this.pegR.position.set(-0.25, -0.22, -0.3);
-    this.elbowPoleL.position.set(0.58, 0.28, -0.24);
-    this.elbowPoleR.position.set(-0.58, 0.28, -0.24);
+    this.elbowPoleL.position.set(0.56, 0.34, -0.26);
+    this.elbowPoleR.position.set(-0.56, 0.34, -0.26);
     this.chassis.add(this.seatAnchor, this.pegL, this.pegR, this.elbowPoleL, this.elbowPoleR);
 
     // ---- Rear repulsor nozzle & glowing cyan exhaust cone ----
@@ -1448,7 +1448,7 @@ export class SpeederBike extends HoverBase {
     avatar.root.position.copy(this.pos);
 
     // Aggressive forward speeder-tuck lean + subtle cornering body shift
-    const tuck = 0.38 + this.boostVis * 0.11 + clamp(this.speed / 85, 0, 0.08);
+    const tuck = 0.50 + this.boostVis * 0.10 + clamp(this.speed / 85, 0, 0.08);
     avatar.body.position.set(-this.steer * 0.045, 0, 0);
     avatar.body.rotation.set(tuck, 0, this.steer * 0.12);
     avatar.update(dt);
@@ -1467,16 +1467,31 @@ export class SpeederBike extends HoverBase {
     avatar.reachWorld('L', _handLW, _poleLW, 1);
     avatar.reachWorld('R', _handRW, _poleRW, 1);
 
-    // Plant both feet onto the rear-set footpegs with knees tucked forward gripping the cowling
+    // Plant both feet onto the rear-set footpegs with knees tucked outward/forward straddling the cowling
     this.pegL.getWorldPosition(_footLW);
     this.pegR.getWorldPosition(_footRW);
-    _kneeLW.set(0.28, 0.32, 0.9).applyQuaternion(_qChassis).normalize();
-    _kneeRW.set(-0.28, 0.32, 0.9).applyQuaternion(_qChassis).normalize();
+    _kneeLW.set(0.42, 0.22, 0.88).applyQuaternion(_qChassis).normalize();
+    _kneeRW.set(-0.42, 0.22, 0.88).applyQuaternion(_qChassis).normalize();
     avatar.plantFoot('L', _footLW, _kneeLW, 1);
     avatar.plantFoot('R', _footRW, _kneeRW, 1);
 
-    // Raise chin slightly to counter torso tuck and look into the turn
-    avatar.look(-this.steer * 0.28, -0.24);
+    // Raise chin to counter deeper torso tuck and look into the turn
+    avatar.look(-this.steer * 0.28, -0.38 - this.boostVis * 0.08);
+    avatar.syncMaceWinduVehiclePose(
+      {
+        seatWorld: _seatW,
+        handLWorld: _handLW,
+        handRWorld: _handRW,
+        elbowPoleLWorld: _poleLW,
+        elbowPoleRWorld: _poleRW,
+        footLWorld: _footLW,
+        footRWorld: _footRW,
+        kneeDirLWorld: _kneeLW,
+        kneeDirRWorld: _kneeRW,
+        chassisQuat: _qChassis,
+      },
+      dt,
+    );
     avatar.saber.update(dt, false, false);
   }
 }
@@ -2869,7 +2884,7 @@ export class Podracer extends HoverBase {
     this.podGroup.add(this.fpPilotGroup);
 
     // Cockpit seat, eye, pedal & elbow pole anchors (in podGroup local space)
-    this.seatAnchor.position.set(0, -0.02, -0.28);
+    this.seatAnchor.position.set(0, 0.07, -0.30);
     this.cockpitEyeAnchor.position.set(0, 0.56, -0.34);
     this.pedalL.position.set(0.16, -0.11, 0.35);
     this.pedalR.position.set(-0.16, -0.11, 0.35);
@@ -3928,6 +3943,21 @@ export class Podracer extends HoverBase {
     avatar.plantFoot('R', _footRW, _kneeRW, 1);
 
     avatar.look(-this.steer * 0.24 - this.tilt * 0.1, -0.06);
+    avatar.syncMaceWinduVehiclePose(
+      {
+        seatWorld: _seatW,
+        handLWorld: _handLW,
+        handRWorld: _handRW,
+        elbowPoleLWorld: _poleLW,
+        elbowPoleRWorld: _poleRW,
+        footLWorld: _footLW,
+        footRWorld: _footRW,
+        kneeDirLWorld: _kneeLW,
+        kneeDirRWorld: _kneeRW,
+        chassisQuat: _qChassis,
+      },
+      dt,
+    );
     avatar.saber.update(dt, false, false);
   }
 }

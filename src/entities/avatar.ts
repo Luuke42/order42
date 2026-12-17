@@ -4,7 +4,7 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { Saber } from './humanoid';
 import { DenimJeans } from './jeansCloth';
 import { CharacterGear } from './characterGear';
-import type { MaceFootGroundInfo, MaceWinduSkin } from './maceWindu';
+import type { MaceFootGroundInfo, MaceVehiclePose, MaceWinduSkin } from './maceWindu';
 import { toonGradient } from '../core/toon';
 
 /**
@@ -207,6 +207,13 @@ export class Avatar {
   syncMaceWinduSkin(footGround?: MaceFootGroundInfo, dt = 1 / 60) {
     if (this.maceWinduSkin) {
       this.maceWinduSkin.syncFromAvatar(this, footGround, dt);
+    }
+  }
+
+  /** Sync Mace Windu's rigged skeleton onto a Speeder Bike or Podracer with exact 3D seat & limb IK. */
+  syncMaceWinduVehiclePose(pose: MaceVehiclePose, dt = 1 / 60) {
+    if (this.maceWinduSkin) {
+      this.maceWinduSkin.syncVehiclePose(this, pose, dt);
     }
   }
 

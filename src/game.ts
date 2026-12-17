@@ -757,6 +757,7 @@ export class Game {
 
     // Tighten far clip plane in Mobile mode on ground/planetary maps for better depth precision & early frustum culling
     const deepSpace = !!(
+      this.isInSphericalMode() ||
       this.coruscantCity?.active ||
       this.campaign?.active ||
       (this.assault?.active && (this.assault.mapId === 'coruscant' || this.assault.mapId === 'death_star' || this.assault.mapId === 'scarif' || this.assault.mapId === 'cloud_city' || this.assault.mapId === 'lucrehulk_dock' || this.assault.mapId === 'endor_executor')) ||

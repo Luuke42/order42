@@ -1763,6 +1763,7 @@ export class Skate {
       this.deck.group.rotation.z += this.bailBoardSpin.z * dt;
       av.root.position.copy(this.pos);
       av.update(dt);
+      av.syncMaceWinduSkin(undefined, dt);
       this.game.cam.skateCam(this.pos, travelDir, this.speed, 0, false, dt);
       return;
     }
@@ -2117,6 +2118,7 @@ export class Skate {
     const lookYaw = (this.goofy ? -1.15 : 1.15) * (this.fakie ? -1 : 1);
     const lookPitch = this.grab === 'christ' ? -0.18 : 0.06;
     av.look(lookYaw, lookPitch);
+    av.syncMaceWinduSkin(undefined, dt);
     av.saber.update(dt, false, false);
 
     // Skate 3 dynamic low follow camera

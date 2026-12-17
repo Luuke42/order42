@@ -2964,8 +2964,8 @@ export function buildCubeSphereGeometry(
   const faces: readonly [number, number, number, number, number, number, number, number, number][] = [
     [1, 0, 0, 0, 0, -1, 0, 1, 0],   // +X
     [-1, 0, 0, 0, 0, 1, 0, 1, 0],   // -X
-    [0, 1, 0, 1, 0, 0, 0, 0, 1],    // +Y
-    [0, -1, 0, 1, 0, 0, 0, 0, -1],  // -Y
+    [0, 1, 0, 1, 0, 0, 0, 0, -1],   // +Y
+    [0, -1, 0, 1, 0, 0, 0, 0, 1],   // -Y
     [0, 0, 1, 1, 0, 0, 0, 1, 0],    // +Z
     [0, 0, -1, -1, 0, 0, 0, 1, 0],  // -Z
   ];
@@ -3318,7 +3318,7 @@ export function createTythonSphericalCloudDeck(shared: TythonSharedUniforms, isM
     },
     transparent: true,
     depthWrite: false,
-    side: THREE.BackSide,
+    side: THREE.DoubleSide,
     fog: false,
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -3343,6 +3343,8 @@ export function createTythonSphericalCloudDeck(shared: TythonSharedUniforms, isM
       varying vec3 vDir;
       varying vec3 vWPos;
       void main() {
+        float camR = length(uCam - uPlanetCenter);
+        if ((camR > uCloudRadius) != gl_FrontFacing) discard;
         vec3 d = normalize(vDir);
         float drift = uTime * 0.0045;
         float ca = cos(drift), sa = sin(drift);
@@ -3363,7 +3365,7 @@ export function createTythonSphericalCloudDeck(shared: TythonSharedUniforms, isM
         if (dens < 0.01) discard;
 
         // Smooth fade when flying right inside the cloud stratum so there is no hard clipping edge
-        float camDistToLayer = abs(length(uCam - uPlanetCenter) - uCloudRadius);
+        float camDistToLayer = abs(camR - uCloudRadius);
         float layerFade = smoothstep(12.0, 88.0, camDistToLayer);
         float viewDistFade = smoothstep(95.0, 420.0, length(vWPos - uCam));
 

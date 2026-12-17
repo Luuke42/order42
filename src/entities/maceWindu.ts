@@ -192,6 +192,19 @@ export interface MaceFootGroundInfo {
   grounded: boolean;
 }
 
+export interface MaceVehiclePose {
+  seatWorld: THREE.Vector3;
+  handLWorld: THREE.Vector3;
+  handRWorld: THREE.Vector3;
+  elbowPoleLWorld: THREE.Vector3;
+  elbowPoleRWorld: THREE.Vector3;
+  footLWorld: THREE.Vector3;
+  footRWorld: THREE.Vector3;
+  kneeDirLWorld: THREE.Vector3;
+  kneeDirRWorld: THREE.Vector3;
+  chassisQuat: THREE.Quaternion;
+}
+
 interface MaceBodyEnvelope {
   neckCenterX: number;
   neckCenterZ: number;
@@ -238,6 +251,14 @@ const _vNormClamped = new THREE.Vector3();
 const _vSoleCheck = new THREE.Vector3();
 const _eul = new THREE.Euler();
 const _mBasis = new THREE.Matrix4();
+const _ikA = new THREE.Vector3();
+const _ikB = new THREE.Vector3();
+const _ikC = new THREE.Vector3();
+const _ikT = new THREE.Vector3();
+const _ikD = new THREE.Vector3();
+const _ikP = new THREE.Vector3();
+const _ikMid = new THREE.Vector3();
+const _ikGoal = new THREE.Vector3();
 
 function rotateBoneWorldDir(
   bone: THREE.Bone | null,
@@ -269,6 +290,74 @@ function setBoneWorldQuat(bone: THREE.Bone | null, worldQuat: THREE.Quaternion):
   bone.parent.getWorldQuaternion(_qParent);
   bone.quaternion.copy(_qParent.invert().multiply(worldQuat));
   bone.updateMatrixWorld(true);
+}
+
+function rotateBoneWorldVec(
+  bone: THREE.Bone | null,
+  fromVecWorld: THREE.Vector3,
+  toVecWorld: THREE.Vector3,
+  weight = 1,
+): void {
+  if (!bone || !bone.parent) return;
+  if (fromVecWorld.lengthSq() < 1e-10 || toVecWorld.lengthSq() < 1e-10) return;
+  _vFrom.copy(fromVecWorld).normalize();
+  _vTo.copy(toVecWorld).normalize();
+  _qRot.setFromUnitVectors(_vFrom, _vTo);
+  if (weight < 1) _qRot.slerp(_qId, 1 - weight);
+  bone.parent.getWorldQuaternion(_qParent);
+  _qParentInv.copy(_qParent).invert();
+  _qLocalDelta.copy(_qParentInv).multiply(_qRot).multiply(_qParent);
+  bone.quaternion.premultiply(_qLocalDelta);
+  bone.updateMatrixWorld(true);
+}
+
+/** Zero-allocation analytic two-bone IK directly in world space for Mace Windu's Mixamo limbs. */
+function solveMixamoTwoBoneIK(
+  up: THREE.Bone | null,
+  lo: THREE.Bone | null,
+  end: THREE.Object3D | null,
+  targetWorld: THREE.Vector3,
+  poleWorld: THREE.Vector3,
+): void {
+  if (!up || !lo || !end || !up.parent || !lo.parent) return;
+  up.getWorldPosition(_ikA);
+  lo.getWorldPosition(_ikB);
+  end.getWorldPosition(_ikC);
+  const lab = _ikA.distanceTo(_ikB);
+  const lbc = _ikB.distanceTo(_ikC);
+  if (lab < 1e-4 || lbc < 1e-4) return;
+
+  _ikT.copy(targetWorld).sub(_ikA);
+  let dist = _ikT.length();
+  if (dist < 1e-4) return;
+  dist = Math.min(dist, (lab + lbc) * 0.996);
+  dist = Math.max(dist, Math.abs(lab - lbc) + 0.02);
+
+  _ikD.copy(_ikT).normalize();
+  const cosA = clamp((lab * lab + dist * dist - lbc * lbc) / (2 * lab * dist), -1, 1);
+  const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+
+  _ikP.copy(poleWorld).sub(_ikA);
+  _ikP.addScaledVector(_ikD, -_ikP.dot(_ikD));
+  if (_ikP.lengthSq() < 1e-8) {
+    _ikP.set(0, -1, 0).addScaledVector(_ikD, _ikD.y);
+  }
+  if (_ikP.lengthSq() < 1e-8) {
+    _ikP.set(1, 0, 0).addScaledVector(_ikD, -_ikD.x);
+  }
+  _ikP.normalize();
+
+  _ikMid.copy(_ikA).addScaledVector(_ikD, cosA * lab).addScaledVector(_ikP, sinA * lab);
+  _vFrom.subVectors(_ikB, _ikA);
+  _vTo.subVectors(_ikMid, _ikA);
+  rotateBoneWorldVec(up, _vFrom, _vTo, 1);
+
+  lo.getWorldPosition(_ikB);
+  end.getWorldPosition(_ikC);
+  _ikGoal.copy(_ikA).addScaledVector(_ikD, dist);
+  _vFrom.subVectors(_ikC, _ikB);
+  _vTo.subVectors(_ikGoal, _ikB);
+  rotateBoneWorldVec(lo, _vFrom, _vTo, 1);
 }
 
 /** Gently articulate LeftShoulder / RightShoulder clavicle (22-28% follow of arm elevation & protraction). */
@@ -992,6 +1081,8 @@ export class MaceWinduSkin {
       this.hips.position.copy(this.hipsRestLocalPos);
     }
     // Temporarily restore full scale while reading bone directions, then re-apply stump collapse
+    if (this.foreArmL) this.foreArmL.scale.setScalar(1);
+    if (this.handL) this.handL.scale.setScalar(1);
     if (this.foreArmR) this.foreArmR.scale.setScalar(1);
     if (this.handR) this.handR.scale.setScalar(1);
 
@@ -1152,6 +1243,76 @@ export class MaceWinduSkin {
   }
 
   /**
+   * Align Mace Windu's Mixamo skeleton onto a Speeder Bike or Podracer:
+   * transfers torso tuck/look from `av`, seats hips onto the exact saddle world point,
+   * and solves analytic 2-bone IK onto handlebars/throttles and footpegs/pedals.
+   */
+  syncVehiclePose(av: Avatar, pose: MaceVehiclePose, dt = 1 / 60): void {
+    this.syncFromAvatar(av, undefined, dt);
+
+    if (this.foreArmL) this.foreArmL.scale.setScalar(1);
+    if (this.handL) this.handL.scale.setScalar(1);
+    this.group.updateMatrixWorld(true);
+
+    // 1. Seat Mixamo pelvis flush onto the exact 3D saddle / bucket anchor
+    if (this.hips && this.hips.parent) {
+      this.hips.getWorldPosition(_vA);
+      _vB.copy(pose.seatWorld);
+      this.hips.parent.worldToLocal(_vA);
+      this.hips.parent.worldToLocal(_vB);
+      this.hips.position.add(_vB).sub(_vA);
+      this.group.updateMatrixWorld(true);
+    }
+
+    // 2. Lock right hand & intact/prosthetic left hand onto the handlebar grips / throttle levers
+    solveMixamoTwoBoneIK(this.armR, this.foreArmR, this.handR, pose.handRWorld, pose.elbowPoleRWorld);
+    if (!this.missingLeftArm || this.prostheticDroidArm) {
+      solveMixamoTwoBoneIK(this.armL, this.foreArmL, this.handL, pose.handLWorld, pose.elbowPoleLWorld);
+    } else if (this.armL && this.foreArmL) {
+      this.armL.getWorldPosition(_vA);
+      this.foreArmL.getWorldPosition(_vB);
+      _vFrom.subVectors(_vB, _vA);
+      _vTo.subVectors(pose.handLWorld, _vA);
+      rotateBoneWorldVec(this.armL, _vFrom, _vTo, 0.85);
+    }
+
+    // 3. Plant both boots cleanly onto the footpegs / pedals with outward tucked knees
+    _vUp.set(0, 1, 0).applyQuaternion(pose.chassisQuat);
+    if (this.upLegL && this.legL && this.footL) {
+      _vA.copy(pose.footLWorld).addScaledVector(_vUp, this.env.footSoleOffset * 0.82);
+      this.upLegL.getWorldPosition(_vB);
+      _vB.addScaledVector(pose.kneeDirLWorld, 1.0);
+      solveMixamoTwoBoneIK(this.upLegL, this.legL, this.footL, _vA, _vB);
+    }
+    if (this.upLegR && this.legR && this.footR) {
+      _vA.copy(pose.footRWorld).addScaledVector(_vUp, this.env.footSoleOffset * 0.82);
+      this.upLegR.getWorldPosition(_vB);
+      _vB.addScaledVector(pose.kneeDirRWorld, 1.0);
+      solveMixamoTwoBoneIK(this.upLegR, this.legR, this.footR, _vA, _vB);
+    }
+
+    // Orient boots naturally along the chassis with gentle downward toe pitch
+    _vLeft.set(1, 0, 0);
+    _qTmp.setFromAxisAngle(_vLeft, 0.16);
+    _qTmp2.copy(pose.chassisQuat).multiply(_qTmp);
+    if (this.footL) {
+      _qTarget.copy(_qTmp2).multiply(this.footLRestBodyQuat);
+      setBoneWorldQuat(this.footL, _qTarget);
+    }
+    if (this.footR) {
+      _qTarget.copy(_qTmp2).multiply(this.footRRestBodyQuat);
+      setBoneWorldQuat(this.footR, _qTarget);
+    }
+
+    if (this.prostheticDroidArm && this.foreArmL && this.droidForeArmProxy) {
+      this.droidForeArmProxy.position.copy(this.foreArmL.position);
+      this.droidForeArmProxy.quaternion.copy(this.foreArmL.quaternion);
+    }
+    this.applyArmVisualState();
+    this.group.updateMatrixWorld(true);
+  }
+
+  /**
    * Standalone procedural idle & Vaapad Form VII combat pose for 3D Showcase & Menu Preview
    * (no Avatar instance required). Keeps all 18 Mixamo joints aligned without twisted axes.
    */
@@ -1163,6 +1324,8 @@ export class MaceWinduSkin {
     if (this.hips) {
       this.hips.position.copy(this.hipsRestLocalPos);
     }
+    if (this.foreArmL) this.foreArmL.scale.setScalar(1);
+    if (this.handL) this.handL.scale.setScalar(1);
     if (this.foreArmR) this.foreArmR.scale.setScalar(1);
     if (this.handR) this.handR.scale.setScalar(1);
     this.group.updateMatrixWorld(true);

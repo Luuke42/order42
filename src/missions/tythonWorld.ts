@@ -2031,10 +2031,10 @@ export class TythonWorld {
   private towns: TythonTown[] = [];
   private spaceports: TythonSpaceport[] = [];
 
-  // Camera-centered high-detail curved inner terrain patch (480m x 480m, snaps at >= 30m arc threshold)
+  // Camera-centered high-detail curved inner terrain patch (720m x 720m, snaps at >= 56m arc threshold)
   private innerTerrainMesh: THREE.Mesh | null = null;
-  private innerTerrainSegs = 72;
-  private innerTerrainSize = 480;
+  private innerTerrainSegs = 84;
+  private innerTerrainSize = 720;
   private innerPatchBodyId: 'tython' | 'ashla' | null = null;
   private innerPatchDir = new THREE.Vector3(0, 1, 0);
   private innerPatchSnapped = false;
@@ -2767,8 +2767,8 @@ export class TythonWorld {
     // True 3D spherical tri-planar photogrammetry PBR + fwidth orbital AA
     upgradeTythonTerrainMaterial(terrainMat, shared, isMobile);
 
-    // 1. Unified 6-Face Cube-Sphere Planet Tython (R = 2600m, 72x72 desktop / 38x38 mobile per face)
-    const faceSegs = isMobile ? 38 : 72;
+    // 1. Unified 6-Face Cube-Sphere Planet Tython (R = 2600m, 96x96 desktop / 48x48 mobile per face)
+    const faceSegs = isMobile ? 48 : 96;
     const sphereGeo = buildCubeSphereGeometry(TYTHON_SPHERE_RADIUS, faceSegs, tythonSphereElev, {
       computeValleyAO: true,
       colorFn: (dir, elev, out) => this.sphereVertexColor(dir, elev, out),
@@ -2782,8 +2782,8 @@ export class TythonWorld {
 
     // 2. Camera-Centered Curved High-Detail Surface Patch (desktop only; mobile uses sphere directly to avoid shader + mesh overhead)
     if (!isMobile) {
-      this.innerTerrainSegs = 72;
-      this.innerTerrainSize = 480;
+      this.innerTerrainSegs = 84;
+      this.innerTerrainSize = 720;
       const innerGeo = new THREE.PlaneGeometry(this.innerTerrainSize, this.innerTerrainSize, this.innerTerrainSegs, this.innerTerrainSegs);
       const innerCount = innerGeo.attributes.position.count;
       innerGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(innerCount * 3), 3));
@@ -2915,7 +2915,7 @@ export class TythonWorld {
 
   private buildAnimatedWater(isMobile: boolean): void {
     // True 3D Spherical Ocean Cube-Sphere (R = 2600.0m) with radial Gerstner swells, Beer-Lambert depth & shore foam!
-    const segs = isMobile ? 22 : 34;
+    const segs = isMobile ? 32 : 56;
     const oceanGeo = buildCubeSphereGeometry(TYTHON_SPHERE_RADIUS, segs, () => 0, {
       groundElevFn: tythonSphereElev,
     });
@@ -5649,7 +5649,7 @@ export class TythonWorld {
     const mesh = this.innerTerrainMesh;
     if (!mesh) return;
     const dom = resolveDominantSphericalBody(fp, TYTHON_SPHERICAL_BODIES, _domRes);
-    if (!dom || dom.alt > 260) {
+    if (!dom || dom.alt > 340) {
       mesh.visible = false;
       this.sphericalFoliage?.updatePatch(TYTHON_SPHERE_BODY, this.innerPatchDir, this.foliageClearings, 999);
       return;
@@ -5668,7 +5668,7 @@ export class TythonWorld {
       this.pendingFoliageSnap = false;
       this.sphericalFoliage?.updatePatch(body, this.innerPatchDir, this.foliageClearings, this.pendingFoliageAlt);
     }
-    const snapArcM = 48; // >= 30m coarse arc snap step (Rule 2!)
+    const snapArcM = 56; // >= 30m coarse arc snap step (Rule 2!)
     const movedArc = this.innerPatchSnapped && this.innerPatchBodyId === body.id
       ? greatCircleArcMeters(body, dom.up, this.innerPatchDir)
       : 1e9;
